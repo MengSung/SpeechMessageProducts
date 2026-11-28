@@ -481,3 +481,12 @@ FS無手機步驟；手機畫面集中M1。目前進度頁目視亦待補：先�
 - 新欄／鍵補值與三衍生欄完整整合後，定向130/130通過（SHA `4DE7FE050CDA75A600B6F5B9521325F17A2750B3010B6DFD04DE36C52B0C7B46`）；限定worker之後新增殘缺候選受控拒絕11案，父代理重建並驗Deployment完整2610/2610、0失敗／0略過。兩來源共同收據差異與已發布衍生root換ID均拒絕；只保留本次新鍵索引0..2轉換及已獨立按增量計算的集合差異。
 - 以保存的完整67291節點baseline與原74項正式增量重新唯讀重播：Published差異0、Unpublished差異0、CurrentPublishedVsUnpublished差異0；新報告SHA `89D99F2828A17FE5F9BB3CACE784CA44FEFE389DD3726D5E509F7ADED6868DB6`。仍`CanAuthorizeApply=false`，沒有新SDK寫入，不以此取代FS apply／verify或UI export/import。
 - 文件守門2189/0。同步線B新增F11整合後，仍須本程式樹完整02§4守門與ClaudeOnly，通過才合併／推送及重新plan，未冒稱整包完成。
+
+### 2026-11-29 01:53 Asia/Taipei (UTC+08:00) 新元件預期增量完整守門與正式審查
+
+- 原632c48bc1同步B文件8c061d22c後為d2bf78452；程式不變。同步B冷啟動後完整守門全exit0：Release成功；29回合10571/10571，0失敗／0略過。build SHA `A72905DCC08713862246428B2ED654CFE6F795FCFFCDDC76299B520A9CB77F88`；tests SHA `D2F54140A883EA0867C4C7C71DD0F23D23E1EB169694699F5D8E6B5F747A1958`。只有文件差異依02A§10.3沿用，重驗文件／Changed編碼／Node進度。
+- 單模型（使用者指定 ClaudeOnly）首審與測試補審各Critical0／High0。summary SHA分別 `A924940562595FF98AC5042E244561F6643773DC5559F016B816BE454417D8DC`、`DD616537C0DC213A9ECEDC15274E26B91EF8F2B73B639B7651788CEFC2C99D87`。首審讀production完整；補審完整讀三測試、兩新production、fixture全部成員、guard diff及協助決策／architect，確認oracle獨立與負向真拒絕。未逐字讀計畫全部指定章的限制保留，主代理已核，審查不代替寫入授權。
+- 凍結runtime `artifacts/runtime/fs-reviewed-632c48bc1-20261129/` 共98檔逐SHA零差異。CLI SHA `A104B9FC02A5D111F9554BC392F325D46EBDFF83D4B4EFBB4302376659291690`；manifest SHA `5F33587D75224D43FBCA01BA40E680412952624D5D195BA8C6D6AEE6E8BF2D85`。後續部署用這份，不使用舊runtime或會被build改寫的bin。
+- 完整原baseline67291＋74增量唯讀三比較0（89D99F28…）不是apply成功。construction修正後apply重試仍0/2；association未apply；goodshepherd20特別第3次已成功消耗、不重送。合併後持D365鎖核備份、重產plan核owner／正式ID，依額度apply／verify、FS Live及UI export/import後才F3。
+
+- 最終文件／Changed編碼／方案／進度32案全exit0，log SHA `552BB64E3639AD6EA6D09FD27894C7F77476CAF0100DD87893842C9650FFEE00`；無頭Edge程序完成後PNG已讀，頁首與FS／F3／F5表格無資料紅警告，PNG SHA `7D4943AC39398500D6B3FED606B909B438E21B8FFE1E52668BA8C31F605BF4CB`。只是進度目視，不是FS實機。
