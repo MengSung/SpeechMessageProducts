@@ -120,3 +120,7 @@
 | 2026-11-29 00:19 Asia/Taipei (UTC+08:00) | FS診斷／鎖隔離交付 | B ee0224ad5帶入程式須重驗；原診斷三檔SHA未變 | 5876349d9真RED3→相關121 GREEN；同步後29回合10381全通過及鎖隔離ClaudeOnly C0/H0；正式鎖不變，進度PNG無紅警告。僅文件後沿用同樹建置測試，文件三閘門再驗後快轉 | 02A§10.3／§14；test7FFB6742…、review6F474D30…、PNG EBA55214… | construction待決策，無新SDK寫入；不把診斷成功／守門成功當FS完成 |
 
 | 2026-11-29 00:22 Asia/Taipei (UTC+08:00) | FS切片合併 | 10381及兩切片各ClaudeOnly C0/H0、最終文件32通過 | 快轉推送ffe4b75034b002991e1019023285287d1c72d7e0；remote相等，整合10草稿SHA備份及合併後不變，放合併鎖 | backup manifest4637395A…、merge A8D3A620…、finaldocs6FACE21E… | 只完成唯讀診斷及鎖隔離交付；construction仍待23:42決策，目標保持active |
+
+| 2026-11-29 00:46 Asia/Taipei (UTC+08:00) | FS construction891預期增量 | 專案Claude architect條件式解釋既有決策；逐節點及核帳已完成，無新寫入授權 | 原DE6001A9報告重讀SHA完全相同，891全綁8個新欄、1個new_ak_tenant新鍵、3個AttributeOf衍生欄；原67291非集合舊節點0漂移。原始完整基準保留，新精簡fixture明標只含6個基準節點。真RED在Equal411重現同InvalidDataException，1失敗14通過；最初fixture還原錯誤／CA1859建置失敗不算RED | architect單模型（使用者指定ClaudeOnly）summary D6482740…；新唯讀replay SHA319A7900…；fixture DB91BB88…；RED fs-new-components-red3-20261129.log | construction apply修正重試0/2、plan另計；goodshepherd20特別3已成功消耗，association未apply。型別／功能值精確，輔助正式ID／建立時間／欄序號只可固定成員及型別規則驗證，不能整棵actual作expected；待FS守門才寫入 |
+
+| 2026-11-29 01:19 Asia/Taipei (UTC+08:00) | FS891修正驗證 | 真RED Equal411後欄／key精確補值與三衍生欄、兩來源共同收據檢查整合 | 定向130全過、補強後Deployment2610全過；完整原baseline67291＋原74增量唯讀重播兩來源各差異0、互比0，原SHA及所有備份保持。Active空AsyncJob只准固定占位，不當正式ID，其他正式metadata ID仍非空 | 完整重播報告89D99F28…；focus4DE7FE05…；文件2189/0 | 同步B F11後完整FS守門／ClaudeOnly再合併。construction重試帳仍0/2，未新寫入；association未apply，goodshepherd20不重送 |

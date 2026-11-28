@@ -4,7 +4,8 @@
 首寫前67,291節點baseline，不重設基準、不發布、不修guard、不自動授權任何後續apply。
 主要功能與流程：綁原plan／before／完整baseline三份SHA與組織ID及schema hash，重驗原計畫；
 依原清單用原引擎純工廠重建新增欄／關聯／鍵候選，只以正式元件ID補入，讀兩來源完整
-guard投影後比較原baseline＋核定增量。輸出僅metadata路徑、型別、種類與是否計畫元件。
+guard投影後比較原baseline＋核定增量。差異報告與stdout僅含安全路徑／型別；已發布來源的
+完整純值、原預期與正式ID增量另存repo外唯讀證據，供離線重播，不將寫後來源當成預期。
 使用邊界與維護：只固定construction測試組織；拒絕其他線正在D365寫入時驗收。ProductionGuard
 驗真身分與一致性鎖後才讀資料，service包裝只准RetrieveEntity(All)，所有寫入立即拒絕。
 每案五分鐘CTS，SDK兩分鐘傳輸上限；同步返回後依序釋放租約、組織鎖、組態、CTS及
@@ -123,7 +124,18 @@ public sealed class ConstructionBaselineNodeLiveTests
                         DerivedFromPlannedAttribute = derivedFromPlan, DifferenceNodes = differences.Count(item => item.Path.StartsWith(root, StringComparison.Ordinal)) };
                 }).ToArray();
                 observations.Add(new { Source = unpublished ? "Unpublished" : "Published", Nodes = actual.Count, Differences = annotated, Components = components });
-                if (!unpublished) published = actual;
+                if (!unpublished)
+                {
+                    // 首寫前原基準永不覆寫；這份寫後技術定義僅供逐節點取證及離線故障重現，
+                    // 不能取代原baseline或讓診斷取得寫入授權。原始純值不輸出到console。
+                    _ = SchemaFiles.WriteNew(evidence, "normalization-replay.json", new
+                    {
+                        Organization = "construction", plan.OrganizationId, OriginalPlanFileSha256 = planHash,
+                        OriginalBaselineSha256 = baselineHash, CanAuthorizeApply = false,
+                        Values = actual, Expected = expected, Additions = delta.Additions
+                    });
+                    published = actual;
+                }
                 else observations.Add(new { Source = "CurrentPublishedVsUnpublished", Differences = BaselineNodeReplayProbe.Compare(published!, actual, ct) });
             }
             var report = new { Organization = "construction", plan.OrganizationId, OriginalPlanFileSha256 = planHash,

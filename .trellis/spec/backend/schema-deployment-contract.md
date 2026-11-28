@@ -195,3 +195,15 @@ D365 9.1 的 solution 匯出 XSD 不等於 savedquery Create 的執行期 XSD。
 Schema Apply在第一個SDK寫入前，將完整發布範圍既有表的wire純值排序保存為`before-ui-metadata-baseline.json`，綁正式OrganizationId、plan SHA及schema hash；兩來源已完整相等才形成基準。先從寫前UTF8／CRLF本文計算SHA，CreateNew→Flush(true)→關閉→禁止覆寫發布，再串流開檔讀回SHA比對，成功才保存`.sha256.json`憑據並繼續。寫入／讀回／容量／取消／SHA不符全部拒絕首寫，100MiB上限，handle在返回前關閉。沒有既有端點則明確保存空值，不假稱新表原已存在；它是metadata證據，不是組織資料庫備份。
 
 真node-differences fixture四次觀察110節點、完整wire正向及未授權／錯預設／未知節點／舊label負向，另以真引擎證明完整檔衝突零寫入、首寫故障前已保存完整節點與SHA、竄改拒絕。goodshepherd20歷史原完整基準缺口仍為false；核定只以三表當前published=unpublished及兩新關聯限定差異作替代，不能由新baseline宣稱原件復原。
+
+## FS construction新增元件預期補值（2026-11-29）
+
+適用於02A§12.3委派下對2026-11-28 18:55／22:05既有決策的專案Claude解釋；不增加重試額度。每個原子樹仍須是當次plan的CreateAttribute/CreateLookup/CreateKey、baseline不存在並由正式SDK回應綁定ID。只列account.new_istenant/new_tenantcode/new_istesttenant/new_timezone/new_logourl/new_themecolor/new_channelslot、contact.new_lineid與account.new_ak_tenant；其他新增仍精確原候選比較。
+
+固定補值只由寫前候選及具體型別規則推導：managed property完整四節點、空Description、LCID／原Label副本、EntityLogicalName、字串儲存長度、選項已核定值／Label及固定版本。不採任意actual屬性；非null候選功能值不覆蓋，未知節點仍由完整Equal拒絕。Label／OptionSet的GUID與ColumnNumber／CreatedOn／ModifiedOn是服務端配置的技術收據，固定成員、CLR型別及範圍逐項驗；正式metadata GUID非空、UserLocalizedLabel必與同LCID原文及正式Label ID相同、日期有效且修改不早於建立且最多晚一分鐘、欄序號≥10000。同時存在兩來源的每個非集合節點必須相等，只保留已核定的新key indexstatus0至2轉換。
+
+Active新key的AsyncJob可以是固定asyncoperation空參照占位（Id=Guid.Empty、Name/RowVersion=null、KeyAttributes=0），此占位不代表另一筆job、也不是正式元件空ID豁免。Pending／InProgress／Failed不能以空job占位通過。未知job子節點、其他邏輯名及已存在key均拒絕。
+
+衍生名稱欄只准account.new_istenantname／new_istesttenantname／new_channelslotname，AttributeOf必須精確指向本輪新父欄；原baseline不存在，正式ID與root相同且異於父ID。依固定Virtual或String型別產完整80／90節點，column=父column+1、建立在父建立後一分鐘內且修改等於建立；計數由原預期加一，不能抄actual。原樣合成SDK候選沒有伺服器EntityLogicalName時不要求衍生欄，完整Equal仍保留。已發布衍生root不得在未發布來源換成另一個ID。
+
+真891差異fixture只含6個原baseline哨兵／計數，明標不含完整原baseline；來源SHA綁完整67291節點證據。RED必重現正式Equal的同InvalidDataException；未知屬性／元件、舊變更／遺失、錯Label／型別／選項／target、錯衍生父欄／名稱／計數／時間／ID、跨來源收據漂移、取消及來源mutation隔離必須通過。唯讀重播成功不等於原apply成功或外部寫入授權。

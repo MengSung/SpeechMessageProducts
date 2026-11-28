@@ -1,7 +1,8 @@
 # FS 結構分層與三組織佈署
-更新：2026-11-28 15:50 Asia/Taipei (UTC+08:00)
-本包原始起點：`601d5056825eec30299432c054e867deb1e6b790`；歷史同步基線：`2da59fac62aab177a05efcba07132b69616b4243`（2026-11-26）；本輪修正起點：`36d4c49724fe90b522304048d3bec051ea710134`；本輪程式原提交 `2e6de8d0e14bc5a3d86423cc33104ef08db5519c`（重基線後 `c4cf53a63`）；最新整合基線 `e2eac3c38587469c9a250362493b2ba3908e102c`；重基線報告提交 `1bfe1a23e945118cd38dc578247a6f16ad087115`。原程式與先前修正提交：`64679a87f`、`9af227811`、`bd22905fc`。
-狀態：進行中（goodshepherd20修正後apply1/2已部分寫入並於UI階段失敗；非零寫入、非已完成）。before及唯讀after已保留；7張新平台表與schema操作已到位，UI仍2項待做；construction／association未apply。先唯讀定位根因，剩1次修正後apply額度不可原樣使用。
+更新：2026-11-29 00:58 Asia/Taipei (UTC+08:00)
+本包原始起點：`601d5056825eec30299432c054e867deb1e6b790`；歷史同步基線：`2da59fac62aab177a05efcba07132b69616b4243`（2026-11-26）；2026-11-28 15:50修正起點：`36d4c49724fe90b522304048d3bec051ea710134`；本輪程式原提交 `2e6de8d0e14bc5a3d86423cc33104ef08db5519c`（重基線後 `c4cf53a63`）；當時整合基線 `e2eac3c38587469c9a250362493b2ba3908e102c`；重基線報告提交 `1bfe1a23e945118cd38dc578247a6f16ad087115`。原程式與先前修正提交：`64679a87f`、`9af227811`、`bd22905fc`。
+狀態：進行中（FS實機尚未完成）。goodshepherd20特別第3次apply及verify已成功，額度已消耗，不重送；construction初次apply於2026-11-28 23:16被完整護欄拒絕，獨立published verify通過不等於apply成功；association未apply。現已取得專案Claude architect對既有決策的條件式解釋，891節點逐項歸屬及construction修正後重試0/2已核，正在RED→GREEN與守門；尚無新SDK寫入。
+本輪新增元件修正起點：`5b939764d0e36b6d12a772d7013c6a9ee996bbb2`；下表為逐項驗收追溯，當前實機事實以本段及各日期的後補證據為準。
 
 ## 驗收狀態
 
@@ -466,3 +467,17 @@ FS無手機步驟；手機畫面集中M1。目前進度頁目視亦待補：先�
 - 整合工作樹10份他人草稿與未追蹤檔先逐bytes／SHA備份，和本次合併檔無重疊，合併後10份SHA皆未變。備份清冊SHA `4637395AC4DEF18C8308D89AC46CB269F655F1FB1BA99310CCAF530EC80616F6`；合併log SHA `A8D3A62037D65F8E11804E45BF7A32E8B110CBDD1D37FD69D1FB7CFA91CD90AC`；未stash／reset／丟棄／提交他人草稿或本線.ccg。
 - 本次最後文件型差異依02A§10.3重驗文件／Changed編碼／Node32/32全部exit0，log SHA `6FACE21EEAF4CC6CEC7DE18B9243F82A29C926387527FD7BF81028F208609858`；程式與10381守門及兩切片各自ClaudeOnly審查相同。這一段只補實際合併記錄，仍依同條沿用建置／一般測試。
 - FS實機仍待23:42的Claude決策；原首寫前baseline及891差異證據完整保留，未擅自擴大白名單、未重送construction、association未apply。F3／F5實機與F0／F1收尾仍依02A§13順序等FS；不代線B F7／F9，不把階段交付當整體目標完成。
+
+### 2026-11-29 00:58 Asia/Taipei (UTC+08:00) construction891逐值補證及條件式決策
+
+- 專案Claude architect（單模型，使用者指定ClaudeOnly）只解釋18:55／22:05與02A§12.3既有授權，不新增重試或放寬護欄。summary SHA-256 `D6482740A7FA949553F1517B77E6274DB3176F6DCCC54821839DC8AE06C42E51`。construction apply修正後重試仍0/2，plan已使用的1/2分開計帳。
+- 新唯讀補證維持原差異SHA `DE6001A94B4AA211F22865BF87BF051F54E7C6148292D56267FF187F77AC663D`；完整技術純值replay SHA `319A7900BAEEF7FDCE39E28E1478A92AB6FAC6EAC7A8AE409B21256C5B4711EE`。891筆全在8個新欄、1個正式新key及3個精確AttributeOf衍生欄內；原67291非集合節點無漂移。原完整baseline仍SHA `B77BBB161BBD6A93E0EB53C3B9D9176A7140F01ADCC0F6B6F3AC02A2C43D863A`，未覆寫。
+- repo fixture只取6個舊基準哨兵／集合計數及這些新元件，不含完整原baseline，明標`containsFullOriginalBaseline=false`。真RED於正式Equal411重現同InvalidDataException：1失敗／14通過；還原器錯誤及CA1859建置失敗不算RED。三個衍生欄250節點獨立精確比對與來源不變已通過；完整修正與守門未完成。
+- 逐值發現Active新key的AsyncJob是`Id=Guid.Empty`、固定asyncoperation的空參照占位，並非另一筆工作的正式ID。這與正式key／Label／OptionSet非空metadata ID不同；只可用固定占位規則驗證，不得把它當真job或用合成非空job冒充真fixture。新元件動態輔助收據也須兩來源一致，未知功能值／舊節點仍拒絕。
+- 回復路徑沿用現存VM／資料庫備份及原before；本修正只新增期望規則，不刪除既有表／欄／資料。後續須完整FS守門與ClaudeOnly、重新plan／落檔新完整baseline、取得D365鎖才做construction修正後重試；新建元件如失敗保持現狀，不自動rollback。
+
+### 2026-11-29 01:19 Asia/Taipei (UTC+08:00) 新增元件修正定向與完整原基準唯讀重播
+
+- 新欄／鍵補值與三衍生欄完整整合後，定向130/130通過（SHA `4DE7FE050CDA75A600B6F5B9521325F17A2750B3010B6DFD04DE36C52B0C7B46`）；限定worker之後新增殘缺候選受控拒絕11案，父代理重建並驗Deployment完整2610/2610、0失敗／0略過。兩來源共同收據差異與已發布衍生root換ID均拒絕；只保留本次新鍵索引0..2轉換及已獨立按增量計算的集合差異。
+- 以保存的完整67291節點baseline與原74項正式增量重新唯讀重播：Published差異0、Unpublished差異0、CurrentPublishedVsUnpublished差異0；新報告SHA `89D99F2828A17FE5F9BB3CACE784CA44FEFE389DD3726D5E509F7ADED6868DB6`。仍`CanAuthorizeApply=false`，沒有新SDK寫入，不以此取代FS apply／verify或UI export/import。
+- 文件守門2189/0。同步線B新增F11整合後，仍須本程式樹完整02§4守門與ClaudeOnly，通過才合併／推送及重新plan，未冒稱整包完成。

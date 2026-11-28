@@ -12,7 +12,9 @@ SDK 回應只留在目前同步投影；回傳快照只含字串、CLR 純值與
 不讀業務資料、不建快取或背景工作。每個 SDK 前後及逐節點檢查取消，呼叫返回才交外層處理。
 擁有權與驗證：service 與 transport timeout／組織寫鎖由外層命令 lease 擁有，本檔不保存或
 Dispose。匯入前拒絕既存 pending，匯入後同時拒絕 pending 與基準漂移；schema Apply 僅允許
-寫前完整 wire 候選加正式建立 ID 的欄位／雙端關聯／鍵／局部選項增量，不忽略新欄子樹或重新信任寫後來源；本計畫正式新lookup僅接受明列、固定型別及值的伺服器補值。不能防止外部管理員在
+寫前完整 wire 候選加正式建立 ID 的欄位／雙端關聯／鍵／局部選項增量，不忽略新欄子樹或重新信任寫後來源；
+本計畫新lookup及精確列出的新欄／鍵／三個衍生欄只接受封閉型別規則的伺服器補值。
+固定功能值由候選推導，服務端輔助身分／時間／欄序號另驗且兩來源共同節點必須一致。不能防止外部管理員在
 最後一次核對與發布之間寫入，組織維護仍須保持獨占。合成 SDK 測試不代表實機發布證據。
 */
 using System;
@@ -71,6 +73,7 @@ internal static class UiMetadataPublicationGuard
             if (baseline is null) throw Invalid();
             Equal(WithAdditions(baseline, delta.Additions, published, false, ct), published, ct);
             Equal(WithAdditions(baseline, delta.Additions, unpublished, true, ct), unpublished, ct);
+            EqualSharedValues(published, unpublished, delta.Additions, ct);
         }
         else
         {
@@ -151,14 +154,14 @@ internal static class UiMetadataPublicationGuard
             Append(new NodeAddition(candidate.ReferencedEntity, "OneToManyRelationships", Identity(relationshipId), relation, 4096, IsNewPlannedRelationship: candidate.AllowServerNormalization));
         }
 
-        /// <summary>新鍵寫前複製全部欄位與標籤；沒有正式 ID 或索引結果的 request 不授權其他回應預設。</summary>
+        /// <summary>新鍵寫前複製全部欄位與標籤；正式ID綁定後僅本計畫精確新鍵可補封閉規則的輔助metadata。</summary>
         internal KeyAddition CaptureKey(string entity, EntityKeyMetadata key, CancellationToken ct)
         {
             Reserve(ct);
             return new KeyAddition(entity, key.SchemaName, Capture(key, ct));
         }
 
-        /// <summary>正式新鍵唯一例外為已明列的非同步索引狀態；Failed／未知值在比較時一律拒絕。</summary>
+        /// <summary>綁定正式新鍵ID；非同步狀態只准0至2，本計畫新鍵另驗固定屬性與輔助收據，舊鍵不適用。</summary>
         internal void AddKey(KeyAddition candidate, Guid id) => Append(new NodeAddition(candidate.Entity,
             "Keys", Identity(id), Bind(candidate.Values, id, candidate.Name), 32, true));
 
@@ -257,6 +260,8 @@ internal static class UiMetadataPublicationGuard
             expected[collection] = new Scalar("Collection", size + 1);
             var plannedValues = addition.IsNewPlannedRelationship
                 ? NewLookupServerDefaults.Complete(addition.Values, actual, root, ct) : addition.Values;
+            if (addition.Collection == "Attributes" || addition.IsKey)
+                plannedValues = NewPlannedComponentServerDefaults.Complete(addition with { Values = plannedValues }, actual, root, ct);
             foreach (var pair in plannedValues)
             {
                 ct.ThrowIfCancellationRequested();
@@ -272,7 +277,41 @@ internal static class UiMetadataPublicationGuard
                 if (expected.Count > 1_000_000) throw Invalid();
             }
         }
+        NewDerivedAttributeDefaults.Add(baseline, additions, expected, actual, requireAll, ct);
         return expected;
+    }
+
+    /// <summary>
+    /// 新元件兩來源的輔助正式ID、時間與序號也必須一致，不能各自通過型別白名單就接受不同收據。
+    /// 合法集合增量已由兩份WithAdditions公式驗證；僅原契約允許的本次新鍵索引狀態可以轉換。
+    /// 已發布的三個衍生欄必須在未發布來源保留同正式根，防止相同邏輯名被另一個ID替換。
+    /// </summary>
+    private static void EqualSharedValues(IReadOnlyDictionary<string, Scalar> published,
+        Dictionary<string, Scalar> unpublished, IReadOnlyList<NodeAddition> additions, CancellationToken ct)
+    {
+        var statuses = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var addition in additions)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (addition.IsKey)
+                _ = statuses.Add(addition.Entity + ".Keys[" + addition.Identity + "].EntityKeyIndexStatus");
+        }
+        foreach (var pair in published)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!unpublished.TryGetValue(pair.Key, out var other))
+            {
+                if (pair.Key.StartsWith("account.Attributes[id:", StringComparison.Ordinal) &&
+                    pair.Key.EndsWith("].LogicalName", StringComparison.Ordinal) &&
+                    pair.Value.Value is "new_istenantname" or "new_istesttenantname" or "new_channelslotname") throw Invalid();
+                continue;
+            }
+            if (pair.Value == other || pair.Value.Type == "Collection" && other.Type == "Collection") continue;
+            if (statuses.Contains(pair.Key) && pair.Value.Type == typeof(EntityKeyIndexStatus).FullName &&
+                other.Type == typeof(EntityKeyIndexStatus).FullName && pair.Value.Value is long first &&
+                other.Value is long second && first is >= 0 and <= 2 && second is >= 0 and <= 2) continue;
+            throw Invalid();
+        }
     }
 
     /// <summary>正式 metadata 原子樹身分；不允許空 ID 或暫時 request token 取代。</summary>
@@ -287,7 +326,7 @@ internal static class UiMetadataPublicationGuard
     internal sealed record KeyAddition(string Entity, string Name, IReadOnlyDictionary<string, Scalar> Values);
     /// <summary>局部選項只認穩定 Value 與完整 wire 值，不以顯示名刪除／合併任何舊值。</summary>
     internal sealed record OptionAddition(string Entity, string Attribute, int Value, IReadOnlyDictionary<string, Scalar> Values);
-    /// <summary>命令區域的封閉原子樹；父集合與身份明列，唯一動態狀態例外是本次新鍵。</summary>
+    /// <summary>命令區域的封閉原子樹；父集合與正式身份明列，動態輔助收據只能走本計畫精確白名單。</summary>
     internal sealed record NodeAddition(string Entity, string Collection, string Identity, IReadOnlyDictionary<string, Scalar> Values,
         int Maximum, bool IsKey = false, string? AttributeName = null, bool IsNewPlannedRelationship = false);
 
