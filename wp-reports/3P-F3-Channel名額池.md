@@ -277,3 +277,11 @@ F3 兩個提交已正常重放於整合基線 `acf46fa5` 之上，90 衝突只�
 - 合成測試先有一項決定性 RED（SHA-256 `6890B41C297ED076417B046A56FF9800CC92277B45538E426A13BC65DD0B9B88`），最終 8/8（SHA-256 `01A035748273C663A0D1AA2CD928EAFFC622BEEA3B73F96166B074D54F0D0D6A`）。Release 65 警告／0 錯誤，SHA-256 `428614E566CA753CA5A330B81C882114E44A44CEC76E18E80EF199720FFE2D1D`。2026-11-30 01:12 Asia/Taipei (UTC+08:00) 完整一般 30 回合 11,095/11,095，0 失敗、0 略過，SHA-256 `4214C3D043A213654121F7C7484480B844D8E430E0C9A056A18FFC3B9E688841`。單模型（使用者指定 ClaudeOnly）Critical 0／High 0，summary SHA-256 `E6D20D25142243B3C1CEF60FC28041A68C73FD98B24D825CD9651DA87FCFDEDD`。
 - 全方案守門完成後的單模型複核 Critical 0／High 0，summary SHA-256 E9A127AA2682598149986E698702F95CCF5E0F400031587B9E467218A327138D。未改程式，依 02A §10.3 沿用本節的 Release 與一般測試結果。
 - 2026-11-30 01:14 Asia/Taipei (UTC+08:00) 固定測試站唯讀複查 live 200、ready 503，收據 SHA-256 E05A484A09881DB4F3BF52FC260CA5D63FA8B7C650A1B0820A70957254B45FBD。未重送配發或 Webhook，保留好管家最後一次修正後重試。
+
+### 2026-11-30 02:06 Asia/Taipei (UTC+08:00) D365 Create 的稽核 lookup 投影診斷
+
+- 在 D365APP01 只讀現行安裝元件的版本與 SHA，複製簽章元件到本機證據目錄。Platform Server、Platform SDK、Extensibility 與 Object Model 均為 9.1.49.24119。分析沿用本機 IL，沒有查詢或寫入任何 D365 組織、變更主機、讀取金鑰或呼叫 LINE。
+- 已逐步核對 D365 內部 Create 路徑：平台先執行 PreCreate，才轉入已定義的管線。AuditingExtension 在稽核 lookup 存在且無代理使用者的分支，會設定 modifiedonbehalfby=DBNull。EntityReference 轉換保留這個鍵並以 null 填入 SDK Entity，已定義管線的 dispatcher 再把 Entity 放入 Target。先前兩組織已發布中繼資料均證明該欄為不可建立、不可更新的 systemuser lookup。若該形狀進到 f81e3fbd0，原分類會是 target-unexpected。
+- 兩份組織快照中，AddDefaultsPlugin 支援的欄位型別只對應 new_operation、new_result。此配發呼叫已送 new_operation，舊診斷對 new_result 有獨立分類。查閱到的局部預設值路徑沒有解釋當次未知分類。
+- 順序核對四項及已發布資料 2/2 的收據 SHA-256 `A5069D393B5ADD4EEFFCD27FAC3CA782EE52694D405D5E82899399898F14CAD3`。目前已確認可產生候選形狀的內部路徑，b101 當次外部 SOAP 請求是否走同一分支仍無證據。保留所有欄位驗證與最後一次修正後重試，等能綁定實際拒絕欄位的證據後，才按 02A §1 驗證修正。本輪未執行配發或清理。
+- 本次程式樹維持已整合 c8e92666d。依 02A §10.3 沿用 2026-11-30 01:43 Asia/Taipei (UTC+08:00) 的 Release 建置 SHA-256 `A32FF4D933E6328DC24AEF19ED9623AE7E53C8BFEFA977F4B964D3C30CFB4B53` 與一般 11,099/11,099 測試 SHA-256 `283AE2C91A1A6AD3AF2B6385F3238B1AC173CA8648966E1BC593615F9869E2F2`。
