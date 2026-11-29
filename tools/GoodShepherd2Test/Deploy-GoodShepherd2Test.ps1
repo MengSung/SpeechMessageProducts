@@ -7,11 +7,15 @@
 主要功能與流程：乾跑只回傳固定部署計畫，不發佈、不建立檔案或遠端連線。明確套用時，
 先從部署工具既有User Secrets精確取用goodshepherd20帳密，再以有界子程序發佈專案，
 產生無秘密的開發設定與網站設定；只從已發佈的開發JSON白名單複製LIFF三項公開識別，
+提供已核對的測試組織ID時，從同一組織的部署User Secrets精確讀取測試Channel金鑰，
+透過既有加密遠端會話以SecureString傳送，再建立專用集區的成對目錄欄位。首次啟用排程須
+明確選用，與目錄共用同一組織ID；例行部署只從已驗證的上一版專用設定保留目錄及排程。
 缺項、未知鍵、錯型別或app與Login不符時在封裝前拒絕，其他區段不複製；平台SQL固定使用Encrypt=Strict、TrustServerCertificate=False
 與ProgramData中的公鑰憑證釘選路徑，憑證本身須由P0-2④在測試主機預先匯出，且不打包或複製。
 打包並計算雜湊；遠端每次命令
 先核對主機身分及系統管理員權限，再驗證固定內容根、獨占端口與精確萬用憑證。建立封閉的
-證據目錄並取得獨占檔案鎖後，先備份完整IIS設定，才上傳到不公開的套件目錄；提交前再次核對與備份，完整解壓後停止專用集區並排空，
+證據目錄並取得獨占檔案鎖後，保留本次部署位置才上傳到不公開的套件目錄；完整解壓後
+重新核對站台、逐項備份本次會改的本站設定並讀回，才停止專用集區並排空。
 首次安裝先建立未Commit的站台候選，再解析本站匿名設定；切換到新的不可變發佈目錄，
 每次Commit後釋放已封存的組態快照，重新取得管理器並核對本站路徑及停止狀態；
 失敗回復也在設定Commit後重新取得管理器、核對舊路徑與憑證，再恢復原啟動狀態。
@@ -23,26 +27,26 @@ TLS、連線錯誤與非200立即拒絕，永不忽略憑證或把逾時當成�
 使用邊界與維護：遠端唯一主機為部署前重新驗證的測試虛擬機。站台與集區名稱、網域、端口、
 內容根與整合登入資料庫皆為固定值，不能以參數改成正式站台。CRM設定只接受核定測試主機
 的完整HTTPS服務網址；本檔不呼叫CRM、SQL、LINE或就緒端點，也不讀憑證私鑰。
-CRM帳密只在Apply後從固定部署User Secrets讀取，透過現有Negotiate加密遠端Session
-傳給唯一專用集區的環境變數，不寫入publish、web.config、套件、操作紀錄或輸出。
-IIS管理設定及原生備份的管理員／SYSTEM權限是這份部署環境的秘密保存邊界；不宣稱為
-加密保管庫。舊環境值只在單次遠端命令記憶體中保留供失敗回復，不寫入JSON回復紀錄。
+CRM帳密與選用的測試Channel金鑰只在Apply後從固定部署User Secrets讀取，透過現有Negotiate加密遠端Session
+傳到VM，再交給位於非公開版本目錄的.NET Development User Secrets。IIS只保存APPDATA指標並移除
+會覆蓋JSON的舊集區鍵，另拒絕同名機器或IIS預設覆寫。私有JSON為明文，僅管理員、SYSTEM與
+本站確切的虛擬集區可讀；該集區不可寫。指標與私有檔案均讀回相符後才能啟動。新值不進
+publish、web.config、套件、IIS宿主設定、操作紀錄或輸出。管理員專用的IIS回復快照可能含
+原有環境值，須以秘密資料管理，不能納入一般部署收據或發送。
 憑證只能來自本機電腦個人存放區，須有精確萬用SAN、伺服器驗證用途、有效期及私鑰；不唯一
 就拒絕，明確指紋也不能略過驗證。不新增四四三繫結、不更動CRM站台、不放寬TLS或驗證。
-資源擁有權：單次呼叫擁有CRM SecureString、發佈子程序、兩個丟棄輸出的串流工作及唯一遠端Session；子程序
+資源擁有權：單次呼叫擁有CRM與測試Channel的SecureString、發佈子程序、兩個丟棄輸出的串流工作及唯一遠端Session；子程序
 三分鐘逾時即終止整棵程序樹，工作排空後Dispose；Session必定在finally移除。遠端提交的
 檔案鎖、IIS管理器、憑證與壓縮串流均在同一命令finally釋放，沒有背景job或跨請求狀態。
 僅全新目錄設定封閉ACL；集區取得候選發佈目錄讀取執行、其Logs子目錄及F7固定public-assets根修改權限。
 F7固定公開網址為/assets/；圖片根獨立於release且跨部署保留，舊圖清理另案處理。既有根須精確符合
 管理員／SYSTEM完整權限與本站專用集區修改權限，否則拒絕且不重寫ACL；不列目錄、不公開其他檔案。
-備份與還原：原發佈目錄及套件不刪除；IIS備份存於系統預設備份目錄，安全回復紀錄在固定
-根目錄records內，僅系統與管理員可讀。已保留部署槽的失敗會記錄非秘密階段及例外型別，回傳失敗而不
-輸出原例外內容；已切換時只復原本站原路徑、憑證與啟停狀態。首次建立失敗則保留停用站台，
-供下一次重跑修復。若精準回復失敗，維持失敗結果並以紀錄及IIS備份人工核對；不得自動整站
-Restore IIS備份，因為那會覆蓋同機CRM之後的變更。人工回復亦須先取得測試環境鎖、核對
-紀錄與其他站台差異。備份、套件、候選目錄均保留證據；達二十次保留上限即拒絕再部署，
-由維運人員先封存舊證據。IIS原生備份另有六十份上限，含失敗前備份亦計入。本機暫存發佈
-同樣最多保留二十次，不能無界堆積。
+備份與還原：原發佈、套件、使用者秘密及回復快照保留於各自私有根。iis-snapshots保存本站範圍內
+的IIS原值與狀態，records只保存非秘密的路徑、階段及結果。快照為逐項回復資料，不可用作原生
+IIS全機Restore。切換後的失敗依原路徑、環境鍵、憑證與啟停狀態復原；首次建立後失敗則保留
+未啟用的站台供核對。維運回復與封存均先取得測試環境鎖；必須保留仍被站台指向的版本與上一版
+必要證據，並以相同受限ACL保全秘密版本。每一遠端保留根及本機暫存發佈最多二十項，
+達上限拒絕新增部署，包含失敗的未啟用候選。
 維護與驗證：執行同目錄離線測試、PowerShell parser與文件及位元組守門。離線乾跑只代表
 計畫可產生；VM身分、憑證鏈、Hosting Bundle、SQL授權、外部路由及實機就緒均仍須另驗。
 .PARAMETER Apply
@@ -57,6 +61,12 @@ WinRM連線位址，可使用主機名稱或IP；遠端回報的主機名稱每�
 選用的四十位十六進位憑證指紋；省略時有效的精確萬用憑證必須恰好一張。
 .PARAMETER CrmServerUrl
 僅供產生設定的核定測試組織服務網址，本部署工具不連線此網址。
+.PARAMETER TestOrganizationId
+F3 在 goodshepherd20 正式查得的組織ID。設定此值啟用測試目錄金鑰交接；套用方須先核對F3配發、
+管理通道與IIS秘密保存權限，並持有D365測試鎖。IIS回讀僅證明新值持久化，T01另做實機驗收。
+.PARAMETER EnableTestScheduling
+僅在T01驗收後使用，與TestOrganizationId一併指定。套用方另持平台SQL測試鎖；
+排程組織設定使用同一ID，不允許另行指定其他組織。
 .EXAMPLE
 .\Deploy-GoodShepherd2Test.ps1
 只顯示乾跑計畫；遠端驗證明確標為尚未執行。
@@ -72,7 +82,9 @@ param(
     [System.Management.Automation.PSCredential]$Credential,
     [ValidatePattern('^([A-Fa-f0-9]{40})?$')]
     [string]$CertificateThumbprint = '',
-    [string]$CrmServerUrl = 'https://goodshepherd20.speechmessage.com.tw/XRMServices/2011/Organization.svc'
+    [string]$CrmServerUrl = 'https://goodshepherd20.speechmessage.com.tw/XRMServices/2011/Organization.svc',
+    [guid]$TestOrganizationId = [guid]::Empty,
+    [switch]$EnableTestScheduling
 )
 
 $ErrorActionPreference = 'Stop'
@@ -207,13 +219,98 @@ function Get-Gs2CrmCredential {
     catch { $secure.Dispose(); throw 'GS2_CRM_CREDENTIAL_INVALID' }
 }
 
+function Assert-Gs2ChannelTokenKey {
+    # 驗證公開格式規則並清零解碼候選；不把原值或格式例外附加到輸出。
+    param([object]$Value)
+    if ($Value -isnot [string] -or $Value.Length -ne 88) { throw 'GS2_TEST_CHANNEL_KEY_INVALID' }
+    try { $decoded = [Convert]::FromBase64String($Value) }
+    catch [FormatException] { throw 'GS2_TEST_CHANNEL_KEY_INVALID' }
+    try {
+        if ($decoded.Length -ne 64 -or [Convert]::ToBase64String($decoded) -cne $Value -or
+            $Value -ceq (('A' * 86) + '==')) { throw 'GS2_TEST_CHANNEL_KEY_INVALID' }
+    }
+    finally { [Array]::Clear($decoded, 0, $decoded.Length) }
+}
+
+function Get-Gs2UserSecretsPaths {
+    # 只接受由本站部署器建出的單一release；秘密為同一run的非網站兄弟目錄。
+    # 不接受連結、任意profile或外部路徑。實際磁碟的每層ACL與reparse另由讀寫端核驗。
+    param([string]$Release)
+    $prefix = 'C:\inetpub\GoodShepherd2Test\releases\'
+    if (-not $Release.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -or
+        $Release.Substring($prefix.Length) -cnotmatch '\A[0-9]{8}T[0-9]{6}Z-[a-f0-9]{32}\z') {
+        throw 'GS2_PRIVATE_RELEASE_PATH_INVALID'
+    }
+    $appData = Join-Path 'C:\inetpub\GoodShepherd2Test\private-profiles' $Release.Substring($prefix.Length)
+    [pscustomobject]@{
+        AppData = $appData
+        File = Join-Path $appData 'Microsoft\UserSecrets\SpeechMessage.GoodShepherd2.Web\secrets.json'
+    }
+}
+
+function ConvertFrom-Gs2PrivateSettings {
+    # 專用profile只接受CRM帳密、同組織Channel成對欄位與選用排程。返回單次命令所有的可清空候選；
+    # 失敗用固定理由，不傳遞JSON本文或解析器訊息。由讀取端先限制實際檔案位元組與信任邊界。
+    param([string]$Json)
+    if ($Json.Length -lt 2 -or $Json.Length -gt 65536) { throw 'GS2_PRIVATE_SETTINGS_REJECTED' }
+    try { $object = ConvertFrom-Json -InputObject $Json -ErrorAction Stop }
+    catch { throw 'GS2_PRIVATE_SETTINGS_REJECTED' }
+    if ($object -isnot [Management.Automation.PSCustomObject] -or $Json.TrimStart()[0] -cne '{') {
+        throw 'GS2_PRIVATE_SETTINGS_REJECTED'
+    }
+    $result = @{}
+    try {
+        foreach ($property in $object.PSObject.Properties) {
+            if ($property.Name -cnotin @('CrmConnection:Username', 'CrmConnection:Password', 'Channels:OrganizationId',
+                'LineChannels:TokenKey', 'Scheduling:OrganizationId') -or $property.Value -isnot [string] -or
+                [string]::IsNullOrWhiteSpace($property.Value) -or $property.Value.Length -gt 4096 -or $property.Value -match '[\x00-\x1f\x7f]') {
+                throw 'GS2_PRIVATE_SETTINGS_REJECTED'
+            }
+            $result.Add($property.Name, $property.Value)
+        }
+        if (-not $result.ContainsKey('CrmConnection:Username') -or -not $result.ContainsKey('CrmConnection:Password')) {
+            throw 'GS2_PRIVATE_SETTINGS_REJECTED'
+        }
+        $organization = [guid]::Empty
+        if ($result.ContainsKey('Channels:OrganizationId')) {
+            if (-not [guid]::TryParseExact($result['Channels:OrganizationId'], 'D', [ref]$organization) -or $organization -eq [guid]::Empty) {
+                throw 'GS2_PRIVATE_SETTINGS_REJECTED'
+            }
+            Assert-Gs2ChannelTokenKey $result['LineChannels:TokenKey']
+        }
+        elseif ($result.ContainsKey('LineChannels:TokenKey')) { throw 'GS2_PRIVATE_SETTINGS_REJECTED' }
+        if ($result.ContainsKey('Scheduling:OrganizationId') -and
+            ($organization -eq [guid]::Empty -or $result['Scheduling:OrganizationId'] -cne $result['Channels:OrganizationId'])) {
+            throw 'GS2_PRIVATE_SETTINGS_REJECTED'
+        }
+        return $result
+    }
+    catch { $result.Clear(); throw }
+}
+
+function Get-Gs2ChannelTokenKey {
+    # 只讀與CRM同一核定測試組織的部署金鑰；無環境、舊組織或另一產品的替代來源。
+    param([object]$Settings, [string]$ExpectedUrl)
+    Assert-Gs2CrmUrl $ExpectedUrl
+    $prefix = 'Deployment:Organizations:goodshepherd20:'
+    $url = $Settings.PSObject.Properties[$prefix + 'OrganizationUrl']
+    $key = $Settings.PSObject.Properties[$prefix + 'TokenKey']
+    if ($null -eq $url -or $url.Value -isnot [string] -or $url.Value -cne $ExpectedUrl -or $null -eq $key) {
+        throw 'GS2_TEST_CHANNEL_CONFIGURATION_MISSING'
+    }
+    Assert-Gs2ChannelTokenKey $key.Value
+    $secure = ConvertTo-SecureString -String $key.Value -AsPlainText -Force
+    try { $secure.MakeReadOnly(); return $secure }
+    catch { $secure.Dispose(); throw }
+}
+
 function Get-Gs2CrmEnvironment {
-    # 回復候選僅活於單次遠端命令；只讀兩個本工具擁有的鍵，不讀其他站台或集區環境值。
-    param($Variables)
+    # 只讀本輪管理的鍵；回復候選僅活於單次遠端命令範圍。
+    param($Variables, [string[]]$Names = @('CrmConnection__Username', 'CrmConnection__Password'))
     $snapshot = @{}
     foreach ($variable in $Variables) {
         $name = [string]$variable['name']
-        if ($name -in @('CrmConnection__Username', 'CrmConnection__Password')) {
+        if ($name -in $Names) {
             if ($snapshot.ContainsKey($name)) { throw 'GS2_CRM_ENVIRONMENT_DUPLICATE' }
             $snapshot[$name] = [string]$variable['value']
         }
@@ -222,9 +319,9 @@ function Get-Gs2CrmEnvironment {
 }
 
 function Set-Gs2CrmEnvironment {
-    # 設定或精準回復本工具擁有的兩鍵；缺鍵表示移除，其他環境完全保留，且不產生管線輸出。
-    param($Variables, [hashtable]$Values)
-    foreach ($name in @('CrmConnection__Username', 'CrmConnection__Password')) {
+    # 本輪管理的鍵若在快照中缺席才移除；未選用的鍵保留且不產生管線輸出。
+    param($Variables, [hashtable]$Values, [string[]]$Names = @('CrmConnection__Username', 'CrmConnection__Password'))
+    foreach ($name in $Names) {
         $existing = @($Variables | Where-Object { $_['name'] -ieq $name })
         if ($existing.Count -gt 1) { throw 'GS2_CRM_ENVIRONMENT_DUPLICATE' }
         foreach ($variable in $existing) { $Variables.Remove($variable) | Out-Null }
@@ -238,9 +335,9 @@ function Set-Gs2CrmEnvironment {
 }
 
 function Test-Gs2CrmEnvironmentSnapshot {
-    # 比對目前兩個集區自有鍵與回復快照；實際值只留在呼叫範圍記憶體，完成或失敗立即清除。
-    param($Variables, [hashtable]$Expected)
-    $actual = Get-Gs2CrmEnvironment $Variables
+    # 比對本輪管理的鍵；實際值只留在呼叫範圍記憶體，完成或失敗立即清除。
+    param($Variables, [hashtable]$Expected, [string[]]$Names = @('CrmConnection__Username', 'CrmConnection__Password'))
+    $actual = Get-Gs2CrmEnvironment $Variables -Names $Names
     try {
         if ($actual.Count -ne $Expected.Count) { return $false }
         foreach ($name in $Expected.Keys) {
@@ -340,6 +437,12 @@ function Assert-Gs2NoReparse {
 }
 
 Assert-Gs2CrmUrl $CrmServerUrl
+$testChannelsRequested = $TestOrganizationId -ne [guid]::Empty
+if (($PSBoundParameters.ContainsKey('TestOrganizationId') -and -not $testChannelsRequested) -or
+    ($EnableTestScheduling -and -not $testChannelsRequested)) { throw 'GS2_TEST_ORGANIZATION_REQUIRED' }
+if ($testChannelsRequested -and $ComputerName -notin @('D365APP01', '192.168.50.20')) {
+    throw 'GS2_TEST_CHANNEL_MANAGEMENT_TARGET_REJECTED'
+}
 $plan = [pscustomobject][ordered]@{
     Mode = 'DryRun'
     SiteName = 'GoodShepherd2Test'
@@ -352,6 +455,8 @@ $plan = [pscustomobject][ordered]@{
     PlatformAuthentication = 'WindowsIntegrated;Encrypted;CertificateValidated'
     BackupRequired = $true
     RemoteValidation = 'Pending'
+    TestChannelsRequested = $testChannelsRequested
+    TestSchedulingRequested = [bool]$EnableTestScheduling
 }
 if (-not $Apply -or $WhatIfPreference) { return $plan }
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'GS2_APPLY_REQUIRES_POWERSHELL_7' }
@@ -360,6 +465,7 @@ if (-not $PSCmdlet.ShouldProcess('D365APP01/GoodShepherd2Test:9443', 'Publish an
 $runId = [datetime]::UtcNow.ToString('yyyyMMddTHHmmssZ', [Globalization.CultureInfo]::InvariantCulture) + '-' + [guid]::NewGuid().ToString('N')
 $session = $null
 $crmCredential = $null
+$channelTokenKey = $null
 $phase = 'Publish'
 
 # 純驗證函式的來源只來自本檔固定函式，不接受外部程式碼；遠端與離線測試共用相同拒絕規則。
@@ -372,6 +478,9 @@ $validatorSources = @(
     'function Assert-Gs2Topology {' + ${function:Assert-Gs2Topology}.ToString() + '}'
     'function Assert-Gs2ArchiveName {' + ${function:Assert-Gs2ArchiveName}.ToString() + '}'
     'function Assert-Gs2NoReparse {' + ${function:Assert-Gs2NoReparse}.ToString() + '}'
+    'function Assert-Gs2ChannelTokenKey {' + ${function:Assert-Gs2ChannelTokenKey}.ToString() + '}'
+    'function Get-Gs2UserSecretsPaths {' + ${function:Get-Gs2UserSecretsPaths}.ToString() + '}'
+    'function ConvertFrom-Gs2PrivateSettings {' + ${function:ConvertFrom-Gs2PrivateSettings}.ToString() + '}'
     'function Get-Gs2CrmEnvironment {' + ${function:Get-Gs2CrmEnvironment}.ToString() + '}'
     'function Set-Gs2CrmEnvironment {' + ${function:Set-Gs2CrmEnvironment}.ToString() + '}'
     'function Test-Gs2CrmEnvironmentSnapshot {' + ${function:Test-Gs2CrmEnvironmentSnapshot}.ToString() + '}'
@@ -380,7 +489,8 @@ $validatorSources = @(
 
 $remoteDeployment = {
     param([string]$Stage, [string]$Id, [string]$Thumbprint, [string]$PackageHash, [string[]]$Validators,
-        [Management.Automation.PSCredential]$CrmCredential)
+        [Management.Automation.PSCredential]$CrmCredential, [Security.SecureString]$ChannelTokenKey,
+        [guid]$TestOrganizationId = [guid]::Empty, [bool]$EnableTestScheduling = $false)
     $ErrorActionPreference = 'Stop'
     Set-StrictMode -Version Latest
     # 每次遠端呼叫都重新驗證身分，不能把IP或前一次查詢視為永久授權。
@@ -402,18 +512,37 @@ $remoteDeployment = {
     $release = Join-Path $root ('releases\' + $Id)
     $package = Join-Path $root ('packages\' + $Id + '.zip')
     $record = Join-Path $root ('records\' + $Id + '.json')
-    $backupName = 'GoodShepherd2Test-' + $Id + '-' + $Stage
+    $backupName = $Id + '.json'
+    $privatePaths = Get-Gs2UserSecretsPaths $release
     $appcmd = Join-Path $env:windir 'System32\inetsrv\appcmd.exe'
     $manager = $null
     $lock = $null
     $previous = $null
     $previousCrmEnvironment = $null
+    $candidateEnvironment = $null
+    $candidateSettings = $null
+    $candidateSecretsJson = $null
+    $ownedEnvironmentKeys = @('APPDATA', 'CrmConnection__Username', 'CrmConnection__Password', 'Channels__OrganizationId',
+        'LineChannels__TokenKey', 'Scheduling__OrganizationId')
+    $testChannelsRequested = $TestOrganizationId -ne [guid]::Empty
     $changed = $false
     $committed = $false
     $hasRecord = $false
     $rollback = 'NotRequired'
     $remotePhase = 'Preflight'
-    $recordData = [ordered]@{ RunId=$Id; Backup=$backupName; Phase=$remotePhase; Result='Pending'; Rollback=$rollback }
+    $recordData = [ordered]@{ RunId=$Id; Backup=''; Phase=$remotePhase; Result='Pending'; Rollback=$rollback }
+
+    function Set-Gs2NewAdministrativeOwner {
+        # 只用於本命令獨占新建的受限檔案或目錄；子項的建立者可能是當次管理員個人SID。
+        # 固定Administrators為長期owner，維護會話結束後不把ACL修改權留給帳號本身。
+        param([string]$Path)
+        $acl = Get-Acl -LiteralPath $Path
+        $owner = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
+        if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $owner.Value) {
+            $acl.SetOwner($owner)
+            Set-Acl -LiteralPath $Path -AclObject $acl
+        }
+    }
 
     function Assert-Gs2PrivateDirectoryAcl {
         # 所有權標記不能取代實際ACL；非管理員可寫父目錄時，雜湊後仍可能遭替換，必須拒絕。
@@ -455,17 +584,173 @@ $remoteDeployment = {
         Assert-Gs2PrivateDirectoryAcl $Path
     }
 
-    function Backup-Gs2Iis {
-        # 含前置失敗的備份也計入六十份硬上限，避免拒絕重跑仍持續產生無界備份。
-        param([string]$Name)
-        $backupRoot = Join-Path $env:windir 'System32\inetsrv\backup'
-        Assert-Gs2NoReparse $backupRoot
-        if ((Test-Path -LiteralPath $backupRoot) -and
-            @(Get-ChildItem -LiteralPath $backupRoot -Directory -Filter 'GoodShepherd2Test-*').Count -ge 60) {
-            throw 'GS2_IIS_BACKUP_RETENTION_LIMIT'
+    function Assert-Gs2ProfileAccess {
+        # 工作者只有讀取執行；父目錄拒絕reparse，最內層每個讀取點也核對實際ACL及非目錄型別。
+        # 只接受本站pool的SID；新檔於已保護的目錄內建立，避免先寫明文再收緊權限的窗口。
+        param([string]$Path, [Security.Principal.SecurityIdentifier]$PoolSid, [switch]$Directory, [switch]$Protected)
+        Assert-Gs2NoReparse $Path
+        $item = Get-Item -LiteralPath $Path -Force
+        $acl = Get-Acl -LiteralPath $Path
+        if ($item.PSIsContainer -ne [bool]$Directory -or $acl.AreAccessRulesProtected -ne [bool]$Protected -or
+            $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin @('S-1-5-18', 'S-1-5-32-544')) {
+            throw 'GS2_PRIVATE_PROFILE_OWNER_CONFLICT'
         }
-        & $appcmd add backup $Name *> $null
-        if ($LASTEXITCODE -ne 0) { throw 'GS2_IIS_BACKUP_FAILED' }
+        $actual = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
+        if ($actual.Count -ne 3) { throw 'GS2_PRIVATE_PROFILE_ACL_CONFLICT' }
+        foreach ($sid in @('S-1-5-18', 'S-1-5-32-544', $PoolSid.Value)) {
+            $rights = [Security.AccessControl.FileSystemRights]::FullControl
+            if ($sid -ceq $PoolSid.Value) {
+                $rights = [Security.AccessControl.FileSystemRights]'ReadAndExecute, Synchronize'
+            }
+            $inheritance = [Security.AccessControl.InheritanceFlags]::None
+            if ($Directory) { $inheritance = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit' }
+            $matches = @($actual | Where-Object {
+                $_.IdentityReference.Value -ceq $sid -and $_.FileSystemRights -eq $rights -and
+                $_.AccessControlType -eq 'Allow' -and $_.IsInherited -ne [bool]$Protected -and
+                $_.InheritanceFlags -eq $inheritance -and $_.PropagationFlags -eq 'None'
+            })
+            if ($matches.Count -ne 1) { throw 'GS2_PRIVATE_PROFILE_ACL_CONFLICT' }
+        }
+    }
+
+    function Write-Gs2PrivateText {
+        # 呼叫端是已驗私有目錄的唯一寫入者；只在新版本執行獨占寫入，最多64 KiB。
+        # 成功先flush並關閉，再以嚴格UTF-8讀回；記憶體位元組即時清零，內容不進輸出或例外。
+        param([string]$Path, [string]$Text)
+        Assert-Gs2NoReparse $Path
+        $encoding = [Text.UTF8Encoding]::new($false, $true)
+        if ($Text.Length -lt 1 -or $Text.Length -gt 65536 -or $encoding.GetByteCount($Text) -gt 65536) {
+            throw 'GS2_PRIVATE_FILE_SIZE_REJECTED'
+        }
+        $bytes = $encoding.GetBytes($Text)
+        try {
+            $stream = [IO.File]::Open($Path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+            try { $stream.Write($bytes, 0, $bytes.Length); $stream.Flush($true) }
+            finally { $stream.Dispose() }
+            Set-Gs2NewAdministrativeOwner $Path
+            if ((Get-Item -LiteralPath $Path).Length -ne $bytes.Length -or [IO.File]::ReadAllText($Path, $encoding) -cne $Text) {
+                throw 'GS2_PRIVATE_FILE_READBACK_FAILED'
+            }
+        }
+        finally { [Array]::Clear($bytes, 0, $bytes.Length) }
+    }
+
+    function Read-Gs2PrivateProfile {
+        # 只讀由先前本站release推導的路徑；不接受外部設定檔。全鏈核驗後才讀有界UTF-8。
+        param($Paths, [Security.Principal.SecurityIdentifier]$PoolSid)
+        Assert-Gs2ProfileAccess $Paths.AppData $PoolSid -Directory -Protected
+        $directory = [IO.Path]::GetDirectoryName($Paths.File)
+        while ($directory -ine $Paths.AppData) {
+            if ([string]::IsNullOrEmpty($directory) -or -not $directory.StartsWith($Paths.AppData + '\', [StringComparison]::OrdinalIgnoreCase)) {
+                throw 'GS2_PRIVATE_RELEASE_PATH_INVALID'
+            }
+            Assert-Gs2ProfileAccess $directory $PoolSid -Directory
+            $directory = [IO.Path]::GetDirectoryName($directory)
+        }
+        Assert-Gs2ProfileAccess $Paths.File $PoolSid
+        $size = (Get-Item -LiteralPath $Paths.File).Length
+        if ($size -lt 2 -or $size -gt 65536) { throw 'GS2_PRIVATE_FILE_SIZE_REJECTED' }
+        return [IO.File]::ReadAllText($Paths.File, [Text.UTF8Encoding]::new($false, $true))
+    }
+
+    function Initialize-Gs2PrivateProfile {
+        # APPDATA為不可變版本；集區沒有寫文件、修改ACL或修改其他版本的權限。
+        # 中途失敗保留未啟用候選在受限目錄供查核；部署鎖與保留上限限制累積，回復按舊指標。
+        param($Paths, [Security.Principal.SecurityIdentifier]$PoolSid, [string]$Json)
+        if (Test-Path -LiteralPath $Paths.AppData) { throw 'GS2_PRIVATE_PROFILE_ALREADY_EXISTS' }
+        New-Gs2PrivateDirectory $Paths.AppData
+        $acl = Get-Acl -LiteralPath $Paths.AppData
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+            $PoolSid, [Security.AccessControl.FileSystemRights]::ReadAndExecute,
+            [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit',
+            [Security.AccessControl.PropagationFlags]::None, [Security.AccessControl.AccessControlType]::Allow))
+        Set-Acl -LiteralPath $Paths.AppData -AclObject $acl
+        Assert-Gs2ProfileAccess $Paths.AppData $PoolSid -Directory -Protected
+        $directory = $Paths.AppData
+        foreach ($name in @('Microsoft', 'UserSecrets', 'SpeechMessage.GoodShepherd2.Web')) {
+            $directory = Join-Path $directory $name
+            [IO.Directory]::CreateDirectory($directory) | Out-Null
+            Set-Gs2NewAdministrativeOwner $directory
+            Assert-Gs2ProfileAccess $directory $PoolSid -Directory
+        }
+        Write-Gs2PrivateText $Paths.File $Json
+        if ((Read-Gs2PrivateProfile $Paths $PoolSid) -cne $Json) { throw 'GS2_PRIVATE_PROFILE_READBACK_FAILED' }
+    }
+
+    function Backup-Gs2Iis {
+        # 只保存本工具會變動的本站IIS設定與原執行狀態，包含舊環境鍵的存在性。
+        # 系統與管理員才可讀；可能含既有CRM環境值，故不使用全機原生備份，也不把路徑內容混入公開紀錄。
+        param([Collections.IDictionary]$State, [hashtable]$Environment, [string]$AnonymousUserName)
+        $snapshot = [ordered]@{ RunId=$Id; Previous=$State; PoolEnvironment=$Environment; AnonymousUserName=$AnonymousUserName }
+        $path = Join-Path $root ('iis-snapshots\' + $backupName)
+        Write-Gs2PrivateText $path (($snapshot | ConvertTo-Json -Depth 5 -Compress) + [char]13 + [char]10)
+        $acl = Get-Acl -LiteralPath $path
+        $rules = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
+        if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne 'S-1-5-32-544' -or $rules.Count -ne 2) {
+            throw 'GS2_PRIVATE_SNAPSHOT_ACL_CONFLICT'
+        }
+        foreach ($sid in @('S-1-5-18', 'S-1-5-32-544')) {
+            if (@($rules | Where-Object { $_.IdentityReference.Value -eq $sid -and $_.IsInherited -and
+                $_.AccessControlType -eq 'Allow' -and $_.FileSystemRights -eq 'FullControl' }).Count -ne 1) {
+                throw 'GS2_PRIVATE_SNAPSHOT_ACL_CONFLICT'
+            }
+        }
+    }
+
+    function Assert-Gs2EnvironmentSources {
+        # ASP.NET Core的環境設定可覆寫User Secrets；拒絕機器／IIS預設的相同鍵及其他拼法。
+        # 機器APPDATA不含本站設定，由本池固定覆寫；其他鍵只核對名稱，不輸出任何值。
+        param($Manager, $Pool)
+        $defaultKeys = @($Manager.ApplicationPoolDefaults.GetCollection('environmentVariables') | ForEach-Object { [string]$_['name'] })
+        $machineKeys = @([Environment]::GetEnvironmentVariables('Machine').Keys)
+        foreach ($name in ($defaultKeys + $machineKeys)) {
+            $normalized = ($name -replace '^(ASPNETCORE_|DOTNET_)', '').Replace(':', '__')
+            if ($normalized -ne 'APPDATA' -and $normalized -in $ownedEnvironmentKeys) { throw 'GS2_INHERITED_CONFIGURATION_CONFLICT' }
+        }
+        if ($null -ne $Pool) {
+            foreach ($entry in $Pool.GetCollection('environmentVariables')) {
+                $name = [string]$entry['name']
+                $normalized = ($name -replace '^(ASPNETCORE_|DOTNET_)', '').Replace(':', '__')
+                if ($normalized -in $ownedEnvironmentKeys -and $name -notin $ownedEnvironmentKeys) {
+                    throw 'GS2_POOL_CONFIGURATION_ALIAS_CONFLICT'
+                }
+            }
+        }
+    }
+
+    function Get-Gs2ProfileCandidate {
+        # 預設重跑只從已驗本站上一版保留目錄與排程。若新交接的組織和已保存的不同，拒絕拼接。
+        # CRM帳密本次固定由部署User Secrets提供；不沿用IIS舊值或提升其他pool權限。
+        param([string]$PreviousRelease, [hashtable]$Environment, [Security.Principal.NTAccount]$PoolAccount)
+        $candidate = @{}
+        try {
+            if ($Environment.ContainsKey('APPDATA')) {
+                if ([string]::IsNullOrEmpty($PreviousRelease)) { throw 'GS2_PREVIOUS_PROFILE_WITHOUT_RELEASE' }
+                $priorPaths = Get-Gs2UserSecretsPaths $PreviousRelease
+                if ($Environment.APPDATA -cne $priorPaths.AppData -or $Environment.Count -ne 1) {
+                    throw 'GS2_PREVIOUS_PROFILE_SOURCE_CONFLICT'
+                }
+                $candidate = ConvertFrom-Gs2PrivateSettings (Read-Gs2PrivateProfile $priorPaths (
+                    $PoolAccount.Translate([Security.Principal.SecurityIdentifier])))
+            }
+            elseif ($Environment.ContainsKey('Channels__OrganizationId') -or $Environment.ContainsKey('LineChannels__TokenKey') -or
+                $Environment.ContainsKey('Scheduling__OrganizationId')) {
+                throw 'GS2_LEGACY_CHANNEL_CONFIGURATION_CONFLICT'
+            }
+            $candidate['CrmConnection:Username'] = $CrmCredential.UserName
+            $candidate['CrmConnection:Password'] = $CrmCredential.GetNetworkCredential().Password
+            if ($testChannelsRequested) {
+                $idText = $TestOrganizationId.ToString('D')
+                if ($candidate.ContainsKey('Channels:OrganizationId') -and $candidate['Channels:OrganizationId'] -cne $idText) {
+                    throw 'GS2_TEST_ORGANIZATION_CHANGE_REJECTED'
+                }
+                $candidate['Channels:OrganizationId'] = $idText
+                $candidate['LineChannels:TokenKey'] = [Net.NetworkCredential]::new('', $ChannelTokenKey).Password
+            }
+            if ($EnableTestScheduling) { $candidate['Scheduling:OrganizationId'] = $TestOrganizationId.ToString('D') }
+            return $candidate
+        }
+        catch { $candidate.Clear(); throw }
     }
 
     function Get-Gs2Topology {
@@ -568,6 +853,9 @@ $remoteDeployment = {
     }
 
     try {
+        if ($testChannelsRequested -ne ($null -ne $ChannelTokenKey) -or
+            ($EnableTestScheduling -and -not $testChannelsRequested) -or
+            ($Stage -eq 'Prepare' -and $testChannelsRequested)) { throw 'GS2_TEST_CHANNEL_INPUT_REJECTED' }
         Assert-Gs2NoReparse $root
         if (-not (Test-Path -LiteralPath $appcmd -PathType Leaf)) { throw 'GS2_IIS_NOT_INSTALLED' }
         Add-Type -Path (Join-Path $env:windir 'System32\inetsrv\Microsoft.Web.Administration.dll')
@@ -591,7 +879,7 @@ $remoteDeployment = {
                 throw 'GS2_ROOT_OWNERSHIP_CONFLICT'
             }
         }
-        # 封閉證據根與獨占鎖不變更IIS；備份成功之前不允許上傳或切換站台。
+        # 封閉證據根與獨占鎖不變更IIS；上傳前保留槽位，切換前才保存最新的本站回復快照。
         New-Gs2PrivateDirectory $root
         if (-not (Test-Path -LiteralPath $marker)) {
             $markerStream = [IO.File]::Open($marker, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
@@ -602,22 +890,23 @@ $remoteDeployment = {
             }
             finally { $markerStream.Dispose() }
         }
-        foreach ($name in @('releases', 'packages', 'records')) { New-Gs2PrivateDirectory (Join-Path $root $name) }
+        foreach ($name in @('releases', 'packages', 'records', 'private-profiles', 'iis-snapshots')) {
+            New-Gs2PrivateDirectory (Join-Path $root $name)
+        }
         Assert-Gs2NoReparse (Join-Path $root 'deployment.lock')
         $lock = [IO.File]::Open((Join-Path $root 'deployment.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
-        foreach ($name in @('releases', 'packages', 'records')) {
-            $retained = @(Get-ChildItem -LiteralPath (Join-Path $root $name) -Force).Count
+        foreach ($name in @('releases', 'packages', 'records', 'private-profiles', 'iis-snapshots')) {
+            $retained = @(Get-ChildItem -LiteralPath (Join-Path $root $name) -Force | Select-Object -First 21).Count
             if ($retained -gt 20 -or ($Stage -eq 'Prepare' -and $retained -ge 20)) { throw 'GS2_RETENTION_LIMIT_ARCHIVE_EVIDENCE_FIRST' }
         }
         if ($Stage -eq 'Prepare') {
             if ((Test-Path -LiteralPath $package) -or (Test-Path -LiteralPath $record)) { throw 'GS2_PACKAGE_ALREADY_EXISTS' }
-            Backup-Gs2Iis $backupName
             # 鎖內先保留記錄槽再允許上傳，並行Prepare也不能超過二十次證據上限。
             $recordData.Phase = 'Prepared'
             $recordData.Result = 'PendingTransfer'
             Write-Gs2Record $recordData
             $hasRecord = $true
-            return [pscustomobject]@{ PackagePath=$package; Backup=$backupName }
+            return [pscustomobject]@{ PackagePath=$package }
         }
         Assert-Gs2NoReparse $record
         if (-not (Test-Path -LiteralPath $record -PathType Leaf) -or (Get-Item -LiteralPath $record).Length -gt 4096) {
@@ -628,13 +917,12 @@ $remoteDeployment = {
             throw 'GS2_DEPLOYMENT_RESERVATION_INVALID'
         }
         $hasRecord = $true
-        Backup-Gs2Iis $backupName
         $remotePhase = 'Package'
         Assert-Gs2NoReparse $package
         if ($PackageHash -cnotmatch '^[A-Fa-f0-9]{64}$' -or
             -not (Test-Path -LiteralPath $package -PathType Leaf) -or
             (Get-Item -LiteralPath $package).Length -gt 536870912 -or
-            (Test-Path -LiteralPath $release)) { throw 'GS2_PACKAGE_REJECTED' }
+            (Test-Path -LiteralPath $release) -or (Test-Path -LiteralPath $privatePaths.AppData)) { throw 'GS2_PACKAGE_REJECTED' }
         Add-Type -AssemblyName System.IO.Compression
         $archiveStream = [IO.File]::Open($package, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
         try {
@@ -715,12 +1003,23 @@ $remoteDeployment = {
             $previous.PoolStarted = $pool.State.ToString() -eq 'Started'
             $previous.PoolAutoStart = $pool.AutoStart
         }
+        $poolAccount = [Security.Principal.NTAccount]::new('IIS APPPOOL\GoodShepherd2Test')
+        Assert-Gs2EnvironmentSources $manager $pool
+        $previousCrmEnvironment = @{}
+        if ($null -ne $pool) {
+            $previousCrmEnvironment = Get-Gs2CrmEnvironment ($pool.GetCollection('environmentVariables')) -Names $ownedEnvironmentKeys
+        }
+        $candidateSettings = Get-Gs2ProfileCandidate $previous.PhysicalPath $previousCrmEnvironment $poolAccount
+        $candidateSecretsJson = ($candidateSettings | ConvertTo-Json -Depth 3 -Compress) + [char]13 + [char]10
+        $candidateSettings.Clear()
+        $candidateSettings = ConvertFrom-Gs2PrivateSettings $candidateSecretsJson
+        $candidateSettings.Clear()
+        $candidateSettings = $null
         $recordData.Previous = $previous
         $recordData.PackageSha256 = $PackageHash
         $recordData.Phase = 'BeforeSwitch'
-        Write-Gs2Record $recordData
-        Backup-Gs2Iis ($backupName + '-BeforeSwitch')
-        $recordData.Backup = $backupName + '-BeforeSwitch'
+        Backup-Gs2Iis $previous $previousCrmEnvironment ''
+        $recordData.Backup = 'iis-snapshots\' + $backupName
         Write-Gs2Record $recordData
         $changed = $true
         if ($null -ne $site -and $site.State.ToString() -ne 'Stopped') { $site.Stop() | Out-Null }
@@ -734,16 +1033,11 @@ $remoteDeployment = {
             $pool.ProcessModel.IdentityType = 4
         }
         $pool.AutoStart = $false
-        # IIS集區環境由專用worker在啟動時繼承；不是部署操作者的User Secrets或通用IIS帳號。
-        # 舊值不能放入recordData；回復時只還原這兩鍵，不覆蓋其他管理設定。
-        $crmVariables = $pool.GetCollection('environmentVariables')
-        $previousCrmEnvironment = Get-Gs2CrmEnvironment $crmVariables
-        $candidateEnvironment = @{
-            CrmConnection__Username = $CrmCredential.UserName
-            CrmConnection__Password = $CrmCredential.GetNetworkCredential().Password
-        }
-        try { Set-Gs2CrmEnvironment $crmVariables $candidateEnvironment }
-        finally { $candidateEnvironment.Clear(); $candidateEnvironment = $null }
+        # IIS僅記錄本站APPDATA路徑；舊環境鍵一併移除，以免覆寫已驗的User Secrets。
+        # 只有停止且已排空的本池才能切換，回復使用先前精確鍵集合，與其他站台無關。
+        $candidateEnvironment = @{}
+        $candidateEnvironment['APPDATA'] = $privatePaths.AppData
+        Set-Gs2CrmEnvironment ($pool.GetCollection('environmentVariables')) $candidateEnvironment -Names $ownedEnvironmentKeys
         if ($null -eq $site) {
             $site = $manager.Sites.Add('GoodShepherd2Test', 'https', '*:9443:gs2-test.speechmessage.com.tw', $release)
         }
@@ -759,10 +1053,11 @@ $remoteDeployment = {
         $anonymous.SetAttributeValue('userName', '')
         $manager.CommitChanges()
         $committed = $true
-        $poolAccount = [Security.Principal.NTAccount]::new('IIS APPPOOL\GoodShepherd2Test')
+        $poolSid = $poolAccount.Translate([Security.Principal.SecurityIdentifier])
+        Initialize-Gs2PrivateProfile $privatePaths $poolSid $candidateSecretsJson
         $releaseAcl = Get-Acl -LiteralPath $release
         $releaseAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
-            $poolAccount, [Security.AccessControl.FileSystemRights]::ReadAndExecute,
+            $poolSid, [Security.AccessControl.FileSystemRights]::ReadAndExecute,
             [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit',
             [Security.AccessControl.PropagationFlags]::None, [Security.AccessControl.AccessControlType]::Allow))
         Set-Acl -LiteralPath $release -AclObject $releaseAcl
@@ -771,7 +1066,7 @@ $remoteDeployment = {
         New-Gs2PrivateDirectory $logs
         $logsAcl = Get-Acl -LiteralPath $logs
         $logsAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
-            $poolAccount, [Security.AccessControl.FileSystemRights]::Modify,
+            $poolSid, [Security.AccessControl.FileSystemRights]::Modify,
             [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit',
             [Security.AccessControl.PropagationFlags]::None, [Security.AccessControl.AccessControlType]::Allow))
         Set-Acl -LiteralPath $logs -AclObject $logsAcl
@@ -787,6 +1082,14 @@ $remoteDeployment = {
             $site.Applications['/'].VirtualDirectories['/'].PhysicalPath -ine $release -or
             $site.State.ToString() -ne 'Stopped' -or $pool.State.ToString() -ne 'Stopped' -or
             $pool.WorkerProcesses.Count -ne 0) { throw 'GS2_ACTIVATION_OWNERSHIP_OR_STATE_CONFLICT' }
+        Assert-Gs2EnvironmentSources $manager $pool
+        if (-not (Test-Gs2CrmEnvironmentSnapshot ($pool.GetCollection('environmentVariables')) $candidateEnvironment -Names $ownedEnvironmentKeys) -or
+            (Read-Gs2PrivateProfile $privatePaths $poolSid) -cne $candidateSecretsJson) {
+            throw 'GS2_TEST_POOL_ENVIRONMENT_NOT_PERSISTED'
+        }
+        $candidateEnvironment.Clear()
+        $candidateEnvironment = $null
+        $candidateSecretsJson = $null
         $pool.AutoStart = $true
         $site.ServerAutoStart = $true
         $manager.CommitChanges()
@@ -838,7 +1141,7 @@ $remoteDeployment = {
                     if ($previous.PoolExists -and
                         ([bool]$pool.AutoStart -ne [bool]$previous.PoolAutoStart -or
                          ($null -ne $previousCrmEnvironment -and
-                          -not (Test-Gs2CrmEnvironmentSnapshot ($pool.GetCollection('environmentVariables')) $previousCrmEnvironment)))) {
+                          -not (Test-Gs2CrmEnvironmentSnapshot ($pool.GetCollection('environmentVariables')) $previousCrmEnvironment -Names $ownedEnvironmentKeys)))) {
                         throw 'GS2_ROLLBACK_UNCOMMITTED_POOL_CONFIGURATION_CONFLICT'
                     }
                     if (-not $previous.SiteExists -and -not $previous.PoolExists) {
@@ -902,7 +1205,7 @@ $remoteDeployment = {
                 if ($null -ne $pool) {
                     $pool.AutoStart = $previous.PoolAutoStart
                     if ($null -ne $previousCrmEnvironment) {
-                        Set-Gs2CrmEnvironment ($pool.GetCollection('environmentVariables')) $previousCrmEnvironment
+                        Set-Gs2CrmEnvironment ($pool.GetCollection('environmentVariables')) $previousCrmEnvironment -Names $ownedEnvironmentKeys
                     }
                 }
                 $manager.CommitChanges()
@@ -924,7 +1227,7 @@ $remoteDeployment = {
                         throw 'GS2_ROLLBACK_COMMITTED_CONFIGURATION_CONFLICT'
                     }
                     if ($null -ne $previousCrmEnvironment -and
-                        -not (Test-Gs2CrmEnvironmentSnapshot ($pool.GetCollection('environmentVariables')) $previousCrmEnvironment)) {
+                        -not (Test-Gs2CrmEnvironmentSnapshot ($pool.GetCollection('environmentVariables')) $previousCrmEnvironment -Names $ownedEnvironmentKeys)) {
                         throw 'GS2_ROLLBACK_COMMITTED_POOL_ENVIRONMENT_CONFLICT'
                     }
                     # 到此已證明舊組態持久化。啟動是獨立階段，失敗不得回報完整恢復。
@@ -958,7 +1261,7 @@ $remoteDeployment = {
                         throw 'GS2_ROLLBACK_NEW_SITE_STOPPED_STATE_CONFLICT'
                     }
                     if ($null -ne $previousCrmEnvironment -and
-                        -not (Test-Gs2CrmEnvironmentSnapshot ($pool.GetCollection('environmentVariables')) $previousCrmEnvironment)) {
+                        -not (Test-Gs2CrmEnvironmentSnapshot ($pool.GetCollection('environmentVariables')) $previousCrmEnvironment -Names $ownedEnvironmentKeys)) {
                         throw 'GS2_ROLLBACK_NEW_SITE_POOL_ENVIRONMENT_CONFLICT'
                     }
                     $rollback = 'PreviousConfigurationRestoredActivationIncomplete'
@@ -996,6 +1299,10 @@ $remoteDeployment = {
         throw ('GS2_REMOTE_FAILED phase=' + $remotePhase + ' run=' + $Id + ' rollback=' + $rollback + ' type=' + $failureType)
     }
     finally {
+        if ($null -ne $candidateEnvironment) { $candidateEnvironment.Clear() }
+        if ($null -ne $candidateSettings) { $candidateSettings.Clear() }
+        $candidateSecretsJson = $null
+        if ($null -ne $ChannelTokenKey) { $ChannelTokenKey.Dispose() }
         if ($null -ne $previousCrmEnvironment) { $previousCrmEnvironment.Clear(); $previousCrmEnvironment = $null }
         if ($null -ne $CrmCredential) { $CrmCredential.Password.Dispose(); $CrmCredential = $null }
         try { if ($null -ne $manager) { $manager.Dispose() } }
@@ -1014,6 +1321,7 @@ try {
     try {
         $secretSettings = [IO.File]::ReadAllText($secretPath, [Text.UTF8Encoding]::new($false, $true)) | ConvertFrom-Json
         $crmCredential = Get-Gs2CrmCredential $secretSettings $CrmServerUrl
+        if ($testChannelsRequested) { $channelTokenKey = Get-Gs2ChannelTokenKey $secretSettings $CrmServerUrl }
     }
     finally { $secretSettings = $null }
     $phase = 'Publish'
@@ -1144,7 +1452,7 @@ try {
     $phase = 'Transfer'
     Copy-Item -LiteralPath $archivePath -Destination $prepared.PackagePath -ToSession $session -ErrorAction Stop
     $phase = 'Commit'
-    $result = Invoke-Command -Session $session -ScriptBlock $remoteDeployment -ArgumentList @('Commit', $runId, $CertificateThumbprint, $packageHash, $validatorSources, $crmCredential) -ErrorAction Stop
+    $result = Invoke-Command -Session $session -ScriptBlock $remoteDeployment -ArgumentList @('Commit', $runId, $CertificateThumbprint, $packageHash, $validatorSources, $crmCredential, $channelTokenKey, $TestOrganizationId, [bool]$EnableTestScheduling) -ErrorAction Stop
     $plan.Mode = 'Applied'
     $plan.RemoteValidation = 'LivenessPassed;ReadinessNotChecked'
     $plan | Add-Member -NotePropertyName Deployment -NotePropertyValue $result
@@ -1157,6 +1465,7 @@ catch {
 finally {
     try { if ($null -ne $session) { Remove-PSSession -Session $session -ErrorAction Stop } }
     finally {
+        if ($null -ne $channelTokenKey) { $channelTokenKey.Dispose() }
         if ($null -ne $crmCredential) { $crmCredential.Password.Dispose(); $crmCredential = $null }
     }
 }

@@ -7,8 +7,9 @@
 使用Encrypt=Strict和固定ServerCertificate公鑰釘選的契約，並不代表任何實機結果。
 另以公開LIFF映射驗證部署不遺失已核定的三項識別，只白名單複製純值，缺項、錯型別、
 未知鍵與app/login不符都拒絕；候選與來源不共用可變物件，不讀User Secrets或LINE。
-另以合成CRM帳密驗證只取用精確組織、不回退舊組織；集合替身驗證專用集區環境的兩鍵
-更新與精準回復，其他鍵保持不變且不輸出帳密。替身不代表IIS實際保存或worker繼承成功。
+另以合成CRM帳密驗證只取用精確組織；私有JSON測試覆蓋成對目錄鍵、排程同組織與可維護的
+非公開路徑，例行部署保留上一版設定。對已提交快照注入錯誤指標、環境覆寫及不符的檔案讀回，
+必須阻止啟動。回復測試證明上一版APPDATA及未受管環境鍵精準保留。所有秘密皆合成。
 提交生命週期案例直接執行部署切換與失敗回復片段，讓合成IIS物件在Commit後拒絕再次修改，
 涵蓋既有站台回復、未提交首次安裝候選不得落盤、既有集區AutoStart與啟動故障排空；
 保護切換及回復都先釋放舊快照、重新核驗目標再啟動，不冒稱設定或原狀已恢復。
@@ -34,7 +35,7 @@ $tokens = $null
 $parseErrors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($runnerPath, [ref]$tokens, [ref]$parseErrors)
 if ($parseErrors.Count -ne 0) { throw 'Deployment parser failed.' }
-foreach ($name in @('Select-Gs2Certificate', 'Assert-Gs2Topology', 'Assert-Gs2ArchiveName', 'Assert-Gs2CrmUrl', 'Get-Gs2CrmEnvironment', 'Test-Gs2CrmEnvironmentSnapshot', 'Get-Gs2PlatformConnectionString', 'New-Gs2DevelopmentSettings')) {
+foreach ($name in @('Select-Gs2Certificate', 'Assert-Gs2Topology', 'Assert-Gs2ArchiveName', 'Assert-Gs2CrmUrl', 'Get-Gs2CrmEnvironment', 'Set-Gs2CrmEnvironment', 'Test-Gs2CrmEnvironmentSnapshot', 'Get-Gs2PlatformConnectionString', 'New-Gs2DevelopmentSettings')) {
     $definition = $ast.Find({
         param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
@@ -179,6 +180,18 @@ $cases = [ordered]@{
         $release = 'C:\inetpub\GoodShepherd2Test\releases\20261126T000000Z-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
         $owners = [Collections.Generic.List[object]]::new()
         $savedAuto = @{ Pool=$false; Site=$false }
+        $ownedEnvironmentKeys = @('APPDATA', 'CrmConnection__Username', 'CrmConnection__Password', 'Channels__OrganizationId',
+            'LineChannels__TokenKey', 'Scheduling__OrganizationId')
+        $privatePaths = [pscustomobject]@{ AppData='synthetic-profile' }
+        $poolAccount = [pscustomobject]@{ Value='IIS APPPOOL\GoodShepherd2Test' }
+        $poolAccount | Add-Member ScriptMethod Translate { param($Type) [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545') }
+        $configuration = @(@{ name='APPDATA'; value=$privatePaths.AppData })
+        $candidateEnvironment = @{ APPDATA=$privatePaths.AppData }
+        $candidateSecretsJson = '{"fixture":"expected"}'
+        $persistedJson = $candidateSecretsJson
+        function Initialize-Gs2PrivateProfile { param($Paths,$PoolSid,$Json) Assert-Condition ($Paths -eq $privatePaths) }
+        function Read-Gs2PrivateProfile { param($Paths,$PoolSid) return $persistedJson }
+        function Assert-Gs2EnvironmentSources { param($Manager,$Pool) Assert-Condition (-not $Manager.Disposed) }
         function New-ActivationManagerFixture {
             # Commit後的組態只能讀；替身重現實機第二輪的失效快照，不建立站台或檔案。
             $poolFixture = [pscustomobject]@{ Committed=$false; AutoValue=$savedAuto.Pool; State='Stopped'; WorkerProcesses=@() }
@@ -188,6 +201,12 @@ $cases = [ordered]@{
                 $this.AutoValue = $value
             }
             $poolFixture | Add-Member ScriptMethod Start { $this.State='Started' }
+            $poolFixture | Add-Member NoteProperty DeploymentEnvironment $configuration
+            $poolFixture | Add-Member ScriptMethod GetCollection {
+                param($name)
+                if ($name -cne 'environmentVariables') { throw 'UNEXPECTED_COLLECTION' }
+                return $this.DeploymentEnvironment
+            }
             $siteFixture = [pscustomobject]@{
                 Committed=$false; AutoValue=$savedAuto.Site; State='Stopped'
                 Applications=@{ '/'=@{ VirtualDirectories=@{ '/'=@{ PhysicalPath=$release } } } }
@@ -243,6 +262,31 @@ $cases = [ordered]@{
             Assert-Condition ($pool.State -ceq 'Started' -and $site.State -ceq 'Started')
             Assert-Condition ($pool.AutoStart -and $site.ServerAutoStart)
             Assert-Condition ($owners.Count -gt 1 -and $owners[0].Disposed)
+
+            # 直接重跑真正啟用片段；錯誤指標、殘留覆寫與讀回不符，各自必須阻止AutoStart與執行期啟動。
+            foreach ($fault in @('Pointer', 'Override', 'Readback')) {
+                $savedAuto.Pool = $false
+                $savedAuto.Site = $false
+                $candidateEnvironment = @{ APPDATA=$privatePaths.AppData }
+                $candidateSecretsJson = '{"fixture":"expected"}'
+                $persistedJson = $candidateSecretsJson
+                $configuration = @(@{ name='APPDATA'; value=$privatePaths.AppData })
+                switch ($fault) {
+                    'Pointer' { $configuration[0].value = 'wrong-profile' }
+                    'Override' { $configuration += @{ name='LineChannels__TokenKey'; value='synthetic-legacy' } }
+                    'Readback' { $persistedJson = '{"fixture":"different"}' }
+                }
+                $manager = New-ActivationManagerFixture
+                $pool = $manager.ApplicationPools['GoodShepherd2Test']
+                $site = $manager.Sites['GoodShepherd2Test']
+                $failure = $null
+                try { . ([scriptblock]::Create($source.Substring($start, $end - $start))) }
+                catch { $failure = $_.Exception.Message }
+                Assert-Condition ($failure -ceq 'GS2_TEST_POOL_ENVIRONMENT_NOT_PERSISTED')
+                Assert-Condition (-not $savedAuto.Pool -and -not $savedAuto.Site)
+                Assert-Condition ($pool.State -ceq 'Stopped' -and $site.State -ceq 'Stopped')
+                $candidateEnvironment.Clear()
+            }
         }
         finally {
             foreach ($owner in $owners) { $owner.Dispose() }
@@ -275,9 +319,13 @@ $cases = [ordered]@{
             CertificateHash=[byte[]]@(1,2,3); CertificateStoreName='My'
             SiteAutoStart=$true; PoolAutoStart=$true
             FailPoolStart=$failPoolStart
+            Environment=[Collections.ArrayList]::new()
         }
         $iis = $script:rollbackFixtureState
         $events = $iis.Events
+        Add-Member -InputObject $iis.Environment -MemberType ScriptMethod -Name CreateElement -Value { param($Kind) return @{} }
+        $iis.Environment.Add(@{ name='APPDATA'; value='candidate-profile' }) | Out-Null
+        $iis.Environment.Add(@{ name='Unrelated'; value='retain' }) | Out-Null
         function New-RollbackManagerFixture {
             $managerNumber = $script:rollbackFixtureState.Managers.Count + 1
             $virtualDirectory = [pscustomobject]@{}
@@ -301,6 +349,11 @@ $cases = [ordered]@{
                 $script:rollbackFixtureState.SiteState='Started'; $script:rollbackFixtureState.Events.Add('site.start')
             }
             $pool = [pscustomobject]@{ ManagerNumber=$managerNumber; WorkerProcesses=@() }
+            $pool | Add-Member ScriptMethod GetCollection {
+                param($Name)
+                if ($Name -cne 'environmentVariables') { throw 'UNEXPECTED_COLLECTION' }
+                return ,$script:rollbackFixtureState.Environment
+            }
             $pool | Add-Member ScriptProperty AutoStart { [bool]$script:rollbackFixtureState.PoolAutoStart } { param($value) if ($script:rollbackFixtureState.CommittedManagers.Contains($this.ManagerNumber)) { throw 'COMMITTED_CONFIGURATION_IS_READ_ONLY' }; $script:rollbackFixtureState.PoolAutoStart=[bool]$value }
             $pool | Add-Member ScriptProperty State {
                 if ($script:rollbackFixtureState.CommittedManagers.Contains($this.ManagerNumber)) { throw 'COMMITTED_CONFIGURATION_IS_READ_ONLY' }
@@ -331,7 +384,6 @@ $cases = [ordered]@{
         }
         function Get-Gs2Topology { param($Manager) if ($Manager.Disposed) { throw 'DISPOSED_MANAGER_USED' } }
         function Wait-Gs2PoolStopped { if ($script:rollbackFixtureState.PoolState -cne 'Stopped') { throw 'POOL_NOT_DRAINED' } }
-        function Set-Gs2CrmEnvironment { param($Variables,$Values) }
 
         $manager = New-RollbackManagerFixture
         $site = $manager.Sites['GoodShepherd2Test']
@@ -339,7 +391,9 @@ $cases = [ordered]@{
         $changed = $true
         $committed = $true
         $release = $iis.SitePath
-        $previousCrmEnvironment = $null
+        $previousCrmEnvironment = @{ APPDATA='previous-profile' }
+        $ownedEnvironmentKeys = @('APPDATA','CrmConnection__Username','CrmConnection__Password','Channels__OrganizationId',
+            'LineChannels__TokenKey','Scheduling__OrganizationId')
         $previousPath = 'C:\inetpub\GoodShepherd2Test\releases\20261126T000000Z-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
         $previous = [ordered]@{
             SiteExists=$true; PoolExists=$true; SiteStarted=$true; PoolStarted=$true
@@ -357,6 +411,8 @@ $cases = [ordered]@{
         try {
             Assert-Condition ($remoteFailure -match ('rollback=' + $expectedRollback))
             Assert-Condition ($iis.SitePath -ceq $previousPath)
+            Assert-Condition (($iis.Environment | Where-Object name -CEQ 'APPDATA').value -ceq 'previous-profile')
+            Assert-Condition (($iis.Environment | Where-Object name -CEQ 'Unrelated').value -ceq 'retain')
             if ($failPoolStart) {
                 Assert-Condition ($iis.SiteState -ceq 'Stopped' -and $iis.PoolState -ceq 'Stopped')
             }
@@ -478,6 +534,7 @@ $cases = [ordered]@{
         $changed=$true; $committed=$false; $release='C:\inetpub\GoodShepherd2Test\releases\synthetic-release'
         $previous=[ordered]@{SiteExists=$false;PoolExists=$true;SiteStarted=$false;PoolStarted=$true;PhysicalPath='';Certificate='';Store='My';SiteAutoStart=$false;PoolAutoStart=$true;SiteId=0}
         $previousCrmEnvironment=@{}; $hasRecord=$false
+        $ownedEnvironmentKeys=@('CrmConnection__Username', 'CrmConnection__Password')
         $recordData=[ordered]@{RunId='fixture';Phase='BeforeSwitch';Result='Pending';Rollback='Failed'}
         $remotePhase='BeforeSwitch'; $id='20261127T000000Z-ffffffffffffffffffffffffffffffff'; $failureType=''; $failureLine=0
         $remoteFailure=''
@@ -549,6 +606,7 @@ $cases = [ordered]@{
         $changed=$true; $committed=$true; $release=$script:newSiteRollbackState.SitePath
         $previous=[ordered]@{ SiteExists=$false; PoolExists=$true; SiteStarted=$false; PoolStarted=$true; PhysicalPath=''; Certificate=''; Store='My'; SiteAutoStart=$false; PoolAutoStart=$true; SiteId=0 }
         $previousCrmEnvironment=@{}; $hasRecord=$false
+        $ownedEnvironmentKeys=@('CrmConnection__Username', 'CrmConnection__Password')
         $recordData=[ordered]@{ RunId='fixture'; Phase='Liveness'; Result='Pending'; Rollback='Failed' }
         $remotePhase='Liveness'; $id='20261127T000000Z-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'; $failureType=''; $failureLine=0
         $remoteFailure=''
@@ -636,12 +694,203 @@ $cases = [ordered]@{
         Assert-Condition (($variables | Where-Object { $_.name -ceq 'CrmConnection__Username' }).value -ceq 'old-service')
         Assert-Condition (($variables | Where-Object { $_.name -ceq 'Unrelated' }).value -ceq 'unchanged')
     }
+    ChannelTokenKey_ExactTestOrganizationAndCanonicalOnly = {
+        foreach ($name in @('Assert-Gs2ChannelTokenKey', 'Get-Gs2ChannelTokenKey')) {
+            $definition = $ast.Find({
+                param($node)
+                $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name
+            }, $true)
+            Assert-Condition ($null -ne $definition)
+            . ([scriptblock]::Create($definition.Extent.Text))
+        }
+        $url = 'https://goodshepherd20.speechmessage.com.tw/XRMServices/2011/Organization.svc'
+        $key = [Convert]::ToBase64String([byte[]](1..64))
+        $settings = [pscustomobject]@{
+            'Deployment:Organizations:goodshepherd20:OrganizationUrl' = $url
+            'Deployment:Organizations:goodshepherd20:TokenKey' = $key
+            'Deployment:Organizations:goodshepherdback:TokenKey' = [Convert]::ToBase64String([byte[]](65..128))
+        }
+        $candidate = Get-Gs2ChannelTokenKey $settings $url
+        try {
+            Assert-Condition ($candidate -is [Security.SecureString] -and $candidate.IsReadOnly())
+            Assert-Condition ([Net.NetworkCredential]::new('', $candidate).Password -ceq $key)
+        }
+        finally { $candidate.Dispose() }
+        # 對另一個組織同名欄位、錯誤綁定與尾端非 canonical 位元進行故障注入。
+        $settings.PSObject.Properties.Remove('Deployment:Organizations:goodshepherd20:TokenKey')
+        Assert-Rejected { Get-Gs2ChannelTokenKey $settings $url }
+        $settings | Add-Member -NotePropertyName 'Deployment:Organizations:goodshepherd20:TokenKey' -NotePropertyValue $key
+        $settings.'Deployment:Organizations:goodshepherd20:OrganizationUrl' = 'https://goodshepherdback.speechmessage.com.tw/XRMServices/2011/Organization.svc'
+        Assert-Rejected { Get-Gs2ChannelTokenKey $settings $url }
+        foreach ($invalid in @('', $null, 64, ($key + ' '), ('!' + $key.Substring(1)),
+            ($key.Substring(0, 85) + 'B=='), [Convert]::ToBase64String([byte[]]::new(64)))) {
+            $settings.'Deployment:Organizations:goodshepherd20:OrganizationUrl' = $url
+            $settings.'Deployment:Organizations:goodshepherd20:TokenKey' = $invalid
+            Assert-Rejected { Get-Gs2ChannelTokenKey $settings $url }
+        }
+    }
+    PoolEnvironment_OptionalChannelKeysRollbackToExactPriorState = {
+        foreach ($name in @('Get-Gs2CrmEnvironment', 'Set-Gs2CrmEnvironment', 'Test-Gs2CrmEnvironmentSnapshot')) {
+            $definition = $ast.Find({
+                param($node)
+                $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name
+            }, $true)
+            Assert-Condition ($null -ne $definition)
+            . ([scriptblock]::Create($definition.Extent.Text))
+        }
+        $variables = [Collections.ArrayList]::new()
+        Add-Member -InputObject $variables -MemberType ScriptMethod -Name CreateElement -Value { param($kind) return @{} }
+        $variables.Add(@{ name='Scheduling__OrganizationId'; value='untouched' }) | Out-Null
+        $variables.Add(@{ name='LineChannels__TokenKey'; value='prior-key-fixture' }) | Out-Null
+        $owned = @('CrmConnection__Username', 'CrmConnection__Password', 'Channels__OrganizationId', 'LineChannels__TokenKey')
+        $before = Get-Gs2CrmEnvironment $variables -Names $owned
+        $candidate = @{ Channels__OrganizationId='test-fixture'; LineChannels__TokenKey='new-key-fixture' }
+        try {
+            Assert-Condition ($before.Count -eq 1 -and $before['LineChannels__TokenKey'] -ceq 'prior-key-fixture')
+            Assert-Condition (@(Set-Gs2CrmEnvironment $variables $candidate -Names $owned).Count -eq 0)
+            Assert-Condition (Test-Gs2CrmEnvironmentSnapshot $variables $candidate -Names $owned)
+            Set-Gs2CrmEnvironment $variables $before -Names $owned
+            Assert-Condition (Test-Gs2CrmEnvironmentSnapshot $variables $before -Names $owned)
+            Assert-Condition ($variables.Count -eq 2)
+            Assert-Condition (($variables | Where-Object name -CEQ 'Scheduling__OrganizationId').value -ceq 'untouched')
+            $variables.Add(@{ name='linechannels__tokenkey'; value='duplicate' }) | Out-Null
+            Assert-Rejected { Get-Gs2CrmEnvironment $variables -Names $owned }
+        }
+        finally { $before.Clear(); $candidate.Clear(); $variables.Clear() }
+    }
+    DeploymentPrivateSecrets_UsesOnlyOwnedReleaseAndStandardUserSecrets = {
+        $definition = $ast.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Get-Gs2UserSecretsPaths'
+        }, $true)
+        Assert-Condition ($null -ne $definition)
+        . ([scriptblock]::Create($definition.Extent.Text))
+        $run = '20261129T110000Z-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+        $release = Join-Path 'C:\inetpub\GoodShepherd2Test\releases' $run
+        $paths = Get-Gs2UserSecretsPaths $release
+        Assert-Condition ($paths.AppData -ceq (Join-Path 'C:\inetpub\GoodShepherd2Test\private-profiles' $run))
+        Assert-Condition ($paths.File -ceq (Join-Path $paths.AppData 'Microsoft\UserSecrets\SpeechMessage.GoodShepherd2.Web\secrets.json'))
+        foreach ($invalid in @($release + '\..', 'C:\inetpub\Default Web Site\releases\' + $run,
+            '\\private-share\inetpub\GoodShepherd2Test\releases\' + $run,
+            'C:\inetpub\GoodShepherd2Test\releases\' + $run + '\extra')) {
+            Assert-Rejected { Get-Gs2UserSecretsPaths $invalid }
+        }
+    }
+    PrivateSecrets_ExactCredentialKeysAndPairedTestOptions = {
+        foreach ($name in @('Assert-Gs2ChannelTokenKey', 'ConvertFrom-Gs2PrivateSettings')) {
+            $definition = $ast.Find({
+                param($node)
+                $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name
+            }, $true)
+            Assert-Condition ($null -ne $definition)
+            . ([scriptblock]::Create($definition.Extent.Text))
+        }
+        $id = [guid]::NewGuid().ToString('D')
+        $settings = @{
+            'CrmConnection:Username'='synthetic-service'
+            'CrmConnection:Password'='synthetic-password'
+            'Channels:OrganizationId'=$id
+            'LineChannels:TokenKey'=[Convert]::ToBase64String([byte[]](1..64))
+            'Scheduling:OrganizationId'=$id
+        }
+        $expected = $settings | ConvertTo-Json -Compress
+        $actual = ConvertFrom-Gs2PrivateSettings $expected
+        Assert-Condition ($actual.Count -eq 5 -and $actual['Scheduling:OrganizationId'] -ceq $id)
+        $actual.Clear()
+        $settings['Scheduling:OrganizationId'] = [guid]::NewGuid().ToString('D')
+        Assert-Rejected { ConvertFrom-Gs2PrivateSettings ($settings | ConvertTo-Json -Compress) }
+        $settings.Remove('Scheduling:OrganizationId')
+        $settings.Remove('LineChannels:TokenKey')
+        Assert-Rejected { ConvertFrom-Gs2PrivateSettings ($settings | ConvertTo-Json -Compress) }
+        $settings.Remove('Channels:OrganizationId')
+        $updated = ConvertFrom-Gs2PrivateSettings ($settings | ConvertTo-Json -Compress)
+        Assert-Condition ($updated.Count -eq 2 -and -not $updated.ContainsKey('Channels:OrganizationId'))
+        $updated.Clear()
+        $settings['Unexpected'] = 'synthetic'
+        Assert-Rejected { ConvertFrom-Gs2PrivateSettings ($settings | ConvertTo-Json -Compress) }
+        Assert-Rejected { ConvertFrom-Gs2PrivateSettings (' ' * 65537) }
+        Assert-Rejected { ConvertFrom-Gs2PrivateSettings '[]' }
+    }
+    PrivateProfile_NoOptionRedeployRetainsPreviousChannelAndScheduling = {
+        foreach ($name in @('Assert-Gs2ChannelTokenKey', 'Get-Gs2UserSecretsPaths', 'ConvertFrom-Gs2PrivateSettings', 'Get-Gs2ProfileCandidate')) {
+            $definition = $ast.Find({
+                param($node)
+                $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name
+            }, $true)
+            Assert-Condition ($null -ne $definition)
+            . ([scriptblock]::Create($definition.Extent.Text))
+        }
+        $priorRelease = 'C:\inetpub\GoodShepherd2Test\releases\20261129T110000Z-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+        $priorPaths = Get-Gs2UserSecretsPaths $priorRelease
+        $priorId = [guid]::NewGuid().ToString('D')
+        $priorKey = [Convert]::ToBase64String([byte[]](1..64))
+        $priorSettings = @{
+            'CrmConnection:Username'='prior-user'; 'CrmConnection:Password'='prior-password'
+            'Channels:OrganizationId'=$priorId; 'LineChannels:TokenKey'=$priorKey; 'Scheduling:OrganizationId'=$priorId
+        }
+        function Read-Gs2PrivateProfile {
+            param($Paths, $PoolSid)
+            Assert-Condition ($Paths.File -ceq $priorPaths.File)
+            return ($priorSettings | ConvertTo-Json -Compress)
+        }
+        $secret = ConvertTo-SecureString 'synthetic-replacement' -AsPlainText -Force
+        $crmCredential = [Management.Automation.PSCredential]::new('next-service', $secret)
+        $poolAccount = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545').Translate([Security.Principal.NTAccount])
+        $testChannelsRequested = $false
+        $TestOrganizationId = [guid]::Empty
+        $EnableTestScheduling = $false
+        $ChannelTokenKey = $null
+        $actual = $null
+        try {
+            $actual = Get-Gs2ProfileCandidate $priorRelease @{APPDATA=$priorPaths.AppData} $poolAccount
+            Assert-Condition ($actual['CrmConnection:Username'] -ceq 'next-service' -and $actual['CrmConnection:Password'] -ceq 'synthetic-replacement')
+            Assert-Condition ($actual['LineChannels:TokenKey'] -ceq $priorKey -and $actual['Scheduling:OrganizationId'] -ceq $priorId)
+            Assert-Rejected { Get-Gs2ProfileCandidate $priorRelease @{APPDATA='other-profile'} $poolAccount }
+            Assert-Rejected { Get-Gs2ProfileCandidate $priorRelease @{APPDATA=$priorPaths.AppData; LineChannels__TokenKey='legacy'} $poolAccount }
+            Assert-Rejected { Get-Gs2ProfileCandidate $priorRelease @{Scheduling__OrganizationId=$priorId} $poolAccount }
+            $testChannelsRequested = $true
+            $TestOrganizationId = [guid]::NewGuid()
+            Assert-Rejected { Get-Gs2ProfileCandidate $priorRelease @{APPDATA=$priorPaths.AppData} $poolAccount }
+        }
+        finally {
+            if ($null -ne $actual) { $actual.Clear() }
+            $priorSettings.Clear()
+            $secret.Dispose()
+        }
+    }
+    DeploymentSetters_KeepSecretValuesOutOfIisConfigurationAndBackupCommand = {
+        $assignment = $ast.Find({
+            param($node)
+            $node -is [Management.Automation.Language.AssignmentStatementAst] -and
+            $node.Left.Extent.Text -ceq '$remoteDeployment'
+        }, $true)
+        $source = $assignment.Right.Extent.Text
+        Assert-Condition ($source -notmatch "add\s+backup")
+        Assert-Condition ($source -notmatch "\x24candidateEnvironment\s*\[\s*'LineChannels__TokenKey'\s*\]\s*=")
+        Assert-Condition ($source -notmatch 'CrmConnection__Password\s*=\s*\x24CrmCredential')
+        Assert-Condition ($source -match "candidateEnvironment\s*\[\s*'APPDATA'\s*\]")
+    }
+    DryRun_TestChannelAndSchedulingPlanHasNoSecretsOrNetwork = {
+        function New-PSSession { throw 'Dry-run attempted remoting.' }
+        function Invoke-Command { throw 'Dry-run attempted remote execution.' }
+        function ConvertTo-SecureString { throw 'Dry-run attempted secret conversion.' }
+        $organization = [guid]::NewGuid()
+        $plan = & $runnerPath -Apply -WhatIf -TestOrganizationId $organization -EnableTestScheduling
+        Assert-Condition ($plan.Mode -eq 'DryRun' -and $plan.TestChannelsRequested -and $plan.TestSchedulingRequested)
+        Assert-Condition (($plan | ConvertTo-Json -Compress) -notmatch [regex]::Escape($organization.ToString('D')))
+        $plan = & $runnerPath -TestOrganizationId $organization
+        Assert-Condition ($plan.TestChannelsRequested -and -not $plan.TestSchedulingRequested)
+        Assert-Rejected { & $runnerPath -EnableTestScheduling }
+        Assert-Rejected { & $runnerPath -TestOrganizationId ([guid]::Empty) }
+        Assert-Rejected { & $runnerPath -TestOrganizationId $organization -ComputerName 'other-vm' }
+    }
     DryRun_NoRemoteOrPublish = {
         function New-PSSession { throw 'Dry-run attempted remoting.' }
         function Invoke-Command { throw 'Dry-run attempted remote execution.' }
         function Copy-Item { throw 'Dry-run attempted transfer.' }
         $result = & $runnerPath
         Assert-Condition ($result.Mode -eq 'DryRun' -and $result.Port -eq 9443)
+        Assert-Condition (-not $result.TestChannelsRequested -and -not $result.TestSchedulingRequested)
         Assert-Condition ($result.SiteName -eq 'GoodShepherd2Test' -and $result.RemoteValidation -eq 'Pending')
         Assert-Condition ($result.Environment -eq 'Development' -and $result.BackupRequired)
     }
