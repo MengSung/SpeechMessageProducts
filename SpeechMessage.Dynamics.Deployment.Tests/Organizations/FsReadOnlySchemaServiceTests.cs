@@ -50,6 +50,44 @@ public sealed class FsReadOnlySchemaServiceTests
         Assert.Equal(unpublished, inner.Unpublished);
     }
 
+    /// <summary>
+    /// 重播 9.1 轉換的固定根屬性。false 須維持正式主鍵排序與單次 alias 能力，
+    /// 任何其他值都必須在第二次 SDK 呼叫之前拒絕。
+    /// </summary>
+    /// <param name="value">現場回傳的 false 或合成的異常值。</param>
+    /// <param name="allowed">能否使用正式 reader 完成唯讀查詢。</param>
+    [Theory]
+    [InlineData("false", true)]
+    [InlineData("true", false)]
+    [InlineData("0", false)]
+    [InlineData("False", false)]
+    public void ReadPage_OnPremiseRawOrderingDefault_RequiresExactFalse(string value, bool allowed)
+    {
+        var inner = new SchemaService
+        {
+            ChangeConversion = conversion =>
+            {
+                var xml = XElement.Parse(conversion);
+                xml.SetAttributeValue("useraworderby", value);
+                return xml.ToString(SaveOptions.DisableFormatting);
+            },
+            Observe = fetch => Assert.Equal("false", (string?)XElement.Parse(fetch.Query).Attribute("useraworderby"))
+        };
+        var service = Wrap(inner);
+        if (allowed)
+        {
+            var result = UiFormXmlReader.ReadPage(service, Query(), false, CancellationToken.None);
+            Assert.Equal(inner.Id, Assert.Single(result.Entities).Id);
+        }
+        else
+        {
+            Assert.Throws<InvalidOperationException>(() =>
+                UiFormXmlReader.ReadPage(service, Query(), false, CancellationToken.None));
+        }
+        Assert.Equal(1, inner.Conversions);
+        Assert.Equal(allowed ? 1 : 0, inner.Reads);
+    }
+
     /// <summary>description、第二個實體與續頁 cookie 皆須無損保留，不能退回不同範圍的查詢。</summary>
     [Fact]
     public void ReadPage_DescriptionScopeAndPaging_ArePreserved()

@@ -12,6 +12,8 @@ ProductionGuard 驗身分後只執行 ExportSolution，保存唯一 repo 外 ZIP
 本機寫入用 CreateNew 防覆寫並 Flush(true)，失敗保留本次部分證據供追查；離線暫存目錄由
 各案例 finally 清理。Live失敗交同一共用本機診斷、明確停用LINE，排空後只拋安全摘要。
 驗證限制：拒絕其他線持D365鎖時驗收，組織鎖只維持讀一致性；不藉未通過的ZIP進入Import。
+另有獨立 FSFormConversionDiagnostics，僅要求 SDK 轉換固定 systemform 查詢，保存有界的
+中繼資料查詢形狀與 SHA。轉換內容不執行，沒有查詢結果、業務條件或憑證。
 */
 using System;
 using System.IO;
@@ -20,7 +22,9 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using PowerPlatform.Dataverse.Client;
 using ToolUtilityNameSpace.Diagnostics;
 using Xunit;
@@ -56,6 +60,64 @@ public sealed class PlatformUiArchiveCaptureTests
             Assert.Equal(bytes.Length, exclusive.Length);
         }
         finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    /// <summary>
+    /// 擷取 9.1 對固定 metadata 欄位、兩個明列 scope 及首頁的唯讀查詢轉換。
+    /// 只以有界共用收據保全 SDK 回傳，從不執行該 FetchXML；原始字串不進測試輸出。
+    /// </summary>
+    /// <returns>組織 lease、組態、取消來源與告警 owner 皆關閉後返回。</returns>
+    [Fact]
+    [Trait("Category", "Live3P")]
+    [Trait("WP", "FSFormConversionDiagnostics")]
+    public async Task ReadOnly_FixedFormConversion_CapturesSdkWireShape()
+    {
+        var common = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage");
+        var directory = Path.Combine(common, "evidence", "FS-form-conversion-readonly", Guid.NewGuid().ToString("N"));
+        await using var diagnostics = new ExceptionDiagnostics(Path.Combine(directory, "Logs"),
+            outputOptions: new ExceptionOutputOptions(writeExceptionLog: true, sendLine: false));
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            var ct = timeout.Token;
+            if (File.Exists(Path.Combine(common, "locks", "test-env-d365.lock"))
+                || File.Exists(Path.Combine(common, "locks", "test-env.lock")))
+                throw new InvalidOperationException("Form conversion diagnostic refused during D365 writes.");
+            var catalog = OrganizationCatalog.LoadDefault();
+            var target = catalog.GetTest("goodshepherd20");
+            _ = ProductionGuard.Authorize(["verify", "--org", target.Name], catalog, null, ct);
+            using var organizationLock = OrganizationWriteLock.Acquire(Path.Combine(directory, target.Name),
+                TimeSpan.FromSeconds(20), DeploymentCli.GetSharedOrganizationLockDirectory(), ct);
+            var configuration = DeploymentConfiguration.Create(typeof(UserSecretsOrganizationConnector).Assembly);
+            using var configurationOwner = (IDisposable)configuration;
+            using var lease = new UserSecretsOrganizationConnector(configuration).Connect(target.Name);
+            Assert.IsType<OnPremiseClient>(lease.Service).Timeout = TimeSpan.FromMinutes(2);
+            ProductionGuard.VerifyServer(lease.Service, target, ct);
+            var query = new QueryExpression("systemform")
+            {
+                ColumnSet = new ColumnSet("formid", "objecttypecode", "name", "type", "formactivationstate", "ismanaged", "formxml"),
+                PageInfo = new PagingInfo { Count = 256, PageNumber = 1 }
+            };
+            query.Criteria.AddCondition("objecttypecode", ConditionOperator.In, "account", "new_linechannel");
+            query.AddOrder("formid", OrderType.Ascending);
+            _ = UiFormXmlReader.ValidateQuery(query);
+            ct.ThrowIfCancellationRequested();
+            var response = lease.Service.Execute(new QueryExpressionToFetchXmlRequest { Query = query });
+            ct.ThrowIfCancellationRequested();
+            var converted = (response as QueryExpressionToFetchXmlResponse)?.FetchXml;
+            if (string.IsNullOrEmpty(converted) || converted.Length > 64 * 1024)
+                throw new InvalidDataException("Missing or excessive form conversion evidence.");
+            var codec = new UTF8Encoding(false, true);
+            if (codec.GetByteCount(converted) > 64 * 1024)
+                throw new InvalidDataException("Form conversion evidence exceeds the byte budget.");
+            var sha = Capture(Path.Combine(directory, "fixed-form-query.xml"), codec.GetBytes(converted), ct);
+            output.WriteLine("Fixed form conversion evidence SHA=" + sha);
+        }
+        catch (Exception exception)
+        {
+            _ = diagnostics.Report(exception, "FS.FormConversionDiagnostic", notify: false);
+            throw new InvalidOperationException("Form conversion diagnostic failed (" + exception.GetType().Name + ").");
+        }
     }
 
     /// <summary>已存在證據不得覆寫；合成同名碰撞必須拒絕且原位元組完全不變。</summary>

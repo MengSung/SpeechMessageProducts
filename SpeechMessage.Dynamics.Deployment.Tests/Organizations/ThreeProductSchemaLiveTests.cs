@@ -403,6 +403,7 @@ public sealed class ThreeProductSchemaLiveTests
         /// <summary>
         /// 只從當前組織成功轉換建立 reader 將送出的唯一文字，不猜測 ObjectTypeCode。
         /// 轉換限六十四 KiB、禁止 DTD／外部 resolver，重驗固定欄位、單一數字範圍及主鍵排序；
+        /// D365 9.1 的 useraworderby 只接受實測預設 false，仍要求唯一 formid ASC 排序。
         /// 然後僅添加正式 alias 與原分頁。XML reader 在方法內釋放，結果最多二百五十六 KiB。
         /// </summary>
         /// <param name="response">當次 SDK 原始轉換回應，絕不保存其可變引用。</param>
@@ -431,6 +432,7 @@ public sealed class ThreeProductSchemaLiveTests
                     "output-format" => attribute.Value != "xml-platform",
                     "mapping" => attribute.Value != "logical",
                     "distinct" or "aggregate" or "returntotalrecordcount" => attribute.Value is not ("false" or "0"),
+                    "useraworderby" => attribute.Value != "false",
                     "no-lock" => attribute.Value is not ("true" or "false" or "1" or "0"),
                     "count" or "page" or "paging-cookie" => false,
                     _ => true
