@@ -1,7 +1,8 @@
 /*
  * 檔案整體說明
  *
- * 目的與定位：一個專案在一個實際目標上的唯讀評估資料；不載入產品 DLL，不含使用者或租戶狀態。
+ * 目的與定位：定義架構評估圖及 R2／R3／R4／R9 守門，將呼叫端提供的專案、目標與來源快照
+ * 轉成固定違規診斷；不執行產品 DLL，不持有使用者、租戶、憑證或 SDK 連線狀態。
  *
  * 主要功能與流程：
  * 本檔宣告 ArchitectureProject、ArchitectureViolation、ArchitectureRules。
@@ -21,6 +22,9 @@
  *   同儕、反向、產品依賴、未知近似名稱與框架守門沿用原規則，不修改線 B 的權限模組。
  * - F7 的 SpeechMessage.Assets 精確列為第 50 層純圖片共用引擎；產品向下使用，
  *   同儕及反向參考仍拒絕，Assets.Tests 只由明確 IsTest 分類，不授予名稱前綴或R2公開例外。
+ * - F9 的 SpeechMessage.Approvals 精確列為第 55 層：高於 Access 的 50、低於產品 Hosting 的 60，
+ *   供 Web 向下組合並維持基礎層反向拒絕；Tests 仍只依實際 IsTest 分類，不新增名稱後綴豁免。
+ *   精確非測試引擎另拒絕非單 net10 宣告與 ToolUtility 直接／還原／組件相依；產品禁令沿用 SharedToProduct。
  * - 檢查 NuGet 已選出的 Framework 相依，而不是只相信 csproj 宣告能提供 net462。
  * - 部署端 Plugin、Workflow 與精確 F3 平台 Plugin 都受同一個 v4.6.2 沙箱契約約束；平台公開面精確限制為兩個核定 IPlugin 入口。
  * - 以來源快照執行 R2 主機／Plugin 公開邊界、R3 組織字面值白名單及 R9 傳輸／Plugin 參考守門；
@@ -140,8 +144,19 @@ internal static class ArchitectureRules
         "Microsoft.AspNetCore.StaticFiles"
     });
 
-    /// <summary>驗證完整評估圖；呼叫端擁有輸入，結果只含固定的架構診斷。</summary>
-    /// <param name="projects">每目標的獨立節點。</param><returns>違規清單。</returns>
+    /// <summary>
+    /// 以當次完整評估圖驗證精確專案分類、目標、套件與單向參考；
+    /// 不載入或執行產品，失敗回傳固定診斷，不能由呼叫端名稱前綴取得分類權限。
+    /// </summary>
+    /// <remarks>
+    /// 測試身分只信任評估資料的 IsTest，仍先套用全域舊套件禁令。
+    /// 精確非測試 Approvals 必須只有 net10，且直接／套件／還原／組件依賴均不得含 ToolUtility 家族；
+    /// ApprovalsTarget 的依賴欄位在實際目標錯誤時記該目標，否則記不合法的完整宣告集合。
+    /// 其餘產品、沙箱及層序沿用原守門。輸入由呼叫端擁有，索引與去重集合只活在本次同步呼叫，
+    /// 回傳不含來源本文或輸入圖參照；不建立可跨使用者保留的快取、背景工作或待釋放資源。
+    /// </remarks>
+    /// <param name="projects">呼叫端提供的每目標獨立節點；測試旗標必須來自實際專案評估。</param>
+    /// <returns>只含規則代碼、專案、目標與依賴身分的唯讀違規清單；空集合表示此圖符合規則。</returns>
     internal static IReadOnlyList<ArchitectureViolation> Validate(IReadOnlyList<ArchitectureProject> projects)
     {
         ArgumentNullException.ThrowIfNull(projects);
@@ -173,6 +188,26 @@ internal static class ArchitectureRules
             if (project.IsTest)
             {
                 continue;
+            }
+
+            // F9 只對精確非測試引擎施加額外邊界；一般層序允許 net462 與下層 ToolUtility，
+            // 因此不能只靠第 55 層證明純 net10 或工具隔離，也不能放寬其他引擎或測試分類。
+            if (project.Name == "SpeechMessage.Approvals")
+            {
+                if (project.Target != "net10.0" || project.Targets.Count != 1 || project.Targets[0] != "net10.0")
+                {
+                    Add("ApprovalsTarget", project.Target != "net10.0" ? project.Target : string.Join(";", project.Targets));
+                }
+
+                // 直接、還原及組件身分皆須檢查，且先於 MissingProject 的 continue；
+                // 同一工具在多種清單只回報一次。集合僅存活本次同步驗證，不保存來源或 SDK 資源。
+                foreach (var dependency in project.References.Concat(project.Packages)
+                    .Concat(project.RestoredDependencies).Concat(project.AssemblyReferences)
+                    .Where(dependency => IsAssemblyFamily(dependency, "ToolUtility"))
+                    .Distinct(StringComparer.Ordinal))
+                {
+                    Add("ApprovalsToolUtilityReference", dependency);
+                }
             }
 
             var layer = Layer(project.Name);
@@ -739,6 +774,9 @@ internal static class ArchitectureRules
     /// 之上、產品 Hosting／主機之下；同儕互參仍拒絕，不以名稱前綴或測試後綴授權。
     /// SpeechMessage.Access 只以完整名稱取得同一第 50 層，供 F8 的產品組合根向下消費；
     /// 不改變 IsTest、框架、共用對產品及公開表面邊界，也不授予 Access 與 Scheduling 互參例外。
+    /// F9 Approvals 的 55 由既有 Access 50 與產品 Hosting 60 的嚴格層序推得；
+    /// Web 100 與產品組合根可向下使用，Access／Hosting／Core 不得反向引用。
+    /// 只有完整引擎名稱取得此層級，Approvals.Tests 仍由呼叫端的 IsTest 分類。
     /// F3 平台 Plugin 以精確名稱歸入 net462 沙箱與產品層，公開面只允許兩個完整核定類型。
     /// </summary>
     private static int Layer(string name) => name switch
@@ -759,6 +797,8 @@ internal static class ArchitectureRules
         "LineMessagingProcessor.AspNetCore" or "SpeechMessage.Payments.AspNetCore"
             or "SpeechMessage.Liff.AspNetCore" or "SpeechMessage.Scheduling" or "SpeechMessage.Access"
             or "SpeechMessage.Assets" => 50,
+        // F9 必須高於 Access 50，並低於既有產品 Hosting 60；不能移動其他層級換取合法參考。
+        "SpeechMessage.Approvals" => 55,
         "SpeechMessageProducts.GoodShepherd.Hosting" => 60,
         "SpeechMessageProducts.ChurchReport" or "SpeechMessageProducts.LineWebhook"
             or "SpeechMessageProducts.GoodShepherd2.Web" or "SpeechMessage.Dynamics.Plugins"
