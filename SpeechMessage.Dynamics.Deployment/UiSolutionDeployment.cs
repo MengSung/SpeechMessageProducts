@@ -3,6 +3,7 @@
 目的與定位：P5-03b UI 解決方案命令的 SDK 邊界，將 `ExportSolution`、`ImportSolution` 與定向發布接到既有單一組織 lease。
 主要功能與流程：匯出時只要求固定白名單中的未受管理方案，交由 UiSolutionArchive 驗證與 D26 篩選後，以暫存目錄完整寫出 XML／資源；匯入以同一唯讀檔案 handle 先驗 16MiB 再配置固定陣列，分塊讀取並核對檔尾，通過累計解壓及封裝預算後才送 SDK；匯入前後各完整比較將發布實體的已／未發布 UI 固定欄位，只有真正差異才核對計畫元件 ID。另由 UiMetadataPublicationGuard 比較同表完整結構純值，拒絕未審結構與匯入期間漂移，再以 PublishXmlRequest 只發布方案列出的實體。
 信任邊界與資源擁有權：service 只借用 DeploymentCli 的單次 OrganizationLease，不保存或重用；輸入 FileStream 不共享寫入，以 using 在解析或 SDK 前關閉，分塊間與檔尾檢查呼叫端取消，無背景讀取或跨命令保留。ZIP bytes、暫存目錄及輸出檔案皆由單次命令擁有，失敗會刪除本次建立的暫存物，不碰其他組織或任意路徑。
+匯入請求依 SDK 契約使用本次命令配置的唯一 ImportJobId。此值標識伺服器上的匯入工作，來源檢視與目標檢視仍使用其各自的正式元件 ID。
 適用範圍與驗證：匯出只允許共同入口核定的test種類，匯入允許已通過正式旗標與名稱確認的白名單組織；固定方案及repository／organization artifacts邊界；本檔的 SDK request 契約由離線假服務測試驗證，未宣稱已執行實機 UI 匯出入。
 */
 using System;
@@ -46,6 +47,7 @@ internal static class UiSolutionDeployment
     /// pending 判定僅涵蓋此次將發布實體，兩來源快照完整比對且各次受身份與 XML 總預算限制；
     /// 實體發布會帶出結構，因此另驗完整已／未發布 metadata，匯入後再次對照操作區域純值基準；
     /// 計畫外差異不豁免，其他實體不被這次查詢或發布，SDK 連線仍由命令 lease owner 清理。
+    /// 匯入工作 ID 由本次命令在前置核對後配置，兩次獨立執行使用不同的工作 ID。
     /// </summary>
     internal static void Import(IOrganizationService service, string archivePath, string solutionName, CancellationToken cancellationToken)
     {
@@ -68,6 +70,7 @@ internal static class UiSolutionDeployment
             Parameters =
             {
                 ["CustomizationFile"] = packed,
+                ["ImportJobId"] = Guid.NewGuid(),
                 ["PublishWorkflows"] = false,
                 ["OverwriteUnmanagedCustomizations"] = false
             }

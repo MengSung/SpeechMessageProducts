@@ -514,6 +514,13 @@ FS無手機步驟；手機畫面集中M1。目前進度頁目視亦待補：先�
 - 單模型（使用者指定 ClaudeOnly）Critical 0／High 0，審查 SHA `D45C1DA612D94F79AC1C4E3C6390058335DA11045C0E3B141282C9466331C763`。審查覆蓋三個測試檔的精確差異、候選 ZIP 和兩份獨立匯出 XML。未重跑守門或實機，線 A 保存執行證據。
 - 依 02 §10，來源封裝逐位元組保存，從來源產生唯一定向至 construction 的候選。僅映射正式檢視 ID 與相依參照，並依目標已啟用語言清單保留 1028。候選三個 ZIP 成員逐位元組等於目標控制匯出。候選 SHA `882D1E8B78315C9196DAAA827904757827AB36E586CA9CBF17408F53A90EC377`、比對收據 SHA `B9C21BDCCE011FCD3EBFD8C7F554DB960492872B8B82AEA15D32D8A8525198F7`。匯入須先持鎖重驗現況，並核原完整基準／備份及後續正式檢視 ID。
 
+### 2026-11-29 13:45 Asia/Taipei (UTC+08:00) 匯入工作 ID 修正與第二次實機驗證
+
+- construction 首次候選匯入在正式 SDK 回傳 FaultException，安全錯誤碼 `0x80040203`／`0x80040216`，匯入前 verify 0、匯入後獨立 verify 0，未新增來源檢視；收據 SHA `EF86B2D169D3B677E71B623B82CF60F45E6EBCA032061D88B9E45C0C0026BFDB`，匯入 log SHA `383171A53AB5C917D6AFA2E73EA521F5E6A8EA9887A9E755027E47056602CF67`。原因為 SDK 契約要求 `ImportJobId`，原請求缺少。
+- 先真 RED 以同一 FaultException 型別與缺欄位重現，SHA `5A14566DA5C9DB2521EC721DAFECC8F8282B04289658CBB340154F961C318076`。修正後匯入、部署與 metadata 邊界定向 68/68，SHA `349512A23980337304B6145D5F8281A882B48A9EF938C07F1B7ED7E1713DBDB3`。每次匯入在所有前置 guard 及完整結構基準確認後配置新的非空 Guid，供伺服器工作追蹤；不改正式檢視身份。
+- F9 同步後完整離線守門 30 回合 10829/10829；修正前版本的守門為 29 回合 10679/10679。F9 已由線 B 合併推送 `53b73d2d7`；本線未改 F9 功能。匯入工作 ID 修正尚未重新合併，待本輪守門及 ClaudeOnly。
+- 匯入重試的前一輪 FS Live 在 FS-LIVE-04 因三分鐘內部取消失敗，log SHA `44FA5183784E8C84F66EA54CB0F1C27C4C75D6148AFF15FBB05460C2ABC4A850`，不是通過或成功。受限同步 SDK 在完整組織 metadata 讀取超過期限，保留取消與結構未完成狀態；不把 timeout 當環境限制，也不改寫成成功。
+
 #### 2026-11-29 12:20 Asia/Taipei (UTC+08:00) 外殼與唯讀修正離線守門
 
 - 最終程式樹 Release 全過，build SHA `B8D46237AEFCC09A85CE947BF3A6223F4B98FCE153466C2E71D7957E603694DD`；原篩選 29 回合 10674/10674、零失敗／略過，SHA `70D71692B577EAA19448CA9DC64C3C61216943DEBE9EA7E0DCB4CF417FD3FC44`。先前檔首規則失敗保留，補檔首後重跑全守門，文件 2219/0、Changed 69/0、方案清單 exit 0。

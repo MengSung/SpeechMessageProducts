@@ -3,6 +3,7 @@
 目的與定位：以記憶體 ZIP 與合成 Dynamics 解決方案 XML，驗證 P5-03b 匯出入共用的封裝邊界，並非實機匯出結果。
 主要功能與流程：核對共用實體表單移除但檢視與自有實體表單保留；注入越界路徑、大小寫重複、壓縮膨脹、DTD 及錯誤方案身分，驗證完整候選失敗而非發布部分資料。合成多成員 ZIP 分別跨越累計解壓 16MiB 與 128 成員邊界；以執行緒配置量驗證封裝在超額輸入及 ZIP 標頭超額時停止，不只斷言最終例外。
 雙來源表單 FetchXML 在假 SDK 邊界還原供原 Snapshot 欄位及實體範圍斷言核對，再依原始查詢包裝 rawformxml alias；不補缺值、不改合成 XML、正式 ID 或 SDK 請求順序，其餘 QueryExpression 保持原契約。
+逐次匯入使用單次工作 ID，合成 SDK 對缺值回報與 9.1 匯入相同型別的故障，並核對兩次匯入的工作 ID 不同。工作 ID 只用於匯入追蹤，不是檢視或業務資料身份。
 使用邊界與擁有權：每個案例獨占記憶體串流與 ZIP，using 在斷言失敗時亦釋放；資料只含合成 GUID、固定名稱與測試內容，不讀 User Secrets、不連真實 SDK 服務、不建立背景工作。SDK 替身分別承接已發布查詢與未發布訊息，每次建立獨立快照；相同正式 ID 只有 XML 差異才構成 pending。新增的 RetrieveEntity 只返回受影響表的一致合成結構，配合完整結構護欄，不放寬原 UI 或 ZIP 斷言。RootComponent 測試故障注入未允許型別及非 shell Entity，並以 ImportSolution 呼叫不存在作為 fail-closed 斷言。往返測試核對實際封裝內容；真 Import 案例另保留完整請求順序與計畫外 ID 拒絕斷言，暫存目錄由案例 finally 清理。
 */
 using System;
@@ -10,6 +11,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.ServiceModel;
 using System.Text;
 using System.Xml.Linq;
 using Microsoft.Crm.Sdk.Messages;
@@ -285,6 +287,34 @@ public sealed class UiSolutionArchiveTests
     }
 
     /// <summary>
+    /// 模擬 9.1 缺少匯入工作 ID 的引數故障，確認實際匯入邊界送出非空、每次獨立的工作 ID。
+    /// 兩次使用同一合成封裝，測試檔及 SDK 替身只存活到本案例結束。
+    /// </summary>
+    [Fact]
+    public void UiImport_AssignsUniqueJobIdentityForEachRequest()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "smv-ui-import-job-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var archive = Archive();
+            var input = Path.Combine(root, "input.zip");
+            File.WriteAllBytes(input, archive);
+            var service = new UiService(archive) { RequireImportJobId = true };
+            UiSolutionDeployment.Import(service, input, "SpeechMessageUi", default);
+            UiSolutionDeployment.Import(service, input, "SpeechMessageUi", default);
+
+            Assert.Equal(2, service.ImportJobIds.Count);
+            Assert.NotEqual(service.ImportJobIds[0], service.ImportJobIds[1]);
+            Assert.Equal(2, service.Requests.Count(name => name == "PublishXml"));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    /// <summary>
     /// 兩來源含相同計畫外正式 ID，但只在未發布來源改變 XML，真 Import 必須在匯入前拒絕；
     /// 例外須包含該 ID 且不能送出 ImportSolution，不能靠缺列或無效回應提前失敗。
     /// </summary>
@@ -469,6 +499,10 @@ public sealed class UiSolutionArchiveTests
         internal List<string> Requests { get; } = new();
         /// <summary>只保存本案例送入匯入訊息的封裝，供方案身分與非空斷言使用。</summary>
         internal (string SolutionName, byte[] Archive)? ImportedArchive { get; private set; }
+        /// <summary>啟用合成 9.1 必填工作 ID 驗證。</summary>
+        internal bool RequireImportJobId { get; init; }
+        /// <summary>本案收到的工作識別，與封裝元件身份獨立。</summary>
+        internal List<Guid> ImportJobIds { get; } = new();
 
         /// <summary>
         /// 回傳合成封裝與獨立未發布快照，並記錄匯入／發布順序；不委派任何真實服務。
@@ -502,6 +536,14 @@ public sealed class UiSolutionArchiveTests
             }
             if (request.RequestName == "ImportSolution")
             {
+                if (RequireImportJobId)
+                {
+                    if (!request.Parameters.TryGetValue("ImportJobId", out var supplied)
+                        || supplied is not Guid jobId || jobId == Guid.Empty)
+                        throw new FaultException<OrganizationServiceFault>(
+                            new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040203) });
+                    ImportJobIds.Add(jobId);
+                }
                 var bytes = Assert.IsType<byte[]>(request["CustomizationFile"]);
                 ImportedArchive = ("SpeechMessageUi", bytes);
                 return new OrganizationResponse();
