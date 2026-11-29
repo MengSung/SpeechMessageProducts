@@ -5,7 +5,7 @@
 
 主要功能與流程：
 宣告的產品／測試target為net10.0；條件評估後的實際輸出以MSBuild為準。
-專案參考包含SpeechMessage.Dynamics.Deployment.csproj與F9的共用審核引擎；用於測試固定組織入口、兩次條件更新及回覆證據，不建立反向相依或將主機狀態引入純核心。
+專案參考包含SpeechMessage.Dynamics.Deployment.csproj、F7公開圖片與F9共用審核引擎；用於測試固定組織入口、Logo發布、審核決定及推播證據，不建立反向相依或將主機狀態引入純核心。
 
 使用邊界與維護：修改前先核對引用此檔的專案、頁面、腳本或CI步驟，保留既有參數、輸出及失敗結束碼。
 沿用方案既有的五類實機預設排除式，明確指定 Category=Live3P 及工作包才能選取實機測試，且仍須持有正確資源鎖。測試各自擁有連線、程序、暫存檔與清理責任。
@@ -23,6 +23,7 @@
   <ItemGroup>
     <ProjectReference Include="../SpeechMessage.Dynamics.Deployment/SpeechMessage.Dynamics.Deployment.csproj" />
     <ProjectReference Include="../SpeechMessage.Approvals/SpeechMessage.Approvals.csproj" />
+    <ProjectReference Include="../SpeechMessage.Assets/SpeechMessage.Assets.csproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" PrivateAssets="all" />
