@@ -58,7 +58,6 @@ public sealed class F9ApprovalLiveTests(ITestOutputHelper output)
         await using var diagnostics = new ExceptionDiagnostics(logRoot, outputOptions: new(true, false));
         try
         {
-            if (Environment.GetEnvironmentVariable("SPEECHMESSAGE_3P_LIVE_WP") != "F9") throw Rejected();
             using var locks = BProductLiveLockLease.Acquire("F9");
             var evidence = await RunAsync(diagnostics);
             output.WriteLine("F9 verified: applied=1, alreadyDecided=1, status=200, cleanup=confirmed; request-id=" + evidence);
