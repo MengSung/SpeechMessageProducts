@@ -3,7 +3,7 @@
 目的與定位：離線驗證 M1 c001 接上實際 F9 建單入口，並以獨立的 D365 租約確認正式資料。
 主要功能與流程：每案建立合成 F12 清冊、已啟用的測試租戶與會友、T01 配發、F8 角色指派及 F9 中繼資料。重用正式建單服務，先確認 F8 寫前證據與獨立讀回，再確認 F9 建單與獨立讀回。送卡案例以合成 F9 解析及 Gateway 驗證手機歸屬與寫前批次鍵。
 使用邊界與維護：替身沒有網路、秘密或共用狀態；同一案例序列處理 SDK 租約，所有檔案與合成資料僅在本案使用。診斷由單一測試 owner 排空，測試最後移除自己建立的清冊、收據及暫存目錄。
-驗證方式：核對兩種 Create 各一次、正式 ID 與租戶角色一致、確認後才前進、所有 SDK 租約關閉。注入外租戶角色、缺指派、舊授權、讀回歧異和未知提交，斷言停止或保留證據。送卡注入同租戶非原會友、缺收據、跨租戶讀回與傳輸結果不明，確認不產生錯誤接受證據、同輪不重送。核准和手機送達另行實機驗收。
+驗證方式：核對兩種 Create 各一次、正式 ID 與租戶角色一致、確認後才前進、所有 SDK 租約關閉。注入外租戶角色、缺指派、舊授權、讀回歧異和未知提交，斷言停止或保留證據。送卡注入同租戶非原會友、缺收據、跨租戶讀回與傳輸結果不明，確認不產生錯誤接受證據、同輪不重送。另以合成 HTTP 與 SDK 核對 c001 機器預演正負案及批次重複。核准和手機送達另行實機驗收。
 */
 using System;
 using System.Collections.Generic;
@@ -213,10 +213,13 @@ public sealed class M1ShepherdApprovalCreateTests
         /// <summary>只給本案例的正式批次主鍵，供接受檔核對。</summary>
         internal Guid Record { get; } = Guid.NewGuid();
 
-        private SendBatchIdentity? claimed;
+        private readonly Dictionary<Guid, SendBatchCompletion> completed = [];
 
-        /// <summary>重用實際 Gateway 傳給合成 store 的批次，供驗證讀回查詢範圍。</summary>
-        internal string BatchKey => claimed!.BatchKey;
+        /// <summary>實際 Gateway 傳給單一測試 store 的正式批次，依原順序保存至測試結束。</summary>
+        internal List<SendBatchClaim> Claims { get; } = [];
+
+        /// <summary>重用實際 Gateway 傳給合成 store 的單筆批次，供驗證送卡查詢範圍。</summary>
+        internal string BatchKey => Assert.Single(Claims).Identity.BatchKey;
 
         /// <summary>僅產生 T01 的合成憑證，沒有實機秘密。</summary>
         public bool TryGetCredential(string channelKey, out LineChannelCredential? credential)
@@ -247,27 +250,29 @@ public sealed class M1ShepherdApprovalCreateTests
         /// <summary>以原身份回傳本次合成正式主鍵及待完成版本。</summary>
         public Task<SendBatchClaim> ClaimBatchAsync(SendBatchIdentity identity, CancellationToken ct)
         {
-            Assert.Null(claimed);
-            claimed = identity;
-            return Task.FromResult(new SendBatchClaim(identity, Record, "1", SendClaimDisposition.Acquired));
+            var claim = new SendBatchClaim(identity, Claims.Count == 0 ? Record : Guid.NewGuid(), "1", SendClaimDisposition.Acquired);
+            Claims.Add(claim);
+            return Task.FromResult(claim);
         }
 
         /// <summary>驗證真 Gateway 以同一正式列完成接受，合成寫入不產生額外資料。</summary>
         public Task CompleteBatchAsync(SendBatchClaim claim, SendBatchCompletion completion, CancellationToken ct)
         {
-            Assert.Equal(Record, claim.RecordId);
-            Assert.Equal(SendRecordOutcome.Accepted, completion.Outcome);
+            Assert.Contains(claim, Claims);
+            completed.Add(claim.RecordId, completion);
             return Task.CompletedTask;
         }
 
         /// <summary>只用正式 Gateway 的已宣告範圍建立合成讀回列，呼叫端可注入隔離或重複錯誤。</summary>
-        internal Entity Readback()
+        internal Entity Readback(string? batchKey = null)
         {
-            var identity = claimed!;
-            return new Entity("new_sendrecord", Record)
+            var claim = batchKey is null ? Assert.Single(Claims) : Assert.Single(Claims, x => x.Identity.BatchKey == batchKey);
+            var identity = claim.Identity;
+            var terminal = completed[claim.RecordId];
+            return new Entity("new_sendrecord", claim.RecordId)
             {
                 RowVersion = "2",
-                ["new_sendrecordid"] = Record,
+                ["new_sendrecordid"] = claim.RecordId,
                 ["new_tenant"] = new EntityReference("account", identity.TenantId),
                 ["new_product"] = identity.Product,
                 ["new_channelkey"] = identity.ChannelKey,
@@ -278,10 +283,74 @@ public sealed class M1ShepherdApprovalCreateTests
                 ["new_recipientcount"] = identity.RecipientCount,
                 ["new_messagecount"] = identity.MessageCount,
                 ["new_category"] = new OptionSetValue((int)identity.Category),
-                ["new_result"] = new OptionSetValue((int)SendRecordOutcome.Accepted),
-                ["new_attempts"] = 1
+                ["new_result"] = new OptionSetValue((int)terminal.Outcome),
+                ["new_attempts"] = terminal.Attempts,
+                ["new_errorcode"] = terminal.ErrorCode
             };
         }
+    }
+
+    /// <summary>機器預演使用真 Gateway 與合成 SDK，證明正案送出、負案零 HTTP，且兩份正式列均可精確清理。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MachinePush_ProvesAcceptedAndForeignRecipient(bool duplicateReadback)
+    {
+        using var test = new FakeOrganization(duplicateReadback ? "duplicate-batch" : null);
+        var transport = new CardTransport(true);
+        using var observation = new BLinePushLiveObservation(transport, "synthetic-card-channel");
+        using var client = new HttpClient(observation, disposeHandler: false);
+        var store = new CardGatewayStore(test.Tenant);
+        test.PushStore = store;
+        var gateway = new LinePushGateway("GoodShepherd2", store, new LinePushClient(client), store, store,
+            (error, _) => throw new InvalidOperationException("Unexpected synthetic push failure.", error));
+
+        if (duplicateReadback)
+        {
+            await Assert.ThrowsAsync<InvalidDataException>(Execute);
+            Assert.Single(store.Claims);
+            Assert.Empty(Directory.GetFiles(test.Root, "*.machine-push-accepted.json"));
+        }
+        else
+        {
+            var deletes = await Execute();
+            Assert.Equal(2, deletes.Length);
+            Assert.Equal(store.Claims.Select(claim => claim.RecordId), deletes.Select(delete => delete.Target.Id));
+            Assert.All(deletes, delete => Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, delete.ConcurrencyBehavior));
+            Assert.Single(Directory.GetFiles(test.Root, "*.machine-push-accepted.json"));
+            Assert.Single(Directory.GetFiles(test.Root, "*.machine-push-rejected.json"));
+            await Assert.ThrowsAnyAsync<IOException>(Execute);
+        }
+
+        Assert.Equal(1, transport.Calls);
+        Assert.Equal(duplicateReadback ? 2 : 3, test.Connections);
+        Assert.Equal(test.Connections, test.Disposals);
+        var intent = Assert.Single(Directory.GetFiles(test.Root, "*.machine-push-intent.json"));
+        Assert.DoesNotContain(UncertainCardDelivery.Phone, File.ReadAllText(intent), StringComparison.Ordinal);
+        Task<DeleteRequest[]> Execute() => test.RunMachinePushAsync(gateway, observation);
+    }
+
+    /// <summary>身分異常或合成 ID 已在名單時，在清冊和任何 HTTP 或資料寫入之前關閉租約並拒絕。</summary>
+    [Theory]
+    [InlineData("contact", 1)]
+    [InlineData("synthetic-collision", 1)]
+    [InlineData("organization", 1)]
+    public async Task MachinePush_InvalidRecipientScopeHasNoJournalOrDelivery(string fault, int leases)
+    {
+        using var test = new FakeOrganization(fault);
+        var transport = new CardTransport(false);
+        using var observation = new BLinePushLiveObservation(transport);
+        var store = new CardGatewayStore(test.Tenant);
+        test.PushStore = store;
+        var delivery = new UncertainCardDelivery(test.Root);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => test.RunMachinePushAsync(delivery, observation));
+
+        Assert.Empty(Directory.GetFiles(test.Root, "*.machine-push-*.json"));
+        Assert.Equal(0, delivery.Calls);
+        Assert.Equal(0, transport.Calls);
+        Assert.Equal(leases, test.Connections);
+        Assert.Equal(test.Connections, test.Disposals);
     }
 
     /// <summary>只回傳本案的合成會友身分，檢查解析端確實收到 T01 與固定測試手機。</summary>
@@ -350,6 +419,15 @@ public sealed class M1ShepherdApprovalCreateTests
 
         /// <summary>從同一證據根載入，不從合成 HTTP 或卡片內容推論寫前範圍。</summary>
         internal M1ShepherdApprovalRun LoadConfirmedRun() => M1ShepherdApprovalRun.Load(Root, run, org, tenant, contact);
+
+        /// <summary>本案例的 Gateway 資料庫替身；唯讀租約用正式批次鍵獨立取回。</summary>
+        internal CardGatewayStore? PushStore { get; set; }
+
+        /// <summary>用同一合成 F12 清冊與會員，進入 c001 機器預演。</summary>
+        internal Task<DeleteRequest[]> RunMachinePushAsync(ILinePushGateway gateway, BLinePushLiveObservation observation) =>
+            M1ShepherdMachinePush.RunAsync(Root, Root, run,
+                new OrganizationDefinition("goodshepherd20", "test", "https://goodshepherd20.speechmessage.com.tw", "test"),
+                org, UncertainCardDelivery.Phone, this, gateway, observation, CancellationToken.None);
 
         /// <summary>SDK 假資料由正式 F9 服務的 Create 候選取得主鍵。</summary>
         internal Guid ApprovalId => approval?.Id ?? Guid.Empty;
@@ -424,6 +502,7 @@ public sealed class M1ShepherdApprovalCreateTests
                 ("contact", var key) when key == contact => new("contact", id)
                 {
                     ["contactid"] = id, ["statecode"] = new OptionSetValue(0),
+                    ["new_lineid"] = UncertainCardDelivery.Phone,
                     ["parentcustomerid"] = new EntityReference("account", fault == "contact" ? Guid.NewGuid() : tenant)
                 },
                 ("new_role", var key) when key == adminRole || key == memberRole => new("new_role", id)
@@ -503,6 +582,27 @@ public sealed class M1ShepherdApprovalCreateTests
                 if (permission is not null && Connections == 2)
                     Assert.Equal(1, Disposals);
                 return permission is null ? new EntityCollection() : new EntityCollection([permission]);
+            }
+            if (read.EntityName == "contact" && PushStore is not null)
+            {
+                Assert.Equal(1, read.TopCount);
+                Assert.Equal(2, read.Criteria.Conditions.Count);
+                Assert.Contains(read.Criteria.Conditions, condition => condition.AttributeName == "parentcustomerid" &&
+                    Assert.IsType<Guid>(Assert.Single(condition.Values)) == tenant && condition.Operator == ConditionOperator.Equal);
+                Assert.Contains(read.Criteria.Conditions, condition => condition.AttributeName == "new_lineid" &&
+                    Assert.IsType<string>(Assert.Single(condition.Values)) == "U00000000000000000000000000000000" &&
+                    condition.Operator == ConditionOperator.Equal);
+                return fault == "synthetic-collision"
+                    ? new EntityCollection([new Entity("contact", Guid.NewGuid())])
+                    : new EntityCollection();
+            }
+            if (read.EntityName == "new_sendrecord" && PushStore is not null)
+            {
+                Assert.Equal(2, read.TopCount);
+                var filter = Assert.Single(read.Criteria.Conditions);
+                Assert.Equal("new_batchkey", filter.AttributeName);
+                var row = PushStore.Readback(Assert.IsType<string>(Assert.Single(filter.Values)));
+                return new EntityCollection(fault == "duplicate-batch" ? [row, row] : [row]);
             }
             Assert.Equal("new_approval", read.EntityName);
             if (read.Criteria.Conditions.Count == 4)
