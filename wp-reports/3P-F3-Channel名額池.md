@@ -198,3 +198,13 @@ F3 兩個提交已正常重放於整合基線 `acf46fa5` 之上，90 衝突只�
 - 好牧人測試組織的診斷部署計畫僅一個 UpdateAssembly。更新前匯出 SHA-256 AF569C3B3935841EF9A8E41CC12652EFC990E48EE6BF8F0DBC26CAC23A53C9F8，回復路徑為同一隔離註冊清冊與核定組織的 export rollback。唯一一次套用收到 FaultException，三層 Dataverse 錯誤均為 0x8004852E，log SHA-256 4849EBFF3EE9B5E0C832CEB65D3B8466504157CE6783E87BAE43C8A5B6CE8441；未送新的配發申請或 Channel 登錄。
 - 新的唯讀匯出與先前計畫備份、apply 首寫前備份相比，組織與指紋、完整組件、類型、步驟及影像均相等，SHA-256 B34B02DC1A739BB49E214215F830FD6879920069471C202B81A516AEAD626390。沒有觸發回復寫入。Microsoft 將該碼列為組態資料庫缺少對稱加密金鑰密碼。這是更新遭拒的伺服器錯誤，原配發守門根因仍待確認。[Microsoft Dataverse 錯誤碼](https://learn.microsoft.com/en-us/power-apps/developer/data-platform/reference/web-service-error-codes)
 - 測試站部署所需的 goodshepherd20 固定組織身分、四筆 Channel 讀回及獨立本機 TokenKey 可用性已確認。線 B 可據此部署測試站並驗 T01，線 A 接 T02。配發重驗不和測試站接線共用結果，持續追查唯讀加密狀態。全程未讀取 D365 加密金鑰。
+
+### 2026-11-29 21:34 Asia/Taipei (UTC+08:00) 與 21:40 兩個測試組織的加密狀態
+
+- 以 D365 9.1 的唯讀狀態請求，在已驗組織身分的獨立 SDK 租約中確認 2/2。goodshepherd20 為 false，construction 為 true。唯讀證據 SHA-256 4BF52905667C38E5D33CEA3D048D5E901D9498C65EFAA52A3BAD1F78103E53DB。兩邊首輪配發都失敗，仍需取得申請單守門的精確分類。此診斷只使用加密布林狀態。[Microsoft D365 9.1 欄位加密](https://learn.microsoft.com/en-us/dynamics365/customerengagement/on-premises/developer/field-level-data-encryption?view=op-9-1)
+
+- 離線兩案先重現原唯讀轉接拒絕精確狀態訊息，SHA-256 8075E4E6A7194C8807FD5329BEB1A961CC39C3A1F906140D89D41EF1C79AF052。只接受名稱、SDK 型別及空參數相符的唯讀要求。通用同名、變更及金鑰讀取繼續拒絕，定向結果 56/56，SHA-256 797A4BE398CE5904D43007BC47BF7DC7EFC4BF3E07F966B42F4F4266D00F3C7F。
+
+- 好管家測試組織可作對照。單一 UpdateAssembly 唯讀計畫 SHA-256 DFB025E12BC880D418DC192627E3542E2705F6DFAB93B061426F4656AEC56CF5，預備回復匯出 SHA-256 D1D4C28F5E579ADFA579EE9E2FE55D8BC351598CDA237B569D0C0862F4A691EB。已核對前次計畫的同一正式組織 ID，且新計畫與備份指紋相等。候選只供 b101 配發診斷，須在 D365 鎖內核對組件回復、正式記錄清理及固定故障分類。
+
+- 程式 067f9deff，2026-11-29 21:40 Asia/Taipei (UTC+08:00) 完整一般 11,033/11,033，全部七項守門通過。測試 SHA-256 7A2142B9F9C06AE515CE12305719868744A749ED81442971B77AAE656091617C。
