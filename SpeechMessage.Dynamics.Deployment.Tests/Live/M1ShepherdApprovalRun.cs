@@ -1,0 +1,336 @@
+/*
+檔案整體說明
+目的與定位：M1 機器預演的 c001 審核寫前紀錄，以及手機決定後的正式資料列驗證。
+主要功能與流程：核實固定測試組織、c001 的 F12 清冊、唯一正式會友和 T01 配發，原子保存事件身分後才交 F9 建單。以新 SDK 租約按四欄事件鍵確認待審 ID、期限與版本；手機先後兩次按鍵間保存第一次核准的版本和時間，讀回完全一致才發布條件刪除候選。
+使用邊界與維護：呼叫端負責實機鎖、T01 身分、收件人核對、送卡、手機回覆與清理後確認。此檔只存純值收據；建出的卡片交當次流程短期持有，沒有送出、保存 token 或執行刪除。未知提交保留寫前檔，後續按原事件唯讀對帳。
+資源與驗證：建單、前置與最終讀回各用獨占租約，使用者或組織資料不進共用快取。同步 SDK 返回後反序釋放，正式建立已回應時另用有界期限讀回以保全證據。檔案使用不覆寫、先 flush 的 writer，讀取限制長度與深度並立即關閉。離線案例驗證租約、未知提交、重開、兩次讀回及 CAS。
+*/
+using System;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Crm.Sdk.Messages;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Query;
+using SpeechMessage.Access;
+using SpeechMessage.Approvals;
+using SpeechMessage.Dynamics.Deployment.Live;
+using SpeechMessage.Dynamics.Deployment.Schema;
+using SpeechMessage.Dynamics.Deployment.TestTenants;
+using ToolUtilityNameSpace.Diagnostics;
+
+namespace SpeechMessage.Dynamics.Deployment.Tests.Live;
+
+/// <summary>一個 c001 回合的純值與證據路徑。卡片與短命 SDK 的 owner 由上層控制。</summary>
+internal sealed class M1ShepherdApprovalRun
+{
+    private const string OrganizationName = "goodshepherd20";
+    private const string Product = "GoodShepherd2";
+    private const string TenantCode = "c001";
+    private const string Channel = "2012804957";
+
+    /// <summary>只用於 M1 驗收的隔離業務事件類型。</summary>
+    private const string EventType = "m1_live";
+
+    /// <summary>事件鍵及 SDK 正式實體同為固定邏輯名稱。</summary>
+    private const string EntityName = "new_approval";
+
+    /// <summary>本輪核准需經 F8 檢查的獨立測試功能鍵。</summary>
+    internal const string ApproverFeature = "m1_live_approvals";
+
+    /// <summary>涵蓋約三十分鐘的單次手機流程及建立、送驗的時間差。</summary>
+    private static readonly TimeSpan ValidFor = TimeSpan.FromMinutes(45);
+
+    /// <summary>讀取要明列每欄，拒絕把型別預設值當成已保存的身分或版本。</summary>
+    private static readonly JsonSerializerOptions ReceiptJson = new(SchemaFiles.Json)
+    {
+        RespectRequiredConstructorParameters = true,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
+    };
+
+    private readonly string root;
+    private readonly Scope scope;
+
+    /// <summary>保存已驗回合及證據根；兩者沒有實機資源或憑據。</summary>
+    private M1ShepherdApprovalRun(string root, Scope scope)
+    {
+        this.root = root;
+        this.scope = scope;
+    }
+
+    /// <summary>
+    /// 依 F12 讀回的唯一 c001 正式會友、核定組織與 T01 配發，建立本輪唯一待審單。
+    /// 已建卡片只返回給同一 M1 流程的 owner，以便後續驗收。未知結果時保留原事件，呼叫端不得改回合重送。
+    /// 呼叫前須持測試環境鎖、驗證公開前置與核定接收手機，並由外層集中報告例外。
+    /// </summary>
+    internal static async Task<ApprovalCard> CreateAsync(string root, Guid run, OrganizationDefinition target, Guid organization,
+        string tenantArtifactRoot, IOrganizationConnector connector, ExceptionDiagnostics diagnostics, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(connector);
+        ArgumentNullException.ThrowIfNull(diagnostics);
+        ct.ThrowIfCancellationRequested();
+        if (target is not { Name: OrganizationName, Kind: "test", Host: "https://goodshepherd20.speechmessage.com.tw" } ||
+            organization == Guid.Empty || !Path.IsPathFullyQualified(tenantArtifactRoot))
+            throw Rejected();
+
+        var manifest = TestTenantManifest.Load(tenantArtifactRoot, OrganizationName, TenantCode);
+        var contacts = manifest.Records.Where(record => record.EntityLogicalName == "contact").Take(2).ToArray();
+        if (manifest.Product != Product || manifest.CreationOutcome != TestTenantCreationOutcome.Confirmed || contacts.Length != 1)
+            throw Rejected();
+
+        using (var lease = OpenVerified(ct))
+        {
+            var readOnly = new ReadOnlyOrganizationService(lease.Service);
+            var tenant = readOnly.Retrieve("account", manifest.TenantId,
+                new ColumnSet("accountid", "new_tenantcode", "statecode", "new_istenant", "new_istesttenant"));
+            ct.ThrowIfCancellationRequested();
+            var tenantService = new TestTenantService(readOnly, OrganizationName, Product, tenantArtifactRoot);
+            if (tenant.Id != manifest.TenantId || tenant.LogicalName != "account" ||
+                tenant.GetAttributeValue<Guid>("accountid") != manifest.TenantId ||
+                tenant.GetAttributeValue<string>("new_tenantcode") != TenantCode || !Choice(tenant, "statecode", 0) ||
+                !Choice(tenant, "new_istenant", 100000001) || !Choice(tenant, "new_istesttenant", 100000001) ||
+                tenantService.ReadChannelKey(TenantCode, ct) != Channel) throw Rejected();
+
+            var approver = readOnly.Retrieve("contact", contacts[0].Id, new ColumnSet("contactid", "parentcustomerid", "statecode"));
+            ct.ThrowIfCancellationRequested();
+            if (approver.Id != contacts[0].Id || approver.LogicalName != "contact" ||
+                approver.GetAttributeValue<Guid>("contactid") != contacts[0].Id || !Choice(approver, "statecode", 0) ||
+                !Reference(approver, "parentcustomerid", "account", manifest.TenantId)) throw Rejected();
+        }
+
+        var operation = Start(root, run, organization, manifest.TenantId, contacts[0].Id, ct);
+        var access = new DataverseAccessPolicy(token => new ApprovalLease(OpenVerified(token)), diagnostics, Product);
+        await using var approvals = new DataverseApprovalService(token => new ApprovalLease(OpenVerified(token)), access,
+            diagnostics, Product, organization);
+        var card = await approvals.CreateAsync(operation.Request(), ct).ConfigureAwait(false);
+
+        // 正式建立已返回。即使稍晚取消，仍用獨立有界讀回保全結果，不因中斷而重送。
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(35));
+        using var confirmation = OpenVerified(deadline.Token);
+        var result = new ReadOnlyOrganizationService(confirmation.Service).RetrieveMultiple(operation.QueryEvent());
+        deadline.Token.ThrowIfCancellationRequested();
+        operation.ConfirmPending(card.ApprovalId, card.ExpiresAt, result);
+        return card;
+
+        OrganizationLease OpenVerified(CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            var lease = connector.Connect(OrganizationName);
+            try
+            {
+                var readOnly = new ReadOnlyOrganizationService(lease.Service);
+                ProductionGuard.VerifyServer(readOnly, target, token);
+                var identity = readOnly.Execute(new WhoAmIRequest());
+                token.ThrowIfCancellationRequested();
+                if (identity is not WhoAmIResponse who || who.OrganizationId != organization || who.UserId == Guid.Empty)
+                    throw Rejected();
+                return lease;
+            }
+            catch (Exception failure)
+            {
+                try { lease.Dispose(); }
+                catch (Exception cleanup) { throw new AggregateException(failure, cleanup); }
+                throw;
+            }
+        }
+    }
+
+    /// <summary>獨占工作租約。故障後直接歸還並關閉，無跨作業或使用者的連線池。</summary>
+    private sealed class ApprovalLease(OrganizationLease owner) : IApprovalDataverseLease, IAccessDataverseLease
+    {
+        /// <summary>有效期只到當次 F8／F9 呼叫返回，需由服務先排空再處置。</summary>
+        public IOrganizationService Service => owner.Service;
+
+        /// <summary>獨占租約會直接關閉，因此沒有另需標記的共用池。</summary>
+        public void MarkFaulted() { }
+
+        /// <summary>由呼叫服務唯一處置，一併釋放底層 D365 client。</summary>
+        public void Dispose() => owner.Dispose();
+    }
+
+    /// <summary>原子且不覆寫地保全建單前身分；成功返回才允許呼叫端使用原事件送 Create。</summary>
+    internal static M1ShepherdApprovalRun Start(string root, Guid run, Guid organization, Guid tenant, Guid approver, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var operation = new M1ShepherdApprovalRun(root, new Scope(run, organization, tenant, approver));
+        var intent = operation.PathFor(".approval-intent.json");
+        RequireUnused(operation.PathFor(".approval-confirmed.json"));
+        RequireUnused(operation.PathFor(".approval-first-decision.json"));
+        ct.ThrowIfCancellationRequested();
+        _ = SchemaFiles.WriteNew(root, Path.GetFileName(intent), operation.scope);
+        return operation;
+    }
+
+    /// <summary>只有檔案不存在才准進新回合；無權檢查既有確認檔也拒絕。</summary>
+    private static void RequireUnused(string path)
+    {
+        try { _ = File.GetAttributes(path); }
+        catch (FileNotFoundException) { return; }
+        catch (DirectoryNotFoundException) { return; }
+        throw Rejected();
+    }
+
+
+    /// <summary>既有回合只能重開唯讀對帳；呼叫端須重新取得同一已驗證正式組織及租戶。</summary>
+    internal static M1ShepherdApprovalRun Load(string root, Guid run, Guid organization, Guid tenant, Guid approver)
+    {
+        var operation = new M1ShepherdApprovalRun(root, new Scope(run, organization, tenant, approver));
+        if (operation.Read<Scope>(".approval-intent.json") != operation.scope) throw Rejected();
+        return operation;
+    }
+
+    /// <summary>只產生本輪測試事件的合成卡片資料，實際建立須由有界產品服務執行。</summary>
+    internal ApprovalRequest Request() =>
+        new(EventType, scope.Tenant, EntityName, scope.Run, "三大產品共通層 M1 審核",
+            [new("測試租戶", "測試甲教會")], [], ValidFor, ApproverFeature);
+
+    /// <summary>最少投影，不讀 token hash。四欄全等及最多兩列用來查明重複或未知結果。</summary>
+    internal QueryExpression QueryEvent()
+    {
+        var query = new QueryExpression(EntityName)
+        {
+            TopCount = 2,
+            ColumnSet = new ColumnSet("new_approvalid", "new_tenantid", "new_type", "new_subjectentity", "new_subjectid",
+                "new_approverfeature", "new_expiresat", "statecode", "new_status", "new_decidedby", "new_decidedat", "new_rejectreason")
+        };
+        query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, scope.Tenant);
+        query.Criteria.AddCondition("new_type", ConditionOperator.Equal, EventType);
+        query.Criteria.AddCondition("new_subjectentity", ConditionOperator.Equal, EntityName);
+        query.Criteria.AddCondition("new_subjectid", ConditionOperator.Equal, scope.Run.ToString("N"));
+        return query;
+    }
+
+    /// <summary>獨立讀回須與已返回卡片的正式 ID、狀態及到期時間一致才保存確認，不保存卡片或 token。</summary>
+    internal void ConfirmPending(Guid id, DateTimeOffset expires, EntityCollection rows)
+    {
+        var row = RequireOwnedRow(rows, id, expires);
+        if (!Choice(row, "new_status", 100000000) || row.Contains("new_decidedby") ||
+            row.Contains("new_decidedat") || row.Contains("new_rejectreason")) throw Rejected();
+
+        var version = RequireVersion(row.RowVersion);
+        _ = SchemaFiles.WriteNew(root, Path.GetFileName(PathFor(".approval-confirmed.json")), new Confirmed(scope, id, expires, version));
+    }
+
+    /// <summary>手機第一次核准後保存同列的決定時間及版本；既有收據不得覆寫。</summary>
+    internal void RecordFirstApproval(EntityCollection rows)
+    {
+        var approved = ReadApproved(rows);
+        _ = SchemaFiles.WriteNew(root, Path.GetFileName(PathFor(".approval-first-decision.json")), approved);
+    }
+
+    /// <summary>
+    /// 手機第二次點擊後，以另一份讀回比對第一次後的版本、時間及正式身分。
+    /// 回傳候選交外層在完整清理交易中執行，刪除與回讀不由本檔負責。
+    /// </summary>
+    internal DeleteRequest PrepareApprovedDelete(EntityCollection rows)
+    {
+        var first = Read<Decision>(".approval-first-decision.json");
+        var current = ReadApproved(rows);
+        if (current != first) throw Rejected();
+
+        return new DeleteRequest
+        {
+            Target = new EntityReference(EntityName, current.Approval) { RowVersion = current.Version },
+            ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
+        };
+    }
+
+    /// <summary>只讀同一已確認審核的核准事實，以待審版本作為演進下限。Contact 必須是寫前保存的 F12 會友。</summary>
+    private Decision ReadApproved(EntityCollection rows)
+    {
+        var confirmed = Read<Confirmed>(".approval-confirmed.json");
+        if (confirmed.Scope != scope || confirmed.Version == 0) throw Rejected();
+
+        var row = RequireOwnedRow(rows, confirmed.Approval, confirmed.Expires);
+        if (!Choice(row, "new_status", 100000001) || !Reference(row, "new_decidedby", "contact", scope.Approver) ||
+            row.Contains("new_rejectreason") || !TryUtc(row, "new_decidedat", out var decided) ||
+            decided < confirmed.Expires - ValidFor || decided >= confirmed.Expires || RequireVersion(row.RowVersion) <= confirmed.Version)
+            throw Rejected();
+        return new Decision(scope, confirmed.Approval, decided, row.RowVersion);
+    }
+
+    /// <summary>全列檢查正式身分、事件四欄、功能、啟用及 UTC 期限；缺列、分頁或多列均拒絕。</summary>
+    private Entity RequireOwnedRow(EntityCollection rows, Guid id, DateTimeOffset expires)
+    {
+        if (id == Guid.Empty || expires.Offset != TimeSpan.Zero || expires.Ticks % TimeSpan.TicksPerSecond != 0 ||
+            expires <= DateTimeOffset.UnixEpoch + ValidFor || rows is null || rows.MoreRecords || rows.Entities.Count != 1)
+            throw Rejected();
+
+        var row = rows.Entities[0];
+        if (row is null || row.Id != id || row.LogicalName != EntityName || row.GetAttributeValue<Guid>("new_approvalid") != id ||
+            !Reference(row, "new_tenantid", "account", scope.Tenant) || row.GetAttributeValue<string>("new_type") != EventType ||
+            row.GetAttributeValue<string>("new_subjectentity") != EntityName || row.GetAttributeValue<string>("new_subjectid") != scope.Run.ToString("N") ||
+            row.GetAttributeValue<string>("new_approverfeature") != ApproverFeature || !Choice(row, "statecode", 0) ||
+            !TryUtc(row, "new_expiresat", out var storedExpiry) || storedExpiry != expires) throw Rejected();
+        return row;
+    }
+
+    /// <summary>使用固定副檔名及已驗證回合 ID，不從手機、租戶文字或 SDK 回應組成檔名。</summary>
+    private string PathFor(string suffix)
+    {
+        if (!Path.IsPathFullyQualified(root) || scope.Run == Guid.Empty ||
+            scope.Organization == Guid.Empty || scope.Tenant == Guid.Empty || scope.Approver == Guid.Empty) throw Rejected();
+        var path = Path.Combine(root, scope.Run.ToString("N") + suffix);
+        SchemaDeploymentCli.EnsureNoLinks(path);
+        return path;
+    }
+
+    /// <summary>嚴格限制檔案與 JSON 深度；只擁有本次串流，格式或檔案故障不自動補建。</summary>
+    private T Read<T>(string suffix) where T : class
+    {
+        try
+        {
+            using var stream = new FileStream(PathFor(suffix), FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (stream.Length is <= 0 or > 2048) throw Rejected();
+            using var document = JsonDocument.Parse(stream, new JsonDocumentOptions { MaxDepth = 5, AllowDuplicateProperties = false });
+            return document.RootElement.Deserialize<T>(ReceiptJson) ?? throw Rejected();
+        }
+        catch (Exception failure) when (failure is FileNotFoundException or DirectoryNotFoundException or JsonException)
+        {
+            throw new InvalidDataException("M1 approval evidence could not be read.", failure);
+        }
+    }
+
+    /// <summary>只接受資料庫提供的十進位非零版本，保留原字串交 SDK 做精確 CAS。</summary>
+    private static ulong RequireVersion(string? value) =>
+        value is { Length: >= 1 and <= 20 } && value[0] != '0' &&
+        ulong.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var version) && version != 0
+            ? version : throw Rejected();
+
+    /// <summary>SDK 對 UTC 資料可能省略 Kind；兩種 UTC 投影等價，Local 一律拒絕。</summary>
+    private static bool TryUtc(Entity row, string field, out DateTimeOffset utc)
+    {
+        if (row.Attributes.TryGetValue(field, out var value) && value is DateTime { Kind: not DateTimeKind.Local } date && date != default)
+        {
+            utc = new DateTimeOffset(DateTime.SpecifyKind(date, DateTimeKind.Utc));
+            return true;
+        }
+        utc = default;
+        return false;
+    }
+
+    /// <summary>lookup 的正式主鍵與邏輯類型都是證據，顯示名稱不參與。</summary>
+    private static bool Reference(Entity row, string field, string type, Guid id) =>
+        row.Attributes.TryGetValue(field, out var value) && value is EntityReference reference && reference.LogicalName == type && reference.Id == id;
+
+    /// <summary>只接受 SDK choice 型別，不把缺欄或裸整數推論為有效狀態。</summary>
+    private static bool Choice(Entity row, string field, int expected) =>
+        row.Attributes.TryGetValue(field, out var value) && value is OptionSetValue choice && choice.Value == expected;
+
+    /// <summary>固定故障文字不回顯收據內容、個資、組織資料或 SDK 回應。</summary>
+    private static InvalidDataException Rejected() => new("M1 approval scope or evidence is incomplete.");
+
+    /// <summary>寫前檔僅有回合與組織、租戶、聯絡人的正式身分；回合作本輪單一審核事件鍵。</summary>
+    private sealed record Scope(Guid Run, Guid Organization, Guid Tenant, Guid Approver);
+
+    /// <summary>確認檔綁原 scope、正式審核 ID、期限及待審版本；不持有任何憑據。</summary>
+    private sealed record Confirmed(Scope Scope, Guid Approval, DateTimeOffset Expires, ulong Version);
+
+    /// <summary>第一次核准後的獨立讀回。第二次按鍵後精確比對，避免未驗證覆寫仍放行。</summary>
+    private sealed record Decision(Scope Scope, Guid Approval, DateTimeOffset At, string Version);
+}
