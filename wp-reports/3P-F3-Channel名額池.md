@@ -191,3 +191,10 @@ F3 兩個提交已正常重放於整合基線 `acf46fa5` 之上，90 衝突只�
 - 首次配發 0/2，請求階段收到 D365 `OrganizationServiceFault`。兩輪已完成清理並用完整摘要證明回復原基線：construction 1 個測試帳戶、20 個池名額，清冊 SHA-256 `B62162F99ABB35185A190C118DDADDD3341B4B8A04C02A3F6B522E318E63F2CA`；goodshepherd20 20 個測試帳戶、40 個池名額，清冊 SHA-256 `6F0CBE08264220C4162FDB375C3771F036CE8DC0E027BE552B8452B3C11AF15F`。兩輪申請單都回到零，沒有 `allocated-confirmed`。配發日誌 SHA-256 `4354F22EBD4316E076FA48957FF9B17A2E7CDF21296D1096D69741FDC7615366`。
 - 用方案內唯讀入口查固定時間窗，兩案均讀回。construction 追蹤設定為關閉，無追蹤記錄；goodshepherd20 20 筆都經產品映射進入 `SlotRequestPlugin.Process`，遇到同一固定驗證例外。唯讀 SHA-256 `31292C7448FB72F600642AD5347201AC8A266096C6A59D9E7BB5ADD45613FED6`。為區分 Target 與平台時間，增加固定診斷分類，保持原欄位／時間驗證、原例外與回復路徑。四案 RED SHA-256 `E99E7F4399F3CA4870927C185A1D6C55B0420C4C1ED520F0C05565142CD3FE1F`，外掛 86/86 與部署定向 62/62。
 - 剩餘實機項目為兩組織配發成功及獨立清理，以及 T01／T02 Webhook。測試站可用已核對的 goodshepherd20 正式組織身分及專用本機金鑰。由線 B 接續測試站及 T01，線 A 接續 T02。
+
+### 2026-11-29 21:23 Asia/Taipei (UTC+08:00) 診斷外掛更新與唯讀回復確認
+
+- 診斷版 f193dffd9 僅補固定分類與文件契約。完整 Release 一般測試 11,031/11,031，7 項守門 exit 0，測試 SHA-256 BCA6E228CAA9435DB05EEF43595D8355B47E68B26E822B1CFEEFE054DFD2FE32。單模型（使用者指定 ClaudeOnly）Critical 0／High 0，summary SHA-256 4333D236A98456D78F4037E58AB4ADFDC14226CF24549B9E0D45E28D3253497B。
+- 好牧人測試組織的診斷部署計畫僅一個 UpdateAssembly。更新前匯出 SHA-256 AF569C3B3935841EF9A8E41CC12652EFC990E48EE6BF8F0DBC26CAC23A53C9F8，回復路徑為同一隔離註冊清冊與核定組織的 export rollback。唯一一次套用收到 FaultException，三層 Dataverse 錯誤均為 0x8004852E，log SHA-256 4849EBFF3EE9B5E0C832CEB65D3B8466504157CE6783E87BAE43C8A5B6CE8441；未送新的配發申請或 Channel 登錄。
+- 新的唯讀匯出與先前計畫備份、apply 首寫前備份相比，組織與指紋、完整組件、類型、步驟及影像均相等，SHA-256 B34B02DC1A739BB49E214215F830FD6879920069471C202B81A516AEAD626390。沒有觸發回復寫入。Microsoft 將該碼列為組態資料庫缺少對稱加密金鑰密碼。這是更新遭拒的伺服器錯誤，原配發守門根因仍待確認。[Microsoft Dataverse 錯誤碼](https://learn.microsoft.com/en-us/power-apps/developer/data-platform/reference/web-service-error-codes)
+- 測試站部署所需的 goodshepherd20 固定組織身分、四筆 Channel 讀回及獨立本機 TokenKey 可用性已確認。線 B 可據此部署測試站並驗 T01，線 A 接 T02。配發重驗不和測試站接線共用結果，持續追查唯讀加密狀態。全程未讀取 D365 加密金鑰。
