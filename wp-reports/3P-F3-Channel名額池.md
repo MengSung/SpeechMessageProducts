@@ -285,3 +285,9 @@ F3 兩個提交已正常重放於整合基線 `acf46fa5` 之上，90 衝突只�
 - 兩份組織快照中，AddDefaultsPlugin 支援的欄位型別只對應 new_operation、new_result。此配發呼叫已送 new_operation，舊診斷對 new_result 有獨立分類。查閱到的局部預設值路徑沒有解釋當次未知分類。
 - 順序核對四項及已發布資料 2/2 的收據 SHA-256 `A5069D393B5ADD4EEFFCD27FAC3CA782EE52694D405D5E82899399898F14CAD3`。目前已確認可產生候選形狀的內部路徑，b101 當次外部 SOAP 請求是否走同一分支仍無證據。保留所有欄位驗證與最後一次修正後重試，等能綁定實際拒絕欄位的證據後，才按 02A §1 驗證修正。本輪未執行配發或清理。
 - 本次程式樹維持已整合 c8e92666d。依 02A §10.3 沿用 2026-11-30 01:43 Asia/Taipei (UTC+08:00) 的 Release 建置 SHA-256 `A32FF4D933E6328DC24AEF19ED9623AE7E53C8BFEFA977F4B964D3C30CFB4B53` 與一般 11,099/11,099 測試 SHA-256 `283AE2C91A1A6AD3AF2B6385F3238B1AC173CA8648966E1BC593615F9869E2F2`。
+
+### 2026-11-30 02:15 Asia/Taipei (UTC+08:00) 比對已登錄的 Create 全域步驟
+
+- 以 F0 唯讀盤點的 Create 正式 ID、外掛型別 ID 及 FS 三組織結構驗收中兩份相關快照作精確對照。goodshepherd20 和 construction 的 Create／new_slotrequest 篩選各唯一命中。兩份快照在 F3 註冊前取得，未讀目前組織或當次請求。
+- 兩份快照的 Stage 20 前均有七筆啟用的全域同步步驟。Stage 5 包含各兩筆 AutoNumberPlugin、AddDefaultsPlugin、TargetAttributeValidationPlugin，Stage 15 各有一筆 OfflineQueuePrimaryKeyPlugin。已登錄的全域 AuditCreateUpdatePlugin 在 Stage 25。已核對的 D365 MessageProcessor 順序為 15 → 20 → 25 → 30。F3 在 Stage 20，不能把 Stage 25 的稽核工作歸為 F3 收到的 Target 來源。
+- 快照與供應商順序收據 SHA-256 `7A106844721254109C56F4DF406FBFE6B8C8E68B98D6F3E168DD4D2BEF513AB9`。此結果縮小外層管線候選，未證明 b101 當次走先前發現的內部 Create 路徑。最後一次修正後重試仍保留，欄位驗證維持原契約。全程無新組織資料讀寫或 LINE 呼叫。依 02A §10.3 沿用本報告前節的同程式建置與一般測試。
