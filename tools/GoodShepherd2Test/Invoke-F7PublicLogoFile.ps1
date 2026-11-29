@@ -3,8 +3,8 @@
 檔案整體說明：F7 c123 合成Logo在固定測試VM的單檔發佈與精確回收。
 .DESCRIPTION
 目的與定位：只提供方案內F7實機測試的檔案接線；不開公開上傳、不初始化IIS、不連D365或LINE。
-主要功能與流程：先驗證測試VM身分和既有ACL，再用已驗內容SHA及本輪GUID寫不可覆寫的PNG。清理只驗回本輪檔案，不掃除其他租戶。
-使用邊界與維護：呼叫端擁有實機鎖及測試階段，橋接程序提供外層期限。本檔以本機 Hyper-V 繫結指定 VM ID 後才讀入客體憑證；PSSession 與候選檔由本檔獨占，錯誤保留原證據，所有資源以 finally 關閉。
+主要功能與流程：透過固定 WinRM 位址使用現有 Windows 身分，以單一遠端命令依序驗證 VM 名稱、管理權限、部署所有權標記及既有 ACL，才用本輪 GUID 與內容 SHA 寫入不可覆寫的 PNG。回收只處理本輪確認發布的檔案。
+使用邊界與維護：呼叫端擁有三把實機鎖；本檔只借用讀取把手。單次 WinRM 不接受轉址或重連，不載入個別憑證。橋接程序另有三分鐘外層期限。遠端檔案狀態不明時保留證據，禁止自動重送或刪除；本檔於 finally 關閉工作階段，再釋放借用把手。
 失敗與驗證：輸出僅固定結果，不回顯秘密、路徑或原始本文；離線暫存案例不等於VM發佈。
 #>
 [CmdletBinding()]
@@ -29,6 +29,23 @@ function Assert-F7NoReparse {
         if (($attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'F7_FILE_REPARSE' }
         $candidate = [IO.Path]::GetDirectoryName($candidate)
     }
+}
+
+function Assert-F7VmBinding {
+    param([string]$MachineName, [bool]$IsAdministrator, [string]$DeploymentRoot)
+    # 所有權標記必須是部署建立的精確位元組；同一把手限制大小且禁止同時改寫。
+    if ($MachineName -ine 'D365APP01' -or -not $IsAdministrator) { throw 'F7_FILE_VM_IDENTITY' }
+    $marker = Join-Path $DeploymentRoot '.deployment-owner'
+    Assert-F7NoReparse $marker
+    $expected = [Text.Encoding]::ASCII.GetBytes("GoodShepherd2Test/D365APP01/v1`r`n")
+    $reader = [IO.File]::Open($marker, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        if ($reader.Length -ne $expected.Length) { throw 'F7_FILE_VM_OWNER' }
+        foreach ($value in $expected) {
+            if ($reader.ReadByte() -ne $value) { throw 'F7_FILE_VM_OWNER' }
+        }
+    }
+    finally { $reader.Dispose() }
 }
 
 function Get-F7BytesSha {
@@ -148,7 +165,7 @@ function Read-F7PublicFixture {
 
 function Read-F7DeploymentAclFunctions {
     param([string]$Path)
-    # 只移交已受審的兩個ACL純函式，不dot-source整支部署腳本；UTF-8無BOM須顯式解碼。
+    # 只移交本站根及公開資料夾的既有權限檢查，不執行整支部署腳本。
 
     Assert-F7NoReparse $Path
     $codes = [IO.File]::ReadAllText($Path, [Text.UTF8Encoding]::new($false,$true))
@@ -156,7 +173,7 @@ function Read-F7DeploymentAclFunctions {
     $errors = $null
     $ast = [Management.Automation.Language.Parser]::ParseInput($codes, [ref]$tokens, [ref]$errors)
     if ($errors.Count -ne 0) { throw 'F7_FILE_ACL_PARSE' }
-    foreach ($functionName in @('New-Gs2PublicAssetsAcl','Assert-Gs2PublicAssetsAcl')) {
+    foreach ($functionName in @('Assert-Gs2PrivateDirectoryAcl','New-Gs2PublicAssetsAcl','Assert-Gs2PublicAssetsAcl')) {
         $matches = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and
             $node.Name -ceq $functionName }, $true))
         if ($matches.Count -ne 1) { throw 'F7_FILE_ACL_FUNCTION' }
@@ -167,7 +184,6 @@ function Read-F7DeploymentAclFunctions {
 if ($env:SPEECHMESSAGE_3P_LIVE_WP -cne 'F7') { throw 'F7_FILE_NOT_ENABLED' }
 $owners = [Collections.Generic.List[IO.FileStream]]::new(3)
 $session = $null
-$credential = $null
 $primary = $null
 $failure = [Collections.Generic.List[Exception]]::new()
 $reply = $null
@@ -189,29 +205,31 @@ try {
     }
     $definitions = @(
         'function Assert-F7NoReparse {' + ${function:Assert-F7NoReparse}.ToString() + '}'
+        'function Assert-F7VmBinding {' + ${function:Assert-F7VmBinding}.ToString() + '}'
         'function Get-F7BytesSha {' + ${function:Get-F7BytesSha}.ToString() + '}'
         'function Invoke-F7FixtureFile {' + ${function:Invoke-F7FixtureFile}.ToString() + '}'
     ) + @(Read-F7DeploymentAclFunctions (Join-Path $scriptDirectory 'Deploy-GoodShepherd2Test.ps1'))
-    # 以本機 Hyper-V 的 VM ID 定址，避免將管理憑證交給僅以 IP 回應並自報名稱的主機。
-    $targets = @(Get-VM -Name 'D365-9.1' -ErrorAction Stop)
-    if ($targets.Count -ne 1 -or $targets[0].Name -cne 'D365-9.1' -or $targets[0].State.ToString() -cne 'Running' -or
-        $targets[0].Id -isnot [guid] -or $targets[0].Id -eq [guid]::Empty) { throw 'F7_FILE_VM_TARGET' }
-    $credentialPath = Join-Path $env:USERPROFILE '.speechmessage\test-vm-admin.clixml'
-    Assert-F7NoReparse $credentialPath
-    if (-not [IO.File]::Exists($credentialPath) -or (Get-Item -LiteralPath $credentialPath).Length -gt 65536) {
-        throw 'F7_FILE_VM_CREDENTIAL_REQUIRED'
-    }
-    $credential = Import-Clixml -LiteralPath $credentialPath
-    if ($credential -isnot [Management.Automation.PSCredential]) { throw 'F7_FILE_VM_CREDENTIAL_TYPE' }
-    $session = New-PSSession -VMId $targets[0].Id -Credential $credential -ErrorAction Stop
+    # 固定現有測試 VM 的 WinRM 路徑，不接受端點覆寫或安全設定降級。
+    $options = New-PSSessionOption -OpenTimeout 30000 -OperationTimeout 30000 -CancelTimeout 10000 `
+        -IdleTimeout 180000 -MaximumRedirection 0 -MaxConnectionRetryCount 0
+    $session = New-PSSession -ComputerName '192.168.50.20' -Authentication Negotiate -SessionOption $options -ErrorAction Stop
     $argsForVm = [pscustomobject]@{ Stage=$Operation; Tenant=$Tenant; Name=$FileName; Hash=$Sha; Data=$payload; Functions=$definitions }
     $result = @(Invoke-Command -Session $session -ErrorAction Stop -ArgumentList $argsForVm -ScriptBlock {
         param($InputData)
         $ErrorActionPreference = 'Stop'
         Set-StrictMode -Version Latest
-        if ($env:COMPUTERNAME -ine 'D365APP01') { throw 'F7_FILE_VM_IDENTITY' }
         foreach ($text in $InputData.Functions) { . ([scriptblock]::Create($text)) }
-        $root = 'C:\inetpub\GoodShepherd2Test\public-assets'
+        $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+        try {
+            $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+            $isAdministrator = $identity.IsAuthenticated -and
+                $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        }
+        finally { $identity.Dispose() }
+        $deploymentRoot = 'C:\inetpub\GoodShepherd2Test'
+        Assert-F7VmBinding $env:COMPUTERNAME $isAdministrator $deploymentRoot
+        Assert-Gs2PrivateDirectoryAcl $deploymentRoot
+        $root = Join-Path $deploymentRoot 'public-assets'
         Assert-F7NoReparse $root
         $sid = ([Security.Principal.NTAccount]::new('IIS APPPOOL\GoodShepherd2Test')).Translate([Security.Principal.SecurityIdentifier])
         Assert-Gs2PublicAssetsAcl (Get-Acl -LiteralPath $root) $sid
@@ -226,10 +244,6 @@ catch { $primary = $_.Exception }
 finally {
     if ($null -ne $session) {
         try { Remove-PSSession -Session $session -ErrorAction Stop }
-        catch { $failure.Add($_.Exception) }
-    }
-    if ($credential -is [Management.Automation.PSCredential]) {
-        try { $credential.Password.Dispose() }
         catch { $failure.Add($_.Exception) }
     }
     for ($index = $owners.Count - 1; $index -ge 0; $index--) {

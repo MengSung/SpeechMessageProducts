@@ -3,9 +3,9 @@
 檔案整體說明：驗證F7唯一測試Logo的發佈與清理，不建立WinRM或操作IIS。
 .DESCRIPTION
 目的與定位：以隔離暫存根及合成內容執行正式檔案函式，核對精確租戶／檔名／SHA、先落候選及不可覆寫。
-主要功能與流程：透過語法樹只載入目標檔案函式，以強制候選檢查、異常輸入、既有檔與非空租戶目錄測試fail-closed。
-使用邊界與維護：僅操作本程序建立的Temp根；finally核對目標仍在原根後確定清理。沒有認證、產品資料、伺服器或背景工作。
-失敗與驗證：輸出固定測試名及例外類型；任何未確認清理均不報通過。結果只代表離線檔案生命週期。
+主要功能與流程：透過語法樹核對單一固定連線、逾時選項與拒絕重連，抽出目標身分檢查及檔案函式，以合成主機、標記及檔案驗證拒絕錯誤目標和越界清理。
+使用邊界與維護：只操作本程序建立的暫存根，注入合成的管理者判斷；不開遠端工作階段。finally 核對目標仍在暫存根，清理本輪檔案與目錄。
+失敗與驗證：輸出固定測試名及例外類型；任何未確認清理均不報通過。結果只代表離線的目標防護與檔案生命週期；實際 WinRM 認證與 VM ACL 須另行讀回。
 #>
 [CmdletBinding()]
 param()
@@ -50,6 +50,44 @@ $tenantPath = Join-Path (Join-Path $root 'GoodShepherd2') $tenant
 $target = Join-Path $tenantPath $file
 $failures = 0
 $cases = [ordered]@{
+    VmBridge_OnlyFixedIntegratedNegotiate = {
+        $session = @($ast.FindAll({
+            param($node)
+            $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -ceq 'New-PSSession'
+        }, $true))
+        Assert-Condition ($session.Count -eq 1)
+        Assert-Condition ($session[0].Extent.Text -match "-ComputerName '192\.168\.50\.20'\s+-Authentication Negotiate\s+-SessionOption")
+        $code = ($tokens | Where-Object Kind -ne Comment | ForEach-Object Text) -join ' '
+        Assert-Condition ($code -notmatch 'Get-VM|Import-Clixml|-VMId|-Credential|TrustedHosts|SkipCACheck|SkipCNCheck|SkipRevocationCheck')
+        Assert-Condition ($code -match '-OpenTimeout 30000' -and $code -match '-OperationTimeout 30000' -and
+            $code -match '-CancelTimeout 10000' -and $code -match '-MaximumRedirection 0' -and
+            $code -match '-MaxConnectionRetryCount 0' -and $code -match 'Remove-PSSession')
+        Assert-Condition ($code -notmatch '-NoEncryption')
+    }
+    VmBinding_RequiresExactMachineIdentityAndOwnedMarker = {
+        $node = $ast.Find({
+            param($item)
+            $item -is [Management.Automation.Language.FunctionDefinitionAst] -and $item.Name -ceq 'Assert-F7VmBinding'
+        }, $true)
+        Assert-Condition ($null -ne $node)
+        . ([scriptblock]::Create($node.Extent.Text))
+        $marker = Join-Path $root '.deployment-owner'
+        $expected = 'GoodShepherd2Test/D365APP01/v1' + [char]13 + [char]10
+        try {
+            Assert-Rejected { Assert-F7VmBinding 'D365APP01' $true $root }
+            [IO.File]::WriteAllText($marker, $expected)
+            Assert-Condition (@(Assert-F7VmBinding 'D365APP01' $true $root).Count -eq 0)
+            Assert-Rejected { Assert-F7VmBinding 'OTHER-VM' $true $root }
+            Assert-Rejected { Assert-F7VmBinding 'D365APP01' $false $root }
+            [IO.File]::WriteAllText($marker, ('x' * 129))
+            Assert-Rejected { Assert-F7VmBinding 'D365APP01' $true $root }
+            [IO.File]::WriteAllText($marker, $expected.Replace([string][char]13, ''))
+            Assert-Rejected { Assert-F7VmBinding 'D365APP01' $true $root }
+            [IO.File]::WriteAllText($marker, 'wrong-owner')
+            Assert-Rejected { Assert-F7VmBinding 'D365APP01' $true $root }
+        }
+        finally { if ([IO.File]::Exists($marker)) { [IO.File]::Delete($marker) } }
+    }
     PublishAndRemove_OnlyExactFileChanges = {
         Assert-Condition ((Invoke-F7FixtureFile $root 'Publish' $tenant $file $sha $bytes) -ceq 'F7_LOGO_PUBLISHED')
         Assert-Condition ((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $sha)
