@@ -1,11 +1,12 @@
 /*
 檔案整體說明
 目的與定位：驗證 F5 正式實機入口在查詢手機好友前，先向固定 LINE 驗證端點確認交接 token 屬於 T01。
-主要功能與流程：以合成 HTTP 回應分別回報 T01、其他 Channel、重複欄位與驗證錯誤，檢查送出順序及失敗後零 profile 請求。替身也核對 token 只在驗證 form body，好友查詢才放單次 Authorization。
+主要功能與流程：以合成 HTTP 回應分別回報 T01、其他 Channel、重複欄位與驗證錯誤，檢查送出順序及失敗後零 profile 請求。對獨立唯讀入口另注入錯 Channel、無效手機和空 token，確認零 HTTP。替身也核對 token 只在驗證 form body，好友查詢才放單次 Authorization。
 資源與隔離：每案單獨擁有測試傳輸與 HttpClient，所有 HTTP 都在記憶體，沒有機器設定、實機鎖、網路或共用使用者資料。替身在讀取請求前檢查取消，案例依序等待請求完成。路徑順序只存到本案例結束，借出的請求與回應由呼叫端釋放，案例先關閉 client 再釋放傳輸。
 驗證邊界：成功須證明 T01 的已驗 token 才進入好友查詢，失敗只核固定分類，不將合成結果寫作 LINE 或 D365 實機通過。
 */
 using System.Collections.Generic;
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Threading;
@@ -49,6 +50,30 @@ public sealed class F5PushLivePhonePreflightTests
         await F5PushLiveTests.VerifyPhoneAsync(client, Recipient, Token, CancellationToken.None);
 
         Assert.Equal([VerifyPath, ProfilePath], handler.Paths);
+    }
+
+    /// <summary>唯讀入口核定資料完整且 token 與 T01 相符時，才查手機好友。</summary>
+    [Fact]
+    public async Task IndependentReadback_UsesSameT01AndProfileGates()
+    {
+        using var handler = new ScriptedLine(HttpStatusCode.OK, """{"client_id":"2012804957"}""");
+        using var client = new HttpClient(handler, disposeHandler: false);
+        await F5PushLiveTests.VerifyHandoffPhoneAsync(client, "2012804957", Recipient, Token, CancellationToken.None);
+        Assert.Equal([VerifyPath, ProfilePath], handler.Paths);
+    }
+
+    /// <summary>錯交接 Channel、非正式 LINE userId 或空 token 均須在任何網路前停止。</summary>
+    [Theory]
+    [InlineData("2012804966", Recipient, Token)]
+    [InlineData("2012804957", "U../settings", Token)]
+    [InlineData("2012804957", Recipient, " ")]
+    public async Task IndependentReadback_BadHandoffHasNoNetwork(string channel, string recipient, string token)
+    {
+        using var handler = new ScriptedLine(HttpStatusCode.OK, """{"client_id":"2012804957"}""");
+        using var client = new HttpClient(handler, disposeHandler: false);
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            F5PushLiveTests.VerifyHandoffPhoneAsync(client, channel, recipient, token, CancellationToken.None));
+        Assert.Empty(handler.Paths);
     }
 
     /// <summary>每案各用一個純合成傳輸，只保留路徑，不保留請求或回應物件。</summary>
