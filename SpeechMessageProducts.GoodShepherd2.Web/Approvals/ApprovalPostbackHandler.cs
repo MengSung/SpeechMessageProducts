@@ -1,0 +1,76 @@
+/*
+ * 檔案整體說明
+ * 目的與定位：F9 在好牧人 2.0 的已驗 Webhook 處理器，解析固定 ap postback、在審核單租戶找 Actor、呼叫共用審核引擎，再以 F5 權威出口回覆結果。
+ * 主要功能與流程：非審核事件不執行業務，格式歧義及來源非 user 不處理；Actor 來自 envelope 已驗 Channel 與 source.userId，不使用 LIFF 目前租戶。每筆只發送靜態結果或授權後的既有決定者名稱，沿原 wh correlation 建立發送事件。
+ * 使用邊界與維護：handler 為單事件 scope，沒有快取或背景子工作；envelope、token 與 Actor 只活至 await 返回。F5 仍重驗測試租戶、Channel 與完整收件人，未知發送結果不得換事件鍵重送；真正失敗原樣拋給 queue 的共用安全告警，取消及預期拒絕不另通知。
+ */
+using LineMessagingProcessor.AspNetCore.Webhooks;
+using LineMessagingProcessor.AspNetCore.Webhooks.Queue;
+using LineMessagingProcessor.Core.Gateway;
+using SpeechMessage.Approvals;
+using Line.Messaging;
+using System.Globalization;
+using System.Text.Json;
+
+namespace SpeechMessageProducts.GoodShepherd2.Web.Approvals;
+
+/// <summary>單次已驗事件到共用引擎與 F5 的產品轉接；不持有登入或租戶狀態。</summary>
+internal sealed class ApprovalPostbackHandler(IApprovalService approvals, IApprovalActorResolver actors, ILinePushGateway gateway) : IWebhookEnvelopeHandler
+{
+    /// <summary>完整 await 決定與回覆；無關事件與預期非法輸入安全忽略，不偽稱已完成審核業務。</summary>
+    public async ValueTask HandleAsync(WebhookEnvelope envelope, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(envelope);
+        cancellationToken.ThrowIfCancellationRequested();
+        JsonElement root = envelope.Event;
+        if (!String(root, "type", out string? type) || type != "postback" || !root.TryGetProperty("source", out var source) ||
+            !UniqueObject(source, 8) || !String(source, "type", out string? sourceType) || sourceType != "user" ||
+            !String(source, "userId", out string? user) || !ValidUser(user) || !root.TryGetProperty("postback", out var postback) ||
+            !UniqueObject(postback, 4) || !String(postback, "data", out string? data) || !ApprovalPostbackParser.TryParse(data, out var input)) return;
+        var actor = await actors.ResolveAsync(input.ApprovalId, envelope.ChannelId, user!, cancellationToken).ConfigureAwait(false);
+        if (actor is null || actor.Product != GoodShepherd2Product.Name || actor.TenantId == Guid.Empty || actor.ContactId == Guid.Empty) return;
+        ApprovalOutcome outcome = await approvals.DecideAsync(input, actor, cancellationToken).ConfigureAwait(false);
+        string text = outcome.Kind switch
+        {
+            ApprovalOutcomeKind.Applied => "審核已完成。",
+            ApprovalOutcomeKind.Expired => "此審核已到期。",
+            ApprovalOutcomeKind.Invalid or ApprovalOutcomeKind.Forbidden => "無法處理此審核。",
+            ApprovalOutcomeKind.AlreadyDecided when !string.IsNullOrWhiteSpace(outcome.ByName) && outcome.ByName.Length <= 200 &&
+                !outcome.ByName.Any(char.IsControl) && outcome.At is DateTimeOffset at && at.Offset == TimeSpan.Zero =>
+                $"此審核已由 {outcome.ByName} 於 {at.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture)} 完成。",
+            _ => throw new InvalidOperationException("Invalid approval outcome.")
+        };
+        var scope = new PushScope(GoodShepherd2Product.Name, envelope.ChannelId, actor.TenantId, "", null);
+        var sent = await gateway.SendAsync(scope, [user!], [new TextMessage(text)], MessageCategory.Transactional,
+            envelope.CorrelationId, cancellationToken).ConfigureAwait(false);
+        // 權威 scope／membership 因撤回而拒絕屬預期業務拒絕；不確定或真正送失敗不能被默認成成功。
+        if (sent.RequiresReconciliation || sent.RejectedReason == PushRejectedReason.None && sent.AcceptedRecipientCount != 1)
+            throw new InvalidOperationException("Approval result delivery requires reconciliation.");
+    }
+
+    /// <summary>只讀字串而不把錯型別例外含輸入傳入診斷，巢狀物件另先驗唯一性。</summary>
+    private static bool String(JsonElement value, string name, out string? text)
+    {
+        text = null;
+        if (value.ValueKind != JsonValueKind.Object || !value.TryGetProperty(name, out var property) || property.ValueKind != JsonValueKind.String) return false;
+        text = property.GetString(); return text is not null;
+    }
+
+    /// <summary>小型 source／postback 候選必須完整無重複；不能由 GetProperty 的最後一筆勝出規則選使用者或 token。</summary>
+    private static bool UniqueObject(JsonElement value, int maximum)
+    {
+        if (value.ValueKind != JsonValueKind.Object) return false;
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var property in value.EnumerateObject())
+            if (names.Count >= maximum || !names.Add(property.Name)) return false;
+        return true;
+    }
+
+    /// <summary>來源必須是 canonical LINE 單人識別，語法有效仍不等於已授權或屬於該租戶。</summary>
+    private static bool ValidUser(string? value)
+    {
+        if (value is not { Length: 33 } || value[0] != 'U') return false;
+        foreach (char c in value.AsSpan(1)) if (c is not (>= '0' and <= '9') and not (>= 'a' and <= 'f')) return false;
+        return true;
+    }
+}
