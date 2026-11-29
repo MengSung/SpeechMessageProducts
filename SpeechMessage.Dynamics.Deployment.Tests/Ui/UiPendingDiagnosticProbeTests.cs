@@ -6,6 +6,7 @@
 故障注入：未知實體、空 ID、重複 ID 與缺失來源都必須失敗，不能掉列或發布部分摘要。
 資源與隔離：各案只擁有不可變合成值、區域陣列與摘要，沒有 stream、task、client 或靜態可變資料；
 測試結束自然釋放所有引用，不需要清理真資料，結果不宣稱部署或發布驗收已完成。
+排版診斷以合成屬性順序、節點位置及非元素子節點重現扁平清冊無法分類的差異，不據此允許發布。
 維護方式：摘要欄位擴充時同步增加秘密不外洩斷言，不能把原始名稱或 XML 加回輸出。
 */
 using System;
@@ -140,6 +141,14 @@ public sealed class UiPendingDiagnosticProbeTests
         "kind=element-count published=1 unpublished=2 changes=other:1")]
     [InlineData("<form SECRET-KEY='A'/>", "<form SECRET-KEY='B'/>",
         "kind=attributes element=form attributes=other")]
+    [InlineData("<grid name='SECRET' select='1'/>", "<grid select='1' name='SECRET'/>",
+        "kind=attribute-order element=grid")]
+    [InlineData("<grid><row><cell/></row><row/></grid>", "<grid><row/><row><cell/></row></grid>",
+        "kind=element-topology element=row")]
+    [InlineData("<grid/>", "<grid></grid>", "kind=empty-element element=grid")]
+    [InlineData("<grid><!-- SECRET-OLD --></grid>", "<grid><!-- SECRET-NEW --></grid>",
+        "kind=child-node element=grid")]
+    [InlineData("<grid><row /></grid>", "<grid>\n<row/>\n</grid>", "kind=equal")]
     public void DescribeXmlStructure_ReportsNoArbitraryNamesOrValues(string before, string after, string expected)
     {
         var actual = UiPendingDiagnosticProbe.DescribeXmlStructure(before, after);

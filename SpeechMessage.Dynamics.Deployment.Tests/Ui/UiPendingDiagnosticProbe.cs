@@ -4,6 +4,7 @@
 主要流程：借入正式 reader 完成的兩來源 scope 及本次 schema 實體白名單，先驗完整身份，
 再將有差異的元件轉成固定格式，輸出正式管理 ID、白名單類型／實體、差異欄名及 XML 空值／等值布林。
 檢視排版差異另行比較 LayoutXML，讓定位結果與 FetchXML 各自的解析等值相符。
+同名同值的屬性順序、父子位置、空元素與非元素節點也以固定類別區分，不當成值差異或發布授權。
 保密與隔離：不輸出表單／FetchXML／LayoutXML／顯示名稱或其內容，也不輸出任何秘密與業務值。
 SDK fault 僅回傳數字錯碼與固定關鍵字的存在布林，原始 Message／InnerFault／TraceText 不得輸出。
 候選字串只活到單次呼叫結束，沒有 SDK、連線、writer、全域快取、檔案或背景工作所有權。
@@ -174,8 +175,11 @@ internal static class UiPendingDiagnosticProbe
             using var newText = new StringReader(after);
             using var oldReader = XmlReader.Create(oldText, settings);
             using var newReader = XmlReader.Create(newText, settings);
-            var oldNodes = XElement.Load(oldReader).DescendantsAndSelf().ToArray();
-            var newNodes = XElement.Load(newReader).DescendantsAndSelf().ToArray();
+            var oldRoot = XElement.Load(oldReader);
+            var newRoot = XElement.Load(newReader);
+            if (XNode.DeepEquals(oldRoot, newRoot)) return "kind=equal";
+            var oldNodes = oldRoot.DescendantsAndSelf().ToArray();
+            var newNodes = newRoot.DescendantsAndSelf().ToArray();
             if (oldNodes.Length != newNodes.Length)
             {
                 var names = oldNodes.Concat(newNodes).Select(KnownElement).ToHashSet(StringComparer.Ordinal);
@@ -190,26 +194,40 @@ internal static class UiPendingDiagnosticProbe
                 var old = oldNodes[index];
                 var next = newNodes[index];
                 if (old.Name != next.Name) return "kind=element-name";
+                var safeElement = KnownElement(old);
+                if (old.Elements().Count() != next.Elements().Count())
+                    return "kind=element-topology element=" + safeElement;
                 var attributes = old.Attributes().Select(item => item.Name)
                     .Union(next.Attributes().Select(item => item.Name))
                     .Where(name => (string?)old.Attribute(name) != (string?)next.Attribute(name)).ToArray();
                 if (attributes.Length != 0)
                 {
-                    var element = old.Name.NamespaceName.Length == 0 &&
-                        old.Name.LocalName is "form" or "control" or "cell" or "tab" or "row" or "section" or "label" or "grid"
-                        ? old.Name.LocalName : "other";
                     var names = attributes.Select(name => name.NamespaceName.Length == 0 &&
                         name.LocalName is "id" or "name" or "classid" or "controlid" or "datafieldname" or "value"
                             or "languagecode" or "visible" or "type" or "uniqueid" or "object" or "jump" or "icon"
                             or "width" or "select" or "preview"
                         ? name.LocalName : "other").Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
-                    return $"kind=attributes element={element} attributes={string.Join(",", names)}";
+                    return $"kind=attributes element={safeElement} attributes={string.Join(",", names)}";
                 }
+                // 展平屬性取聯集會忽略順序。此處只記錄順序差異，不把它當成值變更或允許發布。
+                if (!old.Attributes().Select(item => item.Name).SequenceEqual(next.Attributes().Select(item => item.Name)))
+                    return "kind=attribute-order element=" + safeElement;
+                if (old.IsEmpty != next.IsEmpty) return "kind=empty-element element=" + safeElement;
                 var oldTextNodes = string.Concat(old.Nodes().OfType<XText>().Select(node => node.Value));
                 var newTextNodes = string.Concat(next.Nodes().OfType<XText>().Select(node => node.Value));
                 if (oldTextNodes != newTextNodes) return "kind=text";
+                using var priorChildren = old.Nodes().GetEnumerator();
+                using var nextChildren = next.Nodes().GetEnumerator();
+                while (priorChildren.MoveNext())
+                {
+                    if (!nextChildren.MoveNext() ||
+                        priorChildren.Current.NodeType != nextChildren.Current.NodeType ||
+                        priorChildren.Current is not XElement && !XNode.DeepEquals(priorChildren.Current, nextChildren.Current))
+                        return "kind=child-node element=" + safeElement;
+                }
+                if (nextChildren.MoveNext()) return "kind=child-node element=" + safeElement;
             }
-            return "kind=other-or-equal";
+            return "kind=other";
         }
         catch (XmlException)
         {
@@ -223,7 +241,7 @@ internal static class UiPendingDiagnosticProbe
         element.Name.LocalName is "form" or "tabs" or "tab" or "columns" or "column" or "sections" or "section"
             or "rows" or "row" or "cell" or "control" or "parameters" or "label" or "labels" or "events" or "event"
             or "Handlers" or "Handler" or "formLibraries" or "Library" or "Navigation" or "NavBar" or "NavBarItem"
-            or "DisplayConditions" or "EntityRelationship" or "header" or "footer" or "hiddencontrols"
+            or "DisplayConditions" or "EntityRelationship" or "header" or "footer" or "hiddencontrols" or "grid"
         ? element.Name.LocalName : "other";
 
     /// <summary>單一正式表單的全語系訊息對照；只讀一列且原 XML 僅回到本次診斷，不記錄內容。</summary>

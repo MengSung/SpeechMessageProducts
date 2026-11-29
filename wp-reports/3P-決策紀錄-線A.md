@@ -134,3 +134,5 @@
 | 2026-11-29 07:36 Asia/Taipei (UTC+08:00) | FS新三plan擁有權High複審 | 主代理錯誤全UserOwned前提觸發High1，暫停寫入核01第33行與legacy核心 | 不改已核定owner，補12表清冊；ClaudeOnly複審以原文撤回High為C0/H0。goodshepherd20新plan0不apply；construction新plan0執行正式apply／verify不冒稱原apply成功；association274首次寫入 | review4821EFD1…→C3456F74…；三備份WinRM hash同，EA133D39… | construction修正後0/2，持D365鎖才1/2；association未apply，未知差異仍拒絕 |
 
 | 2026-11-29 14:48 Asia/Taipei (UTC+08:00) | FS 結構專用先備 | 三份新計畫零操作／無 UI，唯讀結構 Live3P 3/3。好管家匯入碰到既有檢視的 layoutxml 發布守門。 | 先定位排版差異。依 12:00 決策備妥結構專用 apply／verify 與備份核對。 | 結構計畫 43042BE1…、Live C2F5B293…、匯入收據 7BBBF372… | FS 實機待補，F3 接續於 FS 結案。 |
+
+| 2026-11-29 15:51 Asia/Taipei (UTC+08:00) | FS 排版差異細分 | 唯讀檢查點 68b84a498 已推；排版診斷真 RED 五案→GREEN 25/25。好管家 SDK 連線未建立，HTTPS 首位元組逾時，VM 管理連線亦逾時。 | 維持發布守門，不重送匯入、不改共享 IIS、不提前執行縮減 apply。 | 全方案 10877/10877，ClaudeOnly C0/H0；端點 C0AFB69F…／WinRM 9593E400… | 非 UI 成功。後續端點恢復先讀回預期節點，再按 02A 檢查是否可寫入。 |
