@@ -3,7 +3,7 @@
 目的與定位：離線驗證 M1 四租戶編排和 F12 固定輸入，涵蓋第一筆 D365 寫入前的完整前置。
 主要功能與流程：真 F12 parser 與可落盤的合成清冊模擬四個核定租戶，依序比較兩方基線、核定配發與正式主鍵。第二個租戶故障或既有清冊時驗證後續零寫入。
 使用邊界與維護：沒有真實 LINE、D365 或可連線憑據。各案例獨占合成會員和暫存目錄，搭配完整等待的委派。測試結束只釋放本案例自有路徑。
-驗證方式：斷言四碼預檢先於任何建立、進入 F12 前已有基線、只有 c001 設管理員、c002 不預先綁手機、兩個 b 碼各用好管家身分。重試用原基線必須被拒。
+驗證方式：正式入口須在開啟 SDK 或保存基線前拒絕缺少專屬 SQL 設定。斷言四碼預檢先於任何建立、進入 F12 前已有基線、只有 c001 設管理員、c002 不預先綁手機、兩個 b 碼各用好管家身分。重試用原基線必須被拒。
 */
 using System;
 using System.Collections.Generic;
@@ -11,12 +11,14 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Configuration;
 using SpeechMessage.Dynamics.Deployment.TestTenants;
+using ToolUtilityNameSpace.Diagnostics;
 using Xunit;
 
 namespace SpeechMessage.Dynamics.Deployment.Tests.Live;
 
-/// <summary>保護 M1 四租戶順序協議與跨產品身分隔離。</summary>
+/// <summary>保護 M1 四租戶寫入前置、順序協議與跨產品身分隔離。</summary>
 [Trait("Category", "Offline")]
 [Trait("WP", "M1")]
 public sealed class M1TenantSetupTests
@@ -72,6 +74,29 @@ public sealed class M1TenantSetupTests
         }
     }
 
+    /// <summary>只有好牧人設定時，正式 F12 組合入口須在任何組織連線或基線落檔前拒絕。</summary>
+    [Fact]
+    public async Task F12Entry_RequiresGoodButlerSqlBeforeConnectingOrCreating()
+    {
+        using var test = new Fixture();
+        using var settings = (ConfigurationRoot)new ConfigurationBuilder().AddInMemoryCollection(
+            [new("TestTenants:Products:GoodShepherd2:SchedulingConnectionString", "synthetic")]).Build();
+        await using var diagnostics = new ExceptionDiagnostics(test.Root, outputOptions: new(false, false));
+        var connector = new UnexpectedConnection();
+
+        var failure = await Assert.ThrowsAsync<InvalidDataException>(() => test.ExecuteF12Async(connector, settings, diagnostics));
+
+        Assert.Equal("M1 GoodButler requires its approved F12 Scheduling configuration.", failure.Message);
+        Assert.Empty(Directory.GetFiles(test.Root, "*.baseline-before.json"));
+    }
+
+    /// <summary>離線案例不得開啟任何 SDK 租約。若入場檢查順序錯誤，立即回傳可識別的失敗。</summary>
+    private sealed class UnexpectedConnection : IOrganizationConnector
+    {
+        /// <summary>連線若發生就讓本案失敗，沒有真實帳密或 SDK 資源。</summary>
+        public OrganizationLease Connect(string organization) => throw new InvalidOperationException("SDK must not connect before SQL preflight.");
+    }
+
     /// <summary>由單一測試擁有合成基線、正式身份與本機 F12 清冊，無真實 I/O 呼叫。</summary>
     private sealed class Fixture(string? fault = null) : IDisposable
     {
@@ -92,6 +117,11 @@ public sealed class M1TenantSetupTests
         /// <summary>接上本案的三個同步合成委派，待編排排空才移除檔案。</summary>
         internal Task<TestTenantManifest[]> ExecuteAsync() => M1TenantSetup.RunAsync(Root, Root, run, shepherd, butler, ShepherdPhone, ButlerPhone,
             RequireUnusedAsync, CreateAsync, VerifyAsync, CancellationToken.None);
+
+        /// <summary>從正式組合入口重用測試組織清單，僅借用離線設定與會主動拒絕的 SDK 接縫。</summary>
+        internal Task<TestTenantManifest[]> ExecuteF12Async(IOrganizationConnector connector, IConfiguration settings, ExceptionDiagnostics diagnostics) =>
+            M1TenantSetup.RunF12Async(Root, run, shepherd, butler, ShepherdPhone, ButlerPhone,
+                OrganizationCatalog.LoadDefault(), connector, settings, diagnostics, CancellationToken.None);
 
         /// <summary>逐案確認目標是核定測試組織，可在最後一筆預檢注入衝突。</summary>
         private Task RequireUnusedAsync(string organization, string code, CancellationToken ct)

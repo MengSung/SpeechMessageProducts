@@ -1,9 +1,9 @@
 /*
 檔案整體說明
 目的與定位：M1 第一步四個測試租戶建立及確認的協調入口。
-主要功能與流程：在第一筆 F12 建立前核對四碼無舊資料、凍結兩組織的基線，確認每個清冊與已配發 Channel 後才進下一筆。
+主要功能與流程：正式入口先以同一次 F12 好管家設定驗平台 SQL 的原始／有效登入身分及資料庫。成功後才核對四碼無舊資料、凍結兩組織的基線，確認每個清冊與已配發 Channel 後才進下一筆。
 使用邊界與維護：只接受核定測試組織及 Channels，真實呼叫端持三資源鎖、先驗環境和兩支產品管道並負責後續清理。手機識別僅借給當次 F12 呼叫，不寫入 M1 收據；故障不盲目重送。
-資源與驗證：F12 擁有寫入鎖及命令租約，本檔獨立擁有每次唯讀 SDK 租約，呼叫端擁有推播及 SQL。此協調器只持少量純值並等待每個已開始任務排空，離線測試以合成清冊驗順序、故障阻斷和重入。
+資源與驗證：F12 擁有寫入鎖及命令租約，本檔獨立擁有每次唯讀 SDK 租約。好管家 SQL 預檢擁有有界唯讀連線，完成釋放後才開 SDK，呼叫端擁有推播及後續清理。此協調器只持少量純值並等待每個已開始任務排空，離線測試驗缺少專屬 SQL 設定阻斷、清冊順序與重入。
 */
 using System;
 using System.Collections.Generic;
@@ -26,10 +26,11 @@ internal static class M1TenantSetup
 {
     /// <summary>
     /// 將 M1 建立步驟接到正式 F12 CLI，沿用其機器級寫入鎖及正式清冊路徑。呼叫端仍須持有
-    /// 三資源鎖並完成 M1 測試前置、平台 SQL 清理身分、LINE 身分與基線核對。此方法不讀取秘密，
-    /// 連線以本輪核定目錄與實際組織主鍵再次比對，未知寫入保留 F12 清冊及 M1 基線。
+    /// 三資源鎖並完成 M1 測試前置、LINE 身分與基線核對，且使用日後執行清理的 Windows 身分與設定。
+    /// 在連到 D365、保存基線或建立租戶前，借同一設定驗證好管家 SQL 登入與資料庫。D365 連線以本輪
+    /// 核定目錄與實際組織主鍵再次比對，未知寫入保留 F12 清冊及 M1 基線。
     /// </summary>
-    internal static Task<TestTenantManifest[]> RunF12Async(string evidenceRoot, Guid run, M1CleanupBaseline shepherd,
+    internal static async Task<TestTenantManifest[]> RunF12Async(string evidenceRoot, Guid run, M1CleanupBaseline shepherd,
         M1CleanupBaseline butler, string shepherdPhone, string butlerPhone, OrganizationCatalog catalog,
         IOrganizationConnector connector, IConfiguration settings, ExceptionDiagnostics diagnostics, CancellationToken ct)
     {
@@ -42,8 +43,9 @@ internal static class M1TenantSetup
         var verified = new VerifiedSetupConnector(connector, catalog.GetTest(shepherd.Organization), shepherd.OrganizationId,
             catalog.GetTest(butler.Organization), butler.OrganizationId, ct);
         var artifactRoot = Path.Combine(DeploymentCli.FindRepositoryRoot(), "artifacts");
-        return RunAsync(evidenceRoot, artifactRoot, run, shepherd, butler, shepherdPhone, butlerPhone,
-            CheckUnusedAsync, CreateAsync, VerifyAllocationAsync, ct);
+        await M1GoodButlerSqlPreflight.VerifyAsync(settings, butler.OrganizationId, probe: null, ct).ConfigureAwait(false);
+        return await RunAsync(evidenceRoot, artifactRoot, run, shepherd, butler, shepherdPhone, butlerPhone,
+            CheckUnusedAsync, CreateAsync, VerifyAllocationAsync, ct).ConfigureAwait(false);
 
         Task CheckUnusedAsync(string organization, string code, CancellationToken token)
         {
