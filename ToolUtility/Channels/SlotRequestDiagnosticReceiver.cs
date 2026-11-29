@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：F3 名額申請單安全診斷的主機接收邊界，將沙箱隨交易提交的產品不符封套交給既有集中式例外輸出。
 主要功能與流程：只在固定產品及每次 WhoAmI 核實的組織內，讀取有界診斷候選，以 RowVersion 領取租約，再驗正式列並提交同一 incident；接受後才標記完成。
-使用邊界與維護：每次呼叫唯一擁有 SDK lease 與取消來源，不保存 request、使用者、憑證或跨次事件集合；接收器不自行建立背景工作，主機負責定期呼叫及停止排空。原始沙箱例外無法跨程序傳遞，安全封套只重建同型別例外，不能宣稱保有原始堆疊。崩潰於通知與確認之間可能以同一 incident 重送，屬至少一次傳遞，不保證分散式 exactly-once。
+使用邊界與維護：每次以可取消 Async2 或可中斷 IFD 在單一 SDK lease 與有界取消來源內運作，不保存 request、使用者、憑證或跨次事件集合；接收器不自行建立背景工作，主機負責定期呼叫及停止排空。原始沙箱例外無法跨程序傳遞，安全封套只重建同型別例外，不能宣稱保有原始堆疊。崩潰於通知與確認之間可能以同一 incident 重送，屬至少一次傳遞，不保證分散式 exactly-once。
 */
 #nullable enable
 using System;
@@ -14,7 +14,6 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Crm.Sdk.Messages;
-using Microsoft.PowerPlatform.Dataverse.Client;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
@@ -66,7 +65,7 @@ public sealed class SlotRequestDiagnosticReceiver
             try
             {
                 lease = acquire(token) ?? throw Invalid();
-                if (lease.Service is not IOrganizationServiceAsync2 service) throw Invalid();
+                var service = new ChannelDataverseTransport(lease.Service);
                 var identity = await service.ExecuteAsync(new WhoAmIRequest(), token).ConfigureAwait(false);
                 if (identity == null || !identity.Results.TryGetValue("OrganizationId", out var raw)
                     || raw is not Guid actual || actual != organizationId) throw Invalid();
@@ -179,7 +178,7 @@ public sealed class SlotRequestDiagnosticReceiver
     };
 
     /// <summary>每次正式寫入都要求 row version 相等；不能以程序內鎖代替跨程序資料庫互斥。</summary>
-    private static Task<OrganizationResponse> UpdateAsync(IOrganizationServiceAsync2 service, Entity target, CancellationToken cancellationToken) =>
+    private static Task<OrganizationResponse> UpdateAsync(ChannelDataverseTransport service, Entity target, CancellationToken cancellationToken) =>
         service.ExecuteAsync(new UpdateRequest { Target = target, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches }, cancellationToken);
 
     /// <summary>固定訊息不透露封套原文或其他產品資料；錯誤型別仍由共用診斷記錄。</summary>

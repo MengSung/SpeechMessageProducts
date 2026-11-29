@@ -1,6 +1,6 @@
 /*
 檔案整體說明
-目的與定位：提供線 A F3 名額池的兩個真實 Live3P 驗收入口，只有明確選取 Live3P／F3 才應執行。
+目的與定位：提供線 A F3 名額池的兩個真實 Live3P 驗收入口及分開的唯讀前置盤點；唯讀通過不代表配發驗收。
 主要功能與流程：好牧人案例自行建立 c101–c120 二十個測試租戶並同時送出不指定 Channel 的申請；
 建設公司案例建立 b101 並驗證正式配發只來自 GoodButler。實際前置、所有權清冊、正式 ID 斷言及 finally
 清理由同目錄 F3ChannelPoolLiveSupport 負責；兩個入口沒有建構式、靜態初始化或測試發現時的 I/O。
@@ -12,6 +12,7 @@ helper 唯一擁有各自獨占的連線、取消來源及先寫後送且 flush 
 */
 using System.Threading.Tasks;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace SpeechMessage.Dynamics.Deployment.Tests.Live;
 
@@ -29,4 +30,27 @@ public sealed class ChannelPoolLiveTests
     [Fact]
     public Task Construction_AllocatesOnlyGoodButlerChannel_Live() =>
         F3ChannelPoolLiveSupport.RunAsync("construction", 1);
+}
+
+/// <summary>在配發前以獨立 WP 核對固定測試 Channel，不讀密文、不建立租戶或聯絡 LINE。</summary>
+[Trait("Category", "Live3P")]
+[Trait("WP", "F3ChannelInventory")]
+public sealed class ChannelPoolInventoryLiveTests
+{
+    /// <summary>框架擁有單案輸出；僅接固定別名狀態，不保存來源資料。</summary>
+    private readonly ITestOutputHelper output;
+
+    /// <summary>借用框架的單案輸出，不接管關閉，也不啟動網路。</summary>
+    /// <param name="output">單案固定狀態 writer。</param>
+    public ChannelPoolInventoryLiveTests(ITestOutputHelper output) => this.output = output;
+
+    /// <summary>盤點核定固定組織的交接鍵，唯讀入口完成 SDK 租約排空後返回。</summary>
+    /// <param name="organization">列舉的固定測試組織。</param>
+    /// <param name="count">與組織綁定的測試數，不建立任何資料列。</param>
+    [Theory]
+    [InlineData("goodshepherd20", 20)]
+    [InlineData("construction", 1)]
+    public Task ReadOnly_ChannelRegistrationReadiness(string organization, int count) =>
+        F3ChannelPoolLiveSupport.RunAsync(organization, count,
+            summary => output.WriteLine("F3-CHANNEL-READONLY " + summary));
 }

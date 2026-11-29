@@ -4,7 +4,7 @@
 主要功能與流程：每案使用自己的 catalog、正式 schema 投影、記憶體資料庫及 repo 外 artifacts；替身只允許 account、
 名額申請單與有版本條件的名額回復，未知訊息與秘密欄位直接失敗。合成配發交易只是外部 D365 的替身，不是平台 Plugin 測試。
 故障與斷言：注入組織錯配、索引未就緒、步驟／Channel 漂移、落檔失敗、已提交後故障及清理故障；斷言零越界寫入、
-二十個正式不同名額、清冊已關閉讀取且完整、所有並行呼叫先排空、租戶／申請單／名額回到原基線與所有 lease 已釋放。
+舊單鎖或新舊並存時在 Connect 前拒絕、唯讀摘要只出現固定狀態且發現重複鍵即拒絕、二十個正式不同名額、清冊已關閉讀取且完整、所有並行呼叫先排空、租戶／申請單／名額回到原基線與所有 lease 已釋放。
 資源與隔離：Fixture 唯一擁有單案暫存目錄與合成連線計數，不讀 User Secrets、不建立 connector 的真網路實作、不連任何組織。
 替身 clone 每次回應，拒絕共用可變 Entity；所有執行緒由被測協調者 join，fixture Dispose 才精確刪除自己建立的暫存目錄。
 驗證邊界：分類固定 Offline／F3，命令仍須明確 Category!=Live3P；通過不能宣稱實機鎖、交易、schema 或 LINE 驗收完成。
@@ -54,6 +54,23 @@ public sealed class F3ChannelPoolLiveSupportContractTests
         Assert.True(fixture.Store.DurableOwnershipObserved);
     }
 
+    /// <summary>
+    /// 使用現行清冊及合成已發布快照重現 F3 比對遇到後續工作包尚未部署的情況。
+    /// 只拿掉 F9 審核表及其合成方案元件，F3 仍須用同一套守門驗收、完成配發並回到原資料基線。
+    /// </summary>
+    [Theory]
+    [InlineData("goodshepherd20", 20)]
+    [InlineData("construction", 1)]
+    public async Task PublishedF3Schema_DoesNotRequireFutureApprovalTable(string organization, int count)
+    {
+        using var fixture = new Fixture(organization, count);
+        fixture.Inject("f9-not-published");
+        await fixture.RunAsync();
+        Assert.Equal(count, fixture.Store.Allocations.Count);
+        Assert.Equal(fixture.Baseline, fixture.Store.Fingerprint());
+        Assert.Equal(0, fixture.Store.OpenLeases);
+    }
+
     /// <summary>音訊科技好牧人只需登錄身分與登錄中狀態；不要求它有產品池容量、排序或名額，且絕不能參與配發。</summary>
     [Fact]
     public async Task RegisteredAudioChannel_WithoutPoolFieldsOrSlots_IsNeverAllocated()
@@ -82,6 +99,7 @@ public sealed class F3ChannelPoolLiveSupportContractTests
     [InlineData("server-id")]
     [InlineData("key-pending")]
     [InlineData("key-missing")]
+    [InlineData("fs-key-pending")]
     [InlineData("step-stage")]
     [InlineData("step-disabled")]
     [InlineData("step-config")]
@@ -106,6 +124,54 @@ public sealed class F3ChannelPoolLiveSupportContractTests
         Assert.Equal(0, fixture.Store.WriteCount);
         Assert.Equal(0, fixture.Store.OpenLeases);
         Assert.Equal(fixture.Store.CreatedLeases, fixture.Store.DisposedLeases);
+    }
+
+    /// <summary>舊單鎖即使宣稱同一線／工作包，也不能代替 02A §8 的 D365 資源鎖；並存視為交接未完成。</summary>
+    /// <param name="legacyOnly">是否只存在舊單鎖；否則同根同時放有效的新舊兩檔。</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Preconditions_LegacyLockCannotAdmitD365(bool legacyOnly)
+    {
+        using var fixture = new Fixture("construction", 1);
+        fixture.Inject(legacyOnly ? "legacy-sole-lock" : "legacy-lock-also");
+        await Assert.ThrowsAnyAsync<Exception>(fixture.RunAsync);
+        Assert.Equal(0, fixture.Store.CreatedLeases);
+        Assert.Equal(0, fixture.Store.WriteCount);
+        Assert.Equal(fixture.Baseline, fixture.Store.Fingerprint());
+    }
+
+    /// <summary>唯讀 Channel 盤點只輸出核定順序的狀態，不回傳正式 ID、Channel ID、未知列或密文。</summary>
+    [Fact]
+    public void ChannelInventory_ReportsOnlyTypedReadiness()
+    {
+        using var fixture = new Fixture("goodshepherd20", 20);
+        var rows = fixture.Store.Rows.Where(row => row.LogicalName == "new_linechannel").ToArray();
+        rows[0]["new_accesstokenencrypted"] = "synthetic-secret";
+        rows[1].Attributes.Remove("new_product");
+        rows[2]["new_channelid"] = "100000099";
+        using var lease = fixture.Store.Connect("goodshepherd20");
+
+        var summary = F3ChannelPoolLiveSupport.InventoryKnownChannels(lease.Service, "goodshepherd20",
+            ["100000001", "100000002", "100000003"], CancellationToken.None);
+
+        Assert.Equal("T01=ready T02=unclassified GoodShepherd2=missing", summary);
+        Assert.Equal(0, fixture.Store.WriteCount);
+    }
+
+    /// <summary>同一公開鍵出現兩筆正式身分時拒絕整組摘要，不用字典覆蓋或默默漏掉資料列。</summary>
+    [Fact]
+    public void ChannelInventory_RejectsRepeatedChannelKey()
+    {
+        using var fixture = new Fixture("construction", 1);
+        var repeat = Clone(fixture.Store.Rows.Single(row => row.LogicalName == "new_linechannel"), new ColumnSet(true));
+        repeat.Id = Guid.NewGuid();
+        fixture.Store.Rows.Add(repeat);
+        using var lease = fixture.Store.Connect("construction");
+
+        Assert.Throws<InvalidDataException>(() => F3ChannelPoolLiveSupport.InventoryKnownChannels(lease.Service,
+            "construction", ["100000004"], CancellationToken.None));
+        Assert.Equal(0, fixture.Store.WriteCount);
     }
 
     /// <summary>SDK 已提交但回應遺失時，仍按寫前正式候選 ID 及 marker 找回；其他十九呼叫必須先完成才清理。</summary>
@@ -179,7 +245,7 @@ public sealed class F3ChannelPoolLiveSupportContractTests
         /// <summary>本案 repo 外清冊目錄；落檔故障案例可替換為同根一般檔，驗證零 SDK 寫入。</summary>
         internal string Artifacts { get; private set; }
         /// <summary>本案合成 lane A／F3 鎖檔，不碰真正測試環境鎖。</summary>
-        internal string LockPath { get; }
+        internal string LockPath { get; private set; }
         /// <summary>單案記憶體 SDK owner，所有獨占 client 都只借用此案資料。</summary>
         internal Store Store { get; }
         /// <summary>初始化時的安全資料指紋，回復必須完整相等；不包含秘密或 RowVersion。</summary>
@@ -198,7 +264,7 @@ public sealed class F3ChannelPoolLiveSupportContractTests
         internal Fixture(string organization, int count)
         {
             this.organization = organization; this.count = count;
-            Artifacts = Path.Combine(Root, "artifacts"); LockPath = Path.Combine(Root, "test-env.lock");
+            Artifacts = Path.Combine(Root, "artifacts"); LockPath = Path.Combine(Root, "test-env-d365.lock");
             Directory.CreateDirectory(Artifacts);
             File.WriteAllText(LockPath, "lane=A wp=F3 start=" + DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture), new UTF8Encoding(false));
             var repository = FindRepository();
@@ -217,13 +283,34 @@ public sealed class F3ChannelPoolLiveSupportContractTests
         /// <summary>僅在固定故障點改合成依賴；不同案例不共享快照、檔案、SDK Entity 或故障計數。</summary>
         internal void Inject(string fault)
         {
+            if (fault is "legacy-sole-lock" or "legacy-lock-also")
+            {
+                var legacy = Path.Combine(Root, "test-env.lock");
+                File.Copy(LockPath, legacy);
+                if (fault == "legacy-sole-lock") { File.Delete(LockPath); LockPath = legacy; }
+            }
             if (fault == "lock-missing") File.Delete(LockPath);
             if (fault == "lock-lane") File.WriteAllText(LockPath, "lane=B wp=F3 start=2026-11-27T00:00:00+00:00");
             if (fault == "lock-package") File.WriteAllText(LockPath, "lane=A wp=FS start=2026-11-27T00:00:00+00:00");
             if (fault == "lock-extra") File.WriteAllText(LockPath, "lane=A wp=F3 lane=B start=2026-11-27T00:00:00+00:00");
             if (fault is "server-name" or "server-id") Store.IdentityFault = fault;
+            if (fault == "f9-not-published")
+            {
+                var approval = snapshot.Entities.Single(entity => entity.LogicalName == "new_approval");
+                snapshot = snapshot with {
+                    Entities = snapshot.Entities.Where(entity => entity.Id != approval.Id).ToArray(),
+                    Components = snapshot.Components.Where(component => component.ObjectId != approval.Id).ToArray()
+                };
+            }
             if (fault is "key-pending" or "key-missing") snapshot = snapshot with { Entities = snapshot.Entities.Select(entity => entity.LogicalName != "new_slotrequest" ? entity : entity with {
                 Keys = fault == "key-missing" ? Array.Empty<SchemaKeyState>() : entity.Keys.Select(key => key with { Status = "Pending" }).ToArray() }).ToArray() };
+            if (fault == "fs-key-pending") snapshot = snapshot with
+            {
+                Entities = snapshot.Entities.Select(entity => entity.LogicalName != "account" ? entity : entity with
+                {
+                    Keys = entity.Keys.Select(key => key.LogicalName == "new_ak_tenant" ? key with { Status = "Pending" } : key).ToArray()
+                }).ToArray()
+            };
             var step = Store.Rows.First(row => row.LogicalName == "sdkmessageprocessingstep");
             if (fault == "step-stage") step["stage"] = new OptionSetValue(40);
             if (fault == "step-disabled") step["statecode"] = new OptionSetValue(1);

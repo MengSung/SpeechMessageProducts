@@ -2,15 +2,17 @@
 檔案整體說明
 目的與定位：集中 F3 Live3P 的固定組織、正式資料所有權與先寫後送清冊契約，以及不會連線的精確離線守門。
 主要功能與流程：精確比對 catalog／服務端組織、已發布 schema／Active keys／兩表樂觀並行與平台三步驟後，核對產品池。
+入場與寫前只承認 02A §8 的 D365 資源鎖，若舊單鎖仍存在則拒絕，不自行建立、刪除或轉移任一線的鎖。
 T01／T02／GoodButler 是營運產品池；音訊科技好牧人僅登錄，不要求先有池欄位或名額，更不能參與配發。
 輸入與信任邊界：正式入口只讀 Deployment 認證與 Handoff 公開 Channel ID；不讀 Channel secret／token，不建立 LINE client。
+唯讀盤點只查已交接的公開鍵，一頁讀回固定狀態，不查 token 欄位，也不觸發租戶配發。
 離線案例只用區域合成 Entity 或注入合成 connector，不讀 User Secrets，不可用其成功宣稱 Live 通過。
 資料與生命週期：每輪 GUID／marker 與 account／申請／釋放候選 ID 必須在 repo 外固定 artifacts 先落清冊、Flush(true) 並關檔。
 清冊只保留安全欄位與正式 ID 供故障復原；每檔上限 4 MiB，人工核銷前不自動刪證據，不把 marker／ID 放入斷言輸出。
 本輪 owner 持有一條控制連線及最多二十條獨占 worker 連線、五分鐘內部期限；單次真 SDK 最多三十秒，已送工作全排空後才清理。
 清理按精確 ID／marker／旗標重驗，釋放後以 RowVersion 條件回復本輪名額時間與計數，完整核對 baseline，再逆序 Dispose 租約。
 失敗與驗證：每筆真正 Exception 交共用 file-only ExceptionDiagnostics，再拋不含遠端本文的安全 fault；診斷 owner 最後排空釋放。
-測試發現無 I/O、共享資料快取或背景工作；純邊界與同流程故障注入另驗前置零寫入、並行排空、精確清理及釋放，不代為部署或註冊。
+測試發現無 I/O、共享資料快取或背景工作；純邊界與同流程故障注入另驗前置零寫入、並行排空、精確清理及釋放，配發入口不代為部署或註冊；個別登錄入口共用此檔的身分、鎖與讀回驗證。
 */
 using System;
 using System.Collections.Generic;
@@ -34,8 +36,11 @@ using Xunit;
 namespace SpeechMessage.Dynamics.Deployment.Tests.Live;
 
 /// <summary>F3 專用區域安全邊界，實機依賴只允許從 RunAsync 的明確入口取得。</summary>
-internal static class F3ChannelPoolLiveSupport
+internal static partial class F3ChannelPoolLiveSupport
 {
+    /// <summary>正式入口與核心共同使用的 D365 資源鎖檔名；不由呼叫者變更資源種類。</summary>
+    private const string D365LockName = "test-env-d365.lock";
+
     /// <summary>只接受兩個固定名稱及各自核定數量；不借 catalog 的 legacy 相容範圍擴權。</summary>
     internal static string Product(string organization, int count) => (organization, count) switch
     {
@@ -61,7 +66,10 @@ internal static class F3ChannelPoolLiveSupport
     /// 本入口擁有 configuration 與共用 file-only 診斷，核心完成 drain／清理／Dispose 之後才釋放；不發 LINE。
     /// 前置與清理原始故障先進診斷，對 xUnit 僅顯示安全型別與固定階段，不能用成功包裝掩蓋失敗。
     /// </summary>
-    internal static async Task RunAsync(string organization, int count)
+    /// <param name="organization">固定測試組織，拒絕任意網址或正式環境。</param>
+    /// <param name="count">對應固定測試租戶數，用來驗組織範圍。</param>
+    /// <param name="inventoryOutput">非空只跑唯讀盤點並輸出狀態，不進入任何租戶寫入。</param>
+    internal static async Task RunAsync(string organization, int count, Action<string>? inventoryOutput = null)
     {
         var artifacts = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage", "artifacts", "f3-live");
         await using var diagnostics = new ExceptionDiagnostics(Path.Combine(artifacts, "Logs"),
@@ -71,7 +79,7 @@ internal static class F3ChannelPoolLiveSupport
         {
             _ = Product(organization, count);
             var repository = Repository();
-            var lockPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage", "locks", "test-env.lock");
+            var lockPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage", "locks", D365LockName);
             CheckLock(lockPath);
             var catalog = OrganizationCatalog.Load(repository);
             var target = catalog.GetTest(organization);
@@ -81,12 +89,23 @@ internal static class F3ChannelPoolLiveSupport
             using var configuration = (ConfigurationRoot)DeploymentConfiguration.Create(typeof(OrganizationCatalog).Assembly);
             // 僅讀公開 Channel ID 以驗資料庫正式關聯，不讀 access token、secret 或解密金鑰，亦沒有 LINE client。
             using var handoff = (ConfigurationRoot)new ConfigurationBuilder().AddUserSecrets("SpeechMessage.ThreeProducts.Handoff", reloadOnChange: false).Build();
-            var aliases = organization == "goodshepherd20" ? new[] { "T01", "T02", "GoodShepherd2" } : new[] { "GoodButler" };
+            var aliases = ChannelAliases(organization);
             var keys = aliases.Select(alias => handoff["ThreeProducts:Line:" + alias + ":ChannelId"] ?? "").ToArray();
+            if (organization == "goodshepherd20" && keys[2] != "1548216924") throw Invalid("approved-channel");
+            ValidateChannelKeys(keys, aliases.Length);
             var connector = new UserSecretsOrganizationConnector(configuration, static (url, user, password) =>
                 new OnPremiseClient(url, user, password) { Timeout = TimeSpan.FromSeconds(30) }, catalog);
+            if (inventoryOutput is not null)
+            {
+                using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+                using var lease = connector.Connect(organization);
+                ProductionGuard.VerifyServer(lease.Service, target, deadline.Token);
+                _ = RequireServer(lease.Service, organization);
+                inventoryOutput(InventoryKnownChannels(lease.Service, organization, keys, deadline.Token));
+                return;
+            }
             await RunCoreAsync(organization, count, catalog, schema, manifest, connector, keys, artifacts, lockPath,
-                service => SchemaMetadata.Read(service, target, CancellationToken.None, retrieveAsIfPublished: false),
+                service => ReadPublishedMetadata(service, target, CancellationToken.None),
                 (exception, operation) => { _ = diagnostics.Report(exception, operation, notify: false); }).ConfigureAwait(false);
         }
         catch (Exception exception)
@@ -109,8 +128,7 @@ internal static class F3ChannelPoolLiveSupport
         var target = catalog.GetTest(organization);
         RequireTarget(target, organization);
         CheckLock(lockPath);
-        if (channelKeys.Count != (count == 20 ? 3 : 1) || channelKeys.Any(key => key.Length is < 1 or > 20 || !key.All(char.IsAsciiDigit)) ||
-            channelKeys.Distinct(StringComparer.Ordinal).Count() != channelKeys.Count) throw Invalid("channel-input");
+        ValidateChannelKeys(channelKeys, ChannelAliases(organization).Length);
         RequireExternal(artifacts);
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(5));
         var leases = new List<OrganizationLease>(count + 1);
@@ -127,10 +145,7 @@ internal static class F3ChannelPoolLiveSupport
             var metadata = readSchema(service);
             if (metadata.Organization != organization || metadata.OrganizationId != organizationId) throw Invalid("metadata-scope");
             phase = "schema";
-            var plan = SchemaPlanner.Create(schema, metadata, DateTimeOffset.UtcNow, catalog);
-            if (plan.Operations.Count != 0 || plan.PendingKeys.Count != 0) throw Invalid("schema");
-            if (metadata.Entities.Single(row => row.LogicalName == "new_channelslot").OptimisticConcurrency != true ||
-                metadata.Entities.Single(row => row.LogicalName == "new_slotrequest").OptimisticConcurrency != true) throw Invalid("concurrency");
+            RequireF3PublishedStructure(schema, metadata, catalog);
             phase = "plugins";
             RequirePlugins(service, manifest, organization);
             phase = "pool";
@@ -278,6 +293,111 @@ internal static class F3ChannelPoolLiveSupport
     /// <summary>只將真正 null／缺值視為空清單；重複欄位仍保留並在精確比較失敗，不靜默去重。</summary>
     private static string Csv(Entity row, string field) => !row.Contains(field) || row[field] is null ? "" :
         string.Join(',', Text(row, field).Split(',', StringSplitOptions.RemoveEmptyEntries).Select(value => value.Trim()).Order(StringComparer.Ordinal));
+
+    /// <summary>每個已核定測試組織的固定交接順序，不讀或映射 legacy Channel。</summary>
+    /// <param name="organization">精確測試名稱。</param>
+    /// <returns>本次領用的短陣列，不會跨案例保存或轉作實體身分。</returns>
+    private static string[] ChannelAliases(string organization) => organization switch
+    {
+        "goodshepherd20" => ["T01", "T02", "GoodShepherd2"],
+        "construction" => ["GoodButler"],
+        _ => throw Invalid("target")
+    };
+
+    /// <summary>公開 Channel 鍵必須具備核定數量、數字格式與唯一性，不以任何鍵值授權組織。</summary>
+    /// <param name="keys">本次同組織交接的公開鍵，不保存或輸出。</param>
+    /// <param name="expectedCount">核定別名數。</param>
+    private static void ValidateChannelKeys(IReadOnlyList<string> keys, int expectedCount)
+    {
+        if (keys.Count != expectedCount || keys.Any(key => key.Length is < 1 or > 20 || !key.All(char.IsAsciiDigit)) ||
+            keys.Distinct(StringComparer.Ordinal).Count() != expectedCount) throw Invalid("channel-input");
+    }
+
+    /// <summary>
+    /// 只讀取與固定交接鍵相符的少量 Channel，一次完成身分及欄位核對。重複鍵、重複正式 ID、未知列或續頁全拒絕，
+    /// 不回傳候選列、正式 ID、來源值或任何密文；分類 ready 只代表產品、型別、狀態，不代表名額或 Webhook 已驗。
+    /// 已入場同步 SDK 返回後才複查取消；連線、逾時及關閉由本案呼叫端 owner 負責。
+    /// </summary>
+    /// <param name="service">由該組織核對後獨占借入的 SDK，不跨呼叫保存。</param>
+    /// <param name="organization">固定測試組織，僅選別名與期望產品。</param>
+    /// <param name="keys">本次已交接的公開鍵，不用顯示名替代。</param>
+    /// <param name="token">呼叫端取消；不提早釋放仍在使用的 SDK。</param>
+    /// <returns>只有固定別名與安全狀態；不作為寫入或發布許可。</returns>
+    internal static string InventoryKnownChannels(IOrganizationService service, string organization,
+        IReadOnlyList<string> keys, CancellationToken token)
+    {
+        var aliases = ChannelAliases(organization);
+        ValidateChannelKeys(keys, aliases.Length);
+        token.ThrowIfCancellationRequested();
+        var query = new QueryExpression("new_linechannel")
+        {
+            TopCount = aliases.Length + 1,
+            ColumnSet = new ColumnSet("new_channelid", "new_product", "new_channeltype", "new_channelstatus")
+        };
+        query.AddOrder("new_linechannelid", OrderType.Ascending);
+        query.Criteria.AddCondition("new_channelid", ConditionOperator.In, keys.Cast<object>().ToArray());
+        var result = service.RetrieveMultiple(query) ?? throw Invalid("inventory");
+        token.ThrowIfCancellationRequested();
+        if (result.MoreRecords || result.Entities.Count > aliases.Length) throw Invalid("inventory-size");
+        var ids = new HashSet<Guid>();
+        var rows = new Dictionary<string, Entity>(StringComparer.Ordinal);
+        foreach (var row in result.Entities)
+        {
+            Identity(row, "new_linechannel", row.Id);
+            var key = Text(row, "new_channelid");
+            if (!keys.Contains(key, StringComparer.Ordinal) || !ids.Add(row.Id) || !rows.TryAdd(key, row))
+                throw Invalid("inventory-identity");
+        }
+        var product = Product(organization, organization == "goodshepherd20" ? 20 : 1);
+        var states = new string[aliases.Length];
+        for (var i = 0; i < states.Length; i++)
+        {
+            var status = "missing";
+            if (rows.TryGetValue(keys[i], out var row))
+            {
+                if (!row.Attributes.TryGetValue("new_product", out var raw) || raw is null ||
+                    raw is string text && string.IsNullOrWhiteSpace(text)) status = "unclassified";
+                else if (raw is not string owner || owner != product) status = "foreign";
+                else
+                {
+                    var expected = aliases[i] == "GoodShepherd2" ? 100000000 : 100000001;
+                    status = row.GetAttributeValue<OptionSetValue>("new_channeltype")?.Value == expected &&
+                        row.GetAttributeValue<OptionSetValue>("new_channelstatus")?.Value == expected ? "ready" : "settings-mismatch";
+                }
+            }
+            states[i] = aliases[i] + "=" + status;
+        }
+        return string.Join(' ', states);
+    }
+
+    /// <summary>
+    /// 以完整已發布快照驗 F3 的 FS 結構前置。精確略過線 B 另行部署的單一 F9 審核表，
+    /// 保留其餘所有表、欄位、方案元件、正式索引及 F0 擁有權基線的完整檢查。
+    /// 配發所需兩張表一併要求樂觀並行；唯讀差異只使用規劃器的邏輯名稱與計數。
+    /// </summary>
+    internal static void RequireF3PublishedStructure(SchemaDefinition schema, SchemaSnapshot metadata,
+        OrganizationCatalog catalog, Action<string>? planOutput = null)
+    {
+        var fsStructure = schema with
+        {
+            Entities = schema.Entities.Where(entity => entity.LogicalName != "new_approval").ToArray()
+        };
+        var plan = SchemaPlanner.Create(fsStructure, metadata, DateTimeOffset.UtcNow, catalog);
+        if (plan.Operations.Count != 0 || plan.PendingKeys.Count != 0)
+        {
+            if (planOutput is not null)
+            {
+                foreach (var group in plan.Operations.GroupBy(operation => (operation.Entity, operation.Kind)))
+                    planOutput($"F3-PUBLISHED-DELTA {metadata.Organization} {group.Key.Entity} {group.Key.Kind} {group.Count()}");
+                foreach (var pending in plan.PendingKeys)
+                    planOutput($"F3-PUBLISHED-PENDING {metadata.Organization} {pending}");
+            }
+            throw Invalid("schema");
+        }
+        if (metadata.Entities.Single(row => row.LogicalName == "new_channelslot").OptimisticConcurrency != true ||
+            metadata.Entities.Single(row => row.LogicalName == "new_slotrequest").OptimisticConcurrency != true)
+            throw Invalid("concurrency");
+    }
 
     /// <summary>
     /// 核對固定公開 Channel key、正式 ID、產品及型別／狀態；只有 T01、T02、GoodButler 驗產品池容量與完整名額。
@@ -457,10 +577,19 @@ internal static class F3ChannelPoolLiveSupport
         return who.OrganizationId;
     }
 
-    /// <summary>只讀固定 lane=A、wp=F3 三欄鎖，持有讀取時禁止覆寫；不建立、刪除或借用其他工作包的鎖。</summary>
+    /// <summary>
+    /// 只讀固定 D365 資源的 lane=A、wp=F3 三欄憑據。若舊單鎖尚存，轉移尚未完成，禁止入場；
+    /// 讀取 handle 由本次檢查持有至解析完成，不建立、刪除、改寫或借用任一線的鎖檔。
+    /// </summary>
+    /// <param name="path">正式為 ProgramData 資源鎖，合成測試只可替換父目錄。</param>
     private static void CheckLock(string path)
     {
+        var directory = Path.GetDirectoryName(path);
+        if (directory is null || !string.Equals(Path.GetFileName(path), D365LockName, StringComparison.Ordinal))
+            throw Invalid("lock");
         SchemaDeploymentCli.EnsureNoLinks(path);
+        var legacy = Path.Combine(directory, "test-env.lock");
+        if (File.Exists(legacy) || Directory.Exists(legacy)) throw Invalid("lock");
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         if (stream.Length is < 1 or > 1024) throw Invalid("lock");
         using var reader = new StreamReader(stream, new UTF8Encoding(false, true), true);

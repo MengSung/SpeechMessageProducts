@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：F3 真正 SDK 目錄轉接器，固定產品及組織，借用既有池的一次性 IClientLease；不讀取主機設定或建立 CRM client。
 主要功能與流程：每次租約先以 WhoAmI 驗證實際組織，本產品 metadata 與秘密查詢始終維持精確產品條件。完整憑證刷新另在同一租約以最多一筆、僅含 new_product 的查詢偵測非空外產品；空白忽略，外產品由來源 owner 經必填共用診斷上報一次，不讀取其 Channel 鍵、密文或個資。健康回寫重新核對同一 Id／產品／版本，使用樂觀併行 UpdateRequest。
-使用邊界與維護：來源只保存固定部署值、借用工廠、診斷及一個告警旗標，不保存 SDK、User、Session 或外產品資料。每次操作最多一個租約、有限頁數與欄位；只有支援 cancellation 的 Async2 SDK 可用，總期限由外層目錄的十秒操作 token 控制。本次候選與密文不在來源快取；租約拒絕並行操作，關閉先拒新入口、等待在途 I/O 排空，再歸還並清空來源、SDK 與失敗參照。傳輸或取消均淘汰 uncertain client，清理故障與原例外一併保留；不 Dispose manager／原始 client、不新增背景工作。主機先排空目錄，再釋放借用依賴；離線 SDK、故障注入及弱參照測試驗證本檔契約。
+使用邊界與維護：來源只保存固定部署值、借用工廠、診斷及一個告警旗標，不保存 SDK、User、Session 或外產品資料。每次操作最多一個租約、有限頁數與欄位；只接受 Async2 SDK 或可中斷的 OnPremises IFD，總期限由外層目錄的十秒操作 token 控制。本次候選與密文不在來源快取；租約拒絕並行操作，關閉先拒新入口、等待在途 I/O 排空，再歸還並清空來源、SDK 與失敗參照。傳輸或取消均淘汰 uncertain client，清理故障與原例外一併保留；不 Dispose manager／原始 client、不新增背景工作。主機先排空目錄，再釋放借用依賴；離線 SDK、故障注入及弱參照測試驗證本檔契約。
 */
 #nullable enable
 using System;
@@ -12,7 +12,6 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Crm.Sdk.Messages;
-using Microsoft.PowerPlatform.Dataverse.Client;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
@@ -52,7 +51,7 @@ public sealed class DataverseChannelDirectorySource : IChannelDirectorySource
     public string Product { get; }
 
     /// <summary>
-    /// 取得唯一 SDK lease 並驗證實際組織；只接受可取消 Async2，後續 metadata／偵測／密文共用同一租約。
+    /// 取得唯一 SDK lease 並驗證實際組織；只接受可取消 Async2 或 IFD，後續 metadata／偵測／密文共用同一租約。
     /// 預取消不借用；取得後的身分或傳輸失敗先淘汰再歸還，清理故障不得遮蔽原始例外。
     /// </summary>
     public async ValueTask<IChannelDirectorySourceLease> OpenAsync(CancellationToken cancellationToken)
@@ -61,10 +60,9 @@ public sealed class DataverseChannelDirectorySource : IChannelDirectorySource
         var lease = acquire(cancellationToken) ?? throw new InvalidOperationException("Dataverse manager returned no lease.");
         try
         {
-            if (lease.Service is not IOrganizationServiceAsync2 asynchronous)
-                throw new InvalidOperationException("Channel directory requires cancellation-aware Dataverse SDK.");
+            var asynchronous = new ChannelDataverseTransport(lease.Service);
             var response = await asynchronous.ExecuteAsync(new WhoAmIRequest(), cancellationToken).ConfigureAwait(false);
-            var actual = response.Results.TryGetValue("OrganizationId", out var value) && value is Guid id ? id : Guid.Empty;
+            var actual = response is not null && response.Results.TryGetValue("OrganizationId", out var value) && value is Guid id ? id : Guid.Empty;
             if (actual == Guid.Empty || actual != OrganizationId) throw new InvalidOperationException("Dataverse organization boundary mismatch.");
             return new SourceLease(this, lease, asynchronous);
         }
@@ -77,7 +75,7 @@ public sealed class DataverseChannelDirectorySource : IChannelDirectorySource
     }
 
     /// <summary>取得完整、受限的分頁結果；cookie 重複、頁數或列數超限均拒絕整批。</summary>
-    private async Task<Entity[]> QueryAllAsync(IOrganizationServiceAsync2 service, ColumnSet columns, CancellationToken cancellationToken)
+    private async Task<Entity[]> QueryAllAsync(ChannelDataverseTransport service, ColumnSet columns, CancellationToken cancellationToken)
     {
         var result = new List<Entity>(Math.Min(maximumChannels + 1, 256));
         var cookies = new HashSet<string>(StringComparer.Ordinal);
@@ -109,7 +107,7 @@ public sealed class DataverseChannelDirectorySource : IChannelDirectorySource
     /// 先以資料庫精確過濾及逐列驗證建立本產品 metadata；純版本檢查與健康回寫不增加外產品查詢。
     /// 完整刷新才在同一已驗組織 lease 偵測一次外產品，再按本產品正式 ID 取得秘密；任何 SDK 失敗都不回部分結果。
     /// </summary>
-    private async Task<IReadOnlyList<ChannelDirectoryRecord>> ReadAsync(IOrganizationServiceAsync2 service, bool includeCredentials, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<ChannelDirectoryRecord>> ReadAsync(ChannelDataverseTransport service, bool includeCredentials, CancellationToken cancellationToken)
     {
         var metadata = await QueryAllAsync(service, new ColumnSet(MetadataColumns), cancellationToken).ConfigureAwait(false);
         var validated = ValidateMetadata(metadata);
@@ -144,7 +142,7 @@ public sealed class DataverseChannelDirectorySource : IChannelDirectorySource
     /// 再檢空白與精確產品以防異常回應；取消及 SDK 故障原樣傳出，由 lease 淘汰與外層目錄告警。
     /// 外產品事件只保存原子旗標；診斷入口故障走固定 stderr，不覆蓋本產品成功流程或遞迴通知。
     /// </summary>
-    private async Task ObserveForeignProductAsync(IOrganizationServiceAsync2 service, CancellationToken cancellationToken)
+    private async Task ObserveForeignProductAsync(ChannelDataverseTransport service, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var query = new QueryExpression("new_linechannel") { ColumnSet = new ColumnSet("new_product"), TopCount = 1 };
@@ -206,7 +204,7 @@ public sealed class DataverseChannelDirectorySource : IChannelDirectorySource
     }
 
     /// <summary>只讀回相同正式列與版本後送 RowVersion CAS；target 僅含三個健康欄位或 Disabled 加時間。</summary>
-    private async Task WriteHealthAsync(IOrganizationServiceAsync2 service, ChannelDirectoryRecord channel,
+    private async Task WriteHealthAsync(ChannelDataverseTransport service, ChannelDirectoryRecord channel,
         ChannelHealthResult result, bool disable, CancellationToken cancellationToken)
     {
         var query = new QueryExpression("new_linechannel") { ColumnSet = new ColumnSet(MetadataColumns), TopCount = 2 };
@@ -250,7 +248,7 @@ public sealed class DataverseChannelDirectorySource : IChannelDirectorySource
     {
         private readonly object state = new();
         private DataverseChannelDirectorySource? owner;
-        private IOrganizationServiceAsync2? service;
+        private ChannelDataverseTransport? service;
         private IClientLease? current;
         private Exception? failure;
         private TaskCompletionSource? drained;
@@ -259,7 +257,7 @@ public sealed class DataverseChannelDirectorySource : IChannelDirectorySource
         private bool closing;
         private bool faulted;
         /// <summary>接管本次已驗 SDK 租約；manager 及 raw service 仍由原連線池擁有。</summary>
-        internal SourceLease(DataverseChannelDirectorySource owner, IClientLease lease, IOrganizationServiceAsync2 service)
+        internal SourceLease(DataverseChannelDirectorySource owner, IClientLease lease, ChannelDataverseTransport service)
         {
             this.owner = owner; current = lease; this.service = service;
         }
@@ -280,7 +278,7 @@ public sealed class DataverseChannelDirectorySource : IChannelDirectorySource
             finally { Exit(); }
         }
         /// <summary>同一 lease 最多一個在途操作；關閉後先拒絕，避免已歸還 client 被再次使用。</summary>
-        private (DataverseChannelDirectorySource Owner, IOrganizationServiceAsync2 Service) Begin(CancellationToken cancellationToken)
+        private (DataverseChannelDirectorySource Owner, ChannelDataverseTransport Service) Begin(CancellationToken cancellationToken)
         {
             lock (state)
             {

@@ -157,3 +157,29 @@ F3 兩個提交已正常重放於整合基線 `acf46fa5` 之上，90 衝突只�
 | `git diff --check` | exit 0；無 whitespace error | 空輸出 |
 
 一般測試中的 `SpeechMessage.Hosting.Tests` 347/347 通過；其測試回合耗時 10 分 20 秒，等待期間沒有終止或略過測試。ClaudeOnly 延續既有 F3 審查結論，無未修 Critical／High；不進行雙模型審核。此節及上述 log 全是離線證據。依 02A §5，合併推送後才取得 `test-env.lock`，依序做 goodshepherd20 quiesce、F0 inventory／FS plan 唯讀根因診斷與符合 §1 的修正重試、FS 三組織 plan/apply/verify 及平台檢視表／UI 實機，FS 實機完成後才開始 F3 Step 6.
+
+### 2026-11-29 18:53 Asia/Taipei (UTC+08:00) FS 結案後開始 F3 實機
+
+- FS 已合併推送 `c0dc536fb0e914c78479c6b9e818df23766263e7`（結構 Live3P 3/3；畫面延至 G1），本節不等待 FS UI。
+- F3 平台 Plugin Release 簽章打包成功，log SHA `C5D298F2AD83ADF2DADD57B66434C067B5426A5CC74790B64F108961D390ED89`，DLL SHA `FC1979EB67FBE1CDB061DD88114E1DD41CA414A579188D78270AEC30B9851AC8`。隔離清冊僅收與 repo 逐欄一致的 Platform 組件，不包含教會 Plugins／Workflows，以免改動既有停用決策。三組織 plan 各 7 項，唯讀收據 `39720F0D0FF181EDDAA5828FED4B8EED11EFACF09A69EC8DD7DEF19B7D8FC7A7`；單模型（使用者指定 ClaudeOnly）Critical 0／High 0，證據 `27426F13482192231A4696A63A821176DFF4DA6E16FE4DD57AA8B1FBBD7DE4B3`。
+- 首個窗口在正式 apply 之前即停止，因協調器要求 v2 rollback 匯出不提供的 OrganizationId；有獨立回復匯出、沒有送任何 apply，原收據 SHA `884EC607AF1B2F6214EF740622FEC5B592B815983A4FCCEEBFFE7B09AF00139B`。修正後明確綁原計畫的正式 OrganizationId、同一 verified CLI 及新匯出完全相同的 canonical 組織和精確指紋。離線檢核原匯出通過、改指紋反例拒絕；原 SDK 身分 guard 不變。
+- 持 D365 鎖後取得三組織各自有 SHA 的首寫前零元件回復匯出。逐案執行 **goodshepherd20 0／0、construction 0／0、association 0／0**（Platform Plugin apply／verify exit code），已釋鎖。實機窗口收據 `AA353D72732EFF307CDE79E77EE8B95F1CDCC2CF5869DD64F3F5A115C1878E1C`。受控 rollback 只允許同一測試組織、相同隔離清冊與本輪首寫前匯出；本次未觸發 rollback、未動舊教會組件。
+- T01／T02 只對獨立允許的測試憑據做 GET：bot/info 均 200；T01 endpoint 回 200、已是核定網址但 active=false；T02 endpoint 404。只存布林與狀態碼不存 userId 或秘密，SHA `1040FD245566B75B35C3925C28BA08DD9CB91F34F199E68E55B40F9612D2187C`。好牧人交接 ID 與使用者指定相符，未載入或呼叫舊複製 Channel，也沒有動 LINE Webhook。登錄、主機目錄、20 並行、另一產品隔離及清理仍待補。
+
+### 2026-11-29 19:28 Asia/Taipei (UTC+08:00) F3 固定 Channel 唯讀盤點
+
+- 盤點入口持 02A §8 的 D365 資源鎖，核正式組織身分、只讀四個交接鍵的產品及狀態欄位。Live3P 2/2，T01、T02、好牧人、好管家四筆皆尚未登錄在各自核定的測試組織。log SHA-256 `D2E1D6187BF08DB36A5FC355C23DD0125337442080B1A1262572B5DA73080352`。這次盤點沒有讀密文或送 D365 寫入。
+- 只用舊單鎖或新舊並存時，原測試入口都誤放行。離線兩案重現（SHA-256 `25995AA571B97AF88B9D3FB0F0DD612773DC790A0D954F8C4C9BDE16065C5161`），改用 D365 資源鎖並於 SDK Connect 前拒絕並存後 37/37。加測固定別名狀態、重複 Channel ID 拒絕及讀回欄位上限後 39/39（SHA-256 `04E398DE3572A9B67417B8854B668BA39E0F25709FF5BF22C38F2E44D4858343`）。
+- 既有 protect-token 若建立新記錄，只送兩個加密欄位與名稱，缺少 ChannelCreatedPlugin 在同一交易要求的產品、型別及狀態。四筆尚未登錄，應以一次 Create 提出完整同產品欄位，並核對外掛建名額和正式 ID，之後才跑配發、隔離與清理。
+
+### 2026-11-29 19:47 Asia/Taipei (UTC+08:00) 登錄與測試站前置
+
+- 登錄工具以固定組織與 Handoff 別名產生 Create 候選。已存在的正式列只核對設定及兩項解密值。全組候選在任何 Create 前落檔，記錄正式 ID、池基線與鎖列；不含憑證、密文或租戶資訊。成功後讀回正式 ID 與全部名額。首輪唯讀計畫兩組織在 30 秒 WCF 上限收到 TimeoutException，D365 尚無 Channel 寫入。日誌 SHA-256 `391BA99637749349F213A74CBADD760161DDCD83E91C644A7FD98D59D178E88B`。參照已驗的 F8 讀取方式，僅完整發布結構讀回使用三分鐘有界預算，恢復較短的資料寫入 timeout。失敗則保留清冊並停止，不自動重送。
+- IFD 根因重現為 Channel 目錄在 WhoAmI 前拒絕 OnPremiseClient。新增僅 F3 使用的可中斷轉接；Abort 後等待同步 WCF 返回及解除註冊，再由既有 lease owner 汰換。合成 RED SHA-256 `0AEEF8F6B3D904F9125EDF72A530AFD15E838BCDB781D9C001BC22710829AAD5`。聚焦 35/35 的 SHA-256 `B9C58DAB090ABB5EF52B175A8DE57864DCE6E2AFDE8B4D271CBF5C0AC0954A21`，登錄與環境契約 45/45 的 SHA-256 `4F801F3AF6353DF1A449A86FE669B2F11F90EBA64FA72BBB4BB509EC899DD285`。
+- D365APP01 唯讀確認只看指定測試站及專用集區，兩個 Channel 目錄配置鍵皆缺。檢查 SHA-256 `13BC1E11607E3F4E2F42BCAEE876B846C61B877D7FD8E7D3460036CD939C6222`。已使用本機 User Secrets 為 goodshepherd20、construction 各建立不同的 64-byte 測試金鑰，核對所有既有欄位未被覆寫。兩組織與舊組織 key 互異。仍待配置測試站、登錄 Channel、Webhook、分配及清理驗收。宮格配額 45 與保留 0 僅作 F3 測試池初值，G1-4 再計算實際容量。
+
+### 2026-11-29 19:57 Asia/Taipei (UTC+08:00) 登錄結構差異與修正
+
+- 三分鐘期限已在兩組織完成已發布結構讀取；第二輪在結構規劃拒絕，沒有 Channel Create（SHA 7A0018CAF02E1A06DE336AE26F8B1605352B3538F0D969BBE1CE8D9D97728D2F）。按 02A §1 拆成唯讀差異診斷，兩組織各 29 項、7 種結構操作皆屬 `new_approval`，沒有其他表或待就緒索引。證據 SHA E21916C2279452DA7E6B7546C43C26BA9DDAD1FCB93B0E7BC0C97EA29EC26331。
+- F9 審核表由線 B 另行部署，未納入已通過的 FS 結構清冊。F3 登錄與配發共用同一檢查，僅將這張表移出 F3 前置比對。其餘表、欄位、方案元件、Active keys 及 F0 不可變擁有權仍由原規劃器驗證。配發及登錄都要求名額與申請單具樂觀並行能力。兩案移除合成 F9 表後原樣 RED（SHA FEAC2E5316D181A85925CEEC8CBEDF773C4C028CB31B95B168B14FEADE685DFF），修正後 48/48，含 F3 索引缺少／待就緒、FS 租戶索引待就緒仍在首寫前拒絕。GREEN SHA CBCF190DA1CEC615988BF41331AA4A883DEFE1EFC00395E8C894A7748687E3BA。
+- 本次修正後先做唯讀計畫，無回復寫入。後續登錄若送出後結果未知，保留首寫前落檔中的正式 ID，先依固定組織、替代鍵及 ID 讀回，核對有無部分成功，避免重送或未經核對刪除。測試站部署由線 B 負責。線 A 交付本機固定 User Secrets 的金鑰可用性與核對過的組織識別，不複製秘密值。
