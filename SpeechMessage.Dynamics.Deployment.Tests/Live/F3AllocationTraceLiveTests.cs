@@ -1,11 +1,11 @@
 /*
 檔案整體說明
 目的與定位：提供 F3 首輪配發及診斷外掛更新的唯讀觀察，保留兩種不同失敗的證據。
-主要流程：使用既有 catalog、驗證器與 D365 鎖憑據。比對 WhoAmI 與組織正式身分後，查同一 SlotRequestPlugin 的指定 UTC 短窗，讀兩個核定測試組織的加密啟用狀態，或核對申請單的已發布稽核欄位、平台欄位與 Create 步驟。
+主要流程：使用既有 catalog、驗證器與 D365 鎖憑據。比對 WhoAmI 與組織正式身分後，查同一 SlotRequestPlugin 的指定 UTC 短窗，讀兩個核定測試組織的加密啟用狀態，或核對申請單的已發布稽核欄位、平台欄位與 Create 步驟，或僅列出可能由早期 Create 步驟補值的已發布欄位名稱。
 使用邊界與維護：不接受 URL 或任意外掛名稱；不用 LINE 憑據，不調整追蹤開關，不建立帳戶、申請或其他業務記錄。
 只輸出追蹤開關、筆數、固定故障標籤、加密啟用狀態或唯讀欄位中繼資料與步驟執行方式。遠端原文與記錄 ID 只在本次投影內存活。診斷不查金鑰，真正故障交共用本機診斷後才拋安全例外。
 生命週期與驗證：本案唯一擁有部署設定、專用 SDK 租約及短期取消來源。同步讀回後才釋放租約；取消會阻止下一次 SDK 呼叫。
-查詢範圍、過量或正式身分重複不符就拒絕摘要。測試發現不建立連線；離線案例注入字首相同、截斷與秘密字串，斷言只輸出精確標籤；離線投影驗證不代表有取得實機追蹤。
+查詢範圍、過量或正式身分重複不符就拒絕摘要。測試發現不建立連線；離線案例注入字首相同、截斷與秘密字串，斷言只輸出精確標籤；另用合成中繼資料檢查候選名稱排序、空預設值、敏感設定值、無效名稱與重複名稱。候選清單不代表曾觀察到失敗當次的 Target。
 */
 using System;
 using System.Collections.Generic;
@@ -61,6 +61,15 @@ public sealed class F3AllocationTraceLiveTests(ITestOutputHelper output)
     {
         output.WriteLine(await F3ChannelPoolLiveSupport.ReadSlotRequestAuditMetadataAsync(organization, count));
     }
+    /// <summary>對照兩個核定測試組織的已發布預設值與自動編號旗標，只用欄位技術名稱縮小早期 Create 步驟的候選。</summary>
+    [Theory]
+    [Trait("WP", "F3SlotRequestCreateDefaults")]
+    [InlineData("goodshepherd20", 20)]
+    [InlineData("construction", 1)]
+    public async Task ReadOnly_ReportsPublishedSlotRequestCreateDefaults(string organization, int count)
+    {
+        output.WriteLine(await F3ChannelPoolLiveSupport.ReadSlotRequestCreateDefaultsAsync(organization, count));
+    }
 }
 
 /// <summary>離線驗證 SDK fault 的純字串投影，不連線或記錄原始外掛資料。</summary>
@@ -80,9 +89,100 @@ public sealed class F3AllocationTraceMarkerTests
 }
 
 
+/// <summary>以合成 SDK 欄位驗證 Create 預設值診斷的安全投影；案例不開啟連線或建立業務資料。</summary>
+[Trait("Category", "Offline")]
+[Trait("WP", "F3")]
+public sealed class F3SlotRequestCreateDefaultsTests
+{
+    /// <summary>混合含預設值與空白預設值的欄位。輸出只能含排序後的技術名稱及固定類別，不能含設定原值。</summary>
+    [Fact]
+    public void Projection_ReportsOnlyDefaultCandidatesAndKeepsValuesPrivate()
+    {
+        AttributeMetadata[] attributes =
+        [
+            new StringAttributeMetadata { LogicalName = "new_sequence", AutoNumberFormat = "PRIVATE-{SEQNUM:4}" },
+            new PicklistAttributeMetadata { LogicalName = "new_unset", DefaultFormValue = -1 },
+            new MultiSelectPicklistAttributeMetadata { LogicalName = "new_many", DefaultFormValue = 100000003 },
+            new BooleanAttributeMetadata { LogicalName = "new_flag", DefaultValue = false },
+            new PicklistAttributeMetadata { LogicalName = "new_choice", DefaultFormValue = 100000002 },
+            new PicklistAttributeMetadata { LogicalName = "new_unknown" },
+            new StringAttributeMetadata { LogicalName = "new_name" }
+        ];
+
+        Assert.Equal("default=new_choice,new_flag,new_many auto-number=new_sequence",
+            F3ChannelPoolLiveSupport.DescribePublishedCreateDefaults(attributes));
+    }
+
+    /// <summary>注入不安全的技術名稱及重複欄位，斷言即使沒有預設值也會拒絕並使用固定錯誤訊息。</summary>
+    [Theory]
+    [InlineData("bad\nname", "new_clean")]
+    [InlineData("new_duplicate", "new_duplicate")]
+    public void Projection_RejectsUnsafeOrDuplicateNames(string first, string second)
+    {
+        var exception = Assert.Throws<System.IO.InvalidDataException>(() =>
+            F3ChannelPoolLiveSupport.DescribePublishedCreateDefaults(
+                [new StringAttributeMetadata { LogicalName = first }, new StringAttributeMetadata { LogicalName = second }]));
+        Assert.Equal("F3 contract: slot-create-defaults-fields.", exception.Message);
+    }
+}
+
 /// <summary>將固定實機入口與純讀取投影分開；安全標籤由離線契約測試驗證。</summary>
 internal static partial class F3ChannelPoolLiveSupport
 {
+    /// <summary>
+    /// 只投影早期 Create 管線可套用的預設值類型和自動編號標記。完整名稱集合先檢查有效與唯一，
+    /// 避免摘要把畸形或重複欄位當作有效證據。實際格式、預設值與標籤皆留在當次中繼資料回應內。
+    /// </summary>
+    internal static string DescribePublishedCreateDefaults(AttributeMetadata[] attributes)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        var defaults = new List<string>();
+        var autoNumber = new List<string>();
+        if (attributes.Length is < 1 or > 128) throw Invalid("slot-create-defaults-fields");
+
+        foreach (var attribute in attributes)
+        {
+            if (attribute?.LogicalName is not { Length: > 0 and <= 128 } name ||
+                name.Any(character => character is not (>= 'a' and <= 'z') and not (>= '0' and <= '9') and not '_') ||
+                !names.Add(name))
+                throw Invalid("slot-create-defaults-fields");
+
+            if (attribute is BooleanAttributeMetadata { DefaultValue: not null } or
+                PicklistAttributeMetadata { DefaultFormValue: not null and not -1 } or
+                MultiSelectPicklistAttributeMetadata { DefaultFormValue: not null and not -1 })
+                defaults.Add(name);
+            if (!string.IsNullOrEmpty(attribute.AutoNumberFormat))
+                autoNumber.Add(name);
+        }
+
+        return "default=" + string.Join(',', defaults.Order(StringComparer.Ordinal)) +
+            " auto-number=" + string.Join(',', autoNumber.Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>經既有組織驗證與唯讀租約取得已發布結構，不讀取申請單資料。只在完整驗證回應後傳回分類。</summary>
+    internal static Task<string> ReadSlotRequestCreateDefaultsAsync(string organization, int count)
+    {
+        _ = Product(organization, count);
+        return RunReadOnlyDiagnosticAsync(organization, "slot-create-defaults", (service, _, token) =>
+            organization + " " + DescribePublishedCreateDefaults(ReadPublishedSlotRequestAttributes(service, token)));
+    }
+
+    /// <summary>以固定實體名讀已發布欄位。呼叫端的期限在同步 SDK 呼叫前後檢查，錯誤訊息只含本機分類。</summary>
+    private static AttributeMetadata[] ReadPublishedSlotRequestAttributes(ReadOnlyOrganizationService service, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var response = service.Execute(new RetrieveEntityRequest
+        {
+            LogicalName = "new_slotrequest",
+            EntityFilters = EntityFilters.Attributes,
+            RetrieveAsIfPublished = false
+        });
+        token.ThrowIfCancellationRequested();
+        if (response is not RetrieveEntityResponse { EntityMetadata: { LogicalName: "new_slotrequest", Attributes: { } attributes } })
+            throw Invalid("slot-audit-metadata-response");
+        return attributes;
+    }
+
     private static readonly IReadOnlyList<string> SlotRequestAuditFields = Array.AsReadOnly(new[] { "modifiedby", "createdby", "modifiedon", "createdon" });
 
     /// <summary>核對短窗、核定測試端點與 D365 鎖後借用唯讀服務；本案結束即關閉專用連線與設定。</summary>
@@ -120,16 +220,7 @@ internal static partial class F3ChannelPoolLiveSupport
         _ = Product(organization, count);
         return RunReadOnlyDiagnosticAsync(organization, "slot-audit-metadata", (service, _, token) =>
         {
-            token.ThrowIfCancellationRequested();
-            var response = service.Execute(new RetrieveEntityRequest
-            {
-                LogicalName = "new_slotrequest",
-                EntityFilters = EntityFilters.Attributes,
-                RetrieveAsIfPublished = false
-            });
-            token.ThrowIfCancellationRequested();
-            if (response is not RetrieveEntityResponse { EntityMetadata: { LogicalName: "new_slotrequest", Attributes: { } attributes } })
-                throw Invalid("slot-audit-metadata-response");
+            var attributes = ReadPublishedSlotRequestAttributes(service, token);
 
             var summary = new List<string>(4);
             foreach (var name in SlotRequestAuditFields)

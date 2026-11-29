@@ -190,3 +190,5 @@
 | 2026-11-30 02:06 Asia/Taipei (UTC+08:00) | F3 Create 稽核投影 | 同版 D365 內部 Create 可經 DBNull 將 modifiedonbehalfby 投影為具名 null。 | 將該形狀列為有供應商證據的候選。維持欄位驗證並保留好管家最後一次重試，待確認 b101 當次 Target。 | 四段 IL 順序、已發布中繼資料 2/2，收據 SHA-256 A5069D393B5ADD4EEFFCD27FAC3CA782EE52694D405D5E82899399898F14CAD3。 | 只讀核定 VM 安裝元件與本機既有證據，沒有組織或 LINE 寫入。 |
 
 | 2026-11-30 02:15 Asia/Taipei (UTC+08:00) | F3 Create 執行階段 | 比對正式 Create ID，兩份既有快照均把全域稽核外掛登錄在 Stage 25；F3 為 Stage 20。 | 排除該已登錄全域外掛是 Stage 20 欄位來源的推論。內部 Create 的具名 null 保留為候選，待外層請求的直接證據。 | 收據 SHA-256 7A106844721254109C56F4DF406FBFE6B8C8E68B98D6F3E168DD4D2BEF513AB9。 | 只核對現存快照與本機供應商程式，沒有再送 Create。 |
+
+| 2026-11-30 02:31 Asia/Taipei (UTC+08:00) | F3 Create 早期預設值 | 根據 Stage 5 供應商程式查兩組織已發布欄位，預設值與自動編號清單皆空。 | 以中繼資料縮小範圍，保留好管家最後一次修正後重試。 | Live3P 2/2，SHA-256 97AFD6CAD1EF2ED1C87CCCDE8EC32696EFA017984A39E3340B9C1BD4F0C50A0B；定向離線 87/87。 | 零寫入，b101 當次 Target 未觀測。 |

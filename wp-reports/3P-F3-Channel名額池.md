@@ -291,3 +291,11 @@ F3 兩個提交已正常重放於整合基線 `acf46fa5` 之上，90 衝突只�
 - 以 F0 唯讀盤點的 Create 正式 ID、外掛型別 ID 及 FS 三組織結構驗收中兩份相關快照作精確對照。goodshepherd20 和 construction 的 Create／new_slotrequest 篩選各唯一命中。兩份快照在 F3 註冊前取得，未讀目前組織或當次請求。
 - 兩份快照的 Stage 20 前均有七筆啟用的全域同步步驟。Stage 5 包含各兩筆 AutoNumberPlugin、AddDefaultsPlugin、TargetAttributeValidationPlugin，Stage 15 各有一筆 OfflineQueuePrimaryKeyPlugin。已登錄的全域 AuditCreateUpdatePlugin 在 Stage 25。已核對的 D365 MessageProcessor 順序為 15 → 20 → 25 → 30。F3 在 Stage 20，不能把 Stage 25 的稽核工作歸為 F3 收到的 Target 來源。
 - 快照與供應商順序收據 SHA-256 `7A106844721254109C56F4DF406FBFE6B8C8E68B98D6F3E168DD4D2BEF513AB9`。此結果縮小外層管線候選，未證明 b101 當次走先前發現的內部 Create 路徑。最後一次修正後重試仍保留，欄位驗證維持原契約。全程無新組織資料讀寫或 LINE 呼叫。依 02A §10.3 沿用本報告前節的同程式建置與一般測試。
+
+### 2026-11-30 02:31 Asia/Taipei (UTC+08:00) 核對早期 Create 預設值與自動編號
+
+- 同版 D365 的 AddDefaultsPlugin 在 Stage 5 巡覽欄位。Boolean、Choice、多選 Choice 有各自的預設值處理，AutoNumberPlugin 另使用自動編號格式挑欄位。FS 結構快照只記錄 Choice 選項與欄位型別，故用原 F3 測試組織身分及唯讀介面取得 new_slotrequest 已發布中繼資料。
+- 指定 Category=Live3P、WP=F3SlotRequestCreateDefaults，construction 與 goodshepherd20 均通過，兩邊回傳的預設值欄位及自動編號欄位清單均空。收據 SHA-256 97AFD6CAD1EF2ED1C87CCCDE8EC32696EFA017984A39E3340B9C1BD4F0C50A0B。這是已發布中繼資料的讀回，未送 Create、未擷取 b101 當時的 Target，未呼叫 LINE。兩組織配發、獨立清理與 Webhook 仍列實機待補。
+- 合成投影先紅 3 案，涵蓋含預設值的安全摘要、錯誤名稱與重複欄位。RED SHA-256 E173B82183D05140A8200EE0FD7F6E0712B0E771E799E0996E31FE7478A423CB；F3 定向離線 87/87，SHA-256 3BD67264FB4B17E7E83D532FA94986305E81C6B4E850204F6DA6976BD5E1939D。
+- 2026-11-30 02:42 Asia/Taipei (UTC+08:00)｜全方案 Release 建置 65 警告／0 錯誤，SHA-256 B7394730BA99898137854747408958CD52436B4E374453A42A97DDA636E306E3；一般測試 30 回合 11,102/11,102，SHA-256 AEF11F9C5A585BE1A690E0AAFE229869A59FD4D4F39C28D0E9D82F63FEF77974。文件 2,289/0、編碼 0 問題、方案清單 58、進度 32/32 全過。單模型 Critical 0／High 0，摘要 SHA-256 637CC39928B97DD6DC52175401ED511123ECB1ED8D0225F620B00FE184C25914。
+- 固定測試站於 02:41 仍為 live 200、ready 503。第二份唯讀收據依端點公開欄位 failed 分類，唯一失敗為 channels，SHA-256 D5E098DE62A6631F1E94C0D69B536F1BCB7D75162D48E5EB7B63D850430E40A2。T01／T02 尚未驗收。
