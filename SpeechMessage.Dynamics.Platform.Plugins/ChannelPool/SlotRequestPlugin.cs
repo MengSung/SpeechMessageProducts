@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：處理三產品名額申請單 Create／PreOperation 同步交易，透過正式 allocation 列鎖序列化配發與釋放，不使用 static 應用鎖冒充資料庫保證。
-主要功能與流程：只接受租戶 lookup、操作 choice 與 GUID correlation；將合法 GUID 正規化為小寫 D 格式並由伺服器產生必填名稱。非租戶回 NotTenant 且不更新業務列。取得唯一部署鎖後重讀租戶、既有申請、帳戶指派及有界完整池，驗正式 ID、替代鍵、容量、狀態一致性及宮格暫存預算；僅登錄音訊科技頻道仍驗本產品與所有既有名額未使用，但不要求池欄位、不加入配發候選；真正產品池保留完整容量與名額驗證。先完成資料寫入才發布 Target 結果。池滿時只為 GoodShepherd2 更新生命週期；最後名額標 Full，安全釋放空名額才恢復 Operating，有宮格則隔離 Cleaning 不重配。
+主要功能與流程：只使用租戶 lookup、操作 choice 與 GUID correlation 作業務輸入。D365 9.1 於 PreOperation 附帶的四個已發布唯讀稽核欄位按固定型別與平台執行身分驗證，保留原值，不參與授權、租戶識別或配發時間；將合法 GUID 正規化為小寫 D 格式並由伺服器產生必填名稱。非租戶回 NotTenant 且不更新業務列。取得唯一部署鎖後重讀租戶、既有申請、帳戶指派及有界完整池，驗正式 ID、替代鍵、容量、狀態一致性及宮格暫存預算；僅登錄音訊科技頻道仍驗本產品與所有既有名額未使用，但不要求池欄位、不加入配發候選；真正產品池保留完整容量與名額驗證。先完成資料寫入才發布 Target 結果。池滿時只為 GoodShepherd2 更新生命週期；最後名額標 Full，安全釋放空名額才恢復 Operating，有宮格則隔離 Cleaning 不重配。
 使用邊界與維護：產品只由不可變組織映射決定；平台 caller 權限 SDK、context、交易僅借用於本次堆疊，不讀秘密、不連 LINE、不建立背景工作。平台交易負責 rollback／解鎖，故障原物件交安全 trace 後重拋。Target 與時間守門另標固定階段，只以保留的類別表示額外欄，未知欄名及資料不出現在 trace。申請單同鍵 Create 仍由資料庫唯一鍵阻止重複，caller 必須精確讀回原單；Plugin 不吞唯一鍵錯誤假稱第二張單建立成功。離線測試不能代替實機鎖與 schema 驗證。
 產品不符時把真正例外交 PoolData 的固定白名單入口，僅將安全診斷封套及 Pending 狀態隨原 Target 提交；即使 trace 不可用仍可由部署 receiver 讀回。非租戶、池滿不產生告警，沙箱不直接通知或建立背景佇列。
 */
@@ -26,11 +26,10 @@ public sealed class SlotRequestPlugin : IPlugin
     /// <summary>在鎖後重讀與完整驗證完成以前不發布結果；每筆資料及中間集合只存活本次呼叫。</summary>
     private static void Process(IOrganizationService service, IPluginExecutionContext context, Entity target, string product, ITracingService? trace)
     {
-        foreach (var attribute in target.Attributes.Keys)
-            if (!string.Equals(attribute, "new_tenant", StringComparison.Ordinal) && !string.Equals(attribute, "new_operation", StringComparison.Ordinal) &&
-                !string.Equals(attribute, "new_correlationid", StringComparison.Ordinal) && !string.Equals(attribute, "new_slotrequestid", StringComparison.Ordinal))
+        foreach (var attribute in target.Attributes)
+            if (!IsAllowedRequestAttribute(attribute, context.UserId))
             {
-                TraceGuard(trace, attribute switch
+                TraceGuard(trace, attribute.Key switch
                 {
                     "createdby" => "target-createdby",
                     "createdon" => "target-createdon",
@@ -134,6 +133,24 @@ public sealed class SlotRequestPlugin : IPlugin
             service.Update(new Entity("new_linechannel", selected.ChannelId) { ["new_channelstatus"] = new OptionSetValue((int)ChannelStatus.Full) });
         Publish(target, 100000000, selected.ChannelId, selected.SlotId);
     }
+
+    /// <summary>
+    /// 保留 caller 欄位白名單。D365 9.1 於 Stage 20 可附帶四個唯讀稽核欄位，
+    /// 僅接受 SDK 固定形狀，且 systemuser lookup 必須等於當次平台執行身分。
+    /// 稽核欄位不參與產品、租戶、權限、時間或配發結果，也不由本外掛改寫。
+    /// </summary>
+    private static bool IsAllowedRequestAttribute(KeyValuePair<string, object> attribute, Guid executionUserId) =>
+        attribute.Key switch
+        {
+            "new_tenant" or "new_operation" or "new_correlationid" or "new_slotrequestid" => true,
+            "modifiedby" or "createdby" =>
+                executionUserId != Guid.Empty &&
+                attribute.Value is EntityReference { LogicalName: "systemuser", KeyAttributes.Count: 0 } actor &&
+                actor.Id == executionUserId,
+            "modifiedon" or "createdon" =>
+                attribute.Value is DateTime auditTime && auditTime >= System.Data.SqlTypes.SqlDateTime.MinValue.Value,
+            _ => false
+        };
 
     /// <summary>保留時間守門與原例外；只在拒絕時加寫固定階段，正常配發與釋放沒有額外追蹤呼叫。</summary>
     private static DateTime ReadOperationTime(IPluginExecutionContext context, ITracingService? trace)

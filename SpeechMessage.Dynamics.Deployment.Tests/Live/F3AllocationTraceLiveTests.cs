@@ -1,9 +1,9 @@
 /*
 檔案整體說明
 目的與定位：提供 F3 首輪配發及診斷外掛更新的唯讀觀察，保留兩種不同失敗的證據。
-主要流程：使用既有 catalog、驗證器與 D365 鎖憑據。比對 WhoAmI 與組織正式身分後，查同一 SlotRequestPlugin 的指定 UTC 短窗，或讀兩個核定測試組織的加密啟用狀態。
+主要流程：使用既有 catalog、驗證器與 D365 鎖憑據。比對 WhoAmI 與組織正式身分後，查同一 SlotRequestPlugin 的指定 UTC 短窗，讀兩個核定測試組織的加密啟用狀態，或核對申請單已發布的稽核欄位定義。
 使用邊界與維護：不接受 URL 或任意外掛名稱；不用 LINE 憑據，不調整追蹤開關，不建立帳戶、申請或其他業務記錄。
-只輸出追蹤開關、筆數、固定故障標籤或加密啟用狀態。遠端原文與記錄 ID 只在本次投影內存活。診斷不查金鑰，真正故障交共用本機診斷後才拋安全例外。
+只輸出追蹤開關、筆數、固定故障標籤、加密啟用狀態或固定欄位中繼資料。遠端原文與記錄 ID 只在本次投影內存活。診斷不查金鑰，真正故障交共用本機診斷後才拋安全例外。
 生命週期與驗證：本案唯一擁有部署設定、專用 SDK 租約及短期取消來源。同步讀回後才釋放租約；取消會阻止下一次 SDK 呼叫。
 查詢範圍、過量或正式身分重複不符就拒絕摘要。測試發現不建立連線；離線投影驗證不代表有取得實機追蹤。
 */
@@ -16,6 +16,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 using PowerPlatform.Dataverse.Client;
 using SpeechMessage.Dynamics.Deployment.Live;
@@ -50,11 +51,23 @@ public sealed class F3AllocationTraceLiveTests(ITestOutputHelper output)
     {
         output.WriteLine(await F3ChannelPoolLiveSupport.ReadEncryptionStatusAsync(organization, count));
     }
+
+    /// <summary>讀已發布的申請單稽核欄位定義。只接受固定組織，並區分只讀稽核欄位及一般可寫入欄位。</summary>
+    [Theory]
+    [Trait("WP", "F3SlotRequestAuditMetadata")]
+    [InlineData("goodshepherd20", 20)]
+    [InlineData("construction", 1)]
+    public async Task ReadOnly_ReportsPublishedSlotRequestAuditMetadata(string organization, int count)
+    {
+        output.WriteLine(await F3ChannelPoolLiveSupport.ReadSlotRequestAuditMetadataAsync(organization, count));
+    }
 }
 
 /// <summary>將固定實機入口與純讀取投影分開；安全標籤由離線契約測試驗證。</summary>
 internal static partial class F3ChannelPoolLiveSupport
 {
+    private static readonly IReadOnlyList<string> SlotRequestAuditFields = Array.AsReadOnly(new[] { "modifiedby", "createdby", "modifiedon", "createdon" });
+
     /// <summary>核對短窗、核定測試端點與 D365 鎖後借用唯讀服務；本案結束即關閉專用連線與設定。</summary>
     internal static Task<string> ReadAllocationTraceAsync(string organization, int count, DateTime start, DateTime end)
     {
@@ -78,6 +91,41 @@ internal static partial class F3ChannelPoolLiveSupport
                 !response.Results.TryGetValue("IsActive", out var status) || status is not bool active)
                 throw Invalid("encryption-status-response");
             return organization + (active ? " encryption-active=true" : " encryption-active=false");
+        });
+    }
+
+    /// <summary>
+    /// 用固定實體的已發布中繼資料查詢驗證 D365 所有的稽核 lookup 及時間欄位。
+    /// 僅回傳欄位類型及可寫旗標，不讀申請單、使用者資料或秘密。
+    /// </summary>
+    internal static Task<string> ReadSlotRequestAuditMetadataAsync(string organization, int count)
+    {
+        _ = Product(organization, count);
+        return RunReadOnlyDiagnosticAsync(organization, "slot-audit-metadata", (service, _, token) =>
+        {
+            token.ThrowIfCancellationRequested();
+            var response = service.Execute(new RetrieveEntityRequest
+            {
+                LogicalName = "new_slotrequest",
+                EntityFilters = EntityFilters.Attributes,
+                RetrieveAsIfPublished = false
+            });
+            token.ThrowIfCancellationRequested();
+            if (response is not RetrieveEntityResponse { EntityMetadata: { LogicalName: "new_slotrequest", Attributes: { } attributes } })
+                throw Invalid("slot-audit-metadata-response");
+
+            var summary = new List<string>(4);
+            foreach (var name in SlotRequestAuditFields)
+            {
+                var attribute = attributes.SingleOrDefault(item => item.LogicalName == name);
+                var expectedShape = name.EndsWith("by", StringComparison.Ordinal)
+                    ? attribute is LookupAttributeMetadata { Targets: ["systemuser"] }
+                    : attribute is DateTimeAttributeMetadata;
+                if (!expectedShape || attribute is not { IsCustomAttribute: false, IsValidForCreate: false, IsValidForUpdate: false })
+                    throw Invalid("slot-audit-metadata-contract-" + name);
+                summary.Add(name + "=system-readonly-" + (name.EndsWith("by", StringComparison.Ordinal) ? "systemuser" : "datetime"));
+            }
+            return organization + " " + string.Join(' ', summary);
         });
     }
 

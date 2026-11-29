@@ -208,3 +208,15 @@ F3 兩個提交已正常重放於整合基線 `acf46fa5` 之上，90 衝突只�
 - 好管家測試組織可作對照。單一 UpdateAssembly 唯讀計畫 SHA-256 DFB025E12BC880D418DC192627E3542E2705F6DFAB93B061426F4656AEC56CF5，預備回復匯出 SHA-256 D1D4C28F5E579ADFA579EE9E2FE55D8BC351598CDA237B569D0C0862F4A691EB。已核對前次計畫的同一正式組織 ID，且新計畫與備份指紋相等。候選只供 b101 配發診斷，須在 D365 鎖內核對組件回復、正式記錄清理及固定故障分類。
 
 - 程式 067f9deff，2026-11-29 21:40 Asia/Taipei (UTC+08:00) 完整一般 11,033/11,033，全部七項守門通過。測試 SHA-256 7A2142B9F9C06AE515CE12305719868744A749ED81442971B77AAE656091617C。
+
+### 2026-11-29 21:48 Asia/Taipei (UTC+08:00) 好管家 b101 診斷與獨立回復讀回
+
+- 好管家單一診斷組件 apply／verify 均 exit 0。呼叫端建立 new_slotrequest 時只使用租戶、操作、correlation 與正式 ID。實機 PreOperation 拒絕的固定分類為 0x80040265 invariant,scope-resolved,target-modifiedby。這筆證據直接來自 construction。goodshepherd20 初輪也在 SlotRequestPlugin.Process 拒絕，但尚未讀到相同細分類。全程沒有 LINE 寫入。實機日誌 SHA-256 436BABB7C7F584E39FD209AA282BD6A717068628E13E5E865871E63182668AF2。
+- 回復 CLI 回 0x80040216。在原 D365 鎖內另作唯讀匯出，完整組件、類型、步驟、影像、組織身分與指紋均等於首寫前基線。獨立匯出 SHA-256 2DBD295BAD2CBEB1110A75AA5A49213A1D03F0AA65012034264447B70E23FB08。配發清理清冊末筆為 baseline-restored，帳戶 10、申請 0、池名額 20，SHA-256 0DDC75F71FA7A05F168FE103B609D6FF333D3ACD4B116500DE6E01F353E801CE。證據保留 CLI 失敗與獨立復原結論。本窗口已釋放 D365 鎖。
+- 外部協調腳本三案 RED→GREEN 後，單模型（使用者指定 ClaudeOnly）複審 Critical 0、High 0，summary SHA-256 56951EAB22423161A64F054BAF83ACB294B0BCA7E4C0FC63496DB092B4BFD2CE。後續須先讀已發布稽核欄位契約，重現固定拒絕，再針對平台附帶欄位修正及重驗。兩組織配發結果與 T01／T02 Webhook 仍待補。
+
+### 2026-11-29 22:00 Asia/Taipei (UTC+08:00) 唯讀欄位契約與離線回歸
+
+- 兩個測試組織已發布 metadata 實機 2/2。四欄 IsCustomAttribute、IsValidForCreate、IsValidForUpdate 均為 false，兩個 by 欄為 systemuser lookup，兩個 on 欄為 DateTime。證據 SHA-256 D0DCB3A7C12AD5272A91A73C8C3AE45CB3C295415FA0164FB5B5E82082BF8630。此次沒有讀申請、使用者資料或金鑰，沒有寫入。Microsoft 9.1 的實體參考也將同名欄位定義為唯讀。[Microsoft D365 9.1 實體參考](https://learn.microsoft.com/en-us/dynamics365/customerengagement/on-premises/developer/entities/connection?view=op-9-1)
+- 兩案重現原 InvalidPluginExecutionException，含只帶 modifiedby 及四欄同時帶入，RED SHA-256 142BD5CC24B0CFD37696275F32243EAC63B9F4B1489911288620DFC36A8CB0D2。修正限已證實的四個唯讀稽核欄位。使用者 lookup 必須為當次平台執行的 systemuser ID，無替代鍵；稽核時間須符合 SDK 型別及 SQL 日期下限。這些值保留在平台 Target，授權、租戶、配置及時間仍各走原權威來源。錯誤身分、型別、日期或 caller 自填結果仍拒絕。外掛完整 95/95，GREEN SHA-256 B1273BF6210E7060333BF8AC7FCC6CEC886E8EC53F9D9688079E8BD351E12482。
+- 配發重驗限定 b101 與 c101–c120，須先完成各組織同一組件套用計畫、完整守門、單模型審查與回復匯出；持 D365 鎖核對測試組織、方案指紋後才寫。配發以既有首寫前資料清冊、每列正式 ID 和獨立基線讀回復原。好牧人先解決測試組織的部署拒絕，未授權共用組態或金鑰操作。

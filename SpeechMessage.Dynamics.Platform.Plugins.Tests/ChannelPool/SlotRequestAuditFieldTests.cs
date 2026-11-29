@@ -1,0 +1,128 @@
+/*
+檔案整體說明
+目的與定位：重現 D365 9.1 的名額申請 Create 同步 PreOperation 帶入 modifiedby 時，既有欄位守門錯誤拒絕合法請求的 F3 實機特徵。
+主要流程：透過既有合成交易執行真實 SlotRequestPlugin；注入平台呼叫者身分與 SDK EntityReference，驗證有效租戶拿到核定產品池的名額。另以錯誤身分、空參考及 caller 自填結果證明守門仍拒絕。
+信任邊界與生命週期：各案擁有自己的合成資料與固定組織設定。合成交易在成功或拋錯時由既有 fixture 排空，驗證沒有留下活躍交易；不連線、不存取憑據，也不讓離線結果代替 D365 讀回。
+失敗與驗證：正例以正式名額、結果與稽核參考未遭改寫為斷言；反例必須保留固定外掛錯誤、沒有業務寫入或配置發布。
+*/
+using System;
+using System.Linq;
+using Microsoft.Xrm.Sdk;
+using SpeechMessage.Dynamics.Platform.Plugins.ChannelPool;
+using Xunit;
+
+namespace SpeechMessage.Dynamics.Platform.Plugins.Tests.ChannelPool;
+
+/// <summary>隔離驗證申請單平台稽核欄位與 caller 欄位之間的信任邊界。</summary>
+public sealed class SlotRequestAuditFieldTests
+{
+    /// <summary>實機好管家回報 modifiedby 後拒絕。模擬由平台傳入的同一呼叫者 lookup，確認真外掛完成配發。</summary>
+    [Fact]
+    public void PlatformModifiedBy_DoesNotBlockAllocation()
+    {
+        var db = new PoolTransactionFixture();
+        var channelId = db.AddChannel(1, product: "GoodButler");
+        var request = PoolTransactionFixture.Request(db.AddTenant());
+        var caller = Guid.NewGuid();
+        var modifiedBy = new EntityReference("systemuser", caller);
+        request["modifiedby"] = modifiedBy;
+
+        var result = db.Execute(new SlotRequestPlugin(PoolTransactionFixture.Config), request, "construction",
+            changeContext: context => context.SetupGet(row => row.UserId).Returns(caller));
+
+        Assert.Equal(100000000, result.GetAttributeValue<OptionSetValue>("new_result").Value);
+        Assert.Equal(channelId, result.GetAttributeValue<EntityReference>("new_channel").Id);
+        var slot = Assert.Single(db.Rows.Where(row => row.LogicalName == "new_channelslot"));
+        Assert.Equal(slot.Id, result.GetAttributeValue<EntityReference>("new_slot").Id);
+        Assert.Same(modifiedBy, result.GetAttributeValue<EntityReference>("modifiedby"));
+        Assert.Equal(0, db.ActiveTransactions);
+    }
+
+    /// <summary>同名欄位帶其他使用者、另一實體或空 ID 都不能變成外掛認可的稽核欄位。</summary>
+    [Theory]
+    [InlineData("systemuser", false)]
+    [InlineData("account", false)]
+    [InlineData("systemuser", true)]
+    public void InvalidModifiedBy_IsRejectedWithoutBusinessWrites(string logicalName, bool empty)
+    {
+        var db = new PoolTransactionFixture();
+        var request = PoolTransactionFixture.Request(db.AddTenant());
+        request["modifiedby"] = new EntityReference(logicalName, empty ? Guid.Empty : Guid.NewGuid());
+
+        var error = Assert.Throws<InvalidPluginExecutionException>(() =>
+            db.Execute(new SlotRequestPlugin(PoolTransactionFixture.Config), request));
+
+        Assert.Equal("F3 invalid or conflicting pool state.", error.Message);
+        Assert.Contains("F3 SlotRequestGuard=target-modifiedby", db.Traces);
+        Assert.False(request.Contains("new_result"));
+        Assert.Equal(0, db.BusinessWrites);
+        Assert.Equal(0, db.ActiveTransactions);
+    }
+
+    /// <summary>核對四個已發布唯讀稽核欄位可共存，保留原值且不拿稽核時間作名額配發時間。</summary>
+    [Fact]
+    public void PlatformAuditFields_DoNotSupplyBusinessIdentityOrTime()
+    {
+        var db = new PoolTransactionFixture();
+        db.AddChannel(1);
+        var tenant = db.AddTenant();
+        var request = PoolTransactionFixture.Request(tenant);
+        var caller = Guid.NewGuid();
+        var actor = new EntityReference("systemuser", caller);
+        var auditTime = new DateTime(2026, 11, 26, 11, 55, 0, DateTimeKind.Utc);
+        var operationTime = new DateTime(2026, 11, 26, 12, 0, 0, DateTimeKind.Utc);
+        request["modifiedby"] = actor;
+        request["createdby"] = actor;
+        request["modifiedon"] = auditTime;
+        request["createdon"] = auditTime;
+
+        var result = db.Execute(new SlotRequestPlugin(PoolTransactionFixture.Config), request,
+            changeContext: context => context.SetupGet(row => row.UserId).Returns(caller));
+
+        var slot = Assert.Single(db.Rows.Where(row => row.LogicalName == "new_channelslot"));
+        Assert.Equal(100000000, result.GetAttributeValue<OptionSetValue>("new_result").Value);
+        Assert.Equal(tenant, slot.GetAttributeValue<EntityReference>("new_tenant").Id);
+        Assert.Equal(operationTime, slot.GetAttributeValue<DateTime>("new_allocatedon"));
+        Assert.Same(actor, result.GetAttributeValue<EntityReference>("createdby"));
+        Assert.Equal(auditTime, result.GetAttributeValue<DateTime>("createdon"));
+        Assert.Equal(auditTime, result.GetAttributeValue<DateTime>("modifiedon"));
+        Assert.Equal(0, db.ActiveTransactions);
+    }
+
+    /// <summary>注入錯誤型別或早於 D365 SQL 儲存範圍的時間，仍保留已知欄位守門及交易回滾。</summary>
+    [Theory]
+    [InlineData("createdon", false)]
+    [InlineData("modifiedon", true)]
+    public void InvalidAuditDate_IsRejectedWithoutBusinessWrites(string field, bool invalidDate)
+    {
+        var db = new PoolTransactionFixture();
+        var request = PoolTransactionFixture.Request(db.AddTenant());
+        request[field] = invalidDate ? DateTime.MinValue : "invalid-audit-date";
+
+        Assert.Throws<InvalidPluginExecutionException>(() =>
+            db.Execute(new SlotRequestPlugin(PoolTransactionFixture.Config), request));
+
+        Assert.Contains("F3 SlotRequestGuard=target-" + field, db.Traces);
+        Assert.False(request.Contains("new_result"));
+        Assert.Equal(0, db.BusinessWrites);
+        Assert.Equal(0, db.ActiveTransactions);
+    }
+
+    /// <summary>合格的 modifiedby 不允許 caller 夾帶伺服器才能產生的配置結果。</summary>
+    [Fact]
+    public void PlatformModifiedBy_WithCallerResult_IsRejected()
+    {
+        var db = new PoolTransactionFixture();
+        var request = PoolTransactionFixture.Request(db.AddTenant());
+        var caller = Guid.NewGuid();
+        request["modifiedby"] = new EntityReference("systemuser", caller);
+        request["new_result"] = new OptionSetValue(100000000);
+
+        Assert.Throws<InvalidPluginExecutionException>(() =>
+            db.Execute(new SlotRequestPlugin(PoolTransactionFixture.Config), request,
+                changeContext: context => context.SetupGet(row => row.UserId).Returns(caller)));
+
+        Assert.Equal(0, db.BusinessWrites);
+        Assert.Equal(0, db.ActiveTransactions);
+    }
+}
