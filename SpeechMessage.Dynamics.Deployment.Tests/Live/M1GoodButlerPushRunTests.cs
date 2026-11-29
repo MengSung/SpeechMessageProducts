@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：驗證 M1 好管家同一 Channel 的兩個租戶能依序發送，並在第一次外部寫入前留下可獨立對帳的批次清冊。
-主要功能與流程：以兩組合成正式 ID、已接受的 SDK 資料列與故障注入，查驗寫前檔案、逐筆確認收據、程序中斷後的證據保全，以及正式讀回的條件清理候選。
+主要功能與流程：以兩組合成正式 ID、已接受的 SDK 資料列與故障注入，查驗寫前檔案、逐筆確認收據、程序中斷後的證據保全，以及兩個階段皆已確認時的條件清理候選。
 使用邊界與維護：只使用測試擁有的獨立 Temp 子目錄，無 SDK 或 LINE 連線，合成委派不持有外部資源。測試結束時清除已知檔及空目錄。
 驗證方式：檔案無法保全時委派次數為零，第一筆結果不明時第二筆沒有開始，且兩案成功才發布兩筆條件刪除候選。
 */
@@ -9,7 +9,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using LineMessagingProcessor.Core.Gateway;
@@ -160,6 +162,69 @@ public sealed class M1GoodButlerPushRunTests
         Assert.False(File.Exists(sample.IntentPath));
         Assert.Equal("previous evidence", await File.ReadAllTextAsync(prior));
     }
+    /// <summary>兩階段四筆都精確讀回後才發布，兩個同名租戶各自的正式資料列仍獨立。</summary>
+    [Fact]
+    public async Task MachineAndPhoneReceipts_ProduceFourFreshVersionedDeletes()
+    {
+        using var sample = new RunSample();
+        var rows = await sample.SeedBothPhasesAsync();
+        var seen = new List<string>();
+        var requests = sample.Prepare(operation =>
+        {
+            seen.Add(operation.BatchKey);
+            return rows[operation.BatchKey];
+        });
+
+        Assert.Equal(4, seen.Count);
+        Assert.Equal(rows.Values.Select(row => row.Id).Order().ToArray(), requests.Select(request => request.Target.Id).Order().ToArray());
+        Assert.All(requests, request => Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, request.ConcurrencyBehavior));
+        Assert.All(requests, request => Assert.Equal(rows.Values.Single(row => row.Id == request.Target.Id).RowVersion,
+            request.Target.RowVersion));
+    }
+
+    /// <summary>拒絕異動的版本、重複 JSON 欄位、缺少收據或跨階段替換。先完整檢核檔案，再允許讀回資料。</summary>
+    [Theory]
+    [InlineData("row-version", 1)]
+    [InlineData("duplicate-property", 0)]
+    [InlineData("cross-phase", 0)]
+    [InlineData("duplicate-stable-id", 0)]
+    [InlineData("missing-receipt", 0)]
+    public async Task CleanupRequiresExactEvidenceAndAllVersions(string fault, int expectedReads)
+    {
+        using var sample = new RunSample();
+        var rows = await sample.SeedBothPhasesAsync();
+        var target = sample.ReceiptPath("b002", sample.PhoneRun);
+        switch (fault)
+        {
+            case "row-version":
+                rows.Values.First().RowVersion = "333";
+                break;
+            case "duplicate-property":
+                var text = await File.ReadAllTextAsync(target);
+                await File.WriteAllTextAsync(target, text.Insert(text.IndexOf('{', StringComparison.Ordinal) + 1, "\"httpStatus\":200,"));
+                break;
+            case "cross-phase":
+                File.Copy(sample.ReceiptPath("b002"), target, overwrite: true);
+                break;
+            case "duplicate-stable-id":
+                var payload = JsonNode.Parse(await File.ReadAllTextAsync(target))!;
+                payload["recordId"] = rows.Values.First().Id;
+                await File.WriteAllTextAsync(target, payload.ToJsonString());
+                break;
+            case "missing-receipt":
+                File.Delete(target);
+                break;
+        }
+
+        var reads = 0;
+        Assert.Throws<InvalidDataException>(() => sample.Prepare(operation =>
+        {
+            reads++;
+            return rows[operation.BatchKey];
+        }));
+
+        Assert.Equal(expectedReads, reads);
+    }
     /// <summary>擁有唯一 Temp 子目錄。合成的 SDK 列在回傳後只由本次驗收使用。</summary>
     private sealed class RunSample : IDisposable
     {
@@ -181,18 +246,41 @@ public sealed class M1GoodButlerPushRunTests
         internal string IntentPath => Path.Combine(root.FullName, Run.ToString("N") + ".json");
 
         /// <summary>此回合每個測試租戶已確認的獨立證據路徑。</summary>
-        internal string ReceiptPath(string code) => Path.Combine(root.FullName, Run.ToString("N") + "." + code + ".accepted.json");
+        internal string ReceiptPath(string code, Guid? run = null) => Path.Combine(root.FullName, (run ?? Run).ToString("N") + "." + code + ".accepted.json");
 
+        /// <summary>手機驗收與機器預演使用不同伺服器事件，合成案例在兩階段共用兩個正式租戶。</summary>
+        internal Guid PhoneRun { get; } = Guid.NewGuid();
+
+        /// <summary>測試兩階段都使用真清冊／收據 writer，僅以本案資料模擬每筆已驗回列。</summary>
+        internal async Task<Dictionary<string, Entity>> SeedBothPhasesAsync()
+        {
+            var rows = new Dictionary<string, Entity>(StringComparer.Ordinal);
+            await ExecuteAsync(Capture);
+            await M1GoodButlerPushRun.RunAsync(root.FullName, PhoneRun, Organization, Channel, First, Second, Capture, CancellationToken.None);
+            return rows;
+
+            Task<M1GoodButlerSendEvidence> Capture(M1GoodButlerPushOperation operation, CancellationToken _)
+            {
+                var accepted = Accepted(operation, Guid.NewGuid(),
+                    Convert.ToHexString(SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(operation.BatchKey))));
+                rows.Add(operation.BatchKey, accepted.Row);
+                return Task.FromResult(accepted);
+            }
+        }
+
+        /// <summary>依本案例的固定兩階段、組織與正式行身分建立清理候選，不執行任何資料修改。</summary>
+        internal DeleteRequest[] Prepare(Func<M1GoodButlerPushOperation, Entity> readBatch) =>
+            M1GoodButlerCleanupPlan.Prepare(root.FullName, Run, PhoneRun, Organization, Channel, First, Second, readBatch, CancellationToken.None);
         /// <summary>用真實清冊寫入與結果守門，只以合成委派代替遠端操作。</summary>
         internal Task<DeleteRequest[]> ExecuteAsync(
             Func<M1GoodButlerPushOperation, CancellationToken, Task<M1GoodButlerSendEvidence>> send, CancellationToken ct = default) =>
             M1GoodButlerPushRun.RunAsync(root.FullName, Run, Organization, Channel, First, Second, send, ct);
 
         /// <summary>建合成已讀回的正式列，批次鍵用共用演算法獨立產生。</summary>
-        internal M1GoodButlerSendEvidence Accepted(M1GoodButlerPushOperation operation)
+        internal M1GoodButlerSendEvidence Accepted(M1GoodButlerPushOperation operation, Guid? recordId = null, string? receipt = null)
         {
             var isFirst = operation.TenantId == First;
-            var record = isFirst ? FirstRecord : SecondRecord;
+            var record = recordId ?? (isFirst ? FirstRecord : SecondRecord);
             var row = new Entity("new_sendrecord", record)
             {
                 RowVersion = isFirst ? "101" : "102",
@@ -211,7 +299,7 @@ public sealed class M1GoodButlerPushRunTests
                 ["new_attempts"] = 1
             };
             return new(operation.TenantId, new(record, 1, SendRecordOutcome.Accepted), 200, 1,
-                new string(isFirst ? 'A' : 'B', 64), row);
+                receipt ?? new string(isFirst ? 'A' : 'B', 64), row);
         }
 
         /// <summary>釋放本案例已知檔案及空目錄。意外新增的檔案會讓測試失敗。</summary>
@@ -220,6 +308,9 @@ public sealed class M1GoodButlerPushRunTests
             File.Delete(IntentPath);
             File.Delete(ReceiptPath("b001"));
             File.Delete(ReceiptPath("b002"));
+            File.Delete(Path.Combine(root.FullName, PhoneRun.ToString("N") + ".json"));
+            File.Delete(ReceiptPath("b001", PhoneRun));
+            File.Delete(ReceiptPath("b002", PhoneRun));
             root.Delete();
         }
     }
