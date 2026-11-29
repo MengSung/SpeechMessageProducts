@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：保護 P0／F2 平台 SQL 唯讀命令的固定測試環境、嚴格 TLS、公鑰釘選與輸出契約，避免診斷工具因任意輸入變成正式環境或資料修改入口。
-主要功能與流程：以純合成 organization catalog 與單次查詢委派執行正式 parser，確認合法命令產生固定連線設定及 SELECT 1 或集區 SID／資料庫證據摘要；故障注入包含正式組織、未知選項、缺少參數、錯誤結果及已取消 caller，均檢查零 I/O 或拒絕發布。
+主要功能與流程：以純合成 organization catalog 與單次查詢委派執行正式 parser，確認合法命令產生固定連線設定及 SELECT 1 或集區 SID／資料庫證據摘要；故障注入包含正式組織、未知選項、缺少參數、錯誤結果及已取消 caller，均檢查零 I/O 或拒絕發布。F11 增測強制正確釘選、租約 await 及完整六位元成功條件。
 使用邊界與維護：本檔只使用不可變合成組織、StringWriter 及有界同步完成的 Task，不建立 SQL／SDK 連線、不載入 User Secrets 或實機憑證。writer 與取消來源由每案 using 釋放；測試不持有共享使用者狀態或背景工作，不把離線成功宣稱為 Strict TLS 實機驗收。
 */
 using System;
@@ -146,6 +146,87 @@ public sealed class PlatformSqlReadOnlyCliTests
         { Executions++; return query(token); }
         /// <summary>結束此案例唯一身分範圍；沒有任何實機資源需要釋放。</summary>
         public void Dispose() => Disposed = true;
+    }
+
+    /// <summary>固定排程診斷只借用測試集區身分、正確憑證釘選及平台資料庫，等租約結束後才發布。</summary>
+    [Fact]
+    public async Task ScheduleReadback_UsesVerifiedAppPoolAndStrictPin()
+    {
+        using var output = new StringWriter();
+        var active = false;
+        var exit = await PlatformSqlReadOnlyCli.RunAsync(
+            "platform-sql-verify-daily-schedule --org goodshepherd20 --database GoodShepherd2Platform --pin correct".Split(' '),
+            OrganizationCatalog.Parse(CatalogJson), output,
+            async (options, token) =>
+            {
+                await Task.Yield();
+                Assert.True(active);
+                Assert.Equal("D365APP01", options.DataSource);
+                Assert.Equal("GoodShepherd2Platform", options.InitialCatalog);
+                Assert.Equal(@"C:\ProgramData\SpeechMessage\certs\d365-9.1-sql-strict-pin.cer", options.ServerCertificate);
+                Assert.Equal(SqlConnectionEncryptOption.Strict, options.Encrypt);
+                Assert.False(options.TrustServerCertificate);
+                Assert.True(options.IntegratedSecurity);
+                Assert.False(options.Pooling);
+                Assert.Equal(0, options.ConnectRetryCount);
+                token.ThrowIfCancellationRequested();
+                return 63;
+            }, CancellationToken.None, async (query, token) =>
+            {
+                active = true;
+                try { return await query(token); }
+                finally
+                {
+                    Assert.Empty(output.ToString());
+                    active = false;
+                }
+            });
+
+        Assert.Equal(0, exit);
+        Assert.False(active);
+        Assert.Contains("daily-schedule-proof-flags=63", output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("registered=GoodShepherd2:channel-health:daily; local-time=03:00; time-zone=Asia/Taipei",
+            output.ToString(), StringComparison.Ordinal);
+    }
+
+    /// <summary>任一身分、ledger、每日規格或可排程成員證明欠缺，均拒絕成功摘要，保留有限的證明位元。</summary>
+    [Theory]
+    [InlineData(6)]
+    [InlineData(7)]
+    [InlineData(31)]
+    [InlineData(47)]
+    [InlineData(55)]
+    [InlineData(64)]
+    public async Task ScheduleReadback_IncompleteProof_RejectsPublication(int flags)
+    {
+        using var output = new StringWriter();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => PlatformSqlReadOnlyCli.RunAsync(
+            "platform-sql-verify-daily-schedule --org goodshepherd20 --database GoodShepherd2Platform --pin correct".Split(' '),
+            OrganizationCatalog.Parse(CatalogJson), output, (_, _) => Task.FromResult(flags),
+            CancellationToken.None, (query, token) => query(token)));
+
+        Assert.DoesNotContain("registered=", output.ToString(), StringComparison.Ordinal);
+        Assert.Equal(flags == 64 ? "" :
+            "PLATFORM-SQL daily-schedule-proof-flags=" +
+            flags.ToString(System.Globalization.CultureInfo.InvariantCulture) + Environment.NewLine, output.ToString());
+    }
+
+    /// <summary>排程讀回限定測試組織與正確 pin。錯誤範圍在取得原生身分前拒絕。</summary>
+    [Theory]
+    [InlineData("goodshepherd20", "master", "correct")]
+    [InlineData("goodshepherd20", "GoodShepherd2Platform", "wrong")]
+    [InlineData("goodshepherd20", "GoodShepherd2Platform", "missing")]
+    [InlineData("synthetic-prod-a", "GoodShepherd2Platform", "correct")]
+    public async Task ScheduleReadback_RejectsUnapprovedScopeBeforeIdentity(string org, string database, string pin)
+    {
+        using var output = new StringWriter();
+        var exit = await PlatformSqlReadOnlyCli.RunAsync(
+            $"platform-sql-verify-daily-schedule --org {org} --database {database} --pin {pin}".Split(' '),
+            OrganizationCatalog.Parse(CatalogJson), output, (_, _) => throw new InvalidOperationException("Unexpected SQL."),
+            CancellationToken.None, (_, _) => throw new InvalidOperationException("Unexpected identity."));
+
+        Assert.Equal(2, exit);
+        Assert.Equal("Platform SQL read-only arguments rejected." + Environment.NewLine, output.ToString());
     }
 
     private const string CatalogJson = """
