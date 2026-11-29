@@ -76,6 +76,31 @@ public sealed class UiPendingDiagnosticProbeTests
         Assert.DoesNotContain("width='", line, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// 保護真實首差異為 grid 屬性順序時的唯讀證明；合成另一個深層欄寬或子節點差異，
+    /// 要求全份檢查拒絕聲稱「只有順序」，且不暴露名稱或任一值。
+    /// </summary>
+    /// <param name="updated">合成未發布排版，根屬性皆與已發布相同而順序不同。</param>
+    /// <param name="expected">整份文件僅有根屬性順序不同時才為真。</param>
+    [Theory]
+    [InlineData("<grid select='1' name='SECRET'><row><cell width='10'/></row></grid>", true)]
+    [InlineData("<grid select='1' name='SECRET'><row><cell width='11'/></row></grid>", false)]
+    [InlineData("<grid select='1' name='SECRET'><row><cell width='10'/><!-- SECRET --></row></grid>", false)]
+    [InlineData("<grid select='1' name='SECRET'><row><cell width='10'></cell></row></grid>", false)]
+    public void Describe_GridAttributeOrder_FirstDifferenceDoesNotProveWholeLayout(string updated, bool expected)
+    {
+        var published = Row() with
+        {
+            Type = "savedquery", FetchXml = "<fetch/>",
+            LayoutXml = "<grid name='SECRET' select='1'><row><cell width='10'/></row></grid>"
+        };
+        var draft = published with { LayoutXml = updated, Hash = "changed" };
+        var line = Assert.Single(UiPendingDiagnosticProbe.Describe(Scope([published], [draft]), ["account"]));
+        Assert.Contains("layoutStructure kind=attribute-order element=grid", line, StringComparison.Ordinal);
+        Assert.Contains("layoutOnlyGridAttributeOrder=" + expected, line, StringComparison.Ordinal);
+        Assert.DoesNotContain("SECRET", line, StringComparison.Ordinal);
+    }
+
     /// <summary>內容相同的完整兩來源不得誤列差異；不接受僅因未發布查詢回傳就當作 pending。</summary>
     [Fact]
     public void Describe_EqualSources_ReturnsEmpty()

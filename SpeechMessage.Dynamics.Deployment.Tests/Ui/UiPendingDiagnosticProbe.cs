@@ -5,6 +5,8 @@
 再將有差異的元件轉成固定格式，輸出正式管理 ID、白名單類型／實體、差異欄名及 XML 空值／等值布林。
 檢視排版差異另行比較 LayoutXML，讓定位結果與 FetchXML 各自的解析等值相符。
 同名同值的屬性順序、父子位置、空元素與非元素節點也以固定類別區分，不當成值差異或發布授權。
+首差異若為 grid 的屬性順序，另核對整份解析結果；必須兩根屬性僅排列不同且所有子節點相同，
+才回傳完整證明布林。絕不把本診斷作為 guard 的等值規則。
 保密與隔離：不輸出表單／FetchXML／LayoutXML／顯示名稱或其內容，也不輸出任何秘密與業務值。
 SDK fault 僅回傳數字錯碼與固定關鍵字的存在布林，原始 Message／InnerFault／TraceText 不得輸出。
 候選字串只活到單次呼叫結束，沒有 SDK、連線、writer、全域快取、檔案或背景工作所有權。
@@ -113,10 +115,16 @@ internal static class UiPendingDiagnosticProbe
             var layoutChanged = old.LayoutXml != row.LayoutXml;
             if (layoutChanged) fields.Add("layoutxml");
             if (fields.Count == 0) fields.Add("hash");
-            var layoutShape = layoutChanged
-                ? " " + DescribeXmlShape(old.LayoutXml, row.LayoutXml, layout: true)
-                    + " layoutStructure " + DescribeXmlStructure(old.LayoutXml, row.LayoutXml)
-                : "";
+            var layoutShape = "";
+            if (layoutChanged)
+            {
+                var structure = DescribeXmlStructure(old.LayoutXml, row.LayoutXml);
+                layoutShape = " " + DescribeXmlShape(old.LayoutXml, row.LayoutXml, layout: true)
+                    + " layoutStructure " + structure;
+                if (structure == "kind=attribute-order element=grid")
+                    layoutShape += " layoutOnlyGridAttributeOrder=" +
+                        DiffersOnlyByGridAttributeOrder(old.LayoutXml, row.LayoutXml);
+            }
             result.Add($"FS-PENDING type={row.Type} entity={row.Entity} id={row.Id:D} fields={string.Join(",", fields)} " +
                 DescribeXmlShape(old.FetchXml, row.FetchXml) + layoutShape);
         }
@@ -154,6 +162,46 @@ internal static class UiPendingDiagnosticProbe
         return layout
             ? $"layoutPublishedEmpty={before.Length == 0} layoutUnpublishedEmpty={after.Length == 0} layoutParsedEqual={equal}"
             : $"publishedEmpty={before.Length == 0} unpublishedEmpty={after.Length == 0} parsedEqual={equal}";
+    }
+
+    /// <summary>
+    /// 在唯讀診斷中精確證明兩份解析後的 grid 只差根屬性排列。屬性值以序數比對，子節點原順序、
+    /// 名稱、內容與空元素形式完整保留；只有全份都一致才是真。XML parser 與來源在呼叫返回前釋放。
+    /// </summary>
+    /// <param name="before">受 Reader 限額的已發布排版，僅活在目前呼叫。</param>
+    /// <param name="after">同一正式檢視的未發布排版，不讀或輸出外部資料。</param>
+    /// <returns>完整解析結果只差根屬性順序時為真，不能作為發布授權。</returns>
+    private static bool DiffersOnlyByGridAttributeOrder(string before, string after)
+    {
+        if (before.Length is < 1 or > 1_048_576 || after.Length is < 1 or > 1_048_576) return false;
+        var settings = new XmlReaderSettings
+        {
+            DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, IgnoreWhitespace = true,
+            MaxCharactersInDocument = 1_048_576
+        };
+        try
+        {
+            using var oldText = new StringReader(before);
+            using var newText = new StringReader(after);
+            using var oldReader = XmlReader.Create(oldText, settings);
+            using var newReader = XmlReader.Create(newText, settings);
+            var old = XElement.Load(oldReader);
+            var next = XElement.Load(newReader);
+            if (old.Name != "grid" || next.Name != "grid" || old.IsEmpty != next.IsEmpty) return false;
+            var oldAttributes = old.Attributes().ToArray();
+            var newAttributes = next.Attributes().ToArray();
+            if (oldAttributes.Length != newAttributes.Length ||
+                oldAttributes.Select(attribute => attribute.Name).SequenceEqual(newAttributes.Select(attribute => attribute.Name)))
+                return false;
+            var expected = oldAttributes.ToDictionary(attribute => attribute.Name, attribute => attribute.Value);
+            if (newAttributes.Any(attribute => !expected.TryGetValue(attribute.Name, out var value) || value != attribute.Value))
+                return false;
+            return old.Nodes().SequenceEqual(next.Nodes(), XNode.EqualityComparer);
+        }
+        catch (XmlException)
+        {
+            return false;
+        }
     }
 
     /// <summary>只列第一個結構差異的固定類別與白名單欄名，不輸出任意節點名／屬性值。</summary>
