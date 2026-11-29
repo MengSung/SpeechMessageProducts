@@ -10,6 +10,7 @@
  * D3659.1忽略新Lookup稽核時，僅對本次Create回傳ID補IsAuditEnabled=true；部分完成的接續另須原plan/before完整hash與其他約束全符，不能變成通用Update。
  * 新custom表樂觀並行依server預設，outbound必須重讀確認true；產品不反射寫入SDK的唯讀回應屬性，也不修改角色或舊欄位。
  * 發布與驗證：schema與UI-only修改共同決定PublishXml實體邊界；保留原schema投影守門，另於before前完整核對所有發布範圍內的既有表metadata。
+ * 平台 UI 方案根的補建／原位修正只加入完整 metadata 基準核對，不把實體加入 PublishXml；寫後對照原基準。
  * 即使沒有views仍於首寫前與發布前盤點systemform／savedquery，兩來源各對初始UI基準比較；新表只納入建立後立即捕捉的原生UI。
  * 所有發布範圍內的既有表保存命令區域純值基準，並在首寫前完整落檔、flush／關閉及SHA讀回驗證；Publish前重驗兩來源及基準；新表尚不存在，不送RetrieveEntity。
  * 同表欄位／雙端關聯／鍵／局部選項只允許寫前SDK請求的完整wire候選加正式回應ID，保留所有舊metadata及新欄成員比較，不將寫後來源改認為核准基準。
@@ -160,15 +161,20 @@ internal sealed class SchemaDeploymentEngine
         foreach (var operation in plan.Operations.Where(operation => operation.Kind == "CreateLookup"))
             publishing.Add(definition.Entities.Single(entity => entity.LogicalName == operation.Entity).Fields
                 .Single(field => field.LogicalName == operation.Name).Target!);
-        var existingPublishing = before.Entities.Where(entity => publishing.Contains(entity.LogicalName))
+        // 方案根修補不需要 PublishXml，但仍把完整既有表 metadata 在首寫前落檔，
+        // 並在寫後比較原基準；核對範圍不能轉成新的發布授權。
+        var guarded = new HashSet<string>(publishing, StringComparer.Ordinal);
+        if (plan.Ui is { } uiPlan)
+            guarded.UnionWith(uiPlan.EntityShells.Where(shell => shell.NeedsInclude).Select(shell => shell.Entity));
+        var existingGuarded = before.Entities.Where(entity => guarded.Contains(entity.LogicalName))
             .Select(entity => entity.LogicalName).ToArray();
         UiMetadataPublicationGuard.Snapshot? uiMetadataBaseline = null;
-        if (publishing.Count != 0)
+        if (existingGuarded.Length != 0)
         {
             // PublishXml以表為粒度；即使只有UI修改也會發布同表metadata，
             // 因此先保留涉及既有表的原schema規劃投影守門，且早於before與第一個寫入。
             var published = SchemaMetadata.Read(service, target, cancellationToken, retrieveAsIfPublished: false);
-            foreach (var entity in before.Entities.Where(entity => publishing.Contains(entity.LogicalName)))
+            foreach (var entity in before.Entities.Where(entity => guarded.Contains(entity.LogicalName)))
             {
                 var old = published.Entities.SingleOrDefault(item => item.Id == entity.Id);
                 if (old is null || SchemaFiles.HashValue(old) != SchemaFiles.HashValue(entity))
@@ -176,13 +182,12 @@ internal sealed class SchemaDeploymentEngine
             }
             // 完整DataMember檢查補足規劃投影未涵蓋的label、description及cascade，且早於before及任何寫入。
             // 所有發布範圍既有表都保存完整基準；沒有UI操作的schema-only亦不得繞過完整比較。
-            if (existingPublishing.Length != 0)
-                uiMetadataBaseline = UiMetadataPublicationGuard.Check(service, existingPublishing, cancellationToken);
+            uiMetadataBaseline = UiMetadataPublicationGuard.Check(service, existingGuarded, cancellationToken);
         }
         UiViewScope? schemaUiBaseline = null;
         if (plan.Ui is null && publishing.Count != 0)
         {
-            schemaUiBaseline = UiViewDeployment.ReadPublicationScope(service, existingPublishing, cancellationToken);
+            schemaUiBaseline = UiViewDeployment.ReadPublicationScope(service, existingGuarded, cancellationToken);
             UiPublishScope.Check(UiViewDeployment.Pending(schemaUiBaseline), Array.Empty<Guid>());
         }
         _ = SchemaFiles.WriteNew(directory, "before-metadata.json", before);
@@ -254,7 +259,7 @@ internal sealed class SchemaDeploymentEngine
                     var field = entity.Fields.Single(field => field.LogicalName == operation.Name && field.Phase <= definition.ActivePhase);
                     var attribute = Attribute(field, entity.IsNew && entity.Audit, before.LanguageCode);
                     // SDK可能修改request，必須在入場前脫離純值；只有本次一般欄的正式回應ID可綁定增量。
-                    var addition = operation.Kind == "CreateAttribute" && existingPublishing.Contains(entity.LogicalName, StringComparer.Ordinal)
+                    var addition = operation.Kind == "CreateAttribute" && existingGuarded.Contains(entity.LogicalName, StringComparer.Ordinal)
                         ? metadataAdditions.CaptureAttribute(entity.LogicalName, attribute, cancellationToken) : null;
                     Guid id;
                     if (operation.Kind == "CreateLookup")
@@ -355,11 +360,11 @@ internal sealed class SchemaDeploymentEngine
             UiPublishScope.Check(UiViewDeployment.Pending(pendingScope), uiOwnedIds.Concat(nativeIds).Distinct());
         }
         var changedEntities = publishing.Order(StringComparer.Ordinal).ToArray();
+        // 即使不需要發布，方案外殼寫入也不得改到基準結構；不讀取或採用任意寫後值作期望。
+        if (uiMetadataBaseline is not null)
+            _ = UiMetadataPublicationGuard.Check(service, existingGuarded, cancellationToken, uiMetadataBaseline, metadataAdditions);
         if (changedEntities.Length != 0)
         {
-            // 當下兩來源可能一起漂移；必須同時與初始純值基準比對，失敗保留已flush的before且不發布。
-            if (uiMetadataBaseline is not null)
-                _ = UiMetadataPublicationGuard.Check(service, existingPublishing, cancellationToken, uiMetadataBaseline, metadataAdditions);
             if (schemaUiBaseline is not null)
                 UiViewDeployment.CheckUnchangedPublicationScope(schemaUiBaseline,
                     UiViewDeployment.ReadPublicationScope(service, publishing, cancellationToken), cancellationToken);

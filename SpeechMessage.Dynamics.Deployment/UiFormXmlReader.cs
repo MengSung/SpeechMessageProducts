@@ -111,8 +111,11 @@ internal static class UiFormXmlReader
     /// <summary>
     /// 只允許兩個 reader 的固定表單欄位、單一實體範圍與正式主鍵排序；拒絕不能無損翻譯的查詢，
     /// 防止新呼叫端增加 filter／join／top 等條件卻被適配器靜默丟失。原 query 及 paging cookie 不變動。
+    /// 同組件及離線能力邊界可重用此純驗證；本方法不呼叫 SDK、不保存 query，也不授予讀寫權限。
     /// </summary>
-    private static string[] ValidateQuery(QueryExpression query)
+    /// <param name="query">由操作 owner 提供的固定 systemform 查詢；呼叫端仍負責取消及借用 SDK 的生命週期。</param>
+    /// <returns>本次驗證獨立擁有的唯一邏輯實體名稱陣列，不引用來源可變集合。</returns>
+    internal static string[] ValidateQuery(QueryExpression query)
     {
         var columns = query.ColumnSet?.Columns;
         if (query.EntityName != "systemform" || query.ColumnSet is null || query.ColumnSet.AllColumns ||

@@ -6,7 +6,9 @@
 盤點後才建立純值計畫。套用前重算指紋；未知未發布變更拒絕。新檢視的 ID 只取 SDK 回應，
 表單兩來源皆由 UiFormXmlReader 以相同 FetchXML alias 讀原始 formxml，避免不同訊息的語系投影；
 真實 XML／label 差異仍逐字比較，無效來源或 alias 不得回退成一般投影或忽略翻譯。
-既有檢視按計畫正式 ID 更新；同名多 ID 拒絕選取，不靜默覆蓋。QueryType 固定為零，
+既有檢視按計畫正式 ID 更新；同名多 ID 拒絕選取，不靜默覆蓋。UI 實體根的正式成員 ID 與
+模式也綁入計畫；只補缺漏或將明確的舊模式 1 原位改為不包含 metadata 的外殼 2，不移除成員。
+完整模式、未知根、重複或漂移皆拒絕，寫後仍須以相同正式身份及模式讀回。QueryType 固定為零，
 預設檢視若與既有其他元件衝突即停止，不以取消別人的預設值取得成功。
 依賴與生命週期：借用命令擁有的 SDK，沒有 client／timer／背景工作或跨組織快取。
 每集合最多四千零九十六列、每頁二百五十六列、每查詢最多十六頁，cookie 的 UTF-8 編碼最多十六 KiB；
@@ -40,9 +42,23 @@ namespace SpeechMessage.Dynamics.Deployment.Schema;
 /// <summary>單一檢視的計畫身份與差異；新元件的空 ID 只代表尚未建立，不作資料庫身份使用。</summary>
 internal sealed record UiViewTarget(SchemaView Definition, Guid Id, string Fingerprint, bool NeedsWrite, bool Included);
 
+/// <summary>
+/// 計畫所屬的單一實體根；實體及成員使用各自正式 ID。空成員只代表尚無成員，
+/// 空實體只代表計畫尚待建立表；不可作為 SDK 寫入身份。只接受確知的根模式 1 或 2。
+/// </summary>
+internal sealed record UiEntityShell(string Entity, Guid EntityId, Guid ComponentId, int? Behavior)
+{
+    /// <summary>缺成員需新增；既有根只容許把 1 的 metadata 設定換成 2 的外殼。</summary>
+    internal bool NeedsInclude => ComponentId == Guid.Empty || Behavior == 1;
+}
+
 /// <summary>綁入完整 schema-plan 雜湊的 UI 純值計畫；不含 SDK、表單本文或任何秘密。</summary>
 internal sealed record UiViewPlan(string Solution, string Product, string Version, Guid SolutionId,
-    string Fingerprint, IReadOnlyList<UiViewTarget> Views, int Changes);
+    string Fingerprint, IReadOnlyList<UiViewTarget> Views, int Changes)
+{
+    /// <summary>依邏輯名稱排序的正式方案根快照；舊計畫欠此資料，重算時必須重新核對。</summary>
+    public IReadOnlyList<UiEntityShell> EntityShells { get; init; } = Array.Empty<UiEntityShell>();
+}
 
 /// <summary>已完整盤點的單一 UI 元件，僅在命令內保留 XML，檔案證據只使用其 hash。</summary>
 internal sealed record UiViewState(Guid Id, string Type, string Entity, string Name, int QueryType,
@@ -50,7 +66,11 @@ internal sealed record UiViewState(Guid Id, string Type, string Entity, string N
 
 /// <summary>一次盤點的完整純值範圍；沒有連線、lease、request 或背景工作所有權。</summary>
 internal sealed record UiViewScope(Guid SolutionId, string SolutionVersion, Guid PublisherId,
-    IReadOnlyList<Guid> IncludedIds, IReadOnlyList<UiViewState> Published, IReadOnlyList<UiViewState> Unpublished, long XmlBytes = 0);
+    IReadOnlyList<Guid> IncludedIds, IReadOnlyList<UiViewState> Published, IReadOnlyList<UiViewState> Unpublished, long XmlBytes = 0)
+{
+    /// <summary>固定視圖實體的方案根快照，不持有 SDK 物件；單純發布範圍讀取保持空白。</summary>
+    internal IReadOnlyList<UiEntityShell> EntityShells { get; init; } = Array.Empty<UiEntityShell>();
+}
 
 /// <summary>FS 公用檢視 SDK 邊界；所有 mutable 候選均隨單一命令釋放，不跨使用者或組織重用。</summary>
 internal static class UiViewDeployment
@@ -98,7 +118,9 @@ internal static class UiViewDeployment
         }
         return new UiViewPlan(SolutionName, Product(metadata.Organization), Version, scope.SolutionId, ScopeHash(scope),
             views.AsReadOnly(), (scope.SolutionId == Guid.Empty ? 1 : 0)
-                + views.Count(view => view.NeedsWrite) + views.Count(view => !view.Included));
+                + views.Count(view => view.NeedsWrite) + views.Count(view => !view.Included)
+                + scope.EntityShells.Count(shell => shell.NeedsInclude))
+        { EntityShells = scope.EntityShells };
     }
 
     /// <summary>完整重算原 UI 計畫與未發布差異，任何漂移或計畫外元件在結構與 UI 首次寫入前拒絕。</summary>
@@ -122,6 +144,18 @@ internal static class UiViewDeployment
             throw new InvalidDataException("UI plan scope is invalid.");
         var scope = ReadScope(service, definition, metadata, ct);
         if (scope.SolutionId != plan.SolutionId) throw new InvalidDataException("UI solution identity drifted.");
+        if (scope.EntityShells.Count != plan.EntityShells.Count)
+            throw new InvalidDataException("UI entity shell scope drifted.");
+        for (var index = 0; index < scope.EntityShells.Count; index++)
+        {
+            var current = scope.EntityShells[index];
+            var approved = plan.EntityShells[index];
+            if (current.Entity != approved.Entity || current.ComponentId != approved.ComponentId
+                || current.Behavior != approved.Behavior
+                || (approved.EntityId != Guid.Empty && current.EntityId != approved.EntityId))
+                throw new InvalidDataException("UI entity shell identity or behavior drifted.");
+            RequireId(current.EntityId);
+        }
         if (scope.SolutionId == Guid.Empty)
         {
             var publisher = metadata.Publishers.SingleOrDefault(row => row.Name == definition.Publisher)
@@ -136,7 +170,8 @@ internal static class UiViewDeployment
         }
         var owned = new List<Guid>();
         var ledger = new List<UiComponentLedgerEntry>();
-        var includedEntities = new HashSet<string>(StringComparer.Ordinal);
+        var pendingShells = scope.EntityShells.Where(shell => shell.NeedsInclude)
+            .ToDictionary(shell => shell.Entity, StringComparer.Ordinal);
         foreach (var target in plan.Views)
         {
             ct.ThrowIfCancellationRequested();
@@ -161,15 +196,12 @@ internal static class UiViewDeployment
             }
             RequireId(id);
             owned.Add(id);
+            // 檢視已有正式 ID 才加入方案；重規劃可以續用已建立的檢視。
+            // 已有的根以同一正式物件 ID 原位 Add，不能刪成員或直接寫系統表。
+            if (pendingShells.Remove(view.Entity, out var shell))
+                Include(service, 1, shell.EntityId, ct);
             if (!target.Included)
-            {
-                if (includedEntities.Add(view.Entity))
-                {
-                    var entity = metadata.Entities.Single(item => item.LogicalName == view.Entity);
-                    Include(service, 1, entity.Id, ct);
-                }
                 Include(service, 26, id, ct);
-            }
             ledger.Add(UiComponentLedger.Capture(SolutionName, plan.Product, Version, view.Entity, "savedquery", id,
                 generated.FetchXml + "\n" + generated.LayoutXml));
         }
@@ -205,6 +237,20 @@ internal static class UiViewDeployment
         if (scope.SolutionId == Guid.Empty || scope.SolutionVersion != Version
             || publisher is null || scope.PublisherId != publisher.Id || writtenIds.Count != plan.Views.Count)
             throw new InvalidDataException("Written UI solution scope is inconsistent.");
+        if (plan.SolutionId != Guid.Empty && scope.SolutionId != plan.SolutionId)
+            throw new InvalidDataException("Written UI solution identity changed.");
+        if (scope.EntityShells.Count != plan.EntityShells.Count)
+            throw new InvalidDataException("Written UI entity shell scope changed.");
+        for (var index = 0; index < scope.EntityShells.Count; index++)
+        {
+            var current = scope.EntityShells[index];
+            var approved = plan.EntityShells[index];
+            var expected = metadata.Entities.Single(entity => entity.LogicalName == approved.Entity);
+            if (current.Entity != approved.Entity || current.EntityId != expected.Id || current.Behavior != 2
+                || current.ComponentId == Guid.Empty
+                || (approved.ComponentId != Guid.Empty && current.ComponentId != approved.ComponentId))
+                throw new InvalidDataException("Written UI entity root is not the approved shell.");
+        }
         for (var index = 0; index < plan.Views.Count; index++)
         {
             ct.ThrowIfCancellationRequested();
@@ -319,23 +365,54 @@ internal static class UiViewDeployment
         var solution = solutions.SingleOrDefault();
         var included = solution is null ? new List<Entity>() : ReadRows(service, new QueryExpression("solutioncomponent")
         {
-            ColumnSet = new ColumnSet("solutioncomponentid", "objectid", "componenttype"),
+            ColumnSet = new ColumnSet("solutioncomponentid", "objectid", "componenttype", "rootcomponentbehavior", "rootsolutioncomponentid"),
             Criteria = new FilterExpression
             {
                 Conditions =
                 {
                     new ConditionExpression("solutionid", ConditionOperator.Equal, solution.Id),
-                    new ConditionExpression("componenttype", ConditionOperator.Equal, 26)
+                    new ConditionExpression("componenttype", ConditionOperator.In, 1, 26)
                 }
             }
         }, false, ct, ref xmlBytes);
-        var includedIds = included.Select(row => row.GetAttributeValue<Guid>("objectid")).ToArray();
-        if (includedIds.Any(id => id == Guid.Empty) || includedIds.Distinct().Count() != includedIds.Length)
+        var includedIds = new List<Guid>();
+        var roots = new Dictionary<Guid, Entity>();
+        foreach (var row in included)
+        {
+            ct.ThrowIfCancellationRequested();
+            var objectId = row.GetAttributeValue<Guid>("objectid");
+            if (objectId == Guid.Empty)
+                throw new InvalidDataException("UI solution component identity is invalid.");
+            switch (row.GetAttributeValue<OptionSetValue>("componenttype")?.Value)
+            {
+                case 1 when !row.Attributes.ContainsKey("rootsolutioncomponentid")
+                    && row.GetAttributeValue<OptionSetValue>("rootcomponentbehavior")?.Value is 1 or 2
+                    && roots.TryAdd(objectId, row):
+                    break;
+                case 26:
+                    includedIds.Add(objectId);
+                    break;
+                default:
+                    throw new InvalidDataException("UI solution entity root metadata is invalid.");
+            }
+        }
+        if (includedIds.Distinct().Count() != includedIds.Count)
             throw new InvalidDataException("UI solution component identity is invalid.");
+        var knownEntities = metadata.Entities.ToDictionary(entity => entity.LogicalName, entity => entity.Id, StringComparer.Ordinal);
+        var shells = definition.Views.Select(view => view.Entity).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
+            .Select(entity =>
+            {
+                var id = knownEntities.GetValueOrDefault(entity);
+                return roots.Remove(id, out var root)
+                    ? new UiEntityShell(entity, id, root.Id, root.GetAttributeValue<OptionSetValue>("rootcomponentbehavior").Value)
+                    : new UiEntityShell(entity, id, Guid.Empty, null);
+            }).ToArray();
+        if (roots.Count != 0) throw new InvalidDataException("UI solution includes an unapproved entity root.");
         return new UiViewScope(solution?.Id ?? Guid.Empty, solution?.GetAttributeValue<string>("version") ?? "",
             solution?.GetAttributeValue<EntityReference>("publisherid")?.Id ?? Guid.Empty,
             Array.AsReadOnly(includedIds.Order().ToArray()), published.OrderBy(row => row.Type, StringComparer.Ordinal).ThenBy(row => row.Id).ToArray(),
-            unpublished.OrderBy(row => row.Type, StringComparer.Ordinal).ThenBy(row => row.Id).ToArray(), xmlBytes);
+            unpublished.OrderBy(row => row.Type, StringComparer.Ordinal).ThenBy(row => row.Id).ToArray(), xmlBytes)
+        { EntityShells = Array.AsReadOnly(shells) };
     }
 
     /// <summary>
@@ -412,7 +489,7 @@ internal static class UiViewDeployment
     /// <summary>scope 指紋只存元件正式身份／hash，不把表單本文複製到計畫或紀錄。</summary>
     private static string ScopeHash(UiViewScope scope) => SchemaFiles.HashValue(new
     {
-        scope.SolutionId, scope.SolutionVersion, scope.PublisherId, scope.IncludedIds,
+        scope.SolutionId, scope.SolutionVersion, scope.PublisherId, scope.IncludedIds, scope.EntityShells,
         Published = scope.Published.Select(row => new { row.Id, row.Type, row.Entity, row.Hash }),
         Unpublished = scope.Unpublished.Select(row => new { row.Id, row.Type, row.Entity, row.Hash })
     });
@@ -430,15 +507,21 @@ internal static class UiViewDeployment
         return ViewDefinitions.Generate(definition, view, primaryId: entity.PrimaryIdAttribute, objectTypeCode: entity.ObjectTypeCode.Value);
     }
 
-    /// <summary>只把本次已確認的正式元件加入平台 UI 方案，不自動加入其他必要元件或擴大發布範圍。</summary>
+    /// <summary>
+    /// 只處理本次已確認的正式元件；D365 9.1 對 entity 的空設定清單產生 shell，
+    /// null 則保留 metadata。子檢視不帶該設定；兩者皆不自動加入其他必要元件。
+    /// </summary>
     private static void Include(IOrganizationService service, int type, Guid id, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (service.Execute(new AddSolutionComponentRequest
+        var request = new AddSolutionComponentRequest
         {
             ComponentType = type, ComponentId = RequireId(id), SolutionUniqueName = SolutionName,
-            AddRequiredComponents = false, DoNotIncludeSubcomponents = true
-        }) is not AddSolutionComponentResponse) throw new InvalidDataException("Unexpected UI component response.");
+            AddRequiredComponents = false, DoNotIncludeSubcomponents = type == 1
+        };
+        if (type == 1) request.IncludedComponentSettingsValues = Array.Empty<string>();
+        if (service.Execute(request) is not AddSolutionComponentResponse)
+            throw new InvalidDataException("Unexpected UI component response.");
         ct.ThrowIfCancellationRequested();
     }
 

@@ -295,27 +295,84 @@ public sealed class ThreeProductSchemaLiveTests
     /// <summary>
     /// 只借用當前租約的 SDK 能力邊界；允許結構驗證必要的 metadata 與 UI 查詢，
     /// 拒絕業務表、全欄位、關聯查詢與任何寫入。沒有連線、快取、計時器或 Dispose 所有權。
+    /// 固定 systemform 查詢經驗證及同組織轉換後，僅保留一個最多二百五十六 KiB 的預期
+    /// alias FetchXML；下一次操作即消費或撤銷，最長不超過外層三分鐘案例與當前租約生命週期。
+    /// 不保留 query、response 或可變 SDK 物件；操作以 instance 閘門拒絕併行／重入，無跨組織狀態。
     /// </summary>
     /// <param name="inner">using lease 唯一擁有的 client，不得跨組織保留。</param>
     /// <param name="ct">同一案例的固定三分鐘內部取消訊號。</param>
     private sealed class ReadOnlySchemaService(IOrganizationService inner, CancellationToken ct) : IOrganizationService
     {
-        /// <summary>只放行三種已知唯讀 metadata 訊息；同步完成並檢查取消後才交出回應。</summary>
+        /// <summary>無狀態嚴格 UTF-8 計數器，不保留 XML、使用者資料或跨操作編碼緩衝區。</summary>
+        private static readonly System.Text.UTF8Encoding StrictUtf8 = new(false, true);
+        /// <summary>唯一尚未消費的純文字能力；任意後續操作先清除，成功轉換才重新設定。</summary>
+        private string? pendingFetch;
+        /// <summary>僅限本包裝器的同步操作閘門；不等待、不全域序列化，finally 必定釋放。</summary>
+        private int active;
+
+        /// <summary>
+        /// 限定三種 metadata、固定表單轉換及其單次未發布讀取。轉換不授予任意 Execute，
+        /// 同步 SDK fault 原樣向外傳遞；只有成功返回且未取消才發布回應或下一步能力。
+        /// </summary>
+        /// <param name="request">當前命令的唯讀請求，不接受偽裝訊息名稱或額外轉換參數。</param>
+        /// <returns>借用 SDK 的原始回應；不攔截或重建其 fault。</returns>
         public OrganizationResponse Execute(OrganizationRequest request)
         {
-            ct.ThrowIfCancellationRequested();
-            if (request is not (RetrieveCurrentOrganizationRequest or RetrieveAllEntitiesRequest or RetrieveEntityRequest))
-                throw Rejected();
+            using var operation = Enter();
+            var expected = TakePending();
+            if (request is QueryExpressionToFetchXmlRequest convert)
+            {
+                if (request.RequestName != "QueryExpressionToFetchXml" || request.Parameters.Count != 1
+                    || convert.Query is not QueryExpression query) throw Rejected();
+                string[] scope;
+                try { scope = UiFormXmlReader.ValidateQuery(query); }
+                catch (InvalidDataException) { throw Rejected(); }
+                // 只將已驗證的純值複製到獨占 SDK 查詢，caller 後續變動不會改變送出範圍。
+                var columns = query.ColumnSet.Columns.ToArray();
+                var count = query.PageInfo.Count;
+                var page = query.PageInfo.PageNumber;
+                var cookie = query.PageInfo.PagingCookie;
+                var frozen = new QueryExpression("systemform")
+                {
+                    ColumnSet = new ColumnSet(columns),
+                    PageInfo = new PagingInfo { Count = count, PageNumber = page, PagingCookie = cookie },
+                    NoLock = query.NoLock
+                };
+                frozen.Criteria.AddCondition("objecttypecode", ConditionOperator.In, scope.Cast<object>().ToArray());
+                frozen.AddOrder("formid", OrderType.Ascending);
+                try { _ = UiFormXmlReader.ValidateQuery(frozen); }
+                catch (InvalidDataException) { throw Rejected(); }
+                ct.ThrowIfCancellationRequested();
+                var converted = inner.Execute(new QueryExpressionToFetchXmlRequest { Query = frozen, RequestId = request.RequestId });
+                ct.ThrowIfCancellationRequested();
+                var fetch = ExpectedFetch(converted, columns, scope.Length, count, page, cookie);
+                ct.ThrowIfCancellationRequested();
+                pendingFetch = fetch;
+                return converted;
+            }
+            if (request is RetrieveUnpublishedMultipleRequest read)
+            {
+                if (request.RequestName != "RetrieveUnpublishedMultiple" || request.Parameters.Count != 1
+                    || read.Query is not FetchExpression fetch || expected is null
+                    || !string.Equals(fetch.Query, expected, StringComparison.Ordinal)) throw Rejected();
+                // 消費已先發生；fault、取消與任何重試都不能重用不確定的讀取能力。
+            }
+            else if (!(request is RetrieveCurrentOrganizationRequest && request.RequestName == "RetrieveCurrentOrganization"
+                || request is RetrieveAllEntitiesRequest && request.RequestName == "RetrieveAllEntities"
+                || request is RetrieveEntityRequest && request.RequestName == "RetrieveEntity")) throw Rejected();
             var response = inner.Execute(request);
             ct.ThrowIfCancellationRequested();
             return response;
         }
 
         /// <summary>只讀組織語言與正式 savedquery；不允許全欄位或任何業務資料表。</summary>
+        /// <param name="entityName">固定唯讀資料表。</param><param name="id">正式且非空的資料庫 ID。</param>
+        /// <param name="columnSet">有限欄位投影。</param><returns>原 SDK 回應，fault 原樣保留。</returns>
         public Entity Retrieve(string entityName, Guid id, ColumnSet columnSet)
         {
-            ct.ThrowIfCancellationRequested();
-            if (entityName is not ("organization" or "savedquery") || id == Guid.Empty || columnSet.AllColumns)
+            using var operation = Enter();
+            _ = TakePending();
+            if (entityName is not ("organization" or "savedquery") || id == Guid.Empty || columnSet is null || columnSet.AllColumns)
                 throw Rejected();
             var row = inner.Retrieve(entityName, id, columnSet);
             ct.ThrowIfCancellationRequested();
@@ -323,10 +380,18 @@ public sealed class ThreeProductSchemaLiveTests
         }
 
         /// <summary>只允許引擎必要的有限欄位 metadata／UI 查詢；完整續頁及容量由正式投影器驗證。</summary>
+        /// <param name="query">既有 QueryExpression 白名單，或緊接成功轉換、文字完全相同的單次 FetchExpression。</param>
+        /// <returns>原 SDK 頁面；返回後取消時不發布候選，不改變租約的唯一 owner。</returns>
         public EntityCollection RetrieveMultiple(QueryBase query)
         {
-            ct.ThrowIfCancellationRequested();
-            if (query is not QueryExpression expression || expression.ColumnSet.AllColumns || expression.LinkEntities.Count != 0
+            using var operation = Enter();
+            var expected = TakePending();
+            if (query is FetchExpression fetch)
+            {
+                if (expected is null || !string.Equals(fetch.Query, expected, StringComparison.Ordinal)) throw Rejected();
+            }
+            else if (query is not QueryExpression expression || expression.ColumnSet is null
+                || expression.ColumnSet.AllColumns || expression.LinkEntities.Count != 0
                 || expression.EntityName is not ("solution" or "publisher" or "solutioncomponent"
                     or "sdkmessagefilter" or "sdkmessageprocessingstep" or "systemform" or "savedquery"))
                 throw Rejected();
@@ -335,18 +400,138 @@ public sealed class ThreeProductSchemaLiveTests
             return rows;
         }
 
+        /// <summary>
+        /// 只從當前組織成功轉換建立 reader 將送出的唯一文字，不猜測 ObjectTypeCode。
+        /// 轉換限六十四 KiB、禁止 DTD／外部 resolver，重驗固定欄位、單一數字範圍及主鍵排序；
+        /// 然後僅添加正式 alias 與原分頁。XML reader 在方法內釋放，結果最多二百五十六 KiB。
+        /// </summary>
+        /// <param name="response">當次 SDK 原始轉換回應，絕不保存其可變引用。</param>
+        /// <param name="columns">轉換前凍結的欄位。</param><param name="scopeCount">已驗證的唯一邏輯名稱數量。</param>
+        /// <param name="count">固定有界頁長。</param><param name="page">原始頁碼。</param>
+        /// <param name="cookie">原始有界 cookie，只以 XML escaping 保真，不解析其中內容。</param>
+        /// <returns>只屬此包裝器、待單次消費的不可變文字。</returns>
+        private static string ExpectedFetch(OrganizationResponse response, string[] columns, int scopeCount,
+            int count, int page, string? cookie)
+        {
+            var text = (response as QueryExpressionToFetchXmlResponse)?.FetchXml;
+            if (string.IsNullOrWhiteSpace(text)) throw Rejected();
+            CheckText(text, 64 * 1024);
+            using var source = new StringReader(text);
+            using var reader = XmlReader.Create(source, new XmlReaderSettings
+            {
+                DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 64 * 1024
+            });
+            XElement fetch;
+            try { fetch = XElement.Load(reader); }
+            catch (XmlException) { throw Rejected(); }
+            if (fetch.Name != "fetch" || fetch.Elements().Count() != 1 || fetch.Attributes().Any(attribute =>
+                attribute.Name.Namespace != XNamespace.None || (attribute.Name.LocalName switch
+                {
+                    "version" => attribute.Value != "1.0",
+                    "output-format" => attribute.Value != "xml-platform",
+                    "mapping" => attribute.Value != "logical",
+                    "distinct" or "aggregate" or "returntotalrecordcount" => attribute.Value is not ("false" or "0"),
+                    "no-lock" => attribute.Value is not ("true" or "false" or "1" or "0"),
+                    "count" or "page" or "paging-cookie" => false,
+                    _ => true
+                }))) throw Rejected();
+            var entity = fetch.Elements().Single();
+            if (entity.Name != "entity" || (string?)entity.Attribute("name") != "systemform"
+                || entity.Attributes().Any(attribute => attribute.Name != "name")) throw Rejected();
+            var attributes = entity.Elements("attribute").ToArray();
+            var orders = entity.Elements("order").ToArray();
+            var filters = entity.Elements("filter").ToArray();
+            if (attributes.Length != columns.Length || attributes.Any(attribute => attribute.HasElements
+                    || attribute.Attributes().Any(value => value.Name != "name"))
+                || !attributes.Select(attribute => (string?)attribute.Attribute("name")).Order(StringComparer.Ordinal)
+                    .SequenceEqual(columns.Order(StringComparer.Ordinal), StringComparer.Ordinal)
+                || orders.Length != 1 || (string?)orders[0].Attribute("attribute") != "formid"
+                || (string?)orders[0].Attribute("descending") is not (null or "false") || orders[0].HasElements
+                || orders[0].Attributes().Any(attribute => attribute.Name != "attribute" && attribute.Name != "descending")
+                || filters.Length != 1 || (string?)filters[0].Attribute("type") is not (null or "and")
+                || filters[0].Attributes().Any(attribute => attribute.Name != "type")
+                || filters[0].Elements().Count() != 1 || entity.Elements().Count() != columns.Length + 2) throw Rejected();
+            var condition = filters[0].Elements().Single();
+            var values = condition.Elements("value").ToArray();
+            if (condition.Name != "condition" || (string?)condition.Attribute("attribute") != "objecttypecode"
+                || (string?)condition.Attribute("operator") != "in"
+                || condition.Attributes().Any(attribute => attribute.Name != "attribute" && attribute.Name != "operator")
+                || values.Length != scopeCount || condition.Elements().Count() != scopeCount) throw Rejected();
+            var codes = new HashSet<int>();
+            foreach (var value in values)
+                if (value.HasElements || value.Attributes().Any(attribute => attribute.Name != "uiname" && attribute.Name != "uitype")
+                    || !int.TryParse(value.Value, System.Globalization.NumberStyles.None,
+                        System.Globalization.CultureInfo.InvariantCulture, out var code) || code <= 0 || !codes.Add(code)) throw Rejected();
+            attributes.Single(attribute => (string?)attribute.Attribute("name") == "formxml").SetAttributeValue("alias", "rawformxml");
+            fetch.SetAttributeValue("count", count.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            fetch.SetAttributeValue("page", page.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            fetch.SetAttributeValue("paging-cookie", cookie);
+            var expected = fetch.ToString(SaveOptions.DisableFormatting);
+            CheckText(expected, 256 * 1024);
+            return expected;
+        }
+
+        /// <summary>先限制字元數再驗嚴格 UTF-8 位元組，拒絕損壞文字且不把 XML 或 cookie 放入錯誤。</summary>
+        /// <param name="value">當次轉換或唯一能力文字。</param><param name="maximum">固定有界位元組上限。</param>
+        private static void CheckText(string value, int maximum)
+        {
+            if (value.Length > maximum) throw Rejected();
+            try { if (StrictUtf8.GetByteCount(value) > maximum) throw Rejected(); }
+            catch (System.Text.EncoderFallbackException) { throw Rejected(); }
+        }
+
+        /// <summary>任何下一步先撤銷前一能力，不以 dictionary、歷史集合或可變 query 維護授權。</summary>
+        /// <returns>僅供當次操作比對的舊能力，實例欄位已清空。</returns>
+        private string? TakePending()
+        {
+            var expected = pendingFetch;
+            pendingFetch = null;
+            return expected;
+        }
+
+        /// <summary>拒絕同實例併行／重入；已取消先清空能力並釋放閘門，絕不呼叫 SDK。</summary>
+        /// <returns>由本次同步方法 using 唯一擁有的值型別閘門租約，不建立背景工作。</returns>
+        private OperationScope Enter()
+        {
+            if (Interlocked.CompareExchange(ref active, 1, 0) != 0) throw Rejected();
+            try { ct.ThrowIfCancellationRequested(); return new OperationScope(this); }
+            catch
+            {
+                pendingFetch = null;
+                Volatile.Write(ref active, 0);
+                throw;
+            }
+        }
+
+        /// <summary>同步操作的唯一閘門 owner；成功、fault 或取消都由 using 最後釋放，不持有外部資源。</summary>
+        /// <param name="owner">目前組織的區域包裝器，生命週期不超過外層租約。</param>
+        private readonly struct OperationScope(ReadOnlySchemaService owner) : IDisposable
+        {
+            /// <summary>SDK 已同步返回後才釋放操作閘門，不 Dispose 外層 client，也不攔截原始 fault。</summary>
+            public void Dispose() => Volatile.Write(ref owner.active, 0);
+        }
+
+        /// <summary>寫入即撤銷任何待用能力並拒絕；取消亦零 SDK，不允許失敗後重放舊查詢。</summary>
+        /// <returns>不含請求資料的固定拒絕例外。</returns>
+        private InvalidOperationException RejectWrite()
+        {
+            using var operation = Enter();
+            _ = TakePending();
+            return Rejected();
+        }
+
         /// <summary>實機驗收不建立業務列、檢視、自動化或其他資料。</summary>
-        public Guid Create(Entity entity) => throw Rejected();
+        public Guid Create(Entity entity) => throw RejectWrite();
         /// <summary>實機驗收不更新結構、業務列、狀態或 Channel。</summary>
-        public void Update(Entity entity) => throw Rejected();
+        public void Update(Entity entity) => throw RejectWrite();
         /// <summary>唯讀驗收不刪除任何既有或外部擁有的列。</summary>
-        public void Delete(string entityName, Guid id) => throw Rejected();
+        public void Delete(string entityName, Guid id) => throw RejectWrite();
         /// <summary>唯讀驗收不建立關聯，不藉此觸發自動化。</summary>
         public void Associate(string entityName, Guid entityId, Relationship relationship,
-            EntityReferenceCollection relatedEntities) => throw Rejected();
+            EntityReferenceCollection relatedEntities) => throw RejectWrite();
         /// <summary>唯讀驗收不解除關聯，不修改其他使用者的資料。</summary>
         public void Disassociate(string entityName, Guid entityId, Relationship relationship,
-            EntityReferenceCollection relatedEntities) => throw Rejected();
+            EntityReferenceCollection relatedEntities) => throw RejectWrite();
         /// <summary>拒絕訊息固定，不序列化 request、欄位值、端點或秘密。</summary>
         private static InvalidOperationException Rejected() => new("FS Live3P SDK capability rejected.");
     }

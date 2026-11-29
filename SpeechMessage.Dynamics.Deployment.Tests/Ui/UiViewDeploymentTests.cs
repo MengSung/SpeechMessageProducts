@@ -5,7 +5,9 @@
 主要流程：每案建立僅含 account 欄位及一個公用檢視的臨時分層 repo；CLI 使用真實結構
 規劃器與引擎，SDK 外部邊界接到獨立合成 metadata／UI 資料庫。資料庫從實際 request
 建立下一輪回應，已發布與未發布集合分開，未知 SDK 操作拒絕，不從被測結果產生期望值。
-故障注入：計畫後 XML 漂移、計畫外未發布表單、同名多 ID、發布未完成及建立後加入方案失敗。
+故障注入：計畫後 XML 或方案根漂移、錯根模式、伺服器未套用外殼修正、計畫外未發布表單、
+同名多 ID、發布未完成及建立後加入方案失敗。外殼修正驗同一正式成員與檢視 IDs 不變，
+完整結構基準在寫入前閉檔、SHA 可讀回，且不擴大發布範圍。
 完整 metadata 回應由本案資料庫脫離複製，補齊關聯與權限集合；供 schema/UI 發布邊界測試
 在真引擎及公開 CLI 注入標籤、cascade、原 SDK 故障與取消，不把缺少 RetrieveEntity 當成拒絕成功。
 表單狀態依 Microsoft systemform 參考的 Picklist 與 SDK OptionSetValue 契約合成；
@@ -23,8 +25,10 @@ fixture 恢復 cwd 後刪自己的隨機目錄，沒有背景 task／timer／共
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Runtime.Serialization;
+using System.Text;
 using System.Threading;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
@@ -383,6 +387,98 @@ public sealed class UiViewDeploymentTests
         Assert.Empty(fixture.Failures);
     }
 
+    /// <summary>
+    /// 合成 9.1 已有正式檢視卻匯出 behavior=1 的封裝，先以真封裝器重現 InvalidDataException，
+    /// 再經新 plan/apply 修正；成功只允許同一方案成員變成外殼，保留原檢視 ID，不寫表結構、不再發布。
+    /// </summary>
+    [Fact]
+    public void Ui_PublicApply_RepairsExistingRootAndExportsStrictShell()
+    {
+        using var fixture = new UiFixture();
+        Assert.Equal(0, fixture.Run("apply", "--org", "construction", "--plan", fixture.Plan()));
+        var root = fixture.Service.EntityRoot;
+        var rootId = root.Id;
+        var viewId = Assert.Single(fixture.Service.Views).Id;
+        var metadataWrites = fixture.Service.MetadataWrites;
+        root["rootcomponentbehavior"] = new OptionSetValue(1);
+        Assert.Throws<InvalidDataException>(() =>
+            UiSolutionArchive.Prepare(fixture.Service.PlatformArchive(), UiViewDeployment.SolutionName));
+
+        var before = fixture.Service.UiWrites;
+        var lastPublish = fixture.Service.LastPublishXml;
+        Assert.Equal(0, fixture.Run("apply", "--org", "construction", "--plan", fixture.Plan()));
+        _ = UiSolutionArchive.Prepare(fixture.Service.PlatformArchive(), UiViewDeployment.SolutionName);
+        Assert.Equal(rootId, fixture.Service.EntityRoot.Id);
+        Assert.Equal(viewId, Assert.Single(fixture.Service.Views).Id);
+        Assert.Equal(1, fixture.Service.ViewCreates);
+        Assert.Equal(metadataWrites, fixture.Service.MetadataWrites);
+        Assert.Equal(before + 1, fixture.Service.UiWrites);
+        Assert.Equal(lastPublish, fixture.Service.LastPublishXml);
+        Assert.Equal(0, fixture.Run("verify", "--org", "construction"));
+    }
+
+    /// <summary>改變計畫所見的既有根模式或替換正式成員 ID，都必須在第一個寫入之前拒絕。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Ui_PublicApply_RootDriftIsRejectedBeforeAnyWrite(bool replaceId)
+    {
+        using var fixture = new UiFixture();
+        Assert.Equal(0, fixture.Run("apply", "--org", "construction", "--plan", fixture.Plan()));
+        var root = fixture.Service.EntityRoot;
+        root["rootcomponentbehavior"] = new OptionSetValue(1);
+        var plan = fixture.Plan();
+        var writes = fixture.Service.UiWrites;
+        if (replaceId) root.Id = Guid.NewGuid();
+        else root["rootcomponentbehavior"] = new OptionSetValue(2);
+
+        Assert.Equal(1, fixture.Run("apply", "--org", "construction", "--plan", plan));
+        Assert.Equal(writes, fixture.Service.UiWrites);
+        Assert.IsType<InvalidDataException>(Assert.Single(fixture.Failures));
+    }
+
+    /// <summary>未辨識的根模式、根從屬指標或非計畫實體不授權修補，必須在唯讀計畫失敗。</summary>
+    [Theory]
+    [InlineData("full")]
+    [InlineData("missing")]
+    [InlineData("child")]
+    [InlineData("other")]
+    public void Ui_PublicPlan_InvalidEntityRootIsRejected(string fault)
+    {
+        using var fixture = new UiFixture();
+        Assert.Equal(0, fixture.Run("apply", "--org", "construction", "--plan", fixture.Plan()));
+        var root = fixture.Service.EntityRoot;
+        switch (fault)
+        {
+            case "full": root["rootcomponentbehavior"] = new OptionSetValue(0); break;
+            case "missing": root.Attributes.Remove("rootcomponentbehavior"); break;
+            case "child": root["rootsolutioncomponentid"] = Guid.NewGuid(); break;
+            case "other": root["objectid"] = Guid.NewGuid(); break;
+            default: throw new InvalidOperationException("Unknown synthetic fault.");
+        }
+        var writes = fixture.Service.UiWrites;
+
+        Assert.Equal(1, fixture.Run("plan", "--org", "construction"));
+        Assert.Equal(writes, fixture.Service.UiWrites);
+        Assert.IsType<InvalidDataException>(Assert.Single(fixture.Failures));
+    }
+
+    /// <summary>伺服器回應成功但未改模式不算完成；無自動刪除回退、不新增檢視或發布。</summary>
+    [Fact]
+    public void Ui_PublicApply_RootNoOpFailsClosed()
+    {
+        using var fixture = new UiFixture();
+        Assert.Equal(0, fixture.Run("apply", "--org", "construction", "--plan", fixture.Plan()));
+        fixture.Service.EntityRoot["rootcomponentbehavior"] = new OptionSetValue(1);
+        fixture.Service.SuppressRootUpdate = true;
+        var writes = fixture.Service.UiWrites;
+
+        Assert.Equal(1, fixture.Run("apply", "--org", "construction", "--plan", fixture.Plan()));
+        Assert.Equal(writes + 1, fixture.Service.UiWrites);
+        Assert.Equal(1, fixture.Service.ViewCreates);
+        Assert.IsType<InvalidDataException>(Assert.Single(fixture.Failures));
+    }
+
     /// <summary>發布訊息被呼叫但 savedquery 更新僅在未發布來源時，apply／verify 必須失敗，不能把舊已發布 XML 當完成。</summary>
     [Fact]
     public void Ui_PublicVerify_RejectsUnpublishedOnlyViewUpdate()
@@ -616,6 +712,32 @@ public sealed class UiViewDeploymentTests
         private readonly SchemaEngineTests.Store metadata = new(directory);
         private Entity? solution;
         private readonly List<Entity> components = new();
+        /// <summary>只在本案合成服務查看精確方案成員；提供故障注入，不公開跨案可變狀態。</summary>
+        internal Entity EntityRoot => Assert.Single(components, row => row.GetAttributeValue<OptionSetValue>("componenttype")?.Value == 1);
+
+        /// <summary>用替身保存的根行為建立最小合成 ZIP；stream 在 bytes 脫離前已完成並關閉 ZIP owner。</summary>
+        internal byte[] PlatformArchive()
+        {
+            var behavior = EntityRoot.GetAttributeValue<OptionSetValue>("rootcomponentbehavior").Value;
+            using var stream = new MemoryStream();
+            using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                Write("solution.xml", FormattableString.Invariant($"""
+                    <ImportExportXml><SolutionManifest><UniqueName>SpeechMessagePlatformUi</UniqueName><Managed>0</Managed>
+                    <RootComponents><RootComponent type="1" schemaName="account" behavior="{behavior}" /></RootComponents>
+                    </SolutionManifest></ImportExportXml>
+                    """));
+                Write("customizations.xml", "<ImportExportXml><Entities><Entity><Name>account</Name>"
+                    + "<EntityInfo /><SavedQueries /></Entity></Entities></ImportExportXml>");
+
+                void Write(string name, string xml)
+                {
+                    using var writer = new StreamWriter(zip.CreateEntry(name).Open(), new UTF8Encoding(false));
+                    writer.Write(xml);
+                }
+            }
+            return stream.ToArray();
+        }
         internal List<Entity> Views { get; } = new();
         internal List<Entity> Published { get; } = new();
         internal List<Entity> PendingForms { get; } = new();
@@ -624,6 +746,8 @@ public sealed class UiViewDeploymentTests
         internal int ViewCreates { get; private set; }
         internal int UiWrites { get; private set; }
         internal int MetadataWrites => metadata.WriteCount;
+        /// <summary>模擬既有根的成功空操作，不能用 SDK 回應代替正式模式讀回。</summary>
+        internal bool SuppressRootUpdate { get; set; }
         internal bool SuppressViewPublication { get; set; }
         internal bool FailNextInclude { get; set; }
         internal bool DriftAfterViewWrite { get; set; }
@@ -719,7 +843,29 @@ public sealed class UiViewDeploymentTests
                 BeforeUiWrite();
                 if (FailNextInclude) { FailNextInclude = false; throw new IOException("Synthetic include failure."); }
                 Assert.True(include.ComponentType is 1 or 26);
-                if (include.ComponentType == 26)
+                if (include.ComponentType == 1)
+                {
+                    // 現場 9.1 對 null 設定配合 DoNotIncludeSubcomponents 產 1；非 null 空設定產 2。
+                    var existing = components.SingleOrDefault(row => row.GetAttributeValue<Guid>("objectid") == include.ComponentId);
+                    var component = existing ?? new Entity("solutioncomponent", Guid.NewGuid())
+                    { ["objectid"] = include.ComponentId, ["componenttype"] = new OptionSetValue(1) };
+                    var settings = include.Parameters.TryGetValue("IncludedComponentSettingsValues", out var value) ? value : null;
+                    if (settings is not null) Assert.Empty(Assert.IsType<string[]>(settings));
+                    var current = Directory.GetFiles(directory, "before-ui-metadata-baseline.json", SearchOption.AllDirectories);
+                    Assert.NotEmpty(current);
+                    foreach (var path in current)
+                    {
+                        using var baseline = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None);
+                        using var receipt = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(
+                            Path.ChangeExtension(path, ".sha256.json")));
+                        var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(baseline));
+                        Assert.Equal(sha, receipt.RootElement.GetProperty("baselineSha256").GetString());
+                    }
+                    if (existing is null || !SuppressRootUpdate)
+                        component["rootcomponentbehavior"] = new OptionSetValue(settings is null ? 1 : 2);
+                    if (existing is null) components.Add(component);
+                }
+                else
                 {
                     Assert.Contains(Views, row => row.Id == include.ComponentId);
                     components.Add(new Entity("solutioncomponent", Guid.NewGuid())
@@ -764,7 +910,11 @@ public sealed class UiViewDeploymentTests
                 return new EntityCollection(solution is null ? new List<Entity>() : new List<Entity> { Copy(solution) });
             if (expression.EntityName == "solutioncomponent" && solution is not null &&
                 expression.Criteria.Conditions.Any(condition => condition.AttributeName == "solutionid" && condition.Values.Contains(solution.Id)))
-                return new EntityCollection(components.Select(Copy).ToList());
+            {
+                var types = expression.Criteria.Conditions.Single(condition => condition.AttributeName == "componenttype").Values;
+                return new EntityCollection(components.Where(row => types.Contains(row.GetAttributeValue<OptionSetValue>("componenttype").Value))
+                    .Select(Copy).ToList());
+            }
             return metadata.RetrieveMultiple(query);
         }
 
