@@ -132,3 +132,5 @@
 
 | 2026-11-29 01:28 Asia/Taipei (UTC+08:00) | F7冷啟動修正審查 | ClaudeOnly核對3977797d：只准exit0+200；28/000續探至多三次；其他錯誤立即回復 | Critical0／High0，完整守門10459／10459及文件／編碼／進度均通過；報告如實保留原run無curl exit直接證據限制 | summary A49CD96E807DA80F848B74A00FECB47061E729FD81506189940C30393E48A124；stdout FC229459B2E0D9CF599EEDD61DDCB24E53F6E0E6C59E104CF195A29707D48269 | 可依02A§1修正後重試，但仍須同步整合分支、取得test-env-d365.lock；本次不標F7整包完成 |
 | 2026-11-29 01:38 Asia/Taipei (UTC+08:00) | F7修正後重試／部署驗收 | 581abce4整合樹持D365鎖部署Run 20261128T173333Z-a2cac32a89924d38805e40086062cb3f；Liveness第1次200 | Site／Pool Started、PublicAssets設定及根存在；/health/live 200、/health/ready 503（依02A列依賴實況），F11 correlation Live1/1 | record SHA 4B825196…；external HTTP SHA BF446FE…；correlation SHA 33A2464… | 鎖已finally釋放；未連正式環境、未寫D365／LINE。F7 Step4b c123／F5真發送／清理仍待FS/F3/F5，不標整包完成 |
+
+| 2026-11-29 08:21 Asia/Taipei (UTC+08:00) | F9離線檢查點與同步 | 2221290b6已同步261c19445，Approvals64／64、Web聚焦23／23、Release66警告0錯誤 | 100候選只32入場與68即拒、兩租戶100同名事件保留及fault排空通過；未做最終守門或正式審查，不合併 | 保全15檔manifest5c3b9ca5…／completed-replay635f2d23…，完整見F9報告 | F9 claim保留，無環境鎖；FS／F3前置齊後優先實機，不修改A架構與程式 |
