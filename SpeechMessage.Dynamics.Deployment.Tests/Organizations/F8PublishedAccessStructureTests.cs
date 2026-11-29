@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：以三個核定測試組織已發布的 Dataverse 結構驗收 F8 四張權限與稽核表及索引。
 主要功能與流程：從每個組織的完整分層定義取出 F8 四張表，逐一確認索引名稱、唯一性、擁有權及欄位。在僅供本案例使用的 Verify 候選內加入精確條件刪除能力期待，再透過既有已發布 Verify 一併讀回；不修改正式 FS 佈署計畫或遠端結構。合成測試修改完整候選，證明重複、缺漏或索引錯誤無法入場。
-使用邊界與維護：只有實機案例讀部署 User Secrets。每次只借一個已核定組織的專用租約，在下一次連線前確定關閉。同步 SDK 以獨立傳輸上限循序讀取，期限到期後等待已入場呼叫返回。共用診斷只保留安全資訊。權限判定、稽核寫入和清理另由資料驗收負責。
+使用邊界與維護：只有實機案例讀部署 User Secrets。每次只借一個已核定組織的專用租約，在下一次連線前確定關閉。同步 SDK 沿用同一已發布 Verify 在 FS 驗過的單次三分鐘傳輸上限；每組織另有三分鐘合作期限，只有當次租約排空才換下一個，絕不重試或合併部分證據。失敗只標固定階段與核定組織別名。共用診斷只保留安全資訊。權限判定、稽核寫入和清理另由資料驗收負責。
 */
 using System;
 using System.Collections.Generic;
@@ -21,6 +21,7 @@ namespace SpeechMessage.Dynamics.Deployment.Tests.Organizations;
 /// <summary>保護 F8 四表及索引結構驗收的明確組織和唯讀範圍。</summary>
 public sealed class F8PublishedAccessStructureTests(ITestOutputHelper output)
 {
+    private static readonly TimeSpan MetadataReadBudget = TimeSpan.FromMinutes(3);
     private static readonly (string Table, string Key, string Owner, string[] KeyColumns)[] RequiredTables =
     [
         ("new_role", "new_ak_role", "UserOwned", ["new_tenantid", "new_code"]),
@@ -84,6 +85,42 @@ public sealed class F8PublishedAccessStructureTests(ITestOutputHelper output)
         Assert.Throws<InvalidDataException>(() => RequireLayer(schema with { Entities = entities }));
     }
 
+    /// <summary>模擬 WCF 單次回應超過舊 30 秒、仍小於已確認可用上限；不做遠端 I/O 或真實等待。</summary>
+    [Fact]
+    public void F8PublishedBudget_AllowsBoundedFullMetadataRead()
+    {
+        var responseTime = TimeSpan.FromSeconds(45);
+        TimeSpan configured = default;
+        var result = ReadPublishedWithBudget((timeout, token) =>
+        {
+            configured = timeout;
+            token.ThrowIfCancellationRequested();
+            if (timeout < responseTime) throw new TimeoutException("Synthetic WCF RequestChannel timeout.");
+            return 1;
+        }, CancellationToken.None);
+        Assert.Equal(1, result);
+        Assert.InRange(configured, responseTime, TimeSpan.FromMinutes(3));
+    }
+
+    /// <summary>傳輸逾時原樣傳出且不自動重試；封閉取消前不得啟動該組織的任何讀取。</summary>
+    [Fact]
+    public void F8PublishedBudget_DoesNotRetryTransportOrOpenAfterCancellation()
+    {
+        var expected = new TimeoutException("Synthetic WCF RequestChannel timeout.");
+        int calls = 0;
+        int Fail(TimeSpan _, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            calls++;
+            throw expected;
+        }
+        Assert.Same(expected, Assert.Throws<TimeoutException>(() => ReadPublishedWithBudget(Fail, CancellationToken.None)));
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        Assert.ThrowsAny<OperationCanceledException>(() => ReadPublishedWithBudget(Fail, cancelled.Token));
+        Assert.Equal(1, calls);
+    }
+
     /// <summary>明確選取 F8 後，以既有 Verify 讀回三個測試組織的已發布四表、Active 索引與三張精確版本能力。</summary>
     [Fact]
     [Trait("Category", "Live3P")]
@@ -95,10 +132,10 @@ public sealed class F8PublishedAccessStructureTests(ITestOutputHelper output)
             "SpeechMessage", "artifacts", "f8-live", Guid.NewGuid().ToString("N"));
         SchemaDeploymentCli.EnsureNoLinks(artifacts);
         await using var diagnostics = new ExceptionDiagnostics(Path.Combine(artifacts, "Logs"), outputOptions: new(true, false));
+        string stage = "local-schema";
+        string organization = "not-opened";
         try
         {
-            using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(4));
-            CancellationToken ct = deadline.Token;
             string[] names = ["goodshepherd20", "construction", "association"];
             var scopes = names.Select(name => LoadLayer(root, name)).ToArray();
             foreach (var schema in scopes)
@@ -111,29 +148,51 @@ public sealed class F8PublishedAccessStructureTests(ITestOutputHelper output)
             var settings = DeploymentConfiguration.Create(typeof(UserSecretsOrganizationConnector).Assembly);
             using var configOwner = (IDisposable)settings;
             var connector = new UserSecretsOrganizationConnector(settings, static (address, user, password) =>
-                new OnPremiseClient(address, user, password) { Timeout = TimeSpan.FromSeconds(30) }, catalog);
+                new OnPremiseClient(address, user, password), catalog);
             var identities = new HashSet<Guid>();
             for (int index = 0; index < targets.Length; index++)
             {
                 var target = targets[index];
-                var authorization = ProductionGuard.Authorize(["verify", "--org", names[index]], catalog, null, ct);
-                if (authorization.Organization != target || target.Name != names[index]) throw Rejected();
-                ct.ThrowIfCancellationRequested();
-                using var lease = connector.Connect(target.Name);
-                ProductionGuard.VerifyServer(lease.Service, target, ct);
-                var plan = new SchemaDeploymentEngine(lease.Service, Path.Combine(artifacts, target.Name),
-                    TimeProvider.System, target, catalog).Verify(scopes[index], ct);
+                organization = names[index];
+                stage = "authorize";
+                var plan = ReadPublishedWithBudget((timeout, ct) =>
+                {
+                    var authorization = ProductionGuard.Authorize(["verify", "--org", organization], catalog, null, ct);
+                    if (authorization.Organization != target || target.Name != organization) throw Rejected();
+                    ct.ThrowIfCancellationRequested();
+                    stage = "connect";
+                    using var lease = connector.Connect(target.Name);
+                    if (lease.Service is not OnPremiseClient service) throw Rejected();
+                    service.Timeout = timeout;
+                    ct.ThrowIfCancellationRequested();
+                    stage = "identity";
+                    ProductionGuard.VerifyServer(service, target, ct);
+                    stage = "published-verify";
+                    return new SchemaDeploymentEngine(service, Path.Combine(artifacts, target.Name),
+                        TimeProvider.System, target, catalog).Verify(scopes[index], ct);
+                }, CancellationToken.None);
                 if (plan.OrganizationId == Guid.Empty || !identities.Add(plan.OrganizationId) || plan.Organization != target.Name ||
                     plan.Operations.Count != 0 || plan.PendingKeys.Count != 0 || plan.Ui is not null) throw Rejected();
-                ct.ThrowIfCancellationRequested();
             }
             output.WriteLine("F8 published structure: 3 test organizations, 4 tables, 4 active keys and 3 conditional-delete-capable tables each.");
         }
         catch (Exception failure)
         {
             _ = diagnostics.Report(failure, "Live3P.F8.PublishedStructure", notify: false);
-            throw new InvalidOperationException("F8 published structure was not confirmed (" + failure.GetType().Name + ").");
+            throw new InvalidOperationException("F8 published structure was not confirmed (" + failure.GetType().Name +
+                "; " + organization + "/" + stage + ").");
         }
+    }
+
+    /// <summary>為一個組織建立有限讀取窗口，SDK owner 同步返回前不切換，不重試失敗或發布逾時結果。</summary>
+    private static T ReadPublishedWithBudget<T>(Func<TimeSpan, CancellationToken, T> read, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(MetadataReadBudget);
+        T result = read(MetadataReadBudget, deadline.Token);
+        deadline.Token.ThrowIfCancellationRequested();
+        return result;
     }
 
     /// <summary>透過共用分層載入器解析查閱基礎表的關聯，取出本包結構後不帶入 UI 驗收。</summary>
