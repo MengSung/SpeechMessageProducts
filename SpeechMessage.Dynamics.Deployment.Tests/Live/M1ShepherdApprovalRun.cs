@@ -1,8 +1,8 @@
 /*
 檔案整體說明
 目的與定位：M1 機器預演的 c001 審核寫前紀錄，以及手機決定後的正式資料列驗證。
-主要功能與流程：核實固定測試組織、c001 的 F12 清冊、唯一正式會友和 T01 配發，原子保存事件身分後才交 F9 建單。以新 SDK 租約按四欄事件鍵確認待審 ID、期限與版本；手機先後兩次按鍵間保存第一次核准的版本和時間，讀回完全一致才發布條件刪除候選。
-使用邊界與維護：呼叫端負責實機鎖、T01 身分、收件人核對、送卡、手機回覆與清理後確認。此檔只存純值收據；建出的卡片交當次流程短期持有，沒有送出、保存 token 或執行刪除。未知提交保留寫前檔，後續按原事件唯讀對帳。
+主要功能與流程：核實固定測試組織、c001 的 F12 清冊、唯一正式會友、T01 配發與活躍的角色指派。先保存 F8 權限的正式候選 ID，只給本租戶管理員角色單一核准功能，獨立讀回後才交 F9 建單。再以新租約按事件鍵確認待審 ID、期限及版本，兩次手機讀回一致才發布條件刪除候選。
+使用邊界與維護：呼叫端持實機鎖、負責 T01 身分、收件人核對、送卡、手機回覆與清理後確認。F8 權限錨定於 F12 已確認角色且由 F12 的角色關聯清理，既有功能列即拒絕。收據不含卡片或 token。未知提交保留寫前檔，後續按原正式 ID 或事件唯讀對帳。
 資源與驗證：建單、前置與最終讀回各用獨占租約，使用者或組織資料不進共用快取。同步 SDK 返回後反序釋放，正式建立已回應時另用有界期限讀回以保全證據。檔案使用不覆寫、先 flush 的 writer，讀取限制長度與深度並立即關閉。離線案例驗證租約、未知提交、重開、兩次讀回及 CAS。
 */
 using System;
@@ -64,7 +64,7 @@ internal sealed class M1ShepherdApprovalRun
     }
 
     /// <summary>
-    /// 依 F12 讀回的唯一 c001 正式會友、核定組織與 T01 配發，建立本輪唯一待審單。
+    /// 依 F12 讀回的 c001 正式會友、核定組織與 T01 配發，精確授權並獨立確認後建立本輪唯一待審單。
     /// 已建卡片只返回給同一 M1 流程的 owner，以便後續驗收。未知結果時保留原事件，呼叫端不得改回合重送。
     /// 呼叫前須持測試環境鎖、驗證公開前置與核定接收手機，並由外層集中報告例外。
     /// </summary>
@@ -83,6 +83,9 @@ internal sealed class M1ShepherdApprovalRun
         if (manifest.Product != Product || manifest.CreationOutcome != TestTenantCreationOutcome.Confirmed || contacts.Length != 1)
             throw Rejected();
 
+        M1ShepherdApprovalRun operation;
+        PermissionGrant grant;
+        Guid memberRole;
         using (var lease = OpenVerified(ct))
         {
             var readOnly = new ReadOnlyOrganizationService(lease.Service);
@@ -101,9 +104,44 @@ internal sealed class M1ShepherdApprovalRun
             if (approver.Id != contacts[0].Id || approver.LogicalName != "contact" ||
                 approver.GetAttributeValue<Guid>("contactid") != contacts[0].Id || !Choice(approver, "statecode", 0) ||
                 !Reference(approver, "parentcustomerid", "account", manifest.TenantId)) throw Rejected();
+
+            var roles = ReadAssignedRoles(readOnly, manifest, approver.Id, ct);
+            memberRole = roles.Member;
+            var before = ReadPermissions(readOnly, roles.Admin, memberRole, ct);
+            if (before.MoreRecords || before.Entities.Count != 0) throw Rejected();
+
+            operation = Start(root, run, organization, manifest.TenantId, approver.Id, ct);
+            grant = new PermissionGrant(operation.scope, roles.Admin, Guid.NewGuid());
+            operation.RecordPermission(".approval-permission-intent.json", grant);
+            ct.ThrowIfCancellationRequested();
+            var permission = new Entity("new_rolepermission", grant.Permission)
+            {
+                ["new_name"] = ApproverFeature,
+                ["new_roleid"] = new EntityReference("new_role", grant.Role),
+                ["new_feature"] = ApproverFeature,
+                ["new_operation"] = new OptionSetValue(100000002),
+                ["new_scope"] = new OptionSetValue(100000002)
+            };
+            if (lease.Service.Create(permission) != grant.Permission) throw Rejected();
         }
 
-        var operation = Start(root, run, organization, manifest.TenantId, contacts[0].Id, ct);
+        // 權限寫入已返回，使用獨立期限讀回並落檔。稍晚取消不會把已寫入的權限遺失。
+        using (var grantDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(35)))
+        using (var grantRead = OpenVerified(grantDeadline.Token))
+        {
+            var after = ReadPermissions(new ReadOnlyOrganizationService(grantRead.Service), grant.Role, memberRole, grantDeadline.Token);
+            if (after.MoreRecords || after.Entities.Count != 1) throw Rejected();
+            var row = after.Entities[0];
+            if (row is null || row.LogicalName != "new_rolepermission" || row.Id != grant.Permission ||
+                row.GetAttributeValue<Guid>("new_rolepermissionid") != grant.Permission ||
+                !Reference(row, "new_roleid", "new_role", grant.Role) ||
+                row.GetAttributeValue<string>("new_feature") != ApproverFeature ||
+                !Choice(row, "new_operation", 100000002) || !Choice(row, "new_scope", 100000002) ||
+                !Choice(row, "statecode", 0)) throw Rejected();
+            operation.RecordPermission(".approval-permission-confirmed.json", grant);
+        }
+
+        ct.ThrowIfCancellationRequested();
         var access = new DataverseAccessPolicy(token => new ApprovalLease(OpenVerified(token)), diagnostics, Product);
         await using var approvals = new DataverseApprovalService(token => new ApprovalLease(OpenVerified(token)), access,
             diagnostics, Product, organization);
@@ -140,6 +178,80 @@ internal sealed class M1ShepherdApprovalRun
         }
     }
 
+    /// <summary>
+    /// F12 建立兩個角色及兩個正式指派。逐筆讀回固定清冊，確定本輪唯一會友的啟用 admin 與 member
+    /// 均指向同一測試租戶。以正式主鍵及角色代碼一起驗證，不用顯示名稱選授權對象。
+    /// </summary>
+    private static (Guid Admin, Guid Member) ReadAssignedRoles(ReadOnlyOrganizationService service, TestTenantManifest manifest,
+        Guid approver, CancellationToken ct)
+    {
+        var roles = manifest.Records.Where(row => row.EntityLogicalName == "new_role").Take(3).ToArray();
+        var assignments = manifest.Records.Where(row => row.EntityLogicalName == "new_roleassignment").Take(3).ToArray();
+        if (roles.Length != 2 || assignments.Length != 2) throw Rejected();
+
+        Guid admin = Guid.Empty, member = Guid.Empty;
+        foreach (var item in roles)
+        {
+            ct.ThrowIfCancellationRequested();
+            var role = service.Retrieve("new_role", item.Id,
+                new ColumnSet("new_roleid", "new_code", "new_tenantid", "new_isadmin", "statecode"));
+            if (role is null || role.LogicalName != "new_role" || role.Id != item.Id ||
+                role.GetAttributeValue<Guid>("new_roleid") != item.Id || !Choice(role, "statecode", 0) ||
+                !Reference(role, "new_tenantid", "account", manifest.TenantId)) throw Rejected();
+
+            switch (role.GetAttributeValue<string>("new_code"))
+            {
+                case "admin" when admin == Guid.Empty && Choice(role, "new_isadmin", 100000001):
+                    admin = item.Id;
+                    break;
+                case "member" when member == Guid.Empty && Choice(role, "new_isadmin", 100000000):
+                    member = item.Id;
+                    break;
+                default:
+                    throw Rejected();
+            }
+        }
+        if (admin == Guid.Empty || member == Guid.Empty || admin == member) throw Rejected();
+
+        var adminAssigned = false;
+        var memberAssigned = false;
+        foreach (var item in assignments)
+        {
+            ct.ThrowIfCancellationRequested();
+            var row = service.Retrieve("new_roleassignment", item.Id,
+                new ColumnSet("new_roleassignmentid", "new_contactid", "new_roleid", "statecode"));
+            if (row is null || row.LogicalName != "new_roleassignment" || row.Id != item.Id ||
+                row.GetAttributeValue<Guid>("new_roleassignmentid") != item.Id || !Choice(row, "statecode", 0) ||
+                !Reference(row, "new_contactid", "contact", approver)) throw Rejected();
+
+            if (!adminAssigned && Reference(row, "new_roleid", "new_role", admin)) adminAssigned = true;
+            else if (!memberAssigned && Reference(row, "new_roleid", "new_role", member)) memberAssigned = true;
+            else throw Rejected();
+        }
+        if (!adminAssigned || !memberAssigned) throw Rejected();
+        return (admin, member);
+    }
+
+    /// <summary>同時查兩個已驗本租戶角色的固定功能。最多兩列即可區分空、唯一及超額，且不讀其他功能。</summary>
+    private static EntityCollection ReadPermissions(ReadOnlyOrganizationService service, Guid admin, Guid member, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var query = new QueryExpression("new_rolepermission")
+        {
+            TopCount = 2,
+            ColumnSet = new ColumnSet("new_rolepermissionid", "new_roleid", "new_feature", "new_operation", "new_scope", "statecode")
+        };
+        query.Criteria.AddCondition("new_roleid", ConditionOperator.In, admin, member);
+        query.Criteria.AddCondition("new_feature", ConditionOperator.Equal, ApproverFeature);
+        var rows = service.RetrieveMultiple(query);
+        ct.ThrowIfCancellationRequested();
+        return rows ?? throw Rejected();
+    }
+
+    /// <summary>原子保存同一回合的授權候選或精確讀回，只留正式 ID 與範圍，既有證據不得覆寫。</summary>
+    private void RecordPermission(string suffix, PermissionGrant grant) =>
+        _ = SchemaFiles.WriteNew(root, Path.GetFileName(PathFor(suffix)), grant);
+
     /// <summary>獨占工作租約。故障後直接歸還並關閉，無跨作業或使用者的連線池。</summary>
     private sealed class ApprovalLease(OrganizationLease owner) : IApprovalDataverseLease, IAccessDataverseLease
     {
@@ -159,6 +271,8 @@ internal sealed class M1ShepherdApprovalRun
         ct.ThrowIfCancellationRequested();
         var operation = new M1ShepherdApprovalRun(root, new Scope(run, organization, tenant, approver));
         var intent = operation.PathFor(".approval-intent.json");
+        RequireUnused(operation.PathFor(".approval-permission-intent.json"));
+        RequireUnused(operation.PathFor(".approval-permission-confirmed.json"));
         RequireUnused(operation.PathFor(".approval-confirmed.json"));
         RequireUnused(operation.PathFor(".approval-first-decision.json"));
         ct.ThrowIfCancellationRequested();
@@ -327,6 +441,9 @@ internal sealed class M1ShepherdApprovalRun
 
     /// <summary>寫前檔僅有回合與組織、租戶、聯絡人的正式身分；回合作本輪單一審核事件鍵。</summary>
     private sealed record Scope(Guid Run, Guid Organization, Guid Tenant, Guid Approver);
+
+    /// <summary>F8 權限的寫前及讀回證據綁定本輪、角色與正式候選 ID，供未知提交對帳及 F12 清理。</summary>
+    private sealed record PermissionGrant(Scope Scope, Guid Role, Guid Permission);
 
     /// <summary>確認檔綁原 scope、正式審核 ID、期限及待審版本；不持有任何憑據。</summary>
     private sealed record Confirmed(Scope Scope, Guid Approval, DateTimeOffset Expires, ulong Version);

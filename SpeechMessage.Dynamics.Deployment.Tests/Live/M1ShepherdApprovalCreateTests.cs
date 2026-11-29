@@ -1,9 +1,9 @@
 /*
 檔案整體說明
 目的與定位：離線驗證 M1 c001 接上實際 F9 建單入口，並以獨立的 D365 租約確認正式資料。
-主要功能與流程：每案建立合成 F12 清冊、已啟用 account 與 contact、T01 配發及 F9 中繼資料；再注入不同組織或傳輸超時。重用正式建單服務，攔截所有 SDK 呼叫；先確認檔案已安全發布才允許假 Create。
+主要功能與流程：每案建立合成 F12 清冊、已啟用的測試租戶與會友、T01 配發、F8 角色指派及 F9 中繼資料。重用正式建單服務，先確認 F8 寫前證據與獨立讀回，再確認 F9 建單與獨立讀回。
 使用邊界與維護：替身沒有網路、秘密或共用狀態；同一案例序列處理 SDK 租約，所有檔案與合成資料僅在本案使用。診斷由單一測試 owner 排空，測試最後移除自己建立的清冊、收據及暫存目錄。
-驗證方式：核對只有一次 Create、前後分開連線、所有租約關閉、未知結果後不得送第二次。核准和手機送達仍須另外實機驗收。
+驗證方式：核對兩種 Create 各一次、正式 ID 與租戶角色一致、確認後才前進、所有 SDK 租約關閉。注入外租戶角色、缺指派、舊授權、讀回歧異和未知提交，斷言停止或保留證據。核准和手機送達仍須另外實機驗收。
 */
 using System;
 using System.IO;
@@ -36,9 +36,10 @@ public sealed class M1ShepherdApprovalCreateTests
 
         Assert.Equal(test.ApprovalId, returned.ApprovalId);
         Assert.Equal(1, test.Writes);
-        Assert.Equal(3, test.Connections);
+        Assert.Equal(1, test.PermissionWrites);
+        Assert.Equal(4, test.Connections);
         Assert.Equal(test.Connections, test.Disposals);
-        Assert.Equal(2, Directory.GetFiles(test.Root, "*.approval-*.json").Length);
+        Assert.Equal(4, Directory.GetFiles(test.Root, "*.approval-*.json").Length);
     }
 
     /// <summary>異組織、非本租戶與錯 Channel 都在建單及寫前清冊之前拒絕。</summary>
@@ -46,11 +47,15 @@ public sealed class M1ShepherdApprovalCreateTests
     [InlineData("organization")]
     [InlineData("channel")]
     [InlineData("contact")]
+    [InlineData("foreign-role")]
+    [InlineData("missing-assignment")]
+    [InlineData("existing-permission")]
     public async Task UnconfirmedScope_StopsBeforeWrite(string fault)
     {
         using var test = new FakeOrganization(fault);
         await Assert.ThrowsAsync<InvalidDataException>(test.RunAsync);
         Assert.Equal(0, test.Writes);
+        Assert.Equal(0, test.PermissionWrites);
         Assert.Equal(test.Connections, test.Disposals);
         Assert.Empty(Directory.GetFiles(test.Root, "*.approval-*.json"));
     }
@@ -61,9 +66,31 @@ public sealed class M1ShepherdApprovalCreateTests
     {
         using var test = new FakeOrganization("timeout");
         await Assert.ThrowsAsync<TimeoutException>(test.RunAsync);
-        Assert.Single(Directory.GetFiles(test.Root, "*.approval-*.json"));
-        await Assert.ThrowsAnyAsync<IOException>(test.RunAsync);
+        Assert.Equal(3, Directory.GetFiles(test.Root, "*.approval-*.json").Length);
+        await Assert.ThrowsAsync<InvalidDataException>(test.RunAsync);
         Assert.Equal(1, test.Writes);
+        Assert.Equal(1, test.PermissionWrites);
+        Assert.Equal(test.Connections, test.Disposals);
+    }
+
+    /// <summary>權限回應不明或讀回指向別的角色時，保全原候選並停止建單與重複授權。</summary>
+    [Theory]
+    [InlineData("permission-timeout")]
+    [InlineData("permission-readback")]
+    public async Task UnconfirmedGrant_BlocksApprovalAndPreservesIntent(string fault)
+    {
+        using var test = new FakeOrganization(fault);
+        var failure = await Record.ExceptionAsync(test.RunAsync);
+        if (fault == "permission-timeout")
+            Assert.IsType<TimeoutException>(failure);
+        else
+            Assert.IsType<InvalidDataException>(failure);
+        Assert.Equal(0, test.Writes);
+        Assert.Equal(1, test.PermissionWrites);
+        Assert.Single(Directory.GetFiles(test.Root, "*.approval-permission-intent.json"));
+        Assert.Empty(Directory.GetFiles(test.Root, "*.approval-permission-confirmed.json"));
+        await Assert.ThrowsAsync<InvalidDataException>(test.RunAsync);
+        Assert.Equal(1, test.PermissionWrites);
         Assert.Equal(test.Connections, test.Disposals);
     }
 
@@ -76,10 +103,15 @@ public sealed class M1ShepherdApprovalCreateTests
         private readonly Guid user = Guid.NewGuid();
         private readonly Guid tenant = Guid.NewGuid();
         private readonly Guid contact = Guid.NewGuid();
+        private readonly Guid adminRole = Guid.NewGuid();
+        private readonly Guid memberRole = Guid.NewGuid();
+        private readonly Guid adminAssignment = Guid.NewGuid();
+        private readonly Guid memberAssignment = Guid.NewGuid();
         private readonly Guid slot = Guid.NewGuid();
         private readonly Guid channel = Guid.NewGuid();
         private readonly string? fault;
         private Entity? approval;
+        private Entity? permission;
 
         /// <summary>當前案例唯一的證據根。</summary>
         internal string Root => directory.FullName;
@@ -91,13 +123,17 @@ public sealed class M1ShepherdApprovalCreateTests
         internal int Disposals { get; private set; }
         /// <summary>用來證明未知結果和錯 scope 零重送。</summary>
         internal int Writes { get; private set; }
+        /// <summary>證明只有 c001 的核准功能列能寫入一次。</summary>
+        internal int PermissionWrites { get; private set; }
 
         /// <summary>只用合成正式 F12 欄位建清冊，為故障注入保留固定分類。</summary>
         internal FakeOrganization(string? fault = null)
         {
             this.fault = fault;
             var manifest = TestTenantManifest.Create("goodshepherd20", "GoodShepherd2", "c001",
-                [new("account", tenant), new("contact", contact), new("new_slotrequest", Guid.NewGuid())]);
+                [new("account", tenant), new("contact", contact), new("new_slotrequest", Guid.NewGuid()),
+                    new("new_role", adminRole), new("new_role", memberRole),
+                    new("new_roleassignment", adminAssignment), new("new_roleassignment", memberAssignment)]);
             _ = manifest.Save(Root);
             _ = manifest.RecordCreationOutcome(Root, TestTenantCreationOutcome.Confirmed);
         }
@@ -154,6 +190,19 @@ public sealed class M1ShepherdApprovalCreateTests
                     ["contactid"] = id, ["statecode"] = new OptionSetValue(0),
                     ["parentcustomerid"] = new EntityReference("account", fault == "contact" ? Guid.NewGuid() : tenant)
                 },
+                ("new_role", var key) when key == adminRole || key == memberRole => new("new_role", id)
+                {
+                    ["new_roleid"] = id, ["statecode"] = new OptionSetValue(0),
+                    ["new_code"] = key == adminRole ? "admin" : "member",
+                    ["new_isadmin"] = new OptionSetValue(key == adminRole ? 100000001 : 100000000),
+                    ["new_tenantid"] = new EntityReference("account", fault == "foreign-role" ? Guid.NewGuid() : tenant)
+                },
+                ("new_roleassignment", var key) when key == adminAssignment || key == memberAssignment => new("new_roleassignment", id)
+                {
+                    ["new_roleassignmentid"] = id, ["statecode"] = new OptionSetValue(0),
+                    ["new_contactid"] = new EntityReference("contact", fault == "missing-assignment" ? Guid.NewGuid() : contact),
+                    ["new_roleid"] = new EntityReference("new_role", key == adminAssignment ? adminRole : memberRole)
+                },
                 ("new_channelslot", var key) when key == slot => new("new_channelslot", id)
                 {
                     ["new_tenant"] = new EntityReference("account", tenant), ["new_channel"] = new EntityReference("new_linechannel", channel)
@@ -169,11 +218,29 @@ public sealed class M1ShepherdApprovalCreateTests
         /// <summary>只有正式建立進入目前唯一租約、且寫前檔已存在時才接受，未知結果故意回傳超時。</summary>
         public Guid Create(Entity entity)
         {
+            if (entity.LogicalName == "new_rolepermission")
+            {
+                var intent = Assert.Single(Directory.GetFiles(Root, "*.approval-permission-intent.json"));
+                Assert.Contains(entity.Id.ToString(), File.ReadAllText(intent), StringComparison.Ordinal);
+                Assert.Equal(adminRole, entity.GetAttributeValue<EntityReference>("new_roleid").Id);
+                Assert.Equal("m1_live_approvals", entity.GetAttributeValue<string>("new_feature"));
+                Assert.Equal(100000002, entity.GetAttributeValue<OptionSetValue>("new_operation").Value);
+                Assert.Equal(100000002, entity.GetAttributeValue<OptionSetValue>("new_scope").Value);
+                PermissionWrites++;
+                if (fault == "permission-timeout") throw new TimeoutException("Synthetic uncertain permission.");
+                permission = entity;
+                permission["new_rolepermissionid"] = entity.Id;
+                permission["statecode"] = new OptionSetValue(0);
+                if (fault == "permission-readback")
+                    permission["new_roleid"] = new EntityReference("new_role", memberRole);
+                return entity.Id;
+            }
             Assert.Equal("new_approval", entity.LogicalName);
             Assert.Equal(run.ToString("N"), entity.GetAttributeValue<string>("new_subjectid"));
             Assert.Equal(tenant, entity.GetAttributeValue<EntityReference>("new_tenantid").Id);
-            Assert.Single(Directory.GetFiles(Root, "*.approval-*.json"));
-            Assert.Equal(1, Disposals);
+            Assert.Single(Directory.GetFiles(Root, "*.approval-permission-confirmed.json"));
+            Assert.Equal(3, Directory.GetFiles(Root, "*.approval-*.json").Length);
+            Assert.Equal(2, Disposals);
             Writes++;
             if (fault == "timeout") throw new TimeoutException("Synthetic uncertain create.");
             approval = entity;
@@ -187,11 +254,25 @@ public sealed class M1ShepherdApprovalCreateTests
         public EntityCollection RetrieveMultiple(QueryBase query)
         {
             var read = Assert.IsType<QueryExpression>(query);
+            if (read.EntityName == "new_rolepermission")
+            {
+                Assert.Equal(2, read.TopCount);
+                var roleScope = Assert.Single(read.Criteria.Conditions, condition => condition.AttributeName == "new_roleid");
+                Assert.Equal(ConditionOperator.In, roleScope.Operator);
+                Assert.Equal(new[] { adminRole, memberRole }, roleScope.Values.Cast<Guid>());
+                Assert.Contains(read.Criteria.Conditions, condition => condition.AttributeName == "new_feature" &&
+                    (string)Assert.Single(condition.Values) == "m1_live_approvals");
+                if (fault == "existing-permission")
+                    return new EntityCollection([new Entity("new_rolepermission", Guid.NewGuid())]);
+                if (permission is not null && Connections == 2)
+                    Assert.Equal(1, Disposals);
+                return permission is null ? new EntityCollection() : new EntityCollection([permission]);
+            }
             Assert.Equal("new_approval", read.EntityName);
             if (read.Criteria.Conditions.Count == 4)
             {
-                Assert.Equal(3, Connections);
-                Assert.Equal(2, Disposals);
+                Assert.Equal(4, Connections);
+                Assert.Equal(3, Disposals);
                 Assert.DoesNotContain("new_tokenhash", read.ColumnSet.Columns);
             }
             else
