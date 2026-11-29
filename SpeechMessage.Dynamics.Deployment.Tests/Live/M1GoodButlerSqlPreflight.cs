@@ -1,0 +1,105 @@
+/*
+檔案整體說明
+目的與定位：M1 好管家建立 b001／b002 前的唯讀 SQL 預檢，驗證實際執行 F12 清理的 Windows 身分能使用核定測試平台。
+主要功能與流程：讀取 GoodButler 專屬設定，先重用 F12 的主機、資料庫、整合登入及 Strict 公鑰釘選守門，再用單一 SQL 連線核對原始登入 SID、有效登入 SID 與資料庫。SQL 只回傳三項證明的整數旗標，三項全符才返回成功。
+使用邊界與隔離：可信 M1 組合入口需先驗證 construction 的組織身分，並以之後清理所用的 Windows 身分及設定快照呼叫。預檢不借用站台集區或替代身分，不讀其他產品設定，也不執行清理或資料寫入。僅將當前 SID 的二進位值作為同一連線的 SQL 參數，不輸出或保存該值及連線字串。
+資源與驗證：操作十五秒、連線八秒、命令五秒。無連線池、交易 enlist 或連線重試。WindowsIdentity 取出 SID 後即處置，SQL 命令及連線等候完成後反序釋放，外層再處置取消來源。測試委派只供離線注入，核對拒絕順序、當次設定、部分證明及晚到取消。離線結果不構成真實 SQL 或清理的驗收。
+*/
+using System;
+using System.Data;
+using System.IO;
+using System.Security.Principal;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Configuration;
+using SpeechMessage.Dynamics.Deployment.TestTenants;
+
+namespace SpeechMessage.Dynamics.Deployment.Tests.Live;
+
+/// <summary>
+/// 好管家實機預演的 SQL 入口條件。組合入口交付當次已核身的組織 GUID，
+/// SQL 層只檢查與實際清理入口共用的部署設定及呼叫身分。
+/// </summary>
+internal static class M1GoodButlerSqlPreflight
+{
+    private const string SchedulingConfiguration = "TestTenants:Products:GoodButler:SchedulingConnectionString";
+    private const int CompleteProof = 7;
+
+    /// <summary>用本連線比較原始及有效登入，不接受另一個 SQL 連線或站台收據代替。</summary>
+    private const string ReadProofSql = """
+        SELECT
+            CASE WHEN (SELECT original_security_id FROM sys.dm_exec_sessions WHERE session_id = @@SPID) = @windowsSid THEN 1 ELSE 0 END +
+            CASE WHEN SUSER_SID() = @windowsSid THEN 2 ELSE 0 END +
+            CASE WHEN DB_NAME() = N'GoodShepherd2Platform' THEN 4 ELSE 0 END
+        """;
+
+    /// <summary>
+    /// 先委派 F12 驗證單一產品設定，再以有界唯讀查詢取得全部證明。
+    /// 設定借用至本次返回。探測委派僅供合成測試，實機由本檔持有 SQL 資源。
+    /// </summary>
+    internal static async Task VerifyAsync(IConfiguration settings, Guid organization,
+        Func<SqlConnectionStringBuilder, CancellationToken, Task<int>>? probe, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ct.ThrowIfCancellationRequested();
+        var connection = settings[SchedulingConfiguration];
+        if (string.IsNullOrWhiteSpace(connection))
+            throw new InvalidDataException("M1 GoodButler requires its approved F12 Scheduling configuration.");
+
+        _ = TestTenantCli.CreateSchedulingOptions(M1GoodButlerSendProof.Product, organization, connection);
+        var options = new SqlConnectionStringBuilder(connection)
+        {
+            // 探測須使用新物理連線，不能把原有登入或環境交易當成當次清理身分的證明。
+            ApplicationName = "3P-M1-GoodButler-CleanupPreflight",
+            Pooling = false,
+            Enlist = false,
+            ConnectTimeout = 8,
+            ConnectRetryCount = 0
+        };
+
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        deadline.Token.ThrowIfCancellationRequested();
+        var proof = await (probe ?? ReadIdentityAsync)(options, deadline.Token).ConfigureAwait(false);
+        deadline.Token.ThrowIfCancellationRequested();
+        if (proof != CompleteProof)
+            throw new InvalidDataException("M1 GoodButler SQL identity or database proof is incomplete.");
+    }
+
+    /// <summary>
+    /// 僅在目前 Windows 身分下開線。把 SID 做為二進位參數交給既定測試伺服器，
+    /// SQL 只傳回比較結果。傳輸或取消故障保留原例外給外層診斷。
+    /// </summary>
+    private static async Task<int> ReadIdentityAsync(SqlConnectionStringBuilder options, CancellationToken ct)
+    {
+        var sid = ReadWindowsSid();
+        ct.ThrowIfCancellationRequested();
+        await using var connection = new SqlConnection(options.ConnectionString);
+        await connection.OpenAsync(ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+
+        await using var command = connection.CreateCommand();
+        command.CommandText = ReadProofSql;
+        command.CommandTimeout = 5;
+        command.Parameters.Add("@windowsSid", SqlDbType.VarBinary, sid.Length).Value = sid;
+        var scalar = await command.ExecuteScalarAsync(ct).ConfigureAwait(false);
+        return scalar is int proof
+            ? proof
+            : throw new InvalidDataException("M1 GoodButler SQL identity proof did not return a scalar.");
+    }
+
+    /// <summary>複製本次有效 Windows 使用者 SID 後立即關閉 token handle。缺身分在開線前即拒絕。</summary>
+    private static byte[] ReadWindowsSid()
+    {
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException("M1 GoodButler cleanup must use its Windows execution identity.");
+
+        using var identity = WindowsIdentity.GetCurrent(TokenAccessLevels.Query);
+        var sid = identity.User
+            ?? throw new InvalidDataException("M1 GoodButler cleanup has no Windows execution identity.");
+        var bytes = new byte[sid.BinaryLength];
+        sid.GetBinaryForm(bytes, 0);
+        return bytes;
+    }
+}
