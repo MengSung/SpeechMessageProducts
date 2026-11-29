@@ -10,7 +10,7 @@ window.PROGRESS_LANES.B = {
   lastUpdated: '2026-11-29T13:16:43+08:00',
   packages: {
     F7: { status: '自動測試通過（實機待補）', started: '2026-11-28 22:18', finished: '', commit: '76c1d697a626108df3be67e121914377bcf7ceca', pending: 'Assets29／29、HTTP24／24、部署冷啟動PS5/7各29與完整10459／10459、ClaudeOnly C0／H0；已推送581abce4。新版VM部署成功、live200、ready503列依賴，持鎖0。實機待補：公開HTTPS PNG、F5 c123 icon發送LINE200及清理；FS／F3外部相依，手機留M1。', report: 'wp-reports/3P-F7-公開圖片代管.md' },
-    F9: { status: '自動測試通過（實機待補）', started: '2026-11-29 01:40', finished: '', commit: 'f5de32f4', pending: '2026-11-29 13:16 Asia/Taipei (UTC+08:00)｜完整一般10824／10824、ClaudeOnly複審C0／H0。合併鎖內重驗FS新基線。c122並行CAS、T01 LINE200與清理待FS／F3，手機畫面留M1。', report: 'wp-reports/3P-F9-審核卡片引擎.md' },
+    F9: { status: '自動測試通過（實機待補）', started: '2026-11-29 01:40', finished: '', commit: '53b73d2d7', pending: '2026-11-29 13:29 Asia/Taipei (UTC+08:00)｜同步FS基線abb27fc7d，全方案10828／10828，ClaudeOnly複審C0／H0，已快轉推送並核對遠端。c122並行CAS、T01 LINE200與清理待FS／F3，手機畫面留M1。', report: 'wp-reports/3P-F9-審核卡片引擎.md' },
     P0: { status: '自動測試通過（實機待補）', started: '2026-11-25 22:12', finished: '', commit: '811669559982a904f84636b831146a15c7899956', pending: 'P0-2④平台SQL已Strict釘選、最小DB權限、SQL端AppPool原始及有效SID／DB=7與錯誤／缺檔拒絕；P0-3公開live／ready200，原Node路由與CRM302核實。彙總依02A保留實機待補：線A FS／F3及F2 T01相依；本項不需重交秘密或重跑P0-3。', report: 'wp-reports/3P-P0-前置.md' },
     F10: { status: '自動測試通過（實機待補）', started: '2026-11-26 00:23', finished: '', commit: 'b7cdafb39', pending: 'Unicode純量／鍵名及非十進位數值診斷修補，Payments178／178、同樹76c1d697完整10367／10367、ClaudeOnly C0／H0；已合併推送ee0224ad5。五沙箱／隔日查詢、V2.6、原子入帳亂序終態及宿主sink待補；保留原Shadow鎖失敗證據，未改篩選或豁免。', report: 'wp-reports/3P-F10-永豐補強.md' },
     F2: { status: '自動測試通過（實機待補）', started: '2026-11-26 04:16', finished: '', commit: '811669559982a904f84636b831146a15c7899956', pending: '自動測試通過（實機待補）；本輪部署修正後重試1/2成功，公開live／ready200、SQL端AppPool原始SID／有效SID／DB=7，wrong與missing拒絕；同步d8fc8c22e後一般9516/9516、ClaudeOnly補審無Critical／High。外部阻擋：T01 webhook/test401，F3目錄未配置且FS／F3未實機；不改回無條件200，不連複製舊Channel。', report: 'wp-reports/3P-F2-主機骨架.md' },
@@ -21,6 +21,7 @@ window.PROGRESS_LANES.B = {
     F11: { status: '自動測試通過（實機待補）', started: '2026-11-28 23:57', finished: '', commit: 'eaa6a9ddf90466a44d6e5949e12df4a14193382a', pending: '完整10458／10458、Release0錯誤、文件2211／0、Changed54／0、進度32／32，正式ClaudeOnly C0／H0；已推送969dc271。新版VM已部署，correlation Live3P聚焦1/1、live200及ready503實況，尚未全probe就緒。真F5及400事件離線排空12／12，VM四probe、每日03:00與Live3P待FS／F3及T01／F4；未冒稱遠端SQL。', report: 'wp-reports/3P-F11-觀測與健康.md' },
   },
   log: [
+    '2026-11-29 13:29 Asia/Taipei (UTC+08:00)｜F9合併鎖內完整10828／10828，已快轉推送53b73d2d7並核對遠端。c122仍待FS／F3。',
     '2026-11-29 13:16 Asia/Taipei (UTC+08:00)｜F9 f5de32f4 完整一般10824／10824，ClaudeOnly兩輪C0／H0，方案原實機篩選可探索c122唯一入口。FS新基線已到遠端，依合併鎖重驗。',
     '2026-11-29 12:12 Asia/Taipei (UTC+08:00)｜F9 41377d55接入c122：三資源鎖、寫前清冊、CAS與LINE驗收證據、三列條件清理；離線60／60，實機僅探索入口，未執行或合併。架構兩案仍待A分類，接F7公開PNG驗收入口。',
     '2026-11-29 08:21 Asia/Taipei (UTC+08:00)｜F9離線檢查點2221290b6同步261c19445，Approvals64／64、F9 Web23／23；容量、100同名事件隔離及雙清理故障通過。完整守門與ClaudeOnly尚未完成，實機仍待FS／F3。',

@@ -134,3 +134,5 @@
 | 2026-11-29 01:38 Asia/Taipei (UTC+08:00) | F7修正後重試／部署驗收 | 581abce4整合樹持D365鎖部署Run 20261128T173333Z-a2cac32a89924d38805e40086062cb3f；Liveness第1次200 | Site／Pool Started、PublicAssets設定及根存在；/health/live 200、/health/ready 503（依02A列依賴實況），F11 correlation Live1/1 | record SHA 4B825196…；external HTTP SHA BF446FE…；correlation SHA 33A2464… | 鎖已finally釋放；未連正式環境、未寫D365／LINE。F7 Step4b c123／F5真發送／清理仍待FS/F3/F5，不標整包完成 |
 
 | 2026-11-29 08:21 Asia/Taipei (UTC+08:00) | F9離線檢查點與同步 | 2221290b6已同步261c19445，Approvals64／64、Web聚焦23／23、Release66警告0錯誤 | 100候選只32入場與68即拒、兩租戶100同名事件保留及fault排空通過；未做最終守門或正式審查，不合併 | 保全15檔manifest5c3b9ca5…／completed-replay635f2d23…，完整見F9報告 | F9 claim保留，無環境鎖；FS／F3前置齊後優先實機，不修改A架構與程式 |
+
+| 2026-11-29 13:29 Asia/Taipei (UTC+08:00) | F9 快轉合併 | 同步FS基線abb27fc7d，鎖內一般 10,828／10,828，文件／編碼／方案／進度通過 | 推送53b73d2d7、核對遠端並釋放F9認領鎖 | tests.log SHA-256 209A3BF8DDB9EBCA26AC24273FD010F2BC626E71F6B66416A2CEF3691B12707B | c122並行CAS、T01及清理仍待FS／F3 |
