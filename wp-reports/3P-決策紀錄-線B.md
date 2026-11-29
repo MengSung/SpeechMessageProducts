@@ -140,3 +140,5 @@
 | 2026-11-29 14:29 Asia/Taipei (UTC+08:00) | F7／F9 同步 | 依 02A §11 保全線 B 工作樹的既有 CCG 紀錄一檔 | 精確備份並重基線 1c8939ea1，逐位元組驗回原狀 | C:/ProgramData/SpeechMessage/backups/lane-B/20261129-142923，SHA-256 5226188E8D254FF7779BCAF26951350D407EAC51DA9410FCAD519B53B22BFDE5 | CCG 紀錄留本地，F7 候選 769812334 |
 
 | 2026-11-29 15:55 Asia/Taipei (UTC+08:00) | F8 結構入口 | 既有清單保留 lookup 相依及 4 張表／4 個 Active 索引；離線 7／7；原守門 10883／10883、單模型（使用者指定 ClaudeOnly）C0／H0，重基線 68b84a498 後 10884／10884 | 放行離線，不代表實機；FS 第 3 步合併後才讀回、真資料待 F3 | 17 檔回放至相同 SHA，備份 C:/ProgramData/SpeechMessage/backups/lane-B/20261129-154605；manifest A51305AFA25BBDEE37FCEAF664B25DEBF3A73C61ADA28902B3EC60C76A0AC194；replay FDE487F1ECEA0CFC50557D9F2D04A74A2739231BC7F6CD66280E533E5E5EE0BD | 依 02 §5 快轉推送並核對遠端，待補不改成完成 |
+
+| 2026-11-29 18:29 Asia/Taipei (UTC+08:00) | F8 真資料驗收第二輪 | 43a8f4131 首審 C0／H2；eb21e7a4 複審 C0／H0 | 精確理由碼區分入口與資料拒絕；只改 F8 唯讀 Verify 投影，不換 A 的正式計畫 | 聚焦 117／117、全案 11,003／11,003；複審 SHA-256 FD51081D29DD8DCB60EB2F67D191464917C44CB6BCCED00A853865B27CAC2051 | 放行離線合併；FS 結構完成後讀回；F3 配發前不寫資料，沒有實機通過宣稱 |
