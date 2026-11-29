@@ -1,7 +1,7 @@
 # FS 結構分層與三組織佈署
-更新：2026-11-29 00:58 Asia/Taipei (UTC+08:00)
+更新：2026-11-29 14:48 Asia/Taipei (UTC+08:00)
 本包原始起點：`601d5056825eec30299432c054e867deb1e6b790`；歷史同步基線：`2da59fac62aab177a05efcba07132b69616b4243`（2026-11-26）；2026-11-28 15:50修正起點：`36d4c49724fe90b522304048d3bec051ea710134`；本輪程式原提交 `2e6de8d0e14bc5a3d86423cc33104ef08db5519c`（重基線後 `c4cf53a63`）；當時整合基線 `e2eac3c38587469c9a250362493b2ba3908e102c`；重基線報告提交 `1bfe1a23e945118cd38dc578247a6f16ad087115`。原程式與先前修正提交：`64679a87f`、`9af227811`、`bd22905fc`。
-狀態：進行中（FS實機尚未完成）。goodshepherd20特別第3次apply及verify已成功，額度已消耗，不重送；construction初次apply於2026-11-28 23:16被完整護欄拒絕，獨立published verify通過不等於apply成功；association未apply。現已取得專案Claude architect對既有決策的條件式解釋，891節點逐項歸屬及construction修正後重試0/2已核，正在RED→GREEN與守門；尚無新SDK寫入。
+狀態：自動測試通過（實機待補）。三組織結構唯讀 Live3P 3/3，結構專用新 plan 均零操作、零待索引、無 UI。好牧人匯出成功。好管家匯入修正後第 1 次於發布守門拒絕，待發布差異僅為既有檢視的 layoutxml。前後 verify 均為 0。結構專用 apply／verify 待完成，FS 尚未結案。
 本輪新增元件修正起點：`5b939764d0e36b6d12a772d7013c6a9ee996bbb2`；下表為逐項驗收追溯，當前實機事實以本段及各日期的後補證據為準。
 
 ## 驗收狀態
@@ -15,8 +15,8 @@
 | 公開 UI plan／apply／verify、指紋、定向發布 | 已接真正 SDK savedquery、平台 UI 方案、正式 ID／XML hash ledger；UI 精確組織配對30/30。已／未發布定義必須比較，不能將 RetrieveUnpublishedMultiple 的所有 ID 視為待發布。完整來源／續頁及 fixture 已納入最終 Deployment 1,855 項離線測試；實機待補 |
 | UI ZIP 有界生命週期及 D26 | 匯入配置前16MiB、最多128成員、單成員8MiB、累計解壓及輸出含中央目錄16MiB；保留account／contact表單剝除。離線正反例及最終回歸已通過；真正匯出入實機待補 |
 | quiesce Step 3b | 2026-11-28 08:47 Asia/Taipei (UTC+08:00)依02A §2.6各項一次讀回；待處理流程執行個體0、候選Workflow 0、未分類Plugin 0。H1依停用政策結案；211個信箱仍有個別未確認不投遞，依§2.6記錄且不阻擋FS。goodshepherdback基線一致SHA-256 `227FA949B78311F0A7A32019E65C5D36AED9C63A695A24F56C2513F074B7B91C`；讀回證據SHA-256 `9D23E42C1807EE2BD8124C9F2D6C073802E9CDA48BF5168A143090832AC9FFA0`；零D365寫入。|
-| 三組織 plan→受審→apply→verify | 完整 plan 修正後重試 1/2 全數成功：goodshepherd20 164、construction／association 各 216 項；各另有平台 UI changes=3。單排序／雙排序同型故障差分與 RED→GREEN 證據見末段；apply、verify、UI 匯出入仍未執行。|
-| 真 Live3P FS、UI export／import | 已新增Category=Live3P、WP=FS真正唯讀驗收；目前僅編譯／列出，尚未執行。部署及quiesce完成前不跑；真正UI匯出入與已發布SDK讀回仍待補 |
+| 三組織 plan→受審→apply→verify | 原結構作業已有證據。goodshepherd20 特別第 3 次 apply／verify 成功，construction 修正後第 1 次 apply／verify 成功，association 首次 apply 的索引稍後由唯讀 verify 確認全部 Active。依 02A §12 準備的三份新結構計畫皆零操作。專用 apply／verify 待完成。 |
+| 真 Live3P FS、UI export／import | 原 WP=FS 未通過。WP=FSStructure 唯讀三組織 3/3。三組織 UI 外殼 apply／verify 成功，好牧人匯出成功，好管家匯入停在發布守門。 |
 
 ## 盤點失敗與未完成項目
 
@@ -540,3 +540,10 @@ FS無手機步驟；手機畫面集中M1。目前進度頁目視亦待補：先�
 - 明確12新表owner：OrganizationOwned＝new_linechannel、new_outboundtask（兩核心沿用legacy引擎預設）、new_channelslot、new_slotallocationlock、new_slotrequest、new_sendrecord、new_auditentry、new_testinvite（後六依01第33行）；UserOwned＝new_localizedtext、new_role、new_rolepermission、new_roleassignment。goodshepherd20另有精確兩筆既有retained例外，不屬association新表。歷史報告「其他新租戶表仍UserOwned」措辭過度概括，以本清冊補正，原始審查不改寫。D17不豁免應用層A/B隔離，也不把OrgOwned本身當成已洩漏證據。
 - 首審逐項讀274 operations、18 lookup及三plan；複審逐段核對01核心／FS／F8、00 D17與實際SSOT／legacy fallback，不重審已讀全部operations。兩審未連實機、未核鎖／備份／首寫baseline，由主代理實做。01第33行未逐表列核心三表是非阻擋文件清楚度觀察，記之後再說，不改owner。
 - WinRM本次先確認D365APP01，再唯讀重算三份備份的大小與SHA，全同原已CHECKSUM／VERIFYONLY備份，session finally已釋放；log SHA `EA133D39BB2B113BF7743EFEC1336405247642216F5C9E056AD663A8D12DF817`。construction仍修正後apply0/2，association首次未送；持D365鎖後才執行，首寫完整baseline由受審引擎持久化，失敗不自動rollback、不重送。
+
+### 2026-11-29 14:48 Asia/Taipei (UTC+08:00) 結構驗收與好管家未發布檢視
+
+- 三份結構專用計畫由已審的 `abb27fc7` 分層清冊只移除 `views` 後重新產生，三個測試組織全為零結構操作、零待索引、無 UI。計畫收據 SHA-256 `43042BE18F0A1F71DEC69B9D33913A260C31C16311039ED6AAEEB504880DB2F1`。
+- `Category=Live3P&WP=FSStructure` 的實機唯讀驗收 3/3，三個組織各在三分鐘內完成。驗收核對正式組織 ID、結構雜湊、零結構差異、Active 索引及兩個非教會組織的實體隔離。舊基線全程離線核對。紀錄 SHA-256 `C2F5B2939FF84394BD6CF8E8544815506F7F2596D017FC0290CC7D06EDFFD04F`。
+- `1c8939ea` 已推送。好管家的修正後匯入第 1 次到達發布守門後遭拒，前後 verify 與控制匯出成功，D365 鎖已釋放。收據 SHA-256 `7BBBF3721A28344EBC602B6D215C09D2393308B020ECB4C348E67301D82CE190`。唯讀驗證只找到 `40684fa5-3eeb-f111-8ccf-00155d007916` 的 `layoutxml` 有待發布差異，FetchXML 相同。排版診斷 SHA-256 `56C9BD54CEB41D3EE3085770D5271C42D7E9449A7CEE36CB4CE69E5DD7CDFBAB`。
+- 好管家控制匯出的 `solution.xml` 唯一根元件為 `new_linechannel` 外殼（behavior=2），正式檢視列於 `customizations.xml` 巢狀清單。發布前仍須確認未發布排版差異的性質及完整授權範圍。依 11 月 29 日 12:00 決策，11 月 30 日 00:00 前畫面仍未通過時，執行 02A §12 結構專用流程。

@@ -62,6 +62,19 @@ public sealed class UiPendingDiagnosticProbeTests
         Assert.DoesNotContain("SECRET", line, StringComparison.Ordinal);
     }
 
+    /// <summary>當且僅當 LayoutXML 改變時另回報其解析等值，不得誤以相同 FetchXML 宣稱兩版排版等值。</summary>
+    [Fact]
+    public void Describe_LayoutOnlyChange_ReportsLayoutEqualitySeparately()
+    {
+        var before = Row() with { Type = "savedquery", FetchXml = "<fetch/>", LayoutXml = "<grid width='1'/>" };
+        var after = before with { LayoutXml = "<grid width='2'/>", Hash = "changed" };
+        var line = Assert.Single(UiPendingDiagnosticProbe.Describe(Scope([before], [after]), ["account"]));
+        Assert.Contains("fields=layoutxml", line, StringComparison.Ordinal);
+        Assert.Contains("layoutParsedEqual=False", line, StringComparison.Ordinal);
+        Assert.Contains("layoutStructure kind=attributes element=grid attributes=width", line, StringComparison.Ordinal);
+        Assert.DoesNotContain("width='", line, StringComparison.Ordinal);
+    }
+
     /// <summary>內容相同的完整兩來源不得誤列差異；不接受僅因未發布查詢回傳就當作 pending。</summary>
     [Fact]
     public void Describe_EqualSources_ReturnsEmpty()

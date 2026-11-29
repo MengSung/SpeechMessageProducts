@@ -9,7 +9,9 @@
 UI changes 全為零；另以正式 SavedQueryId 讀回已發布 XML、啟用狀態及實體 metadata，
 由各組織正式主鍵與 ObjectTypeCode 產生期望，再比較排除組織專屬物件代碼後的平台邏輯。
 construction、association 另盤點包含未發布候選的真實 entity metadata，拒絕四張教會專屬表。
-信任邊界與隔離：只接受程式內固定的三個 test 名稱，不以參數、環境變數或測試替身擴權。
+依 02A §12 另設 WP=FSStructure，逐組織核對核定結構快照的雜湊與已發布狀態。
+每案維持三分鐘取消及獨立租約。只驗固定組織 ID、零結構差異及 Active 索引，並保留教會實體檢查。
+信任邊界與隔離：只接受程式內固定的三個 test 名稱，不以參數、環境變數或測試替身改變伺服器組織授權。WP=FSStructure 的環境變數只指定離線結構快照根目錄，載入後必須通過固定 schema hash 與 legacy bytes hash，不能改變實機組織或寫入路徑。
 goodshepherdback 僅作本機檔案 hash 檢查，永不建立其連線；SDK 能力轉接器拒絕所有寫入、
 業務實體查詢及未列出的訊息，不讀 Channel 紀錄、token、個資或付款資料。
 擁有權與生命週期：單一案例擁有三分鐘取消來源、User Secrets 組態與本機安全診斷 owner；
@@ -48,7 +50,6 @@ namespace SpeechMessage.Dynamics.Deployment.Tests.Organizations;
 /// 發現測試時沒有組態、網路或檔案寫入副作用，執行時缺少依賴則必須失敗。
 /// </summary>
 [Trait("Category", "Live3P")]
-[Trait("WP", "FS")]
 public sealed class ThreeProductSchemaLiveTests
 {
     /// <summary>整案內部取消與單次 SDK 傳輸的固定上限；同步呼叫返回後才允許釋放租約。</summary>
@@ -61,6 +62,7 @@ public sealed class ThreeProductSchemaLiveTests
     /// </summary>
     /// <returns>僅於三個組織全部符合且所有租約／組態／診斷 owner 已排空後完成。</returns>
     [Fact]
+    [Trait("WP", "FS")]
     public async Task ThreeProducts_PublishedSchemaAndPlatformViews_MatchApprovedLayers()
     {
         var directory = Path.Combine(System.AppContext.BaseDirectory, "artifacts", "Live3P", "FS", Guid.NewGuid().ToString("N"));
@@ -148,6 +150,66 @@ public sealed class ThreeProductSchemaLiveTests
         if (failure is not null)
             throw new InvalidOperationException("FS Live3P failed at " + stage + " (" + failure.GetType().Name
                 + "); sensitive details suppressed.");
+    }
+
+    /// <summary>
+    /// 02A §12 結構驗收。將各組織分成獨立測試，維持每案的取消與傳輸上限。
+    /// 快照根只決定要比對的純資料，組織由固定白名單與正式 ID 決定。
+    /// </summary>
+    /// <param name="organization">1.3 核定的固定測試組織。</param>
+    /// <param name="organizationId">受審結構計畫的正式組織 ID。</param>
+    /// <param name="schemaHash">受審計畫中剔除畫面項目後的完整結構指紋。</param>
+    /// <returns>完成本組織讀回並釋放已入場的所有同步 SDK 資源後返回。</returns>
+    [Theory]
+    [Trait("WP", "FSStructure")]
+    [InlineData("goodshepherd20", "ec4d281b-bbe7-f111-8cce-00155d007916", "525CB55D82B0863F3E5D31AC284A1AEA047C54CCB0EE112702C7C13180318630")]
+    [InlineData("construction", "9fec0fec-d8e7-f111-8cce-00155d007916", "956626D1BED1797674ED9BDE1396CA2561649FD52BB4D09598A8924D3DFDC107")]
+    [InlineData("association", "8b55234c-f7e7-f111-8cce-00155d007916", "956626D1BED1797674ED9BDE1396CA2561649FD52BB4D09598A8924D3DFDC107")]
+    public async Task PublishedStructureOnly_MatchesApprovedSnapshot(string organization, string organizationId, string schemaHash)
+    {
+        var common = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage");
+        var directory = Path.Combine(common, "evidence", "FS-structure-live", Guid.NewGuid().ToString("N"));
+        await using var diagnostics = new ExceptionDiagnostics(Path.Combine(directory, "Logs"),
+            outputOptions: new ExceptionOutputOptions(writeExceptionLog: true, sendLine: false));
+        var stage = "snapshot";
+        try
+        {
+            using var timeout = new CancellationTokenSource(LiveTimeout);
+            var ct = timeout.Token;
+            var root = Environment.GetEnvironmentVariable("SPEECHMESSAGE_FS_STRUCTURE_ROOT");
+            Require(root is not null && Path.IsPathFullyQualified(root));
+            var definition = SchemaFiles.LoadForOrganization(root!, organization);
+            Require(definition.Views.Count == 0 && SchemaFiles.Hash(definition) == schemaHash);
+            CheckLegacySchemaOffline(root!, ct);
+
+            stage = "identity";
+            var catalog = OrganizationCatalog.LoadDefault();
+            var target = catalog.GetTest(organization);
+            Require(ProductionGuard.Authorize(["verify", "--org", organization], catalog, null, ct).Organization == target);
+            var configuration = DeploymentConfiguration.Create(typeof(UserSecretsOrganizationConnector).Assembly);
+            using var configurationOwner = (IDisposable)configuration;
+            using var lease = new UserSecretsOrganizationConnector(configuration).Connect(target.Name);
+            Require(lease.Service is OnPremiseClient);
+            ((OnPremiseClient)lease.Service).Timeout = LiveTimeout;
+            var service = new ReadOnlySchemaService(lease.Service, ct);
+            ProductionGuard.VerifyServer(service, target, ct);
+
+            stage = "published-structure";
+            var plan = new SchemaDeploymentEngine(service, directory, TimeProvider.System, target, catalog)
+                .Verify(definition, ct);
+            Require(plan.Organization == organization && plan.OrganizationId == Guid.Parse(organizationId)
+                && plan.SchemaHash == schemaHash && plan.Operations.Count == 0 && plan.PendingKeys.Count == 0
+                && plan.Ui is null);
+            stage = "church-entity-isolation";
+            if (organization is "construction" or "association") CheckNoChurchEntities(service, ct);
+            ct.ThrowIfCancellationRequested();
+        }
+        catch (Exception exception)
+        {
+            _ = diagnostics.Report(exception, "ThreeProductSchemaLiveTests.FSStructure", notify: false);
+            throw new InvalidOperationException("FS structure Live3P failed at " + stage + " (" +
+                exception.GetType().Name + "); sensitive details suppressed.");
+        }
     }
 
     /// <summary>

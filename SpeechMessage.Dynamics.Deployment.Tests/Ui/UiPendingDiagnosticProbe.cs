@@ -2,7 +2,8 @@
 檔案整體說明
 目的與定位：FS 套用前的唯讀 UI 差異診斷投影，只供測試工具使用，不參與產品發布決策。
 主要流程：借入正式 reader 完成的兩來源 scope 及本次 schema 實體白名單，先驗完整身份，
-再將有差異的元件轉成固定格式；輸出正式管理 ID、白名單類型／實體、差異欄名及 XML 空值／等值布林。
+再將有差異的元件轉成固定格式，輸出正式管理 ID、白名單類型／實體、差異欄名及 XML 空值／等值布林。
+檢視排版差異另行比較 LayoutXML，讓定位結果與 FetchXML 各自的解析等值相符。
 保密與隔離：不輸出表單／FetchXML／LayoutXML／顯示名稱或其內容，也不輸出任何秘密與業務值。
 SDK fault 僅回傳數字錯碼與固定關鍵字的存在布林，原始 Message／InnerFault／TraceText 不得輸出。
 候選字串只活到單次呼叫結束，沒有 SDK、連線、writer、全域快取、檔案或背景工作所有權。
@@ -108,10 +109,15 @@ internal static class UiPendingDiagnosticProbe
             if (old.State != row.State) fields.Add("state");
             if (old.Managed != row.Managed) fields.Add("ismanaged");
             if (old.FetchXml != row.FetchXml) fields.Add(row.Type == "systemform" ? "formxml" : "fetchxml");
-            if (old.LayoutXml != row.LayoutXml) fields.Add("layoutxml");
+            var layoutChanged = old.LayoutXml != row.LayoutXml;
+            if (layoutChanged) fields.Add("layoutxml");
             if (fields.Count == 0) fields.Add("hash");
+            var layoutShape = layoutChanged
+                ? " " + DescribeXmlShape(old.LayoutXml, row.LayoutXml, layout: true)
+                    + " layoutStructure " + DescribeXmlStructure(old.LayoutXml, row.LayoutXml)
+                : "";
             result.Add($"FS-PENDING type={row.Type} entity={row.Entity} id={row.Id:D} fields={string.Join(",", fields)} " +
-                DescribeXmlShape(old.FetchXml, row.FetchXml));
+                DescribeXmlShape(old.FetchXml, row.FetchXml) + layoutShape);
         }
         return result.AsReadOnly();
     }
@@ -119,8 +125,9 @@ internal static class UiPendingDiagnosticProbe
     /// <summary>只回報兩份 XML 的空值／解析／等值布林，不輸出內容；不改正式 pending 決策。</summary>
     /// <param name="before">已發布 XML，只活到本次有界解析結束。</param>
     /// <param name="after">未發布 XML，不從中解析或載入外部資源。</param>
+    /// <param name="layout">是否加上固定的排版診斷欄名前綴。</param>
     /// <returns>固定欄名與布林，不能作為發布授權。</returns>
-    internal static string DescribeXmlShape(string before, string after)
+    internal static string DescribeXmlShape(string before, string after, bool layout = false)
     {
         var equal = false;
         if (before.Length is > 0 and <= 1_048_576 && after.Length is > 0 and <= 1_048_576)
@@ -143,7 +150,9 @@ internal static class UiPendingDiagnosticProbe
                 // 非法 XML 是這個觀察器預期要辨識的輸入；只回報不可證實等值，不放行或輸出錯誤本文。
             }
         }
-        return $"publishedEmpty={before.Length == 0} unpublishedEmpty={after.Length == 0} parsedEqual={equal}";
+        return layout
+            ? $"layoutPublishedEmpty={before.Length == 0} layoutUnpublishedEmpty={after.Length == 0} layoutParsedEqual={equal}"
+            : $"publishedEmpty={before.Length == 0} unpublishedEmpty={after.Length == 0} parsedEqual={equal}";
     }
 
     /// <summary>只列第一個結構差異的固定類別與白名單欄名，不輸出任意節點名／屬性值。</summary>
@@ -187,11 +196,12 @@ internal static class UiPendingDiagnosticProbe
                 if (attributes.Length != 0)
                 {
                     var element = old.Name.NamespaceName.Length == 0 &&
-                        old.Name.LocalName is "form" or "control" or "cell" or "tab" or "row" or "section" or "label"
+                        old.Name.LocalName is "form" or "control" or "cell" or "tab" or "row" or "section" or "label" or "grid"
                         ? old.Name.LocalName : "other";
                     var names = attributes.Select(name => name.NamespaceName.Length == 0 &&
                         name.LocalName is "id" or "name" or "classid" or "controlid" or "datafieldname" or "value"
-                            or "languagecode" or "visible" or "type" or "uniqueid"
+                            or "languagecode" or "visible" or "type" or "uniqueid" or "object" or "jump" or "icon"
+                            or "width" or "select" or "preview"
                         ? name.LocalName : "other").Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
                     return $"kind=attributes element={element} attributes={string.Join(",", names)}";
                 }
