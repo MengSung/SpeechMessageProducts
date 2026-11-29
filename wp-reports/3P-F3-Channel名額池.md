@@ -317,3 +317,9 @@ F3 兩個提交已正常重放於整合基線 `acf46fa5` 之上，90 衝突只�
 - 唯讀確認 D365APP01 的 Microsoft 簽章 ObjectModel 版本為 9.1.49.24119，在本機比對組件更新流程。部署 CLI 只送 version、content 與既有正式 ID。服務端更新校驗仍會進到 RetrieveExistingPluginAssembly，用 AddAllColumns 讀現有組件。另核對服務端的組件描述查詢會在特定 SKU 與加密啟用條件下納入 password。唯讀收據 SHA-256 `734F939BDF25AD5E1EF2BE86529850FFEAED5CEBF59C737C8497490E18E153D1`。
 - SQL 查詢投影若含加密屬性，服務端以當次組織 ID 取開啟加密所需的設定，缺該設定時會拋出 0x8004852E。這與既有好牧人組件更新故障及加密未啟用的讀回一致。前次沒有伺服器堆疊，無法確認是哪個欄位觸發。維護者需依核定測試組織的原加密金鑰回復程序處理，回復後先用既有唯讀入口核對加密狀態，再重產組件更新計畫及回復匯出。[Microsoft D365 9.1 匯入組織](https://learn.microsoft.com/en-us/dynamics365/customerengagement/on-premises/deploy/import-an-organization?view=op-9-1)
 - 本輪無組織連線、實機寫入、金鑰讀取、配發或 LINE 呼叫。好管家 b101 的當次欄位仍待證據，最後一次修正後重試保留。依 02A §10.3 沿用 a0c613d3c 的程式守門。2026-11-30 02:42 Asia/Taipei (UTC+08:00) Release SHA-256 B7394730BA99898137854747408958CD52436B4E374453A42A97DDA636E306E3，一般 11,102/11,102，SHA-256 AEF11F9C5A585BE1A690E0AAFE229869A59FD4D4F39C28D0E9D82F63FEF77974。
+
+### 2026-11-30 07:44 Asia/Taipei (UTC+08:00)｜F3 測試站 Channel 組態唯讀複查
+
+- 核對 D365APP01 的專用 GoodShepherd2Test 站台及 IIS 集區。現行版 `20261128T173333Z-a2cac32a89924d38805e40086062cb3f` 的網站發行設定及 web.config 皆未配置 Channel 組織或加密鍵，該版的專用 User Secrets 檔也不存在。集區僅有兩個既有 CRM 設定，未設定專用 APPDATA 或 Channel 組態。唯讀收據 SHA-256 `A6B02FF34E07B9B9B2484E5638D2531C27F02DE8010D461535E09FA6585A24F5`、`06FC0AED79EB99C21BA655A875AEF8D141F3AB49CFF66A2B92205F428182D413`。
+- 公開測試端點 live 200、ready 503，唯一失敗為 `channels`。本輪只查設定欄位是否存在，沒有讀取秘密值、變更站台、寫入組織或呼叫 LINE。待 F3 配發確認後，依 F2 既有專用組態部署流程處理，並在固定站台 ready 200 後分別執行 T01 與 T02 Webhook 驗收。好管家最後一次修正後重試仍保留。
+- 本次只有文件差異。依 02A §10.3 沿用 fa54ea37b 同程式樹已通過的 2026-11-30 06:30 Asia/Taipei (UTC+08:00) 全方案守門。Release 66 警告、0 錯誤，SHA-256 `98A3029DB71C441EF14FD2C6F5589FC46A67C782C1D06A17588F941A81164806`。一般 11,106/11,106，SHA-256 `524C79D5400D3F3237CC18F74410C300789D4B903CE800E5C7282C49E289643F`。
