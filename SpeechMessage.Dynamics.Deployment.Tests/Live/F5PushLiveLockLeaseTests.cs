@@ -1,12 +1,12 @@
 /*
 檔案整體說明
-目的與定位：保護 F5 Live 入口的 D365／LINE 雙鎖前置及讀取 handle 生命週期，全部案例都是離線故障測試。
+目的與定位：保護 F5 Live 入口的 D365／SQL／LINE 三鎖前置及讀取 handle 生命週期，全部案例都是離線故障測試。
 主要功能與流程：以每案唯一暫存目錄的合成 owner 文字測試錯線、錯包、缺鎖、重複欄位、大小及編碼拒絕，
 再以作業系統的獨占開檔驗證成功時不可替換、部分取得失敗立即排空、重複 Dispose 安全且不改寫或刪除鎖。
 信任與隔離：不讀 ProgramData 的真實鎖、User Secrets、D365 或 LINE；不同案例只操作自身正式暫存路徑，
 測試不以租約取代服務端組織／產品核對，亦不能用通過宣稱 F5 實機推播或 FS 寫入已獲准。
 資源與失敗：Fixture 唯一擁有暫存目錄，所有 stream 以 using 關閉後才刪自己的檔案；沒有背景 task 或共享可變狀態。
-決定性斷言：持租約期間獨占開檔必須失敗，成功或失敗排空後均可獨占重開，兩個原始檔案位元組保持相同。
+決定性斷言：持租約期間獨占開檔必須失敗，成功或失敗排空後均可獨占重開，三個原始檔案位元組保持相同。
 */
 using System;
 using System.IO;
@@ -15,7 +15,7 @@ using Xunit;
 
 namespace SpeechMessage.Dynamics.Deployment.Tests.Live;
 
-/// <summary>只消費區域暫存依賴的 F5 雙鎖契約，不帶 Live3P 分類，故一般守門一定執行。</summary>
+/// <summary>只消費區域暫存依賴的 F5 三鎖契約，不帶 Live3P 分類，故一般守門一定執行。</summary>
 [Trait("Category", "Offline")]
 [Trait("WP", "F5")]
 public sealed class F5PushLiveLockLeaseTests
@@ -59,37 +59,41 @@ public sealed class F5PushLiveLockLeaseTests
     public void Owner_Oversized_Refused() =>
         Assert.Throws<InvalidDataException>(() => F5PushLiveLockLease.RequireOwner(new string(' ', 4097) + "lane=A wp=F5"));
 
-    /// <summary>成功期間兩把鎖都不可獨占開啟；Dispose 後可重開且檔案原樣保留，證明租約不擁有刪鎖權。</summary>
+    /// <summary>成功期間三把鎖都不可獨占開啟；Dispose 後可重開且檔案原樣保留，證明租約不擁有刪鎖權。</summary>
     [Fact]
-    public void Lease_HoldsBothHandles_AndDisposesWithoutChangingLocks()
+    public void Lease_HoldsAllThreeHandles_AndDisposesWithoutChangingLocks()
     {
         using var fixture = new LockFixture();
         var original = File.ReadAllBytes(fixture.D365Path);
         using (var lease = F5PushLiveLockLease.AcquireFromDirectory(fixture.Directory))
         {
             LockFixture.RequireHeld(fixture.D365Path);
+            LockFixture.RequireHeld(fixture.SqlPath);
             LockFixture.RequireHeld(fixture.LinePath);
             lease.Dispose();
             lease.Dispose();
         }
         LockFixture.RequireReleased(fixture.D365Path);
+        LockFixture.RequireReleased(fixture.SqlPath);
         LockFixture.RequireReleased(fixture.LinePath);
         Assert.Equal(original, File.ReadAllBytes(fixture.D365Path));
+        Assert.Equal(original, File.ReadAllBytes(fixture.SqlPath));
         Assert.Equal(original, File.ReadAllBytes(fixture.LinePath));
     }
 
-    /// <summary>第二鎖錯 owner 時，第一鎖必須在例外返回前關閉；對方 SQL 鎖不參與核對或持有。</summary>
+    /// <summary>最後一把 LINE 鎖錯 owner 時，D365、SQL 必須在例外返回前關閉。</summary>
     [Fact]
-    public void Lease_SecondOwnerWrong_DrainsFirstHandle()
+    public void Lease_LastOwnerWrong_DrainsEarlierHandles()
     {
         using var fixture = new LockFixture();
         File.WriteAllText(fixture.LinePath, "lane=B wp=F5 " + Start, new UTF8Encoding(false));
         Assert.Throws<InvalidDataException>(() => F5PushLiveLockLease.AcquireFromDirectory(fixture.Directory));
         LockFixture.RequireReleased(fixture.D365Path);
+        LockFixture.RequireReleased(fixture.SqlPath);
         LockFixture.RequireReleased(fixture.LinePath);
     }
 
-    /// <summary>第二把新鎖缺少時必須拒絕並釋放第一把，不能把單把 D365 鎖當成推播完整授權。</summary>
+    /// <summary>缺 LINE 鎖時拒絕並釋放先前兩個 handle，避免在清理前保留資源。</summary>
     [Fact]
     public void Lease_MissingLineLock_RefusedAndDrained()
     {
@@ -97,6 +101,29 @@ public sealed class F5PushLiveLockLeaseTests
         File.Delete(fixture.LinePath);
         Assert.Throws<FileNotFoundException>(() => F5PushLiveLockLease.AcquireFromDirectory(fixture.Directory));
         LockFixture.RequireReleased(fixture.D365Path);
+        LockFixture.RequireReleased(fixture.SqlPath);
+    }
+
+    /// <summary>F12 清理會使用 SQL 門檻；缺少 SQL 或持有者不符時，禁止開始 F5 並釋放 D365。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Lease_MissingOrForeignSqlLock_RefusedAndDrained(bool foreignOwner)
+    {
+        using var fixture = new LockFixture();
+        if (foreignOwner)
+        {
+            File.WriteAllText(fixture.SqlPath, "lane=B wp=F5 " + Start, new UTF8Encoding(false));
+            Assert.Throws<InvalidDataException>(() => { using var lease = F5PushLiveLockLease.AcquireFromDirectory(fixture.Directory); });
+            LockFixture.RequireReleased(fixture.SqlPath);
+        }
+        else
+        {
+            File.Delete(fixture.SqlPath);
+            Assert.Throws<FileNotFoundException>(() => { using var lease = F5PushLiveLockLease.AcquireFromDirectory(fixture.Directory); });
+        }
+        LockFixture.RequireReleased(fixture.D365Path);
+        LockFixture.RequireReleased(fixture.LinePath);
     }
 
     /// <summary>過渡期舊單鎖尚存在時仍視同 D365 被持有；即使新鎖也齊全，亦不能跳過過渡互斥規則。</summary>
@@ -109,6 +136,7 @@ public sealed class F5PushLiveLockLeaseTests
         if (!keepNewLocks)
         {
             File.Delete(fixture.D365Path);
+            File.Delete(fixture.SqlPath);
             File.Delete(fixture.LinePath);
         }
         File.WriteAllText(Path.Combine(fixture.Directory, "test-env.lock"), "lane=A wp=F5", new UTF8Encoding(false));
@@ -116,11 +144,12 @@ public sealed class F5PushLiveLockLeaseTests
         if (keepNewLocks)
         {
             LockFixture.RequireReleased(fixture.D365Path);
+            LockFixture.RequireReleased(fixture.SqlPath);
             LockFixture.RequireReleased(fixture.LinePath);
         }
     }
 
-    /// <summary>空檔及大於四 KiB 的第二鎖在讀本文之前拒絕，避免 unbounded ReadToEnd 並證明故障排空。</summary>
+    /// <summary>空檔及大於四 KiB 的 LINE 鎖在讀本文之前拒絕，避免 unbounded ReadToEnd 並證明故障排空。</summary>
     [Theory]
     [InlineData(0)]
     [InlineData(4097)]
@@ -130,6 +159,7 @@ public sealed class F5PushLiveLockLeaseTests
         File.WriteAllBytes(fixture.LinePath, new byte[length]);
         Assert.Throws<InvalidDataException>(() => F5PushLiveLockLease.AcquireFromDirectory(fixture.Directory));
         LockFixture.RequireReleased(fixture.D365Path);
+        LockFixture.RequireReleased(fixture.SqlPath);
         LockFixture.RequireReleased(fixture.LinePath);
     }
 
@@ -141,25 +171,26 @@ public sealed class F5PushLiveLockLeaseTests
         File.WriteAllBytes(fixture.LinePath, new byte[] { 0xff, 0xfe });
         Assert.Throws<DecoderFallbackException>(() => F5PushLiveLockLease.AcquireFromDirectory(fixture.Directory));
         LockFixture.RequireReleased(fixture.D365Path);
+        LockFixture.RequireReleased(fixture.SqlPath);
         LockFixture.RequireReleased(fixture.LinePath);
     }
 
-    /// <summary>保留 PowerShell 舊版 UTF-8 BOM 相容，但完全不需要 SQL 鎖，避免擴大 F5 的資源序列。</summary>
+    /// <summary>有 SQL 鎖時仍接受舊版 PowerShell 的單一 UTF-8 BOM，三把鎖均由同一租約排空。</summary>
     [Fact]
-    public void Lease_Utf8BomAccepted_WithoutSqlLock()
+    public void Lease_Utf8BomAccepted()
     {
         using var fixture = new LockFixture();
         File.WriteAllText(fixture.LinePath, "lane=A wp=F5 " + Start, new UTF8Encoding(true));
         using var lease = F5PushLiveLockLease.AcquireFromDirectory(fixture.Directory);
         LockFixture.RequireHeld(fixture.D365Path);
+        LockFixture.RequireHeld(fixture.SqlPath);
         LockFixture.RequireHeld(fixture.LinePath);
-        Assert.False(File.Exists(Path.Combine(fixture.Directory, "test-env-sql.lock")));
     }
 
     /// <summary>每案唯一擁有者；路徑由測試自己產生，只在所有租約已排空後精確刪除該目錄。</summary>
     private sealed class LockFixture : IDisposable
     {
-        /// <summary>新建兩個合成鎖，不接觸外部鎖；建構完成後只由此 fixture 負責刪除。</summary>
+        /// <summary>新建三個合成鎖，不接觸外部鎖；建構完成後只由此 fixture 負責刪除。</summary>
         internal LockFixture()
         {
             Directory = Path.Combine(Path.GetTempPath(), "f5-lock-" + Guid.NewGuid().ToString("N"));
@@ -167,6 +198,7 @@ public sealed class F5PushLiveLockLeaseTests
             try
             {
                 File.WriteAllText(D365Path, "lane=A wp=F5 " + Start + "\r\n", new UTF8Encoding(false));
+                File.WriteAllText(SqlPath, "lane=A wp=F5 " + Start + "\r\n", new UTF8Encoding(false));
                 File.WriteAllText(LinePath, "lane=A wp=F5 " + Start + "\r\n", new UTF8Encoding(false));
             }
             catch
@@ -180,7 +212,9 @@ public sealed class F5PushLiveLockLeaseTests
         internal string Directory { get; }
         /// <summary>先取得的 D365／IIS 資源鎖。</summary>
         internal string D365Path => Path.Combine(Directory, "test-env-d365.lock");
-        /// <summary>後取得的 LINE 資源鎖，不包含 SQL。</summary>
+        /// <summary>F12 在 D365 之後且 LINE 之前驗證的 SQL 資源鎖。</summary>
+        internal string SqlPath => Path.Combine(Directory, "test-env-sql.lock");
+        /// <summary>最後取得的 LINE 資源鎖。</summary>
         internal string LinePath => Path.Combine(Directory, "test-env-line.lock");
 
         /// <summary>由 OS 獨占開檔驗證被測租約仍持有讀取 handle，不依賴實作計數器。</summary>

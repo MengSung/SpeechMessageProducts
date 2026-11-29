@@ -61,14 +61,16 @@
 租戶filter而回外租戶列。用501人讓最後缺列跨過500批界線，並以mutation確認移除完整
 名單數量或Active守門時案例真的失敗；測後恢復原production位元組，不保留任何弱化版本。
 
-## F5 Live入口離線前置（尚非完整實機入口）
+## F5 Live 入口與離線前置
 
-- `F5PushLiveLockLease`只持D365→LINE兩把外部鎖的讀取handle；精確lane=A／wp=F5及round-trip start，四KiB上限、嚴格UTF8、單BOM，舊單鎖仍存在就拒絕。不得以SQL鎖取代、不建立或刪除他人鎖。所有工作實際排空後才反序Dispose。
+- `F5PushLiveLockLease` 依 D365、SQL、LINE 的順序各持外部鎖的唯讀 handle。F12 清理會使用 SQL 宮格預算，必須在載入設定之前完成三把鎖的 owner 驗證。每個鎖仍要求精確 lane=A／wp=F5、round-trip start、四 KiB、嚴格 UTF-8、至多一個 BOM，並拒絕舊單鎖。實際排空後才反序 Dispose；租約沒有改寫或刪除鎖的權限。
 - `F5PushLiveTenantFlag`只供01F5明列的c124合成非測試租戶驗收及恢復；測試組件internal，不是產品管理API。WhoAmI、正式主鍵與本輪完整marker名稱、代碼、兩旗標及RowVersion都驗證後，先由入口owner將純值候選落盤flush，再單欄IfRowVersionMatches。每次SDK讀取必須使用新的ColumnSet，不能共享可變查詢物件。
-- 寫前取消零寫入；已確認寫入後同步驗回，不用晚到caller取消隱藏結果。候選已保存後任何SDK／讀回故障都可能已寫入，不自動重送或以零寫入處理；完整入口須先按本輪ID精確讀回及CAS恢復，才委派F12清理；若提交仍未知，當下舊值或查無資料不是回滾證明，必須保留清冊且不清理。SDK deadline與owner、完整Live入口實際接入flush及清理串接仍待實作／實機，不以這兩個helper的離線測試替代。
+- 寫前取消零寫入；已確認寫入後同步驗回，不用晚到caller取消隱藏結果。候選已保存後任何SDK／讀回故障都可能已寫入，不自動重送或以零寫入處理；完整入口須先按本輪ID精確讀回及CAS恢復，才委派F12清理；若提交仍未知，當下舊值或查無資料不是回滾證明，必須保留清冊且不清理。Live 入口借用短命 SDK，寫前候選先 flush，再執行單欄 CAS 並獨立讀回。普通測試只驗接線及故障邊界，實機另驗。
 
-## F5寫前清冊（已離線驗證，尚待完整入口接入）
+## F5 寫前清冊
 
 F5PushLiveJournal固定repo外根與本輪GUID檔名，CreateNew／WriteThrough，每筆Write與Flush(true)成功後才發布綁定或正式結果；最多256筆、256KiB、每筆4KiB。只接受固定c121／c124、不同正式tenant／record ID、canonical操作鍵、數字Channel與版本、封閉enum；格式不是T01／T02授權。任何append／flush／容量故障永久拒用，工廠失敗關sink且保留原與cleanup例外；Dispose等待inflight、清局部參照但不刪證據。
 
 Windows獨立讀者須FileAccess.Read＋FileShare.ReadWrite以容納既有writer，writer本身仍FileShare.Read阻擋其他寫入及替換，不能放寬writer來修測試。關閉競爭測試必須有sink重疊斷言、真競爭觀測與finally排空，並以移除Dispose鎖mutation證明RED；Task尚未排程的負向快照不足以證明安全。ThreadState僅是測試診斷，產品同步不可依賴它。
+
+F5 Live 入口用 F12 依序建立並清除 c121、c124，只接受核定 T01。c121 需單一 HTTP 200、同正式批次紀錄及一名收件人；c124 切換並讀回旗標後須 HTTP 嘗試零增量，獨立讀回政策拒絕。正式讀回以 canonical batch key 限兩筆，驗完整事件與 RowVersion 才產生條件刪除。兩筆各自確認零殘留才完成；未知結果保留復原證據。測試探索與合成案例不代表已執行實機。
