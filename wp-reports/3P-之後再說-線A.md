@@ -35,3 +35,5 @@
 | 2026-11-30 00:46 Asia/Taipei (UTC+08:00) | F3 | T02 Live3P 的 WP 由測試篩選指定。只選 Category 也會探索此測試，實際執行仍要求線 A F3 的兩把資源鎖、固定測試站就緒及 T02 身分。 | 按報告的 `Category=Live3P&WP=F3Webhook` 執行。若未來調整共用 Live3P 入口，統一核對執行端的選包限制。另有一個合成輪詢案例實際等四秒。 | 單模型 C0／H0，Info，summary SHA-256 511BAD97ECA3D26EA74B91420C902F90843FAA165A90210366915C7D4758C674。 |
 
 | 2026-11-30 01:13 Asia/Taipei (UTC+08:00) | F3 IFD 唯讀診斷 | 單模型觀察到離線密文故障案例只針對 TokenEncrypted；守門也檢查 SecretEncrypted。審查對原始例外落檔的觀察經程式核對，共用診斷只投影程式符號與型別。 | 目錄診斷擴充時可補 SecretEncrypted 的獨立負向案例，保留密文皆不得出現在唯讀結果的限制。 | C0／H0，summary E6D20D25…；無 D365 寫入或 LINE 呼叫。 |
+
+| 2026-11-30 01:46 Asia/Taipei (UTC+08:00) | F5 前置審查 | T01 測試 ID 同時定義於紀錄驗證與可用 Channel 清單，兩處漂移會拒絕。無效 JSON 同樣拒絕，固定錯誤分類與身分不符不同。 | 後續維護時再統一測試 ID 來源及診斷分類。保留錯誤即拒絕、零 profile 查詢的契約。 | 單模型 C0／H0，summary 08B079E5… |
