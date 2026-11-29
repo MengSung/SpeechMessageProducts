@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：處理三產品名額申請單 Create／PreOperation 同步交易，透過正式 allocation 列鎖序列化配發與釋放，不使用 static 應用鎖冒充資料庫保證。
 主要功能與流程：只使用租戶 lookup、操作 choice 與 GUID correlation 作業務輸入。D365 9.1 於 PreOperation 附帶的四個已發布唯讀稽核欄位按固定型別與平台執行身分驗證，保留原值，不參與授權、租戶識別或配發時間；將合法 GUID 正規化為小寫 D 格式並由伺服器產生必填名稱。非租戶回 NotTenant 且不更新業務列。取得唯一部署鎖後重讀租戶、既有申請、帳戶指派及有界完整池，驗正式 ID、替代鍵、容量、狀態一致性及宮格暫存預算；僅登錄音訊科技頻道仍驗本產品與所有既有名額未使用，但不要求池欄位、不加入配發候選；真正產品池保留完整容量與名額驗證。先完成資料寫入才發布 Target 結果。池滿時只為 GoodShepherd2 更新生命週期；最後名額標 Full，安全釋放空名額才恢復 Operating，有宮格則隔離 Cleaning 不重配。
-使用邊界與維護：產品只由不可變組織映射決定；平台 caller 權限 SDK、context、交易僅借用於本次堆疊，不讀秘密、不連 LINE、不建立背景工作。平台交易負責 rollback／解鎖，故障原物件交安全 trace 後重拋。Target 與時間守門另標固定階段，只以保留的類別表示額外欄，未知欄名及資料不出現在 trace。申請單同鍵 Create 仍由資料庫唯一鍵阻止重複，caller 必須精確讀回原單；Plugin 不吞唯一鍵錯誤假稱第二張單建立成功。離線測試不能代替實機鎖與 schema 驗證。
+使用邊界與維護：產品只由不可變組織映射決定；平台 caller 權限 SDK、context、交易僅借用於本次堆疊，不讀秘密、不連 LINE、不建立背景工作。平台交易負責 rollback／解鎖，故障原物件交安全 trace 後重拋。Target 與時間守門另標固定階段，只以保留的類別表示額外欄，最多八筆加一個截斷標記。欄名與欄值不回顯，拒絕條件保持相同。申請單同鍵 Create 仍由資料庫唯一鍵阻止重複，caller 必須精確讀回原單；Plugin 不吞唯一鍵錯誤假稱第二張單建立成功。離線測試不能代替實機鎖與 schema 驗證。
 產品不符時把真正例外交 PoolData 的固定白名單入口，僅將安全診斷封套及 Pending 狀態隨原 Target 提交；即使 trace 不可用仍可由部署 receiver 讀回。非租戶、池滿不產生告警，沙箱不直接通知或建立背景佇列。
 */
 using System;
@@ -26,25 +26,20 @@ public sealed class SlotRequestPlugin : IPlugin
     /// <summary>在鎖後重讀與完整驗證完成以前不發布結果；每筆資料及中間集合只存活本次呼叫。</summary>
     private static void Process(IOrganizationService service, IPluginExecutionContext context, Entity target, string product, ITracingService? trace)
     {
+        var rejected = 0;
         foreach (var attribute in target.Attributes)
-            if (!IsAllowedRequestAttribute(attribute, context.UserId))
+        {
+            if (IsAllowedRequestAttribute(attribute, context.UserId)) continue;
+            // 只多收固定診斷，不接納額外欄位。未知輸入至多產生八筆細節及一筆截斷標記。
+            if (rejected == 8)
             {
-                TraceGuard(trace, attribute.Key switch
-                {
-                    "createdby" => "target-createdby",
-                    "createdon" => "target-createdon",
-                    "modifiedby" => "target-modifiedby",
-                    "modifiedon" => "target-modifiedon",
-                    "ownerid" => "target-owner",
-                    "organizationid" => "target-organization",
-                    "statecode" => "target-state",
-                    "statuscode" => "target-status",
-                    "new_name" => "target-name",
-                    "new_result" => "target-result",
-                    _ => "target-unexpected"
-                });
-                throw PoolData.Error();
+                TraceGuard(trace, "target-rejection-limit");
+                break;
             }
+            TraceGuard(trace, RequestAttributeGuard(attribute.Key));
+            rejected++;
+        }
+        if (rejected != 0) throw PoolData.Error();
         var tenantId = PoolData.Reference(target, "new_tenant", "account", true)!.Id;
         var operation = PoolData.Choice(target, "new_operation");
         if (operation != 100000000 && operation != 100000001) throw PoolData.Error();
@@ -151,6 +146,39 @@ public sealed class SlotRequestPlugin : IPlugin
                 attribute.Value is DateTime auditTime && auditTime >= System.Data.SqlTypes.SqlDateTime.MinValue.Value,
             _ => false
         };
+
+    /// <summary>
+    /// 已知平台、業務與系統投影欄位使用固定分類；其他鍵只記 unknown。
+    /// 鍵與值均不回顯，分類完全獨立於欄位是否允許的判定。
+    /// </summary>
+    private static string RequestAttributeGuard(string key) => key switch
+    {
+        "createdby" => "target-createdby",
+        "createdon" => "target-createdon",
+        "modifiedby" => "target-modifiedby",
+        "modifiedon" => "target-modifiedon",
+        "ownerid" => "target-owner",
+        "organizationid" => "target-organization",
+        "statecode" => "target-state",
+        "statuscode" => "target-status",
+        "new_name" => "target-name",
+        "new_result" => "target-result",
+        "createdonbehalfby" => "target-createdonbehalfby",
+        "modifiedonbehalfby" => "target-modifiedonbehalfby",
+        "versionnumber" => "target-version",
+        "importsequencenumber" => "target-import-sequence",
+        "overriddencreatedon" => "target-overridden-createdon",
+        "timezoneruleversionnumber" => "target-timezone-rule",
+        "utcconversiontimezonecode" => "target-utc-conversion",
+        "new_channel" => "target-channel",
+        "new_slot" => "target-slot",
+        "new_f3diagnostic" or "new_f3diagnosticstate" or "new_f3diagnosticclaim" or "new_f3diagnosticuntil" => "target-diagnostic-output",
+        "createdbyname" or "createdbyyominame" or "createdonbehalfbyname" or "createdonbehalfbyyominame" or
+            "modifiedbyname" or "modifiedbyyominame" or "modifiedonbehalfbyname" or "modifiedonbehalfbyyominame" or
+            "organizationidname" or "statecodename" or "statuscodename" => "target-system-projection",
+        _ => "target-unexpected"
+    };
+
 
     /// <summary>保留時間守門與原例外；只在拒絕時加寫固定階段，正常配發與釋放沒有額外追蹤呼叫。</summary>
     private static DateTime ReadOperationTime(IPluginExecutionContext context, ITracingService? trace)

@@ -5,7 +5,7 @@
 使用邊界與維護：不接受 URL 或任意外掛名稱；不用 LINE 憑據，不調整追蹤開關，不建立帳戶、申請或其他業務記錄。
 只輸出追蹤開關、筆數、固定故障標籤、加密啟用狀態或唯讀欄位中繼資料與步驟執行方式。遠端原文與記錄 ID 只在本次投影內存活。診斷不查金鑰，真正故障交共用本機診斷後才拋安全例外。
 生命週期與驗證：本案唯一擁有部署設定、專用 SDK 租約及短期取消來源。同步讀回後才釋放租約；取消會阻止下一次 SDK 呼叫。
-查詢範圍、過量或正式身分重複不符就拒絕摘要。測試發現不建立連線；離線投影驗證不代表有取得實機追蹤。
+查詢範圍、過量或正式身分重複不符就拒絕摘要。測試發現不建立連線；離線案例注入字首相同、截斷與秘密字串，斷言只輸出精確標籤；離線投影驗證不代表有取得實機追蹤。
 */
 using System;
 using System.Collections.Generic;
@@ -62,6 +62,23 @@ public sealed class F3AllocationTraceLiveTests(ITestOutputHelper output)
         output.WriteLine(await F3ChannelPoolLiveSupport.ReadSlotRequestAuditMetadataAsync(organization, count));
     }
 }
+
+/// <summary>離線驗證 SDK fault 的純字串投影，不連線或記錄原始外掛資料。</summary>
+[Trait("Category", "Offline")]
+[Trait("WP", "F3")]
+public sealed class F3AllocationTraceMarkerTests
+{
+    /// <summary>注入同前綴標籤和無關文字，確認只投影精確的固定標籤、保留歷史故障分類與截斷信號。</summary>
+    [Theory]
+    [InlineData("F3 SlotRequestGuard=target-createdonbehalfby\nF3 SlotRequestGuard=target-timezone-rule secret", "target-createdonbehalfby,target-timezone-rule")]
+    [InlineData("F3 SlotRequestGuard=target-createdon-misleading", "unclassified")]
+    [InlineData("F3 SlotRequestGuard=target-unexpected\nF3 SlotRequestGuard=target-rejection-limit", "target-unexpected,target-rejection-limit")]
+    public void Projection_UsesExactKnownGuardMarkers(string sdkTrace, string expected)
+    {
+        Assert.Equal(expected, F3ChannelPoolLiveSupport.SummarizeAllocationTrace(sdkTrace));
+    }
+}
+
 
 /// <summary>將固定實機入口與純讀取投影分開；安全標籤由離線契約測試驗證。</summary>
 internal static partial class F3ChannelPoolLiveSupport
@@ -279,8 +296,23 @@ internal static partial class F3ChannelPoolLiveSupport
             remote.Contains("Operation=SlotRequest Product=GoodButler", StringComparison.Ordinal)) labels.Add("scope-resolved");
         foreach (var guard in new[] { "target-createdby", "target-createdon", "target-modifiedby", "target-modifiedon",
             "target-owner", "target-organization", "target-state", "target-status", "target-name", "target-result",
-            "target-unexpected", "operation-time" })
-            if (remote.Contains("F3 SlotRequestGuard=" + guard, StringComparison.Ordinal)) labels.Add(guard);
+            "target-createdonbehalfby", "target-modifiedonbehalfby", "target-version", "target-import-sequence",
+            "target-overridden-createdon", "target-timezone-rule", "target-utc-conversion", "target-channel", "target-slot",
+            "target-diagnostic-output", "target-system-projection", "target-unexpected", "target-rejection-limit", "operation-time" })
+            if (HasExactGuardMarker(remote, "F3 SlotRequestGuard=" + guard)) labels.Add(guard);
         return labels.Count == 0 ? "unclassified" : string.Join(',', labels);
+    }
+
+    /// <summary>標籤須完整終止，不把較長標籤或任意字串前綴誤判成固定故障；只回布林，不保留原文。</summary>
+    private static bool HasExactGuardMarker(string remote, string marker)
+    {
+        int offset = 0;
+        while (true)
+        {
+            var index = remote.IndexOf(marker, offset, StringComparison.Ordinal);
+            if (index < 0) return false;
+            offset = index + marker.Length;
+            if (offset == remote.Length || char.IsWhiteSpace(remote[offset])) return true;
+        }
     }
 }

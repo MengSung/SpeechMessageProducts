@@ -3,7 +3,7 @@
 目的與定位：重現 D365 9.1 的名額申請 Create 同步 PreOperation 帶入 modifiedby 時，既有欄位守門錯誤拒絕合法請求的 F3 實機特徵。
 主要流程：透過既有合成交易執行真實 SlotRequestPlugin；注入平台呼叫者身分與 SDK EntityReference，驗證有效租戶拿到核定產品池的名額。另以錯誤身分、空參考及 caller 自填結果證明守門仍拒絕。
 信任邊界與生命週期：各案擁有自己的合成資料與固定組織設定。合成交易在成功或拋錯時由既有 fixture 排空，驗證沒有留下活躍交易；不連線、不存取憑據，也不讓離線結果代替 D365 讀回。
-失敗與驗證：正例以正式名額、結果與稽核參考未遭改寫為斷言；反例必須保留固定外掛錯誤、沒有業務寫入或配置發布。
+失敗與驗證：正例以正式名額、結果與稽核參考未遭改寫為斷言；反例必須保留固定外掛錯誤、沒有業務寫入或配置發布。診斷測試另驗多欄拒絕固定標籤、敏感資料拒絕回顯與追蹤筆數上限。
 */
 using System;
 using System.Linq;
@@ -122,6 +122,55 @@ public sealed class SlotRequestAuditFieldTests
             db.Execute(new SlotRequestPlugin(PoolTransactionFixture.Config), request,
                 changeContext: context => context.SetupGet(row => row.UserId).Returns(caller)));
 
+        Assert.Equal(0, db.BusinessWrites);
+        Assert.Equal(0, db.ActiveTransactions);
+    }
+
+    /// <summary>
+    /// 在有效稽核資料後注入三個額外欄位，重現實機守門錯誤。每個可辨識欄位都有固定標籤；
+    /// 未知欄名與欄值不洩漏，且沒有寫入、配置結果或未排空的交易。
+    /// </summary>
+    [Fact]
+    public void RejectedTargetTracesAllRecognizedFieldsWithoutEchoingData()
+    {
+        var db = new PoolTransactionFixture();
+        var request = PoolTransactionFixture.Request(db.AddTenant());
+        var caller = Guid.NewGuid();
+        request["modifiedby"] = new EntityReference("systemuser", caller);
+        request["createdonbehalfby"] = new EntityReference("systemuser", Guid.NewGuid());
+        request["timezoneruleversionnumber"] = 0;
+        request["unpublished_fake_secret_field"] = "synthetic-marker-value";
+
+        var error = Assert.Throws<InvalidPluginExecutionException>(() =>
+            db.Execute(new SlotRequestPlugin(PoolTransactionFixture.Config), request, "construction",
+                changeContext: context => context.SetupGet(row => row.UserId).Returns(caller)));
+
+        Assert.Equal("F3 invalid or conflicting pool state.", error.Message);
+        Assert.Contains("F3 SlotRequestGuard=target-createdonbehalfby", db.Traces);
+        Assert.Contains("F3 SlotRequestGuard=target-timezone-rule", db.Traces);
+        Assert.Contains("F3 SlotRequestGuard=target-unexpected", db.Traces);
+        Assert.DoesNotContain(db.Traces, trace =>
+            trace.Contains("unpublished_fake_secret_field") || trace.Contains("synthetic-marker-value"));
+        Assert.False(request.Contains("new_result"));
+        Assert.Equal(0, db.BusinessWrites);
+        Assert.Equal(0, db.ActiveTransactions);
+    }
+
+    /// <summary>以十二個無效欄位注入過量 Target。僅記八筆固定細節與截斷標籤，照常拒絕整個交易。</summary>
+    [Fact]
+    public void RejectedTargetCapsDiagnosticDetails()
+    {
+        var db = new PoolTransactionFixture();
+        var request = PoolTransactionFixture.Request(db.AddTenant());
+        for (int index = 0; index < 12; index++)
+            request["synthetic_field_" + index] = "not-for-trace";
+
+        Assert.Throws<InvalidPluginExecutionException>(() =>
+            db.Execute(new SlotRequestPlugin(PoolTransactionFixture.Config), request));
+
+        Assert.Equal(8, db.Traces.Count(trace => trace == "F3 SlotRequestGuard=target-unexpected"));
+        Assert.Contains("F3 SlotRequestGuard=target-rejection-limit", db.Traces);
+        Assert.DoesNotContain(db.Traces, trace => trace.Contains("not-for-trace"));
         Assert.Equal(0, db.BusinessWrites);
         Assert.Equal(0, db.ActiveTransactions);
     }
