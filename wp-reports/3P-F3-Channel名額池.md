@@ -247,3 +247,11 @@ F3 兩個提交已正常重放於整合基線 `acf46fa5` 之上，90 衝突只�
 
 - WinRM 先確認 D365APP01，只讀前次 b101 配發視窗的 Windows Application 事件。依 construction 正式 GUID 或名稱、CRM provider 以及固定故障標籤篩選後為零筆，當下讀回 CRM 主機追蹤為關閉。SHA-256 8F8B6D2000FA43C2B93C4CD8648F6AA3C5F4E843CD4AC9E591BC0B8676808784。
 - 日誌並未包含這次 Target 的未辨識欄位，因此實機仍停在 0x80040265。好管家最後一次修正後重試保留，本輪無設定、組件、資料或 LINE 寫入。
+
+### 2026-11-29 23:39 Asia/Taipei (UTC+08:00) 配發欄位候選與測試站唯讀就緒檢查
+
+- 比對 FS 已發布結構快照與 F3 欄位守門。好牧人與好管家的 new_slotrequest 各有 43 個欄位。先前讀回的 26 個平台欄位均已對應守門分類。另有六個尚未對應的 metadata 候選：new_channelname、new_operationname、new_resultname、new_slotname、new_tenantname、new_tenantyominame。好牧人快照 SHA-256 834494BD243200BA7A610553EB3C0C47288EF3C5D1D20EFC0C6721CAD24CC7E0，好管家快照 SHA-256 A0BE2C33D5E50C079ABA53598C2178C31BBF79C795D797F7564AE88410BE92A8。六欄是相對於 d9aeedf52 新版多欄診斷的未分類項。b101 當時使用的 f81e3fbd0 只有 10 個固定欄位分類，新版另一批具名欄位在舊版也會一律記為 target-unexpected。這次仍未取得實際 Target 的欄位身分，保留好管家最後一次修正後重試。
+- 固定測試站的 /health/live 回 200，/health/ready 回 503。就緒回應只投影固定失敗名稱 channels，證據 SHA-256 EECB3B06CEB1D119A8E3D7A72CDFA50AC888FD3467598DCBD8D42F73F12B5EE9、E6CA6F775DBE55984DC99DF4FA29CB33FA6DA76C0AE71D5D042E4D852F436E57。測試站目錄接線由線 B 接續，這次僅發出只讀健康檢查。
+- 好牧人組件更新仍因 0x8004852E 阻擋。Microsoft 的 D365 9.1 文件指出，匯入組織後啟用欄位加密需原金鑰。維護者的測試組織回復路徑仍待確認，現有還原證據及部署額度保留。[Microsoft D365 9.1 匯入組織](https://learn.microsoft.com/en-us/dynamics365/customerengagement/on-premises/deploy/import-an-organization?view=op-9-1)
+
+- 2026-11-29 23:42 Asia/Taipei (UTC+08:00) 主機唯讀確認固定 D365APP01、測試站 HTTPS 9443、專用集區及發布組件。現行測試站 DLL 的提交為 581abce418aa74ff239b979359bf442b8fabbb26，早於 F3 的 IFD／Channel 目錄修正 06bccebb5。集區設定未列 APPDATA 或兩個目錄鍵名。這只核對鍵名、組件版本及測試站身分。證據 SHA-256 BC15D4837A3B76C4E7306DED1004C833A09A45EEDEB5253182A4A12B0B8AE980。線 B 恢復後使用包含目錄修正的新版本，依既有部署守門接線及讀回。
