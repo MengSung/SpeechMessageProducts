@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：驗證 M1 好管家同一 Channel 的兩個租戶能依序發送，並在第一次外部寫入前留下可獨立對帳的批次清冊。
-主要功能與流程：以兩組合成正式 ID、已接受的 SDK 資料列與故障注入，查驗寫前檔案、程序中斷後保全，以及正式讀回的清理候選。
+主要功能與流程：以兩組合成正式 ID、已接受的 SDK 資料列與故障注入，查驗寫前檔案、逐筆確認收據、程序中斷後的證據保全，以及正式讀回的條件清理候選。
 使用邊界與維護：只使用測試擁有的獨立 Temp 子目錄，無 SDK 或 LINE 連線，合成委派不持有外部資源。測試結束時清除已知檔及空目錄。
 驗證方式：檔案無法保全時委派次數為零，第一筆結果不明時第二筆沒有開始，且兩案成功才發布兩筆條件刪除候選。
 */
@@ -36,17 +36,30 @@ public sealed class M1GoodButlerPushRunTests
         {
             using var file = new FileStream(sample.IntentPath, FileMode.Open, FileAccess.Read, FileShare.None);
             using var journal = JsonDocument.Parse(file);
-            Assert.Equal(sample.Run, journal.RootElement.GetProperty("Run").GetGuid());
-            Assert.Equal(sample.Organization, journal.RootElement.GetProperty("Organization").GetGuid());
-            Assert.Equal("GoodButler", journal.RootElement.GetProperty("Product").GetString());
-            Assert.Equal(Channel, journal.RootElement.GetProperty("Channel").GetString());
-            var saved = journal.RootElement.GetProperty("Operations").EnumerateArray().ToArray();
+            Assert.Equal(sample.Run, journal.RootElement.GetProperty("run").GetGuid());
+            Assert.Equal(sample.Organization, journal.RootElement.GetProperty("organization").GetGuid());
+            Assert.Equal("GoodButler", journal.RootElement.GetProperty("product").GetString());
+            Assert.Equal(Channel, journal.RootElement.GetProperty("channel").GetString());
+            var saved = journal.RootElement.GetProperty("operations").EnumerateArray().ToArray();
             Assert.Equal(2, saved.Length);
-            Assert.Equal(sample.First, saved[0].GetProperty("TenantId").GetGuid());
-            Assert.Equal(sample.Second, saved[1].GetProperty("TenantId").GetGuid());
-            var entry = Assert.Single(saved, value => value.GetProperty("Code").GetString() == operation.Code);
-            Assert.Equal(operation.BatchKey, entry.GetProperty("BatchKey").GetString());
-            Assert.Equal(operation.CorrelationId, entry.GetProperty("CorrelationId").GetString());
+            Assert.Equal(sample.First, saved[0].GetProperty("tenantId").GetGuid());
+            Assert.Equal(sample.Second, saved[1].GetProperty("tenantId").GetGuid());
+            var entry = Assert.Single(saved, value => value.GetProperty("code").GetString() == operation.Code);
+            Assert.Equal(operation.BatchKey, entry.GetProperty("batchKey").GetString());
+            Assert.Equal(operation.CorrelationId, entry.GetProperty("correlationId").GetString());
+            if (operation.Code == "b002")
+            {
+                using var accepted = JsonDocument.Parse(File.ReadAllText(sample.ReceiptPath("b001")));
+                Assert.Equal(sample.Run, accepted.RootElement.GetProperty("run").GetGuid());
+                Assert.Equal(sample.Organization, accepted.RootElement.GetProperty("organization").GetGuid());
+                Assert.Equal(Channel, accepted.RootElement.GetProperty("channel").GetString());
+                Assert.Equal(saved[0].GetProperty("batchKey").GetString(),
+                    accepted.RootElement.GetProperty("operation").GetProperty("batchKey").GetString());
+                Assert.Equal(200, accepted.RootElement.GetProperty("httpStatus").GetInt32());
+                Assert.Equal(sample.FirstRecord, accepted.RootElement.GetProperty("recordId").GetGuid());
+                Assert.Equal("101", accepted.RootElement.GetProperty("rowVersion").GetString());
+                Assert.Equal(64, accepted.RootElement.GetProperty("requestIdSha256").GetString()!.Length);
+            }
             tenants.Add(operation.TenantId);
             return Task.FromResult(sample.Accepted(operation));
         });
@@ -54,6 +67,8 @@ public sealed class M1GoodButlerPushRunTests
         Assert.Equal(new[] { sample.First, sample.Second }, tenants);
         Assert.Equal(new[] { sample.FirstRecord, sample.SecondRecord }, candidates.Select(candidate => candidate.Target.Id));
         Assert.All(candidates, candidate => Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, candidate.ConcurrencyBehavior));
+        using var second = JsonDocument.Parse(await File.ReadAllTextAsync(sample.ReceiptPath("b002")));
+        Assert.Equal(sample.SecondRecord, second.RootElement.GetProperty("recordId").GetGuid());
     }
 
     /// <summary>第一筆回了沒有確認的 HTTP 終態時，寫前檔案保持且 b002 不得動作。</summary>
@@ -81,6 +96,8 @@ public sealed class M1GoodButlerPushRunTests
         var result = await Assert.ThrowsAsync<IOException>(() => sample.ExecuteAsync((operation, _) =>
             operation.Code == "b001" ? Task.FromResult(sample.Accepted(operation)) : Task.FromException<M1GoodButlerSendEvidence>(transportFault)));
         Assert.Same(transportFault, result);
+        Assert.True(File.Exists(sample.ReceiptPath("b001")));
+        Assert.False(File.Exists(sample.ReceiptPath("b002")));
         var original = await File.ReadAllBytesAsync(sample.IntentPath);
 
         await Assert.ThrowsAnyAsync<IOException>(() => sample.ExecuteAsync((_, _) =>
@@ -105,7 +122,7 @@ public sealed class M1GoodButlerPushRunTests
 
         Assert.Equal("b001", Assert.Single(codes));
         using var journal = JsonDocument.Parse(await File.ReadAllTextAsync(sample.IntentPath));
-        Assert.Equal(sample.First, journal.RootElement.GetProperty("Operations")[0].GetProperty("TenantId").GetGuid());
+        Assert.Equal(sample.First, journal.RootElement.GetProperty("operations")[0].GetProperty("tenantId").GetGuid());
     }
 
     /// <summary>取消發生在第一筆正式結果之後時，保留寫前鍵且 b002 不會開始。</summary>
@@ -125,6 +142,23 @@ public sealed class M1GoodButlerPushRunTests
 
         Assert.Equal("b001", Assert.Single(codes));
         Assert.True(File.Exists(sample.IntentPath));
+        Assert.True(File.Exists(sample.ReceiptPath("b001")));
+        Assert.False(File.Exists(sample.ReceiptPath("b002")));
+    }
+
+    /// <summary>殘留的確認檔可能是上一個中斷回合的證據，必須在任何送出前拒絕使用相同回合鍵。</summary>
+    [Fact]
+    public async Task ExistingConfirmationWithoutIntent_PreventsAnySend()
+    {
+        using var sample = new RunSample();
+        var prior = sample.ReceiptPath("b002");
+        await File.WriteAllTextAsync(prior, "previous evidence");
+
+        await Assert.ThrowsAnyAsync<IOException>(() => sample.ExecuteAsync((_, _) =>
+            throw new InvalidOperationException("No send may start when a confirmation already exists.")));
+
+        Assert.False(File.Exists(sample.IntentPath));
+        Assert.Equal("previous evidence", await File.ReadAllTextAsync(prior));
     }
     /// <summary>擁有唯一 Temp 子目錄。合成的 SDK 列在回傳後只由本次驗收使用。</summary>
     private sealed class RunSample : IDisposable
@@ -145,6 +179,9 @@ public sealed class M1GoodButlerPushRunTests
 
         /// <summary>本案例約定的寫前檔案，直接讀回確認檔案內容與釋放時點。</summary>
         internal string IntentPath => Path.Combine(root.FullName, Run.ToString("N") + ".json");
+
+        /// <summary>此回合每個測試租戶已確認的獨立證據路徑。</summary>
+        internal string ReceiptPath(string code) => Path.Combine(root.FullName, Run.ToString("N") + "." + code + ".accepted.json");
 
         /// <summary>用真實清冊寫入與結果守門，只以合成委派代替遠端操作。</summary>
         internal Task<DeleteRequest[]> ExecuteAsync(
@@ -181,6 +218,8 @@ public sealed class M1GoodButlerPushRunTests
         public void Dispose()
         {
             File.Delete(IntentPath);
+            File.Delete(ReceiptPath("b001"));
+            File.Delete(ReceiptPath("b002"));
             root.Delete();
         }
     }

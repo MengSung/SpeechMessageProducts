@@ -368,6 +368,9 @@ public sealed class M1GoodButlerAllocatedRunTests
         public void Dispose()
         {
             File.Delete(IntentPath);
+            var runKey = run.ToString("N");
+            File.Delete(Path.Combine(root.FullName, runKey + ".b001.accepted.json"));
+            File.Delete(Path.Combine(root.FullName, runKey + ".b002.accepted.json"));
             var manifests = Path.Combine(root.FullName, "test-tenants");
             File.Delete(Path.Combine(manifests, "b001.json"));
             File.Delete(Path.Combine(manifests, "b002.json"));
