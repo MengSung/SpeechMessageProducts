@@ -9,7 +9,7 @@ window.PROGRESS_LANES.B = {
   lane: 'B',
   lastUpdated: '2026-11-29T13:16:43+08:00',
   packages: {
-    F7: { status: '自動測試通過（實機待補）', started: '2026-11-28 22:18', finished: '', commit: '76c1d697a626108df3be67e121914377bcf7ceca', pending: 'Assets29／29、HTTP24／24、部署冷啟動PS5/7各29與完整10459／10459、ClaudeOnly C0／H0；已推送581abce4。新版VM部署成功、live200、ready503列依賴，持鎖0。實機待補：公開HTTPS PNG、F5 c123 icon發送LINE200及清理；FS／F3外部相依，手機留M1。', report: 'wp-reports/3P-F7-公開圖片代管.md' },
+    F7: { status: '自動測試通過（實機待補）', started: '2026-11-28 22:18', finished: '', commit: '769812334', pending: '2026-11-29 14:43 Asia/Taipei (UTC+08:00)｜c123入口完整10876／10876，ClaudeOnly複審C0／H0。Assets29／29、HTTP24／24、部署冷啟動PS5/7各29與完整10459／10459、ClaudeOnly C0／H0；已推送581abce4。新版VM部署成功、live200、ready503列依賴，持鎖0。實機待補：公開HTTPS PNG、F5 c123 icon發送LINE200及清理；FS／F3、安全VM連線待補，手機留M1。', report: 'wp-reports/3P-F7-公開圖片代管.md' },
     F9: { status: '自動測試通過（實機待補）', started: '2026-11-29 01:40', finished: '', commit: '53b73d2d7', pending: '2026-11-29 13:29 Asia/Taipei (UTC+08:00)｜同步FS基線abb27fc7d，全方案10828／10828，ClaudeOnly複審C0／H0，已快轉推送並核對遠端。c122並行CAS、T01 LINE200與清理待FS／F3，手機畫面留M1。', report: 'wp-reports/3P-F9-審核卡片引擎.md' },
     P0: { status: '自動測試通過（實機待補）', started: '2026-11-25 22:12', finished: '', commit: '811669559982a904f84636b831146a15c7899956', pending: 'P0-2④平台SQL已Strict釘選、最小DB權限、SQL端AppPool原始及有效SID／DB=7與錯誤／缺檔拒絕；P0-3公開live／ready200，原Node路由與CRM302核實。彙總依02A保留實機待補：線A FS／F3及F2 T01相依；本項不需重交秘密或重跑P0-3。', report: 'wp-reports/3P-P0-前置.md' },
     F10: { status: '自動測試通過（實機待補）', started: '2026-11-26 00:23', finished: '', commit: 'b7cdafb39', pending: 'Unicode純量／鍵名及非十進位數值診斷修補，Payments178／178、同樹76c1d697完整10367／10367、ClaudeOnly C0／H0；已合併推送ee0224ad5。五沙箱／隔日查詢、V2.6、原子入帳亂序終態及宿主sink待補；保留原Shadow鎖失敗證據，未改篩選或豁免。', report: 'wp-reports/3P-F10-永豐補強.md' },

@@ -136,3 +136,5 @@
 | 2026-11-29 08:21 Asia/Taipei (UTC+08:00) | F9離線檢查點與同步 | 2221290b6已同步261c19445，Approvals64／64、Web聚焦23／23、Release66警告0錯誤 | 100候選只32入場與68即拒、兩租戶100同名事件保留及fault排空通過；未做最終守門或正式審查，不合併 | 保全15檔manifest5c3b9ca5…／completed-replay635f2d23…，完整見F9報告 | F9 claim保留，無環境鎖；FS／F3前置齊後優先實機，不修改A架構與程式 |
 
 | 2026-11-29 13:29 Asia/Taipei (UTC+08:00) | F9 快轉合併 | 同步FS基線abb27fc7d，鎖內一般 10,828／10,828，文件／編碼／方案／進度通過 | 推送53b73d2d7、核對遠端並釋放F9認領鎖 | tests.log SHA-256 209A3BF8DDB9EBCA26AC24273FD010F2BC626E71F6B66416A2CEF3691B12707B | c122並行CAS、T01及清理仍待FS／F3 |
+
+| 2026-11-29 14:29 Asia/Taipei (UTC+08:00) | F7／F9 同步 | 依 02A §11 保全線 B 工作樹的既有 CCG 紀錄一檔 | 精確備份並重基線 1c8939ea1，逐位元組驗回原狀 | C:/ProgramData/SpeechMessage/backups/lane-B/20261129-142923，SHA-256 5226188E8D254FF7779BCAF26951350D407EAC51DA9410FCAD519B53B22BFDE5 | CCG 紀錄留本地，F7 候選 769812334 |
