@@ -29,3 +29,5 @@
 | 2026-11-29 01:53 Asia/Taipei (UTC+08:00) | FS新元件非阻擋觀察 | shared核共同非集合節點，各來源集合由自己的WithAdditions公式驗；Active空job對Pending正式job保守拒絕。精簡fixture不證完整基準，另有真完整唯讀三比較0。技術收據受驗採actual，不是功能值直接採actual | 保留精確常數／型別／正式ID綁定與兩來源相等；未來可補合法index過渡fixture，不放寬未知／舊節點。未逐字讀計畫全部章，主代理已核 | 兩輪ClaudeOnly C0/H0，summary A9249405…／DD616537…；不代替apply授權 |
 
 | 2026-11-29 07:36 Asia/Taipei (UTC+08:00) | FS owner摘要清楚度 | 01第33行未列核心三表，但00-core顯式owner及legacy契約已核，12表清冊補於報告；不能再用全UserOwned概括 | 保持六張已核定平台OrgOwned與角色UserOwned，不以D17豁免應用隔離。複審未逐讀02A，主代理已核§1／§12與備份／鎖 | 原High撤回，正式C0/H0 summary C3456F74… |
+
+| 2026-11-29 18:16 Asia/Taipei (UTC+08:00) | FS 畫面延至 G1 第一週（00 §2 第 15 條第 2 項；02A §12；18:00 決策） | 檢視表、按實體發布、元件 ID／紀錄與重複檢視辨識、UI export／import；先前 savedquery 缺 jump／icon 已另修，最新阻擋為 D365 9.1 匯入，把匯出時省略的 grid object 依目標物件碼加到末位，逐字發布守門拒絕。 | 保留已建檢視、方案外殼、既有 ID 及未發布草稿；G1 核目標 ID、目標 metadata、完整發布範圍及來源封裝，不能放寬守門。 | 唯讀 SHA `B5B1FECAE31980ED8CE5C22C878B76201ECAAF9B444E656896B7E5CC887D8069`、失敗匯入 SHA `7BBBF3721A28344EBC602B6D215C09D2393308B020ECB4C348E67301D82CE190`。 |

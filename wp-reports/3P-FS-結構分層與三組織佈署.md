@@ -568,3 +568,9 @@ FS無手機步驟；手機畫面集中M1。目前進度頁目視亦待補：先�
 - 持 D365 鎖只對 construction 執行核定的唯讀診斷 1/1，SHA `91BFDC204EBACF2F0533BC0BE736BC3D531BE8AE8CF656DDDC1D1970D1B9B262`。依有界 XML 解析，唯一待發布的已知 SavedQueryId 的 FetchXML 解析相等；兩份 LayoutXML 的 `grid` 根屬性名稱和值相同、排列不同，解析後保留的根下子節點依原順序逐項相等。比較忽略純空白，範圍限於根及根下，未涵蓋 XML 宣告與文件層級節點，原字串仍有差異。
 - 匯入守門仍逐字區分這個草稿，不將診斷等值用作正式流程放行。不重送匯入、不發布、不刪既有草稿或 UI 元件；重新核對任何後續發布都只能使用同等或更嚴格的計畫與正式 ID 證明。原 WP=FS 未通過。
 - 本輪全方案守門 2026-11-29 16:37 Asia/Taipei (UTC+08:00) 六項全 exit 0，普通測試 30 回合、10,893/10,893、零失敗／略過，總收據 SHA `6AAC275DE3A716917754EB9AA6FBFA03FFB5BF4AAA85A58A1250B6688E0B8513`，試驗 SHA `59E3A502E89CD21DFF8CC395796486924F1779DA9F2701607EC5E3CF0E7A9F17`，進度測試 32/32。單模型（使用者指定 ClaudeOnly）審查無 Critical／High，輸出 SHA `BDE5DD7FD429DEE2762381084A93EDA7DA6A02D63EDB9E0983044572893BAC38`。審查建議據實標明 XML 比較範圍，未重跑測試或連線。依 02A §10.3，本次文字補記沿用上述同一程式內容的建置及一般測試，檔案說明、編碼與進度測試另驗。
+
+### 2026-11-29 18:16 Asia/Taipei (UTC+08:00) 依 18:00 決策提前收尾結構，畫面延到 G1
+
+- 好管家唯讀實機 1/1：唯一待發布為已建立的 `new_linechannel` 正式檢視 `40684fa5-3eeb-f111-8ccf-00155d007916`。D365 9.1 匯出省略 grid 的 object，匯入時按目標物件碼補在末位；已發布順序 `name,object,jump,select,preview,icon`，未發布順序 `name,jump,select,preview,icon,object`。診斷 SHA-256 `B5B1FECAE31980ED8CE5C22C878B76201ECAAF9B444E656896B7E5CC887D8069`，供應商程式檢查 SHA-256 `3D05B47038F39A20A46BC90D7A84F3512A6657E573E8F0AD3DDA92FCF08EE6BA`，已失敗的匯入收據 `7BBBF3721A28344EBC602B6D215C09D2393308B020ECB4C348E67301D82CE190`。發布守門保留原逐字比較。
+- 依 2026-11-29 18:00 決策（取代 12:00 的午夜期限），停止所有 FS 畫面修正、套用、匯入和發布。未啟用的候選只保留離線 SHA `309A87CC44104D9140AF99FA0317A2C3E188F0AFE8CFE999F6CE1FB52E486BB4`，七個本線草稿逐份複製及讀回相符（清冊 SHA `3AE523334A09AD80FF8729114DC526AEB3ECE25DA7C33CB38951D5EA63B772CD`），三個 UI 測試草稿不納入本次合併。不刪除已建檢視、方案外殼、發布元件或草稿。
+- 結構縮減保留各組織已核定擁有權、欄位、關聯、索引及原授權邊界；只由隔離副本去掉分層清冊的 views，不修改 repo 分層清冊。持 D365 鎖重產全新三份結構計畫；核備份與計畫後才執行 apply → verify 和 `Category=Live3P&WP=FSStructure`，舊結構唯讀 3/3 不代替這次結案。
