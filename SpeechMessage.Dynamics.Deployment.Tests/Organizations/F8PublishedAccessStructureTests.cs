@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：以三個核定測試組織已發布的 Dataverse 結構驗收 F8 四張權限與稽核表及索引。
-主要功能與流程：從每個組織的完整分層定義取出 F8 四張表，逐一確認索引名稱、唯一性、擁有權及欄位，再透過既有已發布 Verify 讀回。合成測試修改完整候選，證明重複、缺漏或索引錯誤無法入場。
+主要功能與流程：從每個組織的完整分層定義取出 F8 四張表，逐一確認索引名稱、唯一性、擁有權及欄位。在僅供本案例使用的 Verify 候選內加入精確條件刪除能力期待，再透過既有已發布 Verify 一併讀回；不修改正式 FS 佈署計畫或遠端結構。合成測試修改完整候選，證明重複、缺漏或索引錯誤無法入場。
 使用邊界與維護：只有實機案例讀部署 User Secrets。每次只借一個已核定組織的專用租約，在下一次連線前確定關閉。同步 SDK 以獨立傳輸上限循序讀取，期限到期後等待已入場呼叫返回。共用診斷只保留安全資訊。權限判定、稽核寫入和清理另由資料驗收負責。
 */
 using System;
@@ -41,31 +41,50 @@ public sealed class F8PublishedAccessStructureTests(ITestOutputHelper output)
         RequireLayer(definition);
     }
 
-    /// <summary>注入相同表兩次、刪除或替換索引，必須在組態和 SDK 之前拒絕。</summary>
+    /// <summary>已發布 Verify 必須攜帶三張可清理表的精確樂觀併行要求，不可由空白預設跳過判定。</summary>
+    [Theory]
+    [InlineData("new_rolepermission")]
+    [InlineData("new_roleassignment")]
+    [InlineData("new_auditentry")]
+    public void F8Schema_PublishedVerificationPinsDeleteCapability(string table)
+    {
+        var definition = LoadLayer(DeploymentCli.FindRepositoryRoot(), "goodshepherd20");
+        Assert.True(definition.Entities.Single(entity => entity.LogicalName == table).OptimisticConcurrency);
+        // 不要求未由本案例做條件刪除的角色表順帶改變能力。
+        Assert.Null(definition.Entities.Single(entity => entity.LogicalName == "new_role").OptimisticConcurrency);
+    }
+
+    /// <summary>注入相同表兩次、刪除或替換索引，以及缺失／拒絕精確版本能力，必須在組態和 SDK 之前拒絕。</summary>
     [Theory]
     [InlineData("duplicate")]
     [InlineData("missing-key")]
     [InlineData("other-key")]
     [InlineData("wrong-key-column")]
+    [InlineData("capability-absent")]
+    [InlineData("capability-false")]
     public void F8Schema_RejectsAnIncompleteOrUnexpectedSet(string problem)
     {
         var schema = LoadLayer(DeploymentCli.FindRepositoryRoot(), "goodshepherd20");
         var entities = schema.Entities.ToArray();
         int roleIndex = Array.FindIndex(entities, entity => entity.LogicalName == "new_role");
         var role = entities[roleIndex];
-        var permission = entities.Single(entity => entity.LogicalName == "new_rolepermission");
+        int permissionIndex = Array.FindIndex(entities, entity => entity.LogicalName == "new_rolepermission");
+        var permission = entities[permissionIndex];
+        if (problem == "capability-absent") entities[permissionIndex] = permission with { OptimisticConcurrency = null };
+        if (problem == "capability-false") entities[permissionIndex] = permission with { OptimisticConcurrency = false };
         entities[roleIndex] = problem switch
         {
             "duplicate" => permission,
             "missing-key" => role with { Keys = [] },
             "other-key" => role with { Keys = [permission.Keys.Single()] },
             "wrong-key-column" => role with { Keys = [role.Keys.Single() with { Attributes = ["new_name"] }] },
+            "capability-absent" or "capability-false" => role,
             _ => throw new ArgumentOutOfRangeException(nameof(problem))
         };
         Assert.Throws<InvalidDataException>(() => RequireLayer(schema with { Entities = entities }));
     }
 
-    /// <summary>明確選取 F8 後，以既有 Verify 讀回三個測試組織的已發布四表及 Active 索引。</summary>
+    /// <summary>明確選取 F8 後，以既有 Verify 讀回三個測試組織的已發布四表、Active 索引與三張精確版本能力。</summary>
     [Fact]
     [Trait("Category", "Live3P")]
     [Trait("WP", "F8")]
@@ -108,7 +127,7 @@ public sealed class F8PublishedAccessStructureTests(ITestOutputHelper output)
                     plan.Operations.Count != 0 || plan.PendingKeys.Count != 0 || plan.Ui is not null) throw Rejected();
                 ct.ThrowIfCancellationRequested();
             }
-            output.WriteLine("F8 published structure: 3 test organizations, 4 tables and 4 active keys each.");
+            output.WriteLine("F8 published structure: 3 test organizations, 4 tables, 4 active keys and 3 conditional-delete-capable tables each.");
         }
         catch (Exception failure)
         {
@@ -133,7 +152,11 @@ public sealed class F8PublishedAccessStructureTests(ITestOutputHelper output)
         }
         return schema with
         {
-            Entities = schema.Entities.Where(entity => selected.Contains(entity.LogicalName)).ToArray(),
+            // 遠端 Verify 以非空 true 比對已發布能力。只加到本次唯讀候選，保留其他 FS 計畫指紋；
+            // 宣告若主動設為 false 則不可覆蓋為 true，讓後續守門報出契約衝突。
+            Entities = schema.Entities.Where(entity => selected.Contains(entity.LogicalName))
+                .Select(entity => RequiresConditionalDelete(entity.LogicalName) && entity.OptimisticConcurrency is null
+                    ? entity with { OptimisticConcurrency = true } : entity).ToArray(),
             Views = []
         };
     }
@@ -146,11 +169,15 @@ public sealed class F8PublishedAccessStructureTests(ITestOutputHelper output)
         {
             var matches = definition.Entities.Where(entity => entity.LogicalName == expected.Table).ToArray();
             if (matches.Length != 1 || !matches[0].IsNew || matches[0].OwnershipType != expected.Owner ||
+                RequiresConditionalDelete(expected.Table) && matches[0].OptimisticConcurrency is not true ||
                 matches[0].Keys.Count != 1 || matches[0].Keys[0].LogicalName != expected.Key ||
                 !matches[0].Keys[0].Attributes.SequenceEqual(expected.KeyColumns, StringComparer.Ordinal))
                 throw Rejected();
         }
     }
+
+    /// <summary>只有 F8 實機新增／撤銷後會條件清理的這三張表，需要已發布伺服器能力的肯定證據。</summary>
+    private static bool RequiresConditionalDelete(string table) => table is "new_rolepermission" or "new_roleassignment" or "new_auditentry";
 
     /// <summary>回報固定錯誤原因，不附組態、組織識別或資料庫回應。</summary>
     private static InvalidDataException Rejected() => new("F8 schema or target differs from the approved scope.");

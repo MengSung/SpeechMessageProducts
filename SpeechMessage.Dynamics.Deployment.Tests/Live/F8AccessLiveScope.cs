@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：F8 資料實機案例共用的入場與精確讀回邊界。編排者在載入組織組態前借用核定鎖，在操作前以已驗證 SDK 提供資料列。
-主要功能與流程：鎖只讀取固定 lane／包別，拒絕舊鎖與不完整格式。查詢限制為固定數量加一，並核對所有正式主鍵、表型及是否有下一頁；核對清冊時逐筆比對正式 ID，允許同名資料。
+主要功能與流程：鎖只讀取固定 lane／包別，拒絕舊制 test-env.lock 與不完整格式；逾時協調屬外層。授權案例須精確比對固定結果原因，不接受讓入口拒絕掩蓋資料邊界的結果。查詢限制為固定數量加一，並核對所有正式主鍵、表型及是否有下一頁；核對清冊時逐筆比對正式 ID，允許同名資料。
 使用邊界與維護：鎖 owner 是外層命令，本檔只持有唯讀 handle，外層在所有 SDK 排空後 Dispose。查詢只借用當次已驗組織的服務，不快取列、秘密、使用者或租戶狀態。
 失敗與驗證：失敗即拒絕發出下一步，缺檔只在明確不存在時接受，鎖失敗關閉當輪 handle。取消在同步 SDK 前後檢查，已進入 SDK 後等待它真正返回。離線測試核對錯鎖、排空、同名及資料集合衝突。
 */
@@ -14,6 +14,7 @@ using System.Text;
 using System.Threading;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
+using SpeechMessage.Access;
 using SpeechMessage.Dynamics.Deployment.Schema;
 
 namespace SpeechMessage.Dynamics.Deployment.Tests.Live;
@@ -93,6 +94,13 @@ internal static class F8AccessLiveScope
         foreach (Entity row in rows)
             if (!remaining.Remove(row.Id)) throw Rejected();
         if (remaining.Count != 0) throw Rejected();
+    }
+
+    /// <summary>同時核對授權旗標、範圍與預期固定原因；資料層拒絕不得用入口拒絕或一般無權替代。</summary>
+    internal static void RequireDecision(AccessDecision actual, ScopeLevel? expectedScope, string reason)
+    {
+        if (actual.Allowed != expectedScope.HasValue || actual.Scope != expectedScope ||
+            !string.Equals(actual.ReasonCode, reason, StringComparison.Ordinal)) throw Rejected();
     }
 
     /// <summary>以固定訊息拒絕，避免將組織配置、未證明的列或檔案內容輸出到測試報告。</summary>

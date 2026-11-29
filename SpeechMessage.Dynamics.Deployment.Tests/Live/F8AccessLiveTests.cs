@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：線 B F8 資料獨立實機入口。使用兩個固定測試租戶驗證真 SDK 的角色聯集、跨租戶拒絕、撤權、稽核與釋放。
-主要功能與流程：取得 D365 與共享組織寫鎖，驗證固定測試組織與已發布的條件刪除能力，記錄兩個未占用代碼及 T01 基線。所有操作先依合成資料正式 ID 或固定事件寫入不可覆寫清冊，再由 F12/F8 真正執行。
+主要功能與流程：取得 D365 與共享組織寫鎖，驗證固定測試組織與已發布的條件刪除能力，記錄兩個未占用代碼及 T01 基線。所有寫入先依合成資料正式 ID 或固定事件寫入不可覆寫清冊，再由 F12/F8 真正執行。跨租戶案例分別核對入口聲明、權威 Contact 父租戶及 Owner 父租戶的固定拒絕原因。
 使用邊界與維護：只解析已核定測試組織設定，端點、伺服器名稱及獨立組織 ID 都匹配才可操作。合成 LINE 格式識別只供 F12 建立與驗證本輪範圍，無 LINE 客戶端、邀請或推播。所有 SDK 由個別租約擁有，取消後等已入場的同步呼叫返回才釋放。沒有跨次快取，程式不在探索階段發生 I/O。
 失敗與驗證：寫前或精確讀回失敗一律停止下一步，未知提交保留全部證據，不重送、不用查空推論。清理先以同輪正式資料列及 RowVersion 刪除 F8 追加資料，再由 F12 釋放，最後新租約驗證完整數量與主鍵。測試輸出不含使用者識別或連線資料，僅在實際全部通過時發布結果。
 */
@@ -155,11 +155,15 @@ public sealed class F8AccessLiveTests(ITestOutputHelper output)
         var outside = new DataScope(b.Manifest.TenantId, b.Administrator, null);
         await VerifyAsync(actor, AccessOperation.Read, own, ScopeLevel.Self).ConfigureAwait(false);
         await VerifyAsync(actor, AccessOperation.Update, other, ScopeLevel.Tenant).ConfigureAwait(false);
-        await VerifyAsync(actor, AccessOperation.Read, other, null).ConfigureAwait(false);
-        await VerifyAsync(actor, AccessOperation.Update, outside, null).ConfigureAwait(false);
-        await VerifyAsync(new Actor(b.Administrator, b.Manifest.TenantId, Product), AccessOperation.Update, own, null).ConfigureAwait(false);
+        await VerifyAsync(actor, AccessOperation.Read, other, null, "NoPermission").ConfigureAwait(false);
+        await VerifyAsync(actor, AccessOperation.Update, outside, null, "InvalidScope").ConfigureAwait(false);
+        await VerifyAsync(new Actor(b.Administrator, b.Manifest.TenantId, Product), AccessOperation.Update, own, null, "InvalidScope").ConfigureAwait(false);
+        // 兩端使用相同聲明租戶以通過入口檢查；由已讀回真實 Contact 父 lookup 證明隔離，不建立任何錯誤指派。
+        // A 管理員已有 Tenant 更新權限，故不能以缺少權限取代外來 Owner 拒絕。
+        await VerifyAsync(actor, AccessOperation.Update, own with { OwnerContactId = b.Administrator }, null, "InvalidOwner").ConfigureAwait(false);
+        await VerifyAsync(new Actor(b.Administrator, a.Manifest.TenantId, Product), AccessOperation.Update, other, null, "InactiveActor").ConfigureAwait(false);
         await VerifyAsync(memberActor, AccessOperation.Read, other, ScopeLevel.Self).ConfigureAwait(false);
-        await VerifyAsync(memberActor, AccessOperation.Update, other, null).ConfigureAwait(false);
+        await VerifyAsync(memberActor, AccessOperation.Update, other, null, "NoPermission").ConfigureAwait(false);
 
         var revoke = journal.Start(F8AccessLiveJournal.Operation.RevokeAssignment, F8AccessLiveJournal.Fixture.C298, a.AdminMemberAssignment, ct);
         await RecordAsync(journal, revoke, () =>
@@ -175,7 +179,7 @@ public sealed class F8AccessLiveTests(ITestOutputHelper output)
             F8AccessLiveFixture.RequireMissing(service, AssignmentTable, a.AdminMemberAssignment, ct);
             return Task.FromResult(a.AdminMemberAssignment);
         }).ConfigureAwait(false);
-        await VerifyAsync(actor, AccessOperation.Read, own, null).ConfigureAwait(false);
+        await VerifyAsync(actor, AccessOperation.Read, own, null, "NoPermission").ConfigureAwait(false);
         await VerifyAsync(actor, AccessOperation.Update, other, ScopeLevel.Tenant).ConfigureAwait(false);
         await VerifyAsync(memberActor, AccessOperation.Read, other, ScopeLevel.Self).ConfigureAwait(false);
 
@@ -232,10 +236,10 @@ public sealed class F8AccessLiveTests(ITestOutputHelper output)
                 initial.Number != current.Number) throw F8AccessLiveScope.Rejected();
         }
 
-        async Task VerifyAsync(Actor subject, AccessOperation operation, DataScope scope, ScopeLevel? expected)
+        async Task VerifyAsync(Actor subject, AccessOperation operation, DataScope scope, ScopeLevel? expected, string reason = "Allowed")
         {
             var decision = await policy.AuthorizeAsync(subject, Feature, operation, scope, ct).ConfigureAwait(false);
-            if (decision.Allowed != expected.HasValue || decision.Scope != expected) throw F8AccessLiveScope.Rejected();
+            F8AccessLiveScope.RequireDecision(decision, expected, reason);
         }
 
         async Task<AuditReceipt> WriteAuditAsync(AuditEntry entry, F8AccessLiveJournal.Operation slot, bool masked = false)
