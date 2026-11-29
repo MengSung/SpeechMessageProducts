@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：執行好牧人 2.0 專屬 T02 的 F3 Webhook 實機驗收，與配發、T01 及一般離線驗證分開選取，避免重跑資料庫驗收時意外發送驗證事件。
-主要功能與流程：持機器固定 D365 與 LINE 鎖，以 HTTPS 確認固定測試站就緒，用 LINE 的 short-lived／long-lived token 驗證端點取得官方 Channel ID，再讀 T02 現行 Webhook。只為尚未有網址的 T02 設定固定路徑；錯址、未啟用及讀回不符均拒絕。只測已讀回的配置且要求 success=true，事件目的地固定為核定測試網址，並在成功後再讀回配置。
+主要功能與流程：持機器固定 D365 與 LINE 鎖，以 HTTPS 確認固定測試站就緒，用 LINE 的 short-lived／long-lived token 驗證端點取得官方 Channel ID，再讀 T02 現行 Webhook。只為尚未有網址的 T02 設定固定路徑；錯址、未啟用及讀回不符均拒絕。只測已讀回的配置且要求 success=true，事件目的地固定為核定測試網址，並在成功後再讀回配置。只查 token 歸屬的輔助方法也供 F5 驗 T01，該方法不查或改 Webhook。
 使用邊界與維護：只接受交接的 T02 和核定 ID，不讀其他 Channel、D365 憑據或 LINE userId，不使用 redirect、cookie、token URL 或任意 host。驗證端點只在 HTTPS form body 傳 token，Webhook API 只在單次 Authorization header 傳送。成功與否都不讀取或輸出遠端錯誤本文。
 隔離與資源：每案各自持有兩把唯讀鎖 handle、User Secrets 根、HttpClient、deadline 及共用本機診斷。所有操作逐次 await，單次 HTTP 最多十秒、整案最多兩分鐘，回應上限 64 KiB。先釋放 response／request 與 client，再終止設定生命週期、反序放鎖，無跨案狀態。初次 PUT 後只輪詢 404 的快取讀回，每隔 4 秒且最多等待 15 次，其他錯誤不重試。鎖檔由呼叫端釋放，測試不碰檔案內容。
 失敗與驗證：異常只交共用 file-only 診斷並回固定操作名稱或例外型別。已明確讀回正確端點才能測試，初次設定結果不明時下輪先讀回，既存精確網址不重送設定。合成案例只驗操作順序與安全拒絕，不代表本實機入口已通過。
@@ -112,17 +112,7 @@ internal static class F3T02WebhookProbe
         using (var ready = await client.GetAsync(Site + "/health/ready", ct))
             RequireOK(ready, "site-ready");
 
-        using (var verify = new HttpRequestMessage(HttpMethod.Post, Line + "/v2/oauth/verify")
-        {
-            Content = new FormUrlEncodedContent([new KeyValuePair<string, string>("access_token", token)])
-        })
-        using (var identity = await client.SendAsync(verify, ct))
-        {
-            RequireOK(identity, "token-verify");
-            using var proof = await ReadObjectAsync(identity, ct);
-            if (!HasExactText(proof.RootElement, "client_id", Channel))
-                throw new RejectedException("token-channel");
-        }
+        await RequireGoodShepherdTestTokenAsync(client, Channel, token, ct);
 
         using var current = await CallAsync(client, HttpMethod.Get, Settings, token, null, ct);
         if (current.StatusCode == HttpStatusCode.NotFound)
@@ -145,6 +135,25 @@ internal static class F3T02WebhookProbe
             throw new RejectedException("test-result");
         using var final = await CallAsync(client, HttpMethod.Get, Settings, token, null, ct);
         await RequireEndpointAsync(final, ct);
+    }
+
+    /// <summary>
+    /// 從 LINE 核對 T01 或 T02 的實際 token 歸屬，再允許案例使用該 token。
+    /// 只接受核定測試 ID。借用 caller 的有界 client，將兩個 HTTP 物件與身分回應在本次 await 內釋放。
+    /// </summary>
+    internal static async Task RequireGoodShepherdTestTokenAsync(HttpClient client, string channel, string token, CancellationToken ct)
+    {
+        if (channel is not ("2012804957" or Channel) || string.IsNullOrWhiteSpace(token) || token.Length > 2048)
+            throw new RejectedException("handoff");
+        using var verify = new HttpRequestMessage(HttpMethod.Post, Line + "/v2/oauth/verify")
+        {
+            Content = new FormUrlEncodedContent([new KeyValuePair<string, string>("access_token", token)])
+        };
+        using var identity = await client.SendAsync(verify, ct);
+        RequireOK(identity, "token-verify");
+        using var proof = await ReadObjectAsync(identity, ct);
+        if (!HasExactText(proof.RootElement, "client_id", channel))
+            throw new RejectedException("token-channel");
     }
 
     /// <summary>LINE 說明新網址可能快取達一分鐘。只等待已確認 PUT 後的 404，錯址或未啟用立即拒絕。</summary>

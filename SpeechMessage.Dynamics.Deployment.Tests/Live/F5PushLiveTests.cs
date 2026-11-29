@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：F5 Step 4b 的實機測試入口，只在指定 Live3P／F5 下依序驗收 c121 推播與 c124 政策拒絕。
-主要功能與流程：確認三把鎖、固定測試組織、T01、手機 1 與 SQL 前置。透過 F12 建立本輪租戶，把正式範圍及寫入意圖保存後才執行。
+主要功能與流程：確認三把鎖、固定測試組織、LINE 回報的 T01 token 歸屬、手機 1 與 SQL 前置。透過 F12 建立本輪租戶，把正式範圍及寫入意圖保存後才執行。
 c121 透過正式 F3 目錄與 F5 Gateway 單次推播。c124 先保存旗標並用 CAS 暫改為非測試，要求政策拒絕且 HTTP 嘗試沒有增加。
 驗回同一正式發送紀錄後，用當次版本刪除，再還原旗標並委派 F12 清理。每輪清理完成後才進下一輪，不讓同一收件者同時存在於兩個測試租戶。
 信任與隔離：只允固定組織及 T01，從本機交接讀指定憑據，不走其他組織、Channel 或共用帳戶目錄。LINE userId、Token、原始回應、訊息均不進日誌。
@@ -213,7 +213,17 @@ public sealed class F5PushLiveTests(ITestOutputHelper output)
             select.CommandTimeout = 5;
             if (await select.ExecuteScalarAsync(ct) is not 1) throw Rejected();
         }
-        using var http = new HttpClient(NewLineTransport()) { Timeout = TimeSpan.FromSeconds(10) };
+        using var http = new HttpClient(NewLineTransport())
+        {
+            Timeout = TimeSpan.FromSeconds(10), MaxResponseContentBufferSize = 64 * 1024
+        };
+        await VerifyPhoneAsync(http, recipient, token, ct);
+    }
+
+    /// <summary>向 LINE 驗證交接 token 歸屬 T01，再以同一 token 查固定手機。借用 caller 的短命傳輸，不留原始回應。</summary>
+    internal static async Task VerifyPhoneAsync(HttpClient http, string recipient, string token, CancellationToken ct)
+    {
+        await F3T02WebhookProbe.RequireGoodShepherdTestTokenAsync(http, Channel, token, ct);
         using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.line.me/v2/bot/profile/" + recipient);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
