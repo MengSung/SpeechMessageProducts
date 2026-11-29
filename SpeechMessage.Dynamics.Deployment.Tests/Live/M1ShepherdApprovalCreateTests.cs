@@ -1,21 +1,32 @@
 /*
 檔案整體說明
 目的與定位：離線驗證 M1 c001 接上實際 F9 建單入口，並以獨立的 D365 租約確認正式資料。
-主要功能與流程：每案建立合成 F12 清冊、已啟用的測試租戶與會友、T01 配發、F8 角色指派及 F9 中繼資料。重用正式建單服務，先確認 F8 寫前證據與獨立讀回，再確認 F9 建單與獨立讀回。
+主要功能與流程：每案建立合成 F12 清冊、已啟用的測試租戶與會友、T01 配發、F8 角色指派及 F9 中繼資料。重用正式建單服務，先確認 F8 寫前證據與獨立讀回，再確認 F9 建單與獨立讀回。送卡案例以合成 F9 解析及 Gateway 驗證手機歸屬與寫前批次鍵。
 使用邊界與維護：替身沒有網路、秘密或共用狀態；同一案例序列處理 SDK 租約，所有檔案與合成資料僅在本案使用。診斷由單一測試 owner 排空，測試最後移除自己建立的清冊、收據及暫存目錄。
-驗證方式：核對兩種 Create 各一次、正式 ID 與租戶角色一致、確認後才前進、所有 SDK 租約關閉。注入外租戶角色、缺指派、舊授權、讀回歧異和未知提交，斷言停止或保留證據。核准和手機送達仍須另外實機驗收。
+驗證方式：核對兩種 Create 各一次、正式 ID 與租戶角色一致、確認後才前進、所有 SDK 租約關閉。注入外租戶角色、缺指派、舊授權、讀回歧異和未知提交，斷言停止或保留證據。送卡注入同租戶非原會友、缺收據、跨租戶讀回與傳輸結果不明，確認不產生錯誤接受證據、同輪不重送。核准和手機送達另行實機驗收。
 */
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Line.Messaging;
+using LineMessagingProcessor.Core;
+using LineMessagingProcessor.Core.ChannelPool;
+using LineMessagingProcessor.Core.Gateway;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Organization;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
+using SpeechMessage.Access;
+using SpeechMessage.Approvals;
 using SpeechMessage.Dynamics.Deployment.TestTenants;
 using ToolUtilityNameSpace.Diagnostics;
 using Xunit;
@@ -94,6 +105,223 @@ public sealed class M1ShepherdApprovalCreateTests
         Assert.Equal(test.Connections, test.Disposals);
     }
 
+    /// <summary>讀回的手機必須解析為原 c001 會友；一旦開始傳輸，未知結果只能保留原批次對帳。</summary>
+    [Fact]
+    public async Task CardSend_RechecksActorAndKeepsUncertainIntent()
+    {
+        using var test = new FakeOrganization();
+        var card = await test.RunAsync();
+        var delivery = new UncertainCardDelivery(test.Root);
+        using var observation = new BLinePushLiveObservation(new CardTransport(false));
+        var run = test.LoadConfirmedRun();
+        var other = new Actor(Guid.NewGuid(), test.Tenant, "GoodShepherd2");
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            run.SendCardOnceAsync(card, UncertainCardDelivery.Phone, new CardResolver(other), delivery, observation, CancellationToken.None));
+        Assert.Equal(0, delivery.Calls);
+        Assert.Empty(Directory.GetFiles(test.Root, "*.approval-delivery-intent.json"));
+
+        var original = new CardResolver(new Actor(test.Contact, test.Tenant, "GoodShepherd2"));
+        await Assert.ThrowsAsync<TimeoutException>(() =>
+            run.SendCardOnceAsync(card, UncertainCardDelivery.Phone, original, delivery, observation, CancellationToken.None));
+        Assert.Equal(1, delivery.Calls);
+        Assert.Single(Directory.GetFiles(test.Root, "*.approval-delivery-intent.json"));
+        Assert.Empty(Directory.GetFiles(test.Root, "*.approval-delivery-accepted.json"));
+        await Assert.ThrowsAnyAsync<IOException>(() =>
+            run.SendCardOnceAsync(card, UncertainCardDelivery.Phone, original, delivery, observation, CancellationToken.None));
+        Assert.Equal(1, delivery.Calls);
+    }
+
+    /// <summary>共用 Gateway 與觀察器都證實接受時才落檔，且僅保存正式批次、紀錄與收據雜湊。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CardSend_RequiresNewHttpReceiptToRecordAcceptance(bool hasRequestId)
+    {
+        using var test = new FakeOrganization();
+        var card = await test.RunAsync();
+        var resolver = new CardResolver(new Actor(test.Contact, test.Tenant, "GoodShepherd2"));
+        var transport = new CardTransport(hasRequestId);
+        using var observation = new BLinePushLiveObservation(transport, "synthetic-card-channel");
+        using var client = new HttpClient(observation, disposeHandler: false);
+        var store = new CardGatewayStore(test.Tenant);
+        var gateway = new LinePushGateway("GoodShepherd2", store, new LinePushClient(client), store, store,
+            (error, _) => throw new InvalidOperationException("Unexpected synthetic push failure.", error));
+        var run = test.LoadConfirmedRun();
+
+        Task SendAsync() => run.SendCardOnceAsync(card, UncertainCardDelivery.Phone, resolver, gateway, observation, CancellationToken.None);
+        if (hasRequestId)
+        {
+            await SendAsync();
+            var path = Assert.Single(Directory.GetFiles(test.Root, "*.approval-delivery-accepted.json"));
+            var receipt = File.ReadAllText(path);
+            var hash = Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(CardTransport.RequestId)));
+            Assert.Contains(hash, receipt, StringComparison.Ordinal);
+            Assert.Contains(store.Record.ToString("D"), receipt, StringComparison.Ordinal);
+            Assert.DoesNotContain(CardTransport.RequestId, receipt, StringComparison.Ordinal);
+            Assert.DoesNotContain(UncertainCardDelivery.Phone, receipt, StringComparison.Ordinal);
+
+            var query = run.QueryDelivery();
+            Assert.Equal("new_sendrecord", query.EntityName);
+            Assert.Equal(2, query.TopCount);
+            var filter = Assert.Single(query.Criteria.Conditions);
+            Assert.Equal("new_batchkey", filter.AttributeName);
+            Assert.Equal(ConditionOperator.Equal, filter.Operator);
+            Assert.Equal(store.BatchKey, Assert.Single(filter.Values));
+            Assert.False(query.ColumnSet.AllColumns);
+
+            var row = store.Readback();
+            var deletion = run.PrepareDeliveryDelete(new EntityCollection([row]));
+            Assert.Equal(store.Record, deletion.Target.Id);
+            Assert.Equal("2", deletion.Target.RowVersion);
+            Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, deletion.ConcurrencyBehavior);
+            Assert.Throws<InvalidDataException>(() => run.PrepareDeliveryDelete(new EntityCollection([row, row])));
+            row["new_tenant"] = new EntityReference("account", Guid.NewGuid());
+            Assert.Throws<InvalidDataException>(() => run.PrepareDeliveryDelete(new EntityCollection([row])));
+        }
+        else
+        {
+            await Assert.ThrowsAsync<InvalidDataException>(SendAsync);
+            Assert.Empty(Directory.GetFiles(test.Root, "*.approval-delivery-accepted.json"));
+        }
+        Assert.Single(Directory.GetFiles(test.Root, "*.approval-delivery-intent.json"));
+        Assert.Equal(1, transport.Calls);
+    }
+
+    /// <summary>不開啟網路。只驗證正確的 HTTP 入口，再將合成回應所有權交給 Gateway。</summary>
+    private sealed class CardTransport(bool hasRequestId) : HttpMessageHandler
+    {
+        /// <summary>合成 provider 收據，測試持久檔只保存其雜湊。</summary>
+        internal const string RequestId = "card-synthetic-receipt";
+        /// <summary>只計數本輪傳輸次數，無請求保留。</summary>
+        internal int Calls { get; private set; }
+
+        /// <summary>只接受已通過外層 T01 檢查的一次傳輸，缺收據時仍回合成 HTTP 200。</summary>
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Calls++;
+            var response = new HttpResponseMessage(HttpStatusCode.OK);
+            if (hasRequestId) response.Headers.Add("x-line-request-id", RequestId);
+            return Task.FromResult(response);
+        }
+    }
+
+    /// <summary>每案獨占的合成 F5 依賴，實際 Gateway 驗證名單及唯一批次，沒有網路、資料列或背景資源。</summary>
+    private sealed class CardGatewayStore(Guid tenant) : ILineCredentialExecutor, IRecipientMembership, ISendRecordStore
+    {
+        /// <summary>只給本案例的正式批次主鍵，供接受檔核對。</summary>
+        internal Guid Record { get; } = Guid.NewGuid();
+
+        private SendBatchIdentity? claimed;
+
+        /// <summary>重用實際 Gateway 傳給合成 store 的批次，供驗證讀回查詢範圍。</summary>
+        internal string BatchKey => claimed!.BatchKey;
+
+        /// <summary>僅產生 T01 的合成憑證，沒有實機秘密。</summary>
+        public bool TryGetCredential(string channelKey, out LineChannelCredential? credential)
+        {
+            credential = channelKey == "2012804957" ? new("synthetic-card-channel") : null;
+            return credential is not null;
+        }
+
+        /// <summary>本輪直接委派，呼叫結束後沒有 credential cache 或背景作業。</summary>
+        public Task<LinePushResult> ExecuteAsync(string channelKey,
+            Func<LineChannelCredential, CancellationToken, Task<LinePushResult>> send, CancellationToken ct)
+        {
+            Assert.True(TryGetCredential(channelKey, out var credential));
+            return send(credential!, ct);
+        }
+
+        /// <summary>只提供本案 F12 租戶的權威名稱及測試分類。</summary>
+        public Task<TenantPushFacts?> ReadTenantAsync(PushScope scope, CancellationToken ct) =>
+            Task.FromResult<TenantPushFacts?>(scope.TenantId == tenant ? new("測試甲教會", null, true) : null);
+
+        /// <summary>要求本案唯一合成聯絡人，避免測試替身遮住異租戶。</summary>
+        public Task<bool> AreAllMembersAsync(PushScope scope, IReadOnlyList<string> recipientUserIds, CancellationToken ct) =>
+            Task.FromResult(scope.TenantId == tenant && Assert.Single(recipientUserIds) == UncertainCardDelivery.Phone);
+
+        /// <summary>只認定同一測試租戶。</summary>
+        public Task<bool> IsTestTenantAsync(Guid tenantId, CancellationToken ct) => Task.FromResult(tenantId == tenant);
+
+        /// <summary>以原身份回傳本次合成正式主鍵及待完成版本。</summary>
+        public Task<SendBatchClaim> ClaimBatchAsync(SendBatchIdentity identity, CancellationToken ct)
+        {
+            Assert.Null(claimed);
+            claimed = identity;
+            return Task.FromResult(new SendBatchClaim(identity, Record, "1", SendClaimDisposition.Acquired));
+        }
+
+        /// <summary>驗證真 Gateway 以同一正式列完成接受，合成寫入不產生額外資料。</summary>
+        public Task CompleteBatchAsync(SendBatchClaim claim, SendBatchCompletion completion, CancellationToken ct)
+        {
+            Assert.Equal(Record, claim.RecordId);
+            Assert.Equal(SendRecordOutcome.Accepted, completion.Outcome);
+            return Task.CompletedTask;
+        }
+
+        /// <summary>只用正式 Gateway 的已宣告範圍建立合成讀回列，呼叫端可注入隔離或重複錯誤。</summary>
+        internal Entity Readback()
+        {
+            var identity = claimed!;
+            return new Entity("new_sendrecord", Record)
+            {
+                RowVersion = "2",
+                ["new_sendrecordid"] = Record,
+                ["new_tenant"] = new EntityReference("account", identity.TenantId),
+                ["new_product"] = identity.Product,
+                ["new_channelkey"] = identity.ChannelKey,
+                ["new_correlationid"] = identity.CorrelationId,
+                ["new_batchkey"] = identity.BatchKey,
+                ["new_batchindex"] = identity.BatchIndex,
+                ["new_batchcount"] = identity.BatchCount,
+                ["new_recipientcount"] = identity.RecipientCount,
+                ["new_messagecount"] = identity.MessageCount,
+                ["new_category"] = new OptionSetValue((int)identity.Category),
+                ["new_result"] = new OptionSetValue((int)SendRecordOutcome.Accepted),
+                ["new_attempts"] = 1
+            };
+        }
+    }
+
+    /// <summary>只回傳本案的合成會友身分，檢查解析端確實收到 T01 與固定測試手機。</summary>
+    private sealed class CardResolver(Actor actor) : IApprovalActorResolver
+    {
+        /// <summary>沒有連線或狀態讀寫，離線只驗證發送前對正式解析結果的處理。</summary>
+        public Task<Actor?> ResolveAsync(Guid approvalId, string verifiedChannelKey, string sourceLineUserId, CancellationToken ct)
+        {
+            Assert.NotEqual(Guid.Empty, approvalId);
+            Assert.Equal("2012804957", verifiedChannelKey);
+            Assert.Equal(UncertainCardDelivery.Phone, sourceLineUserId);
+            return Task.FromResult<Actor?>(actor);
+        }
+    }
+
+    /// <summary>只保留次數與合成證據路徑，模擬 Gateway 已進入但結果未知，沒有實際 HTTP。</summary>
+    private sealed class UncertainCardDelivery(string root) : ILinePushGateway
+    {
+        /// <summary>固定合成收件人，不屬於任何實機 Channel。</summary>
+        internal const string Phone = "U" + "00000000000000000000000000000001";
+        /// <summary>用來確認不允許同回合重送。</summary>
+        internal int Calls { get; private set; }
+
+        /// <summary>只在事前檔存在且包含同一批次鍵時才視為真的進入傳輸邊界。</summary>
+        public Task<LinePushGatewayResult> SendAsync(PushScope scope, IReadOnlyList<string> recipientUserIds,
+            IReadOnlyList<ISendMessage> messages, MessageCategory category, string correlationId, CancellationToken ct)
+        {
+            Calls++;
+            Assert.Equal("GoodShepherd2", scope.Product);
+            Assert.Equal("2012804957", scope.ChannelKey);
+            Assert.Equal(Phone, Assert.Single(recipientUserIds));
+            Assert.IsType<FlexMessage>(Assert.Single(messages));
+            Assert.Equal(MessageCategory.Transactional, category);
+            var path = Assert.Single(Directory.GetFiles(root, "*.approval-delivery-intent.json"));
+            Assert.Contains(SendBatchKeys.Create(scope.Product, scope.ChannelKey, scope.TenantId, correlationId, 0), File.ReadAllText(path), StringComparison.Ordinal);
+            Assert.DoesNotContain(Phone, File.ReadAllText(path), StringComparison.Ordinal);
+            throw new TimeoutException("Synthetic uncertain delivery.");
+        }
+    }
+
     /// <summary>合成組織與 F12／F9 操作的唯一測試替身，不覆寫其他測試的資料或資源。</summary>
     private sealed class FakeOrganization : IOrganizationConnector, IOrganizationService, IDisposable
     {
@@ -115,6 +343,14 @@ public sealed class M1ShepherdApprovalCreateTests
 
         /// <summary>當前案例唯一的證據根。</summary>
         internal string Root => directory.FullName;
+        /// <summary>本案唯一正式租戶，供卡片解析故障注入使用。</summary>
+        internal Guid Tenant => tenant;
+        /// <summary>本案寫前預記的正式會友，供卡片解析證據比對。</summary>
+        internal Guid Contact => contact;
+
+        /// <summary>從同一證據根載入，不從合成 HTTP 或卡片內容推論寫前範圍。</summary>
+        internal M1ShepherdApprovalRun LoadConfirmedRun() => M1ShepherdApprovalRun.Load(Root, run, org, tenant, contact);
+
         /// <summary>SDK 假資料由正式 F9 服務的 Create 候選取得主鍵。</summary>
         internal Guid ApprovalId => approval?.Id ?? Guid.Empty;
         /// <summary>每個呼叫必須是空閒時的新租約。</summary>

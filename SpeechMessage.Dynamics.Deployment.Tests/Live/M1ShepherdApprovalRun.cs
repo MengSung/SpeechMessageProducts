@@ -1,18 +1,21 @@
 /*
 檔案整體說明
 目的與定位：M1 機器預演的 c001 審核寫前紀錄，以及手機決定後的正式資料列驗證。
-主要功能與流程：核實固定測試組織、c001 的 F12 清冊、唯一正式會友、T01 配發與活躍的角色指派。先保存 F8 權限的正式候選 ID，只給本租戶管理員角色單一核准功能，獨立讀回後才交 F9 建單。再以新租約按事件鍵確認待審 ID、期限及版本，兩次手機讀回一致才發布條件刪除候選。
-使用邊界與維護：呼叫端持實機鎖、負責 T01 身分、收件人核對、送卡、手機回覆與清理後確認。F8 權限錨定於 F12 已確認角色且由 F12 的角色關聯清理，既有功能列即拒絕。收據不含卡片或 token。未知提交保留寫前檔，後續按原正式 ID 或事件唯讀對帳。
+主要功能與流程：核實固定測試組織、c001 的 F12 清冊、唯一正式會友、T01 配發與活躍的角色指派。先保存 F8 權限的正式候選 ID，只給本租戶管理員角色單一核准功能，獨立讀回後才交 F9 建單。再以新租約按事件鍵確認待審 ID、期限及版本。送卡前用 F9 解析手機，先保存批次鍵才借用 F5 發送。已接受批次以獨立資料列核對。同一核准單的兩次手機讀回一致，才產生各自的條件刪除候選。
+使用邊界與維護：呼叫端持實機鎖並核對 T01、核定手機及推播傳輸的身分，獨占當輪觀察器，負責手機回覆與清理後確認。F8 權限錨定於 F12 已確認角色且由 F12 的角色關聯清理，既有功能列即拒絕。收據只含身分、批次及 HTTP 收據摘要。未知提交保留寫前檔，後續按原正式 ID、事件或批次唯讀對帳。
 資源與驗證：建單、前置與最終讀回各用獨占租約，使用者或組織資料不進共用快取。同步 SDK 返回後反序釋放，正式建立已回應時另用有界期限讀回以保全證據。檔案使用不覆寫、先 flush 的 writer，讀取限制長度與深度並立即關閉。離線案例驗證租約、未知提交、重開、兩次讀回及 CAS。
 */
 using System;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
+using LineMessagingProcessor.Core.Gateway;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
@@ -275,6 +278,8 @@ internal sealed class M1ShepherdApprovalRun
         RequireUnused(operation.PathFor(".approval-permission-confirmed.json"));
         RequireUnused(operation.PathFor(".approval-confirmed.json"));
         RequireUnused(operation.PathFor(".approval-first-decision.json"));
+        RequireUnused(operation.PathFor(".approval-delivery-intent.json"));
+        RequireUnused(operation.PathFor(".approval-delivery-accepted.json"));
         ct.ThrowIfCancellationRequested();
         _ = SchemaFiles.WriteNew(root, Path.GetFileName(intent), operation.scope);
         return operation;
@@ -297,6 +302,116 @@ internal sealed class M1ShepherdApprovalRun
         if (operation.Read<Scope>(".approval-intent.json") != operation.scope) throw Rejected();
         return operation;
     }
+
+    /// <summary>
+    /// 本輪已確認的同一張卡片交由 F5 發送。呼叫端需獨占已釘住 T01 的觀察器與本輪傳輸，
+    /// 並持有測試環境鎖。正式寫前檔以原批次鍵阻止並行及重入，未確認的傳輸留給唯讀對帳。
+    /// </summary>
+    internal async Task SendCardOnceAsync(ApprovalCard card, string phone, IApprovalActorResolver resolver, ILinePushGateway gateway,
+        BLinePushLiveObservation observation, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(card);
+        ArgumentNullException.ThrowIfNull(resolver);
+        ArgumentNullException.ThrowIfNull(gateway);
+        ArgumentNullException.ThrowIfNull(observation);
+        ct.ThrowIfCancellationRequested();
+
+        var confirmed = Read<Confirmed>(".approval-confirmed.json");
+        if (confirmed.Scope != scope || confirmed.Version == 0 || confirmed.Approval == Guid.Empty ||
+            confirmed.Approval != card.ApprovalId || confirmed.Expires != card.ExpiresAt ||
+            confirmed.Expires <= TimeProvider.System.GetUtcNow() || observation.Snapshot.Attempts != 0)
+            throw Rejected();
+
+        var intentPath = PathFor(".approval-delivery-intent.json");
+        var acceptedPath = PathFor(".approval-delivery-accepted.json");
+        if (File.Exists(intentPath) || File.Exists(acceptedPath))
+            throw new IOException("M1 approval delivery evidence already exists.");
+
+        var actor = await resolver.ResolveAsync(card.ApprovalId, Channel, phone, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        if (actor != new Actor(scope.Approver, scope.Tenant, Product) || confirmed.Expires <= TimeProvider.System.GetUtcNow())
+            throw Rejected();
+
+        var intent = CreateDeliveryIntent(card.ApprovalId);
+        _ = SchemaFiles.WriteNew(root, Path.GetFileName(intentPath), intent);
+        ct.ThrowIfCancellationRequested();
+
+        var pushScope = new PushScope(Product, Channel, scope.Tenant, "", null);
+        var result = await gateway.SendAsync(pushScope, [phone], card.Messages, MessageCategory.Transactional, intent.Correlation, ct)
+            .ConfigureAwait(false);
+        var actual = observation.Snapshot;
+        var (recordId, requestId) = F9ApprovalLiveEvidence.RequireDelivery(result.AcceptedRecipientCount,
+            result.RequiresReconciliation, result.RejectedReason, result.Batches, actual.Attempts, actual.Status, actual.RequestIds);
+
+        // 回應已確認時，即使外層剛取消也保存純值收據，避免將已送狀態誤認為可以重送。
+        var requestHash = Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(requestId)));
+        _ = SchemaFiles.WriteNew(root, Path.GetFileName(acceptedPath), new DeliveryAccepted(intent, recordId, requestHash));
+    }
+
+    /// <summary>提供同一已接受批次的獨立讀回查詢，無法從名稱、時間或輸入猜測正式列。</summary>
+    internal QueryExpression QueryDelivery()
+    {
+        var accepted = ReadAcceptedDelivery();
+        var query = new QueryExpression(F5PushLiveRecordProof.EntityName)
+        {
+            TopCount = 2,
+            ColumnSet = F5PushLiveRecordProof.Columns()
+        };
+        query.Criteria.AddCondition("new_batchkey", ConditionOperator.Equal, accepted.Intent.BatchKey);
+        return query;
+    }
+
+    /// <summary>
+    /// 核對獨立租約的同一正式發送列與當下版本。分頁、重複及範圍差異一律拒絕，
+    /// 只回傳條件候選，真正交易及刪除後讀回由整輪清理編排執行。
+    /// </summary>
+    internal DeleteRequest PrepareDeliveryDelete(EntityCollection rows)
+    {
+        var accepted = ReadAcceptedDelivery();
+        if (rows is null || rows.MoreRecords || rows.Entities.Count != 1) throw Rejected();
+        var row = rows.Entities[0];
+        if (row is null || row.LogicalName != F5PushLiveRecordProof.EntityName || row.Id != accepted.Record ||
+            !Matches(row, "new_sendrecordid", accepted.Record) || !Reference(row, "new_tenant", "account", scope.Tenant) ||
+            !Matches(row, "new_product", Product) || !Matches(row, "new_channelkey", Channel) ||
+            !Matches(row, "new_correlationid", accepted.Intent.Correlation) || !Matches(row, "new_batchkey", accepted.Intent.BatchKey) ||
+            !Matches(row, "new_batchindex", 0) || !Matches(row, "new_batchcount", 1) ||
+            !Matches(row, "new_recipientcount", 1) || !Matches(row, "new_messagecount", 1) ||
+            !Choice(row, "new_category", (int)MessageCategory.Transactional) ||
+            !Choice(row, "new_result", (int)SendRecordOutcome.Accepted) || !Matches(row, "new_attempts", 1) ||
+            (row.Attributes.TryGetValue("new_errorcode", out var error) && error is not null))
+            throw Rejected();
+
+        _ = RequireVersion(row.RowVersion);
+        return new DeleteRequest
+        {
+            Target = new EntityReference(F5PushLiveRecordProof.EntityName, accepted.Record) { RowVersion = row.RowVersion },
+            ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
+        };
+    }
+
+    /// <summary>正式事件鍵只由當次回合與核定租戶決定，不接受外部 correlation 或批次鍵覆寫。</summary>
+    private DeliveryIntent CreateDeliveryIntent(Guid approval)
+    {
+        var correlation = "m1-" + scope.Run.ToString("N") + "-c001-approval";
+        return new DeliveryIntent(scope, approval, correlation, SendBatchKeys.Create(Product, Channel, scope.Tenant, correlation, 0));
+    }
+
+    /// <summary>不同階段的三份純值檔須共同指向同輪已確認的審核單。未知或缺檔仍留原批次對帳。</summary>
+    private DeliveryAccepted ReadAcceptedDelivery()
+    {
+        var pending = Read<Confirmed>(".approval-confirmed.json");
+        var intent = Read<DeliveryIntent>(".approval-delivery-intent.json");
+        var accepted = Read<DeliveryAccepted>(".approval-delivery-accepted.json");
+        if (pending.Scope != scope || pending.Approval == Guid.Empty || pending.Version == 0 ||
+            intent != CreateDeliveryIntent(pending.Approval) || accepted.Intent != intent || accepted.Record == Guid.Empty ||
+            accepted.RequestHash is not { Length: 64 } || !accepted.RequestHash.All(char.IsAsciiHexDigitUpper))
+            throw Rejected();
+        return accepted;
+    }
+
+    /// <summary>要求欄位存在且型別和值都完全相同，避免缺值被投影成整數零。</summary>
+    private static bool Matches<T>(Entity row, string field, T expected) =>
+        row.Attributes.TryGetValue(field, out var value) && Equals(value, expected);
 
     /// <summary>只產生本輪測試事件的合成卡片資料，實際建立須由有界產品服務執行。</summary>
     internal ApprovalRequest Request() =>
@@ -447,6 +562,12 @@ internal sealed class M1ShepherdApprovalRun
 
     /// <summary>確認檔綁原 scope、正式審核 ID、期限及待審版本；不持有任何憑據。</summary>
     private sealed record Confirmed(Scope Scope, Guid Approval, DateTimeOffset Expires, ulong Version);
+
+    /// <summary>只保留本回合、正式核准單與穩定批次鍵，故障時用來核對是否已有實際寫入。</summary>
+    private sealed record DeliveryIntent(Scope Scope, Guid Approval, string Correlation, string BatchKey);
+
+    /// <summary>留存 F5 正式紀錄主鍵及單次 HTTP 200 收據的雜湊，供以新租約獨立讀回。</summary>
+    private sealed record DeliveryAccepted(DeliveryIntent Intent, Guid Record, string RequestHash);
 
     /// <summary>第一次核准後的獨立讀回。第二次按鍵後精確比對，避免未驗證覆寫仍放行。</summary>
     private sealed record Decision(Scope Scope, Guid Approval, DateTimeOffset At, string Version);
