@@ -12,7 +12,7 @@ T01／T02／GoodButler 是營運產品池；音訊科技好牧人僅登錄，不
 每檔上限 4 MiB，人工核銷前保留證據；marker／ID 只供故障復原，不進斷言輸出。
 本輪 owner 持有一條控制連線及最多二十條獨占 worker 連線、五分鐘內部期限；單次真 SDK 最多三十秒，已送工作全排空後才清理。
 清理按精確 ID／marker／旗標重驗，釋放後以 RowVersion 條件回復本輪名額時間與計數，完整核對 baseline，再逆序 Dispose 租約。
-失敗與驗證：每筆真正 Exception 交共用 file-only ExceptionDiagnostics，再拋不含遠端本文的安全 fault；診斷 owner 最後排空釋放。
+失敗與驗證：每筆真正 Exception 交共用 file-only ExceptionDiagnostics；配發 SDK fault 只附錯誤代碼及固定分類，遠端原文不輸出。再拋安全 fault，診斷 owner 最後排空釋放。
 測試發現無 I/O、共享資料快取或背景工作；純邊界與同流程故障注入另驗前置零寫入、並行排空、精確清理及釋放，配發入口不代為部署或註冊；個別登錄入口共用此檔的身分、鎖與讀回驗證。
 */
 using System;
@@ -20,6 +20,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.ServiceModel;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -733,6 +734,9 @@ internal static partial class F3ChannelPoolLiveSupport
         {
             try { report(failure, "F3ChannelPoolLiveSupport." + phase); }
             catch { Console.Error.WriteLine("[Live3P.F3] DiagnosticReportFailed"); }
+            if (phase == "allocations" && failure is FaultException<OrganizationServiceFault> { Detail: { } fault })
+                Console.Error.WriteLine(FormattableString.Invariant(
+                    $"[Live3P.F3] AllocationSdkFault=0x{fault.ErrorCode:X8} {SummarizeAllocationTrace(fault.Message + "\n" + fault.TraceText)}"));
         }
         return new InvalidOperationException("F3 " + phase + " failed (" + exception.GetType().Name + ").");
     }

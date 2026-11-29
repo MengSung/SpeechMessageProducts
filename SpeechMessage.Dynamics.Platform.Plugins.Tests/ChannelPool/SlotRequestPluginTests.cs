@@ -560,6 +560,40 @@ public sealed class SlotRequestPluginTests
         Assert.Throws<InvalidPluginExecutionException>(() => db.Execute(NewPlugin(), request));
         Assert.Equal(0, db.BusinessWrites);
     }
+
+    /// <summary>
+    /// 模擬 PreOperation 收到額外欄位，保留原型別拒絕且沒有寫入，追蹤只公開事件階段及已知欄位類別。
+    /// 故障值為合成秘密，任何動態欄位值或名稱若出現在追蹤都算失敗。
+    /// </summary>
+    [Theory]
+    [InlineData("createdby", "target-createdby")]
+    [InlineData("new_result", "target-result")]
+    [InlineData("unexpected_test_field", "target-unexpected")]
+    public void SlotRequest_InvalidTarget_TracesOnlyFixedReason(string field, string reason)
+    {
+        var db = new PoolTransactionFixture();
+        var request = PoolTransactionFixture.Request(db.AddTenant());
+        request[field] = "synthetic-private-value";
+        Assert.Throws<InvalidPluginExecutionException>(() => db.Execute(NewPlugin(), request));
+        Assert.Equal(0, db.BusinessWrites);
+        Assert.Contains("F3 SlotRequestGuard=" + reason, db.Traces);
+        Assert.DoesNotContain(db.Traces, row => row.Contains("synthetic-private-value", StringComparison.Ordinal));
+        Assert.DoesNotContain(db.Traces, row => row.Contains("unexpected_test_field", StringComparison.Ordinal));
+    }
+
+    /// <summary>注入同步平台未提供時間的情形，確認清冊無配置結果，且守門追蹤與外掛例外維持原交易回復語意。</summary>
+    [Fact]
+    public void SlotRequest_InvalidOperationTime_IdentifiesRejectedStage()
+    {
+        var db = new PoolTransactionFixture();
+        db.AddChannel(1);
+        var request = PoolTransactionFixture.Request(db.AddTenant());
+        Assert.Throws<InvalidPluginExecutionException>(() => db.Execute(NewPlugin(), request,
+            changeContext: context => context.SetupGet(row => row.OperationCreatedOn).Returns(default(DateTime))));
+        Assert.Equal(0, db.BusinessWrites);
+        Assert.Contains("F3 SlotRequestGuard=operation-time", db.Traces);
+    }
+
     /// <summary>caller 只給三欄時 Plugin 應補齊 schema 必填名稱，並把冪等 GUID 正規化；名稱不是名額身分。</summary>
     [Fact]
     public void SlotRequest_ServerGeneratesNameAndCanonicalCorrelation()

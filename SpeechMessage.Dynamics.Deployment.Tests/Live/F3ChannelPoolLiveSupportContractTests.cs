@@ -176,6 +176,19 @@ public sealed class F3ChannelPoolLiveSupportContractTests
         Assert.Equal(0, fixture.Store.WriteCount);
     }
 
+
+    /// <summary>注入一次精確測試輪次的安全追蹤樣本與任意遠端訊息，驗證對外只有固定診斷標籤，避免回顯秘密。</summary>
+    [Theory]
+    [InlineData("F3 invalid or conflicting pool state.\n at PoolData.Lock() TEST_SECRET", "invariant,lock")]
+    [InlineData("System.IO.FileNotFoundException: TEST_SECRET", "assembly-load")]
+    [InlineData("Unhandled TEST_SECRET", "unclassified")]
+    [InlineData("F3 SlotRequestGuard=operation-time TEST_SECRET", "operation-time")]
+    [InlineData("F3 SlotRequestGuard=target-createdby TEST_SECRET", "target-createdby")]
+    public void AllocationTrace_ProjectsOnlyKnownFaultMarkers(string remote, string expected)
+    {
+        Assert.Equal(expected, F3ChannelPoolLiveSupport.SummarizeAllocationTrace(remote));
+    }
+
     /// <summary>SDK 已提交但回應遺失時，仍按寫前正式候選 ID 及 marker 找回；其他十九呼叫必須先完成才清理。</summary>
     [Fact]
     public async Task DeliveredThenFault_DrainsAllTwenty_AndCleansOnlyOwnedRows()

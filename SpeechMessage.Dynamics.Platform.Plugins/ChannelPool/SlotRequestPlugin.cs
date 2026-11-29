@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：處理三產品名額申請單 Create／PreOperation 同步交易，透過正式 allocation 列鎖序列化配發與釋放，不使用 static 應用鎖冒充資料庫保證。
 主要功能與流程：只接受租戶 lookup、操作 choice 與 GUID correlation；將合法 GUID 正規化為小寫 D 格式並由伺服器產生必填名稱。非租戶回 NotTenant 且不更新業務列。取得唯一部署鎖後重讀租戶、既有申請、帳戶指派及有界完整池，驗正式 ID、替代鍵、容量、狀態一致性及宮格暫存預算；僅登錄音訊科技頻道仍驗本產品與所有既有名額未使用，但不要求池欄位、不加入配發候選；真正產品池保留完整容量與名額驗證。先完成資料寫入才發布 Target 結果。池滿時只為 GoodShepherd2 更新生命週期；最後名額標 Full，安全釋放空名額才恢復 Operating，有宮格則隔離 Cleaning 不重配。
-使用邊界與維護：產品只由不可變組織映射決定；平台 caller 權限 SDK、context、交易僅借用於本次堆疊，不讀秘密、不連 LINE、不建立背景工作。平台交易負責 rollback／解鎖，故障原物件交安全 trace 後重拋。申請單同鍵 Create 仍由資料庫唯一鍵阻止重複，caller 必須精確讀回原單；Plugin 不吞唯一鍵錯誤假稱第二張單建立成功。離線測試不能代替實機鎖與 schema 驗證。
+使用邊界與維護：產品只由不可變組織映射決定；平台 caller 權限 SDK、context、交易僅借用於本次堆疊，不讀秘密、不連 LINE、不建立背景工作。平台交易負責 rollback／解鎖，故障原物件交安全 trace 後重拋。Target 與時間守門另標固定階段，只以保留的類別表示額外欄，未知欄名及資料不出現在 trace。申請單同鍵 Create 仍由資料庫唯一鍵阻止重複，caller 必須精確讀回原單；Plugin 不吞唯一鍵錯誤假稱第二張單建立成功。離線測試不能代替實機鎖與 schema 驗證。
 產品不符時把真正例外交 PoolData 的固定白名單入口，僅將安全診斷封套及 Pending 狀態隨原 Target 提交；即使 trace 不可用仍可由部署 receiver 讀回。非租戶、池滿不產生告警，沙箱不直接通知或建立背景佇列。
 */
 using System;
@@ -28,7 +28,24 @@ public sealed class SlotRequestPlugin : IPlugin
     {
         foreach (var attribute in target.Attributes.Keys)
             if (!string.Equals(attribute, "new_tenant", StringComparison.Ordinal) && !string.Equals(attribute, "new_operation", StringComparison.Ordinal) &&
-                !string.Equals(attribute, "new_correlationid", StringComparison.Ordinal) && !string.Equals(attribute, "new_slotrequestid", StringComparison.Ordinal)) throw PoolData.Error();
+                !string.Equals(attribute, "new_correlationid", StringComparison.Ordinal) && !string.Equals(attribute, "new_slotrequestid", StringComparison.Ordinal))
+            {
+                TraceGuard(trace, attribute switch
+                {
+                    "createdby" => "target-createdby",
+                    "createdon" => "target-createdon",
+                    "modifiedby" => "target-modifiedby",
+                    "modifiedon" => "target-modifiedon",
+                    "ownerid" => "target-owner",
+                    "organizationid" => "target-organization",
+                    "statecode" => "target-state",
+                    "statuscode" => "target-status",
+                    "new_name" => "target-name",
+                    "new_result" => "target-result",
+                    _ => "target-unexpected"
+                });
+                throw PoolData.Error();
+            }
         var tenantId = PoolData.Reference(target, "new_tenant", "account", true)!.Id;
         var operation = PoolData.Choice(target, "new_operation");
         if (operation != 100000000 && operation != 100000001) throw PoolData.Error();
@@ -79,7 +96,7 @@ public sealed class SlotRequestPlugin : IPlugin
                 filter.AddCondition("new_correlationid", ConditionOperator.Equal, correlation); });
         if (previous.Count > 1) throw PoolData.Error();
         if (previous.Count == 1) { Replay(target, previous[0], current, assigned); return; }
-        if (operation == 100000001) { Release(service, context, target, account, current, byChannel); return; }
+        if (operation == 100000001) { Release(service, context, target, account, current, byChannel, trace); return; }
         if (current != null)
         {
             if (PoolData.Choice(current, "new_slotstatus") == (int)SlotStatus.Allocated)
@@ -110,12 +127,30 @@ public sealed class SlotRequestPlugin : IPlugin
         var useCount = PoolData.Number(chosen, "new_usecount");
         if (useCount == int.MaxValue) throw PoolData.Error();
         service.Update(new Entity("new_channelslot", selected.SlotId) { ["new_slotstatus"] = new OptionSetValue((int)SlotStatus.Allocated),
-            ["new_tenant"] = new EntityReference("account", tenantId), ["new_allocatedon"] = PoolData.OperationTime(context),
+            ["new_tenant"] = new EntityReference("account", tenantId), ["new_allocatedon"] = ReadOperationTime(context, trace),
             ["new_releasedon"] = null, ["new_reserveduntil"] = null, ["new_usecount"] = useCount + 1 });
         service.Update(new Entity("account", tenantId) { ["new_channelslot"] = new EntityReference("new_channelslot", selected.SlotId) });
         if (!snapshots.Any(row => row.ChannelId == selected.ChannelId && row.SlotId != selected.SlotId && row.SlotStatus == SlotStatus.Available))
             service.Update(new Entity("new_linechannel", selected.ChannelId) { ["new_channelstatus"] = new OptionSetValue((int)ChannelStatus.Full) });
         Publish(target, 100000000, selected.ChannelId, selected.SlotId);
+    }
+
+    /// <summary>保留時間守門與原例外；只在拒絕時加寫固定階段，正常配發與釋放沒有額外追蹤呼叫。</summary>
+    private static DateTime ReadOperationTime(IPluginExecutionContext context, ITracingService? trace)
+    {
+        try { return PoolData.OperationTime(context); }
+        catch (InvalidPluginExecutionException)
+        {
+            TraceGuard(trace, "operation-time");
+            throw;
+        }
+    }
+
+    /// <summary>只接受本類呼叫點的固定標籤。追蹤借用自平台，寫入失敗不會取代原守門結果或影響回滾。</summary>
+    private static void TraceGuard(ITracingService? trace, string guard)
+    {
+        try { trace?.Trace("F3 SlotRequestGuard={0}", guard); }
+        catch (Exception) { /* 平台追蹤不可用時仍照原守門回滾。 */ }
     }
     /// <summary>租戶旗標只接受 FS 明確「是」choice；缺值、Boolean 或「否」都屬預期拒絕，不告警。</summary>
     private static bool IsTenant(Entity account) => account.Attributes.TryGetValue("new_istenant", out var value) && value is OptionSetValue option && option.Value == 100000001;
@@ -130,7 +165,7 @@ public sealed class SlotRequestPlugin : IPlugin
         Publish(target, result, channel?.Id, slot?.Id);
     }
     /// <summary>鎖後重新讀取使用量才釋放；有宮格保留租戶追蹤並轉 Cleaning，不得讓其他租戶重配未清理資料。</summary>
-    private static void Release(IOrganizationService service, IPluginExecutionContext context, Entity target, Entity account, Entity? current, Dictionary<Guid, Entity> channels)
+    private static void Release(IOrganizationService service, IPluginExecutionContext context, Entity target, Entity account, Entity? current, Dictionary<Guid, Entity> channels, ITracingService? trace)
     {
         if (current == null) { Publish(target, 100000004); return; }
         var channelId = PoolData.Reference(current, "new_channel", "new_linechannel", true)!.Id;
@@ -139,7 +174,7 @@ public sealed class SlotRequestPlugin : IPlugin
         if (status != (int)SlotStatus.Allocated) throw PoolData.Error();
         var empty = PoolData.Number(current, "new_usedrichmenus") == 0;
         service.Update(new Entity("new_channelslot", current.Id) { ["new_slotstatus"] = new OptionSetValue(empty ? (int)SlotStatus.Available : (int)SlotStatus.Cleaning),
-            ["new_tenant"] = empty ? null : new EntityReference("account", account.Id), ["new_releasedon"] = PoolData.OperationTime(context), ["new_reserveduntil"] = null });
+            ["new_tenant"] = empty ? null : new EntityReference("account", account.Id), ["new_releasedon"] = ReadOperationTime(context, trace), ["new_reserveduntil"] = null });
         service.Update(new Entity("account", account.Id) { ["new_channelslot"] = null });
         if (empty && PoolData.Choice(channels[channelId], "new_channelstatus") == (int)ChannelStatus.Full)
             service.Update(new Entity("new_linechannel", channelId) { ["new_channelstatus"] = new OptionSetValue((int)ChannelStatus.Operating) });
