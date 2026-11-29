@@ -2,6 +2,8 @@
 
 | 時間（Asia/Taipei） | 工作包 | 遇到的選擇 | 選了什麼 | 依據 | 怎麼回復 |
 |---|---|---|---|---|---|
+| 2026-11-29 12:14 Asia/Taipei (UTC+08:00) | FS 跨組織 UI 匯入身份 | 9.1 importer依正式ID選更新；同名僅警告，原樣匯入會有重複檢視風險 | 分離外殼修正與跨組織候選；保留原始ZIP，以同一SSOT與兩份獨立實機清冊核正式ID及已發布XML，才考慮機器派生新候選。不使用同組織往返替代01。 | AGENTS永久身份／發布、02 §10、02A §1／§12；vendor 245E5E80…／觀測3D05B470…；ClaudeOnly分析64A14A90… | 未匯入，不把預觀測當失敗或增加額度；候選方案須獨立守門，寫入以前核決策、完整基準及備份。 |
+| 2026-11-29 11:54 Asia/Taipei (UTC+08:00) | FS UI 外殼與實機唯讀邊界 | 三組織結構讀回，平台匯出拒絕模式 1；原 Live 另拒絕固定 systemform 轉換 | 僅以已核正式 ID 原位補模式 1 或缺根、兩來源完整基準前後比對。原 ZIP 與 construction 檢視 ID 不同，匯入前唯讀查明身份映射；不刪元件、不放寬封裝器。 | apply 3CA8C114…；匯出 5CF45573…；Live E9A82F09…；定向131/131 D44013F3…；分析 5BBDC39F… 不新增授權 | 未匯入、不重送特別結構 apply，完整守門及 ClaudeOnly 後才以新計畫及備份處理。 |
 | 2026-11-28 15:22 Asia/Taipei (UTC+08:00) | FS | pool修正後完整9566/9566已過，但主線ClaudeOnly內部兩次weekly quota無可用輸出；指定跨使用者審查指南在工作樹不存在 | 不第三次、不切Gemini；依02§4入口失敗規則，以AGENTS永久隔離／資源與00停止放行逐項本地自審，無未修Critical／High，終點整體審查補涵蓋；只改文件沿用同程式測試 | runner SHA AB47F7617D28BC120A28A1FE2CF787BAF3D649A742AB0F9B37533AA0F3C2139F；自審SHA B012C5E394D1D5B6E39608777EF499B2C5597D5955182CB3E12C6DBA91E52419；02A §10.3 | 任何未修隔離／資源High不得放行；本輪未寫D365；不把未取得外審稱成功 |
 | 2026-11-28 15:03 Asia/Taipei (UTC+08:00) | FS | 再次同步後完整守門重現 F3 歷史追蹤租期重疊；既有重跑通過不能證明修復 | 保留失敗 9,564/1 證據，不合併、不部署；由本線最小修復健康 client 重新發布與歸還事件的先後關係，保留原隔離斷言並補回歸；原始表單21檔ClaudeOnly已完整覆蓋無Critical／High | AGENTS 零容忍隔離／資源規則、02 §4 守門失敗必修、02A §10 測試分層；失敗log SHA 5D3D0B74E93399715645162E5D35F51CF5732E8AD94C542F370DE9FF94F6F6BC | 修正以獨立提交可反向撤回；修後全方案守門及ClaudeOnly通過前不放行；全程零schema/UI寫入 |
 | 2026-11-28 14:17 Asia/Taipei (UTC+08:00) | FS | 一般 formxml 語系投影製造假 pending；直接 Fetch 的實體名又觸發 Int32 轉換故障 | 固定查詢先經同組織官方唯讀轉換，再以 alias 讀原始 XML；兩個正式 reader 共用有界邊界，保留所有逐字 XML／label、scope、身份及預算守門；離線假 SDK 保留原故障委派 | SQL／alias精確同SHA EC754FF5…；轉換實機 C88DF334…；修後單表零pending ECA4A76C…；02A §1／§10.4 | 程式可用反向提交撤回；本次零D365寫入，不需還原；原三份plan指紋作廢，重產並受審後才修正重試apply |
@@ -126,3 +128,5 @@
 | 2026-11-29 01:19 Asia/Taipei (UTC+08:00) | FS891修正驗證 | 真RED Equal411後欄／key精確補值與三衍生欄、兩來源共同收據檢查整合 | 定向130全過、補強後Deployment2610全過；完整原baseline67291＋原74增量唯讀重播兩來源各差異0、互比0，原SHA及所有備份保持。Active空AsyncJob只准固定占位，不當正式ID，其他正式metadata ID仍非空 | 完整重播報告89D99F28…；focus4DE7FE05…；文件2189/0 | 同步B F11後完整FS守門／ClaudeOnly再合併。construction重試帳仍0/2，未新寫入；association未apply，goodshepherd20不重送 |
 
 | 2026-11-29 01:53 Asia/Taipei (UTC+08:00) | FS新增元件交付 | 同步B冷啟動後29回合10571全過，首審及測試補審各ClaudeOnly C0/H0 | 632c48bc1只同步B文件為d2bf78452，依02A§10.3沿用同程式守門，文件三閘門與無頭Edge後快轉；runtime98檔SHA零差異 | build A72905DC…、tests D2F54140…、review A9249405…／DD616537… | goodshepherd20不重送；construction修正後0/2，合併後新plan／核備份才重試；association未apply，FS未完成 |
+
+| 2026-11-29 07:36 Asia/Taipei (UTC+08:00) | FS新三plan擁有權High複審 | 主代理錯誤全UserOwned前提觸發High1，暫停寫入核01第33行與legacy核心 | 不改已核定owner，補12表清冊；ClaudeOnly複審以原文撤回High為C0/H0。goodshepherd20新plan0不apply；construction新plan0執行正式apply／verify不冒稱原apply成功；association274首次寫入 | review4821EFD1…→C3456F74…；三備份WinRM hash同，EA133D39… | construction修正後0/2，持D365鎖才1/2；association未apply，未知差異仍拒絕 |

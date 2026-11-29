@@ -490,3 +490,32 @@ FS無手機步驟；手機畫面集中M1。目前進度頁目視亦待補：先�
 - 完整原baseline67291＋74增量唯讀三比較0（89D99F28…）不是apply成功。construction修正後apply重試仍0/2；association未apply；goodshepherd20特別第3次已成功消耗、不重送。合併後持D365鎖核備份、重產plan核owner／正式ID，依額度apply／verify、FS Live及UI export/import後才F3。
 
 - 最終文件／Changed編碼／方案／進度32案全exit0，log SHA `552BB64E3639AD6EA6D09FD27894C7F77476CAF0100DD87893842C9650FFEE00`；無頭Edge程序完成後PNG已讀，頁首與FS／F3／F5表格無資料紅警告，PNG SHA `7D4943AC39398500D6B3FED606B909B438E21B8FFE1E52668BA8C31F605BF4CB`。只是進度目視，不是FS實機。
+
+### 2026-11-29 11:54 Asia/Taipei (UTC+08:00) 補記結構結果、UI 匯出與實機驗證根因
+
+- goodshepherd20 的特別第 3 次修正後結構 apply 先前已成功，本輪不重送。construction 重試 1/2：新零操作計畫 apply 0、verify 0，不改寫舊失敗。association 首次 apply 3（索引建立中），未重送；一次唯讀 verify 0 時索引已 Active。三組織結構均已讀回；含釋鎖狀態 SHA `3CA8C1146BEABBF2BCB355A4FF28BED07A8666CCF47573F0005B426BEA6A0E40`。association 首寫落檔 67291 節點／11478714 bytes，基準 SHA `6D70D796E2BBA15F9E08E91AF1B0C378B696FD3B9587C86F2AFB69BD0EEFEC0B`。
+- 平台 UI 首次正式匯出 exit 1（`InvalidDataException`），未匯入。記錄 SHA `5CF455733724B563CFF8B29D78C8E2C8DA3062A478FE42636A301DC69A69CA7F`。後續唯讀診斷 1/1，原始私有 ZIP 3169 bytes、SHA `9F1C0ED1EFDDEE9BC6DE0B8A88DEBB9CCFFB9B1885B3FF6F30E6DF775171FF5B`；只有 `new_linechannel` type 1 根、behavior 1、巢狀一筆檢視，無表單、無欄位定義。原守門仍拒絕，診斷不能授權匯入，尚未觸發 02A §12。
+- Microsoft SDK 說明指出 `IncludedComponentSettingsValues=null` 保留 metadata 設定，空陣列則不含設定。D365APP01 已保存的 9.1 供應商程式可唯讀核對：分段模式下，前者和 `DoNotIncludeSubcomponents=true` 得到 behavior 1，後者得到 2；既有 type 1 走更新根模式分支，不需要先移除。供應商 binary SHA `5D5A884CF8854FD11020870DA59E1FE30A0148C60ADFD57A050A22CA0FBA94C4`、離線觀測 SHA `EB97C79BDA572DF222393D4B731F055E3DE694BCF6293845C8A88996098DE72C`。本輪未向組織寫入，未調整功能旗標。
+- 真封裝器離線 RED 與原實機相同例外，SHA `E47EC0E8A0245B0AA1E37EC84387CDC6ED1CFAB2E3DF664E01AB1EEA991A189B`。修正綁定平台 UI 方案與計畫檢視實體的正式實體、成員 ID 及模式，只補缺根或把明確模式 1 原位補成 2；未知、完整模式、非根、外部 ID、漂移及伺服器不更新均拒絕，未動 ZIP 守門。方案根只新增首寫結構基準與寫後對照，不新增發布表；檢視及方案成員的 ID 保留。
+- FS 原實機篩選在 FS-LIVE-04 失敗，`InvalidOperationException`（非逾時，未通過），log SHA `E9A82F0997FA5E6C4FA3EABFFD4328A4FE304D5C7AB6C109013984C3C3073FEA`。唯讀測試包裝器精確允許同一組織已驗的單次 systemform 轉換與完全相符的 alias Fetch；寫入仍拒絕、不改驗收或期限。真 RED SHA `0E86364BA9AC2111F986F72DB2821654380557F0A99A2668941720A62A792B99`、單切片綠 81/81 SHA `3C67760162D64DD0CDF5AC03DEEC6A2FF2B791772DE7955C1C6FEF874A44D340`；兩切片定向 131/131 SHA `D44013F3B8070D18CDED9DDEF2161FE5863292DCEEACB99D6D0318BB4BC02E34`，均不是實機重跑結果。
+- 來源及目標清冊的檢視正式 ID 不同；匯入前需另以唯讀資料確認巢狀檢視會依哪個 ID 處置，不以名稱代替正式身分。未執行匯入。重試仍須新計畫、完整守門、鎖、備份與讀回；不重送已成功的特別第 3 次結構 apply。
+
+#### 2026-11-29 12:20 Asia/Taipei (UTC+08:00) 外殼與唯讀修正離線守門
+
+- 最終程式樹 Release 全過，build SHA `B8D46237AEFCC09A85CE947BF3A6223F4B98FCE153466C2E71D7957E603694DD`；原篩選 29 回合 10674/10674、零失敗／略過，SHA `70D71692B577EAA19448CA9DC64C3C61216943DEBE9EA7E0DCB4CF417FD3FC44`。先前檔首規則失敗保留，補檔首後重跑全守門，文件 2219/0、Changed 69/0、方案清單 exit 0。
+- 單模型（使用者指定 ClaudeOnly）Critical 0／High 0，summary SHA `5ED808E4800D01D878748975C3BE4F5B70364104F7B765016848467911853E96`。審查讀修正差異及關鍵上下文、新唯讀／唯讀封裝測試全文；未完整讀計畫指定段、原守門、F1 新測試內文或現場環境，主代理另核對必要條文與證據，不延伸成實機成功。
+- 進度 32/32；Edge 產生 PNG（SHA `C24572F229A848B4315E2FAB08DF9F49D6D77E8C5A542899CD5B49E033908856`）。本次圖片工具不支援輸入，未聲稱目視；同頁 Edge 讀回 DOM，實際渲染 FS 列、頁首 warnings 空，SHA `9E5CB2FD4129FC0AB6AAF9D6AF3863774CBAF97C5F5A7B2FA45E22F31DC76C32`。
+
+#### 2026-11-29 12:09 Asia/Taipei (UTC+08:00) 巢狀檢視匯入唯讀補證
+
+- 正式盤點源檢視 ID 為 `07afd0c0-09eb-f111-8ccf-00155d007916`，construction 的既有檢視為 `40684fa5-3eeb-f111-8ccf-00155d007916`。本輪以既有 WinRM 授權唯讀認證 D365APP01，下載供應商匯入元件，遠端與本機位元組 SHA 一致 `245E5E80DA9916452625304EDED22C4C721119818BEDF10F93B9DFF317EA5074`，連線 finally 關閉。
+- 離線程式觀測 SHA `3D05B47038F39A20A46BC90D7A84F3512A6657E573E8F0AD3DDA92FCF08EE6BA`：實際 `ImportSavedQueryHandler.ImportItem` 以封裝 `savedqueryid` 查目標；同實體同名的選用偵測只加 warning，查無 ID 仍可進 CreateSavedQuery。正式 SDK 目前不得直接送原樣跨組織匯入，否則可能建立第二個同名公用檢視，不能靠匯入後的 guard 修復已發生的寫入。沒有操作任何組織的寫入、沒有用診斷作驗收。
+
+### 2026-11-29 07:36 Asia/Taipei (UTC+08:00) 新三plan擁有權複審與部署前核對
+
+- 修正已合併推送261c19445，remote相等；整合10份他人草稿SHA不變，備份manifest SHA `1F83A7C2640745A81A1229C66DAEDC0A7B17675892F0E296EC6DA0D66FC2F8E1`，合併log SHA `5CE90A96B8D9C497A5C096672E82AF769CE4C0456C3BA7893694FBAE2C23DC66`。
+- 真正重新plan三組織均exit0：goodshepherd20 operations0/UI0/key0，檔SHA `369EE752679984819823514DCB001CD3A1448163120E7D0C3AC3EC670042B068`；construction 0/0/0，SHA `1D5B94D97FB1BBE7FB74E830D7ACFD01FDE5C6D281178871423D4DA2943B7B4D`；association274/UI3，SHA `1874D44F3AA13C1663BC66720933DC9C0141DDD23956805C142DA61F9175F13E`。新state SHA `0752D5D3C1B621A8338CE3604330A623B6F38C79009454DA84E9DF46550F19AF`；不用舊plan。construction新plan0不把原失敗apply改寫成成功，新的apply預期零SDK寫入；原完整67291+74增量唯讀三比較0另保留。
+- 首次plan審查High1/Critical0（summary SHA `4821EFD1E5B64AC37311A89E96C7292BCDEA234C91FB200C013A26FCA735F6D0`），源於主代理錯誤提示「所有新表UserOwned」；暫停寫入後核對01第33行，六個平台表本來就明列OrganizationOwned。未為過審改owner／清單／guard。正式ClaudeOnly複審撤回原High，C0/H0（summary SHA `C3456F74D66FD770C818E69017070B525F2314EDD2D7D74E4C4AC85955B43C6D`）；原High證據保留，並撤回主代理自訂前提，不是忽略High。
+- 明確12新表owner：OrganizationOwned＝new_linechannel、new_outboundtask（兩核心沿用legacy引擎預設）、new_channelslot、new_slotallocationlock、new_slotrequest、new_sendrecord、new_auditentry、new_testinvite（後六依01第33行）；UserOwned＝new_localizedtext、new_role、new_rolepermission、new_roleassignment。goodshepherd20另有精確兩筆既有retained例外，不屬association新表。歷史報告「其他新租戶表仍UserOwned」措辭過度概括，以本清冊補正，原始審查不改寫。D17不豁免應用層A/B隔離，也不把OrgOwned本身當成已洩漏證據。
+- 首審逐項讀274 operations、18 lookup及三plan；複審逐段核對01核心／FS／F8、00 D17與實際SSOT／legacy fallback，不重審已讀全部operations。兩審未連實機、未核鎖／備份／首寫baseline，由主代理實做。01第33行未逐表列核心三表是非阻擋文件清楚度觀察，記之後再說，不改owner。
+- WinRM本次先確認D365APP01，再唯讀重算三份備份的大小與SHA，全同原已CHECKSUM／VERIFYONLY備份，session finally已釋放；log SHA `EA133D39BB2B113BF7743EFEC1336405247642216F5C9E056AD663A8D12DF817`。construction仍修正後apply0/2，association首次未送；持D365鎖後才執行，首寫完整baseline由受審引擎持久化，失敗不自動rollback、不重送。
