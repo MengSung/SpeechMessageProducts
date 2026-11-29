@@ -33,3 +33,5 @@
 | 2026-11-29 18:16 Asia/Taipei (UTC+08:00) | FS 畫面延至 G1 第一週（00 §2 第 15 條第 2 項；02A §12；18:00 決策） | 檢視表、按實體發布、元件 ID／紀錄與重複檢視辨識、UI export／import；先前 savedquery 缺 jump／icon 已另修，最新阻擋為 D365 9.1 匯入，把匯出時省略的 grid object 依目標物件碼加到末位，逐字發布守門拒絕。 | 保留已建檢視、方案外殼、既有 ID 及未發布草稿；G1 核目標 ID、目標 metadata、完整發布範圍及來源封裝，不能放寬守門。 | 唯讀 SHA `B5B1FECAE31980ED8CE5C22C878B76201ECAAF9B444E656896B7E5CC887D8069`、失敗匯入 SHA `7BBBF3721A28344EBC602B6D215C09D2393308B020ECB4C348E67301D82CE190`。 |
 
 | 2026-11-30 00:46 Asia/Taipei (UTC+08:00) | F3 | T02 Live3P 的 WP 由測試篩選指定。只選 Category 也會探索此測試，實際執行仍要求線 A F3 的兩把資源鎖、固定測試站就緒及 T02 身分。 | 按報告的 `Category=Live3P&WP=F3Webhook` 執行。若未來調整共用 Live3P 入口，統一核對執行端的選包限制。另有一個合成輪詢案例實際等四秒。 | 單模型 C0／H0，Info，summary SHA-256 511BAD97ECA3D26EA74B91420C902F90843FAA165A90210366915C7D4758C674。 |
+
+| 2026-11-30 01:13 Asia/Taipei (UTC+08:00) | F3 IFD 唯讀診斷 | 單模型觀察到離線密文故障案例只針對 TokenEncrypted；守門也檢查 SecretEncrypted。審查對原始例外落檔的觀察經程式核對，共用診斷只投影程式符號與型別。 | 目錄診斷擴充時可補 SecretEncrypted 的獨立負向案例，保留密文皆不得出現在唯讀結果的限制。 | C0／H0，summary E6D20D25…；無 D365 寫入或 LINE 呼叫。 |
