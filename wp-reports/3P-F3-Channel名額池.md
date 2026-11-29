@@ -242,3 +242,8 @@ F3 兩個提交已正常重放於整合基線 `acf46fa5` 之上，90 衝突只�
 
 - d9aeedf52 的 Release 建置及一般 11,057/11,057 通過。建置 SHA-256 FA5BBA1E634A3681E988EC11B53015A7C328F68B6C1E071F442C3A8605B481EE，一般測試 SHA-256 99D0BFFFAC07AC2F4E60D43AB5448688EDE464B81094CF3D4B2E08F4BA7291BE。文件、編碼、方案與進度守門皆 exit 0。單模型（使用者指定 ClaudeOnly）Critical 0／High 0，summary SHA-256 160B7DA0E4D482F1C80DFBCFB616C81815BA156971A8960CC33B08CD2C6DD130。
 - 已保全這輪診斷及 F0 文件核對。F3 實機仍缺，好管家最後一次修正重試保留給有證據的修正。線 B 依 02 §7 等待永豐沙箱憑據處置，測試站、T01 與 M1 的共同驗收仍待其接續。
+
+### 2026-11-29 23:17 Asia/Taipei (UTC+08:00) 好管家主機日誌唯讀核對
+
+- WinRM 先確認 D365APP01，只讀前次 b101 配發視窗的 Windows Application 事件。依 construction 正式 GUID 或名稱、CRM provider 以及固定故障標籤篩選後為零筆，當下讀回 CRM 主機追蹤為關閉。SHA-256 8F8B6D2000FA43C2B93C4CD8648F6AA3C5F4E843CD4AC9E591BC0B8676808784。
+- 日誌並未包含這次 Target 的未辨識欄位，因此實機仍停在 0x80040265。好管家最後一次修正後重試保留，本輪無設定、組件、資料或 LINE 寫入。
