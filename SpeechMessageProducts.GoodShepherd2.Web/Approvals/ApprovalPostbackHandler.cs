@@ -43,8 +43,10 @@ internal sealed class ApprovalPostbackHandler(IApprovalService approvals, IAppro
         var scope = new PushScope(GoodShepherd2Product.Name, envelope.ChannelId, actor.TenantId, "", null);
         var sent = await gateway.SendAsync(scope, [user!], [new TextMessage(text)], MessageCategory.Transactional,
             envelope.CorrelationId, cancellationToken).ConfigureAwait(false);
-        // 權威 scope／membership 因撤回而拒絕屬預期業務拒絕；不確定或真正送失敗不能被默認成成功。
-        if (sent.RequiresReconciliation || sent.RejectedReason == PushRejectedReason.None && sent.AcceptedRecipientCount != 1)
+        // 只有明確的權威 scope／membership 拒絕是預期結果；內容衝突或未知狀態交給 queue 告警，不重送。
+        bool expectedRejection = sent.RejectedReason is PushRejectedReason.ForeignRecipient or PushRejectedReason.ForeignScope or PushRejectedReason.NonTestTenant;
+        bool accepted = sent.RejectedReason == PushRejectedReason.None && sent.AcceptedRecipientCount == 1;
+        if (sent.RequiresReconciliation || !accepted && !(expectedRejection && sent.AcceptedRecipientCount == 0))
             throw new InvalidOperationException("Approval result delivery requires reconciliation.");
     }
 

@@ -113,6 +113,9 @@ public sealed class ApprovalPostbackHandlerTests
     [InlineData(true, PushRejectedReason.None, true)]
     [InlineData(false, PushRejectedReason.None, true)]
     [InlineData(false, PushRejectedReason.ForeignRecipient, false)]
+    [InlineData(false, PushRejectedReason.ForeignScope, false)]
+    [InlineData(false, PushRejectedReason.NonTestTenant, false)]
+    [InlineData(false, PushRejectedReason.PayloadConflict, true)]
     public async Task Handler_GatewayResult_ClassifiesUncertainty(bool uncertain, PushRejectedReason rejected, bool fails)
     {
         var actor = new Actor(Guid.NewGuid(), Guid.NewGuid(), "GoodShepherd2");
