@@ -255,3 +255,10 @@ F3 兩個提交已正常重放於整合基線 `acf46fa5` 之上，90 衝突只�
 - 好牧人組件更新仍因 0x8004852E 阻擋。Microsoft 的 D365 9.1 文件指出，匯入組織後啟用欄位加密需原金鑰。維護者的測試組織回復路徑仍待確認，現有還原證據及部署額度保留。[Microsoft D365 9.1 匯入組織](https://learn.microsoft.com/en-us/dynamics365/customerengagement/on-premises/deploy/import-an-organization?view=op-9-1)
 
 - 2026-11-29 23:42 Asia/Taipei (UTC+08:00) 主機唯讀確認固定 D365APP01、測試站 HTTPS 9443、專用集區及發布組件。現行測試站 DLL 的提交為 581abce418aa74ff239b979359bf442b8fabbb26，早於 F3 的 IFD／Channel 目錄修正 06bccebb5。集區設定未列 APPDATA 或兩個目錄鍵名。這只核對鍵名、組件版本及測試站身分。證據 SHA-256 BC15D4837A3B76C4E7306DED1004C833A09A45EEDEB5253182A4A12B0B8AE980。線 B 恢復後使用包含目錄修正的新版本，依既有部署守門接線及讀回。
+
+### 2026-11-30 00:03 Asia/Taipei (UTC+08:00) 好管家既有故障證據複核
+
+- 共用本機例外日誌有 23 筆配發故障，未出現 InputParameters、TraceText 或已發布六個欄位候選的技術名。本次只計算固定標籤出現次數，未擷取日誌原文。唯讀收據 SHA-256 A527F8DC59568F10B60ADE2137EB21755735E93063D7D671E53255AF49A8BE66。
+- 專案 ClaudeOnly 診斷以既有收據核對，沒有可用的唯讀來源還原 b101 失敗當次的 Target。summary SHA-256 2F8554951ACA8947D09152E457134805EB042B7FDACA4D6920B907D7A78FA3B9。保留 02A §1 的最後一次修正後重試。只改善診斷輸出尚不能補足配發的實機驗收。
+- 固定測試站複查 live 200、ready 503，唯讀 HTTP 收據 SHA-256 70E397F90C35BE083157948BA535F6671389B8092C6D06AD9C21B9458B3AE51E。好牧人加密回復、兩組織配發和 T01／T02 Webhook 實機仍待補。
+- 這次僅更新文件。依 02A §10.3 沿用相同程式的 2026-11-29 23:50 Asia/Taipei (UTC+08:00) Release 建置 SHA-256 4352EFFB65C27282311CE9AF0595C5B632C9D791F16FF434F4FCF43639030068，以及一般 30 回合 11,076/11,076 的 SHA-256 74E790D8E225E7F905C97F221B2F79D1E2A314E4C182CA558C736D6F7720FA44。
