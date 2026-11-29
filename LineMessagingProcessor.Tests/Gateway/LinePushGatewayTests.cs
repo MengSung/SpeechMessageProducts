@@ -4,6 +4,7 @@
 store 保護全名單前置核對、500 人分批、同鍵重試與不可確定結果不重送。
 主要功能與流程：每個案例建立自己的 fixture，注入跨租戶、非測試、逾時、HTTP 409/500、
 claim/CAS 故障與後到取消，斷言真正 Gateway 的網路次數、私有 JSON、持久狀態與原例外。
+M1 離線案例另用固定好管家 Gateway 核對兩個租戶共用 Channel 與同一合成收件人時，各自的品牌與批次仍獨立。
 使用邊界與維護：沒有真實 Channel、Dataverse 或手機結果；替身原子性只供離線編排測試，
 不能冒充資料庫唯一鍵驗收。fixture 擁有 HttpClient/handler，傳輸回應由正式 Core Dispose，
 所有資料只活到案例結束，不建立 timer、queue 或無界 static 集合。
@@ -100,6 +101,76 @@ public sealed partial class LinePushGatewayTests
         var message = JObject.Parse(Assert.Single(f.Handler.Sends).Body)["messages"]![0]!;
         Assert.Equal("權威租戶", (string?)message["sender"]?["name"]);
         Assert.Equal("https://example.test/icon", (string?)message["sender"]?["iconUrl"]);
+    }
+
+    /// <summary>
+    /// M1 離線預演重用真 Gateway 與 HTTP 序列化。兩個好管家租戶共用一個 Channel、
+    /// 同一位合成收件人及同一關聯碼，仍須分別取得權威品牌與正式批次鍵。
+    /// 偽造產品須在查詢或發送前拒絕。所有操作排空後核對回應與逾時資源均已釋放。
+    /// </summary>
+    [Fact]
+    public async Task M1_GoodButler_TwoCompaniesUseSharedGatewayWithIsolatedBranding_Offline()
+    {
+        const string product = "GoodButler";
+        using var f = new Fixture(product);
+        const string sharedChannel = "10002";
+        const string correlation = "m1-synthetic";
+        const string companyA = "測試甲建設";
+        const string companyB = "測試乙建設";
+        var a = f.Scope with { ChannelKey = sharedChannel, TenantDisplayName = companyB };
+        var b = a with { TenantId = new Guid("11111111-2222-3333-4444-555555555556"), TenantDisplayName = companyA };
+        var reads = new ConcurrentQueue<Guid>();
+        f.Membership.Facts = scope =>
+        {
+            reads.Enqueue(scope.TenantId);
+            Assert.Equal(product, scope.Product);
+            Assert.Equal(sharedChannel, scope.ChannelKey);
+            return scope.TenantId == a.TenantId ? new TenantPushFacts(companyA, null, true)
+                : scope.TenantId == b.TenantId ? new TenantPushFacts(companyB, null, true) : null;
+        };
+        var recipient = Users(1);
+        var first = f.Gateway.SendAsync(a, recipient, new ISendMessage[] { new TextMessage("m1-a") },
+            MessageCategory.Transactional, correlation, default);
+        var second = f.Gateway.SendAsync(b, recipient, new ISendMessage[] { new TextMessage("m1-b") },
+            MessageCategory.Transactional, correlation, default);
+        var accepted = await Task.WhenAll(first, second);
+        Assert.All(accepted, result =>
+        {
+            Assert.Equal(PushRejectedReason.None, result.RejectedReason);
+            Assert.Equal(1, result.AcceptedRecipientCount);
+            Assert.False(result.RequiresReconciliation);
+            Assert.Equal(SendRecordOutcome.Accepted, Assert.Single(result.Batches).Outcome);
+        });
+        var foreign = await f.Gateway.SendAsync(b with { Product = "GoodShepherd2" }, recipient,
+            new ISendMessage[] { new TextMessage("m1-foreign") }, MessageCategory.Transactional, correlation, default);
+        Assert.Equal(PushRejectedReason.ForeignScope, foreign.RejectedReason);
+        Assert.Empty(foreign.Batches);
+        Assert.Equal(new[] { a.TenantId, b.TenantId }.OrderBy(id => id), reads.OrderBy(id => id));
+
+        var messages = f.Handler.Sends.Select(sent =>
+        {
+            Assert.EndsWith("/message/push", sent.Url, StringComparison.Ordinal);
+            Assert.Equal("synthetic-" + sharedChannel, sent.Authorization);
+            var body = JObject.Parse(sent.Body);
+            Assert.Equal(recipient[0], (string?)body["to"]);
+            var message = Assert.Single((JArray)body["messages"]!);
+            return (Text: (string?)message["text"], Sender: (string?)message["sender"]?["name"]);
+        }).OrderBy(item => item.Text, StringComparer.Ordinal).ToArray();
+        Assert.Equal(new[] { ("m1-a", companyA), ("m1-b", companyB) }, messages);
+
+        Assert.Equal(2, f.Store.Claims.Count);
+        Assert.Equal(2, f.Store.Completed.Count);
+        var batchA = SendBatchKeys.Create(product, sharedChannel, a.TenantId, correlation, 0);
+        var batchB = SendBatchKeys.Create(product, sharedChannel, b.TenantId, correlation, 0);
+        Assert.NotEqual(batchA, batchB);
+        Assert.NotEqual(Assert.Single(accepted[0].Batches).RecordId, Assert.Single(accepted[1].Batches).RecordId);
+        Assert.Equal(Assert.Single(accepted[0].Batches).RecordId, f.Store.Claims[batchA].RecordId);
+        Assert.Equal(Assert.Single(accepted[1].Batches).RecordId, f.Store.Claims[batchB].RecordId);
+        Assert.All(f.Store.Completed.Values, completion => Assert.Equal(new SendBatchCompletion(SendRecordOutcome.Accepted, null, 1), completion));
+        Assert.Equal(2, f.Handler.DisposedResponses);
+        Assert.Equal(2, f.Timeouts.Count);
+        Assert.All(f.Timeouts, source => Assert.Throws<ObjectDisposedException>(() => { _ = source.Token; }));
+        Assert.Empty(f.Failures);
     }
 
     /// <summary>逾時重試的 header/body 完全相同；一次最終接受，不重複通知恢復的例外。</summary>
@@ -264,14 +335,15 @@ public sealed partial class LinePushGatewayTests
         internal readonly Store Store = new();
         internal readonly List<Exception> Failures = new();
         internal readonly ConcurrentBag<CancellationTokenSource> Timeouts = new();
-        internal readonly PushScope Scope = new("GoodShepherd2", "1234567890",
-            new Guid("11111111-2222-3333-4444-555555555555"), "scope hint", null);
+        internal readonly PushScope Scope;
         private readonly HttpClient http;
         internal readonly LinePushGateway Gateway;
 
-        /// <summary>使用只讀合成產品來源與真 Core，不建立實體連線池以外的額外背景 owner。</summary>
-        internal Fixture()
+        /// <summary>由同一合成產品固定 Gateway 與初始 scope；HttpClient 僅包裝本案 handler，讓測試可排空後處置。</summary>
+        internal Fixture(string product = "GoodShepherd2")
         {
+            Scope = new PushScope(product, "1234567890",
+                new Guid("11111111-2222-3333-4444-555555555555"), "scope hint", null);
             http = new HttpClient(Handler);
             var transport = new LinePushClient(http, duration =>
             {
@@ -279,7 +351,7 @@ public sealed partial class LinePushGatewayTests
                 Timeouts.Add(source);
                 return source; // 所有權移交 Core，測試只觀察其已釋放狀態，不代為清理。
             });
-            Gateway = new LinePushGateway("GoodShepherd2", new Credentials(), transport,
+            Gateway = new LinePushGateway(product, new Credentials(), transport,
                 Membership, Store, (exception, _) => Failures.Add(exception));
         }
         /// <summary>合成使用者依序產生，不代表真實 LINE ID。</summary>
