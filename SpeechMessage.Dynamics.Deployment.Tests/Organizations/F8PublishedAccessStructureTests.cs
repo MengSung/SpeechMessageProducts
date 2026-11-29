@@ -34,8 +34,12 @@ public sealed class F8PublishedAccessStructureTests(ITestOutputHelper output)
     [InlineData("goodshepherd20")]
     [InlineData("construction")]
     [InlineData("association")]
-    public void F8Schema_ContainsAllFourExactTableAndKeyPairs(string organization) =>
-        RequireLayer(LoadLayer(DeploymentCli.FindRepositoryRoot(), organization));
+    public void F8Schema_ContainsAllFourExactTableAndKeyPairs(string organization)
+    {
+        var definition = LoadLayer(DeploymentCli.FindRepositoryRoot(), organization);
+        SchemaFiles.Validate(definition);
+        RequireLayer(definition);
+    }
 
     /// <summary>注入相同表兩次、刪除或替換索引，必須在組態和 SDK 之前拒絕。</summary>
     [Theory]
@@ -47,14 +51,17 @@ public sealed class F8PublishedAccessStructureTests(ITestOutputHelper output)
     {
         var schema = LoadLayer(DeploymentCli.FindRepositoryRoot(), "goodshepherd20");
         var entities = schema.Entities.ToArray();
-        if (problem == "duplicate")
-            entities[0] = entities[1];
-        else if (problem == "missing-key")
-            entities[0] = entities[0] with { Keys = [] };
-        else if (problem == "other-key")
-            entities[0] = entities[0] with { Keys = [entities[1].Keys.Single()] };
-        else
-            entities[0] = entities[0] with { Keys = [entities[0].Keys.Single() with { Attributes = ["new_name"] }] };
+        int roleIndex = Array.FindIndex(entities, entity => entity.LogicalName == "new_role");
+        var role = entities[roleIndex];
+        var permission = entities.Single(entity => entity.LogicalName == "new_rolepermission");
+        entities[roleIndex] = problem switch
+        {
+            "duplicate" => permission,
+            "missing-key" => role with { Keys = [] },
+            "other-key" => role with { Keys = [permission.Keys.Single()] },
+            "wrong-key-column" => role with { Keys = [role.Keys.Single() with { Attributes = ["new_name"] }] },
+            _ => throw new ArgumentOutOfRangeException(nameof(problem))
+        };
         Assert.Throws<InvalidDataException>(() => RequireLayer(schema with { Entities = entities }));
     }
 
@@ -75,7 +82,11 @@ public sealed class F8PublishedAccessStructureTests(ITestOutputHelper output)
             CancellationToken ct = deadline.Token;
             string[] names = ["goodshepherd20", "construction", "association"];
             var scopes = names.Select(name => LoadLayer(root, name)).ToArray();
-            foreach (var schema in scopes) RequireLayer(schema);
+            foreach (var schema in scopes)
+            {
+                SchemaFiles.Validate(schema);
+                RequireLayer(schema);
+            }
             var catalog = OrganizationCatalog.Load(root);
             var targets = names.Select(catalog.GetTest).ToArray();
             var settings = DeploymentConfiguration.Create(typeof(UserSecretsOrganizationConnector).Assembly);
@@ -110,10 +121,19 @@ public sealed class F8PublishedAccessStructureTests(ITestOutputHelper output)
     private static SchemaDefinition LoadLayer(string root, string organization)
     {
         SchemaDefinition schema = SchemaFiles.LoadForOrganization(root, organization);
+        var selected = RequiredTables.Select(table => table.Table).ToHashSet(StringComparer.Ordinal);
+        // Planner 會重驗所有 lookup 目標。保留這些宣告需要的完整相依閉包，避免省略 account／contact 而無法驗收。
+        for (int count = 0; count != selected.Count;)
+        {
+            count = selected.Count;
+            foreach (var entity in schema.Entities)
+                if (selected.Contains(entity.LogicalName))
+                    foreach (var field in entity.Fields.Where(field => field.Type == "lookup"))
+                        selected.Add(field.Target);
+        }
         return schema with
         {
-            Entities = schema.Entities.Where(entity =>
-                RequiredTables.Any(table => table.Table == entity.LogicalName)).ToArray(),
+            Entities = schema.Entities.Where(entity => selected.Contains(entity.LogicalName)).ToArray(),
             Views = []
         };
     }
@@ -121,7 +141,7 @@ public sealed class F8PublishedAccessStructureTests(ITestOutputHelper output)
     /// <summary>所有表及索引都須恰有一份，防止按集合數量或顯示文字掩蓋缺漏。</summary>
     private static void RequireLayer(SchemaDefinition definition)
     {
-        if (definition.Entities.Count != RequiredTables.Length || definition.Views.Count != 0) throw Rejected();
+        if (definition.Entities.Count < RequiredTables.Length || definition.Views.Count != 0) throw Rejected();
         foreach (var expected in RequiredTables)
         {
             var matches = definition.Entities.Where(entity => entity.LogicalName == expected.Table).ToArray();
