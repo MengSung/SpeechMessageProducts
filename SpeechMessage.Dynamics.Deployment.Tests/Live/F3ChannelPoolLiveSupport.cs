@@ -8,7 +8,8 @@ T01／T02／GoodButler 是營運產品池；音訊科技好牧人僅登錄，不
 唯讀盤點只查已交接的公開鍵，一頁讀回固定狀態，不查 token 欄位，也不觸發租戶配發。
 離線案例只用區域合成 Entity 或注入合成 connector，不讀 User Secrets，不可用其成功宣稱 Live 通過。
 資料與生命週期：每輪 GUID／marker 與 account／申請／釋放候選 ID 必須在 repo 外固定 artifacts 先落清冊、Flush(true) 並關檔。
-清冊只保留安全欄位與正式 ID 供故障復原；每檔上限 4 MiB，人工核銷前不自動刪證據，不把 marker／ID 放入斷言輸出。
+清冊投影明列池與名額欄位，SDK 隱含主鍵必須完全等於 Entity.Id 才可省略重複欄；未知欄位拒絕寫入。
+每檔上限 4 MiB，人工核銷前保留證據；marker／ID 只供故障復原，不進斷言輸出。
 本輪 owner 持有一條控制連線及最多二十條獨占 worker 連線、五分鐘內部期限；單次真 SDK 最多三十秒，已送工作全排空後才清理。
 清理按精確 ID／marker／旗標重驗，釋放後以 RowVersion 條件回復本輪名額時間與計數，完整核對 baseline，再逆序 Dispose 租約。
 失敗與驗證：每筆真正 Exception 交共用 file-only ExceptionDiagnostics，再拋不含遠端本文的安全 fault；診斷 owner 最後排空釋放。
@@ -165,10 +166,15 @@ internal static partial class F3ChannelPoolLiveSupport
             phase = "journal";
             Directory.CreateDirectory(artifacts);
             SchemaDeploymentCli.EnsureNoLinks(artifacts);
-            journal = Path.Combine(artifacts, "f3-" + marker + ".jsonl");
-            Journal(journal, new { kind = "ownership-before-send", organization, organizationId, marker,
+            var ownershipJournal = Path.Combine(artifacts, "f3-" + marker + ".jsonl");
+            Journal(ownershipJournal, new
+            {
+                kind = "ownership-before-send", organization, organizationId, marker,
                 owners = owners.Select(owner => new { owner.Id, owner.Code, owner.RequestId, owner.Correlation, owner.ReleaseId, owner.ReleaseCorrelation }),
-                baseline = baseline.Slots.Select(slot => new { slot.Id, slot.RowVersion, values = slot.Attributes.ToDictionary(pair => pair.Key, pair => JournalValue(pair.Value)) }) }, true);
+                baseline = baseline.Slots.Select(slot => new { slot.Id, slot.RowVersion, values = JournalFields(slot, SlotColumns) }),
+                channels = baseline.Channels.Select(channel => new { channel.Id, values = JournalFields(channel, ChannelColumns) })
+            }, true);
+            journal = ownershipJournal;
             phase = "accounts";
             foreach (var owner in owners)
             {
@@ -517,13 +523,13 @@ internal static partial class F3ChannelPoolLiveSupport
     {
         if (!before.Accounts.Select(row => row.Id).Order().SequenceEqual(after.Accounts.Select(row => row.Id).Order()) ||
             !before.Requests.Select(row => row.Id).Order().SequenceEqual(after.Requests.Select(row => row.Id).Order()) ||
-            State(before.Slots) != State(after.Slots) || State(before.Channels) != State(after.Channels)) throw Invalid("baseline-restoration");
+            State(before.Slots, SlotColumns) != State(after.Slots, SlotColumns) ||
+            State(before.Channels, ChannelColumns) != State(after.Channels, ChannelColumns)) throw Invalid("baseline-restoration");
     }
 
-    /// <summary>只比較明列安全欄位及正式主鍵；系統 RowVersion 不應回復，null 與缺欄依 SDK 語意同為無值。</summary>
-    private static string State(IEnumerable<Entity> rows) => JsonSerializer.Serialize(rows.OrderBy(row => row.Id).Select(row => new {
-        row.Id, values = row.Attributes.Where(pair => pair.Value is not null).OrderBy(pair => pair.Key, StringComparer.Ordinal)
-            .ToDictionary(pair => pair.Key, pair => JournalValue(pair.Value)) }));
+    /// <summary>只比較這兩張表的明列安全欄位及正式主鍵；系統 RowVersion 不應回復，null 與缺欄同為無值。</summary>
+    private static string State(IEnumerable<Entity> rows, string[] columns) =>
+        JsonSerializer.Serialize(rows.OrderBy(row => row.Id).Select(row => new { row.Id, values = JournalFields(row, columns) }));
 
     private const string PlatformAssembly = "SpeechMessage.Dynamics.Platform.Plugins";
     private const string ProductMap = "{\"products\":{\"goodshepherd20\":\"GoodShepherd2\",\"construction\":\"GoodButler\",\"association\":\"GoodGuild\"}}";
@@ -624,7 +630,26 @@ internal static partial class F3ChannelPoolLiveSupport
         stream.Write(bytes); stream.Flush(true);
     }
 
-    /// <summary>只把明列 baseline 欄位投影為可保留純值；不讓 SDK Entity 的擴充參照或秘密進 JSON。</summary>
+    /// <summary>只持久化明列的安全欄位。D365 會額外在 Attributes 放主鍵，確認和已單獨保存的正式 ID 相同後才省略。</summary>
+    private static Dictionary<string, object?> JournalFields(Entity row, string[] columns)
+    {
+        var primary = row.LogicalName + "id";
+        var fields = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var pair in row.Attributes.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+        {
+            if (pair.Key == primary)
+            {
+                if (pair.Value is not Guid id || id == Guid.Empty || id != row.Id)
+                    throw Invalid("journal-primary");
+                continue;
+            }
+            if (!columns.Contains(pair.Key, StringComparer.Ordinal)) throw Invalid("journal-column");
+            if (pair.Value is not null) fields.Add(pair.Key, JournalValue(pair.Value));
+        }
+        return fields;
+    }
+
+    /// <summary>只將透過白名單的欄位轉成純值，不序列化 SDK Entity 或任何秘密欄位。</summary>
     private static object? JournalValue(object? value) => value switch { null => null, OptionSetValue option => option.Value,
         EntityReference reference => new { reference.LogicalName, reference.Id }, int number => number, string text => text,
         DateTime time => time.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture), _ => throw Invalid("journal-type") };

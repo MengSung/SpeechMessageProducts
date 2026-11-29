@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：F3 核定 Channel 實機登錄和唯讀計畫入口。獨立篩選標記隔開登錄計畫、登錄寫入與租戶並行驗收。
 主要功能與流程：固定 User Secrets 只讀允許別名與單一組織 key，持有線 A 的 D365 鎖及共用組織寫鎖。核對實際組織、已發布 schema、Active key、平台步驟及 allocation 鎖列；保全無秘密的正式 ID、池前況及預期操作後，才以 Create 送出缺列。每筆確認同一正式 ID、設定與加密值，最後核對池與名額。
-使用邊界與維護：沒有任意組織或 URL 入口。既有列只核對，禁止修改、刪除或呼叫 LINE；與其他產品同鍵立即拒絕，從不取其密文。租約及 D365 同步呼叫有界，最晚於方法結束先 Dispose 租約再釋放組織鎖，最外層清除 key 並排空共用診斷。證據落 ProgramData，無憑證、密文或租戶資料。
+使用邊界與維護：沒有任意組織或 URL 入口。既有列只核對，禁止修改、刪除或呼叫 LINE；與其他產品同鍵立即拒絕，從不取其密文。租約及 D365 同步呼叫有界，最晚於方法結束先 Dispose 租約再釋放組織鎖，最外層清除 key 並排空共用診斷。證據落 ProgramData，按明列安全欄位寫入；Channel 快照核對 SDK 隱含主鍵與正式 ID，拒絕其他未要求欄位。
 錯誤與驗證：寫前清冊 Flush(true)，逾時或結果未知時保留清冊且不自動重送。共享邊界測試與離線 registration 測試驗證 payload、異常及 repeat 安全；實機輸出只含固定別名與狀態，不能代替配發與 Webhook 驗收。
 */
 using System;
@@ -116,7 +116,7 @@ internal static partial class F3ChannelPoolLiveSupport
                 plan => Journal(journal, new
                 {
                     kind = "channel-registration-before-send", organization, organizationId, apply,
-                    channels = pool.Select(row => new { row.Id, attributes = row.Attributes.ToDictionary(pair => pair.Key, pair => JournalValue(pair.Value)) }),
+                    channels = pool.Select(row => new { row.Id, attributes = JournalFields(row, ChannelColumns) }),
                     slots = slots.Select(row => new { row.Id, row.RowVersion, channel = Reference(row, "new_channel", "new_linechannel"),
                         number = Number(row, "new_slotnumber"), status = Choice(row, "new_slotstatus") }),
                     allocationLock = allocationLock.Select(row => new { row.Id, counter = Number(row, "new_lockvalue") }),

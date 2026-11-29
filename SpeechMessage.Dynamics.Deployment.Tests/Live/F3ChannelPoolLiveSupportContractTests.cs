@@ -3,7 +3,7 @@
 目的與定位：以離線合成 SDK 執行 F3 實機 helper 的同一協調流程，保護寫前清冊、完整排空、正式身分與精確清理契約。
 主要功能與流程：每案使用自己的 catalog、正式 schema 投影、記憶體資料庫及 repo 外 artifacts；替身只允許 account、
 名額申請單與有版本條件的名額回復，未知訊息與秘密欄位直接失敗。合成配發交易只是外部 D365 的替身，不是平台 Plugin 測試。
-故障與斷言：注入組織錯配、索引未就緒、步驟／Channel 漂移、落檔失敗、已提交後故障及清理故障；斷言零越界寫入、
+故障與斷言：模擬查詢隱含主鍵，再注入錯主鍵、額外欄位、組織錯配、索引未就緒、步驟／Channel 漂移、落檔失敗及交易／清理故障；斷言零越界寫入、
 舊單鎖或新舊並存時在 Connect 前拒絕、唯讀摘要只出現固定狀態且發現重複鍵即拒絕、二十個正式不同名額、清冊已關閉讀取且完整、所有並行呼叫先排空、租戶／申請單／名額回到原基線與所有 lease 已釋放。
 資源與隔離：Fixture 唯一擁有單案暫存目錄與合成連線計數，不讀 User Secrets、不建立 connector 的真網路實作、不連任何組織。
 替身 clone 每次回應，拒絕共用可變 Entity；所有執行緒由被測協調者 join，fixture Dispose 才精確刪除自己建立的暫存目錄。
@@ -116,6 +116,8 @@ public sealed class F3ChannelPoolLiveSupportContractTests
     [InlineData("slot-duplicate")]
     [InlineData("slot-shortage")]
     [InlineData("journal-failure")]
+    [InlineData("journal-primary-mismatch")]
+    [InlineData("journal-unrequested-field")]
     public async Task Preconditions_FailClosedBeforeAnyWrite(string fault)
     {
         using var fixture = new Fixture("goodshepherd20", 20);
@@ -329,6 +331,7 @@ public sealed class F3ChannelPoolLiveSupportContractTests
             if (fault == "slot-duplicate") { var duplicate = Clone(Store.Rows.First(row => row.LogicalName == "new_channelslot"), new ColumnSet(true)); Store.Rows.Add(duplicate); }
             if (fault == "slot-shortage") Store.Rows.Remove(Store.Rows.First(row => row.LogicalName == "new_channelslot"));
             if (fault == "journal-failure") { Artifacts = Path.Combine(Root, "not-a-directory"); File.WriteAllText(Artifacts, "occupied"); }
+            if (fault is "journal-primary-mismatch" or "journal-unrequested-field") Store.JournalFault = fault;
         }
 
         /// <summary>執行真協調流程，只有 metadata 讀取與傳輸以本案替身取代；分類不會委派至真正 Live 入口。</summary>
@@ -427,6 +430,8 @@ public sealed class F3ChannelPoolLiveSupportContractTests
         internal bool DurableOwnershipObserved { get; private set; }
         /// <summary>僅本案的服務端身分故障模式，不能影響其他租戶或連線。</summary>
         internal string IdentityFault { get; set; } = "";
+        /// <summary>模擬 SDK 的資料投影與要求不符，驗證操作在寫前清冊或租戶寫入前拒絕來源。</summary>
+        internal string JournalFault { get; set; } = "";
         /// <summary>單次已提交後回應遺失注入，原始例外仍須交共用診斷。</summary>
         internal bool DeliveredFault { get; set; }
         /// <summary>故障物件只供本案驗通知入口確實接收原參照，不可用安全包裝冒充。</summary>
@@ -621,7 +626,16 @@ public sealed class F3ChannelPoolLiveSupportContractTests
                 lock (owner.sync)
                 {
                     var source = owner.Rows.Where(row => row.LogicalName == expression.EntityName && Match(row, expression.Criteria)).ToList();
-                    return new EntityCollection(source.Select(row => Clone(row, expression.ColumnSet)).ToList());
+                    return new EntityCollection(source.Select(row =>
+                    {
+                        var projected = Clone(row, expression.ColumnSet);
+                        // 組織服務在這兩張表的分頁查詢會一併傳回正式主鍵，即使 ColumnSet 未要求它。
+                        if (row.LogicalName is "new_linechannel" or "new_channelslot")
+                            projected[row.LogicalName + "id"] = owner.JournalFault == "journal-primary-mismatch" ? Guid.Empty : row.Id;
+                        if (row.LogicalName == "new_channelslot" && owner.JournalFault == "journal-unrequested-field")
+                            projected["unrequested_test_field"] = "synthetic";
+                        return projected;
+                    }).ToList());
                 }
             }
 
