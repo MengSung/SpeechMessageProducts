@@ -21,12 +21,12 @@ namespace SpeechMessage.Dynamics.Deployment.Tests.Organizations;
 /// <summary>保護 F8 四表及索引結構驗收的明確組織和唯讀範圍。</summary>
 public sealed class F8PublishedAccessStructureTests(ITestOutputHelper output)
 {
-    private static readonly (string Table, string Key, string Owner)[] RequiredTables =
+    private static readonly (string Table, string Key, string Owner, string[] KeyColumns)[] RequiredTables =
     [
-        ("new_role", "new_ak_role", "UserOwned"),
-        ("new_rolepermission", "new_ak_rolepermission", "UserOwned"),
-        ("new_roleassignment", "new_ak_roleassignment", "UserOwned"),
-        ("new_auditentry", "new_ak_auditevent", "OrganizationOwned")
+        ("new_role", "new_ak_role", "UserOwned", ["new_tenantid", "new_code"]),
+        ("new_rolepermission", "new_ak_rolepermission", "UserOwned", ["new_roleid", "new_feature", "new_operation", "new_scope"]),
+        ("new_roleassignment", "new_ak_roleassignment", "UserOwned", ["new_contactid", "new_roleid"]),
+        ("new_auditentry", "new_ak_auditevent", "OrganizationOwned", ["new_tenantid", "new_eventid"])
     ];
 
     /// <summary>三個組織的分層清單都須包含相同四張 F8 表及各自的正式索引。</summary>
@@ -42,6 +42,7 @@ public sealed class F8PublishedAccessStructureTests(ITestOutputHelper output)
     [InlineData("duplicate")]
     [InlineData("missing-key")]
     [InlineData("other-key")]
+    [InlineData("wrong-key-column")]
     public void F8Schema_RejectsAnIncompleteOrUnexpectedSet(string problem)
     {
         var schema = LoadLayer(DeploymentCli.FindRepositoryRoot(), "goodshepherd20");
@@ -50,8 +51,10 @@ public sealed class F8PublishedAccessStructureTests(ITestOutputHelper output)
             entities[0] = entities[1];
         else if (problem == "missing-key")
             entities[0] = entities[0] with { Keys = [] };
-        else
+        else if (problem == "other-key")
             entities[0] = entities[0] with { Keys = [entities[1].Keys.Single()] };
+        else
+            entities[0] = entities[0] with { Keys = [entities[0].Keys.Single() with { Attributes = ["new_name"] }] };
         Assert.Throws<InvalidDataException>(() => RequireLayer(schema with { Entities = entities }));
     }
 
@@ -123,7 +126,9 @@ public sealed class F8PublishedAccessStructureTests(ITestOutputHelper output)
         {
             var matches = definition.Entities.Where(entity => entity.LogicalName == expected.Table).ToArray();
             if (matches.Length != 1 || !matches[0].IsNew || matches[0].OwnershipType != expected.Owner ||
-                matches[0].Keys.Count != 1 || matches[0].Keys[0].LogicalName != expected.Key) throw Rejected();
+                matches[0].Keys.Count != 1 || matches[0].Keys[0].LogicalName != expected.Key ||
+                !matches[0].Keys[0].Attributes.SequenceEqual(expected.KeyColumns, StringComparer.Ordinal))
+                throw Rejected();
         }
     }
 
