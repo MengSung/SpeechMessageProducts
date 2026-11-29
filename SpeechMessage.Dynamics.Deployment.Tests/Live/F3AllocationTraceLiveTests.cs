@@ -1,9 +1,9 @@
 /*
 檔案整體說明
 目的與定位：提供 F3 首輪配發及診斷外掛更新的唯讀觀察，保留兩種不同失敗的證據。
-主要流程：使用既有 catalog、驗證器與 D365 鎖憑據。比對 WhoAmI 與組織正式身分後，查同一 SlotRequestPlugin 的指定 UTC 短窗，讀兩個核定測試組織的加密啟用狀態，或核對申請單已發布的稽核欄位定義。
+主要流程：使用既有 catalog、驗證器與 D365 鎖憑據。比對 WhoAmI 與組織正式身分後，查同一 SlotRequestPlugin 的指定 UTC 短窗，讀兩個核定測試組織的加密啟用狀態，或核對申請單的已發布稽核欄位、平台欄位與 Create 步驟。
 使用邊界與維護：不接受 URL 或任意外掛名稱；不用 LINE 憑據，不調整追蹤開關，不建立帳戶、申請或其他業務記錄。
-只輸出追蹤開關、筆數、固定故障標籤、加密啟用狀態或固定欄位中繼資料。遠端原文與記錄 ID 只在本次投影內存活。診斷不查金鑰，真正故障交共用本機診斷後才拋安全例外。
+只輸出追蹤開關、筆數、固定故障標籤、加密啟用狀態或唯讀欄位中繼資料與步驟執行方式。遠端原文與記錄 ID 只在本次投影內存活。診斷不查金鑰，真正故障交共用本機診斷後才拋安全例外。
 生命週期與驗證：本案唯一擁有部署設定、專用 SDK 租約及短期取消來源。同步讀回後才釋放租約；取消會阻止下一次 SDK 呼叫。
 查詢範圍、過量或正式身分重複不符就拒絕摘要。測試發現不建立連線；離線投影驗證不代表有取得實機追蹤。
 */
@@ -125,9 +125,60 @@ internal static partial class F3ChannelPoolLiveSupport
                     throw Invalid("slot-audit-metadata-contract-" + name);
                 summary.Add(name + "=system-readonly-" + (name.EndsWith("by", StringComparison.Ordinal) ? "systemuser" : "datetime"));
             }
-            return organization + " " + string.Join(' ', summary);
+            // 僅列平台欄位技術名及可寫旗標。它們是已發布中繼資料，無法代替實際 Target 來源證據。
+            var systemFields = attributes.Where(attribute => attribute.IsCustomAttribute == false).ToArray();
+            if (systemFields.Length is < 4 or > 64 ||
+                systemFields.Any(attribute => attribute.LogicalName is not { Length: > 0 and <= 128 } name ||
+                    name.Any(character => character is not (>= 'a' and <= 'z') and not (>= '0' and <= '9') and not '_')) ||
+                systemFields.Select(attribute => attribute.LogicalName).Distinct(StringComparer.Ordinal).Count() != systemFields.Length)
+                throw Invalid("slot-audit-system-fields");
+
+            var catalog = systemFields.OrderBy(attribute => attribute.LogicalName, StringComparer.Ordinal)
+                .Select(attribute => FormattableString.Invariant($"{attribute.LogicalName}:{attribute.AttributeType}:create={attribute.IsValidForCreate}:update={attribute.IsValidForUpdate}"));
+            return organization + " " + string.Join(' ', summary) + " steps=" +
+                DescribeSlotRequestCreateSteps(service, token) + " system=" + string.Join(',', catalog);
         });
     }
+
+    /// <summary>
+    /// 用正式 Create 訊息及 new_slotrequest filter 查同步步驟，只投影啟用狀態、階段與 Calling User／指定身分。
+    /// Lookup 僅用於驗型別及判斷是否設定，任何使用者 ID、名稱或步驟設定內容均不保存或輸出。
+    /// </summary>
+    private static string DescribeSlotRequestCreateSteps(ReadOnlyOrganizationService service, CancellationToken token)
+    {
+        var message = Read(service, "sdkmessage", MessageColumns,
+            criteria => criteria.AddCondition("name", ConditionOperator.Equal, "Create"), token).SingleOrDefault() ??
+            throw Invalid("slot-audit-create-message");
+        var filter = Read(service, "sdkmessagefilter", FilterColumns, criteria =>
+        {
+            criteria.AddCondition("sdkmessageid", ConditionOperator.Equal, message.Id);
+            criteria.AddCondition("primaryobjecttypecode", ConditionOperator.Equal, "new_slotrequest");
+        }, token).SingleOrDefault() ?? throw Invalid("slot-audit-create-filter");
+        var query = new QueryExpression("sdkmessageprocessingstep")
+        {
+            TopCount = 17,
+            ColumnSet = new ColumnSet("stage", "statecode", "mode", "rank", "impersonatinguserid")
+        };
+        query.Criteria.AddCondition("sdkmessagefilterid", ConditionOperator.Equal, filter.Id);
+        query.Criteria.AddCondition("sdkmessageid", ConditionOperator.Equal, message.Id);
+        query.Criteria.AddCondition("mode", ConditionOperator.Equal, 0);
+        query.AddOrder("sdkmessageprocessingstepid", OrderType.Ascending);
+        token.ThrowIfCancellationRequested();
+        var rows = service.RetrieveMultiple(query);
+        token.ThrowIfCancellationRequested();
+        if (rows is null || rows.MoreRecords || rows.Entities.Count is < 1 or > 16) throw Invalid("slot-audit-create-step-count");
+        var ids = new HashSet<Guid>();
+        var steps = new List<string>(rows.Entities.Count);
+        foreach (var row in rows.Entities)
+        {
+            Identity(row, "sdkmessageprocessingstep", row.Id);
+            if (!ids.Add(row.Id) || Choice(row, "mode") != 0) throw Invalid("slot-audit-create-step");
+            string runAs = Reference(row, "impersonatinguserid", "systemuser", optional: true) is null ? "calling-user" : "specified-user";
+            steps.Add(FormattableString.Invariant($"{Choice(row, "stage")}:{Number(row, "rank")}:{Choice(row, "statecode")}:{runAs}"));
+        }
+        return string.Join(',', steps.Order(StringComparer.Ordinal));
+    }
+
 
     /// <summary>
     /// 診斷擁有獨立連線、設定與期限，以唯讀介面將同一已驗身分交給固定觀察流程。

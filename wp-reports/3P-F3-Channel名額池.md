@@ -220,3 +220,14 @@ F3 兩個提交已正常重放於整合基線 `acf46fa5` 之上，90 衝突只�
 - 兩個測試組織已發布 metadata 實機 2/2。四欄 IsCustomAttribute、IsValidForCreate、IsValidForUpdate 均為 false，兩個 by 欄為 systemuser lookup，兩個 on 欄為 DateTime。證據 SHA-256 D0DCB3A7C12AD5272A91A73C8C3AE45CB3C295415FA0164FB5B5E82082BF8630。此次沒有讀申請、使用者資料或金鑰，沒有寫入。Microsoft 9.1 的實體參考也將同名欄位定義為唯讀。[Microsoft D365 9.1 實體參考](https://learn.microsoft.com/en-us/dynamics365/customerengagement/on-premises/developer/entities/connection?view=op-9-1)
 - 兩案重現原 InvalidPluginExecutionException，含只帶 modifiedby 及四欄同時帶入，RED SHA-256 142BD5CC24B0CFD37696275F32243EAC63B9F4B1489911288620DFC36A8CB0D2。修正限已證實的四個唯讀稽核欄位。使用者 lookup 必須為當次平台執行的 systemuser ID，無替代鍵；稽核時間須符合 SDK 型別及 SQL 日期下限。這些值保留在平台 Target，授權、租戶、配置及時間仍各走原權威來源。錯誤身分、型別、日期或 caller 自填結果仍拒絕。外掛完整 95/95，GREEN SHA-256 B1273BF6210E7060333BF8AC7FCC6CEC886E8EC53F9D9688079E8BD351E12482。
 - 配發重驗限定 b101 與 c101–c120，須先完成各組織同一組件套用計畫、完整守門、單模型審查與回復匯出；持 D365 鎖核對測試組織、方案指紋後才寫。配發以既有首寫前資料清冊、每列正式 ID 和獨立基線讀回復原。好牧人先解決測試組織的部署拒絕，未授權共用組態或金鑰操作。
+
+### 2026-11-29 22:21 Asia/Taipei (UTC+08:00) 好管家首次修正後重試
+
+- 候選 f81e3fbd0。一般測試 11,052/11,052，SHA-256 387C3F431B54D3F4567074A16CEA7BEF721CC02FFAE17DD6454FAA9F8733AA74。重基線只傳入文件差異並重跑文件守門。封裝日誌 SHA-256 081F7D47B0BFACC9AEDF9A10C4DB8986265FB65C155F3FD79480EF676AFA1DBC，部署 DLL SHA-256 A31FF92DA8844D4D7EF230F732B4F4278A4F02CCA054BC257A50ADFB3C185335。單模型（使用者指定 ClaudeOnly）核准一次受控重試，提出兩項實機觀察（當次寫入身分與復原能力），summary SHA-256 3A0A0E25155708CFCA5AD88B63183CA2247D7675D926BE9428A9F3899DA100CA。
+- 原回復匯出與新備份組件等七項完全一致，鎖內讀回基線 SHA-256 B209CD96F6A32B8A4E0C1672FB131C2834F258E4CC75BA7F6A4DD36FFFDEDD9B。唯一 UpdateAssembly 套用及 verify 均 exit 0。b101 配發結果 0/1，固定拒絕由 target-modifiedby 轉成 target-unexpected（0x80040265）；未確認是哪個欄位。回復 CLI exit 1，另以鎖內讀回核對組件、類型、步驟、影像與指紋全部回原值，證據 SHA-256 573AE768E6EC56568C1E147DC352A695FD3EE490ADD82CC2B3648513D4C11230。清理基線 SHA-256 29EC75358B3EC7C698A736B754779633E90306C302B07B15052C1B4F30BC510A。執行日誌 SHA-256 AF8A9880B3D0DBDE1C502BEDDEBE8162B669B2403AA67A69747D10F5CCF1B4C1。
+- construction 修正後重試額度已用 1/2。鎖已釋放。後續先唯讀辨認平台欄位來源。好牧人稽核修正尚未部署，原 0x8004852E、c101–c120 配發及 T01／T02 Webhook 仍待補。此輪未重送 Channel 登錄、未改加密狀態或 LINE。
+
+### 2026-11-29 22:25 Asia/Taipei (UTC+08:00) 申請單管線唯讀比對
+
+- Test 2/2。兩組織的 Create 同步步驟均含 Stage 20／rank 1／啟用／Calling User，以及兩個 Stage 30／rank 0。只記步驟執行模式、不記任何使用者或步驟 ID。兩邊已發布的 26 個平台欄位及其可寫旗標相同，含可寫的時區欄位及匯入欄位。證據 SHA-256 8BEF0DE1B70C8080351F5D3D0CFD7CE9DE1F5D3C5E0BD45A2BCD68A386CE5DB0。
+- 中繼資料只能排除組織形狀與指定執行身分差異。尚需觀察本次 Target 的精確欄位及來源，才能決定是否修正；可寫欄位目前仍拒絕。沒有再對測試組織送出 Create 或改寫外掛。
