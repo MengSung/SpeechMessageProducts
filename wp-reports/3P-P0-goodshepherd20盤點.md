@@ -1,12 +1,12 @@
 # P0-2⓪ goodshepherd20 唯讀盤點
 
-更新：2026-11-28 15:19 Asia/Taipei (UTC+08:00)
+更新：2026-11-29 22:50 Asia/Taipei (UTC+08:00)
 工作包：F0 Step 3（由 FS 補做）
 狀態：F0 模型盤點條件已滿足；完整 inventory／13 個聚合、真實邏輯名／核心欄位及第 9 章沿用／擴充／新增結論已齊。未查筆數如實標示；後續 G 的 label／狀態機／新模型設計不是 F0 待補。quiesce 依 02A §2.6 結案，211 個信箱仍個別未確認不投遞、不阻擋 FS；以下歷史候選不是現況。主線修後 9,566/9,566 已通過，正式收尾／文件審查由主線處理，不推論 FS 或 G 完成。
 
 ## 已取得的實機證據
 
-測試組織 `goodshepherd20` 已透過受控 HTTPS／ADFS SDK 核對；組織 ID 為 `ec4d281b-bbe7-f111-8cce-00155d007916`，版本 `9.1.49.13`。歷史唯讀 metadata 為 570 表／22,837 欄，原報告快照 SHA-256：`3F7236983F803C68C57C6411B800DBA8884A5A42085EC3DBC601E997E06709F7`。這是歷史結構快照，不是資料庫備份，也不是業務資料筆數；本次第 9 章判斷改以以下 20261128 完整快照 S2 為準，不混用兩份 SHA。
+2026-11-26 12:23 Asia/Taipei (UTC+08:00) 歷史乾跑時，測試組織 `goodshepherd20` 已透過受控 HTTPS／ADFS SDK 核對；組織 ID 為 `ec4d281b-bbe7-f111-8cce-00155d007916`，版本 `9.1.49.13`。歷史唯讀 metadata 為 570 表／22,837 欄，原報告快照 SHA-256：`3F7236983F803C68C57C6411B800DBA8884A5A42085EC3DBC601E997E06709F7`。這是歷史結構快照，不是資料庫備份，也不是業務資料筆數；本次第 9 章判斷改以以下 20261128 完整快照 S2 為準，不混用兩份 SHA。
 
 2026-11-26 12:23 Asia/Taipei (UTC+08:00) 的 `quiesce --org goodshepherd20` 乾跑成功，零寫入；清冊 SHA-256：`9575E3028AF7339ACA4AEBC26681CF1F8614AD211675CE0892CB3FAECFCA6E2C`，固定摘要 log SHA-256：`F40A5B174032F65EE6FD1E7B84C6CD3EF5722FB07C99099543E12324ECCBEA0E`。
 
@@ -19,8 +19,8 @@
 | 啟用 Plugin 步驟 | 7,280 | 最新handler／type／assembly對應全部Complete、managed，公開簽署識別31bf3856ad364e35；皆Microsoft.*或ActivityFeeds.*。來源識別不等於已證明不外送，保留草案仍待審，不盲停核心元件 |
 | 舊delivery篩選的信箱候選 | 136 | 135筆state/status=1/2、1筆0/1；原清冊沒有三欄delivery原值，不能當啟用投遞數。ACT None選項與原值落檔安全補正中，未apply；不讀郵件或帳密、不停共享服務 |
 | 全部停用候選 | 7,562 | 純管理身份清冊；保留政策僅草案，未套用、未停止投遞 |
-| Channel、金流／電子發票設定及外部網址 | 完整清冊尚未發布 | 保留／G5-2 處理；不載入、解密或呼叫複製帶入的正式 Channel 與金流 |
-| 會友、出席、奉獻、附件與待送工作筆數 | 未完成 | 只允許 server aggregate count，不讀列值；缺項不能由結構數量推論 |
+| Channel、金流／電子發票設定及外部網址 | 當時尚未發布完整清冊，最新範圍見下節 | 保留／G5-2 處理；不載入、解密或呼叫複製帶入的正式 Channel 與金流 |
+| 會友、出席、奉獻、附件與待送工作筆數 | 當時未取得，最新實測筆數見下節 | 只允許 server aggregate count，不讀列值；缺項不能由結構數量推論 |
 
 ## 結構沿用與擴充
 
@@ -156,3 +156,5 @@ SHA-256 `71F864AC23F035B6027ADBD2D4EF479EE0F1970F9DE7F212DCAFA78DA358C367` 的�
 ### 2026-11-26 15:47 Asia/Taipei (UTC+08:00) H1 保留分類證據更正
 
 既有清冊與政策逐正式ID完整相符，只能證明來源與覆蓋。唯讀調查SHA-256 `01AF62361FDF0080A215C57DC337F8AEE4B440F28244B74F19EA7905DBB1EE7A`：五個EmailPlugins正式步驟及其餘來源尚缺目標9.1.49.13可信行為／相依／安全停用契約，不以名稱、managed或簽署一律keep，亦不盲停。H1未知，Step3b未通過，零D365寫入；舊政策尚無新版sourceFingerprint，不補猜指紋、不套用。程式已補ACT及原值before-image與來源綁定，目標選項實值仍待補，不能用離線測試代替。
+
+原 inventory 有 24 筆表摘要，以下 11 筆的一般聚合均為未取得：`workflow`、`asyncoperation`、`pluginassembly`、`plugintype`、`sdkmessage`、`sdkmessagefilter`、`sdkmessageprocessingstep`、`mailbox`、`solution`、`systemform`、`savedquery`。管理查詢另列篩選後的流程、信箱與元件觀察範圍，不拿來代填全表筆數。重新讀取原盤點產物的本機投影 SHA-256 02A052BE38D01672A29DEFB2FB61C94A91396A961706B89909455A808AF3C3EB。

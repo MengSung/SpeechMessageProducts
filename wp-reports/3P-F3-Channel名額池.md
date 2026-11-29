@@ -237,3 +237,8 @@ F3 兩個提交已正常重放於整合基線 `acf46fa5` 之上，90 衝突只�
 - 既有查詢讀回的 construction 追蹤設定是 0。前兩次固定標籤均來自同步 SDK 故障的 TraceText 投影，來源與 plugintracelog 無關。已查原配發 Create，只送 new_tenant、new_operation、new_correlationid 與明確主鍵。唯讀路徑未取得實際 Target 欄位名；架構分析 SHA-256 4F44C9B38946ADB86E8514725D00169E1D34B364FA48C83F4BE1383D7CA2EDBD。
 - 只補多欄拒絕的固定診斷。最多八筆細節及截斷標籤，錯型別、可寫平台欄位、caller 自填結果及未知欄位沿原判定拒絕；SDK 投影比對完整固定標籤。外掛多欄與限額 2 真紅（5E21B01E…），投影 3 真紅（EF3C7260…），修正後外掛 97/97（7F581188…）、部署定向 52/52（B84AD57D…）。
 - 保留 construction 第 2 次修正後重試，因目前只有診斷改善，未知實機欄位尚無證據支援允許。好牧人加密部署的受控回復路徑另待，無本輪實機寫入。
+
+### 2026-11-29 22:50 Asia/Taipei (UTC+08:00) F3 診斷守門及審查
+
+- d9aeedf52 的 Release 建置及一般 11,057/11,057 通過。建置 SHA-256 FA5BBA1E634A3681E988EC11B53015A7C328F68B6C1E071F442C3A8605B481EE，一般測試 SHA-256 99D0BFFFAC07AC2F4E60D43AB5448688EDE464B81094CF3D4B2E08F4BA7291BE。文件、編碼、方案與進度守門皆 exit 0。單模型（使用者指定 ClaudeOnly）Critical 0／High 0，summary SHA-256 160B7DA0E4D482F1C80DFBCFB616C81815BA156971A8960CC33B08CD2C6DD130。
+- 已保全這輪診斷及 F0 文件核對。F3 實機仍缺，好管家最後一次修正重試保留給有證據的修正。線 B 依 02 §7 等待永豐沙箱憑據處置，測試站、T01 與 M1 的共同驗收仍待其接續。
