@@ -311,3 +311,9 @@ F3 兩個提交已正常重放於整合基線 `acf46fa5` 之上，90 衝突只�
 - SOAP Create 將呼叫端實體放入 Target，再交給外部派送器。內部稽核投影依 IsAudited 判定，與公開中繼資料 IsAuditEnabled 是兩個分開映射的欄位。現有的公開值 false 無法判定內部投影是否執行。b101 當次被拒欄位仍未知。唯讀收據 SHA-256 687088DC8F92A9AD7E106B6452B450E4F3987D788729378FEE0ADF2B01D8C1F0。保留好管家最後一次修正後重試。
 - 固定測試站 live 200、ready 503，channels 仍在失敗清單。HTTP 唯讀收據 SHA-256 D2D2BFD924D6F33E39417EFE2890DE47A5594DE5483CB701A69C407D65A93CFC。本輪只讀本機證據及測試站健康檢查。
 - 本次合併內容只有文件及進度資料。依 02A §10.3 沿用 a0c613d3c 的程式守門。2026-11-30 02:42 Asia/Taipei (UTC+08:00) Release SHA-256 B7394730BA99898137854747408958CD52436B4E374453A42A97DDA636E306E3；一般 11,102/11,102，SHA-256 AEF11F9C5A585BE1A690E0AAFE229869A59FD4D4F39C28D0E9D82F63FEF77974。
+
+### 2026-11-30 03:35 Asia/Taipei (UTC+08:00) 好牧人外掛更新的加密依賴
+
+- 唯讀確認 D365APP01 的 Microsoft 簽章 ObjectModel 版本為 9.1.49.24119，在本機比對組件更新流程。部署 CLI 只送 version、content 與既有正式 ID。服務端更新校驗仍會進到 RetrieveExistingPluginAssembly，用 AddAllColumns 讀現有組件。另核對服務端的組件描述查詢會在特定 SKU 與加密啟用條件下納入 password。唯讀收據 SHA-256 `734F939BDF25AD5E1EF2BE86529850FFEAED5CEBF59C737C8497490E18E153D1`。
+- SQL 查詢投影若含加密屬性，服務端以當次組織 ID 取開啟加密所需的設定，缺該設定時會拋出 0x8004852E。這與既有好牧人組件更新故障及加密未啟用的讀回一致。前次沒有伺服器堆疊，無法確認是哪個欄位觸發。維護者需依核定測試組織的原加密金鑰回復程序處理，回復後先用既有唯讀入口核對加密狀態，再重產組件更新計畫及回復匯出。[Microsoft D365 9.1 匯入組織](https://learn.microsoft.com/en-us/dynamics365/customerengagement/on-premises/deploy/import-an-organization?view=op-9-1)
+- 本輪無組織連線、實機寫入、金鑰讀取、配發或 LINE 呼叫。好管家 b101 的當次欄位仍待證據，最後一次修正後重試保留。依 02A §10.3 沿用 a0c613d3c 的程式守門。2026-11-30 02:42 Asia/Taipei (UTC+08:00) Release SHA-256 B7394730BA99898137854747408958CD52436B4E374453A42A97DDA636E306E3，一般 11,102/11,102，SHA-256 AEF11F9C5A585BE1A690E0AAFE229869A59FD4D4F39C28D0E9D82F63FEF77974。
