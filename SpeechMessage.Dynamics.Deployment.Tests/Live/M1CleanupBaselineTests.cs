@@ -1,13 +1,14 @@
 /*
 檔案整體說明
 目的與定位：M1 四租戶清理的離線基線測試。確認同一產品和 Channel 的資料筆數與宮格資源都復原，才能記錄清理通過。
-主要功能與流程：用合成 SDK 資料列、LINE 識別與兩個組織的計數，注入分頁、重複主鍵、識別缺漏、基線交換與資源數量漂移。
+主要功能與流程：用合成 SDK 資料列、LINE 識別與兩個組織的計數，注入分頁、重複主鍵、識別缺漏、基線交換與資源數量漂移。以案例獨占的暫存目錄驗證原子落檔、不可覆寫、缺欄位、重複 JSON 與跨回合收據。
 使用邊界與維護：不建立 SQL、SDK 或 HTTP 連線，測試當次擁有合成資料，無外部清理。只有核定範圍前後完全相符才能通過，不能抵銷不同組織變化。
 */
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Line.Messaging;
@@ -71,6 +72,73 @@ public sealed class M1CleanupBaselineTests
         Assert.Throws<InvalidDataException>(() => M1CleanupBaseline.CountLineIds(["menu-1", "menu-1"]));
         Assert.Throws<InvalidDataException>(() => M1CleanupBaseline.CountLineIds(["menu-1", null]));
         Assert.Throws<InvalidDataException>(() => M1CleanupBaseline.CountLineIds(null));
+    }
+
+    /// <summary>跨程序驗回必須從同一已原子落檔的寫前收據開始，不准覆寫原基線。</summary>
+    [Fact]
+    public void SavedBaselineCanVerifyRestorationAndCannotBeReplaced()
+    {
+        using var files = new ReceiptFiles();
+        var path = M1CleanupBaseline.SaveBefore(files.Root, files.Run, shepherd, butler);
+        var original = File.ReadAllBytes(path);
+        Assert.ThrowsAny<IOException>(() => M1CleanupBaseline.SaveBefore(files.Root, files.Run, shepherd, butler));
+        Assert.Equal(original, File.ReadAllBytes(path));
+        M1CleanupBaseline.VerifyAfter(files.Root, files.Run, shepherd, butler);
+        Assert.Throws<InvalidDataException>(() => M1CleanupBaseline.VerifyAfter(files.Root, files.Run, shepherd,
+            butler with { Menus = 0 }));
+    }
+
+    /// <summary>缺基線、欄位缺失、重複 JSON 欄位、跨回合證據或超過容量一律拒絕。</summary>
+    [Theory]
+    [InlineData("missing-field")]
+    [InlineData("duplicate-field")]
+    [InlineData("wrong-run")]
+    [InlineData("oversized")]
+    public void InvalidJournalCannotProveRestoration(string fault)
+    {
+        using var files = new ReceiptFiles();
+        Assert.Throws<InvalidDataException>(() => M1CleanupBaseline.VerifyAfter(files.Root, files.Run, shepherd, butler));
+        var path = M1CleanupBaseline.SaveBefore(files.Root, files.Run, shepherd, butler);
+        var text = File.ReadAllText(path);
+        var corrupted = fault switch
+        {
+            "missing-field" => Regex.Replace(text, "\"menus\"\\s*:\\s*4\\s*,", ""),
+            "duplicate-field" => text.Replace("\"menus\"", "\"menus\": 4, \"menus\"", StringComparison.Ordinal),
+            "wrong-run" => text.Replace(files.Run.ToString("D"), Guid.NewGuid().ToString("D"), StringComparison.Ordinal),
+            "oversized" => text + new string(' ', 4096),
+            _ => throw new NotSupportedException()
+        };
+        Assert.NotEqual(text, corrupted);
+        File.WriteAllText(path, corrupted);
+        Assert.Throws<InvalidDataException>(() => M1CleanupBaseline.VerifyAfter(files.Root, files.Run, shepherd, butler));
+    }
+
+    /// <summary>收據只接受有界真實計數，不能令負數或超過可讀容量的快照自我證明。</summary>
+    [Fact]
+    public void ImpossibleCountsCannotBecomeBeforeEvidence()
+    {
+        using var files = new ReceiptFiles();
+        Assert.Throws<InvalidDataException>(() => M1CleanupBaseline.SaveBefore(files.Root, files.Run,
+            shepherd with { Accounts = -1 }, butler));
+        Assert.Throws<InvalidDataException>(() => M1CleanupBaseline.SaveBefore(files.Root, files.Run, shepherd,
+            butler with { Menus = 1001 }));
+        Assert.Empty(Directory.GetFiles(files.Root));
+    }
+
+    /// <summary>每案獨占一個只含合成數字資料的暫存目錄，測試後刪除唯一預期收據與空目錄。</summary>
+    private sealed class ReceiptFiles : IDisposable
+    {
+        private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("m1-baseline-");
+        /// <summary>本回合固定的合成鍵，沒有租戶或聯絡人資料。</summary>
+        internal Guid Run { get; } = Guid.NewGuid();
+        /// <summary>測試唯一的檔案擁有範圍。</summary>
+        internal string Root => directory.FullName;
+        /// <summary>只刪除本案預期的收據，殘留其他檔會讓刪除空目錄失敗。</summary>
+        public void Dispose()
+        {
+            File.Delete(Path.Combine(Root, Run.ToString("N") + ".baseline-before.json"));
+            directory.Delete();
+        }
     }
 
     /// <summary>兩個實機產品使用不同組織與 Channel，SDK 租約一律在宮格讀取前退還。</summary>

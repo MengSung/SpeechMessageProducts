@@ -1,20 +1,22 @@
 /*
 檔案整體說明
 目的與定位：三大產品共通層 M1 的四租戶清理基線。建立測試租戶前與 F12 清理後各讀一次核定的兩個組織及兩個 Channel。
-主要功能與流程：逐組織驗伺服器身分，只取有界單頁的正式主鍵；查同一產品已核身 Channel 的宮格與 alias。只在資料完整後交出計數，逐組織與同一 Channel 比較，不能以兩環境加總抵銷。
+主要功能與流程：逐組織驗伺服器身分，只取有界單頁的正式主鍵，並查核定 Channel 的宮格與 alias。每輪首次寫入前用既有證據 writer 原子保存雙組織基線；清理後讀回同一收據逐組織比較，不能以兩環境加總抵銷。
 使用邊界與維護：呼叫端須持測試資源鎖、排空發送與清理工作，並以獨立 LINE client 證明該憑證屬核定測試 Channel 才呼叫。本檔只借用已核身 LINE client，不推播、不解除宮格、不讀姓名或帳密。資料庫筆數驗回須與本輪精確 ID 清理證據一併使用。
-資源及驗證：每次 D365 讀回擁有自己的 SDK 租約，它在開始 LINE 查詢前即關閉。傳輸逾時由外層 connector 與 LINE owner 保證；取消不遺棄在途傳輸。正式主鍵與 provider ID 僅在各次驗證當中保留，快照只有組織、公開 Channel 及計數。離線驗證分頁、重複、缺漏及讀回歧異，未以合成輸出宣稱實機通過。
+資源及驗證：每次 D365 讀回擁有自己的 SDK 租約，它在開始 LINE 查詢前即關閉。傳輸逾時由外層 connector 與 LINE owner 保證；取消不遺棄在途傳輸。正式主鍵與 provider ID 僅在各次驗證當中保留，快照只有組織、公開 Channel 及計數。已保存的純值證據由本輪維護者留存，所有讀取 FileStream 在完成或失敗時關閉。離線驗證分頁、重複、缺漏、收據不覆寫及讀回歧異，未以合成輸出宣稱實機通過。
 */
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Line.Messaging;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
+using SpeechMessage.Dynamics.Deployment.Schema;
 
 namespace SpeechMessage.Dynamics.Deployment.Tests.Live;
 
@@ -95,17 +97,81 @@ internal sealed record M1CleanupBaseline(string Organization, Guid OrganizationI
         return new(target.Name, organizationId, channel, accounts, contacts, slots, requests, sends, approvals, menuCount, aliasCount);
     }
 
+    /// <summary>
+    /// 在本輪第一個租戶寫入前，於核定證據根原子保存完整基線。既有檔代表原回合須先對帳。
+    /// 只保存組織、公開 Channel 及計數，寫入完成即關閉檔案。
+    /// </summary>
+    internal static string SaveBefore(string root, Guid run, M1CleanupBaseline shepherd, M1CleanupBaseline butler)
+    {
+        RequireRestored(shepherd, butler, shepherd, butler);
+        var name = GetReceiptName(root, run);
+        return SchemaFiles.WriteNew(root, name, new Receipt(run, shepherd, butler));
+    }
+
+    /// <summary>
+    /// 清理後從同一回合的原始收據讀取基線，並比較目前兩組織的獨立讀回。
+    /// 不重建缺失證據，不覆寫原檔，亦不執行資料清理。
+    /// </summary>
+    internal static void VerifyAfter(string root, Guid run, M1CleanupBaseline shepherd, M1CleanupBaseline butler)
+    {
+        var path = Path.Combine(root, GetReceiptName(root, run));
+        Receipt before;
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (stream.Length is <= 0 or > 4096) throw Rejected();
+            using var document = JsonDocument.Parse(stream,
+                new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false });
+            before = document.RootElement.Deserialize<Receipt>(StrictReceiptJson) ?? throw Rejected();
+        }
+        catch (Exception failure) when (failure is FileNotFoundException or DirectoryNotFoundException or JsonException)
+        {
+            throw new InvalidDataException("M1 cleanup baseline receipt could not be read.", failure);
+        }
+
+        if (before.Run != run) throw Rejected();
+        RequireRestored(before.Shepherd, before.Butler, shepherd, butler);
+    }
+
+    /// <summary>只接受可信呼叫端的絕對證據根及非空回合鍵，拒絕連結及其他名稱。</summary>
+    private static string GetReceiptName(string root, Guid run)
+    {
+        if (!Path.IsPathFullyQualified(root) || run == Guid.Empty) throw Rejected();
+        var name = run.ToString("N") + ".baseline-before.json";
+        SchemaDeploymentCli.EnsureNoLinks(Path.Combine(root, name));
+        return name;
+    }
+
+    /// <summary>收據不接受任何缺失計數，即使缺失欄位的 CLR 預設值與實機讀回相同。</summary>
+    private static readonly JsonSerializerOptions StrictReceiptJson = new(SchemaFiles.Json)
+    {
+        RespectRequiredConstructorParameters = true
+    };
+
+    /// <summary>本輪唯一寫前收據，沒有資料列內容、憑證或使用者識別。</summary>
+    private sealed record Receipt(Guid Run, M1CleanupBaseline Shepherd, M1CleanupBaseline Butler);
+
     /// <summary>前後需對應同一對組織及各自 Channel。逐欄比對，不能用總和或僅一個產品通過。</summary>
     internal static void RequireRestored(M1CleanupBaseline shepherdBefore, M1CleanupBaseline butlerBefore,
         M1CleanupBaseline shepherdAfter, M1CleanupBaseline butlerAfter)
     {
-        if (shepherdBefore.Organization != Shepherd || butlerBefore.Organization != Butler ||
+        if (shepherdBefore is not { Organization: Shepherd } || butlerBefore is not { Organization: Butler } ||
             !IsApprovedScope(shepherdBefore.Organization, shepherdBefore.OrganizationId, shepherdBefore.Channel) ||
             !IsApprovedScope(butlerBefore.Organization, butlerBefore.OrganizationId, butlerBefore.Channel) ||
             shepherdBefore.OrganizationId == butlerBefore.OrganizationId ||
+            !HasValidCounts(shepherdBefore) || !HasValidCounts(butlerBefore) || butlerBefore.Approvals != 0 ||
             shepherdBefore != shepherdAfter || butlerBefore != butlerAfter)
             throw Rejected();
     }
+
+    /// <summary>收據內每項筆數均須落在實際唯讀入口能完整驗證的容量內。</summary>
+    private static bool HasValidCounts(M1CleanupBaseline value) =>
+        InDbRange(value.Accounts) && InDbRange(value.Contacts) && InDbRange(value.AvailableSlots) &&
+        InDbRange(value.SlotRequests) && InDbRange(value.Sends) && InDbRange(value.Approvals) &&
+        value.Menus is >= 0 and <= MaximumLineRows && value.Aliases is >= 0 and <= MaximumLineRows;
+
+    /// <summary>資料庫單頁可完整容納的計數為零到上限，負數或部分清單不可充當證據。</summary>
+    private static bool InDbRange(int count) => count is >= 0 and <= MaximumRows;
 
     /// <summary>核對 M1 預期的組織與公開 Channel 形狀。好管家的實際唯一鍵仍由 caller 先核身。</summary>
     private static bool IsApprovedScope(string organization, Guid organizationId, string channel) =>
