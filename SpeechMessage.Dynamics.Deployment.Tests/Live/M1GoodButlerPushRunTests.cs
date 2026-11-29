@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：驗證 M1 好管家同一 Channel 的兩個租戶能依序發送，並在第一次外部寫入前留下可獨立對帳的批次清冊。
-主要功能與流程：以兩組合成正式 ID、已接受的 SDK 資料列與故障注入，查驗寫前檔案、逐筆確認收據、程序中斷後的證據保全，以及兩個階段皆已確認時的條件清理候選。
+主要功能與流程：以兩組合成正式 ID、已接受的 SDK 資料列與故障注入，查驗寫前檔案、逐筆確認收據、程序中斷後的證據保全，以及兩階段的精確條件清理交易與獨立租約驗回。
 使用邊界與維護：只使用測試擁有的獨立 Temp 子目錄，無 SDK 或 LINE 連線，合成委派不持有外部資源。測試結束時清除已知檔及空目錄。
 驗證方式：檔案無法保全時委派次數為零，第一筆結果不明時第二筆沒有開始，且兩案成功才發布兩筆條件刪除候選。
 */
@@ -15,8 +15,11 @@ using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using LineMessagingProcessor.Core.Gateway;
+using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Organization;
+using Microsoft.Xrm.Sdk.Query;
 using Xunit;
 
 namespace SpeechMessage.Dynamics.Deployment.Tests.Live;
@@ -225,6 +228,154 @@ public sealed class M1GoodButlerPushRunTests
 
         Assert.Equal(expectedReads, reads);
     }
+    /// <summary>四筆只送一次交易。交易已確認後，即使原 token 被取消，仍用新租約驗回四個精確範圍。</summary>
+    [Fact]
+    public async Task FourConfirmedDeletesUseOneTransactionAndAnIndependentReadback()
+    {
+        using var sample = new RunSample();
+        using var cancellation = new CancellationTokenSource();
+        var rows = await sample.SeedBothPhasesAsync();
+        var sdk = new CleanupSdk(sample.Organization, rows, "", cancellation.Cancel);
+
+        sample.ExecuteCleanup(sdk, ct: cancellation.Token);
+
+        Assert.Equal(1, sdk.Transactions);
+        Assert.Equal(2, sdk.Opened);
+        Assert.Equal(2, sdk.Disposed);
+        Assert.Equal(4, sdk.ReadbackQueries);
+        Assert.Empty(rows);
+        Assert.True(File.Exists(sample.ReceiptPath("b001")));
+    }
+
+    /// <summary>缺少收據、錯組織、版本異動、交易應答不完整或有殘留時，拒絕回報清理完成。</summary>
+    [Theory]
+    [InlineData("missing", 0, 0, 0)]
+    [InlineData("wrong-target", 0, 0, 0)]
+    [InlineData("wrong-organization", 1, 0, 0)]
+    [InlineData("version-drift", 1, 0, 0)]
+    [InlineData("incomplete-response", 1, 1, 0)]
+    [InlineData("lingering-id", 2, 1, 1)]
+    public async Task CleanupStopsWithoutRetryWhenItsEvidenceIsIncomplete(string fault, int leases, int transactions, int readbacks)
+    {
+        using var sample = new RunSample();
+        var rows = await sample.SeedBothPhasesAsync();
+        if (fault == "missing") File.Delete(sample.ReceiptPath("b002", sample.PhoneRun));
+        if (fault == "version-drift") rows.Values.First().RowVersion = "333";
+        var sdk = new CleanupSdk(sample.Organization, rows, fault);
+
+        Assert.Throws<InvalidDataException>(() => sample.ExecuteCleanup(sdk, wrongTarget: fault == "wrong-target"));
+
+        Assert.Equal(leases, sdk.Opened);
+        Assert.Equal(leases, sdk.Disposed);
+        Assert.Equal(transactions, sdk.Transactions);
+        Assert.Equal(readbacks, sdk.ReadbackQueries);
+        Assert.True(File.Exists(sample.ReceiptPath("b001")));
+        if (transactions == 0) Assert.Equal(4, rows.Count);
+    }
+
+    /// <summary>獨占接收本案例的 SDK 候選，控制交易應答與讀回可見性，不實作真資料庫交易。</summary>
+    private sealed class CleanupSdk(Guid organization, Dictionary<string, Entity> rows, string fault, Action? onCommit = null)
+        : IOrganizationConnector, IOrganizationService
+    {
+        private Entity? lingering;
+        /// <summary>追蹤交易前與獨立驗回的租約數。</summary>
+        internal int Opened { get; private set; }
+        /// <summary>驗回開始前，第一個租約應已關閉。</summary>
+        internal int Disposed { get; private set; }
+        /// <summary>只允許一個精確交易，故障後不可重送。</summary>
+        internal int Transactions { get; private set; }
+        /// <summary>驗回必須按正式 ID 及批次鍵雙重確認。</summary>
+        internal int ReadbackQueries { get; private set; }
+
+        /// <summary>只向合成 construction 建租約，計數所有確定性釋放。</summary>
+        public OrganizationLease Connect(string target)
+        {
+            Assert.Equal("construction", target);
+            Assert.Equal(Opened, Disposed);
+            Opened++;
+            return new(this, () => Disposed++);
+        }
+
+        /// <summary>以固定假組織身分及一批 CAS 交易模擬前置與成功應答，故障可注入錯組織或少一筆應答。</summary>
+        public OrganizationResponse Execute(OrganizationRequest request)
+        {
+            Assert.Equal(Opened - 1, Disposed);
+            if (request is RetrieveCurrentOrganizationRequest)
+                return new RetrieveCurrentOrganizationResponse
+                {
+                    Results = { ["Detail"] = new OrganizationDetail { UniqueName = "construction", OrganizationId = organization } }
+                };
+            if (request is WhoAmIRequest)
+                return new WhoAmIResponse
+                {
+                    Results = { ["OrganizationId"] = fault == "wrong-organization" ? Guid.NewGuid() : organization }
+                };
+            var batch = Assert.IsType<ExecuteTransactionRequest>(request);
+            Assert.Equal(1, Opened);
+            Assert.True(batch.ReturnResponses);
+            Assert.Equal(4, batch.Requests.Count);
+            var ids = new HashSet<Guid>();
+            foreach (var entry in batch.Requests)
+            {
+                var delete = Assert.IsType<DeleteRequest>(entry);
+                var row = Assert.Single(rows.Values, candidate => candidate.Id == delete.Target.Id);
+                Assert.True(ids.Add(delete.Target.Id));
+                Assert.Equal("new_sendrecord", delete.Target.LogicalName);
+                Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, delete.ConcurrencyBehavior);
+                Assert.Equal(row.RowVersion, delete.Target.RowVersion);
+                lingering ??= row;
+            }
+
+            Transactions++;
+            rows.Clear();
+            var responses = new OrganizationResponseCollection();
+            for (var i = 0; i < (fault == "incomplete-response" ? 3 : 4); i++) responses.Add(new DeleteResponse());
+            onCommit?.Invoke();
+            return new ExecuteTransactionResponse { Results = { ["Responses"] = responses } };
+        }
+
+        /// <summary>讀回使用本案精確寫前批次或交易後的雙重鍵，向外部系統查詢的任何企圖會使測試失敗。</summary>
+        public EntityCollection RetrieveMultiple(QueryBase query)
+        {
+            Assert.Equal(Opened - 1, Disposed);
+            var expression = Assert.IsType<QueryExpression>(query);
+            Assert.Equal("new_sendrecord", expression.EntityName);
+            Assert.Equal(2, expression.TopCount);
+            Assert.False(expression.ColumnSet.AllColumns);
+            var batch = Assert.Single(expression.Criteria.Conditions, condition => condition.AttributeName == "new_batchkey");
+            var key = Assert.IsType<string>(Assert.Single(batch.Values));
+            var matches = new EntityCollection();
+            if (Opened == 1)
+            {
+                Assert.Single(expression.Criteria.Conditions);
+                matches.Entities.Add(rows[key]);
+                return matches;
+            }
+
+            ReadbackQueries++;
+            Assert.Equal(LogicalOperator.Or, expression.Criteria.FilterOperator);
+            Assert.Equal(2, expression.Criteria.Conditions.Count);
+            var id = Assert.Single(expression.Criteria.Conditions, condition => condition.AttributeName == "new_sendrecordid");
+            var record = Assert.IsType<Guid>(Assert.Single(id.Values));
+            if (fault == "lingering-id" && lingering!.Id == record) matches.Entities.Add(lingering);
+            return matches;
+        }
+
+        /// <summary>清理只用有界查詢，禁止無關的單列讀取。</summary>
+        public Entity Retrieve(string name, Guid id, ColumnSet columns) => throw new NotSupportedException();
+        /// <summary>清理不建立資料。</summary>
+        public Guid Create(Entity entity) => throw new NotSupportedException();
+        /// <summary>清理不修改現有列。</summary>
+        public void Update(Entity entity) => throw new NotSupportedException();
+        /// <summary>刪除只能透過條件交易，直接刪除使測試失敗。</summary>
+        public void Delete(string name, Guid id) => throw new NotSupportedException();
+        /// <summary>清理不建立關聯。</summary>
+        public void Associate(string name, Guid id, Relationship relationship, EntityReferenceCollection related) =>
+            throw new NotSupportedException();
+        /// <summary>清理不解除資料關聯。</summary>
+        public void Disassociate(string name, Guid id, Relationship relationship, EntityReferenceCollection related) =>
+            throw new NotSupportedException();
+    }
     /// <summary>擁有唯一 Temp 子目錄。合成的 SDK 列在回傳後只由本次驗收使用。</summary>
     private sealed class RunSample : IDisposable
     {
@@ -271,6 +422,11 @@ public sealed class M1GoodButlerPushRunTests
         /// <summary>依本案例的固定兩階段、組織與正式行身分建立清理候選，不執行任何資料修改。</summary>
         internal DeleteRequest[] Prepare(Func<M1GoodButlerPushOperation, Entity> readBatch) =>
             M1GoodButlerCleanupPlan.Prepare(root.FullName, Run, PhoneRun, Organization, Channel, First, Second, readBatch, CancellationToken.None);
+        /// <summary>透過本機證據及合成 SDK 驗證精確清理交易，測試允許注入錯目標及取消。</summary>
+        internal void ExecuteCleanup(CleanupSdk sdk, bool wrongTarget = false, CancellationToken ct = default) =>
+            M1GoodButlerCleanupTransaction.Execute(root.FullName, Run, PhoneRun,
+                new OrganizationDefinition(wrongTarget ? "association" : "construction", "test", "https://example.invalid", "test"),
+                Organization, Channel, First, Second, sdk, ct);
         /// <summary>用真實清冊寫入與結果守門，只以合成委派代替遠端操作。</summary>
         internal Task<DeleteRequest[]> ExecuteAsync(
             Func<M1GoodButlerPushOperation, CancellationToken, Task<M1GoodButlerSendEvidence>> send, CancellationToken ct = default) =>
