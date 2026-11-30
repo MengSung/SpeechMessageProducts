@@ -2,8 +2,9 @@
 檔案整體說明
 目的與定位：F12 測試租戶 Live3P 建立／清理的專屬測試與離線基線守門；只有實機方法帶 Live3P，避免純 helper 測試被一般篩選排除。
 主要功能與流程：以固定 goodshepherd20／GoodShepherd2、c201 與 T01 驗證建立前後的 account、contact、可用名額及 LINE 宮格／alias 數；離線方法只使用合成 ID、文字與例外驗證分頁、身份、容量及鎖 owner 拒絕。
+所有基準及清理結果先以不覆寫的收據寫至 ProgramData 證據區；只有寫前五項計數完整落盤後才允許建立 c201。
 使用邊界與維護：實機入口必須先確認三把外部 F12 鎖，再讀固定 Deployment 與 Handoff User Secrets，先驗伺服器才讀狀態。不得以此檔宣稱本輪已連線或通過實機；只允許日後明確選取 Live3P 執行。
-資源與失敗：狀態僅屬單次測試，基線只發布計數；不保存名稱或跨測試身份。既有租戶／manifest 不清理，原始及補償失敗需保留但對測試輸出只呈現安全型別；所有借用操作完成後才反序關閉 owner，診斷不寫檔也不發 LINE。
+資源與失敗：狀態僅屬單次測試，收據只保存固定查詢範圍與計數，不保存名稱、認證、使用者 ID 或 SDK 回應。既有租戶／manifest 不清理，原始及補償失敗需保留但對測試輸出只呈現安全型別；所有借用操作完成後才反序關閉 owner，共用診斷不發 LINE。
 驗證方式：先以尚未實作的守門觀察離線 RED，再實作為 GREEN；交付執行目標專案編譯、排除 Live3P 的聚焦測試及 UTF-8 無 BOM／CRLF 位元組檢查，不以合成結果取代實機計數證據。
 */
 using System;
@@ -12,6 +13,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Line.Messaging;
@@ -66,8 +68,13 @@ public sealed class TestTenantLiveSmokeTests
             var target = catalog.GetTest("goodshepherd20");
             if (target.Name != "goodshepherd20" || target.Kind != "test" || string.IsNullOrEmpty(target.Host))
                 throw Rejected();
-            diagnostics = new ExceptionDiagnostics(Path.Combine(repository, "artifacts", "f12-disabled-diagnostics"),
-                outputOptions: new ExceptionOutputOptions(writeExceptionLog: false, sendLine: false));
+            var evidenceRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                "SpeechMessage", "evidence", "lane-b-f12-c201");
+            var evidence = Path.Combine(evidenceRoot, Guid.NewGuid().ToString("N"));
+            SchemaDeploymentCli.EnsureNoLinks(evidence);
+            Directory.CreateDirectory(evidence);
+            diagnostics = new ExceptionDiagnostics(Path.Combine(evidence, "Logs"),
+                outputOptions: new ExceptionOutputOptions(writeExceptionLog: true, sendLine: false));
             owners.Add(diagnostics.DisposeAsync);
             var deadline = Own(new CancellationTokenSource(TimeSpan.FromMinutes(3)), owners);
             var deployment = Own((ConfigurationRoot)DeploymentConfiguration.Create(typeof(UserSecretsOrganizationConnector).Assembly), owners);
@@ -80,9 +87,11 @@ public sealed class TestTenantLiveSmokeTests
             var artifactRoot = Path.Combine(repository, "artifacts");
             var manifestPath = Path.Combine(artifactRoot, "test-tenants", "c201.json");
             var existedBefore = ManifestExists(manifestPath);
-            if (existedBefore || ReadTenantCount(control, deadline.Token) != 0) throw Rejected();
+            int existingTenants = ReadTenantCount(control, deadline.Token);
+            if (existedBefore || existingTenants != 0) throw Rejected();
             var line = Own(new LineMessagingClientLease(configuration["ThreeProducts:Line:T01:ChannelAccessToken"]!), owners);
             var baseline = await ReadBaselineAsync(control, line.Client, deadline.Token);
+            WriteBaselineReceipt(Path.Combine(evidence, "before.json"), baseline, "before", existingTenants);
             // 三把文字鎖的唯讀 handle 維持至整輪排空，防止其他程序在本輪改寫 owner 或替換鎖檔。
             var attempted = false;
             var succeeded = false;
@@ -123,7 +132,9 @@ public sealed class TestTenantLiveSmokeTests
                         using var verificationDeadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
                         var verification = ConnectVerified(connector, target, owners, verificationDeadline.Token);
                         var after = await ReadBaselineAsync(verification, line.Client, verificationDeadline.Token);
-                        if (baseline != after || ReadTenantCount(verification, verificationDeadline.Token) != 0)
+                        int remaining = ReadTenantCount(verification, verificationDeadline.Token);
+                        WriteBaselineReceipt(Path.Combine(evidence, "after.json"), after, "after", remaining);
+                        if (baseline != after || remaining != 0)
                             Report(new InvalidDataException("F12 counts did not return to the complete baseline."));
                     }
                     catch (Exception failure) { Report(failure); }
@@ -245,6 +256,56 @@ public sealed class TestTenantLiveSmokeTests
         Assert.Same(primary, Assert.IsType<SafeFailure>(aggregate.InnerExceptions[0]).Original);
         Assert.Same(cleanup, Assert.IsType<SafeFailure>(aggregate.InnerExceptions[1]).Original);
         Assert.All(aggregate.InnerExceptions, failure => Assert.Null(failure.InnerException));
+    }
+
+    /// <summary>
+    /// 用合成盤點驗證收據在返回前完整落盤，第二次寫同名檔拒絕且保留原內容，
+    /// 不借用 SDK、LINE 或機器鎖。只移除本案例自己建立的目錄與檔案。
+    /// </summary>
+    [Fact]
+    public void BaselineReceipt_FlushesCountsAndRefusesOverwrite()
+    {
+        string directory = Directory.CreateTempSubdirectory("f12-baseline-").FullName;
+        string path = Path.Combine(directory, "before.json");
+        try
+        {
+            var baseline = new Baseline(2, 3, 5, 7, 11);
+            WriteBaselineReceipt(path, baseline, "before", tenantCount: 0);
+            byte[] bytes = File.ReadAllBytes(path);
+            using var json = JsonDocument.Parse(bytes);
+            Assert.Equal("before", json.RootElement.GetProperty("Phase").GetString());
+            Assert.Equal(0, json.RootElement.GetProperty("TenantCount").GetInt32());
+            Assert.Equal(11, json.RootElement.GetProperty("Baseline").GetProperty("Aliases").GetInt32());
+            Assert.Throws<IOException>(() => WriteBaselineReceipt(path, new Baseline(0, 0, 0, 0, 0), "before", tenantCount: 0));
+            Assert.Equal(bytes, File.ReadAllBytes(path));
+        }
+        finally
+        {
+            File.Delete(path);
+            Directory.Delete(directory);
+        }
+    }
+
+    /// <summary>
+    /// 持鎖驗證後以固定欄位寫入不覆寫的單次收據；同步 flush 成功前不放行後續建立。
+    /// 串流由本方法唯一擁有，完整處置後才返回，不借用遠端連線或寫入憑證。
+    /// </summary>
+    private static void WriteBaselineReceipt(string path, Baseline baseline, string phase, int tenantCount)
+    {
+        if (phase is not ("before" or "after") || tenantCount is < 0 or > 2) throw Rejected();
+        SchemaDeploymentCli.EnsureNoLinks(path);
+        using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+        JsonSerializer.Serialize(stream, new
+        {
+            Phase = phase,
+            ObservedAtUtc = DateTimeOffset.UtcNow,
+            Organization = "goodshepherd20",
+            Scope = "account.accountid; contact.contactid; new_channelslot.new_slotstatus=100000000; " +
+                "T01.richmenus.RichMenuId; T01.aliases.RichMenuAliasId; account.new_tenantcode=c201",
+            TenantCount = tenantCount,
+            Baseline = baseline
+        });
+        stream.Flush(flushToDisk: true);
     }
 
     /// <summary>
