@@ -1,13 +1,15 @@
 /*
 檔案整體說明
 目的與定位：部署測試套件 F8 資料案例的本機寫前清冊。呼叫端先核對組織、環境鎖、測試資料及完整權限範圍；清冊只綁定既已核對的組織 GUID 與固定 c298／c299，不提供遠端授權或 SDK。
-主要功能與流程：在已驗證的本機 artifact 根保留唯一案例標記。固定槽先以 CreateNew 寫入並 Flush(true)，再於同目錄不覆蓋發布，逐位元組讀回成功才交付票據。結果獨立記錄已確認的正式 ID 或未知，不回寫意圖；僅可為已確認的普通稽核安排一次完全相同識別的重播驗證。
-使用邊界與維護：呼叫端只可傳合成 fixture 所持的識別，不得傳真實聯絡人的資料、內容、秘密或連線。由外層鎖與 artifact 根的存取控制防止外部並行替換，本類另拒絕既有 reparse 路徑；沒有跨呼叫端授權轉移，票據只在建立它的清冊有效。
-資源與失敗：每個清冊只在當輪記憶體保留固定槽及少量檔案快照，每個檔案流由該次同步操作獨立擁有並立即關閉，無背景工作。只在開始 I/O 前觀察取消；I/O 失敗、讀回缺失或有差異立即停止後續操作。已存在或未確定的證據留存到外層明確核銷，不自動重試、刪除或推論遠端未送出。離線測試驗證此行為，不代表實機通過。
+主要功能與流程：在受控的本機 evidence 根先以唯一 claim 保留案例，將 T01 通道與完整名額快照發布並讀回，再將 SHA-256 綁到不可改寫的開場標記。固定槽先以 CreateNew 寫入並 Flush(true)，再於同目錄不覆蓋發布，逐位元組讀回成功才交付票據。結果獨立記錄已確認的正式 ID 或未知，不回寫意圖；僅可為已確認的普通稽核安排一次完全相同識別的重播驗證。
+使用邊界與維護：呼叫端只可傳已驗證的測試通道／名額投影或合成 fixture 識別，不得傳 LINE 使用者識別、真實聯絡人資料、秘密或連線。由外層鎖與 artifact 根的存取控制防止外部並行替換，本類另拒絕既有 reparse 路徑；沒有跨呼叫端授權轉移，票據只在建立它的清冊有效。
+資源與失敗：每個清冊只在當輪記憶體保留固定槽及有界的正式名額快照，基準與後續漂移另落盤供歸責，每個檔案流由該次同步操作獨立擁有並立即關閉，無背景工作。只在開始 I/O 前觀察取消；I/O 失敗、讀回缺失或有差異立即停止後續操作。已存在或未確定的證據留存到外層明確核銷，不自動重試、刪除或推論遠端未送出。離線測試驗證此行為，不代表實機通過。
 */
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
@@ -15,12 +17,15 @@ using SpeechMessage.Dynamics.Deployment.Schema;
 
 namespace SpeechMessage.Dynamics.Deployment.Tests.Live;
 
-/// <summary>單一已核對的 F8 資料案例清冊；同一 artifact 根不允許以其他組織或新一輪 ID 重開。</summary>
+/// <summary>單一已核對的 F8 資料案例清冊；同一 evidence 根不允許以其他組織或新一輪 ID 重開。</summary>
 internal sealed class F8AccessLiveJournal
 {
-    private const string CaseName = "f8-access-data-c298-c299";
+    /// <summary>新舊證據根共用的固定案例名，舊版未核銷清冊仍會阻止正式資料驗收。</summary>
+    internal const string CaseName = "f8-access-data-c298-c299";
     private const string MarkerName = "case.json";
+    private const string BaselineName = "baseline.json";
     private const int MaximumRecordBytes = 1024;
+    private const int MaximumBaselineBytes = 8192;
     private static readonly string[] FixtureCodes = ["c298", "c299"];
     private static readonly JsonSerializerOptions OmitAbsent = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
     private readonly object gate = new();
@@ -28,6 +33,8 @@ internal sealed class F8AccessLiveJournal
     private readonly string caseDirectory;
     private readonly Guid organizationId;
     private readonly Guid runId = Guid.NewGuid();
+    private readonly F8AccessLiveFixture.Pool baseline;
+    private readonly byte[] baselineBytes;
     private readonly byte[] markerBytes;
     private bool faulted;
 
@@ -71,26 +78,45 @@ internal sealed class F8AccessLiveJournal
     internal sealed class Evidence;
 
     /// <summary>組織 GUID 已由入口驗證；建構體先完成固定標記，不會在證據成功以前發布給呼叫端。</summary>
-    private F8AccessLiveJournal(string caseDirectory, Guid organizationId)
+    private F8AccessLiveJournal(string caseDirectory, Guid organizationId, F8AccessLiveFixture.Pool baseline)
     {
         this.caseDirectory = caseDirectory;
         this.organizationId = organizationId;
+        this.baseline = baseline;
+        baselineBytes = EncodePool(baseline);
+        BaselineSha256 = Convert.ToHexString(SHA256.HashData(baselineBytes));
         markerBytes = JsonSerializer.SerializeToUtf8Bytes(new
         {
-            caseId = CaseName, organizationId, runId, fixtureCodes = FixtureCodes, utc = DateTimeOffset.UtcNow
+            caseId = CaseName, organizationId, runId, fixtureCodes = FixtureCodes,
+            baselineSha256 = BaselineSha256, baselineBytes = baselineBytes.Length, utc = DateTimeOffset.UtcNow
         });
     }
 
+    /// <summary>只有開場基準已經完成落盤及逐位元組讀回，才可由呼叫端回報此雜湊。</summary>
+    internal string BaselineSha256 { get; }
+
     /// <summary>綁定單一已驗證組織並以固定路徑原子發布開場證據，任何既有案例檔案或目錄都保留並拒絕。</summary>
-    /// <param name="artifactRoot">外層已驗證為本機檔案系統、由驗收擁有者控管且不跨 profile 切換的絕對根目錄。</param>
+    /// <param name="evidenceRoot">外層固定的 repo 外證據根，由驗收擁有者控管；離線測試只使用自己的隨機 Temp。</param>
     /// <param name="organizationId">獨立程式入口已核對的非空正式測試組織 ID；不接受呼叫端輸入當授權。</param>
+    /// <param name="baseline">同輪已驗證的固定通道與全量名額欄位；複製後保留，呼叫端不得變更清冊。</param>
     /// <param name="cancellationToken">只在開始建立路徑及保留案例前觀察，不撤銷已寫入的證據。</param>
     /// <returns>只有開場證據已經不覆寫發布並讀回完全一致才返回清冊。</returns>
-    internal static F8AccessLiveJournal Begin(string artifactRoot, Guid organizationId, CancellationToken cancellationToken = default)
+    internal static F8AccessLiveJournal Begin(string evidenceRoot, Guid organizationId, F8AccessLiveFixture.Pool baseline,
+        CancellationToken cancellationToken = default)
     {
-        if (organizationId == Guid.Empty || string.IsNullOrEmpty(artifactRoot) || !Path.IsPathFullyQualified(artifactRoot)) throw Rejected();
+        if (organizationId == Guid.Empty || string.IsNullOrEmpty(evidenceRoot) || !Path.IsPathFullyQualified(evidenceRoot)) throw Rejected();
         cancellationToken.ThrowIfCancellationRequested();
-        string root = Path.GetFullPath(artifactRoot);
+        if (baseline.Id == Guid.Empty || baseline.ChannelKey != F8AccessLiveFixture.Channel || baseline.Product != "GoodShepherd2" ||
+            baseline.State != 100000001 || baseline.Capacity != 20 || baseline.Slots is not { Length: 20 })
+            throw new InvalidDataException("F8 pre-write baseline has an invalid new_linechannel or slot count.");
+        // 固定二十筆後才複製。將驗證、序列化及後續比對綁在同一份簽收資料，避免借入可被替換的陣列。
+        baseline = baseline with { Slots = [.. baseline.Slots] };
+        if (!baseline.Slots.Select(slot => slot.Number).SequenceEqual(Enumerable.Range(1, baseline.Capacity)) ||
+            baseline.Slots.Any(slot => slot.Id == Guid.Empty || slot.Tenant == Guid.Empty || slot.Menus < 0) ||
+            baseline.Slots.Select(slot => slot.Id).Distinct().Count() != baseline.Capacity)
+            throw new InvalidDataException("F8 pre-write baseline has invalid new_channelslot identity, order or menu count.");
+
+        string root = Path.GetFullPath(evidenceRoot);
         string directory = Path.Combine(root, CaseName);
         SchemaDeploymentCli.EnsureNoLinks(directory);
         RejectExisting(directory);
@@ -101,10 +127,43 @@ internal sealed class F8AccessLiveJournal
         string claim = Path.Combine(directory, "case.claim");
         SchemaDeploymentCli.EnsureNoLinks(claim);
         WriteNew(claim, "F8 write-ahead reservation\n"u8);
-        var journal = new F8AccessLiveJournal(directory, organizationId);
+        var journal = new F8AccessLiveJournal(directory, organizationId, baseline);
+        Publish(Path.Combine(directory, BaselineName), journal.baselineBytes, MaximumBaselineBytes);
+        // 先完成快照，再發布其 digest。兩者之間中斷仍保留 claim，下一輪不能覆蓋或重送。
         Publish(Path.Combine(directory, MarkerName), journal.markerBytes);
         return journal;
     }
+
+    /// <summary>與同輪資料庫重讀比對。漂移時持久化觀察值並關閉寫前票據入口，供依正式資料列定位差異。</summary>
+    internal void RequireUnchangedPool(F8AccessLiveFixture.Pool observed, bool beforeWrite, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            CheckAvailable(cancellationToken);
+            if (baseline.Matches(observed)) return;
+            string phase = beforeWrite ? "pre-write" : "after-cleanup";
+            PerformIo(() => Publish(Path.Combine(caseDirectory, phase + "-pool-drift.json"), EncodePool(observed), MaximumBaselineBytes));
+            faulted = true;
+            throw new InvalidDataException("F8 " + phase + " new_linechannel/new_channelslot readback differs from its baseline.");
+        }
+    }
+
+    /// <summary>以明確欄位清單記錄 20 筆已核對名額；不序列化 SDK 實體、憑證、聯絡人或 LINE 使用者識別。</summary>
+    private byte[] EncodePool(F8AccessLiveFixture.Pool pool) => JsonSerializer.SerializeToUtf8Bytes(new
+    {
+        version = 1, caseId = CaseName, organization = "goodshepherd20", organizationId, runId, utc = DateTimeOffset.UtcNow,
+        channel = new
+        {
+            new_linechannelid = pool.Id, new_channelid = pool.ChannelKey, new_product = pool.Product,
+            new_channelstatus = pool.State, new_capacity = pool.Capacity
+        },
+        slotCount = pool.Slots.Length,
+        slots = pool.Slots.Select(slot => new
+        {
+            new_channelslotid = slot.Id, new_channel = pool.Id, new_slotnumber = slot.Number, new_slotstatus = slot.State,
+            new_tenant = slot.Tenant, new_usedrichmenus = slot.Menus
+        })
+    });
 
     /// <summary>為固定權限、撤銷或清理開始持久化意圖；不接受稽核槽、不允許替換已開始的操作。</summary>
     /// <remarks>TenantCreate 不預測正式 ID，只記錄代碼；下層 F12 對各候選另有自己的正式 ID 寫前清單。</remarks>
@@ -182,7 +241,7 @@ internal sealed class F8AccessLiveJournal
         var entry = new Entry(intent, Encode(intent, "started", formalId: null));
         PerformIo(() =>
         {
-            Verify(Path.Combine(caseDirectory, MarkerName), markerBytes);
+            VerifyCase();
             RejectExisting(RecordPath(intent, "outcome"));
             Publish(RecordPath(intent, "started"), entry.Started);
         });
@@ -204,7 +263,7 @@ internal sealed class F8AccessLiveJournal
             var outcome = Encode(entry.Intent, formalId.HasValue ? "confirmed" : "uncertain", formalId);
             PerformIo(() =>
             {
-                Verify(Path.Combine(caseDirectory, MarkerName), markerBytes);
+                VerifyCase();
                 Verify(RecordPath(entry.Intent, "started"), entry.Started);
                 Publish(RecordPath(entry.Intent, "outcome"), outcome);
             });
@@ -248,10 +307,17 @@ internal sealed class F8AccessLiveJournal
     private string RecordPath(Intent intent, string kind) =>
         Path.Combine(caseDirectory, $"{FixtureCode(intent.Fixture)}-{intent.Operation}.{kind}.json");
 
-    /// <summary>先寫全量及 flush 到磁碟、釋放 writer，再在同目錄不覆蓋發布；最後讀回完全相同的有界位元組。</summary>
-    private static void Publish(string path, byte[] bytes)
+    /// <summary>每次正式操作的意圖與結果都依賴開場標記和名額基準，兩檔必須逐位元組存在且不變。</summary>
+    private void VerifyCase()
     {
-        if (bytes.Length is <= 0 or > MaximumRecordBytes) throw Rejected();
+        Verify(Path.Combine(caseDirectory, MarkerName), markerBytes);
+        Verify(Path.Combine(caseDirectory, BaselineName), baselineBytes);
+    }
+
+    /// <summary>先寫全量及 flush 到磁碟、釋放 writer，再在同目錄不覆蓋發布；最後讀回完全相同的有界位元組。</summary>
+    private static void Publish(string path, byte[] bytes, int maximumBytes = MaximumRecordBytes)
+    {
+        if (bytes.Length <= 0 || bytes.Length > maximumBytes) throw Rejected();
         string pending = path + ".pending";
         SchemaDeploymentCli.EnsureNoLinks(path);
         SchemaDeploymentCli.EnsureNoLinks(pending);
@@ -278,7 +344,7 @@ internal sealed class F8AccessLiveJournal
         SchemaDeploymentCli.EnsureNoLinks(path);
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         if (stream.Length != expected.Length) throw new IOException("F8 live journal evidence size changed.");
-        Span<byte> actual = stackalloc byte[expected.Length];
+        Span<byte> actual = expected.Length <= MaximumRecordBytes ? stackalloc byte[expected.Length] : new byte[expected.Length];
         stream.ReadExactly(actual);
         if (!actual.SequenceEqual(expected) || stream.ReadByte() != -1)
             throw new IOException("F8 live journal evidence does not match.");

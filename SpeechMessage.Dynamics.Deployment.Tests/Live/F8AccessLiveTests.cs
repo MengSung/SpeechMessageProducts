@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：線 B F8 資料獨立實機入口。使用兩個固定測試租戶驗證真 SDK 的角色聯集、跨租戶拒絕、撤權、稽核與釋放。
-主要功能與流程：取得 D365 與共享組織寫鎖，驗證固定測試組織與已發布的條件刪除能力，記錄兩個未占用代碼及 T01 基線。所有寫入先依合成資料正式 ID 或固定事件寫入不可覆寫清冊，再由 F12/F8 真正執行。跨租戶案例分別核對入口聲明、權威 Contact 父租戶及 Owner 父租戶的固定拒絕原因。
+主要功能與流程：取得 D365 與共享組織寫鎖，驗證固定測試組織與已發布的條件刪除能力，核對兩個未占用代碼，將 T01 真實名額欄位及正式 ID 保存於 repo 外證據根，確認 SHA-256 後以新租約重驗寫前值。所有寫入先依合成資料正式 ID 或固定事件寫入不可覆寫清冊，再由 F12/F8 真正執行。跨租戶案例分別核對入口聲明、權威 Contact 父租戶及 Owner 父租戶的固定拒絕原因。
 使用邊界與維護：只解析已核定測試組織設定，端點、伺服器名稱及獨立組織 ID 都匹配才可操作。合成 LINE 格式識別只供 F12 建立與驗證本輪範圍，無 LINE 客戶端、邀請或推播。所有 SDK 由個別租約擁有，取消後等已入場的同步呼叫返回才釋放。沒有跨次快取，程式不在探索階段發生 I/O。
 失敗與驗證：寫前或精確讀回失敗一律停止下一步，未知提交保留全部證據，不重送、不用查空推論。清理先以同輪正式資料列及 RowVersion 刪除 F8 追加資料，再由 F12 釋放，最後新租約驗證完整數量與主鍵。測試輸出不含使用者識別或連線資料，僅在實際全部通過時發布結果。
 */
@@ -57,10 +57,12 @@ public sealed class F8AccessLiveTests(ITestOutputHelper output)
         string repoArtifacts = Path.Combine(repo, "artifacts");
         string root = Path.Combine(sharedRoot, "artifacts", "f8-access-data");
         SchemaDeploymentCli.EnsureNoLinks(root);
-        await using var diagnostics = new ExceptionDiagnostics(Path.Combine(root, "Logs"), outputOptions: new(true, false));
+        string evidenceRoot = Path.Combine(sharedRoot, "evidence", "f8-access-data");
+        SchemaDeploymentCli.EnsureNoLinks(Path.Combine(evidenceRoot, "Logs"));
+        await using var diagnostics = new ExceptionDiagnostics(Path.Combine(evidenceRoot, "Logs"), outputOptions: new(true, false));
         try
         {
-            await RunAsync(repo, repoArtifacts, root, sharedRoot, diagnostics).ConfigureAwait(true);
+            await RunAsync(repo, repoArtifacts, root, sharedRoot, evidenceRoot, diagnostics).ConfigureAwait(true);
             output.WriteLine("F8 SDK: role union, isolation, revoke, audit identity/masking and exact T01 cleanup verified.");
         }
         catch (Exception failure)
@@ -71,7 +73,7 @@ public sealed class F8AccessLiveTests(ITestOutputHelper output)
     }
 
     /// <summary>組織鎖內執行單一回合，所有預檢先於任何資料寫入；未證明的操作無自動重試或移除清冊路徑。</summary>
-    private static async Task RunAsync(string repo, string repoArtifacts, string root, string sharedRoot,
+    private async Task RunAsync(string repo, string repoArtifacts, string root, string sharedRoot, string evidenceRoot,
         ExceptionDiagnostics diagnostics)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(6));
@@ -90,7 +92,9 @@ public sealed class F8AccessLiveTests(ITestOutputHelper output)
         if (!Guid.TryParseExact(host["Channels:OrganizationId"], "D", out Guid orgId) || orgId == Guid.Empty) throw F8AccessLiveScope.Rejected();
         var connector = new UserSecretsOrganizationConnector(deployment, static (url, user, password) =>
             new OnPremiseClient(url, user, password) { Timeout = TimeSpan.FromSeconds(25) }, catalog);
-        F8AccessLiveFixture.Slot[] baseline;
+        // 舊版寫前清冊可能包含待核銷的操作；移動新證據根不授權忽略舊案。
+        F8AccessLiveScope.RequireAbsentPath(Path.Combine(root, F8AccessLiveJournal.CaseName));
+        F8AccessLiveFixture.Pool baseline;
         using (var preflight = Open(ct))
         {
             foreach (string code in Codes)
@@ -103,10 +107,17 @@ public sealed class F8AccessLiveTests(ITestOutputHelper output)
                 Published(preflight.Service, PermissionTable, ct),
                 Published(preflight.Service, AssignmentTable, ct),
                 Published(preflight.Service, AuditTable, ct));
-            baseline = F8AccessLiveFixture.ReadSlots(preflight.Service, before: true, ct);
+            baseline = F8AccessLiveFixture.ReadPool(preflight.Service, before: true, ct);
         }
 
-        var journal = F8AccessLiveJournal.Begin(root, orgId, ct);
+        var journal = F8AccessLiveJournal.Begin(evidenceRoot, orgId, baseline, ct);
+        output.WriteLine("F8 pre-write evidence: 20 slots, SHA-256 " + journal.BaselineSha256);
+        using (var recheck = Open(ct))
+        {
+            foreach (string code in Codes)
+                F8AccessLiveFixture.RequireUnused(recheck.Service, code, ct);
+            journal.RequireUnchangedPool(F8AccessLiveFixture.ReadPool(recheck.Service, before: false, ct), beforeWrite: true, ct);
+        }
         string[] usersA = [SyntheticUser(), SyntheticUser()];
         string[] usersB = [SyntheticUser()];
         var a = await CreateTenantAsync(Open, journal, root, CodeA, F8AccessLiveJournal.Fixture.C298, usersA, ct).ConfigureAwait(false);
@@ -116,7 +127,7 @@ public sealed class F8AccessLiveTests(ITestOutputHelper output)
             throw F8AccessLiveScope.Rejected();
         using (var readback = Open(ct))
         {
-            var allocated = F8AccessLiveFixture.ReadSlots(readback.Service, before: false, ct);
+            var allocated = F8AccessLiveFixture.ReadPool(readback.Service, before: false, ct).Slots;
             VerifyAllocation(a, allocated);
             VerifyAllocation(b, allocated);
         }
@@ -219,8 +230,8 @@ public sealed class F8AccessLiveTests(ITestOutputHelper output)
             await F8AccessLiveFixture.CleanupAsync(lease.Service, root, b, revoked: false, usersB, cleanupToken).ConfigureAwait(false);
             using var verify = Open(cleanupToken);
             F8AccessLiveFixture.VerifyGone(verify.Service, b.Manifest, cleanupToken);
-            if (!F8AccessLiveFixture.ReadSlots(verify.Service, before: true, cleanupToken).SequenceEqual(baseline))
-                throw F8AccessLiveScope.Rejected();
+            journal.RequireUnchangedPool(F8AccessLiveFixture.ReadPool(verify.Service, before: false, cleanupToken),
+                beforeWrite: false, cleanupToken);
             return b.Manifest.TenantId;
         }).ConfigureAwait(false);
 
@@ -229,7 +240,7 @@ public sealed class F8AccessLiveTests(ITestOutputHelper output)
         // 以本輪前後的正式 slot ID 核對，不以 F12 回傳成功或候選順序代替名額所有權。
         void VerifyAllocation(F8AccessLiveFixture.Tenant tenant, F8AccessLiveFixture.Slot[] allocated)
         {
-            var initial = baseline.Single(slot => slot.Id == tenant.SlotId);
+            var initial = baseline.Slots.Single(slot => slot.Id == tenant.SlotId);
             var current = allocated.Single(slot => slot.Id == tenant.SlotId);
             if (initial.State != 100000000 || initial.Tenant is not null || initial.Menus != 0 ||
                 current.State != 100000001 || current.Tenant != tenant.Manifest.TenantId || current.Menus != 0 ||

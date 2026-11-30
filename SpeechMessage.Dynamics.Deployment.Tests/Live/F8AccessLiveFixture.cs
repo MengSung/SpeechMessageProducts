@@ -1,8 +1,8 @@
 /*
 檔案整體說明
 目的與定位：F8 SDK 實機案例的合成租戶與 T01 名額資料邊界，由 Live3P 編排者在驗證組織並持寫鎖後呼叫。
-主要功能與流程：配發前檢查固定 T01 及完整有界名額，讀回 F12 清冊的租戶、角色、會友與角色指派。關閉前逐查正式主鍵、雙端 lookup、父範圍以及權限、邀請、申請與稽核集合，再委派既有 F12 清理。
-使用邊界與維護：輸入只限核定的 B 線候選、當輪合成 LINE 格式識別與已驗證的獨占 SDK。這些識別不作為 LINE 操作或診斷內容；本檔不讀 LINE 憑證或建立 HTTP 用戶端。所有列與合成識別只在當輪記憶體持有，鎖和 SDK 由外層唯一管理。
+主要功能與流程：配發前將固定 T01 通道及有界名額投影成供寫前清冊存證的強型別快照，讀回 F12 清冊的租戶、角色、會友與角色指派。關閉前逐查正式主鍵、雙端 lookup、父範圍以及權限、邀請、申請與稽核集合，再委派既有 F12 清理。
+使用邊界與維護：輸入只限核定的 B 線候選、當輪合成 LINE 格式識別與已驗證的獨占 SDK。這些識別不作為 LINE 操作或診斷內容；本檔不讀 LINE 憑證或建立 HTTP 用戶端。本檔只在當輪記憶體持有投影與合成識別；外層只能持久化不含合成 LINE 識別的名額快照。鎖和 SDK 由外層唯一管理。
 失敗與驗證：任何分頁、正式 ID 重複、額外後代、對不上清冊或不完整名額會停止。已入場的同步 SDK 必須返回才認定取消或清理；未知結果保留清冊。清理後由外層取得新連線重驗正式 ID 與 T01 基線，離線範圍測試不能代替實機。
 */
 using System;
@@ -28,19 +28,30 @@ internal static class F8AccessLiveFixture
     /// <summary>當輪釋放前後應一致的名額狀態；使用次數與歷史時刻屬合理累計而不作回滾。</summary>
     internal sealed record Slot(Guid Id, int Number, int State, Guid? Tenant, int Menus);
 
+    /// <summary>固定測試通道及其正式 ID、狀態和全部名額；沒有 SDK 回應物件、使用者識別或憑證。</summary>
+    internal sealed record Pool(Guid Id, string ChannelKey, string Product, int State, int Capacity, Slot[] Slots)
+    {
+        /// <summary>名額先依正式序號排序，再逐列比對欄位。只用於同輪寫前及清理後核對。</summary>
+        internal bool Matches(Pool other) =>
+            Id == other.Id && ChannelKey == other.ChannelKey && Product == other.Product &&
+            State == other.State && Capacity == other.Capacity && Slots.SequenceEqual(other.Slots);
+    }
+
     /// <summary>只有清冊與父子鏈都證明屬本輪者可交付編排者，合成名冊不跨回合重用。</summary>
     internal sealed record Tenant(TestTenantManifest Manifest, Guid MemberRole, Guid AdminRole,
         Guid Administrator, Guid? Member, Guid AdminMemberAssignment, Guid AdminAssignment, Guid SlotId);
 
     /// <summary>只接受精確 T01 的產品、營運狀態及完整容量；每個名額以正式主鍵區分。</summary>
-    internal static Slot[] ReadSlots(IOrganizationService service, bool before, CancellationToken ct)
+    internal static Pool ReadPool(IOrganizationService service, bool before, CancellationToken ct)
     {
         var channel = Read(service, "new_linechannel", "new_channelid", Channel, 1, ct,
             "new_channelid", "new_product", "new_channelstatus", "new_capacity").Single();
-        if (channel.GetAttributeValue<string>("new_channelid") != Channel ||
-            channel.GetAttributeValue<string>("new_product") != "GoodShepherd2" ||
-            before && Choice(channel, "new_channelstatus") != Yes ||
-            Number(channel, "new_capacity") != 20) throw F8AccessLiveScope.Rejected();
+        string? channelKey = channel.GetAttributeValue<string>("new_channelid");
+        string? product = channel.GetAttributeValue<string>("new_product");
+        int state = Choice(channel, "new_channelstatus");
+        int capacity = Number(channel, "new_capacity");
+        if (channelKey != Channel || product != "GoodShepherd2" || before && state != Yes || capacity != 20)
+            throw F8AccessLiveScope.Rejected();
         var slots = Read(service, "new_channelslot", "new_channel", channel.Id, 20, ct,
             "new_channel", "new_slotnumber", "new_slotstatus", "new_tenant", "new_usedrichmenus");
         var states = slots.Select(row =>
@@ -52,7 +63,7 @@ internal static class F8AccessLiveFixture
         if (!states.Select(slot => slot.Number).SequenceEqual(Enumerable.Range(1, 20)) ||
             before && states.Count(slot => slot.State == Free && slot.Tenant is null && slot.Menus == 0) < 2)
             throw F8AccessLiveScope.Rejected();
-        return states;
+        return new Pool(channel.Id, channelKey, product, state, capacity, states);
     }
 
     /// <summary>建立前及清理後唯讀核對固定代碼，任何已存在或不完整資料都拒絕。</summary>
