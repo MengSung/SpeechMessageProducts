@@ -1,12 +1,13 @@
 /*
 檔案整體說明
 目的與定位：驗證 M1 單產品診斷及雙產品建立／清理入口，以實際 F12 路徑核對各自的 SQL 設定、Strict 公鑰釘選及身分。
-主要功能與流程：以 F12 正式設定解析搭配本案合成 SQL 證明，注入缺設定、弱化 TLS、非核定主機、部分身分證明與取消。
-使用邊界與維護：測試不開 SQL，所有設定及公鑰檔為合成。每例擁有單一暫存目錄，使用完畢刪除已知檔及空目錄。
-驗證方式：未通過 F12 parser 不呼叫探測，合理設定必須保持各自的原 pin、整合身分及有界期限。雙產品先驗兩份設定，再按序取得獨立的三項證明；首組失敗或取消不能進到次組。
+主要功能與流程：以 F12 正式設定解析搭配合成 SQL 證明，注入缺設定、弱化 TLS、非核定主機、部分身分證明與取消。結果表另外模擬核准網路身分、錯誤登入、錯誤型別、空列及重複列。
+使用邊界與維護：測試不開 SQL，所有設定及公鑰檔為合成。每例擁有單一暫存目錄，使用完畢刪除已知檔及空目錄；資料表與 reader 由本案例處置，不保留伺服器資料。
+驗證方式：未通過 F12 parser 不呼叫探測，合理設定必須保持各自的原 pin、整合身分及有界期限。雙產品先驗兩份設定，再按序取得兩份獨立的證明；首組失敗或取消不能進到次組，不以本機使用者代替 SQL 網路登入。
 */
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -23,6 +24,53 @@ public sealed class M1GoodButlerSqlPreflightTests
 {
     private const string GoodButlerKey = "TestTenants:Products:GoodButler:SchedulingConnectionString";
     private const string GoodShepherdKey = "TestTenants:Products:GoodShepherd2:SchedulingConnectionString";
+
+    /// <summary>核定 SQL 必須讀回伺服器登入並比對原始與有效 SID，不得把本機登入當作網路認證。</summary>
+    [Fact]
+    public void WindowsNetworkCredential_UsesFixedServerSideProofWithoutRpcParameters()
+    {
+        var sql = M1GoodButlerSqlPreflight.ReadProofSql;
+        Assert.Contains("1 AS reachable", sql, StringComparison.Ordinal);
+        Assert.Contains("SUSER_SNAME() AS login_name", sql, StringComparison.Ordinal);
+        Assert.Contains(@"SUSER_SID(N'SPEECHMESSAGE\administrator')", sql, StringComparison.Ordinal);
+        Assert.Contains("original_security_id", sql, StringComparison.Ordinal);
+        Assert.Contains("SUSER_SID()", sql, StringComparison.Ordinal);
+        Assert.Contains("DB_NAME() = N'GoodShepherd2Platform'", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("@windowsSid", sql, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>以伺服器實際回傳形狀的合成表驗證結果接受與失敗邊界；不是 SQL 實機測試。</summary>
+    [Theory]
+    [InlineData(1, @"SPEECHMESSAGE\Administrator", 1, true)]
+    [InlineData(1, @"OTHERDOMAIN\administrator", 1, false)]
+    [InlineData(1, @"SPEECHMESSAGE\administrator ", 1, false)]
+    [InlineData(1, null, 1, false)]
+    [InlineData(0, @"SPEECHMESSAGE\administrator", 1, false)]
+    [InlineData(1, @"SPEECHMESSAGE\administrator", 0, false)]
+    [InlineData(1, @"SPEECHMESSAGE\administrator", 2, false)]
+    public async Task ServerResult_RejectsWrongLoginReachabilityOrCardinality(
+        int reachable, string? login, int rows, bool approve)
+    {
+        using var table = new DataTable();
+        table.Columns.Add("reachable", typeof(int));
+        table.Columns.Add("login_name", typeof(string));
+        table.Columns.Add("proof", typeof(int));
+        for (var i = 0; i < rows; i++)
+        {
+            table.Rows.Add(reachable, (object?)login ?? DBNull.Value, 7);
+        }
+
+        await using var reader = table.CreateDataReader();
+        if (approve)
+        {
+            Assert.Equal(7, await M1GoodButlerSqlPreflight.ReadResultAsync(reader, CancellationToken.None));
+        }
+        else
+        {
+            await Assert.ThrowsAsync<InvalidDataException>(
+                () => M1GoodButlerSqlPreflight.ReadResultAsync(reader, CancellationToken.None));
+        }
+    }
 
     /// <summary>同一平台的好牧人設定不能成為好管家清理前置；沒有預設連線 fallback。</summary>
     [Fact]

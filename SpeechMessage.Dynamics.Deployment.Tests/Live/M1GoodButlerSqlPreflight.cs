@@ -1,14 +1,14 @@
 /*
 檔案整體說明
 目的與定位：M1 四租戶建立或清理前的唯讀 SQL 預檢，另保留單獨診斷好管家的原入口。驗證實際執行 F12 清理的 Windows 身分能使用核定測試平台。
-主要功能與流程：同輪先驗兩組不同的已核身組織及兩份專屬設定，重用 F12 的主機、資料庫、整合登入及 Strict 公鑰釘選守門。每組開新且短命的 SQL 連線，核對原始登入 SID、有效登入 SID 與資料庫；兩組分別取得三項證明才成功。
-使用邊界與隔離：可信 M1 組合入口須先核對固定測試組織，並以之後清理所用的 Windows 身分及設定快照呼叫。預檢不借用站台集區或替代身分、不在兩組間 fallback，也不執行清理或寫入。僅將當前 SID 的二進位值作為同一連線的 SQL 參數，不輸出或保存該值及連線字串。
-資源與驗證：每組操作十五秒、連線八秒、命令五秒。首組失敗或取消即結束，不開次組；兩組不併行，也不共享連線。無連線池、交易 enlist 或連線重試。WindowsIdentity 取出 SID 後即處置，SQL 命令及連線等候完成後反序釋放，外層再處置取消來源。測試委派只供離線注入，核對拒絕順序、當次設定、部分證明及晚到取消。離線結果不構成真實 SQL 或清理的驗收。
+主要功能與流程：同輪先驗兩組不同的已核身組織及兩份專屬設定，重用 F12 的主機、資料庫、整合登入及 Strict 公鑰釘選守門。每組開新且短命的 SQL 連線，讀回常數 1 與 SQL 登入名稱，並由同一連線核對原始登入 SID、有效登入 SID 與資料庫。兩組各自完整才成功。
+使用邊界與隔離：可信 M1 組合入口須先核對固定測試組織，並以之後清理所用的 Windows 執行環境及設定快照呼叫。Windows 認證管理員可為網路連線採用不同於本機互動登入的身分；因此由 SQL 伺服器解析核准網域帳號的 SID，不比較本地登入，也不借用站台集區或替代身分。不在兩組間 fallback、不做清理或寫入。固定 SQL 批次不傳用戶端參數，不輸出或保存登入名稱、SID 及連線字串。
+資源與驗證：每組操作十五秒、連線八秒、命令五秒。首組失敗或取消即結束，不開次組；兩組不併行，也不共享連線。無連線池、交易 enlist 或連線重試。SQL reader、命令及連線等待完成並反序釋放，外層再處置取消來源。測試使用合成資料列與委派核對登入、拒絕順序、部分證明及晚到取消。離線結果不構成真實 SQL 或清理驗收。
 */
 using System;
 using System.Data;
+using System.Data.Common;
 using System.IO;
-using System.Security.Principal;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient;
@@ -28,12 +28,16 @@ internal static class M1GoodButlerSqlPreflight
     private const string GoodShepherdConfiguration = "TestTenants:Products:GoodShepherd2:SchedulingConnectionString";
     private const int CompleteProof = 7;
 
-    /// <summary>用本連線比較原始及有效登入，不接受另一個 SQL 連線或站台收據代替。</summary>
-    private const string ReadProofSql = """
-        SELECT
-            CASE WHEN (SELECT original_security_id FROM sys.dm_exec_sessions WHERE session_id = @@SPID) = @windowsSid THEN 1 ELSE 0 END +
-            CASE WHEN SUSER_SID() = @windowsSid THEN 2 ELSE 0 END +
-            CASE WHEN DB_NAME() = N'GoodShepherd2Platform' THEN 4 ELSE 0 END
+    /// <summary>互通測試只接受使用者核定的網域身分；不能由組態或其他產品覆寫。</summary>
+    private const string ApprovedLogin = @"SPEECHMESSAGE\administrator";
+
+    /// <summary>固定唯讀批次從同一 SQL 連線取得登入名稱及核准身分／資料庫旗標；核准帳號的 SID 由伺服器解析，不傳送用戶端參數。</summary>
+    internal const string ReadProofSql = """
+        DECLARE @approvedSid varbinary(85) = SUSER_SID(N'SPEECHMESSAGE\administrator');
+        SELECT 1 AS reachable, SUSER_SNAME() AS login_name,
+            CASE WHEN (SELECT original_security_id FROM sys.dm_exec_sessions WHERE session_id = @@SPID) = @approvedSid THEN 1 ELSE 0 END +
+            CASE WHEN SUSER_SID() = @approvedSid THEN 2 ELSE 0 END +
+            CASE WHEN DB_NAME() = N'GoodShepherd2Platform' THEN 4 ELSE 0 END AS proof
         """;
 
     /// <summary>
@@ -108,12 +112,14 @@ internal static class M1GoodButlerSqlPreflight
     }
 
     /// <summary>
-    /// 僅在目前 Windows 身分下開線。把 SID 做為二進位參數交給既定測試伺服器，
-    /// SQL 只傳回比較結果。傳輸或取消故障保留原例外給外層診斷。
+    /// 僅在目前 Windows 執行環境下開線，由組合入口沿用核定連線設定。
+    /// 伺服器以固定批次讀回網路登入並比較 SID。傳輸或取消故障保留原例外給外層診斷。
     /// </summary>
     private static async Task<int> ReadIdentityAsync(SqlConnectionStringBuilder options, CancellationToken ct)
     {
-        var sid = ReadWindowsSid();
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException("M1 cleanup must use its Windows execution environment.");
+
         ct.ThrowIfCancellationRequested();
         await using var connection = new SqlConnection(options.ConnectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
@@ -122,24 +128,21 @@ internal static class M1GoodButlerSqlPreflight
         await using var command = connection.CreateCommand();
         command.CommandText = ReadProofSql;
         command.CommandTimeout = 5;
-        command.Parameters.Add("@windowsSid", SqlDbType.VarBinary, sid.Length).Value = sid;
-        var scalar = await command.ExecuteScalarAsync(ct).ConfigureAwait(false);
-        return scalar is int proof
-            ? proof
-            : throw new InvalidDataException("M1 SQL identity proof did not return a scalar.");
+        await using var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, ct).ConfigureAwait(false);
+        return await ReadResultAsync(reader, ct).ConfigureAwait(false);
     }
 
-    /// <summary>複製本次有效 Windows 使用者 SID 後立即關閉 token handle。缺身分在開線前即拒絕。</summary>
-    private static byte[] ReadWindowsSid()
+    /// <summary>只接受一列包含常數 1、核准 SQL 登入與整數旗標的結果。呼叫端擁有 reader；不回顯或保留回傳的名稱。</summary>
+    internal static async Task<int> ReadResultAsync(DbDataReader reader, CancellationToken ct)
     {
-        if (!OperatingSystem.IsWindows())
-            throw new PlatformNotSupportedException("M1 cleanup must use its Windows execution identity.");
+        if (reader.FieldCount != 3 || !await reader.ReadAsync(ct).ConfigureAwait(false) ||
+            reader.GetValue(0) is not 1 || reader.GetValue(1) is not string login ||
+            !string.Equals(login, ApprovedLogin, StringComparison.OrdinalIgnoreCase) ||
+            reader.GetValue(2) is not int proof || await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            throw new InvalidDataException("M1 SQL identity proof row was refused.");
+        }
 
-        using var identity = WindowsIdentity.GetCurrent(TokenAccessLevels.Query);
-        var sid = identity.User
-            ?? throw new InvalidDataException("M1 cleanup has no Windows execution identity.");
-        var bytes = new byte[sid.BinaryLength];
-        sid.GetBinaryForm(bytes, 0);
-        return bytes;
+        return proof;
     }
 }
