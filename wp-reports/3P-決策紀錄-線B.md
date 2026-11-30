@@ -170,3 +170,5 @@
 | 2026-11-30 10:50 Asia/Taipei (UTC+08:00) | F11 測試 VM SQL 身分 | 本機 SQL 埠不通；固定 VM Strict 公鑰相符，集區 Started 但初輪沒有 worker | 使用核定測試站 GET 喚起唯一工作程序，以既有工具取得 SQL 身分及資料庫旗標 7 | 收據 SHA-256 F0FAA7D3466CEA3410A7FA6311D83A2568443B69F830FED507E4663DB6DCECA2 | 只讀、反序釋鎖；每日排程旗標 63、執行與排空仍待相依 |
 
 | 2026-11-30 10:57 Asia/Taipei (UTC+08:00) | F10 沙箱唯讀查詢 | 合成傳輸限制外送只允許沙箱 Nonce、OrderPayQuery、RegularQuery | 真沙箱兩種查詢皆 HTTP 200，未建單識別分別回 Pending 與 Failed；探測 exit 4，保留原分類 | 收據 SHA-256 A239DA8FB5CD21DCC863435BB25C2E0ABE579BE5B6D29099B5760C59E1D347FA | 五情境、隔日查詢、跨程序入帳仍待實機，既有設定照使用者決定沿用 |
+
+| 2026-11-30 11:07 Asia/Taipei (UTC+08:00) | F7 公開圖檔實機前置 | F3 配發未完成，先驗獨立的單檔路徑 | 合成 GUID，已審檔案入口發布及精確回收，公網 404 → 200 → 404，PNG 640×640 與 SHA 相符 | 收據 SHA-256 D63AE0B4D6BD242B93ABACAC4A667F075FB6B77711C8F42D82E8C699531C31D7 | 三鎖反序釋放；c123、LINE 及整輪清理仍待證據 |
