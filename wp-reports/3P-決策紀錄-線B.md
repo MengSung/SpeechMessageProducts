@@ -162,3 +162,5 @@
 | 2026-11-30 09:08 Asia/Taipei (UTC+08:00) | F9 備份與回復前置 | 既有授權身分 3／3 通過備份權限讀回；好學會單一測試 DB COPY_ONLY／CHECKSUM 與 VERIFYONLY 通過 | 受控回復只能同名同 ID、精確組織排空、保全其他寫入後執行，不把備份當還原 | 備份收據 8D0231AD659A82063916C94C41F345B0A9D0D860B6B749DEA8D481AADB04B723；控制面 D1744FA0C0318B19EBA6677B0FD720062F1A1012384A684AEE58DB1FE693A5A7 | 本線已釋鎖，零 metadata 寫入；F3 配發仍待線 A |
 
 | 2026-11-30 09:29 Asia/Taipei (UTC+08:00) | F9 好學會首次套用 | 同窗口新備份、前後全等 29 步、待執行工作流程與活動 SQL 採樣各 0 | 首次 apply 回 3，未重送；首次唯讀 verify 回 0、已發布且 Active | 窗口 SHA-256 BE1C069626592C3FF1A64A1238FBA07D85B27238B50E4B6DEE4505404D9EFAFB | 鎖已釋放，F9 仍待另兩組織與 F3／c122／T01／清理 |
+
+| 2026-11-30 10:02 Asia/Taipei (UTC+08:00) | F9 好管家結構 | 首審 H1 後加入持久標記、CLI 限時及未知結果保留鎖；複審 C0／H0 | 同窗口新備份後單次 apply 回 3；整合推進即停止原 verify 並保留鎖；精確核對來源後另行唯讀讀回 Active | 原窗口 SHA-256 DD8AFAFFEC34941CF034F4A73AFC3759F7577D11A99B6F4E0461FB3422DEE1CD；讀回 SHA-256 DC52660B5298AFEAEAD5B2E24D069097A199EB956EE2C04264FFF8022D4D6137 | 已釋本線鎖；永久保全標記，不重送；好牧人與資料驗收尚未執行 |
