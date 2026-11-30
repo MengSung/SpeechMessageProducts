@@ -235,6 +235,11 @@ public sealed class M1ShepherdApprovalCreateTests
             Assert.Equal(store.Record, deletion.Target.Id);
             Assert.Equal("2", deletion.Target.RowVersion);
             Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, deletion.ConcurrencyBehavior);
+            run.RecordDeliveryReadback(new EntityCollection([row]));
+            Assert.Equal("2", run.RequireOriginalDeliveryDelete(new EntityCollection([row])).Target.RowVersion);
+            row.RowVersion = "3";
+            Assert.Throws<InvalidDataException>(() => run.RequireOriginalDeliveryDelete(new EntityCollection([row])));
+            row.RowVersion = "2";
             Assert.Throws<InvalidDataException>(() => run.PrepareDeliveryDelete(new EntityCollection([row, row])));
             row["new_tenant"] = new EntityReference("account", Guid.NewGuid());
             Assert.Throws<InvalidDataException>(() => run.PrepareDeliveryDelete(new EntityCollection([row])));

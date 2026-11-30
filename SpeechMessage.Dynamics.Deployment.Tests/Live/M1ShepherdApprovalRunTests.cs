@@ -9,6 +9,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using LineMessagingProcessor.Core.Gateway;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Xunit;
@@ -20,6 +21,57 @@ namespace SpeechMessage.Dynamics.Deployment.Tests.Live;
 [Trait("WP", "M1")]
 public sealed class M1ShepherdApprovalRunTests
 {
+    /// <summary>首次回覆須是唯一正式列；第二次須多一筆且第一筆未變，不能以換鍵或另一租戶補足。</summary>
+    [Theory]
+    [InlineData("pass")]
+    [InlineData("version")]
+    [InlineData("tenant")]
+    [InlineData("cardinality")]
+    [InlineData("replacement")]
+    public void PhoneWebhookReplies_RequireTwoStableScopedRows(string fault)
+    {
+        using var scenario = new Scenario();
+        var operation = scenario.Start();
+        operation.RecordReplyBaseline(new EntityCollection());
+        var first = Reply("wh-first");
+        var second = Reply("wh-second");
+        operation.RecordFirstReply(new EntityCollection([first]));
+        var rows = new EntityCollection([second, first]);
+        switch (fault)
+        {
+            case "version": first.RowVersion = "20"; break;
+            case "tenant": second["new_tenant"] = new EntityReference("account", Guid.NewGuid()); break;
+            case "cardinality": rows.Entities.Remove(second); break;
+            case "replacement": rows.Entities[1] = Reply("wh-replacement"); break;
+        }
+        if (fault == "pass")
+        {
+            operation.RecordSecondReply(rows);
+            first.RowVersion = "30";
+            Assert.Throws<InvalidDataException>(() => operation.RequireReplyCleanup(rows));
+        }
+        else Assert.Throws<InvalidDataException>(() => operation.RecordSecondReply(rows));
+
+        Entity Reply(string correlation)
+        {
+            var row = new Entity("new_sendrecord", Guid.NewGuid()) { RowVersion = "21" };
+            row["new_sendrecordid"] = row.Id;
+            row["new_tenant"] = new EntityReference("account", scenario.Tenant);
+            row["new_product"] = "GoodShepherd2";
+            row["new_channelkey"] = "2012804957";
+            row["new_correlationid"] = correlation;
+            row["new_batchkey"] = SendBatchKeys.Create("GoodShepherd2", "2012804957", scenario.Tenant, correlation, 0);
+            row["new_batchindex"] = 0;
+            row["new_batchcount"] = 1;
+            row["new_recipientcount"] = 1;
+            row["new_messagecount"] = 1;
+            row["new_category"] = new OptionSetValue((int)MessageCategory.Transactional);
+            row["new_result"] = new OptionSetValue((int)SendRecordOutcome.Accepted);
+            row["new_attempts"] = 1;
+            return row;
+        }
+    }
+
     /// <summary>寫前檔獨占發布，重開讀回同一正式事件的四個鍵；相同事件禁止再開始。</summary>
     [Fact]
     public void OriginalIntentSurvivesRestartAndPreventsNewCreate()

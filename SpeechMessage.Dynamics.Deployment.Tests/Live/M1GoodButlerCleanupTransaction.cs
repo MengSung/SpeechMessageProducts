@@ -32,7 +32,12 @@ internal static class M1GoodButlerCleanupTransaction
     /// <summary>只清理尚未進入手機階段的同輪機器預演；原批次及版本檢查全部保留。</summary>
     internal static void ExecuteMachineOnly(string artifactRoot, Guid machineRun, OrganizationDefinition target,
         Guid organization, string channel, Guid firstTenant, Guid secondTenant, IOrganizationConnector connector, CancellationToken ct) =>
-        ExecuteCore(artifactRoot, machineRun, null, target, organization, channel, firstTenant, secondTenant, connector, ct);
+        ExecuteStandalone(artifactRoot, machineRun, target, organization, channel, firstTenant, secondTenant, connector, ct);
+
+    /// <summary>兩筆屬於同一個獨立證據根及回合；手機與機器使用不同回合，不能從缺檔推定另一階段。</summary>
+    internal static void ExecuteStandalone(string artifactRoot, Guid run, OrganizationDefinition target,
+        Guid organization, string channel, Guid firstTenant, Guid secondTenant, IOrganizationConnector connector, CancellationToken ct) =>
+        ExecuteCore(artifactRoot, run, null, target, organization, channel, firstTenant, secondTenant, connector, ct);
 
     /// <summary>只選定明確的預演回合，不從證據缺失推導另一階段是否執行。</summary>
     private static void ExecuteCore(string artifactRoot, Guid machineRun, Guid? phoneRun, OrganizationDefinition target,

@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：M1 的 c001 審核建單證據、未對手機送卡的機器預演清理，以及手機決定後的正式資料列驗證。
-主要功能與流程：核實固定測試組織、c001 的 F12 清冊、唯一正式會友、T01 配發與活躍的角色指派。先保存 F8 權限的正式候選 ID，只給本租戶管理員角色單一核准功能，獨立讀回後才交 F9 建單。再以新租約按事件鍵確認待審 ID、期限及版本。送卡前用 F9 解析手機，先保存批次鍵才借用 F5 發送。已接受批次以獨立資料列核對。同一核准單的兩次手機讀回一致，才產生各自的條件刪除候選。
+主要功能與流程：核實固定測試組織、c001 的 F12 清冊、唯一正式會友、T01 配發與活躍角色。先保存 F8 正式候選鍵並獨立讀回，再交 F9 建單。送卡前用 F9 解析手機，先保存批次鍵才借 F5 發送；對已接受批次獨立讀回並固定版號。只有同輪送卡版本與兩次核准證據一致才進原子條件刪除，之後另開租約查原批次及原事件均已消失。
 使用邊界與維護：呼叫端持實機鎖並核對 T01、核定手機及推播傳輸的身分，獨占當輪觀察器，負責手機回覆與清理後確認。F8 權限錨定於 F12 已確認角色且由 F12 的角色關聯清理，既有功能列即拒絕。收據只含身分、批次及 HTTP 收據摘要。未知提交保留寫前檔，後續按原正式 ID、事件或批次唯讀對帳。
 資源與驗證：建單、前置及刪除後讀回使用獨占租約，不跨租戶保留資料。送卡和機器清理以原意圖檔的短期獨占 handle 互斥發布，但在任何外部寫入前已釋放 handle。針對從未送卡的原待審版本才送一次條件刪除，成功回應後再以新租約查主鍵或同事件是否殘留。未知結果留下意圖、不重送。檔案不覆寫、先 flush，讀取限制長度與深度；測試涵蓋讀回、版本競態及不可重入。
 */
@@ -30,7 +30,7 @@ using ToolUtilityNameSpace.Diagnostics;
 namespace SpeechMessage.Dynamics.Deployment.Tests.Live;
 
 /// <summary>一個 c001 回合的純值與證據路徑。卡片與短命 SDK 的 owner 由上層控制。</summary>
-internal sealed class M1ShepherdApprovalRun
+internal sealed partial class M1ShepherdApprovalRun
 {
     private const string OrganizationName = "goodshepherd20";
     private const string Product = "GoodShepherd2";
@@ -286,6 +286,12 @@ internal sealed class M1ShepherdApprovalRun
         RequireUnused(operation.PathFor(".approval-first-decision.json"));
         RequireUnused(operation.PathFor(".approval-delivery-intent.json"));
         RequireUnused(operation.PathFor(".approval-delivery-accepted.json"));
+        RequireUnused(operation.PathFor(".approval-delivery-readback.json"));
+        RequireUnused(operation.PathFor(".approval-phone-delete-intent.json"));
+        RequireUnused(operation.PathFor(".approval-phone-delete-confirmed.json"));
+        RequireUnused(operation.PathFor(".approval-reply-before.json"));
+        RequireUnused(operation.PathFor(".approval-reply-first.json"));
+        RequireUnused(operation.PathFor(".approval-reply-second.json"));
         RequireUnused(operation.PathFor(MachineDeleteIntent));
         RequireUnused(operation.PathFor(MachineDeleteConfirmed));
         ct.ThrowIfCancellationRequested();
@@ -404,6 +410,79 @@ internal sealed class M1ShepherdApprovalRun
         };
     }
 
+    /// <summary>用獨立查詢核對原送達批次後保存原正式版本，而不在清理時重新挑選可刪版本。</summary>
+    internal void RecordDeliveryReadback(EntityCollection rows)
+    {
+        var candidate = PrepareDeliveryDelete(rows);
+        var receipt = new DeliveryVersion(scope, candidate.Target.Id, candidate.Target.RowVersion);
+        _ = SchemaFiles.WriteNew(root, Path.GetFileName(PathFor(".approval-delivery-readback.json")), receipt);
+    }
+
+    /// <summary>只回傳同輪已確認的發送列與原版號，更新、錯輪或缺收據均停止。</summary>
+    internal DeleteRequest RequireOriginalDeliveryDelete(EntityCollection rows)
+    {
+        var original = Read<DeliveryVersion>(".approval-delivery-readback.json");
+        var candidate = PrepareDeliveryDelete(rows);
+        if (original != new DeliveryVersion(scope, candidate.Target.Id, candidate.Target.RowVersion)) throw Rejected();
+        return candidate;
+    }
+
+    /// <summary>
+    /// 在已驗兩次手機決定與實際送達後，以同一交易精確清理審核單、送卡和兩筆回覆。未知結果保留原鍵。
+    /// 呼叫端持 M1 鎖，且只允許發生在已結束手機步驟的同一回合。
+    /// </summary>
+    internal void DeleteConfirmedPhoneRecords(OrganizationDefinition target, IOrganizationConnector connector, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(connector);
+        ct.ThrowIfCancellationRequested();
+        if (target is not { Name: OrganizationName, Kind: "test", Host: "https://goodshepherd20.speechmessage.com.tw" }) throw Rejected();
+        var before = PathFor(".approval-phone-delete-intent.json");
+        var after = PathFor(".approval-phone-delete-confirmed.json");
+        RequireUnused(before);
+        RequireUnused(after);
+        RequireNoMachineDelete();
+        var delivery = ReadAcceptedDelivery();
+        PhoneDeletion evidence;
+        using (var write = M1ShepherdMachinePush.OpenVerified(connector, target, scope.Organization, ct))
+        {
+            var service = new ReadOnlyOrganizationService(write.Service);
+            var sent = RequireOriginalDeliveryDelete(service.RetrieveMultiple(QueryDelivery()));
+            ct.ThrowIfCancellationRequested();
+            var approved = PrepareApprovedDelete(service.RetrieveMultiple(QueryEvent()));
+            ct.ThrowIfCancellationRequested();
+            var replies = RequireReplyCleanup(service.RetrieveMultiple(QueryReplies()));
+            ct.ThrowIfCancellationRequested();
+            if (replies.Any(reply => reply.Record == sent.Target.Id)) throw Rejected();
+            evidence = new PhoneDeletion(scope, approved.Target.Id, approved.Target.RowVersion, sent.Target.Id,
+                sent.Target.RowVersion, delivery.Intent.BatchKey, replies);
+            _ = SchemaFiles.WriteNew(root, Path.GetFileName(before), evidence);
+            ct.ThrowIfCancellationRequested();
+            var request = new ExecuteTransactionRequest { Requests = new OrganizationRequestCollection { sent, approved }, ReturnResponses = true };
+            foreach (var reply in replies)
+                request.Requests.Add(new DeleteRequest
+                {
+                    Target = new EntityReference(F5PushLiveRecordProof.EntityName, reply.Record) { RowVersion = reply.Version },
+                    ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
+                });
+            if (write.Service.Execute(request) is not ExecuteTransactionResponse { Responses: { Count: 4 } responses } ||
+                responses.Any(static response => response is not DeleteResponse)) throw Rejected();
+        }
+
+        using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60)))
+        using (var verify = M1ShepherdMachinePush.OpenVerified(connector, target, scope.Organization, deadline.Token))
+        {
+            var service = new ReadOnlyOrganizationService(verify.Service);
+            M1ShepherdMachinePush.RequireAbsent(service, evidence.Record, evidence.Batch, deadline.Token);
+            RequireAbsentApproval(service, evidence.Approval, deadline.Token);
+            foreach (var reply in evidence.Replies)
+                M1ShepherdMachinePush.RequireAbsent(service, reply.Record, reply.Batch, deadline.Token);
+            var remaining = service.RetrieveMultiple(QueryReplies());
+            deadline.Token.ThrowIfCancellationRequested();
+            if (remaining is null || remaining.MoreRecords || remaining.Entities.Count != 0) throw Rejected();
+        }
+        _ = SchemaFiles.WriteNew(root, Path.GetFileName(after), evidence);
+    }
+
     /// <summary>正式事件鍵只由當次回合與核定租戶決定，不接受外部 correlation 或批次鍵覆寫。</summary>
     private DeliveryIntent CreateDeliveryIntent(Guid approval)
     {
@@ -496,17 +575,24 @@ internal sealed class M1ShepherdApprovalRun
         using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(35)))
         using (var verification = M1ShepherdMachinePush.OpenVerified(connector, target, scope.Organization, deadline.Token))
         {
-            var query = QueryEvent();
-            var identity = new FilterExpression(LogicalOperator.Or);
-            identity.AddCondition("new_approvalid", ConditionOperator.Equal, confirmed.Approval);
-            identity.AddFilter(query.Criteria);
-            query.Criteria = identity;
-            query.ColumnSet = new ColumnSet("new_approvalid");
-            var after = new ReadOnlyOrganizationService(verification.Service).RetrieveMultiple(query);
-            deadline.Token.ThrowIfCancellationRequested();
-            if (after is null || after.MoreRecords || after.Entities.Count != 0) throw Rejected();
+            RequireAbsentApproval(new ReadOnlyOrganizationService(verification.Service), confirmed.Approval, deadline.Token);
         }
         _ = SchemaFiles.WriteNew(root, Path.GetFileName(PathFor(MachineDeleteConfirmed)), confirmed);
+    }
+
+    /// <summary>新租約同時查原主鍵與原事件；同事件換主鍵也不是成功。</summary>
+    private void RequireAbsentApproval(ReadOnlyOrganizationService service, Guid approval, CancellationToken ct)
+    {
+        var query = QueryEvent();
+        var identity = new FilterExpression(LogicalOperator.Or);
+        identity.AddCondition("new_approvalid", ConditionOperator.Equal, approval);
+        identity.AddFilter(query.Criteria);
+        query.Criteria = identity;
+        query.ColumnSet = new ColumnSet("new_approvalid");
+        ct.ThrowIfCancellationRequested();
+        var rows = service.RetrieveMultiple(query);
+        ct.ThrowIfCancellationRequested();
+        if (rows is null || rows.MoreRecords || rows.Entities.Count != 0) throw Rejected();
     }
 
     /// <summary>只在本地階段轉換期間獨占同輪原意圖；寫入遠端前交還 handle，不等待其他執行緒或程序。</summary>
@@ -659,6 +745,13 @@ internal sealed class M1ShepherdApprovalRun
 
     /// <summary>留存 F5 正式紀錄主鍵及單次 HTTP 200 收據的雜湊，供以新租約獨立讀回。</summary>
     private sealed record DeliveryAccepted(DeliveryIntent Intent, Guid Record, string RequestHash);
+
+    /// <summary>另一租約所讀的原受理資料版本，不持有手機或 LINE 回覆。</summary>
+    private sealed record DeliveryVersion(Scope Scope, Guid Record, string Version);
+
+    /// <summary>單交易的精確刪除證據，逾時後供唯讀查原事件及正式鍵，不供重送。</summary>
+    private sealed record PhoneDeletion(Scope Scope, Guid Approval, string ApprovalVersion, Guid Record, string RecordVersion,
+        string Batch, ReplyKey[] Replies);
 
     /// <summary>第一次核准後的獨立讀回。第二次按鍵後精確比對，避免未驗證覆寫仍放行。</summary>
     private sealed record Decision(Scope Scope, Guid Approval, DateTimeOffset At, string Version);
