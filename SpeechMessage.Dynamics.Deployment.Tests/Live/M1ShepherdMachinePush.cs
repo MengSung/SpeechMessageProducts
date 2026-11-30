@@ -1,9 +1,9 @@
 /*
 檔案整體說明
 目的與定位：M1 機器預演的好牧人 c001 推播正向與合成非會員負向驗收。
-主要功能與流程：同輪先核對 F12 已確認租戶、T01 與唯一測試會友，再保全兩次發送事件；透過共用 F5 Gateway，依獨立 HTTP 觀察與正式列建立清理候選。跨程序清理準備須重驗原意圖、兩份終態收據及當下資料版本，雙案確認後才回傳。
-使用邊界與維護：呼叫端持測試資源鎖，以已核身的 T01 與固定測試組織組合依賴。輸出不保留 LINE 身分或內容；未知提交保留證據，禁止同輪重送。清理準備只讀，不刪資料或呼叫 LINE。
-資源與隔離：收據各自有容量上限，單次讀完即關閉檔案；唯讀 SDK 租約於讀回後釋放，不與發送共用。呼叫端持有有界傳輸及取消期限，等 SDK 返回後才收回租約；Gateway 與觀察器由呼叫端單輪持有和排空。
+主要功能與流程：同輪先核對 F12 已確認租戶、T01 與唯一測試會友，再保全兩次發送事件；透過共用 F5 Gateway，依獨立 HTTP 觀察與正式列建立清理候選。跨程序清理須重驗原意圖、兩份終態收據及當下資料版本。一次同組織交易只刪原兩筆，寫前落檔；交易後由獨立租約以正式主鍵及批次鍵核對零殘留才落確認。
+使用邊界與維護：呼叫端持測試資源鎖，以已核身的 T01 與固定測試組織組合依賴。輸出不保留 LINE 身分或內容；未知提交保留證據，禁止同輪重送。準備入口只讀；清理入口限既有兩筆機器預演資料，不重送、不修改租戶或呼叫 LINE。未知結果保留寫前收據，不自動再次刪除。
+資源與隔離：收據各自有容量上限，單次讀完即關閉檔案；唯讀 SDK 租約於讀回後釋放，不與發送共用。呼叫端持有有界傳輸及取消期限，等 SDK 返回後才收回租約；Gateway 與觀察器由呼叫端單輪持有和排空。清理交易結束先關寫入租約，再以獨立有界期限驗回，已回應的交易不因 caller 晚取消而漏驗。離線測試驗寫前證據、兩筆原子條件刪除及殘留拒絕，不作為實機通過證據。
 */
 using System;
 using System.Globalization;
@@ -36,6 +36,8 @@ internal static class M1ShepherdMachinePush
     private const string IntentSuffix = ".machine-push-intent.json";
     private const string AcceptedSuffix = ".machine-push-accepted.json";
     private const string RejectedSuffix = ".machine-push-rejected.json";
+    private const string CleanupIntentSuffix = ".machine-push-cleanup-intent.json";
+    private const string CleanupConfirmedSuffix = ".machine-push-cleanup-confirmed.json";
 
     /// <summary>只接受完整收據；像 HTTP 零次或 null 雜湊等有效預設值也必須有欄位。</summary>
     private static readonly JsonSerializerOptions ReceiptJson = new(SchemaFiles.Json)
@@ -133,6 +135,68 @@ internal static class M1ShepherdMachinePush
     /// 任一步驟異常不回傳部分候選，也不執行刪除或重新發送。
     /// </summary>
     internal static DeleteRequest[] PrepareCleanup(string evidenceRoot, string tenantRoot, Guid run,
+        OrganizationDefinition target, Guid organization, IOrganizationConnector connector, CancellationToken ct) =>
+        PrepareCleanupCore(evidenceRoot, tenantRoot, run, target, organization, connector, ct)
+            .Select(static item => item.Request).ToArray();
+
+    /// <summary>
+    /// 手機階段結束後，由持測試資源鎖的 M1 呼叫端清理 c001 的機器預演兩筆發送紀錄。
+    /// 只接受原始產物和目前正式列；先保存兩筆精確候選，再做一次同組織條件交易。
+    /// 寫前收據存在時一律不再送出，異常交由原回合對帳，不代替其餘 M1 記錄及租戶清理。
+    /// </summary>
+    internal static void DeleteMachineRecords(string evidenceRoot, string tenantRoot, Guid run,
+        OrganizationDefinition target, Guid organization, IOrganizationConnector connector, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(connector);
+        ct.ThrowIfCancellationRequested();
+        RequireScope(evidenceRoot, tenantRoot, run, target, organization);
+        var attempt = run.ToString("N") + CleanupIntentSuffix;
+        var completion = run.ToString("N") + CleanupConfirmedSuffix;
+        foreach (var name in new[] { attempt, completion })
+        {
+            var path = Path.Combine(evidenceRoot, name);
+            SchemaDeploymentCli.EnsureNoLinks(path);
+            if (File.Exists(path)) throw Rejected();
+        }
+
+        var candidates = PrepareCleanupCore(evidenceRoot, tenantRoot, run, target, organization, connector, ct);
+        var request = new ExecuteTransactionRequest
+        {
+            Requests = new OrganizationRequestCollection { candidates[0].Request, candidates[1].Request },
+            ReturnResponses = true
+        };
+        var evidence = new
+        {
+            Run = run, Organization = organization, Product, Channel,
+            Records = candidates.Select(static item => new
+            {
+                item.Request.Target.Id, item.Request.Target.RowVersion, item.BatchKey
+            }).ToArray()
+        };
+
+        using (var write = OpenVerified(connector, target, organization, ct))
+        {
+            ct.ThrowIfCancellationRequested();
+            _ = SchemaFiles.WriteNew(evidenceRoot, attempt, evidence);
+            ct.ThrowIfCancellationRequested();
+            var result = write.Service.Execute(request);
+            if (result is not ExecuteTransactionResponse transaction ||
+                transaction.Responses is not { Count: 2 } responses || responses.Any(static item => item is not DeleteResponse))
+                throw Rejected();
+        }
+
+        // 已送交易不可依 caller 晚取消宣稱未寫入。只用新的唯讀租約在獨立期限內核對，未知結果不重送。
+        using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60)))
+        using (var verification = OpenVerified(connector, target, organization, deadline.Token))
+        {
+            var service = new ReadOnlyOrganizationService(verification.Service);
+            foreach (var candidate in candidates) RequireAbsent(service, candidate, deadline.Token);
+        }
+        _ = SchemaFiles.WriteNew(evidenceRoot, completion, evidence);
+    }
+
+    /// <summary>一次載入兩份原發送終態；只在資料鍵、組織、租戶及發送時版本全等時，交付兩份清理候選。</summary>
+    private static CleanupCandidate[] PrepareCleanupCore(string evidenceRoot, string tenantRoot, Guid run,
         OrganizationDefinition target, Guid organization, IOrganizationConnector connector, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(connector);
@@ -170,15 +234,32 @@ internal static class M1ShepherdMachinePush
             receipt.Operation == operation && receipt.Record != Guid.Empty && receipt.HttpAttempts == attempts &&
             IsRowVersion(receipt.RowVersion);
 
-        DeleteRequest ReadOriginal(Receipt receipt, Operation operation)
+        CleanupCandidate ReadOriginal(Receipt receipt, Operation operation)
         {
             var candidate = ReadBatch(service, operation, receipt.Record, ct);
             if (candidate.Target.RowVersion != receipt.RowVersion) throw Rejected();
-            return candidate;
+            return new(candidate, operation.BatchKey);
         }
     }
 
-    /// <summary>兩個入口只接受核定測試端點、組織主鍵、非空回合及正式絕對目錄。</summary>
+    /// <summary>以主鍵或批次鍵查殘留，偵測替換正式 ID 的同批資料；不用刪除回應代替獨立讀回。</summary>
+    private static void RequireAbsent(ReadOnlyOrganizationService service, CleanupCandidate candidate, CancellationToken ct)
+    {
+        var query = new QueryExpression(F5PushLiveRecordProof.EntityName)
+        {
+            TopCount = 2,
+            ColumnSet = new ColumnSet("new_sendrecordid"),
+            Criteria = new FilterExpression(LogicalOperator.Or)
+        };
+        query.Criteria.AddCondition("new_sendrecordid", ConditionOperator.Equal, candidate.Request.Target.Id);
+        query.Criteria.AddCondition("new_batchkey", ConditionOperator.Equal, candidate.BatchKey);
+        ct.ThrowIfCancellationRequested();
+        var remaining = service.RetrieveMultiple(query);
+        ct.ThrowIfCancellationRequested();
+        if (remaining is null || remaining.MoreRecords || remaining.Entities.Count != 0) throw Rejected();
+    }
+
+    /// <summary>只接受核定測試端點、組織主鍵、非空回合及正式絕對目錄。</summary>
     private static void RequireScope(string evidenceRoot, string tenantRoot, Guid run, OrganizationDefinition target, Guid organization)
     {
         if (target is not { Name: OrganizationName, Kind: "test", Host: "https://goodshepherd20.speechmessage.com.tw" } ||
@@ -334,6 +415,9 @@ internal static class M1ShepherdMachinePush
 
     /// <summary>本輪正式租戶與固定操作鍵，提供只讀對帳，不持有聯絡資料或 SDK 資源。</summary>
     private sealed record Operation(Guid Tenant, string Correlation, string BatchKey, int Index, PushRejectedReason Reason);
+
+    /// <summary>同一筆資料的正式條件刪除與權威批次鍵，只活在當次驗收，不持有租約。</summary>
+    private sealed record CleanupCandidate(DeleteRequest Request, string BatchKey);
 
     /// <summary>首筆發送前保存的固定組織及兩個事件。不保留手機、憑據或執行資源。</summary>
     private sealed record Intent(Guid Run, Guid Organization, string Product, string Channel, Operation Accepted, Operation Rejected);

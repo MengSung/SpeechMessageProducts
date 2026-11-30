@@ -3,7 +3,7 @@
 目的與定位：離線驗證 M1 c001 接上實際 F9 建單入口，並以獨立的 D365 租約確認正式資料。
 主要功能與流程：每案建立合成 F12 清冊、已啟用的測試租戶與會友、T01 配發、F8 角色指派及 F9 中繼資料。重用正式建單服務，先確認 F8 寫前證據與獨立讀回，再確認 F9 建單與獨立讀回。送卡案例以合成 F9 解析及 Gateway 驗證手機歸屬與寫前批次鍵。
 使用邊界與維護：替身沒有網路、秘密或共用狀態；同一案例序列處理 SDK 租約，所有檔案與合成資料僅在本案使用。診斷由單一測試 owner 排空，測試最後移除自己建立的清冊、收據及暫存目錄。
-驗證方式：核對兩種 Create 各一次、正式 ID 與租戶角色一致、確認後才前進、所有 SDK 租約關閉。注入外租戶角色、缺指派、舊授權、讀回歧異和未知提交，斷言停止或保留證據。送卡注入同租戶非原會友、缺收據、跨租戶讀回與傳輸結果不明，確認不產生錯誤接受證據、同輪不重送。另以合成 HTTP 與 SDK 核對 c001 機器預演正負案及批次重複。機器預演另驗跨程序重讀，注入缺收據、版本不符、跨輪及重複屬性，確保無部分清理候選。核准和手機送達另行實機驗收。
+驗證方式：核對兩種 Create 各一次、正式 ID 與租戶角色一致、確認後才前進、所有 SDK 租約關閉。注入外租戶角色、缺指派、舊授權、讀回歧異和未知提交，斷言停止或保留證據。送卡注入同租戶非原會友、缺收據、跨租戶讀回與傳輸結果不明，確認不產生錯誤接受證據、同輪不重送。另以合成 HTTP 與 SDK 核對 c001 機器預演正負案及批次重複。機器預演另驗跨程序重讀，注入缺收據、版本不符、跨輪及重複屬性，確保無部分清理候選。合成刪除另驗寫前收據、一次交易及獨立無殘留查詢；對不完整回應或殘留禁止同回合重送。核准和手機送達另行實機驗收。
 */
 using System;
 using System.Collections.Generic;
@@ -419,6 +419,42 @@ public sealed class M1ShepherdApprovalCreateTests
         Assert.Equal(0, test.Writes);
     }
 
+    /// <summary>先用原 Gateway 建兩個終態，再注入交易回應不全或殘留；只有兩筆均由獨立租約驗回才發確認收據。</summary>
+    [Theory]
+    [InlineData("complete")]
+    [InlineData("incomplete-response")]
+    [InlineData("replacement-by-batch")]
+    public async Task MachinePush_CleanupConfirmsAtomicDeleteOrStopsWithOriginalIntent(string scenario)
+    {
+        using var test = new FakeOrganization(scenario);
+        var transport = new CardTransport(hasRequestId: true);
+        var store = new CardGatewayStore(test.Tenant);
+        test.PushStore = store;
+        using (var observation = new BLinePushLiveObservation(transport, "synthetic-card-channel"))
+        using (var client = new HttpClient(observation, disposeHandler: false))
+        {
+            var gateway = new LinePushGateway("GoodShepherd2", store, new LinePushClient(client), store, store,
+                (error, _) => throw new InvalidOperationException("Unexpected synthetic push failure.", error));
+            _ = await test.RunMachinePushAsync(gateway, observation);
+        }
+
+        if (scenario == "complete")
+            test.DeleteMachineRecords();
+        else
+            Assert.Throws<InvalidDataException>(test.DeleteMachineRecords);
+
+        Assert.Single(Directory.GetFiles(test.Root, "*.machine-push-cleanup-intent.json"));
+        Assert.Equal(scenario == "complete" ? 1 : 0,
+            Directory.GetFiles(test.Root, "*.machine-push-cleanup-confirmed.json").Length);
+        Assert.Equal(scenario == "incomplete-response" ? 0 : scenario == "complete" ? 2 : 1, test.AbsenceReads);
+        var leases = test.Connections;
+        Assert.Throws<InvalidDataException>(test.DeleteMachineRecords);
+        Assert.Equal(leases, test.Connections);
+        Assert.Equal(1, test.CleanupTransactions);
+        Assert.Equal(test.Connections, test.Disposals);
+        Assert.Equal(1, transport.Calls);
+    }
+
     /// <summary>只回傳本案的合成會友身分，檢查解析端確實收到 T01 與固定測試手機。</summary>
     private sealed class CardResolver(Actor actor) : IApprovalActorResolver
     {
@@ -500,6 +536,18 @@ public sealed class M1ShepherdApprovalCreateTests
             new OrganizationDefinition("goodshepherd20", "test", "https://goodshepherd20.speechmessage.com.tw", "test"),
             org, this, CancellationToken.None);
 
+        /// <summary>只借本案已確認清冊、兩份發送證據與合成組織執行清理，沒有遠端寫入。</summary>
+        internal void DeleteMachineRecords() => M1ShepherdMachinePush.DeleteMachineRecords(Root, Root, run,
+            new OrganizationDefinition("goodshepherd20", "test", "https://goodshepherd20.speechmessage.com.tw", "test"),
+            org, this, CancellationToken.None);
+
+        /// <summary>只記本案清理交易的發送次數。</summary>
+        internal int CleanupTransactions { get; private set; }
+        /// <summary>只計交易後新租約的核對查詢。</summary>
+        internal int AbsenceReads { get; private set; }
+        private int transactionLease;
+        private readonly HashSet<Guid> cleaned = [];
+
         /// <summary>SDK 假資料由正式 F9 服務的 Create 候選取得主鍵。</summary>
         internal Guid ApprovalId => approval?.Id ?? Guid.Empty;
         /// <summary>每個呼叫必須是空閒時的新租約。</summary>
@@ -541,7 +589,7 @@ public sealed class M1ShepherdApprovalCreateTests
             return new OrganizationLease(this, () => Disposals++);
         }
 
-        /// <summary>僅回傳精確 F12／F9 組織身分及發布能力；無權寫入任何非 Create SDK 訊息。</summary>
+        /// <summary>只回傳核定組織身分、發布能力，以及本案明確攔截的兩筆原子清理交易。</summary>
         public OrganizationResponse Execute(OrganizationRequest request) => request switch
         {
             RetrieveCurrentOrganizationRequest => new RetrieveCurrentOrganizationResponse
@@ -554,8 +602,34 @@ public sealed class M1ShepherdApprovalCreateTests
             },
             RetrieveEntityRequest { LogicalName: "new_approval", RetrieveAsIfPublished: false } =>
                 new RetrieveEntityResponse { Results = { ["EntityMetadata"] = ApprovalMetadata() } },
+            ExecuteTransactionRequest transaction => ExecuteCleanup(transaction),
             _ => throw new NotSupportedException()
         };
+
+        /// <summary>驗兩份同輪正式版本與寫前落檔；合成交易只變更本案兩筆清理狀態，故障時可回不完整應答。</summary>
+        private ExecuteTransactionResponse ExecuteCleanup(ExecuteTransactionRequest transaction)
+        {
+            Assert.Equal(Connections - 1, Disposals);
+            transactionLease = Connections;
+            CleanupTransactions++;
+            Assert.True(transaction.ReturnResponses);
+            Assert.Equal(2, transaction.Requests.Count);
+            Assert.NotNull(PushStore);
+            var ordered = transaction.Requests.Select(request => Assert.IsType<DeleteRequest>(request)).ToArray();
+            Assert.Equal(PushStore.Claims.Select(claim => claim.RecordId), ordered.Select(item => item.Target.Id));
+            var intent = File.ReadAllText(Assert.Single(Directory.GetFiles(Root, "*.machine-push-cleanup-intent.json")));
+            foreach (var item in ordered)
+            {
+                Assert.Equal("new_sendrecord", item.Target.LogicalName);
+                Assert.Equal("2", item.Target.RowVersion);
+                Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, item.ConcurrencyBehavior);
+                Assert.Contains(item.Target.Id.ToString("D"), intent, StringComparison.Ordinal);
+            }
+            foreach (var item in ordered) Assert.True(cleaned.Add(item.Target.Id));
+            var responses = new OrganizationResponseCollection { new DeleteResponse() };
+            if (fault != "incomplete-response") responses.Add(new DeleteResponse());
+            return new ExecuteTransactionResponse { Results = { ["Responses"] = responses } };
+        }
 
         /// <summary>對照正式 lookup 鏈；只回傳本例所需的有限集合，黏錯租戶或 Channel 時故意偏離。</summary>
         public Entity Retrieve(string entityName, Guid id, ColumnSet columnSet)
@@ -670,6 +744,22 @@ public sealed class M1ShepherdApprovalCreateTests
             if (read.EntityName == "new_sendrecord" && PushStore is not null)
             {
                 Assert.Equal(2, read.TopCount);
+                if (read.Criteria.FilterOperator == LogicalOperator.Or)
+                {
+                    Assert.True(Connections > transactionLease && transactionLease > 0);
+                    Assert.Equal(Connections - 1, Disposals);
+                    var claim = PushStore.Claims[AbsenceReads++];
+                    Assert.Equal(2, read.Criteria.Conditions.Count);
+                    Assert.All(read.Criteria.Conditions, condition => Assert.Equal(ConditionOperator.Equal, condition.Operator));
+                    Assert.Contains(read.Criteria.Conditions, condition => condition.AttributeName == "new_sendrecordid" &&
+                        Assert.IsType<Guid>(Assert.Single(condition.Values)) == claim.RecordId);
+                    Assert.Contains(read.Criteria.Conditions, condition => condition.AttributeName == "new_batchkey" &&
+                        Assert.IsType<string>(Assert.Single(condition.Values)) == claim.Identity.BatchKey);
+                    Assert.Contains(claim.RecordId, cleaned);
+                    return fault == "replacement-by-batch"
+                        ? new EntityCollection([new Entity("new_sendrecord", Guid.NewGuid())])
+                        : new EntityCollection();
+                }
                 var filter = Assert.Single(read.Criteria.Conditions);
                 Assert.Equal("new_batchkey", filter.AttributeName);
                 var row = PushStore.Readback(Assert.IsType<string>(Assert.Single(filter.Values)));
