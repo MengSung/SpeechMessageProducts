@@ -7,8 +7,8 @@ T01／T02／GoodButler 是營運產品池；音訊科技好牧人僅登錄，不
 輸入與信任邊界：正式入口只讀 Deployment 認證與 Handoff 公開 Channel ID；不讀 Channel secret／token，不建立 LINE client。
 唯讀盤點只查已交接的公開鍵，一頁讀回固定狀態，不查 token 欄位，也不觸發租戶配發。
 離線案例只用區域合成 Entity 或注入合成 connector，不讀 User Secrets，不可用其成功宣稱 Live 通過。
-資料與生命週期：每輪 GUID／marker 與 account／申請／釋放候選 ID 必須在 repo 外固定 artifacts 先落清冊、Flush(true) 並關檔。
-清冊投影明列池與名額欄位，SDK 隱含主鍵必須完全等於 Entity.Id 才可省略重複欄；未知欄位拒絕寫入。
+資料與生命週期：每輪 GUID／marker 與 account／申請／釋放候選 ID 必須在 repo 外固定 evidence 先落清冊、Flush(true) 並關檔；首寫前重新讀取位元組計算 SHA-256 並原子落檔，失敗則不取得資料寫入所有權。
+清冊投影保留既有租戶及申請正式 ID，並明列池與名額欄位，SDK 隱含主鍵必須完全等於 Entity.Id 才可省略重複欄；未知欄位拒絕寫入。
 每檔上限 4 MiB，人工核銷前保留證據；marker／ID 只供故障復原，不進斷言輸出。
 本輪 owner 持有一條控制連線及最多二十條獨占 worker 連線、五分鐘內部期限；單次真 SDK 最多三十秒，已送工作全排空後才清理。
 清理按精確 ID／marker／旗標重驗，釋放後以 RowVersion 條件回復本輪名額時間與計數，完整核對 baseline，再逆序 Dispose 租約。
@@ -20,6 +20,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.ServiceModel;
 using System.Text;
 using System.Text.Json;
@@ -73,7 +74,7 @@ internal static partial class F3ChannelPoolLiveSupport
     /// <param name="inventoryOutput">非空只跑唯讀盤點並輸出狀態，不進入任何租戶寫入。</param>
     internal static async Task RunAsync(string organization, int count, Action<string>? inventoryOutput = null)
     {
-        var artifacts = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage", "artifacts", "f3-live");
+        var artifacts = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage", "evidence", "f3-live-acceptance");
         await using var diagnostics = new ExceptionDiagnostics(Path.Combine(artifacts, "Logs"),
             outputOptions: new ExceptionOutputOptions(writeExceptionLog: true, sendLine: false));
         // 測試工具沿用 FS 的明確 file-only 共用診斷，不建立 LINE client；真正例外先報告，再輸出安全 fault。
@@ -171,10 +172,17 @@ internal static partial class F3ChannelPoolLiveSupport
             Journal(ownershipJournal, new
             {
                 kind = "ownership-before-send", organization, organizationId, marker,
+                accounts = baseline.Accounts.Select(row => row.Id), requests = baseline.Requests.Select(row => row.Id),
                 owners = owners.Select(owner => new { owner.Id, owner.Code, owner.RequestId, owner.Correlation, owner.ReleaseId, owner.ReleaseCorrelation }),
                 baseline = baseline.Slots.Select(slot => new { slot.Id, slot.RowVersion, values = JournalFields(slot, SlotColumns) }),
                 channels = baseline.Channels.Select(channel => new { channel.Id, values = JournalFields(channel, ChannelColumns) })
             }, true);
+            // 首寫前要有可對帳的完整清冊。雜湊以已 flush 的檔案實際位元組計算，再由既有有界 writer 原子發布。
+            string baselineHash;
+            using (var persistedBaseline = File.OpenRead(ownershipJournal))
+                baselineHash = Convert.ToHexString(SHA256.HashData(persistedBaseline));
+            _ = SchemaFiles.WriteNew(artifacts, Path.GetFileNameWithoutExtension(ownershipJournal) + ".baseline-sha256.json",
+                new { Organization = organization, OrganizationId = organizationId, Sha256 = baselineHash });
             journal = ownershipJournal;
             phase = "accounts";
             foreach (var owner in owners)

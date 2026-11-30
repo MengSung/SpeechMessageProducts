@@ -4,7 +4,7 @@
 主要功能與流程：每案使用自己的 catalog、正式 schema 投影、記憶體資料庫及 repo 外 artifacts；替身只允許 account、
 名額申請單與有版本條件的名額回復，未知訊息與秘密欄位直接失敗。合成配發交易只是外部 D365 的替身，不是平台 Plugin 測試。
 故障與斷言：模擬查詢隱含主鍵，再注入錯主鍵、額外欄位、組織錯配、索引未就緒、步驟／Channel 漂移、落檔失敗及交易／清理故障；斷言零越界寫入、
-舊單鎖或新舊並存時在 Connect 前拒絕、唯讀摘要只出現固定狀態且發現重複鍵即拒絕、二十個正式不同名額、清冊已關閉讀取且完整、所有並行呼叫先排空、租戶／申請單／名額回到原基線與所有 lease 已釋放。
+舊單鎖或新舊並存時在 Connect 前拒絕、唯讀摘要只出現固定狀態且發現重複鍵即拒絕、二十個正式不同名額、首寫前清冊已關閉且涵蓋既有正式 ID，並可重新計算 SHA-256、所有並行呼叫先排空、租戶／申請單／名額回到原基線與所有 lease 已釋放。
 資源與隔離：Fixture 唯一擁有單案暫存目錄與合成連線計數，不讀 User Secrets、不建立 connector 的真網路實作、不連任何組織。
 替身 clone 每次回應，拒絕共用可變 Entity；所有執行緒由被測協調者 join，fixture Dispose 才精確刪除自己建立的暫存目錄。
 驗證邊界：分類固定 Offline／F3，命令仍須明確 Category!=Live3P；通過不能宣稱實機鎖、交易、schema 或 LINE 驗收完成。
@@ -14,6 +14,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -538,6 +539,20 @@ public sealed class F3ChannelPoolLiveSupportContractTests
             var text = File.ReadAllText(evidence[0]);
             Assert.Contains(id.ToString("D"), text, StringComparison.Ordinal);
             foreach (var line in text.Split("\r\n", StringSplitOptions.RemoveEmptyEntries)) { using var parsed = JsonDocument.Parse(line); }
+            if (!DurableOwnershipObserved)
+            {
+                using var first = JsonDocument.Parse(text[..text.IndexOf("\r\n", StringComparison.Ordinal)]);
+                var baseline = first.RootElement;
+                Assert.Equal("ownership-before-send", baseline.GetProperty("kind").GetString());
+                Assert.Equal(Rows.Where(row => row.LogicalName == "account").Select(row => row.Id).Order(),
+                    baseline.GetProperty("accounts").EnumerateArray().Select(row => row.GetGuid()).Order());
+                Assert.Equal(Rows.Where(row => row.LogicalName == "new_slotrequest").Select(row => row.Id).Order(),
+                    baseline.GetProperty("requests").EnumerateArray().Select(row => row.GetGuid()).Order());
+                var receipt = Path.ChangeExtension(evidence[0], ".baseline-sha256.json");
+                using var digest = JsonDocument.Parse(File.ReadAllText(receipt));
+                Assert.Equal(Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(evidence[0]))),
+                    digest.RootElement.GetProperty("sha256").GetString());
+            }
             DurableOwnershipObserved = true;
             WriteCount++;
         }
