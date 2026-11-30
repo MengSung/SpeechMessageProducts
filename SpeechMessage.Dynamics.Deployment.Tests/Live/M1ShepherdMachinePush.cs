@@ -1,9 +1,9 @@
 /*
 檔案整體說明
 目的與定位：M1 機器預演的好牧人 c001 推播正向與合成非會員負向驗收。
-主要功能與流程：同輪先核對 F12 已確認租戶、T01 與唯一測試會友，再保全兩次發送事件；透過共用 F5 Gateway，依獨立 HTTP 觀察與正式列建立清理候選。
-使用邊界與維護：呼叫端持測試資源鎖，以已核身的 T01 與固定測試組織組合依賴。輸出不保留 LINE 身分或內容；未知提交保留證據，禁止同輪重送。
-資源與隔離：每次使用唯讀獨占 SDK 租約查核，先釋放再進入其他發送；Gateway 與有界觀察器由呼叫端單輪持有和排空。
+主要功能與流程：同輪先核對 F12 已確認租戶、T01 與唯一測試會友，再保全兩次發送事件；透過共用 F5 Gateway，依獨立 HTTP 觀察與正式列建立清理候選。跨程序清理準備須重驗原意圖、兩份終態收據及當下資料版本，雙案確認後才回傳。
+使用邊界與維護：呼叫端持測試資源鎖，以已核身的 T01 與固定測試組織組合依賴。輸出不保留 LINE 身分或內容；未知提交保留證據，禁止同輪重送。清理準備只讀，不刪資料或呼叫 LINE。
+資源與隔離：收據各自有容量上限，單次讀完即關閉檔案；唯讀 SDK 租約於讀回後釋放，不與發送共用。呼叫端持有有界傳輸及取消期限，等 SDK 返回後才收回租約；Gateway 與觀察器由呼叫端單輪持有和排空。
 */
 using System;
 using System.Globalization;
@@ -11,6 +11,7 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Line.Messaging;
@@ -32,6 +33,15 @@ internal static class M1ShepherdMachinePush
     private const string TenantCode = "c001";
     private const string Product = F5PushLiveRecordProof.Product;
     private const string Channel = F5PushLiveRecordProof.Channel;
+    private const string IntentSuffix = ".machine-push-intent.json";
+    private const string AcceptedSuffix = ".machine-push-accepted.json";
+    private const string RejectedSuffix = ".machine-push-rejected.json";
+
+    /// <summary>只接受完整收據；像 HTTP 零次或 null 雜湊等有效預設值也必須有欄位。</summary>
+    private static readonly JsonSerializerOptions ReceiptJson = new(SchemaFiles.Json)
+    {
+        RespectRequiredConstructorParameters = true
+    };
 
     /// <summary>合成外部會友只用於預期拒絕的固定案例，須先確認 c001 內沒有此身分。</summary>
     private const string SyntheticNonMember = "U00000000000000000000000000000000";
@@ -49,16 +59,15 @@ internal static class M1ShepherdMachinePush
         ArgumentNullException.ThrowIfNull(gateway);
         ArgumentNullException.ThrowIfNull(observation);
         ct.ThrowIfCancellationRequested();
-        if (target is not { Name: OrganizationName, Kind: "test", Host: "https://goodshepherd20.speechmessage.com.tw" } ||
-            organization == Guid.Empty || run == Guid.Empty || !Path.IsPathFullyQualified(evidenceRoot) ||
-            !Path.IsPathFullyQualified(tenantRoot) || phone is not { Length: 33 } || phone[0] != 'U' ||
+        RequireScope(evidenceRoot, tenantRoot, run, target, organization);
+        if (phone is not { Length: 33 } || phone[0] != 'U' ||
             !phone.Skip(1).All(char.IsAsciiHexDigitLower) || phone == SyntheticNonMember)
             throw Rejected();
 
         var token = run.ToString("N");
-        var intent = token + ".machine-push-intent.json";
-        var acceptedReceipt = token + ".machine-push-accepted.json";
-        var rejectedReceipt = token + ".machine-push-rejected.json";
+        var intent = token + IntentSuffix;
+        var acceptedReceipt = token + AcceptedSuffix;
+        var rejectedReceipt = token + RejectedSuffix;
         foreach (var name in new[] { intent, acceptedReceipt, rejectedReceipt })
         {
             var path = Path.Combine(evidenceRoot, name);
@@ -67,11 +76,9 @@ internal static class M1ShepherdMachinePush
         }
         if (observation.Snapshot.Attempts != 0) throw Rejected();
 
-        SchemaDeploymentCli.EnsureNoLinks(Path.Combine(tenantRoot, "test-tenants"));
-        var manifest = TestTenantManifest.Load(tenantRoot, OrganizationName, TenantCode);
+        var manifest = ReadManifest(tenantRoot);
         var contacts = manifest.Records.Where(row => row.EntityLogicalName == "contact").Take(2).ToArray();
-        if (manifest.Product != Product || manifest.CreationOutcome != TestTenantCreationOutcome.Confirmed || contacts.Length != 1)
-            throw Rejected();
+        if (contacts.Length != 1) throw Rejected();
 
         using (var lease = OpenVerified(connector, target, organization, ct))
             VerifyRecipients(new ReadOnlyOrganizationService(lease.Service), manifest.TenantId, contacts[0].Id, phone, tenantRoot, ct);
@@ -79,7 +86,7 @@ internal static class M1ShepherdMachinePush
         var accepted = MakeOperation(token, manifest.TenantId, PushRejectedReason.None);
         var rejected = MakeOperation(token, manifest.TenantId, PushRejectedReason.ForeignRecipient);
         ct.ThrowIfCancellationRequested();
-        _ = SchemaFiles.WriteNew(evidenceRoot, intent, new { Run = run, Organization = organization, Product, Channel, Accepted = accepted, Rejected = rejected });
+        _ = SchemaFiles.WriteNew(evidenceRoot, intent, new Intent(run, organization, Product, Channel, accepted, rejected));
 
         var scope = new PushScope(Product, Channel, manifest.TenantId, "", null);
         var acceptedDelete = await SendAndReadAsync(accepted, phone, acceptedReceipt, Guid.Empty).ConfigureAwait(false);
@@ -114,12 +121,98 @@ internal static class M1ShepherdMachinePush
             using var readDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
             using var readLease = OpenVerified(connector, target, organization, readDeadline.Token);
             var delete = ReadBatch(new ReadOnlyOrganizationService(readLease.Service), operation, record, readDeadline.Token);
-            _ = SchemaFiles.WriteNew(evidenceRoot, receipt, new
-            {
-                Run = run, Organization = organization, Product, Channel, Operation = operation,
-                Record = record, delete.Target.RowVersion, HttpAttempts = attempts, RequestIdSha256 = requestHash
-            });
+            _ = SchemaFiles.WriteNew(evidenceRoot, receipt, new Receipt(run, organization, Product, Channel, operation,
+                record, delete.Target.RowVersion, attempts, requestHash));
             return delete;
+        }
+    }
+
+    /// <summary>
+    /// 從操作開始前的意圖及兩份終態收據重建原回合候選。全套收據先恢復至已確認的 F12 租戶範圍，
+    /// 再借獨占唯讀租約校驗當下正式列。呼叫端持有測試資源鎖及有界 SDK 傳輸期限。
+    /// 任一步驟異常不回傳部分候選，也不執行刪除或重新發送。
+    /// </summary>
+    internal static DeleteRequest[] PrepareCleanup(string evidenceRoot, string tenantRoot, Guid run,
+        OrganizationDefinition target, Guid organization, IOrganizationConnector connector, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(connector);
+        ct.ThrowIfCancellationRequested();
+        RequireScope(evidenceRoot, tenantRoot, run, target, organization);
+        var manifest = ReadManifest(tenantRoot);
+        var token = run.ToString("N");
+        var accepted = MakeOperation(token, manifest.TenantId, PushRejectedReason.None);
+        var rejected = MakeOperation(token, manifest.TenantId, PushRejectedReason.ForeignRecipient);
+        var intent = ReadEvidence<Intent>(evidenceRoot, token + IntentSuffix);
+        if (!InScope(intent.Run, intent.Organization, intent.Product, intent.Channel) ||
+            intent.Accepted != accepted || intent.Rejected != rejected)
+            throw Rejected();
+
+        var sent = ReadEvidence<Receipt>(evidenceRoot, token + AcceptedSuffix);
+        var refused = ReadEvidence<Receipt>(evidenceRoot, token + RejectedSuffix);
+        if (!MatchesReceipt(sent, accepted, 1) || !MatchesReceipt(refused, rejected, 0) ||
+            sent.Record == refused.Record ||
+            sent.RequestIdSha256 is not { Length: 64 } hash || !hash.All(char.IsAsciiHexDigitUpper) ||
+            refused.RequestIdSha256 is not null)
+            throw Rejected();
+
+        using var lease = OpenVerified(connector, target, organization, ct);
+        var service = new ReadOnlyOrganizationService(lease.Service);
+        var sentDelete = ReadOriginal(sent, accepted);
+        var refusedDelete = ReadOriginal(refused, rejected);
+        ct.ThrowIfCancellationRequested();
+        return [sentDelete, refusedDelete];
+
+        bool InScope(Guid receiptRun, Guid receiptOrg, string receiptProduct, string receiptChannel) =>
+            receiptRun == run && receiptOrg == organization && receiptProduct == Product && receiptChannel == Channel;
+
+        bool MatchesReceipt(Receipt receipt, Operation operation, int attempts) =>
+            InScope(receipt.Run, receipt.Organization, receipt.Product, receipt.Channel) &&
+            receipt.Operation == operation && receipt.Record != Guid.Empty && receipt.HttpAttempts == attempts &&
+            IsRowVersion(receipt.RowVersion);
+
+        DeleteRequest ReadOriginal(Receipt receipt, Operation operation)
+        {
+            var candidate = ReadBatch(service, operation, receipt.Record, ct);
+            if (candidate.Target.RowVersion != receipt.RowVersion) throw Rejected();
+            return candidate;
+        }
+    }
+
+    /// <summary>兩個入口只接受核定測試端點、組織主鍵、非空回合及正式絕對目錄。</summary>
+    private static void RequireScope(string evidenceRoot, string tenantRoot, Guid run, OrganizationDefinition target, Guid organization)
+    {
+        if (target is not { Name: OrganizationName, Kind: "test", Host: "https://goodshepherd20.speechmessage.com.tw" } ||
+            organization == Guid.Empty || run == Guid.Empty || !Path.IsPathFullyQualified(evidenceRoot) ||
+            !Path.IsPathFullyQualified(tenantRoot))
+            throw Rejected();
+    }
+
+    /// <summary>讀取固定 c001 的 F12 清冊，直到確證建立才可當作本輪的正式租戶來源。</summary>
+    private static TestTenantManifest ReadManifest(string tenantRoot)
+    {
+        SchemaDeploymentCli.EnsureNoLinks(Path.Combine(tenantRoot, "test-tenants"));
+        var manifest = TestTenantManifest.Load(tenantRoot, OrganizationName, TenantCode);
+        if (manifest.Product != Product || manifest.CreationOutcome != TestTenantCreationOutcome.Confirmed)
+            throw Rejected();
+        return manifest;
+    }
+
+    /// <summary>從核定目錄讀取單一完整收據，拒絕連結、遺失、重複欄位與超限。離開即釋放檔案。</summary>
+    private static T ReadEvidence<T>(string root, string fileName) where T : class
+    {
+        var path = Path.Combine(root, fileName);
+        SchemaDeploymentCli.EnsureNoLinks(path);
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (stream.Length is <= 0 or > 4096) throw Rejected();
+            using var document = JsonDocument.Parse(stream,
+                new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false });
+            return document.RootElement.Deserialize<T>(ReceiptJson) ?? throw Rejected();
+        }
+        catch (Exception failure) when (failure is FileNotFoundException or DirectoryNotFoundException or JsonException)
+        {
+            throw new InvalidDataException("M1 machine push evidence could not be read.", failure);
         }
     }
 
@@ -209,16 +302,20 @@ internal static class M1ShepherdMachinePush
             !Choice(row, "new_category", (int)MessageCategory.Transactional) ||
             !Choice(row, "new_result", (int)outcome) || !Matches(row, "new_attempts", accepted ? 1 : 0) ||
             !Equals(row.Attributes.TryGetValue("new_errorcode", out var error) ? error : null, accepted ? null : operation.Reason.ToString()) ||
-            row.RowVersion is not { Length: >= 1 and <= 20 } version || version[0] == '0' ||
-            !ulong.TryParse(version, NumberStyles.None, CultureInfo.InvariantCulture, out var serial) || serial == 0)
+            !IsRowVersion(row.RowVersion))
             throw Rejected();
 
         return new DeleteRequest
         {
-            Target = new EntityReference(F5PushLiveRecordProof.EntityName, record) { RowVersion = version },
+            Target = new EntityReference(F5PushLiveRecordProof.EntityName, record) { RowVersion = row.RowVersion },
             ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
         };
     }
+
+    /// <summary>僅接受正式正整數版本；保留原字串做 CAS，拒絕補零或缺值。</summary>
+    private static bool IsRowVersion(string? version) =>
+        version is { Length: >= 1 and <= 20 } && version[0] != '0' &&
+        ulong.TryParse(version, NumberStyles.None, CultureInfo.InvariantCulture, out var serial) && serial != 0;
 
     /// <summary>欄位須實際存在並全等，拒絕把未投影的整數當成功。</summary>
     private static bool Matches<T>(Entity row, string field, T expected) =>
@@ -237,4 +334,11 @@ internal static class M1ShepherdMachinePush
 
     /// <summary>本輪正式租戶與固定操作鍵，提供只讀對帳，不持有聯絡資料或 SDK 資源。</summary>
     private sealed record Operation(Guid Tenant, string Correlation, string BatchKey, int Index, PushRejectedReason Reason);
+
+    /// <summary>首筆發送前保存的固定組織及兩個事件。不保留手機、憑據或執行資源。</summary>
+    private sealed record Intent(Guid Run, Guid Organization, string Product, string Channel, Operation Accepted, Operation Rejected);
+
+    /// <summary>單筆已獨立讀回的終態；HTTP 原收據不落檔，拒絕案只保留零嘗試與空雜湊。</summary>
+    private sealed record Receipt(Guid Run, Guid Organization, string Product, string Channel, Operation Operation,
+        Guid Record, string RowVersion, int HttpAttempts, string? RequestIdSha256);
 }

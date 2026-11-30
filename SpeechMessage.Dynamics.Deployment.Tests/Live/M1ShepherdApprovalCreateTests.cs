@@ -3,7 +3,7 @@
 目的與定位：離線驗證 M1 c001 接上實際 F9 建單入口，並以獨立的 D365 租約確認正式資料。
 主要功能與流程：每案建立合成 F12 清冊、已啟用的測試租戶與會友、T01 配發、F8 角色指派及 F9 中繼資料。重用正式建單服務，先確認 F8 寫前證據與獨立讀回，再確認 F9 建單與獨立讀回。送卡案例以合成 F9 解析及 Gateway 驗證手機歸屬與寫前批次鍵。
 使用邊界與維護：替身沒有網路、秘密或共用狀態；同一案例序列處理 SDK 租約，所有檔案與合成資料僅在本案使用。診斷由單一測試 owner 排空，測試最後移除自己建立的清冊、收據及暫存目錄。
-驗證方式：核對兩種 Create 各一次、正式 ID 與租戶角色一致、確認後才前進、所有 SDK 租約關閉。注入外租戶角色、缺指派、舊授權、讀回歧異和未知提交，斷言停止或保留證據。送卡注入同租戶非原會友、缺收據、跨租戶讀回與傳輸結果不明，確認不產生錯誤接受證據、同輪不重送。另以合成 HTTP 與 SDK 核對 c001 機器預演正負案及批次重複。核准和手機送達另行實機驗收。
+驗證方式：核對兩種 Create 各一次、正式 ID 與租戶角色一致、確認後才前進、所有 SDK 租約關閉。注入外租戶角色、缺指派、舊授權、讀回歧異和未知提交，斷言停止或保留證據。送卡注入同租戶非原會友、缺收據、跨租戶讀回與傳輸結果不明，確認不產生錯誤接受證據、同輪不重送。另以合成 HTTP 與 SDK 核對 c001 機器預演正負案及批次重複。機器預演另驗跨程序重讀，注入缺收據、版本不符、跨輪及重複屬性，確保無部分清理候選。核准和手機送達另行實機驗收。
 */
 using System;
 using System.Collections.Generic;
@@ -13,6 +13,7 @@ using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using Line.Messaging;
@@ -213,6 +214,9 @@ public sealed class M1ShepherdApprovalCreateTests
         /// <summary>只給本案例的正式批次主鍵，供接受檔核對。</summary>
         internal Guid Record { get; } = Guid.NewGuid();
 
+        /// <summary>僅供本案模擬發送後的競爭更新。後續精確快照必須對照原證據版本。</summary>
+        internal string ReadbackVersion { get; set; } = "2";
+
         private readonly Dictionary<Guid, SendBatchCompletion> completed = [];
 
         /// <summary>實際 Gateway 傳給單一測試 store 的正式批次，依原順序保存至測試結束。</summary>
@@ -271,7 +275,7 @@ public sealed class M1ShepherdApprovalCreateTests
             var terminal = completed[claim.RecordId];
             return new Entity("new_sendrecord", claim.RecordId)
             {
-                RowVersion = "2",
+                RowVersion = ReadbackVersion,
                 ["new_sendrecordid"] = claim.RecordId,
                 ["new_tenant"] = new EntityReference("account", identity.TenantId),
                 ["new_product"] = identity.Product,
@@ -353,6 +357,68 @@ public sealed class M1ShepherdApprovalCreateTests
         Assert.Equal(test.Connections, test.Disposals);
     }
 
+    /// <summary>丟棄第一次發送的記憶體候選，再從本輪兩份收據及新的唯讀租約重建清理候選。</summary>
+    [Theory]
+    [InlineData("complete")]
+    [InlineData("missing-rejection")]
+    [InlineData("different-run")]
+    [InlineData("repeated-property")]
+    [InlineData("version-changed")]
+    public async Task MachinePush_CleanupPreparationRequiresTwoOriginalReceiptsAndFreshRows(string scenario)
+    {
+        using var test = new FakeOrganization();
+        var store = new CardGatewayStore(test.Tenant);
+        test.PushStore = store;
+        var transport = new CardTransport(hasRequestId: true);
+        using (var observation = new BLinePushLiveObservation(transport, "synthetic-card-channel"))
+        using (var client = new HttpClient(observation, disposeHandler: false))
+        {
+            var gateway = new LinePushGateway("GoodShepherd2", store, new LinePushClient(client), store, store,
+                (error, _) => throw new InvalidOperationException("Unexpected synthetic push failure.", error));
+            _ = await test.RunMachinePushAsync(gateway, observation);
+        }
+
+        var rejection = Assert.Single(Directory.GetFiles(test.Root, "*.machine-push-rejected.json"));
+        switch (scenario)
+        {
+            case "missing-rejection":
+                File.Delete(rejection);
+                break;
+            case "different-run":
+                var document = JsonNode.Parse(File.ReadAllText(rejection))!.AsObject();
+                document["run"] = Guid.NewGuid();
+                File.WriteAllText(rejection, document.ToJsonString());
+                break;
+            case "repeated-property":
+                var body = File.ReadAllText(rejection).TrimEnd();
+                File.WriteAllText(rejection, body[..^1] + ",\"httpAttempts\":0}");
+                break;
+            case "version-changed":
+                store.ReadbackVersion = "3";
+                break;
+        }
+
+        if (scenario == "complete")
+        {
+            var deletes = test.PrepareMachineCleanup();
+            Assert.Equal(store.Claims.Select(claim => claim.RecordId), deletes.Select(delete => delete.Target.Id));
+            Assert.All(deletes, delete =>
+            {
+                Assert.Equal("2", delete.Target.RowVersion);
+                Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, delete.ConcurrencyBehavior);
+            });
+        }
+        else
+        {
+            Assert.Throws<InvalidDataException>(() => test.PrepareMachineCleanup());
+        }
+
+        Assert.Equal(scenario is "complete" or "version-changed" ? 4 : 3, test.Connections);
+        Assert.Equal(test.Connections, test.Disposals);
+        Assert.Equal(1, transport.Calls);
+        Assert.Equal(0, test.Writes);
+    }
+
     /// <summary>只回傳本案的合成會友身分，檢查解析端確實收到 T01 與固定測試手機。</summary>
     private sealed class CardResolver(Actor actor) : IApprovalActorResolver
     {
@@ -428,6 +494,11 @@ public sealed class M1ShepherdApprovalCreateTests
             M1ShepherdMachinePush.RunAsync(Root, Root, run,
                 new OrganizationDefinition("goodshepherd20", "test", "https://goodshepherd20.speechmessage.com.tw", "test"),
                 org, UncertainCardDelivery.Phone, this, gateway, observation, CancellationToken.None);
+
+        /// <summary>只從 F12 清冊和持久收據核對本案的候選，重開唯讀租約且不借用發送 owner。</summary>
+        internal DeleteRequest[] PrepareMachineCleanup() => M1ShepherdMachinePush.PrepareCleanup(Root, Root, run,
+            new OrganizationDefinition("goodshepherd20", "test", "https://goodshepherd20.speechmessage.com.tw", "test"),
+            org, this, CancellationToken.None);
 
         /// <summary>SDK 假資料由正式 F9 服務的 Create 候選取得主鍵。</summary>
         internal Guid ApprovalId => approval?.Id ?? Guid.Empty;
