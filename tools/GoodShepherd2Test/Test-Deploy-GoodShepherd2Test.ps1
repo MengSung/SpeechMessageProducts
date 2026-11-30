@@ -13,6 +13,7 @@
 提交生命週期案例直接執行部署切換與失敗回復片段，讓合成IIS物件在Commit後拒絕再次修改，
 涵蓋既有站台回復、未提交首次安裝候選不得落盤、既有集區AutoStart與啟動故障排空；
 保護切換及回復都先釋放舊快照、重新核驗目標再啟動，不冒稱設定或原狀已恢復。
+另以只接受原生字串的 IIS 邊界替身注入 0x80020005，驗證以 Join-Path 產生的 APPDATA 能原值通過；不存取 IIS。
 ACL操作只用無磁碟副作用的替身，F7目錄初始化由替身驗證專用集區邊界；真實ACL另由Test-PublicAssetsDeployment保護。
 測試owner在finally釋放全部合成管理器，不把IIS替身當成VM權限驗收。
 冷啟動案例直接執行遠端Liveness片段，以28／000後200重現首次要求中斷、服務稍後啟動；
@@ -693,6 +694,46 @@ $cases = [ordered]@{
         Assert-Condition ($variables.Count -eq 2)
         Assert-Condition (($variables | Where-Object { $_.name -ceq 'CrmConnection__Username' }).value -ceq 'old-service')
         Assert-Condition (($variables | Where-Object { $_.name -ceq 'Unrelated' }).value -ceq 'unchanged')
+    }
+    PoolEnvironment_WindowsAutomationValueCrossesNativeStringBoundary = {
+        # 以原始部署路徑產生被 PowerShell 包裝的字串；替身對 PSObject 注入實機相同的 0x80020005。
+        # 只驗傳入的型別及確切值。替身不呼叫 IIS 或檔案系統，唯一集合在當案 finally 清除。
+        if ($null -eq ('Gs2StrictNativeEnvironmentTestElement' -as [type])) {
+            $references = @([Management.Automation.PSObject].Assembly.Location)
+            if ($PSVersionTable.PSEdition -eq 'Core') {
+                $references += @('System.Runtime', 'System.Runtime.InteropServices')
+            }
+            $fixture = [string]::Join([Environment]::NewLine, @(
+                'using System;',
+                'using System.Management.Automation;',
+                'using System.Runtime.InteropServices;',
+                'public sealed class Gs2StrictNativeEnvironmentTestElement {',
+                '    private object name;',
+                '    private object value;',
+                '    public object this[string key] {',
+                '        get { return key == "name" ? name : value; }',
+                '        set {',
+                '            if (key == "name") { name = value; return; }',
+                '            if (!(value is string)) throw new COMException("Synthetic IIS type mismatch.", unchecked((int)0x80020005));',
+                '            this.value = value;',
+                '        }',
+                '    }',
+                '}'
+            ))
+            Add-Type -TypeDefinition $fixture -ReferencedAssemblies $references -ErrorAction Stop
+        }
+        $values = @{ APPDATA=(Join-Path 'C:\SyntheticFixture' 'profile') }
+        $variables = [Collections.ArrayList]::new()
+        Add-Member -InputObject $variables -MemberType ScriptMethod -Name CreateElement -Value {
+            param($kind)
+            return [Gs2StrictNativeEnvironmentTestElement]::new()
+        }
+        try {
+            Set-Gs2CrmEnvironment $variables $values -Names @('APPDATA')
+            Assert-Condition ($variables.Count -eq 1)
+            Assert-Condition ($variables[0]['name'] -ceq 'APPDATA' -and $variables[0]['value'] -ceq 'C:\SyntheticFixture\profile')
+        }
+        finally { $values.Clear(); $variables.Clear() }
     }
     ChannelTokenKey_ExactTestOrganizationAndCanonicalOnly = {
         foreach ($name in @('Assert-Gs2ChannelTokenKey', 'Get-Gs2ChannelTokenKey')) {

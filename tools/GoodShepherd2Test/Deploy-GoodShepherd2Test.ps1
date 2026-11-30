@@ -29,7 +29,7 @@ TLS、連線錯誤與非200立即拒絕，永不忽略憑證或把逾時當成�
 的完整HTTPS服務網址；本檔不呼叫CRM、SQL、LINE或就緒端點，也不讀憑證私鑰。
 CRM帳密與選用的測試Channel金鑰只在Apply後從固定部署User Secrets讀取，透過現有Negotiate加密遠端Session
 傳到VM，再交給位於非公開版本目錄的.NET Development User Secrets。IIS只保存APPDATA指標並移除
-會覆蓋JSON的舊集區鍵，另拒絕同名機器或IIS預設覆寫。私有JSON為明文，僅管理員、SYSTEM與
+會覆蓋JSON的舊集區鍵，另拒絕同名機器或IIS預設覆寫。IIS 原生環境變數只接收已驗型別的純字串。私有JSON為明文，僅管理員、SYSTEM與
 本站確切的虛擬集區可讀；該集區不可寫。指標與私有檔案均讀回相符後才能啟動。新值不進
 publish、web.config、套件、IIS宿主設定、操作紀錄或輸出。管理員專用的IIS回復快照可能含
 原有環境值，須以秘密資料管理，不能納入一般部署收據或發送。
@@ -328,7 +328,11 @@ function Set-Gs2CrmEnvironment {
         if ($Values.ContainsKey($name)) {
             $element = $Variables.CreateElement('add')
             $element['name'] = $name
-            $element['value'] = $Values[$name]
+            # Join-Path 經 PowerShell 管線可留下 PSObject；原生 IIS 的 VARIANT 輸入只接受實際字串。
+            # 驗型別後明確解除包裝，不能把非字串、$null 或任意物件隱式改寫為新的池設定值。
+            $value = $Values[$name]
+            if ($value -isnot [string]) { throw 'GS2_CRM_ENVIRONMENT_VALUE_INVALID' }
+            $element['value'] = [string]$value
             $Variables.Add($element) | Out-Null
         }
     }
