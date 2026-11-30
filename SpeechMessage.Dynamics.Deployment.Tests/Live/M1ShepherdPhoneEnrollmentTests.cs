@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：離線驗證 M1 第二支手機從測試乙教會的已兌換邀請取得發送範圍。
-主要功能與流程：合成兩份 F12 清冊、當輪邀請、角色、會員與固定 T01 配發。只呼叫真唯讀預檢，模擬重複列、未兌換或舊邀請、跨租戶會員與缺指派。
+主要功能與流程：合成兩份 F12 清冊、當輪邀請、角色、會員與固定 T01 配發。沿用真 F12 簽發與唯讀預檢，模擬重複列、未兌換或舊邀請、跨租戶會員與缺指派。
 使用邊界與維護：只有同輪已使用的精確邀請與兩筆原權威會員能交付短暫發送範圍。不得輸出 LINE 身分，不執行遠端資料異動、HTTP 或手機驗收。
 收據驗證：以 F12 傳回的邀請正式主鍵模擬寫前封存；測試證明只保存正式鍵與時間，並拒絕錯輪、舊邀請、錯角色及先用後存。兩階段分別取得租約，讀回後才提供手機範圍。
 資源與隔離：每案持有獨立短命租約及 Temp 清冊，故障與完成都核對租約釋放；所有資料由案例本身清除，無共用可變集合或背景工作。
@@ -114,6 +114,37 @@ public sealed class M1ShepherdPhoneEnrollmentTests
         Assert.Equal(fake.Leases, fake.Disposals);
     }
 
+    /// <summary>真 F12 簽發經合成 SDK 寫入一次，與後續唯讀取回的同一正式主鍵一致。失敗仍保留原主鍵，不重送。</summary>
+    [Theory]
+    [InlineData("issued-complete", 1, 3)]
+    [InlineData("issued-read-refused", 1, 2)]
+    [InlineData("issued-existing", 0, 0)]
+    public void Issue_UsesF12AndRetainsExactIdentity(string fault, int writes, int files)
+    {
+        using var fake = new PhoneOrganization(fault);
+        if (fault == "issued-complete")
+        {
+            var issued = fake.Issue();
+            Assert.Equal(fake.IssuedId, issued.InviteId);
+            Assert.Equal("2012804957", issued.ChannelKey);
+            Assert.False(string.IsNullOrWhiteSpace(issued.Token));
+            fake.CheckPrivateValueAbsent(issued.Token);
+        }
+        else
+            Assert.Throws<InvalidDataException>(() => fake.Issue());
+
+        Assert.Equal(writes, fake.InviteCreates);
+        Assert.Equal(files, fake.ReceiptCount);
+        if (writes > 0)
+        {
+            var acquired = fake.Leases;
+            Assert.ThrowsAny<IOException>(() => fake.Issue());
+            Assert.Equal(acquired, fake.Leases);
+            Assert.Equal(1, fake.InviteCreates);
+        }
+        Assert.Equal(fake.Leases, fake.Disposals);
+    }
+
     /// <summary>單一案例的已知組織與 F12 表格。不實際發送、登入或執行 SQL，僅以固定故障名稱投影不同查詢結果。</summary>
     private sealed class PhoneOrganization : IOrganizationConnector, IOrganizationService, IDisposable
     {
@@ -137,6 +168,14 @@ public sealed class M1ShepherdPhoneEnrollmentTests
         private readonly string fault;
         private bool consumed;
         private bool movedExpiry;
+        private DateTime? issuedExpiry;
+        private bool IssuesInvite => fault.StartsWith("issued-", StringComparison.Ordinal);
+
+        /// <summary>正式 SDK 建立的合成主鍵，與唯讀收據使用同一值。</summary>
+        internal Guid IssuedId => invite;
+
+        /// <summary>實際進入本替身 F12 Create 的次數，用來拒絕重入。</summary>
+        internal int InviteCreates { get; private set; }
 
         /// <summary>兩份不同清冊的正式測試主鍵，驗證不得合併或交換。</summary>
         internal Guid First { get; } = Guid.NewGuid();
@@ -174,6 +213,22 @@ public sealed class M1ShepherdPhoneEnrollmentTests
         internal string Capture() => M1ShepherdPhoneEnrollment.CaptureIssuedInvite(directory.FullName, directory.FullName,
             new OrganizationDefinition("goodshepherd20", "test", "https://goodshepherd20.speechmessage.com.tw", "test"),
             run, organization, invite, opened, opened.AddMinutes(1), this, CancellationToken.None);
+
+        /// <summary>借用推進到秒的合成 UTC，模擬 SDK 建立與讀回之間經過一秒。</summary>
+        internal TestInviteResult Issue() => M1ShepherdPhoneInvite.Issue(directory.FullName, directory.FullName,
+            new OrganizationDefinition("goodshepherd20", "test", "https://goodshepherd20.speechmessage.com.tw", "test"),
+            run, organization, this, new IssueClock(this), CancellationToken.None);
+
+        /// <summary>已發布的每份測試證據只允許正式鍵及時間，不得含合成私密值。</summary>
+        internal void CheckPrivateValueAbsent(string value) =>
+            Assert.All(directory.EnumerateFiles(), file => Assert.DoesNotContain(value, File.ReadAllText(file.FullName), StringComparison.Ordinal));
+
+        /// <summary>沒有 timer 或背景工作，時刻只由本案例是否完成同步 SDK Create 決定。</summary>
+        private sealed class IssueClock(PhoneOrganization owner) : TimeProvider
+        {
+            /// <summary>建立完成後將時間前進一秒，對應合成 Dataverse 記錄的 createdon。</summary>
+            public override DateTimeOffset GetUtcNow() => owner.opened.AddSeconds(owner.InviteCreates == 0 ? 5 : 6);
+        }
 
         /// <summary>跨程序階段重新從本案收據核對，不依賴 Capture 的可變狀態。</summary>
         internal M1ShepherdPhoneEnrollment.Scope VerifyReceipt(Guid? overrideRun = null) =>
@@ -224,20 +279,24 @@ public sealed class M1ShepherdPhoneEnrollmentTests
                 "new_channelslot" when id == slotOne || id == slotTwo => new Entity(entityName, id)
                 {
                     ["new_tenant"] = new EntityReference("account", id == slotOne ? First : Second),
-                    ["new_channel"] = new EntityReference("new_linechannel", channel)
+                    ["new_channel"] = new EntityReference("new_linechannel", channel),
+                    ["new_slotstatus"] = new OptionSetValue(100000001), ["statecode"] = new OptionSetValue(0)
                 },
                 "new_linechannel" when id == channel => new Entity(entityName, id)
                 {
-                    ["new_product"] = "GoodShepherd2", ["new_channelid"] = "2012804957"
+                    ["new_product"] = "GoodShepherd2", ["new_channelid"] = "2012804957",
+                    ["new_channeltype"] = new OptionSetValue(100000001),
+                    ["new_channelstatus"] = new OptionSetValue(100000001), ["statecode"] = new OptionSetValue(0)
                 },
                 "new_testinvite" when id == invite => new Entity(entityName, id)
                 {
                     ["new_testinviteid"] = id, ["new_tenant"] = new EntityReference("account", Second),
                     ["new_role"] = new EntityReference("new_role", fault == "wrong-role" ? Guid.NewGuid() : role),
-                    ["createdon"] = opened.AddMinutes(fault == "old-invite" ? -10 : 1).UtcDateTime,
-                    ["new_usedon"] = fault == "unused-invite" || (fault == "fresh-capture" && !consumed)
+                    ["createdon"] = IssuesInvite ? opened.AddSeconds(6).UtcDateTime :
+                        opened.AddMinutes(fault == "old-invite" ? -10 : 1).UtcDateTime,
+                    ["new_usedon"] = fault == "unused-invite" || (fault == "fresh-capture" && !consumed) || fault == "issued-complete"
                         ? null : opened.AddMinutes(2).UtcDateTime,
-                    ["new_expireson"] = opened.AddMinutes(movedExpiry ? 26 : 25).UtcDateTime
+                    ["new_expireson"] = issuedExpiry ?? opened.AddMinutes(movedExpiry ? 26 : 25).UtcDateTime
                 },
                 "new_role" when id == role => new Entity(entityName, id)
                 {
@@ -252,8 +311,21 @@ public sealed class M1ShepherdPhoneEnrollmentTests
         public EntityCollection RetrieveMultiple(QueryBase query)
         {
             var read = Assert.IsType<QueryExpression>(query);
+            if (IssuesInvite && read.EntityName == "new_testinvite")
+            {
+                Assert.Equal(1, read.TopCount);
+                Assert.Contains(read.Criteria.Conditions, c => c.AttributeName == "new_tenant" &&
+                    c.Operator == ConditionOperator.Equal && Assert.IsType<Guid>(Assert.Single(c.Values)) == Second);
+                Assert.Contains(read.Criteria.Conditions, c => c.AttributeName == "new_usedon" && c.Operator == ConditionOperator.Null);
+                Assert.Contains(read.Criteria.Conditions, c => c.AttributeName == "new_expireson" && c.Operator == ConditionOperator.GreaterThan);
+                return fault == "issued-existing" ? new EntityCollection([new Entity("new_testinvite", Guid.NewGuid())]) : new EntityCollection();
+            }
             Assert.Equal(2, read.TopCount);
             Assert.False(read.ColumnSet.AllColumns);
+            if (IssuesInvite && read.EntityName == "new_role")
+                return new EntityCollection([Retrieve("new_role", role, read.ColumnSet)]);
+            if (IssuesInvite && read.EntityName == "new_channelslot")
+                return new EntityCollection([Retrieve("new_channelslot", slotTwo, read.ColumnSet)]);
             if (read.EntityName == "new_roleassignment")
             {
                 Assert.Equal(2, read.Criteria.Conditions.Count);
@@ -283,8 +355,18 @@ public sealed class M1ShepherdPhoneEnrollmentTests
             return new EntityCollection(parent == Second && fault == "duplicate-member" ? [row, row] : [row]);
         }
 
-        /// <summary>本測試不觸發建立。</summary>
-        public Guid Create(Entity entity) => throw new NotSupportedException();
+        /// <summary>只有可證明寫前意圖已落盤的本輪合成簽發才能建立；不保留憑證雜湊。</summary>
+        public Guid Create(Entity entity)
+        {
+            Assert.True(IssuesInvite);
+            Assert.Equal("new_testinvite", entity.LogicalName);
+            Assert.Equal(Second, entity.GetAttributeValue<EntityReference>("new_tenant").Id);
+            Assert.Equal(role, entity.GetAttributeValue<EntityReference>("new_role").Id);
+            Assert.Single(directory.EnumerateFiles("*.c002-invite-intent.json"));
+            issuedExpiry = entity.GetAttributeValue<DateTime>("new_expireson");
+            InviteCreates++;
+            return invite;
+        }
         /// <summary>本測試不觸發刪除。</summary>
         public void Delete(string entityName, Guid id) => throw new NotSupportedException();
         /// <summary>本測試不觸發修改。</summary>
@@ -300,7 +382,7 @@ public sealed class M1ShepherdPhoneEnrollmentTests
             var manifests = new DirectoryInfo(Path.Combine(directory.FullName, "test-tenants"));
             foreach (var file in manifests.EnumerateFiles()) file.Delete();
             manifests.Delete();
-            foreach (var file in directory.EnumerateFiles("*.c002-invite.json")) file.Delete();
+            foreach (var file in directory.EnumerateFiles("*.c002-invite*.json")) file.Delete();
             directory.Delete();
         }
     }
