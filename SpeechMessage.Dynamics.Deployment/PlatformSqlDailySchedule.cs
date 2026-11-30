@@ -1,12 +1,11 @@
 /*
 檔案整體說明
 目的與定位：F11 測試站每日 Channel 健康排程的固定 SQL 讀回，由平台唯讀命令在同一個已驗雙 SID 及資料庫的連線中呼叫，核對實際寫入 Hangfire 1.8.25 的週期定義。
-主要功能與流程：只用固定產品工作鍵推導 Hash 與 Set 索引鍵。以 SQL UTC 時鐘核對下一個精確台北 03:00、Cron、時區、有效主 ledger、Hangfire 排程成員及分數；週期工作只接受固定 dispatcher 方法、工作鍵、空 payload，執行參數中的 scope 與 generation 必須和持久化 ledger 一致。輸出只有證明位元。上游相容序列化可能是 ISO UTC 或 Unix 毫秒，兩種都以同一預期時刻做精確位元組比對。
-使用邊界與維護：只讀測試平台固定 schema 的鍵，不投影工作 payload、組織 GUID、狀態例外或帳號。SQL 在單一短語句讀取兩個索引，讀鎖只存續到該語句結束；查詢五秒，外層命令總限十五秒，取消或故障皆交外層診斷。借用外層已驗連線與 token，本檔只擁有單次 awaited SqlCommand，完成或失敗立即釋放。無背景工作、重試、快取或額外連線。
+主要功能與流程：只用固定產品工作鍵推導 Hash 與 Set 索引鍵，三個內部常值以 Unicode SQL literal 宣告在固定 batch 內，不傳送用戶端 SQL 參數，以避開目前觀察到的 Strict TDS 8.0 RPC 失敗路徑。以 SQL UTC 時鐘核對下一個精確台北 03:00、Cron、時區、有效主 ledger、Hangfire 排程成員及分數；週期工作只接受固定 dispatcher 方法、工作鍵、空 payload，執行參數中的 scope 與 generation 必須和持久化 ledger 一致。輸出只有證明位元。上游相容序列化可能是 ISO UTC 或 Unix 毫秒，兩種都以同一預期時刻做精確位元組比對。
+使用邊界與維護：只讀測試平台固定 schema 的鍵，不投影工作 payload、組織 GUID、狀態例外或帳號。SQL batch 只宣告三個程式固定值並執行一個 SELECT 讀取兩個索引，讀鎖只存續到查詢結束；查詢五秒，外層命令總限十五秒，取消或故障皆交外層診斷。借用外層已驗連線與 token，本檔只建立單次 awaited SqlCommand 並交 ReadAsync 唯一釋放，完成或失敗立即 Dispose。無背景工作、重試、快取或額外連線。
 驗證方式：命令的合成測試驗完整位元才發布、拒絕不符身分與測試範圍；固定 SQL 可用隔離合成表驗缺項與壞資料，VM 讀回才是部署註冊證據。此讀回驗註冊及下次觸發時刻，實際執行和停機排空由其他驗收負責。
 */
 using System;
-using System.Data;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -22,16 +21,53 @@ internal static class PlatformSqlDailySchedule
     internal const string JobKey = "GoodShepherd2:channel-health:daily";
     internal const int CompleteProof = 63;
 
+    /// <summary>
+    /// 以呼叫端借入的 SQL 連線建立本次唯讀排程命令。只把由固定 JobKey 衍生的 ASCII 常值安全嵌入 SQL batch，
+    /// 避免建立 TDS RPC；呼叫端取得命令後即成為唯一 Dispose 擁有者。
+    /// </summary>
+    /// <param name="connection">已開啟且由外層驗證測試組織、SID、資料庫與憑證釘選的連線；本方法不擁有或關閉它。</param>
+    /// <returns>固定文字命令，包含五秒逾時且不含任何用戶端 SqlParameter。</returns>
+    internal static SqlCommand CreateCommand(SqlConnection connection)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+
+        var ledger = "schedule:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JobKey)));
+        var recurring = "recurring-job:" + ledger;
+        var commandText =
+            "DECLARE @jobKey nvarchar(100) = " + ToSqlUnicodeLiteral(JobKey) + ";" + Environment.NewLine +
+            "DECLARE @ledger nvarchar(100) = " + ToSqlUnicodeLiteral(ledger) + ";" + Environment.NewLine +
+            "DECLARE @recurring nvarchar(100) = " + ToSqlUnicodeLiteral(recurring) + ";" + Environment.NewLine +
+            Query;
+
+        var command = connection.CreateCommand();
+        command.CommandTimeout = 5;
+        command.CommandText = commandText;
+        return command;
+    }
+
+    /// <summary>只接受固定 ASCII key 字元後加 N 前綴，確保 SQL batch 常值不會被轉成任意語法或丟失 Unicode 型別。</summary>
+    private static string ToSqlUnicodeLiteral(string value)
+    {
+        if (value.Length is 0 or > 100)
+            throw new InvalidOperationException("Platform SQL key literal was outside its fixed length boundary.");
+
+        foreach (var character in value)
+        {
+            var allowed = (character >= 'A' && character <= 'Z') ||
+                (character >= 'a' && character <= 'z') ||
+                (character >= '0' && character <= '9') ||
+                character is ':' or '-' or '_';
+            if (!allowed)
+                throw new InvalidOperationException("Platform SQL key literal contained an unsupported character.");
+        }
+
+        return "N'" + value + "'";
+    }
+
     /// <summary>借用已證明身分與資料庫的連線。附加 8 為應用 ledger、16 為週期 Hash、32 為可執行 Set；原低三位為同連線身分證明。</summary>
     internal static async Task<int> ReadAsync(SqlConnection connection, CancellationToken cancellationToken)
     {
-        var ledger = "schedule:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JobKey)));
-        await using var command = connection.CreateCommand();
-        command.CommandTimeout = 5;
-        command.CommandText = Query;
-        command.Parameters.Add("@ledger", SqlDbType.NVarChar, 100).Value = ledger;
-        command.Parameters.Add("@recurring", SqlDbType.NVarChar, 100).Value = "recurring-job:" + ledger;
-        command.Parameters.Add("@jobKey", SqlDbType.NVarChar, 100).Value = JobKey;
+        await using var command = CreateCommand(connection);
         var scalar = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
         return scalar is int flags ? flags : throw new InvalidOperationException("Platform SQL daily schedule proof returned an invalid scalar.");
     }
