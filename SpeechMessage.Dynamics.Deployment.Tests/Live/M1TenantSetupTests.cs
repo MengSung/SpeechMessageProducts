@@ -3,7 +3,7 @@
 目的與定位：離線驗證 M1 四租戶編排和 F12 固定輸入，涵蓋第一筆 D365 寫入前的完整前置。
 主要功能與流程：真 F12 parser 與可落盤的合成清冊模擬四個核定租戶，依序比較兩方基線、核定配發與正式主鍵。第二個租戶故障或既有清冊時驗證後續零寫入；四個都確認後核對清理範圍及依序清理，並注入命令失敗、清冊殘留與基線不符。
 使用邊界與維護：沒有真實 LINE、D365 或可連線憑據。各案例獨占合成會員和暫存目錄，搭配完整等待的委派。測試結束只釋放本案例自有路徑。
-驗證方式：正式入口須在開啟 SDK 或保存基線前拒絕缺少專屬 SQL 設定。斷言四碼預檢先於任何建立、進入 F12 前已有基線、只有 c001 設管理員、c002 不預先綁手機、兩個 b 碼各用好管家身分。重試用原基線必須被拒。
+驗證方式：正式入口須在開啟 SDK 或保存基線前拒絕已釋放或其他包的合成鎖租約，以及缺少專屬 SQL 設定。斷言四碼預檢先於任何建立、進入 F12 前已有基線、只有 c001 設管理員、c002 不預先綁手機、兩個 b 碼各用好管家身分。重試用原基線必須被拒。
 */
 using System;
 using System.Collections.Generic;
@@ -127,9 +127,30 @@ public sealed class M1TenantSetupTests
         await using var diagnostics = new ExceptionDiagnostics(test.Root, outputOptions: new(false, false));
         var connector = new UnexpectedConnection();
 
-        var failure = await Assert.ThrowsAsync<InvalidDataException>(() => test.ExecuteF12Async(connector, settings, diagnostics));
+        using var window = test.OpenWindow(forM1: true);
+        var failure = await Assert.ThrowsAsync<InvalidDataException>(() => test.ExecuteF12Async(connector, settings, diagnostics, window));
 
         Assert.Equal("M1 GoodButler requires its approved F12 Scheduling configuration.", failure.Message);
+        Assert.Empty(Directory.GetFiles(test.Root, "*.baseline-before.json"));
+    }
+
+    /// <summary>即使 F5 三鎖齊備或 M1 物件存在，錯包與已關閉的租約都不能抵達 SQL 或 D365。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task F12Entry_RefusesWrongOrClosedWindowBeforeAnyPreflight(bool closedM1)
+    {
+        using var test = new Fixture();
+        using var settings = (ConfigurationRoot)new ConfigurationBuilder().Build();
+        await using var diagnostics = new ExceptionDiagnostics(test.Root, outputOptions: new(false, false));
+        using var window = test.OpenWindow(forM1: closedM1);
+        if (closedM1)
+            window.Dispose();
+
+        var failure = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            test.ExecuteF12Async(new UnexpectedConnection(), settings, diagnostics, window));
+
+        Assert.Equal("M1 live environment lock preflight failed.", failure.Message);
         Assert.Empty(Directory.GetFiles(test.Root, "*.baseline-before.json"));
     }
 
@@ -162,9 +183,24 @@ public sealed class M1TenantSetupTests
             RequireUnusedAsync, CreateAsync, VerifyAsync, CancellationToken.None);
 
         /// <summary>從正式組合入口重用測試組織清單，僅借用離線設定與會主動拒絕的 SDK 接縫。</summary>
-        internal Task<TestTenantManifest[]> ExecuteF12Async(IOrganizationConnector connector, IConfiguration settings, ExceptionDiagnostics diagnostics) =>
+        internal Task<TestTenantManifest[]> ExecuteF12Async(IOrganizationConnector connector, IConfiguration settings,
+            ExceptionDiagnostics diagnostics, F5PushLiveLockLease window) =>
             M1TenantSetup.RunF12Async(Root, run, shepherd, butler, ShepherdPhone, ButlerPhone,
-                OrganizationCatalog.LoadDefault(), connector, settings, diagnostics, CancellationToken.None);
+                OrganizationCatalog.LoadDefault(), connector, settings, diagnostics, window, CancellationToken.None);
+
+        /// <summary>以本案專屬目錄建立三把合成鎖，由呼叫端持租約至 awaited 操作排空；不接觸 ProgramData。</summary>
+        internal F5PushLiveLockLease OpenWindow(bool forM1)
+        {
+            var package = forM1 ? "M1" : "F5";
+            foreach (var resource in new[] { "d365", "sql", "line" })
+            {
+                File.WriteAllText(Path.Combine(Root, $"test-env-{resource}.lock"),
+                    $"lane=A wp={package} start=2026-11-30T20:00:00.0000000+08:00");
+            }
+
+            return forM1 ? F5PushLiveLockLease.AcquireM1FromDirectory(Root) :
+                F5PushLiveLockLease.AcquireFromDirectory(Root);
+        }
 
         /// <summary>只記已進入正式清理命令接縫的測試代碼。</summary>
         internal List<string> Cleaned { get; } = [];

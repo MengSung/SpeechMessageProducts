@@ -1,6 +1,6 @@
 /*
 檔案整體說明
-目的與定位：保護 F5 Live 入口的 D365／SQL／LINE 三鎖前置及讀取 handle 生命週期，全部案例都是離線故障測試。
+目的與定位：保護線 A 的 F5／M1 實機入口三鎖前置、兩個包不得相互借用及讀取 handle 生命週期，全部案例均為離線測試。
 主要功能與流程：以每案唯一暫存目錄的合成 owner 文字測試錯線、錯包、缺鎖、重複欄位、大小及編碼拒絕，
 再以作業系統的獨占開檔驗證成功時不可替換、部分取得失敗立即排空、重複 Dispose 安全且不改寫或刪除鎖。
 信任與隔離：不讀 ProgramData 的真實鎖、User Secrets、D365 或 LINE；不同案例只操作自身正式暫存路徑，
@@ -185,6 +185,32 @@ public sealed class F5PushLiveLockLeaseTests
         LockFixture.RequireHeld(fixture.D365Path);
         LockFixture.RequireHeld(fixture.SqlPath);
         LockFixture.RequireHeld(fixture.LinePath);
+    }
+
+    /// <summary>M1 不得借用已持有的 F5 鎖；替換成精確 M1 後三把都持有，F5 也不能借用 M1。</summary>
+    [Fact]
+    public void M1Lease_OnlyAcceptsM1OnAllThreeResources()
+    {
+        using var fixture = new LockFixture();
+        File.WriteAllText(fixture.D365Path, "lane=A wp=M1 " + Start, new UTF8Encoding(false));
+        File.WriteAllText(fixture.SqlPath, "lane=A wp=M1 " + Start, new UTF8Encoding(false));
+        Assert.Throws<InvalidDataException>(() => F5PushLiveLockLease.AcquireM1FromDirectory(fixture.Directory));
+        LockFixture.RequireReleased(fixture.D365Path);
+        LockFixture.RequireReleased(fixture.SqlPath);
+        LockFixture.RequireReleased(fixture.LinePath);
+
+        File.WriteAllText(fixture.LinePath, "lane=A wp=M1 " + Start, new UTF8Encoding(false));
+        Assert.Throws<InvalidDataException>(() => F5PushLiveLockLease.AcquireFromDirectory(fixture.Directory));
+        using (var lease = F5PushLiveLockLease.AcquireM1FromDirectory(fixture.Directory))
+        {
+            lease.RequireActiveM1();
+            LockFixture.RequireHeld(fixture.D365Path);
+            LockFixture.RequireHeld(fixture.SqlPath);
+            LockFixture.RequireHeld(fixture.LinePath);
+        }
+        LockFixture.RequireReleased(fixture.D365Path);
+        LockFixture.RequireReleased(fixture.SqlPath);
+        LockFixture.RequireReleased(fixture.LinePath);
     }
 
     /// <summary>每案唯一擁有者；路徑由測試自己產生，只在所有租約已排空後精確刪除該目錄。</summary>

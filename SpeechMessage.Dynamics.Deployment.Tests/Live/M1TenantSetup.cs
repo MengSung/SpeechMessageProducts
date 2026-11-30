@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：M1 四個測試租戶建立、確認與清理的協調入口。
 主要功能與流程：正式入口先以同一執行者和 F12 設定分別驗兩產品的原始／有效 SQL 登入身分和資料庫。成功後才核對四碼無舊資料、凍結兩組織的基線，確認每個清冊與已配發 Channel 後才進下一筆；四份都確認後保全可供同輪清理比對的清冊摘要。
-使用邊界與維護：只接受核定測試組織及 Channels，真實呼叫端持三資源鎖、先驗環境和兩支產品管道並負責後續清理。手機識別僅借給當次 F12 呼叫，不寫入 M1 收據；故障不盲目重送。清理須從同次機器及手機階段收束後呼叫，呼叫端先清除獨立擁有的推播與審核紀錄，並排空測試操作。
+使用邊界與維護：只接受核定測試組織及 Channels；兩個正式入口驗證呼叫端借入的 M1 三資源租約仍開啟，不接受 F5 的租約。呼叫端先驗環境與兩支產品管道，並在工作完整排空後才釋放租約。手機識別僅借給當次 F12 呼叫，不寫入 M1 收據；故障不盲目重送。清理須從同次機器及手機階段收束後呼叫，呼叫端先清除獨立擁有的推播與審核紀錄，並排空測試操作。
 資源與驗證：F12 擁有寫入鎖及命令租約，本檔獨立擁有每次唯讀 SDK 租約。雙產品 SQL 預檢依序擁有兩條互不共用的有界唯讀連線，完成釋放後才開 SDK，呼叫端擁有推播及後續清理。此協調器只持少量純值並等待每個已開始任務排空，清理保全原基線、四份清冊及發送意圖，逐筆命令排空並確認清冊移除，最後才比對兩組織的獨立讀回。離線測試驗缺少專屬 SQL 設定阻斷、清冊順序、重入、部分清理與基線不符。
 */
 using System;
@@ -27,19 +27,22 @@ internal static class M1TenantSetup
 {
     /// <summary>
     /// 將 M1 建立步驟接到正式 F12 CLI，沿用其機器級寫入鎖及正式清冊路徑。呼叫端仍須持有
-    /// 三資源鎖並完成 M1 測試前置、LINE 身分與基線核對，且使用日後執行清理的 Windows 身分與設定。
+    /// 正在借用中的 M1 三資源租約並完成測試前置、LINE 身分與基線核對，且使用日後執行清理的 Windows 身分與設定。
     /// 在連到 D365、保存基線或建立租戶前，按兩組專屬設定驗證各自的 SQL 登入與資料庫。D365 連線以本輪
     /// 核定目錄與實際組織主鍵再次比對，未知寫入保留 F12 清冊及 M1 基線。
     /// </summary>
     internal static async Task<TestTenantManifest[]> RunF12Async(string evidenceRoot, Guid run, M1CleanupBaseline shepherd,
         M1CleanupBaseline butler, string shepherdPhone, string butlerPhone, OrganizationCatalog catalog,
-        IOrganizationConnector connector, IConfiguration settings, ExceptionDiagnostics diagnostics, CancellationToken ct)
+        IOrganizationConnector connector, IConfiguration settings, ExceptionDiagnostics diagnostics, F5PushLiveLockLease window,
+        CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(connector);
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(diagnostics);
+        ArgumentNullException.ThrowIfNull(window);
         ct.ThrowIfCancellationRequested();
+        window.RequireActiveM1();
         M1CleanupBaseline.RequireRestored(shepherd, butler, shepherd, butler);
         var verified = new VerifiedSetupConnector(connector, catalog.GetTest(shepherd.Organization), shepherd.OrganizationId,
             catalog.GetTest(butler.Organization), butler.OrganizationId, ct);
@@ -158,13 +161,14 @@ internal static class M1TenantSetup
     }
 
     /// <summary>
-    /// 使用與建立同一台架、SQL 身分與 F12 組態，在任何清理寫入前重新驗證兩個產品的原始／有效登入及資料庫，再執行固定清理命令。呼叫端持三資源鎖、先移除 M1 專屬發送與審核紀錄，
+    /// 使用與建立同一台架、SQL 身分與 F12 組態，在任何清理寫入前重新驗證兩個產品的原始／有效登入及資料庫，再執行固定清理命令。呼叫端借出仍開啟的 M1 三資源租約、先移除 M1 專屬發送與審核紀錄，
     /// 並已用伺服器驗清楚傳入的 LINE client 及 F12 憑據是同一核定測試 Channel。SDK 每次租用都重新驗明組織。
     /// 完成 F12 原子清理與精確查無之後獨立讀回兩組織及兩 Channel，所有非預期錯誤均不發布成功證據。
     /// </summary>
     internal static async Task CleanupF12Async(string evidenceRoot, Guid run, M1CleanupBaseline shepherd,
         M1CleanupBaseline butler, OrganizationCatalog catalog, IOrganizationConnector connector, IConfiguration settings,
-        ExceptionDiagnostics diagnostics, ILineMessagingClient shepherdLine, ILineMessagingClient butlerLine, CancellationToken ct)
+        ExceptionDiagnostics diagnostics, ILineMessagingClient shepherdLine, ILineMessagingClient butlerLine,
+        F5PushLiveLockLease window, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(connector);
@@ -172,7 +176,9 @@ internal static class M1TenantSetup
         ArgumentNullException.ThrowIfNull(diagnostics);
         ArgumentNullException.ThrowIfNull(shepherdLine);
         ArgumentNullException.ThrowIfNull(butlerLine);
+        ArgumentNullException.ThrowIfNull(window);
         ct.ThrowIfCancellationRequested();
+        window.RequireActiveM1();
         M1CleanupBaseline.VerifyAfter(evidenceRoot, run, shepherd, butler);
         var shepherdTarget = catalog.GetTest(shepherd.Organization);
         var butlerTarget = catalog.GetTest(butler.Organization);
