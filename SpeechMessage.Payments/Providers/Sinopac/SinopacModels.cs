@@ -8,6 +8,7 @@
  * 本檔宣告 provider 內部協定識別、request／response DTO、nested transaction 與定期扣款資料列。
  * DTO 分別承載 OrderCreate、OrderPayQuery、CardBindCreate、OrderMaintain、RegularQuery 與 AllotQuery；
  * 欄位名稱與 DataMember 順序是 QPay wire contract，須與 V2.6 及 golden 測試保持一致。
+ * CardBindCreate 本文只含商店、綁卡識別及回跳網址；銀行端決定該授權金額。
  *
  * 使用邊界與維護：
  * 本檔的前置條件、錯誤及資源責任以各型別／成員契約為準；此導讀不把呼叫參數視為授權，也不擴張被借入依賴的所有權。
@@ -211,7 +212,7 @@ internal sealed class SinopacOrderPayQueryRequest : ISinopacRequest
     public string PayToken { get; set; } = string.Empty;
 }
 
-/// <summary>永豐 CardBindCreate request；NT$1 以整數最小單位傳送，且不建立請款。</summary>
+/// <summary>V2.6 §8.13 的三欄綁卡建頁請求，金額由銀行決定；不要加入一般建單的金額或幣別欄位。</summary>
 [DataContract]
 internal sealed class SinopacCardBindCreateRequest : ISinopacRequest
 {
@@ -222,14 +223,6 @@ internal sealed class SinopacCardBindCreateRequest : ISinopacRequest
     /// <summary>由受信任產品服務為綁卡業務事件產生的唯一識別。</summary>
     [DataMember]
     public string BindNo { get; set; } = string.Empty;
-
-    /// <summary>綁卡預先授權金額，以 TWD 最小單位表示；只建立授權，不執行請款。</summary>
-    [DataMember]
-    public int Amount { get; set; }
-
-    /// <summary>綁卡授權使用的幣別識別，固定為 TWD。</summary>
-    [DataMember]
-    public string CurrencyID { get; set; } = "TWD";
 
     /// <summary>使用者完成銀行綁卡頁後的回跳網址，必須為 HTTPS。</summary>
     [DataMember]
@@ -256,7 +249,7 @@ internal sealed class SinopacCardBindCreateResponse
     [DataMember]
     public string Status { get; set; } = string.Empty;
 
-    /// <summary>銀行建立結果說明；不得直接寫入一般日誌。</summary>
+    /// <summary>銀行建立結果說明；只在驗簽及關聯核對後用於固定診斷碼，不發布原文。</summary>
     [DataMember]
     public string Description { get; set; } = string.Empty;
 }

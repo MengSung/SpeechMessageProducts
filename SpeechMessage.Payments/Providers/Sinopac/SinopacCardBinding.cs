@@ -5,7 +5,8 @@
  * 同檔的 protector 將查詢所得明文 BindToken 轉成 profile-bound、可驗證的 AES-GCM 封裝。
  *
  * 主要功能與流程：
- * 先驗證 profile 名稱、穩定 BindNo、PayToken 與 HTTPS 回跳網址，再依 QPay V2.6 組 request。
+ * 依操作驗證 profile 名稱、穩定 BindNo、PayToken 或 HTTPS 回跳網址；建頁依 V2.6 §8.13 只送三個欄位。
+ * 建頁先驗簽並核對商店與 BindNo，才辨識銀行拒絕；不發布銀行說明原文或拒絕回應中的網址。
  * 查詢時驗證外層 response 簽章、商店、PayToken、CardBindOut、內層 ShopNo 與預期 BindNo；
  * 因 V2.6 外層簽章不涵蓋巢狀 TSResultContent，內層值只視為受 HTTPS 保護的回應資料，不虛構其有獨立銀行簽章。
  * 綁卡 token 經單次 AEAD 保護後才跨核心邊界；重用時解封驗證 profile、ShopNo、BindNo 與 tag，錯誤在任何 OrderCreate I/O 前拒絕。
@@ -30,8 +31,9 @@ namespace SpeechMessage.Payments.Providers.Sinopac;
 internal sealed partial class SinopacPaymentProvider
 {
     /// <summary>
-    /// 建立 NT$1 綁卡授權頁；payload 只建立授權，不呼叫請款命令。
+    /// 依 V2.6 建立綁卡授權頁；授權金額由銀行決定，本端不送金額或呼叫請款命令。
     /// 銀行回應必須匹配本次 ShopNo、BindNo 且提供 HTTPS 付款頁後才發布 Pending。
+    /// 只有已驗簽且關聯相符的明確拒絕回報 ProviderRejected，不保留銀行說明原文。
     /// </summary>
     /// <param name="profile">Gateway 已解析、只供本次操作借用的永豐 profile。</param>
     /// <param name="request">受信任產品服務提供的綁卡識別與 HTTPS 回跳網址。</param>
@@ -59,8 +61,6 @@ internal sealed partial class SinopacPaymentProvider
             {
                 ShopNo = SinopacRequestMapper.GetRequiredCredential(profile, "ShopNo"),
                 BindNo = request.BindNo,
-                Amount = 100,
-                CurrencyID = "TWD",
                 ReturnURL = request.ReturnUrl
             };
 
@@ -73,8 +73,23 @@ internal sealed partial class SinopacPaymentProvider
                     cancellationToken);
 
             if (!string.Equals(response.ShopNo, payload.ShopNo, StringComparison.Ordinal) ||
-                !string.Equals(response.BindNo, request.BindNo, StringComparison.Ordinal) ||
-                !SinopacStatusMapper.IsSuccessStatus(response.Status) ||
+                !string.Equals(response.BindNo, request.BindNo, StringComparison.Ordinal))
+            {
+                return CreateCardBindingFailure(
+                    request.BindNo,
+                    PaymentErrorKind.SignatureInvalid,
+                    "CardBindResponseMismatch");
+            }
+
+            if (string.Equals(response.Status, "F", StringComparison.Ordinal))
+            {
+                return CreateCardBindingFailure(
+                    request.BindNo,
+                    PaymentErrorKind.ProviderRejected,
+                    GetCardBindRejectionCode(response.Description));
+            }
+
+            if (!SinopacStatusMapper.IsSuccessStatus(response.Status) ||
                 !IsAbsoluteHttpsUri(response.CardBindURL))
             {
                 return CreateCardBindingFailure(
@@ -267,6 +282,22 @@ internal sealed partial class SinopacPaymentProvider
                 PaymentErrorKind.SerializationFailure,
                 "CardBindResponseUnreadable");
         }
+    }
+
+    /// <summary>
+    /// 將已驗證拒絕的銀行說明投影為固定診斷碼。僅辨識已知的 E0000 前導代碼，
+    /// 不把外部文字、付款連結或未認可的代碼傳出此操作。
+    /// </summary>
+    /// <param name="description">已驗簽且關聯相符的銀行回應說明，只在本次呼叫借讀。</param>
+    /// <returns>不含銀行原文的固定拒絕碼。</returns>
+    private static string GetCardBindRejectionCode(string? description)
+    {
+        const string knownCode = "E0000";
+        var text = description.AsSpan().TrimStart();
+        return text.StartsWith(knownCode, StringComparison.Ordinal) &&
+            (text.Length == knownCode.Length || text[knownCode.Length] is ' ' or '-' or '–' or '：' or ':')
+                ? "CardBindProviderRejected:E0000"
+                : "CardBindProviderRejected";
     }
 
     private static bool IsMatchingProfile(PaymentMerchantProfile profile, string? requestedProfileName)

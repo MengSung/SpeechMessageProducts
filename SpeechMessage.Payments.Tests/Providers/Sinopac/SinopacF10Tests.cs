@@ -9,7 +9,8 @@
  * PaymentGateway_DelayedCaptureInvalidExpBillingDaysReturnsRequestInvalidBeforeNetwork 與
  * PaymentGateway_RecurringInvalidExpBillingDaysReturnsRequestInvalidBeforeNetwork 驗證無效延後請款天數
  * 在一般／定期 Gateway 呼叫都回標準 RequestInvalid，且不觸發 HTTP；
- * CardBind_Golden_RequestSignedCorrectly 固定核對 CardBindCreate 的 API 名稱、簽章及 AES 密文；
+ * CardBind_Golden_RequestSignedCorrectly 固定核對 CardBindCreate 的三個本文欄位、API 名稱、簽章及 AES 密文；
+ * 綁卡拒絕案例以合成銀行回應區分已驗簽拒絕、簽章錯誤與跨商店回應，且不發布拒絕原文或付款頁；
  * OrderMaintain_Cancel_MapsCommandC 與 OrderMaintain_Capture_MapsCommandP 保護取消授權／立即請款指令；
  * Recurring_Create_MapsPayTypeSubRegular 與 Recurring_Stop_MapsCommandE 驗證定期定額建立及中止欄位；
  * CardBind_QueryReturnsOpaqueEnvelopeAndBindTokenNeverLeavesEncryptedBoundary 驗證查詢所得綁卡 token
@@ -28,8 +29,8 @@
  *
  * 使用邊界與維護：
  * 每個案例以 using 釋放自己建立的 HttpClient，連帶釋放 handler；HTTP response 由 provider 的 using 釋放，
- * 因而 StreamContent 也會 Dispose 其唯一擁有的測試 stream。假傳輸 handler 僅保留不含 nonce、簽章、
- * 密文本文或明文 token 的觀察結果；
+ * 因而 StreamContent 也會 Dispose 其唯一擁有的測試 stream。假傳輸只在單一案例生命週期保存合成簽章、
+ * 密文向量及本文欄名等斷言所需的投影，不保留 nonce、解密本文或明文 token；
  * 加解密結果只在單次 SendAsync 呼叫中使用，不寫入 log 或跨測試共享狀態。
  * callback 測試不模擬資料庫或跨程序冪等；最終入帳須由產品持久層以資料庫唯一鍵與原子操作保護。
  */
@@ -60,7 +61,7 @@ public sealed class SinopacF10Tests
     private const string SyntheticBindToken = "F10-BIND-TOKEN-ONLY";
 
     /// <summary>
-    /// 保護 V2.6 CardBindCreate 的實際外層服務名、簽章及加密本文。
+    /// 保護 V2.6 CardBindCreate 的三欄本文、實際外層服務名、簽章及加密本文。
     /// 預期值由獨立 Node.js crypto 向量計算，不呼叫 provider signer 或 mapper 產生 expected。
     /// </summary>
     [Fact]
@@ -85,10 +86,55 @@ public sealed class SinopacF10Tests
         result.BindNo.Should().Be(SyntheticBindNo);
         result.PaymentPageUrl.Should().Be("https://sandbox.sinopac.test/card-bind");
         handler.CapturedApiService.Should().Be("CardBindCreate");
+        handler.CapturedCardBindFields.Should().BeEquivalentTo("ShopNo", "BindNo", "ReturnURL");
         handler.CapturedSignature.Should()
-            .Be("D06502B1067EC11B98D07B59B9EF0F3A7B488BFF67A78BEAFD8D454132E31140");
+            .Be("6E27637A2E30A070B656E736DBF2A0665597035559AB1D1592E4CE2D3E628CCA");
         handler.CapturedEncryptedMessage.Should().Be(
-            "CC25C012EEAC8F21A7A06464621D996275C9FC25AF9CF710C5D8DE3F96AA07839E1E97FBB4DBB1ED339F9DD35C869A9C88015193A38EBB67E3A80A1351F86A4D20470C86A50DC9F670FC6F6F29F0F6C8791101CD04A388A0A586C5CCEDC7B319F4B00929A55385AB338C4DBCF59EF25B877F085E85301E99D8BDDEC83125D56731CC20D522639BB1CFC2CEA8D47AB3F74A66673F9283A9589EB83E4AB301A058");
+            "CC25C012EEAC8F21A7A06464621D996275C9FC25AF9CF710C5D8DE3F96AA07839E1E97FBB4DBB1ED339F9DD35C869A9C64137032FE4AE0401427A897CF04B4C1F6780E87C6F3ABB32D174F956E7AB33511DF3B34A31EFE9F8F5C212BA86CF45F2B9A105E80C91C0F550ED1F45769EF6432BB1345886B3825592674D6B5DCFB8C");
+    }
+
+    /// <summary>
+    /// 注入帶有合成敏感文字的 E0000 拒絕。只有驗簽成功且商店相符時才承認銀行拒絕；
+    /// 不論失敗在哪一層，都不能發布付款頁或銀行原始說明。每個案例自行釋放合成傳輸。
+    /// </summary>
+    [Theory]
+    [InlineData("E0000 - ", false, false, PaymentErrorKind.ProviderRejected, "CardBindProviderRejected:E0000")]
+    [InlineData("E0000X ", false, false, PaymentErrorKind.ProviderRejected, "CardBindProviderRejected")]
+    [InlineData("E0000 - ", true, false, PaymentErrorKind.SignatureInvalid, "SignatureInvalid")]
+    [InlineData("E0000 - ", false, true, PaymentErrorKind.SignatureInvalid, "CardBindResponseMismatch")]
+    public async Task CardBind_RejectedResponseDoesNotExposeDescription(
+        string descriptionPrefix,
+        bool invalidSignature,
+        bool mismatchShop,
+        PaymentErrorKind expectedKind,
+        string expectedCode)
+    {
+        var profile = CreateSyntheticProfile();
+        var handler = new F10ProtocolHandler(profile)
+        {
+            CardBindRejectionDescription = descriptionPrefix + "SYNTHETIC-PRIVATE-DESCRIPTION",
+            UseInvalidResponseSignature = invalidSignature,
+            ReturnedShopNo = mismatchShop ? "SYNTHETIC-OTHER-SHOP" : null
+        };
+        using var client = new HttpClient(handler);
+        var provider = new SinopacPaymentProvider(client);
+
+        var result = await ((IPaymentCardBinding)provider).CreateCardBindAsync(
+            profile,
+            new CardBindRequest
+            {
+                ProfileName = profile.Name,
+                BindNo = SyntheticBindNo,
+                ReturnUrl = "https://merchant.example.test/payment/bind-return"
+            },
+            CancellationToken.None);
+
+        result.Status.Should().Be(PaymentStatus.Failed);
+        result.PaymentPageUrl.Should().BeNullOrEmpty();
+        result.Error.Kind.Should().Be(expectedKind);
+        result.Error.Code.Should().Be(expectedCode);
+        JsonConvert.SerializeObject(result).Should().NotContain("SYNTHETIC-PRIVATE-DESCRIPTION");
+        handler.RequestCount.Should().Be(2);
     }
 
     /// <summary>
@@ -1077,6 +1123,15 @@ public sealed class SinopacF10Tests
         /// <summary>可選擇以有效簽章回傳錯誤綁卡編號，供 provider-side correlation 驗證測試使用。</summary>
         public string? ReturnedBindNo { get; set; }
 
+        /// <summary>非 null 時以指定的合成說明注入已簽章的綁卡拒絕，不提供付款頁。</summary>
+        public string? CardBindRejectionDescription { get; set; }
+
+        /// <summary>故意破壞本案例的回應簽章，以證明拒絕分類不會繞過驗簽。</summary>
+        public bool UseInvalidResponseSignature { get; set; }
+
+        /// <summary>只保存綁卡本文鍵名，不保留解密後的值。</summary>
+        public string[] CapturedCardBindFields { get; private set; } = [];
+
         /// <summary>最近一筆訂單封包所使用的 APIService；不保存完整外層本文。</summary>
         public string CapturedApiService { get; private set; } = string.Empty;
 
@@ -1134,6 +1189,11 @@ public sealed class SinopacF10Tests
             var requestObject = JObject.Parse(requestJson);
             CapturedCommand = (string?)requestObject["Command"] ?? string.Empty;
 
+            if (string.Equals(envelope.APIService, "CardBindCreate", StringComparison.Ordinal))
+            {
+                CapturedCardBindFields = requestObject.Properties().Select(field => field.Name).ToArray();
+            }
+
             if (string.Equals(envelope.APIService, "OrderCreate", StringComparison.Ordinal))
             {
                 var cardParam = requestObject["CardParam"];
@@ -1157,7 +1217,9 @@ public sealed class SinopacF10Tests
                 APIService = envelope.APIService,
                 Nonce = envelope.Nonce,
                 Message = SinopacCrypto.Encrypt(aesKey, responseJson, envelope.Nonce),
-                Sign = SinopacSigner.GenerateSign(response, aesKey, envelope.Nonce)
+                Sign = UseInvalidResponseSignature
+                    ? new string('0', 64)
+                    : SinopacSigner.GenerateSign(response, aesKey, envelope.Nonce)
             };
             return JsonResponse(JsonConvert.SerializeObject(responseEnvelope, SerializerSettings));
         }
@@ -1171,9 +1233,11 @@ public sealed class SinopacF10Tests
                 {
                     ShopNo = ReturnedShopNo ?? _profile.Credentials["ShopNo"],
                     BindNo = (string?)request["BindNo"] ?? string.Empty,
-                    CardBindURL = "https://sandbox.sinopac.test/card-bind",
-                    Status = "S",
-                    Description = string.Empty
+                    CardBindURL = CardBindRejectionDescription is null
+                        ? "https://sandbox.sinopac.test/card-bind"
+                        : string.Empty,
+                    Status = CardBindRejectionDescription is null ? "S" : "F",
+                    Description = CardBindRejectionDescription ?? string.Empty
                 },
                 "OrderMaintain" => new
                 {
