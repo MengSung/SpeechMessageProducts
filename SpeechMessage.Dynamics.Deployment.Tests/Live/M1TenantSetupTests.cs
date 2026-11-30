@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：離線驗證 M1 四租戶編排和 F12 固定輸入，涵蓋第一筆 D365 寫入前的完整前置。
-主要功能與流程：真 F12 parser 與可落盤的合成清冊模擬四個核定租戶，依序比較兩方基線、核定配發與正式主鍵。第二個租戶故障或既有清冊時驗證後續零寫入。
+主要功能與流程：真 F12 parser 與可落盤的合成清冊模擬四個核定租戶，依序比較兩方基線、核定配發與正式主鍵。第二個租戶故障或既有清冊時驗證後續零寫入；四個都確認後核對清理範圍及依序清理，並注入命令失敗、清冊殘留與基線不符。
 使用邊界與維護：沒有真實 LINE、D365 或可連線憑據。各案例獨占合成會員和暫存目錄，搭配完整等待的委派。測試結束只釋放本案例自有路徑。
 驗證方式：正式入口須在開啟 SDK 或保存基線前拒絕缺少專屬 SQL 設定。斷言四碼預檢先於任何建立、進入 F12 前已有基線、只有 c001 設管理員、c002 不預先綁手機、兩個 b 碼各用好管家身分。重試用原基線必須被拒。
 */
@@ -52,6 +52,49 @@ public sealed class M1TenantSetupTests
             var body = File.ReadAllText(path);
             Assert.DoesNotContain(ShepherdPhone, body, StringComparison.Ordinal);
             Assert.DoesNotContain(ButlerPhone, body, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>清理只接受同次四份已確認清冊；換租戶、錯回合、組織改變或收據破損將在進入 F12 前拒絕。</summary>
+    [Theory]
+    [InlineData("complete")]
+    [InlineData("replacement")]
+    [InlineData("wrong-run")]
+    [InlineData("wrong-id")]
+    [InlineData("extra-field")]
+    public async Task CleanupBinding_RequiresSameFourManifests(string fault)
+    {
+        using var test = new Fixture();
+        await test.ExecuteAsync();
+
+        if (fault == "complete")
+            test.VerifyCleanupBinding(fault);
+        else
+            Assert.Throws<InvalidDataException>(() => test.VerifyCleanupBinding(fault));
+    }
+
+    /// <summary>先驗原四份清冊及基線。F12 任何失敗或清理後基線不同時，保留意圖且不發布成功收據。</summary>
+    [Theory]
+    [InlineData("cleanup-complete", "b002,b001,c002,c001", true)]
+    [InlineData("cleanup-b001", "b002,b001", false)]
+    [InlineData("cleanup-retained", "b002", false)]
+    [InlineData("cleanup-drift", "b002,b001,c002,c001", false)]
+    [InlineData("cleanup-no-baseline", "", false)]
+    public async Task CleanupSequence_VerifiesF12AndThenBothBaselines(string fault, string order, bool passes)
+    {
+        using var test = new Fixture();
+        await test.ExecuteAsync();
+        if (passes)
+            await test.RunCleanupAsync(fault);
+        else
+            await Assert.ThrowsAsync<InvalidDataException>(() => test.RunCleanupAsync(fault));
+        Assert.Equal(order, string.Join(',', test.Cleaned));
+        Assert.Equal(passes, Directory.EnumerateFiles(test.Root, "*.f12-cleanup-after.json").Any());
+        Assert.Equal(fault != "cleanup-no-baseline", Directory.EnumerateFiles(test.Root, "*.f12-cleanup-intent.json").Any());
+        if (test.Cleaned.Count > 0)
+        {
+            await Assert.ThrowsAnyAsync<IOException>(() => test.RunCleanupAsync(fault));
+            Assert.Equal(order, string.Join(',', test.Cleaned));
         }
     }
 
@@ -122,6 +165,60 @@ public sealed class M1TenantSetupTests
         internal Task<TestTenantManifest[]> ExecuteF12Async(IOrganizationConnector connector, IConfiguration settings, ExceptionDiagnostics diagnostics) =>
             M1TenantSetup.RunF12Async(Root, run, shepherd, butler, ShepherdPhone, ButlerPhone,
                 OrganizationCatalog.LoadDefault(), connector, settings, diagnostics, CancellationToken.None);
+
+        /// <summary>只記已進入正式清理命令接縫的測試代碼。</summary>
+        internal List<string> Cleaned { get; } = [];
+
+        /// <summary>用真 F12 parser 驗清理引數，模擬收尾故障、清冊殘留或不同組織基線。</summary>
+        internal Task RunCleanupAsync(string fault)
+        {
+            if (fault == "cleanup-no-baseline")
+                File.Delete(Path.Combine(Root, run.ToString("N") + ".baseline-before.json"));
+
+            return M1TenantSetup.CleanupAsync(Root, Root, run, shepherd, butler, ExecuteCleanup, ReadAfter, CancellationToken.None);
+
+            Task ExecuteCleanup(string[] args, CancellationToken ct)
+            {
+                ct.ThrowIfCancellationRequested();
+                var command = TestTenantCli.Parse(args);
+                Assert.Equal("cleanup", command.Operation);
+                Assert.Single(Directory.GetFiles(Root, "*.f12-cleanup-intent.json"));
+                Assert.Equal(command.Code[0] == 'b' ? "GoodButler" : "GoodShepherd2", command.Product);
+                Cleaned.Add(command.Code);
+                if (fault == "cleanup-b001" && command.Code == "b001")
+                    throw new InvalidDataException("Synthetic F12 cleanup failure.");
+                if (fault != "cleanup-retained")
+                    File.Delete(Path.Combine(Root, "test-tenants", command.Code + ".json"));
+                return Task.CompletedTask;
+            }
+
+            Task<(M1CleanupBaseline Shepherd, M1CleanupBaseline Butler)> ReadAfter(CancellationToken ct)
+            {
+                ct.ThrowIfCancellationRequested();
+                Assert.Equal(4, Cleaned.Count);
+                return Task.FromResult((shepherd, fault == "cleanup-drift" ? butler with { Menus = 1 } : butler));
+            }
+        }
+
+        /// <summary>注入清冊或回合變動後，經正式清理範圍讀回拒絕。</summary>
+        internal void VerifyCleanupBinding(string fault)
+        {
+            if (fault == "replacement")
+            {
+                var manifest = Path.Combine(Root, "test-tenants", "b002.json");
+                var original = File.ReadAllText(manifest);
+                var id = TestTenantManifest.Load(Root, butler.Organization, "b002").TenantId.ToString("D");
+                File.WriteAllText(manifest, original.Replace(id, Guid.NewGuid().ToString("D"), StringComparison.Ordinal));
+            }
+            if (fault == "extra-field")
+            {
+                var path = Path.Combine(Root, run.ToString("N") + ".f12-cleanup-binding.json");
+                var original = File.ReadAllText(path).TrimEnd();
+                File.WriteAllText(path, original[..^1] + ", \"unexpected\": 42}");
+            }
+            M1TenantCleanupBinding.Verify(Root, Root, fault == "wrong-run" ? Guid.NewGuid() : run,
+                fault == "wrong-id" ? shepherd with { OrganizationId = Guid.NewGuid() } : shepherd, butler);
+        }
 
         /// <summary>逐案確認目標是核定測試組織，可在最後一筆預檢注入衝突。</summary>
         private Task RequireUnusedAsync(string organization, string code, CancellationToken ct)

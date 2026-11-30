@@ -1,9 +1,9 @@
 /*
 檔案整體說明
-目的與定位：M1 第一步四個測試租戶建立及確認的協調入口。
-主要功能與流程：正式入口先以同一次 F12 好管家設定驗平台 SQL 的原始／有效登入身分及資料庫。成功後才核對四碼無舊資料、凍結兩組織的基線，確認每個清冊與已配發 Channel 後才進下一筆。
-使用邊界與維護：只接受核定測試組織及 Channels，真實呼叫端持三資源鎖、先驗環境和兩支產品管道並負責後續清理。手機識別僅借給當次 F12 呼叫，不寫入 M1 收據；故障不盲目重送。
-資源與驗證：F12 擁有寫入鎖及命令租約，本檔獨立擁有每次唯讀 SDK 租約。好管家 SQL 預檢擁有有界唯讀連線，完成釋放後才開 SDK，呼叫端擁有推播及後續清理。此協調器只持少量純值並等待每個已開始任務排空，離線測試驗缺少專屬 SQL 設定阻斷、清冊順序與重入。
+目的與定位：M1 四個測試租戶建立、確認與清理的協調入口。
+主要功能與流程：正式入口先以同一次 F12 好管家設定驗平台 SQL 的原始／有效登入身分及資料庫。成功後才核對四碼無舊資料、凍結兩組織的基線，確認每個清冊與已配發 Channel 後才進下一筆；四份都確認後保全可供同輪清理比對的清冊摘要。
+使用邊界與維護：只接受核定測試組織及 Channels，真實呼叫端持三資源鎖、先驗環境和兩支產品管道並負責後續清理。手機識別僅借給當次 F12 呼叫，不寫入 M1 收據；故障不盲目重送。清理須從同次機器及手機階段收束後呼叫，呼叫端先清除獨立擁有的推播與審核紀錄，並排空測試操作。
+資源與驗證：F12 擁有寫入鎖及命令租約，本檔獨立擁有每次唯讀 SDK 租約。好管家 SQL 預檢擁有有界唯讀連線，完成釋放後才開 SDK，呼叫端擁有推播及後續清理。此協調器只持少量純值並等待每個已開始任務排空，清理保全原基線、四份清冊及發送意圖，逐筆命令排空並確認清冊移除，最後才比對兩組織的獨立讀回。離線測試驗缺少專屬 SQL 設定阻斷、清冊順序、重入、部分清理與基線不符。
 */
 using System;
 using System.Collections.Generic;
@@ -11,6 +11,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Line.Messaging;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Xrm.Sdk.Query;
@@ -106,6 +107,7 @@ internal static class M1TenantSetup
 
         // 若同輪早已開始，不必再查遠端。清冊是唯一回復依據，無法確認不存在時不當作空目錄。
         RequireUnusedFile(Path.Combine(evidenceRoot, run.ToString("N") + ".baseline-before.json"));
+        RequireUnusedFile(Path.Combine(evidenceRoot, M1TenantCleanupBinding.Name(evidenceRoot, run)));
         foreach (var setup in plan)
             RequireUnusedFile(Path.Combine(artifactRoot, "test-tenants", setup.Code + ".json"));
 
@@ -150,8 +152,104 @@ internal static class M1TenantSetup
             completed[index] = manifest;
         }
         ct.ThrowIfCancellationRequested();
+        M1TenantCleanupBinding.Save(evidenceRoot, run, shepherd, butler, completed);
         return completed;
     }
+
+    /// <summary>
+    /// 使用與建立同一台架、SQL 身分與 F12 組態執行固定清理命令。呼叫端持三資源鎖、先移除 M1 專屬發送與審核紀錄，
+    /// 並已用伺服器驗清楚傳入的 LINE client 及 F12 憑據是同一核定測試 Channel。SDK 每次租用都重新驗明組織。
+    /// 完成 F12 原子清理與精確查無之後獨立讀回兩組織及兩 Channel，所有非預期錯誤均不發布成功證據。
+    /// </summary>
+    internal static async Task CleanupF12Async(string evidenceRoot, Guid run, M1CleanupBaseline shepherd,
+        M1CleanupBaseline butler, OrganizationCatalog catalog, IOrganizationConnector connector, IConfiguration settings,
+        ExceptionDiagnostics diagnostics, ILineMessagingClient shepherdLine, ILineMessagingClient butlerLine, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(catalog);
+        ArgumentNullException.ThrowIfNull(connector);
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(diagnostics);
+        ArgumentNullException.ThrowIfNull(shepherdLine);
+        ArgumentNullException.ThrowIfNull(butlerLine);
+        ct.ThrowIfCancellationRequested();
+        M1CleanupBaseline.VerifyAfter(evidenceRoot, run, shepherd, butler);
+        var shepherdTarget = catalog.GetTest(shepherd.Organization);
+        var butlerTarget = catalog.GetTest(butler.Organization);
+        var verified = new VerifiedSetupConnector(connector, shepherdTarget, shepherd.OrganizationId,
+            butlerTarget, butler.OrganizationId, ct);
+        var artifactRoot = Path.Combine(DeploymentCli.FindRepositoryRoot(), "artifacts");
+        await M1GoodButlerSqlPreflight.VerifyAsync(settings, butler.OrganizationId, probe: null, ct).ConfigureAwait(false);
+        await CleanupAsync(evidenceRoot, artifactRoot, run, shepherd, butler, Clean, ReadAfter, ct).ConfigureAwait(false);
+
+        async Task Clean(string[] args, CancellationToken token)
+        {
+            var result = await TestTenantCli.RunAsync(args, catalog, verified, TextWriter.Null, settings,
+                failure => diagnostics.Report(failure, "Live3P.M1.TenantCleanup", notify: false),
+                artifactRoot: null, diagnostics, token).ConfigureAwait(false);
+            if (result != 0) throw Rejected();
+        }
+
+        async Task<(M1CleanupBaseline Shepherd, M1CleanupBaseline Butler)> ReadAfter(CancellationToken token)
+        {
+            var readers = new VerifiedSetupConnector(connector, shepherdTarget, shepherd.OrganizationId,
+                butlerTarget, butler.OrganizationId, token);
+            var shepherdAfter = await M1CleanupBaseline.ReadAsync(shepherdTarget, shepherd.OrganizationId, shepherd.Channel,
+                readers, shepherdLine, token).ConfigureAwait(false);
+            var butlerAfter = await M1CleanupBaseline.ReadAsync(butlerTarget, butler.OrganizationId, butler.Channel,
+                readers, butlerLine, token).ConfigureAwait(false);
+            return (shepherdAfter, butlerAfter);
+        }
+    }
+
+    /// <summary>
+    /// 先核對原四份清冊及基線，逐一等待 F12 退出並證明清冊已移除。任何失敗後保留批次意圖，禁止自動重入。
+    /// 讀回改用有界獨立期限，最終收據只有正式租戶鍵及兩組織純計數。
+    /// </summary>
+    internal static async Task CleanupAsync(string evidenceRoot, string artifactRoot, Guid run, M1CleanupBaseline shepherd,
+        M1CleanupBaseline butler, Func<string[], CancellationToken, Task> clean,
+        Func<CancellationToken, Task<(M1CleanupBaseline Shepherd, M1CleanupBaseline Butler)>> readAfter, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(clean);
+        ArgumentNullException.ThrowIfNull(readAfter);
+        ct.ThrowIfCancellationRequested();
+        if (!Path.IsPathFullyQualified(evidenceRoot) || run == Guid.Empty) throw Rejected();
+        var key = run.ToString("N");
+        var intent = key + ".f12-cleanup-intent.json";
+        var after = key + ".f12-cleanup-after.json";
+        RequireUnusedFile(Path.Combine(evidenceRoot, intent));
+        RequireUnusedFile(Path.Combine(evidenceRoot, after));
+        M1CleanupBaseline.VerifyAfter(evidenceRoot, run, shepherd, butler);
+        var originals = M1TenantCleanupBinding.Verify(evidenceRoot, artifactRoot, run, shepherd, butler);
+        var tenants = originals.Select(original => new CleanupTenant(original.Organization, original.Code, original.TenantId)).ToArray();
+        _ = SchemaFiles.WriteNew(evidenceRoot, intent, new CleanupIntent(run, tenants));
+        foreach (var original in originals.Reverse())
+        {
+            ct.ThrowIfCancellationRequested();
+            var manifest = TestTenantManifest.Load(artifactRoot, original.Organization, original.Code);
+            if (manifest.CreationOutcome != original.CreationOutcome || manifest.Product != original.Product ||
+                !manifest.Records.SequenceEqual(original.Records)) throw Rejected();
+            string[] args = ["test-tenant", "cleanup", "--org", original.Organization, "--code", original.Code];
+            await clean(args, ct).ConfigureAwait(false);
+            try { RequireUnusedFile(Path.Combine(artifactRoot, "test-tenants", original.Code + ".json")); }
+            catch (IOException) { throw Rejected(); }
+        }
+
+        using var readDeadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        var restored = await readAfter(readDeadline.Token).ConfigureAwait(false);
+        readDeadline.Token.ThrowIfCancellationRequested();
+        M1CleanupBaseline.VerifyAfter(evidenceRoot, run, restored.Shepherd, restored.Butler);
+        _ = SchemaFiles.WriteNew(evidenceRoot, after, new CleanupComplete(run, tenants, restored.Shepherd, restored.Butler));
+        ct.ThrowIfCancellationRequested();
+    }
+
+    /// <summary>由已驗證的 F12 清冊定錨清理範圍，無手機、憑據或資料列內容。</summary>
+    private sealed record CleanupTenant(string Organization, string Code, Guid Tenant);
+
+    /// <summary>首寫前發行的批次意圖，失敗後可回查 F12 的原始清冊與遠端結果。</summary>
+    private sealed record CleanupIntent(Guid Run, CleanupTenant[] Tenants);
+
+    /// <summary>四個清冊結案後，保全雙組織各自讀回的證據。</summary>
+    private sealed record CleanupComplete(Guid Run, CleanupTenant[] Tenants, M1CleanupBaseline Shepherd, M1CleanupBaseline Butler);
 
     /// <summary>固定子命令及選項。好牧人兩案鎖 T01，兩個好管家案件都鎖住本輪已認證的 Channel。</summary>
     private static string[] BuildCommand(SetupTenant setup, string phone)
