@@ -114,6 +114,13 @@ internal sealed record M1CleanupBaseline(string Organization, Guid OrganizationI
     /// </summary>
     internal static void VerifyAfter(string root, Guid run, M1CleanupBaseline shepherd, M1CleanupBaseline butler)
     {
+        var before = LoadBefore(root, run);
+        RequireRestored(before.Shepherd, before.Butler, shepherd, butler);
+    }
+
+    /// <summary>使用不可覆寫的原收據還原純值基線，只允許同回合及完整計數，離開即釋放讀者。</summary>
+    internal static (M1CleanupBaseline Shepherd, M1CleanupBaseline Butler) LoadBefore(string root, Guid run)
+    {
         var path = Path.Combine(root, GetReceiptName(root, run));
         Receipt before;
         try
@@ -130,7 +137,8 @@ internal sealed record M1CleanupBaseline(string Organization, Guid OrganizationI
         }
 
         if (before.Run != run) throw Rejected();
-        RequireRestored(before.Shepherd, before.Butler, shepherd, butler);
+        RequireRestored(before.Shepherd, before.Butler, before.Shepherd, before.Butler);
+        return (before.Shepherd, before.Butler);
     }
 
     /// <summary>只接受可信呼叫端的絕對證據根及非空回合鍵，拒絕連結及其他名稱。</summary>
@@ -145,7 +153,8 @@ internal sealed record M1CleanupBaseline(string Organization, Guid OrganizationI
     /// <summary>收據不接受任何缺失計數，即使缺失欄位的 CLR 預設值與實機讀回相同。</summary>
     private static readonly JsonSerializerOptions StrictReceiptJson = new(SchemaFiles.Json)
     {
-        RespectRequiredConstructorParameters = true
+        RespectRequiredConstructorParameters = true,
+        UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow
     };
 
     /// <summary>本輪唯一寫前收據，沒有資料列內容、憑證或使用者識別。</summary>

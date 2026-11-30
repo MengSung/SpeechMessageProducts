@@ -3,7 +3,7 @@
 檔案整體說明：線 A 的 M1 專用公開 Logo 跨機發佈與精確回收。
 .DESCRIPTION
 目的與定位：只對核定測試 VM 的公開圖片根執行 M1 單檔操作。
-主要功能與流程：依序借用三把 M1 資源鎖，核對本方案的確認 F12 清冊與 c001／c002 正式主鍵，才採用 F7 既有的純檔案函式與 VM 部署所有權、ACL 檢查。只接收合成 PNG 路徑、公開主鍵及摘要，不接受憑據、目標主機或任意遠端指令。
+主要功能與流程：由 F7 既有的精確 ACL 函式載入器取得部署定義，包括部署遠端區塊內的私有目錄檢查；只取函式、不執行部署入口。依序借用三把 M1 鎖，核對本方案的確認 F12 清冊、正式主鍵、VM 所有權及 ACL。只接收合成 PNG 路徑、公開主鍵及摘要，不接受憑據、目標主機或任意遠端指令。
 使用邊界與維護：單次工作階段由本腳本獨占；完成或失敗均先排空並移除工作階段，再反序關閉鎖與清冊把手。出錯不自動重送，也不刪除結果不明的檔案。上層先持久化發佈／回收意圖，並以公開讀回另行驗證。離線測試只驗證輸入及鎖隔離，不證明遠端操作成功。
 #>
 [CmdletBinding()]
@@ -71,6 +71,20 @@ function Read-M1SharedDefinitions {
     }
 }
 
+function Read-M1LogoDefinitions {
+    param([string]$Directory)
+    # F7 的 ACL 載入器負責跨語法巢狀層級選取三個唯一的既定函式；兩案使用同一份審查邊界。
+    $fromF7 = @(Read-M1SharedDefinitions (Join-Path $Directory 'Invoke-F7PublicLogoFile.ps1') @(
+        'Assert-F7NoReparse','Assert-F7VmBinding','Get-F7BytesSha','Invoke-F7FixtureFile','Read-F7PublicFixture',
+        'Read-F7DeploymentAclFunctions'))
+    . ([scriptblock]::Create($fromF7[0]))
+    . ([scriptblock]::Create($fromF7[5]))
+    $acl = @(Read-F7DeploymentAclFunctions (Join-Path $Directory 'Deploy-GoodShepherd2Test.ps1'))
+    if ($acl.Count -ne 3) { throw 'M1_FILE_SHARED_FUNCTION' }
+    $fromF7[0..4]
+    $acl
+}
+
 if ($env:SPEECHMESSAGE_3P_LIVE_WP -cne 'M1') { throw 'M1_FILE_NOT_ENABLED' }
 if ($Code -cnotin @('c001','c002') -or $Tenant -cnotmatch '^[a-f0-9]{32}$' -or
     $FileName -cnotmatch '^[a-f0-9]{16}-[a-f0-9]{16}\.png$' -or $Sha -cnotmatch '^[a-f0-9]{64}$' -or
@@ -78,13 +92,8 @@ if ($Code -cnotin @('c001','c002') -or $Tenant -cnotmatch '^[a-f0-9]{32}$' -or
 
 # Windows PowerShell 可由上層以嚴格 UTF-8 載入 ScriptBlock；此時工作目錄固定為方案根。
 $directory = if ($PSScriptRoot) { $PSScriptRoot } else { Join-Path (Get-Location).Path 'tools\GoodShepherd2Test' }
-$definitions = @(Read-M1SharedDefinitions (Join-Path $directory 'Invoke-F7PublicLogoFile.ps1') @(
-    'Assert-F7NoReparse','Assert-F7VmBinding','Get-F7BytesSha','Invoke-F7FixtureFile','Read-F7PublicFixture'))
-foreach ($definition in $definitions) { . ([scriptblock]::Create($definition)) }
-$deployScript = Join-Path $directory 'Deploy-GoodShepherd2Test.ps1'
-Assert-F7NoReparse $deployScript
-$definitions += @(Read-M1SharedDefinitions $deployScript @(
-    'Assert-Gs2PrivateDirectoryAcl','New-Gs2PublicAssetsAcl','Assert-Gs2PublicAssetsAcl'))
+$definitions = @(Read-M1LogoDefinitions $directory)
+foreach ($definition in $definitions[0..4]) { . ([scriptblock]::Create($definition)) }
 $owners = [Collections.Generic.List[IO.FileStream]]::new(4)
 $failures = [Collections.Generic.List[Exception]]::new()
 $session = $null

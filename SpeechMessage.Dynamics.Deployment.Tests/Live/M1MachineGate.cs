@@ -37,7 +37,10 @@ internal static class M1MachineGate
             if (!EvidenceDirectoryExists(directory)) throw Rejected();
             var run = RequireMachineRunId(Path.GetFileName(directory));
             using var contents = Directory.EnumerateFileSystemEntries(directory).GetEnumerator();
-            if (contents.MoveNext()) M1MachineRun.RequireClosedMachineRun(directory, run);
+            if (!contents.MoveNext()) continue;
+            if (M1TenantCleanupBinding.Exists(Path.Combine(directory, $"{run:N}.first-logo-recovery-confirmed.json")))
+                M1MachineRun.RequireRecoveredFirstLogoRun(directory, run);
+            else M1MachineRun.RequireClosedMachineRun(directory, run);
         }
     }
 

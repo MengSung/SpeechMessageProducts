@@ -3,7 +3,7 @@
 檔案整體說明：離線驗證 M1 圖片橋接只接受本輪確認的甲、乙教會。
 .DESCRIPTION
 目的與定位：檢查 M1 腳本的清冊範圍與共用函式載入，不執行圖片部署或 WinRM。
-主要功能與流程：從方案腳本語法樹只載入三個指定函式。用合成鎖文字及 F12 清冊形狀注入錯線、錯工作包、錯組織、錯主鍵、未確認、重複列鍵與額外 account 事故，斷言精確分類拒絕；另核對 F7 函式清單。
+主要功能與流程：從方案腳本語法樹只載入指定函式。用合成鎖與清冊注入錯範圍或重複列，並用實際 F7 及部署腳本驗證完整橋接所需的定義，包括位於遠端區塊內的私有目錄 ACL 檢查。
 使用邊界與維護：沒有可用實機識別、連線、背景程序或暫存檔所有者；所讀的版控函式只活在該次測試作用域。通過不能代替 VM 或手機驗收。
 #>
 [CmdletBinding()]
@@ -16,7 +16,7 @@ $directory = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
 $source = [IO.File]::ReadAllText((Join-Path $directory 'Invoke-M1PublicLogoFile.ps1'), [Text.UTF8Encoding]::new($false, $true))
 $ast = [Management.Automation.Language.Parser]::ParseInput($source, [ref]$tokens, [ref]$errors)
 if ($errors.Count -ne 0) { throw 'M1_FILE_PARSE_FAILED' }
-foreach ($name in @('Assert-M1LogoLock', 'Assert-M1LogoManifest', 'Read-M1SharedDefinitions')) {
+foreach ($name in @('Assert-M1LogoLock', 'Assert-M1LogoManifest', 'Read-M1SharedDefinitions', 'Read-M1LogoDefinitions')) {
     $node = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name }, $true)
     if ($null -eq $node) { throw 'M1_FILE_FUNCTION_MISSING' }
     . ([scriptblock]::Create($node.Extent.Text))
@@ -57,7 +57,9 @@ $scope.records[2] = [pscustomobject]@{ entity = 'account'; id = [guid]::NewGuid(
 Assert-M1Negative { Assert-M1LogoManifest $scope 'c002' $tenant.ToString('N') } 'M1_FILE_MANIFEST_SCOPE'
 $scope.organization = 'construction'
 Assert-M1Negative { Assert-M1LogoManifest $scope 'c002' $tenant.ToString('N') } 'M1_FILE_MANIFEST_SCOPE'
-$shared = @(Read-M1SharedDefinitions (Join-Path $directory 'Invoke-F7PublicLogoFile.ps1') @(
-    'Assert-F7NoReparse','Assert-F7VmBinding','Get-F7BytesSha','Invoke-F7FixtureFile','Read-F7PublicFixture'))
-if ($shared.Count -ne 5 -or $shared[3] -cnotmatch '^function Invoke-F7FixtureFile\s*\{') { throw 'M1_FILE_SHARED_DEFINITIONS' }
-Write-Output 'M1_PUBLIC_LOGO_SCOPE_PASS 13'
+$shared = @(Read-M1LogoDefinitions $directory)
+if ($shared.Count -ne 8 -or $shared[3] -cnotmatch '^function Invoke-F7FixtureFile\s*\{' -or
+    $shared[5] -cnotmatch '^function Assert-Gs2PrivateDirectoryAcl\s*\{' -or
+    $shared[6] -cnotmatch '^function New-Gs2PublicAssetsAcl\s*\{' -or
+    $shared[7] -cnotmatch '^function Assert-Gs2PublicAssetsAcl\s*\{') { throw 'M1_FILE_SHARED_DEFINITIONS' }
+Write-Output 'M1_PUBLIC_LOGO_SCOPE_PASS 14'

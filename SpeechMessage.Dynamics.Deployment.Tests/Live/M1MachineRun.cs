@@ -121,6 +121,24 @@ internal static class M1MachineRun
             ReadReceipt(root, $"{run:N}.machine-cleanup-confirmed.json") != receipt) throw Rejected();
     }
 
+    /// <summary>核對從原基線重組的精確回合，回復證據不可取代原機器意圖。</summary>
+    internal static MachineReceipt RequireOriginalMachineIntent(string root, Guid run, M1CleanupBaseline shepherd, M1CleanupBaseline butler)
+    {
+        var expected = CreateReceipt(root, run, shepherd, butler);
+        return ReadReceipt(root, $"{run:N}.machine-intent.json") == expected ? expected : throw Rejected();
+    }
+
+    /// <summary>只驗收據之間對應的已清理失敗；此狀態不能被手機流程當作機器預演成功。</summary>
+    internal static void RequireRecoveredFirstLogoRun(string root, Guid run)
+    {
+        var (shepherd, butler) = M1CleanupBaseline.LoadBefore(root, run);
+        var original = RequireOriginalMachineIntent(root, run, shepherd, butler);
+        if (ReadReceipt(root, $"{run:N}.first-logo-recovery-intent.json") != original ||
+            ReadReceipt(root, $"{run:N}.first-logo-recovery-confirmed.json") != original ||
+            !M1TenantCleanupBinding.Exists(Path.Combine(root, $"{run:N}.f12-cleanup-after.json")))
+            throw Rejected();
+    }
+
     /// <summary>有界讀取單一正式收據，不重建缺檔、不接受未驗欄位或連結，離開即歸還檔案。</summary>
     private static MachineReceipt ReadReceipt(string root, string name)
     {
@@ -148,6 +166,6 @@ internal static class M1MachineRun
     private static InvalidDataException Rejected() => new("M1 machine run scope or cleanup evidence was refused.");
 
     /// <summary>只保存回合、核定組織及公開 Channel；不保存人的識別、訊息、卡片資料或外部憑據。</summary>
-    private sealed record MachineReceipt(Guid Run, Guid ShepherdOrganization, Guid ButlerOrganization,
+    internal sealed record MachineReceipt(Guid Run, Guid ShepherdOrganization, Guid ButlerOrganization,
         string ShepherdChannel, string ButlerChannel);
 }
