@@ -1,0 +1,222 @@
+/*
+檔案整體說明
+目的與定位：離線驗證 M1 第二支手機從測試乙教會的已兌換邀請取得發送範圍。
+主要功能與流程：合成兩份 F12 清冊、當輪邀請、角色、會員與固定 T01 配發。只呼叫真唯讀預檢，模擬重複列、未兌換或舊邀請、跨租戶會員與缺指派。
+使用邊界與維護：只有同輪已使用的精確邀請與兩筆原權威會員能交付短暫發送範圍。不得輸出 LINE 身分，不執行遠端資料異動、HTTP 或手機驗收。
+資源與隔離：每案持有獨立短命租約及 Temp 清冊，故障與完成都核對租約釋放；所有資料由案例本身清除，無共用可變集合或背景工作。
+*/
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using Microsoft.Crm.Sdk.Messages;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Organization;
+using Microsoft.Xrm.Sdk.Query;
+using SpeechMessage.Dynamics.Deployment.TestTenants;
+using Xunit;
+
+namespace SpeechMessage.Dynamics.Deployment.Tests.Live;
+
+/// <summary>用正式 F12 讀回及合成 SDK 驗證手機 2 的加入前置，不模擬 LINE 送達。</summary>
+[Trait("Category", "Offline")]
+[Trait("WP", "M1")]
+public sealed class M1ShepherdPhoneEnrollmentTests
+{
+    /// <summary>任一錯範圍或不明查詢都不回傳手機身分，並確定關閉租約。</summary>
+    [Theory]
+    [InlineData("complete")]
+    [InlineData("old-invite")]
+    [InlineData("unused-invite")]
+    [InlineData("wrong-role")]
+    [InlineData("duplicate-member")]
+    [InlineData("cross-tenant")]
+    [InlineData("same-phone")]
+    [InlineData("missing-assignment")]
+    [InlineData("stale-member")]
+    public void RequiresOriginalInviteAndFreshIsolatedPhoneMembership(string fault)
+    {
+        using var fake = new PhoneOrganization(fault);
+        if (fault == "complete")
+        {
+            var proof = fake.Verify();
+            Assert.Equal(fake.First, proof.FirstTenant);
+            Assert.Equal(fake.Second, proof.SecondTenant);
+            Assert.Equal(PhoneOrganization.SecondPhone, proof.SecondRecipient);
+            Assert.DoesNotContain(PhoneOrganization.SecondPhone, proof.ToString(), StringComparison.Ordinal);
+        }
+        else
+            Assert.Throws<InvalidDataException>(() => fake.Verify());
+
+        Assert.Equal(1, fake.Leases);
+        Assert.Equal(fake.Leases, fake.Disposals);
+    }
+
+    /// <summary>單一案例的已知組織與 F12 表格。不實際發送、登入或執行 SQL，僅以固定故障名稱投影不同查詢結果。</summary>
+    private sealed class PhoneOrganization : IOrganizationConnector, IOrganizationService, IDisposable
+    {
+        private const string FirstPhone = "U00000000000000000000000000000001";
+        /// <summary>純合成第二支手機，測試只核對短暫回傳與診斷遮蔽。</summary>
+        internal const string SecondPhone = "U00000000000000000000000000000002";
+
+        private readonly Guid organization = Guid.NewGuid();
+        private readonly Guid user = Guid.NewGuid();
+        private readonly Guid invite = Guid.NewGuid();
+        private readonly Guid role = Guid.NewGuid();
+        private readonly Guid contactOne = Guid.NewGuid();
+        private readonly Guid contactTwo = Guid.NewGuid();
+        private readonly Guid slotOne = Guid.NewGuid();
+        private readonly Guid slotTwo = Guid.NewGuid();
+        private readonly Guid channel = Guid.NewGuid();
+        private readonly Guid assignment = Guid.NewGuid();
+        private readonly DateTimeOffset opened = new(2026, 11, 30, 0, 0, 0, TimeSpan.Zero);
+        private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("m1-phone-enrollment-");
+        private readonly string fault;
+
+        /// <summary>兩份不同清冊的正式測試主鍵，驗證不得合併或交換。</summary>
+        internal Guid First { get; } = Guid.NewGuid();
+        /// <summary>邀請必須屬於這筆測試租戶。</summary>
+        internal Guid Second { get; } = Guid.NewGuid();
+        /// <summary>用來驗證只借一次短期組織連線。</summary>
+        internal int Leases { get; private set; }
+        /// <summary>所有返回與例外都應釋放本案唯一租約。</summary>
+        internal int Disposals { get; private set; }
+
+        /// <summary>c001 保有原管理會友，c002 的 F12 建立時無會友，只有受邀成員角色。</summary>
+        internal PhoneOrganization(string fault)
+        {
+            this.fault = fault;
+            Save("c001", [new("account", First), new("new_slotrequest", Guid.NewGuid()), new("contact", contactOne)]);
+            Save("c002", [new("account", Second), new("new_slotrequest", Guid.NewGuid()), new("new_role", role)]);
+        }
+
+        /// <summary>只寫入每案 Temp 內已確認且 ID-only 的測試清冊。</summary>
+        private void Save(string code, TestTenantRecordId[] records)
+        {
+            var manifest = TestTenantManifest.Create("goodshepherd20", "GoodShepherd2", code, records);
+            _ = manifest.Save(directory.FullName);
+            _ = manifest.RecordCreationOutcome(directory.FullName, TestTenantCreationOutcome.Confirmed);
+        }
+
+        /// <summary>輸入使用固定 T01 測試站核定上下文與本案邀請，不注入真實連線。</summary>
+        internal M1ShepherdPhoneEnrollment.Scope Verify() => M1ShepherdPhoneEnrollment.Read(directory.FullName,
+            new OrganizationDefinition("goodshepherd20", "test", "https://goodshepherd20.speechmessage.com.tw", "test"),
+            organization, invite, opened, opened.AddMinutes(7), FirstPhone, this, CancellationToken.None);
+
+        /// <summary>只允許核定測試組織，所有查詢以此案唯一租約提供。</summary>
+        public OrganizationLease Connect(string name)
+        {
+            Assert.Equal("goodshepherd20", name);
+            Assert.Equal(Leases, Disposals);
+            Leases++;
+            return new OrganizationLease(this, () => Disposals++);
+        }
+
+        /// <summary>以合成組織與執行身分回應原 SDK guard，任何寫入訊息不支援。</summary>
+        public OrganizationResponse Execute(OrganizationRequest request) => request switch
+        {
+            RetrieveCurrentOrganizationRequest => new RetrieveCurrentOrganizationResponse
+            {
+                Results = { ["Detail"] = new OrganizationDetail { OrganizationId = organization, UniqueName = "goodshepherd20" } }
+            },
+            WhoAmIRequest => new WhoAmIResponse { Results = { ["OrganizationId"] = organization, ["UserId"] = user } },
+            _ => throw new NotSupportedException()
+        };
+
+        /// <summary>固定租戶、名額、T01 與當輪邀請依正式鍵讀取，禁止讀取原邀請機密。</summary>
+        public Entity Retrieve(string entityName, Guid id, ColumnSet columns)
+        {
+            Assert.False(columns.AllColumns);
+            Assert.DoesNotContain("new_tokenhash", columns.Columns);
+            return entityName switch
+            {
+                "account" when id == First || id == Second => new Entity(entityName, id)
+                {
+                    ["accountid"] = id, ["new_tenantcode"] = id == First ? "c001" : "c002",
+                    ["new_istenant"] = new OptionSetValue(100000001), ["new_istesttenant"] = new OptionSetValue(100000001),
+                    ["statecode"] = new OptionSetValue(0),
+                    ["new_channelslot"] = new EntityReference("new_channelslot", id == First ? slotOne : slotTwo)
+                },
+                "new_channelslot" when id == slotOne || id == slotTwo => new Entity(entityName, id)
+                {
+                    ["new_tenant"] = new EntityReference("account", id == slotOne ? First : Second),
+                    ["new_channel"] = new EntityReference("new_linechannel", channel)
+                },
+                "new_linechannel" when id == channel => new Entity(entityName, id)
+                {
+                    ["new_product"] = "GoodShepherd2", ["new_channelid"] = "2012804957"
+                },
+                "new_testinvite" when id == invite => new Entity(entityName, id)
+                {
+                    ["new_testinviteid"] = id, ["new_tenant"] = new EntityReference("account", Second),
+                    ["new_role"] = new EntityReference("new_role", fault == "wrong-role" ? Guid.NewGuid() : role),
+                    ["createdon"] = opened.AddMinutes(fault == "old-invite" ? -10 : 1).UtcDateTime,
+                    ["new_usedon"] = fault == "unused-invite" ? null : opened.AddMinutes(2).UtcDateTime,
+                    ["new_expireson"] = opened.AddMinutes(25).UtcDateTime
+                },
+                "new_role" when id == role => new Entity(entityName, id)
+                {
+                    ["new_roleid"] = id, ["new_code"] = "member", ["new_tenantid"] = new EntityReference("account", Second),
+                    ["new_isadmin"] = new OptionSetValue(100000000), ["statecode"] = new OptionSetValue(0)
+                },
+                _ => throw new NotSupportedException()
+            };
+        }
+
+        /// <summary>驗證查詢有正式鍵和兩筆上限；注入重複／交叉資料或缺少角色指派來測真預檢。</summary>
+        public EntityCollection RetrieveMultiple(QueryBase query)
+        {
+            var read = Assert.IsType<QueryExpression>(query);
+            Assert.Equal(2, read.TopCount);
+            Assert.False(read.ColumnSet.AllColumns);
+            if (read.EntityName == "new_roleassignment")
+            {
+                Assert.Equal(2, read.Criteria.Conditions.Count);
+                Assert.Contains(read.Criteria.Conditions, p => p.AttributeName == "new_roleid" && Assert.Single(p.Values) is Guid found && found == role);
+                Assert.Contains(read.Criteria.Conditions, p => p.AttributeName == "new_contactid" && Assert.Single(p.Values) is Guid found && found == contactTwo);
+                return fault == "missing-assignment" ? new() : new EntityCollection([new Entity("new_roleassignment", assignment)
+                {
+                    ["new_roleassignmentid"] = assignment, ["new_contactid"] = new EntityReference("contact", contactTwo),
+                    ["new_roleid"] = new EntityReference("new_role", role), ["statecode"] = new OptionSetValue(0)
+                }]);
+            }
+            Assert.Equal("contact", read.EntityName);
+            Assert.Equal(2, read.Criteria.Conditions.Count);
+            var key = Assert.Single(read.Criteria.Conditions, item => item.AttributeName == "parentcustomerid");
+            Assert.Equal(ConditionOperator.Equal, key.Operator);
+            Assert.Contains(read.Criteria.Conditions, item => item.AttributeName == "new_lineid" && item.Operator == ConditionOperator.NotNull);
+            var parent = Assert.IsType<Guid>(Assert.Single(key.Values));
+            Assert.True(parent == First || parent == Second);
+            var id = parent == First ? contactOne : contactTwo;
+            var row = new Entity("contact", id)
+            {
+                ["contactid"] = id, ["statecode"] = new OptionSetValue(0),
+                ["parentcustomerid"] = new EntityReference("account", parent == Second && fault == "cross-tenant" ? First : parent),
+                ["createdon"] = opened.AddMinutes(parent == Second && fault != "stale-member" ? 2 : -1).UtcDateTime,
+                ["new_lineid"] = parent == First || fault == "same-phone" ? FirstPhone : SecondPhone
+            };
+            return new EntityCollection(parent == Second && fault == "duplicate-member" ? [row, row] : [row]);
+        }
+
+        /// <summary>本測試不觸發建立。</summary>
+        public Guid Create(Entity entity) => throw new NotSupportedException();
+        /// <summary>本測試不觸發刪除。</summary>
+        public void Delete(string entityName, Guid id) => throw new NotSupportedException();
+        /// <summary>本測試不觸發修改。</summary>
+        public void Update(Entity entity) => throw new NotSupportedException();
+        /// <summary>本測試不改寫關聯。</summary>
+        public void Associate(string entityName, Guid id, Relationship relationship, EntityReferenceCollection entities) => throw new NotSupportedException();
+        /// <summary>本測試不中斷關聯。</summary>
+        public void Disassociate(string entityName, Guid id, Relationship relationship, EntityReferenceCollection entities) => throw new NotSupportedException();
+
+        /// <summary>最後只刪本案 Temp 目錄建立的 F12 清冊，不掃其他執行或正式檔案。</summary>
+        public void Dispose()
+        {
+            var manifests = new DirectoryInfo(Path.Combine(directory.FullName, "test-tenants"));
+            foreach (var file in manifests.EnumerateFiles()) file.Delete();
+            manifests.Delete();
+            directory.Delete();
+        }
+    }
+}

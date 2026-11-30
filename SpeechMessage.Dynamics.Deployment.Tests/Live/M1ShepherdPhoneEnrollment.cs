@@ -1,0 +1,212 @@
+/*
+檔案整體說明
+目的與定位：M1 第二支手機兌換本輪 F12 邀請後，為雙租戶手機推播與隔離反例準備已核身的收件範圍。
+主要流程：只接固定測試組織和 T01，重驗 c001／c002 正式清冊與即時分配，由當輪的已兌換邀請、同一受控時窗內建立的新會友、原 member 角色及唯一指派交叉核對 c002。c001 必須仍接回原清冊會友與核定手機 1，兩邊不能共用接收者或正式主鍵。
+使用邊界與維護：只供持測試資源鎖的 M1 組合流程。邀請正式 ID 與本輪起點須由受控邀請步驟保全，不接受使用者輸入作授權。第二支手機的 LINE 身分僅在當次記憶體供後續送出，不落檔、不列印；本檔不讀邀請雜湊或憑據，不送 LINE、不寫 D365。
+資源與驗證：只持一個短期唯讀租約，取消或失敗不回部分結果；SDK 傳輸期限由呼叫端核定 connector 提供，呼叫返回後才 Dispose。回傳範圍不能取代 F5 送出時的會員及測試租戶核對。離線案例用合成 SDK 驗邀請時窗、舊會友、範圍、重複列與角色，不作為實機或手機結果。
+*/
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using Microsoft.Crm.Sdk.Messages;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using SpeechMessage.Dynamics.Deployment.Live;
+using SpeechMessage.Dynamics.Deployment.Schema;
+using SpeechMessage.Dynamics.Deployment.TestTenants;
+
+namespace SpeechMessage.Dynamics.Deployment.Tests.Live;
+
+/// <summary>固定接受同輪 M1 的兩筆 F12 測試教會；無背景工作、組態變更或輸出秘密的路徑。</summary>
+internal static class M1ShepherdPhoneEnrollment
+{
+    private const string Organization = "goodshepherd20";
+    private const string Product = F5PushLiveRecordProof.Product;
+    private const string Channel = F5PushLiveRecordProof.Channel;
+    private const int NoChoice = 100000000;
+
+    /// <summary>
+    /// 在同一唯讀租約內驗正確組織、分配、原管理會友，以及已兌換邀請及會員指派。
+    /// 借入本輪 UTC 時窗與核定手機 1；角色、第二接收人及租戶資料全部由查詢讀回。
+    /// </summary>
+    internal static Scope Read(string tenantRoot, OrganizationDefinition target, Guid organization, Guid invitation,
+        DateTimeOffset opened, DateTimeOffset now, string firstPhone, IOrganizationConnector connector, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(connector);
+        ct.ThrowIfCancellationRequested();
+        if (!Path.IsPathFullyQualified(tenantRoot) ||
+            target is not { Name: Organization, Kind: "test", Host: "https://goodshepherd20.speechmessage.com.tw" } ||
+            organization == Guid.Empty || invitation == Guid.Empty || !IsLineId(firstPhone) ||
+            opened.Offset != TimeSpan.Zero || now.Offset != TimeSpan.Zero ||
+            now <= opened || now - opened > TimeSpan.FromHours(1))
+            throw Rejected();
+
+        SchemaDeploymentCli.EnsureNoLinks(Path.Combine(tenantRoot, "test-tenants"));
+        var first = ReadConfirmed(tenantRoot, "c001");
+        var second = ReadConfirmed(tenantRoot, "c002");
+        var originalContact = first.Records.Where(row => row.EntityLogicalName == "contact").Take(2).ToArray();
+        if (first.TenantId == second.TenantId || originalContact.Length != 1 ||
+            second.Records.Any(row => row.EntityLogicalName == "contact"))
+            throw Rejected();
+
+        using var lease = connector.Connect(Organization);
+        var service = new ReadOnlyOrganizationService(lease.Service);
+        ProductionGuard.VerifyServer(service, target, ct);
+        var identity = service.Execute(new WhoAmIRequest());
+        ct.ThrowIfCancellationRequested();
+        if (identity is not WhoAmIResponse who || who.OrganizationId != organization || who.UserId == Guid.Empty)
+            throw Rejected();
+
+        var tenants = new TestTenantService(service, Organization, Product, tenantRoot);
+        RequireActiveAllocation(service, tenants, first, "c001", ct);
+        RequireActiveAllocation(service, tenants, second, "c002", ct);
+        var (role, used) = RequireConsumedInvite(service, second, invitation, opened, now, ct);
+
+        var firstContact = ReadUniqueContact(service, first.TenantId, ct);
+        var secondContact = ReadUniqueContact(service, second.TenantId, ct);
+        if (firstContact.Id != originalContact[0].Id || firstContact.Id == secondContact.Id ||
+            firstContact.GetAttributeValue<string>("new_lineid") != firstPhone ||
+            !ReadUtc(secondContact, "createdon", out var joined) || joined < used || joined > now ||
+            secondContact.GetAttributeValue<string>("new_lineid") is not { } secondPhone ||
+            !IsLineId(secondPhone) || secondPhone == firstPhone)
+            throw Rejected();
+
+        var assignment = new QueryExpression("new_roleassignment")
+        {
+            TopCount = 2,
+            ColumnSet = new ColumnSet("new_roleassignmentid", "new_contactid", "new_roleid", "statecode")
+        };
+        assignment.Criteria.AddCondition("new_contactid", ConditionOperator.Equal, secondContact.Id);
+        assignment.Criteria.AddCondition("new_roleid", ConditionOperator.Equal, role);
+        var bound = RequireSingle(service, assignment, "new_roleassignmentid", ct);
+        if (!Lookup(bound, "new_contactid", "contact", secondContact.Id) ||
+            !Lookup(bound, "new_roleid", "new_role", role) || !Choice(bound, "statecode", 0))
+            throw Rejected();
+        return new(first.TenantId, second.TenantId, secondPhone);
+    }
+
+    /// <summary>只認 F12 建立已獲確認的正式主鍵；不以空讀、未知提交或顯示名稱補值。</summary>
+    private static TestTenantManifest ReadConfirmed(string root, string code)
+    {
+        var manifest = TestTenantManifest.Load(root, Organization, code);
+        return manifest.Product == Product && manifest.CreationOutcome == TestTenantCreationOutcome.Confirmed
+            ? manifest : throw Rejected();
+    }
+
+    /// <summary>另外驗當下帳戶啟用與正式主鍵，T01 名額及產品範圍則交 F12 既有權威流程。</summary>
+    private static void RequireActiveAllocation(ReadOnlyOrganizationService service, TestTenantService tenants,
+        TestTenantManifest manifest, string code, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var row = service.Retrieve("account", manifest.TenantId, new ColumnSet("accountid", "statecode"));
+        ct.ThrowIfCancellationRequested();
+        if (!Identity(row, "account", "accountid", manifest.TenantId) || !Choice(row, "statecode", 0) ||
+            tenants.ReadChannelKey(code, ct) != Channel)
+            throw Rejected();
+    }
+
+    /// <summary>驗同輪 c002 邀請在自身有效窗內已兌換，角色仍是真實啟用的原 F12 member；不讀憑證或其雜湊。</summary>
+    private static (Guid Role, DateTimeOffset Used) RequireConsumedInvite(ReadOnlyOrganizationService service, TestTenantManifest second,
+        Guid invitation, DateTimeOffset opened, DateTimeOffset now, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var invite = service.Retrieve("new_testinvite", invitation,
+            new ColumnSet("new_testinviteid", "new_tenant", "new_role", "createdon", "new_usedon", "new_expireson"));
+        ct.ThrowIfCancellationRequested();
+        if (!Identity(invite, "new_testinvite", "new_testinviteid", invitation) ||
+            !Lookup(invite, "new_tenant", "account", second.TenantId) ||
+            invite.GetAttributeValue<EntityReference>("new_role") is not
+                { LogicalName: "new_role", KeyAttributes.Count: 0 } role ||
+            !second.Records.Any(row => row.EntityLogicalName == "new_role" && row.Id == role.Id) ||
+            !ReadUtc(invite, "createdon", out var created) || !ReadUtc(invite, "new_usedon", out var used) ||
+            !ReadUtc(invite, "new_expireson", out var expires) ||
+            created < opened || used < created || used > now || used >= expires ||
+            expires - created > TimeSpan.FromMinutes(30))
+            throw Rejected();
+
+        var row = service.Retrieve("new_role", role.Id,
+            new ColumnSet("new_roleid", "new_code", "new_tenantid", "new_isadmin", "statecode"));
+        ct.ThrowIfCancellationRequested();
+        if (!Identity(row, "new_role", "new_roleid", role.Id) || row.GetAttributeValue<string>("new_code") != "member" ||
+            !Lookup(row, "new_tenantid", "account", second.TenantId) ||
+            !Choice(row, "new_isadmin", NoChoice) || !Choice(row, "statecode", 0))
+            throw Rejected();
+        return (role.Id, used);
+    }
+
+    /// <summary>精確租戶中只可存在一筆已帶 LINE 身分的測試會友；重複、停用或跨租戶列一律拒絕。</summary>
+    private static Entity ReadUniqueContact(ReadOnlyOrganizationService service, Guid tenant, CancellationToken ct)
+    {
+        var query = new QueryExpression("contact")
+        {
+            TopCount = 2, ColumnSet = new ColumnSet("contactid", "new_lineid", "parentcustomerid", "statecode", "createdon")
+        };
+        query.Criteria.AddCondition("parentcustomerid", ConditionOperator.Equal, tenant);
+        query.Criteria.AddCondition("new_lineid", ConditionOperator.NotNull);
+        var row = RequireSingle(service, query, "contactid", ct);
+        if (!Lookup(row, "parentcustomerid", "account", tenant) || !Choice(row, "statecode", 0))
+            throw Rejected();
+        return row;
+    }
+
+    /// <summary>只接受一筆且不分頁，正式 ID 欄必須與 SDK 身分全等，不接受重複後取第一筆。</summary>
+    private static Entity RequireSingle(ReadOnlyOrganizationService service, QueryExpression query, string key, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var rows = service.RetrieveMultiple(query);
+        ct.ThrowIfCancellationRequested();
+        if (rows is null || rows.MoreRecords || rows.Entities.Count != 1 ||
+            rows.Entities[0] is not { } row || !Identity(row, query.EntityName, key, row.Id))
+            throw Rejected();
+        return row;
+    }
+
+    /// <summary>固定 SDK 邏輯名、正式主鍵及主鍵欄都要一致且非空。</summary>
+    private static bool Identity(Entity? row, string entity, string key, Guid id) =>
+        id != Guid.Empty && row is not null && row.LogicalName == entity &&
+        row.Id == id && row.GetAttributeValue<Guid>(key) == id;
+
+    /// <summary>只認 lookup 正式鍵，不接受替代鍵或顯示值作連結。</summary>
+    private static bool Lookup(Entity row, string field, string entity, Guid id) =>
+        id != Guid.Empty && row.GetAttributeValue<EntityReference>(field) is { KeyAttributes.Count: 0 } reference &&
+        reference.LogicalName == entity && reference.Id == id;
+
+    /// <summary>欄位缺失及非 SDK choice 都不視為零。</summary>
+    private static bool Choice(Entity row, string field, int value) =>
+        row.GetAttributeValue<OptionSetValue>(field)?.Value == value;
+
+    /// <summary>D365 UTC 欄可能沒有 Kind，兩種 UTC 投影等價；拒絕 Local，不經工作站時區換算。</summary>
+    private static bool ReadUtc(Entity row, string field, out DateTimeOffset value)
+    {
+        value = default;
+        if (!row.Attributes.TryGetValue(field, out var raw) || raw is not DateTime date || date.Kind == DateTimeKind.Local)
+            return false;
+        value = new(DateTime.SpecifyKind(date, DateTimeKind.Utc));
+        return true;
+    }
+
+    /// <summary>比對固定 LINE 身分形狀，不在錯誤訊息中回顯。</summary>
+    private static bool IsLineId(string? value) =>
+        value is { Length: 33 } && value[0] == 'U' && value.Skip(1).All(char.IsAsciiHexDigitLower);
+
+    /// <summary>對外只提供固定失敗分類。</summary>
+    private static InvalidDataException Rejected() => new("M1 Shepherd phone enrollment scope is incomplete.");
+
+    /// <summary>僅供同一回合當下 Send 使用的唯讀範圍；不公開屬性供預設序列化，也不借出 SDK 物件。</summary>
+    internal sealed class Scope
+    {
+        /// <summary>只由完整 SDK 核對流程組合。不建立背景工作、共享狀態或診斷輸出。</summary>
+        internal Scope(Guid first, Guid second, string recipient) =>
+            (FirstTenant, SecondTenant, SecondRecipient) = (first, second, recipient);
+
+        /// <summary>c001 原已確認 F12 正式鍵。</summary>
+        internal Guid FirstTenant { get; }
+        /// <summary>已兌換邀請的 c002 正式鍵。</summary>
+        internal Guid SecondTenant { get; }
+        /// <summary>只在當輪短暫供 F5 發送者；禁止保存或輸出。</summary>
+        internal string SecondRecipient { get; }
+        /// <summary>診斷固定遮蔽整個範圍，不暴露接收者或正式列。</summary>
+        public override string ToString() => "M1 Shepherd phone scope (redacted)";
+    }
+}
