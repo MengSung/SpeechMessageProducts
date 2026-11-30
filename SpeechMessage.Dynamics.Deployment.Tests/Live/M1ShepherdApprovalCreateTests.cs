@@ -3,7 +3,7 @@
 目的與定位：離線驗證 M1 c001 接上實際 F9 建單入口，並以獨立的 D365 租約確認正式資料。
 主要功能與流程：每案建立合成 F12 清冊、已啟用的測試租戶與會友、T01 配發、F8 角色指派及 F9 中繼資料。重用正式建單服務，先確認 F8 寫前證據與獨立讀回，再確認 F9 建單與獨立讀回。送卡案例以合成 F9 解析及 Gateway 驗證手機歸屬與寫前批次鍵。
 使用邊界與維護：替身沒有網路、秘密或共用狀態；同一案例序列處理 SDK 租約，所有檔案與合成資料僅在本案使用。診斷由單一測試 owner 排空，測試最後移除自己建立的清冊、收據及暫存目錄。
-驗證方式：核對兩種 Create 各一次、正式 ID 與租戶角色一致、確認後才前進、所有 SDK 租約關閉。注入外租戶角色、缺指派、舊授權、讀回歧異和未知提交，斷言停止或保留證據。送卡注入同租戶非原會友、缺收據、跨租戶讀回與傳輸結果不明，確認不產生錯誤接受證據、同輪不重送。另以合成 HTTP 與 SDK 核對 c001 機器預演正負案及批次重複。機器預演另驗跨程序重讀，注入缺收據、版本不符、跨輪及重複屬性，確保無部分清理候選。合成刪除另驗寫前收據、一次交易及獨立無殘留查詢；對不完整回應或殘留禁止同回合重送。核准和手機送達另行實機驗收。
+驗證方式：核對兩種 Create 各一次、正式 ID 與租戶角色一致、確認後才前進、所有 SDK 租約關閉。注入外租戶角色、缺指派、舊授權、讀回歧異和未知提交，斷言停止或保留證據。送卡須拒絕錯會友、清理已認領或傳輸結果不明；核對發送正負案及批次重複。除發送紀錄外，另驗原待審單的寫前收據、條件刪除及新租約查無，用版本漂移、晚到決定、手機意圖與殘留故障證明不盲目刪除或重送。核准和手機送達另行實機驗收。
 */
 using System;
 using System.Collections.Generic;
@@ -39,6 +39,66 @@ namespace SpeechMessage.Dynamics.Deployment.Tests.Live;
 [Trait("WP", "M1")]
 public sealed class M1ShepherdApprovalCreateTests
 {
+    /// <summary>未送卡的原待審單只刪一次，再用新租約確認原主鍵與原事件均已消失。</summary>
+    [Fact]
+    public async Task MachinePendingCleanup_DeletesOriginalOnce()
+    {
+        using var test = new FakeOrganization();
+        var card = await test.RunAsync();
+        test.DeletePendingApproval();
+
+        Assert.Equal(1, test.ApprovalDeletes);
+        Assert.Equal(1, test.ApprovalAbsenceReads);
+        Assert.Equal(6, test.Connections);
+        Assert.Equal(test.Connections, test.Disposals);
+        Assert.Single(Directory.GetFiles(test.Root, "*.approval-machine-delete-confirmed.json"));
+        Assert.Throws<InvalidDataException>(test.DeletePendingApproval);
+        Assert.Equal(1, test.ApprovalDeletes);
+        using var observation = new BLinePushLiveObservation(new CardTransport(false));
+        var delivery = new UncertainCardDelivery(test.Root);
+        await Assert.ThrowsAsync<InvalidDataException>(() => test.LoadConfirmedRun().SendCardOnceAsync(
+            card, UncertainCardDelivery.Phone, new CardResolver(new Actor(test.Contact, test.Tenant, "GoodShepherd2")),
+            delivery, observation, CancellationToken.None));
+        Assert.Equal(0, delivery.Calls);
+        Assert.Empty(Directory.GetFiles(test.Root, "*.approval-delivery-intent.json"));
+    }
+
+    /// <summary>讀回列、版本、決定或手機證據偏離原待審證據時不得刪除。</summary>
+    [Theory]
+    [InlineData("version")]
+    [InlineData("decision")]
+    [InlineData("id")]
+    [InlineData("delivery-intent")]
+    [InlineData("first-decision")]
+    public async Task MachinePendingCleanup_RefusesScopeOrPhaseDrift(string fault)
+    {
+        using var test = new FakeOrganization();
+        _ = await test.RunAsync();
+        test.DriftPendingApproval(fault);
+
+        Assert.Throws<InvalidDataException>(test.DeletePendingApproval);
+        Assert.Equal(0, test.ApprovalDeletes);
+        Assert.Equal(test.Connections, test.Disposals);
+        Assert.Empty(Directory.GetFiles(test.Root, "*.approval-machine-delete-*.json"));
+    }
+
+    /// <summary>晚到決定造成版本衝突，或刪除後查到同事件殘留時，保留意圖且不重送。</summary>
+    [Theory]
+    [InlineData("approval-cas-conflict")]
+    [InlineData("approval-residual")]
+    public async Task MachinePendingCleanup_UnconfirmedDeleteIsNotRepeated(string fault)
+    {
+        using var test = new FakeOrganization(fault);
+        _ = await test.RunAsync();
+
+        Assert.Throws<InvalidDataException>(test.DeletePendingApproval);
+        Assert.Throws<InvalidDataException>(test.DeletePendingApproval);
+        Assert.Equal(1, test.ApprovalDeletes);
+        Assert.Equal(test.Connections, test.Disposals);
+        Assert.Single(Directory.GetFiles(test.Root, "*.approval-machine-delete-intent.json"));
+        Assert.Empty(Directory.GetFiles(test.Root, "*.approval-machine-delete-confirmed.json"));
+    }
+
     /// <summary>讓正式 F9 服務建立，再由新租約按事件讀回並保存兩份證明。</summary>
     [Fact]
     public async Task FixedC001_PersistsIntentBeforeCreateAndConfirmsWithNewLease()
@@ -511,6 +571,36 @@ public sealed class M1ShepherdApprovalCreateTests
         private readonly string? fault;
         private Entity? approval;
         private Entity? permission;
+        private bool approvalDeleted;
+        private int approvalDeleteLease;
+
+        /// <summary>用來證明刪除送出後不因回傳不明而重送。</summary>
+        internal int ApprovalDeletes { get; private set; }
+
+        /// <summary>只計刪除後用另一租約核對原正式主鍵及事件的次數。</summary>
+        internal int ApprovalAbsenceReads { get; private set; }
+
+        /// <summary>只借用本案核定合成組織以及原待審收據。</summary>
+        internal void DeletePendingApproval() => LoadConfirmedRun().DeleteMachinePending(
+            new OrganizationDefinition("goodshepherd20", "test", "https://goodshepherd20.speechmessage.com.tw", "test"),
+            this, CancellationToken.None);
+
+        /// <summary>在原確認後改變目前正式列或階段，模擬另一步先行。</summary>
+        internal void DriftPendingApproval(string kind)
+        {
+            var row = Assert.IsType<Entity>(approval);
+            switch (kind)
+            {
+                case "version": row.RowVersion = "3"; break;
+                case "decision": row["new_decidedat"] = DateTime.UtcNow; break;
+                case "id": row.Id = Guid.NewGuid(); break;
+                case "delivery-intent":
+                case "first-decision":
+                    File.WriteAllText(Path.Combine(Root, $"{run:N}.approval-{kind}.json"), "{}");
+                    break;
+                default: throw new ArgumentOutOfRangeException(nameof(kind));
+            }
+        }
 
         /// <summary>當前案例唯一的證據根。</summary>
         internal string Root => directory.FullName;
@@ -602,9 +692,27 @@ public sealed class M1ShepherdApprovalCreateTests
             },
             RetrieveEntityRequest { LogicalName: "new_approval", RetrieveAsIfPublished: false } =>
                 new RetrieveEntityResponse { Results = { ["EntityMetadata"] = ApprovalMetadata() } },
+            DeleteRequest delete => ExecuteApprovalDelete(delete),
             ExecuteTransactionRequest transaction => ExecuteCleanup(transaction),
             _ => throw new NotSupportedException()
         };
+
+        /// <summary>驗 SDK 請求引用原待審版本與寫前意圖，模擬比較更新衝突。</summary>
+        private DeleteResponse ExecuteApprovalDelete(DeleteRequest request)
+        {
+            Assert.Equal(Connections - 1, Disposals);
+            Assert.Equal("new_approval", request.Target.LogicalName);
+            Assert.Equal(ApprovalId, request.Target.Id);
+            Assert.Equal("2", request.Target.RowVersion);
+            Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, request.ConcurrencyBehavior);
+            Assert.Single(Directory.GetFiles(Root, "*.approval-machine-delete-intent.json"));
+            approvalDeleteLease = Connections;
+            ApprovalDeletes++;
+            if (fault == "approval-cas-conflict")
+                throw new InvalidDataException("Synthetic late decision caused a CAS conflict.");
+            approvalDeleted = true;
+            return new DeleteResponse();
+        }
 
         /// <summary>驗兩份同輪正式版本與寫前落檔；合成交易只變更本案兩筆清理狀態，故障時可回不完整應答。</summary>
         private ExecuteTransactionResponse ExecuteCleanup(ExecuteTransactionRequest transaction)
@@ -766,10 +874,31 @@ public sealed class M1ShepherdApprovalCreateTests
                 return new EntityCollection(fault == "duplicate-batch" ? [row, row] : [row]);
             }
             Assert.Equal("new_approval", read.EntityName);
+            if (read.Criteria.FilterOperator == LogicalOperator.Or)
+            {
+                Assert.True(approvalDeleted && Connections > approvalDeleteLease);
+                Assert.Equal(Connections - 1, Disposals);
+                Assert.Equal(2, read.TopCount);
+                var key = Assert.Single(read.Criteria.Conditions);
+                Assert.Equal("new_approvalid", key.AttributeName);
+                Assert.Equal(ConditionOperator.Equal, key.Operator);
+                Assert.Equal(ApprovalId, Assert.Single(key.Values));
+                var eventFilter = Assert.Single(read.Criteria.Filters);
+                Assert.Equal(LogicalOperator.And, eventFilter.FilterOperator);
+                Assert.Collection(eventFilter.Conditions,
+                    item => RequireFilter(item, "new_tenantid", tenant),
+                    item => RequireFilter(item, "new_type", "m1_live"),
+                    item => RequireFilter(item, "new_subjectentity", "new_approval"),
+                    item => RequireFilter(item, "new_subjectid", run.ToString("N")));
+                ApprovalAbsenceReads++;
+                return fault == "approval-residual"
+                    ? new EntityCollection([new Entity("new_approval", Guid.NewGuid())])
+                    : new EntityCollection();
+            }
             if (read.Criteria.Conditions.Count == 4)
             {
-                Assert.Equal(4, Connections);
-                Assert.Equal(3, Disposals);
+                Assert.True(Connections >= 4);
+                Assert.Equal(Connections - 1, Disposals);
                 Assert.DoesNotContain("new_tokenhash", read.ColumnSet.Columns);
             }
             else
@@ -777,6 +906,14 @@ public sealed class M1ShepherdApprovalCreateTests
                 Assert.Equal("new_approvalid", Assert.Single(read.Criteria.Conditions).AttributeName);
             }
             return approval is null ? new EntityCollection() : new EntityCollection([approval]);
+        }
+
+        /// <summary>驗清理後查詢仍釘住原正式事件，不接受空值或任意其他條件。</summary>
+        private static void RequireFilter(ConditionExpression item, string field, object value)
+        {
+            Assert.Equal(field, item.AttributeName);
+            Assert.Equal(ConditionOperator.Equal, item.Operator);
+            Assert.Equal(value, Assert.Single(item.Values));
         }
 
         /// <summary>建單前所需最小發布能力，完全使用合成中繼資料。</summary>

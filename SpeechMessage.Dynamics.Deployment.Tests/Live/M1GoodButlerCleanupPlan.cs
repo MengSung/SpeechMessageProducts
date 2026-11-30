@@ -1,7 +1,7 @@
 /*
 檔案整體說明
-目的與定位：M1 好管家機器預演與手機驗收完成後，將兩輪已發布的證據重建為同一清理步驟的四筆候選。
-主要功能與流程：使用核定組織、同一 Channel、兩個正式租戶與兩個不重複的回合，驗證完整寫前清冊及個別收據。重算事件鍵及批次鍵，核對四筆不同正式記錄與唯一 LINE 收據後，依舊有正式證據及新讀回的版本建立條件候選。
+目的與定位：M1 好管家機器預演和手機階段的發送清理候選；若未啟動手機階段，另有只接受機器回合的回復入口。
+主要功能與流程：使用核定組織、同一 Channel、兩個正式租戶及呼叫端明確選定的回合，驗證完整寫前清冊及個別收據。重算事件鍵及批次鍵，核對各不相同的正式記錄與 LINE 收據後，依原證據與新讀回版本建立條件候選；不從缺檔推定階段未開始。
 使用邊界與維護：呼叫端提供受保護的證據目錄與已驗證的測試組織，必須持有 M1 的資源鎖，且讀回只能查核該組織的精確批次。缺檔、未知欄位、重複鍵或讀回不同，均不發布任何候選。此檔不執行刪除。
 資源與隔離：每次讀取只開一個受限檔案及 JSON 文件，離開即釋放，不保留串流、SDK、憑證或會員。資料候選僅存於本次呼叫，在完整驗證前不交出，取消會停止後續讀取，外層擁有傳輸逾時及清理交易。
 */
@@ -19,7 +19,7 @@ using SpeechMessage.Dynamics.Deployment.Schema;
 
 namespace SpeechMessage.Dynamics.Deployment.Tests.Live;
 
-/// <summary>根據兩個驗收階段的完整證據準備四筆條件刪除。回傳只代表清理候選。</summary>
+/// <summary>只從明確選定的階段及其原收據產生條件刪除候選；不執行資料修改。</summary>
 internal static class M1GoodButlerCleanupPlan
 {
     /// <summary>
@@ -27,6 +27,16 @@ internal static class M1GoodButlerCleanupPlan
     /// 委派必須由已驗證身分的獨占租約查精確批次，且每批回傳恰一個正式資料列。
     /// </summary>
     internal static DeleteRequest[] Prepare(string artifactRoot, Guid machineRun, Guid phoneRun, Guid organization, string channel,
+        Guid firstTenant, Guid secondTenant, Func<M1GoodButlerPushOperation, Entity> readBatch, CancellationToken ct) =>
+        PrepareCore(artifactRoot, machineRun, phoneRun, organization, channel, firstTenant, secondTenant, readBatch, ct);
+
+    /// <summary>未開始手機階段時的精確回復，僅讀兩筆機器收據；不能以此宣稱手機發送已清。</summary>
+    internal static DeleteRequest[] PrepareMachineOnly(string artifactRoot, Guid machineRun, Guid organization, string channel,
+        Guid firstTenant, Guid secondTenant, Func<M1GoodButlerPushOperation, Entity> readBatch, CancellationToken ct) =>
+        PrepareCore(artifactRoot, machineRun, null, organization, channel, firstTenant, secondTenant, readBatch, ct);
+
+    /// <summary>驗證所選階段的全部範圍與版本後才交付候選，不允許部分成功。</summary>
+    private static DeleteRequest[] PrepareCore(string artifactRoot, Guid machineRun, Guid? phoneRun, Guid organization, string channel,
         Guid firstTenant, Guid secondTenant, Func<M1GoodButlerPushOperation, Entity> readBatch, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(readBatch);
@@ -36,10 +46,10 @@ internal static class M1GoodButlerCleanupPlan
             firstTenant == secondTenant || channel is not { Length: 10 } || !channel.All(char.IsAsciiDigit))
             throw Rejected();
 
-        var receipts = new List<Receipt>(4);
+        var receipts = new List<Receipt>(phoneRun.HasValue ? 4 : 2);
         var ids = new HashSet<Guid>();
         var requestHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var run in new[] { machineRun, phoneRun })
+        foreach (var run in phoneRun is Guid phone ? new[] { machineRun, phone } : [machineRun])
         {
             ct.ThrowIfCancellationRequested();
             var runKey = run.ToString("N");

@@ -18,6 +18,54 @@ namespace SpeechMessage.Dynamics.Deployment.Tests.Live;
 [Trait("WP", "M1")]
 public sealed class M1MachineRunTests
 {
+    /// <summary>只接受正式機器完成收據，核對清除附屬資料、回復雙基線的順序，並防中斷後盲目重送清理。</summary>
+    [Theory]
+    [InlineData("missing-machine", "")]
+    [InlineData("fail-records", "approval,shepherd,butler")]
+    [InlineData("fail-baseline", "approval,shepherd,butler,logos,tenants")]
+    [InlineData("pass", "approval,shepherd,butler,logos,tenants")]
+    public async Task MachineCleanup_OnlyConfirmsAfterBaseline(string fault, string expected)
+    {
+        var root = Directory.CreateTempSubdirectory("speechmessage-m1-cleanup-");
+        try
+        {
+            var run = Guid.NewGuid();
+            var first = new M1CleanupBaseline("goodshepherd20", Guid.NewGuid(), "2012804957", 0, 0, 1, 0, 0, 0, 0, 0);
+            var second = new M1CleanupBaseline("construction", Guid.NewGuid(), "1578694838", 0, 0, 1, 0, 0, 0, 0, 0);
+            if (fault != "missing-machine")
+                await M1MachineRun.ExecuteAsync(root.FullName, run, first, second, NoOp, NoOp, NoOp, NoOp, NoOp, CancellationToken.None);
+            var steps = new List<string>();
+            Task Step(string name, CancellationToken ct)
+            {
+                ct.ThrowIfCancellationRequested();
+                Assert.Single(Directory.GetFiles(root.FullName, "*.machine-cleanup-intent.json"));
+                steps.Add(name);
+                if (name == "butler" && fault == "fail-records" || name == "tenants" && fault == "fail-baseline")
+                    throw new InvalidDataException("Synthetic cleanup verification failure.");
+                return Task.CompletedTask;
+            }
+            Task Execute() => M1MachineRun.FinishMachineOnlyAsync(root.FullName, run, first, second,
+                token => Step("approval", token), token => Step("shepherd", token), token => Step("butler", token),
+                token => Step("logos", token), token => Step("tenants", token), CancellationToken.None);
+
+            if (fault == "pass") await Execute();
+            else await Assert.ThrowsAsync<InvalidDataException>(Execute);
+            Assert.Equal(expected, string.Join(',', steps));
+            Assert.Equal(fault == "pass" ? 1 : 0, Directory.GetFiles(root.FullName, "*.machine-cleanup-confirmed.json").Length);
+            if (fault == "pass") M1MachineRun.RequireClosedMachineRun(root.FullName, run);
+            else Assert.Throws<InvalidDataException>(() => M1MachineRun.RequireClosedMachineRun(root.FullName, run));
+            await Assert.ThrowsAsync<InvalidDataException>(Execute);
+            Assert.Equal(expected, string.Join(',', steps));
+        }
+        finally { root.Delete(recursive: true); }
+
+        static Task NoOp(CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            return Task.CompletedTask;
+        }
+    }
+
     /// <summary>中間故障及晚取消不允許後續操作；已有原意圖時再次啟動必須在任何步驟前拒絕。</summary>
     [Theory]
     [InlineData("pass", "setup,logos,shepherd,butler,approval")]

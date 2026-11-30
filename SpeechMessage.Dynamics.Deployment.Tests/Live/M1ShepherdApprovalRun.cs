@@ -1,9 +1,9 @@
 /*
 檔案整體說明
-目的與定位：M1 機器預演的 c001 審核寫前紀錄，以及手機決定後的正式資料列驗證。
+目的與定位：M1 的 c001 審核建單證據、未對手機送卡的機器預演清理，以及手機決定後的正式資料列驗證。
 主要功能與流程：核實固定測試組織、c001 的 F12 清冊、唯一正式會友、T01 配發與活躍的角色指派。先保存 F8 權限的正式候選 ID，只給本租戶管理員角色單一核准功能，獨立讀回後才交 F9 建單。再以新租約按事件鍵確認待審 ID、期限及版本。送卡前用 F9 解析手機，先保存批次鍵才借用 F5 發送。已接受批次以獨立資料列核對。同一核准單的兩次手機讀回一致，才產生各自的條件刪除候選。
 使用邊界與維護：呼叫端持實機鎖並核對 T01、核定手機及推播傳輸的身分，獨占當輪觀察器，負責手機回覆與清理後確認。F8 權限錨定於 F12 已確認角色且由 F12 的角色關聯清理，既有功能列即拒絕。收據只含身分、批次及 HTTP 收據摘要。未知提交保留寫前檔，後續按原正式 ID、事件或批次唯讀對帳。
-資源與驗證：建單、前置與最終讀回各用獨占租約，使用者或組織資料不進共用快取。同步 SDK 返回後反序釋放，正式建立已回應時另用有界期限讀回以保全證據。檔案使用不覆寫、先 flush 的 writer，讀取限制長度與深度並立即關閉。離線案例驗證租約、未知提交、重開、兩次讀回及 CAS。
+資源與驗證：建單、前置及刪除後讀回使用獨占租約，不跨租戶保留資料。送卡和機器清理以原意圖檔的短期獨占 handle 互斥發布，但在任何外部寫入前已釋放 handle。針對從未送卡的原待審版本才送一次條件刪除，成功回應後再以新租約查主鍵或同事件是否殘留。未知結果留下意圖、不重送。檔案不覆寫、先 flush，讀取限制長度與深度；測試涵蓋讀回、版本競態及不可重入。
 */
 using System;
 using System.Globalization;
@@ -45,6 +45,12 @@ internal sealed class M1ShepherdApprovalRun
 
     /// <summary>本輪核准需經 F8 檢查的獨立測試功能鍵。</summary>
     internal const string ApproverFeature = "m1_live_approvals";
+
+    /// <summary>機器清理的先行排他收據；出現後即使刪除尚未確認，也不能送卡或重送刪除。</summary>
+    private const string MachineDeleteIntent = ".approval-machine-delete-intent.json";
+
+    /// <summary>唯有原主鍵與原事件均無殘留，才發布這份確認。</summary>
+    private const string MachineDeleteConfirmed = ".approval-machine-delete-confirmed.json";
 
     /// <summary>涵蓋約三十分鐘的單次手機流程及建立、送驗的時間差。</summary>
     private static readonly TimeSpan ValidFor = TimeSpan.FromMinutes(45);
@@ -280,6 +286,8 @@ internal sealed class M1ShepherdApprovalRun
         RequireUnused(operation.PathFor(".approval-first-decision.json"));
         RequireUnused(operation.PathFor(".approval-delivery-intent.json"));
         RequireUnused(operation.PathFor(".approval-delivery-accepted.json"));
+        RequireUnused(operation.PathFor(MachineDeleteIntent));
+        RequireUnused(operation.PathFor(MachineDeleteConfirmed));
         ct.ThrowIfCancellationRequested();
         _ = SchemaFiles.WriteNew(root, Path.GetFileName(intent), operation.scope);
         return operation;
@@ -324,6 +332,7 @@ internal sealed class M1ShepherdApprovalRun
 
         var intentPath = PathFor(".approval-delivery-intent.json");
         var acceptedPath = PathFor(".approval-delivery-accepted.json");
+        RequireNoMachineDelete();
         if (File.Exists(intentPath) || File.Exists(acceptedPath))
             throw new IOException("M1 approval delivery evidence already exists.");
 
@@ -333,7 +342,13 @@ internal sealed class M1ShepherdApprovalRun
             throw Rejected();
 
         var intent = CreateDeliveryIntent(card.ApprovalId);
-        _ = SchemaFiles.WriteNew(root, Path.GetFileName(intentPath), intent);
+        using (OpenPhaseClaim())
+        {
+            RequireNoMachineDelete();
+            RequireUnused(acceptedPath);
+            ct.ThrowIfCancellationRequested();
+            _ = SchemaFiles.WriteNew(root, Path.GetFileName(intentPath), intent);
+        }
         ct.ThrowIfCancellationRequested();
 
         var pushScope = new PushScope(Product, Channel, scope.Tenant, "", null);
@@ -438,11 +453,87 @@ internal sealed class M1ShepherdApprovalRun
     internal void ConfirmPending(Guid id, DateTimeOffset expires, EntityCollection rows)
     {
         var row = RequireOwnedRow(rows, id, expires);
-        if (!Choice(row, "new_status", 100000000) || row.Contains("new_decidedby") ||
-            row.Contains("new_decidedat") || row.Contains("new_rejectreason")) throw Rejected();
-
+        RequirePending(row);
         var version = RequireVersion(row.RowVersion);
         _ = SchemaFiles.WriteNew(root, Path.GetFileName(PathFor(".approval-confirmed.json")), new Confirmed(scope, id, expires, version));
+    }
+
+    /// <summary>
+    /// 持 M1 測試鎖的 owner 以本輪已確認、從未進入手機步驟的原待審版本清理單筆。
+    /// 條件刪除前落檔，避免讀回之後的晚到決定被刪。送出後不盲重送，成功回應才另開
+    /// 有界唯讀租約查原主鍵及原事件。F8 權限仍由已核定 F12 角色關聯清理處理。
+    /// </summary>
+    internal void DeleteMachinePending(OrganizationDefinition target, IOrganizationConnector connector, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(connector);
+        ct.ThrowIfCancellationRequested();
+        if (target is not { Name: OrganizationName, Kind: "test", Host: "https://goodshepherd20.speechmessage.com.tw" })
+            throw Rejected();
+        RequireMachineDeleteAvailable();
+        var confirmed = Read<Confirmed>(".approval-confirmed.json");
+        if (confirmed.Scope != scope || confirmed.Version == 0) throw Rejected();
+
+        using (var write = M1ShepherdMachinePush.OpenVerified(connector, target, scope.Organization, ct))
+        {
+            var readOnly = new ReadOnlyOrganizationService(write.Service);
+            var row = RequireOwnedRow(readOnly.RetrieveMultiple(QueryEvent()), confirmed.Approval, confirmed.Expires);
+            RequirePending(row);
+            if (RequireVersion(row.RowVersion) != confirmed.Version) throw Rejected();
+            using (OpenPhaseClaim())
+            {
+                RequireMachineDeleteAvailable();
+                ct.ThrowIfCancellationRequested();
+                _ = SchemaFiles.WriteNew(root, Path.GetFileName(PathFor(MachineDeleteIntent)), confirmed);
+            }
+            ct.ThrowIfCancellationRequested();
+            if (write.Service.Execute(new DeleteRequest
+            {
+                Target = new EntityReference(EntityName, confirmed.Approval) { RowVersion = row.RowVersion },
+                ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
+            }) is not DeleteResponse) throw Rejected();
+        }
+
+        using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(35)))
+        using (var verification = M1ShepherdMachinePush.OpenVerified(connector, target, scope.Organization, deadline.Token))
+        {
+            var query = QueryEvent();
+            var identity = new FilterExpression(LogicalOperator.Or);
+            identity.AddCondition("new_approvalid", ConditionOperator.Equal, confirmed.Approval);
+            identity.AddFilter(query.Criteria);
+            query.Criteria = identity;
+            query.ColumnSet = new ColumnSet("new_approvalid");
+            var after = new ReadOnlyOrganizationService(verification.Service).RetrieveMultiple(query);
+            deadline.Token.ThrowIfCancellationRequested();
+            if (after is null || after.MoreRecords || after.Entities.Count != 0) throw Rejected();
+        }
+        _ = SchemaFiles.WriteNew(root, Path.GetFileName(PathFor(MachineDeleteConfirmed)), confirmed);
+    }
+
+    /// <summary>只在本地階段轉換期間獨占同輪原意圖；寫入遠端前交還 handle，不等待其他執行緒或程序。</summary>
+    private FileStream OpenPhaseClaim() =>
+        new(PathFor(".approval-intent.json"), FileMode.Open, FileAccess.Read, FileShare.None);
+
+    /// <summary>初檢及獨占發布前重查。任何送卡、手機決定或刪除證據都保留原狀並拒絕。</summary>
+    private void RequireMachineDeleteAvailable()
+    {
+        RequireNoMachineDelete();
+        RequireUnused(PathFor(".approval-delivery-intent.json"));
+        RequireUnused(PathFor(".approval-delivery-accepted.json"));
+        RequireUnused(PathFor(".approval-first-decision.json"));
+    }
+
+    /// <summary>送卡及清理共用這項拒絕；讀不到狀態也不得當作不存在。</summary>
+    private void RequireNoMachineDelete()
+    {
+        RequireUnused(PathFor(MachineDeleteIntent));
+        RequireUnused(PathFor(MachineDeleteConfirmed));
+    }
+
+    /// <summary>不得從缺少狀態或帶有任何決定欄位的列推論仍待審。</summary>
+    private static void RequirePending(Entity row)
+    {
+        if (!Choice(row, "new_status", 100000000) || row.Contains("new_decidedby") ||
+            row.Contains("new_decidedat") || row.Contains("new_rejectreason")) throw Rejected();
     }
 
     /// <summary>手機第一次核准後保存同列的決定時間及版本；既有收據不得覆寫。</summary>

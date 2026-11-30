@@ -185,6 +185,56 @@ public sealed class M1GoodButlerPushRunTests
             request.Target.RowVersion));
     }
 
+    /// <summary>只交付機器回合時，兩筆版本必須各自吻合；沒有手機收據也要能以新租約完成機器紀錄的回復。</summary>
+    [Fact]
+    public async Task MachineOnlyCleanup_DoesNotRequirePhoneEvidence()
+    {
+        using var sample = new RunSample();
+        var rows = await sample.SeedBothPhasesAsync(includePhone: false);
+        var sdk = new CleanupSdk(sample.Organization, rows, "");
+
+        sample.ExecuteMachineCleanup(sdk);
+
+        Assert.Equal(1, sdk.Transactions);
+        Assert.Equal(2, sdk.Opened);
+        Assert.Equal(2, sdk.Disposed);
+        Assert.Equal(2, sdk.ReadbackQueries);
+        Assert.Empty(rows);
+        Assert.True(File.Exists(sample.ReceiptPath("b001")));
+        Assert.False(File.Exists(sample.ReceiptPath("b001", sample.PhoneRun)));
+        Assert.Single(Directory.GetFiles(sample.Root, "*.butler-cleanup-confirmed.json"));
+        Assert.Throws<InvalidDataException>(() => sample.ExecuteMachineCleanup(sdk));
+        Assert.Equal(1, sdk.Transactions);
+    }
+
+    /// <summary>已提交但應答不完整時保留原批次及版本，不得把重入當作另一筆清理交易。</summary>
+    [Fact]
+    public async Task MachineOnlyCleanup_UncertainTransactionRetainsIntentAndRefusesRepeat()
+    {
+        using var sample = new RunSample();
+        var rows = await sample.SeedBothPhasesAsync(includePhone: false);
+        var sdk = new CleanupSdk(sample.Organization, rows, "incomplete-response", () =>
+        {
+            var intent = Assert.Single(Directory.GetFiles(sample.Root, "*.butler-cleanup-intent.json"));
+            using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(intent));
+            var candidates = json.RootElement.GetProperty("records").EnumerateArray().ToArray();
+            Assert.Equal(2, candidates.Length);
+            Assert.All(candidates, record =>
+            {
+                Assert.NotEqual(Guid.Empty, record.GetProperty("id").GetGuid());
+                Assert.NotEmpty(record.GetProperty("rowVersion").GetString()!);
+                Assert.NotEmpty(record.GetProperty("batchKey").GetString()!);
+            });
+        });
+
+        Assert.Throws<InvalidDataException>(() => sample.ExecuteMachineCleanup(sdk));
+        Assert.Throws<InvalidDataException>(() => sample.ExecuteMachineCleanup(sdk));
+        Assert.Equal(1, sdk.Transactions);
+        Assert.Equal(1, sdk.Opened);
+        Assert.Equal(sdk.Opened, sdk.Disposed);
+        Assert.Empty(Directory.GetFiles(sample.Root, "*.butler-cleanup-confirmed.json"));
+    }
+
     /// <summary>拒絕異動的版本、重複 JSON 欄位、缺少收據或跨階段替換。先完整檢核檔案，再允許讀回資料。</summary>
     [Theory]
     [InlineData("row-version", 1)]
@@ -313,7 +363,8 @@ public sealed class M1GoodButlerPushRunTests
             var batch = Assert.IsType<ExecuteTransactionRequest>(request);
             Assert.Equal(1, Opened);
             Assert.True(batch.ReturnResponses);
-            Assert.Equal(4, batch.Requests.Count);
+            int expectedCount = rows.Count;
+            Assert.Equal(expectedCount, batch.Requests.Count);
             var ids = new HashSet<Guid>();
             foreach (var entry in batch.Requests)
             {
@@ -329,7 +380,7 @@ public sealed class M1GoodButlerPushRunTests
             Transactions++;
             rows.Clear();
             var responses = new OrganizationResponseCollection();
-            for (var i = 0; i < (fault == "incomplete-response" ? 3 : 4); i++) responses.Add(new DeleteResponse());
+            for (var i = 0; i < (fault == "incomplete-response" ? expectedCount - 1 : expectedCount); i++) responses.Add(new DeleteResponse());
             onCommit?.Invoke();
             return new ExecuteTransactionResponse { Results = { ["Responses"] = responses } };
         }
@@ -379,6 +430,9 @@ public sealed class M1GoodButlerPushRunTests
     /// <summary>擁有唯一 Temp 子目錄。合成的 SDK 列在回傳後只由本次驗收使用。</summary>
     private sealed class RunSample : IDisposable
     {
+        /// <summary>本個案的收據根，供交易進入時讀回真正寫前紀錄。</summary>
+        internal string Root => root.FullName;
+
         private readonly DirectoryInfo root = Directory.CreateTempSubdirectory("speechmessage-m1-");
         /// <summary>用於建檔與批次對應的唯一驗收回合。</summary>
         internal Guid Run { get; } = Guid.NewGuid();
@@ -403,11 +457,12 @@ public sealed class M1GoodButlerPushRunTests
         internal Guid PhoneRun { get; } = Guid.NewGuid();
 
         /// <summary>測試兩階段都使用真清冊／收據 writer，僅以本案資料模擬每筆已驗回列。</summary>
-        internal async Task<Dictionary<string, Entity>> SeedBothPhasesAsync()
+        internal async Task<Dictionary<string, Entity>> SeedBothPhasesAsync(bool includePhone = true)
         {
             var rows = new Dictionary<string, Entity>(StringComparer.Ordinal);
             await ExecuteAsync(Capture);
-            await M1GoodButlerPushRun.RunAsync(root.FullName, PhoneRun, Organization, Channel, First, Second, Capture, CancellationToken.None);
+            if (includePhone)
+                await M1GoodButlerPushRun.RunAsync(root.FullName, PhoneRun, Organization, Channel, First, Second, Capture, CancellationToken.None);
             return rows;
 
             Task<M1GoodButlerSendEvidence> Capture(M1GoodButlerPushOperation operation, CancellationToken _)
@@ -425,8 +480,15 @@ public sealed class M1GoodButlerPushRunTests
         /// <summary>透過本機證據及合成 SDK 驗證精確清理交易，測試允許注入錯目標及取消。</summary>
         internal void ExecuteCleanup(CleanupSdk sdk, bool wrongTarget = false, CancellationToken ct = default) =>
             M1GoodButlerCleanupTransaction.Execute(root.FullName, Run, PhoneRun,
-                new OrganizationDefinition(wrongTarget ? "association" : "construction", "test", "https://example.invalid", "test"),
+                new OrganizationDefinition(wrongTarget ? "association" : "construction", "test",
+                    "https://construction.speechmessage.com.tw", "test"),
                 Organization, Channel, First, Second, sdk, ct);
+
+        /// <summary>只用機器證據，不能掃描手機回合或將缺少手機收據視為清理成功。</summary>
+        internal void ExecuteMachineCleanup(CleanupSdk sdk) =>
+            M1GoodButlerCleanupTransaction.ExecuteMachineOnly(root.FullName, Run,
+                new OrganizationDefinition("construction", "test", "https://construction.speechmessage.com.tw", "test"),
+                Organization, Channel, First, Second, sdk, CancellationToken.None);
         /// <summary>用真實清冊寫入與結果守門，只以合成委派代替遠端操作。</summary>
         internal Task<DeleteRequest[]> ExecuteAsync(
             Func<M1GoodButlerPushOperation, CancellationToken, Task<M1GoodButlerSendEvidence>> send, CancellationToken ct = default) =>
@@ -467,6 +529,8 @@ public sealed class M1GoodButlerPushRunTests
             File.Delete(Path.Combine(root.FullName, PhoneRun.ToString("N") + ".json"));
             File.Delete(ReceiptPath("b001", PhoneRun));
             File.Delete(ReceiptPath("b002", PhoneRun));
+            File.Delete(Path.Combine(root.FullName, $"{Run:N}.butler-cleanup-intent.json"));
+            File.Delete(Path.Combine(root.FullName, $"{Run:N}.butler-cleanup-confirmed.json"));
             root.Delete();
         }
     }

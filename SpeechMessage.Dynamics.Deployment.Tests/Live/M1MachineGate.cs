@@ -1,8 +1,8 @@
 /*
 檔案整體說明
-目的與定位：M1 機器實機入口的唯讀前置，檢查 1.3 清冊是否具備五項依賴的確認狀態。
-主要功能與流程：只讀目前方案中的固定 90 檔案，依表格契約定位工作包與狀態欄。每包只接受一筆，缺項、重複或實機待補一律拒絕。只有相依通過才允許後續獨立檢查測試組織、資源鎖和 runtime 設定。
-使用邊界與維護：本檔不讀設定秘密、環境標記、D365、SQL 或 LINE。唯讀檔案與解析集合只屬該次呼叫，錯誤不回顯整份清冊。離線測試驗證完成階梯與缺少證據時的拒絕，不能作為任何實機包已通過的證據。
+目的與定位：M1 機器實機入口的唯讀前置，核對明確回合、既往未決及五項計畫依賴。
+主要功能與流程：驗證本次操作者指定的正規回合 GUID，並有限列舉固定證據根，拒絕未有整輪清理收據的原意圖。讀固定 90 清冊確認五包各有唯一完成狀態，才允許後續另驗測試組織及實際鎖。
+使用邊界與維護：本檔不讀秘密或呼叫 D365、SQL、LINE。串流和目錄列舉器僅本次使用、離開即釋放，不接受連結或將相依、回合字串當作寫入授權。錯誤不回顯清冊或歷史證據；測試使用合成清冊、空暫存目錄及待查意圖。
 */
 using System;
 using System.Collections.Generic;
@@ -16,6 +16,43 @@ namespace SpeechMessage.Dynamics.Deployment.Tests.Live;
 internal static class M1MachineGate
 {
     private const string Checklist = "文件/規劃設計書/產品規劃書/只有三大產品共通的底層/實作計畫-三大產品共通層-1.3/90_工作包清冊.md";
+
+    /// <summary>只接受非空、小寫 N 格式的回合鍵；缺值或任意路徑不可進入後續實機檢查。</summary>
+    internal static Guid RequireMachineRunId(string? value) =>
+        Guid.TryParseExact(value, "N", out var run) && run != Guid.Empty && value == run.ToString("N")
+            ? run : throw new InvalidDataException("M1 machine execution requires an explicit run identifier.");
+
+    /// <summary>
+    /// 已持三鎖時有限列舉本機已開過的機器回合；遇未決立即停止，不允許以另一個 GUID
+    /// 重新執行建立或發送。空目錄代表尚未啟動任何外部步驟，不假認為曾完成。
+    /// </summary>
+    internal static void RequireNoOutstandingMachineRuns(string historyRoot)
+    {
+        if (!Path.IsPathFullyQualified(historyRoot)) throw Rejected();
+        if (!EvidenceDirectoryExists(historyRoot)) return;
+        var count = 0;
+        foreach (var directory in Directory.EnumerateFileSystemEntries(historyRoot))
+        {
+            if (++count > 64) throw Rejected();
+            if (!EvidenceDirectoryExists(directory)) throw Rejected();
+            var run = RequireMachineRunId(Path.GetFileName(directory));
+            using var contents = Directory.EnumerateFileSystemEntries(directory).GetEnumerator();
+            if (contents.MoveNext()) M1MachineRun.RequireClosedMachineRun(directory, run);
+        }
+    }
+
+    /// <summary>只接受不含重解析點的目錄；沒有存取權、同名檔案或狀態不明時不視為缺席。</summary>
+    internal static bool EvidenceDirectoryExists(string path)
+    {
+        SchemaDeploymentCli.EnsureNoLinks(path);
+        try
+        {
+            if ((File.GetAttributes(path) & FileAttributes.Directory) == 0) throw Rejected();
+            return true;
+        }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+    }
 
     /// <summary>讀取版本化清冊；不從環境變數載入另一張清冊，也不讓鎖代替依賴證據。</summary>
     internal static void RequireDependencies(string repository)

@@ -16,6 +16,49 @@ namespace SpeechMessage.Dynamics.Deployment.Tests.Live;
 [Trait("WP", "M1")]
 public sealed class M1MachineGateTests
 {
+    /// <summary>缺少明確確認、空回合、非正規字元或另一路徑都在取得外部資源前拒絕。</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("00000000000000000000000000000000")]
+    [InlineData("AC9DE17C926C4DCE8ECA66266FB85D74")]
+    [InlineData(" ac9de17c926c4dce8eca66266fb85d74")]
+    [InlineData("../ac9de17c926c4dce8eca66266fb85d74")]
+    public void MachineRunRefusesMissingOrNonCanonicalOptIn(string? value)
+    {
+        Assert.Throws<InvalidDataException>(() => M1MachineGate.RequireMachineRunId(value));
+    }
+
+    /// <summary>精確且非空的 GUID 才是證據根使用的本輪正式識別，不能由測試自動生成繞過意圖。</summary>
+    [Fact]
+    public void MachineRunAcceptsExactOptIn()
+    {
+        Assert.Equal(new Guid("ac9de17c-926c-4dce-8eca-66266fb85d74"),
+            M1MachineGate.RequireMachineRunId("ac9de17c926c4dce8eca66266fb85d74"));
+    }
+
+    /// <summary>有未確認的先前機器意圖時，新 GUID 不可掩蓋現場狀態，查明後才准另開。</summary>
+    [Fact]
+    public void PreviousAttemptWithNoCleanupProofBlocksFreshRun()
+    {
+        var root = Directory.CreateTempSubdirectory("speechmessage-m1-prior-");
+        var id = Guid.NewGuid().ToString("N");
+        var previous = root.CreateSubdirectory(id);
+        var evidence = Path.Combine(previous.FullName, id + ".machine-intent.json");
+        try
+        {
+            M1MachineGate.RequireNoOutstandingMachineRuns(root.FullName);
+            File.WriteAllText(evidence, "{}");
+            Assert.Throws<InvalidDataException>(() => M1MachineGate.RequireNoOutstandingMachineRuns(root.FullName));
+        }
+        finally
+        {
+            File.Delete(evidence);
+            previous.Delete();
+            root.Delete();
+        }
+    }
+
     /// <summary>只有固定相依的明確完成狀態可放行，備註與重複不提供替代授權。</summary>
     [Theory]
     [InlineData("complete", true)]
