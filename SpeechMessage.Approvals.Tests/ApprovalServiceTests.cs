@@ -2,7 +2,7 @@
  * 檔案整體說明
  * 目的與定位：F9 正式 DataverseApprovalService 的離線契約，保護跨程序唯一勝者、憑證、過期、F8 即時授權及同租戶決定者資訊。
  * 主要功能與流程：合成 SDK 僅替換外部邊界，兩個獨立服務透過共同資料模型及真實 UpdateRequest 的 RowVersion 條件競爭；Barrier 強制同時到達 CAS，不能靠同一服務的應用鎖取得綠燈。
- * 故障注入與斷言：偽 token、過期、撤權、metadata、CAS回讀及雙清理故障均須拒絕或保留原例外；100個同時在途候選只能接受32個，其餘立即拒絕且不借lease，排空後計數歸零。多事件字典保留同名不同正式ID；跨租戶來源與卡片不互換。
+ * 故障注入與斷言：偽 token、過期、撤權、metadata、CAS回讀及雙清理故障均須拒絕或保留原例外；另重現 D365 只在 Entity|Attributes 回覆中提供已發布的唯一鍵。100個同時在途候選只能接受32個，其餘立即拒絕且不借lease，排空後計數歸零。多事件字典保留同名不同正式ID；跨租戶來源與卡片不互換。
  * 使用邊界與維護：資料只在 fixture 存續，SDK 不開網路、不讀 Secrets；診斷雙關不建立檔案或 LINE consumer。每案先 drain 服務再關診斷與 Barrier，失敗路徑仍 await 清理；這些結果不是實機 CAS 或手機投遞證據。
  */
 using System.Globalization;
@@ -121,6 +121,20 @@ public sealed class ApprovalServiceTests
         else f.ActualOrganization = Guid.NewGuid();
         await Assert.ThrowsAsync<InvalidOperationException>(() => f.First.DecideAsync(f.Input, f.Actor));
         Assert.Equal(0, f.UpdateAttempts);
+    }
+
+    /// <summary>
+    /// 模擬 D365 9.1 在 Entity-only 回覆中不附 Keys。正式決定流程必須要求已發布欄位範圍，
+    /// 找到精確的 Active 唯一鍵後才執行一次 CAS，且租約仍全部歸還。
+    /// </summary>
+    [Fact]
+    public async Task Decide_PublishedKeysReturnedOnlyWithAttributes_AppliesOnce()
+    {
+        await using var f = new Fixture { OmitKeysUnlessAttributesRequested = true };
+        Assert.Equal(ApprovalOutcomeKind.Applied, (await f.First.DecideAsync(f.Input, f.Actor)).Kind);
+        Assert.Equal(1, f.UpdateAttempts);
+        Assert.Equal(1, f.AppliedUpdates);
+        Assert.Equal(f.Acquired, f.Released);
     }
 
     /// <summary>SDK 正在讀取時關閉服務，必須等待它完成且歸還租約；關閉後新操作立即拒絕，沒有背景遺留。</summary>
@@ -413,6 +427,9 @@ public sealed class ApprovalServiceTests
         private int acquired, released, faulted, policyCalls, updates, applied, createCalls, created;
         private Entity row = null!;
 
+        /// <summary>啟用時以窄回應重現 D365 9.1 在未要求 Attributes 時省略 Keys，不改動共用合成 metadata。</summary>
+        internal bool OmitKeysUnlessAttributesRequested { get; init; }
+
         /// <summary>建立明確 published metadata、租戶及兩名不同 ID 的 Actor；Moq 只轉接 SDK，不提供決定結果。</summary>
         internal Fixture()
         {
@@ -541,7 +558,18 @@ public sealed class ApprovalServiceTests
             if (request is RetrieveEntityRequest metadata)
             {
                 Assert.Equal("new_approval", metadata.LogicalName); Assert.False(metadata.RetrieveAsIfPublished);
-                var result = new RetrieveEntityResponse(); result.Results["EntityMetadata"] = Metadata; return result;
+                var returnedMetadata = Metadata;
+                if (OmitKeysUnlessAttributesRequested)
+                {
+                    Assert.True(metadata.EntityFilters is EntityFilters.Entity or (EntityFilters.Entity | EntityFilters.Attributes));
+                    if (metadata.EntityFilters == EntityFilters.Entity)
+                    {
+                        returnedMetadata = new EntityMetadata { LogicalName = Metadata.LogicalName, OwnershipType = Metadata.OwnershipType };
+                        Set(returnedMetadata, "IsOptimisticConcurrencyEnabled", Metadata.IsOptimisticConcurrencyEnabled);
+                        Set(returnedMetadata, "Keys", null);
+                    }
+                }
+                var result = new RetrieveEntityResponse(); result.Results["EntityMetadata"] = returnedMetadata; return result;
             }
             var update = Assert.IsType<UpdateRequest>(request); Interlocked.Increment(ref updates); BeforeUpdate?.Invoke();
             lock (sync)

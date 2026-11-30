@@ -2,6 +2,7 @@
  * 檔案整體說明
  * 目的與定位：F9 固定產品及組織的審核資料 owner，透過短命獨占 SDK 租約完成建立、Actor 解析及 RowVersion 決定。
  * 主要功能與流程：建立使用權威事件唯一鍵與隨機 token hash；決定重新檢查有效 Actor、租戶、F8 權限及到期，條件衝突只讀完整終態，不以應用鎖代替跨程序一致性。
+ * 每次租約只讀已發布的審核表 Entity 與 Attributes 中繼資料，取得 D365 9.1 在純 Entity 範圍省略的 Keys；唯一鍵缺失仍在任何寫入前拒絕。
  * 使用邊界與維護：每次候選、token、Entity 只在當次操作存續，不快取使用者資料；工廠固定組織與有界傳輸，SDK 返回後才 fault／Dispose。關閉拒絕新操作並排空既有工作，取消不能遺棄租約或掩蓋已提交成功，故障交共用診斷保留真實 Exception。
  */
 using System.Globalization;
@@ -270,7 +271,13 @@ public sealed class DataverseApprovalService : IApprovalService, IApprovalActorR
         ct.ThrowIfCancellationRequested();
         if (identity is null || !identity.Results.TryGetValue("OrganizationId", out object? value) || value is not Guid actual || actual != organizationId)
             throw new InvalidOperationException("Approval organization boundary mismatch.");
-        var response = service.Execute(new RetrieveEntityRequest { LogicalName = "new_approval", EntityFilters = EntityFilters.Entity, RetrieveAsIfPublished = false }) as RetrieveEntityResponse;
+        // D365 9.1 只在本查詢含 Attributes 時回傳已發布的替代鍵；不讀關聯或業務資料。
+        var response = service.Execute(new RetrieveEntityRequest
+        {
+            LogicalName = "new_approval",
+            EntityFilters = EntityFilters.Entity | EntityFilters.Attributes,
+            RetrieveAsIfPublished = false
+        }) as RetrieveEntityResponse;
         ct.ThrowIfCancellationRequested();
         EntityMetadata? metadata = response?.EntityMetadata;
         string[] expected = ["new_tenantid", "new_type", "new_subjectentity", "new_subjectid"];
