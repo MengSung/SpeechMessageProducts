@@ -166,3 +166,5 @@
 | 2026-11-30 10:02 Asia/Taipei (UTC+08:00) | F9 好管家結構 | 首審 H1 後加入持久標記、CLI 限時及未知結果保留鎖；複審 C0／H0 | 同窗口新備份後單次 apply 回 3；整合推進即停止原 verify 並保留鎖；精確核對來源後另行唯讀讀回 Active | 原窗口 SHA-256 DD8AFAFFEC34941CF034F4A73AFC3759F7577D11A99B6F4E0461FB3422DEE1CD；讀回 SHA-256 DC52660B5298AFEAEAD5B2E24D069097A199EB956EE2C04264FFF8022D4D6137 | 已釋本線鎖；永久保全標記，不重送；好牧人與資料驗收尚未執行 |
 
 | 2026-11-30 10:26 Asia/Taipei (UTC+08:00) | F9 好牧人結構 | 新整合基線僅一支精確 blob 的 F3 唯讀測試及文件；閉包複核 C0／H0 | 同窗新備份、全等 29 項、兩次零活動；單次 apply 回 3，首次 verify 回 0 且 Active | 窗口 SHA-256 0A188134F312DCC66FF76C022BEBCDE351596B901651D8D0B59F5C92B8B6E566；備份 SHA-256 09EBB53A13D168B164E0FCDAA9F0D52779B64AB51AB109FC13883184D6C1F064 | 資源鎖已釋放，三組織結構皆通過；c122／T01／清理仍待 F3 |
+
+| 2026-11-30 10:50 Asia/Taipei (UTC+08:00) | F11 測試 VM SQL 身分 | 本機 SQL 埠不通；固定 VM Strict 公鑰相符，集區 Started 但初輪沒有 worker | 使用核定測試站 GET 喚起唯一工作程序，以既有工具取得 SQL 身分及資料庫旗標 7 | 收據 SHA-256 F0FAA7D3466CEA3410A7FA6311D83A2568443B69F830FED507E4663DB6DCECA2 | 只讀、反序釋鎖；每日排程旗標 63、執行與排空仍待相依 |
