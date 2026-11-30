@@ -64,3 +64,9 @@ M1 確認真實 LINE 登入、本人教會名稱與角色，以及 Development `
 此為離線schema消費及合成SDK契約，不代表D365實機、VM SQL或公開站台驗證。F2公開live／ready、嚴格TLS平台SQL、FS／F3實體資料與手機M1仍待補；全階段更新版進度頁未另作瀏覽器目視，前次F4 Esc取消後沒有恢復UI。F6補正完成後依序等待FS後才開始F8，不修改線A工作。
 
 補記2026-11-28 14:30 Asia/Taipei (UTC+08:00)：最終文件2093／0、Changed編碼7檔0問題、進度頁32／32及JS語法、diff check通過。SHA-256：docs `06FA7444456000A4F2C305CE1BB4F5494952B148B9310D1160CA5A70E8D1CF3E`、encoding `8EDFFC49DE6CED783F6E8521DE4A4FB4591273EC3383B2A27E18808429CBAEDE`、progress `96DECEBDA9F65475CC5C4B32D6E238E0B61C7DDA914CE5C10B546C8B43BA8486`。只有文件改動，依02A§10.3沿用本輪同程式樹9516案守門；新增進度頁未取得瀏覽器畫面，不宣稱目視。
+
+## 2026-11-30 19:51 Asia/Taipei (UTC+08:00)｜T01 通過後的現行測試站唯讀補驗
+
+以 aa41bc12a 的方案測試在 D365 鎖內重核斷電後部署的現行測試站。F6 兩案均通過：公開 whoami 與 router 位元組等同方案、公開 LIFF 設定為核定 app；匿名 whoami 與 ping 均拒絕且不發 cookie。與 F11 共四案皆通過，TRX SHA-256 128114A8F4C2A80331E19EA52225C76443D2C8B1FC9CE81DA159B0A10A102DF0；唯讀，已釋鎖。
+
+FS／F3、F2／T01 已通過，不再列為欠項。外部待補仍是 M1 真 LINE 登入、本人租戶及角色、跨租戶 403；不以匿名 401 取代。守門沿用見同批 F4 報告。
