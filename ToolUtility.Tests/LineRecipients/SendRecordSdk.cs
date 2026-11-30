@@ -69,6 +69,7 @@ internal sealed class SendRecordSdk : IOrganizationService, IDisposable
                 Xunit.Assert.Equal("new_sendrecord", metadata.LogicalName);
                 Xunit.Assert.False(metadata.RetrieveAsIfPublished);
                 Xunit.Assert.True((metadata.EntityFilters & EntityFilters.Entity) != 0);
+                Xunit.Assert.Equal(EntityFilters.Entity | EntityFilters.Attributes, metadata.EntityFilters);
                 var response = new RetrieveEntityResponse();
                 response.Results["EntityMetadata"] = Metadata;
                 return response;

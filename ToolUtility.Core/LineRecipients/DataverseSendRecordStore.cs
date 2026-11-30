@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：F5 固定產品的 Dataverse 原子發送紀錄 owner，將 HTTP 前占用與結果 CAS 分開。
-主要功能與流程：建構時驗組織 GUID、已發布唯一鍵及並行能力；原子 Create 後讀回正式 ID
+主要功能與流程：建構時驗組織 GUID、已發布唯一鍵及並行能力；取 Entity 與 Attributes metadata，因 D365 9.1 僅取 Entity 不會回傳 Keys；原子 Create 後讀回正式 ID
 與 RowVersion，僅精確唯一鍵衝突可讀回既有內容。完成時按原版本 CAS，終態不得互相覆寫。
 使用邊界與維護：借用主機的有截止時間 SDK，不擁有連線、不保留訊息／名單／憑證、不開
 背景工作或本機鎖；紀錄留在固定組織直到核定保存政策。主機須先排空 Gateway 再關 SDK。
@@ -26,7 +26,7 @@ public sealed class DataverseSendRecordStore : ISendRecordStore, IDisposable
     private const int DuplicateRecordEntityKey = unchecked((int)0x80060892);
     private readonly DataversePushBoundary boundary;
 
-    /// <summary>組合根提供固定組織與產品及有截止時間的借用 SDK，不能接受 request 路由當權威。</summary>
+    /// <summary>組合根提供固定組織與產品及有截止時間的借用 SDK，不能接受 request 路由當權威；Entity 與 Attributes 必須同時請求，D365 9.1 的 Entity-only 回應不包含替代鍵。</summary>
     public DataverseSendRecordStore(IOrganizationService service, Guid organizationId, string product)
     {
         var candidate = new DataversePushBoundary(service, organizationId, product);
@@ -34,7 +34,9 @@ public sealed class DataverseSendRecordStore : ISendRecordStore, IDisposable
         {
             var response = service.Execute(new RetrieveEntityRequest
             {
-                LogicalName = SendRecordData.EntityName, EntityFilters = EntityFilters.Entity, RetrieveAsIfPublished = false
+                LogicalName = SendRecordData.EntityName,
+                EntityFilters = EntityFilters.Entity | EntityFilters.Attributes,
+                RetrieveAsIfPublished = false
             }) as RetrieveEntityResponse;
             var metadata = response?.EntityMetadata;
             if (metadata is null || metadata.LogicalName != SendRecordData.EntityName

@@ -215,3 +215,7 @@
 | 2026-11-30 15:01 Asia/Taipei (UTC+08:00) | F3 T02 Webhook | 固定站兩端 HTTP 200；原入口 endpoint-state，未發測試事件。 | 新增獨立唯讀入口，檢查固定網址與 active，原設定及測試的守門不改。T02 只須在核定 Console 啟用。 | 原失敗 6AC40F269854ACA6769A5B73E322066AA829F77995B62D37974A024FCD4DB676；唯讀 6552A67E2492672379798D2467B2B0F08C0BA6A3DEEC3ED72AE2DCB8798D6839，網址相符但 active=false。 | 依 02 §6 記使用者設定前置；等待時照計畫續做其他離線事項。 |
 
 | 2026-11-30 15:22 Asia/Taipei (UTC+08:00) | T02 唯讀審查 High 評估 | ClaudeOnly 提出唯讀診斷未取 D365／LINE 鎖為 High。 | 依 02A §8 第 1 點，唯讀不需鎖，且此流程不含資源寫入，保留未持鎖診斷；不更改鎖政策。審查另指出 active=false 時測試程序仍成功；這是狀態投影，只有後續原 F3Webhook success=true 才算實機驗收。 | 單模型（使用者核准 ClaudeOnly），C0／H1（此 H1 依計畫條文明確駁回），摘要存 repo 內 ignored CCG artifact。 | 避免將狀態診斷誤讀為功能成功。 |
+
+2026-11-30 15:40 Asia/Taipei (UTC+08:00)｜F5 已確認線 A 到 SQL VM TCP 1433 原由網域防火牆預設擋下；測試期間臨時允許唯一 Hyper-V 來源後連通並立即移除。Live3P 隨後因只持有 D365／SQL、缺少測試要求的線 A／F5 LINE 鎖，在鎖前置拒絕；無 SQL、D365、LINE 寫入。依入口建立三鎖後再試。
+
+| 2026-11-30 16:48 Asia/Taipei (UTC+08:00) | F5 D365 發送紀錄 metadata／TokenKey | Entity-only metadata 缺 Keys，造成 F5 首寫前安全拒絕；Entity|Attributes 讀回核定 Active alternate key。修正後到另一首寫前條件停止：好牧人 LineChannels:TokenKey 未配置。 | 只擴 metadata request 的 filters，不放寬唯一鍵與並行守門。不得生成、跨產品借用或要求貼出既有 key；依 02 §6 記本機待補。TokenKey 到位前不建租戶、不推播。 | RED 18/20；GREEN 20/20。Live 投影 Entity=false keys、Entity|Attributes=true／active；F5 本輪在租戶建立前拒絕。 | SQL temp firewall rule removed; no D365/LINE writes. |
