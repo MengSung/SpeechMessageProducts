@@ -298,7 +298,7 @@ internal static class M1ShepherdMachinePush
     }
 
     /// <summary>每次建立新租約宜短且獨佔。驗證失敗也必須處置，保留底層主要故障與清理故障。</summary>
-    private static OrganizationLease OpenVerified(IOrganizationConnector connector, OrganizationDefinition target,
+    internal static OrganizationLease OpenVerified(IOrganizationConnector connector, OrganizationDefinition target,
         Guid organization, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -362,7 +362,7 @@ internal static class M1ShepherdMachinePush
     }
 
     /// <summary>只讀精確批次。完整驗證後以它當下的正式版本產生候選，任何缺列或重複均拒絕。</summary>
-    private static DeleteRequest ReadBatch(ReadOnlyOrganizationService service, Operation operation, Guid record, CancellationToken ct)
+    internal static DeleteRequest ReadBatch(ReadOnlyOrganizationService service, Operation operation, Guid record, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var query = new QueryExpression(F5PushLiveRecordProof.EntityName) { TopCount = 2, ColumnSet = F5PushLiveRecordProof.Columns() };
@@ -414,7 +414,7 @@ internal static class M1ShepherdMachinePush
     private static InvalidDataException Rejected() => new("M1 Shepherd machine push scope or evidence is incomplete.");
 
     /// <summary>本輪正式租戶與固定操作鍵，提供只讀對帳，不持有聯絡資料或 SDK 資源。</summary>
-    private sealed record Operation(Guid Tenant, string Correlation, string BatchKey, int Index, PushRejectedReason Reason);
+    internal sealed record Operation(Guid Tenant, string Correlation, string BatchKey, int Index, PushRejectedReason Reason);
 
     /// <summary>同一筆資料的正式條件刪除與權威批次鍵，只活在當次驗收，不持有租約。</summary>
     private sealed record CleanupCandidate(DeleteRequest Request, string BatchKey);
