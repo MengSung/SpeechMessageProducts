@@ -172,3 +172,5 @@
 | 2026-11-30 10:57 Asia/Taipei (UTC+08:00) | F10 沙箱唯讀查詢 | 合成傳輸限制外送只允許沙箱 Nonce、OrderPayQuery、RegularQuery | 真沙箱兩種查詢皆 HTTP 200，未建單識別分別回 Pending 與 Failed；探測 exit 4，保留原分類 | 收據 SHA-256 A239DA8FB5CD21DCC863435BB25C2E0ABE579BE5B6D29099B5760C59E1D347FA | 五情境、隔日查詢、跨程序入帳仍待實機，既有設定照使用者決定沿用 |
 
 | 2026-11-30 11:07 Asia/Taipei (UTC+08:00) | F7 公開圖檔實機前置 | F3 配發未完成，先驗獨立的單檔路徑 | 合成 GUID，已審檔案入口發布及精確回收，公網 404 → 200 → 404，PNG 640×640 與 SHA 相符 | 收據 SHA-256 D63AE0B4D6BD242B93ABACAC4A667F075FB6B77711C8F42D82E8C699531C31D7 | 三鎖反序釋放；c123、LINE 及整輪清理仍待證據 |
+
+| 2026-11-30 11:18 Asia/Taipei (UTC+08:00) | F11 每日排程部署前唯讀診斷 | 同連線 Strict 身分旗標 7；帶參數的排程讀回回 8005／2／16；VM 為 SQL Server 2022 RTM | 與 Microsoft 記載的 TDS 8.0 Strict RPC 限制吻合，CU1 已修；LocalDB 合成案未重現該傳輸 | 排程 SHA-256 9A08F63CDC2BEA7B9BF135B2B01FE6907D1610EE243E3D35374DCEC12397DFD3；版本 SHA-256 D79E13C08B39776094F2B486AD6E6C4F8101F282161B90A832CDA01AB29EDDDE | 未變更共用 SQL 或 TLS；續查相容及回復範圍，F8 真資料待 F3 |
