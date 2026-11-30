@@ -1,9 +1,9 @@
 /*
 檔案整體說明
-目的與定位：M1 好管家建立 b001／b002 前的唯讀 SQL 預檢，驗證實際執行 F12 清理的 Windows 身分能使用核定測試平台。
-主要功能與流程：讀取 GoodButler 專屬設定，先重用 F12 的主機、資料庫、整合登入及 Strict 公鑰釘選守門，再用單一 SQL 連線核對原始登入 SID、有效登入 SID 與資料庫。SQL 只回傳三項證明的整數旗標，三項全符才返回成功。
-使用邊界與隔離：可信 M1 組合入口需先驗證 construction 的組織身分，並以之後清理所用的 Windows 身分及設定快照呼叫。預檢不借用站台集區或替代身分，不讀其他產品設定，也不執行清理或資料寫入。僅將當前 SID 的二進位值作為同一連線的 SQL 參數，不輸出或保存該值及連線字串。
-資源與驗證：操作十五秒、連線八秒、命令五秒。無連線池、交易 enlist 或連線重試。WindowsIdentity 取出 SID 後即處置，SQL 命令及連線等候完成後反序釋放，外層再處置取消來源。測試委派只供離線注入，核對拒絕順序、當次設定、部分證明及晚到取消。離線結果不構成真實 SQL 或清理的驗收。
+目的與定位：M1 四租戶建立或清理前的唯讀 SQL 預檢，另保留單獨診斷好管家的原入口。驗證實際執行 F12 清理的 Windows 身分能使用核定測試平台。
+主要功能與流程：同輪先驗兩組不同的已核身組織及兩份專屬設定，重用 F12 的主機、資料庫、整合登入及 Strict 公鑰釘選守門。每組開新且短命的 SQL 連線，核對原始登入 SID、有效登入 SID 與資料庫；兩組分別取得三項證明才成功。
+使用邊界與隔離：可信 M1 組合入口須先核對固定測試組織，並以之後清理所用的 Windows 身分及設定快照呼叫。預檢不借用站台集區或替代身分、不在兩組間 fallback，也不執行清理或寫入。僅將當前 SID 的二進位值作為同一連線的 SQL 參數，不輸出或保存該值及連線字串。
+資源與驗證：每組操作十五秒、連線八秒、命令五秒。首組失敗或取消即結束，不開次組；兩組不併行，也不共享連線。無連線池、交易 enlist 或連線重試。WindowsIdentity 取出 SID 後即處置，SQL 命令及連線等候完成後反序釋放，外層再處置取消來源。測試委派只供離線注入，核對拒絕順序、當次設定、部分證明及晚到取消。離線結果不構成真實 SQL 或清理的驗收。
 */
 using System;
 using System.Data;
@@ -18,12 +18,14 @@ using SpeechMessage.Dynamics.Deployment.TestTenants;
 namespace SpeechMessage.Dynamics.Deployment.Tests.Live;
 
 /// <summary>
-/// 好管家實機預演的 SQL 入口條件。組合入口交付當次已核身的組織 GUID，
+/// 同輪兩產品建立／清理與單獨好管家診斷的 SQL 前置。組合入口交付已核身的固定組織 GUID，
 /// SQL 層只檢查與實際清理入口共用的部署設定及呼叫身分。
 /// </summary>
 internal static class M1GoodButlerSqlPreflight
 {
     private const string SchedulingConfiguration = "TestTenants:Products:GoodButler:SchedulingConnectionString";
+    private const string GoodShepherdProduct = "GoodShepherd2";
+    private const string GoodShepherdConfiguration = "TestTenants:Products:GoodShepherd2:SchedulingConnectionString";
     private const int CompleteProof = 7;
 
     /// <summary>用本連線比較原始及有效登入，不接受另一個 SQL 連線或站台收據代替。</summary>
@@ -43,28 +45,66 @@ internal static class M1GoodButlerSqlPreflight
     {
         ArgumentNullException.ThrowIfNull(settings);
         ct.ThrowIfCancellationRequested();
-        var connection = settings[SchedulingConfiguration];
-        if (string.IsNullOrWhiteSpace(connection))
-            throw new InvalidDataException("M1 GoodButler requires its approved F12 Scheduling configuration.");
+        var connection = RequireConnection(settings, SchedulingConfiguration, M1GoodButlerSendProof.Product);
+        var options = BuildOptions(connection, M1GoodButlerSendProof.Product, organization);
+        await ProbeAsync(options, M1GoodButlerSendProof.Product, probe, ct).ConfigureAwait(false);
+    }
 
-        _ = TestTenantCli.CreateSchedulingOptions(M1GoodButlerSendProof.Product, organization, connection);
-        var options = new SqlConnectionStringBuilder(connection)
+    /// <summary>
+    /// 驗證本輪兩組固定產品的 SQL 前置。先讀取並驗證兩份專屬設定，確認各自綁定不同的
+    /// 已核身組織，才按順序取得獨立證明。首組未排空或失敗，不開次組連線。
+    /// </summary>
+    internal static async Task VerifyPairAsync(IConfiguration settings, Guid shepherd, Guid butler,
+        Func<SqlConnectionStringBuilder, CancellationToken, Task<int>>? probe, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ct.ThrowIfCancellationRequested();
+        if (shepherd == Guid.Empty || butler == Guid.Empty || shepherd == butler)
+            throw new InvalidDataException("M1 SQL cleanup requires two distinct verified organizations.");
+
+        var shepherdConnection = RequireConnection(settings, GoodShepherdConfiguration, GoodShepherdProduct);
+        var butlerConnection = RequireConnection(settings, SchedulingConfiguration, M1GoodButlerSendProof.Product);
+        var shepherdOptions = BuildOptions(shepherdConnection, GoodShepherdProduct, shepherd);
+        var butlerOptions = BuildOptions(butlerConnection, M1GoodButlerSendProof.Product, butler);
+        await ProbeAsync(shepherdOptions, GoodShepherdProduct, probe, ct).ConfigureAwait(false);
+        await ProbeAsync(butlerOptions, M1GoodButlerSendProof.Product, probe, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>只取呼叫流程的固定產品鍵，缺值立即拒絕；不得使用全域平台或另一產品的設定補缺。</summary>
+    private static string RequireConnection(IConfiguration settings, string key, string product)
+    {
+        var connection = settings[key];
+        if (string.IsNullOrWhiteSpace(connection))
+            throw new InvalidDataException($"M1 {product} requires its approved F12 Scheduling configuration.");
+        return connection;
+    }
+
+    /// <summary>重用 F12 釘選及核定邊界，再為本組唯讀證明建立短命、不共用的連線選項。</summary>
+    private static SqlConnectionStringBuilder BuildOptions(string connection, string product, Guid organization)
+    {
+        _ = TestTenantCli.CreateSchedulingOptions(product, organization, connection);
+        return new SqlConnectionStringBuilder(connection)
         {
             // 探測須使用新物理連線，不能把原有登入或環境交易當成當次清理身分的證明。
-            ApplicationName = "3P-M1-GoodButler-CleanupPreflight",
+            ApplicationName = $"3P-M1-{product}-CleanupPreflight",
             Pooling = false,
             Enlist = false,
             ConnectTimeout = 8,
             ConnectRetryCount = 0
         };
+    }
 
+    /// <summary>一次只擁有一個探測期限；所有 I/O 排空後才 Dispose，不接納遲到取消的證明。</summary>
+    private static async Task ProbeAsync(SqlConnectionStringBuilder options, string product,
+        Func<SqlConnectionStringBuilder, CancellationToken, Task<int>>? probe, CancellationToken ct)
+    {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(15));
         deadline.Token.ThrowIfCancellationRequested();
         var proof = await (probe ?? ReadIdentityAsync)(options, deadline.Token).ConfigureAwait(false);
         deadline.Token.ThrowIfCancellationRequested();
         if (proof != CompleteProof)
-            throw new InvalidDataException("M1 GoodButler SQL identity or database proof is incomplete.");
+            throw new InvalidDataException($"M1 {product} SQL identity or database proof is incomplete.");
     }
 
     /// <summary>
@@ -86,18 +126,18 @@ internal static class M1GoodButlerSqlPreflight
         var scalar = await command.ExecuteScalarAsync(ct).ConfigureAwait(false);
         return scalar is int proof
             ? proof
-            : throw new InvalidDataException("M1 GoodButler SQL identity proof did not return a scalar.");
+            : throw new InvalidDataException("M1 SQL identity proof did not return a scalar.");
     }
 
     /// <summary>複製本次有效 Windows 使用者 SID 後立即關閉 token handle。缺身分在開線前即拒絕。</summary>
     private static byte[] ReadWindowsSid()
     {
         if (!OperatingSystem.IsWindows())
-            throw new PlatformNotSupportedException("M1 GoodButler cleanup must use its Windows execution identity.");
+            throw new PlatformNotSupportedException("M1 cleanup must use its Windows execution identity.");
 
         using var identity = WindowsIdentity.GetCurrent(TokenAccessLevels.Query);
         var sid = identity.User
-            ?? throw new InvalidDataException("M1 GoodButler cleanup has no Windows execution identity.");
+            ?? throw new InvalidDataException("M1 cleanup has no Windows execution identity.");
         var bytes = new byte[sid.BinaryLength];
         sid.GetBinaryForm(bytes, 0);
         return bytes;

@@ -1,9 +1,9 @@
 /*
 檔案整體說明
-目的與定位：驗證 M1 好管家以實際 F12 清理路徑核對專用 SQL 設定、Strict 公鑰釘選及身分。
+目的與定位：驗證 M1 單產品診斷及雙產品建立／清理入口，以實際 F12 路徑核對各自的 SQL 設定、Strict 公鑰釘選及身分。
 主要功能與流程：以 F12 正式設定解析搭配本案合成 SQL 證明，注入缺設定、弱化 TLS、非核定主機、部分身分證明與取消。
 使用邊界與維護：測試不開 SQL，所有設定及公鑰檔為合成。每例擁有單一暫存目錄，使用完畢刪除已知檔及空目錄。
-驗證方式：未通過 F12 parser 不呼叫探測，合理設定必須保持原 pin、整合身分及有界期限，只有 SQL 三項證明俱全才通過。
+驗證方式：未通過 F12 parser 不呼叫探測，合理設定必須保持各自的原 pin、整合身分及有界期限。雙產品先驗兩份設定，再按序取得獨立的三項證明；首組失敗或取消不能進到次組。
 */
 using System;
 using System.Collections.Generic;
@@ -16,7 +16,7 @@ using Xunit;
 
 namespace SpeechMessage.Dynamics.Deployment.Tests.Live;
 
-/// <summary>保護好管家專用 SQL 及真實清理身分的建立前條件。</summary>
+/// <summary>保護單產品診斷與雙產品建立／清理的專屬 SQL 設定、實際身分及失敗即拒絕。</summary>
 [Trait("Category", "Offline")]
 [Trait("WP", "M1")]
 public sealed class M1GoodButlerSqlPreflightTests
@@ -116,6 +116,106 @@ public sealed class M1GoodButlerSqlPreflightTests
                 return Task.FromResult(7);
             }, cancellation.Token));
     }
+
+
+    /// <summary>缺少任一產品設定時，在第一個 SQL 探測前拒絕，不能拿另一產品的資料代替。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PairWithOneMissingConfiguration_DoesNotProbeAnyProduct(bool missingShepherd)
+    {
+        using var pin = new SyntheticPin();
+        using var settings = NewSettings(missingShepherd ? GoodButlerKey : GoodShepherdKey, pin.Connection().ConnectionString);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => M1GoodButlerSqlPreflight.VerifyPairAsync(
+            settings, Guid.NewGuid(), Guid.NewGuid(), UnexpectedProbe, CancellationToken.None));
+    }
+
+    /// <summary>空白或把兩產品綁成同一正式組織時必須拒絕，不開任何連線。</summary>
+    [Theory]
+    [InlineData("empty-shepherd")]
+    [InlineData("empty-butler")]
+    [InlineData("same")]
+    public async Task PairWithInvalidOrganizationBinding_FailsBeforeNetwork(string mode)
+    {
+        using var pin = new SyntheticPin();
+        using var settings = NewPairSettings(pin.Connection().ConnectionString, pin.Connection().ConnectionString);
+        var id = Guid.NewGuid();
+        var shepherd = mode == "empty-shepherd" ? Guid.Empty : id;
+        var butler = mode == "empty-butler" ? Guid.Empty : mode == "same" ? id : Guid.NewGuid();
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => M1GoodButlerSqlPreflight.VerifyPairAsync(
+            settings, shepherd, butler, UnexpectedProbe, CancellationToken.None));
+    }
+
+    /// <summary>兩產品各用自己的 pin 與新物理連線；測試只觀測有界 SQL 委派，沒有真實網路請求。</summary>
+    [Fact]
+    public async Task PairUsesSeparateProductSettingsAndReadOnlyProofsInOrder()
+    {
+        using var shepherdPin = new SyntheticPin();
+        using var butlerPin = new SyntheticPin();
+        using var settings = NewPairSettings(shepherdPin.Connection().ConnectionString, butlerPin.Connection().ConnectionString);
+        var seen = new List<(string App, string Pin)>();
+
+        await M1GoodButlerSqlPreflight.VerifyPairAsync(settings, Guid.NewGuid(), Guid.NewGuid(), (options, token) =>
+        {
+            Assert.False(options.Pooling);
+            Assert.False(options.Enlist);
+            Assert.False(options.TrustServerCertificate);
+            Assert.Equal(SqlConnectionEncryptOption.Strict, options.Encrypt);
+            Assert.True(options.IntegratedSecurity);
+            Assert.True(token.CanBeCanceled);
+            seen.Add((options.ApplicationName, options.ServerCertificate));
+            return Task.FromResult(7);
+        }, CancellationToken.None);
+
+        Assert.Equal(new[] { ("3P-M1-GoodShepherd2-CleanupPreflight", shepherdPin.Path),
+            ("3P-M1-GoodButler-CleanupPreflight", butlerPin.Path) }, seen);
+    }
+
+    /// <summary>第二份設定未過 F12 守門時先拒絕整組；不在第一份探測後才發現跨主機。</summary>
+    [Fact]
+    public async Task InvalidSecondConfiguration_StopsBeforeAnyProbe()
+    {
+        using var pin = new SyntheticPin();
+        var invalid = pin.Connection();
+        invalid.DataSource = "synthetic.invalid";
+        using var settings = NewPairSettings(pin.Connection().ConnectionString, invalid.ConnectionString);
+
+        await Assert.ThrowsAnyAsync<ArgumentException>(() => M1GoodButlerSqlPreflight.VerifyPairAsync(
+            settings, Guid.NewGuid(), Guid.NewGuid(), UnexpectedProbe, CancellationToken.None));
+    }
+
+    /// <summary>首組證明缺旗標或外部已取消時，都不得開啟下一組的連線。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PairStopsAfterFirstIncompleteOrCancelledProof(bool cancel)
+    {
+        using var pin = new SyntheticPin();
+        using var settings = NewPairSettings(pin.Connection().ConnectionString, pin.Connection().ConnectionString);
+        using var cancellation = new CancellationTokenSource();
+        var calls = 0;
+
+        var failure = await Record.ExceptionAsync(() => M1GoodButlerSqlPreflight.VerifyPairAsync(
+            settings, Guid.NewGuid(), Guid.NewGuid(), (_, _) =>
+            {
+                calls++;
+                if (cancel) cancellation.Cancel();
+                return Task.FromResult(cancel ? 7 : 6);
+            }, cancellation.Token));
+
+        Assert.True(cancel ? failure is OperationCanceledException : failure is InvalidDataException);
+        Assert.Equal(1, calls);
+    }
+
+    /// <summary>本例只擁有這兩個隔離的合成設定，不讀 User Secrets，caller 結束後處置。</summary>
+    private static ConfigurationRoot NewPairSettings(string shepherd, string butler) =>
+        (ConfigurationRoot)new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            [GoodShepherdKey] = shepherd,
+            [GoodButlerKey] = butler
+        }).Build();
 
     /// <summary>用單一測試設定鍵建立只在本例使用的 configuration，caller 擁有清理。</summary>
     private static ConfigurationRoot NewSettings(string key, string value) =>
