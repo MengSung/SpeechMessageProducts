@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：以離線 HTTP 替身保護 F3 專屬 T02 Webhook 驗收。替身只收集動詞與固定路徑，不存任何請求本文、header 或憑證。
-主要功能與流程：注入測試站就緒失敗、遠端 token 身分不符、競爭網址及 LINE 回應失敗；驗證首寫前已確認測試站與 T02，並對配置後讀回及 success=true 作決定性斷言。
+主要功能與流程：注入測試站就緒失敗、遠端 token 身分不符、競爭網址及 LINE 回應失敗；驗證首寫前已確認測試站與 T02，並對配置後讀回及 success=true 作決定性斷言。唯讀診斷只投影網址符合與 active，不送設定或測試事件。
 使用邊界與維護：僅使用沒有外部用途的合成字串；不讀機器設定、不借用實機鎖或連外。每案獨占替身、HttpClient 及佇列，用 using 釋放；取消後無剩餘遠端作業或保留的請求資料。
 失敗與驗證：所有失敗應停在指定 HTTP 步驟；已是核定網址的正常案例必須略過設定寫入，只做讀回及 LINE 測試。通過只證明離線協議，不代表測試站已就緒。
 */
@@ -127,6 +127,48 @@ public sealed class F3T02WebhookContractTests
         Assert.Equal("endpoint-state", rejection.Reason);
         Assert.True(handler.ConfiguredEndpoint);
         Assert.DoesNotContain(handler.Calls, uri => uri.EndsWith("/webhook/test", StringComparison.Ordinal));
+    }
+
+
+    /// <summary>唯讀診斷投影固定網址及 active，不因缺網址、錯址或格式異常送設定或測試事件。</summary>
+    [Theory]
+    [InlineData("enabled", true, true, true)]
+    [InlineData("inactive", true, true, false)]
+    [InlineData("wrong-url", true, false, true)]
+    [InlineData("duplicate", true, true, null)]
+    [InlineData("missing", false, false, null)]
+    public async Task ReadOnlyEndpoint_ProjectsStateWithoutMutation(string mode, bool exists, bool exact, bool? active)
+    {
+        using var handler = new ScriptedHandler();
+        handler.Add(HttpStatusCode.OK);
+        handler.Add(HttpStatusCode.OK, """{"client_id":"2012804966"}""");
+        handler.Add(mode == "missing" ? HttpStatusCode.NotFound : HttpStatusCode.OK, mode switch
+        {
+            "inactive" => """{"endpoint":"https://gs2-test.speechmessage.com.tw/webhook/2012804966","active":false}""",
+            "wrong-url" => """{"endpoint":"https://example.invalid/webhook/other","active":true}""",
+            "duplicate" => """{"endpoint":"https://gs2-test.speechmessage.com.tw/webhook/2012804966","active":false,"active":true}""",
+            _ => Canonical
+        });
+        using var client = new HttpClient(handler, disposeHandler: false);
+        var result = await F3T02WebhookProbe.ReadOnlyEndpointAsync(client, "2012804966", "synthetic-t02-token", CancellationToken.None);
+
+        Assert.Equal((exists, exact, active), (result.Exists, result.ExactEndpoint, result.Active));
+        Assert.Equal(new[] { "GET " + TestSite + "/health/ready", "POST " + Line + "/v2/oauth/verify",
+            "GET " + Line + "/v2/bot/channel/webhook/endpoint" }, handler.Calls);
+    }
+
+    /// <summary>由遠端核對出不屬於 T02 的權杖時，唯讀診斷也不得查其他 Channel 的 Webhook。</summary>
+    [Fact]
+    public async Task ReadOnlyEndpoint_WrongTokenStopsBeforeReadingWebhook()
+    {
+        using var handler = new ScriptedHandler();
+        handler.Add(HttpStatusCode.OK);
+        handler.Add(HttpStatusCode.OK, """{"client_id":"2012804957"}""");
+        using var client = new HttpClient(handler, disposeHandler: false);
+        var rejection = await Assert.ThrowsAsync<F3T02WebhookProbe.RejectedException>(() =>
+            F3T02WebhookProbe.ReadOnlyEndpointAsync(client, "2012804966", "synthetic-t02-token", CancellationToken.None));
+        Assert.Equal("token-channel", rejection.Reason);
+        Assert.Equal(2, handler.Calls.Count);
     }
 
     /// <summary>獨占回應序列，以純值建立回應；傳輸未呼叫外部 HTTP 或保留 request 參照。</summary>

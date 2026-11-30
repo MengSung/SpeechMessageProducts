@@ -359,3 +359,17 @@ F3 兩個提交已正常重放於整合基線 `acf46fa5` 之上，90 衝突只�
 
 - 持 D365 鎖，先依固定測試目錄及 WhoAmI 核對三個組織，再以既有 F3EncryptionStatus 唯讀查加密。Live3P 3/3，goodshepherd20、construction、association 全為 true；日誌 SHA-256 9D9565FFD6A4C3D1D0DC260A685067B7D610A20D8D73B7B90E21A1013DAF088E。未取得或讀取金鑰，未寫入組織；本次不重跑配發、外掛更新或清理。
 - 固定站 live 200；13:44 的獨立 ready GET 為 503、no-store、僅 channels，分類收據 SHA-256 2A1F93D7F694544D79F81BDB4E51FC7FBB1C1E237B6F0F09092647F4E8A7FDFF。T01／T02 Webhook 未驗，仍待固定測試站就緒。
+
+### 2026-11-30 15:01 Asia/Taipei (UTC+08:00)｜固定站就緒後的 T02 讀回
+
+- 線 B 部署固定測試站後，線 A 獨立 HTTPS GET 兩端均 200，收據 SHA-256 539DF13A0BCFB8D1B57A3D23A0B8A6304EC087A4A2342FA78983057816A39BEA。線 B 的 T01 讀回網址正確但未啟用，沒有送 T01 Webhook 測試。
+- 14:56 持 D365／LINE 鎖跑原 F3Webhook，測試站就緒及 T02 身分已通過，入口在 endpoint-state 停止、未送 webhook/test。原收據 SHA-256 6AC40F269854ACA6769A5B73E322066AA829F77995B62D37974A024FCD4DB676；鎖已反序釋放。此錯誤類別本身不能區分首次設定後讀回或原有配置，沒有用它推定網址是否在該輪寫入。
+- 15:01 增設獨立唯讀診斷，只核對固定測試站、T02 token 身分與 LINE 端點配置，不設定網址、不送 Webhook 測試或推播。實機 1/1，exists=true、exact-endpoint=true、active=false，SHA-256 6552A67E2492672379798D2467B2B0F08C0BA6A3DEEC3ED72AE2DCB8798D6839。兩處缺入口先 RED（A7EB4CA5882D1F6FD649769CB2079E08360D70A1BEDCEE2BEE98F22A72398882）；原協議與唯讀定向共 17/17，SHA-256 B2724BBA4BB5263A7A92C7340FDA396BFD40FC5AF144B86F9F2B9F32541CC8FB。
+- 實機待補：由有權限者只在核定 T02 的 LINE Developers Console → Messaging API 開啟 Use webhook（網址已正確，不改網址、不重新發憑證、不操作正式 Channel）。依 02 §6 記在需要你協助；啟用後先唯讀確認 active=true，再由線 A 持鎖跑原 F3Webhook，要求官方測試 success=true 及最終讀回。T01 仍由線 B 驗收。先前配發及兩輪清理不重跑。
+
+### 2026-11-30 15:22 Asia/Taipei (UTC+08:00)｜T02 唯讀診斷審查及本輪自動閘門
+
+- 單模型（使用者核准 ClaudeOnly）：Critical 0、High 1。High 認為唯讀診斷需持 D365／LINE 資源鎖。經對照核定 02A §8 第 1 點，唯讀不需鎖，且明列 LINE GET；本診斷只做測試站 health GET、核定 T02 的權杖歸屬確認 POST、T02 endpoint GET，不變更資源，故此 High 不成立。未為通過審查而擴大互斥。審查摘要留於本機 .ccg/dual-model-runs。
+- 審查的低風險觀察指出此診斷測試只要成功輸出 active=false 也算測試案例通過。這是狀態讀取，不是功能驗收；輸出明列 exists、exact-endpoint、active，90 仍維持實機待補，只有 active=true 才執行原 F3Webhook，故不將測試程序綠燈當成產品通過。
+- 全方案 Release build exit 0，SHA-256 B9B4470C4C5F3AC4BEF99BDB51C51093C19C520B62C8CFDCD29367D556885CB3。一般測試首次平行 MSBuild 子節點 MSB4166 中止（log 9B082C70…）；改用單節點完整重跑 exit 0、各套件 0 失敗／略過，SHA-256 D6B21467715D6669A6D43601A017972825D878C5234B18C1264A2F911020C88E。文件、編碼、方案清單、進度 32/32、JavaScript 語法及差異檢查皆 exit 0；詳細 log 在 repo 外 evidence/f3-t02-readonly-gate-20261130-150341。
+- 實機仍待 T02 Use webhook 啟用與原 Webhook success=true。T01 由線 B 負責；F5 SQL 寫前條件未通；不把本輪唯讀結果寫成 Webhook／推播／手機驗收。

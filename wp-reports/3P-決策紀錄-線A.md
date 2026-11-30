@@ -211,3 +211,7 @@
 | 2026-11-30 12:10 Asia/Taipei (UTC+08:00) | F3 好管家最後一次修正後配發 | 先前 b101 0x80040265／target-unexpected。 | 4a7eed728 與好管家的獨立計畫、備份和寫前基線。 | 配發 1/1，只用 GoodButler；清理回原基線。清冊 SHA-256 0647C0F9033E9DC6D74DE51F34D25C3FFF93FB4043E9B3E659D2BA4714CED72E。 | 簽章外掛已讀回；D365 鎖釋放。F8 可續接。 |
 
 | 2026-11-30 13:45 Asia/Taipei (UTC+08:00) | F3 重啟讀回／F5 首寫前置 | D365 三組織加密 3/3；固定站 503 僅 channels。F5 測試過三鎖後，拒絕於尚未配置的好牧人測試排程來源；驗收主機也未連通 VM 的 TCP 1433。 | 保留釘選與原清理守門；不改防火牆、不傳遞秘密、不重送。待同一實際路徑前置就緒才做 F5；等 F2 部署且 ready 200 才驗 T02。 | F5 寫前拒絕 5FEF18C25743EC3BA3D5CE717E6BAF91F7624F0E8A2D6AAB1BB8A3A33891FC3D、SQL 傳輸 A81E074FCC02D801B5F58440F094A21BB44087810B57B35017B64E2605118661、T01 唯讀 D12972C2CF31ED65195EADA5E5D67865EBED70C50E74AC41D408D4B6ED02FD91。 | 無租戶或推播寫入，不以唯讀代替實機。 |
+
+| 2026-11-30 15:01 Asia/Taipei (UTC+08:00) | F3 T02 Webhook | 固定站兩端 HTTP 200；原入口 endpoint-state，未發測試事件。 | 新增獨立唯讀入口，檢查固定網址與 active，原設定及測試的守門不改。T02 只須在核定 Console 啟用。 | 原失敗 6AC40F269854ACA6769A5B73E322066AA829F77995B62D37974A024FCD4DB676；唯讀 6552A67E2492672379798D2467B2B0F08C0BA6A3DEEC3ED72AE2DCB8798D6839，網址相符但 active=false。 | 依 02 §6 記使用者設定前置；等待時照計畫續做其他離線事項。 |
+
+| 2026-11-30 15:22 Asia/Taipei (UTC+08:00) | T02 唯讀審查 High 評估 | ClaudeOnly 提出唯讀診斷未取 D365／LINE 鎖為 High。 | 依 02A §8 第 1 點，唯讀不需鎖，且此流程不含資源寫入，保留未持鎖診斷；不更改鎖政策。審查另指出 active=false 時測試程序仍成功；這是狀態投影，只有後續原 F3Webhook success=true 才算實機驗收。 | 單模型（使用者核准 ClaudeOnly），C0／H1（此 H1 依計畫條文明確駁回），摘要存 repo 內 ignored CCG artifact。 | 避免將狀態診斷誤讀為功能成功。 |

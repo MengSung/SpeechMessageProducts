@@ -3,7 +3,7 @@
 目的與定位：執行好牧人 2.0 專屬 T02 的 F3 Webhook 實機驗收，與配發、T01 及一般離線驗證分開選取，避免重跑資料庫驗收時意外發送驗證事件。
 主要功能與流程：持機器固定 D365 與 LINE 鎖，以 HTTPS 確認固定測試站就緒，用 LINE 的 short-lived／long-lived token 驗證端點取得官方 Channel ID，再讀 T02 現行 Webhook。只為尚未有網址的 T02 設定固定路徑；錯址、未啟用及讀回不符均拒絕。只測已讀回的配置且要求 success=true，事件目的地固定為核定測試網址，並在成功後再讀回配置。只查 token 歸屬的輔助方法也供 F5 驗 T01，該方法不查或改 Webhook。
 使用邊界與維護：只接受交接的 T02 和核定 ID，不讀其他 Channel、D365 憑據或 LINE userId，不使用 redirect、cookie、token URL 或任意 host。驗證端點只在 HTTPS form body 傳 token，Webhook API 只在單次 Authorization header 傳送。成功與否都不讀取或輸出遠端錯誤本文。
-隔離與資源：每案各自持有兩把唯讀鎖 handle、User Secrets 根、HttpClient、deadline 及共用本機診斷。所有操作逐次 await，單次 HTTP 最多十秒、整案最多兩分鐘，回應上限 64 KiB。先釋放 response／request 與 client，再終止設定生命週期、反序放鎖，無跨案狀態。初次 PUT 後只輪詢 404 的快取讀回，每隔 4 秒且最多等待 15 次，其他錯誤不重試。鎖檔由呼叫端釋放，測試不碰檔案內容。
+隔離與資源：原驗收各自持有兩把唯讀鎖 handle；唯讀診斷不進入寫入資源鎖。兩者分別擁有自己的 User Secrets 根、HttpClient、deadline 及共用本機診斷。所有操作逐次 await，單次 HTTP 最多十秒、整案最多兩分鐘，回應上限 64 KiB。先釋放 response／request 與 client，再終止設定生命週期、反序放鎖，無跨案狀態。獨立唯讀入口只保存固定網址是否相符及 active 布林，不使用寫入款式或測試事件；初次 PUT 後原驗收只輪詢 404 的快取讀回，每隔 4 秒且最多等待 15 次，其他錯誤不重試。鎖檔由呼叫端釋放，測試不碰檔案內容。
 失敗與驗證：異常只交共用 file-only 診斷並回固定操作名稱或例外型別。已明確讀回正確端點才能測試，初次設定結果不明時下輪先讀回，既存精確網址不重送設定。合成案例只驗操作順序與安全拒絕，不代表本實機入口已通過。
 */
 using System;
@@ -95,6 +95,43 @@ public sealed class F3T02WebhookLiveTests(ITestOutputHelper output)
     }
 }
 
+
+/// <summary>獨立選取的 T02 實機唯讀診斷；不替代原 F3Webhook 的驗收或發送驗證事件。</summary>
+[Trait("Category", "Live3P")]
+[Trait("WP", "F3T02EndpointReadOnly")]
+public sealed class F3T02EndpointReadOnlyLiveTests(ITestOutputHelper output)
+{
+    /// <summary>只輸出是否有端點、網址是否核定及 active；短命設定與 HTTP 物件一併排空後釋放。</summary>
+    [Fact]
+    public async Task T02_ReportsOnlyConfigurationState()
+    {
+        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage");
+        await using var diagnostics = new ExceptionDiagnostics(Path.Combine(root, "evidence", "F3-T02-webhook", "Logs"),
+            outputOptions: new ExceptionOutputOptions(writeExceptionLog: true, sendLine: false));
+        try
+        {
+            using var settings = (ConfigurationRoot)new ConfigurationBuilder()
+                .AddUserSecrets("SpeechMessage.ThreeProducts.Handoff", reloadOnChange: false).Build();
+            using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+            {
+                Timeout = TimeSpan.FromSeconds(10),
+                MaxResponseContentBufferSize = 64 * 1024
+            };
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(35));
+            var observed = await F3T02WebhookProbe.ReadOnlyEndpointAsync(client, settings["ThreeProducts:Line:T02:ChannelId"],
+                settings["ThreeProducts:Line:T02:ChannelAccessToken"], deadline.Token);
+            var active = observed.Active switch { true => "true", false => "false", null => "not-observed" };
+            output.WriteLine($"F3 T02 read-only: exists={observed.Exists}; exact-endpoint={observed.ExactEndpoint}; active={active}.");
+        }
+        catch (Exception exception)
+        {
+            _ = diagnostics.Report(exception, "F3T02EndpointReadOnlyLiveTests", notify: false);
+            var reason = exception is F3T02WebhookProbe.RejectedException rejection ? rejection.Reason : exception.GetType().Name;
+            throw new InvalidOperationException("F3 T02 read-only diagnosis failed (" + reason + ").");
+        }
+    }
+}
+
 /// <summary>測試擁有的 HTTP 協議，借用單案 client，所有訊息與回應只活在本次 await 的堆疊。</summary>
 internal static class F3T02WebhookProbe
 {
@@ -103,6 +140,32 @@ internal static class F3T02WebhookProbe
     private const string Endpoint = Site + "/webhook/" + Channel;
     private const string Line = "https://api.line.me";
     private const string Settings = Line + "/v2/bot/channel/webhook/endpoint";
+
+
+    /// <summary>固定站及 T02 身分核對後，只讀回端點；不為 404 設定網址，也不呼叫 webhook/test。</summary>
+    internal static async Task<EndpointObservation> ReadOnlyEndpointAsync(HttpClient client, string? id, string? token, CancellationToken ct)
+    {
+        if (id != Channel || string.IsNullOrWhiteSpace(token) || token.Length > 2048)
+            throw new RejectedException("handoff");
+        using (var ready = await client.GetAsync(Site + "/health/ready", ct))
+            RequireOK(ready, "site-ready");
+
+        await RequireGoodShepherdTestTokenAsync(client, Channel, token, ct);
+        using var current = await CallAsync(client, HttpMethod.Get, Settings, token, null, ct);
+        if (current.StatusCode == HttpStatusCode.NotFound)
+            return new(false, false, null);
+        RequireOK(current, "read-endpoint");
+        using var body = await ReadObjectAsync(current, ct);
+        bool? active = TrySingleProperty(body.RootElement, "active", out var value)
+            && value.ValueKind is JsonValueKind.True or JsonValueKind.False ? value.GetBoolean() : null;
+        return new(true, HasExactText(body.RootElement, "endpoint", Endpoint), active);
+    }
+
+    /// <summary>只回傳狀態布林，不保留遠端網址、本文、標頭或權杖。</summary>
+    /// <param name="Exists">LINE 已返回端點配置。</param>
+    /// <param name="ExactEndpoint">其網址逐字符合固定 T02。</param>
+    /// <param name="Active">唯一可信 active；格式不符、重複欄位或不存在時不作布林判定。</param>
+    internal readonly record struct EndpointObservation(bool Exists, bool ExactEndpoint, bool? Active);
 
     /// <summary>錯身分或就緒失敗時先拒絕。只有已確認 T02 缺網址才送一次 PUT，接著從遠端再讀回才送驗證。</summary>
     internal static async Task VerifyAsync(HttpClient client, string? id, string? token, CancellationToken ct)
