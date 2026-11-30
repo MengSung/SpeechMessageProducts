@@ -190,7 +190,8 @@ internal static class M1ShepherdMachinePush
         using (var verification = OpenVerified(connector, target, organization, deadline.Token))
         {
             var service = new ReadOnlyOrganizationService(verification.Service);
-            foreach (var candidate in candidates) RequireAbsent(service, candidate, deadline.Token);
+            foreach (var candidate in candidates)
+                RequireAbsent(service, candidate.Request.Target.Id, candidate.BatchKey, deadline.Token);
         }
         _ = SchemaFiles.WriteNew(evidenceRoot, completion, evidence);
     }
@@ -243,7 +244,7 @@ internal static class M1ShepherdMachinePush
     }
 
     /// <summary>以主鍵或批次鍵查殘留，偵測替換正式 ID 的同批資料；不用刪除回應代替獨立讀回。</summary>
-    private static void RequireAbsent(ReadOnlyOrganizationService service, CleanupCandidate candidate, CancellationToken ct)
+    internal static void RequireAbsent(ReadOnlyOrganizationService service, Guid record, string batchKey, CancellationToken ct)
     {
         var query = new QueryExpression(F5PushLiveRecordProof.EntityName)
         {
@@ -251,8 +252,8 @@ internal static class M1ShepherdMachinePush
             ColumnSet = new ColumnSet("new_sendrecordid"),
             Criteria = new FilterExpression(LogicalOperator.Or)
         };
-        query.Criteria.AddCondition("new_sendrecordid", ConditionOperator.Equal, candidate.Request.Target.Id);
-        query.Criteria.AddCondition("new_batchkey", ConditionOperator.Equal, candidate.BatchKey);
+        query.Criteria.AddCondition("new_sendrecordid", ConditionOperator.Equal, record);
+        query.Criteria.AddCondition("new_batchkey", ConditionOperator.Equal, batchKey);
         ct.ThrowIfCancellationRequested();
         var remaining = service.RetrieveMultiple(query);
         ct.ThrowIfCancellationRequested();

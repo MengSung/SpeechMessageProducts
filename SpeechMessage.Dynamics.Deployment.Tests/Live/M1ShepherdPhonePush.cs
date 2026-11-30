@@ -27,7 +27,7 @@ using SpeechMessage.Dynamics.Deployment.Schema;
 namespace SpeechMessage.Dynamics.Deployment.Tests.Live;
 
 /// <summary>同輪手機推播的順序及安全收據；只有受信任的測試組合入口可呼叫。</summary>
-internal static class M1ShepherdPhonePush
+internal static partial class M1ShepherdPhonePush
 {
     private const string Product = F5PushLiveRecordProof.Product;
     private const string Channel = F5PushLiveRecordProof.Channel;
@@ -82,8 +82,7 @@ internal static class M1ShepherdPhonePush
         {
             using var lease = M1ShepherdMachinePush.OpenVerified(connector, target, organization, token);
             var request = M1ShepherdMachinePush.ReadBatch(new ReadOnlyOrganizationService(lease.Service),
-                new M1ShepherdMachinePush.Operation(operation.Tenant, operation.Correlation, operation.BatchKey,
-                    operation.Reason == PushRejectedReason.None ? 0 : -1, operation.Reason), record, token);
+                ToBatchOperation(operation), record, token);
             return request.Target.RowVersion;
         }
     }
@@ -113,13 +112,8 @@ internal static class M1ShepherdPhonePush
         _ = F7PublicLogoProbe.RequirePublishedPath(firstLogo, scope.FirstTenant);
         _ = F7PublicLogoProbe.RequirePublishedPath(secondLogo, scope.SecondTenant);
 
-        var prefix = run.ToString("N") + ".phone-push-";
-        Operation[] operations =
-        [
-            MakeOperation(run, scope.FirstTenant, "c001", PushRejectedReason.None),
-            MakeOperation(run, scope.SecondTenant, "c002", PushRejectedReason.None),
-            MakeOperation(run, scope.FirstTenant, "cross-c002", PushRejectedReason.ForeignRecipient)
-        ];
+        var prefix = EvidencePrefix(run);
+        var operations = MakeOperations(run, scope.FirstTenant, scope.SecondTenant);
         RequireUnused(prefix + "intent.json");
         foreach (var operation in operations) RequireUnused(prefix + operation.Case + ".json");
         await verifyLogo(firstLogo, scope.FirstTenant, ct).ConfigureAwait(false);
@@ -167,6 +161,22 @@ internal static class M1ShepherdPhonePush
                 new Receipt(run, organization, operation, record, version, result.Attempts, requestHash));
         }
     }
+
+    /// <summary>推播與清理只使用同一套固定事件鍵，避免以檔案內容或來自手機的值設定刪除目標。</summary>
+    private static Operation[] MakeOperations(Guid run, Guid first, Guid second) =>
+    [
+        MakeOperation(run, first, "c001", PushRejectedReason.None),
+        MakeOperation(run, second, "c002", PushRejectedReason.None),
+        MakeOperation(run, first, "cross-c002", PushRejectedReason.ForeignRecipient)
+    ];
+
+    /// <summary>將手機步驟的固定操作交給已建立的資料列驗證；不重算或改寫原批次鍵。</summary>
+    private static M1ShepherdMachinePush.Operation ToBatchOperation(Operation operation) =>
+        new(operation.Tenant, operation.Correlation, operation.BatchKey,
+            operation.Reason == PushRejectedReason.None ? 0 : -1, operation.Reason);
+
+    /// <summary>同輪證據的固定檔名前綴，與機器預演使用不同命名空間。</summary>
+    private static string EvidencePrefix(Guid run) => run.ToString("N") + ".phone-push-";
 
     /// <summary>只借核定 T01 的單一路徑，不使用 Cookie、轉址或共用認證連線；由當輪 HttpClient 釋放。</summary>
     private static BLinePushLiveObservation CreateWire(string bearer) => new(new SocketsHttpHandler
