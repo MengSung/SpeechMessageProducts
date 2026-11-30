@@ -6,7 +6,8 @@
  * 並依主單與每筆扣款的穩定識別建立完整候選集合；所有條件通過後才發布唯讀快照。
  *
  * 主要功能與流程：
- * 定期建立驗證期數、週期與頻率後委派既有一次性 OrderCreate 封包流程。
+ * 定期建立先複製本次中繼資料，再驗證實際付款類型為信用卡，且 V2.6 總期數 2–999、
+ * 週期 D／W／M／Y 及頻率 1–99 全部有效，才委派既有 OrderCreate 封包流程。
  * RegularQuery 回應的外層簽章不涵蓋巢狀 Order/Info；巢狀值只視為由 HTTPS 傳輸的資料，
  * 以 profile ShopNo、request MasterOrderNo 與穩定 row identity 交叉核對，絕不虛稱巢狀內容已驗簽。
  * 空白/重複識別、超出有界列數、回應不匹配、拒絕、逾時或傳輸失敗均 fail closed，不發布部分 Charges。
@@ -33,7 +34,8 @@ internal sealed partial class SinopacPaymentProvider
 
     /// <summary>
     /// 以既有 Money-first OrderCreate 建立定期扣款；此入口強制 REGULAR 並複製中繼資料，
-    /// 不修改呼叫端 request，也不接受缺少或非正整數排程值的請求。
+    /// 使用同一份請求候選驗證信用卡類型、總期數、週期與頻率；未通過不向銀行取得 Nonce。
+    /// 呼叫端的原始 request 與中繼資料由呼叫端持有，本方法不修改或保存。
     /// </summary>
     /// <param name="profile">Gateway 本次解析的永豐 profile。</param>
     /// <param name="request">一般付款模型承載的產品主單及定期排程欄位。</param>
@@ -45,12 +47,7 @@ internal sealed partial class SinopacPaymentProvider
         CancellationToken cancellationToken)
     {
         if (!IsMatchingProfile(profile, request.ProfileName) ||
-            !IsValidIdentifier(request.ProductOrderId) ||
-            !TryGetPositiveScheduleValue(request.Metadata, "DeductTotalNum", out _) ||
-            !TryGetPositiveScheduleValue(request.Metadata, "DeductFreq", out _) ||
-            !request.Metadata.TryGetValue("PeriodType", out var periodType) ||
-            string.IsNullOrWhiteSpace(periodType) ||
-            periodType.Length > 16)
+            !IsValidIdentifier(request.ProductOrderId))
         {
             return CreateRecurringFailure(
                 request.ProductOrderId,
@@ -72,6 +69,19 @@ internal sealed partial class SinopacPaymentProvider
             };
         }
         catch (ArgumentException)
+        {
+            return CreateRecurringFailure(
+                request.ProductOrderId,
+                PaymentErrorKind.RequestInvalid,
+                "RecurringRequestInvalid");
+        }
+
+        // 只驗證接下來會交給 mapper 的本次複本，避免原字典的比較規則或後續變動影響實際送出的排程。
+        if (!string.Equals(SinopacRequestMapper.ResolvePayType(detachedRequest), "C", StringComparison.OrdinalIgnoreCase) ||
+            !HasBoundedScheduleNumber(detachedRequest.Metadata, "DeductTotalNum", 2, 999) ||
+            !HasBoundedScheduleNumber(detachedRequest.Metadata, "DeductFreq", 1, 99) ||
+            !detachedRequest.Metadata.TryGetValue("PeriodType", out var periodType) ||
+            periodType is not ("D" or "W" or "M" or "Y"))
         {
             return CreateRecurringFailure(
                 request.ProductOrderId,
@@ -246,15 +256,21 @@ internal sealed partial class SinopacPaymentProvider
         return ExecuteOrderMaintenanceAsync(profile, request, "E", PaymentStatus.Cancelled, cancellationToken);
     }
 
-    private static bool TryGetPositiveScheduleValue(
+    /// <summary>檢查定期建立的純十進位整數及欄位範圍。查詢結果的保留上限由獨立規則處理。</summary>
+    /// <param name="metadata">此操作複製、即將送交建單映射的中繼資料。</param>
+    /// <param name="key">永豐總期數或扣款頻率的確切欄位名稱。</param>
+    /// <param name="minimum">該欄位允許的最小值，含邊界。</param>
+    /// <param name="maximum">該欄位允許的最大值，含邊界。</param>
+    /// <returns>欄位存在、僅包含數字且位於指定範圍時為 true。</returns>
+    private static bool HasBoundedScheduleNumber(
         IReadOnlyDictionary<string, string> metadata,
         string key,
-        out int value)
+        int minimum,
+        int maximum)
     {
-        value = 0;
         return metadata.TryGetValue(key, out var text) &&
-            int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out value) &&
-            value is > 0 and <= MaximumRecurringChargeCount;
+            int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var value) &&
+            value >= minimum && value <= maximum;
     }
 
     /// <summary>建立不含 provider response、憑證或部分扣款列的定期操作失敗結果。</summary>

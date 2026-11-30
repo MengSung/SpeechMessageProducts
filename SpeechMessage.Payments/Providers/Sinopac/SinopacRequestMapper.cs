@@ -186,7 +186,10 @@ internal static class SinopacRequestMapper
         return string.IsNullOrWhiteSpace(currency) ? "TWD" : currency;
     }
 
-    private static string ResolvePayType(PaymentCreateRequest request)
+    /// <summary>以相同優先序判定永豐付款類型，供定期入口及一般建單映射共用。</summary>
+    /// <param name="request">本次付款資料；Metadata 明確指定的 PayType 優先於中立付款方法。</param>
+    /// <returns>目前請求實際會交給 QPay 的付款類型；未指定時由既有中立映射推導。</returns>
+    internal static string ResolvePayType(PaymentCreateRequest request)
     {
         // 宿主產品 adapter 可能明確帶 PayType；若沒有，neutral PaymentMethod 再轉成 QPay PayType。
         var configuredPayType = GetMetadata(request, "PayType");

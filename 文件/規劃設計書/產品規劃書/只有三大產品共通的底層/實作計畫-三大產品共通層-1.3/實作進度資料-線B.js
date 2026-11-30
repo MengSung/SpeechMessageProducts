@@ -22,6 +22,7 @@ window.PROGRESS_LANES.B = {
   },
   log: [
     '2026-11-30 07:58 Asia/Taipei (UTC+08:00)｜三組織各 29 筆唯讀結構操作，僅 new_approval、無 UI。套用前審查 Critical 0／High 2，待可驗證備份回復與 D365 維護窗口。c122 並行決定、T01、清理仍待 F3。',
+    '2026-11-30 08:25 Asia/Taipei (UTC+08:00)｜F10 V2.6 排程守門修正：Payments 191/191、完整 11,119/11,119、ClaudeOnly C0/H0；五項沙箱與隔日查詢仍待實機。',
     '2026-11-29 21:58 Asia/Taipei (UTC+08:00)｜F10 真回呼與共用例外日誌補驗通過。本機 Kestrel 的正式 parser 接到一次合成傳輸故障，HTTP 503、日誌有固定操作，兩處均無合成卡號或 token，測試資源已釋放。沙箱交易、跨程序原子入帳與亂序終態仍待補。',
     '2026-11-29 21:55 Asia/Taipei (UTC+08:00)｜F2：F3 已獨立讀回 goodshepherd20 身分及 Channel 登錄。公開測試站 live 200、ready 503，部署乾跑通過。仍待 F3 配發成功，再部署與重驗 T01。 F11 為離線守門及審查後推送 b264b31da，整合遠端已核對。',
     '2026-11-29 21:50 Asia/Taipei (UTC+08:00)｜F11 每日排程唯讀接縫已通過重基線一般測試 11,042／11,042 與 ClaudeOnly Critical 0、High 0。VM readiness、台北 03:00 登錄讀回、工作執行與排空仍待 F3 配發、F2／T01 與 F4。',
