@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：提供 F3 首輪配發及診斷外掛更新的唯讀觀察，保留兩種不同失敗的證據。
-主要流程：使用既有 catalog、驗證器與 D365 鎖憑據。比對 WhoAmI 與組織正式身分後，查同一 SlotRequestPlugin 的指定 UTC 短窗，讀兩個核定測試組織的加密啟用狀態，或核對申請單的已發布稽核欄位、平台欄位與 Create 步驟，或僅列出可能由早期 Create 步驟補值的已發布欄位名稱。
+主要流程：使用既有 catalog、驗證器與 D365 鎖憑據。比對 WhoAmI 與組織正式身分後，查同一 SlotRequestPlugin 的指定 UTC 短窗，讀三個核定測試組織的加密啟用狀態，或核對申請單的已發布稽核欄位、平台欄位與 Create 步驟，或僅列出可能由早期 Create 步驟補值的已發布欄位名稱。好學會只適用加密狀態，不可共用配發或其他診斷入口。
 使用邊界與維護：不接受 URL 或任意外掛名稱；不用 LINE 憑據，不調整追蹤開關，不建立帳戶、申請或其他業務記錄。
 只輸出追蹤開關、筆數、固定故障標籤、加密啟用狀態或唯讀欄位中繼資料與步驟執行方式。遠端原文與記錄 ID 只在本次投影內存活。診斷不查金鑰，真正故障交共用本機診斷後才拋安全例外。
 生命週期與驗證：本案唯一擁有部署設定、專用 SDK 租約及短期取消來源。同步讀回後才釋放租約；取消會阻止下一次 SDK 呼叫。
@@ -42,11 +42,12 @@ public sealed class F3AllocationTraceLiveTests(ITestOutputHelper output)
         output.WriteLine(await F3ChannelPoolLiveSupport.ReadAllocationTraceAsync(organization, count, start, end));
     }
 
-    /// <summary>分別讀回兩個配發失敗的測試組織，以好管家作為環境對照。缺少布林狀態才拒絕此查詢。</summary>
+    /// <summary>分別讀回三個核定測試組織的加密狀態；缺少明確布林值即判失敗，不讀金鑰。</summary>
     [Theory]
     [Trait("WP", "F3EncryptionStatus")]
     [InlineData("goodshepherd20", 20)]
     [InlineData("construction", 1)]
+    [InlineData("association", 1)]
     public async Task ReadOnly_ReportsEncryptionActivation(string organization, int count)
     {
         output.WriteLine(await F3ChannelPoolLiveSupport.ReadEncryptionStatusAsync(organization, count));
@@ -72,11 +73,32 @@ public sealed class F3AllocationTraceLiveTests(ITestOutputHelper output)
     }
 }
 
-/// <summary>離線驗證 SDK fault 的純字串投影，不連線或記錄原始外掛資料。</summary>
+/// <summary>離線驗證 SDK fault 的安全投影與加密查詢的目標界線，不連線或記錄原始外掛資料。</summary>
 [Trait("Category", "Offline")]
 [Trait("WP", "F3")]
 public sealed class F3AllocationTraceMarkerTests
 {
+    /// <summary>三個核定測試組織可獨立查加密；此純目標檢查不取得資源，且不授權好學會進入配發。</summary>
+    [Theory]
+    [InlineData("goodshepherd20", 20)]
+    [InlineData("construction", 1)]
+    [InlineData("association", 1)]
+    public void EncryptionStatus_ApprovedTargets_DoNotExpandAllocation(string organization, int count)
+    {
+        F3ChannelPoolLiveSupport.RequireEncryptionStatusTarget(organization, count);
+        if (organization == "association")
+            Assert.Throws<System.IO.InvalidDataException>(() => F3ChannelPoolLiveSupport.Product(organization, count));
+    }
+
+    /// <summary>以舊組織、相似名稱及錯誤數量注入不合法目標；在借用部署連線之前即拒絕，不輸出輸入。</summary>
+    [Theory]
+    [InlineData("goodshepherdback", 20)]
+    [InlineData("Association", 1)]
+    [InlineData("association", 20)]
+    [InlineData("construction", 20)]
+    public void EncryptionStatus_RejectsOtherTargetShapes(string organization, int count) =>
+        Assert.Throws<System.IO.InvalidDataException>(() => F3ChannelPoolLiveSupport.RequireEncryptionStatusTarget(organization, count));
+
     /// <summary>注入同前綴標籤和無關文字，確認只投影精確的固定標籤、保留歷史故障分類與截斷信號。</summary>
     [Theory]
     [InlineData("F3 SlotRequestGuard=target-createdonbehalfby\nF3 SlotRequestGuard=target-timezone-rule secret", "target-createdonbehalfby,target-timezone-rule")]
@@ -195,10 +217,10 @@ internal static partial class F3ChannelPoolLiveSupport
             (service, organizationId, token) => organization + " " + TraceSummary(service, organizationId, start, end, token));
     }
 
-    /// <summary>只檢查本次兩次配發測試的核定組織。回應必須載有明確布林值，其他型別或缺值均視為未知故障。</summary>
+    /// <summary>只檢查三個核定測試組織。回應必須載有明確布林值，其他型別或缺值均視為未知故障。</summary>
     internal static Task<string> ReadEncryptionStatusAsync(string organization, int count)
     {
-        _ = Product(organization, count);
+        RequireEncryptionStatusTarget(organization, count);
         return RunReadOnlyDiagnosticAsync(organization, "encryption-status", (service, _, token) =>
         {
             token.ThrowIfCancellationRequested();
@@ -209,6 +231,16 @@ internal static partial class F3ChannelPoolLiveSupport
                 throw Invalid("encryption-status-response");
             return organization + (active ? " encryption-active=true" : " encryption-active=false");
         });
+    }
+
+    /// <summary>
+    /// 先驗精確核定組織與案例識別量，不借用連線、讀秘密或發布未驗名稱。
+    /// 好學會例外只用於此唯讀觀察；配發目標仍由原 Product 規則獨立拒絕。
+    /// </summary>
+    internal static void RequireEncryptionStatusTarget(string organization, int count)
+    {
+        if (organization == "association" && count == 1) return;
+        _ = Product(organization, count);
     }
 
     /// <summary>
