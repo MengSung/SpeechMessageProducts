@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：保護 P0／F2 平台 SQL 唯讀命令的固定測試環境、嚴格 TLS、公鑰釘選與輸出契約，避免診斷工具因任意輸入變成正式環境或資料修改入口。
-主要功能與流程：以純合成 organization catalog 與單次查詢委派執行正式 parser，確認合法命令產生固定連線設定及 SELECT 1 或集區 SID／資料庫證據摘要；故障注入包含正式組織、未知選項、缺少參數、錯誤結果及已取消 caller，均檢查零 I/O 或拒絕發布。F11 增測強制正確釘選、租約 await 及完整六位元成功條件。
+主要功能與流程：以純合成 organization catalog 與單次查詢委派執行正式 parser，確認合法命令產生固定連線設定及 SELECT 1、SUSER_SNAME() 或集區 SID／資料庫證據摘要；故障注入包含正式組織、未知選項、缺少參數、錯誤結果、未核准登入名稱及已取消 caller，均檢查零 I/O 或拒絕發布。F11 增測強制正確釘選、租約 await 及完整六位元成功條件。
 使用邊界與維護：本檔只使用不可變合成組織、StringWriter 及有界同步完成的 Task，不建立 SQL／SDK 連線、不載入 User Secrets 或實機憑證。writer 與取消來源由每案 using 釋放；測試不持有共享使用者狀態或背景工作，不把離線成功宣稱為 Strict TLS 實機驗收。
 */
 using System;
@@ -265,6 +265,108 @@ public sealed class PlatformSqlReadOnlyCliTests
         Assert.Equal(0, exit);
         Assert.Equal(1, calls);
         Assert.Equal("PLATFORM-SQL SELECT1=1; database=" + database + "; pin-case=" + pin + Environment.NewLine, output.ToString());
+    }
+
+    /// <summary>身分前置只對核定平台資料庫以 Strict 正確 pin 執行固定 SELECT 1 與 SUSER_SNAME()，且只發布核准網域帳號。</summary>
+    [Fact]
+    public async Task IdentityVerify_FixedServerProofPublishesOnlyApprovedDomainLogin()
+    {
+        using var output = new StringWriter();
+        var calls = 0;
+        Assert.Equal("SELECT 1, SUSER_SNAME()", PlatformSqlReadOnlyCli.IdentityQueryText);
+        var exit = await PlatformSqlReadOnlyCli.RunIdentityAsync(
+            "platform-sql-verify-identity --org goodshepherd20 --database GoodShepherd2Platform --pin correct".Split(' '),
+            OrganizationCatalog.Parse(CatalogJson),
+            output,
+            (options, token) =>
+            {
+                calls++;
+                Assert.Equal("D365APP01", options.DataSource);
+                Assert.Equal("GoodShepherd2Platform", options.InitialCatalog);
+                Assert.Equal(SqlConnectionEncryptOption.Strict, options.Encrypt);
+                Assert.False(options.TrustServerCertificate);
+                Assert.True(options.IntegratedSecurity);
+                Assert.False(options.Pooling);
+                Assert.False(options.Enlist);
+                Assert.Equal(0, options.ConnectRetryCount);
+                Assert.Equal(8, options.ConnectTimeout);
+                Assert.Equal(@"C:\ProgramData\SpeechMessage\certs\d365-9.1-sql-strict-pin.cer", options.ServerCertificate);
+                Assert.False(token.IsCancellationRequested);
+                return Task.FromResult((1, (string?)@"SPEECHMESSAGE\administrator"));
+            },
+            CancellationToken.None);
+
+        Assert.Equal(0, exit);
+        Assert.Equal(1, calls);
+        Assert.Equal(
+            @"PLATFORM-SQL READONLY-ID=verified; select1=1; login=SPEECHMESSAGE\administrator; database=GoodShepherd2Platform; pin-case=correct" + Environment.NewLine,
+            output.ToString());
+    }
+
+    /// <summary>SQL 帳號不符核定網域身分或 SELECT 1 不等於一時，拒絕發布且不輸出伺服器回報的其他登入名稱。</summary>
+    [Theory]
+    [InlineData(0, @"SPEECHMESSAGE\administrator")]
+    [InlineData(1, @"OTHERDOMAIN\user")]
+    public async Task IdentityVerify_IncompleteProof_DoesNotPublishLogin(int verification, string loginName)
+    {
+        using var output = new StringWriter();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => PlatformSqlReadOnlyCli.RunIdentityAsync(
+            "platform-sql-verify-identity --org goodshepherd20 --database GoodShepherd2Platform --pin correct".Split(' '),
+            OrganizationCatalog.Parse(CatalogJson),
+            output,
+            (_, _) => Task.FromResult((verification, (string?)loginName)),
+            CancellationToken.None));
+        Assert.Equal("", output.ToString());
+    }
+
+    /// <summary>正式組織、任意資料庫或錯誤 pin 在建立 SQL 連線前拒絕，不呼叫查詢委派。</summary>
+    [Theory]
+    [InlineData("synthetic-prod-a", "GoodShepherd2Platform", "correct")]
+    [InlineData("goodshepherd20", "master", "correct")]
+    [InlineData("goodshepherd20", "GoodShepherd2Platform", "wrong")]
+    [InlineData("goodshepherd20", "GoodShepherd2Platform", "missing")]
+    public async Task IdentityVerify_UnapprovedScope_RejectsBeforeQuery(string org, string database, string pin)
+    {
+        using var output = new StringWriter();
+        var exit = await PlatformSqlReadOnlyCli.RunIdentityAsync(
+            $"platform-sql-verify-identity --org {org} --database {database} --pin {pin}".Split(' '),
+            OrganizationCatalog.Parse(CatalogJson),
+            output,
+            (_, _) => throw new InvalidOperationException("Unexpected SQL query."),
+            CancellationToken.None);
+
+        Assert.Equal(2, exit);
+        Assert.Equal("Platform SQL identity arguments rejected." + Environment.NewLine, output.ToString());
+    }
+
+    /// <summary>caller 在查詢前取消不會觸發 I/O；查詢後取消也不會發布成功或帳號名稱。</summary>
+    [Fact]
+    public async Task IdentityVerify_CancellationNeverPublishesProof()
+    {
+        using var output = new StringWriter();
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => PlatformSqlReadOnlyCli.RunIdentityAsync(
+            "platform-sql-verify-identity --org goodshepherd20 --database GoodShepherd2Platform --pin correct".Split(' '),
+            OrganizationCatalog.Parse(CatalogJson),
+            output,
+            (_, _) => throw new InvalidOperationException("Unexpected SQL query."),
+            cancellation.Token));
+        Assert.Equal("", output.ToString());
+
+        using var afterQueryOutput = new StringWriter();
+        using var afterQueryCancellation = new CancellationTokenSource();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => PlatformSqlReadOnlyCli.RunIdentityAsync(
+            "platform-sql-verify-identity --org goodshepherd20 --database GoodShepherd2Platform --pin correct".Split(' '),
+            OrganizationCatalog.Parse(CatalogJson),
+            afterQueryOutput,
+            (_, _) =>
+            {
+                afterQueryCancellation.Cancel();
+                return Task.FromResult((1, (string?)@"SPEECHMESSAGE\administrator"));
+            },
+            afterQueryCancellation.Token));
+        Assert.Equal("", afterQueryOutput.ToString());
     }
 
     /// <summary>缺欄位、任意資料庫／路徑、未知參數或正式授權都不能到達 SQL I/O；只回固定拒絕訊息。</summary>

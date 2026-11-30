@@ -1,6 +1,6 @@
 # F3 Channel 名額池驗收報告
 
-更新：2026-11-27 18:50 Asia/Taipei (UTC+08:00)。本包起點 `872be9cd1ae82bb56711914653bdde24027b05f4`；狀態：**自動測試通過（實機待補）**。本輪 02 §4 離線閘門全綠、ClaudeOnly 未發現未修 Critical／High；實機仍按 02A §5 順序執行，沒有新增 D365／LINE／手機結果。
+更新：2026-11-30 19:42 Asia/Taipei (UTC+08:00)。本包起點 `872be9cd1ae82bb56711914653bdde24027b05f4`；狀態：**完成**。線 A 的 Channel 配發／清理及 T02 Webhook/test 均有實機結果；線 B 已於 2026-11-30 18:53 Asia/Taipei (UTC+08:00) 驗收 T01 webhook/test 1/1，success=true／statusCode=200，最後端點精確且 active=true；收據 SHA-256 20D66150CD64DBF97102470B230B521D4434E93C00F1C3C6EA790C8730A1BA02（整合 3c1cb07e6）。此狀態不代表整體目標或 M1 完成。
 
 已實作三產品共用純名額規則、同步交易 Plugin、分層 schema／精確三步註冊、獨立 net462 打包、固定產品目錄／健康／一次 token 輪替重解，以及好牧人真實 Webhook 接收器。既有 LineWebhook 與 2.0 委派同一接收器。未配置時拒絕，不保留 F2 的無條件 200。
 
@@ -11,7 +11,7 @@
 | Step3 三產品 schema、平台組件與註冊 | 真正 repo manifest 的 Update 完整型別曾 RED，修復後 F3 註冊及 schema 59/59；SHA `DE194E436474387ADDBF9749E9EC9D08EE03606575B78E48127D3D609F95943D`。只公開兩個 IPlugin 入口的真組件檢查曾 RED，已將 helper internal。部署 plan／apply／verify 實機待補 |
 | Step4 Directory／secret／refresh／空產品／health 401／輪替兩次 | 定向 Channels 26/26，另加 SDK metadata→密文、精確產品／版本 CAS、取消淘汰及歸還測試。真來源外產品固定告警已補正，最終目錄與接收器49/49、主機Channels45/45，已含於完整9194項 |
 | Step5 好牧人 Webhook 接線 | 新 Channels 39 案加既有命中共42/42，SHA `E1DA12280B4316180738177EFD9FB061DB39FC922851BE9F4208BFF7A8DCCF1A`；真 Kestrel 錯 secret/T01→T02 401、raw bytes 正控制、queue0／合法事件、32並行、64 admission、缺錯設定與 drain/key清零。主機12/12 SHA `8BA4460F1A2CAB5C8554C8FAF178D7FE3286C94D984276E8083EB14B797FEFDA`；舊HTTP回歸56/56 SHA `12A1C3EF21FC0F2629E60F4EA95B1ED0664FF74B3E2DCAC6BA12A27ED62A59F8` |
-| Step6 登錄、Webhook API、二十並行與 construction 配發清理 | 實機待補（可自行處理）：先依02A完成F3離線合併→goodshepherd20 quiesce→F0／FS診斷與三組織打通，再做本步。Live入口／清理協調者離線48/48；不能當實機通過 |
+| Step6 登錄、Webhook API、二十並行與 construction 配發清理 | 線A實機完成：goodshepherd20 c101–c120 配發 20/20 且名額不同、construction b101 配發 1/1，兩輪清理均回到資料基線；T02 webhook/test success=true 並完成最後端點讀回。線 B 的 T01 實機驗收亦已通過，見末節 |
 | Step7 完整閘門、審查、提交與推送 | 修復後完整9205/9205及文件／編碼／進度守門通過；單模型ClaudeOnly修正複審無Critical／High；其他外部覆蓋限制見末節與task review。提交244e45960、b7844eee7、e09a4c86、8be872b2a；報告提交後依02 §5合併推送 |
 
 ## 前輪自動閘門（最終結果見末節）
@@ -373,3 +373,19 @@ F3 兩個提交已正常重放於整合基線 `acf46fa5` 之上，90 衝突只�
 - 審查的低風險觀察指出此診斷測試只要成功輸出 active=false 也算測試案例通過。這是狀態讀取，不是功能驗收；輸出明列 exists、exact-endpoint、active，90 仍維持實機待補，只有 active=true 才執行原 F3Webhook，故不將測試程序綠燈當成產品通過。
 - 全方案 Release build exit 0，SHA-256 B9B4470C4C5F3AC4BEF99BDB51C51093C19C520B62C8CFDCD29367D556885CB3。一般測試首次平行 MSBuild 子節點 MSB4166 中止（log 9B082C70…）；改用單節點完整重跑 exit 0、各套件 0 失敗／略過，SHA-256 D6B21467715D6669A6D43601A017972825D878C5234B18C1264A2F911020C88E。文件、編碼、方案清單、進度 32/32、JavaScript 語法及差異檢查皆 exit 0；詳細 log 在 repo 外 evidence/f3-t02-readonly-gate-20261130-150341。
 - 實機仍待 T02 Use webhook 啟用與原 Webhook success=true。T01 由線 B 負責；F5 SQL 寫前條件未通；不把本輪唯讀結果寫成 Webhook／推播／手機驗收。
+
+## 2026-11-30 17:47 Asia/Taipei (UTC+08:00)｜T02 Webhook 實機驗收完成
+
+- 在已確認的核定測試站與 T02 Channel 上，唯讀 Live3P 核實固定端點相符且 `active=true`，T02 token 歸屬與 `/health/ready` 前置通過。唯讀 log SHA-256 `8BA7952DFF73DDDF4520FBD495E3318170EC125A2D27B565B6A5644142E5353F`。
+- 依 D365→LINE 取得兩把 F3 鎖後執行 `Category=Live3P&WP=F3Webhook`，測試 1/1 通過；該入口只有在讀回固定端點及啟用狀態後才送 LINE `webhook/test`，要求 `success=true` 並於成功後最後讀回端點。log SHA-256 `30B13A13F04431D2584810070C2DB6A0EA6BE1C12FEABFED33DD89E647303F65`。
+- LINE 與 D365 鎖已反序釋放。未送一般推播、未操作正式 Channel；T01 webhook/test 仍由線 B 驗收。Channel 名額配發／清理不重跑。
+
+### 2026-11-30 18:33 Asia/Taipei (UTC+08:00)｜F3 線A實機範圍結案
+
+- 好牧人 c101–c120 並行配發 20/20、好管家 b101 配發 1/1 及兩輪精確清理均已於 12:08／12:10 完成並讀回資料基線；T02 的唯讀前置、webhook/test success=true 及最後端點讀回於 17:47 完成。沿用原報告中的各自驗收收據，沒有重做配發或清理。
+- 依使用者本輪指示結案線A的 F3 實機範圍；02A §5 將 T01 webhook/test 分派線B，本次只記為「線B待驗」，不宣稱已通過。此為當時的線 A 結案範圍（T01 最終結果見下節）；整體目標仍進行中，M1 與其餘工作包未結案。
+
+## 2026-11-30 19:42 Asia/Taipei (UTC+08:00)｜F3 全項實機結案
+
+- 線 B 已於 2026-11-30 18:53 Asia/Taipei (UTC+08:00) 驗收 T01 webhook/test 1/1，success=true／statusCode=200，最後端點精確且 active=true；收據 SHA-256 20D66150CD64DBF97102470B230B521D4434E93C00F1C3C6EA790C8730A1BA02（整合 3c1cb07e6）。 線 A 不重跑 T01；引用線 B 已整合的 F2 報告。
+- 此證據與本報告已通過的 T02、兩組織配發及清理、三測試組織平台外掛部署、四筆 Channel 讀回一起完成 F3 Step 6。手機畫面仍屬 M1，未在本包宣稱已驗收。
