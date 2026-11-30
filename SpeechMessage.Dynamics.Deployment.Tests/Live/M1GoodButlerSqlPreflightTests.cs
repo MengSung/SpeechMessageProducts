@@ -9,6 +9,7 @@ using System;
 using System.Collections.Generic;
 using System.Data;
 using System.IO;
+using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient;
@@ -25,6 +26,21 @@ public sealed class M1GoodButlerSqlPreflightTests
     private const string GoodButlerKey = "TestTenants:Products:GoodButler:SchedulingConnectionString";
     private const string GoodShepherdKey = "TestTenants:Products:GoodShepherd2:SchedulingConnectionString";
 
+    /// <summary>在 SQL 尚未連線前拒絕別台主機、第二個 IPv4 或可路由 IPv6；固定 VM 的連線本地 IPv6 可以存在但不算核定 TCP 證據。</summary>
+    [Theory]
+    [InlineData("192.168.50.20", null, true)]
+    [InlineData("192.168.50.20", "fe80::c1", true)]
+    [InlineData("192.168.50.21", null, false)]
+    [InlineData("192.168.50.20", "192.168.50.21", false)]
+    [InlineData("192.168.50.20", "fd00::c1", false)]
+    [InlineData("fe80::c1", null, false)]
+    public void SqlEndpointResolution_RequiresExactVm(string first, string? second, bool accepted)
+    {
+        IPAddress[] addresses = second is null ? [IPAddress.Parse(first)] : [IPAddress.Parse(first), IPAddress.Parse(second)];
+        if (accepted) M1GoodButlerSqlPreflight.RequireApprovedResolution(addresses);
+        else Assert.Throws<InvalidDataException>(() => M1GoodButlerSqlPreflight.RequireApprovedResolution(addresses));
+    }
+
     /// <summary>核定 SQL 必須讀回伺服器登入並比對原始與有效 SID，不得把本機登入當作網路認證。</summary>
     [Fact]
     public void WindowsNetworkCredential_UsesFixedServerSideProofWithoutRpcParameters()
@@ -36,6 +52,9 @@ public sealed class M1GoodButlerSqlPreflightTests
         Assert.Contains("original_security_id", sql, StringComparison.Ordinal);
         Assert.Contains("SUSER_SID()", sql, StringComparison.Ordinal);
         Assert.Contains("DB_NAME() = N'GoodShepherd2Platform'", sql, StringComparison.Ordinal);
+        Assert.Contains("CONNECTIONPROPERTY('local_net_address')", sql, StringComparison.Ordinal);
+        Assert.Contains("CONNECTIONPROPERTY('local_tcp_port')", sql, StringComparison.Ordinal);
+        Assert.Contains("192.168.50.20", sql, StringComparison.Ordinal);
         Assert.DoesNotContain("@windowsSid", sql, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -57,13 +76,13 @@ public sealed class M1GoodButlerSqlPreflightTests
         table.Columns.Add("proof", typeof(int));
         for (var i = 0; i < rows; i++)
         {
-            table.Rows.Add(reachable, (object?)login ?? DBNull.Value, 7);
+            table.Rows.Add(reachable, (object?)login ?? DBNull.Value, 15);
         }
 
         await using var reader = table.CreateDataReader();
         if (approve)
         {
-            Assert.Equal(7, await M1GoodButlerSqlPreflight.ReadResultAsync(reader, CancellationToken.None));
+            Assert.Equal(15, await M1GoodButlerSqlPreflight.ReadResultAsync(reader, CancellationToken.None));
         }
         else
         {
@@ -128,19 +147,20 @@ public sealed class M1GoodButlerSqlPreflightTests
             Assert.False(builder.Pooling);
             Assert.Equal(0, builder.ConnectRetryCount);
             Assert.True(token.CanBeCanceled);
-            return Task.FromResult(7);
+            return Task.FromResult(15);
         }, CancellationToken.None);
 
         Assert.Equal(1, calls);
     }
 
-    /// <summary>即使已透過 TLS 開線，錯資料庫或原始／有效登入身分有任一缺失也拒絕。</summary>
+    /// <summary>即使已透過 TLS 開線，核定 TCP 端點、資料庫或兩種登入身分任一缺失也拒絕。</summary>
     [Theory]
     [InlineData(3)]
     [InlineData(5)]
     [InlineData(6)]
-    [InlineData(15)]
-    public async Task ProofMustContainExactlyAllThreeFacts(int flags)
+    [InlineData(7)]
+    [InlineData(31)]
+    public async Task ProofMustContainExactlyAllFourFacts(int flags)
     {
         using var pin = new SyntheticPin();
         using var settings = NewSettings(GoodButlerKey, pin.Connection().ConnectionString);
@@ -161,7 +181,7 @@ public sealed class M1GoodButlerSqlPreflightTests
             settings, Guid.NewGuid(), (_, _) =>
             {
                 cancellation.Cancel();
-                return Task.FromResult(7);
+                return Task.FromResult(15);
             }, cancellation.Token));
     }
 
@@ -214,7 +234,7 @@ public sealed class M1GoodButlerSqlPreflightTests
             Assert.True(options.IntegratedSecurity);
             Assert.True(token.CanBeCanceled);
             seen.Add((options.ApplicationName, options.ServerCertificate));
-            return Task.FromResult(7);
+            return Task.FromResult(15);
         }, CancellationToken.None);
 
         Assert.Equal(new[] { ("3P-M1-GoodShepherd2-CleanupPreflight", shepherdPin.Path),
@@ -250,7 +270,7 @@ public sealed class M1GoodButlerSqlPreflightTests
             {
                 calls++;
                 if (cancel) cancellation.Cancel();
-                return Task.FromResult(cancel ? 7 : 6);
+                return Task.FromResult(cancel ? 15 : 7);
             }, cancellation.Token));
 
         Assert.True(cancel ? failure is OperationCanceledException : failure is InvalidDataException);

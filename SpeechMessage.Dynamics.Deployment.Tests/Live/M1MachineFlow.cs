@@ -38,10 +38,17 @@ internal static class M1MachineFlow
     /// 機器預演與精確清理須共用同一個核定窗口。只在五步皆獨立確認後開始逐類清理，
     /// 並保留原始意圖供中斷後對帳；不執行手機送卡、手機推播或邀請。
     /// </summary>
-    internal static async Task RunMachineOnlyAsync(string evidenceRoot, Guid run, M1MachineEnvironment environment,
-        ExceptionDiagnostics diagnostics, F5PushLiveLockLease window, CancellationToken ct)
+    internal static Task RunMachineOnlyAsync(string evidenceRoot, Guid run, M1MachineEnvironment environment,
+        ExceptionDiagnostics diagnostics, F5PushLiveLockLease window, CancellationToken preparation, CancellationToken overall) =>
+        M1MachineRun.CompleteWithinSeparateCleanupBudgetAsync(
+            token => RunAsync(evidenceRoot, run, environment, diagnostics, window, token),
+            (result, token) => CleanupMachineOnlyAsync(evidenceRoot, run, environment, diagnostics, window, result, token),
+            preparation, overall);
+
+    /// <summary>執行完整預演之後的固定回復鏈，借用外側環境與獨立清理期限；明文卡片不交付、不落檔。</summary>
+    private static async Task CleanupMachineOnlyAsync(string evidenceRoot, Guid run, M1MachineEnvironment environment,
+        ExceptionDiagnostics diagnostics, F5PushLiveLockLease window, Result result, CancellationToken ct)
     {
-        var result = await RunAsync(evidenceRoot, run, environment, diagnostics, window, ct).ConfigureAwait(false);
         var artifactRoot = Path.Combine(DeploymentCli.FindRepositoryRoot(), "artifacts");
         await M1MachineRun.FinishMachineOnlyAsync(evidenceRoot, run, result.ShepherdBefore, result.ButlerBefore,
             DeleteApproval, DeleteShepherdRecords, DeleteButlerRecords, DeleteLogos, DeleteTenants, ct).ConfigureAwait(false);

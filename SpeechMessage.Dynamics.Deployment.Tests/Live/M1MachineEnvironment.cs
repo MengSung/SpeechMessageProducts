@@ -87,13 +87,14 @@ internal sealed class M1MachineEnvironment : IDisposable
     /// LINE Channel 及手機全數通過才發布。失敗不回傳部分快照且不使用其他接線路徑。
     /// </summary>
     internal static async Task<M1MachineEnvironment> OpenAsync(F5PushLiveLockLease window,
-        ExceptionDiagnostics diagnostics, CancellationToken ct)
+        ExceptionDiagnostics diagnostics, CancellationToken lifetime, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(window);
         ArgumentNullException.ThrowIfNull(diagnostics);
         window.RequireActiveM1();
+        lifetime.ThrowIfCancellationRequested();
         ct.ThrowIfCancellationRequested();
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct, lifetime);
         deadline.CancelAfter(TimeSpan.FromSeconds(110));
         var preflight = deadline.Token;
         ConfigurationRoot? settings = null;
@@ -148,7 +149,7 @@ internal sealed class M1MachineEnvironment : IDisposable
             shepherdLine = new LineMessagingClientLease(shepherdToken);
             butlerLine = new LineMessagingClientLease(butlerToken);
             var state = new OwnedState(settings, shepherdPhone, butlerPhone, shepherdKey, butlerKey, shepherdLine, butlerLine);
-            return new M1MachineEnvironment(window, catalog, shepherd, butler, state, source, ct);
+            return new M1MachineEnvironment(window, catalog, shepherd, butler, state, source, lifetime);
         }
         catch (Exception failure)
         {

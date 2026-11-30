@@ -3,7 +3,7 @@
 目的與定位：以具名 Live3P 測試執行 M1 機器預演並回復基線，不包含手機驗收。
 主要功能與流程：先取得操作者明確指定的回合鍵及五包完成證據，借用原 D365、SQL、LINE 三鎖。確認本機沒有未決機器意圖後開啟兩組獨立前置，才可建立四個測試租戶、執行機器驗收及清理。最後重讀同輪完成收據才能發布測試成功標記。
 使用邊界與維護：只接受固定證據根與核定測試組織、Channel 和 SQL，不呼叫正式環境、手機邀請或金流。外部操作者須先安排同一核定來源的 SQL 限時窗口及到期回收。已有未決史料或回合資料拒絕再入，不清除他人證據。
-資源與驗證：單個上限期限，使用同步 SDK 自身逾時及合作取消；等所有工作返回，再反序處置產品環境、期限、三鎖和例外入口。測試輸出只留成功標記或固定錯誤分類，不回顯憑據、使用者、遠端本文或審核卡。一般測試只驗守門和合成流程。
+資源與驗證：十二分鐘總時限內分開配置六分鐘給準備、六分鐘給清理，同步 SDK 仍有自身的逾時；等所有工作返回，再反序處置環境、期限、例外入口與三鎖。測試輸出只留成功標記或安全分類，不回顯憑據、使用者、遠端本文或審核卡。一般測試只驗守門和合成流程。
 */
 using System;
 using System.Globalization;
@@ -38,14 +38,17 @@ public sealed class M1MachineLiveTests(ITestOutputHelper output)
             throw new InvalidDataException("M1 machine evidence already exists.");
 
         // 錯誤仍集中送到例外入口；此驗收不存本文、不傳 LINE，因此不保留 SDK 值或跨產品身分。
-        await using var diagnostics = new ExceptionDiagnostics(history, outputOptions: new(false, false));
+        await using var diagnostics = new ExceptionDiagnostics(Path.Combine(Path.GetDirectoryName(history)!, "m1-machine-diagnostics"),
+            outputOptions: new(false, false));
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(12));
+        using var preparation = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
+        preparation.CancelAfter(TimeSpan.FromMinutes(6));
         try
         {
-            using (var environment = await M1MachineEnvironment.OpenAsync(window, diagnostics, deadline.Token))
+            using (var environment = await M1MachineEnvironment.OpenAsync(window, diagnostics, deadline.Token, preparation.Token))
             {
                 Directory.CreateDirectory(root);
-                await M1MachineFlow.RunMachineOnlyAsync(root, run, environment, diagnostics, window, deadline.Token);
+                await M1MachineFlow.RunMachineOnlyAsync(root, run, environment, diagnostics, window, preparation.Token, deadline.Token);
             }
             M1MachineRun.RequireClosedMachineRun(root, run);
             output.WriteLine("M1 machine rehearsal: both test organizations and LINE menu counts restored; no phone acceptance.");

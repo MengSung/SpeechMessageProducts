@@ -18,6 +18,42 @@ namespace SpeechMessage.Dynamics.Deployment.Tests.Live;
 [Trait("WP", "M1")]
 public sealed class M1MachineRunTests
 {
+    /// <summary>準備已完整返回後，準備取消不得擋住回復；外層期限仍可拒絕啟動後續清理。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CleanupBudget_IsIndependentOfPreparationButBoundByOverall(bool stopEverything)
+    {
+        using var setup = new CancellationTokenSource();
+        using var overall = new CancellationTokenSource();
+        int cleanupCalls = 0;
+        Task Execute() => M1MachineRun.CompleteWithinSeparateCleanupBudgetAsync(Prepare, Cleanup, setup.Token, overall.Token);
+        if (stopEverything) await Assert.ThrowsAnyAsync<OperationCanceledException>(Execute);
+        else await Execute();
+        Assert.Equal(stopEverything ? 0 : 1, cleanupCalls);
+
+        Task<int> Prepare(CancellationToken token)
+        {
+            Assert.Equal(setup.Token, token);
+            setup.Cancel();
+            if (stopEverything) overall.Cancel();
+            return Task.FromResult(21);
+        }
+
+        Task Cleanup(int completed, CancellationToken token)
+        {
+            Assert.Equal(21, completed);
+            Assert.True(setup.IsCancellationRequested);
+            Assert.True(token.CanBeCanceled);
+            Assert.False(token.IsCancellationRequested);
+            Assert.NotEqual(setup.Token, token);
+            cleanupCalls++;
+            overall.Cancel();
+            Assert.True(token.IsCancellationRequested);
+            return Task.CompletedTask;
+        }
+    }
+
     /// <summary>只接受正式機器完成收據，核對清除附屬資料、回復雙基線的順序，並防中斷後盲目重送清理。</summary>
     [Theory]
     [InlineData("missing-machine", "")]

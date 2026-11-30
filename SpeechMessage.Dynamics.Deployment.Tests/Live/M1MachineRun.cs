@@ -24,6 +24,24 @@ internal static class M1MachineRun
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
     };
 
+    /// <summary>
+    /// 只在預演完整返回後，用獨立的清理期限承接已確認結果。清理與外側總期限連動，
+    /// 但不受準備逾時的遲到取消影響；不以此重做未完成或結果不明的準備。
+    /// </summary>
+    internal static async Task CompleteWithinSeparateCleanupBudgetAsync<TResult>(Func<CancellationToken, Task<TResult>> prepare,
+        Func<TResult, CancellationToken, Task> cleanup, CancellationToken preparation, CancellationToken overall)
+    {
+        ArgumentNullException.ThrowIfNull(prepare);
+        ArgumentNullException.ThrowIfNull(cleanup);
+        overall.ThrowIfCancellationRequested();
+        preparation.ThrowIfCancellationRequested();
+        var result = await prepare(preparation).ConfigureAwait(false);
+        using var cleanupDeadline = CancellationTokenSource.CreateLinkedTokenSource(overall);
+        cleanupDeadline.CancelAfter(TimeSpan.FromMinutes(6));
+        cleanupDeadline.Token.ThrowIfCancellationRequested();
+        await cleanup(result, cleanupDeadline.Token).ConfigureAwait(false);
+    }
+
     /// <summary>將五個明確且有獨立讀回的步驟排成單輪；中途失敗不會啟動後續步驟或寫入成功收據。</summary>
     internal static async Task ExecuteAsync(string root, Guid run, M1CleanupBaseline shepherd, M1CleanupBaseline butler,
         Func<CancellationToken, Task> setup, Func<CancellationToken, Task> logos, Func<CancellationToken, Task> shepherdPush,

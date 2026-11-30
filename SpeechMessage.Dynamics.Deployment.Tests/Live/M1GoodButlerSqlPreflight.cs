@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：M1 四租戶建立或清理前的唯讀 SQL 預檢，另保留單獨診斷好管家的原入口。驗證實際執行 F12 清理的 Windows 身分能使用核定測試平台。
-主要功能與流程：同輪先驗兩組不同的已核身組織及兩份專屬設定，重用 F12 的主機、資料庫、整合登入及 Strict 公鑰釘選守門。每組開新且短命的 SQL 連線，讀回常數 1 與 SQL 登入名稱，並由同一連線核對原始登入 SID、有效登入 SID 與資料庫。兩組各自完整才成功。
+主要功能與流程：同輪先驗兩組不同的已核身組織及兩份專屬設定，重用 F12 的主機、資料庫、整合登入及 Strict 公鑰釘選守門。解析設定主機後拒絕非核定位址；每組開新 SQL 連線，以同一連線驗實際 TCP 兩端、原始與有效登入、資料庫。兩組各自完整才成功。
 使用邊界與隔離：可信 M1 組合入口須先核對固定測試組織，並以之後清理所用的 Windows 執行環境及設定快照呼叫。Windows 認證管理員可為網路連線採用不同於本機互動登入的身分；因此由 SQL 伺服器解析核准網域帳號的 SID，不比較本地登入，也不借用站台集區或替代身分。不在兩組間 fallback、不做清理或寫入。固定 SQL 批次不傳用戶端參數，不輸出或保存登入名稱、SID 及連線字串。
 資源與驗證：每組操作十五秒、連線八秒、命令五秒。首組失敗或取消即結束，不開次組；兩組不併行，也不共享連線。無連線池、交易 enlist 或連線重試。SQL reader、命令及連線等待完成並反序釋放，外層再處置取消來源。測試使用合成資料列與委派核對登入、拒絕順序、部分證明及晚到取消。離線結果不構成真實 SQL 或清理驗收。
 */
@@ -9,6 +9,8 @@ using System;
 using System.Data;
 using System.Data.Common;
 using System.IO;
+using System.Net;
+using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient;
@@ -26,7 +28,9 @@ internal static class M1GoodButlerSqlPreflight
     private const string SchedulingConfiguration = "TestTenants:Products:GoodButler:SchedulingConnectionString";
     private const string GoodShepherdProduct = "GoodShepherd2";
     private const string GoodShepherdConfiguration = "TestTenants:Products:GoodShepherd2:SchedulingConnectionString";
-    private const int CompleteProof = 7;
+    private const int CompleteProof = 15;
+    /// <summary>解析與限源窗口共用的核定測試 VM IPv4，不可從秘密或外部回應重設。</summary>
+    private static readonly IPAddress ApprovedSqlAddress = IPAddress.Parse("192.168.50.20");
 
     /// <summary>互通測試只接受使用者核定的網域身分；不能由組態或其他產品覆寫。</summary>
     private const string ApprovedLogin = @"SPEECHMESSAGE\administrator";
@@ -37,7 +41,11 @@ internal static class M1GoodButlerSqlPreflight
         SELECT 1 AS reachable, SUSER_SNAME() AS login_name,
             CASE WHEN (SELECT original_security_id FROM sys.dm_exec_sessions WHERE session_id = @@SPID) = @approvedSid THEN 1 ELSE 0 END +
             CASE WHEN SUSER_SID() = @approvedSid THEN 2 ELSE 0 END +
-            CASE WHEN DB_NAME() = N'GoodShepherd2Platform' THEN 4 ELSE 0 END AS proof
+            CASE WHEN DB_NAME() = N'GoodShepherd2Platform' THEN 4 ELSE 0 END +
+            CASE WHEN CONNECTIONPROPERTY('physical_net_transport') = N'TCP'
+                     AND CONNECTIONPROPERTY('local_net_address') = '192.168.50.20'
+                     AND CONNECTIONPROPERTY('local_tcp_port') = 1433
+                     AND CONNECTIONPROPERTY('client_net_address') = '192.168.50.1' THEN 8 ELSE 0 END AS proof
         """;
 
     /// <summary>
@@ -121,6 +129,8 @@ internal static class M1GoodButlerSqlPreflight
             throw new PlatformNotSupportedException("M1 cleanup must use its Windows execution environment.");
 
         ct.ThrowIfCancellationRequested();
+        RequireApprovedResolution(await Dns.GetHostAddressesAsync(options.DataSource, ct).ConfigureAwait(false));
+        ct.ThrowIfCancellationRequested();
         await using var connection = new SqlConnection(options.ConnectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
@@ -130,6 +140,19 @@ internal static class M1GoodButlerSqlPreflight
         command.CommandTimeout = 5;
         await using var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, ct).ConfigureAwait(false);
         return await ReadResultAsync(reader, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>必須只有一個核定 IPv4，並且沒有另一個可路由位址。允許名稱登錄本地 IPv6；連線後仍須由 SQL 證明使用核定 IPv4。</summary>
+    internal static void RequireApprovedResolution(ReadOnlySpan<IPAddress> addresses)
+    {
+        var approvedIpv4 = 0;
+        foreach (var address in addresses)
+        {
+            if (address.Equals(ApprovedSqlAddress)) approvedIpv4++;
+            else if (address.AddressFamily != AddressFamily.InterNetworkV6 || !address.IsIPv6LinkLocal)
+                throw new InvalidDataException("M1 SQL DNS resolution did not match the approved test VM.");
+        }
+        if (approvedIpv4 != 1) throw new InvalidDataException("M1 SQL DNS resolution did not match the approved test VM.");
     }
 
     /// <summary>只接受一列包含常數 1、核准 SQL 登入與整數旗標的結果。呼叫端擁有 reader；不回顯或保留回傳的名稱。</summary>
