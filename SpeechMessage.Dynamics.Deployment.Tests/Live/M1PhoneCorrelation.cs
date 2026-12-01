@@ -1,8 +1,8 @@
 /*
 檔案整體說明
 目的與定位：只在 M1 驗收輪唯讀證明 T01 審核回覆的 D365 correlation 對應已驗簽 Webhook 的 SQL 原列。
-主要功能與流程：從已驗回覆取出事件鍵，沿用同一核定平台的連線與身分查證，再以固定參數讀出實際 Channel、事件鍵及接收時間；只回傳同輪證明的雜湊。
-使用邊界與維護：固定 GoodShepherd2 測試組織及 T01；不能拿純前綴、查詢參數或其他產品憑據作證。操作限十五秒，不使用連線池；讀者、命令與連線由本操作依序釋放。原始鍵、訊息和憑據不落檔；合成讀者測試不得冒充實機。
+主要功能與流程：開場先用同輪外窗的已部署平台設定核對及同一物理 SQL 連線讀回身分、DB、TCP 和去重表欄位。操作後只從已判定的 D365 發送列取事件鍵，以固定參數取回實際 Channel、事件鍵及接收時間；對外只交付同輪關聯雜湊。
+使用邊界與維護：SQL 只證明共用 T01 的已驗簽事件，沒有租戶授權語意。租戶證明來自在已核身的 GoodShepherd2 測試組織查得、綁定同輪 c001、T01 的唯一已接受回覆；缺任一來源即拒絕。每次操作限十五秒，不使用連線池；讀者、命令與連線依序釋放。原始鍵、訊息和憑據不落檔；合成測試不得冒充實機。
 */
 using System;
 using System.Data;
@@ -23,6 +23,53 @@ internal static class M1PhoneCorrelation
 {
     private const string Channel = "2012804957";
 
+    /// <summary>開場在實際驗證的同一連線編譯並執行零列查詢；同名檢視、缺表或無法讀取都不能放行。</summary>
+    private const string ProbeWebhookSql = """
+        IF OBJECT_ID(N'dbo.LineWebhookEvent', N'U') IS NULL
+            THROW 51000, 'M1 webhook ledger table not available.', 1;
+        SELECT TOP (0) ChannelId, WebhookEventId, ReceivedUtc FROM dbo.LineWebhookEvent;
+        """;
+
+    /// <summary>只接受外側核定維護程序在三鎖內讀回站台平台設定後交給同一子流程的本輪標記；非授權來源。</summary>
+    internal static void RequirePlatformAdmission(Guid run, string? marker)
+    {
+        if (run == Guid.Empty || !string.Equals(marker, run.ToString("N"), StringComparison.Ordinal))
+            throw new InvalidDataException("M1 phone requires the deployed webhook platform proof for this round.");
+    }
+
+    /// <summary>
+    /// 在第一筆寫入及 QR 前確認部署站的同輪設定標記，以及 F12 設定實際抵達同一核定平台。
+    /// 零列查詢只讀三個必要欄位；身分探測、命令及資料 reader 在本方法內依序排空。
+    /// </summary>
+    internal static async Task VerifyPlatformReadyAsync(IConfiguration settings, Guid run, Guid organization,
+        string? marker, CancellationToken ct)
+    {
+        RequirePlatformAdmission(run, marker);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        var token = deadline.Token;
+        await using var connection = await M1GoodButlerSqlPreflight.OpenShepherdVerifiedAsync(settings, organization, token)
+            .ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = ProbeWebhookSql;
+        command.CommandTimeout = 5;
+        await using var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, token).ConfigureAwait(false);
+        await RequireEmptySchemaAsync(reader, token).ConfigureAwait(false);
+    }
+
+    /// <summary>確定實際 SQL reader 能查到核定欄位，無須為了前置檢查讀取任何已接收事件內容。</summary>
+    internal static async Task RequireEmptySchemaAsync(DbDataReader reader, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (reader.FieldCount != 3 ||
+            reader.GetName(0) != "ChannelId" || reader.GetFieldType(0) != typeof(string) ||
+            reader.GetName(1) != "WebhookEventId" || reader.GetFieldType(1) != typeof(string) ||
+            reader.GetName(2) != "ReceivedUtc" || reader.GetFieldType(2) != typeof(DateTime) ||
+            await reader.ReadAsync(ct).ConfigureAwait(false))
+            throw new InvalidDataException("M1 webhook ledger read-only schema proof was refused.");
+        ct.ThrowIfCancellationRequested();
+    }
+
     /// <summary>查詢只讀實際資料列，限制在索引鍵與兩列，不查詢、複製或改變訊息本文。</summary>
     private const string ReadWebhookSql = """
         SELECT TOP (2) ChannelId, WebhookEventId, ReceivedUtc
@@ -32,10 +79,11 @@ internal static class M1PhoneCorrelation
            AND WebhookEventId COLLATE Latin1_General_100_BIN2 = @event;
         """;
 
-    /// <summary>透過原核定連線同時驗證身分與事件，僅將已匹配 correlation 的雜湊交給本回合收據。</summary>
-    internal static async Task<string> VerifyAsync(IConfiguration settings, Guid organization, string correlation,
-        DateTimeOffset sentAt, DateTimeOffset observedAt, CancellationToken ct)
+    /// <summary>只接受 D365 同輪身分的已接受回覆證明；SQL 事件列本身不是租戶身分，也不以裸事件鍵呼叫。</summary>
+    internal static async Task<string> VerifyAsync(IConfiguration settings, Guid run, Guid organization, Guid c001,
+        M1ShepherdApprovalRun.AcceptedReply reply, DateTimeOffset sentAt, DateTimeOffset observedAt, CancellationToken ct)
     {
+        var correlation = reply.RequireCorrelation(run, organization, c001, Channel);
         var eventKey = RequireEventKey(correlation);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(15));

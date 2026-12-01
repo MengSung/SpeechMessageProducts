@@ -28,13 +28,31 @@ public sealed class M1ShepherdApprovalRunTests
     [InlineData("tenant")]
     [InlineData("cardinality")]
     [InlineData("replacement")]
+    [InlineData("first-baseline")]
+    [InlineData("first-tenant")]
+    [InlineData("first-channel")]
+    [InlineData("first-product")]
+    [InlineData("first-outcome")]
     public void PhoneWebhookReplies_RequireTwoStableScopedRows(string fault)
     {
         using var scenario = new Scenario();
         var operation = scenario.Start();
-        operation.RecordReplyBaseline(new EntityCollection());
+        if (fault != "first-baseline") operation.RecordReplyBaseline(new EntityCollection());
         var first = Reply("wh-first");
         var second = Reply("wh-second");
+        switch (fault)
+        {
+            case "first-tenant": first["new_tenant"] = new EntityReference("account", Guid.NewGuid()); break;
+            case "first-channel": first["new_channelkey"] = "2012804966"; break;
+            case "first-product": first["new_product"] = "GoodButler"; break;
+            case "first-outcome": first["new_result"] = new OptionSetValue(-1); break;
+        }
+        if (fault.StartsWith("first-", StringComparison.Ordinal))
+        {
+            Assert.Throws<InvalidDataException>(() => operation.RecordFirstReply(new EntityCollection([first])));
+            Assert.DoesNotContain(Directory.GetFiles(scenario.Root), path => path.EndsWith(".approval-reply-first.json", StringComparison.Ordinal));
+            return;
+        }
         operation.RecordFirstReply(new EntityCollection([first]));
         var rows = new EntityCollection([second, first]);
         switch (fault)
@@ -46,7 +64,12 @@ public sealed class M1ShepherdApprovalRunTests
         }
         if (fault == "pass")
         {
-            operation.RecordSecondReply(rows);
+            var proof = operation.RecordSecondReply(rows);
+            Assert.Equal("wh-first", proof.RequireCorrelation(scenario.Run, scenario.Organization, scenario.Tenant, "2012804957"));
+            Assert.Throws<InvalidDataException>(() => proof.RequireCorrelation(Guid.NewGuid(), scenario.Organization, scenario.Tenant, "2012804957"));
+            Assert.Throws<InvalidDataException>(() => proof.RequireCorrelation(scenario.Run, Guid.NewGuid(), scenario.Tenant, "2012804957"));
+            Assert.Throws<InvalidDataException>(() => proof.RequireCorrelation(scenario.Run, scenario.Organization, Guid.NewGuid(), "2012804957"));
+            Assert.Throws<InvalidDataException>(() => proof.RequireCorrelation(scenario.Run, scenario.Organization, scenario.Tenant, "2012804966"));
             first.RowVersion = "30";
             Assert.Throws<InvalidDataException>(() => operation.RequireReplyCleanup(rows));
         }

@@ -34,23 +34,18 @@ internal sealed partial class M1ShepherdApprovalRun
         _ = SchemaFiles.WriteNew(root, Path.GetFileName(PathFor(".approval-reply-before.json")), scope);
     }
 
-    /// <summary>第一次手機回覆後核對唯一正式發送列；只把該列的關聯暫借給同輪 F11 讀者。</summary>
-    internal string RecordFirstReply(EntityCollection rows)
+    /// <summary>第一次手機回覆後核對唯一正式發送列；只保存本輪原鍵與版本，不移交未重新核對的原始關聯。</summary>
+    internal void RecordFirstReply(EntityCollection rows)
     {
         if (Read<Scope>(".approval-reply-before.json") != scope ||
             rows is null || rows.MoreRecords || rows.Entities.Count != 1) throw Rejected();
         var row = rows.Entities[0];
         _ = SchemaFiles.WriteNew(root, Path.GetFileName(PathFor(".approval-reply-first.json")),
             new ReplyReceipt(scope, RequireReplyKey(row)));
-        return row.GetAttributeValue<string>("new_correlationid");
     }
 
-    /// <summary>第二次必須新增加一個不同正式鍵、原列保持不變，才保存第二筆。</summary>
-    internal void RecordSecondReply(EntityCollection rows)
-    {
-        var (_, second) = ReadPair(rows);
-        _ = SchemaFiles.WriteNew(root, Path.GetFileName(PathFor(".approval-reply-second.json")), new ReplyReceipt(scope, second));
-    }
+    /// <summary>第二次必須新增不同正式鍵且原列保持不變；只有此時才可移交原回覆供 F11 驗證。</summary>
+    internal AcceptedReply RecordSecondReply(EntityCollection rows) => AcceptedReply.Confirm(this, rows);
 
     /// <summary>重開時只接受兩次原收據及當下正式版本全等的兩筆候選。</summary>
     internal ReplyKey[] RequireReplyCleanup(EntityCollection rows)
@@ -92,6 +87,38 @@ internal sealed partial class M1ShepherdApprovalRun
         if (!Matches(row, "new_batchkey", batch)) throw Rejected();
         _ = RequireVersion(row.RowVersion);
         return new(row.Id, row.RowVersion, batch);
+    }
+
+    /// <summary>
+    /// 同輪原回覆的短命證明。T01 可由不同測試租戶共用；租戶身分由呼叫端已核身的 D365 及此原 c001 scope
+    /// 驗證，不來自 SQL。只借給本輪 F11 查詢，原事件鍵不持久化、不發布至其他回合。
+    /// </summary>
+    internal sealed class AcceptedReply
+    {
+        private readonly Scope origin;
+        private readonly string correlation;
+
+        /// <summary>證明只有讀回原已接受列並記錄第二次回覆後才建立；不保留 SDK 或實體物件。</summary>
+        private AcceptedReply(Scope origin, string correlation)
+        {
+            this.origin = origin;
+            this.correlation = correlation;
+        }
+
+        /// <summary>以授權租戶範圍留下的原記錄驗明兩筆，再從仍是原版的第一筆借關聯給本輪 caller。</summary>
+        internal static AcceptedReply Confirm(M1ShepherdApprovalRun operation, EntityCollection rows)
+        {
+            var (first, second) = operation.ReadPair(rows);
+            var row = rows.Entities[0].Id == first.Record ? rows.Entities[0] : rows.Entities[1];
+            _ = SchemaFiles.WriteNew(operation.root, Path.GetFileName(operation.PathFor(".approval-reply-second.json")),
+                new ReplyReceipt(operation.scope, second));
+            return new(operation.scope, row.GetAttributeValue<string>("new_correlationid"));
+        }
+
+        /// <summary>只有同一核身組織、正式租戶、回合及頻道可取關聯，不以共用頻道推定租戶。</summary>
+        internal string RequireCorrelation(Guid run, Guid organization, Guid tenant, string channel) =>
+            origin.Run == run && origin.Organization == organization && origin.Tenant == tenant && channel == Channel
+                ? correlation : throw Rejected();
     }
 
     /// <summary>單筆接受後的原正式 ID、版本和批次，不保存原事件本文或收件人。</summary>
