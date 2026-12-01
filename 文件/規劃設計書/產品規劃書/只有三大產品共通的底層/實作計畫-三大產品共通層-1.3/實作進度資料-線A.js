@@ -7,7 +7,7 @@
 window.PROGRESS_LANES = window.PROGRESS_LANES || {};
 window.PROGRESS_LANES.A = {
   lane: 'A',
-  lastUpdated: '2026-12-01T19:29:45+08:00',
+  lastUpdated: '2026-12-01T20:55:22+08:00',
   packages: {
     F0: { status: '完成（測試環境驗證）', started: '2026-11-25 22:09 Asia/Taipei (UTC+08:00)', finished: '2026-11-29 23:53 Asia/Taipei (UTC+08:00)', commit: '74ea5a1c1ff723f6a64aeb73cadf69685021f528, a9e438be0d9fe13d8fe40d0c2e03e9558774e113, c42307286646197ddd3899a36a0412d01c832df9', pending: '2026-11-29 23:53 Asia/Taipei (UTC+08:00)｜F0 專屬唯讀 Live3P 3/3，三組織身分全等。好牧人 24 個表摘要、13 個聚合、四個必驗表 4/4；11 個管理表一般聚合未取得的原紀錄保留。一般測試 11,076/11,076，ClaudeOnly Critical 0／High 0。程式 SHA c42307286646197ddd3899a36a0412d01c832df9。', report: 'wp-reports/3P-F0-基線矩陣.md' },
     F1: { status: '完成', started: '2026-11-26 00:24', finished: '2026-11-30 20:01 Asia/Taipei (UTC+08:00)', commit: 'bfb5f56b96ff7b2c9a185f9757248c5dd9a5368a, 79f5362a44659e68afc1c17727bc2a2a3f51ac69, b2cdcbb6d11521950dbece5a7432b29a0d8d5a7a, d82c7a7252fe8ad60e107f8753e06adb12d984a1, f57fef11f342c9d823e6361a42ebae283c4e5a14, 421b6d29266668d07348d87aee0b98ae8b196e81', pending: '2026-11-30 20:01 Asia/Taipei (UTC+08:00)｜F1 完成：現行完整一般 11,176/11,176、Hosting 453/453、GoodShepherd.Hosting 141/141、LineWebhook 143/143 達 F0 基線；F2 的 T01、F3 的 T02 與配發清理實機成功補足整合證據。未連 1.5 正式組織，也不將 2.0 證據當成 1.5 實測。 實機待補（外部阻擋）：共用層實機整合證據隨FS／F3打通補驗；Scheduling分類及QR必要補正完整7943/7943、ClaudeOnly無Critical／High；非實機宣稱。 2026-11-30 04:07 Asia/Taipei (UTC+08:00)｜F1 現行方案架構守門 321/321。最近一次全方案一般測試中，LineWebhook 143/143 達 F0 基線，GoodShepherd.Hosting 141/141。FS 結構已驗收；F3 的測試站及配發整合仍待實機。', report: 'wp-reports/3P-F1-依賴方向修正.md' },
@@ -17,6 +17,7 @@ window.PROGRESS_LANES.A = {
     M1: { status: '完成（測試環境驗證）', started: '2026-11-30 20:15 Asia/Taipei (UTC+08:00)', finished: '2026-12-01 19:29 Asia/Taipei (UTC+08:00)', commit: '61cf207e4ea19f64fde983bc8f7e183d630670e6', pending: '2026-12-01 19:29 Asia/Taipei (UTC+08:00)｜分兩輪兩支真手機 1–6 步通過；F11 首核准事件對正式發送通過，雙組織與私有資源已回原基線。M1 維護候選全方案一般 11,583／11,583；手機與清理細節見 3P-M1-最薄通路.md。', report: 'wp-reports/3P-M1-最薄通路.md' },
   },
   log: [
+    '2026-12-01 20:55 Asia/Taipei (UTC+08:00)｜3P-END：兩線結案，線 A 整合回歸 11,599／11,599、單模型分組複審 Critical 0／High 0；G4-1 兩項入場閘門另交接，未開工。終點回報：wp-reports/3P-終點回報.md。',
     '2026-12-01 19:29 Asia/Taipei (UTC+08:00)｜分兩輪兩支真手機 1–6 步通過；F11 首核准事件對正式發送通過，雙組織與私有資源已回原基線。M1 維護候選全方案一般 11,583／11,583；手機與清理細節見 3P-M1-最薄通路.md。',
     '2026-12-01 19:13 Asia/Taipei (UTC+08:00)｜手機 1–6 步分兩輪採認，雙組織清理及本輪 QR 回收完成；F11 核准事件至正式發送關聯通過。全方案合併閘門尚未通過，見需要你協助.md 2026-12-01 19:13 Asia/Taipei (UTC+08:00) §16；不重做手機。',
     '2026-12-01 02:45 Asia/Taipei (UTC+08:00)｜M1 機器實機與回復通過：TRX SHA 0000D5F4…、窗口 SHA 2FC5EBD1…；無本輪測試資料與臨時資源殘留。尚未開始手機驗收。',
