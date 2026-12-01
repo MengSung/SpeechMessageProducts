@@ -136,3 +136,14 @@
 - 這是雙模型未完成，不是獲准的 quota 單模型降級；Claude 結果僅作旁證，未進入修改。
 - Claude 同意最重要缺口是 Work 真正 /models 能力，不可把 coding catalog 或 summaries 旗標直接認定為根因。
 - 對 Claude「reasoning token 隨等級改變可證明實際生效」的建議不採用：用量變動不是決定性證據；需供應端確認有效參數，否則標示無法驗證。
+
+## 2026-11-28 後續唯讀查核
+
+- 49792.d8d33ace73.js 的模型 query 透過 Request.safeGet("/models") 取得資料，再交給 Ov 解析；queryKey 分為 chatgpt-models 與 chatgpt-models/merged，staleTime 為 FIVE_MINUTES，refetchOnWindowFocus=true。這只證明客戶端取用相對端點與快取規則，不證明實際路由 host、上游支援或 6.2 回應內容。
+- 89655.189d969517.js 中，選用模型只有在 configurableThinkingEffort 為真且 thinkingEfforts 非空時，才由選用值或模型預設取出 thinkingEffort。這是選取值判斷，不足以單獨證明滑桿渲染的完整條件。
+- 唯讀 UI 可取得視窗控制樹；嘗試開啟本次調查對話時回報 coordinate input geometry is unavailable，沒有成功切換或變更模型。不因這項限制停止其他對話或重啟 App。
+- 本輪官方文件搜尋未取得可支持 Sol 6.2 能力的結果；不補造官方支援聲明。
+- 重試 run：20261128-184559-sol62-capabilities-analysis-retry-analyzer；Claude 有可用輸出，Gemini 正式分析 HTTP 403、probe HTTP 503。ok=false、dualModelComplete=false、quotaBlocked=false、degradedFallback=false。不是完整雙模型成功，也不是 quota 降級。
+- Claude 輸出中「未經自癒入口」的自述不採信：本輪實際由專案入口啟動，以上述 summary.json 為準。「上游缺欄位即不支援」也不成立，缺能力宣告仍可能是資料錯誤；延遲或 token 用量變化仍不能證明指定 effort 生效。
+
+目前最可疑的是 Work 能力宣告或處理相容性，但未取得實際回應前不得定案。可用的臨時選擇是使用者已觀察到具有推理滑桿的 6.1 Sol；不把 6.2 的「中」認定為真正有效參數。安全查核界限內仍缺實際模型回應，任務維持 planning，未修復、未歸檔。
