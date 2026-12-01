@@ -431,7 +431,12 @@ function enrollmentHarness(t, settings = {}) {
     const initialization = new Promise((resolve, reject) => { resolveInit = resolve; rejectInit = reject; });
     win.AbortController = AbortController;
     win.URLSearchParams = URLSearchParams;
-    win.document = { getElementById: () => status };
+    const form = Object.assign(new EventTarget(), { hidden: true });
+    const codeInput = { value: '', disabled: true };
+    const button = { disabled: true };
+    win.document = { getElementById: key => ({
+        'enrollment-form': form, 'enrollment-code': codeInput, 'enrollment-submit': button
+    })[key] ?? status };
     win.history = { replaceState(_data, _title, target) {
         if (!initialized) violations.push('history before init');
         history.push(target);
@@ -474,7 +479,7 @@ function enrollmentHarness(t, settings = {}) {
         assert.equal(timers.size, 0);
         assert.deepEqual(violations, []);
     });
-    return { win, calls, history, navigation, status, timers, resolveInit, rejectInit,
+    return { win, calls, history, navigation, status, timers, resolveInit, rejectInit, form, codeInput, button,
         get reads() { return reads; }, get cancelled() { return cancelled; },
         start(routerPage = false) {
             assert.equal(typeof product.startEnrollmentPage, 'function', 'F12 必須提供可等待的真實邀請頁入口');
@@ -521,6 +526,30 @@ test('secondary enrollment landing owns the one POST after the primary document 
     assert.deepEqual(landing.calls.map(x => x.url), ['/api/liff/config', '/api/liff/dev/enroll']);
     assert.equal(landing.status.textContent, '已加入測試教會。');
     assert.deepEqual(landing.navigation, []);
+});
+
+test('manual enrollment only submits its code in one protected POST after init', TEST_OPTIONS, async t => {
+    const round = '14287eba4bcc41d2bf39e6ba80bd13dc';
+    const h = enrollmentHarness(t, { hash: '', search: '?round=' + round, status: 403 });
+    const started = h.start();
+    await enrollmentFlush();
+    assert.equal(h.form.hidden, true);
+    assert.equal(h.calls.length, 1);
+    h.resolveInit(); await started;
+    assert.equal(h.form.hidden, false);
+    assert.equal(h.button.disabled, false);
+    h.codeInput.value = 'ABCDEFGH';
+    const trigger = () => h.form.dispatchEvent(new Event('submit', { cancelable: true }));
+    trigger(); trigger();
+    await enrollmentFlush();
+    assert.equal(h.codeInput.value, '');
+    assert.equal(h.calls.length, 2);
+    assert.equal(h.calls[1].url, '/api/liff/dev/enroll');
+    assert.equal(h.calls[1].init.headers.Authorization, 'Bearer synthetic-id-token');
+    assert.deepEqual(JSON.parse(h.calls[1].init.body), { round, code: 'ABCDEFGH' });
+    assert.equal(h.status.textContent, '無法加入測試教會。');
+    assert.ok(h.history.every(x => !x.includes('ABCDEFGH')));
+    assert.deepEqual(h.navigation, []);
 });
 
 test('enroll router whitelist consumes handoff in memory without a token redirect', TEST_OPTIONS, async t => {

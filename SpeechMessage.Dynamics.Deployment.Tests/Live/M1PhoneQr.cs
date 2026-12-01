@@ -1,7 +1,7 @@
 /*
 檔案整體說明
-目的與定位：把 M1 同輪 T01 加好友、F12 私密邀請與 whoami 隔離探測交付為本機 QR。
-主要功能與流程：只接已核定的 app/Login 配對、T01 BotInfo、F12 邀請及原 c002 正式鍵。前兩張沿用既有 F12 產生器，whoami 固定指向測試站及本輪 c002，不能拿探測目的地當授權。
+目的與定位：把 M1 同輪 LIFF 入口與 whoami 隔離探測交付為本機 QR，另外將八位碼輸出到既有 ACL 保護的文字檔。
+主要功能與流程：只接已核定的 app/Login 配對、T01 BotInfo、F12 邀請及原 c002 正式鍵。邀請 QR 只含 LINE app、白名單路徑及非秘密輪次，碼絕不進 URL；本輪不重做加好友，whoami 固定指向測試站及本輪 c002，不能拿探測目的地當授權。
 使用邊界與維護：真實呼叫只在目前 Windows 使用者的 .speechmessage/3p-phone 下建立新的回合目錄，不從環境或人員回覆接受輸出根。圖像和暫存檔有唯一 owner，寫入後原子移動。回合結束只清該輪已知檔名及空目錄，未知檔保留；檔案內容不進證據或日誌，離線案例使用合成 app 及 token。
 */
 using System;
@@ -22,7 +22,11 @@ internal sealed class M1PhoneQr : IDisposable
     private readonly string root;
 
     /// <summary>只保存核定且新建的本輪目錄，沒有邀請憑據或圖像緩衝。</summary>
-    private M1PhoneQr(string root) => this.root = root;
+    internal M1PhoneQr(string root)
+    {
+        M1PhonePrivateDirectory.RequireCurrentOwner(root);
+        this.root = root;
+    }
 
     /// <summary>絕對私有目錄的唯一路徑；公開的是所在位置，不讀回或記錄圖像內容。</summary>
     internal string Root => root;
@@ -37,23 +41,45 @@ internal sealed class M1PhoneQr : IDisposable
         return new M1PhoneQr(path);
     }
 
-    /// <summary>在原作用域寫入 T01 加好友與 c002 會員邀請的兩張圖，只交付到本機，不回傳網址。</summary>
-    internal void WriteInvite(Destinations destinations)
+    /// <summary>本輪 QR 不含憑據；先原子保存私有碼，再寫固定 QR。呼叫端只在兩者完成後向使用者交付。</summary>
+    internal void WriteInvite(Destinations destinations, string code)
     {
+        if (!TestInviteService.IsM1Code(code)) throw Rejected();
         M1PhonePrivateDirectory.RequireCurrentOwner(root);
-        _ = TestTenantInviteQr.Write(root, "c002", destinations.Invite, destinations.Friend);
+        var path = Path.Combine(root, "invite-c002-code.txt");
+        var temporary = Path.Combine(root, "invite-c002-code.pending");
+        SchemaDeploymentCli.EnsureNoLinks(path);
+        SchemaDeploymentCli.EnsureNoLinks(temporary);
+        Span<byte> bytes = stackalloc byte[10];
+        try
+        {
+            _ = System.Text.Encoding.ASCII.GetBytes(code, bytes);
+            bytes[8] = 13;
+            bytes[9] = 10;
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+            {
+                stream.Write(bytes);
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(temporary, path);
+        }
+        finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(bytes); }
+        WriteImage("invite-c002", destinations.Invite);
     }
 
-    /// <summary>只以本輪 c002 的正式鍵製作 whoami 圖，不借短期邀請，也不使用外部 QR 服務。</summary>
-    internal void WriteWhoAmI(Guid c002)
+    /// <summary>只以本輪 c002 正式鍵製作 whoami 圖，與邀請碼無關。</summary>
+    internal void WriteWhoAmI(Guid c002) => WriteImage("whoami-c002", WhoAmI(c002));
+
+    /// <summary>在固定私有根以單一 owner 寫 PNG；暫存與正式檔都由同輪 Dispose 清理。</summary>
+    private void WriteImage(string name, string destination)
     {
         M1PhonePrivateDirectory.RequireCurrentOwner(root);
-        var path = Path.Combine(root, "whoami-c002.png");
+        var path = Path.Combine(root, name + ".png");
+        var temp = Path.Combine(root, name + ".pending");
         SchemaDeploymentCli.EnsureNoLinks(path);
-        var temp = Path.Combine(root, "whoami-c002.pending");
         SchemaDeploymentCli.EnsureNoLinks(temp);
         using var image = new Image<Rgba32>(512, 512);
-        var matrix = new QRCodeWriter().encode(WhoAmI(c002), BarcodeFormat.QR_CODE, 512, 512);
+        var matrix = new QRCodeWriter().encode(destination, BarcodeFormat.QR_CODE, 512, 512);
         image.ProcessPixelRows(access =>
         {
             for (var y = 0; y < access.Height; y++)
@@ -72,15 +98,15 @@ internal sealed class M1PhoneQr : IDisposable
     }
 
     /// <summary>以來自核定來源的 QR 資料組出封閉網址，錯誤不回顯任何邀請字段。</summary>
-    internal static Destinations BuildDestinations(string app, string login, string basic, TestInviteResult invite, Guid c002)
+    internal static Destinations BuildDestinations(string app, string login, string basic, TestInviteResult invite, Guid c002, Guid round)
     {
         if (login.Length != 10 || !login.All(char.IsAsciiDigit) || app.Length is < 12 or > 106 ||
             !app.StartsWith(login + "-", StringComparison.Ordinal) || !app.All(IsUrlCode) ||
             basic.Length is < 2 or > 64 || basic[0] != '@' ||
             basic.Skip(1).Any(value => !IsUrlCode(value) && value != '.') ||
             invite.InviteId == Guid.Empty || invite.ChannelKey != "2012804957" ||
-            invite.Token.Length != 43 || !invite.Token.All(IsUrlCode)) throw Rejected();
-        return new("https://liff.line.me/" + app + "?liff.state=enroll#token=" + invite.Token,
+            !TestInviteService.IsM1Code(invite.Token) || round == Guid.Empty) throw Rejected();
+        return new("https://liff.line.me/" + app + "/enroll?round=" + round.ToString("N"),
             "https://line.me/R/ti/p/" + Uri.EscapeDataString(basic), WhoAmI(c002));
     }
 
@@ -96,7 +122,7 @@ internal sealed class M1PhoneQr : IDisposable
     {
         if (!M1MachineGate.EvidenceDirectoryExists(root)) return;
         M1PhonePrivateDirectory.RequireCurrentOwner(root);
-        foreach (var name in new[] { "friend-c002.png", "invite-c002.png", "whoami-c002.png", "whoami-c002.pending" })
+        foreach (var name in new[] { "friend-c002.png", "invite-c002.png", "invite-c002.pending", "invite-c002-code.txt", "invite-c002-code.pending", "whoami-c002.png", "whoami-c002.pending" })
         {
             var path = Path.Combine(root, name);
             if (M1TenantCleanupBinding.Exists(path)) File.Delete(path);

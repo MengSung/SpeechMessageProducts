@@ -87,6 +87,68 @@ public sealed class DevEnrollmentTests
         Assert.Equal(0, f.Active);
     }
 
+    /// <summary>合成短碼只在已驗證回合中生效，匿名不扣次；五次錯碼後正確碼仍拒絕，新輪仍可一次成功。</summary>
+    [Fact]
+    public async Task Enroll_ShortCodeIsScopedBoundedAndOneTime()
+    {
+        const string code = "ABCDEFGH";
+        static string Body(Guid id, string value) => JsonSerializer.Serialize(new { round = id.ToString("N"), code = value });
+        await using (var locked = await Fixture.StartAsync())
+        {
+            var round = Guid.NewGuid();
+            locked.Database.SeedShortCode(round, code);
+            using (var anonymous = await locked.PostAsync(Body(round, code), bearer: false))
+                await AssertDeniedAsync(anonymous);
+            using (var other = await locked.PostAsync(Body(Guid.NewGuid(), code)))
+                await AssertDeniedAsync(other);
+            for (var index = 0; index < 5; index++)
+            {
+                using var wrong = await locked.PostAsync(Body(round, "ZZZZZZZZ"));
+                await AssertDeniedAsync(wrong);
+            }
+            Assert.Equal(5, locked.Database.CodeReservations);
+            using (var fifth = await locked.PostAsync(Body(round, code)))
+                await AssertDeniedAsync(fifth);
+            Assert.Equal(0, locked.Database.Contacts);
+            Assert.Equal(0, locked.Active);
+        }
+
+        await using var opened = await Fixture.StartAsync();
+        var next = Guid.NewGuid();
+        opened.Database.SeedShortCode(next, code);
+        for (var index = 0; index < 4; index++)
+        {
+            using var wrong = await opened.PostAsync(Body(next, "ZZZZZZZZ"));
+            await AssertDeniedAsync(wrong);
+        }
+        using var accepted = await opened.PostAsync(Body(next, code));
+        Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+        Assert.DoesNotContain(code, await accepted.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        using var repeated = await opened.PostAsync(Body(next, code));
+        await AssertDeniedAsync(repeated);
+        Assert.Equal(1, opened.Database.Contacts);
+        Assert.Equal(5, opened.Database.CodeReservations);
+        Assert.Equal(0, opened.Active);
+    }
+
+    /// <summary>並行錯碼衝擊同一版本後仍只扣五次；第五次鎖死且所有 SDK 租約排空。</summary>
+    [Fact]
+    public async Task Enroll_ParallelWrongCodes_CapAtFive()
+    {
+        await using var fixture = await Fixture.StartAsync();
+        var round = Guid.NewGuid();
+        fixture.Database.SeedShortCode(round, "ABCDEFGH");
+        var wrong = JsonSerializer.Serialize(new { round = round.ToString("N"), code = "ZZZZZZZZ" });
+        await Task.WhenAll(Enumerable.Range(0, 12).Select(async _ =>
+        {
+            using var response = await fixture.PostAsync(wrong);
+            await AssertDeniedAsync(response);
+        }));
+        Assert.Equal(5, fixture.Database.CodeReservations);
+        Assert.Equal(0, fixture.Database.Contacts);
+        Assert.Equal(0, fixture.Active);
+    }
+
     /// <summary>到期或超過三十分鐘的邀請不能寫入；UTC 嚴格邊界不提供寬限。</summary>
     [Theory]
     [InlineData(-1)]
@@ -683,12 +745,16 @@ public sealed class DevEnrollmentTests
                 }
                 Assert.Equal("new_testinvite", expression.EntityName);
                 Assert.Contains("versionnumber", Assert.Single(expression.LinkEntities, link => link.LinkToEntityName == "account").Columns.Columns);
-                Assert.Equal("new_tokenhash", Assert.Single(expression.Criteria.Conditions).AttributeName);
+                var condition = Assert.Single(expression.Criteria.Conditions);
+                Assert.True(condition.AttributeName is "new_tokenhash" or "new_name");
                 Assert.DoesNotContain(token, expression.Criteria.Conditions[0].Values.Cast<string>());
                 Entity row;
                 lock (gate)
                 {
-                    var source = otherInvites.Prepend(Invite).SingleOrDefault(r => (string)r["new_tokenhash"] == (string)expression.Criteria.Conditions[0].Values[0]) ?? Invite;
+                    var source = condition.AttributeName == "new_name"
+                        ? otherInvites.Prepend(Invite).SingleOrDefault(r => r.GetAttributeValue<string>("new_name")?.StartsWith((string)condition.Values[0], StringComparison.Ordinal) == true)
+                        : otherInvites.Prepend(Invite).SingleOrDefault(r => (string)r["new_tokenhash"] == (string)condition.Values[0]) ?? Invite;
+                    if (source is null) return new EntityCollection();
                     row = new Entity(source.LogicalName, source.Id) { RowVersion = source.RowVersion };
                     row.Attributes.AddRange(source.Attributes);
                     row["tenant.versionnumber"] = new AliasedValue("account", "versionnumber", tenantVersion);
@@ -697,8 +763,33 @@ public sealed class DevEnrollmentTests
                 if (ReadBarrier is not null) Assert.True(ReadBarrier.SignalAndWait(TimeSpan.FromSeconds(8)));
                 return new EntityCollection(Duplicate ? [row, row] : [row]) { MoreRecords = MoreRecords };
             });
-            Service.Setup(s => s.Execute(It.IsAny<OrganizationRequest>())).Returns((OrganizationRequest request) => Execute(request));
+            Service.Setup(s => s.Execute(It.IsAny<OrganizationRequest>())).Returns((OrganizationRequest request) =>
+            {
+                if (request is not UpdateRequest failure) return Execute(request);
+                lock (gate)
+                {
+                    Assert.Equal(Invite.Id, failure.Target.Id);
+                    Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, failure.ConcurrencyBehavior);
+                    if (failure.Target.RowVersion != Invite.RowVersion)
+                        throw new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = -2147088254 });
+                    CodeReservations++;
+                    foreach (var attribute in failure.Target.Attributes) Invite[attribute.Key] = attribute.Value;
+                    Invite.RowVersion = (7 + CodeReservations).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    return new UpdateResponse();
+                }
+            });
         }
+
+        /// <summary>只為當案啟用合成 M1 回合，不借用外部憑據或資料庫。</summary>
+        internal void SeedShortCode(Guid round, string code)
+        {
+            Invite["new_name"] = $"M1-CODE-{round:N}-0";
+            Invite["new_tokenhash"] = Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes($"{round:N}:{code}")));
+            Alias("tenant", "account", "new_tenantcode", "c002");
+        }
+
+        /// <summary>只暴露已成功持久保留的比對次數，以辨識早回 403 掩蓋缺失計數。</summary>
+        internal int CodeReservations { get; private set; }
 
         /// <summary>只替換明確來源的合成別名，不以顯示名稱識別資料。</summary>
         internal void Alias(string alias, string entity, string field, object value) => Invite[alias + "." + field] = new AliasedValue(entity, field, value);

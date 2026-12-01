@@ -2,12 +2,13 @@
 檔案整體說明
 目的與定位：M1 私密邀請的簽發與獨立讀回接線，只處理測試乙教會。
 主要流程：外層先完成機器驗收、核對 T01 並持有資源鎖。此入口重用 F12 簽發，將同次返回的正式主鍵交給手機驗收收據。
-使用邊界與維護：只有讀回同一邀請才能交付私密結果；不將憑證、手機、QR 或 LINE 使用者資料寫入證據。未知結果保留一次性意圖。
+使用邊界與維護：只有讀回同一邀請才能交付私密結果；只記使用獨立未保存亂數混合的 SHA-256，不複製服務端可供短碼猜測的雜湊，不將原始碼、手機、QR 或 LINE 使用者資料寫入證據。未知結果保留一次性意圖。
 資源與驗證：SDK 簽發與獨立唯讀各由單一短期租約擁有，完全釋放後才進下一階段；以合成環境驗證精確身分、重入及讀回故障。
 */
 using System;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Threading;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
@@ -72,9 +73,9 @@ internal static class M1ShepherdPhoneInvite
             _ = SchemaFiles.WriteNew(evidenceRoot, intentName, intent);
             ct.ThrowIfCancellationRequested();
             result = new TestInviteService(lease.Service, Organization, Product, clock, Channel)
-                .Create(manifest.TenantId, "member", 30, ct);
+                .CreateM1Code(manifest.TenantId, run, ct);
             // 成功回應先保全精確 ID，即使稍後 Dispose、讀回或 caller 取消也不把已提交當作可重送。
-            _ = SchemaFiles.WriteNew(evidenceRoot, createdName, new IssueCreated(intent, result.InviteId, result.ExpiresAt));
+            _ = SchemaFiles.WriteNew(evidenceRoot, createdName, new IssueCreated(intent, result.InviteId, result.ExpiresAt, EvidenceCodeSha256(result.Token)));
         }
 
         using var readDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
@@ -82,6 +83,23 @@ internal static class M1ShepherdPhoneInvite
             result.InviteId, opened, clock.GetUtcNow().ToUniversalTime(), connector, readDeadline.Token);
         ct.ThrowIfCancellationRequested();
         return result;
+    }
+
+    /// <summary>
+    /// 證據只發佈 SHA-256，不複製 Dataverse 驗證雜湊；獨立 256-bit 隨機盲化值只活於此堆疊，
+    /// 和原碼 bytes 一起清零，不對外或落檔，避免證據成為有效期間的離線驗證器。
+    /// </summary>
+    private static string EvidenceCodeSha256(string code)
+    {
+        if (!TestInviteService.IsM1Code(code)) throw Rejected();
+        Span<byte> input = stackalloc byte[40];
+        try
+        {
+            RandomNumberGenerator.Fill(input[..32]);
+            _ = System.Text.Encoding.ASCII.GetBytes(code, input[32..]);
+            return Convert.ToHexString(SHA256.HashData(input));
+        }
+        finally { CryptographicOperations.ZeroMemory(input); }
     }
 
     /// <summary>唯讀查 c002 未用且尚未過期的列。只需知道是否存在，完全不取憑證、雜湊或他租戶資料。</summary>
@@ -114,5 +132,5 @@ internal static class M1ShepherdPhoneInvite
     private sealed record IssueIntent(Guid Run, Guid Organization, Guid Tenant, DateTimeOffset Opened);
 
     /// <summary>只保全同次正式 Create 主鍵及時間供獨立對帳，不保留私密交付值。</summary>
-    private sealed record IssueCreated(IssueIntent Intent, Guid Invitation, DateTimeOffset Expires);
+    private sealed record IssueCreated(IssueIntent Intent, Guid Invitation, DateTimeOffset Expires, string BlindedCodeSha256);
 }

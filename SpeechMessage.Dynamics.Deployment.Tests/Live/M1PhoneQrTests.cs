@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：驗證 M1 手機 QR 交付只用核定 LIFF／T01 與本輪 c002。
 主要功能與流程：以合成 app、bot、邀請與租戶正式鍵核對精確目的地，注入錯 app、非 T01、錯 bot 或非正式識別。
-使用邊界與維護：測試不寫圖檔、不讀真憑據、不開網路；所有值只屬本案。
+使用邊界與維護：只在隔離的合成 ACL 根寫圖檔與碼，故障後驗證整輪清理；不讀真憑據、不開網路，所有值只屬本案。
 */
 using System;
 using System.IO;
@@ -49,6 +49,33 @@ public sealed class M1PhoneQrTests
         }
     }
 
+    /// <summary>以合成文字與本機圖測試私有交付及確定性清理；檔名不能帶碼，同輪重寫必拒絕。</summary>
+    [Fact]
+    public void PrivateCodeAndQrAreRemovedTogether()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var parent = Directory.CreateTempSubdirectory("m1-short-code-");
+        var path = Path.Combine(parent.FullName, "private");
+        const string code = "ABCDEFGH";
+        var round = Guid.NewGuid();
+        try
+        {
+            M1PhonePrivateDirectory.Create(path);
+            using (var delivery = new M1PhoneQr(path))
+            {
+                var invite = new TestInviteResult(Guid.NewGuid(), code, DateTimeOffset.UtcNow.AddMinutes(25), "2012804957", "");
+                var destination = M1PhoneQr.BuildDestinations("2000000001-Synthetic_QA", "2000000001", "@fixture", invite, Guid.NewGuid(), round);
+                delivery.WriteInvite(destination, code);
+                Assert.Equal(code + "\r\n", File.ReadAllText(Path.Combine(path, "invite-c002-code.txt")));
+                Assert.True(File.Exists(Path.Combine(path, "invite-c002.png")));
+                Assert.DoesNotContain(code, destination.Invite, StringComparison.Ordinal);
+                Assert.Throws<IOException>(() => delivery.WriteInvite(destination, code));
+            }
+            Assert.False(Directory.Exists(path));
+        }
+        finally { parent.Delete(recursive: true); }
+    }
+
     /// <summary>唯一受信來源是已核對登入 Channel 的 app、原 T01 bot 資訊與同輪 c002 的會員邀請。</summary>
     [Theory]
     [InlineData("pass")]
@@ -61,7 +88,8 @@ public sealed class M1PhoneQrTests
     public void DestinationsAreLimitedToTheFixedTestLane(string fault)
     {
         const string app = "2000000001-Synthetic_QA";
-        const string token = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        const string token = "ABCDEFGH";
+        var round = new Guid("14287eba-4bcc-41d2-bf39-e6ba80bd13dc");
         var invite = new TestInviteResult(Guid.NewGuid(), fault == "bad-token" ? "../x" : token,
             DateTimeOffset.UtcNow.AddMinutes(29), fault == "wrong-channel" ? "2012804966" : "2012804957", "");
         var tenant = fault == "empty-tenant" ? Guid.Empty : new Guid("1b770ddb-7cea-4e16-bc0a-f6c8c42eef87");
@@ -71,11 +99,13 @@ public sealed class M1PhoneQrTests
 
         if (fault == "pass")
         {
-            var urls = M1PhoneQr.BuildDestinations(configuredApp, login, basic, invite, tenant);
-            Assert.Equal("https://liff.line.me/2000000001-Synthetic_QA?liff.state=enroll#token=" + token, urls.Invite);
+            var urls = M1PhoneQr.BuildDestinations(configuredApp, login, basic, invite, tenant, round);
+            Assert.Equal("https://liff.line.me/2000000001-Synthetic_QA/enroll?round=14287eba4bcc41d2bf39e6ba80bd13dc", urls.Invite);
+            Assert.Empty(new Uri(urls.Invite).Fragment);
+            Assert.DoesNotContain(token, urls.Invite, StringComparison.Ordinal);
             Assert.Equal("https://line.me/R/ti/p/%40c002-test", urls.Friend);
             Assert.Equal("https://gs2-test.speechmessage.com.tw/liff/whoami.html?probe=1b770ddb-7cea-4e16-bc0a-f6c8c42eef87", urls.WhoAmI);
         }
-        else Assert.Throws<InvalidDataException>(() => M1PhoneQr.BuildDestinations(configuredApp, login, basic, invite, tenant));
+        else Assert.Throws<InvalidDataException>(() => M1PhoneQr.BuildDestinations(configuredApp, login, basic, invite, tenant, round));
     }
 }

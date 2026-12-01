@@ -1,12 +1,13 @@
 /*
 檔案整體說明
 目的與定位：GoodShepherd2 共通層 F12 的開發邀請註冊入口，由 Program 單一註冊呼叫接入，僅 Development 且顯式 Enabled=true 才建立精確 POST 分支；同一條件供邀請精確落點註冊。
-主要功能與流程：先限制 JSON 本文為二 KiB、唯一 token 欄位及正規四十三字元 base64url，再以共用五秒官方 verifier 核對伺服器 Login Channel。以原三十二 bytes 的 SHA-256 查唯一邀請，固定時間比對雜湊，核對 UTC 期限、兩個 Choice 旗標、啟用及試用狀態、角色所屬租戶與完整租戶→名額→Channel→產品鏈。依同租戶及官方身分重用唯一正式 Contact，只補缺少的角色；多筆衝突保留並拒絕。單次交易先 CAS 租戶版本及邀請，再建立缺少的正式列，讓不同邀請的並行加入也只放行一批。
+主要功能與流程：先限制 JSON 本文為二 KiB，只接受原 F12 唯一 token 或 M1 公開輪次加八位碼；M1 只按固定 c002／member 邊界，以同一邀請列的 RowVersion 先持久保留一格才比對，最多允許五次，避免並行多猜，再以共用五秒官方 verifier 核對伺服器 Login Channel。以原三十二 bytes 的 SHA-256 查唯一邀請，固定時間比對雜湊，核對 UTC 期限、兩個 Choice 旗標、啟用及試用狀態、角色所屬租戶與完整租戶→名額→Channel→產品鏈。依同租戶及官方身分重用唯一正式 Contact，只補缺少的角色；多筆衝突保留並拒絕。單次交易先 CAS 租戶版本及邀請，再建立缺少的正式列，讓不同邀請的並行加入也只放行一批。
 使用邊界與維護：不接受 caller 的角色、租戶或 userId；固定組織與 GoodShepherd2 連線子池由既有組合根守門。憑證、官方身分及 SDK 投影只活於單次 HTTP，不放 Session、快取、日誌或回應；原始 bytes 在 finally 清除。同步 SDK 一旦入場就等待完成，不使用 Task.Run，租約排空後 MarkFaulted／Dispose，manager 仍由 DI 擁有。只有精確交易前兩步的版本衝突屬預期 403；其他 SDK、內部取消、未知提交或清理失敗保留真 Exception 交共用 diagnostics，固定 500 且不重試。已確認提交不以後到取消假稱未寫入。離線交易、競賽與清理測試不等同 D365 或手機實機驗收。
 */
 using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.ServiceModel;
+using System.Text;
 using System.Text.Json;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
@@ -28,6 +29,10 @@ internal static class DevEnrollmentEndpoint
     private const int TrialChoice = 100000002;
     /// <summary>邀請本文硬上限，不信任 caller 的 Content-Length。</summary>
     private const int MaximumBodyBytes = 2048;
+    // 與 M1 私有交付契約固定一致；排除容易混淆的 0/O、1/I/L。
+    private const string CodeAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+    private const int MaximumCodeFailures = 5;
+    private const int VersionMismatch = -2147088254;
 
     /// <summary>停用時零註冊；啟用時重用 F2 組織守門，將精確分支插在廣域 LIFF filter 前，不受呼叫順序影響。</summary>
     /// <param name="builder">唯一受信任組合根；本方法不建立容器、連線或通知 owner。</param>
@@ -78,7 +83,8 @@ internal static class DevEnrollmentEndpoint
                 !header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) { Deny(context); return; }
             var bearer = header[7..];
             if (bearer.Length is 0 or > 16384 || bearer.Any(c => c <= ' ' || c > '~' || c == ',')) { Deny(context); return; }
-            hash = await ReadHashAsync(context.Request, context.RequestAborted).ConfigureAwait(false);
+            var input = await ReadHashAsync(context.Request, context.RequestAborted).ConfigureAwait(false);
+            hash = input.Hash;
             if (hash is null) { Deny(context); return; }
             LiffIdentity identity;
             try
@@ -95,7 +101,7 @@ internal static class DevEnrollmentEndpoint
             if (identity.UserId.Length is 0 or > 128 || identity.UserId.Any(char.IsControl)) { Deny(context); return; }
             var diagnostics = context.RequestServices.GetRequiredService<ExceptionDiagnostics>();
             var joined = Enroll(context.RequestServices.GetRequiredService<IDataverseConnectionManager>(),
-                context.RequestServices.GetRequiredService<IChurchClock>(), diagnostics, options, identity, hash, context.RequestAborted);
+                context.RequestServices.GetRequiredService<IChurchClock>(), diagnostics, options, identity, hash, input.Round, context.RequestAborted);
             if (!joined) { Deny(context); return; }
             await Results.Json(new { message = "已加入測試教會。" }).ExecuteAsync(context).ConfigureAwait(false);
         }
@@ -115,17 +121,17 @@ internal static class DevEnrollmentEndpoint
 
     /// <summary>
     /// 讀至二 KiB 加一 byte 以辨識超量，不能只信任 Content-Length；不接管主機擁有的 request stream。
-    /// JSON 必須僅含唯一 token，正規解碼後再編碼精確比對，拒絕尾端 padding bits 產生的別名。
+    /// 原 F12 JSON 僅能有 token，正規解碼比對；M1 只能有公開 round 和正規 code，使用獨立雜湊分域。
     /// 格式拒絕回 null，真正 I/O 或 caller 取消仍向上傳播；成功只留下 SHA-256，原始緩衝完整清除。
     /// </summary>
     /// <param name="request">本次主機擁有的請求，正文不快取也不記錄。</param>
     /// <param name="cancellationToken">原始 caller token，不以內部期限冒充正常取消。</param>
-    /// <returns>本次操作獨有的三十二 bytes 雜湊，由 HandleAsync 最終清除；非法輸入回 null。</returns>
-    private static async Task<byte[]?> ReadHashAsync(HttpRequest request, CancellationToken cancellationToken)
+    /// <returns>本次獨有的雜湊由 HandleAsync 清除；非法輸入沒有雜湊，空輪次只限原 F12。</returns>
+    private static async Task<(byte[]? Hash, Guid Round)> ReadHashAsync(HttpRequest request, CancellationToken cancellationToken)
     {
         if (!System.Net.Http.Headers.MediaTypeHeaderValue.TryParse(request.ContentType, out var contentType) ||
             !string.Equals(contentType.MediaType, "application/json", StringComparison.OrdinalIgnoreCase) ||
-            request.ContentLength > MaximumBodyBytes) return null;
+            request.ContentLength > MaximumBodyBytes) return default;
         var payload = new byte[MaximumBodyBytes + 1];
         byte[]? raw = null;
         try
@@ -137,21 +143,35 @@ internal static class DevEnrollmentEndpoint
                 if (read == 0) break;
                 length += read;
             }
-            if (length > MaximumBodyBytes) return null;
+            if (length > MaximumBodyBytes) return default;
             using var document = JsonDocument.Parse(payload.AsMemory(0, length),
                 new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
             var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 1 ||
-                !root.TryGetProperty("token", out var value) || value.ValueKind != JsonValueKind.String) return null;
+            if (root.ValueKind != JsonValueKind.Object) return default;
+            var count = root.EnumerateObject().Count();
+            if (count == 2 && root.TryGetProperty("round", out var id) && id.ValueKind == JsonValueKind.String &&
+                root.TryGetProperty("code", out var text) && text.ValueKind == JsonValueKind.String &&
+                id.GetString() is { Length: 32 } selector && Guid.TryParseExact(selector, "N", out var round) &&
+                round != Guid.Empty && string.Equals(selector, round.ToString("N"), StringComparison.Ordinal) &&
+                text.GetString() is { Length: 8 } code && code.All(CodeAlphabet.Contains))
+            {
+                raw = new byte[41];
+                _ = Encoding.ASCII.GetBytes(selector.AsSpan(), raw);
+                raw[32] = 58;
+                _ = Encoding.ASCII.GetBytes(code.AsSpan(), raw.AsSpan(33));
+                return (SHA256.HashData(raw), round);
+            }
+            if (count != 1 || !root.TryGetProperty("token", out var value) || value.ValueKind != JsonValueKind.String)
+                return default;
             var token = value.GetString();
-            if (token is null || token.Length != 43 || token.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))) return null;
+            if (token is null || token.Length != 43 || token.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))) return default;
             raw = Convert.FromBase64String(token.Replace('-', '+').Replace('_', '/') + "=");
             if (raw.Length != 32 || !string.Equals(token,
-                Convert.ToBase64String(raw).TrimEnd('=').Replace('+', '-').Replace('/', '_'), StringComparison.Ordinal)) return null;
-            return SHA256.HashData(raw);
+                Convert.ToBase64String(raw).TrimEnd('=').Replace('+', '-').Replace('/', '_'), StringComparison.Ordinal)) return default;
+            return (SHA256.HashData(raw), Guid.Empty);
         }
-        catch (JsonException) { return null; }
-        catch (FormatException) { return null; }
+        catch (JsonException) { return default; }
+        catch (FormatException) { return default; }
         finally
         {
             CryptographicOperations.ZeroMemory(payload);
@@ -173,10 +193,11 @@ internal static class DevEnrollmentEndpoint
     /// <param name="options">啟動時固定的公開 Channel 映射，不由前端提供。</param>
     /// <param name="identity">本次官方驗證的身分，只在 Contact 交易中使用 sub。</param>
     /// <param name="hash">本次獨有的 SHA-256，由外層最終清除。</param>
+    /// <param name="round">公開回合選擇鍵；只限查詢，不代表身分、角色或兌換授權。</param>
     /// <param name="cancellationToken">caller 取消只在 SDK 呼叫前後觀察，已確認提交不能假裝未寫入。</param>
     /// <returns>交易及清理均成功才 true；預期資格拒絕與明確 CAS 競爭回 false。</returns>
     private static bool Enroll(IDataverseConnectionManager manager, IChurchClock clock, ExceptionDiagnostics diagnostics,
-        LiffOptions options, LiffIdentity identity, byte[] hash, CancellationToken cancellationToken)
+        LiffOptions options, LiffIdentity identity, byte[] hash, Guid round, CancellationToken cancellationToken)
     {
         IClientLease? lease = null;
         Exception? primary = null;
@@ -185,15 +206,11 @@ internal static class DevEnrollmentEndpoint
         {
             cancellationToken.ThrowIfCancellationRequested();
             lease = manager.Acquire(cancellationToken);
-            var rows = lease.Service.RetrieveMultiple(BuildQuery(Convert.ToHexString(hash), options.MessagingChannelKey));
-            cancellationToken.ThrowIfCancellationRequested();
-            if (rows is null || rows.MoreRecords || rows.Entities.Count > 1)
-                throw new InvalidDataException("Enrollment invitation result is ambiguous or incomplete.");
+            var invite = ReadAttempt(lease.Service, clock, options, identity, hash, round, cancellationToken);
             var now = clock.UtcNow.UtcDateTime;
-            if (rows.Entities.Count == 1 && identity.ExpiresAt.UtcDateTime > now &&
-                ValidInvite(rows.Entities[0], hash, options, now, out var tenant, out var role))
+            if (invite is not null && identity.ExpiresAt.UtcDateTime > now &&
+                ValidInvite(invite, options, now, out var tenant, out var role))
             {
-                var invite = rows.Entities[0];
                 var contact = ReadUnique(lease.Service, "contact", new ColumnSet("parentcustomerid", "new_lineid"),
                     ("parentcustomerid", tenant), ("new_lineid", identity.UserId));
                 if (contact is not null && (!Lookup(contact.GetAttributeValue<EntityReference>("parentcustomerid"), "account", tenant) ||
@@ -238,7 +255,7 @@ internal static class DevEnrollmentEndpoint
                 if (existingAssignment is null) transaction.Requests.Add(new CreateRequest { Target = assignment });
                 cancellationToken.ThrowIfCancellationRequested();
                 now = clock.UtcNow.UtcDateTime;
-                if (identity.ExpiresAt.UtcDateTime > now && ValidInvite(invite, hash, options, now, out _, out _))
+                if (identity.ExpiresAt.UtcDateTime > now && ValidInvite(invite, options, now, out _, out _))
                 {
                     try
                     {
@@ -247,7 +264,7 @@ internal static class DevEnrollmentEndpoint
                         joined = true;
                     }
                     catch (FaultException<OrganizationServiceFault> conflict) when (
-                        conflict.Detail is ExecuteTransactionFault { FaultedRequestIndex: 0 or 1, ErrorCode: -2147088254 })
+                        conflict.Detail is ExecuteTransactionFault { FaultedRequestIndex: 0 or 1, ErrorCode: VersionMismatch })
                     {
                         // 只有租戶或邀請兩道 CAS 的精確版本衝突屬預期競爭；其餘錯誤及未知提交均不可重試。
                     }
@@ -284,15 +301,17 @@ internal static class DevEnrollmentEndpoint
     /// 租戶、名額、Channel 與角色的正式關聯都必須存在；查詢 filter 只是縮小資料，不取代投影再驗。
     /// </summary>
     /// <param name="hash">由原三十二 bytes 計算的大寫 SHA-256，不是原憑證。</param>
+    /// <param name="round">短碼 lane 的公開回合；非空只讀該輪固定標記。</param>
     /// <param name="channelKey">伺服器 T01 Messaging Channel 公開識別；不讀取 Channel 密文。</param>
     /// <returns>不與其他 request 共用的 SDK 查詢物件。</returns>
-    private static QueryExpression BuildQuery(string hash, string channelKey)
+    private static QueryExpression BuildQuery(string hash, string channelKey, Guid round)
     {
         var query = new QueryExpression("new_testinvite")
         {
-            TopCount = 2, ColumnSet = new ColumnSet("new_testinviteid", "new_tokenhash", "new_tenant", "new_role", "new_expireson", "new_usedon", "createdon", "versionnumber")
+            TopCount = 2, ColumnSet = new ColumnSet("new_testinviteid", "new_tokenhash", "new_tenant", "new_role", "new_expireson", "new_usedon", "createdon", "versionnumber", "new_name")
         };
-        query.Criteria.AddCondition("new_tokenhash", ConditionOperator.Equal, hash);
+        if (round == Guid.Empty) query.Criteria.AddCondition("new_tokenhash", ConditionOperator.Equal, hash);
+        else query.Criteria.AddCondition("new_name", ConditionOperator.BeginsWith, RoundLabel(round));
         var tenant = query.AddLink("account", "new_tenant", "accountid", JoinOperator.Inner);
         tenant.EntityAlias = "tenant";
         tenant.Columns = new ColumnSet("accountid", "statecode", "new_istenant", "new_istesttenant", "new_lifecyclestatus", "new_tenantcode", "new_channelslot", "versionnumber");
@@ -311,18 +330,106 @@ internal static class DevEnrollmentEndpoint
     }
 
     /// <summary>
+    /// 短碼先透過同列 CAS 持久保留一格，只有確認成功才允許比對。明確版本競爭可在本次有限次讀回；
+    /// 未知結果不重送；第五格封住新請求，成功兌換仍使用原帶版本交易。沒有程序記憶體計數器或背景工作。
+    /// </summary>
+    private static Entity? ReadAttempt(IOrganizationService service, IChurchClock clock, LiffOptions options,
+        LiffIdentity identity, byte[] hash, Guid round, CancellationToken ct)
+    {
+        var marker = round == Guid.Empty ? null : RoundLabel(round);
+        var hex = marker is null ? Convert.ToHexString(hash) : "";
+        for (var attempt = 0; attempt < MaximumCodeFailures; attempt++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var result = service.RetrieveMultiple(BuildQuery(hex, options.MessagingChannelKey, round));
+            ct.ThrowIfCancellationRequested();
+            if (result is null || result.MoreRecords || result.Entities.Count > 1)
+                throw new InvalidDataException("Enrollment invitation result is ambiguous or incomplete.");
+            var now = clock.UtcNow.UtcDateTime;
+            if (result.Entities.Count != 1 || identity.ExpiresAt.UtcDateTime <= now ||
+                !ValidInvite(result.Entities[0], options, now, out _, out _)) return null;
+            var row = result.Entities[0];
+            var label = row.GetAttributeValue<string>("new_name");
+            var failures = 0;
+            if (marker is null)
+            {
+                if (label is not null && label.StartsWith("M1-CODE-", StringComparison.OrdinalIgnoreCase)) return null;
+            }
+            else
+            {
+                if (label is null || label.Length != marker.Length + 1 || !label.StartsWith(marker, StringComparison.Ordinal) ||
+                    label[^1] is < '0' or > '4' ||
+                    !IsM1Scope(row))
+                    return null;
+                failures = label[^1] - '0';
+            }
+
+            if (marker is null) return HashMatches(row, hash) ? row : null;
+            var next = failures + 1;
+            var reservation = marker + (char)('0' + next);
+            var update = new Entity("new_testinvite", row.Id)
+            {
+                RowVersion = row.RowVersion, ["new_name"] = reservation
+            };
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                if (service.Execute(new UpdateRequest { Target = update, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches }) is not UpdateResponse)
+                    throw new InvalidDataException("Enrollment attempt update result is unavailable.");
+
+            }
+            catch (FaultException<OrganizationServiceFault> conflict) when (conflict.Detail.ErrorCode == VersionMismatch)
+            {
+                continue;
+            }
+            // 比對前須消耗一個確定性槽位；第五格保留給此呼叫，任何新提交從名稱看到 5 立即拒絕。
+            if (!HashMatches(row, hash)) return null;
+            ct.ThrowIfCancellationRequested();
+            var after = service.RetrieveMultiple(BuildQuery("", options.MessagingChannelKey, round));
+            ct.ThrowIfCancellationRequested();
+            if (after is null || after.MoreRecords || after.Entities.Count > 1)
+                throw new InvalidDataException("Enrollment invitation result is ambiguous or incomplete.");
+            if (after.Entities.Count != 1) return null;
+            var fresh = after.Entities[0];
+            now = clock.UtcNow.UtcDateTime;
+            if (fresh.Id != row.Id || string.Equals(fresh.RowVersion, row.RowVersion, StringComparison.Ordinal) ||
+                !string.Equals(fresh.GetAttributeValue<string>("new_name"), reservation, StringComparison.Ordinal) ||
+                !string.Equals(fresh.GetAttributeValue<string>("new_tokenhash"), row.GetAttributeValue<string>("new_tokenhash"), StringComparison.Ordinal) ||
+                !IsM1Scope(fresh) || identity.ExpiresAt.UtcDateTime <= now ||
+                !ValidInvite(fresh, options, now, out _, out _)) return null;
+            return fresh;
+        }
+        return null;
+    }
+
+    /// <summary>比對前後的快照都須是同一固定測試租戶的會員模式，公開輪次不能擴充此邊界。</summary>
+    private static bool IsM1Scope(Entity row) =>
+        string.Equals(Alias(row, "tenant", "account", "new_tenantcode") as string, "c002", StringComparison.Ordinal) &&
+        string.Equals(Alias(row, "role", "new_role", "new_code") as string, "member", StringComparison.Ordinal);
+
+    /// <summary>只在呼叫方已取得短碼槽位或驗證原 F12 格式時比對；暫存權威雜湊於返回前清零。</summary>
+    private static bool HashMatches(Entity row, byte[] hash)
+    {
+        var expected = Convert.FromHexString((string)row["new_tokenhash"]);
+        try { return CryptographicOperations.FixedTimeEquals(hash, expected); }
+        finally { CryptographicOperations.ZeroMemory(expected); }
+    }
+
+    /// <summary>只從正規公開輪次產生固定標記；不包含碼，不用名稱作為租戶或角色授權。</summary>
+    private static string RoundLabel(Guid round) => $"M1-CODE-{round:N}-";
+
+    /// <summary>
     /// 重新核對唯一 SDK 列的正式身分、完整關聯與兩個精確 Choice，而不盲信查詢 filter。
-    /// SHA-256 固定時間比較；邀請必須未用，且從資料庫 createdon 到期限不超過三十分鐘。
+    /// 只允許正規 SHA-256 儲存格式，固定時間比較由上層負責；邀請必須未用，且從資料庫 createdon 到期限不超過三十分鐘。
     /// 日期按 SDK UTC／Unspecified UTC 契約讀取，不做本機時區換算；所有輸出只在完整通過後發布。
     /// </summary>
     /// <param name="row">本次借入 SDK 投影，不被成功結果保存。</param>
-    /// <param name="hash">原憑證雜湊，只有比較用途。</param>
     /// <param name="options">已驗部署 Channel 與固定產品映射。</param>
     /// <param name="now">SDK 讀取結束後的 UTC 瞬間，用於嚴格到期判斷。</param>
     /// <param name="tenant">完整驗證後的實際 account 主鍵，拒絕時為空。</param>
     /// <param name="role">同一租戶的 member／admin 角色主鍵，拒絕時為空。</param>
     /// <returns>只有可一次性兌換的完整測試 scope 才 true，不以姓名去重或補上 draft 身分。</returns>
-    private static bool ValidInvite(Entity row, byte[] hash, LiffOptions options, DateTime now, out Guid tenant, out Guid role)
+    private static bool ValidInvite(Entity row, LiffOptions options, DateTime now, out Guid tenant, out Guid role)
     {
         tenant = role = Guid.Empty;
         if (row.LogicalName != "new_testinvite" || row.Id == Guid.Empty || string.IsNullOrEmpty(row.RowVersion) ||
@@ -330,9 +437,6 @@ internal static class DevEnrollmentEndpoint
             row.Attributes.TryGetValue("new_usedon", out var used) && used is not null ||
             !row.Attributes.TryGetValue("new_tokenhash", out var stored) || stored is not string { Length: 64 } storedHash ||
             storedHash.Any(c => !(c is >= '0' and <= '9' or >= 'A' and <= 'F'))) return false;
-        var expected = Convert.FromHexString(storedHash);
-        try { if (!CryptographicOperations.FixedTimeEquals(hash, expected)) return false; }
-        finally { CryptographicOperations.ZeroMemory(expected); }
         if (!Utc(row, "new_expireson", out var expires) || !Utc(row, "createdon", out var created) ||
             expires <= now || expires > now.AddMinutes(30) || created > now || expires <= created || expires > created.AddMinutes(30) ||
             row.GetAttributeValue<EntityReference>("new_tenant") is not { LogicalName: "account", Id: var tenantId } || tenantId == Guid.Empty ||

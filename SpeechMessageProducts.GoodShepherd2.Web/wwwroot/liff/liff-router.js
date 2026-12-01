@@ -6,10 +6,10 @@
  * 才讀 liff.state 查詢參數並以精確鍵派送本機白名單；純 bootstrapRouter 只呼叫
  * onRoute，真正導頁由首頁提供的 callback 負責。內建 whoami 不可覆寫，F12 以
  * 顯式 enroll 本機白名單接入；首頁邀請直接在同一操作消費 fragment，不把憑證
- * 附加至導頁。獨立 enroll 頁使用同一流程，拒絕原型鍵及需正規化的路徑。
+ * 附加至導頁。獨立 enroll 頁另接受只有公開輪次的落點；SDK 完成才開放短碼輸入，從不從 URL 讀碼。
  * 信任與隔離邊界：設定與 state 都不是授權，沒有 ID 顯示尚未設定，不產生替代值。
  * 共用 helper 不保存每頁身分；F12 只在初始化後的單次操作讀取邀請及 ID Token，
- * 立即以固定本機路徑清除網址，操作結束清參照，沒有 storage、cookie 或使用者快取。
+ * 立即以固定本機路徑清除網址，短碼只活於單次表單提交，離頁亦清空欄位；沒有 storage、cookie 或使用者快取。
  * JavaScript 字串實體回收由引擎管理，不宣稱安全覆寫；GET 與 POST 均禁止 cookie、
  * 快取、轉址與 referrer。伺服器才負責邀請、租戶及角色授權，頁面不推斷權限。
  * 資源與失敗：每次頁面啟動唯一 scope 擁有 AbortController、離頁 listener 及
@@ -238,22 +238,96 @@
     }
 
     /**
+     * M1 的輪次只用來選擇服務端有界計數；不讀 URL 憑據、不顯示碼。SDK 已經完成才
+     * 綁定唯一 submit。欄位提交即清空，成功關閉，拒絕可人工重新輸入，離頁取消並排空。
+     */
+    function bindManualEnrollment(win, scope, round) {
+        const status = win.document.getElementById('page-status');
+        const form = win.document.getElementById('enrollment-form');
+        const input = win.document.getElementById('enrollment-code');
+        const button = win.document.getElementById('enrollment-submit');
+        if (!form || !input || !button) throw new Error('Enrollment inputs unavailable');
+        let pending = false;
+        function clear() { input.value = ''; }
+        scope.addCleanup(() => { clear(); input.disabled = true; button.disabled = true; form.hidden = true; });
+        scope.listen(form, 'submit', event => {
+            event.preventDefault();
+            if (scope.closed || pending) return;
+            pending = true;
+            input.disabled = true;
+            button.disabled = true;
+            void submit();
+        });
+        clear();
+        status.textContent = '請輸入本輪邀請碼。';
+        form.hidden = false;
+        input.disabled = false;
+        button.disabled = false;
+
+        async function submit() {
+            let code = '', idToken = '';
+            try {
+                scope.assertActive();
+                code = input.value.trim().toUpperCase();
+                clear();
+                if (!/^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/.test(code)) throw new Error('Invalid invitation shape');
+                idToken = win.liff.getIDToken();
+                if (typeof idToken !== 'string' || !idToken || idToken.length > 16384) throw new Error('Identity unavailable');
+                status.textContent = '正在加入測試教會，請稍候…';
+                const outcome = await scope.waitFor((async () => {
+                    const response = await win.fetch('/api/liff/dev/enroll', {
+                        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+                        body: JSON.stringify({ round, code }), credentials: 'omit', cache: 'no-store', redirect: 'error',
+                        referrerPolicy: 'no-referrer', signal: scope.signal
+                    });
+                    if (response.body) await response.body.cancel();
+                    scope.assertActive();
+                    return response.status;
+                })());
+                scope.assertActive();
+                if (outcome === 200) {
+                    status.textContent = '已加入測試教會。';
+                    scope.dispose();
+                } else status.textContent = '無法加入測試教會。';
+            } catch (_error) {
+                if (!scope.closed) status.textContent = '無法加入測試教會。';
+            } finally {
+                code = ''; idToken = ''; pending = false;
+                if (!scope.closed) {
+                    if (scope.signal.aborted) scope.dispose();
+                    else { input.disabled = false; button.disabled = false; }
+                }
+            }
+        }
+    }
+
+    /**
      * 獨立邀請頁的唯一 owner。先讀固定公開 config 並確認 Development，再完整等待
      * SDK init，最後才讀 fragment／ID Token；所有出口關閉 scope、timer 與 listener。
      * 手機與官方 SDK 的 fragment 保留行為仍須實機驗收，離線測試不能冒稱完成。
      */
     async function startEnrollmentPage(win) {
         const scope = createPageScope(win);
+        let manual = false;
         try {
             const config = await loadConfig(win, scope);
             scope.assertActive();
             if (!config || !config.isDevelopment) throw new Error('Enrollment unavailable');
             await scope.waitFor(win.liff.init({ liffId: config.liffId }));
             scope.assertActive();
-            await consumeEnrollment(win, scope);
+            const query = new win.URLSearchParams(win.location.search);
+            const rounds = query.getAll('round');
+            if (rounds.length !== 0) {
+                const round = rounds[0];
+                if (rounds.length !== 1 || !/^[0-9a-f]{32}$/.test(round) || /^0{32}$/.test(round))
+                    throw new Error('Invalid enrollment round');
+                win.history.replaceState(null, '', ENROLL);
+                bindManualEnrollment(win, scope, round);
+                manual = true;
+            } else await consumeEnrollment(win, scope);
         } catch (_error) {
             if (!scope.closed) win.document.getElementById('page-status').textContent = '無法加入測試教會。';
-        } finally { scope.dispose(); }
+        } finally { if (!manual) scope.dispose(); }
         return scope;
     }
 

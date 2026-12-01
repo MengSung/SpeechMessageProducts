@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：F12 測試租戶邀請的同步簽發邊界，借用當次命令的 SDK 服務，不負責 LIFF 兌換或 LINE 呼叫。
-主要功能與流程：以伺服器組織名稱與 WhoAmI 核對實際連線，驗證租戶兩個 Choice 是旗標、角色代碼與管理員旗標，以及當前已配發名額、產品池 Channel、營運狀態與固定測試 Channel ID；最後產生三十二位元組密碼學亂數，只將原始位元組的 SHA-256 大寫十六進位與 UTC 到期時刻交給單筆原子 Create。
+主要功能與流程：以伺服器組織名稱與 WhoAmI 核對實際連線，驗證租戶兩個 Choice 是旗標、角色代碼與管理員旗標，以及當前已配發名額、產品池 Channel、營運狀態與固定測試 Channel ID；原 F12 最後產生三十二位元組密碼學亂數；M1 只容許好牧人 c002 member，使用同輪公開鍵與八位密碼學亂碼，只將原始位元組的 SHA-256 大寫十六進位與 UTC 到期時刻交給單筆原子 Create。
 輸入與輸出：組織、產品與固定測試 Channel key 由伺服器組合根提供；輸出只供明確交付邀請。BasicId 暫空，由 CLI 透過已驗 Channel 的 BotInfo 補齊。
 資源與隔離：服務與 TimeProvider 由命令 owner 借入，本型別不接管 Dispose；組合根須用有 transport timeout 的獨占租約，結果或例外返回外部前先 Dispose。服務實例只活到本次命令，不可註冊為 singleton 或跨命令共用。同步 SDK 返回前不能歸還租約，不建立背景工作、快取、timer 或取消註冊；角色與名額查詢最多兩列，拒絕 MoreRecords 及任何歧義。原始亂數只活到本次 Create 的 finally，隨即清零；不可清除的結果字串由 CLI 只保留到明確邀請交付完成，最長有效期三十分鐘，不能寫入 manifest、例外或日誌。
 失敗與驗證：所有候選僅限單次呼叫，讀取期間取消立即停止；Create 前最後檢查取消，入場後同步排空，已提交則仍回傳正式主鍵，不能以取消掩蓋成功或盲目重試。只寫一筆邀請，不建立會友／角色指派；唯一雜湊衝突由 schema 的 new_ak_testinvite 拒絕，不先查再寫。SDK 真正例外原樣上傳，由外層釋放租約後交共用診斷；驗證拒絕只用固定安全訊息。合成 SDK 測試保護權威身分、單列發布、取消排空與租約釋放，不代表實機索引或交易已驗收。兌換端仍須在自己的交易內重新驗證完整範圍及 RowVersion，先前讀取不是跨交易授權證明。
@@ -11,6 +11,7 @@ using System.Buffers.Text;
 using System.IO;
 using System.Security.Cryptography;
 using System.Threading;
+using System.Text;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
@@ -20,6 +21,7 @@ namespace SpeechMessage.Dynamics.Deployment.TestTenants;
 /// <summary>當次命令使用的邀請簽發器；不持有跨命令快取或建立外部連線。</summary>
 internal sealed class TestInviteService
 {
+    internal const string M1Alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
     private readonly IOrganizationService service;
     private readonly string organization;
     private readonly string product;
@@ -63,7 +65,19 @@ internal sealed class TestInviteService
     /// <param name="minutes">一至三十分鐘；呼叫端 CLI 預設三十分鐘。</param>
     /// <param name="ct">僅呼叫端取消，不能在已送 SDK 時提前返回或釋放連線。</param>
     /// <returns>正式邀請主鍵、canonical base64url 憑證與 UTC 到期時間；BasicId 暫空，交 CLI 安全補齊。</returns>
-    internal TestInviteResult Create(Guid tenantId, string role, int minutes, CancellationToken ct)
+    internal TestInviteResult Create(Guid tenantId, string role, int minutes, CancellationToken ct) =>
+        CreateCore(tenantId, role, minutes, Guid.Empty, ct);
+
+    /// <summary>只為 M1 同輪 c002 的 member 簽發短碼；簽發後不在 URL 或一般診斷傳遞。</summary>
+    internal TestInviteResult CreateM1Code(Guid tenantId, Guid round, CancellationToken ct)
+    {
+        if (round == Guid.Empty || organization != "goodshepherd20" || product != "GoodShepherd2" || channelKey != "2012804957")
+            throw Rejected();
+        return CreateCore(tenantId, "member", 30, round, ct);
+    }
+
+    /// <summary>兩種格式共享單次精確身份、租戶及會員驗證，並共用同一個 SDK 同步寫入生命週期。</summary>
+    private TestInviteResult CreateCore(Guid tenantId, string role, int minutes, Guid round, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (tenantId == Guid.Empty || role is not ("member" or "admin") || minutes is < 1 or > 30) throw Rejected();
@@ -73,6 +87,7 @@ internal sealed class TestInviteService
         if (Choice(tenant, "new_istenant") != 100000001 || Choice(tenant, "new_istesttenant") != 100000001 ||
             Choice(tenant, "statecode") != 0 || tenant.GetAttributeValue<string>("new_tenantcode") is not { Length: >= 1 and <= 64 } code ||
             string.IsNullOrWhiteSpace(code)) throw Rejected();
+        if (round != Guid.Empty && !string.Equals(code, "c002", StringComparison.Ordinal)) throw Rejected();
         var slotId = Reference(tenant, "new_channelslot", "new_channelslot").Id;
 
         var roleQuery = new QueryExpression("new_role")
@@ -111,14 +126,32 @@ internal sealed class TestInviteService
         Span<byte> raw = stackalloc byte[32];
         try
         {
-            RandomNumberGenerator.Fill(raw);
-            var token = Base64Url.EncodeToString(raw);
+            string token;
+            string digest;
+            if (round == Guid.Empty)
+            {
+                RandomNumberGenerator.Fill(raw);
+                token = Base64Url.EncodeToString(raw);
+                digest = Convert.ToHexString(SHA256.HashData(raw));
+            }
+            else
+            {
+                Span<char> chars = stackalloc char[8];
+                try
+                {
+                    for (var index = 0; index < chars.Length; index++)
+                        chars[index] = M1Alphabet[RandomNumberGenerator.GetInt32(M1Alphabet.Length)];
+                    token = new string(chars);
+                }
+                finally { chars.Clear(); }
+                digest = M1CodeHash(round, token);
+            }
             var invite = new Entity("new_testinvite")
             {
-                ["new_name"] = "F12 test invitation",
+                ["new_name"] = round == Guid.Empty ? "F12 test invitation" : $"M1-CODE-{round:N}-0",
                 ["new_tenant"] = new EntityReference("account", tenantId),
                 ["new_role"] = new EntityReference("new_role", assignedRole.Id),
-                ["new_tokenhash"] = Convert.ToHexString(SHA256.HashData(raw)),
+                ["new_tokenhash"] = digest,
                 ["new_expireson"] = expiresAt.UtcDateTime
             };
             ct.ThrowIfCancellationRequested();
@@ -127,6 +160,32 @@ internal sealed class TestInviteService
             return new TestInviteResult(inviteId, token, expiresAt, channelKey, "");
         }
         finally { CryptographicOperations.ZeroMemory(raw); }
+    }
+
+    /// <summary>短碼的 SHA-256 與同輪鍵分域；臨時明碼 bytes 在返回摘要前清除，不寫任何輸出設備。</summary>
+    internal static string M1CodeHash(Guid round, string code)
+    {
+        if (round == Guid.Empty || !IsM1Code(code)) throw Rejected();
+        Span<char> chars = stackalloc char[41];
+        Span<byte> bytes = stackalloc byte[41];
+        try
+        {
+            if (!round.TryFormat(chars, out var written, "N") || written != 32) throw Rejected();
+            chars[32] = ':';
+            code.AsSpan().CopyTo(chars[33..]);
+            _ = Encoding.ASCII.GetBytes(chars, bytes);
+            return Convert.ToHexString(SHA256.HashData(bytes));
+        }
+        finally { chars.Clear(); CryptographicOperations.ZeroMemory(bytes); }
+    }
+
+    /// <summary>同一 ASCII 白名單保護簽發、記錄摘要和私密交付，不接受空白或近似字元。</summary>
+    internal static bool IsM1Code(string code)
+    {
+        if (code.Length != 8) return false;
+        foreach (var c in code)
+            if (!M1Alphabet.Contains(c, StringComparison.Ordinal)) return false;
+        return true;
     }
 
     /// <summary>兩個唯讀訊息交叉驗證伺服器正式 ID／精確名稱與有效登入；不保存身分回應到本次呼叫之外。</summary>
