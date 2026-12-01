@@ -1,0 +1,12 @@
+{
+  "id": "create-envoice-worktree",
+  "title": "建立 Envoice 本機分支與獨立工作目錄",
+  "status": "completed",
+  "complexity": "S",
+  "risk": "low",
+  "domain": "repository",
+  "currentPhase": "completed",
+  "nextAction": "無；分支與目錄已驗證，未變更產品程式碼",
+  "createdAt": "2026-12-01T23:09:08Z",
+  "branch": "1.0.1.0.Envoice.worktree"
+}
