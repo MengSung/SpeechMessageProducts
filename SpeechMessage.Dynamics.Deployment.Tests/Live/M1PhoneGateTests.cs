@@ -1,7 +1,7 @@
 /*
 檔案整體說明
-目的與定位：驗證 M1 手機窗口只接納線 B 對同輪有效的不部署／不重啟承諾。
-主要功能與流程：以合成承諾注入缺漏、換輪、到期與撤回；獨立暫存檔改動後監看只取消手機，清理仍有獨立權限；另核對舊手機清理與成功收據不能混用。
+目的與定位：驗證 M1 手機窗口只接納線 B 正式完成快照或對同輪有效的不部署／不重啟承諾。
+主要功能與流程：以合成承諾注入缺漏、換輪、到期與撤回，另以合成狀態快照核對精確完成及撤回；獨立暫存檔改動後監看只取消手機，清理仍有獨立權限；另核對舊手機清理與成功收據不能混用。
 使用邊界與維護：不讀共享路徑或連實機。暫存檔、timer、token 及監看工作都由單案擁有，在 finally 排空後刪除；不保留人員資料。
 */
 using System;
@@ -52,6 +52,42 @@ public sealed class M1PhoneGateTests
         if (shape == "missing") record = "";
         if (allowed) Assert.Equal(DateTimeOffset.Parse(last, System.Globalization.CultureInfo.InvariantCulture), M1PhoneGate.RequireFreeze(record, run, now, TimeSpan.FromMinutes(40)));
         else Assert.Throws<InvalidDataException>(() => M1PhoneGate.RequireFreeze(record, run, now, TimeSpan.FromMinutes(40)));
+    }
+
+    /// <summary>原 §8 已完成分支只接受固定八欄的精確「完成」，不把進行中、複合欄或錯序當成完成。</summary>
+    [Theory]
+    [InlineData("完成", true)]
+    [InlineData("進行中", false)]
+    [InlineData("完成（等待手機）", false)]
+    [InlineData("完成\n狀態：進行中", false)]
+    [InlineData("完成 ", false)]
+    public void CompletedLaneBRequiresCanonicalSnapshot(string status, bool accepted)
+    {
+        var run = Guid.NewGuid();
+        var directory = Directory.CreateTempSubdirectory("speechmessage-m1-completed-lane-");
+        var path = Path.Combine(directory.FullName, "lane-B.md");
+        var lines = new[] { "更新：2026-12-01 12:35 Asia/Taipei (UTC+08:00)", "工作包：結案",
+            "本包起點：起點", "步驟：完成結案", "預計修改的既有檔案：無", $"狀態：{status}", "最後合併：末端", "下一步：無" };
+        try
+        {
+            File.WriteAllLines(path, lines, new UTF8Encoding(false, true));
+            if (!accepted)
+            {
+                Assert.Throws<InvalidDataException>(() => M1PhoneGate.ReadCompletedLane(path, run));
+                return;
+            }
+            var proof = M1PhoneGate.ReadCompletedLane(path, run);
+            Assert.Equal(run, proof.Run);
+            Assert.True(M1PhoneGate.FreezeStillActive(proof, DateTimeOffset.UtcNow));
+            lines[5] = "狀態：進行中";
+            File.WriteAllLines(path, lines, new UTF8Encoding(false, true));
+            Assert.False(M1PhoneGate.FreezeStillActive(proof, DateTimeOffset.UtcNow));
+        }
+        finally
+        {
+            File.Delete(path);
+            directory.Delete();
+        }
     }
 
     /// <summary>撤回或換檔後監看須取消手機、排空自身工作，且不能取消回復使用的另一個 token。</summary>

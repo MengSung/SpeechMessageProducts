@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：把 M1 兩支手機的逐步回覆接到固定測試環境的產品操作與清理。
-主要功能與流程：核對相依、線 B 同輪維護承諾、原機器回合、三鎖及測試 LIFF，建立同輪四租戶和兩圖；依手機回覆執行 F12 邀請、雙教會與反例、whoami、兩次審核讀回及雙公司發送。已驗附屬紀錄先移除，最後 F12 精確清理並讀回原基線。
+主要功能與流程：核對相依、線 B 已完成或同輪維護承諾、原機器回合、三鎖及測試 LIFF，建立同輪四租戶和兩圖；依手機回覆執行 F12 邀請、雙教會與反例、whoami、兩次審核讀回及雙公司發送。已驗附屬紀錄先移除，最後 F12 精確清理並讀回原基線。
 使用邊界與維護：固定兩測試組織及核定 Channel。回覆不是資料授權；每步的正式範圍由原清冊與獨立讀回決定。沒有可轉交的卡片或憑據；手機回合只持有自己的私密 QR，最後回收。中斷只清已辨識且無未決附屬寫入的範圍，未知結果保留同輪意圖，外側不得重送或放鎖。
 資源與驗證：操作與清理受獨立期限及總期限限制，傳輸、SDK、診斷與小檔讀者由各 scope 排空並確定性釋放。一般測試只驗合成次序與守門，真手機結果須有使用者回覆和實際伺服器的同輪證據。
 F11 先驗去重表可讀；第二次確認完成後以同輪核身組織、c001 與 T01 的第一次已接受 D365 發送紀錄核對 SQL 原事件。正式事件鍵只留在本操作記憶體；不匹配不採認但不妨礙已確認附屬資料走原清理。
@@ -41,7 +41,7 @@ internal static class M1PhoneFlow
         var repository = DeploymentCli.FindRepositoryRoot();
         var artifactRoot = Path.Combine(repository, "artifacts");
         window.RequireActiveM1();
-        if (M1PhoneGate.RequireReady(repository, machineRun, run, freeze.Sha) != freeze) throw Rejected();
+        if (M1PhoneGate.RequireReady(repository, machineRun, run, freeze.Sha, freeze.IsCompletedLane) != freeze) throw Rejected();
         var handoff = new M1PhoneHandoff(evidenceRoot, run);
         var (app, login) = await VerifyLiffAsync(repository, phone).ConfigureAwait(false);
         var bot = await environment.ShepherdLine.GetBotInfoAsync().ConfigureAwait(false);

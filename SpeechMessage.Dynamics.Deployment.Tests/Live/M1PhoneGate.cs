@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：M1 手機窗口的本機唯讀入場，落實 02 §8 的前置條件。
-主要功能與流程：在固定 ProgramData 驗同一手機回合的線 B 不部署、不重啟承諾、時窗及外層開始時的雜湊，再核對原成功且基線已還原的機器回合。入口不發 QR、不改線 B 狀態。
+主要功能與流程：在固定 ProgramData 驗線 B 獨立完成狀態，或在提前模式驗同輪維護承諾與時窗；外層原雜湊兩種模式都必須相符。另核對原成功且基線已還原的機器回合。入口不發 QR、不改線 B 狀態。
 使用邊界與維護：不追蹤連結、不讀秘密。每次有界讀取後即關閉，允許線 B 原子撤回；逾時、變動及讀取錯誤均拒絕。程序內監看者只取消手機階段，不替代原鎖、組織核身或獨立清理預算。
 */
 using System;
@@ -18,7 +18,7 @@ using SpeechMessage.Dynamics.Deployment.Schema;
 
 namespace SpeechMessage.Dynamics.Deployment.Tests.Live;
 
-/// <summary>手機前置只信已確認的機器回合及固定來源的本輪維護承諾。</summary>
+/// <summary>手機前置只信已確認的機器回合，以及固定來源的線 B 完成狀態或本輪維護承諾。</summary>
 internal static class M1PhoneGate
 {
     /// <summary>手機回復與成功證據必須完全吻合原 scope，不接受未知或缺失欄位。</summary>
@@ -28,8 +28,8 @@ internal static class M1PhoneGate
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
     };
 
-    /// <summary>在手機寫入前核對 1.3 相依、原始機器回復及外層已確認的同輪承諾。</summary>
-    internal static FreezeApproval RequireReady(string repository, Guid machineRun, Guid run, string? expectedSha)
+    /// <summary>在手機寫入前核對 1.3 相依、原始機器回復及外層快照；兩種入場模式不互相後備。</summary>
+    internal static FreezeApproval RequireReady(string repository, Guid machineRun, Guid run, string? expectedSha, bool laneBCompleted)
     {
         M1MachineGate.RequireDependencies(repository);
         if (machineRun == Guid.Empty || run == Guid.Empty || run == machineRun ||
@@ -38,12 +38,41 @@ internal static class M1PhoneGate
         var history = Path.Combine(application, "evidence", "m1-machine-runs");
         M1MachineGate.RequireNoOutstandingMachineRuns(history);
         M1MachineRun.RequireClosedMachineRun(Path.Combine(history, machineRun.ToString("N")), machineRun);
-        var freezeRoot = Path.Combine(application, "evidence", "m1-phone-freezes");
-        M1PhonePrivateDirectory.RequireCurrentOwner(freezeRoot);
-        var approval = ReadFreeze(Path.Combine(freezeRoot, $"m1-phone-freeze-{run:N}.txt"),
-            run, TimeProvider.System.GetUtcNow(), TimeSpan.FromMinutes(40));
+        FreezeApproval approval;
+        if (laneBCompleted)
+            approval = ReadCompletedLane(Path.Combine(application, "lanes", "lane-B.md"), run);
+        else
+        {
+            var freezeRoot = Path.Combine(application, "evidence", "m1-phone-freezes");
+            M1PhonePrivateDirectory.RequireCurrentOwner(freezeRoot);
+            approval = ReadFreeze(Path.Combine(freezeRoot, $"m1-phone-freeze-{run:N}.txt"),
+                run, TimeProvider.System.GetUtcNow(), TimeSpan.FromMinutes(40));
+        }
         if (!string.Equals(approval.Sha, expectedSha, StringComparison.Ordinal)) throw Rejected();
         return approval;
+    }
+
+    /// <summary>原 §8 已完成路徑只借用本機線 B 自己的八欄狀態快照；不能以其他文字、承諾或記憶體值補缺。</summary>
+    internal static FreezeApproval ReadCompletedLane(string path, Guid run)
+    {
+        SchemaDeploymentCli.EnsureNoLinks(path);
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        if (run == Guid.Empty || stream.Length is <= 0 or > 4096) throw Rejected();
+        var bytes = new byte[(int)stream.Length];
+        stream.ReadExactly(bytes);
+        if (stream.ReadByte() != -1) throw Rejected();
+        var text = new UTF8Encoding(false, true).GetString(bytes);
+        if (text.EndsWith("\r\n", StringComparison.Ordinal)) text = text[..^2];
+        else if (text.EndsWith('\n')) text = text[..^1];
+        var lines = text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        ReadOnlySpan<string> fields = ["更新：", "工作包：", "本包起點：", "步驟：", "預計修改的既有檔案：", "狀態：", "最後合併：", "下一步："];
+        if (lines.Length != fields.Length || lines[5] != "狀態：完成") throw Rejected();
+        for (var i = 0; i < fields.Length; i++)
+        {
+            if (lines[i].Length <= fields[i].Length || !lines[i].StartsWith(fields[i], StringComparison.Ordinal) ||
+                lines[i].Contains('\r', StringComparison.Ordinal)) throw Rejected();
+        }
+        return new(path, run, Convert.ToHexString(SHA256.HashData(bytes)), DateTimeOffset.MaxValue, IsCompletedLane: true);
     }
 
     /// <summary>固定小檔只借用一次讀取；同輪原字元雜湊與外層程序傳入證據一致才允許開始。</summary>
@@ -99,13 +128,17 @@ internal static class M1PhoneGate
     /// <summary>同一路徑、完整位元組與原期限必須相同；缺檔、存取錯誤或換檔一律視為撤回。</summary>
     internal static bool FreezeStillActive(FreezeApproval approval, DateTimeOffset now)
     {
-        try { return ReadFreeze(approval.Path, approval.Run, now, TimeSpan.Zero) == approval; }
+        try
+        {
+            return (approval.IsCompletedLane ? ReadCompletedLane(approval.Path, approval.Run) :
+                ReadFreeze(approval.Path, approval.Run, now, TimeSpan.Zero)) == approval;
+        }
         catch (Exception failure) when (failure is IOException or InvalidDataException or UnauthorizedAccessException or DecoderFallbackException)
         { return false; }
     }
 
     /// <summary>只保留本輪固定檔位置、非秘密摘要與期限；沒有開啟中的串流或可變共享資料。</summary>
-    internal sealed record FreezeApproval(string Path, Guid Run, string Sha, DateTimeOffset Until);
+    internal sealed record FreezeApproval(string Path, Guid Run, string Sha, DateTimeOffset Until, bool IsCompletedLane = false);
     /// <summary>已持外側三鎖才巡檢，最多 64 個回合；未確認回復不能開新回合。</summary>
     internal static void RequireNoUnrestoredPhoneRuns(string history)
     {
@@ -160,5 +193,5 @@ internal static class M1PhoneGate
     internal sealed record PhoneCorrelationReceipt(PhoneReceipt Scope, string CorrelationSha256);
 
     /// <summary>固定拒絕文字，不回顯承諾或證據檔內容。</summary>
-    private static InvalidDataException Rejected() => new("M1 phone acceptance requires a restored machine run and the original active lane B freeze.");
+    private static InvalidDataException Rejected() => new("M1 phone acceptance requires a restored machine run and the original valid lane B admission proof.");
 }

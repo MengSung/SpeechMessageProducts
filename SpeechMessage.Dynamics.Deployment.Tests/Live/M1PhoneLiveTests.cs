@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：具名 M1 兩支手機的驗收入口，不包含機器預演或任何正式資源。
-主要功能與流程：要求獨立的機器及手機回合、本輪線 B 不部署／重啟承諾、原三鎖及已部署 Webhook 平台前置；去重表未證明前不建立本輪資料或提供 QR。在固定證據根拒絕任何未清理的舊手機回合；承諾撤回或到期只取消手機步驟，仍保留原清理。全部回覆、伺服器讀回及基線還原才發布成功。
+主要功能與流程：要求獨立的機器及手機回合、線 B 正式已完成或本輪不部署／重啟承諾、原三鎖及已部署 Webhook 平台前置；去重表未證明前不建立本輪資料或提供 QR。在固定證據根拒絕任何未清理的舊手機回合；承諾撤回或到期只取消手機步驟，仍保留原清理。全部回覆、伺服器讀回及基線還原才發布成功。
 使用邊界與維護：只有操作員確定兩支手機在場、已核定並可完成本機交接時才選取。操作員須提供單一外側限源窗口、回收證明與未決留鎖，不借短時機器或 SQL 唯讀窗口。測試輸出沒有密鑰、個資或卡片；獨占依賴於工作排空後逆序確定性釋放。
 */
 using System;
@@ -29,11 +29,12 @@ public sealed class M1PhoneLiveTests(ITestOutputHelper output)
         var platformMarker = Environment.GetEnvironmentVariable("SPEECHMESSAGE_M1_PHONE_PLATFORM_VERIFIED");
         M1PhoneCorrelation.RequirePlatformAdmission(run, platformMarker);
         var repository = DeploymentCli.FindRepositoryRoot();
-        var freezeSha = Environment.GetEnvironmentVariable("SPEECHMESSAGE_M1_PHONE_FREEZE_SHA256");
-        var freeze = M1PhoneGate.RequireReady(repository, machine, run, freezeSha);
+        var admissionSha = Environment.GetEnvironmentVariable("SPEECHMESSAGE_M1_PHONE_ADMISSION_SHA256");
+        var completedLane = Environment.GetEnvironmentVariable("SPEECHMESSAGE_M1_PHONE_COMPLETED_LANE_B") == "1";
+        var freeze = M1PhoneGate.RequireReady(repository, machine, run, admissionSha, completedLane);
         using var window = F5PushLiveLockLease.AcquireM1();
-        if (M1PhoneGate.RequireReady(repository, machine, run, freezeSha) != freeze)
-            throw new InvalidDataException("M1 phone maintenance freeze changed during lock admission.");
+        if (M1PhoneGate.RequireReady(repository, machine, run, admissionSha, completedLane) != freeze)
+            throw new InvalidDataException("M1 phone maintenance admission changed during lock acquisition.");
         var evidence = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage", "evidence");
         var history = Path.Combine(evidence, "m1-phone-runs");
         M1PhoneGate.RequireNoUnrestoredPhoneRuns(history);
@@ -49,7 +50,7 @@ public sealed class M1PhoneLiveTests(ITestOutputHelper output)
         try
         {
             if (!M1PhoneGate.FreezeStillActive(freeze, TimeProvider.System.GetUtcNow()))
-                throw new InvalidDataException("M1 phone maintenance freeze was withdrawn.");
+                throw new InvalidDataException("M1 phone maintenance admission was withdrawn or changed.");
             using (var environment = await M1MachineEnvironment.OpenAsync(window, diagnostics, overall.Token, phone.Token))
             {
                 await M1PhoneCorrelation.VerifyPlatformReadyAsync(environment.Settings, run, environment.ShepherdId,
@@ -60,7 +61,7 @@ public sealed class M1PhoneLiveTests(ITestOutputHelper output)
             }
             M1PhoneGate.RequirePhoneRestored(root, run, requireAccepted: true);
             if (!M1PhoneGate.FreezeStillActive(freeze, TimeProvider.System.GetUtcNow()))
-                throw new InvalidDataException("M1 phone maintenance freeze was withdrawn.");
+                throw new InvalidDataException("M1 phone maintenance admission was withdrawn or changed.");
             await monitorShutdown.CancelAsync();
             await monitor;
             freezeLost.Token.ThrowIfCancellationRequested();
