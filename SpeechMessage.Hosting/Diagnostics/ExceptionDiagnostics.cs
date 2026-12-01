@@ -108,7 +108,7 @@ public sealed class ExceptionDiagnostics : IAsyncDisposable
     /// <summary>
     /// 在功能確定失敗的邊界呼叫。相同例外實例以 weak key 去重，不延長例外生命；
     /// 只有呼叫者 token 已取消的 OperationCanceledException 視為正常取消，內部逾時仍須記錄。
-    /// 不讀 Message、Data、原始 StackTrace 或使用者值。true 表示已落檔，或 LINE-only 已入列，
+    /// 只從可信入口讀伺服器診斷關聯；不讀 Message、Data、原始 StackTrace 或使用者值。true 表示已落檔，或 LINE-only 已入列，
     /// 不代表 LINE 已送達。雙開時磁碟失敗不發送 LINE；全關回傳 false，且無檔案／通知副作用。
     /// </summary>
     // P1已編譯呼叫端的四參數ABI必須保持原順序；只豁免此既有簽章的排列建議，
@@ -135,6 +135,7 @@ public sealed class ExceptionDiagnostics : IAsyncDisposable
                 var record = JsonSerializer.Serialize(new
                 {
                     IncidentId = incidentId,
+                    TraceId = ExceptionTrace.Current.Id,
                     Utc = DateTimeOffset.UtcNow,
                     Operation = Symbol(operation),
                     ExceptionType = Symbol(exception?.GetType().FullName ?? "ReportedError"),

@@ -46,7 +46,11 @@ internal sealed class SchedulingStateFilter(IChurchClock clock, ExceptionDiagnos
         {
             if (failed.Failure is SchedulingFailureException failure)
             {
-                if (!failure.NormalCancellation) diagnostics.Report(failure.Original, "Scheduling.Job.Execute");
+                if (!failure.NormalCancellation)
+                {
+                    using var trace = failure.Trace.Enter();
+                    diagnostics.Report(failure.Original, "Scheduling.Job.Execute");
+                }
             }
             else diagnostics.Report(failed.Failure, "Scheduling.Job.Execute");
         }
@@ -86,6 +90,8 @@ internal sealed class SchedulingFailureException(Exception original, bool perman
 {
     /// <summary>供最終filter交既有安全入口，最長只保留本次worker狀態轉換期間。</summary>
     internal Exception Original { get; } = original;
+    /// <summary>只保存同一執行的伺服器純值，供終態恢復；不寫入 Hangfire 序列化資料。</summary>
+    internal ExceptionTrace Trace { get; } = ExceptionTrace.Current;
     /// <summary>取消或不明副作用不得自動重送。</summary>
     internal bool Permanent { get; } = permanent;
     /// <summary>明確由執行token引起的正常停止不通知。</summary>

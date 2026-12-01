@@ -118,6 +118,47 @@ public sealed class SchedulingIsolationAndFaultTests
         Assert.Equal(probe.Created, probe.Disposed);
     }
 
+    /// <summary>兩個原生排程同時拋合成錯誤，檢查正式狀態 filter 落檔、不同關聯及不外洩租戶。</summary>
+    [Fact]
+    public async Task Scheduler_FinalFailures_PersistIndependentServerTraceIds()
+    {
+        await using var database = await SchedulingDatabase.CreateAsync();
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var seen = 0;
+        var probe = new SchedulingProbe
+        {
+            Work = async (_, _, _, token) =>
+            {
+                if (Interlocked.Increment(ref seen) == 2) reached.TrySetResult();
+                await reached.Task.WaitAsync(TimeSpan.FromSeconds(10), token);
+                throw new InvalidOperationException("private-job-payload");
+            }
+        };
+        await using var host = await SchedulingTestHost.CreateAsync(database, probe, writeExceptionLog: true);
+        var a = host.Scope();
+        var b = host.Scope();
+        await host.Scheduler.ScheduleAsync(host.Key("correlation-a"), host.Clock.UtcNow.AddSeconds(-1), a, "{}", default);
+        await host.Scheduler.ScheduleAsync(host.Key("correlation-b"), host.Clock.UtcNow.AddSeconds(-1), b, "{}", default);
+        await SchedulingDatabase.UntilAsync(async () => await database.ScalarAsync(
+            "SELECT COUNT(*) FROM scheduler_goodshepherd2.Job WHERE StateName='Failed'") == 2, "兩個合成工作皆進終態");
+        await host.StopAsync();
+        var lines = File.ReadAllLines(Path.Combine(host.DiagnosticsDirectory, "Exception.log"));
+        var ids = new HashSet<Guid>();
+        foreach (var line in lines)
+        {
+            Assert.DoesNotContain("private-job-payload", line, StringComparison.Ordinal);
+            Assert.DoesNotContain("correlation-a", line, StringComparison.Ordinal);
+            Assert.DoesNotContain("correlation-b", line, StringComparison.Ordinal);
+            using var doc = JsonDocument.Parse(line);
+            if (doc.RootElement.GetProperty("Operation").GetString() != "Scheduling.Job.Execute") continue;
+            Assert.True(Guid.TryParseExact(doc.RootElement.GetProperty("TraceId").GetString(), "N", out var id));
+            Assert.True(ids.Add(id));
+        }
+        Assert.Equal(2, ids.Count);
+        Assert.Equal(0, probe.Active);
+        Assert.Equal(probe.Created, probe.Disposed);
+    }
+
     /// <summary>真正 handler 每次拋同類型故障，初次加三次重試後 SQL Failed；再用相同鍵替換成功，證明失敗不污染重試、scope 或後續 generation。</summary>
     [Fact]
     public async Task Handler_Fails_RetriesThreeTimesThenFails_ReplacementExecutes()

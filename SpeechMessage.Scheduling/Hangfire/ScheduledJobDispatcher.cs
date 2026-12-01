@@ -8,6 +8,7 @@ using Hangfire.Server;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using SpeechMessage.Hosting.Observability;
+using ToolUtilityNameSpace.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -35,6 +36,8 @@ public sealed class ScheduledJobDispatcher
     public async Task ExecuteAsync(JobKey key, JobScope scope, string generation, string payloadJson,
         PerformContext? context, CancellationToken cancellationToken)
     {
+        // 不從 Hangfire payload、JobScope 或 HTTP Activity 取診斷識別；每次執行全新關聯。
+        using var trace = ExceptionTrace.New().Enter();
         try
         {
             ArgumentNullException.ThrowIfNull(context);
@@ -143,7 +146,11 @@ public sealed class ScheduledJobDispatcher
             var services = scope.ServiceProvider;
             observation = services.GetService<HostingMeters>()?.TrackSchedulerJob();
             correlationScope = services.GetService<ILoggerFactory>()?.CreateLogger<ScheduledJobDispatcher>()
-                .BeginScope(new Dictionary<string, object> { ["CorrelationId"] = CorrelationIds.ForJob(key.ToString(), occurrence) });
+                .BeginScope(new Dictionary<string, object>
+                {
+                    ["CorrelationId"] = CorrelationIds.ForJob(key.ToString(), occurrence),
+                    ["ServerTraceId"] = ExceptionTrace.Current.Id ?? string.Empty
+                });
             var state = services.GetRequiredService<ScheduledJobExecution>();
             state.IsExecuting = true;
             var validator = services.GetRequiredService<IScheduledJobScopeValidator>();
