@@ -141,7 +141,7 @@ internal static class Program
             {
                 return PlatformSqlReadOnlyCli.RunIdentityAsync(args, catalog, output, null, cancellationToken).GetAwaiter().GetResult();
             }
-            if (args.Length > 0 && args[0] is "platform-sql-verify" or "platform-sql-verify-app-pool" or PlatformSqlDailySchedule.CommandName)
+            if (args.Length > 0 && args[0] is "platform-sql-verify" or "platform-sql-verify-app-pool" or PlatformSqlDailySchedule.CommandName or PlatformSqlCu28Rpc.CommandName)
                 return PlatformSqlReadOnlyCli.RunAsync(args, catalog, output, null, cancellationToken).GetAwaiter().GetResult();
             if (args.Length > 0 && args[0] == "test-tenant")
             {

@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：保護 P0／F2 平台 SQL 唯讀命令的固定測試環境、嚴格 TLS、公鑰釘選與輸出契約，避免診斷工具因任意輸入變成正式環境或資料修改入口。
-主要功能與流程：以純合成 organization catalog 與單次查詢委派執行正式 parser，確認合法命令產生固定連線設定及 SELECT 1、SUSER_SNAME() 或集區 SID／資料庫證據摘要；故障注入包含正式組織、未知選項、缺少參數、錯誤結果、未核准登入名稱及已取消 caller，均檢查零 I/O 或拒絕發布。F11 增測強制正確釘選、租約 await 及完整六位元成功條件。
+主要功能與流程：以純合成 organization catalog 與單次查詢委派執行正式 parser，確認合法命令產生固定連線設定及 SELECT 1、SUSER_SNAME() 或集區 SID／資料庫證據摘要；故障注入包含正式組織、未知選項、缺少參數、錯誤結果、未核准登入名稱及已取消 caller，均檢查零 I/O 或拒絕發布。F11 增測強制正確釘選、租約 await 及完整六位元成功條件；CU28 專用真參數化驗證的離線情境覆蓋固定 TCP、相同身分、錯誤旗標 fail-closed 與禁止在租約歸還前發布。
 使用邊界與維護：本檔只使用不可變合成組織、StringWriter 及有界同步完成的 Task，不建立 SQL／SDK 連線、不載入 User Secrets 或實機憑證。writer 與取消來源由每案 using 釋放；測試不持有共享使用者狀態或背景工作，不把離線成功宣稱為 Strict TLS 實機驗收。
 */
 using System;
@@ -228,6 +228,126 @@ public sealed class PlatformSqlReadOnlyCliTests
         Assert.Equal(2, exit);
         Assert.Equal("Platform SQL read-only arguments rejected." + Environment.NewLine, output.ToString());
     }
+
+    /// <summary>
+    /// 合成 SQL 查詢回傳完整 CU28 證明；固定測試組織、TCP、Strict 與正確釘選必須由原 CLI 契約產生。
+    /// 輸出在唯一 AppPool 身分租約歸還後才發布，不能只憑一般固定批次成功當成參數化 RPC。
+    /// </summary>
+    [Fact]
+    public async Task Cu28Rpc_FixedTcpTlsAndIdentity_PublishesOnlyAfterScopeDrains()
+    {
+        using var output = new StringWriter();
+        var insideIdentity = false;
+        var calls = 0;
+        var exit = await PlatformSqlReadOnlyCli.RunAsync(
+            "platform-sql-verify-cu28-rpc --org goodshepherd20 --database GoodShepherd2Platform --pin correct".Split(' '),
+            OrganizationCatalog.Parse(CatalogJson), output, async (options, token) =>
+            {
+                calls++;
+                await Task.Yield();
+                Assert.True(insideIdentity);
+                Assert.Equal("tcp:D365APP01,1433", options.DataSource);
+                Assert.Equal("GoodShepherd2Platform", options.InitialCatalog);
+                Assert.Equal(SqlConnectionEncryptOption.Strict, options.Encrypt);
+                Assert.False(options.TrustServerCertificate);
+                Assert.True(options.IntegratedSecurity);
+                Assert.False(options.Pooling);
+                Assert.False(options.Enlist);
+                Assert.Equal(0, options.ConnectRetryCount);
+                Assert.Equal(@"C:\ProgramData\SpeechMessage\certs\d365-9.1-sql-strict-pin.cer", options.ServerCertificate);
+                token.ThrowIfCancellationRequested();
+                return 15;
+            }, CancellationToken.None, async (read, token) =>
+            {
+                insideIdentity = true;
+                try { return await read(token); }
+                finally
+                {
+                    Assert.Empty(output.ToString());
+                    insideIdentity = false;
+                }
+            });
+
+        Assert.Equal(0, exit);
+        Assert.Equal(1, calls);
+        Assert.False(insideIdentity);
+        Assert.Equal("PLATFORM-SQL CU28-RPC=verified; version=16.0.4325.4; type=nvarchar; size=128" + Environment.NewLine,
+            output.ToString());
+    }
+
+    /// <summary>
+    /// 就算現有身分三位元完整，只要真 RPC 挑戰未被證明或回非預期旗標，就不得發布 CU28 成功。
+    /// 合成委派不開啟 SQL、Windows 身分或讀入正式資料。
+    /// </summary>
+    [Theory]
+    [InlineData(3)]
+    [InlineData(7)]
+    [InlineData(14)]
+    [InlineData(16)]
+    public async Task Cu28Rpc_IncompleteProof_RejectsWithoutSuccessOutput(int flags)
+    {
+        using var output = new StringWriter();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => PlatformSqlReadOnlyCli.RunAsync(
+            "platform-sql-verify-cu28-rpc --org goodshepherd20 --database GoodShepherd2Platform --pin correct".Split(' '),
+            OrganizationCatalog.Parse(CatalogJson), output, (_, _) => Task.FromResult(flags),
+            CancellationToken.None, (read, token) => read(token)));
+
+        Assert.Empty(output.ToString());
+    }
+
+    /// <summary>
+    /// 即使借入替身能完成查詢，也不得為非核定測試組織、非平台資料庫或非正確釘選取得 SQL 身分。
+    /// </summary>
+    [Theory]
+    [InlineData("synthetic-prod-a", "GoodShepherd2Platform", "correct")]
+    [InlineData("goodshepherd20", "master", "correct")]
+    [InlineData("goodshepherd20", "GoodShepherd2Platform", "wrong")]
+    [InlineData("goodshepherd20", "GoodShepherd2Platform", "missing")]
+    public async Task Cu28Rpc_UnapprovedScope_RejectsBeforeIdentityOrSql(string organization, string database, string pin)
+    {
+        using var output = new StringWriter();
+        var exit = await PlatformSqlReadOnlyCli.RunAsync(
+            $"platform-sql-verify-cu28-rpc --org {organization} --database {database} --pin {pin}".Split(' '),
+            OrganizationCatalog.Parse(CatalogJson), output, (_, _) => throw new InvalidOperationException("Unexpected SQL."),
+            CancellationToken.None, (_, _) => throw new InvalidOperationException("Unexpected identity."));
+        Assert.Equal(2, exit);
+        Assert.Equal("Platform SQL read-only arguments rejected." + Environment.NewLine, output.ToString());
+    }
+
+
+    /// <summary>
+    /// 與現場 SQL 無關的命令形狀驗證：只准固定目標、實際引擎查詢及真實 SqlParameter，
+    /// 不以 DECLARE 模擬；回傳值型別或任何字元差異會拒絕。命令由此案例釋放且未連線。
+    /// </summary>
+    [Fact]
+    public void Cu28Rpc_UsesTypedClientParameterAndExactVersionBoundary()
+    {
+        const string challenge = "synthetic-proof";
+        using var command = PlatformSqlCu28Rpc.CreateChallengeCommand(challenge);
+        Assert.Null(command.Connection);
+        Assert.Equal(System.Data.CommandType.Text, command.CommandType);
+        Assert.Contains("SQL_VARIANT_PROPERTY(CONVERT(sql_variant, @proof), 'BaseType')", command.CommandText, StringComparison.Ordinal);
+        Assert.Contains("SQL_VARIANT_PROPERTY(CONVERT(sql_variant, @proof), 'MaxLength')", command.CommandText, StringComparison.Ordinal);
+        Assert.Equal(5, command.CommandTimeout);
+        var parameter = Assert.IsType<SqlParameter>(Assert.Single(command.Parameters));
+        Assert.Equal("@proof", parameter.ParameterName);
+        Assert.Equal(System.Data.SqlDbType.NVarChar, parameter.SqlDbType);
+        Assert.Equal(128, parameter.Size);
+        Assert.Equal(challenge, parameter.Value);
+        Assert.Contains("DB_NAME() = N'GoodShepherd2Platform'", PlatformSqlCu28Rpc.TargetQuery, StringComparison.Ordinal);
+        Assert.Contains("SERVERPROPERTY('MachineName')) = N'D365APP01'", PlatformSqlCu28Rpc.TargetQuery, StringComparison.Ordinal);
+        Assert.Contains("SERVERPROPERTY('InstanceName') IS NULL", PlatformSqlCu28Rpc.TargetQuery, StringComparison.Ordinal);
+        Assert.Contains("SERVERPROPERTY('ProductVersion')) = N'16.0.4325.4'", PlatformSqlCu28Rpc.TargetQuery, StringComparison.Ordinal);
+        Assert.True(PlatformSqlCu28Rpc.MatchesChallenge(challenge, "nvarchar", 256, challenge));
+        Assert.False(PlatformSqlCu28Rpc.MatchesChallenge("Synthetic-proof", "nvarchar", 256, challenge));
+        Assert.False(PlatformSqlCu28Rpc.MatchesChallenge(challenge + " ", "nvarchar", 256, challenge));
+        Assert.False(PlatformSqlCu28Rpc.MatchesChallenge(1, "nvarchar", 256, challenge));
+        Assert.False(PlatformSqlCu28Rpc.MatchesChallenge(null, "nvarchar", 256, challenge));
+        Assert.False(PlatformSqlCu28Rpc.MatchesChallenge(challenge, "varchar", 256, challenge));
+        Assert.False(PlatformSqlCu28Rpc.MatchesChallenge(challenge, "nvarchar", 128, challenge));
+        Assert.False(PlatformSqlCu28Rpc.MatchesChallenge(challenge, "nvarchar", null, challenge));
+    }
+
 
     private const string CatalogJson = """
         {"schemaVersion":1,"organizations":[
