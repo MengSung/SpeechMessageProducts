@@ -81,15 +81,17 @@ public sealed class M1PhoneStepFiveRecoveryLiveTests(ITestOutputHelper output)
             throw Rejected();
         await M1PhoneCorrelation.VerifyPlatformReadyAsync(environment.Settings, run, scope.Shepherd, run.ToString("N"), phone.Token);
         var original = M1ShepherdApprovalRun.Load(evidence, run, scope.Shepherd, a.TenantId, approver);
+        M1ShepherdApprovalRun.ReplyKey[] repliesBefore;
         using (var lease = M1ShepherdMachinePush.OpenVerified(environment.Connector, environment.Shepherd, scope.Shepherd, phone.Token))
         {
             var read = new ReadOnlyOrganizationService(lease.Service);
             _ = original.PrepareApprovedDelete(read.RetrieveMultiple(original.QueryEvent()));
             _ = original.RequireOriginalDeliveryDelete(read.RetrieveMultiple(original.QueryDelivery()));
-            _ = original.RequireRecoveredReplyCleanup(read.RetrieveMultiple(original.QueryReplies(4)), hashes);
+            repliesBefore = original.RequireRecoveredReplyCleanup(read.RetrieveMultiple(original.QueryReplies(4)), hashes);
         }
 
         _ = SchemaFiles.WriteNew(evidence, "phone-step5-resume-intent.json", new { Run = run, PriorProofSha256 = proofSha });
+        // 首筆開始後若推播結果未明，不進清理；外層僅在單一成功收據和防火牆回收同時成立才移除實體三鎖。
         await M1MachineFlow.WithGatewayAsync(environment, diagnostics, window, false, async (credentials, membership, records, observation, token) =>
         {
             _ = await M1GoodButlerGatewayRun.RunAsync(evidence, artifacts, run, environment.Butler, environment.ButlerId,
@@ -109,7 +111,7 @@ public sealed class M1PhoneStepFiveRecoveryLiveTests(ITestOutputHelper output)
             cleanup.CancelAfter(TimeSpan.FromMinutes(8));
             var ct = cleanup.Token;
             window.RequireActiveM1();
-            original.DeleteConfirmedPhoneRecords(environment.Shepherd, environment.Connector, ct, hashes);
+            original.DeleteConfirmedPhoneRecords(environment.Shepherd, environment.Connector, ct, hashes, repliesBefore);
             M1GoodButlerCleanupTransaction.ExecuteStandalone(evidence, run, environment.Butler, environment.ButlerId,
                 environment.ButlerChannel, x.TenantId, y.TenantId, environment.Connector, ct);
             await M1ShepherdLogoRun.CleanupLiveAsync(evidence, run, environment.Shepherd, environment.ShepherdId,

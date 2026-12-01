@@ -78,6 +78,15 @@ internal sealed partial class M1ShepherdApprovalRun
             throw Rejected();
     }
 
+    /// <summary>保留初查主鍵、RowVersion 與批次；再次讀回必須相等才發 CAS，不可清除等待期間重建的同關聯資料。</summary>
+    internal static void RequireUnchangedRecoveryReplies(ReplyKey[]? before, ReplyKey[] current)
+    {
+        if (before is null || current.Length != before.Length ||
+            current.Select(key => key.Record).Distinct().Count() != current.Length ||
+            before.Select(key => key.Record).Distinct().Count() != before.Length ||
+            !new System.Collections.Generic.HashSet<ReplyKey>(before).SetEquals(current)) throw Rejected();
+    }
+
     /// <summary>第一個鍵和版本皆須留在原集合。第二個須有不同主鍵、關聯與批次，重複時不擇一。</summary>
     private (ReplyKey First, ReplyKey Second) ReadPair(EntityCollection rows)
     {

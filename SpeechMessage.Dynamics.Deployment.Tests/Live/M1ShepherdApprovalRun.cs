@@ -432,7 +432,7 @@ internal sealed partial class M1ShepherdApprovalRun
     /// 呼叫端持 M1 鎖，且只允許發生在已結束手機步驟的同一回合。
     /// </summary>
     internal void DeleteConfirmedPhoneRecords(OrganizationDefinition target, IOrganizationConnector connector, CancellationToken ct,
-        string[]? recoveredEvents = null)
+        string[]? recoveredEvents = null, ReplyKey[]? recoveredBefore = null)
     {
         ArgumentNullException.ThrowIfNull(connector);
         ct.ThrowIfCancellationRequested();
@@ -455,6 +455,8 @@ internal sealed partial class M1ShepherdApprovalRun
                 ? RequireReplyCleanup(service.RetrieveMultiple(QueryReplies()))
                 : RequireRecoveredReplyCleanup(service.RetrieveMultiple(QueryReplies(recoveredEvents.Length + 1)), recoveredEvents);
             ct.ThrowIfCancellationRequested();
+            if (recoveredEvents is not null) RequireUnchangedRecoveryReplies(recoveredBefore, replies);
+            else if (recoveredBefore is not null) throw Rejected();
             if (replies.Any(reply => reply.Record == sent.Target.Id)) throw Rejected();
             evidence = new PhoneDeletion(scope, approved.Target.Id, approved.Target.RowVersion, sent.Target.Id,
                 sent.Target.RowVersion, delivery.Intent.BatchKey, replies);

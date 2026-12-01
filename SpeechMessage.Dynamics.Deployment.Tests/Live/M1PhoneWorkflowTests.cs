@@ -89,6 +89,18 @@ public sealed class M1PhoneWorkflowTests
         else Assert.Throws<InvalidDataException>(() => M1ShepherdApprovalRun.RequireExactReplyEvents(expected, actual));
     }
 
+    /// <summary>同一關聯的資料若被換鍵或改版，等待期間的變動仍拒絕精確清理。</summary>
+    [Fact]
+    public void Recovery_DoesNotDeleteReplacedOrModifiedReply()
+    {
+        var original = new M1ShepherdApprovalRun.ReplyKey(Guid.NewGuid(), "1", "batch");
+        M1ShepherdApprovalRun.RequireUnchangedRecoveryReplies([original], [original]);
+        Assert.Throws<InvalidDataException>(() => M1ShepherdApprovalRun.RequireUnchangedRecoveryReplies([original],
+            [original with { Version = "2" }]));
+        Assert.Throws<InvalidDataException>(() => M1ShepherdApprovalRun.RequireUnchangedRecoveryReplies([original],
+            [original with { Record = Guid.NewGuid() }]));
+    }
+
     /// <summary>續跑只接受 03 後的證據；probe 未確認時不得送卡，但原清理仍必須執行。</summary>
     [Theory]
     [InlineData(true, "prepare,whoami,WhoAmIIsolation,probe,approval,FirstApproval,first,SecondApproval,second,butler,ButlerDisplay,cleanup")]
