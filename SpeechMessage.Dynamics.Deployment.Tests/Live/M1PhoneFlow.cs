@@ -1,9 +1,10 @@
 /*
 檔案整體說明
 目的與定位：把 M1 兩支手機的逐步回覆接到固定測試環境的產品操作與清理。
-主要功能與流程：核對相依、線 B、原機器回合、三鎖及測試 LIFF，建立同輪四租戶和兩圖；依手機回覆執行 F12 邀請、雙教會與反例、whoami、兩次審核讀回及雙公司發送。已驗附屬紀錄先移除，最後 F12 精確清理並讀回原基線。
+主要功能與流程：核對相依、線 B 同輪維護承諾、原機器回合、三鎖及測試 LIFF，建立同輪四租戶和兩圖；依手機回覆執行 F12 邀請、雙教會與反例、whoami、兩次審核讀回及雙公司發送。已驗附屬紀錄先移除，最後 F12 精確清理並讀回原基線。
 使用邊界與維護：固定兩測試組織及核定 Channel。回覆不是資料授權；每步的正式範圍由原清冊與獨立讀回決定。沒有可轉交的卡片或憑據；手機回合只持有自己的私密 QR，最後回收。中斷只清已辨識且無未決附屬寫入的範圍，未知結果保留同輪意圖，外側不得重送或放鎖。
 資源與驗證：操作與清理受獨立期限及總期限限制，傳輸、SDK、診斷與小檔讀者由各 scope 排空並確定性釋放。一般測試只驗合成次序與守門，真手機結果須有使用者回覆和實際伺服器的同輪證據。
+F11 只讀本輪第一次審核回覆。第二次確認完成後比對 SQL 原事件與 D365 發送紀錄，正式事件鍵只留在本操作記憶體；不匹配不採認但不妨礙已確認附屬資料走原清理。
 */
 using System;
 using System.IO;
@@ -34,12 +35,13 @@ internal static class M1PhoneFlow
     /// 任何結果不明時禁止借用其他回合的資料或啟動新回合。
     /// </summary>
     internal static async Task RunAsync(string evidenceRoot, Guid run, Guid machineRun, M1MachineEnvironment environment,
-        ExceptionDiagnostics diagnostics, F5PushLiveLockLease window, CancellationToken phone, CancellationToken overall)
+        ExceptionDiagnostics diagnostics, F5PushLiveLockLease window, M1PhoneGate.FreezeApproval freeze,
+        CancellationToken phone, CancellationToken overall)
     {
         var repository = DeploymentCli.FindRepositoryRoot();
         var artifactRoot = Path.Combine(repository, "artifacts");
         window.RequireActiveM1();
-        M1PhoneGate.RequireReady(repository, machineRun);
+        if (M1PhoneGate.RequireReady(repository, machineRun, run, freeze.Sha) != freeze) throw Rejected();
         var handoff = new M1PhoneHandoff(evidenceRoot, run);
         var (app, login) = await VerifyLiffAsync(repository, phone).ConfigureAwait(false);
         var bot = await environment.ShepherdLine.GetBotInfoAsync().ConfigureAwait(false);
@@ -55,12 +57,15 @@ internal static class M1PhoneFlow
         TestTenantManifest[]? tenants = null;
         (PublicAsset First, PublicAsset Second)? logos = null;
         M1ShepherdApprovalRun? approval = null;
+        DateTimeOffset sentAt = default, firstReplyObservedAt = default;
+        string? firstReplyCorrelation = null;
         bool setupStarted = false, logosStarted = false, inviteStarted = false, inviteConfirmed = false;
         bool churchStarted = false, churchConfirmed = false, approvalStarted = false, approvalConfirmed = false;
         bool butlerStarted = false, butlerConfirmed = false;
 
         await M1PhoneWorkflow.RunAsync(new(Prepare, Invite, SendChurch, GiveWhoAmI, SendApproval,
             ReadFirstApproval, ReadSecondApproval, SendButler, handoff.WaitAsync, Restore), phone, overall).ConfigureAwait(false);
+        if (!M1PhoneGate.FreezeStillActive(freeze, TimeProvider.System.GetUtcNow())) throw Rejected();
         _ = SchemaFiles.WriteNew(evidenceRoot, "phone-confirmed.json", scope);
 
         async Task Prepare(CancellationToken ct)
@@ -131,6 +136,7 @@ internal static class M1PhoneFlow
                 {
                     using var client = new HttpClient(observation, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
                     var gateway = new LinePushGateway("GoodShepherd2", credentials, new LinePushClient(client), membership, records, Report);
+                    sentAt = TimeProvider.System.GetUtcNow();
                     await original.SendCardOnceAsync(card, environment.ShepherdPhone, resolver, gateway, observation, token).ConfigureAwait(false);
                 }, ct).ConfigureAwait(false);
             using var readDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
@@ -149,22 +155,30 @@ internal static class M1PhoneFlow
             var replies = service.RetrieveMultiple(original.QueryReplies());
             ct.ThrowIfCancellationRequested();
             original.RecordFirstApproval(rows);
-            original.RecordFirstReply(replies);
+            firstReplyCorrelation = original.RecordFirstReply(replies);
+            firstReplyObservedAt = TimeProvider.System.GetUtcNow();
             return Task.CompletedTask;
         }
 
-        Task ReadSecondApproval(CancellationToken ct)
+        async Task ReadSecondApproval(CancellationToken ct)
         {
             var original = approval ?? throw Rejected();
-            using var read = Lease(ct);
-            var service = new ReadOnlyOrganizationService(read.Service);
-            var rows = service.RetrieveMultiple(original.QueryEvent());
-            var replies = service.RetrieveMultiple(original.QueryReplies());
-            ct.ThrowIfCancellationRequested();
-            _ = original.PrepareApprovedDelete(rows);
-            original.RecordSecondReply(replies);
+            using (var read = Lease(ct))
+            {
+                var service = new ReadOnlyOrganizationService(read.Service);
+                var rows = service.RetrieveMultiple(original.QueryEvent());
+                var replies = service.RetrieveMultiple(original.QueryReplies());
+                ct.ThrowIfCancellationRequested();
+                _ = original.PrepareApprovedDelete(rows);
+                original.RecordSecondReply(replies);
+            }
             approvalConfirmed = true;
-            return Task.CompletedTask;
+            var correlation = firstReplyCorrelation ?? throw Rejected();
+            firstReplyCorrelation = null;
+            var correlationSha256 = await M1PhoneCorrelation.VerifyAsync(environment.Settings, environment.ShepherdId,
+                correlation, sentAt, firstReplyObservedAt, ct).ConfigureAwait(false);
+            _ = SchemaFiles.WriteNew(evidenceRoot, "phone-f11-correlation-confirmed.json",
+                new M1PhoneGate.PhoneCorrelationReceipt(scope, correlationSha256));
         }
 
         async Task SendButler(CancellationToken ct)

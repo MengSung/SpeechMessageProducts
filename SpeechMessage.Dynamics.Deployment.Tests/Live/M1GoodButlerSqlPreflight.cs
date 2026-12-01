@@ -4,6 +4,7 @@
 主要功能與流程：同輪先驗兩組不同的已核身組織及兩份專屬設定，重用 F12 的主機、資料庫、整合登入及 Strict 公鑰釘選守門。解析設定主機後拒絕非核定位址；每組開新 SQL 連線，以同一連線驗實際 TCP 兩端、原始與有效登入、資料庫。兩組各自完整才成功。
 使用邊界與隔離：可信 M1 組合入口須先核對固定測試組織，並以之後清理所用的 Windows 執行環境及設定快照呼叫。Windows 認證管理員可為網路連線採用不同於本機互動登入的身分；因此由 SQL 伺服器解析核准網域帳號的 SID，不比較本地登入，也不借用站台集區或替代身分。不在兩組間 fallback、不做清理或寫入。固定 SQL 批次不傳用戶端參數，不輸出或保存登入名稱、SID 及連線字串。
 資源與驗證：每組操作十五秒、連線八秒、命令五秒。首組失敗或取消即結束，不開次組；兩組不併行，也不共享連線。無連線池、交易 enlist 或連線重試。SQL reader、命令及連線等待完成並反序釋放，外層再處置取消來源。測試使用合成資料列與委派核對登入、拒絕順序、部分證明及晚到取消。離線結果不構成真實 SQL 或清理驗收。
+手機觀測另可借同一套驗證開啟好牧人唯讀連線；先在該連線核對身分與實體 TCP，再移交本輪 F11 呼叫端確定性關閉，失敗不移交。
 */
 using System;
 using System.Data;
@@ -82,6 +83,18 @@ internal static class M1GoodButlerSqlPreflight
         await ProbeAsync(butlerOptions, M1GoodButlerSendProof.Product, probe, ct).ConfigureAwait(false);
     }
 
+    /// <summary>只從好牧人專屬設定開線；同一物理連線證實原始與有效 SID、資料庫及 TCP 兩端後才交付。</summary>
+    /// <returns>由 F11 讀者持有並在命令及讀者排空後釋放的短命連線；失敗時本方法釋放。</returns>
+    internal static async Task<SqlConnection> OpenShepherdVerifiedAsync(IConfiguration settings, Guid organization,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ct.ThrowIfCancellationRequested();
+        return await OpenVerifiedAsync(
+            BuildOptions(RequireConnection(settings, GoodShepherdConfiguration, GoodShepherdProduct),
+                GoodShepherdProduct, organization), ct).ConfigureAwait(false);
+    }
+
     /// <summary>只取呼叫流程的固定產品鍵，缺值立即拒絕；不得使用全域平台或另一產品的設定補缺。</summary>
     private static string RequireConnection(IConfiguration settings, string key, string product)
     {
@@ -125,21 +138,41 @@ internal static class M1GoodButlerSqlPreflight
     /// </summary>
     private static async Task<int> ReadIdentityAsync(SqlConnectionStringBuilder options, CancellationToken ct)
     {
+        await using var connection = await OpenVerifiedAsync(options, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        return CompleteProof;
+    }
+
+    /// <summary>連線建立至證明完成由本方法擁有；不回傳尚未證實的連線或讓另一個程序重用。</summary>
+    private static async Task<SqlConnection> OpenVerifiedAsync(SqlConnectionStringBuilder options, CancellationToken ct)
+    {
         if (!OperatingSystem.IsWindows())
             throw new PlatformNotSupportedException("M1 cleanup must use its Windows execution environment.");
 
         ct.ThrowIfCancellationRequested();
         RequireApprovedResolution(await Dns.GetHostAddressesAsync(options.DataSource, ct).ConfigureAwait(false));
         ct.ThrowIfCancellationRequested();
-        await using var connection = new SqlConnection(options.ConnectionString);
-        await connection.OpenAsync(ct).ConfigureAwait(false);
-        ct.ThrowIfCancellationRequested();
-
-        await using var command = connection.CreateCommand();
-        command.CommandText = ReadProofSql;
-        command.CommandTimeout = 5;
-        await using var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, ct).ConfigureAwait(false);
-        return await ReadResultAsync(reader, ct).ConfigureAwait(false);
+        var connection = new SqlConnection(options.ConnectionString);
+        try
+        {
+            await connection.OpenAsync(ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            await using (var command = connection.CreateCommand())
+            {
+                command.CommandText = ReadProofSql;
+                command.CommandTimeout = 5;
+                await using var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, ct).ConfigureAwait(false);
+                if (await ReadResultAsync(reader, ct).ConfigureAwait(false) != CompleteProof)
+                    throw new InvalidDataException("M1 SQL identity or database proof is incomplete.");
+            }
+            ct.ThrowIfCancellationRequested();
+            return connection;
+        }
+        catch
+        {
+            await connection.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
     }
 
     /// <summary>必須只有一個核定 IPv4，並且沒有另一個可路由位址。允許名稱登錄本地 IPv6；連線後仍須由 SQL 證明使用核定 IPv4。</summary>

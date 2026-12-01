@@ -34,13 +34,15 @@ internal sealed partial class M1ShepherdApprovalRun
         _ = SchemaFiles.WriteNew(root, Path.GetFileName(PathFor(".approval-reply-before.json")), scope);
     }
 
-    /// <summary>第一次手機回覆後要有唯一接受的發送列，另有正式審核決定讀回。</summary>
-    internal void RecordFirstReply(EntityCollection rows)
+    /// <summary>第一次手機回覆後核對唯一正式發送列；只把該列的關聯暫借給同輪 F11 讀者。</summary>
+    internal string RecordFirstReply(EntityCollection rows)
     {
         if (Read<Scope>(".approval-reply-before.json") != scope ||
             rows is null || rows.MoreRecords || rows.Entities.Count != 1) throw Rejected();
+        var row = rows.Entities[0];
         _ = SchemaFiles.WriteNew(root, Path.GetFileName(PathFor(".approval-reply-first.json")),
-            new ReplyReceipt(scope, RequireReplyKey(rows.Entities[0])));
+            new ReplyReceipt(scope, RequireReplyKey(row)));
+        return row.GetAttributeValue<string>("new_correlationid");
     }
 
     /// <summary>第二次必須新增加一個不同正式鍵、原列保持不變，才保存第二筆。</summary>
