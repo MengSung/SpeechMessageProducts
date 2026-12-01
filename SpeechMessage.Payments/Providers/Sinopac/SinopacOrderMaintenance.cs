@@ -7,7 +7,7 @@
  * 主要功能與流程：
  * 先檢查本次 resolver profile、穩定 OrderNo 與命令，再透過同一 partial provider 的 Nonce/AES/Sign 傳輸送出。
  * 只有回應商店、訂單、命令及成功狀態全數相符時才發布成功狀態；provider 拒絕、簽章錯誤、逾時或網路錯誤
- * 會轉成不含原始本文與憑證的固定錯誤結果。呼叫端取消會原樣傳遞。
+ * 僅明確簽章拒絕成為 Failed；其他未證實結果保留原單為 Unknown，提示先查原單。本檔不送第二次。呼叫端取消原樣傳遞。
  *
  * 隔離與資源生命週期：
  * profile、訂單資料只在單次非同步操作中使用，不寫入靜態欄位、快取或共用 HttpClient 標頭。
@@ -30,7 +30,7 @@ internal sealed partial class SinopacPaymentProvider
     /// <param name="profile">Gateway 本次解析的永豐商店設定。</param>
     /// <param name="request">包含受信任穩定 OrderNo 的中立請求。</param>
     /// <param name="cancellationToken">呼叫端取消權杖，傳遞到 Nonce 與 Order I/O。</param>
-    /// <returns>銀行確認取消後為 Cancelled；其餘情況為安全的失敗結果。</returns>
+    /// <returns>銀行確認取消後為 Cancelled；其餘依驗簽及關聯證據區分明確拒絕、未送出或結果未知。</returns>
     public Task<PaymentStatusResult> CancelAuthorizationAsync(
         PaymentMerchantProfile profile,
         OrderMaintenanceRequest request,
@@ -43,7 +43,7 @@ internal sealed partial class SinopacPaymentProvider
     /// <param name="profile">Gateway 本次解析的永豐商店設定。</param>
     /// <param name="request">包含受信任穩定 OrderNo 的中立請求。</param>
     /// <param name="cancellationToken">呼叫端取消權杖，傳遞到 Nonce 與 Order I/O。</param>
-    /// <returns>銀行確認請款後為 Succeeded；其餘情況為安全的失敗結果。</returns>
+    /// <returns>銀行確認請款後為 Succeeded；其餘依驗簽及關聯證據區分明確拒絕、未送出或結果未知。</returns>
     public Task<PaymentStatusResult> CaptureNowAsync(
         PaymentMerchantProfile profile,
         OrderMaintenanceRequest request,
@@ -97,13 +97,32 @@ internal sealed partial class SinopacPaymentProvider
 
             if (!string.Equals(response.ShopNo, shopNo, StringComparison.Ordinal) ||
                 !string.Equals(response.OrderNo, request.OrderNo, StringComparison.Ordinal) ||
-                !string.Equals(response.Command, command, StringComparison.Ordinal) ||
-                !SinopacStatusMapper.IsSuccessStatus(response.Status))
+                !string.Equals(response.Command, command, StringComparison.Ordinal) )
+                return CreateOrderMaintenanceFailure(request.OrderNo, PaymentErrorKind.Unexpected,
+                    "OrderMaintainResponseMismatch", PaymentStatus.Unknown);
+
+            // 只採認既有 V2.6 已知拒絕碼；不得把任意 E 開頭或銀行說明中的文字當成拒絕。
+            // V2.6 §8.3 將 TSNo、Date、Description 都列為必要欄位；不以缺欄的 F 直接判拒絕。
+            var bankCode = StartsWithBankCode(response.Description, "E0602") ? "E0602" :
+                StartsWithBankCode(response.Description, "E0300") ? "E0300" : null;
+            var required = !string.IsNullOrWhiteSpace(response.Date) && !string.IsNullOrWhiteSpace(response.TSNo);
+            var knownRejection = required && response.Status == "F" && bankCode is not null;
+            if (knownRejection || response.Status != "S" || !required ||
+                !StartsWithBankCode(response.Description, "S0000"))
             {
-                return CreateOrderMaintenanceFailure(
-                    request.OrderNo,
-                    PaymentErrorKind.ProviderRejected,
-                    "OrderMaintainResponseMismatch");
+                var diagnostics = new Dictionary<string, string>(StringComparer.Ordinal) { ["order_no"] = request.OrderNo };
+                foreach (var (name, value) in new[] { ("status", response.Status), ("description", response.Description) })
+                {
+                    if (value is not { Length: > 0 and <= 512 } || value.Any(char.IsControl) ||
+                        profile.Credentials.Values.Any(secret => secret is { Length: >= 4 } && value.Contains(secret, StringComparison.Ordinal)) ||
+                        UnsafeCreateDiagnostic().IsMatch(value))
+                        continue;
+                    diagnostics.Add(name, value);
+                }
+                return CreateOrderMaintenanceFailure(request.OrderNo,
+                    knownRejection ? PaymentErrorKind.ProviderRejected : PaymentErrorKind.Unexpected,
+                    knownRejection ? bankCode! : "OrderMaintainOutcomeUnknown",
+                    knownRejection ? PaymentStatus.Failed : PaymentStatus.Unknown) with { Diagnostics = diagnostics };
             }
 
             return new PaymentStatusResult
@@ -129,28 +148,28 @@ internal sealed partial class SinopacPaymentProvider
             return CreateOrderMaintenanceFailure(
                 request.OrderNo,
                 exception.ErrorKind,
-                exception.DiagnosticCode);
+                exception.DiagnosticCode, PaymentStatus.Unknown);
         }
         catch (SinopacSignatureException)
         {
             return CreateOrderMaintenanceFailure(
                 request.OrderNo,
                 PaymentErrorKind.SignatureInvalid,
-                "SignatureInvalid");
+                "SignatureInvalid", PaymentStatus.Unknown);
         }
         catch (OperationCanceledException)
         {
             return CreateOrderMaintenanceFailure(
                 request.OrderNo,
                 PaymentErrorKind.NetworkFailure,
-                "OrderMaintainTimeout");
+                "OrderMaintainTimeout", PaymentStatus.Unknown);
         }
         catch (Exception exception) when (IsNetworkTransportException(exception))
         {
             return CreateOrderMaintenanceFailure(
                 request.OrderNo,
                 PaymentErrorKind.NetworkFailure,
-                "OrderMaintainTransport");
+                "OrderMaintainTransport", PaymentStatus.Unknown);
         }
         catch (Exception exception) when (
             exception is JsonException or CryptographicException or FormatException or OverflowException)
@@ -158,7 +177,7 @@ internal sealed partial class SinopacPaymentProvider
             return CreateOrderMaintenanceFailure(
                 request.OrderNo,
                 PaymentErrorKind.SerializationFailure,
-                "OrderMaintainResponseUnreadable");
+                "OrderMaintainResponseUnreadable", PaymentStatus.Unknown);
         }
     }
 
@@ -166,21 +185,23 @@ internal sealed partial class SinopacPaymentProvider
     /// <param name="orderNo">本次操作的穩定產品訂單識別。</param>
     /// <param name="kind">標準化錯誤分類。</param>
     /// <param name="code">固定或 provider helper 產生的安全診斷碼。</param>
-    /// <returns>狀態固定為 Failed 的中立結果。</returns>
+    /// <param name="status">已確認拒絕或本機未送為 Failed，無可靠終態為 Unknown。</param>
+    /// <returns>保留原訂單；未知時只提示先查詢，不提示再付款。</returns>
     private static PaymentStatusResult CreateOrderMaintenanceFailure(
         string orderNo,
         PaymentErrorKind kind,
-        string code)
+        string code, PaymentStatus status = PaymentStatus.Failed)
     {
         return new PaymentStatusResult
         {
-            Status = PaymentStatus.Failed,
+            Status = status,
             ProductOrderId = orderNo,
+            Diagnostics = new Dictionary<string, string>(StringComparer.Ordinal) { ["order_no"] = orderNo },
             Error = new PaymentError
             {
                 Kind = kind,
                 Code = code,
-                Message = code
+                Message = status == PaymentStatus.Unknown ? "維護結果未知，請先查詢原訂單再決定後續動作。" : code
             }
         };
     }

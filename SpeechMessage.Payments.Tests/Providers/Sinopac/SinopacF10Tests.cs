@@ -192,6 +192,50 @@ public sealed class SinopacF10Tests
     }
 
     /// <summary>
+    /// 維護一旦送出，不可將逾時、連線失敗、無法驗簽、缺欄及未知拒絕碼當成可重送的失敗。
+    /// 用合成傳輸故障與已簽章的銀行回應做正負控制；固定原訂單、只出站一次、未知結果先查原單。
+    /// </summary>
+    [Theory]
+    [InlineData("timeout", PaymentStatus.Unknown)]
+    [InlineData("network", PaymentStatus.Unknown)]
+    [InlineData("bad-signature", PaymentStatus.Unknown)]
+    [InlineData("missing-command", PaymentStatus.Unknown)]
+    [InlineData("wrong-order", PaymentStatus.Unknown)]
+    [InlineData("unknown-rejection", PaymentStatus.Unknown)]
+    [InlineData("known-rejection", PaymentStatus.Failed)]
+    [InlineData("known-order-rejection", PaymentStatus.Failed)]
+    [InlineData("missing-date-rejection", PaymentStatus.Unknown)]
+    [InlineData("missing-description", PaymentStatus.Unknown)]
+    [InlineData("missing-transaction", PaymentStatus.Unknown)]
+    public async Task OrderMaintain_UncertainOutcomePreservesOriginalOrderAndRequiresQuery(string scenario, PaymentStatus expected)
+    {
+        var profile = CreateSyntheticProfile();
+        var handler = new F10ProtocolHandler(profile) { MaintainScenario = scenario,
+            UseInvalidResponseSignature = scenario == "bad-signature" };
+        using var client = new HttpClient(handler);
+        var provider = new SinopacPaymentProvider(client);
+        const string order = "SYNTHETIC-MAINTAIN-001";
+
+        var result = await provider.CaptureNowAsync(profile,
+            new OrderMaintenanceRequest { ProfileName = profile.Name, OrderNo = order }, CancellationToken.None);
+
+        result.Status.Should().Be(expected);
+        result.ProductOrderId.Should().Be(order);
+        result.ProviderTransactionId.Should().BeEmpty();
+        handler.RequestCount.Should().Be(2, "只能取一次 Nonce 並送一次維護，不自動重送或查詢");
+        if (expected == PaymentStatus.Unknown)
+            result.Error.Message.Should().Contain("先查詢原訂單");
+        else
+        {
+            result.Error.Kind.Should().Be(PaymentErrorKind.ProviderRejected);
+            result.Diagnostics.Should().Contain("description", scenario == "known-order-rejection"
+                ? "E0300 synthetic rejection" : "E0602 synthetic rejection");
+        }
+        if (scenario is "bad-signature" or "wrong-order")
+            result.Diagnostics.Should().NotContainKey("description");
+    }
+
+    /// <summary>
     /// 保護一般付款 Gateway 對無效 ExpBillingDays 回傳標準 RequestInvalid，而非向呼叫端拋出 mapper 例外。
     /// 注入 0、31 與非數字值；斷言三例均不建立 HTTP request，合成 handler 不連接銀行。
     /// </summary>
@@ -1172,6 +1216,9 @@ public sealed class SinopacF10Tests
         /// <summary>非 null 時以指定的合成說明注入已簽章的綁卡拒絕，不提供付款頁。</summary>
         public string? CardBindRejectionDescription { get; set; }
 
+        /// <summary>僅本案例持有的合成維護回應或傳輸故障選擇，不觸網。</summary>
+        public string? MaintainScenario { get; set; }
+
         /// <summary>故意破壞本案例的回應簽章，以證明拒絕分類不會繞過驗簽。</summary>
         public bool UseInvalidResponseSignature { get; set; }
 
@@ -1232,6 +1279,11 @@ public sealed class SinopacF10Tests
             if (envelope.APIService == "OrderCreate" && DirectCreateScenario == "timeout")
                 throw new TaskCanceledException("Synthetic order timeout after sending.");
 
+            if (envelope.APIService == "OrderMaintain" && MaintainScenario == "timeout")
+                throw new TaskCanceledException("Synthetic maintenance timeout.");
+            if (envelope.APIService == "OrderMaintain" && MaintainScenario == "network")
+                throw new HttpRequestException("Synthetic maintenance transport failure.");
+
             var aesKey = SinopacCrypto.BuildAesKey(_profile);
             var requestJson = SinopacCrypto.Decrypt(aesKey, envelope.Message, envelope.Nonce);
             var requestObject = JObject.Parse(requestJson);
@@ -1287,15 +1339,22 @@ public sealed class SinopacF10Tests
                     Status = CardBindRejectionDescription is null ? "S" : "F",
                     Description = CardBindRejectionDescription ?? string.Empty
                 },
-                "OrderMaintain" => new
+                "OrderMaintain" => new SinopacOrderMaintainResponse
                 {
-                    OrderNo = (string?)request["OrderNo"] ?? string.Empty,
+                    OrderNo = MaintainScenario == "wrong-order" ? "SYNTHETIC-OTHER" : (string?)request["OrderNo"] ?? string.Empty,
                     ShopNo = _profile.Credentials["ShopNo"],
-                    TSNo = "SYNTHETIC-TSNO-001",
-                    Command = (string?)request["Command"] ?? string.Empty,
-                    Date = "202611260200",
-                    Status = "S",
-                    Description = string.Empty
+                    TSNo = MaintainScenario == "missing-transaction" ? string.Empty : "SYNTHETIC-TSNO-001",
+                    Command = MaintainScenario == "missing-command" ? string.Empty : (string?)request["Command"] ?? string.Empty,
+                    Date = MaintainScenario == "missing-date-rejection" ? string.Empty : "202611260200",
+                    Status = MaintainScenario?.EndsWith("-rejection", StringComparison.Ordinal) == true ? "F" : "S",
+                    Description = MaintainScenario switch
+                    {
+                        "known-rejection" or "bad-signature" or "wrong-order" or "missing-date-rejection" => "E0602 synthetic rejection",
+                        "known-order-rejection" => "E0300 synthetic rejection",
+                        "missing-description" => string.Empty,
+                        "unknown-rejection" => "E9999 synthetic rejection",
+                        _ => "S0000"
+                    }
                 },
                 "OrderPayQuery" => new
                 {
