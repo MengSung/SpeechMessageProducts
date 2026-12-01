@@ -1107,6 +1107,18 @@ $cases = [ordered]@{
         Assert-Condition (@($parsed.Liff.PSObject.Properties).Count -eq 3)
         Assert-Condition ($parsed.ConnectionStrings.Platform -ceq $expectedPlatformSql)
     }
+    DevelopmentSettings_EnrollmentIsExplicitAndRequiresLiff = {
+        # 合成的部署開關不得預設開啟，選用時只在已核定公開映射齊全的測試設定新增一鍵。
+        $url = 'https://goodshepherd20.speechmessage.com.tw/XRMServices/2011/Organization.svc'
+        $source = [pscustomobject]@{ LoginChannelId='2012805181'; MessagingChannelKey='2012804957'; LiffId='2012805181-synthetic' }
+        $off = New-Gs2DevelopmentSettings $url -LiffSettings $source
+        Assert-Condition (-not $off.GoodShepherd2.ContainsKey('DevEnrollment'))
+        $on = New-Gs2DevelopmentSettings $url -LiffSettings $source -EnableDevEnrollment
+        Assert-Condition ($on.GoodShepherd2.DevEnrollment.Enabled -eq $true)
+        Assert-Condition (@($on.GoodShepherd2.DevEnrollment.Keys).Count -eq 1)
+        Assert-Condition ($on.ConnectionStrings.Platform -ceq $off.ConnectionStrings.Platform)
+        Assert-Rejected { New-Gs2DevelopmentSettings $url -EnableDevEnrollment }
+    }
     DevelopmentSettings_InvalidPublicLiffMapping_IsRejected = {
         $bad = @(
             $null,

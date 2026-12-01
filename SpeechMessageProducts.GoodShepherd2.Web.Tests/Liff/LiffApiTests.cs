@@ -77,6 +77,41 @@ public sealed class LiffApiTests
         Assert.Equal(0, f.Released);
     }
 
+    /// <summary>用無轉址的合成 HTTP 重放已觀察到的 SDK 落地路徑；需直接提供既有 HTML，且不取得任何 SDK 租約。</summary>
+    [Theory]
+    [InlineData("/liff/enroll", "enroll")]
+    [InlineData("/liff/whoami?probe=123", "whoami")]
+    public async Task Api_SecondaryLanding_ServesExpectedPageWithoutRedirect(string path, string page)
+    {
+        await using var f = await Fixture.StartAsync(enrollmentEnabled: true);
+        using var response = await f.GetAsync(path, false);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
+        Assert.Null(response.Headers.Location);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        Assert.Equal("no-referrer", Assert.Single(response.Headers.GetValues("Referrer-Policy")));
+        Assert.Equal("nosniff", Assert.Single(response.Headers.GetValues("X-Content-Type-Options")));
+        Assert.Contains($"data-liff-page=\"{page}\"", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Equal(0, f.Released);
+        Assert.Equal(0, f.Verified);
+    }
+
+    /// <summary>拒絕不在白名單的落點；沒有 Enrollment 開關時精確邀請別名也不能擴張既有靜態範圍。</summary>
+    [Theory]
+    [InlineData("/liff/enroll", false)]
+    [InlineData("/liff/Enroll", true)]
+    [InlineData("/liff/enroll/", true)]
+    [InlineData("/liff/whoami/", true)]
+    [InlineData("/liff/not-registered", true)]
+    public async Task Api_SecondaryLanding_UnapprovedPathStays404(string path, bool enrollmentEnabled)
+    {
+        await using var f = await Fixture.StartAsync(enrollmentEnabled: enrollmentEnabled);
+        using var response = await f.GetAsync(path, false);
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Null(response.Headers.Location);
+        Assert.Equal(0, f.Released);
+    }
+
     /// <summary>三輪各64個A/B使用者交錯呼叫，whoami只回本人租戶，跨租戶ping全403；完成後所有SDK租約回基線。</summary>
     [Fact]
     public async Task Api_ConcurrentABRequests_StayIsolatedAndDrain()
@@ -149,7 +184,7 @@ public sealed class LiffApiTests
         private Fixture() => verificationClient = new HttpClient(verificationHandler);
 
         /// <summary>建立合成SDK及真實Program，Kestrel只綁loopback動態埠，部分失敗也會清理。</summary>
-        internal static async Task<Fixture> StartAsync(bool configured = true)
+        internal static async Task<Fixture> StartAsync(bool configured = true, bool enrollmentEnabled = false)
         {
             var f = new Fixture();
             Directory.CreateDirectory(f.directory);
@@ -173,7 +208,8 @@ public sealed class LiffApiTests
                     ["ExceptionNotifications:SendLine"] = "false",
                     ["ConnectionStrings:Platform"] = @"Server=(localdb)\MSSQLLocalDB;Database=GoodShepherd2Platform;Integrated Security=true;Encrypt=true",
                     ["Liff:LoginChannelId"] = configured ? "2012805181" : "", ["Liff:MessagingChannelKey"] = configured ? "2012804957" : "",
-                    ["Liff:LiffId"] = "synthetic-liff"
+                    ["Liff:LiffId"] = "synthetic-liff",
+                    ["GoodShepherd2:DevEnrollment:Enabled"] = enrollmentEnabled ? "true" : "false"
                 });
                 var row = Row(f.TenantId, "synthetic-a", "合成甲租戶");
                 var second = Row(f.SecondTenantId, "synthetic-b", "合成乙租戶");
@@ -209,7 +245,7 @@ public sealed class LiffApiTests
                 f.app = Program.BuildApplication(builder);
                 await f.app.StartAsync();
                 var address = Assert.Single(f.app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses);
-                f.client = new HttpClient { BaseAddress = new Uri(address), Timeout = TimeSpan.FromSeconds(10) };
+                f.client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = new Uri(address), Timeout = TimeSpan.FromSeconds(10) };
                 return f;
             }
             catch { await f.DisposeAsync(); throw; }

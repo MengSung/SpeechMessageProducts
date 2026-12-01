@@ -1,6 +1,6 @@
 /*
 檔案整體說明
-目的與定位：GoodShepherd2 共通層 F12 的開發邀請註冊入口，由 Program 單一註冊呼叫接入，僅 Development 且顯式 Enabled=true 才建立精確 POST 分支。
+目的與定位：GoodShepherd2 共通層 F12 的開發邀請註冊入口，由 Program 單一註冊呼叫接入，僅 Development 且顯式 Enabled=true 才建立精確 POST 分支；同一條件供邀請精確落點註冊。
 主要功能與流程：先限制 JSON 本文為二 KiB、唯一 token 欄位及正規四十三字元 base64url，再以共用五秒官方 verifier 核對伺服器 Login Channel。以原三十二 bytes 的 SHA-256 查唯一邀請，固定時間比對雜湊，核對 UTC 期限、兩個 Choice 旗標、啟用及試用狀態、角色所屬租戶與完整租戶→名額→Channel→產品鏈。依同租戶及官方身分重用唯一正式 Contact，只補缺少的角色；多筆衝突保留並拒絕。單次交易先 CAS 租戶版本及邀請，再建立缺少的正式列，讓不同邀請的並行加入也只放行一批。
 使用邊界與維護：不接受 caller 的角色、租戶或 userId；固定組織與 GoodShepherd2 連線子池由既有組合根守門。憑證、官方身分及 SDK 投影只活於單次 HTTP，不放 Session、快取、日誌或回應；原始 bytes 在 finally 清除。同步 SDK 一旦入場就等待完成，不使用 Task.Run，租約排空後 MarkFaulted／Dispose，manager 仍由 DI 擁有。只有精確交易前兩步的版本衝突屬預期 403；其他 SDK、內部取消、未知提交或清理失敗保留真 Exception 交共用 diagnostics，固定 500 且不重試。已確認提交不以後到取消假稱未寫入。離線交易、競賽與清理測試不等同 D365 或手機實機驗收。
 */
@@ -34,11 +34,15 @@ internal static class DevEnrollmentEndpoint
     internal static void AddGoodShepherd2DevEnrollment(WebApplicationBuilder builder)
     {
         ArgumentNullException.ThrowIfNull(builder);
-        if (!builder.Environment.IsDevelopment() || !string.Equals(
-            builder.Configuration["GoodShepherd2:DevEnrollment:Enabled"], "true", StringComparison.OrdinalIgnoreCase)) return;
+        if (!IsEnabled(builder.Environment, builder.Configuration)) return;
         GoodShepherd2StartupGuard.Validate(builder.Configuration, builder.Environment);
         builder.Services.Insert(0, ServiceDescriptor.Transient<IStartupFilter, EnrollmentStartupFilter>());
     }
+
+    /// <summary>共用 Development 與明確啟用判斷；只讀主機配置，不接受路由、租戶或呼叫端值。</summary>
+    internal static bool IsEnabled(IHostEnvironment environment, IConfiguration configuration) =>
+        environment.IsDevelopment() && string.Equals(configuration["GoodShepherd2:DevEnrollment:Enabled"],
+            "true", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>只攔截精確 POST；其餘請求繼續原管線，故不擴大既有 API 或靜態檔權限。</summary>
     private sealed class EnrollmentStartupFilter : IStartupFilter

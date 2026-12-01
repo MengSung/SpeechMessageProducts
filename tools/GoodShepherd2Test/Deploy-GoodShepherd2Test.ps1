@@ -6,7 +6,7 @@
 不負責組織資料、平台資料庫建置、網域轉接、防火牆或手機驗收，也不修改本機電腦設定。
 主要功能與流程：乾跑只回傳固定部署計畫，不發佈、不建立檔案或遠端連線。明確套用時，
 先從部署工具既有User Secrets精確取用goodshepherd20帳密，再以有界子程序發佈專案，
-產生無秘密的開發設定與網站設定；只從已發佈的開發JSON白名單複製LIFF三項公開識別，
+產生無秘密的開發設定與網站設定；僅明確選用且 LIFF 公開映射齊全才為固定測試站啟用邀請，預設維持停用；只從已發佈的開發JSON白名單複製LIFF三項公開識別，
 提供已核對的測試組織ID時，從同一組織的部署User Secrets精確讀取測試Channel金鑰，
 透過既有加密遠端會話以SecureString傳送，再建立專用集區的成對目錄欄位。首次啟用排程須
 明確選用，與目錄共用同一組織ID；例行部署只從已驗證的上一版專用設定保留目錄及排程。
@@ -84,7 +84,8 @@ param(
     [string]$CertificateThumbprint = '',
     [string]$CrmServerUrl = 'https://goodshepherd20.speechmessage.com.tw/XRMServices/2011/Organization.svc',
     [guid]$TestOrganizationId = [guid]::Empty,
-    [switch]$EnableTestScheduling
+    [switch]$EnableTestScheduling,
+    [switch]$EnableDevEnrollment
 )
 
 $ErrorActionPreference = 'Stop'
@@ -112,7 +113,7 @@ function Get-Gs2PlatformConnectionString {
 function New-Gs2DevelopmentSettings {
     # 只產生固定測試組織、無密碼平台連線、F7公開圖片設定及選用LIFF公開映射；不複製來源其他區段或秘密。
     # 來源只在本次封裝中借用；每項先驗型別、界限與完整性，再逐值建立獨立候選，無reload或共享狀態。
-    param([Parameter(Mandatory)][string]$ServerUrl, [object]$LiffSettings)
+    param([Parameter(Mandatory)][string]$ServerUrl, [object]$LiffSettings, [switch]$EnableDevEnrollment)
     Assert-Gs2CrmUrl $ServerUrl
     $result = [ordered]@{
         CrmConnection = @{ ServerUrl=$ServerUrl }
@@ -140,6 +141,10 @@ function New-Gs2DevelopmentSettings {
             throw 'GS2_LIFF_PUBLIC_MAPPING_REJECTED'
         }
         $result.Liff = $mapping
+    }
+    if ($EnableDevEnrollment) {
+        if (-not $result.Contains("Liff")) { throw "GS2_DEV_ENROLLMENT_REQUIRES_LIFF" }
+        $result.GoodShepherd2.DevEnrollment = @{ Enabled=$true }
     }
     return $result
 }
@@ -1391,9 +1396,9 @@ try {
     $publishedSettings = [IO.File]::ReadAllText($publishedSettingsPath) | ConvertFrom-Json
     $liffProperty = $publishedSettings.PSObject.Properties['Liff']
     if ($null -eq $liffProperty) {
-        $development = New-Gs2DevelopmentSettings $CrmServerUrl
+        $development = New-Gs2DevelopmentSettings $CrmServerUrl -EnableDevEnrollment:$EnableDevEnrollment
     } else {
-        $development = New-Gs2DevelopmentSettings $CrmServerUrl -LiffSettings $liffProperty.Value
+        $development = New-Gs2DevelopmentSettings $CrmServerUrl -EnableDevEnrollment:$EnableDevEnrollment -LiffSettings $liffProperty.Value
     }
     $platformConnectionString = [string]$development.ConnectionStrings.Platform
     [IO.File]::WriteAllText((Join-Path $publish 'appsettings.Development.json'), (($development | ConvertTo-Json -Depth 4) + "`r`n"), $utf8)

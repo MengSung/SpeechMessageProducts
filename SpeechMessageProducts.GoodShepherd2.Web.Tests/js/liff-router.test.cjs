@@ -426,6 +426,7 @@ function enrollmentHarness(t, settings = {}) {
     const win = new EventTarget();
     const status = { textContent: '', set innerHTML(_value) { assert.fail('禁止 innerHTML'); } };
     const calls = [], history = [], navigation = [], violations = [], timers = new Set();
+    let currentHash = settings.hash ?? "#token=" + ENROLL_TOKEN;
     let resolveInit, rejectInit, initialized = false, reads = 0, cancelled = 0, work;
     const initialization = new Promise((resolve, reject) => { resolveInit = resolve; rejectInit = reject; });
     win.AbortController = AbortController;
@@ -434,10 +435,11 @@ function enrollmentHarness(t, settings = {}) {
     win.history = { replaceState(_data, _title, target) {
         if (!initialized) violations.push('history before init');
         history.push(target);
+        currentHash = new URL(target, "https://loopback.example").hash;
     } };
     win.location = {
         get search() { if (!initialized) violations.push('search before init'); return settings.search ?? '?liff.state=enroll'; },
-        get hash() { if (!initialized) violations.push('hash before init'); reads++; return settings.hash ?? '#token=' + ENROLL_TOKEN; },
+        get hash() { if (!initialized) violations.push('hash before init'); reads++; return currentHash; },
         replace(target) { navigation.push(target); }
     };
     win.liff = new Proxy({
@@ -456,6 +458,7 @@ function enrollmentHarness(t, settings = {}) {
         Object.defineProperty(win, name, { get() { assert.fail('禁止儲存或記錄憑證'); } });
     }
     win.fetch = async (url, init) => {
+        if (url === '/api/liff/dev/enroll') assert.equal(currentHash, '', '主動清除網址後才可提交邀請');
         calls.push({ url, init });
         if (url === '/api/liff/config') return { ok: true, status: 200,
             json: async () => ({ liffId: 'synthetic-liff', isDevelopment: settings.development !== false }) };
@@ -500,6 +503,24 @@ test('enroll waits for init, scrubs fragment and posts only invitation', TEST_OP
     assert.equal(h.cancelled, 1); assert.equal(scope.closed, true);
     assert.ok(!h.status.textContent.includes(ENROLL_TOKEN));
     assert.deepEqual(h.navigation, []);
+});
+
+/** 模擬官方 SDK 引發跨文件導向；初頁 owner 離頁排空，只有落地頁 owner 得送一次。 */
+test('secondary enrollment landing owns the one POST after the primary document leaves', TEST_OPTIONS, async t => {
+    const primary = enrollmentHarness(t);
+    const from = primary.start(true); await enrollmentFlush();
+    primary.win.dispatchEvent(new Event('pagehide'));
+    primary.resolveInit(); await from;
+    assert.equal(primary.reads, 0);
+    assert.deepEqual(primary.calls.map(x => x.url), ['/api/liff/config']);
+    const landing = enrollmentHarness(t, { search: '', hash: '#token=' + ENROLL_TOKEN });
+    const to = landing.start(); await enrollmentFlush();
+    assert.equal(landing.reads, 0);
+    landing.resolveInit(); await to;
+    assert.equal(landing.reads, 1);
+    assert.deepEqual(landing.calls.map(x => x.url), ['/api/liff/config', '/api/liff/dev/enroll']);
+    assert.equal(landing.status.textContent, '已加入測試教會。');
+    assert.deepEqual(landing.navigation, []);
 });
 
 test('enroll router whitelist consumes handoff in memory without a token redirect', TEST_OPTIONS, async t => {

@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：F6產品主機的唯一註冊入口，以Program一行組合共用token/filter、產品actor及固定LIFF路由，不修改線A的架構或Channel實作。
 主要功能與流程：啟動讀公開Channel映射，配置齊全時由Host顯式初始化及驗證一次平台選擇表；未配置時拒絕登入且不開SQL。scoped產品resolver與共用filter每請求重建身分，F8前無預設角色。IStartupFilter將公開靜態LIFF及有filter的API分支接入同一Host，其他路由仍委派既有管線。
-使用邊界與維護：設定不取自query；只在Development建立此功能。靜態FileProvider及SQL啟動服務由DI唯一擁有，HTTP停止後釋放，沒有自建背景工作或跨請求使用者快取。分支在F2使用者管線之外，故真正故障明確交同一共用diagnostics並回固定500，不輸出例外本文；filter本身的預期401／403不告警。LIFF app建立與外部部署另驗，不以本機頁面200冒稱實機。
+使用邊界與維護：設定不取自query；只在Development建立此功能。靜態FileProvider及SQL啟動服務由DI唯一擁有，HTTP停止後釋放，沒有自建背景工作或跨請求使用者快取。分支在F2使用者管線之外，故真正故障明確交同一共用diagnostics並回固定500，不輸出例外本文；filter本身的預期401／403不告警。LINE SDK 二次導向的兩個精確落地路徑以同一靜態管線供頁，不對外轉址且不讀 query／fragment；邀請落點與兌換端點共用部署開關。LIFF app建立與外部部署另驗，不以本機頁面200冒稱實機。
 */
 using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -88,13 +88,46 @@ internal sealed class LiffStaticFiles : IDisposable
 internal sealed class LiffStartupFilter(LiffStaticFiles files) : IStartupFilter
 {
     /// <summary>建立固定/liff及/api/liff兩個分支，不改F2健康或其他工作包的routing。</summary>
-    public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+    public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next)
+    {
+        // 配置在管線組合時快照化；每筆 GET 不讀可變設定、身分或 caller 指定的檔名。
+        return app =>
+        {
+            var enrollmentEnabled = DevEnrollmentEndpoint.IsEnabled(
+                app.ApplicationServices.GetRequiredService<IHostEnvironment>(),
+                app.ApplicationServices.GetRequiredService<IConfiguration>());
+            ConfigureBranches(app, next, enrollmentEnabled);
+        };
+    }
+
+    /// <summary>建立固定落地別名與原 API；不發 3xx、沒有憑證傳遞，也不跨請求保留原始路徑。</summary>
+    private void ConfigureBranches(IApplicationBuilder app, Action<IApplicationBuilder> next, bool enrollmentEnabled)
     {
         app.Map("/liff", page =>
         {
             AddSafeFailureBoundary(page);
             if (files.Provider is { } provider)
             {
+                page.Use(async (context, forward) =>
+                {
+                    var path = context.Request.Path;
+                    var replacement = path.Value switch
+                    {
+                        "/whoami" => "/whoami.html",
+                        "/enroll" when enrollmentEnabled => "/enroll.html",
+                        _ => null
+                    };
+                    if (replacement is null || !(HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method)))
+                    {
+                        await forward(context).ConfigureAwait(false);
+                        return;
+                    }
+
+                    // 只改當次內部 Path，不碰 query 或瀏覽器網址；沿用原靜態檔案標頭及取消。
+                    context.Request.Path = replacement;
+                    try { await forward(context).ConfigureAwait(false); }
+                    finally { context.Request.Path = path; }
+                });
                 page.UseDefaultFiles(new DefaultFilesOptions { FileProvider = provider });
                 page.UseStaticFiles(new StaticFileOptions
                 {
@@ -116,7 +149,7 @@ internal sealed class LiffStartupFilter(LiffStaticFiles files) : IStartupFilter
             api.UseEndpoints(WhoAmIEndpoint.MapEndpoints);
         });
         next(app);
-    };
+    }
 
     /// <summary>F6分支最外層的固定安全失敗回應；caller取消原樣向上，真正故障保留真實Exception交同一owner。</summary>
     private static void AddSafeFailureBoundary(IApplicationBuilder branch) =>
