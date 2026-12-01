@@ -11,7 +11,13 @@
  * 共用的 Read<T> 開啟檔案後再次核對大小，解析深度最多 32，拒絕未知及重複 JSON 屬性。
  * Validate 逐一確認固定 solution／publisher／new 前綴、ActivePhase範圍、精確既有實體白名單、欄位身份與唯一性、
  * 進入既有實體白名單輔助函式前先確認Fields／Keys不為null；null集合與其他結構錯誤一律轉成受控資料錯誤，
- * 型別／長度／phase、lookup 目標、選項數值與索引欄位；主要名稱與索引欄仍要求phase 1，P1時間點必須為UserLocal／DateAndTime。
+ * 型別／長度／phase、lookup 目標與明列Merge、選項數值與索引欄位；主要名稱與索引欄仍要求phase 1，P1時間點必須為UserLocal／DateAndTime。
+ * 分層讀取先驗每檔的結構，lookup 目標與主名稱欄位存在性留到完整組合後驗證，允許同層檔案延伸新表；
+ * 跨層僅精確允許 goodshepherd20 的 goodshepherd 層延伸 account 四個核定生命週期欄位；
+ * 此特例不能加入未知欄位、重複平台欄位、鍵或變更實體 metadata，其餘跨層重複實體仍拒絕。
+ * 單檔 Load／Hash 與合併完成後的 Validate 仍拒絕任何未宣告目標，未驗證的局部層不會公開回傳。
+ * 層級檢視只合併一次，實體／檢視名稱不得重複；所有條件欄位也須存在於清單。
+ * 非教會產品即使誤載了平台內的教會實體仍會拒絕，隔離不只依賴設定檔目前剛好正確。
  * Hash 與 HashValue 對已辨識的純結構計算 SHA-256；它們用於完整性與漂移檢查，不代表使用者授權。
  * WriteNew 與 WritePlanMarkdown 共用 WriteContent，以 UTF-8 無 BOM、CRLF 輸出，最多 100 MiB。
  *
@@ -35,6 +41,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using System.Text.RegularExpressions;
 using SpeechMessage.Localization;
 
@@ -49,8 +56,19 @@ internal static class SchemaFiles
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         MaxDepth = 32,
-        WriteIndented = true
+        WriteIndented = true,
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { PreserveLegacyDefinitionShape } }
     };
+    /// <summary>
+    /// 舊結構沒有 views 欄位；僅在空集合時省略，以保留 FS 前 canonical hash。
+    /// 非空檢視完整參與雜湊，讀取仍使用原嚴格未知欄位及重複屬性檢查，不省略任何有效候選。
+    /// </summary>
+    private static void PreserveLegacyDefinitionShape(JsonTypeInfo info)
+    {
+        if (info.Type == typeof(SchemaDefinition))
+            info.Properties.Single(property => property.Name == "views").ShouldSerialize =
+                static (_, value) => value is IReadOnlyList<SchemaView> { Count: > 0 };
+    }
     /// <summary>固定資料庫名稱文法附逾時，不保存任何來源文字或caller狀態。</summary>
     private static readonly Regex Name = new("^new_[a-z][a-z0-9_]{0,79}$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
     /// <summary>固定生成資源的不可變系統表，無scope、request或教會覆寫，可安全共用且沒有背景資源。</summary>
@@ -64,6 +82,102 @@ internal static class SchemaFiles
         var definition = Read<SchemaDefinition>(path, 1_048_576);
         Validate(definition);
         return definition;
+    }
+
+    /// <summary>
+    /// 讀取僅供本類別組合的局部層，驗證格式、身份與欄位約束；允許明確空產品層，
+    /// 並把 lookup 目標存在性延到完整組合後確認，不能將此局部候選交給部署器。
+    /// </summary>
+    private static SchemaDefinition LoadLayer(string path)
+    {
+        var definition = Read<SchemaDefinition>(path, 1_048_576);
+        Validate(definition, allowEmptyEntities: true, validateLookupTargets: false);
+        return definition;
+    }
+
+    /// <summary>
+    /// 依 organization 的分層清單載入並合併 schema。資料夾層可在同一 layer 分檔延伸實體，
+    /// 不同 layer 重複實體、同名欄位或未列組織一律拒絕；所有檔案先讀成 operation-local
+    /// 候選，完成衝突與 ownership／view 驗證後才回傳完整定義。
+    /// </summary>
+    internal static SchemaDefinition LoadForOrganization(string repositoryRoot, string organization)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(repositoryRoot);
+        ArgumentException.ThrowIfNullOrWhiteSpace(organization);
+        var schemaRoot = Path.GetFullPath(Path.Combine(repositoryRoot, "d365", "schema"));
+        var layerPath = Path.Combine(schemaRoot, "layers.json");
+        var layerManifest = ReadLayerManifest(layerPath);
+        if (!layerManifest.Organizations.TryGetValue(organization, out var layers) || layers.Count == 0)
+            throw new InvalidDataException("Organization has no approved schema layers.");
+
+        var definitions = new List<(string Layer, bool Folder, SchemaDefinition Definition)>();
+        foreach (var layer in layers)
+        {
+            if (!IsLayerName(layer)) throw new InvalidDataException("Schema layer name is invalid.");
+            var folder = Path.Combine(schemaRoot, layer);
+            var folderFiles = Directory.Exists(folder)
+                ? Directory.EnumerateFiles(folder, "*.schema.json", SearchOption.TopDirectoryOnly)
+                    .OrderBy(path => path, StringComparer.OrdinalIgnoreCase).ToArray()
+                : Array.Empty<string>();
+            if (folderFiles.Length != 0)
+            {
+                foreach (var file in folderFiles)
+                    definitions.Add((layer, true, LoadLayer(file)));
+                continue;
+            }
+
+            var filePath = Path.Combine(schemaRoot, layer + ".schema.json");
+            if (!File.Exists(filePath))
+                throw new InvalidDataException("Approved schema layer is missing.");
+            definitions.Add((layer, false, LoadLayer(filePath)));
+        }
+
+        if (definitions.Count == 0) throw new InvalidDataException("Schema layer composition is empty.");
+        var first = definitions[0].Definition;
+        var entities = new List<SchemaEntity>();
+        var entityLayers = new Dictionary<string, string>(StringComparer.Ordinal);
+        var views = new List<SchemaView>();
+        var viewLayers = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in definitions)
+        {
+            var definition = item.Definition;
+            if (definition.SchemaVersion != first.SchemaVersion || definition.ActivePhase != first.ActivePhase ||
+                definition.Solution != first.Solution || definition.Publisher != first.Publisher ||
+                definition.Prefix != first.Prefix)
+                throw new InvalidDataException("Schema layers have incompatible identities.");
+
+            foreach (var entity in definition.Entities)
+            {
+                var existingIndex = entities.FindIndex(candidate => candidate.LogicalName == entity.LogicalName);
+                if (existingIndex < 0)
+                {
+                    entityLayers.Add(entity.LogicalName, item.Layer);
+                    entities.Add(entity);
+                }
+                else if (!item.Folder || !string.Equals(entityLayers[entity.LogicalName], item.Layer, StringComparison.Ordinal))
+                {
+                    if (!IsApprovedLifecycleExtension(organization, entityLayers[entity.LogicalName], item.Layer, entity))
+                        throw new InvalidDataException("Schema entity is duplicated across layers.");
+                    entities[existingIndex] = MergeFolderEntity(entities[existingIndex], entity);
+                }
+                else
+                {
+                    entities[existingIndex] = MergeFolderEntity(entities[existingIndex], entity);
+                }
+            }
+
+            if (viewLayers.Add(item.Layer) && layerManifest.Views.TryGetValue(item.Layer, out var layerViews))
+                views.AddRange(layerViews);
+        }
+
+        var merged = first with
+        {
+            Entities = Array.AsReadOnly(entities.ToArray()),
+            Views = Array.AsReadOnly(views.ToArray())
+        };
+        Validate(merged);
+        ValidateLayeredContract(merged, organization);
+        return merged;
     }
 
     /// <summary>讀取有界plan，不接受未知或重複屬性；語意與hash仍須由apply依即時server重驗。</summary>
@@ -112,6 +226,23 @@ internal static class SchemaFiles
         text.AppendLine("- " + Text("PlanHash") + ": " + plan.Sha256);
         text.AppendLine("- " + Text("Safety") + "\n\n## " + Text("Operations") + "\n");
         foreach (var operation in plan.Operations) text.AppendLine("- " + operation.Kind + ": " + operation.Entity + "." + operation.Name);
+        if (plan.RetainedOwnership is { } retained)
+        {
+            text.AppendLine("\n## Existing metadata ownership\n");
+            foreach (var item in retained)
+                text.AppendLine("- " + item.Entity + "; MetadataId=" + item.MetadataId.ToString("D")
+                    + "; retained=" + item.Ownership + "; new-entity contract=UserOwned");
+        }
+        if (plan.Ui is { } ui)
+        {
+            text.AppendLine("\n## UI\n");
+            text.AppendLine("- Solution: " + ui.Solution + "; Product: " + ui.Product + "; Version: " + ui.Version);
+            text.AppendLine("- Fingerprint: " + ui.Fingerprint);
+            foreach (var view in ui.Views)
+                text.AppendLine("- " + (view.NeedsWrite ? view.Id == Guid.Empty ? "CreateView" : "UpdateView" : "VerifyView")
+                    + ": " + view.Definition.Entity + "; " + view.Definition.Name + "; SavedQueryId=" + view.Id.ToString("D")
+                    + "; Include=" + (!view.Included).ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
         if (plan.Operations.Count == 0) text.AppendLine("- " + Text("NoChanges"));
         text.AppendLine("\n## " + Text("Keys") + "\n");
         foreach (var key in plan.PendingKeys) text.AppendLine("- " + Text("Pending") + ": " + key);
@@ -176,12 +307,20 @@ internal static class SchemaFiles
     }
 
     /// <summary>驗全部實體與欄位後才交規劃器；P8只額外允許兩張舊表的指定optional lookup，未知表或欄仍拒絕且不回顯輸入。</summary>
-    internal static void Validate(SchemaDefinition definition)
+    internal static void Validate(SchemaDefinition definition) =>
+        Validate(definition, allowEmptyEntities: false, validateLookupTargets: true);
+
+    /// <summary>
+    /// 共用 schema 驗證；僅私有 LoadLayer 可接受空層並延後跨層目標存在性。
+    /// 所有公開於類別外的完整定義都必須驗目標，未知或漏載的表不能進入 planner。
+    /// </summary>
+    private static void Validate(SchemaDefinition definition, bool allowEmptyEntities, bool validateLookupTargets)
     {
         ArgumentNullException.ThrowIfNull(definition);
         if (definition.SchemaVersion != 1 || definition.ActivePhase is < 1 or > 8 || definition.Solution != "SpeechMessageCore"
             || definition.Publisher != "SpeechMessagePublisher" || definition.Prefix != "new"
-            || definition.Entities is null || definition.Entities.Count is < 1 or > 32)
+            || definition.Entities is null || definition.Entities.Count > 32 ||
+            !allowEmptyEntities && definition.Entities.Count < 1)
             throw new InvalidDataException("Unsupported schema identity or budget.");
         var entities = new HashSet<string>(StringComparer.Ordinal);
         foreach (var entity in definition.Entities)
@@ -200,7 +339,7 @@ internal static class SchemaFiles
                 ValidateField(field);
             }
             if (entity.IsNew && (!ValidName(entity.PrimaryName)
-                || !entity.Fields.Any(field => field.LogicalName == entity.PrimaryName && field.Type == "string" && field.Phase == 1)))
+                || !allowEmptyEntities && !entity.Fields.Any(field => field.LogicalName == entity.PrimaryName && field.Type == "string" && field.Phase == 1)))
                 throw new InvalidDataException("New entity requires its declared primary name field.");
             var keys = new HashSet<string>(StringComparer.Ordinal);
             foreach (var key in entity.Keys)
@@ -212,9 +351,164 @@ internal static class SchemaFiles
                     throw new InvalidDataException("Invalid or duplicate schema key.");
             }
         }
-        foreach (var field in definition.Entities.SelectMany(entity => entity.Fields).Where(field => field.Type == "lookup"))
-            if (!entities.Contains(field.Target)) throw new InvalidDataException("Unknown schema lookup target.");
+        if (validateLookupTargets)
+        {
+            foreach (var field in definition.Entities.SelectMany(entity => entity.Fields).Where(field => field.Type == "lookup"))
+                if (!entities.Contains(field.Target)) throw new InvalidDataException("Unknown schema lookup target.");
+        }
     }
+
+    /// <summary>分層組合只允許同一 folder 檔案延伸欄位／鍵，metadata 身份不因最後一檔覆蓋。</summary>
+    private static SchemaEntity MergeFolderEntity(SchemaEntity first, SchemaEntity second)
+    {
+        if (first.IsNew != second.IsNew || first.DisplayName != second.DisplayName ||
+            first.PluralName != second.PluralName || first.PrimaryName != second.PrimaryName ||
+            first.Audit != second.Audit || first.OwnershipType != second.OwnershipType ||
+            first.OptimisticConcurrency != second.OptimisticConcurrency)
+            throw new InvalidDataException("Schema entity metadata conflicts within a layer folder.");
+        var fields = first.Fields.Concat(second.Fields).ToArray();
+        if (fields.Select(field => field.LogicalName).Distinct(StringComparer.Ordinal).Count() != fields.Length)
+            throw new InvalidDataException("Schema attribute is duplicated within a layer folder.");
+        var keys = first.Keys.Concat(second.Keys).ToArray();
+        if (keys.Select(key => key.LogicalName).Distinct(StringComparer.Ordinal).Count() != keys.Length)
+            throw new InvalidDataException("Schema key is duplicated within a layer folder.");
+        return first with
+        {
+            Fields = Array.AsReadOnly(fields),
+            Keys = Array.AsReadOnly(keys)
+        };
+    }
+
+    /// <summary>
+    /// F3 唯一核定的跨層延伸：好牧人 account 生命週期屬產品層，租戶基本資料屬平台層。
+    /// 只接受四個固定欄位及型別／選項，完整合併仍驗 metadata 一致與欄位唯一；未知產品擴充不能沿此特例穿越。
+    /// </summary>
+    private static bool IsApprovedLifecycleExtension(string organization, string firstLayer, string secondLayer, SchemaEntity entity)
+    {
+        if (organization != "goodshepherd20" || firstLayer != "platform" || secondLayer != "goodshepherd"
+            || entity.LogicalName != "account" || entity.IsNew || entity.Fields.Count != 4 || entity.Keys.Count != 0)
+            return false;
+        return entity.Fields.All(field => field.Phase == 1 && !field.Required && !field.Secured &&
+            (field.LogicalName == "new_lifecyclestatus"
+                ? field.Type == "choice" && field.Options.Select(option => option.Value).SequenceEqual(Enumerable.Range(100000000, 7))
+                : field.LogicalName is "new_trialenddate" or "new_reserveuntil" or "new_periodend"
+                    && field.Type == "datetime" && field.Behavior == "UserLocal" && field.Format == "DateAndTime"));
+    }
+
+    /// <summary>分層專用 ownership 與檢視契約；legacy goodshepherdback 保留舊 nullable ownership 以維持回歸 hash。</summary>
+    private static void ValidateLayeredContract(SchemaDefinition definition, string organization)
+    {
+        if (organization is "construction" or "association" &&
+            definition.Entities.Any(entity => entity.LogicalName is
+                "new_fee" or "new_offeringcategory" or "new_dedication_booking" or "new_stor_lessons"))
+            throw new InvalidDataException("Church-specific schema entity is forbidden in this organization.");
+        foreach (var entity in definition.Entities.Where(entity => entity.IsNew))
+        {
+            if (organization != "goodshepherdback" &&
+                entity.OwnershipType is not ("UserOwned" or "OrganizationOwned"))
+                throw new InvalidDataException("New schema entity requires an explicit ownership type.");
+            if (entity.LogicalName == "new_localizedtext" && entity.OwnershipType == "OrganizationOwned" &&
+                entity.Fields.Any(field => field.Type == "lookup" && field.Target == "account"))
+                throw new InvalidDataException("Tenant business entity cannot be organization-owned.");
+        }
+
+        ValidateViews(definition);
+    }
+
+    /// <summary>檢查 view 的實體／欄位白名單與每個實體唯一預設公用檢視。</summary>
+    private static void ValidateViews(SchemaDefinition definition)
+    {
+        var entities = definition.Entities.ToDictionary(entity => entity.LogicalName, StringComparer.Ordinal);
+        var defaults = new HashSet<string>(StringComparer.Ordinal);
+        var identities = new HashSet<(string Entity, string Name)>();
+        foreach (var view in definition.Views)
+        {
+            if (view is null || !ValidViewText(view.Entity, 128) || !ValidViewText(view.Name, 300) ||
+                view.Columns is null || view.Columns.Count is < 1 or > 64 ||
+                view.Filter is null || view.Filter.Count > 64 || view.Order is null || view.Order.Count > 64)
+                throw new InvalidDataException("Schema view definition is invalid.");
+            if (!identities.Add((view.Entity, view.Name)))
+                throw new InvalidDataException("Schema view definition is duplicated.");
+            if (!entities.TryGetValue(view.Entity, out var entity))
+                throw new InvalidDataException("Schema view references an unknown entity.");
+            var fields = entity.Fields.Select(field => field.LogicalName).ToHashSet(StringComparer.Ordinal);
+            if (view.Columns.Any(column => !ValidName(column) || !fields.Contains(column)) ||
+                view.Columns.Distinct(StringComparer.Ordinal).Count() != view.Columns.Count ||
+                view.Order.Any(column => !ValidName(column) || !fields.Contains(column)) ||
+                view.Order.Distinct(StringComparer.Ordinal).Count() != view.Order.Count ||
+                view.Filter.Any(condition => !ValidName(condition) || !fields.Contains(condition)))
+                throw new InvalidDataException("Schema view contains an unknown or unsafe attribute.");
+            if (view.IsDefault && !defaults.Add(view.Entity))
+                throw new InvalidDataException("An entity has more than one default public view.");
+        }
+    }
+
+    /// <summary>公開檢視名稱與固定條件只允許可見字元，避免未驗證本文進入 FetchXml。</summary>
+    private static bool ValidViewText(string? value, int maximum) =>
+        !string.IsNullOrWhiteSpace(value) && value.Length <= maximum && !value.Any(char.IsControl);
+
+    /// <summary>讀取 layers.json 的嚴格純值描述，不忽略未知欄位或重複 JSON 屬性。</summary>
+    private static LayerManifest ReadLayerManifest(string path)
+    {
+        using var document = ReadDocument(path, 1_048_576);
+        var root = document.RootElement;
+        RejectDuplicateProperties(root);
+        if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject()
+                .Any(property => property.Name is not ("schemaVersion" or "organizations" or "views")))
+            throw new InvalidDataException("Schema layer manifest is invalid.");
+        if (!root.TryGetProperty("schemaVersion", out var version) || version.GetInt32() != 1 ||
+            !root.TryGetProperty("organizations", out var organizations) ||
+            organizations.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Schema layer manifest is invalid.");
+
+        var result = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        foreach (var item in organizations.EnumerateObject())
+        {
+            if (item.Value.ValueKind != JsonValueKind.Array || !item.Value.EnumerateArray().Any())
+                throw new InvalidDataException("Schema organization layer list is invalid.");
+            var names = item.Value.EnumerateArray().Select(value =>
+                value.ValueKind == JsonValueKind.String && value.GetString() is { } name ? name : throw new InvalidDataException("Schema layer name is invalid.")).ToArray();
+            if (names.Distinct(StringComparer.Ordinal).Count() != names.Length || names.Any(name => !IsLayerName(name)))
+                throw new InvalidDataException("Schema layer list contains duplicates or invalid names.");
+            if (!result.TryAdd(item.Name, Array.AsReadOnly(names)))
+                throw new InvalidDataException("Schema organization is duplicated.");
+        }
+
+        var views = new Dictionary<string, IReadOnlyList<SchemaView>>(StringComparer.Ordinal);
+        if (root.TryGetProperty("views", out var rawViews))
+        {
+            if (rawViews.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Schema views are invalid.");
+            foreach (var item in rawViews.EnumerateObject())
+            {
+                if (!IsLayerName(item.Name) || item.Value.ValueKind != JsonValueKind.Array)
+                    throw new InvalidDataException("Schema view layer is invalid.");
+                var parsed = item.Value.Deserialize<SchemaView[]>(Json) ?? throw new InvalidDataException("Schema views are invalid.");
+                views.Add(item.Name, Array.AsReadOnly(parsed));
+            }
+        }
+        return new LayerManifest(result, views);
+    }
+
+    /// <summary>取得有界 JsonDocument；由呼叫端 using 擁有 document，避免 reader 跨方法存活。</summary>
+    private static JsonDocument ReadDocument(string path, long maximumBytes)
+    {
+        var file = new FileInfo(path);
+        if (!file.Exists || file.Length <= 0 || file.Length > maximumBytes ||
+            (file.Attributes & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidDataException("Schema layer manifest is unavailable.");
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (stream.Length <= 0 || stream.Length > maximumBytes) throw new InvalidDataException("Schema layer manifest exceeds its budget.");
+        return JsonDocument.Parse(stream, new JsonDocumentOptions { MaxDepth = 32 });
+    }
+
+    /// <summary>固定 layer 名稱只能是檔名／資料夾名，不能以路徑穿越改變讀取範圍。</summary>
+    private static bool IsLayerName(string value) =>
+        !string.IsNullOrWhiteSpace(value) && value.Length <= 64 &&
+        value.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_');
+
+    private sealed record LayerManifest(
+        IReadOnlyDictionary<string, IReadOnlyList<string>> Organizations,
+        IReadOnlyDictionary<string, IReadOnlyList<SchemaView>> Views);
 
     /// <summary>既有表延伸採逐表逐欄白名單；奉獻實體只接受一個phase 8 optional lookup，不允許順帶管理其他舊欄位。</summary>
     private static bool ValidExistingEntity(SchemaEntity entity)
@@ -242,6 +536,9 @@ internal static class SchemaFiles
     /// <summary>每種型別只接受可明確建立與比對的約束；未知欄位、錯日期或多餘參數全部fail closed。</summary>
     private static void ValidateField(SchemaField field)
     {
+        if (field.CascadeMerge is not null && (field.Type != "lookup" ||
+            field.CascadeMerge != (field.Target is "account" or "contact" ? "Cascade" : "NoCascade")))
+            throw new InvalidDataException("Lookup merge policy conflicts with the server-owned target contract.");
         if (field.Target is null || field.Behavior is null || field.Format is null
             || field.Type is not ("string" or "memo" or "integer" or "choice" or "lookup" or "datetime")
             || (field.Type is "string" or "memo" ? field.MaxLength is < 1 or > 4000 : field.MaxLength != 0)

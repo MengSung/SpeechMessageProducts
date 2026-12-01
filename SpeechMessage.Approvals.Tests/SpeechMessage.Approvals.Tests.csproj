@@ -1,0 +1,26 @@
+<!--
+檔案整體說明
+目的與定位：F9 審核卡片的離線契約測試專案，使用既有 xUnit 與合成 SDK，區分 canonical 語法、權限、隔離、CAS 與排空保證。
+主要功能與流程：先執行尚未實作行為的失敗斷言，再測正式引擎；每案獨立資料與診斷 owner，在失敗路徑仍歸還租約並清理暫存資源。
+使用邊界與維護：一般測試不讀 User Secrets、不連線或寫入實機；實機結果另以 Live3P 標記及證據核對。新增當步登錄方案，不能以合成成功代替 D365 或手機驗收。
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <SpeechMessageStrictCode>true</SpeechMessageStrictCode>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
+    <PackageReference Include="Moq" />
+    <PackageReference Include="coverlet.collector" PrivateAssets="all" />
+    <ProjectReference Include="..\SpeechMessage.Approvals\SpeechMessage.Approvals.csproj" />
+    <ProjectReference Include="..\SpeechMessage.Dynamics.Deployment\SpeechMessage.Dynamics.Deployment.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>

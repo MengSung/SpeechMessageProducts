@@ -9,7 +9,13 @@
  * 日期明確UserLocal/DateAndTime，加密欄啟用field security，稽核包含欄位層級。
  * D3659.1忽略新Lookup稽核時，僅對本次Create回傳ID補IsAuditEnabled=true；部分完成的接續另須原plan/before完整hash與其他約束全符，不能變成通用Update。
  * 新custom表樂觀並行依server預設，outbound必須重讀確認true；產品不反射寫入SDK的唯讀回應屬性，也不修改角色或舊欄位。
- * 發布與驗證：僅定向PublishXml本plan新內容涉及的表，再讀已發布metadata及key狀態；仍有新增差異拋錯，pending key交CLI回不完整結果。
+ * 發布與驗證：schema與UI-only修改共同決定PublishXml實體邊界；保留原schema投影守門，另於before前完整核對所有發布範圍內的既有表metadata。
+ * 平台 UI 方案根的補建／原位修正只加入完整 metadata 基準核對，不把實體加入 PublishXml；寫後對照原基準。
+ * 即使沒有views仍於首寫前與發布前盤點systemform／savedquery，兩來源各對初始UI基準比較；新表只納入建立後立即捕捉的原生UI。
+ * 所有發布範圍內的既有表保存命令區域純值基準，並在首寫前完整落檔、flush／關閉及SHA讀回驗證；Publish前重驗兩來源及基準；新表尚不存在，不送RetrieveEntity。
+ * 同表欄位／雙端關聯／鍵／局部選項只允許寫前SDK請求的完整wire候選加正式回應ID，保留所有舊metadata及新欄成員比較，不將寫後來源改認為核准基準。
+ * 本次新鍵只容許Pending／InProgress／Active；本計畫新lookup僅依22:05決策接受固定補值白名單，其他server額外預設保守拒絕，須另行明確核定，不能略過整表或任意新子樹。
+ * 再讀已發布metadata及key狀態；仍有新增差異拋錯，pending key交CLI回不完整結果。最後核對與發布間仍須由外層維持獨占，SDK不提供原子比較發布。
  * 資源與失敗：SDK由外層lease擁有；本類不Dispose它。同步I/O前後尊重caller取消，不建立背景排程；部分失敗保留before證據與原Exception，不自動刪元件或還原VM。
  * 隔離與限制：所有新ID只能取SDK正式回應，候選與created對照只存活本次apply；metadata備份不是組織資料庫備份，呼叫方法不等於環境獲准寫入。
  * 維護驗證：SchemaEngineTests以真引擎對合成metadata資料庫往返，驗before先落檔、具體SDK參數、原表ID、第二次零寫入、竄改／故障／未發布變更拒絕。
@@ -35,9 +41,14 @@ internal sealed class SchemaDeploymentEngine
     private readonly IOrganizationService service;
     private readonly string directory;
     private readonly TimeProvider clock;
-    /// <summary>使用既有命令lease與固定輸出根，不自建client或服務容器；caller必須先取得同組織寫鎖與合法授權。</summary>
+    /// <summary>
+    /// 使用既有命令lease與固定輸出根，不自建client或服務容器；caller必須先取得同組織寫鎖與合法授權。
+    /// 舊無 target 的測試入口明確固定 goodshepherdback，不能因catalog新增測試組織而隱含選擇。
+    /// </summary>
     internal SchemaDeploymentEngine(IOrganizationService service, string directory, TimeProvider clock)
-        : this(service, directory, clock, OrganizationCatalog.LoadDefault().TestOrganization, OrganizationCatalog.LoadDefault()) { }
+        : this(service, directory, clock,
+            OrganizationCatalog.LoadDefault().GetTest("goodshepherdback"),
+            OrganizationCatalog.LoadDefault()) { }
     /// <summary>正式及測試命令共同使用顯式核定目標與catalog；不以server回傳名稱自行改目標，SDK仍由外層租約唯一擁有。</summary>
     internal SchemaDeploymentEngine(IOrganizationService service, string directory, TimeProvider clock, OrganizationDefinition target, OrganizationCatalog catalog)
     {
@@ -51,13 +62,23 @@ internal sealed class SchemaDeploymentEngine
 
     /// <summary>完整只讀server後交純planner，不讀Plugin DLL或業務資料；冷失敗向上保留原Exception。</summary>
     internal SchemaPlan Plan(SchemaDefinition definition, CancellationToken cancellationToken) =>
-        SchemaPlanner.Create(definition, SchemaMetadata.Read(service, target, cancellationToken), clock.GetUtcNow(), catalog);
+        CreatePlan(definition, SchemaMetadata.Read(service, target, cancellationToken), cancellationToken);
 
     /// <summary>驗收只能比對已發布結構；未發布候選即使完整也不能供實際應用使用，故必須與plan的盤點模式分開。只讀且沿用本命令SDK租約。</summary>
     /// <param name="definition">正式唯一結構清單。</param><param name="cancellationToken">命令owner取消，已入場同步SDK必須返回後才能釋放。</param>
     /// <returns>已發布metadata的完整差異及未Active索引鍵；呼叫端依兩者判定結果，不隱式發布或寫入。</returns>
     internal SchemaPlan Verify(SchemaDefinition definition, CancellationToken cancellationToken) =>
-        SchemaPlanner.Create(definition, SchemaMetadata.Read(service, target, cancellationToken, retrieveAsIfPublished: false), clock.GetUtcNow(), catalog);
+        CreatePlan(definition, SchemaMetadata.Read(service, target, cancellationToken, retrieveAsIfPublished: false), cancellationToken, publishedOnly: true);
+
+    /// <summary>在同一命令內把 metadata 與完整 UI 指紋綁入計畫；沒有 views 的 legacy 格式完全省略 UI 欄位。</summary>
+    private SchemaPlan CreatePlan(SchemaDefinition definition, SchemaSnapshot snapshot, CancellationToken ct, bool publishedOnly = false)
+    {
+        ValidateMergePolicy(definition);
+        var plan = SchemaPlanner.Create(definition, snapshot, clock.GetUtcNow(), catalog);
+        if (definition.Views.Count == 0) return plan;
+        plan = plan with { Ui = UiViewDeployment.Plan(service, definition, snapshot, ct, publishedOnly), Sha256 = "" };
+        return plan with { Sha256 = SchemaFiles.HashValue(plan) };
+    }
 
     /// <summary>用原始受審plan與完整before證明欄位於本輪新增後，只完成新Lookup稽核；其他既有衝突仍須停止，不能拿本入口作通用修改。</summary>
     internal SchemaPlan CompleteCreatedAudits(SchemaPlan original, SchemaSnapshot before, SchemaDefinition definition, CancellationToken cancellationToken)
@@ -113,30 +134,70 @@ internal sealed class SchemaDeploymentEngine
     internal string Export(CancellationToken cancellationToken) =>
         SchemaFiles.WriteNew(directory, "metadata.json", SchemaMetadata.Read(service, target, cancellationToken));
 
-    /// <summary>先即時重驗全部plan、將before snapshot成功flush，才依序新增；中途失敗保留證據，不自動刪除或回復既有元件。</summary>
+    /// <summary>
+    /// 先重驗全部plan、原schema投影及全部發布範圍既有表的完整metadata，before成功flush才新增。
+    /// 所有發布範圍既有表發布前另與命令區域純值基準重驗；同表核定欄位／雙端關聯／鍵／局部選項以寫前wire候選
+    /// 及SDK正式回應ID表達精確增量，其餘差異一律拒絕，不放寬原投影守門。中途故障／取消保留before及原例外，
+    /// SDK與寫鎖仍由caller唯一擁有，局部基準不存SDK物件、不跨命令保留或交背景工作。
+    /// </summary>
     /// <param name="plan">已審核plan，不能以呼叫此方法取代環境隔離/備份授權。</param><param name="definition">本次SSOT。</param>
     /// <param name="cancellationToken">命令owner取消，已入場同步I/O回來後才釋放lease。</param>
     /// <returns>寫後重新讀取的計畫；pending key仍須verify，不表示索引已Active。</returns>
     internal SchemaPlan Apply(SchemaPlan plan, SchemaDefinition definition, CancellationToken cancellationToken)
     {
+        ValidateMergePolicy(definition);
         var before = SchemaMetadata.Read(service, target, cancellationToken);
         SchemaPlanner.ValidatePlan(plan, definition, before, catalog);
-        var publishing = plan.Operations.Where(operation => operation.Kind is "CreateEntity" or "CreateAttribute" or "CreateLookup" or "CreateKey" or "AddOptionValue")
+        if (definition.Views.Count != 0)
+            UiViewDeployment.Validate(service, definition, before, plan.Ui, cancellationToken);
+        else if (plan.Ui is not null)
+            throw new InvalidDataException("Legacy schema plans cannot contain unrequested UI operations.");
+        var schemaPublishing = plan.Operations.Where(operation => operation.Kind is "CreateEntity" or "CreateAttribute" or "CreateLookup" or "CreateKey" or "AddOptionValue")
             .Select(operation => operation.Entity).ToHashSet(StringComparer.Ordinal);
-        if (publishing.Count != 0)
+        var uiPublishing = plan.Ui?.Views.Where(view => view.NeedsWrite).Select(view => view.Definition.Entity)
+            .ToHashSet(StringComparer.Ordinal) ?? new HashSet<string>(StringComparer.Ordinal);
+        var publishing = schemaPublishing.Concat(uiPublishing).ToHashSet(StringComparer.Ordinal);
+        // 查閱的 referenced 端也會新增關聯；即使該端沒有 view 或其他 schema 操作仍需完整保護。
+        foreach (var operation in plan.Operations.Where(operation => operation.Kind == "CreateLookup"))
+            publishing.Add(definition.Entities.Single(entity => entity.LogicalName == operation.Entity).Fields
+                .Single(field => field.LogicalName == operation.Name).Target!);
+        // 方案根修補不需要 PublishXml，但仍把完整既有表 metadata 在首寫前落檔，
+        // 並在寫後比較原基準；核對範圍不能轉成新的發布授權。
+        var guarded = new HashSet<string>(publishing, StringComparer.Ordinal);
+        if (plan.Ui is { } uiPlan)
+            guarded.UnionWith(uiPlan.EntityShells.Where(shell => shell.NeedsInclude).Select(shell => shell.Entity));
+        var existingGuarded = before.Entities.Where(entity => guarded.Contains(entity.LogicalName))
+            .Select(entity => entity.LogicalName).ToArray();
+        UiMetadataPublicationGuard.Snapshot? uiMetadataBaseline = null;
+        if (existingGuarded.Length != 0)
         {
-            // PublishXml以表為粒度，先拒絕本次涉及既有表的未發布結構差異；不可順便發布未審核修改。
+            // PublishXml以表為粒度；即使只有UI修改也會發布同表metadata，
+            // 因此先保留涉及既有表的原schema規劃投影守門，且早於before與第一個寫入。
             var published = SchemaMetadata.Read(service, target, cancellationToken, retrieveAsIfPublished: false);
-            foreach (var entity in before.Entities.Where(entity => publishing.Contains(entity.LogicalName)))
+            foreach (var entity in before.Entities.Where(entity => guarded.Contains(entity.LogicalName)))
             {
                 var old = published.Entities.SingleOrDefault(item => item.Id == entity.Id);
                 if (old is null || SchemaFiles.HashValue(old) != SchemaFiles.HashValue(entity))
                     throw new InvalidDataException("Unpublished metadata changes require separate review before schema apply.");
             }
+            // 完整DataMember檢查補足規劃投影未涵蓋的label、description及cascade，且早於before及任何寫入。
+            // 所有發布範圍既有表都保存完整基準；沒有UI操作的schema-only亦不得繞過完整比較。
+            uiMetadataBaseline = UiMetadataPublicationGuard.Check(service, existingGuarded, cancellationToken);
+        }
+        UiViewScope? schemaUiBaseline = null;
+        if (plan.Ui is null && publishing.Count != 0)
+        {
+            schemaUiBaseline = UiViewDeployment.ReadPublicationScope(service, existingGuarded, cancellationToken);
+            UiPublishScope.Check(UiViewDeployment.Pending(schemaUiBaseline), Array.Empty<Guid>());
         }
         _ = SchemaFiles.WriteNew(directory, "before-metadata.json", before);
+        // 完整wire基準不是planner投影；必須首寫前CreateNew、flush、關閉並與寫前序列化SHA讀回比對。
+        // 沒有既有發布端點時保存明確空基準，絕不宣稱新表原先已有完整metadata。
+        UiMetadataBaselineFile.Persist(directory, uiMetadataBaseline, plan, cancellationToken);
+        if (plan.Ui is not null) _ = SchemaFiles.WriteNew(directory, "before-ui-plan.json", plan.Ui);
         var publisherId = plan.PublisherId;
         var created = new Dictionary<(string Entity, string Name), Guid>();
+        var metadataAdditions = new UiMetadataPublicationGuard.SchemaDelta();
         foreach (var operation in plan.Operations)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -166,13 +227,29 @@ internal sealed class SchemaDeploymentEngine
                         Entity = new EntityMetadata
                         {
                             SchemaName = entity.LogicalName, DisplayName = new Label(entity.DisplayName, before.LanguageCode),
-                            DisplayCollectionName = new Label(entity.PluralName, before.LanguageCode), OwnershipType = OwnershipTypes.OrganizationOwned,
+                            DisplayCollectionName = new Label(entity.PluralName, before.LanguageCode),
+                            OwnershipType = entity.OwnershipType switch
+                            {
+                                "UserOwned" => OwnershipTypes.UserOwned,
+                                "OrganizationOwned" => OwnershipTypes.OrganizationOwned,
+                                // 舊單檔 schema 的 canonical hash 尚未包含 ownershipType；
+                                // 分層載入器會在候選邊界拒絕新表缺值，只有 legacy 入口保留既有
+                                // OrganizationOwned 預設，避免回溯部署因新增欄位而改變歷史語意。
+                                _ => OwnershipTypes.OrganizationOwned
+                            },
                             // 樂觀並行為server唯讀metadata；custom entity預設true，後續重新讀取必須核對outbound要求。
                             IsActivity = false, IsAuditEnabled = new BooleanManagedProperty(entity.Audit)
                         }, PrimaryAttribute = primary
                     }, cancellationToken);
                     created.Add((entity.LogicalName, ""), RequireId(response.EntityId));
                     created.Add((entity.LogicalName, entity.PrimaryName), RequireId(response.AttributeId));
+                    if (schemaUiBaseline is not null)
+                    {
+                        // 僅允許本次正式建立的新表原生 UI；立即捕捉，不到發布前才採信任意新列。
+                        var native = UiViewDeployment.ReadPublicationScope(service, new[] { entity.LogicalName }, cancellationToken);
+                        _ = UiViewDeployment.Pending(native);
+                        schemaUiBaseline = UiViewDeployment.AppendPublicationScope(schemaUiBaseline, native);
+                    }
                     break;
                 }
                 case "CreateAttribute":
@@ -181,30 +258,39 @@ internal sealed class SchemaDeploymentEngine
                     var entity = definition.Entities.Single(entity => entity.LogicalName == operation.Entity);
                     var field = entity.Fields.Single(field => field.LogicalName == operation.Name && field.Phase <= definition.ActivePhase);
                     var attribute = Attribute(field, entity.IsNew && entity.Audit, before.LanguageCode);
+                    // SDK可能修改request，必須在入場前脫離純值；只有本次一般欄的正式回應ID可綁定增量。
+                    var addition = operation.Kind == "CreateAttribute" && existingGuarded.Contains(entity.LogicalName, StringComparer.Ordinal)
+                        ? metadataAdditions.CaptureAttribute(entity.LogicalName, attribute, cancellationToken) : null;
                     Guid id;
                     if (operation.Kind == "CreateLookup")
                     {
+                        var relationship = new OneToManyRelationshipMetadata
+                        {
+                            SchemaName = "new_" + entity.LogicalName + "_" + field.LogicalName,
+                            ReferencedEntity = field.Target, ReferencedAttribute = field.Target + "id", ReferencingEntity = entity.LogicalName,
+                            CascadeConfiguration = new CascadeConfiguration
+                            {
+                                Delete = CascadeType.Restrict, Assign = CascadeType.NoCascade,
+                                Merge = field.CascadeMerge == "Cascade" ? CascadeType.Cascade : CascadeType.NoCascade,
+                                Reparent = CascadeType.NoCascade, Share = CascadeType.NoCascade, Unshare = CascadeType.NoCascade
+                            }
+                        };
+                        var lookupAddition = target.Name is "goodshepherd20" or "construction" or "association"
+                            ? metadataAdditions.CapturePlannedLookup(entity.LogicalName, (LookupAttributeMetadata)attribute, relationship, cancellationToken)
+                            : metadataAdditions.CaptureLookup(entity.LogicalName, (LookupAttributeMetadata)attribute, relationship, cancellationToken);
                         var response = Execute<CreateOneToManyResponse>(new CreateOneToManyRequest
                         {
                             SolutionUniqueName = definition.Solution, Lookup = (LookupAttributeMetadata)attribute,
-                            OneToManyRelationship = new OneToManyRelationshipMetadata
-                            {
-                                SchemaName = "new_" + entity.LogicalName + "_" + field.LogicalName,
-                                ReferencedEntity = field.Target, ReferencedAttribute = field.Target + "id", ReferencingEntity = entity.LogicalName,
-                                CascadeConfiguration = new CascadeConfiguration
-                                {
-                                    Delete = CascadeType.Restrict, Assign = CascadeType.NoCascade, Merge = CascadeType.NoCascade,
-                                    Reparent = CascadeType.NoCascade, Share = CascadeType.NoCascade, Unshare = CascadeType.NoCascade
-                                }
-                            }
+                            OneToManyRelationship = relationship
                         }, cancellationToken);
                         id = RequireId(response.AttributeId);
-                        _ = RequireId(response.RelationshipId);
+                        metadataAdditions.AddLookup(lookupAddition, id, RequireId(response.RelationshipId));
                         if (entity.IsNew && entity.Audit) EnableCreatedLookupAudit(entity.LogicalName, field.LogicalName, id, definition.Solution, cancellationToken);
                     }
                     else id = RequireId(Execute<CreateAttributeResponse>(new CreateAttributeRequest
                     { EntityName = entity.LogicalName, Attribute = attribute, SolutionUniqueName = definition.Solution }, cancellationToken).AttributeId);
                     created.Add((entity.LogicalName, field.LogicalName), id);
+                    if (addition is not null) metadataAdditions.Add(addition, id);
                     break;
                 }
                 case "AddOptionValue":
@@ -212,24 +298,32 @@ internal sealed class SchemaDeploymentEngine
                     var field = definition.Entities.Single(entity => entity.LogicalName == operation.Entity).Fields
                         .Single(field => field.LogicalName == operation.Name && field.Type == "choice" && field.Phase <= definition.ActivePhase);
                     var option = field.Options.Single(option => option.Value == operation.OptionValue && option.Label == operation.OptionLabel);
+                    var label = new Label(option.Label, before.LanguageCode);
+                    var optionAddition = metadataAdditions.CaptureOption(operation.Entity, operation.Name,
+                        new OptionMetadata(label, option.Value), cancellationToken);
                     var response = Execute<InsertOptionValueResponse>(new InsertOptionValueRequest
                     {
                         EntityLogicalName = operation.Entity, AttributeLogicalName = operation.Name,
-                        Value = option.Value, Label = new Label(option.Label, before.LanguageCode), SolutionUniqueName = definition.Solution
+                        Value = option.Value, Label = label, SolutionUniqueName = definition.Solution
                     }, cancellationToken);
                     if (response.NewOptionValue != option.Value) throw new InvalidDataException("Inserted option identity is inconsistent.");
+                    metadataAdditions.AddOption(optionAddition);
                     break;
                 }
                 case "CreateKey":
                 {
                     var entity = definition.Entities.Single(entity => entity.LogicalName == operation.Entity);
                     var key = entity.Keys.Single(key => key.LogicalName == operation.Name);
+                    var keyMetadata = new EntityKeyMetadata { SchemaName = key.LogicalName,
+                        DisplayName = new Label(key.LogicalName, before.LanguageCode), KeyAttributes = key.Attributes.ToArray() };
+                    var keyAddition = metadataAdditions.CaptureKey(entity.LogicalName, keyMetadata, cancellationToken);
                     var response = Execute<CreateEntityKeyResponse>(new CreateEntityKeyRequest
                     {
                         EntityName = entity.LogicalName, SolutionUniqueName = definition.Solution,
-                        EntityKey = new EntityKeyMetadata { SchemaName = key.LogicalName, DisplayName = new Label(key.LogicalName, before.LanguageCode), KeyAttributes = key.Attributes.ToArray() }
+                        EntityKey = keyMetadata
                     }, cancellationToken);
                     created.Add((entity.LogicalName, key.LogicalName), RequireId(response.EntityKeyId));
+                    metadataAdditions.AddKey(keyAddition, response.EntityKeyId);
                     break;
                 }
                 case "IncludeEntity":
@@ -250,19 +344,52 @@ internal sealed class SchemaDeploymentEngine
             }
             cancellationToken.ThrowIfCancellationRequested();
         }
-        var changedEntities = plan.Operations.Where(operation => operation.Kind is "CreateEntity" or "CreateAttribute" or "CreateLookup" or "CreateKey" or "AddOptionValue")
-            .Select(operation => operation.Entity).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        var uiOwnedIds = Array.Empty<Guid>();
+        if (plan.Ui is not null)
+        {
+            var candidateMetadata = SchemaMetadata.Read(service, target, cancellationToken);
+            var generatedScope = UiViewDeployment.ReadScope(service, definition, candidateMetadata, cancellationToken);
+            var createdEntities = plan.Operations.Where(operation => operation.Kind == "CreateEntity")
+                .Select(operation => operation.Entity).ToHashSet(StringComparer.Ordinal);
+            // CreateEntity 會由 server 產生原生表單／預設檢視，僅納入本輪新表的正式子元件。
+            // 舊表的未知 UI 永不藉此放行；來源停止後的其他新變更仍由發布前差異核對攔下。
+            var nativeIds = generatedScope.Unpublished.Where(row => createdEntities.Contains(row.Entity)).Select(row => row.Id).ToArray();
+            uiOwnedIds = UiViewDeployment.Apply(service, definition, candidateMetadata, plan.Ui, directory, cancellationToken).ToArray();
+            var pendingScope = UiViewDeployment.ReadScope(service, definition, candidateMetadata, cancellationToken);
+            UiViewDeployment.CheckBeforePublish(service, definition, candidateMetadata, plan.Ui, uiOwnedIds, pendingScope, cancellationToken);
+            UiPublishScope.Check(UiViewDeployment.Pending(pendingScope), uiOwnedIds.Concat(nativeIds).Distinct());
+        }
+        var changedEntities = publishing.Order(StringComparer.Ordinal).ToArray();
+        // 即使不需要發布，方案外殼寫入也不得改到基準結構；不讀取或採用任意寫後值作期望。
+        if (uiMetadataBaseline is not null)
+            _ = UiMetadataPublicationGuard.Check(service, existingGuarded, cancellationToken, uiMetadataBaseline, metadataAdditions);
         if (changedEntities.Length != 0)
         {
+            if (schemaUiBaseline is not null)
+                UiViewDeployment.CheckUnchangedPublicationScope(schemaUiBaseline,
+                    UiViewDeployment.ReadPublicationScope(service, publishing, cancellationToken), cancellationToken);
             // RetrieveAsIfPublished只供衝突盤點，不能當已發布證據；僅定向發布本plan新增所涉表，不PublishAll其他產品變更。
             var xml = new XElement("importexportxml", new XElement("entities", changedEntities.Select(name => new XElement("entity", name))));
             _ = Execute<PublishXmlResponse>(new PublishXmlRequest { ParameterXml = xml.ToString(SaveOptions.DisableFormatting) }, cancellationToken);
         }
         var after = SchemaMetadata.Read(service, target, cancellationToken, retrieveAsIfPublished: false);
-        var remaining = SchemaPlanner.Create(definition, after, clock.GetUtcNow(), catalog);
+        var remaining = CreatePlan(definition, after, cancellationToken, publishedOnly: true);
         _ = SchemaFiles.WriteNew(directory, "after-metadata.json", after);
-        if (remaining.Operations.Count != 0) throw new InvalidOperationException("Schema apply completed with missing metadata components.");
+        if (remaining.Operations.Count != 0 || remaining.Ui?.Changes > 0)
+            throw new InvalidOperationException("Schema apply completed with missing metadata or published UI components.");
         return remaining;
+    }
+
+    /// <summary>
+    /// 本計畫三組織的正式plan/apply必須明列account/contact Merge=Cascade，早於任何SDK寫入拒絕缺漏。
+    /// 歷史清單的純解析／hash仍可保留null供唯讀事件重建；它不能經本計畫寫入入口部署。
+    /// </summary>
+    private void ValidateMergePolicy(SchemaDefinition definition)
+    {
+        if (target.Name is "goodshepherd20" or "construction" or "association" &&
+            definition.Entities.SelectMany(entity => entity.Fields).Any(field =>
+                field.Type == "lookup" && field.Target is "account" or "contact" && field.CascadeMerge != "Cascade"))
+            throw new InvalidDataException("Planned account/contact lookup requires explicit Cascade merge.");
     }
 
     /// <summary>建構明確新欄位，固定附錄型別、日期與安全；不轉換既有欄位，後續Update例外僅限新Lookup啟用稽核。</summary>

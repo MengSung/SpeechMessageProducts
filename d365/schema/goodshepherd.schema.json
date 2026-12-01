@@ -1,0 +1,194 @@
+{
+  "schemaVersion": 1,
+  "activePhase": 8,
+  "solution": "SpeechMessageCore",
+  "publisher": "SpeechMessagePublisher",
+  "prefix": "new",
+  "entities": [
+    {
+      "logicalName": "new_offeringcategory",
+      "displayName": "奉獻類別",
+      "pluralName": "奉獻類別",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "primaryName": "new_name",
+      "fields": [
+        {
+          "logicalName": "new_accountid",
+          "displayName": "租戶",
+          "type": "lookup",
+          "phase": 1,
+          "target": "account", "cascadeMerge": "Cascade",
+          "required": true
+        },
+        {
+          "logicalName": "new_code",
+          "displayName": "代碼",
+          "type": "string",
+          "phase": 1,
+          "maxLength": 50
+        },
+        {
+          "logicalName": "new_name",
+          "displayName": "名稱",
+          "type": "string",
+          "phase": 1,
+          "maxLength": 100,
+          "required": true
+        },
+        {
+          "logicalName": "new_sortorder",
+          "displayName": "排序",
+          "type": "integer",
+          "phase": 1
+        },
+        {
+          "logicalName": "new_accountingcode",
+          "displayName": "會計代碼",
+          "type": "string",
+          "phase": 1,
+          "maxLength": 50
+        },
+        {
+          "logicalName": "new_legacyoptionvalue",
+          "displayName": "舊選項值",
+          "type": "integer",
+          "phase": 1
+        }
+      ],
+      "keys": [
+        {
+          "logicalName": "new_ak_offeringcategory",
+          "attributes": [
+            "new_accountid",
+            "new_code"
+          ]
+        }
+      ]
+    },
+    {
+      "logicalName": "new_fee",
+      "displayName": "收費單",
+      "pluralName": "收費單",
+      "isNew": false,
+      "audit": false,
+      "fields": [
+        {
+          "logicalName": "new_offeringcategoryid",
+          "displayName": "奉獻類別",
+          "type": "lookup",
+          "phase": 8,
+          "target": "new_offeringcategory",
+          "required": false
+        }
+      ],
+      "keys": []
+    },
+    {
+      "logicalName": "new_dedication_booking",
+      "displayName": "奉獻預約",
+      "pluralName": "奉獻預約",
+      "isNew": false,
+      "audit": false,
+      "fields": [
+        {
+          "logicalName": "new_offeringcategoryid",
+          "displayName": "奉獻類別",
+          "type": "lookup",
+          "phase": 8,
+          "target": "new_offeringcategory",
+          "required": false
+        }
+      ],
+      "keys": []
+    },
+    {
+      "logicalName": "new_stor_lessons",
+      "displayName": "學員課程紀錄",
+      "pluralName": "學員課程紀錄",
+      "isNew": false,
+      "audit": false,
+      "fields": [
+        {
+          "logicalName": "new_saved_flag",
+          "displayName": "課程儲存觸發標記",
+          "type": "string",
+          "phase": 5,
+          "maxLength": 2000
+        }
+      ],
+      "keys": []
+    },
+    {
+      "logicalName": "account",
+      "displayName": "教會",
+      "pluralName": "教會",
+      "isNew": false,
+      "audit": false,
+      "fields": [
+        {
+          "logicalName": "new_lifecyclestatus",
+          "displayName": "生命週期",
+          "type": "choice",
+          "phase": 1,
+          "options": [
+            {
+              "value": 100000000,
+              "label": "申請中"
+            },
+            {
+              "value": 100000001,
+              "label": "待啟用"
+            },
+            {
+              "value": 100000002,
+              "label": "試用中"
+            },
+            {
+              "value": 100000003,
+              "label": "進行中"
+            },
+            {
+              "value": 100000004,
+              "label": "待配發名額"
+            },
+            {
+              "value": 100000005,
+              "label": "保留中"
+            },
+            {
+              "value": 100000006,
+              "label": "已結束"
+            }
+          ]
+        },
+        {
+          "logicalName": "new_trialenddate",
+          "displayName": "試用結束時間",
+          "type": "datetime",
+          "phase": 1,
+          "behavior": "UserLocal",
+          "format": "DateAndTime"
+        },
+        {
+          "logicalName": "new_reserveuntil",
+          "displayName": "保留期限",
+          "type": "datetime",
+          "phase": 1,
+          "behavior": "UserLocal",
+          "format": "DateAndTime"
+        },
+        {
+          "logicalName": "new_periodend",
+          "displayName": "期末時間",
+          "type": "datetime",
+          "phase": 1,
+          "behavior": "UserLocal",
+          "format": "DateAndTime"
+        }
+      ],
+      "keys": []
+    }
+  ]
+}

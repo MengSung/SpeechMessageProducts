@@ -7,6 +7,27 @@
       "host": "goodshepherdback.speechmessage.com.tw",
       "switchState": "off",
       "tierOverrides": []
+    },
+    {
+      "name": "goodshepherd20",
+      "kind": "test",
+      "host": "goodshepherd20.speechmessage.com.tw",
+      "switchState": "off",
+      "tierOverrides": []
+    },
+    {
+      "name": "construction",
+      "kind": "test",
+      "host": "construction.speechmessage.com.tw",
+      "switchState": "off",
+      "tierOverrides": []
+    },
+    {
+      "name": "association",
+      "kind": "test",
+      "host": "association.speechmessage.com.tw",
+      "switchState": "off",
+      "tierOverrides": []
     }
   ]
 }

@@ -1,0 +1,12 @@
+{
+  "id": "f3-channel-pool",
+  "title": "F3 Channel 名額池離線閘門與實機打通",
+  "status": "in_progress",
+  "complexity": "L+",
+  "risk": "high",
+  "domain": "backend",
+  "currentPhase": "implementation",
+  "nextAction": "F3離線9205/9205及ClaudeOnly修正複審通過；合併推送後立即依02A §5 quiesce→F0／FS→三組織→F3實機，不開F5",
+  "createdAt": "2026-11-27T09:41:37+08:00",
+  "branch": "cl/lane-a"
+}

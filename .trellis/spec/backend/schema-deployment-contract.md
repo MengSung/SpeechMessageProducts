@@ -175,3 +175,35 @@ Schema_MissingOptionValue_PlansAddOptionValue、Schema_AddOptionValue_TwiceIdemp
 上述固定測試指令保留。正式白名單以--org <name> --production操作，寫入先精確stdin名稱確認；catalog/target從共同入口顯式傳到SchemaDeploymentEngine/Metadata/Planner，不使用ambient static。
 Metadata核server uniqueName等於指定target，planner再查白名單；apply沿完整原hash重算，OrganizationId漂移仍拒絕。路徑為artifacts/d365/<canonical-name>與d365/snapshots/<canonical-name>。
 smoke仍由共同關卡禁止production，原probe test身分不擴張。舊方法簽章委派repo唯一test描述，不能把任意server名稱當授權。全程SDK借用至同步I/O排空，由命令lease釋放。
+
+## FS 原始表單 XML 與查詢轉換（2026-11-28）
+
+D365 9.1 一般 published／unpublished 的 formxml 可能依語系投影不同。正式 UI 兩來源只從相同 FetchXML alias 取得原始 XML，保留所有 label 原文逐字比較；不得以忽略翻譯或正規化來放寬 pending 檢查。QueryExpression 的 EntityName 條件先由目前同組織的 QueryExpressionToFetchXml 官方唯讀訊息轉成數字 ObjectTypeCode，不硬編代碼、不共用跨組織字典。轉換 XML ≤64KiB、禁止 DTD／外部解析；只允許固定 systemform 欄位、單一 objecttypecode IN 範圍及 formid ASC，分頁／cookie 保真。AliasedValue 的來源實體與屬性必須精確匹配，缺 alias／普通 formxml 混入／無效UTF-8／身份、scope 或預算故障皆拒絕整頁，不 fallback。UiFormXmlReaderTests 另保護真 label 變更仍被拒絕、候選不修改 SDK 原快照、轉換／讀取取消及容量上限；實機診斷與正式 FS 驗收必須分開記錄。
+
+## FS savedquery 執行期版面契約（2026-11-28）
+
+D365 9.1 的 solution 匯出 XSD 不等於 savedquery Create 的執行期 XSD。D365APP01已安裝 LayoutXmlValidator 的內嵌契約要求 grid name／object／select／preview／icon／jump 齊全；缺少屬性時callback拋CrmException(string)，該版本預設錯碼為0x80040216。ViewDefinitions固定產生icon=1及jump=第一個已核准顯示欄位，不新增Fetch欄、不猜主鍵或ObjectTypeCode。UiRuntimeLayoutContractTests以獨立合成子集先重現同型SDK fault再驗正常產物；不能把離線通過或ValidateSavedQueryRequest的Fetch驗證當成Create／發布成功。
+
+測試專用UiSavedQueryValidationProbe只允許固定new_linechannel／new_name與同表主鍵對照，官方Validate訊息不持久化；layout比較只有固定管理列、最多16列、128 XML節點／64KiB字元。末頁MoreRecords=false仍可帶cookie，cookie先限字元再限UTF-8至16KiB後捨棄，不重播、不輸出。MoreRecords=true、超限、重複正式ID、錯scope／投影／型別皆拒絕，不以顯示名稱去重。Live owner先ProductionGuard與真身分、單一租約，退出SDK／組態／CTS後排空ExceptionDiagnostics，不保存跨案例資料。
+
+## FS 新建lookup固定補值與完整基準（2026-11-28 22:05決策）
+
+正式分層清單對account/contact為主實體lookup明列`cascadeMerge: Cascade`，SchemaField nullable欄省略null保留歷史canonical hash；嚴格parser拒絕錯型別／錯目標政策。三個本計畫組織的plan/apply在SDK寫入前另拒絕缺明列值；歷史清單僅純解析／hash可保留舊null供唯讀事件診斷，不能經本計畫寫入入口部署。
+
+`CapturePlannedLookup`只對本輪CreateLookup寫前無ID的候選啟用固定補值，正式回應ID綁定後仍要求baseline不存在同一原子樹。舊CaptureLookup仍精確；新關聯只明列AssociatedMenuConfiguration固定空Label／10000順序／空ViewId、IsCustomizable固定managed property、RollupView及其餘實機fixture核實的固定值。navigation名稱只從寫前schema／欄位推導；不複製寫後值、不依prefix忽略未知子樹、不改舊label／cascade。Merge必須寫前正確，不把錯NoCascade吸收成可接受。完整字典比較仍拒絕新未知節點／錯預設／任何舊節點漂移。
+
+Schema Apply在第一個SDK寫入前，將完整發布範圍既有表的wire純值排序保存為`before-ui-metadata-baseline.json`，綁正式OrganizationId、plan SHA及schema hash；兩來源已完整相等才形成基準。先從寫前UTF8／CRLF本文計算SHA，CreateNew→Flush(true)→關閉→禁止覆寫發布，再串流開檔讀回SHA比對，成功才保存`.sha256.json`憑據並繼續。寫入／讀回／容量／取消／SHA不符全部拒絕首寫，100MiB上限，handle在返回前關閉。沒有既有端點則明確保存空值，不假稱新表原已存在；它是metadata證據，不是組織資料庫備份。
+
+真node-differences fixture四次觀察110節點、完整wire正向及未授權／錯預設／未知節點／舊label負向，另以真引擎證明完整檔衝突零寫入、首寫故障前已保存完整節點與SHA、竄改拒絕。goodshepherd20歷史原完整基準缺口仍為false；核定只以三表當前published=unpublished及兩新關聯限定差異作替代，不能由新baseline宣稱原件復原。
+
+## FS construction新增元件預期補值（2026-11-29）
+
+適用於02A§12.3委派下對2026-11-28 18:55／22:05既有決策的專案Claude解釋；不增加重試額度。每個原子樹仍須是當次plan的CreateAttribute/CreateLookup/CreateKey、baseline不存在並由正式SDK回應綁定ID。只列account.new_istenant/new_tenantcode/new_istesttenant/new_timezone/new_logourl/new_themecolor/new_channelslot、contact.new_lineid與account.new_ak_tenant；其他新增仍精確原候選比較。
+
+固定補值只由寫前候選及具體型別規則推導：managed property完整四節點、空Description、LCID／原Label副本、EntityLogicalName、字串儲存長度、選項已核定值／Label及固定版本。不採任意actual屬性；非null候選功能值不覆蓋，未知節點仍由完整Equal拒絕。Label／OptionSet的GUID與ColumnNumber／CreatedOn／ModifiedOn是服務端配置的技術收據，固定成員、CLR型別及範圍逐項驗；正式metadata GUID非空、UserLocalizedLabel必與同LCID原文及正式Label ID相同、日期有效且修改不早於建立且最多晚一分鐘、欄序號≥10000。同時存在兩來源的每個非集合節點必須相等，只保留已核定的新key indexstatus0至2轉換。
+
+Active新key的AsyncJob可以是固定asyncoperation空參照占位（Id=Guid.Empty、Name/RowVersion=null、KeyAttributes=0），此占位不代表另一筆job、也不是正式元件空ID豁免。Pending／InProgress／Failed不能以空job占位通過。未知job子節點、其他邏輯名及已存在key均拒絕。
+
+衍生名稱欄只准account.new_istenantname／new_istesttenantname／new_channelslotname，AttributeOf必須精確指向本輪新父欄；原baseline不存在，正式ID與root相同且異於父ID。依固定Virtual或String型別產完整80／90節點，column=父column+1、建立在父建立後一分鐘內且修改等於建立；計數由原預期加一，不能抄actual。原樣合成SDK候選沒有伺服器EntityLogicalName時不要求衍生欄，完整Equal仍保留。已發布衍生root不得在未發布來源換成另一個ID。
+
+真891差異fixture只含6個原baseline哨兵／計數，明標不含完整原baseline；來源SHA綁完整67291節點證據。RED必重現正式Equal的同InvalidDataException；未知屬性／元件、舊變更／遺失、錯Label／型別／選項／target、錯衍生父欄／名稱／計數／時間／ID、跨來源收據漂移、取消及來源mutation隔離必須通過。唯讀重播成功不等於原apply成功或外部寫入授權。

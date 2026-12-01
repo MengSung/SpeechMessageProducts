@@ -1,7 +1,8 @@
 /*
  * 檔案整體說明
  *
- * 目的與定位：以合成相依圖及實際方案保護 R2／R3／R4／R9；每個反例只違反指定邊界，
+ * 目的與定位：以合成相依圖及實際方案保護 R2／R3／R4／R9 與 SharedToProduct；
+ * 每個反例只違反指定邊界，
  * 避免以其他建置失敗冒充架構拒絕。測試不讀任何秘密、不連資料庫；實際專案僅進行有界
  * MSBuild／來源評估，子程序、串流與來源快照由讀取器及當次案例釋放。
  *
@@ -10,6 +11,17 @@
  * - P3-01 黃金工具精確分類並保護反向參考與沙箱隔離，未知或相似名稱仍拒絕。
  * - P5-02 僅 PluginHarness 的 net48 節點取得目標例外；其他工具與相似名稱仍檢查 ProductTarget。
  * - P2-05共用核心向Localization取字合法，反向仍拒絕；雙目標專案不能指向只有 net10 的產品，即使當次建置選到 net10 也不豁免整體雙目標契約。
+ * - F1 依既有 DAG 分辨產品、工具與共用層；未知專案仍視為共用來源並 fail closed。
+ *   合成反例保護分類，真實方案圖驗證共用層的產品相依已移至產品 Hosting。
+ * - F2 新主機僅以精確名稱登錄；合成圖與來源反例保護主機互參、公開外殼及共用反向相依，
+ *   F1 必要補正以合成來源驗證 F2 的兩個精確 static 契約，錯專案、命名空間、形狀、巢狀及相似名稱仍拒絕；
+ *   測試不建立主機、不執行來源，也不依賴線 B 的實作檔。
+ * - F6 的 LIFF 共用 adapter 以精確名稱沿用 ASP.NET Core 層級；合成圖保護 Hosting／
+ *   Localization 向下依賴、基礎層反向拒絕、同層互參拒絕及共用不得參考產品。
+ *   相似名稱仍未知；產品主機可組合 LIFF，但 LIFF 型別不能因此取得主機公開表面豁免。
+ * - F1 必要補正以合成圖登錄 F4 的 Scheduling 共用引擎，保護向下參考 Hosting／
+ *   Localization、同層與反向拒絕、SharedToProduct、目標相容及精確名稱邊界。
+ *   測試專案仍依 IsTest 判定；來源案例保留主機公開限制，不執行排程或依賴線 B 工作樹。
  * - Extensions、ASP.NET 與 Dataverse 直接套件不得進入共用雙目標；以各套件正反例保護辨識。
  * - P6-06 以合成圖注入九個舊 ASP.NET Core 套件，保護直接及還原相依的拒絕，
  *   並以真實 ChurchReport 的 Debug／Release 評估確認不再使用這些套件；不啟動網站或外部連線。
@@ -152,6 +164,646 @@ public sealed class ArchitectureRuleTests
     public void HostToHost_IsRejected()
     {
         Assert.Contains(ArchitectureRules.Validate(Graph(Product("SpeechMessageProducts.ChurchReport", "net10.0", "net10.0", "SpeechMessageProducts.LineWebhook"), Product("SpeechMessageProducts.LineWebhook", "net10.0", "net10.0"))), x => x.Rule == "HostReference");
+    }
+
+    /// <summary>
+    /// F2 精確主機可組合既有 Hosting、ToolUtility 與通用 Webhook 管線；合法向下相依
+    /// 證明新主機取得產品層級，但共用層反向參考仍同時違反產品與層序邊界。
+    /// 節點全為案例內純值，不讀秘密、不載入產品或持有主機資源。
+    /// </summary>
+    [Fact]
+    public void GoodShepherd2Host_ExactLayer_AllowsFoundationAndRejectsReverseReference()
+    {
+        var host = Product("SpeechMessageProducts.GoodShepherd2.Web", "net10.0", "net10.0",
+            "SpeechMessage.Hosting", "ToolUtility", "LineMessagingProcessor.AspNetCore");
+        var hosting = Product("SpeechMessage.Hosting", "net10.0", "net10.0");
+        var tool = Product("ToolUtility", "net10.0", "net10.0");
+        var pipeline = Product("LineMessagingProcessor.AspNetCore", "net10.0", "net10.0");
+        Assert.Empty(ArchitectureRules.Validate(Graph(host, hosting, tool, pipeline)));
+        var violations = ArchitectureRules.Validate(Graph(
+            hosting with { References = new[] { host.Name } }, host, tool, pipeline));
+        Assert.Contains(violations, item => item.Rule == "SharedToProduct" &&
+            item.Project == hosting.Name && item.Dependency == host.Name);
+        Assert.Contains(violations, item => item.Rule == "LayerDirection" &&
+            item.Project == hosting.Name && item.Dependency == host.Name);
+    }
+
+    /// <summary>
+    /// 新主機與兩個既有主機的任一方向參考均必須回報 HostReference；
+    /// 不以一般 LayerDirection 或 UnknownProject 失敗冒充獨立主機邊界保護。
+    /// 合成圖由本案例擁有，沒有組件執行、網路或跨案例狀態。
+    /// </summary>
+    /// <param name="existing">已知主機的精確專案名稱。</param>
+    /// <param name="reverse">是否由既有主機參考新主機。</param>
+    [Theory]
+    [InlineData("SpeechMessageProducts.ChurchReport", false)]
+    [InlineData("SpeechMessageProducts.ChurchReport", true)]
+    [InlineData("SpeechMessageProducts.LineWebhook", false)]
+    [InlineData("SpeechMessageProducts.LineWebhook", true)]
+    public void GoodShepherd2Host_HostReferences_AreRejected(string existing, bool reverse)
+    {
+        var source = reverse ? existing : "SpeechMessageProducts.GoodShepherd2.Web";
+        var dependency = reverse ? "SpeechMessageProducts.GoodShepherd2.Web" : existing;
+        var violations = ArchitectureRules.Validate(Graph(
+            Product(source, "net10.0", "net10.0", dependency),
+            Product(dependency, "net10.0", "net10.0")));
+        Assert.Contains(violations, item => item.Rule == "HostReference" &&
+            item.Project == source && item.Dependency == dependency);
+        Assert.DoesNotContain(violations, item => item.Rule == "UnknownProject");
+    }
+
+    /// <summary>
+    /// F2 主機沿用 Program／Registration／Endpoints 公開外殼規則；
+    /// 注入一般公開服務必須精確拒絕，不能套用 ChurchReport 的 MVC 簽章例外。
+    /// 純來源只在當次 Roslyn 掃描存活，metadata 由規則引擎確定釋放。
+    /// </summary>
+    [Fact]
+    public void GoodShepherd2Host_PublicSurface_RejectsNonShellType()
+    {
+        var host = Product("SpeechMessageProducts.GoodShepherd2.Web", "net10.0", "net10.0") with
+        {
+            Sources = new[] { Source("Host.cs", """
+                public static class Program {}
+                public static class HostRegistration {}
+                public static class HealthEndpoints {}
+                public sealed class MutableRequestService {}
+                internal sealed class RequestOwner {}
+                """) }
+        };
+        var violation = Assert.Single(ArchitectureRules.ValidateSource(Graph(host)));
+        Assert.Equal("R2HostPublicType", violation.Rule);
+        Assert.Equal("MutableRequestService", violation.Dependency);
+    }
+
+    /// <summary>
+    /// F2 計畫要求的產品識別與啟動守門必須可公開；逐一以頂層、非泛型 static class
+    /// 合成來源驗證 Debug／Release 均零違規，防止舊外殼規則誤擋合法組合根契約。
+    /// 只借用當次 Roslyn metadata，來源不執行、不讀秘密，規則引擎於返回前釋放 owner。
+    /// </summary>
+    /// <param name="scope">契約所屬的精確完整命名空間。</param>
+    /// <param name="name">計畫明定的型別名稱。</param>
+    [Theory]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.Web", "GoodShepherd2Product")]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.Web.Startup", "GoodShepherd2StartupGuard")]
+    public void R2_GoodShepherd2Contracts_ExactStaticShells_AreAllowed(string scope, string name)
+    {
+        foreach (var configuration in new[] { "Debug", "Release" })
+        {
+            var host = Product("SpeechMessageProducts.GoodShepherd2.Web", "net10.0", "net10.0") with
+            {
+                Configuration = configuration,
+                PreprocessorSymbols = new[] { configuration == "Debug" ? "DEBUG" : "RELEASE" },
+                Sources = new[] { Source("Contract.cs", $"namespace {scope}; public static class {name} {{}}") }
+            };
+            Assert.Empty(ArchitectureRules.ValidateSource(Graph(host)));
+        }
+    }
+
+    /// <summary>
+    /// 將兩個完整合法型別原封不動放進其他既有主機，必須各回報 R2HostPublicType；
+    /// 此故障注入防止依短名或完整型別名稱取得跨專案豁免。純來源與結果僅活於本案例，
+    /// metadata 由規則引擎清理，不建立主機或共用可變狀態。
+    /// </summary>
+    /// <param name="project">不得取得 F2 契約權限的其他主機。</param>
+    [Theory]
+    [InlineData("SpeechMessageProducts.LineWebhook")]
+    [InlineData("SpeechMessageProducts.ChurchReport")]
+    public void R2_GoodShepherd2Contracts_OtherHosts_AreRejected(string project)
+    {
+        var host = Product(project, "net10.0", "net10.0") with
+        {
+            Sources = new[]
+            {
+                Source("Product.cs", "namespace SpeechMessageProducts.GoodShepherd2.Web; public static class GoodShepherd2Product {}"),
+                Source("Guard.cs", "namespace SpeechMessageProducts.GoodShepherd2.Web.Startup; public static class GoodShepherd2StartupGuard {}")
+            }
+        };
+        var violations = ArchitectureRules.ValidateSource(Graph(host));
+        Assert.Equal(2, violations.Count);
+        Assert.All(violations, item =>
+        {
+            Assert.Equal("R2HostPublicType", item.Rule);
+            Assert.Equal(project, item.Project);
+        });
+        Assert.Contains(violations, item => item.Dependency == "SpeechMessageProducts.GoodShepherd2.Web.GoodShepherd2Product");
+        Assert.Contains(violations, item => item.Dependency == "SpeechMessageProducts.GoodShepherd2.Web.Startup.GoodShepherd2StartupGuard");
+    }
+
+    /// <summary>
+    /// 相同短名若位於錯誤、相似、全域或大小寫不同的命名空間仍須拒絕；同主機一般服務
+    /// 與近似型別名亦不可獲准。注入來源可解析，斷言唯一診斷的規則及完整身分，避免以
+    /// 語法錯誤冒充邊界保護；所有文字與 metadata 僅由本次同步掃描持有並清理。
+    /// </summary>
+    /// <param name="scope">故意使用的命名空間；空值表示全域。</param>
+    /// <param name="name">未符合精確完整身分的公開型別。</param>
+    [Theory]
+    [InlineData("", "GoodShepherd2Product")]
+    [InlineData("", "GoodShepherd2StartupGuard")]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.Web.Startup", "GoodShepherd2Product")]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.Web", "GoodShepherd2StartupGuard")]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.Web.Other", "GoodShepherd2Product")]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.Web.Startup.Other", "GoodShepherd2StartupGuard")]
+    [InlineData("Pretend.SpeechMessageProducts.GoodShepherd2.Web", "GoodShepherd2Product")]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.Web.StartupPretender", "GoodShepherd2StartupGuard")]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.web", "GoodShepherd2Product")]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.Web.startup", "GoodShepherd2StartupGuard")]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.Web", "MutableRequestService")]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.Web.Startup", "MutableRequestService")]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.Web", "GoodShepherd2ProductService")]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.Web.Startup", "GoodShepherd2StartupGuardService")]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.Web", "GoodShepherd2Products")]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.Web.Startup", "GoodShepherd2StartupGuards")]
+    public void R2_GoodShepherd2Contracts_WrongIdentity_IsRejected(string scope, string name)
+    {
+        var declaration = $"public static class {name} {{}}";
+        var identity = scope.Length == 0 ? name : scope + "." + name;
+        var host = Product("SpeechMessageProducts.GoodShepherd2.Web", "net10.0", "net10.0") with
+        {
+            Sources = new[] { Source("Contract.cs", scope.Length == 0 ? declaration : $"namespace {scope}; {declaration}") }
+        };
+        var violation = Assert.Single(ArchitectureRules.ValidateSource(Graph(host)));
+        Assert.Equal("R2HostPublicType", violation.Rule);
+        Assert.Equal(identity, violation.Dependency);
+    }
+
+    /// <summary>
+    /// 即使完整名稱正確，實例類別、結構、介面、record 或泛型 static 類別都不是計畫的
+    /// 固定外殼。逐一注入有效宣告，唯一完整身分診斷證明形狀檢查不能只比較字串；
+    /// 來源不執行，沒有連線或產品 owner，metadata 隨同步掃描結束釋放。
+    /// </summary>
+    /// <param name="scope">原契約命名空間。</param>
+    /// <param name="kind">刻意替換的型別宣告形狀。</param>
+    /// <param name="name">含泛型參數時仍須被拒絕的型別名稱。</param>
+    [Theory]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.Web", "class", "GoodShepherd2Product")]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.Web.Startup", "class", "GoodShepherd2StartupGuard")]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.Web", "struct", "GoodShepherd2Product")]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.Web.Startup", "struct", "GoodShepherd2StartupGuard")]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.Web", "interface", "GoodShepherd2Product")]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.Web.Startup", "interface", "GoodShepherd2StartupGuard")]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.Web", "record", "GoodShepherd2Product")]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.Web.Startup", "record", "GoodShepherd2StartupGuard")]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.Web", "static class", "GoodShepherd2Product<T>")]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.Web.Startup", "static class", "GoodShepherd2StartupGuard<T>")]
+    public void R2_GoodShepherd2Contracts_WrongShape_IsRejected(string scope, string kind, string name)
+    {
+        var host = Product("SpeechMessageProducts.GoodShepherd2.Web", "net10.0", "net10.0") with
+        {
+            Sources = new[] { Source("Contract.cs", $"namespace {scope}; public {kind} {name} {{}}") }
+        };
+        var violation = Assert.Single(ArchitectureRules.ValidateSource(Graph(host)));
+        Assert.Equal("R2HostPublicType", violation.Rule);
+        Assert.Equal(scope + "." + name, violation.Dependency);
+    }
+
+    /// <summary>
+    /// 把相同短名巢狀放進合法 Program，不能藉外層入口或 namespace 相符取得頂層契約
+    /// 權限；決定性斷言僅拒絕完整巢狀身分，保留原 Program 外殼斷言。
+    /// 合成來源不執行，所有資料為案例區域值，規則引擎確定釋放 metadata。
+    /// </summary>
+    /// <param name="scope">與合法契約相同的命名空間。</param>
+    /// <param name="name">故意宣告為巢狀的契約短名。</param>
+    [Theory]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.Web", "GoodShepherd2Product")]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.Web.Startup", "GoodShepherd2StartupGuard")]
+    public void R2_GoodShepherd2Contracts_NestedNames_AreRejected(string scope, string name)
+    {
+        var host = Product("SpeechMessageProducts.GoodShepherd2.Web", "net10.0", "net10.0") with
+        {
+            Sources = new[] { Source("Contract.cs",
+                $"namespace {scope}; public static class Program {{ public static class {name} {{}} }}") }
+        };
+        var violation = Assert.Single(ArchitectureRules.ValidateSource(Graph(host)));
+        Assert.Equal("R2HostPublicType", violation.Rule);
+        Assert.Equal(scope + ".Program." + name, violation.Dependency);
+    }
+
+    /// <summary>
+    /// 新主機只以完整名稱登錄；相似前綴與大小寫變體仍回報 UnknownProject，
+    /// 避免以任意產品命名取得高層相依權限。案例只有短生命週期純值。
+    /// </summary>
+    /// <param name="name">刻意冒充新主機的未登錄名稱。</param>
+    [Theory]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.Web.Other")]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.web")]
+    public void GoodShepherd2Host_SimilarNames_RemainUnknown(string name)
+    {
+        Assert.Contains(ArchitectureRules.Validate(Graph(Product(name, "net10.0", "net10.0"))),
+            item => item.Rule == "UnknownProject" && item.Project == name);
+    }
+
+    /// <summary>
+    /// F6 的精確 net10 LIFF 共用節點可同時向下使用 Hosting 與雙目標 Localization，
+    /// 空違規清單證明合法依賴不再被 UnknownProject 誤擋。所有節點為案例內純值，
+    /// 不依賴線 B 的檔案、不載入產品或建立須釋放的外部資源。
+    /// </summary>
+    [Fact]
+    public void LiffSharedLayer_HostingAndLocalizationDependencies_AreAllowed()
+    {
+        Assert.Empty(ArchitectureRules.Validate(Graph(
+            Product("SpeechMessage.Liff.AspNetCore", "net10.0", "net10.0",
+                "SpeechMessage.Hosting", "SpeechMessage.Localization"),
+            Product("SpeechMessage.Hosting", "net10.0", "net10.0"),
+            Product("SpeechMessage.Localization", "net10.0", "net462;net10.0"))));
+    }
+
+    /// <summary>
+    /// 基礎層不得反向取得 LIFF adapter；逐目標注入反向邊，精確斷言 LayerDirection，
+    /// Localization 另須保留 DualTargetReference，不能以未知名稱或其他失敗冒充拒絕。
+    /// 合成圖僅在當次同步驗證持有，不讀檔案、憑證或建立網路與背景資源。
+    /// </summary>
+    /// <param name="foundation">不得反向引用 LIFF 的基礎專案。</param>
+    /// <param name="target">本案例的實際評估目標。</param>
+    /// <param name="targets">基礎專案完整目標，避免 net10 掩蓋雙目標契約。</param>
+    [Theory]
+    [InlineData("SpeechMessage.Hosting", "net10.0", "net10.0")]
+    [InlineData("SpeechMessage.Localization", "net10.0", "net462;net10.0")]
+    [InlineData("SpeechMessage.Localization", "net462", "net462;net10.0")]
+    public void LiffSharedLayer_FoundationReverseReferences_AreRejected(string foundation, string target, string targets)
+    {
+        var violations = ArchitectureRules.Validate(Graph(
+            Product(foundation, target, targets, "SpeechMessage.Liff.AspNetCore"),
+            Product("SpeechMessage.Liff.AspNetCore", "net10.0", "net10.0")));
+
+        Assert.DoesNotContain(violations, item => item.Rule == "UnknownProject");
+        Assert.Contains(violations, item => item.Rule == "LayerDirection" &&
+            item.Project == foundation && item.Target == target && item.Dependency == "SpeechMessage.Liff.AspNetCore");
+        Assert.Equal(foundation == "SpeechMessage.Localization",
+            violations.Any(item => item.Rule == "DualTargetReference" &&
+                item.Project == foundation && item.Dependency == "SpeechMessage.Liff.AspNetCore"));
+    }
+
+    /// <summary>
+    /// LIFF 與既有兩個 ASP.NET Core adapter 必須同層且雙向禁止互參；
+    /// 唯一 LayerDirection 診斷防止把 LIFF 放在任一側而偷偷取得同儕的能力。
+    /// 節點為案例區域純值，不建立主機、來源模型、檔案或外部資源。
+    /// </summary>
+    /// <param name="peer">既有 ASP.NET Core 層的精確專案名稱。</param>
+    /// <param name="reverse">是否由既有 adapter 反向引用 LIFF。</param>
+    [Theory]
+    [InlineData("LineMessagingProcessor.AspNetCore", false)]
+    [InlineData("LineMessagingProcessor.AspNetCore", true)]
+    [InlineData("SpeechMessage.Payments.AspNetCore", false)]
+    [InlineData("SpeechMessage.Payments.AspNetCore", true)]
+    public void LiffSharedLayer_AspNetCorePeerReferences_AreRejected(string peer, bool reverse)
+    {
+        var source = reverse ? peer : "SpeechMessage.Liff.AspNetCore";
+        var dependency = reverse ? "SpeechMessage.Liff.AspNetCore" : peer;
+        var violation = Assert.Single(ArchitectureRules.Validate(Graph(
+            Product(source, "net10.0", "net10.0", dependency),
+            Product(dependency, "net10.0", "net10.0"))));
+
+        Assert.Equal("LayerDirection", violation.Rule);
+        Assert.Equal(source, violation.Project);
+        Assert.Equal(dependency, violation.Dependency);
+    }
+
+    /// <summary>
+    /// LIFF 即使已分類仍是共用層；逐一注入產品核心、產品 Hosting 及主機參考，
+    /// 必須回報 SharedToProduct。較高產品層另回報 LayerDirection，較低產品核心
+    /// 仍不能藉合法層序放行。純值圖不執行產品，也沒有跨案例狀態或清理責任。
+    /// </summary>
+    /// <param name="product">禁止共用層參考的精確產品專案。</param>
+    /// <param name="targets">產品完整目標，用來維持真實核心的雙目標形狀。</param>
+    /// <param name="upward">該依賴是否同時違反嚴格層序。</param>
+    [Theory]
+    [InlineData("SpeechMessageProducts.GoodShepherd.Core", "net462;net10.0", false)]
+    [InlineData("SpeechMessageProducts.GoodShepherd.Hosting", "net10.0", true)]
+    [InlineData("SpeechMessageProducts.ChurchReport", "net10.0", true)]
+    [InlineData("SpeechMessageProducts.LineWebhook", "net10.0", true)]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.Web", "net10.0", true)]
+    public void LiffSharedLayer_ReferenceToProduct_IsRejected(string product, string targets, bool upward)
+    {
+        var violations = ArchitectureRules.Validate(Graph(
+            Product("SpeechMessage.Liff.AspNetCore", "net10.0", "net10.0", product),
+            Product(product, "net10.0", targets)));
+
+        Assert.DoesNotContain(violations, item => item.Rule == "UnknownProject");
+        Assert.Contains(violations, item => item.Rule == "SharedToProduct" &&
+            item.Project == "SpeechMessage.Liff.AspNetCore" && item.Dependency == product);
+        Assert.Equal(upward, violations.Any(item => item.Rule == "LayerDirection" &&
+            item.Project == "SpeechMessage.Liff.AspNetCore" && item.Dependency == product));
+    }
+
+    /// <summary>
+    /// 僅精確 LIFF 專案可取得分類；前綴、後綴、大小寫及未標記測試的相似名稱，
+    /// 即使只依賴合法基礎層仍須唯一回報 UnknownProject。圖與診斷僅屬本案例，
+    /// 不依賴實際專案存在、不讀秘密或保留資源。
+    /// </summary>
+    /// <param name="name">刻意冒充已核定 LIFF 專案的名稱。</param>
+    [Theory]
+    [InlineData("SpeechMessage.Liff.AspNetCore.Other")]
+    [InlineData("SpeechMessage.Liff.AspNetCorePretender")]
+    [InlineData("SpeechMessage.Liff.aspnetcore")]
+    [InlineData("SpeechMessage.Liff")]
+    [InlineData("SpeechMessage.Liff.AspNetCore.Tests")]
+    public void LiffSharedLayer_SimilarNames_RemainUnknown(string name)
+    {
+        var violation = Assert.Single(ArchitectureRules.Validate(Graph(
+            Product(name, "net10.0", "net10.0", "SpeechMessage.Hosting", "SpeechMessage.Localization"),
+            Product("SpeechMessage.Hosting", "net10.0", "net10.0"),
+            Product("SpeechMessage.Localization", "net10.0", "net462;net10.0"))));
+
+        Assert.Equal("UnknownProject", violation.Rule);
+        Assert.Equal(name, violation.Project);
+        Assert.Equal(name, violation.Dependency);
+    }
+
+    /// <summary>
+    /// 既有三個產品主機與產品 Hosting 均可向下組合 LIFF 共用 adapter；
+    /// 空違規清單保護它不是主機或工具，避免錯誤分類觸發 HostReference 等邊界。
+    /// 案例只驗證合成參考圖，不建立主機、執行產品或持有外部資源。
+    /// </summary>
+    /// <param name="consumer">已有明確分類的產品組合根或 adapter。</param>
+    [Theory]
+    [InlineData("SpeechMessageProducts.ChurchReport")]
+    [InlineData("SpeechMessageProducts.LineWebhook")]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.Web")]
+    [InlineData("SpeechMessageProducts.GoodShepherd.Hosting")]
+    public void LiffSharedLayer_ProductConsumers_AreAllowed(string consumer)
+    {
+        Assert.Empty(ArchitectureRules.Validate(Graph(
+            Product(consumer, "net10.0", "net10.0", "SpeechMessage.Liff.AspNetCore"),
+            Product("SpeechMessage.Liff.AspNetCore", "net10.0", "net10.0"))));
+    }
+
+    /// <summary>
+    /// 產品主機引用 LIFF 不能替自行宣告的同名公開服務取得 R2 豁免；逐一把合成型別
+    /// 放入三個主機，精確斷言唯一 R2HostPublicType 與完整名稱。來源不執行，
+    /// Roslyn metadata 由規則引擎在當次同步掃描結束時確定釋放，不建立實際 LIFF 流程。
+    /// </summary>
+    /// <param name="host">必須保留既有公開外殼限制的精確主機。</param>
+    /// <param name="name">未核定為主機公開外殼的 LIFF 型別名稱。</param>
+    [Theory]
+    [InlineData("SpeechMessageProducts.ChurchReport", "LiffAuthenticationFilter")]
+    [InlineData("SpeechMessageProducts.ChurchReport", "LiffServiceCollectionExtensions")]
+    [InlineData("SpeechMessageProducts.LineWebhook", "LiffAuthenticationFilter")]
+    [InlineData("SpeechMessageProducts.LineWebhook", "LiffServiceCollectionExtensions")]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.Web", "LiffAuthenticationFilter")]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.Web", "LiffServiceCollectionExtensions")]
+    public void LiffSharedLayer_UnapprovedHostPublicTypes_AreRejected(string host, string name)
+    {
+        var project = Product(host, "net10.0", "net10.0", "SpeechMessage.Liff.AspNetCore") with
+        {
+            Sources = new[] { Source("LiffService.cs",
+                $"namespace SpeechMessage.Liff.AspNetCore; public sealed class {name} {{}}") }
+        };
+        var violation = Assert.Single(ArchitectureRules.ValidateSource(Graph(project,
+            Product("SpeechMessage.Liff.AspNetCore", "net10.0", "net10.0"))));
+
+        Assert.Equal("R2HostPublicType", violation.Rule);
+        Assert.Equal(host, violation.Project);
+        Assert.Equal("SpeechMessage.Liff.AspNetCore." + name, violation.Dependency);
+    }
+
+    /// <summary>
+    /// 精確 Scheduling 節點可向下使用 net10 Hosting 與提供 net10 的雙目標 Localization；
+    /// 若漏登引擎或錯放在基礎層，空違規斷言就會失敗。圖只含當次純值，
+    /// 不讀線 B 檔案、不執行排程、不建立連線或跨案例資源。
+    /// </summary>
+    [Fact]
+    public void SchedulingSharedLayer_HostingAndLocalizationDependencies_AreAllowed()
+    {
+        Assert.Empty(ArchitectureRules.Validate(Graph(
+            Product("SpeechMessage.Scheduling", "net10.0", "net10.0",
+                "SpeechMessage.Hosting", "SpeechMessage.Localization"),
+            Product("SpeechMessage.Hosting", "net10.0", "net10.0"),
+            Product("SpeechMessage.Localization", "net10.0", "net462;net10.0"))));
+    }
+
+    /// <summary>
+    /// 基礎層反向引用 Scheduling 必須精確回報 LayerDirection；雙目標 Localization
+    /// 在任一目標另回報 DualTargetReference。唯一或兩筆診斷排除未知分類冒充拒絕，
+    /// 純值圖僅由案例同步持有，沒有主機、檔案、秘密或待釋放資源。
+    /// </summary>
+    /// <param name="foundation">禁止向上依賴排程引擎的基礎專案。</param>
+    /// <param name="target">本次評估的確切目標。</param>
+    /// <param name="targets">完整目標集合，不能以 net10 評估掩蓋雙目標相容。</param>
+    [Theory]
+    [InlineData("SpeechMessage.Hosting", "net10.0", "net10.0")]
+    [InlineData("SpeechMessage.Localization", "net10.0", "net462;net10.0")]
+    [InlineData("SpeechMessage.Localization", "net462", "net462;net10.0")]
+    public void SchedulingSharedLayer_FoundationReverseReferences_AreRejected(
+        string foundation, string target, string targets)
+    {
+        var violations = ArchitectureRules.Validate(Graph(
+            Product(foundation, target, targets, "SpeechMessage.Scheduling"),
+            Product("SpeechMessage.Scheduling", "net10.0", "net10.0")));
+
+        Assert.Equal(foundation == "SpeechMessage.Localization" ? 2 : 1, violations.Count);
+        Assert.All(violations, item =>
+        {
+            Assert.Equal(foundation, item.Project);
+            Assert.Equal(target, item.Target);
+            Assert.Equal("SpeechMessage.Scheduling", item.Dependency);
+        });
+        Assert.Contains(violations, item => item.Rule == "LayerDirection");
+        Assert.Equal(foundation == "SpeechMessage.Localization",
+            violations.Any(item => item.Rule == "DualTargetReference"));
+    }
+
+    /// <summary>
+    /// Scheduling 沿用既有第 50 層；逐一向兩側注入同層 adapter 參考，必須只有
+    /// LayerDirection，防止另開層級或錯置層序放行同儕。節點全為案例區域值，
+    /// 不執行 ASP.NET Core、排程、I/O 或背景工作。
+    /// </summary>
+    /// <param name="peer">既有第 50 層的精確同儕專案。</param>
+    /// <param name="reverse">是否由同儕引用 Scheduling。</param>
+    [Theory]
+    [InlineData("LineMessagingProcessor.AspNetCore", false)]
+    [InlineData("LineMessagingProcessor.AspNetCore", true)]
+    [InlineData("SpeechMessage.Payments.AspNetCore", false)]
+    [InlineData("SpeechMessage.Payments.AspNetCore", true)]
+    [InlineData("SpeechMessage.Liff.AspNetCore", false)]
+    [InlineData("SpeechMessage.Liff.AspNetCore", true)]
+    public void SchedulingSharedLayer_PeerReferences_AreRejected(string peer, bool reverse)
+    {
+        var source = reverse ? peer : "SpeechMessage.Scheduling";
+        var dependency = reverse ? "SpeechMessage.Scheduling" : peer;
+        var violation = Assert.Single(ArchitectureRules.Validate(Graph(
+            Product(source, "net10.0", "net10.0", dependency),
+            Product(dependency, "net10.0", "net10.0"))));
+
+        Assert.Equal("LayerDirection", violation.Rule);
+        Assert.Equal(source, violation.Project);
+        Assert.Equal(dependency, violation.Dependency);
+    }
+
+    /// <summary>
+    /// 已分類的 Scheduling 仍為共用來源；產品核心即使位於較低層也須由
+    /// SharedToProduct 拒絕，產品 Hosting／主機另觸發層序診斷。斷言完整診斷數
+    /// 及參考身分，避免錯誤分類掩蓋產品邊界；案例不載入產品或保留外部資源。
+    /// </summary>
+    /// <param name="product">刻意注入的產品依賴。</param>
+    /// <param name="targets">產品原有單目標或雙目標形狀。</param>
+    /// <param name="upward">該產品是否同時位於 Scheduling 之上。</param>
+    [Theory]
+    [InlineData("SpeechMessageProducts.GoodShepherd.Core", "net462;net10.0", false)]
+    [InlineData("SpeechMessageProducts.GoodShepherd.Hosting", "net10.0", true)]
+    [InlineData("SpeechMessageProducts.ChurchReport", "net10.0", true)]
+    [InlineData("SpeechMessageProducts.LineWebhook", "net10.0", true)]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.Web", "net10.0", true)]
+    public void SchedulingSharedLayer_ReferenceToProduct_IsRejected(
+        string product, string targets, bool upward)
+    {
+        var violations = ArchitectureRules.Validate(Graph(
+            Product("SpeechMessage.Scheduling", "net10.0", "net10.0", product),
+            Product(product, "net10.0", targets)));
+
+        Assert.Equal(upward ? 2 : 1, violations.Count);
+        Assert.All(violations, item =>
+        {
+            Assert.Equal("SpeechMessage.Scheduling", item.Project);
+            Assert.Equal(product, item.Dependency);
+        });
+        Assert.Contains(violations, item => item.Rule == "SharedToProduct");
+        Assert.Equal(upward, violations.Any(item => item.Rule == "LayerDirection"));
+    }
+
+    /// <summary>
+    /// 產品 Hosting 與三個主機可向下組合 Scheduling；空違規證明共用引擎沒有被
+    /// 誤分成主機、工具或高於產品 Hosting 的層級。所有輸入為本案例純值，
+    /// 不啟動產品、不存取實際排程專案或建立需清理的外部 owner。
+    /// </summary>
+    /// <param name="consumer">既有產品組合根的完整專案名稱。</param>
+    [Theory]
+    [InlineData("SpeechMessageProducts.GoodShepherd.Hosting")]
+    [InlineData("SpeechMessageProducts.ChurchReport")]
+    [InlineData("SpeechMessageProducts.LineWebhook")]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.Web")]
+    public void SchedulingSharedLayer_ProductConsumers_AreAllowed(string consumer)
+    {
+        Assert.Empty(ArchitectureRules.Validate(Graph(
+            Product(consumer, "net10.0", "net10.0", "SpeechMessage.Scheduling"),
+            Product("SpeechMessage.Scheduling", "net10.0", "net10.0"))));
+    }
+
+    /// <summary>
+    /// 相似前後綴、大小寫及未標記測試的名稱仍未知；刻意參考產品核心，必須同時得到
+    /// UnknownProject 與 SharedToProduct。這能攔截以前綴或 Tests 後綴豁免的退化，
+    /// 全部節點為案例區域值，不讀秘密、工作樹外來源或建立背景資源。
+    /// </summary>
+    /// <param name="name">沒有正式登錄、不得冒充共用排程引擎的名稱。</param>
+    [Theory]
+    [InlineData("SpeechMessage.Scheduling.Other")]
+    [InlineData("SpeechMessage.SchedulingPretender")]
+    [InlineData("SpeechMessage.scheduling")]
+    [InlineData("Pretend.SpeechMessage.Scheduling")]
+    [InlineData("SpeechMessage.Scheduling.Tests")]
+    [InlineData("Unclassified.Scheduler")]
+    public void SchedulingSharedLayer_UnknownOrSimilarNames_AreRejected(string name)
+    {
+        const string product = "SpeechMessageProducts.GoodShepherd.Core";
+        var violations = ArchitectureRules.Validate(Graph(
+            Product(name, "net10.0", "net10.0", product),
+            Product(product, "net10.0", "net462;net10.0")));
+
+        Assert.Equal(2, violations.Count);
+        Assert.All(violations, item => Assert.Equal(name, item.Project));
+        Assert.Contains(violations, item => item.Rule == "UnknownProject" && item.Dependency == name);
+        Assert.Contains(violations, item => item.Rule == "SharedToProduct" && item.Dependency == product);
+    }
+
+    /// <summary>
+    /// 真正標記 IsTest 的 Scheduling 測試與任意名稱測試仍沿用既有測試分類；
+    /// 同一張圖取消標記即回到未知與產品反向拒絕。輸入只持有短生命週期純值，
+    /// 不建立測試主機、連線或需排空的工作。
+    /// </summary>
+    /// <param name="name">證明分類依明確測試標記而非專案名前綴或後綴的名稱。</param>
+    [Theory]
+    [InlineData("SpeechMessage.Scheduling.Tests")]
+    [InlineData("Unclassified.SchedulerProbe")]
+    public void SchedulingSharedLayer_TestClassification_RequiresExplicitTestMarker(string name)
+    {
+        var product = Product("SpeechMessageProducts.GoodShepherd.Core", "net10.0", "net462;net10.0");
+        var test = Product(name, "net10.0", "net10.0", "SpeechMessage.Scheduling", product.Name) with
+        {
+            IsTest = true
+        };
+        var scheduler = Product("SpeechMessage.Scheduling", "net10.0", "net10.0");
+
+        Assert.Empty(ArchitectureRules.Validate(Graph(test, scheduler, product)));
+        var violations = ArchitectureRules.Validate(Graph(test with { IsTest = false }, scheduler, product));
+        Assert.Equal(2, violations.Count);
+        Assert.Contains(violations, item => item.Rule == "UnknownProject" && item.Project == name);
+        Assert.Contains(violations, item => item.Rule == "SharedToProduct" &&
+            item.Project == name && item.Dependency == product.Name);
+    }
+
+    /// <summary>
+    /// 即使 Scheduling 已正確分類，雙目標核心仍不能引用只有 net10 的引擎；
+    /// 兩個評估目標都必須精確回報 DualTargetReference 與 LayerDirection。
+    /// 圖只驗證框架契約，不讀 NuGet 產物、不還原 SDK 或持有外部資源。
+    /// </summary>
+    /// <param name="target">同一雙目標核心的實際評估目標。</param>
+    [Theory]
+    [InlineData("net462")]
+    [InlineData("net10.0")]
+    public void SchedulingSharedLayer_DualTargetConsumers_AreRejected(string target)
+    {
+        var violations = ArchitectureRules.Validate(Graph(
+            Product("ToolUtility.Core", target, "net462;net10.0", "SpeechMessage.Scheduling"),
+            Product("SpeechMessage.Scheduling", "net10.0", "net10.0")));
+
+        Assert.Equal(2, violations.Count);
+        Assert.All(violations, item =>
+        {
+            Assert.Equal("ToolUtility.Core", item.Project);
+            Assert.Equal(target, item.Target);
+            Assert.Equal("SpeechMessage.Scheduling", item.Dependency);
+        });
+        Assert.Contains(violations, item => item.Rule == "DualTargetReference");
+        Assert.Contains(violations, item => item.Rule == "LayerDirection");
+    }
+
+    /// <summary>
+    /// 新增層級不授予未核准 Framework 例外；注入 net48 或 net8 必須唯一回報
+    /// ProductTarget，不能以 UnknownProject 失敗冒充目標守門。純節點不編譯
+    /// 注入的框架，也沒有檔案、連線或跨案例狀態。
+    /// </summary>
+    /// <param name="target">不在既有產品目標白名單內的框架。</param>
+    [Theory]
+    [InlineData("net48")]
+    [InlineData("net8.0")]
+    public void SchedulingSharedLayer_UnapprovedTargets_AreRejected(string target)
+    {
+        var violation = Assert.Single(ArchitectureRules.Validate(Graph(
+            Product("SpeechMessage.Scheduling", target, target))));
+
+        Assert.Equal("ProductTarget", violation.Rule);
+        Assert.Equal("SpeechMessage.Scheduling", violation.Project);
+        Assert.Equal(target, violation.Target);
+        Assert.Equal(target, violation.Dependency);
+    }
+
+    /// <summary>
+    /// 引擎可宣告公開共用契約，但主機內同名公開服務仍必須由 R2 拒絕；
+    /// 加上排程參考不能取得新的主機公開表面豁免。來源只供當次 Roslyn 掃描，
+    /// 不執行處理器；metadata 由規則引擎於同步掃描返回前確定釋放。
+    /// </summary>
+    /// <param name="host">必須保留公開外殼限制的精確主機。</param>
+    [Theory]
+    [InlineData("SpeechMessageProducts.ChurchReport")]
+    [InlineData("SpeechMessageProducts.LineWebhook")]
+    [InlineData("SpeechMessageProducts.GoodShepherd2.Web")]
+    public void SchedulingSharedLayer_PublicContracts_DoNotExemptHostTypes(string host)
+    {
+        var scheduler = Product("SpeechMessage.Scheduling", "net10.0", "net10.0") with
+        {
+            Sources = new[] { Source("Contract.cs",
+                "namespace SpeechMessage.Scheduling; public interface IJobScheduler {}") }
+        };
+        Assert.Empty(ArchitectureRules.ValidateSource(Graph(scheduler)));
+
+        var project = Product(host, "net10.0", "net10.0", scheduler.Name) with
+        {
+            Sources = new[] { Source("Scheduler.cs",
+                "namespace SpeechMessage.Scheduling; public sealed class HangfireJobScheduler {}") }
+        };
+        var violation = Assert.Single(ArchitectureRules.ValidateSource(Graph(project, scheduler)));
+        Assert.Equal("R2HostPublicType", violation.Rule);
+        Assert.Equal(host, violation.Project);
+        Assert.Equal("SpeechMessage.Scheduling.HangfireJobScheduler", violation.Dependency);
     }
 
     /// <summary>低層反向依賴、工具被產品引用與未分類專案都不可靜默放行。</summary>
@@ -391,6 +1043,51 @@ public sealed class ArchitectureRuleTests
 
         Assert.Contains(violations, item => item.Rule == "R2PluginPublicType" && item.Dependency == "PublicPluginHelper");
         Assert.DoesNotContain(violations, item => item.Dependency == "ValidPlugin");
+    }
+
+    /// <summary>
+    /// F3 平台 Plugin 僅由精確專案名稱取得 net462 沙箱與共用相依分類；
+    /// 合成來源使用真正 Xrm SDK 中繼資料辨識 IPlugin，兩個入口可公開而 helper 必須拒絕。
+    /// 相似名稱反例確保不因前綴把其他專案提升成沙箱或取得入口例外。
+    /// </summary>
+    [Fact]
+    public void F3_PlatformPlugin_ExactClassificationAndPublicEntryPoints()
+    {
+        const string projectName = "SpeechMessage.Dynamics.Platform.Plugins";
+        var platform = Product(projectName, "net462", "net462",
+            "LineMessagingProcessor.Core", "SpeechMessage.Localization") with
+        {
+            ContractMetadataPaths = ArchitectureProjectReader.ReadPluginContractMetadata(),
+            Sources = new[]
+            {
+                Source("SlotRequestPlugin.cs",
+                    "namespace SpeechMessage.Dynamics.Platform.Plugins.ChannelPool { public sealed class SlotRequestPlugin : Microsoft.Xrm.Sdk.IPlugin { public void Execute(System.IServiceProvider provider) {} } }"),
+                Source("ChannelCreatedPlugin.cs",
+                    "namespace SpeechMessage.Dynamics.Platform.Plugins.ChannelPool { public sealed class ChannelCreatedPlugin : Microsoft.Xrm.Sdk.IPlugin { public void Execute(System.IServiceProvider provider) {} } }"),
+                Source("Helper.cs",
+                    "namespace SpeechMessage.Dynamics.Platform.Plugins { public sealed class PublicHelper {} }")
+            }
+        };
+        var core = Product("LineMessagingProcessor.Core", "net462", "net462;net10.0");
+        var localization = Product("SpeechMessage.Localization", "net462", "net462;net10.0");
+
+        var violations = ArchitectureRules.ValidateSource(Graph(platform, core, localization));
+
+        Assert.Contains(violations, item => item.Rule == "R2PluginPublicType" &&
+            item.Project == projectName && item.Dependency == "SpeechMessage.Dynamics.Platform.Plugins.PublicHelper");
+        Assert.DoesNotContain(violations, item => item.Project == projectName &&
+            item.Rule == "R2PluginPublicType" &&
+            item.Dependency is "SpeechMessage.Dynamics.Platform.Plugins.ChannelPool.SlotRequestPlugin" or "SpeechMessage.Dynamics.Platform.Plugins.ChannelPool.ChannelCreatedPlugin");
+        Assert.DoesNotContain(violations, item => item.Project == projectName &&
+            item.Rule is "UnknownProject" or "SharedToProduct");
+        var lookalike = Product(projectName + ".Other", "net48", "net48",
+            "LineMessagingProcessor.Core") with
+        {
+            ContractMetadataPaths = ArchitectureProjectReader.ReadPluginContractMetadata()
+        };
+        Assert.Contains(ArchitectureRules.Validate(Graph(lookalike, core)),
+            item => item.Project == projectName + ".Other" &&
+                item.Rule is "UnknownProject" or "SharedToProduct");
     }
 
     /// <summary>
@@ -708,6 +1405,75 @@ public sealed class ArchitectureRuleTests
             item.Rule == "LayerDirection" &&
             item.Project == "SpeechMessage.Localization" &&
             item.Dependency == "SpeechMessage.Payments");
+    }
+
+    /// <summary>
+    /// F1 的依賴方向契約禁止共用專案直接參考產品組件；已分類的產品與部署工具不會
+    /// 被誤認為共用層，測試專案仍可驗證產品。合成圖只持有本案例純值，不建立外部資源。
+    /// </summary>
+    [Fact]
+    public void SharedProject_ReferenceToProduct_IsRejected()
+    {
+        var product = Product("SpeechMessageProducts.GoodShepherd.Core", "net10.0", "net10.0");
+        var shared = Product("LineMessagingProcessor.AspNetCore", "net10.0", "net10.0", product.Name);
+        var productHosting = Product("SpeechMessageProducts.GoodShepherd.Hosting", "net10.0", "net10.0", product.Name);
+        var test = Product("LineMessagingProcessor.AspNetCore.Tests", "net10.0", "net10.0", product.Name) with
+        {
+            IsTest = true
+        };
+
+        Assert.Contains(ArchitectureRules.Validate(Graph(shared, product)), item =>
+            item.Rule == "SharedToProduct" && item.Project == shared.Name && item.Dependency == product.Name);
+        Assert.DoesNotContain(ArchitectureRules.Validate(Graph(productHosting, product)), item =>
+            item.Rule == "SharedToProduct");
+        Assert.DoesNotContain(ArchitectureRules.Validate(Graph(test, product)), item =>
+            item.Rule == "SharedToProduct");
+    }
+
+    /// <summary>
+    /// 依既有 DAG 精確排除 Dynamics Plugin／Workflow 產品元件及 Deployment 工具；
+    /// 未知產品名稱即使採產品命名也仍為未知共用來源，參考已知產品時必須同時報
+    /// SharedToProduct 與 UnknownProject。所有節點為案例區域純值，不載入或執行組件。
+    /// </summary>
+    [Fact]
+    public void SharedToProduct_UsesDagClassificationAndRejectsUnknownSources()
+    {
+        var core = Product("SpeechMessageProducts.GoodShepherd.Core", "net462", "net462;net10.0");
+        var plugin = Product("SpeechMessage.Dynamics.Plugins", "net462", "net462", core.Name);
+        var workflow = Product("SpeechMessage.Dynamics.Workflows", "net462", "net462", core.Name);
+        var deployment = Product("SpeechMessage.Dynamics.Deployment", "net10.0", "net10.0", core.Name);
+        var unknown = Product("SpeechMessageProducts.Unclassified", "net10.0", "net10.0", core.Name);
+
+        Assert.DoesNotContain(ArchitectureRules.Validate(Graph(plugin, core)), item =>
+            item.Rule == "SharedToProduct");
+        Assert.DoesNotContain(ArchitectureRules.Validate(Graph(workflow, core)), item =>
+            item.Rule == "SharedToProduct");
+        Assert.DoesNotContain(ArchitectureRules.Validate(Graph(deployment, core)), item =>
+            item.Rule == "SharedToProduct");
+        Assert.Contains(ArchitectureRules.Validate(Graph(unknown, core)), item =>
+            item.Rule == "SharedToProduct" && item.Project == unknown.Name && item.Dependency == core.Name);
+        Assert.Contains(ArchitectureRules.Validate(Graph(unknown, core)), item =>
+            item.Rule == "UnknownProject" && item.Project == unknown.Name);
+    }
+
+    /// <summary>
+    /// F1 以真正 Release 方案評估出的 ProjectReference 驗證非產品共用層沒有依賴產品層，
+    /// 並確認同一規則引擎未回報違規。診斷會列出精確的共用專案與產品邊；MSBuild
+    /// 評估及來源快照由讀取器有界建立並釋放，測試不載入產品、不讀秘密或連線服務。
+    /// </summary>
+    [Fact]
+    public void Solution_SharedProjects_DoNotReferenceProducts()
+    {
+        var projects = ArchitectureProjectReader.ReadSolution("Release");
+        var invalidEdges = ArchitectureRules.Validate(projects)
+            .Where(item => item.Rule == "SharedToProduct")
+            .Select(item => $"{item.Project} -> {item.Dependency}")
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(edge => edge, StringComparer.Ordinal)
+            .ToArray();
+
+        Assert.True(invalidEdges.Length == 0,
+            "Shared projects must not reference products: " + string.Join(", ", invalidEdges));
     }
 
     /// <summary>建立單一不可變的合成評估節點，陣列僅屬此案例，不持有 request 或 SDK 型別。</summary>

@@ -1,0 +1,22 @@
+<!--
+檔案整體說明
+目的與定位：F9 三產品共用審核引擎的 net10 建置契約；引擎依賴共用授權、診斷及 LINE 訊息型別，不參考產品或 ToolUtility。
+主要功能與流程：中央套件提供 Dataverse SDK；短命租約由 Web 組合根轉接，審核服務只產生卡片及原子決定結果，實際推播仍由 F5 權威出口處理。
+使用邊界與維護：此檔不載入秘密、不連實機、不宣稱已部署 schema；新增當步登錄方案，Debug／Release 都建置，離線測試及文件與位元組守門維持零失敗。
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <SpeechMessageStrictCode>true</SpeechMessageStrictCode>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.PowerPlatform.Dataverse.Client" />
+    <ProjectReference Include="..\SpeechMessage.Access\SpeechMessage.Access.csproj" />
+    <ProjectReference Include="..\SpeechMessage.Hosting\SpeechMessage.Hosting.csproj" />
+    <ProjectReference Include="..\LineMessagingProcessor.Core\LineMessagingProcessor.Core.csproj" />
+  </ItemGroup>
+</Project>

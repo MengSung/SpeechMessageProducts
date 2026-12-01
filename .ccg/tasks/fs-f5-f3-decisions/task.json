@@ -1,0 +1,13 @@
+{
+  "id": "fs-f5-f3-decisions",
+  "title": "落實 FS／F5 22:05 決策與 F3 實機承接",
+  "status": "in_progress",
+  "complexity": "L",
+  "risk": "high",
+  "domain": "schema-deployment-and-lane-coordination",
+  "currentPhase": "planning",
+  "nextAction": "完成唯讀核對、雙模型分析及可審查計畫；目前對話固定規劃階段，不啟動實作或重複線A apply",
+  "createdAt": "2026-11-28T22:00:11.1618299+08:00",
+  "branch": "1.0.0.12.GoodShepherd2.0.Worktree",
+  "trellisTask": ".trellis\\tasks\\11-28-fs-f5-f3-decisions"
+}

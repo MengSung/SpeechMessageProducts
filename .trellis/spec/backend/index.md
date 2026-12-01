@@ -22,7 +22,9 @@ This directory contains guidelines for backend development. Fill in each file wi
 | [Central Package Management](./central-package-management.md) | Actual project scope, snapshot opt-out, XML-aware version guard, and restore validation | Established |
 | [Strict Analyzer Contract](./strict-analyzer-contract.md) | Late opt-in evaluation, exact diagnostic probes, legacy isolation, and .NET Framework polyfills | Established |
 | [Solution CI Contract](./solution-ci-contract.md) | Offline Windows checks, per-target coverage, optional signing and temp-key cleanup | Established |
+| [付款結果判定與防重複扣款](./payment-outcome-classification-contract.md) | 只有已驗簽的明確拒絕才算失敗；無付款頁、逾時、未知皆為待查詢，同一業務意圖只用一個訂單編號 | Established |
 | [Deployment CLI Contract](./deployment-contract.md) | User Secrets-only isolated commands, metadata plans, safe diagnostics and offline verification | Established |
+| [合成部署測試鎖隔離](./deployment-test-lock-isolation-contract.md) | 正式 ProgramData 鎖固定、合成 shadow 明確 Temp 接縫與互斥／排空驗證 | Established |
 | [Channel Token 加密與部署輸入](./channel-token-contract.md) | 雙目標認證後解密、有界stdin、原子Upsert、正式lookup身分與故障清理 | Established |
 | [P1 結構部署契約](./schema-deployment-contract.md) | 正式schema、完整只讀metadata、只新增plan/apply/verify及實機邊界 | Established |
 | [Plugin Packaging Contract](./plugin-packaging-contract.md) | Separate four-input merge targeting .NET Framework 4.6.2, process-environment signing, offline metadata checks and sandbox exception ownership | Established |
@@ -39,6 +41,8 @@ This directory contains guidelines for backend development. Fill in each file wi
 | [Money Contract](./money-contract.md) | 不換匯的不可變金額、七幣白名單、明確文化及跨目標捨入 | Established |
 | [Church Clock Contract](./church-clock-contract.md) | 明確 Kind／DST／生日、TimeProvider 借用、CLDR 可重生映射與實際 ICU 啟動守門 | Established |
 | [Tenancy Channel Contract](./tenancy-channel-contract.md) | 固定產品解析、四種既有優先序、不可變教會設定、借用 owner 與 Lazy 失敗邊界 | Established |
+| [Tenant Push Gateway Contract](./push-gateway-contract.md) | F5 權威名單／品牌、固定事件唯一鍵、正式ID與RowVersion CAS、401重試及資源排空 | Established |
+| [Hosting 觀測與關閉契約](./hosting-observability-contract.md) | F11 correlation、四項計數、response owner、四probe與先queue後推播排空 | Established |
 | [教會覆寫快照契約](./church-text-override-cache-contract.md) | 雙目標完整來源、驗證後發布、有界single-flight、隔離及owner排空 | Established |
 | [Attachment Transfer Contract](./attachment-transfer-contract.md) | Bounded annotation payloads, stable identity/parent validation and dual-target Base64 consistency | Established |
 | [Contact Authentication Cache Contract](./contact-authentication-cache-contract.md) | Fresh SDK password verification, no authenticated-result cache and precise cancellation | Established |

@@ -1,25 +1,21 @@
-// ============================================================================
-// AI-繁體中文檔案註解
-// 檔案路徑：PowerPlatform.Dataverse.Client/OnPremiseClient.cs
-// 所屬區塊：Power Platform Dataverse Client 與低階連線支援程式庫，包含外部 SDK 或協定相容程式碼。
-// 檔案責任：此檔案位於資料存取或 CRM 整合層，註解重點在說明查詢條件、資料來源、欄位對應與交易/一致性假設。
-// 主要型別：class OnPremiseClient、class OrgServiceScope
-// 主要成員：Dispose、ConnectFederated、ConnectAD、StartScope、Associate、Create、Delete、Disassociate、Execute、Retrieve
-// 引用命名空間：System、System.Collections.Generic、System.Diagnostics、System.IO、System.Linq、System.ServiceModel、System.ServiceModel.Channels、System.ServiceModel.Description
-// 閱讀路徑：閱讀此檔案時應先確認 CRM entity 名稱、欄位 logical name、查詢條件與外部服務例外如何被轉換或記錄。
-// 維護重點：後續修改時應先理解既有呼叫端與外部系統契約，避免把註解整理誤變成行為重構。
-// 行為保護：本註解僅補充設計意圖與維護脈絡，不應改變任何執行流程、資料格式、序列化結果或外部 API 契約。
-// 編碼要求：本檔案需維持 UTF-8 without BOM 與 CRLF，以符合專案 .editorconfig 與 Windows/Visual Studio 工作流。
-// ============================================================================
+/*
+檔案整體說明
+目的與定位：提供 Dataverse On-Premises SOAP 組織服務。依受信任端點的 WSDL 選擇 WS-Trust／IFD 或 Active Directory，將 SDK 操作轉送至對應傳輸。
+主要功能與流程：一般呼叫以 OperationContextScope 為單次 WCF 要求寫入 SDK 與 caller 資訊；F3 可額外使用取消型 IFD 入口，讓同步呼叫在同一專屬執行緒開始與結束，由取消通知 Abort 並實際排空。
+使用邊界與維護：此 client 與底層通道由連線池獨占持有，呼叫者不得由使用者輸入設定端點、帳密或 CallerId，也不得在同一租約重疊操作。IFD 入口只支援可 Abort 的傳輸，取消後由外層將租約淘汰；先完成 SDK 呼叫與取消註冊清理才返回。Dispose 關閉或 Abort 本物件擁有的通道，AD 自身逐次釋放傳輸資源。
+驗證方式：保留同步既有呼叫、池的故障淘汰及 Close 生命週期測試；F3 加驗合成 IFD 取消排空、成功歸還及實機路徑。合成通道不代表 D365 認證或傳輸驗收。
+*/
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.ServiceModel;
 using System.ServiceModel.Channels;
 using System.ServiceModel.Description;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 
@@ -289,6 +285,80 @@ namespace PowerPlatform.Dataverse.Client
                 else
                     ((ADAuthClient)_service).Timeout = value;
             }
+        }
+
+        /// <summary>
+        /// 供獨占租約執行單一可中斷的同步 IFD 操作。WCF context 只存在於同一專用執行緒；
+        /// 取消只請求 Abort，Task 仍等 SDK 返回及註冊清理，才允許租約所有者淘汰或歸還。
+        /// </summary>
+        /// <typeparam name="T">本次 SDK 操作的回應型別，不得跨操作共享可變回應。</typeparam>
+        /// <param name="operation">僅執行一次同步 SDK 操作，不得保留傳入 client 或解除其租約。</param>
+        /// <param name="cancellationToken">操作期限或 caller 取消。呼叫端須淘汰已取消或狀態不確定的 client。</param>
+        /// <returns>代表實際 SDK 操作與確定性排空的 Task；AD 傳輸沒有局部 Abort 能力，直接拒絕。</returns>
+        public Task<T> RunInterruptibleFederatedAsync<T>(Func<IOrganizationService, T> operation,
+            CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(operation);
+            cancellationToken.ThrowIfCancellationRequested();
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+            if (_service is not IContextChannel channel)
+                throw new InvalidOperationException("Dataverse client has no interruptible federation channel.");
+
+            // 此工作僅在既有池的獨占租約內入場。使用專用執行緒，避免同步 Webhook 驗簽等待者與 SOAP 相互阻塞。
+            return Task.Factory.StartNew(() => RunFederatedOperation(channel, operation, cancellationToken),
+                CancellationToken.None, TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
+        }
+
+        /// <summary>
+        /// 在單一執行緒完成整個 SDK 呼叫。取消註冊僅 Abort 當次獨占通道，且先解除註冊、等待 callback
+        /// 完成，才讀取其結果或還原 timeout；因此舊 token 不可能在租約歸還後中斷下一位使用者。
+        /// </summary>
+        private T RunFederatedOperation<T>(IContextChannel channel, Func<IOrganizationService, T> operation,
+            CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var timeout = channel.OperationTimeout;
+            var maximum = TimeSpan.FromSeconds(10);
+            if (timeout == System.Threading.Timeout.InfiniteTimeSpan || timeout > maximum)
+                channel.OperationTimeout = maximum;
+
+            Exception abortFailure = null;
+            Exception failure = null;
+            var abortRequested = false;
+            T result = default;
+            using (cancellationToken.UnsafeRegister(_ =>
+            {
+                abortRequested = true;
+                try { channel.Abort(); }
+                catch (Exception exception) { abortFailure = exception; }
+            }, null))
+            {
+                try
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    result = operation(this);
+                }
+                catch (Exception exception) { failure = exception; }
+            }
+
+            if (abortFailure != null)
+                throw failure == null ? abortFailure : new AggregateException(failure, abortFailure);
+
+            if (!abortRequested)
+            {
+                try { channel.OperationTimeout = timeout; }
+                catch (Exception cleanup)
+                {
+                    if (failure != null) throw new AggregateException(failure, cleanup);
+                    throw;
+                }
+            }
+
+            if (abortRequested && failure is CommunicationObjectAbortedException)
+                throw new OperationCanceledException("The Dataverse federation operation was interrupted.", failure, cancellationToken);
+            if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
+            cancellationToken.ThrowIfCancellationRequested();
+            return result;
         }
 
         private IDisposable StartScope()

@@ -1,7 +1,8 @@
 /*
  * 檔案整體說明
  *
- * 目的與定位：一個專案在一個實際目標上的唯讀評估資料；不載入產品 DLL，不含使用者或租戶狀態。
+ * 目的與定位：定義架構評估圖及 R2／R3／R4／R9 守門，將呼叫端提供的專案、目標與來源快照
+ * 轉成固定違規診斷；不執行產品 DLL，不持有使用者、租戶、憑證或 SDK 連線狀態。
  *
  * 主要功能與流程：
  * 本檔宣告 ArchitectureProject、ArchitectureViolation、ArchitectureRules。
@@ -10,10 +11,27 @@
  * - P6-06 對所有專案的直接／已還原相依拒絕九個舊 ASP.NET Core 套件，
  *   精確識別套件而非拒絕全部 AspNetCore 前綴，保留目前合法的 NewtonsoftJson 整合套件。
  * - 驗證完整評估圖；呼叫端擁有輸入，結果只含固定的架構診斷。
+ * - F1 以既有 DAG 的 Layer 精確辨識產品元件；共用與未知層級禁止參考 SpeechMessageProducts.*，
+ *   產品層與部署工具不被誤判為共用來源，未知專案仍 fail closed。
+ * - F6 的 SpeechMessage.Liff.AspNetCore 精確歸入既有 ASP.NET Core adapter 層，
+ *   向下使用 Hosting／Localization；基礎層反向、同層互參及共用參考產品仍拒絕，不新增公開型別例外。
+ * - F1 必要補正將精確 SpeechMessage.Scheduling 登錄於既有第 50 層，供 F4 共用引擎
+ *   向下使用 Hosting／Localization、由產品組合根消費；不放寬同層、產品或公開表面守門，
+ *   測試仍依 IsTest 分類，相似名稱不取得排程層級。本檔不實作或啟動排程產品。
+ * - 線 A 將精確 SpeechMessage.Access 與 Scheduling 同列第 50 層，讓產品組合根向下使用 F8；
+ *   同儕、反向、產品依賴、未知近似名稱與框架守門沿用原規則，不修改線 B 的權限模組。
+ * - F7 的 SpeechMessage.Assets 精確列為第 50 層純圖片共用引擎；產品向下使用，
+ *   同儕及反向參考仍拒絕，Assets.Tests 只由明確 IsTest 分類，不授予名稱前綴或R2公開例外。
+ * - F9 的 SpeechMessage.Approvals 精確列為第 55 層：高於 Access 的 50、低於產品 Hosting 的 60，
+ *   供 Web 向下組合並維持基礎層反向拒絕；Tests 仍只依實際 IsTest 分類，不新增名稱後綴豁免。
+ *   精確非測試引擎另拒絕非單 net10 宣告與 ToolUtility 直接／還原／組件相依；產品禁令沿用 SharedToProduct。
  * - 檢查 NuGet 已選出的 Framework 相依，而不是只相信 csproj 宣告能提供 net462。
- * - 部署端 Plugin 與 Workflow 都受同一個 v4.6.2 沙箱契約約束。
+ * - 部署端 Plugin、Workflow 與精確 F3 平台 Plugin 都受同一個 v4.6.2 沙箱契約約束；平台公開面精確限制為兩個核定 IPlugin 入口。
  * - 以來源快照執行 R2 主機／Plugin 公開邊界、R3 組織字面值白名單及 R9 傳輸／Plugin 參考守門；
  *   ChurchReport以框架入口、MVC繼承及公開簽章閉包判定；明列例外必附理由與證據，其他主機規則不變。
+ *   GoodShepherd2.Web 精確列為產品主機，沿用公開外殼與主機互參限制，相似名稱仍拒絕分類。
+ *   F2 的產品識別與啟動守門僅在精確專案、完整命名空間及型別名稱吻合，且為頂層非泛型
+ *   static class 時允許公開；不擴張公開簽章閉包，也不授權其他主機或一般服務。
  *   公開表面統計沿用同次分類並同步交給可選接收器，不保存回呼或跨掃描狀態。
  * - 以實際 DAG 而非示意圖的位置標記層級；共用核心內Localization為取字底層，其餘同層彼此不可參考。未知專案 fail closed， 加入新產品時必須明確分類並補正反例，不能因名稱相似自動取得高層權限。
  * 測試案例入口包含 ArchitectureProject、ArchitectureSource、ArchitectureViolation、Validate、
@@ -27,6 +45,7 @@
  * 追查目前工作樹中的合作／使用位置。
  */
 using System;
+using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
@@ -95,6 +114,20 @@ internal sealed record ArchitectureR2Exception(string Symbol, string Reason, str
 internal static class ArchitectureRules
 {
     /// <summary>
+    /// 精確平台組件名稱，僅供 F3 沙箱、層級與公開入口集合檢查，不授權相似名稱。
+    /// </summary>
+    private const string F3PlatformPluginProject = "SpeechMessage.Dynamics.Platform.Plugins";
+    /// <summary>01 核定的名額申請入口完整名稱，不允許 helper 借用短名取得公開權限。</summary>
+    private const string F3SlotRequestPlugin =
+        "SpeechMessage.Dynamics.Platform.Plugins.ChannelPool.SlotRequestPlugin";
+    /// <summary>01 核定的 Channel 建立及不可變產品檢查入口；必須同時實作真正 SDK IPlugin。</summary>
+    private const string F3ChannelCreatedPlugin =
+        "SpeechMessage.Dynamics.Platform.Plugins.ChannelPool.ChannelCreatedPlugin";
+    /// <summary>不可變的兩入口白名單，每次掃描另建觀察集合；不保留 Roslyn 或來源參照。</summary>
+    private static readonly FrozenSet<string> F3PlatformPluginEntryNames =
+        new[] { F3SlotRequestPlugin, F3ChannelCreatedPlugin }.ToFrozenSet(StringComparer.Ordinal);
+
+    /// <summary>
     /// 共用框架已提供的九個舊套件 ID；唯讀固定清單不含租戶、使用者或當次評估狀態，
     /// 由 Validate 同時比對直接參考及還原相依，套件身分以 NuGet 的不分大小寫語意判定。
     /// </summary>
@@ -111,8 +144,19 @@ internal static class ArchitectureRules
         "Microsoft.AspNetCore.StaticFiles"
     });
 
-    /// <summary>驗證完整評估圖；呼叫端擁有輸入，結果只含固定的架構診斷。</summary>
-    /// <param name="projects">每目標的獨立節點。</param><returns>違規清單。</returns>
+    /// <summary>
+    /// 以當次完整評估圖驗證精確專案分類、目標、套件與單向參考；
+    /// 不載入或執行產品，失敗回傳固定診斷，不能由呼叫端名稱前綴取得分類權限。
+    /// </summary>
+    /// <remarks>
+    /// 測試身分只信任評估資料的 IsTest，仍先套用全域舊套件禁令。
+    /// 精確非測試 Approvals 必須只有 net10，且直接／套件／還原／組件依賴均不得含 ToolUtility 家族；
+    /// ApprovalsTarget 的依賴欄位在實際目標錯誤時記該目標，否則記不合法的完整宣告集合。
+    /// 其餘產品、沙箱及層序沿用原守門。輸入由呼叫端擁有，索引與去重集合只活在本次同步呼叫，
+    /// 回傳不含來源本文或輸入圖參照；不建立可跨使用者保留的快取、背景工作或待釋放資源。
+    /// </remarks>
+    /// <param name="projects">呼叫端提供的每目標獨立節點；測試旗標必須來自實際專案評估。</param>
+    /// <returns>只含規則代碼、專案、目標與依賴身分的唯讀違規清單；空集合表示此圖符合規則。</returns>
     internal static IReadOnlyList<ArchitectureViolation> Validate(IReadOnlyList<ArchitectureProject> projects)
     {
         ArgumentNullException.ThrowIfNull(projects);
@@ -132,9 +176,38 @@ internal static class ArchitectureRules
                 }
             }
 
+            if (!project.IsTest && IsSharedProject(project.Name))
+            {
+                foreach (var reference in project.References.Where(reference =>
+                    reference.StartsWith("SpeechMessageProducts.", StringComparison.Ordinal)))
+                {
+                    Add("SharedToProduct", reference);
+                }
+            }
+
             if (project.IsTest)
             {
                 continue;
+            }
+
+            // F9 只對精確非測試引擎施加額外邊界；一般層序允許 net462 與下層 ToolUtility，
+            // 因此不能只靠第 55 層證明純 net10 或工具隔離，也不能放寬其他引擎或測試分類。
+            if (project.Name == "SpeechMessage.Approvals")
+            {
+                if (project.Target != "net10.0" || project.Targets.Count != 1 || project.Targets[0] != "net10.0")
+                {
+                    Add("ApprovalsTarget", project.Target != "net10.0" ? project.Target : string.Join(";", project.Targets));
+                }
+
+                // 直接、還原及組件身分皆須檢查，且先於 MissingProject 的 continue；
+                // 同一工具在多種清單只回報一次。集合僅存活本次同步驗證，不保存來源或 SDK 資源。
+                foreach (var dependency in project.References.Concat(project.Packages)
+                    .Concat(project.RestoredDependencies).Concat(project.AssemblyReferences)
+                    .Where(dependency => IsAssemblyFamily(dependency, "ToolUtility"))
+                    .Distinct(StringComparer.Ordinal))
+                {
+                    Add("ApprovalsToolUtilityReference", dependency);
+                }
             }
 
             var layer = Layer(project.Name);
@@ -271,6 +344,7 @@ internal static class ArchitectureRules
                 var churchReportAllowed = project.Name == "SpeechMessageProducts.ChurchReport"
                     ? ChurchReportPublicSurface(compilation, project.ChurchReportExceptions) : null;
                 var inspectedTypes = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
+                var f3PlatformPluginEntries = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var tree in trees)
                 {
                     var path = tree.FilePath;
@@ -305,12 +379,24 @@ internal static class ArchitectureRules
                             ? !churchReportAllowed.Contains(symbol.OriginalDefinition)
                             : symbol.Name != "Program" &&
                               !symbol.Name.EndsWith("Registration", StringComparison.Ordinal) &&
-                              !symbol.Name.EndsWith("Endpoints", StringComparison.Ordinal)))
+                              !symbol.Name.EndsWith("Endpoints", StringComparison.Ordinal) &&
+                              !IsGoodShepherd2PublicContract(project.Name, symbol)))
                         {
                             Add("R2HostPublicType", project, identity, path);
                         }
 
-                        if (IsSandbox(project.Name) && !IsPluginEntry(symbol, compilation))
+                        if (project.Name == F3PlatformPluginProject)
+                        {
+                            if (!IsF3PlatformPluginEntry(symbol, compilation))
+                            {
+                                Add("R2PluginPublicType", project, identity, path);
+                            }
+                            else
+                            {
+                                f3PlatformPluginEntries.Add(identity);
+                            }
+                        }
+                        else if (IsSandbox(project.Name) && !IsPluginEntry(symbol, compilation))
                         {
                             Add("R2PluginPublicType", project, identity, path);
                         }
@@ -348,6 +434,12 @@ internal static class ArchitectureRules
                             Add("R9PluginSystemDrawingReference", project, "System.Drawing", path);
                         }
                     }
+                }
+
+                if (project.Name == F3PlatformPluginProject &&
+                    !F3PlatformPluginEntryNames.SetEquals(f3PlatformPluginEntries))
+                {
+                    Add("R2PlatformPluginEntrySet", project, "F3PlatformPluginEntrySet");
                 }
             }
         }
@@ -500,6 +592,22 @@ internal static class ArchitectureRules
         return false;
     }
 
+    /// <summary>
+    /// 僅辨識 F2 計畫明定的兩個公開組合根契約；專案、命名空間、短名與頂層非泛型
+    /// static class 形狀必須全部吻合，避免同名服務、巢狀型別或其他主機取得豁免。
+    /// 公開可見性由呼叫端先行檢查；本方法只借用當次符號，不保存模型或建立資源。
+    /// </summary>
+    /// <param name="project">目前掃描節點的精確專案名稱。</param>
+    /// <param name="symbol">當次編譯模型內已確認對外可見的來源型別。</param>
+    /// <returns>只在精確契約身分與外殼形狀全部符合時允許公開。</returns>
+    private static bool IsGoodShepherd2PublicContract(string project, INamedTypeSymbol symbol) =>
+        project == "SpeechMessageProducts.GoodShepherd2.Web" &&
+        symbol.TypeKind == TypeKind.Class && symbol.IsStatic && symbol.Arity == 0 &&
+        symbol.ContainingType is null &&
+        (symbol.ContainingNamespace.ToDisplayString(), symbol.Name) is
+            ("SpeechMessageProducts.GoodShepherd2.Web", "GoodShepherd2Product") or
+            ("SpeechMessageProducts.GoodShepherd2.Web.Startup", "GoodShepherd2StartupGuard");
+
     /// <summary>所有包含型別均須公開；internal 容器、私有或 protected 巢狀型別不構成直接公開 API。</summary>
     private static bool IsExternallyVisible(INamedTypeSymbol symbol)
     {
@@ -513,6 +621,19 @@ internal static class ArchitectureRules
 
         return true;
     }
+
+    /// <summary>
+    /// F3 平台只允許兩個精確完整型別名稱，而且必須由真正 Microsoft.Xrm.Sdk.IPlugin 契約辨識；
+    /// 相同短名、helper、Workflow 或本地偽造介面均不能取得公開入口例外。
+    /// </summary>
+    /// <param name="symbol">本次 Roslyn compilation 中已確認對外可見的型別。</param>
+    /// <param name="compilation">只含本次來源快照及借入 SDK metadata 的編譯模型。</param>
+    /// <returns>精確型別名稱且實作官方 SDK Plugin 介面時才回傳 true。</returns>
+    private static bool IsF3PlatformPluginEntry(INamedTypeSymbol symbol, CSharpCompilation compilation) =>
+        symbol.TypeKind == TypeKind.Class && symbol.Arity == 0 && symbol.ContainingType is null &&
+        F3PlatformPluginEntryNames.Contains(
+            symbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat)) &&
+        IsPluginEntry(symbol, compilation);
 
     /// <summary>
     /// 使用真正 SDK 組件身分及 Roslyn 的完整繼承圖辨識入口；別名與間接繼承有效，
@@ -627,15 +748,36 @@ internal static class ArchitectureRules
     /// <summary>只有明列的三個工具可取得工具層級；產品不得反向依賴，也不授予目標、傳輸或沙箱豁免。</summary>
     private static bool IsTool(string name) => name is "SpeechMessage.Dynamics.Deployment" or "LegacyGolden" or "PluginHarness";
 
-    /// <summary>部署端 Plugin 與 Workflow 都受同一個 v4.6.2 沙箱契約約束。</summary>
-    private static bool IsSandbox(string name) => name is "SpeechMessage.Dynamics.Plugins" or "SpeechMessage.Dynamics.Workflows";
+    /// <summary>只有精確部署 Plugin、Workflow 與 F3 平台組件名稱取得 net462 沙箱規則。</summary>
+    private static bool IsSandbox(string name) => name is "SpeechMessage.Dynamics.Plugins" or
+        "SpeechMessage.Dynamics.Workflows" or F3PlatformPluginProject;
 
-    /// <summary>主機具有獨立啟動與授權邊界，不得彼此參考產品外殼。</summary>
-    private static bool IsHost(string name) => name is "SpeechMessageProducts.ChurchReport" or "SpeechMessageProducts.LineWebhook";
+    /// <summary>三個精確主機具有獨立啟動與授權邊界，不得彼此參考產品外殼；名稱前綴不授予主機權限。</summary>
+    private static bool IsHost(string name) => name is "SpeechMessageProducts.ChurchReport"
+        or "SpeechMessageProducts.LineWebhook" or "SpeechMessageProducts.GoodShepherd2.Web";
+
+    /// <summary>
+    /// 已知產品來源依明確 DAG 分類排除，共用及未知來源則受 SharedToProduct 守門；
+    /// 未分類的產品前綴不能自動取得豁免，避免以名稱偽裝產品邊界。
+    /// </summary>
+    private static bool IsSharedProject(string name) =>
+        !(name.StartsWith("SpeechMessageProducts.", StringComparison.Ordinal) && Layer(name) >= 0)
+        && !IsSandbox(name)
+        && !IsTool(name);
 
     /// <summary>
     /// 以實際 DAG 而非示意圖的位置標記層級；共用核心內Localization為取字底層，其餘同層彼此不可參考。未知專案 fail closed，
     /// 加入新產品時必須明確分類並補正反例，不能因名稱相似自動取得高層權限。
+    /// F6 的 net10 LIFF 沿用 ASP.NET Core adapter 層，僅由精確名稱取得分類，
+    /// 向下依賴 Hosting／Localization，不授予產品身分、主機身分或公開型別豁免。
+    /// F1 對 F4 Scheduling 的必要補正沿用同一第 50 層，位於 Hosting／Localization
+    /// 之上、產品 Hosting／主機之下；同儕互參仍拒絕，不以名稱前綴或測試後綴授權。
+    /// SpeechMessage.Access 只以完整名稱取得同一第 50 層，供 F8 的產品組合根向下消費；
+    /// 不改變 IsTest、框架、共用對產品及公開表面邊界，也不授予 Access 與 Scheduling 互參例外。
+    /// F9 Approvals 的 55 由既有 Access 50 與產品 Hosting 60 的嚴格層序推得；
+    /// Web 100 與產品組合根可向下使用，Access／Hosting／Core 不得反向引用。
+    /// 只有完整引擎名稱取得此層級，Approvals.Tests 仍由呼叫端的 IsTest 分類。
+    /// F3 平台 Plugin 以精確名稱歸入 net462 沙箱與產品層，公開面只允許兩個完整核定類型。
     /// </summary>
     private static int Layer(string name) => name switch
     {
@@ -652,8 +794,15 @@ internal static class ArchitectureRules
         "SpeechMessage.Hosting" => 32,
         "LineMessagingProcessor" or "SpeechMessage.Payments.Workflows" => 35,
         "ToolUtility" or "LineMessagingProcessor.Workflows" or "LineMessagingProcessor.RichMenus" => 40,
-        "LineMessagingProcessor.AspNetCore" or "SpeechMessage.Payments.AspNetCore" => 50,
-        "SpeechMessageProducts.ChurchReport" or "SpeechMessageProducts.LineWebhook" or "SpeechMessage.Dynamics.Plugins" or "SpeechMessage.Dynamics.Workflows" => 100,
+        "LineMessagingProcessor.AspNetCore" or "SpeechMessage.Payments.AspNetCore"
+            or "SpeechMessage.Liff.AspNetCore" or "SpeechMessage.Scheduling" or "SpeechMessage.Access"
+            or "SpeechMessage.Assets" => 50,
+        // F9 必須高於 Access 50，並低於既有產品 Hosting 60；不能移動其他層級換取合法參考。
+        "SpeechMessage.Approvals" => 55,
+        "SpeechMessageProducts.GoodShepherd.Hosting" => 60,
+        "SpeechMessageProducts.ChurchReport" or "SpeechMessageProducts.LineWebhook"
+            or "SpeechMessageProducts.GoodShepherd2.Web" or "SpeechMessage.Dynamics.Plugins"
+            or "SpeechMessage.Dynamics.Workflows" or F3PlatformPluginProject => 100,
         "SpeechMessage.Dynamics.Deployment" or "LegacyGolden" or "PluginHarness" => 110,
         _ => -1
     };

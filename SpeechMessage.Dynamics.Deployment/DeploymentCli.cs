@@ -6,6 +6,11 @@
  *
  * 主要功能與流程：先由catalog／ProductionGuard核定組織、旗標與正式寫入確認，再嚴格解析命令及檔案路徑；
  * 明確--schema或export-metadata轉交SchemaDeploymentCli，奉獻類別轉換則交OfferingMigrationCli；
+ * FS 的三個新產品組織以 plan／apply／verify --org 預設載入核定分層結構，不要求 Plugin DLL；
+ * 同三個動詞可加唯一 --registration 明確選取既有 Plugin 流程，與 --schema 互斥；
+ * goodshepherdback 的未帶 --schema 舊註冊命令保留原路由，避免新預設改變 1.5 行為。
+ * UI 方案名稱另與固定產品組織配對，錯配在連線及取鎖前拒絕，不能藉合法方案跨產品匯入。
+ * inventory 僅盤點精確 goodshepherd20 複本的管理 metadata 與伺服器聚合筆數，供 F0 分類使用；
  * 這兩條結構／資料遷移路徑均不需Plugin DLL，且各自嚴格驗證輸入、寫鎖與一次性SDK租約。
  * 奉獻轉換的--backup只對核准測試組織唯讀查詢必要舊欄，並以ID-only格式建立遷移前復原檔。
  * export-legacy 以有界唯讀查詢匯出安全 metadata 並回報啟用筆數，不需要清單或 DLL；
@@ -15,6 +20,8 @@
  * 舊plan/apply/verify/export/rollback/smoke則載入固定registration manifest及必要Plugin PE，
  * 單組件委派DeploymentEngine；多組件由 partial 的文件路由完整交給DocumentDeploymentEngine，
  * 使用組織共用備份根及已 flush 的固定名稱索引，保留原P0公開語法與設定佔位安全驗證。
+ * F3 完整來源先驗證再按組織選取 DLL：好牧人三組件，好管家／好學會只有平台，
+ * 舊模組切換只讀舊兩組件；明確 --registration 的 verify 固定走註冊驗證，不誤入 Shadow 切換。
  * 舊註冊verify有metadata差異回1，只有秘密佔位尚未比對時回3，不因零操作假稱秘密或推播已驗證。
  * P7非診斷清單的verify依catalog.switchState或plan目標比對狀態與secure有無，明確說明不比秘密；
  * plan --switch-to與switch --plan走Switching分部，switch-log回復使用原字串與uncancelled清理。
@@ -24,6 +31,9 @@
  * 擁有權與隔離：一次命令最多一個OrganizationLease，寫入命令另持本機同組織OS檔案鎖；
  * using先歸還client再釋放寫鎖。所有命令資料與輸出目錄均為本次操作，沒有跨命令SDK、
  * credential、request、Session或可變結果快取；secretReader僅在真正寫入設定瞬間解析。
+ * 合成 shadow 測試另有 internal 接縫，只接受外部測試替身及 Temp 子樹，將共享鎖隔離在
+ * 案例根的固定子目錄；正式 Run／RunWithInput／RunWithCatalog 永遠使用 ProgramData 共用鎖。
+ * 接縫沒有命令列或環境變數開關，不能由產品呼叫端以 artifactRoot 隱式改變互斥邊界。
  *
  * 失敗與限制：正常caller取消回130且不通知；真正例外在lease已歸還後交注入的共用report，
  * seed與Live準備識別包裝會先還原原始內層例外供report分類；LIVE-PREP 固定碼只列有界識別，
@@ -63,7 +73,13 @@ internal static partial class DeploymentCli
     private const string PlanOption = "--plan";
     private const string FromOption = "--from";
     private const string ScenarioOption = "--scenario";
+    private const string SolutionOption = "--solution";
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+
+    /// <summary>整台電腦共用的 D365 組織鎖目錄；不以 repo 根或使用者輸入決定隔離邊界。</summary>
+    internal static string GetSharedOrganizationLockDirectory() =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "SpeechMessage", "d365-locks");
 
     /// <summary>
     /// 解析並執行單一命令。輸出目錄固定位於 artifacts/d365，測試可注入獨立暫存根；
@@ -93,6 +109,64 @@ internal static partial class DeploymentCli
     internal static int RunWithCatalog(string[] args, OrganizationCatalog catalog, IOrganizationConnector connector,
         TextWriter output, Action<Exception> report, TextReader? secretInput, string? artifactRoot = null,
         Func<string, string>? secretReader = null, TimeSpan? writeLockTimeout = null, CancellationToken cancellationToken = default)
+        => RunWithCatalogCore(args, catalog, connector, output, report, secretInput,
+            GetSharedOrganizationLockDirectory(), artifactRoot, secretReader, writeLockTimeout, cancellationToken);
+
+    /// <summary>
+    /// 僅供友元測試組件以合成 connector 執行 shadow／switch 的隔離接縫，保留相同授權、
+    /// parser、共享鎖及 SDK 歸還流程。正式組件 connector 與 Temp 外根在任何副作用前拒絕。
+    /// 這不是寫入授權：正式入口不呼叫此方法，也沒有可選取此方法的 CLI 或環境開關。
+    /// </summary>
+    /// <param name="args">當案 shadow／switch 參數；所有產品白名單及拒絕照常套用。</param>
+    /// <param name="connector">測試組件擁有的合成來源，不能使用正式組件 connector。</param>
+    /// <param name="output">測試擁有的安全摘要 writer。</param>
+    /// <param name="report">在鎖與 SDK 租約釋放後接收原始故障的測試回報。</param>
+    /// <param name="artifactRoot">測試唯一擁有的 Temp 子目錄，不能是 Temp 本身或 link。</param>
+    /// <param name="secretReader">當案合成值委派，本方法不保存或擁有。</param>
+    /// <param name="writeLockTimeout">本案鎖等待上限，不因隔離而略過鎖或放寬逾時。</param>
+    /// <param name="cancellationToken">caller 取消，固定參數列末端，正常取消仍回130。</param>
+    /// <returns>原命令結束碼；不合法合成邊界回2且不取鎖、不 Connect。</returns>
+    internal static int RunSyntheticShadow(string[] args, IOrganizationConnector connector, TextWriter output,
+        Action<Exception> report, string artifactRoot, Func<string, string>? secretReader = null,
+        TimeSpan? writeLockTimeout = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        ArgumentNullException.ThrowIfNull(connector);
+        ArgumentNullException.ThrowIfNull(output);
+        ArgumentNullException.ThrowIfNull(report);
+        ArgumentException.ThrowIfNullOrWhiteSpace(artifactRoot);
+        if (args.Length == 0 || args[0] is not ("shadow" or "switch") ||
+            connector.GetType().Assembly == typeof(DeploymentCli).Assembly ||
+            !Path.IsPathFullyQualified(artifactRoot) ||
+            !IsContainedPath(Path.GetFullPath(Path.GetTempPath()), artifactRoot, out var fullRoot))
+        {
+            output.WriteLine("Synthetic shadow scope rejected.");
+            return 2;
+        }
+        return RunWithCatalogCore(args, OrganizationCatalog.LoadDefault(), connector, output, report, null,
+            Path.Combine(fullRoot, ".synthetic-shared-locks"), fullRoot, secretReader, writeLockTimeout, cancellationToken);
+    }
+
+    /// <summary>
+    /// 正式與合成入口共用的唯一授權流程；共享鎖根僅由上層受控程式選取，沒有全域可變 override。
+    /// stdin owner 在 finally 關閉，命令的 SDK 及鎖則在 RunAuthorized 返回前依原順序釋放。
+    /// </summary>
+    /// <param name="args">原命令候選，不回顯秘密或未驗參數。</param>
+    /// <param name="catalog">本案權威組織白名單，仍由 ProductionGuard 驗證。</param>
+    /// <param name="connector">借入的單案租約來源。</param>
+    /// <param name="output">呼叫端擁有的安全輸出。</param>
+    /// <param name="report">所有租約歸還後的原始例外回報。</param>
+    /// <param name="secretInput">外層借用的 stdin；只有本層新開的 owner 會在 finally 關閉。</param>
+    /// <param name="sharedLockDirectory">正式固定 ProgramData，合成限明確 Temp 接縫，不能由 args 覆寫。</param>
+    /// <param name="artifactRoot">本案輸出根，本參數本身不改變正式鎖。</param>
+    /// <param name="secretReader">原有逐次讀取設定委派，不快取實值。</param>
+    /// <param name="writeLockTimeout">同組織有界等待，不取消或豁免互斥。</param>
+    /// <param name="cancellationToken">caller 取消，取得及交付前持續遵守。</param>
+    /// <returns>原有成功、拒絕、故障與正常取消結束碼。</returns>
+    private static int RunWithCatalogCore(string[] args, OrganizationCatalog catalog, IOrganizationConnector connector,
+        TextWriter output, Action<Exception> report, TextReader? secretInput, string sharedLockDirectory,
+        string? artifactRoot = null, Func<string, string>? secretReader = null,
+        TimeSpan? writeLockTimeout = null, CancellationToken cancellationToken = default)
     {
         if (args.Length == 0 || args.Length == 1 && args[0] is "--help" or "-h") { WriteUsage(output); return 0; }
         Channels.ChannelSecretInput? ownedInput = null;
@@ -104,7 +178,7 @@ internal static partial class DeploymentCli
             var input = secretInput ?? ownedInput;
             var authorization = ProductionGuard.Authorize(args, catalog, input, cancellationToken);
             return RunAuthorized(authorization.Arguments, authorization.Organization, catalog, connector, output, report,
-                input, artifactRoot, secretReader, writeLockTimeout, cancellationToken);
+                input, sharedLockDirectory, artifactRoot, secretReader, writeLockTimeout, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { output.WriteLine("Command cancelled."); return 130; }
         catch (Exception exception) when (exception is InvalidDataException or InvalidOperationException or TimeoutException)
@@ -142,6 +216,7 @@ internal static partial class DeploymentCli
         TextWriter output,
         Action<Exception> report,
         TextReader? secretInput,
+        string sharedLockDirectory,
         string? artifactRoot = null,
         Func<string, string>? secretReader = null,
         TimeSpan? writeLockTimeout = null,
@@ -158,6 +233,19 @@ internal static partial class DeploymentCli
             return 0;
         }
 
+        var registrationMode = args.Contains("--registration", StringComparer.Ordinal);
+        if (registrationMode)
+        {
+            if (args[0] is not ("plan" or "apply" or "verify")
+                || args.Count(value => value == "--registration") != 1
+                || args.Any(value => value is "--schema" or "--switch-to" or "--plan-sha256"))
+            {
+                output.WriteLine("Registration mode arguments are invalid or conflict with schema mode.");
+                return 2;
+            }
+            args = args.Where(value => value != "--registration").ToArray();
+        }
+
         // 新命令先交專屬 parser；不能把 --schema 等未知參數誤導向其他部署路由。
         if (args[0] is "protect-token" or "assign-channel")
             return Channels.ChannelProvisioningCli.Run(args, target, connector, output, report,
@@ -170,13 +258,28 @@ internal static partial class DeploymentCli
             return Offerings.OfferingMigrationCli.Run(args, target, connector, output, report,
                 artifactRoot, writeLockTimeout, cancellationToken);
 
+        if (args[0] == "quiesce")
+            return RunQuiesce(args, target, connector, output, report, artifactRoot, writeLockTimeout, cancellationToken);
+
+        if (args[0] == "inventory")
+            return RunCloneInventory(args, target, connector, output, report, artifactRoot, cancellationToken);
+
         // P1結構命令不需要Plugin DLL；只在明確--schema或export-metadata時進新路由，舊P0語法與安全邊界保留。
-        if (args[0] == "export-metadata" || Array.IndexOf(args, "--schema") >= 0)
+        if (args[0] == "export-metadata" || Array.IndexOf(args, "--schema") >= 0 ||
+            args[0] is "plan" or "apply" or "verify" &&
+                target.Name is "goodshepherd20" or "construction" or "association" && !registrationMode)
             return Schema.SchemaDeploymentCli.Run(args, target, catalog, connector, output, report, artifactRoot, writeLockTimeout, cancellationToken);
 
         if (!TryParse(args, out var command))
         {
             output.WriteLine("Arguments are invalid or not supported.");
+            return 2;
+        }
+
+        if (command.Name is "ui-export" or "ui-import"
+            && !IsUiSolutionAllowedForOrganization(target.Name, command.Solution!))
+        {
+            output.WriteLine("UI solution does not belong to the selected organization.");
             return 2;
         }
 
@@ -219,10 +322,11 @@ internal static partial class DeploymentCli
                 command = command with { InputPath = fullInputPath };
             }
 
-            using var writeLock = command.Name is "apply" or "rollback" or "smoke" or "switch" or "shadow"
+            using var writeLock = command.Name is "apply" or "rollback" or "smoke" or "switch" or "shadow" or "ui-import"
                 ? OrganizationWriteLock.Acquire(
                     organizationArtifactRoot,
                     writeLockTimeout ?? TimeSpan.FromMinutes(5),
+                    sharedLockDirectory,
                     cancellationToken)
                 : null;
             cancellationToken.ThrowIfCancellationRequested();
@@ -230,13 +334,13 @@ internal static partial class DeploymentCli
             ProductionGuard.VerifyServer(lease.Service, target, cancellationToken);
             if (command.Name == "ui-export")
             {
-                UiSolutionDeployment.Export(lease.Service, repositoryRoot, cancellationToken);
+                UiSolutionDeployment.Export(lease.Service, repositoryRoot, command.Solution!, cancellationToken);
                 output.WriteLine("UI solution export completed.");
                 return 0;
             }
             if (command.Name == "ui-import")
             {
-                UiSolutionDeployment.Import(lease.Service, command.InputPath!, cancellationToken);
+                UiSolutionDeployment.Import(lease.Service, command.InputPath!, command.Solution!, cancellationToken);
                 output.WriteLine("UI solution import and publish completed.");
                 return 0;
             }
@@ -247,13 +351,13 @@ internal static partial class DeploymentCli
                 return RunShadow(command, shadowCases!, repositoryRoot, operationRoot,
                     lease.Service, output, secretReader, cancellationToken, legacyOnly);
             if (command.SwitchTargetState is not null || command.PlanSha256 is not null ||
-                command.Name == "verify" && (command.InputPath is not null || RegistrationManifestLoader.LoadDocument(repositoryRoot).Assemblies.Any(assembly => assembly.Steps.Any(step => step.Module != "diagnostics"))) ||
+                !registrationMode && command.Name == "verify" && (command.InputPath is not null || RegistrationManifestLoader.LoadForOrganization(repositoryRoot, command.Organization).Assemblies.Any(assembly => assembly.Steps.Any(step => step.Module is not ("diagnostics" or "platform")))) ||
                 command.Name == "rollback" && Path.GetFileName(command.InputPath) == "switch-log.json")
                 return RunSwitchPlan(command, target, catalog, repositoryRoot, organizationArtifactRoot,
                     operationRoot, lease.Service, output, secretReader, cancellationToken);
             if (command.Name == "switch")
             {
-                var document = RegistrationManifestLoader.LoadDocument(repositoryRoot);
+                var document = RegistrationManifestLoader.LoadForOrganization(repositoryRoot, command.Organization, legacyOnly: true);
                 var switchEngine = new DeploymentEngine(lease.Service, operationRoot, TimeProvider.System,
                     name => ResolveRequiredSecret(command.Organization, name, secretReader), catalog);
                 switchEngine.SwitchModule(document, command.Organization, command.Module!, command.Target!,
@@ -262,7 +366,7 @@ internal static partial class DeploymentCli
                 output.WriteLine("Module switch completed.");
                 return 0;
             }
-            var registration = RegistrationManifestLoader.LoadDocument(repositoryRoot);
+            var registration = RegistrationManifestLoader.LoadForOrganization(repositoryRoot, command.Organization);
             if (registration.Assemblies.Count > 1 && command.Name != "smoke")
                 return RunDocument(command, registration, repositoryRoot, organizationArtifactRoot,
                     operationRoot, lease.Service, output, secretReader, catalog);
@@ -307,7 +411,7 @@ internal static partial class DeploymentCli
                 case "export":
                 {
                     var path = Path.Combine(operationRoot, "export.json");
-                    engine.WriteExport(command.Organization, path);
+                    engine.WriteExport(command.Organization, path, manifest.AssemblyName);
                     output.WriteLine("Metadata export created.");
                     return 0;
                 }
@@ -572,6 +676,7 @@ internal static partial class DeploymentCli
         string? organization = null;
         string? inputPath = null;
         string? scenario = null;
+        string? solution = null;
         string? module = null;
         string? target = null;
         string? scenarioRoot = null;
@@ -581,7 +686,7 @@ internal static partial class DeploymentCli
         for (var index = 1; index < args.Length; index++)
         {
             var option = args[index];
-            if (option is not ("--org" or "--plan" or "--from" or "--scenario" or "--module" or "--to" or "--scenario-root" or "--switch-to" or "--plan-sha256") ||
+            if (option is not ("--org" or "--plan" or "--from" or "--scenario" or "--solution" or "--module" or "--to" or "--scenario-root" or "--switch-to" or "--plan-sha256") ||
                 !seen.Add(option) ||
                 index + 1 >= args.Length ||
                 string.IsNullOrWhiteSpace(args[index + 1]) ||
@@ -605,6 +710,9 @@ internal static partial class DeploymentCli
                 case ScenarioOption:
                     scenario = value;
                     break;
+                case SolutionOption:
+                    solution = value;
+                    break;
                 case "--module": module = value; break;
                 case "--to": target = value; break;
                 case "--scenario-root": scenarioRoot = value; break;
@@ -615,7 +723,9 @@ internal static partial class DeploymentCli
 
         if (name is not ("switch" or "shadow") && module is not null ||
             name != "switch" && target is not null ||
-            name != "shadow" && scenarioRoot is not null) return false;
+            name != "shadow" && scenarioRoot is not null ||
+            name is not ("ui-export" or "ui-import") && solution is not null ||
+            solution is not null && !UiSolutionArchive.IsAllowedSolutionName(solution)) return false;
         if (switchTargetState is not null && (name != "plan" || switchTargetState is not ("off" or "shadow" or "live")) ||
             planSha256 is not null && (name != "switch" || planSha256.Length != 64 || !planSha256.All(char.IsAsciiHexDigit))) return false;
         var valid = name switch
@@ -624,8 +734,11 @@ internal static partial class DeploymentCli
                 (seen.Count == 1 || switchTargetState is not null && HasExactlyTwoOptions(seen, OrganizationOption, "--switch-to")),
             "verify" => organization is not null && scenario is null &&
                 (seen.Count == 1 || inputPath is not null && HasExactlyTwoOptions(seen, OrganizationOption, PlanOption)),
-            "export" or "export-legacy" or "ui-export" => organization is not null && inputPath is null && scenario is null && seen.Count == 1,
-            "ui-import" => organization is not null && HasExactlyTwoOptions(seen, OrganizationOption, FromOption) && inputPath is not null && scenario is null,
+            "export" or "export-legacy" => organization is not null && inputPath is null && scenario is null && solution is null && seen.Count == 1,
+            "ui-export" => organization is not null && inputPath is null && scenario is null && solution is not null &&
+                seen.Count == 2 && seen.Contains(SolutionOption),
+            "ui-import" => organization is not null && inputPath is not null && scenario is null && solution is not null &&
+                seen.Count == 3 && seen.Contains(FromOption) && seen.Contains(SolutionOption),
             "apply" => organization is not null && HasExactlyTwoOptions(seen, OrganizationOption, PlanOption) && inputPath is not null && scenario is null,
             "rollback" => organization is not null && HasExactlyTwoOptions(seen, OrganizationOption, FromOption) && inputPath is not null && scenario is null,
             "switch" => organization is not null &&
@@ -642,9 +755,33 @@ internal static partial class DeploymentCli
             return false;
         }
 
-        command = new ParsedCommand(name, organization!, inputPath, scenario) { Module = module, Target = target, ScenarioRoot = scenarioRoot, SwitchTargetState = switchTargetState, PlanSha256 = planSha256 };
+        command = new ParsedCommand(name, organization!, inputPath, scenario)
+        {
+            Solution = solution,
+            Module = module,
+            Target = target,
+            ScenarioRoot = scenarioRoot,
+            SwitchTargetState = switchTargetState,
+            PlanSha256 = planSha256
+        };
         return true;
     }
+
+    /// <summary>
+    /// UI 名稱白名單不授予跨產品權限；平台方案只用於三個核定新組織，
+    /// 舊方案維持舊組織，其餘產品方案各只允許自己的精確組織名稱。
+    /// 純值判斷不連線、不存狀態，未知組織或方案一律拒絕。
+    /// </summary>
+    private static bool IsUiSolutionAllowedForOrganization(string organization, string solution) =>
+        solution switch
+        {
+            "SpeechMessageUi" => organization == "goodshepherdback",
+            "SpeechMessagePlatformUi" => organization is "goodshepherd20" or "construction" or "association",
+            "GoodShepherd2Ui" => organization == "goodshepherd20",
+            "GoodButlerUi" => organization == "construction",
+            "GoodGuildUi" => organization == "association",
+            _ => false
+        };
 
     /// <summary>以固定選項常值驗證集合，避免建立每次解析都配置的暫存陣列。</summary>
     /// <param name="seen">本次命令已出現的選項集合。</param>
@@ -763,6 +900,9 @@ internal static partial class DeploymentCli
         output.WriteLine("Production writes require the exact canonical organization name on the first stdin line (256 characters, 30 seconds total).");
         output.WriteLine("Production forbids smoke, shadow, switch --module, live-check and ui-export; Channel secret lines follow confirmation.");
         output.WriteLine("Commands: plan --org <name> | apply --org <name> --plan <file> | verify --org <name>");
+        output.WriteLine("          New product organizations default to schema layers; add --registration for Plugin plan/apply/verify.");
+        output.WriteLine("          quiesce --org <test-name> [--apply] (requires the F0 classification policy for apply)");
+        output.WriteLine("          inventory --org goodshepherd20 (metadata and server aggregate counts only)");
         output.WriteLine("          plan --org <name> --switch-to off|shadow|live");
         output.WriteLine("          switch --org <name> --plan <switch-plan.json> --plan-sha256 <sha256>");
         output.WriteLine("          verify --org <name> --plan <switch-plan.json> | rollback --org <name> --from <switch-log.json>");
@@ -773,7 +913,7 @@ internal static partial class DeploymentCli
         output.WriteLine("          observe --org <name> --since <UTC-time-Z>");
         output.WriteLine("          workflow-shape --org <test-name> --activity-type <registered-type> (read-only; sanitized output)");
         output.WriteLine("          church-defaults --org <name> [--apply --plan <file> --plan-sha256 <sha256>]");
-        output.WriteLine("          ui-export --org <test-name> | ui-import --org <name> --from <archive>");
+        output.WriteLine("          ui-export --org <test-name> --solution <name> | ui-import --org <name> --solution <name> --from <archive>");
         output.WriteLine("          export-legacy --org <name> (read-only; test stops on enabled legacy, production reports counts)");
         output.WriteLine("          switch --to legacy is retained for history and refused under revision 2; legacy code is never executed.");
         output.WriteLine("          export --org <name> | rollback --org <name> --from <file>");
@@ -791,6 +931,9 @@ internal static partial class DeploymentCli
     /// <summary>只包含已驗證的命令名稱與參數；不保留其他命令列文字。</summary>
     private readonly record struct ParsedCommand(string Name, string Organization, string? InputPath, string? Scenario)
     {
+        /// <summary>固定白名單中的 UI 方案名稱；不由命令列值擴張可發布範圍。</summary>
+        public string? Solution { get; init; }
+
         /// <summary>切換的核定模組，不作資料存取授權。</summary>
         public string? Module { get; init; }
         /// <summary>切換目標；legacy 僅保留歷史語法，修訂 2 由影子入口一律拒絕執行。</summary>

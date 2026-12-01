@@ -1,0 +1,154 @@
+{
+  "schemaVersion": 1,
+  "activePhase": 8,
+  "solution": "SpeechMessageCore",
+  "publisher": "SpeechMessagePublisher",
+  "prefix": "new",
+  "entities": [
+    {
+      "logicalName": "new_approval",
+      "displayName": "審核單",
+      "pluralName": "審核單",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": false,
+      "optimisticConcurrency": true,
+      "primaryName": "new_name",
+      "fields": [
+        {
+          "logicalName": "new_name",
+          "displayName": "審核標題",
+          "type": "string",
+          "phase": 1,
+          "maxLength": 120,
+          "required": true
+        },
+        {
+          "logicalName": "new_tenantid",
+          "displayName": "租戶",
+          "type": "lookup",
+          "phase": 1,
+          "target": "account",
+          "cascadeMerge": "Cascade",
+          "required": true
+        },
+        {
+          "logicalName": "new_type",
+          "displayName": "審核類型",
+          "type": "string",
+          "phase": 1,
+          "maxLength": 64,
+          "required": true
+        },
+        {
+          "logicalName": "new_subjectentity",
+          "displayName": "主體實體",
+          "type": "string",
+          "phase": 1,
+          "maxLength": 64,
+          "required": true
+        },
+        {
+          "logicalName": "new_subjectid",
+          "displayName": "主體事件識別",
+          "type": "string",
+          "phase": 1,
+          "maxLength": 32,
+          "required": true
+        },
+        {
+          "logicalName": "new_status",
+          "displayName": "審核狀態",
+          "type": "choice",
+          "phase": 1,
+          "required": true,
+          "options": [
+            {
+              "value": 100000000,
+              "label": "待審"
+            },
+            {
+              "value": 100000001,
+              "label": "已核准"
+            },
+            {
+              "value": 100000002,
+              "label": "已退回"
+            },
+            {
+              "value": 100000003,
+              "label": "已失效"
+            }
+          ]
+        },
+        {
+          "logicalName": "new_tokenhash",
+          "displayName": "一次性憑證雜湊",
+          "type": "string",
+          "phase": 1,
+          "maxLength": 64,
+          "required": true
+        },
+        {
+          "logicalName": "new_expiresat",
+          "displayName": "到期時間",
+          "type": "datetime",
+          "phase": 1,
+          "required": true,
+          "behavior": "UserLocal",
+          "format": "DateAndTime"
+        },
+        {
+          "logicalName": "new_decidedby",
+          "displayName": "決定者",
+          "type": "lookup",
+          "phase": 1,
+          "target": "contact",
+          "cascadeMerge": "Cascade"
+        },
+        {
+          "logicalName": "new_decidedat",
+          "displayName": "決定時間",
+          "type": "datetime",
+          "phase": 1,
+          "behavior": "UserLocal",
+          "format": "DateAndTime"
+        },
+        {
+          "logicalName": "new_rejectreason",
+          "displayName": "退回原因",
+          "type": "string",
+          "phase": 1,
+          "maxLength": 20
+        },
+        {
+          "logicalName": "new_approverfeature",
+          "displayName": "審核功能代碼",
+          "type": "string",
+          "phase": 1,
+          "maxLength": 64,
+          "required": true
+        },
+        {
+          "logicalName": "new_rejectreasons",
+          "displayName": "退回原因清單",
+          "type": "string",
+          "phase": 1,
+          "maxLength": 4000,
+          "required": true
+        }
+      ],
+      "keys": [
+        {
+          "logicalName": "new_ak_approval_event",
+          "attributes": [
+            "new_tenantid",
+            "new_type",
+            "new_subjectentity",
+            "new_subjectid"
+          ]
+        }
+      ]
+    }
+  ]
+}
