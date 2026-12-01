@@ -1,0 +1,14 @@
+{
+  "id": "merge-goodshepherd-local",
+  "title": "在本機合併好牧人 2.0 工作樹",
+  "status": "completed",
+  "complexity": "S",
+  "risk": "low",
+  "domain": "git",
+  "currentPhase": "completed",
+  "nextAction": "無；本機合併已驗證，未推送，實機驗收並未通過",
+  "createdAt": "2026-12-02T07:00:55.1191021+08:00",
+  "branch": "1.0.0.12.GoodShepherd2.0",
+  "mergeCommit": "7d874aac682bf65d49aea5e3e4ac97e9b4f245de",
+  "verification": "合併樹與預檢完全相符；確認兩邊提交及十份規劃文件皆保留；文件檢查 2365 個項目與進度頁 28 項測試通過；方案實機測試未通過"
+}
