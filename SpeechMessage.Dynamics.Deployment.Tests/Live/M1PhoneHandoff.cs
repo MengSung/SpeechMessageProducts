@@ -26,21 +26,25 @@ internal sealed class M1PhoneHandoff
 
     private readonly string root;
     private readonly Guid run;
+    // 續跑由具名入口核定六十分鐘的總手機 token；一般輪保留每步八分鐘。
+    private readonly bool continuation;
 
     /// <summary>只借用核定且已存在的本機絕對目錄，不在任意路徑建立資料。</summary>
-    internal M1PhoneHandoff(string root, Guid run)
+    internal M1PhoneHandoff(string root, Guid run, bool continuation = false)
     {
         if (!Path.IsPathFullyQualified(root) || run == Guid.Empty || !M1MachineGate.EvidenceDirectoryExists(root))
             throw Rejected();
         this.root = root;
         this.run = run;
+        this.continuation = continuation;
     }
 
-    /// <summary>在該步伺服器作業完成後才公開純值挑戰；最多八分鐘且受該手機窗口的總期限限制。</summary>
+    /// <summary>在該步伺服器作業完成後才公開純值挑戰；一般輪單步最多八分鐘；續跑輪只採外層六十分鐘總期限，並拒絕發布步驟 1、2。</summary>
     internal async Task<bool> WaitAsync(M1PhoneWorkflow.Stage stage, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var (number, name) = GetStage(stage);
+        if (continuation && stage is M1PhoneWorkflow.Stage.Enroll or M1PhoneWorkflow.Stage.ChurchDisplay) throw Rejected();
         var ready = $"{number}-{name}.ready.json";
         var response = $"{number}-{name}.response.json";
         if (M1TenantCleanupBinding.Exists(Path.Combine(root, ready)) ||
@@ -48,7 +52,7 @@ internal sealed class M1PhoneHandoff
         var offer = new Offer(run, name, Guid.NewGuid());
         _ = SchemaFiles.WriteNew(root, ready, offer);
         using var stepDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        stepDeadline.CancelAfter(TimeSpan.FromMinutes(8));
+        if (!continuation) stepDeadline.CancelAfter(TimeSpan.FromMinutes(8));
         using var poll = new PeriodicTimer(TimeSpan.FromSeconds(1));
         while (true)
         {

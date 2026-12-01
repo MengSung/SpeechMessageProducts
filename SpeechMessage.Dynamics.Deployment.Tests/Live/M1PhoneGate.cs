@@ -154,7 +154,7 @@ internal static class M1PhoneGate
     }
 
     /// <summary>只有整輪清理收據吻合，才可對已結束的手機回合放行；清理不等同人工驗收。</summary>
-    internal static void RequirePhoneRestored(string root, Guid run, bool requireAccepted)
+    internal static void RequirePhoneRestored(string root, Guid run, bool requireAccepted, bool continuation = false)
     {
         var original = ReadScope("phone-intent.json");
         if (original.Run != run || original.Run == Guid.Empty || original.MachineRun == Guid.Empty ||
@@ -162,7 +162,7 @@ internal static class M1PhoneGate
             original.Shepherd == original.Butler || ReadScope("phone-cleanup-intent.json") != original ||
             ReadScope("phone-cleanup-confirmed.json") != original ||
             !M1TenantCleanupBinding.Exists(Path.Combine(root, $"{run:N}.f12-cleanup-after.json")) ||
-            (requireAccepted && (Read<PhoneReceipt>("phone-confirmed.json") != original ||
+            (requireAccepted && (Read<PhoneReceipt>(continuation ? "phone-continuation-confirmed.json" : "phone-confirmed.json") != original ||
                 !CorrelationMatches(Read<PhoneCorrelationReceipt>("phone-f11-correlation-confirmed.json"))))) throw Rejected();
 
         bool CorrelationMatches(PhoneCorrelationReceipt proof) => proof.Scope == original &&

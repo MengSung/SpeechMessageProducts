@@ -21,7 +21,16 @@ public sealed class M1PhoneLiveTests(ITestOutputHelper output)
 {
     /// <summary>只執行原電話驗收及同輪復原，成功標記須在資源排空後才發布。</summary>
     [Fact]
-    public async Task BothPhones_ConfirmIsolationDeliveryAndRestoreBaselines()
+    public Task BothPhones_ConfirmIsolationDeliveryAndRestoreBaselines()
+        => RunAsync(continuation: false);
+
+    /// <summary>只接 18:06 核定的延續輪，不發布六步全新通過；仍要求正式清理與 F11。</summary>
+    [Fact]
+    public async Task ContinueStepsThreeToSix_ConfirmAndRestoreBaselines()
+        => await RunAsync(continuation: true);
+
+    /// <summary>測試依賴由唯一入口建立，手機、監看與獨立回收期限用完均排空。</summary>
+    private async Task RunAsync(bool continuation)
     {
         var machine = M1MachineGate.RequireMachineRunId(Environment.GetEnvironmentVariable("SPEECHMESSAGE_M1_ACCEPTED_MACHINE_RUN_ID"));
         var run = M1MachineGate.RequireMachineRunId(Environment.GetEnvironmentVariable("SPEECHMESSAGE_M1_PHONE_RUN_ID"));
@@ -41,10 +50,11 @@ public sealed class M1PhoneLiveTests(ITestOutputHelper output)
         var root = Path.Combine(history, run.ToString("N"));
         if (M1MachineGate.EvidenceDirectoryExists(root)) throw new InvalidDataException("M1 phone run already exists.");
         await using var diagnostics = new ExceptionDiagnostics(Path.Combine(evidence, "m1-phone-diagnostics"), outputOptions: new(false, false));
-        using var overall = new CancellationTokenSource(TimeSpan.FromMinutes(40));
+        if (continuation && !completedLane) throw new InvalidDataException("Continuation requires completed lane B.");
+        using var overall = new CancellationTokenSource(TimeSpan.FromMinutes(continuation ? 68 : 40));
         using var freezeLost = new CancellationTokenSource();
         using var phone = CancellationTokenSource.CreateLinkedTokenSource(overall.Token, freezeLost.Token);
-        phone.CancelAfter(TimeSpan.FromMinutes(32));
+        phone.CancelAfter(TimeSpan.FromMinutes(continuation ? 60 : 32));
         using var monitorShutdown = new CancellationTokenSource();
         var monitor = M1PhoneGate.MonitorFreezeAsync(freeze, TimeProvider.System, freezeLost, monitorShutdown.Token);
         try
@@ -57,15 +67,17 @@ public sealed class M1PhoneLiveTests(ITestOutputHelper output)
                     platformMarker, phone.Token);
                 output.WriteLine("M1 phone platform preflight: deployed test configuration and SQL webhook ledger matched.");
                 M1PhonePrivateDirectory.Create(root);
-                await M1PhoneFlow.RunAsync(root, run, machine, environment, diagnostics, window, freeze, phone.Token, overall.Token);
+                await M1PhoneFlow.RunAsync(root, run, machine, environment, diagnostics, window, freeze, phone.Token, overall.Token, continuation);
             }
-            M1PhoneGate.RequirePhoneRestored(root, run, requireAccepted: true);
+            M1PhoneGate.RequirePhoneRestored(root, run, requireAccepted: true, continuation: continuation);
             if (!M1PhoneGate.FreezeStillActive(freeze, TimeProvider.System.GetUtcNow()))
                 throw new InvalidDataException("M1 phone maintenance admission was withdrawn or changed.");
             await monitorShutdown.CancelAsync();
             await monitor;
             freezeLost.Token.ThrowIfCancellationRequested();
-            output.WriteLine("M1 phone acceptance: six operator confirmations matched the server workflow and both original baselines were restored.");
+            output.WriteLine(continuation
+                ? "M1 phone continuation: steps 3-6 confirmed with original steps 1-2 cited separately; both baselines restored."
+                : "M1 phone acceptance: six operator confirmations matched the server workflow and both original baselines were restored.");
         }
         catch (Exception failure)
         {

@@ -36,13 +36,14 @@ internal static class M1PhoneFlow
     /// </summary>
     internal static async Task RunAsync(string evidenceRoot, Guid run, Guid machineRun, M1MachineEnvironment environment,
         ExceptionDiagnostics diagnostics, F5PushLiveLockLease window, M1PhoneGate.FreezeApproval freeze,
-        CancellationToken phone, CancellationToken overall)
+        CancellationToken phone, CancellationToken overall, bool continuation = false)
     {
         var repository = DeploymentCli.FindRepositoryRoot();
         var artifactRoot = Path.Combine(repository, "artifacts");
         window.RequireActiveM1();
         if (M1PhoneGate.RequireReady(repository, machineRun, run, freeze.Sha, freeze.IsCompletedLane) != freeze) throw Rejected();
-        var handoff = new M1PhoneHandoff(evidenceRoot, run);
+        var handoff = new M1PhoneHandoff(evidenceRoot, run, continuation);
+        if (continuation) M1PhoneContinuation.RecordAdoption(evidenceRoot, run, machineRun);
         var (app, login) = await VerifyLiffAsync(repository, phone).ConfigureAwait(false);
         var bot = await environment.ShepherdLine.GetBotInfoAsync().ConfigureAwait(false);
         phone.ThrowIfCancellationRequested();
@@ -64,9 +65,10 @@ internal static class M1PhoneFlow
         bool butlerStarted = false, butlerConfirmed = false;
 
         await M1PhoneWorkflow.RunAsync(new(Prepare, Invite, SendChurch, GiveWhoAmI, SendApproval,
-            ReadFirstApproval, ReadSecondApproval, SendButler, handoff.WaitAsync, Restore), phone, overall).ConfigureAwait(false);
+            ReadFirstApproval, ReadSecondApproval, SendButler, handoff.WaitAsync, Restore), phone, overall,
+            continuation ? VerifyContinuationProbe : null).ConfigureAwait(false);
         if (!M1PhoneGate.FreezeStillActive(freeze, TimeProvider.System.GetUtcNow())) throw Rejected();
-        _ = SchemaFiles.WriteNew(evidenceRoot, "phone-confirmed.json", scope);
+        _ = SchemaFiles.WriteNew(evidenceRoot, continuation ? "phone-continuation-confirmed.json" : "phone-confirmed.json", scope);
 
         async Task Prepare(CancellationToken ct)
         {
@@ -110,6 +112,13 @@ internal static class M1PhoneFlow
             window.RequireActiveM1();
             ct.ThrowIfCancellationRequested();
             qr.WriteWhoAmI(app, login, Tenant(1).TenantId);
+            return Task.CompletedTask;
+        }
+
+        Task VerifyContinuationProbe(CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            M1PhoneContinuation.RequireProbe(evidenceRoot, handoff.ReadOffer(M1PhoneWorkflow.Stage.WhoAmIIsolation), Tenant(1).TenantId);
             return Task.CompletedTask;
         }
 

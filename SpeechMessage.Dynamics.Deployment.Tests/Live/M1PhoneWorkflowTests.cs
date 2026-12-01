@@ -73,4 +73,29 @@ public sealed class M1PhoneWorkflowTests
             return Task.CompletedTask;
         }
     }
+
+    /// <summary>續跑只接受 03 後的證據；probe 未確認時不得送卡，但原清理仍必須執行。</summary>
+    [Theory]
+    [InlineData(true, "prepare,whoami,WhoAmIIsolation,probe,approval,FirstApproval,first,SecondApproval,second,butler,ButlerDisplay,cleanup")]
+    [InlineData(false, "prepare,whoami,WhoAmIIsolation,probe,cleanup")]
+    public async Task Continuation_NeverReplaysStepsOneAndTwo(bool verified, string expected)
+    {
+        var trace = new List<string>();
+        Task Mark(string name, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            trace.Add(name);
+            return Task.CompletedTask;
+        }
+
+        var operations = new M1PhoneWorkflow.Operations(
+            ct => Mark("prepare", ct), _ => throw new InvalidOperationException("No invite."),
+            _ => throw new InvalidOperationException("No church broadcast."), ct => Mark("whoami", ct),
+            ct => Mark("approval", ct), ct => Mark("first", ct), ct => Mark("second", ct), ct => Mark("butler", ct),
+            async (stage, ct) => { await Mark(stage.ToString(), ct); return true; }, ct => Mark("cleanup", ct));
+        Task Run() => M1PhoneWorkflow.RunAsync(operations, CancellationToken.None, CancellationToken.None,
+            async ct => { await Mark("probe", ct); if (!verified) throw new IOException("No matching 403."); });
+        if (verified) await Run(); else await Assert.ThrowsAsync<IOException>(Run);
+        Assert.Equal(expected, string.Join(',', trace));
+    }
 }
