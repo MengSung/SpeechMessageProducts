@@ -25,7 +25,9 @@ internal static class GoodShepherd2HealthSchedule
         if (builder.Services.Any(d => d.ServiceType == typeof(HealthScheduleRegistration)))
             throw new InvalidOperationException("Channel health scheduling requires one registration owner.");
         builder.Services.AddScoped<IScheduledJobHandler>(provider => new ChannelHealthJob(organization,
-            provider.GetRequiredService<DataverseChannelDirectory>(), provider.GetRequiredService<ChannelHealthChecker>()));
+            provider.GetRequiredService<DataverseChannelDirectory>(), provider.GetRequiredService<ChannelHealthChecker>(),
+            provider.GetRequiredService<ILoggerFactory>().CreateLogger(F11AcceptanceDiagnostics.Category),
+            provider.GetService<F11AcceptanceDiagnostics>() is not null));
         builder.Services.AddSingleton(provider => new HealthScheduleRegistration(organization,
             provider.GetRequiredService<IJobScheduler>(), provider.GetRequiredService<ExceptionDiagnostics>()));
         builder.Services.AddSingleton<IHostedService>(provider => provider.GetRequiredService<HealthScheduleRegistration>());
@@ -53,8 +55,13 @@ internal static class GoodShepherd2HealthSchedule
 
     /// <summary>一個排程scope內的短命執行器；沒有快取、token或自行持有的HTTP傳輸。</summary>
     private sealed class ChannelHealthJob(Guid organization, DataverseChannelDirectory directory,
-        ChannelHealthChecker checker) : IScheduledJobHandler
+        ChannelHealthChecker checker, ILogger logger, bool acceptance) : IScheduledJobHandler
     {
+        private static readonly Action<ILogger, Exception?> LogCompleted = LoggerMessage.Define(
+            LogLevel.Information, F11AcceptanceDiagnostics.Completed, "Daily channel health work completed.");
+        private static readonly Action<ILogger, Exception?> LogFailed = LoggerMessage.Define(
+            LogLevel.Information, F11AcceptanceDiagnostics.Failed, "Daily channel health work failed.");
+
         /// <summary>固定處理器名稱，不允許資料庫payload反射或選任意程式型別。</summary>
         public string Name => "channel-health";
         /// <summary>F4已重驗scope後仍確認本handler界線，再對已驗同產品可服務集合執行，不讀舊產品Channel。</summary>
@@ -64,10 +71,27 @@ internal static class GoodShepherd2HealthSchedule
             if (scope.Product != GoodShepherd2Product.Name || scope.OrganizationId != organization ||
                 scope.TenantId is not null || payloadJson != "{}")
                 throw new InvalidOperationException("Channel health job scope is invalid.");
-            foreach (var channel in directory.ConfiguredChannelIds)
+            try
             {
-                ct.ThrowIfCancellationRequested();
-                await checker.CheckAsync(channel, ct).ConfigureAwait(false);
+                var ids = directory.ConfiguredChannelIds;
+                // 驗收期間當場重核名單，避免前置查詢與實際執行之間的目錄變更接觸正式通道。
+                if (acceptance && (ids.Count != 2 || !ids.Contains("2012804957", StringComparer.Ordinal) ||
+                    !ids.Contains("2012804966", StringComparer.Ordinal)))
+                    throw new InvalidOperationException("F11 approval permits only T01 and T02.");
+                var healthy = ids.Count > 0;
+                foreach (var channel in ids)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var result = await checker.CheckAsync(channel, ct).ConfigureAwait(false);
+                    healthy &= result.Healthy;
+                }
+                (healthy ? LogCompleted : LogFailed)(logger, null);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch
+            {
+                LogFailed(logger, null);
+                throw;
             }
         }
     }

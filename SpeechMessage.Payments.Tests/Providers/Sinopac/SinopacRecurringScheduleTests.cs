@@ -69,7 +69,7 @@ public sealed class SinopacRecurringScheduleTests
         var result = await provider.CreateRecurringAsync(
             profile, CreateRequest(profile.Name, periods, unit, frequency, "C"), CancellationToken.None);
 
-        Assert.Equal(PaymentStatus.Failed, result.Status);
+        Assert.Equal(PaymentStatus.Unknown, result.Status);
         Assert.Equal(1, handler.Calls);
         Assert.NotEqual(PaymentErrorKind.RequestInvalid, result.Error.Kind);
     }

@@ -116,6 +116,7 @@ public static class Program
         ArgumentNullException.ThrowIfNull(builder);
         GoodShepherd2StartupGuard.Validate(builder.Configuration, builder.Environment);
         builder.Services.AddGoodShepherd2Foundation(builder.Configuration, builder.Environment, builder.Logging);
+        Observability.F11AcceptanceDiagnostics.AddIfEnabled(builder);
         Channels.GoodShepherd2ChannelHosting.AddGoodShepherd2Channels(builder);
         Scheduling.GoodShepherd2SchedulingHosting.AddGoodShepherd2Scheduling(builder);
         Liff.GoodShepherd2LiffHosting.AddGoodShepherd2Liff(builder);

@@ -10,8 +10,8 @@
  * Request_mapper_maps_query_provider_order_ref_to_qpay_pay_token、Crypto_builds_legacy_uppercase_aes_key、
  * Status_mapper_maps_successful_order_pay_response_to_succeeded、
  * Status_mapper_maps_declined_order_pay_response_to_failed、
- * Create_result_fails_when_card_payment_success_response_has_no_payment_page_url、
- * Create_result_preserves_provider_rejection_when_card_payment_page_url_is_missing、
+ * Create_result_missing_card_payment_page_requires_original_order_confirmation、
+ * Create_result_preserves_verified_known_rejection_without_a_payment_page、
  * Create_result_preserves_atm_virtual_account_in_provider_data、
  * DelayedCapture_ExpBillingDaysOutOfRange_Rejected、
  * DelayedCapture_AllowedExpBillingDays_ArePreserved、
@@ -276,19 +276,19 @@ public sealed class SinopacProviderTests
     }
 
     [Fact]
-    public void Create_result_fails_when_card_payment_success_response_has_no_payment_page_url()
+    public void Create_result_missing_card_payment_page_requires_original_order_confirmation()
     {
         // 信用卡、行動支付等 hosted payment 成功回應必須有付款頁 URL。
         // 若缺 URL 仍視為成功，瀏覽器會跳回原奉獻頁而不是永豐刷卡頁。
         var request = new SinopacOrderCreateRequest
         {
             OrderNo = "C202606250001",
-            PayType = "C"
+            PayType = "C", ShopNo = "SYNTHETIC-SHOP"
         };
         var response = new SinopacOrderCreateResponse
         {
             OrderNo = "C202606250001",
-            Status = "S",
+            Status = "S", ShopNo = "SYNTHETIC-SHOP",
             Description = "S00000",
             CardParam = new SinopacOrderCreateCardResponse()
         };
@@ -298,25 +298,25 @@ public sealed class SinopacProviderTests
             response,
             "fallback-order");
 
-        result.Status.Should().Be(PaymentStatus.Failed);
+        result.Status.Should().Be(PaymentStatus.Unknown);
         result.PaymentPageUrl.Should().BeEmpty();
-        result.Error.Kind.Should().Be(PaymentErrorKind.ProviderRejected);
-        result.Error.Message.Should().Contain("payment page URL");
+        result.Error.Kind.Should().Be(PaymentErrorKind.Unexpected);
+        result.Error.Code.Should().Be("OrderOutcomeUnknown");
     }
 
     [Fact]
-    public void Create_result_preserves_provider_rejection_when_card_payment_page_url_is_missing()
+    public void Create_result_preserves_verified_known_rejection_without_a_payment_page()
     {
         var request = new SinopacOrderCreateRequest
         {
             OrderNo = "C202606250001",
-            PayType = "C"
+            PayType = "C", ShopNo = "SYNTHETIC-SHOP"
         };
         var response = new SinopacOrderCreateResponse
         {
             OrderNo = "C202606250001",
-            Status = "F",
-            Description = "E5001 - invalid recurring installment count"
+            Status = "F", ShopNo = "SYNTHETIC-SHOP",
+            Description = "E0602 - payment method not enabled"
         };
 
         var result = SinopacPaymentProvider.ResolveCreateResult(
@@ -327,8 +327,8 @@ public sealed class SinopacProviderTests
         result.Status.Should().Be(PaymentStatus.Failed);
         result.PaymentPageUrl.Should().BeEmpty();
         result.Error.Kind.Should().Be(PaymentErrorKind.ProviderRejected);
-        result.Error.Code.Should().Be("F");
-        result.Error.Message.Should().Be("E5001 - invalid recurring installment count");
+        result.Error.Code.Should().Be("E0602");
+        result.Error.Message.Should().Be("Order:PaymentMethodNotEnabled");
     }
 
     [Fact]
@@ -339,12 +339,12 @@ public sealed class SinopacProviderTests
         var request = new SinopacOrderCreateRequest
         {
             OrderNo = "A202606250001",
-            PayType = "A"
+            PayType = "A", ShopNo = "SYNTHETIC-SHOP"
         };
         var response = new SinopacOrderCreateResponse
         {
             OrderNo = "A202606250001",
-            TSNo = "TSATM123456",
+            TSNo = "TSATM123456", ShopNo = "SYNTHETIC-SHOP",
             Status = "S",
             Description = "S00000",
             ATMParam = new SinopacOrderCreateAtmResponse
@@ -369,17 +369,17 @@ public sealed class SinopacProviderTests
     }
 
     [Fact]
-    public void Create_result_fails_when_atm_success_response_has_no_virtual_account()
+    public void Create_result_missing_atm_account_requires_original_order_confirmation()
     {
         var request = new SinopacOrderCreateRequest
         {
             OrderNo = "A202606250001",
-            PayType = "A"
+            PayType = "A", ShopNo = "SYNTHETIC-SHOP"
         };
         var response = new SinopacOrderCreateResponse
         {
             OrderNo = "A202606250001",
-            TSNo = "TSATM123456",
+            TSNo = "TSATM123456", ShopNo = "SYNTHETIC-SHOP",
             Status = "S",
             Description = "S00000",
             ATMParam = new SinopacOrderCreateAtmResponse
@@ -393,9 +393,9 @@ public sealed class SinopacProviderTests
             response,
             "fallback-order");
 
-        result.Status.Should().Be(PaymentStatus.Failed);
-        result.Error.Kind.Should().Be(PaymentErrorKind.ProviderRejected);
-        result.Error.Message.Should().Contain("ATM virtual account");
+        result.Status.Should().Be(PaymentStatus.Unknown);
+        result.Error.Kind.Should().Be(PaymentErrorKind.Unexpected);
+        result.Error.Code.Should().Be("OrderOutcomeUnknown");
     }
 
     /// <summary>HTTP 失敗回傳固定階段與狀態碼；合成回應本文不得進入 PaymentError 或診斷訊息。</summary>
@@ -424,8 +424,8 @@ public sealed class SinopacProviderTests
             },
             CancellationToken.None);
 
-        result.Status.Should().Be(PaymentStatus.Failed);
-        result.Error.Kind.Should().Be(PaymentErrorKind.ProviderRejected);
+        result.Status.Should().Be(PaymentStatus.Unknown);
+        result.Error.Kind.Should().Be(PaymentErrorKind.Unexpected);
         result.Error.Message.Should().Be("Nonce:400");
         result.Error.Message.Should().NotContain(responseMarker);
     }

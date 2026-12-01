@@ -477,6 +477,49 @@ public sealed class SinopacF10Tests
     }
 
     /// <summary>
+    /// 使用真 provider 與合成已驗簽的永豐建單回應，保護無 OTP 直接授權回到待查詢而不是拒絕或付款成功；
+    /// 另注入無綁卡、錯簽章、錯商店、錯單、錯方式、錯金額或非成功代碼，確保無頁面例外不被濫用。
+    /// </summary>
+    [Theory]
+    [InlineData("direct", PaymentStatus.Pending, PaymentErrorKind.None)]
+    [InlineData("hosted", PaymentStatus.Unknown, PaymentErrorKind.Unexpected)]
+    [InlineData("bad-signature", PaymentStatus.Unknown, PaymentErrorKind.SignatureInvalid)]
+    [InlineData("wrong-shop", PaymentStatus.Unknown, PaymentErrorKind.Unexpected)]
+    [InlineData("wrong-order", PaymentStatus.Unknown, PaymentErrorKind.Unexpected)]
+    [InlineData("wrong-method", PaymentStatus.Unknown, PaymentErrorKind.Unexpected)]
+    [InlineData("wrong-amount", PaymentStatus.Unknown, PaymentErrorKind.Unexpected)]
+    [InlineData("wrong-status", PaymentStatus.Unknown, PaymentErrorKind.Unexpected)]
+    [InlineData("wrong-code", PaymentStatus.Unknown, PaymentErrorKind.Unexpected)]
+    [InlineData("documented-rejection", PaymentStatus.Failed, PaymentErrorKind.ProviderRejected)]
+    [InlineData("timeout", PaymentStatus.Unknown, PaymentErrorKind.NetworkFailure)]
+    public async Task BoundCard_NoPage_DirectResponseStillRequiresQuery(
+        string scenario, PaymentStatus status, PaymentErrorKind error)
+    {
+        var profile = CreateSyntheticProfile();
+        var handler = new F10ProtocolHandler(profile) { DirectCreateScenario = scenario };
+        using var client = new HttpClient(handler);
+        var provider = new SinopacPaymentProvider(client);
+        var bindToken = scenario == "hosted" ? string.Empty :
+            SinopacBindTokenProtector.Protect(profile, profile.Credentials["ShopNo"], SyntheticBindNo, SyntheticBindToken);
+        var result = await provider.CreatePaymentAsync(profile, CreateBoundPaymentRequest(bindToken), CancellationToken.None);
+
+        result.Status.Should().Be(status);
+        result.Error.Kind.Should().Be(error);
+        result.PaymentPageUrl.Should().BeEmpty();
+        result.ProductOrderId.Should().Be("SYNTHETIC-BOUND-PAYMENT-001");
+        if (scenario is "hosted" or "documented-rejection")
+        {
+            result.Diagnostics["order_no"].Should().Be("SYNTHETIC-BOUND-PAYMENT-001");
+            result.Diagnostics["status"].Should().Be(scenario == "hosted" ? "S" : "F");
+            result.Diagnostics["description"].Should().Be(scenario == "hosted"
+                ? "S0000 – 處理成功" : "E0602 – 收款方式未啟用");
+        }
+        if (scenario is "bad-signature" or "wrong-shop" or "wrong-order")
+            result.Diagnostics.Should().BeEmpty();
+        handler.RequestCount.Should().Be(2, "one nonce and one create, with no autonomous retry or query");
+    }
+
+    /// <summary>
     /// 保護金流憑證或綁卡 token 不得送往未加密 HTTP endpoint。
     /// 假傳輸的請求數為決定性斷言，證明 URI 驗證在任何網路 I/O 前完成。
     /// </summary>
@@ -1123,6 +1166,9 @@ public sealed class SinopacF10Tests
         /// <summary>可選擇以有效簽章回傳錯誤綁卡編號，供 provider-side correlation 驗證測試使用。</summary>
         public string? ReturnedBindNo { get; set; }
 
+        /// <summary>只對本次合成建單回無頁面形狀並注入指定失效，不使用真商店或金鑰。</summary>
+        public string? DirectCreateScenario { get; set; }
+
         /// <summary>非 null 時以指定的合成說明注入已簽章的綁卡拒絕，不提供付款頁。</summary>
         public string? CardBindRejectionDescription { get; set; }
 
@@ -1183,6 +1229,8 @@ public sealed class SinopacF10Tests
             CapturedApiService = envelope.APIService;
             CapturedSignature = envelope.Sign;
             CapturedEncryptedMessage = envelope.Message;
+            if (envelope.APIService == "OrderCreate" && DirectCreateScenario == "timeout")
+                throw new TaskCanceledException("Synthetic order timeout after sending.");
 
             var aesKey = SinopacCrypto.BuildAesKey(_profile);
             var requestJson = SinopacCrypto.Decrypt(aesKey, envelope.Message, envelope.Nonce);
@@ -1217,7 +1265,7 @@ public sealed class SinopacF10Tests
                 APIService = envelope.APIService,
                 Nonce = envelope.Nonce,
                 Message = SinopacCrypto.Encrypt(aesKey, responseJson, envelope.Nonce),
-                Sign = UseInvalidResponseSignature
+                Sign = UseInvalidResponseSignature || (envelope.APIService == "OrderCreate" && DirectCreateScenario == "bad-signature")
                     ? new string('0', 64)
                     : SinopacSigner.GenerateSign(response, aesKey, envelope.Nonce)
             };
@@ -1273,6 +1321,21 @@ public sealed class SinopacF10Tests
                     }
                 },
                 "RegularQuery" => BuildRecurringResponse(),
+                "OrderCreate" when DirectCreateScenario is not null => new SinopacOrderCreateResponse
+                {
+                    OrderNo = DirectCreateScenario == "wrong-order" ? "SYNTHETIC-OTHER-ORDER" : (string?)request["OrderNo"] ?? "",
+                    ShopNo = DirectCreateScenario == "wrong-shop" ? "SYNTHETIC-OTHER-SHOP" : _profile.Credentials["ShopNo"],
+                    TSNo = "SYNTHETIC-TSNO-CREATE",
+                    PayType = DirectCreateScenario == "wrong-method" ? "A" : (string?)request["PayType"] ?? "",
+                    Amount = ((int?)request["Amount"] ?? 0) + (DirectCreateScenario == "wrong-amount" ? 1 : 0),
+                    Status = DirectCreateScenario is "wrong-status" or "documented-rejection" ? "F" : "S",
+                    Description = DirectCreateScenario switch
+                    {
+                        "wrong-code" => "S00000",
+                        "documented-rejection" => "E0602 – 收款方式未啟用",
+                        _ => "S0000 – 處理成功"
+                    }
+                },
                 "OrderCreate" => new
                 {
                     OrderNo = (string?)request["OrderNo"] ?? string.Empty,

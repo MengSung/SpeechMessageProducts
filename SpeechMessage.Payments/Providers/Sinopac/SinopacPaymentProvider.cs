@@ -7,7 +7,8 @@
  * 主要功能與流程：
  * 本檔宣告 SinopacPaymentProvider、SinopacRequestException、SinopacSignatureException。
  * 主要操作入口包含 CreatePaymentAsync、QueryPaymentAsync、ParseCallbackAsync、ResolveEndpoint、BuildCreateProviderData、
- * QueryAllotAsync、ResolveCreateResult、CreateMissingCreateFieldError、BuildQueryProviderData；其餘入口見下方成員契約。
+ * QueryAllotAsync、ResolveCreateResult、BuildQueryProviderData；其餘入口見下方成員契約。
+ * 綁定卡無二次驗證頁時，只有驗簽後同商店、同單、方式及金額完整吻合的成功回應才能回待查詢；不代表付款或入帳完成。
  * 建單只將參數名稱精確為 ExpBillingDays 的延後請款格式／範圍拒絕轉成固定 RequestInvalid；其他範圍例外仍向外傳播，
  * 以免把程式錯誤誤分類成呼叫端輸入拒絕。
  *
@@ -25,6 +26,7 @@ using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using Newtonsoft.Json;
 using SpeechMessage.Payments.Abstractions;
 using SpeechMessage.Payments.Configuration;
@@ -95,6 +97,7 @@ internal sealed partial class SinopacPaymentProvider :
         CancellationToken cancellationToken)
     {
         SinopacOrderCreateRequest? payload = null;
+        var startedBankProtocol = false;
         try
         {
             payload = SinopacRequestMapper.MapCreateRequest(profile, request);
@@ -122,13 +125,14 @@ internal sealed partial class SinopacPaymentProvider :
                     protectedBindToken);
             }
 
+            startedBankProtocol = true;
             var response = await SendOrderAsync<SinopacOrderCreateRequest, SinopacOrderCreateResponse>(
                 profile,
                 payload,
                 SinopacApiService.OrderCreate,
                 cancellationToken);
 
-            return ResolveCreateResult(payload, response, request.ProductOrderId);
+            return ResolveCreateResult(payload, response, request.ProductOrderId, profile.Credentials.Values);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -150,31 +154,33 @@ internal sealed partial class SinopacPaymentProvider :
         }
         catch (SinopacRequestException ex)
         {
-            return CreateError(request.ProductOrderId, ex.ErrorKind, ex.DiagnosticCode);
+            return CreateError(request.ProductOrderId,
+                ex.ErrorKind == PaymentErrorKind.ProviderRejected ? PaymentErrorKind.Unexpected : ex.ErrorKind,
+                ex.DiagnosticCode, PaymentStatus.Unknown);
         }
         catch (SinopacSignatureException ex)
         {
-            return CreateError(request.ProductOrderId, PaymentErrorKind.SignatureInvalid, ex.Message);
+            return CreateError(request.ProductOrderId, PaymentErrorKind.SignatureInvalid, ex.Message, PaymentStatus.Unknown);
         }
-        catch (JsonException ex)
+        catch (JsonException)
         {
-            return CreateError(request.ProductOrderId, PaymentErrorKind.SerializationFailure, ex.Message);
+            return CreateError(request.ProductOrderId, PaymentErrorKind.SerializationFailure, "Order:Unreadable", PaymentStatus.Unknown);
         }
-        catch (CryptographicException ex)
+        catch (CryptographicException)
         {
-            return CreateError(request.ProductOrderId, PaymentErrorKind.SerializationFailure, ex.Message);
+            return InvalidCreatePayload(request.ProductOrderId, startedBankProtocol);
         }
-        catch (FormatException ex)
+        catch (FormatException)
         {
-            return CreateError(request.ProductOrderId, PaymentErrorKind.SerializationFailure, ex.Message);
+            return InvalidCreatePayload(request.ProductOrderId, startedBankProtocol);
         }
-        catch (TaskCanceledException ex)
+        catch (TaskCanceledException)
         {
-            return CreateError(request.ProductOrderId, PaymentErrorKind.NetworkFailure, ex.Message);
+            return CreateError(request.ProductOrderId, PaymentErrorKind.NetworkFailure, "Order:Timeout", PaymentStatus.Unknown);
         }
         catch (Exception ex) when (IsNetworkTransportException(ex))
         {
-            return CreateError(request.ProductOrderId, PaymentErrorKind.NetworkFailure, ex.Message);
+            return CreateError(request.ProductOrderId, PaymentErrorKind.NetworkFailure, "Order:Transport", PaymentStatus.Unknown);
         }
         finally
         {
@@ -645,20 +651,41 @@ internal sealed partial class SinopacPaymentProvider :
     internal static PaymentCreateResult ResolveCreateResult(
         SinopacOrderCreateRequest payload,
         SinopacOrderCreateResponse response,
-        string fallbackProductOrderId)
+        string fallbackProductOrderId,
+        IEnumerable<string>? credentials = null)
     {
+        // 驗簽只證明來源，不代表可把另一張訂單的資訊／付款頁交給本次呼叫者。
+        if (string.IsNullOrWhiteSpace(payload.ShopNo) || string.IsNullOrWhiteSpace(payload.OrderNo) ||
+            response.ShopNo != payload.ShopNo || response.OrderNo != payload.OrderNo)
+            return CreateError(fallbackProductOrderId, PaymentErrorKind.Unexpected, "Order:UnconfirmedScope", PaymentStatus.Unknown);
+
+        var knownRejection = response.Status == "F" && StartsWithBankCode(response.Description, "E0602");
         var paymentPageUrl = ResolvePaymentPageUrl(response);
-        // 信用卡、行動支付、LinePay 等 hosted flow 必須有付款頁網址；
-        // 若 provider 回成功但 URL 空白，宿主產品不可導回原頁造成假成功。
+        // 一般 hosted flow 必須有付款頁。已驗簽的綁定卡直接受理是不同的合約：
+        // 銀行可不提供二次驗證頁，只交付 Pending，後續仍需權威查詢確認交易。
         var missingPaymentPageUrl = RequiresPaymentPageUrl(payload.PayType) &&
-            string.IsNullOrWhiteSpace(paymentPageUrl);
+            string.IsNullOrWhiteSpace(paymentPageUrl) && !IsBoundCardDirectAcceptance(payload, response);
         // ATM/匯款 flow 必須有虛擬帳號；沒有帳號就不能產生付款指示。
         var missingAtmPayNo = RequiresAtmPayNo(payload.PayType) &&
             string.IsNullOrWhiteSpace(response.ATMParam?.AtmPayNo);
-        var providerRejected = SinopacStatusMapper.IsProviderRejected(response);
-        var status = missingPaymentPageUrl || missingAtmPayNo
-            ? PaymentStatus.Failed
-            : SinopacStatusMapper.MapCreate(response);
+        var status = knownRejection ? PaymentStatus.Failed :
+            missingPaymentPageUrl || missingAtmPayNo || SinopacStatusMapper.MapCreate(response) != PaymentStatus.Pending
+                ? PaymentStatus.Unknown
+                : PaymentStatus.Pending;
+
+        if (status != PaymentStatus.Pending)
+        {
+            // 未知結果只讓呼叫端保留自身訂單編號以查詢，不能發出付款頁、付款指示或他方交易識別。
+            return new PaymentCreateResult
+            {
+                Status = status,
+                ProductOrderId = fallbackProductOrderId,
+                Diagnostics = BuildUnconfirmedCreateDiagnostics(payload, response, fallbackProductOrderId, credentials),
+                Error = knownRejection
+                    ? new PaymentError { Kind = PaymentErrorKind.ProviderRejected, Code = "E0602", Message = "Order:PaymentMethodNotEnabled" }
+                    : new PaymentError { Kind = PaymentErrorKind.Unexpected, Code = "OrderOutcomeUnknown", Message = "Confirm the original order before taking another payment action." }
+            };
+        }
 
         return new PaymentCreateResult
         {
@@ -666,16 +693,7 @@ internal sealed partial class SinopacPaymentProvider :
             ProductOrderId = FirstNonEmpty(response.OrderNo, fallbackProductOrderId),
             ProviderOrderRef = FirstNonEmpty(response.TSNo, response.OrderNo),
             PaymentPageUrl = paymentPageUrl,
-            Error = missingPaymentPageUrl || missingAtmPayNo
-                ? CreateMissingCreateFieldError(response, missingAtmPayNo)
-                : providerRejected
-                    ? new PaymentError
-                    {
-                        Kind = PaymentErrorKind.ProviderRejected,
-                        Code = response.Status,
-                        Message = response.Description
-                    }
-                    : PaymentError.None,
+            Error = PaymentError.None,
             ProviderData = PaymentDiagnosticsSanitizer.Sanitize(BuildCreateProviderData(response)),
             Diagnostics = PaymentDiagnosticsSanitizer.Sanitize(new Dictionary<string, string>
             {
@@ -691,31 +709,55 @@ internal sealed partial class SinopacPaymentProvider :
         };
     }
 
-    private static PaymentError CreateMissingCreateFieldError(
-        SinopacOrderCreateResponse response,
-        bool missingAtmPayNo)
+    /// <summary>
+    /// 僅保留已驗簽且相關回應的非秘密狀態及說明，原值限長並拒絕看似卡片、URL 或憑證的全文。
+    /// 每次建立小型獨立投影，沒有 logger、持久層、其他訂單資料或跨呼叫狀態；宿主應另做受限保存。
+    /// </summary>
+    private static IReadOnlyDictionary<string, string> BuildUnconfirmedCreateDiagnostics(
+        SinopacOrderCreateRequest request, SinopacOrderCreateResponse response, string orderId,
+        IEnumerable<string>? credentials)
     {
-        if (SinopacStatusMapper.IsProviderRejected(response))
+        var result = new Dictionary<string, string>(StringComparer.Ordinal) { ["order_no"] = orderId };
+        foreach (var (name, value) in new[] { ("status", response.Status), ("description", response.Description) })
         {
-            // Provider 已經明確拒絕時，保留銀行原始 status/description，避免被 generic missing URL 訊息遮蔽。
-            return new PaymentError
-            {
-                Kind = PaymentErrorKind.ProviderRejected,
-                Code = response.Status,
-                Message = FirstNonEmpty(response.Description, response.Status)
-            };
+            if (value is not { Length: > 0 and <= 512 } || value.Any(char.IsControl) ||
+                (credentials?.Any(secret => secret is { Length: >= 4 } && value.Contains(secret, StringComparison.Ordinal)) ?? false) ||
+                (request.CardParam?.BindToken is { Length: > 0 } binding && value.Contains(binding, StringComparison.Ordinal)) ||
+                UnsafeCreateDiagnostic().IsMatch(value))
+                continue;
+            result.Add(name, value);
         }
+        return result;
+    }
 
-        return new PaymentError
-        {
-            Kind = PaymentErrorKind.ProviderRejected,
-            Code = FirstNonEmpty(
-                response.Status,
-                missingAtmPayNo ? "MissingAtmPayNo" : "MissingPaymentPageUrl"),
-            Message = missingAtmPayNo
-                ? "Sinopac did not return an ATM virtual account number."
-                : "Sinopac did not return a payment page URL."
-        };
+    /// <summary>只在未知或拒絕的固定欄位偵測疑似非記錄資料；不可解析時保守省略，不遮罩後保留部分秘密。</summary>
+    [GeneratedRegex(@"https?://|www\.|@|[a-z0-9_+/=-]{24,}|(?:[0-9][ -]?){6,}|(?:token|OTP|CVV|CVC|CardNo|password)\s*[:=：]\s*\S",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex UnsafeCreateDiagnostic();
+
+    /// <summary>
+    /// 只在既有驗簽邊界內辨識受保護綁卡的直接受理。不放寬其他付款頁要求，也不觸發重送、查詢或入帳。
+    /// 比對值只活在當次操作；綁卡 token 仍由呼叫方清理，不新增憑證副本或把 token 放進結果。
+    /// </summary>
+    private static bool IsBoundCardDirectAcceptance(SinopacOrderCreateRequest request, SinopacOrderCreateResponse response)
+    {
+        if (request.PayType != "C" || request.CardParam is not { AutoBilling: "N" } card ||
+            string.IsNullOrWhiteSpace(card.BindNo) || string.IsNullOrWhiteSpace(card.BindToken) ||
+            response.Status != "S" || string.IsNullOrWhiteSpace(response.ShopNo) ||
+            string.IsNullOrWhiteSpace(response.OrderNo) || string.IsNullOrWhiteSpace(response.TSNo) ||
+            response.ShopNo != request.ShopNo || response.OrderNo != request.OrderNo ||
+            response.PayType != request.PayType || response.Amount != request.Amount)
+            return false;
+
+        return StartsWithBankCode(response.Description, "S0000");
+    }
+
+    /// <summary>只接受已核對的精確代碼，允許銀行加分隔符後的說明，不靠字首字樣判定交易。</summary>
+    private static bool StartsWithBankCode(string? description, string bankCode)
+    {
+        var value = description.AsSpan().Trim();
+        return value.StartsWith(bankCode.AsSpan(), StringComparison.Ordinal) &&
+            (value.Length == bankCode.Length || value[bankCode.Length] is ' ' or '-' or '–' or '—' or '：' or ':');
     }
 
     private static IReadOnlyDictionary<string, string> BuildQueryProviderData(SinopacOrderPayResponse response)
@@ -860,11 +902,13 @@ internal sealed partial class SinopacPaymentProvider :
             : null;
     }
 
-    private static PaymentCreateResult CreateError(string productOrderId, PaymentErrorKind kind, string message)
+    /// <summary>本機確認未送出的拒絕可保留原錯誤；傳輸或銀行狀態未明時明示 Unknown 並只保留原單號。</summary>
+    private static PaymentCreateResult CreateError(string productOrderId, PaymentErrorKind kind, string message,
+        PaymentStatus status = PaymentStatus.Failed)
     {
         return new PaymentCreateResult
         {
-            Status = PaymentStatus.Failed,
+            Status = status,
             ProductOrderId = productOrderId,
             Error = new PaymentError
             {
@@ -873,6 +917,12 @@ internal sealed partial class SinopacPaymentProvider :
             }
         };
     }
+
+    /// <summary>本機綁卡 envelope 拒絕沒有外部副作用；已開始銀行協定時，無法解析結果不得判為銀行拒絕。</summary>
+    private static PaymentCreateResult InvalidCreatePayload(string orderId, bool startedBankProtocol) =>
+        CreateError(orderId, PaymentErrorKind.SerializationFailure,
+            startedBankProtocol ? "Order:Unreadable" : "Order:InvalidLocalBinding",
+            startedBankProtocol ? PaymentStatus.Unknown : PaymentStatus.Failed);
 
     private static PaymentStatusResult QueryError(
         PaymentQueryRequest request,
