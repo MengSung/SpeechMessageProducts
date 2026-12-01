@@ -22,6 +22,7 @@ This directory contains guidelines for backend development. Fill in each file wi
 | [Central Package Management](./central-package-management.md) | Actual project scope, snapshot opt-out, XML-aware version guard, and restore validation | Established |
 | [Strict Analyzer Contract](./strict-analyzer-contract.md) | Late opt-in evaluation, exact diagnostic probes, legacy isolation, and .NET Framework polyfills | Established |
 | [Solution CI Contract](./solution-ci-contract.md) | Offline Windows checks, per-target coverage, optional signing and temp-key cleanup | Established |
+| [付款結果判定與防重複扣款](./payment-outcome-classification-contract.md) | 只有已驗簽的明確拒絕才算失敗；無付款頁、逾時、未知皆為待查詢，同一業務意圖只用一個訂單編號 | Established |
 | [Deployment CLI Contract](./deployment-contract.md) | User Secrets-only isolated commands, metadata plans, safe diagnostics and offline verification | Established |
 | [合成部署測試鎖隔離](./deployment-test-lock-isolation-contract.md) | 正式 ProgramData 鎖固定、合成 shadow 明確 Temp 接縫與互斥／排空驗證 | Established |
 | [Channel Token 加密與部署輸入](./channel-token-contract.md) | 雙目標認證後解密、有界stdin、原子Upsert、正式lookup身分與故障清理 | Established |

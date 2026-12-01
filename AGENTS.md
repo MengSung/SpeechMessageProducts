@@ -61,6 +61,14 @@
 - 每次交付執行 `python tools/RepoQuality/check_file_documentation.py`，CI 同步執行；新增產品目錄預設納管，不得為通過而擴張排除範圍。JSON 等格式的逐檔伴隨說明集中於 `docs/file-purpose-companions.json`，新增或搬移須同步維護。
 - 完整執行契約見 `.trellis/spec/backend/file-documentation-contract.md`。結構／字數檢查不代表語意完整；審查仍須確認說明符合實際用途、失敗處理、隔離及資源所有權。
 
+## 永久付款結果判定與防重複扣款規則
+
+- 使用者於 2026-12-01 明確要求：未來真實的正式環境必須絕對避免「銀行已扣款、系統卻判失敗」造成的重複扣款。適用所有產品、所有金流供應商與建立、維護、回呼、查詢、背景補償及 UI。
+- 只有「已驗簽、關聯相符、供應商明確失敗並帶已知拒絕代碼」才可判為失敗。缺付款頁網址、缺欄位、形狀不符、解析失敗、逾時、網路錯誤或無法驗簽，一律判為結果未知，不可判為失敗或拒絕。
+- 結果未知時，必須先以同一商戶訂單編號做權威查詢；查清楚前不得建立新訂單、重送建立請求或提示使用者重新付款。同一業務意圖只有一個伺服器產生的訂單編號，重試沿用原編號，並以資料庫唯一鍵保證。
+- 非成功或未知結果都要記錄供應商狀態、代碼與說明原文；卡號、CVV、OTP、PayToken、BindToken、金鑰絕不記錄。
+- 違反即為上線阻擋缺陷。完整契約與必要測試見 `.trellis/spec/backend/payment-outcome-classification-contract.md`。
+
 ## Permanent Cross-User Isolation and Sustainable Performance Rule
 
 This rule applies to every current and future product line, deployment mode,
