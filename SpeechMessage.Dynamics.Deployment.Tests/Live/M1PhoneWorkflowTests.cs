@@ -74,6 +74,21 @@ public sealed class M1PhoneWorkflowTests
         }
     }
 
+    /// <summary>三個相異活動可對三筆回覆；多列、重複事件或不同收據必須拒絕。</summary>
+    [Theory]
+    [InlineData("a,b,c", true)]
+    [InlineData("c,a,b", true)]
+    [InlineData("a,a,b", false)]
+    [InlineData("a,b,d", false)]
+    [InlineData("a,b", false)]
+    public void Recovery_RequiresExactlyOneReplyForEachVerifiedEvent(string sequence, bool valid)
+    {
+        string[] expected = ["a", "b", "c"];
+        var actual = sequence.Split(',');
+        if (valid) M1ShepherdApprovalRun.RequireExactReplyEvents(expected, actual);
+        else Assert.Throws<InvalidDataException>(() => M1ShepherdApprovalRun.RequireExactReplyEvents(expected, actual));
+    }
+
     /// <summary>續跑只接受 03 後的證據；probe 未確認時不得送卡，但原清理仍必須執行。</summary>
     [Theory]
     [InlineData(true, "prepare,whoami,WhoAmIIsolation,probe,approval,FirstApproval,first,SecondApproval,second,butler,ButlerDisplay,cleanup")]

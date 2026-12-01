@@ -7,6 +7,8 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using LineMessagingProcessor.Core.Gateway;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
@@ -17,9 +19,9 @@ namespace SpeechMessage.Dynamics.Deployment.Tests.Live;
 internal sealed partial class M1ShepherdApprovalRun
 {
     /// <summary>最多三列以分辨超額，依固定產品、原正式租戶與 T01 查 Webhook 的正式發送紀錄。</summary>
-    internal QueryExpression QueryReplies()
+    internal QueryExpression QueryReplies(int topCount = 3)
     {
-        var query = new QueryExpression(F5PushLiveRecordProof.EntityName) { TopCount = 3, ColumnSet = F5PushLiveRecordProof.Columns() };
+        var query = new QueryExpression(F5PushLiveRecordProof.EntityName) { TopCount = topCount, ColumnSet = F5PushLiveRecordProof.Columns() };
         query.Criteria.AddCondition("new_tenant", ConditionOperator.Equal, scope.Tenant);
         query.Criteria.AddCondition("new_product", ConditionOperator.Equal, Product);
         query.Criteria.AddCondition("new_channelkey", ConditionOperator.Equal, Channel);
@@ -53,6 +55,27 @@ internal sealed partial class M1ShepherdApprovalRun
         var (first, second) = ReadPair(rows);
         if (Read<ReplyReceipt>(".approval-reply-second.json") != new ReplyReceipt(scope, second)) throw Rejected();
         return [first, second];
+    }
+
+    /// <summary>續跑清理固定核定報告的事件集合，不保留關聯原文；正式回覆仍逐筆驗原批次、狀態、RowVersion。</summary>
+    internal ReplyKey[] RequireRecoveredReplyCleanup(EntityCollection rows, string[] expected)
+    {
+        if (Read<Scope>(".approval-reply-before.json") != scope || rows is null || rows.MoreRecords ||
+            rows.Entities.Count != expected.Length) throw Rejected();
+        var correlations = rows.Entities.Select(row => Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(
+            row.GetAttributeValue<string>("new_correlationid") ?? throw Rejected())))).ToArray();
+        RequireExactReplyEvents(expected, correlations);
+        return rows.Entities.Select(RequireReplyKey).ToArray();
+    }
+
+    /// <summary>原決定另驗原版本；此處只准每一個相異已驗事件有且只有一筆回覆，不將總數固定為一。</summary>
+    internal static void RequireExactReplyEvents(string[] expected, string[] current)
+    {
+        if (expected.Length is < 2 or > 3 || expected.Length != current.Length ||
+            expected.Distinct(StringComparer.Ordinal).Count() != expected.Length ||
+            current.Distinct(StringComparer.Ordinal).Count() != current.Length ||
+            !new System.Collections.Generic.HashSet<string>(expected, StringComparer.Ordinal).SetEquals(current))
+            throw Rejected();
     }
 
     /// <summary>第一個鍵和版本皆須留在原集合。第二個須有不同主鍵、關聯與批次，重複時不擇一。</summary>

@@ -431,7 +431,8 @@ internal sealed partial class M1ShepherdApprovalRun
     /// 在已驗兩次手機決定與實際送達後，以同一交易精確清理審核單、送卡和兩筆回覆。未知結果保留原鍵。
     /// 呼叫端持 M1 鎖，且只允許發生在已結束手機步驟的同一回合。
     /// </summary>
-    internal void DeleteConfirmedPhoneRecords(OrganizationDefinition target, IOrganizationConnector connector, CancellationToken ct)
+    internal void DeleteConfirmedPhoneRecords(OrganizationDefinition target, IOrganizationConnector connector, CancellationToken ct,
+        string[]? recoveredEvents = null)
     {
         ArgumentNullException.ThrowIfNull(connector);
         ct.ThrowIfCancellationRequested();
@@ -450,7 +451,9 @@ internal sealed partial class M1ShepherdApprovalRun
             ct.ThrowIfCancellationRequested();
             var approved = PrepareApprovedDelete(service.RetrieveMultiple(QueryEvent()));
             ct.ThrowIfCancellationRequested();
-            var replies = RequireReplyCleanup(service.RetrieveMultiple(QueryReplies()));
+            var replies = recoveredEvents is null
+                ? RequireReplyCleanup(service.RetrieveMultiple(QueryReplies()))
+                : RequireRecoveredReplyCleanup(service.RetrieveMultiple(QueryReplies(recoveredEvents.Length + 1)), recoveredEvents);
             ct.ThrowIfCancellationRequested();
             if (replies.Any(reply => reply.Record == sent.Target.Id)) throw Rejected();
             evidence = new PhoneDeletion(scope, approved.Target.Id, approved.Target.RowVersion, sent.Target.Id,
@@ -464,7 +467,7 @@ internal sealed partial class M1ShepherdApprovalRun
                     Target = new EntityReference(F5PushLiveRecordProof.EntityName, reply.Record) { RowVersion = reply.Version },
                     ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
                 });
-            if (write.Service.Execute(request) is not ExecuteTransactionResponse { Responses: { Count: 4 } responses } ||
+            if (write.Service.Execute(request) is not ExecuteTransactionResponse { Responses: { } responses } || responses.Count != 2 + replies.Length ||
                 responses.Any(static response => response is not DeleteResponse)) throw Rejected();
         }
 
