@@ -104,7 +104,9 @@ public sealed class M1PhoneQrTests
             Assert.Empty(new Uri(urls.Invite).Fragment);
             Assert.DoesNotContain(token, urls.Invite, StringComparison.Ordinal);
             Assert.Equal("https://line.me/R/ti/p/%40c002-test", urls.Friend);
-            Assert.Equal("https://gs2-test.speechmessage.com.tw/liff/whoami.html?probe=1b770ddb-7cea-4e16-bc0a-f6c8c42eef87", urls.WhoAmI);
+            Assert.Equal("https://liff.line.me/2000000001-Synthetic_QA/whoami?probe=1b770ddb-7cea-4e16-bc0a-f6c8c42eef87", urls.WhoAmI);
+            Assert.Empty(new Uri(urls.WhoAmI).Fragment);
+            Assert.DoesNotContain(token, urls.WhoAmI, StringComparison.Ordinal);
         }
         else Assert.Throws<InvalidDataException>(() => M1PhoneQr.BuildDestinations(configuredApp, login, basic, invite, tenant, round));
     }

@@ -109,7 +109,7 @@ internal static class M1PhoneFlow
         {
             window.RequireActiveM1();
             ct.ThrowIfCancellationRequested();
-            qr.WriteWhoAmI(Tenant(1).TenantId);
+            qr.WriteWhoAmI(app, login, Tenant(1).TenantId);
             return Task.CompletedTask;
         }
 

@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：把 M1 同輪 LIFF 入口與 whoami 隔離探測交付為本機 QR，另外將八位碼輸出到既有 ACL 保護的文字檔。
-主要功能與流程：只接已核定的 app/Login 配對、T01 BotInfo、F12 邀請及原 c002 正式鍵。邀請 QR 只含 LINE app、白名單路徑及非秘密輪次，碼絕不進 URL；本輪不重做加好友，whoami 固定指向測試站及本輪 c002，不能拿探測目的地當授權。
+主要功能與流程：只接已核定的 app/Login 配對、T01 BotInfo、F12 邀請及原 c002 正式鍵。邀請 QR 只含 LINE app、白名單路徑及非秘密輪次，碼絕不進 URL；本輪不重做加好友，whoami 亦使用同一已核定 LIFF app 的固定 /whoami 路徑，讓 LINE 登入轉址保留本輪 c002 探測目標；不能拿探測目的地當授權。
 使用邊界與維護：真實呼叫只在目前 Windows 使用者的 .speechmessage/3p-phone 下建立新的回合目錄，不從環境或人員回覆接受輸出根。圖像和暫存檔有唯一 owner，寫入後原子移動。回合結束只清該輪已知檔名及空目錄，未知檔保留；檔案內容不進證據或日誌，離線案例使用合成 app 及 token。
 */
 using System;
@@ -67,8 +67,8 @@ internal sealed class M1PhoneQr : IDisposable
         WriteImage("invite-c002", destinations.Invite);
     }
 
-    /// <summary>只以本輪 c002 正式鍵製作 whoami 圖，與邀請碼無關。</summary>
-    internal void WriteWhoAmI(Guid c002) => WriteImage("whoami-c002", WhoAmI(c002));
+    /// <summary>以已核定 LIFF app 與本輪 c002 正式鍵製作 whoami 圖，不接收自由網址或邀請碼。</summary>
+    internal void WriteWhoAmI(string app, string login, Guid c002) => WriteImage("whoami-c002", WhoAmI(LiffBase(app, login), c002));
 
     /// <summary>在固定私有根以單一 owner 寫 PNG；暫存與正式檔都由同輪 Dispose 清理。</summary>
     private void WriteImage(string name, string destination)
@@ -100,19 +100,26 @@ internal sealed class M1PhoneQr : IDisposable
     /// <summary>以來自核定來源的 QR 資料組出封閉網址，錯誤不回顯任何邀請字段。</summary>
     internal static Destinations BuildDestinations(string app, string login, string basic, TestInviteResult invite, Guid c002, Guid round)
     {
-        if (login.Length != 10 || !login.All(char.IsAsciiDigit) || app.Length is < 12 or > 106 ||
-            !app.StartsWith(login + "-", StringComparison.Ordinal) || !app.All(IsUrlCode) ||
-            basic.Length is < 2 or > 64 || basic[0] != '@' ||
+        var liffBase = LiffBase(app, login);
+        if (basic.Length is < 2 or > 64 || basic[0] != '@' ||
             basic.Skip(1).Any(value => !IsUrlCode(value) && value != '.') ||
             invite.InviteId == Guid.Empty || invite.ChannelKey != "2012804957" ||
             !TestInviteService.IsM1Code(invite.Token) || round == Guid.Empty) throw Rejected();
-        return new("https://liff.line.me/" + app + "/enroll?round=" + round.ToString("N"),
-            "https://line.me/R/ti/p/" + Uri.EscapeDataString(basic), WhoAmI(c002));
+        return new(liffBase + "/enroll?round=" + round.ToString("N"),
+            "https://line.me/R/ti/p/" + Uri.EscapeDataString(basic), WhoAmI(liffBase, c002));
     }
 
-    /// <summary>固定公開測試站 URL；正式探測鍵只在此回合，從不替代伺服器的租戶身分。</summary>
-    private static string WhoAmI(Guid id) =>
-        id != Guid.Empty ? "https://gs2-test.speechmessage.com.tw/liff/whoami.html?probe=" + id.ToString("D") : throw Rejected();
+    /// <summary>沿用同一核定測試的 Login Channel，拒絕額外路徑或其他來源；不寫入瀏覽器狀態。</summary>
+    private static string LiffBase(string app, string login)
+    {
+        if (login.Length != 10 || !login.All(char.IsAsciiDigit) || app.Length is < 12 or > 106 ||
+            !app.StartsWith(login + "-", StringComparison.Ordinal) || !app.All(IsUrlCode)) throw Rejected();
+        return "https://liff.line.me/" + app;
+    }
+
+    /// <summary>透過官方 LIFF 入口交付非機密 probe；直接打站址會在登入返回時遺失查詢。探測鍵永不替代伺服器身分。</summary>
+    private static string WhoAmI(string validatedLiffBase, Guid id) =>
+        id != Guid.Empty ? validatedLiffBase + "/whoami?probe=" + id.ToString("D") : throw Rejected();
 
     /// <summary>URL 安全的 ASCII 白名單，排除斜線、百分號及路由控制字元。</summary>
     private static bool IsUrlCode(char value) => char.IsAsciiLetterOrDigit(value) || value is '-' or '_';
