@@ -52,7 +52,7 @@ public sealed class M1PhoneStepFiveRecoveryLiveTests(ITestOutputHelper output)
         var artifacts = Path.Combine(repository, "artifacts");
         const string proofSha = "820F6383C559E6EB14F5184FB87985F8C87CB079277B25FABFA20A6B721E9F3F";
         var proof = Read<EventProof>(evidence, "step-04-06-three-events-approved-readonly.json", proofSha);
-        if (proof.Run != run || !proof.D365ReadOnly || !proof.SqlReadOnly || !proof.ApprovedSqlIdentityVerified ||
+        if (proof.Run != run.ToString("N") || !proof.D365ReadOnly || !proof.SqlReadOnly || !proof.ApprovedSqlIdentityVerified ||
             !proof.OneDecisionUnchanged || !proof.SecondPressNotRequired || proof.Events is not { Length: 3 } ||
             proof.Events[0].Kind != "Applied" || proof.Events[1].Kind != "AlreadyDecided" || proof.Events[2].Kind != "AlreadyDecided" ||
             proof.Events.Any(item => item.LedgerRows != 1) || proof.F11CorrelationSha256 != proof.Events[0].CorrelationHash)
@@ -151,7 +151,7 @@ public sealed class M1PhoneStepFiveRecoveryLiveTests(ITestOutputHelper output)
     }
 
     /// <summary>三個已驗回覆的清理邊界是事件摘要，同輪讀回不再存原 LINE ID。</summary>
-    private sealed record EventProof(Guid Run, bool D365ReadOnly, bool SqlReadOnly, bool ApprovedSqlIdentityVerified,
+    private sealed record EventProof(string Run, bool D365ReadOnly, bool SqlReadOnly, bool ApprovedSqlIdentityVerified,
         bool OneDecisionUnchanged, bool SecondPressNotRequired, Event[] Events, string F11CorrelationSha256);
     /// <summary>只記核定的分組、接收時刻及 SQL 唯一性。</summary>
     private sealed record Event(string Kind, string CorrelationHash, int LedgerRows, DateTimeOffset ReceivedUtc);
