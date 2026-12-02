@@ -134,6 +134,8 @@ public sealed partial class IssuePersistenceTests
         var rejected = new ChannelResult(OutcomeKind.Rejected, dispatch.Operation.Invoice.ChannelOrderNo,
             dispatch.Operation.OperationKey, Verified: true, Status: "Rejected", Code: FakeInvoiceChannel.RejectionCode);
         Assert.True(await store.RejectAsync(scope, operationId, dispatch, rejected, setup.Channel));
+        var lateReissueSuccess = await setup.Channel.SendAdjustmentAsync(profile, dispatch);
+        Assert.False(await store.ConfirmAsync(scope, operationId, lateReissueSuccess, buyer));
         Assert.False(await store.RejectAsync(scope, operationId, initial,
             cancelled with { Outcome = OutcomeKind.Rejected, Status = "Rejected", Code = FakeInvoiceChannel.RejectionCode },
             setup.Channel));
@@ -276,6 +278,8 @@ public sealed partial class IssuePersistenceTests
         Assert.False(await store.RejectAsync(scope, operation.OperationId, operation,
             rejection with { Verified = false }, channel, clock.Now));
         Assert.True(await store.RejectAsync(scope, operation.OperationId, operation, rejection, channel, clock.Now));
+        var lateSuccess = await channel.SendAdjustmentAsync(profile, AdjustmentProtocol.Begin(operation));
+        Assert.False(await store.ConfirmAsync(scope, operation.OperationId, lateSuccess, clock.Now, setup.Store));
         var retry = Assert.IsType<PreparedAllowance>(await service.PrepareAsync(scope, first with { AllowanceId = Guid.NewGuid() }));
         var retryOperation = Assert.IsType<ChannelOperation>(await setup.Store.FindOperationAsync(scope, retry.OperationId, default));
         var accepted = await channel.SendAdjustmentAsync(profile, AdjustmentProtocol.Begin(retryOperation));
@@ -299,6 +303,8 @@ public sealed partial class IssuePersistenceTests
             OperationKey = voidOperation.OperationKey };
         Assert.True(await reversal.RejectAsync(scope, voidOperation.OperationId, voidDispatch, voidRejection,
             channel, default));
+        var lateVoidSuccess = await channel.SendAdjustmentAsync(profile, voidDispatch);
+        Assert.False(await reversal.ConfirmAsync(scope, voidOperation.OperationId, lateVoidSuccess));
         var restored = Assert.IsType<InvoiceSnapshot>(await setup.Store.FindAsync(scope, original.InvoiceId, default));
         Assert.Equal(InvoiceState.Issued, restored.State);
         Assert.NotNull(await service.PrepareAsync(scope, first with { AllowanceId = Guid.NewGuid() }));
@@ -344,8 +350,7 @@ public sealed partial class IssuePersistenceTests
             command.Parameters.Add("@invoice", SqlDbType.UniqueIdentifier).Value = invoiceId;
             await command.ExecuteNonQueryAsync();
         }
-        var blank = Assert.Single(await reader.FindAsync(seller.Scope, "11502"));
-        Assert.Equal(new BlankTrackRange(100, 149), blank.Numbers);
+        await Assert.ThrowsAsync<SqlException>(() => reader.FindAsync(seller.Scope, "11502"));
     }
 
     /// <summary>五十筆同區間原子配號逐筆不同，持久跳號及下一號證明無回收。</summary>

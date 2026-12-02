@@ -203,13 +203,20 @@ public sealed class SqlAllowanceStore(string connectionString)
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken)
             .ConfigureAwait(false);
         using var command = new SqlCommand($"""
-            DECLARE @invoice uniqueidentifier, @completed datetimeoffset(3);
-            SELECT @invoice = InvoiceId, @completed = CompletedAtUtc
+            DECLARE @invoice uniqueidentifier, @completed datetimeoffset(3), @lastOutcome tinyint;
+            SELECT @invoice = InvoiceId, @completed = CompletedAtUtc, @lastOutcome = LastOutcome
             FROM einv.InvoiceOperation WITH (UPDLOCK, HOLDLOCK)
             WHERE SellerId = @seller AND OperationId = @operation AND AllowanceId = @allowance
                 AND Kind = @kind AND {SqlSellerScope.Exists};
             IF @invoice IS NULL BEGIN SELECT 0; RETURN; END;
-            IF @completed IS NOT NULL BEGIN SELECT 1; RETURN; END;
+            IF @completed IS NOT NULL
+            BEGIN
+                SELECT CASE WHEN @lastOutcome = @accepted AND EXISTS (
+                    SELECT 1 FROM einv.AuditEvent WHERE SellerId = @seller AND InvoiceId = @invoice
+                        AND EventKind = CASE WHEN @cancel = 1 THEN 'VoidAllowanceAccepted' ELSE 'AllowanceAccepted' END
+                        AND EvidenceReference = @key) THEN 1 ELSE 0 END;
+                RETURN;
+            END;
             DECLARE @locked uniqueidentifier;
             SELECT @locked = InvoiceId FROM einv.Invoice WITH (UPDLOCK, HOLDLOCK)
             WHERE InvoiceId = @invoice AND SellerId = @seller;
@@ -232,6 +239,7 @@ public sealed class SqlAllowanceStore(string connectionString)
         command.Parameters.Add("@operation", SqlDbType.UniqueIdentifier).Value = operationId;
         command.Parameters.Add("@kind", SqlDbType.TinyInt).Value = (byte)operation.Kind;
         command.Parameters.Add("@cancel", SqlDbType.Bit).Value = operation.Kind == OperationKind.VoidAllowance;
+        command.Parameters.Add("@accepted", SqlDbType.TinyInt).Value = (byte)OutcomeKind.Accepted;
         command.Parameters.Add("@key", SqlDbType.VarChar, 64).Value = operation.OperationKey;
         command.Parameters.Add("@now", SqlDbType.DateTimeOffset).Value = now;
         if (await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not 1)

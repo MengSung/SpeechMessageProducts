@@ -183,12 +183,19 @@ public sealed class SqlInvoiceReversalStore(string connectionString, IInvoiceSto
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken)
             .ConfigureAwait(false);
         using var command = new SqlCommand($"""
-            DECLARE @completed datetimeoffset(3), @target uniqueidentifier;
-            SELECT @completed = CompletedAtUtc, @target = InvoiceId
+            DECLARE @completed datetimeoffset(3), @target uniqueidentifier, @lastOutcome tinyint;
+            SELECT @completed = CompletedAtUtc, @target = InvoiceId, @lastOutcome = LastOutcome
             FROM einv.InvoiceOperation WITH (UPDLOCK, HOLDLOCK)
             WHERE SellerId = @seller AND OperationId = @operation AND Kind = @kind AND {SqlSellerScope.Exists};
             IF @target IS NULL OR @target <> @invoice BEGIN SELECT 0; RETURN; END;
-            IF @completed IS NOT NULL BEGIN SELECT 1; RETURN; END;
+            IF @completed IS NOT NULL
+            BEGIN
+                SELECT CASE WHEN @lastOutcome = @accepted AND EXISTS (
+                    SELECT 1 FROM einv.AuditEvent WHERE SellerId = @seller AND InvoiceId = @target
+                        AND EventKind = CASE WHEN @kind = @cancelKind THEN 'ReissueAccepted' ELSE 'VoidAccepted' END
+                        AND EvidenceReference = @key) THEN 1 ELSE 0 END;
+                RETURN;
+            END;
 
             DECLARE @state tinyint, @deposit datetimeoffset(3);
             SELECT @state = State, @deposit = DepositedAtUtc FROM einv.Invoice WITH (UPDLOCK, HOLDLOCK)
@@ -232,6 +239,7 @@ public sealed class SqlInvoiceReversalStore(string connectionString, IInvoiceSto
         command.Parameters.Add("@kind", SqlDbType.TinyInt).Value = (byte)original.Kind;
         command.Parameters.Add("@cancelKind", SqlDbType.TinyInt).Value = (byte)OperationKind.CancelReissue;
         command.Parameters.Add("@isInitial", SqlDbType.Bit).Value = firstAccepted;
+        command.Parameters.Add("@accepted", SqlDbType.TinyInt).Value = (byte)OutcomeKind.Accepted;
         command.Parameters.Add("@voiding", SqlDbType.TinyInt).Value = (byte)InvoiceState.Voiding;
         command.Parameters.Add("@voided", SqlDbType.TinyInt).Value = (byte)InvoiceState.Voided;
         command.Parameters.Add("@issued", SqlDbType.TinyInt).Value = (byte)InvoiceState.Issued;

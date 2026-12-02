@@ -42,7 +42,7 @@ public sealed class SqlBlankTrackReader(string connectionString, TimeProvider cl
                 JOIN einv.Invoice pendingInvoice ON pendingInvoice.SellerId = pendingSkip.SellerId
                     AND pendingInvoice.InvoiceId = pendingSkip.InvoiceId
                 WHERE pendingRange.SellerId = @seller AND pendingRange.YearMonth = @period
-                    AND pendingRange.Environment = 0 AND pendingInvoice.State IN (1,2,5,7,8)
+                    AND pendingRange.Environment = 0 AND pendingInvoice.State IN (1,2,5,6,7,8)
                     AND {SqlSellerScope.Exists})
             BEGIN
                 THROW 51044, 'Invoice track contains an unresolved allocated number.', 1;
@@ -51,10 +51,7 @@ public sealed class SqlBlankTrackReader(string connectionString, TimeProvider cl
             SELECT TOP (25001) t.TrackRangeId, t.TrackPrefix, t.BeginNo, t.EndNo, t.NextNo, s.Number
             FROM einv.TrackRange t
             LEFT JOIN einv.SkippedNumber s ON s.SellerId = t.SellerId AND s.TrackRangeId = t.TrackRangeId
-                AND (s.InvoiceId IS NULL OR EXISTS (
-                    SELECT 1 FROM einv.Invoice failedInvoice WHERE failedInvoice.SellerId = s.SellerId
-                        AND failedInvoice.InvoiceId = s.InvoiceId AND failedInvoice.State = 6
-                        AND failedInvoice.IssuedAtUtc IS NULL))
+                AND s.InvoiceId IS NULL
                 AND NOT EXISTS (
                     SELECT 1 FROM einv.Invoice i
                     WHERE i.SellerId = t.SellerId AND i.State <> 6 AND
