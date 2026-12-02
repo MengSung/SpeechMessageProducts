@@ -1,12 +1,12 @@
 {
   "id": "e6-invoicing-query-backend",
   "title": "電子發票共通層 E6 查詢與後台 API",
-  "status": "in_progress",
+  "status": "completed",
   "complexity": "L+",
   "risk": "high",
   "domain": "backend",
-  "currentPhase": "implementation",
-  "nextAction": "測試先行實作 E6 查詢、偏好、報表與端點服務",
+  "currentPhase": "completed",
+  "nextAction": "終點整體審查；平台彙總與正式接入依報告待補",
   "createdAt": "2026-12-02T17:19:00+08:00",
   "branch": "ei/lane-a"
 }
