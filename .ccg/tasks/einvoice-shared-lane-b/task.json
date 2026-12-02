@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "驗證 E8 離線實作與 LocalDB 序號生命週期",
+  "nextAction": "完成 E10 對照表與端到端測試；等待線 A 修復並合併 E4 退款依賴後重跑 LocalDB 驗收",
   "createdAt": "2026-12-02T04:15:26.6901676+00:00",
   "branch": "ei/lane-b"
 }
