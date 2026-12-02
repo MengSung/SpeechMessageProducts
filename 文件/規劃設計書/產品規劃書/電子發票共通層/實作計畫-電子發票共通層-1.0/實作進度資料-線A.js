@@ -7,7 +7,7 @@
 window.EI_PROGRESS = window.EI_PROGRESS || {};
 window.EI_PROGRESS.A = {
   lane: 'A',
-  lastUpdated: '2026-12-02T00:00:00+08:00',
+  lastUpdated: '2026-12-02T11:34:00+08:00',
   packages: {
     '開工': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
     E1: { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
@@ -18,6 +18,7 @@ window.EI_PROGRESS.A = {
     '終點': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' }
   },
   log: [
+    '2026-12-02 11:34 Asia/Taipei (UTC+08:00)｜使用者核定計畫 1.0，授權兩條線開工；線 A 先做開工步驟（02 §1）。',
     '2026-12-02 00:00 Asia/Taipei (UTC+08:00)｜計畫草稿建立，待使用者核定後開工。'
   ]
 };
