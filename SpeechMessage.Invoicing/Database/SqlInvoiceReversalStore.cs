@@ -61,7 +61,8 @@ public sealed class SqlInvoiceReversalStore(string connectionString, IInvoiceSto
                    OR NOT EXISTS (SELECT 1 FROM einv.Invoice WHERE SellerId = @seller AND InvoiceId = @invoice
                         AND RowVersion = @version
                         AND IssuedAtUtc <= @now AND @now <= @cutoff)
-                   OR EXISTS (SELECT 1 FROM einv.Allowance WHERE SellerId = @seller AND InvoiceId = @invoice AND VoidedAtUtc IS NULL)
+                   OR EXISTS (SELECT 1 FROM einv.Allowance WHERE SellerId = @seller AND InvoiceId = @invoice
+                        AND State IN (0,1) AND VoidedAtUtc IS NULL)
                    OR NOT EXISTS (SELECT 1 FROM einv.SellerProfile WHERE SellerId = @seller
                         AND Environment = 0 AND IssueMode = 0)
                 BEGIN SELECT 0; RETURN; END;
@@ -118,8 +119,14 @@ public sealed class SqlInvoiceReversalStore(string connectionString, IInvoiceSto
             IF @target IS NULL OR NOT EXISTS (
                 SELECT 1 FROM einv.AuditEvent WHERE SellerId = @seller AND InvoiceId = @target
                     AND EventKind = 'CancelAccepted' AND EvidenceReference = @key
-            ) OR EXISTS (SELECT 1 FROM einv.InvoiceReissue WHERE SellerId = @seller AND OperationId = @operation)
-            BEGIN SELECT 0; RETURN; END;
+            ) BEGIN SELECT 0; RETURN; END;
+            IF EXISTS (SELECT 1 FROM einv.InvoiceReissue WHERE SellerId = @seller AND OperationId = @operation)
+            BEGIN
+                SELECT CASE WHEN EXISTS (SELECT 1 FROM einv.InvoiceReissue
+                    WHERE SellerId = @seller AND OperationId = @operation AND StageKey = @stageKey)
+                    THEN 1 ELSE 0 END;
+                RETURN;
+            END;
             INSERT einv.InvoiceReissue(SellerId, OperationId, StageKey) VALUES(@seller,@operation,@stageKey);
             SELECT 1;
             """, connection, transaction) { CommandTimeout = 10 };
@@ -243,6 +250,83 @@ public sealed class SqlInvoiceReversalStore(string connectionString, IInvoiceSto
         command.Parameters.Add("@carrier", SqlDbType.NVarChar, 400).Value = string.IsNullOrEmpty(buyer.CarrierCode) ? DBNull.Value : buyer.CarrierCode;
         command.Parameters.Add("@donate", SqlDbType.VarChar, 7).Value = string.IsNullOrEmpty(buyer.DonationCode) ? DBNull.Value : buyer.DonationCode;
         command.Parameters.Add("@print", SqlDbType.Bit).Value = buyer.PrintRequested;
+        if (await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not 1)
+        {
+            return false;
+        }
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return true;
+    }
+
+    /// <summary>只有可信通道已知拒絕代碼才能回復首階段；註銷後重傳遭拒則進入人工處理。</summary>
+    public async Task<bool> RejectAsync(SellerScope scope, Guid operationId, AdjustmentDispatch dispatch,
+        ChannelResult receipt, IInvoiceChannel channel, CancellationToken cancellationToken = default)
+    {
+        var operation = dispatch.Operation;
+        if (operation.OperationId != operationId || operation.Invoice.Scope != scope ||
+            operation.Kind is not (OperationKind.Void or OperationKind.CancelReissue) ||
+            !receipt.Verified || receipt.Status is not { Length: > 0 and <= 80 } ||
+            receipt.Code is not { Length: > 0 and <= 40 } code ||
+            !StringComparer.Ordinal.Equals(operation.Invoice.ChannelOrderNo, receipt.ChannelOrderNo) ||
+            !StringComparer.Ordinal.Equals(operation.OperationKey, receipt.OperationKey) ||
+            !channel.IsKnownRejectionCode(operation.Kind, code))
+        {
+            return false;
+        }
+
+        var reissueRejected = dispatch.Step == AdjustmentStep.Reissue;
+        if (reissueRejected && operation.Kind != OperationKind.CancelReissue)
+        {
+            return false;
+        }
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken)
+            .ConfigureAwait(false);
+        using var command = new SqlCommand($"""
+            DECLARE @target uniqueidentifier, @completed datetimeoffset(3);
+            SELECT @target = InvoiceId, @completed = CompletedAtUtc
+            FROM einv.InvoiceOperation WITH (UPDLOCK, HOLDLOCK)
+            WHERE SellerId = @seller AND OperationId = @operation AND Kind = @kind AND {SqlSellerScope.Exists};
+            IF @target IS NULL BEGIN SELECT 0; RETURN; END;
+            IF @completed IS NOT NULL BEGIN SELECT 1; RETURN; END;
+            DECLARE @cancelled bit = CASE WHEN EXISTS (
+                SELECT 1 FROM einv.AuditEvent WHERE SellerId = @seller AND InvoiceId = @target
+                    AND EventKind = 'CancelAccepted' AND EvidenceReference = @key) THEN 1 ELSE 0 END;
+            IF @isReissue = 1 AND (@cancelled = 0 OR NOT EXISTS (
+                SELECT 1 FROM einv.InvoiceReissue WHERE SellerId = @seller AND OperationId = @operation
+                    AND StageKey = @receiptKey)) BEGIN SELECT 0; RETURN; END;
+            DECLARE @deposit datetimeoffset(3);
+            SELECT @deposit = DepositedAtUtc FROM einv.Invoice WITH (UPDLOCK, HOLDLOCK)
+            WHERE SellerId = @seller AND InvoiceId = @target AND State = @voiding
+                AND InvoiceNumber = @number AND IssuedAtUtc = @issued;
+            IF @@ROWCOUNT <> 1 BEGIN SELECT 0; RETURN; END;
+            UPDATE einv.Invoice SET State = CASE WHEN @isReissue = 1 THEN @manual
+                WHEN @deposit IS NULL THEN @issuedState ELSE @deposited END
+            WHERE SellerId = @seller AND InvoiceId = @target AND State = @voiding;
+            IF @@ROWCOUNT <> 1 BEGIN SELECT 0; RETURN; END;
+            UPDATE einv.InvoiceOperation SET LastOutcome = @rejected, CompletedAtUtc = @now
+            WHERE SellerId = @seller AND OperationId = @operation;
+            INSERT einv.AuditEvent(EventId,SellerId,InvoiceId,EventKind,EvidenceReference,OccurredAtUtc)
+            VALUES(NEWID(),@seller,@target,CASE WHEN @isReissue = 1 THEN 'ReissueRejected' ELSE 'VoidRejected' END,
+                @code,@now);
+            SELECT 1;
+            """, connection, transaction) { CommandTimeout = 10 };
+        SqlSellerScope.Bind(command, scope);
+        command.Parameters.Add("@operation", SqlDbType.UniqueIdentifier).Value = operationId;
+        command.Parameters.Add("@kind", SqlDbType.TinyInt).Value = (byte)operation.Kind;
+        command.Parameters.Add("@isReissue", SqlDbType.Bit).Value = reissueRejected;
+        command.Parameters.Add("@key", SqlDbType.VarChar, 64).Value = operation.OperationKey;
+        command.Parameters.Add("@receiptKey", SqlDbType.VarChar, 64).Value = receipt.OperationKey!;
+        command.Parameters.Add("@number", SqlDbType.VarChar, 10).Value = operation.Invoice.InvoiceNumber!;
+        command.Parameters.Add("@issued", SqlDbType.DateTimeOffset).Value = operation.Invoice.IssuedAtUtc!.Value;
+        command.Parameters.Add("@voiding", SqlDbType.TinyInt).Value = (byte)InvoiceState.Voiding;
+        command.Parameters.Add("@manual", SqlDbType.TinyInt).Value = (byte)InvoiceState.ManualReview;
+        command.Parameters.Add("@issuedState", SqlDbType.TinyInt).Value = (byte)InvoiceState.Issued;
+        command.Parameters.Add("@deposited", SqlDbType.TinyInt).Value = (byte)InvoiceState.Deposited;
+        command.Parameters.Add("@rejected", SqlDbType.TinyInt).Value = (byte)OutcomeKind.Rejected;
+        command.Parameters.Add("@code", SqlDbType.NVarChar, 40).Value = code;
+        command.Parameters.Add("@now", SqlDbType.DateTimeOffset).Value = clock.GetUtcNow();
         if (await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not 1)
         {
             return false;

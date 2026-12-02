@@ -75,7 +75,9 @@ public sealed partial class FakeInvoiceChannel(TimeProvider timeProvider) : IInv
     /// <param name="code">由通道回覆的測試字串。</param>
     /// <returns>採用測試開立白名單時回傳 true。</returns>
     public bool IsKnownRejectionCode(OperationKind kind, string code) =>
-        kind == OperationKind.Issue && StringComparer.Ordinal.Equals(code, RejectionCode);
+        (kind is OperationKind.Issue or OperationKind.Void or OperationKind.CancelReissue or
+            OperationKind.Allowance or OperationKind.VoidAllowance) &&
+        StringComparer.Ordinal.Equals(code, RejectionCode);
 
     /// <summary>觸發原訂單的合成劇本；同一鍵回傳相同已受理證據，與任何正式端點無關。</summary>
     /// <param name="profile">主機核對的本次合成賣方與測試環境。</param>

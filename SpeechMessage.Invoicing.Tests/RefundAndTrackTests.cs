@@ -96,7 +96,8 @@ public sealed partial class IssuePersistenceTests
         Assert.False(await store.ConfirmAsync(scope, operationId, result, buyer));
         var reservations = await Task.WhenAll(store.ReserveReissueAsync(scope, operationId, buyer),
             store.ReserveReissueAsync(scope, operationId, buyer));
-        Assert.Equal(reissue.Operation.OperationKey, Assert.Single(reservations.OfType<AdjustmentDispatch>()).Operation.OperationKey);
+        Assert.All(reservations, item => Assert.Equal(reissue.Operation.OperationKey,
+            Assert.IsType<AdjustmentDispatch>(item).Operation.OperationKey));
         Assert.False(await store.ConfirmAsync(scope, operationId,
             result with { IssuedAtUtc = before.IssuedAtUtc.Value.AddDays(1) }, buyer));
         Assert.False(await store.ConfirmAsync(scope, operationId, result, buyer with { Name = "不相符" }));
@@ -215,6 +216,93 @@ public sealed partial class IssuePersistenceTests
         var voided = await setup.Channel.SendAdjustmentAsync(profile, AdjustmentProtocol.Begin(reversal));
         Assert.True(await store.ConfirmAsync(scope, reversal.OperationId, voided, clock.Now, setup.Store));
         Assert.NotNull(await service.PrepareAsync(scope, next));
+    }
+
+    /// <summary>合成通道的已知明確拒絕會釋出預留折讓額，但未驗證或未知證據不能釋出。</summary>
+    [Fact]
+    [Trait("Category", "EiSql")]
+    public async Task Allowance_KnownRejection_ReleasesReservation()
+    {
+        await using var fixture = await LocalDbFixture.CreateAsync();
+        var setup = await StartSendAsync(fixture, FakeInvoiceScenario.Accepted);
+        var scope = setup.Seller.Scope;
+        var profile = setup.Seller with { TransmissionEnabled = true };
+        var original = Assert.IsType<InvoiceSnapshot>(await setup.Store.FindAsync(scope, setup.Operation.Invoice.InvoiceId, default));
+        var clock = new OutboxTestClock { Now = original.IssuedAtUtc!.Value.AddHours(1) };
+        var service = new AllowanceService(new SqlAllowanceStore(fixture.ConnectionString), clock);
+        var line = original.Request.Lines[0];
+        var consent = new AllowanceConsent(clock.Now.AddMinutes(-1), "Test", "rejection-release");
+        var first = new AllowanceRequest(Guid.NewGuid(), original.InvoiceId, consent,
+            [new AllowancePortion(line.Sequence, line.Quantity, line.UnitPrice, line.Amount, 0m)]);
+        var rejected = Assert.IsType<PreparedAllowance>(await service.PrepareAsync(scope, first));
+        var operation = Assert.IsType<ChannelOperation>(await setup.Store.FindOperationAsync(scope, rejected.OperationId, default));
+        var channel = setup.Channel;
+        var rejection = new ChannelResult(OutcomeKind.Rejected, operation.Invoice.ChannelOrderNo,
+            operation.OperationKey, Verified: true, Status: "Rejected", Code: FakeInvoiceChannel.RejectionCode);
+        var store = new SqlAllowanceStore(fixture.ConnectionString);
+        Assert.False(await store.RejectAsync(scope, operation.OperationId, operation,
+            rejection with { Verified = false }, channel, clock.Now));
+        Assert.True(await store.RejectAsync(scope, operation.OperationId, operation, rejection, channel, clock.Now));
+        var retry = Assert.IsType<PreparedAllowance>(await service.PrepareAsync(scope, first with { AllowanceId = Guid.NewGuid() }));
+        var retryOperation = Assert.IsType<ChannelOperation>(await setup.Store.FindOperationAsync(scope, retry.OperationId, default));
+        var accepted = await channel.SendAdjustmentAsync(profile, AdjustmentProtocol.Begin(retryOperation));
+        Assert.True(await store.ConfirmAsync(scope, retryOperation.OperationId, accepted, clock.Now, setup.Store));
+        var voidAllowance = Assert.IsType<ChannelOperation>(await store.PrepareVoidAsync(scope,
+            retry.AllowanceId, Guid.NewGuid(), clock.Now, setup.Store));
+        var voidAllowanceReceipt = new ChannelResult(OutcomeKind.Rejected, voidAllowance.Invoice.ChannelOrderNo,
+            voidAllowance.OperationKey, Verified: true, Status: "Rejected", Code: FakeInvoiceChannel.RejectionCode);
+        Assert.True(await store.RejectAsync(scope, voidAllowance.OperationId, voidAllowance,
+            voidAllowanceReceipt, channel, clock.Now));
+        Assert.Null(await service.PrepareAsync(scope, first with { AllowanceId = Guid.NewGuid() }));
+        var retriedVoid = Assert.IsType<ChannelOperation>(await store.PrepareVoidAsync(scope,
+            retry.AllowanceId, Guid.NewGuid(), clock.Now, setup.Store));
+        var voided = await channel.SendAdjustmentAsync(profile, AdjustmentProtocol.Begin(retriedVoid));
+        Assert.True(await store.ConfirmAsync(scope, retriedVoid.OperationId, voided, clock.Now, setup.Store));
+        var reversal = new SqlInvoiceReversalStore(fixture.ConnectionString, setup.Store, clock);
+        var voidOperation = Assert.IsType<ChannelOperation>(await reversal.PrepareAsync(scope, original.InvoiceId,
+            Guid.NewGuid(), OperationKind.Void, new VoidCutoffPolicy(clock)));
+        var voidDispatch = AdjustmentProtocol.Begin(voidOperation);
+        var voidRejection = rejection with { ChannelOrderNo = original.ChannelOrderNo,
+            OperationKey = voidOperation.OperationKey };
+        Assert.True(await reversal.RejectAsync(scope, voidOperation.OperationId, voidDispatch, voidRejection,
+            channel, default));
+        var restored = Assert.IsType<InvoiceSnapshot>(await setup.Store.FindAsync(scope, original.InvoiceId, default));
+        Assert.Equal(InvoiceState.Issued, restored.State);
+        Assert.NotNull(await service.PrepareAsync(scope, first with { AllowanceId = Guid.NewGuid() }));
+    }
+
+    /// <summary>已分配且綁定未知發票的號碼不能被列入已用字軌空白區間。</summary>
+    [Fact]
+    [Trait("Category", "EiSql")]
+    public async Task BlankTrack_UnknownAllocatedNumber_IsNotReportedAsBlank()
+    {
+        await using var fixture = await LocalDbFixture.CreateAsync();
+        var (seller, trackId, clock) = await SeedSyntheticTrackAsync(fixture);
+        clock.Now = new DateTimeOffset(2026, 4, 15, 1, 0, 0, TimeSpan.Zero);
+        var store = new SqlInvoiceStore(fixture.ConnectionString);
+        var issued = await NewService(seller, store).RequestIssueAsync(NewRequest("unknown-track-number"));
+        var invoiceId = Assert.IsType<Guid>(issued.InvoiceId);
+        await using (var connection = new SqlConnection(fixture.ConnectionString))
+        {
+            await connection.OpenAsync();
+            using var command = new SqlCommand("""
+                UPDATE einv.Invoice SET State = @unknown, InvoiceNumber = 'ZZ00000100'
+                    WHERE SellerId = @seller AND InvoiceId = @invoice;
+                UPDATE einv.TrackRange SET NextNo = 101 WHERE SellerId = @seller AND TrackRangeId = @range;
+                INSERT einv.SkippedNumber(SellerId,TrackRangeId,Number,InvoiceId,RecordedAtUtc)
+                    VALUES(@seller,@range,100,@invoice,@now);
+                """, connection);
+            command.Parameters.Add("@unknown", SqlDbType.TinyInt).Value = (byte)InvoiceState.Unknown;
+            command.Parameters.Add("@seller", SqlDbType.UniqueIdentifier).Value = seller.Scope.SellerId;
+            command.Parameters.Add("@invoice", SqlDbType.UniqueIdentifier).Value = invoiceId;
+            command.Parameters.Add("@range", SqlDbType.UniqueIdentifier).Value = trackId;
+            command.Parameters.Add("@now", SqlDbType.DateTimeOffset).Value = clock.Now;
+            await command.ExecuteNonQueryAsync();
+        }
+
+        var reader = new SqlBlankTrackReader(fixture.ConnectionString, clock);
+        var blank = Assert.Single(await reader.FindAsync(seller.Scope, "11502"));
+        Assert.Equal(new BlankTrackRange(101, 149), blank.Numbers);
     }
 
     /// <summary>五十筆同區間原子配號逐筆不同，持久跳號及下一號證明無回收。</summary>

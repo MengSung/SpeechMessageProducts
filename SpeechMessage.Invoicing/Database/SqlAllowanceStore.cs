@@ -68,9 +68,11 @@ public sealed class SqlAllowanceStore(string connectionString)
             END;
 
             IF @total + (SELECT COALESCE(SUM(a.TotalAmount),0) FROM einv.Allowance a
-                         WHERE a.SellerId = @seller AND a.InvoiceId = @invoice AND a.VoidedAtUtc IS NULL) > @original
+                         WHERE a.SellerId = @seller AND a.InvoiceId = @invoice AND a.State IN (0,1)
+                           AND a.VoidedAtUtc IS NULL) > @original
                 OR @tax + (SELECT COALESCE(SUM(a.TaxAmount),0) FROM einv.Allowance a
-                           WHERE a.SellerId = @seller AND a.InvoiceId = @invoice AND a.VoidedAtUtc IS NULL) > @originalTax
+                           WHERE a.SellerId = @seller AND a.InvoiceId = @invoice AND a.State IN (0,1)
+                             AND a.VoidedAtUtc IS NULL) > @originalTax
                 OR EXISTS (
                     SELECT 1 FROM @details d
                     LEFT JOIN einv.InvoiceLine original ON original.SellerId = @seller
@@ -82,7 +84,8 @@ public sealed class SqlAllowanceStore(string connectionString)
                             ON existingAllowance.SellerId = existingLine.SellerId
                             AND existingAllowance.AllowanceId = existingLine.AllowanceId
                         WHERE existingLine.SellerId = @seller AND existingLine.InvoiceId = @invoice
-                            AND existingLine.OriginalLineSeq = d.LineSeq AND existingAllowance.VoidedAtUtc IS NULL
+                            AND existingLine.OriginalLineSeq = d.LineSeq AND existingAllowance.State IN (0,1)
+                            AND existingAllowance.VoidedAtUtc IS NULL
                     ) used
                     WHERE original.Seq IS NULL OR COALESCE(used.Amount,0) > original.Amount - d.Amount
                         OR COALESCE(used.Quantity,0) > original.Quantity - d.Quantity)
@@ -151,10 +154,13 @@ public sealed class SqlAllowanceStore(string connectionString)
                 WHERE InvoiceId = @invoice AND SellerId = @seller;
                 IF @locked IS NULL BEGIN SELECT 0; RETURN; END;
 
-                DECLARE @prior uniqueidentifier;
-                SELECT @prior = OperationId FROM einv.InvoiceOperation
+                DECLARE @prior uniqueidentifier, @priorOutcome tinyint, @priorCompleted datetimeoffset(3);
+                SELECT @prior = OperationId, @priorOutcome = LastOutcome, @priorCompleted = CompletedAtUtc
+                FROM einv.InvoiceOperation
                 WHERE SellerId = @seller AND InvoiceId = @invoice AND AllowanceId = @allowance AND Kind = @kind;
-                IF @prior IS NOT NULL BEGIN SELECT CASE WHEN @prior = @operation THEN 1 ELSE 0 END; RETURN; END;
+                IF @prior IS NOT NULL AND @prior = @operation BEGIN SELECT 1; RETURN; END;
+                IF @prior IS NOT NULL AND NOT (@priorCompleted IS NOT NULL AND @priorOutcome = @rejected)
+                BEGIN SELECT 0; RETURN; END;
                 IF NOT EXISTS (
                     SELECT 1 FROM einv.Allowance WHERE SellerId = @seller AND InvoiceId = @invoice
                         AND AllowanceId = @allowance AND State = 1 AND VoidedAtUtc IS NULL
@@ -171,6 +177,7 @@ public sealed class SqlAllowanceStore(string connectionString)
             command.Parameters.Add("@key", SqlDbType.VarChar, 64).Value =
                 Convert.ToHexString(SHA256.HashData(operationId.ToByteArray()));
             command.Parameters.Add("@kind", SqlDbType.TinyInt).Value = (byte)OperationKind.VoidAllowance;
+            command.Parameters.Add("@rejected", SqlDbType.TinyInt).Value = (byte)OutcomeKind.Rejected;
             command.Parameters.Add("@now", SqlDbType.DateTimeOffset).Value = now;
             if (await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not 1)
             {
@@ -226,6 +233,65 @@ public sealed class SqlAllowanceStore(string connectionString)
         command.Parameters.Add("@kind", SqlDbType.TinyInt).Value = (byte)operation.Kind;
         command.Parameters.Add("@cancel", SqlDbType.Bit).Value = operation.Kind == OperationKind.VoidAllowance;
         command.Parameters.Add("@key", SqlDbType.VarChar, 64).Value = operation.OperationKey;
+        command.Parameters.Add("@now", SqlDbType.DateTimeOffset).Value = now;
+        if (await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not 1)
+        {
+            return false;
+        }
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return true;
+    }
+
+    /// <summary>已驗證且代碼明確的拒絕終結同一階段；折讓拒絕釋出保留額，作廢折讓拒絕保留已成立折讓。</summary>
+    public async Task<bool> RejectAsync(SellerScope scope, Guid operationId, ChannelOperation operation,
+        ChannelResult result, IInvoiceChannel channel, DateTimeOffset now,
+        CancellationToken cancellationToken = default)
+    {
+        if (operation.OperationId != operationId || operation.Invoice.Scope != scope ||
+            operation.Kind is not (OperationKind.Allowance or OperationKind.VoidAllowance) ||
+            operation.AllowanceId is not { } allowance || !result.Verified ||
+            result.Status is not { Length: > 0 and <= 80 } || result.Code is not { Length: > 0 and <= 40 } code ||
+            !StringComparer.Ordinal.Equals(operation.Invoice.ChannelOrderNo, result.ChannelOrderNo) ||
+            !StringComparer.Ordinal.Equals(operation.OperationKey, result.OperationKey) ||
+            !channel.IsKnownRejectionCode(operation.Kind, code))
+        {
+            return false;
+        }
+
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken)
+            .ConfigureAwait(false);
+        using var command = new SqlCommand($"""
+            DECLARE @invoice uniqueidentifier, @completed datetimeoffset(3);
+            SELECT @invoice = InvoiceId, @completed = CompletedAtUtc
+            FROM einv.InvoiceOperation WITH (UPDLOCK, HOLDLOCK)
+            WHERE SellerId = @seller AND OperationId = @operation AND AllowanceId = @allowance
+                AND Kind = @kind AND {SqlSellerScope.Exists};
+            IF @invoice IS NULL BEGIN SELECT 0; RETURN; END;
+            IF @completed IS NOT NULL BEGIN SELECT 1; RETURN; END;
+            DECLARE @locked uniqueidentifier;
+            SELECT @locked = InvoiceId FROM einv.Invoice WITH (UPDLOCK, HOLDLOCK)
+            WHERE InvoiceId = @invoice AND SellerId = @seller;
+            IF @locked IS NULL BEGIN SELECT 0; RETURN; END;
+            UPDATE einv.Allowance SET State = CASE WHEN @kind = @voidKind THEN 1 ELSE 3 END
+            WHERE SellerId = @seller AND InvoiceId = @invoice AND AllowanceId = @allowance
+                AND State = CASE WHEN @kind = @voidKind THEN 1 ELSE 0 END AND VoidedAtUtc IS NULL;
+            IF @@ROWCOUNT <> 1 BEGIN SELECT 0; RETURN; END;
+            UPDATE einv.InvoiceOperation SET LastOutcome = @rejected, CompletedAtUtc = @now
+            WHERE SellerId = @seller AND OperationId = @operation;
+            INSERT einv.AuditEvent(EventId,SellerId,InvoiceId,EventKind,EvidenceReference,OccurredAtUtc)
+            VALUES(NEWID(),@seller,@invoice,CASE WHEN @kind = @voidKind THEN 'VoidAllowanceRejected' ELSE 'AllowanceRejected' END,
+                @code,@now);
+            SELECT 1;
+            """, connection, transaction) { CommandTimeout = 10 };
+        SqlSellerScope.Bind(command, scope);
+        command.Parameters.Add("@allowance", SqlDbType.UniqueIdentifier).Value = allowance;
+        command.Parameters.Add("@operation", SqlDbType.UniqueIdentifier).Value = operationId;
+        command.Parameters.Add("@kind", SqlDbType.TinyInt).Value = (byte)operation.Kind;
+        command.Parameters.Add("@voidKind", SqlDbType.TinyInt).Value = (byte)OperationKind.VoidAllowance;
+        command.Parameters.Add("@rejected", SqlDbType.TinyInt).Value = (byte)OutcomeKind.Rejected;
+        command.Parameters.Add("@code", SqlDbType.NVarChar, 40).Value = code;
         command.Parameters.Add("@now", SqlDbType.DateTimeOffset).Value = now;
         if (await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not 1)
         {

@@ -38,10 +38,12 @@ public sealed class SqlBlankTrackReader(string connectionString, TimeProvider cl
             SELECT TOP (25001) t.TrackRangeId, t.TrackPrefix, t.BeginNo, t.EndNo, t.NextNo, s.Number
             FROM einv.TrackRange t
             LEFT JOIN einv.SkippedNumber s ON s.SellerId = t.SellerId AND s.TrackRangeId = t.TrackRangeId
+                AND s.InvoiceId IS NULL
                 AND NOT EXISTS (
                     SELECT 1 FROM einv.Invoice i
-                    WHERE i.SellerId = t.SellerId AND i.IssuedAtUtc IS NOT NULL AND
-                        i.InvoiceNumber = CONCAT(t.TrackPrefix, RIGHT(CONCAT('00000000', s.Number), 8)))
+                    WHERE i.SellerId = t.SellerId AND
+                        (i.InvoiceNumber = CONCAT(t.TrackPrefix, RIGHT(CONCAT('00000000', s.Number), 8)) OR
+                         i.InvoiceId = s.InvoiceId))
             WHERE t.SellerId = @seller AND t.YearMonth = @period AND t.Environment = 0
                 AND {SqlSellerScope.Exists}
                 AND EXISTS (SELECT 1 FROM einv.SellerProfile p WHERE p.SellerId = t.SellerId AND p.Environment = 0)
