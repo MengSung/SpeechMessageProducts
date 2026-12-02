@@ -7,7 +7,7 @@
 window.EI_PROGRESS = window.EI_PROGRESS || {};
 window.EI_PROGRESS.A = {
   lane: 'A',
-  lastUpdated: '2026-12-02T19:51:49+08:00',
+  lastUpdated: '2026-12-02T19:54:55+08:00',
   packages: {
     '開工': { status: '完成（自動測試通過）', started: '2026-12-02 11:52 Asia/Taipei (UTC+08:00)', finished: '2026-12-02 12:16 Asia/Taipei (UTC+08:00)', commit: '386084a290c3d1e0b17d3d90064d72a45cfa628f', pending: '', report: 'wp-reports/EI-開工-方案骨架.md' },
     E1: { status: '完成（自動測試通過）', started: '2026-12-02 12:16 Asia/Taipei (UTC+08:00)', finished: '2026-12-02 12:58 Asia/Taipei (UTC+08:00)', commit: 'b1cac17bc64ea67871fa643aa06f8ab9703ec7c5', pending: '', report: 'wp-reports/EI-E1-契約與資料表.md' },
@@ -15,9 +15,10 @@ window.EI_PROGRESS.A = {
     E3: { status: '完成（自動測試通過）', started: '2026-12-02 13:29 Asia/Taipei (UTC+08:00)', finished: '2026-12-02 14:32 Asia/Taipei (UTC+08:00)', commit: '34d7a4b838a4d4f2a9c62c892eb92a10d507b029', pending: '', report: 'wp-reports/EI-E3-送件佇列與未知查詢.md' },
     E4: { status: '完成（自動測試通過）', started: '2026-12-02 14:32 Asia/Taipei (UTC+08:00)', finished: '2026-12-02 17:06 Asia/Taipei (UTC+08:00)', commit: 'd9090f0a1de74a0e8c6fd049c0278f9a6c64268a', pending: '', report: 'wp-reports/EI-E4-退款折讓與字軌.md' },
     E6: { status: '完成（自動測試通過）', started: '2026-12-02 17:19 Asia/Taipei (UTC+08:00)', finished: '2026-12-02 19:51 Asia/Taipei (UTC+08:00)', commit: 'cc7bd3f6fd579f84cc64ba2f688611d2198fa41a', pending: '平台彙總及實檔待 E0', report: 'wp-reports/EI-E6-查詢與後台API.md' },
-    '終點': { status: '進行中', started: '2026-12-02 19:51 Asia/Taipei (UTC+08:00)', finished: '', commit: '', pending: '', report: '' }
+    '終點': { status: '完成（自動測試通過）', started: '2026-12-02 19:51 Asia/Taipei (UTC+08:00)', finished: '2026-12-02 19:54 Asia/Taipei (UTC+08:00)', commit: '57aef7280d12ef9c5d467111d587e49f48d64d73', pending: 'E0 與 LiveEI 實機待補', report: 'wp-reports/EI-終點回報.md' }
   },
   log: [
+    '2026-12-02 19:54 Asia/Taipei (UTC+08:00)｜計畫到達離線終點；實機待補詳見終點回報，未連正式平台。',
     '2026-12-02 19:51 Asia/Taipei (UTC+08:00)｜E6 離線閘門通過，含 LocalDB 共 11,820 項；平台證據尚待 E0，接續終點審查。',
     '2026-12-02 17:06 Asia/Taipei (UTC+08:00)｜E4 作廢、折讓、註銷重開與字軌完成離線驗收；全方案 11,783 項通過。',
     '2026-12-02 17:19 Asia/Taipei (UTC+08:00)｜E4 已合併推送至整合分支；前置 E4、E5、E7、E8 已具備，線 A 開始 E6。',
