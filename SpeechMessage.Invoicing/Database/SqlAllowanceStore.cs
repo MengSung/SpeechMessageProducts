@@ -154,9 +154,12 @@ public sealed class SqlAllowanceStore(string connectionString)
                 WHERE InvoiceId = @invoice AND SellerId = @seller;
                 IF @locked IS NULL BEGIN SELECT 0; RETURN; END;
 
-                IF EXISTS (SELECT 1 FROM einv.InvoiceOperation
+                DECLARE @sameCompleted datetimeoffset(3), @sameOutcome tinyint, @sameExists bit = 0;
+                SELECT @sameExists = 1, @sameCompleted = CompletedAtUtc, @sameOutcome = LastOutcome FROM einv.InvoiceOperation
                     WHERE SellerId = @seller AND InvoiceId = @invoice AND AllowanceId = @allowance AND Kind = @kind
-                        AND OperationId = @operation) BEGIN SELECT 0; RETURN; END;
+                        AND OperationId = @operation;
+                IF @sameExists = 1 AND @sameCompleted IS NOT NULL AND @sameOutcome = @rejected BEGIN SELECT 0; RETURN; END;
+                IF @sameExists = 1 BEGIN SELECT 1; RETURN; END;
                 IF EXISTS (
                     SELECT 1 FROM einv.InvoiceOperation
                     WHERE SellerId = @seller AND InvoiceId = @invoice AND AllowanceId = @allowance AND Kind = @kind

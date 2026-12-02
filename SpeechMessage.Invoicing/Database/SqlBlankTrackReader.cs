@@ -27,10 +27,13 @@ public sealed class SqlBlankTrackReader(string connectionString, TimeProvider cl
     public async Task<ImmutableArray<BlankTrackItem>> FindAsync(SellerScope scope, string yearMonth,
         CancellationToken cancellationToken = default)
     {
-        if (yearMonth is not { Length: 5 } || !yearMonth.All(char.IsAsciiDigit) ||
-            string.CompareOrdinal(yearMonth, PeriodRules.YearMonth(clock.GetUtcNow())) >= 0)
+        if (yearMonth is not { Length: 5 } || !yearMonth.All(char.IsAsciiDigit))
         {
             return [];
+        }
+        if (string.CompareOrdinal(yearMonth, PeriodRules.YearMonth(clock.GetUtcNow())) >= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(yearMonth), "Blank track lists require a completed invoice period.");
         }
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);

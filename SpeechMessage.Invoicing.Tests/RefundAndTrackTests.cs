@@ -282,8 +282,6 @@ public sealed partial class IssuePersistenceTests
         Assert.False(await store.RejectAsync(scope, operation.OperationId, operation,
             rejection with { Verified = false }, channel, clock.Now));
         Assert.True(await store.RejectAsync(scope, operation.OperationId, operation, rejection, channel, clock.Now));
-        var lateAllowanceSuccess = await channel.SendAdjustmentAsync(profile, AdjustmentProtocol.Begin(operation));
-        Assert.False(await store.ConfirmAsync(scope, operation.OperationId, lateAllowanceSuccess, clock.Now, setup.Store));
         var lateSuccess = await channel.SendAdjustmentAsync(profile, AdjustmentProtocol.Begin(operation));
         Assert.False(await store.ConfirmAsync(scope, operation.OperationId, lateSuccess, clock.Now, setup.Store));
         var retry = Assert.IsType<PreparedAllowance>(await service.PrepareAsync(scope, first with { AllowanceId = Guid.NewGuid() }));
@@ -292,6 +290,9 @@ public sealed partial class IssuePersistenceTests
         Assert.True(await store.ConfirmAsync(scope, retryOperation.OperationId, accepted, clock.Now, setup.Store));
         var voidAllowance = Assert.IsType<ChannelOperation>(await store.PrepareVoidAsync(scope,
             retry.AllowanceId, Guid.NewGuid(), clock.Now, setup.Store));
+        var repeatedVoidAllowance = Assert.IsType<ChannelOperation>(await store.PrepareVoidAsync(scope,
+            retry.AllowanceId, voidAllowance.OperationId, clock.Now, setup.Store));
+        Assert.Equal(voidAllowance.OperationId, repeatedVoidAllowance.OperationId);
         var voidAllowanceReceipt = new ChannelResult(OutcomeKind.Rejected, voidAllowance.Invoice.ChannelOrderNo,
             voidAllowance.OperationKey, Verified: true, Status: "Rejected", Code: FakeInvoiceChannel.RejectionCode);
         Assert.True(await store.RejectAsync(scope, voidAllowance.OperationId, voidAllowance,
@@ -394,6 +395,9 @@ public sealed partial class IssuePersistenceTests
         await using var fixture = await LocalDbFixture.CreateAsync();
         var (seller, trackId, clock) = await SeedSyntheticTrackAsync(fixture);
         var store = new SqlTrackRangeStore(fixture.ConnectionString, clock);
+        var reader = new SqlBlankTrackReader(fixture.ConnectionString, clock);
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => reader.FindAsync(seller.Scope, "11502"));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => reader.FindAsync(seller.Scope, "11504"));
         Assert.Null(await store.TakeNextAsync(seller.Scope, trackId, clock.Now.AddMonths(2)));
         Assert.Null(await store.TakeNextAsync(seller.Scope with { Product = "GS " }, trackId, clock.Now));
         var first = Assert.IsType<TrackNumber>(await store.TakeNextAsync(seller.Scope, trackId, clock.Now));
