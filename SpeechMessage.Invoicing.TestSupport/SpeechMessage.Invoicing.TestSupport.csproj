@@ -1,8 +1,8 @@
 <!--
 檔案整體說明
-目的與定位：電子發票離線自動化測試的夾具和輔助工具編譯邊界。
-主要功能與流程：引用核心以供線 A、線 B 建立合成賣方資料與 LocalDB 整合測試。
-使用邊界與維護：開工僅建立專案，尚無資料庫或時鐘資源；夾具的建立、刪除與隔離由 E1 測試驗證。
+目的與定位：電子發票離線自動化測試的 LocalDB 資料庫夾具及輔助工具編譯邊界。
+主要功能與流程：參考核心及集中管理的 SqlClient，供線 A、線 B 和稽核在各自的同名資料庫鎖內建立合成資料。每次測試的夾具擁有並清理自己建立的庫。
+使用邊界與維護：執行期專案不得引用本測試輔助庫；設定不含秘密或正式端點。夾具限制本機 SQL、命令與等待上限，測試驗證工作階段、SQL 與檔案零殘留。
 -->
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
@@ -14,5 +14,8 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\SpeechMessage.Invoicing\SpeechMessage.Invoicing.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.SqlClient" />
   </ItemGroup>
 </Project>

@@ -1,8 +1,8 @@
 <!--
 檔案整體說明
-目的與定位：核心共通合約、發票意圖、狀態轉移與 SQL 持久化的編譯邊界。
-主要功能與流程：由主機及通道專案引用核心模型與介面，核心保持和產品網站以及財政部傳輸實作分離。
-使用邊界與維護：開工僅登錄空白類別庫，賣方驗證、資料連線與操作完整性由相應工作包驗收。
+目的與定位：電子發票核心共通契約、發票意圖與 SQL 結構的編譯邊界。
+主要功能與流程：宣告 net10.0 及嚴格分析。由主機和通道引用核心模型與介面；使用中央管理的 SqlClient 執行內嵌 001 SQL，固定資源名稱供遷移入口讀取。
+使用邊界與維護：資料庫連線由遷移呼叫端擁有，專案設定沒有任何環境、資料庫位址、租戶、秘密或平台端點。以 Release 建置、XML 文件和 LocalDB 測試核對此專案。
 -->
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
@@ -12,4 +12,8 @@
     <SpeechMessageStrictCode>true</SpeechMessageStrictCode>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
   </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.SqlClient" />
+    <EmbeddedResource Include="Database\001_InvoicingCore.sql" LogicalName="SpeechMessage.Invoicing.Database.001_InvoicingCore.sql" />
+  </ItemGroup>
 </Project>

@@ -1,8 +1,8 @@
 <!--
 檔案整體說明
-目的與定位：電子發票共通核心及 ASP.NET Core 整合的離線測試專案。
-主要功能與流程：從集中套件管理取得 xUnit、測試配接器與斷言庫，引用主機配接及共用夾具。
-使用邊界與維護：骨架不配置資料庫、不執行實機驗收；各後續工作包新增的測試負責注入故障及清理資源。
+目的與定位：電子發票核心及 ASP.NET Core 適配層的自動測試專案，供契約及 LocalDB 測試使用。
+主要功能與流程：透過集中管理的 xUnit、配接器、斷言套件與 SqlClient 執行測試，引用主機配接和共用夾具，實際套用內嵌結構並核對資料庫防重複與賣方隔離。
+使用邊界與維護：EiSql 類別只使用本機合成庫，自動測試不得連財政部。資料庫、交易、連線及讀取器由夾具、各測試和當次資料存取各自負責釋放；離線結果不可視為實機。
 -->
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
@@ -26,5 +26,8 @@
   <ItemGroup>
     <ProjectReference Include="..\SpeechMessage.Invoicing.AspNetCore\SpeechMessage.Invoicing.AspNetCore.csproj" />
     <ProjectReference Include="..\SpeechMessage.Invoicing.TestSupport\SpeechMessage.Invoicing.TestSupport.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.SqlClient" />
   </ItemGroup>
 </Project>
