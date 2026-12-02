@@ -1,0 +1,55 @@
+<div id="invoice-shared-plan" class="invoice-plan">
+<style>
+#invoice-shared-plan{font-family:"Microsoft JhengHei",system-ui,sans-serif;color:#18344b;line-height:1.55;background:#f7fbff;padding:24px;border-radius:18px;max-width:1120px}
+#invoice-shared-plan h1{font-size:32px;margin:0 0 8px;color:#102a43}
+#invoice-shared-plan h2{font-size:21px;color:#153f5b;margin:28px 0 8px}
+#invoice-shared-plan .sub{color:#56758b;margin-bottom:18px}
+#invoice-shared-plan .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+#invoice-shared-plan .card{padding:16px;border-radius:14px;background:#fff;border:1px solid #dceaf4}
+#invoice-shared-plan .card h3{margin:0 0 6px;font-size:17px}
+#invoice-shared-plan .blue{border-top:5px solid #2785d8}.green{border-top:5px solid #37a169}.gold{border-top:5px solid #d29122}.purple{border-top:5px solid #9356b8}.red{border-top:5px solid #cb4b4b}
+#invoice-shared-plan svg{width:100%;height:auto;background:white;border:1px solid #dceaf4;border-radius:14px}
+#invoice-shared-plan .legend{display:flex;gap:12px;flex-wrap:wrap;font-size:13px;color:#56758b}
+#invoice-shared-plan .dot{width:10px;height:10px;display:inline-block;border-radius:50%;margin-right:5px}
+#invoice-shared-plan table{width:100%;border-collapse:collapse;background:#fff;font-size:14px}
+#invoice-shared-plan th,#invoice-shared-plan td{padding:10px;border-bottom:1px solid #e3eef5;text-align:left;vertical-align:top}
+#invoice-shared-plan th{background:#1f4e78;color:white}
+#invoice-shared-plan .note{padding:14px 16px;background:#fff6df;border-left:5px solid #d29122;border-radius:8px}
+#invoice-shared-plan button{border:0;background:#1f4e78;color:white;padding:8px 12px;border-radius:8px;cursor:pointer}
+#invoice-shared-plan button[aria-pressed="true"]{background:#37a169}
+@media(max-width:760px){#invoice-shared-plan .grid{grid-template-columns:1fr}#invoice-shared-plan h1{font-size:26px}}
+</style>
+<h1>音訊科技電子發票共通層</h1>
+<div class="sub">研究版 1.0｜2026-12-02 15:00 Asia/Taipei (UTC+08:00)｜規劃與點子設計</div>
+<div class="note">建議：把電子發票提升為獨立共通層候選。共用流程與安全邊界；每個賣方的稅籍、字軌、憑證、平台帳號與買受人資料必須完全隔離。</div>
+<h2>兩種賣方，同一個核心</h2>
+<svg viewBox="0 0 1100 470" role="img" aria-labelledby="a-title a-desc"><title id="a-title">電子發票共通層架構</title><desc id="a-desc">音訊科技與租戶是不同賣方，經由共通發票服務連到財政部平台或加值中心。</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 z" fill="#53748f"/></marker></defs>
+<rect x="30" y="70" width="250" height="120" rx="16" fill="#e8f3ff" stroke="#2785d8" stroke-width="3"/><text x="55" y="110" font-size="21" font-weight="bold">音訊科技賣方</text><text x="55" y="145" font-size="15">自售訂閱、自己的統編</text><text x="55" y="168" font-size="15">自己的字軌與憑證</text>
+<rect x="30" y="280" width="250" height="120" rx="16" fill="#eef9f1" stroke="#37a169" stroke-width="3"/><text x="55" y="320" font-size="21" font-weight="bold">租戶賣方</text><text x="55" y="355" font-size="15">向自己的客戶銷售</text><text x="55" y="378" font-size="15">逐租戶隔離設定與資料</text>
+<rect x="400" y="145" width="300" height="180" rx="18" fill="#fff6df" stroke="#d29122" stroke-width="3"/><text x="435" y="185" font-size="22" font-weight="bold">共通發票服務</text><text x="435" y="225" font-size="16">業務意圖唯一鍵</text><text x="435" y="250" font-size="16">字軌、XML、適配器</text><text x="435" y="275" font-size="16">回執、查詢、對帳</text><text x="435" y="300" font-size="16">作廢、折讓、稽核</text>
+<rect x="820" y="70" width="245" height="120" rx="16" fill="#f9ecff" stroke="#9356b8" stroke-width="3"/><text x="850" y="110" font-size="20" font-weight="bold">平台／加值中心</text><text x="850" y="145" font-size="15">測試與正式環境分離</text><text x="850" y="168" font-size="15">依當期規格與資格接收</text>
+<rect x="820" y="280" width="245" height="120" rx="16" fill="#fff0f0" stroke="#cb4b4b" stroke-width="3"/><text x="850" y="320" font-size="20" font-weight="bold">買受人與營運</text><text x="850" y="355" font-size="15">載具、通知、客服、對帳</text><text x="850" y="378" font-size="15">只看到授權範圍</text>
+<line x1="280" y1="130" x2="400" y2="200" stroke="#53748f" stroke-width="4" marker-end="url(#arrow)"/><line x1="280" y1="340" x2="400" y2="270" stroke="#53748f" stroke-width="4" marker-end="url(#arrow)"/><line x1="700" y1="200" x2="820" y2="130" stroke="#53748f" stroke-width="4" marker-end="url(#arrow)"/><line x1="700" y1="270" x2="820" y2="340" stroke="#53748f" stroke-width="4" marker-end="url(#arrow)"/></svg>
+<h2>開票生命週期</h2>
+<svg viewBox="0 0 1100 250" role="img" aria-labelledby="l-title l-desc"><title id="l-title">開票狀態機</title><desc id="l-desc">業務意圖經本地編號、傳輸、未知查詢後，才進入接受或明確拒絕。</desc>
+<defs><marker id="arrow2" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 z" fill="#53748f"/></marker></defs>
+<g font-size="17" font-weight="bold"><rect x="35" y="85" width="170" height="76" rx="14" fill="#e8f3ff" stroke="#2785d8" stroke-width="3"/><text x="75" y="130">業務意圖</text><rect x="260" y="85" width="170" height="76" rx="14" fill="#eef9f1" stroke="#37a169" stroke-width="3"/><text x="307" y="130">已編號</text><rect x="485" y="85" width="170" height="76" rx="14" fill="#fff6df" stroke="#d29122" stroke-width="3"/><text x="515" y="130">待傳／未知</text><rect x="710" y="85" width="170" height="76" rx="14" fill="#f9ecff" stroke="#9356b8" stroke-width="3"/><text x="748" y="130">已接受</text><rect x="935" y="85" width="130" height="76" rx="14" fill="#fff0f0" stroke="#cb4b4b" stroke-width="3"/><text x="960" y="130">明確拒絕</text></g>
+<line x1="205" y1="123" x2="260" y2="123" stroke="#53748f" stroke-width="4" marker-end="url(#arrow2)"/><line x1="430" y1="123" x2="485" y2="123" stroke="#53748f" stroke-width="4" marker-end="url(#arrow2)"/><line x1="655" y1="123" x2="710" y2="123" stroke="#53748f" stroke-width="4" marker-end="url(#arrow2)"/><line x1="880" y1="123" x2="935" y2="123" stroke="#53748f" stroke-width="4" marker-end="url(#arrow2)"/><text x="475" y="52" font-size="15" fill="#8a5a00">逾時／斷線不可直接判失敗，先查權威狀態</text></svg>
+<h2>競品公開做法 → 可採用點子</h2>
+<div class="grid">
+<div class="card blue"><h3>支付／發票服務商</h3><p>把商店自訂編號、開立、查詢、作廢、折讓與錯誤回應拆成服務。音訊科技採用 Provider Adapter，但核心唯一鍵與狀態留在自己手上。</p></div>
+<div class="card green"><h3>電商 SaaS</h3><p>付款後開票、載具／捐贈、退款轉折讓、後台待處理清單。音訊科技要分開「付款成功」與「發票接受」。</p></div>
+<div class="card gold"><h3>活動／票務平台</h3><p>主辦方與平台責任分界、企業統編、批次查詢。每個租戶需明確選擇自開、委託或不開立。</p></div>
+</div>
+<h2>現行共通層的判定</h2>
+<table><thead><tr><th>已存在</th><th>仍缺少</th></tr></thead><tbody><tr><td>租戶隔離、付款訂單與品項、授權與稽核方向。</td><td>獨立發票意圖與唯一鍵、字軌原子分配、回執真實性、未知結果查詢、跨程序 claim、電子發票上傳佇列與三方互查。</td></tr><tr><td>1.3 已把電子發票申請移到 G4 前置。</td><td>未完成合格資格、測試回合或正式接線；舊原型不能代替這些證據。</td></tr></tbody></table>
+<h2>現在可開發的範圍</h2>
+<div class="grid">
+<div class="card purple"><h3>先做</h3><p>資料契約、狀態機、FakeProvider、唯一鍵、防重複、租戶隔離、對帳與例外清單。</p></div>
+<div class="card blue"><h3>等核准</h3><p>測試平台／合格加值中心接線、當期 MIG/API、憑證、字軌與上線測試。</p></div>
+<div class="card red"><h3>阻擋條件</h3><p>任何未知結果被當失敗、跨租戶設定、沒有人工升級路徑、資源無法排空，都不可上線。</p></div>
+</div>
+<h2>建議決策</h2>
+<ol><li>把電子發票提升為獨立共通層工作包，依賴付款的業務意圖與對帳，但不把付款回呼直接當成已開票。</li><li>音訊科技與每一租戶各有 SellerProfile；共用程式，不共用稅籍、字軌、憑證、序號與買受人。</li><li>第一版做 B2C 核心，保留 B2B 欄位與介面；正式納入前由會計／稅務責任人確認分類。</li></ol>
+</div>

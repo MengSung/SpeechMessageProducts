@@ -1,0 +1,12 @@
+{
+  "status": "in_progress",
+  "currentPhase": "planning",
+  "complexity": "L",
+  "id": "audio-einvoice-shared-planning",
+  "title": "音訊科技電子發票共通層",
+  "nextAction": "等待使用者審閱方案選擇，不啟動產品實作",
+  "risk": "high",
+  "createdAt": "2026-12-01T23:29:52.1450582Z",
+  "branch": "1.0.1.0.Envoice.worktree",
+  "domain": "規劃文件"
+}
