@@ -109,6 +109,23 @@ public sealed class BuyerPreferenceService(
         }
     }
 
+    /// <summary>送件前重驗待確認資料；呼叫端應傳入實際將送出的買方快照，不重用其他要求的結果。</summary>
+    /// <param name="profile">由可信 Host 解析的賣方；不得以買方資料自行選擇。</param>
+    /// <param name="draft">本次送件擁有的買方快照；本方法不載入、覆寫或保留偏好資料。</param>
+    /// <param name="cancellationToken">原樣傳入平台查詢，呼叫端取消時不得解讀為明確拒絕。</param>
+    /// <returns>僅表示本次欄位驗證結果；平台未知仍待確認，明確不存在拋出業務拒絕。</returns>
+    public Task<BuyerPreferenceVerificationState> VerifyBeforeSendAsync(SellerProfile profile,
+        BuyerPreferenceDraft draft, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        ArgumentNullException.ThrowIfNull(draft);
+        if (profile.Scope.SellerId == Guid.Empty)
+            throw new ArgumentException("An authorized seller scope is required.", nameof(profile));
+        ValidateDraft(draft);
+        cancellationToken.ThrowIfCancellationRequested();
+        return VerifyAsync(profile, draft, cancellationToken);
+    }
+
     /// <summary>依可查詢欄位逐項驗證，不持有 SQL 資源；失敗不確定時回 Pending。</summary>
     private async Task<BuyerPreferenceVerificationState> VerifyAsync(SellerProfile profile,
         BuyerPreferenceDraft draft, CancellationToken cancellationToken)
@@ -163,7 +180,18 @@ public sealed class BuyerPreferenceService(
     private static void ValidateInput(SellerProfile profile, string buyerReference, BuyerPreferenceDraft draft)
     {
         if (profile.Scope.SellerId == Guid.Empty || string.IsNullOrWhiteSpace(buyerReference) ||
-            buyerReference.Length > 512 || !Enum.IsDefined(draft.Choice) ||
+            buyerReference.Length > 512)
+        {
+            throw new ArgumentException("Buyer preference identity is outside the supported bounds.");
+        }
+
+        ValidateDraft(draft);
+    }
+
+    /// <summary>限制送件及保存共用欄位；從不把內容附到例外。</summary>
+    private static void ValidateDraft(BuyerPreferenceDraft draft)
+    {
+        if (!Enum.IsDefined(draft.Choice) ||
             draft.CarrierCode?.Length > 400 || draft.TaxId?.Length > 8 || draft.Email?.Length > 254)
         {
             throw new ArgumentException("Buyer preference input is outside the supported bounds.");

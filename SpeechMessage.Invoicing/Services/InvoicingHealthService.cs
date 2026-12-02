@@ -5,6 +5,7 @@
 使用邊界與維護：服務不保存跨呼叫狀態、Session、連線或賣方快照；賣方範圍必須由主機解析後傳入，每次查詢仍由儲存層完整核對。SQL 資源由 store 在當次操作釋放，取消原樣傳遞。門檻沒有默認值，配置錯誤即 fail closed。以假時鐘及跨賣方讀取測試驗證。
 */
 using SpeechMessage.Invoicing.Abstractions;
+using SpeechMessage.Invoicing.Domain;
 using SpeechMessage.Invoicing.Models;
 
 namespace SpeechMessage.Invoicing.Services;
@@ -13,10 +14,12 @@ namespace SpeechMessage.Invoicing.Services;
 /// <param name="store">每次查詢都按完整賣方範圍讀取並確定釋放 SQL 資源的核心讀取儲存。</param>
 /// <param name="timeProvider">由 Host 擁有的 UTC 時間來源；本服務不建立計時器。</param>
 /// <param name="thresholds">組合根明確供應且不可變的警示門檻。</param>
+/// <param name="voidCutoff">若有，由主機提供與作廢命令一致的期間政策。本服務不自行推定官方截止。</param>
 public sealed class InvoicingHealthService(
     IInvoiceReadStore store,
     TimeProvider timeProvider,
-    InvoicingHealthThresholds thresholds)
+    InvoicingHealthThresholds thresholds,
+    VoidCutoffPolicy? voidCutoff = null)
 {
     /// <summary>驗證同賣方量測後，按當前 UTC 時鐘產生一份完整健康摘要。</summary>
     /// <param name="scope">只可由主機解析的本次賣方範圍。</param>
@@ -37,6 +40,7 @@ public sealed class InvoicingHealthService(
         }
 
         var now = timeProvider.GetUtcNow();
+        var cutoff = counts.VoidCutoffAtUtc ?? voidCutoff?.Deadline(now);
         var lights = new List<InvoicingHealthLight>(6)
         {
             DepositLight(counts, now),
@@ -45,13 +49,13 @@ public sealed class InvoicingHealthService(
             TrackLight(counts.TrackNumbersRemaining),
             DeadlineLight(counts.CredentialExpiresAtUtc, now,
                 thresholds.CredentialYellowBefore, thresholds.CredentialRedBefore),
-            DeadlineLight(counts.VoidCutoffAtUtc, now,
+            DeadlineLight(cutoff, now,
                 thresholds.VoidCutoffYellowBefore, thresholds.VoidCutoffRedBefore)
         };
 
         return new InvoicingHealthSnapshot(lights.Max(), counts.PendingDepositCount, counts.NextDepositDueAtUtc,
             counts.UnknownCount, counts.NeedsFixCount, counts.TrackNumbersRemaining,
-            counts.CredentialExpiresAtUtc, counts.VoidCutoffAtUtc);
+            counts.CredentialExpiresAtUtc, cutoff);
     }
 
     /// <summary>將待存證截止換成現有核定 24／6 小時規則，沒有待辦時保持綠燈。</summary>

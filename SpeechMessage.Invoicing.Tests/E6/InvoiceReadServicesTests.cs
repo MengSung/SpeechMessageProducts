@@ -64,7 +64,7 @@ public sealed class InvoiceReadServicesTests
 
     /// <summary>只有 AuditEvent 持久證據與發票持久建立時間可進時間軸；空事件證據明確呈現，不補造流程步驟。</summary>
     [Fact]
-    public async Task Timeline_UsesOnlyPersistedEvidence_AndMarksMissingEvidence()
+    public async Task Timeline_ShowsEveryStepWithEvidence()
     {
         var invoiceId = Guid.NewGuid();
         var service = new InvoiceTimelineService(new FakeStore([], [
@@ -145,7 +145,18 @@ public sealed class InvoiceReadServicesTests
             new SqlParameter("@seller", SqlDbType.UniqueIdentifier) { Value = sellerId },
             new SqlParameter("@invoice", SqlDbType.UniqueIdentifier) { Value = firstId });
 
-        var store = new SqlInvoiceQueryStore(db.ConnectionString);
+        await ExecuteAsync(db, """
+            INSERT einv.TrackRange (TrackRangeId, SellerId, YearMonth, TrackPrefix, BeginNo, EndNo, NextNo, Environment)
+            VALUES (NEWID(), @seller, '11512', 'ZZ', 1, 10, 1, 0),
+                   (NEWID(), @seller, '11510', 'ZZ', 1, 100, 1, 0),
+                   (NEWID(), @seller, '11512', 'ZX', 1, 100, 1, 1),
+                   (NEWID(), @other,  '11512', 'ZZ', 1, 100, 1, 0);
+            """, new SqlParameter("@seller", SqlDbType.UniqueIdentifier) { Value = sellerId },
+            new SqlParameter("@other", SqlDbType.UniqueIdentifier) { Value = otherSellerId });
+        var clock = new FixedClock(new DateTimeOffset(2026, 12, 2, 0, 0, 0, TimeSpan.Zero));
+        var store = new SqlInvoiceQueryStore(db.ConnectionString, clock);
+        var health = await store.GetHealthCountsAsync(scope, CancellationToken.None);
+        Assert.Equal(10, health.TrackNumbersRemaining);
         var service = new InvoiceQueryService(store, NullLogger<InvoiceQueryService>.Instance);
         var firstPage = await service.ListAsync(scope, new InvoiceQuery(null, null, 1), CancellationToken.None);
         Assert.Equal(2, firstPage.TotalCount);
@@ -210,6 +221,12 @@ public sealed class InvoiceReadServicesTests
         await using var command = new SqlCommand(sql, connection) { CommandTimeout = 10 };
         command.Parameters.AddRange(parameters);
         await command.ExecuteNonQueryAsync();
+    }
+
+    /// <summary>固定時刻以核驗當期字軌，不建立計時器。</summary>
+    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
     }
 
     /// <summary>只計算本案的固定重複警示代碼，不保留訊息、例外或資料列。</summary>

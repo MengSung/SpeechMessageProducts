@@ -8,14 +8,18 @@ using System.Collections.Immutable;
 using System.Data;
 using Microsoft.Data.SqlClient;
 using SpeechMessage.Invoicing.Abstractions;
+using SpeechMessage.Invoicing.Domain;
 using SpeechMessage.Invoicing.Models;
 
 namespace SpeechMessage.Invoicing.Database;
 
 /// <summary>以每次擁有的 SQL 連線讀取賣方隔離的最小發票與待辦投影。</summary>
-public sealed class SqlInvoiceQueryStore(string connectionString) : IInvoiceReadStore
+/// <param name="connectionString">主機指定的同一份發票資料庫設定。</param>
+/// <param name="timeProvider">主機時鐘；診斷與合成測試可顯式注入假時鐘。</param>
+public sealed class SqlInvoiceQueryStore(string connectionString, TimeProvider? timeProvider = null) : IInvoiceReadStore
 {
     private const int CommandTimeoutSeconds = 15;
+    private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
 
     /// <inheritdoc />
     public async Task<InvoicePage> ListInvoicesAsync(SellerScope scope, InvoiceQuery query,
@@ -113,7 +117,7 @@ public sealed class SqlInvoiceQueryStore(string connectionString) : IInvoiceRead
                     CONVERT(decimal(20,0), NULL) AS Amount
                 FROM einv.Invoice i
                 WHERE i.SellerId = @seller AND {SqlSellerScope.Exists}
-                  AND (i.State IN (5, 6, 7) OR (i.State = 3 AND i.DepositDueAtUtc < TODATETIMEOFFSET(SYSUTCDATETIME(), '+00:00')))
+                  AND (i.State IN (5, 6, 7) OR (i.State = 3 AND i.DepositDueAtUtc < @now))
                 UNION ALL
                 SELECT r.ReconItemId, r.InvoiceId, CONVERT(tinyint, 4), CONVERT(nvarchar(80), N'對帳差異'),
                     r.RecordedAtUtc,
@@ -137,6 +141,7 @@ public sealed class SqlInvoiceQueryStore(string connectionString) : IInvoiceRead
             ORDER BY p.OccurredAtUtc ASC, p.WorkItemId ASC;
             """;
         SqlSellerScope.Bind(command, scope);
+        Add(command, "@now", SqlDbType.DateTimeOffset, clock.GetUtcNow());
         Add(command, "@beforeOccurred", SqlDbType.DateTimeOffset, (object?)query.BeforeOccurredAtUtc ?? DBNull.Value);
         Add(command, "@beforeId", SqlDbType.UniqueIdentifier, (object?)query.BeforeWorkItemId ?? DBNull.Value);
         Add(command, "@beforeKind", SqlDbType.TinyInt, query.BeforeKind.HasValue ? (byte)query.BeforeKind.Value : DBNull.Value);
@@ -184,12 +189,15 @@ public sealed class SqlInvoiceQueryStore(string connectionString) : IInvoiceRead
                 (SELECT COUNT_BIG(1) FROM einv.Invoice i WHERE i.SellerId = @seller AND i.State = 6
                     AND {SqlSellerScope.Exists}) AS NeedsFixCount,
                 (SELECT COALESCE(SUM(CONVERT(bigint, r.EndNo) - r.NextNo + 1), 0) FROM einv.TrackRange r
-                    WHERE r.SellerId = @seller AND r.NextNo <= r.EndNo AND {SqlSellerScope.Exists}) AS TrackNumbersRemaining,
+                    WHERE r.SellerId = @seller AND r.YearMonth = @period AND r.NextNo <= r.EndNo
+                      AND EXISTS (SELECT 1 FROM einv.SellerProfile profile WHERE profile.SellerId = @seller
+                        AND profile.Environment = r.Environment) AND {SqlSellerScope.Exists}) AS TrackNumbersRemaining,
                 (SELECT s.CredentialExpiresAtUtc FROM einv.SellerProfile s
                     WHERE s.SellerId = @seller AND {SqlSellerScope.Exists}) AS CredentialExpiresAtUtc,
                 CONVERT(datetimeoffset(3), NULL) AS VoidCutoffAtUtc;
             """;
         SqlSellerScope.Bind(command, scope);
+        Add(command, "@period", SqlDbType.Char, PeriodRules.YearMonth(clock.GetUtcNow()));
         await using var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleRow, cancellationToken).ConfigureAwait(false);
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             throw new InvalidDataException("The invoice health query returned no result row.");

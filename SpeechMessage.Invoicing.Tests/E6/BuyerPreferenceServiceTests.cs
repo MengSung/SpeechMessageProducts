@@ -25,7 +25,7 @@ public sealed class BuyerPreferenceServiceTests
 
     /// <summary>只有官方明確不存在才拒絕，且拒絕必須發生在任何 SQL 持久化之前。</summary>
     [Fact]
-    public async Task SaveDoesNotExistRejectsWithoutWriting()
+    public async Task BuyerPreference_PlatformSaysNotExist_Rejected()
     {
         var store = new RecordingStore();
         var platform = new FakePlatform { Result = new(PlatformVerification.DoesNotExist) };
@@ -56,7 +56,7 @@ public sealed class BuyerPreferenceServiceTests
 
     /// <summary>傳輸例外屬結果未知；保留原始例外供共用診斷 owner 安全投影並寫入 Pending。</summary>
     [Fact]
-    public async Task SaveNetworkFailurePersistsPendingAndDoesNotLeakPersonalData()
+    public async Task BuyerPreference_PlatformUnavailable_SavedAsPending()
     {
         var store = new RecordingStore();
         var stderr = new StringWriter();
@@ -77,6 +77,25 @@ public sealed class BuyerPreferenceServiceTests
         {
             Console.SetError(previous);
         }
+    }
+
+    /// <summary>送件前使用實際候選重驗，不重用保存時結果，也不再次寫入偏好。</summary>
+    [Fact]
+    public async Task VerifyBeforeSend_RequeriesWithoutOverwritingPreference()
+    {
+        var store = new RecordingStore();
+        var platform = new FakePlatform { Result = new(PlatformVerification.Unknown) };
+        var service = CreateService(store, platform);
+        var profile = Profile(SellerA);
+        var saved = await service.SaveAsync(profile, BuyerReference, Draft(), CancellationToken.None);
+        Assert.Equal(BuyerPreferenceVerificationState.Pending, saved.VerificationState);
+
+        var freshPlatform = new FakePlatform { Result = new(PlatformVerification.Exists) };
+        var newOperation = CreateService(store, freshPlatform);
+        Assert.Equal(BuyerPreferenceVerificationState.Verified,
+            await newOperation.VerifyBeforeSendAsync(profile, Draft(), CancellationToken.None));
+        Assert.Equal(1, freshPlatform.CallCount);
+        Assert.Equal(1, store.WriteCount);
     }
 
     /// <summary>由呼叫端取消的平台查詢必須直接傳播，不能被當成平台故障或建立待確認資料。</summary>

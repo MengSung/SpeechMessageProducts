@@ -35,7 +35,8 @@ public static class InvoicingQueryBackendRegistration
             throw new InvalidOperationException("A host-owned buyer preference HMAC key provider is required.");
         }
 
-        services.AddScoped<IInvoiceReadStore>(_ => new SqlInvoiceQueryStore(connectionString));
+        services.AddScoped<IInvoiceReadStore>(provider => new SqlInvoiceQueryStore(connectionString,
+            provider.GetRequiredService<TimeProvider>()));
         services.AddScoped<IAwardAndReconciliationStore>(_ => new SqlAwardAndReconciliationStore(connectionString));
         services.AddScoped<IBuyerPreferenceStore>(_ => new SqlBuyerPreferenceStore(connectionString));
         services.AddScoped(serviceProvider => new InvoiceQueryService(
