@@ -29,3 +29,12 @@
 ## 實機待補
 
 本包使用真 LocalDB 及合成假通道，沒有財政部測試平台驗收項目。背景領件、權威查詢、重試及存證期限由 E3 驗收。
+
+## 賣方範圍補驗
+
+2026-12-02 13:59 Asia/Taipei (UTC+08:00)｜修正提交 9d6a187cfb2d062b55965f0bf911c6962aada013。混用他租戶、產品、種類或賣方識別時，原發票與原操作皆回傳空值。回執交易核對相同範圍，條件不符不更新。Issue_MixedSellerScope_CannotReadInvoiceOrOperation 先由 LocalDB 重現，再於修正後通過。
+
+- Release 建置通過，SHA-256 D4B6E47944570AC741EB9608CD069B192E5027D0018A47C808CEFB409C9FD462。
+- 全方案指定篩選含 EiSql，11723 項通過，0 失敗。SHA-256 EDE830E492BED5CE7B1C157296A7A635A61D0D5E39E8A843E9D76387D07A7219。
+- 核心定向 44 項通過，SHA-256 FF00CA4C386F972B1143C05C977520A782807CFD6B2E79B84C186CF4C38052E7。檔案說明、編碼及方案清單通過。
+- 單模型（使用者指定 ClaudeOnly）複審無未處置 Critical／High。摘要 SHA-256 3B80EF4AA57ABCC7FA935753974C0F78327622223E9E8BCECBBD5D4BD7BCFE4B。
