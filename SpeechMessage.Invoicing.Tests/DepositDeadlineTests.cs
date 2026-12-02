@@ -8,6 +8,7 @@ using SpeechMessage.Invoicing.Channels.Fake;
 using SpeechMessage.Invoicing.Database;
 using SpeechMessage.Invoicing.Domain;
 using SpeechMessage.Invoicing.TestSupport;
+using ToolUtilityNameSpace.Diagnostics;
 using Xunit;
 
 namespace SpeechMessage.Invoicing.Tests;
@@ -15,7 +16,7 @@ namespace SpeechMessage.Invoicing.Tests;
 /// <summary>以真資料庫驗證紅燈去重及到期值與純規則一致。</summary>
 public sealed partial class IssuePersistenceTests
 {
-    /// <summary>黃燈沒有警報，紅燈兩個並行查詢合計只交付一筆，之後重跑仍無。</summary>
+    /// <summary>黃燈沒有警報，兩個紅燈掃描使用同一事件；落檔失敗後重試，兩個競爭者只交付一次。</summary>
     [Fact]
     [Trait("Category", "EiSql")]
     public async Task Deadline_Yellow24h_Red6h_AlertOnce()
@@ -43,9 +44,44 @@ public sealed partial class IssuePersistenceTests
         var second = ScanAsync();
         start.SetResult();
         var scans = await Task.WhenAll(first, second);
-        var incident = Assert.Single(scans.SelectMany(value => value));
+        var incident = Assert.Single(scans[0]);
+        Assert.Equal(incident, Assert.Single(scans[1]));
         Assert.NotEqual(Guid.Empty, incident.EventId);
         Assert.Equal(scope.SellerId, incident.SellerId);
-        Assert.Empty(await store.CollectRedAsync(scope, due.AddHours(1), default));
+
+        // 以檔案佔用日誌目錄的位置注入落檔故障，原事件仍然可重試。
+        var blocked = Path.GetTempFileName();
+        try
+        {
+            await using var diagnostics = new ExceptionDiagnostics(blocked, outputOptions: new(true, false));
+            Assert.False(await store.PublishPendingAsync(scope, incident.EventId,
+                pending => diagnostics.ReportInvoiceDeadline(pending.EventId, pending.SellerId, pending.OccurredAtUtc),
+                default));
+        }
+        finally
+        {
+            File.Delete(blocked);
+        }
+
+        Assert.Equal(incident, Assert.Single(await store.CollectRedAsync(scope, due.AddHours(1), default)));
+        var directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        try
+        {
+            await using var diagnostics = new ExceptionDiagnostics(directory, outputOptions: new(true, false));
+            Task<bool> PublishAsync() => store.PublishPendingAsync(scope, incident.EventId,
+                pending => diagnostics.ReportInvoiceDeadline(pending.EventId, pending.SellerId, pending.OccurredAtUtc),
+                default);
+            Assert.Single((await Task.WhenAll(PublishAsync(), PublishAsync())).Where(accepted => accepted));
+            var lines = await File.ReadAllLinesAsync(Path.Combine(directory, "Exception.log"));
+            Assert.Contains(incident.EventId.ToString("N"), Assert.Single(lines), StringComparison.Ordinal);
+            Assert.Empty(await store.CollectRedAsync(scope, due.AddHours(2), default));
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
     }
 }

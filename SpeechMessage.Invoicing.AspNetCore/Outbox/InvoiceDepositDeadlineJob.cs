@@ -64,7 +64,9 @@ public sealed class InvoiceDepositDeadlineJob(SellerScope seller, JobScope jobSc
         var incidents = await store.CollectRedAsync(verified.Scope, now, ct).ConfigureAwait(false);
         foreach (var incident in incidents)
         {
-            diagnostics.ReportInvoiceDeadline(incident.EventId, incident.SellerId, now.ToUniversalTime());
+            await store.PublishPendingAsync(verified.Scope, incident.EventId,
+                pending => diagnostics.ReportInvoiceDeadline(pending.EventId, pending.SellerId, pending.OccurredAtUtc),
+                ct).ConfigureAwait(false);
         }
     }
 }
