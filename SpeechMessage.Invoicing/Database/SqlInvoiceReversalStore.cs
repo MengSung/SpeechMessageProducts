@@ -284,18 +284,28 @@ public sealed class SqlInvoiceReversalStore(string connectionString, IInvoiceSto
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken)
             .ConfigureAwait(false);
         using var command = new SqlCommand($"""
-            DECLARE @target uniqueidentifier, @completed datetimeoffset(3);
-            SELECT @target = InvoiceId, @completed = CompletedAtUtc
+            DECLARE @target uniqueidentifier, @completed datetimeoffset(3), @originalKey varchar(64),
+                @cancelled bit, @lastOutcome tinyint;
+            SELECT @target = InvoiceId, @completed = CompletedAtUtc, @originalKey = IdempotencyKey,
+                @lastOutcome = LastOutcome
             FROM einv.InvoiceOperation WITH (UPDLOCK, HOLDLOCK)
             WHERE SellerId = @seller AND OperationId = @operation AND Kind = @kind AND {SqlSellerScope.Exists};
             IF @target IS NULL BEGIN SELECT 0; RETURN; END;
-            IF @completed IS NOT NULL BEGIN SELECT 1; RETURN; END;
-            DECLARE @cancelled bit = CASE WHEN EXISTS (
+            IF @completed IS NOT NULL
+            BEGIN
+                SELECT CASE WHEN @lastOutcome = @rejected AND EXISTS (
+                    SELECT 1 FROM einv.AuditEvent WHERE SellerId = @seller AND InvoiceId = @target
+                        AND EventKind = CASE WHEN @isReissue = 1 THEN 'ReissueRejected' ELSE 'VoidRejected' END
+                        AND EvidenceReference = @code) THEN 1 ELSE 0 END;
+                RETURN;
+            END;
+            SET @cancelled = CASE WHEN EXISTS (
                 SELECT 1 FROM einv.AuditEvent WHERE SellerId = @seller AND InvoiceId = @target
-                    AND EventKind = 'CancelAccepted' AND EvidenceReference = @key) THEN 1 ELSE 0 END;
+                    AND EventKind = 'CancelAccepted' AND EvidenceReference = @originalKey) THEN 1 ELSE 0 END;
             IF @isReissue = 1 AND (@cancelled = 0 OR NOT EXISTS (
                 SELECT 1 FROM einv.InvoiceReissue WHERE SellerId = @seller AND OperationId = @operation
                     AND StageKey = @receiptKey)) BEGIN SELECT 0; RETURN; END;
+            IF @isReissue = 0 AND @cancelled = 1 BEGIN SELECT 0; RETURN; END;
             DECLARE @deposit datetimeoffset(3);
             SELECT @deposit = DepositedAtUtc FROM einv.Invoice WITH (UPDLOCK, HOLDLOCK)
             WHERE SellerId = @seller AND InvoiceId = @target AND State = @voiding
@@ -316,7 +326,6 @@ public sealed class SqlInvoiceReversalStore(string connectionString, IInvoiceSto
         command.Parameters.Add("@operation", SqlDbType.UniqueIdentifier).Value = operationId;
         command.Parameters.Add("@kind", SqlDbType.TinyInt).Value = (byte)operation.Kind;
         command.Parameters.Add("@isReissue", SqlDbType.Bit).Value = reissueRejected;
-        command.Parameters.Add("@key", SqlDbType.VarChar, 64).Value = operation.OperationKey;
         command.Parameters.Add("@receiptKey", SqlDbType.VarChar, 64).Value = receipt.OperationKey!;
         command.Parameters.Add("@number", SqlDbType.VarChar, 10).Value = operation.Invoice.InvoiceNumber!;
         command.Parameters.Add("@issued", SqlDbType.DateTimeOffset).Value = operation.Invoice.IssuedAtUtc!.Value;

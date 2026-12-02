@@ -110,6 +110,39 @@ public sealed partial class IssuePersistenceTests
         Assert.Equal(buyer, after.Request.Buyer);
     }
 
+    /// <summary>註銷已獲權威確認後，同號重傳的明確拒絕轉人工且不能被遲到的註銷拒絕回復。</summary>
+    [Fact]
+    [Trait("Category", "EiSql")]
+    public async Task CancelReissue_ReissueRejected_AfterCancellation_GoesToManualReview()
+    {
+        await using var fixture = await LocalDbFixture.CreateAsync();
+        var setup = await StartSendAsync(fixture, FakeInvoiceScenario.Accepted);
+        var scope = setup.Seller.Scope;
+        var profile = setup.Seller with { TransmissionEnabled = true };
+        var invoice = Assert.IsType<InvoiceSnapshot>(await setup.Store.FindAsync(scope, setup.Operation.Invoice.InvoiceId, default));
+        var clock = new OutboxTestClock { Now = invoice.IssuedAtUtc!.Value.AddDays(1) };
+        var store = new SqlInvoiceReversalStore(fixture.ConnectionString, setup.Store, clock);
+        var operationId = Guid.NewGuid();
+        var operation = Assert.IsType<ChannelOperation>(await store.PrepareAsync(scope, invoice.InvoiceId,
+            operationId, OperationKind.CancelReissue, new VoidCutoffPolicy(clock)));
+        var initial = AdjustmentProtocol.Begin(operation);
+        var cancelled = await setup.Channel.SendAdjustmentAsync(profile, initial);
+        Assert.True(await store.ConfirmAsync(scope, operationId, cancelled));
+
+        var buyer = invoice.Request.Buyer with { Name = "合成資料修正" };
+        var dispatch = Assert.IsType<AdjustmentDispatch>(await store.ReserveReissueAsync(scope, operationId, buyer));
+        var rejected = new ChannelResult(OutcomeKind.Rejected, dispatch.Operation.Invoice.ChannelOrderNo,
+            dispatch.Operation.OperationKey, Verified: true, Status: "Rejected", Code: FakeInvoiceChannel.RejectionCode);
+        Assert.True(await store.RejectAsync(scope, operationId, dispatch, rejected, setup.Channel));
+        Assert.False(await store.RejectAsync(scope, operationId, initial,
+            cancelled with { Outcome = OutcomeKind.Rejected, Status = "Rejected", Code = FakeInvoiceChannel.RejectionCode },
+            setup.Channel));
+        var saved = Assert.IsType<InvoiceSnapshot>(await setup.Store.FindAsync(scope, invoice.InvoiceId, default));
+        Assert.Equal(InvoiceState.ManualReview, saved.State);
+        Assert.Equal(invoice.InvoiceNumber, saved.InvoiceNumber);
+        Assert.Equal(invoice.IssuedAtUtc, saved.IssuedAtUtc);
+    }
+
     /// <summary>臺灣日界比 UTC 早八小時；民國雙數月跨年時重算。</summary>
     [Theory]
     [InlineData("2026-02-28T15:59:59Z", "11502")]
@@ -301,8 +334,18 @@ public sealed partial class IssuePersistenceTests
         }
 
         var reader = new SqlBlankTrackReader(fixture.ConnectionString, clock);
+        await Assert.ThrowsAsync<SqlException>(() => reader.FindAsync(seller.Scope, "11502"));
+        await using (var connection = new SqlConnection(fixture.ConnectionString))
+        {
+            await connection.OpenAsync();
+            using var command = new SqlCommand("UPDATE einv.Invoice SET State = @rejected WHERE SellerId = @seller AND InvoiceId = @invoice;", connection);
+            command.Parameters.Add("@rejected", SqlDbType.TinyInt).Value = (byte)InvoiceState.NeedsFix;
+            command.Parameters.Add("@seller", SqlDbType.UniqueIdentifier).Value = seller.Scope.SellerId;
+            command.Parameters.Add("@invoice", SqlDbType.UniqueIdentifier).Value = invoiceId;
+            await command.ExecuteNonQueryAsync();
+        }
         var blank = Assert.Single(await reader.FindAsync(seller.Scope, "11502"));
-        Assert.Equal(new BlankTrackRange(101, 149), blank.Numbers);
+        Assert.Equal(new BlankTrackRange(100, 149), blank.Numbers);
     }
 
     /// <summary>五十筆同區間原子配號逐筆不同，持久跳號及下一號證明無回收。</summary>
