@@ -150,7 +150,8 @@ public sealed class LocalDbFixture : IAsyncDisposable
         command.CommandTimeout = 25;
         command.Parameters.Add("@name", SqlDbType.NVarChar, 128).Value = name;
         command.CommandText = "SELECT COUNT(*) FROM sys.dm_exec_sessions WHERE database_id = DB_ID(@name) AND is_user_process = 1";
-        int activeSessions;
+        var activeSessions = -1;
+        Exception? drainFailure = null;
         using (var drainDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(3)))
         {
             try
@@ -166,20 +167,33 @@ public sealed class LocalDbFixture : IAsyncDisposable
                     await Task.Delay(25, drainDeadline.Token).ConfigureAwait(false);
                 }
             }
-            catch (OperationCanceledException) when (drainDeadline.IsCancellationRequested)
+            catch (Exception failure) when (failure is SqlException ||
+                (failure is OperationCanceledException && drainDeadline.IsCancellationRequested))
             {
-                // 連線關閉在 SQL 伺服器端可能稍晚才可觀察；期限後仍嘗試刪庫，但測試必須報失敗。
-                activeSessions = -1;
+                // SqlClient 可用 SQL 例外回報伺服器已接收的取消。檢查失敗也要先嘗試清除本次擁有的庫。
+                drainFailure = failure;
             }
         }
 
         // 庫名只能來自固定清單，且本工作階段仍持有建立前取得的獨占鎖。
         command.CommandText = "IF DB_ID(@name) IS NOT NULL BEGIN ALTER DATABASE [" + name +
             "] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [" + name + "]; END; SELECT DB_ID(@name);";
-        var residual = await command.ExecuteScalarAsync().ConfigureAwait(false);
-        if (activeSessions != 0 || residual is not DBNull || physicalFiles.Exists(File.Exists))
+        object? residual;
+        try
         {
-            throw new InvalidOperationException($"Invoicing LocalDB baseline: sessions={activeSessions}, SQL residual={residual is not DBNull}, file residual={physicalFiles.Count(File.Exists)}.");
+            residual = await command.ExecuteScalarAsync().ConfigureAwait(false);
+        }
+        catch (SqlException dropFailure) when (drainFailure is not null)
+        {
+            throw new AggregateException("Invoicing test database drain and cleanup failed.", drainFailure, dropFailure);
+        }
+
+        var residualFileCount = physicalFiles.Count(File.Exists);
+        if (drainFailure is not null || activeSessions != 0 || residual is not DBNull || residualFileCount != 0)
+        {
+            throw new InvalidOperationException(
+                $"Invoicing LocalDB baseline: sessions={activeSessions}, SQL residual={residual is not DBNull}, file residual={residualFileCount}.",
+                drainFailure);
         }
     }
 }

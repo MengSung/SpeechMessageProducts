@@ -40,6 +40,12 @@ public sealed record SellerProfile(
     string? CredentialReference = null,
     DateTimeOffset? CredentialExpiresAtUtc = null)
 {
-    /// <summary>不在記錄表示式顯示賣方統編、秘密參照或環境設定。</summary>
+    /// <summary>
+    /// 由同一份賣方設定提供的營業地址。MIG 4.1 表 15-3 要求 F0401 帶此欄；
+    /// 未設定的舊賣方仍可載入設定，但不得組成 F0401。地址不供一般診斷或對外清單顯示。
+    /// </summary>
+    public string? Address { get; init; }
+
+    /// <summary>不在記錄表示式顯示賣方統編、地址、秘密參照或環境設定。</summary>
     public override string ToString() => nameof(SellerProfile);
 }

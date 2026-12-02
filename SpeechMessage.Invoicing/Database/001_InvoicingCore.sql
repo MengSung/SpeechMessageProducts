@@ -17,6 +17,7 @@ BEGIN
         TenantId uniqueidentifier NULL,
         TaxId char(8) NOT NULL,
         DisplayName nvarchar(120) NOT NULL,
+        Address nvarchar(100) NULL,
         ChannelName varchar(40) COLLATE Latin1_General_100_BIN2 NOT NULL,
         IssueMode tinyint NOT NULL,
         Environment tinyint NOT NULL,
@@ -36,6 +37,10 @@ BEGIN
             DATALENGTH(Product) BETWEEN 1 AND 32 AND Product NOT LIKE '%[^A-Za-z0-9]%')
     );
 END;
+
+-- MIG 4.1 表 15-3 要求 F0401 讀取賣方地址；舊版列保留空值，待受控的賣方設定填入。
+IF COL_LENGTH(N'einv.SellerProfile', N'Address') IS NULL
+    ALTER TABLE einv.SellerProfile ADD Address nvarchar(100) NULL;
 
 IF OBJECT_ID(N'einv.Invoice', N'U') IS NULL
 BEGIN

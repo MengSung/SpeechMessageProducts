@@ -85,6 +85,51 @@ public sealed class InvoicingSchemaTests
         Assert.Equal(14, await CountAsync(fixture, query));
     }
 
+    /// <summary>
+    /// 模擬較早版結構未有賣方地址：重套後可儲存權威設定，舊列保持未設定而且不受其他賣方更新影響。
+    /// 合成 LocalDB 由夾具排空及刪除，測試地址只用於本案。
+    /// </summary>
+    [Fact]
+    [Trait("Category", "EiSql")]
+    public async Task Schema_SellerAddressUpgrade_PreservesExistingProfiles()
+    {
+        await using var fixture = await LocalDbFixture.CreateAsync();
+        await ApplyAsync(fixture);
+        await SeedSellersAsync(fixture);
+        await ExecuteAsync(fixture, """
+            IF COL_LENGTH(N'einv.SellerProfile', N'Address') IS NOT NULL
+                ALTER TABLE einv.SellerProfile DROP COLUMN Address;
+            """);
+        await ApplyAsync(fixture);
+
+        Assert.Equal(2, await CountAsync(fixture, "SELECT COUNT(*) FROM einv.SellerProfile WHERE Address IS NULL"));
+        await ExecuteAsync(fixture,
+            "UPDATE einv.SellerProfile SET Address = N'合成地址一號' WHERE SellerId = @seller;",
+            new SqlParameter("@seller", SqlDbType.UniqueIdentifier) { Value = SellerA });
+        await ApplyAsync(fixture);
+        Assert.Equal(1, await CountAsync(fixture, "SELECT COUNT(*) FROM einv.SellerProfile WHERE Address = N'合成地址一號'"));
+        Assert.Equal(1, await CountAsync(fixture, "SELECT COUNT(*) FROM einv.SellerProfile WHERE Address IS NULL"));
+    }
+
+    /// <summary>
+    /// 刻意保持合成庫連線未排空。清理必須回報違規，隨後同名夾具仍能取得鎖並建庫。
+    /// 測試在所有結果下都釋放自己的 SQL 連線，連線不會交給其他測試重用。
+    /// </summary>
+    [Fact]
+    [Trait("Category", "EiSql")]
+    public async Task Fixture_UndrainedSession_ReportsFailureAndDropsOwnedDatabase()
+    {
+        await using var fixture = await LocalDbFixture.CreateAsync();
+        await using var connection = new SqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync();
+
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(async () => await fixture.DisposeAsync());
+        Assert.Contains("Invoicing LocalDB baseline", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("SQL residual=False, file residual=0", failure.Message, StringComparison.Ordinal);
+        await using var recreated = await LocalDbFixture.CreateAsync();
+    }
+
+
     /// <summary>注入大小寫與尾端空白不同的三個來源，精確鍵應能保留合法的每筆業務來源。</summary>
     [Fact]
     [Trait("Category", "EiSql")]
