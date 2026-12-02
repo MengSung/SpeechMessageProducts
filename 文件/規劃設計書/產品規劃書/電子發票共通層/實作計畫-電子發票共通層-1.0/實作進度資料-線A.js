@@ -7,17 +7,18 @@
 window.EI_PROGRESS = window.EI_PROGRESS || {};
 window.EI_PROGRESS.A = {
   lane: 'A',
-  lastUpdated: '2026-12-02T12:58:10+08:00',
+  lastUpdated: '2026-12-02T13:29:57+08:00',
   packages: {
     '開工': { status: '完成（自動測試通過）', started: '2026-12-02 11:52 Asia/Taipei (UTC+08:00)', finished: '2026-12-02 12:16 Asia/Taipei (UTC+08:00)', commit: '386084a290c3d1e0b17d3d90064d72a45cfa628f', pending: '', report: 'wp-reports/EI-開工-方案骨架.md' },
     E1: { status: '完成（自動測試通過）', started: '2026-12-02 12:16 Asia/Taipei (UTC+08:00)', finished: '2026-12-02 12:58 Asia/Taipei (UTC+08:00)', commit: 'b1cac17bc64ea67871fa643aa06f8ab9703ec7c5', pending: '', report: 'wp-reports/EI-E1-契約與資料表.md' },
-    E2: { status: '進行中', started: '2026-12-02 12:58 Asia/Taipei (UTC+08:00)', finished: '', commit: '', pending: '', report: '' },
-    E3: { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
+    E2: { status: '完成（自動測試通過）', started: '2026-12-02 12:58 Asia/Taipei (UTC+08:00)', finished: '2026-12-02 13:29 Asia/Taipei (UTC+08:00)', commit: '085a92a2b2a71068340a3e1d4cdc8926da6168ad', pending: '', report: 'wp-reports/EI-E2-開立意圖與假通道.md' },
+    E3: { status: '進行中', started: '2026-12-02 13:29 Asia/Taipei (UTC+08:00)', finished: '', commit: '', pending: '', report: '' },
     E4: { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
     E6: { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
     '終點': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' }
   },
   log: [
+    '2026-12-02 13:29 Asia/Taipei (UTC+08:00)｜E2 開立意圖與假通道驗收通過，線 A 進入 E3。',
     '2026-12-02 12:58 Asia/Taipei (UTC+08:00)｜E1 契約與資料表通過全方案 11613 項離線驗收，含 LocalDB；線 A 進入 E2。',
     '2026-12-02 12:16 Asia/Taipei (UTC+08:00)｜方案骨架已推送；全方案離線測試 11,603 項通過，兩線工作樹已建立，線 A 進入 E1。',
     '2026-12-02 11:34 Asia/Taipei (UTC+08:00)｜使用者核定計畫 1.0，授權兩條線開工；線 A 先做開工步驟（02 §1）。',
