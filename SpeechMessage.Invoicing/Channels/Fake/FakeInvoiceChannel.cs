@@ -26,7 +26,7 @@ public enum FakeInvoiceScenario
 
 /// <summary>每個測試容器直接持有的有限合成通道，無實際網路及憑證依賴。</summary>
 /// <param name="timeProvider">測試或主機持有的 UTC 時鐘，不建立計時器。</param>
-public sealed class FakeInvoiceChannel(TimeProvider timeProvider) : IInvoiceChannel
+public sealed partial class FakeInvoiceChannel(TimeProvider timeProvider) : IInvoiceChannel
 {
     /// <summary>每個測試通道的合成工作總上限，不因查詢或重試另建記錄。</summary>
     private const int MaximumEntries = 4096;
@@ -43,7 +43,7 @@ public sealed class FakeInvoiceChannel(TimeProvider timeProvider) : IInvoiceChan
     /// <summary>此測試實例最後配給的合成序號，由 gate 保護。</summary>
     private int serial;
 
-    /// <summary>離線查詢能驗證同一合成操作結果；退款相關能力由後續工作包新增。</summary>
+    /// <summary>離線查詢能驗證同一合成操作結果；退款及資料修正以顯式離線階段入口驗證。</summary>
     public ChannelCapabilities Capabilities { get; } = new(true, false, false);
 
     /// <summary>送出之前設定一個賣方的原訂單劇本。已送的記錄不得被改寫或重編號。</summary>

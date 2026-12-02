@@ -29,7 +29,7 @@ public sealed class InvoicingSchemaTests
     /// <summary>不信任呼叫端傳入 ID 的隔離反例所使用的另一合成賣方。</summary>
     private static readonly Guid SellerB = new("11000000-0000-0000-0000-000000000002");
 
-    /// <summary>首次套用建立十四張表並登錄其所有目標索引，再於同一合成庫連續套用並同時試兩份連線。</summary>
+    /// <summary>首次套用建立十五張表並登錄其所有目標索引，再於同一合成庫連續套用並同時試兩份連線。</summary>
     [Fact]
     [Trait("Category", "EiSql")]
     public async Task Schema_Apply_IsIdempotent()
@@ -37,7 +37,7 @@ public sealed class InvoicingSchemaTests
         await using var fixture = await LocalDbFixture.CreateAsync();
         await ApplyAsync(fixture);
         var before = await ReadShapeAsync(fixture);
-        Assert.Equal(14, before.Tables);
+        Assert.Equal(15, before.Tables);
         Assert.True(before.Objects > before.Tables);
         Assert.True(before.Indexes >= before.Tables);
 
@@ -68,7 +68,7 @@ public sealed class InvoicingSchemaTests
         Assert.Equal(2, await CountAsync(fixture, "SELECT COUNT(*) FROM einv.Invoice"));
     }
 
-    /// <summary>直接從系統中繼資料核對十四張表與不可空的 SellerId，非同名欄位或空資料集合無法冒充成功。</summary>
+    /// <summary>直接從系統中繼資料核對十五張表與不可空的 SellerId，非同名欄位或空資料集合無法冒充成功。</summary>
     [Fact]
     [Trait("Category", "EiSql")]
     public async Task Schema_EveryTable_HasSellerId()
@@ -82,7 +82,7 @@ public sealed class InvoicingSchemaTests
             JOIN sys.columns AS c ON c.object_id = t.object_id
             WHERE t.schema_id = SCHEMA_ID(N'einv') AND c.name = N'SellerId' AND c.is_nullable = 0;
             """;
-        Assert.Equal(14, await CountAsync(fixture, query));
+        Assert.Equal(15, await CountAsync(fixture, query));
     }
 
     /// <summary>

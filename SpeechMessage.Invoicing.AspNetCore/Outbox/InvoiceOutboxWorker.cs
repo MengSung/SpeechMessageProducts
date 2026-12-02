@@ -54,6 +54,8 @@ public sealed class InvoiceOutboxWorker(IServiceScopeFactory scopes, SellerScope
                 var scheduler = scheduleServices.ServiceProvider.GetRequiredService<IJobScheduler>();
                 await InvoiceDepositDeadlineJob.ScheduleAsync(scheduler, sellerScope, scheduleScope, stoppingToken)
                     .ConfigureAwait(false);
+                await BlankTrackDeadlineJob.ScheduleAsync(scheduler, sellerScope, scheduleScope, stoppingToken)
+                    .ConfigureAwait(false);
             }
 
             do

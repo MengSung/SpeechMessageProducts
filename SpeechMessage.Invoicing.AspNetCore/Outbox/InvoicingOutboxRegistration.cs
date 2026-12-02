@@ -52,8 +52,11 @@ public static class InvoicingOutboxRegistration
         services.TryAddScoped<OperationExecutor>();
         services.TryAddScoped<UnknownResolver>();
         services.TryAddScoped(_ => new SqlDepositDeadlineStore(connectionString));
+        services.TryAddScoped(provider => new SqlBlankTrackReader(connectionString, provider.GetRequiredService<TimeProvider>()));
         services.AddScoped<IScheduledJobHandler>(provider =>
             ActivatorUtilities.CreateInstance<InvoiceDepositDeadlineJob>(provider, seller, scope));
+        services.AddScoped<IScheduledJobHandler>(provider =>
+            ActivatorUtilities.CreateInstance<BlankTrackDeadlineJob>(provider, seller, scope));
         services.AddSingleton(provider => new InvoiceOutboxWorker(provider.GetRequiredService<IServiceScopeFactory>(),
             seller, provider.GetRequiredService<TimeProvider>(), scope));
         services.AddHostedService(provider => provider.GetRequiredService<InvoiceOutboxWorker>());
