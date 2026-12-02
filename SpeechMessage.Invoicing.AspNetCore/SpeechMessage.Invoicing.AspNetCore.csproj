@@ -1,7 +1,7 @@
 <!--
 檔案整體說明
 目的與定位：發票功能與 ASP.NET Core 主機整合的編譯邊界。
-主要功能與流程：引用共通核心與 ASP.NET Core 共用框架，由組合根登錄非正式主機的離線假通道，並供後續送件工作程序與後台 API 使用。
+主要功能與流程：引用共通核心與 ASP.NET Core 共用框架，由組合根登錄非正式主機的離線假通道，以共用 Scheduling 支援存證警示，並提供有界的送件工作程序與後台 API 配接邊界。
 使用邊界與維護：本專案無主機入口或外部呼叫；假通道的測試狀態由應用程式服務提供者持有。驗證方式包括正式環境不得解析假通道、方案組態核對及 Release 建置。
 -->
 <Project Sdk="Microsoft.NET.Sdk">
@@ -17,5 +17,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\SpeechMessage.Invoicing\SpeechMessage.Invoicing.csproj" />
+    <ProjectReference Include="..\SpeechMessage.Scheduling\SpeechMessage.Scheduling.csproj" />
   </ItemGroup>
 </Project>

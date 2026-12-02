@@ -23,7 +23,7 @@ using Xunit;
 namespace SpeechMessage.Invoicing.Tests;
 
 /// <summary>從產品的正常服務入口走到真正的交易與索引，驗證關聯、競爭和分區。</summary>
-public sealed class IssuePersistenceTests
+public sealed partial class IssuePersistenceTests
 {
     /// <summary>同次並行提交使用相同來源，二十個回覆必須指向同一持久發票、原操作與原編號。</summary>
     [Fact]

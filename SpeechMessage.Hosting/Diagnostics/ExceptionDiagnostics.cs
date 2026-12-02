@@ -20,6 +20,7 @@
  * - 在功能確定失敗的邊界呼叫。相同例外實例以 weak key 去重，不延長例外生命； 只有呼叫者 token 已取消的 OperationCanceledException 視為正常取消，內部逾時仍須記錄。 不讀
  * Message、Data、原始 StackTrace 或使用者值。true 表示已落檔，或 LINE-only 已入列， 不代表 LINE 已送達。雙開時磁碟失敗不發送 LINE；全關回傳 false，且無檔案／通知副作用。
  * - 字段僅接受開發者擁有的型別／方法符號並限制 80 字；這不是任意文字的去識別化器。 呼叫端禁止傳入 route 實值、request identifier、姓名或 log formatter 的動態內容。
+ * 電子發票存證逾期預警沿用共用輸出，由 SQL 原子去重後只提交事件 ID、賣方內部 ID、UTC 與固定張數。
  * 主要操作入口包含 StartNotifications、Report、ReportPersistedFailure、Symbol、StackSymbols、Write、AppendWithinDegradedCap、WriteStatus、Emergency；
  * 其餘入口見下方成員契約。
  *
@@ -220,6 +221,41 @@ public sealed class ExceptionDiagnostics : IAsyncDisposable
                     Stack = StackSymbols(exception)
                 }, JsonOptions);
                 return Publish(record, incident, sendLine, exception);
+            }
+            catch { Emergency("ExceptionLogWriteFailed"); return false; }
+        }
+    }
+
+    /// <summary>
+    /// 將已由發票 SQL 去重的紅燈事件送入共用落檔及 LINE 管線，只傳事件識別、賣方內部代碼、
+    /// 筆數和固定操作。資料庫的事件擁有者負責跨程序去重；本方法不保存發票、Session 或例外。
+    /// </summary>
+    /// <param name="incidentId">已寫入電子發票稽核表的穩定事件主鍵。</param>
+    /// <param name="sellerId">經部署和資料庫共同核對的賣方內部代碼。</param>
+    /// <param name="occurrenceUtc">事件原始的零 offset UTC 時間。</param>
+    /// <returns>同共用診斷的輸出接受狀態，雙開仍需先落檔及 flush。</returns>
+    public bool ReportInvoiceDeadline(Guid incidentId, Guid sellerId, DateTimeOffset occurrenceUtc)
+    {
+        if (incidentId == Guid.Empty || sellerId == Guid.Empty || occurrenceUtc.Offset != TimeSpan.Zero)
+            throw new ArgumentException("Invoice deadline diagnostics require stable identities and UTC.");
+
+        lock (_gate)
+        {
+            if (_closed) return false;
+            var sendLine = _outputOptions.SendLine && !_sending.Value;
+            if (!_outputOptions.WriteExceptionLog && !sendLine) return false;
+            try
+            {
+                var incident = incidentId.ToString("N");
+                var record = JsonSerializer.Serialize(new
+                {
+                    IncidentId = incident,
+                    Utc = occurrenceUtc,
+                    Operation = "Invoicing.DepositDeadline",
+                    SellerId = sellerId,
+                    Count = 1
+                }, JsonOptions);
+                return Publish(record, incident, sendLine);
             }
             catch { Emergency("ExceptionLogWriteFailed"); return false; }
         }

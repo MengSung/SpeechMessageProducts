@@ -57,6 +57,19 @@ public sealed class OperationExecutor(IInvoiceStore invoiceStore, IIssueExecutio
             return false;
         }
 
+        await SendReservedAsync(seller, lease, channel, operation, cancellationToken).ConfigureAwait(false);
+        return true;
+    }
+
+    /// <summary>用 SQL 已保留的同賣方操作送件一次；首次及查無後的重送共用結果保存流程。</summary>
+    /// <param name="seller">與本次保留一致的已驗證設定。</param>
+    /// <param name="lease">本輪 SQL 線程擁有的原租約。</param>
+    /// <param name="channel">透過賣方組態解析的通道。</param>
+    /// <param name="operation">交易提交後核准送出的原操作、訂單和票據快照。</param>
+    /// <param name="cancellationToken">取消通道等待，不取消短期限的保守結果保存。</param>
+    internal async Task SendReservedAsync(SellerProfile seller, OutboxLease lease, IInvoiceChannel channel,
+        ChannelOperation operation, CancellationToken cancellationToken)
+    {
         ChannelResult result;
         try
         {
@@ -86,7 +99,6 @@ public sealed class OperationExecutor(IInvoiceStore invoiceStore, IIssueExecutio
             ExceptionReporting.Report(failure, "Invoicing.PersistIssueResult", CancellationToken.None);
             throw;
         }
-        return true;
     }
 
     /// <summary>
