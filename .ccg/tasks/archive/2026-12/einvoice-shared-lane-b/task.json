@@ -1,0 +1,12 @@
+{
+  "id": "einvoice-shared-lane-b",
+  "title": "電子發票共通層線 B",
+  "status": "completed",
+  "complexity": "L",
+  "risk": "high",
+  "domain": "backend",
+  "currentPhase": "completed",
+  "nextAction": "線 B 離線交付；實機項目待 E0 與財政部測試平台條件齊備後另行驗證",
+  "createdAt": "2026-12-02T12:15:26.6901676+08:00",
+  "branch": "ei/lane-b"
+}
