@@ -15,7 +15,7 @@ using ToolUtilityNameSpace.Diagnostics;
 namespace SpeechMessage.Invoicing.MofGateway.PlatformApi;
 
 /// <summary>查詢營業人應用 API 1.8；只在明確的測試配置下建立，不處理發票送件。</summary>
-public sealed class PlatformApiClient
+internal sealed class PlatformApiClient
 {
     internal const string ClientName = "Invoicing.MofGateway.PlatformApi";
     private const int MaximumResponseBytes = 16 * 1024;
@@ -109,7 +109,7 @@ public sealed class PlatformApiClient
     };
 
     /// <summary>依固定動作產生本次表單並處理一次交換。所有可取消 I/O 共用同一上限，沒有自動重試。</summary>
-    private async Task<PlatformQueryResult> QueryAsync(
+    internal async Task<PlatformQueryResult> QueryAsync(
         PlatformApiAction action, string value, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();

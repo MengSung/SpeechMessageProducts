@@ -11,6 +11,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Http;
+using SpeechMessage.Invoicing.Abstractions;
+using SpeechMessage.Invoicing.Models;
 using ToolUtilityNameSpace.Diagnostics;
 
 namespace SpeechMessage.Invoicing.MofGateway.PlatformApi;
@@ -25,10 +27,19 @@ public static class PlatformApiRegistration
     /// <param name="services">主機擁有的服務集合，提供共用 ExceptionDiagnostics。</param>
     /// <param name="configuration">主機固定配置，包含已核定的 TestEndpoint。</param>
     /// <param name="serialConnectionString">該 AppID 唯一的 SQL 序號權威庫，由部署組合根提供。</param>
+    /// <param name="authorizedSeller">由可信部署固定選擇的完整賣方範圍；不得來自呼叫時輸入。</param>
     /// <returns>原服務集合，供組合根完成其他元件註冊。</returns>
     public static IServiceCollection AddMofPlatformQueries(this IServiceCollection services,
-        IConfiguration configuration, string serialConnectionString)
+        IConfiguration configuration, string serialConnectionString, SellerScope authorizedSeller)
     {
+        ArgumentNullException.ThrowIfNull(authorizedSeller);
+        if (authorizedSeller.SellerId == Guid.Empty || string.IsNullOrWhiteSpace(authorizedSeller.Product) ||
+            (authorizedSeller.Kind, authorizedSeller.TenantId) is not ((SellerKind.Platform, null) or (SellerKind.Tenant, not null)) ||
+            authorizedSeller.TenantId == Guid.Empty)
+        {
+            throw new InvalidOperationException("財政部查詢需要已驗證且完整的測試賣方設定。");
+        }
+
         var section = configuration.GetSection(ConfigurationPath);
         var endpoint = PlatformApiClient.ValidateTestEndpoint(
             Uri.TryCreate(section["TestEndpoint"], UriKind.Absolute, out var uri) ? uri : null);
@@ -50,6 +61,8 @@ public static class PlatformApiRegistration
             provider.GetRequiredService<IHttpClientFactory>(), serials,
             provider.GetRequiredService<ExceptionDiagnostics>(), provider.GetRequiredService<TimeProvider>(),
             endpoint, appId, apiKey, timestampOffset, TimeSpan.FromSeconds(10)));
+        services.AddSingleton<IPlatformQueryClient>(provider => new SellerBoundPlatformQueries(
+            provider.GetRequiredService<PlatformApiClient>(), authorizedSeller));
         return services;
     }
 

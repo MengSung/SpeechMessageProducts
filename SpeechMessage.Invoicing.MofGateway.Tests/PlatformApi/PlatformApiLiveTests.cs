@@ -9,6 +9,7 @@
  */
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using SpeechMessage.Invoicing.Models;
 using ToolUtilityNameSpace.Diagnostics;
 using Xunit;
 
@@ -67,7 +68,8 @@ public sealed class PlatformApiLiveTests
         services.AddSingleton(_ => new ExceptionDiagnostics(
             Path.Combine(Path.GetTempPath(), "speechmessage-ei-live", Guid.NewGuid().ToString("N")),
             outputOptions: new ExceptionOutputOptions(writeExceptionLog: true, sendLine: false)));
-        services.AddMofPlatformQueries(configuration, Require(inputs, "SerialAuthorityConnectionString"));
+        services.AddMofPlatformQueries(configuration, Require(inputs, "SerialAuthorityConnectionString"),
+            new SellerScope(Guid.NewGuid(), "E8TestPlatform", SellerKind.Platform, null));
         await using var provider = services.BuildServiceProvider();
         await run(provider.GetRequiredService<PlatformApiClient>(), inputs);
     }

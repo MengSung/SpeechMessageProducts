@@ -47,6 +47,20 @@ internal sealed class SqlPlatformApiSerialStore : IPlatformApiSerialStore
     /// <summary>每個 AppID 的交易鎖從讀取序號維持至提交或回滾；取消不把未確認的序號交回呼叫端。</summary>
     public async Task<string> NextAsync(string appId, CancellationToken cancellationToken)
     {
+        try
+        {
+            return await AllocateAsync(appId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (SqlException error) when (cancellationToken.IsCancellationRequested)
+        {
+            // SqlClient 在 SQL 指令取消時也可能回傳 SqlException；外層仍須用原呼叫端 token 分類。
+            throw new OperationCanceledException("財政部查詢序號配置已取消。", error, cancellationToken);
+        }
+    }
+
+    /// <summary>此方法擁有連線和交易；任何失敗先完成釋放，再交給上層判定取消或查詢未知。</summary>
+    private async Task<string> AllocateAsync(string appId, CancellationToken cancellationToken)
+    {
         var identity = SHA256.HashData(Encoding.UTF8.GetBytes(appId));
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);

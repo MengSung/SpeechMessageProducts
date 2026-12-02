@@ -45,7 +45,7 @@ public enum PlatformQueryStatus
 /// <summary>可跨服務傳遞的最小結果，保留可公開的固定規格碼，不承載查詢輸入或回覆原文。</summary>
 /// <param name="Status">該查詢動作的結論；對接收方式表示已設定或未設定。</param>
 /// <param name="KnownCode">通過關聯驗證的規格 1.8 已知碼；解析或關聯失敗為空值。</param>
-public readonly record struct PlatformQueryResult(PlatformQueryStatus Status, string? KnownCode = null);
+internal readonly record struct PlatformQueryResult(PlatformQueryStatus Status, string? KnownCode = null);
 
 /// <summary>集中處理無 I/O 的協定規則，輸入僅在當次同步運算有效。</summary>
 internal static class PlatformApiProtocol

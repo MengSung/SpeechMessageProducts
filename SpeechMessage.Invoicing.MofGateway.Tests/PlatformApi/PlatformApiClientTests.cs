@@ -12,6 +12,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using SpeechMessage.Invoicing.Models;
 using ToolUtilityNameSpace.Diagnostics;
 using Xunit;
 
@@ -341,6 +342,40 @@ public sealed class PlatformApiClientTests
         Assert.NotEqual(firstId, secondId);
         Assert.Equal(2, scope.Calls);
         Assert.Empty(scope.LogLines());
+    }
+
+    /// <summary>使用伺服器已核對的完整範圍綁定同一設定。其他賣方、產品、租戶或正式環境均不得借用 AppID。</summary>
+    [Fact]
+    public async Task CoreQuery_OnlyUsesCredentialsForConfiguredSeller()
+    {
+        await using var fixture = new QueryFixture(async (request, cancellationToken) =>
+        {
+            var fields = ParseForm(await request.Content!.ReadAsStringAsync(cancellationToken));
+            Assert.Equal(SyntheticApp, fields["appId"]);
+            return JsonReply(new { v = "1.0", code = "200", msg = "合成", isExist = "N", TxID = fields["TxID"] });
+        });
+        var scope = new SellerScope(Guid.NewGuid(), "SyntheticProduct", SellerKind.Tenant, Guid.NewGuid());
+        var profile = new SellerProfile(scope, "00000000", "測試賣方", "synthetic-channel",
+            IssueMode.Managed, InvoicingEnvironment.Test, 0, false);
+        var gateway = new SellerBoundPlatformQueries(fixture.Client, scope);
+        SellerProfile[] mismatches =
+        [
+            profile with { Scope = scope with { SellerId = Guid.NewGuid() } },
+            profile with { Scope = scope with { Product = "UnrelatedSyntheticProduct" } },
+            profile with { Scope = scope with { TenantId = Guid.NewGuid() } },
+            profile with { Scope = scope with { Kind = SellerKind.Platform, TenantId = null } },
+            profile with { Environment = InvoicingEnvironment.Production },
+        ];
+        var results = await Task.WhenAll(mismatches.Select(candidate => gateway.LookupMobileBarcodeAsync(
+            candidate, "合成查詢", CancellationToken.None)));
+        Assert.All(results, result => Assert.Equal(PlatformVerification.Unknown, result.Verification));
+        Assert.Equal(0, fixture.Calls);
+        Assert.Equal(0, fixture.Allocations);
+
+        var authorized = await gateway.LookupMobileBarcodeAsync(profile, "合成查詢", CancellationToken.None);
+        Assert.Equal(PlatformVerification.DoesNotExist, authorized.Verification);
+        Assert.Equal("200", authorized.Code);
+        Assert.Equal(1, fixture.Calls);
     }
 
     /// <summary>從合成表單逆向讀取需驗證欄位；重複鍵由字典建立器拒絕。</summary>
