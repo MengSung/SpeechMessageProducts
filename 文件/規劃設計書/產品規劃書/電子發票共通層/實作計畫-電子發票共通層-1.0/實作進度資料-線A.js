@@ -7,10 +7,10 @@
 window.EI_PROGRESS = window.EI_PROGRESS || {};
 window.EI_PROGRESS.A = {
   lane: 'A',
-  lastUpdated: '2026-12-02T11:34:00+08:00',
+  lastUpdated: '2026-12-02T12:16:11+08:00',
   packages: {
-    '開工': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
-    E1: { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
+    '開工': { status: '完成（自動測試通過）', started: '2026-12-02 11:52 Asia/Taipei (UTC+08:00)', finished: '2026-12-02 12:16 Asia/Taipei (UTC+08:00)', commit: '386084a290c3d1e0b17d3d90064d72a45cfa628f', pending: '', report: 'wp-reports/EI-開工-方案骨架.md' },
+    E1: { status: '進行中', started: '2026-12-02 12:16 Asia/Taipei (UTC+08:00)', finished: '', commit: '', pending: '', report: '' },
     E2: { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
     E3: { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
     E4: { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
@@ -18,6 +18,7 @@ window.EI_PROGRESS.A = {
     '終點': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' }
   },
   log: [
+    '2026-12-02 12:16 Asia/Taipei (UTC+08:00)｜方案骨架已推送；全方案離線測試 11,603 項通過，兩線工作樹已建立，線 A 進入 E1。',
     '2026-12-02 11:34 Asia/Taipei (UTC+08:00)｜使用者核定計畫 1.0，授權兩條線開工；線 A 先做開工步驟（02 §1）。',
     '2026-12-02 00:00 Asia/Taipei (UTC+08:00)｜計畫草稿建立，待使用者核定後開工。'
   ]

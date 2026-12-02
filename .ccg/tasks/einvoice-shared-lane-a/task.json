@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "確認開工閘門並建立兩線工作樹",
-  "createdAt": "2026-12-02T04:00:51.9692351+00:00",
+  "nextAction": "E1 以測試設計、LocalDB 結構及共用契約開始",
+  "createdAt": "2026-12-02T12:00:51.9692351+08:00",
   "branch": "1.0.1.0.Envoice.worktree"
 }
