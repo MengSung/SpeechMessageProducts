@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：電子發票核心的 SQL 意圖、外部登錄與同賣方工作讀取入口。
-主要功能與流程：以固定欄位寫入已驗證賣方的新發票，將明細以單一 SQL 批次寫入。Managed 模式在同一交易另寫入原始操作與 Outbox。唯一鍵競爭先回滾，再以完整賣方與來源鍵取得既有意圖。查詢資料轉為不可變快照。
+主要功能與流程：以固定欄位寫入已驗證賣方的新發票，將明細以單一 SQL 批次寫入。Managed 模式在同一交易另寫入原始操作與 Outbox。唯一鍵競爭先回滾，再以完整賣方與來源鍵取得既有意圖。依賣方主鍵、產品、種類與租戶共同授權後，才將發票、明細及操作轉為不可變快照。
 使用邊界與維護：連線設定只由組合根提供，本實例不保留 SqlConnection、交易、買方、會話、取消註冊或通道秘密。每次作業獨立連線、固定逾時與先釋放資料讀取器再釋放命令的順序；未提交交易會回滾。資料庫唯一性跨程序，所有讀寫以可信賣方判定，診斷不可輸出原始唯一鍵或買方。用 LocalDB 驗證並行、回滾及同名不同來源各自保留。
 */
 using System.Collections.Immutable;
@@ -66,11 +66,11 @@ public sealed class SqlInvoiceStore(string connectionString) : IInvoiceStore
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         using var command = connection.CreateCommand();
         command.CommandTimeout = 15;
-        command.CommandText = """
+        command.CommandText = $"""
             SELECT InvoiceId, IdempotencyKey, Kind, AllowanceId FROM einv.InvoiceOperation
-            WHERE SellerId = @seller AND OperationId = @operation;
+            WHERE SellerId = @seller AND OperationId = @operation AND {SqlSellerScope.Exists};
             """;
-        Add(command, "@seller", SqlDbType.UniqueIdentifier, scope.SellerId);
+        SqlSellerScope.Bind(command, scope);
         Add(command, "@operation", SqlDbType.UniqueIdentifier, operationId);
 
         Guid invoiceId;
@@ -173,17 +173,14 @@ public sealed class SqlInvoiceStore(string connectionString) : IInvoiceStore
                 @buyerKind, @buyerName, @buyerTaxId, @buyerEmail, @carrierChoice, @carrierCode, @donate, @print,
                 @sales, @free, @zero, @tax, @discount, @total, @taxType, @taxRate, @created, @issued
             FROM einv.SellerProfile AS s WITH (HOLDLOCK)
-            WHERE s.SellerId = @seller AND s.Product = @product AND s.SellerKind = @sellerKind
-              AND (s.TenantId = @tenant OR (s.TenantId IS NULL AND @tenant IS NULL))
+            WHERE s.SellerId = @seller AND s.Product = @scopeProduct AND DATALENGTH(s.Product) = DATALENGTH(@scopeProduct)
+              AND s.SellerKind = @scopeKind AND (s.TenantId = @scopeTenant OR (s.TenantId IS NULL AND @scopeTenant IS NULL))
               AND ((@epoch IS NOT NULL AND s.IssueMode = 0 AND s.CredentialEpoch = @epoch)
                 OR (@epoch IS NULL AND s.IssueMode IN (1, 2)));
             """;
         var input = invoice.Request;
         var buyer = input.Buyer;
-        Add(command, "@seller", SqlDbType.UniqueIdentifier, invoice.Scope.SellerId);
-        Add(command, "@product", SqlDbType.VarChar, invoice.Scope.Product, 32);
-        Add(command, "@tenant", SqlDbType.UniqueIdentifier, invoice.Scope.TenantId);
-        Add(command, "@sellerKind", SqlDbType.TinyInt, (byte)invoice.Scope.Kind);
+        SqlSellerScope.Bind(command, invoice.Scope);
         Add(command, "@epoch", SqlDbType.BigInt, intent?.CredentialEpoch);
         Add(command, "@invoice", SqlDbType.UniqueIdentifier, invoice.InvoiceId);
         Add(command, "@sourceKind", SqlDbType.NVarChar, input.SourceKind, 64);
@@ -253,12 +250,13 @@ public sealed class SqlInvoiceStore(string connectionString) : IInvoiceStore
     {
         using var command = connection.CreateCommand();
         command.CommandTimeout = 15;
-        command.CommandText = """
+        command.CommandText = $"""
             SELECT InvoiceId FROM einv.Invoice
             WHERE SellerId = @seller AND SourceKind = @kind AND SourceId = @source
-              AND SourceKindByteLength = DATALENGTH(@kind) AND SourceIdByteLength = DATALENGTH(@source);
+              AND SourceKindByteLength = DATALENGTH(@kind) AND SourceIdByteLength = DATALENGTH(@source)
+              AND {SqlSellerScope.Exists};
             """;
-        Add(command, "@seller", SqlDbType.UniqueIdentifier, scope.SellerId);
+        SqlSellerScope.Bind(command, scope);
         Add(command, "@kind", SqlDbType.NVarChar, request.SourceKind, 64);
         Add(command, "@source", SqlDbType.NVarChar, request.SourceId, 180);
         var found = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
@@ -275,11 +273,12 @@ public sealed class SqlInvoiceStore(string connectionString) : IInvoiceStore
         command.CommandTimeout = 15;
         command.CommandText =
             $"""
-            SELECT {InvoiceColumns} FROM einv.Invoice WHERE SellerId = @seller AND InvoiceId = @invoice;
+            SELECT {InvoiceColumns} FROM einv.Invoice
+            WHERE SellerId = @seller AND InvoiceId = @invoice AND {SqlSellerScope.Exists};
             SELECT Seq, Description, Quantity, UnitPrice, Amount, Unit, TaxType FROM einv.InvoiceLine
-            WHERE SellerId = @seller AND InvoiceId = @invoice ORDER BY Seq;
+            WHERE SellerId = @seller AND InvoiceId = @invoice AND {SqlSellerScope.Exists} ORDER BY Seq;
             """;
-        Add(command, "@seller", SqlDbType.UniqueIdentifier, scope.SellerId);
+        SqlSellerScope.Bind(command, scope);
         Add(command, "@invoice", SqlDbType.UniqueIdentifier, invoiceId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) return null;

@@ -112,6 +112,7 @@ public sealed class SqlIssueExecutionStore(string connectionString, IInvoiceStor
             return;
         }
 
+        SqlSellerScope.Bind(command, scope);
         var saved = await ReadIssueAsync(command, cancellationToken).ConfigureAwait(false);
         if (saved is null || saved.State is InvoiceState.Draft or InvoiceState.Ready or InvoiceState.NotApplicable ||
             (result.Verified && (!StringComparer.Ordinal.Equals(saved.Order, result.ChannelOrderNo) ||
@@ -169,11 +170,11 @@ public sealed class SqlIssueExecutionStore(string connectionString, IInvoiceStor
     /// <summary>鎖定原開立操作後讀取實際發票版本，避免回呼與送件結果間互相覆寫。</summary>
     private static async Task<IssueRow?> ReadIssueAsync(SqlCommand command, CancellationToken cancellationToken)
     {
-        command.CommandText = """
+        command.CommandText = $"""
             DECLARE @invoiceId uniqueidentifier, @key varchar(64), @last tinyint;
             SELECT @invoiceId = InvoiceId, @key = IdempotencyKey, @last = LastOutcome
             FROM einv.InvoiceOperation WITH (UPDLOCK, HOLDLOCK)
-            WHERE SellerId = @seller AND OperationId = @operation AND Kind = 0;
+            WHERE SellerId = @seller AND OperationId = @operation AND Kind = 0 AND {SqlSellerScope.Exists};
             SELECT InvoiceId, ChannelOrderNo, State, InvoiceNumber, RandomCode, IssuedAtUtc, RowVersion, @key, @last
             FROM einv.Invoice WITH (UPDLOCK, HOLDLOCK)
             WHERE SellerId = @seller AND InvoiceId = @invoiceId;

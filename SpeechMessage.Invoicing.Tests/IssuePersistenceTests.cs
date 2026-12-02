@@ -95,6 +95,46 @@ public sealed class IssuePersistenceTests
         Assert.All(await CountsAsync(fixture), count => Assert.Equal(2, count));
     }
 
+    /// <summary>沿用同一 SellerId 卻置換產品、租戶或種類，發票與原操作均須視為不存在。</summary>
+    [Fact]
+    [Trait("Category", "EiSql")]
+    public async Task Issue_MixedSellerScope_CannotReadInvoiceOrOperation()
+    {
+        await using var fixture = await LocalDbFixture.CreateAsync();
+        var seller = NewSeller();
+        var other = NewSeller();
+        await InitializeAsync(fixture, seller, other);
+        var store = new SqlInvoiceStore(fixture.ConnectionString);
+        var issue = await NewService(seller, store).RequestIssueAsync(NewRequest("synthetic-isolation"));
+        var invoiceId = Assert.IsType<Guid>(issue.InvoiceId);
+        await using var connection = new SqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync();
+        const string sql = """
+            SELECT OperationId FROM einv.InvoiceOperation WHERE SellerId = @seller AND InvoiceId = @invoice;
+            """;
+        await using var command = new SqlCommand(sql, connection) { CommandTimeout = 10 };
+        command.Parameters.Add("@seller", SqlDbType.UniqueIdentifier).Value = seller.Scope.SellerId;
+        command.Parameters.Add("@invoice", SqlDbType.UniqueIdentifier).Value = invoiceId;
+        var operationId = Assert.IsType<Guid>(await command.ExecuteScalarAsync());
+
+        SellerScope[] mixed =
+        [
+            seller.Scope with { TenantId = other.Scope.TenantId },
+            seller.Scope with { Product = "GS " },
+            seller.Scope with { Product = "OTHER" },
+            seller.Scope with { Product = new string('G', 31) + "S-extra" },
+            seller.Scope with { Kind = SellerKind.Platform, TenantId = null },
+            seller.Scope with { SellerId = other.Scope.SellerId }
+        ];
+        Assert.NotNull(await store.FindAsync(seller.Scope, invoiceId, default));
+        Assert.NotNull(await store.FindOperationAsync(seller.Scope, operationId, default));
+        foreach (var scope in mixed)
+        {
+            Assert.Null(await store.FindAsync(scope, invoiceId, default));
+            Assert.Null(await store.FindOperationAsync(scope, operationId, default));
+        }
+    }
+
     /// <summary>已驗證接受必須保存合成號碼、隨機碼及不可覆寫的開立時間。</summary>
     [Fact]
     [Trait("Category", "EiSql")]
