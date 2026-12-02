@@ -1,0 +1,12 @@
+{
+  "id": "einvoice-shared-lane-a",
+  "title": "電子發票共通層線 A",
+  "status": "in_progress",
+  "complexity": "L+",
+  "risk": "high",
+  "domain": "backend",
+  "currentPhase": "implementation",
+  "nextAction": "確認開工閘門並建立兩線工作樹",
+  "createdAt": "2026-12-02T04:00:51.9692351+00:00",
+  "branch": "1.0.1.0.Envoice.worktree"
+}

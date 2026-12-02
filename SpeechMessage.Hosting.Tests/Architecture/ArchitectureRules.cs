@@ -25,6 +25,8 @@
  * - F9 的 SpeechMessage.Approvals 精確列為第 55 層：高於 Access 的 50、低於產品 Hosting 的 60，
  *   供 Web 向下組合並維持基礎層反向拒絕；Tests 仍只依實際 IsTest 分類，不新增名稱後綴豁免。
  *   精確非測試引擎另拒絕非單 net10 宣告與 ToolUtility 直接／還原／組件相依；產品禁令沿用 SharedToProduct。
+ * - 電子發票核心、閘道、ASP.NET Core 與測試輔助庫按精確名稱納入 DAG，
+ *   主機配接可向下使用排程，執行期專案不得引用測試輔助庫；不授予近似名稱或舊框架例外。
  * - 檢查 NuGet 已選出的 Framework 相依，而不是只相信 csproj 宣告能提供 net462。
  * - 部署端 Plugin、Workflow 與精確 F3 平台 Plugin 都受同一個 v4.6.2 沙箱契約約束；平台公開面精確限制為兩個核定 IPlugin 入口。
  * - 以來源快照執行 R2 主機／Plugin 公開邊界、R3 組織字面值白名單及 R9 傳輸／Plugin 參考守門；
@@ -117,6 +119,8 @@ internal static class ArchitectureRules
     /// 精確平台組件名稱，僅供 F3 沙箱、層級與公開入口集合檢查，不授權相似名稱。
     /// </summary>
     private const string F3PlatformPluginProject = "SpeechMessage.Dynamics.Platform.Plugins";
+    /// <summary>離線測試夾具庫的完整名稱，供相依圖拒絕執行期專案參考。</summary>
+    private const string InvoicingTestSupportProject = "SpeechMessage.Invoicing.TestSupport";
     /// <summary>01 核定的名額申請入口完整名稱，不允許 helper 借用短名取得公開權限。</summary>
     private const string F3SlotRequestPlugin =
         "SpeechMessage.Dynamics.Platform.Plugins.ChannelPool.SlotRequestPlugin";
@@ -271,7 +275,8 @@ internal static class ArchitectureRules
                     Add("HostReference", reference);
                 }
 
-                if (IsTool(reference) || (IsTool(project.Name) && IsSandbox(reference)))
+                if (reference == InvoicingTestSupportProject || IsTool(reference) ||
+                    (IsTool(project.Name) && IsSandbox(reference)))
                 {
                     Add("DeploymentIsolation", reference);
                 }
@@ -777,6 +782,8 @@ internal static class ArchitectureRules
     /// F9 Approvals 的 55 由既有 Access 50 與產品 Hosting 60 的嚴格層序推得；
     /// Web 100 與產品組合根可向下使用，Access／Hosting／Core 不得反向引用。
     /// 只有完整引擎名稱取得此層級，Approvals.Tests 仍由呼叫端的 IsTest 分類。
+    /// 電子發票以核心 45、閘道 50、測試輔助 52、主機配接 55 表達單向相依；
+    /// 主機配接位於排程之上，測試輔助另受禁止執行期引用的規則保護。
     /// F3 平台 Plugin 以精確名稱歸入 net462 沙箱與產品層，公開面只允許兩個完整核定類型。
     /// </summary>
     private static int Layer(string name) => name switch
@@ -794,9 +801,12 @@ internal static class ArchitectureRules
         "SpeechMessage.Hosting" => 32,
         "LineMessagingProcessor" or "SpeechMessage.Payments.Workflows" => 35,
         "ToolUtility" or "LineMessagingProcessor.Workflows" or "LineMessagingProcessor.RichMenus" => 40,
+        "SpeechMessage.Invoicing" => 45,
         "LineMessagingProcessor.AspNetCore" or "SpeechMessage.Payments.AspNetCore"
             or "SpeechMessage.Liff.AspNetCore" or "SpeechMessage.Scheduling" or "SpeechMessage.Access"
-            or "SpeechMessage.Assets" => 50,
+            or "SpeechMessage.Assets" or "SpeechMessage.Invoicing.MofGateway" => 50,
+        InvoicingTestSupportProject => 52,
+        "SpeechMessage.Invoicing.AspNetCore" => 55,
         // F9 必須高於 Access 50，並低於既有產品 Hosting 60；不能移動其他層級換取合法參考。
         "SpeechMessage.Approvals" => 55,
         "SpeechMessageProducts.GoodShepherd.Hosting" => 60,

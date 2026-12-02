@@ -1,0 +1,18 @@
+<!--
+檔案整體說明
+目的與定位：電子發票離線自動化測試的夾具和輔助工具編譯邊界。
+主要功能與流程：引用核心以供線 A、線 B 建立合成賣方資料與 LocalDB 整合測試。
+使用邊界與維護：開工僅建立專案，尚無資料庫或時鐘資源；夾具的建立、刪除與隔離由 E1 測試驗證。
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <SpeechMessageStrictCode>true</SpeechMessageStrictCode>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\SpeechMessage.Invoicing\SpeechMessage.Invoicing.csproj" />
+  </ItemGroup>
+</Project>

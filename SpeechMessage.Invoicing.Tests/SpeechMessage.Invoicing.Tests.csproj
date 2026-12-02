@@ -1,0 +1,30 @@
+<!--
+檔案整體說明
+目的與定位：電子發票共通核心及 ASP.NET Core 整合的離線測試專案。
+主要功能與流程：從集中套件管理取得 xUnit、測試配接器與斷言庫，引用主機配接及共用夾具。
+使用邊界與維護：骨架不配置資料庫、不執行實機驗收；各後續工作包新增的測試負責注入故障及清理資源。
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <SpeechMessageStrictCode>true</SpeechMessageStrictCode>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <PackageReference Include="FluentAssertions" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\SpeechMessage.Invoicing.AspNetCore\SpeechMessage.Invoicing.AspNetCore.csproj" />
+    <ProjectReference Include="..\SpeechMessage.Invoicing.TestSupport\SpeechMessage.Invoicing.TestSupport.csproj" />
+  </ItemGroup>
+</Project>

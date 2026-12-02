@@ -1,0 +1,30 @@
+<!--
+檔案整體說明
+目的與定位：財政部適配層的離線與獨立測試平台驗收之測試專案。
+主要功能與流程：使用集中管理的測試套件，引用適配層與共用夾具，供線 B 新增合成訊息及通道案例。
+使用邊界與維護：骨架無憑證、環境或 HTTP 設定，新增測試依各包契約區分離線證據與測試平台證據。
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <SpeechMessageStrictCode>true</SpeechMessageStrictCode>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <PackageReference Include="FluentAssertions" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\SpeechMessage.Invoicing.MofGateway\SpeechMessage.Invoicing.MofGateway.csproj" />
+    <ProjectReference Include="..\SpeechMessage.Invoicing.TestSupport\SpeechMessage.Invoicing.TestSupport.csproj" />
+  </ItemGroup>
+</Project>

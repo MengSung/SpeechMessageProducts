@@ -1,0 +1,15 @@
+<!--
+檔案整體說明
+目的與定位：核心共通合約、發票意圖、狀態轉移與 SQL 持久化的編譯邊界。
+主要功能與流程：由主機及通道專案引用核心模型與介面，核心保持和產品網站以及財政部傳輸實作分離。
+使用邊界與維護：開工僅登錄空白類別庫，賣方驗證、資料連線與操作完整性由相應工作包驗收。
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <SpeechMessageStrictCode>true</SpeechMessageStrictCode>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+</Project>

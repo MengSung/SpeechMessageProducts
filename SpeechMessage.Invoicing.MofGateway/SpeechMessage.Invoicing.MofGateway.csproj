@@ -1,0 +1,18 @@
+<!--
+檔案整體說明
+目的與定位：財政部查詢 API 與電子發票訊息、傳輸的適配專案。
+主要功能與流程：引用共通核心，供線 B 在既定規格中加入格式驗證與測試平台通道。
+使用邊界與維護：本次空白骨架未包含端點、憑證、字軌或傳輸；透過方案建置驗證參考方向。
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <SpeechMessageStrictCode>true</SpeechMessageStrictCode>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\SpeechMessage.Invoicing\SpeechMessage.Invoicing.csproj" />
+  </ItemGroup>
+</Project>

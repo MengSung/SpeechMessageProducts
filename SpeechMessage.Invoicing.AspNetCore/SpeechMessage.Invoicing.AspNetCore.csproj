@@ -1,0 +1,21 @@
+<!--
+檔案整體說明
+目的與定位：發票功能與 ASP.NET Core 主機整合的編譯邊界。
+主要功能與流程：引用共通核心與 ASP.NET Core 共用框架，供後續註冊送件工作程序與後台 API 使用。
+使用邊界與維護：骨架無主機入口、排程或對外呼叫。驗證方式為方案組態核對及 Release 建置。
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <SpeechMessageStrictCode>true</SpeechMessageStrictCode>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\SpeechMessage.Invoicing\SpeechMessage.Invoicing.csproj" />
+  </ItemGroup>
+</Project>
