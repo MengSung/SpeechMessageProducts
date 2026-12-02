@@ -7,17 +7,18 @@
 window.EI_PROGRESS = window.EI_PROGRESS || {};
 window.EI_PROGRESS.A = {
   lane: 'A',
-  lastUpdated: '2026-12-02T13:59:18+08:00',
+  lastUpdated: '2026-12-02T14:32:43+08:00',
   packages: {
     '開工': { status: '完成（自動測試通過）', started: '2026-12-02 11:52 Asia/Taipei (UTC+08:00)', finished: '2026-12-02 12:16 Asia/Taipei (UTC+08:00)', commit: '386084a290c3d1e0b17d3d90064d72a45cfa628f', pending: '', report: 'wp-reports/EI-開工-方案骨架.md' },
     E1: { status: '完成（自動測試通過）', started: '2026-12-02 12:16 Asia/Taipei (UTC+08:00)', finished: '2026-12-02 12:58 Asia/Taipei (UTC+08:00)', commit: 'b1cac17bc64ea67871fa643aa06f8ab9703ec7c5', pending: '', report: 'wp-reports/EI-E1-契約與資料表.md' },
     E2: { status: '完成（自動測試通過）', started: '2026-12-02 12:58 Asia/Taipei (UTC+08:00)', finished: '2026-12-02 13:59 Asia/Taipei (UTC+08:00)', commit: '9d6a187cfb2d062b55965f0bf911c6962aada013', pending: '', report: 'wp-reports/EI-E2-開立意圖與假通道.md' },
-    E3: { status: '進行中', started: '2026-12-02 13:29 Asia/Taipei (UTC+08:00)', finished: '', commit: '', pending: '', report: '' },
-    E4: { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
+    E3: { status: '完成（自動測試通過）', started: '2026-12-02 13:29 Asia/Taipei (UTC+08:00)', finished: '2026-12-02 14:32 Asia/Taipei (UTC+08:00)', commit: '34d7a4b838a4d4f2a9c62c892eb92a10d507b029', pending: '', report: 'wp-reports/EI-E3-送件佇列與未知查詢.md' },
+    E4: { status: '進行中', started: '2026-12-02 14:32 Asia/Taipei (UTC+08:00)', finished: '', commit: '', pending: '', report: '' },
     E6: { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
     '終點': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' }
   },
   log: [
+    '2026-12-02 14:32 Asia/Taipei (UTC+08:00)｜E3 送件佇列、未知查詢與存證時限通過離線驗收，線 A 進入 E4。',
     '2026-12-02 13:59 Asia/Taipei (UTC+08:00)｜E2 賣方範圍修正通過，核對發票、原操作與回執的完整範圍。',
     '2026-12-02 13:29 Asia/Taipei (UTC+08:00)｜E2 開立意圖與假通道驗收通過，線 A 進入 E3。',
     '2026-12-02 12:58 Asia/Taipei (UTC+08:00)｜E1 契約與資料表通過全方案 11613 項離線驗收，含 LocalDB；線 A 進入 E2。',
