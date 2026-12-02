@@ -154,13 +154,14 @@ public sealed class SqlAllowanceStore(string connectionString)
                 WHERE InvoiceId = @invoice AND SellerId = @seller;
                 IF @locked IS NULL BEGIN SELECT 0; RETURN; END;
 
-                DECLARE @prior uniqueidentifier, @priorOutcome tinyint, @priorCompleted datetimeoffset(3);
-                SELECT @prior = OperationId, @priorOutcome = LastOutcome, @priorCompleted = CompletedAtUtc
-                FROM einv.InvoiceOperation
-                WHERE SellerId = @seller AND InvoiceId = @invoice AND AllowanceId = @allowance AND Kind = @kind;
-                IF @prior IS NOT NULL AND @prior = @operation BEGIN SELECT 1; RETURN; END;
-                IF @prior IS NOT NULL AND NOT (@priorCompleted IS NOT NULL AND @priorOutcome = @rejected)
-                BEGIN SELECT 0; RETURN; END;
+                IF EXISTS (SELECT 1 FROM einv.InvoiceOperation
+                    WHERE SellerId = @seller AND InvoiceId = @invoice AND AllowanceId = @allowance AND Kind = @kind
+                        AND OperationId = @operation) BEGIN SELECT 0; RETURN; END;
+                IF EXISTS (
+                    SELECT 1 FROM einv.InvoiceOperation
+                    WHERE SellerId = @seller AND InvoiceId = @invoice AND AllowanceId = @allowance AND Kind = @kind
+                        AND NOT (CompletedAtUtc IS NOT NULL AND LastOutcome = @rejected)
+                ) BEGIN SELECT 0; RETURN; END;
                 IF NOT EXISTS (
                     SELECT 1 FROM einv.Allowance WHERE SellerId = @seller AND InvoiceId = @invoice
                         AND AllowanceId = @allowance AND State = 1 AND VoidedAtUtc IS NULL
@@ -271,13 +272,20 @@ public sealed class SqlAllowanceStore(string connectionString)
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken)
             .ConfigureAwait(false);
         using var command = new SqlCommand($"""
-            DECLARE @invoice uniqueidentifier, @completed datetimeoffset(3);
-            SELECT @invoice = InvoiceId, @completed = CompletedAtUtc
+            DECLARE @invoice uniqueidentifier, @completed datetimeoffset(3), @lastOutcome tinyint;
+            SELECT @invoice = InvoiceId, @completed = CompletedAtUtc, @lastOutcome = LastOutcome
             FROM einv.InvoiceOperation WITH (UPDLOCK, HOLDLOCK)
             WHERE SellerId = @seller AND OperationId = @operation AND AllowanceId = @allowance
                 AND Kind = @kind AND {SqlSellerScope.Exists};
             IF @invoice IS NULL BEGIN SELECT 0; RETURN; END;
-            IF @completed IS NOT NULL BEGIN SELECT 1; RETURN; END;
+            IF @completed IS NOT NULL
+            BEGIN
+                SELECT CASE WHEN @lastOutcome = @rejected AND EXISTS (
+                    SELECT 1 FROM einv.AuditEvent WHERE SellerId = @seller AND InvoiceId = @invoice
+                        AND EventKind = CASE WHEN @kind = @voidKind THEN 'VoidAllowanceRejected' ELSE 'AllowanceRejected' END
+                        AND EvidenceReference = @code) THEN 1 ELSE 0 END;
+                RETURN;
+            END;
             DECLARE @locked uniqueidentifier;
             SELECT @locked = InvoiceId FROM einv.Invoice WITH (UPDLOCK, HOLDLOCK)
             WHERE InvoiceId = @invoice AND SellerId = @seller;

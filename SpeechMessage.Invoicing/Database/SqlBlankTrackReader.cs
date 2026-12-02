@@ -1,8 +1,8 @@
 /*
 檔案整體說明
 目的與定位：列出同賣方已結束期別的測試字軌空白區間，作為 E0402 產生器的離線資料。
-主要功能與流程：單一讀取以範圍與尚未成功使用的保留號列出事實，利用號碼遞增及原發票權威證據計算空白。
-使用邊界與維護：無遠端傳輸、正式字軌、秘密或買方資料。可信部署的連線由本次命令唯一持有，依序釋放；取消即結束。超出有界容量時拒絕發布部分結果。
+主要功能與流程：先檢查同一期是否仍有已連結但未終局的發票；包含 NeedsFix，因同一操作仍可能收到權威成功。只讀取沒有發票連結的已持久跳號，並以所有持號發票作排除。
+使用邊界與維護：無遠端傳輸、正式字軌、秘密或買方資料。若期內尚有未終局的號碼，拒絕發布整期而不產生部分 E0402 輸入；不可為了可用性把未知或可收斂狀態列為空白。可信部署的連線由本次命令唯一持有，依序釋放；取消即結束。超出有界容量時拒絕發布部分結果。
 */
 using System.Collections.Immutable;
 using System.Data;
@@ -42,7 +42,7 @@ public sealed class SqlBlankTrackReader(string connectionString, TimeProvider cl
                 JOIN einv.Invoice pendingInvoice ON pendingInvoice.SellerId = pendingSkip.SellerId
                     AND pendingInvoice.InvoiceId = pendingSkip.InvoiceId
                 WHERE pendingRange.SellerId = @seller AND pendingRange.YearMonth = @period
-                    AND pendingRange.Environment = 0 AND pendingInvoice.State IN (1,2,5,6,7,8)
+                    AND pendingRange.Environment = 0 AND pendingInvoice.State IN (0,1,2,5,6,7,8)
                     AND {SqlSellerScope.Exists})
             BEGIN
                 THROW 51044, 'Invoice track contains an unresolved allocated number.', 1;
@@ -54,7 +54,7 @@ public sealed class SqlBlankTrackReader(string connectionString, TimeProvider cl
                 AND s.InvoiceId IS NULL
                 AND NOT EXISTS (
                     SELECT 1 FROM einv.Invoice i
-                    WHERE i.SellerId = t.SellerId AND i.State <> 6 AND
+                    WHERE i.SellerId = t.SellerId AND
                         (i.InvoiceNumber = CONCAT(t.TrackPrefix, RIGHT(CONCAT('00000000', s.Number), 8)) OR
                          i.InvoiceId = s.InvoiceId))
             WHERE t.SellerId = @seller AND t.YearMonth = @period AND t.Environment = 0

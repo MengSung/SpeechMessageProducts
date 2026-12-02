@@ -242,6 +242,10 @@ public sealed partial class IssuePersistenceTests
         var allowance = Assert.IsType<ChannelOperation>(await setup.Store.FindOperationAsync(scope, prepared.OperationId, default));
         var issued = await setup.Channel.SendAdjustmentAsync(profile, AdjustmentProtocol.Begin(allowance));
         Assert.True(await store.ConfirmAsync(scope, allowance.OperationId, issued, clock.Now, setup.Store));
+        var lateRejection = new ChannelResult(OutcomeKind.Rejected, allowance.Invoice.ChannelOrderNo,
+            allowance.OperationKey, Verified: true, Status: "Rejected", Code: FakeInvoiceChannel.RejectionCode);
+        Assert.False(await store.RejectAsync(scope, allowance.OperationId, allowance, lateRejection,
+            setup.Channel, clock.Now));
         var reversal = Assert.IsType<ChannelOperation>(await store.PrepareVoidAsync(scope,
             prepared.AllowanceId, Guid.NewGuid(), clock.Now, setup.Store));
         var next = request with { AllowanceId = Guid.NewGuid() };
@@ -278,6 +282,8 @@ public sealed partial class IssuePersistenceTests
         Assert.False(await store.RejectAsync(scope, operation.OperationId, operation,
             rejection with { Verified = false }, channel, clock.Now));
         Assert.True(await store.RejectAsync(scope, operation.OperationId, operation, rejection, channel, clock.Now));
+        var lateAllowanceSuccess = await channel.SendAdjustmentAsync(profile, AdjustmentProtocol.Begin(operation));
+        Assert.False(await store.ConfirmAsync(scope, operation.OperationId, lateAllowanceSuccess, clock.Now, setup.Store));
         var lateSuccess = await channel.SendAdjustmentAsync(profile, AdjustmentProtocol.Begin(operation));
         Assert.False(await store.ConfirmAsync(scope, operation.OperationId, lateSuccess, clock.Now, setup.Store));
         var retry = Assert.IsType<PreparedAllowance>(await service.PrepareAsync(scope, first with { AllowanceId = Guid.NewGuid() }));
@@ -290,11 +296,18 @@ public sealed partial class IssuePersistenceTests
             voidAllowance.OperationKey, Verified: true, Status: "Rejected", Code: FakeInvoiceChannel.RejectionCode);
         Assert.True(await store.RejectAsync(scope, voidAllowance.OperationId, voidAllowance,
             voidAllowanceReceipt, channel, clock.Now));
+        var lateVoidAllowanceSuccess = await channel.SendAdjustmentAsync(profile, AdjustmentProtocol.Begin(voidAllowance));
+        Assert.False(await store.ConfirmAsync(scope, voidAllowance.OperationId, lateVoidAllowanceSuccess,
+            clock.Now, setup.Store));
         Assert.Null(await service.PrepareAsync(scope, first with { AllowanceId = Guid.NewGuid() }));
         var retriedVoid = Assert.IsType<ChannelOperation>(await store.PrepareVoidAsync(scope,
             retry.AllowanceId, Guid.NewGuid(), clock.Now, setup.Store));
+        Assert.Null(await store.PrepareVoidAsync(scope, retry.AllowanceId, Guid.NewGuid(), clock.Now, setup.Store));
         var voided = await channel.SendAdjustmentAsync(profile, AdjustmentProtocol.Begin(retriedVoid));
         Assert.True(await store.ConfirmAsync(scope, retriedVoid.OperationId, voided, clock.Now, setup.Store));
+        Assert.False(await store.RejectAsync(scope, retriedVoid.OperationId, retriedVoid,
+            voidAllowanceReceipt with { ChannelOrderNo = retriedVoid.Invoice.ChannelOrderNo,
+                OperationKey = retriedVoid.OperationKey }, channel, clock.Now));
         var reversal = new SqlInvoiceReversalStore(fixture.ConnectionString, setup.Store, clock);
         var voidOperation = Assert.IsType<ChannelOperation>(await reversal.PrepareAsync(scope, original.InvoiceId,
             Guid.NewGuid(), OperationKind.Void, new VoidCutoffPolicy(clock)));
@@ -310,7 +323,7 @@ public sealed partial class IssuePersistenceTests
         Assert.NotNull(await service.PrepareAsync(scope, first with { AllowanceId = Guid.NewGuid() }));
     }
 
-    /// <summary>已分配且綁定未知發票的號碼不能被列入已用字軌空白區間。</summary>
+    /// <summary>未知或可接受遲到權威成功的發票會封鎖本期空白清冊，NeedsFix 也不能被提前宣告未使用。</summary>
     [Fact]
     [Trait("Category", "EiSql")]
     public async Task BlankTrack_UnknownAllocatedNumber_IsNotReportedAsBlank()
