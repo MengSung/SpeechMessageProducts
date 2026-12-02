@@ -7,15 +7,16 @@
 window.EI_PROGRESS = window.EI_PROGRESS || {};
 window.EI_PROGRESS.B = {
   lane: 'B',
-  lastUpdated: "2026-12-02T13:42:30+08:00",
+  lastUpdated: "2026-12-02T14:48:50+08:00",
   packages: {
     E8: { status: "自動測試通過（實機待補）", started: "2026-12-02T12:15:26+08:00", finished: "2026-12-02T13:11:41+08:00", commit: "cc9188a19ea550f78df0198f143bc96b6729bcc1", pending: "實機待補：測試環境、四支 API 的測試身分與合成值、hashSerial 金鑰及長度確認", report: "wp-reports/EI-E8-平台營業人應用API用戶端.md" },
     E7: { status: "自動測試通過（實機待補）", started: "2026-12-02T13:11:41+08:00", finished: "2026-12-02T13:42:30+08:00", commit: "ed79ebba593cb191e92ee810b09cc706a6203935", pending: "實機待補：財政部官方命名空間與 XSD", report: "wp-reports/EI-E7-MIG 4.1 訊息產生與解析.md" },
-    E5: { status: "進行中", started: "2026-12-02T13:42:30+08:00", finished: '', commit: '', pending: '', report: '' },
-    E9: { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
+    E5: { status: "完成（自動測試通過）", started: "2026-12-02T13:42:30+08:00", finished: "2026-12-02T14:48:50+08:00", commit: "2311eb3c1e0a15047b74c7c21905f634cbbd58ca", pending: "實機待補：租戶代傳待財政部書面答覆", report: "wp-reports/EI-E5-賣方設定與隔離.md" },
+    E9: { status: "進行中", started: "2026-12-02T14:48:50+08:00", finished: '', commit: '', pending: '', report: '' },
     E10: { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' }
   },
   log: [
+    "2026-12-02 14:48 Asia/Taipei (UTC+08:00)｜E5 賣方設定與隔離。全方案 11746 項通過。實機待補：租戶代傳待財政部書面答覆",
     "2026-12-02 13:42 Asia/Taipei (UTC+08:00)｜E7 MIG 4.1 訊息產生與解析。全方案 11722 項通過。實機待補：財政部官方命名空間與 XSD",
     "2026-12-02 13:11 Asia/Taipei (UTC+08:00)｜E8 平台營業人應用 API 用戶端：定向 49 項、全方案 11662 項通過；四支查詢的測試平台驗收待補。",
     '2026-12-02 11:00 Asia/Taipei (UTC+08:00)｜計畫草稿補入實機測試：E8 四支 API 各一項、E9 八項實機清單（E9 改為 4 天），新增 E10 自行檢測準備與實機總驗（第 14–16 天）。',
