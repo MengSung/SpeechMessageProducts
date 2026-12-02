@@ -1,0 +1,1 @@
+<CancelAllowance xmlns="urn:test:G0501"><CancelAllowanceNumber>TEST-1</CancelAllowanceNumber><AllowanceType>2</AllowanceType><AllowanceDate>20261202</AllowanceDate><BuyerId>00000001</BuyerId><SellerId>00000000</SellerId><CancelDate>20261203</CancelDate><CancelTime>14:01:02</CancelTime><CancelReason>離線驗收</CancelReason></CancelAllowance>

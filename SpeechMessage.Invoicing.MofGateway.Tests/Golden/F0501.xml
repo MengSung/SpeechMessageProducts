@@ -1,0 +1,1 @@
+<CancelInvoice xmlns="urn:test:F0501"><CancelInvoiceNumber>ZZ00000001</CancelInvoiceNumber><InvoiceDate>20261202</InvoiceDate><BuyerId>00000001</BuyerId><SellerId>00000000</SellerId><CancelDate>20261203</CancelDate><CancelTime>14:01:02</CancelTime><CancelReason>離線驗收</CancelReason></CancelInvoice>

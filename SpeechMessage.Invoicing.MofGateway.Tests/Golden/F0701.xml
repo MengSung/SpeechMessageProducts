@@ -1,0 +1,1 @@
+<VoidInvoice xmlns="urn:test:F0701"><VoidInvoiceNumber>ZZ00000001</VoidInvoiceNumber><InvoiceDate>20261202</InvoiceDate><BuyerId>00000001</BuyerId><SellerId>00000000</SellerId><VoidDate>20261203</VoidDate><VoidTime>14:01:02</VoidTime><VoidReason>離線驗收</VoidReason></VoidInvoice>

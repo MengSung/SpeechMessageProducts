@@ -1,7 +1,7 @@
 <!--
 檔案整體說明
-目的與定位：驗證財政部適配層的合成協定、LocalDB 並行及獨立測試平台行為。
-主要功能與流程：使用集中管理的測試套件，引用適配層與共用夾具；將 E8 實際序號遷移原樣複製到測試輸出。未指定篩選時由 Offline.runsettings 排除 LiveEI。
+目的與定位：驗證財政部適配層的合成協定、LocalDB 並行及MIG 合成樣本及獨立測試平台行為。
+主要功能與流程：使用集中管理的測試套件，引用適配層與共用夾具；將 E8 實際序號遷移原樣複製到測試輸出。保留 Golden 樣本原始位元組供 MIG 輸出逐位元比對。未指定篩選時由 Offline.runsettings 排除 LiveEI。
 使用邊界與維護：一般測試使用合成回覆和工作線獨立的 LocalDB，測試建立及刪除受本機白名單保護。只有 E0 齊備並取得測試鎖後，才以明確篩選載入實機 User Secrets。
 -->
 <Project Sdk="Microsoft.NET.Sdk">
@@ -29,5 +29,6 @@
     <ProjectReference Include="..\SpeechMessage.Invoicing.TestSupport\SpeechMessage.Invoicing.TestSupport.csproj" />
     <None Include="..\SpeechMessage.Invoicing.MofGateway\Database\010_PlatformApiSerial.sql"
           Link="Database\010_PlatformApiSerial.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Golden\*.xml" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
