@@ -313,7 +313,8 @@ public sealed class SqlInvoiceReversalStore(string connectionString, IInvoiceSto
             IF @isReissue = 1 AND (@cancelled = 0 OR NOT EXISTS (
                 SELECT 1 FROM einv.InvoiceReissue WHERE SellerId = @seller AND OperationId = @operation
                     AND StageKey = @receiptKey)) BEGIN SELECT 0; RETURN; END;
-            IF @isReissue = 0 AND @cancelled = 1 BEGIN SELECT 0; RETURN; END;
+            IF @isReissue = 0 AND (@cancelled = 1 OR @receiptKey <> @originalKey)
+            BEGIN SELECT 0; RETURN; END;
             DECLARE @deposit datetimeoffset(3);
             SELECT @deposit = DepositedAtUtc FROM einv.Invoice WITH (UPDLOCK, HOLDLOCK)
             WHERE SellerId = @seller AND InvoiceId = @target AND State = @voiding
