@@ -1,8 +1,8 @@
 <!--
 檔案整體說明
 目的與定位：財政部查詢 API 與電子發票訊息、傳輸的適配專案。
-主要功能與流程：引用共通核心，供線 B 在既定規格中加入格式驗證與測試平台通道。
-使用邊界與維護：本次空白骨架未包含端點、憑證、字軌或傳輸；透過方案建置驗證參考方向。
+主要功能與流程：參考發票核心契約與 Hosting 的共用例外告警；E8 以集中管理的 HTTP、SQL 與 User Secrets 套件完成查詢、簽名及持久序號。命名空間及傳輸由後續工作包引入。
+使用邊界與維護：秘密只能由已核定的測試部署組合根提供，建置檔沒有端點、憑證或字軌。只對本適配層測試組件開放內部協定與傳輸接縫；正式產品沿公開入口綁定。使用 Release 方案建置和離線測試驗證參考及隔離方向。
 -->
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
@@ -14,5 +14,11 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\SpeechMessage.Invoicing\SpeechMessage.Invoicing.csproj" />
+    <ProjectReference Include="..\SpeechMessage.Hosting\SpeechMessage.Hosting.csproj" />
+    <PackageReference Include="Microsoft.Data.SqlClient" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.Binder" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.UserSecrets" />
+    <PackageReference Include="Microsoft.Extensions.Http" />
+    <InternalsVisibleTo Include="SpeechMessage.Invoicing.MofGateway.Tests" />
   </ItemGroup>
 </Project>

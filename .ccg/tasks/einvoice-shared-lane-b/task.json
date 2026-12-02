@@ -1,0 +1,12 @@
+{
+  "id": "einvoice-shared-lane-b",
+  "title": "電子發票共通層線 B",
+  "status": "in_progress",
+  "complexity": "L",
+  "risk": "high",
+  "domain": "backend",
+  "currentPhase": "implementation",
+  "nextAction": "驗證 E8 離線實作與 LocalDB 序號生命週期",
+  "createdAt": "2026-12-02T04:15:26.6901676+00:00",
+  "branch": "ei/lane-b"
+}

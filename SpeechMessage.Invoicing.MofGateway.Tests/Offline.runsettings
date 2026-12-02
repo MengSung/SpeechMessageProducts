@@ -1,0 +1,11 @@
+<!--
+檔案整體說明
+目的與定位：讓財政部適配層測試的預設方案執行只使用合成案例與 LocalDB。
+主要功能與流程：以 VSTest 的分類條件排除需要財政部測試平台的 LiveEI；工作包閘門使用計畫列出的完整命令列篩選。
+使用邊界與維護：不讀網路、秘密或執行狀態。實機測試由 E0 驗證與專用鎖保護，當條件齊備才明確覆寫篩選。
+-->
+<RunSettings>
+  <RunConfiguration>
+    <TestCaseFilter>Category!=LiveEI</TestCaseFilter>
+  </RunConfiguration>
+</RunSettings>
