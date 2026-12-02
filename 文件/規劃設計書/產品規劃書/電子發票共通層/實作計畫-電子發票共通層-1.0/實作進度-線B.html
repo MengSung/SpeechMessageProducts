@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<!--
+檔案整體說明
+目的與定位：電子發票共通層實作計畫 1.0 的「線 B 即時進度」頁，讓使用者不必詢問就能看到這條線（線 B（賣方與通道））現在做到哪裡、是否還在工作、有沒有需要使用者的事。比照共通層 1.3 的同名頁面。
+主要功能與流程：讀取同資料夾的「實作進度資料-線B.js」（每包寫驗收報告時由這條線更新），以及本機 C:\ProgramData\SpeechMessage\lanes-ei\live-B.js（由 %USERPROFILE%\.speechmessage\Update-EILiveProgress.ps1 產生，內容取自狀態檔、工作樹的 git 紀錄與 Codex 對話紀錄）；顯示工作燈號、目前步驟、工作包狀態、還沒合併的提交、Codex 最近的說明、需要你協助、稽核指示與鎖。每 60 秒自動重新整理一次，可暫停。
+使用邊界與維護：本頁版面固定，兩條線都不改；只讀資料、不寫任何檔、不連網。即時資料只存在這台電腦，沒有執行產生器時會顯示「即時資料不存在」或資料時間過舊。Codex 的說明已由產生器截短並遮罩疑似金鑰的字串；本頁一律跳脫後才顯示。計畫天數取自 00 §3，改計畫時才改本頁。
+-->
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>線 B｜即時進度｜電子發票共通層 1.0</title>
+<style>
+:root{--bg:#f3f7fa;--card:#fff;--ink:#17324d;--ink2:#5b7386;--line:#d5e2ec;--ok:#2f9e6b;--run:#2b7cd3;--todo:#8696a3;--bad:#c94a4a;--warn:#d6931a;--tint:#eef4fa;--lane:#e8682f}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "Microsoft JhengHei","PingFang TC",system-ui,sans-serif}
+main{max-width:1100px;margin:0 auto;padding:16px 18px 60px}
+h1{font-size:24px;margin:4px 0;color:var(--lane)}
+h2{font-size:18px;margin:22px 0 8px;padding-bottom:4px;border-bottom:2px solid var(--lane)}
+.top{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+.links a{margin-left:10px;color:var(--lane);font-weight:700}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.alive{display:flex;gap:14px;align-items:center;border-radius:14px;padding:14px 16px;color:#fff;margin:12px 0}
+.alive .dot{width:18px;height:18px;border-radius:50%;background:#fff;opacity:.9;animation:pulse 1.6s infinite;flex:none}
+@keyframes pulse{50%{opacity:.35}}
+.alive b{font-size:20px;display:block}
+.g{background:var(--ok)}.y{background:var(--warn)}.r{background:var(--bad)}.o{background:#d4691b}.n{background:var(--todo)}.c{background:#2f8a8f}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
+.grid div{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.grid small{color:var(--ink2);display:block}
+.grid b{font-size:16px}
+table{width:100%;border-collapse:collapse;background:var(--card)}
+th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top;font-size:14px}
+th{background:var(--tint)}
+.badge{display:inline-block;border-radius:999px;padding:1px 10px;font-size:13px;font-weight:700;color:#fff;white-space:nowrap}
+.b-done{background:var(--ok)}.b-run{background:var(--run)}.b-todo{background:var(--todo)}.b-cut{background:#8a56b8}.b-auto{background:var(--warn)}
+.msg{border-left:4px solid var(--lane);padding:6px 10px;margin:8px 0;background:var(--card);border-radius:6px}
+.msg .t{color:var(--ink2);font-size:13px}
+.note{color:var(--ink2);font-size:13px}
+.warn{background:#fdeeee;border:1px solid var(--bad);color:var(--bad);border-radius:10px;padding:10px 14px;margin:10px 0;font-weight:700}
+code{background:var(--tint);border-radius:4px;padding:0 4px}
+</style>
+</head>
+<body>
+<main>
+<div class="top"><h1>線 B｜即時進度</h1><div class="links"><a href="實作進度.html">總覽</a><a href="實作進度-線A.html">線 A</a> <label class="note"><input type="checkbox" id="auto" checked> 每 60 秒自動重新整理</label></div></div>
+<div class="note">線 B（賣方與通道）：E8 → E7 → E5 → E9 → E10</div>
+<div class="note" id="gen"></div>
+<div id="warn"></div>
+<div id="alive"></div>
+<div class="grid" id="now"></div>
+
+<h2>這條線的工作包</h2>
+<div id="wps"></div>
+
+<h2>這一包已完成的步驟（還沒合併的提交）</h2>
+<div class="card" id="commits"></div>
+
+<h2>Codex 最近說了什麼（新的在上面）</h2>
+<div id="msgs"></div>
+
+<h2>需要你協助</h2>
+<div class="card" id="help"></div>
+
+<h2>稽核指示（Claude 寫給 Codex）</h2>
+<div class="card" id="audit"></div>
+
+<h2>測試平台與合併的鎖</h2>
+<div class="card" id="locks"></div>
+
+<p class="note">即時資料由 <code>%USERPROFILE%\.speechmessage\Update-EILiveProgress.ps1</code> 產生：想看最新時，雙擊本資料夾的 <code>立即更新進度.cmd</code>（更新一次）或 <code>開始自動更新進度(每分鐘).cmd</code>（每分鐘更新，關掉那個視窗就停）。工作包狀態在每包寫驗收報告時才更新。網頁只讀，不會影響 Codex。</p>
+</main>
+<script>document.write('<script src="實作進度資料-線B.js?t=' + Date.now() + '"><\/script>');</script>
+<script>document.write('<script src="file:///C:/ProgramData/SpeechMessage/lanes-ei/live-B.js?t=' + Date.now() + '"><\/script>');</script>
+<script>
+'use strict';
+(function () {
+  const LANE = 'B';
+  /* 依 00 §3 的計畫天數（第幾個工作天）；改計畫時才改這張表。 */
+  const PLAN = [{"id":"E8","name":"平台營業人應用 API 用戶端","days":"第 1–2 天"},{"id":"E7","name":"MIG 4.1 訊息產生、驗證與解析","days":"第 3–5 天"},{"id":"E5","name":"賣方設定與隔離","days":"第 7–9 天"},{"id":"E9","name":"直連平台傳輸","days":"第 10–13 天"},{"id":"E10","name":"自行檢測準備與實機總驗","days":"第 14–16 天"}];
+  const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const arr = x => Array.isArray(x) ? x : [];
+  const $ = id => document.getElementById(id);
+  const data = (window.EI_PROGRESS || {})[LANE];
+  const live = (window.EI_LIVE || {})[LANE];
+  const warns = [];
+  if (!data) warns.push('讀不到「實作進度資料-線' + LANE + '.js」。');
+  if (!live) warns.push('即時資料不存在：請雙擊本資料夾的「立即更新進度.cmd」。');
+  const nowTpe = new Date(Date.now() + 8 * 36e5).toISOString().slice(0, 16).replace('T', ' ');
+  const minsSince = s => s ? Math.max(0, Math.round((Date.parse(nowTpe.replace(' ', 'T') + 'Z') - Date.parse(String(s).slice(0, 16).replace(' ', 'T') + 'Z')) / 60000)) : null;
+  let info = '';
+  if (live) {
+    // 60 分鐘內不提示；超過 60 分鐘灰字提醒；超過 180 分鐘才用紅色。
+    const age = minsSince(live.generatedAt);
+    if (age > 180) warns.push(`即時資料停在 ${live.generatedAt}（${age} 分鐘前）。想看最新：雙擊「立即更新進度.cmd」。`);
+    else if (age > 60) info = `即時資料是 ${age} 分鐘前的。想看最新：雙擊「立即更新進度.cmd」。`;
+  }
+  if (warns.length) $('warn').innerHTML = `<div class="warn">${warns.map(esc).join('<br>')}</div>`;
+  else if (info) $('warn').innerHTML = `<div class="note" style="margin:8px 0">${esc(info)}</div>`;
+  $('gen').textContent = '現在：' + nowTpe + ' Asia/Taipei｜即時資料產生：' + (live ? live.generatedAt : '—');
+
+  // ---------- 是否還在工作 ----------
+  const st = (live && live.status) || {};
+  const cx = (live && live.codex) || {};
+  const mineOpen = h => String(h.lane || '').indexOf(LANE) >= 0 && !/已處理|已解除|已決策|已記錄/.test(h.state || '');
+  const stopMine = arr(live && live.help).filter(h => mineOpen(h) && /要停/.test(h.kind || ''));
+  const auditStop = arr(live && live.audit).filter(a => String(a.lane || '').indexOf(LANE) >= 0 && /要停/.test(a.level || '') && !/已完成|已驗證/.test(a.state || ''));
+  let cls = 'n', title = '沒有資料', sub = '';
+  if (live && cx.found) {
+    const m = minsSince(cx.lastActivity);
+    // 只認狀態開頭是「完成」或「等待使用者」，避免狀態文字中段提到這些字時誤判
+    if (/^\s*完成/.test(st['狀態'] || '')) { cls = 'g'; title = '這條線已完成'; }
+    else if (stopMine.length || auditStop.length || /^\s*等待使用者/.test(st['狀態'] || '')) { cls = 'o'; title = '正在等你'; sub = '看下方「需要你協助」或「稽核指示」，到這條線的 Codex 對話框回覆，或告訴 Claude。'; }
+    else if (cx.sleeping) { cls = 'c'; title = '休息中（刻意等待）'; sub = '預計 ' + cx.sleepUntil + ' 醒來，不必理會。'; }
+    else if (m <= 10) { cls = 'g'; title = '正在工作'; }
+    else if (m <= 60) { cls = 'y'; title = '一陣子沒有動作'; sub = '可能在跑較久的建置或測試，或在等另一條線。'; }
+    else { cls = 'r'; title = '超過 1 小時沒有動作'; sub = '請到這條線的 Codex 對話框看看；需要時回「繼續」，或告訴 Claude。'; }
+    sub = `Codex 最後活動：${cx.lastActivity}（${m} 分鐘前）｜目標狀態：${cx.goal || '—'}` + (sub ? '｜' + sub : '');
+  }
+  $('alive').innerHTML = `<div class="alive ${cls}"><span class="dot"></span><div><b>${esc(title)}</b>${esc(sub)}</div></div>`;
+
+  $('now').innerHTML = [['工作包', st['工作包']], ['狀態', st['狀態']], ['步驟', st['步驟']], ['下一步', st['下一步']], ['本包起點', String(st['本包起點'] || '').slice(0, 8)], ['狀態檔更新', st['更新']], ['工作樹正在改的檔案', live && live.git ? live.git.changed + ' 個' : '']]
+    .map(([k, v]) => `<div><small>${esc(k)}</small><b>${esc(v || '—')}</b></div>`).join('');
+
+  // ---------- 工作包 ----------
+  // 狀態值依 90：完成…＝綠；自動測試通過（實機待補）＝橘；進行中＝藍；縮減＝紫
+  const lvl = s => /（縮減）/.test(s) ? 'cut' : /^完成/.test(s) ? 'done' : /^自動測試通過/.test(s) ? 'auto' : s === '進行中' ? 'run' : 'todo';
+  const badge = s => `<span class="badge b-${lvl(s)}">${esc(s)}</span>`;
+  const cur = String(st['工作包'] || '');
+  $('wps').innerHTML = `<table><thead><tr><th>包</th><th>名稱</th><th>計畫第幾天</th><th>狀態</th><th>開始</th><th>完成</th><th>提交</th><th>待補</th></tr></thead><tbody>${PLAN.map(p => {
+    const d = (data && data.packages && data.packages[p.id]) || {};
+    let s = d.status || '未開始';
+    if (s === '未開始' && cur === p.id) s = '進行中';
+    return `<tr><td><b>${esc(p.id)}</b></td><td>${esc(p.name)}</td><td>${esc(p.days)}</td><td>${badge(s)}</td><td>${esc(d.started)}</td><td>${esc(d.finished)}</td><td><code>${esc(String(d.commit || '').slice(0, 8))}</code></td><td>${esc(d.pending)}</td></tr>`;
+  }).join('')}</tbody></table><p class="note">狀態在每包寫驗收報告時更新；資料檔還寫「未開始」而狀態檔正在做的那一包，這裡顯示為「進行中」。</p>`;
+
+  const cm = arr(live && live.git && live.git.unmerged);
+  $('commits').innerHTML = cm.length ? `<ul>${cm.map(c => `<li><code>${esc(c.sha)}</code> ${esc(c.time)}｜${esc(c.subject)}</li>`).join('')}</ul>` : '<span class="note">這一包還沒有提交（或已全部合併）。</span>';
+
+  const ms = arr(cx.messages);
+  $('msgs').innerHTML = ms.length ? ms.map(m => `<div class="msg"><div class="t">${esc(m.time)}</div>${esc(m.text)}</div>`).join('') : '<p class="note">還沒有讀到 Codex 的說明。</p>';
+
+  const hp = arr(live && live.help);
+  $('help').innerHTML = hp.length ? `<table><thead><tr><th style="width:150px">時間</th><th style="width:36px">線</th><th style="width:64px">類別</th><th>需要你做什麼</th><th>做完後 Codex 會做什麼</th><th style="width:110px">狀態</th></tr></thead><tbody>${hp.map(h => `<tr${String(h.lane || '').indexOf(LANE) >= 0 ? '' : ' style="opacity:.55"'}><td>${esc(h.time)}</td><td>${esc(h.lane)}</td><td>${esc(h.kind)}</td><td>${esc(h.need)}</td><td>${esc(h.after)}</td><td>${esc(h.state)}</td></tr>`).join('')}</tbody></table><p class="note">淡色是另一條線的項目。</p>` : '<span class="note">目前沒有。</span>';
+
+  const au = arr(live && live.audit);
+  $('audit').innerHTML = au.length ? `<table><thead><tr><th style="width:150px">時間</th><th>編號</th><th>線</th><th>等級</th><th>問題</th><th>完成條件</th><th>狀態</th></tr></thead><tbody>${au.map(a => `<tr${String(a.lane || '').indexOf(LANE) >= 0 ? '' : ' style="opacity:.55"'}><td>${esc(a.time)}</td><td>${esc(a.id)}</td><td>${esc(a.lane)}</td><td>${esc(a.level)}</td><td>${esc(a.issue)}</td><td>${esc(a.done)}</td><td>${esc(a.state)}</td></tr>`).join('')}</tbody></table>` : '<span class="note">目前沒有稽核指示。</span>';
+
+  const lk = arr(live && live.locks);
+  $('locks').innerHTML = lk.length ? `<ul>${lk.map(l => `<li><b>${esc(l.name)}</b>（${esc(l.since)} 起）：${esc(l.content)}</li>`).join('')}</ul>` : '<span class="note">目前沒有人持鎖。</span>';
+
+  // ---------- 自動重新整理 ----------
+  const KEY = 'ei-lane-autorefresh';
+  const box = $('auto'); box.checked = localStorage.getItem(KEY) !== 'off';
+  box.onchange = () => localStorage.setItem(KEY, box.checked ? 'on' : 'off');
+  setTimeout(() => { if (box.checked) location.reload(); }, 60000);
+})();
+</script>
+</body>
+</html>

@@ -2,8 +2,8 @@
 <!--
 檔案整體說明
 目的與定位：電子發票共通層實作計畫 1.0 的進度總覽頁，給使用者看兩條線（兩個 Codex 對話框）做到哪裡。
-主要功能與流程：讀取同資料夾的「實作進度資料-線A.js」「實作進度資料-線B.js」，畫出計畫時程圖（依 00 §3 的第幾天）、12 項工作狀態表、待補清單與逐筆進度紀錄；資料缺少或狀態值不合規時在頁首顯示紅色警告。
-使用邊界與維護：本頁版面固定，兩條線都不改，只改各自的資料檔（02 §2 第 5 步）。計畫天數取自 00 §3，改計畫時才改本頁。本頁不讀寫任何檔案、不連網，每 60 秒自動重新整理以讀到最新資料檔。
+主要功能與流程：讀取同資料夾的「實作進度資料-線A.js」「實作進度資料-線B.js」（每包寫驗收報告時更新），以及本機 C:\ProgramData\SpeechMessage\lanes-ei\live-A.js、live-B.js（由 %USERPROFILE%\.speechmessage\Update-EILiveProgress.ps1 產生的即時資料）；先顯示兩條線現在的工作燈號、工作包與步驟（點進「實作進度-線A.html」「實作進度-線B.html」看細節），再畫出計畫時程圖（依 00 §3 的第幾天）、12 項工作狀態表、待補清單與逐筆進度紀錄；資料缺少或狀態值不合規時在頁首顯示紅色警告。
+使用邊界與維護：本頁版面固定，兩條線都不改，只改各自的資料檔（02 §2 第 5 步）。計畫天數取自 00 §3，改計畫時才改本頁。本頁不寫任何檔案、不連網，每 60 秒自動重新整理以讀到最新資料檔；即時資料不存在或過舊時只提示，不影響下方以資料檔為準的工作包狀態。
 -->
 <html lang="zh-Hant-TW">
 <head>
@@ -25,6 +25,11 @@ h2{margin:0 0 10px;font-size:20px}
 .cards{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
 .card{border:1px solid var(--line);border-radius:12px;padding:10px 12px;text-align:center}
 .card b{display:block;font-size:26px}
+.lanes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.lane{border:1px solid var(--line);border-radius:12px;padding:12px 14px;text-decoration:none;color:var(--ink);display:block}
+.lane:hover{border-color:var(--blue)}
+.light{display:inline-block;padding:2px 12px;border-radius:999px;color:#fff;font-weight:700;margin:4px 0 4px 8px}
+.lane small{display:block;color:var(--mute)}
 table{width:100%;border-collapse:collapse;font-size:14px}
 th,td{padding:7px 9px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
 thead th{background:#1f4e78;color:#fff}
@@ -37,24 +42,27 @@ thead th{background:#1f4e78;color:#fff}
 .axis div:last-child{display:flex;justify-content:space-between}
 ul.log{margin:0;padding-left:18px;font-size:14px}
 small{color:var(--mute)}
-@media(max-width:800px){.cards{grid-template-columns:repeat(2,1fr)}.row,.axis{grid-template-columns:140px 1fr}}
+@media(max-width:800px){.cards{grid-template-columns:repeat(2,1fr)}.lanes{grid-template-columns:1fr}.row,.axis{grid-template-columns:140px 1fr}}
 </style>
 </head>
 <body>
 <header>
   <h1>電子發票共通層實作進度 1.0</h1>
-  <p>兩條線（線 A 核心、線 B 賣方與通道）的工作包狀態。計畫：00 §3；規則：02；稽核：03。本頁每 60 秒自動更新。</p>
+  <p>兩條線（線 A 核心、線 B 賣方與通道）的工作包狀態。計畫：00 §3；規則：02；稽核：03。本頁每 60 秒自動更新。各線細節：<a href="實作進度-線A.html" style="color:#fff">線 A</a>、<a href="實作進度-線B.html" style="color:#fff">線 B</a>。</p>
 </header>
 <main>
   <div class="warn" id="warn"></div>
+  <section><h2>兩條線現在做到哪裡</h2><div class="lanes" id="lanes"></div><p><small id="livegen"></small></p></section>
   <section><h2>總覽</h2><div class="cards" id="cards"></div><p><small id="updated"></small></p></section>
   <section><h2>計畫時程（第幾個工作天）</h2><div class="gantt" id="gantt"></div></section>
   <section><h2>工作包</h2><table><thead><tr><th>工作包</th><th>名稱</th><th>線</th><th>狀態</th><th>開始</th><th>完成</th><th>提交</th><th>待補</th><th>報告</th></tr></thead><tbody id="pkgs"></tbody></table></section>
   <section><h2>待補</h2><ul class="log" id="pending"></ul></section>
   <section><h2>進度紀錄</h2><ul class="log" id="log"></ul></section>
 </main>
-<script src="實作進度資料-線A.js"></script>
-<script src="實作進度資料-線B.js"></script>
+<script>document.write('<script src="實作進度資料-線A.js?t=' + Date.now() + '"><\/script>');</script>
+<script>document.write('<script src="實作進度資料-線B.js?t=' + Date.now() + '"><\/script>');</script>
+<script>document.write('<script src="file:///C:/ProgramData/SpeechMessage/lanes-ei/live-A.js?t=' + Date.now() + '"><\/script>');</script>
+<script>document.write('<script src="file:///C:/ProgramData/SpeechMessage/lanes-ei/live-B.js?t=' + Date.now() + '"><\/script>');</script>
 <script>
 /* 依 00 §3 的計畫天數；改計畫時才改這張表。 */
 (function () {
@@ -94,6 +102,9 @@ small{color:var(--mute)}
   var rows = '', bars = '', pend = '';
   PLAN.forEach(function (p) {
     var k = pkgOf(p[0], p[2]) || { status: '（無資料）' };
+    /* 資料檔每包寫報告時才更新；資料檔還寫「未開始」而即時狀態檔正在做的那一包，顯示為「進行中」（與各線頁相同）。 */
+    var lv = (window.EI_LIVE || {})[p[2]];
+    if (k.status === '未開始' && lv && lv.status && lv.status['工作包'] === p[0]) k = Object.assign({}, k, { status: '進行中' });
     if (k.status !== '（無資料）' && OK.indexOf(base(k.status)) < 0) warn.push(p[0] + ' 的狀態「' + k.status + '」不是允許的值。');
     if (k.status === '（無資料）') warn.push(p[0] + ' 在線 ' + p[2] + ' 的資料檔裡找不到。');
     var b = base(k.status);
@@ -122,6 +133,32 @@ small{color:var(--mute)}
   var up = [];
   ['A', 'B'].forEach(function (l) { if (data[l]) up.push('線 ' + l + ' 更新：' + esc(data[l].lastUpdated)); });
   document.getElementById('updated').innerHTML = up.join('　');
+  /* 兩條線的即時狀態：取自 live-A.js、live-B.js；燈號規則與各線頁相同。缺少或過舊只在本區提示，不列為紅色警告。 */
+  var live = window.EI_LIVE || {};
+  var nowMs = Date.now() + 8 * 36e5;
+  function mins(t) { if (!t) return null; var v = Date.parse(String(t).slice(0, 16).replace(' ', 'T') + 'Z'); return isNaN(v) ? null : Math.max(0, Math.round((nowMs - v) / 60000)); }
+  var lanesHtml = '', gens = [], stale = '';
+  ['A', 'B'].forEach(function (l) {
+    var d = live[l], name = l === 'A' ? '線 A（核心）' : '線 B（賣方與通道）';
+    if (!d) { lanesHtml += '<a class="lane" href="實作進度-線' + l + '.html"><b>' + name + '</b><span class="light" style="background:var(--gray)">沒有即時資料</span><small>雙擊本資料夾的「立即更新進度.cmd」產生。</small></a>'; return; }
+    gens.push('線 ' + l + '：' + esc(d.generatedAt));
+    var age = mins(d.generatedAt); if (age > 60) stale = '（即時資料已超過 ' + age + ' 分鐘）';
+    var st = d.status || {}, cx = d.codex || {}, m = mins(cx.lastActivity), bg = 'var(--gray)', tx = '沒有 Codex 紀錄';
+    var helpOpen = (Array.isArray(d.help) ? d.help : []).filter(function (h) { return String(h.lane || '').indexOf(l) >= 0 && /要停/.test(h.kind || '') && !/已處理|已解除|已決策|已記錄/.test(h.state || ''); }).length;
+    var auditStop = (Array.isArray(d.audit) ? d.audit : []).filter(function (a) { return String(a.lane || '').indexOf(l) >= 0 && /要停/.test(a.level || '') && !/已完成|已驗證/.test(a.state || ''); }).length;
+    if (/^\s*完成/.test(st['狀態'] || '')) { bg = 'var(--green)'; tx = '這條線已完成'; }
+    else if (helpOpen || auditStop || /^\s*等待使用者/.test(st['狀態'] || '')) { bg = '#d4691b'; tx = '正在等你'; }
+    else if (cx.found && cx.sleeping) { bg = '#2f8a8f'; tx = '休息中（刻意等待）'; }
+    else if (cx.found && m <= 10) { bg = 'var(--green)'; tx = '正在工作'; }
+    else if (cx.found && m <= 60) { bg = 'var(--amber)'; tx = '一陣子沒有動作'; }
+    else if (cx.found) { bg = 'var(--red)'; tx = '超過 1 小時沒有動作'; }
+    lanesHtml += '<a class="lane" href="實作進度-線' + l + '.html"><b>' + name + '</b><span class="light" style="background:' + bg + '">' + esc(tx) + '</span>'
+      + '<div>工作包：<b>' + esc(st['工作包'] || '—') + '</b>（' + esc(st['狀態'] || '—') + '）</div>'
+      + '<small>正在做：' + esc(st['步驟'] || '—') + '</small><small>下一步：' + esc(st['下一步'] || '—') + '</small>'
+      + '<small>Codex 最後活動：' + esc(cx.lastActivity || '—') + (m == null ? '' : '（' + m + ' 分鐘前）') + '｜點這裡看細節</small></a>';
+  });
+  document.getElementById('lanes').innerHTML = lanesHtml;
+  document.getElementById('livegen').innerHTML = gens.length ? '即時資料產生：' + gens.join('　') + stale + '。想看最新：雙擊本資料夾的「立即更新進度.cmd」，或開「開始自動更新進度(每分鐘).cmd」。' : '即時資料不存在：雙擊本資料夾的「立即更新進度.cmd」。';
   if (warn.length) { var w = document.getElementById('warn'); w.style.display = 'block'; w.innerHTML = warn.map(esc).join('<br>'); }
 })();
 </script>
