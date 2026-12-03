@@ -1,0 +1,12 @@
+{
+  "id": "good-shepherd-implementation-plan",
+  "title": "好牧人 2.0 全來源實作規劃書及圖解",
+  "status": "in_progress",
+  "complexity": "L",
+  "risk": "medium",
+  "domain": "documentation",
+  "currentPhase": "analysis",
+  "nextAction": "來源研究與規劃",
+  "createdAt": "2026-12-03T04:53:01.565Z",
+  "branch": "1.0.2.0.ImpletementGoodShepherd2.0.worktree"
+}
