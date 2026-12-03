@@ -1,10 +1,10 @@
 # GS2 G1-0a 回報：接線盤點與骨架
 
-更新：2026-12-04 00:16 Asia/Taipei (UTC+08:00)
+更新：2026-12-04 00:52 Asia/Taipei (UTC+08:00)
 工作包：G1-0a
 線：A
 分支：`gs2/lane-a`
-狀態：自動測試通過；待整合分支部署與測試站驗收。
+狀態：完成（測試環境實機）。整合分支 SHA `d0b86159174ee8c5f0301321c2252902a9651fda` 已部署且已推送，遠端 SHA 一致。
 
 ## 交付
 
@@ -31,13 +31,20 @@
 | 全方案 Release 建置 | 通過，0 error；Build 全方案摘要 67 warnings，完整紀錄與雜湊保存在 `C:\ProgramData\SpeechMessage\evidence\gs2\G1-0a\solution-build-release.log`，SHA-256 `672CC67017F04A243514AD699455A618B2745A0C34AD8154399A129EB4FC87AB` |
 | 全方案 Release 一般測試 | 通過 32 個測試組件、11,846／11,846；排除項完全依 02 §4，電子發票使用 `EInvoice_Audit_Test` 本機合成 LocalDB。完整紀錄 SHA-256 `AB92AE1F7C4702CF38BF38B3B08578ABB260CD31D4774D9B12D7C4C9A3D8923E` |
 | rebase 後全方案 Release 建置與測試 | 建置 0 error、68 warnings；一般測試 32 組件、11,846／11,846。建置 log SHA-256 `9374BAFA6AB589E182DD265C0DD3ABC154042229E2259371E8E2443EBB4DE573`；測試 log SHA-256 `3B7C1157C3CD573E9F512A162A397317C1EBD5C364C494FC500C8FD6F3CE64D4` |
+| 合併 HEAD 全方案 Release 建置與測試 | 建置 0 error、68 warnings；一般測試 32 組件、11,846／11,846。建置 log SHA-256 `9374BAFA6AB589E182DD265C0DD3ABC154042229E2259371E8E2443EBB4DE573`；測試 log SHA-256 `3B7C1157C3CD573E9F512A162A397317C1EBD5C364C494FC500C8FD6F3CE64D4` |
 | 90／進度頁資料驗證 | `node --test tools/RepoQuality/Tests/Test-ProgressPage.cjs` 通過 28／28；線 A JS `node --check` 通過。嘗試以瀏覽器打開工作樹 HTML 時，瀏覽器安全策略拒絕 `file:` URL，故未完成頁面目視確認；不以自動測試替代視覺驗收 |
 | GoodShepherd.Core `net462`／`net10.0` 建置 | 通過，兩目標 0 warning、0 error |
 | Core.Tests | `net48` 與 `net10.0` 各通過 413／413 |
 | Dynamics Plugins.Tests | `net48` 通過 621／621 |
-| LiveGS2 部署、`/health/ready`、LIFF 首頁 | 尚未執行；須先合併至整合分支，依 02 §6 持鎖部署 |
+| LiveGS2 部署、`/health/ready`、LIFF 首頁 | 通過；整合分支部署與 D365APP01 內固定 HTTPS/SNI 讀回見下節 |
 | 外部雙模型審查 | Claude 單模型審查未發現 Critical；重複組合、匿名 verbs、路由列舉、Host 失敗清理與設定測試缺口已修，並新增 F9 `ap=` 專用分派保護。最終雙模型重試時 Gemini 受 403／503 阻擋，Claude 達月度支出上限；`dualModelComplete=false`，不得登記為雙模型審查通過。逐項結果見 `.ccg/tasks/gs2-lane-a-g1/review.md` |
+
+## 測試站部署與讀回
+
+- 2026-12-04 00:34 Asia/Taipei (UTC+08:00)，從已推送整合分支 `d0b86159174ee8c5f0301321c2252902a9651fda` 部署專用 `GoodShepherd2Test`，測試站腳本嚴格 TLS liveness 通過；部署 Run ID `20261203T163447Z-93ff70c39558463e9ba05f47052a6850`，部署 log SHA-256 `9EAAE8E925CC0F9D107AD6D4A2B5B1D48FB921FBB4D734CCA7440306F578A956`。
+- 2026-12-04 00:39 Asia/Taipei (UTC+08:00)，以 WinRM 再核對 D365APP01 身分及系統管理員權限，從該主機對固定 SNI `gs2-test.speechmessage.com.tw:9443` 做唯讀 HTTPS GET：`/health/ready` 回 200、空本文；`/liff/` 回 200、`text/html`、1258 bytes。未略過憑證驗證、未轉址、未呼叫 LINE、D365 寫入或金流。
+- 部署收據已寫入 `C:\ProgramData\SpeechMessage\lanes\gs2\deployed.txt`。開發工作站直連該網域曾逾時；由已核實的 VM 本機 loopback resolve 加固定 SNI 完成測試站 HTTPS 讀回。
 
 ## 範圍與後續
 
-本包未修改 `Approvals/` 或 `Liff/` 產品行為，未新增任何 D365 結構，亦未連正式環境。自動化結果不代表測試站或手機實機完成。待完整守門、審查與整合分支部署驗收通過後，再更新 90 與線 A 進度資料並合併，之後才開始 G1-1。
+本包未修改 `Approvals/` 或 `Liff/` 產品行為，未新增任何 D365 結構，亦未連正式環境。整合分支的自動化守門、測試站部署與固定 SNI HTTPS 讀回均已完成；進度頁因瀏覽器拒絕 `file:` URL 而未目視驗收，不以自動測試替代。G1-1 可先進行離線實作；`new_tenantapplication` 結構讀回與 U1 Channel 資料尚未具備時，相關實機項目依計畫標為待補。
