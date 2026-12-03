@@ -1,0 +1,13 @@
+{
+  "id": "gs2-g1-lane-b",
+  "title": "好牧人 2.0 G1 線 B（會友與教會日常）",
+  "status": "in_progress",
+  "complexity": "L",
+  "risk": "high",
+  "domain": "backend",
+  "currentPhase": "review",
+  "nextAction": "記錄 Claude-only 審查限制並完成首日介面切片本地 Critical/High 自審",
+  "createdAt": "2026-12-04T01:39:09+08:00",
+  "branch": "gs2/lane-b",
+  "trellisTask": ".trellis/tasks/12-04-12-04-gs2-g1-lane-b"
+}

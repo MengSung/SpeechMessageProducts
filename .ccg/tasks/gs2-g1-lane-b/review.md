@@ -1,0 +1,19 @@
+# G1-4 首日介面審查紀錄
+
+## 外部審查狀態
+
+2026-12-04 02:24 Asia/Taipei (UTC+08:00) 透過 `Start-CcgDualModelRun.ps1 -Role reviewer -ClaudeOnly` 執行計畫要求的 Claude-only 審查。`summary.json` 記載 `reviewMode=claude-only`、Claude 兩次嘗試皆無可用輸出，探測診斷為月度用量限制。這不是成功的外部審查，不能宣稱已取得 Claude 結論。依 02 §4 的恢復規則先完成本地檢查，後續可用時以同一入口重試。
+
+## 本地 Critical／High 自審
+
+- Critical：本地檢視未識別。
+- High：本地檢視未識別。
+- `IMenuSetService` 只暴露純值請求與作業 GUID，不依賴 Web、F4、LINE SDK、Dataverse Entity 或憑證；呼叫端須先從伺服器權威資料驗證 Channel、教會與 Contact。
+- 請求冪等鍵在記憶體假服務以 Channel、教會、鍵三段分區；同鍵不同意圖 fail closed；固定容量 4096 且滿載拒絕新作業。
+- 記憶體假服務所有狀態屬單一 instance，以短鎖保護，Dispose 清空並拒絕後續工作。沒有 timer、queue、未觀察 Task、外部連線或跨程序唯一性保證。
+- 測試涵蓋同 Channel A/B、同教會跨 Channel、同鍵重送、同鍵不同意圖、四種操作回傳、預取消、容量上限及 Dispose。
+- `net10.0`、`net48` 兩個 Core 測試宿主均通過 421 項；文件守門及新增檔案位元組檢查通過。
+
+## 範圍邊界
+
+這是首日介面與記憶體假服務切片，未驗證 F4 SQL 排程、LINE 佈建、alias、圖片、D365 讀回或測試環境實機；不能代表 G1-4 完成。需於 G1-4 全包完成前取得外部審查或依 02 §4 進一步記錄未取得外部審查。

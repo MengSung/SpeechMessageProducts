@@ -1,0 +1,6 @@
+{"_example": "Fill with {\"file\": \"<path>\", \"reason\": \"<why>\"}. Put spec/research files only — no code paths. Run `python .trellis/scripts/get_context.py --mode packages` to list available specs. Delete this line once real entries are added."}
+{"file": ".trellis/spec/backend/duplicate-row-publication-contract.md", "reason": "Stable identity, tenant isolation, atomic candidate publication, and lifecycle tests for repeatable rows."}
+{"file": ".trellis/spec/backend/richmenu-generation-contract.md", "reason": "Existing RichMenu provider constraints, stable IDs, alias rules, and resource ownership."}
+{"file": ".trellis/spec/backend/file-documentation-contract.md", "reason": "Required Traditional Chinese file overview and UTF-8 no-BOM CRLF byte contract."}
+{"file": ".trellis/spec/backend/tenancy-channel-contract.md", "reason": "Server-authoritative tenant scope and credential ownership boundaries."}
+{"file": ".trellis/spec/backend/list-and-async-sdk-contract.md", "reason": "Dual-target synchronous SDK and deterministic cancellation/resource lifecycle patterns."}

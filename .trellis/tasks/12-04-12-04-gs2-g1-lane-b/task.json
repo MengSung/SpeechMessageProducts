@@ -1,0 +1,28 @@
+{
+  "id": "12-04-gs2-g1-lane-b",
+  "name": "12-04-gs2-g1-lane-b",
+  "title": "好牧人 2.0 G1 線 B",
+  "description": "",
+  "status": "planning",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "codex",
+  "assignee": "codex",
+  "createdAt": "2026-12-04",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "gs2/lane-b",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "12-04-gs2-g1-4-menu-management"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}
