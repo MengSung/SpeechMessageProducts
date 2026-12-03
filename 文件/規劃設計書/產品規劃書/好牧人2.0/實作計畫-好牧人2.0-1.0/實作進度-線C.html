@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<!--
+檔案整體說明
+目的與定位：好牧人 2.0 實作計畫 1.0 的「線 C（D365 資料環境） 即時進度」頁，讓使用者不必詢問就能看到這條線現在做到哪裡、是否還在工作、有沒有需要使用者的事。比照電子發票共通層 1.0 與共通層 1.3 的同名頁面，擴充成三條線版本。
+主要功能與流程：讀取同資料夾的「實作進度資料-線C.js」（每包寫驗收報告時由這條線更新）以及本機 C:\ProgramData\SpeechMessage\lanes\gs2\live-C.js（由 %USERPROFILE%\.speechmessage\Update-GS2LiveProgress.ps1 產生，內容取自 lane-C.md 狀態檔、需要你協助.md、稽核指示.md、鎖資料夾、這條線工作樹的 git 紀錄與 Codex 對話紀錄；產生器由 Claude 在開工當天建立）。顯示工作燈號、狀態檔九行中的重點、這條線的工作包（含依 00 §2 第 14 條接手或移交出去的包）、還沒合併的提交、Codex 最近的說明、需要你協助、稽核指示與鎖，以及 M2–M6 彩排結果（讀資料檔的 rehearsals）。每 60 秒自動重新整理一次，可暫停（只記在這台瀏覽器的 localStorage）。
+使用邊界與維護：本頁版面固定，三條線都不改；只讀資料、不寫任何檔、不連網。即時資料只存在這台電腦，沒有執行產生器時顯示「即時資料不存在」或資料時間過舊。Codex 的說明已由產生器截短並遮罩疑似金鑰的字串；本頁所有文字一律跳脫後才顯示。計畫週次取自 00 §3，改計畫（補充檔經使用者核准）時才由 Claude 改本頁。
+-->
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>線 C｜即時進度｜好牧人 2.0 實作計畫 1.0</title>
+<style>
+:root{--bg:#f3f7fa;--card:#fff;--ink:#17324d;--ink2:#5b7386;--line:#d5e2ec;--ok:#2f9e6b;--run:#2b7cd3;--todo:#8696a3;--bad:#c94a4a;--warn:#d6931a;--tint:#eef4fa;--lane:#8a56b8;--blue:#2b7cd3;--green:#2f9e6b;--amber:#d6931a;--red:#c94a4a;--gray:#8696a3;--purple:#8a56b8}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "Microsoft JhengHei","PingFang TC",system-ui,sans-serif}
+main{max-width:1100px;margin:0 auto;padding:16px 18px 60px}
+h1{font-size:24px;margin:4px 0;color:var(--lane)}
+h2{font-size:18px;margin:22px 0 8px;padding-bottom:4px;border-bottom:2px solid var(--lane)}
+.top{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+.links a{margin-left:10px;color:var(--lane);font-weight:700}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.alive{display:flex;gap:14px;align-items:center;border-radius:14px;padding:14px 16px;color:#fff;margin:12px 0}
+.alive .dot{width:18px;height:18px;border-radius:50%;background:#fff;opacity:.9;animation:pulse 1.6s infinite;flex:none}
+@keyframes pulse{50%{opacity:.35}}
+.alive b{font-size:20px;display:block}
+.g{background:var(--ok)}.y{background:var(--warn)}.r{background:var(--bad)}.o{background:#d4691b}.n{background:var(--todo)}.c{background:#2f8a8f}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
+.grid div{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.grid small{color:var(--ink2);display:block}
+.grid b{font-size:16px}
+table{width:100%;border-collapse:collapse;background:var(--card)}
+th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top;font-size:14px}
+th{background:var(--tint)}
+.pill{display:inline-block;border-radius:999px;padding:1px 10px;font-size:13px;font-weight:700;color:#fff;white-space:nowrap}
+.msg{border-left:4px solid var(--lane);padding:6px 10px;margin:8px 0;background:var(--card);border-radius:6px}
+.msg .t{color:var(--ink2);font-size:13px}
+.note{color:var(--ink2);font-size:13px}
+.warn{background:#fdeeee;border:1px solid var(--bad);color:var(--bad);border-radius:10px;padding:10px 14px;margin:10px 0;font-weight:700}
+code{background:var(--tint);border-radius:4px;padding:0 4px}
+</style>
+</head>
+<body>
+<main>
+<div class="top"><h1>線 C｜即時進度</h1><div class="links"><a href="實作進度.html">總覽</a><a href="實作進度-線A.html">線 A</a><a href="實作進度-線B.html">線 B</a> <label class="note"><input type="checkbox" id="auto" checked> 每 60 秒自動重新整理</label></div></div>
+<div class="note">線 C（D365 資料環境）：G1-0b → G1-8 → G2-0 →（M2）→ G2-2 → G3-0 →（M3）→ G4-0 →（M4）→ G4-3 → G4-4 →（M5）→ G5-0 → G5-1 →（M6）→ 終點；另有每週二、四上午的 D365 結構窗口、彩排主持、備份與每日結構比對</div>
+<div class="note" id="gen"></div>
+<div id="warn"></div>
+<div id="alive"></div>
+<div class="grid" id="now"></div>
+
+<h2>這條線的工作包</h2>
+<div id="wps"></div>
+
+<h2>彩排（線 C 主持）</h2>
+<div class="card" id="rh"></div>
+
+<h2>這一包已完成的步驟（還沒合併的提交）</h2>
+<div class="card" id="commits"></div>
+
+<h2>Codex 最近說了什麼（新的在上面）</h2>
+<div id="msgs"></div>
+
+<h2>需要你協助</h2>
+<div class="card" id="help"></div>
+
+<h2>稽核指示（Claude 寫給 Codex）</h2>
+<div class="card" id="audit"></div>
+
+<h2>測試環境與合併的鎖</h2>
+<div class="card" id="locks"></div>
+
+<h2>這條線的進度紀錄</h2>
+<div class="card" id="log"></div>
+
+<p class="note">即時資料由 <code>%USERPROFILE%\.speechmessage\Update-GS2LiveProgress.ps1</code> 產生（開工當天由 Claude 建立）：想看最新時，雙擊本資料夾的 <code>立即更新進度.cmd</code>（更新一次）或 <code>開始自動更新進度(每分鐘).cmd</code>（每分鐘更新，關掉那個視窗就停）。工作包狀態在每包寫驗收報告時才更新。網頁只讀，不會影響 Codex。</p>
+</main>
+<script>document.write('<script src="實作進度資料-線C.js?t=' + Date.now() + '"><\/script>');</script>
+<script>document.write('<script src="file:///C:/ProgramData/SpeechMessage/lanes/gs2/live-C.js?t=' + Date.now() + '"><\/script>');</script>
+<script>
+(function () {
+  'use strict';
+  var LANE = 'C';
+  /* 依 00 §3 的計畫週次（最晚）；改計畫時才改這張表。 */
+  var PLAN = [["G1-0b","D365 地基：FS 交接驗證、表單產生器、G1 結構批次","W1 週一–四",4],["G1-8","資料匯入（會友）","W1 週五–W2 週二",7],["G2-0","D365 G2 結構批次","W3 週三、四",14],["G2-2","週報統計","W4 週三–五",20],["G3-0","D365 G3 結構批次","W6 週二–四",29],["G4-0","D365 G4 平台層批次","W10 週一、二",47],["G4-3","訊息額度","W11 週一–三",53],["G4-4","營運儀表板","W11 週四、五",55],["G5-0","D365 G5 批次與結構重播演練","W13 週二",62],["G5-1","全流程彩排與壓力測試","W13 週三–W14 週一",66],["終點","整體審查與終點回報","M6 判定後 1 個工作天內",71]];
+
+  var esc = function (t) { return String(t == null ? '' : t).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  var arr = function (x) { return Array.isArray(x) ? x : []; };
+  var OK = ['未開始', '進行中', '自動測試通過（實機待補）', '完成（自動測試通過）', '完成（測試環境實機）'];
+  var MOVED = /^已移交（線 ?([ABC])）$/;
+  function base(s) { return String(s || '').replace('（縮減）', ''); }
+  function validStatus(s) {
+    s = String(s || '');
+    if (MOVED.test(s)) return true;
+    if (s.indexOf('（縮減）') > 0) return base(s).indexOf('完成') === 0 && OK.indexOf(base(s)) >= 0 && s.slice(-4) === '（縮減）';
+    return OK.indexOf(s) >= 0;
+  }
+  function color(s) {
+    s = String(s || '');
+    if (MOVED.test(s)) return '#6b7f99';
+    if (s.indexOf('（縮減）') > 0) return 'var(--purple)';
+    if (s.indexOf('完成（測試環境實機）') === 0) return 'var(--green)';
+    if (s.indexOf('完成') === 0) return '#3f8f6b';
+    if (s.indexOf('自動測試通過') === 0) return 'var(--amber)';
+    if (s === '進行中') return 'var(--blue)';
+    return 'var(--gray)';
+  }
+  /* 台北時間的「現在」與工作天索引：W1 週一（2026-12-14）＝1，每週 5 格；週末算到該週週五。 */
+  var nowTpeMs = Date.now() + 8 * 36e5;
+  var nowTpe = new Date(nowTpeMs).toISOString().slice(0, 16).replace('T', ' ');
+  var START = Date.UTC(2026, 11, 14);
+  function todayIndex() {
+    var days = Math.floor((nowTpeMs - START) / 864e5);
+    if (days < 0) return 0;
+    return Math.floor(days / 7) * 5 + Math.min(days % 7, 4) + 1;
+  }
+  function minsSince(t) {
+    if (!t) return null;
+    var v = Date.parse(String(t).slice(0, 16).replace(' ', 'T') + 'Z');
+    return isNaN(v) ? null : Math.max(0, Math.round((nowTpeMs - v) / 60000));
+  }
+  /* 燈號：只認狀態檔「狀態：」開頭的字，避免中段文字誤判。open 的「要停」以需要你協助（待處理）或稽核指示（未處理）判斷。 */
+  function laneLight(l, d) {
+    if (!d) return { bg: 'var(--gray)', tx: '沒有即時資料', cls: 'n' };
+    var st = d.status || {}, cx = d.codex || {}, s = String(st['狀態'] || ''), m = minsSince(cx.lastActivity);
+    var helpStop = arr(d.help).filter(function (h) { return String(h.lane || '').indexOf(l) >= 0 && /要停/.test(h.kind || '') && /^\s*待處理/.test(h.state || ''); }).length;
+    var auditStop = arr(d.audit).filter(function (a) { return String(a.lane || '').indexOf(l) >= 0 && /要停/.test(a.level || '') && /^\s*未處理/.test(a.state || ''); }).length;
+    if (/^\s*完成/.test(s)) return { bg: 'var(--green)', tx: '這條線已完成', cls: 'g' };
+    if (helpStop || auditStop || /^\s*等待使用者/.test(s)) return { bg: '#d4691b', tx: '正在等你', cls: 'o' };
+    if (/^\s*階段完成/.test(s)) return { bg: '#2f8a8f', tx: '本階段做完，等彩排判定', cls: 'c' };
+    if (!cx.found) return { bg: 'var(--gray)', tx: '沒有 Codex 紀錄', cls: 'n' };
+    if (/^\s*等待/.test(s) && m != null && m <= 60) return { bg: '#2f8a8f', tx: '照規則等待中', cls: 'c' };
+    if (m != null && m <= 10) return { bg: 'var(--green)', tx: '正在工作', cls: 'g' };
+    if (m != null && m <= 60) return { bg: 'var(--amber)', tx: '一陣子沒有動作', cls: 'y' };
+    return { bg: 'var(--red)', tx: '超過 1 小時沒有動作', cls: 'r' };
+  }
+
+  var $ = function (id) { return document.getElementById(id); };
+  var data = (window.GS2_PROGRESS || {})[LANE];
+  var live = (window.GS2_LIVE || {})[LANE];
+  var warns = [];
+  if (!data) warns.push('讀不到「實作進度資料-線' + LANE + '.js」。');
+  var info = '';
+  if (!live) info = '即時資料不存在：開工後雙擊本資料夾的「立即更新進度.cmd」。開工前只看得到下方的計畫與工作包狀態。';
+  else {
+    /* 60 分鐘內不提示；超過 60 分鐘灰字提醒；超過 180 分鐘才用紅色。 */
+    var age = minsSince(live.generatedAt);
+    if (age > 180) warns.push('即時資料停在 ' + live.generatedAt + '（' + age + ' 分鐘前）。想看最新：雙擊「立即更新進度.cmd」。');
+    else if (age > 60) info = '即時資料是 ' + age + ' 分鐘前的。想看最新：雙擊「立即更新進度.cmd」。';
+  }
+  $('gen').textContent = '現在：' + nowTpe + ' Asia/Taipei｜即時資料產生：' + (live ? live.generatedAt : '—');
+
+  /* ---------- 是否還在工作 ---------- */
+  var st = (live && live.status) || {};
+  var cx = (live && live.codex) || {};
+  var lt = laneLight(LANE, live), sub = '';
+  if (live && cx.found) {
+    var m = minsSince(cx.lastActivity);
+    if (lt.cls === 'o') sub = '看下方「需要你協助」或「稽核指示」，到這條線的 Codex 對話框回覆，或告訴 Claude。';
+    else if (lt.cls === 'y') sub = '可能在跑較久的建置或測試。';
+    else if (lt.cls === 'r') sub = '請到這條線的 Codex 對話框看看；需要時回「繼續」，或告訴 Claude。';
+    sub = 'Codex 最後活動：' + cx.lastActivity + '（' + m + ' 分鐘前）｜目標狀態：' + (cx.goal || '—') + (sub ? '｜' + sub : '');
+  }
+  $('alive').innerHTML = '<div class="alive ' + lt.cls + '"><span class="dot"></span><div><b>' + esc(lt.tx) + '</b>' + esc(sub) + '</div></div>';
+  $('now').innerHTML = [['工作包', st['工作包']], ['狀態', st['狀態']], ['步驟', st['步驟']], ['下一步', st['下一步']], ['需要別線', st['需要別線']], ['本包起點', String(st['本包起點'] || '').slice(0, 8)], ['最後合併', String(st['最後合併'] || '').slice(0, 8)], ['狀態檔更新', st['更新']], ['工作樹正在改的檔案', live && live.git ? live.git.changed + ' 個' : '']]
+    .map(function (x) { return '<div><small>' + esc(x[0]) + '</small><b>' + esc(x[1] || '—') + '</b></div>'; }).join('');
+
+  /* ---------- 工作包：計畫內的包，加上資料檔裡依換手規則接手的包 ---------- */
+  var today = todayIndex();
+  var cur = String(st['工作包'] || '');
+  var pk = (data && data.packages) || {};
+  var listed = {};
+  var rows = PLAN.map(function (p) {
+    listed[p[0]] = true;
+    var d = pk[p[0]];
+    if (!d && data) warns.push(p[0] + ' 在資料檔裡找不到。');
+    d = d || {};
+    var s = d.status || '未開始';
+    if (s === '未開始' && cur === p[0]) s = '進行中';
+    if (!validStatus(s)) warns.push(p[0] + ' 的狀態「' + s + '」不是 00 §2 第 2 條允許的值。');
+    var done = base(s).indexOf('完成') === 0 || base(s).indexOf('自動測試通過') === 0 || MOVED.test(s);
+    var late = !done && today > p[3];
+    return '<tr><td><b>' + esc(p[0]) + '</b></td><td>' + esc(p[1]) + '</td><td>' + esc(p[2]) + '</td><td><span class="pill" style="background:' + color(s) + '">' + esc(s) + '</span>' + (late ? ' <span class="pill" style="background:var(--red)">已過最晚</span>' : '') + '</td><td>' + esc(d.started) + '</td><td>' + esc(d.finished) + '</td><td><code>' + esc(String(d.commit || '').slice(0, 8)) + '</code></td><td>' + esc(d.pending) + '</td></tr>';
+  });
+  Object.keys(pk).forEach(function (id) {
+    if (listed[id]) return;
+    var d = pk[id], s = d.status || '未開始';
+    if (s === '未開始' && cur === id) s = '進行中';
+    if (!validStatus(s)) warns.push(id + ' 的狀態「' + s + '」不是 00 §2 第 2 條允許的值。');
+    rows.push('<tr><td><b>' + esc(id) + '</b></td><td>（依 00 §2 第 14 條接手）</td><td>見 00 §3</td><td><span class="pill" style="background:' + color(s) + '">' + esc(s) + '</span></td><td>' + esc(d.started) + '</td><td>' + esc(d.finished) + '</td><td><code>' + esc(String(d.commit || '').slice(0, 8)) + '</code></td><td>' + esc(d.pending) + '</td></tr>');
+  });
+  $('wps').innerHTML = '<table><thead><tr><th>包</th><th>名稱</th><th>計畫週次（最晚）</th><th>狀態</th><th>開始</th><th>完成</th><th>提交</th><th>待補</th></tr></thead><tbody>' + rows.join('') + '</tbody></table><p class="note">狀態在每包寫驗收報告時更新；資料檔還寫「未開始」而狀態檔正在做的那一包，這裡顯示為「進行中」。「已移交（線 X）」表示整包換給另一條線，看那條線的頁面。</p>';
+
+  /* 彩排結果：rehearsals 的 result 只用 90 §3 的五種值。 */
+  var RH = [["M2","一間教會從申請到會友進來","W4 週一、二（2027-01-04、05）"],["M3","一間教會的一週","W7 週一、二（2027-01-25、26）"],["M4","一間教會的一個月","W10 週四、五（2027-02-18、19）"],["M5","一個帳期","W12 週四、五（2027-03-04、05）"],["M6","Pilot 準備完成","W14 週四、五（2027-03-18、19）"]];
+  var RH_OK = ['未開始', '進行中', '待判定', '不通過（修缺陷中）', '通過'];
+  var rhd = (data && data.rehearsals) || {};
+  if (data && !data.rehearsals) warns.push('資料檔沒有 rehearsals（彩排結果）。');
+  $('rh').innerHTML = '<table><thead><tr><th>彩排</th><th>內容</th><th>預定</th><th>結果</th><th>缺陷（阻擋／一般）</th><th>報告</th></tr></thead><tbody>' + RH.map(function (r) {
+    var x = rhd[r[0]] || { result: '未開始' };
+    if (RH_OK.indexOf(x.result) < 0) warns.push(r[0] + ' 的彩排結果「' + x.result + '」不是 90 §3 允許的值。');
+    return '<tr><td><b>' + esc(r[0]) + '</b></td><td>' + esc(r[1]) + '</td><td>' + esc(r[2]) + (x.date ? '<br>實際：' + esc(x.date) : '') + '</td><td>' + esc(x.result) + '</td><td>' + esc(x.defects) + '</td><td>' + esc(x.report) + '</td></tr>';
+  }).join('') + '</tbody></table><p class="note">彩排腳本、缺陷清單與判定在協作資料夾與 wp-reports（03 §6–§8）。</p>';
+
+  var cm = arr(live && live.git && live.git.unmerged);
+  $('commits').innerHTML = cm.length ? '<ul>' + cm.map(function (c) { return '<li><code>' + esc(c.sha) + '</code> ' + esc(c.time) + '｜' + esc(c.subject) + '</li>'; }).join('') + '</ul>' : '<span class="note">這一包還沒有提交（或已全部合併）。</span>';
+
+  var ms = arr(cx.messages);
+  $('msgs').innerHTML = ms.length ? ms.map(function (x) { return '<div class="msg"><div class="t">' + esc(x.time) + '</div>' + esc(x.text) + '</div>'; }).join('') : '<p class="note">還沒有讀到 Codex 的說明。</p>';
+
+  var mine = function (x) { return String(x.lane || '').indexOf(LANE) >= 0; };
+  var hp = arr(live && live.help);
+  $('help').innerHTML = hp.length ? '<table><thead><tr><th style="width:150px">時間</th><th style="width:36px">線</th><th style="width:80px">類別</th><th>工作包</th><th>需要你做什麼</th><th>做完後 Codex 會做什麼</th><th style="width:80px">狀態</th></tr></thead><tbody>' + hp.map(function (h) { return '<tr' + (mine(h) ? '' : ' style="opacity:.55"') + '><td>' + esc(h.time) + '</td><td>' + esc(h.lane) + '</td><td>' + esc(h.kind) + '</td><td>' + esc(h.wp) + '</td><td>' + esc(h.need) + '</td><td>' + esc(h.after) + '</td><td>' + esc(h.state) + '</td></tr>'; }).join('') + '</tbody></table><p class="note">淡色是其他線的項目。</p>' : '<span class="note">目前沒有。</span>';
+
+  var au = arr(live && live.audit);
+  $('audit').innerHTML = au.length ? '<table><thead><tr><th style="width:150px">時間</th><th>編號</th><th>線</th><th>等級</th><th>問題</th><th>完成條件</th><th>狀態</th></tr></thead><tbody>' + au.map(function (a) { return '<tr' + (mine(a) ? '' : ' style="opacity:.55"') + '><td>' + esc(a.time) + '</td><td>' + esc(a.id) + '</td><td>' + esc(a.lane) + '</td><td>' + esc(a.level) + '</td><td>' + esc(a.issue) + '</td><td>' + esc(a.done) + '</td><td>' + esc(a.state) + '</td></tr>'; }).join('') + '</tbody></table>' : '<span class="note">目前沒有稽核指示。</span>';
+
+  var lk = arr(live && live.locks);
+  $('locks').innerHTML = lk.length ? '<ul>' + lk.map(function (x) { return '<li><b>' + esc(x.name) + '</b>（' + esc(x.since) + ' 起）：' + esc(x.content) + '</li>'; }).join('') + '</ul>' : '<span class="note">目前沒有人持鎖（或還沒有即時資料）。</span>';
+
+  var lg = arr(data && data.log);
+  $('log').innerHTML = lg.length ? '<ul>' + lg.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' + '<p class="note">資料檔更新：' + esc(data.lastUpdated) + '</p>' : '<span class="note">尚無紀錄。</span>';
+
+  if (warns.length) $('warn').innerHTML = '<div class="warn">' + warns.map(esc).join('<br>') + '</div>';
+  else if (info) $('warn').innerHTML = '<div class="note" style="margin:8px 0">' + esc(info) + '</div>';
+
+  /* ---------- 自動重新整理 ---------- */
+  var KEY = 'gs2-lane-autorefresh';
+  var box = $('auto'); box.checked = localStorage.getItem(KEY) !== 'off';
+  box.onchange = function () { localStorage.setItem(KEY, box.checked ? 'on' : 'off'); };
+  setTimeout(function () { if (box.checked) location.reload(); }, 60000);
+})();
+</script>
+</body>
+</html>
