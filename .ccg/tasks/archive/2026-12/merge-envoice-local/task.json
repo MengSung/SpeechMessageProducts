@@ -1,0 +1,16 @@
+{
+  "id": "merge-envoice-local",
+  "title": "在本機合併電子發票工作樹",
+  "status": "completed",
+  "complexity": "S",
+  "risk": "low",
+  "domain": "git",
+  "currentPhase": "completed",
+  "nextAction": "無；本機合併已完成，尚未推送",
+  "createdAt": "2026-12-03T08:08:20.440206+08:00",
+  "branch": "1.0.1.0.Envoice",
+  "previousTargetCommit": "824cbd8b15bd409328393f19c5f06007d864e15b",
+  "sourceCommit": "f6e9dc63ff11a88570e8fc7c822612633c30c0c3",
+  "mergeMode": "快轉，納入 55 筆來源提交",
+  "verification": "目標與來源提交完全相同；主目錄 Release 建置零錯誤，檔案說明 2491 項、編碼 177 檔及進度頁 28 項通過；主目錄離線測試 11819 項通過、1 項架構掃描碰到巢狀工作樹檔數上限；相同提交於來源工作樹全套離線測試 11820 項通過、零失敗、零略過。財政部平台實機測試未執行。"
+}
