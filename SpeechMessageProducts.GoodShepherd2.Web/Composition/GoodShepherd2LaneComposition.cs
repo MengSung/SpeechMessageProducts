@@ -1,0 +1,83 @@
+/*
+檔案整體說明
+目的與定位：本檔是好牧人 2.0 線 A 的三線組合根，收攏線 A、B、C 的服務及 HTTP endpoint 入口，並擁有匿名 API 方法清單；不承載教會業務資料。
+主要功能與流程：Program 先註冊共用服務及 F9，呼叫 AddLaneA 將既有審核 handler 保留為 scoped fallback，再以 ChurchMessageDispatcher 接管唯一 queue handler；AddLaneB／C 委派各線模組。Host 建置後 Program 呼叫 MapLaneA／B／C。當前唯一匿名 API 是唯讀 GET `/api/liff/config`；測試列舉所有 EndpointDataSource `/api/` 路由並掃描明確的 API middleware path literal，與集中清單核對後驗證匿名拒絕及公開回應欄位。此清單範圍只含 `/api/`；簽章驗證的 `/webhook` 與公開唯讀 `/assets` 不屬 API 白名單。
+輸入與輸出：輸入是 Program 建立並擁有的 WebApplicationBuilder、既有 F9 服務描述子及同一 Host 的 endpoint builder；輸出是固定 DI 註冊、Webhook handler 與 lane 路由接線。端點白名單以不可變唯讀字典暴露給同組件測試，沒有執行期設定或呼叫端輸入。
+使用邊界與維護：不得由 request 推導產品、Channel、Contact 或 Tenant。F9 fallback 與業務 handler 由每事件 queue scope 建立及釋放；啟動 validator 只建立暫存 scope 並立即 Dispose。本檔沒有共享使用者 state、背景 task、快取或長命連線。
+失敗處理與驗證：重複／重疊 handler 前綴、名稱衝突及多個 fallback 在 Host 啟動時 fail closed；匿名清單之外的 API 不得匿名成功。CompositionTests 驗證 Program 固定入口、endpoint 清冊、F12 middleware 路由、404、公開設定資料及 Host 資源排空；這些離線合成測試不代表 LiveGS2。
+*/
+using System.Collections.ObjectModel;
+using LineMessagingProcessor.AspNetCore.Webhooks.Queue;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using SpeechMessageProducts.GoodShepherd2.Web.Approvals;
+using SpeechMessageProducts.GoodShepherd2.Web.Startup;
+
+namespace SpeechMessageProducts.GoodShepherd2.Web.Composition;
+
+/// <summary>固定 GoodShepherd2 線 A 擴充入口；所有 lane 組裝均由 Program 呼叫一次。</summary>
+internal static class GoodShepherd2LaneComposition
+{
+    /// <summary>F9 審核 postback 的固定保留前綴，線別 handler 不得申明重疊路由。</summary>
+    internal const string F9ApprovalPostbackPrefix = "ap=";
+
+    /// <summary>
+    /// 唯一匿名 API 路由清單。該公開端點只回非秘密 LIFF 設定，不回傳 actor、角色、會友或教會資料。
+    /// 新增匿名 API 前需有使用者決定；測試必須枚舉全部 `/api/` endpoints 並比對此清單。
+    /// </summary>
+    internal static IReadOnlyDictionary<string, IReadOnlyCollection<string>> AnonymousApiRoutes { get; } =
+        new ReadOnlyDictionary<string, IReadOnlyCollection<string>>(
+            new Dictionary<string, IReadOnlyCollection<string>>(StringComparer.Ordinal)
+            {
+                ["/api/liff/config"] = Array.AsReadOnly(["GET"])
+            });
+
+    /// <summary>先保留 F9 原 handler，再註冊 queue 唯一 dispatcher 與無使用者資料的啟動 validator。</summary>
+    /// <param name="builder">由 Program 唯一擁有、已完成共通與 F9 註冊的同一 Host builder。</param>
+    public static void AddLaneA(WebApplicationBuilder builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        if (builder.Services.Any(descriptor => descriptor.ServiceType == typeof(ChurchMessageDispatchStartupValidator)))
+            throw new InvalidOperationException("Lane A composition is already registered.");
+
+        var originalHandlers = builder.Services
+            .Where(descriptor => descriptor.ServiceType == typeof(IWebhookEnvelopeHandler)).ToArray();
+        if (originalHandlers.Length > 1)
+            throw new InvalidOperationException("Only one native webhook fallback handler is allowed.");
+        builder.Services.RemoveAll<IWebhookEnvelopeHandler>();
+        foreach (var descriptor in originalHandlers)
+        {
+            builder.Services.Add(new ServiceDescriptor(typeof(ILaneWebhookEnvelopeFallbackHandler),
+                provider => new LaneWebhookEnvelopeFallbackHandler(CreateOriginalHandler(provider, descriptor),
+                    ownsHandler: descriptor.ImplementationInstance is null),
+                descriptor.Lifetime));
+        }
+
+        builder.Services.AddScoped<ChurchMessageDispatcher>();
+        builder.Services.AddScoped<IWebhookEnvelopeHandler>(provider =>
+            provider.GetRequiredService<ChurchMessageDispatcher>());
+        builder.Services.AddSingleton<ChurchMessageDispatchStartupValidator>();
+        builder.Services.AddSingleton<IHostedService>(provider =>
+            provider.GetRequiredService<ChurchMessageDispatchStartupValidator>());
+    }
+
+    /// <summary>線 A 的 HTTP 擴充點；本包沒有業務 endpoint，只驗證使用固定 ASP.NET route builder。</summary>
+    /// <param name="endpoints">Program.BuildApplication 建立的同一 WebApplication endpoint builder。</param>
+    public static void MapLaneA(IEndpointRouteBuilder endpoints) => ArgumentNullException.ThrowIfNull(endpoints);
+
+    /// <summary>以原描述子的工廠、實例或型別建立當次 fallback，保留原 lifecycle 並避免遞迴解析 queue handler。</summary>
+    /// <param name="provider">當次 queue event scope 的服務提供者。</param>
+    /// <param name="descriptor">AddLaneA 擷取的原生 IWebhookEnvelopeHandler 描述子。</param>
+    /// <returns>唯一由原描述子建立、只在同一 fallback scope 存活的 handler。</returns>
+    private static IWebhookEnvelopeHandler CreateOriginalHandler(IServiceProvider provider, ServiceDescriptor descriptor)
+    {
+        if (descriptor.ImplementationInstance is IWebhookEnvelopeHandler instance) return instance;
+        if (descriptor.ImplementationFactory is { } factory && factory(provider) is IWebhookEnvelopeHandler created) return created;
+        if (descriptor.ImplementationType is { } type &&
+            ActivatorUtilities.CreateInstance(provider, type) is IWebhookEnvelopeHandler activated) return activated;
+        throw new InvalidOperationException("Existing webhook handler descriptor is invalid.");
+    }
+}

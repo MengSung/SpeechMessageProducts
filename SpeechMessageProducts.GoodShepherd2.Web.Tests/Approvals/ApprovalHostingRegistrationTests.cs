@@ -11,8 +11,11 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using SpeechMessage.Hosting.Observability;
 using SpeechMessage.Approvals;
 using SpeechMessageProducts.GoodShepherd2.Web.Approvals;
+using SpeechMessageProducts.GoodShepherd2.Web.Composition;
+using SpeechMessageProducts.GoodShepherd2.Web.Startup;
 using Xunit;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Approvals;
@@ -38,7 +41,7 @@ public sealed class ApprovalHostingRegistrationTests
         finally { ((IDisposable)builder.Configuration).Dispose(); }
     }
 
-    /// <summary>完整 F3 才發布兩個審核介面及唯一正式 handler，未配置保持原 Inactive 封閉入口。</summary>
+    /// <summary>完整 F3 才發布審核服務；lane dispatcher 永遠是 queue 唯一 handler，並完整保留原 F9 fallback。</summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -50,6 +53,8 @@ public sealed class ApprovalHostingRegistrationTests
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["CrmConnection:ServerUrl"] = "https://goodshepherd20.example/XRMServices/2011/Organization.svc",
+            ["CrmConnection:Username"] = "synthetic-service",
+            ["CrmConnection:Password"] = "synthetic-password",
             ["GoodShepherd2:AllowedDevelopmentOrganizations:0"] = "goodshepherd20",
             ["ExceptionNotifications:WriteExceptionLog"] = "false", ["ExceptionNotifications:SendLine"] = "false",
             ["ConnectionStrings:Platform"] = "Server=unopened.example;Database=GoodShepherd2Platform;Integrated Security=true;Encrypt=true"
@@ -58,6 +63,7 @@ public sealed class ApprovalHostingRegistrationTests
         {
             builder.Configuration["Channels:OrganizationId"] = Guid.NewGuid().ToString("D");
             builder.Configuration["LineChannels:TokenKey"] = Convert.ToBase64String(new byte[64]);
+            builder.Services.AddSingleton(new HostingMeters());
         }
         WebApplication? app = null;
         try
@@ -65,8 +71,18 @@ public sealed class ApprovalHostingRegistrationTests
             app = Program.BuildApplication(builder);
             var probe = app.Services.GetRequiredService<IServiceProviderIsService>();
             Assert.Equal(configured, probe.IsService(typeof(IApprovalService))); Assert.Equal(configured, probe.IsService(typeof(IApprovalActorResolver)));
-            var handler = Assert.Single(builder.Services, d => d.ServiceType == typeof(IWebhookEnvelopeHandler));
-            Assert.Equal(configured, handler.ImplementationType == typeof(ApprovalPostbackHandler));
+            var queueHandlers = builder.Services.Where(descriptor => descriptor.ServiceType == typeof(IWebhookEnvelopeHandler)).ToArray();
+            Assert.Single(queueHandlers);
+            Assert.NotNull(queueHandlers[0].ImplementationFactory);
+            Assert.Equal(1, builder.Services.Count(descriptor =>
+                descriptor.ServiceType == typeof(ILaneWebhookEnvelopeFallbackHandler)));
+            Assert.All(builder.Services.Where(descriptor => descriptor.ServiceType == typeof(ILaneWebhookEnvelopeFallbackHandler)),
+                descriptor => Assert.Equal(ServiceLifetime.Scoped, descriptor.Lifetime));
+            using var scope = app.Services.CreateScope();
+            var fallback = Assert.IsType<LaneWebhookEnvelopeFallbackHandler>(
+                scope.ServiceProvider.GetRequiredService<ILaneWebhookEnvelopeFallbackHandler>());
+            Assert.Equal(configured ? typeof(ApprovalPostbackHandler) : typeof(InactiveEnvelopeHandler), fallback.WrappedHandlerType);
+            Assert.Same(fallback, scope.ServiceProvider.GetRequiredService<ILaneWebhookEnvelopeFallbackHandler>());
         }
         finally
         {

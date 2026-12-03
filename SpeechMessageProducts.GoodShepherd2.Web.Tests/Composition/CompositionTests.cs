@@ -1,0 +1,595 @@
+/*
+檔案整體說明
+目的與定位：保護 G1-0a 三線 Composition、Webhook dispatcher、公開 API allowlist、lane 組態預設、真實 Kestrel 測試 Host 與 LIFF 隔離契約。
+主要流程：以真實 Program.BuildApplication、Kestrel、F6 verifier/filter/router 與 EndpointDataSource 驗證線入口、
+匿名路由清單、未授權拒絕、404、LIFF 身分對應 A/B 教會及跨教會拒絕；純 Dispatcher 測試使用合成 handler/envelope。
+故障注入：重複組合呼叫、衝突與互為前綴 postback prefix、非法／缺少 lane JSON、未知事件、匿名受保護路由、跨教會 ping、合成 endpoint probe。
+決定性斷言：啟動驗證前 queue 尚未啟動、同優先序衝突被拒、未知事件零 handler/fallback invocation、公開路由只為唯讀
+`/api/liff/config`、A/B 回應 tenant 各自唯一、停止後 Kestrel port 可重綁、Host Stopped 與 temp root 清理。
+資源與隔離：Host fixture 每案單一 owner，使用 loopback 動態埠、隔離組態／DI、合成 HTTP verifier、假時鐘及推播，
+不讀 machine environment/User Secrets、不連 D365、SQL、LINE 或金流；`IAsyncLifetime` 確保 Stop／Dispose 後清理。
+離線合成結果不代表 LiveGS2 或手機驗收；修改後以 Release Web.Tests 與 node 路由測試驗證。
+*/
+using System.Net;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Builder;
+using LineMessagingProcessor.AspNetCore.Webhooks;
+using LineMessagingProcessor.AspNetCore.Webhooks.Queue;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Configuration;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Moq;
+using SpeechMessage.Hosting.Observability;
+using SpeechMessageProducts.GoodShepherd2.Web.Composition;
+using SpeechMessageProducts.GoodShepherd2.Web.Tests.TestSupport;
+using Xunit;
+
+namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Composition;
+
+/// <summary>序列化真實 Host 測試，避免程序級 diagnostics owner 被兩個 Host 同時綁定。</summary>
+[Collection("F2Host")]
+public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
+{
+    private static readonly string[] LaneEntries = ["AddLaneA", "AddLaneB", "AddLaneC", "MapLaneA", "MapLaneB", "MapLaneC"];
+    private static readonly string[] AnonymousMethods = ["GET"];
+    private static readonly string[] PublicConfigProperties = ["isDevelopment", "liffId"];
+    private static readonly (string Path, HttpMethod Method)[] MiddlewareApiRoutes =
+    [
+        ("/api/liff/dev/enroll", HttpMethod.Post)
+    ];
+    private readonly GoodShepherd2TestHost host;
+
+    /// <summary>使用 xUnit 唯一建立及 async dispose 的 Program-backed test host。</summary>
+    /// <param name="host">由 xUnit 擁有並在本 collection 結束時關閉的合成 Host。</param>
+    public CompositionTests(GoodShepherd2TestHost host) => this.host = host;
+
+    /// <summary>讀真正 Program 原始碼，確認三個 Add 與 Map 入口各恰好一次且未新增 lane 專用旁路。</summary>
+    [Fact]
+    public void Composition_AllLaneExtensionsRegistered()
+    {
+        var source = File.ReadAllText(FindProgramPath());
+        foreach (var method in LaneEntries)
+            Assert.Equal(1, Count(source, method));
+    }
+
+    /// <summary>重複呼叫 AddLaneA 在註冊階段拒絕，避免 dispatcher 被包成自身 fallback。</summary>
+    [Fact]
+    public void Composition_AddLaneAOnlyOnce()
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = Environments.Development });
+        try
+        {
+            GoodShepherd2LaneComposition.AddLaneA(builder);
+
+            Assert.Throws<InvalidOperationException>(() => GoodShepherd2LaneComposition.AddLaneA(builder));
+            Assert.Single(builder.Services.Where(descriptor => descriptor.ServiceType == typeof(ChurchMessageDispatchStartupValidator)));
+        }
+        finally { ((IDisposable)builder.Configuration).Dispose(); }
+    }
+
+    /// <summary>線別 JSON 只補既有部署值，且以確定字串展開巢狀物件、陣列及 nullable 值。</summary>
+    [Fact]
+    public void LaneConfigurationDefaults_LoadsNestedAndArrayValues_WithoutOverwriting()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "gs2-lane-config-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        using var configuration = new ConfigurationManager();
+        configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["Existing"] = "deployment" });
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "appsettings.GS2LaneA.json"), """{"Existing":"file","Nested":{"Enabled":true},"Nothing":null}""");
+            File.WriteAllText(Path.Combine(root, "appsettings.GS2LaneB.json"), """{"Items":["one","two"]}""");
+            File.WriteAllText(Path.Combine(root, "appsettings.GS2LaneC.json"), """{"Override":"default"}""");
+            configuration["Override"] = "deployment";
+
+            Program.AddLaneConfigurationDefaults(configuration, root);
+
+            Assert.Equal("deployment", configuration["Existing"]);
+            Assert.Equal("true", configuration["Nested:Enabled"]);
+            Assert.Equal("one", configuration["Items:0"]);
+            Assert.Equal("two", configuration["Items:1"]);
+            Assert.Null(configuration["Nothing"]);
+            Assert.Equal("deployment", configuration["Override"]);
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    /// <summary>根節點必須是物件且 key 不可含冒號；故障注入後 parser 明確拒絕，不留下部分失敗假值。</summary>
+    [Theory]
+    [InlineData("[1]")]
+    [InlineData("{\"bad:key\":\"value\"}")]
+    public void LaneConfigurationDefaults_InvalidStructure_FailsClosed(string json)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "gs2-lane-config-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        using var configuration = new ConfigurationManager();
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "appsettings.GS2LaneA.json"), json);
+            File.WriteAllText(Path.Combine(root, "appsettings.GS2LaneB.json"), "{}");
+            File.WriteAllText(Path.Combine(root, "appsettings.GS2LaneC.json"), "{}");
+
+            Assert.Throws<InvalidDataException>(() => Program.AddLaneConfigurationDefaults(configuration, root));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    /// <summary>指定目錄缺少任一必要線別檔時啟動設定載入失敗，且測試會清除本案暫存目錄。</summary>
+    [Fact]
+    public void LaneConfigurationDefaults_MissingRequiredFile_FailsClosed()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "gs2-lane-config-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        using var configuration = new ConfigurationManager();
+        try
+        {
+            Assert.Throws<FileNotFoundException>(() => Program.AddLaneConfigurationDefaults(configuration, root));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    /// <summary>真正 Program 只新增六個 lane 入口與三個必載設定點；不允許功能散落至 Program。</summary>
+    [Fact]
+    public void Composition_ProgramCsHasOnlyLaneEntryPoints()
+    {
+        var source = File.ReadAllText(FindProgramPath());
+        var addedCalls = Regex.Count(source,
+            @"(?:GoodShepherd2LaneComposition|LaneBComposition|LaneCComposition)\.(?:Add|Map)Lane[ABC]\s*\(");
+        Assert.Equal(6, addedCalls);
+        Assert.Contains("JsonDocument.Parse(stream", source, StringComparison.Ordinal);
+        Assert.Contains("configuration[prefix] is null", source, StringComparison.Ordinal);
+        foreach (var lane in new[] { "A", "B", "C" })
+        {
+            Assert.Contains($"appsettings.GS2Lane{lane}.json", source, StringComparison.Ordinal);
+            Assert.True(File.Exists(Path.Combine(AppContext.BaseDirectory, $"appsettings.GS2Lane{lane}.json")));
+        }
+    }
+
+    /// <summary>精確列出所有 API endpoint 並套用唯一匿名白名單；白名單外任何 endpoint 不可匿名成功。</summary>
+    [Fact]
+    public async Task Routes_Unauthenticated_401Or403()
+    {
+        var routeEndpoints = host.Endpoints.OfType<RouteEndpoint>().ToArray();
+        var apiEndpoints = routeEndpoints
+            .Select(endpoint => (Endpoint: endpoint, Paths: ApiPaths(endpoint.RoutePattern.RawText).ToArray()))
+            .Where(item => item.Paths.Length > 0)
+            .ToArray();
+        Assert.All(apiEndpoints, item => Assert.NotNull(item.Endpoint.Metadata.GetMetadata<IHttpMethodMetadata>()));
+        var apiCalls = apiEndpoints
+            .SelectMany(item => item.Paths.SelectMany(path => item.Endpoint.Metadata
+                .GetMetadata<IHttpMethodMetadata>()!.HttpMethods.Select(method => (Path: path, Method: method))))
+            .Distinct()
+            .OrderBy(call => call.Path, StringComparer.Ordinal)
+            .ThenBy(call => call.Method, StringComparer.Ordinal)
+            .ToArray();
+        var endpoints = apiCalls
+            .Select(call => call.Path)
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+        Assert.True(endpoints.Length > 0, string.Join(Environment.NewLine, host.Endpoints.Select(endpoint =>
+            (endpoint as RouteEndpoint)?.RoutePattern.RawText ?? endpoint.DisplayName ?? endpoint.GetType().Name)));
+
+        var discoveredPublic = endpoints.Where(path =>
+            GoodShepherd2LaneComposition.AnonymousApiRoutes.ContainsKey(path)).ToArray();
+        Assert.Single(discoveredPublic);
+        Assert.Equal("/api/liff/config", Assert.Single(discoveredPublic));
+        Assert.Equal("/api/liff/config", Assert.Single(GoodShepherd2LaneComposition.AnonymousApiRoutes).Key);
+        Assert.Equal(MiddlewareApiRoutes.Select(route => route.Path).Order(StringComparer.Ordinal),
+            DiscoverMiddlewareApiRoutes());
+        var publicEndpoint = Assert.Single(host.Endpoints.OfType<RouteEndpoint>()
+            .Where(endpoint => ApiPaths(endpoint.RoutePattern.RawText).Contains("/api/liff/config", StringComparer.Ordinal)));
+        var publicMethods = Assert.IsAssignableFrom<IHttpMethodMetadata>(publicEndpoint.Metadata.GetMetadata<IHttpMethodMetadata>());
+        Assert.Equal(AnonymousMethods, publicMethods.HttpMethods);
+
+        foreach (var (path, method) in apiCalls.Where(call =>
+            !GoodShepherd2LaneComposition.AnonymousApiRoutes.TryGetValue(call.Path, out var methods) ||
+            !methods.Contains(call.Method, StringComparer.Ordinal)))
+        {
+            using var request = new HttpRequestMessage(new HttpMethod(method), path);
+            using var response = await host.SendAsync(request);
+            Assert.True(response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden,
+                $"Protected API route {method} {path} returned {(int)response.StatusCode}.");
+        }
+
+        foreach (var (path, methods) in GoodShepherd2LaneComposition.AnonymousApiRoutes)
+        {
+            Assert.Equal(AnonymousMethods, methods);
+            Assert.Contains(path, endpoints, StringComparer.Ordinal);
+        }
+
+        foreach (var (path, method) in MiddlewareApiRoutes)
+        {
+            using var request = new HttpRequestMessage(method, path);
+            using var response = await host.SendAsync(request);
+            Assert.True(response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden,
+                $"Protected API route {method} {path} returned {(int)response.StatusCode}.");
+        }
+    }
+
+    /// <summary>公開設定端點只能 GET；實際寫入動詞必須由路由方法約束拒絕。</summary>
+    [Fact]
+    public async Task Routes_PublicAnonymousConfiguration_RejectsWriteVerbs()
+    {
+        foreach (var method in new[] { HttpMethod.Post, HttpMethod.Put, HttpMethod.Delete })
+        {
+            using var request = new HttpRequestMessage(method, "/api/liff/config");
+            using var response = await host.SendAsync(request);
+            Assert.Equal(HttpStatusCode.MethodNotAllowed, response.StatusCode);
+        }
+    }
+
+    /// <summary>公開設定僅匿名 GET；不得新增寫入 verb，JSON 只含兩個非秘密部署值。</summary>
+    [Fact]
+    public async Task Routes_PublicAnonymousConfiguration_IsReadOnlyAndContainsNoPrivateData()
+    {
+        using var response = await host.GetAsync("/api/liff/config");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal(PublicConfigProperties, body.RootElement.EnumerateObject()
+            .Select(property => property.Name).Order(StringComparer.Ordinal).ToArray());
+        Assert.Equal("synthetic-liff-id", body.RootElement.GetProperty("liffId").GetString());
+        Assert.True(body.RootElement.GetProperty("isDevelopment").GetBoolean());
+        Assert.DoesNotContain("synthetic-password", body.RootElement.GetRawText(), StringComparison.Ordinal);
+        Assert.DoesNotContain(GoodShepherd2TestHost.ChurchA.ToString("D"), body.RootElement.GetRawText(), StringComparison.Ordinal);
+        Assert.DoesNotContain(GoodShepherd2TestHost.ChurchB.ToString("D"), body.RootElement.GetRawText(), StringComparison.Ordinal);
+    }
+
+    /// <summary>LIFF 身分由假官方 verifier 的 server-owned subject 推導教會；A 不得讀取 B ping，B 可讀自己的。</summary>
+    [Fact]
+    public async Task TenantIsolation_LiffIdentity_DistinctConcurrentAB()
+    {
+        var outcomes = await Task.WhenAll(
+            CheckTenantAsync("synthetic-token-a", GoodShepherd2TestHost.ChurchA, GoodShepherd2TestHost.ChurchB),
+            CheckTenantAsync("synthetic-token-b", GoodShepherd2TestHost.ChurchB, GoodShepherd2TestHost.ChurchA));
+
+        Assert.Equal(GoodShepherd2TestHost.ChurchA, outcomes[0].ActorTenant);
+        Assert.Equal(HttpStatusCode.Forbidden, outcomes[0].ForeignTenantStatus);
+        Assert.Equal(HttpStatusCode.OK, outcomes[0].OwnTenantStatus);
+        Assert.Equal(GoodShepherd2TestHost.ChurchB, outcomes[1].ActorTenant);
+        Assert.Equal(HttpStatusCode.Forbidden, outcomes[1].ForeignTenantStatus);
+        Assert.Equal(HttpStatusCode.OK, outcomes[1].OwnTenantStatus);
+    }
+
+    /// <summary>dispatcher 啟動規則將相同、相交及互為前綴衝突拒絕於任何事件處理之前。</summary>
+    [Theory]
+    [InlineData("ap=", "ap=")]
+    [InlineData("ap=", "ap=approve")]
+    [InlineData("ap=approve", "ap=")]
+    public void Dispatcher_TwoHandlersSamePrefix_FailsAtStartup(string first, string second)
+    {
+        var handlers = new IChurchMessageHandler[] { new ProbeHandler("first", [first]), new ProbeHandler("second", [second]) };
+        Assert.Throws<InvalidOperationException>(() => ChurchMessageDispatcherRules.ValidateHandlerSet(handlers));
+    }
+
+    /// <summary>相同名稱及空白前綴均 fail closed，錯誤輸入不能等到收到外部事件才被發現。</summary>
+    [Fact]
+    public void Dispatcher_InvalidDeclarations_FailClosed()
+    {
+        Assert.Throws<InvalidOperationException>(() => ChurchMessageDispatcherRules.ValidateHandlerSet(
+            [new ProbeHandler("same", []), new ProbeHandler("same", [])]));
+        Assert.Throws<InvalidOperationException>(() => ChurchMessageDispatcherRules.ValidateHandlerSet(
+            [new ProbeHandler("empty-prefix", [""])]));
+    }
+
+    /// <summary>任何 lane 宣告與 F9 保留前綴重疊時，在 Host 啟動檢查階段拒絕。</summary>
+    [Fact]
+    public void Dispatcher_F9ReservedPrefix_FailsAtStartup()
+    {
+        var handler = new ProbeHandler("approval-collision", ["ap="]);
+
+        Assert.Throws<InvalidOperationException>(() => ChurchMessageDispatcherRules.ValidateHandlerSet(
+            [handler], [GoodShepherd2LaneComposition.F9ApprovalPostbackPrefix]));
+    }
+
+    /// <summary>兩個同優先序 handler 同時匹配時 fail closed，不讓排序名稱任意選擇業務結果。</summary>
+    [Fact]
+    public async Task Dispatcher_EqualPriorityRuntimeMatch_FailsClosed()
+    {
+        var first = new ProbeHandler("first", [], priority: 1, canHandle: true);
+        var second = new ProbeHandler("second", [], priority: 1, canHandle: true);
+        var dispatcher = new ChurchMessageDispatcher([first, second], []);
+        using var document = JsonDocument.Parse("""{"webhookEventId":"synthetic-conflict","type":"message"}""");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await dispatcher.HandleAsync(new WebhookEnvelope("2012804957", document.RootElement), CancellationToken.None));
+
+        Assert.Equal(0, first.Calls);
+        Assert.Equal(0, second.Calls);
+    }
+
+    /// <summary>無 lane handler 匹配時恰好委派既有 native fallback，維持 F9 postback 處理入口。</summary>
+    [Fact]
+    public async Task Dispatcher_NoMatch_DelegatesNativeFallback()
+    {
+        var lane = new ProbeHandler("unmatched", ["admin="]);
+        var fallback = new ProbeFallback();
+        var dispatcher = new ChurchMessageDispatcher([lane], [fallback]);
+        using var document = JsonDocument.Parse("""{"webhookEventId":"synthetic-fallback","type":"postback"}""");
+
+        await dispatcher.HandleAsync(new WebhookEnvelope("2012804957", document.RootElement), CancellationToken.None);
+
+        Assert.Equal(0, lane.Calls);
+        Assert.Equal(1, fallback.Calls);
+    }
+
+    /// <summary>即使 lane CanHandle 過寬，F9 保留 ap= postback 仍固定委派原審核 fallback。</summary>
+    [Fact]
+    public async Task Dispatcher_F9ReservedPostback_BypassesBroadLaneHandler()
+    {
+        var lane = new ProbeHandler("broad", ["other="], canHandle: true);
+        var fallback = new ProbeFallback();
+        var dispatcher = new ChurchMessageDispatcher([lane], [fallback]);
+        using var document = JsonDocument.Parse("""{"webhookEventId":"synthetic-approval","type":"postback","postback":{"data":"ap=00000000000000000000000000000000&t=x&d=approve"}}""");
+
+        await dispatcher.HandleAsync(new WebhookEnvelope("2012804957", document.RootElement), CancellationToken.None);
+
+        Assert.Equal(0, lane.Calls);
+        Assert.Equal(1, fallback.Calls);
+    }
+
+    /// <summary>native wrapper 只清理由自身建立的 handler，借用的 instance 仍由原 owner 管理。</summary>
+    [Fact]
+    public async Task Dispatcher_FallbackDispose_RespectsHandlerOwnership()
+    {
+        var ownedHandler = new DisposableEnvelopeHandler();
+        var ownedFallback = new LaneWebhookEnvelopeFallbackHandler(ownedHandler, ownsHandler: true);
+        await ownedFallback.DisposeAsync();
+        ownedFallback.Dispose();
+        Assert.Equal(1, ownedHandler.DisposeCalls);
+
+        var borrowedHandler = new DisposableEnvelopeHandler();
+        var borrowedFallback = new LaneWebhookEnvelopeFallbackHandler(borrowedHandler, ownsHandler: false);
+        await borrowedFallback.DisposeAsync();
+        borrowedFallback.Dispose();
+        Assert.Equal(0, borrowedHandler.DisposeCalls);
+    }
+
+    /// <summary>沒有 lane match 與 native fallback 時不執行任何 handler，亦沒有 push/reply 接點。</summary>
+    [Fact]
+    public async Task Dispatcher_NoHandler_NoReply()
+    {
+        var lane = new ProbeHandler("unmatched", ["admin="]);
+        var dispatcher = new ChurchMessageDispatcher([lane], []);
+        using var document = JsonDocument.Parse("""{"webhookEventId":"synthetic-unmatched","type":"message"}""");
+
+        await dispatcher.HandleAsync(new WebhookEnvelope("2012804957", document.RootElement), CancellationToken.None);
+
+        Assert.Equal(0, lane.Calls);
+    }
+
+    /// <summary>未知事件由真正 bounded queue 的單事件 scope 消費；push 保持零且 queue slot／租約回到基線。</summary>
+    [Fact]
+    public async Task Dispatcher_UnknownQueuedEvent_NoReply_NoPush_ResourcesReturnToBaseline()
+    {
+        using var document = JsonDocument.Parse("""{"webhookEventId":"synthetic-unknown","type":"message","replyToken":"synthetic-reply"}""");
+        var committed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var registration = new Mock<IWebhookEventRegistration>(MockBehavior.Strict);
+        registration.Setup(item => item.CommitAsync(It.IsAny<CancellationToken>()))
+            .Returns(() => { committed.TrySetResult(); return ValueTask.CompletedTask; });
+        registration.Setup(item => item.DisposeAsync()).Returns(ValueTask.CompletedTask);
+
+        Assert.True(await host.Queue.TryEnqueueAsync(
+            new WebhookEnvelope("2012804957", document.RootElement), registration.Object, CancellationToken.None));
+        await committed.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await WaitForQueueDrainAsync(host.Meters, TimeSpan.FromSeconds(5));
+        await registration.Object.DisposeAsync();
+
+        Assert.Equal(0, host.PushCalls);
+        Assert.Equal(0, host.Meters.GetSnapshot().WebhookQueueDepth);
+        Assert.Equal(host.LeaseAcquires, host.LeaseReleases);
+    }
+
+    /// <summary>最高優先序只呼叫一次；低優先序同樣可匹配但不會平行執行或重複回覆。</summary>
+    [Fact]
+    public async Task Dispatcher_OverlappingCandidates_InvokesOnlyHighestPriority()
+    {
+        var low = new ProbeHandler("low", [], priority: 1, canHandle: true);
+        var high = new ProbeHandler("high", [], priority: 2, canHandle: true);
+        var dispatcher = new ChurchMessageDispatcher([low, high], []);
+        using var document = JsonDocument.Parse("""{"webhookEventId":"synthetic-match","type":"message"}""");
+
+        await dispatcher.HandleAsync(new WebhookEnvelope("2012804957", document.RootElement), CancellationToken.None);
+
+        Assert.Equal(0, low.Calls);
+        Assert.Equal(1, high.Calls);
+    }
+
+    /// <summary>未知 `/api/` 路徑沒有 fallback handler，真實 F6 branch 與 lane map 仍回 404。</summary>
+    [Fact]
+    public async Task Routes_Unimplemented_404()
+    {
+        using var response = await host.GetAsync("/api/gs2/unimplemented");
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    /// <summary>用 endpoint route template 展開 F6 固定分支及直接 `/api` route 的路徑清單。</summary>
+    private static IEnumerable<string> ApiPaths(string? rawText)
+    {
+        if (string.IsNullOrWhiteSpace(rawText)) yield break;
+        if (rawText.StartsWith("/api/", StringComparison.Ordinal))
+        {
+            yield return rawText;
+            yield break;
+        }
+        if (rawText.StartsWith("/health/", StringComparison.Ordinal)) yield break;
+        if (rawText.Contains("{tenantId:guid}", StringComparison.Ordinal))
+            rawText = rawText.Replace("{tenantId:guid}", GoodShepherd2TestHost.ChurchA.ToString("D"), StringComparison.Ordinal);
+        yield return "/api/liff" + rawText;
+    }
+
+    /// <summary>掃描自行維護 C# 的精確 API middleware route literal，防止新增 MapWhen API 漏列於匿名路由測試。</summary>
+    private static string[] DiscoverMiddlewareApiRoutes()
+    {
+        var webRoot = Path.GetDirectoryName(FindProgramPath())!;
+        var pattern = new Regex("Request\\.Path\\.Equals\\(\\s*\\\"(?<path>/api/[^\\\"]+)\\\"", RegexOptions.CultureInvariant);
+        return Directory.EnumerateFiles(webRoot, "*.cs", SearchOption.AllDirectories)
+            .Where(path => !path.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase) &&
+                !path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
+            .SelectMany(path => pattern.Matches(File.ReadAllText(path)).Select(match => match.Groups["path"].Value))
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    /// <summary>以兩個 request-owned bearer 確認 actor scope 並比較 own／foreign ping 回應。</summary>
+    private async Task<(Guid ActorTenant, HttpStatusCode OwnTenantStatus, HttpStatusCode ForeignTenantStatus)> CheckTenantAsync(
+        string token, Guid ownTenant, Guid foreignTenant)
+    {
+        using var identityResponse = await host.GetAsync("/api/liff/whoami", bearer: true, token);
+        Assert.Equal(HttpStatusCode.OK, identityResponse.StatusCode);
+        using var actorBody = JsonDocument.Parse(await identityResponse.Content.ReadAsStringAsync());
+        var actorTenant = actorBody.RootElement.GetProperty("tenantId").GetGuid();
+        Assert.DoesNotContain("synthetic-token", actorBody.RootElement.GetRawText(), StringComparison.Ordinal);
+        Assert.DoesNotContain(foreignTenant.ToString("D"), actorBody.RootElement.GetRawText(), StringComparison.Ordinal);
+
+        using var own = await host.GetAsync($"/api/liff/tenant/{ownTenant:D}/ping", bearer: true, token);
+        using var foreign = await host.GetAsync($"/api/liff/tenant/{foreignTenant:D}/ping", bearer: true, token);
+        Assert.True(own.StatusCode == HttpStatusCode.OK,
+            $"Own-tenant ping returned {(int)own.StatusCode}: {await own.Content.ReadAsStringAsync()}");
+        return (actorTenant, own.StatusCode, foreign.StatusCode);
+    }
+
+    /// <summary>只在本測試向上尋找方案根，不搜尋其他工作樹或可執行位置。</summary>
+    private static string FindProgramPath()
+    {
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+            if (File.Exists(Path.Combine(directory.FullName, "SpeechMessage.sln")) ||
+                File.Exists(Path.Combine(directory.FullName, "SpeechMessageProducts.sln")))
+                return Path.Combine(directory.FullName, "SpeechMessageProducts.GoodShepherd2.Web", "Program.cs");
+        throw new DirectoryNotFoundException("The GoodShepherd2 solution root was not found.");
+    }
+
+    /// <summary>只計算精確 method invocation，避免 substring 把註解或同名其他方法視為 Program 接線。</summary>
+    private static int Count(string source, string method) => Regex.Count(source,
+        $@"\.{Regex.Escape(method)}\s*\(");
+
+    /// <summary>有界觀察正式 queue meter，避免以固定長睡眠或遺棄事件 task 冒稱已排空。</summary>
+    private static async Task WaitForQueueDrainAsync(HostingMeters meters, TimeSpan timeout)
+    {
+        using var deadline = new CancellationTokenSource(timeout);
+        while (meters.GetSnapshot().WebhookQueueDepth != 0)
+        {
+            deadline.Token.ThrowIfCancellationRequested();
+            await Task.Delay(TimeSpan.FromMilliseconds(10), deadline.Token);
+        }
+    }
+
+    /// <summary>無 Webhook 呼叫時只作次數追蹤，不保存事件或租戶資料。</summary>
+    private sealed class ProbeHandler(string name, IReadOnlyCollection<string> prefixes,
+        int priority = 0, bool canHandle = false) : IChurchMessageHandler
+    {
+        /// <summary>當案固定名稱。</summary>
+        public string Name => name;
+        /// <summary>當案固定排序。</summary>
+        public int Priority => priority;
+        /// <summary>合成路由描述。</summary>
+        public IReadOnlyCollection<string> PostbackPrefixes => prefixes;
+        /// <summary>合成匹配值。</summary>
+        public int Calls { get; private set; }
+        /// <summary>回傳合成匹配值，不解析或保留事件內容。</summary>
+        public bool CanHandle(WebhookEnvelope envelope) => canHandle;
+        /// <summary>只遞增當案計數並觀察 cancellation。</summary>
+        public ValueTask HandleAsync(WebhookEnvelope envelope, CancellationToken cancellationToken)
+        { cancellationToken.ThrowIfCancellationRequested(); Calls++; return ValueTask.CompletedTask; }
+    }
+
+    /// <summary>合成 native handler 用來驗證 no-match 分支沒有副作用。</summary>
+    private sealed class ProbeFallback : ILaneWebhookEnvelopeFallbackHandler
+    {
+        /// <summary>當案呼叫數。</summary>
+        public int Calls { get; private set; }
+        /// <summary>只計數，不回覆或發送。</summary>
+        public ValueTask HandleAsync(WebhookEnvelope envelope, CancellationToken cancellationToken)
+        { cancellationToken.ThrowIfCancellationRequested(); Calls++; return ValueTask.CompletedTask; }
+    }
+
+    /// <summary>追蹤由 wrapper 擁有或借用的 synthetic envelope handler 清理次數。</summary>
+    private sealed class DisposableEnvelopeHandler : IWebhookEnvelopeHandler, IDisposable
+    {
+        /// <summary>本案例實際釋放次數。</summary>
+        public int DisposeCalls { get; private set; }
+        /// <summary>合成 handler 無工作，只觀察 cancellation。</summary>
+        public ValueTask HandleAsync(WebhookEnvelope envelope, CancellationToken cancellationToken)
+        { cancellationToken.ThrowIfCancellationRequested(); return ValueTask.CompletedTask; }
+        /// <summary>計數以證明 wrapper 依 owner 規則至多釋放一次。</summary>
+        public void Dispose() => DisposeCalls++;
+    }
+
+}
+
+/// <summary>Host lifecycle resource test runs alone in the shared F2Host collection because diagnostics owner is process-scoped.</summary>
+[Collection("F2Host")]
+public sealed class TestHostLifecycleTests
+{
+    /// <summary>每個真實 test host 停止後 Stopped token 已完成、SDK 租約回基線且動態 port 可立即重新綁定。</summary>
+    [Fact]
+    public async Task Resources_TestHostStop_ReleasesListenerAndHostedWork()
+    {
+        var owned = new GoodShepherd2TestHost();
+        await owned.InitializeAsync();
+        await owned.DisposeAsync();
+
+        Assert.True(owned.HostStopped);
+        Assert.True(owned.PortReleased);
+        Assert.Equal(owned.LeaseAcquires, owned.LeaseReleases);
+        Assert.Equal(0, owned.ActiveLeases);
+        Assert.False(Directory.Exists(owned.ContentRootPath));
+        await owned.DisposeAsync();
+    }
+
+    /// <summary>Program-backed Host 的 StartingAsync 驗證拒絕重複前綴，後續 hosted worker 不會開始。</summary>
+    [Fact]
+    public async Task Dispatcher_ConflictingHandlers_FailBeforeHostedWorkStarts()
+    {
+        var hostedWork = new ProbeHostedService();
+        var conflictingHost = new GoodShepherd2TestHost(services =>
+        {
+            services.AddSingleton<IChurchMessageHandler>(new ProbeHandler("first"));
+            services.AddSingleton<IChurchMessageHandler>(new ProbeHandler("second"));
+            services.AddSingleton<IHostedService>(hostedWork);
+        });
+
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => conflictingHost.InitializeAsync());
+
+        Assert.Contains("Church handler prefixes", ExceptionMessages(error), StringComparison.Ordinal);
+        Assert.Equal(0, hostedWork.StartCalls);
+        Assert.False(conflictingHost.HostApplicationStarted);
+        Assert.True(conflictingHost.HostStopped);
+        Assert.False(Directory.Exists(conflictingHost.ContentRootPath));
+        await conflictingHost.DisposeAsync();
+    }
+
+    /// <summary>串接啟動例外鏈供確定斷言使用，不輸出合成 request 或設定內容。</summary>
+    private static string ExceptionMessages(Exception exception) => exception.Message + " " +
+        (exception.InnerException is null ? string.Empty : ExceptionMessages(exception.InnerException));
+
+    /// <summary>標記衝突 Host 是否進入一般 hosted service 啟動階段。</summary>
+    private sealed class ProbeHostedService : IHostedService
+    {
+        /// <summary>StartAsync 呼叫次數。</summary>
+        public int StartCalls { get; private set; }
+        /// <summary>只記錄工作是否被 Host 啟動。</summary>
+        public Task StartAsync(CancellationToken cancellationToken) { StartCalls++; return Task.CompletedTask; }
+        /// <summary>沒有背景資源需要停止。</summary>
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    /// <summary>兩個實例刻意使用相同 postback prefix 以故障注入 Host startup validator。</summary>
+    private sealed class ProbeHandler(string name) : IChurchMessageHandler
+    {
+        /// <summary>固定合成識別字。</summary>
+        public string Name => name;
+        /// <summary>固定優先序。</summary>
+        public int Priority => 0;
+        /// <summary>衝突路由前綴。</summary>
+        public IReadOnlyCollection<string> PostbackPrefixes => ["apply="];
+        /// <summary>不處理任何 envelope，測試只驗證啟動。</summary>
+        public bool CanHandle(WebhookEnvelope envelope) => false;
+        /// <summary>若錯誤進入處理階段便失敗。</summary>
+        public ValueTask HandleAsync(WebhookEnvelope envelope, CancellationToken cancellationToken) =>
+            ValueTask.FromException(new InvalidOperationException("Unexpected startup conflict dispatch."));
+    }
+}

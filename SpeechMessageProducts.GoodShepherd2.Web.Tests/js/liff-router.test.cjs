@@ -425,7 +425,7 @@ const ENROLL_TOKEN = 'A'.repeat(43);
 function enrollmentHarness(t, settings = {}) {
     const win = new EventTarget();
     const status = { textContent: '', set innerHTML(_value) { assert.fail('禁止 innerHTML'); } };
-    const calls = [], history = [], navigation = [], violations = [], timers = new Set();
+    const calls = [], history = [], navigation = [], violations = [], timers = new Set(), scripts = new Set();
     let currentHash = settings.hash ?? "#token=" + ENROLL_TOKEN;
     let resolveInit, rejectInit, initialized = false, reads = 0, cancelled = 0, work;
     const initialization = new Promise((resolve, reject) => { resolveInit = resolve; rejectInit = reject; });
@@ -434,9 +434,30 @@ function enrollmentHarness(t, settings = {}) {
     const form = Object.assign(new EventTarget(), { hidden: true });
     const codeInput = { value: '', disabled: true };
     const button = { disabled: true };
-    win.document = { getElementById: key => ({
-        'enrollment-form': form, 'enrollment-code': codeInput, 'enrollment-submit': button
-    })[key] ?? status };
+    const documentHead = {
+        appendChild(script) {
+            assert.equal(script.src, '/liff/routes.js');
+            script.parentNode = documentHead;
+            scripts.add(script);
+            const routePath = path.join(path.dirname(findRouterPath()), 'routes.js');
+            const source = readFileSync(routePath, 'utf8');
+            vm.runInNewContext(source, win, { filename: routePath, timeout: 1000 });
+            queueMicrotask(() => script.onload?.());
+            return script;
+        },
+        removeChild(script) { scripts.delete(script); script.parentNode = null; }
+    };
+    win.document = {
+        head: documentHead,
+        createElement(name) {
+            assert.equal(name, 'script');
+            return { src: '', async: false, onload: null, onerror: null,
+                remove() { this.parentNode?.removeChild(this); } };
+        },
+        getElementById: key => ({
+            'enrollment-form': form, 'enrollment-code': codeInput, 'enrollment-submit': button
+        })[key] ?? status
+    };
     win.history = { replaceState(_data, _title, target) {
         if (!initialized) violations.push('history before init');
         history.push(target);
@@ -467,6 +488,11 @@ function enrollmentHarness(t, settings = {}) {
         calls.push({ url, init });
         if (url === '/api/liff/config') return { ok: true, status: 200,
             json: async () => ({ liffId: 'synthetic-liff', isDevelopment: settings.development !== false }) };
+        if (url === '/liff/apply/index.html') return {
+            status: settings.routeStatus ?? 200,
+            headers: { get: () => 'text/html; charset=utf-8' },
+            body: { async cancel() { cancelled++; } }
+        };
         if (settings.pending) return settings.pending(init);
         return { ok: settings.status === undefined || settings.status === 200, status: settings.status ?? 200,
             body: { async cancel() { cancelled++; } }, json() { assert.fail('不得消費伺服器回應中的身分或例外'); } };
@@ -477,6 +503,8 @@ function enrollmentHarness(t, settings = {}) {
         resolveInit();
         if (work) await work;
         assert.equal(timers.size, 0);
+        assert.equal(scripts.size, 0);
+        assert.equal(Object.prototype.hasOwnProperty.call(win, '__goodShepherd2RegisterRoutes'), false);
         assert.deepEqual(violations, []);
     });
     return { win, calls, history, navigation, status, timers, resolveInit, rejectInit, form, codeInput, button,

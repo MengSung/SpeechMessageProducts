@@ -1,10 +1,11 @@
 /*
 檔案整體說明
 目的與定位：好牧人 2.0 F2 的唯一 ASP.NET Core 組合根，只組裝固定產品的主機服務，不承接租戶或 LINE 事件業務。
-主要功能與流程：Main 依 DOTNET、ASPNETCORE、Production 選定環境，BuildApplication 先驗測試組織與禁止的外送設定，再由獨立註冊入口組合 Hosting、語系、ToolUtility 與共用 Webhook 管線，最後映射健康端點；F3 的單行 Channels 入口以固定路由接上共用原始本文驗簽接收器，不保留無條件成功的回呼。F6以單行Add入口註冊LIFF服務及固定分支；F4以單行入口註冊固定組織重驗與排程核心，未配置時明確拒絕且不開SQL，沒有dashboard或產品工作。F12 的單行入口僅在 Development 及明確開關啟用時註冊邀請加入，由獨立模組負責 token、租戶與交易重驗。F11由共用middleware加HTTP關聯scope及四項就緒probe；F9只在完整F3配置時接入審核postback，先排空queue與審核引擎，再由F11關閉推播。詳細授權與資源責任由該模組負責，後續工作包各自維護Add入口。
+主要功能與流程：Main 依 DOTNET、ASPNETCORE、Production 選定環境。BuildApplication 從已發佈程式目錄載入三份無秘密線別 JSON 作預設，只補既有組態未設定的鍵，環境變數、User Secrets、命令列及測試覆寫優先；再驗測試組織與禁止外送設定，組合共用 Hosting、語系、ToolUtility、Webhook 及既有 F2–F12 入口。隨後只透過 `AddLaneA/B/C` 註冊線別，Build 後只透過 `MapLaneA/B/C` 接入 endpoint。線 A dispatcher 保留原 F9 handler 為 scoped fallback，依固定優先序派送；Host 啟動時先驗描述子及前綴。F6 的 `/api/liff` 仍是既有終端分支，lane API 使用獨立前綴。程式不直接承接租戶或 LINE 事件業務。
 使用邊界與維護：啟動設定只來自受信任部署來源，不從 request 選產品或組織。F7單行入口僅在配置齊全時註冊公開PNG唯讀分支及由DI唯一擁有的store，不提供匿名上傳；分支內自行交共用diagnostics。Build 成功後 WebApplication 接管組態，Main 是唯一啟停及非同步釋放 owner；不使用會自行 Dispose 主機的 RunAsync。以單次 ApplicationStopping 登錄等待停止，先記錄真正啟動失敗，再 Stop 排空及 Dispose；清理失敗不取代原始例外，登錄與主機均完整釋放。Build 失敗時呼叫端仍擁有組態。正常取消不告警，真正失敗交共用 diagnostics，無可用診斷 owner 的清理失敗走固定 stderr，不建立任何產品 LINE client。沒有 Session、跨使用者快取或自行建立背景 task；離線主機測試不代表 VM、D365、SQL 或 LINE 實機成功。
 */
 using System.Runtime.ExceptionServices;
+using System.Text.Json;
 using SpeechMessage.Hosting.Observability;
 using SpeechMessageProducts.GoodShepherd2.Web.Health;
 using SpeechMessageProducts.GoodShepherd2.Web.Startup;
@@ -114,6 +115,7 @@ public static class Program
     public static WebApplication BuildApplication(WebApplicationBuilder builder)
     {
         ArgumentNullException.ThrowIfNull(builder);
+        AddLaneConfigurationDefaults(builder.Configuration);
         GoodShepherd2StartupGuard.Validate(builder.Configuration, builder.Environment);
         builder.Services.AddGoodShepherd2Foundation(builder.Configuration, builder.Environment, builder.Logging);
         Observability.F11AcceptanceDiagnostics.AddIfEnabled(builder);
@@ -124,6 +126,9 @@ public static class Program
         Liff.DevEnrollmentEndpoint.AddGoodShepherd2DevEnrollment(builder);
         Observability.GoodShepherd2ObservationHosting.AddGoodShepherd2Observation(builder);
         Approvals.GoodShepherd2ApprovalHosting.AddGoodShepherd2Approvals(builder);
+        Composition.GoodShepherd2LaneComposition.AddLaneA(builder);
+        LaneB.LaneBComposition.AddLaneB(builder);
+        LaneC.LaneCComposition.AddLaneC(builder);
         var app = builder.Build();
         app.UseMiddleware<CorrelationIdMiddleware>();
         app.UseExceptionHandler(error => error.Run(context =>
@@ -142,7 +147,84 @@ public static class Program
             }
         });
         app.MapHealthEndpoints();
+        Composition.GoodShepherd2LaneComposition.MapLaneA(app);
+        LaneB.LaneBComposition.MapLaneB(app);
+        LaneC.LaneCComposition.MapLaneC(app);
         return app;
+    }
+
+    /// <summary>
+    /// 從已發佈目錄載入三線 JSON，僅補入既有組態未設定的鍵；環境變數、User Secrets、命令列與測試覆寫優先。
+    /// 每個檔案以獨立唯讀 stream／JsonDocument 讀取並確定 Dispose，固定程序路徑不受 request 或目前目錄影響。
+    /// </summary>
+    /// <param name="configuration">由本次 WebApplicationBuilder 擁有的組態管理器。</param>
+    private static void AddLaneConfigurationDefaults(ConfigurationManager configuration)
+    {
+        AddLaneConfigurationDefaults(configuration, AppContext.BaseDirectory);
+    }
+
+    /// <summary>讀取指定的合成／發佈目錄供 Host 組合與離線測試使用；所有 JSON stream 均由本次呼叫 Dispose。</summary>
+    /// <param name="configuration">本 Host 唯一組態管理器，既有非 null 值優先於線別檔案。</param>
+    /// <param name="basePath">受信任的線別設定目錄；不接受 request 或租戶輸入。</param>
+    internal static void AddLaneConfigurationDefaults(ConfigurationManager configuration, string basePath)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        ArgumentException.ThrowIfNullOrWhiteSpace(basePath);
+        var lanePaths = new[]
+        {
+            Path.Combine(basePath, "appsettings.GS2LaneA.json"),
+            Path.Combine(basePath, "appsettings.GS2LaneB.json"),
+            Path.Combine(basePath, "appsettings.GS2LaneC.json")
+        };
+        foreach (var path in lanePaths)
+        {
+            using var stream = File.OpenRead(path);
+            using var document = JsonDocument.Parse(stream, new JsonDocumentOptions { MaxDepth = 32 });
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException("Lane configuration root must be a JSON object.");
+            AddLaneConfigurationDefaults(configuration, document.RootElement, string.Empty);
+        }
+    }
+
+    /// <summary>遞迴展開受信任 JSON 物件與陣列為組態 key；只補缺值，不覆蓋既有部署來源。</summary>
+    /// <param name="configuration">本 Host 唯一組態管理器。</param>
+    /// <param name="element">目前 JSON 節點，只來自發佈目錄的線別設定檔。</param>
+    /// <param name="prefix">已驗證 JSON 欄位形成的冒號路徑。</param>
+    private static void AddLaneConfigurationDefaults(ConfigurationManager configuration, JsonElement element, string prefix)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var property in element.EnumerateObject())
+            {
+                if (property.Name.Length == 0 || property.Name.Contains(':', StringComparison.Ordinal))
+                    throw new InvalidDataException("Lane configuration key is invalid.");
+                var key = string.IsNullOrEmpty(prefix) ? property.Name : $"{prefix}:{property.Name}";
+                AddLaneConfigurationDefaults(configuration, property.Value, key);
+            }
+            return;
+        }
+
+        if (element.ValueKind == JsonValueKind.Array)
+        {
+            var index = 0;
+            foreach (var item in element.EnumerateArray())
+                AddLaneConfigurationDefaults(configuration, item, string.IsNullOrEmpty(prefix)
+                    ? (index++).ToString(System.Globalization.CultureInfo.InvariantCulture)
+                    : $"{prefix}:{index++}");
+            return;
+        }
+
+        var value = element.ValueKind switch
+        {
+            JsonValueKind.String => element.GetString(),
+            JsonValueKind.Number => element.GetRawText(),
+            JsonValueKind.True or JsonValueKind.False => element.GetRawText(),
+            JsonValueKind.Null => null,
+            _ => throw new InvalidDataException("Lane configuration contains an unsupported JSON value.")
+        };
+        // IConfigurationManager index assignment broadcasts to its existing providers. Only non-secret defaults
+        // with no current effective value reach here, preserving source precedence while keeping JSON providers untouched.
+        if (value is not null && configuration[prefix] is null) configuration[prefix] = value;
     }
 
     /// <summary>Build 前沒有 DI owner 的真正失敗使用共用安全記錄器；遵守寫檔開關，不建立 LINE 傳送者或留下資源。</summary>

@@ -2,20 +2,19 @@
  * 檔案整體說明
  * 目的與定位：本檔提供 GoodShepherd2 共通層 F6 的 LIFF 純路由及首頁入口，
  * UMD 匯出供 node:test 直接驗證，瀏覽器只在 router 頁面自動啟動。
- * 主要功能與流程：首頁以固定同源 config 取得部署 LIFF ID，等待 SDK init 成功，
- * 才讀 liff.state 查詢參數並以精確鍵派送本機白名單；純 bootstrapRouter 只呼叫
- * onRoute，真正導頁由首頁提供的 callback 負責。內建 whoami 不可覆寫，F12 以
- * 顯式 enroll 本機白名單接入；首頁邀請直接在同一操作消費 fragment，不把憑證
- * 附加至導頁。獨立 enroll 頁另接受只有公開輪次的落點；SDK 完成才開放短碼輸入，從不從 URL 讀碼。
+ * 主要功能與流程：首頁以固定同源 config 取得部署 LIFF ID，載入固定 routes.js 並等待 SDK
+ * init 成功，才讀 liff.state；精確鍵只可導向自身 index.html。正式導頁前以同源無憑證 HEAD
+ * 探測確認目標是 HTML，缺頁顯示固定「尚未開放」。內建 whoami 不可覆寫，F12 enroll 仍只在
+ * Development 的明確白名單啟用；邀請頁的既有 token／短碼流程不變。
  * 信任與隔離邊界：設定與 state 都不是授權，沒有 ID 顯示尚未設定，不產生替代值。
  * 共用 helper 不保存每頁身分；F12 只在初始化後的單次操作讀取邀請及 ID Token，
  * 立即以固定本機路徑清除網址，短碼只活於單次表單提交，離頁亦清空欄位；沒有 storage、cookie 或使用者快取。
  * JavaScript 字串實體回收由引擎管理，不宣稱安全覆寫；GET 與 POST 均禁止 cookie、
  * 快取、轉址與 referrer。伺服器才負責邀請、租戶及角色授權，頁面不推斷權限。
- * 資源與失敗：每次頁面啟動唯一 scope 擁有 AbortController、離頁 listener 及
- * 最多一個進行中操作的十秒 timer。操作完成清 timer／abort listener，pagehide
- * 取消請求並執行清理；SDK init 沒有取消 API，因此只停止等待且禁止後續讀取或
- * 導頁，SDK 自身網路由官方 SDK 管理。任何失敗固定訊息，不顯示例外或設定內容。
+ * 資源與失敗：每次頁面啟動唯一 scope 擁有 AbortController、動態 script、fetch、離頁
+ * listener 及最多一個十秒 timer。操作完成移除 callback／script、清 timer／abort listener；
+ * pagehide 取消探測並執行清理。SDK init 沒有取消 API，只停止等待並禁止後續讀取或導頁。
+ * 404 顯示固定「尚未開放」，其他失敗不顯示例外、網址、回應本文或設定內容。
  * 維護與驗證：node --test 執行產品 js 契約測試；必須檢查 init 前零參數讀寫、
  * 白名單拒絕、離頁排空及 UTF-8 無 BOM、CRLF、末尾 CRLF。離線測試不代表手機驗收。
  */
@@ -35,6 +34,8 @@
     'use strict';
     const WHOAMI = '/liff/whoami.html';
     const ENROLL = '/liff/enroll.html';
+    const ROUTE_TABLE_SCRIPT = '/liff/routes.js';
+    const ROUTE_REGISTER = '__goodShepherd2RegisterRoutes';
     const OWN = Object.prototype.hasOwnProperty;
     const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -49,7 +50,7 @@
      * state 不解碼、不裁切、不補正，目標必須是已登錄的單層本機 HTML 路徑。
      * callback 及 SDK 的失敗原樣拒絕，呼叫端不得以預設路由掩蓋 init 失敗。
      */
-    async function bootstrapRouter(liff, { liffId, readState, routes = {}, onRoute }) {
+    async function bootstrapRouter(liff, { liffId, readState, routes = {}, prepareRoute, onRoute }) {
         if (typeof liffId !== 'string' || !liffId.trim() || liffId !== liffId.trim() ||
             liffId.length > 128 || typeof readState !== 'function' || typeof onRoute !== 'function') {
             throw new Error('Invalid router configuration');
@@ -61,17 +62,102 @@
             key === 'constructor' || key === 'prototype') {
             throw new Error('Unknown route');
         }
+        if (prepareRoute !== undefined) {
+            if (typeof prepareRoute !== 'function') throw new Error('Invalid route preparation');
+            await prepareRoute(key);
+        }
         let target;
         if (key === 'whoami') {
             if (OWN.call(routes, key) && routes[key] !== WHOAMI) throw new Error('Invalid route');
             target = WHOAMI;
         } else if (OWN.call(routes, key)) {
-            target = routes[key];
+            if (key === 'enroll') {
+                if (routes[key] !== ENROLL) throw new Error('Invalid route');
+                target = ENROLL;
+            } else {
+                target = `/liff/${key}/index.html`;
+                if (routes[key] !== target) throw new Error('Invalid route');
+            }
         }
-        if (typeof target !== 'string' || !/^\/liff\/[a-z][a-z0-9-]{0,63}\.html$/.test(target)) {
+        if (typeof target !== 'string' ||
+            !(target === WHOAMI || target === ENROLL || /^\/liff\/[a-z][a-z0-9-]{0,31}\/index\.html$/.test(target))) {
             throw new Error('Invalid route');
         }
         await onRoute(target);
+    }
+
+    /**
+     * 驗證同源 routes.js 的不可變純值表；瀏覽器全域只暫存一個 callback，script 完成、失敗、
+     * 逾時或離頁時均移除節點與 callback。此表不是授權資料，目標仍由鍵導出而不信任表內任意 URL。
+     */
+    function loadRouteTable(win, scope) {
+        scope.assertActive();
+        if (!win.document || !win.document.head || typeof win.document.createElement !== 'function' ||
+            OWN.call(win, ROUTE_REGISTER)) throw new Error('Route table unavailable');
+
+        return scope.waitFor(new Promise((resolve, reject) => {
+            const script = win.document.createElement('script');
+            let settled = false;
+            let candidate;
+            const cleanup = () => {
+                script.onload = null;
+                script.onerror = null;
+                if (typeof script.remove === 'function') script.remove();
+                else if (script.parentNode) script.parentNode.removeChild(script);
+                delete win[ROUTE_REGISTER];
+            };
+            const finish = (callback, value) => {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                callback(value);
+            };
+            Object.defineProperty(win, ROUTE_REGISTER, {
+                configurable: true,
+                value: routes => { candidate = routes; }
+            });
+            scope.addCleanup(() => finish(reject, new Error('Route table stopped')));
+            script.async = true;
+            script.src = ROUTE_TABLE_SCRIPT;
+            script.referrerPolicy = 'no-referrer';
+            script.onload = () => {
+                if (isValidRouteTable(candidate)) finish(resolve, candidate);
+                else finish(reject, new Error('Invalid route table'));
+            };
+            script.onerror = () => finish(reject, new Error('Route table unavailable'));
+            try { win.document.head.appendChild(script); }
+            catch (error) { finish(reject, error); }
+        }));
+    }
+
+    /** 路由表只能含有界 ASCII 功能鍵與鍵值完全相同的本機 index.html 目標。 */
+    function isValidRouteTable(routes) {
+        if (!routes || typeof routes !== 'object' || Array.isArray(routes) || !Object.isFrozen(routes)) return false;
+        const keys = Object.keys(routes);
+        if (keys.length === 0 || keys.length > 32) return false;
+        return keys.every(key => {
+            const descriptor = Object.getOwnPropertyDescriptor(routes, key);
+            return /^[a-z][a-z0-9-]{0,31}$/.test(key) && key !== 'whoami' && key !== 'enroll' &&
+                descriptor && OWN.call(descriptor, 'value') && descriptor.value === `/liff/${key}/index.html`;
+        });
+    }
+
+    /** 探測固定 index.html 只使用無憑證 HEAD，消費／取消回應後才回傳有限分類。 */
+    async function probeLiffRoute(win, scope, target) {
+        const result = await scope.waitFor((async () => {
+            const response = await win.fetch(target, {
+                method: 'HEAD', credentials: 'omit', cache: 'no-store', redirect: 'error',
+                referrerPolicy: 'no-referrer', signal: scope.signal
+            });
+            scope.assertActive();
+            const contentType = response.headers?.get('content-type') ?? '';
+            if (response.body) await response.body.cancel();
+            scope.assertActive();
+            return { status: response.status, contentType };
+        })());
+        if (result.status === 404) return 'missing';
+        if (result.status === 200 && /^text\/html(?:\s*;|$)/i.test(result.contentType)) return 'available';
+        return 'unavailable';
     }
 
     /**
@@ -173,9 +259,17 @@
             const config = await loadConfig(win, scope);
             scope.assertActive();
             if (!config) { status.textContent = '尚未設定'; scope.dispose(); return scope; }
+            const routes = Object.create(null);
+            if (config.isDevelopment) routes.enroll = ENROLL;
             await bootstrapRouter({ init: options => scope.waitFor(win.liff.init(options)) }, {
                 liffId: config.liffId,
-                routes: config.isDevelopment ? { enroll: ENROLL } : {},
+                routes,
+                async prepareRoute(key) {
+                    scope.assertActive();
+                    if (key !== 'whoami' && key !== 'enroll') {
+                        Object.assign(routes, await loadRouteTable(win, scope));
+                    }
+                },
                 readState() {
                     scope.assertActive();
                     const values = new win.URLSearchParams(win.location.search).getAll('liff.state');
@@ -187,6 +281,12 @@
                     if (target === ENROLL) {
                         await consumeEnrollment(win, scope);
                         return;
+                    }
+                    if (target !== WHOAMI) {
+                        const probe = await probeLiffRoute(win, scope, target);
+                        scope.assertActive();
+                        if (probe === 'missing') { status.textContent = '尚未開放'; return; }
+                        if (probe !== 'available') throw new Error('LIFF route unavailable');
                     }
                     win.location.replace(target);
                 }
@@ -331,5 +431,6 @@
         return scope;
     }
 
-    return Object.freeze({ bootstrapRouter, startRouterPage, startEnrollmentPage, createPageScope, requestJson, loadConfig, isGuid });
+    return Object.freeze({ bootstrapRouter, startRouterPage, startEnrollmentPage, createPageScope,
+        requestJson, loadConfig, loadRouteTable, probeLiffRoute, isGuid });
 }));
