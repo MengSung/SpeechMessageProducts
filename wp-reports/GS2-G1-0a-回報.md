@@ -1,6 +1,6 @@
 # GS2 G1-0a 回報：接線盤點與骨架
 
-更新：2026-12-03 23:35 Asia/Taipei (UTC+08:00)
+更新：2026-12-04 00:16 Asia/Taipei (UTC+08:00)
 工作包：G1-0a
 線：A
 分支：`gs2/lane-a`
@@ -30,6 +30,8 @@
 | Web Release 建置 | 通過，0 warning、0 error |
 | 全方案 Release 建置 | 通過，0 error；Build 全方案摘要 67 warnings，完整紀錄與雜湊保存在 `C:\ProgramData\SpeechMessage\evidence\gs2\G1-0a\solution-build-release.log`，SHA-256 `672CC67017F04A243514AD699455A618B2745A0C34AD8154399A129EB4FC87AB` |
 | 全方案 Release 一般測試 | 通過 32 個測試組件、11,846／11,846；排除項完全依 02 §4，電子發票使用 `EInvoice_Audit_Test` 本機合成 LocalDB。完整紀錄 SHA-256 `AB92AE1F7C4702CF38BF38B3B08578ABB260CD31D4774D9B12D7C4C9A3D8923E` |
+| rebase 後全方案 Release 建置與測試 | 建置 0 error、68 warnings；一般測試 32 組件、11,846／11,846。建置 log SHA-256 `9374BAFA6AB589E182DD265C0DD3ABC154042229E2259371E8E2443EBB4DE573`；測試 log SHA-256 `3B7C1157C3CD573E9F512A162A397317C1EBD5C364C494FC500C8FD6F3CE64D4` |
+| 90／進度頁資料驗證 | `node --test tools/RepoQuality/Tests/Test-ProgressPage.cjs` 通過 28／28；線 A JS `node --check` 通過。嘗試以瀏覽器打開工作樹 HTML 時，瀏覽器安全策略拒絕 `file:` URL，故未完成頁面目視確認；不以自動測試替代視覺驗收 |
 | GoodShepherd.Core `net462`／`net10.0` 建置 | 通過，兩目標 0 warning、0 error |
 | Core.Tests | `net48` 與 `net10.0` 各通過 413／413 |
 | Dynamics Plugins.Tests | `net48` 通過 621／621 |

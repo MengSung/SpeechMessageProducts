@@ -7,10 +7,10 @@
 window.GS2_PROGRESS = window.GS2_PROGRESS || {};
 window.GS2_PROGRESS.A = {
   lane: 'A',
-  lastUpdated: '2026-12-03T18:47:00+08:00',
+  lastUpdated: '2026-12-04T00:16:00+08:00',
   packages: {
     '開工': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
-    'G1-0a': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
+    'G1-0a': { status: '自動測試通過（實機待補）', started: '2026-12-03 19:09 Asia/Taipei (UTC+08:00)', finished: '2026-12-04 00:05 Asia/Taipei (UTC+08:00)', commit: '599449ec944080d244d1ea3b56eff660670d69cf', pending: '待部署測試站驗收 /health/ready 與 LIFF 首頁；瀏覽器 file URL 受安全策略阻擋，進度頁尚未目視確認', report: 'wp-reports/GS2-G1-0a-回報.md' },
     'G1-1': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
     'G1-2': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
     'G1-3': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
@@ -24,6 +24,7 @@ window.GS2_PROGRESS.A = {
     'G5-2': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' }
   },
   log: [
+    '2026-12-04 00:16 Asia/Taipei (UTC+08:00)｜G1-0a 程式、報告與 rebase 後全方案守門已完成；測試站及進度頁目視確認待補。',
     '2026-12-03 18:47 Asia/Taipei (UTC+08:00)｜使用者核定實作計畫 1.0；待貼 02 §13 提示詞，由線 A 開工。',
     '2026-12-03 16:25 Asia/Taipei (UTC+08:00)｜計畫草稿建立，待使用者核定後開工。'
   ]
