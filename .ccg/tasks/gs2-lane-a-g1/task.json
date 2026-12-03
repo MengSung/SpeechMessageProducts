@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "完成 G1-0a 分析與實作，再依序完成 G1-1、G1-2、G1-3、G1-5",
+  "nextAction": "G1-1 保全離線實作並驗證同步後的版本。依使用者指示等線 C 在協作表通知整合工作樹乾淨，再核對 G1-0b 與 CR-A-001 讀回後合併；U1 測試資源仍待準備",
   "createdAt": "2026-12-03T11:26:33Z",
   "branch": "gs2/lane-a"
 }

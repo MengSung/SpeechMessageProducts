@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：提供 G1-0a 及後續線別可共用的真實 Web Host 測試 fixture，走產品 `Program.BuildApplication` 完整管線。
-主要流程：每案建立獨立 Development WebApplicationBuilder、單案 temp content root、合成設定來源、127.0.0.1 動態埠，
+主要流程：每案建立獨立 Development WebApplicationBuilder、單案 temp content root、合成設定來源與可選的案內設定覆寫、127.0.0.1 動態埠，
 覆寫合成官方 LIFF token verifier、固定假時鐘、假推播 gateway、記憶體 selection 與 A/B 教會 SDK projection；產品 actor resolver
 使用單案 HttpClientHandler，所有回應合成且不連 LINE。端點由 Program/F6/lane 真實註冊並由 Kestrel 處理。
 信任與隔離：fixture 清除 builder 預設組態來源，不讀機器環境或 User Secrets。假 LIFF identity 仍經正式 verifier
@@ -12,6 +12,7 @@
 */
 using System.Net;
 using System.Net.Sockets;
+using System.Collections.Generic;
 using System.Text;
 using System.Text.Json;
 using LineMessagingProcessor.Core.Gateway;
@@ -20,6 +21,7 @@ using LineMessagingProcessor.AspNetCore.Webhooks.Queue;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -51,6 +53,7 @@ public sealed class GoodShepherd2TestHost : IAsyncLifetime, IDisposable
     private readonly string contentRoot = Path.Combine(Path.GetTempPath(), "gs2-test-host-" + Guid.NewGuid().ToString("N"));
     private readonly OwnedVerificationHandler verificationHandler = new();
     private readonly Action<IServiceCollection>? configureServices;
+    private readonly IReadOnlyDictionary<string, string?> configurationOverrides;
     private readonly HttpClient verificationClient;
     private WebApplication? application;
     private HttpClient? client;
@@ -64,13 +67,23 @@ public sealed class GoodShepherd2TestHost : IAsyncLifetime, IDisposable
     private bool applicationStarted;
 
     /// <summary>建立本 fixture 唯一的 verifier transport owner；不允許網路回退。</summary>
-    public GoodShepherd2TestHost() : this(null) { }
+    public GoodShepherd2TestHost() : this(null, null) { }
 
     /// <summary>建立可注入啟動衝突的獨立 Host，供測試證明 hosted lifecycle 驗證先於工作啟動。</summary>
     /// <param name="configureServices">只作用於此 Host 的合成服務覆寫。</param>
     internal GoodShepherd2TestHost(Action<IServiceCollection>? configureServices)
+        : this(configureServices, null) { }
+
+    /// <summary>建立可使用單案合成設定的獨立 Host；覆寫僅加入本 fixture 的 in-memory provider。</summary>
+    /// <param name="configureServices">只作用於此 Host 的合成服務覆寫。</param>
+    /// <param name="configurationOverrides">此案例專屬且已複製的合成設定值，不讀取 User Secrets 或機器環境。</param>
+    internal GoodShepherd2TestHost(Action<IServiceCollection>? configureServices,
+        IReadOnlyDictionary<string, string?>? configurationOverrides)
     {
         this.configureServices = configureServices;
+        this.configurationOverrides = configurationOverrides is null
+            ? new Dictionary<string, string?>(StringComparer.Ordinal)
+            : new Dictionary<string, string?>(configurationOverrides, StringComparer.Ordinal);
         verificationClient = new HttpClient(verificationHandler, disposeHandler: true);
     }
 
@@ -91,10 +104,12 @@ public sealed class GoodShepherd2TestHost : IAsyncLifetime, IDisposable
             });
             builder.WebHost.UseKestrel();
             builder.WebHost.UseSetting(WebHostDefaults.PreventHostingStartupKey, "true");
-            builder.Configuration.AddInMemoryCollection(Configuration());
+            builder.Configuration.AddInMemoryCollection(Configuration(configurationOverrides));
             builder.Services.AddLogging();
             builder.WebHost.UseUrls("http://127.0.0.1:0");
 
+            // 各測試 Host 自己的暫存金鑰環不會讀寫機器或其他 Host 的金鑰。
+            builder.Services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
             builder.Services.AddSingleton<TimeProvider>(new FixedTimeProvider());
             builder.Services.AddSingleton<ICurrentTenantSelectionStore, MemoryTenantSelectionStore>();
             builder.Services.AddSingleton(new LiffIdTokenVerifier(verificationClient, new ChurchClock()));
@@ -199,6 +214,10 @@ public sealed class GoodShepherd2TestHost : IAsyncLifetime, IDisposable
     public HostingMeters Meters => application?.Services.GetRequiredService<HostingMeters>() ??
         throw new InvalidOperationException("Test host is not running.");
 
+    /// <summary>本 fixture 專屬的真實 Program DI 容器；測試只解析服務，不自行處置 Host-owned 服務。</summary>
+    public IServiceProvider Services => application?.Services ??
+        throw new InvalidOperationException("Test host is not running.");
+
     /// <summary>真實 Program/F6 endpoint routing 發布的唯讀端點快照。</summary>
     public IReadOnlyCollection<Endpoint> Endpoints => application is { } app
         ? ((IEndpointRouteBuilder)app).DataSources.Concat(app.Services.GetServices<EndpointDataSource>())
@@ -225,21 +244,29 @@ public sealed class GoodShepherd2TestHost : IAsyncLifetime, IDisposable
         (client ?? throw new InvalidOperationException("Test host client is unavailable.")).SendAsync(request);
 
     /// <summary>測試用固定組態，只有公開識別與合成連線值；不包含任何可用外部憑證。</summary>
-    private static Dictionary<string, string?> Configuration() => new(StringComparer.Ordinal)
+    private static Dictionary<string, string?> Configuration(IReadOnlyDictionary<string, string?> overrides)
     {
-        ["CrmConnection:ServerUrl"] = "https://goodshepherd20.example/XRMServices/2011/Organization.svc",
-        ["CrmConnection:Username"] = "synthetic-service",
-        ["CrmConnection:Password"] = "synthetic-password",
-        ["urls"] = "http://127.0.0.1:0",
-        ["GoodShepherd2:AllowedDevelopmentOrganizations:0"] = "goodshepherd20",
-        ["ExceptionNotifications:WriteExceptionLog"] = "false",
-        ["ExceptionNotifications:SendLine"] = "false",
-        ["ConnectionStrings:Platform"] = "Server=unopened.example;Database=synthetic;Integrated Security=true;Encrypt=true",
-        ["Liff:LoginChannelId"] = "2012805181",
-        ["Liff:MessagingChannelKey"] = "2012804957",
-        ["Liff:LiffId"] = "synthetic-liff-id",
-        ["GoodShepherd2:DevEnrollment:Enabled"] = "true"
-    };
+        var values = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["CrmConnection:ServerUrl"] = "https://goodshepherd20.example/XRMServices/2011/Organization.svc",
+            ["CrmConnection:Username"] = "synthetic-service",
+            ["CrmConnection:Password"] = "synthetic-password",
+            ["urls"] = "http://127.0.0.1:0",
+            ["GoodShepherd2:AllowedDevelopmentOrganizations:0"] = "goodshepherd20",
+            ["ExceptionNotifications:WriteExceptionLog"] = "false",
+            ["ExceptionNotifications:SendLine"] = "false",
+            ["ConnectionStrings:Platform"] = "Server=unopened.example;Database=synthetic;Integrated Security=true;Encrypt=true",
+            ["Liff:LoginChannelId"] = "2012805181",
+            ["Liff:MessagingChannelKey"] = "2012804957",
+            ["Liff:LiffId"] = "synthetic-liff-id",
+            ["ThreeProducts:Line:AudioTechLogin:ChannelId"] = "2012805181",
+            ["ThreeProducts:Line:AudioTechLogin:LiffId"] = "synthetic-audio-tech-liff-id",
+            ["GoodShepherd2:Onboarding:ConsentVersion"] = "v1",
+            ["GoodShepherd2:DevEnrollment:Enabled"] = "true"
+        };
+        foreach (var entry in overrides) values[entry.Key] = entry.Value;
+        return values;
+    }
 
     /// <summary>以 SDK mock 回傳合成 joined-row，保留真實 F6 resolver 的 scope、欄位型別與租約清理路徑。</summary>
     private IDataverseConnectionManager CreateConnectionManager()

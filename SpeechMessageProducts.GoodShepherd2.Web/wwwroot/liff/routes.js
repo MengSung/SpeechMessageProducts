@@ -2,7 +2,7 @@
  * 檔案整體說明
  * 目的與定位：保存好牧人 2.0 所有規劃中 LIFF 功能的固定本機路由表，由 liff-router.js
  * 在同源以固定檔案路徑載入，不讀取網址、部署設定、使用者身分或租戶資料。
- * 主要功能與流程：輸出 01 §3.1 核定的 17 個功能鍵，每個鍵只對應自身目錄的 index.html；
+ * 主要功能與流程：輸出 01 §3.1 核定的功能鍵及規劃書 11.2 的 A0 入口，每個鍵只對應自身目錄的 index.html；
  * Node 測試以 CommonJS 取得凍結物件，瀏覽器只經單次 callback 交給當頁路由 scope。
  * 使用邊界與維護：此表僅作導覽 allowlist，不提供授權。路由器再次驗證鍵與路徑完全相符，
  * 未存在的頁面由路由器以固定訊息提示。資料是公開常數，無請求或使用者狀態、timer、listener
@@ -20,6 +20,10 @@
     'use strict';
     return Object.freeze({
         apply: '/liff/apply/index.html',
+        pricing: '/liff/pricing/index.html',
+        'trial-help': '/liff/trial-help/index.html',
+        faq: '/liff/faq/index.html',
+        contact: '/liff/contact/index.html',
         courses: '/liff/courses/index.html',
         offering: '/liff/offering/index.html',
         venue: '/liff/venue/index.html',

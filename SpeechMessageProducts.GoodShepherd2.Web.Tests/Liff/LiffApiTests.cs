@@ -58,8 +58,9 @@ public sealed class LiffApiTests
         using var config = await f.GetAsync("/api/liff/config", false);
         Assert.Equal(HttpStatusCode.OK, config.StatusCode);
         using var body = JsonDocument.Parse(await config.Content.ReadAsStringAsync());
-        Assert.Equal(2, body.RootElement.EnumerateObject().Count());
+        Assert.Equal(3, body.RootElement.EnumerateObject().Count());
         Assert.Equal("synthetic-liff", body.RootElement.GetProperty("liffId").GetString());
+        Assert.Equal("synthetic-audio-tech-liff", body.RootElement.GetProperty("applyLiffId").GetString());
         Assert.True(body.RootElement.GetProperty("isDevelopment").GetBoolean());
         Assert.Equal(0, f.Released);
     }
@@ -209,6 +210,7 @@ public sealed class LiffApiTests
                     ["ConnectionStrings:Platform"] = @"Server=(localdb)\MSSQLLocalDB;Database=GoodShepherd2Platform;Integrated Security=true;Encrypt=true",
                     ["Liff:LoginChannelId"] = configured ? "2012805181" : "", ["Liff:MessagingChannelKey"] = configured ? "2012804957" : "",
                     ["Liff:LiffId"] = "synthetic-liff",
+                    ["ThreeProducts:Line:AudioTechLogin:LiffId"] = "synthetic-audio-tech-liff",
                     ["GoodShepherd2:DevEnrollment:Enabled"] = enrollmentEnabled ? "true" : "false"
                 });
                 var row = Row(f.TenantId, "synthetic-a", "合成甲租戶");

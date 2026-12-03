@@ -21,6 +21,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
+using SpeechMessage.Tenancy;
 using SpeechMessage.Hosting.Observability;
 using SpeechMessageProducts.GoodShepherd2.Web.Composition;
 using SpeechMessageProducts.GoodShepherd2.Web.Tests.TestSupport;
@@ -34,7 +35,7 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
 {
     private static readonly string[] LaneEntries = ["AddLaneA", "AddLaneB", "AddLaneC", "MapLaneA", "MapLaneB", "MapLaneC"];
     private static readonly string[] AnonymousMethods = ["GET"];
-    private static readonly string[] PublicConfigProperties = ["isDevelopment", "liffId"];
+    private static readonly string[] PublicConfigProperties = ["applyLiffId", "isDevelopment", "liffId"];
     private static readonly (string Path, HttpMethod Method)[] MiddlewareApiRoutes =
     [
         ("/api/liff/dev/enroll", HttpMethod.Post)
@@ -59,6 +60,10 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
     public void Composition_AddLaneAOnlyOnce()
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = Environments.Development });
+        var resolver = new Mock<IWebhookChannelSecretResolver>(MockBehavior.Strict);
+        resolver.SetupGet(value => value.ConfiguredChannelIds).Returns(Array.Empty<string>());
+        resolver.Setup(value => value.ValidateConfiguration());
+        builder.Services.AddSingleton(resolver.Object);
         try
         {
             GoodShepherd2LaneComposition.AddLaneA(builder);
@@ -231,10 +236,30 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
         Assert.Equal(PublicConfigProperties, body.RootElement.EnumerateObject()
             .Select(property => property.Name).Order(StringComparer.Ordinal).ToArray());
         Assert.Equal("synthetic-liff-id", body.RootElement.GetProperty("liffId").GetString());
+        Assert.Equal("synthetic-audio-tech-liff-id", body.RootElement.GetProperty("applyLiffId").GetString());
         Assert.True(body.RootElement.GetProperty("isDevelopment").GetBoolean());
         Assert.DoesNotContain("synthetic-password", body.RootElement.GetRawText(), StringComparison.Ordinal);
+        Assert.DoesNotContain("synthetic-t00-access-token", body.RootElement.GetRawText(), StringComparison.Ordinal);
         Assert.DoesNotContain(GoodShepherd2TestHost.ChurchA.ToString("D"), body.RootElement.GetRawText(), StringComparison.Ordinal);
         Assert.DoesNotContain(GoodShepherd2TestHost.ChurchB.ToString("D"), body.RootElement.GetRawText(), StringComparison.Ordinal);
+    }
+
+    /// <summary>規劃書 A0 的四個固定資訊目的地必須由完整產品 Host 提供，且各頁返回申請入口。</summary>
+    [Theory]
+    [InlineData("pricing", "方案與費用")]
+    [InlineData("trial-help", "試用說明")]
+    [InlineData("faq", "常見問題")]
+    [InlineData("contact", "聯絡我們")]
+    public async Task Liff_A0InformationDestinations_AreAvailable(string route, string heading)
+    {
+        using var response = await host.GetAsync($"/liff/{route}/index.html");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var html = await response.Content.ReadAsStringAsync();
+        Assert.Contains(heading, html, StringComparison.Ordinal);
+        Assert.Contains("/liff/apply/index.html", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("http://", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("https://", html, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>LIFF 身分由假官方 verifier 的 server-owned subject 推導教會；A 不得讀取 B ping，B 可讀自己的。</summary>

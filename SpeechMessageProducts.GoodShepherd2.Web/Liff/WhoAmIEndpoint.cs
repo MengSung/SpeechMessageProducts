@@ -15,9 +15,14 @@ internal static class WhoAmIEndpoint
     /// <param name="endpoints">本分支唯一routing owner。</param>
     internal static void MapEndpoints(IEndpointRouteBuilder endpoints)
     {
-        endpoints.MapGet("/config", (LiffOptions options, IWebHostEnvironment environment) =>
+        endpoints.MapGet("/config", (LiffOptions options, IWebHostEnvironment environment, IConfiguration configuration) =>
             environment.IsDevelopment()
-                ? Results.Json(new { liffId = options.LiffId, isDevelopment = true })
+                ? Results.Json(new
+                {
+                    liffId = options.LiffId,
+                    applyLiffId = configuration["ThreeProducts:Line:AudioTechLogin:LiffId"] ?? "",
+                    isDevelopment = true
+                })
                 : Results.NotFound());
         endpoints.MapGet("/whoami", (HttpContext context, GoodShepherd2LiffActorResolver resolver) =>
         {

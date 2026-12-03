@@ -26,6 +26,15 @@ const WHOAMI_PAGE = '/liff/whoami.html';
 const ENROLL_PAGE = '/liff/enroll.html';
 const TEST_OPTIONS = { timeout: 2000 };
 
+test('routes_includeAllA0DestinationsAsFixedLocalPages', () => {
+    const routesPath = path.join(path.dirname(findRouterPath()), 'routes.js');
+    const routes = require(routesPath);
+
+    for (const key of ['apply', 'pricing', 'trial-help', 'faq', 'contact']) {
+        assert.equal(routes[key], `/liff/${key}/index.html`);
+    }
+});
+
 /**
  * 從正式測試目錄向上定位同工作樹的方案，只組合預定產品檔路徑。
  * 不載入其他工作樹、不搜尋替代實作；缺少方案或產品檔都應保留可診斷紅燈。

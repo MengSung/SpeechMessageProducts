@@ -1,0 +1,95 @@
+<!doctype html>
+<!--
+檔案整體說明
+目的與定位：提供音訊科技 OA 的好牧人開通申請 LIFF 表單，對應規劃書 10.1 與 G1-1。
+主要功能與流程：頁面載入固定前端程式；表單收集 4.6.1 欄位、CR-A-001 提案的地址／預估會友數與個資同意，交由伺服器驗證 AudioTech Login Channel ID Token、簽發 correlation ID、判斷未結案案件及原子建立申請。
+使用邊界與維護：瀏覽器欄位不是身分或教會授權來源；申請人 LINE userId 只由伺服器驗證的 ID Token sub 決定。此頁不保存 token、聯絡資料或案件內容至 localStorage/cookie，不接受租戶網址參數；依同一頁籤 sessionStorage 暫存非授權 correlation ID 供重送，伺服器仍須驗證其案件關聯。
+資源與失敗：前端程式每次啟動擁有一個 LIFF script、AbortController、頁面離開 listener 與有界請求 timer；離頁或流程結束時確定移除 listener、清除 timer、取消請求並清空表單狀態。HTTP 錯誤僅顯示固定訊息，不輸出回應本文或例外。
+驗證方式：Web.Tests 以 Program.BuildApplication/Kestrel 驗證同一 API 契約與匿名拒絕，Node 測試驗證欄位、ID Token header、重送及清理。離線測試不代表 LINE、D365 或手機實機完成。
+-->
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="referrer" content="no-referrer">
+    <title>好牧人開通申請</title>
+    <style>
+        :root { color-scheme: light; font-family: "Noto Sans TC", "Microsoft JhengHei", sans-serif; background: #f5f7f6; color: #202b27; }
+        * { box-sizing: border-box; }
+        body { margin: 0; min-height: 100vh; }
+        header { background: #175c49; color: #fff; padding: 18px 20px; }
+        header strong { display: block; font-size: 19px; font-weight: 650; }
+        header span { display: block; margin-top: 4px; color: #d9eee6; font-size: 14px; }
+        main { width: min(100% - 32px, 620px); margin: 24px auto 40px; }
+        form { display: grid; gap: 18px; }
+        fieldset { min-width: 0; margin: 0; padding: 20px 18px; border: 1px solid #d5dfdb; border-radius: 6px; background: #fff; }
+        legend { padding: 0 7px; color: #175c49; font-size: 16px; font-weight: 650; }
+        .fields { display: grid; gap: 16px; }
+        label { display: grid; gap: 7px; font-size: 14px; font-weight: 600; }
+        label small { color: #5d6a65; font-size: 12px; font-weight: 400; }
+        input, textarea { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid #9caaa4; border-radius: 4px; background: #fff; color: inherit; font: inherit; }
+        textarea { min-height: 92px; resize: vertical; }
+        input:focus, textarea:focus { outline: 3px solid #a7d7c5; outline-offset: 1px; border-color: #175c49; }
+        .consent { display: grid; grid-template-columns: 22px 1fr; align-items: start; gap: 10px; line-height: 1.55; font-size: 14px; font-weight: 400; }
+        .consent input { width: 20px; min-height: 20px; margin: 1px 0 0; accent-color: #175c49; }
+        button { min-height: 48px; border: 0; border-radius: 5px; background: #175c49; color: #fff; font: inherit; font-weight: 650; cursor: pointer; }
+        button:disabled { background: #87958f; cursor: wait; }
+        #status { min-height: 24px; margin: 0; color: #35443e; font-size: 14px; line-height: 1.55; }
+        #status[data-kind="error"] { color: #9c2f27; }
+        #status[data-kind="success"] { color: #126044; }
+        @media (max-width: 420px) { main { width: min(100% - 24px, 620px); margin-top: 16px; } fieldset { padding: 17px 14px; } }
+    </style>
+</head>
+<body>
+    <header>
+        <strong>好牧人</strong>
+        <span>教會開通申請</span>
+    </header>
+    <main>
+        <form id="application-form" novalidate>
+            <fieldset>
+                <legend>教會資料</legend>
+                <div class="fields">
+                    <label>教會名稱
+                        <input name="organizationName" type="text" maxlength="100" autocomplete="organization" required>
+                    </label>
+                    <label>教會地址
+                        <textarea name="organizationAddress" maxlength="500" autocomplete="street-address" required></textarea>
+                    </label>
+                    <label>預估會友數
+                        <input name="estimatedMemberCount" type="number" inputmode="numeric" min="1" max="1000000" step="1" required>
+                    </label>
+                    <label>統一編號
+                        <small>沒有統一編號時可留空，請改填立案字號。</small>
+                        <input name="taxId" type="text" inputmode="numeric" maxlength="8" autocomplete="off">
+                    </label>
+                    <label>立案字號
+                        <input name="registrationNumber" type="text" maxlength="50" autocomplete="off">
+                    </label>
+                </div>
+            </fieldset>
+            <fieldset>
+                <legend>聯絡人</legend>
+                <div class="fields">
+                    <label>姓名
+                        <input name="contactName" type="text" maxlength="100" autocomplete="name" required>
+                    </label>
+                    <label>手機
+                        <input name="contactPhone" type="tel" maxlength="20" autocomplete="tel" required>
+                    </label>
+                    <label>電子郵件
+                        <input name="contactEmail" type="email" maxlength="100" autocomplete="email">
+                    </label>
+                </div>
+            </fieldset>
+            <label class="consent">
+                <input name="consentAccepted" type="checkbox" required>
+                <span>我已閱讀並同意個人資料蒐集與使用告知，包含教會地址及預估會友數。</span>
+            </label>
+            <button id="submit-application" type="submit">送出申請</button>
+            <p id="status" role="status" aria-live="polite"></p>
+        </form>
+    </main>
+    <script src="/liff/apply/apply.js" defer></script>
+</body>
+</html>

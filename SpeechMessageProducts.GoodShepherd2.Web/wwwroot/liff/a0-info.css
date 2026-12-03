@@ -1,0 +1,39 @@
+/*
+檔案整體說明
+目的與定位：為好牧人 2.0 音訊科技 OA 的 A0 申請者資訊頁提供專用樣式，供 pricing、trial-help、faq 與 contact 靜態頁共用。
+主要功能與流程：以有限寬度版面呈現同源資訊內容、摘要與展開區塊，提供可鍵盤辨識的焦點樣式，並在窄螢幕改為單欄按鈕排列；不載入外部字型、圖片、腳本或資料。
+使用邊界與不變條件：此檔只負責展示層樣式，不產生或保存使用者、會友、教會、申請、價格決策或聯絡個資，不修改 LIFF 路由與表單行為。
+維護與驗證：樣式無法載入時由各頁 HTML 的語意結構與文字內容維持可讀；以 A0 LIFF 頁面 Kestrel 測試及窄螢幕／鍵盤焦點目視確認驗證，不代表 LINE 遠端宮格已建立。
+*/
+:root {
+    color-scheme: light;
+    font-family: "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+    color: #172b3a;
+    background: #eef4f8;
+}
+
+* { box-sizing: border-box; }
+body { min-height: 100vh; margin: 0; }
+header { padding: 18px max(20px, calc((100% - 720px) / 2)); color: #fff; background: #2f6ea6; }
+header strong { font-size: 19px; font-weight: 700; }
+main { width: min(100% - 32px, 680px); margin: 24px auto 40px; }
+.content { padding: 24px; border: 1px solid #d4e0e8; border-radius: 6px; background: #fff; }
+.eyebrow { margin: 0 0 8px; color: #476479; font-size: 13px; }
+h1 { margin: 0 0 20px; font-size: 24px; line-height: 1.35; }
+h2 { margin: 22px 0 8px; font-size: 16px; }
+p, li { color: #394f5e; font-size: 15px; line-height: 1.75; }
+p { margin: 0 0 14px; }
+ul { margin: 8px 0 0; padding-left: 22px; }
+details { padding: 14px 0; border-top: 1px solid #dce5eb; }
+summary { color: #173e5b; font-weight: 650; cursor: pointer; }
+details p { margin: 9px 0 0; }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
+.actions a { display: inline-flex; min-height: 44px; align-items: center; justify-content: center; padding: 0 16px; border: 1px solid #2f6ea6; border-radius: 4px; color: #245d8e; font-size: 14px; font-weight: 650; text-decoration: none; }
+.actions a.primary { color: #fff; background: #2f6ea6; }
+.actions a:focus-visible, summary:focus-visible { outline: 3px solid #79b4df; outline-offset: 2px; }
+@media (max-width: 480px) {
+    main { width: min(100% - 24px, 680px); margin-top: 16px; }
+    .content { padding: 20px 16px; }
+    .actions { display: grid; }
+    .actions a { width: 100%; }
+}

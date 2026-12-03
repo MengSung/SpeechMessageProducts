@@ -1,0 +1,43 @@
+<!doctype html>
+<!--
+檔案整體說明
+目的與定位：提供規劃書 11.2 的 A0「常見問題」固定 LIFF 目的頁，回覆開通申請流程中的基本問題。
+主要功能與流程：以靜態問答說明申請資料、審核前不能啟用及同一教會已有未結案案件時的處理方式，並提供回到申請表的固定同源連結。
+使用邊界與維護：本頁不查詢申請狀態，不讀 query、LIFF identity、租戶、表單或儲存；回答不得推斷個案審核結果或提供他人案件資料。
+資源與失敗處理：純靜態 HTML/CSS，沒有 fetch、script、timer、listener、儲存或背景工作。由 ASP.NET 靜態檔案 middleware 唯讀提供。
+驗證方式：真實 Program/Kestrel 測試檢查 200、標題及同源申請連結；離線測試不代表個案狀態查詢或手機實機驗收。
+-->
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>常見問題｜好牧人</title>
+    <link rel="stylesheet" href="/liff/a0-info.css">
+</head>
+<body>
+    <header><strong>好牧人</strong></header>
+    <main>
+        <section class="content" aria-labelledby="page-title">
+            <p class="eyebrow">音訊科技 OA</p>
+            <h1 id="page-title">常見問題</h1>
+            <details>
+                <summary>申請時需要準備什麼？</summary>
+                <p>請提供教會名稱、地址、統編或立案字號、聯絡人資料與預估會友數，並勾選個資同意。</p>
+            </details>
+            <details>
+                <summary>送出申請後可以立即使用嗎？</summary>
+                <p>送出後須由營運人員核驗資格並完成審核，核准後才會進入啟用流程。</p>
+            </details>
+            <details>
+                <summary>已有申請中的案件怎麼辦？</summary>
+                <p>系統會提示案件編號末四碼；請聯絡營運人員協助處理，不需另建重複申請。</p>
+            </details>
+            <div class="actions">
+                <a class="primary" href="/liff/apply/index.html">前往申請</a>
+                <a href="/liff/contact/index.html">聯絡我們</a>
+            </div>
+        </section>
+    </main>
+</body>
+</html>

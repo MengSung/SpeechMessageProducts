@@ -1,0 +1,33 @@
+<!doctype html>
+<!--
+檔案整體說明
+目的與定位：提供規劃書 11.2 的 A0「方案與費用」固定 LIFF 目的頁，供已開啟好牧人資訊流程的申請者閱讀。
+主要功能與流程：以靜態繁體中文說明方案與費用須在審核後、啟用前確認，提供回到申請表的固定同源連結。金額與方案代碼尚待 D4 核定，本頁不顯示價格或承諾方案。
+使用邊界與維護：本頁公開、不承載登入或授權，不讀 query、LIFF identity、租戶、表單或儲存資料；只可提供一般申請資訊，不得放入個案費用或個資。
+資源與失敗處理：純靜態 HTML/CSS，沒有 fetch、script、timer、listener、儲存或背景工作。資源由 ASP.NET 靜態檔案 middleware 唯讀提供，失敗由瀏覽器一般 HTTP 狀態處理。
+驗證方式：真實 Program/Kestrel 測試檢查 200、標題及同源申請連結；離線測試不代表 D4 價格已核定或手機實機驗收。
+-->
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>方案與費用｜好牧人</title>
+    <link rel="stylesheet" href="/liff/a0-info.css">
+</head>
+<body>
+    <header><strong>好牧人</strong></header>
+    <main>
+        <section class="content" aria-labelledby="page-title">
+            <p class="eyebrow">音訊科技 OA</p>
+            <h1 id="page-title">方案與費用</h1>
+            <p>方案與費用會依核准的服務範圍提供。完成申請並經營運審核後，您可在啟用前確認適用方案與費用。</p>
+            <p>送出申請不會建立付款或扣款。請先完成資料與個資同意，再等待營運人員聯絡。</p>
+            <div class="actions">
+                <a class="primary" href="/liff/apply/index.html">前往申請</a>
+                <a href="/liff/">返回資訊首頁</a>
+            </div>
+        </section>
+    </main>
+</body>
+</html>

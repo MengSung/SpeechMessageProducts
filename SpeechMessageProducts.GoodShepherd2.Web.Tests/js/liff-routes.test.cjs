@@ -2,7 +2,7 @@
  * 檔案整體說明
  * 目的與定位：保護好牧人 2.0 LIFF 路由表及 liff-router.js 對固定 index.html 目標的契約。
  * 主要流程：從同一工作樹載入真實產品 routes.js 與 UMD router，使用合成 LIFF init、state
- * reader 及 route callback 驗證所有 17 個鍵的固定對應、初始化順序、目標鍵一致與惡意路徑拒絕。
+ * reader 及 route callback 驗證所有固定鍵的對應、初始化順序、目標鍵一致與惡意路徑拒絕。
  * 使用邊界與清理：不建立瀏覽器、HTTP client、外部連線或共享身分；測試輸入皆為合成值，
  * callback 只記錄當案結果。每案 Promise 有界完成；本測試只證明離線路由契約，不代表手機實機。
  * 維護與驗證：以 node --test 執行，缺少任一產品檔必須失敗，不得內嵌替代實作；UTF-8 無 BOM、
@@ -30,6 +30,10 @@ const routerPath = path.join(workspaceRoot, 'SpeechMessageProducts.GoodShepherd2
     'wwwroot', 'liff', 'liff-router.js');
 const expectedRoutes = Object.freeze({
     apply: '/liff/apply/index.html',
+    pricing: '/liff/pricing/index.html',
+    'trial-help': '/liff/trial-help/index.html',
+    faq: '/liff/faq/index.html',
+    contact: '/liff/contact/index.html',
     courses: '/liff/courses/index.html',
     offering: '/liff/offering/index.html',
     venue: '/liff/venue/index.html',
