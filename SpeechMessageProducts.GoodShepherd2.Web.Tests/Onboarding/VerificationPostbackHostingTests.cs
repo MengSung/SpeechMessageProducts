@@ -4,6 +4,7 @@
  * 主要功能與流程：以真實 HTTP Receiver、LINE 簽章、queue 與 dispatcher 送件，注入單案合成 Contact、去重、名單、案件與 LINE 回覆傳輸；斷言事件 ID 與明確核驗目標一起保存，並用回覆新卡片的簽章按鈕取消。
  * 使用邊界與維護：固定平台帳戶及頻道由 Host 設定提供，簽章金鑰在測試內即時產生。錯頻道、變造動作、撤權、舊卡及重送全部驗證寫入次數。注入停用、取消測試旗標或換成不同 ID 的平台帳戶，須在查詢 Contact 前拒絕。
  * 資源與驗證：SDK 租約透過合成計數核對歸還；事件 scope 與 127.0.0.1 Host 皆確定處置。測試不連 LINE 或 D365。
+ * 租約故障案例：從 Host 的事件 scope 借用正式核驗處理器，注入同步查詢逾時、呼叫端取消及歸還失敗。核對原例外、淘汰與歸還順序，並確認讀取失敗或歸還失敗都不交付營運身分。
  * 最終決定案例：合成 SDK 讀回 F9 的正式識別、發行結構與條件更新，真 F9 和產品處理器共用此 Host。竄改憑證、核驗未完整、撤權與重送各驗寫入界線，並核對帳戶配發替身只接收原案。推播亦以單案替身驗收件人。
  */
 using System.Collections.Concurrent;
@@ -191,6 +192,89 @@ public sealed class VerificationPostbackHostingTests
         Assert.True(host.PortReleased);
         Assert.Equal(0, queue.GetSnapshot().Workers);
         Assert.Throws<ObjectDisposedException>(() => signer.Sign(action));
+    }
+
+    /// <summary>注入讀取及清理故障，核對原錯誤或取消不被蓋掉，且租約未成功歸還時不繼續驗權。</summary>
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task VerificationPostback_ContactLease_PreservesThePrimaryFailure(bool timeout, bool cancelled)
+    {
+        Guid platform = Guid.NewGuid();
+        using var cancellation = new CancellationTokenSource();
+        var primary = new TimeoutException("Synthetic verification lookup timeout.");
+        var release = new IOException("Synthetic verification lease release failure.");
+        var cleanup = new List<string>();
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(s => s.Retrieve("account", platform, It.IsAny<ColumnSet>())).Returns(() =>
+        {
+            if (timeout) throw primary;
+            if (cancelled)
+            {
+                cancellation.Cancel();
+                cancellation.Token.ThrowIfCancellationRequested();
+            }
+            return new Entity("account", platform)
+            {
+                ["statecode"] = new OptionSetValue(0),
+                ["new_istenant"] = new OptionSetValue(100000001),
+                ["new_istesttenant"] = new OptionSetValue(100000001)
+            };
+        });
+        sdk.Setup(s => s.RetrieveMultiple(It.IsAny<QueryBase>())).Returns(new EntityCollection(
+        [
+            new Entity("contact", Guid.NewGuid())
+            {
+                ["statecode"] = new OptionSetValue(0),
+                ["parentcustomerid"] = new EntityReference("account", platform),
+                ["new_lineid"] = OperatorLineId
+            }
+        ]));
+        var lease = new Mock<IClientLease>(MockBehavior.Strict);
+        lease.SetupGet(l => l.Service).Returns(sdk.Object);
+        lease.Setup(l => l.MarkFaulted()).Callback(() => cleanup.Add("fault"))
+            .Throws(new IOException("Synthetic verification lease fault failure."));
+        lease.Setup(l => l.Dispose()).Callback(() => cleanup.Add("release")).Throws(release);
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        manager.Setup(m => m.Acquire(cancellation.Token)).Returns(lease.Object);
+        var store = new Mock<IReviewStore>(MockBehavior.Strict);
+        var roster = new Mock<IReviewOperatorRoster>(MockBehavior.Strict);
+        await using var host = new GoodShepherd2TestHost(services =>
+        {
+            services.AddSingleton(manager.Object);
+            services.AddSingleton(store.Object);
+            services.AddSingleton(roster.Object);
+        }, new Dictionary<string, string?>
+        {
+            ["ThreeProducts:Line:T00:ChannelId"] = T00,
+            ["ThreeProducts:Line:T00:ChannelSecret"] = ChannelSecret,
+            ["ThreeProducts:Line:T00:ChannelAccessToken"] = "synthetic-verification-access",
+            [VerificationHosting.PlatformAccountKey] = platform.ToString("D"),
+            [VerificationHosting.SigningKey] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+        });
+        await host.InitializeAsync();
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            var handler = Assert.Single(scope.ServiceProvider.GetServices<IChurchMessageHandler>().OfType<VerificationPostbackHandler>());
+            var signer = host.Services.GetRequiredService<VerificationPostbackSigner>();
+            string data = signer.Sign(new SignedVerificationAction(Guid.NewGuid(), 2, VerificationItem.IdentityAndName, true, 0));
+            var envelope = CreateEnvelope(T00, "verification-lease-fault", data);
+
+            var observed = await Record.ExceptionAsync(() => handler.HandleAsync(envelope, cancellation.Token).AsTask());
+
+            if (cancelled)
+                Assert.Equal(cancellation.Token, Assert.IsType<OperationCanceledException>(observed).CancellationToken);
+            else
+                Assert.Same(timeout ? (Exception)primary : release, observed);
+        }
+        if (timeout)
+            Assert.Collection(cleanup, step => Assert.Equal("fault", step), step => Assert.Equal("release", step));
+        else
+            Assert.Equal("release", Assert.Single(cleanup));
+        manager.Verify(m => m.Acquire(cancellation.Token), Times.Once);
+        store.VerifyNoOtherCalls();
+        roster.VerifyNoOtherCalls();
     }
 
     /// <summary>

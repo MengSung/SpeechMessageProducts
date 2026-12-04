@@ -3,7 +3,7 @@
  * 目的與定位：在既有線 A Host 組合入口註冊 C-029 核驗簽章器、案件服務與 T00 處理器。
  * 主要功能與流程：驗證伺服器指定的平台帳戶與固定 T00，透過單一 DI 容器提供簽章器和無跨操作狀態的服務。核驗委派既有 F8、D365 manager 與 Webhook dispatcher。單次 LINE 回覆借用 Host 的 HTTP handler，限制逾時與回應大小，禁用 Cookie 與重新導向。
  * 使用邊界與維護：金鑰只從 Host 組態借用，未配置保持核驗功能停用。包含部分設定或錯誤格式時阻止 Host 啟用核驗。任何診斷只用固定錯誤。
- * 資源與驗證：解碼緩衝確定清除，由 Host 獨占簽章器與處理器生命週期。沒有外部背景工作。離線測試驗證核驗資料與 Host 既有組合。
+ * 資源與驗證：解碼緩衝確定清除，由 Host 獨占簽章器與處理器生命週期。處理器借用既有診斷 owner 回報次要租約清理失敗，不新建通知 worker。離線測試驗證核驗資料、租約故障及 Host 既有組合。
  */
 using System.Security.Cryptography;
 using LineMessagingProcessor.AspNetCore.Webhooks;
@@ -13,6 +13,7 @@ using SpeechMessageProducts.GoodShepherd.Core.Onboarding;
 using SpeechMessageProducts.GoodShepherd2.Web.Composition;
 using SpeechMessageProducts.GoodShepherd2.Web.Webhooks.SpeechMessageOa;
 using ToolUtilityNameSpace.Dataverse;
+using ToolUtilityNameSpace.Diagnostics;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 
@@ -57,7 +58,7 @@ internal static class VerificationHosting
             services.GetRequiredService<VerificationPostbackSigner>(), services.GetRequiredService<VerificationService>(),
             services.GetRequiredService<IReviewStore>(), services.GetRequiredService<IDataverseConnectionManager>(),
             services.GetRequiredService<IHttpClientFactory>(), services.GetRequiredService<SpeechMessageOaWebhookConfiguration>(),
-            platformAccountId, channel!));
+            services.GetRequiredService<ExceptionDiagnostics>(), platformAccountId, channel!));
     }
 
     /// <summary>只接收標準 32 位元組金鑰，作用域結束立即清除解碼緩衝。</summary>

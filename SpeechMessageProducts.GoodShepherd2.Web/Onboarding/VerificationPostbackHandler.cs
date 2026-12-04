@@ -3,7 +3,7 @@
  * 目的與定位：處理好牧人 T00 已驗證 Webhook 的資格核驗按鈕，將一次事件交給權威案件服務。
  * 主要功能與流程：驗證固定來源、伺服器簽章及資料形狀。重驗平台測試帳戶後解析唯一 Contact，傳遞 webhookEventId、建卡版本、項目版次及明確目標給案件服務重驗 F8。接著重讀仍供審核的同版案件，使用該事件的單次回覆 token 送出目前核驗卡，讓後續按鈕對應最新清單。
  * 使用邊界與維護：不接受呼叫端平台帳戶或未簽內容。事件、來源、回覆 token、卡片與租約限當次處理，不進日誌或共用快取。解析 Contact 的 SDK 租約先釋放，才進行 F8、案件寫入及回覆。
- * 資源與驗證：佇列完整等待最多八秒的單次 LINE HTTP 呼叫，並在取消時取消該 client 的請求；SDK、client 與取消註冊按依賴順序處置，不重試或另起背景工作。故障交既有佇列診斷。合成 HTTP 測試覆蓋來源、竄改、撤權、重送和實際回覆中的反向按鈕。
+ * 資源與驗證：佇列完整等待最多八秒的單次 LINE HTTP 呼叫，並在取消時取消該 client 的請求；SDK、client 與取消註冊按依賴順序處置，不重試或另起背景工作。原失敗交既有佇列診斷，次要清理失敗個別交同一 Host 診斷。測試覆蓋來源、竄改、撤權、重送、反向按鈕，以及租約淘汰與歸還的雙重故障。
  */
 using System.Text.Json;
 using Line.Messaging;
@@ -14,13 +14,14 @@ using SpeechMessageProducts.GoodShepherd.Core.Onboarding;
 using SpeechMessageProducts.GoodShepherd2.Web.Composition;
 using SpeechMessageProducts.GoodShepherd2.Web.Webhooks.SpeechMessageOa;
 using ToolUtilityNameSpace.Dataverse;
+using ToolUtilityNameSpace.Diagnostics;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 
 /// <summary>單次平台核驗操作的 Webhook 接線。</summary>
 internal sealed class VerificationPostbackHandler(VerificationPostbackSigner signer, VerificationService verification,
     IReviewStore store, IDataverseConnectionManager manager, IHttpClientFactory clients,
-    SpeechMessageOaWebhookConfiguration t00, Guid platformAccountId, string channelId) : IChurchMessageHandler
+    SpeechMessageOaWebhookConfiguration t00, ExceptionDiagnostics diagnostics, Guid platformAccountId, string channelId) : IChurchMessageHandler
 {
     /// <summary>固定處理器名稱，供路由組裝檢查。</summary>
     public string Name => "gs2-onboarding-verification";
@@ -84,10 +85,11 @@ internal sealed class VerificationPostbackHandler(VerificationPostbackSigner sig
         await reply.ConfigureAwait(false);
     }
 
-    /// <summary>同一短期租約先驗平台帳戶，才以 lookup、啟用狀態及 LINE 身分核對 Contact。</summary>
+    /// <summary>同一短期租約驗證平台及 Contact。次要清理錯誤不覆蓋原失敗，歸還單獨失敗則停止交付身分。</summary>
     private Guid ResolveContact(string userId, CancellationToken ct)
     {
-        using var lease = manager.Acquire(ct);
+        var lease = manager.Acquire(ct);
+        Exception? primary = null;
         try
         {
             if (!PlatformApprovalScopePolicy.IsActiveTestPlatform(lease.Service, platformAccountId, ct))
@@ -111,10 +113,23 @@ internal sealed class VerificationPostbackHandler(VerificationPostbackSigner sig
                 row.GetAttributeValue<EntityReference>("parentcustomerid") is { LogicalName: "account" } parent &&
                 parent.Id == platformAccountId ? row.Id : Guid.Empty;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        catch (Exception exception)
         {
-            lease.MarkFaulted();
+            primary = exception;
+            if (exception is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                try { lease.MarkFaulted(); }
+                catch (Exception cleanup) { diagnostics.Report(cleanup, "GoodShepherd2.VerificationContact.Fault"); }
+            }
             throw;
+        }
+        finally
+        {
+            try { lease.Dispose(); }
+            catch (Exception cleanup) when (primary is not null)
+            {
+                diagnostics.Report(cleanup, "GoodShepherd2.VerificationContact.Release");
+            }
         }
     }
 
