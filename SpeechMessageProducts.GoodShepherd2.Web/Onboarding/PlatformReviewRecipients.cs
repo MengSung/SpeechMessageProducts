@@ -4,7 +4,8 @@
  * 主要功能與流程：初次發卡從固定測試平台列舉有界的有效 Contact，完成身分與重複檢查才交 F8 驗權，依 LINE ID 穩定排序完整名單。發送前另以目前案件核對申請人及名單內的營運者。駁回通知只允許當案單一申請人。
  * 使用邊界與維護：識別只在當次推播驗證內使用。固定 T00 缺少有效數字頻道時不借 SDK。外教會、遺漏名單、重複列或未授權成員使整批失敗。驗證成功後仍由 F5 持有發送與稽核責任。
  * 資源與驗證：本檔借用固定組織的單次 SDK 租約，只帶正式 Contact 主鍵及必要的 LINE ID 離開讀取階段。先歸還租約再等候 F8 即時授權，
- * 避免同一操作占用兩個租約。呼叫者應在借用發送租約前完成此驗證。合成測試確認案件、教會範圍與租約釋放順序。
+ * 避免同一操作占用兩個租約。查詢失敗時保留原始錯誤或取消，次要清理錯誤交 Host 診斷。歸還單獨失敗即停止發布結果。
+ * 呼叫者應在借用發送租約前完成此驗證。合成測試確認案件、教會範圍與租約釋放順序。
  */
 using Microsoft.Xrm.Sdk;
 using Microsoft.Crm.Sdk.Messages;
@@ -12,6 +13,7 @@ using Microsoft.Xrm.Sdk.Query;
 using LineMessagingProcessor.AspNetCore.Webhooks;
 using SpeechMessageProducts.GoodShepherd.Core.Onboarding;
 using ToolUtilityNameSpace.Dataverse;
+using ToolUtilityNameSpace.Diagnostics;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 
@@ -28,7 +30,7 @@ internal enum PlatformRecipientRule
 
 /// <summary>檢查同一平台案件的全部收件人，每個人只能是該案申請人或有效的營運審核者。</summary>
 internal sealed class PlatformReviewRecipients(Guid platformAccountId, string platformChannelId,
-    IDataverseConnectionManager manager, Guid? organizationId = null)
+    IDataverseConnectionManager manager, ExceptionDiagnostics diagnostics, Guid? organizationId = null)
 {
     private const string CaseEntity = "new_tenantapplication";
     private const int MaxRecipients = 64;
@@ -182,10 +184,11 @@ internal sealed class PlatformReviewRecipients(Guid platformAccountId, string pl
         return true;
     }
 
-    /// <summary>在純同步的讀取階段持有唯一 SDK 租約。真正故障淘汰租約，呼叫端取消保留原取消結果。</summary>
+    /// <summary>在同步讀取階段持有唯一 SDK 租約。先要求淘汰故障連線，再嘗試歸還。次要清理故障交共用告警，保留原始查詢結果或取消。</summary>
     private T ReadWithLease<T>(Func<IOrganizationService, T> read, CancellationToken ct)
     {
-        using var lease = manager.Acquire(ct);
+        var lease = manager.Acquire(ct);
+        Exception? primary = null;
         try
         {
             var service = lease.Service;
@@ -198,10 +201,23 @@ internal sealed class PlatformReviewRecipients(Guid platformAccountId, string pl
             }
             return read(service);
         }
-        catch (Exception exception) when (exception is not OperationCanceledException || !ct.IsCancellationRequested)
+        catch (Exception exception)
         {
-            lease.MarkFaulted();
+            primary = exception;
+            if (exception is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                try { lease.MarkFaulted(); }
+                catch (Exception cleanup) { diagnostics.Report(cleanup, "GoodShepherd2.PlatformRecipients.Fault"); }
+            }
             throw;
+        }
+        finally
+        {
+            try { lease.Dispose(); }
+            catch (Exception cleanup) when (primary is not null)
+            {
+                diagnostics.Report(cleanup, "GoodShepherd2.PlatformRecipients.Release");
+            }
         }
     }
 

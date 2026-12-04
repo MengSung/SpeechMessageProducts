@@ -2,7 +2,7 @@
  * 檔案整體說明
  * 目的與定位：供既有 F5 編排器查證好牧人平台案件、選用固定 T00 憑證並保存原子發送紀錄。
  * 主要流程：Host 固定組織、平台帳戶及 T00。先查啟用測試帳戶，再依業務事件規則查案件與整批收件人。
- * 各資料操作自行借還短期 SDK 租約。F8 授權與 HTTP 期間不持有前一階段的 SDK 租約。
+ * 各資料操作自行借還短期 SDK 租約，並共用 Host 的清理故障診斷。F8 授權與 HTTP 期間不持有前一階段的 SDK 租約。
  * 信任與隔離：平台品牌及憑證由 Host 提供，案件提示、品牌提示與呼叫端收件名單不能作為授權。
  * 資源與驗證：本物件限單次操作，借用 Host 的組態、manager 與診斷，不保存憑證、名單或背景工作。
  * F5 以原事件識別及資料庫版本確認結果，傳輸未明時依既有對帳規則。合成測試涵蓋拒絕、原子紀錄與資源釋放。
@@ -24,7 +24,8 @@ internal sealed class PlatformPushDependencies(Guid organizationId, IDataverseCo
     Guid platformAccountId, SpeechMessageOaWebhookConfiguration? t00, IReviewOperatorRoster? roster,
     ExceptionDiagnostics diagnostics, PlatformRecipientRule recipientRule) : IRecipientMembership, ILineCredentialExecutor, ISendRecordStore
 {
-    private readonly PlatformReviewRecipients recipients = new(platformAccountId, t00?.ChannelId ?? "", manager, organizationId);
+    private readonly PlatformReviewRecipients recipients = new(platformAccountId, t00?.ChannelId ?? "", manager, diagnostics,
+        organizationId);
 
     /// <summary>只對有效平台案件範圍回傳固定 SpeechMessage 品牌，並即時查證測試旗標。</summary>
     public Task<TenantPushFacts?> ReadTenantAsync(PushScope scope, CancellationToken cancellationToken) =>

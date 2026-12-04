@@ -3,7 +3,7 @@
  * 目的與定位：驗證 F5 平台開通案件的整批收件人邊界，保護申請人、平台運營及教會資料隔離。
  * 主要功能與流程：以獨立合成 SDK 回傳目前案件與 Contact，受控 F8 替身僅允許指定的營運 Contact。
  * 使用邊界與維護：資料、取消來源與租約替身皆屬單次案例。案例完整等待驗證並確認 SDK 租約先歸還，F8 才能借用下一個連線。
- * 失敗與驗證：注入無效平台或 T00 設定、外教會 Contact、其他案件、F8 拒絕、SDK 逾時及歸還租約時取消。初次發卡另驗完整且有界的候選、重複身分，以及 F8 允許後的穩定排序。
+ * 失敗與驗證：注入無效平台或 T00 設定、外教會 Contact、其他案件、F8 拒絕、SDK 逾時及歸還租約時取消。多重故障須保留原始逾時或原取消權杖，只有歸還失敗時停止驗權。診斷輸出關閉並由測試結束時排空。初次發卡另驗完整且有界的候選、重複身分，以及 F8 允許後的穩定排序。
  */
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
@@ -11,16 +11,29 @@ using Moq;
 using SpeechMessageProducts.GoodShepherd.Core.Onboarding;
 using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 using ToolUtilityNameSpace.Dataverse;
+using ToolUtilityNameSpace.Diagnostics;
 using Xunit;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Onboarding;
 
 /// <summary>保護固定 T00 開通通知只能發給案件申請人或營運審核者。</summary>
-public sealed class PlatformReviewRecipientsTests
+public sealed class PlatformReviewRecipientsTests : IAsyncLifetime, IAsyncDisposable
 {
     private const string Channel = "1234";
     private const string Applicant = "U00000000000000000000000000000000";
     private const string Operator = "U11111111111111111111111111111111";
+    private readonly ExceptionDiagnostics diagnostics = new(
+        Path.Combine(Path.GetTempPath(), "gs2-platform-recipients-" + Guid.NewGuid().ToString("N")),
+        outputOptions: new(false, false));
+
+    /// <summary>案例的診斷 owner 已建立，測試不啟動日誌或 LINE 輸出。</summary>
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    /// <summary>每個案例等待自己的診斷資源完整釋放，沒有跨案例共享狀態。</summary>
+    public ValueTask DisposeAsync() => diagnostics.DisposeAsync();
+
+    /// <summary>xUnit 在案例結束時等候同一條診斷清理路徑。</summary>
+    Task IAsyncLifetime.DisposeAsync() => DisposeAsync().AsTask();
 
     /// <summary>權威案件申請人和 F8 營運人可同批通過，權限撤銷則整批拒絕。</summary>
     [Theory]
@@ -28,7 +41,7 @@ public sealed class PlatformReviewRecipientsTests
     [InlineData(false)]
     public async Task PlatformRecipient_OnlyRosterOrCaseApplicant(bool rosterAllows)
     {
-        var fixture = new Fixture(rosterAllows: rosterAllows);
+        var fixture = new Fixture(diagnostics, rosterAllows: rosterAllows);
         bool allowed = await fixture.VerifyAsync(fixture.Platform, fixture.CaseId, [Applicant, Operator]);
 
         Assert.Equal(rosterAllows, allowed);
@@ -40,7 +53,7 @@ public sealed class PlatformReviewRecipientsTests
     [Fact]
     public async Task Platform_CannotTargetChurchMember()
     {
-        var fixture = new Fixture(foreignContact: true);
+        var fixture = new Fixture(diagnostics, foreignContact: true);
 
         Assert.False(await fixture.VerifyAsync(fixture.Platform, fixture.CaseId, [Applicant, Operator]));
         Assert.Empty(fixture.Roster.Invocations);
@@ -50,7 +63,7 @@ public sealed class PlatformReviewRecipientsTests
     [Fact]
     public async Task Church_CannotUsePlatformScope()
     {
-        var fixture = new Fixture();
+        var fixture = new Fixture(diagnostics);
 
         Assert.False(await fixture.VerifyAsync(Guid.NewGuid(), fixture.CaseId, [Applicant]));
         Assert.Empty(fixture.Sdk.Invocations);
@@ -63,8 +76,8 @@ public sealed class PlatformReviewRecipientsTests
     [InlineData("T00")]
     public async Task PlatformRecipient_InvalidConfiguredChannelRejectsBeforeBorrowingLease(string configuredChannel)
     {
-        var fixture = new Fixture();
-        var checks = new PlatformReviewRecipients(fixture.Platform, configuredChannel, fixture.Manager.Object);
+        var fixture = new Fixture(diagnostics);
+        var checks = new PlatformReviewRecipients(fixture.Platform, configuredChannel, fixture.Manager.Object, diagnostics);
 
         Assert.False(await checks.AreAuthorizedAsync(fixture.Roster.Object, fixture.Platform,
             configuredChannel, fixture.CaseId, [Applicant], CancellationToken.None));
@@ -79,7 +92,7 @@ public sealed class PlatformReviewRecipientsTests
     [InlineData(0, 100000001, false)]
     public async Task PlatformRecipient_IneligiblePlatformRejectsBeforeReadingApplication(int state, int testFlag, bool sameAccount)
     {
-        var fixture = new Fixture();
+        var fixture = new Fixture(diagnostics);
         fixture.SetPlatformAccount(state, testFlag, sameAccount);
 
         Assert.False(await fixture.VerifyAsync(fixture.Platform, fixture.CaseId, [Applicant]));
@@ -91,7 +104,7 @@ public sealed class PlatformReviewRecipientsTests
     [Fact]
     public async Task PlatformRecipient_DifferentApplicationIsRejected()
     {
-        var fixture = new Fixture();
+        var fixture = new Fixture(diagnostics);
 
         Assert.False(await fixture.VerifyAsync(fixture.Platform, Guid.NewGuid(), [Applicant]));
         Assert.Empty(fixture.Roster.Invocations);
@@ -101,7 +114,7 @@ public sealed class PlatformReviewRecipientsTests
     [Fact]
     public async Task PlatformRecipient_SdkTimeoutFaultsAndReleasesLease()
     {
-        var fixture = new Fixture();
+        var fixture = new Fixture(diagnostics);
         var failure = new TimeoutException("Synthetic platform case lookup timeout.");
         fixture.Sdk.Setup(x => x.RetrieveMultiple(It.IsAny<QueryExpression>())).Throws(failure);
 
@@ -112,12 +125,71 @@ public sealed class PlatformReviewRecipientsTests
         Assert.Empty(fixture.Roster.Invocations);
     }
 
+    /// <summary>查詢先失敗時，故障標記及歸還即使都拋錯，也要各嘗試一次並保留原始逾時。</summary>
+    [Fact]
+    public async Task PlatformRecipient_SecondaryLeaseFailuresPreserveTimeout()
+    {
+        var fixture = new Fixture(diagnostics);
+        var failure = new TimeoutException("Synthetic platform case lookup timeout.");
+        fixture.Sdk.Setup(x => x.RetrieveMultiple(It.IsAny<QueryExpression>())).Throws(failure);
+        var calls = new List<string>();
+        fixture.Lease.Setup(x => x.MarkFaulted()).Callback(() =>
+        {
+            calls.Add("fault");
+            throw new InvalidOperationException("Synthetic platform lease eviction failure.");
+        });
+        fixture.Lease.Setup(x => x.Dispose()).Callback(() =>
+        {
+            calls.Add("release");
+            throw new InvalidOperationException("Synthetic platform lease release failure.");
+        });
+
+        Assert.Same(failure, await Assert.ThrowsAsync<TimeoutException>(() =>
+            fixture.VerifyAsync(fixture.Platform, fixture.CaseId, [Applicant, Operator])));
+        Assert.Collection(calls, call => Assert.Equal("fault", call), call => Assert.Equal("release", call));
+        Assert.Empty(fixture.Roster.Invocations);
+    }
+
+    /// <summary>已確認呼叫端取消時仍歸還租約，清理故障不得覆蓋原取消權杖或造成 F8 查核。</summary>
+    [Fact]
+    public async Task PlatformRecipient_ReleaseFailurePreservesCallerCancellation()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var fixture = new Fixture(diagnostics);
+        fixture.Manager.Setup(x => x.Acquire(cancellation.Token)).Returns(fixture.Lease.Object);
+        fixture.Sdk.Setup(x => x.RetrieveMultiple(It.IsAny<QueryExpression>())).Callback(cancellation.Cancel)
+            .Returns(new EntityCollection());
+        fixture.Lease.Setup(x => x.Dispose()).Throws(new InvalidOperationException("Synthetic platform lease release failure."));
+
+        var cancelled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            fixture.VerifyAsync(fixture.Platform, fixture.CaseId, [Applicant, Operator], cancellation.Token));
+        Assert.Equal(cancellation.Token, cancelled.CancellationToken);
+        fixture.Lease.Verify(x => x.MarkFaulted(), Times.Never);
+        fixture.Lease.Verify(x => x.Dispose(), Times.Once);
+        Assert.Empty(fixture.Roster.Invocations);
+    }
+
+    /// <summary>讀取成功但租約無法歸還時拒絕發布結果，且不進入須借另一個租約的 F8。</summary>
+    [Fact]
+    public async Task PlatformRecipient_ReleaseFailureAloneBlocksRoster()
+    {
+        var fixture = new Fixture(diagnostics);
+        var failure = new InvalidOperationException("Synthetic platform lease release failure.");
+        fixture.Lease.Setup(x => x.Dispose()).Throws(failure);
+
+        Assert.Same(failure, await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            fixture.VerifyAsync(fixture.Platform, fixture.CaseId, [Applicant, Operator])));
+        fixture.Lease.Verify(x => x.MarkFaulted(), Times.Never);
+        fixture.Lease.Verify(x => x.Dispose(), Times.Once);
+        Assert.Empty(fixture.Roster.Invocations);
+    }
+
     /// <summary>在 SDK 歸還租約時取消，必須保留取消結果且不得呼叫 F8 或淘汰已正常歸還的連線。</summary>
     [Fact]
     public async Task PlatformRecipient_CancelledAfterLeaseReleaseDoesNotEnterRoster()
     {
         using var cancellation = new CancellationTokenSource();
-        var fixture = new Fixture();
+        var fixture = new Fixture(diagnostics);
         fixture.Manager.Setup(x => x.Acquire(cancellation.Token)).Returns(fixture.Lease.Object);
         fixture.Lease.Setup(x => x.Dispose()).Callback(cancellation.Cancel);
         fixture.Roster.Setup(x => x.IsOperatorAsync(fixture.ContactId, cancellation.Token)).ReturnsAsync(true);
@@ -135,7 +207,7 @@ public sealed class PlatformReviewRecipientsTests
     [Fact]
     public async Task InitialCard_OnlyListsAuthorizedOperatorsInStableOrder()
     {
-        var fixture = new Fixture();
+        var fixture = new Fixture(diagnostics);
         const string lowerUser = "U0123456789abcdef0123456789abcdef";
         const string revokedUser = "Uffffffffffffffffffffffffffffffff";
         Guid lowerContact = Guid.NewGuid();
@@ -164,7 +236,7 @@ public sealed class PlatformReviewRecipientsTests
     [InlineData("over-limit")]
     public async Task InitialCard_RejectsAmbiguousOrIncompleteCandidates(string fault)
     {
-        var fixture = new Fixture();
+        var fixture = new Fixture(diagnostics);
         var first = fixture.PlatformContact(fixture.ContactId, Operator);
         Entity[] rows = fault switch
         {
@@ -187,7 +259,7 @@ public sealed class PlatformReviewRecipientsTests
     [Fact]
     public async Task InitialCard_NonTestPlatformDoesNotReadCandidates()
     {
-        var fixture = new Fixture();
+        var fixture = new Fixture(diagnostics);
         fixture.SetPlatformAccount(0, 100000000, sameAccount: true);
 
         Assert.Empty(await fixture.ListOperatorsAsync());
@@ -217,7 +289,7 @@ public sealed class PlatformReviewRecipientsTests
         private bool released;
 
         /// <summary>允許測試注入外教會 lookup 或已撤銷的 F8 授權。</summary>
-        internal Fixture(bool foreignContact = false, bool rosterAllows = true)
+        internal Fixture(ExceptionDiagnostics diagnostics, bool foreignContact = false, bool rosterAllows = true)
         {
             Manager.Setup(x => x.Acquire(CancellationToken.None)).Returns(Lease.Object);
             Lease.SetupGet(x => x.Service).Returns(Sdk.Object);
@@ -239,7 +311,7 @@ public sealed class PlatformReviewRecipientsTests
             Sdk.Setup(x => x.RetrieveMultiple(It.Is<QueryExpression>(q => q.EntityName == "contact")))
                 .Returns(new EntityCollection([contact]));
             AllowOperator(ContactId, rosterAllows);
-            checks = new PlatformReviewRecipients(Platform, Channel, Manager.Object);
+            checks = new PlatformReviewRecipients(Platform, Channel, Manager.Object, diagnostics);
         }
 
         /// <summary>只替換此案例的權威平台帳戶讀回，模擬部署設定仍存在但平台資格已變動。</summary>
