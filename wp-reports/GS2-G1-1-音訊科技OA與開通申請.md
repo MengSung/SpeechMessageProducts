@@ -1,6 +1,6 @@
 # GS2-G1-1　音訊科技 OA 與開通申請（線 A）
 
-- 狀態：離線實作與驗收完成，待整合及實機補驗
+- 狀態：進行中
 - 開始：補記 2026-12-04 06:43 Asia/Taipei (UTC+08:00)（原開包時間未記錄）；離線完成：2026-12-04 09:47 Asia/Taipei (UTC+08:00)。
 - 本包起點：`89eb8c9870c5315c03e36ce6ac8feb8425f2df2a`。報告前程式 SHA 於合併階段補登。
 - 時間盒：3 個工作天。
@@ -36,7 +36,9 @@
 
 ## 實機待補
 
-- 線 C 先核定並讀回 `new_tenantapplication`、兩個既有替代索引鍵及 CR-A-001。讀回後核對映射，再用獨立合成申請做 D365 建立、並行去重、讀回與精確清理。線 A 已提交變更單，驗證階段使用假資料層。
+- 2026-12-04 19:57 Asia/Taipei (UTC+08:00)｜線 C 交接 `goodshepherd20` 的 `new_tenantapplication`，地址、預估會友數、初始審核版本與申請雙鍵均已讀回，雙鍵為 Active。申請必用的 `new_consenton` 尚缺，已請線 C 以 CR-A-006 補入只新增批次。
+- 2026-12-04 23:31 Asia/Taipei (UTC+08:00)｜線 C 發出 GS2-C-G1-0B-READBACK-003。已發布結構、檢視及主表單唯讀複驗 3/3，回執提交 `ad486077d`。GS2-C-PHASE9-ENV-001 仍限制 D365 寫入。解除停寫且 `new_consenton` 發布讀回後，優先持測試環境鎖執行 `Application_D365_CreateReadbackCleanup`，驗證建立、讀回、兩鍵拒重與零殘留。
+- 候選程式 `bec8100bf` 以 02 §4 排除實機類別，Release 全方案 32 個回合共 11,947 項通過，候選 Web 485 項。證據 `bec8100bf-solution-offline-20261204-230622.log`，SHA-256 `4663BEA99BA451921E2192E86B8ECA03091DCA4B820444DA63921413B26029D3`。驗證入口先讀回組織、申請欄位、雙鍵及資料列版本能力，再寫入合成案件。清理以正式主鍵及資料列版本保護。外部雙模型審查因供應商額度不足未完成，新候選的外部安全審查待補。
 - U1 還缺測試 T00 Messaging API Channel 與 SpeechMessage Login Channel。依轉使用者 C-008 等待使用者設定，對應提問保留「待處理」。準備後取得 `test-env-line.lock`，核對測試 T00 頻道身分與 LIFF App，執行 Webhook verify，再由手機按 M2 驗收申請頁。
 - A0 佈建使用共用工作流程。於核對測試 Channel 且持鎖的維護程序，借用該測試 Host 的 scoped 服務並執行 `await scope.ServiceProvider.GetRequiredService<ILineRichMenuProvisioningWorkflow>().SyncAsync(cancellationToken)`。核對回報的 A0 項目、預設選單讀回與固定五個入口後保存時間、計數及證據雜湊。A0 catalog 與圖稿已在離線測試驗證，T00 遠端尚未佈建。
 
