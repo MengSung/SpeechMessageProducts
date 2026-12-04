@@ -29,12 +29,14 @@ internal sealed class D365TenantApplicationStore(IDataverseConnectionManager man
     private const string EntityName = "new_tenantapplication";
     private const int DuplicateKeyModern = unchecked((int)0x80060892);
     private const int DuplicateKeyLegacy = unchecked((int)0x80040237);
-    private static readonly ColumnSet ApplicationColumns = new(
+    private static readonly string[] ApplicationColumns =
+    [
         "new_product", "new_correlationid", "new_name", "new_orgname", "new_orgaddress",
         "new_estimatedmembercount", "new_taxid",
         "new_registrationno", "new_contactname", "new_contactphone", "new_contactemail",
         "new_applicantlineid", "new_appstatus", "new_verifychecklist", "new_consentversion",
-        "new_consenton", "new_openguard");
+        "new_consenton", "new_openguard", "new_reviewversion"
+    ];
 
     private readonly IDataverseConnectionManager manager = manager ?? throw new ArgumentNullException(nameof(manager));
 
@@ -140,10 +142,10 @@ internal sealed class D365TenantApplicationStore(IDataverseConnectionManager man
         }
     }
 
-    /// <summary>受限查詢最多兩列；零或唯一正式 ID 才發布，重複、分頁或缺 ID 均 fail closed。</summary>
+    /// <summary>每次查詢持有自己的 SDK 投影，至多讀兩列；重複、分頁或缺正式 ID 時拒絕發布。</summary>
     private static TenantApplication? ReadUnique(IOrganizationService service, params ConditionExpression[] conditions)
     {
-        var query = new QueryExpression(EntityName) { ColumnSet = ApplicationColumns, TopCount = 2 };
+        var query = new QueryExpression(EntityName) { ColumnSet = new ColumnSet(ApplicationColumns), TopCount = 2 };
         foreach (var condition in conditions) query.Criteria.Conditions.Add(condition);
         var rows = service.RetrieveMultiple(query);
         if (rows is null || rows.MoreRecords || rows.Entities.Count > 1 ||
@@ -168,6 +170,8 @@ internal sealed class D365TenantApplicationStore(IDataverseConnectionManager man
             ["new_verifychecklist"] = SerializeChecklist(application.VerificationChecklist),
             ["new_consentversion"] = application.Consent.Version,
             ["new_consenton"] = application.Consent.AcceptedOnUtc,
+            ["new_reviewversion"] = application.ReviewVersion is 1
+                ? 1 : throw new InvalidDataException("New application review version must be one."),
             ["new_openguard"] = application.OpenGuard.Value
         };
         SetOptional(entity, "new_taxid", application.TaxId);
@@ -225,7 +229,8 @@ internal sealed class D365TenantApplicationStore(IDataverseConnectionManager man
             OptionalInt32(entity, "new_estimatedmembercount"), taxId, registration,
             Required<string>(entity, "new_contactname"), Required<string>(entity, "new_contactphone"),
             Optional<string>(entity, "new_contactemail"), Required<string>(entity, "new_applicantlineid"),
-            status, checklist, consent, expectedGuard);
+            status, checklist, consent, expectedGuard,
+            reviewVersion: OptionalInt32(entity, "new_reviewversion"));
     }
 
     /// <summary>只接受恰有三個固定欄位且值為 JSON boolean 的 checklist，拒絕額外或重複欄位。</summary>

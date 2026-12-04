@@ -1,0 +1,268 @@
+/*
+ * 檔案整體說明
+ * 目的與定位：提供 G1-1 的 LiveGS2 申請驗收，使用真正 Core 送件服務與 D365 資料存取。
+ * 主要流程：驗線 A 鎖憑據、固定測試組織名稱與 ID、已發布欄位與兩個 Active 鍵。
+ * 以限定於單次測試的合成識別送件，讀回同意時間及初始核驗狀態，確認兩種唯一鍵衝突，
+ * 再核對正式 ID 與合成識別後清理全部本次候選。
+ * 使用邊界與維護：固定測試網址，僅從產品 User Secrets 借用連線身分，不輸出帳密或資料列內容。
+ * 測試僅寫入業務測試列。中繼資料只讀，結構交線 C。鎖、設定、容器與 SDK 租約由單案依序處置。
+ * 故障與驗證：缺欄或索引未 Active 時拒絕寫入；即使建立回覆遺失，仍按預先產生的關聯識別清理。
+ * 真實失敗交共用診斷並關閉 LINE；清理使用獨立取消期限，測試輸出只列失敗階段及型別。
+ */
+using System.Runtime.ExceptionServices;
+using Microsoft.Crm.Sdk.Messages;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
+using Microsoft.Xrm.Sdk.Query;
+using SpeechMessageProducts.GoodShepherd.Core.Onboarding;
+using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
+using SpeechMessageProducts.GoodShepherd2.Web.Tests.TestSupport;
+using ToolUtilityNameSpace.Dataverse;
+using ToolUtilityNameSpace.DependencyInjection;
+using ToolUtilityNameSpace.Diagnostics;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Onboarding;
+
+/// <summary>在授權的好牧人測試組織驗證申請寫入、雙鍵拒絕與清理。</summary>
+[Trait("Category", "LiveGS2")]
+[Trait("WP", "G1-1")]
+public sealed class ApplicationD365LiveTests(ITestOutputHelper output)
+{
+    private const string Product = "GoodShepherd2";
+    private const string Organization = "goodshepherd20";
+    private const string EntityName = "new_tenantapplication";
+    private const string ServiceUrl = "https://goodshepherd20.speechmessage.com.tw/XRMServices/2011/Organization.svc";
+    private static readonly Guid OrganizationId = new("ec4d281b-bbe7-f111-8cce-00155d007916");
+
+    /// <summary>送件並直接挑戰兩個資料庫唯一鍵；所有候選的 cleanup 都在原組織執行。</summary>
+    [Fact]
+    public async Task Application_D365_CreateReadbackCleanup()
+    {
+        string common = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage");
+        using var resourceLock = G1ApplicationLiveLock.Open(Path.Combine(common, "locks", "test-env-d365.lock"));
+        string logs = Path.Combine(common, "evidence", "gs2", "G1-1", Guid.NewGuid().ToString("N"), "Logs");
+        await using var diagnostics = new ExceptionDiagnostics(logs,
+            outputOptions: new ExceptionOutputOptions(writeExceptionLog: true, sendLine: false));
+        string stage = "connect";
+        try
+        {
+            var source = new ConfigurationBuilder().AddUserSecrets("SpeechMessage.GoodShepherd2.Web", reloadOnChange: false).Build();
+            using var sourceOwner = (IDisposable)source;
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["CrmConnection:ServerUrl"] = ServiceUrl,
+                ["CrmConnection:Username"] = source["CrmConnection:Username"],
+                ["CrmConnection:Password"] = source["CrmConnection:Password"],
+                ["DOTNET_ENVIRONMENT"] = "Development",
+                ["ASPNETCORE_ENVIRONMENT"] = "Development",
+                ["Dataverse:Pool:MinSize"] = "1",
+                ["Dataverse:Pool:MaxN"] = "1"
+            }).Build();
+            using var configurationOwner = (IDisposable)configuration;
+            await using var services = new ServiceCollection().AddToolUtility(configuration, Product).BuildServiceProvider();
+            var manager = services.GetRequiredService<IDataverseConnectionManager>();
+            using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            stage = "published-metadata";
+            using (IClientLease lease = manager.Acquire(deadline.Token))
+            {
+                try { VerifyPublishedMetadata(lease.Service, deadline.Token); }
+                catch
+                {
+                    lease.MarkFaulted();
+                    throw;
+                }
+            }
+
+            stage = "row-roundtrip";
+            await RunRoundTripAsync(manager, deadline.Token);
+            output.WriteLine("G1-1 goodshepherd20 verified: consent timestamp, 2 active keys, 2 rejected duplicate writes, 0 remaining test applications.");
+        }
+        catch (Exception exception)
+        {
+            _ = diagnostics.Report(exception, "G1-1.Live.Application." + stage, notify: false);
+            throw new InvalidOperationException("G1-1 D365 acceptance failed at " + stage + " (" + exception.GetType().Name + ").");
+        }
+    }
+
+    /// <summary>只讀發佈後 metadata，先用正式組織 ID 核身，再核對 G1-1 新欄位及兩個完整替代鍵。</summary>
+    internal static void VerifyPublishedMetadata(IOrganizationService sdk, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var organization = Assert.IsType<RetrieveCurrentOrganizationResponse>(sdk.Execute(new RetrieveCurrentOrganizationRequest()));
+        Assert.Equal(Organization, organization.Detail?.UniqueName);
+        Assert.Equal(OrganizationId, organization.Detail?.OrganizationId);
+
+        ct.ThrowIfCancellationRequested();
+        var response = Assert.IsType<RetrieveEntityResponse>(sdk.Execute(new RetrieveEntityRequest
+        {
+            LogicalName = EntityName, EntityFilters = EntityFilters.All, RetrieveAsIfPublished = false
+        }));
+        ct.ThrowIfCancellationRequested();
+        EntityMetadata entity = response.EntityMetadata;
+        Assert.Equal(EntityName, entity.LogicalName);
+        Assert.IsType<StringAttributeMetadata>(Assert.Single(entity.Attributes, a => a.LogicalName == "new_orgaddress"));
+        Assert.IsType<IntegerAttributeMetadata>(Assert.Single(entity.Attributes, a => a.LogicalName == "new_estimatedmembercount"));
+        Assert.IsType<IntegerAttributeMetadata>(Assert.Single(entity.Attributes, a => a.LogicalName == "new_reviewversion"));
+        var consent = Assert.IsType<DateTimeAttributeMetadata>(Assert.Single(entity.Attributes, a => a.LogicalName == "new_consenton"));
+        Assert.Equal(DateTimeBehavior.UserLocal.Value, consent.DateTimeBehavior?.Value);
+        Assert.Equal(DateTimeFormat.DateAndTime, consent.Format);
+        VerifyKey(entity, "new_ak_tenantapplication_correlation", "new_correlationid");
+        VerifyKey(entity, "new_ak_tenantapplication_openguard", "new_openguard");
+    }
+
+    /// <summary>必須是實際 Active 的兩欄鍵，避免以名稱相同但組成不同的索引冒充證據。</summary>
+    private static void VerifyKey(EntityMetadata entity, string keyName, string secondaryField)
+    {
+        var key = Assert.Single(entity.Keys, item => item.LogicalName == keyName);
+        Assert.Equal(EntityKeyIndexStatus.Active, key.EntityKeyIndexStatus);
+        Assert.Equal(new[] { secondaryField, "new_product" }, key.KeyAttributes.Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>合成申請與重試走 Core，透過 D365 adapter 直接挑戰兩個鍵以避免被提前查重掩蓋。</summary>
+    private static async Task RunRoundTripAsync(IDataverseConnectionManager manager, CancellationToken ct)
+    {
+        string tag = Guid.NewGuid().ToString("N");
+        string registration = "GS2T-" + tag;
+        string alternative = "GS2X-" + tag;
+        string applicant = "U" + tag;
+        var store = new D365TenantApplicationStore(manager);
+        var clock = new TestValues(tag);
+        var apply = new ApplyService(store, clock, clock, clock, Product, "live-g1");
+        Guid correlation = apply.IssueCorrelationId();
+        Guid other = apply.IssueCorrelationId();
+        var submission = new ApplicationSubmission("GS2 G1-1 驗收", "合成測試地址", 9, null, registration,
+            "合成測試聯絡人", "0000000000", null, consentAccepted: true);
+        Exception? primary = null;
+        Exception? cleanupFailure = null;
+        try
+        {
+            var created = await apply.ApplyAsync(applicant, correlation, submission, ct);
+            Assert.Equal(ApplyOutcome.Created, created.Outcome);
+            var replay = await apply.ApplyAsync(applicant, correlation, submission, ct);
+            Assert.Equal(ApplyOutcome.AlreadySubmitted, replay.Outcome);
+            Assert.Equal(created.CaseNumber, replay.CaseNumber);
+
+            var row = await store.FindByCorrelationIdAsync(Product, correlation, ct);
+            Assert.NotNull(row);
+            Assert.Equal(applicant, row.ApplicantLineUserId);
+            Assert.Equal(ApplicationStatus.Submitted, row.Status);
+            Assert.Equal("live-g1", row.Consent.Version);
+            Assert.Equal(clock.UtcNow, row.Consent.AcceptedOnUtc);
+            Assert.Equal(1, row.ReviewVersion);
+            Assert.Equal(submission.EstimatedMemberCount, row.EstimatedMemberCount);
+            Assert.Equal(submission.OrganizationAddress, row.OrganizationAddress);
+            Assert.All(row.VerificationChecklist.Items, value => Assert.False(value));
+
+            var duplicateCorrelation = CopyForKeyTest(row, correlation, alternative);
+            var correlationResult = await store.CreateIfAbsentAsync(duplicateCorrelation, ct);
+            Assert.Equal(ApplicationStoreCreateDisposition.CorrelationConflict, correlationResult.Disposition);
+            Assert.Equal(row.Id, correlationResult.Application.Id);
+
+            var duplicateOpenGuard = CopyForKeyTest(row, other, registration);
+            var guardResult = await store.CreateIfAbsentAsync(duplicateOpenGuard, ct);
+            Assert.Equal(ApplicationStoreCreateDisposition.OpenGuardConflict, guardResult.Disposition);
+            Assert.Equal(row.Id, guardResult.Application.Id);
+        }
+        catch (Exception exception)
+        {
+            primary = exception;
+        }
+        finally
+        {
+            // 即使遠端委派取消或回覆遺失，也要查本次候選並清理。所有候選共用合成身分與隨機標記。
+            try
+            {
+                CleanupRound(manager, correlation, other, applicant, registration, alternative);
+            }
+            catch (Exception cleanupException)
+            {
+                cleanupFailure = cleanupException;
+            }
+        }
+        if (primary is not null && cleanupFailure is not null)
+            throw new AggregateException("G1-1 application verification and cleanup failed.", primary, cleanupFailure);
+        if ((primary ?? cleanupFailure) is { } failure)
+            ExceptionDispatchInfo.Throw(failure);
+    }
+
+    /// <summary>只替換此合成候選的正式 ID、關聯與鍵欄位，避免第二個鍵掩蓋欲測的第一個鍵。</summary>
+    private static TenantApplication CopyForKeyTest(TenantApplication row, Guid correlation, string registration) =>
+        new(Guid.NewGuid(), Product, correlation, row.CaseNumber, row.OrganizationName, row.OrganizationAddress,
+            row.EstimatedMemberCount, null, registration, row.ContactName, row.ContactPhone, row.ContactEmail,
+            row.ApplicantLineUserId, row.Status, row.VerificationChecklist, row.Consent,
+            OpenGuard.ForOpenApplication(null, registration), reviewVersion: 1);
+
+    /// <summary>以獨立期限借用清理租約，清理失敗後先淘汰該連線再歸還資源。</summary>
+    private static void CleanupRound(IDataverseConnectionManager manager, Guid correlation, Guid other,
+        string applicant, string registration, string alternative)
+    {
+        using var cleanup = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        using var lease = manager.Acquire(cleanup.Token);
+        try { CleanupCandidates(lease.Service, correlation, other, applicant, registration, alternative, cleanup.Token); }
+        catch
+        {
+            lease.MarkFaulted();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// 精確查詢兩個合成關聯，即使同一關聯已重複也可逐筆清理。整批候選在刪除前先核對 ID、產品、
+    /// 合成申請人及立案字號，任一異常停止。刪除故障保留原例外，交上層淘汰狀態未明的連線。
+    /// </summary>
+    internal static void CleanupCandidates(IOrganizationService sdk, Guid correlation, Guid other,
+        string applicant, string registration, string alternative, CancellationToken ct)
+    {
+        string first = correlation.ToString("D");
+        string second = other.ToString("D");
+        var query = new QueryExpression(EntityName)
+        {
+            TopCount = 4,
+            ColumnSet = new ColumnSet("new_product", "new_correlationid", "new_applicantlineid", "new_registrationno"),
+        };
+        query.Criteria.AddCondition("new_product", ConditionOperator.Equal, Product);
+        query.Criteria.AddCondition("new_correlationid", ConditionOperator.In, first, second);
+        ct.ThrowIfCancellationRequested();
+        EntityCollection rows = sdk.RetrieveMultiple(query);
+        if (rows.MoreRecords || rows.Entities.Count > 3 || rows.Entities.Select(row => row.Id).Distinct().Count() != rows.Entities.Count)
+            throw new InvalidDataException("G1-1 cleanup candidates have invalid cardinality.");
+
+        foreach (Entity row in rows.Entities)
+        {
+            string? rowCorrelation = row.GetAttributeValue<string>("new_correlationid");
+            string? rowRegistration = row.GetAttributeValue<string>("new_registrationno");
+            if (row.Id == Guid.Empty || row.LogicalName != EntityName || row.GetAttributeValue<string>("new_product") != Product ||
+                rowCorrelation != first && rowCorrelation != second || row.GetAttributeValue<string>("new_applicantlineid") != applicant ||
+                rowRegistration != registration && rowRegistration != alternative)
+                throw new InvalidDataException("G1-1 cleanup candidate does not match this run.");
+        }
+
+        foreach (Entity row in rows.Entities)
+        {
+            ct.ThrowIfCancellationRequested();
+            sdk.Delete(EntityName, row.Id);
+        }
+        ct.ThrowIfCancellationRequested();
+        EntityCollection remaining = sdk.RetrieveMultiple(query);
+        Assert.False(remaining.MoreRecords);
+        Assert.Empty(remaining.Entities);
+    }
+
+    /// <summary>單案 UTC 固定到秒、關聯由伺服器產生、案件編號只含本案合成片段。</summary>
+    private sealed class TestValues(string tag) : IOnboardingClock, ICorrelationIdGenerator, ICaseNumberGenerator
+    {
+        /// <summary>固定單案 UTC 時間，精確到 D365 可讀回的秒。</summary>
+        public DateTime UtcNow { get; } = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds()).UtcDateTime;
+
+        /// <summary>以無共用狀態的隨機 ID 建立各次送件的獨立識別。</summary>
+        public Guid Create() => Guid.NewGuid();
+
+        /// <summary>固定使用合成案件號，無需寫入其他編號資料表。</summary>
+        public string Create(DateTime utcNow) => "GS2-G1-" + tag[..16];
+    }
+}

@@ -8,7 +8,8 @@
  * 主要功能與流程：ApplicationSubmission 承載申請人輸入與 consent checkbox。ApplyService
  * 另以已驗證 LIFF sub、伺服器 consent 版本／時間、correlation、案件號及資料庫主鍵建立
  * TenantApplication。TenantApplication 的字串、Guid、列舉及純值子物件皆不可變，提供給
- * store adapter 作單筆原子新增；Store 不得在發布後變更候選內容。
+ * store adapter 作單筆原子新增；Store 不得在發布後變更候選內容。伺服器保存送件時的
+ * 初始審核內容版本，歷史列缺少此欄位時保留空值以辨識。
  *
  * 使用邊界與維護：案件含聯絡人與申請人個資，只能在伺服器端受控的送件操作與 D365
  * adapter 間傳遞。不可把 TenantApplication 直接序列化給另一申請人；公開結果由
@@ -107,12 +108,13 @@ public sealed class TenantApplication
     /// <param name="verificationChecklist">不可變的核驗結果；新申請應全為 false。</param>
     /// <param name="consent">伺服器記錄版本及 UTC 時間的同意證據。</param>
     /// <param name="openGuard">必須與案件狀態及統編／立案字號相符的資料庫 guard。</param>
+    /// <param name="reviewVersion">由伺服器建立的審核內容版本；歷史列缺值時可為 null。</param>
     public TenantApplication(Guid id, string product, Guid correlationId, string caseNumber,
         string organizationName, string? organizationAddress, int? estimatedMemberCount,
         string? taxId, string? registrationNumber, string contactName,
         string contactPhone, string? contactEmail, string applicantLineUserId,
         ApplicationStatus status, VerificationChecklist verificationChecklist,
-        ApplicationConsent consent, OpenGuard openGuard)
+        ApplicationConsent consent, OpenGuard openGuard, int? reviewVersion = null)
     {
 #if NETFRAMEWORK
         if (product is null) throw new ArgumentNullException(nameof(product));
@@ -160,6 +162,8 @@ public sealed class TenantApplication
         var expectedOpenGuard = OpenGuard.Create(status, caseNumber, taxId, registrationNumber);
         if (!expectedOpenGuard.Equals(openGuard))
             throw new ArgumentException("Application open guard does not match its identifiers and status.", nameof(openGuard));
+        if (reviewVersion is <= 0)
+            throw new ArgumentOutOfRangeException(nameof(reviewVersion));
 
         Id = id;
         Product = product;
@@ -178,6 +182,7 @@ public sealed class TenantApplication
         VerificationChecklist = verificationChecklist;
         Consent = consent;
         OpenGuard = openGuard;
+        ReviewVersion = reviewVersion;
     }
 
     /// <summary>由資料庫建立的正式 application row ID。</summary>
@@ -214,6 +219,8 @@ public sealed class TenantApplication
     public ApplicationConsent Consent { get; }
     /// <summary>資料庫 open-case alternate key 的完整值。</summary>
     public OpenGuard OpenGuard { get; }
+    /// <summary>伺服器保存的案件內容版本。新送件固定從 1 開始，歷史列缺值保留 null。</summary>
+    public int? ReviewVersion { get; }
 
     /// <summary>以有界非空文字檢查防止無效或超出 D365 欄位長度的值進入正式候選。</summary>
     private static void RequireText(string value, int maximumLength, string parameterName)

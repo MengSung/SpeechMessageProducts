@@ -26,7 +26,7 @@ public sealed class D365TenantApplicationStoreTests
     private static readonly Guid ApplicationId = Guid.Parse("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
     private static readonly Guid CorrelationId = Guid.Parse("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");
 
-    /// <summary>正常 Create 只映射核定欄位，並歸還唯一 lease 而不處置 manager。</summary>
+    /// <summary>正常 Create 寫入核定欄位與伺服器起始審核版本，並歸還唯一 lease。</summary>
     [Fact]
     public async Task CreateIfAbsent_MapsFieldsAndReleasesLease()
     {
@@ -56,6 +56,7 @@ public sealed class D365TenantApplicationStoreTests
         Assert.Equal("U_verified", created.GetAttributeValue<string>("new_applicantlineid"));
         Assert.Equal(100000001, created.GetAttributeValue<OptionSetValue>("new_appstatus").Value);
         Assert.Equal(ConsentTime, created.GetAttributeValue<DateTime>("new_consenton"));
+        Assert.Equal(1, created.GetAttributeValue<int>("new_reviewversion"));
         Assert.Equal("taxid:12345678", created.GetAttributeValue<string>("new_openguard"));
         Assert.Equal(0, owned.Counts.Faulted);
         Assert.Equal(1, owned.Counts.Disposed);
@@ -100,6 +101,7 @@ public sealed class D365TenantApplicationStoreTests
         Assert.NotNull(row);
         Assert.Null(row!.OrganizationAddress);
         Assert.Null(row.EstimatedMemberCount);
+        Assert.Null(row.ReviewVersion);
         Assert.Equal(1, owned.Counts.Disposed);
     }
 
@@ -183,7 +185,7 @@ public sealed class D365TenantApplicationStoreTests
         return new TenantApplication(ApplicationId, "GoodShepherd2", CorrelationId,
             "GS2-20261204020000-AB12CD34", "恩典教會", "台北市中正區測試路 1 號", 120, "12345678", null,
             "申請人甲", "0912345678", null, "U_verified", ApplicationStatus.Submitted,
-            new VerificationChecklist(), new ApplicationConsent("v1", ConsentTime), guard);
+            new VerificationChecklist(), new ApplicationConsent("v1", ConsentTime), guard, reviewVersion: 1);
     }
 
     /// <summary>建立型別與欄位固定的 fake SDK 投影。</summary>

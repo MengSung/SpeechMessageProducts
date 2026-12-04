@@ -1,8 +1,8 @@
 /*
 檔案整體說明
-目的與定位：F2 T01 專用的實機 Webhook 協議。呼叫端持有 D365／LINE 資源鎖，並提供有界、禁止轉址與 Cookie 的 HttpClient。
+目的與定位：F2 T01 與 G1-1 音訊科技 T00 的實機 Webhook 協議。呼叫端持有 D365／LINE 資源鎖，並提供有界、禁止轉址與 Cookie 的 HttpClient。
 主要流程：先確認固定測試站就緒及 LINE 權杖的實際 Channel。讀回端點，保存並驗證寫前證據。既有設定僅接受精確網址且已啟用；未設定時至多建立一次固定網址，保留跨程序意圖避免未知結果被重送。測試成功後再次讀回。
-使用邊界與維護：只存取固定官方 API 與固定測試站。HTTP 物件、解析、憑證與證據檔案控制代碼只在本次有界操作內持有。證據只記白名單狀態、核定 ID 與欄位路徑，不含秘密、其他端點的原文或完整回應。未知結果只能讀回；若仍未讀到，保留固定意圖供核銷。離線替身驗證拒絕、順序、持久意圖與讀回，實機才驗真正的 LINE。
+使用邊界與維護：只存取固定官方 API 與固定測試站。T01 固定原數字路徑，T00 固定音訊科技路徑，頻道 ID 只由核定測試交接取得，不接受路徑或頻道後備。HTTP、憑證及檔案只在本次有界操作內持有。證據只記白名單狀態、核定 ID 與欄位路徑。未知結果只讀回，並保留固定意圖供核銷。離線替身驗證拒絕、順序、持久意圖與讀回。
 */
 using System.Net;
 using System.Net.Http.Headers;
@@ -27,76 +27,90 @@ internal static class T01WebhookProbe
     /// 核對 T01 身分、持久化 Webhook 寫前狀態、送一次固定測試並再次核對設定。
     /// 一次只處理 T01；遇到不符的既有設定或無法保存證據一律停止。初建網址是受核定的持久設定，未知結果不得重送。
     /// </summary>
-    internal static async Task<string> RunAsync(HttpClient client, string? id, string? token, string root,
+    internal static Task<string> RunAsync(HttpClient client, string? id, string? token, string root,
+        Func<CancellationToken, Task> wait, CancellationToken ct) =>
+        RunVerifiedChannelAsync(client, id == Channel ? Channel : null, Endpoint, token, root, wait, ct);
+
+    /// <summary>使用核定的 T00 測試交接 ID，只能操作音訊科技固定路徑。</summary>
+    internal static Task<string> RunSpeechMessageOaAsync(HttpClient client, string? id, string? token, string root,
         Func<CancellationToken, Task> wait, CancellationToken ct)
+    {
+        if (id == Channel || id is not { Length: >= 1 and <= 20 } || id[0] == '0' || !id.All(char.IsAsciiDigit))
+            throw new InvalidDataException("G1-1 T00 test channel handoff is invalid.");
+        return RunVerifiedChannelAsync(client, id, Site + "/webhook/speechmessage", token, root, wait, ct);
+    }
+
+    /// <summary>依已限制的固定路徑核對 LINE 權杖與設定。證據目錄須由各工作包分開提供。</summary>
+    private static async Task<string> RunVerifiedChannelAsync(HttpClient client, string? channel, string endpoint,
+        string? token, string root, Func<CancellationToken, Task> wait, CancellationToken ct)
     {
         var run = Guid.NewGuid().ToString("N");
         var stage = "handoff";
         try
         {
-            if (id != Channel || string.IsNullOrWhiteSpace(token) || token.Length > 2048)
+            if (channel is null || string.IsNullOrWhiteSpace(token) || token.Length > 2048)
                 throw new InvalidDataException();
 
             stage = "site-ready";
             using (var ready = await client.GetAsync(Site + "/health/ready", ct))
-                RequireOK(root, run, stage, "/health/ready", ready);
+                RequireOK(root, run, stage, channel, "/health/ready", ready);
 
             stage = "token-channel";
             using (var form = new FormUrlEncodedContent([new KeyValuePair<string, string>("access_token", token)]))
             using (var identity = await client.PostAsync(Verify, form, ct))
             {
-                RequireOK(root, run, stage, "/v2/oauth/verify", identity);
+                RequireOK(root, run, stage, channel, "/v2/oauth/verify", identity);
                 using var document = await ReadJsonAsync(identity, ct);
                 var clientId = ReadSingle(document.RootElement, "client_id");
-                if (clientId.ValueKind != JsonValueKind.String || !clientId.ValueEquals(Channel))
+                if (clientId.ValueKind != JsonValueKind.String || !clientId.ValueEquals(channel))
                 {
-                    Save(root, run + "-identity", new { channelId = Channel, path = "$.client_id", matches = false });
+                    Save(root, run + "-identity", new { channelId = channel, path = "$.client_id", matches = false });
                     throw new InvalidDataException();
                 }
             }
 
             stage = "baseline";
-            var baseline = await ReadEndpointAsync(client, token, ct);
-            var baselineHash = SaveEndpoint(root, run + "-baseline", baseline);
+            var baseline = await ReadEndpointAsync(client, token, endpoint, ct);
+            var baselineHash = SaveEndpoint(root, run + "-baseline", channel, baseline);
             if (baseline.IsMissing)
             {
                 stage = "provision-intent";
                 // 固定命名跨程序生效。部分寫入、傳輸逾時或讀回不明時，保留原始意圖，禁止再次 PUT。
-                Save(root, "provision-intent", new { channelId = Channel, endpoint = Endpoint, run, baselineSha256 = baselineHash });
+                Save(root, "provision-intent", new { channelId = channel, endpoint, run, baselineSha256 = baselineHash });
 
                 stage = "provision-readback";
-                var setStatus = await SetEndpointOnceAsync(client, token, ct);
-                Save(root, run + "-provision-response", new { channelId = Channel, endpoint = Endpoint, httpStatus = setStatus });
+                var setStatus = await SetEndpointOnceAsync(client, token, endpoint, ct);
+                Save(root, run + "-provision-response", new { channelId = channel, endpoint, httpStatus = setStatus });
                 if (setStatus is not (null or 200 or >= 500))
                     throw new InvalidDataException();
 
-                var afterSet = await WaitForConfiguredEndpointAsync(client, token, wait, ct);
-                SaveEndpoint(root, run + "-provision-readback", afterSet);
-                afterSet.RequireActive();
+                var afterSet = await WaitForConfiguredEndpointAsync(client, token, endpoint, wait, ct);
+                SaveEndpoint(root, run + "-provision-readback", channel, afterSet);
+                afterSet.RequireActive(endpoint);
             }
             else
             {
-                baseline.RequireActive();
+                baseline.RequireActive(endpoint);
             }
 
             stage = "test";
-            Save(root, run + "-test-intent", new { channelId = Channel, endpoint = Endpoint, baselineSha256 = baselineHash });
-            using (var test = await CallAsync(client, HttpMethod.Post, WebhookTest, token, JsonContent.Create(new { endpoint = Endpoint }), ct))
+            Save(root, run + "-test-intent", new { channelId = channel, endpoint, baselineSha256 = baselineHash });
+            using (var test = await CallAsync(client, HttpMethod.Post, WebhookTest, token, JsonContent.Create(new { endpoint }), ct))
             {
-                RequireOK(root, run, stage, "/v2/bot/channel/webhook/test", test);
+                RequireOK(root, run, stage, channel, "/v2/bot/channel/webhook/test", test);
                 using var document = await ReadJsonAsync(test, ct);
                 var success = ReadSingle(document.RootElement, "success").ValueKind == JsonValueKind.True;
                 var status = ReadSingle(document.RootElement, "statusCode");
                 int? downstreamStatus = status.ValueKind == JsonValueKind.Number && status.TryGetInt32(out var code) ? code : null;
-                Save(root, run + "-test-result", new { channelId = Channel, endpoint = Endpoint, success, downstreamStatus });
+                Save(root, run + "-test-result", new { channelId = channel, endpoint, success, downstreamStatus });
                 if (!success || downstreamStatus != 200)
                     throw new InvalidDataException();
             }
 
             stage = "final";
-            var final = await ReadEndpointAsync(client, token, ct);
-            var finalHash = SaveEndpoint(root, run + "-final", final);
-            final.RequireActive();
+            var final = await ReadEndpointAsync(client, token, endpoint, ct);
+            var finalHash = SaveEndpoint(root, run + "-final", channel, final);
+            final.RequireActive(endpoint);
             return finalHash;
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or
@@ -105,18 +119,18 @@ internal static class T01WebhookProbe
             // 只落盤白名單階段及型別；第三方例外訊息可能帶入未受信任的回應或本機路徑。
             try
             {
-                Save(root, run + "-failure", new { channelId = Channel, stage, failure = exception.GetType().Name });
+                Save(root, run + "-failure", new { channelId = channel, stage, failure = exception.GetType().Name });
             }
             catch (Exception evidenceError) when (evidenceError is IOException or UnauthorizedAccessException)
             {
-                throw new InvalidOperationException("F2 T01 evidence unavailable at " + stage + ".");
+                throw new InvalidOperationException("LINE webhook evidence unavailable at " + stage + ".");
             }
-            throw new InvalidOperationException("F2 T01 rejected at " + stage + ".");
+            throw new InvalidOperationException("LINE webhook rejected at " + stage + ".");
         }
     }
 
     /// <summary>從真實讀回擷取 endpoint／active。保存批准網址、欄位型別與旗標；其他網址只記指紋，避免其路徑含機密。</summary>
-    private static async Task<EndpointReading> ReadEndpointAsync(HttpClient client, string token, CancellationToken ct)
+    private static async Task<EndpointReading> ReadEndpointAsync(HttpClient client, string token, string expectedEndpoint, CancellationToken ct)
     {
         using var response = await CallAsync(client, HttpMethod.Get, Settings, token, null, ct);
         var status = (int)response.StatusCode;
@@ -127,7 +141,7 @@ internal static class T01WebhookProbe
         var endpoint = ReadSingle(document.RootElement, "endpoint");
         var active = ReadSingle(document.RootElement, "active");
         var address = endpoint.ValueKind == JsonValueKind.String ? endpoint.GetString() : null;
-        string? approvedEndpoint = address == Endpoint ? Endpoint : null;
+        string? approvedEndpoint = address == expectedEndpoint ? expectedEndpoint : null;
         var unexpectedHash = address is not null && approvedEndpoint is null
             ? Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(address)))
             : null;
@@ -136,11 +150,11 @@ internal static class T01WebhookProbe
     }
 
     /// <summary>只嘗試一次固定 PUT。連線失敗或單一請求逾時改為唯讀核銷，取消整輪時立即退出且保留意圖。</summary>
-    private static async Task<int?> SetEndpointOnceAsync(HttpClient client, string token, CancellationToken ct)
+    private static async Task<int?> SetEndpointOnceAsync(HttpClient client, string token, string endpoint, CancellationToken ct)
     {
         try
         {
-            using var response = await CallAsync(client, HttpMethod.Put, Settings, token, JsonContent.Create(new { endpoint = Endpoint }), ct);
+            using var response = await CallAsync(client, HttpMethod.Put, Settings, token, JsonContent.Create(new { endpoint }), ct);
             return (int)response.StatusCode;
         }
         catch (HttpRequestException)
@@ -154,12 +168,12 @@ internal static class T01WebhookProbe
     }
 
     /// <summary>LINE 的快取可延遲一分鐘。只允許 404 繼續等候，任何可見的其他狀態直接交回比對，總計最多 17 次 GET。</summary>
-    private static async Task<EndpointReading> WaitForConfiguredEndpointAsync(HttpClient client, string token,
+    private static async Task<EndpointReading> WaitForConfiguredEndpointAsync(HttpClient client, string token, string endpoint,
         Func<CancellationToken, Task> wait, CancellationToken ct)
     {
         for (int attempt = 0; ; attempt++)
         {
-            var reading = await ReadEndpointAsync(client, token, ct);
+            var reading = await ReadEndpointAsync(client, token, endpoint, ct);
             if (!reading.IsMissing || attempt == 16)
                 return reading;
             await wait(ct);
@@ -197,19 +211,19 @@ internal static class T01WebhookProbe
     }
 
     /// <summary>非 200 狀態先記固定節點和狀態碼，再由呼叫端關閉回應及中止。</summary>
-    private static void RequireOK(string root, string run, string stage, string path, HttpResponseMessage response)
+    private static void RequireOK(string root, string run, string stage, string channel, string path, HttpResponseMessage response)
     {
         if (response.StatusCode == HttpStatusCode.OK)
             return;
-        Save(root, run + "-" + stage, new { channelId = Channel, path, httpStatus = (int)response.StatusCode });
+        Save(root, run + "-" + stage, new { channelId = channel, path, httpStatus = (int)response.StatusCode });
         throw new InvalidDataException();
     }
 
     /// <summary>白名單化此次 LINE 端點讀回。固定通道和節點可定位失敗，原始內容與其他網址不落盤。</summary>
-    private static string SaveEndpoint(string root, string name, EndpointReading reading) =>
+    private static string SaveEndpoint(string root, string name, string channel, EndpointReading reading) =>
         Save(root, name, new
         {
-            channelId = Channel,
+            channelId = channel,
             path = "/v2/bot/channel/webhook/endpoint",
             endpointField = "$.endpoint",
             activeField = "$.active",
@@ -262,9 +276,9 @@ internal static class T01WebhookProbe
         public bool IsMissing => HttpStatus == 404;
 
         /// <summary>只允許精確核定網址及 LINE 回傳的真布林啟用狀態。</summary>
-        public void RequireActive()
+        public void RequireActive(string endpoint)
         {
-            if (HttpStatus != 200 || ConfiguredEndpoint != Endpoint || Active != true)
+            if (HttpStatus != 200 || ConfiguredEndpoint != endpoint || Active != true)
                 throw new InvalidDataException();
         }
     }

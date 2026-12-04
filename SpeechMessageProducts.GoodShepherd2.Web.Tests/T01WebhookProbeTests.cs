@@ -1,6 +1,6 @@
 /*
 檔案整體說明
-目的與定位：以不連網的合成 HTTP 傳輸保護 F2 T01 Webhook 實機程式的寫入前提、次序與最後讀回。
+目的與定位：以不連網的合成 HTTP 傳輸保護 F2 T01 及 G1-1 T00 Webhook 實機程式的寫入前提、次序與最後讀回。
 主要流程：替身交換固定 JSON 及 HTTP 狀態，記住方法和路徑。證據寫入個別暫存目錄，斷言 PUT 與 test 前已落盤，以及未知結果不能藉由下一次執行重送。
 使用邊界與維護：無 User Secrets 或真實請求。各案例擁有無共用狀態的輸入佇列、HttpClient 和測試目錄，Dispose 後以目錄 owner 清理。拒絕訊息與落盤證據均不能含回應中的合成憑證。
 */
@@ -21,6 +21,39 @@ public sealed class T01WebhookProbeTests
     private const string GoodIdentity = """{"client_id":"2012804957"}""";
     private const string GoodEndpoint = """{"endpoint":"https://gs2-test.speechmessage.com.tw/webhook/2012804957","active":true}""";
     private const string GoodTest = """{"success":true,"statusCode":200}""";
+
+    /// <summary>核對 T00 只使用音訊科技固定路徑，首次設定、LINE 驗收及最後讀回皆一致。</summary>
+    [Fact]
+    public async Task SpeechMessageOa_FirstProvision_UsesFixedRoute()
+    {
+        const string t00 = "2012805090";
+        const string endpoint = "https://gs2-test.speechmessage.com.tw/webhook/speechmessage";
+        const string active = """{"endpoint":"https://gs2-test.speechmessage.com.tw/webhook/speechmessage","active":true}""";
+        await RunAsync(async (root, client, seen) =>
+        {
+            await T01WebhookProbe.RunSpeechMessageOaAsync(client, t00, Token, root,
+                static _ => Task.CompletedTask, CancellationToken.None);
+            Assert.Equal(["GET " + Ready, "POST " + Verify, "GET " + Settings,
+                "PUT " + Settings, "GET " + Settings, "POST " + WebhookTest, "GET " + Settings], seen);
+        }, [(200, "{}"), (200, """{"client_id":"2012805090"}"""), (404, "{}"),
+            (200, "{}"), (200, active), (200, GoodTest), (200, active)], endpoint);
+    }
+
+    /// <summary>T01 憑證誤用於 T00 時，在任何網路請求之前拒絕。</summary>
+    [Fact]
+    public async Task SpeechMessageOa_RejectsT01()
+    {
+        await RunAsync((root, client, seen) =>
+        {
+            Assert.Throws<InvalidDataException>(() =>
+            {
+                _ = T01WebhookProbe.RunSpeechMessageOaAsync(client, Channel, Token, root,
+                    static _ => Task.CompletedTask, CancellationToken.None);
+            });
+            Assert.Empty(seen);
+            return Task.CompletedTask;
+        }, []);
+    }
 
     /// <summary>用錯誤、重複、非字串的 client_id 或錯誤 HTTP 驗證身分拒絕，且只送唯讀權杖核對請求。</summary>
     [Theory]
@@ -166,13 +199,14 @@ public sealed class T01WebhookProbeTests
         T01WebhookProbe.RunAsync(client, Channel, Token, root, static _ => Task.CompletedTask, CancellationToken.None);
 
     /// <summary>每案建立獨占的本機資源，驗證所有預期回應恰好消費後才回收暫存目錄。</summary>
-    private static async Task RunAsync(Func<string, HttpClient, List<string>, Task> assertion, (int, string)[] responses)
+    private static async Task RunAsync(Func<string, HttpClient, List<string>, Task> assertion, (int, string)[] responses,
+        string endpoint = "https://gs2-test.speechmessage.com.tw/webhook/2012804957")
     {
         var directory = Directory.CreateTempSubdirectory("f2-t01-offline-");
         try
         {
             List<string> seen = [];
-            using var handler = new ScriptedHttp(directory.FullName, new Queue<(int, string)>(responses), seen);
+            using var handler = new ScriptedHttp(directory.FullName, new Queue<(int, string)>(responses), seen, endpoint);
             using var client = new HttpClient(handler, disposeHandler: false);
             await assertion(directory.FullName, client, seen);
             Assert.Empty(handler.Remaining);
@@ -184,7 +218,7 @@ public sealed class T01WebhookProbeTests
     }
 
     /// <summary>合成傳輸只借用本案的清單及目錄，監視驗證或寫入次序，沒有網路或背景活動。</summary>
-    private sealed class ScriptedHttp(string root, Queue<(int, string)> responses, List<string> seen) : HttpMessageHandler
+    private sealed class ScriptedHttp(string root, Queue<(int, string)> responses, List<string> seen, string endpoint) : HttpMessageHandler
     {
         /// <summary>測試 owner 用來確認每個預期回應恰好被本案讀取。</summary>
         internal Queue<(int, string)> Remaining => responses;
@@ -202,7 +236,7 @@ public sealed class T01WebhookProbeTests
             {
                 Assert.NotEmpty(Directory.GetFiles(root, "*baseline*"));
                 var body = await request.Content!.ReadAsStringAsync(cancellationToken);
-                Assert.Contains("https://gs2-test.speechmessage.com.tw/webhook/2012804957", body, StringComparison.Ordinal);
+                Assert.Contains(endpoint, body, StringComparison.Ordinal);
                 if (request.Method == HttpMethod.Put)
                     Assert.Contains("baselineSha256", File.ReadAllText(Path.Combine(root, "provision-intent.json")), StringComparison.Ordinal);
             }

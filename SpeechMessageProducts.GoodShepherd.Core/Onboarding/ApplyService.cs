@@ -255,7 +255,7 @@ public sealed class ApplyService
             NormalizeOptional(submission.RegistrationNumber), submission.ContactName.Trim(),
             submission.ContactPhone.Trim(), NormalizeOptional(submission.ContactEmail),
             verifiedApplicantLineUserId, ApplicationStatus.Submitted, new VerificationChecklist(),
-            new ApplicationConsent(consentVersion, nowUtc), guard);
+            new ApplicationConsent(consentVersion, nowUtc), guard, reviewVersion: 1);
 
         var createResult = await store.CreateIfAbsentAsync(application, cancellationToken).ConfigureAwait(false);
         return createResult.Disposition switch
