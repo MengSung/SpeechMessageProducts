@@ -2,7 +2,7 @@
  * 檔案整體說明
  * 目的與定位：保護 G1-2 開通審核 Core service 的資格核驗、F8 營運角色、RowVersion CAS、核驗事件冪等與租戶配發契約。
  * 主要流程：每案建立獨立 TenantApplication、review store、F8 roster fake 與 provisioning fake，經正式 ReviewService 決定審核或核驗；Barrier 令多個 service 都讀到相同資料列版本後才進入 fake store 的原子 CAS。
- * 故障注入與決定性斷言：測試包含未完成清單、非營運角色、舊版本、核准重播、核驗 CAS 中斷與同事件重播、不同核驗項目並行及核准／駁回競爭。回報成功但讀回核驗結果或稽核不符時，不得確認駁回或配發帳戶。並行工作均完整等待。
+ * 故障注入與決定性斷言：測試包含未完成清單、非營運角色、舊版本、核准重播、核驗 CAS 中斷與同事件重播、不同核驗項目並行及核准／駁回競爭。在決定寫入前插入同版核驗操作，確認只保存一次決定並保留最新稽核。回報成功但讀回核驗結果或稽核不符時，不得確認駁回或配發帳戶。並行工作均完整等待。
  * 使用邊界與維護：所有識別、聯絡資料、時間及 account ID 都是單案合成值，不讀 Secrets、不連 D365／LINE；fake 無外部資源，測試 owner 在案例結束後由 GC 回收純記憶體物件，沒有未等待的背景工作。這些結果不代表 D365 CAS、唯一鍵或手機驗收。
  */
 using System;
@@ -147,6 +147,51 @@ public sealed class ReviewServiceTests
         Assert.Equal(ReviewResultKind.Applied, result.Kind);
         Assert.Equal(1, fixture.Store.SuccessfulUpdates);
         Assert.Equal(1, fixture.Store.Current.ReviewVersion);
+    }
+
+    /// <summary>
+    /// 在決定首次條件寫入前插入同版核驗操作，原核准或駁回應以重新授權後的權威清單續作。
+    /// 只保存一次決定，且不得用原卡的清單覆蓋較晚的核驗稽核。
+    /// </summary>
+    [Theory]
+    [InlineData(ReviewDecision.Approve)]
+    [InlineData(ReviewDecision.Reject)]
+    public async Task Review_SameContentVerificationRace_UsesCurrentAudit(ReviewDecision decision)
+    {
+        var fixture = new Fixture(checklistComplete: true);
+        const string operatorLineId = "U11111111111111111111111111111111";
+        var command = new ReviewCommand(fixture.Application.Id, 1, decision,
+            decision == ReviewDecision.Reject ? "資料不符" : null);
+        var clear = new VerificationCommand(command.ApplicationId, 1, VerificationItem.PublicPhoneCallback,
+            false, "other-event-clear", 0);
+        fixture.Store.BeforeUpdate = () =>
+        {
+            fixture.Store.BeforeUpdate = null;
+            var cleared = fixture.Verifier.SetVerificationAsync(clear, fixture.OperatorContactId, operatorLineId,
+                CancellationToken.None).GetAwaiter().GetResult();
+            Assert.Equal(VerificationResultKind.Applied, cleared.Kind);
+            if (decision == ReviewDecision.Approve)
+            {
+                var restore = clear with { Verified = true, WebhookEventId = "other-event-restore", ExpectedItemRevision = 1 };
+                var restored = fixture.Verifier.SetVerificationAsync(restore, fixture.OperatorContactId, operatorLineId,
+                    CancellationToken.None).GetAwaiter().GetResult();
+                Assert.Equal(VerificationResultKind.Applied, restored.Kind);
+            }
+        };
+
+        var result = await fixture.Service.DecideAsync(command, fixture.OperatorContactId, CancellationToken.None);
+
+        bool approved = decision == ReviewDecision.Approve;
+        Assert.Equal(ReviewResultKind.Applied, result.Kind);
+        Assert.Equal(!approved, result.RejectionConfirmed);
+        Assert.Equal(2, fixture.Store.UpdateCount);
+        Assert.Equal(1, fixture.Store.SuccessfulUpdates);
+        Assert.Equal(approved ? 1 : 0, fixture.Provisioning.CreateCount);
+        Assert.Equal(1, fixture.Store.Current.ReviewVersion);
+        Assert.Equal(approved ? ApplicationStatus.Approved : ApplicationStatus.Rejected, fixture.Store.Current.Status);
+        Assert.Equal(approved, fixture.Store.Current.VerificationChecklist.PublicPhoneCallbackVerified);
+        Assert.Equal(approved ? "other-event-restore" : "other-event-clear",
+            fixture.Store.Current.VerificationChecklist.CallbackAudit?.EventId);
     }
 
     /// <summary>送出成功但讀回為另一位審核者或另一時刻，拒絕從該快照申請教會帳戶。</summary>
@@ -728,7 +773,7 @@ public sealed class ReviewServiceTests
             {
                 if (current.Id != mutation.ApplicationId || current.Version != mutation.ExpectedVersion ||
                     current.Status != mutation.ExpectedStatus) return Task.FromResult(false);
-                current = current.WithReview(ReadCommittedReview?.Invoke(mutation) ?? mutation, "v2");
+                current = current.WithReview(ReadCommittedReview?.Invoke(mutation) ?? mutation, NextRowVersion());
                 Interlocked.Increment(ref successfulUpdates);
                 return Task.FromResult(true);
             }
@@ -745,18 +790,20 @@ public sealed class ReviewServiceTests
                     current.ReviewVersion != mutation.ExpectedReviewVersion ||
                     current.Status is not (ApplicationStatus.Submitted or ApplicationStatus.UnderReview))
                     return Task.FromResult(false);
-                string nextVersion = "v" + (Volatile.Read(ref successfulUpdates) +
-                    Volatile.Read(ref successfulVerificationUpdates) + 2).ToString(System.Globalization.CultureInfo.InvariantCulture);
                 current = new TenantApplication(current.Id, current.Product, current.CorrelationId, current.CaseNumber,
                     current.OrganizationName, current.OrganizationAddress, current.EstimatedMemberCount, current.TaxId,
                     current.RegistrationNumber, current.ContactName, current.ContactPhone, current.ContactEmail,
                     current.ApplicantLineUserId, current.Status, mutation.Checklist, current.Consent, current.OpenGuard,
-                    nextVersion, current.ReviewerContactId, current.ReviewedAtUtc, current.RejectionReason,
+                    NextRowVersion(), current.ReviewerContactId, current.ReviewedAtUtc, current.RejectionReason,
                     current.ReviewVersion);
                 Interlocked.Increment(ref successfulVerificationUpdates);
                 return Task.FromResult(true);
             }
         }
+
+        /// <summary>在持有資料列鎖期間產生下一個合成版本，兩種寫入共用同一累計值。</summary>
+        private string NextRowVersion() =>
+            "v" + (successfulUpdates + successfulVerificationUpdates + 2).ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 
     /// <summary>以 application ID 作唯一鍵，並行 Ensure 對同一案件只配置一個 account identity。</summary>

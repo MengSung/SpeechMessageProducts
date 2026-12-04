@@ -3,7 +3,7 @@
  * 目的與定位：實作 G1-2 開通案件的純 Core 審核流程，將 F8 營運授權、完整核驗門檻、案件版本 CAS 與 account 冪等配發依序組合。
  * 主要功能與流程：先由 OperatorRoster 即時確認固定平台範圍的審核角色，再查案件身分與版本，最後以 IReviewStore 原子保存核驗、審核者、UTC 時間、決定及結案 guard。核驗按鈕由 VerificationService 處理。首次決定須讀回相同審核人、UTC 時間、目標狀態、理由、原清單及核驗稽核，並確認資料列版本確已更新。中斷後只接受相符的原決定，供冪等配發或駁回後續流程使用。
  * 信任與隔離：ApplicationId、product、版本與 reviewer Contact 都是待驗證識別；平台 account、產品及 F8 feature 固定於組合根。Core 不接受 postback Actor 的授權結果，也不把申請內容放入公開結果或診斷。
- * 資源與失敗：store 與 provisioner 每個方法只借用本次呼叫的依賴並接收 caller cancellation；service 不保存案件、Actor、token、timer 或背景工作。CAS 衝突後重新讀回分類；SDK、配發及清理故障保留原例外，重試仍沿用 application ID。
+ * 資源與失敗：store 與 provisioner 每個方法只借用本次呼叫的依賴並接收 caller cancellation；service 不保存案件、Actor、token、timer 或背景工作。CAS 衝突後重驗 F8 及建卡內容版本，只有較新資料列仍符合原決定條件時才多嘗試一次，不覆寫並行核驗或既有終態。SDK、配發及清理故障保留原例外，重試仍沿用 application ID。
  * 驗證方式：ReviewServiceTests 以原子記憶體 fake store、可控 F8 roster 與 application-ID 唯一的 provisioning fake 驗證拒絕、重送及併發。此結果不代表 Dataverse RowVersion、alternate key 或 LINE 實機驗收。
  */
 using System;
@@ -178,49 +178,50 @@ public sealed class ReviewService
         return assessment.Result;
     }
 
-    /// <summary>每次重驗 F8；核准只採用 store 讀回的權威 checklist，核驗、決定與 audit 同一 CAS。</summary>
+    /// <summary>
+    /// 每次重驗 F8，使用權威清單原子保存決定與稽核。同一內容版本仍符合條件時，
+    /// 可沿原命令以較新的資料列版本再嘗試一次。補件、撤權或核驗不足由重新檢查直接拒絕。
+    /// </summary>
     public async Task<ReviewResult> DecideAsync(ReviewCommand command, Guid reviewerContactId,
         CancellationToken cancellationToken)
     {
-        DecisionAssessment assessment = await AssessAsync(command, reviewerContactId, cancellationToken).ConfigureAwait(false);
-        if (assessment.Application is not { } application) return assessment.Result;
-        if (assessment.Result.Kind == ReviewResultKind.AlreadyProcessed)
-            return await ContinueProcessedReviewAsync(assessment, application, command, reviewerContactId, cancellationToken)
-                .ConfigureAwait(false);
-        if (assessment.Result.Kind != ReviewResultKind.Ready) return assessment.Result;
-
-        ApplicationStatus targetStatus = command.Decision == ReviewDecision.Approve
-            ? ApplicationStatus.Approved
-            : ApplicationStatus.Rejected;
-        string? rejectionReason = targetStatus == ApplicationStatus.Rejected ? command.RejectionReason : null;
-
-        cancellationToken.ThrowIfCancellationRequested();
-        DateTime reviewedUtc = clock.UtcNow;
-        if (reviewedUtc.Kind != DateTimeKind.Utc) throw new InvalidOperationException("Review clock must return UTC.");
-        reviewedUtc = new DateTime(reviewedUtc.Ticks - reviewedUtc.Ticks % TimeSpan.TicksPerSecond, DateTimeKind.Utc);
-        var mutation = new ReviewMutation(application.Id, application.Version!, application.Status, targetStatus,
-            application.VerificationChecklist, reviewerContactId, new DateTimeOffset(reviewedUtc), rejectionReason);
-        if (!await store.TryUpdateReviewAsync(mutation, cancellationToken).ConfigureAwait(false))
+        ReviewMutation mutation;
+        string? lastAttemptedVersion = null;
+        const int maximumWrites = 2;
+        for (int attempts = 0; ; attempts++)
         {
-            DecisionAssessment changed = await AssessAsync(command, reviewerContactId, cancellationToken).ConfigureAwait(false);
-            if (changed.Result.Kind == ReviewResultKind.AlreadyProcessed && changed.Application is { } processed)
-                return await ContinueProcessedReviewAsync(changed, processed, command, reviewerContactId, cancellationToken)
+            DecisionAssessment assessment = await AssessAsync(command, reviewerContactId, cancellationToken).ConfigureAwait(false);
+            if (assessment.Application is not { } application) return assessment.Result;
+            if (assessment.Result.Kind == ReviewResultKind.AlreadyProcessed)
+                return await ContinueProcessedReviewAsync(assessment, application, command, reviewerContactId, cancellationToken)
                     .ConfigureAwait(false);
-            if (changed.Result.Kind != ReviewResultKind.Ready) return changed.Result;
-            return Result(ReviewResultKind.StaleVersion, command.ApplicationId);
+            if (assessment.Result.Kind != ReviewResultKind.Ready) return assessment.Result;
+            if (attempts == maximumWrites || application.Version == lastAttemptedVersion)
+                return Result(ReviewResultKind.StaleVersion, command.ApplicationId);
+
+            var targetStatus = command.Decision == ReviewDecision.Approve ? ApplicationStatus.Approved : ApplicationStatus.Rejected;
+            string? rejectionReason = targetStatus == ApplicationStatus.Rejected ? command.RejectionReason : null;
+            cancellationToken.ThrowIfCancellationRequested();
+            DateTime reviewedUtc = clock.UtcNow;
+            if (reviewedUtc.Kind != DateTimeKind.Utc) throw new InvalidOperationException("Review clock must return UTC.");
+            reviewedUtc = new DateTime(reviewedUtc.Ticks - reviewedUtc.Ticks % TimeSpan.TicksPerSecond, DateTimeKind.Utc);
+            mutation = new ReviewMutation(application.Id, application.Version!, application.Status, targetStatus,
+                application.VerificationChecklist, reviewerContactId, new DateTimeOffset(reviewedUtc), rejectionReason);
+            if (await store.TryUpdateReviewAsync(mutation, cancellationToken).ConfigureAwait(false)) break;
+            lastAttemptedVersion = mutation.ExpectedVersion;
         }
 
         TenantApplication? committed = await store.FindByIdAsync(product, command.ApplicationId, cancellationToken)
             .ConfigureAwait(false);
         if (committed is null || committed.Product != product || committed.Id != command.ApplicationId ||
-            committed.Status != targetStatus || committed.ReviewVersion != command.ExpectedReviewVersion ||
-            string.IsNullOrWhiteSpace(committed.Version) || committed.Version == application.Version ||
+            committed.Status != mutation.TargetStatus || committed.ReviewVersion != command.ExpectedReviewVersion ||
+            string.IsNullOrWhiteSpace(committed.Version) || committed.Version == mutation.ExpectedVersion ||
             committed.ReviewerContactId != mutation.ReviewerContactId || committed.ReviewedAtUtc != mutation.ReviewedAtUtc ||
-            !string.Equals(committed.RejectionReason, rejectionReason, StringComparison.Ordinal) ||
+            !string.Equals(committed.RejectionReason, mutation.RejectionReason, StringComparison.Ordinal) ||
             !MatchesCommittedChecklist(mutation.Checklist, committed.VerificationChecklist))
             throw new InvalidOperationException("Review store did not publish its committed decision.");
 
-        if (targetStatus == ApplicationStatus.Rejected)
+        if (mutation.TargetStatus == ApplicationStatus.Rejected)
             return Result(ReviewResultKind.Applied, command.ApplicationId) with { RejectionConfirmed = true };
         if (!HasApprovalAudit(committed))
             throw new InvalidOperationException("Review store did not publish its committed approval audit.");
