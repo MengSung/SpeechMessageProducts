@@ -1,0 +1,77 @@
+/*
+檔案整體說明
+目的與定位：定義 G1-7 發碼、兌換與分派使用的跨線資料，供 G1-5 管理員及會友註冊共同使用。
+主要功能與流程：伺服器傳入已核對的教會與 Channel，發碼結果僅供一次交付，兌換回執
+帶正式邀請識別供下游作業冪等。請求與回執的診斷文字不展開邀請碼、個資或穩定識別。
+使用邊界與維護：固定產品和組織由 Host 綁定。型別不核身、不保存全域資料或擁有資源。
+明碼、LINE 主體和 Contact 只由當次伺服器流程持有，不能加入日誌或診斷。隔離及有界保存由服務負責。
+*/
+using System;
+
+namespace SpeechMessageProducts.GoodShepherd.Core.Invites;
+
+/// <summary>支援的邀請目的，持久層須以已發布的選項語意轉換。</summary>
+public enum InvitePurpose
+{
+    /// <summary>交給線 A 的管理員綁定流程。</summary>
+    Administrator = 1,
+
+    /// <summary>綁定已核對的既有會友。</summary>
+    MemberBinding,
+
+    /// <summary>接續代註冊的指定流程。</summary>
+    ProxyRegistration
+}
+
+/// <summary>固定產品組織內已核對的發碼或兌換範圍。</summary>
+/// <param name="ChurchId">正式教會帳戶。</param>
+/// <param name="ChannelId">正式 Channel 資料列識別。</param>
+public readonly record struct InviteScope(Guid ChurchId, Guid ChannelId)
+{
+    /// <summary>只輸出型別名稱，避免日誌展開教會及 Channel 的識別。</summary>
+    public override string ToString() => nameof(InviteScope);
+}
+
+/// <summary>伺服器已授權的發碼命令，不能直接使用 HTTP 或 LINE 本文映射的資料。</summary>
+/// <param name="Scope">發碼時已核對的教會與 Channel。</param>
+/// <param name="Purpose">由發碼流程核定的用途。</param>
+/// <param name="IssuerContactId">權威發碼者 Contact。經核准的系統開通沒有 Contact 時可為空。</param>
+/// <param name="TargetContactId">已核對的指定會友。用途沒有指定會友時可為空。</param>
+public sealed record InviteIssueRequest(InviteScope Scope, InvitePurpose Purpose, Guid? IssuerContactId, Guid? TargetContactId)
+{
+    /// <summary>只輸出型別名稱，避免日誌展開身分欄位。</summary>
+    public override string ToString() => nameof(InviteIssueRequest);
+}
+
+/// <summary>已保存的邀請與需交付的明碼，限發碼流程短暫持有。</summary>
+/// <param name="InviteId">正式邀請識別，可用於授權撤銷。</param>
+/// <param name="Code">一次性明碼。只交付給受邀人，不序列化至一般日誌或重試狀態。</param>
+/// <param name="ExpiresAt">已保存的邀請到期時刻。</param>
+public sealed record IssuedInvite(Guid InviteId, string Code, DateTimeOffset ExpiresAt)
+{
+    /// <summary>只輸出型別名稱，避免日誌展開明碼或邀請識別。</summary>
+    public override string ToString() => nameof(IssuedInvite);
+}
+
+/// <summary>已驗證來源的兌換命令。明碼是唯一由訊息本文帶入的值。</summary>
+/// <param name="Scope">Host 由已驗證事件推導的教會和 Channel。</param>
+/// <param name="LineUserId">已驗證事件的 LINE 主體。</param>
+/// <param name="OperationId">伺服器依正式來源事件產生的穩定識別，原事件重送沿用同值。</param>
+/// <param name="Code">使用者輸入的一次性明碼，僅在本次呼叫使用。</param>
+public sealed record InviteRedeemRequest(InviteScope Scope, string LineUserId, Guid OperationId, string Code)
+{
+    /// <summary>只輸出型別名稱，避免日誌展開明碼或主體。</summary>
+    public override string ToString() => nameof(InviteRedeemRequest);
+}
+
+/// <summary>權威儲存確認的兌換回執，供伺服器續辦已核定的用途。</summary>
+/// <param name="InviteId">正式邀請主鍵，同一兌換的下游作業沿用它。</param>
+/// <param name="Scope">權威邀請所屬教會和 Channel。</param>
+/// <param name="Purpose">由保存的邀請讀回的用途。</param>
+/// <param name="LineUserId">已回讀相符的 LINE 主體，僅供此次伺服器流程使用。</param>
+/// <param name="TargetContactId">發碼時已核對的指定會友，續辦時仍需即時重驗。</param>
+public sealed record InviteRedemption(Guid InviteId, InviteScope Scope, InvitePurpose Purpose, string LineUserId, Guid? TargetContactId)
+{
+    /// <summary>只輸出型別名稱，避免日誌展開兌換身分。</summary>
+    public override string ToString() => nameof(InviteRedemption);
+}
