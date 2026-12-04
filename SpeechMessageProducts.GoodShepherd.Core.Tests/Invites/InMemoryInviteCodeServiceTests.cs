@@ -28,7 +28,7 @@ public sealed class InMemoryInviteCodeServiceTests
     {
         using var service = new InMemoryInviteCodeService(() => Start);
         var scope = new InviteScope(Guid.NewGuid(), Guid.NewGuid());
-        var invitation = await service.IssueAsync(new(scope, InvitePurpose.Administrator, null, null), default);
+        var invitation = await service.IssueAsync(new(scope, InvitePurpose.Administrator, Guid.NewGuid(), null, null), default);
         Assert.Matches("^[A-HJ-NP-Z2-9]{8}$", invitation.Code);
         Assert.Equal(Start.AddDays(14), invitation.ExpiresAt);
         Assert.DoesNotContain(invitation.Code, invitation.ToString(), StringComparison.Ordinal);
@@ -49,7 +49,7 @@ public sealed class InMemoryInviteCodeServiceTests
         var original = success.LineUserId == FirstSubject ? first : other;
         Assert.Equal(success, await service.RedeemAsync(original, default));
         Assert.Null(await service.RedeemAsync(original with { OperationId = Guid.NewGuid() }, default));
-        var another = await service.IssueAsync(new(scope, InvitePurpose.ProxyRegistration, null, null), default);
+        var another = await service.IssueAsync(new(scope, InvitePurpose.ProxyRegistration, Guid.NewGuid(), null, null), default);
         Assert.Null(await service.RedeemAsync(original with { Code = another.Code }, default));
     }
 
@@ -61,10 +61,10 @@ public sealed class InMemoryInviteCodeServiceTests
         using var service = new InMemoryInviteCodeService(() => now);
         var scope = new InviteScope(Guid.NewGuid(), Guid.NewGuid());
         var elsewhere = scope with { ChannelId = Guid.NewGuid() };
-        var issue = new InviteIssueRequest(scope, InvitePurpose.Administrator, null, null);
+        var issue = new InviteIssueRequest(scope, InvitePurpose.Administrator, Guid.NewGuid(), null, null);
         var invitation = await service.IssueAsync(issue, default);
-        var otherInvitation = await service.IssueAsync(issue, default);
-        var elsewhereInvitation = await service.IssueAsync(issue with { Scope = elsewhere }, default);
+        var otherInvitation = await service.IssueAsync(issue with { OperationId = Guid.NewGuid() }, default);
+        var elsewhereInvitation = await service.IssueAsync(issue with { Scope = elsewhere, OperationId = Guid.NewGuid() }, default);
         for (var i = 0; i < 5; i++)
             Assert.Null(await service.RedeemAsync(new(scope, FirstSubject, Guid.NewGuid(), "invalid!"), default));
 
@@ -84,7 +84,7 @@ public sealed class InMemoryInviteCodeServiceTests
         var now = Start;
         using var service = new InMemoryInviteCodeService(() => now);
         var scope = new InviteScope(Guid.NewGuid(), Guid.NewGuid());
-        var issue = new InviteIssueRequest(scope, InvitePurpose.MemberBinding, Guid.NewGuid(), Guid.NewGuid());
+        var issue = new InviteIssueRequest(scope, InvitePurpose.MemberBinding, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         var invitation = await service.IssueAsync(issue, default);
         var request = new InviteRedeemRequest(scope, FirstSubject, Guid.NewGuid(), invitation.Code);
         var foreignChurch = scope with { ChurchId = Guid.NewGuid() };
@@ -96,11 +96,28 @@ public sealed class InMemoryInviteCodeServiceTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await service.RedeemAsync(request, cancelled.Token));
         Assert.True(await service.RevokeAsync(scope, invitation.InviteId, default));
         Assert.Null(await service.RedeemAsync(request, default));
-        var expires = await service.IssueAsync(issue, default);
+        var expires = await service.IssueAsync(issue with { OperationId = Guid.NewGuid() }, default);
         now = expires.ExpiresAt;
         Assert.Null(await service.RedeemAsync(request with { Code = expires.Code }, default));
         Assert.False(await service.RevokeAsync(scope, expires.InviteId, default));
         service.Dispose();
         await Assert.ThrowsAsync<ObjectDisposedException>(async () => await service.IssueAsync(issue, default));
+    }
+
+    /// <summary>發碼回覆遺失可用原作業取回同碼。異範圍或已過期的原作業禁止重發。</summary>
+    [Fact]
+    public async Task OriginalIssueOperation_OnlyResumesTheSameActiveInvitation()
+    {
+        var now = Start;
+        using var service = new InMemoryInviteCodeService(() => now);
+        var scope = new InviteScope(Guid.NewGuid(), Guid.NewGuid());
+        var issue = new InviteIssueRequest(scope, InvitePurpose.Administrator, Guid.NewGuid(), null, null);
+        var original = await service.IssueAsync(issue, default);
+        now = Start.AddHours(1);
+        Assert.Equal(original, await service.IssueAsync(issue, default));
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await service.IssueAsync(issue with { Scope = scope with { ChurchId = Guid.NewGuid() } }, default));
+        now = original.ExpiresAt;
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await service.IssueAsync(issue, default));
     }
 }

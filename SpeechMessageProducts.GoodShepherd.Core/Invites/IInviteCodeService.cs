@@ -16,7 +16,8 @@ namespace SpeechMessageProducts.GoodShepherd.Core.Invites;
 public interface IInviteCodeService
 {
     /// <summary>
-    /// 持久保存雜湊後才交付八碼明文，效期十四天。提交未明時交由呼叫端查證，禁止自動發出另一筆。
+    /// 持久保存雜湊後才交付八碼明文，效期十四天。同一已驗作業可續辦原邀請，同鍵遇到不同範圍或用途、已撤銷、
+    /// 已用或失效時拒絕。提交未明時只用原作業查證。
     /// </summary>
     Task<IssuedInvite> IssueAsync(InviteIssueRequest request, CancellationToken cancellationToken);
 

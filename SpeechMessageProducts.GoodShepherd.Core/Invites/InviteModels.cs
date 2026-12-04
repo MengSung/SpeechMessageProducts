@@ -35,9 +35,11 @@ public readonly record struct InviteScope(Guid ChurchId, Guid ChannelId)
 /// <summary>伺服器已授權的發碼命令，不能直接使用 HTTP 或 LINE 本文映射的資料。</summary>
 /// <param name="Scope">發碼時已核對的教會與 Channel。</param>
 /// <param name="Purpose">由發碼流程核定的用途。</param>
+/// <param name="OperationId">伺服器為該次發碼意圖配置的穩定識別。遺失回覆時沿用同值。</param>
 /// <param name="IssuerContactId">權威發碼者 Contact。經核准的系統開通沒有 Contact 時可為空。</param>
 /// <param name="TargetContactId">已核對的指定會友。用途沒有指定會友時可為空。</param>
-public sealed record InviteIssueRequest(InviteScope Scope, InvitePurpose Purpose, Guid? IssuerContactId, Guid? TargetContactId)
+public sealed record InviteIssueRequest(InviteScope Scope, InvitePurpose Purpose, Guid OperationId, Guid? IssuerContactId,
+    Guid? TargetContactId)
 {
     /// <summary>只輸出型別名稱，避免日誌展開身分欄位。</summary>
     public override string ToString() => nameof(InviteIssueRequest);

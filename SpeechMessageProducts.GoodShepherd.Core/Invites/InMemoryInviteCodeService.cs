@@ -4,7 +4,7 @@
 主要功能與流程：以八碼隨機值發出測試邀請。記憶體以執行個體的獨立金鑰雜湊明碼與 LINE
 主體，再依同教會、Channel 和原事件完成兌換、回讀或撤銷。第五次失敗起鎖十五分鐘。
 使用邊界與維護：固定部署範圍由建立者負責。短鎖區內完成變更，不呼叫其他服務。邀請及
-嘗試各有固定容量。到期資料在後續操作移除，沒有背景清理。擁有者在測試結束時 Dispose，
+嘗試各有固定容量。邀請到期後只保留作業索引以防重發，沒有背景清理。擁有者在測試結束時 Dispose，
 清空資料與金鑰。此假服務的競爭及生命週期驗證只適用於單一程序，不提供正式持久性。
 */
 using System;
@@ -25,6 +25,7 @@ public sealed class InMemoryInviteCodeService(Func<DateTimeOffset> utcNow) : IIn
     private readonly object gate = new();
     private readonly Func<DateTimeOffset> clock = utcNow ?? throw new ArgumentNullException(nameof(utcNow));
     private readonly Dictionary<string, Entry> entries = new(StringComparer.Ordinal);
+    private readonly Dictionary<Guid, string> issuedByOperation = new();
     private readonly Dictionary<Guid, string> operations = new();
     private readonly Dictionary<(Guid Channel, string Subject), (int Count, DateTimeOffset Until)> failures = new();
     private readonly byte[] key = RandomBytes(32);
@@ -34,7 +35,7 @@ public sealed class InMemoryInviteCodeService(Func<DateTimeOffset> utcNow) : IIn
     public Task<IssuedInvite> IssueAsync(InviteIssueRequest request, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (request is null || !Valid(request.Scope) ||
+        if (request is null || !Valid(request.Scope) || request.OperationId == Guid.Empty ||
             request.Purpose is not (InvitePurpose.Administrator or InvitePurpose.MemberBinding or InvitePurpose.ProxyRegistration) ||
             request.IssuerContactId == Guid.Empty || request.TargetContactId == Guid.Empty ||
             (request.Purpose == InvitePurpose.MemberBinding && request.TargetContactId is null))
@@ -44,17 +45,25 @@ public sealed class InMemoryInviteCodeService(Func<DateTimeOffset> utcNow) : IIn
         lock (gate)
         {
             Prepare(now, cancellationToken);
-            if (entries.Count >= Capacity)
+            if (issuedByOperation.TryGetValue(request.OperationId, out var saved))
+            {
+                if (!entries.TryGetValue(saved, out var existing) || existing.Request != request || existing.Revoked ||
+                    existing.OperationId != Guid.Empty)
+                    throw new InvalidOperationException("原發碼作業不可續用。");
+                return Task.FromResult(new IssuedInvite(existing.Id, CodeFor(existing.Id), existing.ExpiresAt));
+            }
+            if (issuedByOperation.Count >= Capacity)
                 throw new InvalidOperationException("離線邀請紀錄已達上限。");
             for (var attempt = 0; attempt < 8; attempt++)
             {
-                var code = NewCode();
+                var id = Guid.NewGuid();
+                var code = CodeFor(id);
                 var digest = Digest(1, code);
                 if (entries.ContainsKey(digest))
                     continue;
-                var id = Guid.NewGuid();
                 var expiry = now.AddDays(14);
                 entries.Add(digest, new Entry(id, request, expiry));
+                issuedByOperation.Add(request.OperationId, digest);
                 return Task.FromResult(new IssuedInvite(id, code, expiry));
             }
             throw new InvalidOperationException("無法配置離線邀請碼。");
@@ -127,6 +136,7 @@ public sealed class InMemoryInviteCodeService(Func<DateTimeOffset> utcNow) : IIn
         {
             disposed = true;
             entries.Clear();
+            issuedByOperation.Clear();
             operations.Clear();
             failures.Clear();
             Array.Clear(key, 0, key.Length);
@@ -183,14 +193,24 @@ public sealed class InMemoryInviteCodeService(Func<DateTimeOffset> utcNow) : IIn
         finally { Array.Clear(bytes, 0, bytes.Length); }
     }
 
-    /// <summary>以三十二個不易混淆字元和獨立亂數產生固定八碼，不保存來源緩衝。</summary>
-    private static string NewCode()
+    /// <summary>以執行個體的獨立金鑰與原邀請 ID 導出固定八碼，以便測試原發碼續辦而不保留明碼。</summary>
+    private string CodeFor(Guid id)
     {
-        var bytes = RandomBytes(8);
-        var chars = new char[bytes.Length];
-        for (var i = 0; i < bytes.Length; i++)
-            chars[i] = Alphabet[bytes[i] & 31];
-        return new string(chars);
+        using var mac = new HMACSHA256(key);
+        // 這個輸入固定 16 bytes，與兩種附用途前綴的文字雜湊輸入長度不同。
+        var digest = mac.ComputeHash(id.ToByteArray());
+        var chars = new char[8];
+        try
+        {
+            for (var i = 0; i < chars.Length; i++)
+                chars[i] = Alphabet[digest[i] & 31];
+            return new string(chars);
+        }
+        finally
+        {
+            Array.Clear(digest, 0, digest.Length);
+            Array.Clear(chars, 0, chars.Length);
+        }
     }
 
     /// <summary>每次獨占系統亂數產生器，填滿指定的小型緩衝後即釋放。</summary>
