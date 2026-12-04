@@ -1,7 +1,7 @@
 /*
  * 檔案整體說明
  * 目的與定位：F9 在好牧人 Program 的單行組合入口，將完整 F3 的固定組織、F8 即時授權、審核引擎及 F5 唯一推播出口接起，不提供新的匿名業務端點。
- * 主要功能與流程：未配置 F3 不替換 Inactive handler；完整時同一容器註冊單一 DataverseApprovalService，窄租約轉接固定 manager，事件 scope 只借用引擎與 gateway。Host 啟動先解析 gateway 不發送，停止依 queue→審核→gateway→Channel 排空；並行停止設定在HostOptions解析時拒絕。
+ * 主要功能與流程：未配置 F3 不替換 Inactive handler；完整時同一容器註冊單一 DataverseApprovalService，窄租約轉接固定 manager，事件 scope 只借用引擎與 gateway。平台分派介面與原 F9 指向同一 owner，平台權威規則由完整的線 A 接線提供。Host 啟動先解析 gateway 不發送，停止依 queue→審核→gateway→Channel 排空。
  * 使用邊界與維護：factory 不依 Actor 選組織，不保存身分、token 或 Entity，DI 擁有唯一服務及生命週期；租約每次使用結束後 fault／Dispose，既有池與診斷仍由原 Host 擁有。啟停取消不能遺棄任務，真清理故障仍嘗試後續 owner 並保留原 Exception；離線接線不是實機驗收。
  */
 using System.Runtime.ExceptionServices;
@@ -34,9 +34,10 @@ internal static class GoodShepherd2ApprovalHosting
         builder.Services.AddSingleton(provider => new DataverseApprovalService(
             ct => new SdkLease(provider.GetRequiredService<IDataverseConnectionManager>().Acquire(ct)),
             provider.GetRequiredService<IAccessPolicy>(), provider.GetRequiredService<ExceptionDiagnostics>(), GoodShepherd2Product.Name, organization,
-            provider.GetRequiredService<TimeProvider>()));
+            provider.GetRequiredService<TimeProvider>(), provider.GetService<IApprovalScopePolicy>()));
         builder.Services.AddSingleton<IApprovalService>(provider => provider.GetRequiredService<DataverseApprovalService>());
         builder.Services.AddSingleton<IApprovalActorResolver>(provider => provider.GetRequiredService<DataverseApprovalService>());
+        builder.Services.AddSingleton<IApprovalTypedEventDispatcher>(provider => provider.GetRequiredService<DataverseApprovalService>());
         builder.Services.RemoveAll<IWebhookEnvelopeHandler>();
         builder.Services.AddScoped<IWebhookEnvelopeHandler, ApprovalPostbackHandler>();
         // 反向Stopping是本產品的所有權契約；不允許部署設定將其改成並行而使Channel先於queued handler關閉。

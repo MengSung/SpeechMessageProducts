@@ -1,13 +1,14 @@
 /*
  * 檔案整體說明
  * 目的與定位：F9 在好牧人 2.0 的已驗 Webhook 處理器，解析固定 ap postback、在審核單租戶找 Actor、呼叫共用審核引擎，再以 F5 權威出口回覆結果。
- * 主要功能與流程：非審核事件不執行業務，格式歧義及來源非 user 不處理；Actor 來自 envelope 已驗 Channel 與 source.userId，不使用 LIFF 目前租戶。每筆只發送靜態結果或授權後的既有決定者名稱，沿原 wh correlation 建立發送事件。
+ * 主要功能與流程：非審核事件不執行業務，格式歧義及來源非 user 不處理。固定 T00 僅委派平台處理器，未註冊時安全返回。其他頻道沿用原 F9 Actor 解析及 F5 回覆。來源只取自 envelope 已驗 Channel 與 source.userId，不使用 LIFF 目前租戶。
  * 使用邊界與維護：handler 為單事件 scope，沒有快取或背景子工作；envelope、token 與 Actor 只活至 await 返回。F5 仍重驗測試租戶、Channel 與完整收件人，未知發送結果不得換事件鍵重送；真正失敗原樣拋給 queue 的共用安全告警，取消及預期拒絕不另通知。
  */
 using LineMessagingProcessor.AspNetCore.Webhooks;
 using LineMessagingProcessor.AspNetCore.Webhooks.Queue;
 using LineMessagingProcessor.Core.Gateway;
 using SpeechMessage.Approvals;
+using SpeechMessageProducts.GoodShepherd2.Web.Webhooks.SpeechMessageOa;
 using Line.Messaging;
 using System.Globalization;
 using System.Text.Json;
@@ -15,7 +16,8 @@ using System.Text.Json;
 namespace SpeechMessageProducts.GoodShepherd2.Web.Approvals;
 
 /// <summary>單次已驗事件到共用引擎與 F5 的產品轉接；不持有登入或租戶狀態。</summary>
-internal sealed class ApprovalPostbackHandler(IApprovalService approvals, IApprovalActorResolver actors, ILinePushGateway gateway) : IWebhookEnvelopeHandler
+internal sealed class ApprovalPostbackHandler(IApprovalService approvals, IApprovalActorResolver actors, ILinePushGateway gateway,
+    SpeechMessageOaWebhookConfiguration? t00 = null, IPlatformApprovalPostback? platform = null) : IWebhookEnvelopeHandler
 {
     /// <summary>完整 await 決定與回覆；無關事件與預期非法輸入安全忽略，不偽稱已完成審核業務。</summary>
     public async ValueTask HandleAsync(WebhookEnvelope envelope, CancellationToken cancellationToken)
@@ -27,6 +29,12 @@ internal sealed class ApprovalPostbackHandler(IApprovalService approvals, IAppro
             !UniqueObject(source, 8) || !String(source, "type", out string? sourceType) || sourceType != "user" ||
             !String(source, "userId", out string? user) || !ValidUser(user) || !root.TryGetProperty("postback", out var postback) ||
             !UniqueObject(postback, 4) || !String(postback, "data", out string? data) || !ApprovalPostbackParser.TryParse(data, out var input)) return;
+        if (t00?.ChannelId == envelope.ChannelId)
+        {
+            if (t00.IsConfigured && platform is not null)
+                await platform.HandleAsync(input, envelope, user!, cancellationToken).ConfigureAwait(false);
+            return;
+        }
         var actor = await actors.ResolveAsync(input.ApprovalId, envelope.ChannelId, user!, cancellationToken).ConfigureAwait(false);
         if (actor is null || actor.Product != GoodShepherd2Product.Name || actor.TenantId == Guid.Empty || actor.ContactId == Guid.Empty) return;
         ApprovalOutcome outcome = await approvals.DecideAsync(input, actor, cancellationToken).ConfigureAwait(false);
@@ -75,4 +83,12 @@ internal sealed class ApprovalPostbackHandler(IApprovalService approvals, IAppro
         foreach (char c in value.AsSpan(1)) if (c is not (>= '0' and <= '9') and not (>= 'a' and <= 'f')) return false;
         return true;
     }
+}
+
+/// <summary>固定 T00 的最終決定入口，僅接收已驗 Webhook 的解析候選。不得將平台事件委派到教會處理。</summary>
+internal interface IPlatformApprovalPostback
+{
+    /// <summary>在原事件 scope 中等候平台預檢、決定及回覆。來源、憑證及取消只在本次呼叫使用。</summary>
+    ValueTask HandleAsync(ApprovalDecisionInput input, WebhookEnvelope envelope, string sourceLineUserId,
+        CancellationToken cancellationToken);
 }

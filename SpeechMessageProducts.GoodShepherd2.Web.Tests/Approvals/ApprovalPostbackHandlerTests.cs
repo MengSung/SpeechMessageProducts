@@ -1,7 +1,7 @@
 /*
  * 檔案整體說明
  * 目的與定位：F9 產品 Webhook handler 的離線資料流契約，保護已驗來源、審核單租戶、F8 結果回覆及 F5 事件關聯，不把直接測 engine 當成產品接線完成。
- * 主要功能與流程：以合成 envelope 執行真正 handler，替身只取代共用服務與推播外部邊界；精確核對 parser 結果、Actor、Channel、recipient、訊息及 wh correlation，並注入無關事件與巢狀重複屬性。
+ * 主要功能與流程：以合成 envelope 執行真正 handler，替身只取代共用服務與推播外部邊界；核對 parser 結果、Actor、Channel、recipient、訊息及 wh correlation。另驗固定 T00 路徑與教會路徑互斥，以及平台未就緒時拒絕。
  * 故障注入與斷言：無權或無效結果不能帶 byName；未解析到 Actor 不得推播；SDK／發送故障保留原例外向 queue 傳遞。沒有 SDK、HTTP 或 User Secrets，純值結果建構接縫僅在測試使用反射，不執行產品資料或網路。
  * 使用邊界與維護：每案 JsonDocument using 釋放、envelope 自有 clone，所有子工作 await；沒有 singleton、timer 或可釋放外部資源。這些案例不代表真正 LINE 接受或手機顯示。
  */
@@ -14,6 +14,8 @@ using Moq;
 using SpeechMessage.Access;
 using SpeechMessage.Approvals;
 using SpeechMessageProducts.GoodShepherd2.Web.Approvals;
+using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
+using SpeechMessageProducts.GoodShepherd2.Web.Webhooks.SpeechMessageOa;
 using Xunit;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Approvals;
@@ -83,6 +85,107 @@ public sealed class ApprovalPostbackHandlerTests
         service.VerifyNoOtherCalls(); gateway.VerifyNoOtherCalls(); resolver.VerifyAll();
     }
 
+    /// <summary>已配置的 T00 由平台審核流程獨占。平台處理器未就緒時，仍不讀取教會範圍或發送。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Handler_PlatformChannelNeverFallsBackToChurch(bool platformReady)
+    {
+        const string channel = "1234";
+        using var configuration = new SpeechMessageOaWebhookConfiguration(channel, "test-secret", "test-token");
+        var service = new Mock<IApprovalService>(MockBehavior.Strict);
+        var resolver = new Mock<IApprovalActorResolver>(MockBehavior.Strict);
+        var gateway = new Mock<ILinePushGateway>(MockBehavior.Strict);
+        var route = new PlatformRoute();
+        using var json = Event();
+        using var cancellation = new CancellationTokenSource();
+        var envelope = new WebhookEnvelope(channel, json.RootElement);
+        Assert.True(ApprovalPostbackParser.TryParse(Data, out var input));
+        var handler = new ApprovalPostbackHandler(service.Object, resolver.Object, gateway.Object, configuration,
+            platformReady ? route : null);
+
+        await handler.HandleAsync(envelope, cancellation.Token);
+
+        if (platformReady)
+            Assert.Equal((input, envelope, User, cancellation.Token), Assert.Single(route.Calls));
+        else
+            Assert.Empty(route.Calls);
+        service.VerifyNoOtherCalls();
+        resolver.VerifyNoOtherCalls();
+        gateway.VerifyNoOtherCalls();
+    }
+
+    /// <summary>其他頻道沿原審核路徑查詢 Actor，已配置平台處理器也不能接到該事件。</summary>
+    [Fact]
+    public async Task Handler_ChurchChannelKeepsOriginalRouteWithPlatformConfigured()
+    {
+        const string churchChannel = "2012804957";
+        using var configuration = new SpeechMessageOaWebhookConfiguration("1234", "test-secret", "test-token");
+        var service = new Mock<IApprovalService>(MockBehavior.Strict);
+        var resolver = new Mock<IApprovalActorResolver>(MockBehavior.Strict);
+        var gateway = new Mock<ILinePushGateway>(MockBehavior.Strict);
+        var route = new PlatformRoute();
+        Assert.True(ApprovalPostbackParser.TryParse(Data, out var input));
+        resolver.Setup(x => x.ResolveAsync(input.ApprovalId, churchChannel, User, CancellationToken.None))
+            .ReturnsAsync((Actor?)null);
+        var handler = new ApprovalPostbackHandler(service.Object, resolver.Object, gateway.Object, configuration, route);
+        using var json = Event();
+
+        await handler.HandleAsync(new WebhookEnvelope(churchChannel, json.RootElement), CancellationToken.None);
+
+        resolver.VerifyAll();
+        Assert.Empty(route.Calls);
+        service.VerifyNoOtherCalls();
+        gateway.VerifyNoOtherCalls();
+    }
+
+    /// <summary>真正平台分流只用已驗 F9 案件及原事件。輸送未知、異平台與無權限各維持封閉結果。</summary>
+    [Theory]
+    [InlineData(ApprovalTypedDispatchStatus.Applied, "此審核已有決定。", true, false)]
+    [InlineData(ApprovalTypedDispatchStatus.AlreadyProcessed, "此審核已有決定。", true, false)]
+    [InlineData(ApprovalTypedDispatchStatus.ChecklistIncomplete, "請完成三項核驗後再核准。", true, false)]
+    [InlineData(ApprovalTypedDispatchStatus.StaleVersion, "申請內容已更新，請看最新卡片。", true, false)]
+    [InlineData(ApprovalTypedDispatchStatus.Forbidden, null, true, false)]
+    [InlineData(ApprovalTypedDispatchStatus.Applied, null, true, true)]
+    [InlineData(ApprovalTypedDispatchStatus.Applied, "此審核已有決定。", false, false)]
+    public async Task Handler_PlatformResultUsesAuthorizedEventAndOriginalDeliveryKey(
+        ApprovalTypedDispatchStatus status, string? expectedText, bool accepted, bool foreign)
+    {
+        const string channel = "1234";
+        Guid platform = Guid.NewGuid(), application = Guid.NewGuid();
+        using var configuration = new SpeechMessageOaWebhookConfiguration(channel, "test-secret", "test-token");
+        using var json = Event();
+        var envelope = new WebhookEnvelope(channel, json.RootElement);
+        Assert.True(ApprovalPostbackParser.TryParse(Data, out var input));
+        var processor = new Mock<IApprovalTypedEventProcessor>(MockBehavior.Strict).Object;
+        var dispatcher = new Mock<IApprovalTypedEventDispatcher>(MockBehavior.Strict);
+        var approvalEvent = new ApprovalTypedEvent(input.ApprovalId, foreign ? Guid.NewGuid() : platform,
+            "tenantapplication_v2", "new_tenantapplication", application, "onboarding_review");
+        dispatcher.Setup(x => x.DispatchAsync(input, channel, User, processor, CancellationToken.None))
+            .ReturnsAsync(new ApprovalTypedDispatchResult(status, approvalEvent));
+        var push = new PlatformPush(accepted);
+        var route = new PlatformApprovalPostback(platform, channel, dispatcher.Object, processor, push);
+        var service = new Mock<IApprovalService>(MockBehavior.Strict);
+        var resolver = new Mock<IApprovalActorResolver>(MockBehavior.Strict);
+        var gateway = new Mock<ILinePushGateway>(MockBehavior.Strict);
+        var handler = new ApprovalPostbackHandler(service.Object, resolver.Object, gateway.Object, configuration, route);
+
+        if (accepted)
+            await handler.HandleAsync(envelope, CancellationToken.None);
+        else
+            await Assert.ThrowsAsync<InvalidOperationException>(() => handler.HandleAsync(envelope, CancellationToken.None).AsTask());
+
+        dispatcher.VerifyAll();
+        if (expectedText is null)
+            Assert.Empty(push.Calls);
+        else
+            Assert.Equal((platform, channel, application, User, expectedText, "wh-f9-event-1"),
+                Assert.Single(push.Calls));
+        service.VerifyNoOtherCalls();
+        resolver.VerifyNoOtherCalls();
+        gateway.VerifyNoOtherCalls();
+    }
+
     /// <summary>解析、SDK或推播的真正失敗原物件拋給queue共用告警；不改寫Invalid，不產生新事件重送。</summary>
     [Theory]
     [InlineData("resolve")]
@@ -141,4 +244,35 @@ public sealed class ApprovalPostbackHandlerTests
     /// <summary>只為 handler 外部邊界建立已接受純值，不複製 F5 的授權、claim 或 HTTP 演算法。</summary>
     private static LinePushGatewayResult Accepted() => (LinePushGatewayResult)typeof(LinePushGatewayResult).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic)
         .Single().Invoke([1, false, PushRejectedReason.None, Array.Empty<SendBatchSummary>()]);
+
+    /// <summary>單一案例擁有的替身，只記錄當次合成參數供斷言，沒有背景作業或外部資源。</summary>
+    private sealed class PlatformRoute : IPlatformApprovalPostback
+    {
+        /// <summary>測試結束後即捨棄當次合成事件，不與其他測試共享。</summary>
+        internal List<(ApprovalDecisionInput Input, WebhookEnvelope Envelope, string Source, CancellationToken Token)> Calls { get; } = [];
+
+        /// <summary>記錄產品交付的已驗參數，讓測試檢查頻道隔離及原取消權杖。</summary>
+        public ValueTask HandleAsync(ApprovalDecisionInput input, WebhookEnvelope envelope, string sourceLineUserId,
+            CancellationToken cancellationToken)
+        {
+            Calls.Add((input, envelope, sourceLineUserId, cancellationToken));
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    /// <summary>測試擁有的 F5 替身，驗證收件範圍及事件鍵，並可模擬推播未確認。</summary>
+    private sealed class PlatformPush(bool accepted) : IPlatformApplicationPush
+    {
+        /// <summary>僅保留單一案例內的合成發送證據，沒有外部 I/O 或背景工作。</summary>
+        internal List<(Guid Platform, string Channel, Guid Application, string Recipient, string Text, string Operation)> Calls { get; } = [];
+
+        /// <summary>記錄原案件、身分及事件鍵，將案例指定的接受結果交回呼叫端。</summary>
+        public Task<bool> SendAsync(Guid platformId, string channelId, Guid applicationId, string recipientId,
+            string text, string operationKey, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            Calls.Add((platformId, channelId, applicationId, recipientId, text, operationKey));
+            return Task.FromResult(accepted);
+        }
+    }
 }

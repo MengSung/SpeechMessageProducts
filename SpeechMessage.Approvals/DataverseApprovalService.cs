@@ -234,27 +234,33 @@ public sealed class DataverseApprovalService : IApprovalService, IApprovalActorR
             if (candidate.State.Status == 100000000)
             {
                 if (candidate.State.Expires <= clock.GetUtcNow())
-                    return new ApprovalTypedDispatchResult(ApprovalTypedDispatchStatus.Expired);
+                    return new ApprovalTypedDispatchResult(ApprovalTypedDispatchStatus.Expired, candidate.Event);
                 status = await processor.ValidateAsync(candidate.Event, candidate.Actor, input.Decision,
                     candidate.Reason, cancellationToken).ConfigureAwait(false);
                 if (status is ApprovalTypedDispatchStatus.NotHandled or ApprovalTypedDispatchStatus.Applied)
                     throw new InvalidOperationException("The product did not return an approval preflight result.");
                 if (status != ApprovalTypedDispatchStatus.Ready)
-                    return new ApprovalTypedDispatchResult(status);
+                    return TypedResult(status, candidate.Event);
             }
 
             status = await LeaseAsync(service => CommitTypedDecisionAsync(service, candidate, input.Decision, cancellationToken),
                 "Approvals.CommitTypedDecision", cancellationToken).ConfigureAwait(false);
             if (status != ApprovalTypedDispatchStatus.Ready)
-                return new ApprovalTypedDispatchResult(status);
+                return TypedResult(status, candidate.Event);
 
             cancellationToken.ThrowIfCancellationRequested();
             status = await processor.HandleAsync(candidate.Event, candidate.Actor, input.Decision, candidate.Reason,
                 cancellationToken).ConfigureAwait(false);
             if (status is ApprovalTypedDispatchStatus.Ready or ApprovalTypedDispatchStatus.NotHandled)
                 throw new InvalidOperationException("The product did not return a final approval result.");
-            return new ApprovalTypedDispatchResult(status);
+            return TypedResult(status, candidate.Event);
         }, cancellationToken);
+
+    /// <summary>只有獲授權且可公開固定文字的結果才交付事件範圍，拒絕或不明結果不得引發推播。</summary>
+    private static ApprovalTypedDispatchResult TypedResult(ApprovalTypedDispatchStatus status, ApprovalTypedEvent approvalEvent) =>
+        new(status, status is ApprovalTypedDispatchStatus.Applied or ApprovalTypedDispatchStatus.AlreadyProcessed or
+            ApprovalTypedDispatchStatus.Expired or ApprovalTypedDispatchStatus.StaleVersion or
+            ApprovalTypedDispatchStatus.ChecklistIncomplete ? approvalEvent : null);
 
     /// <summary>讀取固定組織的權威事件，先驗憑證再解析平台來源與駁回原因。租約不傳給產品處理器。</summary>
     private async Task<(ApprovalTypedDispatchStatus Status, TypedCandidate? Candidate)> ReadTypedCandidateAsync(

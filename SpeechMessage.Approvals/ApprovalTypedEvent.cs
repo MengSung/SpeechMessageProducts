@@ -43,8 +43,10 @@ public enum ApprovalTypedDispatchStatus
     ChecklistIncomplete
 }
 
-/// <summary>typed handler 執行結果的最小回傳純值。</summary>
-public sealed record ApprovalTypedDispatchResult(ApprovalTypedDispatchStatus Status);
+/// <summary>分派結果及當次獲授權的事件範圍。不得把它作為外部推播的唯一授權證明。</summary>
+/// <param name="Status">本次決定或預檢的封閉結果。</param>
+/// <param name="AuthorizedEvent">通過平台 Actor 與 F8 租戶權限核對的正式事件，供回覆再查權威收件人。</param>
+public sealed record ApprovalTypedDispatchResult(ApprovalTypedDispatchStatus Status, ApprovalTypedEvent? AuthorizedEvent = null);
 
 /// <summary>單次 typed F9 操作的產品處理器；實作者不保存本次事件或 Actor。</summary>
 public interface IApprovalTypedEventProcessor

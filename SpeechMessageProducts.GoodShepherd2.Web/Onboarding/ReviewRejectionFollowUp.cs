@@ -16,8 +16,8 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 /// <summary>供平台開通通知委派 F5 的產品入口。傳入的案件及收件人必須再次核對權威範圍。</summary>
 internal interface IPlatformApplicationPush
 {
-    /// <summary>使用固定事件鍵發送單一通知或讀回先前接受結果。只有 F5 已確認接受才回 true，未知結果沿原紀錄對帳。</summary>
-    Task<bool> SendAsync(Guid platformId, string channelId, Guid applicationId, string applicantId,
+    /// <summary>以正式案件核對收件人是該案申請人或通過 F8 的營運者。只有 F5 已確認接受才回 true，未知結果沿原紀錄對帳。</summary>
+    Task<bool> SendAsync(Guid platformId, string channelId, Guid applicationId, string recipientId,
         string text, string operationKey, CancellationToken ct);
 }
 
