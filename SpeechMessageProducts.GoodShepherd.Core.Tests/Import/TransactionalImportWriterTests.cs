@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：確認 G1-8 的預覽、確認、D365 交易與同檔重送使用同一套輸入驗證。
 主要流程：以合成 SDK 模擬聯絡人、牧養查詢及單一交易，在測試中注入查回其他教會、
-中途寫入失敗、已提交後重送和缺少教會身分。核對交易邊界、候選數、資料表和欄位。
+中途寫入失敗、已提交後重送和缺少教會身分。核對交易邊界、候選數、資料表和欄位。另逐欄核對完成批次只保留雜湊、計數及操作中繼資料。
 以一千筆新會友覆蓋預設列數邊界，驗證送至 SDK 的交易含一筆完成批次，交易失敗時沒有分批重送。
 使用邊界與維護：每個案例獨佔假資料、同步服務與記憶體輸入，沒有網路、
 憑證或外部服務。M2 另由版本庫固定路徑讀取合成範本並在案例結束清除位元組。SDK 假服務只接受測試預期的讀寫。
@@ -54,7 +54,7 @@ public sealed class TransactionalImportWriterTests
 
     /// <summary>將實際 M2 範本送入同一匯入器，確認 20 筆、同名各有主鍵與同批次重送零寫入。</summary>
     [Fact]
-    public void M2_ActualTemplate_LoadsTwentyAndReplaysWithoutWriting()
+    public void Import_SameNameDifferentPhone_TwoRecords()
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);
         while (root is not null && !File.Exists(Path.Combine(root.FullName, "SpeechMessageProducts.sln")))
@@ -89,6 +89,43 @@ public sealed class TransactionalImportWriterTests
             Assert.Equal(1, sdk.TransactionCalls);
             Assert.Equal(contacts.Select(row => row.Id), sdk.Stored.Where(row => row.LogicalName == "contact").Select(row => row.Id));
             Assert.Single(sdk.Stored, row => row.LogicalName == "new_importjob");
+        }
+        finally
+        {
+            Array.Clear(bytes, 0, bytes.Length);
+        }
+    }
+
+    /// <summary>
+    /// 將合成 CSV 送入正式確認核心並記錄 SDK 交易。批次只允許既定欄位，
+    /// 確認檔案識別為 SHA-256、摘要只有計數，原檔與 CSV 標題均不會進入持久化請求。
+    /// </summary>
+    [Fact]
+    public void Import_OriginalFileNotRetained()
+    {
+        var sdk = new ImportSdk();
+        var writer = new TransactionalImportWriter();
+        var bytes = Csv("合成會友,0900000001,");
+        try
+        {
+            var preview = writer.Preview(sdk, sdk.Tenant, sdk.Actor, bytes);
+            var result = writer.Confirm(sdk, sdk.Tenant, sdk.Actor, bytes, preview.FileSha256);
+
+            var job = Assert.Single(sdk.Stored, row => row.LogicalName == "new_importjob");
+            string[] allowed =
+            [
+                "new_completedon", "new_errorcount", "new_filehash", "new_importtype", "new_jobstatus",
+                "new_name", "new_requestedbycontactid", "new_rowcount", "new_summary", "new_tenantid"
+            ];
+            Assert.Equal(allowed, job.Attributes.Keys.OrderBy(name => name, StringComparer.Ordinal));
+            Assert.Equal(result.FileSha256, job.GetAttributeValue<string>("new_filehash"));
+            Assert.Equal("1,0,0", job.GetAttributeValue<string>("new_summary"));
+            Assert.All(sdk.Stored, row =>
+            {
+                Assert.DoesNotContain(row.Attributes.Values, value => value is byte[]);
+                Assert.DoesNotContain(row.Attributes.Values.OfType<string>(), value =>
+                    value.Contains(MemberImportTemplate.Header, StringComparison.Ordinal));
+            });
         }
         finally
         {
