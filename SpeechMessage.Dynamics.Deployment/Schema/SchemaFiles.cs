@@ -2,6 +2,7 @@
  * 檔案整體說明
  *
  * 目的與定位：本檔是 SpeechMessage.Dynamics.Deployment 結構部署流程的檔案與序列化邊界。
+ * G2-0 完整批次只由固定產品清單顯式選取，獨立驗證作用階段、查閱目標、四新表與八既有表，沿用有界讀取與查核。
  * 它把人工維護的 speechmessagecore.schema.json／審核過的 schema-plan.json 轉為可規劃的純值，
  * 並把完整 metadata 快照、計畫 JSON 與可閱讀摘要寫成可保留的本機證據；不連 D365、不執行部署。
  * SchemaDeploymentCli 負責路由、白名單與可信路徑，SchemaPlanner 負責即時組織差異與 plan 雜湊核對，
@@ -16,8 +17,10 @@
  * 跨層僅精確允許 goodshepherd20 的 goodshepherd 層延伸 account 四個核定生命週期欄位；
  * 此特例不能加入未知欄位、重複平台欄位、鍵或變更實體 metadata，其餘跨層重複實體仍拒絕。
  * 單檔 Load／Hash 與合併完成後的 Validate 仍拒絕任何未宣告目標，未驗證的局部層不會公開回傳。
+ * G2 鍵欄階段精確驗證六欄的完整定義，讓既有表可在啟用新索引前先完成補值。
  * 層級檢視只合併一次，實體／檢視名稱不得重複；舊式not-null欄位與具型別條件欄位都須存在於清單，
  * choice/in值須來自選項定義，相對日期運算子與跨度有固定白名單及範圍。
+ * 新實體可篩選系統使用中狀態，G2 期限比較僅允許核定欄位，並對本年度運算子拒絕值參數。
  * 表單 manifest 僅由 layers.json 的已選 layer 載入一次，完整組合後限定新實體與其 phase 內欄位；空forms不輸出，維持既有canonical hash。
  * 非教會產品即使誤載了平台內的教會實體仍會拒絕，隔離不只依賴設定檔目前剛好正確。
  * Hash 與 HashValue 對已辨識的純結構計算 SHA-256；它們用於完整性與漂移檢查，不代表使用者授權。
@@ -196,6 +199,21 @@ internal static class SchemaFiles
         return merged;
     }
 
+    /// <summary>
+    /// 讀取版控固定的 G2-0 產品清單，拒絕變更路徑範圍。載入的範圍身分參與計畫雜湊。
+    /// </summary>
+    internal static SchemaDefinition LoadG2ProductPhase(string repositoryRoot)
+    {
+        var path = Path.Combine(repositoryRoot, "d365", "schema", "goodshepherd.phase10.candidate.json");
+        SchemaDeploymentCli.EnsureNoLinks(path);
+        var source = Read<SchemaDefinition>(path, 1_048_576);
+        if (source.PhaseScope is not null)
+            throw new InvalidDataException("The G2 product manifest cannot specify its deployment scope.");
+        var definition = source with { PhaseScope = G2ProductPhase.Option };
+        Validate(definition);
+        return definition;
+    }
+
     /// <summary>讀取有界plan，不接受未知或重複屬性；語意與hash仍須由apply依即時server重驗。</summary>
     internal static SchemaPlan ReadPlan(string path) => Read<SchemaPlan>(path, 4 * 1024 * 1024);
 
@@ -333,6 +351,16 @@ internal static class SchemaFiles
     private static void Validate(SchemaDefinition definition, bool allowEmptyEntities, bool validateLookupTargets)
     {
         ArgumentNullException.ThrowIfNull(definition);
+        if (definition.PhaseScope == G2KeyColumnPhase.Option)
+        {
+            G2KeyColumnPhase.Validate(definition);
+            return;
+        }
+        var g2Product = definition.PhaseScope == G2ProductPhase.Option;
+        if (definition.PhaseScope is not null && !g2Product)
+            throw new InvalidDataException("Unknown schema phase scope.");
+        if (g2Product && definition.ActivePhase != G2KeyColumnPhase.Number)
+            throw new InvalidDataException("G2 product fields require phase 10.");
         if (definition.SchemaVersion != 1 || definition.ActivePhase is < 1 or > SchemaDefinition.MaximumPhase || definition.Solution != "SpeechMessageCore"
             || definition.Publisher != "SpeechMessagePublisher" || definition.Prefix != "new"
             || definition.Entities is null || definition.Entities.Count > 32 ||
@@ -342,7 +370,8 @@ internal static class SchemaFiles
         foreach (var entity in definition.Entities)
         {
             if (entity is null || !entities.Add(entity.LogicalName)
-                || (entity.IsNew ? !ValidName(entity.LogicalName) : !ValidExistingEntity(entity))
+                || (entity.IsNew ? !ValidName(entity.LogicalName) || g2Product && !G2ProductPhase.IsNewTable(entity.LogicalName)
+                    : g2Product ? !G2ProductPhase.IsExistingExtension(entity.LogicalName) : !ValidExistingEntity(entity))
                 || !ValidLabel(entity.DisplayName) || !ValidLabel(entity.PluralName)
                 || entity.Fields is null || entity.Fields.Count is < 1 or > 128 || entity.Keys is null || entity.Keys.Count > 8)
                 throw new InvalidDataException("Invalid or duplicate schema entity.");
@@ -350,7 +379,8 @@ internal static class SchemaFiles
             foreach (var field in entity.Fields)
             {
                 if (field is null || !ValidName(field.LogicalName) || !fields.Add(field.LogicalName)
-                    || !ValidLabel(field.DisplayName) || field.Phase is < 1 or > SchemaDefinition.MaximumPhase || field.Options is null)
+                    || !ValidLabel(field.DisplayName) || field.Phase is < 1 or > SchemaDefinition.MaximumPhase || field.Options is null
+                    || g2Product && field.Phase != G2KeyColumnPhase.Number)
                     throw new InvalidDataException("Invalid or duplicate schema field.");
                 ValidateField(field);
             }
@@ -372,9 +402,17 @@ internal static class SchemaFiles
         if (validateLookupTargets)
         {
             foreach (var field in definition.Entities.SelectMany(entity => entity.Fields).Where(field => field.Type == "lookup"))
-                if (!entities.Contains(field.Target)) throw new InvalidDataException("Unknown schema lookup target.");
+                if (!entities.Contains(field.Target) && !(g2Product && field.Target is "account" or "contact"))
+                    throw new InvalidDataException("Unknown schema lookup target.");
         }
         ValidateForms(definition);
+        if (g2Product)
+        {
+            if (definition.Forms.Count != 0 || definition.Views is not { Count: 6 } ||
+                definition.Entities.Count != 12 || definition.Entities.Count(entity => entity.IsNew) != 4)
+                throw new InvalidDataException("G2 product scope requires four new tables and six public views.");
+            ValidateLayeredContract(definition, G2KeyColumnPhase.Organization);
+        }
     }
 
     /// <summary>分層組合只允許同一 folder 檔案延伸欄位／鍵，metadata 身份不因最後一檔覆蓋。</summary>
@@ -512,23 +550,44 @@ internal static class SchemaFiles
                 view.Filter.Any(condition => !(ValidName(condition) && fields.Contains(condition) || ViewSystemDateFields.Contains(condition))))
                 throw new InvalidDataException("Schema view contains an unknown or unsafe attribute.");
             ValidateViewConditions(view, entity, definition.ActivePhase);
+            ValidateFeePayerChurchProjection(view, definition.ActivePhase);
             if (view.IsDefault && !defaults.Add(view.Entity))
                 throw new InvalidDataException("An entity has more than one default public view.");
         }
     }
 
+    /// <summary>
+    /// C-034 只允許固定收費檢視顯示教會。根節點只依未知及查詢中篩選，避免加入關聯條件而隱藏收費單。
+    /// </summary>
+    internal static void ValidateFeePayerChurchProjection(SchemaView view, int phase)
+    {
+        if (!view.ShowFeePayerChurch) return;
+        if (phase != 10 || view.Entity != "new_fee" || view.Name != "付款結果未知的收費單" ||
+            view.IsDefault || view.Filter.Count != 0 || view.Conditions is not [var outcome] ||
+            outcome.Attribute != "new_paymentoutcome" || outcome.Operator != "in" ||
+            outcome.Values is not ["100000002", "100000003"])
+            throw new InvalidDataException("Fee payer church projection is limited to the G2 unknown payment view.");
+    }
+
     /// <summary>完整驗證具型別view條件，拒絕不支援運算子、無效選項、未啟用欄位及超出期限的相對日期。</summary>
-    private static void ValidateViewConditions(SchemaView view, SchemaEntity entity, int activePhase)
+    internal static void ValidateViewConditions(SchemaView view, SchemaEntity entity, int activePhase)
     {
         if (view.Conditions is null) return;
         if (view.Conditions.Count > 32) throw new InvalidDataException("Schema view condition collection exceeds its budget.");
 
         foreach (var condition in view.Conditions)
         {
-            if (condition is null || !(ValidName(condition.Attribute) || ViewSystemDateFields.Contains(condition.Attribute)) || condition.Values is null
+            if (condition is null || !(ValidName(condition.Attribute) || ViewSystemDateFields.Contains(condition.Attribute) || condition.Attribute == "statecode") || condition.Values is null
                 || condition.Values.Count > 64 || condition.Values.Any(value =>
                     string.IsNullOrWhiteSpace(value) || value.Length > 128 || value.Any(char.IsControl)))
                 throw new InvalidDataException("Schema view condition is invalid.");
+
+            if (condition.Attribute == "statecode")
+            {
+                if (!entity.IsNew || condition.Operator != "eq" || condition.Values is not ["0"])
+                    throw new InvalidDataException("System state condition only supports the active state of a new custom entity.");
+                continue;
+            }
 
             if (ViewSystemDateFields.Contains(condition.Attribute))
             {
@@ -559,6 +618,11 @@ internal static class SchemaFiles
                         throw new InvalidDataException("In view condition requires distinct choice values.");
                     foreach (var value in condition.Values) ValidateNumericConditionValue(field, value);
                     break;
+                case "olderthan-x-minutes":
+                    if (entity.LogicalName != "new_caretask" || field.LogicalName != "new_dueon"
+                        || field.Type != "datetime" || activePhase != 10 || condition.Values is not ["0"])
+                        throw new InvalidDataException("Relative minute comparison is limited to the G2 care deadline.");
+                    break;
                 case "last-x-days":
                 case "next-x-days":
                 case "olderthan-x-days":
@@ -577,10 +641,10 @@ internal static class SchemaFiles
     /// <summary>系統稽核日期僅供null性與固定相對日期運算子，不接受值比較或任意FetchXML欄位。</summary>
     private static void ValidateSystemDateCondition(SchemaViewCondition condition)
     {
-        if (condition.Operator is "null" or "not-null")
+        if (condition.Operator is "null" or "not-null" or "this-year")
         {
             if (condition.Values.Count == 0) return;
-            throw new InvalidDataException("Null system date view condition must not contain values.");
+            throw new InvalidDataException("System date view condition must not contain values.");
         }
         if (condition.Operator is not ("last-x-days" or "next-x-days" or "olderthan-x-days" or "next-x-years")
             || condition.Values.Count != 1

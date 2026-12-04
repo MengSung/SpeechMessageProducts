@@ -3,10 +3,11 @@
 目的與定位：FS 的離線檢視表產生器，將分層 schema 中已核准的 SchemaView 轉為公用
 savedquery 所需的 FetchXml、LayoutXml 與 QueryType 純值候選。
 主要流程：先以實體／欄位白名單核對檢視，再固定產生 QueryType 0 的公用檢視；grid
-明列 D365 9.1 執行期必填的 icon 與 jump，jump 僅使用已核准的第一個顯示欄位。舊式 filter 欄位只產生 not-null 條件；typed conditions 僅序列化已由 SchemaFiles 依欄位型別驗證的運算子和值。
+明列 D365 9.1 執行期必填的 icon 與 jump，jump 僅使用已核准的第一個顯示欄位。舊式 filter 欄位只產生 not-null 條件。typed conditions 在此重驗欄位型別、運算子及值後才序列化。
 匯出 solution 的寬鬆 XSD 不能取代 savedquery Create 的執行期版面契約。特殊
 QueryType 只能由既有資料庫元件更新，不能由本檔新建。所有 XML 均由 XDocument 建立，
 不拼接未驗證的 XML 標記。
+C-034 以兩個固定外連結顯示付款人教會，保留關聯缺漏的收費單，沒有授權判斷。
 信任邊界與生命週期：輸入是單次分層 parser 已驗證的純值，不包含業務資料、使用者輸入、
 憑證或 SDK；輸出只存於呼叫端候選，沒有快取、背景工作或外部資源。
 驗證方式：ViewDefinitionTests 驗證欄位白名單、FetchXml／LayoutXml 欄位及特殊檢視拒絕，
@@ -66,6 +67,9 @@ internal static class ViewDefinitions
             view.Filter is null || view.Filter.Any(condition => !fields.Contains(condition) && condition is not ("createdon" or "modifiedon")))
             throw new InvalidDataException("View contains an unknown or invalid attribute.");
 
+        SchemaFiles.ValidateViewConditions(view, entity, schema.ActivePhase);
+        SchemaFiles.ValidateFeePayerChurchProjection(view, schema.ActivePhase);
+
         var fetchEntity = new XElement("entity", new XAttribute("name", entity.LogicalName));
         foreach (var column in view.Columns)
             fetchEntity.Add(new XElement("attribute", new XAttribute("name", column)));
@@ -95,10 +99,26 @@ internal static class ViewDefinitions
         foreach (var attribute in view.Order)
             fetchEntity.Add(new XElement("order", new XAttribute("attribute", attribute)));
 
+        if (view.ShowFeePayerChurch)
+        {
+            // 付款人屬教會若取不到仍須保留根列，兩層都用外連且不加關聯過濾。
+            fetchEntity.Add(new XElement("link-entity",
+                new XAttribute("name", "contact"), new XAttribute("from", "contactid"),
+                new XAttribute("to", "new_contact_new_fee"), new XAttribute("alias", "payer"),
+                new XAttribute("link-type", "outer"),
+                new XElement("link-entity",
+                    new XAttribute("name", "account"), new XAttribute("from", "accountid"),
+                    new XAttribute("to", "parentcustomerid"), new XAttribute("alias", "church"),
+                    new XAttribute("link-type", "outer"),
+                    new XElement("attribute", new XAttribute("name", "name")))));
+        }
+
         var fetch = new XDocument(new XElement("fetch", fetchEntity));
         var row = new XElement("row", new XAttribute("name", "result"), new XAttribute("id", primaryId ?? entity.LogicalName + "id"));
         foreach (var column in view.Columns)
             row.Add(new XElement("cell", new XAttribute("name", column), new XAttribute("width", "150")));
+        if (view.ShowFeePayerChurch)
+            row.Add(new XElement("cell", new XAttribute("name", "church.name"), new XAttribute("width", "150")));
         var layout = new XDocument(new XElement("grid",
             new XAttribute("name", "resultset"),
             objectTypeCode is { } code ? new XAttribute("object", code) : null,

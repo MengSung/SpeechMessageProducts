@@ -12,6 +12,7 @@
  * 重要限制：傳入快照必須由完整只讀投影取得；值物件、plan hash與白名單alias都不取代server授權、寫鎖或實機備份。
  * goodshepherd20 的兩張複製表另綁 F0 已觀察的正式組織及 metadata ID／owner，缺表或漂移拒絕；
  * 只保留既有不可變 owner，不重建、不改 owner，新組織仍依 UserOwned 建立；所有其他功能約束維持精確比對。
+ * G2 補鍵前計畫須有原 solution。完整產品批次另檢查核定的複本 GUID、六個待建鍵欄與查閱目標。
  * 維護驗證：SchemaPlannerTests逐一注入型別、長度、日期、安全、owner、audit、concurrency、key與managed衝突，並驗零差異、竄改與pending狀態。
  */
 using System;
@@ -41,6 +42,10 @@ internal static class SchemaPlanner
         SchemaFiles.Validate(definition);
         ArgumentNullException.ThrowIfNull(snapshot);
         _ = catalog.Get(snapshot.Organization);
+        if (definition.PhaseScope == G2KeyColumnPhase.Option &&
+            (snapshot.Organization != G2KeyColumnPhase.Organization || snapshot.Solutions.Count != 1))
+            throw new InvalidDataException("G2 key columns require the goodshepherd20 solution baseline.");
+        if (definition.PhaseScope == G2ProductPhase.Option) G2ProductPhase.RequireBaseline(snapshot);
         if (createdUtc.Offset != TimeSpan.Zero || snapshot.OrganizationId == Guid.Empty
             || snapshot.LanguageCode <= 0 || snapshot.Entities.Count > 4096)
             throw new InvalidDataException("Schema plan scope or UTC time is invalid.");

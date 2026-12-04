@@ -467,6 +467,43 @@ public sealed class UiViewDeploymentTests
         Assert.Equal(0, fixture.Run("verify", "--org", "construction"));
     }
 
+    /// <summary>同一 UI 方案保留已核定的其他階段外殼，並拒絕未知根及仍包含 metadata 的根。</summary>
+    /// <param name="otherRoot">合成根在完整組織快照中的邏輯實體。</param>
+    /// <param name="behavior">方案元件的 rootcomponentbehavior。</param>
+    /// <param name="accepted">是否保留該根而且不排入本階段的寫入清單。</param>
+    [Theory]
+    [InlineData("new_menuset", 2, true)]
+    [InlineData("new_menuset", 1, false)]
+    [InlineData("new_foreign", 2, false)]
+    public void G2_Ui_Scope_Preserves_Approved_Phase_Nine_Roots(string otherRoot, int behavior, bool accepted)
+    {
+        using var fixture = new UiFixture();
+        Assert.Equal(0, fixture.Run("apply", "--org", "construction", "--plan", fixture.Plan()));
+        var root = fixture.Service.EntityRoot;
+        root["rootcomponentbehavior"] = new OptionSetValue(behavior);
+        var rootId = root.GetAttributeValue<Guid>("objectid");
+        var snapshot = new SchemaSnapshot
+        {
+            Organization = "goodshepherd20",
+            Entities = [new SchemaEntityState(rootId, otherRoot, otherRoot + "id", "new_name", "UserOwned",
+                true, true, false, [], [])]
+        };
+        var phase = new SchemaDefinition { ActivePhase = 10, PhaseScope = G2ProductPhase.Option };
+        var priorWrites = fixture.Service.UiWrites;
+        if (accepted)
+        {
+            var scope = UiViewDeployment.ReadScope(fixture.Service, phase, snapshot, CancellationToken.None);
+            Assert.Empty(scope.EntityShells);
+        }
+        else
+        {
+            Assert.Throws<InvalidDataException>(() =>
+                UiViewDeployment.ReadScope(fixture.Service, phase, snapshot, CancellationToken.None));
+        }
+        Assert.Equal(priorWrites, fixture.Service.UiWrites);
+        Assert.Equal(behavior, root.GetAttributeValue<OptionSetValue>("rootcomponentbehavior").Value);
+    }
+
     /// <summary>改變計畫所見的既有根模式或替換正式成員 ID，都必須在第一個寫入之前拒絕。</summary>
     [Theory]
     [InlineData(false)]

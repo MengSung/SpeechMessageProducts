@@ -6,7 +6,7 @@
 盤點後才建立純值計畫。套用前重算指紋；未知未發布變更拒絕。新檢視的 ID 只取 SDK 回應，
 表單兩來源皆由 UiFormXmlReader 以相同 FetchXML alias 讀原始 formxml，避免不同訊息的語系投影；
 savedquery 的 FetchXML／LayoutXML 以安全、有限的 XML 正規化比對；只有屬性排列與元素式排版空白可忽略，實質差異仍拒絕。G1 清單表單補讀同一正式 ID 的全語系資料，精確比對包含標籤的 XML 內容。
-既有檢視按計畫正式 ID 更新；既有表單只允許同名、type 2、未管理、formxml 完全相同且啟用的唯讀重用，絕不更新表單；同名多 ID 拒絕選取，不靜默覆蓋。新表單只建立缺少者，SDK 回傳 ID 再以 component type 60 加入。UI 實體根的正式成員 ID 與
+G2 完整批次只新增檢視，以正式 ID 保留已相符的既有檢視，拒絕須更新的既有檢視與方案根；其他原有流程依核定 ID 規劃更新。既有表單只允許同名、type 2、未管理、formxml 完全相同且啟用的唯讀重用，絕不更新表單；同名多 ID 拒絕選取，不靜默覆蓋。新表單只建立缺少者，SDK 回傳 ID 再以 component type 60 加入。UI 實體根的正式成員 ID 與
 模式也綁入計畫；只補缺漏或將明確的舊模式 1 原位改為不包含 metadata 的外殼 2，不移除成員。
 完整模式、未知根、重複或漂移皆拒絕，寫後仍須以相同正式身份及模式讀回。QueryType 固定為零，
 預設檢視若與既有其他元件衝突即停止，不以取消別人的預設值取得成功。
@@ -139,7 +139,7 @@ internal static class UiViewDeployment
             var included = existing is not null && scope.IncludedIds.Contains(existing.Id);
             forms.Add(new UiFormTarget(form, existing?.Id ?? Guid.Empty, existing?.Hash ?? "", existing is null, included));
         }
-        return new UiViewPlan(SolutionName, Product(metadata.Organization), Version, scope.SolutionId, ScopeHash(scope),
+        var plan = new UiViewPlan(SolutionName, Product(metadata.Organization), Version, scope.SolutionId, ScopeHash(scope),
             views.AsReadOnly(), (scope.SolutionId == Guid.Empty ? 1 : 0)
                 + views.Count(view => view.NeedsWrite) + views.Count(view => !view.Included)
                 + forms.Count(form => form.NeedsWrite) + forms.Count(form => !form.Included)
@@ -148,6 +148,17 @@ internal static class UiViewDeployment
             EntityShells = scope.EntityShells,
             Forms = forms.Count == 0 ? null : forms.AsReadOnly()
         };
+        RequireProductAddOnly(definition, plan);
+        return plan;
+    }
+
+    /// <summary>G2 完整批次只允許新增檢視與加入元件；既有檢視異動或既有根模式修正需另行處理。</summary>
+    internal static void RequireProductAddOnly(SchemaDefinition definition, UiViewPlan plan)
+    {
+        if (definition.PhaseScope == G2ProductPhase.Option &&
+            (plan.Views.Any(view => view.Id != Guid.Empty && view.NeedsWrite) ||
+             plan.EntityShells.Any(shell => shell.ComponentId != Guid.Empty && shell.NeedsInclude)))
+            throw new InvalidDataException("G2 UI scope requires new views and unchanged existing components.");
     }
 
     /// <summary>完整重算原 UI 計畫與未發布差異，任何漂移或計畫外元件在結構與 UI 首次寫入前拒絕。</summary>
@@ -481,7 +492,13 @@ internal static class UiViewDeployment
                     ? new UiEntityShell(entity, id, root.Id, root.GetAttributeValue<OptionSetValue>("rootcomponentbehavior").Value)
                     : new UiEntityShell(entity, id, Guid.Empty, null);
             }).ToArray();
-        if (roots.Count != 0) throw new InvalidDataException("UI solution includes an unapproved entity root.");
+        var retainedRoots = metadata.Organization == G2KeyColumnPhase.Organization
+            ? knownEntities.Where(entity => G2ProductPhase.IsOtherUiPhase(definition, entity.Key))
+                .Select(entity => entity.Value).ToHashSet()
+            : [];
+        if (roots.Any(root => !retainedRoots.Contains(root.Key) ||
+                root.Value.GetAttributeValue<OptionSetValue>("rootcomponentbehavior")?.Value != 2))
+            throw new InvalidDataException("UI solution includes an unapproved entity root.");
         return new UiViewScope(solution?.Id ?? Guid.Empty, solution?.GetAttributeValue<string>("version") ?? "",
             solution?.GetAttributeValue<EntityReference>("publisherid")?.Id ?? Guid.Empty,
             Array.AsReadOnly(includedIds.Order().ToArray()), published.OrderBy(row => row.Type, StringComparer.Ordinal).ThenBy(row => row.Id).ToArray(),

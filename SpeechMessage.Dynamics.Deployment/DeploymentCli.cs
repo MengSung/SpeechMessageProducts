@@ -9,6 +9,7 @@
  * FS 的三個新產品組織以 plan／apply／verify --org 預設載入核定分層結構，不要求 Plugin DLL；
  * 同三個動詞可加唯一 --registration 選取既有 Plugin 流程，或以 --gs2-guards 選 G1 獨立守門組件。
  * 守門組件只限三個測試組織，規劃及套用都拒絕修改既有註冊。
+ * G2 舊列補鍵只對 goodshepherd20 進行盤點，須有 --apply 才會持寫鎖與送出條件式更新。
  * goodshepherdback 的未帶 --schema 舊註冊命令保留原路由，避免新預設改變 1.5 行為。
  * UI 方案名稱另與固定產品組織配對，錯配在連線及取鎖前拒絕，不能藉合法方案跨產品匯入。
  * inventory 僅盤點精確 goodshepherd20 複本的管理 metadata 與伺服器聚合筆數，供 F0 分類使用；
@@ -138,7 +139,7 @@ internal static partial class DeploymentCli
         ArgumentNullException.ThrowIfNull(report);
         ArgumentException.ThrowIfNullOrWhiteSpace(artifactRoot);
         var supportedCommand = args.Length != 0 &&
-            (args[0] is "shadow" or "switch" ||
+            (args[0] is "shadow" or "switch" or Legacy.LegacyKeyBackfillCli.CommandName ||
              (args[0] is "plan" or "apply" or "verify" or "export" or "rollback" &&
               args.Contains("--gs2-guards", StringComparer.Ordinal)));
         if (!supportedCommand ||
@@ -245,7 +246,7 @@ internal static partial class DeploymentCli
             if (!RegistrationManifestLoader.IsAssemblyAllowed(RegistrationManifestLoader.GuardAssemblyName, target.Name)
                 || target.Kind != "test" || args[0] is not ("plan" or "apply" or "verify" or "export" or "rollback")
                 || args.Count(value => value == "--gs2-guards") != 1
-                || args.Any(value => value is "--registration" or "--schema" or "--switch-to" or "--plan-sha256")
+                || args.Any(value => value is "--registration" or "--schema" or "--phase" or "--switch-to" or "--plan-sha256")
                 || args[0] == "verify" && args.Contains("--plan", StringComparer.Ordinal))
             {
                 output.WriteLine("GS2 guard registration mode arguments are invalid.");
@@ -260,7 +261,7 @@ internal static partial class DeploymentCli
         {
             if (args[0] is not ("plan" or "apply" or "verify")
                 || args.Count(value => value == "--registration") != 1
-                || args.Any(value => value is "--schema" or "--switch-to" or "--plan-sha256"))
+                || args.Any(value => value is "--schema" or "--phase" or "--switch-to" or "--plan-sha256"))
             {
                 output.WriteLine("Registration mode arguments are invalid or conflict with schema mode.");
                 return 2;
@@ -280,6 +281,10 @@ internal static partial class DeploymentCli
             return Offerings.OfferingMigrationCli.Run(args, target, connector, output, report,
                 artifactRoot, writeLockTimeout, cancellationToken);
 
+        if (args[0] == Legacy.LegacyKeyBackfillCli.CommandName)
+            return Legacy.LegacyKeyBackfillCli.Run(args, target, connector, output, report,
+                sharedLockDirectory, artifactRoot, writeLockTimeout, cancellationToken);
+
         if (args[0] == "quiesce")
             return RunQuiesce(args, target, connector, output, report, artifactRoot, writeLockTimeout, cancellationToken);
 
@@ -290,7 +295,7 @@ internal static partial class DeploymentCli
             return RunCloneInventory(args, target, connector, output, report, artifactRoot, cancellationToken);
 
         // P1結構命令不需要Plugin DLL；只在明確--schema或export-metadata時進新路由，舊P0語法與安全邊界保留。
-        if (args[0] == "export-metadata" || Array.IndexOf(args, "--schema") >= 0 ||
+        if (args[0] == "export-metadata" || Array.IndexOf(args, "--schema") >= 0 || Array.IndexOf(args, "--phase") >= 0 ||
             args[0] is "plan" or "apply" or "verify" &&
                 target.Name is "goodshepherd20" or "construction" or "association" && !registrationMode && !guardRegistration)
             return Schema.SchemaDeploymentCli.Run(args, target, catalog, connector, output, report, artifactRoot, writeLockTimeout, cancellationToken);
@@ -961,11 +966,16 @@ internal static partial class DeploymentCli
         output.WriteLine("          export --org <name> | rollback --org <name> --from <file>");
         output.WriteLine("          smoke --org <name> --scenario <p0-ping-trace|p0-ping-push>");
         output.WriteLine("          export-metadata --org <name> | plan/verify --org <name> --schema <file>");
+        output.WriteLine("          plan/verify --org goodshepherd20 --phase 10-key-columns");
+        output.WriteLine("          apply --org goodshepherd20 --phase 10-key-columns --plan <file>");
+        output.WriteLine("          plan/verify --org goodshepherd20 --phase 10");
+        output.WriteLine("          apply --org goodshepherd20 --phase 10 --plan <file>");
         output.WriteLine("          apply --org <name> --schema <file> --plan <file>");
         output.WriteLine("          migrate-offering-categories --org <test-name>");
         output.WriteLine("          migrate-offering-categories --org goodshepherdback --backup");
         output.WriteLine("          migrate-offering-categories --org <test-name> --apply --plan <file> --plan-sha256 <sha256>");
         output.WriteLine("          migrate-offering-categories --org <test-name> --verify");
+        output.WriteLine("          backfill-legacy-keys --org goodshepherd20 [--apply]");
         output.WriteLine("          protect-token --org <name> --channel-id <id> (two secret lines from stdin)");
         output.WriteLine("          assign-channel --org <name> --channel-id <id> --account <guid>");
     }

@@ -2,6 +2,7 @@
 檔案整體說明
 目的與定位：部署CLI在任何命令分流及連線之前執行的正式組織關卡，不把白名單或plan雜湊當授權。
 主要流程：讀唯一org與production旗標，查catalog並拒絕測試專用命令，正式寫入再讀一行名稱確認。
+G2 舊列補鍵為測試專用命令，只有 --apply 計為寫入。
 連線後邊界：goodshepherd20、construction、association 即使為 test，也必須由 SDK 讀回精確
 UniqueName 與非空 OrganizationId；正式組織維持原本不分大小寫的名稱比對，goodshepherdback
 保留既有免讀身分的回歸契約。伺服器身分只活到當次核對，不以 caller 名稱或 host 取代。
@@ -54,6 +55,7 @@ internal static class ProductionGuard
         if (production)
         {
             if (args[0] is "smoke" or "shadow" or "live-check" or "ui-export" or "gs2-fs-publish" ||
+                args[0] == Legacy.LegacyKeyBackfillCli.CommandName ||
                 args[0] == "switch" && args.Contains("--module", StringComparer.Ordinal)) throw Invalid();
         }
         var normalized = stripped.ToArray();
@@ -82,7 +84,8 @@ internal static class ProductionGuard
     internal static bool IsWrite(string[] args) => args.Length > 0 &&
         (args[0] is "apply" or "rollback" or "switch" or "smoke" or "shadow" or "ui-import" or "gs2-fs-publish" or
             "protect-token" or "assign-channel" or "complete-created-audit" or "live-check" ||
-            args[0] == "church-defaults" && args.Contains("--apply", StringComparer.Ordinal));
+            args[0] is "church-defaults" or Legacy.LegacyKeyBackfillCli.CommandName &&
+            args.Contains("--apply", StringComparer.Ordinal));
     /// <summary>同步只讀確認一行，最多256字元加CRLF；caller須提供有界reader，不建立無法回收的讀取Task。</summary>
     private static void Confirm(string name, TextReader? input, CancellationToken ct)
     {

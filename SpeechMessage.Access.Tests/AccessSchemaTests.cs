@@ -5,7 +5,7 @@
  * 不以產品程式的常數反推預期值，也不把 JSON 可解析冒充 D365 已部署。
  * 主要功能與流程：先讀本工作樹正式 JSON，以獨立欄位、選項及唯一鍵清單核對四張表；
  * 掃描平台資料夾的完整欄位身份，並反射呼叫已建置 Deployment 的正式分層解析器與
- * CLI 純參數解析器，驗證三產品的分層範圍及單檔覆寫拒絕，不呼叫 CLI Main、Run 或 connector。
+ * CLI 純參數解析器，驗證三產品的預設分層範圍、phase 輸出及單檔覆寫拒絕，不呼叫 CLI Main、Run 或 connector。
  * 故障注入與斷言：schema 缺檔須明確失敗；臨時候選先證明可載入，再注入跨檔重複欄位，
  * 必須得到 InvalidDataException，不允許最後一筆覆蓋、顯示名稱去重或部分發布。
  * 使用邊界與隔離：只讀 repo schema、文件及本機組件；不讀設定、User Secrets、業務資料，
@@ -244,11 +244,12 @@ public sealed class AccessSchemaTests
         {
             var args = new List<string> { command, "--org", organization };
             if (command == "apply") args.AddRange(["--plan", "synthetic-reviewed-plan.json"]);
-            object?[] parameters = [args.ToArray(), organization, null, null, null, null];
+            object?[] parameters = [args.ToArray(), organization, null, null, null, null, null];
             Assert.Equal(true, method.Invoke(null, parameters));
             Assert.Null(parameters[3]);
+            Assert.Null(parameters[6]);
             args.AddRange(["--schema", Path.Combine("d365", "schema", "platform", "f8-access.schema.json")]);
-            parameters = [args.ToArray(), organization, null, null, null, null];
+            parameters = [args.ToArray(), organization, null, null, null, null, null];
             Assert.Equal(false, method.Invoke(null, parameters));
         }
     }

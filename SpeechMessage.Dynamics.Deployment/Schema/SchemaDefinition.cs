@@ -5,7 +5,9 @@
  * 主要功能：SchemaDefinition宣告格式版本、active phase、solution／publisher與new前綴，並保存分層載入的表單 manifest；SchemaEntity描述既有或新實體；
  * SchemaField描述型別、長度、必填、安全、日期、lookup及其明列Merge、phase與choice；SchemaKey保留正式索引身份與有序欄位。
  * SchemaView可使用舊式not-null欄位清單，或以SchemaViewCondition宣告受限且型別檢查的FetchXML條件。
+ * C-034 的教會顯示欄使用固定投影旗標，既有檢視省略預設值以保留雜湊。
  * 輸入輸出與依賴：SchemaFiles從JSON建立候選並完整驗證，SchemaPlanner比較server投影，SchemaDeploymentEngine依清單新增。
+ * G2 的六欄先行定義帶有獨立範圍識別，參與 plan 的結構雜湊。
  * 此處建構record不會驗證授權或進行I/O，呼叫端不能以成功反序列化當成schema合法、組織授權或可安全寫入。
  * 隔離與生命週期：物件僅屬單次命令，不含SDK、連線、token、request或背景工作；集合在命令範圍獨佔，不作全域可變快取。
  * 重要限制：只有phase不高於ActivePhase的欄位參與目前規劃與寫入；階段範圍為1至10，主要名稱與索引鍵只能引用作用階段內欄位。
@@ -28,6 +30,10 @@ internal sealed record SchemaDefinition
     public int SchemaVersion { get; init; }
     /// <summary>本次規劃可納入的最高欄位階段；舊清單未指定時預設為1，合法範圍由SchemaFiles限定為1至MaximumPhase。</summary>
     public int ActivePhase { get; init; } = 1;
+
+    /// <summary>非空時代表明確限定的操作範圍，由 SchemaFiles 拒絕未知值並計入結構雜湊。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? PhaseScope { get; init; }
     /// <summary>唯一未受管理solution名稱，不接受caller改成其他產品。</summary>
     public string Solution { get; init; } = "";
     /// <summary>首次建立solution且沒有相容發行者時使用的穩定publisher身份。</summary>
@@ -136,6 +142,10 @@ internal sealed record SchemaView
     public IReadOnlyList<string> Order { get; init; } = Array.Empty<string>();
     /// <summary>是否為該實體唯一預設公用檢視。</summary>
     public bool IsDefault { get; init; }
+
+    /// <summary>C-034 收費單可顯示付款人教會。設定只屬檢視投影，不能當成授權或篩選條件。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ShowFeePayerChurch { get; init; }
 }
 
 /// <summary>單一view條件的純值描述；值只會依核准欄位型別轉成受限FetchXML attribute/value。</summary>
@@ -145,6 +155,6 @@ internal sealed record SchemaViewCondition
     public string Attribute { get; init; } = "";
     /// <summary>固定運算子白名單；支援等值／集合選項與有界相對日期，不接受任意FetchXML運算子。</summary>
     public string Operator { get; init; } = "";
-    /// <summary>受限純文字值；choice／integer值須符合schema，日期跨度須為有界正整數。</summary>
+    /// <summary>受限純文字值。choice／integer 須符合 schema，系統狀態與日期條件採各自的固定值規格。</summary>
     public IReadOnlyList<string> Values { get; init; } = Array.Empty<string>();
 }

@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 
-目的與定位：本檔是 G1-0b 與 G1-8 資料讀回測試的實機執行層，將固定測試組織、協作鎖、
+目的與定位：本檔是 G1-0b、G1-8 與 G2-0 資料讀回測試的實機執行層，將固定測試組織、協作鎖、
 部署 SDK 租約、精確資料識別與操作證據集中在同一個有界案例內。
 主要功能與流程：先檢查 opt-in 及目標白名單，再以只讀控制代碼核對線 C 的 D365
 鎖，借用既有部署組態與組織寫入鎖；連線後先驗證伺服器身分，再進行已發布 metadata
@@ -35,7 +35,7 @@ namespace SpeechMessage.Dynamics.Deployment.Tests.Live.Gs2;
 /// <summary>只服務線 C 的單輪結構與資料驗收；借入已驗證的 SDK，不會在各案之間共享可變狀態。</summary>
 internal sealed partial class Gs2ReadbackTestBase
 {
-    /// <summary>G1-0b、G1-8 經使用者核定的讀回組織，不接受其他測試複本。</summary>
+    /// <summary>G1-0b、G2-0 經使用者核定的讀回組織，不接受其他測試複本。</summary>
     internal const string OrganizationName = "goodshepherd20";
 
     private static readonly TimeSpan TransportTimeout = TimeSpan.FromSeconds(30);
@@ -61,7 +61,7 @@ internal sealed partial class Gs2ReadbackTestBase
         try
         {
             Require(organization == OrganizationName, "organization allowlist");
-            Require(workPackage is "G1-0b" or "G1-8" &&
+            Require(workPackage is "G1-0b" or "G1-8" or "G2-0" &&
                 Environment.GetEnvironmentVariable("GS2_D365_READBACK") == workPackage, "opt-in");
             using var deadline = new CancellationTokenSource(CaseTimeout);
             var common = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage");
@@ -87,7 +87,7 @@ internal sealed partial class Gs2ReadbackTestBase
                 throw new InvalidDataException("Approved on-premises SDK client required.");
             client.Timeout = TransportTimeout;
             ProductionGuard.VerifyServer(client, target, deadline.Token);
-            if (workPackage == "G1-8")
+            if (workPackage is "G1-8" or "G2-0")
             {
                 var identity = client.Execute(new Microsoft.Crm.Sdk.Messages.RetrieveCurrentOrganizationRequest())
                     as Microsoft.Crm.Sdk.Messages.RetrieveCurrentOrganizationResponse;
@@ -105,7 +105,7 @@ internal sealed partial class Gs2ReadbackTestBase
             // SDK 設定與錯誤本文可能含秘密；只帶本檔常數及實際例外型別。
             var detail = failure is ReadbackFailure mismatch ? " " + mismatch.Message : "";
             var target = organization == OrganizationName ? organization : "unknown";
-            throw new InvalidOperationException($"{(workPackage == "G1-8" ? workPackage : "G1-0b")} {target} failed at {stage} ({failure.GetType().Name}).{detail}");
+            throw new InvalidOperationException($"{(workPackage is "G1-8" or "G2-0" ? workPackage : "G1-0b")} {target} failed at {stage} ({failure.GetType().Name}).{detail}");
         }
     }
 

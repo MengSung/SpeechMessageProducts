@@ -1,0 +1,259 @@
+{
+  "schemaVersion": 1,
+  "activePhase": 10,
+  "solution": "SpeechMessageCore",
+  "publisher": "SpeechMessagePublisher",
+  "prefix": "new",
+  "entities": [
+    {
+      "logicalName": "new_caretask",
+      "displayName": "關懷任務",
+      "pluralName": "關懷任務",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "primaryName": "new_name",
+      "fields": [
+        {"logicalName": "new_name", "displayName": "名稱", "type": "string", "phase": 10, "maxLength": 100, "required": true},
+        {"logicalName": "new_tenantid", "displayName": "教會", "type": "lookup", "phase": 10, "target": "account", "cascadeMerge": "Cascade", "required": true},
+        {"logicalName": "new_contactid", "displayName": "對象", "type": "lookup", "phase": 10, "target": "contact", "cascadeMerge": "Cascade", "required": true},
+        {"logicalName": "new_reason", "displayName": "原因", "type": "choice", "phase": 10, "options": [{"value": 100000000, "label": "連續缺席"},{"value": 100000001, "label": "頻率下降"},{"value": 100000002, "label": "新朋友未回訪"},{"value": 100000003, "label": "其他"}]},
+        {"logicalName": "new_triggerweek", "displayName": "觸發週鍵", "type": "string", "phase": 10, "maxLength": 8, "required": true},
+        {"logicalName": "new_assigneecontactid", "displayName": "指派", "type": "lookup", "phase": 10, "target": "contact", "cascadeMerge": "Cascade"},
+        {"logicalName": "new_dueon", "displayName": "期限", "type": "datetime", "phase": 10, "behavior": "UserLocal", "format": "DateAndTime"},
+        {"logicalName": "new_taskstatus", "displayName": "狀態", "type": "choice", "phase": 10, "options": [{"value": 100000000, "label": "待處理"},{"value": 100000001, "label": "處理中"},{"value": 100000002, "label": "已結案"},{"value": 100000003, "label": "已升級"},{"value": 100000004, "label": "自動結案"}]},
+        {"logicalName": "new_resultcode", "displayName": "關懷結果", "type": "choice", "phase": 10, "options": [{"value": 100000000, "label": "已聯絡"},{"value": 100000001, "label": "需持續關心"},{"value": 100000002, "label": "已轉介牧者"},{"value": 100000003, "label": "聯絡不上"},{"value": 100000004, "label": "其他"}]},
+        {"logicalName": "new_escalationlevel", "displayName": "升級層級", "type": "integer", "phase": 10}
+      ],
+      "keys": [{"logicalName": "new_ak_caretask", "attributes": ["new_tenantid", "new_contactid", "new_reason", "new_triggerweek"]}]
+    },
+    {
+      "logicalName": "new_carelog",
+      "displayName": "關懷紀錄",
+      "pluralName": "關懷紀錄",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "primaryName": "new_name",
+      "fields": [
+        {"logicalName": "new_name", "displayName": "系統名稱", "type": "string", "phase": 10, "maxLength": 100},
+        {"logicalName": "new_tenantid", "displayName": "教會", "type": "lookup", "phase": 10, "target": "account", "cascadeMerge": "Cascade", "required": true},
+        {"logicalName": "new_caretaskid", "displayName": "關懷任務", "type": "lookup", "phase": 10, "target": "new_caretask", "cascadeMerge": "NoCascade", "required": true},
+        {"logicalName": "new_actorcontactid", "displayName": "處理人", "type": "lookup", "phase": 10, "target": "contact", "cascadeMerge": "Cascade"},
+        {"logicalName": "new_loggedon", "displayName": "記錄時間", "type": "datetime", "phase": 10, "behavior": "UserLocal", "format": "DateAndTime"},
+        {"logicalName": "new_resultcode", "displayName": "關懷結果", "type": "choice", "phase": 10, "options": [{"value": 100000000, "label": "已聯絡"},{"value": 100000001, "label": "需持續關心"},{"value": 100000002, "label": "已轉介牧者"},{"value": 100000003, "label": "聯絡不上"},{"value": 100000004, "label": "其他"}]}
+      ],
+      "keys": []
+    },
+    {
+      "logicalName": "new_greetinglog",
+      "displayName": "祝福紀錄",
+      "pluralName": "祝福紀錄",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "primaryName": "new_name",
+      "fields": [
+        {"logicalName": "new_name", "displayName": "系統名稱", "type": "string", "phase": 10, "maxLength": 100},
+        {"logicalName": "new_tenantid", "displayName": "教會", "type": "lookup", "phase": 10, "target": "account", "cascadeMerge": "Cascade", "required": true},
+        {"logicalName": "new_contactid", "displayName": "會友", "type": "lookup", "phase": 10, "target": "contact", "cascadeMerge": "Cascade", "required": true},
+        {"logicalName": "new_eventtype", "displayName": "紀念日類型", "type": "choice", "phase": 10, "options": [{"value": 100000000, "label": "生日"},{"value": 100000001, "label": "結婚紀念日"},{"value": 100000002, "label": "受洗紀念日"}]},
+        {"logicalName": "new_year", "displayName": "年度", "type": "integer", "phase": 10, "required": true},
+        {"logicalName": "new_cardcode", "displayName": "卡片代碼", "type": "string", "phase": 10, "maxLength": 50},
+        {"logicalName": "new_senton", "displayName": "發送時間", "type": "datetime", "phase": 10, "behavior": "UserLocal", "format": "DateAndTime"},
+        {"logicalName": "new_result", "displayName": "發送結果", "type": "choice", "phase": 10, "options": [{"value": 100000000, "label": "已送出"},{"value": 100000001, "label": "略過"},{"value": 100000002, "label": "失敗"}]}
+      ],
+      "keys": [{"logicalName": "new_ak_greetinglog", "attributes": ["new_tenantid", "new_contactid", "new_eventtype", "new_year"]}]
+    },
+    {
+      "logicalName": "new_verse",
+      "displayName": "經文庫",
+      "pluralName": "經文庫",
+      "isNew": true,
+      "ownershipType": "OrganizationOwned",
+      "audit": false,
+      "primaryName": "new_name",
+      "fields": [
+        {"logicalName": "new_code", "displayName": "代碼", "type": "string", "phase": 10, "maxLength": 20, "required": true},
+        {"logicalName": "new_name", "displayName": "出處", "type": "string", "phase": 10, "maxLength": 100, "required": true},
+        {"logicalName": "new_text", "displayName": "經文", "type": "memo", "phase": 10, "maxLength": 1000},
+        {"logicalName": "new_translation", "displayName": "譯本", "type": "string", "phase": 10, "maxLength": 20},
+        {"logicalName": "new_isactive", "displayName": "使用中", "type": "choice", "phase": 10, "options": [{"value": 100000000, "label": "否"},{"value": 100000001, "label": "是"}]}
+      ],
+      "keys": [{"logicalName": "new_ak_verse", "attributes": ["new_code"]}]
+    },
+    {
+      "logicalName": "new_present_record",
+      "displayName": "出席紀錄",
+      "pluralName": "出席紀錄",
+      "isNew": false,
+      "fields": [
+        {"logicalName": "new_weekkey", "displayName": "週鍵", "type": "string", "phase": 10, "maxLength": 8},
+        {"logicalName": "new_source", "displayName": "來源", "type": "choice", "phase": 10, "options": [{"value": 100000000, "label": "簽到"},{"value": 100000001, "label": "代填"},{"value": 100000002, "label": "補登"},{"value": 100000003, "label": "匯入"}]},
+        {"logicalName": "new_dedupekey", "displayName": "去重鍵", "type": "string", "phase": 10, "maxLength": 150}
+      ],
+      "keys": [{"logicalName": "new_ak_presentrecord_dedupe", "attributes": ["new_dedupekey"]}]
+    },
+    {
+      "logicalName": "new_group_present_weekly_report",
+      "displayName": "小組週報",
+      "pluralName": "小組週報",
+      "isNew": false,
+      "fields": [
+        {"logicalName": "new_weekkey", "displayName": "週鍵", "type": "string", "phase": 10, "maxLength": 8},
+        {"logicalName": "new_submittedon", "displayName": "提交時間", "type": "datetime", "phase": 10, "behavior": "UserLocal", "format": "DateAndTime"},
+        {"logicalName": "new_nodepath", "displayName": "牧養節點路徑", "type": "string", "phase": 10, "maxLength": 400},
+        {"logicalName": "new_dedupekey", "displayName": "去重鍵", "type": "string", "phase": 10, "maxLength": 100}
+      ],
+      "keys": [{"logicalName": "new_ak_groupweekly_dedupe", "attributes": ["new_dedupekey"]}]
+    },
+    {
+      "logicalName": "new_disciple_lessons",
+      "displayName": "門徒課程",
+      "pluralName": "門徒課程",
+      "isNew": false,
+      "fields": [
+        {"logicalName": "new_capacity", "displayName": "容量", "type": "integer", "phase": 10},
+        {"logicalName": "new_feeamount", "displayName": "費用金額", "type": "integer", "phase": 10},
+        {"logicalName": "new_enrollstart", "displayName": "報名開始", "type": "datetime", "phase": 10, "behavior": "UserLocal", "format": "DateAndTime"},
+        {"logicalName": "new_enrollend", "displayName": "報名結束", "type": "datetime", "phase": 10, "behavior": "UserLocal", "format": "DateAndTime"},
+        {"logicalName": "new_coursestatus", "displayName": "課程狀態", "type": "choice", "phase": 10, "options": [{"value": 100000000, "label": "草稿"}, {"value": 100000001, "label": "已上架"}, {"value": 100000002, "label": "已結束"}]}
+      ],
+      "keys": []
+    },
+    {
+      "logicalName": "new_stor_lessons",
+      "displayName": "學員課程紀錄",
+      "pluralName": "學員課程紀錄",
+      "isNew": false,
+      "fields": [
+        {"logicalName": "new_capacity", "displayName": "容量", "type": "integer", "phase": 10},
+        {"logicalName": "new_feeamount", "displayName": "費用金額", "type": "integer", "phase": 10},
+        {"logicalName": "new_enrollstart", "displayName": "報名開始", "type": "datetime", "phase": 10, "behavior": "UserLocal", "format": "DateAndTime"},
+        {"logicalName": "new_enrollend", "displayName": "報名結束", "type": "datetime", "phase": 10, "behavior": "UserLocal", "format": "DateAndTime"},
+        {"logicalName": "new_coursestatus", "displayName": "課程狀態", "type": "choice", "phase": 10, "options": [{"value": 100000000, "label": "草稿"}, {"value": 100000001, "label": "已上架"}, {"value": 100000002, "label": "已結束"}]}
+      ],
+      "keys": []
+    },
+    {
+      "logicalName": "new_registration_form",
+      "displayName": "報名單",
+      "pluralName": "報名單",
+      "isNew": false,
+      "fields": [
+        {"logicalName": "new_dedupekey", "displayName": "去重鍵", "type": "string", "phase": 10, "maxLength": 100},
+        {"logicalName": "new_paydueon", "displayName": "繳費期限", "type": "datetime", "phase": 10, "behavior": "UserLocal", "format": "DateAndTime"}
+      ],
+      "keys": [{"logicalName": "new_ak_registration_dedupe", "attributes": ["new_dedupekey"]}]
+    },
+    {
+      "logicalName": "new_fee",
+      "displayName": "收費單",
+      "pluralName": "收費單",
+      "isNew": false,
+      "fields": [
+        {"logicalName": "new_merchantorderno", "displayName": "商家訂單編號", "type": "string", "phase": 10, "maxLength": 40},
+        {"logicalName": "new_paymentoutcome", "displayName": "付款結果", "type": "choice", "phase": 10, "options": [{"value": 100000000, "label": "成功"},{"value": 100000001, "label": "明確失敗"},{"value": 100000002, "label": "未知"},{"value": 100000003, "label": "查詢中"}]},
+        {"logicalName": "new_providerstatus", "displayName": "供應商狀態", "type": "string", "phase": 10, "maxLength": 50},
+        {"logicalName": "new_providermessage", "displayName": "供應商說明", "type": "string", "phase": 10, "maxLength": 400}
+      ],
+      "keys": [{"logicalName": "new_ak_fee_orderno", "attributes": ["new_merchantorderno"]}]
+    },
+    {
+      "logicalName": "new_dedication",
+      "displayName": "奉獻",
+      "pluralName": "奉獻",
+      "isNew": false,
+      "fields": [
+        {"logicalName": "new_merchantorderno", "displayName": "商家訂單編號", "type": "string", "phase": 10, "maxLength": 40},
+        {"logicalName": "new_reconciledbycontactid", "displayName": "核銷人", "type": "lookup", "phase": 10, "target": "contact", "cascadeMerge": "Cascade"},
+        {"logicalName": "new_reconciledon", "displayName": "核銷時間", "type": "datetime", "phase": 10, "behavior": "UserLocal", "format": "DateAndTime"},
+        {"logicalName": "new_receiptyear", "displayName": "收據年度", "type": "integer", "phase": 10}
+      ],
+      "keys": [{"logicalName": "new_ak_dedication_orderno", "attributes": ["new_merchantorderno"]}]
+    },
+    {
+      "logicalName": "new_dedication_booking",
+      "displayName": "奉獻預約",
+      "pluralName": "奉獻預約",
+      "isNew": false,
+      "fields": [
+        {"logicalName": "new_merchantorderno", "displayName": "商家訂單編號", "type": "string", "phase": 10, "maxLength": 40},
+        {"logicalName": "new_reconciledbycontactid", "displayName": "核銷人", "type": "lookup", "phase": 10, "target": "contact", "cascadeMerge": "Cascade"},
+        {"logicalName": "new_reconciledon", "displayName": "核銷時間", "type": "datetime", "phase": 10, "behavior": "UserLocal", "format": "DateAndTime"},
+        {"logicalName": "new_receiptyear", "displayName": "收據年度", "type": "integer", "phase": 10}
+      ],
+      "keys": [{"logicalName": "new_ak_dedicationbooking_orderno", "attributes": ["new_merchantorderno"]}]
+    }
+  ],
+  "views": [
+    {
+      "entity": "new_caretask",
+      "name": "未結案關懷",
+      "columns": ["new_name", "new_tenantid", "new_contactid", "new_reason", "new_assigneecontactid", "new_taskstatus", "new_dueon"],
+      "filter": [],
+      "conditions": [
+        { "attribute": "statecode", "operator": "eq", "values": ["0"] },
+        { "attribute": "new_taskstatus", "operator": "in", "values": ["100000000", "100000001", "100000003"] }
+      ],
+      "order": ["new_dueon"],
+      "isDefault": false
+    },
+    {
+      "entity": "new_caretask",
+      "name": "逾期關懷任務",
+      "columns": ["new_tenantid", "new_contactid", "new_reason", "new_assigneecontactid", "new_dueon", "new_escalationlevel"],
+      "filter": [],
+      "conditions": [
+        { "attribute": "statecode", "operator": "eq", "values": ["0"] },
+        { "attribute": "new_taskstatus", "operator": "in", "values": ["100000000", "100000001", "100000003"] },
+        { "attribute": "new_dueon", "operator": "olderthan-x-minutes", "values": ["0"] }
+      ],
+      "order": ["new_dueon"],
+      "isDefault": false
+    },
+    {
+      "entity": "new_carelog",
+      "name": "關懷紀錄（依教會）",
+      "columns": ["new_tenantid", "new_caretaskid", "new_actorcontactid", "new_loggedon", "new_resultcode"],
+      "filter": [],
+      "conditions": [{ "attribute": "statecode", "operator": "eq", "values": ["0"] }],
+      "order": ["new_loggedon"],
+      "isDefault": false
+    },
+    {
+      "entity": "new_greetinglog",
+      "name": "本年祝福",
+      "columns": ["new_tenantid", "new_contactid", "new_eventtype", "new_year", "new_cardcode", "new_senton", "new_result"],
+      "filter": [],
+      "conditions": [
+        { "attribute": "statecode", "operator": "eq", "values": ["0"] },
+        { "attribute": "createdon", "operator": "this-year", "values": [] }
+      ],
+      "order": ["new_senton"],
+      "isDefault": false
+    },
+    {
+      "entity": "new_fee",
+      "name": "付款結果未知的收費單",
+      "columns": ["new_merchantorderno", "new_paymentoutcome", "new_providerstatus", "createdon"],
+      "filter": [],
+      "conditions": [{ "attribute": "new_paymentoutcome", "operator": "in", "values": ["100000002", "100000003"] }],
+      "order": ["createdon"],
+      "isDefault": false,
+      "showFeePayerChurch": true
+    },
+    {
+      "entity": "new_verse",
+      "name": "使用中的經文",
+      "columns": ["new_name", "new_code", "new_translation", "new_text", "new_isactive"],
+      "filter": [],
+      "conditions": [
+        { "attribute": "statecode", "operator": "eq", "values": ["0"] },
+        { "attribute": "new_isactive", "operator": "eq", "values": ["100000001"] }
+      ],
+      "order": ["new_code"],
+      "isDefault": false
+    }
+  ]
+}

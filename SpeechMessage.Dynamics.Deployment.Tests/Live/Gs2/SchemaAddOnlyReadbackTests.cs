@@ -1,6 +1,6 @@
 /*
 檔案整體說明
-目的與定位：本檔提供好牧人 2.0 G1-0b 的 Schema_AddOnly_BeforeAfterExport 讀回斷言，以及獨立的離線回歸測試。
+目的與定位：本檔提供好牧人 2.0 G1-0b 與 G2-0 共用的 Schema_AddOnly_BeforeAfterExport 讀回斷言，以及獨立的離線回歸測試。
 主要功能與流程：從 GS2_D365_EXPORT_BEFORE／AFTER 指定的 metadata.json 讀取兩份匯出。使用 SchemaFiles 的有界嚴格解析，
 再以組織名稱、GUID、版本及基礎語言核對同一個測試組織。對既有實體、欄位、鍵與方案／SDK 註冊投影依正式 GUID 逐項核對，
 允許新增列、保留既有選項只新增代碼，以及既有查閱欄增加新表的自動多型目標。任何刪除、重複身份或其他既有投影差異拒絕。
@@ -133,7 +133,7 @@ public sealed class SchemaAddOnlyReadbackTests
     }
 
     /// <summary>只比對兩份同組織投影。既有列必須按 GUID 保留，允許各集合中業務欄與系統自動產生列共同新增。</summary>
-    private static void Compare(SchemaSnapshot before, SchemaSnapshot after)
+    internal static void Compare(SchemaSnapshot before, SchemaSnapshot after)
     {
         if (before.Organization is not ("goodshepherd20" or "construction" or "association") ||
             before.Organization != after.Organization || before.OrganizationId == Guid.Empty ||

@@ -2,6 +2,7 @@
  * 檔案整體說明
  *
  * 目的與定位：本檔在單命令SDK租約內執行結構plan、唯讀export與只新增apply，是純規劃器和實際SDK metadata message之間的協調者。
+ * G2 完整批次於規劃與套用前沿用六欄唯讀盤點，空值或衝突停止，驗收仍讀已發布中繼資料與索引。
  * 輸入與依賴：借用Host授權的IOrganizationService、固定操作目錄及TimeProvider；CLI已先驗白名單／路徑，apply必須持同組織寫鎖。
  * 主要流程：重新讀完整server metadata→重驗schema/plan/fingerprint→核對涉及表的published/unpublished功能約束→before快照成功flush/close→依序新增。
  * AddOptionValue只使用受審正式值與基礎語言label，補缺值後定向發布，不刪多餘選項或改既有label。
@@ -61,9 +62,17 @@ internal sealed class SchemaDeploymentEngine
         this.clock = clock ?? throw new ArgumentNullException(nameof(clock));
     }
 
-    /// <summary>完整只讀server後交純planner，不讀Plugin DLL或業務資料；冷失敗向上保留原Exception。</summary>
-    internal SchemaPlan Plan(SchemaDefinition definition, CancellationToken cancellationToken) =>
-        CreatePlan(definition, SchemaMetadata.Read(service, target, cancellationToken), cancellationToken);
+    /// <summary>完整讀取結構後交純規劃器；G2 完整批次另以同一次租約唯讀確認六個既有表的鍵欄資格。</summary>
+    internal SchemaPlan Plan(SchemaDefinition definition, CancellationToken cancellationToken)
+    {
+        var snapshot = SchemaMetadata.Read(service, target, cancellationToken);
+        if (definition.PhaseScope == G2ProductPhase.Option)
+        {
+            G2ProductPhase.RequireBaseline(snapshot);
+            G2ProductPhase.RequirePreparedRows(service, cancellationToken);
+        }
+        return CreatePlan(definition, snapshot, cancellationToken);
+    }
 
     /// <summary>驗收只能比對已發布結構；未發布候選即使完整也不能供實際應用使用，故必須與plan的盤點模式分開。只讀且沿用本命令SDK租約。</summary>
     /// <param name="definition">正式唯一結構清單。</param><param name="cancellationToken">命令owner取消，已入場同步SDK必須返回後才能釋放。</param>
@@ -149,6 +158,8 @@ internal sealed class SchemaDeploymentEngine
         ValidateMergePolicy(definition);
         var before = SchemaMetadata.Read(service, target, cancellationToken);
         SchemaPlanner.ValidatePlan(plan, definition, before, catalog);
+        if (definition.PhaseScope == G2ProductPhase.Option)
+            G2ProductPhase.RequirePreparedRows(service, cancellationToken);
         if (definition.Views.Count != 0 || definition.Forms.Count != 0)
             UiViewDeployment.Validate(service, definition, before, plan.Ui, cancellationToken);
         else if (plan.Ui is not null)
