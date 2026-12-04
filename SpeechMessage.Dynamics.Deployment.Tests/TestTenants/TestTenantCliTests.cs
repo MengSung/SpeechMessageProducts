@@ -96,6 +96,8 @@ public sealed class TestTenantCliTests
     /// <summary>三個精確產品與組織均可建立，公開格式化不能列出有界的使用者識別輸入。</summary>
     [Theory]
     [InlineData("goodshepherd20", "GoodShepherd2", "c201")]
+    [InlineData("goodshepherd20", "GoodShepherd2", "g001")]
+    [InlineData("goodshepherd20", "GoodShepherd2", "g049")]
     [InlineData("construction", "GoodButler", "b201")]
     [InlineData("association", "GoodGuild", "g201")]
     public void Parse_Create_MapsExactProductAndRedactsInput(string organization, string product, string code)
@@ -115,6 +117,8 @@ public sealed class TestTenantCliTests
     [InlineData("--role", "owner")]
     [InlineData("--minutes", "31")]
     [InlineData("--code", "../c201")]
+    [InlineData("--code", "g000")]
+    [InlineData("--code", "g050")]
     [InlineData("--token", "must-not-be-an-option")]
     [InlineData("--org", "construction")]
     public void Parse_UnknownOrConflictingOption_Refused(string key, string value)

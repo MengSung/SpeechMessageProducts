@@ -3,7 +3,7 @@
 目的與定位：保護 F12 建立、名額錯配復原及清理的測試租戶隔離契約。
 主要功能與流程：使用 operation-local 記憶體 SDK 模擬資料庫主鍵、正式 metadata、同步配發結果、交易回復及可控延遲提交；真服務負責選項驗證、manifest 發布及遠端父子範圍判斷，fake 不代做這些規則。
 資源擁有權與隔離：所有 GUID、LINE 格式字串及路徑皆為合成；每個 fixture 唯一擁有暫存目錄與記憶體列，Dispose 僅刪自身目錄，不連線 D365、SQL 或 LINE。
-故障與斷言：注入 Channel 錯配、正式組織、他租戶清單、LINE 故障、明確交易回滾、提交前取消及逾時後延遲提交；斷言不擴大清理、錯配精確釋放、無個資 manifest，且失敗保留可續跑證據。通過只表示離線契約成立。
+故障與斷言：注入 Channel 錯配、正式組織、他租戶清單、F5 待對帳或版本改變、LINE 故障、明確交易回滾、提交前取消及逾時後延遲提交；斷言不擴大清理、錯配精確釋放、無個資 manifest，且失敗保留可續跑證據。通過只表示離線契約成立。
 */
 using System;
 using System.Collections.Generic;
@@ -12,6 +12,7 @@ using System.Linq;
 using System.ServiceModel;
 using System.Threading;
 using System.Threading.Tasks;
+using LineMessagingProcessor.Core.Gateway;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
@@ -26,6 +27,7 @@ namespace SpeechMessage.Dynamics.Deployment.Tests.TestTenants;
 public sealed class TestTenantServiceTests
 {
     private const string User = "U11111111111111111111111111111111";
+    private static readonly int[] ImportOperations = [100000000, 100000001, 100000002];
 
     /// <summary>正式及錯誤產品在任何 SDK 呼叫前拒絕，不用名稱相似或未知產品後備。</summary>
     [Theory]
@@ -53,6 +55,175 @@ public sealed class TestTenantServiceTests
         Assert.Equal(2, fixture.Sdk.Rows.Values.Count(row => row.LogicalName == "new_roleassignment"));
         Assert.All(manifest.Records, record => Assert.True(fixture.Sdk.Rows.ContainsKey((record.EntityLogicalName, record.Id))));
     }
+
+    /// <summary>F12 依彩排代碼只授權該教會管理角色的匯入操作，完成後依原有清理順序移除正式權限 ID。</summary>
+    [Fact]
+    public async Task M2_Create_SeedsOnlyAdminImportPermissionsAndCleansUp()
+    {
+        using var fixture = new Fixture();
+        var manifest = fixture.Service.Create("g001", "測試彩排", "2012804957", [User], [], default);
+        var admin = Assert.Single(fixture.Sdk.Rows.Values, row => row.LogicalName == "new_role" &&
+            row.GetAttributeValue<string>("new_code") == "admin");
+
+        var permissions = fixture.Sdk.Rows.Values.Where(row => row.LogicalName == "new_rolepermission").ToArray();
+        Assert.Equal(ImportOperations,
+            permissions.Select(row => row.GetAttributeValue<OptionSetValue>("new_operation").Value).Order());
+        Assert.All(permissions, row =>
+        {
+            Assert.Equal(admin.Id, row.GetAttributeValue<EntityReference>("new_roleid").Id);
+            Assert.Equal("member-import", row.GetAttributeValue<string>("new_feature"));
+            Assert.Equal(100000002, row.GetAttributeValue<OptionSetValue>("new_scope").Value);
+            Assert.Contains(manifest.Records, record => record.EntityLogicalName == row.LogicalName && record.Id == row.Id);
+        });
+
+        await fixture.Service.CleanupAsync("g001", static (_, _, _) => Task.CompletedTask, default);
+        Assert.Equal(1, fixture.Sdk.ReleaseCount);
+        Assert.Equal(2, fixture.Sdk.Rows.Count);
+        Assert.All(fixture.Sdk.Rows.Values, row => Assert.True(row.LogicalName is "new_channelslot" or "new_linechannel"));
+        Assert.False(File.Exists(Path.Combine(fixture.Root, "test-tenants", "g001.json")));
+    }
+
+
+    /// <summary>彩排匯入批次須在操作者前精確清理，兩個方向的跨教會關聯須在 LINE 與刪除前失敗。</summary>
+    [Theory]
+    [InlineData("owned")]
+    [InlineData("foreign tenant")]
+    [InlineData("foreign actor")]
+    public async Task M2_Cleanup_ValidatesImportJobsAndRemovesThemBeforeContacts(string scenario)
+    {
+        using var fixture = new Fixture();
+        var manifest = fixture.Service.Create("g001", "測試彩排", "2012804957", [User], [], default);
+        var actor = Assert.Single(fixture.Sdk.Rows.Values, row => row.LogicalName == "contact");
+        var unrelatedAccount = new EntityReference("account", Guid.NewGuid());
+        var unrelatedActor = new EntityReference("contact", Guid.NewGuid());
+        var untouched = AddJob(unrelatedAccount, unrelatedActor);
+        var job = AddJob(scenario == "foreign tenant" ? unrelatedAccount : new EntityReference("account", manifest.TenantId),
+            scenario == "foreign actor" ? unrelatedActor : actor.ToEntityReference());
+        var lineCalls = 0;
+        Task CleanLine(string channel, IReadOnlyList<string> users, CancellationToken ct)
+        {
+            lineCalls++;
+            return Task.CompletedTask;
+        }
+
+        if (scenario == "owned")
+        {
+            await fixture.Service.CleanupAsync("g001", CleanLine, default);
+            Assert.False(fixture.Sdk.Rows.ContainsKey(("new_importjob", job.Id)));
+            Assert.False(fixture.Sdk.Rows.ContainsKey(("contact", actor.Id)));
+            Assert.Equal(1, lineCalls);
+        }
+        else
+        {
+            await Assert.ThrowsAsync<InvalidDataException>(() => fixture.Service.CleanupAsync("g001", CleanLine, default));
+            Assert.True(fixture.Sdk.Rows.ContainsKey(("new_importjob", job.Id)));
+            Assert.Equal(0, fixture.Sdk.DeleteCount);
+            Assert.Equal(0, lineCalls);
+        }
+
+        Assert.True(fixture.Sdk.Rows.ContainsKey(("new_importjob", untouched.Id)));
+
+        Entity AddJob(EntityReference tenant, EntityReference requestedBy)
+        {
+            var row = new Entity("new_importjob", Guid.NewGuid())
+            {
+                ["new_tenantid"] = tenant,
+                ["new_requestedbycontactid"] = requestedBy,
+                ["new_importtype"] = new OptionSetValue(100000000),
+                ["new_jobstatus"] = new OptionSetValue(100000003),
+                ["new_filehash"] = new string('A', 64)
+            };
+            fixture.Sdk.Rows.Add((row.LogicalName, row.Id), row);
+            return row;
+        }
+    }
+
+    /// <summary>
+    /// 同一匯入批次的 F5 紀錄必須用正式事件及版本清理。注入異教會、非終態或讀後版本變更時，
+    /// 驗證整批保留，並核對無關通知沒被納入清理。
+    /// </summary>
+    [Theory]
+    [InlineData("accepted")]
+    [InlineData("foreign tenant")]
+    [InlineData("uncertain")]
+    [InlineData("foreign channel")]
+    [InlineData("foreign batch key")]
+    [InlineData("changed version")]
+    public async Task M2_Cleanup_ValidatesAndRemovesImportNotifications(string scenario)
+    {
+        using var fixture = new Fixture();
+        const string channel = "2012804957";
+        var manifest = fixture.Service.Create("g001", "測試彩排", channel, [User], [], default);
+        var tenant = new EntityReference("account", manifest.TenantId);
+        var actor = Assert.Single(fixture.Sdk.Rows.Values, row => row.LogicalName == "contact");
+        var job = new Entity("new_importjob", Guid.NewGuid())
+        {
+            ["new_tenantid"] = tenant,
+            ["new_requestedbycontactid"] = actor.ToEntityReference(),
+            ["new_importtype"] = new OptionSetValue(100000000),
+            ["new_jobstatus"] = new OptionSetValue(100000003),
+            ["new_filehash"] = new string('A', 64)
+        };
+        fixture.Sdk.Rows.Add((job.LogicalName, job.Id), job);
+        var correlation = $"member-import:{job.Id:N}";
+        var send = AddSend(correlation);
+        var unrelated = AddSend($"member-import:{Guid.NewGuid():N}");
+        unrelated["new_tenant"] = new EntityReference("account", Guid.NewGuid());
+        if (scenario == "foreign tenant") send["new_tenant"] = unrelated["new_tenant"];
+        if (scenario == "uncertain") send["new_result"] = new OptionSetValue((int)SendRecordOutcome.Uncertain);
+        if (scenario == "foreign channel") send["new_channelkey"] = "2012804966";
+        if (scenario == "foreign batch key") send["new_batchkey"] = unrelated["new_batchkey"];
+        var lineCalls = 0;
+
+        Task CleanLine(string key, IReadOnlyList<string> users, CancellationToken ct)
+        {
+            lineCalls++;
+            if (scenario == "changed version") send.RowVersion = "24";
+            return Task.CompletedTask;
+        }
+
+        if (scenario == "accepted")
+        {
+            await fixture.Service.CleanupAsync("g001", CleanLine, default);
+            Assert.False(fixture.Sdk.Rows.ContainsKey((send.LogicalName, send.Id)));
+            Assert.False(fixture.Sdk.Rows.ContainsKey((job.LogicalName, job.Id)));
+            Assert.Equal(1, lineCalls);
+        }
+        else
+        {
+            if (scenario == "changed version")
+                await Assert.ThrowsAsync<FaultException<OrganizationServiceFault>>(
+                    () => fixture.Service.CleanupAsync("g001", CleanLine, default));
+            else
+                await Assert.ThrowsAsync<InvalidDataException>(() => fixture.Service.CleanupAsync("g001", CleanLine, default));
+            Assert.True(fixture.Sdk.Rows.ContainsKey((send.LogicalName, send.Id)));
+            Assert.True(fixture.Sdk.Rows.ContainsKey((job.LogicalName, job.Id)));
+            Assert.Equal(0, fixture.Sdk.DeleteCount);
+            Assert.Equal(scenario == "changed version" ? 1 : 0, lineCalls);
+        }
+
+        Assert.True(fixture.Sdk.Rows.ContainsKey((unrelated.LogicalName, unrelated.Id)));
+
+        Entity AddSend(string eventId)
+        {
+            var row = new Entity("new_sendrecord", Guid.NewGuid())
+            {
+                RowVersion = "23",
+                ["new_tenant"] = tenant,
+                ["new_product"] = "GoodShepherd2",
+                ["new_channelkey"] = channel,
+                ["new_correlationid"] = eventId,
+                ["new_category"] = new OptionSetValue((int)MessageCategory.Operational),
+                ["new_result"] = new OptionSetValue((int)SendRecordOutcome.Accepted),
+                ["new_batchcount"] = 1,
+                ["new_batchindex"] = 0,
+                ["new_batchkey"] = SendBatchKeys.Create("GoodShepherd2", channel, tenant.Id, eventId, 0)
+            };
+            fixture.Sdk.Rows.Add((row.LogicalName, row.Id), row);
+            return row;
+        }
+    }
+
 
     /// <summary>配到非預期 Channel 必須走正式釋放申請，刪除本次租戶，且回報失敗。</summary>
     [Fact]
@@ -641,7 +812,20 @@ public sealed class TestTenantServiceTests
                 return new ExecuteTransactionResponse { Results = { ["Responses"] = responses } };
             }
             if (request is CreateRequest create) return new CreateResponse { Results = { ["id"] = Create(create.Target) } };
-            if (request is DeleteRequest delete) { Delete(delete.Target.LogicalName, delete.Target.Id); return new DeleteResponse(); }
+            if (request is DeleteRequest delete)
+            {
+                if (delete.Target.LogicalName == "new_sendrecord")
+                {
+                    Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, delete.ConcurrencyBehavior);
+                    if (Rows[(delete.Target.LogicalName, delete.Target.Id)].RowVersion != delete.Target.RowVersion)
+                        throw TransactionFailure;
+                }
+                if (delete.Target.LogicalName == "contact")
+                    Assert.DoesNotContain(Rows.Values, row => row.LogicalName == "new_importjob" &&
+                        row.GetAttributeValue<EntityReference>("new_requestedbycontactid")?.Id == delete.Target.Id);
+                Delete(delete.Target.LogicalName, delete.Target.Id);
+                return new DeleteResponse();
+            }
             if (request is UpdateRequest update)
             {
                 // fake 只執行 CAS，產品若退成無條件 Update，即使最後清理結果相同仍須失敗。

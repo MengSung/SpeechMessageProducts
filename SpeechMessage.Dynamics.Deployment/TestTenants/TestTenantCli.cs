@@ -290,9 +290,7 @@ internal static class TestTenantCli
         var organization = Require("--org");
         var product = organization switch { "goodshepherd20" => "GoodShepherd2", "construction" => "GoodButler", "association" => "GoodGuild", _ => throw Invalid() };
         var code = Require("--code");
-        var prefix = product == "GoodShepherd2" ? 'c' : product == "GoodButler" ? 'b' : 'g';
-        if (code.Length != 4 || code[0] != prefix || code.Skip(1).Any(character => character is < '0' or > '9') ||
-            !int.TryParse(code.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number is < 1 or > 299) throw Invalid();
+        if (!TestTenantService.IsAllowedCode(product, code)) throw Invalid();
         string? name = null, expected = null, role = null;
         var admins = new List<string>(1);
         var minutes = 30;

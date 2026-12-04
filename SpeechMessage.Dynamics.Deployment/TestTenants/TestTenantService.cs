@@ -1,22 +1,25 @@
 /*
 檔案整體說明
 目的與定位：F12 測試租戶建立與精確清理的 SDK 作業邊界，僅接受三個核定測試組織及對應產品。
-主要功能與流程：建立時以 SDK 交易建立測試 account、角色、合成會友及配發申請，先保存只含穩定資料庫 ID 與提交結果的本地復原清單，未知結果不得自動清理；清理時重新驗證遠端父子 lookup 後才呼叫受限 LINE 清理委派及釋放名額。
+主要功能與流程：建立時以 SDK 交易建立測試 account、角色、合成會友及配發申請。好牧人彩排代碼另建立管理角色的會友匯入租戶級權限，一併保存於清冊及清理。建立前先保存只含穩定資料庫 ID 與提交結果的本地復原清單，未知結果不得自動清理；清理時重新驗證遠端父子 lookup 後才呼叫受限 LINE 清理委派及釋放名額。好牧人彩排會友匯入批次從教會及操作者兩個方向盤點，與所屬會友同一交易清理，批次先於操作者刪除。由批次正式 ID 推導 F5 事件，先驗產品、教會、配發 Channel、終態與 RowVersion，再於同一交易清理發送列。
 資源擁有權與隔離：SDK 及 LINE 委派由外層命令借入，命令必須持有整台電腦共用組織鎖；不建立背景工作、不保存 token 或使用者資料到 manifest。同步 SDK 入場後必須排空，原始例外由外層共用告警入口處理。
 失敗與驗證：任何範圍、穩定身分、容量或名額讀回衝突都拒絕；逾時、回應遺失或未知提交保留 manifest 至明確清理。account 尚不可見時，未知提交一律保留；已確定未送出、正式回滾或完整成功回應排除晚到建立後，仍須每個正式 ID 均不存在才接受空清理。合成 SDK 測試驗證正式拒絕、錯配釋放及跨租戶拒絕，不能當作實機結果。
 */
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.ServiceModel;
 using System.Threading;
 using System.Threading.Tasks;
+using LineMessagingProcessor.Core.Gateway;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
+using SpeechMessageProducts.GoodShepherd.Core.Import;
 
 namespace SpeechMessage.Dynamics.Deployment.TestTenants;
 
@@ -24,6 +27,7 @@ namespace SpeechMessage.Dynamics.Deployment.TestTenants;
 internal sealed class TestTenantService
 {
     private const int MaximumRows = 128;
+    private const int MaximumTransactionRequests = 512;
     private readonly IOrganizationService service;
     private readonly string organization;
     private readonly string product;
@@ -81,6 +85,22 @@ internal sealed class TestTenantService
             rows.Add(role);
             roleIds.Add(roleCode, role.Id);
         }
+        if (product == "GoodShepherd2" && MemberImportTemplate.IsRehearsalChurchCode(code))
+        {
+            // 三項操作各自授權，僅指向此交易建立的彩排教會管理角色，清理時同步移除。
+            for (var operation = 100000000; operation <= 100000002; operation++)
+            {
+                var permission = New("new_rolepermission");
+                permission["new_name"] = "彩排會友匯入";
+                permission["new_roleid"] = new EntityReference("new_role", roleIds["admin"]);
+                permission["new_feature"] = MemberImportTemplate.AccessFeature;
+                permission["new_operation"] = new OptionSetValue(operation);
+                permission["new_scope"] = new OptionSetValue(100000002);
+                rows.Add(permission);
+            }
+        }
+
+
         // 同一使用者同時是 admin 與 member 只建立一個 Contact，兩個不同角色指派則完整保留。
         foreach (var user in admins.Concat(members).Distinct(StringComparer.Ordinal))
         {
@@ -203,6 +223,9 @@ internal sealed class TestTenantService
             if (Reference(row, "new_tenant", "account") != account.Id) throw ScopeFailure();
         var contactIds = contacts.Select(row => row.Id).ToHashSet();
         var roleIdsSet = roles.Select(row => row.Id).ToHashSet();
+        var importJobs = product == "GoodShepherd2" && MemberImportTemplate.IsRehearsalChurchCode(code)
+            ? ReadRehearsalImportJobs(account.Id, contactIds, ct)
+            : [];
         if (assignments.Any(row => !contactIds.Contains(Reference(row, "new_contactid", "contact")))) throw ScopeFailure();
         foreach (var row in assignments.Concat(permissions))
             if (!roleIdsSet.Contains(Reference(row, "new_roleid", "new_role"))) throw ScopeFailure();
@@ -226,6 +249,10 @@ internal sealed class TestTenantService
             account.GetAttributeValue<EntityReference>("new_channelslot") is null &&
             ReadScoped("new_channelslot", "new_tenant", account.Id, "new_tenant").Count == 0;
         var channelKey = unallocated ? null : allocation is null ? ResolveFromSlot(account) : ResolveChannel(manifest, allocation);
+        var importEvents = importJobs.Select(job => $"member-import:{job.Id:N}").ToArray();
+        var sendDeletes = ReadRehearsalImportSendDeletes(account.Id, channelKey, importEvents, ct);
+        var children = invites.Concat(assignments).Concat(permissions).Concat(importJobs).Concat(contacts).Concat(roles).ToArray();
+        if (sendDeletes.Length + children.Length > MaximumTransactionRequests) throw ScopeFailure();
         var users = contacts.Select(row => row.GetAttributeValue<string>("new_lineid"))
             .Where(user => !string.IsNullOrWhiteSpace(user)).ToArray();
         if (users.Any(user => !ValidUserId(user))) throw ScopeFailure();
@@ -251,8 +278,20 @@ internal sealed class TestTenantService
         if (channelKey is not null)
             await cleanLine(channelKey, Array.AsReadOnly(users.Distinct(StringComparer.Ordinal).ToArray()), ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
-        var children = invites.Concat(assignments).Concat(permissions).Concat(contacts).Concat(roles).ToArray();
-        if (children.Length != 0) ExecuteDeletes(children, ct);
+        if (sendDeletes.Length + children.Length != 0)
+            ExecuteDeletes(children, ct, sendDeletes);
+        foreach (var sent in sendDeletes)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (Get(sent.Target.LogicalName, sent.Target.Id) is not null) throw ScopeFailure();
+        }
+        if (ReadRehearsalImportSendDeletes(account.Id, channelKey, importEvents, ct).Length != 0)
+            throw ScopeFailure();
+        foreach (var job in importJobs)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (Get(job.LogicalName, job.Id) is not null) throw ScopeFailure();
+        }
         // 釋放由 F3 唯一配發器完成；若宮格計數尚未歸零，保留 manifest／account 等正式清理器回報。
         if (!unallocated)
         {
@@ -276,6 +315,93 @@ internal sealed class TestTenantService
             ct.ThrowIfCancellationRequested();
             return result;
         }
+    }
+
+    /// <summary>
+    /// 僅供已驗旗標的好牧人彩排教會。由教會與操作者雙向讀取，任一關聯屬其他教會即在副作用前拒絕。
+    /// 只讀 G1-8 會友交易批次的身分、失敗判定所需欄位；同一次 SDK 租約內使用正式 ID 清理。
+    /// </summary>
+    private List<Entity> ReadRehearsalImportJobs(Guid tenantId, HashSet<Guid> contactIds, CancellationToken ct)
+    {
+        const string name = "new_importjob";
+        const string tenant = "new_tenantid";
+        const string actor = "new_requestedbycontactid";
+        var query = new QueryExpression(name)
+        {
+            ColumnSet = new ColumnSet(tenant, actor, "new_importtype", "new_jobstatus", "new_filehash"),
+            TopCount = MaximumRows + 1,
+            Criteria = new FilterExpression(LogicalOperator.Or)
+        };
+        query.Criteria.AddCondition(tenant, ConditionOperator.Equal, tenantId);
+        if (contactIds.Count != 0)
+            query.Criteria.AddCondition(actor, ConditionOperator.In, contactIds.Select(id => (object)id).ToArray());
+
+        ct.ThrowIfCancellationRequested();
+        var rows = ValidateCollection(service.RetrieveMultiple(query), name);
+        ct.ThrowIfCancellationRequested();
+        foreach (var row in rows)
+        {
+            var hash = row.GetAttributeValue<string>("new_filehash");
+            if (Reference(row, tenant, "account") != tenantId || !contactIds.Contains(Reference(row, actor, "contact")) ||
+                row.GetAttributeValue<OptionSetValue>("new_importtype")?.Value != 100000000 ||
+                row.GetAttributeValue<OptionSetValue>("new_jobstatus")?.Value != 100000003 ||
+                hash is not { Length: 64 } || !hash.All(character => character is >= '0' and <= '9' or >= 'A' and <= 'F'))
+                throw ScopeFailure();
+        }
+
+        return rows;
+    }
+
+    /// <summary>
+    /// 由已核對歸屬的匯入批次衍生 F5 事件。只讀當次有限事件的發送列，
+    /// 避免教會查詢條件藏起錯置的紀錄。待確認及待對帳不可進入清理。
+    /// </summary>
+    /// <remarks>先排空本輪匯入與推播。此方法只借用呼叫端的 SDK，回傳獨立的正式 ID 與版本。</remarks>
+    private DeleteRequest[] ReadRehearsalImportSendDeletes(Guid tenantId, string? channelKey, string[] events,
+        CancellationToken ct)
+    {
+        if (events.Length == 0) return [];
+        const string logicalName = "new_sendrecord";
+        var query = new QueryExpression(logicalName)
+        {
+            ColumnSet = new ColumnSet("new_tenant", "new_product", "new_channelkey", "new_correlationid",
+                "new_category", "new_result", "new_batchcount", "new_batchindex", "new_batchkey"),
+            TopCount = MaximumRows + 1
+        };
+        query.Criteria.AddCondition("new_correlationid", ConditionOperator.In, events.Cast<object>().ToArray());
+
+        ct.ThrowIfCancellationRequested();
+        var rows = ValidateCollection(service.RetrieveMultiple(query), logicalName);
+        ct.ThrowIfCancellationRequested();
+        var expectedEvents = events.ToHashSet(StringComparer.Ordinal);
+        var foundKeys = new HashSet<string>(StringComparer.Ordinal);
+        return rows.Select(row =>
+        {
+            var correlation = row.GetAttributeValue<string>("new_correlationid");
+            var batchKey = row.GetAttributeValue<string>("new_batchkey");
+            var batchIndex = row.GetAttributeValue<int?>("new_batchindex");
+            var batchCount = row.GetAttributeValue<int?>("new_batchcount");
+            var outcome = (SendRecordOutcome?)row.GetAttributeValue<OptionSetValue>("new_result")?.Value;
+            var isTerminal = batchIndex == -1
+                ? outcome == SendRecordOutcome.Rejected && batchCount == 1
+                : outcome is SendRecordOutcome.Accepted or SendRecordOutcome.Failed;
+            if (channelKey is null || Reference(row, "new_tenant", "account") != tenantId ||
+                row.GetAttributeValue<string>("new_product") != product ||
+                row.GetAttributeValue<string>("new_channelkey") != channelKey ||
+                row.GetAttributeValue<OptionSetValue>("new_category")?.Value != (int)MessageCategory.Operational ||
+                correlation is null || !expectedEvents.Contains(correlation) ||
+                batchCount is not (>= 1 and <= 10) || batchIndex is not (>= -1 and <= 9) || batchIndex >= batchCount ||
+                !isTerminal ||
+                batchKey != SendBatchKeys.Create(product, channelKey, tenantId, correlation, batchIndex.Value) ||
+                !foundKeys.Add(batchKey) ||
+                !long.TryParse(row.RowVersion, NumberStyles.None, CultureInfo.InvariantCulture, out var version) || version <= 0)
+                throw ScopeFailure();
+            return new DeleteRequest
+            {
+                ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches,
+                Target = new EntityReference(logicalName, row.Id) { RowVersion = row.RowVersion }
+            };
+        }).ToArray();
     }
 
     /// <summary>從已發布的正式 choice metadata 找唯一繁中試用標籤，禁止猜選項數字或讀未發布候選。</summary>
@@ -322,15 +448,22 @@ internal sealed class TestTenantService
             account.GetAttributeValue<OptionSetValue>("new_istesttenant")?.Value != 100000001) throw ScopeFailure();
     }
 
-    /// <summary>驗證產品的固定短代碼，避免任意路徑及用他產品代碼擴大 scope。</summary>
+    /// <summary>解析產品原有短代碼，好牧人彩排另外允許計畫核准的 g001 至 g049。</summary>
+    internal static bool IsAllowedCode(string product, string? code)
+    {
+        if (product == "GoodShepherd2" && MemberImportTemplate.IsRehearsalChurchCode(code)) return true;
+
+        var prefix = product == "GoodShepherd2" ? 'c' : product == "GoodButler" ? 'b' : 'g';
+        return code is { Length: 4 } && code[0] == prefix &&
+            code[1] is >= '0' and <= '9' && code[2] is >= '0' and <= '9' && code[3] is >= '0' and <= '9' &&
+            int.TryParse(code.AsSpan(1), System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out var number) && number is >= 1 and <= 299;
+    }
+
+    /// <summary>建立與清理均驗證同一產品的短代碼，拒絕擴大其他組織的寫入範圍。</summary>
     private void ValidateCode(string code)
     {
-        var prefix = product == "GoodShepherd2" ? 'c' : product == "GoodButler" ? 'b' : 'g';
-        if (code is null || code.Length != 4 || code[0] != prefix ||
-            code.Skip(1).Any(character => character is < '0' or > '9') ||
-            !int.TryParse(code.AsSpan(1), System.Globalization.NumberStyles.None,
-                System.Globalization.CultureInfo.InvariantCulture, out var number) || number is < 1 or > 299)
-            throw new ArgumentException("Test tenant code is invalid.");
+        if (!IsAllowedCode(product, code)) throw new ArgumentException("Test tenant code is invalid.");
     }
 
     /// <summary>只接受 LINE 固定格式；驗證失敗不把原始使用者值放到例外。</summary>
@@ -428,16 +561,19 @@ internal sealed class TestTenantService
     private static bool IsConfirmedRollback(Exception failure) =>
         failure is FaultException<OrganizationServiceFault> { Detail: ExecuteTransactionFault } or FaultException<ExecuteTransactionFault>;
 
-    /// <summary>精確刪除已完整盤點的記錄 ID；不依顯示名稱、空查詢或 wildcard 執行清理。</summary>
-    private void ExecuteDeletes(IReadOnlyList<Entity> rows, CancellationToken ct) => ExecuteBatch(
-        rows.Select(row => (OrganizationRequest)new DeleteRequest { Target = row.ToEntityReference() }).ToArray(), ct);
+    /// <summary>同一交易先依版本刪除已核對的通知，再清除已盤點的匯入批次與其他正式 ID。</summary>
+    private void ExecuteDeletes(IReadOnlyList<Entity> rows, CancellationToken ct, DeleteRequest[]? sendDeletes = null)
+    {
+        var deletes = rows.Select(row => new DeleteRequest { Target = row.ToEntityReference() });
+        ExecuteBatch((sendDeletes ?? []).Concat(deletes).Cast<OrganizationRequest>().ToArray(), ct);
+    }
 
     /// <summary>同步 SDK 交易有界於當次租約；送出標記緊鄰 Execute，真正返回後先驗回應及保存確定結果再檢查取消，沒有遺棄工作。</summary>
     /// <remarks>單次作業 closure 只活到同步呼叫結束；SDK fault 原樣往上傳遞，不能由查無資料或取消 token 推論回滾。</remarks>
     private ExecuteTransactionResponse ExecuteBatch(OrganizationRequest[] requests, CancellationToken ct,
         Action? beforeSubmit = null, Action<ExecuteTransactionResponse>? validateResponse = null)
     {
-        if (requests.Length is < 1 or > 512) throw ScopeFailure();
+        if (requests.Length is < 1 or > MaximumTransactionRequests) throw ScopeFailure();
         ct.ThrowIfCancellationRequested();
         var collection = new OrganizationRequestCollection();
         collection.AddRange(requests);

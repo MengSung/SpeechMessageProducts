@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 
-目的與定位：本檔是 G1-0b 資料讀回測試的實機執行層，將固定測試組織、協作鎖、
+目的與定位：本檔是 G1-0b 與 G1-8 資料讀回測試的實機執行層，將固定測試組織、協作鎖、
 部署 SDK 租約、精確資料識別與操作證據集中在同一個有界案例內。
 主要功能與流程：先檢查 opt-in 及目標白名單，再以只讀控制代碼核對線 C 的 D365
 鎖，借用既有部署組態與組織寫入鎖；連線後先驗證伺服器身分，再進行已發布 metadata
@@ -32,10 +32,10 @@ using SpeechMessage.Dynamics.Deployment.Schema;
 
 namespace SpeechMessage.Dynamics.Deployment.Tests.Live.Gs2;
 
-/// <summary>只服務線 C G1-0b 的單輪資料驗收；借入已驗證的 SDK，不會在各案之間共享可變狀態。</summary>
-internal sealed class Gs2ReadbackTestBase
+/// <summary>只服務線 C 的單輪結構與資料驗收；借入已驗證的 SDK，不會在各案之間共享可變狀態。</summary>
+internal sealed partial class Gs2ReadbackTestBase
 {
-    /// <summary>G1-0b 只驗收使用者核定的測試組織。</summary>
+    /// <summary>G1-0b、G1-8 經使用者核定的讀回組織，不接受其他測試複本。</summary>
     internal const string OrganizationName = "goodshepherd20";
 
     private static readonly TimeSpan TransportTimeout = TimeSpan.FromSeconds(30);
@@ -46,8 +46,8 @@ internal sealed class Gs2ReadbackTestBase
     private readonly string artifactRoot;
     private readonly CancellationToken cancellationToken;
 
-    /// <summary>僅由受守門的執行入口建立；SDK 的 owner 仍是入口持有的連線租約。</summary>
-    private Gs2ReadbackTestBase(IOrganizationService service, string artifactRoot, CancellationToken cancellationToken)
+    /// <summary>由受守門的實機入口或離線合成測試建立，SDK 與證據資料夾均由呼叫端持有。</summary>
+    internal Gs2ReadbackTestBase(IOrganizationService service, string artifactRoot, CancellationToken cancellationToken)
     {
         this.service = service;
         this.artifactRoot = artifactRoot;
@@ -55,17 +55,18 @@ internal sealed class Gs2ReadbackTestBase
     }
 
     /// <summary>從固定白名單與鎖取得案例生命週期；opt-in 失敗在任何磁碟和組態讀取之前結束。</summary>
-    internal static void Run(string organization, Action<Gs2ReadbackTestBase> test)
+    internal static void Run(string organization, Action<Gs2ReadbackTestBase> test, string workPackage = "G1-0b")
     {
         var stage = "opt-in";
         try
         {
             Require(organization == OrganizationName, "organization allowlist");
-            Require(Environment.GetEnvironmentVariable("GS2_D365_READBACK") == "G1-0b", "opt-in");
+            Require(workPackage is "G1-0b" or "G1-8" &&
+                Environment.GetEnvironmentVariable("GS2_D365_READBACK") == workPackage, "opt-in");
             using var deadline = new CancellationTokenSource(CaseTimeout);
             var common = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage");
             stage = "cooperative environment lock";
-            using var laneLock = OpenLaneLock(Path.Combine(common, "locks"));
+            using var laneLock = OpenLaneLock(Path.Combine(common, "locks"), workPackage);
             stage = "catalog and organization lock";
             var repository = DeploymentCli.FindRepositoryRoot();
             var catalog = OrganizationCatalog.Load(repository);
@@ -86,8 +87,16 @@ internal sealed class Gs2ReadbackTestBase
                 throw new InvalidDataException("Approved on-premises SDK client required.");
             client.Timeout = TransportTimeout;
             ProductionGuard.VerifyServer(client, target, deadline.Token);
+            if (workPackage == "G1-8")
+            {
+                var identity = client.Execute(new Microsoft.Crm.Sdk.Messages.RetrieveCurrentOrganizationRequest())
+                    as Microsoft.Crm.Sdk.Messages.RetrieveCurrentOrganizationResponse;
+                Require(identity?.Detail?.UniqueName == "goodshepherd20" &&
+                    identity.Detail.OrganizationId == new Guid("ec4d281b-bbe7-f111-8cce-00155d007916"), "goodshepherd20 copy identity");
+                deadline.Token.ThrowIfCancellationRequested();
+            }
             stage = "data contract";
-            test(new Gs2ReadbackTestBase(client, Path.Combine(organizationRoot, "gs2-g1-0b-data"), deadline.Token));
+            test(new Gs2ReadbackTestBase(client, Path.Combine(organizationRoot, "gs2-" + workPackage.ToLowerInvariant() + "-data"), deadline.Token));
             deadline.Token.ThrowIfCancellationRequested();
             stage = "release resources";
         }
@@ -96,7 +105,7 @@ internal sealed class Gs2ReadbackTestBase
             // SDK 設定與錯誤本文可能含秘密；只帶本檔常數及實際例外型別。
             var detail = failure is ReadbackFailure mismatch ? " " + mismatch.Message : "";
             var target = organization == OrganizationName ? organization : "unknown";
-            throw new InvalidOperationException($"G1-0b {target} failed at {stage} ({failure.GetType().Name}).{detail}");
+            throw new InvalidOperationException($"{(workPackage == "G1-8" ? workPackage : "G1-0b")} {target} failed at {stage} ({failure.GetType().Name}).{detail}");
         }
     }
 
@@ -165,7 +174,12 @@ internal sealed class Gs2ReadbackTestBase
             {
                 Entity = row.LogicalName,
                 row.Id,
-                Marker = row.GetAttributeValue<string>(row.LogicalName == "account" ? "name" : "new_name"),
+                Marker = row.GetAttributeValue<string>(row.LogicalName switch
+                {
+                    "account" => "name",
+                    "contact" => "lastname",
+                    _ => "new_name"
+                }),
                 TenantCode = row.GetAttributeValue<string>("new_tenantcode"),
                 TenantId = row.GetAttributeValue<EntityReference>("new_tenantid")?.Id
             }).ToArray()
@@ -229,7 +243,7 @@ internal sealed class Gs2ReadbackTestBase
     }
 
     /// <summary>讀取固定工作包鎖，拒絕舊格式鎖同存或任意擴張的 owner；成功後只允許其他讀者共用 handle。</summary>
-    private static FileStream OpenLaneLock(string directory)
+    private static FileStream OpenLaneLock(string directory, string workPackage)
     {
         var legacy = Path.Combine(directory, "test-env.lock");
         var path = Path.Combine(directory, "test-env-d365.lock");
@@ -244,12 +258,12 @@ internal sealed class Gs2ReadbackTestBase
             var content = reader.ReadToEnd().TrimStart('\uFEFF').TrimEnd('\r', '\n');
             var fields = content.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             Require(!content.Contains('\r', StringComparison.Ordinal) && !content.Contains('\n', StringComparison.Ordinal) &&
-                fields.Length == 5 && fields[0] == "lane=C" && fields[1] == "wp=G1-0b" &&
+                fields.Length == 5 && fields[0] == "lane=C" && fields[1] == "wp=" + workPackage &&
                 fields[2].StartsWith("start=", StringComparison.Ordinal) &&
                 DateTime.TryParseExact(fields[2][6..] + " " + fields[3], "yyyy-MM-dd HH:mm",
                     CultureInfo.InvariantCulture, DateTimeStyles.None, out _) &&
                 fields[4].StartsWith("purpose=", StringComparison.Ordinal) && fields[4].Length > "purpose=".Length &&
-                !fields[4].Any(char.IsControl), "lane C G1-0b lock owner");
+                !fields[4].Any(char.IsControl), "lane C readback lock owner");
             return stream;
         }
         catch

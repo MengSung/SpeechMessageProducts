@@ -1,0 +1,36 @@
+<!doctype html>
+<!--
+檔案整體說明
+目的與定位：好牧人 2.0 會友匯入的 LIFF 靜態介面，提供範本下載、CSV 預覽及確認。
+主要功能與流程：官方 SDK 與產品的共用頁面工具先載入，匯入控制器再啟用工具。
+使用邊界與維護：頁面只提供公開結構，資料端點負責登入、授權與租戶核對。
+HTML 不處理原檔、教會識別或憑證。控制器使用當頁生命週期，離頁時清除檔案選擇及憑證。
+-->
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>會友匯入｜好牧人</title>
+    <script defer src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+    <script defer src="/liff/liff-router.js"></script>
+    <script defer src="/liff/import/import.js"></script>
+</head>
+<body>
+    <main>
+        <h1>會友匯入</h1>
+        <p id="import-status" role="status">正在準備會友匯入…</p>
+        <button id="import-login" type="button" hidden>登入 LINE</button>
+        <fieldset id="import-controls" hidden>
+            <legend>會友 CSV</legend>
+            <button id="import-template" type="button">下載範本</button>
+            <p>請使用 UTF-8 CSV，檔案上限 2 MB。</p>
+            <label for="import-file">CSV 檔案</label>
+            <input id="import-file" type="file" accept=".csv,text/csv">
+            <button id="import-preview" type="button" disabled>預覽</button>
+            <button id="import-confirm" type="button" disabled>確認匯入</button>
+        </fieldset>
+        <noscript>請啟用 JavaScript 後重新開啟。</noscript>
+    </main>
+</body>
+</html>
