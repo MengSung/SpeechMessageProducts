@@ -7,11 +7,11 @@
 window.GS2_PROGRESS = window.GS2_PROGRESS || {};
 window.GS2_PROGRESS.A = {
   lane: 'A',
-  lastUpdated: '2026-12-04T00:55:00+08:00',
+  lastUpdated: '2026-12-05T02:38:00+08:00',
   packages: {
     '開工': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
     'G1-0a': { status: '完成（測試環境實機）', started: '2026-12-03 19:09 Asia/Taipei (UTC+08:00)', finished: '2026-12-04 00:34 Asia/Taipei (UTC+08:00)', commit: 'd0b86159174ee8c5f0301321c2252902a9651fda', pending: '', report: 'wp-reports/GS2-G1-0a-回報.md' },
-    'G1-1': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
+    'G1-1': { status: '進行中', started: '補記 2026-12-04 06:43 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: 'f8198abf9bb218f7d7df24d4d2774a2ff5ce9b42', pending: '實機待補：goodshepherd20 停寫解除及 CR-A-006 的 new_consenton 發布讀回後驗送件、雙鍵拒重與零殘留。T00 與 A0 待 U1 和測試站部署。外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G1-1-音訊科技OA與開通申請.md' },
     'G1-2': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
     'G1-3': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
     'G1-5': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
@@ -24,6 +24,7 @@ window.GS2_PROGRESS.A = {
     'G5-2': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' }
   },
   log: [
+    '2026-12-05 02:38 Asia/Taipei (UTC+08:00)｜G1-1 離線候選 f8198abf9 全方案 12,196 項通過。已登錄線 C 的唯讀交接與申請雙鍵驗證，送件實機待停寫解除及同意時間欄位發布讀回。',
     '2026-12-04 00:55 Asia/Taipei (UTC+08:00)｜G1-0a 已合併推送、完成測試站 /health/ready 與 LIFF 首頁驗收；合併 HEAD 全方案守門通過。',
     '2026-12-03 18:47 Asia/Taipei (UTC+08:00)｜使用者核定實作計畫 1.0；待貼 02 §13 提示詞，由線 A 開工。',
     '2026-12-03 16:25 Asia/Taipei (UTC+08:00)｜計畫草稿建立，待使用者核定後開工。'

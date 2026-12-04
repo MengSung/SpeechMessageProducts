@@ -2,7 +2,7 @@
 
 - 狀態：進行中
 - 開始：補記 2026-12-04 06:43 Asia/Taipei (UTC+08:00)（原開包時間未記錄）；離線完成：2026-12-04 09:47 Asia/Taipei (UTC+08:00)。
-- 本包起點：`89eb8c9870c5315c03e36ce6ac8feb8425f2df2a`。報告前程式 SHA 於合併階段補登。
+- 本包起點：`89eb8c9870c5315c03e36ce6ac8feb8425f2df2a`。合併候選基於 `db72f4027`，報告前程式 SHA 為 `f8198abf9bb218f7d7df24d4d2774a2ff5ce9b42`。
 - 時間盒：3 個工作天。
 
 ## 驗收條件
@@ -36,6 +36,8 @@
 
 ## 實機待補
 
+- 2026-12-05 02:10 Asia/Taipei (UTC+08:00)｜線 C 已完成 goodshepherd20 唯讀交接，兩個申請替代鍵均為 Active，該實體已啟用樂觀並行。既有匯出仍缺 `new_consenton`，已列 CR-A-006。待 `GS2-C-PHASE9-ENV-001` 停寫解除並確認欄位發布讀回後，優先持鎖執行 `Application_D365_CreateReadbackCleanup`。T00 線上驗證與 A0 佈建待 U1 及測試站部署，申請頁手機驗收留待 M2。
+
 - 2026-12-04 19:57 Asia/Taipei (UTC+08:00)｜線 C 交接 `goodshepherd20` 的 `new_tenantapplication`，地址、預估會友數、初始審核版本與申請雙鍵均已讀回，雙鍵為 Active。申請必用的 `new_consenton` 尚缺，已請線 C 以 CR-A-006 補入只新增批次。
 - 2026-12-04 23:31 Asia/Taipei (UTC+08:00)｜線 C 發出 GS2-C-G1-0B-READBACK-003。已發布結構、檢視及主表單唯讀複驗 3/3，回執提交 `ad486077d`。GS2-C-PHASE9-ENV-001 仍限制 D365 寫入。解除停寫且 `new_consenton` 發布讀回後，優先持測試環境鎖執行 `Application_D365_CreateReadbackCleanup`，驗證建立、讀回、兩鍵拒重與零殘留。
 - 候選程式 `bec8100bf` 以 02 §4 排除實機類別，Release 全方案 32 個回合共 11,947 項通過，候選 Web 485 項。證據 `bec8100bf-solution-offline-20261204-230622.log`，SHA-256 `4663BEA99BA451921E2192E86B8ECA03091DCA4B820444DA63921413B26029D3`。驗證入口先讀回組織、申請欄位、雙鍵及資料列版本能力，再寫入合成案件。清理以正式主鍵及資料列版本保護。外部雙模型審查因供應商額度不足未完成，新候選的外部安全審查待補。
@@ -43,6 +45,9 @@
 - A0 佈建使用共用工作流程。於核對測試 Channel 且持鎖的維護程序，借用該測試 Host 的 scoped 服務並執行 `await scope.ServiceProvider.GetRequiredService<ILineRichMenuProvisioningWorkflow>().SyncAsync(cancellationToken)`。核對回報的 A0 項目、預設選單讀回與固定五個入口後保存時間、計數及證據雜湊。A0 catalog 與圖稿已在離線測試驗證，T00 遠端尚未佈建。
 
 ## 決策與資源基線
+
+- 2026-12-05 02:10 Asia/Taipei (UTC+08:00)｜候選 `f8198abf9` 的全方案 Release 建置成功，68 則警告、0 錯誤。首次離線執行有 6 項 LocalDB 啟動或連線失敗，LocalDB 就緒後按 02 §4 完整重跑，32 組共 12,196 項通過、0 失敗。併發斷言依實際勝出案件核對，落敗者僅取末四碼。合成 SDK 另核對兩個案件關聯與申請人範圍，以資料列版本條件清理及歸還租約。外部雙模型審查因供應商額度不足未完成。
+- 建置紀錄 `f8198abf9-build-20261205-015357.log` SHA-256 `A446C43B3CAE674E6FAD761BA126A3AD28D5C4E23B482FE4C67D70AF1BBE0233`，完整重跑 `f8198abf9-offline-warm-20261205-020223.log` SHA-256 `E6CF47A822CABDD6A4B36DA4ECDAB1DBF2966AF66071645D7ED22648149A5194`。
 
 - 2026-12-05 01:02 Asia/Taipei (UTC+08:00)｜G1-1 候選 `42be4754f` 同步 G2-0 合併版 `db72f4027`。Web Release 離線 491 項、文件 2,593 檔、編碼 40 檔通過。全方案 12,142 項屬上一基線，實機待解除停寫與 `new_consenton` 發布讀回。
 

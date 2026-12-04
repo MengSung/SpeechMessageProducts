@@ -6,7 +6,8 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "G1-1 保全離線實作並驗證同步後的版本。依使用者指示等線 C 在協作表通知整合工作樹乾淨，再核對 G1-0b 與 CR-A-001 讀回後合併；U1 測試資源仍待準備",
+  "reviewStatus": "外部雙模型審查因供應商額度不足未完成。",
+  "nextAction": "G1-1 候選 f8198abf9 全方案離線 12,196 項通過。依 02 §5.2 整合 G1-1，保留進行中。待 goodshepherd20 解除停寫及 CR-A-006 的 new_consenton 發布讀回，持鎖執行申請送件與零殘留驗證。T00 另等 U1 與測試站部署。G1-2 離線續作。",
   "createdAt": "2026-12-03T11:26:33Z",
   "branch": "gs2/lane-a"
 }
