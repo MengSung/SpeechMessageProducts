@@ -2,7 +2,8 @@
  * 檔案整體說明
  * 目的與定位：提供 G1-1 的 LiveGS2 申請驗收，使用真正 Core 送件服務與 D365 資料存取。
  * 主要流程：驗線 A 鎖憑據、固定測試組織名稱與 ID、已發布欄位、兩個 Active 鍵與資料列版本條件。
- * 以限定於單次測試的合成識別送件，讀回同意時間及初始核驗狀態，確認兩種唯一鍵衝突，
+ * 兩筆不同關聯以同一合成登記號並行送件，兩個送件工作都結束後才讀回勝出列、同意時間及初始核驗狀態，
+ * 並分別直接挑戰兩種唯一鍵。送件工作共用單案期限與有界連線池，全部完成後才開始清理。
  * 再核對正式 ID、合成識別與資料列版本，以版本條件清理全部本次候選。併發改動使清理停止並保留故障。
  * 使用邊界與維護：固定測試網址，僅從產品 User Secrets 借用連線身分，不輸出帳密或資料列內容。
  * 測試僅寫入業務測試列。中繼資料只讀，結構交線 C。鎖、設定、容器與 SDK 租約由單案依序處置。
@@ -40,7 +41,7 @@ public sealed class ApplicationD365LiveTests(ITestOutputHelper output)
     private const string ServiceUrl = "https://goodshepherd20.speechmessage.com.tw/XRMServices/2011/Organization.svc";
     private static readonly Guid OrganizationId = new("ec4d281b-bbe7-f111-8cce-00155d007916");
 
-    /// <summary>送件並直接挑戰兩個資料庫唯一鍵；所有候選的 cleanup 都在原組織執行。</summary>
+    /// <summary>並行送件只允許一筆開通案，再直接挑戰兩個唯一鍵並在原組織驗證清理歸零。</summary>
     [Fact]
     public async Task Application_D365_CreateReadbackCleanup()
     {
@@ -62,7 +63,7 @@ public sealed class ApplicationD365LiveTests(ITestOutputHelper output)
                 ["DOTNET_ENVIRONMENT"] = "Development",
                 ["ASPNETCORE_ENVIRONMENT"] = "Development",
                 ["Dataverse:Pool:MinSize"] = "1",
-                ["Dataverse:Pool:MaxN"] = "1"
+                ["Dataverse:Pool:MaxN"] = "2"
             }).Build();
             using var configurationOwner = (IDisposable)configuration;
             await using var services = new ServiceCollection().AddToolUtility(configuration, Product).BuildServiceProvider();
@@ -81,7 +82,7 @@ public sealed class ApplicationD365LiveTests(ITestOutputHelper output)
 
             stage = "row-roundtrip";
             await RunRoundTripAsync(manager, deadline.Token);
-            output.WriteLine("G1-1 goodshepherd20 verified: consent timestamp, 2 active keys, 2 rejected duplicate writes, 0 remaining test applications.");
+            output.WriteLine("G1-1 goodshepherd20 verified: 2 concurrent submissions, 1 open case, consent timestamp, 2 active keys, 2 rejected duplicate writes, 0 remaining test applications.");
         }
         catch (Exception exception)
         {
@@ -125,7 +126,7 @@ public sealed class ApplicationD365LiveTests(ITestOutputHelper output)
         Assert.Equal(new[] { secondaryField, "new_product" }, key.KeyAttributes.Order(StringComparer.Ordinal));
     }
 
-    /// <summary>合成申請與重試走 Core，透過 D365 adapter 直接挑戰兩個鍵以避免被提前查重掩蓋。</summary>
+    /// <summary>兩筆合成申請並行走 Core。讀回確認單筆後，再直接挑戰兩個鍵以免 Core 預查掩蓋索引缺陷。</summary>
     private static async Task RunRoundTripAsync(IDataverseConnectionManager manager, CancellationToken ct)
     {
         string tag = Guid.NewGuid().ToString("N");
@@ -143,13 +144,29 @@ public sealed class ApplicationD365LiveTests(ITestOutputHelper output)
         Exception? cleanupFailure = null;
         try
         {
-            var created = await apply.ApplyAsync(applicant, correlation, submission, ct);
-            Assert.Equal(ApplyOutcome.Created, created.Outcome);
-            var replay = await apply.ApplyAsync(applicant, correlation, submission, ct);
+            using var start = new Barrier(2);
+            var submissions = new[] { correlation, other }.Select(id => Task.Run(async () =>
+            {
+                start.SignalAndWait(ct);
+                return await apply.ApplyAsync(applicant, id, submission, ct);
+            }, ct)).ToArray();
+            // 即使一筆失敗，也先等兩筆完成，避免清理同時遇到尚在寫入的請求。
+            var results = await Task.WhenAll(submissions);
+            var created = Assert.Single(results, result => result.Outcome == ApplyOutcome.Created);
+            var conflict = Assert.Single(results, result => result.Outcome == ApplyOutcome.ExistingOpenApplication);
+            Guid winner = created.CorrelationId;
+            Guid loser = winner == correlation ? other : correlation;
+            Assert.Contains(winner, new[] { correlation, other });
+            Assert.Equal(loser, conflict.CorrelationId);
+            Assert.NotNull(created.CaseNumber);
+            Assert.Null(conflict.CaseNumber);
+            Assert.Equal(created.CaseNumber[^4..], conflict.MaskedCaseSuffix);
+            var replay = await apply.ApplyAsync(applicant, winner, submission, ct);
             Assert.Equal(ApplyOutcome.AlreadySubmitted, replay.Outcome);
             Assert.Equal(created.CaseNumber, replay.CaseNumber);
 
-            var row = await store.FindByCorrelationIdAsync(Product, correlation, ct);
+            Assert.Null(await store.FindByCorrelationIdAsync(Product, loser, ct));
+            var row = await store.FindByCorrelationIdAsync(Product, winner, ct);
             Assert.NotNull(row);
             Assert.Equal(applicant, row.ApplicantLineUserId);
             Assert.Equal(ApplicationStatus.Submitted, row.Status);
@@ -160,12 +177,12 @@ public sealed class ApplicationD365LiveTests(ITestOutputHelper output)
             Assert.Equal(submission.OrganizationAddress, row.OrganizationAddress);
             Assert.All(row.VerificationChecklist.Items, value => Assert.False(value));
 
-            var duplicateCorrelation = CopyForKeyTest(row, correlation, alternative);
+            var duplicateCorrelation = CopyForKeyTest(row, winner, alternative);
             var correlationResult = await store.CreateIfAbsentAsync(duplicateCorrelation, ct);
             Assert.Equal(ApplicationStoreCreateDisposition.CorrelationConflict, correlationResult.Disposition);
             Assert.Equal(row.Id, correlationResult.Application.Id);
 
-            var duplicateOpenGuard = CopyForKeyTest(row, other, registration);
+            var duplicateOpenGuard = CopyForKeyTest(row, loser, registration);
             var guardResult = await store.CreateIfAbsentAsync(duplicateOpenGuard, ct);
             Assert.Equal(ApplicationStoreCreateDisposition.OpenGuardConflict, guardResult.Disposition);
             Assert.Equal(row.Id, guardResult.Application.Id);
