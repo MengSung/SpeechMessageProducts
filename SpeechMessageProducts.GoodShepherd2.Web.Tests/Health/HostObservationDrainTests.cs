@@ -17,6 +17,8 @@ using SpeechMessage.Hosting.Observability;
 using SpeechMessage.Scheduling;
 using SpeechMessage.Scheduling.Hangfire;
 using SpeechMessageProducts.GoodShepherd2.Web.Observability;
+using SpeechMessageProducts.GoodShepherd2.Web.Webhooks.SpeechMessageOa;
+using SpeechMessageProducts.GoodShepherd.Core.Onboarding;
 using Xunit;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Health;
@@ -24,6 +26,59 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Health;
 /// <summary>一百筆真 queue 到真 F5 接點的共同生命週期；不呼叫任何外部服務。</summary>
 public sealed class HostObservationDrainTests
 {
+    /// <summary>真 F5 只在固定 T00、平台 account 與正式案件同時核對後寫入與傳送。</summary>
+    [Theory]
+    [InlineData("申請人", PushRejectedReason.None)]
+    [InlineData("外教會", PushRejectedReason.ForeignScope)]
+    [InlineData("教會頻道", PushRejectedReason.ForeignScope)]
+    [InlineData("缺案件", PushRejectedReason.ForeignScope)]
+    [InlineData("錯案件", PushRejectedReason.ForeignRecipient)]
+    [InlineData("非營運者", PushRejectedReason.ForeignRecipient)]
+    public async Task PlatformPush_RequiresAuthoritativeCaseAndCompleteRecipientScope(string scenario, PushRejectedReason expected)
+    {
+        await using var fixture = new PushObservationFixture();
+        using var t00 = new SpeechMessageOaWebhookConfiguration("1234", "synthetic-webhook", "synthetic-t00");
+        var roster = new Mock<IReviewOperatorRoster>(MockBehavior.Strict);
+        roster.Setup(x => x.IsOperatorAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).Returns(() =>
+        {
+            Assert.Equal(fixture.LeaseAcquires, fixture.LeaseReleases);
+            return Task.FromResult(false);
+        });
+        await using var gateway = fixture.CreatePlatformGateway(t00, roster.Object);
+        fixture.Transport.InspectRequest = request =>
+        {
+            Assert.Equal("synthetic-t00", request.Headers.Authorization?.Parameter);
+            Assert.Equal(fixture.LeaseAcquires, fixture.LeaseReleases);
+        };
+        var scope = new PushScope("GoodShepherd2", scenario == "教會頻道" ? "2012804957" : "1234",
+            scenario == "外教會" ? Guid.NewGuid() : fixture.Tenant, "", null)
+        {
+            PlatformApplicationId = scenario == "缺案件" ? null : scenario == "錯案件" ? Guid.NewGuid() : fixture.Application
+        };
+        var recipient = PushObservationFixture.User(scenario == "非營運者" ? 2 : 1);
+        var result = await gateway.SendAsync(scope, [recipient], [new TextMessage("開通通知")],
+            MessageCategory.Transactional, "synthetic-platform-event", CancellationToken.None);
+
+        Assert.Equal(expected, result.RejectedReason);
+        if (expected == PushRejectedReason.None)
+        {
+            var replay = await gateway.SendAsync(scope, [recipient], [new TextMessage("開通通知")],
+                MessageCategory.Transactional, "synthetic-platform-event", CancellationToken.None);
+            Assert.Equal(1, replay.AcceptedRecipientCount);
+            Assert.Equal(Assert.Single(result.Batches).RecordId, Assert.Single(replay.Batches).RecordId);
+        }
+        Assert.Equal(expected == PushRejectedReason.None ? 1 : 0, fixture.Transport.Requests);
+        Assert.Equal(expected == PushRejectedReason.None ? 1 : 0, result.AcceptedRecipientCount);
+        if (expected is PushRejectedReason.None or PushRejectedReason.ForeignRecipient)
+            Assert.Equal($"platform:{scope.PlatformApplicationId:N}:synthetic-platform-event", Assert.Single(fixture.Correlations()));
+        else
+            Assert.Empty(fixture.Correlations());
+        Assert.Equal(fixture.Transport.Requests, fixture.Transport.RequestDisposals);
+        Assert.Equal(fixture.Transport.Requests, fixture.Transport.ResponseDisposals);
+        Assert.Equal(fixture.LeaseAcquires, fixture.LeaseReleases);
+        Assert.Equal(new HostingMeterSnapshot(0, 0, 0, 0), fixture.Meters.GetSnapshot());
+    }
+
     /// <summary>正常、HTTP／SDK 故障、caller 取消都須消費一百事件；成功逐筆同編號，全部資源歸零且沒有假 accepted。</summary>
     [Theory]
     [InlineData("normal")]

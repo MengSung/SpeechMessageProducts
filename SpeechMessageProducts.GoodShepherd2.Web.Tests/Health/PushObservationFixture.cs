@@ -5,6 +5,7 @@
 使用邊界與維護：測試 owner 先排空 gateway，再關 client／transport、觀測 manager、diagnostics 與 Meter；沒有全域資料或真實 userId。假資料庫鎖只模擬資料庫原子性，不能當實機唯一索引或平台接受的證據。所有測試啟動的 Task 必須由案例 await。
 */
 using System.Net;
+using System.ServiceModel;
 using System.Globalization;
 using LineMessagingProcessor.Core;
 using LineMessagingProcessor.Core.Gateway;
@@ -16,6 +17,9 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using SpeechMessage.Hosting.Observability;
 using SpeechMessageProducts.GoodShepherd2.Web.Observability;
+using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
+using SpeechMessageProducts.GoodShepherd2.Web.Webhooks.SpeechMessageOa;
+using SpeechMessageProducts.GoodShepherd.Core.Onboarding;
 using ToolUtilityNameSpace.Dataverse;
 using ToolUtilityNameSpace.Diagnostics;
 using Xunit;
@@ -31,6 +35,8 @@ internal sealed class PushObservationFixture : IAsyncDisposable
     private readonly Mock<IOrganizationService> sdk = new(MockBehavior.Strict);
     internal Guid Organization { get; } = Guid.NewGuid();
     internal Guid Tenant { get; } = Guid.NewGuid();
+    /// <summary>正式平台案件 ID，只在此測試資料庫中有效。</summary>
+    internal Guid Application { get; } = Guid.NewGuid();
     private Guid Slot { get; } = Guid.NewGuid();
     private Guid Channel { get; } = Guid.NewGuid();
     internal HostingMeters Meters { get; } = new();
@@ -84,7 +90,11 @@ internal sealed class PushObservationFixture : IAsyncDisposable
             lock (gate)
             {
                 Assert.True(records.Count < 512);
-                Assert.DoesNotContain(records.Values, row => row.GetAttributeValue<string>("new_batchkey") == entity.GetAttributeValue<string>("new_batchkey"));
+                if (records.Values.Any(row => row.GetAttributeValue<string>("new_batchkey") == entity.GetAttributeValue<string>("new_batchkey")))
+                    throw new FaultException<OrganizationServiceFault>(new OrganizationServiceFault
+                    {
+                        ErrorCode = unchecked((int)0x80060892)
+                    });
                 var copy = Copy(entity); copy.Id = Guid.NewGuid(); copy["new_sendrecordid"] = copy.Id; copy.RowVersion = "1";
                 records.Add(copy.Id, copy); return copy.Id;
             }
@@ -93,7 +103,24 @@ internal sealed class PushObservationFixture : IAsyncDisposable
             .Returns<string, Guid, ColumnSet>((name, id, _) => Read(name, id));
         sdk.Setup(s => s.RetrieveMultiple(It.IsAny<QueryBase>())).Returns<QueryBase>(query =>
         {
-            var expression = Assert.IsType<QueryExpression>(query); Assert.Equal("contact", expression.EntityName);
+            var expression = Assert.IsType<QueryExpression>(query);
+            if (expression.EntityName == "new_sendrecord")
+            {
+                var match = expression.Criteria.Conditions.Single(c => c.AttributeName == "new_batchkey");
+                lock (gate)
+                    return new EntityCollection(records.Values.Where(row =>
+                        Equals(row.GetAttributeValue<string>("new_batchkey"), Assert.Single(match.Values))).Select(Copy).ToArray());
+            }
+            if (expression.EntityName == "new_tenantapplication")
+            {
+                var match = expression.Criteria.Conditions.Single(c => c.AttributeName == "new_tenantapplicationid");
+                if (!Equals(Assert.Single(match.Values), Application)) return new EntityCollection();
+                return new EntityCollection([new Entity("new_tenantapplication", Application)
+                {
+                    ["statecode"] = new OptionSetValue(0), ["new_product"] = "GoodShepherd2", ["new_applicantlineid"] = User(1)
+                }]);
+            }
+            Assert.Equal("contact", expression.EntityName);
             var users = expression.Criteria.Conditions.Single(c => c.AttributeName == "new_lineid").Values.Cast<string>();
             var result = new EntityCollection();
             foreach (var user in users)
@@ -123,6 +150,11 @@ internal sealed class PushObservationFixture : IAsyncDisposable
         Credentials = credentials.Object;
         Gateway = new(Organization, Manager, Credentials, new LinePushClient(http), Diagnostics);
     }
+
+    /// <summary>借用同一合成 transport 與 SDK，建立由呼叫案例負責釋放的平台推播 owner。</summary>
+    internal GoodShepherd2LinePushGateway CreatePlatformGateway(SpeechMessageOaWebhookConfiguration t00,
+        IReviewOperatorRoster roster) => new(Organization, Manager, Credentials, new LinePushClient(http), Diagnostics,
+            Tenant, t00, roster);
 
     /// <summary>返回脫離模型的列，名額與 Channel 以正式 GUID 關聯；不以 caller 品牌當權威。</summary>
     private Entity Read(string name, Guid id)
@@ -182,10 +214,13 @@ internal sealed class PushObservationFixture : IAsyncDisposable
         internal int ResponseDisposals;
         internal bool Delay { get; set; }
         internal bool Fail { get; set; }
+        /// <summary>可在真正 HTTP 開始時核對當次合成憑證與連線計數，不保留該 request。</summary>
+        internal Action<HttpRequestMessage>? InspectRequest { get; set; }
         /// <summary>核對真 F5 固定路徑並尊重 caller 取消，不保存 request／token／body。</summary>
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Assert.Equal("api.line.me", request.RequestUri!.Host);
+            InspectRequest?.Invoke(request);
             request.Content = new RequestContent(request.Content!, () => Interlocked.Increment(ref RequestDisposals));
             Interlocked.Increment(ref Requests); Entered.TrySetResult();
             if (Delay) await Release.Task.WaitAsync(cancellationToken);

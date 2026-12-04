@@ -8,6 +8,7 @@
 */
 using System.Collections.ObjectModel;
 using LineMessagingProcessor.AspNetCore.Webhooks.Queue;
+using LineMessagingProcessor.Core.Gateway;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
@@ -73,14 +74,19 @@ internal static class GoodShepherd2LaneComposition
     /// <summary>只有 F9、產品決定與 F5 都註冊時才接通平台決定，使用固定 Host 平台與 T00。</summary>
     private static void AddPlatformApprovalPostback(WebApplicationBuilder builder)
     {
+        var channel = builder.Configuration["ThreeProducts:Line:T00:ChannelId"];
+        bool configured = Guid.TryParseExact(builder.Configuration[VerificationHosting.PlatformAccountKey], "D", out Guid platformId) &&
+            platformId != Guid.Empty && LineMessagingProcessor.AspNetCore.Webhooks.WebhookOptions.IsValidChannelId(channel);
+        if (configured && builder.Services.Any(x => x.ServiceType == typeof(ILinePushGateway)) &&
+            builder.Services.Any(x => x.ServiceType == typeof(SpeechMessageProducts.GoodShepherd.Core.Onboarding.IReviewOperatorRoster)))
+            builder.Services.TryAddScoped<IPlatformApplicationPush, PlatformApplicationPush>();
+
         if (!builder.Services.Any(x => x.ServiceType == typeof(IApprovalTypedEventDispatcher)) ||
             !builder.Services.Any(x => x.ServiceType == typeof(IApprovalTypedEventProcessor)) ||
             !builder.Services.Any(x => x.ServiceType == typeof(IPlatformApplicationPush)))
             return;
 
-        var channel = builder.Configuration["ThreeProducts:Line:T00:ChannelId"];
-        if (!Guid.TryParseExact(builder.Configuration[VerificationHosting.PlatformAccountKey], "D", out Guid platformId) ||
-            platformId == Guid.Empty || !LineMessagingProcessor.AspNetCore.Webhooks.WebhookOptions.IsValidChannelId(channel))
+        if (!configured)
             throw new InvalidOperationException("Platform approval configuration is incomplete.");
         builder.Services.TryAddSingleton<IApprovalScopePolicy>(_ => new PlatformApprovalScopePolicy(platformId, channel!));
         builder.Services.TryAddScoped<IPlatformApprovalPostback>(provider => new PlatformApprovalPostback(platformId, channel!,

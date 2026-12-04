@@ -7,6 +7,7 @@
  * 避免同一操作占用兩個租約。呼叫者應在借用發送租約前完成此驗證。合成測試確認案件、教會範圍與租約釋放順序。
  */
 using Microsoft.Xrm.Sdk;
+using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using LineMessagingProcessor.AspNetCore.Webhooks;
 using SpeechMessageProducts.GoodShepherd.Core.Onboarding;
@@ -16,7 +17,7 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 
 /// <summary>檢查同一平台案件的全部收件人，每個人只能是該案申請人或有效的營運審核者。</summary>
 internal sealed class PlatformReviewRecipients(Guid platformAccountId, string platformChannelId,
-    IDataverseConnectionManager manager)
+    IDataverseConnectionManager manager, Guid? organizationId = null)
 {
     private const string CaseEntity = "new_tenantapplication";
     private const int MaxRecipients = 64;
@@ -71,6 +72,11 @@ internal sealed class PlatformReviewRecipients(Guid platformAccountId, string pl
         platformAccountId != Guid.Empty && tenantId == platformAccountId &&
         WebhookOptions.IsValidChannelId(platformChannelId) && string.Equals(platformChannelId, channelId, StringComparison.Ordinal) &&
         applicationId != Guid.Empty;
+
+    /// <summary>確認固定平台仍是啟用的測試帳戶。供 F5 的品牌與測試旗標檢查使用。</summary>
+    internal bool IsActiveTestPlatform(Guid tenantId, CancellationToken ct) =>
+        tenantId == platformAccountId && tenantId != Guid.Empty &&
+        ReadWithLease(service => PlatformApprovalScopePolicy.IsActiveTestPlatform(service, platformAccountId, ct), ct);
 
     /// <summary>驗證整批名單。讀回租約於 F8 借用另一租約前歸還，取消時停止查核且不核發收件資格。</summary>
     internal async Task<bool> AreAuthorizedAsync(IReviewOperatorRoster roster,
@@ -166,7 +172,18 @@ internal sealed class PlatformReviewRecipients(Guid platformAccountId, string pl
     private T ReadWithLease<T>(Func<IOrganizationService, T> read, CancellationToken ct)
     {
         using var lease = manager.Acquire(ct);
-        try { return read(lease.Service); }
+        try
+        {
+            var service = lease.Service;
+            if (organizationId is Guid expected)
+            {
+                var identity = service.Execute(new WhoAmIRequest()) as WhoAmIResponse;
+                ct.ThrowIfCancellationRequested();
+                if (expected == Guid.Empty || identity?.OrganizationId != expected)
+                    throw new InvalidOperationException("Platform recipient organization boundary mismatch.");
+            }
+            return read(service);
+        }
         catch (Exception exception) when (exception is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             lease.MarkFaulted();

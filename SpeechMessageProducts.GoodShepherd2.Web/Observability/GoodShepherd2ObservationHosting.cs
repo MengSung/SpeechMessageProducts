@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：F11 在好牧人 Program 的單行組合入口，集中就緒 probe、每日健康註冊與內部 F5 推播 owner，不提供任何新 HTTP 業務路由。
-主要功能與流程：既有 F3 完整目錄描述子存在才註冊固定組織的 Gateway；未配置不註冊無憑證後備。推播 Host owner 按需建立無 Cookie／認證／轉址的單一 HttpClient 與真批次觀測 handler；Gateway 每次重新查權威 membership 與發送紀錄。
+主要功能與流程：既有 F3 完整目錄描述子存在才註冊固定組織的 Gateway；未配置不註冊無憑證後備。推播 Host owner 按需建立無 Cookie／認證／轉址的單一 HttpClient 與真批次觀測 handler。平台通知共用此出口，使用固定 T00 憑證並重驗權威收件人。
 使用邊界與維護：Host lifecycle 在 F3 之後註冊，反向 Stopping 先停止並完整排空正式 queue，再排空 Gateway 及關 HttpClient，之後 F3 才可關目錄。未實際解析 Gateway 時不建傳輸，既有外部測試 queue 不被新增生命週期接管；實際解析時只接受具有停止契約的正式 BoundedWebhookEventQueue，未知實作拒絕發送。DI、queue、目錄、manager、Meter 與 diagnostics 均只有既有 owner，不留 request 或跨使用者狀態；每個新候選建構失敗即清理未移交資源。
 */
 using LineMessagingProcessor.AspNetCore.Webhooks;
@@ -14,6 +14,9 @@ using ToolUtilityNameSpace.Channels;
 using ToolUtilityNameSpace.Dataverse;
 using ToolUtilityNameSpace.Diagnostics;
 using System.Runtime.ExceptionServices;
+using SpeechMessageProducts.GoodShepherd.Core.Onboarding;
+using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
+using SpeechMessageProducts.GoodShepherd2.Web.Webhooks.SpeechMessageOa;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Observability;
 
@@ -30,11 +33,14 @@ internal static class GoodShepherd2ObservationHosting
             throw new InvalidOperationException("Push hosting requires a fixed validated organization.");
         if (builder.Services.Any(d => d.ServiceType == typeof(ILinePushGateway)))
             throw new InvalidOperationException("Push hosting requires a single gateway owner.");
+        Guid.TryParseExact(builder.Configuration[VerificationHosting.PlatformAccountKey], "D", out Guid platformAccountId);
         builder.Services.AddSingleton(provider => new GoodShepherd2PushLifetime(organization,
             provider.GetRequiredService<IDataverseConnectionManager>(),
             new ChannelCredentialExecutor(provider.GetRequiredService<DataverseChannelDirectory>()),
             provider.GetRequiredService<HostingMeters>(), provider.GetRequiredService<ExceptionDiagnostics>(),
-            provider.GetRequiredService<IWebhookEventQueue>()));
+            provider.GetRequiredService<IWebhookEventQueue>(), platformAccountId: platformAccountId,
+            t00: provider.GetService<SpeechMessageOaWebhookConfiguration>(),
+            roster: provider.GetService<IReviewOperatorRoster>()));
         builder.Services.AddSingleton<ILinePushGateway>(provider => provider.GetRequiredService<GoodShepherd2PushLifetime>().Gateway);
         builder.Services.AddSingleton<IHostedService>(provider => provider.GetRequiredService<GoodShepherd2PushLifetime>());
     }
@@ -43,7 +49,8 @@ internal static class GoodShepherd2ObservationHosting
 /// <summary>單一產品 HttpClient 的唯一 owner；正式 queue 先 drain，才可關發送與後續 F3 目錄。</summary>
 internal sealed class GoodShepherd2PushLifetime(Guid organization, IDataverseConnectionManager manager,
     ILineCredentialExecutor credentials, HostingMeters meters, ExceptionDiagnostics diagnostics,
-    IWebhookEventQueue queue, Func<HttpMessageHandler>? transportFactory = null) : IHostedLifecycleService, IAsyncDisposable
+    IWebhookEventQueue queue, Func<HttpMessageHandler>? transportFactory = null, Guid platformAccountId = default,
+    SpeechMessageOaWebhookConfiguration? t00 = null, IReviewOperatorRoster? roster = null) : IHostedLifecycleService, IAsyncDisposable
 {
     private readonly object gate = new();
     private GoodShepherd2LinePushGateway? gateway;
@@ -72,7 +79,8 @@ internal sealed class GoodShepherd2PushLifetime(Guid organization, IDataverseCon
                         ConnectTimeout = TimeSpan.FromSeconds(5), MaxConnectionsPerServer = 32,
                         PooledConnectionLifetime = TimeSpan.FromMinutes(10)
                     })) { Timeout = Timeout.InfiniteTimeSpan };
-                    var value = new GoodShepherd2LinePushGateway(organization, manager, credentials, new LinePushClient(candidate), diagnostics);
+                    var value = new GoodShepherd2LinePushGateway(organization, manager, credentials,
+                        new LinePushClient(candidate), diagnostics, platformAccountId, t00, roster);
                     client = candidate; gateway = value; return value;
                 }
                 catch { candidate?.Dispose(); throw; }
