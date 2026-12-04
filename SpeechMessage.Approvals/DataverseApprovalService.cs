@@ -21,7 +21,8 @@ using ToolUtilityNameSpace.Diagnostics;
 namespace SpeechMessage.Approvals;
 
 /// <summary>審核資料及生命週期的唯一 owner；不擁有借用的池、授權來源或 diagnostics。</summary>
-public sealed class DataverseApprovalService : IApprovalService, IApprovalActorResolver, IAsyncDisposable
+public sealed class DataverseApprovalService : IApprovalService, IApprovalActorResolver,
+    IApprovalTypedEventDispatcher, IAsyncDisposable
 {
     private readonly Func<CancellationToken, IApprovalDataverseLease> acquire;
     private readonly IAccessPolicy policy;
@@ -29,6 +30,7 @@ public sealed class DataverseApprovalService : IApprovalService, IApprovalActorR
     private readonly string product;
     private readonly Guid organizationId;
     private readonly TimeProvider clock;
+    private readonly IApprovalScopePolicy? scopePolicy;
     private readonly object lifecycle = new();
     private readonly TaskCompletionSource drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int active;
@@ -36,12 +38,14 @@ public sealed class DataverseApprovalService : IApprovalService, IApprovalActorR
 
     /// <summary>組合根綁定固定產品、組織與時間；不能由請求提供連線或路由。</summary>
     public DataverseApprovalService(Func<CancellationToken, IApprovalDataverseLease> acquire, IAccessPolicy policy,
-        ExceptionDiagnostics diagnostics, string product, Guid organizationId, TimeProvider? timeProvider = null)
+        ExceptionDiagnostics diagnostics, string product, Guid organizationId, TimeProvider? timeProvider = null,
+        IApprovalScopePolicy? scopePolicy = null)
     {
         ArgumentNullException.ThrowIfNull(acquire); ArgumentNullException.ThrowIfNull(policy); ArgumentNullException.ThrowIfNull(diagnostics);
         if (product is not ("GoodShepherd2" or "GoodButler" or "GoodGuild") || organizationId == Guid.Empty)
             throw new ArgumentException("A fixed approval deployment is required.");
-        this.acquire = acquire; this.policy = policy; this.diagnostics = diagnostics; this.product = product; this.organizationId = organizationId;
+        this.acquire = acquire; this.policy = policy; this.diagnostics = diagnostics; this.product = product;
+        this.organizationId = organizationId; this.scopePolicy = scopePolicy;
         clock = timeProvider ?? TimeProvider.System;
     }
 
@@ -64,10 +68,18 @@ public sealed class DataverseApprovalService : IApprovalService, IApprovalActorR
         bool attempted = false;
         try
         {
-            return await LeaseAsync(service =>
+            return await LeaseAsync(async service =>
             {
-                Entity tenant = Read(service, "account", request.TenantId, new ColumnSet("statecode", "new_istenant"), ct);
-                if (!Active(tenant) || Choice(tenant, "new_istenant") != 100000001) throw InvalidData();
+                if (scopePolicy?.IsPlatformTenant(request.TenantId) is true)
+                {
+                    if (!await scopePolicy.ValidatePlatformCreateAsync(service, request, ct).ConfigureAwait(false))
+                        throw InvalidData();
+                }
+                else
+                {
+                    Entity tenant = Read(service, "account", request.TenantId, new ColumnSet("statecode", "new_istenant"), ct);
+                    if (!Active(tenant) || Choice(tenant, "new_istenant") != 100000001) throw InvalidData();
+                }
                 ct.ThrowIfCancellationRequested(); attempted = true;
                 Guid actual;
                 try { actual = service.Create(candidate); }
@@ -75,7 +87,7 @@ public sealed class DataverseApprovalService : IApprovalService, IApprovalActorR
                 { throw new ApprovalEventAlreadyExistsException(); }
                 if (actual != id) throw InvalidData();
                 // 已確認提交；取消不能把已建立記錄隱藏成未送出。只讀相同 ID，不再送 Create。
-                return Task.FromResult(ConfirmCreated(service, id, request, token, hash, expires, CancellationToken.None));
+                return ConfirmCreated(service, id, request, token, hash, expires, CancellationToken.None);
             }, "Approvals.Create", ct, false).ConfigureAwait(false);
         }
         catch (Exception original) when (attempted && Uncertain(original))
@@ -121,7 +133,15 @@ public sealed class DataverseApprovalService : IApprovalService, IApprovalActorR
                 if (!CryptographicOperations.FixedTimeEquals(actual, Convert.FromHexString(state.Hash))) return Outcome(ApprovalOutcomeKind.Invalid);
             }
             finally { CryptographicOperations.ZeroMemory(tokenBytes); CryptographicOperations.ZeroMemory(actual); }
-            if (state.Tenant != actor.TenantId || !ValidActor(service, actor, ct)) return Outcome(ApprovalOutcomeKind.Forbidden);
+            if (state.Tenant != actor.TenantId) return Outcome(ApprovalOutcomeKind.Forbidden);
+            bool platformScope = scopePolicy?.IsPlatformTenant(state.Tenant) is true;
+            if (platformScope)
+            {
+                if (!await scopePolicy!.ValidatePlatformDecisionAsync(service, state.Tenant, state.Type,
+                    state.SubjectEntity, state.SubjectId, actor, ct).ConfigureAwait(false))
+                    return Outcome(ApprovalOutcomeKind.Forbidden);
+            }
+            else if (!ValidActor(service, actor, ct)) return Outcome(ApprovalOutcomeKind.Forbidden);
             var access = await policy.AuthorizeAsync(actor, state.Feature, AccessOperation.Update, new DataScope(state.Tenant, null, null), ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             if (!access.Allowed) return Outcome(ApprovalOutcomeKind.Forbidden);
@@ -159,6 +179,12 @@ public sealed class DataverseApprovalService : IApprovalService, IApprovalActorR
             Entity? row = Find(service, approvalId, ct);
             if (row is null) return Task.FromResult<Actor?>(null);
             Guid tenantId = Parse(row).Tenant;
+            if (scopePolicy?.IsPlatformTenant(tenantId) is true)
+            {
+                State platformState = Parse(row);
+                return scopePolicy.ResolvePlatformActorAsync(service, tenantId, platformState.Type,
+                    platformState.SubjectEntity, platformState.SubjectId, verifiedChannelKey, sourceLineUserId, ct);
+            }
             Entity tenant = Read(service, "account", tenantId, new ColumnSet("statecode", "new_istenant", "new_channelslot"), ct);
             if (!Active(tenant) || Choice(tenant, "new_istenant") != 100000001 || !tenant.Contains("new_channelslot")) return Task.FromResult<Actor?>(null);
             Guid slotId = Reference(tenant, "new_channelslot", "new_channelslot");
@@ -181,6 +207,97 @@ public sealed class DataverseApprovalService : IApprovalService, IApprovalActorR
                 Reference(contact, "parentcustomerid", "account") != tenantId || contact.GetAttributeValue<string>("new_lineid") != sourceLineUserId) throw InvalidData();
             return Task.FromResult<Actor?>(new Actor(contact.Id, tenantId, product));
         }, "Approvals.ResolveActor", ct);
+
+    /// <summary>以已驗 F9 記錄分派產品事件；先驗 token、平台範圍與 F8，再 CAS 消耗事件，確保產品 CAS 中斷可由相同 F9 ID 恢復。</summary>
+    public Task<ApprovalTypedDispatchResult> DispatchAsync(ApprovalDecisionInput input, string verifiedChannelKey,
+        string sourceLineUserId, IApprovalTypedEventProcessor processor, CancellationToken cancellationToken = default) =>
+        ExecuteAsync(async service =>
+        {
+            ArgumentNullException.ThrowIfNull(processor);
+            if (input is null || input.ApprovalId == Guid.Empty || !Hex(input.Token) ||
+                verifiedChannelKey is not { Length: >= 1 and <= 20 } || verifiedChannelKey[0] == '0' ||
+                verifiedChannelKey.Any(c => c is < '0' or > '9') || sourceLineUserId is not { Length: 33 } ||
+                sourceLineUserId[0] != 'U' || !LowerHex(sourceLineUserId.AsSpan(1)))
+                return new ApprovalTypedDispatchResult(ApprovalTypedDispatchStatus.Invalid);
+
+            Entity? row = Find(service, input.ApprovalId, cancellationToken);
+            if (row is null) return new ApprovalTypedDispatchResult(ApprovalTypedDispatchStatus.Invalid);
+            State state = Parse(row);
+            byte[] tokenBytes = Convert.FromHexString(input.Token);
+            byte[] actual = SHA256.HashData(tokenBytes);
+            try
+            {
+                if (!CryptographicOperations.FixedTimeEquals(actual, Convert.FromHexString(state.Hash)))
+                    return new ApprovalTypedDispatchResult(ApprovalTypedDispatchStatus.Invalid);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(tokenBytes);
+                CryptographicOperations.ZeroMemory(actual);
+            }
+
+            var approvalEvent = new ApprovalTypedEvent(input.ApprovalId, state.Tenant, state.Type,
+                state.SubjectEntity, state.SubjectId, state.Feature);
+            if (!processor.CanHandle(approvalEvent))
+                return new ApprovalTypedDispatchResult(ApprovalTypedDispatchStatus.NotHandled);
+            if (input.Decision != ApprovalDecision.Approve || input.ReasonIndex.HasValue)
+                return new ApprovalTypedDispatchResult(ApprovalTypedDispatchStatus.Invalid);
+
+            if (scopePolicy?.IsPlatformTenant(state.Tenant) is not true)
+                return new ApprovalTypedDispatchResult(ApprovalTypedDispatchStatus.Forbidden);
+            Actor? actor = await scopePolicy.ResolvePlatformActorAsync(service, state.Tenant, state.Type,
+                state.SubjectEntity, state.SubjectId, verifiedChannelKey, sourceLineUserId, cancellationToken)
+                .ConfigureAwait(false);
+            if (actor is null || actor.Product != product || actor.TenantId != state.Tenant || actor.ContactId == Guid.Empty ||
+                !await scopePolicy.ValidatePlatformDecisionAsync(service, state.Tenant, state.Type,
+                    state.SubjectEntity, state.SubjectId, actor, cancellationToken).ConfigureAwait(false))
+                return new ApprovalTypedDispatchResult(ApprovalTypedDispatchStatus.Forbidden);
+
+            var access = await policy.AuthorizeAsync(actor, state.Feature, AccessOperation.Update,
+                new DataScope(state.Tenant, null, null), cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!access.Allowed) return new ApprovalTypedDispatchResult(ApprovalTypedDispatchStatus.Forbidden);
+            if (state.Status == 100000003 || state.Status == 100000000 && state.Expires <= clock.GetUtcNow())
+                return new ApprovalTypedDispatchResult(ApprovalTypedDispatchStatus.Expired);
+            if (state.Status == 100000002)
+                return new ApprovalTypedDispatchResult(ApprovalTypedDispatchStatus.Invalid);
+
+            if (state.Status == 100000000)
+            {
+                DateTimeOffset now = clock.GetUtcNow();
+                var patch = new Entity("new_approval", input.ApprovalId) { RowVersion = state.Version,
+                    ["new_status"] = new OptionSetValue(100000001),
+                    ["new_decidedby"] = new EntityReference("contact", actor.ContactId),
+                    ["new_decidedat"] = now.UtcDateTime };
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    service.Execute(new UpdateRequest
+                    {
+                        Target = patch,
+                        ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
+                    });
+                }
+                catch (FaultException<OrganizationServiceFault> conflict) when (conflict.Detail?.ErrorCode == -2147088254)
+                {
+                    State current = Parse(Find(service, input.ApprovalId, cancellationToken) ?? throw InvalidData());
+                    if (!SameTypedEvent(state, current) || current.Status != 100000001)
+                        return new ApprovalTypedDispatchResult(ApprovalTypedDispatchStatus.StaleVersion);
+                    state = current;
+                }
+            }
+            else if (state.Status != 100000001)
+            {
+                return new ApprovalTypedDispatchResult(ApprovalTypedDispatchStatus.Invalid);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            ApprovalTypedDispatchStatus result = await processor.HandleAsync(approvalEvent, actor, sourceLineUserId,
+                cancellationToken).ConfigureAwait(false);
+            if (result is ApprovalTypedDispatchStatus.NotHandled)
+                throw new InvalidOperationException("A typed event became unhandled after its F9 decision.");
+            return new ApprovalTypedDispatchResult(result);
+        }, "Approvals.TypedDispatch", cancellationToken);
 
     /// <summary>停止新操作後等待既有 SDK 與清理完成，不提前關閉借用池。</summary>
     public ValueTask DisposeAsync()
@@ -337,6 +454,12 @@ public sealed class DataverseApprovalService : IApprovalService, IApprovalActorR
         Entity tenant = Read(service, "account", actor.TenantId, new ColumnSet("statecode", "new_istenant"), ct);
         return Active(tenant) && Choice(tenant, "new_istenant") == 100000001;
     }
+
+    /// <summary>只有同一正式事件的全部不可變欄位相同，CAS 競爭或重播才可恢復產品端操作。</summary>
+    private static bool SameTypedEvent(State expected, State actual) => expected.Tenant == actual.Tenant &&
+        expected.Type == actual.Type && expected.SubjectEntity == actual.SubjectEntity &&
+        expected.SubjectId == actual.SubjectId && expected.Feature == actual.Feature && expected.Hash == actual.Hash &&
+        expected.Expires == actual.Expires && expected.Reasons.SequenceEqual(actual.Reasons, StringComparer.Ordinal);
 
     /// <summary>只有已驗憑證且仍授權的 caller 能讀已決定者；正式 Contact 必須仍屬此租戶，名稱不是身分。</summary>
     private static ApprovalOutcome Already(IOrganizationService service, State state, CancellationToken ct)

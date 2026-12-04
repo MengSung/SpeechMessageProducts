@@ -5,7 +5,7 @@
  * 必須具版本與 UTC 時間的個資同意紀錄，以及由 G1-2 負責勾選的空白核驗清單。
  *
  * 主要流程：以純值建構及無外部依賴的斷言，驗證允許狀態集合、未核驗起始狀態、三項
- * 核驗完成條件，以及非法同意版本／時間的拒絕。沒有故障注入的外部依賴，失敗案例由
+ * 核驗完成條件、啟用後核准稽核讀回，以及非法同意版本／時間的拒絕。沒有故障注入的外部依賴，失敗案例由
  * 無效輸入直接觸發，斷言例外或規則結果。
  *
  * 使用邊界與維護：本檔不連 D365、LINE 或資料庫，不建立背景工作、快取、session 或
@@ -52,6 +52,28 @@ public sealed class OnboardingValueTests
         Assert.All(empty.Items, Assert.False);
         Assert.True(allComplete.IsComplete);
         Assert.False(new VerificationChecklist(true, false, true).IsComplete);
+    }
+
+    /// <summary>已啟用案件的資料讀回保留核准人與 UTC 時間，駁回原因仍只屬於已駁回案件。</summary>
+    [Fact]
+    public void ActivatedApplication_ReadbackPreservesApprovalAudit()
+    {
+        var consentTime = new DateTime(2026, 12, 4, 3, 0, 0, DateTimeKind.Utc);
+        var reviewedAt = new DateTimeOffset(consentTime.AddHours(1));
+        Guid reviewer = Guid.NewGuid();
+        const string caseNumber = "GS2-TEST-ACTIVATED";
+        const string taxId = "12345678";
+
+        TenantApplication application = Readback(null);
+        Assert.Equal(ApplicationStatus.Activated, application.Status);
+        Assert.Equal(reviewer, application.ReviewerContactId);
+        Assert.Equal(reviewedAt, application.ReviewedAtUtc);
+        Assert.Throws<ArgumentException>(() => Readback("固定駁回原因"));
+
+        TenantApplication Readback(string? reason) => new(Guid.NewGuid(), "GoodShepherd2", Guid.NewGuid(),
+            caseNumber, "合成教會", null, null, taxId, null, "合成聯絡人", "0000000000", null, "U_synthetic",
+            ApplicationStatus.Activated, new VerificationChecklist(true, true, true), new ApplicationConsent("v1", consentTime),
+            OpenGuard.Create(ApplicationStatus.Activated, caseNumber, taxId, null), "2", reviewer, reviewedAt, reason, 1);
     }
 
     /// <summary>同意版本不可空白，時間必須為 UTC，避免以伺服器本地時區誤記同意時間。</summary>

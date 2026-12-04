@@ -8,15 +8,16 @@
  * 主要功能與流程：ApplicationSubmission 承載申請人輸入與 consent checkbox。ApplyService
  * 另以已驗證 LIFF sub、伺服器 consent 版本／時間、correlation、案件號及資料庫主鍵建立
  * TenantApplication。TenantApplication 的字串、Guid、列舉及純值子物件皆不可變，提供給
- * store adapter 作單筆原子新增；Store 不得在發布後變更候選內容。伺服器保存送件時的
- * 初始審核內容版本，歷史列缺少此欄位時保留空值以辨識。
+ * store adapter 作單筆原子新增；Store 不得在發布後變更候選內容。審核內容版本只在申請人變更內容時遞增，Dataverse RowVersion 則用於每筆條件寫入。
  *
- * 使用邊界與維護：案件含聯絡人與申請人個資，只能在伺服器端受控的送件操作與 D365
- * adapter 間傳遞。不可把 TenantApplication 直接序列化給另一申請人；公開結果由
+ * 使用邊界與維護：案件含聯絡人與申請人個資，只能在伺服器端受控的送件／審核操作與 D365
+ * adapter 間傳遞。已啟用案件仍保留先前的核准稽核，駁回原因只屬於已駁回狀態。
+ * 不可把 TenantApplication 直接序列化給另一申請人；公開結果由
  * ApplyService 投影成有限 ApplyResult。模型無 Session、快取、連線、背景工作或 IDisposable
  * 資源，資料保留期限由 D365 產品政策負責。修改欄位須先核對核定結構與文件裁定。
  */
 using System;
+using System.Linq;
 
 namespace SpeechMessageProducts.GoodShepherd.Core.Onboarding;
 
@@ -108,13 +109,19 @@ public sealed class TenantApplication
     /// <param name="verificationChecklist">不可變的核驗結果；新申請應全為 false。</param>
     /// <param name="consent">伺服器記錄版本及 UTC 時間的同意證據。</param>
     /// <param name="openGuard">必須與案件狀態及統編／立案字號相符的資料庫 guard。</param>
-    /// <param name="reviewVersion">由伺服器建立的審核內容版本；歷史列缺值時可為 null。</param>
+    /// <param name="version">資料庫提供的 RowVersion；新建候選尚無版本時為 null。</param>
+    /// <param name="reviewerContactId">完成審核的權威營運 Contact ID。</param>
+    /// <param name="reviewedAtUtc">服務端 UTC 審核時間。</param>
+    /// <param name="rejectionReason">伺服器核定的駁回原因；不接受自由文字 postback。</param>
+    /// <param name="reviewVersion">建卡與提交後比對的伺服器審核內容版本，舊列缺值時不開放審核。</param>
     public TenantApplication(Guid id, string product, Guid correlationId, string caseNumber,
         string organizationName, string? organizationAddress, int? estimatedMemberCount,
         string? taxId, string? registrationNumber, string contactName,
         string contactPhone, string? contactEmail, string applicantLineUserId,
         ApplicationStatus status, VerificationChecklist verificationChecklist,
-        ApplicationConsent consent, OpenGuard openGuard, int? reviewVersion = null)
+        ApplicationConsent consent, OpenGuard openGuard, string? version = null,
+        Guid? reviewerContactId = null, DateTimeOffset? reviewedAtUtc = null, string? rejectionReason = null,
+        int? reviewVersion = null)
     {
 #if NETFRAMEWORK
         if (product is null) throw new ArgumentNullException(nameof(product));
@@ -162,8 +169,19 @@ public sealed class TenantApplication
         var expectedOpenGuard = OpenGuard.Create(status, caseNumber, taxId, registrationNumber);
         if (!expectedOpenGuard.Equals(openGuard))
             throw new ArgumentException("Application open guard does not match its identifiers and status.", nameof(openGuard));
-        if (reviewVersion is <= 0)
-            throw new ArgumentOutOfRangeException(nameof(reviewVersion));
+        if (version is not null && (string.IsNullOrWhiteSpace(version) || version.Length > 128))
+            throw new ArgumentException("Application version is invalid.", nameof(version));
+        if (reviewerContactId == Guid.Empty || reviewedAtUtc is { Offset: var offset } && offset != TimeSpan.Zero)
+            throw new ArgumentException("Application review audit is invalid.");
+        if (reviewerContactId.HasValue != reviewedAtUtc.HasValue ||
+            reviewedAtUtc.HasValue && status is not (ApplicationStatus.Approved or ApplicationStatus.Rejected or ApplicationStatus.Activated) ||
+            rejectionReason is not null && status != ApplicationStatus.Rejected)
+            throw new ArgumentException("Application review state is inconsistent.");
+        if (rejectionReason is not null && (string.IsNullOrWhiteSpace(rejectionReason) || rejectionReason.Length > 20 ||
+            rejectionReason.Any(char.IsControl)))
+            throw new ArgumentException("Application rejection reason is invalid.", nameof(rejectionReason));
+
+        if (reviewVersion is <= 0) throw new ArgumentOutOfRangeException(nameof(reviewVersion));
 
         Id = id;
         Product = product;
@@ -182,7 +200,11 @@ public sealed class TenantApplication
         VerificationChecklist = verificationChecklist;
         Consent = consent;
         OpenGuard = openGuard;
+        Version = version;
         ReviewVersion = reviewVersion;
+        ReviewerContactId = reviewerContactId;
+        ReviewedAtUtc = reviewedAtUtc;
+        RejectionReason = rejectionReason;
     }
 
     /// <summary>由資料庫建立的正式 application row ID。</summary>
@@ -219,8 +241,43 @@ public sealed class TenantApplication
     public ApplicationConsent Consent { get; }
     /// <summary>資料庫 open-case alternate key 的完整值。</summary>
     public OpenGuard OpenGuard { get; }
-    /// <summary>伺服器保存的案件內容版本。新送件固定從 1 開始，歷史列缺值保留 null。</summary>
+    /// <summary>Dataverse RowVersion；只用於單列條件更新，不得跨操作快取或當成授權依據。</summary>
+    public string? Version { get; }
+    /// <summary>伺服器維護的審核內容版本。核驗與審核只改資料列 RowVersion，保留此值。</summary>
     public int? ReviewVersion { get; }
+    /// <summary>由 F8 即時授權且 F9 來源解析確認的營運審核 Contact。</summary>
+    public Guid? ReviewerContactId { get; }
+    /// <summary>服務端產生的 UTC 審核時間，不取自 postback 或用戶端時鐘。</summary>
+    public DateTimeOffset? ReviewedAtUtc { get; }
+    /// <summary>伺服器保存的核定駁回原因；不含申請者自由輸入。</summary>
+    public string? RejectionReason { get; }
+
+    /// <summary>根據單一待審候選建立完整審核後快照，並將已結案案件的 open guard 轉為案件 ID。</summary>
+    public TenantApplication WithReview(ReviewMutation mutation, string nextVersion)
+    {
+#if NETFRAMEWORK
+        if (mutation is null) throw new ArgumentNullException(nameof(mutation));
+#else
+        ArgumentNullException.ThrowIfNull(mutation);
+#endif
+        if (mutation.ApplicationId != Id || mutation.ExpectedVersion != Version ||
+            mutation.ExpectedStatus != Status || string.IsNullOrWhiteSpace(nextVersion) || nextVersion.Length > 128)
+            throw new InvalidOperationException("Review mutation does not match the application snapshot.");
+        if (mutation.Checklist is null || mutation.ReviewerContactId == Guid.Empty || mutation.ReviewedAtUtc.Offset != TimeSpan.Zero ||
+            mutation.ExpectedStatus is not (ApplicationStatus.Submitted or ApplicationStatus.UnderReview) ||
+            mutation.TargetStatus is not (ApplicationStatus.Approved or ApplicationStatus.Rejected) ||
+            mutation.TargetStatus == ApplicationStatus.Approved &&
+                (!mutation.Checklist.IsComplete || mutation.RejectionReason is not null) ||
+            mutation.TargetStatus == ApplicationStatus.Rejected &&
+                (mutation.RejectionReason is not { Length: <= 20 } || string.IsNullOrWhiteSpace(mutation.RejectionReason) ||
+                    mutation.RejectionReason.Any(char.IsControl)))
+            throw new ArgumentException("Review mutation is invalid.", nameof(mutation));
+        return new TenantApplication(Id, Product, CorrelationId, CaseNumber, OrganizationName, OrganizationAddress,
+            EstimatedMemberCount, TaxId, RegistrationNumber, ContactName, ContactPhone, ContactEmail,
+            ApplicantLineUserId, mutation.TargetStatus, mutation.Checklist, Consent,
+            OpenGuard.Create(mutation.TargetStatus, CaseNumber, TaxId, RegistrationNumber), nextVersion,
+            mutation.ReviewerContactId, mutation.ReviewedAtUtc, mutation.RejectionReason, ReviewVersion);
+    }
 
     /// <summary>以有界非空文字檢查防止無效或超出 D365 欄位長度的值進入正式候選。</summary>
     private static void RequireText(string value, int maximumLength, string parameterName)

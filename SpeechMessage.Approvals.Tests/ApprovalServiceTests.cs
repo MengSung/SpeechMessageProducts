@@ -1,6 +1,6 @@
 /*
  * 檔案整體說明
- * 目的與定位：F9 正式 DataverseApprovalService 的離線契約，保護跨程序唯一勝者、憑證、過期、F8 即時授權及同租戶決定者資訊。
+ * 目的與定位：F9 正式 DataverseApprovalService 的離線契約，保護跨程序唯一勝者、憑證、過期、F8 即時授權、平台 scope policy 分流、typed event 重播及同租戶決定者資訊。
  * 主要功能與流程：合成 SDK 僅替換外部邊界，兩個獨立服務透過共同資料模型及真實 UpdateRequest 的 RowVersion 條件競爭；Barrier 強制同時到達 CAS，不能靠同一服務的應用鎖取得綠燈。
  * 故障注入與斷言：偽 token、過期、撤權、metadata、CAS回讀及雙清理故障均須拒絕或保留原例外；另重現 D365 只在 Entity|Attributes 回覆中提供已發布的唯一鍵。100個同時在途候選只能接受32個，其餘立即拒絕且不借lease，排空後計數歸零。多事件字典保留同名不同正式ID；跨租戶來源與卡片不互換。
  * 使用邊界與維護：資料只在 fixture 存續，SDK 不開網路、不讀 Secrets；診斷雙關不建立檔案或 LINE consumer。每案先 drain 服務再關診斷與 Barrier，失敗路徑仍 await 清理；這些結果不是實機 CAS 或手機投遞證據。
@@ -227,6 +227,130 @@ public sealed class ApprovalServiceTests
         Assert.Equal(f.Row.Id, card.ApprovalId); Assert.Equal(1, f.Created); Assert.Equal(1, f.CreateCalls); Assert.Equal(0, f.Faulted);
     }
 
+    /// <summary>固定平台 account 的建立必須經選擇性權威 policy，且 Create 完成後只由 service 歸還租約。</summary>
+    [Fact]
+    public async Task Create_PlatformTenant_UsesScopePolicyAndReleasesLease()
+    {
+        await using var f = new Fixture();
+        var scope = new Mock<IApprovalScopePolicy>(MockBehavior.Strict);
+        scope.Setup(p => p.IsPlatformTenant(f.TenantId)).Returns(true);
+        scope.Setup(p => p.ValidatePlatformCreateAsync(It.IsAny<IOrganizationService>(), f.Request,
+            It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        var service = f.CreateService(scope.Object);
+
+        ApprovalCard card = await service.CreateAsync(f.Request);
+        await service.DisposeAsync();
+
+        Assert.Equal(f.Row.Id, card.ApprovalId);
+        scope.Verify(p => p.ValidatePlatformCreateAsync(It.IsAny<IOrganizationService>(), f.Request,
+            It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Equal(f.Acquired, f.Released);
+    }
+
+    /// <summary>平台決定須先以權威案件與 Actor policy 驗證，再走既有即時 F8，並完成 CAS 及租約歸還。</summary>
+    [Fact]
+    public async Task Decide_PlatformTenant_ValidatesScopeBeforeF8AndReleasesLease()
+    {
+        await using var f = new Fixture();
+        var scope = new Mock<IApprovalScopePolicy>(MockBehavior.Strict);
+        scope.Setup(p => p.IsPlatformTenant(f.TenantId)).Returns(true);
+        scope.Setup(p => p.ValidatePlatformDecisionAsync(It.IsAny<IOrganizationService>(), f.TenantId,
+            "expense", "new_event", It.IsAny<Guid>(), f.Actor, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        var service = f.CreateService(scope.Object);
+
+        ApprovalOutcome outcome = await service.DecideAsync(f.Input, f.Actor);
+        await service.DisposeAsync();
+
+        Assert.Equal(ApprovalOutcomeKind.Applied, outcome.Kind);
+        scope.Verify(p => p.ValidatePlatformDecisionAsync(It.IsAny<IOrganizationService>(), f.TenantId,
+            "expense", "new_event", It.IsAny<Guid>(), f.Actor, It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Equal(1, f.PolicyCalls);
+        Assert.Equal(1, f.AppliedUpdates);
+        Assert.Equal(f.Acquired, f.Released);
+    }
+
+    /// <summary>平台 postback Actor 只由 policy 根據已驗 Channel 與來源解析，不落入教會名額／Contact 路徑。</summary>
+    [Fact]
+    public async Task Resolve_PlatformTenant_UsesScopePolicyAndReleasesLease()
+    {
+        await using var f = new Fixture();
+        var scope = new Mock<IApprovalScopePolicy>(MockBehavior.Strict);
+        scope.Setup(p => p.IsPlatformTenant(f.TenantId)).Returns(true);
+        scope.Setup(p => p.ResolvePlatformActorAsync(It.IsAny<IOrganizationService>(), f.TenantId,
+            "expense", "new_event", It.IsAny<Guid>(), "1", Fixture.LineUserId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(f.Actor);
+        var service = f.CreateService(scope.Object);
+
+        Actor? actor = await service.ResolveAsync(f.Input.ApprovalId, "1", Fixture.LineUserId);
+        await service.DisposeAsync();
+
+        Assert.Equal(f.Actor, actor);
+        scope.Verify(p => p.ResolvePlatformActorAsync(It.IsAny<IOrganizationService>(), f.TenantId,
+            "expense", "new_event", It.IsAny<Guid>(), "1", Fixture.LineUserId, It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Equal(f.Acquired, f.Released);
+    }
+
+    /// <summary>F9 CAS 已提交而產品處理中斷時，只能以同一 token／事件 ID 重播；F9 不重做 CAS，產品 handler 可冪等補完。</summary>
+    [Fact]
+    public async Task Dispatch_TypedEvent_HandlerFailure_ReplaySameEventResumesAfterSingleF9Cas()
+    {
+        await using var f = new Fixture();
+        var scope = new Mock<IApprovalScopePolicy>(MockBehavior.Strict);
+        scope.Setup(p => p.IsPlatformTenant(f.TenantId)).Returns(true);
+        scope.Setup(p => p.ValidatePlatformCreateAsync(It.IsAny<IOrganizationService>(), It.IsAny<ApprovalRequest>(),
+            It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        Guid subjectId = Guid.NewGuid();
+        scope.Setup(p => p.ResolvePlatformActorAsync(It.IsAny<IOrganizationService>(), f.TenantId,
+            "tenantapplication_v1_i1_r0", "new_tenantapplication", subjectId, "1", Fixture.LineUserId,
+            It.IsAny<CancellationToken>())).ReturnsAsync(f.Actor);
+        scope.Setup(p => p.ValidatePlatformDecisionAsync(It.IsAny<IOrganizationService>(), f.TenantId,
+            "tenantapplication_v1_i1_r0", "new_tenantapplication", subjectId, f.Actor,
+            It.IsAny<CancellationToken>())).ReturnsAsync(true);
+
+        var request = new ApprovalRequest("tenantapplication_v1_i1_r0", f.TenantId, "new_tenantapplication",
+            subjectId, "核驗項目", [], [], TimeSpan.FromMinutes(5), "onboarding_review");
+        var service = f.CreateService(scope.Object);
+        ApprovalCard card = await service.CreateAsync(request);
+        ApprovalDecisionInput input = InputFrom(card);
+        var processor = new Mock<IApprovalTypedEventProcessor>(MockBehavior.Strict);
+        processor.Setup(x => x.CanHandle(It.Is<ApprovalTypedEvent>(e => e.ApprovalId == card.ApprovalId && e.Type == request.Type)))
+            .Returns(true);
+        processor.SetupSequence(x => x.HandleAsync(It.IsAny<ApprovalTypedEvent>(), f.Actor, Fixture.LineUserId,
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new IOException("synthetic product CAS interruption"))
+            .ReturnsAsync(ApprovalTypedDispatchStatus.Applied);
+
+        await Assert.ThrowsAsync<IOException>(() => service.DispatchAsync(input, "1", Fixture.LineUserId, processor.Object));
+        ApprovalTypedDispatchResult resumed = await service.DispatchAsync(input, "1", Fixture.LineUserId, processor.Object);
+
+        Assert.Equal(ApprovalTypedDispatchStatus.Applied, resumed.Status);
+        Assert.Equal(1, f.AppliedUpdates);
+        Assert.Equal(1, f.UpdateAttempts);
+        Assert.Equal(f.Acquired, f.Released);
+        processor.Verify(x => x.HandleAsync(It.IsAny<ApprovalTypedEvent>(), f.Actor, Fixture.LineUserId,
+            It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    /// <summary>未註冊的業務型別回 NotHandled 且不消耗 F9；呼叫端仍可走原有核准／駁回流程。</summary>
+    [Fact]
+    public async Task Dispatch_UnregisteredType_DoesNotChangeExistingF9State()
+    {
+        await using var f = new Fixture();
+        var processor = new Mock<IApprovalTypedEventProcessor>(MockBehavior.Strict);
+        processor.Setup(x => x.CanHandle(It.IsAny<ApprovalTypedEvent>())).Returns(false);
+        var service = f.CreateService(null);
+        ApprovalCard card = await service.CreateAsync(f.Request);
+
+        ApprovalTypedDispatchResult result = await service.DispatchAsync(InputFrom(card), "1", Fixture.LineUserId,
+            processor.Object);
+
+        Assert.Equal(ApprovalTypedDispatchStatus.NotHandled, result.Status);
+        Assert.Equal(100000000, f.Row.GetAttributeValue<OptionSetValue>("new_status").Value);
+        Assert.Equal(0, f.UpdateAttempts);
+        processor.Verify(x => x.HandleAsync(It.IsAny<ApprovalTypedEvent>(), It.IsAny<Actor>(), It.IsAny<string>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     /// <summary>修改一份 SDK Flex 不能影響另一份快照，來源欄位與原因清單也不能在建立候選後改動它。</summary>
     [Fact]
     public async Task Card_CallerMutation_DoesNotChangeNextSnapshot()
@@ -424,6 +548,7 @@ public sealed class ApprovalServiceTests
         private readonly Dictionary<Guid, Entity> rows = new();
         private readonly Guid slotId = Guid.NewGuid(), channelId = Guid.NewGuid();
         private readonly ExceptionDiagnostics diagnostics = new(Path.Combine(Path.GetTempPath(), "approval-" + Guid.NewGuid().ToString("N")), outputOptions: new(false, false));
+        private IAccessPolicy accessPolicy = null!;
         private int acquired, released, faulted, policyCalls, updates, applied, createCalls, created;
         private Entity row = null!;
 
@@ -456,12 +581,17 @@ public sealed class ApprovalServiceTests
             policy.Setup(p => p.AuthorizeAsync(It.IsAny<Actor>(), It.IsAny<string>(), It.IsAny<AccessOperation>(), It.IsAny<DataScope>(), It.IsAny<CancellationToken>()))
                 .Returns<Actor, string, AccessOperation, DataScope, CancellationToken>((actor, feature, operation, scope, _) =>
                 {
-                    Interlocked.Increment(ref policyCalls); Assert.Equal(TenantId, scope.TenantId); Assert.Equal("members", feature); Assert.Equal(AccessOperation.Update, operation);
+                    Interlocked.Increment(ref policyCalls); Assert.Equal(TenantId, scope.TenantId); Assert.True(feature is "members" or "onboarding_review"); Assert.Equal(AccessOperation.Update, operation);
                     return AuthorizeAsync();
                 });
-            First = new(Acquire, policy.Object, diagnostics, "GoodShepherd2", OrganizationId, new Clock());
-            Second = new(Acquire, policy.Object, diagnostics, "GoodShepherd2", OrganizationId, new Clock());
+            accessPolicy = policy.Object;
+            First = new(Acquire, accessPolicy, diagnostics, "GoodShepherd2", OrganizationId, new Clock());
+            Second = new(Acquire, accessPolicy, diagnostics, "GoodShepherd2", OrganizationId, new Clock());
         }
+
+        /// <summary>為單一測試建立獨立服務並注入該案 policy；SDK、組織、Access 與 lease factory 仍由本 fixture 控管。</summary>
+        internal DataverseApprovalService CreateService(IApprovalScopePolicy? scopePolicy) =>
+            new(Acquire, accessPolicy, diagnostics, "GoodShepherd2", OrganizationId, new Clock(), scopePolicy);
 
         /// <summary>固定權威租戶，只有本案資料具有此關係。</summary>
         internal Guid TenantId { get; }
