@@ -1,9 +1,10 @@
 /*
  * 檔案整體說明
- * 目的與定位：驗證 C-029 核驗事件經正式 Host 組合根與線別 dispatcher 到達案件 CAS。
+ * 目的與定位：驗證開通審核由正式 Host 的 LINE 事件分派到案件 CAS。C-029 核驗與 F9 最終決定各自驗證其信任邊界。
  * 主要功能與流程：以真實 HTTP Receiver、LINE 簽章、queue 與 dispatcher 送件，注入單案合成 Contact、去重、名單、案件與 LINE 回覆傳輸；斷言事件 ID 與明確核驗目標一起保存，並用回覆新卡片的簽章按鈕取消。
  * 使用邊界與維護：固定平台帳戶及頻道由 Host 設定提供，簽章金鑰在測試內即時產生。錯頻道、變造動作、撤權、舊卡及重送全部驗證寫入次數。注入停用、取消測試旗標或換成不同 ID 的平台帳戶，須在查詢 Contact 前拒絕。
  * 資源與驗證：SDK 租約透過合成計數核對歸還；事件 scope 與 127.0.0.1 Host 皆確定處置。測試不連 LINE 或 D365。
+ * 最終決定案例：合成 SDK 讀回 F9 的正式識別、發行結構與條件更新，真 F9 和產品處理器共用此 Host。竄改憑證、核驗未完整、撤權與重送各驗寫入界線，並核對帳戶配發替身只接收原案。推播亦以單案替身驗收件人。
  */
 using System.Collections.Concurrent;
 using System.Diagnostics;
@@ -14,15 +15,22 @@ using System.Text;
 using System.Text.Json;
 using LineMessagingProcessor.AspNetCore.Webhooks;
 using LineMessagingProcessor.AspNetCore.Webhooks.Queue;
+using LineMessagingProcessor.Core.Gateway;
+using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Http;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
+using SpeechMessage.Access;
 using SpeechMessageProducts.GoodShepherd.Core.Onboarding;
 using SpeechMessageProducts.GoodShepherd2.Web.Composition;
 using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 using SpeechMessageProducts.GoodShepherd2.Web.Tests.TestSupport;
+using ToolUtilityNameSpace.Channels;
 using ToolUtilityNameSpace.Dataverse;
 using Xunit;
 
@@ -89,27 +97,13 @@ public sealed class VerificationPostbackHostingTests
         var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
         manager.Setup(m => m.Acquire(It.IsAny<CancellationToken>())).Returns(lease.Object);
 
-        var deduplicator = new Mock<IWebhookEventDeduplicator>(MockBehavior.Strict);
-        var accepted = new ConcurrentDictionary<(string Channel, string EventId), byte>();
-        deduplicator.Setup(d => d.TryRegisterAsync(It.IsAny<WebhookEnvelope>(), It.IsAny<CancellationToken>()))
-            .Returns((WebhookEnvelope envelope, CancellationToken ct) =>
-            {
-                ct.ThrowIfCancellationRequested();
-                if (!accepted.TryAdd((envelope.ChannelId, envelope.WebhookEventId), 0))
-                    return ValueTask.FromResult<IWebhookEventRegistration?>(null);
-
-                var registration = new Mock<IWebhookEventRegistration>(MockBehavior.Strict);
-                registration.Setup(r => r.CommitAsync(It.IsAny<CancellationToken>())).Returns(ValueTask.CompletedTask);
-                registration.Setup(r => r.DisposeAsync()).Returns(ValueTask.CompletedTask);
-                return ValueTask.FromResult<IWebhookEventRegistration?>(registration.Object);
-            });
         var replies = new List<string>();
         await using var host = new GoodShepherd2TestHost(services =>
         {
             services.AddSingleton(store.Object);
             services.AddSingleton(roster.Object);
             services.AddSingleton(manager.Object);
-            services.AddSingleton(deduplicator.Object);
+            services.AddSingleton(CreateDeduplicator());
             services.PostConfigure<HttpClientFactoryOptions>("GoodShepherd2.VerificationReply", options =>
                 options.HttpMessageHandlerBuilderActions.Add(builder =>
                 {
@@ -197,6 +191,262 @@ public sealed class VerificationPostbackHostingTests
         Assert.True(host.PortReleased);
         Assert.Equal(0, queue.GetSnapshot().Workers);
         Assert.Throws<ObjectDisposedException>(() => signer.Sign(action));
+    }
+
+    /// <summary>
+    /// 經真實 LINE 驗簽、佇列、F9 及產品處理器送達案件。竄改 token、F8 撤權或核驗不足時不消耗 F9；
+    /// 同一已驗事件重送後，F9 和案件各只寫入一次，且只配發當案。所有 SDK／HTTP 替身由本案例隔離持有。
+    /// </summary>
+    [Fact]
+    public async Task FinalApproval_HostDispatch_ConsumesF9AndWritesOnlyTheAuthorizedCase()
+    {
+        Guid platform = Guid.NewGuid(), organization = Guid.NewGuid(), contactId = Guid.NewGuid();
+        Guid approvalId = Guid.NewGuid();
+        const string feature = GoodShepherd2OnboardingFeatures.Review;
+        const string token = "1111111111111111111111111111111111111111111111111111111111111111";
+        TenantApplication current = CreateApplication(new VerificationChecklist(), "1");
+        var caseRow = new Entity("new_tenantapplication", current.Id)
+        {
+            ["statecode"] = new OptionSetValue(0),
+            ["new_product"] = Product,
+            ["new_reviewversion"] = 2,
+            ["new_appstatus"] = new OptionSetValue(100000002)
+        };
+        var platformRow = new Entity("account", platform)
+        {
+            ["statecode"] = new OptionSetValue(0),
+            ["new_istenant"] = new OptionSetValue(100000001),
+            ["new_istesttenant"] = new OptionSetValue(100000001)
+        };
+        var contact = new Entity("contact", contactId)
+        {
+            ["statecode"] = new OptionSetValue(0),
+            ["parentcustomerid"] = new EntityReference("account", platform),
+            ["new_lineid"] = OperatorLineId
+        };
+        var approvalRow = new Entity("new_approval", approvalId)
+        {
+            RowVersion = "1",
+            ["statecode"] = new OptionSetValue(0),
+            ["new_tenantid"] = new EntityReference("account", platform),
+            ["new_type"] = "tenantapplication_v2",
+            ["new_subjectentity"] = caseRow.LogicalName,
+            ["new_subjectid"] = caseRow.Id.ToString("N"),
+            ["new_status"] = new OptionSetValue(100000000),
+            ["new_tokenhash"] = Convert.ToHexStringLower(SHA256.HashData(Convert.FromHexString(token))),
+            ["new_expiresat"] = new DateTime(2026, 12, 4, 0, 0, 0, DateTimeKind.Utc),
+            ["new_approverfeature"] = feature,
+            ["new_rejectreasons"] = "[]"
+        };
+        var metadata = CreateApprovalMetadata();
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(s => s.Execute(It.IsAny<WhoAmIRequest>()))
+            .Returns(new WhoAmIResponse { Results = { ["OrganizationId"] = organization } });
+        sdk.Setup(s => s.Execute(It.Is<RetrieveEntityRequest>(request =>
+                request.LogicalName == "new_approval" && !request.RetrieveAsIfPublished)))
+            .Returns(new RetrieveEntityResponse { Results = { ["EntityMetadata"] = metadata } });
+        sdk.Setup(s => s.Retrieve("account", platform, It.IsAny<ColumnSet>())).Returns(platformRow);
+        sdk.Setup(s => s.Retrieve("contact", contactId, It.IsAny<ColumnSet>())).Returns(contact);
+        sdk.Setup(s => s.RetrieveMultiple(It.IsAny<QueryBase>())).Returns((QueryBase request) =>
+        {
+            var query = Assert.IsType<QueryExpression>(request);
+            Entity row = query.EntityName switch
+            {
+                "new_approval" => approvalRow,
+                "new_tenantapplication" => caseRow,
+                "contact" => contact,
+                _ => throw new InvalidOperationException("Unexpected synthetic approval query.")
+            };
+            string key = query.EntityName == "contact" ? "parentcustomerid" : query.EntityName + "id";
+            Guid value = query.EntityName == "contact" ? platform : row.Id;
+            Assert.Contains(query.Criteria.Conditions, condition => condition.AttributeName == key &&
+                Equals(Assert.Single(condition.Values), value));
+            return new EntityCollection([row]);
+        });
+        sdk.Setup(s => s.Execute(It.IsAny<UpdateRequest>())).Returns((OrganizationRequest request) =>
+        {
+            var update = Assert.IsType<UpdateRequest>(request);
+            Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, update.ConcurrencyBehavior);
+            Assert.Equal(approvalId, update.Target.Id);
+            Assert.Equal(approvalRow.RowVersion, update.Target.RowVersion);
+            Assert.Equal(contactId, update.Target.GetAttributeValue<EntityReference>("new_decidedby").Id);
+            foreach (var attribute in update.Target.Attributes)
+                approvalRow[attribute.Key] = attribute.Value;
+            approvalRow.RowVersion = "2";
+            return new UpdateResponse();
+        });
+
+        int borrowed = 0, returned = 0;
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        manager.Setup(m => m.Acquire(It.IsAny<CancellationToken>())).Returns((CancellationToken ct) =>
+        {
+            ct.ThrowIfCancellationRequested();
+            Interlocked.Increment(ref borrowed);
+            var lease = new Mock<IClientLease>(MockBehavior.Strict);
+            int disposed = 0;
+            lease.SetupGet(l => l.Service).Returns(sdk.Object);
+            lease.Setup(l => l.Dispose()).Callback(() =>
+            {
+                Assert.Equal(0, Interlocked.Exchange(ref disposed, 1));
+                Interlocked.Increment(ref returned);
+            });
+            return lease.Object;
+        });
+
+        bool allowed = true;
+        var access = new Mock<IAccessPolicy>(MockBehavior.Strict);
+        access.Setup(p => p.AuthorizeAsync(new Actor(contactId, platform, Product), feature, AccessOperation.Update,
+                new DataScope(platform, null, null), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new AccessDecision(allowed, allowed ? ScopeLevel.Tenant : null, "synthetic"));
+        var roster = new Mock<IReviewOperatorRoster>(MockBehavior.Strict);
+        roster.Setup(r => r.IsOperatorAsync(contactId, It.IsAny<CancellationToken>())).ReturnsAsync(() => allowed);
+        var store = new Mock<IReviewStore>(MockBehavior.Strict);
+        store.Setup(s => s.FindByIdAsync(Product, current.Id, It.IsAny<CancellationToken>())).ReturnsAsync(() => current);
+        store.Setup(s => s.TryUpdateReviewAsync(It.IsAny<ReviewMutation>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ReviewMutation mutation, CancellationToken _) =>
+            {
+                Assert.Equal(100000001, approvalRow.GetAttributeValue<OptionSetValue>("new_status").Value);
+                Assert.Equal(Volatile.Read(ref borrowed), Volatile.Read(ref returned));
+                Assert.Equal(caseRow.Id, mutation.ApplicationId);
+                Assert.Equal(current.Version, mutation.ExpectedVersion);
+                Assert.Equal(contactId, mutation.ReviewerContactId);
+                Assert.Equal(ApplicationStatus.Approved, mutation.TargetStatus);
+                current = current.WithReview(mutation, "3");
+                return true;
+            });
+        var provisioning = new Mock<ITenantProvisioning>(MockBehavior.Strict);
+        provisioning.Setup(p => p.EnsureTenantAsync(
+            It.Is<TenantApplication>(row => row.Id == caseRow.Id && row.Status == ApplicationStatus.Approved),
+            It.IsAny<CancellationToken>())).ReturnsAsync(Guid.NewGuid());
+        var push = new RecordingApprovalPush(platform, caseRow.Id);
+        int directoryOpened = 0, directoryClosed = 0;
+        var channelSource = new Mock<IChannelDirectorySource>(MockBehavior.Strict);
+        channelSource.SetupGet(s => s.Product).Returns(Product);
+        channelSource.SetupGet(s => s.OrganizationId).Returns(organization);
+        channelSource.Setup(s => s.OpenAsync(It.IsAny<CancellationToken>()))
+            .Returns((CancellationToken ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                Interlocked.Increment(ref directoryOpened);
+                var channelLease = new Mock<IChannelDirectorySourceLease>(MockBehavior.Strict);
+                channelLease.Setup(l => l.ReadAsync(It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(Array.Empty<ChannelDirectoryRecord>());
+                int disposed = 0;
+                channelLease.Setup(l => l.DisposeAsync()).Callback(() =>
+                {
+                    Assert.Equal(0, Interlocked.Exchange(ref disposed, 1));
+                    Interlocked.Increment(ref directoryClosed);
+                }).Returns(ValueTask.CompletedTask);
+                return ValueTask.FromResult(channelLease.Object);
+            });
+
+        await using var host = new GoodShepherd2TestHost(services =>
+        {
+            // T00 仍由實際 Host 驗簽，教會目錄只讀取這個空的合成來源。
+            services.RemoveAll<ILinePushGateway>();
+            services.AddSingleton(channelSource.Object);
+            services.AddSingleton(manager.Object);
+            services.AddSingleton(access.Object);
+            services.AddSingleton(roster.Object);
+            services.AddSingleton(store.Object);
+            services.AddSingleton(provisioning.Object);
+            services.AddSingleton<IPlatformApplicationPush>(push);
+            services.AddSingleton(CreateDeduplicator());
+        }, new Dictionary<string, string?>
+        {
+            ["Channels:OrganizationId"] = organization.ToString("D"),
+            ["LineChannels:TokenKey"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(64)),
+            ["ThreeProducts:Line:T00:ChannelId"] = T00,
+            ["ThreeProducts:Line:T00:ChannelSecret"] = ChannelSecret,
+            ["ThreeProducts:Line:T00:ChannelAccessToken"] = "synthetic-approval-access",
+            [VerificationHosting.PlatformAccountKey] = platform.ToString("D"),
+            [VerificationHosting.SigningKey] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+        });
+        await host.InitializeAsync();
+        string approve = $"ap={approvalId:N}&t={token}&d=approve";
+        await SendAsync(host, "invalid-f9-token", approve.Replace(token, new string('2', 64), StringComparison.Ordinal));
+        access.VerifyNoOtherCalls();
+        await SendAsync(host, "incomplete-checklist", approve);
+        allowed = false;
+        await SendAsync(host, "revoked-f9-operator", approve);
+        sdk.Verify(s => s.Execute(It.IsAny<UpdateRequest>()), Times.Never);
+        store.Verify(s => s.TryUpdateReviewAsync(It.IsAny<ReviewMutation>(), It.IsAny<CancellationToken>()), Times.Never);
+        provisioning.VerifyNoOtherCalls();
+        allowed = true;
+        current = CreateApplication(new VerificationChecklist(true, true, true), "2", current.Id);
+        await SendAsync(host, "valid-f9-approval", approve);
+        await SendAsync(host, "valid-f9-approval", approve);
+
+        Assert.Equal(ApplicationStatus.Approved, current.Status);
+        sdk.Verify(s => s.Execute(It.IsAny<UpdateRequest>()), Times.Once);
+        store.Verify(s => s.TryUpdateReviewAsync(It.IsAny<ReviewMutation>(), It.IsAny<CancellationToken>()), Times.Once);
+        provisioning.Verify(p => p.EnsureTenantAsync(It.IsAny<TenantApplication>(), It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Collection(push.Deliveries,
+            delivery => Assert.Equal(("請完成三項核驗後再核准。", "wh-incomplete-checklist"), delivery),
+            delivery => Assert.Equal(("此審核已有決定。", "wh-valid-f9-approval"), delivery));
+        var queue = Assert.IsType<BoundedWebhookEventQueue>(host.Queue);
+        await host.DisposeAsync();
+        Assert.True(host.HostStopped);
+        Assert.True(host.PortReleased);
+        Assert.Equal(0, queue.GetSnapshot().Workers);
+        Assert.Equal(borrowed, returned);
+        Assert.True(directoryOpened > 0);
+        Assert.Equal(directoryOpened, directoryClosed);
+    }
+
+    /// <summary>僅接收當案、當頻道及當審核者的合成推播，不持有 HTTP 傳輸或其他主機資料。</summary>
+    private sealed class RecordingApprovalPush(Guid expectedPlatform, Guid expectedApplication) : IPlatformApplicationPush
+    {
+        /// <summary>本案例的有限回覆及已驗事件鍵，於 queue 排空後讀取。</summary>
+        public List<(string Text, string EventKey)> Deliveries { get; } = [];
+
+        /// <summary>斷言目的與正式案件相符，只記錄當次合成回覆並傳遞呼叫端取消。</summary>
+        public Task<bool> SendAsync(Guid platformId, string channelId, Guid applicationId, string recipientId, string text,
+            string operationKey, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Assert.Equal(expectedPlatform, platformId);
+            Assert.Equal(T00, channelId);
+            Assert.Equal(expectedApplication, applicationId);
+            Assert.Equal(OperatorLineId, recipientId);
+            Deliveries.Add((text, operationKey));
+            return Task.FromResult(true);
+        }
+    }
+
+    /// <summary>建立 SDK 讀回才會提供的已發布 CAS 與四欄鍵，經與共用 F9 測試相同的受限 setter 模擬資料。</summary>
+    private static EntityMetadata CreateApprovalMetadata()
+    {
+        var metadata = new EntityMetadata { LogicalName = "new_approval", OwnershipType = OwnershipTypes.UserOwned };
+        var key = new EntityKeyMetadata
+        {
+            LogicalName = "new_ak_approval_event",
+            KeyAttributes = ["new_tenantid", "new_type", "new_subjectentity", "new_subjectid"]
+        };
+        typeof(EntityKeyMetadata).GetProperty(nameof(EntityKeyMetadata.EntityKeyIndexStatus))!.SetValue(key, EntityKeyIndexStatus.Active);
+        typeof(EntityMetadata).GetProperty(nameof(EntityMetadata.IsOptimisticConcurrencyEnabled))!.SetValue(metadata, true);
+        typeof(EntityMetadata).GetProperty(nameof(EntityMetadata.Keys))!.SetValue(metadata, new[] { key });
+        return metadata;
+    }
+
+    /// <summary>每個 Host 各自只保留這次測試的有限事件集，模擬同 Channel 事件重送的入隊拒絕。</summary>
+    private static IWebhookEventDeduplicator CreateDeduplicator()
+    {
+        var deduplicator = new Mock<IWebhookEventDeduplicator>(MockBehavior.Strict);
+        var accepted = new ConcurrentDictionary<(string Channel, string EventId), byte>();
+        deduplicator.Setup(d => d.TryRegisterAsync(It.IsAny<WebhookEnvelope>(), It.IsAny<CancellationToken>()))
+            .Returns((WebhookEnvelope envelope, CancellationToken ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!accepted.TryAdd((envelope.ChannelId, envelope.WebhookEventId), 0))
+                    return ValueTask.FromResult<IWebhookEventRegistration?>(null);
+
+                var registration = new Mock<IWebhookEventRegistration>(MockBehavior.Strict);
+                registration.Setup(r => r.CommitAsync(It.IsAny<CancellationToken>())).Returns(ValueTask.CompletedTask);
+                registration.Setup(r => r.DisposeAsync()).Returns(ValueTask.CompletedTask);
+                return ValueTask.FromResult<IWebhookEventRegistration?>(registration.Object);
+            });
+        return deduplicator.Object;
     }
 
     /// <summary>送出單筆有 LINE HMAC 的合成 Webhook，等待原生 queue 處理完畢後才安排下一筆。</summary>
