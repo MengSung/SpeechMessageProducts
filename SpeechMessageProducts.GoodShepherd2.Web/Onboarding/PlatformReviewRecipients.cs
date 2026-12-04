@@ -80,7 +80,8 @@ internal sealed class PlatformReviewRecipients(Guid platformAccountId, string pl
 
     /// <summary>驗證整批名單。讀回租約於 F8 借用另一租約前歸還，取消時停止查核且不核發收件資格。</summary>
     internal async Task<bool> AreAuthorizedAsync(IReviewOperatorRoster roster,
-        Guid tenantId, string channelId, Guid applicationId, IReadOnlyList<string> recipients, CancellationToken ct)
+        Guid tenantId, string channelId, Guid applicationId, IReadOnlyList<string> recipients, CancellationToken ct,
+        bool operatorsOnly = false)
     {
         ct.ThrowIfCancellationRequested();
         if (!IsPlatformScope(tenantId, channelId, applicationId) || recipients.Count is < 1 or > MaxRecipients)
@@ -89,7 +90,7 @@ internal sealed class PlatformReviewRecipients(Guid platformAccountId, string pl
         foreach (string userId in recipients)
             if (!ValidUserId(userId) || !remaining.Add(userId)) return false;
 
-        var contactIds = ReadWithLease(service => ReadOperatorContacts(service, applicationId, remaining, ct), ct);
+        var contactIds = ReadWithLease(service => ReadOperatorContacts(service, applicationId, remaining, operatorsOnly, ct), ct);
         ct.ThrowIfCancellationRequested();
         if (contactIds is null) return false;
         foreach (Guid contactId in contactIds)
@@ -104,7 +105,7 @@ internal sealed class PlatformReviewRecipients(Guid platformAccountId, string pl
 
     /// <summary>借用一次 SDK 核對權威案件與完整名單，只回傳仍須由 F8 驗權的正式 Contact 主鍵。</summary>
     private HashSet<Guid>? ReadOperatorContacts(IOrganizationService service, Guid applicationId,
-        HashSet<string> remaining, CancellationToken ct)
+        HashSet<string> remaining, bool operatorsOnly, CancellationToken ct)
     {
         // 固定設定只識別平台帳戶。即使名單只有本案申請人，也須先確認帳戶仍可用於測試發送。
         if (!PlatformApprovalScopePolicy.IsActiveTestPlatform(service, platformAccountId, ct))
@@ -126,7 +127,8 @@ internal sealed class PlatformReviewRecipients(Guid platformAccountId, string pl
             application.GetAttributeValue<string>("new_applicantlineid") is not { } applicant || !ValidUserId(applicant))
             return null;
 
-        remaining.Remove(applicant);
+        // 初次審核卡要求所有收件人皆為營運者，即使該帳號同時是本案申請人。
+        if (!operatorsOnly) remaining.Remove(applicant);
         if (remaining.Count == 0) return [];
         var operatorQuery = PlatformContactsQuery(remaining.Count);
         operatorQuery.Criteria.AddCondition("new_lineid", ConditionOperator.In, remaining.Cast<object>().ToArray());

@@ -26,7 +26,7 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Health;
 /// <summary>一百筆真 queue 到真 F5 接點的共同生命週期；不呼叫任何外部服務。</summary>
 public sealed class HostObservationDrainTests
 {
-    /// <summary>真 F5 只在固定 T00、平台 account 與正式案件同時核對後寫入與傳送。</summary>
+    /// <summary>真 F5 核對固定 T00、平台及正式案件，初次審核卡連本案申請人也須通過 F8。</summary>
     [Theory]
     [InlineData("申請人", PushRejectedReason.None)]
     [InlineData("外教會", PushRejectedReason.ForeignScope)]
@@ -34,6 +34,7 @@ public sealed class HostObservationDrainTests
     [InlineData("缺案件", PushRejectedReason.ForeignScope)]
     [InlineData("錯案件", PushRejectedReason.ForeignRecipient)]
     [InlineData("非營運者", PushRejectedReason.ForeignRecipient)]
+    [InlineData("首張卡非營運申請人", PushRejectedReason.ForeignRecipient)]
     public async Task PlatformPush_RequiresAuthoritativeCaseAndCompleteRecipientScope(string scenario, PushRejectedReason expected)
     {
         await using var fixture = new PushObservationFixture();
@@ -56,27 +57,31 @@ public sealed class HostObservationDrainTests
             PlatformApplicationId = scenario == "缺案件" ? null : scenario == "錯案件" ? Guid.NewGuid() : fixture.Application
         };
         var recipient = PushObservationFixture.User(scenario == "非營運者" ? 2 : 1);
+        bool initialCard = scenario == "首張卡非營運申請人";
+        string operation = initialCard ? "onboarding-review:7" : "synthetic-platform-event";
         var result = await gateway.SendAsync(scope, [recipient], [new TextMessage("開通通知")],
-            MessageCategory.Transactional, "synthetic-platform-event", CancellationToken.None);
+            MessageCategory.Transactional, operation, CancellationToken.None);
 
         Assert.Equal(expected, result.RejectedReason);
         if (expected == PushRejectedReason.None)
         {
             var replay = await gateway.SendAsync(scope, [recipient], [new TextMessage("開通通知")],
-                MessageCategory.Transactional, "synthetic-platform-event", CancellationToken.None);
+                MessageCategory.Transactional, operation, CancellationToken.None);
             Assert.Equal(1, replay.AcceptedRecipientCount);
             Assert.Equal(Assert.Single(result.Batches).RecordId, Assert.Single(replay.Batches).RecordId);
         }
         Assert.Equal(expected == PushRejectedReason.None ? 1 : 0, fixture.Transport.Requests);
         Assert.Equal(expected == PushRejectedReason.None ? 1 : 0, result.AcceptedRecipientCount);
         if (expected is PushRejectedReason.None or PushRejectedReason.ForeignRecipient)
-            Assert.Equal($"platform:{scope.PlatformApplicationId:N}:synthetic-platform-event", Assert.Single(fixture.Correlations()));
+            Assert.Equal($"platform:{scope.PlatformApplicationId:N}:{operation}", Assert.Single(fixture.Correlations()));
         else
             Assert.Empty(fixture.Correlations());
         Assert.Equal(fixture.Transport.Requests, fixture.Transport.RequestDisposals);
         Assert.Equal(fixture.Transport.Requests, fixture.Transport.ResponseDisposals);
         Assert.Equal(fixture.LeaseAcquires, fixture.LeaseReleases);
         Assert.Equal(new HostingMeterSnapshot(0, 0, 0, 0), fixture.Meters.GetSnapshot());
+        if (initialCard)
+            roster.Verify(x => x.IsOperatorAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     /// <summary>正常、HTTP／SDK 故障、caller 取消都須消費一百事件；成功逐筆同編號，全部資源歸零且沒有假 accepted。</summary>

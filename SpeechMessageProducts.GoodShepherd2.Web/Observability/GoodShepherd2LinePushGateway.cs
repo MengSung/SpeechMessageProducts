@@ -13,6 +13,7 @@ using ToolUtilityNameSpace.Diagnostics;
 using ToolUtilityNameSpace.LineRecipients;
 using System.Runtime.ExceptionServices;
 using SpeechMessageProducts.GoodShepherd.Core.Onboarding;
+using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 using SpeechMessageProducts.GoodShepherd2.Web.Webhooks.SpeechMessageOa;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Observability;
@@ -56,7 +57,9 @@ internal sealed class GoodShepherd2LinePushGateway(Guid organizationId, IDataver
                 {
                     if (string.IsNullOrEmpty(correlationId))
                         throw new ArgumentException("A bounded server operation identity is required.", nameof(correlationId));
-                    var platform = new PlatformPushDependencies(organizationId, manager, platformAccountId, t00, roster, diagnostics);
+                    bool operatorsOnly = correlationId.StartsWith(InitialReviewNotification.OperationPrefix, StringComparison.Ordinal);
+                    var platform = new PlatformPushDependencies(organizationId, manager, platformAccountId, t00, roster, diagnostics,
+                        operatorsOnly);
                     var gateway = new LinePushGateway(GoodShepherd2Product.Name, platform, client, platform, platform,
                         (failure, name) => diagnostics.Report(failure, name, ct), new PushSafetyOptions());
                     // 平台案件是發送範圍的一部分。先保留原事件識別，再穩定綁定案件，避免跨案沿用舊接受紀錄。

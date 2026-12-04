@@ -22,7 +22,7 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Observability;
 /// <summary>單次平台推播借用的三個 F5 依賴。只有固定平台帳戶與 T00 可以送出。</summary>
 internal sealed class PlatformPushDependencies(Guid organizationId, IDataverseConnectionManager manager,
     Guid platformAccountId, SpeechMessageOaWebhookConfiguration? t00, IReviewOperatorRoster? roster,
-    ExceptionDiagnostics diagnostics) : IRecipientMembership, ILineCredentialExecutor, ISendRecordStore
+    ExceptionDiagnostics diagnostics, bool operatorsOnly) : IRecipientMembership, ILineCredentialExecutor, ISendRecordStore
 {
     private readonly PlatformReviewRecipients recipients = new(platformAccountId, t00?.ChannelId ?? "", manager, organizationId);
 
@@ -39,7 +39,7 @@ internal sealed class PlatformPushDependencies(Guid organizationId, IDataverseCo
     public Task<bool> AreAllMembersAsync(PushScope scope, IReadOnlyList<string> recipientUserIds,
         CancellationToken cancellationToken) =>
         Matches(scope) ? recipients.AreAuthorizedAsync(roster!, scope.TenantId, scope.ChannelKey,
-            scope.PlatformApplicationId!.Value, recipientUserIds, cancellationToken) : Task.FromResult(false);
+            scope.PlatformApplicationId!.Value, recipientUserIds, cancellationToken, operatorsOnly) : Task.FromResult(false);
 
     /// <summary>僅接受 Host 的固定 T00 憑證，沒有教會目錄的查詢或後備。</summary>
     public bool TryGetCredential(string channelKey, out LineChannelCredential? credential)

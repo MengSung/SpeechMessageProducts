@@ -7,7 +7,9 @@
  */
 using System;
 using System.Linq;
+using System.Reflection;
 using Line.Messaging;
+using LineMessagingProcessor.Core.Gateway;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
@@ -139,6 +141,76 @@ public sealed class ReviewFlexBuilderTests
         lease.Verify(value => value.Dispose(), Times.Once);
     }
 
+    /// <summary>首張卡沿同案同版事件送到權威營運名單。建卡後案件變動時攔截發送。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task InitialNotification_RechecksCaseBeforeSendingToOperators(bool sameSnapshot)
+    {
+        Guid platform = Guid.NewGuid();
+        const string channel = "1234";
+        const string operatorLineId = "U22222222222222222222222222222222";
+        var application = CreateApplication(ApplicationStatus.UnderReview, "v7");
+        var cases = new Mock<IReviewStore>(MockBehavior.Strict);
+        cases.SetupSequence(x => x.FindByIdAsync("GoodShepherd2", application.Id, CancellationToken.None))
+            .ReturnsAsync(application)
+            .ReturnsAsync(sameSnapshot ? application : CreateApplication(ApplicationStatus.UnderReview, "v8",
+                id: application.Id, correlationId: application.CorrelationId));
+        var approvals = new Mock<IApprovalService>(MockBehavior.Strict);
+        approvals.Setup(x => x.CreateAsync(It.Is<ApprovalRequest>(request => request.TenantId == platform &&
+                request.SubjectId == application.Id && request.Type == "tenantapplication_v7"), CancellationToken.None))
+            .Returns((ApprovalRequest request, CancellationToken _) => Task.FromResult(CreateApprovalCard(request)));
+        var gateway = new Mock<ILinePushGateway>(MockBehavior.Strict);
+        if (sameSnapshot)
+        {
+            gateway.Setup(x => x.SendAsync(
+                    It.Is<PushScope>(scope => scope.TenantId == platform && scope.ChannelKey == channel &&
+                        scope.PlatformApplicationId == application.Id),
+                    It.Is<IReadOnlyList<string>>(users => users.SequenceEqual(new[] { operatorLineId })),
+                    It.Is<IReadOnlyList<ISendMessage>>(messages => messages.Count == 1 && messages[0] is FlexMessage),
+                    MessageCategory.Transactional, "onboarding-review:7", CancellationToken.None))
+                .ReturnsAsync((LinePushGatewayResult)typeof(LinePushGatewayResult)
+                    .GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single()
+                    .Invoke([1, false, PushRejectedReason.None, Array.Empty<SendBatchSummary>()]));
+        }
+        using var signer = new VerificationPostbackSigner(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        var notify = new InitialReviewNotification(cases.Object, approvals.Object, signer, new PlatformApplicationPush(gateway.Object),
+            _ => Task.FromResult<IReadOnlyList<string>>([operatorLineId]), platform, channel);
+
+        Assert.Equal(sameSnapshot, await notify.SendAsync(application.Id, 7, RejectionReasons, TimeSpan.FromHours(48),
+            CancellationToken.None));
+
+        cases.VerifyAll();
+        approvals.VerifyAll();
+        gateway.VerifyAll();
+        gateway.VerifyNoOtherCalls();
+    }
+
+    /// <summary>名單為空時不建立 F9，以免無收件人的憑證先消耗案件版本的唯一鍵。</summary>
+    [Fact]
+    public async Task InitialNotification_EmptyRosterDoesNotCreateCard()
+    {
+        var application = CreateApplication(ApplicationStatus.Submitted, "v7");
+        var cases = new Mock<IReviewStore>(MockBehavior.Strict);
+        cases.Setup(x => x.FindByIdAsync("GoodShepherd2", application.Id, CancellationToken.None)).ReturnsAsync(application);
+        var approvals = new Mock<IApprovalService>(MockBehavior.Strict);
+        var gateway = new Mock<ILinePushGateway>(MockBehavior.Strict);
+        using var signer = new VerificationPostbackSigner(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        var notify = new InitialReviewNotification(cases.Object, approvals.Object, signer, new PlatformApplicationPush(gateway.Object),
+            _ => Task.FromResult<IReadOnlyList<string>>([]), Guid.NewGuid(), "1234");
+
+        Assert.False(await notify.SendAsync(application.Id, 7, RejectionReasons, TimeSpan.FromHours(48), CancellationToken.None));
+
+        cases.Verify(x => x.FindByIdAsync("GoodShepherd2", application.Id, CancellationToken.None), Times.Once);
+        approvals.VerifyNoOtherCalls();
+        gateway.VerifyNoOtherCalls();
+    }
+
+    /// <summary>只組一張由真模型渲染的測試卡。憑證為合成值，所有參照於本案結束後釋放。</summary>
+    private static ApprovalCard CreateApprovalCard(ApprovalRequest request) =>
+        (ApprovalCard)typeof(ApprovalCard).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single()
+            .Invoke([Guid.NewGuid(), new DateTimeOffset(2026, 12, 6, 0, 0, 0, TimeSpan.Zero), request, new string('1', 64)]);
+
     /// <summary>建立已發布 Active 事件鍵與資料列版本能力的合成 SDK 回應，測試不變更結構。</summary>
     private static EntityMetadata CreateApprovalCapability()
     {
@@ -235,10 +307,10 @@ public sealed class ReviewFlexBuilderTests
 
     /// <summary>建立包含足以偵測個資洩漏的合成申請，時間及識別僅屬此測試案例。</summary>
     private static TenantApplication CreateApplication(ApplicationStatus status, string? version,
-        string product = "GoodShepherd2")
+        string product = "GoodShepherd2", Guid? id = null, Guid? correlationId = null)
     {
         const string caseNumber = "GS-2026-0007";
-        return new TenantApplication(Guid.NewGuid(), product, Guid.NewGuid(), caseNumber,
+        return new TenantApplication(id ?? Guid.NewGuid(), product, correlationId ?? Guid.NewGuid(), caseNumber,
             "合成教會", "台北市合成地址", 120, "12345678", null, "合成聯絡人", "0900000000",
             "reviewer@example.invalid", "U11111111111111111111111111111111", status,
             new VerificationChecklist(), new ApplicationConsent("v1", new DateTime(2026, 12, 4, 2, 0, 0, DateTimeKind.Utc)),
