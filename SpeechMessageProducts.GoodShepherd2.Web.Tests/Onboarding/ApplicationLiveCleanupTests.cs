@@ -1,11 +1,12 @@
 /*
  * 檔案整體說明
  * 目的與定位：在離線測試中驗證 G1-1 實機驗收的組織及已發佈中繼資料前置條件、精確清理範圍與重複鍵故障復原。
- * 主要流程：SDK 替身回傳同關聯的不同資料列，核對查詢範圍、逐筆正式 ID 及版本條件刪除，最後確認歸零。
+ * 主要流程：以兩筆合成送件實際競爭替代鍵，驗證完整實機流程能排空操作、版本條件刪除及讀回歸零。另以 SDK 替身回傳重複關聯資料列，核對清理範圍、正式 ID 與版本。
  * 故障注入：錯誤組織不查中繼資料；缺同意時間、索引未 Active 或未啟用資料列版本條件時拒絕通過。混入另一申請人或缺資料列版本時，確認第一筆也尚未刪除。首筆刪除逾時或版本競爭均保留原例外，停止使用該 SDK。
- * 使用邊界與維護：所有列均為單案合成值，SDK 只由測試借用，沒有遠端連線、背景工作、
- * 資料層快取或長期資源。實機驗收由獨立的 LiveGS2 測試提供。
+ * 使用邊界與維護：所有列均為單案合成值。並行案例有單案期限，供兩筆送件與併行閘門使用，等待兩筆結束才清理。測試核對每筆租約均歸還，沒有遠端連線或跨案例資料。
+ * 實機驗收由獨立的 LiveGS2 測試提供。
  */
+using System.ServiceModel;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
@@ -13,6 +14,7 @@ using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Organization;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
+using ToolUtilityNameSpace.Dataverse;
 using Xunit;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Onboarding;
@@ -25,6 +27,95 @@ public sealed class ApplicationLiveCleanupTests
     private const string Registration = "GS2T-synthetic";
     private const string Alternative = "GS2X-synthetic";
     private static readonly Guid TestOrganizationId = new("ec4d281b-bbe7-f111-8cce-00155d007916");
+
+    /// <summary>
+    /// 執行實機案例的完整送件與清理流程。兩次預查均取得空快照後才繼續，強制競爭替代鍵。
+    /// 模擬提交後回覆遺失時保留原逾時，兩種路徑均須使用版本條件清理且歸還全部租約。
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RoundTrip_ConcurrentCreates_AlwaysDrainsAndCleansUp(bool loseCreateResponse)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var bothReadOpenGuard = new Barrier(2);
+        var gate = new object();
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        var timeout = new TimeoutException("Synthetic lost create response.");
+        Entity? stored = null;
+        int guardReads = 0, attempts = 0, deletes = 0, acquired = 0, released = 0, faulted = 0;
+        sdk.Setup(service => service.RetrieveMultiple(It.IsAny<QueryExpression>())).Returns((QueryExpression query) =>
+        {
+            Assert.Equal(EntityName, query.EntityName);
+            Assert.Contains(query.Criteria.Conditions, condition => condition.AttributeName == "new_product" &&
+                condition.Operator == ConditionOperator.Equal && condition.Values.SequenceEqual(["GoodShepherd2"]));
+            var filter = Assert.Single(query.Criteria.Conditions, condition => condition.AttributeName != "new_product");
+            Entity? snapshot;
+            lock (gate) snapshot = stored;
+            // 先擷取兩筆預查的結果，再放行兩個寫入者。重複鍵後的查詢不經此併行閘門。
+            if (filter.AttributeName == "new_openguard" && Interlocked.Increment(ref guardReads) <= 2)
+            {
+                Assert.Null(snapshot);
+                bothReadOpenGuard.SignalAndWait(deadline.Token);
+            }
+            Assert.True(filter.Operator is ConditionOperator.Equal or ConditionOperator.In);
+            return snapshot is not null && filter.Values.Contains(snapshot.GetAttributeValue<string>(filter.AttributeName))
+                ? new EntityCollection([snapshot]) : new EntityCollection();
+        });
+        sdk.Setup(service => service.Create(It.IsAny<Entity>())).Returns((Entity row) =>
+        {
+            lock (gate)
+            {
+                attempts++;
+                if (stored is not null)
+                {
+                    Assert.True(row["new_correlationid"].Equals(stored["new_correlationid"]) ||
+                        row["new_openguard"].Equals(stored["new_openguard"]));
+                    throw new FaultException<OrganizationServiceFault>(
+                        new OrganizationServiceFault { ErrorCode = unchecked((int)0x80060892) });
+                }
+                row.RowVersion = "42";
+                stored = row;
+                if (loseCreateResponse) throw timeout;
+                return row.Id;
+            }
+        });
+        sdk.Setup(service => service.Execute(It.IsAny<DeleteRequest>())).Returns((OrganizationRequest command) =>
+        {
+            var request = Assert.IsType<DeleteRequest>(command);
+            lock (gate)
+            {
+                Assert.NotNull(stored);
+                Assert.Equal(stored.Id, request.Target.Id);
+                Assert.Equal(stored.RowVersion, request.Target.RowVersion);
+                Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, request.ConcurrencyBehavior);
+                Assert.Equal(acquired, released + 1);
+                stored = null;
+                deletes++;
+            }
+            return new DeleteResponse();
+        });
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        manager.Setup(value => value.Acquire(It.IsAny<CancellationToken>())).Returns(() =>
+        {
+            Interlocked.Increment(ref acquired);
+            var lease = new Mock<IClientLease>(MockBehavior.Strict);
+            lease.SetupGet(value => value.Service).Returns(sdk.Object);
+            lease.Setup(value => value.MarkFaulted()).Callback(() => Interlocked.Increment(ref faulted));
+            lease.Setup(value => value.Dispose()).Callback(() => Interlocked.Increment(ref released));
+            return lease.Object;
+        });
+
+        var failure = await Record.ExceptionAsync(() => ApplicationD365LiveTests.RunRoundTripAsync(manager.Object, deadline.Token));
+
+        if (loseCreateResponse) Assert.Same(timeout, failure);
+        else Assert.Null(failure);
+        Assert.Equal(loseCreateResponse ? 2 : 4, attempts);
+        Assert.Equal(loseCreateResponse ? 1 : 0, faulted);
+        Assert.Equal(1, deletes);
+        Assert.Null(stored);
+        Assert.Equal(acquired, released);
+    }
 
     /// <summary>組織 ID 不符時只允許核身呼叫，禁止讀取中繼資料或進入送件驗證。</summary>
     [Fact]
@@ -183,7 +274,7 @@ public sealed class ApplicationLiveCleanupTests
         Entity first = Candidate(correlation, Applicant, Registration);
         Entity second = Candidate(other, Applicant, Registration);
         Exception failure = timeout ? new TimeoutException("Synthetic delete timeout.") :
-            new System.ServiceModel.FaultException<OrganizationServiceFault>(
+            new FaultException<OrganizationServiceFault>(
                 new OrganizationServiceFault { ErrorCode = unchecked((int)0x80060882) });
         var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
         sdk.Setup(service => service.RetrieveMultiple(It.Is<QueryExpression>(q => MatchesScope(q, correlation, other))))

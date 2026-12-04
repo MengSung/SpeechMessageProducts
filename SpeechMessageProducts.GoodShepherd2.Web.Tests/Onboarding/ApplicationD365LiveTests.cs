@@ -127,7 +127,7 @@ public sealed class ApplicationD365LiveTests(ITestOutputHelper output)
     }
 
     /// <summary>兩筆合成申請並行走 Core。讀回確認單筆後，再直接挑戰兩個鍵以免 Core 預查掩蓋索引缺陷。</summary>
-    private static async Task RunRoundTripAsync(IDataverseConnectionManager manager, CancellationToken ct)
+    internal static async Task RunRoundTripAsync(IDataverseConnectionManager manager, CancellationToken ct)
     {
         string tag = Guid.NewGuid().ToString("N");
         string registration = "GS2T-" + tag;
