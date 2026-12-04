@@ -28,7 +28,98 @@
         "filter": [],
         "order": [],
         "isDefault": false
+      },
+      {
+        "entity": "new_tenantapplication",
+        "name": "待審核開通申請",
+        "columns": ["new_name", "new_orgname", "new_taxid", "new_contactname", "new_appstatus", "createdon"],
+        "filter": [],
+        "conditions": [{ "attribute": "new_appstatus", "operator": "in", "values": ["100000001", "100000002"] }],
+        "order": ["createdon"],
+        "isDefault": false
+      },
+      {
+        "entity": "new_memberinvite",
+        "name": "有效邀請（依教會）",
+        "columns": ["new_tenantid", "new_purpose", "new_contactid", "new_expireson", "new_issuedbycontactid"],
+        "filter": [],
+        "conditions": [
+          { "attribute": "new_usedon", "operator": "null", "values": [] },
+          { "attribute": "new_revokedon", "operator": "null", "values": [] },
+          { "attribute": "new_expireson", "operator": "next-x-years", "values": ["100"] }
+        ],
+        "order": ["new_expireson"],
+        "isDefault": false
+      },
+      {
+        "entity": "new_menuset",
+        "name": "換版中或失敗的宮格",
+        "columns": ["new_tenantid", "new_channelid", "new_menurole", "new_templateversion", "new_menustate", "new_lasterror"],
+        "filter": [],
+        "conditions": [{ "attribute": "new_menustate", "operator": "in", "values": ["100000000", "100000002", "100000003", "100000005"] }],
+        "order": [],
+        "isDefault": false
+      },
+      {
+        "entity": "new_importjob",
+        "name": "近期匯入批次",
+        "columns": ["new_tenantid", "new_importtype", "new_rowcount", "new_errorcount", "new_jobstatus", "new_completedon"],
+        "filter": [],
+        "conditions": [{ "attribute": "createdon", "operator": "last-x-days", "values": ["30"] }],
+        "order": ["createdon"],
+        "isDefault": false
+      },
+      {
+        "entity": "new_tenantsetting",
+        "name": "教會設定（依教會）",
+        "columns": ["new_tenantid", "new_settingkey", "new_value", "new_settingversion"],
+        "filter": ["new_tenantid"],
+        "order": ["new_settingkey"],
+        "isDefault": false
       }
+    ],
+    "goodshepherd": [
+      {
+        "entity": "new_pastoralnode",
+        "name": "牧養架構",
+        "columns": ["new_tenantid", "new_name", "new_code", "new_parentnodeid", "new_level", "new_leadercontactid", "new_sortorder", "new_isactive"],
+        "filter": [],
+        "conditions": [{ "attribute": "new_isactive", "operator": "eq", "values": ["100000001"] }],
+        "order": ["new_level", "new_sortorder"],
+        "isDefault": false
+      },
+      {
+        "entity": "new_memberdraft",
+        "name": "審核中的註冊草稿",
+        "columns": ["new_tenantid", "new_name", "new_draftstatus", "new_expireson"],
+        "filter": [],
+        "conditions": [{ "attribute": "new_draftstatus", "operator": "eq", "values": ["100000001"] }],
+        "order": ["new_expireson"],
+        "isDefault": false
+      },
+      {
+        "entity": "new_bulletin",
+        "name": "已發布佈告",
+        "columns": ["new_tenantid", "new_name", "new_audience", "new_publishon", "new_expireson", "new_code"],
+        "filter": [],
+        "conditions": [{ "attribute": "new_bulletinstatus", "operator": "eq", "values": ["100000001"] }],
+        "order": ["new_publishon"],
+        "isDefault": false
+      }
+    ]
+  },
+  "forms": {
+    "platform": [
+      { "entity": "new_tenantapplication", "name": "開通申請主表單", "tabs": [{ "name": "application", "label": "申請資料", "sections": [{ "name": "identity", "label": "申請與教會", "columns": 2, "attributes": ["new_name", "new_product", "new_orgname", "new_taxid", "new_registrationno"] }, { "name": "contact", "label": "聯絡資料", "columns": 2, "attributes": ["new_contactname", "new_contactphone", "new_contactemail", "new_orgaddress", "new_estimatedmembercount", "new_applicantlineid"] }, { "name": "review", "label": "核驗與處理", "columns": 2, "attributes": ["new_appstatus", "new_verifychecklist", "new_verifiedby", "new_rejectreason", "new_consentversion", "new_tenantid", "new_openguard", "new_correlationid"] }] }] },
+      { "entity": "new_memberinvite", "name": "成員邀請主表單", "tabs": [{ "name": "invite", "label": "邀請資料", "sections": [{ "name": "identity", "label": "邀請與教會", "columns": 2, "attributes": ["new_name", "new_tenantid", "new_contactid", "new_purpose", "new_codehash"] }, { "name": "lifecycle", "label": "有效期間與使用", "columns": 2, "attributes": ["new_expireson", "new_usedon", "new_usedbycontactid", "new_revokedon", "new_issuedbycontactid", "new_failedattempts"] }] }] },
+      { "entity": "new_menuset", "name": "宮格組主表單", "tabs": [{ "name": "menu", "label": "宮格資料", "sections": [{ "name": "identity", "label": "教會與宮格", "columns": 2, "attributes": ["new_name", "new_tenantid", "new_channelid", "new_menurole", "new_templateversion"] }, { "name": "state", "label": "部署狀態", "columns": 2, "attributes": ["new_richmenuid", "new_aliasid", "new_imagehash", "new_menustate", "new_lasterror"] }] }] },
+      { "entity": "new_importjob", "name": "匯入批次主表單", "tabs": [{ "name": "import", "label": "匯入批次", "sections": [{ "name": "request", "label": "批次摘要", "columns": 2, "attributes": ["new_name", "new_tenantid", "new_importtype", "new_filehash", "new_rowcount", "new_errorcount", "new_jobstatus", "new_summary", "new_requestedbycontactid", "new_completedon"] }] }] },
+      { "entity": "new_tenantsetting", "name": "教會設定主表單", "tabs": [{ "name": "settings", "label": "設定資料", "sections": [{ "name": "value", "label": "設定內容", "columns": 2, "attributes": ["new_name", "new_tenantid", "new_settingkey", "new_value", "new_settingversion"] }] }] }
+    ],
+    "goodshepherd": [
+      { "entity": "new_pastoralnode", "name": "牧養節點主表單", "tabs": [{ "name": "node", "label": "牧養節點", "sections": [{ "name": "identity", "label": "節點資料", "columns": 2, "attributes": ["new_name", "new_tenantid", "new_code", "new_parentnodeid", "new_level", "new_leadercontactid", "new_sortorder", "new_isactive"] }] }] },
+      { "entity": "new_memberdraft", "name": "註冊草稿主表單", "tabs": [{ "name": "draft", "label": "註冊草稿", "sections": [{ "name": "identity", "label": "草稿資料", "columns": 2, "attributes": ["new_name", "new_tenantid", "new_lineuserid", "new_payload", "new_draftstatus", "new_expireson", "new_contactid", "new_approvalid", "new_inviteid"] }] }] },
+      { "entity": "new_bulletin", "name": "佈告主表單", "tabs": [{ "name": "bulletin", "label": "佈告資料", "sections": [{ "name": "content", "label": "內容與對象", "columns": 2, "attributes": ["new_name", "new_tenantid", "new_body", "new_audience", "new_audiencelistid", "new_publishon", "new_expireson", "new_bulletinstatus", "new_code"] }] }] }
     ]
   }
 }

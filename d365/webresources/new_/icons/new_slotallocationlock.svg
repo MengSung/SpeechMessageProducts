@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="名額配發鎖">
+  <g fill="none" stroke="#2F5F4F" stroke-linecap="round" stroke-linejoin="round" stroke-width="2">
+    <path d="M3.5 4.5a6.4 6.4 0 0 1 9 0M5.5 7a3.5 3.5 0 0 1 5 0"/>
+    <circle cx="8" cy="9" r="1.6" fill="#2F5F4F" stroke="none"/>
+    <path d="M8 11v4M4.5 15h7"/>
+    <path d="M15.5 17v-3.5a5.5 5.5 0 0 1 11 0V17"/>
+    <rect x="12.5" y="17" width="17" height="12" rx="2"/>
+    <path d="M21 21.5v4"/>
+  </g>
+</svg>

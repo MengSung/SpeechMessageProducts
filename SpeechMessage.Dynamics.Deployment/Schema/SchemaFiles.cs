@@ -11,12 +11,14 @@
  * 共用的 Read<T> 開啟檔案後再次核對大小，解析深度最多 32，拒絕未知及重複 JSON 屬性。
  * Validate 逐一確認固定 solution／publisher／new 前綴、ActivePhase範圍、精確既有實體白名單、欄位身份與唯一性、
  * 進入既有實體白名單輔助函式前先確認Fields／Keys不為null；null集合與其他結構錯誤一律轉成受控資料錯誤，
- * 型別／長度／phase、lookup 目標與明列Merge、選項數值與索引欄位；主要名稱與索引欄仍要求phase 1，P1時間點必須為UserLocal／DateAndTime。
+ * 型別／長度／phase 1至10、lookup 目標與明列Merge、選項數值與索引欄位；主要名稱及key欄位必須在active phase內，不能引用未啟用欄。
  * 分層讀取先驗每檔的結構，lookup 目標與主名稱欄位存在性留到完整組合後驗證，允許同層檔案延伸新表；
  * 跨層僅精確允許 goodshepherd20 的 goodshepherd 層延伸 account 四個核定生命週期欄位；
  * 此特例不能加入未知欄位、重複平台欄位、鍵或變更實體 metadata，其餘跨層重複實體仍拒絕。
  * 單檔 Load／Hash 與合併完成後的 Validate 仍拒絕任何未宣告目標，未驗證的局部層不會公開回傳。
- * 層級檢視只合併一次，實體／檢視名稱不得重複；所有條件欄位也須存在於清單。
+ * 層級檢視只合併一次，實體／檢視名稱不得重複；舊式not-null欄位與具型別條件欄位都須存在於清單，
+ * choice/in值須來自選項定義，相對日期運算子與跨度有固定白名單及範圍。
+ * 表單 manifest 僅由 layers.json 的已選 layer 載入一次，完整組合後限定新實體與其 phase 內欄位；空forms不輸出，維持既有canonical hash。
  * 非教會產品即使誤載了平台內的教會實體仍會拒絕，隔離不只依賴設定檔目前剛好正確。
  * Hash 與 HashValue 對已辨識的純結構計算 SHA-256；它們用於完整性與漂移檢查，不代表使用者授權。
  * WriteNew 與 WritePlanMarkdown 共用 WriteContent，以 UTF-8 無 BOM、CRLF 輸出，最多 100 MiB。
@@ -43,6 +45,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using System.Text.RegularExpressions;
+using SpeechMessage.Dynamics.Deployment.Ui;
 using SpeechMessage.Localization;
 
 namespace SpeechMessage.Dynamics.Deployment.Schema;
@@ -60,17 +63,23 @@ internal static class SchemaFiles
         TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { PreserveLegacyDefinitionShape } }
     };
     /// <summary>
-    /// 舊結構沒有 views 欄位；僅在空集合時省略，以保留 FS 前 canonical hash。
-    /// 非空檢視完整參與雜湊，讀取仍使用原嚴格未知欄位及重複屬性檢查，不省略任何有效候選。
+    /// 舊結構沒有 views 或 forms 欄位；僅在空集合時省略，以保留既有 canonical hash。
+    /// 非空檢視與表單 manifest 完整參與雜湊，讀取仍使用原嚴格未知欄位及重複屬性檢查，不省略任何有效候選。
     /// </summary>
     private static void PreserveLegacyDefinitionShape(JsonTypeInfo info)
     {
         if (info.Type == typeof(SchemaDefinition))
+        {
             info.Properties.Single(property => property.Name == "views").ShouldSerialize =
                 static (_, value) => value is IReadOnlyList<SchemaView> { Count: > 0 };
+            info.Properties.Single(property => property.Name == "forms").ShouldSerialize =
+                static (_, value) => value is IReadOnlyList<FormManifest> { Count: > 0 };
+        }
     }
     /// <summary>固定資料庫名稱文法附逾時，不保存任何來源文字或caller狀態。</summary>
     private static readonly Regex Name = new("^new_[a-z][a-z0-9_]{0,79}$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    /// <summary>僅公開Dataverse固定稽核日期欄位供view排序與相對日期篩選，不接受任意系統欄位。</summary>
+    private static readonly HashSet<string> ViewSystemDateFields = new(StringComparer.Ordinal) { "createdon", "modifiedon" };
     /// <summary>固定生成資源的不可變系統表，無scope、request或教會覆寫，可安全共用且沒有背景資源。</summary>
     private static readonly SystemTextTable Texts = new();
 
@@ -98,7 +107,7 @@ internal static class SchemaFiles
     /// <summary>
     /// 依 organization 的分層清單載入並合併 schema。資料夾層可在同一 layer 分檔延伸實體，
     /// 不同 layer 重複實體、同名欄位或未列組織一律拒絕；所有檔案先讀成 operation-local
-    /// 候選，完成衝突與 ownership／view 驗證後才回傳完整定義。
+    /// 候選，完成衝突與 ownership／view／form 驗證後才回傳完整定義。
     /// </summary>
     internal static SchemaDefinition LoadForOrganization(string repositoryRoot, string organization)
     {
@@ -138,6 +147,8 @@ internal static class SchemaFiles
         var entityLayers = new Dictionary<string, string>(StringComparer.Ordinal);
         var views = new List<SchemaView>();
         var viewLayers = new HashSet<string>(StringComparer.Ordinal);
+        var forms = new List<FormManifest>();
+        var formLayers = new HashSet<string>(StringComparer.Ordinal);
         foreach (var item in definitions)
         {
             var definition = item.Definition;
@@ -145,6 +156,8 @@ internal static class SchemaFiles
                 definition.Solution != first.Solution || definition.Publisher != first.Publisher ||
                 definition.Prefix != first.Prefix)
                 throw new InvalidDataException("Schema layers have incompatible identities.");
+            if (definition.Forms is null || definition.Forms.Count != 0)
+                throw new InvalidDataException("Form manifests must be declared in the organization layer manifest.");
 
             foreach (var entity in definition.Entities)
             {
@@ -168,12 +181,15 @@ internal static class SchemaFiles
 
             if (viewLayers.Add(item.Layer) && layerManifest.Views.TryGetValue(item.Layer, out var layerViews))
                 views.AddRange(layerViews);
+            if (formLayers.Add(item.Layer) && layerManifest.Forms.TryGetValue(item.Layer, out var layerForms))
+                forms.AddRange(layerForms);
         }
 
         var merged = first with
         {
             Entities = Array.AsReadOnly(entities.ToArray()),
-            Views = Array.AsReadOnly(views.ToArray())
+            Views = Array.AsReadOnly(views.ToArray()),
+            Forms = Array.AsReadOnly(forms.ToArray())
         };
         Validate(merged);
         ValidateLayeredContract(merged, organization);
@@ -317,7 +333,7 @@ internal static class SchemaFiles
     private static void Validate(SchemaDefinition definition, bool allowEmptyEntities, bool validateLookupTargets)
     {
         ArgumentNullException.ThrowIfNull(definition);
-        if (definition.SchemaVersion != 1 || definition.ActivePhase is < 1 or > 8 || definition.Solution != "SpeechMessageCore"
+        if (definition.SchemaVersion != 1 || definition.ActivePhase is < 1 or > SchemaDefinition.MaximumPhase || definition.Solution != "SpeechMessageCore"
             || definition.Publisher != "SpeechMessagePublisher" || definition.Prefix != "new"
             || definition.Entities is null || definition.Entities.Count > 32 ||
             !allowEmptyEntities && definition.Entities.Count < 1)
@@ -334,12 +350,13 @@ internal static class SchemaFiles
             foreach (var field in entity.Fields)
             {
                 if (field is null || !ValidName(field.LogicalName) || !fields.Add(field.LogicalName)
-                    || !ValidLabel(field.DisplayName) || field.Phase is < 1 or > 8 || field.Options is null)
+                    || !ValidLabel(field.DisplayName) || field.Phase is < 1 or > SchemaDefinition.MaximumPhase || field.Options is null)
                     throw new InvalidDataException("Invalid or duplicate schema field.");
                 ValidateField(field);
             }
             if (entity.IsNew && (!ValidName(entity.PrimaryName)
-                || !allowEmptyEntities && !entity.Fields.Any(field => field.LogicalName == entity.PrimaryName && field.Type == "string" && field.Phase == 1)))
+                || !allowEmptyEntities && !entity.Fields.Any(field => field.LogicalName == entity.PrimaryName
+                    && field.Type == "string" && field.Phase <= definition.ActivePhase)))
                 throw new InvalidDataException("New entity requires its declared primary name field.");
             var keys = new HashSet<string>(StringComparer.Ordinal);
             foreach (var key in entity.Keys)
@@ -347,7 +364,8 @@ internal static class SchemaFiles
                 if (key is null || !ValidName(key.LogicalName) || !keys.Add(key.LogicalName)
                     || key.Attributes is null || key.Attributes.Count is < 1 or > 5
                     || key.Attributes.Distinct(StringComparer.Ordinal).Count() != key.Attributes.Count
-                    || key.Attributes.Any(attribute => !entity.Fields.Any(field => field.LogicalName == attribute && field.Phase == 1)))
+                    || key.Attributes.Any(attribute => !entity.Fields.Any(field => field.LogicalName == attribute
+                        && field.Phase <= definition.ActivePhase)))
                     throw new InvalidDataException("Invalid or duplicate schema key.");
             }
         }
@@ -356,6 +374,7 @@ internal static class SchemaFiles
             foreach (var field in definition.Entities.SelectMany(entity => entity.Fields).Where(field => field.Type == "lookup"))
                 if (!entities.Contains(field.Target)) throw new InvalidDataException("Unknown schema lookup target.");
         }
+        ValidateForms(definition);
     }
 
     /// <summary>分層組合只允許同一 folder 檔案延伸欄位／鍵，metadata 身份不因最後一檔覆蓋。</summary>
@@ -380,19 +399,23 @@ internal static class SchemaFiles
     }
 
     /// <summary>
-    /// F3 唯一核定的跨層延伸：好牧人 account 生命週期屬產品層，租戶基本資料屬平台層。
-    /// 只接受四個固定欄位及型別／選項，完整合併仍驗 metadata 一致與欄位唯一；未知產品擴充不能沿此特例穿越。
+    /// 核定的跨層延伸：好牧人 account 生命週期及方案代碼屬產品層，租戶基本資料與申請追溯欄位屬平台層。
+    /// 只接受四個固定生命週期欄及一個phase 9方案代碼欄，完整合併仍驗metadata一致與欄位唯一。
     /// </summary>
     private static bool IsApprovedLifecycleExtension(string organization, string firstLayer, string secondLayer, SchemaEntity entity)
     {
         if (organization != "goodshepherd20" || firstLayer != "platform" || secondLayer != "goodshepherd"
-            || entity.LogicalName != "account" || entity.IsNew || entity.Fields.Count != 4 || entity.Keys.Count != 0)
+            || entity.LogicalName != "account" || entity.IsNew || entity.Fields.Count != 5 || entity.Keys.Count != 0)
             return false;
-        return entity.Fields.All(field => field.Phase == 1 && !field.Required && !field.Secured &&
-            (field.LogicalName == "new_lifecyclestatus"
-                ? field.Type == "choice" && field.Options.Select(option => option.Value).SequenceEqual(Enumerable.Range(100000000, 7))
-                : field.LogicalName is "new_trialenddate" or "new_reserveuntil" or "new_periodend"
-                    && field.Type == "datetime" && field.Behavior == "UserLocal" && field.Format == "DateAndTime"));
+        var fields = entity.Fields.ToDictionary(field => field.LogicalName, StringComparer.Ordinal);
+        return fields.TryGetValue("new_plancode", out var planCode) && planCode.Type == "string"
+            && planCode.MaxLength == 32 && planCode.Phase == 9 && !planCode.Required && !planCode.Secured
+            && fields.Where(pair => pair.Key != "new_plancode").All(pair => pair.Value.Phase == 1
+                && !pair.Value.Required && !pair.Value.Secured &&
+                (pair.Key == "new_lifecyclestatus"
+                    ? pair.Value.Type == "choice" && pair.Value.Options.Select(option => option.Value).SequenceEqual(Enumerable.Range(100000000, 7))
+                    : pair.Key is "new_trialenddate" or "new_reserveuntil" or "new_periodend"
+                        && pair.Value.Type == "datetime" && pair.Value.Behavior == "UserLocal" && pair.Value.Format == "DateAndTime"));
     }
 
     /// <summary>分層專用 ownership 與檢視契約；legacy goodshepherdback 保留舊 nullable ownership 以維持回歸 hash。</summary>
@@ -415,7 +438,57 @@ internal static class SchemaFiles
         ValidateViews(definition);
     }
 
-    /// <summary>檢查 view 的實體／欄位白名單與每個實體唯一預設公用檢視。</summary>
+    /// <summary>
+    /// 表單只允許同一完整組織 schema 中的新實體及作用階段內欄位，tab／section／欄位順序全由清單明確給定。
+    /// 清單是純值白名單；未知實體、既有實體、重複表單身份、無效版面、重複欄位或缺主要名稱欄都在接觸 SDK 前拒絕。
+    /// </summary>
+    private static void ValidateForms(SchemaDefinition definition)
+    {
+        if (definition.Forms is null || definition.Forms.Count > 32)
+            throw new InvalidDataException("Schema form manifest collection is invalid.");
+
+        var entities = definition.Entities.ToDictionary(entity => entity.LogicalName, StringComparer.Ordinal);
+        var identities = new HashSet<(string Entity, string Name)>();
+        foreach (var form in definition.Forms)
+        {
+            if (form is null || !ValidName(form.Entity) || !ValidViewText(form.Name, 100)
+                || form.Tabs is null || form.Tabs.Count is < 1 or > 8
+                || !identities.Add((form.Entity, form.Name)))
+                throw new InvalidDataException("Schema form manifest is invalid or duplicated.");
+            if (!entities.TryGetValue(form.Entity, out var entity) || !entity.IsNew)
+                throw new InvalidDataException("Schema form target must be a declared new entity.");
+
+            var attributes = new HashSet<string>(StringComparer.Ordinal);
+            var tabs = new HashSet<string>(StringComparer.Ordinal);
+            var attributeCount = 0;
+            foreach (var tab in form.Tabs)
+            {
+                if (tab is null || !ValidFormElementName(tab.Name) || !ValidViewText(tab.Label, 100)
+                    || tab.Sections is null || tab.Sections.Count is < 1 or > 8 || !tabs.Add(tab.Name))
+                    throw new InvalidDataException("Schema form tab is invalid or duplicated.");
+                var sections = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var section in tab.Sections)
+                {
+                    if (section is null || !ValidFormElementName(section.Name) || !ValidViewText(section.Label, 100)
+                        || section.Columns is < 1 or > 4 || section.Attributes is null
+                        || section.Attributes.Count is < 1 or > 64 || !sections.Add(section.Name))
+                        throw new InvalidDataException("Schema form section is invalid or duplicated.");
+                    foreach (var attribute in section.Attributes)
+                    {
+                        attributeCount++;
+                        if (attributeCount > 128 || !ValidName(attribute) || !attributes.Add(attribute)
+                            || !entity.Fields.Any(field => field.LogicalName == attribute && field.Phase <= definition.ActivePhase))
+                            throw new InvalidDataException("Schema form contains an unknown, inactive or duplicated attribute.");
+                    }
+                }
+            }
+
+            if (!attributes.Contains(entity.PrimaryName))
+                throw new InvalidDataException("Schema form must include the new entity primary name.");
+        }
+    }
+
+    /// <summary>檢查 view 的實體／欄位白名單、typed condition與每個實體唯一預設公用檢視。</summary>
     private static void ValidateViews(SchemaDefinition definition)
     {
         var entities = definition.Entities.ToDictionary(entity => entity.LogicalName, StringComparer.Ordinal);
@@ -432,29 +505,116 @@ internal static class SchemaFiles
             if (!entities.TryGetValue(view.Entity, out var entity))
                 throw new InvalidDataException("Schema view references an unknown entity.");
             var fields = entity.Fields.Select(field => field.LogicalName).ToHashSet(StringComparer.Ordinal);
-            if (view.Columns.Any(column => !ValidName(column) || !fields.Contains(column)) ||
+            if (view.Columns.Any(column => !(ValidName(column) && fields.Contains(column) || ViewSystemDateFields.Contains(column))) ||
                 view.Columns.Distinct(StringComparer.Ordinal).Count() != view.Columns.Count ||
-                view.Order.Any(column => !ValidName(column) || !fields.Contains(column)) ||
+                view.Order.Any(column => !(ValidName(column) && fields.Contains(column) || ViewSystemDateFields.Contains(column))) ||
                 view.Order.Distinct(StringComparer.Ordinal).Count() != view.Order.Count ||
-                view.Filter.Any(condition => !ValidName(condition) || !fields.Contains(condition)))
+                view.Filter.Any(condition => !(ValidName(condition) && fields.Contains(condition) || ViewSystemDateFields.Contains(condition))))
                 throw new InvalidDataException("Schema view contains an unknown or unsafe attribute.");
+            ValidateViewConditions(view, entity, definition.ActivePhase);
             if (view.IsDefault && !defaults.Add(view.Entity))
                 throw new InvalidDataException("An entity has more than one default public view.");
         }
+    }
+
+    /// <summary>完整驗證具型別view條件，拒絕不支援運算子、無效選項、未啟用欄位及超出期限的相對日期。</summary>
+    private static void ValidateViewConditions(SchemaView view, SchemaEntity entity, int activePhase)
+    {
+        if (view.Conditions is null) return;
+        if (view.Conditions.Count > 32) throw new InvalidDataException("Schema view condition collection exceeds its budget.");
+
+        foreach (var condition in view.Conditions)
+        {
+            if (condition is null || !(ValidName(condition.Attribute) || ViewSystemDateFields.Contains(condition.Attribute)) || condition.Values is null
+                || condition.Values.Count > 64 || condition.Values.Any(value =>
+                    string.IsNullOrWhiteSpace(value) || value.Length > 128 || value.Any(char.IsControl)))
+                throw new InvalidDataException("Schema view condition is invalid.");
+
+            if (ViewSystemDateFields.Contains(condition.Attribute))
+            {
+                ValidateSystemDateCondition(condition);
+                continue;
+            }
+
+            var field = entity.Fields.SingleOrDefault(candidate => candidate.LogicalName == condition.Attribute);
+            if (field is null || field.Phase > activePhase)
+                throw new InvalidDataException("Schema view condition references an unknown or inactive field.");
+
+            switch (condition.Operator)
+            {
+                case "null":
+                case "not-null":
+                    if (condition.Values.Count != 0)
+                        throw new InvalidDataException("Null view condition must not contain values.");
+                    break;
+                case "eq":
+                case "ne":
+                    if (condition.Values.Count != 1 || field.Type is not ("choice" or "integer"))
+                        throw new InvalidDataException("Equality view condition requires one numeric choice or integer value.");
+                    ValidateNumericConditionValue(field, condition.Values[0]);
+                    break;
+                case "in":
+                    if (condition.Values.Count is < 1 or > 64 || field.Type != "choice"
+                        || condition.Values.Distinct(StringComparer.Ordinal).Count() != condition.Values.Count)
+                        throw new InvalidDataException("In view condition requires distinct choice values.");
+                    foreach (var value in condition.Values) ValidateNumericConditionValue(field, value);
+                    break;
+                case "last-x-days":
+                case "next-x-days":
+                case "olderthan-x-days":
+                case "next-x-years":
+                    if (condition.Values.Count != 1 || field.Type != "datetime"
+                        || !int.TryParse(condition.Values[0], System.Globalization.NumberStyles.None,
+                            System.Globalization.CultureInfo.InvariantCulture, out var span) || span is < 1 or > 36500)
+                        throw new InvalidDataException("Relative date view condition is outside its supported range.");
+                    break;
+                default:
+                    throw new InvalidDataException("Schema view condition operator is not supported.");
+            }
+        }
+    }
+
+    /// <summary>系統稽核日期僅供null性與固定相對日期運算子，不接受值比較或任意FetchXML欄位。</summary>
+    private static void ValidateSystemDateCondition(SchemaViewCondition condition)
+    {
+        if (condition.Operator is "null" or "not-null")
+        {
+            if (condition.Values.Count == 0) return;
+            throw new InvalidDataException("Null system date view condition must not contain values.");
+        }
+        if (condition.Operator is not ("last-x-days" or "next-x-days" or "olderthan-x-days" or "next-x-years")
+            || condition.Values.Count != 1
+            || !int.TryParse(condition.Values[0], System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out var span) || span is < 1 or > 36500)
+            throw new InvalidDataException("System date view condition is outside its supported range.");
+    }
+
+    /// <summary>數值條件只接受已宣告的choice option或invariant-culture整數，避免任意文字進入FetchXML。</summary>
+    private static void ValidateNumericConditionValue(SchemaField field, string value)
+    {
+        if (!int.TryParse(value, System.Globalization.NumberStyles.AllowLeadingSign,
+                System.Globalization.CultureInfo.InvariantCulture, out var number)
+            || field.Type == "choice" && !field.Options.Any(option => option.Value == number))
+            throw new InvalidDataException("Schema view condition value does not match the field definition.");
     }
 
     /// <summary>公開檢視名稱與固定條件只允許可見字元，避免未驗證本文進入 FetchXml。</summary>
     private static bool ValidViewText(string? value, int maximum) =>
         !string.IsNullOrWhiteSpace(value) && value.Length <= maximum && !value.Any(char.IsControl);
 
-    /// <summary>讀取 layers.json 的嚴格純值描述，不忽略未知欄位或重複 JSON 屬性。</summary>
+    /// <summary>版面節點名稱是純 ASCII 小寫識別字，不接受空白、路徑或控制字元。</summary>
+    private static bool ValidFormElementName(string? value) =>
+        value is { Length: >= 1 and <= 64 } && value[0] is >= 'a' and <= 'z'
+        && value.All(character => character is >= 'a' and <= 'z' or >= '0' and <= '9' or '_');
+
+    /// <summary>讀取 layers.json 的嚴格純值描述，不忽略未知欄位或重複 JSON 屬性；views 與 forms 都只綁至明列 layer。</summary>
     private static LayerManifest ReadLayerManifest(string path)
     {
         using var document = ReadDocument(path, 1_048_576);
         var root = document.RootElement;
         RejectDuplicateProperties(root);
         if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject()
-                .Any(property => property.Name is not ("schemaVersion" or "organizations" or "views")))
+                .Any(property => property.Name is not ("schemaVersion" or "organizations" or "views" or "forms")))
             throw new InvalidDataException("Schema layer manifest is invalid.");
         if (!root.TryGetProperty("schemaVersion", out var version) || version.GetInt32() != 1 ||
             !root.TryGetProperty("organizations", out var organizations) ||
@@ -486,7 +646,20 @@ internal static class SchemaFiles
                 views.Add(item.Name, Array.AsReadOnly(parsed));
             }
         }
-        return new LayerManifest(result, views);
+
+        var forms = new Dictionary<string, IReadOnlyList<FormManifest>>(StringComparer.Ordinal);
+        if (root.TryGetProperty("forms", out var rawForms))
+        {
+            if (rawForms.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Schema forms are invalid.");
+            foreach (var item in rawForms.EnumerateObject())
+            {
+                if (!IsLayerName(item.Name) || item.Value.ValueKind != JsonValueKind.Array)
+                    throw new InvalidDataException("Schema form layer is invalid.");
+                var parsed = item.Value.Deserialize<FormManifest[]>(Json) ?? throw new InvalidDataException("Schema forms are invalid.");
+                forms.Add(item.Name, Array.AsReadOnly(parsed));
+            }
+        }
+        return new LayerManifest(result, views, forms);
     }
 
     /// <summary>取得有界 JsonDocument；由呼叫端 using 擁有 document，避免 reader 跨方法存活。</summary>
@@ -508,7 +681,8 @@ internal static class SchemaFiles
 
     private sealed record LayerManifest(
         IReadOnlyDictionary<string, IReadOnlyList<string>> Organizations,
-        IReadOnlyDictionary<string, IReadOnlyList<SchemaView>> Views);
+        IReadOnlyDictionary<string, IReadOnlyList<SchemaView>> Views,
+        IReadOnlyDictionary<string, IReadOnlyList<FormManifest>> Forms);
 
     /// <summary>既有表延伸採逐表逐欄白名單；奉獻實體只接受一個phase 8 optional lookup，不允許順帶管理其他舊欄位。</summary>
     private static bool ValidExistingEntity(SchemaEntity entity)
@@ -516,6 +690,24 @@ internal static class SchemaFiles
         if (entity.LogicalName is "account" or "contact" or "new_stor_lessons")
         {
             return true;
+        }
+
+        if (entity.LogicalName == "list")
+        {
+            if (entity.Fields is null || entity.Keys is null || entity.Fields.Count != 3 || entity.Keys.Count != 0)
+                return false;
+            if (entity.Fields.Select(field => field.LogicalName).Distinct(StringComparer.Ordinal).Count() != entity.Fields.Count)
+                return false;
+            var fields = entity.Fields.ToDictionary(field => field.LogicalName, StringComparer.Ordinal);
+            return fields.TryGetValue("new_pastoralnodeid", out var node)
+                && node.Type == "lookup" && node.Target == "new_pastoralnode" && node.Phase == 9
+                && node.CascadeMerge == "NoCascade" && !node.Required
+                && fields.TryGetValue("new_meetingtime", out var meetingTime)
+                && meetingTime.Type == "string" && meetingTime.MaxLength == 100 && meetingTime.Phase == 9
+                && !meetingTime.Required
+                && fields.TryGetValue("new_meetingplace", out var meetingPlace)
+                && meetingPlace.Type == "string" && meetingPlace.MaxLength == 200 && meetingPlace.Phase == 9
+                && !meetingPlace.Required;
         }
 
         if (entity.LogicalName is not ("new_fee" or "new_dedication_booking")

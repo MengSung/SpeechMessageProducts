@@ -33,6 +33,7 @@ using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using PowerPlatform.Dataverse.Client;
 using SpeechMessage.Dynamics.Deployment.Schema;
+using SpeechMessage.Dynamics.Deployment.Tests.Schema;
 using ToolUtilityNameSpace.Diagnostics;
 using Xunit;
 
@@ -387,15 +388,16 @@ internal static partial class F3ChannelPoolLiveSupport
 
     /// <summary>
     /// 以完整已發布快照驗 F3 的 FS 結構前置。精確略過線 B 另行部署的單一 F9 審核表，
-    /// 保留其餘所有表、欄位、方案元件、正式索引及 F0 擁有權基線的完整檢查。
+    /// 依 C-005 以 phase 1–8 保留其餘原有表、欄位、方案元件、正式索引及 F0 擁有權的精確檢查。
     /// 配發所需兩張表一併要求樂觀並行；唯讀差異只使用規劃器的邏輯名稱與計數。
     /// </summary>
     internal static void RequireF3PublishedStructure(SchemaDefinition schema, SchemaSnapshot metadata,
         OrganizationCatalog catalog, Action<string>? planOutput = null)
     {
-        var fsStructure = schema with
+        var original = G1SchemaOwnershipTests.OriginalStructure(schema);
+        var fsStructure = original with
         {
-            Entities = schema.Entities.Where(entity => entity.LogicalName != "new_approval").ToArray()
+            Entities = original.Entities.Where(entity => entity.LogicalName != "new_approval").ToArray()
         };
         var plan = SchemaPlanner.Create(fsStructure, metadata, DateTimeOffset.UtcNow, catalog);
         if (plan.Operations.Count != 0 || plan.PendingKeys.Count != 0)

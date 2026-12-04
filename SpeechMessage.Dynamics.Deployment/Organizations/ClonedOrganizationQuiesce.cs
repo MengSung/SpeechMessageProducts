@@ -200,6 +200,8 @@ internal static class ClonedOrganizationQuiesce
     /// <summary>manifest 明列且唯一屬於 F3 名額池的 Channel 建立 platform Plugin 入口型別。</summary>
     private const string F3ChannelCreatedPluginType =
         "SpeechMessage.Dynamics.Platform.Plugins.ChannelPool.ChannelCreatedPlugin";
+    private const string TenantReferenceGuardPluginType =
+        "SpeechMessage.Dynamics.Platform.Guards.TenantReferenceGuardPlugin";
 
     /// <summary>
     /// 盤點並可選擇停用指定測試組織的複製自動化。
@@ -472,9 +474,11 @@ internal static class ClonedOrganizationQuiesce
     /// </summary>
     private static bool IsRegisteredF3PlatformPlugin(QuiescePluginIdentity identity) =>
         string.Equals(identity.HandlerType, "plugintype", StringComparison.Ordinal)
-        && string.Equals(identity.AssemblyName, F3PlatformPluginAssemblyName, StringComparison.Ordinal)
         && string.Equals(identity.PublicKeyToken, F3PlatformPluginPublicKeyToken, StringComparison.OrdinalIgnoreCase)
-        && identity.TypeName is F3SlotRequestPluginType or F3ChannelCreatedPluginType;
+        && (identity.AssemblyName == F3PlatformPluginAssemblyName
+                && identity.TypeName is F3SlotRequestPluginType or F3ChannelCreatedPluginType
+            || identity.AssemblyName == RegistrationManifestLoader.GuardAssemblyName
+                && identity.TypeName == TenantReferenceGuardPluginType);
 
     /// <summary>
     /// 將已完整驗證、detach 的管理來源按正式 ID 排序為版本 1 canonical JSON，再串流計算 SHA-256。

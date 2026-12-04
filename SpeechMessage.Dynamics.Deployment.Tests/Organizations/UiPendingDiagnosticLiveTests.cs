@@ -3,7 +3,7 @@
 目的與定位：FS 首次 apply 被計畫外未發布元件拒絕後，使用正式兩來源 reader 的唯讀診斷。
 主要流程：只連三個白名單測試組織，先核對伺服器，再讀正式 schema 與 metadata，
 以同一租約讀完整 schema 範圍 UI，交離線已驗的投影器輸出管理 ID 及固定差異欄位名稱；
-另有只讀 new_linechannel 的單表診斷，不讀全組織 metadata，僅印第一個結構差異的固定類別。
+另有只讀 new_linechannel 的單表診斷及 phase 9 新表單的語系投影比對，僅印固定差異分類。
 型別轉換診斷另走官方唯讀訊息，只輸出 numericScope 布林；不重做已失敗的表單查詢。
 信任與保密：不修改或發布任何資料；不輸出 XML、顯示名稱、秘密、Channel 或 LINE userId。
 只讀值不得跨組織混用；每案獨占組態、取消來源、服務租約與純值候選，沒有共用可變狀態。
@@ -24,6 +24,7 @@ using Microsoft.Xrm.Sdk;
 using PowerPlatform.Dataverse.Client;
 using SpeechMessage.Dynamics.Deployment.Schema;
 using SpeechMessage.Dynamics.Deployment.Tests.Ui;
+using SpeechMessage.Dynamics.Deployment.Ui;
 using ToolUtilityNameSpace.Diagnostics;
 using Xunit;
 using Xunit.Abstractions;
@@ -61,11 +62,20 @@ public sealed class UiPendingDiagnosticLiveTests
     [Fact]
     public Task ReadOnly_FormScopeConversion_ReportsNumericShape() => RunReadOnly("goodshepherd20", true, true);
 
+    /// <summary>
+    /// phase 9 部分成功後，限定以唯讀查詢核對清單中新建主表單的身份、狀態與內容。
+    /// 只輸出固定差異分類與白名單邏輯名稱，供查明發布護欄拒絕原因。
+    /// </summary>
+    [Fact]
+    public Task ReadOnly_G1CreatedMainForms_ReportsContractDifferences() =>
+        RunReadOnly("goodshepherd20", true, createdForms: true);
+
     /// <summary>共用單案 owner；窄診斷只讀固定平台表，完整診斷才讀正式 schema 交集。</summary>
     /// <param name="organization">固定白名單組織。</param><param name="narrow">是否只讀固定平台表。</param>
     /// <param name="conversionOnly">只讀官方查詢轉換結果，不執行其他表單查詢。</param>
+    /// <param name="createdForms">只比對 phase 9 清單的新建主表單，不輸出 XML。</param>
     /// <returns>所有資源確定清理後完成。</returns>
-    private async Task RunReadOnly(string organization, bool narrow, bool conversionOnly = false)
+    private async Task RunReadOnly(string organization, bool narrow, bool conversionOnly = false, bool createdForms = false)
     {
         var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
             "SpeechMessage", "evidence", "FS-pending-readonly", Guid.NewGuid().ToString("N"));
@@ -92,6 +102,29 @@ public sealed class UiPendingDiagnosticLiveTests
                 return;
             }
             var definition = SchemaFiles.LoadForOrganization(DeploymentCli.FindRepositoryRoot(), organization);
+            if (createdForms)
+            {
+                var metadata = SchemaMetadata.Read(lease.Service, target, ct);
+                var forms = UiViewDeployment.ReadPublicationScope(lease.Service, definition.Forms.Select(form => form.Entity), ct);
+                foreach (var manifest in definition.Forms)
+                {
+                    var expected = FormXmlGenerator.Generate(definition, manifest, metadata.LanguageCode);
+                    var match = forms.Unpublished.Where(row => row.Type == "systemform" &&
+                        row.Entity == manifest.Entity && row.Name == manifest.Name).ToArray();
+                    if (match is not [var row])
+                    {
+                        output.WriteLine($"GS2-FORM entity={manifest.Entity} matches={match.Length}");
+                        continue;
+                    }
+                    var shape = UiPendingDiagnosticProbe.DescribeXmlStructure(expected, row.FetchXml);
+                    var normalized = UiXmlCanonicalizer.Normalize(expected) == UiXmlCanonicalizer.Normalize(row.FetchXml);
+                    output.WriteLine($"GS2-FORM entity={manifest.Entity} id={row.Id:D} type={row.QueryType} state={row.State} managed={row.Managed} structure={shape} exact={expected == row.FetchXml} normalized={normalized}");
+                    var withLabels = UiPendingDiagnosticProbe.ReadAllLabels(lease.Service.Execute, row.Id, ct);
+                    var single = UiPendingDiagnosticProbe.ReadUnpublishedSingle(lease.Service.Execute, row.Id, ct);
+                    output.WriteLine($"GS2-FORM-LABELS entity={manifest.Entity} baseLanguage={metadata.LanguageCode} all={UiPendingDiagnosticProbe.DescribeXmlStructure(expected, withLabels)} single={UiPendingDiagnosticProbe.DescribeXmlStructure(expected, single)}");
+                }
+                return;
+            }
             var scope = narrow
                 ? UiViewDeployment.ReadPublicationScope(lease.Service, ["new_linechannel"], ct)
                 : UiViewDeployment.ReadScope(lease.Service, definition, SchemaMetadata.Read(lease.Service, target, ct), ct);

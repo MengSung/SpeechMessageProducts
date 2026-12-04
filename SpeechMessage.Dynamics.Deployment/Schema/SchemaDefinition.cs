@@ -2,26 +2,31 @@
  * 檔案整體說明
  *
  * 目的與定位：本檔定義結構清單的純值資料契約，作為人工維護JSON、嚴格解析器與新增SDK引擎之間的唯一格式。
- * 主要功能：SchemaDefinition宣告格式版本、active phase、solution／publisher與new前綴；SchemaEntity描述既有或新實體；
+ * 主要功能：SchemaDefinition宣告格式版本、active phase、solution／publisher與new前綴，並保存分層載入的表單 manifest；SchemaEntity描述既有或新實體；
  * SchemaField描述型別、長度、必填、安全、日期、lookup及其明列Merge、phase與choice；SchemaKey保留正式索引身份與有序欄位。
+ * SchemaView可使用舊式not-null欄位清單，或以SchemaViewCondition宣告受限且型別檢查的FetchXML條件。
  * 輸入輸出與依賴：SchemaFiles從JSON建立候選並完整驗證，SchemaPlanner比較server投影，SchemaDeploymentEngine依清單新增。
  * 此處建構record不會驗證授權或進行I/O，呼叫端不能以成功反序列化當成schema合法、組織授權或可安全寫入。
  * 隔離與生命週期：物件僅屬單次命令，不含SDK、連線、token、request或背景工作；集合在命令範圍獨佔，不作全域可變快取。
- * 重要限制：只有phase不高於ActivePhase的欄位參與目前規劃與寫入；主要名稱與索引鍵欄位仍必須是phase=1。
+ * 重要限制：只有phase不高於ActivePhase的欄位參與目前規劃與寫入；階段範圍為1至10，主要名稱與索引鍵只能引用作用階段內欄位。
  * 未指定樂觀並行政策以null表示，不能誤用false要求改server唯讀metadata。
  * 維護驗證：新增欄位須同步嚴格JSON驗證、canonical hash、planner比對與SDK建立；SchemaDefinitionTests獨立對照附錄A，避免自我驗證。
  */
 using System;
 using System.Collections.Generic;
+using SpeechMessage.Dynamics.Deployment.Ui;
 
 namespace SpeechMessage.Dynamics.Deployment.Schema;
 
 /// <summary>單命令擁有的結構定義；只含受管metadata，沒有業務記錄、憑證或SDK參照。Load完整驗證後才交規劃器。</summary>
 internal sealed record SchemaDefinition
 {
+    /// <summary>本部署格式目前核定的最高 schema phase，供 G1/G2 與後續規劃明確拒絕越界值。</summary>
+    internal const int MaximumPhase = 10;
+
     /// <summary>固定清單格式；未知版本在任何SDK呼叫前拒絕。</summary>
     public int SchemaVersion { get; init; }
-    /// <summary>本次規劃可納入的最高欄位階段；舊清單未指定時預設為1，合法範圍由SchemaFiles限定為1至8。</summary>
+    /// <summary>本次規劃可納入的最高欄位階段；舊清單未指定時預設為1，合法範圍由SchemaFiles限定為1至MaximumPhase。</summary>
     public int ActivePhase { get; init; } = 1;
     /// <summary>唯一未受管理solution名稱，不接受caller改成其他產品。</summary>
     public string Solution { get; init; } = "";
@@ -33,6 +38,8 @@ internal sealed record SchemaDefinition
     public IReadOnlyList<SchemaEntity> Entities { get; init; } = Array.Empty<SchemaEntity>();
     /// <summary>同一分層清單載入的公用檢視定義；不含SDK savedquery或組織資料列。</summary>
     public IReadOnlyList<SchemaView> Views { get; init; } = Array.Empty<SchemaView>();
+    /// <summary>依組織所選 layer 合併的新實體表單 manifest；每個候選只保留欄位白名單，不含 FormXml 或 D365 ID。</summary>
+    public IReadOnlyList<FormManifest> Forms { get; init; } = Array.Empty<FormManifest>();
 }
 
 /// <summary>一個受管實體的純定義；IsNew才驗證owner/audit/concurrency，不強制改既有account/contact政策。</summary>
@@ -58,7 +65,7 @@ internal sealed record SchemaEntity
     public string? OwnershipType { get; init; }
     /// <summary>有值才要求明確樂觀並行政策；SDK此回應欄唯讀，新自訂表使用server預設true並於建立後核對，不能假造setter。</summary>
     public bool? OptimisticConcurrency { get; init; }
-    /// <summary>最多128欄的單次候選；phase=1才參與本階段寫入。</summary>
+    /// <summary>最多128欄的單次候選；phase不高於ActivePhase才參與本階段寫入。</summary>
     public IReadOnlyList<SchemaField> Fields { get; init; } = Array.Empty<SchemaField>();
     /// <summary>最多八個正式alternate key，不以應用鎖取代資料庫唯一性。</summary>
     public IReadOnlyList<SchemaKey> Keys { get; init; } = Array.Empty<SchemaKey>();
@@ -107,7 +114,7 @@ internal sealed record SchemaKey
 {
     /// <summary>固定key邏輯名稱，不接受任意名稱覆蓋另一索引。</summary>
     public string LogicalName { get; init; } = "";
-    /// <summary>唯一鍵欄位順序，皆須在同表P1欄位存在；不得以臨時request token代替正式欄位。</summary>
+    /// <summary>唯一鍵欄位順序，皆須在同表作用階段內存在；不得以臨時request token代替正式欄位。</summary>
     public IReadOnlyList<string> Attributes { get; init; } = Array.Empty<string>();
 }
 
@@ -122,8 +129,22 @@ internal sealed record SchemaView
     public IReadOnlyList<string> Columns { get; init; } = Array.Empty<string>();
     /// <summary>固定文字條件片段；值由部署器驗證後才進 XML。</summary>
     public IReadOnlyList<string> Filter { get; init; } = Array.Empty<string>();
+    /// <summary>具型別的FetchXML條件；null保留舊清單canonical hash，新增條件僅接受SchemaFiles明列運算子。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<SchemaViewCondition>? Conditions { get; init; }
     /// <summary>固定排序欄位名稱，不能以清單位置作身份。</summary>
     public IReadOnlyList<string> Order { get; init; } = Array.Empty<string>();
     /// <summary>是否為該實體唯一預設公用檢視。</summary>
     public bool IsDefault { get; init; }
+}
+
+/// <summary>單一view條件的純值描述；值只會依核准欄位型別轉成受限FetchXML attribute/value。</summary>
+internal sealed record SchemaViewCondition
+{
+    /// <summary>同一view目標實體中的正式欄位邏輯名稱，不接受顯示名稱或跨實體查閱。</summary>
+    public string Attribute { get; init; } = "";
+    /// <summary>固定運算子白名單；支援等值／集合選項與有界相對日期，不接受任意FetchXML運算子。</summary>
+    public string Operator { get; init; } = "";
+    /// <summary>受限純文字值；choice／integer值須符合schema，日期跨度須為有界正整數。</summary>
+    public IReadOnlyList<string> Values { get; init; } = Array.Empty<string>();
 }

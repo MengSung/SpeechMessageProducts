@@ -7,10 +7,12 @@
  * 主要功能與流程：先由catalog／ProductionGuard核定組織、旗標與正式寫入確認，再嚴格解析命令及檔案路徑；
  * 明確--schema或export-metadata轉交SchemaDeploymentCli，奉獻類別轉換則交OfferingMigrationCli；
  * FS 的三個新產品組織以 plan／apply／verify --org 預設載入核定分層結構，不要求 Plugin DLL；
- * 同三個動詞可加唯一 --registration 明確選取既有 Plugin 流程，與 --schema 互斥；
+ * 同三個動詞可加唯一 --registration 選取既有 Plugin 流程，或以 --gs2-guards 選 G1 獨立守門組件。
+ * 守門組件只限三個測試組織，規劃及套用都拒絕修改既有註冊。
  * goodshepherdback 的未帶 --schema 舊註冊命令保留原路由，避免新預設改變 1.5 行為。
  * UI 方案名稱另與固定產品組織配對，錯配在連線及取鎖前拒絕，不能藉合法方案跨產品匯入。
  * inventory 僅盤點精確 goodshepherd20 複本的管理 metadata 與伺服器聚合筆數，供 F0 分類使用；
+ * inspect-application-key 只在同一測試複本讀 C-032 的案件關聯並輸出計數。
  * 這兩條結構／資料遷移路徑均不需Plugin DLL，且各自嚴格驗證輸入、寫鎖與一次性SDK租約。
  * 奉獻轉換的--backup只對核准測試組織唯讀查詢必要舊欄，並以ID-only格式建立遷移前復原檔。
  * export-legacy 以有界唯讀查詢匯出安全 metadata 並回報啟用筆數，不需要清單或 DLL；
@@ -113,11 +115,11 @@ internal static partial class DeploymentCli
             GetSharedOrganizationLockDirectory(), artifactRoot, secretReader, writeLockTimeout, cancellationToken);
 
     /// <summary>
-    /// 僅供友元測試組件以合成 connector 執行 shadow／switch 的隔離接縫，保留相同授權、
+    /// 僅供友元測試組件以合成 connector 執行 shadow／switch 及 GS2 守門註冊的隔離接縫，保留相同授權、
     /// parser、共享鎖及 SDK 歸還流程。正式組件 connector 與 Temp 外根在任何副作用前拒絕。
     /// 這不是寫入授權：正式入口不呼叫此方法，也沒有可選取此方法的 CLI 或環境開關。
     /// </summary>
-    /// <param name="args">當案 shadow／switch 參數；所有產品白名單及拒絕照常套用。</param>
+    /// <param name="args">當案 shadow／switch 或守門註冊參數；所有產品白名單及拒絕照常套用。</param>
     /// <param name="connector">測試組件擁有的合成來源，不能使用正式組件 connector。</param>
     /// <param name="output">測試擁有的安全摘要 writer。</param>
     /// <param name="report">在鎖與 SDK 租約釋放後接收原始故障的測試回報。</param>
@@ -126,7 +128,7 @@ internal static partial class DeploymentCli
     /// <param name="writeLockTimeout">本案鎖等待上限，不因隔離而略過鎖或放寬逾時。</param>
     /// <param name="cancellationToken">caller 取消，固定參數列末端，正常取消仍回130。</param>
     /// <returns>原命令結束碼；不合法合成邊界回2且不取鎖、不 Connect。</returns>
-    internal static int RunSyntheticShadow(string[] args, IOrganizationConnector connector, TextWriter output,
+    internal static int RunSynthetic(string[] args, IOrganizationConnector connector, TextWriter output,
         Action<Exception> report, string artifactRoot, Func<string, string>? secretReader = null,
         TimeSpan? writeLockTimeout = null, CancellationToken cancellationToken = default)
     {
@@ -135,7 +137,11 @@ internal static partial class DeploymentCli
         ArgumentNullException.ThrowIfNull(output);
         ArgumentNullException.ThrowIfNull(report);
         ArgumentException.ThrowIfNullOrWhiteSpace(artifactRoot);
-        if (args.Length == 0 || args[0] is not ("shadow" or "switch") ||
+        var supportedCommand = args.Length != 0 &&
+            (args[0] is "shadow" or "switch" ||
+             (args[0] is "plan" or "apply" or "verify" or "export" or "rollback" &&
+              args.Contains("--gs2-guards", StringComparer.Ordinal)));
+        if (!supportedCommand ||
             connector.GetType().Assembly == typeof(DeploymentCli).Assembly ||
             !Path.IsPathFullyQualified(artifactRoot) ||
             !IsContainedPath(Path.GetFullPath(Path.GetTempPath()), artifactRoot, out var fullRoot))
@@ -233,6 +239,22 @@ internal static partial class DeploymentCli
             return 0;
         }
 
+        var guardRegistration = args.Contains("--gs2-guards", StringComparer.Ordinal);
+        if (guardRegistration)
+        {
+            if (!RegistrationManifestLoader.IsAssemblyAllowed(RegistrationManifestLoader.GuardAssemblyName, target.Name)
+                || target.Kind != "test" || args[0] is not ("plan" or "apply" or "verify" or "export" or "rollback")
+                || args.Count(value => value == "--gs2-guards") != 1
+                || args.Any(value => value is "--registration" or "--schema" or "--switch-to" or "--plan-sha256")
+                || args[0] == "verify" && args.Contains("--plan", StringComparer.Ordinal))
+            {
+                output.WriteLine("GS2 guard registration mode arguments are invalid.");
+                return 2;
+            }
+
+            args = args.Where(value => value != "--gs2-guards").ToArray();
+        }
+
         var registrationMode = args.Contains("--registration", StringComparer.Ordinal);
         if (registrationMode)
         {
@@ -261,18 +283,27 @@ internal static partial class DeploymentCli
         if (args[0] == "quiesce")
             return RunQuiesce(args, target, connector, output, report, artifactRoot, writeLockTimeout, cancellationToken);
 
+        if (args[0] == Schema.ApplicationKeyReadiness.Command)
+            return RunApplicationKeyInspection(args, target, connector, output, report, cancellationToken);
+
         if (args[0] == "inventory")
             return RunCloneInventory(args, target, connector, output, report, artifactRoot, cancellationToken);
 
         // P1結構命令不需要Plugin DLL；只在明確--schema或export-metadata時進新路由，舊P0語法與安全邊界保留。
         if (args[0] == "export-metadata" || Array.IndexOf(args, "--schema") >= 0 ||
             args[0] is "plan" or "apply" or "verify" &&
-                target.Name is "goodshepherd20" or "construction" or "association" && !registrationMode)
+                target.Name is "goodshepherd20" or "construction" or "association" && !registrationMode && !guardRegistration)
             return Schema.SchemaDeploymentCli.Run(args, target, catalog, connector, output, report, artifactRoot, writeLockTimeout, cancellationToken);
 
         if (!TryParse(args, out var command))
         {
             output.WriteLine("Arguments are invalid or not supported.");
+            return 2;
+        }
+
+        if (command.Name == "gs2-fs-publish" && (target.Kind != "test" || target.Name != "goodshepherd20"))
+        {
+            output.WriteLine("The FS publication target is not allowlisted.");
             return 2;
         }
 
@@ -322,7 +353,7 @@ internal static partial class DeploymentCli
                 command = command with { InputPath = fullInputPath };
             }
 
-            using var writeLock = command.Name is "apply" or "rollback" or "smoke" or "switch" or "shadow" or "ui-import"
+            using var writeLock = command.Name is "apply" or "rollback" or "smoke" or "switch" or "shadow" or "ui-import" or "gs2-fs-publish"
                 ? OrganizationWriteLock.Acquire(
                     organizationArtifactRoot,
                     writeLockTimeout ?? TimeSpan.FromMinutes(5),
@@ -332,6 +363,11 @@ internal static partial class DeploymentCli
             cancellationToken.ThrowIfCancellationRequested();
             using var lease = connector.Connect(command.Organization);
             ProductionGuard.VerifyServer(lease.Service, target, cancellationToken);
+            if (command.Name == "gs2-fs-publish")
+            {
+                UiSolutionDeployment.PublishGs2ChannelFormatting(lease.Service, output, cancellationToken);
+                return 0;
+            }
             if (command.Name == "ui-export")
             {
                 UiSolutionDeployment.Export(lease.Service, repositoryRoot, command.Solution!, cancellationToken);
@@ -351,7 +387,7 @@ internal static partial class DeploymentCli
                 return RunShadow(command, shadowCases!, repositoryRoot, operationRoot,
                     lease.Service, output, secretReader, cancellationToken, legacyOnly);
             if (command.SwitchTargetState is not null || command.PlanSha256 is not null ||
-                !registrationMode && command.Name == "verify" && (command.InputPath is not null || RegistrationManifestLoader.LoadForOrganization(repositoryRoot, command.Organization).Assemblies.Any(assembly => assembly.Steps.Any(step => step.Module is not ("diagnostics" or "platform")))) ||
+                !registrationMode && !guardRegistration && command.Name == "verify" && (command.InputPath is not null || RegistrationManifestLoader.LoadForOrganization(repositoryRoot, command.Organization).Assemblies.Any(assembly => assembly.Steps.Any(step => step.Module is not ("diagnostics" or "platform")))) ||
                 command.Name == "rollback" && Path.GetFileName(command.InputPath) == "switch-log.json")
                 return RunSwitchPlan(command, target, catalog, repositoryRoot, organizationArtifactRoot,
                     operationRoot, lease.Service, output, secretReader, cancellationToken);
@@ -366,7 +402,9 @@ internal static partial class DeploymentCli
                 output.WriteLine("Module switch completed.");
                 return 0;
             }
-            var registration = RegistrationManifestLoader.LoadForOrganization(repositoryRoot, command.Organization);
+            var registration = guardRegistration
+                ? new RegistrationDocument { Assemblies = [RegistrationManifestLoader.LoadTenantGuards(repositoryRoot, command.Organization)] }
+                : RegistrationManifestLoader.LoadForOrganization(repositoryRoot, command.Organization);
             if (registration.Assemblies.Count > 1 && command.Name != "smoke")
                 return RunDocument(command, registration, repositoryRoot, organizationArtifactRoot,
                     operationRoot, lease.Service, output, secretReader, catalog);
@@ -382,6 +420,7 @@ internal static partial class DeploymentCli
                 {
                     var image = AssemblyCatalog.Read(assemblyPath, manifest);
                     var plan = engine.Plan(manifest, image, command.Organization);
+                    if (guardRegistration) DeploymentEngine.ValidateGuardAddOnly(plan);
                     WritePlan(operationRoot, plan);
                     output.WriteLine("Plan created.");
                     if (plan.SecretPlaceholders.Count != 0)
@@ -668,7 +707,7 @@ internal static partial class DeploymentCli
     {
         command = default;
         var name = args[0];
-        if (name is not ("plan" or "apply" or "verify" or "export" or "export-legacy" or "rollback" or "smoke" or "switch" or "shadow" or "ui-export" or "ui-import"))
+        if (name is not ("plan" or "apply" or "verify" or "export" or "export-legacy" or "rollback" or "smoke" or "switch" or "shadow" or "ui-export" or "ui-import" or "gs2-fs-publish"))
         {
             return false;
         }
@@ -734,7 +773,7 @@ internal static partial class DeploymentCli
                 (seen.Count == 1 || switchTargetState is not null && HasExactlyTwoOptions(seen, OrganizationOption, "--switch-to")),
             "verify" => organization is not null && scenario is null &&
                 (seen.Count == 1 || inputPath is not null && HasExactlyTwoOptions(seen, OrganizationOption, PlanOption)),
-            "export" or "export-legacy" => organization is not null && inputPath is null && scenario is null && solution is null && seen.Count == 1,
+            "export" or "export-legacy" or "gs2-fs-publish" => organization is not null && inputPath is null && scenario is null && solution is null && seen.Count == 1,
             "ui-export" => organization is not null && inputPath is null && scenario is null && solution is not null &&
                 seen.Count == 2 && seen.Contains(SolutionOption),
             "ui-import" => organization is not null && inputPath is not null && scenario is null && solution is not null &&
@@ -901,8 +940,10 @@ internal static partial class DeploymentCli
         output.WriteLine("Production forbids smoke, shadow, switch --module, live-check and ui-export; Channel secret lines follow confirmation.");
         output.WriteLine("Commands: plan --org <name> | apply --org <name> --plan <file> | verify --org <name>");
         output.WriteLine("          New product organizations default to schema layers; add --registration for Plugin plan/apply/verify.");
+        output.WriteLine("          Add --gs2-guards for the standalone GS2 guard registration in approved test organizations.");
         output.WriteLine("          quiesce --org <test-name> [--apply] (requires the F0 classification policy for apply)");
         output.WriteLine("          inventory --org goodshepherd20 (metadata and server aggregate counts only)");
+        output.WriteLine("          inspect-application-key --org goodshepherd20 (read-only)");
         output.WriteLine("          plan --org <name> --switch-to off|shadow|live");
         output.WriteLine("          switch --org <name> --plan <switch-plan.json> --plan-sha256 <sha256>");
         output.WriteLine("          verify --org <name> --plan <switch-plan.json> | rollback --org <name> --from <switch-log.json>");
@@ -914,6 +955,7 @@ internal static partial class DeploymentCli
         output.WriteLine("          workflow-shape --org <test-name> --activity-type <registered-type> (read-only; sanitized output)");
         output.WriteLine("          church-defaults --org <name> [--apply --plan <file> --plan-sha256 <sha256>]");
         output.WriteLine("          ui-export --org <test-name> --solution <name> | ui-import --org <name> --solution <name> --from <archive>");
+        output.WriteLine("          gs2-fs-publish --org goodshepherd20 (C-025 fixed Channel formatting publication)");
         output.WriteLine("          export-legacy --org <name> (read-only; test stops on enabled legacy, production reports counts)");
         output.WriteLine("          switch --to legacy is retained for history and refused under revision 2; legacy code is never executed.");
         output.WriteLine("          export --org <name> | rollback --org <name> --from <file>");

@@ -2,10 +2,10 @@
  * 檔案整體說明
  *
  * 目的與定位：本檔用獨立於產品清單的附錄A期望，驗結構schema解析／hash契約；它保護正式結構內容，而不只是檔案存在。
- * 測試範圍：九個受管實體、四新表／唯一鍵、Account與Contact欄位、phase邊界、P8奉獻lookup、日期UserLocal/DateAndTime與加密欄位安全。
+ * 測試範圍：九個受管實體、四新表／唯一鍵、Account與Contact欄位、phase 1至10邊界及後期key欄、P8奉獻lookup、日期UserLocal/DateAndTime與加密欄位安全。
  * 故障注入：未知及重複JSON屬性、重複表／欄、null欄位／鍵集合、非法名稱／型別、錯phase、
  * 缺key欄與錯日期行為；任何錯誤必須以受控資料錯誤拒絕整個候選。
- * 決定性斷言：P4永豐欄不能參與P1、key順序與choice正式值精確符合附錄；完整同檔hash穩定，有效欄位改變必須使hash不同。
+ * 決定性斷言：P4永豐欄不能參與P1、key順序與choice正式值精確符合附錄；phase 9／10主名稱與key欄可驗證，11拒絕；完整同檔hash穩定。
  * 依賴與生命週期：只讀本worktree正式schema，各案獨立暫存JSON由WithFile建立並在finally刪除；不連D365、不讀憑證、不持有背景資源。
  * 維護要求：新增結構須先更新獨立業務期望及失敗樣本；不能從被測清單反推自身oracle，也不能把本離線契約稱為P1-12實機通過。
  */
@@ -126,7 +126,7 @@ public sealed class SchemaDefinitionTests
             case "unknown-type": field["type"] = "unsupported"; break;
             case "invalid-phase": field["phase"] = 0; break;
             case "active-phase-low": candidate["activePhase"] = 0; break;
-            case "active-phase-high": candidate["activePhase"] = 9; break;
+            case "active-phase-high": candidate["activePhase"] = 11; break;
             case "missing-key-field": candidate["entities"]![2]!["keys"]![0]!["attributes"]![0] = "new_missing"; break;
             case "wrong-date": entity["fields"]![4]!["behavior"] = "DateOnly"; break;
             case "unknown-existing-entity":
@@ -142,6 +142,46 @@ public sealed class SchemaDefinitionTests
         }
         if (fault != "duplicate-property") text = candidate.ToJsonString();
         WithFile(text, path => Assert.ThrowsAny<Exception>(() => SchemaFiles.Load(path)));
+    }
+
+    /// <summary>schema phase 9 與 10 必須可解析且納入操作候選，11 則由同組拒絕矩陣 fail closed。</summary>
+    [Theory]
+    [InlineData(9)]
+    [InlineData(10)]
+    public void Load_PhaseNineAndTen_AreSupported(int phase)
+    {
+        var candidate = JsonNode.Parse(File.ReadAllText(SchemaPath(), Encoding.UTF8))!.AsObject();
+        candidate["activePhase"] = phase;
+        var offering = candidate["entities"]!.AsArray()
+            .Single(item => item!["logicalName"]!.GetValue<string>() == "new_offeringcategory")!;
+        var phaseField = new JsonObject
+        {
+            ["logicalName"] = $"new_phase{phase}field",
+            ["displayName"] = "階段欄位",
+            ["type"] = "string",
+            ["phase"] = phase,
+            ["maxLength"] = 32
+        };
+        offering["fields"]!.AsArray().Add(phaseField);
+        offering["fields"]!.AsArray().Single(field => field!["logicalName"]!.GetValue<string>() == "new_name")!["phase"] = phase;
+        offering["keys"]!.AsArray().Add(new JsonObject
+        {
+            ["logicalName"] = $"new_phase{phase}key",
+            ["attributes"] = new JsonArray("new_accountid", $"new_phase{phase}field")
+        });
+
+        WithFile(candidate.ToJsonString(), path =>
+        {
+            var schema = SchemaFiles.Load(path);
+            Assert.Equal(phase, schema.ActivePhase);
+            Assert.Equal(phase, Assert.Single(schema.Entities.Single(entity => entity.LogicalName == "new_offeringcategory").Fields,
+                field => field.LogicalName == $"new_phase{phase}field").Phase);
+            var phaseKey = Assert.Single(schema.Entities.Single(entity => entity.LogicalName == "new_offeringcategory").Keys,
+                key => key.LogicalName == $"new_phase{phase}key");
+            Assert.Collection(phaseKey.Attributes,
+                attribute => Assert.Equal("new_accountid", attribute),
+                attribute => Assert.Equal($"new_phase{phase}field", attribute));
+        });
     }
 
     /// <summary>既有表白名單驗證在欄位集合為null時必須回受控資料錯誤，不得以NullReferenceException洩漏實作細節。</summary>

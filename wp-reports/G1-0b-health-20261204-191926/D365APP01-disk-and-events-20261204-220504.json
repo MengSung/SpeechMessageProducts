@@ -1,0 +1,12 @@
+{
+  "Host": "D365APP01",
+  "ObservedAt": "2026-12-04T22:05:04.2982956+08:00",
+  "SqlEventFrom": "2026-12-04T22:00:04.2982956+08:00",
+  "MatchingSeverity25": 152,
+  "EventSampleLimit": 500,
+  "LatestEvent": "2026-12-04T22:05:03.6576269+08:00",
+  "Drive": "C",
+  "FreeBytes": 2127324925952,
+  "TotalBytes": 2198061707264,
+  "FreePercent": 96.78
+}

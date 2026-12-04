@@ -7,8 +7,10 @@
  * 本檔宣告 RegistrationManifestLoader。
  * - 從 repo 的固定清單位置讀取並驗證可解析的 JSON 結構。
  * - 非diagnostics的live分級與完整pass摘要必須有效；活動不能攜帶tokenKey，未驗收不當成功。
- * - 精確平台組件只接受 F3 核定的兩個 IPlugin 型別、三個同步 Create／Update 步驟、
- *   Update 的 new_product filter 與 ProductBefore PreImage，以及三組織產品映射；舊組件語法維持原樣。
+ * - 精確平台組件保留 F3 核定的兩個型別及三個同步步驟；G1 guard 型別與步驟另依 phase 9 schema 展開、驗證。
+ * - LoadTenantGuards 依 G1 phase 9 的新實體必填 account lookup 建立獨立組件清單，
+ *   C-035 付款意圖只允許 goodshepherd20 且須有核定的兩種付款方式，Update 映像包含其原值。
+ *   逐組織核對完整 Create／Update PreValidation 步驟集合，F3 三步驟由原入口讀取。
  * - 整份來源先驗證，再按已核定組織選取適用組件；好管家／好學會只取平台，
  *   好牧人取三組件，既有組織只取舊兩組件。模組切換另排除平台，不把產品池當 Shadow 模組。
  * 主要操作入口包含 Load。
@@ -35,10 +37,19 @@ internal static class RegistrationManifestLoader
 {
     private const long MaximumManifestBytes = 1024 * 1024;
     private const string PlatformAssemblyName = "SpeechMessage.Dynamics.Platform.Plugins";
+    /// <summary>C-019 獨立組件的固定簡名，僅核定測試組織可規劃。</summary>
+    internal const string GuardAssemblyName = "SpeechMessage.Dynamics.Platform.Guards";
     private const string PlatformSlotRequestType =
         "SpeechMessage.Dynamics.Platform.Plugins.ChannelPool.SlotRequestPlugin";
     private const string PlatformChannelCreatedType =
         "SpeechMessage.Dynamics.Platform.Plugins.ChannelPool.ChannelCreatedPlugin";
+    private const string TenantReferenceGuardType =
+        "SpeechMessage.Dynamics.Platform.Guards.TenantReferenceGuardPlugin";
+    private const string TenantReferenceAttribute = "new_tenantid";
+    private const string TenantReferenceImage = "TenantBefore";
+    private const string PaymentIntentEntity = "new_paymentintent";
+    private const string ActivationModeAttribute = "new_activationmode";
+    private static readonly string[] PlatformOrganizations = ["goodshepherd20", "construction", "association"];
     /// <summary>固定 schema 名稱與深度；序列化測試清單亦沿用此規約，未知欄位不得靜默丟棄。</summary>
     internal static readonly JsonSerializerOptions Json = new()
     {
@@ -79,6 +90,7 @@ internal static class RegistrationManifestLoader
             Schema.SchemaFiles.RejectDuplicateProperties(document.RootElement);
             var registration = document.RootElement.Deserialize<RegistrationDocument>(Json) ?? throw InvalidManifest();
             ValidateDocument(registration);
+            if (registration.Assemblies.Any(assembly => assembly.AssemblyName == GuardAssemblyName)) throw InvalidManifest();
             return registration;
         }
         catch (JsonException)
@@ -105,6 +117,108 @@ internal static class RegistrationManifestLoader
     }
 
     /// <summary>
+    /// 從核定組織的 phase 9 清單產生獨立守門註冊。以單一組件邊界驗證完整候選，
+    /// 保留其他組件的既有註冊路徑。這個同步純值操作不載入 DLL 或持有服務。
+    /// </summary>
+    internal static RegistrationManifest LoadTenantGuards(string repositoryRoot, string organization)
+    {
+        if (!IsAssemblyAllowed(GuardAssemblyName, organization)) throw InvalidManifest();
+        var manifest = new RegistrationManifest
+        {
+            AssemblyName = GuardAssemblyName,
+            Steps = Array.AsReadOnly(BuildTenantGuardSteps(repositoryRoot)[organization])
+        };
+        Validate(manifest);
+        return manifest;
+    }
+
+    /// <summary>依正式三組織分層 schema 推導必填教會業務表；不維護第二份表名清單。</summary>
+    private static Dictionary<string, StepRegistration[]> BuildTenantGuardSteps(string repositoryRoot)
+    {
+        var schemas = PlatformOrganizations.ToDictionary(
+            organization => organization,
+            organization => Schema.SchemaFiles.LoadForOrganization(repositoryRoot, organization),
+            StringComparer.Ordinal);
+        foreach (var (organization, schema) in schemas)
+        {
+            var intent = schema.Entities.SingleOrDefault(entity => entity.LogicalName == PaymentIntentEntity);
+            if (intent is null) continue;
+            if (organization != "goodshepherd20" || !IsTenantGuardEntity(intent) ||
+                intent.Fields.SingleOrDefault(field => field.LogicalName == ActivationModeAttribute) is not
+                {
+                    Phase: 9, Required: true, Type: "choice", Options:
+                    [{ Value: 100000000, Label: "試用綁卡" }, { Value: 100000001, Label: "直接付款" }]
+                })
+                throw InvalidManifest();
+        }
+
+        var namesByOrganization = schemas.ToDictionary(
+            pair => pair.Key,
+            pair => pair.Value.Entities.Where(IsTenantGuardEntity)
+                .Select(entity => entity.LogicalName).ToHashSet(StringComparer.Ordinal),
+            StringComparer.Ordinal);
+        var allNames = namesByOrganization.Values.SelectMany(names => names).ToHashSet(StringComparer.Ordinal);
+        if (allNames.Count == 0) throw InvalidManifest();
+
+        var result = new Dictionary<string, StepRegistration[]>(StringComparer.Ordinal);
+        foreach (var organization in PlatformOrganizations)
+        {
+            var steps = new List<StepRegistration>();
+            foreach (var entity in namesByOrganization[organization].Order(StringComparer.Ordinal))
+            {
+                var enabled = namesByOrganization.ToDictionary(pair => pair.Key,
+                    pair => pair.Value.Contains(entity), StringComparer.Ordinal);
+                steps.AddRange(new[]
+                {
+                    GuardStep(entity, "Create", enabled),
+                    GuardStep(entity, "Update", enabled)
+                });
+            }
+            result[organization] = steps.ToArray();
+        }
+        return result;
+    }
+
+    /// <summary>phase、擁有權、型別、目標及 required 必須同時吻合才納入 G1 守門。</summary>
+    private static bool IsTenantGuardEntity(Schema.SchemaEntity entity)
+    {
+        if (!entity.IsNew || entity.Fields.All(field => field.Phase != 9)) return false;
+        return entity.Fields.Any(field => field.LogicalName == TenantReferenceAttribute && field.Phase == 9 &&
+            field.Type == "lookup" && field.Target == "account" && field.Required);
+    }
+
+    /// <summary>付款意圖更新同時監看租戶與啟用方式。其他 G1 實體維持單欄觸發與映像。</summary>
+    private static IReadOnlyList<string> GuardUpdateAttributes(string entity) => entity == PaymentIntentEntity
+        ? [TenantReferenceAttribute, ActivationModeAttribute]
+        : [TenantReferenceAttribute];
+
+    /// <summary>為一個 schema 衍生實體建立固定 PreValidation 步驟及精確組織啟用向量。</summary>
+    private static StepRegistration GuardStep(string entity, string message,
+        IReadOnlyDictionary<string, bool> enabledByOrganization) => new()
+    {
+        Module = "platform",
+        Type = TenantReferenceGuardType,
+        Message = message,
+        Entity = entity,
+        Stage = "PreValidation",
+        Mode = "Synchronous",
+        Rank = 1,
+        FilteringAttributes = message == "Update" ? GuardUpdateAttributes(entity) : Array.Empty<string>(),
+        Images = message == "Update" ? [new RegistrationImage
+        {
+            Name = TenantReferenceImage,
+            Type = "PreImage",
+            Attributes = GuardUpdateAttributes(entity)
+        }] : Array.Empty<RegistrationImage>(),
+        UnsecureConfig = "{\"entity\":\"" + entity + "\"}",
+        SecureConfig = "",
+        EnabledByOrganization = new Dictionary<string, bool>(enabledByOrganization, StringComparer.Ordinal),
+        Legacy = Array.Empty<LegacyStepReference>(),
+        ShadowReport = new ShadowReport(),
+        Live = new StepLiveRegistration { Tier = "live", TokenKey = false }
+    };
+
+    /// <summary>
     /// 核心入口驗證完整候選及組件產品邊界，不會默默刪去呼叫端傳入的不適用組件。
     /// 既有正式組織的 catalog／人工確認規則由上層保留；此純值關卡不授予連線權。
     /// </summary>
@@ -121,7 +235,7 @@ internal static class RegistrationManifestLoader
     /// </summary>
     internal static bool IsAssemblyAllowed(string assemblyName, string organization) => assemblyName switch
     {
-        PlatformAssemblyName => organization is "goodshepherd20" or "construction" or "association",
+        PlatformAssemblyName or GuardAssemblyName => organization is "goodshepherd20" or "construction" or "association",
         "SpeechMessage.Dynamics.Plugins" or "SpeechMessage.Dynamics.Workflows" =>
             !string.IsNullOrWhiteSpace(organization) && organization is not ("construction" or "association"),
         _ => false
@@ -146,11 +260,13 @@ internal static class RegistrationManifestLoader
     {
         ArgumentNullException.ThrowIfNull(manifest);
         if (manifest.SchemaVersion != 2 || manifest.AssemblyName is not
-            ("SpeechMessage.Dynamics.Plugins" or "SpeechMessage.Dynamics.Workflows" or PlatformAssemblyName) ||
+            ("SpeechMessage.Dynamics.Plugins" or "SpeechMessage.Dynamics.Workflows" or PlatformAssemblyName or GuardAssemblyName) ||
             manifest.Steps is null || manifest.Activities is null ||
             manifest.Steps.Count + manifest.Activities.Count is < 1 or > 256) throw InvalidManifest();
-        var isPlatformAssembly = string.Equals(manifest.AssemblyName, PlatformAssemblyName, StringComparison.Ordinal);
-        if (isPlatformAssembly && (manifest.Steps.Count != 3 || manifest.Activities.Count != 0 ||
+        var isPlatformAssembly = manifest.AssemblyName == PlatformAssemblyName;
+        var isGuardAssembly = manifest.AssemblyName == GuardAssemblyName;
+        if (isGuardAssembly && (manifest.Activities.Count != 0 || manifest.ActivityGroup != "")) throw InvalidManifest();
+        if (isPlatformAssembly && (manifest.Steps.Count is < 3 or > 256 || manifest.Activities.Count != 0 ||
             !string.IsNullOrEmpty(manifest.ActivityGroup))) throw InvalidManifest();
         var keys = new HashSet<string>(StringComparer.Ordinal);
         var legacyIds = new HashSet<Guid>();
@@ -190,7 +306,7 @@ internal static class RegistrationManifestLoader
                     !Guid.TryParseExact(legacy.StepId, "D", out var id) || id == Guid.Empty || !legacyIds.Add(id)) throw InvalidManifest();
             ValidateConfiguration(manifest.AssemblyName, step);
         }
-        if (isPlatformAssembly) ValidatePlatformSteps(manifest.Steps);
+        if (isPlatformAssembly || isGuardAssembly) ValidatePlatformSteps(manifest.Steps, isGuardAssembly);
         var activityTypes = new HashSet<string>(StringComparer.Ordinal);
         foreach (var activity in manifest.Activities)
         {
@@ -219,9 +335,10 @@ internal static class RegistrationManifestLoader
                 DeploymentEngine.ValidateConfigurationTemplate(step);
                 return;
             }
-            if (string.Equals(assemblyName, PlatformAssemblyName, StringComparison.Ordinal))
+            if (assemblyName is PlatformAssemblyName or GuardAssemblyName)
             {
-                ValidatePlatformConfiguration(root, step);
+                if (assemblyName == GuardAssemblyName) ValidateTenantGuardConfiguration(root, step);
+                else ValidatePlatformConfiguration(root, step);
                 return;
             }
             if (!root.TryGetProperty("mode", out var mode) || mode.ValueKind != JsonValueKind.String ||
@@ -247,18 +364,29 @@ internal static class RegistrationManifestLoader
     /// <summary>步驟沿用既有模組白名單；platform 僅在精確 F3 組件身分下開放。</summary>
     private static bool ValidModule(string assemblyName, string value) =>
         ValidModule(value) ||
-        (string.Equals(assemblyName, PlatformAssemblyName, StringComparison.Ordinal) && value == "platform");
+        (assemblyName is PlatformAssemblyName or GuardAssemblyName && value == "platform");
 
     /// <summary>
-    /// 驗證平台組件恰有三個固定事件。型別允許重複出現在 Create 與 Update，
-    /// 因此逐筆比對完整事件身份、filter、image 與所有組織旗標，不以型別集合或一般步驟預算代替。
+    /// 依各自組件驗證 F3 的三個固定事件或依 phase 清單產生的守門步驟。
+    /// guard 只接受受限 Create／Update PreValidation 形狀，實體名單由 LoadTenantGuards 自核定組織的分層清單推導。
     /// </summary>
     /// <param name="steps">已通過通用資料欄位、組織代碼及唯一步驟鍵檢查的本組件候選。</param>
-    private static void ValidatePlatformSteps(IReadOnlyList<StepRegistration> steps)
+    /// <param name="guards">指定驗證獨立守門組件的同步步驟契約。</param>
+    private static void ValidatePlatformSteps(IReadOnlyList<StepRegistration> steps, bool guards)
     {
         foreach (var step in steps)
         {
-            var validEvent = step.Type switch
+            var validEvent = guards
+                ? step.Type == TenantReferenceGuardType && step.Module == "platform" && step.Entity.StartsWith("new_", StringComparison.Ordinal) && step.Rank == 1 &&
+                    step.Mode == "Synchronous" && step.Stage == "PreValidation" &&
+                    (step.Message == "Create" && step.FilteringAttributes.Count == 0 && step.Images.Count == 0 ||
+                     step.Message == "Update" && step.FilteringAttributes.SequenceEqual(GuardUpdateAttributes(step.Entity), StringComparer.Ordinal) &&
+                     step.Images.Count == 1 && step.Images[0].Name == TenantReferenceImage && step.Images[0].Type == "PreImage" &&
+                     step.Images[0].Attributes.SequenceEqual(GuardUpdateAttributes(step.Entity), StringComparer.Ordinal)) &&
+                    step.EnabledByOrganization.Count == PlatformOrganizations.Length &&
+                    PlatformOrganizations.All(name => step.EnabledByOrganization.TryGetValue(name, out var enabled) &&
+                        (step.Entity != PaymentIntentEntity || enabled == (name == "goodshepherd20")))
+                : step.Type switch
             {
                 PlatformSlotRequestType => step.Module == "platform" && step.Message == "Create" &&
                     step.Entity == "new_slotrequest" && step.Stage == "PreOperation" && step.Mode == "Synchronous" &&
@@ -277,21 +405,36 @@ internal static class RegistrationManifestLoader
                     string.Equals(step.Images[0].Attributes[0], "new_product", StringComparison.Ordinal),
                 _ => false
             };
+            var validOrganizationFlags = guards
+                ? step.EnabledByOrganization.Count == PlatformOrganizations.Length &&
+                    PlatformOrganizations.All(name => step.EnabledByOrganization.TryGetValue(name, out var enabled) &&
+                        (step.Entity != PaymentIntentEntity || enabled == (name == "goodshepherd20")))
+                : step.EnabledByOrganization.Count == PlatformOrganizations.Length &&
+                    PlatformOrganizations.All(name => step.EnabledByOrganization.TryGetValue(name, out var enabled) && enabled);
             if (!validEvent || step.Legacy.Count != 0 ||
                 step.Live is not { Tier: "live", TokenKey: false, Reason: "" } ||
                 step.Live.Evidence is not { File: "", Sha256: "", At: "", Result: "" } ||
                 step.ShadowReport is not { File: "", Differences: null, Basis: "" } ||
-                step.EnabledByOrganization.Count != 3 ||
-                !step.EnabledByOrganization.TryGetValue("goodshepherd20", out var shepherdEnabled) || !shepherdEnabled ||
-                !step.EnabledByOrganization.TryGetValue("construction", out var constructionEnabled) || !constructionEnabled ||
-                !step.EnabledByOrganization.TryGetValue("association", out var associationEnabled) || !associationEnabled)
+                !validOrganizationFlags)
                 throw InvalidManifest();
+        }
+
+        if (guards)
+        {
+            foreach (var group in steps.GroupBy(step => step.Entity, StringComparer.Ordinal))
+            {
+                if (group.Count() != 2 || !group.Select(step => step.Message).ToHashSet(StringComparer.Ordinal)
+                    .SetEquals(["Create", "Update"]) || PlatformOrganizations.Any(name =>
+                        group.First().EnabledByOrganization[name] != group.Last().EnabledByOrganization[name]))
+                    throw InvalidManifest();
+            }
+            return;
         }
 
         var eventKeys = steps.Select(step => string.Join("|", step.Type, step.Message, step.Entity,
             step.Stage, step.Mode, step.Rank.ToString(CultureInfo.InvariantCulture)))
             .ToHashSet(StringComparer.Ordinal);
-        if (eventKeys.Count != 3 ||
+        if (steps.Count != 3 || eventKeys.Count != 3 ||
             !eventKeys.Contains(string.Join("|", PlatformSlotRequestType, "Create", "new_slotrequest",
                 "PreOperation", "Synchronous", "1")) ||
             !eventKeys.Contains(string.Join("|", PlatformChannelCreatedType, "Create", "new_linechannel",
@@ -312,6 +455,15 @@ internal static class RegistrationManifestLoader
             !HasProduct(products, "goodshepherd20", "GoodShepherd2") ||
             !HasProduct(products, "construction", "GoodButler") ||
             !HasProduct(products, "association", "GoodGuild")) throw InvalidManifest();
+    }
+
+    /// <summary>守門步驟設定只綁定 manifest 自身的單一 entity 身分，沒有產品或 caller 傳入的 tenant 值。</summary>
+    private static void ValidateTenantGuardConfiguration(JsonElement root, StepRegistration step)
+    {
+        if (step.SecureConfig.Length != 0 || root.ValueKind != JsonValueKind.Object ||
+            root.EnumerateObject().Count() != 1 || !root.TryGetProperty("entity", out var entity) ||
+            entity.ValueKind != JsonValueKind.String || !string.Equals(entity.GetString(), step.Entity, StringComparison.Ordinal))
+            throw InvalidManifest();
     }
 
     /// <summary>以精確 key 與字串值查驗單一產品，不接受大小寫變體、非字串或呼叫端新增名稱。</summary>

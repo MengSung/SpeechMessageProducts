@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：以三個核定測試組織已發布的 Dataverse 結構驗收 F8 四張權限與稽核表及索引。
-主要功能與流程：從每個組織的完整分層定義取出 F8 四張表，逐一確認索引名稱、唯一性、擁有權及欄位。在僅供本案例使用的 Verify 候選內加入精確條件刪除能力期待，再透過既有已發布 Verify 一併讀回；不修改正式 FS 佈署計畫或遠端結構。合成測試修改完整候選，證明重複、缺漏或索引錯誤無法入場。
+主要功能與流程：先從每個組織的 phase 1–8 結構取出 F8 四張表與原有相依實體，逐一確認索引名稱、唯一性、擁有權及欄位。在僅供本案例使用的 Verify 候選內加入精確條件刪除能力期待，再透過既有已發布 Verify 一併讀回；不修改正式 FS 佈署計畫或遠端結構。合成測試修改完整候選，證明重複、缺漏或索引錯誤無法入場。
 使用邊界與維護：只有實機案例讀部署 User Secrets。每次只借一個已核定組織的專用租約，在下一次連線前確定關閉。同步 SDK 沿用同一已發布 Verify 在 FS 驗過的單次三分鐘傳輸上限；每組織另有三分鐘合作期限，只有當次租約排空才換下一個，絕不重試或合併部分證據。失敗只標固定階段與核定組織別名。共用診斷只保留安全資訊。權限判定、稽核寫入和清理另由資料驗收負責。
 */
 using System;
@@ -12,6 +12,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using PowerPlatform.Dataverse.Client;
 using SpeechMessage.Dynamics.Deployment.Schema;
+using SpeechMessage.Dynamics.Deployment.Tests.Schema;
 using ToolUtilityNameSpace.Diagnostics;
 using Xunit;
 using Xunit.Abstractions;
@@ -198,7 +199,7 @@ public sealed class F8PublishedAccessStructureTests(ITestOutputHelper output)
     /// <summary>透過共用分層載入器解析查閱基礎表的關聯，取出本包結構後不帶入 UI 驗收。</summary>
     private static SchemaDefinition LoadLayer(string root, string organization)
     {
-        SchemaDefinition schema = SchemaFiles.LoadForOrganization(root, organization);
+        SchemaDefinition schema = G1SchemaOwnershipTests.OriginalStructure(SchemaFiles.LoadForOrganization(root, organization));
         var selected = RequiredTables.Select(table => table.Table).ToHashSet(StringComparer.Ordinal);
         // Planner 會重驗所有 lookup 目標。保留這些宣告需要的完整相依閉包，避免省略 account／contact 而無法驗收。
         for (int count = 0; count != selected.Count;)

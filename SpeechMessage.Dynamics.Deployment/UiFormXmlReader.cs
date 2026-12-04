@@ -7,7 +7,7 @@
 每頁多一次有界唯讀轉換，不自行猜測 ObjectTypeCode，也不跨組織快取對應。
 驗證正式 ID 與 AliasedValue 來源後複製回操作區域 formxml。
 信任與隔離：不忽略、移除、排序或正規化任何表單 XML／label；原始文字仍由上層逐位元比較。
-錯誤 alias、缺值、重複身份、超量或無效 UTF-8 一律拒絕，不回退到會受語系影響的一般投影。
+錯誤 alias、缺值、重複身份、超量或無效 UTF-8 一律拒絕。G1 清單只用同一正式 ID 的全語系／未發布單筆訊息補足批次省略的標籤。
 生命週期：SDK 由命令 lease 擁有，本檔不 Dispose 它；query 不變動，頁面候選全部驗證後才回傳。
 每頁最多256列、每欄一 MiB、頁面合計十六 MiB；完整跨頁／兩來源預算仍由兩個呼叫端累計。
 合作取消在 SDK 前後及逐列檢查，沒有背景工作、快取、訂閱、檔案或跨組織保留狀態。
@@ -37,6 +37,37 @@ internal static class UiFormXmlReader
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     private static readonly string[] RequiredColumns =
         ["formid", "objecttypecode", "name", "type", "formactivationstate", "ismanaged", "formxml"];
+
+    /// <summary>依已盤點的正式 ID 讀完整 FormXml。結果只活於呼叫端現有租約，異常回應或超量拒絕。</summary>
+    internal static string ReadWithLabels(IOrganizationService service, Guid id, bool unpublished, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (id == Guid.Empty) throw new InvalidDataException("Labeled form requires a stable identity.");
+        var request = new OrganizationRequest(unpublished ? "RetrieveUnpublished" : "RetrieveMultipleSystemFormsWithAllLabels");
+        if (unpublished)
+        {
+            request["Target"] = new EntityReference("systemform", id);
+            request["ColumnSet"] = new ColumnSet("formxml");
+        }
+        else
+        {
+            var query = new QueryExpression("systemform") { ColumnSet = new ColumnSet("formxml"),
+                PageInfo = new PagingInfo { Count = 1, PageNumber = 1 } };
+            query.Criteria.AddCondition("formid", ConditionOperator.Equal, id);
+            query.AddOrder("formid", OrderType.Ascending);
+            request["Query"] = query;
+        }
+        var response = service.Execute(request);
+        ct.ThrowIfCancellationRequested();
+        Entity? row = unpublished
+            ? response.Results.TryGetValue("Entity", out var single) ? single as Entity : null
+            : response.Results.TryGetValue("EntityCollection", out var page) && page is EntityCollection { MoreRecords: false } rows
+                && rows.Entities.Count == 1 ? rows.Entities[0] : null;
+        if (row?.Id != id || row.LogicalName != "systemform" || row.GetAttributeValue<string>("formxml") is not { Length: > 0 } xml)
+            throw new InvalidDataException("Labeled form response is incomplete or belongs to another identity.");
+        _ = Utf8Bytes(xml, MaximumXmlBytes);
+        return xml;
+    }
 
     /// <summary>用相同 alias 契約讀一頁，全部候選驗證後才回傳，不做任何 XML 內容正規化。</summary>
     /// <param name="service">目前命令獨占且由外層釋放的 SDK。</param>

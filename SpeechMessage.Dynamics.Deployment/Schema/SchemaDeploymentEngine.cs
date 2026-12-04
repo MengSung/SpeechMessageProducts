@@ -6,12 +6,13 @@
  * 主要流程：重新讀完整server metadata→重驗schema/plan/fingerprint→核對涉及表的published/unpublished功能約束→before快照成功flush/close→依序新增。
  * AddOptionValue只使用受審正式值與基礎語言label，補缺值後定向發布，不刪多餘選項或改既有label。
  * 一般plan只建立publisher/solution/entity/attribute/lookup/key與AddSolutionComponent；欄位依ActivePhase上限選取，主要名稱與key仍限制phase 1。
+ * 新實體表單與公用檢視共用同一個UI plan／apply階段；表單只依核准manifest新增並以systemform正式ID綁定，不更新既有元件。
  * 日期明確UserLocal/DateAndTime，加密欄啟用field security，稽核包含欄位層級。
  * D3659.1忽略新Lookup稽核時，僅對本次Create回傳ID補IsAuditEnabled=true；部分完成的接續另須原plan/before完整hash與其他約束全符，不能變成通用Update。
  * 新custom表樂觀並行依server預設，outbound必須重讀確認true；產品不反射寫入SDK的唯讀回應屬性，也不修改角色或舊欄位。
  * 發布與驗證：schema與UI-only修改共同決定PublishXml實體邊界；保留原schema投影守門，另於before前完整核對所有發布範圍內的既有表metadata。
  * 平台 UI 方案根的補建／原位修正只加入完整 metadata 基準核對，不把實體加入 PublishXml；寫後對照原基準。
- * 即使沒有views仍於首寫前與發布前盤點systemform／savedquery，兩來源各對初始UI基準比較；新表只納入建立後立即捕捉的原生UI。
+ * 即使沒有views或forms仍於首寫前與發布前盤點systemform／savedquery，兩來源各對初始UI基準比較；新表只納入建立後立即捕捉的原生UI。
  * 所有發布範圍內的既有表保存命令區域純值基準，並在首寫前完整落檔、flush／關閉及SHA讀回驗證；Publish前重驗兩來源及基準；新表尚不存在，不送RetrieveEntity。
  * 同表欄位／雙端關聯／鍵／局部選項只允許寫前SDK請求的完整wire候選加正式回應ID，保留所有舊metadata及新欄成員比較，不將寫後來源改認為核准基準。
  * 本次新鍵只容許Pending／InProgress／Active；本計畫新lookup僅依22:05決策接受固定補值白名單，其他server額外預設保守拒絕，須另行明確核定，不能略過整表或任意新子樹。
@@ -70,12 +71,12 @@ internal sealed class SchemaDeploymentEngine
     internal SchemaPlan Verify(SchemaDefinition definition, CancellationToken cancellationToken) =>
         CreatePlan(definition, SchemaMetadata.Read(service, target, cancellationToken, retrieveAsIfPublished: false), cancellationToken, publishedOnly: true);
 
-    /// <summary>在同一命令內把 metadata 與完整 UI 指紋綁入計畫；沒有 views 的 legacy 格式完全省略 UI 欄位。</summary>
+    /// <summary>在同一命令內把 metadata 與完整 UI 指紋綁入計畫；沒有 views／forms 的 legacy 格式完全省略 UI 欄位。</summary>
     private SchemaPlan CreatePlan(SchemaDefinition definition, SchemaSnapshot snapshot, CancellationToken ct, bool publishedOnly = false)
     {
         ValidateMergePolicy(definition);
         var plan = SchemaPlanner.Create(definition, snapshot, clock.GetUtcNow(), catalog);
-        if (definition.Views.Count == 0) return plan;
+        if (definition.Views.Count == 0 && definition.Forms.Count == 0) return plan;
         plan = plan with { Ui = UiViewDeployment.Plan(service, definition, snapshot, ct, publishedOnly), Sha256 = "" };
         return plan with { Sha256 = SchemaFiles.HashValue(plan) };
     }
@@ -148,14 +149,21 @@ internal sealed class SchemaDeploymentEngine
         ValidateMergePolicy(definition);
         var before = SchemaMetadata.Read(service, target, cancellationToken);
         SchemaPlanner.ValidatePlan(plan, definition, before, catalog);
-        if (definition.Views.Count != 0)
+        if (definition.Views.Count != 0 || definition.Forms.Count != 0)
             UiViewDeployment.Validate(service, definition, before, plan.Ui, cancellationToken);
         else if (plan.Ui is not null)
             throw new InvalidDataException("Legacy schema plans cannot contain unrequested UI operations.");
         var schemaPublishing = plan.Operations.Where(operation => operation.Kind is "CreateEntity" or "CreateAttribute" or "CreateLookup" or "CreateKey" or "AddOptionValue")
             .Select(operation => operation.Entity).ToHashSet(StringComparer.Ordinal);
-        var uiPublishing = plan.Ui?.Views.Where(view => view.NeedsWrite).Select(view => view.Definition.Entity)
-            .ToHashSet(StringComparer.Ordinal) ?? new HashSet<string>(StringComparer.Ordinal);
+        var uiPublishing = new HashSet<string>(StringComparer.Ordinal);
+        if (plan.Ui is { } plannedUi)
+        {
+            foreach (var view in plannedUi.Views.Where(view => view.NeedsWrite))
+                uiPublishing.Add(view.Definition.Entity);
+            foreach (var form in plannedUi.Forms ?? Array.Empty<UiFormTarget>())
+                if (form.NeedsWrite)
+                    uiPublishing.Add(form.Manifest.Entity);
+        }
         var publishing = schemaPublishing.Concat(uiPublishing).ToHashSet(StringComparer.Ordinal);
         // 查閱的 referenced 端也會新增關聯；即使該端沒有 view 或其他 schema 操作仍需完整保護。
         foreach (var operation in plan.Operations.Where(operation => operation.Kind == "CreateLookup"))

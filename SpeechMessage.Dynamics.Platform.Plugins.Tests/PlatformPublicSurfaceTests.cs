@@ -6,6 +6,8 @@
 */
 using System;
 using System.Linq;
+using Microsoft.Xrm.Sdk;
+using SpeechMessage.Dynamics.Platform.Guards;
 using SpeechMessage.Dynamics.Platform.Plugins.ChannelPool;
 using Xunit;
 
@@ -27,5 +29,15 @@ public sealed class PlatformPublicSurfaceTests
         var actual = typeof(SlotRequestPlugin).Assembly.GetExportedTypes()
             .Select(type => type.FullName).OrderBy(name => name, StringComparer.Ordinal).ToArray();
         Assert.Equal(ExpectedEntries, actual);
+    }
+
+    /// <summary>獨立守門 DLL 的唯一公開型別必須實作 D365 IPlugin，避免將其他類別加入沙箱註冊面。</summary>
+    [Fact]
+    public void GuardAssembly_ExportsOnlyTenantReferenceGuard()
+    {
+        var guard = typeof(TenantReferenceGuardPlugin);
+        Assert.Equal(guard, Assert.Single(guard.Assembly.GetExportedTypes()));
+        Assert.True(typeof(IPlugin).IsAssignableFrom(guard));
+        Assert.Equal("SpeechMessage.Dynamics.Platform.Guards", guard.Assembly.GetName().Name);
     }
 }

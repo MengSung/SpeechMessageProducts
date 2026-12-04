@@ -3,7 +3,7 @@
 目的與定位：FS 的離線檢視表產生器，將分層 schema 中已核准的 SchemaView 轉為公用
 savedquery 所需的 FetchXml、LayoutXml 與 QueryType 純值候選。
 主要流程：先以實體／欄位白名單核對檢視，再固定產生 QueryType 0 的公用檢視；grid
-明列 D365 9.1 執行期必填的 icon 與 jump，jump 僅使用已核准的第一個顯示欄位。
+明列 D365 9.1 執行期必填的 icon 與 jump，jump 僅使用已核准的第一個顯示欄位。舊式 filter 欄位只產生 not-null 條件；typed conditions 僅序列化已由 SchemaFiles 依欄位型別驗證的運算子和值。
 匯出 solution 的寬鬆 XSD 不能取代 savedquery Create 的執行期版面契約。特殊
 QueryType 只能由既有資料庫元件更新，不能由本檔新建。所有 XML 均由 XDocument 建立，
 不拼接未驗證的 XML 標記。
@@ -60,10 +60,10 @@ internal static class ViewDefinitions
             ?? throw new InvalidDataException("View entity is not in the approved schema.");
         var fields = entity.Fields.Select(field => field.LogicalName).ToHashSet(StringComparer.Ordinal);
         if (view.Columns is null || view.Columns.Count == 0 ||
-            view.Columns.Any(column => !fields.Contains(column)) ||
+            view.Columns.Any(column => !fields.Contains(column) && column is not ("createdon" or "modifiedon")) ||
             view.Columns.Distinct(StringComparer.Ordinal).Count() != view.Columns.Count ||
-            view.Order is null || view.Order.Any(column => !fields.Contains(column)) ||
-            view.Filter is null || view.Filter.Any(condition => !fields.Contains(condition)))
+            view.Order is null || view.Order.Any(column => !fields.Contains(column) && column is not ("createdon" or "modifiedon")) ||
+            view.Filter is null || view.Filter.Any(condition => !fields.Contains(condition) && condition is not ("createdon" or "modifiedon")))
             throw new InvalidDataException("View contains an unknown or invalid attribute.");
 
         var fetchEntity = new XElement("entity", new XAttribute("name", entity.LogicalName));
@@ -74,6 +74,22 @@ internal static class ViewDefinitions
             var filter = new XElement("filter", new XAttribute("type", "and"));
             foreach (var attribute in view.Filter)
                 filter.Add(new XElement("condition", new XAttribute("attribute", attribute), new XAttribute("operator", "not-null")));
+            fetchEntity.Add(filter);
+        }
+        if (view.Conditions is { Count: > 0 })
+        {
+            var filter = new XElement("filter", new XAttribute("type", "and"));
+            foreach (var condition in view.Conditions)
+            {
+                var element = new XElement("condition",
+                    new XAttribute("attribute", condition.Attribute),
+                    new XAttribute("operator", condition.Operator));
+                if (condition.Operator == "in")
+                    foreach (var value in condition.Values) element.Add(new XElement("value", value));
+                else if (condition.Values.Count != 0)
+                    element.Add(new XAttribute("value", condition.Values[0]));
+                filter.Add(element);
+            }
             fetchEntity.Add(filter);
         }
         foreach (var attribute in view.Order)

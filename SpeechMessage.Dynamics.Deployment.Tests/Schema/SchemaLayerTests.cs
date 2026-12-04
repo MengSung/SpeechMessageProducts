@@ -1,13 +1,14 @@
 /*
 檔案整體說明
-目的與定位：驗證 FS schema 分層解析、實體／欄位衝突、產品隔離及新實體 ownership 契約。
+目的與定位：驗證 FS schema 分層解析、實體／欄位衝突、表單 manifest 合併、G1既有表白名單、產品隔離及新實體 ownership 契約。
 主要流程：對正式舊 schema 核對位元組 SHA 與合併後 canonical hash；以每案獨立的臨時 repo fixture
 注入跨層重複實體、平台欄位延伸、欄位重複、缺少 ownership 及租戶業務實體錯誤 ownership。
 依賴與隔離：透過 Deployment parser／planner 與公開 CLI，外部 SDK 以每案專屬替身取代，所有端點與資料均為合成值；
 fixture 由本測試建立並在 Dispose 刪除；CLI 租約確定歸還，不讀 User Secrets、不連接 D365。
 空 UI 替身於兩來源入場辨識表單 FetchXML，還原查詢後依原始格式包裝 alias 空頁；
 其他 QueryExpression 仍走原 metadata 白名單，不新增資料或放寬既有產品隔離斷言。
-故障注入與決定性斷言：合法控制 fixture 必須能讀取；每種衝突必須拒絕完整候選，
+故障注入與決定性斷言：合法控制 fixture 必須能讀取；G1 account/list 擴充須符合固定欄位、型別、phase與跨層契約；表單只可綁定核准的新實體與已宣告欄位，
+重複身份及跨 schema／組織邊界的候選必須拒絕；每種衝突必須拒絕完整候選，
 construction／association 的結果不得含教會專屬 entity，且空層合併不得產生部分 schema。
 正式平台契約另以三組織的真實分層清單驗證加密憑證安全、工作冪等與租戶文字唯一鍵；
 固定期望值來自已核定的既有欄位，不以被測清單反推，能攔下欄位或約束漏帶的回歸。
@@ -34,6 +35,81 @@ namespace SpeechMessage.Dynamics.Deployment.Tests.Schema;
 [Collection("Deployment working directory")]
 public sealed class SchemaLayerTests
 {
+    /// <summary>
+    /// 同一 platform layer 展開多個 schema 檔時，forms manifest 只載入一次；
+    /// 表單的實體與欄位白名單由完整合併後的 schema 驗證。
+    /// </summary>
+    [Fact]
+    public void Layers_MultiplePlatformFiles_LoadFormsExactlyOnce()
+    {
+        using var fixture = SchemaLayerFixture.Create(
+            """{"schemaVersion":1,"organizations":{"construction":["platform"]},"forms":{"platform":[{"entity":"new_business","name":"業務表單","tabs":[{"name":"general","label":"一般","sections":[{"name":"details","label":"資料","columns":2,"attributes":["new_name"]}]}]}]}}""",
+            new Dictionary<string, string>
+            {
+                ["platform/00-core.schema.json"] = SchemaLayerFixture.Schema(
+                    SchemaLayerFixture.NewEntity("new_business", "UserOwned", tenantLookup: false)),
+                ["platform/10-extension.schema.json"] = SchemaLayerFixture.Schema(
+                    SchemaLayerFixture.Account("new_extension"))
+            });
+
+        var schema = SchemaFiles.LoadForOrganization(fixture.Root, "construction");
+        var form = Assert.Single(schema.Forms);
+        Assert.Equal("new_business", form.Entity);
+        Assert.Equal("業務表單", form.Name);
+        Assert.Equal("new_name", Assert.Single(Assert.Single(Assert.Single(form.Tabs).Sections).Attributes));
+    }
+
+    /// <summary>
+    /// forms manifest 只允許新實體主表單；對 account 等既有實體的表單候選必須在部署前拒絕。
+    /// </summary>
+    [Fact]
+    public void Layers_FormForExistingEntity_Refused()
+    {
+        using var fixture = SchemaLayerFixture.Create(
+            """{"schemaVersion":1,"organizations":{"construction":["platform"]},"forms":{"platform":[{"entity":"account","name":"既有表單","tabs":[{"name":"general","label":"一般","sections":[{"name":"details","label":"資料","columns":1,"attributes":["new_first"]}]}]}]}}""",
+            new Dictionary<string, string>
+            {
+                ["platform/00-core.schema.json"] = SchemaLayerFixture.Schema(
+                    SchemaLayerFixture.Account("new_first"))
+            });
+
+        Assert.Throws<InvalidDataException>(() => SchemaFiles.LoadForOrganization(fixture.Root, "construction"));
+    }
+
+    /// <summary>
+    /// 新實體表單引用未列入其 schema 的欄位時，完整組合拒絕候選，避免 XML 產生器或 SDK 才發現錯誤。
+    /// </summary>
+    [Fact]
+    public void Layers_FormUnknownAttribute_Refused()
+    {
+        using var fixture = SchemaLayerFixture.Create(
+            """{"schemaVersion":1,"organizations":{"construction":["platform"]},"forms":{"platform":[{"entity":"new_business","name":"業務表單","tabs":[{"name":"general","label":"一般","sections":[{"name":"details","label":"資料","columns":1,"attributes":["new_unknown"]}]}]}]}}""",
+            new Dictionary<string, string>
+            {
+                ["platform/00-core.schema.json"] = SchemaLayerFixture.Schema(
+                    SchemaLayerFixture.NewEntity("new_business", "UserOwned", tenantLookup: false))
+            });
+
+        Assert.Throws<InvalidDataException>(() => SchemaFiles.LoadForOrganization(fixture.Root, "construction"));
+    }
+
+    /// <summary>
+    /// 同一實體同名表單不可依檔案順序覆寫或重複建立；即使其欄位清單不同也拒絕完整候選。
+    /// </summary>
+    [Fact]
+    public void Layers_DuplicateFormIdentity_Refused()
+    {
+        using var fixture = SchemaLayerFixture.Create(
+            """{"schemaVersion":1,"organizations":{"construction":["platform"]},"forms":{"platform":[{"entity":"new_business","name":"業務表單","tabs":[{"name":"general","label":"一般","sections":[{"name":"details","label":"資料","columns":1,"attributes":["new_name"]}]}]},{"entity":"new_business","name":"業務表單","tabs":[{"name":"general","label":"一般","sections":[{"name":"details","label":"資料","columns":1,"attributes":["new_name"]}]}]}]}}""",
+            new Dictionary<string, string>
+            {
+                ["platform/00-core.schema.json"] = SchemaLayerFixture.Schema(
+                    SchemaLayerFixture.NewEntity("new_business", "UserOwned", tenantLookup: false))
+            });
+
+        Assert.Throws<InvalidDataException>(() => SchemaFiles.LoadForOrganization(fixture.Root, "construction"));
+    }
+
     /// <summary>
     /// 平台資料夾新增第二份欄位清單時，layer 層級的公用檢視只載入一次；
     /// 若按每個檔案重複附加，後續 plan 會錯誤出現兩個同名操作。
@@ -127,12 +203,22 @@ public sealed class SchemaLayerTests
             using var json = JsonDocument.Parse(File.ReadAllText(Assert.Single(
                 Directory.GetFiles(fixture.Root, "schema-plan.json", SearchOption.AllDirectories))));
             Assert.True(json.RootElement.TryGetProperty("ui", out var ui), "Public layered plan must include its UI operations.");
-            Assert.Single(ui.GetProperty("views").EnumerateArray());
+            Assert.Equal(organization == "goodshepherd20" ? 9 : 6, ui.GetProperty("views").GetArrayLength());
+            Assert.Equal(organization == "goodshepherd20" ? 8 : 5, ui.GetProperty("forms").GetArrayLength());
             Assert.Equal(organization, plan.Organization);
             Assert.Contains(plan.Operations, operation =>
                 operation.Entity == "new_linechannel" && operation.Name == "new_accesstokenencrypted");
             Assert.Contains(plan.Operations, operation =>
                 operation.Kind == "CreateKey" && operation.Name == "new_ak_localizedtext");
+            if (organization == "goodshepherd20")
+            {
+                Assert.Contains(plan.Operations, operation => operation.Kind == "CreateAttribute"
+                    && operation.Entity == "account" && operation.Name == "new_plancode");
+                Assert.Contains(plan.Operations, operation => operation.Kind == "CreateLookup"
+                    && operation.Entity == "list" && operation.Name == "new_pastoralnodeid");
+                Assert.Equal(2, plan.Operations.Count(operation => operation.Kind == "CreateKey"
+                    && operation.Entity == "new_tenantapplication"));
+            }
             Assert.Equal(1, connector.Returned);
             Assert.Equal(0, connector.Service.Writes);
         }
@@ -201,6 +287,15 @@ public sealed class SchemaLayerTests
                 SetResponse(entity, "Keys", Array.Empty<EntityKeyMetadata>());
                 Entities.Add(entity);
             }
+            var list = new EntityMetadata { MetadataId = Guid.NewGuid(), LogicalName = "list", OwnershipType = OwnershipTypes.OrganizationOwned };
+            SetResponse(list, "PrimaryIdAttribute", "listid");
+            SetResponse(list, "PrimaryNameAttribute", "listname");
+            SetResponse(list, "Attributes", new AttributeMetadata[]
+            {
+                new StringAttributeMetadata { MetadataId = Guid.NewGuid(), LogicalName = "listname", MaxLength = 500 }
+            });
+            SetResponse(list, "Keys", Array.Empty<EntityKeyMetadata>());
+            Entities.Add(list);
         }
 
         /// <summary>
@@ -370,7 +465,7 @@ public sealed class SchemaLayerTests
     {
         using var fixture = SchemaLayerFixture.FromRepository();
         var schema = SchemaFiles.LoadForOrganization(fixture.Root, "goodshepherd20");
-        Assert.Equal(8, schema.ActivePhase);
+        Assert.Equal(9, schema.ActivePhase);
         var entity = Assert.Single(schema.Entities, item => item.LogicalName == "new_offeringcategory");
         Assert.Equal("UserOwned", entity.OwnershipType);
         Assert.True(entity.Audit);
@@ -384,6 +479,97 @@ public sealed class SchemaLayerTests
         Assert.Collection(key.Attributes,
             attribute => Assert.Equal("new_accountid", attribute),
             attribute => Assert.Equal("new_code", attribute));
+    }
+
+    /// <summary>G1只允許方案代碼跨層延伸及list的三個既有欄；欄名、型別、長度與phase必須符合核定清單。</summary>
+    [Fact]
+    public void Layers_G1AccountAndListExtensions_MatchApprovedContract()
+    {
+        using var fixture = SchemaLayerFixture.FromRepository();
+        var schema = SchemaFiles.LoadForOrganization(fixture.Root, "goodshepherd20");
+        var account = Assert.Single(schema.Entities, entity => entity.LogicalName == "account");
+        var list = Assert.Single(schema.Entities, entity => entity.LogicalName == "list");
+        var planCode = Assert.Single(account.Fields, field => field.LogicalName == "new_plancode");
+
+        Assert.Equal("string", planCode.Type);
+        Assert.Equal(32, planCode.MaxLength);
+        Assert.Equal(9, planCode.Phase);
+        Assert.False(planCode.Required);
+        Assert.Equal(3, list.Fields.Count);
+        var node = Assert.Single(list.Fields, field => field.LogicalName == "new_pastoralnodeid");
+        Assert.Equal("lookup", node.Type);
+        Assert.Equal("new_pastoralnode", node.Target);
+        Assert.Equal("NoCascade", node.CascadeMerge);
+        Assert.Equal(9, node.Phase);
+        var meetingTime = Assert.Single(list.Fields, field => field.LogicalName == "new_meetingtime");
+        Assert.Equal("string", meetingTime.Type);
+        Assert.Equal(100, meetingTime.MaxLength);
+        Assert.Equal(9, meetingTime.Phase);
+        var meetingPlace = Assert.Single(list.Fields, field => field.LogicalName == "new_meetingplace");
+        Assert.Equal("string", meetingPlace.Type);
+        Assert.Equal(200, meetingPlace.MaxLength);
+        Assert.Equal(9, meetingPlace.Phase);
+    }
+
+    /// <summary>跨層account extension若把核定方案代碼換成其他欄位，完整組合必須拒絕且不發布部分schema。</summary>
+    [Fact]
+    public void Layers_G1AccountExtension_UnknownFieldRefused()
+    {
+        using var fixture = SchemaLayerFixture.FromRepository();
+        var path = Path.Combine(fixture.Root, "d365", "schema", "goodshepherd.schema.json");
+        var original = File.ReadAllText(path, Encoding.UTF8);
+        Assert.Contains("new_plancode", original, StringComparison.Ordinal);
+        File.WriteAllText(path, original.Replace("new_plancode", "new_unapprovedplan", StringComparison.Ordinal), new UTF8Encoding(false));
+
+        Assert.Throws<InvalidDataException>(() => SchemaFiles.LoadForOrganization(fixture.Root, "goodshepherd20"));
+    }
+
+    /// <summary>三測試組織共用同一組五個G1平台實體與phase 9；產品實體、檢視及表單只存在於goodshepherd20。</summary>
+    [Theory]
+    [InlineData("goodshepherd20")]
+    [InlineData("construction")]
+    [InlineData("association")]
+    public void Layers_G1Definitions_ArePartitionedByOrganization(string organization)
+    {
+        using var fixture = SchemaLayerFixture.FromRepository();
+        var schema = SchemaFiles.LoadForOrganization(fixture.Root, organization);
+        var platformEntities = new[]
+        {
+            "new_tenantapplication", "new_memberinvite", "new_menuset", "new_importjob", "new_tenantsetting"
+        };
+        var productEntities = new[] { "new_pastoralnode", "new_memberdraft", "new_bulletin" };
+
+        Assert.Equal(9, schema.ActivePhase);
+        Assert.All(platformEntities, name => Assert.Contains(schema.Entities, entity => entity.LogicalName == name && entity.IsNew));
+        if (organization == "goodshepherd20")
+        {
+            Assert.All(productEntities, name => Assert.Contains(schema.Entities, entity => entity.LogicalName == name && entity.IsNew));
+            Assert.Equal(8, schema.Forms.Count);
+            Assert.Equal(9, schema.Views.Count);
+        }
+        else
+        {
+            Assert.DoesNotContain(schema.Entities, entity => productEntities.Contains(entity.LogicalName, StringComparer.Ordinal));
+            Assert.Equal(5, schema.Forms.Count);
+            Assert.Equal(6, schema.Views.Count);
+        }
+
+        var application = Assert.Single(schema.Entities, entity => entity.LogicalName == "new_tenantapplication");
+        Assert.Collection(application.Keys.OrderBy(key => key.LogicalName, StringComparer.Ordinal),
+            key => Assert.Equal("new_ak_tenantapplication_correlation", key.LogicalName),
+            key => Assert.Equal("new_ak_tenantapplication_openguard", key.LogicalName));
+        Assert.DoesNotContain(application.Fields, field => field.LogicalName is "new_verifiedon" or "new_consenton");
+        var address = Assert.Single(application.Fields, field => field.LogicalName == "new_orgaddress");
+        Assert.Equal("string", address.Type);
+        Assert.Equal(500, address.MaxLength);
+        Assert.False(address.Required);
+        var estimatedMembers = Assert.Single(application.Fields, field => field.LogicalName == "new_estimatedmembercount");
+        Assert.Equal("integer", estimatedMembers.Type);
+        Assert.Equal(9, estimatedMembers.Phase);
+        Assert.False(estimatedMembers.Required);
+        Assert.All(application.Fields, field => Assert.Equal(9, field.Phase));
+        Assert.True(Assert.Single(application.Fields, field => field.LogicalName == "new_name").Required);
+        Assert.True(Assert.Single(application.Fields, field => field.LogicalName == "new_orgname").Required);
     }
 
     /// <summary>

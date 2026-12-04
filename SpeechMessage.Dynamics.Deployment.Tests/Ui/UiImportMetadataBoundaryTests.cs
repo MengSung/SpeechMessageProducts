@@ -310,6 +310,30 @@ public sealed class UiImportMetadataBoundaryTests
         return references;
     }
 
+    /// <summary>以合成 SDK 核對 C-025 只發布固定實體一次，實質 XML 或結構漂移時零發布，並且全程零匯入。</summary>
+    [Theory]
+    [InlineData("<grid object='1' name='view'></grid>", null, true)]
+    [InlineData("<grid object='2' name='view'></grid>", null, false)]
+    [InlineData("<grid object='1' name='view'></grid>", "length", false)]
+    [InlineData("<grid name='view' object='1' />", null, false)]
+    public void C025_ChannelPublication_RequiresExactlyOneFormattingDifference(string pending, string? change, bool allowed)
+    {
+        using var service = new MetadataService { ChannelPendingLayout = pending, Change = change };
+        using var log = new StringWriter();
+
+        var error = Record.Exception(() => UiSolutionDeployment.PublishGs2ChannelFormatting(service, log, default));
+
+        if (allowed)
+        {
+            Assert.Null(error);
+            Assert.Equal(4, service.MetadataReads.Count);
+        }
+        else Assert.IsType<InvalidDataException>(error);
+        Assert.Equal(allowed ? 1 : 0, service.Publishes);
+        Assert.Equal(0, service.Imports);
+        Assert.Equal(0, service.Disposals);
+    }
+
     /// <summary>
     /// 建立完整且獨立的 SDK metadata 回應，供既有 UI fixture 補上必要新查詢。
     /// 正式 ID 由固定合成名稱決定；不以顯示標籤合併欄位，不取得組織或業務資料。
@@ -415,6 +439,23 @@ public sealed class UiImportMetadataBoundaryTests
     /// <summary>合成 entity-level 發布服務；UI 來源固定相同，metadata 差異獨立注入，禁止所有業務資料存取。</summary>
     private sealed class MetadataService : IOrganizationService, IDisposable
     {
+        /// <summary>指定 C-025 合成檢視的未發布 XML；空值維持既有匯入案例的空頁。</summary>
+        internal string? ChannelPendingLayout { get; init; }
+
+        /// <summary>正反對照共用已發布資料，獨立設定未發布內容以控制護欄測試。</summary>
+        private EntityCollection UiRows(QueryBase query, bool unpublished)
+        {
+            if (ChannelPendingLayout is null || UiFormFetchTestAdapter.Query(query).EntityName != "savedquery")
+                return UiFormFetchTestAdapter.Wrap(query, new EntityCollection());
+
+            return new EntityCollection([new Entity("savedquery", new Guid("07afd0c0-09eb-f111-8ccf-00155d007916"))
+            {
+                ["returnedtypecode"] = "new_linechannel",
+                ["fetchxml"] = "<fetch />",
+                ["layoutxml"] = unpublished ? ChannelPendingLayout : "<grid name='view' object='1' />"
+            }]);
+        }
+
         /// <summary>逐次記錄強型別 metadata 範圍及發布狀態，不保存 SDK request。</summary>
         internal List<(string Entity, bool Unpublished)> MetadataReads { get; } = new();
         /// <summary>只保留回應弱參照供回收斷言，Dispose 清除清單；不替產品延長任何 SDK 生命週期。</summary>
@@ -465,7 +506,7 @@ public sealed class UiImportMetadataBoundaryTests
             if (request is RetrieveEntityRequest retrieve)
             {
                 Assert.Equal(EntityFilters.All, retrieve.EntityFilters);
-                Assert.Equal("new_example", retrieve.LogicalName);
+                Assert.Equal(ChannelPendingLayout is null ? "new_example" : "new_linechannel", retrieve.LogicalName);
                 Assert.Equal(Guid.Empty, retrieve.MetadataId);
                 MetadataReads.Add((retrieve.LogicalName, retrieve.RetrieveAsIfPublished));
                 if (MetadataFault is not null) throw MetadataFault;
@@ -522,12 +563,13 @@ public sealed class UiImportMetadataBoundaryTests
                 var query = unpublished.Query;
                 _ = UiFormFetchTestAdapter.Query(query);
                 return new RetrieveUnpublishedMultipleResponse
-                { Results = { ["EntityCollection"] = UiFormFetchTestAdapter.Wrap(query, new EntityCollection()) } };
+                { Results = { ["EntityCollection"] = UiRows(query, true) } };
             }
             if (request.RequestName == "ImportSolution") { Imports++; AfterImport?.Invoke(); return new OrganizationResponse(); }
             if (request is PublishXmlRequest publish)
             {
-                Assert.Contains("<entity>new_example</entity>", publish.ParameterXml, StringComparison.Ordinal);
+                var target = ChannelPendingLayout is null ? "new_example" : "new_linechannel";
+                Assert.Equal($"<importexportxml><entities><entity>{target}</entity></entities></importexportxml>", publish.ParameterXml);
                 Publishes++;
                 PendingSchemaPublished = Change is not null;
                 return new PublishXmlResponse();
@@ -565,7 +607,7 @@ public sealed class UiImportMetadataBoundaryTests
         public EntityCollection RetrieveMultiple(QueryBase query)
         {
             Assert.Contains(UiFormFetchTestAdapter.Query(query).EntityName, UiTables);
-            return UiFormFetchTestAdapter.Wrap(query, new EntityCollection());
+            return UiRows(query, false);
         }
         /// <summary>外層 owner 釋放時清除回呼及讀取紀錄，不留跨案例參照。</summary>
         public void Dispose()

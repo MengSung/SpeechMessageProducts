@@ -16,7 +16,7 @@ namespace SpeechMessage.Approvals.Tests;
 public sealed class ApprovalSchemaTests
 {
     private static readonly JsonSerializerOptions SchemaJson = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
-    /// <summary>缺檔或事件鍵／CAS 變動必須先紅燈，四個 key 欄必填；activePhase=8 與正式分層身份一致，欄位 phase=1；兩者不是工作包 F9 的編號；明文 token 不可出現在 schema。</summary>
+    /// <summary>缺檔或事件鍵／CAS 變動必須先紅燈，四個 key 欄必填；activePhase=9 與正式分層部署階段一致，欄位 phase=1；兩者不是工作包 F9 的編號；明文 token 不可出現在 schema。</summary>
     [Fact]
     public void Schema_ApprovalIdentityKeyAndCapability_AreExact()
     {
@@ -24,7 +24,7 @@ public sealed class ApprovalSchemaTests
         Assert.True(File.Exists(path), "Missing F9 approval schema.");
         using var document = JsonDocument.Parse(File.ReadAllText(path));
         var root = document.RootElement;
-        Assert.Equal(1, root.GetProperty("schemaVersion").GetInt32()); Assert.Equal(8, root.GetProperty("activePhase").GetInt32());
+        Assert.Equal(1, root.GetProperty("schemaVersion").GetInt32()); Assert.Equal(9, root.GetProperty("activePhase").GetInt32());
         var entity = Assert.Single(root.GetProperty("entities").EnumerateArray());
         Assert.Equal("new_approval", entity.GetProperty("logicalName").GetString()); Assert.True(entity.GetProperty("isNew").GetBoolean());
         Assert.Equal("UserOwned", entity.GetProperty("ownershipType").GetString()); Assert.True(entity.GetProperty("optimisticConcurrency").GetBoolean());

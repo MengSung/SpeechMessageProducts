@@ -5,7 +5,7 @@
 
 - 正式 `DeploymentCli.Run`、`RunWithInput`、`RunWithCatalog` 固定使用
   `GetSharedOrganizationLockDirectory()`；呼叫端改 `artifactRoot` 不改變正式共享鎖。
-- 合成 shadow／switch 測試明確呼叫 internal `RunSyntheticShadow`。
+- 合成 shadow／switch 與 GS2 守門 CLI 測試明確呼叫 internal `RunSynthetic`。
   接縫只接受正式組件之外的合成 connector，且輸出根必須是 Temp 的真子樹；
   相對路徑、Temp 本身、外部根及現存 link／junction 均拒絕。
 - 合成共享鎖放在案例輸出根的固定 `.synthetic-shared-locks`；

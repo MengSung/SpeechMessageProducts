@@ -1,0 +1,24 @@
+Organization=goodshepherd20
+Started=2026-12-04T20:10:07.5409739+08:00
+Ended=2026-12-04T20:11:18.0976982+08:00
+Exit=0
+已經開始建置於 2026/12/4 下午 08:10:07。
+D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\SpeechMessage.Dynamics.Deployment.Tests\bin\Release\net10.0\SpeechMessage.Dynamics.Deployment.Tests.dll 的測試回合 (.NETCoreApp,Version=v10.0)
+總共有 1 個測試檔案與指定的模式相符。
+[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v2.5.6+bf9b858c26 (64-bit .NET 10.0.15)
+[xUnit.net 00:00:00.09]   Discovering: SpeechMessage.Dynamics.Deployment.Tests
+[xUnit.net 00:00:00.30]   Discovered:  SpeechMessage.Dynamics.Deployment.Tests
+[xUnit.net 00:00:00.31]   Starting:    SpeechMessage.Dynamics.Deployment.Tests
+[xUnit.net 00:01:09.57]   Finished:    SpeechMessage.Dynamics.Deployment.Tests
+  已通過 SpeechMessage.Dynamics.Deployment.Tests.Live.Gs2.G1ReadbackTests.Schema_Verify_NoDrift(organization: "goodshepherd20") [1 m 9 s]
+
+測試回合成功。
+測試數總計: 1
+     通過: 1
+ 時間總計: 1.1651 分鐘
+
+建置成功。
+    0 個警告
+    0 個錯誤
+
+經過時間 00:01:10.32

@@ -205,6 +205,19 @@ internal sealed partial class DeploymentEngine
     }
 
     /// <summary>
+    /// 守門批次只新增組件、型別和步驟。影像補齊僅限同一份計畫剛建立的步驟，
+    /// 因此不能藉由共用的映像調整命令改動既有註冊。
+    /// </summary>
+    internal static void ValidateGuardAddOnly(DeploymentPlan plan)
+    {
+        var newSteps = plan.Operations.Where(operation => operation.Kind == "CreateStep")
+            .Select(operation => operation.Key).ToHashSet(StringComparer.Ordinal);
+        if (plan.Operations.Any(operation => operation.Kind is not ("CreateAssembly" or "CreateType" or "CreateStep") &&
+            (operation.Kind != "ReconcileImages" || !newSteps.Contains(operation.Key))))
+            throw new InvalidDataException("The GS2 guard plan must only add new registration components.");
+    }
+
+    /// <summary>
     /// 驗證 plan hash 後重讀新三測試組織的名稱及正式 ID，必須與 plan 綁定相同；
     /// 缺少或空 ID 不能降級成 legacy。接著驗來源清單、DLL 與即時 metadata 指紋，
     /// 再完成安全 export 並依核准操作寫入。身分失敗早於 metadata、export 及任何 SDK 寫入；
@@ -224,6 +237,8 @@ internal sealed partial class DeploymentEngine
         ValidateManifest(manifest, image);
         ValidatePlatformOrganization(manifest, plan.Organization);
         ValidatePlanHash(plan);
+        if (manifest.AssemblyName == RegistrationManifestLoader.GuardAssemblyName)
+            ValidateGuardAddOnly(plan);
         if (plan.OrganizationId != ReadRegistrationOrganizationId(plan.Organization))
             throw new InvalidDataException("Registration plan organization identity has changed or is missing.");
         ValidateRegistrationAttributes(manifest);
@@ -239,6 +254,9 @@ internal sealed partial class DeploymentEngine
         {
             throw new InvalidDataException("組織現況已改變，必須重新產生 plan。");
         }
+        if (manifest.AssemblyName == RegistrationManifestLoader.GuardAssemblyName &&
+            !plan.Operations.SequenceEqual(inspection.Operations))
+            throw new InvalidDataException("The GS2 guard plan does not match the server-derived registration operations.");
 
         var exportPath = Path.Combine(directory, "export.json");
         WriteExport(plan.Organization, exportPath, manifest.AssemblyName);
@@ -326,7 +344,7 @@ internal sealed partial class DeploymentEngine
             export.Images.Select(image => image.Id).Distinct().Count() != export.Images.Count)
             throw new InvalidDataException("Export does not match the target assembly or image parent.");
         (Entity[] Types, Entity[] Steps)? platformRollbackRows =
-            string.Equals(manifest.AssemblyName, PlatformAssemblyName, StringComparison.Ordinal)
+            manifest.AssemblyName is PlatformAssemblyName or RegistrationManifestLoader.GuardAssemblyName
             ? ValidatePlatformRollbackScope(manifest, export)
             : null;
         // 所有原步驟必須存在且仍屬原型別；缺失時在組件更新前拒絕，避免部分回復。
@@ -398,9 +416,9 @@ internal sealed partial class DeploymentEngine
         RegistrationManifest manifest,
         DeploymentExport export)
     {
-        if (!string.Equals(export.ManagedAssemblyName, PlatformAssemblyName, StringComparison.Ordinal) ||
+        if (!string.Equals(export.ManagedAssemblyName, manifest.AssemblyName, StringComparison.Ordinal) ||
             (export.Assembly is not null &&
-             !string.Equals(export.Assembly.Name, PlatformAssemblyName, StringComparison.Ordinal)))
+             !string.Equals(export.Assembly.Name, manifest.AssemblyName, StringComparison.Ordinal)))
             throw new InvalidDataException("Platform rollback export assembly identity is invalid.");
 
         var expectedTypes = manifest.Steps.Select(step => step.Type).ToHashSet(StringComparer.Ordinal);
@@ -435,7 +453,7 @@ internal sealed partial class DeploymentEngine
                 throw new InvalidDataException("Platform rollback export contains an unknown or duplicate image.");
         }
 
-        var assembly = FindAssembly(PlatformAssemblyName);
+        var assembly = FindAssembly(manifest.AssemblyName);
         if (assembly is null)
         {
             if (export.Types.Count != 0 || export.Steps.Count != 0 || export.Images.Count != 0)
@@ -1084,7 +1102,7 @@ internal sealed partial class DeploymentEngine
         if (export.SchemaVersion is not (1 or 2) ||
             (export.SchemaVersion == 1 && (export.ManagedAssemblyName != "SpeechMessage.Dynamics.Plugins" || export.Images.Count != 0)) ||
             (export.SchemaVersion == 2 && export.ManagedAssemblyName is not
-                ("SpeechMessage.Dynamics.Plugins" or "SpeechMessage.Dynamics.Workflows" or PlatformAssemblyName)) ||
+                ("SpeechMessage.Dynamics.Plugins" or "SpeechMessage.Dynamics.Workflows" or PlatformAssemblyName or RegistrationManifestLoader.GuardAssemblyName)) ||
             !string.Equals(export.Organization, organization, StringComparison.Ordinal) ||
             !string.Equals(export.Sha256, HashText(canonical), StringComparison.Ordinal))
         {
@@ -1734,7 +1752,7 @@ internal sealed partial class DeploymentEngine
 
     /// <summary>明列既有兩組件及 F3 平台組件，避免其他輸入以共通 package 名稱進入 export。</summary>
     private static bool IsSupportedManagedAssemblyName(string assemblyName) =>
-        assemblyName is "SpeechMessage.Dynamics.Plugins" or "SpeechMessage.Dynamics.Workflows" or PlatformAssemblyName;
+        assemblyName is "SpeechMessage.Dynamics.Plugins" or "SpeechMessage.Dynamics.Workflows" or PlatformAssemblyName or RegistrationManifestLoader.GuardAssemblyName;
 
     /// <summary>舊模組切換／影子入口只允許catalog的test種類；一般部署的白名單檢查不能擴張此權限。</summary>
     internal void ValidateTestOrganization(string organization)

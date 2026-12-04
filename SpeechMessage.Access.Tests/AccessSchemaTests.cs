@@ -5,14 +5,14 @@
  * 不以產品程式的常數反推預期值，也不把 JSON 可解析冒充 D365 已部署。
  * 主要功能與流程：先讀本工作樹正式 JSON，以獨立欄位、選項及唯一鍵清單核對四張表；
  * 掃描平台資料夾的完整欄位身份，並反射呼叫已建置 Deployment 的正式分層解析器與
- * CLI 純參數解析器，驗證三產品組合及拒絕單檔覆寫，不呼叫 CLI Main、Run 或 connector。
+ * CLI 純參數解析器，驗證三產品的分層範圍及單檔覆寫拒絕，不呼叫 CLI Main、Run 或 connector。
  * 故障注入與斷言：schema 缺檔須明確失敗；臨時候選先證明可載入，再注入跨檔重複欄位，
  * 必須得到 InvalidDataException，不允許最後一筆覆蓋、顯示名稱去重或部分發布。
  * 使用邊界與隔離：只讀 repo schema、文件及本機組件；不讀設定、User Secrets、業務資料，
  * 不啟動 Host、不連 D365／LINE／VM。反射測試要求同組態 Deployment 事先建置，
  * 缺組件必須失敗而非跳過；組件載入僅在測試程序存活，沒有產品請求或跨租戶狀態。
  * 資源與維護驗證：每份 JsonDocument 由單案 using 釋放，檔案讀取同步關閉；
- * 唯一臨時 repo 只保存兩份不含秘密的 schema，finally 刪除並斷言目錄不存在。
+ * 唯一臨時 repo 保存不含秘密的平台 schema 及相依檔，finally 刪除並斷言目錄不存在。
  * 無背景工作、計時器、網路或共享可變集合。文件與位元組測試保護 D17、Group 待補、
  * FS Step 3b 零寫入及 UTF-8 無 BOM／CRLF；離線通過不代表 Active 索引或實機隔離驗收。
  */
@@ -41,7 +41,7 @@ public sealed class AccessSchemaTests
         using var document = ReadSchema();
         var root = document.RootElement;
         Assert.Equal(1, root.GetProperty("schemaVersion").GetInt32());
-        Assert.Equal(8, root.GetProperty("activePhase").GetInt32());
+        Assert.Equal(9, root.GetProperty("activePhase").GetInt32());
         Assert.Equal("SpeechMessageCore", root.GetProperty("solution").GetString());
         Assert.Equal("SpeechMessagePublisher", root.GetProperty("publisher").GetString());
         Assert.Equal("new", root.GetProperty("prefix").GetString());
@@ -198,7 +198,7 @@ public sealed class AccessSchemaTests
     }
 
     /// <summary>
-    /// 先用 core＋F8 的合法臨時候選通過正式解析，再加入完全相同的第二份 F8；
+    /// 先用當前 phase 的完整平台相依檔通過正式解析，再加入完全相同的第二份 F8；
     /// 必須因跨檔 attribute 衝突拒絕，而非因 fixture 原本缺欄或 lookup 壞掉假通過。
     /// </summary>
     [Fact]
@@ -211,8 +211,8 @@ public sealed class AccessSchemaTests
         {
             Directory.CreateDirectory(platform);
             var source = Path.Combine(RepositoryRoot(), "d365", "schema", "platform");
-            foreach (var name in new[] { "00-core.schema.json", "f8-access.schema.json" })
-                File.Copy(Path.Combine(source, name), Path.Combine(platform, name));
+            foreach (var path in Directory.EnumerateFiles(source, "*.schema.json"))
+                File.Copy(path, Path.Combine(platform, Path.GetFileName(path)));
             File.WriteAllText(Path.Combine(root, "d365", "schema", "layers.json"),
                 "{\"schemaVersion\":1,\"organizations\":{\"construction\":[\"platform\"]}}\r\n",
                 new UTF8Encoding(false));

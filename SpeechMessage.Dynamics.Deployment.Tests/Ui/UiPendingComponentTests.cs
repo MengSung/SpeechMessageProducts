@@ -26,6 +26,14 @@ namespace SpeechMessage.Dynamics.Deployment.Tests.Ui;
 /// <summary>保護真匯入入口的差異判定、分頁完整性、取消順序與 bounded 快照生命週期。</summary>
 public sealed class UiPendingComponentTests
 {
+    /// <summary>SDK 缺少 XML 欄位沿用原固定空字串投影；只有非空 XML 才解析與正規化。</summary>
+    [Fact]
+    public void XmlCanonicalizer_MissingColumnValue_RemainsEmpty()
+    {
+        Assert.Equal("", UiXmlCanonicalizer.Normalize(""));
+        Assert.Throws<InvalidDataException>(() => UiXmlCanonicalizer.Normalize("  \r\n "));
+    }
+
     /// <summary>相同的已／未發布元件即使未列在方案內也不是 pending，真匯入及定向發布必須成功。</summary>
     [Theory]
     [InlineData("systemform")]
@@ -54,6 +62,57 @@ public sealed class UiPendingComponentTests
         fixture.Service.Unpublished.Single()[column] = "<changed />";
 
         fixture.AssertRejected();
+    }
+
+    /// <summary>FetchXML／LayoutXML 只改屬性次序與元素式排版空白時不產生 pending 或實體發布差異。</summary>
+    [Theory]
+    [InlineData("fetchxml")]
+    [InlineData("layoutxml")]
+    public void Import_XmlAttributeOrderAndFormattingWhitespace_AreEquivalent(string column)
+    {
+        using var fixture = new ImportFixture();
+        var published = Component("savedquery", ComponentId);
+        var unpublished = Component("savedquery", ComponentId);
+        var source = column == "fetchxml"
+            ? "<fetch version=\"1.0\" mapping=\"logical\"><entity name=\"account\"><attribute name=\"name\" /></entity></fetch>"
+            : "<grid name=\"resultset\" object=\"1\"><row name=\"result\"><cell name=\"name\" width=\"150\" /></row></grid>";
+        var formatted = column == "fetchxml"
+            ? "<fetch mapping=\"logical\" version=\"1.0\">\r\n  <entity name=\"account\">\r\n    <attribute name=\"name\"></attribute>\r\n  </entity>\r\n</fetch>"
+            : "<grid object=\"1\" name=\"resultset\">\r\n  <row name=\"result\">\r\n    <cell width=\"150\" name=\"name\"></cell>\r\n  </row>\r\n</grid>";
+        Assert.Equal(UiXmlCanonicalizer.Normalize(source), UiXmlCanonicalizer.Normalize(formatted));
+        published[column] = source;
+        unpublished[column] = formatted;
+        fixture.Service.Seed(published);
+        fixture.Service.Unpublished.Clear();
+        fixture.Service.Unpublished.Add(unpublished);
+
+        fixture.Import();
+
+        Assert.Equal(1, fixture.Service.Imports);
+        Assert.Contains("new_example", fixture.Service.PublishedEntities);
+        fixture.AssertArchiveClosed();
+    }
+
+    /// <summary>屬性值與子節點次序屬 XML 實質內容；正規化不得將任何一種漂移折疊成相同定義。</summary>
+    [Theory]
+    [InlineData("<grid name=\"resultset\" object=\"1\"><row name=\"result\" /></grid>")]
+    [InlineData("<grid name=\"resultset\" object=\"1\"><row name=\"next\" /><row name=\"result\" /></grid>")]
+    [InlineData("<grid name=\"resultset\" object=\"1\"><row name=\"result\"><label> Name </label></row></grid>")]
+    public void Import_XmlAttributeValueNodeOrderOrMixedTextChange_RemainsPending(string changed)
+    {
+        using var fixture = new ImportFixture();
+        var published = Component("savedquery", ComponentId);
+        published["layoutxml"] = "<grid object=\"1\" name=\"resultset\"><row name=\"result\"><label>Name</label></row></grid>";
+        var unpublished = Component("savedquery", ComponentId);
+        unpublished["layoutxml"] = published.GetAttributeValue<string>("layoutxml");
+        unpublished["layoutxml"] = changed;
+        fixture.Service.Seed(published);
+        fixture.Service.Unpublished.Clear();
+        fixture.Service.Unpublished.Add(unpublished);
+
+        fixture.AssertRejected();
+
+        Assert.Equal(0, fixture.Service.Imports);
     }
 
     /// <summary>相同正式 ID 已在核准根元件時可以發布自己的 XML 差異，避免以一律拒絕取代正確比較。</summary>

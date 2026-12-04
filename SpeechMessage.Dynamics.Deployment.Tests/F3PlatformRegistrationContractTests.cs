@@ -8,6 +8,7 @@
  * 再以 Loader 固定路徑讀取臨時 JSON，並測試 DeploymentEngine.WriteExport。
  * 真公開命令以當案產生的 net462 PE 驗三組織 plan／apply／verify／export／rollback；
  * 好牧人保留三組件，好管家／好學會只提供平台 DLL，故誤載教會組件必使測試失敗。
+ * 守門模式另經案例私有鎖驗證新增清單、實體覆蓋、回復與既有 F3 組件身分。
  * 故障注入與決定性斷言：注入第四組件、額外或相似入口、其他產品鍵／錯誤映射、
  * 重複 JSON 欄位、錯誤事件階段／模式、Update filter／image 錯配與 secure config，
  * 必須拒絕；舊組件不得接受新設定。Plan／Apply 拒絕 legacy 組織，匯出與回復只允許
@@ -31,6 +32,7 @@ using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 using SpeechMessage.Dynamics.Deployment.Tests.Organizations;
+using SpeechMessage.Dynamics.Deployment.Tests.Schema;
 using SpeechMessage.Dynamics.Deployment;
 using Xunit;
 
@@ -112,6 +114,88 @@ public sealed class F3PlatformRegistrationContractTests
         Assert.DoesNotContain(fixture.Service.Rows,
             row => row.LogicalName is "pluginassembly" or "plugintype" or "sdkmessageprocessingstep" or "sdkmessageprocessingstepimage");
         Assert.Empty(failures);
+        Assert.Equal(6, connector.Calls);
+        Assert.Equal(connector.Calls, connector.Returned);
+    }
+
+/// <summary>
+    /// 用正式 phase 9 清單及當案合成 PE 經真 CLI 建立守門註冊。先驗證零寫入基線，
+    /// 再檢查精確型別、步驟和映像；回復後既有 F3 組件與 SDK 租約數須回到基線。
+    /// 所有寫入與鎖都屬案例私有範圍，結果只證明離線契約。
+    /// </summary>
+    [Theory]
+    [InlineData("goodshepherd20", 7)]
+    [InlineData("construction", 4)]
+    [InlineData("association", 4)]
+    public void GuardCli_OnlyAddsScopedRegistration_AndRollsBack(string organization, int expectedEntities)
+    {
+        using var fixture = new Fixture();
+        using var schema = SchemaLayerFixture.FromRepository();
+        using var repository = fixture.EnterCliRepository();
+        Directory.Move(Path.Combine(schema.Root, "d365", "schema"), Path.Combine(fixture.Root, "d365", "schema"));
+        var plugins = Path.Combine(fixture.Root, "artifacts", "plugins");
+        Directory.CreateDirectory(plugins);
+        const string guardAssembly = "SpeechMessage.Dynamics.Platform.Guards";
+        EmitAssembly(plugins, guardAssembly,
+            "namespace Microsoft.Xrm.Sdk { public interface IPlugin {} } " +
+            "namespace SpeechMessage.Dynamics.Platform.Guards { " +
+            "public sealed class TenantReferenceGuardPlugin : Microsoft.Xrm.Sdk.IPlugin {} }");
+
+        var manifest = RegistrationManifestLoader.LoadTenantGuards(fixture.Root, organization);
+        var entities = manifest.Steps.Select(step => step.Entity).Distinct(StringComparer.Ordinal).ToArray();
+        foreach (var group in manifest.Steps.GroupBy(step => step.Message, StringComparer.Ordinal))
+        {
+            var message = fixture.Service.Rows.SingleOrDefault(row => row.LogicalName == "sdkmessage" &&
+                row.GetAttributeValue<string>("name") == group.Key);
+            if (message is null)
+            {
+                message = new Entity("sdkmessage", Guid.NewGuid()) { ["name"] = group.Key };
+                fixture.Service.Seed(message);
+            }
+            foreach (var step in group)
+                fixture.Service.Seed(new Entity("sdkmessagefilter", Guid.NewGuid())
+                {
+                    ["primaryobjecttypecode"] = step.Entity,
+                    ["sdkmessageid"] = message.ToEntityReference()
+                });
+        }
+
+        var f3Id = Guid.NewGuid();
+        fixture.Service.Seed(new Entity("pluginassembly", f3Id)
+            { ["name"] = PlatformAssembly, ["content"] = "AQID" });
+        var connector = new ScopedConnector(fixture.Service, organization, entities);
+        using var output = new StringWriter(CultureInfo.InvariantCulture);
+        var failures = new List<Exception>();
+        var artifacts = Path.Combine(fixture.Root, "cli");
+        int Run(string command, params string[] options) => DeploymentCli.RunSynthetic(
+            [command, "--org", organization, "--gs2-guards", .. options],
+            connector, output, failures.Add, artifacts, _ => throw new InvalidOperationException("Guard uses no secrets."),
+            TimeSpan.FromSeconds(2));
+        string Find(string name) => Assert.Single(Directory.GetFiles(artifacts, name, SearchOption.AllDirectories));
+
+        Assert.Equal(1, Run("verify"));
+        Assert.Equal(0, Run("export"));
+        var backup = Find("export.json");
+        Assert.Equal(0, Run("plan"));
+        var planPath = Find("plan.json");
+        var plan = JsonSerializer.Deserialize<DeploymentPlan>(File.ReadAllText(planPath))!;
+        Assert.Equal(expectedEntities * 3 + 2, plan.Operations.Count);
+        Assert.All(plan.Operations, operation => Assert.True(operation.Kind is
+            "CreateAssembly" or "CreateType" or "CreateStep" or "ReconcileImages"));
+        Assert.Empty(fixture.Service.Writes);
+
+        Assert.True(Run("apply", "--plan", planPath) == 0, string.Join("\n", failures));
+        Assert.Equal(expectedEntities * 2, fixture.Service.Rows.Count(row => row.LogicalName == "sdkmessageprocessingstep"));
+        Assert.Equal(expectedEntities, fixture.Service.Rows.Count(row => row.LogicalName == "sdkmessageprocessingstepimage"));
+        Assert.DoesNotContain(fixture.Service.Writes, operation => operation.StartsWith("update:", StringComparison.Ordinal));
+        Assert.Equal(0, Run("verify"));
+        Assert.True(Run("rollback", "--from", backup) == 0, string.Join("\n", failures));
+        Assert.Empty(failures);
+        var remaining = Assert.Single(fixture.Service.Rows, row => row.LogicalName == "pluginassembly");
+        Assert.Equal(f3Id, remaining.Id);
+        Assert.Equal("AQID", remaining.GetAttributeValue<string>("content"));
+        Assert.DoesNotContain(fixture.Service.Rows,
+            row => row.LogicalName is "plugintype" or "sdkmessageprocessingstep" or "sdkmessageprocessingstepimage");
         Assert.Equal(6, connector.Calls);
         Assert.Equal(connector.Calls, connector.Returned);
     }
@@ -818,7 +902,7 @@ public sealed class F3PlatformRegistrationContractTests
     }
 
     /// <summary>當案單組織 connector，只借出合成 SDK；計數每次取得與歸還，拒絕其他組織名稱。</summary>
-    private sealed class ScopedConnector(MemoryOrganization service, string organization) : IOrganizationConnector
+    private sealed class ScopedConnector(MemoryOrganization service, string organization, string[]? guardEntities = null) : IOrganizationConnector
     {
         internal int Calls { get; private set; }
         internal int Returned { get; private set; }
@@ -827,7 +911,7 @@ public sealed class F3PlatformRegistrationContractTests
         {
             Assert.Equal(organization, name);
             Calls++;
-            return new OrganizationLease(new PlatformRegistrationService(service, name), () => Returned++);
+            return new OrganizationLease(new PlatformRegistrationService(service, name, guardEntities), () => Returned++);
         }
     }
 
@@ -835,17 +919,24 @@ public sealed class F3PlatformRegistrationContractTests
     /// 測試借用的 SDK 轉接器，只補固定平台欄位 metadata 與當案組織身分；
     /// 其他操作完整委派原記憶體服務，沒有連線或額外 owner，不吞掉未支援請求。
     /// </summary>
-    internal sealed class PlatformRegistrationService(MemoryOrganization inner, string organization) : IOrganizationService
+    internal sealed class PlatformRegistrationService(MemoryOrganization inner, string organization, string[]? guardEntities = null) : IOrganizationService
     {
         private readonly NamedRegistrationService named = new(inner, organization);
-        /// <summary>new_product 回應僅供 filter／image 前置核對；其他官方訊息保留原故障行為。</summary>
+        /// <summary>按案例提供 F3 產品欄位或 G1 租戶欄位的前置 metadata，其他訊息保留原故障行為。</summary>
         public OrganizationResponse Execute(OrganizationRequest request)
         {
-            if (request is RetrieveEntityRequest { LogicalName: "new_linechannel" })
+            if (request is RetrieveEntityRequest read)
             {
-                var entity = new EntityMetadata { LogicalName = "new_linechannel" };
+                AttributeMetadata? attribute = null;
+                if (read.LogicalName == "new_linechannel")
+                    attribute = new StringAttributeMetadata { LogicalName = "new_product" };
+                else if (guardEntities?.Contains(read.LogicalName, StringComparer.Ordinal) == true)
+                    attribute = new LookupAttributeMetadata { LogicalName = "new_tenantid" };
+                if (attribute is null) return named.Execute(request);
+
+                var entity = new EntityMetadata { LogicalName = read.LogicalName };
                 typeof(EntityMetadata).GetProperty(nameof(EntityMetadata.Attributes))!.SetValue(entity,
-                    new AttributeMetadata[] { new StringAttributeMetadata { LogicalName = "new_product" } });
+                    new AttributeMetadata[] { attribute });
                 return new RetrieveEntityResponse { Results = { ["EntityMetadata"] = entity } };
             }
             return named.Execute(request);

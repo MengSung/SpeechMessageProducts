@@ -1,12 +1,12 @@
 /*
 檔案整體說明
-目的與定位：FS 真正公開 plan／apply／verify 的 UI 整合測試，避免純 XML／ledger helper
-通過卻沒有建立、加入方案或讀回已發布 savedquery 的假完成。
-主要流程：每案建立僅含 account 欄位及一個公用檢視的臨時分層 repo；CLI 使用真實結構
+目的與定位：FS 真正公開 plan／apply／verify 的 UI 整合測試，驗證 SchemaView 與新實體 FormManifest，避免純 XML／ledger helper
+通過卻沒有建立、加入方案或讀回已發布 savedquery／systemform 的假完成。
+主要流程：每案建立 account 或 new_example 欄位與公用檢視的臨時分層 repo；表單案例另載入新實體 FormManifest。CLI 使用真實結構
 規劃器與引擎，SDK 外部邊界接到獨立合成 metadata／UI 資料庫。資料庫從實際 request
-建立下一輪回應，已發布與未發布集合分開，未知 SDK 操作拒絕，不從被測結果產生期望值。
-故障注入：計畫後 XML 或方案根漂移、錯根模式、伺服器未套用外殼修正、計畫外未發布表單、
-同名多 ID、發布未完成及建立後加入方案失敗。外殼修正驗同一正式成員與檢視 IDs 不變，
+建立下一輪回應，savedquery 與 systemform 的已發布／未發布集合分開，方案成員以正式 component type 與 object ID 保存；未知 SDK 操作拒絕，不從被測結果產生期望值。
+故障注入：計畫後 savedquery／systemform XML 或方案根漂移、錯根模式、伺服器未套用外殼修正、計畫外未發布元件、
+既有同名表單內容不符、同名多正式 ID、發布未完成及建立後加入方案失敗。表單只新增且納入 component type 60，重跑保留相同 SystemFormId；外殼修正驗同一正式成員與檢視 IDs 不變，
 完整結構基準在寫入前閉檔、SHA 可讀回，且不擴大發布範圍。
 完整 metadata 回應由本案資料庫脫離複製，補齊關聯與權限集合；供 schema/UI 發布邊界測試
 在真引擎及公開 CLI 注入標籤、cascade、原 SDK 故障與取消，不把缺少 RetrieveEntity 當成拒絕成功。
@@ -16,7 +16,7 @@
 排序與分頁；回應依原始查詢包裝 rawformxml alias，不補缺值或修改兩來源的合成資料。
 續頁故障以合成 SDK 精確計數，驗十六頁與十六 KiB UTF-8 cookie 的邊界及空頁／循環拒絕；
 來源身份缺漏或型別替換不得被當成無差異，新表原生 ID 僅沿本次建立的既有授權流程發布。
-決定性斷言：零差異重跑不再寫入、同一 SavedQueryId 被保留、發布真正讀回、錯誤前零寫入，
+決定性斷言：零差異重跑不再寫入、同一 SavedQueryId／SystemFormId 被保留、表單只新增不更新、type 60 成員精確指向 SDK 回傳 ID、發布真正讀回、錯誤前零寫入，
 部分失敗重新規劃只補缺項，且每個公開命令最後歸還唯一 lease。
 資源與隔離：所有端點、ID、XML 及列均為合成；不讀 User Secrets、不連 D365 或 LINE。
 fixture 恢復 cwd 後刪自己的隨機目錄，沒有背景 task／timer／共用快取；所有 stream 已由 CLI 關閉。
@@ -36,6 +36,7 @@ using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 using SpeechMessage.Dynamics.Deployment.Schema;
+using SpeechMessage.Dynamics.Deployment.Ui;
 using SpeechMessage.Dynamics.Deployment.Tests.Schema;
 using Xunit;
 
@@ -75,6 +76,55 @@ public sealed class UiViewDeploymentTests
         Assert.Equal(0, fixture.Service.MetadataWrites);
         Assert.Equal(1, fixture.Returned);
         Assert.Empty(fixture.Failures);
+    }
+
+    /// <summary>既有 savedquery 只改 XML 屬性次序與元素式排版空白時，規劃不得產生待寫檢視。</summary>
+    [Fact]
+    public void Ui_PublicPlan_ExistingViewFormattingOnly_IsNotPending()
+    {
+        using var fixture = new UiFixture();
+        var id = Guid.NewGuid();
+        var published = View(id);
+        published["fetchxml"] = "<fetch mapping=\"logical\" version=\"1.0\"><entity name=\"account\"><attribute name=\"name\" /></entity></fetch>";
+        published["layoutxml"] = "<grid name=\"resultset\" object=\"1\"><row name=\"result\"><cell name=\"name\" width=\"150\" /></row></grid>";
+        var unpublished = View(id);
+        unpublished["fetchxml"] = "<fetch version=\"1.0\" mapping=\"logical\">\r\n <entity name=\"account\"><attribute name=\"name\"></attribute></entity>\r\n</fetch>";
+        unpublished["layoutxml"] = "<grid object=\"1\" name=\"resultset\">\r\n <row name=\"result\"><cell width=\"150\" name=\"name\"></cell></row>\r\n</grid>";
+        fixture.Service.Published.Add(published);
+        fixture.Service.Views.Add(unpublished);
+
+        var scope = fixture.ReadScope(publishedOnly: false);
+
+        Assert.Empty(UiViewDeployment.Pending(scope));
+        Assert.Equal(0, fixture.Service.UiWrites);
+        Assert.Equal(0, fixture.Service.MetadataWrites);
+        Assert.Equal(0, fixture.Returned);
+    }
+
+    /// <summary>plan 正規化保留 FetchXML／LayoutXML 屬性值；任何值漂移都仍標為 pending。</summary>
+    [Theory]
+    [InlineData("fetchxml", "<fetch mapping=\"logical\" version=\"2.0\"><entity name=\"account\"><attribute name=\"name\" /></entity></fetch>")]
+    [InlineData("layoutxml", "<grid name=\"resultset\" object=\"2\"><row name=\"result\"><cell name=\"name\" width=\"150\" /></row></grid>")]
+    public void Ui_PublicPlan_XmlAttributeValueChange_RemainsPending(string column, string changed)
+    {
+        using var fixture = new UiFixture();
+        var id = Guid.NewGuid();
+        var published = View(id);
+        published["fetchxml"] = "<fetch mapping=\"logical\" version=\"1.0\"><entity name=\"account\"><attribute name=\"name\" /></entity></fetch>";
+        published["layoutxml"] = "<grid name=\"resultset\" object=\"1\"><row name=\"result\"><cell name=\"name\" width=\"150\" /></row></grid>";
+        var unpublished = View(id);
+        unpublished["fetchxml"] = published.GetAttributeValue<string>("fetchxml");
+        unpublished["layoutxml"] = published.GetAttributeValue<string>("layoutxml");
+        unpublished[column] = changed;
+        fixture.Service.Published.Add(published);
+        fixture.Service.Views.Add(unpublished);
+
+        var scope = fixture.ReadScope(publishedOnly: false);
+
+        Assert.Contains(id, UiViewDeployment.Pending(scope));
+        Assert.Equal(0, fixture.Service.UiWrites);
+        Assert.Equal(0, fixture.Service.MetadataWrites);
+        Assert.Equal(0, fixture.Returned);
     }
 
     /// <summary>
@@ -579,6 +629,132 @@ public sealed class UiViewDeploymentTests
         Assert.Equal(5, fixture.Returned);
     }
 
+    /// <summary>
+    /// 公開 CLI 將新實體表單 manifest 納入 UI plan，apply 只建立一張 type 2 systemform 並以 type 60 加入方案；
+    /// 發布後 verify 與第二次 apply 必須沿用相同正式 ID，且不重複 Create、AddSolutionComponent 或 PublishXml。
+    /// </summary>
+    [Fact]
+    public void Ui_PublicApply_NewEntityMainForm_IsAddedAndStableAcrossSecondRun()
+    {
+        using var fixture = new UiFixture(newEntity: true);
+        SetFormManifest(fixture);
+        var firstPlan = fixture.Plan();
+
+        var applyResult = fixture.Run("apply", "--org", "construction", "--plan", firstPlan);
+        Assert.True(applyResult == 0, string.Join("\n", fixture.Failures.Select(failure => failure.ToString())));
+        Assert.Equal(0, fixture.Run("verify", "--org", "construction"));
+        var form = Assert.Single(fixture.Service.PendingForms,
+            row => row.GetAttributeValue<string>("name") == "Synthetic main form");
+        var formId = form.Id;
+        Assert.Equal(1, fixture.Service.FormCreates);
+        var formComponent = Assert.Single(fixture.Service.SolutionComponents,
+            row => row.GetAttributeValue<OptionSetValue>("componenttype")?.Value == 60);
+        Assert.Equal(formId, formComponent.GetAttributeValue<Guid>("objectid"));
+        Assert.Contains(fixture.Service.PublishedForms, row => row.Id == formId);
+
+        var writes = fixture.Service.UiWrites;
+        var secondPlan = fixture.Plan();
+        Assert.Equal(0, fixture.Run("apply", "--org", "construction", "--plan", secondPlan));
+
+        Assert.Equal(writes, fixture.Service.UiWrites);
+        Assert.Equal(1, fixture.Service.FormCreates);
+        Assert.Equal(formId, Assert.Single(fixture.Service.PendingForms,
+            row => row.GetAttributeValue<string>("name") == "Synthetic main form").Id);
+        Assert.Equal(1, fixture.Service.SolutionComponents.Count(
+            row => row.GetAttributeValue<OptionSetValue>("componenttype")?.Value == 60));
+        Assert.Equal(5, fixture.Returned);
+        Assert.Empty(fixture.Failures);
+    }
+
+    /// <summary>
+    /// 同名表單已有多個正式 ID 時，完整 plan 必須拒絕歧義；不能選一筆更新或略過另一筆。
+    /// </summary>
+    [Fact]
+    public void Ui_PublicPlan_DuplicateNewEntityMainFormIdentity_RefusesWithoutWrites()
+    {
+        using var fixture = new UiFixture(newEntity: true, existingSchema: true);
+        SetFormManifest(fixture);
+        var metadataWrites = fixture.Service.MetadataWrites;
+        foreach (var _ in Enumerable.Range(0, 2))
+        {
+            var row = Form("new_example");
+            row["name"] = "Synthetic main form";
+            row["formxml"] = fixture.GeneratedFormXml();
+            fixture.Service.PendingForms.Add(row);
+            fixture.Service.PublishedForms.Add(CopyForm(row));
+        }
+
+        Assert.Equal(1, fixture.Run("plan", "--org", "construction"));
+        Assert.IsType<InvalidDataException>(Assert.Single(fixture.Failures));
+        Assert.Equal(0, fixture.Service.UiWrites);
+        Assert.Equal(metadataWrites, fixture.Service.MetadataWrites);
+        Assert.Equal(0, fixture.Service.FormCreates);
+        Assert.Equal(1, fixture.Returned);
+    }
+
+    /// <summary>
+    /// 已有同名 main form 的 XML 與 manifest 不同時，plan 必須停止而非 Update 既有表單。
+    /// </summary>
+    [Fact]
+    public void Ui_PublicPlan_ExistingNewEntityMainFormMismatch_IsRejectedWithoutUpdate()
+    {
+        using var fixture = new UiFixture(newEntity: true, existingSchema: true);
+        SetFormManifest(fixture);
+        var existing = Form("new_example");
+        existing["name"] = "Synthetic main form";
+        existing["formxml"] = "<form><tabs><tab name=\"unexpected\" /></tabs></form>";
+        fixture.Service.PendingForms.Add(existing);
+        fixture.Service.PublishedForms.Add(CopyForm(existing));
+
+        Assert.Equal(1, fixture.Run("plan", "--org", "construction"));
+        Assert.IsType<InvalidDataException>(Assert.Single(fixture.Failures));
+        Assert.Equal(0, fixture.Service.UiWrites);
+        Assert.Equal(0, fixture.Service.FormCreates);
+        Assert.Equal(1, fixture.Returned);
+    }
+
+    /// <summary>
+    /// SDK Create 後注入同一正式 ID 的 FormXml 漂移；發布前讀回必須拒絕，且不得送出 PublishXml。
+    /// </summary>
+    [Fact]
+    public void Ui_PublicApply_NewFormXmlDriftBeforePublish_IsRejected()
+    {
+        using var fixture = new UiFixture(newEntity: true);
+        SetFormManifest(fixture);
+        fixture.Service.AfterFormWrite = () =>
+            fixture.Service.PendingForms.Single(row => row.GetAttributeValue<string>("name") == "Synthetic main form")
+                ["formxml"] = "<form><tabs><tab name=\"late-change\" /></tabs></form>";
+
+        Assert.Equal(1, fixture.Run("apply", "--org", "construction", "--plan", fixture.Plan()));
+        Assert.Equal("", fixture.Service.LastPublishXml);
+        Assert.Equal(1, fixture.Service.FormCreates);
+        Assert.IsType<InvalidDataException>(Assert.Single(fixture.Failures));
+        Assert.Equal(2, fixture.Returned);
+    }
+
+    /// <summary>合成 D365 批次省略標籤。完整讀回保留所有標籤時發布，實質標籤漂移時在發布前拒絕。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Ui_PublicApply_LabeledFormSources_RequireCompleteLabelMatch(bool drift)
+    {
+        using var fixture = new UiFixture(newEntity: true);
+        SetFormManifest(fixture);
+        fixture.Service.OmitBatchFormLabels = true;
+        if (drift)
+            fixture.Service.AfterFormWrite = () =>
+            {
+                var form = fixture.Service.PendingForms.Single(row => row.GetAttributeValue<string>("name") == "Synthetic main form");
+                var xml = System.Xml.Linq.XElement.Parse(form.GetAttributeValue<string>("formxml"));
+                xml.Descendants("label").First().SetAttributeValue("description", "合成差異");
+                form["formxml"] = xml.ToString(System.Xml.Linq.SaveOptions.DisableFormatting);
+            };
+
+        Assert.Equal(drift ? 1 : 0, fixture.Run("apply", "--org", "construction", "--plan", fixture.Plan()));
+        Assert.Equal(drift, string.IsNullOrEmpty(fixture.Service.LastPublishXml));
+        Assert.Equal(1, fixture.Service.FormCreates);
+    }
+
     /// <summary>相同名稱的不同正式 ID 都保留，配置不能任選其中一個覆蓋；計畫必須明確拒絕歧義。</summary>
     [Fact]
     public void Ui_PublicPlan_AmbiguousSameNameIds_RefusesWithoutDeletingEither()
@@ -601,6 +777,22 @@ public sealed class UiViewDeploymentTests
         ["objecttypecode"] = entity, ["name"] = "Synthetic pending form", ["type"] = new OptionSetValue(2),
         ["formactivationstate"] = new OptionSetValue(1), ["ismanaged"] = false, ["formxml"] = "<form />"
     };
+
+    /// <summary>把每案臨時 layer manifest 限定為一張新實體表單；只寫 fixture 目錄，不修改產品設定檔。</summary>
+    private static void SetFormManifest(UiFixture fixture)
+    {
+        var path = Path.Combine(fixture.Root, "d365", "schema", "layers.json");
+        const string manifest = """{"schemaVersion":1,"organizations":{"construction":["platform"]},"views":{"platform":[{"entity":"new_example","name":"Synthetic public view","columns":["new_name"],"filter":[],"order":[],"isDefault":false}]},"forms":{"platform":[{"entity":"new_example","name":"Synthetic main form","tabs":[{"name":"general","label":"一般資料","sections":[{"name":"details","label":"詳細資料","columns":2,"attributes":["new_name"]}]}]}]}}""";
+        File.WriteAllText(path, manifest.Replace("\n", "\r\n", StringComparison.Ordinal), new UTF8Encoding(false));
+    }
+
+    /// <summary>深複製合成表單列，保持已發布與未發布來源各自擁有可變 row。</summary>
+    private static Entity CopyForm(Entity source)
+    {
+        var copy = new Entity(source.LogicalName, source.Id);
+        copy.Attributes.AddRange(source.Attributes);
+        return copy;
+    }
 
     /// <summary>產生同名候選來注入歧義；兩筆不同 ID 均須由產品保留且拒絕任選。</summary>
     private static Entity View(Guid id) => new("savedquery", id)
@@ -690,6 +882,12 @@ public sealed class UiViewDeploymentTests
             var snapshot = SchemaMetadata.Read(Service, OrganizationCatalog.LoadDefault().GetTest("construction"), CancellationToken.None);
             return UiViewDeployment.ReadScope(Service, definition, snapshot, CancellationToken.None, publishedOnly);
         }
+        /// <summary>用正式純產生器取得本案例期望 XML，測試不從受測 SDK 回讀反推期待值。</summary>
+        internal string GeneratedFormXml()
+        {
+            var definition = SchemaFiles.LoadForOrganization(repository.Root, "construction");
+            return FormXmlGenerator.Generate(definition, Assert.Single(definition.Forms), 1028);
+        }
         /// <summary>只允許本案指定組織；lease 歸還即遞增，不自行持有任何真實連線。</summary>
         public OrganizationLease Connect(string name)
         {
@@ -741,9 +939,13 @@ public sealed class UiViewDeploymentTests
         internal List<Entity> Views { get; } = new();
         internal List<Entity> Published { get; } = new();
         internal List<Entity> PendingForms { get; } = new();
+        /// <summary>本案專屬的 solutioncomponent 純值資料庫，含 view 與 form 的正式 SDK 元件 ID。</summary>
+        internal List<Entity> SolutionComponents => components;
         /// <summary>獨立已發布表單來源；每次查詢複製列，與待發布集合比較時不從產品結果反推期望。</summary>
         internal List<Entity> PublishedForms { get; } = new();
         internal int ViewCreates { get; private set; }
+        /// <summary>本案真實引擎透過合成 SDK 建立的表單數量，可證明相同 manifest 重跑不重複 Create。</summary>
+        internal int FormCreates { get; private set; }
         internal int UiWrites { get; private set; }
         internal int MetadataWrites => metadata.WriteCount;
         /// <summary>模擬既有根的成功空操作，不能用 SDK 回應代替正式模式讀回。</summary>
@@ -751,6 +953,8 @@ public sealed class UiViewDeploymentTests
         internal bool SuppressViewPublication { get; set; }
         internal bool FailNextInclude { get; set; }
         internal bool DriftAfterViewWrite { get; set; }
+        /// <summary>僅在 systemform Create 完成後同步注入本案漂移，呼叫結束由 fixture 清除閉包。</summary>
+        internal Action? AfterFormWrite { get; set; }
         internal string LastPublishXml { get; private set; } = "";
         /// <summary>
         /// 只存活本 fixture 的有界續頁故障委派；FetchXML 在入場時還原為相同欄位、條件、排序及分頁，
@@ -765,6 +969,8 @@ public sealed class UiViewDeploymentTests
         internal Action<EntityMetadata, bool>? OnFullMetadataRead { get; set; }
         /// <summary>只在 savedquery 成功建立／更新後執行的同步注入，不包含方案或其他 metadata 寫入。</summary>
         internal Action? AfterViewWrite { get; set; }
+        /// <summary>僅省略批次投影的標籤；依 ID 的完整來源保留標籤。</summary>
+        internal bool OmitBatchFormLabels { get; set; }
 
         /// <summary>
         /// 先以真 schema 引擎完成無 UI 的合成結構，讓後續計畫確實零 schema 操作；
@@ -782,6 +988,7 @@ public sealed class UiViewDeploymentTests
         {
             OnFullMetadataRead = null;
             AfterViewWrite = null;
+            AfterFormWrite = null;
             Page = null;
             FullMetadataReads.Clear();
         }
@@ -807,6 +1014,21 @@ public sealed class UiViewDeploymentTests
                 var page = Select(UiFormFetchTestAdapter.Query(query), true);
                 return new RetrieveUnpublishedMultipleResponse
                 { Results = { ["EntityCollection"] = UiFormFetchTestAdapter.Wrap(query, page) } };
+            }
+            if (request.RequestName == "RetrieveUnpublished")
+            {
+                var target = Assert.IsType<EntityReference>(request["Target"]);
+                Assert.Equal("systemform", target.LogicalName);
+                return new OrganizationResponse
+                { Results = { ["Entity"] = Copy(PendingForms.Single(row => row.Id == target.Id)) } };
+            }
+            if (request.RequestName == "RetrieveMultipleSystemFormsWithAllLabels")
+            {
+                var query = Assert.IsType<QueryExpression>(request["Query"]);
+                Assert.Equal("systemform", query.EntityName);
+                var id = Assert.IsType<Guid>(Assert.Single(Assert.Single(query.Criteria.Conditions).Values));
+                return new OrganizationResponse
+                { Results = { ["EntityCollection"] = new EntityCollection([Copy(PublishedForms.Single(row => row.Id == id))]) } };
             }
             if (request is CreateEntityRequest created)
             {
@@ -842,7 +1064,7 @@ public sealed class UiViewDeploymentTests
             {
                 BeforeUiWrite();
                 if (FailNextInclude) { FailNextInclude = false; throw new IOException("Synthetic include failure."); }
-                Assert.True(include.ComponentType is 1 or 26);
+                Assert.True(include.ComponentType is 1 or 26 or 60);
                 if (include.ComponentType == 1)
                 {
                     // 現場 9.1 對 null 設定配合 DoNotIncludeSubcomponents 產 1；非 null 空設定產 2。
@@ -865,11 +1087,17 @@ public sealed class UiViewDeploymentTests
                         component["rootcomponentbehavior"] = new OptionSetValue(settings is null ? 1 : 2);
                     if (existing is null) components.Add(component);
                 }
-                else
+                else if (include.ComponentType == 26)
                 {
                     Assert.Contains(Views, row => row.Id == include.ComponentId);
                     components.Add(new Entity("solutioncomponent", Guid.NewGuid())
                     { ["objectid"] = include.ComponentId, ["componenttype"] = new OptionSetValue(26) });
+                }
+                else
+                {
+                    Assert.Contains(PendingForms, row => row.Id == include.ComponentId);
+                    components.Add(new Entity("solutioncomponent", Guid.NewGuid())
+                    { ["objectid"] = include.ComponentId, ["componenttype"] = new OptionSetValue(60) });
                 }
                 return new AddSolutionComponentResponse();
             }
@@ -931,6 +1159,20 @@ public sealed class UiViewDeploymentTests
                 solution = Copy(entity);
                 solution.Id = Guid.NewGuid();
                 return solution.Id;
+            }
+            if (entity.LogicalName == "systemform")
+            {
+                BeforeUiWrite();
+                Assert.Equal(Guid.Empty, entity.Id);
+                var formRow = Copy(entity);
+                formRow.Id = Guid.NewGuid();
+                formRow["formactivationstate"] = new OptionSetValue(1);
+                formRow["ismanaged"] = false;
+                PublishedForms.Add(Copy(formRow));
+                PendingForms.Add(formRow);
+                FormCreates++;
+                AfterFormWrite?.Invoke();
+                return formRow.Id;
             }
             if (entity.LogicalName != "savedquery") return metadata.Create(entity);
             BeforeUiWrite();
@@ -1011,8 +1253,18 @@ public sealed class UiViewDeploymentTests
             var scope = query.Criteria.Conditions.Single().Values.Cast<string>().ToHashSet(StringComparer.Ordinal);
             var rows = query.EntityName == "savedquery" ? unpublished ? Views : Published
                 : unpublished ? PendingForms : PublishedForms;
-            return new EntityCollection(rows.Where(row => scope.Contains(row.GetAttributeValue<string>(
-                query.EntityName == "savedquery" ? "returnedtypecode" : "objecttypecode"))).Select(Copy).ToList());
+            var matches = rows.Where(row => scope.Contains(row.GetAttributeValue<string>(
+                query.EntityName == "savedquery" ? "returnedtypecode" : "objecttypecode"))).Select(Copy).ToList();
+            if (OmitBatchFormLabels && query.EntityName == "systemform")
+            {
+                foreach (var row in matches)
+                {
+                    var xml = System.Xml.Linq.XElement.Parse(row.GetAttributeValue<string>("formxml"));
+                    foreach (var labels in xml.Descendants("labels").ToArray()) labels.Remove();
+                    row["formxml"] = xml.ToString(System.Xml.Linq.SaveOptions.DisableFormatting);
+                }
+            }
+            return new EntityCollection(matches);
         }
 
         /// <summary>UI 第一次寫入前必須已存在關閉可讀的 before 證據；同案重規劃有多個操作目錄，全部仍應完整。</summary>

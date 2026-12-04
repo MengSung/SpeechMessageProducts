@@ -1,0 +1,264 @@
+/*
+檔案整體說明
+
+目的與定位：本檔是 G1-0b 資料讀回測試的實機執行層，將固定測試組織、協作鎖、
+部署 SDK 租約、精確資料識別與操作證據集中在同一個有界案例內。
+主要功能與流程：先檢查 opt-in 及目標白名單，再以只讀控制代碼核對線 C 的 D365
+鎖，借用既有部署組態與組織寫入鎖；連線後先驗證伺服器身分，再進行已發布 metadata
+或資料操作。資料驗收在送出前取得每筆資料正式主鍵、驗證查無舊列並寫入唯一證據。
+信任邊界與隔離：組織、協作鎖根、證據根均由部署契約指定，禁止從測試環境變數改選。
+候選教會使用線 C 保留代碼、測試旗標及合成名稱；查詢只限本次預定主鍵或候選代碼。
+不讀取正式使用者資料、LINE 或金流。失敗輸出只含核定組織、測試階段和例外類型。
+資源擁有權：每案擁有取消來源、鎖與組態、SDK 租約，依取得反序釋放。每次 SDK
+傳輸上限三十秒，個案檢查及資料確認分開計時；已開始的同步 SDK 呼叫完成才釋放租約。
+沒有重試寫入、任務或長期快取。持久證據只含合成標記與穩定主鍵，供案例中斷後精確查核。
+失敗處理與驗證：資料交易內包含所有新建及反序刪除，已知交易失敗由伺服器回滾；
+無論回應如何均做獨立、限時精確主鍵確認，並保留原始失敗類型。不對期限後可能才到達
+的交易重送或接管刪除。缺鎖、錯組織、舊列相撞、候選殘留及證據寫入故障全部拒絕。
+*/
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
+using Microsoft.Xrm.Sdk.Query;
+using PowerPlatform.Dataverse.Client;
+using SpeechMessage.Dynamics.Deployment.Schema;
+
+namespace SpeechMessage.Dynamics.Deployment.Tests.Live.Gs2;
+
+/// <summary>只服務線 C G1-0b 的單輪資料驗收；借入已驗證的 SDK，不會在各案之間共享可變狀態。</summary>
+internal sealed class Gs2ReadbackTestBase
+{
+    /// <summary>G1-0b 只驗收使用者核定的測試組織。</summary>
+    internal const string OrganizationName = "goodshepherd20";
+
+    private static readonly TimeSpan TransportTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan CaseTimeout = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan VerificationTimeout = TimeSpan.FromMinutes(1);
+
+    private readonly IOrganizationService service;
+    private readonly string artifactRoot;
+    private readonly CancellationToken cancellationToken;
+
+    /// <summary>僅由受守門的執行入口建立；SDK 的 owner 仍是入口持有的連線租約。</summary>
+    private Gs2ReadbackTestBase(IOrganizationService service, string artifactRoot, CancellationToken cancellationToken)
+    {
+        this.service = service;
+        this.artifactRoot = artifactRoot;
+        this.cancellationToken = cancellationToken;
+    }
+
+    /// <summary>從固定白名單與鎖取得案例生命週期；opt-in 失敗在任何磁碟和組態讀取之前結束。</summary>
+    internal static void Run(string organization, Action<Gs2ReadbackTestBase> test)
+    {
+        var stage = "opt-in";
+        try
+        {
+            Require(organization == OrganizationName, "organization allowlist");
+            Require(Environment.GetEnvironmentVariable("GS2_D365_READBACK") == "G1-0b", "opt-in");
+            using var deadline = new CancellationTokenSource(CaseTimeout);
+            var common = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage");
+            stage = "cooperative environment lock";
+            using var laneLock = OpenLaneLock(Path.Combine(common, "locks"));
+            stage = "catalog and organization lock";
+            var repository = DeploymentCli.FindRepositoryRoot();
+            var catalog = OrganizationCatalog.Load(repository);
+            var target = catalog.GetTest(organization);
+            Require(ProductionGuard.Inspect(["test-tenant", "--org", organization], catalog, deadline.Token).Organization == target,
+                "organization authorization");
+            var organizationRoot = Path.Combine(repository, "artifacts", "d365", target.Name);
+            var sharedLocks = DeploymentCli.GetSharedOrganizationLockDirectory();
+            SchemaDeploymentCli.EnsureNoLinks(organizationRoot);
+            SchemaDeploymentCli.EnsureNoLinks(sharedLocks);
+            using var organizationLock = OrganizationWriteLock.Acquire(organizationRoot, TimeSpan.FromSeconds(20), sharedLocks, deadline.Token);
+            stage = "connect and verify organization";
+            var configuration = DeploymentConfiguration.Create(typeof(UserSecretsOrganizationConnector).Assembly);
+            using var configurationOwner = (IDisposable)configuration;
+            var connector = new UserSecretsOrganizationConnector(configuration);
+            using var lease = connector.Connect(target.Name);
+            if (lease.Service is not OnPremiseClient client)
+                throw new InvalidDataException("Approved on-premises SDK client required.");
+            client.Timeout = TransportTimeout;
+            ProductionGuard.VerifyServer(client, target, deadline.Token);
+            stage = "data contract";
+            test(new Gs2ReadbackTestBase(client, Path.Combine(organizationRoot, "gs2-g1-0b-data"), deadline.Token));
+            deadline.Token.ThrowIfCancellationRequested();
+            stage = "release resources";
+        }
+        catch (Exception failure)
+        {
+            // SDK 設定與錯誤本文可能含秘密；只帶本檔常數及實際例外型別。
+            var detail = failure is ReadbackFailure mismatch ? " " + mismatch.Message : "";
+            var target = organization == OrganizationName ? organization : "unknown";
+            throw new InvalidOperationException($"G1-0b {target} failed at {stage} ({failure.GetType().Name}).{detail}");
+        }
+    }
+
+    /// <summary>核對已發布實體及 metadata ID；請求只涵蓋本案的一個固定邏輯名稱。</summary>
+    internal EntityMetadata ReadMetadata(string logicalName)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var response = service.Execute(new RetrieveEntityRequest
+        {
+            LogicalName = logicalName,
+            EntityFilters = EntityFilters.All,
+            RetrieveAsIfPublished = false
+        }) as RetrieveEntityResponse;
+        cancellationToken.ThrowIfCancellationRequested();
+        var metadata = response?.EntityMetadata;
+        if (metadata is null || metadata.LogicalName != logicalName || metadata.MetadataId is null || metadata.MetadataId == Guid.Empty ||
+            string.IsNullOrWhiteSpace(metadata.PrimaryIdAttribute))
+            throw new ReadbackFailure("published entity identity");
+        return metadata;
+    }
+
+    /// <summary>只選線 C 保留、資料庫中當下未使用的代碼；本案交易仍以正式替代鍵拒絕競爭寫入。</summary>
+    internal string[] FindUnusedTenantCodes(int count)
+    {
+        if (count is < 1 or > 2) throw new ReadbackFailure("tenant candidate budget");
+        string[] available = Enumerable.Range(301, 99)
+            .Select(number => "g" + number.ToString(CultureInfo.InvariantCulture)).ToArray();
+        var query = new QueryExpression("account")
+        {
+            ColumnSet = new ColumnSet("new_tenantcode"),
+            TopCount = available.Length + 1
+        };
+        query.Criteria.AddCondition("new_tenantcode", ConditionOperator.In, available.Cast<object>().ToArray());
+        cancellationToken.ThrowIfCancellationRequested();
+        var existing = service.RetrieveMultiple(query);
+        cancellationToken.ThrowIfCancellationRequested();
+        Require(!existing.MoreRecords && existing.Entities.Count <= available.Length, "tenant candidate baseline");
+        var occupied = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in existing.Entities)
+        {
+            var code = row.GetAttributeValue<string>("new_tenantcode");
+            Require(row.LogicalName == "account" && row.Id != Guid.Empty && code is not null &&
+                available.Contains(code, StringComparer.OrdinalIgnoreCase) && occupied.Add(code), "tenant candidate identity");
+        }
+
+        var chosen = available.Where(code => !occupied.Contains(code)).Take(count).ToArray();
+        Require(chosen.Length == count, "unused lane C tenant codes");
+        return chosen;
+    }
+
+    /// <summary>先檢查候選主鍵及寫前證據，送出一次自清理 SDK 交易；終態確認有獨立時間預算且永不重送寫入。</summary>
+    internal void ExecuteSelfCleaning(IReadOnlyList<Entity> candidates, ExecuteTransactionRequest transaction,
+        Action<OrganizationResponse> inspectSuccess, Func<Exception, bool>? acceptExpectedRollback = null)
+    {
+        Require(candidates.Count is >= 1 and <= 6 && transaction.Requests.Count is >= 2 and <= 16 &&
+            candidates.All(row => row.Id != Guid.Empty) &&
+            candidates.Select(row => row.Id).Distinct().Count() == candidates.Count, "transaction fixture budget");
+        RequireAbsent(candidates, cancellationToken);
+        var operation = Guid.NewGuid().ToString("N");
+        var directory = Path.Combine(artifactRoot, operation);
+        SchemaDeploymentCli.EnsureNoLinks(directory);
+        _ = SchemaFiles.WriteNew(directory, "candidates.json", new
+        {
+            Operation = operation,
+            Candidates = candidates.Select(row => new
+            {
+                Entity = row.LogicalName,
+                row.Id,
+                Marker = row.GetAttributeValue<string>(row.LogicalName == "account" ? "name" : "new_name"),
+                TenantCode = row.GetAttributeValue<string>("new_tenantcode"),
+                TenantId = row.GetAttributeValue<EntityReference>("new_tenantid")?.Id
+            }).ToArray()
+        });
+        cancellationToken.ThrowIfCancellationRequested();
+        Exception? failure = null;
+        try
+        {
+            var response = service.Execute(transaction);
+            inspectSuccess(response);
+        }
+        catch (Exception error)
+        {
+            if (acceptExpectedRollback?.Invoke(error) != true) failure = error;
+        }
+
+        // 即使發生取消或傳輸失敗也讀回精確識別。交易包含刪除，因此延遲提交也不能留下新列。
+        // 沒有回應時，任何讀回結果都不能代替已確認回滾，也不會重送或依不確定結果刪除。
+        using var verification = new CancellationTokenSource(VerificationTimeout);
+        try
+        {
+            RequireAbsent(candidates, verification.Token);
+        }
+        catch (Exception error)
+        {
+            var initial = failure is null ? "" : " after " + failure.GetType().Name;
+            throw new ReadbackFailure($"candidate baseline confirmation failed ({error.GetType().Name}{initial}); evidence {operation}");
+        }
+        if (failure is not null)
+            throw new ReadbackFailure($"transaction failed ({failure.GetType().Name}); evidence {operation}");
+        cancellationToken.ThrowIfCancellationRequested();
+    }
+
+    /// <summary>以固定失敗訊息標明斷言位置；訊息只能由程式或合成證據識別組成。</summary>
+    internal static void Require(bool condition, string description)
+    {
+        if (!condition) throw new ReadbackFailure(description);
+    }
+
+    /// <summary>建立只包含明列主鍵的查詢，供交易內外精確比對本次資料；不依顯示名稱或跨 scope 搜尋。</summary>
+    internal static QueryExpression ExactIds(string logicalName, string primaryId, IEnumerable<Guid> ids, params string[] attributes)
+    {
+        var selected = ids.Cast<object>().ToArray();
+        Require(selected.Length is >= 1 and <= 6, "exact identity bounds");
+        var query = new QueryExpression(logicalName) { ColumnSet = new ColumnSet(attributes), TopCount = selected.Length + 1 };
+        query.Criteria.AddCondition(primaryId, ConditionOperator.In, selected);
+        return query;
+    }
+
+    /// <summary>對本案候選主鍵查詢可見資料；遇到正向命中或未知結果均拒絕，絕不把失敗查詢當不存在。</summary>
+    private void RequireAbsent(IEnumerable<Entity> candidates, CancellationToken ct)
+    {
+        foreach (var group in candidates.GroupBy(row => row.LogicalName, StringComparer.Ordinal))
+        {
+            ct.ThrowIfCancellationRequested();
+            var primaryId = group.Key + "id";
+            var result = service.RetrieveMultiple(ExactIds(group.Key, primaryId, group.Select(row => row.Id)));
+            ct.ThrowIfCancellationRequested();
+            Require(result.Entities.Count == 0 && !result.MoreRecords, "candidate ID collision or residual row");
+        }
+    }
+
+    /// <summary>讀取固定工作包鎖，拒絕舊格式鎖同存或任意擴張的 owner；成功後只允許其他讀者共用 handle。</summary>
+    private static FileStream OpenLaneLock(string directory)
+    {
+        var legacy = Path.Combine(directory, "test-env.lock");
+        var path = Path.Combine(directory, "test-env-d365.lock");
+        SchemaDeploymentCli.EnsureNoLinks(legacy);
+        SchemaDeploymentCli.EnsureNoLinks(path);
+        Require(!File.Exists(legacy), "legacy environment lock");
+        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        try
+        {
+            Require(stream.Length is > 0 and <= 4096, "lock size");
+            using var reader = new StreamReader(stream, new UTF8Encoding(false, true), false, 4096, true);
+            var content = reader.ReadToEnd().TrimStart('\uFEFF').TrimEnd('\r', '\n');
+            var fields = content.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            Require(!content.Contains('\r', StringComparison.Ordinal) && !content.Contains('\n', StringComparison.Ordinal) &&
+                fields.Length == 5 && fields[0] == "lane=C" && fields[1] == "wp=G1-0b" &&
+                fields[2].StartsWith("start=", StringComparison.Ordinal) &&
+                DateTime.TryParseExact(fields[2][6..] + " " + fields[3], "yyyy-MM-dd HH:mm",
+                    CultureInfo.InvariantCulture, DateTimeStyles.None, out _) &&
+                fields[4].StartsWith("purpose=", StringComparison.Ordinal) && fields[4].Length > "purpose=".Length &&
+                !fields[4].Any(char.IsControl), "lane C G1-0b lock owner");
+            return stream;
+        }
+        catch
+        {
+            stream.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>只攜帶測試程式產生的固定斷言名稱或合成證據 ID，從不攜帶原始 SDK 訊息。</summary>
+    private sealed class ReadbackFailure(string description) : Exception(description);
+}

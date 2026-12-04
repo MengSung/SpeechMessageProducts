@@ -1,0 +1,43 @@
+<!--
+檔案整體說明
+目的與定位：建置 C-019 的獨立 net462 租戶守門外掛，供 D365 在核定教會實體的同步事件執行。
+主要功能與流程：直接依賴 D365 提供的 Xrm SDK。一般建置產生供單元測試參考的輸出，部署打包由顯式參數及程序環境金鑰啟用。
+使用邊界與維護：守門外掛沒有主機、資料庫或其他產品外掛的參考。打包目錄獨立，金鑰由外部程序持有，專案僅傳遞路徑給編譯器。SDK 與測試宿主均由其各自流程管理。打包不合併 SDK，檢查器確認組件名稱、框架、強式名稱與唯一公開入口；任一檢查失敗不會建立新的部署輸出。
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net462</TargetFramework>
+    <SpeechMessageStrictCode>true</SpeechMessageStrictCode>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(SpeechMessagePackagePlugin)' == 'true'">
+    <AssemblyOriginatorKeyFile>$([System.Environment]::GetEnvironmentVariable('SPEECHMESSAGE_PLUGIN_KEYFILE'))</AssemblyOriginatorKeyFile>
+    <SignAssembly>true</SignAssembly>
+    <OutputPath>bin/guard-package/$(Configuration)/</OutputPath>
+    <IntermediateOutputPath>obj/guard-package/$(Configuration)/</IntermediateOutputPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.CrmSdk.CoreAssemblies" PrivateAssets="all" />
+    <PackageReference Include="System.Text.Json" />
+    <AdditionalFiles Include="../build/Plugin/BannedSymbols.txt" />
+  </ItemGroup>
+  <Target Name="ValidateGuardPackagingKey" BeforeTargets="PrepareForBuild"
+          Condition="'$(SpeechMessagePackagePlugin)' == 'true'">
+    <Error Condition="'$(AssemblyOriginatorKeyFile)' == '' Or !Exists('$(AssemblyOriginatorKeyFile)')"
+           Code="SMP0001" Text="租戶守門外掛打包需要程序環境設定的強式名稱金鑰。" />
+  </Target>
+  <Target Name="PublishSignedGuardPackage" AfterTargets="Build"
+          Condition="'$(SpeechMessagePackagePlugin)' == 'true' And '$(DesignTimeBuild)' != 'true'">
+    <PropertyGroup>
+      <GuardPackageRoot>$(MSBuildThisFileDirectory)../artifacts/plugins</GuardPackageRoot>
+      <GuardMetadataValidator>$(MSBuildThisFileDirectory)../tools/PluginPackaging</GuardMetadataValidator>
+    </PropertyGroup>
+    <Delete Files="$(GuardPackageRoot)/$(TargetFileName)" />
+    <Exec Command="dotnet build &quot;$(GuardMetadataValidator)/PluginPackaging.csproj&quot; --configuration Release -p:RestoreUseStaticGraphEvaluation=false" />
+    <Exec Command="dotnet &quot;$(GuardMetadataValidator)/bin/Release/net10.0/PluginPackaging.dll&quot; &quot;$(TargetPath)&quot;" />
+    <MakeDir Directories="$(GuardPackageRoot)" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(GuardPackageRoot)" />
+  </Target>
+</Project>

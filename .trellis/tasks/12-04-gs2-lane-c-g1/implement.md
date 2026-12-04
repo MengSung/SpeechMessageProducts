@@ -1,0 +1,58 @@
+# 執行計畫
+
+## 0. 規劃與基線
+
+- [x] 確認線 A「開工完成」、`gs2/lane-c` 分支、乾淨工作樹及鎖規範。
+- [x] 檢查 G1-0b、G1-8、G2-0 需要的既有 schema、部署 loader、SDK helper、LiveGS2 基底與測試模式。
+- [ ] 取得 Gemini 與 Claude 雙模型分析，記錄 runner summary；首次 runner 的兩次重試皆無可用輸出，待後端恢復後以同一 prompt 重跑。
+- [x] 以 `export-metadata` 與 `verify` 建立三個核准測試組織的唯讀基線。
+
+## 1. G1-0b
+
+- [ ] 完成 FS 交接三項實機驗證並記錄決策。
+- [x] 實作 deterministic FormXml manifest/generator/new-entity 部署限制與單元測試；離線 schema／UI測試通過，尚未取得 D365 實機讀回。若時間盒觸發，依核定可延後項第 9 項切換白名單 `ui-import`，留決策紀錄。
+- [x] 新增 G1 平台與好牧人 schema、八個 G1 views、八份新實體 forms manifest 與受限 typed view conditions；schema／UI離線測試通過，CR-A-001 未決欄位未納入。
+- [x] 第一批已完成 `goodshepherd20` 的只新增套用及唯讀 SDK verify=0，並通知線 A、B。依 2026-12-04 使用者範圍調整，G1-0b 驗收及第二批限 `goodshepherd20`。construction 部分套用與 130 個剩餘項保留證據，construction／association 平台同步延至各產品開工前。
+- [ ] 依 19:50 核定，GS2-C-PHASE9-ENV-001 持續限制 D365 寫入。解除後再持鎖並用當次匯出建立第二批只新增 plan，走 02 §7 核對及讀回。
+- [ ] 執行 G1-0b LiveGS2、唯一鍵拒重、lookup 必填、檢視表／表單雜湊、測試教會精確清理、前後匯出比較。
+- [ ] 填寫報告與 D365 變更紀錄、更新 90／線 C 進度，雙模型審查，取得合併鎖後合併 G1-0b。
+
+## 2. G1-8
+
+- [ ] 檢查 G1-0a LaneC 組合入口、已合併 G1-0b 結構與現有 CSV／匯入／D365 交易 API。
+- [ ] 先寫測試骨架，再實作驗證、預覽、交易 writer、摘要、端點與通知；嚴守 2 MB、每批 1,000 列、原檔不留存與教會隔離。
+- [ ] 執行計畫六項測試、隔離／穩定 ID／併發與資源釋放測試。
+- [ ] 在本包測試教會匯入 20 筆假會友，讀回、同檔重送、精確清理並確認基線。
+- [ ] 更新報告、90／進度資料，審查與閘門通過後按鎖合併 G1-8。
+
+## 3. G2-0
+
+- [ ] 匯出並檢查 `goodshepherd20` 既有 metadata，依實際現況合併 G2 schema，不重建已存在欄位。
+- [ ] 唯讀統計預定替代鍵衝突及空值。只對符合條件的空值補入 `legacy:<記錄 ID>`，不改寫非空值；衝突即停並通報。
+- [ ] 建立 phase 10 schema／六個 view 與 LegacyKeyBackfill 單元、實機讀回測試。
+- [ ] 執行部署工具 plan（僅新增）／apply／verify／LiveGS2／前後匯出差異。
+- [ ] 更新報告、D365 變更紀錄、90／進度資料，雙模型審查與閘門通過後按鎖合併 G2-0。
+
+## 4. M2 彩排準備與階段結案
+
+- [ ] 確認 G1 全線合併及稽核清單無未處理要停／必修。
+- [ ] 部署整合分支 HEAD；完成 UI、平台資料庫與前版部署包備份。
+- [ ] 以 F12 建立尚未使用的測試教會代碼，依 C-006 以 G1-8 匯入範本會友、以 G1-6 牧養節點服務建立必要小組，M2 不載入課程；腳本記錄精確清理與基線讀回。
+- [ ] 取得並記錄佇列、Hangfire、宮格、alias、名額、連線與 D365 測試教會資料基線。
+- [ ] 撰寫 M2 彩排腳本與通知，更新 90 及進度資料。
+- [ ] 寫入 `lane-C.md`「狀態：階段完成（G1）」並完成終檢。
+
+## 驗證命令與證據
+
+- `dotnet test SpeechMessage.Dynamics.Deployment.Tests -c Release --filter "Category=LiveGS2&Kind=D365Readback&WP=<包>"`
+- `Schema_Verify_NoDrift`、`Schema_AddOnly_BeforeAfterExport` 及 01C 各包具名測試。
+- `python tools/RepoQuality/check_file_documentation.py`
+- 對本次修改的 C# 檔案做 UTF-8 無 BOM、全 CRLF、末尾 CRLF 位元組檢查。
+- 02 §4 列出的建置、測試、隔離、編碼與外部審查閘門。
+
+## 風險與停止條件
+
+- D365 plan 含修改／刪除或目標組織超出核准清單：停止，勿 apply。
+- metadata verify 發現既有漂移：依 01C 每日漂移規則記錄並停止寫入。
+- D365 衝突／鍵狀態未 Active、跨教會隔離失敗、資料部分發布或資源未回基線：該包不得合併。
+- 任何申請資料欄位尚未核准：不得以推測型別加入 schema。

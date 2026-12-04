@@ -1,12 +1,12 @@
 /*
 檔案整體說明
-目的與定位：FS 分層檢視表的真正 SDK 部署流程，將 SchemaView 接到 plan／apply／verify，
-保存正式 SavedQueryId 與 XML 指紋，並把檢視加入 SpeechMessagePlatformUi 供定向匯出入。
+目的與定位：FS 分層 UI 的真正 SDK 部署流程，將 SchemaView 與新實體 FormManifest 接到 plan／apply／verify，
+保存正式 SavedQueryId／SystemFormId 與 XML 指紋，並把檢視及 type 2 主表單加入 SpeechMessagePlatformUi 供定向匯出入。
 主要流程：只讀指定結構範圍的已發布／未發布表單與檢視，以及平台 UI 方案元件；完整有界
 盤點後才建立純值計畫。套用前重算指紋；未知未發布變更拒絕。新檢視的 ID 只取 SDK 回應，
 表單兩來源皆由 UiFormXmlReader 以相同 FetchXML alias 讀原始 formxml，避免不同訊息的語系投影；
-真實 XML／label 差異仍逐字比較，無效來源或 alias 不得回退成一般投影或忽略翻譯。
-既有檢視按計畫正式 ID 更新；同名多 ID 拒絕選取，不靜默覆蓋。UI 實體根的正式成員 ID 與
+savedquery 的 FetchXML／LayoutXML 以安全、有限的 XML 正規化比對；只有屬性排列與元素式排版空白可忽略，實質差異仍拒絕。G1 清單表單補讀同一正式 ID 的全語系資料，精確比對包含標籤的 XML 內容。
+既有檢視按計畫正式 ID 更新；既有表單只允許同名、type 2、未管理、formxml 完全相同且啟用的唯讀重用，絕不更新表單；同名多 ID 拒絕選取，不靜默覆蓋。新表單只建立缺少者，SDK 回傳 ID 再以 component type 60 加入。UI 實體根的正式成員 ID 與
 模式也綁入計畫；只補缺漏或將明確的舊模式 1 原位改為不包含 metadata 的外殼 2，不移除成員。
 完整模式、未知根、重複或漂移皆拒絕，寫後仍須以相同正式身份及模式讀回。QueryType 固定為零，
 預設檢視若與既有其他元件衝突即停止，不以取消別人的預設值取得成功。
@@ -36,11 +36,16 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
+using System.Text.Json.Serialization;
+using SpeechMessage.Dynamics.Deployment.Ui;
 
 namespace SpeechMessage.Dynamics.Deployment.Schema;
 
 /// <summary>單一檢視的計畫身份與差異；新元件的空 ID 只代表尚未建立，不作資料庫身份使用。</summary>
 internal sealed record UiViewTarget(SchemaView Definition, Guid Id, string Fingerprint, bool NeedsWrite, bool Included);
+
+/// <summary>單一新實體主表單的正式身份與方案成員差異；空 ID 僅表示尚未建立。</summary>
+internal sealed record UiFormTarget(FormManifest Manifest, Guid Id, string Fingerprint, bool NeedsWrite, bool Included);
 
 /// <summary>
 /// 計畫所屬的單一實體根；實體及成員使用各自正式 ID。空成員只代表尚無成員，
@@ -58,6 +63,10 @@ internal sealed record UiViewPlan(string Solution, string Product, string Versio
 {
     /// <summary>依邏輯名稱排序的正式方案根快照；舊計畫欠此資料，重算時必須重新核對。</summary>
     public IReadOnlyList<UiEntityShell> EntityShells { get; init; } = Array.Empty<UiEntityShell>();
+
+    /// <summary>新實體主表單目標；null 會從 JSON 省略，以保留舊 UI 計畫的序列化相容性。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<UiFormTarget>? Forms { get; init; }
 }
 
 /// <summary>已完整盤點的單一 UI 元件，僅在命令內保留 XML，檔案證據只使用其 hash。</summary>
@@ -109,18 +118,36 @@ internal static class UiViewDeployment
             if (existing is not null)
             {
                 var generated = Generate(service, definition, view, ct);
-                matchesXml = existing.FetchXml == generated.FetchXml && existing.LayoutXml == generated.LayoutXml
+                matchesXml = UiXmlCanonicalizer.Normalize(existing.FetchXml) == UiXmlCanonicalizer.Normalize(generated.FetchXml)
+                    && UiXmlCanonicalizer.Normalize(existing.LayoutXml) == UiXmlCanonicalizer.Normalize(generated.LayoutXml)
                     && existing.State == 0 && existing.IsDefault == view.IsDefault;
             }
             var included = existing is not null && scope.IncludedIds.Contains(existing.Id);
             views.Add(new UiViewTarget(view, existing?.Id ?? Guid.Empty, existing?.Hash ?? "",
                 !matchesXml || existing is not null && pending.Contains(existing.Id), included));
         }
+        var forms = new List<UiFormTarget>();
+        foreach (var form in definition.Forms)
+        {
+            var matches = source.Where(row => row.Type == "systemform" && row.Entity == form.Entity && row.Name == form.Name).ToArray();
+            if (matches.Length > 1 || matches.Any(row => row.QueryType != 2 || row.Managed))
+                throw new InvalidDataException("The approved main form has ambiguous, managed or wrong-type identity.");
+            var existing = matches.SingleOrDefault();
+            if (existing is not null && (existing.FetchXml != NormalizeForm(definition, form, metadata)
+                    || existing.State != 1))
+                throw new InvalidDataException("An existing same-name main form differs from the approved definition.");
+            var included = existing is not null && scope.IncludedIds.Contains(existing.Id);
+            forms.Add(new UiFormTarget(form, existing?.Id ?? Guid.Empty, existing?.Hash ?? "", existing is null, included));
+        }
         return new UiViewPlan(SolutionName, Product(metadata.Organization), Version, scope.SolutionId, ScopeHash(scope),
             views.AsReadOnly(), (scope.SolutionId == Guid.Empty ? 1 : 0)
                 + views.Count(view => view.NeedsWrite) + views.Count(view => !view.Included)
+                + forms.Count(form => form.NeedsWrite) + forms.Count(form => !form.Included)
                 + scope.EntityShells.Count(shell => shell.NeedsInclude))
-        { EntityShells = scope.EntityShells };
+        {
+            EntityShells = scope.EntityShells,
+            Forms = forms.Count == 0 ? null : forms.AsReadOnly()
+        };
     }
 
     /// <summary>完整重算原 UI 計畫與未發布差異，任何漂移或計畫外元件在結構與 UI 首次寫入前拒絕。</summary>
@@ -130,7 +157,8 @@ internal static class UiViewDeployment
         if (plan is null || SchemaFiles.HashValue(plan) != SchemaFiles.HashValue(Plan(service, definition, metadata, ct)))
             throw new InvalidDataException("UI plan no longer matches its approved component fingerprints.");
         var scope = ReadScope(service, definition, metadata, ct);
-        UiPublishScope.Check(Pending(scope), plan.Views.Where(view => view.Id != Guid.Empty && view.NeedsWrite).Select(view => view.Id));
+        UiPublishScope.Check(Pending(scope), plan.Views.Where(view => view.Id != Guid.Empty && view.NeedsWrite).Select(view => view.Id)
+            .Concat((plan.Forms ?? Array.Empty<UiFormTarget>()).Where(form => form.Id != Guid.Empty && form.NeedsWrite).Select(form => form.Id)));
     }
 
     /// <summary>
@@ -205,6 +233,28 @@ internal static class UiViewDeployment
             ledger.Add(UiComponentLedger.Capture(SolutionName, plan.Product, Version, view.Entity, "savedquery", id,
                 generated.FetchXml + "\n" + generated.LayoutXml));
         }
+        foreach (var target in plan.Forms ?? Array.Empty<UiFormTarget>())
+        {
+            ct.ThrowIfCancellationRequested();
+            var form = target.Manifest;
+            var xml = GenerateForm(definition, form, metadata);
+            var id = target.Id;
+            if (target.NeedsWrite)
+            {
+                if (id != Guid.Empty) throw new InvalidDataException("An absent main form target unexpectedly has an identity.");
+                if (pendingShells.Remove(form.Entity, out var shell)) Include(service, 1, shell.EntityId, ct);
+                id = NewEntityFormDeployment.CreateAndInclude(service, form, xml, ct);
+            }
+            else
+            {
+                RequireId(id);
+                if (pendingShells.Remove(form.Entity, out var shell)) Include(service, 1, shell.EntityId, ct);
+                if (!target.Included) Include(service, 60, id, ct);
+            }
+            RequireId(id);
+            owned.Add(id);
+            ledger.Add(UiComponentLedger.Capture(SolutionName, plan.Product, Version, form.Entity, "systemform", id, xml));
+        }
         _ = SchemaFiles.WriteNew(directory, "ui-components.json", ledger);
         return owned.AsReadOnly();
     }
@@ -234,8 +284,9 @@ internal static class UiViewDeployment
         SchemaSnapshot metadata, UiViewPlan plan, IReadOnlyList<Guid> writtenIds, UiViewScope scope, CancellationToken ct)
     {
         var publisher = metadata.Publishers.SingleOrDefault(row => row.Name == definition.Publisher);
+        var forms = plan.Forms ?? Array.Empty<UiFormTarget>();
         if (scope.SolutionId == Guid.Empty || scope.SolutionVersion != Version
-            || publisher is null || scope.PublisherId != publisher.Id || writtenIds.Count != plan.Views.Count)
+            || publisher is null || scope.PublisherId != publisher.Id || writtenIds.Count != plan.Views.Count + forms.Count)
             throw new InvalidDataException("Written UI solution scope is inconsistent.");
         if (plan.SolutionId != Guid.Empty && scope.SolutionId != plan.SolutionId)
             throw new InvalidDataException("Written UI solution identity changed.");
@@ -262,8 +313,24 @@ internal static class UiViewDeployment
             var expected = Generate(service, definition, target.Definition, ct);
             if (row is null || row.Entity != target.Definition.Entity || row.Name != target.Definition.Name
                 || row.QueryType != 0 || row.Managed || row.State != 0 || row.IsDefault != target.Definition.IsDefault
-                || row.FetchXml != expected.FetchXml || row.LayoutXml != expected.LayoutXml || !scope.IncludedIds.Contains(id))
+                || UiXmlCanonicalizer.Normalize(row.FetchXml) != UiXmlCanonicalizer.Normalize(expected.FetchXml)
+                || UiXmlCanonicalizer.Normalize(row.LayoutXml) != UiXmlCanonicalizer.Normalize(expected.LayoutXml)
+                || !scope.IncludedIds.Contains(id))
                 throw new InvalidDataException("Written UI component changed before publication.");
+        }
+        for (var index = 0; index < forms.Count; index++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var target = forms[index];
+            var id = RequireId(writtenIds[plan.Views.Count + index]);
+            if (target.Id != Guid.Empty && target.Id != id)
+                throw new InvalidDataException("Written main form identity does not match the approved plan.");
+            var row = scope.Unpublished.SingleOrDefault(item => item.Type == "systemform" && item.Id == id);
+            var expected = GenerateForm(definition, target.Manifest, metadata);
+            if (row is null || row.Entity != target.Manifest.Entity || row.Name != target.Manifest.Name
+                || row.QueryType != 2 || row.Managed || row.State != 1 || row.FetchXml != UiXmlCanonicalizer.Normalize(expected)
+                || !scope.IncludedIds.Contains(id))
+                throw new InvalidDataException("Written main form changed before publication.");
         }
     }
 
@@ -349,9 +416,13 @@ internal static class UiViewDeployment
             if (entities.Length == 0) break;
             var query = new QueryExpression(type) { ColumnSet = new ColumnSet(type == "savedquery" ? ViewColumns : FormColumns) };
             query.Criteria.AddCondition(type == "savedquery" ? "returnedtypecode" : "objecttypecode", ConditionOperator.In, entities.Cast<object>().ToArray());
-            published.AddRange(ReadRows(service, query, false, ct, ref xmlBytes).Select(row => Project(row, entities)));
+            var publishedRows = ReadRows(service, query, false, ct, ref xmlBytes);
+            published.AddRange(ProjectRows(service, definition, publishedRows, entities, false, ct, ref xmlBytes));
             if (!publishedOnly)
-                unpublished.AddRange(ReadRows(service, query, true, ct, ref xmlBytes).Select(row => Project(row, entities)));
+            {
+                var unpublishedRows = ReadRows(service, query, true, ct, ref xmlBytes);
+                unpublished.AddRange(ProjectRows(service, definition, unpublishedRows, entities, true, ct, ref xmlBytes));
+            }
         }
         if (publishedOnly) unpublished.AddRange(published);
         var solutions = ReadRows(service, new QueryExpression("solution")
@@ -371,7 +442,7 @@ internal static class UiViewDeployment
                 Conditions =
                 {
                     new ConditionExpression("solutionid", ConditionOperator.Equal, solution.Id),
-                    new ConditionExpression("componenttype", ConditionOperator.In, 1, 26)
+                    new ConditionExpression("componenttype", ConditionOperator.In, 1, 26, 60)
                 }
             }
         }, false, ct, ref xmlBytes);
@@ -390,6 +461,7 @@ internal static class UiViewDeployment
                     && roots.TryAdd(objectId, row):
                     break;
                 case 26:
+                case 60:
                     includedIds.Add(objectId);
                     break;
                 default:
@@ -399,7 +471,9 @@ internal static class UiViewDeployment
         if (includedIds.Distinct().Count() != includedIds.Count)
             throw new InvalidDataException("UI solution component identity is invalid.");
         var knownEntities = metadata.Entities.ToDictionary(entity => entity.LogicalName, entity => entity.Id, StringComparer.Ordinal);
-        var shells = definition.Views.Select(view => view.Entity).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
+        var shells = definition.Views.Select(view => view.Entity)
+            .Concat(definition.Forms.Select(form => form.Entity))
+            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
             .Select(entity =>
             {
                 var id = knownEntities.GetValueOrDefault(entity);
@@ -476,6 +550,11 @@ internal static class UiViewDeployment
         var fetch = row.GetAttributeValue<string>(isView ? "fetchxml" : "formxml") ?? "";
         var layout = isView ? row.GetAttributeValue<string>("layoutxml") ?? "" : "";
         if (fetch.Length > 1_048_576 || layout.Length > 1_048_576) throw new InvalidDataException("UI XML exceeds its budget.");
+        if (isView)
+        {
+            fetch = UiXmlCanonicalizer.Normalize(fetch);
+            layout = UiXmlCanonicalizer.Normalize(layout);
+        }
         var state = isView ? row.GetAttributeValue<OptionSetValue>("statecode")?.Value ?? -1
             : row.Attributes.TryGetValue("formactivationstate", out var rawState) && rawState is OptionSetValue activationState
                 ? activationState.Value
@@ -505,6 +584,42 @@ internal static class UiViewDeployment
             || entity.ObjectTypeCode is not > 0 || string.IsNullOrWhiteSpace(entity.PrimaryIdAttribute))
             throw new InvalidDataException("View entity metadata has no authoritative identity.");
         return ViewDefinitions.Generate(definition, view, primaryId: entity.PrimaryIdAttribute, objectTypeCode: entity.ObjectTypeCode.Value);
+    }
+
+    /// <summary>使用本次 schema 與組織語言產生表單 XML，不保存或快取任何 SDK 狀態。</summary>
+    private static string GenerateForm(SchemaDefinition definition, FormManifest form, SchemaSnapshot metadata)
+    {
+        if (metadata.LanguageCode <= 0)
+            throw new InvalidDataException("Organization language is unavailable for form generation.");
+        return FormXmlGenerator.Generate(definition, form, metadata.LanguageCode);
+    }
+
+    /// <summary>用完整標籤保留 G1 清單表單的所有語意，包含標籤文字和語言碼。</summary>
+    private static string NormalizeForm(SchemaDefinition definition, FormManifest form, SchemaSnapshot metadata) =>
+        UiXmlCanonicalizer.Normalize(GenerateForm(definition, form, metadata));
+
+    /// <summary>
+    /// 一般批次盤點仍提供型別與正式身份。只對清單的同名主表單另讀完整 XML，
+    /// 兩來源與原批次欄位共用容量上限。借用目前服務，沒有快取或額外租約。
+    /// </summary>
+    private static List<UiViewState> ProjectRows(IOrganizationService service, SchemaDefinition definition, List<Entity> rows,
+        string[] entities, bool unpublished, CancellationToken ct, ref long xmlBytes)
+    {
+        var projected = new List<UiViewState>(rows.Count);
+        foreach (var row in rows)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (row.LogicalName == "systemform" && definition.Forms.Any(form =>
+                form.Entity == row.GetAttributeValue<string>("objecttypecode") && form.Name == row.GetAttributeValue<string>("name")))
+            {
+                var xml = UiFormXmlReader.ReadWithLabels(service, row.Id, unpublished, ct);
+                xmlBytes += Encoding.UTF8.GetByteCount(xml);
+                if (xmlBytes > 16L * 1024 * 1024) throw new InvalidDataException("Labeled forms exceed the UI snapshot budget.");
+                row["formxml"] = UiXmlCanonicalizer.Normalize(xml);
+            }
+            projected.Add(Project(row, entities));
+        }
+        return projected;
     }
 
     /// <summary>

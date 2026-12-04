@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "activePhase": 8,
+  "activePhase": 9,
   "solution": "SpeechMessageCore",
   "publisher": "SpeechMessagePublisher",
   "prefix": "new",
@@ -59,6 +59,14 @@
           "type": "string",
           "phase": 1,
           "maxLength": 16
+        },
+        {
+          "logicalName": "new_applicationid",
+          "displayName": "開通申請",
+          "type": "lookup",
+          "phase": 9,
+          "target": "new_tenantapplication",
+          "cascadeMerge": "NoCascade"
         }
       ],
       "keys": [
@@ -132,6 +140,13 @@
           "displayName": "已用宮格數",
           "type": "integer",
           "phase": 1
+        },
+        {
+          "logicalName": "new_suspendedadminrichmenuid",
+          "displayName": "暫停用管理宮格ID",
+          "type": "string",
+          "phase": 9,
+          "maxLength": 100
         }
       ],
       "keys": [

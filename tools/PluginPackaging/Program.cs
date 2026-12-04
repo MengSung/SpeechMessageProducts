@@ -43,6 +43,9 @@ internal static class Program
     /// <summary>部署沙箱目前核定的最高組件目標框架；更高版本即使本機可執行也不得送入合併。</summary>
     private static readonly Version MaximumMergeInputFramework = new(4, 6, 2);
     private const string PlatformAssemblyName = "SpeechMessage.Dynamics.Platform.Plugins";
+    private const string GuardAssemblyName = "SpeechMessage.Dynamics.Platform.Guards";
+    private static readonly FrozenSet<string> GuardPluginTypeNames =
+        new[] { "SpeechMessage.Dynamics.Platform.Guards.TenantReferenceGuardPlugin" }.ToFrozenSet(StringComparer.Ordinal);
     private static readonly FrozenSet<string> PlatformPluginTypeNames = new[]
     {
         "SpeechMessage.Dynamics.Platform.Plugins.ChannelPool.SlotRequestPlugin",
@@ -142,7 +145,8 @@ internal static class Program
             var isPlugins = string.Equals(assemblyName, "SpeechMessage.Dynamics.Plugins", StringComparison.Ordinal);
             var isWorkflows = string.Equals(assemblyName, "SpeechMessage.Dynamics.Workflows", StringComparison.Ordinal);
             var isPlatform = string.Equals(assemblyName, PlatformAssemblyName, StringComparison.Ordinal);
-            var assemblyIdentity = isPlugins || isWorkflows || isPlatform;
+            var isGuard = string.Equals(assemblyName, GuardAssemblyName, StringComparison.Ordinal);
+            var assemblyIdentity = isPlugins || isWorkflows || isPlatform || isGuard;
             var publicKey = metadata.GetBlobBytes(assembly.PublicKey);
             var identity = new AssemblyName("InspectionOnly");
             identity.SetPublicKey(publicKey);
@@ -162,7 +166,8 @@ internal static class Program
                     string.Equals(metadata.GetString(type.Namespace), "SpeechMessage.Dynamics.Plugins.Diagnostics", StringComparison.Ordinal) &&
                     string.Equals(metadata.GetString(type.Name), "DiagnosticsPingPlugin", StringComparison.Ordinal);
             });
-            var platformPlugin = isPlatform && HasExactPlatformPluginEntries(metadata);
+            var platformPlugin = isPlatform && HasExactPluginEntries(metadata, PlatformPluginTypeNames);
+            var guardPlugin = isGuard && HasExactPluginEntries(metadata, GuardPluginTypeNames);
             var workflowActivity = isWorkflows && metadata.TypeDefinitions.Any(handle =>
             {
                 var type = metadata.GetTypeDefinition(handle);
@@ -171,11 +176,11 @@ internal static class Program
             });
             var noNetStandardFacade = HasNoFrameworkFacade(metadata, assembly);
             var ok = strongName && targetFramework && allowed && noDrawing && assemblyIdentity &&
-                (plugin || workflowActivity || platformPlugin) && noNetStandardFacade;
+                (plugin || workflowActivity || platformPlugin || guardPlugin) && noNetStandardFacade;
             output.WriteLine(JsonSerializer.Serialize(new
             {
                 ok,
-                checks = new { readable = true, strongName, targetFramework, allowedReferences = allowed, noNetStandardFacade, noDrawing, assemblyIdentity, diagnosticsPlugin = plugin, workflowActivity, platformPlugin, size = true },
+                checks = new { readable = true, strongName, targetFramework, allowedReferences = allowed, noNetStandardFacade, noDrawing, assemblyIdentity, diagnosticsPlugin = plugin, workflowActivity, platformPlugin, guardPlugin, size = true },
                 assemblyVersion = assembly.Version.ToString(),
                 references,
                 sizeBytes = stream.Length
@@ -195,8 +200,9 @@ internal static class Program
     /// 只讀本次 PE 的 TypeDefinition／InterfaceImplementation，不載入 DLL、不依賴同名本地介面，也不保留跨檔案快取。
     /// </summary>
     /// <param name="metadata">由 Run 當次 PEReader 擁有的唯讀中繼資料。</param>
-    /// <returns>公開型別恰為兩個指定類別，且兩者均直接實作官方 SDK IPlugin 時才回傳 true。</returns>
-    private static bool HasExactPlatformPluginEntries(MetadataReader metadata)
+    /// <param name="expected">此組件核定的公開入口集合。</param>
+    /// <returns>公開型別恰為指定集合，且各型別直接實作官方 SDK IPlugin 時回傳 true。</returns>
+    private static bool HasExactPluginEntries(MetadataReader metadata, FrozenSet<string> expected)
     {
         var publicTypes = new HashSet<string>(StringComparer.Ordinal);
         var pluginEntries = new HashSet<string>(StringComparer.Ordinal);
@@ -224,8 +230,8 @@ internal static class Program
         }
 
         return !duplicatePublicType &&
-            PlatformPluginTypeNames.SetEquals(publicTypes) &&
-            PlatformPluginTypeNames.SetEquals(pluginEntries);
+            expected.SetEquals(publicTypes) &&
+            expected.SetEquals(pluginEntries);
     }
 
     /// <summary>只認 TypeReference 指向 Microsoft.Xrm.Sdk.IPlugin；同名 TypeDefinition 或其他組件契約不算 SDK 外掛。</summary>

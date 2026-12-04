@@ -1,0 +1,128 @@
+{
+  "schemaVersion": 1,
+  "activePhase": 9,
+  "solution": "SpeechMessageCore",
+  "publisher": "SpeechMessagePublisher",
+  "prefix": "new",
+  "entities": [
+    {
+      "logicalName": "new_tenantapplication",
+      "displayName": "開通申請",
+      "pluralName": "開通申請",
+      "isNew": true,
+      "ownershipType": "OrganizationOwned",
+      "audit": true,
+      "primaryName": "new_name",
+      "fields": [
+        { "logicalName": "new_name", "displayName": "案件編號", "type": "string", "phase": 9, "maxLength": 32, "required": true },
+        { "logicalName": "new_product", "displayName": "產品", "type": "string", "phase": 9, "maxLength": 32, "required": true },
+        { "logicalName": "new_orgname", "displayName": "教會名稱", "type": "string", "phase": 9, "maxLength": 100, "required": true },
+        { "logicalName": "new_taxid", "displayName": "統一編號", "type": "string", "phase": 9, "maxLength": 8 },
+        { "logicalName": "new_registrationno", "displayName": "立案字號", "type": "string", "phase": 9, "maxLength": 50 },
+        { "logicalName": "new_contactname", "displayName": "聯絡人", "type": "string", "phase": 9, "maxLength": 100 },
+        { "logicalName": "new_contactphone", "displayName": "聯絡電話", "type": "string", "phase": 9, "maxLength": 20 },
+        { "logicalName": "new_contactemail", "displayName": "聯絡電子郵件", "type": "string", "phase": 9, "maxLength": 100 },
+        { "logicalName": "new_orgaddress", "displayName": "教會地址", "type": "string", "phase": 9, "maxLength": 500 },
+        { "logicalName": "new_estimatedmembercount", "displayName": "預估會友數", "type": "integer", "phase": 9 },
+        { "logicalName": "new_applicantlineid", "displayName": "申請人LINE使用者ID", "type": "string", "phase": 9, "maxLength": 64, "required": true },
+        { "logicalName": "new_appstatus", "displayName": "申請狀態", "type": "choice", "phase": 9, "options": [{ "value": 100000000, "label": "草稿" }, { "value": 100000001, "label": "已送出" }, { "value": 100000002, "label": "審核中" }, { "value": 100000003, "label": "已核准" }, { "value": 100000004, "label": "已駁回" }, { "value": 100000005, "label": "已撤回" }, { "value": 100000006, "label": "已啟用" }] },
+        { "logicalName": "new_verifychecklist", "displayName": "核驗清單", "type": "memo", "phase": 9, "maxLength": 2000 },
+        { "logicalName": "new_reviewversion", "displayName": "審核版本", "type": "integer", "phase": 9 },
+        { "logicalName": "new_verifiedby", "displayName": "核驗人", "type": "string", "phase": 9, "maxLength": 100 },
+        { "logicalName": "new_rejectreason", "displayName": "駁回原因", "type": "string", "phase": 9, "maxLength": 400 },
+        { "logicalName": "new_consentversion", "displayName": "同意版本", "type": "string", "phase": 9, "maxLength": 16 },
+        { "logicalName": "new_tenantid", "displayName": "已建立教會", "type": "lookup", "phase": 9, "target": "account", "cascadeMerge": "Cascade" },
+        { "logicalName": "new_openguard", "displayName": "未結案防重鍵", "type": "string", "phase": 9, "maxLength": 64, "required": true },
+        { "logicalName": "new_correlationid", "displayName": "送出關聯鍵", "type": "string", "phase": 9, "maxLength": 64, "required": true }
+      ],
+      "keys": [
+        { "logicalName": "new_ak_tenantapplication_correlation", "attributes": ["new_product", "new_correlationid"] },
+        { "logicalName": "new_ak_tenantapplication_openguard", "attributes": ["new_product", "new_openguard"] }
+      ]
+    },
+    {
+      "logicalName": "new_memberinvite",
+      "displayName": "成員邀請",
+      "pluralName": "成員邀請",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "primaryName": "new_name",
+      "fields": [
+        { "logicalName": "new_name", "displayName": "邀請名稱", "type": "string", "phase": 9, "maxLength": 100, "required": true },
+        { "logicalName": "new_tenantid", "displayName": "教會", "type": "lookup", "phase": 9, "target": "account", "cascadeMerge": "Cascade", "required": true },
+        { "logicalName": "new_contactid", "displayName": "指定會友", "type": "lookup", "phase": 9, "target": "contact", "cascadeMerge": "Cascade" },
+        { "logicalName": "new_purpose", "displayName": "邀請用途", "type": "choice", "phase": 9, "options": [{ "value": 100000000, "label": "管理員" }, { "value": 100000001, "label": "會友綁定" }, { "value": 100000002, "label": "代註冊" }] },
+        { "logicalName": "new_codehash", "displayName": "邀請碼雜湊", "type": "string", "phase": 9, "maxLength": 64, "required": true },
+        { "logicalName": "new_expireson", "displayName": "到期時間", "type": "datetime", "phase": 9, "behavior": "UserLocal", "format": "DateAndTime", "required": true },
+        { "logicalName": "new_usedon", "displayName": "使用時間", "type": "datetime", "phase": 9, "behavior": "UserLocal", "format": "DateAndTime" },
+        { "logicalName": "new_usedbycontactid", "displayName": "使用會友", "type": "lookup", "phase": 9, "target": "contact", "cascadeMerge": "Cascade" },
+        { "logicalName": "new_revokedon", "displayName": "撤銷時間", "type": "datetime", "phase": 9, "behavior": "UserLocal", "format": "DateAndTime" },
+        { "logicalName": "new_issuedbycontactid", "displayName": "建立者", "type": "lookup", "phase": 9, "target": "contact", "cascadeMerge": "Cascade" },
+        { "logicalName": "new_failedattempts", "displayName": "失敗次數", "type": "integer", "phase": 9 }
+      ],
+      "keys": [{ "logicalName": "new_ak_memberinvite_codehash", "attributes": ["new_codehash"] }]
+    },
+    {
+      "logicalName": "new_menuset",
+      "displayName": "宮格組",
+      "pluralName": "宮格組",
+      "isNew": true,
+      "ownershipType": "OrganizationOwned",
+      "audit": false,
+      "primaryName": "new_name",
+      "fields": [
+        { "logicalName": "new_name", "displayName": "宮格名稱", "type": "string", "phase": 9, "maxLength": 100, "required": true },
+        { "logicalName": "new_tenantid", "displayName": "教會", "type": "lookup", "phase": 9, "target": "account", "cascadeMerge": "Cascade", "required": true },
+        { "logicalName": "new_channelid", "displayName": "LINE頻道", "type": "lookup", "phase": 9, "target": "new_linechannel", "cascadeMerge": "NoCascade", "required": true },
+        { "logicalName": "new_menurole", "displayName": "宮格角色", "type": "string", "phase": 9, "maxLength": 16, "required": true },
+        { "logicalName": "new_templateversion", "displayName": "範本版本", "type": "string", "phase": 9, "maxLength": 32, "required": true },
+        { "logicalName": "new_richmenuid", "displayName": "LINE宮格ID", "type": "string", "phase": 9, "maxLength": 100 },
+        { "logicalName": "new_aliasid", "displayName": "別名ID", "type": "string", "phase": 9, "maxLength": 32 },
+        { "logicalName": "new_imagehash", "displayName": "圖片雜湊", "type": "string", "phase": 9, "maxLength": 64 },
+        { "logicalName": "new_menustate", "displayName": "宮格狀態", "type": "choice", "phase": 9, "options": [{ "value": 100000000, "label": "建立中" }, { "value": 100000001, "label": "已就緒" }, { "value": 100000002, "label": "換版中" }, { "value": 100000003, "label": "待清理" }, { "value": 100000004, "label": "已清理" }, { "value": 100000005, "label": "失敗" }] },
+        { "logicalName": "new_lasterror", "displayName": "最後錯誤", "type": "string", "phase": 9, "maxLength": 400 }
+      ],
+      "keys": [{ "logicalName": "new_ak_menuset", "attributes": ["new_tenantid", "new_channelid", "new_menurole", "new_templateversion"] }]
+    },
+    {
+      "logicalName": "new_importjob",
+      "displayName": "匯入批次",
+      "pluralName": "匯入批次",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "primaryName": "new_name",
+      "fields": [
+        { "logicalName": "new_name", "displayName": "匯入批次名稱", "type": "string", "phase": 9, "maxLength": 100, "required": true },
+        { "logicalName": "new_tenantid", "displayName": "教會", "type": "lookup", "phase": 9, "target": "account", "cascadeMerge": "Cascade", "required": true },
+        { "logicalName": "new_importtype", "displayName": "匯入類型", "type": "choice", "phase": 9, "options": [{ "value": 100000000, "label": "會友" }, { "value": 100000001, "label": "小組" }, { "value": 100000002, "label": "課程" }, { "value": 100000003, "label": "出席" }, { "value": 100000004, "label": "奉獻" }, { "value": 100000005, "label": "場地" }] },
+        { "logicalName": "new_filehash", "displayName": "檔案SHA-256", "type": "string", "phase": 9, "maxLength": 64, "required": true },
+        { "logicalName": "new_rowcount", "displayName": "資料列數", "type": "integer", "phase": 9 },
+        { "logicalName": "new_errorcount", "displayName": "錯誤數", "type": "integer", "phase": 9 },
+        { "logicalName": "new_jobstatus", "displayName": "工作狀態", "type": "choice", "phase": 9, "options": [{ "value": 100000000, "label": "驗證中" }, { "value": 100000001, "label": "待確認" }, { "value": 100000002, "label": "寫入中" }, { "value": 100000003, "label": "已完成" }, { "value": 100000004, "label": "已拒絕" }, { "value": 100000005, "label": "已過期" }] },
+        { "logicalName": "new_summary", "displayName": "摘要", "type": "memo", "phase": 9, "maxLength": 4000 },
+        { "logicalName": "new_requestedbycontactid", "displayName": "提出會友", "type": "lookup", "phase": 9, "target": "contact", "cascadeMerge": "Cascade" },
+        { "logicalName": "new_completedon", "displayName": "完成時間", "type": "datetime", "phase": 9, "behavior": "UserLocal", "format": "DateAndTime" }
+      ],
+      "keys": [{ "logicalName": "new_ak_importjob", "attributes": ["new_tenantid", "new_importtype", "new_filehash"] }]
+    },
+    {
+      "logicalName": "new_tenantsetting",
+      "displayName": "教會設定",
+      "pluralName": "教會設定",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "primaryName": "new_name",
+      "fields": [
+        { "logicalName": "new_name", "displayName": "設定名稱", "type": "string", "phase": 9, "maxLength": 100, "required": true },
+        { "logicalName": "new_tenantid", "displayName": "教會", "type": "lookup", "phase": 9, "target": "account", "cascadeMerge": "Cascade", "required": true },
+        { "logicalName": "new_settingkey", "displayName": "設定鍵", "type": "string", "phase": 9, "maxLength": 100, "required": true },
+        { "logicalName": "new_value", "displayName": "設定值", "type": "memo", "phase": 9, "maxLength": 4000 },
+        { "logicalName": "new_settingversion", "displayName": "設定版本", "type": "integer", "phase": 9 }
+      ],
+      "keys": [{ "logicalName": "new_ak_tenantsetting", "attributes": ["new_tenantid", "new_settingkey"] }]
+    }
+  ]
+}

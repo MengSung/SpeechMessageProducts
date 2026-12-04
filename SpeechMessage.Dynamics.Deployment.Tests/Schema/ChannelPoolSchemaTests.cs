@@ -8,7 +8,7 @@
 合法生命週期延伸則只在 goodshepherd20 存在，不能因此開放任意跨層實體合併。
 資源與隔離：fixture 是臨時目錄唯一 owner，using 離開即清理，沒有背景工作、
 User Secrets、SDK 連線或真實業務資料；所有判斷都是離線結果，不冒充三組織實機部署。
-維護驗證：新增欄位／狀態或改鍵時，須同步本測試獨立列出的固定契約並重跑既有分層負向測試。
+維護驗證：依 C-005 使用原有 phase 1–8 投影精確比對 F3 欄位與鍵；G1 清單另驗新增範圍與唯一歸屬。原有分層負向測試仍使用完整載入。
 */
 using System;
 using System.IO;
@@ -31,7 +31,7 @@ public sealed class ChannelPoolSchemaTests
     public void ChannelPool_AllProducts_ContainExactPlatformContract(string organization)
     {
         using var fixture = SchemaLayerFixture.FromRepository();
-        var schema = SchemaFiles.LoadForOrganization(fixture.Root, organization);
+        var schema = G1SchemaOwnershipTests.OriginalStructure(SchemaFiles.LoadForOrganization(fixture.Root, organization));
         var channel = Assert.Single(schema.Entities, entity => entity.LogicalName == "new_linechannel");
         var product = Assert.Single(channel.Fields, field => field.LogicalName == "new_product");
         Assert.Equal("string", product.Type);
@@ -75,7 +75,7 @@ public sealed class ChannelPoolSchemaTests
     public void ChannelPool_Lifecycle_IsGoodShepherdOnly(string organization, bool expected)
     {
         using var fixture = SchemaLayerFixture.FromRepository();
-        var schema = SchemaFiles.LoadForOrganization(fixture.Root, organization);
+        var schema = G1SchemaOwnershipTests.OriginalStructure(SchemaFiles.LoadForOrganization(fixture.Root, organization));
         var account = schema.Entities.Single(entity => entity.LogicalName == "account");
         foreach (var field in new[] { "new_lifecyclestatus", "new_trialenddate", "new_reserveuntil", "new_periodend" })
             Assert.Equal(expected, account.Fields.Any(item => item.LogicalName == field));

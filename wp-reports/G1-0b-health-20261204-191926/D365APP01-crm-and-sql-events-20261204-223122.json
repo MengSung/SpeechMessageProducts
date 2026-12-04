@@ -1,0 +1,354 @@
+{
+  "Host": "D365APP01",
+  "ObservedAt": "2026-12-04T22:31:22.8763550+08:00",
+  "SqlEventFrom": "2026-12-04T22:26:22.8763550+08:00",
+  "MatchingSeverity25": 155,
+  "LatestEvent": "2026-12-04T22:31:21.5794839+08:00",
+  "EventSampleLimit": 500,
+  "WindowSampleLimit": 2500,
+  "Drive": "C",
+  "FreeBytes": 2127176687616,
+  "TotalBytes": 2198061707264,
+  "FreePercent": 96.78,
+  "Windows": [
+    {
+      "Center": "2026-12-04T15:02:09+08:00",
+      "Sampled": 1,
+      "Totals": [
+        {
+          "Name": "MSCRMAsyncService$maintenance, 17420",
+          "Count": 1
+        }
+      ],
+      "Markers": [
+        {
+          "At": "2026-12-04T15:01:12.5358709+08:00",
+          "Provider": "MSCRMAsyncService$maintenance",
+          "Id": 17420,
+          "RecordId": 245965,
+          "Construction": false,
+          "GoodsShepherd": false,
+          "Procedure": false,
+          "SqlProcess": false,
+          "JobMarker": false
+        }
+      ]
+    },
+    {
+      "Center": "2026-12-04T15:16:58+08:00",
+      "Sampled": 2500,
+      "Totals": [
+        {
+          "Name": "MSCRMAsyncService$maintenance, 17420",
+          "Count": 1
+        }
+      ],
+      "Markers": [
+        {
+          "At": "2026-12-04T15:18:48.6285283+08:00",
+          "Provider": "MSCRMAsyncService$maintenance",
+          "Id": 17420,
+          "RecordId": 250555,
+          "Construction": false,
+          "GoodsShepherd": false,
+          "Procedure": false,
+          "SqlProcess": false,
+          "JobMarker": false
+        }
+      ]
+    },
+    {
+      "Center": "2026-12-04T15:41:11+08:00",
+      "Sampled": 155,
+      "Totals": [
+        {
+          "Name": "Windows Error Reporting, 1001",
+          "Count": 4
+        },
+        {
+          "Name": "MSCRMPlatform, 17972",
+          "Count": 2
+        },
+        {
+          "Name": "MSCRMAsyncService$maintenance, 17420",
+          "Count": 1
+        }
+      ],
+      "Markers": [
+        {
+          "At": "2026-12-04T15:41:11.3914393+08:00",
+          "Provider": "MSCRMPlatform",
+          "Id": 17972,
+          "RecordId": 256868,
+          "Construction": true,
+          "GoodsShepherd": false,
+          "Procedure": false,
+          "SqlProcess": false,
+          "JobMarker": false
+        },
+        {
+          "At": "2026-12-04T15:41:13.1883073+08:00",
+          "Provider": "MSCRMAsyncService$maintenance",
+          "Id": 17420,
+          "RecordId": 256870,
+          "Construction": false,
+          "GoodsShepherd": false,
+          "Procedure": false,
+          "SqlProcess": false,
+          "JobMarker": false
+        },
+        {
+          "At": "2026-12-04T15:41:41.5320694+08:00",
+          "Provider": "Windows Error Reporting",
+          "Id": 1001,
+          "RecordId": 256889,
+          "Construction": false,
+          "GoodsShepherd": false,
+          "Procedure": false,
+          "SqlProcess": true,
+          "JobMarker": false
+        },
+        {
+          "At": "2026-12-04T15:41:43.4851794+08:00",
+          "Provider": "Windows Error Reporting",
+          "Id": 1001,
+          "RecordId": 256894,
+          "Construction": false,
+          "GoodsShepherd": false,
+          "Procedure": false,
+          "SqlProcess": true,
+          "JobMarker": false
+        },
+        {
+          "At": "2026-12-04T15:42:44.5476817+08:00",
+          "Provider": "Windows Error Reporting",
+          "Id": 1001,
+          "RecordId": 256929,
+          "Construction": false,
+          "GoodsShepherd": false,
+          "Procedure": false,
+          "SqlProcess": true,
+          "JobMarker": false
+        },
+        {
+          "At": "2026-12-04T15:42:45.1101994+08:00",
+          "Provider": "MSCRMPlatform",
+          "Id": 17972,
+          "RecordId": 256931,
+          "Construction": false,
+          "GoodsShepherd": false,
+          "Procedure": true,
+          "SqlProcess": false,
+          "JobMarker": false
+        },
+        {
+          "At": "2026-12-04T15:42:46.3289154+08:00",
+          "Provider": "Windows Error Reporting",
+          "Id": 1001,
+          "RecordId": 256932,
+          "Construction": false,
+          "GoodsShepherd": false,
+          "Procedure": false,
+          "SqlProcess": true,
+          "JobMarker": false
+        }
+      ]
+    }
+  ],
+  "EventDetails": [
+    {
+      "RecordId": 245965,
+      "EventId": 17420,
+      "Provider": "MSCRMAsyncService$maintenance",
+      "At": "2026-12-04T15:01:12.5358709+08:00",
+      "Organizations": [],
+      "SqlSessions": [],
+      "SqlMarkers": [
+        "organizationid"
+      ],
+      "ErrorCodes": [],
+      "StackMethods": []
+    },
+    {
+      "RecordId": 250555,
+      "EventId": 17420,
+      "Provider": "MSCRMAsyncService$maintenance",
+      "At": "2026-12-04T15:18:48.6285283+08:00",
+      "Organizations": [],
+      "SqlSessions": [],
+      "SqlMarkers": [
+        "organizationid"
+      ],
+      "ErrorCodes": [],
+      "StackMethods": []
+    },
+    {
+      "RecordId": 256868,
+      "EventId": 17972,
+      "Provider": "MSCRMPlatform",
+      "At": "2026-12-04T15:41:11.3914393+08:00",
+      "Organizations": [
+        "construction_MSCRM"
+      ],
+      "SqlSessions": [],
+      "SqlMarkers": [],
+      "ErrorCodes": [],
+      "StackMethods": []
+    },
+    {
+      "RecordId": 256870,
+      "EventId": 17420,
+      "Provider": "MSCRMAsyncService$maintenance",
+      "At": "2026-12-04T15:41:13.1883073+08:00",
+      "Organizations": [],
+      "SqlSessions": [],
+      "SqlMarkers": [
+        "organizationid"
+      ],
+      "ErrorCodes": [],
+      "StackMethods": []
+    },
+    {
+      "RecordId": 256931,
+      "EventId": 17972,
+      "Provider": "MSCRMPlatform",
+      "At": "2026-12-04T15:42:45.1101994+08:00",
+      "Organizations": [],
+      "SqlSessions": [],
+      "SqlMarkers": [
+        "EXEC p_FreeProcCache"
+      ],
+      "ErrorCodes": [],
+      "StackMethods": []
+    }
+  ],
+  "KnownOrganizationChecks": [
+    {
+      "RecordId": 245965,
+      "KnownOrganizationIds": [
+        "construction"
+      ],
+      "MessageMarkers": [
+        "organizationid"
+      ],
+      "InsertionValueLengths": [
+        76,
+        2,
+        36,
+        21,
+        21,
+        1,
+        0
+      ],
+      "MessageLength": 263
+    },
+    {
+      "RecordId": 250555,
+      "KnownOrganizationIds": [],
+      "MessageMarkers": [
+        "organizationid"
+      ],
+      "InsertionValueLengths": [
+        76,
+        2,
+        36,
+        21,
+        21,
+        1,
+        0
+      ],
+      "MessageLength": 263
+    },
+    {
+      "RecordId": 256868,
+      "KnownOrganizationIds": [],
+      "MessageMarkers": [],
+      "InsertionValueLengths": [
+        4,
+        2,
+        3,
+        36,
+        17360
+      ],
+      "MessageLength": 17504
+    },
+    {
+      "RecordId": 256870,
+      "KnownOrganizationIds": [
+        "association"
+      ],
+      "MessageMarkers": [
+        "organizationid"
+      ],
+      "InsertionValueLengths": [
+        76,
+        2,
+        36,
+        21,
+        21,
+        1,
+        0
+      ],
+      "MessageLength": 263
+    },
+    {
+      "RecordId": 256931,
+      "KnownOrganizationIds": [],
+      "MessageMarkers": [
+        "exec p_freeproccache"
+      ],
+      "InsertionValueLengths": [
+        5,
+        2,
+        2,
+        24,
+        20
+      ],
+      "MessageLength": 152
+    }
+  ],
+  "RedactedWindowsMessages": [
+    {
+      "RecordId": 245965,
+      "ShortMessage": "Host D365APP01.MSCRMAsyncService$maintenance.<redacted-id>: Job Scheduler has executed tasktype=46, organizationid=<construction>, starttime=2026/12/4 上午 07:01:12, endtime=2026/12/4 上午 07:01:12, resultcode=0, message=."
+    },
+    {
+      "RecordId": 250555,
+      "ShortMessage": "Host D365APP01.MSCRMAsyncService$maintenance.<redacted-id>: Job Scheduler has executed tasktype=46, organizationid=<redacted-id>, starttime=2026/12/4 上午 07:18:42, endtime=2026/12/4 上午 07:18:48, resultcode=0, message=."
+    },
+    {
+      "RecordId": 256870,
+      "ShortMessage": "Host D365APP01.MSCRMAsyncService$maintenance.<redacted-id>: Job Scheduler has executed tasktype=46, organizationid=<association>, starttime=2026/12/4 上午 07:41:12, endtime=2026/12/4 上午 07:41:13, resultcode=0, message=."
+    },
+    {
+      "RecordId": 256931,
+      "ShortMessage": "Query execution time of 127.9 seconds exceeded the threshold of 10 seconds. Thread: 54; Database: master; Server:D365APP01; Query: EXEC p_FreeProcCache."
+    }
+  ],
+  "SnapshotMatches": [
+    {
+      "LocalTime": "15:40:37.34",
+      "Spid": 598,
+      "FirstLine": 2664184,
+      "LastLine": 2664415,
+      "SqlError": 2905,
+      "AssertionLine": 1392
+    },
+    {
+      "LocalTime": "15:42:44.59",
+      "Spid": 597,
+      "FirstLine": 2683474,
+      "LastLine": 2683478,
+      "SqlError": 17066,
+      "AssertionLine": 1536
+    },
+    {
+      "LocalTime": "15:42:46.35",
+      "Spid": 598,
+      "FirstLine": 2683491,
+      "LastLine": 2683722,
+      "SqlError": 2905,
+      "AssertionLine": 1392
+    }
+  ]
+}

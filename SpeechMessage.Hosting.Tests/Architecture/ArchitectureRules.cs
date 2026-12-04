@@ -119,6 +119,7 @@ internal static class ArchitectureRules
     /// 精確平台組件名稱，僅供 F3 沙箱、層級與公開入口集合檢查，不授權相似名稱。
     /// </summary>
     private const string F3PlatformPluginProject = "SpeechMessage.Dynamics.Platform.Plugins";
+    private const string Gs2GuardProject = "SpeechMessage.Dynamics.Platform.Guards";
     /// <summary>離線測試夾具庫的完整名稱，供相依圖拒絕執行期專案參考。</summary>
     private const string InvoicingTestSupportProject = "SpeechMessage.Invoicing.TestSupport";
     /// <summary>01 核定的名額申請入口完整名稱，不允許 helper 借用短名取得公開權限。</summary>
@@ -755,7 +756,7 @@ internal static class ArchitectureRules
 
     /// <summary>只有精確部署 Plugin、Workflow 與 F3 平台組件名稱取得 net462 沙箱規則。</summary>
     private static bool IsSandbox(string name) => name is "SpeechMessage.Dynamics.Plugins" or
-        "SpeechMessage.Dynamics.Workflows" or F3PlatformPluginProject;
+        "SpeechMessage.Dynamics.Workflows" or F3PlatformPluginProject or Gs2GuardProject;
 
     /// <summary>三個精確主機具有獨立啟動與授權邊界，不得彼此參考產品外殼；名稱前綴不授予主機權限。</summary>
     private static bool IsHost(string name) => name is "SpeechMessageProducts.ChurchReport"
@@ -812,7 +813,7 @@ internal static class ArchitectureRules
         "SpeechMessageProducts.GoodShepherd.Hosting" => 60,
         "SpeechMessageProducts.ChurchReport" or "SpeechMessageProducts.LineWebhook"
             or "SpeechMessageProducts.GoodShepherd2.Web" or "SpeechMessage.Dynamics.Plugins"
-            or "SpeechMessage.Dynamics.Workflows" or F3PlatformPluginProject => 100,
+            or "SpeechMessage.Dynamics.Workflows" or F3PlatformPluginProject or Gs2GuardProject => 100,
         "SpeechMessage.Dynamics.Deployment" or "LegacyGolden" or "PluginHarness" => 110,
         _ => -1
     };

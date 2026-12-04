@@ -610,7 +610,7 @@ public sealed class ShadowCliTests
             clientCreates++;
             throw new InvalidOperationException("No real client may be constructed.");
         });
-        Assert.Equal(2, DeploymentCli.RunSyntheticShadow(f.Arguments, connector, f.Output,
+        Assert.Equal(2, DeploymentCli.RunSynthetic(f.Arguments, connector, f.Output,
             f.Reports.Add, f.ArtifactRoot, writeLockTimeout: TimeSpan.Zero));
         Assert.Equal(0, clientCreates);
         Assert.Empty(f.Reports);
@@ -786,7 +786,7 @@ public sealed class ShadowCliTests
         /// <returns>正式共用授權與命令執行的結束碼。</returns>
         internal int RunIsolated(string[]? args = null, string? artifactRoot = null, CancellationToken cancellationToken = default)
         {
-            var method = typeof(DeploymentCli).GetMethod("RunSyntheticShadow",
+            var method = typeof(DeploymentCli).GetMethod("RunSynthetic",
                 System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
             Assert.NotNull(method);
             Action<Exception> reporter = failure => { Assert.Equal(Connects, Releases); Reports.Add(failure); };

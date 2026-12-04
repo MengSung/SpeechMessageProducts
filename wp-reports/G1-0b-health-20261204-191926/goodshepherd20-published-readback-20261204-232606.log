@@ -1,0 +1,15 @@
+D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\SpeechMessage.Dynamics.Deployment.Tests\bin\Release\net10.0\SpeechMessage.Dynamics.Deployment.Tests.dll 的測試回合 (.NETCoreApp,Version=v10.0)
+總共有 1 個測試檔案與指定的模式相符。
+[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v2.5.6+bf9b858c26 (64-bit .NET 10.0.15)
+[xUnit.net 00:00:00.09]   Discovering: SpeechMessage.Dynamics.Deployment.Tests
+[xUnit.net 00:00:00.31]   Discovered:  SpeechMessage.Dynamics.Deployment.Tests
+[xUnit.net 00:00:00.32]   Starting:    SpeechMessage.Dynamics.Deployment.Tests
+  已通過 SpeechMessage.Dynamics.Deployment.Tests.Live.Gs2.G1ReadbackTests.View_Hash_Matches(organization: "goodshepherd20") [1 m 4 s]
+  已通過 SpeechMessage.Dynamics.Deployment.Tests.Live.Gs2.G1ReadbackTests.Form_Hash_Matches(organization: "goodshepherd20") [1 m 2 s]
+[xUnit.net 00:03:09.38]   Finished:    SpeechMessage.Dynamics.Deployment.Tests
+  已通過 SpeechMessage.Dynamics.Deployment.Tests.Live.Gs2.G1ReadbackTests.Schema_Verify_NoDrift(organization: "goodshepherd20") [1 m 2 s]
+
+測試回合成功。
+測試數總計: 3
+     通過: 3
+ 時間總計: 3.1619 分鐘

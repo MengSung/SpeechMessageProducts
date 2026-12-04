@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>好牧人 2.0 自訂實體圖示預覽</title>
+  <style>
+    :root { color-scheme: light; font-family: "Segoe UI", "Microsoft JhengHei", sans-serif; color: #202b27; background: #f4f7f5; }
+    body { margin: 0; padding: 32px; }
+    main { max-width: 920px; margin: 0 auto; }
+    h1 { margin: 0 0 8px; font-size: 24px; font-weight: 650; }
+    p { margin: 0 0 24px; color: #52615a; }
+    table { width: 100%; border-collapse: collapse; background: #fff; }
+    th, td { padding: 14px 16px; border-bottom: 1px solid #dce5df; text-align: left; vertical-align: middle; }
+    th { background: #e8efea; font-size: 13px; font-weight: 650; }
+    .icon { display: inline-block; vertical-align: middle; image-rendering: auto; }
+    .comparison { display: flex; align-items: center; gap: 20px; margin: 0 0 16px; }
+    .meaning { max-width: 320px; }
+    code { font-family: Consolas, monospace; font-size: 12px; }
+    @media (max-width: 640px) { body { padding: 18px; } th, td { padding: 12px 8px; } .meaning { max-width: 150px; } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>好牧人 2.0 自訂實體圖示</h1>
+    <p>Channel 名額、配發鎖與申請單的圖示候選。16px 欄以原尺寸顯示。D365 發布待停寫解除。</p>
+    <div class="comparison" aria-label="Channel 名額系列原尺寸比較">
+      <img src="../d365/webresources/new_/icons/new_channelslot_16.png" width="16" height="16" alt="Channel 名額" title="Channel 名額">
+      <img src="../d365/webresources/new_/icons/new_slotallocationlock_16.png" width="16" height="16" alt="名額配發鎖" title="名額配發鎖">
+      <img src="../d365/webresources/new_/icons/new_slotrequest_16.png" width="16" height="16" alt="名額申請單" title="名額申請單">
+    </div>
+    <table>
+      <thead>
+        <tr><th>實體</th><th>16 × 16</th><th>32 × 32</th><th>SVG</th><th>Web Resource</th><th>圖案含意</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>new_channelslot</code><br>Channel 名額</td>
+          <td><img class="icon" src="../d365/webresources/new_/icons/new_channelslot_16.png" width="16" height="16" alt="Channel 訊號與四格名額"></td>
+          <td><img class="icon" src="../d365/webresources/new_/icons/new_channelslot_32.png" width="32" height="32" alt="Channel 訊號與四格名額"></td>
+          <td><img class="icon" src="../d365/webresources/new_/icons/new_channelslot.svg" width="32" height="32" alt="Channel 訊號與四格名額"></td>
+          <td><code>new_/icons/new_channelslot.svg</code><br><code>new_/icons/new_channelslot_16.png</code><br><code>new_/icons/new_channelslot_32.png</code></td>
+          <td class="meaning">訊號波表示 Channel，四個獨立方格表示可分配名額。</td>
+        </tr>
+        <tr>
+          <td><code>new_slotallocationlock</code><br>名額配發鎖</td>
+          <td><img class="icon" src="../d365/webresources/new_/icons/new_slotallocationlock_16.png" width="16" height="16" alt="名額配發鎖"></td>
+          <td><img class="icon" src="../d365/webresources/new_/icons/new_slotallocationlock_32.png" width="32" height="32" alt="名額配發鎖"></td>
+          <td><img class="icon" src="../d365/webresources/new_/icons/new_slotallocationlock.svg" width="32" height="32" alt="名額配發鎖"></td>
+          <td><code>new_/icons/new_slotallocationlock.svg</code><br><code>new_/icons/new_slotallocationlock_16.png</code><br><code>new_/icons/new_slotallocationlock_32.png</code></td>
+          <td class="meaning">訊號波與掛鎖，表示配發時的互斥控制。</td>
+        </tr>
+        <tr>
+          <td><code>new_slotrequest</code><br>名額申請單</td>
+          <td><img class="icon" src="../d365/webresources/new_/icons/new_slotrequest_16.png" width="16" height="16" alt="名額申請單"></td>
+          <td><img class="icon" src="../d365/webresources/new_/icons/new_slotrequest_32.png" width="32" height="32" alt="名額申請單"></td>
+          <td><img class="icon" src="../d365/webresources/new_/icons/new_slotrequest.svg" width="32" height="32" alt="名額申請單"></td>
+          <td><code>new_/icons/new_slotrequest.svg</code><br><code>new_/icons/new_slotrequest_16.png</code><br><code>new_/icons/new_slotrequest_32.png</code></td>
+          <td class="meaning">訊號波與有加號的文件，表示提交名額申請。</td>
+        </tr>
+      </tbody>
+    </table>
+  </main>
+</body>
+</html>

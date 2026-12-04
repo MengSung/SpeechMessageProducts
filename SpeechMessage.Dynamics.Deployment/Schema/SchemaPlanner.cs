@@ -178,8 +178,8 @@ internal static class SchemaPlanner
         if (plan.Sha256 != expected.Sha256) throw new InvalidDataException("Schema plan no longer matches the definition or organization metadata.");
     }
 
-    /// <summary>逐一核對功能約束；null的server政策不當false，不能把managed/未知安全或日期行為當相容。</summary>
-    private static bool Matches(SchemaField expected, SchemaFieldState actual, bool requireAudit) => actual.Type == expected.Type
+    /// <summary>部署計畫與分階段唯讀驗收共用的功能約束；null 的伺服器政策不當 false，不能把受管理、未知安全或日期行為當相容。</summary>
+    internal static bool Matches(SchemaField expected, SchemaFieldState actual, bool requireAudit) => actual.Type == expected.Type
         && actual.Managed == false && actual.Secured == expected.Secured
         && (!requireAudit || actual.Audit == true)
         && actual.Required == (expected.Required ? "ApplicationRequired" : "None")

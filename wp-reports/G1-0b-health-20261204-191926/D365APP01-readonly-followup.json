@@ -1,0 +1,71 @@
+{
+  "Host": "D365APP01",
+  "ObservedAt": "2026-12-04T21:04:38.9799234+08:00",
+  "SqlEventFrom": "2026-12-04T20:59:38.9799234+08:00",
+  "MatchingSeverity25": 225,
+  "EventSampleLimit": 500,
+  "LatestEvent": "2026-12-04T21:04:38.7455559+08:00",
+  "Drive": "C",
+  "FreeBytes": 2127772884992,
+  "TotalBytes": 2198061707264,
+  "IisRoutes": [
+    {
+      "Path": "/health/ready",
+      "Method": "GET",
+      "CurlExit": 0,
+      "Status": "200",
+      "MediaType": "",
+      "ResponseBytes": "0"
+    },
+    {
+      "Path": "/liff/",
+      "Method": "GET",
+      "CurlExit": 0,
+      "Status": "200",
+      "MediaType": "text/html",
+      "ResponseBytes": "1258"
+    },
+    {
+      "Path": "/webhook/aitech",
+      "Method": "GET",
+      "CurlExit": 0,
+      "Status": "405",
+      "MediaType": "",
+      "ResponseBytes": "0"
+    }
+  ],
+  "IisPort": 9443,
+  "GatewayObservation": {
+    "Hostname": "gs2-test.speechmessage.com.tw",
+    "Port": 443,
+    "StartedAt": "2026-12-04T21:06:01.7289815+08:00",
+    "Routes": [
+      {
+        "Path": "/health/ready",
+        "Method": "GET",
+        "CurlExit": 0,
+        "Status": "200",
+        "ResponseBytes": 0,
+        "Allow": []
+      },
+      {
+        "Path": "/liff/",
+        "Method": "GET",
+        "CurlExit": 0,
+        "Status": "200",
+        "ResponseBytes": 1258,
+        "Allow": []
+      },
+      {
+        "Path": "/webhook/aitech",
+        "Method": "GET",
+        "CurlExit": 0,
+        "Status": "405",
+        "ResponseBytes": 0,
+        "Allow": [
+          "POST"
+        ]
+      }
+    ]
+  }
+}

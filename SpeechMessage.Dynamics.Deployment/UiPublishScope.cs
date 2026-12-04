@@ -3,7 +3,7 @@
 目的與定位：FS UI 發布前的範圍護欄，只查本次發布實體的表單與公用檢視，
 比較已／未發布固定欄位，再將真正有差異的正式 ID 與核准清單核對。
 表單委派 UiFormXmlReader 以相同 FetchXML alias 取得兩來源原始 XML，避免語系投影製造假差異；
-仍逐字比較所有 XML／label，任何 alias、scope 或編碼錯誤都拒絕，不回退一般投影。
+ 匯入 pending 檢查只對 savedquery 的 fetchxml／layoutxml 使用有界正規化；屬性排列及純格式空白不構成差異，文字值、節點內容與順序仍須一致。formxml 維持原始逐字比較。
 主要流程：RetrieveUnpublishedMultiple 也會回傳沒有修改的元件，不能把所有回應 ID 視為 pending。
 兩來源完整有界讀取後，身份集合不一致即拒絕；名稱、狀態、管理旗標或 XML 不同才是差異。
 每頁最多 256 列、每個查詢最多 16 頁、每來源最多 4096 個正式 ID（兩份快照最多 8192 列）；XML 單欄一 MiB、整次比較
@@ -62,11 +62,12 @@ internal static class UiPublishScope
     /// <param name="service">由目前命令借用的單次 SDK service。</param>
     /// <param name="entityNames">本次 PublishXml 將發布的明確實體，不能以全組織查詢替代。</param>
     /// <param name="cancellationToken">命令 owner 的取消訊號。</param>
+    /// <param name="compareRawXml">僅供 C-025 核對原始檢視差異身份；一般護欄維持正規化。</param>
     /// <returns>未發布 UI 元件的正式 ID。</returns>
     internal static IReadOnlyList<Guid> ReadPendingComponentIds(
         IOrganizationService service,
         IEnumerable<string> entityNames,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool compareRawXml = false)
     {
         ArgumentNullException.ThrowIfNull(service);
         ArgumentNullException.ThrowIfNull(entityNames);
@@ -81,8 +82,8 @@ internal static class UiPublishScope
         if (names.Count == 0) throw new InvalidDataException("UI snapshot entity scope is empty.");
         var scope = names.Order(StringComparer.Ordinal).ToArray();
         long xmlBytes = 0;
-        var published = ReadSnapshot(service, scope, false, cancellationToken, ref xmlBytes);
-        var unpublished = ReadSnapshot(service, scope, true, cancellationToken, ref xmlBytes);
+        var published = ReadSnapshot(service, scope, false, compareRawXml, cancellationToken, ref xmlBytes);
+        var unpublished = ReadSnapshot(service, scope, true, compareRawXml, cancellationToken, ref xmlBytes);
         if (published.Count != unpublished.Count || published.Keys.Any(id => !unpublished.ContainsKey(id)))
             throw new InvalidDataException("Published and unpublished UI identities are incomplete or changed.");
         var pending = new List<Guid>();
@@ -104,7 +105,7 @@ internal static class UiPublishScope
     /// SDK 每頁返回後先看 caller 取消，再檢查集合、逐列複製純值；續頁不得為空、循環或超過頁數／cookie 上限。
     /// </summary>
     private static Dictionary<Guid, ComponentState> ReadSnapshot(IOrganizationService service, string[] scope,
-        bool unpublished, CancellationToken ct, ref long xmlBytes)
+        bool unpublished, bool compareRawXml, CancellationToken ct, ref long xmlBytes)
     {
         var result = new Dictionary<Guid, ComponentState>();
         foreach (var type in new[] { "systemform", "savedquery" })
@@ -141,6 +142,11 @@ internal static class UiPublishScope
                         throw new InvalidDataException("The UI snapshot returned an out-of-scope entity.");
                     var xml = Xml(row, isForm ? "formxml" : "fetchxml", ref xmlBytes);
                     var layout = isForm ? "" : Xml(row, "layoutxml", ref xmlBytes);
+                    if (!isForm && !compareRawXml)
+                    {
+                        xml = UiXmlCanonicalizer.Normalize(xml);
+                        layout = UiXmlCanonicalizer.Normalize(layout);
+                    }
                     result.Add(row.Id, new ComponentState(type, entity, Text(row, "name", 4096), Text(row, "description", 4096),
                         Number(row, isForm ? "type" : "querytype"), Number(row, isForm ? "formactivationstate" : "statecode"),
                         isForm ? null : Boolean(row, "isdefault"), Boolean(row, "ismanaged"), xml, layout));
