@@ -2,7 +2,7 @@
  * 檔案整體說明
  * 目的與定位：F9 固定產品及組織的審核資料 owner，透過短命獨占 SDK 租約完成建立、Actor 解析及 RowVersion 決定。
  * 主要功能與流程：建立使用權威事件唯一鍵與隨機 token hash；決定重新檢查有效 Actor、租戶、F8 權限及到期，條件衝突只讀完整終態，不以應用鎖代替跨程序一致性。
- * 每次租約只讀已發布的審核表 Entity 與 Attributes 中繼資料，取得 D365 9.1 在純 Entity 範圍省略的 Keys；唯一鍵缺失仍在任何寫入前拒絕。
+ * 每次租約只讀已發布的審核表 Entity 與 Attributes 中繼資料，取得 D365 9.1 在純 Entity 範圍省略的 Keys；唯一鍵缺失仍在任何寫入前拒絕。平台最終決定分兩次借用 SDK，產品預檢、F8 與續作時不持有 F9 租約，關閉仍等候整次分派。
  * 使用邊界與維護：每次候選、token、Entity 只在當次操作存續，不快取使用者資料；工廠固定組織與有界傳輸，SDK 返回後才 fault／Dispose。關閉拒絕新操作並排空既有工作，取消不能遺棄租約或掩蓋已提交成功，故障交共用診斷保留真實 Exception。
  */
 using System.Globalization;
@@ -208,96 +208,145 @@ public sealed class DataverseApprovalService : IApprovalService, IApprovalActorR
             return Task.FromResult<Actor?>(new Actor(contact.Id, tenantId, product));
         }, "Approvals.ResolveActor", ct);
 
-    /// <summary>以已驗 F9 記錄分派產品事件；先驗 token、平台範圍與 F8，再 CAS 消耗事件，確保產品 CAS 中斷可由相同 F9 ID 恢復。</summary>
+    /// <summary>以已驗 F9 記錄分派平台最終決定。產品預檢及續作期間不借用 F9 租約。</summary>
     public Task<ApprovalTypedDispatchResult> DispatchAsync(ApprovalDecisionInput input, string verifiedChannelKey,
         string sourceLineUserId, IApprovalTypedEventProcessor processor, CancellationToken cancellationToken = default) =>
-        ExecuteAsync(async service =>
+        OperationAsync(async () =>
         {
             ArgumentNullException.ThrowIfNull(processor);
-            if (input is null || input.ApprovalId == Guid.Empty || !Hex(input.Token) ||
+            if (input is null || input.ApprovalId == Guid.Empty || !Hex(input.Token) || !Enum.IsDefined(input.Decision) ||
+                input.ReasonIndex is < 0 or > 9 || input.Decision == ApprovalDecision.Approve && input.ReasonIndex.HasValue ||
                 verifiedChannelKey is not { Length: >= 1 and <= 20 } || verifiedChannelKey[0] == '0' ||
                 verifiedChannelKey.Any(c => c is < '0' or > '9') || sourceLineUserId is not { Length: 33 } ||
                 sourceLineUserId[0] != 'U' || !LowerHex(sourceLineUserId.AsSpan(1)))
                 return new ApprovalTypedDispatchResult(ApprovalTypedDispatchStatus.Invalid);
 
-            Entity? row = Find(service, input.ApprovalId, cancellationToken);
-            if (row is null) return new ApprovalTypedDispatchResult(ApprovalTypedDispatchStatus.Invalid);
-            State state = Parse(row);
-            byte[] tokenBytes = Convert.FromHexString(input.Token);
-            byte[] actual = SHA256.HashData(tokenBytes);
-            try
-            {
-                if (!CryptographicOperations.FixedTimeEquals(actual, Convert.FromHexString(state.Hash)))
-                    return new ApprovalTypedDispatchResult(ApprovalTypedDispatchStatus.Invalid);
-            }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(tokenBytes);
-                CryptographicOperations.ZeroMemory(actual);
-            }
+            var (status, candidate) = await LeaseAsync(service => ReadTypedCandidateAsync(service, input, verifiedChannelKey,
+                sourceLineUserId, processor, cancellationToken), "Approvals.ReadTypedDecision", cancellationToken).ConfigureAwait(false);
+            if (candidate is null) return new ApprovalTypedDispatchResult(status);
 
-            var approvalEvent = new ApprovalTypedEvent(input.ApprovalId, state.Tenant, state.Type,
-                state.SubjectEntity, state.SubjectId, state.Feature);
-            if (!processor.CanHandle(approvalEvent))
-                return new ApprovalTypedDispatchResult(ApprovalTypedDispatchStatus.NotHandled);
-            if (input.Decision != ApprovalDecision.Approve || input.ReasonIndex.HasValue)
-                return new ApprovalTypedDispatchResult(ApprovalTypedDispatchStatus.Invalid);
-
-            if (scopePolicy?.IsPlatformTenant(state.Tenant) is not true)
-                return new ApprovalTypedDispatchResult(ApprovalTypedDispatchStatus.Forbidden);
-            Actor? actor = await scopePolicy.ResolvePlatformActorAsync(service, state.Tenant, state.Type,
-                state.SubjectEntity, state.SubjectId, verifiedChannelKey, sourceLineUserId, cancellationToken)
-                .ConfigureAwait(false);
-            if (actor is null || actor.Product != product || actor.TenantId != state.Tenant || actor.ContactId == Guid.Empty ||
-                !await scopePolicy.ValidatePlatformDecisionAsync(service, state.Tenant, state.Type,
-                    state.SubjectEntity, state.SubjectId, actor, cancellationToken).ConfigureAwait(false))
+            var access = await policy.AuthorizeAsync(candidate.Actor, candidate.Event.ApproverFeature, AccessOperation.Update,
+                new DataScope(candidate.Actor.TenantId, null, null), cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!access.Allowed || access.Scope != ScopeLevel.Tenant)
                 return new ApprovalTypedDispatchResult(ApprovalTypedDispatchStatus.Forbidden);
 
-            var access = await policy.AuthorizeAsync(actor, state.Feature, AccessOperation.Update,
-                new DataScope(state.Tenant, null, null), cancellationToken).ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!access.Allowed) return new ApprovalTypedDispatchResult(ApprovalTypedDispatchStatus.Forbidden);
-            if (state.Status == 100000003 || state.Status == 100000000 && state.Expires <= clock.GetUtcNow())
-                return new ApprovalTypedDispatchResult(ApprovalTypedDispatchStatus.Expired);
-            if (state.Status == 100000002)
-                return new ApprovalTypedDispatchResult(ApprovalTypedDispatchStatus.Invalid);
-
-            if (state.Status == 100000000)
+            if (candidate.State.Status == 100000000)
             {
-                DateTimeOffset now = clock.GetUtcNow();
-                var patch = new Entity("new_approval", input.ApprovalId) { RowVersion = state.Version,
-                    ["new_status"] = new OptionSetValue(100000001),
-                    ["new_decidedby"] = new EntityReference("contact", actor.ContactId),
-                    ["new_decidedat"] = now.UtcDateTime };
-                cancellationToken.ThrowIfCancellationRequested();
-                try
-                {
-                    service.Execute(new UpdateRequest
-                    {
-                        Target = patch,
-                        ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
-                    });
-                }
-                catch (FaultException<OrganizationServiceFault> conflict) when (conflict.Detail?.ErrorCode == -2147088254)
-                {
-                    State current = Parse(Find(service, input.ApprovalId, cancellationToken) ?? throw InvalidData());
-                    if (!SameTypedEvent(state, current) || current.Status != 100000001)
-                        return new ApprovalTypedDispatchResult(ApprovalTypedDispatchStatus.StaleVersion);
-                    state = current;
-                }
-            }
-            else if (state.Status != 100000001)
-            {
-                return new ApprovalTypedDispatchResult(ApprovalTypedDispatchStatus.Invalid);
+                if (candidate.State.Expires <= clock.GetUtcNow())
+                    return new ApprovalTypedDispatchResult(ApprovalTypedDispatchStatus.Expired);
+                status = await processor.ValidateAsync(candidate.Event, candidate.Actor, input.Decision,
+                    candidate.Reason, cancellationToken).ConfigureAwait(false);
+                if (status is ApprovalTypedDispatchStatus.NotHandled or ApprovalTypedDispatchStatus.Applied)
+                    throw new InvalidOperationException("The product did not return an approval preflight result.");
+                if (status != ApprovalTypedDispatchStatus.Ready)
+                    return new ApprovalTypedDispatchResult(status);
             }
 
+            status = await LeaseAsync(service => CommitTypedDecisionAsync(service, candidate, input.Decision, cancellationToken),
+                "Approvals.CommitTypedDecision", cancellationToken).ConfigureAwait(false);
+            if (status != ApprovalTypedDispatchStatus.Ready)
+                return new ApprovalTypedDispatchResult(status);
+
             cancellationToken.ThrowIfCancellationRequested();
-            ApprovalTypedDispatchStatus result = await processor.HandleAsync(approvalEvent, actor, sourceLineUserId,
+            status = await processor.HandleAsync(candidate.Event, candidate.Actor, input.Decision, candidate.Reason,
                 cancellationToken).ConfigureAwait(false);
-            if (result is ApprovalTypedDispatchStatus.NotHandled)
-                throw new InvalidOperationException("A typed event became unhandled after its F9 decision.");
-            return new ApprovalTypedDispatchResult(result);
-        }, "Approvals.TypedDispatch", cancellationToken);
+            if (status is ApprovalTypedDispatchStatus.Ready or ApprovalTypedDispatchStatus.NotHandled)
+                throw new InvalidOperationException("The product did not return a final approval result.");
+            return new ApprovalTypedDispatchResult(status);
+        }, cancellationToken);
+
+    /// <summary>讀取固定組織的權威事件，先驗憑證再解析平台來源與駁回原因。租約不傳給產品處理器。</summary>
+    private async Task<(ApprovalTypedDispatchStatus Status, TypedCandidate? Candidate)> ReadTypedCandidateAsync(
+        IOrganizationService service, ApprovalDecisionInput input, string channel, string source,
+        IApprovalTypedEventProcessor processor, CancellationToken ct)
+    {
+        Entity? row = Find(service, input.ApprovalId, ct);
+        if (row is null) return (ApprovalTypedDispatchStatus.Invalid, null);
+        State state = Parse(row);
+        byte[] tokenBytes = Convert.FromHexString(input.Token);
+        byte[] actual = SHA256.HashData(tokenBytes);
+        try
+        {
+            if (!CryptographicOperations.FixedTimeEquals(actual, Convert.FromHexString(state.Hash)))
+                return (ApprovalTypedDispatchStatus.Invalid, null);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(tokenBytes);
+            CryptographicOperations.ZeroMemory(actual);
+        }
+
+        var approvalEvent = new ApprovalTypedEvent(input.ApprovalId, state.Tenant, state.Type, state.SubjectEntity,
+            state.SubjectId, state.Feature);
+        bool platform = scopePolicy?.IsPlatformTenant(state.Tenant) is true;
+        if (!processor.CanHandle(approvalEvent))
+            return (platform ? ApprovalTypedDispatchStatus.Forbidden : ApprovalTypedDispatchStatus.NotHandled, null);
+        if (!platform) return (ApprovalTypedDispatchStatus.Forbidden, null);
+        if (input.Decision == ApprovalDecision.Reject &&
+            (input.ReasonIndex is not int index || index >= state.Reasons.Length))
+            return (ApprovalTypedDispatchStatus.Invalid, null);
+
+        Actor? actor = await scopePolicy!.ResolvePlatformActorAsync(service, state.Tenant, state.Type, state.SubjectEntity,
+            state.SubjectId, channel, source, ct).ConfigureAwait(false);
+        if (actor is null || actor.Product != product || actor.TenantId != state.Tenant || actor.ContactId == Guid.Empty)
+            return (ApprovalTypedDispatchStatus.Forbidden, null);
+
+        string? reason = input.ReasonIndex is int reasonIndex ? state.Reasons[reasonIndex] : null;
+        return (ApprovalTypedDispatchStatus.Ready, new TypedCandidate(approvalEvent, state, actor, reason));
+    }
+
+    /// <summary>以重新查得的 F9 版本提交決定。競爭或重播只在原決定者、決定及原因相符時允許產品續作。</summary>
+    private async Task<ApprovalTypedDispatchStatus> CommitTypedDecisionAsync(IOrganizationService service,
+        TypedCandidate candidate, ApprovalDecision decision, CancellationToken ct)
+    {
+        Guid id = candidate.Event.ApprovalId;
+        Entity row = Find(service, id, ct) ?? throw InvalidData();
+        State current = Parse(row);
+        if (!SameTypedEvent(candidate.State, current))
+            return ApprovalTypedDispatchStatus.StaleVersion;
+        if (!await scopePolicy!.ValidatePlatformDecisionAsync(service, current.Tenant, current.Type,
+            current.SubjectEntity, current.SubjectId, candidate.Actor, ct).ConfigureAwait(false))
+            return ApprovalTypedDispatchStatus.Forbidden;
+
+        if (current.Status is 100000001 or 100000002)
+            return MatchesTypedDecision(row, current, candidate, decision)
+                ? ApprovalTypedDispatchStatus.Ready : ApprovalTypedDispatchStatus.AlreadyProcessed;
+        if (current.Status == 100000003 || current.Expires <= clock.GetUtcNow())
+            return ApprovalTypedDispatchStatus.Expired;
+        if (candidate.State.Status != 100000000 || current.Version != candidate.State.Version)
+            return ApprovalTypedDispatchStatus.StaleVersion;
+
+        var patch = new Entity("new_approval", id) { RowVersion = current.Version,
+            ["new_status"] = new OptionSetValue(decision == ApprovalDecision.Approve ? 100000001 : 100000002),
+            ["new_decidedby"] = new EntityReference("contact", candidate.Actor.ContactId),
+            ["new_decidedat"] = clock.GetUtcNow().UtcDateTime };
+        if (candidate.Reason is not null) patch["new_rejectreason"] = candidate.Reason;
+        bool lostRace = false;
+        ct.ThrowIfCancellationRequested();
+        try { service.Execute(new UpdateRequest { Target = patch, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches }); }
+        catch (FaultException<OrganizationServiceFault> conflict) when (conflict.Detail?.ErrorCode == -2147088254)
+        { lostRace = true; }
+
+        row = Find(service, id, ct) ?? throw InvalidData();
+        State saved = Parse(row);
+        if (SameTypedEvent(current, saved) && saved.Version != current.Version &&
+            MatchesTypedDecision(row, saved, candidate, decision))
+            return ApprovalTypedDispatchStatus.Ready;
+        if (lostRace) return ApprovalTypedDispatchStatus.StaleVersion;
+        throw InvalidData();
+    }
+
+    /// <summary>比對持久決定與本次已驗命令，錯誤類型與空字串不當作沒有原因。</summary>
+    private static bool MatchesTypedDecision(Entity row, State state, TypedCandidate candidate, ApprovalDecision decision) =>
+        state.Status == (decision == ApprovalDecision.Approve ? 100000001 : 100000002) &&
+        state.By == candidate.Actor.ContactId &&
+        (!row.Attributes.TryGetValue("new_rejectreason", out object? savedReason) || savedReason is null
+            ? candidate.Reason is null
+            : savedReason is string reason && string.Equals(reason, candidate.Reason, StringComparison.Ordinal));
+
+    /// <summary>批次內短存的 detached 事件、已驗 Actor 與權威理由，不延長 SDK 或原始憑證的生命週期。</summary>
+    private sealed record TypedCandidate(ApprovalTypedEvent Event, State State, Actor Actor, string? Reason);
 
     /// <summary>停止新操作後等待既有 SDK 與清理完成，不提前關閉借用池。</summary>
     public ValueTask DisposeAsync()

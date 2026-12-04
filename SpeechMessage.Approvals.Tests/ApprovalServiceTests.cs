@@ -301,33 +301,49 @@ public sealed class ApprovalServiceTests
             It.IsAny<CancellationToken>())).ReturnsAsync(true);
         Guid subjectId = Guid.NewGuid();
         scope.Setup(p => p.ResolvePlatformActorAsync(It.IsAny<IOrganizationService>(), f.TenantId,
-            "tenantapplication_v1_i1_r0", "new_tenantapplication", subjectId, "1", Fixture.LineUserId,
+            "tenantapplication_v1", "new_tenantapplication", subjectId, "1", Fixture.LineUserId,
             It.IsAny<CancellationToken>())).ReturnsAsync(f.Actor);
         scope.Setup(p => p.ValidatePlatformDecisionAsync(It.IsAny<IOrganizationService>(), f.TenantId,
-            "tenantapplication_v1_i1_r0", "new_tenantapplication", subjectId, f.Actor,
+            "tenantapplication_v1", "new_tenantapplication", subjectId, f.Actor,
             It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
-        var request = new ApprovalRequest("tenantapplication_v1_i1_r0", f.TenantId, "new_tenantapplication",
-            subjectId, "核驗項目", [], [], TimeSpan.FromMinutes(5), "onboarding_review");
-        var service = f.CreateService(scope.Object);
+        var request = new ApprovalRequest("tenantapplication_v1", f.TenantId, "new_tenantapplication",
+            subjectId, "開通審核", [], ["資料不足", "資格不符"], TimeSpan.FromMinutes(5), "onboarding_review");
+        await using var service = f.CreateService(scope.Object);
         ApprovalCard card = await service.CreateAsync(request);
         ApprovalDecisionInput input = InputFrom(card);
         var processor = new Mock<IApprovalTypedEventProcessor>(MockBehavior.Strict);
         processor.Setup(x => x.CanHandle(It.Is<ApprovalTypedEvent>(e => e.ApprovalId == card.ApprovalId && e.Type == request.Type)))
             .Returns(true);
-        processor.SetupSequence(x => x.HandleAsync(It.IsAny<ApprovalTypedEvent>(), f.Actor, Fixture.LineUserId,
+        processor.SetupSequence(x => x.ValidateAsync(It.IsAny<ApprovalTypedEvent>(), f.Actor, ApprovalDecision.Approve, null,
                 It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new IOException("synthetic product CAS interruption"))
-            .ReturnsAsync(ApprovalTypedDispatchStatus.Applied);
+            .ReturnsAsync(ApprovalTypedDispatchStatus.ChecklistIncomplete)
+            .ReturnsAsync(ApprovalTypedDispatchStatus.Ready);
+        int calls = 0;
+        processor.Setup(x => x.HandleAsync(It.IsAny<ApprovalTypedEvent>(), f.Actor, ApprovalDecision.Approve, null,
+                It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                Assert.Equal(f.Acquired, f.Released);
+                return ++calls == 1
+                    ? Task.FromException<ApprovalTypedDispatchStatus>(new IOException("synthetic product CAS interruption"))
+                    : Task.FromResult(ApprovalTypedDispatchStatus.Applied);
+            });
 
+        var incomplete = await service.DispatchAsync(input, "1", Fixture.LineUserId, processor.Object);
+        Assert.Equal(ApprovalTypedDispatchStatus.ChecklistIncomplete, incomplete.Status);
+        Assert.Equal(0, f.UpdateAttempts);
         await Assert.ThrowsAsync<IOException>(() => service.DispatchAsync(input, "1", Fixture.LineUserId, processor.Object));
+        var differentDecision = await service.DispatchAsync(input with { Decision = ApprovalDecision.Reject, ReasonIndex = 0 },
+            "1", Fixture.LineUserId, processor.Object);
+        Assert.Equal(ApprovalTypedDispatchStatus.AlreadyProcessed, differentDecision.Status);
         ApprovalTypedDispatchResult resumed = await service.DispatchAsync(input, "1", Fixture.LineUserId, processor.Object);
 
         Assert.Equal(ApprovalTypedDispatchStatus.Applied, resumed.Status);
         Assert.Equal(1, f.AppliedUpdates);
         Assert.Equal(1, f.UpdateAttempts);
         Assert.Equal(f.Acquired, f.Released);
-        processor.Verify(x => x.HandleAsync(It.IsAny<ApprovalTypedEvent>(), f.Actor, Fixture.LineUserId,
+        processor.Verify(x => x.HandleAsync(It.IsAny<ApprovalTypedEvent>(), f.Actor, ApprovalDecision.Approve, null,
             It.IsAny<CancellationToken>()), Times.Exactly(2));
     }
 
@@ -347,8 +363,78 @@ public sealed class ApprovalServiceTests
         Assert.Equal(ApprovalTypedDispatchStatus.NotHandled, result.Status);
         Assert.Equal(100000000, f.Row.GetAttributeValue<OptionSetValue>("new_status").Value);
         Assert.Equal(0, f.UpdateAttempts);
-        processor.Verify(x => x.HandleAsync(It.IsAny<ApprovalTypedEvent>(), It.IsAny<Actor>(), It.IsAny<string>(),
+        processor.Verify(x => x.HandleAsync(It.IsAny<ApprovalTypedEvent>(), It.IsAny<Actor>(), It.IsAny<ApprovalDecision>(), It.IsAny<string?>(),
             It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    /// <summary>駁回使用權威理由。F9 已保存後中斷時，換理由或換審核人不得續作原產品決定。</summary>
+    [Fact]
+    public async Task Dispatch_RejectionReplay_RequiresOriginalActorAndReason()
+    {
+        await using var f = new Fixture();
+        const string type = "tenantapplication_v2";
+        const string subject = "new_tenantapplication";
+        const string reason = "資格不符";
+        Guid caseId = Guid.NewGuid();
+        var scope = new Mock<IApprovalScopePolicy>(MockBehavior.Strict);
+        scope.Setup(x => x.IsPlatformTenant(f.TenantId)).Returns(true);
+        scope.Setup(x => x.ValidatePlatformCreateAsync(It.IsAny<IOrganizationService>(), It.IsAny<ApprovalRequest>(),
+            It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        Actor currentActor = f.Actor;
+        scope.Setup(x => x.ResolvePlatformActorAsync(It.IsAny<IOrganizationService>(), f.TenantId, type, subject, caseId,
+            "1", Fixture.LineUserId, It.IsAny<CancellationToken>())).ReturnsAsync(() => currentActor);
+        scope.Setup(x => x.ValidatePlatformDecisionAsync(It.IsAny<IOrganizationService>(), f.TenantId, type, subject, caseId,
+            It.IsAny<Actor>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        await using var service = f.CreateService(scope.Object);
+        var request = new ApprovalRequest(type, f.TenantId, subject, caseId, "開通審核", [], ["資料不足", reason],
+            TimeSpan.FromMinutes(5), "onboarding_review");
+        ApprovalCard card = await service.CreateAsync(request);
+        var input = InputFrom(card) with { Decision = ApprovalDecision.Reject, ReasonIndex = 1 };
+        var processor = new Mock<IApprovalTypedEventProcessor>(MockBehavior.Strict);
+        f.PolicyWait = () =>
+        {
+            Assert.Equal(f.Acquired, f.Released);
+            return Task.CompletedTask;
+        };
+        processor.Setup(x => x.CanHandle(It.Is<ApprovalTypedEvent>(value =>
+            value.ApprovalId == card.ApprovalId && value.SubjectId == caseId && value.Type == type))).Returns(true);
+        processor.Setup(x => x.ValidateAsync(It.IsAny<ApprovalTypedEvent>(), f.Actor, ApprovalDecision.Reject, reason,
+            It.IsAny<CancellationToken>())).Returns(() =>
+            {
+                Assert.Equal(f.Acquired, f.Released);
+                Assert.Equal(0, f.UpdateAttempts);
+                return Task.FromResult(ApprovalTypedDispatchStatus.Ready);
+            });
+        processor.SetupSequence(x => x.HandleAsync(It.IsAny<ApprovalTypedEvent>(), f.Actor, ApprovalDecision.Reject, reason,
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new IOException("synthetic product interruption"))
+            .ReturnsAsync(ApprovalTypedDispatchStatus.Applied);
+
+        var invalidReason = await service.DispatchAsync(input with { ReasonIndex = 2 }, "1", Fixture.LineUserId, processor.Object);
+        Assert.Equal(ApprovalTypedDispatchStatus.Invalid, invalidReason.Status);
+        f.AllowedScope = ScopeLevel.Group;
+        var wrongScope = await service.DispatchAsync(input, "1", Fixture.LineUserId, processor.Object);
+        Assert.Equal(ApprovalTypedDispatchStatus.Forbidden, wrongScope.Status);
+        Assert.Equal(0, f.UpdateAttempts);
+        f.AllowedScope = ScopeLevel.Tenant;
+        await Assert.ThrowsAsync<IOException>(() => service.DispatchAsync(input, "1", Fixture.LineUserId, processor.Object));
+        Assert.Equal(reason, f.Row.GetAttributeValue<string>("new_rejectreason"));
+
+        var changedReason = await service.DispatchAsync(input with { ReasonIndex = 0 }, "1", Fixture.LineUserId, processor.Object);
+        Assert.Equal(ApprovalTypedDispatchStatus.AlreadyProcessed, changedReason.Status);
+        currentActor = f.Other;
+        var changedActor = await service.DispatchAsync(input, "1", Fixture.LineUserId, processor.Object);
+        Assert.Equal(ApprovalTypedDispatchStatus.AlreadyProcessed, changedActor.Status);
+        currentActor = f.Actor;
+        var resumed = await service.DispatchAsync(input, "1", Fixture.LineUserId, processor.Object);
+        Assert.Equal(ApprovalTypedDispatchStatus.Applied, resumed.Status);
+        Assert.Equal(1, f.AppliedUpdates);
+        Assert.Equal(1, f.UpdateAttempts);
+        Assert.Equal(f.Acquired, f.Released);
+        processor.Verify(x => x.ValidateAsync(It.IsAny<ApprovalTypedEvent>(), f.Actor, ApprovalDecision.Reject, reason,
+            It.IsAny<CancellationToken>()), Times.Once);
+        processor.Verify(x => x.HandleAsync(It.IsAny<ApprovalTypedEvent>(), f.Actor, ApprovalDecision.Reject, reason,
+            It.IsAny<CancellationToken>()), Times.Exactly(2));
     }
 
     /// <summary>修改一份 SDK Flex 不能影響另一份快照，來源欄位與原因清單也不能在建立候選後改動它。</summary>
@@ -617,6 +703,8 @@ public sealed class ApprovalServiceTests
         internal DataverseApprovalService Second { get; }
         /// <summary>當次 F8 結果可被撤回，服務不得快取。</summary>
         internal bool Allowed { get; set; } = true;
+        /// <summary>可模擬 F8 回傳已允許但範圍不足，產品操作仍須在寫入之前停止。</summary>
+        internal ScopeLevel AllowedScope { get; set; } = ScopeLevel.Tenant;
         /// <summary>非同步 F8 接縫用於決定性容量驗證，owner 必須在 finally 解除。</summary>
         internal Func<Task>? PolicyWait { get; set; }
         /// <summary>清理 fault 注入仍先更新歸還計數，模擬底層已歸還但回報異常。</summary>
@@ -664,7 +752,7 @@ public sealed class ApprovalServiceTests
         private async Task<AccessDecision> AuthorizeAsync()
         {
             if (PolicyWait is not null) await PolicyWait();
-            return new AccessDecision(Allowed, Allowed ? ScopeLevel.Tenant : null, "synthetic");
+            return new AccessDecision(Allowed, Allowed ? AllowedScope : null, "synthetic");
         }
 
         /// <summary>每次返回不同 lease owner，禁止雙重 Dispose；既有 SDK 是 fixture 借用依賴。</summary>

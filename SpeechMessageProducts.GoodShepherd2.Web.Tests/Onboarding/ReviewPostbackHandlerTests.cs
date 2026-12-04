@@ -35,6 +35,22 @@ public sealed class ReviewPostbackHandlerTests
         fixture.AssertNoMutation();
     }
 
+    /// <summary>F9 必須得到可保留原憑證的核驗未完成結果。外平台事件不得由本處理器接收。</summary>
+    [Fact]
+    public async Task TypedDispatch_PreflightPreservesChecklistResultAndPlatformScope()
+    {
+        var fixture = new Fixture(complete: false);
+        var processor = Assert.IsAssignableFrom<IApprovalTypedEventProcessor>(fixture.Handler);
+
+        Assert.True(processor.CanHandle(fixture.Event));
+        Assert.False(processor.CanHandle(fixture.Event with { TenantId = Guid.NewGuid() }));
+        Assert.False(processor.CanHandle(fixture.Event with { Type = "tenantapplication_v2_i1_r0" }));
+        var preflight = await processor.ValidateAsync(fixture.Event, fixture.Reviewer, ApprovalDecision.Approve, null,
+            CancellationToken.None);
+        Assert.Equal(ApprovalTypedDispatchStatus.ChecklistIncomplete, preflight);
+        fixture.AssertNoMutation();
+    }
+
     /// <summary>舊卡的案件內容版本來自 F9 記錄，不能以目前資料版本補正。</summary>
     [Fact]
     public async Task OlderF9Version_CannotDecideCurrentApplication()
