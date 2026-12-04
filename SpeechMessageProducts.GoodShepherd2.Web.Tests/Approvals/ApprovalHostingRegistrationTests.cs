@@ -2,7 +2,7 @@
  * 檔案整體說明
  * 目的與定位：F9 真 Program 組合根的啟用邊界，保護完整 F3 才替換 Inactive handler 並登錄唯一審核服務與 Actor resolver。
  * 主要功能與流程：用合成 Deployment builder 建立正式 WebApplication，不 Start、不讀秘密、不解析 manager；以真正服務描述子及 provider capability 核對已配置／未配置分支，另以未解析的F3描述子隔離驗證HostOptions拒絕並行停止。
- * 故障注入與斷言：缺 F3 或平台依賴時不能誤啟用；每個分支只有一個 IWebhookEnvelopeHandler。以合成配發服務驗證正式線 A 處理器同一事件 scope 重用、不同 scope 各自解析。拔除配發服務時驗證處理器及平台範圍政策均不存在。
+ * 故障注入與斷言：缺 F3 或平台依賴時不能誤啟用；每個分支只有一個 IWebhookEnvelopeHandler。以合成配發服務驗證正式線 A 處理器及首張卡服務同一 scope 重用、不同 scope 各自解析。拔除配發服務時驗證處理器、平台範圍政策與首張卡服務均不存在。
  * 使用邊界與維護：主機及組態由單案 finally 非同步釋放，診斷雙關、不連 SDK／HTTP／SQL。描述子通過不是部署或實機審核結果，後續生命週期及 Live3P 各自驗證。
  */
 using LineMessagingProcessor.AspNetCore.Webhooks.Queue;
@@ -100,6 +100,8 @@ public sealed class ApprovalHostingRegistrationTests
             bool platformRegistered = configured && platformDependencies;
             Assert.Equal(platformRegistered, probe.IsService(typeof(IPlatformApprovalPostback)));
             Assert.Equal(platformRegistered, probe.IsService(typeof(IApprovalScopePolicy)));
+            bool initialCardRegistered = platformRegistered && useProductProcessor;
+            Assert.Equal(initialCardRegistered, probe.IsService(typeof(InitialReviewNotification)));
             var queueHandlers = builder.Services.Where(descriptor => descriptor.ServiceType == typeof(IWebhookEnvelopeHandler)).ToArray();
             Assert.Single(queueHandlers);
             Assert.NotNull(queueHandlers[0].ImplementationFactory);
@@ -122,6 +124,9 @@ public sealed class ApprovalHostingRegistrationTests
                     Assert.Same(processor, scope.ServiceProvider.GetRequiredService<IApprovalTypedEventProcessor>());
                     using var otherScope = app.Services.CreateScope();
                     Assert.NotSame(processor, otherScope.ServiceProvider.GetRequiredService<IApprovalTypedEventProcessor>());
+                    var initialCard = scope.ServiceProvider.GetRequiredService<InitialReviewNotification>();
+                    Assert.Same(initialCard, scope.ServiceProvider.GetRequiredService<InitialReviewNotification>());
+                    Assert.NotSame(initialCard, otherScope.ServiceProvider.GetRequiredService<InitialReviewNotification>());
                 }
             }
             else if (useProductProcessor)

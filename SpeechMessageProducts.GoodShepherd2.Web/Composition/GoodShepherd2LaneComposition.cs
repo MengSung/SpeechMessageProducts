@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：本檔是好牧人 2.0 線 A 的三線組合根，收攏線 A、B、C 的服務及 HTTP endpoint 入口，並擁有匿名 API 方法清單；不承載教會業務資料。
 主要功能與流程：Program 先註冊共用服務及 F9，呼叫 AddLaneA 將既有審核 handler 保留為 scoped fallback，再以 ChurchMessageDispatcher 接管唯一 queue handler；AddSpeechMessageOaWebhook 在 F3 resolver 前加入固定 T00 secret 分派及 `/webhook/speechmessage` filter，數字 F3 Channel 仍委派原 Dataverse resolver。AddLaneB／C 委派各線模組。Host 建置後 Program 呼叫 MapLaneA／B／C。當前唯一匿名 API 是唯讀 GET `/api/liff/config`；測試列舉所有 EndpointDataSource `/api/` 路由並掃描明確的 API middleware path literal，與集中清單核對後驗證匿名拒絕及公開回應欄位。此清單範圍只含 `/api/`；簽章驗證的 `/webhook` 與公開唯讀 `/assets` 不屬 API 白名單。
-輸入與輸出：輸入是 Program 建立並擁有的 WebApplicationBuilder、既有 F9 服務描述子及同一 Host 的 endpoint builder；輸出是固定 DI 註冊、Webhook handler 與 lane 路由接線。核驗 handler 依 Host 固定 T00 與簽章設定接入 dispatcher。固定 T00 須有 F9、簽章核驗、帳戶配發、宮格與 F5 才可組裝產品最終決定，提供明確注入的處理器時仍須驗證平台組態。端點白名單以不可變唯讀字典暴露給同組件測試，沒有執行期設定或呼叫端輸入。
+輸入與輸出：輸入是 Program 建立並擁有的 WebApplicationBuilder、既有 F9 服務描述子及同一 Host 的 endpoint builder；輸出是固定 DI 註冊、Webhook handler 與 lane 路由接線。核驗 handler 依 Host 固定 T00 與簽章設定接入 dispatcher。固定 T00 須有 F9、簽章核驗、帳戶配發、宮格與 F5 才可組裝產品最終決定，提供明確注入的處理器時仍須驗證平台組態。首張卡須先有最終簽核入口，並使用固定組織的營運名單讀取及同一 F5 出口。端點白名單以不可變唯讀字典暴露給同組件測試，沒有執行期設定或呼叫端輸入。
 使用邊界與維護：不得由 request 推導產品、Channel、Contact 或 Tenant。F9 fallback 與業務 handler 由每事件 queue scope 建立及釋放；啟動 validator 只建立暫存 scope 並立即 Dispose。本檔沒有共享使用者 state、背景 task、快取或長命連線。
 失敗處理與驗證：重複／重疊 handler 前綴、名稱衝突及多個 fallback 在 Host 啟動時 fail closed；匿名清單之外的 API 不得匿名成功。CompositionTests 驗證 Program 固定入口、endpoint 清冊、F12 middleware 路由、404、公開設定資料及 Host 資源排空；這些離線合成測試不代表 LiveGS2。
 */
@@ -20,6 +20,8 @@ using SpeechMessageProducts.GoodShepherd.Core.Onboarding;
 using SpeechMessageProducts.GoodShepherd2.Web.Approvals;
 using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 using SpeechMessageProducts.GoodShepherd2.Web.Startup;
+using ToolUtilityNameSpace.Dataverse;
+using ToolUtilityNameSpace.Diagnostics;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Composition;
 
@@ -108,6 +110,26 @@ internal static class GoodShepherd2LaneComposition
         services.TryAddScoped<IPlatformApprovalPostback>(provider => new PlatformApprovalPostback(platformId, channel!,
             provider.GetRequiredService<IApprovalTypedEventDispatcher>(), provider.GetRequiredService<IApprovalTypedEventProcessor>(),
             provider.GetRequiredService<IPlatformApplicationPush>()));
+
+        if (!Has<VerificationPostbackSigner>() || !Has<IReviewStore>() || !Has<IReviewOperatorRoster>() ||
+            !Has<IApprovalService>() || !Has<ILinePushGateway>() || !Has<IDataverseConnectionManager>() ||
+            !Has<ExceptionDiagnostics>() ||
+            !Guid.TryParseExact(builder.Configuration["Channels:OrganizationId"], "D", out Guid organizationId) ||
+            organizationId == Guid.Empty)
+            return;
+
+        // 首張卡的兩類按鈕都必須可用才註冊發卡服務。解析只借用依賴，實際操作由送件流程另行呼叫。
+        services.TryAddScoped(provider =>
+        {
+            var roster = provider.GetRequiredService<IReviewOperatorRoster>();
+            var recipients = new PlatformReviewRecipients(platformId, channel!,
+                provider.GetRequiredService<IDataverseConnectionManager>(),
+                provider.GetRequiredService<ExceptionDiagnostics>(), organizationId);
+            return new InitialReviewNotification(provider.GetRequiredService<IReviewStore>(),
+                provider.GetRequiredService<IApprovalService>(), provider.GetRequiredService<VerificationPostbackSigner>(),
+                new PlatformApplicationPush(provider.GetRequiredService<ILinePushGateway>()),
+                ct => recipients.ListOperatorsAsync(roster, ct), platformId, channel!);
+        });
     }
 
     /// <summary>發布 G1-1 申請查詢與送件 routes 至 Program.BuildApplication 的 endpoint builder。</summary>
