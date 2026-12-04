@@ -5,8 +5,8 @@
  * 特別保護 consent、已驗證 LIFF sub、明確輸入驗證例外、correlation 冪等、open guard 併發唯一性與案件隱私。
  *
  * 主要流程：每個測試建立獨立時鐘、識別碼／案件號產生器與 fake store，透過 ApplyService
- * 的公開入口送件。並行測試用 barrier 令兩次 open-guard 查詢都先返回不存在，再讓 fake
- * 的原子替代鍵操作決定唯一勝者。Fake 模擬資料庫 alternate key 的原子結果，不代表連線
+ * 的公開入口送件。並行測試先擷取兩筆 open-guard 查詢的空快照，再讓 fake 的原子替代鍵操作
+ * 決定唯一勝者，並比對落敗者收到的末四碼與勝出的正式案件。Fake 模擬資料庫原子結果，不代表連線
  * 或讀回真實 Dataverse。
  *
  * 使用邊界與維護：所有服務、store、候選資料及 barrier 僅屬單一測試案例，測試不使用
@@ -164,19 +164,19 @@ public sealed class ApplyServiceTests
         var service = CreateService(store);
         var secondCorrelation = Guid.Parse("22222222-2222-4222-8222-222222222222");
 
-        var firstTask = service.ApplyAsync("U_first", CorrelationId, CreateSubmission(), CancellationToken.None);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var firstTask = service.ApplyAsync("U_first", CorrelationId, CreateSubmission(), deadline.Token);
         var secondTask = service.ApplyAsync("U_second", secondCorrelation, CreateSubmission("第二教會"),
-            CancellationToken.None);
+            deadline.Token);
         var results = await Task.WhenAll(firstTask, secondTask);
 
-        Assert.Single(store.Applications);
-        Assert.Single(results.Where(result => result.Outcome == ApplyOutcome.Created));
-        Assert.Single(results.Where(result => result.Outcome == ApplyOutcome.ExistingOpenApplication));
-        Assert.All(results.Where(result => result.Outcome == ApplyOutcome.ExistingOpenApplication), result =>
-        {
-            Assert.Equal("0001", result.MaskedCaseSuffix);
-            Assert.Null(result.CaseNumber);
-        });
+        var stored = Assert.Single(store.Applications);
+        var created = Assert.Single(results, result => result.Outcome == ApplyOutcome.Created);
+        var conflict = Assert.Single(results, result => result.Outcome == ApplyOutcome.ExistingOpenApplication);
+        Assert.Equal(2, store.CreateAttempts);
+        Assert.Equal(stored.CaseNumber, created.CaseNumber);
+        Assert.Equal(stored.CaseNumber.Substring(stored.CaseNumber.Length - 4), conflict.MaskedCaseSuffix);
+        Assert.Null(conflict.CaseNumber);
     }
 
     /// <summary>OpenGuard 對未結案使用統編或立案字號，結案後改用案件編號。</summary>
@@ -293,6 +293,7 @@ public sealed class ApplyServiceTests
         private readonly TaskCompletionSource<bool>? guardReadsCompleted;
         private int guardReadCount;
         private int readCount;
+        private int createAttempts;
 
         /// <summary>建立空 store；並行案例才建立等待兩個查詢完成的單次 barrier。</summary>
         public AtomicMemoryTenantApplicationStore(bool waitForConcurrentGuardReads = false)
@@ -305,6 +306,8 @@ public sealed class ApplyServiceTests
         public List<TenantApplication> Applications { get; } = new();
         /// <summary>本案例讀取呼叫數，用以斷言拒絕及取消路徑未讀取資料。</summary>
         public int ReadCount => Volatile.Read(ref readCount);
+        /// <summary>記錄原子建立呼叫數，供並行案例確認兩筆皆抵達替代鍵守門。</summary>
+        public int CreateAttempts => Volatile.Read(ref createAttempts);
 
         /// <summary>依產品與 correlation 精確讀取；每次操作先檢查 caller cancellation。</summary>
         public Task<TenantApplication?> FindByCorrelationIdAsync(string product, Guid correlationId,
@@ -323,13 +326,19 @@ public sealed class ApplyServiceTests
         {
             cancellationToken.ThrowIfCancellationRequested();
             Interlocked.Increment(ref readCount);
-            if (guardReadsCompleted is not null && Interlocked.Increment(ref guardReadCount) == 2)
-                guardReadsCompleted.TrySetResult(true);
-            if (guardReadsCompleted is not null)
-                await guardReadsCompleted.Task.ConfigureAwait(false);
+            TenantApplication? snapshot;
             lock (writeGate)
-                return Applications.FirstOrDefault(application => application.Product == product &&
+                snapshot = Applications.FirstOrDefault(application => application.Product == product &&
                     application.OpenGuard.Equals(openGuard));
+            if (guardReadsCompleted is not null)
+            {
+                using var cancellation = cancellationToken.Register(() => guardReadsCompleted.TrySetCanceled());
+                if (Interlocked.Increment(ref guardReadCount) == 2)
+                    guardReadsCompleted.TrySetResult(true);
+                await guardReadsCompleted.Task.ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+            return snapshot;
         }
 
         /// <summary>原子比對兩個替代鍵後新增或回傳明確衝突類型，模擬資料庫 create-if-absent。</summary>
@@ -337,6 +346,7 @@ public sealed class ApplyServiceTests
             CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            Interlocked.Increment(ref createAttempts);
             lock (writeGate)
             {
                 var correlationConflict = Applications.FirstOrDefault(existing => existing.Product == application.Product &&
