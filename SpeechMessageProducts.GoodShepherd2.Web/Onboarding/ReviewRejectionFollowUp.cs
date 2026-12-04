@@ -25,6 +25,9 @@ internal interface IPlatformApplicationPush
 internal sealed class ReviewRejectionFollowUp(IReviewStore store, IPlatformApplicationPush push,
     ILineRichMenuAssignmentWorkflow menus, Guid platformId, string channelId)
 {
+    /// <summary>固定的駁回業務事件前綴。F5 依此把收件範圍限於當案申請人，並沿用既有發送鍵。</summary>
+    internal const string OperationPrefix = "onboarding-rejected:";
+
     /// <summary>以已驗 F9 原決定讀回權威收件人。確認發送後重新核對相同資料列才指派 A0。</summary>
     internal async Task CompleteAsync(ReviewCommand command, Guid reviewerId, CancellationToken ct)
     {
@@ -34,7 +37,7 @@ internal sealed class ReviewRejectionFollowUp(IReviewStore store, IPlatformAppli
             throw new InvalidOperationException("The platform rejection follow-up is not configured for this decision.");
 
         var application = await ReadRejectionAsync(command, reviewerId, ct).ConfigureAwait(false);
-        string operationKey = FormattableString.Invariant($"onboarding-rejected:{application.Id:N}:{command.ExpectedReviewVersion}");
+        string operationKey = FormattableString.Invariant($"{OperationPrefix}{application.Id:N}:{command.ExpectedReviewVersion}");
         string text = $"您的開通申請未通過。原因：{application.RejectionReason}";
         ct.ThrowIfCancellationRequested();
         if (!await push.SendAsync(platformId, channelId, application.Id, application.ApplicantLineUserId, text, operationKey, ct)

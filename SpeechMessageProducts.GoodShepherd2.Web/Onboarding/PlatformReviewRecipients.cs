@@ -1,7 +1,7 @@
 /*
  * 檔案整體說明
  * 目的與定位：供好牧人開通案的 F5 轉接器檢查平台推播的案件與完整收件人名單。
- * 主要功能與流程：初次發卡從固定測試平台列舉有界的有效 Contact，完成身分與重複檢查才交 F8 驗權，依 LINE ID 穩定排序完整名單。發送前另以目前案件核對申請人及名單內的營運者。
+ * 主要功能與流程：初次發卡從固定測試平台列舉有界的有效 Contact，完成身分與重複檢查才交 F8 驗權，依 LINE ID 穩定排序完整名單。發送前另以目前案件核對申請人及名單內的營運者。駁回通知只允許當案單一申請人。
  * 使用邊界與維護：識別只在當次推播驗證內使用。固定 T00 缺少有效數字頻道時不借 SDK。外教會、遺漏名單、重複列或未授權成員使整批失敗。驗證成功後仍由 F5 持有發送與稽核責任。
  * 資源與驗證：本檔借用固定組織的單次 SDK 租約，只帶正式 Contact 主鍵及必要的 LINE ID 離開讀取階段。先歸還租約再等候 F8 即時授權，
  * 避免同一操作占用兩個租約。呼叫者應在借用發送租約前完成此驗證。合成測試確認案件、教會範圍與租約釋放順序。
@@ -14,6 +14,17 @@ using SpeechMessageProducts.GoodShepherd.Core.Onboarding;
 using ToolUtilityNameSpace.Dataverse;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
+
+/// <summary>由伺服器的業務事件決定平台收件人需要滿足的資格。</summary>
+internal enum PlatformRecipientRule
+{
+    /// <summary>各收件人須為當案申請人或經 F8 核准的營運者。</summary>
+    ApplicantOrOperator,
+    /// <summary>所有收件人皆須是經 F8 核准的營運者，包括身兼當案申請人的帳號。</summary>
+    OperatorsOnly,
+    /// <summary>僅限當案申請人一人，營運角色不能替代案件身分。</summary>
+    ApplicantOnly
+}
 
 /// <summary>檢查同一平台案件的全部收件人，每個人只能是該案申請人或有效的營運審核者。</summary>
 internal sealed class PlatformReviewRecipients(Guid platformAccountId, string platformChannelId,
@@ -81,7 +92,7 @@ internal sealed class PlatformReviewRecipients(Guid platformAccountId, string pl
     /// <summary>驗證整批名單。讀回租約於 F8 借用另一租約前歸還，取消時停止查核且不核發收件資格。</summary>
     internal async Task<bool> AreAuthorizedAsync(IReviewOperatorRoster roster,
         Guid tenantId, string channelId, Guid applicationId, IReadOnlyList<string> recipients, CancellationToken ct,
-        bool operatorsOnly = false)
+        PlatformRecipientRule rule = PlatformRecipientRule.ApplicantOrOperator)
     {
         ct.ThrowIfCancellationRequested();
         if (!IsPlatformScope(tenantId, channelId, applicationId) || recipients.Count is < 1 or > MaxRecipients)
@@ -90,7 +101,7 @@ internal sealed class PlatformReviewRecipients(Guid platformAccountId, string pl
         foreach (string userId in recipients)
             if (!ValidUserId(userId) || !remaining.Add(userId)) return false;
 
-        var contactIds = ReadWithLease(service => ReadOperatorContacts(service, applicationId, remaining, operatorsOnly, ct), ct);
+        var contactIds = ReadWithLease(service => ReadOperatorContacts(service, applicationId, remaining, rule, ct), ct);
         ct.ThrowIfCancellationRequested();
         if (contactIds is null) return false;
         foreach (Guid contactId in contactIds)
@@ -105,7 +116,7 @@ internal sealed class PlatformReviewRecipients(Guid platformAccountId, string pl
 
     /// <summary>借用一次 SDK 核對權威案件與完整名單，只回傳仍須由 F8 驗權的正式 Contact 主鍵。</summary>
     private HashSet<Guid>? ReadOperatorContacts(IOrganizationService service, Guid applicationId,
-        HashSet<string> remaining, bool operatorsOnly, CancellationToken ct)
+        HashSet<string> remaining, PlatformRecipientRule rule, CancellationToken ct)
     {
         // 固定設定只識別平台帳戶。即使名單只有本案申請人，也須先確認帳戶仍可用於測試發送。
         if (!PlatformApprovalScopePolicy.IsActiveTestPlatform(service, platformAccountId, ct))
@@ -127,8 +138,9 @@ internal sealed class PlatformReviewRecipients(Guid platformAccountId, string pl
             application.GetAttributeValue<string>("new_applicantlineid") is not { } applicant || !ValidUserId(applicant))
             return null;
 
-        // 初次審核卡要求所有收件人皆為營運者，即使該帳號同時是本案申請人。
-        if (!operatorsOnly) remaining.Remove(applicant);
+        if (rule == PlatformRecipientRule.ApplicantOnly)
+            return remaining.Count == 1 && remaining.Contains(applicant) ? [] : null;
+        if (rule == PlatformRecipientRule.ApplicantOrOperator) remaining.Remove(applicant);
         if (remaining.Count == 0) return [];
         var operatorQuery = PlatformContactsQuery(remaining.Count);
         operatorQuery.Criteria.AddCondition("new_lineid", ConditionOperator.In, remaining.Cast<object>().ToArray());

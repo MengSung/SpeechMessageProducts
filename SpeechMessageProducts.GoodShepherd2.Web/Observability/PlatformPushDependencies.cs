@@ -1,7 +1,7 @@
 /*
  * 檔案整體說明
  * 目的與定位：供既有 F5 編排器查證好牧人平台案件、選用固定 T00 憑證並保存原子發送紀錄。
- * 主要流程：Host 固定組織、平台帳戶及 T00。先查啟用測試帳戶，再查案件與整批收件人。
+ * 主要流程：Host 固定組織、平台帳戶及 T00。先查啟用測試帳戶，再依業務事件規則查案件與整批收件人。
  * 各資料操作自行借還短期 SDK 租約。F8 授權與 HTTP 期間不持有前一階段的 SDK 租約。
  * 信任與隔離：平台品牌及憑證由 Host 提供，案件提示、品牌提示與呼叫端收件名單不能作為授權。
  * 資源與驗證：本物件限單次操作，借用 Host 的組態、manager 與診斷，不保存憑證、名單或背景工作。
@@ -22,7 +22,7 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Observability;
 /// <summary>單次平台推播借用的三個 F5 依賴。只有固定平台帳戶與 T00 可以送出。</summary>
 internal sealed class PlatformPushDependencies(Guid organizationId, IDataverseConnectionManager manager,
     Guid platformAccountId, SpeechMessageOaWebhookConfiguration? t00, IReviewOperatorRoster? roster,
-    ExceptionDiagnostics diagnostics, bool operatorsOnly) : IRecipientMembership, ILineCredentialExecutor, ISendRecordStore
+    ExceptionDiagnostics diagnostics, PlatformRecipientRule recipientRule) : IRecipientMembership, ILineCredentialExecutor, ISendRecordStore
 {
     private readonly PlatformReviewRecipients recipients = new(platformAccountId, t00?.ChannelId ?? "", manager, organizationId);
 
@@ -39,7 +39,7 @@ internal sealed class PlatformPushDependencies(Guid organizationId, IDataverseCo
     public Task<bool> AreAllMembersAsync(PushScope scope, IReadOnlyList<string> recipientUserIds,
         CancellationToken cancellationToken) =>
         Matches(scope) ? recipients.AreAuthorizedAsync(roster!, scope.TenantId, scope.ChannelKey,
-            scope.PlatformApplicationId!.Value, recipientUserIds, cancellationToken, operatorsOnly) : Task.FromResult(false);
+            scope.PlatformApplicationId!.Value, recipientUserIds, cancellationToken, recipientRule) : Task.FromResult(false);
 
     /// <summary>僅接受 Host 的固定 T00 憑證，沒有教會目錄的查詢或後備。</summary>
     public bool TryGetCredential(string channelKey, out LineChannelCredential? credential)
