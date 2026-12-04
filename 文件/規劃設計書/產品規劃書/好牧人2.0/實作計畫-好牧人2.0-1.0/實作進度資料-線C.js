@@ -7,11 +7,11 @@
 window.GS2_PROGRESS = window.GS2_PROGRESS || {};
 window.GS2_PROGRESS.C = {
   lane: 'C',
-  lastUpdated: '2026-12-05T00:42:41+08:00',
+  lastUpdated: '2026-12-05T00:59:39+08:00',
   packages: {
     'G1-0b': { status: '進行中', started: '2026-12-04 01:46 Asia/Taipei (UTC+08:00)', finished: '', commit: 'da6d27d48ceb99e1ec154bb6fef2d90fb86224eb', pending: '2026-12-05 00:07 Asia/Taipei (UTC+08:00) goodshepherd20 結構、檢視與表單唯讀複驗 3/3，已交接 A、B。實機待補為 C-013 守門、拒重及清理。D365 停寫中，外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G1-0b-D365地基.md' },
     'G1-8': { status: '進行中', started: '2026-12-04 16:51 Asia/Taipei (UTC+08:00)', finished: '', commit: 'd54c82b465e7fdd17b6ba43e2e30de537accba41', pending: '2026-12-05 00:42 Asia/Taipei (UTC+08:00) 全方案離線 12,055 項通過。20 筆實際匯入、同檔重送、F5 通知、清理與交易容量待實機，D365 停寫中。外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G1-8-會友匯入.md' },
-    'G2-0': { status: '進行中', started: '補記 2026-12-04 20:06 Asia/Taipei (UTC+08:00)（原開始時間未記錄）', finished: '', commit: '', pending: '2026-12-04 20:40 Asia/Taipei (UTC+08:00) 完整 phase 10 入口與 15 個 LiveGS2 驗收案例已備妥。當次匯出、補值、套用及實機讀回待放行。', report: 'wp-reports/GS2-G2-0-D365結構批次.md' },
+    'G2-0': { status: '進行中', started: '2026-12-04 18:39 Asia/Taipei (UTC+08:00)', finished: '', commit: 'e4f2967c642cebc502c7d82e9c70da2878599c64', pending: '2026-12-05 00:59 Asia/Taipei (UTC+08:00) 全方案離線 12,108 項通過。當次匯出、六欄先行、鍵盤點與必要補值、整批只新增及已發布讀回待實機。D365 停寫中，外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G2-0-D365結構批次.md' },
     'G2-2': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
     'G3-0': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
     'G4-0': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
@@ -29,6 +29,7 @@ window.GS2_PROGRESS.C = {
     M6: { result: '未開始', date: '', defects: '', report: '' }
   },
   log: [
+    '2026-12-05 00:59 Asia/Taipei (UTC+08:00)｜G2-0 單包全方案離線 12,108 項通過。六欄先行、必要補值與整批實機讀回待停寫解除。',
     '2026-12-05 00:42 Asia/Taipei (UTC+08:00)｜G1-8 單包全方案離線 12,055 項通過。匯入、重送及清理實機待解除停寫。',
     '2026-12-05 00:07 Asia/Taipei (UTC+08:00)｜G1-0b 候選全方案離線通過 11,996 項，準備合併。D365 寫入與實機待補範圍續列追蹤。',
     '2026-12-04 23:29 Asia/Taipei (UTC+08:00)｜goodshepherd20 的 G1 結構、檢視表及主表單已發布唯讀複驗 3 項通過。逐表寫入拒絕及清理仍待解除停寫。',
