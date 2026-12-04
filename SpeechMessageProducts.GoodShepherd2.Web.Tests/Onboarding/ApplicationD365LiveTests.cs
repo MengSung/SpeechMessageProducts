@@ -6,7 +6,7 @@
  * 另確認落敗申請人只取得案件末四碼，且用勝出關聯查詢仍收不到案件。
  * 並分別直接挑戰兩種唯一鍵。送件工作共用單案期限與有界連線池，全部完成後才開始清理。
  * 再核對正式 ID、合成識別與資料列版本，以版本條件清理全部本次候選。併發改動使清理停止並保留故障。
- * 使用邊界與維護：固定測試網址，僅從產品 User Secrets 借用連線身分，不輸出帳密或資料列內容。
+ * 使用邊界與維護：固定測試網址，從產品 User Secrets 借用完整身分。兩欄都缺席時只讀取網址完全相符的 goodshepherd20 部署身分；部分設定則拒絕。帳密只在本次驗收組態的生命週期內使用，不輸出帳密或資料列內容。
  * 測試僅寫入業務測試列。中繼資料只讀，結構交線 C。鎖、設定、容器與 SDK 租約由單案依序處置。
  * 故障與驗證：缺欄或索引未 Active 時拒絕寫入；即使建立回覆遺失，仍按預先產生的關聯識別清理。
  * 真實失敗交共用診斷並關閉 LINE；清理使用獨立取消期限，測試輸出只列失敗階段及型別。
@@ -40,6 +40,7 @@ public sealed class ApplicationD365LiveTests(ITestOutputHelper output)
     private const string Organization = "goodshepherd20";
     private const string EntityName = "new_tenantapplication";
     private const string ServiceUrl = "https://goodshepherd20.speechmessage.com.tw/XRMServices/2011/Organization.svc";
+    private const string DeploymentPrefix = "Deployment:Organizations:goodshepherd20:";
     private static readonly Guid OrganizationId = new("ec4d281b-bbe7-f111-8cce-00155d007916");
 
     /// <summary>並行送件只允許一筆開通案，再直接挑戰兩個唯一鍵並在原組織驗證清理歸零。</summary>
@@ -51,22 +52,12 @@ public sealed class ApplicationD365LiveTests(ITestOutputHelper output)
         string logs = Path.Combine(common, "evidence", "gs2", "G1-1", Guid.NewGuid().ToString("N"), "Logs");
         await using var diagnostics = new ExceptionDiagnostics(logs,
             outputOptions: new ExceptionOutputOptions(writeExceptionLog: true, sendLine: false));
-        string stage = "connect";
+        string stage = "configuration";
         try
         {
-            var source = new ConfigurationBuilder().AddUserSecrets("SpeechMessage.GoodShepherd2.Web", reloadOnChange: false).Build();
-            using var sourceOwner = (IDisposable)source;
-            var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["CrmConnection:ServerUrl"] = ServiceUrl,
-                ["CrmConnection:Username"] = source["CrmConnection:Username"],
-                ["CrmConnection:Password"] = source["CrmConnection:Password"],
-                ["DOTNET_ENVIRONMENT"] = "Development",
-                ["ASPNETCORE_ENVIRONMENT"] = "Development",
-                ["Dataverse:Pool:MinSize"] = "1",
-                ["Dataverse:Pool:MaxN"] = "2"
-            }).Build();
+            var configuration = OpenConnectionConfiguration();
             using var configurationOwner = (IDisposable)configuration;
+            stage = "connect";
             await using var services = new ServiceCollection().AddToolUtility(configuration, Product).BuildServiceProvider();
             var manager = services.GetRequiredService<IDataverseConnectionManager>();
             using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(3));
@@ -91,6 +82,54 @@ public sealed class ApplicationD365LiveTests(ITestOutputHelper output)
             throw new InvalidOperationException("G1-1 D365 acceptance failed at " + stage + " (" + exception.GetType().Name + ").");
         }
     }
+
+    /// <summary>短期開啟具名 User Secrets 來源，僅當產品兩欄皆空才借用部署設定，不註冊重新載入。</summary>
+    private static IConfigurationRoot OpenConnectionConfiguration()
+    {
+        var product = new ConfigurationBuilder().AddUserSecrets("SpeechMessage.GoodShepherd2.Web", reloadOnChange: false).Build();
+        using var productOwner = (IDisposable)product;
+        if (!string.IsNullOrWhiteSpace(product["CrmConnection:Username"]) ||
+            !string.IsNullOrWhiteSpace(product["CrmConnection:Password"]))
+            return CreateConnectionConfiguration(product, deployment: null);
+
+        var deployment = new ConfigurationBuilder().AddUserSecrets("SpeechMessage.Dynamics.Deployment.P0", reloadOnChange: false).Build();
+        using var deploymentOwner = (IDisposable)deployment;
+        return CreateConnectionConfiguration(product, deployment);
+    }
+
+    /// <summary>驗證完整成對身分後建立僅供本次驗收的組態；即使指定其他 URL 也無法改變固定的服務端及後續組織查核。</summary>
+    internal static IConfigurationRoot CreateConnectionConfiguration(IConfiguration product, IConfiguration? deployment)
+    {
+        string? username = product["CrmConnection:Username"];
+        string? password = product["CrmConnection:Password"];
+        if (string.IsNullOrWhiteSpace(username) && string.IsNullOrWhiteSpace(password))
+        {
+            if (deployment is null ||
+                !string.Equals(deployment[DeploymentPrefix + "OrganizationUrl"], ServiceUrl, StringComparison.Ordinal))
+                throw new InvalidOperationException("G1-1 test organization configuration is missing or invalid.");
+
+            username = deployment[DeploymentPrefix + "Username"];
+            password = deployment[DeploymentPrefix + "Password"];
+        }
+
+        if (!ValidCredential(username) || !ValidCredential(password))
+            throw new InvalidOperationException("G1-1 test credentials are incomplete or invalid.");
+
+        return new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["CrmConnection:ServerUrl"] = ServiceUrl,
+            ["CrmConnection:Username"] = username,
+            ["CrmConnection:Password"] = password,
+            ["DOTNET_ENVIRONMENT"] = "Development",
+            ["ASPNETCORE_ENVIRONMENT"] = "Development",
+            ["Dataverse:Pool:MinSize"] = "1",
+            ["Dataverse:Pool:MaxN"] = "2"
+        }).Build();
+    }
+
+    /// <summary>驗證設定欄位有內容且長度有界，排除控制字元，失敗時只回固定訊息。</summary>
+    private static bool ValidCredential(string? value) =>
+        value is { Length: > 0 and <= 4096 } && !string.IsNullOrWhiteSpace(value) && !value.Any(char.IsControl);
 
     /// <summary>先核對組織、已發布欄位及兩個完整替代鍵。正式資料表須啟用版本條件，否則無法安全清理，禁止執行送件。</summary>
     internal static void VerifyPublishedMetadata(IOrganizationService sdk, CancellationToken ct)

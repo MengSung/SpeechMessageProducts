@@ -4,10 +4,11 @@
  * 主要流程：以兩個合成申請人同時送件競爭替代鍵，驗證完整實機流程能排空操作、版本條件刪除及讀回歸零。另以 SDK 替身回傳重複關聯資料列，核對清理範圍、正式 ID 與版本。
  * 故障注入：錯誤組織不查中繼資料；缺同意時間、索引未 Active 或未啟用資料列版本條件時拒絕通過。混入陌生申請人、交叉配對或缺資料列版本時，確認第一筆也尚未刪除。首筆刪除逾時或版本競爭均保留原例外，停止使用該 SDK。
  * 使用邊界與維護：所有列均為單案合成值。並行案例有單案期限，供兩筆送件與併行閘門使用，等待兩筆結束才清理。測試核對每筆租約均歸還，沒有遠端連線或跨案例資料。
- * 實機驗收由獨立的 LiveGS2 測試提供。
+ * 連線前置另以合成組態驗證同組來源與完整測試網址，任何錯配皆在建立 SDK 前拒絕。實機驗收由獨立的 LiveGS2 測試提供。
  */
 using System.ServiceModel;
 using Microsoft.Crm.Sdk.Messages;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Metadata;
@@ -27,7 +28,66 @@ public sealed class ApplicationLiveCleanupTests
     private const string SecondApplicant = "Uabcdef0123456789abcdef0123456789";
     private const string Registration = "GS2T-synthetic";
     private const string Alternative = "GS2X-synthetic";
+    private const string TestOrganizationUrl = "https://goodshepherd20.speechmessage.com.tw/XRMServices/2011/Organization.svc";
     private static readonly Guid TestOrganizationId = new("ec4d281b-bbe7-f111-8cce-00155d007916");
+
+    /// <summary>完整專案設定直接使用同一組身分；整組缺席時只取固定測試網址下的部署設定。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void LiveConnection_UsesOneApprovedCredentialSource(bool hasProjectPair)
+    {
+        var product = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["CrmConnection:Username"] = hasProjectPair ? "synthetic-project-user" : null,
+            ["CrmConnection:Password"] = hasProjectPair ? "synthetic-project-password" : null
+        }).Build();
+        using var productOwner = (IDisposable)product;
+        var deployment = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Deployment:Organizations:goodshepherd20:OrganizationUrl"] = TestOrganizationUrl,
+            ["Deployment:Organizations:goodshepherd20:Username"] = "synthetic-deployment-user",
+            ["Deployment:Organizations:goodshepherd20:Password"] = "synthetic-deployment-password"
+        }).Build();
+        using var deploymentOwner = (IDisposable)deployment;
+        var result = ApplicationD365LiveTests.CreateConnectionConfiguration(product, deployment);
+        using var resultOwner = (IDisposable)result;
+        Assert.Equal(TestOrganizationUrl, result["CrmConnection:ServerUrl"]);
+        Assert.Equal(hasProjectPair ? "synthetic-project-user" : "synthetic-deployment-user",
+            result["CrmConnection:Username"]);
+        Assert.Equal(hasProjectPair ? "synthetic-project-password" : "synthetic-deployment-password",
+            result["CrmConnection:Password"]);
+    }
+
+    /// <summary>專案只提供一欄、部署網址錯配或部署身分欄位不全時拒絕，不拼接不同來源的身分。</summary>
+    [Theory]
+    [InlineData("partial-project")]
+    [InlineData("wrong-host")]
+    [InlineData("wrong-port")]
+    [InlineData("partial-deployment")]
+    public void LiveConnection_RejectsIncompleteOrForeignSettings(string fault)
+    {
+        var product = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["CrmConnection:Username"] = fault == "partial-project" ? "synthetic-project-user" : null
+        }).Build();
+        using var productOwner = (IDisposable)product;
+        string url = fault switch
+        {
+            "wrong-host" => "https://foreign.example/XRMServices/2011/Organization.svc",
+            "wrong-port" => "https://goodshepherd20.speechmessage.com.tw:9443/XRMServices/2011/Organization.svc",
+            _ => TestOrganizationUrl
+        };
+        var deployment = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Deployment:Organizations:goodshepherd20:OrganizationUrl"] = url,
+            ["Deployment:Organizations:goodshepherd20:Username"] = "synthetic-deployment-user",
+            ["Deployment:Organizations:goodshepherd20:Password"] = fault == "partial-deployment" ? null : "synthetic-password"
+        }).Build();
+        using var deploymentOwner = (IDisposable)deployment;
+
+        Assert.Throws<InvalidOperationException>(() => ApplicationD365LiveTests.CreateConnectionConfiguration(product, deployment));
+    }
 
     /// <summary>
     /// 執行實機案例的完整送件與清理流程，確認兩次競爭寫入分屬不同申請人。兩次預查均取得空快照後才繼續。
