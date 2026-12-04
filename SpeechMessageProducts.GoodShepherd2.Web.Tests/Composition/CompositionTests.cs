@@ -5,7 +5,7 @@
 匿名路由清單、未授權拒絕、404、LIFF 身分對應 A/B 教會及跨教會拒絕；純 Dispatcher 測試使用合成 handler/envelope。
 故障注入：重複組合呼叫、衝突與互為前綴 postback prefix、非法／缺少 lane JSON、未知事件、匿名受保護路由、跨教會 ping、合成 endpoint probe。
 決定性斷言：啟動驗證前 queue 尚未啟動、同優先序衝突被拒、未知事件零 handler/fallback invocation、公開路由只為唯讀
-`/api/liff/config`、A/B 回應 tenant 各自唯一、停止後 Kestrel port 可重綁、Host Stopped 與 temp root 清理。
+`/api/liff/config`、A/B 回應 tenant 各自唯一、A0 資訊頁使用相對連結保留原教會與 SpeechMessageOa 各自 base path、停止後 Kestrel port 可重綁、Host Stopped 與 temp root 清理。
 資源與隔離：Host fixture 每案單一 owner，使用 loopback 動態埠、隔離組態／DI、合成 HTTP verifier、假時鐘及推播，
 不讀 machine environment/User Secrets、不連 D365、SQL、LINE 或金流；`IAsyncLifetime` 確保 Stop／Dispose 後清理。
 離線合成結果不代表 LiveGS2 或手機驗收；修改後以 Release Web.Tests 與 node 路由測試驗證。
@@ -35,7 +35,7 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
 {
     private static readonly string[] LaneEntries = ["AddLaneA", "AddLaneB", "AddLaneC", "MapLaneA", "MapLaneB", "MapLaneC"];
     private static readonly string[] AnonymousMethods = ["GET"];
-    private static readonly string[] PublicConfigProperties = ["applyLiffId", "isDevelopment", "liffId"];
+    private static readonly string[] PublicConfigProperties = ["speechMessageLiffId", "isDevelopment", "liffId"];
     private static readonly (string Path, HttpMethod Method)[] MiddlewareApiRoutes =
     [
         ("/api/liff/dev/enroll", HttpMethod.Post)
@@ -233,10 +233,10 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
         using var response = await host.GetAsync("/api/liff/config");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        Assert.Equal(PublicConfigProperties, body.RootElement.EnumerateObject()
+        Assert.Equal(PublicConfigProperties.Order(StringComparer.Ordinal), body.RootElement.EnumerateObject()
             .Select(property => property.Name).Order(StringComparer.Ordinal).ToArray());
         Assert.Equal("synthetic-liff-id", body.RootElement.GetProperty("liffId").GetString());
-        Assert.Equal("synthetic-audio-tech-liff-id", body.RootElement.GetProperty("applyLiffId").GetString());
+        Assert.Equal("synthetic-speechmessage-liff-id", body.RootElement.GetProperty("speechMessageLiffId").GetString());
         Assert.True(body.RootElement.GetProperty("isDevelopment").GetBoolean());
         Assert.DoesNotContain("synthetic-password", body.RootElement.GetRawText(), StringComparison.Ordinal);
         Assert.DoesNotContain("synthetic-t00-access-token", body.RootElement.GetRawText(), StringComparison.Ordinal);
@@ -257,7 +257,7 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var html = await response.Content.ReadAsStringAsync();
         Assert.Contains(heading, html, StringComparison.Ordinal);
-        Assert.Contains("/liff/apply/index.html", html, StringComparison.Ordinal);
+        Assert.Contains("href=\"../apply/\"", html, StringComparison.Ordinal);
         Assert.DoesNotContain("http://", html, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("https://", html, StringComparison.OrdinalIgnoreCase);
     }

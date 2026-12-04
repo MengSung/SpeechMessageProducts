@@ -4,7 +4,7 @@
 主要功能與流程：CanHandle 僅接受 Host 固定 T00 Channel 上唯一且格式正確的 follow/userId 欄位；HandleAsync 再驗一次事件形狀並 await ILineRichMenuAssignmentWorkflow.AssignOrThrowAsync("A0")，成功前不回報處理完成。重複事件由入隊前的 SQL 去重擋下。
 信任與隔離：Channel ID 來源是已驗簽 envelope，但不代表申請人業務授權；不讀表單、網址、租戶、Contact 或 D365。userId 只在單次 queue scope 使用，不輸出、不存入 handler 欄位、不跨事件快取。
 資源與失敗：本類別是 scoped 無狀態 handler，借用當次 RichMenu workflow；所有工作完整 await，遵守 queue 的 event deadline／Host drain cancellation。取消與真正 provider 故障原樣傳回 queue，由既有 owner 釋放 scope 與容量；不建立 HttpClient、Task、timer 或 subscription。
-維護與驗證：AudioTechWebhookEndpointTests 用合成 follow envelope、真實 Program pipeline 與受控 RichMenu workflow，斷言正確 T00 user 只指派一次 A0、非 follow／錯 Channel／重複欄位為 no-op、故障原樣傳播、取消不進外部 workflow。離線測試不等同 LINE OA 實機。
+維護與驗證：SpeechMessageOaWebhookEndpointTests 用合成 follow envelope、真實 Program pipeline 與受控 RichMenu workflow，斷言正確 T00 user 只指派一次 A0、非 follow／錯 Channel／重複欄位為 no-op、故障原樣傳播、取消不進外部 workflow。離線測試不等同 LINE OA 實機。
 */
 using System;
 using System.Collections.Generic;
@@ -15,15 +15,15 @@ using LineMessagingProcessor.AspNetCore.Webhooks;
 using LineMessagingProcessor.RichMenus;
 using SpeechMessageProducts.GoodShepherd2.Web.Composition;
 
-namespace SpeechMessageProducts.GoodShepherd2.Web.Webhooks.AudioTech;
+namespace SpeechMessageProducts.GoodShepherd2.Web.Webhooks.SpeechMessageOa;
 
 /// <summary>將固定 T00 user follow 事件指派至音訊科技 OA 的 A0 申請者宮格。</summary>
-internal sealed class AudioTechEventHandler(
-    AudioTechWebhookConfiguration configuration,
+internal sealed class SpeechMessageOaEventHandler(
+    SpeechMessageOaWebhookConfiguration configuration,
     ILineRichMenuAssignmentWorkflow assignmentWorkflow) : IChurchMessageHandler
 {
     /// <summary>同一產品中不含 tenant 或 user 資料的固定 handler 名稱。</summary>
-    public string Name => "audiotech-follow";
+    public string Name => "speechmessage-follow";
 
     /// <summary>T00 follow 是較具體的產品事件，優先於無前綴訊息型 fallback。</summary>
     public int Priority => 100;

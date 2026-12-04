@@ -17,8 +17,8 @@
 
 ## 核定例外
 
-- 計畫 01A 的匿名 API 通用敘述按使用者決定修正解讀。唯讀 GET `/api/liff/config` 是唯一匿名例外；集中白名單與 EndpointDataSource 路由列舉會拒絕白名單外的匿名 API，並確認公開回應只有非秘密 LIFF 設定。既有匿名 200 契約保留。此決定已記入 `GS2-決策紀錄-線A.md`，依 01 §1 第 7 條與 F6。
-- 計畫 01 §4 的 `WebApplicationFactory` 依使用者決定改採同等隔離的 Kestrel／`Program.BuildApplication` 測試 Host，不新增測試套件或修改測試專案依賴。此用語修正及限制已記入 `GS2-決策紀錄-線A.md`。
+- 計畫 01A 的匿名 API 通用敘述按使用者決定修正解讀（Claude 補登 C-001）。唯讀 GET `/api/liff/config` 是唯一匿名例外；集中白名單與 EndpointDataSource 路由列舉會拒絕白名單外的匿名 API，並確認公開回應只有非秘密 LIFF 設定。既有匿名 200 契約保留。此決定已記入 `GS2-決策紀錄-線A.md`，依 01 §1 第 7 條與 F6。
+- 計畫 01 §4 的 `WebApplicationFactory` 依使用者決定改採同等隔離的 Kestrel／`Program.BuildApplication` 測試 Host（Claude 補登 C-002），不新增測試套件或修改測試專案依賴。此用語修正及限制已記入 `GS2-決策紀錄-線A.md`。
 
 ## 驗證
 

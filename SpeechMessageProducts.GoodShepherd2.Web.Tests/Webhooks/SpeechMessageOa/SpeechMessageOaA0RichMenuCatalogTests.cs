@@ -1,8 +1,8 @@
 /*
 檔案整體說明
 目的與定位：驗證 T00 A0 RichMenu catalog 只輸出規劃書核定的五個固定入口、預設選單及確定來源圖稿。
-主要流程：每案建立獨立 IConfiguration、WebRoot PhysicalFileProvider 與 IWebHostEnvironment mock，直接讀取真實產品 catalog；不啟動 Host provisioning，不呼叫 LINE API。
-故障注入與決定性斷言：LIFF ID 含 URL 控制字元時目錄拒絕；有效設定只回一個 A0 default、五個 URI action 與同尺寸區域；PNG stream 簽章及 2500×1686 維持一致；不同呼叫取得不同 RichMenu 與獨立可讀 stream。
+主要流程：每案建立獨立 IConfiguration、WebRoot PhysicalFileProvider 與 IWebHostEnvironment mock，直接讀取真實產品 catalog；另以合成 LINE adapter 驗證共用 provisioning 確實建立 A0 並指為預設。
+故障注入與決定性斷言：LIFF ID 含 URL 控制字元時目錄拒絕；有效設定只回一個 A0 default、五個以目錄斜線結尾的固定 URI action 與同尺寸區域；結尾斜線確保資訊頁相對導覽留在 LIFF app base path；PNG stream 簽章及 2500×1686 維持一致；不同呼叫取得不同 RichMenu 與獨立可讀 stream。
 資源與隔離：每個案例擁有 ConfigurationRoot、PhysicalFileProvider、definition 與圖片 stream，using／await using 關閉所有 owner；不保存 request、申請人或租戶資料，也不連 T00、D365、SQL 或金流。
 */
 using System;
@@ -16,15 +16,15 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.FileProviders;
 using Moq;
-using SpeechMessageProducts.GoodShepherd2.Web.Webhooks.AudioTech;
+using SpeechMessageProducts.GoodShepherd2.Web.Webhooks.SpeechMessageOa;
 using Xunit;
 
-namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Webhooks.AudioTech;
+namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Webhooks.SpeechMessageOa;
 
 /// <summary>驗證 A0 catalog 的固定目標、純設定信任邊界及 PNG 資源生命週期。</summary>
-public sealed class AudioTechA0RichMenuCatalogTests
+public sealed class SpeechMessageOaA0RichMenuCatalogTests
 {
-    private const string LiffId = "synthetic-audio-tech-liff-id";
+    private const string LiffId = "synthetic-speechmessage-liff-id";
 
     /// <summary>catalog 只產生單一 A0 default，所有五個 action 精確指向申請 LIFF 固定路由鍵。</summary>
     [Fact]
@@ -34,7 +34,7 @@ public sealed class AudioTechA0RichMenuCatalogTests
 
         var definition = Assert.Single(await catalog.GetDefinitionsAsync());
         Assert.Equal("A0", definition.MenuKey);
-        Assert.Equal("audiotech-a0", definition.AliasId);
+        Assert.Equal("speechmessage-oa-a0", definition.AliasId);
         Assert.True(definition.IsDefault);
         Assert.Equal(2500, definition.RichMenu.Size.Width);
         Assert.Equal(1686, definition.RichMenu.Size.Height);
@@ -43,11 +43,11 @@ public sealed class AudioTechA0RichMenuCatalogTests
             area => Assert.IsType<UriTemplateAction>(area.Action).Label,
             area => Assert.IsType<UriTemplateAction>(area.Action).Uri,
             StringComparer.Ordinal);
-        Assert.Equal("https://liff.line.me/" + LiffId + "/apply", actions["申請好牧人"]);
-        Assert.Equal("https://liff.line.me/" + LiffId + "/pricing", actions["方案與費用"]);
-        Assert.Equal("https://liff.line.me/" + LiffId + "/trial-help", actions["試用說明"]);
-        Assert.Equal("https://liff.line.me/" + LiffId + "/faq", actions["常見問題"]);
-        Assert.Equal("https://liff.line.me/" + LiffId + "/contact", actions["聯絡我們"]);
+        Assert.Equal("https://liff.line.me/" + LiffId + "/apply/", actions["申請好牧人"]);
+        Assert.Equal("https://liff.line.me/" + LiffId + "/pricing/", actions["方案與費用"]);
+        Assert.Equal("https://liff.line.me/" + LiffId + "/trial-help/", actions["試用說明"]);
+        Assert.Equal("https://liff.line.me/" + LiffId + "/faq/", actions["常見問題"]);
+        Assert.Equal("https://liff.line.me/" + LiffId + "/contact/", actions["聯絡我們"]);
     }
 
     /// <summary>圖稿 stream 每次各自開啟；PNG 固定尺寸與 RichMenu 碰撞區域一致並可重複讀取。</summary>
@@ -82,18 +82,52 @@ public sealed class AudioTechA0RichMenuCatalogTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => catalog.GetDefinitionsAsync());
     }
 
+    /// <summary>產品 A0 定義通過共用佈建，先上傳可讀的實際 PNG，再設預設，操作完成後釋放借用串流。</summary>
+    [Fact]
+    public async Task SpeechMessageOaA0_Provisioning_AssignsDefaultAfterUpload()
+    {
+        using var assets = CreateAssets(LiffId, out var catalog);
+        const string menuId = "synthetic-a0-menu";
+        var processor = new Mock<ILineRichMenuProcessor>(MockBehavior.Strict);
+        var sequence = new MockSequence();
+        Stream? uploaded = null;
+        processor.InSequence(sequence).Setup(value => value.GetRichMenuListAsync()).ReturnsAsync(new List<ResponseRichMenu>());
+        processor.InSequence(sequence).Setup(value => value.CreateRichMenuAsync(It.Is<RichMenu>(menu => menu.Areas.Count == 5)))
+            .ReturnsAsync(menuId);
+        processor.InSequence(sequence).Setup(value => value.UploadRichMenuPngImageAsync(menuId, It.IsAny<Stream>()))
+            .Callback<string, Stream>((_, stream) =>
+            {
+                Assert.True(stream.CanRead);
+                Assert.Equal(137, stream.ReadByte());
+                uploaded = stream;
+            }).Returns(Task.CompletedTask);
+        processor.InSequence(sequence).Setup(value => value.GetRichMenuAliasAsync("speechmessage-oa-a0"))
+            .ThrowsAsync(new LineRichMenuAliasNotFoundException("speechmessage-oa-a0"));
+        processor.InSequence(sequence).Setup(value => value.CreateRichMenuAliasAsync(menuId, "speechmessage-oa-a0"))
+            .Returns(Task.CompletedTask);
+        processor.InSequence(sequence).Setup(value => value.SetDefaultRichMenuAsync(menuId)).Returns(Task.CompletedTask);
+
+        var workflow = new LineRichMenuProvisioningWorkflow(catalog, processor.Object, new InMemoryLineRichMenuIdCache());
+        var result = await workflow.SyncAsync();
+
+        Assert.Equal(LineRichMenuSyncOutcome.Created, Assert.Single(result.Items).Outcome);
+        Assert.NotNull(uploaded);
+        Assert.False(uploaded.CanRead);
+        processor.Verify(value => value.SetDefaultRichMenuAsync(menuId), Times.Once);
+    }
+
     /// <summary>為單一測試建立獨立設定與檔案提供者；回傳 owner 會確定釋放它們。</summary>
-    private static OwnedAssets CreateAssets(string liffId, out AudioTechA0RichMenuCatalog catalog)
+    private static OwnedAssets CreateAssets(string liffId, out SpeechMessageOaA0RichMenuCatalog catalog)
     {
         var root = new ConfigurationBuilder().AddInMemoryCollection(new[]
         {
             new System.Collections.Generic.KeyValuePair<string, string?>(
-                "ThreeProducts:Line:AudioTechLogin:LiffId", liffId)
+                "ThreeProducts:Line:SpeechMessageLogin:LiffId", liffId)
         }).Build();
         var fileProvider = new PhysicalFileProvider(FindWebRoot());
         var environment = new Mock<IWebHostEnvironment>(MockBehavior.Strict);
         environment.SetupGet(value => value.WebRootFileProvider).Returns(fileProvider);
-        catalog = new AudioTechA0RichMenuCatalog(root, environment.Object);
+        catalog = new SpeechMessageOaA0RichMenuCatalog(root, environment.Object);
         return new OwnedAssets(fileProvider);
     }
 

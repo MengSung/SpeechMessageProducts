@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：F6產品主機的唯一註冊入口，以Program一行組合共用token/filter、產品actor及固定LIFF路由，不修改線A的架構或Channel實作。
 主要功能與流程：啟動讀公開Channel映射，配置齊全時由Host顯式初始化及驗證一次平台選擇表；未配置時拒絕登入且不開SQL。scoped產品resolver與共用filter每請求重建身分，F8前無預設角色。IStartupFilter將公開靜態LIFF及有filter的API分支接入同一Host，其他路由仍委派既有管線。
-使用邊界與維護：設定不取自query；只在Development建立此功能。靜態FileProvider及SQL啟動服務由DI唯一擁有，HTTP停止後釋放，沒有自建背景工作或跨請求使用者快取。分支在F2使用者管線之外，故真正故障明確交同一共用diagnostics並回固定500，不輸出例外本文；filter本身的預期401／403不告警。LINE SDK 二次導向的兩個精確落地路徑以同一靜態管線供頁，不對外轉址且不讀 query／fragment；邀請落點與兌換端點共用部署開關。LIFF app建立與外部部署另驗，不以本機頁面200冒稱實機。
+使用邊界與維護：設定不取自query；只在Development建立此功能。靜態FileProvider及SQL啟動服務由DI唯一擁有，HTTP停止後釋放，沒有自建背景工作或跨請求使用者快取。分支在F2使用者管線之外，故真正故障明確交同一共用diagnostics並回固定500，不輸出例外本文；filter本身的預期401／403不告警。SpeechMessage LIFF 專用別名只映射根頁與五個核定 A0 目標，申請頁別名讀取同一實體檔案；所有其他路徑固定404。LINE SDK 二次導向的精確落地路徑以同一靜態管線供頁，不對外轉址且不讀 query／fragment；邀請落點與兌換端點共用部署開關。LIFF app建立與外部部署另驗，不以本機頁面200冒稱實機。
 */
 using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -100,7 +100,7 @@ internal sealed class LiffStartupFilter(LiffStaticFiles files) : IStartupFilter
         };
     }
 
-    /// <summary>建立固定落地別名與原 API；不發 3xx、沒有憑證傳遞，也不跨請求保留原始路徑。</summary>
+    /// <summary>建立固定落地別名與原 API；SpeechMessageOa 只暴露五個 A0 頁面，不發 3xx 或跨請求保留路徑。</summary>
     private void ConfigureBranches(IApplicationBuilder app, Action<IApplicationBuilder> next, bool enrollmentEnabled)
     {
         app.Map("/liff", page =>
@@ -108,6 +108,44 @@ internal sealed class LiffStartupFilter(LiffStaticFiles files) : IStartupFilter
             AddSafeFailureBoundary(page);
             if (files.Provider is { } provider)
             {
+                page.Map("/speechmessage", speechMessageOa =>
+                {
+                    AddSafeFailureBoundary(speechMessageOa);
+                    speechMessageOa.Use(async (context, forward) =>
+                    {
+                        var path = context.Request.Path;
+                        var replacement = path.Value switch
+                        {
+                            "" or "/" => "/speechmessage/index.html",
+                            "/apply" or "/apply/" or "/apply/index.html" => "/apply/index.html",
+                            "/pricing" or "/pricing/" or "/pricing/index.html" => "/pricing/index.html",
+                            "/trial-help" or "/trial-help/" or "/trial-help/index.html" => "/trial-help/index.html",
+                            "/faq" or "/faq/" or "/faq/index.html" => "/faq/index.html",
+                            "/contact" or "/contact/" or "/contact/index.html" => "/contact/index.html",
+                            _ => null
+                        };
+                        if (replacement is null || !(HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method)))
+                        {
+                            context.Response.StatusCode = StatusCodes.Status404NotFound;
+                            return;
+                        }
+
+                        context.Request.Path = replacement;
+                        try { await forward(context).ConfigureAwait(false); }
+                        finally { context.Request.Path = path; }
+                    });
+                    speechMessageOa.UseStaticFiles(new StaticFileOptions
+                    {
+                        FileProvider = provider,
+                        ContentTypeProvider = new FileExtensionContentTypeProvider(),
+                        OnPrepareResponse = context =>
+                        {
+                            context.Context.Response.Headers.CacheControl = "no-store";
+                            context.Context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+                            context.Context.Response.Headers["Referrer-Policy"] = "no-referrer";
+                        }
+                    });
+                });
                 page.Use(async (context, forward) =>
                 {
                     var path = context.Request.Path;

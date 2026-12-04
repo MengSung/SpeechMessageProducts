@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：驗證 G1-1 音訊科技 OA 固定 Webhook 路由透過正式 GoodShepherd2 Program 管線運作，並在 T00 組態缺少時 fail closed。
-主要功能與流程：每案以 GoodShepherd2TestHost 建立獨立 Kestrel、合成組態與真實 Program.BuildApplication 管線，向 /webhook/aitech 發送 HTTP，確認固定路由方法與缺少設定時的回應。
+主要功能與流程：每案以 GoodShepherd2TestHost 建立獨立 Kestrel、合成組態與真實 Program.BuildApplication 管線，向 /webhook/speechmessage 發送 HTTP，確認固定路由方法與缺少設定時的回應。
 故障注入與決定性斷言：Host 不提供任何 T00 Channel ID／Secret／Token，POST 必須回 503、非 POST 必須回 405；錯誤 HMAC 回 401 且不得進入 deduplicator 或 bounded queue；有效 HMAC follow 重送兩次只提交一次 claim 並指派一次 A0。
 資源與隔離：每個案例獨立擁有 IAsyncLifetime Host、loopback Kestrel port、HttpClient、合成 LIFF verifier 與 A/B 教會資料；測試借用正式 bounded queue，等待保留槽、worker 與 scope 回零後由 Host Stop／Dispose 負責 drain。測試不載入 User Secrets、不讀機器環境、不連 LINE、D365、SQL 或正式環境；結果僅是離線 HTTP 證據。
 */
@@ -21,18 +21,18 @@ using Moq;
 using SpeechMessageProducts.GoodShepherd2.Web.Tests.TestSupport;
 using Xunit;
 
-namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Webhooks.AudioTech;
+namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Webhooks.SpeechMessageOa;
 
-/// <summary>保護 AudioTech Webhook 固定入口、fail-closed 組態及不觸及租約的離線 HTTP 契約。</summary>
-public sealed class AudioTechWebhookEndpointTests
+/// <summary>保護 SpeechMessageOa Webhook 固定入口、fail-closed 組態及不觸及租約的離線 HTTP 契約。</summary>
+public sealed class SpeechMessageOaWebhookEndpointTests
 {
     /// <summary>缺少 U1 時固定端點回 503，不將文字路徑交給 F3 Channel resolver。</summary>
     [Fact]
-    public async Task Post_UnconfiguredAudioTechChannel_Returns503WithoutExternalLease()
+    public async Task Post_UnconfiguredSpeechMessageOaChannel_Returns503WithoutExternalLease()
     {
         await using var host = new GoodShepherd2TestHost();
         await host.InitializeAsync();
-        using var request = new HttpRequestMessage(HttpMethod.Post, "/webhook/aitech")
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/webhook/speechmessage")
         {
             Content = new StringContent("{\"events\":[]}")
         };
@@ -47,12 +47,12 @@ public sealed class AudioTechWebhookEndpointTests
 
     /// <summary>固定 webhook 只接受 POST，其他方法回 405 與 Allow 標頭且不讀取任何外部服務。</summary>
     [Fact]
-    public async Task Get_AudioTechWebhook_ReturnsMethodNotAllowed()
+    public async Task Get_SpeechMessageOaWebhook_ReturnsMethodNotAllowed()
     {
         await using var host = new GoodShepherd2TestHost();
         await host.InitializeAsync();
 
-        using var response = await host.GetAsync("/webhook/aitech", bearer: false);
+        using var response = await host.GetAsync("/webhook/speechmessage", bearer: false);
 
         Assert.Equal(HttpStatusCode.MethodNotAllowed, response.StatusCode);
         Assert.Equal(0, host.LeaseAcquires);
@@ -61,7 +61,7 @@ public sealed class AudioTechWebhookEndpointTests
 
     /// <summary>固定 T00 設定存在時仍必須以共用 verifier 驗原始本文；錯誤 HMAC 在 dedup／queue 前回 401。</summary>
     [Fact]
-    public async Task AudioTechWebhook_BadSignature_Rejected()
+    public async Task SpeechMessageOaWebhook_BadSignature_Rejected()
     {
         const string channelId = "2012805999";
         var deduplicator = new Mock<IWebhookEventDeduplicator>(MockBehavior.Strict);
@@ -77,7 +77,7 @@ public sealed class AudioTechWebhookEndpointTests
             ["ThreeProducts:Line:T00:ChannelAccessToken"] = "synthetic-t00-access-token"
         });
         await host.InitializeAsync();
-        using var request = new HttpRequestMessage(HttpMethod.Post, "/webhook/aitech")
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/webhook/speechmessage")
         {
             Content = new StringContent("{\"events\":[]}")
         };
@@ -93,7 +93,7 @@ public sealed class AudioTechWebhookEndpointTests
 
     /// <summary>有效 T00 原始本文先通過共用 HMAC 與 deduplicator，再由 queue scope 將 follow 交給 A0 workflow。</summary>
     [Fact]
-    public async Task AudioTechWebhook_Replay_ProcessedOnce()
+    public async Task SpeechMessageOaWebhook_Replay_ProcessedOnce()
     {
         const string channelId = "2012805999";
         const string secret = "synthetic-t00-channel-secret";
@@ -159,7 +159,7 @@ public sealed class AudioTechWebhookEndpointTests
 
     /// <summary>兩個事件範圍借用不同狀態容器，避免 T00 個人指派在 Host 中累積申請人資料。</summary>
     [Fact]
-    public async Task Resources_AudioTechMenuState_ReturnToBaseline()
+    public async Task Resources_SpeechMessageOaMenuState_ReturnToBaseline()
     {
         await using var host = new GoodShepherd2TestHost(null, new Dictionary<string, string?>(StringComparer.Ordinal)
         {
@@ -184,10 +184,10 @@ public sealed class AudioTechWebhookEndpointTests
     private static HttpRequestMessage SignedFollowRequest(string channelId, string secret, string userId)
     {
         var body = Encoding.UTF8.GetBytes(
-            "{\"events\":[{\"webhookEventId\":\"aitech-event-1\",\"type\":\"follow\",\"source\":{\"type\":\"user\",\"userId\":\"" +
+            "{\"events\":[{\"webhookEventId\":\"speechmessage-event-1\",\"type\":\"follow\",\"source\":{\"type\":\"user\",\"userId\":\"" +
             userId + "\"}}]}");
         var signature = Convert.ToBase64String(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), body));
-        var request = new HttpRequestMessage(HttpMethod.Post, "/webhook/aitech")
+        var request = new HttpRequestMessage(HttpMethod.Post, "/webhook/speechmessage")
         {
             Content = new ByteArrayContent(body)
         };

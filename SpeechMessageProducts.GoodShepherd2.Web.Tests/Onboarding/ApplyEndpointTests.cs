@@ -1,8 +1,8 @@
 /*
 檔案整體說明
 目的與定位：保護 G1-1 開通申請 API 的真實 ASP.NET Core/Kestrel 身分、冪等、遮罩及資料隔離契約。
-主要功能與流程：每個案例用 GoodShepherd2TestHost 建立 Program.BuildApplication 完整管線，以合成 LINE 官方驗證回應將兩個 ID Token 對應到不同 sub，申請資料寫入該 Host 獨有的原子 fake store。
-故障注入與決定性斷言：匿名 GET/POST 回 401；本文偽造 applicantLineUserId 不影響伺服器驗證 sub；同 correlation 重送只回本人案件；另一 sub 不能讀出案件號或內容且必須取得新 correlation；相同 guard 並行只能一件 Created，其餘僅得案件末四碼；未同意回 400 且不寫入；資料層注入 ArgumentException 仍回通用 500，不得偽裝成輸入 400 或洩漏錯誤內容。
+主要功能與流程：每個案例用 GoodShepherd2TestHost 建立 Program.BuildApplication 完整管線，以互斥教會／SpeechMessageOa audience 的合成 LINE 驗證回應將 token 對應到不同 sub，申請資料寫入該 Host 獨有的原子 fake store。
+故障注入與決定性斷言：相同教會與 SpeechMessage Login Channel ID 令 Program.BuildApplication 失敗；匿名 GET/POST 回 401；教會 audience token 不能進入 SpeechMessageOa API；本文偽造 applicantLineUserId 不影響伺服器驗證 sub；同 correlation 重送只回本人案件；另一 sub 不能讀出案件號或內容且必須取得新 correlation；相同 guard 並行只能一件 Created，其餘僅得案件末四碼；未同意回 400 且不寫入；資料層注入 ArgumentException 仍回通用 500，不得偽裝成輸入 400 或洩漏錯誤內容。
 資源與隔離：每案獨立 Kestrel loopback 埠、DI、組態、fake store 與 SDK transport；`await using` 關閉 Host、釋放埠和背景 worker。Fake store 以鎖模擬單一資料庫原子唯一鍵語意，不宣稱 D365 實測或正式索引鍵已讀回。測試不連 LINE、D365、SQL 或金流。
 */
 using System.Net;
@@ -21,11 +21,27 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Onboarding;
 [Collection("F2Host")]
 public sealed class ApplyEndpointTests
 {
-    private const string ApplicantA = "synthetic-token-a";
-    private const string ApplicantB = "synthetic-token-b";
+    private const string ApplicantA = "synthetic-apply-token-a";
+    private const string ApplicantB = "synthetic-apply-token-b";
     private const string TaxId = "12345678";
 
-    /// <summary>匿名申請與案件查詢都必須先提供有效 AudioTech Login Channel 身分。</summary>
+    /// <summary>同一 Provider audience 不能同時代表教會與 SpeechMessage；組態衝突須在 Host 接收請求前拒絕。</summary>
+    [Fact]
+    public async Task ApplyEndpoint_SharedLoginChannelAudience_RejectsHostStartup()
+    {
+        await using var host = new GoodShepherd2TestHost(null, new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["Liff:LoginChannelId"] = "2012805181",
+            ["ThreeProducts:Line:SpeechMessageLogin:ChannelId"] = "2012805181",
+            ["ThreeProducts:Line:SpeechMessageLogin:LiffId"] = "synthetic-speechmessage-liff-id"
+        });
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => host.InitializeAsync());
+
+        Assert.False(host.HostApplicationStarted);
+    }
+
+    /// <summary>匿名申請與案件查詢都必須先提供有效 SpeechMessage Login Channel 身分。</summary>
     [Fact]
     public async Task ApplyEndpoints_AnonymousRequests_AreUnauthorized()
     {
@@ -37,6 +53,36 @@ public sealed class ApplyEndpointTests
 
         Assert.Equal(HttpStatusCode.Unauthorized, existing.StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, submit.StatusCode);
+    }
+
+    /// <summary>教會 Login audience token 不可通過 SpeechMessageOa 申請 API，且拒絕時不建立任何案件。</summary>
+    [Fact]
+    public async Task ApplyEndpoint_ChurchToken_CannotAuthenticateSpeechMessageOaApplication()
+    {
+        await using var host = CreateHost(out var store);
+        await host.InitializeAsync();
+
+        using var response = await ExistingAsync(host, "synthetic-church-token", null);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Empty(store.Applications);
+        Assert.Equal(0, store.WriteCalls);
+    }
+
+    /// <summary>教會 Login audience token 在申請寫入前即遭拒絕，不能建立案件或消耗 correlation。</summary>
+    [Fact]
+    public async Task ApplyEndpoint_ChurchToken_CannotSubmitSpeechMessageOaApplication()
+    {
+        await using var host = CreateHost(out var store);
+        await host.InitializeAsync();
+        using var request = CreateSubmissionRequest(Guid.NewGuid().ToString("D"));
+        request.Headers.Authorization = new("Bearer", "synthetic-church-token");
+
+        using var response = await host.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Empty(store.Applications);
+        Assert.Equal(0, store.WriteCalls);
     }
 
     /// <summary>同一申請人的 correlation retry 回本人案件；body 偽造 sub 不能改寫伺服器驗證身分。</summary>
@@ -192,8 +238,8 @@ public sealed class ApplyEndpointTests
             services.AddSingleton<ITenantApplicationStore>(store);
         }, new Dictionary<string, string?>(StringComparer.Ordinal)
         {
-            ["ThreeProducts:Line:AudioTechLogin:ChannelId"] = "2012805181",
-            ["ThreeProducts:Line:AudioTechLogin:LiffId"] = "synthetic-audio-tech-liff-id",
+            ["ThreeProducts:Line:SpeechMessageLogin:ChannelId"] = "2012805181",
+            ["ThreeProducts:Line:SpeechMessageLogin:LiffId"] = "synthetic-speechmessage-liff-id",
             ["GoodShepherd2:Onboarding:ConsentVersion"] = "v1"
         });
         await host.InitializeAsync();
@@ -208,7 +254,7 @@ public sealed class ApplyEndpointTests
         Assert.Equal(1, store.WriteCalls);
     }
 
-    /// <summary>建立本案例專屬 fake store 與假 AudioTech token 設定，不連任何外部服務。</summary>
+    /// <summary>建立本案例專屬 fake store 與假 SpeechMessageOa token 設定，不連任何外部服務。</summary>
     private static GoodShepherd2TestHost CreateHost(out AtomicMemoryTenantApplicationStore store)
     {
         var ownedStore = new AtomicMemoryTenantApplicationStore();
@@ -218,8 +264,8 @@ public sealed class ApplyEndpointTests
             services.AddSingleton<ITenantApplicationStore>(ownedStore);
         }, new Dictionary<string, string?>(StringComparer.Ordinal)
         {
-            ["ThreeProducts:Line:AudioTechLogin:ChannelId"] = "2012805181",
-            ["ThreeProducts:Line:AudioTechLogin:LiffId"] = "synthetic-audio-tech-liff-id",
+            ["ThreeProducts:Line:SpeechMessageLogin:ChannelId"] = "2012805181",
+            ["ThreeProducts:Line:SpeechMessageLogin:LiffId"] = "synthetic-speechmessage-liff-id",
             ["GoodShepherd2:Onboarding:ConsentVersion"] = "v1"
         });
     }

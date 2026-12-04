@@ -3,7 +3,7 @@
 目的與定位：管理好牧人開通申請 LIFF 頁面的單次表單生命週期，呼叫 G1-1 受保護 API。
 主要功能與流程：先取得匿名唯讀設定並初始化 LINE LIFF SDK；取得 ID Token 後向受保護 existing API 取得或恢復伺服器簽發的表單識別，再將欄位、表單識別與 token 送至 POST apply。同一帳號重送沿用原識別，服務端再以 D365 替代鍵判斷冪等。
 使用邊界與維護：不採用瀏覽器提供的 userId 或教會 ID；ID Token、表單識別與申請內容不寫入 URL、console 或錯誤畫面。sessionStorage 只保存短效表單識別，查詢透過標頭傳送；伺服器會依已驗證的帳號及 Channel 拒絕使用他人的識別，並為新填寫簽發新值。
-資源與失敗：每個頁面僅一個 AbortController、LIFF script、pagehide listener 與最多 10 秒請求 timer；在成功、失敗、取消及 pagehide 時移除 listener/script、清除 timer、取消 fetch 並清空區域變數。未知網路結果保留 correlation ID 供同單重送，不產生第二個業務意圖。
+資源與失敗：每個頁面僅一個 AbortController、LIFF script、pagehide listener 與最多 10 秒請求 timer；初始化失敗、未登入、送出成功或離頁時結束表單生命週期，移除監聽器、取消在途抓取並清空表單與身分變數。未知送出結果保留 correlation ID，表單仍可用原識別重送。
 驗證方式：Node 測試以合成 LIFF SDK、fetch、storage 與 timer 驗證初始化順序、資料欄位、ID Token 來源、冪等重送及離頁清理；ASP.NET Kestrel 測試驗證後端身分與資料隔離。離線結果不代表 LINE 或 D365 實機驗收。
 */
 (function (root, factory) {
@@ -79,11 +79,11 @@
 
     async function loadConfig(win, scope) {
         const response = await request(win, scope, '/api/liff/config');
-        if (!response.ok || !response.data || typeof response.data.applyLiffId !== 'string' ||
-            response.data.applyLiffId.length === 0 || response.data.applyLiffId.length > 128) {
+        if (!response.ok || !response.data || typeof response.data.speechMessageLiffId !== 'string' ||
+            response.data.speechMessageLiffId.length === 0 || response.data.speechMessageLiffId.length > 128) {
             throw new Error('Configuration unavailable');
         }
-        return response.data.applyLiffId;
+        return response.data.speechMessageLiffId;
     }
 
     async function loadSdk(win, scope) {
@@ -150,10 +150,10 @@
     }
 
     async function initializeApplicant(win, scope) {
-        const applyLiffId = await loadConfig(win, scope);
+        const speechMessageLiffId = await loadConfig(win, scope);
         await loadSdk(win, scope);
         scope.assertActive();
-        await scope.waitFor(win.liff.init({ liffId: applyLiffId }));
+        await scope.waitFor(win.liff.init({ liffId: speechMessageLiffId }));
         scope.assertActive();
         if (!win.liff.isLoggedIn()) {
             win.document.getElementById('status').textContent = '請先登入 LINE 後再申請。';
@@ -169,6 +169,7 @@
             method: 'GET',
             headers
         });
+        scope.assertActive();
         if (!outcome.ok || !outcome.data || typeof outcome.data.correlationId !== 'string' ||
             !CORRELATION_FORMAT.test(outcome.data.correlationId)) throw new Error('Application unavailable');
         win.sessionStorage.setItem(CORRELATION_KEY, outcome.data.correlationId);
@@ -224,18 +225,31 @@
             status.textContent = message;
             status.dataset.kind = kind;
         };
+        button.disabled = true;
+        scope.addCleanup(() => {
+            idToken = '';
+            correlation = '';
+            form.reset();
+            button.disabled = true;
+        });
         try {
-            idToken = await initializeApplicant(win, scope);
-            if (idToken === null || scope.closed) return scope;
+            const initializedToken = await initializeApplicant(win, scope);
+            if (scope.closed) return scope;
+            if (initializedToken === null) {
+                scope.dispose();
+                return scope;
+            }
+            idToken = initializedToken;
             const existing = await ensureCorrelation(win, scope, idToken, correlationId(win));
+            scope.assertActive();
             correlation = existing.correlationId;
             if (existing.outcome === 'AlreadySubmitted') {
                 show('此申請已送出。', 'success');
                 form.hidden = true;
                 scope.dispose();
-            } else {
-                show('');
+                return scope;
             }
+            show('');
             scope.listen(form, 'submit', event => {
                 event.preventDefault();
                 if (scope.closed || submitting || !form.reportValidity()) return;
@@ -256,14 +270,12 @@
                     if (!scope.closed && !form.hidden) button.disabled = false;
                 });
             });
-            scope.addCleanup(() => {
-                idToken = '';
-                correlation = '';
-                form.reset();
-                button.disabled = true;
-            });
+            button.disabled = false;
         } catch (_error) {
-            if (!scope.closed) show('無法開啟申請頁，請稍後再試。', 'error');
+            if (!scope.closed) {
+                show('無法開啟申請頁，請稍後再試。', 'error');
+                scope.dispose();
+            }
         }
         return scope;
     }

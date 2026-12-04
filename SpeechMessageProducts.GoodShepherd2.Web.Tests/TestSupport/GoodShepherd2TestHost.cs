@@ -256,11 +256,11 @@ public sealed class GoodShepherd2TestHost : IAsyncLifetime, IDisposable
             ["ExceptionNotifications:WriteExceptionLog"] = "false",
             ["ExceptionNotifications:SendLine"] = "false",
             ["ConnectionStrings:Platform"] = "Server=unopened.example;Database=synthetic;Integrated Security=true;Encrypt=true",
-            ["Liff:LoginChannelId"] = "2012805181",
+            ["Liff:LoginChannelId"] = "2012805991",
             ["Liff:MessagingChannelKey"] = "2012804957",
             ["Liff:LiffId"] = "synthetic-liff-id",
-            ["ThreeProducts:Line:AudioTechLogin:ChannelId"] = "2012805181",
-            ["ThreeProducts:Line:AudioTechLogin:LiffId"] = "synthetic-audio-tech-liff-id",
+            ["ThreeProducts:Line:SpeechMessageLogin:ChannelId"] = "2012805181",
+            ["ThreeProducts:Line:SpeechMessageLogin:LiffId"] = "synthetic-speechmessage-liff-id",
             ["GoodShepherd2:Onboarding:ConsentVersion"] = "v1",
             ["GoodShepherd2:DevEnrollment:Enabled"] = "true"
         };
@@ -345,17 +345,26 @@ public sealed class GoodShepherd2TestHost : IAsyncLifetime, IDisposable
     /// <summary>只回傳合成 LIFF 官方 verify claims 的 handler；請求 body 不記錄、不送往網路。</summary>
     private sealed class OwnedVerificationHandler : HttpMessageHandler
     {
-        /// <summary>將合成 sub 映射到當次登入的教會 A/B，aud 固定為測試 Login Channel。</summary>
+        /// <summary>將合成 sub 映射到當次登入者，SpeechMessageOa 與教會 token 使用互斥 audience。</summary>
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var form = await request.Content!.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-            var subject = form.Split('&', StringSplitOptions.RemoveEmptyEntries)
-                .Any(part => part == "id_token=synthetic-token-b") ? "synthetic-b" : "synthetic-a";
+            var fields = form.Split('&', StringSplitOptions.RemoveEmptyEntries);
+            var token = fields.Single(part => part.StartsWith("id_token=", StringComparison.Ordinal))["id_token=".Length..];
+            var subject = fields
+                .Any(part => part == "id_token=synthetic-token-b" || part == "id_token=synthetic-apply-token-b")
+                ? "synthetic-b" : "synthetic-a";
+            var audience = token switch
+            {
+                "synthetic-speechmessage-token" or "synthetic-apply-token-a" or "synthetic-apply-token-b" => "2012805181",
+                "synthetic-token-a" or "synthetic-token-b" or "synthetic-church-token" => "2012805991",
+                _ => throw new InvalidOperationException("Unexpected synthetic LIFF token.")
+            };
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(JsonSerializer.Serialize(new
-                { aud = "2012805181", sub = subject, exp = 1893456000L }), Encoding.UTF8, "application/json")
+                { aud = audience, sub = subject, exp = 1893456000L }), Encoding.UTF8, "application/json")
             };
         }
     }

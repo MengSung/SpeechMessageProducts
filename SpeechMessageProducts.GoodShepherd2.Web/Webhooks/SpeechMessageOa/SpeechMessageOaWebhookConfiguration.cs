@@ -4,16 +4,16 @@
 主要功能與流程：從受信任 Host IConfiguration 一次讀取 T00 Channel ID、Channel Secret、Channel Access Token；三值皆未設定時形成明確未配置快照，任一值存在但其餘缺漏或格式超限則拒絕啟動。類型提供不含秘密的 Channel ID，secret 僅由同一 Host 的 resolver 借用。
 信任與隔離：request、網址及事件本文不能選取 Channel 或憑證。Channel Secret 與 Access Token 僅屬此產品 Host，不進 log、事件、Session、回應或共享跨產品目錄；LIFF Login Channel 另由申請 API 使用，不由 T00 設定推導。
 資源與失敗：此 immutable Host snapshot 由 DI singleton 唯一持有，最長存活至 Host stop／Dispose；Dispose 丟棄秘密字串參照，CLR 字串不可保證原位清零。缺少整組設定可供未配置 Host 啟動並讓固定路由回 503，部分設定或格式錯誤 fail closed；本類別不建立連線、timer、queue、subscription 或背景工作。
-維護與驗證：AudioTechWebhookConfigurationTests 以合成組態驗證全缺／全齊／部分缺漏及敏感值不輸出；Kestrel 整合測試驗證設定缺漏不讀本文、不落入 F3 頻道解析。離線結果不代表 LINE 實機驗收。
+維護與驗證：SpeechMessageOaWebhookConfigurationTests 以合成組態驗證全缺／全齊／部分缺漏及敏感值不輸出；Kestrel 整合測試驗證設定缺漏不讀本文、不落入 F3 頻道解析。離線結果不代表 LINE 實機驗收。
 */
 using System;
 using System.Threading;
 using Microsoft.Extensions.Configuration;
 
-namespace SpeechMessageProducts.GoodShepherd2.Web.Webhooks.AudioTech;
+namespace SpeechMessageProducts.GoodShepherd2.Web.Webhooks.SpeechMessageOa;
 
 /// <summary>一個 Host 專屬、以三欄完整性判斷啟用狀態的 T00 LINE 設定快照。</summary>
-internal sealed class AudioTechWebhookConfiguration : IDisposable
+internal sealed class SpeechMessageOaWebhookConfiguration : IDisposable
 {
     private string? channelSecret;
     private string? channelAccessToken;
@@ -23,12 +23,12 @@ internal sealed class AudioTechWebhookConfiguration : IDisposable
     /// <param name="channelId">LINE Messaging API Channel 的固定數字 ID；未配置時為 null。</param>
     /// <param name="channelSecret">原始本文 HMAC 驗簽秘密；只由單一 resolver 借用。</param>
     /// <param name="channelAccessToken">RichMenu API 的固定 T00 access token；不作為 Webhook 授權。</param>
-    internal AudioTechWebhookConfiguration(string? channelId, string? channelSecret, string? channelAccessToken)
+    internal SpeechMessageOaWebhookConfiguration(string? channelId, string? channelSecret, string? channelAccessToken)
     {
         var supplied = (channelId is not null ? 1 : 0) + (channelSecret is not null ? 1 : 0) +
             (channelAccessToken is not null ? 1 : 0);
         if (supplied is not 0 and not 3)
-            throw new InvalidOperationException("AudioTech T00 configuration is incomplete.");
+            throw new InvalidOperationException("SpeechMessageOa T00 configuration is incomplete.");
 
         if (supplied == 0)
         {
@@ -38,7 +38,7 @@ internal sealed class AudioTechWebhookConfiguration : IDisposable
 
         if (!IsValidChannelId(channelId!) || !IsValidSecret(channelSecret!, 256) ||
             !IsValidSecret(channelAccessToken!, 4096))
-            throw new InvalidOperationException("AudioTech T00 configuration is invalid.");
+            throw new InvalidOperationException("SpeechMessageOa T00 configuration is invalid.");
 
         ChannelId = channelId;
         this.channelSecret = channelSecret;
@@ -48,7 +48,7 @@ internal sealed class AudioTechWebhookConfiguration : IDisposable
     /// <summary>從本 Host 的設定來源建立一次性快照；輸出錯誤訊息不含設定值。</summary>
     /// <param name="configuration">由 GoodShepherd2 Host 擁有的合併設定。</param>
     /// <returns>三欄全缺時為未配置快照，完整且有效時為 T00 快照。</returns>
-    internal static AudioTechWebhookConfiguration Read(IConfiguration configuration)
+    internal static SpeechMessageOaWebhookConfiguration Read(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var channelId = configuration["ThreeProducts:Line:T00:ChannelId"];
@@ -57,7 +57,7 @@ internal sealed class AudioTechWebhookConfiguration : IDisposable
         if (channelId is { Length: 0 }) channelId = null;
         if (channelSecret is { Length: 0 }) channelSecret = null;
         if (channelAccessToken is { Length: 0 }) channelAccessToken = null;
-        return new AudioTechWebhookConfiguration(channelId, channelSecret, channelAccessToken);
+        return new SpeechMessageOaWebhookConfiguration(channelId, channelSecret, channelAccessToken);
     }
 
     /// <summary>固定 Channel ID；可見但不是授權資料，缺少整組設定時為 null。</summary>

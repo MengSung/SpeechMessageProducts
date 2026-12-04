@@ -2,7 +2,8 @@
  * 檔案整體說明
  * 目的與定位：本檔提供 GoodShepherd2 共通層 F6 的 LIFF 純路由及首頁入口，
  * UMD 匯出供 node:test 直接驗證，瀏覽器只在 router 頁面自動啟動。
- * 主要功能與流程：首頁以固定同源 config 取得部署 LIFF ID，載入固定 routes.js 並等待 SDK
+ * 主要功能與流程：教會首頁以固定同源 config 取得教會 LIFF ID 並載入 routes.js；
+ * 固定 /liff/speechmessage/ 頁依靜態頁標記選 SpeechMessage LIFF ID，只使用五個 A0 路由。兩者等待 SDK
  * init 成功，才讀 liff.state；精確鍵只可導向自身 index.html。正式導頁前以同源無憑證 HEAD
  * 探測確認目標是 HTML，缺頁顯示固定「尚未開放」。內建 whoami 不可覆寫，F12 enroll 仍只在
  * Development 的明確白名單啟用；邀請頁的既有 token／短碼流程不變。
@@ -38,6 +39,13 @@
     const ROUTE_REGISTER = '__goodShepherd2RegisterRoutes';
     const OWN = Object.prototype.hasOwnProperty;
     const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const SPEECHMESSAGE_ROUTES = Object.freeze({
+        apply: '/liff/speechmessage/apply/',
+        pricing: '/liff/speechmessage/pricing/',
+        'trial-help': '/liff/speechmessage/trial-help/',
+        faq: '/liff/speechmessage/faq/',
+        contact: '/liff/speechmessage/contact/'
+    });
 
     /** GUID 僅驗證本機輸入格式，不能代表 actor、教會選擇或授權。空 GUID 無效。 */
     function isGuid(value) {
@@ -50,9 +58,14 @@
      * state 不解碼、不裁切、不補正，目標必須是已登錄的單層本機 HTML 路徑。
      * callback 及 SDK 的失敗原樣拒絕，呼叫端不得以預設路由掩蓋 init 失敗。
      */
-    async function bootstrapRouter(liff, { liffId, readState, routes = {}, prepareRoute, onRoute }) {
+    async function bootstrapRouter(liff, {
+        liffId, readState, routes = {}, prepareRoute, onRoute, allowWhoami = true,
+        allowSpeechMessageOaRoutes = false, onInvalidRoute
+    }) {
         if (typeof liffId !== 'string' || !liffId.trim() || liffId !== liffId.trim() ||
-            liffId.length > 128 || typeof readState !== 'function' || typeof onRoute !== 'function') {
+            liffId.length > 128 || typeof readState !== 'function' || typeof onRoute !== 'function' ||
+            typeof allowWhoami !== 'boolean' || typeof allowSpeechMessageOaRoutes !== 'boolean' ||
+            (onInvalidRoute !== undefined && typeof onInvalidRoute !== 'function')) {
             throw new Error('Invalid router configuration');
         }
         await liff.init({ liffId });
@@ -60,6 +73,7 @@
         const key = state === null || state === undefined ? 'whoami' : state;
         if (typeof key !== 'string' || !/^[a-z][a-z0-9-]{0,31}$/.test(key) ||
             key === 'constructor' || key === 'prototype') {
+            if (onInvalidRoute) { await onInvalidRoute(); return; }
             throw new Error('Unknown route');
         }
         if (prepareRoute !== undefined) {
@@ -67,7 +81,7 @@
             await prepareRoute(key);
         }
         let target;
-        if (key === 'whoami') {
+        if (key === 'whoami' && allowWhoami) {
             if (OWN.call(routes, key) && routes[key] !== WHOAMI) throw new Error('Invalid route');
             target = WHOAMI;
         } else if (OWN.call(routes, key)) {
@@ -75,12 +89,17 @@
                 if (routes[key] !== ENROLL) throw new Error('Invalid route');
                 target = ENROLL;
             } else {
-                target = `/liff/${key}/index.html`;
-                if (routes[key] !== target) throw new Error('Invalid route');
+                const churchTarget = `/liff/${key}/index.html`;
+                const speechMessageOaTarget = allowSpeechMessageOaRoutes && routes[key] === SPEECHMESSAGE_ROUTES[key];
+                if (routes[key] !== churchTarget && !speechMessageOaTarget)
+                    throw new Error('Invalid route');
+                target = routes[key];
             }
         }
         if (typeof target !== 'string' ||
-            !(target === WHOAMI || target === ENROLL || /^\/liff\/[a-z][a-z0-9-]{0,31}\/index\.html$/.test(target))) {
+            !(target === WHOAMI || target === ENROLL || /^\/liff\/[a-z][a-z0-9-]{0,31}\/index\.html$/.test(target) ||
+                (allowSpeechMessageOaRoutes && Object.values(SPEECHMESSAGE_ROUTES).includes(target)))) {
+            if (onInvalidRoute) { await onInvalidRoute(); return; }
             throw new Error('Invalid route');
         }
         await onRoute(target);
@@ -234,17 +253,27 @@
     }
 
     /** 只接受部署回應的真實 ID；空白／缺少固定回傳 null，其他設定故障拒絕。 */
-    async function loadConfig(win, scope) {
+    async function loadConfig(win, scope, speechMessageOa = false) {
         const response = await requestJson(win, scope, '/api/liff/config');
         if (!response.ok || !response.data || typeof response.data !== 'object') {
             throw new Error('Configuration unavailable');
         }
         const config = response.data;
-        if (config.liffId === undefined || config.liffId === null ||
-            (typeof config.liffId === 'string' && !config.liffId.trim())) return null;
-        if (typeof config.liffId !== 'string' || config.liffId !== config.liffId.trim() ||
-            !config.liffId.trim() || config.liffId.length > 128) throw new Error('Invalid configuration');
-        return { liffId: config.liffId, isDevelopment: config.isDevelopment === true };
+        const normalizeMissingId = value => value === undefined || value === null ||
+            (typeof value === 'string' && value.trim() === '') ? '' : value;
+        const liffId = normalizeMissingId(config.liffId);
+        const speechMessageLiffId = normalizeMissingId(config.speechMessageLiffId);
+        const validateId = value => value === '' ||
+            (typeof value === 'string' && value === value.trim() && value.length <= 128);
+        const selectedLiffId = speechMessageOa ? speechMessageLiffId : liffId;
+        if (!validateId(selectedLiffId))
+            throw new Error('Invalid configuration');
+        if (!selectedLiffId) return null;
+        return {
+            liffId,
+            speechMessageLiffId,
+            isDevelopment: config.isDevelopment === true
+        };
     }
 
     /**
@@ -255,18 +284,26 @@
     async function startRouterPage(win) {
         const scope = createPageScope(win);
         const status = win.document.getElementById('page-status');
+        const speechMessageOa = win.document.body?.dataset?.liffApp === 'speechmessage';
         try {
-            const config = await loadConfig(win, scope);
+            const config = await loadConfig(win, scope, speechMessageOa);
             scope.assertActive();
-            if (!config) { status.textContent = '尚未設定'; scope.dispose(); return scope; }
-            const routes = Object.create(null);
-            if (config.isDevelopment) routes.enroll = ENROLL;
+            const liffId = speechMessageOa ? config?.speechMessageLiffId : config?.liffId;
+            if (!liffId) { status.textContent = '尚未設定'; scope.dispose(); return scope; }
+            const routes = speechMessageOa ? Object.assign(Object.create(null), SPEECHMESSAGE_ROUTES) : Object.create(null);
+            if (!speechMessageOa && config.isDevelopment) routes.enroll = ENROLL;
             await bootstrapRouter({ init: options => scope.waitFor(win.liff.init(options)) }, {
-                liffId: config.liffId,
+                liffId,
                 routes,
+                allowWhoami: !speechMessageOa,
+                allowSpeechMessageOaRoutes: speechMessageOa,
+                onInvalidRoute: speechMessageOa ? () => {
+                    scope.assertActive();
+                    status.textContent = '尚未開放';
+                } : undefined,
                 async prepareRoute(key) {
                     scope.assertActive();
-                    if (key !== 'whoami' && key !== 'enroll') {
+                    if (!speechMessageOa && key !== 'whoami' && key !== 'enroll') {
                         Object.assign(routes, await loadRouteTable(win, scope));
                     }
                 },
@@ -274,7 +311,7 @@
                     scope.assertActive();
                     const values = new win.URLSearchParams(win.location.search).getAll('liff.state');
                     if (values.length > 1) throw new Error('Ambiguous route');
-                    return values.length === 0 ? null : values[0];
+                    return values.length === 0 ? (speechMessageOa ? 'apply' : null) : values[0];
                 },
                 async onRoute(target) {
                     scope.assertActive();

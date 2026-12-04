@@ -3,7 +3,8 @@
  * 目的與定位：本檔為共通層 F6 的正式 LIFF 純路由契約測試，直接執行
  * GoodShepherd2.Web 的產品 JavaScript，保護 SDK 初始化先後與固定本機白名單。
  * 主要功能與流程：每案建立獨立 VM、SDK Proxy、頁面參數探針及受控 Promise，
- * 驗證 init 成功前零參數讀寫，初始化拒絕、未知鍵、原型鍵與危險目標零路由。
+ * 驗證教會與 SpeechMessageOa 固定頁面各自使用正確 LIFF ID、init 成功前不讀 state，
+ * 並拒絕 A0 五項以外的路由、原型鍵與危險目標。
  * 內建 whoami 與 F12 enroll 擴充必須精確派送；純路由不得自行改寫 location。
  * F12 邀請頁另以可控 fetch、fragment 與 history 驗證初始化後才讀憑證、立即清除網址、
  * 唯一 POST 不帶 cookie／referrer、不把敏感值寫入畫面或儲存，離頁後零晚到發布。
@@ -33,6 +34,84 @@ test('routes_includeAllA0DestinationsAsFixedLocalPages', () => {
     for (const key of ['apply', 'pricing', 'trial-help', 'faq', 'contact']) {
         assert.equal(routes[key], `/liff/${key}/index.html`);
     }
+});
+
+test('speechmessageRouter_UsesFixedSpeechMessageOaIdAndOnlyA0Routes', TEST_OPTIONS, async t => {
+    const h = enrollmentHarness(t, { app: 'speechmessage', search: '?app=church&liff.state=apply' });
+    const work = h.start(true);
+    await enrollmentFlush();
+    assert.deepEqual(h.initOptions, ['synthetic-speechmessage-liff']);
+    assert.equal(h.reads, 0);
+
+    h.resolveInit();
+    await work;
+
+    assert.deepEqual(h.initOptions, ['synthetic-speechmessage-liff']);
+    assert.deepEqual(h.calls.map(call => call.url), [
+        '/api/liff/config', '/liff/speechmessage/apply/'
+    ]);
+    assert.deepEqual(h.navigation, ['/liff/speechmessage/apply/']);
+    assert.deepEqual(h.history, []);
+});
+
+test('speechmessageRouter_DefaultsToTheApplicationRouteWithoutState', TEST_OPTIONS, async t => {
+    const h = enrollmentHarness(t, { app: 'speechmessage', search: '' });
+    const work = h.start(true);
+    h.resolveInit();
+    await work;
+
+    assert.deepEqual(h.initOptions, ['synthetic-speechmessage-liff']);
+    assert.deepEqual(h.calls.map(call => call.url), [
+        '/api/liff/config', '/liff/speechmessage/apply/'
+    ]);
+    assert.deepEqual(h.navigation, ['/liff/speechmessage/apply/']);
+});
+
+test('speechmessageRouter_RejectsRoutesOutsideTheFiveA0Destinations', TEST_OPTIONS, async t => {
+    const h = enrollmentHarness(t, { app: 'speechmessage', search: '?liff.state=admin' });
+    const work = h.start(true);
+    h.resolveInit();
+    await work;
+
+    assert.deepEqual(h.initOptions, ['synthetic-speechmessage-liff']);
+    assert.deepEqual(h.calls.map(call => call.url), ['/api/liff/config']);
+    assert.deepEqual(h.navigation, []);
+    assert.equal(h.status.textContent, '尚未開放');
+});
+
+test('speechmessageRouter_DoesNotExposeChurchWhoAmIRoute', TEST_OPTIONS, async t => {
+    const h = enrollmentHarness(t, { app: 'speechmessage', search: '?liff.state=whoami' });
+    const work = h.start(true);
+    h.resolveInit();
+    await work;
+
+    assert.deepEqual(h.calls.map(call => call.url), ['/api/liff/config']);
+    assert.deepEqual(h.navigation, []);
+    assert.equal(h.status.textContent, '尚未開放');
+});
+
+test('churchRouter_IgnoresMalformedSpeechMessageOaId', TEST_OPTIONS, async t => {
+    const h = enrollmentHarness(t, {
+        app: 'church', speechMessageLiffId: ' invalid ', search: '?liff.state=whoami'
+    });
+    const work = h.start(true);
+    h.resolveInit();
+    await work;
+
+    assert.deepEqual(h.initOptions, ['synthetic-liff']);
+    assert.deepEqual(h.navigation, ['/liff/whoami.html']);
+});
+
+test('speechmessageRouter_IgnoresMalformedChurchId', TEST_OPTIONS, async t => {
+    const h = enrollmentHarness(t, {
+        app: 'speechmessage', liffId: ' invalid ', search: '?liff.state=apply'
+    });
+    const work = h.start(true);
+    h.resolveInit();
+    await work;
+
+    assert.deepEqual(h.initOptions, ['synthetic-speechmessage-liff']);
+    assert.deepEqual(h.navigation, ['/liff/speechmessage/apply/']);
 });
 
 /**
@@ -299,6 +378,18 @@ test('router_hasBuiltInWhoami', TEST_OPTIONS, async (t) => {
     assertNoUnsafeEffects(harness);
 });
 
+test('churchRouter_RejectsSpeechMessageOaTargetsEvenWhenPresentInItsRouteTable', TEST_OPTIONS, async t => {
+    const h = createHarness('apply', { apply: '/liff/speechmessage/apply/index.html' });
+    const bootstrapRouter = loadBootstrapRouter(h.browser);
+    const work = bootstrapRouter(h.liff, h.options);
+
+    h.resolveInit();
+    await assert.rejects(work, /Invalid route/);
+
+    assert.deepEqual(h.routeCalls, []);
+    assert.equal(h.stateReads, 1);
+});
+
 // F12 擴充契約：以白名單加入 enroll 即可使用，不要求修改純路由 API或任意 URL 轉址。
 test('router_canExtendWhitelistWithF12Enroll', TEST_OPTIONS, async (t) => {
     const harness = createHarness('enroll', { enroll: ENROLL_PAGE });
@@ -443,6 +534,7 @@ function enrollmentHarness(t, settings = {}) {
     const form = Object.assign(new EventTarget(), { hidden: true });
     const codeInput = { value: '', disabled: true };
     const button = { disabled: true };
+    const initOptions = [];
     const documentHead = {
         appendChild(script) {
             assert.equal(script.src, '/liff/routes.js');
@@ -458,6 +550,7 @@ function enrollmentHarness(t, settings = {}) {
     };
     win.document = {
         head: documentHead,
+        body: { dataset: { liffApp: settings.app ?? '' } },
         createElement(name) {
             assert.equal(name, 'script');
             return { src: '', async: false, onload: null, onerror: null,
@@ -478,7 +571,7 @@ function enrollmentHarness(t, settings = {}) {
         replace(target) { navigation.push(target); }
     };
     win.liff = new Proxy({
-        init() { return initialization.then(() => { initialized = true; }); },
+        init(options) { initOptions.push(options.liffId); return initialization.then(() => { initialized = true; }); },
         getIDToken() { return settings.idToken === undefined ? 'synthetic-id-token' : settings.idToken; }
     }, { get(target, key) {
         if (key !== 'init' && !initialized) violations.push('SDK before init');
@@ -496,8 +589,10 @@ function enrollmentHarness(t, settings = {}) {
         if (url === '/api/liff/dev/enroll') assert.equal(currentHash, '', '主動清除網址後才可提交邀請');
         calls.push({ url, init });
         if (url === '/api/liff/config') return { ok: true, status: 200,
-            json: async () => ({ liffId: 'synthetic-liff', isDevelopment: settings.development !== false }) };
-        if (url === '/liff/apply/index.html') return {
+            json: async () => ({ liffId: settings.liffId ?? 'synthetic-liff',
+                speechMessageLiffId: settings.speechMessageLiffId ?? 'synthetic-speechmessage-liff',
+                isDevelopment: settings.development !== false }) };
+        if (url.endsWith('/apply/')) return {
             status: settings.routeStatus ?? 200,
             headers: { get: () => 'text/html; charset=utf-8' },
             body: { async cancel() { cancelled++; } }
@@ -516,7 +611,7 @@ function enrollmentHarness(t, settings = {}) {
         assert.equal(Object.prototype.hasOwnProperty.call(win, '__goodShepherd2RegisterRoutes'), false);
         assert.deepEqual(violations, []);
     });
-    return { win, calls, history, navigation, status, timers, resolveInit, rejectInit, form, codeInput, button,
+    return { win, calls, history, navigation, status, timers, resolveInit, rejectInit, form, codeInput, button, initOptions,
         get reads() { return reads; }, get cancelled() { return cancelled; },
         start(routerPage = false) {
             assert.equal(typeof product.startEnrollmentPage, 'function', 'F12 必須提供可等待的真實邀請頁入口');

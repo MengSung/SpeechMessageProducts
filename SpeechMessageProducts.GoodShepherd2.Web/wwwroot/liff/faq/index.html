@@ -2,7 +2,7 @@
 <!--
 檔案整體說明
 目的與定位：提供規劃書 11.2 的 A0「常見問題」固定 LIFF 目的頁，回覆開通申請流程中的基本問題。
-主要功能與流程：以靜態問答說明申請資料、審核前不能啟用及同一教會已有未結案案件時的處理方式，並提供回到申請表的固定同源連結。
+主要功能與流程：以靜態問答說明申請資料、審核前不能啟用及同一教會已有未結案案件時的處理方式，並以相對連結提供目前 LIFF base path 下的申請表、聯絡頁與資訊首頁；同一份檔案支援教會與 SpeechMessageOa 路徑。
 使用邊界與維護：本頁不查詢申請狀態，不讀 query、LIFF identity、租戶、表單或儲存；回答不得推斷個案審核結果或提供他人案件資料。
 資源與失敗處理：純靜態 HTML/CSS，沒有 fetch、script、timer、listener、儲存或背景工作。由 ASP.NET 靜態檔案 middleware 唯讀提供。
 驗證方式：真實 Program/Kestrel 測試檢查 200、標題及同源申請連結；離線測試不代表個案狀態查詢或手機實機驗收。
@@ -34,8 +34,9 @@
                 <p>系統會提示案件編號末四碼；請聯絡營運人員協助處理，不需另建重複申請。</p>
             </details>
             <div class="actions">
-                <a class="primary" href="/liff/apply/index.html">前往申請</a>
-                <a href="/liff/contact/index.html">聯絡我們</a>
+                <a class="primary" href="../apply/">前往申請</a>
+                <a href="../contact/">聯絡我們</a>
+                <a href="../">返回資訊首頁</a>
             </div>
         </section>
     </main>

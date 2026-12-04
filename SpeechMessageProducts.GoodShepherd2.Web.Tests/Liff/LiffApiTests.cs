@@ -1,7 +1,7 @@
 /*
 檔案整體說明
-目的與定位：F6真實Kestrel及Program接線的離線整合驗證，保護HTTP身分、租戶ping隔離、公開設定與LIFF靜態頁；所有SDK及LINE傳輸均為合成依賴。
-主要功能與流程：每案建立獨立Development主機、固定部署Channel及可觀察的SDK租約，以真實Bearer HTTP通過官方verifier形狀與產品resolver後讀whoami；joined投影的租戶旗標使用平台choice的SDK OptionSetValue而非bool，避免fixture掩蓋消費型別錯誤。對其他租戶ping必403，同租戶200；同時確認健康端點仍有效且設定不回傳秘密。
+目的與定位：F6真實Kestrel及Program接線的離線整合驗證，保護HTTP身分、租戶ping隔離、公開設定、LIFF靜態頁與教會／SpeechMessageOa audience 分隔；所有SDK及LINE傳輸均為合成依賴。
+主要功能與流程：每案建立獨立Development主機、固定部署Channel及可觀察的SDK租約，以真實Bearer HTTP通過官方verifier形狀與產品resolver後讀whoami；joined投影的租戶旗標使用平台choice的SDK OptionSetValue而非bool，避免fixture掩蓋消費型別錯誤。對其他租戶ping必403，同租戶200；確認 SpeechMessageOa LIFF 五路由別名及申請頁實體共用，交叉 Provider token 依 audience 拒絕，公開設定不回傳秘密。
 使用邊界與維護：主機collection序列執行以避免共用診斷owner衝突；本案只在loopback監聽，所有client、Host、lease與暫存目錄由單案owner按停止、排空、Dispose順序清理。源碼靜態資源只讀，不連LINE、D365或平台SQL，成功不代表外部頁面或手機驗收。
 */
 using System.Net;
@@ -60,7 +60,7 @@ public sealed class LiffApiTests
         using var body = JsonDocument.Parse(await config.Content.ReadAsStringAsync());
         Assert.Equal(3, body.RootElement.EnumerateObject().Count());
         Assert.Equal("synthetic-liff", body.RootElement.GetProperty("liffId").GetString());
-        Assert.Equal("synthetic-audio-tech-liff", body.RootElement.GetProperty("applyLiffId").GetString());
+        Assert.Equal("synthetic-speechmessage-liff", body.RootElement.GetProperty("speechMessageLiffId").GetString());
         Assert.True(body.RootElement.GetProperty("isDevelopment").GetBoolean());
         Assert.Equal(0, f.Released);
     }
@@ -75,6 +75,63 @@ public sealed class LiffApiTests
         await using var f = await Fixture.StartAsync();
         using var response = await f.GetAsync(path, false);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(0, f.Released);
+    }
+
+    /// <summary>A0 專用 LIFF 根與五個 context path 僅映射核定頁面，申請別名必須提供原申請頁位元組。</summary>
+    [Fact]
+    public async Task Api_SpeechMessageOaLiffRoutes_UseFixedPagesAndSharedApplicationAsset()
+    {
+        await using var f = await Fixture.StartAsync();
+
+        using var root = await f.GetAsync("/liff/speechmessage/", false);
+        using var applicationAlias = await f.GetAsync("/liff/speechmessage/apply", false);
+        using var applicationIndexAlias = await f.GetAsync("/liff/speechmessage/apply/index.html", false);
+        using var application = await f.GetAsync("/liff/apply/index.html", false);
+        using var pricing = await f.GetAsync("/liff/speechmessage/pricing/", false);
+        using var trialHelp = await f.GetAsync("/liff/speechmessage/trial-help/", false);
+        using var faq = await f.GetAsync("/liff/speechmessage/faq/", false);
+        using var contact = await f.GetAsync("/liff/speechmessage/contact/", false);
+        using var unsupported = await f.GetAsync("/liff/speechmessage/admin", false);
+
+        Assert.Equal(HttpStatusCode.OK, root.StatusCode);
+        Assert.Contains("data-liff-app=\"speechmessage\"", await root.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, applicationAlias.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, applicationIndexAlias.StatusCode);
+        Assert.Equal(await application.Content.ReadAsByteArrayAsync(), await applicationAlias.Content.ReadAsByteArrayAsync());
+        Assert.Equal(await application.Content.ReadAsByteArrayAsync(), await applicationIndexAlias.Content.ReadAsByteArrayAsync());
+        Assert.All(new[] { pricing, trialHelp, faq, contact }, response => Assert.Equal(HttpStatusCode.OK, response.StatusCode));
+        var pricingHtml = await pricing.Content.ReadAsStringAsync();
+        var trialHtml = await trialHelp.Content.ReadAsStringAsync();
+        var faqHtml = await faq.Content.ReadAsStringAsync();
+        var contactHtml = await contact.Content.ReadAsStringAsync();
+        foreach (var html in new[] { pricingHtml, trialHtml, faqHtml, contactHtml })
+        {
+            Assert.Contains("href=\"../apply/\"", html, StringComparison.Ordinal);
+            Assert.Contains("href=\"../\"", html, StringComparison.Ordinal);
+        }
+        Assert.Contains("href=\"../contact/\"", faqHtml, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.NotFound, unsupported.StatusCode);
+        Assert.All(new[] { root, applicationAlias, applicationIndexAlias, pricing, trialHelp, faq, contact }, response =>
+        {
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            Assert.Equal("no-referrer", Assert.Single(response.Headers.GetValues("Referrer-Policy")));
+        });
+        Assert.Equal(0, f.Released);
+        Assert.Equal(0, f.Verified);
+    }
+
+    /// <summary>SpeechMessage Login audience token 不可用於教會 whoami，API 仍以教會伺服器組態驗證 audience。</summary>
+    [Fact]
+    public async Task Api_SpeechMessageOaToken_CannotAuthenticateChurchEndpoint()
+    {
+        await using var f = await Fixture.StartAsync();
+
+        using var response = await f.GetAsync("/api/liff/whoami", true, "synthetic-speechmessage-token");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal(1, f.Verified);
+        Assert.Equal(0, f.Active);
         Assert.Equal(0, f.Released);
     }
 
@@ -208,9 +265,9 @@ public sealed class LiffApiTests
                     ["ExceptionNotifications:WriteExceptionLog"] = "true",
                     ["ExceptionNotifications:SendLine"] = "false",
                     ["ConnectionStrings:Platform"] = @"Server=(localdb)\MSSQLLocalDB;Database=GoodShepherd2Platform;Integrated Security=true;Encrypt=true",
-                    ["Liff:LoginChannelId"] = configured ? "2012805181" : "", ["Liff:MessagingChannelKey"] = configured ? "2012804957" : "",
+                    ["Liff:LoginChannelId"] = configured ? "2012805991" : "", ["Liff:MessagingChannelKey"] = configured ? "2012804957" : "",
                     ["Liff:LiffId"] = "synthetic-liff",
-                    ["ThreeProducts:Line:AudioTechLogin:LiffId"] = "synthetic-audio-tech-liff",
+                    ["ThreeProducts:Line:SpeechMessageLogin:LiffId"] = "synthetic-speechmessage-liff",
                     ["GoodShepherd2:DevEnrollment:Enabled"] = enrollmentEnabled ? "true" : "false"
                 });
                 var row = Row(f.TenantId, "synthetic-a", "合成甲租戶");
@@ -308,11 +365,19 @@ public sealed class LiffApiTests
         {
             cancellationToken.ThrowIfCancellationRequested();
             var form = await request.Content!.ReadAsStringAsync(cancellationToken);
-            var person = form.Split('&').Contains("id_token=synthetic-token-b", StringComparer.Ordinal) ? "synthetic-b" : "synthetic-a";
+            var fields = form.Split('&', StringSplitOptions.RemoveEmptyEntries);
+            var token = fields.Single(part => part.StartsWith("id_token=", StringComparison.Ordinal))["id_token=".Length..];
+            var person = token == "synthetic-token-b" ? "synthetic-b" : "synthetic-a";
+            var audience = token switch
+            {
+                "synthetic-speechmessage-token" => "2012805181",
+                "synthetic-token" or "synthetic-token-b" => "2012805991",
+                _ => throw new InvalidOperationException("Unexpected synthetic LIFF token.")
+            };
             Interlocked.Increment(ref calls);
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StringContent(JsonSerializer.Serialize(new { aud = "2012805181", sub = person, exp = 1893456000L }), Encoding.UTF8, "application/json")
+                Content = new StringContent(JsonSerializer.Serialize(new { aud = audience, sub = person, exp = 1893456000L }), Encoding.UTF8, "application/json")
             };
         }
     }

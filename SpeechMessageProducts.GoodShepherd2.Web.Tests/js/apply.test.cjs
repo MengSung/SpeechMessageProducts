@@ -3,7 +3,7 @@
 目的與定位：驗證 G1-1 apply LIFF 頁面只以 LINE SDK 身分呼叫受保護申請 API，並沿同一 correlation ID 安全重送。
 主要功能與流程：使用 Node 內建 test/strict assert 載入產品 UMD 模組，以合成 window、LIFF SDK、sessionStorage、FormData、HTTP response 與 timer 執行頁面啟動和提交；同分頁更換 ID Token 時驗證伺服器輪替後的 correlation 覆寫舊值。
 故障注入與決定性斷言：假 fetch 記錄 Authorization、路徑及本文；測試斷言身分 token 只來自 SDK、表單不含 applicant userId、第二次載入重用伺服器 correlation ID、未知結果重送沿原 ID，且重複統編回應只顯示末四碼。
-資源與隔離：每項測試建立獨立 window/DOM/listener/storage；pagehide 必須 abort 在途 fetch、移除 listener 並重置表單。沒有真實 LINE、D365、SQL、網路或跨測試共享 mutable state；結果不代表 LIFF 手機實機驗收。
+資源與隔離：每項測試建立獨立 window/DOM/listener/storage；pagehide 必須 abort 在途 fetch、移除 listener 並重置表單。初始化失敗或未登入時也須立即回到同一排空基線，且不開放送出。沒有真實 LINE、D365、SQL、網路或跨測試共享 mutable state；結果不代表 LIFF 手機實機驗收。
 */
 'use strict';
 
@@ -93,13 +93,13 @@ test('LIFF submission uses the verified SDK token and the server-issued correlat
     const calls = [];
     const win = createWindow(async (url, options) => {
         calls.push({ url, options });
-        if (url === '/api/liff/config') return response({ applyLiffId: 'audio-tech-apply-liff' });
+        if (url === '/api/liff/config') return response({ speechMessageLiffId: 'speechmessage-apply-liff' });
         if (url === '/api/onboarding/apply/existing') return response({ correlationId: correlation, outcome: 'New' });
         return response({ outcome: 'Created' });
     });
 
     const scope = await apply.start(win);
-    assert.equal(win.initOptions.liffId, 'audio-tech-apply-liff');
+    assert.equal(win.initOptions.liffId, 'speechmessage-apply-liff');
     assert.equal(win._elements.storage.get('gs2-apply-correlation-v1'), correlation);
     assert.equal(win._elements.listeners.has('submit'), true, win._elements.status.textContent);
 
@@ -146,7 +146,7 @@ test('account switch stores the server-rotated correlation before enabling the f
     const calls = [];
     const win = createWindow(async (url, options) => {
         calls.push({ url, options });
-        if (url === '/api/liff/config') return response({ applyLiffId: 'audio-tech-apply-liff' });
+        if (url === '/api/liff/config') return response({ speechMessageLiffId: 'speechmessage-apply-liff' });
         return response({ outcome: 'NoExistingApplication', correlationId: rotatedCorrelation });
     }, { storage, idToken: 'verified-id-token-for-next-applicant' });
 
@@ -169,7 +169,7 @@ test('pagehide aborts pending submission and clears the form owner', async () =>
     const started = new Promise(resolve => { submitStarted = resolve; });
     const win = createWindow((url, options) => {
         paths.push(url);
-        if (url === '/api/liff/config') return Promise.resolve(response({ applyLiffId: 'audio-tech-apply-liff' }));
+        if (url === '/api/liff/config') return Promise.resolve(response({ speechMessageLiffId: 'speechmessage-apply-liff' }));
         if (url === '/api/onboarding/apply/existing') return Promise.resolve(response({ correlationId: correlation, outcome: 'New' }));
         submitStarted(options.signal);
         return new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true }));
@@ -186,4 +186,43 @@ test('pagehide aborts pending submission and clears the form owner', async () =>
     assert.equal(scope.closed, true);
     assert.equal(win._elements.listeners.size, 0);
     assert.equal(win._elements.form.resetCalls, 1);
+});
+
+test('initialization failure immediately disposes the application page scope', async () => {
+    const win = createWindow(async url => {
+        if (url === '/api/liff/config') return response({ speechMessageLiffId: 'speechmessage-apply-liff' });
+        return response(null, false, 503);
+    });
+    const scope = await apply.start(win);
+
+    try {
+        assert.equal(win._elements.status.dataset.kind, 'error');
+        assert.equal(scope.signal.aborted, true);
+        assert.equal(win._elements.listeners.size, 0);
+        assert.equal(win._elements.button.disabled, true);
+        assert.equal(win._elements.form.resetCalls, 1);
+    } finally {
+        scope.dispose();
+    }
+});
+
+test('logged-out applicant receives a login hint and leaves no active page scope', async () => {
+    const paths = [];
+    const win = createWindow(async url => {
+        paths.push(url);
+        return response({ speechMessageLiffId: 'speechmessage-apply-liff' });
+    });
+    win.liff.isLoggedIn = () => false;
+    const scope = await apply.start(win);
+
+    try {
+        assert.deepEqual(paths, ['/api/liff/config']);
+        assert.equal(win._elements.status.textContent, '請先登入 LINE 後再申請。');
+        assert.equal(scope.signal.aborted, true);
+        assert.equal(win._elements.listeners.size, 0);
+        assert.equal(win._elements.button.disabled, true);
+        assert.equal(win._elements.form.resetCalls, 1);
+    } finally {
+        scope.dispose();
+    }
 });

@@ -1,7 +1,7 @@
 # GS2-G1-1　音訊科技 OA 與開通申請（線 A）
 
-- 狀態：進行中
-- 開始：補記 2026-12-04 06:43 Asia/Taipei (UTC+08:00)（原開包時間未記錄）；完成時間待整合。
+- 狀態：離線實作與驗收完成，待整合及實機補驗
+- 開始：補記 2026-12-04 06:43 Asia/Taipei (UTC+08:00)（原開包時間未記錄）；離線完成：2026-12-04 09:47 Asia/Taipei (UTC+08:00)。
 - 本包起點：`89eb8c9870c5315c03e36ce6ac8feb8425f2df2a`。報告前程式 SHA 於合併階段補登。
 - 時間盒：3 個工作天。
 
@@ -15,20 +15,29 @@
 | `ApplyForm_UserIdFromIdTokenNotBody` | 儲存的申請人只取自驗證後 ID Token | L2，Kestrel |
 | `ApplyForm_Resubmit_SameCorrelation_Idempotent` | 同一簽發識別重送回原案件，只建立一筆 | L2，Kestrel |
 | `ApplyForm_TwoApplicants_CannotSeeEachOther` | 另一帳號查無案件資訊與原識別 | L2，Kestrel |
-| `AudioTechWebhook_BadSignature_Rejected`、`AudioTechWebhook_Replay_ProcessedOnce` | 錯誤簽章回 401；有效事件重送只處理一次 | L2，Kestrel、共用驗簽與有界背景佇列，使用合成 LINE 資料 |
+| `SpeechMessageOaWebhook_BadSignature_Rejected`、`SpeechMessageOaWebhook_Replay_ProcessedOnce` | 錯誤簽章回 401；有效事件重送只處理一次 | L2，Kestrel、共用驗簽與有界背景佇列，使用合成 LINE 資料 |
 
 ## 閘門與審查
 
-- 外部審查未取得。02 §4 指定 Claude 單模型，復原入口執行兩次均回報月額度用盡，未提供 Critical／High 內容。執行紀錄代碼 `20261204-055815-gs2-g1-1-lane-a-reviewer`。
+- 先前外部審查未取得：02 §4 指定 Claude 單模型，復原入口曾兩次回報月額度用盡；可識別執行紀錄為 `20261204-055815-gs2-g1-1-lane-a-reviewer`。後續命名審查已重新取得 Claude 輸出，依下列記錄處理。
+- 命名更正：依使用者 2026-12-04 08:58 指示及 Claude 代決 C-018，程式識別為 `SpeechMessageOa`，Webhook 固定路徑為 `/webhook/speechmessage`，LIFF 根為 `/liff/speechmessage/`，Login Channel 組態鍵為 `ThreeProducts:Line:SpeechMessageLogin`。中文顯示名稱維持「音訊科技」；不提供舊路由或舊鍵別名。此為對計畫 01A 舊路徑拼寫的修正，並保留 C-014 核准的 A0 五路由行為。
 - 本地審查發現跨登入沿用表單識別及資料層錯誤被誤判為輸入錯誤。已分別以 24 小時帳號／Channel 綁定的表單識別，以及獨立輸入驗證例外修正；受影響測試含不同帳號直接送件、無效表單識別、重送、一般 500 與零資料列洩漏。
-- 最新離線結果：Web 466/466，Core `net48`、`net10.0` 各 427/427，LIFF Node 127/127，檔案說明 2,531 份且 0 失敗，編碼 31 份且 0 失敗。
+- 2026-12-04 09:46 Asia/Taipei (UTC+08:00) 離線結果：Web.Tests 472/472；Core.Tests `net48`、`net10.0` 各 435/435；Approval.Tests 65/65；LIFF Node 134/134；檔案說明檢查 2,537 份且 0 失敗。2026-12-04 09:46 Asia/Taipei (UTC+08:00) 全方案 Release 建置 0 警告、0 錯誤。測試均使用合成 LINE／D365 依賴，不代表測試站或手機驗收。
+- C-018 命名驗證：產品程式與測試對舊英文識別執行大小寫不敏感搜尋，結果為零筆；固定路由為 `/webhook/speechmessage`、`/liff/speechmessage/`，Login 設定鍵為 `ThreeProducts:Line:SpeechMessageLogin`，不提供舊路由或舊鍵別名。計畫 1.0 舊文字保留作歷史依據，依使用者指示留待 1.1 修訂。
+- ClaudeOnly 命名審查第 1 輪：CCG 執行 ID `20261204-093331-gs2-g1-1-lane-a-speechmessage-reviewer`，requested backend Claude 成功、無配額降級，發現 1 項 High H1。教會及 SpeechMessage Login Channel ID 若相同，兩端可能接受同一 audience token；已在 `ApplyEndpoints.Add` 的 Host 建置階段加入精確 ID 衝突拒絕，並新增 `ApplyEndpoint_SharedLoginChannelAudience_RejectsHostStartup`。
+- ClaudeOnly 命名審查第 2 輪：CCG 執行 ID `20261204-094717-gs2-g1-1-lane-a-speechmessage-r2-reviewer`，requested backend Claude 成功、無配額降級，確認 High H1 已修正，0 Critical／High。外部審查仍是依計畫指定的 Claude 單模型。
+- 2026-12-04 09:31 Asia/Taipei (UTC+08:00) 的全方案 Release 建置成功，0 警告、0 錯誤。一般測試未全綠：`SpeechMessage.Invoicing.Tests` 有 54 項因缺少 `EINVOICE_TEST_DB` 失敗；`SpeechMessage.Invoicing.MofGateway.Tests` 有 6 項失敗；`SpeechMessage.Scheduling.Tests` 的一個 `Live3P` 案例因未持有 D365／SQL 鎖拒絕執行；部署測試在並行全方案執行時 1 項失敗，但單獨重跑 3,397/3,397 通過。排除 `Live3P` 後排程一般測試 53/53 通過；`SpeechMessage.Hosting.Tests` 457/457 通過。這些非 G1 結果均未標示為通過。
+- 測試執行偏差與清理：一次全域 `--filter` 覆蓋專案 RunSettings，意外選入三項 P4-06 永豐 Sandbox 測試。輸出確認 gateway 呼叫數為 0，合成 Contact、Fee 與 outbound task 在每案結束時清理至零；該輪隨即中斷，沒有付款請求。確認無殘留 testhost，並將本輪啟動的 `MSSQLLocalDB` 停回原本停止狀態。後續全方案執行未帶全域篩選，沿用各專案 RunSettings。
 - 完整證據放在 `C:\ProgramData\SpeechMessage\evidence\gs2\G1-1\`。`web-tests-identity-and-menu-scope.log` SHA-256 `2FBFA21D1014CF00034FB85F918DC4A269382B2F591BBC51C455E726B8189C45`；`core-tests-identity-and-menu-scope.log` SHA-256 `2926005E80D00BB20846E9F2AFB5E780C38BA16EBD137655D6D2CBF35C7305B3`；`liff-tests-identity-and-menu-scope.log` SHA-256 `1A6F7C0415668EC770E83166CBD0A4DB52FBA30D167A09E185FA20C708CA303B`。
-- 全方案建置與測試曾於前一份內容通過。合併前須以同步後的版本重驗。整合工作樹由線 C 保全舊草稿並清理，收到協作表通知後才合併。
+- 與整合分支 `5f4b5c522` 同步後，以 `4461b6e0c` 重驗全方案 Release：建置 68 警告、0 錯誤；一般測試 32 組件、11,928/11,928。`4461b6e0c-build.log` SHA-256 `3CE8FD139460B14A5ED645B69A9044EE81AFA0221DC28FFD30AF1CE49C140B4D`；`4461b6e0c-test.log` SHA-256 `668700489E7F35D1D01E32E69E094EF6D9679436010F63B5A5AF9C6D05CBD466`。
+- 依 C-007，線 C 於 2026-12-04 06:56 Asia/Taipei (UTC+08:00) 在協作表通知已保全舊草稿並清理四項。線 A 核對工作樹乾淨，仍待 G1-0b 結構讀回。整合基底若再有程式變更，合併前依 02 §5.2 重驗。
+
+- 2026-12-04 13:13 Asia/Taipei (UTC+08:00)｜本地新增未登入與啟動失敗的清理驗證。修正後立即關閉頁面範圍，移除監聽器、取消在途請求、清空表單及頁面身分變數，並保持送出按鈕停用。已開始的送出仍可在未知結果時沿用原表單識別重送。LIFF JavaScript 全套 136/136 通過。依使用者指示，這批變更的外部雙模型審查因供應商額度不足未完成。
 
 ## 實機待補
 
 - 線 C 先核定並讀回 `new_tenantapplication`、兩個既有替代索引鍵及 CR-A-001。讀回後核對映射，再用獨立合成申請做 D365 建立、並行去重、讀回與精確清理。線 A 已提交變更單，驗證階段使用假資料層。
-- U1 還缺測試 T00 Messaging API Channel 與 AudioTech Login Channel。準備後取得 `test-env-line.lock`，核對測試 T00 頻道身分與 LIFF App，執行 Webhook verify，再由手機按 M2 驗收申請頁。
+- U1 還缺測試 T00 Messaging API Channel 與 SpeechMessage Login Channel。依轉使用者 C-008 等待使用者設定，對應提問保留「待處理」。準備後取得 `test-env-line.lock`，核對測試 T00 頻道身分與 LIFF App，執行 Webhook verify，再由手機按 M2 驗收申請頁。
 - A0 佈建使用共用工作流程。於核對測試 Channel 且持鎖的維護程序，借用該測試 Host 的 scoped 服務並執行 `await scope.ServiceProvider.GetRequiredService<ILineRichMenuProvisioningWorkflow>().SyncAsync(cancellationToken)`。核對回報的 A0 項目、預設選單讀回與固定五個入口後保存時間、計數及證據雜湊。A0 catalog 與圖稿已在離線測試驗證，T00 遠端尚未佈建。
 
 ## 決策與資源基線

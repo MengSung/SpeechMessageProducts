@@ -20,7 +20,7 @@ internal static class WhoAmIEndpoint
                 ? Results.Json(new
                 {
                     liffId = options.LiffId,
-                    applyLiffId = configuration["ThreeProducts:Line:AudioTechLogin:LiffId"] ?? "",
+                    speechMessageLiffId = configuration["ThreeProducts:Line:SpeechMessageLogin:LiffId"] ?? "",
                     isDevelopment = true
                 })
                 : Results.NotFound());

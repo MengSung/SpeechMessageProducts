@@ -1,0 +1,26 @@
+<!doctype html>
+<!--
+檔案整體說明
+目的與定位：提供 SpeechMessage Login Channel 專用的 A0 LIFF 固定入口，位於核定的 /liff/speechmessage/ 路徑。
+主要功能與流程：頁面以固定 data-liff-app 標記選取公開 config 中的 SpeechMessage LIFF ID，載入官方 SDK 與共用路由器；初始化完成後只可選擇申請、方案與費用、試用說明、常見問題及聯絡五個固定頁面。共用路由器只在同源 HEAD 確認頁面存在後導向。
+使用邊界與維護：App ID 選擇由部署提供的固定頁面標記決定，不讀查詢、state、postback 或表單資料。LIFF ID 是公開識別值，不是憑證；任何申請授權仍由後端以 SpeechMessage Login Channel audience 驗證 ID Token。
+資源與失敗：此靜態頁不自行保存身分或建立請求；每次頁面啟動的 fetch、SDK 載入、timer、listener 與取消由共用 router 的頁面 scope 負責，離頁確定排空。設定缺漏、未知路由及目標缺頁只顯示固定狀態。
+驗證方式：Node 路由測試檢查固定 App ID 與五路由白名單，真實 Program/Kestrel 測試檢查 /liff/speechmessage/ 路徑和頁面別名。離線測試不代表 LINE 手機驗收。
+-->
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>好牧人</title>
+    <script defer src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+    <script defer src="/liff/liff-router.js"></script>
+</head>
+<body data-liff-page="router" data-liff-app="speechmessage">
+    <main>
+        <h1>好牧人</h1>
+        <p id="page-status" role="status">正在開啟，請稍候…</p>
+        <noscript>請啟用 JavaScript 後重新開啟。</noscript>
+    </main>
+</body>
+</html>

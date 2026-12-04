@@ -1,6 +1,6 @@
 /*
 檔案整體說明
-目的與定位：保護 AudioTechWebhookConfiguration 與 T00 composite resolver 的 Host 啟動快照和 Channel 隔離規則。
+目的與定位：保護 SpeechMessageOaWebhookConfiguration 與 T00 composite resolver 的 Host 啟動快照和 Channel 隔離規則。
 主要功能與流程：以合成 IConfiguration、固定 F3 resolver 與獨立 T00 options 驗證全缺為停用、部分設定拒絕、完整設定只將精確 Channel ID 導向 T00 Secret、其他 ID 委派 F3，以及兩來源 ID 衝突時 fail closed。
 故障注入與決定性斷言：缺 secret／token、錯格式 Channel ID 與碰撞均以例外拒絕；未配置時不解析任何 ID；Dispose 後 T00 secret 不再可借用；例外文字不含合成 secret 或 token。
 資源與隔離：每案建立獨立 ConfigurationRoot、resolver 與純記憶體 F3 fake，finally／using 釋放設定 root 與 T00 snapshot。沒有 HTTP、SQL、Dataverse、LINE client、背景工作或共用 cache；結果不代表實機驗收。
@@ -11,13 +11,13 @@ using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using Microsoft.Extensions.Configuration;
 using SpeechMessage.Tenancy;
-using SpeechMessageProducts.GoodShepherd2.Web.Webhooks.AudioTech;
+using SpeechMessageProducts.GoodShepherd2.Web.Webhooks.SpeechMessageOa;
 using Xunit;
 
-namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Webhooks.AudioTech;
+namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Webhooks.SpeechMessageOa;
 
 /// <summary>保護 T00 固定 secret 與既有 F3 resolver 的隔離及清理契約。</summary>
-public sealed class AudioTechWebhookConfigurationTests
+public sealed class SpeechMessageOaWebhookConfigurationTests
 {
     private const string T00ChannelId = "2012805999";
     private const string T00Secret = "synthetic-t00-secret";
@@ -30,27 +30,27 @@ public sealed class AudioTechWebhookConfigurationTests
     {
         var root = new ConfigurationBuilder().Build();
         using var cleanup = Assert.IsAssignableFrom<IDisposable>(root);
-        using var disabled = AudioTechWebhookConfiguration.Read(root);
+        using var disabled = SpeechMessageOaWebhookConfiguration.Read(root);
         Assert.False(disabled.IsConfigured);
         Assert.Null(disabled.ChannelId);
 
         var missingToken = Assert.Throws<InvalidOperationException>(() =>
-            new AudioTechWebhookConfiguration(T00ChannelId, T00Secret, null));
+            new SpeechMessageOaWebhookConfiguration(T00ChannelId, T00Secret, null));
         Assert.DoesNotContain(T00Secret, missingToken.Message, StringComparison.Ordinal);
 
         Assert.Throws<InvalidOperationException>(() =>
-            new AudioTechWebhookConfiguration("channel-id", T00Secret, T00Token));
+            new SpeechMessageOaWebhookConfiguration("channel-id", T00Secret, T00Token));
         Assert.Throws<InvalidOperationException>(() =>
-            new AudioTechWebhookConfiguration(T00ChannelId, "secret with spaces", T00Token));
+            new SpeechMessageOaWebhookConfiguration(T00ChannelId, "secret with spaces", T00Token));
     }
 
     /// <summary>唯一 T00 ID 使用 T00 secret，其餘數字 Channel 仍交給 F3 resolver。</summary>
     [Fact]
     public void Resolver_UsesT00SecretOnlyForFixedId_AndDelegatesOtherIds()
     {
-        using var settings = new AudioTechWebhookConfiguration(T00ChannelId, T00Secret, T00Token);
+        using var settings = new SpeechMessageOaWebhookConfiguration(T00ChannelId, T00Secret, T00Token);
         var fallback = new F3Resolver(ChurchChannelId, "synthetic-f3-secret");
-        var resolver = new AudioTechWebhookChannelSecretResolver(fallback, settings);
+        var resolver = new SpeechMessageOaWebhookChannelSecretResolver(fallback, settings);
 
         Assert.True(resolver.TryResolveSecret(T00ChannelId, out var t00Secret));
         Assert.Equal(T00Secret, t00Secret);
@@ -66,9 +66,9 @@ public sealed class AudioTechWebhookConfigurationTests
     [Fact]
     public void Resolver_ChannelCollisionFailsAndDisposedOptionsStopServingSecret()
     {
-        var settings = new AudioTechWebhookConfiguration(T00ChannelId, T00Secret, T00Token);
+        var settings = new SpeechMessageOaWebhookConfiguration(T00ChannelId, T00Secret, T00Token);
         var collision = new F3Resolver(T00ChannelId, "synthetic-f3-secret");
-        var resolver = new AudioTechWebhookChannelSecretResolver(collision, settings);
+        var resolver = new SpeechMessageOaWebhookChannelSecretResolver(collision, settings);
 
         Assert.Throws<InvalidOperationException>(resolver.ValidateConfiguration);
         settings.Dispose();
