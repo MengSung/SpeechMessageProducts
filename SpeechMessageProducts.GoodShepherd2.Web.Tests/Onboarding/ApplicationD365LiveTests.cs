@@ -1,7 +1,7 @@
 /*
  * 檔案整體說明
  * 目的與定位：提供 G1-1 的 LiveGS2 申請驗收，使用真正 Core 送件服務與 D365 資料存取。
- * 主要流程：驗線 A 鎖憑據、固定測試組織名稱與 ID、已發布欄位與兩個 Active 鍵。
+ * 主要流程：驗線 A 鎖憑據、固定測試組織名稱與 ID、已發布欄位、兩個 Active 鍵與資料列版本條件。
  * 以限定於單次測試的合成識別送件，讀回同意時間及初始核驗狀態，確認兩種唯一鍵衝突，
  * 再核對正式 ID、合成識別與資料列版本，以版本條件清理全部本次候選。併發改動使清理停止並保留故障。
  * 使用邊界與維護：固定測試網址，僅從產品 User Secrets 借用連線身分，不輸出帳密或資料列內容。
@@ -90,7 +90,7 @@ public sealed class ApplicationD365LiveTests(ITestOutputHelper output)
         }
     }
 
-    /// <summary>只讀發佈後 metadata，先用正式組織 ID 核身，再核對 G1-1 新欄位及兩個完整替代鍵。</summary>
+    /// <summary>先核對組織、已發布欄位及兩個完整替代鍵。正式資料表須啟用版本條件，否則無法安全清理，禁止執行送件。</summary>
     internal static void VerifyPublishedMetadata(IOrganizationService sdk, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -106,6 +106,7 @@ public sealed class ApplicationD365LiveTests(ITestOutputHelper output)
         ct.ThrowIfCancellationRequested();
         EntityMetadata entity = response.EntityMetadata;
         Assert.Equal(EntityName, entity.LogicalName);
+        Assert.True(entity.IsOptimisticConcurrencyEnabled is true, "G1-1 cleanup requires conditional deletes.");
         Assert.IsType<StringAttributeMetadata>(Assert.Single(entity.Attributes, a => a.LogicalName == "new_orgaddress"));
         Assert.IsType<IntegerAttributeMetadata>(Assert.Single(entity.Attributes, a => a.LogicalName == "new_estimatedmembercount"));
         Assert.IsType<IntegerAttributeMetadata>(Assert.Single(entity.Attributes, a => a.LogicalName == "new_reviewversion"));

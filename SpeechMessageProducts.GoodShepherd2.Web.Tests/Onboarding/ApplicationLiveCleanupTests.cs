@@ -2,7 +2,7 @@
  * 檔案整體說明
  * 目的與定位：在離線測試中驗證 G1-1 實機驗收的組織及已發佈中繼資料前置條件、精確清理範圍與重複鍵故障復原。
  * 主要流程：SDK 替身回傳同關聯的不同資料列，核對查詢範圍、逐筆正式 ID 及版本條件刪除，最後確認歸零。
- * 故障注入：錯誤組織不查中繼資料；缺同意時間或索引未 Active 時拒絕通過。混入另一申請人或缺資料列版本時，確認第一筆也尚未刪除。首筆刪除逾時或版本競爭均保留原例外，停止使用該 SDK。
+ * 故障注入：錯誤組織不查中繼資料；缺同意時間、索引未 Active 或未啟用資料列版本條件時拒絕通過。混入另一申請人或缺資料列版本時，確認第一筆也尚未刪除。首筆刪除逾時或版本競爭均保留原例外，停止使用該 SDK。
  * 使用邊界與維護：所有列均為單案合成值，SDK 只由測試借用，沒有遠端連線、背景工作、
  * 資料層快取或長期資源。實機驗收由獨立的 LiveGS2 測試提供。
  */
@@ -39,15 +39,19 @@ public sealed class ApplicationLiveCleanupTests
         sdk.Verify(service => service.Create(It.IsAny<Entity>()), Times.Never);
     }
 
-    /// <summary>只讀已發布欄位與鍵。注入缺欄或未 Active 的鍵，兩者都不可取得進入送件的資格。</summary>
+    /// <summary>只讀已發布欄位與鍵，並確認清理可使用資料列版本條件。任一缺失都拒絕進入送件。</summary>
     [Theory]
-    [InlineData(true, EntityKeyIndexStatus.Active, true)]
-    [InlineData(false, EntityKeyIndexStatus.Active, false)]
-    [InlineData(true, EntityKeyIndexStatus.Pending, false)]
-    public void Preflight_RequiresConsentTimeAndActiveKeys(bool consentPresent, EntityKeyIndexStatus keyStatus, bool ready)
+    [InlineData(true, EntityKeyIndexStatus.Active, true, true)]
+    [InlineData(false, EntityKeyIndexStatus.Active, true, false)]
+    [InlineData(true, EntityKeyIndexStatus.Pending, true, false)]
+    [InlineData(true, EntityKeyIndexStatus.Active, false, false)]
+    [InlineData(true, EntityKeyIndexStatus.Active, null, false)]
+    public void Preflight_RequiresConsentTimeActiveKeysAndConditionalCleanup(bool consentPresent,
+        EntityKeyIndexStatus keyStatus, bool? optimisticConcurrency, bool ready)
     {
         var sdk = OrganizationSdk(TestOrganizationId);
         var metadata = new EntityMetadata { LogicalName = EntityName };
+        SetMetadata(metadata, "IsOptimisticConcurrencyEnabled", optimisticConcurrency);
         var attributes = new List<AttributeMetadata>
         {
             new StringAttributeMetadata { LogicalName = "new_orgaddress" },
