@@ -2,7 +2,8 @@
  * 檔案整體說明
  * 目的與定位：提供 G1-1 的 LiveGS2 申請驗收，使用真正 Core 送件服務與 D365 資料存取。
  * 主要流程：驗線 A 鎖憑據、固定測試組織名稱與 ID、已發布欄位、兩個 Active 鍵與資料列版本條件。
- * 兩筆不同關聯以同一合成登記號並行送件，兩個送件工作都結束後才讀回勝出列、同意時間及初始核驗狀態，
+ * 兩個合成申請人以不同關聯及同一登記號並行送件，工作都結束後才讀回勝出列、同意時間及初始核驗狀態。
+ * 另確認落敗申請人只取得案件末四碼，且用勝出關聯查詢仍收不到案件。
  * 並分別直接挑戰兩種唯一鍵。送件工作共用單案期限與有界連線池，全部完成後才開始清理。
  * 再核對正式 ID、合成識別與資料列版本，以版本條件清理全部本次候選。併發改動使清理停止並保留故障。
  * 使用邊界與維護：固定測試網址，僅從產品 User Secrets 借用連線身分，不輸出帳密或資料列內容。
@@ -82,7 +83,7 @@ public sealed class ApplicationD365LiveTests(ITestOutputHelper output)
 
             stage = "row-roundtrip";
             await RunRoundTripAsync(manager, deadline.Token);
-            output.WriteLine("G1-1 goodshepherd20 verified: 2 concurrent submissions, 1 open case, consent timestamp, 2 active keys, 2 rejected duplicate writes, 0 remaining test applications.");
+            output.WriteLine("G1-1 goodshepherd20 verified: 2 concurrent applicants, 1 open case, cross-applicant read rejected, consent timestamp, 2 active keys, 2 rejected duplicate writes, 0 remaining test applications.");
         }
         catch (Exception exception)
         {
@@ -126,18 +127,17 @@ public sealed class ApplicationD365LiveTests(ITestOutputHelper output)
         Assert.Equal(new[] { secondaryField, "new_product" }, key.KeyAttributes.Order(StringComparer.Ordinal));
     }
 
-    /// <summary>兩筆合成申請並行走 Core。讀回確認單筆後，再直接挑戰兩個鍵以免 Core 預查掩蓋索引缺陷。</summary>
+    /// <summary>兩個獨立的合成申請人並行走 Core，驗證回應隔離後直接挑戰兩個鍵，以免預查掩蓋索引缺陷。</summary>
     internal static async Task RunRoundTripAsync(IDataverseConnectionManager manager, CancellationToken ct)
     {
         string tag = Guid.NewGuid().ToString("N");
         string registration = "GS2T-" + tag;
         string alternative = "GS2X-" + tag;
-        string applicant = "U" + tag;
         var store = new D365TenantApplicationStore(manager);
         var clock = new TestValues(tag);
         var apply = new ApplyService(store, clock, clock, clock, Product, "live-g1");
-        Guid correlation = apply.IssueCorrelationId();
-        Guid other = apply.IssueCorrelationId();
+        var first = (Correlation: apply.IssueCorrelationId(), Applicant: "U" + Guid.NewGuid().ToString("N"));
+        var second = (Correlation: apply.IssueCorrelationId(), Applicant: "U" + Guid.NewGuid().ToString("N"));
         var submission = new ApplicationSubmission("GS2 G1-1 驗收", "合成測試地址", 9, null, registration,
             "合成測試聯絡人", "0000000000", null, consentAccepted: true);
         Exception? primary = null;
@@ -145,30 +145,35 @@ public sealed class ApplicationD365LiveTests(ITestOutputHelper output)
         try
         {
             using var start = new Barrier(2);
-            var submissions = new[] { correlation, other }.Select(id => Task.Run(async () =>
+            var submissions = new[] { first, second }.Select(attempt => Task.Run(async () =>
             {
                 start.SignalAndWait(ct);
-                return await apply.ApplyAsync(applicant, id, submission, ct);
+                return await apply.ApplyAsync(attempt.Applicant, attempt.Correlation, submission, ct);
             }, ct)).ToArray();
             // 即使一筆失敗，也先等兩筆完成，避免清理同時遇到尚在寫入的請求。
             var results = await Task.WhenAll(submissions);
             var created = Assert.Single(results, result => result.Outcome == ApplyOutcome.Created);
             var conflict = Assert.Single(results, result => result.Outcome == ApplyOutcome.ExistingOpenApplication);
-            Guid winner = created.CorrelationId;
-            Guid loser = winner == correlation ? other : correlation;
-            Assert.Contains(winner, new[] { correlation, other });
-            Assert.Equal(loser, conflict.CorrelationId);
+            Assert.Contains(created.CorrelationId, new[] { first.Correlation, second.Correlation });
+            bool firstWon = created.CorrelationId == first.Correlation;
+            var winner = firstWon ? first : second;
+            var loser = firstWon ? second : first;
+            Assert.Equal(loser.Correlation, conflict.CorrelationId);
             Assert.NotNull(created.CaseNumber);
             Assert.Null(conflict.CaseNumber);
             Assert.Equal(created.CaseNumber[^4..], conflict.MaskedCaseSuffix);
-            var replay = await apply.ApplyAsync(applicant, winner, submission, ct);
+            var replay = await apply.ApplyAsync(winner.Applicant, winner.Correlation, submission, ct);
             Assert.Equal(ApplyOutcome.AlreadySubmitted, replay.Outcome);
             Assert.Equal(created.CaseNumber, replay.CaseNumber);
 
-            Assert.Null(await store.FindByCorrelationIdAsync(Product, loser, ct));
-            var row = await store.FindByCorrelationIdAsync(Product, winner, ct);
+            var crossRead = await apply.FindExistingAsync(loser.Applicant, winner.Correlation, ct);
+            Assert.Equal(ApplyOutcome.NoExistingApplication, crossRead.Outcome);
+            Assert.Null(crossRead.CaseNumber);
+            Assert.Null(crossRead.MaskedCaseSuffix);
+            Assert.Null(await store.FindByCorrelationIdAsync(Product, loser.Correlation, ct));
+            var row = await store.FindByCorrelationIdAsync(Product, winner.Correlation, ct);
             Assert.NotNull(row);
-            Assert.Equal(applicant, row.ApplicantLineUserId);
+            Assert.Equal(winner.Applicant, row.ApplicantLineUserId);
             Assert.Equal(ApplicationStatus.Submitted, row.Status);
             Assert.Equal("live-g1", row.Consent.Version);
             Assert.Equal(clock.UtcNow, row.Consent.AcceptedOnUtc);
@@ -193,10 +198,10 @@ public sealed class ApplicationD365LiveTests(ITestOutputHelper output)
         }
         finally
         {
-            // 即使遠端委派取消或回覆遺失，也要查本次候選並清理。所有候選共用合成身分與隨機標記。
+            // 遠端取消或回覆遺失也須清理。每筆只能使用本輪配對的合成身分、關聯與隨機登記號。
             try
             {
-                CleanupRound(manager, correlation, other, applicant, registration, alternative);
+                CleanupRound(manager, first, second, registration, alternative);
             }
             catch (Exception cleanupException)
             {
@@ -209,20 +214,22 @@ public sealed class ApplicationD365LiveTests(ITestOutputHelper output)
             ExceptionDispatchInfo.Throw(failure);
     }
 
-    /// <summary>只替換此合成候選的正式 ID、關聯與鍵欄位，避免第二個鍵掩蓋欲測的第一個鍵。</summary>
-    private static TenantApplication CopyForKeyTest(TenantApplication row, Guid correlation, string registration) =>
-        new(Guid.NewGuid(), Product, correlation, row.CaseNumber, row.OrganizationName, row.OrganizationAddress,
+    /// <summary>替換合成候選主鍵、申請人與鍵欄位，使每筆候選只命中欲驗證的一個備用鍵。</summary>
+    private static TenantApplication CopyForKeyTest(TenantApplication row,
+        (Guid Correlation, string Applicant) attempt, string registration) =>
+        new(Guid.NewGuid(), Product, attempt.Correlation, row.CaseNumber, row.OrganizationName, row.OrganizationAddress,
             row.EstimatedMemberCount, null, registration, row.ContactName, row.ContactPhone, row.ContactEmail,
-            row.ApplicantLineUserId, row.Status, row.VerificationChecklist, row.Consent,
+            attempt.Applicant, row.Status, row.VerificationChecklist, row.Consent,
             OpenGuard.ForOpenApplication(null, registration), reviewVersion: 1);
 
     /// <summary>以獨立期限借用清理租約，清理失敗後先淘汰該連線再歸還資源。</summary>
-    private static void CleanupRound(IDataverseConnectionManager manager, Guid correlation, Guid other,
-        string applicant, string registration, string alternative)
+    private static void CleanupRound(IDataverseConnectionManager manager,
+        (Guid Correlation, string Applicant) first, (Guid Correlation, string Applicant) second,
+        string registration, string alternative)
     {
         using var cleanup = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         using var lease = manager.Acquire(cleanup.Token);
-        try { CleanupCandidates(lease.Service, correlation, other, applicant, registration, alternative, cleanup.Token); }
+        try { CleanupCandidates(lease.Service, first, second, registration, alternative, cleanup.Token); }
         catch
         {
             lease.MarkFaulted();
@@ -232,21 +239,22 @@ public sealed class ApplicationD365LiveTests(ITestOutputHelper output)
 
     /// <summary>
     /// 精確查詢兩個合成關聯，即使同一關聯已重複也可逐筆清理。整批候選在刪除前先核對 ID、產品、
-    /// 合成申請人、立案字號與資料列版本，任一異常停止。版本條件防止刪除讀回後已變更的列。
+    /// 合成申請人與關聯的配對、立案字號及資料列版本，任一異常停止。版本條件保護讀回後已變更的列。
     /// 刪除故障保留原例外，交上層淘汰狀態未明的連線。
     /// </summary>
-    internal static void CleanupCandidates(IOrganizationService sdk, Guid correlation, Guid other,
-        string applicant, string registration, string alternative, CancellationToken ct)
+    internal static void CleanupCandidates(IOrganizationService sdk,
+        (Guid Correlation, string Applicant) first, (Guid Correlation, string Applicant) second,
+        string registration, string alternative, CancellationToken ct)
     {
-        string first = correlation.ToString("D");
-        string second = other.ToString("D");
+        string firstCorrelation = first.Correlation.ToString("D");
+        string secondCorrelation = second.Correlation.ToString("D");
         var query = new QueryExpression(EntityName)
         {
             TopCount = 4,
             ColumnSet = new ColumnSet("new_product", "new_correlationid", "new_applicantlineid", "new_registrationno", "versionnumber"),
         };
         query.Criteria.AddCondition("new_product", ConditionOperator.Equal, Product);
-        query.Criteria.AddCondition("new_correlationid", ConditionOperator.In, first, second);
+        query.Criteria.AddCondition("new_correlationid", ConditionOperator.In, firstCorrelation, secondCorrelation);
         ct.ThrowIfCancellationRequested();
         EntityCollection rows = sdk.RetrieveMultiple(query);
         if (rows.MoreRecords || rows.Entities.Count > 3 || rows.Entities.Select(row => row.Id).Distinct().Count() != rows.Entities.Count)
@@ -256,8 +264,11 @@ public sealed class ApplicationD365LiveTests(ITestOutputHelper output)
         {
             string? rowCorrelation = row.GetAttributeValue<string>("new_correlationid");
             string? rowRegistration = row.GetAttributeValue<string>("new_registrationno");
+            string? rowApplicant = row.GetAttributeValue<string>("new_applicantlineid");
+            bool matchesAttempt = (rowCorrelation == firstCorrelation && rowApplicant == first.Applicant) ||
+                                  (rowCorrelation == secondCorrelation && rowApplicant == second.Applicant);
             if (row.Id == Guid.Empty || row.LogicalName != EntityName || row.GetAttributeValue<string>("new_product") != Product ||
-                rowCorrelation != first && rowCorrelation != second || row.GetAttributeValue<string>("new_applicantlineid") != applicant ||
+                !matchesAttempt ||
                 rowRegistration != registration && rowRegistration != alternative ||
                 row.RowVersion is not { Length: >= 1 and <= 20 } version || version[0] == '0' ||
                 !ulong.TryParse(version, NumberStyles.None, CultureInfo.InvariantCulture, out _))

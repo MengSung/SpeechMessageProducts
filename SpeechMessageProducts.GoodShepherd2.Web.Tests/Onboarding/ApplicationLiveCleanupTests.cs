@@ -1,8 +1,8 @@
 /*
  * 檔案整體說明
  * 目的與定位：在離線測試中驗證 G1-1 實機驗收的組織及已發佈中繼資料前置條件、精確清理範圍與重複鍵故障復原。
- * 主要流程：以兩筆合成送件實際競爭替代鍵，驗證完整實機流程能排空操作、版本條件刪除及讀回歸零。另以 SDK 替身回傳重複關聯資料列，核對清理範圍、正式 ID 與版本。
- * 故障注入：錯誤組織不查中繼資料；缺同意時間、索引未 Active 或未啟用資料列版本條件時拒絕通過。混入另一申請人或缺資料列版本時，確認第一筆也尚未刪除。首筆刪除逾時或版本競爭均保留原例外，停止使用該 SDK。
+ * 主要流程：以兩個合成申請人同時送件競爭替代鍵，驗證完整實機流程能排空操作、版本條件刪除及讀回歸零。另以 SDK 替身回傳重複關聯資料列，核對清理範圍、正式 ID 與版本。
+ * 故障注入：錯誤組織不查中繼資料；缺同意時間、索引未 Active 或未啟用資料列版本條件時拒絕通過。混入陌生申請人、交叉配對或缺資料列版本時，確認第一筆也尚未刪除。首筆刪除逾時或版本競爭均保留原例外，停止使用該 SDK。
  * 使用邊界與維護：所有列均為單案合成值。並行案例有單案期限，供兩筆送件與併行閘門使用，等待兩筆結束才清理。測試核對每筆租約均歸還，沒有遠端連線或跨案例資料。
  * 實機驗收由獨立的 LiveGS2 測試提供。
  */
@@ -24,12 +24,13 @@ public sealed class ApplicationLiveCleanupTests
 {
     private const string EntityName = "new_tenantapplication";
     private const string Applicant = "U0123456789abcdef0123456789abcdef";
+    private const string SecondApplicant = "Uabcdef0123456789abcdef0123456789";
     private const string Registration = "GS2T-synthetic";
     private const string Alternative = "GS2X-synthetic";
     private static readonly Guid TestOrganizationId = new("ec4d281b-bbe7-f111-8cce-00155d007916");
 
     /// <summary>
-    /// 執行實機案例的完整送件與清理流程。兩次預查均取得空快照後才繼續，強制競爭替代鍵。
+    /// 執行實機案例的完整送件與清理流程，確認兩次競爭寫入分屬不同申請人。兩次預查均取得空快照後才繼續。
     /// 模擬提交後回覆遺失時保留原逾時，兩種路徑均須使用版本條件清理且歸還全部租約。
     /// </summary>
     [Theory]
@@ -42,6 +43,7 @@ public sealed class ApplicationLiveCleanupTests
         var gate = new object();
         var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
         var timeout = new TimeoutException("Synthetic lost create response.");
+        var competingApplicants = new List<string>();
         Entity? stored = null;
         int guardReads = 0, attempts = 0, deletes = 0, acquired = 0, released = 0, faulted = 0;
         sdk.Setup(service => service.RetrieveMultiple(It.IsAny<QueryExpression>())).Returns((QueryExpression query) =>
@@ -67,6 +69,8 @@ public sealed class ApplicationLiveCleanupTests
             lock (gate)
             {
                 attempts++;
+                if (attempts <= 2)
+                    competingApplicants.Add(row.GetAttributeValue<string>("new_applicantlineid"));
                 if (stored is not null)
                 {
                     Assert.True(row["new_correlationid"].Equals(stored["new_correlationid"]) ||
@@ -111,6 +115,7 @@ public sealed class ApplicationLiveCleanupTests
         if (loseCreateResponse) Assert.Same(timeout, failure);
         else Assert.Null(failure);
         Assert.Equal(loseCreateResponse ? 2 : 4, attempts);
+        Assert.Equal(2, competingApplicants.Distinct(StringComparer.Ordinal).Count());
         Assert.Equal(loseCreateResponse ? 1 : 0, faulted);
         Assert.Equal(1, deletes);
         Assert.Null(stored);
@@ -204,7 +209,7 @@ public sealed class ApplicationLiveCleanupTests
         Guid other = Guid.NewGuid();
         Entity first = Candidate(correlation, Applicant, Registration);
         Entity duplicate = Candidate(correlation, Applicant, Alternative);
-        Entity third = Candidate(other, Applicant, Registration);
+        Entity third = Candidate(other, SecondApplicant, Registration);
         var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
         var sequence = new MockSequence();
         sdk.InSequence(sequence).Setup(service => service.RetrieveMultiple(It.Is<QueryExpression>(
@@ -218,7 +223,7 @@ public sealed class ApplicationLiveCleanupTests
         sdk.InSequence(sequence).Setup(service => service.RetrieveMultiple(It.Is<QueryExpression>(
             q => MatchesScope(q, correlation, other)))).Returns(new EntityCollection());
 
-        ApplicationD365LiveTests.CleanupCandidates(sdk.Object, correlation, other, Applicant, Registration,
+        ApplicationD365LiveTests.CleanupCandidates(sdk.Object, (correlation, Applicant), (other, SecondApplicant), Registration,
             Alternative, CancellationToken.None);
 
         sdk.Verify(service => service.RetrieveMultiple(It.IsAny<QueryExpression>()), Times.Exactly(2));
@@ -226,19 +231,21 @@ public sealed class ApplicationLiveCleanupTests
         sdk.Verify(service => service.Delete(EntityName, It.IsAny<Guid>()), Times.Never);
     }
 
-    /// <summary>注入另一申請人，即使其關聯合乎查詢條件，仍在任何刪除前拒絕整批。</summary>
-    [Fact]
-    public void Cleanup_ForeignApplicant_RefusesAllDeletes()
+    /// <summary>注入陌生申請人或另一筆合成申請人的身分。即使關聯在查詢範圍內，也須在刪除前拒絕整批。</summary>
+    [Theory]
+    [InlineData("Uffffffffffffffffffffffffffffffff")]
+    [InlineData(Applicant)]
+    public void Cleanup_MismatchedApplicant_RefusesAllDeletes(string unexpectedApplicant)
     {
         Guid correlation = Guid.NewGuid();
         Guid other = Guid.NewGuid();
         var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
         sdk.Setup(service => service.RetrieveMultiple(It.Is<QueryExpression>(q => MatchesScope(q, correlation, other))))
             .Returns(new EntityCollection([Candidate(correlation, Applicant, Registration),
-                Candidate(other, "Uffffffffffffffffffffffffffffffff", Registration)]));
+                Candidate(other, unexpectedApplicant, Registration)]));
 
-        Assert.Throws<InvalidDataException>(() => ApplicationD365LiveTests.CleanupCandidates(sdk.Object, correlation, other,
-            Applicant, Registration, Alternative, CancellationToken.None));
+        Assert.Throws<InvalidDataException>(() => ApplicationD365LiveTests.CleanupCandidates(sdk.Object,
+            (correlation, Applicant), (other, SecondApplicant), Registration, Alternative, CancellationToken.None));
 
         sdk.Verify(service => service.Delete(It.IsAny<string>(), It.IsAny<Guid>()), Times.Never);
         sdk.Verify(service => service.Execute(It.IsAny<DeleteRequest>()), Times.Never);
@@ -251,14 +258,14 @@ public sealed class ApplicationLiveCleanupTests
         Guid correlation = Guid.NewGuid();
         Guid other = Guid.NewGuid();
         Entity first = Candidate(correlation, Applicant, Registration);
-        Entity second = Candidate(other, Applicant, Registration);
+        Entity second = Candidate(other, SecondApplicant, Registration);
         second.RowVersion = null;
         var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
         sdk.Setup(service => service.RetrieveMultiple(It.Is<QueryExpression>(q => MatchesScope(q, correlation, other))))
             .Returns(new EntityCollection([first, second]));
 
         Assert.Throws<InvalidDataException>(() => ApplicationD365LiveTests.CleanupCandidates(
-            sdk.Object, correlation, other, Applicant, Registration, Alternative, CancellationToken.None));
+            sdk.Object, (correlation, Applicant), (other, SecondApplicant), Registration, Alternative, CancellationToken.None));
         sdk.Verify(service => service.Execute(It.IsAny<DeleteRequest>()), Times.Never);
         sdk.Verify(service => service.Delete(It.IsAny<string>(), It.IsAny<Guid>()), Times.Never);
     }
@@ -272,7 +279,7 @@ public sealed class ApplicationLiveCleanupTests
         Guid correlation = Guid.NewGuid();
         Guid other = Guid.NewGuid();
         Entity first = Candidate(correlation, Applicant, Registration);
-        Entity second = Candidate(other, Applicant, Registration);
+        Entity second = Candidate(other, SecondApplicant, Registration);
         Exception failure = timeout ? new TimeoutException("Synthetic delete timeout.") :
             new FaultException<OrganizationServiceFault>(
                 new OrganizationServiceFault { ErrorCode = unchecked((int)0x80060882) });
@@ -283,7 +290,7 @@ public sealed class ApplicationLiveCleanupTests
             .Throws(failure);
 
         Assert.Same(failure, Record.Exception(() => ApplicationD365LiveTests.CleanupCandidates(
-            sdk.Object, correlation, other, Applicant, Registration, Alternative, CancellationToken.None)));
+            sdk.Object, (correlation, Applicant), (other, SecondApplicant), Registration, Alternative, CancellationToken.None)));
         sdk.Verify(service => service.RetrieveMultiple(It.IsAny<QueryExpression>()), Times.Once);
         sdk.Verify(service => service.Execute(It.Is<DeleteRequest>(request => request.Target.Id == second.Id)), Times.Never);
     }
