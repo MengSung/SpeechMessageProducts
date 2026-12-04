@@ -2,7 +2,7 @@
  * 檔案整體說明
  * 目的與定位：F9 真 Program 組合根的啟用邊界，保護完整 F3 才替換 Inactive handler 並登錄唯一審核服務與 Actor resolver。
  * 主要功能與流程：用合成 Deployment builder 建立正式 WebApplication，不 Start、不讀秘密、不解析 manager；以真正服務描述子及 provider capability 核對已配置／未配置分支，另以未解析的F3描述子隔離驗證HostOptions拒絕並行停止。
- * 故障注入與斷言：完整設定但漏接 F9 入口須失敗，缺 F3 或平台依賴時不能誤啟用；每個分支只有一個 IWebhookEnvelopeHandler。平台齊備時驗證事件 scope 確實可解析同一平台處理器。
+ * 故障注入與斷言：缺 F3 或平台依賴時不能誤啟用；每個分支只有一個 IWebhookEnvelopeHandler。以合成配發服務驗證正式線 A 處理器同一事件 scope 重用、不同 scope 各自解析。拔除配發服務時驗證處理器及平台範圍政策均不存在。
  * 使用邊界與維護：主機及組態由單案 finally 非同步釋放，診斷雙關、不連 SDK／HTTP／SQL。描述子通過不是部署或實機審核結果，後續生命週期及 Live3P 各自驗證。
  */
 using LineMessagingProcessor.AspNetCore.Webhooks.Queue;
@@ -14,6 +14,7 @@ using Microsoft.Extensions.Options;
 using Moq;
 using SpeechMessage.Hosting.Observability;
 using SpeechMessage.Approvals;
+using SpeechMessageProducts.GoodShepherd.Core.Onboarding;
 using SpeechMessageProducts.GoodShepherd2.Web.Approvals;
 using SpeechMessageProducts.GoodShepherd2.Web.Composition;
 using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
@@ -43,13 +44,16 @@ public sealed class ApprovalHostingRegistrationTests
         finally { ((IDisposable)builder.Configuration).Dispose(); }
     }
 
-    /// <summary>完整 F3 才發布審核服務；lane dispatcher 永遠是 queue 唯一 handler，並完整保留原 F9 fallback。</summary>
+    /// <summary>完整 F3 才發布審核服務。平台組合另測已有處理器、缺配發與完整產品依賴，並保護唯一隊列入口。</summary>
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task Program_F9Registration_RequiresCompleteF3(bool configured, bool platformDependencies)
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, true)]
+    public async Task Program_F9Registration_RequiresCompleteF3(bool configured, bool platformDependencies, bool useProductProcessor)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         { EnvironmentName = Environments.Development, ApplicationName = typeof(ApprovalHostingRegistrationTests).Assembly.FullName });
@@ -69,14 +73,22 @@ public sealed class ApprovalHostingRegistrationTests
             builder.Configuration["LineChannels:TokenKey"] = Convert.ToBase64String(new byte[64]);
             builder.Services.AddSingleton(new HostingMeters());
         }
-        if (platformDependencies)
+        if (platformDependencies || useProductProcessor)
         {
             builder.Configuration[VerificationHosting.PlatformAccountKey] = Guid.NewGuid().ToString("D");
             builder.Configuration["ThreeProducts:Line:T00:ChannelId"] = "1234";
             builder.Configuration["ThreeProducts:Line:T00:ChannelSecret"] = "synthetic-webhook-secret";
             builder.Configuration["ThreeProducts:Line:T00:ChannelAccessToken"] = "synthetic-channel-token";
-            builder.Services.AddSingleton(Mock.Of<IApprovalTypedEventProcessor>());
             builder.Services.AddSingleton<IPlatformApplicationPush, InactiveTestPush>();
+            if (useProductProcessor)
+            {
+                builder.Configuration[VerificationHosting.SigningKey] = Convert.ToBase64String(
+                    System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+                if (platformDependencies)
+                    builder.Services.AddSingleton(Mock.Of<ITenantProvisioning>(MockBehavior.Strict));
+            }
+            else
+                builder.Services.AddSingleton(Mock.Of<IApprovalTypedEventProcessor>());
         }
         WebApplication? app = null;
         try
@@ -101,7 +113,19 @@ public sealed class ApprovalHostingRegistrationTests
             Assert.Equal(configured ? typeof(ApprovalPostbackHandler) : typeof(InactiveEnvelopeHandler), fallback.WrappedHandlerType);
             Assert.Same(fallback, scope.ServiceProvider.GetRequiredService<ILaneWebhookEnvelopeFallbackHandler>());
             if (platformRegistered)
+            {
                 Assert.IsType<PlatformApprovalPostback>(scope.ServiceProvider.GetRequiredService<IPlatformApprovalPostback>());
+                if (useProductProcessor)
+                {
+                    var processor = Assert.IsType<ReviewPostbackHandler>(
+                        scope.ServiceProvider.GetRequiredService<IApprovalTypedEventProcessor>());
+                    Assert.Same(processor, scope.ServiceProvider.GetRequiredService<IApprovalTypedEventProcessor>());
+                    using var otherScope = app.Services.CreateScope();
+                    Assert.NotSame(processor, otherScope.ServiceProvider.GetRequiredService<IApprovalTypedEventProcessor>());
+                }
+            }
+            else if (useProductProcessor)
+                Assert.False(probe.IsService(typeof(IApprovalTypedEventProcessor)));
         }
         finally
         {
