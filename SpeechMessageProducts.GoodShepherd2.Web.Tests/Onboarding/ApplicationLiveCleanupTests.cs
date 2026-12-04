@@ -1,8 +1,8 @@
 /*
  * 檔案整體說明
  * 目的與定位：在離線測試中驗證 G1-1 實機驗收的組織及已發佈中繼資料前置條件、精確清理範圍與重複鍵故障復原。
- * 主要流程：SDK 替身回傳同關聯的不同資料列，核對查詢範圍、逐筆 ID 刪除及最後歸零。
- * 故障注入：錯誤組織不查中繼資料；缺同意時間或索引未 Active 時拒絕通過。混入另一申請人時，確認第一筆也尚未刪除。首筆刪除逾時則保留原例外，停止使用該 SDK。
+ * 主要流程：SDK 替身回傳同關聯的不同資料列，核對查詢範圍、逐筆正式 ID 及版本條件刪除，最後確認歸零。
+ * 故障注入：錯誤組織不查中繼資料；缺同意時間或索引未 Active 時拒絕通過。混入另一申請人或缺資料列版本時，確認第一筆也尚未刪除。首筆刪除逾時或版本競爭均保留原例外，停止使用該 SDK。
  * 使用邊界與維護：所有列均為單案合成值，SDK 只由測試借用，沒有遠端連線、背景工作、
  * 資料層快取或長期資源。實機驗收由獨立的 LiveGS2 測試提供。
  */
@@ -115,7 +115,11 @@ public sealed class ApplicationLiveCleanupTests
         sdk.InSequence(sequence).Setup(service => service.RetrieveMultiple(It.Is<QueryExpression>(
             q => MatchesScope(q, correlation, other)))).Returns(new EntityCollection([first, duplicate, third]));
         foreach (Entity row in new[] { first, duplicate, third })
-            sdk.InSequence(sequence).Setup(service => service.Delete(EntityName, row.Id));
+            sdk.InSequence(sequence).Setup(service => service.Execute(It.Is<DeleteRequest>(request =>
+                request.Target.Id == row.Id && request.Target.LogicalName == EntityName &&
+                request.Target.RowVersion == row.RowVersion &&
+                request.ConcurrencyBehavior == ConcurrencyBehavior.IfRowVersionMatches)))
+                .Returns(new DeleteResponse());
         sdk.InSequence(sequence).Setup(service => service.RetrieveMultiple(It.Is<QueryExpression>(
             q => MatchesScope(q, correlation, other)))).Returns(new EntityCollection());
 
@@ -123,7 +127,8 @@ public sealed class ApplicationLiveCleanupTests
             Alternative, CancellationToken.None);
 
         sdk.Verify(service => service.RetrieveMultiple(It.IsAny<QueryExpression>()), Times.Exactly(2));
-        sdk.Verify(service => service.Delete(EntityName, It.IsAny<Guid>()), Times.Exactly(3));
+        sdk.Verify(service => service.Execute(It.IsAny<DeleteRequest>()), Times.Exactly(3));
+        sdk.Verify(service => service.Delete(EntityName, It.IsAny<Guid>()), Times.Never);
     }
 
     /// <summary>注入另一申請人，即使其關聯合乎查詢條件，仍在任何刪除前拒絕整批。</summary>
@@ -141,26 +146,51 @@ public sealed class ApplicationLiveCleanupTests
             Applicant, Registration, Alternative, CancellationToken.None));
 
         sdk.Verify(service => service.Delete(It.IsAny<string>(), It.IsAny<Guid>()), Times.Never);
+        sdk.Verify(service => service.Execute(It.IsAny<DeleteRequest>()), Times.Never);
     }
 
-    /// <summary>首筆刪除逾時之後，原例外交呼叫端淘汰租約，後續不再使用狀態未明的 SDK。</summary>
+    /// <summary>第二筆沒有資料列版本，連第一筆也不得先刪。</summary>
     [Fact]
-    public void Cleanup_DeleteTimeout_DoesNotReuseSdk()
+    public void Cleanup_MissingRowVersion_RefusesAllDeletes()
     {
         Guid correlation = Guid.NewGuid();
         Guid other = Guid.NewGuid();
         Entity first = Candidate(correlation, Applicant, Registration);
         Entity second = Candidate(other, Applicant, Registration);
-        var failure = new TimeoutException("Synthetic delete timeout.");
+        second.RowVersion = null;
         var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
         sdk.Setup(service => service.RetrieveMultiple(It.Is<QueryExpression>(q => MatchesScope(q, correlation, other))))
             .Returns(new EntityCollection([first, second]));
-        sdk.Setup(service => service.Delete(EntityName, first.Id)).Throws(failure);
 
-        Assert.Same(failure, Assert.Throws<TimeoutException>(() => ApplicationD365LiveTests.CleanupCandidates(
+        Assert.Throws<InvalidDataException>(() => ApplicationD365LiveTests.CleanupCandidates(
+            sdk.Object, correlation, other, Applicant, Registration, Alternative, CancellationToken.None));
+        sdk.Verify(service => service.Execute(It.IsAny<DeleteRequest>()), Times.Never);
+        sdk.Verify(service => service.Delete(It.IsAny<string>(), It.IsAny<Guid>()), Times.Never);
+    }
+
+    /// <summary>首筆刪除逾時或遭資料列版本競爭拒絕時，保留原例外且不使用 SDK 進行剩餘刪除。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Cleanup_DeleteFault_DoesNotReuseSdk(bool timeout)
+    {
+        Guid correlation = Guid.NewGuid();
+        Guid other = Guid.NewGuid();
+        Entity first = Candidate(correlation, Applicant, Registration);
+        Entity second = Candidate(other, Applicant, Registration);
+        Exception failure = timeout ? new TimeoutException("Synthetic delete timeout.") :
+            new System.ServiceModel.FaultException<OrganizationServiceFault>(
+                new OrganizationServiceFault { ErrorCode = unchecked((int)0x80060882) });
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(service => service.RetrieveMultiple(It.Is<QueryExpression>(q => MatchesScope(q, correlation, other))))
+            .Returns(new EntityCollection([first, second]));
+        sdk.Setup(service => service.Execute(It.Is<DeleteRequest>(request => request.Target.Id == first.Id)))
+            .Throws(failure);
+
+        Assert.Same(failure, Record.Exception(() => ApplicationD365LiveTests.CleanupCandidates(
             sdk.Object, correlation, other, Applicant, Registration, Alternative, CancellationToken.None)));
         sdk.Verify(service => service.RetrieveMultiple(It.IsAny<QueryExpression>()), Times.Once);
-        sdk.Verify(service => service.Delete(EntityName, second.Id), Times.Never);
+        sdk.Verify(service => service.Execute(It.Is<DeleteRequest>(request => request.Target.Id == second.Id)), Times.Never);
     }
 
     /// <summary>核對只查固定實體和產品、兩個預先簽發的關聯及所需欄位的有界查詢。</summary>
@@ -175,6 +205,7 @@ public sealed class ApplicationLiveCleanupTests
     private static Entity Candidate(Guid correlation, string applicant, string registration) =>
         new(EntityName, Guid.NewGuid())
         {
+            RowVersion = "42",
             ["new_product"] = "GoodShepherd2",
             ["new_correlationid"] = correlation.ToString("D"),
             ["new_applicantlineid"] = applicant,

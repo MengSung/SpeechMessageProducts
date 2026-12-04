@@ -3,13 +3,14 @@
  * 目的與定位：提供 G1-1 的 LiveGS2 申請驗收，使用真正 Core 送件服務與 D365 資料存取。
  * 主要流程：驗線 A 鎖憑據、固定測試組織名稱與 ID、已發布欄位與兩個 Active 鍵。
  * 以限定於單次測試的合成識別送件，讀回同意時間及初始核驗狀態，確認兩種唯一鍵衝突，
- * 再核對正式 ID 與合成識別後清理全部本次候選。
+ * 再核對正式 ID、合成識別與資料列版本，以版本條件清理全部本次候選。併發改動使清理停止並保留故障。
  * 使用邊界與維護：固定測試網址，僅從產品 User Secrets 借用連線身分，不輸出帳密或資料列內容。
  * 測試僅寫入業務測試列。中繼資料只讀，結構交線 C。鎖、設定、容器與 SDK 租約由單案依序處置。
  * 故障與驗證：缺欄或索引未 Active 時拒絕寫入；即使建立回覆遺失，仍按預先產生的關聯識別清理。
  * 真實失敗交共用診斷並關閉 LINE；清理使用獨立取消期限，測試輸出只列失敗階段及型別。
  */
 using System.Runtime.ExceptionServices;
+using System.Globalization;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -213,7 +214,8 @@ public sealed class ApplicationD365LiveTests(ITestOutputHelper output)
 
     /// <summary>
     /// 精確查詢兩個合成關聯，即使同一關聯已重複也可逐筆清理。整批候選在刪除前先核對 ID、產品、
-    /// 合成申請人及立案字號，任一異常停止。刪除故障保留原例外，交上層淘汰狀態未明的連線。
+    /// 合成申請人、立案字號與資料列版本，任一異常停止。版本條件防止刪除讀回後已變更的列。
+    /// 刪除故障保留原例外，交上層淘汰狀態未明的連線。
     /// </summary>
     internal static void CleanupCandidates(IOrganizationService sdk, Guid correlation, Guid other,
         string applicant, string registration, string alternative, CancellationToken ct)
@@ -223,7 +225,7 @@ public sealed class ApplicationD365LiveTests(ITestOutputHelper output)
         var query = new QueryExpression(EntityName)
         {
             TopCount = 4,
-            ColumnSet = new ColumnSet("new_product", "new_correlationid", "new_applicantlineid", "new_registrationno"),
+            ColumnSet = new ColumnSet("new_product", "new_correlationid", "new_applicantlineid", "new_registrationno", "versionnumber"),
         };
         query.Criteria.AddCondition("new_product", ConditionOperator.Equal, Product);
         query.Criteria.AddCondition("new_correlationid", ConditionOperator.In, first, second);
@@ -238,14 +240,20 @@ public sealed class ApplicationD365LiveTests(ITestOutputHelper output)
             string? rowRegistration = row.GetAttributeValue<string>("new_registrationno");
             if (row.Id == Guid.Empty || row.LogicalName != EntityName || row.GetAttributeValue<string>("new_product") != Product ||
                 rowCorrelation != first && rowCorrelation != second || row.GetAttributeValue<string>("new_applicantlineid") != applicant ||
-                rowRegistration != registration && rowRegistration != alternative)
+                rowRegistration != registration && rowRegistration != alternative ||
+                row.RowVersion is not { Length: >= 1 and <= 20 } version || version[0] == '0' ||
+                !ulong.TryParse(version, NumberStyles.None, CultureInfo.InvariantCulture, out _))
                 throw new InvalidDataException("G1-1 cleanup candidate does not match this run.");
         }
 
         foreach (Entity row in rows.Entities)
         {
             ct.ThrowIfCancellationRequested();
-            sdk.Delete(EntityName, row.Id);
+            sdk.Execute(new DeleteRequest
+            {
+                Target = new EntityReference(EntityName, row.Id) { RowVersion = row.RowVersion },
+                ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
+            });
         }
         ct.ThrowIfCancellationRequested();
         EntityCollection remaining = sdk.RetrieveMultiple(query);
