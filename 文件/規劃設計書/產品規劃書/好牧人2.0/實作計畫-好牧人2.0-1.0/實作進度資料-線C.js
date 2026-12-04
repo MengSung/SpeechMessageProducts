@@ -7,9 +7,9 @@
 window.GS2_PROGRESS = window.GS2_PROGRESS || {};
 window.GS2_PROGRESS.C = {
   lane: 'C',
-  lastUpdated: '2026-12-04T23:29:58+08:00',
+  lastUpdated: '2026-12-05T00:07:10+08:00',
   packages: {
-    'G1-0b': { status: '進行中', started: '2026-12-04 01:46 Asia/Taipei (UTC+08:00)', finished: '', commit: '', pending: '2026-12-04 20:06 Asia/Taipei (UTC+08:00) goodshepherd20 SDK verify=0 並已交接線 A、B。D365 寫入續停，含第二批。SQL 2905／25 早於 construction 套用，作業歸屬待查。construction／association 同步延至各產品開工前。外部安全審查待補。', report: 'wp-reports/GS2-G1-0b-D365地基.md' },
+    'G1-0b': { status: '進行中', started: '2026-12-04 01:46 Asia/Taipei (UTC+08:00)', finished: '', commit: 'da6d27d48ceb99e1ec154bb6fef2d90fb86224eb', pending: '2026-12-05 00:07 Asia/Taipei (UTC+08:00) goodshepherd20 結構、檢視與表單唯讀複驗 3/3，已交接 A、B。實機待補為 C-013 守門、拒重及清理。D365 停寫中，外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G1-0b-D365地基.md' },
     'G1-8': { status: '進行中', started: '2026-12-04 16:51 Asia/Taipei (UTC+08:00)', finished: '', commit: '', pending: '2026-12-04 21:15 Asia/Taipei (UTC+08:00) 1,000 列單交易與拒絕後零發布已離線驗證。D365 實際容量、LiveGS2 與手機待驗。', report: 'wp-reports/GS2-G1-8-會友匯入.md' },
     'G2-0': { status: '進行中', started: '補記 2026-12-04 20:06 Asia/Taipei (UTC+08:00)（原開始時間未記錄）', finished: '', commit: '', pending: '2026-12-04 20:40 Asia/Taipei (UTC+08:00) 完整 phase 10 入口與 15 個 LiveGS2 驗收案例已備妥。當次匯出、補值、套用及實機讀回待放行。', report: 'wp-reports/GS2-G2-0-D365結構批次.md' },
     'G2-2': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
@@ -29,6 +29,7 @@ window.GS2_PROGRESS.C = {
     M6: { result: '未開始', date: '', defects: '', report: '' }
   },
   log: [
+    '2026-12-05 00:07 Asia/Taipei (UTC+08:00)｜G1-0b 候選全方案離線通過 11,996 項，準備合併。D365 寫入與實機待補範圍續列追蹤。',
     '2026-12-04 23:29 Asia/Taipei (UTC+08:00)｜goodshepherd20 的 G1 結構、檢視表及主表單已發布唯讀複驗 3 項通過。逐表寫入拒絕及清理仍待解除停寫。',
     '2026-12-04 23:23 Asia/Taipei (UTC+08:00)｜C-005 已用實際驗收投影重驗唯一歸屬。list 由 G1 驗收其既有表身分與新增欄位，部署離線 3,576 項通過。',
     '2026-12-04 23:16 Asia/Taipei (UTC+08:00)｜核對線 B 82 項測試，已取得宮格、牧養與教會設定的 Host 缺教會拒絕證據。變更檔編碼零失敗，M2 腳本通過合成傳輸檢查。',
