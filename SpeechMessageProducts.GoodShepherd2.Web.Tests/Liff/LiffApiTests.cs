@@ -256,7 +256,6 @@ public sealed class LiffApiTests
                     EnvironmentName = Environments.Development, ContentRootPath = f.directory,
                     WebRootPath = Path.Combine(repository.FullName, "SpeechMessageProducts.GoodShepherd2.Web/wwwroot")
                 });
-                builder.WebHost.UseUrls("http://127.0.0.1:0");
                 builder.Configuration.Sources.Clear();
                 builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
                 {
@@ -270,6 +269,7 @@ public sealed class LiffApiTests
                     ["ThreeProducts:Line:SpeechMessageLogin:LiffId"] = "synthetic-speechmessage-liff",
                     ["GoodShepherd2:DevEnrollment:Enabled"] = enrollmentEnabled ? "true" : "false"
                 });
+                builder.WebHost.UseUrls("http://127.0.0.1:0");
                 var row = Row(f.TenantId, "synthetic-a", "合成甲租戶");
                 var second = Row(f.SecondTenantId, "synthetic-b", "合成乙租戶");
                 var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);

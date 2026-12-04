@@ -572,7 +572,6 @@ public sealed class DevEnrollmentTests
                     EnvironmentName = environment, ContentRootPath = f.DirectoryPath,
                     WebRootPath = Path.Combine(RepositoryRoot(), "SpeechMessageProducts.GoodShepherd2.Web/wwwroot")
                 });
-                builder.WebHost.UseUrls("http://127.0.0.1:0");
                 builder.Logging.ClearProviders();
                 builder.Configuration.Sources.Clear();
                 builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
@@ -582,6 +581,7 @@ public sealed class DevEnrollmentTests
                     ["GoodShepherd2:AllowedDevelopmentOrganizations:0"] = "goodshepherd20",
                     ["Liff:LoginChannelId"] = "2012805181", ["Liff:MessagingChannelKey"] = "2012804957", ["Liff:LiffId"] = "synthetic-liff"
                 });
+                builder.WebHost.UseUrls("http://127.0.0.1:0");
                 var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
                 manager.Setup(m => m.Acquire(It.IsAny<CancellationToken>())).Returns(() =>
                 {
