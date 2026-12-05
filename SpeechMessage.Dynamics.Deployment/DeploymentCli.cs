@@ -14,6 +14,7 @@
  * UI 方案名稱另與固定產品組織配對，錯配在連線及取鎖前拒絕，不能藉合法方案跨產品匯入。
  * inventory 僅盤點精確 goodshepherd20 複本的管理 metadata 與伺服器聚合筆數，供 F0 分類使用；
  * inspect-application-key 只在同一測試複本讀 C-032 的案件關聯並輸出計數。
+ * inspect-f8-roles 只在同一複本盤點 C-038 的 F8 角色代碼與狀態計數。
  * 這兩條結構／資料遷移路徑均不需Plugin DLL，且各自嚴格驗證輸入、寫鎖與一次性SDK租約。
  * 奉獻轉換的--backup只對核准測試組織唯讀查詢必要舊欄，並以ID-only格式建立遷移前復原檔。
  * export-legacy 以有界唯讀查詢匯出安全 metadata 並回報啟用筆數，不需要清單或 DLL；
@@ -290,6 +291,9 @@ internal static partial class DeploymentCli
 
         if (args[0] == Schema.ApplicationKeyReadiness.Command)
             return RunApplicationKeyInspection(args, target, connector, output, report, cancellationToken);
+
+        if (args[0] == F8RoleInventoryCommand)
+            return RunF8RoleInventory(args, target, connector, output, report, cancellationToken);
 
         if (args[0] == "inventory")
             return RunCloneInventory(args, target, connector, output, report, artifactRoot, cancellationToken);
@@ -949,6 +953,7 @@ internal static partial class DeploymentCli
         output.WriteLine("          quiesce --org <test-name> [--apply] (requires the F0 classification policy for apply)");
         output.WriteLine("          inventory --org goodshepherd20 (metadata and server aggregate counts only)");
         output.WriteLine("          inspect-application-key --org goodshepherd20 (read-only)");
+        output.WriteLine("          inspect-f8-roles --org goodshepherd20 (read-only)");
         output.WriteLine("          plan --org <name> --switch-to off|shadow|live");
         output.WriteLine("          switch --org <name> --plan <switch-plan.json> --plan-sha256 <sha256>");
         output.WriteLine("          verify --org <name> --plan <switch-plan.json> | rollback --org <name> --from <switch-log.json>");

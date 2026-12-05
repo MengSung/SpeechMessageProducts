@@ -7,11 +7,11 @@
 window.GS2_PROGRESS = window.GS2_PROGRESS || {};
 window.GS2_PROGRESS.C = {
   lane: 'C',
-  lastUpdated: '2026-12-05T09:51:49+08:00',
+  lastUpdated: '2026-12-05T09:59:39+08:00',
   packages: {
     'G1-0b': { status: '進行中', started: '2026-12-04 01:46 Asia/Taipei (UTC+08:00)', finished: '', commit: 'da6d27d48ceb99e1ec154bb6fef2d90fb86224eb', pending: '2026-12-05 09:22 Asia/Taipei (UTC+08:00) 已發布結構 verify=0，CR-A-004／005／006 已讀回、三鍵 Active，已交接線 A、B。C-013 套用與 SDK 資料矩陣 43／43 通過。F8 種子及首次發布前檢查異常待補。construction／association 延至各產品開工前。外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G1-0b-D365地基.md' },
     'G1-8': { status: '進行中', started: '2026-12-04 16:51 Asia/Taipei (UTC+08:00)', finished: '', commit: 'd54c82b465e7fdd17b6ba43e2e30de537accba41', pending: '2026-12-05 09:51 Asia/Taipei (UTC+08:00) goodshepherd20 LiveGS2 通過，範本 20 筆、同檔重送與零殘留已確認。F5 真實通知與手機待驗。', report: 'wp-reports/GS2-G1-8-會友匯入.md' },
-    'G2-0': { status: '進行中', started: '2026-12-04 18:39 Asia/Taipei (UTC+08:00)', finished: '', commit: 'e4f2967c642cebc502c7d82e9c70da2878599c64', pending: '2026-12-05 00:59 Asia/Taipei (UTC+08:00) 全方案離線 12,108 項通過。當次匯出、六欄先行、鍵盤點與必要補值、整批只新增及已發布讀回待實機。D365 停寫中，外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G2-0-D365結構批次.md' },
+    'G2-0': { status: '進行中', started: '2026-12-04 18:39 Asia/Taipei (UTC+08:00)', finished: '', commit: 'e4f2967c642cebc502c7d82e9c70da2878599c64', pending: '2026-12-05 09:59 Asia/Taipei (UTC+08:00) goodshepherd20 當次匯出與六先行欄只新增計畫 16 項已保全。發布守門複驗、套用及補鍵待續。', report: 'wp-reports/GS2-G2-0-D365結構批次.md' },
     'G2-2': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
     'G3-0': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
     'G4-0': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
@@ -29,6 +29,7 @@ window.GS2_PROGRESS.C = {
     M6: { result: '未開始', date: '', defects: '', report: '' }
   },
   log: [
+    '2026-12-05 09:59 Asia/Taipei (UTC+08:00)｜G2-0 六先行欄只新增計畫 16 項。C-038 已唯讀盤點 F8 零筆，依核定使用 gs2.groupleader，待 T01 測試教會就緒。',
     '2026-12-05 09:51 Asia/Taipei (UTC+08:00)｜goodshepherd20 的 G1-0b SDK 資料矩陣 43／43 通過，包含付款意圖守門及案件雙鍵拒重。G1-8 匯入 20 筆、同檔重送與清理 1／1 通過。',
     '2026-12-05 09:38 Asia/Taipei (UTC+08:00)｜C-013 已確認正式守門清單加入付款意圖，部署專案離線 3,576 項通過，goodshepherd20 唯讀計畫核對為新增組件、型別、16 步驟、8 映像。',
     '2026-12-05 09:22 Asia/Taipei (UTC+08:00)｜重啟後 SDK 與 C-032 盤點通過，第二批已發布結構只新增 1 實體、15 欄、3 鍵並交接。首次 apply 於發布前回 1，已另行讀回並保全前後證據。',
