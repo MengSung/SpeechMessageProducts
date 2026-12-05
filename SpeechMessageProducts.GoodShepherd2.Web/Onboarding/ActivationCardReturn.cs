@@ -61,18 +61,15 @@ internal sealed class ActivationCardReturn(string profile, string shop, int requ
             builder.Services.AddSpeechMessagePayments(builder.Configuration.GetSection("Payment"));
         builder.Services.AddSingleton(new ActivationCardReturn(profile, shop!, requests, concurrent, TimeSpan.FromMilliseconds(timeout)));
         AddTrialBinding(builder, settings["TrialReturnUrl"], profile);
-        if (builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IPaymentMerchantOrderQueryGateway)))
-            builder.Services.TryAddScoped(services => new ActivationOriginalOrderQuery(
-                services.GetRequiredService<IPaymentMerchantOrderQueryGateway>(), profile));
+        ActivationPaymentHosting.Add(builder, profile);
     }
 
     /// <summary>綁卡僅在已核定測試組織與測試站回跳明確設定時登錄。資料庫仍在每次操作重驗組織和教會。</summary>
     private static void AddTrialBinding(WebApplicationBuilder builder, string? returnUrl, string profile)
     {
         if (string.IsNullOrEmpty(returnUrl)) return;
-        const string testSite = "https://gs2-test.speechmessage.com.tw";
         var options = builder.Configuration.GetSection("GoodShepherd2:Onboarding:Activation");
-        if (!string.Equals(returnUrl, testSite + Route, StringComparison.Ordinal) ||
+        if (!string.Equals(returnUrl, ActivationPaymentHosting.ReturnEndpoint, StringComparison.Ordinal) ||
             !Guid.TryParseExact(builder.Configuration["Channels:OrganizationId"], "D", out var organizationId) ||
             organizationId != D365TenantApplicationAccountLookup.TestOrganizationId ||
             !bool.TryParse(options["RequireCardBinding"], out var required) || !required ||

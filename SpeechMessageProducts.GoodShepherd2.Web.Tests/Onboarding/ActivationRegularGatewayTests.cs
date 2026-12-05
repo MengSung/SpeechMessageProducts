@@ -5,6 +5,7 @@
  * 使用邊界與維護：合成設定僅供本案，不代表產品核定排程。替身沒有連線或背景 owner，操作完整等待。
  * 失敗與驗證：注入意圖或銀行主單不符、假成功和無效排程；只有相符受理可交付頁，任何結果均不得認定入帳。
  */
+using Microsoft.Extensions.Configuration;
 using Moq;
 using SpeechMessage.Payments.Abstractions;
 using SpeechMessage.Payments.Models;
@@ -88,6 +89,23 @@ public sealed class ActivationRegularGatewayTests
             Profile, ReturnUri, new ActivationRegularTerms(12, "M", 1));
         Assert.Equal(ActivationPaymentStatus.Unknown, (await subject.QueryAsync(original, CancellationToken.None)).Status);
         bank.VerifyNoOtherCalls();
+    }
+
+    /// <summary>缺全部排程可讀取已存在的原單。只填一部分或填入錯範圍，Host 啟動即拒絕。</summary>
+    [Fact]
+    public void Terms_RejectsPartialScheduleWithoutInventingDefaults()
+    {
+        using var config = (ConfigurationRoot)new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?>()).Build();
+        Assert.Null(ActivationPaymentHosting.ReadTerms(config.GetSection("Regular")));
+        config["Regular:Count"] = "12";
+        Assert.Throws<InvalidOperationException>(() => ActivationPaymentHosting.ReadTerms(config.GetSection("Regular")));
+        config["Regular:Frequency"] = "1";
+        config["Regular:Period"] = "W";
+        Assert.Equal(new ActivationRegularTerms(12, "W", 1),
+            ActivationPaymentHosting.ReadTerms(config.GetSection("Regular")));
+        config["Regular:Period"] = "invalid";
+        Assert.Throws<InvalidOperationException>(() => ActivationPaymentHosting.ReadTerms(config.GetSection("Regular")));
     }
 
     /// <summary>建立合成且含正式原單格式的已保留快照，無使用者資料。</summary>

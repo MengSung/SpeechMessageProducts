@@ -95,6 +95,9 @@ internal static class ActivationEndpoints
         };
         if (method == default) return Results.BadRequest();
         if (amount is not { } quotedAmount) return Results.StatusCode(StatusCodes.Status409Conflict);
+        if (method == ActivationPaymentMethod.DirectPayment &&
+            context.RequestServices.GetService<IActivationPaymentGateway>() is ActivationRegularGateway { CanCreate: false })
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
         var trial = method == ActivationPaymentMethod.TrialCardBinding
             ? context.RequestServices.GetService<ActivationTrialSubmission>()
             : null;
@@ -126,9 +129,9 @@ internal static class ActivationEndpoints
     {
         var rejection = await RejectIneligibleAsync(applicationId, context, configuration, verifier).ConfigureAwait(false);
         if (rejection is not null) return rejection;
-        if (context.RequestServices.GetService<ActivationService>() is not { } service ||
-            context.RequestServices.GetService<ActivationCallbackHandler>() is not { } activation)
+        if (context.RequestServices.GetService<ActivationService>() is not { } service)
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        var activation = context.RequestServices.GetService<ActivationCallbackHandler>();
         var lookup = context.RequestServices.GetRequiredService<D365TenantApplicationAccountLookup>();
         if (lookup.FindByApplication(applicationId, context.RequestAborted) is not { } tenantId)
             return Results.NotFound();
@@ -140,10 +143,11 @@ internal static class ActivationEndpoints
 
     /// <summary>付款已確認時以同一意圖接續開通，再交付有限狀態。池滿仍保留付款成功與已提交狀態。</summary>
     private static async Task<IResult> CompletePaymentAsync(ActivationPaymentResolution result,
-        ActivationCallbackHandler activation, CancellationToken ct)
+        ActivationCallbackHandler? activation, CancellationToken ct)
     {
         if (result.Confirmed is { } confirmed)
         {
+            if (activation is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
             var completed = await activation.ResumeConfirmedAsync(confirmed, ct).ConfigureAwait(false);
             if (completed.LifecycleStatus == TenantLifecycleStatus.PendingSlot)
                 return Results.Json(new { status = WaitingForSlot });

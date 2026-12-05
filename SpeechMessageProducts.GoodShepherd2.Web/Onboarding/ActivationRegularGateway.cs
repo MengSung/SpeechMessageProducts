@@ -27,17 +27,20 @@ internal sealed record ActivationRegularTerms(int Count, string Period, int Freq
 
 /// <summary>已保留的直接付款使用單一銀行建立操作，試用另有自己的分段提交。原查詢對兩種適用意圖均唯讀。</summary>
 internal sealed class ActivationRegularGateway(IPaymentGateway bank, ActivationOriginalOrderQuery originals,
-    string profile, Uri returnUri, ActivationRegularTerms terms) : IActivationPaymentGateway
+    string profile, Uri returnUri, ActivationRegularTerms? terms) : IActivationPaymentGateway
 {
     private static readonly ActivationPaymentEvidence Unknown = new(false, null, null, null, ActivationPaymentStatus.Unknown, false);
+
+    /// <summary>僅當 Host 固定的排程齊備時可保留新直接付款，缺排程仍支援既有原單查詢。</summary>
+    internal bool CanCreate => terms is { IsValid: true };
 
     /// <summary>用固定沙箱部署和已保留之直接付款原單建立 REGULAR。無完整受理或付款頁時保持結果未知。</summary>
     public async Task<ActivationPaymentEvidence> CreateAsync(ActivationIntent intent, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(intent);
         ct.ThrowIfCancellationRequested();
-        if (!terms.IsValid || string.IsNullOrWhiteSpace(profile) ||
-            returnUri.AbsoluteUri != "https://gs2-test.speechmessage.com.tw" + ActivationCardReturn.Route ||
+        if (terms is not { IsValid: true } || string.IsNullOrWhiteSpace(profile) ||
+            returnUri.AbsoluteUri != ActivationPaymentHosting.ReturnEndpoint ||
             intent.Id == Guid.Empty || intent.TenantId == Guid.Empty || string.IsNullOrWhiteSpace(intent.Version) ||
             intent.OrderNumber != intent.Id.ToString("N") || intent.Method != ActivationPaymentMethod.DirectPayment ||
             intent.TrialStage is not null || intent.Status != ActivationPaymentStatus.Unknown ||
