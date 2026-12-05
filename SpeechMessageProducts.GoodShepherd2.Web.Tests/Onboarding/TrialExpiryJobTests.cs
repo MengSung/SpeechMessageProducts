@@ -3,7 +3,7 @@
  * 目的與定位：驗證 G1-3 試用期到期交給 F4 的穩定鍵、隔離範圍及到期處理。
  * 主要流程：用單案的排程替身，捕捉同教會重送及不同教會的工作範圍、保存期限與內容。
  * 使用邊界與維護：時間與識別皆為合成值。沒有外部 SQL、付款連線或工作執行緒。
- * 失敗驗證：錯誤組織或內容禁止到期處理，正常到期僅記錄，不呼叫排程或其他寫入端。
+ * 失敗驗證：錯誤組織或內容禁止到期處理，正常到期僅記錄。若試用讀取與租約清理同時出錯，保留原錯誤或取消而且零排程。
  */
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Logging;
@@ -74,6 +74,37 @@ public sealed class TrialExpiryJobTests
             scheduler.VerifyNoOtherCalls();
             lease.Verify(value => value.Dispose(), Times.Once);
         }
+    }
+
+    /// <summary>注入 SDK 故障或呼叫端取消，同時讓租約標記與歸還出錯。原錯誤仍須向上傳遞，且未呼叫排程。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ScheduleForActivation_LeaseCleanupPreservesOriginalFailure(bool callerCancelled)
+    {
+        using var signal = new CancellationTokenSource();
+        Exception original = callerCancelled ? new OperationCanceledException(signal.Token) : new TimeoutException("Synthetic trial readback timeout.");
+        Guid church = Guid.NewGuid();
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(service => service.Retrieve("account", church, It.IsAny<ColumnSet>())).Returns(() =>
+        {
+            if (callerCancelled) signal.Cancel();
+            throw original;
+        });
+        var lease = new Mock<IClientLease>(MockBehavior.Strict);
+        lease.SetupGet(owner => owner.Service).Returns(sdk.Object);
+        lease.Setup(owner => owner.MarkFaulted()).Throws(new InvalidOperationException("Synthetic marking fault."));
+        lease.Setup(owner => owner.Dispose()).Throws(new InvalidOperationException("Synthetic release fault."));
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        manager.Setup(owner => owner.Acquire(signal.Token)).Returns(lease.Object);
+        var scheduler = new Mock<IJobScheduler>(MockBehavior.Strict);
+        var job = new TrialExpiryJob(Guid.NewGuid(), scheduler.Object, NullLogger<TrialExpiryJob>.Instance);
+
+        var failure = await Record.ExceptionAsync(() => job.ScheduleForActivationAsync(manager.Object, church, Guid.NewGuid(), signal.Token));
+        Assert.Same(original, failure);
+        lease.Verify(owner => owner.MarkFaulted(), callerCancelled ? Times.Never() : Times.Once());
+        lease.Verify(owner => owner.Dispose(), Times.Once);
+        scheduler.VerifyNoOtherCalls();
     }
 
     /// <summary>相同教會使用同一工作鍵，另一教會獨立，全部沿用權威的 UTC 到期時間。</summary>

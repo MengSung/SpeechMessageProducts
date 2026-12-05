@@ -5,13 +5,15 @@
  * 提交同一工作鍵，重送沿用原期限，由 F4 持久化並排除舊工作版本。到期由 F4 重驗組織與租戶。
  * 使用邊界與維護：作業內容為空，沒有金流、教會資料、憑證或使用者識別。G1 的處理器只發出
  * 固定到期紀錄。G4-2 後續處理須依權威生命週期狀態設計原子及可重送的轉換。
- * 資源與驗證：讀取操作獨佔短期 SDK 租約，失敗時歸還且淘汰異常租約。本類別沒有快取、計時器或 worker。F4 擁有原子寫入、取消及排空。
+ * 資源與驗證：讀取操作獨佔短期 SDK 租約，失敗時歸還且淘汰異常租約。次要清理故障交共用診斷，保留原失敗或取消。
+ * 本類別沒有快取、計時器或 worker。F4 擁有原子寫入、取消及排空。
  * 合成測試核對不同教會的工作鍵、錯名額與期限拒絕、重送沿用原期限以及到期診斷。
  */
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using SpeechMessage.Scheduling;
 using ToolUtilityNameSpace.Dataverse;
+using ToolUtilityNameSpace.Diagnostics;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 
@@ -35,33 +37,48 @@ internal sealed class TrialExpiryJob(Guid organizationId, IJobScheduler schedule
             throw new ArgumentException("A verified trial tenant and slot are required.");
 
         DateTimeOffset expiresAtUtc;
-        using (var lease = manager.Acquire(ct))
+        var lease = manager.Acquire(ct);
+        Exception? primary = null;
+        try
         {
-            try
-            {
-                var account = lease.Service.Retrieve("account", tenantId, new ColumnSet(
-                    "new_product", "statecode", "new_istenant", "new_istesttenant", "new_lifecyclestatus",
-                    "new_channelslot", "new_trialenddate"));
-                ct.ThrowIfCancellationRequested();
-                if (account is not { LogicalName: "account" } || account.Id != tenantId ||
-                    account.GetAttributeValue<string>("new_product") != GoodShepherd2Product.Name ||
-                    account.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0 ||
-                    account.GetAttributeValue<OptionSetValue>("new_istenant")?.Value != 100000001 ||
-                    account.GetAttributeValue<OptionSetValue>("new_istesttenant")?.Value != 100000001 ||
-                    account.GetAttributeValue<OptionSetValue>("new_lifecyclestatus")?.Value != 100000002 ||
-                    account.GetAttributeValue<EntityReference>("new_channelslot") is not { LogicalName: "new_channelslot" } slot ||
-                    slot.Id != slotId || slot.KeyAttributes.Count != 0 ||
-                    account.GetAttributeValue<DateTime?>("new_trialenddate") is not { } date ||
-                    date == default || date.Kind == DateTimeKind.Local)
-                    throw new InvalidOperationException("The saved trial deadline or its scope is invalid.");
+            var account = lease.Service.Retrieve("account", tenantId, new ColumnSet(
+                "new_product", "statecode", "new_istenant", "new_istesttenant", "new_lifecyclestatus",
+                "new_channelslot", "new_trialenddate"));
+            ct.ThrowIfCancellationRequested();
+            if (account is not { LogicalName: "account" } || account.Id != tenantId ||
+                account.GetAttributeValue<string>("new_product") != GoodShepherd2Product.Name ||
+                account.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0 ||
+                account.GetAttributeValue<OptionSetValue>("new_istenant")?.Value != 100000001 ||
+                account.GetAttributeValue<OptionSetValue>("new_istesttenant")?.Value != 100000001 ||
+                account.GetAttributeValue<OptionSetValue>("new_lifecyclestatus")?.Value != 100000002 ||
+                account.GetAttributeValue<EntityReference>("new_channelslot") is not { LogicalName: "new_channelslot" } slot ||
+                slot.Id != slotId || slot.KeyAttributes.Count != 0 ||
+                account.GetAttributeValue<DateTime?>("new_trialenddate") is not { } date ||
+                date == default || date.Kind == DateTimeKind.Local)
+                throw new InvalidOperationException("The saved trial deadline or its scope is invalid.");
 
-                // SDK 可能以 Unspecified 交付伺服器的 UTC 值。此處只標記其語意，不經主機時區換算。
-                expiresAtUtc = new DateTimeOffset(DateTime.SpecifyKind(date, DateTimeKind.Utc));
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException || !ct.IsCancellationRequested)
+            // SDK 可能以 Unspecified 交付伺服器的 UTC 值。此處只標記其語意，不經主機時區換算。
+            expiresAtUtc = new DateTimeOffset(DateTime.SpecifyKind(date, DateTimeKind.Utc));
+        }
+        catch (Exception exception)
+        {
+            primary = exception;
+            if (exception is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                lease.MarkFaulted();
-                throw;
+                try { lease.MarkFaulted(); }
+                catch (Exception cleanup)
+                {
+                    ExceptionReporting.Report(cleanup, "GoodShepherd2.TrialExpiry.FaultLease", CancellationToken.None);
+                }
+            }
+            throw;
+        }
+        finally
+        {
+            try { lease.Dispose(); }
+            catch (Exception cleanup) when (primary is not null)
+            {
+                ExceptionReporting.Report(cleanup, "GoodShepherd2.TrialExpiry.ReleaseLease", CancellationToken.None);
             }
         }
 
