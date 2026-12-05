@@ -7,14 +7,14 @@
 window.GS2_PROGRESS = window.GS2_PROGRESS || {};
 window.GS2_PROGRESS.A = {
   lane: 'A',
-  lastUpdated: '2026-12-05T22:05:01+08:00',
+  lastUpdated: '2026-12-05T22:24:48+08:00',
   packages: {
     '開工': { status: '完成（自動測試通過）', started: '補記 2026-12-04 23:15 Asia/Taipei (UTC+08:00)（原開工時間未記錄）', finished: '補記 2026-12-04 23:15 Asia/Taipei (UTC+08:00)（原完成時間未記錄）', commit: '25aa562383fec1905d50cb86094c66ecf8cc5874', pending: '', report: '' },
     'G1-0a': { status: '完成（測試環境實機）', started: '2026-12-03 19:09 Asia/Taipei (UTC+08:00)', finished: '2026-12-04 00:34 Asia/Taipei (UTC+08:00)', commit: 'd0b86159174ee8c5f0301321c2252902a9651fda', pending: '', report: 'wp-reports/GS2-G1-0a-回報.md' },
     'G1-1': { status: '進行中', started: '補記 2026-12-04 06:43 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: '6eaa4edb13383588e9e68341540e5db0e09038b4', pending: 'goodshepherd20 實機送件、同意時間、雙鍵拒重與零殘留皆通過。T00 與 A0 待 U1 及測試站部署。外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G1-1-音訊科技OA與開通申請.md' },
-    'G1-2': { status: '進行中', started: '', finished: '', commit: '92ed2d3c0ceb72022d2ee86e1dd814230b883160', pending: 'CR-A-004／006 已發布讀回。審核卡 F5 與簽章審核 F9 的兩個具名 LiveGS2 入口已補，實機待 CX-001 F12 正式接點、CX-006 T00、受控簽章事件與清理。外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G1-2-審核與核驗.md' },
-    'G1-3': { status: '進行中', started: '2026-12-05 09:36 Asia/Taipei (UTC+08:00)', finished: '', commit: '92ed2d3c0ceb72022d2ee86e1dd814230b883160', pending: 'CX-002 g102 階段讀回及精確回收已核對。雙教會名額 LiveGS2 入口已補，實機待兩份 F12 清冊、同輪並行回執與銀行幣別證明。CX-005 共用站回跳待全站限額，REGULAR 待排程，CX-003 待正式 F3 續配。外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G1-3-啟用與綁卡.md' },
-    'G1-5': { status: '進行中', started: '補記 2026-12-05 10:04 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: 'b55ed2bed150f188a9ad25969e102adbac672822', pending: '候選 b55ed2bed 的 Release 全方案串行 32 組 13,237 項通過，零失敗、零略過。首邀已核對正式 F3 Messaging Channel。產品候選待合併。CR-A-007／CR-B-003、C-047 的 F6／F8、管理中心、公開 QR、T00、持久發碼兌換與手機驗收待補。外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G1-5-管理員加入Channel.md' },
+    'G1-2': { status: '進行中', started: '', finished: '', commit: '92ed2d3c0ceb72022d2ee86e1dd814230b883160', pending: '具名讀回已整合。CX-015 依線 C 共用提案修訂，待權威 F12 保留、受控簽章、T00 與回收。 外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G1-2-審核與核驗.md' },
+    'G1-3': { status: '進行中', started: '2026-12-05 09:36 Asia/Taipei (UTC+08:00)', finished: '', commit: '92ed2d3c0ceb72022d2ee86e1dd814230b883160', pending: 'CX-010 診斷待共用審查。CX-011 本機雙程序 12 輪通過，測試站回跳仍關閉。CX-012 JesusTest 每月一次兩期僅驗離線，第二期待另授權。CX-004 銀行幣別、雙教會配發及 CX-016 正式續配待補。 外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G1-3-啟用與綁卡.md' },
+    'G1-5': { status: '進行中', started: '補記 2026-12-05 10:04 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: 'b55ed2bed150f188a9ad25969e102adbac672822', pending: '產品候選待合併。CX-009 等兩張 T01 核定 PNG；CX-017 只新增計畫已讀，待綁定鍵、邀請持久化、F6／F8、T00 與手機。 外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G1-5-管理員加入Channel.md' },
     'G2-5': { status: '未開始', started: '', finished: '', commit: '', pending: '依 C-033 採草稿、已上架、已結束三態。草稿由管理員上架，上架後可依期間或由管理員結束，不可倒退。報名資格由伺服器另依期間、名額與付款判定，既有報名狀態沿用。', report: '' },
     'G2-6': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
     'G3-4': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
@@ -24,6 +24,7 @@ window.GS2_PROGRESS.A = {
     'G5-2': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' }
   },
   log: [
+    '2026-12-05 22:24 Asia/Taipei (UTC+08:00)｜CX-009 至 CX-012 已核定。CX-011 本機雙程序 12 輪、真實 Kestrel 合成定向 45 項、Web Release 離線 1,143 項通過。CX-012 僅測試方案設定／離線驗證。CX-015／016 待 F12／F3 修訂，CX-017 已交共用候選向量。測試站回跳仍關閉。',
     '2026-12-05 22:05 Asia/Taipei (UTC+08:00)｜已核對 G1-2 審核卡及簽章決定、G1-3 雙教會名額共三個具名 LiveGS2 入口。整合候選 92ed2d3c0 的 Release 建置 0 錯誤、68 則警告，串行離線 32 組 13,198 項通過。實機證據待交接。外部雙模型審查因供應商額度不足未完成。',
     '2026-12-05 21:03 Asia/Taipei (UTC+08:00)｜候選 b55ed2bed 的 Release 全方案串行 32 組 13,237 項通過，零失敗、零略過。首邀已核對正式 F3 Messaging Channel。產品候選待合併。CR-A-007／CR-B-003、C-047 的 F6／F8、管理中心、公開 QR、T00、持久發碼兌換與手機驗收待補。外部雙模型審查因供應商額度不足未完成。',
     '2026-12-05 20:34 Asia/Taipei (UTC+08:00)｜線 A 候選 c9c89e021 的首次邀請 F5 回執定向 41／41、Web Release 離線 1,105／1,105。C-047 的 g201／T01 正式配發相符，有效管理員會友指派 0。候選尚未合併。待 CR-A-007／CR-B-003、F6 與 F8、管理中心、正式 QR、T00、持久發碼兌換與手機。外部雙模型審查因供應商額度不足未完成。 CX-005 及公開 QR 待決見工作包報告。',

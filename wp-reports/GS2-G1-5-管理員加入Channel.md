@@ -1,5 +1,16 @@
 # GS2 G1-5 管理員加入 Channel
 
+## 第二批 CX 核定與證據
+
+更新於 2026-12-05 22:19 Asia/Taipei (UTC+08:00)。
+
+| 原提問／決議 | 已核定 | 本地驗證 | 待審查或缺外部資料 | 實機已驗證 |
+|---|---|---|---|---|
+| GS2-A-G15-QR-PUBLICATION-002／CX-009 | 採部署者核定的 T01 公開 HTTPS 原圖和預覽 PNG。 | 檢查協作紀錄、線 A 證據及接線，未取得兩個核定的公開素材。現有邀請已驗正式 F3 Messaging 數字鍵與案件 Lookup。 | GS2-A-CX009-T01-PNG-001 等部署者提供原圖、預覽及官方加好友映射；取得後兩張各從匿名來源讀回解碼，並核對同一 T01。缺素材時另評估 F7 專用發布。CX-006 未就緒前無 T00 推播。 | 本輪公開 PNG 下載與解碼皆零。 |
+| GS2-C-CR-A007-CRB003-PLAN-001／CX-017 | 只在 goodshepherd20 採共同綁定鍵、原 Channel 與兌換事件的同交易方案。 | 沿用 G1-5 六項離線驗收及 A／B 既有接線回執。以 GS2-A-CX015-017-ACK-001 跟線 C、B 確認下一次交接。 | 已核對線 C GS2-C-CX017-PLAN-001 的 10 項只新增候選及 SHA-256 F1595499C20428B2F8E2487397B23BD45EDB9B66D70F1CA2A63657CC8FF1B6DF。A 提議共用合成編碼向量 GS2-A-CX017-VECTORS-001；兩個教會同一 LINE 主體各得不同 64 字元鍵。待 A／B 確認固定格式、線 C 部署與 Contact 鍵 Active、邀請欄位 SDK 讀回。 | 本輪無 Contact 或角色寫入，AdminBinding_D365Readback 與手機待補。 |
+
+盤點回執 G1-5/cx009-qr-inventory-20261205-221137，SHA-256 747C8C0914530274FA2FDDDAFAE0C5D50F8662E5A0E9DD8B9C21F55970973EC0。外部雙模型審查因供應商額度不足未完成。
+
 - 2026-12-05 20:59 Asia/Taipei (UTC+08:00)｜線 A 候選 b55ed2bed150f188a9ad25969e102adbac672822 的 Release 全方案串行守門。建置 68 則警告、0 錯誤，依 02 §4 離線篩選在核定 LocalDB 跑完 32 組，13,237 項通過、0 失敗、0 略過。包含上一版並行曾失敗的 Windows 匯出讀者鎖與 M1 手機交接合成測試。回執 g15-b55ed2bed-serial-20261205-204629，建置 SHA-256 3E846AE55C1A742378FBA1CA1B71C05551A13E008EAF8622F92410E671F5F448，測試 SHA-256 3136F8EA7077A4699F4158E742FFD3535647F38897C72BABD1F57D3A969638D3。正式邀請持久化、QR、T00、手機與 G1-5 正式合併仍待。外部雙模型審查因供應商額度不足未完成。
 
 - 2026-12-05 20:45 Asia/Taipei (UTC+08:00)｜G1-5 首次管理員邀請以 F3 正式數字 Messaging 鍵核對 QR。原版重現發布資料同時帶入異頻道數字鍵、權威 Channel 已停用、發碼間數字鍵改變，三案都未拒絕。修正後發碼前讀回組織、名額反向教會、正式 Channel Lookup、產品池、營運狀態與公開數字鍵；前兩案零發碼，發碼中鍵異動保留原作業且零推播。組織錯配與原有名額移轉／案件改綁案例均通過，租約全部歸還。Web 定向 56／56，Release 離線 1,109／1,109。只用合成 SDK 與推播替身，公開 QR 來源仍待 GS2-A-G15-QR-PUBLICATION-002。外部雙模型審查因供應商額度不足未完成。 回執 initial-invite-f3-messaging-20261205-204222。重現 SHA-256 0CE9AA25CB53EE1CABA984A33E2D1D0E8CF507D0D85347AF9CC0B3B2B735C1BF，修正定向 SHA-256 EA94B22167A224F2B8838AF990DE139FBF2CA2B1DE6ABEFAF0218096E8E2948B，Web SHA-256 B9F5EF1DD450FCBEDDE3D6A3A17EF6424C1290A835D46223125F46C4D70396B4。
