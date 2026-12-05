@@ -125,6 +125,67 @@ public sealed class LineMessagingClientLeaseTests
             handler, default));
     }
 
+    /// <summary>C-053 只能送兩筆帶 from 的 unlink，缺少正式回執或回應為其他成功狀態也不能進入清理。</summary>
+    [Theory]
+    [InlineData(HttpStatusCode.Accepted, "provider-123", true)]
+    [InlineData(HttpStatusCode.Accepted, null, false)]
+    [InlineData(HttpStatusCode.Accepted, "id,another-id", false)]
+    [InlineData(HttpStatusCode.OK, "provider-123", false)]
+    public async Task Unlink_OnlyUsesVerifiedFromIds(HttpStatusCode status, string? receipt, bool accepted)
+    {
+        using var handler = new ProbeHandler { Status = status, Receipt = receipt };
+        using var lease = LineMessagingClientLease.BorrowForHost(new LineChannelCredential("synthetic-A"), handler, default);
+        var sdk = Assert.IsType<LineMessagingClient>(lease.Client);
+        var first = "richmenu-" + new string('a', 32);
+        var second = "richmenu-" + new string('b', 32);
+        await Assert.ThrowsAsync<ArgumentException>(() => sdk.SubmitScopedRichMenuUnlinkAsync([first, first]));
+        await Assert.ThrowsAsync<ArgumentException>(() => sdk.SubmitScopedRichMenuUnlinkAsync(["richmenu-external"]));
+        Assert.Empty(handler.Uris);
+
+        if (accepted)
+            Assert.Equal(receipt, await sdk.SubmitScopedRichMenuUnlinkAsync([first, second]));
+        else
+            await Assert.ThrowsAsync<InvalidOperationException>(() => sdk.SubmitScopedRichMenuUnlinkAsync([first, second]));
+
+        Assert.Equal("https://api.line.me/v2/bot/richmenu/batch", Assert.Single(handler.Uris));
+        Assert.Equal("synthetic-A", Assert.Single(handler.Tokens));
+        using var body = System.Text.Json.JsonDocument.Parse(handler.RequestBody!);
+        Assert.Equal(new[] { first, second }, body.RootElement.GetProperty("operations").EnumerateArray().Select(item =>
+        {
+            Assert.Equal("unlink", item.GetProperty("type").GetString());
+            Assert.Equal(2, item.EnumerateObject().Count());
+            return item.GetProperty("from").GetString();
+        }));
+        Assert.Equal(0, handler.Active);
+        Assert.Equal(1, handler.LastContent!.Disposals);
+    }
+
+    /// <summary>查詢固定回執路徑，驗證三種正式狀態。缺少終止時間、未知狀態或重複欄位不能通過。</summary>
+    [Theory]
+    [InlineData("""{"phase":"ongoing","acceptedTime":"2023-06-08T10:15:30.121Z"}""", RichMenuUnlinkBatchPhase.Ongoing)]
+    [InlineData("""{"phase":"failed","acceptedTime":"2023-06-08T10:15:30Z","completedTime":"2023-06-08T10:15:31Z"}""",
+        RichMenuUnlinkBatchPhase.Failed)]
+    [InlineData("""{"phase":"succeeded","acceptedTime":"2023-06-08T10:15:30.121Z","completedTime":"2023-06-08T10:15:31.001Z"}""",
+        RichMenuUnlinkBatchPhase.Succeeded)]
+    [InlineData("""{"phase":"succeeded","acceptedTime":"2023-06-08T10:15:30Z"}""", null)]
+    [InlineData("""{"phase":"succeeded","phase":"failed","acceptedTime":"2023-06-08T10:15:30Z","completedTime":"2023-06-08T10:15:31Z"}""",
+        null)]
+    [InlineData("""{"phase":"mystery","acceptedTime":"2023-06-08T10:15:30Z"}""", null)]
+    public async Task Unlink_ProgressRequiresKnownPhaseAndClock(string body, RichMenuUnlinkBatchPhase? expected)
+    {
+        using var handler = new ProbeHandler { Body = body };
+        using var lease = LineMessagingClientLease.BorrowForHost(new LineChannelCredential("synthetic-A"), handler, default);
+        var sdk = Assert.IsType<LineMessagingClient>(lease.Client);
+        await Assert.ThrowsAsync<ArgumentException>(() => sdk.ReadScopedRichMenuUnlinkAsync("bad&id=x"));
+        if (expected is { } phase)
+            Assert.Equal(phase, await sdk.ReadScopedRichMenuUnlinkAsync("provider-123"));
+        else
+            await Assert.ThrowsAsync<InvalidOperationException>(() => sdk.ReadScopedRichMenuUnlinkAsync("provider-123"));
+        Assert.Equal("https://api.line.me/v2/bot/richmenu/progress/batch?requestId=provider-123", Assert.Single(handler.Uris));
+        Assert.Equal(1, handler.LastContent!.Disposals);
+        Assert.Equal(0, handler.Active);
+    }
+
     /// <summary>三十二輪並行 A/B 查詢先 await 再 Dispose，逐輪確認活躍資源歸零且 handler 恰關閉一次。</summary>
     /// <returns>六十四筆查詢及各輪 owner 皆已完成清理。</returns>
     [Fact]
@@ -356,6 +417,10 @@ public sealed class LineMessagingClientLeaseTests
         internal ConcurrentQueue<string?> Uris { get; } = new();
         /// <summary>固定合成內容，最多容量邊界加一 byte。</summary>
         internal string Body { get; init; } = "{}";
+        /// <summary>C-053 合成提供的受限回執，不記錄真實供應商資料。</summary>
+        internal string? Receipt { get; init; }
+        /// <summary>每案只保存單次合成解除請求的 JSON，以驗證 from 與固定操作。</summary>
+        internal string? RequestBody { get; private set; }
         /// <summary>遠端拒絕故障注入點。</summary>
         internal HttpStatusCode Status { get; init; } = HttpStatusCode.OK;
         /// <summary>只等待真正傳入的取消 token，不另建 timer 或背景工作。</summary>
@@ -393,6 +458,7 @@ public sealed class LineMessagingClientLeaseTests
                 Schemes.Enqueue(request.Headers.Authorization?.Scheme);
                 Uris.Enqueue(request.RequestUri?.AbsoluteUri);
                 OnRequest?.Invoke();
+                if (request.Content is not null) RequestBody = await request.Content.ReadAsStringAsync(cancellationToken);
                 if (WaitForCancellation)
                 {
                     try { await Task.Delay(Timeout.Infinite, cancellationToken); }
@@ -402,7 +468,9 @@ public sealed class LineMessagingClientLeaseTests
                 cancellationToken.ThrowIfCancellationRequested();
                 if (FailSend) throw new HttpRequestException("Synthetic transport failure.");
                 LastContent = new ProbeContent(Body);
-                return new HttpResponseMessage(Status) { Content = LastContent };
+                var response = new HttpResponseMessage(Status) { Content = LastContent };
+                if (Receipt is not null) response.Headers.TryAddWithoutValidation("x-line-request-id", Receipt);
+                return response;
             }
             finally { Interlocked.Decrement(ref active); }
         }

@@ -66,7 +66,7 @@ namespace Line.Messaging
     /// </code>
     /// </example>
     /// <seealso cref="ILineMessagingClient"/>
-    public class LineMessagingClient : ILineMessagingClient, IDisposable
+    public partial class LineMessagingClient : ILineMessagingClient, IDisposable
     {
         /// <summary>
         /// LINE JSON API 預設 URI。
