@@ -3,7 +3,7 @@
  * 目的與定位：將 G1-3 已確認付款的名額申請交給 F3 同步交易，並以既有替代鍵讀回同一申請。
  * 主要流程：驗證本產品的啟用中測試教會，以教會、配發操作及原付款事件查詢既有申請。不存在時只提交 F3 核定的三個欄位，由外掛決定結果、名額和 Channel。啟用後送宮格前可另用單次租約重查名額目前的教會及 Channel。
  * 信任與隔離：教會與付款事件由伺服器的已驗付款流程提供，本轉接器不接受瀏覽器參數作授權。讀回須吻合完整鍵，正式識別、參照或結果不完整時停止。
- * 資源與驗證：每次查詢至提交與讀回共用一個短期租約。重複鍵只讀回勝者，非預期故障嘗試淘汰並歸還，不在操作中重送 Create。次要清理故障交既有主機診斷，保留原始錯誤；單獨歸還失敗不交付結果。無背景工作或快取。合成 SDK 測試覆蓋重播、跨教會拒絕及清理故障，實機另驗證 F3 外掛配發與已發布替代鍵。
+ * 資源與驗證：每次查詢至提交與讀回共用一個短期租約。兩種已知 SDK 重複回覆只依完整替代鍵讀回勝者，非預期故障嘗試淘汰並歸還，不在操作中重送 Create。次要清理故障交既有主機診斷，保留原始錯誤；單獨歸還失敗不交付結果。無背景工作或快取。合成 SDK 測試覆蓋重播、跨教會拒絕及清理故障，實機另驗證 F3 外掛配發與已發布替代鍵。
  */
 using System.ServiceModel;
 using LineMessagingProcessor.Core.ChannelPool;
@@ -28,8 +28,9 @@ internal sealed class ActivationSlotRequest(IDataverseConnectionManager manager,
     private const int Allocated = 100000000;
     private const int Waiting = 100000001;
     private const int DuplicateKey = unchecked((int)0x80060892);
+    private const int DuplicateRecord = unchecked((int)0x80040237);
 
-    /// <summary>依權威付款事件申請名額。見到已提交的原單時只讀回，不重送申請。</summary>
+    /// <summary>依權威付款事件申請名額。發生唯一鍵競爭時以教會、操作及原付款事件讀回已提交的原單，查無勝者保留原始錯誤。</summary>
     internal ActivationSlotResult Request(Guid tenantId, Guid paymentEventId, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -64,7 +65,8 @@ internal sealed class ActivationSlotRequest(IDataverseConnectionManager manager,
                 if (service.Create(candidate) != candidate.Id)
                     throw new InvalidOperationException("Activation slot create returned a different identity.");
             }
-            catch (FaultException<OrganizationServiceFault> exception) when (exception.Detail?.ErrorCode == DuplicateKey)
+            catch (FaultException<OrganizationServiceFault> exception)
+                when (exception.Detail?.ErrorCode is DuplicateKey or DuplicateRecord)
             {
                 var winner = ReadResult(service, tenantId, correlation);
                 if (winner is null) throw;

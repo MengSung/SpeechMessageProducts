@@ -7,7 +7,7 @@
 window.GS2_PROGRESS = window.GS2_PROGRESS || {};
 window.GS2_PROGRESS.A = {
   lane: 'A',
-  lastUpdated: '2026-12-05T11:43:10+08:00',
+  lastUpdated: '2026-12-05T11:52:00+08:00',
   packages: {
     '開工': { status: '完成（自動測試通過）', started: '補記 2026-12-04 23:15 Asia/Taipei (UTC+08:00)（原開工時間未記錄）', finished: '補記 2026-12-04 23:15 Asia/Taipei (UTC+08:00)（原完成時間未記錄）', commit: '25aa562383fec1905d50cb86094c66ecf8cc5874', pending: '', report: '' },
     'G1-0a': { status: '完成（測試環境實機）', started: '2026-12-03 19:09 Asia/Taipei (UTC+08:00)', finished: '2026-12-04 00:34 Asia/Taipei (UTC+08:00)', commit: 'd0b86159174ee8c5f0301321c2252902a9651fda', pending: '', report: 'wp-reports/GS2-G1-0a-回報.md' },
@@ -24,6 +24,7 @@ window.GS2_PROGRESS.A = {
     'G5-2': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' }
   },
   log: [
+    '2026-12-05 11:52 Asia/Taipei (UTC+08:00)｜G1-3 修正 D365 9.1 名額申請重複回覆，以原鍵讀回勝者。兩教會合成並行各建一張申請、配發與宮格各自歸屬，租約歸零。Web Release 離線 700 項、名額 24 項及並行額外 8 次通過。兩教會實機配發待補。外部雙模型審查因供應商額度不足未完成。',
     '2026-12-05 11:43 Asia/Taipei (UTC+08:00)｜C-043 獨立候選 dd83473e2 全方案 32 組，12,677 項通過、1 項既有 Hosting QR 解碼失敗。定向重跑 1／1 通過，付款變更前的版本 12 次重現 1 次，已通知共用 Hosting 維護。外部雙模型審查因供應商額度不足未完成。',
     '2026-12-05 11:28 Asia/Taipei (UTC+08:00)｜G1-3 候選 78036565e Release 全方案 32 組、12,659 項離線通過，零失敗及跳過。C-043 獨立候選 dd83473e2 已通過 Payments 227 項與好牧人 Web 9 項，候選全方案與各項實機待補。外部雙模型審查因供應商額度不足未完成。',
     '2026-12-05 11:08 Asia/Taipei (UTC+08:00)｜線 C 已依原 F12 清冊回收 g101，核對名額、測試資料與清冊，精確清理回 0。 G1-3 生命週期轉接以單一 D365 交易寫入帳戶狀態及來源事件。合成測試核對試用期限、跨教會／錯付款方式／錯名額拒絕、帳戶版本競爭與提交回應遺失後讀回。Web 定向 100 項通過。生命週期產品實機及銀行接線待補。',

@@ -3,8 +3,9 @@
  * 目的與定位：驗證 G1-3 付款成功後建立 F3 名額申請的重送與教會隔離契約。
  * 主要流程：以真實付款確認與回呼處理器串接 F3，透過案例獨有的意圖儲存、SDK 與租約替身捕捉 Create 欄位及讀回條件。同一意圖重送保留正式主鍵，第二次沿既有申請讀回。
  * 使用邊界與維護：識別為合成 GUID，不取得任何遠端連線。每次操作歸還自己的租約，manager 仍屬測試容器。
- * 失敗與驗證：注入建立後回覆中斷、其他教會的讀回、唯一鍵競爭、滿額與取消。F10 查找後更換教會不得確認付款。驗證同一付款事件不建立第二張單，已失效的名額不能進入生命週期，轉換後名額異動不得接續試用排程或宮格。租約清理失敗時保留原始逾時，沿原鍵讀回原申請。宮格替身以教會、Channel 與原意圖主鍵重用同一作業。
+ * 失敗與驗證：注入建立後回覆中斷、其他教會的讀回、唯一鍵競爭、滿額與取消。F10 查找後更換教會不得確認付款。兩教會共用回呼處理器並在生命週期提交點重疊，讀回各自的配發與宮格作業，全部短期租約歸零。驗證同一付款事件不建立第二張單，已失效的名額不能進入生命週期，轉換後名額異動不得接續試用排程或宮格。租約清理失敗時保留原始逾時，沿原鍵讀回原申請。宮格替身以教會、Channel 與原意圖主鍵重用同一作業。
  */
+using System.Collections.Concurrent;
 using System.ServiceModel;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
@@ -350,20 +351,162 @@ public sealed class ActivationSlotRequestTests : IAsyncLifetime, IAsyncDisposabl
         fixture.Lease.Verify(lease => lease.Dispose(), Times.Exactly(changesDuringTransition ? 3 : 2));
     }
 
-    /// <summary>以精確替代鍵的並行勝者讀回結果，不重新送出 Create。</summary>
+    /// <summary>
+    /// 同一處理器接續兩筆已確認的正式付款。用有期限的屏障讓生命週期提交重疊，
+    /// 核對各自的 F3 申請、配發、Channel、宮格作業及租約歸還。無銀行、D365 或 LINE 連線。
+    /// </summary>
     [Fact]
-    public void ConcurrentCreate_ConfirmsWinningRequest()
+    public async Task Activation_TwoChurchesConcurrent_DistinctSlots_Offline()
+    {
+        var first = new Fixture(diagnostics);
+        var second = new Fixture(diagnostics);
+        var churches = new[] { first, second }.ToDictionary(fixture => fixture.Tenant);
+        var savedRequests = new ConcurrentDictionary<Guid, Entity>();
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        var owner = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        int borrowed = 0;
+        int released = 0;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var ct = timeout.Token;
+        owner.Setup(manager => manager.Acquire(ct)).Returns(() =>
+        {
+            Interlocked.Increment(ref borrowed);
+            var lease = new Mock<IClientLease>(MockBehavior.Strict);
+            lease.SetupGet(item => item.Service).Returns(sdk.Object);
+            lease.Setup(item => item.Dispose()).Callback(() => Interlocked.Increment(ref released));
+            return lease.Object;
+        });
+        var lifecycle = new Mock<ITenantLifecycleService>(MockBehavior.Strict);
+        var menus = new Mock<IMenuSetService>(MockBehavior.Strict);
+        var bothReady = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int transitions = 0;
+        var menuOperations = churches.Values.ToDictionary(fixture => fixture.Tenant, _ => Guid.NewGuid());
+        foreach (var fixture in churches.Values)
+        {
+            Guid tenant = fixture.Tenant;
+            Guid slot = fixture.Allocation.GetAttributeValue<EntityReference>("new_slot").Id;
+            Guid channel = fixture.Allocation.GetAttributeValue<EntityReference>("new_channel").Id;
+            sdk.Setup(item => item.Retrieve("account", tenant, It.IsAny<ColumnSet>()))
+                .Returns(fixture.Account);
+            sdk.Setup(item => item.Retrieve("new_channelslot", slot, It.IsAny<ColumnSet>()))
+                .Returns(new Entity("new_channelslot", slot)
+                {
+                    ["new_tenant"] = new EntityReference("account", tenant),
+                    ["new_channel"] = new EntityReference("new_linechannel", channel),
+                    ["new_slotstatus"] = new OptionSetValue(100000001)
+                });
+            var change = new TenantLifecycleChange(tenant, fixture.Event, TenantLifecycleStatus.PendingActivation,
+                TenantLifecycleStatus.Active, slot);
+            lifecycle.Setup(service => service.TransitionAsync(change, ct)).Returns(async () =>
+            {
+                if (Interlocked.Increment(ref transitions) == churches.Count) bothReady.SetResult(true);
+                await bothReady.Task.WaitAsync(ct);
+                return TenantLifecycleResult.Applied;
+            });
+            menus.Setup(service => service.BuildForChurchAsync(It.Is<MenuSetOperationRequest>(request =>
+                    request.ChannelId == channel && request.ChurchId == tenant &&
+                    request.IdempotencyKey == fixture.Event), ct))
+                .ReturnsAsync(menuOperations[tenant]);
+        }
+        sdk.Setup(item => item.RetrieveMultiple(It.IsAny<QueryExpression>())).Returns((QueryExpression query) =>
+        {
+            var fixture = churches[(Guid)query.Criteria.Conditions.Single(item => item.AttributeName == "new_tenant").Values[0]];
+            fixture.AssertKey(query);
+            return savedRequests.TryGetValue(fixture.Tenant, out var saved) ? new EntityCollection([saved]) : new EntityCollection();
+        });
+        sdk.Setup(item => item.Create(It.IsAny<Entity>())).Returns((Entity row) =>
+        {
+            Guid tenant = row.GetAttributeValue<EntityReference>("new_tenant").Id;
+            var fixture = churches[tenant];
+            Assert.Equal(CreateFields, row.Attributes.Keys.Order(StringComparer.Ordinal));
+            Assert.Equal(fixture.Event.ToString("D"), row.GetAttributeValue<string>("new_correlationid"));
+            fixture.Allocation.Id = row.Id;
+            Assert.True(savedRequests.TryAdd(tenant, fixture.Allocation));
+            return row.Id;
+        });
+        var intents = new Mock<IActivationIntentStore>(MockBehavior.Strict);
+        var gateway = new Mock<IActivationPaymentGateway>(MockBehavior.Strict);
+        var scheduler = new Mock<IJobScheduler>(MockBehavior.Strict);
+        var callback = new ActivationCallbackHandler(new ActivationService(intents.Object, gateway.Object),
+            new ActivationSlotRequest(owner.Object, diagnostics), lifecycle.Object,
+            new TrialExpiryJob(Guid.NewGuid(), scheduler.Object, NullLogger<TrialExpiryJob>.Instance), owner.Object,
+            menus.Object);
+        var payments = churches.Values.Select(fixture => new ActivationIntent(fixture.Event, fixture.Tenant,
+            fixture.Event.ToString("N"), 1m, "TWD", ActivationPaymentStatus.Succeeded, "2",
+            ActivationPaymentMethod.DirectPayment)).ToArray();
+
+        var results = await Task.WhenAll(payments.Select(payment => callback.ResumeConfirmedAsync(payment, ct)));
+
+        Assert.Equal(2, transitions);
+        Assert.Equal(2, savedRequests.Count);
+        Assert.Equal(2, results.Select(result => result.Slot.SlotId).Distinct().Count());
+        Assert.Equal(2, results.Select(result => result.MenuOperationId).Distinct().Count());
+        for (int index = 0; index < results.Length; index++)
+        {
+            var result = results[index];
+            var fixture = churches[payments[index].TenantId];
+            Assert.Equal(payments[index], result.Payment);
+            Assert.Equal(fixture.Allocation.Id, result.Slot.RequestId);
+            Assert.Equal(fixture.Allocation.GetAttributeValue<EntityReference>("new_slot").Id, result.Slot.SlotId);
+            Assert.Equal(fixture.Allocation.GetAttributeValue<EntityReference>("new_channel").Id, result.Slot.ChannelId);
+            Assert.Equal(TenantLifecycleStatus.Active, result.LifecycleStatus);
+            Assert.Equal(menuOperations[fixture.Tenant], result.MenuOperationId);
+        }
+        Assert.Equal(6, borrowed);
+        Assert.Equal(borrowed, released);
+        Assert.Equal(2, menus.Invocations.Count);
+        sdk.Verify(item => item.Create(It.IsAny<Entity>()), Times.Exactly(2));
+        intents.VerifyNoOtherCalls();
+        gateway.VerifyNoOtherCalls();
+        scheduler.VerifyNoOtherCalls();
+    }
+
+    /// <summary>共通 SDK 與 D365 9.1 的重複鍵回覆都只依完整替代鍵讀回勝者，建立動作只送出一次。</summary>
+    [Theory]
+    [InlineData(unchecked((int)0x80060892))]
+    [InlineData(unchecked((int)0x80040237))]
+    public void ConcurrentCreate_ConfirmsWinningRequest(int errorCode)
     {
         var fixture = new Fixture(diagnostics);
-        fixture.Sdk.SetupSequence(sdk => sdk.RetrieveMultiple(It.IsAny<QueryExpression>()))
-            .Returns(new EntityCollection()).Returns(new EntityCollection([fixture.Allocation]));
+        var responses = new Queue<EntityCollection>([new(), new([fixture.Allocation])]);
+        fixture.Sdk.Setup(sdk => sdk.RetrieveMultiple(It.IsAny<QueryExpression>())).Returns((QueryExpression query) =>
+        {
+            fixture.AssertKey(query);
+            return responses.Dequeue();
+        });
         fixture.Sdk.Setup(sdk => sdk.Create(It.IsAny<Entity>())).Throws(new FaultException<OrganizationServiceFault>(
-            new OrganizationServiceFault { ErrorCode = unchecked((int)0x80060892) }));
+            new OrganizationServiceFault { ErrorCode = errorCode }));
 
         var result = fixture.Store.Request(fixture.Tenant, fixture.Event, CancellationToken.None);
 
         Assert.Equal(fixture.Allocation.Id, result.RequestId);
+        Assert.Empty(responses);
         fixture.Sdk.Verify(sdk => sdk.Create(It.IsAny<Entity>()), Times.Once);
+        fixture.Lease.Verify(lease => lease.MarkFaulted(), Times.Never);
+        fixture.Lease.Verify(lease => lease.Dispose(), Times.Once);
+    }
+
+    /// <summary>已知重複回覆查無完整鍵勝者時，保留原始 D365 錯誤並歸還租約，不能提交第二次。</summary>
+    [Theory]
+    [InlineData(unchecked((int)0x80060892))]
+    [InlineData(unchecked((int)0x80040237))]
+    public void ConcurrentCreate_WithoutExactWinnerPreservesFault(int errorCode)
+    {
+        var fixture = new Fixture(diagnostics);
+        var primary = new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = errorCode });
+        fixture.Sdk.Setup(sdk => sdk.RetrieveMultiple(It.IsAny<QueryExpression>())).Returns((QueryExpression query) =>
+        {
+            fixture.AssertKey(query);
+            return new EntityCollection();
+        });
+        fixture.Sdk.Setup(sdk => sdk.Create(It.IsAny<Entity>())).Throws(primary);
+
+        var observed = Record.Exception(() => fixture.Store.Request(fixture.Tenant, fixture.Event, CancellationToken.None));
+
+        Assert.Same(primary, observed);
+        fixture.Sdk.Verify(sdk => sdk.Create(It.IsAny<Entity>()), Times.Once);
+        fixture.Sdk.Verify(sdk => sdk.RetrieveMultiple(It.IsAny<QueryExpression>()), Times.Exactly(2));
+        fixture.Lease.Verify(lease => lease.MarkFaulted(), Times.Once);
         fixture.Lease.Verify(lease => lease.Dispose(), Times.Once);
     }
 
@@ -473,6 +616,8 @@ public sealed class ActivationSlotRequestTests : IAsyncLifetime, IAsyncDisposabl
         internal Mock<IDataverseConnectionManager> Manager { get; } = new(MockBehavior.Strict);
         /// <summary>本案使用的真實產品轉接器。</summary>
         internal ActivationSlotRequest Store { get; }
+        /// <summary>只供合成 SDK 讀回本案啟用中的測試教會。</summary>
+        internal Entity Account { get; }
         /// <summary>F3 的合成配發回應。</summary>
         internal Entity Allocation { get; }
 
@@ -483,12 +628,12 @@ public sealed class ActivationSlotRequestTests : IAsyncLifetime, IAsyncDisposabl
             Lease.SetupGet(lease => lease.Service).Returns(Sdk.Object);
             Lease.Setup(lease => lease.Dispose());
             Lease.Setup(lease => lease.MarkFaulted());
-            var tenant = new Entity("account", Tenant)
+            Account = new Entity("account", Tenant)
             {
                 ["statecode"] = new OptionSetValue(0), ["new_istenant"] = new OptionSetValue(100000001),
                 ["new_istesttenant"] = new OptionSetValue(100000001), ["new_product"] = "GoodShepherd2"
             };
-            Sdk.Setup(sdk => sdk.Retrieve("account", Tenant, It.IsAny<ColumnSet>())).Returns(tenant);
+            Sdk.Setup(sdk => sdk.Retrieve("account", Tenant, It.IsAny<ColumnSet>())).Returns(Account);
             Allocation = new Entity("new_slotrequest", Guid.NewGuid())
             {
                 ["new_tenant"] = new EntityReference("account", Tenant), ["new_operation"] = new OptionSetValue(100000000),
