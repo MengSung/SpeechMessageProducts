@@ -17,7 +17,7 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Onboarding;
 /// <summary>保護產品查原單與 F10 驗證的邊界，確認待處理或不明結果不會被當成明確拒絕。</summary>
 public sealed class ActivationOriginalOrderQueryTests
 {
-    /// <summary>直接付款只有完整證據加已核對的狀態才可確認交易。尚未請款仍未知。</summary>
+    /// <summary>直接付款及已保留提交的試用只有完整證據及相符狀態才可確認交易。尚未請款與未核驗幣別仍未知。</summary>
     [Theory]
     [InlineData(true, "1C300", ActivationPaymentMethod.DirectPayment, ActivationPaymentStatus.Unknown)]
     [InlineData(true, "1C400", ActivationPaymentMethod.DirectPayment, ActivationPaymentStatus.Succeeded)]
@@ -25,11 +25,14 @@ public sealed class ActivationOriginalOrderQueryTests
     [InlineData(true, "1C900", ActivationPaymentMethod.DirectPayment, ActivationPaymentStatus.Unknown)]
     [InlineData(true, null, ActivationPaymentMethod.DirectPayment, ActivationPaymentStatus.Unknown)]
     [InlineData(false, "1C400", ActivationPaymentMethod.DirectPayment, ActivationPaymentStatus.Unknown)]
+    [InlineData(true, "1C300", ActivationPaymentMethod.TrialCardBinding, ActivationPaymentStatus.Unknown)]
+    [InlineData(true, "1C400", ActivationPaymentMethod.TrialCardBinding, ActivationPaymentStatus.Succeeded)]
+    [InlineData(false, "1C400", ActivationPaymentMethod.TrialCardBinding, ActivationPaymentStatus.Unknown)]
     public async Task OriginalOrder_OnlyUsesVerifiedProviderOutcome(bool verified, string? code, ActivationPaymentMethod method,
         ActivationPaymentStatus status)
     {
         using var cts = new CancellationTokenSource();
-        var intent = CreateIntent(method);
+        var intent = CreateIntent(method) with { TrialStage = method == ActivationPaymentMethod.TrialCardBinding ? TrialSubmissionStage.OrderReserved : null };
         var gateway = new Mock<IPaymentMerchantOrderQueryGateway>(MockBehavior.Strict);
         gateway.Setup(f10 => f10.QueryByMerchantOrderAsync(It.Is<PaymentMerchantOrderQueryRequest>(r =>
                 r.ProfileName == "test-onboarding" && r.MerchantOrderNumber == intent.OrderNumber &&
@@ -46,11 +49,15 @@ public sealed class ActivationOriginalOrderQueryTests
         Assert.Single(gateway.Invocations);
     }
 
-    /// <summary>CX-002 階段證據未布署時，試用意圖不能推定已進到原訂單提交，停止向銀行查詢未證明的階段。</summary>
-    [Fact]
-    public async Task OriginalOrder_TrialWithoutDurableStageRemainsUnknown()
+    /// <summary>CX-002 未有原訂單提交保留時，維持未知、零原訂單查詢。已確認綁卡仍不能證明訂單已提交。</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData(TrialSubmissionStage.NotSubmitted)]
+    [InlineData(TrialSubmissionStage.BindingReserved)]
+    [InlineData(TrialSubmissionStage.BindingConfirmed)]
+    public async Task OriginalOrder_TrialWithoutOrderReservationRemainsUnknown(TrialSubmissionStage? stage)
     {
-        var intent = CreateIntent(ActivationPaymentMethod.TrialCardBinding);
+        var intent = CreateIntent(ActivationPaymentMethod.TrialCardBinding) with { TrialStage = stage };
         var gateway = new Mock<IPaymentMerchantOrderQueryGateway>(MockBehavior.Strict);
         var evidence = await new ActivationOriginalOrderQuery(gateway.Object, "test-onboarding")
             .ReadAsync(intent, CancellationToken.None);
