@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "C-037 重啟日誌至 08:57 為 0 筆 2905／25、823、824、605，磁碟 96.68%。SDK 三項在建立連線回 1，Microsoft Dynamics CRM 的 WSDL 仍逾時。等核定測試服務恢復，再持鎖驗 SDK verify=0、當次匯出與 C-032 鍵盤點，依核定只新增套用及前後比對。",
+  "nextAction": "goodshepherd20 第二批已發布讀回 verify=0，三鍵 Active，前後只新增比對通過。原 apply=1 的首次發布守門差異仍待唯讀定位。C-013 守門註冊與實機拒絕、C-038 角色盤點、C-049 核定種子範圍，以及 G1-8／G2-0／M2 實機前置續辦。",
   "createdAt": "2026-12-04T01:46:00+08:00",
   "branch": "gs2/lane-c",
   "reviewStatus": "外部雙模型審查因供應商額度不足未完成"
