@@ -1,5 +1,7 @@
 # GS2 G1-5 管理員加入 Channel
 
+- 2026-12-05 18:11 Asia/Taipei (UTC+08:00)｜線 C 提供 GS2-C-CR-A007-INVENTORY-001。goodshepherd20 的 SDK 唯讀盤點限已標示本產品及教會旗標的資料，共 1 間教會、1 筆會友、LINE 身分空值 1 筆、同教會重複 0 筆。回執 SHA-256 2ADDDFF4DA2CB843719168F1661943E1022F641D56B405D6723A2E1B22FA8D09。歷史未標示帳戶不在此證據範圍。CR-A-007／CR-B-003 與管理員交接同一正式兌換回執待核定。
+
 - 2026-12-05 17:44 Asia/Taipei (UTC+08:00)｜G1-5／G1-7：線 C 已核對 Contact 尚無核定唯一鍵、邀請表缺發碼 Channel、原兌換事件和主體摘要欄。CR-A-007／CR-B-003 與舊資料接續規則待核定。 GS2-C-G1-7-BINDINVITE-CONTRACT-001，published-contract.json SHA-256 0DE09DDC6F8C1446337E0748EA3C1830234DC0665DA27BDDD61935E6EFC47CC9。保留現行離線證據，缺發碼 Channel 的舊列不可兌換。
 
 - 2026-12-05 12:27 Asia/Taipei (UTC+08:00)｜使用者採用 Codex CX-006。T00 首次邀請推播及三種手機情境待 U1。既有邀請與綁定合成證據保留。CX-004 的信用卡幣別證明也影響從 G1-3 付款成功到首次管理員邀請的串接實機。
