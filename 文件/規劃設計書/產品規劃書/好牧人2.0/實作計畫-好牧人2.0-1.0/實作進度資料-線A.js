@@ -7,13 +7,13 @@
 window.GS2_PROGRESS = window.GS2_PROGRESS || {};
 window.GS2_PROGRESS.A = {
   lane: 'A',
-  lastUpdated: '2026-12-05T11:52:00+08:00',
+  lastUpdated: '2026-12-05T12:06:00+08:00',
   packages: {
     '開工': { status: '完成（自動測試通過）', started: '補記 2026-12-04 23:15 Asia/Taipei (UTC+08:00)（原開工時間未記錄）', finished: '補記 2026-12-04 23:15 Asia/Taipei (UTC+08:00)（原完成時間未記錄）', commit: '25aa562383fec1905d50cb86094c66ecf8cc5874', pending: '', report: '' },
     'G1-0a': { status: '完成（測試環境實機）', started: '2026-12-03 19:09 Asia/Taipei (UTC+08:00)', finished: '2026-12-04 00:34 Asia/Taipei (UTC+08:00)', commit: 'd0b86159174ee8c5f0301321c2252902a9651fda', pending: '', report: 'wp-reports/GS2-G1-0a-回報.md' },
     'G1-1': { status: '進行中', started: '補記 2026-12-04 06:43 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: '6eaa4edb13383588e9e68341540e5db0e09038b4', pending: 'goodshepherd20 實機送件、同意時間、雙鍵拒重與零殘留皆通過。T00 與 A0 待 U1 及測試站部署。外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G1-1-音訊科技OA與開通申請.md' },
     'G1-2': { status: '進行中', started: '', finished: '', commit: '77356dce3ebc5546bf87796ce236369af26ac1c3', pending: '全方案 12,455 項離線通過，CR-A-004／006 已發布讀回。F12 帳戶清理接點、T00 與外部安全審查待補。', report: 'wp-reports/GS2-G1-2-審核與核驗.md' },
-    'G1-3': { status: '進行中', started: '2026-12-05 09:36 Asia/Taipei (UTC+08:00)', finished: '', commit: '78036565ea68ca274bb1e02c49e86972e1d349ee', pending: '候選全方案 12,659 項離線通過。CR-A-005 已發布讀回，g101 付款意圖實機與 F12 清理通過。永豐沙箱原單缺明示幣別，結果維持未知。待 C-043 權威幣別、C-042 F3 續配、C-045 回呼驗簽及試用持久階段裁定。外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G1-3-啟用與綁卡.md' },
+    'G1-3': { status: '進行中', started: '2026-12-05 09:36 Asia/Taipei (UTC+08:00)', finished: '', commit: 'da4bba85980c1f4f44b54e6eb2be63eba404c1b6', pending: '同步 G1-4 與 F4 後，全方案 13,030 項離線通過。CR-A-005 已發布讀回，g101 付款意圖實機與 F12 清理通過。兩教會配發實機待補。永豐沙箱原單缺明示幣別，結果維持未知。待 C-043 權威幣別、C-042 F3 續配、C-045 回呼驗簽及試用持久階段裁定。外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G1-3-啟用與綁卡.md' },
     'G1-5': { status: '進行中', started: '補記 2026-12-05 10:04 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: 'c4aa45a5ede996049c0da752aa1cc486d0ad36b9', pending: 'C-047 發碼入口離線驗證即時撤權、跨教會、改派及原作業重送，待管理中心、正式 F3 範圍、F8 種子、CR-A-007、QR、兌換及手機驗收。', report: 'wp-reports/GS2-G1-5-管理員加入Channel.md' },
     'G2-5': { status: '未開始', started: '', finished: '', commit: '', pending: '依 C-033 採草稿、已上架、已結束三態。草稿由管理員上架，上架後可依期間或由管理員結束，不可倒退。報名資格由伺服器另依期間、名額與付款判定，既有報名狀態沿用。', report: '' },
     'G2-6': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
@@ -24,6 +24,7 @@ window.GS2_PROGRESS.A = {
     'G5-2': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' }
   },
   log: [
+    '2026-12-05 12:06 Asia/Taipei (UTC+08:00)｜G1-3 候選 da4bba859 同步 G1-4 與共用 F4。Release 全方案 32 組、13,030 項離線通過。共用 Hosting QR 的四筆固定重現已交接維護，C-043 共用 F10 仍在獨立候選。外部雙模型審查因供應商額度不足未完成。',
     '2026-12-05 11:52 Asia/Taipei (UTC+08:00)｜G1-3 修正 D365 9.1 名額申請重複回覆，以原鍵讀回勝者。兩教會合成並行各建一張申請、配發與宮格各自歸屬，租約歸零。Web Release 離線 700 項、名額 24 項及並行額外 8 次通過。兩教會實機配發待補。外部雙模型審查因供應商額度不足未完成。',
     '2026-12-05 11:43 Asia/Taipei (UTC+08:00)｜C-043 獨立候選 dd83473e2 全方案 32 組，12,677 項通過、1 項既有 Hosting QR 解碼失敗。定向重跑 1／1 通過，付款變更前的版本 12 次重現 1 次，已通知共用 Hosting 維護。外部雙模型審查因供應商額度不足未完成。',
     '2026-12-05 11:28 Asia/Taipei (UTC+08:00)｜G1-3 候選 78036565e Release 全方案 32 組、12,659 項離線通過，零失敗及跳過。C-043 獨立候選 dd83473e2 已通過 Payments 227 項與好牧人 Web 9 項，候選全方案與各項實機待補。外部雙模型審查因供應商額度不足未完成。',
