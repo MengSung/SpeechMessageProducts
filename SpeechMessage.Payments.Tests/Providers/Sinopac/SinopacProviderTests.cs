@@ -588,6 +588,12 @@ public sealed class SinopacProviderTests
                     CancellationToken.None);
                 return;
 
+            case SinopacApiService.OrderQuery:
+                await provider.QueryByMerchantOrderAsync(profile,
+                    new PaymentMerchantOrderQueryRequest(profile.Name, "SYNTHETIC-ORIGINAL-ORDER", "C", new Money(1, "TWD")),
+                    CancellationToken.None);
+                return;
+
             case SinopacApiService.OrderPayQuery:
                 await provider.QueryPaymentAsync(
                     profile,

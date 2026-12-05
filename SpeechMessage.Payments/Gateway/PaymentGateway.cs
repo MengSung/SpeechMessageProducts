@@ -29,7 +29,7 @@ namespace SpeechMessage.Payments.Gateway;
 /// 這裡只負責 profile/provider 選擇與錯誤正規化，不處理任何宿主產品 CRM、
 /// LINE 通知、畫面導向或 provider 封包細節。
 /// </summary>
-internal sealed class PaymentGateway : IPaymentGateway, IPaymentAllotGateway
+internal sealed class PaymentGateway : IPaymentGateway, IPaymentAllotGateway, IPaymentMerchantOrderQueryGateway
 {
     private readonly IPaymentProfileResolver _profileResolver;
     private readonly IReadOnlyDictionary<PaymentProviderKind, IPaymentProvider> _providers;
@@ -264,6 +264,18 @@ internal sealed class PaymentGateway : IPaymentGateway, IPaymentAllotGateway
                 Error = selected.Error
             })
             : selected.Provider!.QueryPaymentAsync(selected.Profile!, request, cancellationToken);
+    }
+
+    /// <summary>解析同一伺服器 profile 的可選商戶原單查詢，既有 §8.5 使用原介面。</summary>
+    public Task<PaymentMerchantOrderQueryResult> QueryByMerchantOrderAsync(PaymentMerchantOrderQueryRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        cancellationToken.ThrowIfCancellationRequested();
+        var selected = ResolveCapability<IPaymentMerchantOrderQueryProvider>(request.ProfileName, PaymentProviderKind.Sinopac);
+        return selected.Error is not null
+            ? Task.FromResult(new PaymentMerchantOrderQueryResult(false, null, selected.Error))
+            : selected.Capability!.QueryByMerchantOrderAsync(selected.Profile!, request, cancellationToken);
     }
 
     /// <summary>將中立 callback request 路由到 profile 對應的 provider parser，不執行產品端回寫。</summary>

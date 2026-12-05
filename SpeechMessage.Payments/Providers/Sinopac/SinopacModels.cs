@@ -57,7 +57,10 @@ internal enum SinopacApiService
     OrderMaintain = 9,
 
     /// <summary>定期扣款主單與扣款列查詢的內部識別；wire value 為 RegularQuery。</summary>
-    RegularQuery = 10
+    RegularQuery = 10,
+
+    /// <summary>以原商戶單號查詢一筆訂單；外層傳送規格字串 OrderQuery。</summary>
+    OrderQuery = 11
 }
 
 /// <summary>永豐 QPay request DTO 的內部標記，供封裝流程取得商店編號。</summary>

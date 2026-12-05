@@ -10,6 +10,7 @@
  * 另以兩個不同 profile 同時呼叫同一 provider，確認 X-KeyID 僅掛在各自的 HttpRequestMessage、兩筆 Nonce 可併行，
  * HttpClient 不保留 profile 標頭；斷言並涵蓋批次日期、TWD Money 與簽章錯誤時不發布批次。
  *
+ * 選擇性的 §8.4 原單查詢沿用本案的合成 Nonce 與 HTTP owner，驗證沒有 PayToken 的原單查詢，以及錯商店、單號、方式、金額、幣別或簽章一律沒有權威結果。
  * 使用邊界與維護：憑證、nonce、商店與資料均為合成固定值，測試不連網、不讀取部署設定或 User Secrets；
  * fake handler 僅在單一測試內持有 Golden 內容，HttpClient 由 using 擁有，request／response 由 provider 的逐次呼叫範圍釋放。
  * JSON 欄位、密文或驗簽結果不符即明確失敗；不得以被測輸出重生期待值或修改核准 Golden。
@@ -54,6 +55,91 @@ public sealed class SinopacAllotQueryTests
         NullValueHandling = NullValueHandling.Ignore,
         DefaultValueHandling = DefaultValueHandling.Ignore
     };
+
+    /// <summary>以獨立定義的銀行欄位投影簽章，核對合成的 §8.4 原單回應、傳輸逾時與不完整證據。</summary>
+    [Theory]
+    [InlineData("valid")]
+    [InlineData("signature")]
+    [InlineData("shop")]
+    [InlineData("order")]
+    [InlineData("amount")]
+    [InlineData("payment-type")]
+    [InlineData("currency")]
+    [InlineData("missing-currency")]
+    [InlineData("missing-row")]
+    [InlineData("timeout")]
+    public async Task MerchantOrderQuery_RequiresAuthenticatedCorrelatedResult(string scenario)
+    {
+        const string original = "SYNTHETIC-ORIGINAL-ORDER";
+        const string shop = "SYNTHETIC-SHOP-001";
+        var inner = new
+        {
+            ShopNo = scenario == "shop" ? "ANOTHER-SHOP" : shop,
+            Date = "20261205",
+            Status = "S",
+            Description = "S0000",
+            OrderList = scenario == "missing-row" ? [] : new[]
+            {
+                new
+                {
+                    OrderNo = scenario == "order" ? "ANOTHER-ORDER" : original,
+                    PayType = scenario == "payment-type" ? "A" : "C",
+                    CurrencyID = scenario == "missing-currency" ? null : scenario == "currency" ? "USD" : "TWD",
+                    Amount = scenario == "amount" ? 200 : 100,
+                    PayStatus = "1C300"
+                }
+            }
+        };
+        string responseBody = JsonConvert.SerializeObject(inner, SyntheticSerializerSettings);
+        string sign = SinopacSigner.GenerateSign(new { inner.ShopNo, inner.Date, inner.Status, inner.Description },
+            SyntheticAesKey, SyntheticNonce);
+        if (scenario == "signature") sign = new string('0', sign.Length);
+        string response = JsonConvert.SerializeObject(new SinopacWebApiMessage
+        {
+            ShopNo = shop, Nonce = SyntheticNonce,
+            Message = SinopacCrypto.Encrypt(SyntheticAesKey, responseBody, SyntheticNonce),
+            Sign = sign
+        });
+        int requests = 0;
+        var handler = new ScriptedResponseHandler(async (request, ct) =>
+        {
+            requests++;
+            Assert.Equal("synthetic.invalid", request.RequestUri!.Host);
+            if (requests == 1)
+            {
+                Assert.EndsWith("/Nonce", request.RequestUri.AbsolutePath, StringComparison.Ordinal);
+                return JsonResponse(HttpStatusCode.OK, "{\"Nonce\":\"" + SyntheticNonce + "\"}");
+            }
+            Assert.Equal(2, requests);
+            Assert.EndsWith("/Order", request.RequestUri.AbsolutePath, StringComparison.Ordinal);
+            string body = await request.Content!.ReadAsStringAsync(ct);
+            var envelope = Assert.IsType<SinopacWebApiMessage>(JsonConvert.DeserializeObject<SinopacWebApiMessage>(body));
+            Assert.Equal("OrderQuery", envelope.APIService);
+            Assert.Equal(shop, envelope.ShopNo);
+            string decrypted = SinopacCrypto.Decrypt(SyntheticAesKey, envelope.Message, envelope.Nonce);
+            Assert.Equal(JsonConvert.SerializeObject(new { ShopNo = shop, OrderNo = original }), decrypted);
+            if (scenario == "timeout") throw new TaskCanceledException("synthetic");
+            return JsonResponse(HttpStatusCode.OK, response);
+        });
+        using var http = new HttpClient(handler);
+        var result = await new SinopacPaymentProvider(http).QueryByMerchantOrderAsync(CreateSyntheticProfile(),
+            new PaymentMerchantOrderQueryRequest("SyntheticTestOnly", original, "C", new Money(1, "TWD")),
+            CancellationToken.None);
+
+        Assert.Equal(2, requests);
+        if (scenario == "valid")
+        {
+            Assert.True(result.Verified);
+            Assert.Equal("1C300", result.ProviderStatus);
+            Assert.Equal(PaymentError.None, result.Error);
+        }
+        else
+        {
+            Assert.False(result.Verified);
+            Assert.Null(result.ProviderStatus);
+            Assert.True(result.Error.HasError);
+        }
+    }
 
     /// <summary>
     /// 保護核准的 legacy request 欄位名稱、順序、JSON、簽章、AES 封裝及 APIService="AllotQuery"。

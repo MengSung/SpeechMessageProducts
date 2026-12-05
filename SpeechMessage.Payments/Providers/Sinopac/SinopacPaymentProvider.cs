@@ -450,6 +450,7 @@ internal sealed partial class SinopacPaymentProvider :
         {
             SinopacApiService.OrderCreate => "OrderCreate",
             SinopacApiService.OrderPayQuery => "OrderPayQuery",
+            SinopacApiService.OrderQuery => "OrderQuery",
             SinopacApiService.AllotQuery => "AllotQuery",
             SinopacApiService.CardBindCreate => "CardBindCreate",
             SinopacApiService.OrderMaintain => "OrderMaintain",
