@@ -22,19 +22,18 @@ internal sealed class ConfiguredAdminInviteDestination(
     string channelId, Uri original, Uri preview, string friendUrl, IChurchQrProfileProvider profiles,
     D365TenantApplicationAccountLookup accounts) : IAdminActivationInviteDestinationReader
 {
-    /// <summary>在 A 組合階段固定核定的公開設定，只有已具備邀請持久接點且 T00 已配置時才註冊。</summary>
-    internal static void Add(WebApplicationBuilder builder)
+    /// <summary>在最終容器建立前固定核定的公開設定，只有已具備各線持久接點且 T00 已配置時才註冊。</summary>
+    internal static void Add(IServiceCollection services, IConfiguration configuration)
     {
-        var services = builder.Services;
         bool Has<T>() => services.Any(descriptor => descriptor.ServiceType == typeof(T));
         if (Has<IAdminActivationInviteDestinationReader>() || !Has<IInviteCodeService>() || !Has<IAdminBindingStore>() ||
-            !Guid.TryParseExact(builder.Configuration["Channels:OrganizationId"], "D", out var organizationId) ||
+            !Guid.TryParseExact(configuration["Channels:OrganizationId"], "D", out var organizationId) ||
             organizationId != D365TenantApplicationAccountLookup.TestOrganizationId)
             return;
 
         // T00 的完整性已由同一組合入口讀取及驗證。這裡只看公開數字鍵，避免再次持有該組設定的憑證。
-        var t00 = builder.Configuration["ThreeProducts:Line:T00:ChannelId"];
-        var settings = builder.Configuration.GetSection("GoodShepherd2:Onboarding:AdminInviteQr");
+        var t00 = configuration["ThreeProducts:Line:T00:ChannelId"];
+        var settings = configuration.GetSection("GoodShepherd2:Onboarding:AdminInviteQr");
         if (!WebhookOptions.IsValidChannelId(t00) || !settings.Exists()) return;
 
         var channel = settings["ChannelId"];

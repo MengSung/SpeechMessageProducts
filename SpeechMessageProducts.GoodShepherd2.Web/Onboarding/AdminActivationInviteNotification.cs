@@ -45,17 +45,16 @@ internal sealed class AdminActivationInviteNotification(AdminInviteFlow invites,
     /// <summary>正式配發事件的發送前綴，供 F5 強制只向該案申請人交付邀請。</summary>
     internal const string OperationPrefix = "onboarding-admin-invite:";
 
-    /// <summary>部署提供 QR 權威來源才註冊；固定組織及平台來自 Host，服務在呼叫 scope 解析，不啟動背景工作。</summary>
-    internal static void Add(WebApplicationBuilder builder)
+    /// <summary>所有工作線齊備且容器尚未建立時核對 QR 來源；固定組織與平台借用 Host 組態，服務仍在呼叫 scope 解析。</summary>
+    internal static void Add(IServiceCollection services, IConfiguration configuration)
     {
-        var services = builder.Services;
-        ConfiguredAdminInviteDestination.Add(builder);
+        ConfiguredAdminInviteDestination.Add(services, configuration);
         if (!services.Any(descriptor => descriptor.ServiceType == typeof(IAdminActivationInviteDestinationReader)))
             return;
 
-        if (!Guid.TryParseExact(builder.Configuration["Channels:OrganizationId"], "D", out Guid organizationId) ||
+        if (!Guid.TryParseExact(configuration["Channels:OrganizationId"], "D", out Guid organizationId) ||
             organizationId == Guid.Empty ||
-            !Guid.TryParseExact(builder.Configuration[VerificationHosting.PlatformAccountKey], "D", out Guid platformId) ||
+            !Guid.TryParseExact(configuration[VerificationHosting.PlatformAccountKey], "D", out Guid platformId) ||
             platformId == Guid.Empty)
             throw new InvalidOperationException("Initial invitation hosting requires a fixed organization and platform.");
 

@@ -50,11 +50,12 @@ public sealed class AdminActivationInviteNotificationTests
     private const string ChurchChannel = "4321";
     private const string PlatformChannel = "1234";
 
-    /// <summary>真實 Host 只有部署提供核定來源及依賴時才註冊首次通知，並拒絕錯組織或缺少 T00 的配置。建立或解析服務零連外。</summary>
+    /// <summary>真實 Host 只在核定來源與依賴齊備時註冊首次通知，包含稍後才組合的持久服務。建置與解析不連外。</summary>
     [Theory]
     [InlineData("injected")]
     [InlineData("missing")]
     [InlineData("configured")]
+    [InlineData("configured-after-lanes")]
     [InlineData("missing-invite-store")]
     [InlineData("missing-binding-store")]
     [InlineData("missing-t00")]
@@ -62,7 +63,8 @@ public sealed class AdminActivationInviteNotificationTests
     public async Task AdminInvite_HostRequiresPublishedDestinationReader(string setup)
     {
         bool injected = setup == "injected";
-        bool expectNotifier = injected || setup == "configured";
+        bool lateServices = setup == "configured-after-lanes";
+        bool expectNotifier = injected || setup == "configured" || lateServices;
         Guid organization = injected || setup == "foreign-organization"
             ? Guid.NewGuid() : D365TenantApplicationAccountLookup.TestOrganizationId;
         Guid church = Guid.NewGuid();
@@ -121,9 +123,21 @@ public sealed class AdminActivationInviteNotificationTests
         }
         if (setup != "missing")
         {
-            if (setup != "missing-invite-store") builder.Services.AddSingleton(invites.Object);
-            if (!injected && setup != "missing-binding-store")
-                builder.Services.AddSingleton(Mock.Of<IAdminBindingStore>(MockBehavior.Strict));
+            if (lateServices)
+            {
+                // 與跨線組合等價：在最終容器設定階段才補上持久依賴，組合根仍走真實 Program。
+                builder.Host.ConfigureContainer<IServiceCollection>((_, services) =>
+                {
+                    services.AddSingleton(invites.Object);
+                    services.AddSingleton(Mock.Of<IAdminBindingStore>(MockBehavior.Strict));
+                });
+            }
+            else
+            {
+                if (setup != "missing-invite-store") builder.Services.AddSingleton(invites.Object);
+                if (!injected && setup != "missing-binding-store")
+                    builder.Services.AddSingleton(Mock.Of<IAdminBindingStore>(MockBehavior.Strict));
+            }
             builder.Services.AddSingleton(Mock.Of<IReviewStore>(MockBehavior.Strict));
             builder.Services.AddSingleton(Mock.Of<ITenantLifecycleService>(MockBehavior.Strict));
             builder.Services.AddSingleton(Mock.Of<IMenuSetService>(MockBehavior.Strict));
@@ -140,6 +154,9 @@ public sealed class AdminActivationInviteNotificationTests
         {
             Assert.IsType<AdminActivationInviteNotification>(notifier);
             Assert.NotNull(callback);
+            if (!injected)
+                Assert.Single(hostScope.ServiceProvider.GetServices<IInvitePurposeHandler>(),
+                    handler => handler.Purpose == InvitePurpose.Administrator);
             Assert.Same(notifier, hostScope.ServiceProvider.GetRequiredService<IActivationInviteNotifier>());
         }
         else
