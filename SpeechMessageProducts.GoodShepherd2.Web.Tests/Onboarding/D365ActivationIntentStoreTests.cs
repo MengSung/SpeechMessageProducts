@@ -1,0 +1,262 @@
+/*
+ * 檔案整體說明
+ * 目的與定位：驗證 G1-3 付款意圖將 產品、教會與原始訂單的權威條件交給 Dataverse。
+ * 主要流程：以合成 SDK 回傳已核定的組織和測試教會，模擬正式替代鍵、Create 及 RowVersion 比對。
+ * 失敗與驗證：注入另一組織、另一產品勝者、唯一鍵競爭與 CAS 衝突，驗證只用同一原單、零覆寫且不返回錯誤範圍。
+ * 資源與隔離：測試個別擁有 SDK 替身、診斷與租約計數，不連遠端。每次操作結束歸還租約，診斷由 xUnit 結束時清理。
+ */
+using System.ServiceModel;
+using Microsoft.Crm.Sdk.Messages;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Organization;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
+using SpeechMessageProducts.GoodShepherd.Core.Activation;
+using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
+using ToolUtilityNameSpace.Dataverse;
+using ToolUtilityNameSpace.Diagnostics;
+using Xunit;
+
+namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Onboarding;
+
+/// <summary>核對 Dataverse 的正式意圖身分、欄位映射與不覆寫的付款進度。</summary>
+public sealed class D365ActivationIntentStoreTests : IAsyncLifetime, IAsyncDisposable
+{
+    private readonly Guid tenant = Guid.NewGuid();
+    private readonly Mock<IOrganizationService> sdk = new(MockBehavior.Strict);
+    private readonly Mock<IDataverseConnectionManager> manager = new(MockBehavior.Strict);
+    private readonly ExceptionDiagnostics diagnostics = new(
+        Path.Combine(Path.GetTempPath(), "gs2-payment-intent-" + Guid.NewGuid().ToString("N")),
+        outputOptions: new(false, false));
+    private int borrowed;
+    private int released;
+
+    /// <summary>各操作借用獨立租約，替身只接受已發布測試組織及正式 account 識別，不建立外部連線。</summary>
+    public Task InitializeAsync()
+    {
+        SetOrganization(D365TenantApplicationAccountLookup.TestOrganizationId);
+        sdk.Setup(service => service.Retrieve("account", tenant, It.IsAny<ColumnSet>()))
+            .Returns(() => new Entity("account", tenant)
+            {
+                ["new_product"] = "GoodShepherd2",
+                ["statecode"] = new OptionSetValue(0),
+                ["new_istenant"] = new OptionSetValue(100000001),
+                ["new_istesttenant"] = new OptionSetValue(100000001)
+            });
+        manager.Setup(item => item.Acquire(It.IsAny<CancellationToken>())).Returns(() =>
+        {
+            borrowed++;
+            var lease = new Mock<IClientLease>(MockBehavior.Strict);
+            lease.SetupGet(item => item.Service).Returns(sdk.Object);
+            lease.Setup(item => item.MarkFaulted());
+            lease.Setup(item => item.Dispose()).Callback(() => released++);
+            return lease.Object;
+        });
+        return Task.CompletedTask;
+    }
+
+    /// <summary>先停止測試診斷 owner，再核對每一次 SDK 借用均已歸還。</summary>
+    async Task IAsyncLifetime.DisposeAsync()
+    {
+        await DisposeAsync();
+        Assert.Equal(borrowed, released);
+    }
+
+    /// <summary>xUnit 與 .NET 共用同一診斷 owner 的確定性清理入口。</summary>
+    public ValueTask DisposeAsync() => diagnostics.DisposeAsync();
+
+    /// <summary>合成 Create 後讀回，驗證兩次不同報價只保留第一張正式訂單及付款方式。</summary>
+    [Fact]
+    public async Task Intent_CreateAndReadback_PreservesFirstOrderAndTerms()
+    {
+        Entity? row = null;
+        sdk.Setup(service => service.Execute(It.IsAny<RetrieveRequest>())).Returns((OrganizationRequest request) =>
+        {
+            VerifyTenantKey(Assert.IsType<RetrieveRequest>(request));
+            return Read(row);
+        });
+        sdk.Setup(service => service.Create(It.IsAny<Entity>())).Returns((Entity candidate) =>
+        {
+            Assert.NotEqual(Guid.Empty, candidate.Id);
+            Assert.Equal("new_paymentintent", candidate.LogicalName);
+            Assert.Equal(tenant, candidate.GetAttributeValue<EntityReference>("new_tenantid").Id);
+            Assert.Equal(1, candidate.GetAttributeValue<int>("new_amount"));
+            Assert.Equal(100000000, candidate.GetAttributeValue<OptionSetValue>("new_activationmode").Value);
+            var order = candidate.GetAttributeValue<string>("new_merchantorderno");
+            Assert.True(Guid.TryParseExact(order, "N", out var orderId) && orderId == candidate.Id);
+            candidate.RowVersion = "7";
+            row = candidate;
+            return candidate.Id;
+        });
+        var store = CreateStore();
+        var original = await store.GetOrCreateAsync(tenant, 1m, "TWD", ActivationPaymentMethod.TrialCardBinding, default);
+        var replay = await store.GetOrCreateAsync(tenant, 100m, "TWD", ActivationPaymentMethod.DirectPayment, default);
+        Assert.Equal(original, replay);
+        Assert.Equal("7", original.Version);
+        Assert.Equal(ActivationPaymentStatus.Pending, original.Status);
+        sdk.Verify(service => service.Create(It.IsAny<Entity>()), Times.Once);
+        sdk.Verify(service => service.Execute(It.IsAny<UpdateRequest>()), Times.Never);
+    }
+
+    /// <summary>模擬另一操作先取得同教會鍵，確認重試直接讀回勝出的原單且不更新任何欄位。</summary>
+    [Fact]
+    public async Task Intent_DuplicateCreate_ReadsWinningOrderOnly()
+    {
+        int lookupCount = 0;
+        var saved = IntentRow();
+        sdk.Setup(service => service.Execute(It.IsAny<RetrieveRequest>())).Returns((OrganizationRequest request) =>
+        {
+            VerifyTenantKey(Assert.IsType<RetrieveRequest>(request));
+            return Read(++lookupCount == 1 ? null : saved);
+        });
+        sdk.Setup(service => service.Create(It.IsAny<Entity>())).Throws(Fault(0x80060892));
+        var intent = await CreateStore().GetOrCreateAsync(tenant, 2m, "TWD", ActivationPaymentMethod.DirectPayment, default);
+        Assert.Equal(saved.Id, intent.Id);
+        Assert.Equal(saved.GetAttributeValue<string>("new_merchantorderno"), intent.OrderNumber);
+        sdk.Verify(service => service.Execute(It.IsAny<UpdateRequest>()), Times.Never);
+    }
+
+    /// <summary>回呼候選經原單和固定產品查找，若 SDK 回傳另一產品資料則拒絕，未送出任何更新。</summary>
+    [Fact]
+    public async Task Intent_OrderLookup_RejectsWrongProduct()
+    {
+        var row = IntentRow();
+        row["new_product"] = "GoodButler";
+        string order = row.GetAttributeValue<string>("new_merchantorderno");
+        sdk.Setup(service => service.Execute(It.IsAny<RetrieveRequest>())).Returns((OrganizationRequest request) =>
+        {
+            var key = Assert.IsType<RetrieveRequest>(request).Target.KeyAttributes;
+            Assert.Equal(2, key.Count);
+            Assert.Equal("GoodShepherd2", key["new_product"]);
+            Assert.Equal(order, key["new_merchantorderno"]);
+            return Read(row);
+        });
+        await Assert.ThrowsAsync<InvalidOperationException>(() => CreateStore().FindByOrderAsync(order, default));
+        sdk.Verify(service => service.Execute(It.IsAny<UpdateRequest>()), Times.Never);
+    }
+
+    /// <summary>模擬原列改版的權威例外，只使用正式 ID 與 RowVersion 送一次精確狀態更新，回空值讓服務讀回勝者。</summary>
+    [Fact]
+    public async Task Intent_CasConflict_DoesNotReplaceOrderOrReplayWrite()
+    {
+        var row = IntentRow();
+        sdk.Setup(service => service.Execute(It.IsAny<RetrieveRequest>())).Returns(Read(row));
+        sdk.Setup(service => service.Execute(It.IsAny<UpdateRequest>())).Returns((OrganizationRequest request) =>
+        {
+            var update = Assert.IsType<UpdateRequest>(request);
+            Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, update.ConcurrencyBehavior);
+            Assert.Equal(row.Id, update.Target.Id);
+            Assert.Equal("7", update.Target.RowVersion);
+            Assert.Equal("new_intentstatus", Assert.Single(update.Target.Attributes).Key);
+            Assert.Equal(100000001, update.Target.GetAttributeValue<OptionSetValue>("new_intentstatus").Value);
+            throw Fault(0x80060882);
+        });
+        var store = CreateStore();
+        var intent = Assert.IsType<ActivationIntent>(await store.FindByTenantAsync(tenant, default));
+        Assert.Null(await store.TryRecordAsync(intent, ActivationPaymentStatus.Unknown, null, default));
+        sdk.Verify(service => service.Execute(It.IsAny<UpdateRequest>()), Times.Once);
+        sdk.Verify(service => service.Create(It.IsAny<Entity>()), Times.Never);
+    }
+
+    /// <summary>模擬相同原單查詢後確認取消，保存 UTC 與銀行原文。未標示查詢的回覆及終態降級均不得寫入。</summary>
+    [Fact]
+    public async Task Intent_CancelRequiresOriginalQuery_PersistsUtcAndDoesNotRegress()
+    {
+        var row = IntentRow();
+        row["new_intentstatus"] = new OptionSetValue(100000001);
+        sdk.Setup(service => service.Execute(It.IsAny<RetrieveRequest>())).Returns(() => Read(row));
+        var observed = new DateTimeOffset(2026, 12, 5, 9, 28, 0, TimeSpan.FromHours(8));
+        var clock = new Mock<TimeProvider>(MockBehavior.Strict);
+        clock.Setup(provider => provider.GetUtcNow()).Returns(observed.ToUniversalTime());
+        sdk.Setup(service => service.Execute(It.IsAny<UpdateRequest>())).Returns((OrganizationRequest request) =>
+        {
+            var target = Assert.IsType<UpdateRequest>(request).Target;
+            Assert.Equal(row.Id, target.Id);
+            Assert.Equal("7", target.RowVersion);
+            Assert.Equal(observed.UtcDateTime, target.GetAttributeValue<DateTime>("new_lastqueriedon"));
+            Assert.Equal(DateTimeKind.Utc, target.GetAttributeValue<DateTime>("new_lastqueriedon").Kind);
+            Assert.Equal("Payment cancelled", target.GetAttributeValue<string>("new_providermessage"));
+            Assert.False(target.Attributes.ContainsKey("new_amount"));
+            Assert.Equal(100000004, target.GetAttributeValue<OptionSetValue>("new_intentstatus").Value);
+            row["new_intentstatus"] = target["new_intentstatus"];
+            row.RowVersion = "8";
+            return new UpdateResponse();
+        });
+        var store = new D365ActivationIntentStore(manager.Object, diagnostics, clock.Object);
+        var intent = Assert.IsType<ActivationIntent>(await store.FindByTenantAsync(tenant, default));
+        var cancellation = new ActivationPaymentEvidence(true, intent.OrderNumber, intent.Amount, intent.Currency,
+            ActivationPaymentStatus.Cancelled, false, "cancelled", "Cancel", "Payment cancelled");
+
+        Assert.Null(await store.TryRecordAsync(intent, ActivationPaymentStatus.Cancelled, cancellation, default));
+        var saved = Assert.IsType<ActivationIntent>(await store.TryRecordAsync(intent, ActivationPaymentStatus.Cancelled,
+            cancellation with { IsOriginalOrderQuery = true }, default));
+        Assert.Equal("8", saved.Version);
+        Assert.Equal(ActivationPaymentStatus.Cancelled, saved.Status);
+        Assert.Null(await store.TryRecordAsync(saved, ActivationPaymentStatus.Unknown, null, default));
+        sdk.Verify(service => service.Execute(It.IsAny<UpdateRequest>()), Times.Once);
+    }
+
+    /// <summary>注入不同組織的正式識別，驗證不取得付款列、不建立訂單。</summary>
+    [Fact]
+    public async Task Intent_WrongOrganization_StopsBeforeDataAccess()
+    {
+        SetOrganization(Guid.NewGuid());
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            CreateStore().GetOrCreateAsync(tenant, 1m, "TWD", ActivationPaymentMethod.DirectPayment, default));
+        sdk.Verify(service => service.Execute(It.IsAny<RetrieveRequest>()), Times.Never);
+        sdk.Verify(service => service.Create(It.IsAny<Entity>()), Times.Never);
+    }
+
+    /// <summary>建立短期資料層，被借用的診斷與租約管理器仍由案例管理。</summary>
+    private D365ActivationIntentStore CreateStore() => new(manager.Object, diagnostics);
+
+    /// <summary>組織名稱保持相同，藉由獨立 ID 識別測試複本，避免名稱相同時越界。</summary>
+    private void SetOrganization(Guid id)
+    {
+        var response = new RetrieveCurrentOrganizationResponse();
+        response.Results["Detail"] = new OrganizationDetail { UniqueName = "goodshepherd20", OrganizationId = id };
+        sdk.Setup(service => service.Execute(It.IsAny<RetrieveCurrentOrganizationRequest>())).Returns(response);
+    }
+
+    /// <summary>建立已確認替代鍵和查閱的純合成資料列，使用和正式 SDK 相同的資料型別。</summary>
+    private Entity IntentRow()
+    {
+        Guid id = Guid.NewGuid();
+        return new Entity("new_paymentintent", id)
+        {
+            RowVersion = "7",
+            ["new_tenantid"] = new EntityReference("account", tenant),
+            ["new_product"] = "GoodShepherd2",
+            ["new_purpose"] = new OptionSetValue(100000000),
+            ["new_merchantorderno"] = id.ToString("N"),
+            ["new_amount"] = 1,
+            ["new_activationmode"] = new OptionSetValue(100000000),
+            ["new_intentstatus"] = new OptionSetValue(100000000)
+        };
+    }
+
+    /// <summary>核對 SDK 查找使用兩個正式鍵欄，而非使用者提供的教會名稱或資料列位置。</summary>
+    private void VerifyTenantKey(RetrieveRequest query)
+    {
+        Assert.Equal("new_paymentintent", query.Target.LogicalName);
+        Assert.Equal(2, query.Target.KeyAttributes.Count);
+        var reference = Assert.IsType<EntityReference>(query.Target.KeyAttributes["new_tenantid"]);
+        Assert.Equal("account", reference.LogicalName);
+        Assert.Equal(tenant, reference.Id);
+        Assert.Equal(100000000, Assert.IsType<OptionSetValue>(query.Target.KeyAttributes["new_purpose"]).Value);
+    }
+
+    /// <summary>模擬替代鍵真正查無，與空白或型別不符的 SDK 成功結果區分。</summary>
+    private static RetrieveResponse Read(Entity? row)
+    {
+        if (row is null) throw Fault(0x80060891);
+        var readback = new RetrieveResponse();
+        readback.Results["Entity"] = row;
+        return readback;
+    }
+
+    /// <summary>產生固定合成故障，只提供可判斷衝突的代碼而不帶任何供應商資料。</summary>
+    private static FaultException<OrganizationServiceFault> Fault(uint code) =>
+        new(new OrganizationServiceFault { ErrorCode = unchecked((int)code) }, "Synthetic D365 fault.");
+}

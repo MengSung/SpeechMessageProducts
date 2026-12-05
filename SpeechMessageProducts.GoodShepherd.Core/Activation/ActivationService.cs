@@ -158,6 +158,9 @@ public sealed class ActivationService(IActivationIntentStore store, IActivationP
         try { evidence = await gateway.QueryAsync(current, ct).ConfigureAwait(false); }
         catch (Exception ex) when (IsUnconfirmedResponse(ex, ct)) { evidence = null; }
         ActivationPaymentStatus decision = Classify(current, evidence, authoritativeQuery: true);
+        // 即使查詢逾時，也保存查原單的時間；合成的暫態證據不得用於認定任何終態。
+        evidence = (evidence ?? new ActivationPaymentEvidence(false, null, null, null,
+            ActivationPaymentStatus.Unknown, false)) with { IsOriginalOrderQuery = true };
         return await RecordOriginalOutcomeAsync(current, decision, evidence, ct).ConfigureAwait(false);
     }
 

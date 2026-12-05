@@ -211,9 +211,17 @@ public sealed class ActivationHostLocalTests
             .ReturnsAsync(() => current = held);
         store.Setup(item => item.TryRecordAsync(held, ActivationPaymentStatus.Unknown, null, It.IsAny<CancellationToken>()))
             .ReturnsAsync(held);
+        // 查原單逾時也保存查詢嘗試，證據仍未驗證，不能推進到終態。
+        var queryTimeout = new ActivationPaymentEvidence(false, null, null, null, ActivationPaymentStatus.Unknown, false)
+        {
+            IsOriginalOrderQuery = true
+        };
+        store.Setup(item => item.TryRecordAsync(held, ActivationPaymentStatus.Unknown, queryTimeout, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(held);
         store.Setup(item => item.TryRecordAsync(held, ActivationPaymentStatus.Unknown, accepted, It.IsAny<CancellationToken>()))
             .ReturnsAsync(held);
-        store.Setup(item => item.TryRecordAsync(held, ActivationPaymentStatus.Succeeded, evidence, It.IsAny<CancellationToken>()))
+        var queryConfirmed = evidence with { IsOriginalOrderQuery = true };
+        store.Setup(item => item.TryRecordAsync(held, ActivationPaymentStatus.Succeeded, queryConfirmed, It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => current = paid);
         store.Setup(item => item.FindByOrderAsync(order, It.IsAny<CancellationToken>())).ReturnsAsync(() => current);
         var gateway = new Mock<IActivationPaymentGateway>(MockBehavior.Strict);
@@ -287,17 +295,17 @@ public sealed class ActivationHostLocalTests
         using var repeated = await PostActivationAsync(host, prefix + (trial ? "direct" : "trial"), applicantToken);
         foreach (var result in new[] { response, repeated })
         {
+            bool hasCheckout = releaseCheckout && ReferenceEquals(result, response);
+            Assert.Equal(hasCheckout || confirmByQuery ? HttpStatusCode.OK : HttpStatusCode.Accepted, result.StatusCode);
             Assert.True(result.Headers.CacheControl?.NoStore);
             using var body = JsonDocument.Parse(await result.Content.ReadAsStringAsync());
-            if (releaseCheckout && ReferenceEquals(result, response))
+            if (hasCheckout)
             {
-                Assert.Equal(HttpStatusCode.OK, result.StatusCode);
                 Assert.Equal(2, body.RootElement.EnumerateObject().Count());
                 Assert.Equal("checkout", body.RootElement.GetProperty("status").GetString());
                 Assert.Equal(checkoutUrl, body.RootElement.GetProperty("checkoutUrl").GetString());
                 continue;
             }
-            Assert.Equal(confirmByQuery ? HttpStatusCode.OK : HttpStatusCode.Accepted, result.StatusCode);
             var property = Assert.Single(body.RootElement.EnumerateObject());
             Assert.Equal("status", property.Name);
             Assert.Equal(confirmByQuery ? "waitingForSlot" : "processing", property.Value.GetString());
@@ -421,7 +429,8 @@ public sealed class ActivationHostLocalTests
         store.Setup(s => s.GetOrCreateAsync(tenant, 1m, "TWD", method, CancellationToken.None)).ReturnsAsync(intent);
         store.Setup(s => s.FindByOrderAsync(It.IsAny<string>(), CancellationToken.None))
             .ReturnsAsync((string requestedOrder, CancellationToken _) => requestedOrder == order ? current : null);
-        store.Setup(s => s.TryRecordAsync(intent, status, result, CancellationToken.None))
+        var recordedQuery = result with { IsOriginalOrderQuery = true };
+        store.Setup(s => s.TryRecordAsync(intent, status, recordedQuery, CancellationToken.None))
             .ReturnsAsync(() => current = intent with { Status = status, Version = "2" });
         if (status == ActivationPaymentStatus.Unknown)
         {

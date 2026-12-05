@@ -66,6 +66,10 @@ public sealed record ActivationPaymentEvidence(bool Authenticated, string? Order
     [JsonIgnore]
     public Uri? CheckoutUrl { get; init; }
 
+    /// <summary>只由啟用服務在原單查詢結束後設定，讓資料層紀錄查詢嘗試。建立回覆與回呼不設定。</summary>
+    [JsonIgnore]
+    public bool IsOriginalOrderQuery { get; init; }
+
     /// <summary>一般診斷不可自動展開銀行欄位或識別。</summary>
     public override string ToString() => nameof(ActivationPaymentEvidence);
 }

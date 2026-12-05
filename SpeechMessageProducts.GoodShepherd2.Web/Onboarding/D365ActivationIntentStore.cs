@@ -1,0 +1,313 @@
+/*
+ * 檔案整體說明
+ * 目的與定位：將 G1-3 付款意圖映射到 goodshepherd20 已發布的 new_paymentintent 與兩個替代鍵。
+ * 主要流程：每次先核對實際測試組織、固定產品和有效測試教會；以教會及啟用用途取得原意圖。
+ * 首次以 SDK Create 建立由伺服器產生的唯一訂單，若資料庫拒重只讀回既有列。更新只送原主鍵及 RowVersion，
+ * 保留原教會、訂單、金額和付款方式。寫入後以原鍵讀回並驗證。任何終態後的更新一律拒絕。
+ * 信任與隔離：只有產品已驗的教會及供應商證據可呼叫本轉接器。固定幣別與狀態欄位按 CR-A-005 映射。
+ * 不接收請求本文、金鑰、權杖或付款頁。供應商診斷文字由呼叫端先確認為非機密，再按已發布欄位界限保存。
+ * 資源與驗證：每操作只借用一個同步 SDK 租約，容器擁有 manager。檢查呼叫端取消後才啟動寫入；
+ * 已送出的寫入先讀回才歸還，避免把取消誤報成未寫入。未知失敗保留原例外，故障租約淘汰，不跨請求保留資料。
+ * 合成測試驗證鍵與欄位、跨產品及組織拒絕、CAS、結果確認和釋放。部署接線須有線 C 的實機守門與讀回證據。
+ */
+using System.Globalization;
+using System.ServiceModel;
+using Microsoft.Crm.Sdk.Messages;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Query;
+using SpeechMessageProducts.GoodShepherd.Core.Activation;
+using ToolUtilityNameSpace.Dataverse;
+using ToolUtilityNameSpace.Diagnostics;
+
+namespace SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
+
+/// <summary>在受控測試組織內讀取原付款意圖，並以正式鍵和版本維持跨主機唯一性。</summary>
+internal sealed class D365ActivationIntentStore(IDataverseConnectionManager manager, ExceptionDiagnostics diagnostics,
+    TimeProvider? clock = null)
+    : IActivationIntentStore
+{
+    private const string Table = "new_paymentintent";
+    private const string Account = "account";
+    private const string TenantField = "new_tenantid";
+    private const string ProductField = "new_product";
+    private const string PurposeField = "new_purpose";
+    private const string OrderField = "new_merchantorderno";
+    private const string AmountField = "new_amount";
+    private const string StatusField = "new_intentstatus";
+    private const string ModeField = "new_activationmode";
+    private const int Activation = 100000000;
+    private const int Yes = 100000001;
+    private const int MissingKey = unchecked((int)0x80060891);
+    private const int DuplicateKey = unchecked((int)0x80060892);
+    private const int ChangedVersion = unchecked((int)0x80060882);
+
+    /// <summary>依已驗 test account 與啟用用途查找。只有 SDK 明確回鍵不存在時回空值。</summary>
+    public Task<ActivationIntent?> FindByTenantAsync(Guid tenantId, CancellationToken ct) =>
+        ExecuteAsync(service =>
+        {
+            RequireTestTenant(service, tenantId, ct);
+            return ReadByTenant(service, tenantId);
+        }, ct);
+
+    /// <summary>依固定產品和原商戶訂單查找，重新核對列的教會仍屬本部署的有效測試帳戶。</summary>
+    public Task<ActivationIntent?> FindByOrderAsync(string orderNumber, CancellationToken ct) =>
+        ExecuteAsync(service =>
+        {
+            var orderKey = new KeyAttributeCollection
+            {
+                [ProductField] = GoodShepherd2Product.Name, [OrderField] = ValidOrder(orderNumber)
+            };
+            var saved = Read(service, orderKey);
+            if (saved is null) return null;
+            if (!string.Equals(saved.OrderNumber, orderNumber, StringComparison.Ordinal))
+                throw new InvalidOperationException("The activation order does not match the lookup.");
+            RequireTestTenant(service, saved.TenantId, ct);
+            return saved;
+        }, ct);
+
+    /// <summary>只有首次建立可選擇付款方式。SDK Create 失去回應時，上層重試仍從同一教會鍵讀回。</summary>
+    public Task<ActivationIntent> GetOrCreateAsync(Guid tenantId, decimal amount, string currency,
+        ActivationPaymentMethod method, CancellationToken ct) =>
+        ExecuteAsync(service =>
+        {
+            if (!ActivationService.IsValidAmount(amount) || currency != ActivationService.Currency)
+                throw new ArgumentException("Activation amount or currency is invalid.");
+            int mode = WriteMode(method);
+            RequireTestTenant(service, tenantId, ct);
+            var saved = ReadByTenant(service, tenantId);
+            if (saved is not null) return saved;
+
+            Guid id = Guid.NewGuid();
+            string order = id.ToString("N");
+            var row = new Entity(Table, id)
+            {
+                ["new_name"] = order,
+                [TenantField] = new EntityReference(Account, tenantId),
+                [ProductField] = GoodShepherd2Product.Name,
+                [PurposeField] = new OptionSetValue(Activation),
+                [OrderField] = order,
+                [AmountField] = decimal.ToInt32(amount),
+                [StatusField] = new OptionSetValue(WriteStatus(ActivationPaymentStatus.Pending)),
+                [ModeField] = new OptionSetValue(mode)
+            };
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                if (service.Create(row) != id)
+                    throw new InvalidOperationException("The activation intent creation returned a different identity.");
+            }
+            catch (FaultException<OrganizationServiceFault> exception) when (exception.Detail?.ErrorCode == DuplicateKey)
+            {
+                if (ReadByTenant(service, tenantId) is { } winner) return winner;
+                throw;
+            }
+
+            var created = ReadByTenant(service, tenantId);
+            if (created is null || created.Id != id || created.OrderNumber != order ||
+                created.Amount != amount || created.Method != method)
+                throw new InvalidOperationException("The original activation order could not be confirmed.");
+            return created;
+        }, ct);
+
+    /// <summary>比對原意圖快照後做一次條件更新。讀回發現已被別的操作推進時回空值，由服務查回勝出的原單。</summary>
+    public Task<ActivationIntent?> TryRecordAsync(ActivationIntent expected, ActivationPaymentStatus status,
+        ActivationPaymentEvidence? evidence, CancellationToken ct) =>
+        ExecuteAsync<ActivationIntent?>(service =>
+        {
+            ArgumentNullException.ThrowIfNull(expected);
+            RequireTestTenant(service, expected.TenantId, ct);
+            var current = ReadByTenant(service, expected.TenantId);
+            if (current != expected || !CanRecord(expected, status, evidence))
+                return null;
+
+            var update = new Entity(Table, expected.Id) { RowVersion = expected.Version };
+            update[StatusField] = new OptionSetValue(WriteStatus(status));
+            CopyDiagnostic(update, "new_providerstatus", evidence?.ProviderStatus, 50);
+            CopyDiagnostic(update, "new_providercode", evidence?.ProviderCode, 64);
+            CopyDiagnostic(update, "new_providermessage", evidence?.ProviderMessage, 2000);
+            if (evidence is { IsOriginalOrderQuery: true })
+                update["new_lastqueriedon"] = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                if (service.Execute(new UpdateRequest { Target = update, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches })
+                    is not UpdateResponse)
+                    throw new InvalidOperationException("The activation update returned an invalid response.");
+            }
+            catch (FaultException<OrganizationServiceFault> exception) when (exception.Detail?.ErrorCode == ChangedVersion)
+            {
+                return null;
+            }
+
+            var updated = ReadByTenant(service, expected.TenantId);
+            if (updated is null || updated != (expected with { Status = updated.Status, Version = updated.Version }) ||
+                updated.Version == expected.Version)
+                throw new InvalidOperationException("The activation outcome readback is inconsistent.");
+            return updated.Status == status ? updated : null;
+        }, ct);
+
+    /// <summary>暫態允許保留未知。終態須有已驗證且完全相符的供應商證據，失敗另須有已知拒絕碼。</summary>
+    private static bool CanRecord(ActivationIntent current, ActivationPaymentStatus status, ActivationPaymentEvidence? evidence)
+    {
+        if (current.Status == ActivationPaymentStatus.Pending)
+            return status == ActivationPaymentStatus.Unknown && evidence is null;
+        if (current.Status != ActivationPaymentStatus.Unknown) return false;
+        if (status == ActivationPaymentStatus.Unknown) return true;
+        return status is ActivationPaymentStatus.Succeeded or ActivationPaymentStatus.Failed or ActivationPaymentStatus.Cancelled &&
+            evidence is { Authenticated: true } && evidence.Status == status && evidence.OrderNumber == current.OrderNumber &&
+            evidence.Amount == current.Amount && evidence.Currency == current.Currency &&
+            (status != ActivationPaymentStatus.Failed || evidence.KnownRejection) &&
+            (status != ActivationPaymentStatus.Cancelled || evidence.IsOriginalOrderQuery);
+    }
+
+    /// <summary>只使用正式教會查閱及用途鍵，並核對回傳資料的教會識別，避免跨範圍接受資料。</summary>
+    private static ActivationIntent? ReadByTenant(IOrganizationService service, Guid tenantId)
+    {
+        var key = new KeyAttributeCollection
+        {
+            [TenantField] = new EntityReference(Account, tenantId), [PurposeField] = new OptionSetValue(Activation)
+        };
+        var row = Read(service, key);
+        if (row is not null && row.TenantId != tenantId)
+            throw new InvalidOperationException("Invalid activation tenant readback.");
+        return row;
+    }
+
+    /// <summary>經正式替代鍵取得最少欄位，重驗產品、用途、狀態、金額、主鍵及列版本後才交付不可變快照。</summary>
+    private static ActivationIntent? Read(IOrganizationService service, KeyAttributeCollection key)
+    {
+        Entity? row;
+        try
+        {
+            row = (service.Execute(new RetrieveRequest
+            {
+                Target = new EntityReference(Table, key),
+                ColumnSet = new ColumnSet(TenantField, ProductField, PurposeField, OrderField, AmountField, StatusField, ModeField, "versionnumber")
+            }) as RetrieveResponse)?.Entity;
+        }
+        catch (FaultException<OrganizationServiceFault> exception) when (exception.Detail?.ErrorCode == MissingKey)
+        {
+            return null;
+        }
+
+        if (row is not { LogicalName: Table } || row.Id == Guid.Empty ||
+            row.GetAttributeValue<string>(ProductField) != GoodShepherd2Product.Name ||
+            row.GetAttributeValue<OptionSetValue>(PurposeField)?.Value != Activation ||
+            row.GetAttributeValue<EntityReference>(TenantField) is not { LogicalName: Account } tenant || tenant.Id == Guid.Empty ||
+            row.GetAttributeValue<string>(OrderField) is not { } order || !Guid.TryParseExact(order, "N", out var orderId) || orderId != row.Id ||
+            !row.TryGetAttributeValue<int>(AmountField, out int amount) || !ActivationService.IsValidAmount(amount))
+            throw new InvalidOperationException("Invalid activation intent readback.");
+
+        string? version = row.RowVersion;
+        if (version is null && row.TryGetAttributeValue<long>("versionnumber", out long number))
+            version = number.ToString(CultureInfo.InvariantCulture);
+        if (version is null || !long.TryParse(version, NumberStyles.None, CultureInfo.InvariantCulture, out long parsed) || parsed <= 0)
+            throw new InvalidOperationException("The activation intent has no usable record version.");
+
+        return new ActivationIntent(row.Id, tenant.Id, ValidOrder(order), amount, ActivationService.Currency,
+            ReadStatus(row.GetAttributeValue<OptionSetValue>(StatusField)?.Value), version,
+            ReadMode(row.GetAttributeValue<OptionSetValue>(ModeField)?.Value));
+    }
+
+    /// <summary>不讓非本產品、已停用或非 F12 測試教會存取啟用金流資料。</summary>
+    private static void RequireTestTenant(IOrganizationService service, Guid tenantId, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (tenantId == Guid.Empty) throw new ArgumentException("A verified test tenant is required.", nameof(tenantId));
+        var row = service.Retrieve(Account, tenantId, new ColumnSet(ProductField, "statecode", "new_istenant", "new_istesttenant"));
+        if (row is not { LogicalName: Account } || row.Id != tenantId ||
+            row.GetAttributeValue<string>(ProductField) != GoodShepherd2Product.Name ||
+            row.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0 ||
+            row.GetAttributeValue<OptionSetValue>("new_istenant")?.Value != Yes ||
+            row.GetAttributeValue<OptionSetValue>("new_istesttenant")?.Value != Yes)
+            throw new InvalidOperationException("Activation requires a current test tenant.");
+        ct.ThrowIfCancellationRequested();
+    }
+
+    /// <summary>借用單一租約，先對實際 SDK 組織進行權威核身。次要清理錯誤不覆蓋原例外。</summary>
+    private Task<TResult> ExecuteAsync<TResult>(Func<IOrganizationService, TResult> execute, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var lease = manager.Acquire(ct);
+        Exception? primary = null;
+        try
+        {
+            var service = lease.Service;
+            if (service.Execute(new RetrieveCurrentOrganizationRequest()) is not RetrieveCurrentOrganizationResponse response ||
+                response.Detail is not { UniqueName: "goodshepherd20" } detail ||
+                detail.OrganizationId != D365TenantApplicationAccountLookup.TestOrganizationId)
+                throw new InvalidOperationException("Activation requires the approved test organization.");
+            ct.ThrowIfCancellationRequested();
+            return Task.FromResult(execute(service));
+        }
+        catch (Exception exception)
+        {
+            primary = exception;
+            if (exception is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                try { lease.MarkFaulted(); }
+                catch (Exception cleanup) { _ = diagnostics.Report(cleanup, "GoodShepherd2.ActivationIntent.Fault"); }
+            }
+            throw;
+        }
+        finally
+        {
+            try { lease.Dispose(); }
+            catch (Exception cleanup) when (primary is not null)
+            {
+                _ = diagnostics.Report(cleanup, "GoodShepherd2.ActivationIntent.Release");
+            }
+        }
+    }
+
+    /// <summary>保留已清理的供應商文字原值；缺值不覆蓋已保存的診斷，超過發布界限或含控制字元時拒絕寫入該欄。</summary>
+    private static void CopyDiagnostic(Entity row, string field, string? value, int limit)
+    {
+        if (value is { Length: > 0 } && value.Length <= limit && !value.Any(char.IsControl))
+            row[field] = value;
+    }
+
+    /// <summary>原始訂單由本資料層產生，必須可無損查回，不接受替代拼寫或外部任意字串。</summary>
+    private static string ValidOrder(string order) =>
+        Guid.TryParseExact(order, "N", out var id) && id != Guid.Empty && order == id.ToString("N")
+            ? order : throw new ArgumentException("Invalid activation order number.", nameof(order));
+
+    /// <summary>參照發布讀回填入兩種正式啟用方式，禁止未知付款方式建立。</summary>
+    private static int WriteMode(ActivationPaymentMethod mode) => mode switch
+    {
+        ActivationPaymentMethod.TrialCardBinding => 100000000,
+        ActivationPaymentMethod.DirectPayment => 100000001,
+        _ => throw new ArgumentOutOfRangeException(nameof(mode))
+    };
+
+    /// <summary>只接受 CR-A-005 已發布的兩個選項值，遇到未知資料停止恢復付款。</summary>
+    private static ActivationPaymentMethod ReadMode(int? mode) => mode switch
+    {
+        100000000 => ActivationPaymentMethod.TrialCardBinding,
+        100000001 => ActivationPaymentMethod.DirectPayment,
+        _ => throw new InvalidOperationException("Invalid saved activation mode.")
+    };
+
+    /// <summary>把產品狀態對應至已讀回的五個選項，任何未定義值禁止寫入。</summary>
+    private static int WriteStatus(ActivationPaymentStatus status) => status switch
+    {
+        ActivationPaymentStatus.Pending => 100000000,
+        ActivationPaymentStatus.Unknown => 100000001,
+        ActivationPaymentStatus.Succeeded => 100000002,
+        ActivationPaymentStatus.Failed => 100000003,
+        ActivationPaymentStatus.Cancelled => 100000004,
+        _ => throw new ArgumentOutOfRangeException(nameof(status))
+    };
+
+    /// <summary>只把已定義的正式付款狀態交給 Core，避免未知選項被當成待重新付款。</summary>
+    private static ActivationPaymentStatus ReadStatus(int? status) => status switch
+    {
+        100000000 => ActivationPaymentStatus.Pending,
+        100000001 => ActivationPaymentStatus.Unknown,
+        100000002 => ActivationPaymentStatus.Succeeded,
+        100000003 => ActivationPaymentStatus.Failed,
+        100000004 => ActivationPaymentStatus.Cancelled,
+        _ => throw new InvalidOperationException("Invalid saved activation status.")
+    };
+}
