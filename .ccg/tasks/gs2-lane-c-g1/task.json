@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "G2-0 goodshepherd20 phase 10 套用、獨立 SDK 驗證、LiveGS2 17／17、九鍵及六檢視讀回完成，已通知線 A、B。按 §4／§5 核對整合基底及進度資料；C-049 與 M2 依各自前置。",
+  "nextAction": "goodshepherd20 G2-0 與 CX-002／008 實機證據已交接，整合候選守門 12,853 項通過。待 M2 全線合併及稽核前置；CX-001 待線 A 合成案件，CX-001／003 待共用變更單審查。",
   "createdAt": "2026-12-04T01:46:00+08:00",
   "branch": "gs2/lane-c",
   "reviewStatus": "外部雙模型審查因供應商額度不足未完成"
