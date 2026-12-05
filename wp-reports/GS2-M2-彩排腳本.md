@@ -147,3 +147,7 @@ M2 步驟 1–4 覆蓋新教會的申請至啟用。步驟 7 使用步驟 1–3 
 2026-12-05 01:33 Asia/Taipei (UTC+08:00)｜M2 候選 a45d23cee 已對固定 goodshepherd20 組織識別、測試 Channel 與排程選項執行離線部署乾跑。計畫核對 D365APP01、GoodShepherd2Test 站台及集區、9443、備份要求，遠端驗證標記 Pending。部署腳本離線 38 項通過。回執 m2-a45d23cee-deployment-preview.log，SHA-256 131EF26860850AB3EA4D93C29760EC00D3AFEF86B721A4D6BDC1D6F70B995474。
 
 2026-12-05 16:07 Asia/Taipei (UTC+08:00)｜以已合併的 b4236d316 接回牧養清理及資源比較候選，保留線 A／B／C 合成教會代碼、g201 小組長及 CX-008 的單一管理角色授權。F12 定向 296／296，部署套件離線 3,606／3,606，基線比較器 6／6。回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/offline-20261205-160315；部署套件 SHA-256 C2F674DD830D6CEFF409AC71E5AA34C55606280820729F8B969868DE31B55F99，資源比較器 SHA-256 FFD6DCBF9A1BC8D16C4976179003CDFA93794BD43043EDCBDB36E2300474DCF5。 本回合未部署測試站、備份或建立彩排資料。待 03 §6 前置，先封存實機基線與備份，再加載會友與必要小組。C-006 為 03 §6 用語修正，M2 不載入課程。
+
+2026-12-05 17:45 Asia/Taipei (UTC+08:00)｜核對精確 M2 候選 c964c7056430d58bd291944840142d3969274ed2，基底 b4236d316209474392538b82d999e3a855dd4fa7。Release 0 錯誤、68 警告，32 組 12,859 項通過，0 失敗、0 略過。檔案說明 2,722 檔、編碼 8 檔、方案清單通過。測試 SHA-256 50277D2FF36466B29E04AFF7C9992DDCDAFA3F5CFE044DF2FA54706286A75EA9，完整回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/integration-20261205-161921。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-05 17:45 Asia/Taipei (UTC+08:00)｜M2 只依 C-006 載入會友與必要小組。步驟 7 必須使用步驟 1–3 啟用的甲。現行 F12 create 會先建一筆試用 account，CX-001 的共用候選只涵蓋 g101–g199。GS2-C-M2-F12-HANDOFF-001 待確認彩排代碼使用同一案件綁定接點。核定前維持同一教會身分檢查及現有方案範圍。

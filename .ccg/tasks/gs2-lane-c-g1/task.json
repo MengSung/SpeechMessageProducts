@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "G1-0b、G1-8、G2-0 已合併，最新整合 b4236d316。M2 清理候選離線 3,606 項、資源比較 6 項通過。M2 實機待全線 G1 合併及稽核前置，CX-001 待線 A 合成案件，CX-001／003 待共用變更單審查。",
+  "nextAction": "G1-0b、G1-8、G2-0 已合併。M2 候選全方案 12,859 項通過，待全線 G1 合併、稽核前置及 F12 甲教會接點。CX-001 三個合成案件識別已收，正式案件讀回與 CX-001／003 共用變更單審查待補。",
   "createdAt": "2026-12-04T01:46:00+08:00",
   "branch": "gs2/lane-c",
   "reviewStatus": "外部雙模型審查因供應商額度不足未完成"
