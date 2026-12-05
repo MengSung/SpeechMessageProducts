@@ -73,7 +73,7 @@
 python -B tools/GoodShepherd2Test/compare_m2_baseline.py "<before.json>" "<after.json>"
 ~~~
 
-回執使用 UTF-8 JSON。前後使用相同 organization、organizationId、runId、deploymentSha 與各 Channel 的 lineChannelId。organization 為 goodshepherd20，organizationId 由 SDK 核身讀回，runId 為本輪 GUID，deploymentSha 為該測試站部署的 40 位整合 SHA，capturedAt 使用附時區的 ISO 時間。lineChannelId 使用權威讀回的正式 LINE 數字識別，按字串保存。任兩個測試 Channel 不得用同一正式識別。計數使用非負整數。
+回執使用 UTF-8 JSON。前後使用相同 organization、organizationId、runId、deploymentSha、workerProcess 與各 Channel 的 lineChannelId。organization 為 goodshepherd20，organizationId 由 SDK 核身讀回，runId 為本輪 GUID，deploymentSha 為該測試站部署的 40 位整合 SHA，capturedAt 使用附時區的 ISO 時間。lineChannelId 使用權威讀回的正式 LINE 數字識別，按字串保存。任兩個測試 Channel 不得用同一正式識別。計數使用非負整數。
 
 | 區塊 | 欄位及取樣方式 |
 |---|---|
@@ -83,7 +83,7 @@ python -B tools/GoodShepherd2Test/compare_m2_baseline.py "<before.json>" "<after
 
 比較器以逐項一致為通過條件，輸出原始回執雜湊及有差異的計數位置。清理驗收還須保存正式主鍵讀回、部署版本、資料庫與 UI 備份、前版部署包證據。
 
-前後在相同的運作狀態取樣，記錄實際測試站版本、程序識別、組織與 Channel 正式身分。F11 取 `HostingMeters.GetSnapshot()` 的即時總數，或本次 Host 啟動起即收集的等價計數。中途開始觀測時只收到增減量，應保留待補。首筆測試寫入前先確定兩間教會代碼在權威範圍均未使用，才能記下其初始筆數。HostStopped 收據只佐證停機排空。健康端點只佐證就緒。基線需有執行中各項計數的原始證據。若權威計數來源不可達、資料不完整或讀取仍受停寫事件的維護限制，該欄標實機待補，取得有效證據後才能判定回到基線。
+前後在相同的運作狀態取樣，記錄實際測試站版本、程序識別、組織與 Channel 正式身分。workerProcess 含 pid（正整數）與 startedAt（附時區的 ISO 啟動時間）。以 D365APP01 的 GoodShepherd2Test 集區查出當時唯一服務的 worker，在 F11 讀值前後比對相同 PID 與啟動時刻。遇交疊啟動先等單一程序可核身。換程序、PID 被重用或 F11 樣本來源無法確認時，本輪保留清理讀回與原因，資源回到原 Host 基線維持待驗。F11 取 `HostingMeters.GetSnapshot()` 的即時總數，或本次 Host 啟動起即收集的等價計數。中途開始觀測時只收到增減量，應保留待補。首筆測試寫入前先確定兩間教會代碼在權威範圍均未使用，才能記下其初始筆數。HostStopped 收據只佐證停機排空。健康端點只佐證就緒。基線需有執行中各項計數的原始證據。若權威計數來源不可達、資料不完整或讀取仍受停寫事件的維護限制，該欄標實機待補，取得有效證據後才能判定回到基線。
 
 2026-12-04 20:50 Asia/Taipei (UTC+08:00)｜版控 M2 範本已由 G1-8 匯入引擎在合成 SDK 驗證。共建立 20 個獨立會友 ID，兩筆同名的手機號碼不同。重送回原批次與原會友集合，交易呼叫維持一次。基線比較器三項測試通過。測試站備份、開通銜接、小組及精確清理仍待實機。
 
@@ -155,3 +155,5 @@ M2 步驟 1–4 覆蓋新教會的申請至啟用。步驟 7 使用步驟 1–3 
 2026-12-05 18:30 Asia/Taipei (UTC+08:00)｜M2 基線按測試站部署 SHA 與正式 LINE Channel ID 核對前後來源，即使資源計數相同，換頻道、換部署或缺來源欄仍拒絕。定向 7／7，回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/baseline-exact-source，SHA-256 44CCCAB1B427460E9C0888269E2629CD1871DDCD1674A66C8B06E53599EE715C。實機取樣、備份、甲教會接點及載入仍待 03 §6 前置。
 
 2026-12-05 18:56 Asia/Taipei (UTC+08:00)｜M2 取樣複核。合成程序在 listener 加入前已保留 1，listener 累計 0，排空後 listener 累計 -1、程序即時快照為 0。回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/observability/meter-listener-20261205-184957/result.log，SHA-256 063F1FDC663577CF5DFFA68ED8F4705A2DF498ED47E050D3CF79985AB9C0D26D。現行 F11 收據的 HostStopped 只證明停機排空。GS2-C-M2-F11-SAMPLE-001 記錄運作中絕對值取樣缺項，實機仍待 03 §6 前置。
+
+2026-12-05 19:06 Asia/Taipei (UTC+08:00)｜M2 基線加入 IIS worker 的 PID 與具時區啟動時刻。確認同一版本發生回收或 PID 重用時，相等計數不會被當成原 Host 的排空證據。定向 10／10，測試 SHA-256 AD33D6A885314FCF7D128BB4EA39DC414531E1940663E1C8EB6B949BF9C17846。D365APP01 19:05 的 GoodShepherd2Test 集區先讀到 Started、0 worker。測試站嚴格 TLS 的 loopback /health/live GET 回 200 後，兩次均讀回相同 PID、啟動時刻與發佈路徑。合成測試與實機身分回執均在 C:/ProgramData/SpeechMessage/evidence/gs2/M2/worker-baseline-20261205-190230，實機身分 SHA-256 23BA1F9337304A057F1DDD9DCC8F5308606C1B8B059F5AFF9FC42173B70B243A。這次取得佇列與租約的取樣來源身分，絕對計數仍待 F11 接點。外部雙模型審查因供應商額度不足未完成。

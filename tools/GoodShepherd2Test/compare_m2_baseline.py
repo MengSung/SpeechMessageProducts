@@ -1,7 +1,7 @@
 # 檔案整體說明
 # 目的與定位：比對 M2 彩排前與清理後的純計數證據，確認資源回到同一回合的基線。
 # 主要功能與流程：以固定 goodshepherd20 複本與回合識別核對兩份本機收據，逐項比較
-# 佇列、Hangfire、連線、每個 Channel 及每間測試教會。換部署或正式 Channel、任何範圍或計數缺漏皆中止，
+# 佇列、Hangfire、連線、每個 Channel 及每間測試教會。換部署、工作程序或正式 Channel 與任何範圍、計數缺漏皆中止，
 # 不用總和掩蓋個別差異。通過時回傳兩份原檔的 SHA-256，差異時只列固定資源位置。
 # 使用邊界與維護：每份檔案最多 64 KiB，在 with 區塊讀取並關閉。不建立網路連線、
 # 背景工作或暫存檔。數據由彩排腳本的權威來源取得，精確主鍵清理另有讀回清冊。
@@ -55,7 +55,7 @@ def counts(value, expected):
 def receipt(document):
     """同一固定複本使用唯一回合與具時區的實際取樣時間。"""
     if not isinstance(document, dict) or set(document) != {
-        "organization", "organizationId", "runId", "capturedAt", "deploymentSha", "host", "channels", "tenants"
+        "organization", "organizationId", "runId", "capturedAt", "deploymentSha", "workerProcess", "host", "channels", "tenants"
     }:
         raise ValueError("基線收據欄位不符。")
     if document["organization"] != "goodshepherd20" or document["organizationId"] != ORG_ID:
@@ -72,6 +72,17 @@ def receipt(document):
     deployment = document["deploymentSha"]
     if not isinstance(deployment, str) or re.fullmatch(r"[0-9a-f]{40}", deployment) is None or deployment == "0" * 40:
         raise ValueError("基線部署 SHA 不符。")
+
+    worker = document["workerProcess"]
+    if not isinstance(worker, dict) or set(worker) != {"pid", "startedAt"}:
+        raise ValueError("基線工作程序識別不完整。")
+    pid = worker["pid"]
+    started = worker["startedAt"]
+    if type(pid) is not int or pid <= 0 or not isinstance(started, str):
+        raise ValueError("基線工作程序識別不符。")
+    started_at = datetime.fromisoformat(started)
+    if started_at.utcoffset() is None or started_at > captured:
+        raise ValueError("基線工作程序時序不符。")
 
     host = counts(document["host"], HOST)
     channels = document["channels"]
@@ -94,7 +105,7 @@ def receipt(document):
         re.fullmatch(r"g0(?:0[1-9]|[1-4][0-9])", code) is None for code in tenants
     ):
         raise ValueError("基線測試教會範圍不符。")
-    return run, captured, (deployment, channel_ids), {
+    return run, captured, (deployment, (pid, started_at), channel_ids), {
         "host": host,
         **channel_counts,
         **{f"tenant.{key}": counts(value, TENANT) for key, value in tenants.items()},
@@ -174,7 +185,7 @@ def compare_cleanup(before, after, prior, current, created):
     first_run, first_sample, first_scope, _ = receipt(before)
     last_run, last_sample, last_scope, _ = receipt(after)
     if first_run != last_run or first_scope != last_scope:
-        raise ValueError("清理前後部署或正式 Channel 範圍不符。")
+        raise ValueError("清理前後部署、工作程序或正式 Channel 範圍不符。")
     inventory_time, owners, identities = identity_receipt(created, before, "created")
     first_check, first_owners, first_rows = identity_receipt(prior, before, "before")
     last_check, last_owners, last_rows = identity_receipt(current, after, "after")

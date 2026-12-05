@@ -1,7 +1,7 @@
 # 檔案整體說明
 # 目的與定位：保護 M2 基線工具對固定資源範圍、完整計數及同回合時序的檢查。
 # 主要功能與流程：使用獨立合成前後收據，注入分組計數錯置、活動作業殘留、缺欄、
-# 重複欄、時序錯誤、切換部署或正式 Channel，以及清理同時漏查。逐項斷言比較結果、退出碼與雜湊。
+# 重複欄、時序錯誤、切換部署、工作程序或正式 Channel，以及清理同時漏查。逐項斷言比較結果、退出碼與雜湊。
 # 使用邊界與維護：全部資料由單案擁有，命令測試的獨立暫存目錄於 finally 路徑清除。
 # 不接觸真實組織、網路、憑證或背景服務，合成計數不代表彩排環境結果。
 
@@ -25,6 +25,7 @@ def fixture():
         "runId": "df4b6959-be45-4ac9-9535-9023fa25f65e",
         "capturedAt": "2026-12-04T20:00:00+08:00",
         "deploymentSha": "a" * 40,
+        "workerProcess": dict(pid=6420, startedAt="2026-12-04T19:58:00+08:00"),
         "host": dict(webhookRetained=0, hangfireEnqueued=0, hangfireProcessing=0,
                      hangfireScheduled=8, activeConnections=1),
         "channels": {"T00": dict(lineChannelId="2000000001", menus=1, aliases=0, availableSlots=0),
@@ -65,6 +66,37 @@ class M2BaselineTests(unittest.TestCase):
             before, after = fixture()
             mutate(after)
             with self.assertRaises(ValueError):
+                baseline.compare(before, after)
+
+    def test_matches_the_same_worker_across_timezone_formats(self):
+        """同一工作程序的啟動時刻即使以不同時區表示，仍是同一筆觀察。"""
+        before, after = fixture()
+        after["workerProcess"]["startedAt"] = "2026-12-04T11:58:00+00:00"
+        self.assertEqual([], baseline.compare(before, after))
+
+    def test_rejects_recycled_worker_with_equal_counts(self):
+        """換 PID 或回收後重用舊 PID 時，相等的資源數無法證明原 Host 已排空。"""
+        for field, value in (("pid", 6432), ("startedAt", "2026-12-04T20:50:00+08:00")):
+            before, after = fixture()
+            after["workerProcess"][field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                baseline.compare(before, after)
+
+    def test_rejects_invalid_worker_identity(self):
+        """拒絕缺工作程序、無時區、晚於取樣及不合法 PID。"""
+        for worker in (
+            None,
+            dict(pid=True, startedAt="2026-12-04T19:58:00+08:00"),
+            dict(pid=0, startedAt="2026-12-04T19:58:00+08:00"),
+            dict(pid=6420, startedAt="2026-12-04T19:58:00"),
+            dict(pid=6420, startedAt="2026-12-04T21:05:00+08:00"),
+        ):
+            before, after = fixture()
+            if worker is None:
+                after.pop("workerProcess")
+            else:
+                after["workerProcess"] = worker
+            with self.subTest(worker=worker), self.assertRaises(ValueError):
                 baseline.compare(before, after)
 
     def test_onboarding_approval_and_invite_draft_cannot_be_omitted(self):
