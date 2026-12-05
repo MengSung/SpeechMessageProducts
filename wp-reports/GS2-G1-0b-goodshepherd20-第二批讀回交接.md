@@ -23,3 +23,5 @@
 | 逐項差分 | 327CB5627EFCA2318D9666F113094E78A3B558AAE61942B95E482C3D772ED5A1 |
 
 原始回執目錄為 C:/ProgramData/SpeechMessage/evidence/gs2/G1-0b/d365/second-batch-live-20261205-0902。
+
+2026-12-05 11:11 Asia/Taipei (UTC+08:00)｜依使用者回報，12 月 5 日台北 10:30、10:43 完成的 master、msdb、MSCRM_CONFIG、goodshepherd20_MSCRM、GoodShepherd2Platform DBCC CHECKDB 均零錯誤，VM 的 chkdsk C: /scan 無問題且壞磁區 0 KB。線 C 持 test-env-d365.lock，以 WinRM 核對 D365APP01，11:04 讀取自 08:28:08 開機後的 SQL ERRORLOG 共 544 筆時間列，2905、嚴重性 25、823、824、605 均為 0，日誌磁碟剩餘 96.68%，SHA-256 FEDB924FE4F0FCA1C884D10F58CD1C0F26BAD3D78EB1303664123A8D38EB1B2E。goodshepherd20 phase 9-second SDK 前後 verify 均回 0，C-032 五筆均空值、零重複，單欄鍵 Active。當次計畫與 faf44016f 核准定義雜湊相同，待新增與待啟用鍵皆為 0，故本輪以唯讀複驗收尾。前後已發布匯出 SHA-256 均為 AF6690D0A74FC0EB32FEB76E4F21F02BD00479BACA3168AF00FA60D4162C3EC1，當次計畫 SHA-256 AD392BD06856FAEC3B2944C5874C665008B79FF4AED452C0A297B07C81DA375F。範圍為 goodshepherd20，另外兩組織延期。 證據位於 C:/ProgramData/SpeechMessage/evidence/gs2/G1-0b/d365/second-batch-recheck-20261205-110434。
