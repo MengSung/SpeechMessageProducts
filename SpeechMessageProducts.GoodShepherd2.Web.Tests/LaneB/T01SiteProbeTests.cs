@@ -4,7 +4,7 @@
 Channel 與短期 UTC 到期值。測試建立合成組態與固定時鐘輸入，不使用作業檔、真實網站、
 測試 SQL、F3 或 LINE。
 主要功能與流程：確認正常本機組合不註冊探測服務，並注入額外範圍欄、重複鍵、異常識別與
-超期工作。只有正確的固定形狀才交付可比對的純值，實機的 ACL、同站身分與鎖另須取證。
+超期工作及容量帳權限缺項。只有正確的固定形狀才交付可比對的純值，實機的 ACL、同站身分與鎖另須取證。
 使用邊界與維護：組態與 JSON 只留在單案，完畢確定歸還，不建立網路或背景工作。
 */
 using System.Text.Json;
@@ -31,6 +31,22 @@ public sealed class T01SiteProbeTests
         configuration.Sources.Clear();
         LaneBComposition.AddLaneB(host);
         Assert.DoesNotContain(host.Services, service => service.ImplementationType == typeof(T01SiteProbe));
+    }
+
+    /// <summary>失敗時只公布固定帳表操作，未知旗標不能被解讀為完整的站內 SQL 權限。</summary>
+    [Theory]
+    [InlineData(63, "")]
+    [InlineData(62, "C012.SchemaVersion2")]
+    [InlineData(59, "C012.Channel.Insert")]
+    [InlineData(31, "C012.Swap.Select")]
+    [InlineData(64, "C012.PermissionProjection")]
+    public void CapacityPreflight_ReportsExactMissingOperations(int mask, string missing)
+    {
+        var result = T01SiteProbe.ReadMissingCapacityPermissions(mask);
+        if (missing.Length == 0)
+            Assert.Empty(result);
+        else
+            Assert.Equal(missing, Assert.Single(result));
     }
 
     /// <summary>只接受必要三欄與 UTC 十五至三十分鐘，拒絕任何放寬已核定範圍的欄位。</summary>

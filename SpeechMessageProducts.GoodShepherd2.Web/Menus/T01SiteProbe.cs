@@ -3,12 +3,12 @@
 目的與定位：CX-007 的 GoodShepherd2Test 站內單次宮格探測，不提供 HTTP 入口。
 主要功能與流程：只在固定 VM、IIS 集區及測試版路徑檢查管理員控制檔。核對控制檔期限、
 F12 g201 清冊摘要、現行配發、三把寫入鎖與既有 SQL 目標。先獨占建立固定領取紀錄，再依序
-核對 T01 清冊、初始化容量帳及探測一張宮格。重啟讀到原領取檔時停止，不自動重做。
+以原站內身分查既有 C-012 第二版結構及所需物件權限，再核對 T01 清冊、初始化容量帳及探測一張宮格。重啟讀到原領取檔時停止，不自動重做。
 使用邊界與維護：管理員控制目錄只能由系統及管理員寫入，本站集區只可讀。回執子目錄另有
 明確集區寫入權，兩處皆拒絕重導及額外允許主體。只借用原 Host 的組態與 F3 目錄，不讀取、
 傳輸或匯出秘密檔。只借用原 Host 已就緒的 F4 預算，缺少時停止，不順帶初始化排程。當次背景工作由 Host
 等待排空，反序歸還 LINE owner、資料 scope 與鎖。失敗保留意圖及固定階段與 SQL
-錯誤碼，真正例外交共用診斷。完成後由維運取下控制檔並回讀關閉狀態。
+錯誤碼，權限檢查另落固定缺項。真正例外交共用診斷。完成後由維運取下控制檔並回讀關閉狀態。
 */
 using System.Security.AccessControl;
 using System.Security.Cryptography;
@@ -35,6 +35,11 @@ internal sealed class T01SiteProbe(IServiceScopeFactory scopes, IConfiguration c
     private const string MessagingKey = "2012804957";
     private const string SqlPin = @"C:\ProgramData\SpeechMessage\certs\d365-9.1-sql-strict-pin.cer";
     private const string ManifestHash = "383AD478C9A1FAD03EB0E50B00B7DCEBD98D9D987A66AD91FA51AAFA835C408E";
+    private static readonly string[] CapacityChecks =
+    [
+        "C012.SchemaVersion2", "C012.Channel.Select", "C012.Channel.Insert",
+        "C012.Reservation.Select", "C012.Reservation.Insert", "C012.Swap.Select"
+    ];
     private static readonly Guid Organization = new("ec4d281b-bbe7-f111-8cce-00155d007916");
 
     /// <summary>只在核定測試程序與存在開關時註冊一次，預設沒有背景服務或網站路由。</summary>
@@ -93,7 +98,11 @@ internal sealed class T01SiteProbe(IServiceScopeFactory scopes, IConfiguration c
             var capacity = new SqlMenuCapacityStore(Organization, () => new SqlConnection(settings.ConnectionString),
                 provider.GetRequiredService<IOptions<MenuSetBudgetOptions>>().Value);
             phase = "capacity-sql";
-            await VerifySqlIdentityAsync(settings, ct).ConfigureAwait(false);
+            var missing = await ReadCapacityPermissionsAsync(settings, ct).ConfigureAwait(false);
+            WriteNew(receipts, "capacity-sql-preflight.json",
+                new { request.OperationId, Phase = phase, Missing = missing });
+            if (missing.Count != 0)
+                throw new InvalidOperationException("CX-007 requires the existing C-012 schema and scoped SQL permissions.");
             using var transport = new SocketsHttpHandler
             {
                 UseCookies = false, AllowAutoRedirect = false, ConnectTimeout = TimeSpan.FromSeconds(5),
@@ -104,7 +113,7 @@ internal sealed class T01SiteProbe(IServiceScopeFactory scopes, IConfiguration c
             phase = "line-lease";
             await using var line = await factory.OpenAsync(churchScope, channel, ct).ConfigureAwait(false);
             phase = "inventory-and-capacity";
-            await MenuInventoryReconciler.InitializeAsync(organizationScope, channel, authority, line, [], capacity, ct)
+            await MenuInventoryReconciler.InitializeInstalledAsync(organizationScope, channel, authority, line, [], capacity, ct)
                 .ConfigureAwait(false);
             phase = "f4-and-one-menu";
             await T01MenuPermissionProbe.RunReconciledAsync(organizationScope, channel, request.OperationId, receipts,
@@ -143,8 +152,8 @@ internal sealed class T01SiteProbe(IServiceScopeFactory scopes, IConfiguration c
         return sql;
     }
 
-    /// <summary>以同一未池化連線驗證 SQL 端實際主機、資料庫與原始及目前登入，不改登入權限。</summary>
-    private static async Task VerifySqlIdentityAsync(SqlConnectionStringBuilder sql, CancellationToken ct)
+    /// <summary>以同一未池化連線核對實際登入，再讀 C-012 已安裝結構及必要權限。實際初次寫入另由容量帳確認。</summary>
+    private static async Task<IReadOnlyList<string>> ReadCapacityPermissionsAsync(SqlConnectionStringBuilder sql, CancellationToken ct)
     {
         await using var connection = new SqlConnection(sql.ConnectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
@@ -159,6 +168,36 @@ internal sealed class T01SiteProbe(IServiceScopeFactory scopes, IConfiguration c
             """;
         if (await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is not 1)
             throw Rejected();
+
+        command.CommandText = """
+            SELECT
+                CASE WHEN EXISTS (
+                    SELECT 1 FROM sys.extended_properties
+                    WHERE class = 1 AND major_id = OBJECT_ID(N'dbo.Gs2MenuCapacityChannel', N'U')
+                        AND minor_id = 0 AND name = N'Gs2MenuCapacitySchemaVersion'
+                        AND TRY_CONVERT(int, value) = 2
+                ) THEN 1 ELSE 0 END
+                + 2 * COALESCE(HAS_PERMS_BY_NAME(N'dbo.Gs2MenuCapacityChannel', N'OBJECT', N'SELECT'), 0)
+                + 4 * COALESCE(HAS_PERMS_BY_NAME(N'dbo.Gs2MenuCapacityChannel', N'OBJECT', N'INSERT'), 0)
+                + 8 * COALESCE(HAS_PERMS_BY_NAME(N'dbo.Gs2MenuCapacityReservation', N'OBJECT', N'SELECT'), 0)
+                + 16 * COALESCE(HAS_PERMS_BY_NAME(N'dbo.Gs2MenuCapacityReservation', N'OBJECT', N'INSERT'), 0)
+                + 32 * COALESCE(HAS_PERMS_BY_NAME(N'dbo.Gs2MenuCapacitySwap', N'OBJECT', N'SELECT'), 0);
+            """;
+        return ReadMissingCapacityPermissions(await command.ExecuteScalarAsync(ct).ConfigureAwait(false));
+    }
+
+    /// <summary>只輸出固定結構與操作缺項，避免保留登入、主機或組態資訊。未知投影一律拒絕。</summary>
+    internal static IReadOnlyList<string> ReadMissingCapacityPermissions(object? projection)
+    {
+        var complete = (1 << CapacityChecks.Length) - 1;
+        if (projection is not int mask || mask < 0 || (mask & ~complete) != 0)
+            return ["C012.PermissionProjection"];
+
+        var missing = new List<string>();
+        for (var index = 0; index < CapacityChecks.Length; index++)
+            if ((mask & (1 << index)) == 0)
+                missing.Add(CapacityChecks[index]);
+        return missing.AsReadOnly();
     }
 
     /// <summary>用原管理員檔案及受限根確認授權。此階段至少還有十五分鐘，足以覆蓋單輪有界 I/O。</summary>

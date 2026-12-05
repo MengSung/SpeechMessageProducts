@@ -45,9 +45,21 @@ internal static class MenuInventoryReconciler
     /// 資料表及 Channel 帳各只建立一次。重跑會保留原帳，
     /// 並在驗證原帳與本次盤點完全一致後才回傳 false。
     /// </summary>
-    internal static async Task<bool> InitializeAsync(JobScope scope, MenuJobChannel channel,
+    internal static Task<bool> InitializeAsync(JobScope scope, MenuJobChannel channel,
         MenuJobChannelAuthority authority, IMenuJobLineLease line, IReadOnlyList<SystemMenuInventoryEntry> systemMenus,
-        SqlMenuCapacityStore capacity, CancellationToken cancellationToken)
+        SqlMenuCapacityStore capacity, CancellationToken cancellationToken) =>
+        InitializeCoreAsync(scope, channel, authority, line, systemMenus, capacity, installSchema: true, cancellationToken);
+
+    /// <summary>核對原盤點後在已安裝的 C-012 結構中初始化 Channel。呼叫端須先證明結構及精確權限。</summary>
+    internal static Task<bool> InitializeInstalledAsync(JobScope scope, MenuJobChannel channel,
+        MenuJobChannelAuthority authority, IMenuJobLineLease line, IReadOnlyList<SystemMenuInventoryEntry> systemMenus,
+        SqlMenuCapacityStore capacity, CancellationToken cancellationToken) =>
+        InitializeCoreAsync(scope, channel, authority, line, systemMenus, capacity, installSchema: false, cancellationToken);
+
+    /// <summary>兩種入口共用同一盤點及容量帳讀回。只有部署入口有結構安裝責任。</summary>
+    private static async Task<bool> InitializeCoreAsync(JobScope scope, MenuJobChannel channel,
+        MenuJobChannelAuthority authority, IMenuJobLineLease line, IReadOnlyList<SystemMenuInventoryEntry> systemMenus,
+        SqlMenuCapacityStore capacity, bool installSchema, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(capacity);
         ArgumentNullException.ThrowIfNull(authority);
@@ -63,7 +75,8 @@ internal static class MenuInventoryReconciler
         var candidate = await ReadAsync(channel.Id, line.Client, churchMenus, shared, cancellationToken)
             .ConfigureAwait(false);
         await ReadVerifiedDefaultAsync(line.Client, shared, cancellationToken).ConfigureAwait(false);
-        await capacity.InstallSchemaAsync(scope, cancellationToken).ConfigureAwait(false);
+        if (installSchema)
+            await capacity.InstallSchemaAsync(scope, cancellationToken).ConfigureAwait(false);
         var created = await capacity.InitializeChannelAsync(channel.Id, candidate, cancellationToken).ConfigureAwait(false);
         if (!created)
             await capacity.VerifyQuiescentInventoryAsync(scope, channel.Id, candidate, cancellationToken).ConfigureAwait(false);
