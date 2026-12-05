@@ -23,6 +23,7 @@ SNI與憑證設定，只模擬原生程序結果，不連網；LASTEXITCODE及�
 無私鑰、歧義、越界與端口衝突等案例；每例以接受或固定拒絕結果為決定性斷言。
 使用邊界與維護：不執行套用、不啟動產品、不建立遠端連線或存取秘密。測試僅保留呼叫區域
 的合成值，無檔案、背景工作或遠端資源需要清理；乾跑以會拋錯的遠端命令替身證明沒有連線。
+另以合成保留模式驗證設定檔指紋、跨版本指標回執、原資源不初始化及嚴格就緒拒絕。
 腳本與測試必須同時維持可執行語彙為純英文、繁中僅在註解，以及無ＢＯＭ的統一換行。
 PSCredential由當案Dispose其SecureString；失敗只輸出型別與位置，不輸出原例外訊息。
 #>
@@ -101,7 +102,7 @@ function Invoke-LivenessFixture {
     # 直接執行遠端Liveness片段；curl替身只提供合成exit／status並核對完整嚴格參數。
     # 28／000重現實機Connection_Dropped後才啟動成功的首次冷啟動；不等待、不開程序或網路。
     # 每案擁有回應佇列與LASTEXITCODE快照，finally恢復，沒有跨案或背景資源。
-    param([object[]]$Responses)
+    param([object[]]$Responses, [switch]$PreserveConfiguration)
     $assignment = $ast.Find({
         param($node)
         $node -is [Management.Automation.Language.AssignmentStatementAst] -and
@@ -121,9 +122,10 @@ function Invoke-LivenessFixture {
     foreach ($response in $Responses) { $queue.Enqueue($response) }
     $calls = [Collections.Generic.List[string]]::new()
     function curl.exe {
+        $path = if ($PreserveConfiguration -and $calls.Count -gt 0) { 'ready' } else { 'live' }
         $expected = @('--silent','--noproxy','*','--connect-timeout','5','--max-time','20',
             '--resolve','gs2-test.speechmessage.com.tw:9443:127.0.0.1','--output','NUL',
-            '--write-out','%{http_code}','https://gs2-test.speechmessage.com.tw:9443/health/live')
+            '--write-out','%{http_code}',('https://gs2-test.speechmessage.com.tw:9443/health/' + $path))
         Assert-Condition (($args -join '|') -ceq ($expected -join '|'))
         Assert-Condition ($queue.Count -gt 0)
         $response = $queue.Dequeue()
@@ -155,6 +157,14 @@ $cases = [ordered]@{
         Assert-Condition ($null -eq $result.Failure -and $result.Calls -eq 2)
         Assert-Condition ($result.Record.LivenessAttempts -eq 2 -and $result.Record.LivenessExitCode -eq 0 -and $result.Record.LivenessHttpStatus -ceq '200')
     }
+    PreserveConfiguration_RequiresReadinessAndDoesNotMaskFailure = {
+        $success = Invoke-LivenessFixture @(@{Exit=0;Status='200'}, @{Exit=0;Status='200'}) -PreserveConfiguration
+        Assert-Condition ($null -eq $success.Failure -and $success.Calls -eq 2)
+        Assert-Condition ($success.Record.LivenessHttpStatus -ceq '200' -and $success.Record.ReadinessHttpStatus -ceq '200')
+        $unready = Invoke-LivenessFixture @(@{Exit=0;Status='200'}, @{Exit=0;Status='503'}) -PreserveConfiguration
+        Assert-Condition ($unready.Failure.Exception.Message -ceq 'GS2_STRICT_READINESS_FAILED' -and $unready.Calls -eq 2)
+        Assert-Condition ($unready.Record.ReadinessHttpStatus -ceq '503')
+    }
     Liveness_ThreeTimeouts_StopAndPreserveSafeEvidence = {
         $result = Invoke-LivenessFixture @(@{Exit=28;Status='000'}, @{Exit=28;Status='000'}, @{Exit=28;Status='000'})
         Assert-Condition ($null -ne $result.Failure -and $result.Failure.Exception.Message -ceq 'GS2_STRICT_LIVENESS_FAILED' -and $result.Calls -eq 3)
@@ -183,14 +193,24 @@ $cases = [ordered]@{
         $savedAuto = @{ Pool=$false; Site=$false }
         $ownedEnvironmentKeys = @('APPDATA', 'CrmConnection__Username', 'CrmConnection__Password', 'Channels__OrganizationId',
             'LineChannels__TokenKey', 'Scheduling__OrganizationId')
+        $PreserveConfiguration = $false
+        $settingsFingerprint = 'same'
+        $observedFingerprint = 'same'
+        $previous = @{ Certificate = [Convert]::ToBase64String([byte[]](42)); Store = 'My' }
         $privatePaths = [pscustomobject]@{ AppData='synthetic-profile' }
+        $profileWrites = [Collections.Generic.List[object]]::new()
         $poolAccount = [pscustomobject]@{ Value='IIS APPPOOL\GoodShepherd2Test' }
         $poolAccount | Add-Member ScriptMethod Translate { param($Type) [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545') }
         $configuration = @(@{ name='APPDATA'; value=$privatePaths.AppData })
         $candidateEnvironment = @{ APPDATA=$privatePaths.AppData }
         $candidateSecretsJson = '{"fixture":"expected"}'
         $persistedJson = $candidateSecretsJson
-        function Initialize-Gs2PrivateProfile { param($Paths,$PoolSid,$Json) Assert-Condition ($Paths -eq $privatePaths) }
+        function Initialize-Gs2PrivateProfile {
+            param($Paths,$PoolSid,$Json)
+            Assert-Condition ($Paths -eq $privatePaths)
+            $profileWrites.Add($Paths)
+        }
+        function Get-Gs2ReleaseConfigurationFingerprint { param($Path) return $observedFingerprint }
         function Read-Gs2PrivateProfile { param($Paths,$PoolSid) return $persistedJson }
         function Assert-Gs2EnvironmentSources { param($Manager,$Pool) Assert-Condition (-not $Manager.Disposed) }
         function New-ActivationManagerFixture {
@@ -210,6 +230,7 @@ $cases = [ordered]@{
             }
             $siteFixture = [pscustomobject]@{
                 Committed=$false; AutoValue=$savedAuto.Site; State='Stopped'
+                Bindings=@(@{ CertificateHash=[byte[]](42); CertificateStoreName='My' })
                 Applications=@{ '/'=@{ VirtualDirectories=@{ '/'=@{ PhysicalPath=$release } } } }
             }
             $siteFixture | Add-Member ScriptProperty ServerAutoStart { $this.AutoValue } {
@@ -287,6 +308,34 @@ $cases = [ordered]@{
                 Assert-Condition (-not $savedAuto.Pool -and -not $savedAuto.Site)
                 Assert-Condition ($pool.State -ceq 'Stopped' -and $site.State -ceq 'Stopped')
                 $candidateEnvironment.Clear()
+            }
+
+            # 既有設定模式必須跳過新 profile 與公共根初始化，公開設定漂移不可啟動新候選。
+            $PreserveConfiguration = $true
+            $writesBefore = $profileWrites.Count
+            foreach ($fingerprint in @('same','drift')) {
+                $savedAuto.Pool = $false
+                $savedAuto.Site = $false
+                $publicAssetsInitialized = $false
+                $candidateEnvironment = @{ APPDATA=$privatePaths.AppData }
+                $candidateSecretsJson = '{"fixture":"expected"}'
+                $persistedJson = $candidateSecretsJson
+                $configuration = @(@{ name='APPDATA'; value=$privatePaths.AppData })
+                $observedFingerprint = $fingerprint
+                $manager = New-ActivationManagerFixture
+                $pool = $manager.ApplicationPools['GoodShepherd2Test']
+                $site = $manager.Sites['GoodShepherd2Test']
+                $activation = [scriptblock]::Create($source.Substring($start, $end - $start))
+                if ($fingerprint -ceq 'same') {
+                    . $activation
+                    Assert-Condition ($pool.State -ceq 'Started' -and $site.State -ceq 'Started')
+                } else {
+                    $failure = $null
+                    try { . $activation } catch { $failure = $_.Exception.Message }
+                    Assert-Condition ($failure -ceq 'GS2_PRESERVED_PUBLISHED_CONFIGURATION_MISMATCH')
+                    Assert-Condition ($pool.State -ceq 'Stopped' -and $site.State -ceq 'Stopped')
+                }
+                Assert-Condition ($profileWrites.Count -eq $writesBefore -and -not $publicAssetsInitialized)
             }
         }
         finally {
@@ -853,7 +902,7 @@ $cases = [ordered]@{
         Assert-Rejected { ConvertFrom-Gs2PrivateSettings '[]' }
     }
     PrivateProfile_NoOptionRedeployRetainsPreviousChannelAndScheduling = {
-        foreach ($name in @('Assert-Gs2ChannelTokenKey', 'Get-Gs2UserSecretsPaths', 'ConvertFrom-Gs2PrivateSettings', 'Get-Gs2ProfileCandidate')) {
+        foreach ($name in @('Assert-Gs2ChannelTokenKey', 'Get-Gs2UserSecretsPaths', 'ConvertFrom-Gs2PrivateSettings', 'Resolve-Gs2ExistingProfile', 'Get-Gs2ProfileCandidate')) {
             $definition = $ast.Find({
                 param($node)
                 $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name
@@ -924,6 +973,108 @@ $cases = [ordered]@{
         Assert-Rejected { & $runnerPath -EnableTestScheduling }
         Assert-Rejected { & $runnerPath -TestOrganizationId ([guid]::Empty) }
         Assert-Rejected { & $runnerPath -TestOrganizationId $organization -ComputerName 'other-vm' }
+    }
+    DryRun_PreserveConfigurationRequiresVerifiedIntegratingCommit = {
+        function New-PSSession { throw 'Dry-run attempted remoting.' }
+        function Copy-Item { throw 'Dry-run attempted transfer.' }
+        $sha = 'a' * 40
+        $result = & $runnerPath -PreserveConfiguration -ExpectedCommit $sha -Apply -WhatIf
+        Assert-Condition ($result.Mode -ceq 'DryRun' -and $result.PreserveConfiguration -and $result.ExpectedCommit -ceq $sha)
+        Assert-Rejected { & $runnerPath -PreserveConfiguration }
+        Assert-Rejected { & $runnerPath -PreserveConfiguration -ExpectedCommit $sha -EnableDevEnrollment }
+        Assert-Rejected { & $runnerPath -PreserveConfiguration -ExpectedCommit $sha -TestOrganizationId ([guid]::NewGuid()) }
+        Assert-Rejected { & $runnerPath -PreserveConfiguration -ExpectedCommit $sha -CertificateThumbprint ('A' * 40) }
+        Assert-Rejected { & $runnerPath -PreserveConfiguration -ExpectedCommit $sha -CrmServerUrl 'https://goodshepherd20.speechmessage.com.tw/XRMServices/2011/Organization.svc' }
+        Assert-Rejected { & $runnerPath -ExpectedCommit $sha }
+    }
+    PreserveConfiguration_ProfilePointerMustMatchCompletedReceipt = {
+        foreach ($name in @('Get-Gs2UserSecretsPaths', 'Resolve-Gs2ExistingProfile', 'Assert-Gs2NoReparse')) {
+            $definition = $ast.Find({
+                param($node)
+                $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name
+            }, $true)
+            Assert-Condition ($null -ne $definition)
+            . ([scriptblock]::Create($definition.Extent.Text))
+        }
+        $root = Join-Path ([IO.Path]::GetTempPath()) ('gs2-profile-' + [guid]::NewGuid().ToString('N'))
+        $records = Join-Path $root 'records'
+        $source = '20261129T110000Z-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+        $current = '20261205T110000Z-cccccccccccccccccccccccccccccccc'
+        $releaseRoot = 'C:\inetpub\GoodShepherd2Test\releases'
+        $currentRelease = Join-Path $releaseRoot $current
+        $expectedPaths = Get-Gs2UserSecretsPaths (Join-Path $releaseRoot $source)
+        $receiptPath = Join-Path $records ($current + '.json')
+        function Assert-Gs2PrivateDirectoryAcl {
+            param($Path)
+            Assert-Condition ($Path -ceq $records)
+        }
+        $state = @{ APPDATA = $expectedPaths.AppData }
+        try {
+            [IO.Directory]::CreateDirectory($records) | Out-Null
+            Assert-Rejected { Resolve-Gs2ExistingProfile $currentRelease $state }
+            $receipt = @{ RunId=$current; Phase='Completed'; Result='LivenessPassed'; ProfileRelease=$source }
+            [IO.File]::WriteAllText($receiptPath, ($receipt | ConvertTo-Json -Compress))
+            $actual = Resolve-Gs2ExistingProfile $currentRelease $state
+            Assert-Condition ($actual.AppData -ceq $expectedPaths.AppData -and $actual.File -ceq $expectedPaths.File)
+            $receipt.ProfileRelease = $current
+            [IO.File]::WriteAllText($receiptPath, ($receipt | ConvertTo-Json -Compress))
+            Assert-Rejected { Resolve-Gs2ExistingProfile $currentRelease $state }
+            $receipt.ProfileRelease = $source
+            $receipt.Result = 'Failed'
+            [IO.File]::WriteAllText($receiptPath, ($receipt | ConvertTo-Json -Compress))
+            Assert-Rejected { Resolve-Gs2ExistingProfile $currentRelease $state }
+        }
+        finally {
+            [IO.File]::Delete($receiptPath)
+            if ([IO.Directory]::Exists($records)) { [IO.Directory]::Delete($records) }
+            if ([IO.Directory]::Exists($root)) { [IO.Directory]::Delete($root) }
+        }
+    }
+    PreserveConfiguration_RequiresIdenticalBoundedPublishedSettings = {
+        foreach ($name in @('Assert-Gs2NoReparse', 'Get-Gs2ReleaseConfigurationFingerprint')) {
+            $definition = $ast.Find({
+                param($node)
+                $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name
+            }, $true)
+            Assert-Condition ($null -ne $definition)
+            . ([scriptblock]::Create($definition.Extent.Text))
+        }
+        $fixture = Join-Path ([IO.Path]::GetTempPath()) ('gs2-config-' + [guid]::NewGuid().ToString('N'))
+        $one = Join-Path $fixture 'one'
+        $two = Join-Path $fixture 'two'
+        try {
+            [IO.Directory]::CreateDirectory($one) | Out-Null
+            [IO.Directory]::CreateDirectory($two) | Out-Null
+            foreach ($path in @($one,$two)) {
+                [IO.File]::WriteAllText((Join-Path $path 'web.config'), '<configuration/>')
+                [IO.File]::WriteAllText((Join-Path $path 'appsettings.json'), '{}')
+                [IO.File]::WriteAllText((Join-Path $path 'appsettings.Development.json'), '{"environment":1}')
+                [IO.File]::WriteAllText((Join-Path $path 'program.dll'), $path)
+            }
+            $baseline = Get-Gs2ReleaseConfigurationFingerprint $one
+            Assert-Condition ($baseline -cmatch '^[A-F0-9]{64}$')
+            Assert-Condition ((Get-Gs2ReleaseConfigurationFingerprint $two) -ceq $baseline)
+            $additional = Join-Path $two 'appsettings.GS2LaneB.json'
+            [IO.File]::WriteAllText($additional, '{}')
+            Assert-Condition ((Get-Gs2ReleaseConfigurationFingerprint $two) -cne $baseline)
+            [IO.File]::Delete($additional)
+            [IO.File]::WriteAllText((Join-Path $two 'appsettings.Development.json'), '{"environment":2}')
+            Assert-Condition ((Get-Gs2ReleaseConfigurationFingerprint $two) -cne $baseline)
+            [IO.File]::WriteAllText((Join-Path $two 'appsettings.Development.json'), ('x' * 65537))
+            Assert-Rejected { Get-Gs2ReleaseConfigurationFingerprint $two }
+            [IO.File]::Delete((Join-Path $two 'web.config'))
+            Assert-Rejected { Get-Gs2ReleaseConfigurationFingerprint $two }
+        }
+        finally {
+            # 每案唯一暫存根，僅清除此案例建立的兩組合成檔案。
+            foreach ($path in @($one,$two)) {
+                if ([IO.Directory]::Exists($path)) {
+                    foreach ($owned in [IO.Directory]::GetFiles($path)) { [IO.File]::Delete($owned) }
+                    [IO.Directory]::Delete($path)
+                }
+            }
+            if ([IO.Directory]::Exists($fixture)) { [IO.Directory]::Delete($fixture) }
+        }
     }
     DryRun_NoRemoteOrPublish = {
         function New-PSSession { throw 'Dry-run attempted remoting.' }
