@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "C-037 已解除 goodshepherd20 停寫。SDK 唯讀前置兩次在連線回 1，測試端點及 D365APP01 WinRM 不可達。恢復後依 C-037 持鎖重跑 verify 與當次匯出，重驗 CR-A-004／005／006 只新增計畫，套用後 verify 與匯出精確比對。C-038 先盤點既有 F8 角色，C-049 依協助單核對既定角色及教會範圍。",
+  "nextAction": "C-037 重啟日誌至 08:57 為 0 筆 2905／25、823、824、605，磁碟 96.68%。SDK 三項在建立連線回 1，Microsoft Dynamics CRM 的 WSDL 仍逾時。等核定測試服務恢復，再持鎖驗 SDK verify=0、當次匯出與 C-032 鍵盤點，依核定只新增套用及前後比對。",
   "createdAt": "2026-12-04T01:46:00+08:00",
   "branch": "gs2/lane-c",
   "reviewStatus": "外部雙模型審查因供應商額度不足未完成"
