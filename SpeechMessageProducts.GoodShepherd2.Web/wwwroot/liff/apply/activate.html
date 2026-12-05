@@ -1,0 +1,52 @@
+<!doctype html>
+<!--
+檔案整體說明
+目的與定位：好牧人 2.0 開通案件的啟用方案頁，對應 01A G1-3 的試用與直接付款方案。
+主要功能與流程：載入官方 LIFF SDK、共用頁面 owner 與方案程式。核身及報價確認後依本人按鈕提交方案，結果未明期間提供原單查詢。
+使用邊界與維護：伺服器依案件核身、定價及確認付款結果。頁面沒有教會、金流或申請人資料的伺服器端預渲染，報價以純文字發布。
+資源與失敗：請求、取消與資源釋放由 activate.js 及既有共用頁面 owner 負責。關閉、逾時及拒絕路徑不發布報價。
+驗證方式：Node 驗證頁面載入與發布流程，Web 測試驗證已核准本人報價權限。手機及沙箱尚須實機驗收。
+-->
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="referrer" content="no-referrer">
+    <title>好牧人啟用方案</title>
+    <style>
+        :root { color-scheme: light; font-family: "Noto Sans TC", "Microsoft JhengHei", sans-serif; background: #f5f7f6; color: #202b27; }
+        body { margin: 0; min-height: 100vh; }
+        header { padding: 18px 20px; background: #175c49; color: #fff; font-size: 19px; font-weight: 650; }
+        main { width: min(100% - 32px, 620px); margin: 24px auto 40px; }
+        h1 { margin: 0 0 20px; font-size: 24px; }
+        h2 { margin: 0 0 8px; font-size: 17px; }
+        .offer { padding: 16px 0; border-top: 1px solid #d5dfdb; }
+        .offer p, #activation-status { margin: 0; line-height: 1.55; }
+        .offer p { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+        button { margin-top: 12px; min-height: 44px; max-width: 100%; padding: 8px 14px; color: #fff; background: #175c49; border: 0; border-radius: 5px; font: inherit; }
+        button:disabled { background: #5d6864; }
+    </style>
+    <script defer src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+    <script defer src="/liff/liff-router.js"></script>
+    <script defer src="/liff/apply/activate.js"></script>
+</head>
+<body>
+    <header>好牧人</header>
+    <main>
+        <h1>啟用方案</h1>
+        <p id="activation-status" role="status">正在確認啟用資格…</p>
+        <button type="button" id="payment-status-check" hidden disabled>查詢付款狀態</button>
+        <section class="offer" id="trial-offer" hidden>
+            <h2>免費試用</h2>
+            <p id="trial-price"></p>
+            <button type="button" id="trial-submit" disabled>前往綁卡</button>
+        </section>
+        <section class="offer" id="direct-offer" hidden>
+            <h2>直接付款</h2>
+            <p id="direct-price"></p>
+            <button type="button" id="direct-submit" disabled>前往付款</button>
+        </section>
+        <noscript>請啟用 JavaScript 後，再從 LINE 開啟此頁。</noscript>
+    </main>
+</body>
+</html>

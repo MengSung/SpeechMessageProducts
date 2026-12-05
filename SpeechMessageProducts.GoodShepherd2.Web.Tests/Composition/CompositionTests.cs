@@ -430,18 +430,18 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 
-    /// <summary>用 endpoint route template 展開 F6 固定分支及直接 `/api` route 的路徑清單。</summary>
+    /// <summary>以有效的合成 GUID 展開受保護端點路由，確保匿名測試命中 handler 再檢查拒絕結果。</summary>
     private static IEnumerable<string> ApiPaths(string? rawText)
     {
         if (string.IsNullOrWhiteSpace(rawText)) yield break;
+        rawText = Regex.Replace(rawText, @"\{[A-Za-z][A-Za-z0-9_]*:guid\}",
+            GoodShepherd2TestHost.ChurchA.ToString("D"), RegexOptions.CultureInvariant);
         if (rawText.StartsWith("/api/", StringComparison.Ordinal))
         {
             yield return rawText;
             yield break;
         }
         if (rawText.StartsWith("/health/", StringComparison.Ordinal)) yield break;
-        if (rawText.Contains("{tenantId:guid}", StringComparison.Ordinal))
-            rawText = rawText.Replace("{tenantId:guid}", GoodShepherd2TestHost.ChurchA.ToString("D"), StringComparison.Ordinal);
         yield return "/api/liff" + rawText;
     }
 
