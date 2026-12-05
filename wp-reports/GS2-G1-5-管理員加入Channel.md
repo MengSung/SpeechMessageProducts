@@ -1,8 +1,14 @@
 # GS2 G1-5 管理員加入 Channel
 
+- 2026-12-06 00:29 Asia/Taipei (UTC+08:00)｜整合候選 eb4f64e12 的 Release 全方案串行 32 組，13,342 項通過、零失敗及略過。Web 離線 1,196 項。 在獨立工作樹以遠端 `88e109a23` 為基底，G1-3／G1-5 的 26 份程式及測試與線 A `8126bd399` 逐檔相同。Release 建置 0 錯誤、68 則警告。與上輪比較，多列一則既有共用檔案的 CS8632，該檔在遠端基底與候選的內容相同。另驗 65 個方案專案唯一、進度頁 28／28、LIFF Node 154／154、2,783 份檔案說明及 32 個異動檔編碼。總覽及線 A 頁均渲染並確認頁首無紅色警告。`AdminBinding_D365Readback` 與 `AdminInvite_PublicT01Qr_OriginalAndPreviewMatch` 只探索名稱。回執 `G1-5/integration-candidate-eb4f64e12`。建置 SHA-256 `35317935AB4E50E2287C76E8A6B6A74103052000864A498D3EAEA859AC87034F`，串行測試 SHA-256 `B7BF30FE966C9B0F8C67142D4443ED370FAC888CD54D2BB1A999242D4B828524`，來源範圍 SHA-256 `B41EA0D44F25D32C967228479D8B17B24F723E35200DB0B1B4BD401BE7E15D95`，瀏覽摘要 SHA-256 `2920B0C197E244974007756B18BA75E3EDC6B33B6883E2FAE0D9206C1C90C3ED`。本輪沒有實機操作、部署或合併。等線 C 清理通知及整合基底核對，CX-009 等核定素材，CX-017 等交易、權限、欄位發布及實機，之後再辦手機驗收。外部雙模型審查因供應商額度不足未完成。
+
 - 2026-12-06 00:09 Asia/Taipei (UTC+08:00)｜CX-009 已對實機入口使用的同一讀取方法補 HTTP 替身驗證。轉址及非 PNG 在讀本文前拒絕。有長度的超限回應在緩衝前拒絕，無長度的超限內容在讀取過程拒絕，已收標頭後的等待可取消。所有出口都釋放 HTTP 內容。取圖只用指定 HTTPS GET，未帶 Cookie 或 Authorization。定向 18／18、Web Release 離線 1,196／1,196，兩個 G1-5 LiveGS2 入口只探索。回執 G1-5/cx009-qr-transport-20261206。定向 SHA-256 AE6FCDD376E8B917B5C6B5E13128A048BEBB0DE85980D965828B627D690608A8、Web SHA-256 E3F98A4CE04B089BBEBF569A240A638146F796AF68066EBDA0C82603A57B90D0。本輪沒有實機連線，T01 原圖、預覽與核定映射仍待部署者提供。外部雙模型審查因供應商額度不足未完成。
 
 - 2026-12-06 00:04 Asia/Taipei (UTC+08:00)｜CX-009 補齊 T01 公開 PNG 靜態內容驗證與具名實機讀回入口。已重現一般解碼只讀 APNG 首幀，修正後先檢查 PNG 區塊，拒絕動畫、截斷、錯尺寸或超限。兩張圖各自解碼後只接受完全相同的核定 LINE 加好友網址。合成定向 12／12、Web Release 離線 1,190／1,190，LiveGS2 只探索。回執 G1-5/cx009-qr-content-20261205。定向 SHA-256 5F11D90AC864A60A464B560DCBBF2BEAB893AF3B1E8F73049F3E6C1445BC607C、Web SHA-256 A7832A3ECAD07A29E81269540640C0D9C26978C98AD52E9EF000DA51B61989D8。實機等交接 GS2-A-CX009-T01-PNG-001 的兩個 HTTPS 取圖位置與官方映射。屆時以同輪測試鎖和匿名不轉址的 GET 驗 PNG，原圖及預覽各受獨立的下載上限，通過後只寫檔案雜湊。此輪沒有下載、公播或實機結果。外部雙模型審查因供應商額度不足未完成。
+
+- 2026-12-05 23:54 Asia/Taipei (UTC+08:00)｜接續線 C GS2-C-CX017-TXN-PREFLIGHT-001。重算回執 SHA-256 AEB379E5EE74D574FB75287914FAFF0B46D56670081412FC9A3E9B1657589BCF，確認六個既有鍵 Active、八張表並行能力。已補唯讀與交易寫入所需權限及 Lookup 檢核，列出 F3 改派、角色停用、Contact 轉籍及原邀請異動的同步屏障驗收。此批為提案及已發布匯出核對，實際權限、交易邊界、結構窗口與同輪驗收仍待核定。外部雙模型審查因供應商額度不足未完成。
+
+- 2026-12-05 23:50 Asia/Taipei (UTC+08:00)｜接線 B GS2-B-CX017-ROUTE-RECOVERY-001。已核對 F0 在入列前註冊去重，D365 回覆遺失後同 LINE HTTP 重送可能無法再次分派。共用提案已補上首次無 Contact 的同 Channel 教會定位，以及交易前保存最小原作業以便重啟後受限續查，並按當前權威重驗。GS2-B-CX017-ADMIN-TXN-CR-001 與線 C GS2-C-CX017-SCHEMA-WINDOW-001 仍待核定。
 
 - 2026-12-05 23:40 Asia/Taipei (UTC+08:00)｜線 B 已登錄 GS2-B-CX017-ADMIN-TXN-CR-001 待核定。正式邀請、原事件、Contact、有效指派及唯一稽核需同一交易；線 A 的讀回驗收已可先用於核對提案。正式方向待核定、發布與外審。
 
@@ -32,6 +38,8 @@
 | GS2-C-CR-A007-CRB003-PLAN-001／CX-017 | 只在 goodshepherd20 採共同綁定鍵、原 Channel 與兌換事件的同交易方案。 | 沿用 G1-5 六項離線驗收及 A／B 既有接線回執。以 GS2-A-CX015-017-ACK-001 跟線 C、B 確認下一次交接。 | 已核對線 C GS2-C-CX017-PLAN-001 的 10 項只新增候選及 SHA-256 F1595499C20428B2F8E2487397B23BD45EDB9B66D70F1CA2A63657CC8FF1B6DF。A 提議共用合成編碼向量 GS2-A-CX017-VECTORS-001；兩個教會同一 LINE 主體各得不同 64 字元鍵。待 A／B 確認固定格式、線 C 部署與 Contact 鍵 Active、邀請欄位 SDK 讀回。 | 本輪無 Contact 或角色寫入，AdminBinding_D365Readback 與手機待補。 |
 
 盤點回執 G1-5/cx009-qr-inventory-20261205-221137，SHA-256 747C8C0914530274FA2FDDDAFAE0C5D50F8662E5A0E9DD8B9C21F55970973EC0。外部雙模型審查因供應商額度不足未完成。
+
+- 2026-12-05 21:09 Asia/Taipei (UTC+08:00)｜在同步 b5f5ff9f9 的候選 929b60a0e，01A 的六項具名管理員邀請離線測試 net10.0 與 net48 各 6／6。產品及測試檔與 b55ed2bed 的全方案驗證內容一致。AdminBinding_D365Readback 尚無 LiveGS2 入口，等待 CR-A-007／CR-B-003 已發布讀回及正式兌換、角色、清理接點；手機驗收等伺服器讀回後排程。六項測試日誌 SHA-256 A66371D7143B59ECDAC80419C8D003F7FA0B22F245D3CA5191AE9A344F57CAB7。 回執 g1-acceptance-preflight-20261205-210809，Web LiveGS2 探索 SHA-256 0413462DF8E2E1DBA793F31C038FC13B5A33FF0702D8BEB76EE0C05839D9F0F6。本次只做本地探索。
 
 - 2026-12-05 20:59 Asia/Taipei (UTC+08:00)｜線 A 候選 b55ed2bed150f188a9ad25969e102adbac672822 的 Release 全方案串行守門。建置 68 則警告、0 錯誤，依 02 §4 離線篩選在核定 LocalDB 跑完 32 組，13,237 項通過、0 失敗、0 略過。包含上一版並行曾失敗的 Windows 匯出讀者鎖與 M1 手機交接合成測試。回執 g15-b55ed2bed-serial-20261205-204629，建置 SHA-256 3E846AE55C1A742378FBA1CA1B71C05551A13E008EAF8622F92410E671F5F448，測試 SHA-256 3136F8EA7077A4699F4158E742FFD3535647F38897C72BABD1F57D3A969638D3。正式邀請持久化、QR、T00、手機與 G1-5 正式合併仍待。外部雙模型審查因供應商額度不足未完成。
 
