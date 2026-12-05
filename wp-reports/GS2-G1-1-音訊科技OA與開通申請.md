@@ -1,16 +1,33 @@
 # GS2-G1-1　音訊科技 OA 與開通申請（線 A）
 
+- 2026-12-05 09:28 Asia/Taipei (UTC+08:00)｜G1-1 的 goodshepherd20 實機送件通過。兩人並行只建立一筆，另一人只取得末四碼且無法讀回案件。已核對同意時間、已發布欄位、兩個 Active 鍵及兩次直接拒重，測試申請清理至零，測試鎖已釋放。T00 與 A0 仍待 U1 及測試站部署。 L3：`Application_D365_CreateReadbackCleanup` 1/1，exit 0。證據 `g11-d365-20261205-092801.log` SHA-256 `E35469D7ECC50662DEC65EECF862B271EBC910CB88D7323929C46D758BECF8A4`。線 C 09:22 交接 `GS2-C-SECOND-READBACK-001` 文件 SHA-256 `8E87259EEFCC11B9AC30430041E8275EFDFB2A61AC9E8111EE64AF2A2D718F79`，套用後已發布 metadata SHA-256 `F34D4C7E516F5345780CAC427B342BEF2DD1C72C969FBA2A91A65DC2D9EBB4E2`。外部雙模型審查因供應商額度不足未完成。
+
 - 狀態：進行中
 - 開始：補記 2026-12-04 06:43 Asia/Taipei (UTC+08:00)（原開包時間未記錄）；離線完成：2026-12-04 09:47 Asia/Taipei (UTC+08:00)。
-- 本包起點：`89eb8c9870c5315c03e36ce6ac8feb8425f2df2a`。合併候選基於 `db72f4027`，報告前程式 SHA 為 `f8198abf9bb218f7d7df24d4d2774a2ff5ce9b42`。
+- 本包起點：`89eb8c9870c5315c03e36ce6ac8feb8425f2df2a`。報告前程式 SHA 於合併階段補登。
 - 時間盒：3 個工作天。
 
 ## 驗收條件
 
+- 2026-12-05 08:00 Asia/Taipei (UTC+08:00)｜C-046 的線 A 與候選同時啟動，各 75 項定向測試通過。線 A SHA-256 `191927464D309C7E48C96400D27CD2D8B8C354356683B2A2978E7B6EACE32971`，候選 SHA-256 `9131281E096C99D8B9CF4C7238568A897101D5D6F267821678F669A980E6EC6A`。
+
+- 2026-12-05 07:56 Asia/Taipei (UTC+08:00)｜使用者已解除 goodshepherd20 停寫（C-037）。待線 C 第二批 CR-A-006 的 `new_consenton` 發布讀回通知後，優先持測試鎖執行 `Application_D365_CreateReadbackCleanup`。兩項 LiveGS2 案例均已確認可選取。U1 所需五項設定尚缺，T00 實機仍待交接及測試站部署。
+- 線 A `c36ba03eb` 讓 G1-1 驗收在專案測試身分兩欄都未提供時，借用測試站部署已核定的 goodshepherd20 同組身分。比對完整網址，拒絕部分設定、不同主機及不同埠，既有的 SDK 組織 ID、已發布欄位與鎖前置照常檢查。未複製設定值或建立測試連線。合成定向 20 項、線 A Web Release 690 項通過。定向 SHA-256 `B507654774E96A74CBDDD22BC8A6A20E33537761EAA2C893514290C8DB7D549C`，Web SHA-256 `DE387B4150B943D4DC39D31AC2219754C42F84B315ADC8740EA2FA2E30B556E8`。
+- 依 C-046，`b7e4f695c` 將兩個 LIFF 測試的動態埠設定移到清空組態並加入記憶體來源之後。直接放在清空下一行會因缺來源而啟動失敗，調整至既有來源加入後，線 A 定向 75 項通過。外部雙模型審查因供應商額度不足未完成。
+
+- 2026-12-05 01:54 Asia/Taipei (UTC+08:00)｜Core 的同統編併發測試在 net48 實際讓案件末四碼 `0002` 勝出，舊斷言固定預期 `0001` 因而失敗。修正後在放行前擷取兩筆各自的空快照，斷言兩筆均進入原子建單，落敗者只看到實際勝出案的末四碼。等候有單案期限。修正已納入候選 `f8198abf9`。
+- 2026-12-05 02:10 Asia/Taipei (UTC+08:00)｜候選 `f8198abf9` Release 建置 0 錯誤、68 則警告，文件 2,593 檔與編碼 40 檔通過。依 02 §4 首跑有 12,190 項通過、6 項在本機 LocalDB 啟動或連線時失敗。確認 LocalDB 已可接受連線後，以同一候選和篩選完整重跑，32 組共 12,196 項通過，結束碼 0。建置紀錄 `f8198abf9-build-20261205-015357.log` SHA-256 `A446C43B3CAE674E6FAD761BA126A3AD28D5C4E23B482FE4C67D70AF1BBE0233`，首跑 `f8198abf9-offline-20261205-015357.log` SHA-256 `50C7C334E0DDFBF0808B2AE8153DF3D3CA4127E131BD989458E48D24042EF738`，複驗 `f8198abf9-offline-warm-20261205-020223.log` SHA-256 `E6CF47A822CABDD6A4B36DA4ECDAB1DBF2966AF66071645D7ED22648149A5194`。外部雙模型審查因供應商額度不足未完成。
+
+- 2026-12-05 01:25 Asia/Taipei (UTC+08:00)｜獨立候選 `9ef9b9161` 以整合版 `db72f4027` 為基線。首輪 Release 建置 0 錯誤、68 則警告，依 02 §4 排除實機後 32 回合共 12,195 項通過。建置紀錄 `9ef9b9161-build-20261205-011119.log` SHA-256 `2E866A42E4E691335A0576FE2876AD43F238CED6F6F006128878013D4798502D`，測試紀錄 `9ef9b9161-offline-20261205-011119.log` SHA-256 `C1105975FCC1AD4E65A485CADF469214F25B45643EFA00B4A6B4D6DD2FD74456`。第二輪全跑有一項部署匯出發佈測試失敗，同候選單獨複驗匯出測試 3 項通過，已用 GS2-A-G1-1-EXPORT-PUBLICATION-001 通知線 C。合併前依最終基線重跑完整閘門。外部雙模型審查因供應商額度不足未完成。
+- 2026-12-05 01:29 Asia/Taipei (UTC+08:00)｜第二輪全方案離線 32 回合，12,194 項通過、1 項失敗，結束碼 1。`9ef9b9161-offline-20261205-012053.log` SHA-256 `558C5380ACB7A6CCE27F98A6EA63731389FE8519D6CFB58E524BF2DB5DA2853F`。單獨複驗 `9ef9b9161-export-publication-focused-20261205-012300.log` SHA-256 `25E9F36E5EECC33E3551C1754A775248AB4FA0A63E951070531AF03D4B3DB1EC`，結束碼 0。
+- 2026-12-05 01:39 Asia/Taipei (UTC+08:00)｜以合成 SDK 先重現實機案例的兩筆競爭寫入共用一個申請人。修正後兩個身分並行，只成立一件，落敗者只取得末四碼。用勝出的關聯查詢仍得到空結果，清理只接受本輪關聯與申請人的原配對，交叉配對整批零刪除。正常回覆與提交後回覆遺失均完成版本條件清理及租約歸還。線 A 提交 `546cb9b4e`，Web Release 離線 603 項，文件 2,584 檔與兩個 C# 編碼檢查通過。紀錄 `two-applicants-lane-web-20261205-013537.log` SHA-256 `A104B9C53E10861A6482D5E83E2673AC166339A2153D6F7636C3BAD02CCE71FE`。
+- 2026-12-05 01:39 Asia/Taipei (UTC+08:00)｜以線 C 歸檔的 `goodshepherd20` 已發布匯出複核，SHA-256 `0C1A5CD13188D6B8FCFCEF00795CCEC0E827B7DEA065D718D975B4CD10A0716C` 相符。`new_tenantapplication` 啟用樂觀並行，兩鍵皆 Active，`new_consenton`、`new_verifiedon` 仍缺。線 C 另回覆 01:23 匯出測試失敗可能符合五秒屏障自動放行，該次紀錄不足以確認原因。
+- 2026-12-05 01:44 Asia/Taipei (UTC+08:00)｜獨立候選 `94f6b7f5f` 以整合版 `db72f4027` 為基線。Release 建置 0 錯誤、68 則警告，依 02 §4 排除實機後全方案 32 組、12,196 項離線通過，含前一輪失敗的部署匯出案例。文件 2,593 檔、編碼 40 檔、方案清冊均通過。實機測試清冊列出兩項 G1-1 案例，均待實際執行。建置紀錄 `94f6b7f5f-build-20261205-013646.log` SHA-256 `0EAB396056EF872270EA7B397FD865048726D72669F943E836F798487B83C1F4`，測試紀錄 `94f6b7f5f-offline-20261205-013646.log` SHA-256 `B98E9BF8CE372CA0283D4EAC99B35E3B9D243542D569EE5C6727CE099FB94891`。外部雙模型審查因供應商額度不足未完成。
+
 | 測試 | 預期 | 證據等級 |
 |---|---|---|
 | `ApplyForm_DuplicateTaxId_ShowsExistingCase` | 同統編只保留一筆，衝突僅回案件末四碼 | L0，Core 假資料層 |
-| `ApplyForm_ConcurrentSameTaxId_OneOpenCase` | A／B 同時送件只成立一筆；另一位只取得末四碼 | L2，Kestrel 與原子假資料層；D365 讀回待補 |
+| `ApplyForm_ConcurrentSameTaxId_OneOpenCase` | A／B 同時送件只成立一筆；另一位只取得末四碼 | L2，Kestrel 與原子假資料層；L3，goodshepherd20 讀回通過 |
 | `ApplyForm_WithoutConsent_Rejected` | 回 400，資料層零寫入 | L2，Kestrel |
 | `ApplyForm_UserIdFromIdTokenNotBody` | 儲存的申請人只取自驗證後 ID Token | L2，Kestrel |
 | `ApplyForm_Resubmit_SameCorrelation_Idempotent` | 同一簽發識別重送回原案件，只建立一筆 | L2，Kestrel |
@@ -36,18 +53,20 @@
 
 ## 實機待補
 
-- 2026-12-05 02:10 Asia/Taipei (UTC+08:00)｜線 C 已完成 goodshepherd20 唯讀交接，兩個申請替代鍵均為 Active，該實體已啟用樂觀並行。既有匯出仍缺 `new_consenton`，已列 CR-A-006。待 `GS2-C-PHASE9-ENV-001` 停寫解除並確認欄位發布讀回後，優先持鎖執行 `Application_D365_CreateReadbackCleanup`。T00 線上驗證與 A0 佈建待 U1 及測試站部署，申請頁手機驗收留待 M2。
+- 2026-12-04 17:03 Asia/Taipei (UTC+08:00)｜已準備 `SpeechMessageOaWebhook_EndpointVerify`。沿用官方驗證、先保存設定證據、至多一次初建及讀回流程。請求限於音訊科技測試 OA 的固定 `/webhook/speechmessage` 路徑。T00 線上驗證需要已部署的測試站、U1 User Secrets，以及依 D365 → LINE 順序取得的線 A／G1-1 鎖。一般執行排除兩項實機案例，明確 `Category=LiveGS2&WP=G1-1` 可選到兩項。T00／T01 探測專項 17 項、Web Release 一般測試 518 項通過。
 
-- 2026-12-04 19:57 Asia/Taipei (UTC+08:00)｜線 C 交接 `goodshepherd20` 的 `new_tenantapplication`，地址、預估會友數、初始審核版本與申請雙鍵均已讀回，雙鍵為 Active。申請必用的 `new_consenton` 尚缺，已請線 C 以 CR-A-006 補入只新增批次。
-- 2026-12-04 23:31 Asia/Taipei (UTC+08:00)｜線 C 發出 GS2-C-G1-0B-READBACK-003。已發布結構、檢視及主表單唯讀複驗 3/3，回執提交 `ad486077d`。GS2-C-PHASE9-ENV-001 仍限制 D365 寫入。解除停寫且 `new_consenton` 發布讀回後，優先持測試環境鎖執行 `Application_D365_CreateReadbackCleanup`，驗證建立、讀回、兩鍵拒重與零殘留。
-- 候選程式 `bec8100bf` 以 02 §4 排除實機類別，Release 全方案 32 個回合共 11,947 項通過，候選 Web 485 項。證據 `bec8100bf-solution-offline-20261204-230622.log`，SHA-256 `4663BEA99BA451921E2192E86B8ECA03091DCA4B820444DA63921413B26029D3`。驗證入口先讀回組織、申請欄位、雙鍵及資料列版本能力，再寫入合成案件。清理以正式主鍵及資料列版本保護。外部雙模型審查因供應商額度不足未完成，新候選的外部安全審查待補。
+- 2026-12-04 16:55 Asia/Taipei (UTC+08:00)｜已準備 `Application_D365_CreateReadbackCleanup`。以固定測試組織名稱與 ID 核身，核對已發布的同意時間欄位與兩個 Active 鍵後，才會經 Core 送出一筆合成申請、讀回及重送，並直接驗兩個替代鍵的拒絕結果。收尾只查發出的兩個關聯及本輪申請人和合成立案字號，重複鍵失效時可逐筆清理，SDK 刪除故障時停止並淘汰該連線。三項合成清理測試、一般 Web Release 516 項通過。實機案例已由測試探索確認，因仍待線 C 正式交接與 CR-A-006 欄位讀回，本輪未連線執行。
+- G1-1 實機 D365 執行條件為線 C 已發出 goodshepherd20 交接、同意時間欄位已讀回、已取得線 A 的 `test-env-d365.lock`，且好牧人測試 Host 的 User Secrets 有核定 SDK 身分。鎖用途為 `purpose=LiveGS2`。持鎖時在測試專案以 `--filter "Category=LiveGS2&WP=G1-1&FullyQualifiedName~Application_D365_CreateReadbackCleanup"` 執行，確認最後的零殘留輸出後才記為通過。
+- 2026-12-04 18:40 Asia/Taipei (UTC+08:00)｜合成 SDK 驗證實機前置條件。錯誤組織 ID 在查中繼資料前即被拒絕，缺 `new_consenton` 或索引未 Active 亦停止。前置與清理專項 7 項、Web Release 一般測試 545 項通過。實機送件仍待線 C 正式交接與欄位讀回。
+
+- 2026-12-04 16:25 Asia/Taipei (UTC+08:00)｜等線 C 在協作檔發出 goodshepherd20 讀回交接通知。收到後先接 G1-1 申請流程，核對欄位及兩個 Active 鍵，再依測試環境程序執行申請實機驗證。
+- 2026-12-04 16:34 Asia/Taipei (UTC+08:00)｜比對線 C 候選清單與 adapter，確認新送件必用的同意時間 `new_consenton` 未列於候選。已提出 CR-A-006，請線 C 於交接確認欄位及讀回狀態。申請查詢已改用專用 SDK 欄位投影，保留同意時間、RowVersion 及兩個替代鍵，將 G1-2 專用決定欄位留於審核查詢。加嚴回歸斷言在修正前失敗，修正後 Onboarding Release 58 項通過。
+
+- 線 C 先核定並讀回 `new_tenantapplication`、兩個既有替代索引鍵及 CR-A-001。讀回後核對映射，再用獨立合成申請做 D365 建立、並行去重、讀回與精確清理。線 A 已提交變更單，驗證階段使用假資料層。
 - U1 還缺測試 T00 Messaging API Channel 與 SpeechMessage Login Channel。依轉使用者 C-008 等待使用者設定，對應提問保留「待處理」。準備後取得 `test-env-line.lock`，核對測試 T00 頻道身分與 LIFF App，執行 Webhook verify，再由手機按 M2 驗收申請頁。
 - A0 佈建使用共用工作流程。於核對測試 Channel 且持鎖的維護程序，借用該測試 Host 的 scoped 服務並執行 `await scope.ServiceProvider.GetRequiredService<ILineRichMenuProvisioningWorkflow>().SyncAsync(cancellationToken)`。核對回報的 A0 項目、預設選單讀回與固定五個入口後保存時間、計數及證據雜湊。A0 catalog 與圖稿已在離線測試驗證，T00 遠端尚未佈建。
 
 ## 決策與資源基線
-
-- 2026-12-05 02:10 Asia/Taipei (UTC+08:00)｜候選 `f8198abf9` 的全方案 Release 建置成功，68 則警告、0 錯誤。首次離線執行有 6 項 LocalDB 啟動或連線失敗，LocalDB 就緒後按 02 §4 完整重跑，32 組共 12,196 項通過、0 失敗。併發斷言依實際勝出案件核對，落敗者僅取末四碼。合成 SDK 另核對兩個案件關聯與申請人範圍，以資料列版本條件清理及歸還租約。外部雙模型審查因供應商額度不足未完成。
-- 建置紀錄 `f8198abf9-build-20261205-015357.log` SHA-256 `A446C43B3CAE674E6FAD761BA126A3AD28D5C4E23B482FE4C67D70AF1BBE0233`，完整重跑 `f8198abf9-offline-warm-20261205-020223.log` SHA-256 `E6CF47A822CABDD6A4B36DA4ECDAB1DBF2966AF66071645D7ED22648149A5194`。
 
 - 2026-12-05 01:02 Asia/Taipei (UTC+08:00)｜G1-1 候選 `42be4754f` 同步 G2-0 合併版 `db72f4027`。Web Release 離線 491 項、文件 2,593 檔、編碼 40 檔通過。全方案 12,142 項屬上一基線，實機待解除停寫與 `new_consenton` 發布讀回。
 
@@ -64,3 +83,12 @@
 
 - 地址與預估會友數依規劃書納入新送件。兩個 D365 欄位維持選填的變更提案，歷史記錄可留空。A0 包含原規劃五個入口。詳細決策見線 A 決策紀錄。
 - Kestrel 停止後測試埠可重綁；T00 測試在銷毀 Host 前確認佇列保留槽、在途 handoff 與 scope 回到零，停止後 worker 為零。A0 使用者狀態限單一背景事件範圍。
+
+- 2026-12-04 19:40 Asia/Taipei (UTC+08:00)｜已保全獨立候選 `259d068a20a1a5be91e568da8581c85a6ecf4da6`，以整合分支 `5f4b5c522` 為底，包含 G1-1 與 C-022 的送件初始版本。Web Release 離線 481 項、Core 離線兩目標各 435 項、LIFF JavaScript 136 項通過。Core 的 net462 與 net10.0 分別建置成功，檔案說明 2,540 份、編碼 40 份無異常。測試清冊可選到兩項 G1-1 實機案例。線 C 回報 SQL 嚴重性 25／2905 繼續停寫，仍待正式讀回交接才開始 goodshepherd20 送件驗證。外部雙模型審查因供應商額度不足未完成。
+- 2026-12-04 20:01 Asia/Taipei (UTC+08:00)｜接收線 C 的唯讀交接 GS2-C-G1-0B-READBACK-001。驗證交接文件與 metadata 匯出 SHA-256 均相符。依候選的 18 個申請投影欄位逐項核對，確認地址、預估會友數、初始審核版本與兩個完整 Active 替代鍵均已讀回，送件必用的 `new_consenton` 缺席。G1-2 用的 `new_verifiedon` 也缺席，已列 CR-A-006。待同意時間欄位發布讀回與停寫解除後，先做 G1-1 實機送件及零殘留驗證。
+- 2026-12-04 20:01 Asia/Taipei (UTC+08:00)｜候選 `259d068a` 全方案 Release 建置完成，68 警告、0 錯誤。第一輪全方案測試缺少核定電子發票 LocalDB 名稱；以本程序的 `EInvoice_LaneA_Test` 及 `GS2_LaneA_Test` 沿用原篩選重跑，32 個回合共 11,943 項通過、0 失敗。線 A 證據目錄的 `259d068a-solution-offline-localdb.log` SHA-256 為 `BBD9742CC8DADB9D856F24172952EB48FB626170F957AA3B7BF148ACED1B0145`。
+- 2026-12-04 22:33 Asia/Taipei (UTC+08:00)｜更新候選為 `9ab9a8cf3`。實機清理每列先核對本輪資料與資料列版本，再以正式主鍵及 RowVersion 條件刪除。模擬第二列缺版本時零刪除，首筆刪除逾時或版本衝突時保留原故障並停止後續刪除。候選清理與前置測試 9 項、線 A Web Release 離線 596 項通過。D365 仍停寫，CR-A-006 的同意時間欄位發布讀回及實機送件待補。外部雙模型審查因供應商額度不足未完成。
+- 2026-12-04 22:43 Asia/Taipei (UTC+08:00)｜候選 `9ab9a8cf3` 以 02 §4 篩選執行全方案 Release 測試，30 個測試回合通過，含好牧人 Web 483 項。漏設電子發票 LocalDB 名稱使另外兩個回合共有 60 項失敗。補上 `EINVOICE_TEST_DB=EInvoice_LaneA_Test` 以原篩選補跑兩個專案，分別 118 項與 99 項通過。同一候選合計 11,945 項已通過，合併前仍須依 02 §4 重跑單次全方案守門。
+- 2026-12-04 22:54 Asia/Taipei (UTC+08:00)｜候選 `9ab9a8cf3` 使用兩個核定 LocalDB 名稱重跑全方案，32 個回合共 11,945 項通過，證據 `9ab9a8cf3-solution-offline-20261204-224344.log` SHA-256 `4F970AFC67E62EA67DE323E77517C47968EA64129E0FCDDEE19B8F78FF6D1E8C`。新候選 `bec8100bf` 加上資料列版本條件的實機前置。缺少或未啟用條件時拒絕送件，候選 Web 離線 485 項與線 A 598 項通過。合併前須依最終內容重跑全方案。
+- 2026-12-04 23:15 Asia/Taipei (UTC+08:00)｜候選 `bec8100bf` 依 02 §4 篩選及兩個核定 LocalDB 名稱跑完單次全方案 Release 測試，32 個回合共 11,947 項通過。證據 `bec8100bf-solution-offline-20261204-230622.log` SHA-256 `4663BEA99BA451921E2192E86B8ECA03091DCA4B820444DA63921413B26029D3`。線 C 的測試組織仍停寫，`new_consenton` 尚待發布讀回。
+- 2026-12-04 23:23 Asia/Taipei (UTC+08:00)｜候選 `bec8100bf` Release 增量建置 0 警告、0 錯誤。探查清冊找到兩個 G1-1 實機案例。U1 交接僅檢查欄位有無，T00 與 SpeechMessage Login 所需的 5 項本機設定皆未提供。兩個實機案例維持待補。外部雙模型審查因供應商額度不足未完成。
