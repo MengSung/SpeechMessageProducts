@@ -1,12 +1,14 @@
 /*
 檔案整體說明
-目的與定位：G1-4 的 LiveGS2 唯讀盤點與兩項驗收入口，從真正的好牧人 Host 取得同一組合根登錄的宮格帳、F3 短期租約、F4 處理器及平台 SQL。
-主要流程：先持 D365、SQL、LINE 測試鎖。核對線 C 專用測試教會清冊、T01 配發與現行已發布宮格帳，再用維運清冊逐項對帳。
-唯讀盤點列出 Channel 實際識別供核對，沒有歸屬依據的列不得作為容量初始化來源。探測只建立與刪除一張宮格。整組案例記錄原作業，再走真正的工作處理器驗證建立、重送、換版及清理。
-使用邊界與維護：只使用固定測試組織與具憑證釘選的測試 SQL。專用證據目錄只由本機維運交付，並限制輸入大小。
-密鑰只由 User Secrets 交給當次 Host，任何例外經本機共用診斷保存，測試輸出只列階段與型別。
-主機不開網站或排程 worker，確實等候各操作返回，反序處置 LINE、工作 scope、Host 與鎖。
-資料不明或有遺留意圖時停止，原作業檔留供對帳。離線守門與合成測試不代表實機回執。
+目的與定位：G1-4 的 LiveGS2 唯讀盤點、站內單張回執及整組宮格驗收。
+主要功能與流程：CX-007 單張探測由已部署的 GoodShepherd2Test 原程序執行。測試以維運交付的同輪領取、
+完成及終止回執驗證 g201／T01；這一步只讀本機檔案。整組案例先核對同一份回執，再借用 Host
+的 F3、F4、平台 SQL 及正式宮格作業重新比對基線，之後才執行建立、重送、換版及清理。
+使用邊界與維護：盤點及整組案例依序取得 D365、SQL、LINE 的測試鎖，只使用固定測試組織與具憑證
+釘選的測試 SQL。這兩個案例的 User Secrets 由當次測試 Host 借用，站內單張回執讀取器不載入秘密。
+維運在權威鎖下完成探測、關閉及讀回後，將同一輪回執交付到受限資料夾。檔案讀取有大小限制，
+每次同步釋放串流。測試 Host 等各操作返回後反序處置 LINE、作用範圍、Host 與鎖。
+資料不明或有遺留意圖即停止，保留原作業供對帳。驗收證據來自原站內作業及維運交付。
 */
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
@@ -24,11 +26,13 @@ using Xunit.Abstractions;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.LaneB;
 
-/// <summary>只在專用 T01 教會與共用清冊俱備時執行兩個個別的實機驗收。</summary>
+/// <summary>持同一測試範圍執行 T01 盤點，驗證站內單張回執，再以整組案例重新對帳。</summary>
 [Trait("Category", "LiveGS2")]
 [Trait("WP", "G1-4")]
 public sealed class T01MenuLiveTests(ITestOutputHelper output)
 {
+    // 只保存解析規則，回執值與串流均限當次讀取。
+    private static readonly JsonSerializerOptions EvidenceJson = new() { AllowDuplicateProperties = false };
     private static readonly Guid Organization = new("ec4d281b-bbe7-f111-8cce-00155d007916");
     private const string SqlPin = @"C:\ProgramData\SpeechMessage\certs\d365-9.1-sql-strict-pin.cer";
 
@@ -54,28 +58,25 @@ public sealed class T01MenuLiveTests(ITestOutputHelper output)
         });
     });
 
-    /// <summary>對帳後初始化 C-012，再以真實 F3 租約建立及刪除一張，驗證整個 Channel 回到基線。</summary>
+    /// <summary>以 g201 的固定清冊核對本站單張探測回執。驗證期間只讀交付檔案。</summary>
     [Fact]
-    public Task MenuLimit_Probe_T01() => RunAsync("probe", async (context, ct) =>
+    public void MenuLimit_Probe_T01()
     {
-        await MenuInventoryReconciler.InitializeAsync(context.OrganizationScope, context.Channel,
-            context.Authority, context.Line, context.SystemMenus, context.Capacity, ct);
-        await T01MenuPermissionProbe.RunReconciledAsync(context.OrganizationScope, context.Channel,
-            Guid.NewGuid(), context.Evidence, context.Line, context.Authority, context.SystemMenus,
-            context.Capacity, context.Services.GetRequiredService<MenuBuildRateBudget>(), ct);
-    });
+        var root = EvidenceRoot();
+        var fixture = ReadFixture(Path.Combine(root, "probe-fixture.json"), "probe");
+        _ = ReadProbeBaseline(Path.Combine(root, "probe"), fixture.ChannelId);
+        output.WriteLine("G1-4 T01 site probe receipts verified.");
+    }
 
     /// <summary>由 F4 正式處理器建立及原鍵重送，再驗已提交的主題色換版與原容量回復。</summary>
     [Fact]
     public Task MenuBuild_OneTestChurch_T01_Readback() => RunAsync("lifecycle", async (context, ct) =>
     {
-        var probeReceipt = Path.Combine(context.Root, "probe", "menu-probe-final.json");
-        var verifiedProbe = ReadEvidence<ProbeReceipt>(probeReceipt);
         var (scope, channel, authority) = (context.ChurchScope, context.Channel, context.Authority);
         Task<MenuChannelBaseline> Capture(CancellationToken token) =>
             MenuInventoryReconciler.CaptureBaselineAsync(context.OrganizationScope, channel,
                 authority, context.Line, context.SystemMenus, context.Capacity, token);
-        if (verifiedProbe.OperationId == Guid.Empty || await Capture(ct) != verifiedProbe.Baseline)
+        if (await Capture(ct) != context.ProbeBaseline)
             throw new InvalidOperationException("T01 has changed since the permission probe.");
 
         if (!authority.ReadActiveMemberMenuFacts(scope, channel, context.LeaderContactId, "gs2.groupleader", ct).IsGroupLeader)
@@ -109,14 +110,14 @@ public sealed class T01MenuLiveTests(ITestOutputHelper output)
         using var locks = T01MenuLiveLocks.Hold();
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(12));
         var ct = deadline.Token;
-        var common = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
-        var root = Path.Combine(common, "SpeechMessage", "evidence", "gs2", "G1-4", "t01-live");
+        var root = EvidenceRoot();
         var inputPath = Path.Combine(root, stage == "lifecycle" ? "fixture.json" : stage + "-fixture.json");
         var evidence = Path.Combine(root, stage);
         T01WebhookProbe.RequireOrdinaryPath(evidence);
         T01WebhookProbe.RequireOrdinaryPath(inputPath);
         T01WebhookProbe.RequireOrdinaryPath(SqlPin);
         var input = ReadFixture(inputPath, stage);
+        var probeBaseline = stage == "lifecycle" ? ReadProbeBaseline(Path.Combine(root, "probe"), input.ChannelId) : null;
         if (!File.Exists(SqlPin))
             throw new InvalidOperationException("The approved test SQL certificate pin is missing.");
 
@@ -144,7 +145,7 @@ public sealed class T01MenuLiveTests(ITestOutputHelper output)
                 .OpenAsync(churchScope, channel, ct);
             var capacity = services.GetRequiredService<SqlMenuCapacityStore>();
             phase = stage;
-            await execute(new Context(root, evidence, input.ChurchCode, input.SwapOperation, input.LeaderContactId, churchScope,
+            await execute(new Context(evidence, input.ChurchCode, input.SwapOperation, input.LeaderContactId, probeBaseline, churchScope,
                 churchScope with { TenantId = null }, channel, authority, line, input.SystemMenus ?? [], capacity, services), ct);
             phase = "dispose";
         }
@@ -215,6 +216,10 @@ public sealed class T01MenuLiveTests(ITestOutputHelper output)
         }
     }
 
+    /// <summary>取得三線計畫指定的本機實機回執路徑，目錄及檔案由維運在交付時保護。</summary>
+    private static string EvidenceRoot() => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+        "SpeechMessage", "evidence", "gs2", "G1-4", "t01-live");
+
     /// <summary>限制維運清冊的大小、線 B 代碼區間及必要識別。共享宮格的完整所有權再由現場對帳驗證。</summary>
     private static Fixture ReadFixture(string path, string stage)
     {
@@ -222,7 +227,7 @@ public sealed class T01MenuLiveTests(ITestOutputHelper output)
         if (fixture.ChurchCode is not { Length: 4 } code || code[0] != 'g' || code[1] != '2' ||
             !char.IsAsciiDigit(code[2]) || !char.IsAsciiDigit(code[3]) || code == "g200" ||
             fixture.ChurchId == Guid.Empty || fixture.ChannelId == Guid.Empty ||
-            (stage != "inventory" && fixture.SystemMenus is not { Length: <= 20 }) ||
+            (stage != "inventory" && (code != "g201" || fixture.SystemMenus is not { Length: <= 20 })) ||
             (stage == "lifecycle" && (fixture.SwapOperation == Guid.Empty || fixture.LeaderContactId == Guid.Empty)))
             throw new InvalidDataException("The T01 evidence fixture is invalid.");
         return fixture;
@@ -233,12 +238,43 @@ public sealed class T01MenuLiveTests(ITestOutputHelper output)
     {
         T01WebhookProbe.RequireOrdinaryPath(path);
         using var stream = File.OpenRead(path);
-        if (stream.Length is < 2 or > 8192 || JsonSerializer.Deserialize<T>(stream) is not { } value)
+        if (stream.Length is < 2 or > 8192 || JsonSerializer.Deserialize<T>(stream, EvidenceJson) is not { } value)
             throw new InvalidDataException("The T01 evidence shape is invalid.");
         return value;
     }
 
-    /// <summary>探測的正式完成回執，以整體指紋保證後續驗收仍在同一基線。</summary>
+    /// <summary>
+    /// 只接受維運從站內交付的同輪 g201 回執。領取與終止不代表探測成功，
+    /// 因此另核對失敗檔、正式完成檔及 T01 基線，讓後續步驟能拒絕舊版或錯配證據。
+    /// </summary>
+    internal static MenuChannelBaseline ReadProbeBaseline(string evidence, Guid channel)
+    {
+        T01WebhookProbe.RequireOrdinaryPath(evidence);
+        var claimPath = Path.Combine(evidence, "claimed.json");
+        var settledPath = Path.Combine(evidence, "settled.json");
+        var finalPath = Path.Combine(evidence, "menu-probe-final.json");
+        if (!File.Exists(claimPath) || !File.Exists(settledPath) || !File.Exists(finalPath) ||
+            Directory.EnumerateFileSystemEntries(evidence, "failure.json").Any())
+            throw new InvalidDataException("The T01 site probe receipts are incomplete or show a failure.");
+
+        var claim = ReadEvidence<ProbeClaim>(claimPath);
+        var settled = ReadEvidence<ProbeSettlement>(settledPath);
+        var receipt = ReadEvidence<ProbeReceipt>(finalPath);
+        if (channel == Guid.Empty || claim.OperationId == Guid.Empty || claim.Church != "g201" ||
+            claim.AuthoritySha256 is not { Length: 64 } hash || !hash.All(char.IsAsciiHexDigitUpper) ||
+            !settled.Terminal || settled.OperationId != claim.OperationId || receipt.OperationId != claim.OperationId ||
+            receipt.Baseline is not { } baseline || baseline.OrganizationId != Organization || baseline.ChannelId != channel)
+            throw new InvalidDataException("The T01 site probe receipts do not identify one operation and channel.");
+        return baseline;
+    }
+
+    /// <summary>站內領取證明，作業綁定同一教會與維運三鎖交接雜湊。</summary>
+    private sealed record ProbeClaim(Guid OperationId, string Church, string AuthoritySha256);
+
+    /// <summary>站內租約均已歸還的終止證明，由同一作業固定回執傳回。</summary>
+    private sealed record ProbeSettlement(Guid OperationId, bool Terminal);
+
+    /// <summary>探測成功暨原基線讀回，以整體指紋供整組驗收重新對帳。</summary>
     private sealed record ProbeReceipt(Guid OperationId, MenuChannelBaseline Baseline);
 
     /// <summary>只建立新的一次性證據檔並同步落盤。既有嘗試留給維運使用原作業核對。</summary>
@@ -255,8 +291,8 @@ public sealed class T01MenuLiveTests(ITestOutputHelper output)
         Guid LeaderContactId, SystemMenuInventoryEntry[]? SystemMenus);
 
     /// <summary>單案借用的服務與純值，離開實機入口前依序歸還，不保存於欄位或其他案例。</summary>
-    private sealed record Context(string Root, string Evidence, string ChurchCode, Guid SwapOperation,
-        Guid LeaderContactId, JobScope ChurchScope, JobScope OrganizationScope, MenuJobChannel Channel, MenuJobChannelAuthority Authority,
+    private sealed record Context(string Evidence, string ChurchCode, Guid SwapOperation,
+        Guid LeaderContactId, MenuChannelBaseline? ProbeBaseline, JobScope ChurchScope, JobScope OrganizationScope, MenuJobChannel Channel, MenuJobChannelAuthority Authority,
         IMenuJobLineLease Line, IReadOnlyList<SystemMenuInventoryEntry> SystemMenus, SqlMenuCapacityStore Capacity,
         IServiceProvider Services);
 }
