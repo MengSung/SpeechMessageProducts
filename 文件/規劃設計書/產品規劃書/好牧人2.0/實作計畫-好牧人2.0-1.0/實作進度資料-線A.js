@@ -7,14 +7,14 @@
 window.GS2_PROGRESS = window.GS2_PROGRESS || {};
 window.GS2_PROGRESS.A = {
   lane: 'A',
-  lastUpdated: '2026-12-06T01:08:30+08:00',
+  lastUpdated: '2026-12-06T01:25:18+08:00',
   packages: {
     '開工': { status: '完成（自動測試通過）', started: '補記 2026-12-04 23:15 Asia/Taipei (UTC+08:00)（原開工時間未記錄）', finished: '補記 2026-12-04 23:15 Asia/Taipei (UTC+08:00)（原完成時間未記錄）', commit: '25aa562383fec1905d50cb86094c66ecf8cc5874', pending: '', report: '' },
     'G1-0a': { status: '完成（測試環境實機）', started: '2026-12-03 19:09 Asia/Taipei (UTC+08:00)', finished: '2026-12-04 00:34 Asia/Taipei (UTC+08:00)', commit: 'd0b86159174ee8c5f0301321c2252902a9651fda', pending: '', report: 'wp-reports/GS2-G1-0a-回報.md' },
     'G1-1': { status: '進行中', started: '補記 2026-12-04 06:43 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: '6eaa4edb13383588e9e68341540e5db0e09038b4', pending: 'goodshepherd20 實機送件、同意時間、雙鍵拒重與零殘留皆通過。T00 與 A0 待 U1 及測試站部署。外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G1-1-音訊科技OA與開通申請.md' },
     'G1-2': { status: '進行中', started: '', finished: '', commit: '92ed2d3c0ceb72022d2ee86e1dd814230b883160', pending: '具名讀回已整合。CX-022 的 F12 同事務保留設計複審可採用，待實作審查、已發布父 Action、正式保留、受控簽章、T00 與回收。外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G1-2-審核與核驗.md' },
     'G1-3': { status: '進行中', started: '2026-12-05 09:36 Asia/Taipei (UTC+08:00)', finished: '', commit: '92ed2d3c0ceb72022d2ee86e1dd814230b883160', pending: 'CX-023 已處理。使用者向永豐詢問 §8.4／§8.5 原單幣別，書面回覆待補，信用卡付款成功實機維持待補。拒絕及取消已補本地 API 與頁面驗證，待銀行原單回執。CX-010 診斷待共用審查，CX-011 本機雙程序共用容量 2，共 24 輪，峰值 2，容量不一致零查單。IIS 同身分與回收重疊驗證待補，測試回跳保持關閉。 CX-012 第二期待另授權，CX-016 正式續配待補。外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G1-3-啟用與綁卡.md' },
-    'G1-5': { status: '進行中', started: '補記 2026-12-05 10:04 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: 'b55ed2bed150f188a9ad25969e102adbac672822', pending: 'CX-009 發碼前重驗案件 Lookup、F3 配發與數字頻道。F5 查詢期間三種改派均零發碼與零推播，所有 SDK 租約皆歸還。定向 67／67，線 A Web Release 離線 1,199／1,199。 整合候選 eda0a53da 的 Release 全方案串行 32 組，13,345 項通過、零失敗及略過。Web 離線 1,199 項。 兩個 G1-5 LiveGS2 案例已確認可探索。CX-009 待同一 T01 核定的公開原圖、預覽與官方加好友網址。CX-017 待共用交易、欄位發布、Contact 鍵 Active、有效權限、正式簽章兌換與手機。候選待線 C 確認整合工作樹清理後重驗。外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G1-5-管理員加入Channel.md' },
+    'G1-5': { status: '進行中', started: '補記 2026-12-05 10:04 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: 'b55ed2bed150f188a9ad25969e102adbac672822', pending: 'CX-009 已接部署核定的公開 QR 設定，以目前 F3 數字頻道與官方網址比對，並正反核對正式案件 Lookup。線 A Web Release 離線 1,212／1,212。 CX-009 發碼前重驗案件 Lookup、F3 配發與數字頻道。F5 查詢期間三種改派均零發碼與零推播，所有 SDK 租約皆歸還。定向 67／67，線 A Web Release 離線 1,199／1,199。 整合候選 eda0a53da 的 Release 全方案串行 32 組，13,345 項通過、零失敗及略過。Web 離線 1,199 項。 兩個 G1-5 LiveGS2 案例已確認可探索。CX-009 待同一 T01 核定的公開原圖、預覽與官方加好友網址。CX-017 待共用交易、欄位發布、Contact 鍵 Active、有效權限、正式簽章兌換與手機。候選待線 C 確認整合工作樹清理後重驗。外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G1-5-管理員加入Channel.md' },
     'G2-5': { status: '未開始', started: '', finished: '', commit: '', pending: '依 C-033 採草稿、已上架、已結束三態。草稿由管理員上架，上架後可依期間或由管理員結束，不可倒退。報名資格由伺服器另依期間、名額與付款判定，既有報名狀態沿用。', report: '' },
     'G2-6': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
     'G3-4': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
@@ -24,6 +24,7 @@ window.GS2_PROGRESS.A = {
     'G5-2': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' }
   },
   log: [
+    '2026-12-06 01:25 Asia/Taipei (UTC+08:00)｜CX-009 已接部署核定的公開 QR 設定，以目前 F3 數字頻道與官方網址比對，並正反核對正式案件 Lookup。線 A Web Release 離線 1,212／1,212。 T01 素材及 T00、持久交易與實機待補。外部雙模型審查因供應商額度不足未完成。',
     '2026-12-06 01:08 Asia/Taipei (UTC+08:00)｜CX-011 本機雙程序共用容量 2，共 24 輪，峰值 2，容量不一致零查單。IIS 同身分與回收重疊驗證待補，測試回跳保持關閉。',
     '2026-12-06 01:02 Asia/Taipei (UTC+08:00)｜整合候選 eda0a53da 的 Release 全方案串行 32 組，13,345 項通過、零失敗及略過。Web 離線 1,199 項。 01A 具名定向共 81 項通過，實機及整合仍待。外部雙模型審查因供應商額度不足未完成。',
     '2026-12-06 00:43 Asia/Taipei (UTC+08:00)｜CX-009 發碼前重驗案件 Lookup、F3 配發與數字頻道。F5 查詢期間三種改派均零發碼與零推播，所有 SDK 租約皆歸還。定向 67／67，線 A Web Release 離線 1,199／1,199。 實機仍待素材、T00、持久綁定及同事務，整合待線 C 清理通知。外部雙模型審查因供應商額度不足未完成。',

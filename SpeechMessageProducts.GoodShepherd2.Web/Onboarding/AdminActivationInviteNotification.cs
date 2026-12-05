@@ -7,7 +7,7 @@
  * 信任與隔離：付款及配發結果均由產品服務取得。發布來源的案件連結與數字鍵必須另外吻合權威 D365 讀回。
  * F5 另以權威案件限制收件人只可為當案申請人。此層不接受路由或訊息提供的識別或取圖網址。
  * 資源與驗證：所有查詢、發碼及傳送均在當次操作等待，借用資料層各自歸還短期租約。無快取、背景工作、
- * 或持久明碼。Host 只有收到權威發布來源的服務描述子才將此服務接入啟用流程。合成測試涵蓋組合與故障注入。
+ * 或持久明碼。Host 只有具備部署核定的發布來源與完整依賴才接入啟用流程。合成測試涵蓋組合與故障注入。
  */
 using LineMessagingProcessor.AspNetCore.Webhooks;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -33,8 +33,8 @@ internal sealed record AdminActivationInviteDestination(Guid ApplicationId, Invi
 /// <summary>由部署提供核定的公開 QR 發布讀回，不從邀請人或付款回呼取得網址。</summary>
 internal interface IAdminActivationInviteDestinationReader
 {
-    /// <summary>只讀取已指派的正式教會及 Channel，回傳其正式案件與已發布 QR。找不到權威資料時回空值。</summary>
-    Task<AdminActivationInviteDestination?> FindAsync(InviteScope scope, CancellationToken ct);
+    /// <summary>只讀取已指派的正式教會及 Channel，數字鍵由呼叫端當次從 F3 取得；找不到相符發布資料時回空值。</summary>
+    Task<AdminActivationInviteDestination?> FindAsync(InviteScope scope, string messagingKey, CancellationToken ct);
 }
 
 /// <summary>協調已確認配發、首次邀請與既有 F5，資源由注入依賴擁有。</summary>
@@ -49,6 +49,7 @@ internal sealed class AdminActivationInviteNotification(AdminInviteFlow invites,
     internal static void Add(WebApplicationBuilder builder)
     {
         var services = builder.Services;
+        ConfiguredAdminInviteDestination.Add(builder);
         if (!services.Any(descriptor => descriptor.ServiceType == typeof(IAdminActivationInviteDestinationReader)))
             return;
 
@@ -90,7 +91,7 @@ internal sealed class AdminActivationInviteNotification(AdminInviteFlow invites,
         Guid churchId = activation.Payment.TenantId;
         string messagingKey = slots.RequireCurrentMessagingKey(organizationId, churchId, activation.Slot, ct);
         var scope = new InviteScope(churchId, channelId);
-        var destination = await destinations.FindAsync(scope, ct).ConfigureAwait(false);
+        var destination = await destinations.FindAsync(scope, messagingKey, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         if (destination is null || destination.Scope != scope || destination.ApplicationId == Guid.Empty ||
             destination.LineChannelId != messagingKey || messagingKey == t00ChannelId ||

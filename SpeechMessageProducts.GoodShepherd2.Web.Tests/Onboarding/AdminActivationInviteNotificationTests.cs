@@ -1,9 +1,11 @@
 /*
  * 檔案整體說明
  * 目的與定位：驗證 G1-5 已配發後如何發出同案、同教會與同頻道的首次管理員邀請。
- * 主要流程：以合成 SDK 讀回正式名額、數字 Messaging Channel 與案件 Lookup，合成發布來源提供 QR，使用真正發碼流程與 F5 轉接。
+ * 主要流程：以合成 SDK 讀回正式名額、數字 Messaging Channel 與案件 Lookup。覆寫或部署組態提供公開 QR，
+ * 使用真正發碼流程與 F5 轉接。組合缺 T00、持久服務或組織不符時維持停用。
  * 隔離與驗證：錯配的教會、頻道、QR 或案件不發碼；以 F5 查詢及發碼結果注入權威資料改派。
- * 發碼前改派須零發碼，發碼後改派須零推播。已接受的 F5 讀回須保有正式批次
+ * 發碼前改派須零發碼，發碼後改派須零推播。部署素材錯配時零帳戶讀回，非測試帳戶與錯誤 Lookup 零發碼。
+ * 已接受的 F5 讀回須保有正式批次
  * 名稱及安全摘要。注入缺欄或格式不符時，檢查重送拒絕視為已交付、零再次發碼與推播、租約全部歸還。
  * 使用邊界與維護：測試資料限單案，立即等候所有工作，歸還 SDK 租約並釋放關閉輸出的診斷 owner。無遠端 D365 或 LINE。
  */
@@ -18,9 +20,11 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Organization;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using SpeechMessageProducts.GoodShepherd.Core.Activation;
@@ -30,6 +34,7 @@ using SpeechMessageProducts.GoodShepherd.Core.Onboarding;
 using SpeechMessage.Scheduling;
 using SpeechMessage.Hosting.Observability;
 using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
+using SpeechMessageProducts.GoodShepherd2.Web.LaneB;
 using ToolUtilityNameSpace.Channels;
 using ToolUtilityNameSpace.Dataverse;
 using ToolUtilityNameSpace.Diagnostics;
@@ -45,13 +50,21 @@ public sealed class AdminActivationInviteNotificationTests
     private const string ChurchChannel = "4321";
     private const string PlatformChannel = "1234";
 
-    /// <summary>真實 Host 只有在部署提供發布來源時才解析通知與回呼。建置與解析不寫入或連外。</summary>
+    /// <summary>真實 Host 只有部署提供核定來源及依賴時才註冊首次通知，並拒絕錯組織或缺少 T00 的配置。建立或解析服務零連外。</summary>
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task AdminInvite_HostRequiresPublishedDestinationReader(bool configured)
+    [InlineData("injected")]
+    [InlineData("missing")]
+    [InlineData("configured")]
+    [InlineData("missing-invite-store")]
+    [InlineData("missing-binding-store")]
+    [InlineData("missing-t00")]
+    [InlineData("foreign-organization")]
+    public async Task AdminInvite_HostRequiresPublishedDestinationReader(string setup)
     {
-        Guid organization = Guid.NewGuid();
+        bool injected = setup == "injected";
+        bool expectNotifier = injected || setup == "configured";
+        Guid organization = injected || setup == "foreign-organization"
+            ? Guid.NewGuid() : D365TenantApplicationAccountLookup.TestOrganizationId;
         Guid church = Guid.NewGuid();
         var scope = new InviteScope(church, Guid.NewGuid());
         var invites = new Mock<IInviteCodeService>(MockBehavior.Strict);
@@ -67,7 +80,7 @@ public sealed class AdminActivationInviteNotificationTests
         builder.Services.AddSingleton(new HostingMeters());
         var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
         builder.Services.AddSingleton(manager.Object);
-        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>(StringComparer.Ordinal)
+        var settings = new Dictionary<string, string?>(StringComparer.Ordinal)
         {
             ["CrmConnection:ServerUrl"] = "https://goodshepherd20.example/XRMServices/2011/Organization.svc",
             ["CrmConnection:Username"] = "synthetic-service",
@@ -82,14 +95,35 @@ public sealed class AdminActivationInviteNotificationTests
             ["ThreeProducts:Line:T00:ChannelId"] = PlatformChannel,
             ["ThreeProducts:Line:T00:ChannelSecret"] = "synthetic-webhook",
             ["ThreeProducts:Line:T00:ChannelAccessToken"] = "synthetic-t00"
-        });
-        if (configured)
+        };
+        if (setup == "missing-t00")
+        {
+            settings.Remove("ThreeProducts:Line:T00:ChannelId");
+            settings.Remove("ThreeProducts:Line:T00:ChannelSecret");
+            settings.Remove("ThreeProducts:Line:T00:ChannelAccessToken");
+        }
+        if (!injected && setup != "missing")
+        {
+            const string section = "GoodShepherd2:Onboarding:AdminInviteQr:";
+            settings[section + "ChannelId"] = ChurchChannel;
+            settings[section + "OriginalUrl"] = "https://media.example/qr";
+            settings[section + "PreviewUrl"] = "https://media.example/preview";
+            settings[section + "FriendUrl"] = "https://lin.ee/Synthetic";
+            settings["ChurchQrProfiles:FriendAddUrlByChannel:" + ChurchChannel] = "https://lin.ee/Synthetic";
+        }
+        builder.Configuration.AddInMemoryCollection(settings);
+        if (injected)
         {
             builder.Services.AddSingleton<IAdminActivationInviteDestinationReader>(new DestinationReader(scope,
                 new AdminActivationInviteDestination(Guid.NewGuid(), scope, ChurchChannel,
                     new AdminInviteQr(church, ChurchChannel, new Uri("https://media.example/qr"),
                         new Uri("https://media.example/preview")))));
-            builder.Services.AddSingleton(invites.Object);
+        }
+        if (setup != "missing")
+        {
+            if (setup != "missing-invite-store") builder.Services.AddSingleton(invites.Object);
+            if (!injected && setup != "missing-binding-store")
+                builder.Services.AddSingleton(Mock.Of<IAdminBindingStore>(MockBehavior.Strict));
             builder.Services.AddSingleton(Mock.Of<IReviewStore>(MockBehavior.Strict));
             builder.Services.AddSingleton(Mock.Of<ITenantLifecycleService>(MockBehavior.Strict));
             builder.Services.AddSingleton(Mock.Of<IMenuSetService>(MockBehavior.Strict));
@@ -102,7 +136,7 @@ public sealed class AdminActivationInviteNotificationTests
         var notifier = hostScope.ServiceProvider.GetService<IActivationInviteNotifier>();
         var callback = hostScope.ServiceProvider.GetService<ActivationCallbackHandler>();
 
-        if (configured)
+        if (expectNotifier)
         {
             Assert.IsType<AdminActivationInviteNotification>(notifier);
             Assert.NotNull(callback);
@@ -116,6 +150,41 @@ public sealed class AdminActivationInviteNotificationTests
         invites.VerifyNoOtherCalls();
         scheduler.VerifyNoOtherCalls();
         manager.VerifyNoOtherCalls();
+    }
+
+    /// <summary>用正式配發和帳戶案件在合成 SDK 跑完整交付；錯配素材或缺測試案件皆零發碼、零推播並歸還租約。</summary>
+    [Theory]
+    [InlineData("valid", true, true)]
+    [InlineData("mismatched-public-friend", false, false)]
+    [InlineData("mismatched-public-channel", false, false)]
+    [InlineData("wrong-lookup-org", false, false)]
+    [InlineData("wrong-lookup-account", false, true)]
+    [InlineData("not-a-test-account", false, true)]
+    [InlineData("lookup-not-an-application", false, true)]
+    [InlineData("alternate-lookup-mismatch", false, true)]
+    public async Task AdminInvite_ConfiguredImagesUseCurrentF3AndPublishedApplicationLookup(string fault, bool succeeds, bool readsAccount)
+    {
+        await using var fixture = new Fixture(fault, configuredDestination: true);
+        fixture.AllowIssue();
+        fixture.AllowDelivery();
+
+        if (succeeds)
+        {
+            await fixture.Notification.SendAsync(fixture.Activation, CancellationToken.None);
+            fixture.Invites.Verify(service => service.IssueAsync(fixture.ExpectedIssue, CancellationToken.None), Times.Once);
+            fixture.Gateway.Verify(gateway => gateway.SendAsync(
+                It.Is<PushScope>(scope => scope.PlatformApplicationId == fixture.Application && scope.ChannelKey == PlatformChannel),
+                It.Is<IReadOnlyList<string>>(users => users.Count == 1 && users[0] == Applicant),
+                It.IsAny<IReadOnlyList<ISendMessage>>(), MessageCategory.Transactional, It.IsAny<string>(), CancellationToken.None), Times.Once);
+        }
+        else
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Notification.SendAsync(fixture.Activation, CancellationToken.None));
+        }
+        fixture.Invites.VerifyNoOtherCalls();
+        fixture.Gateway.VerifyNoOtherCalls();
+        fixture.VerifyAccountLookup(readsAccount);
+        Assert.Equal(fixture.Borrowed, fixture.Released);
     }
 
     /// <summary>注入不完整、異教會或異頻道結果，並確認一定在邀請寫入前拒絕。</summary>
@@ -276,6 +345,7 @@ public sealed class AdminActivationInviteNotificationTests
     /// <summary>每案例獨佔合成 SDK、發碼及推播，只有本案例可注入資料異動。</summary>
     private sealed class Fixture : IAsyncDisposable
     {
+        private const string AccountLogicalName = "account";
         private readonly ExceptionDiagnostics diagnostics = new(
             Path.Combine(Path.GetTempPath(), "gs2-admin-delivery-" + Guid.NewGuid().ToString("N")),
             outputOptions: new(false, false));
@@ -283,7 +353,7 @@ public sealed class AdminActivationInviteNotificationTests
         private readonly Entity account;
         private readonly Entity messagingChannel;
         private readonly Mock<IOrganizationService> sdk = new(MockBehavior.Strict);
-        private readonly Guid organization = Guid.NewGuid();
+        private readonly Guid organization;
         private readonly Guid church = Guid.NewGuid();
         private readonly Guid channel = Guid.NewGuid();
 
@@ -307,8 +377,9 @@ public sealed class AdminActivationInviteNotificationTests
         internal AdminActivationInviteNotification Notification { get; }
 
         /// <summary>建立各案例獨立的權威資料投影。故障僅改當次讀回，所有尚未授權的寫入都使案例失敗。</summary>
-        internal Fixture(string? fault = null)
+        internal Fixture(string? fault = null, bool configuredDestination = false)
         {
+            organization = configuredDestination ? D365TenantApplicationAccountLookup.TestOrganizationId : Guid.NewGuid();
             Guid request = Guid.NewGuid();
             Guid slotId = Guid.NewGuid();
             var paid = new ActivationIntent(Guid.NewGuid(), church, "synthetic-order", 1m, "TWD",
@@ -354,6 +425,23 @@ public sealed class AdminActivationInviteNotificationTests
             sdk.Setup(service => service.Execute(It.Is<RetrieveRequest>(r =>
                 ((EntityReference)r.Target.KeyAttributes["new_applicationid"]).Id == Application)))
                 .Returns(new RetrieveResponse { Results = { ["Entity"] = account } });
+            if (configuredDestination)
+            {
+                var testAccount = new Entity(AccountLogicalName, fault == "wrong-lookup-account" ? Guid.NewGuid() : church)
+                {
+                    ["new_applicationid"] = new EntityReference(fault == "lookup-not-an-application" ? AccountLogicalName : "new_tenantapplication", Application),
+                    ["new_product"] = "GoodShepherd2", ["statecode"] = new OptionSetValue(0),
+                    ["new_istenant"] = new OptionSetValue(100000001),
+                    ["new_istesttenant"] = new OptionSetValue(fault == "not-a-test-account" ? 100000000 : 100000001)
+                };
+                sdk.Setup(service => service.Execute(It.IsAny<RetrieveCurrentOrganizationRequest>()))
+                    .Returns(new RetrieveCurrentOrganizationResponse { Results = { ["Detail"] = new OrganizationDetail
+                    {
+                        UniqueName = "goodshepherd20", OrganizationId = fault == "wrong-lookup-org" ? Guid.NewGuid() : organization
+                    } } });
+                sdk.Setup(service => service.Retrieve(AccountLogicalName, church, It.IsAny<ColumnSet>())).Returns(testAccount);
+                if (fault == "alternate-lookup-mismatch") account.Id = Guid.NewGuid();
+            }
             var lease = new Mock<IClientLease>(MockBehavior.Strict);
             lease.SetupGet(value => value.Service).Returns(sdk.Object);
             lease.Setup(value => value.Dispose()).Callback(() => Released++);
@@ -371,17 +459,35 @@ public sealed class AdminActivationInviteNotificationTests
                     new VerificationChecklist(), new ApplicationConsent("v1", new DateTime(2026, 12, 4, 0, 0, 0, DateTimeKind.Utc)),
                     OpenGuard.Create(ApplicationStatus.Approved, "GS-0001", "12345678", null), "7", reviewVersion: 1));
             string publishedMessagingKey = fault == "foreign-messaging-key" ? "5432" : ChurchChannel;
-            var publication = new DestinationReader(ExpectedIssue.Scope,
+            IAdminActivationInviteDestinationReader publication = new DestinationReader(ExpectedIssue.Scope,
                 new AdminActivationInviteDestination(Application,
                     fault == "foreign-channel" ? ExpectedIssue.Scope with { ChannelId = Guid.NewGuid() } : ExpectedIssue.Scope,
                     publishedMessagingKey, new AdminInviteQr(fault == "foreign-qr" ? Guid.NewGuid() : church, publishedMessagingKey,
                         new Uri(fault == "private-qr" ? "https://media.example/qr?q=private" : "https://media.example/qr"),
                         new Uri("https://media.example/preview"))));
+            var accounts = new D365TenantApplicationAccountLookup(manager.Object, diagnostics);
+            if (configuredDestination)
+            {
+                var profiles = new ConfiguredChurchQrProfileProvider(Options.Create(new ChurchQrProfileOptions
+                {
+                    FriendAddUrlByChannel = new(StringComparer.Ordinal)
+                    {
+                        [ChurchChannel] = fault == "mismatched-public-friend" ? "https://lin.ee/Other" : "https://lin.ee/Synthetic"
+                    }
+                }));
+                publication = new ConfiguredAdminInviteDestination(fault == "mismatched-public-channel" ? "5432" : ChurchChannel,
+                    new Uri("https://media.example/qr"), new Uri("https://media.example/preview"), "https://lin.ee/Synthetic", profiles, accounts);
+            }
             Notification = new AdminActivationInviteNotification(new AdminInviteFlow(Invites.Object), publication,
-                new ActivationSlotRequest(manager.Object, diagnostics), new D365TenantApplicationAccountLookup(manager.Object, diagnostics),
+                new ActivationSlotRequest(manager.Object, diagnostics), accounts,
                 cases.Object, new PlatformApplicationPush(Gateway.Object),
                 new AdminInviteDeliveryReceipt(manager.Object, diagnostics, organization), organization, Platform, PlatformChannel);
         }
+
+        /// <summary>錯組織或素材錯配不讀帳戶，通過前置後也只讀當案帳戶的一次最小投影。</summary>
+        internal void VerifyAccountLookup(bool expected) => sdk.Verify(service => service.Retrieve(AccountLogicalName, church,
+            It.Is<ColumnSet>(columns => !columns.AllColumns && columns.Columns.Count == 5 && columns.Columns.Contains("new_applicationid"))),
+            expected ? Times.Once() : Times.Never());
 
         /// <summary>產生同案 F5 已接受紀錄，再按案例注入結果、範圍、筆數或不可變批次身分故障。</summary>
         internal void SetReceipt(string fault)
@@ -491,7 +597,7 @@ public sealed class AdminActivationInviteNotificationTests
         : IAdminActivationInviteDestinationReader
     {
         /// <summary>驗證查詢只用已確認的正式教會及 Channel，回傳該案例的合成發布結果。</summary>
-        public Task<AdminActivationInviteDestination?> FindAsync(InviteScope scope, CancellationToken ct)
+        public Task<AdminActivationInviteDestination?> FindAsync(InviteScope scope, string messagingKey, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
             Assert.Equal(expected, scope);

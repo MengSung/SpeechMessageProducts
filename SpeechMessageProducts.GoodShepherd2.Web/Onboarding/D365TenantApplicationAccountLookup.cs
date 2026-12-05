@@ -1,7 +1,7 @@
 /*
  * 檔案整體說明
  * 目的與定位：實作 C-032、C-041 的教會帳戶建立及冪等查找，供開通審核、啟用與管理員邀請使用。
- * 主要流程：固定 Lookup 替代鍵以正式案件 EntityReference 查找。核准後先核對測試組織與已發布 Active 索引，再確認既有帳戶或送一次 Create。重複只查勝者，傳輸未知時由下一次原案件呼叫查回。建立流程只交付同案帳戶主鍵；付款與邀請另要求測試教會旗標。
+ * 主要流程：固定 Lookup 替代鍵以正式案件 EntityReference 查找。核准後先核對測試組織與已發布 Active 索引，再確認既有帳戶或送一次 Create。重複只查勝者，傳輸未知時由下一次原案件呼叫查回。建立流程只交付同案帳戶主鍵；付款與邀請另要求測試教會旗標；首次邀請先從 F3 配發帳戶讀回正式案件，再按原替代鍵驗反向關聯。
  * 信任與隔離：呼叫端先驗證審核人與案件，程式再次核對核准稽核與測試組織。CX-001 的測試輪次另需
  * F12 權威來源的同案、組織、產品、期限及無既有帳戶證據。測試只採已保留的 g101–g199 代碼。任何路徑均不
  * 更新既有帳戶、不設定 F12 測試旗標、不從瀏覽器選擇租戶代碼，也不切換到字串備案。
@@ -140,11 +140,7 @@ internal sealed class D365TenantApplicationAccountLookup(IDataverseConnectionMan
     /// <summary>驗證正式測試組織與唯一的已發布單欄鍵。拒絕組織錯配、未啟用索引及同名異形鍵。</summary>
     private static void RequireProvisioningCapability(IOrganizationService service, CancellationToken ct)
     {
-        ct.ThrowIfCancellationRequested();
-        var organization = service.Execute(new RetrieveCurrentOrganizationRequest()) as RetrieveCurrentOrganizationResponse;
-        ct.ThrowIfCancellationRequested();
-        if (organization?.Detail is not { UniqueName: "goodshepherd20" } detail || detail.OrganizationId != TestOrganizationId)
-            throw new InvalidOperationException("Tenant provisioning requires the approved test organization.");
+        RequireTestOrganization(service, ct);
 
         var response = service.Execute(new RetrieveEntityRequest
         {
@@ -156,6 +152,40 @@ internal sealed class D365TenantApplicationAccountLookup(IDataverseConnectionMan
             !keys.Any(key => key.LogicalName == "new_ak_tenantapplication" &&
                 key.EntityKeyIndexStatus == EntityKeyIndexStatus.Active && key.KeyAttributes is [ApplicationLookup]))
             throw new InvalidOperationException("Tenant provisioning requires the published application lookup key.");
+    }
+
+    /// <summary>每次操作借用的 SDK 都須確認同一測試組織名稱與識別，才能接觸帳戶資料。</summary>
+    private static void RequireTestOrganization(IOrganizationService service, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var organization = service.Execute(new RetrieveCurrentOrganizationRequest()) as RetrieveCurrentOrganizationResponse;
+        ct.ThrowIfCancellationRequested();
+        if (organization?.Detail is not { UniqueName: "goodshepherd20" } detail || detail.OrganizationId != TestOrganizationId)
+            throw new InvalidOperationException("Tenant provisioning requires the approved test organization.");
+    }
+
+    /// <summary>
+    /// 從 F3 已確認的教會帳戶投影正式案件 Lookup。每次只借一個已驗組織的租約，讀回後先歸還，
+    /// 再由首次邀請呼叫端用案件替代鍵反查該教會。缺 Lookup、異教會或測試旗標不符時拒絕。
+    /// </summary>
+    internal Guid RequireApplicationForTestAccount(Guid accountId, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (accountId == Guid.Empty)
+            throw new ArgumentException("A verified test account identifier is required.", nameof(accountId));
+
+        return WithLease(service =>
+        {
+            RequireTestOrganization(service, ct);
+            var row = service.Retrieve(Account, accountId,
+                new ColumnSet(ApplicationLookup, "new_product", "new_istenant", "new_istesttenant", "statecode"));
+            ct.ThrowIfCancellationRequested();
+            if (row.Id != accountId || !MatchesAccount(row, requireTestTenant: true) ||
+                row.GetAttributeValue<EntityReference>(ApplicationLookup) is not { LogicalName: Application } reference ||
+                reference.Id == Guid.Empty || reference.KeyAttributes.Count != 0)
+                throw new InvalidOperationException("The test account has no confirmed application lookup.");
+            return reference.Id;
+        }, ct);
     }
 
     /// <summary>使用已授權案件主鍵查找唯一測試教會。未知的 SDK 例外及所有權不符都必須向上層報錯。</summary>
@@ -195,18 +225,21 @@ internal sealed class D365TenantApplicationAccountLookup(IDataverseConnectionMan
             return null;
         }
         ct.ThrowIfCancellationRequested();
-        if (response?.Entity is not { LogicalName: Account } row || row.Id == Guid.Empty ||
+        if (response?.Entity is not { } row || row.Id == Guid.Empty || !MatchesAccount(row, requireTestTenant) ||
             row.GetAttributeValue<EntityReference>(ApplicationLookup) is not { LogicalName: Application } reference ||
             reference.Id != applicationId || reference.KeyAttributes.Count != 0 ||
-            row.GetAttributeValue<string>("new_product") != GoodShepherd2Product.Name ||
-            row.GetAttributeValue<OptionSetValue>("new_istenant")?.Value != Yes ||
-            (requireTestTenant && row.GetAttributeValue<OptionSetValue>("new_istesttenant")?.Value != Yes) ||
-            (reservedCode is not null && row.GetAttributeValue<string>("new_tenantcode") != reservedCode) ||
-            row.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0)
+            (reservedCode is not null && row.GetAttributeValue<string>("new_tenantcode") != reservedCode))
             throw new InvalidOperationException("Application account lookup returned an invalid record.");
 
         return (row.Id, row.GetAttributeValue<OptionSetValue>("new_lifecyclestatus")?.Value == PendingSlot);
     }
+
+    /// <summary>統一檢查有效教會帳戶列的產品與測試旗標；測試讀取不接受一般帳戶。</summary>
+    private static bool MatchesAccount(Entity row, bool requireTestTenant) =>
+        row.LogicalName == Account && row.GetAttributeValue<string>("new_product") == GoodShepherd2Product.Name &&
+        row.GetAttributeValue<OptionSetValue>("new_istenant")?.Value == Yes &&
+        (!requireTestTenant || row.GetAttributeValue<OptionSetValue>("new_istesttenant")?.Value == Yes) &&
+        row.GetAttributeValue<OptionSetValue>("statecode")?.Value == 0;
 
     /// <summary>操作結束後先歸還租約才可交付結果。次要清理錯誤不覆蓋原始查詢、建立或取消。</summary>
     private T WithLease<T>(Func<IOrganizationService, T> operation, CancellationToken cancellationToken)

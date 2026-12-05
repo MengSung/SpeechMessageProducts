@@ -48,7 +48,7 @@ internal static class AdminInviteMessageBuilder
         IsPublicMediaReference(qr.Original) && IsPublicMediaReference(qr.Preview);
 
     /// <summary>只接受合規且有界的公開 HTTPS 取圖位置，拒絕可攜帶認證資料的 URI 欄位。</summary>
-    private static bool IsPublicMediaReference(Uri? uri) =>
+    internal static bool IsPublicMediaReference(Uri? uri) =>
         uri is { IsAbsoluteUri: true } && uri.IsWellFormedOriginalString() &&
         uri.Scheme == Uri.UriSchemeHttps && uri.IsDefaultPort && uri.HostNameType == UriHostNameType.Dns &&
         uri.UserInfo.Length == 0 && uri.Query.Length == 0 && uri.Fragment.Length == 0 &&
