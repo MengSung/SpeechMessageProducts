@@ -17,12 +17,11 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Onboarding;
 /// <summary>保護產品查原單與 F10 驗證的邊界，確認待處理或不明結果不會被當成明確拒絕。</summary>
 public sealed class ActivationOriginalOrderQueryTests
 {
-    /// <summary>只有完整證據加已核對的狀態可確認交易。試用授權與直接付款請款依原啟用方式區分。</summary>
+    /// <summary>直接付款只有完整證據加已核對的狀態才可確認交易。尚未請款仍未知。</summary>
     [Theory]
-    [InlineData(true, "1C300", ActivationPaymentMethod.TrialCardBinding, ActivationPaymentStatus.Succeeded)]
     [InlineData(true, "1C300", ActivationPaymentMethod.DirectPayment, ActivationPaymentStatus.Unknown)]
     [InlineData(true, "1C400", ActivationPaymentMethod.DirectPayment, ActivationPaymentStatus.Succeeded)]
-    [InlineData(true, "1C351", ActivationPaymentMethod.TrialCardBinding, ActivationPaymentStatus.Cancelled)]
+    [InlineData(true, "1C351", ActivationPaymentMethod.DirectPayment, ActivationPaymentStatus.Cancelled)]
     [InlineData(true, "1C900", ActivationPaymentMethod.DirectPayment, ActivationPaymentStatus.Unknown)]
     [InlineData(true, null, ActivationPaymentMethod.DirectPayment, ActivationPaymentStatus.Unknown)]
     [InlineData(false, "1C400", ActivationPaymentMethod.DirectPayment, ActivationPaymentStatus.Unknown)]
@@ -45,6 +44,21 @@ public sealed class ActivationOriginalOrderQueryTests
         Assert.Equal(verified ? intent.OrderNumber : null, evidence.OrderNumber);
         Assert.Equal(verified ? code : null, evidence.ProviderStatus);
         Assert.Single(gateway.Invocations);
+    }
+
+    /// <summary>CX-002 階段證據未布署時，試用意圖不能推定已進到原訂單提交，停止向銀行查詢未證明的階段。</summary>
+    [Fact]
+    public async Task OriginalOrder_TrialWithoutDurableStageRemainsUnknown()
+    {
+        var intent = CreateIntent(ActivationPaymentMethod.TrialCardBinding);
+        var gateway = new Mock<IPaymentMerchantOrderQueryGateway>(MockBehavior.Strict);
+        var evidence = await new ActivationOriginalOrderQuery(gateway.Object, "test-onboarding")
+            .ReadAsync(intent, CancellationToken.None);
+
+        Assert.Equal(ActivationPaymentStatus.Unknown, evidence.Status);
+        Assert.False(evidence.Authenticated);
+        Assert.Null(evidence.OrderNumber);
+        Assert.Empty(gateway.Invocations);
     }
 
     /// <summary>相符狀態若同時帶有查證故障，不能交付已驗付款或可寫入的銀行狀態。</summary>
