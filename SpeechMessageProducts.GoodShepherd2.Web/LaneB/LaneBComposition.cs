@@ -42,6 +42,7 @@ internal static class LaneBComposition
     public static void AddLaneB(WebApplicationBuilder builder)
     {
         ArgumentNullException.ThrowIfNull(builder);
+        T01SiteProbe.AddIfEnabled(builder);
         builder.Services.AddOptions<MenuSetBudgetOptions>()
             .BindConfiguration(MenuSetBudgetOptions.SectionName)
             .Validate(options => options.IsValid(), "GoodShepherd2 Lane B menu budget settings are invalid.")

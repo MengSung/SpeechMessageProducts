@@ -1,6 +1,6 @@
 /*
 檔案整體說明
-目的與定位：供 G1-4 的 T01 實機入口在解析憑證或開啟連線前，驗證並借用線 B 的三把測試資源鎖。
+目的與定位：供 G1-4 與 CX-007 的 T01 入口在接觸外部服務前，驗證並借用線 B 的三把測試資源鎖。
 主要功能與流程：依計畫 02 §5.1 順序開啟 D365、SQL、LINE 的既有鎖檔，確認工單、用途及時間格式。
 任何路徑連結、舊式單鎖、缺檔、過大或格式不符都拒絕；部分取得時反序釋放。驗收完成後只歸還把手，
 外部鎖擁有者保有建立與移除責任。本元件不以鎖檔代替組織及 Channel 授權。
@@ -10,7 +10,7 @@
 using System.Globalization;
 using System.Text;
 
-namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.LaneB;
+namespace SpeechMessageProducts.GoodShepherd2.Web.Menus;
 
 /// <summary>依計畫借用既有 G1-4 T01 資源鎖，直到呼叫端完成讀回及清理。</summary>
 internal sealed class T01MenuLiveLocks : IDisposable
@@ -33,9 +33,9 @@ internal sealed class T01MenuLiveLocks : IDisposable
         try
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(directory);
-            T01WebhookProbe.RequireOrdinaryPath(directory);
+            T01MenuPermissionProbe.RequireOrdinaryPath(directory);
             var legacy = Path.Combine(directory, "test-env.lock");
-            T01WebhookProbe.RequireOrdinaryPath(legacy);
+            T01MenuPermissionProbe.RequireOrdinaryPath(legacy);
             if (File.Exists(legacy) || Directory.Exists(legacy))
                 throw Rejected();
 
@@ -57,7 +57,7 @@ internal sealed class T01MenuLiveLocks : IDisposable
     /// <summary>以唯讀共享模式保護檔案；保留原始把手，避免驗收期間外部覆寫或置換。</summary>
     private static FileStream Open(string path)
     {
-        T01WebhookProbe.RequireOrdinaryPath(path);
+        T01MenuPermissionProbe.RequireOrdinaryPath(path);
         var handle = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         try
         {

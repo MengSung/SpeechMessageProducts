@@ -1,6 +1,7 @@
 /*
 檔案整體說明
-目的與定位：供 G1-4 的 T01 實機工作借用已驗證的 LINE Channel 及 F4 預算，探測一張宮格的建立與刪除權限。
+目的與定位：供 G1-4 驗收及 CX-007 測試站內的受控工作借用已驗證的 LINE Channel 及 F4 預算，
+探測一張宮格的建立與刪除權限。此檔不註冊入口或自行決定操作者。
 主要功能與流程：以同一已驗證的 LINE 租約及共用宮格清單讀 D365、LINE 與平台 SQL 的權威基線，
 再讀 LINE 宮格清冊及檢查剩餘名額。
 建立及刪除額度都取得後，將原基線及一次性建立意圖寫入同一證據目錄。建立後只針對新增且與意圖吻合的
@@ -15,9 +16,7 @@ using Line.Messaging;
 using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.MenuSets;
 using SpeechMessageProducts.GoodShepherd2.Web.LaneB;
-using SpeechMessageProducts.GoodShepherd2.Web.Menus;
-
-namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.LaneB;
+namespace SpeechMessageProducts.GoodShepherd2.Web.Menus;
 
 /// <summary>單次受控測試的宮格權限探測，只消費呼叫端已授權的固定 Channel 與容量帳。</summary>
 internal static class T01MenuPermissionProbe
@@ -60,7 +59,7 @@ internal static class T01MenuPermissionProbe
         ArgumentNullException.ThrowIfNull(rate);
         ArgumentNullException.ThrowIfNull(captureBaseline);
         ct.ThrowIfCancellationRequested();
-        T01WebhookProbe.RequireOrdinaryPath(evidenceRoot);
+        RequireOrdinaryPath(evidenceRoot);
         var intentPath = Path.Combine(evidenceRoot, "menu-probe-intent.json");
         if (File.Exists(intentPath) || Directory.Exists(intentPath))
             throw new InvalidOperationException("The T01 menu attempt is already journaled and needs reconciliation.");
@@ -148,7 +147,7 @@ internal static class T01MenuPermissionProbe
     /// <summary>以獨占新檔落盤並重讀確認。發起意圖一律保留，連結或半寫入不會授權後續 SDK 呼叫。</summary>
     private static void Save<T>(string path, T receipt)
     {
-        T01WebhookProbe.RequireOrdinaryPath(path);
+        RequireOrdinaryPath(path);
         var bytes = JsonSerializer.SerializeToUtf8Bytes(receipt);
         using var file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
         file.Write(bytes);
@@ -158,6 +157,21 @@ internal static class T01MenuPermissionProbe
         file.ReadExactly(observed);
         if (file.Length != bytes.Length || !observed.AsSpan().SequenceEqual(bytes))
             throw new IOException("The T01 menu probe evidence could not be verified.");
+    }
+
+    /// <summary>檢查目標及所有上層。缺項由獨占建立處理，連結須在任何讀寫前拒絕。</summary>
+    internal static void RequireOrdinaryPath(string path)
+    {
+        for (string? current = Path.GetFullPath(path); current is not null; current = Path.GetDirectoryName(current))
+        {
+            try
+            {
+                if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("The T01 evidence path cannot be redirected.");
+            }
+            catch (FileNotFoundException) { }
+            catch (DirectoryNotFoundException) { }
+        }
     }
 
     /// <summary>固定拒絕訊息，排查時只使用受控目錄中的原作業證據。</summary>

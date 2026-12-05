@@ -8,6 +8,7 @@
 不開啟實際鎖目錄、供應商連線、憑證或測試站。結果僅驗證本機檔案與租約契約。
 */
 using System.Text;
+using SpeechMessageProducts.GoodShepherd2.Web.Menus;
 using Xunit;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.LaneB;
