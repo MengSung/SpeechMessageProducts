@@ -27,6 +27,7 @@ internal sealed class D365TenantApplicationAccountLookup(IDataverseConnectionMan
     private const string ApplicationLookup = "new_applicationid";
     private const int AlternateKeyNotFound = unchecked((int)0x80060891);
     private const int DuplicateKey = unchecked((int)0x80060892);
+    private const int DuplicateRecord = unchecked((int)0x80040237);
     private const int Yes = 100000001;
     private const int PendingActivation = 100000001;
     private const int PendingSlot = 100000004;
@@ -73,8 +74,10 @@ internal sealed class D365TenantApplicationAccountLookup(IDataverseConnectionMan
             if (service.Create(row) != row.Id)
                 throw new InvalidOperationException("The account creation returned a different identity.");
         }
-        catch (FaultException<OrganizationServiceFault> duplicate) when (duplicate.Detail?.ErrorCode == DuplicateKey)
+        catch (FaultException<OrganizationServiceFault> duplicate)
+            when (duplicate.Detail?.ErrorCode is DuplicateKey or DuplicateRecord)
         {
+            // D365 9.1 可能以通用重複記錄回覆。只有同一案件 Lookup 能證實既有帳戶，查無時保留原例外。
             var winner = ReadAccount(service, application.Id, requireTestTenant: false, ct);
             if (winner is null) throw;
             return winner.Value.AccountId;

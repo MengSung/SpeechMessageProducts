@@ -30,8 +30,10 @@ public sealed class D365TenantApplicationAccountLookupTests : IAsyncLifetime, IA
         outputOptions: new(false, false));
 
     /// <summary>強制兩筆操作都先看到查無，唯一鍵只能接受一筆，後到者讀回勝者且不能覆寫。</summary>
-    [Fact]
-    public async Task EnsureTenant_ConcurrentApprovedCaseKeepsOneAccount()
+    [Theory]
+    [InlineData(0x80060892u)]
+    [InlineData(0x80040237u)]
+    public async Task EnsureTenant_ConcurrentApprovedCaseKeepsOneAccount(uint duplicateCode)
     {
         using var barrier = new Barrier(2);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -52,7 +54,7 @@ public sealed class D365TenantApplicationAccountLookupTests : IAsyncLifetime, IA
         sdk.Setup(service => service.Create(It.IsAny<Entity>())).Returns((Entity row) =>
         {
             AssertNewAccount(row, application);
-            if (Interlocked.CompareExchange(ref saved, row, null) is not null) throw KeyFault(0x80060892);
+            if (Interlocked.CompareExchange(ref saved, row, null) is not null) throw KeyFault(duplicateCode);
             return row.Id;
         });
         int acquired = 0, released = 0;
