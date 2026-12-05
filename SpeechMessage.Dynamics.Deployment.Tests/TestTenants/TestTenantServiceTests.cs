@@ -3,13 +3,14 @@
 目的與定位：保護 F12 建立、名額錯配復原及清理的測試租戶隔離契約。
 主要功能與流程：使用 operation-local 記憶體 SDK 模擬資料庫主鍵、正式 metadata、同步配發結果、交易回復及可控延遲提交；真服務負責選項驗證、manifest 發布及遠端父子範圍判斷，fake 不代做這些規則。
 資源擁有權與隔離：所有 GUID、LINE 格式字串及路徑皆為合成；另核對 g201 小組長權限不含管理旗標、LINE 身分或跨教會指派。每個 fixture 唯一擁有暫存目錄與記憶體列，Dispose 僅刪自身目錄，不連線 D365、SQL 或 LINE。
-故障與斷言：注入 Channel 錯配、正式組織、他租戶清單、F5 待對帳或版本改變、LINE 故障、明確交易回滾、提交前取消及逾時後延遲提交；斷言不擴大清理、錯配精確釋放、無個資 manifest，且失敗保留可續跑證據。通過只表示離線契約成立。
+故障與斷言：注入 Channel 錯配、正式組織、他租戶清單、F5 待對帳或版本改變、牧養清冊缺漏與跨教會關聯、LINE 故障、明確交易回滾、提交前取消及逾時後延遲提交；斷言不擴大清理、錯配精確釋放、無個資 manifest，且失敗保留可續跑證據。通過只表示離線契約成立。
 */
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.ServiceModel;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using LineMessagingProcessor.Core.Gateway;
@@ -28,7 +29,8 @@ namespace SpeechMessage.Dynamics.Deployment.Tests.TestTenants;
 public sealed class TestTenantServiceTests
 {
     private const string User = "U11111111111111111111111111111111";
-    private static readonly int[] ImportOperations = [100000000, 100000001, 100000002];
+    private static readonly int[] RehearsalOperations = [100000000, 100000001, 100000002];
+    private static readonly int[] ReadOperation = [100000000];
 
     /// <summary>正式及錯誤產品在任何 SDK 呼叫前拒絕，不用名稱相似或未知產品後備。</summary>
     [Theory]
@@ -52,6 +54,7 @@ public sealed class TestTenantServiceTests
         Assert.Equal(100000001, account.GetAttributeValue<OptionSetValue>("new_istesttenant").Value);
         Assert.Equal(912, account.GetAttributeValue<OptionSetValue>("new_lifecyclestatus").Value);
         Assert.DoesNotContain(User, File.ReadAllText(fixture.Path), StringComparison.Ordinal);
+        Assert.DoesNotContain(fixture.Sdk.Rows.Values, row => row.LogicalName == "new_rolepermission");
         Assert.Single(fixture.Sdk.Rows.Values.Where(row => row.LogicalName == "contact"));
         Assert.Equal(2, fixture.Sdk.Rows.Values.Count(row => row.LogicalName == "new_roleassignment"));
         Assert.All(manifest.Records, record => Assert.True(fixture.Sdk.Rows.ContainsKey((record.EntityLogicalName, record.Id))));
@@ -130,22 +133,29 @@ public sealed class TestTenantServiceTests
         Assert.False(fixture.Sdk.Rows.ContainsKey(("new_rolepermission", first.PermissionId)));
     }
 
-    /// <summary>F12 依彩排代碼只授權該教會管理角色的匯入操作，完成後依原有清理順序移除正式權限 ID。</summary>
+    /// <summary>F12 對彩排管理角色建立匯入、牧養與角色清單的最小租戶權限，核對角色旗標與清理後的資源基線。</summary>
     [Fact]
-    public async Task M2_Create_SeedsOnlyAdminImportPermissionsAndCleansUp()
+    public async Task M2_Create_SeedsOnlyAdminRehearsalPermissionsAndCleansUp()
     {
         using var fixture = new Fixture();
         var manifest = fixture.Service.Create("g001", "測試彩排", "2012804957", [User], [], default);
         var admin = Assert.Single(fixture.Sdk.Rows.Values, row => row.LogicalName == "new_role" &&
             row.GetAttributeValue<string>("new_code") == "admin");
 
+        var member = Assert.Single(fixture.Sdk.Rows.Values, row => row.LogicalName == "new_role" &&
+            row.GetAttributeValue<string>("new_code") == "member");
+        Assert.Equal(100000001, admin.GetAttributeValue<OptionSetValue>("new_isadmin").Value);
+        Assert.Equal(100000000, member.GetAttributeValue<OptionSetValue>("new_isadmin").Value);
+
         var permissions = fixture.Sdk.Rows.Values.Where(row => row.LogicalName == "new_rolepermission").ToArray();
-        Assert.Equal(ImportOperations,
-            permissions.Select(row => row.GetAttributeValue<OptionSetValue>("new_operation").Value).Order());
+        var features = permissions.GroupBy(row => row.GetAttributeValue<string>("new_feature"))
+            .OrderBy(group => group.Key, StringComparer.Ordinal).ToArray();
+        Assert.Equal(["member-import", "new_pastoralnode", "new_role"], features.Select(group => group.Key));
+        Assert.All(features, group => Assert.Equal(group.Key == "new_role" ? ReadOperation : RehearsalOperations,
+            group.Select(row => row.GetAttributeValue<OptionSetValue>("new_operation").Value).Order()));
         Assert.All(permissions, row =>
         {
             Assert.Equal(admin.Id, row.GetAttributeValue<EntityReference>("new_roleid").Id);
-            Assert.Equal("member-import", row.GetAttributeValue<string>("new_feature"));
             Assert.Equal(100000002, row.GetAttributeValue<OptionSetValue>("new_scope").Value);
             Assert.Contains(manifest.Records, record => record.EntityLogicalName == row.LogicalName && record.Id == row.Id);
         });
@@ -293,6 +303,99 @@ public sealed class TestTenantServiceTests
                 ["new_batchindex"] = 0,
                 ["new_batchkey"] = SendBatchKeys.Create("GoodShepherd2", channel, tenant.Id, eventId, 0)
             };
+            fixture.Sdk.Rows.Add((row.LogicalName, row.Id), row);
+            return row;
+        }
+    }
+
+
+    /// <summary>只清本輪白名單中的牧養資料，缺清冊或異租戶時拒絕，保留待核對的正式主鍵。</summary>
+    [Theory]
+    [InlineData("exact")]
+    [InlineData("no inventory")]
+    [InlineData("missing audit")]
+    [InlineData("foreign child")]
+    [InlineData("foreign member")]
+    [InlineData("linked lesson")]
+    public async Task M2_Cleanup_RequiresExactPastoralInventory(string scenario)
+    {
+        using var fixture = new Fixture();
+        var manifest = fixture.Service.Create("g001", "測試彩排", "2012804957", [User], [], default);
+        var tenant = new EntityReference("account", manifest.TenantId);
+        var actor = Assert.Single(fixture.Sdk.Rows.Values, row => row.LogicalName == "contact");
+        var root = Add("new_pastoralnode");
+        root["new_tenantid"] = tenant;
+        root["new_level"] = 1;
+        var child = Add("new_pastoralnode");
+        child["new_tenantid"] = tenant;
+        child["new_level"] = 2;
+        child["new_parentnodeid"] = root.ToEntityReference();
+        var setting = Add("new_tenantsetting");
+        setting["new_tenantid"] = tenant;
+        setting["new_settingkey"] = "pastoral-structure";
+        var audit = Add("new_auditentry");
+        audit["new_tenantid"] = tenant;
+        audit["new_actorcontactid"] = actor.ToEntityReference();
+        audit["new_entity"] = "new_pastoralnode";
+        audit["new_recordid"] = child.Id.ToString("D");
+        audit["new_eventid"] = Guid.NewGuid().ToString("D");
+        audit["new_field"] = "new_pastoralnode";
+        var list = Add("list");
+        list["new_pastoralnodeid"] = child.ToEntityReference();
+        list["type"] = false;
+        list["createdfromcode"] = new OptionSetValue(2);
+        var membership = Add("listmember");
+        membership["listid"] = list.ToEntityReference();
+        membership["entityid"] = scenario == "foreign member" ? Guid.NewGuid() : actor.Id;
+        actor["new_cell_list_contact"] = list.ToEntityReference();
+        actor.RowVersion = "23";
+        root["new_leadercontactid"] = actor.ToEntityReference();
+        if (scenario == "linked lesson") Add("new_disciple_lessons")["new_list_new_disciple_lessons"] = list.ToEntityReference();
+        if (scenario == "foreign child")
+            child["new_tenantid"] = new EntityReference("account", Guid.NewGuid());
+
+        var candidates = new Entity[] { new("account", tenant.Id), root, child, setting, audit, list };
+        if (scenario != "no inventory")
+        {
+            var inventory = new
+            {
+                organization = "goodshepherd20",
+                organizationId = "ec4d281b-bbe7-f111-8cce-00155d007916",
+                runId = Guid.NewGuid(),
+                capturedAt = DateTimeOffset.UtcNow,
+                tenants = new { g001 = tenant.Id, g002 = Guid.NewGuid() },
+                records = candidates.Where(row => scenario != "missing audit" || row != audit)
+                    .Select(row => new { entity = row.LogicalName, id = row.Id, tenantCode = "g001" })
+            };
+            File.WriteAllText(Path.Combine(fixture.Root, "test-tenants", "g001.m2-created.json"),
+                JsonSerializer.Serialize(inventory));
+        }
+
+        var lineCalls = 0;
+        Task CleanLine(string channel, IReadOnlyList<string> users, CancellationToken ct)
+        {
+            lineCalls++;
+            return Task.CompletedTask;
+        }
+
+        if (scenario == "exact")
+        {
+            await fixture.Service.CleanupAsync("g001", CleanLine, default);
+            Assert.All(candidates, row => Assert.False(fixture.Sdk.Rows.ContainsKey((row.LogicalName, row.Id))));
+            Assert.False(fixture.Sdk.Rows.ContainsKey((membership.LogicalName, membership.Id)));
+            Assert.Equal(1, lineCalls);
+        }
+        else
+        {
+            await Assert.ThrowsAsync<InvalidDataException>(() => fixture.Service.CleanupAsync("g001", CleanLine, default));
+            Assert.All(candidates, row => Assert.True(fixture.Sdk.Rows.ContainsKey((row.LogicalName, row.Id))));
+            Assert.Equal(0, lineCalls);
+            Assert.Equal(0, fixture.Sdk.DeleteCount);
+        }
+
+        Entity Add(string logicalName)
+        {
+            var row = new Entity(logicalName, Guid.NewGuid()) { RowVersion = "23" };
             fixture.Sdk.Rows.Add((row.LogicalName, row.Id), row);
             return row;
         }
@@ -900,14 +1003,32 @@ public sealed class TestTenantServiceTests
                 return new ExecuteTransactionResponse { Results = { ["Responses"] = responses } };
             }
             if (request is CreateRequest create) return new CreateResponse { Results = { ["id"] = Create(create.Target) } };
+            if (request is RemoveMemberListRequest remove)
+            {
+                var membership = Rows.Values.Single(row => row.LogicalName == "listmember" &&
+                    row.GetAttributeValue<EntityReference>("listid")?.Id == remove.ListId &&
+                    row.GetAttributeValue<Guid>("entityid") == remove.EntityId);
+                Delete(membership.LogicalName, membership.Id);
+                return new RemoveMemberListResponse();
+            }
             if (request is DeleteRequest delete)
             {
-                if (delete.Target.LogicalName == "new_sendrecord")
+                if (delete.Target.LogicalName is "new_sendrecord" or "list" or "new_pastoralnode" or "new_auditentry" or "new_tenantsetting")
                 {
                     Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, delete.ConcurrencyBehavior);
                     if (Rows[(delete.Target.LogicalName, delete.Target.Id)].RowVersion != delete.Target.RowVersion)
                         throw TransactionFailure;
                 }
+                if (delete.Target.LogicalName == "list")
+                {
+                    Assert.DoesNotContain(Rows.Values, row => row.LogicalName == "listmember" &&
+                        row.GetAttributeValue<EntityReference>("listid")?.Id == delete.Target.Id);
+                    Assert.DoesNotContain(Rows.Values, row => row.LogicalName == "contact" &&
+                        row.GetAttributeValue<EntityReference>("new_cell_list_contact")?.Id == delete.Target.Id);
+                }
+                if (delete.Target.LogicalName == "new_pastoralnode")
+                    Assert.DoesNotContain(Rows.Values, row => row.LogicalName == "new_pastoralnode" &&
+                        row.GetAttributeValue<EntityReference>("new_parentnodeid")?.Id == delete.Target.Id);
                 if (delete.Target.LogicalName == "contact")
                     Assert.DoesNotContain(Rows.Values, row => row.LogicalName == "new_importjob" &&
                         row.GetAttributeValue<EntityReference>("new_requestedbycontactid")?.Id == delete.Target.Id);

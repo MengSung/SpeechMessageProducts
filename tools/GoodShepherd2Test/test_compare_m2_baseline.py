@@ -1,0 +1,182 @@
+# 檔案整體說明
+# 目的與定位：保護 M2 基線工具對固定資源範圍、完整計數及同回合時序的檢查。
+# 主要功能與流程：使用獨立合成前後收據，注入分組計數錯置、活動作業殘留、缺欄、
+# 重複欄、時序錯誤與兩份清理讀回同時漏查同一筆建立清冊資料。逐項斷言比較結果與命令退出碼及雜湊。
+# 使用邊界與維護：全部資料由單案擁有，命令測試的獨立暫存目錄於 finally 路徑清除。
+# 不接觸真實組織、網路、憑證或背景服務，合成計數不代表彩排環境結果。
+
+from copy import deepcopy
+from hashlib import sha256
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+import compare_m2_baseline as baseline
+
+
+def fixture():
+    """建立可獨立核對的合成回合，兩個 Channel 與兩個測試教會分開呈現。"""
+    prior = {
+        "organization": "goodshepherd20",
+        "organizationId": "ec4d281b-bbe7-f111-8cce-00155d007916",
+        "runId": "df4b6959-be45-4ac9-9535-9023fa25f65e",
+        "capturedAt": "2026-12-04T20:00:00+08:00",
+        "host": dict(webhookRetained=0, hangfireEnqueued=0, hangfireProcessing=0,
+                     hangfireScheduled=8, activeConnections=1),
+        "channels": {"T00": dict(menus=1, aliases=0, availableSlots=0),
+                     "T01": dict(menus=2, aliases=1, availableSlots=12)},
+        "tenants": {code: dict(accounts=0, contacts=0, groups=0, nodes=0, settings=0,
+                               importJobs=0, invites=0, auditEvents=0, sendRecords=0, allocations=0,
+                               applications=0, approvals=0, paymentIntents=0, memberDrafts=0)
+                    for code in ("g001", "g002")},
+    }
+    current = deepcopy(prior)
+    current["capturedAt"] = "2026-12-04T21:00:00+08:00"
+    return prior, current
+
+
+class M2BaselineTests(unittest.TestCase):
+    """測試逐項差異、回合邊界及檔案介面，避免缺值與加總抵銷。"""
+
+    def test_independent_counts_and_background_work(self):
+        """兩個 Channel 的宮格總數相同時，各自的偏差仍會保留。"""
+        before, after = fixture()
+        self.assertEqual([], baseline.compare(before, after))
+        after["channels"]["T00"]["menus"] += 1
+        after["channels"]["T01"]["menus"] -= 1
+        after["host"]["hangfireProcessing"] = 1
+        after["tenants"]["g001"]["importJobs"] = 1
+        self.assertEqual(["channel.T00.menus", "channel.T01.menus", "host.hangfireProcessing",
+                          "tenant.g001.importJobs"], baseline.compare(before, after))
+
+    def test_onboarding_approval_and_invite_draft_cannot_be_omitted(self):
+        """開通申請、F9 審核、付款意圖與待核驗草稿均獨立比較，不得省略。"""
+        before, after = fixture()
+        after["tenants"]["g001"]["approvals"] = 1
+        after["tenants"]["g002"]["memberDrafts"] = 1
+        self.assertEqual(["tenant.g001.approvals", "tenant.g002.memberDrafts"],
+                         baseline.compare(before, after))
+        del after["tenants"]["g001"]["paymentIntents"]
+        with self.assertRaises(ValueError):
+            baseline.compare(before, after)
+
+
+    def test_rejects_missing_counts_and_wrong_run(self):
+        """任何範圍、必需欄位、組織與時間缺漏均無法判為清理通過。"""
+        for change in (
+            lambda value: value["host"].pop("activeConnections"),
+            lambda value: value["tenants"].pop("g002"),
+            lambda value: value["channels"]["T01"].__setitem__("menus", True),
+            lambda value: value.__setitem__("organization", "construction"),
+            lambda value: value.__setitem__("capturedAt", "2026-12-04T20:00:00+08:00"),
+        ):
+            before, after = fixture()
+            change(after)
+            with self.assertRaises(ValueError):
+                baseline.compare(before, after)
+
+    def test_cleanup_requires_each_formal_identity_to_be_absent(self):
+        """即使計數相等，保留某個主鍵、錯教會或漏一筆查驗時，仍不能通過。"""
+        before, after = fixture()
+        tenant = "df4b6959-be45-4ac9-9535-9023fa25f65a"
+        before_cleanup = {key: before[key] for key in ("runId", "organization", "organizationId")}
+        before_cleanup["capturedAt"] = "2026-12-04T20:30:00+08:00"
+        other = "df4b6959-be45-4ac9-9535-9023fa25f65c"
+        before_cleanup["tenants"] = {"g001": tenant, "g002": other}
+        before_cleanup["records"] = [
+            dict(entity="account", id=tenant, tenantCode="g001", present=True),
+            dict(entity="account", id=other, tenantCode="g002", present=True),
+            dict(entity="new_importjob", id="df4b6959-be45-4ac9-9535-9023fa25f65b", tenantCode="g001", present=True),
+            dict(entity="new_tenantapplication", id="df4b6959-be45-4ac9-9535-9023fa25f65d", tenantCode="g001", present=True),
+        ]
+        created = deepcopy(before_cleanup)
+        created["capturedAt"] = "2026-12-04T20:20:00+08:00"
+        for record in created["records"]:
+            record.pop("present")
+        after_cleanup = deepcopy(before_cleanup)
+        after_cleanup["capturedAt"] = "2026-12-04T20:55:00+08:00"
+        for record in after_cleanup["records"]:
+            record["present"] = False
+        self.assertEqual([], baseline.compare_cleanup(before, after, before_cleanup, after_cleanup, created))
+        after_cleanup["records"][2]["present"] = True
+        self.assertEqual(["new_importjob"], baseline.compare_cleanup(before, after, before_cleanup, after_cleanup, created))
+        with TemporaryDirectory() as folder:
+            paths = [Path(folder) / f"{index}.json" for index in range(5)]
+            for path, document in zip(paths, (before, after, before_cleanup, after_cleanup, created)):
+                path.write_text(json.dumps(document), encoding="utf-8")
+            command = [sys.executable, str(Path(baseline.__file__)), str(paths[0]), str(paths[1]),
+                       "--cleanup-before", str(paths[2]), "--cleanup-after", str(paths[3]),
+                       "--created-records", str(paths[4])]
+            result = subprocess.run(command, capture_output=True, text=True, timeout=20)
+            self.assertEqual(1, result.returncode)
+            self.assertEqual(["new_importjob"], json.loads(result.stdout)["residualEntityTypes"])
+            after_cleanup["records"][2]["present"] = False
+            paths[3].write_text(json.dumps(after_cleanup), encoding="utf-8")
+            result = subprocess.run(command, capture_output=True, text=True, timeout=20, check=True)
+            self.assertEqual(sha256(paths[3].read_bytes()).hexdigest().upper(),
+                             json.loads(result.stdout)["cleanupAfterSha256"])
+        after_cleanup["records"][2]["tenantCode"] = "g002"
+        with self.assertRaises(ValueError):
+            baseline.compare_cleanup(before, after, before_cleanup, after_cleanup, created)
+        after_cleanup["records"].pop()
+        with self.assertRaises(ValueError):
+            baseline.compare_cleanup(before, after, before_cleanup, after_cleanup, created)
+
+    def test_cleanup_cli_requires_all_created_identities(self):
+        """清理前後若同時漏掉一筆建立清冊的節點，計數仍相等也須拒絕。"""
+        before, after = fixture()
+        owners = {"g001": "df4b6959-be45-4ac9-9535-9023fa25f65a",
+                  "g002": "df4b6959-be45-4ac9-9535-9023fa25f65c"}
+        node = dict(entity="new_pastoralnode", id="df4b6959-be45-4ac9-9535-9023fa25f65b",
+                    tenantCode="g001")
+        created = {key: before[key] for key in ("runId", "organization", "organizationId")}
+        created.update(capturedAt="2026-12-04T20:20:00+08:00", tenants=owners,
+                       records=[dict(entity="account", id=identifier, tenantCode=code)
+                                for code, identifier in owners.items()] + [node])
+        prior = deepcopy(created)
+        prior.update(capturedAt="2026-12-04T20:30:00+08:00",
+                     records=[dict(row, present=True) for row in created["records"]])
+        current = deepcopy(prior)
+        current.update(capturedAt="2026-12-04T20:55:00+08:00",
+                       records=[dict(row, present=False) for row in prior["records"]])
+        with TemporaryDirectory() as folder:
+            paths = [Path(folder) / f"{index}.json" for index in range(5)]
+            for path, document in zip(paths, (before, after, prior, current, created)):
+                path.write_text(json.dumps(document), encoding="utf-8")
+            command = [sys.executable, str(Path(baseline.__file__)), str(paths[0]), str(paths[1]),
+                       "--cleanup-before", str(paths[2]), "--cleanup-after", str(paths[3])]
+            self.assertEqual(2, subprocess.run(command, capture_output=True, timeout=20).returncode)
+            command.extend(("--created-records", str(paths[4])))
+            result = subprocess.run(command, capture_output=True, text=True, timeout=20, check=True)
+            self.assertEqual(sha256(paths[4].read_bytes()).hexdigest().upper(),
+                             json.loads(result.stdout)["createdRecordsSha256"])
+            for path, document in zip(paths[2:4], (prior, current)):
+                document["records"].pop()
+                path.write_text(json.dumps(document), encoding="utf-8")
+            self.assertEqual(2, subprocess.run(command, capture_output=True, timeout=20).returncode)
+
+
+    def test_cli_hashes_and_rejects_duplicate_receipt_keys(self):
+        """實際命令保留原始位元組雜湊，重複鍵或殘留連線各有明確退出碼。"""
+        before, after = fixture()
+        with TemporaryDirectory() as folder:
+            before_file = Path(folder) / "before.json"
+            after_file = Path(folder) / "after.json"
+            before_file.write_text(json.dumps(before), encoding="utf-8")
+            after_file.write_text(json.dumps(after), encoding="utf-8")
+            command = [sys.executable, str(Path(baseline.__file__)), str(before_file), str(after_file)]
+            result = subprocess.run(command, capture_output=True, text=True, timeout=20, check=True)
+            self.assertEqual(sha256(before_file.read_bytes()).hexdigest().upper(),
+                             json.loads(result.stdout)["beforeSha256"])
+            after["host"]["activeConnections"] = 2
+            after_file.write_text(json.dumps(after), encoding="utf-8")
+            self.assertEqual(1, subprocess.run(command, capture_output=True, timeout=20).returncode)
+            after_file.write_text('{"runId":"duplicate",' + json.dumps(after)[1:], encoding="utf-8")
+            self.assertEqual(2, subprocess.run(command, capture_output=True, timeout=20).returncode)
+
+
+if __name__ == "__main__":
+    unittest.main()

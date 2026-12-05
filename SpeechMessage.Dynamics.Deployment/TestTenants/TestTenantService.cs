@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：F12 測試租戶建立與精確清理的 SDK 作業邊界，僅接受三個核定測試組織及對應產品。
-主要功能與流程：建立時以 SDK 交易建立測試 account、角色、合成會友及配發申請。好牧人新建教會由核定組織對應填入產品，並接受 02 §5.5 的三線代碼。C-038 的 g201 合成資料在同一交易加入非管理角色、無 LINE 身分的會友及其指派，併入清冊。唯讀驗收逐項核對教會、名額、T01、角色及指派仍有效。好牧人彩排代碼另建立管理角色的會友匯入租戶級權限，一併保存於清冊及清理。建立前先保存只含穩定資料庫 ID 與提交結果的本地復原清單，未知結果不得自動清理；清理時重新驗證遠端父子 lookup 後才呼叫受限 LINE 清理委派及釋放名額。好牧人彩排會友匯入批次從教會及操作者兩個方向盤點，與所屬會友同一交易清理，批次先於操作者刪除。由批次正式 ID 推導 F5 事件，先驗產品、教會、配發 Channel、終態與 RowVersion，再於同一交易清理發送列。
+主要功能與流程：建立時以 SDK 交易建立測試 account、角色、合成會友及配發申請。好牧人新建教會由核定組織對應填入產品，並接受 02 §5.5 的三線代碼。C-038 的 g201 合成資料在同一交易加入非管理角色、無 LINE 身分的會友及其指派，併入清冊。唯讀驗收逐項核對教會、名額、T01、角色及指派仍有效。好牧人彩排代碼另建立管理角色的會友匯入、牧養節點及角色清單租戶級權限，一併保存於清冊及清理。建立前先保存只含穩定資料庫 ID 與提交結果的本地復原清單，未知結果不得自動清理；清理時重新驗證遠端父子 lookup 後才呼叫受限 LINE 清理委派及釋放名額。好牧人彩排會友匯入批次從教會及操作者兩個方向盤點，與所屬會友同一交易清理，批次先於操作者刪除。由批次正式 ID 推導 F5 事件，先驗產品、教會、配發 Channel、終態與 RowVersion，再於同一交易清理發送列。彩排牧養資料從同回合建立清冊及遠端關聯雙重核對，依相依順序清理。
 資源擁有權與隔離：SDK 及 LINE 委派由外層命令借入，命令必須持有整台電腦共用組織鎖；不建立背景工作、不保存 token 或使用者資料到 manifest。同步 SDK 入場後必須排空，原始例外由外層共用告警入口處理。
 CX-008 在同一組織鎖內核對 g201 已確認清冊及唯一啟用管理角色，只建立一筆教會級審核權限。權限歸屬由 F12 清理的既有角色查閱範圍掌握，寫後以原四欄鍵讀回，失敗不重送。
 失敗與驗證：任何範圍、穩定身分、容量或名額讀回衝突都拒絕；逾時、回應遺失或未知提交保留 manifest 至明確清理。account 尚不可見時，未知提交一律保留；已確定未送出、正式回滾或完整成功回應排除晚到建立後，仍須每個正式 ID 均不存在才接受空清理。合成 SDK 測試驗證正式拒絕、錯配釋放及跨租戶拒絕，不能當作實機結果。
@@ -25,7 +25,7 @@ using SpeechMessageProducts.GoodShepherd.Core.Import;
 namespace SpeechMessage.Dynamics.Deployment.TestTenants;
 
 /// <summary>命令範圍內借用 SDK 的測試租戶協調器，不擁有連線或全域狀態。</summary>
-internal sealed class TestTenantService
+internal sealed partial class TestTenantService
 {
     private const string TestGroupLeaderRoleCode = "gs2.groupleader";
     private const string ReviewFeature = "memberregistration_review";
@@ -168,16 +168,25 @@ internal sealed class TestTenantService
         }
         if (product == "GoodShepherd2" && MemberImportTemplate.IsRehearsalChurchCode(code))
         {
-            // 三項操作各自授權，僅指向此交易建立的彩排教會管理角色，清理時同步移除。
-            for (var operation = 100000000; operation <= 100000002; operation++)
+            // 彩排只有本次管理角色可查角色清單。匯入與牧養另外需要新增及更新。
+            (string Feature, string DisplayName, int LastOperation)[] rehearsalFeatures =
+            [
+                (MemberImportTemplate.AccessFeature, "彩排會友匯入", 100000002),
+                ("new_pastoralnode", "彩排牧養節點", 100000002),
+                ("new_role", "彩排角色清單", 100000000)
+            ];
+            foreach (var (feature, displayName, lastOperation) in rehearsalFeatures)
             {
-                var permission = New("new_rolepermission");
-                permission["new_name"] = "彩排會友匯入";
-                permission["new_roleid"] = new EntityReference("new_role", roleIds["admin"]);
-                permission["new_feature"] = MemberImportTemplate.AccessFeature;
-                permission["new_operation"] = new OptionSetValue(operation);
-                permission["new_scope"] = new OptionSetValue(100000002);
-                rows.Add(permission);
+                for (var operation = 100000000; operation <= lastOperation; operation++)
+                {
+                    var permission = New("new_rolepermission");
+                    permission["new_name"] = displayName;
+                    permission["new_roleid"] = new EntityReference("new_role", roleIds["admin"]);
+                    permission["new_feature"] = feature;
+                    permission["new_operation"] = new OptionSetValue(operation);
+                    permission["new_scope"] = new OptionSetValue(100000002);
+                    rows.Add(permission);
+                }
             }
         }
 
@@ -325,6 +334,7 @@ internal sealed class TestTenantService
         ct.ThrowIfCancellationRequested();
         var manifest = TestTenantManifest.Load(artifactRoot, organization, code);
         if (manifest.Product != product) throw ScopeFailure();
+        var rehearsal = product == "GoodShepherd2" && MemberImportTemplate.IsRehearsalChurchCode(code);
         var account = Get("account", manifest.TenantId, "new_tenantcode", "new_istenant", "new_istesttenant", "new_channelslot");
         if (account is null)
         {
@@ -337,6 +347,8 @@ internal sealed class TestTenantService
                 ct.ThrowIfCancellationRequested();
                 if (Get(record.EntityLogicalName, record.Id) is not null) throw ScopeFailure();
             }
+            if (rehearsal)
+                VerifyPastoralInventoryAbsent(ReadPastoralInventory(code, manifest.TenantId), ct);
             ct.ThrowIfCancellationRequested();
             DeleteManifest(manifest);
             return;
@@ -359,7 +371,8 @@ internal sealed class TestTenantService
             if (Reference(row, "new_tenant", "account") != account.Id) throw ScopeFailure();
         var contactIds = contacts.Select(row => row.Id).ToHashSet();
         var roleIdsSet = roles.Select(row => row.Id).ToHashSet();
-        var importJobs = product == "GoodShepherd2" && MemberImportTemplate.IsRehearsalChurchCode(code)
+        var pastoral = rehearsal ? ReadRehearsalPastoralDeletes(code, account.Id, contactIds, ct) : [];
+        var importJobs = rehearsal
             ? ReadRehearsalImportJobs(account.Id, contactIds, ct)
             : [];
         if (assignments.Any(row => !contactIds.Contains(Reference(row, "new_contactid", "contact")))) throw ScopeFailure();
@@ -388,7 +401,7 @@ internal sealed class TestTenantService
         var importEvents = importJobs.Select(job => $"member-import:{job.Id:N}").ToArray();
         var sendDeletes = ReadRehearsalImportSendDeletes(account.Id, channelKey, importEvents, ct);
         var children = invites.Concat(assignments).Concat(permissions).Concat(importJobs).Concat(contacts).Concat(roles).ToArray();
-        if (sendDeletes.Length + children.Length > MaximumTransactionRequests) throw ScopeFailure();
+        if (sendDeletes.Length + children.Length + pastoral.Length > MaximumTransactionRequests) throw ScopeFailure();
         var users = contacts.Select(row => row.GetAttributeValue<string>("new_lineid"))
             .Where(user => !string.IsNullOrWhiteSpace(user)).ToArray();
         if (users.Any(user => !ValidUserId(user))) throw ScopeFailure();
@@ -414,13 +427,17 @@ internal sealed class TestTenantService
         if (channelKey is not null)
             await cleanLine(channelKey, Array.AsReadOnly(users.Distinct(StringComparer.Ordinal).ToArray()), ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
-        if (sendDeletes.Length + children.Length != 0)
-            ExecuteDeletes(children, ct, sendDeletes);
-        foreach (var sent in sendDeletes)
+        var ordinaryDeletes = children.Select(row => new DeleteRequest { Target = row.ToEntityReference() });
+        var deletes = sendDeletes.Cast<OrganizationRequest>().Concat(pastoral).Concat(ordinaryDeletes).ToArray();
+        if (deletes.Length != 0) ExecuteBatch(deletes, ct);
+        foreach (var cleaned in sendDeletes.Concat(pastoral.OfType<DeleteRequest>()))
         {
             ct.ThrowIfCancellationRequested();
-            if (Get(sent.Target.LogicalName, sent.Target.Id) is not null) throw ScopeFailure();
+            if (Get(cleaned.Target.LogicalName, cleaned.Target.Id) is not null) throw ScopeFailure();
         }
+        var cleanedGroups = pastoral.OfType<DeleteRequest>().Where(delete => delete.Target.LogicalName == PastoralGroup)
+            .Select(delete => (object)delete.Target.Id).ToArray();
+        if (ReadPastoralLinks("listmember", "listid", cleanedGroups, ct).Count != 0) throw ScopeFailure();
         if (ReadRehearsalImportSendDeletes(account.Id, channelKey, importEvents, ct).Length != 0)
             throw ScopeFailure();
         foreach (var job in importJobs)
@@ -698,12 +715,9 @@ internal sealed class TestTenantService
     private static bool IsConfirmedRollback(Exception failure) =>
         failure is FaultException<OrganizationServiceFault> { Detail: ExecuteTransactionFault } or FaultException<ExecuteTransactionFault>;
 
-    /// <summary>同一交易先依版本刪除已核對的通知，再清除已盤點的匯入批次與其他正式 ID。</summary>
-    private void ExecuteDeletes(IReadOnlyList<Entity> rows, CancellationToken ct, DeleteRequest[]? sendDeletes = null)
-    {
-        var deletes = rows.Select(row => new DeleteRequest { Target = row.ToEntityReference() });
-        ExecuteBatch((sendDeletes ?? []).Concat(deletes).Cast<OrganizationRequest>().ToArray(), ct);
-    }
+    /// <summary>以單一交易精確刪除已盤點的正式 ID，供最後的租戶和配發紀錄清理。</summary>
+    private void ExecuteDeletes(IReadOnlyList<Entity> rows, CancellationToken ct) => ExecuteBatch(
+        rows.Select(row => (OrganizationRequest)new DeleteRequest { Target = row.ToEntityReference() }).ToArray(), ct);
 
     /// <summary>同步 SDK 交易有界於當次租約；送出標記緊鄰 Execute，真正返回後先驗回應及保存確定結果再檢查取消，沒有遺棄工作。</summary>
     /// <remarks>單次作業 closure 只活到同步呼叫結束；SDK fault 原樣往上傳遞，不能由查無資料或取消 token 推論回滾。</remarks>
