@@ -2,7 +2,7 @@
  * 檔案整體說明
  * 目的與定位：驗證 G1-3 付款意圖將 產品、教會與原始訂單的權威條件交給 Dataverse。
  * 主要流程：以合成 SDK 回傳已核定的組織和測試教會，模擬正式替代鍵、Create 及 RowVersion 比對。
- * 失敗與驗證：注入另一組織、另一產品勝者、唯一鍵競爭與 CAS 衝突，驗證只用同一原單、零覆寫且不返回錯誤範圍。CR-A-008 另驗階段空值不補推、跨階段拒絕、原單與條件更新只前進一次。
+ * 失敗與驗證：注入空教會、跨教會讀回、另一組織、另一產品勝者、唯一鍵競爭與 CAS 衝突，驗證只用同一原單、零覆寫且不返回錯誤範圍。CR-A-008 另驗階段空值不補推、跨階段拒絕、原單與條件更新只前進一次。
  * 資源與隔離：測試個別擁有 SDK 替身、診斷與租約計數，不連遠端。每次操作結束歸還租約，診斷由 xUnit 結束時清理。
  */
 using System.ServiceModel;
@@ -365,6 +365,101 @@ public sealed class D365ActivationIntentStoreTests : IAsyncLifetime, IAsyncDispo
             CreateStore().GetOrCreateAsync(tenant, 1m, "TWD", ActivationPaymentMethod.DirectPayment, default));
         sdk.Verify(service => service.Execute(It.IsAny<RetrieveRequest>()), Times.Never);
         sdk.Verify(service => service.Create(It.IsAny<Entity>()), Times.Never);
+    }
+
+    /// <summary>
+    /// 在 Host 實際使用的付款意圖 writer 注入空教會或錯誤帳戶主鍵。
+    /// 建立、狀態更新與試用階段更新都必須在讀取付款意圖前拒絕，並歸還各自租約。
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Intent_InvalidTenantAuthority_RejectsEveryWrite(bool emptyTenant)
+    {
+        var requestedTenant = emptyTenant ? Guid.Empty : tenant;
+        if (!emptyTenant)
+        {
+            sdk.Setup(service => service.Retrieve("account", tenant, It.IsAny<ColumnSet>()))
+                .Returns(new Entity("account", Guid.NewGuid())
+                {
+                    ["new_product"] = "GoodShepherd2",
+                    ["statecode"] = new OptionSetValue(0),
+                    ["new_istenant"] = new OptionSetValue(100000001),
+                    ["new_istesttenant"] = new OptionSetValue(100000001)
+                });
+        }
+
+        var candidate = IntentRow();
+        var snapshot = new ActivationIntent(candidate.Id, requestedTenant, candidate.Id.ToString("N"),
+            1m, "TWD", ActivationPaymentStatus.Unknown, "7", ActivationPaymentMethod.TrialCardBinding)
+        {
+            TrialStage = TrialSubmissionStage.BindingConfirmed
+        };
+        var store = CreateStore();
+
+        var createError = await Record.ExceptionAsync(() => store.GetOrCreateAsync(requestedTenant, 1m, "TWD",
+            ActivationPaymentMethod.TrialCardBinding, default));
+        var statusError = await Record.ExceptionAsync(() =>
+            store.TryRecordAsync(snapshot, ActivationPaymentStatus.Unknown, null, default));
+        var stageError = await Record.ExceptionAsync(() =>
+            store.TryAdvanceTrialStageAsync(snapshot, TrialSubmissionStage.OrderReserved, default));
+
+        var errorType = emptyTenant ? typeof(ArgumentException) : typeof(InvalidOperationException);
+        Assert.IsType(errorType, createError);
+        Assert.IsType(errorType, statusError);
+        Assert.IsType(errorType, stageError);
+        sdk.Verify(service => service.Retrieve("account", requestedTenant, It.IsAny<ColumnSet>()),
+            emptyTenant ? Times.Never() : Times.Exactly(3));
+        sdk.Verify(service => service.Execute(It.IsAny<RetrieveRequest>()), Times.Never);
+        sdk.Verify(service => service.Create(It.IsAny<Entity>()), Times.Never);
+        sdk.Verify(service => service.Update(It.IsAny<Entity>()), Times.Never);
+        sdk.Verify(service => service.Execute(It.IsAny<UpdateRequest>()), Times.Never);
+        Assert.Equal(3, borrowed);
+        Assert.Equal(borrowed, released);
+    }
+
+    /// <summary>
+    /// 正確的教會替代鍵收到缺教會或另一教會的付款列時，必須拒絕寫入且不得交付該列。
+    /// 僅使用本案例的 SDK 替身，三個寫入入口各自歸還租約。
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Intent_InvalidTenantReadback_RejectsEveryWrite(bool missingTenant)
+    {
+        var returnedRow = IntentRow();
+        if (missingTenant)
+            returnedRow.Attributes.Remove("new_tenantid");
+        else
+            returnedRow["new_tenantid"] = new EntityReference("account", Guid.NewGuid());
+        returnedRow["new_activationmode"] = new OptionSetValue(100000000);
+        returnedRow["new_intentstatus"] = new OptionSetValue(100000001);
+        returnedRow["new_trialsubmissionstage"] = new OptionSetValue(100000002);
+        sdk.Setup(service => service.Execute(It.IsAny<RetrieveRequest>())).Returns((OrganizationRequest request) =>
+        {
+            VerifyTenantKey(Assert.IsType<RetrieveRequest>(request));
+            return Read(returnedRow);
+        });
+        var snapshot = new ActivationIntent(returnedRow.Id, tenant, returnedRow.Id.ToString("N"),
+            1m, "TWD", ActivationPaymentStatus.Unknown, "7", ActivationPaymentMethod.TrialCardBinding)
+        {
+            TrialStage = TrialSubmissionStage.BindingConfirmed
+        };
+        var store = CreateStore();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            store.GetOrCreateAsync(tenant, 1m, "TWD", ActivationPaymentMethod.TrialCardBinding, default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            store.TryRecordAsync(snapshot, ActivationPaymentStatus.Unknown, null, default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            store.TryAdvanceTrialStageAsync(snapshot, TrialSubmissionStage.OrderReserved, default));
+
+        sdk.Verify(service => service.Execute(It.IsAny<RetrieveRequest>()), Times.Exactly(3));
+        sdk.Verify(service => service.Create(It.IsAny<Entity>()), Times.Never);
+        sdk.Verify(service => service.Update(It.IsAny<Entity>()), Times.Never);
+        sdk.Verify(service => service.Execute(It.IsAny<UpdateRequest>()), Times.Never);
+        Assert.Equal(3, borrowed);
+        Assert.Equal(borrowed, released);
     }
 
     /// <summary>建立短期資料層，被借用的診斷與租約管理器仍由案例管理。</summary>
