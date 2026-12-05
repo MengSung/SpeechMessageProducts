@@ -1,5 +1,7 @@
 # GS2 G1-0a 回報：接線盤點與骨架
 
+- 2026-12-05 23:25 Asia/Taipei (UTC+08:00)｜接線驗收及線 A 文件候選 c1bcde450e4a9bbbe89baaef68dfe0d38d4a95e9 已從遠端 88e109a23 重建。Release 全方案串行 32 組 13,198 項通過，零失敗、零略過，建置 0 錯誤及 67 則警告。Web 離線 1,094／1,094，具名部署案例只探索，進度頁 28／28，兩個頁面已實際渲染；65 個方案專案唯一、檔案說明及異動編碼通過。回執 G1-0a/integration-candidate-c1bcde450，建置 SHA-256 4B6639E08AD49A1C6C4C59B0940D47DF06B61DF26D08F189A55FCC608751689A、測試 SHA-256 AC28FF30001CA5B8307BE637A1F0F29A405F704FC1CD04EF792EF3025F3FF672。整合工作樹仍待原修改者清理及線 C 通知。
+
 - 2026-12-05 23:04 Asia/Taipei (UTC+08:00)｜補齊 01A 的具名 `Deploy_Skeleton_ReadyOk`。借用線 A 的 G1-0a D365 鎖，只讀固定測試站就緒與 LIFF 首頁。Web Release 離線 1,161／1,161，`LiveGS2&WP=G1-0a` 探索列出此案。本輪只建置、跑離線及探索具名入口。部署及 HTTPS 200 實機沿用原回執 `d0b861591`，已知該輪工作站直連逾時，當時於 D365APP01 以固定 SNI 完成讀回。新回執 G1-0a/readiness-discovery-20261205-230419，Web SHA-256 9F99F430BB6DC7B8DAA9DD6F0498B0F78BAE3202CB3527D22D5D4C2C6C9334DE，探索 SHA-256 C5A282E6D67911C48932487E623AC74DA2E8FC3C89878EB85A49FC0EBF556E2A。
 
 更新：2026-12-04 00:52 Asia/Taipei (UTC+08:00)
