@@ -3,7 +3,7 @@
  * 目的與定位：驗證 G1-3 查詢轉接只採用 F10 已驗簽且關聯完整的原單狀態。
  * 主要流程：以嚴格替身檢查固定商店、原單號、整元金額、幣別及取消權杖，再投影可能的銀行結果。
  * 使用邊界與維護：每個案例獨佔當次意圖與假 F10，不連線、不建新單、不操作測試環境。
- * 失敗與驗證：注入未驗簽、缺關聯、尚未請款、未知碼及本身無效的意圖，確認安全結果及零多餘查詢。另將真實產品查單轉接接到付款服務，遇銀行缺幣別時驗證改選方案及手動查單皆保留原單、零建立、零啟用交付。測試等候所有工作，沒有自有連線或需要排空的資源。
+ * 失敗與驗證：注入第二次銀行查詢驗簽失敗、缺幣別與逾時並區分拒絕或未知，另驗未驗簽、缺關聯、尚未請款、未知碼及本身無效的意圖，確認安全結果及零多餘查詢。另將真實產品查單轉接接到付款服務，遇銀行缺幣別時驗證改選方案及手動查單皆保留原單、零建立、零啟用交付。測試等候所有工作，沒有自有連線或需要排空的資源。
  */
 using Moq;
 using SpeechMessage.Payments.Abstractions;
@@ -174,6 +174,40 @@ public sealed class ActivationOriginalOrderQueryTests
             Assert.Equal(ActivationPaymentStatus.Succeeded, checkedOrder.Payment!.Status);
         Assert.Equal(correctAmount ? 1 : 0, f10.Invocations.Count);
         Assert.Single(store.Invocations);
+    }
+
+    /// <summary>
+    /// §8.5 已通過後，模擬 §8.4 驗簽失敗、缺幣別或逾時。
+    /// 只有驗簽失敗要求回跳拒絕，三案均不交付付款或呼叫任何 writer。
+    /// </summary>
+    [Theory]
+    [InlineData(PaymentErrorKind.SignatureInvalid, false)]
+    [InlineData(PaymentErrorKind.SerializationFailure, true)]
+    [InlineData(PaymentErrorKind.NetworkFailure, true)]
+    public async Task CardReturn_OriginalQuerySignatureFailureRejectsWithoutPayment(PaymentErrorKind error, bool accepted)
+    {
+        var original = CreateIntent(ActivationPaymentMethod.DirectPayment);
+        var gateway = new Mock<IPaymentMerchantOrderQueryGateway>(MockBehavior.Strict);
+        gateway.Setup(f10 => f10.QueryByMerchantOrderAsync(It.IsAny<PaymentMerchantOrderQueryRequest>(), CancellationToken.None))
+            .ReturnsAsync(new PaymentMerchantOrderQueryResult(false, null, new PaymentError { Kind = error }));
+        var store = new Mock<IActivationIntentStore>(MockBehavior.Strict);
+        store.Setup(item => item.FindByOrderAsync(original.OrderNumber, CancellationToken.None)).ReturnsAsync(original);
+        var bankStatus = new PaymentStatusResult
+        {
+            Status = PaymentStatus.Succeeded,
+            ProductOrderId = original.OrderNumber,
+            PaidAmount = new SpeechMessage.Localization.Money(original.Amount, "TWD")
+        };
+        var query = new ActivationOriginalOrderQuery(gateway.Object, "test-onboarding");
+
+        var result = await query.ValidateReturnAsync(store.Object, bankStatus, CancellationToken.None);
+
+        Assert.Equal(accepted, result.Accepted);
+        Assert.Null(result.Intent);
+        Assert.Null(result.Payment);
+        store.Verify(item => item.FindByOrderAsync(original.OrderNumber, CancellationToken.None), Times.Once);
+        store.VerifyNoOtherCalls();
+        Assert.Single(gateway.Invocations);
     }
 
     /// <summary>意圖識別或金額失效時拒絕傳輸，既有的呼叫端取消也不出網。</summary>

@@ -1,7 +1,7 @@
 /*
  * 檔案整體說明
  * 目的與定位：把 F10 永豐商戶單號唯讀查詢結果轉換成 G1-3 的付款證據。
- * 主要流程：帶入已保存的原單、整元金額及幣別，交由 F10 驗證。試用只在 CX-002 原訂單提交已保留時查單；較早階段、歷史空值均維持未知。
+ * 主要流程：帶入已保存的原單、整元金額及幣別，交由 F10 驗證。試用只在 CX-002 原訂單提交已保留時查單；較早階段、歷史空值均維持未知。 匿名回跳另使用原單回應的驗簽結果，失敗拒絕請求，缺幣別或逾時保留未知。
  * 使用邊界與維護：固定產品組合傳入核定商店名稱，瀏覽器無法指定查詢範圍。驗證未完成或供應商回覆無法認定時維持未知。
  * 信用卡回跳須先比對已核驗查詢投影的原單和金額，再從原單查詢取得可驗幣別，方可交付付款證據。
  * 資源與驗證：本類別不持有憑證、請求內容、連線或快取。等待借入的 F10 並傳遞呼叫端取消；合成測試核對來源關聯、原單查詢和有限分類。
@@ -39,14 +39,24 @@ internal sealed class ActivationOriginalOrderQuery(IPaymentMerchantOrderQueryGat
             return (true, null, null);
 
         // §8.5 投影的 Money.Currency 可能是預設值；不用該欄補幣別。
-        var evidence = await ReadAsync(intent, ct).ConfigureAwait(false);
+        var (evidence, invalidSignature) = await VerifyOriginalOrderAsync(intent, ct).ConfigureAwait(false);
+        if (invalidSignature)
+            return (false, null, null);
         return evidence.Status == ActivationPaymentStatus.Succeeded && evidence.Authenticated
             ? (true, intent, evidence with { IsOriginalOrderQuery = true })
             : (true, null, null);
     }
 
     /// <summary>只查原商戶訂單。試用需有已保留提交的權威階段，資料未齊或關聯證據不足時維持未知。</summary>
-    internal async Task<ActivationPaymentEvidence> ReadAsync(ActivationIntent intent, CancellationToken ct)
+    internal async Task<ActivationPaymentEvidence> ReadAsync(ActivationIntent intent, CancellationToken ct) =>
+        (await VerifyOriginalOrderAsync(intent, ct).ConfigureAwait(false)).Evidence;
+
+    /// <summary>
+    /// 原單查詢的驗簽錯誤維持付款未知，但另交付拒絕訊號給匿名回跳。
+    /// 簽章有效而缺幣別及查詢逾時仍維持未知。只回固定分類，不攜帶銀行錯誤資料。
+    /// </summary>
+    private async Task<(ActivationPaymentEvidence Evidence, bool InvalidSignature)> VerifyOriginalOrderAsync(
+        ActivationIntent intent, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(intent);
         ct.ThrowIfCancellationRequested();
@@ -59,13 +69,14 @@ internal sealed class ActivationOriginalOrderQuery(IPaymentMerchantOrderQueryGat
             throw new InvalidOperationException("The saved payment intent cannot be queried.");
 
         if (intent.Method == ActivationPaymentMethod.TrialCardBinding && intent.TrialStage != TrialSubmissionStage.OrderReserved)
-            return new(false, null, null, null, ActivationPaymentStatus.Unknown, false);
+            return (new(false, null, null, null, ActivationPaymentStatus.Unknown, false), false);
 
         var result = await gateway.QueryByMerchantOrderAsync(new PaymentMerchantOrderQueryRequest(
             profileName, intent.OrderNumber, "C", new Money(intent.Amount, intent.Currency)), ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         if (!result.Verified || result.Error.HasError)
-            return new(false, null, null, null, ActivationPaymentStatus.Unknown, false);
+            return (new(false, null, null, null, ActivationPaymentStatus.Unknown, false),
+                result.Error.Kind == PaymentErrorKind.SignatureInvalid);
 
         var status = result.ProviderStatus switch
         {
@@ -73,7 +84,7 @@ internal sealed class ActivationOriginalOrderQuery(IPaymentMerchantOrderQueryGat
             "1C400" => ActivationPaymentStatus.Succeeded,
             _ => ActivationPaymentStatus.Unknown
         };
-        return new(true, intent.OrderNumber, intent.Amount, intent.Currency, status, false,
-            ProviderStatus: result.ProviderStatus);
+        return (new(true, intent.OrderNumber, intent.Amount, intent.Currency, status, false,
+            ProviderStatus: result.ProviderStatus), false);
     }
 }
