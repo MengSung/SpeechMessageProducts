@@ -3,7 +3,8 @@
  * 目的與定位：將 G1-3 付款意圖映射到 goodshepherd20 已發布的 new_paymentintent 與兩個替代鍵。
  * 主要流程：每次先核對實際測試組織、固定產品和有效測試教會；以教會及啟用用途取得原意圖。
  * 首次以 SDK Create 建立由伺服器產生的唯一訂單，若資料庫拒重只讀回既有列。更新只送原主鍵及 RowVersion，
- * 保留原教會、訂單、金額和付款方式。寫入後以原鍵讀回並驗證。任何終態後的更新一律拒絕。
+ * 保留原教會、訂單、金額和付款方式。CR-A-008 的新試用明填初始階段，歷史空值不補推。階段更新以原快照條件推進，
+ * 首次保留綁卡同時標記付款未知，寫入後以原鍵讀回並驗證。任何終態後的更新一律拒絕。
  * 信任與隔離：只有產品已驗的教會及供應商證據可呼叫本轉接器。固定幣別與狀態欄位按 CR-A-005 映射。
  * 不接收請求本文、金鑰、權杖或付款頁。只有驗證相符的原單可附供應商診斷，再拒絕超長、疑似憑據或含付款資料的文字。
  * 資源與驗證：每操作只借用一個同步 SDK 租約，容器擁有 manager。檢查呼叫端取消後才啟動寫入；
@@ -38,6 +39,7 @@ internal sealed partial class D365ActivationIntentStore(IDataverseConnectionMana
     private const string AmountField = "new_amount";
     private const string StatusField = "new_intentstatus";
     private const string ModeField = "new_activationmode";
+    private const string TrialStageField = "new_trialsubmissionstage";
     private const int Activation = 100000000;
     private const int Yes = 100000001;
     private const int MissingKey = unchecked((int)0x80060891);
@@ -94,6 +96,8 @@ internal sealed partial class D365ActivationIntentStore(IDataverseConnectionMana
                 [StatusField] = new OptionSetValue(WriteStatus(ActivationPaymentStatus.Pending)),
                 [ModeField] = new OptionSetValue(mode)
             };
+            if (method == ActivationPaymentMethod.TrialCardBinding)
+                row[TrialStageField] = new OptionSetValue((int)TrialSubmissionStage.NotSubmitted);
             ct.ThrowIfCancellationRequested();
             try
             {
@@ -110,7 +114,10 @@ internal sealed partial class D365ActivationIntentStore(IDataverseConnectionMana
 
             var created = ReadByTenant(service, tenantId);
             if (created is null || created.Id != id || created.OrderNumber != order ||
-                created.Amount != amount || created.Method != method)
+                created.Amount != amount || created.Method != method ||
+                (method == ActivationPaymentMethod.TrialCardBinding &&
+                    (created.TrialStage is null || created.Status == ActivationPaymentStatus.Pending &&
+                        created.TrialStage != TrialSubmissionStage.NotSubmitted)))
                 throw new InvalidOperationException("The original activation order could not be confirmed.");
             return created;
         }, ct);
@@ -161,15 +168,66 @@ internal sealed partial class D365ActivationIntentStore(IDataverseConnectionMana
     private static bool CanRecord(ActivationIntent current, ActivationPaymentStatus status, ActivationPaymentEvidence? evidence)
     {
         if (current.Status == ActivationPaymentStatus.Pending)
-            return status == ActivationPaymentStatus.Unknown && evidence is null;
+            return current.Method == ActivationPaymentMethod.DirectPayment &&
+                status == ActivationPaymentStatus.Unknown && evidence is null;
         if (current.Status != ActivationPaymentStatus.Unknown) return false;
         if (status == ActivationPaymentStatus.Unknown) return true;
+        if (current.Method == ActivationPaymentMethod.TrialCardBinding && current.TrialStage != TrialSubmissionStage.OrderReserved)
+            return false;
         return status is ActivationPaymentStatus.Succeeded or ActivationPaymentStatus.Failed or ActivationPaymentStatus.Cancelled &&
             evidence is { Authenticated: true } && evidence.Status == status && evidence.OrderNumber == current.OrderNumber &&
             evidence.Amount == current.Amount && evidence.Currency == current.Currency &&
             (status != ActivationPaymentStatus.Failed || evidence.KnownRejection) &&
             (status != ActivationPaymentStatus.Cancelled || evidence.IsOriginalOrderQuery);
     }
+
+    /// <summary>
+    /// 推進同一筆試用的持久階段。呼叫端只有在 F10 驗證原綁卡後才可要求綁卡已確認。
+    /// 比對失敗或較新狀態先完成時回空值，呼叫端只能讀回，不可憑目前結果再次送銀行建立。
+    /// </summary>
+    internal Task<ActivationIntent?> TryAdvanceTrialStageAsync(ActivationIntent expected, TrialSubmissionStage next,
+        CancellationToken ct) =>
+        ExecuteAsync<ActivationIntent?>(service =>
+        {
+            ArgumentNullException.ThrowIfNull(expected);
+            RequireTestTenant(service, expected.TenantId, ct);
+            if (ReadByTenant(service, expected.TenantId) != expected ||
+                expected.Method != ActivationPaymentMethod.TrialCardBinding ||
+                !CanAdvanceTrialStage(expected, next))
+                return null;
+
+            var target = new Entity(Table, expected.Id) { RowVersion = expected.Version };
+            target[TrialStageField] = new OptionSetValue((int)next);
+            if (next == TrialSubmissionStage.BindingReserved)
+                target[StatusField] = new OptionSetValue(WriteStatus(ActivationPaymentStatus.Unknown));
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                if (service.Execute(new UpdateRequest { Target = target, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches })
+                    is not UpdateResponse)
+                    throw new InvalidOperationException("The trial stage update returned an invalid response.");
+            }
+            catch (FaultException<OrganizationServiceFault> exception) when (exception.Detail?.ErrorCode == ChangedVersion)
+            {
+                return null;
+            }
+
+            var saved = ReadByTenant(service, expected.TenantId);
+            if (saved is null || saved.Version == expected.Version ||
+                saved != (expected with { Status = saved.Status, TrialStage = saved.TrialStage, Version = saved.Version }))
+                throw new InvalidOperationException("The trial stage readback is inconsistent.");
+            return saved.Status == ActivationPaymentStatus.Unknown && saved.TrialStage == next ? saved : null;
+        }, ct);
+
+    /// <summary>只許依已發布順序推進。歷史空值缺權威階段，不能從任一已知狀態開始補寫。</summary>
+    private static bool CanAdvanceTrialStage(ActivationIntent current, TrialSubmissionStage next) =>
+        (current.Status, current.TrialStage, next) switch
+        {
+            (ActivationPaymentStatus.Pending, TrialSubmissionStage.NotSubmitted, TrialSubmissionStage.BindingReserved) => true,
+            (ActivationPaymentStatus.Unknown, TrialSubmissionStage.BindingReserved, TrialSubmissionStage.BindingConfirmed) => true,
+            (ActivationPaymentStatus.Unknown, TrialSubmissionStage.BindingConfirmed, TrialSubmissionStage.OrderReserved) => true,
+            _ => false
+        };
 
     /// <summary>只使用正式教會查閱及用途鍵，並核對回傳資料的教會識別，避免跨範圍接受資料。</summary>
     private static ActivationIntent? ReadByTenant(IOrganizationService service, Guid tenantId)
@@ -193,7 +251,8 @@ internal sealed partial class D365ActivationIntentStore(IDataverseConnectionMana
             row = (service.Execute(new RetrieveRequest
             {
                 Target = new EntityReference(Table, key),
-                ColumnSet = new ColumnSet(TenantField, ProductField, PurposeField, OrderField, AmountField, StatusField, ModeField, "versionnumber")
+                ColumnSet = new ColumnSet(TenantField, ProductField, PurposeField, OrderField, AmountField, StatusField,
+                    ModeField, TrialStageField, "versionnumber")
             }) as RetrieveResponse)?.Entity;
         }
         catch (FaultException<OrganizationServiceFault> exception) when (exception.Detail?.ErrorCode == MissingKey)
@@ -215,9 +274,26 @@ internal sealed partial class D365ActivationIntentStore(IDataverseConnectionMana
         if (version is null || !long.TryParse(version, NumberStyles.None, CultureInfo.InvariantCulture, out long parsed) || parsed <= 0)
             throw new InvalidOperationException("The activation intent has no usable record version.");
 
-        return new ActivationIntent(row.Id, tenant.Id, ValidOrder(order), amount, ActivationService.Currency,
-            ReadStatus(row.GetAttributeValue<OptionSetValue>(StatusField)?.Value), version,
-            ReadMode(row.GetAttributeValue<OptionSetValue>(ModeField)?.Value));
+        var method = ReadMode(row.GetAttributeValue<OptionSetValue>(ModeField)?.Value);
+        var status = ReadStatus(row.GetAttributeValue<OptionSetValue>(StatusField)?.Value);
+        return new ActivationIntent(row.Id, tenant.Id, ValidOrder(order), amount, ActivationService.Currency, status, version, method)
+        {
+            TrialStage = ReadTrialStage(row.GetAttributeValue<OptionSetValue>(TrialStageField), method, status)
+        };
+    }
+
+    /// <summary>保持歷史空值，並拒絕直接付款含階段或試用階段與付款狀態矛盾的讀回。</summary>
+    private static TrialSubmissionStage? ReadTrialStage(OptionSetValue? saved, ActivationPaymentMethod method,
+        ActivationPaymentStatus status)
+    {
+        if (saved is null) return null;
+        var stage = (TrialSubmissionStage)saved.Value;
+        if (method != ActivationPaymentMethod.TrialCardBinding || !Enum.IsDefined(stage) ||
+            (stage == TrialSubmissionStage.NotSubmitted) != (status == ActivationPaymentStatus.Pending) ||
+            (stage is TrialSubmissionStage.BindingReserved or TrialSubmissionStage.BindingConfirmed &&
+                status != ActivationPaymentStatus.Unknown))
+            throw new InvalidOperationException("Invalid saved trial stage.");
+        return stage;
     }
 
     /// <summary>不讓非本產品、已停用或非 F12 測試教會存取啟用金流資料。</summary>

@@ -2,7 +2,7 @@
  * 檔案整體說明
  * 目的與定位：驗證 G1-3 付款意圖將 產品、教會與原始訂單的權威條件交給 Dataverse。
  * 主要流程：以合成 SDK 回傳已核定的組織和測試教會，模擬正式替代鍵、Create 及 RowVersion 比對。
- * 失敗與驗證：注入另一組織、另一產品勝者、唯一鍵競爭與 CAS 衝突，驗證只用同一原單、零覆寫且不返回錯誤範圍。
+ * 失敗與驗證：注入另一組織、另一產品勝者、唯一鍵競爭與 CAS 衝突，驗證只用同一原單、零覆寫且不返回錯誤範圍。CR-A-008 另驗階段空值不補推、跨階段拒絕、原單與條件更新只前進一次。
  * 資源與隔離：測試個別擁有 SDK 替身、診斷與租約計數，不連遠端。每次操作結束歸還租約，診斷由 xUnit 結束時清理。
  */
 using System.ServiceModel;
@@ -46,11 +46,11 @@ public sealed class D365ActivationIntentStoreTests : IAsyncLifetime, IAsyncDispo
             });
         manager.Setup(item => item.Acquire(It.IsAny<CancellationToken>())).Returns(() =>
         {
-            borrowed++;
+            Interlocked.Increment(ref borrowed);
             var lease = new Mock<IClientLease>(MockBehavior.Strict);
             lease.SetupGet(item => item.Service).Returns(sdk.Object);
             lease.Setup(item => item.MarkFaulted());
-            lease.Setup(item => item.Dispose()).Callback(() => released++);
+            lease.Setup(item => item.Dispose()).Callback(() => Interlocked.Increment(ref released));
             return lease.Object;
         });
         return Task.CompletedTask;
@@ -83,6 +83,7 @@ public sealed class D365ActivationIntentStoreTests : IAsyncLifetime, IAsyncDispo
             Assert.Equal(tenant, candidate.GetAttributeValue<EntityReference>("new_tenantid").Id);
             Assert.Equal(1, candidate.GetAttributeValue<int>("new_amount"));
             Assert.Equal(100000000, candidate.GetAttributeValue<OptionSetValue>("new_activationmode").Value);
+            Assert.Equal(100000000, candidate.GetAttributeValue<OptionSetValue>("new_trialsubmissionstage").Value);
             var order = candidate.GetAttributeValue<string>("new_merchantorderno");
             Assert.True(Guid.TryParseExact(order, "N", out var orderId) && orderId == candidate.Id);
             candidate.RowVersion = "7";
@@ -95,8 +96,134 @@ public sealed class D365ActivationIntentStoreTests : IAsyncLifetime, IAsyncDispo
         Assert.Equal(original, replay);
         Assert.Equal("7", original.Version);
         Assert.Equal(ActivationPaymentStatus.Pending, original.Status);
+        Assert.Equal(TrialSubmissionStage.NotSubmitted, original.TrialStage);
         sdk.Verify(service => service.Create(It.IsAny<Entity>()), Times.Once);
         sdk.Verify(service => service.Execute(It.IsAny<UpdateRequest>()), Times.Never);
+    }
+
+    /// <summary>三段前進使用同一原單及最新版本。跳段、舊快照與歷史空值皆不得送出更新。</summary>
+    [Fact]
+    public async Task TrialStage_OnlyAdvancesFromExactAuthoritativeSnapshot()
+    {
+        var row = IntentRow();
+        row["new_activationmode"] = new OptionSetValue(100000000);
+        sdk.Setup(service => service.Execute(It.IsAny<RetrieveRequest>())).Returns((OrganizationRequest request) =>
+        {
+            var query = Assert.IsType<RetrieveRequest>(request);
+            VerifyTenantKey(query);
+            Assert.Contains("new_trialsubmissionstage", query.ColumnSet.Columns);
+            return Read(row);
+        });
+        sdk.Setup(service => service.Execute(It.IsAny<UpdateRequest>())).Returns((OrganizationRequest request) =>
+        {
+            var update = Assert.IsType<UpdateRequest>(request);
+            Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, update.ConcurrencyBehavior);
+            Assert.Equal(row.Id, update.Target.Id);
+            Assert.Equal(row.RowVersion, update.Target.RowVersion);
+            Assert.DoesNotContain("new_merchantorderno", update.Target.Attributes.Keys);
+            row["new_trialsubmissionstage"] = update.Target["new_trialsubmissionstage"];
+            if (update.Target.Attributes.TryGetValue("new_intentstatus", out var status))
+                row["new_intentstatus"] = status;
+            row.RowVersion = (int.Parse(row.RowVersion, System.Globalization.CultureInfo.InvariantCulture) + 1)
+                .ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return new UpdateResponse();
+        });
+        var store = CreateStore();
+        var historical = Assert.IsType<ActivationIntent>(await store.FindByTenantAsync(tenant, default));
+        Assert.Null(historical.TrialStage);
+        Assert.Null(await store.TryAdvanceTrialStageAsync(historical, TrialSubmissionStage.BindingReserved, default));
+        row["new_trialsubmissionstage"] = new OptionSetValue(100000000);
+        var initial = Assert.IsType<ActivationIntent>(await store.FindByTenantAsync(tenant, default));
+        Assert.Null(await store.TryAdvanceTrialStageAsync(initial, TrialSubmissionStage.OrderReserved, default));
+        Assert.Null(await store.TryRecordAsync(initial, ActivationPaymentStatus.Unknown, null, default));
+        var reserved = Assert.IsType<ActivationIntent>(await store.TryAdvanceTrialStageAsync(initial, TrialSubmissionStage.BindingReserved, default));
+        Assert.Equal(ActivationPaymentStatus.Unknown, reserved.Status);
+        Assert.Null(await store.TryAdvanceTrialStageAsync(initial, TrialSubmissionStage.BindingReserved, default));
+        var confirmed = Assert.IsType<ActivationIntent>(await store.TryAdvanceTrialStageAsync(reserved, TrialSubmissionStage.BindingConfirmed, default));
+        var order = Assert.IsType<ActivationIntent>(await store.TryAdvanceTrialStageAsync(confirmed, TrialSubmissionStage.OrderReserved, default));
+        Assert.Equal(TrialSubmissionStage.OrderReserved, order.TrialStage);
+        Assert.Equal(initial.OrderNumber, order.OrderNumber);
+        Assert.Equal(initial.Id, order.Id);
+        Assert.Equal("10", order.Version);
+        sdk.Verify(service => service.Execute(It.IsAny<UpdateRequest>()), Times.Exactly(3));
+    }
+
+    /// <summary>模擬原訂單保留已提交但 SDK 回覆遺失。新儲存實例只能讀回，不能再次取得送單權。</summary>
+    [Fact]
+    public async Task TrialStage_LostOrderReservationResponseCannotWinAgainAfterRestart()
+    {
+        var row = IntentRow();
+        row["new_activationmode"] = new OptionSetValue(100000000);
+        row["new_intentstatus"] = new OptionSetValue(100000001);
+        row["new_trialsubmissionstage"] = new OptionSetValue(100000002);
+        sdk.Setup(service => service.Execute(It.IsAny<RetrieveRequest>())).Returns(() => Read(row));
+        var lost = new TimeoutException("Synthetic SDK response lost after commit.");
+        sdk.Setup(service => service.Execute(It.IsAny<UpdateRequest>())).Returns((OrganizationRequest request) =>
+        {
+            var target = Assert.IsType<UpdateRequest>(request).Target;
+            Assert.Equal("7", target.RowVersion);
+            Assert.Equal("new_trialsubmissionstage", Assert.Single(target.Attributes).Key);
+            row["new_trialsubmissionstage"] = target["new_trialsubmissionstage"];
+            row.RowVersion = "8";
+            throw lost;
+        });
+        var store = CreateStore();
+        var before = Assert.IsType<ActivationIntent>(await store.FindByTenantAsync(tenant, default));
+        Assert.Same(lost, await Assert.ThrowsAsync<TimeoutException>(() =>
+            store.TryAdvanceTrialStageAsync(before, TrialSubmissionStage.OrderReserved, default)));
+
+        var restarted = CreateStore();
+        var persisted = Assert.IsType<ActivationIntent>(await restarted.FindByOrderAsync(before.OrderNumber, default));
+        Assert.Equal(before with { TrialStage = TrialSubmissionStage.OrderReserved, Version = "8" }, persisted);
+        Assert.Null(await restarted.TryAdvanceTrialStageAsync(before, TrialSubmissionStage.OrderReserved, default));
+        Assert.Null(await restarted.TryAdvanceTrialStageAsync(persisted, TrialSubmissionStage.OrderReserved, default));
+        sdk.Verify(service => service.Execute(It.IsAny<UpdateRequest>()), Times.Once);
+        sdk.Verify(service => service.Create(It.IsAny<Entity>()), Times.Never);
+    }
+
+    /// <summary>兩個操作同時以同版本保留原訂單。替身原子拒絕第二筆，只有一個呼叫獲得可送單的讀回。</summary>
+    [Fact]
+    public async Task TrialStage_ConcurrentOrderReservationHasOneWinner()
+    {
+        var row = IntentRow();
+        row["new_activationmode"] = new OptionSetValue(100000000);
+        row["new_intentstatus"] = new OptionSetValue(100000001);
+        row["new_trialsubmissionstage"] = new OptionSetValue(100000002);
+        var reserved = IntentRow();
+        reserved.Id = row.Id;
+        reserved["new_merchantorderno"] = row["new_merchantorderno"];
+        reserved["new_activationmode"] = row["new_activationmode"];
+        reserved["new_intentstatus"] = row["new_intentstatus"];
+        reserved["new_trialsubmissionstage"] = new OptionSetValue(100000003);
+        reserved.RowVersion = "8";
+        Entity current = row;
+        sdk.Setup(service => service.Execute(It.IsAny<RetrieveRequest>())).Returns(() => Read(Volatile.Read(ref current)));
+        using var arrived = new Barrier(2);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        sdk.Setup(service => service.Execute(It.IsAny<UpdateRequest>())).Returns((OrganizationRequest request) =>
+        {
+            var update = Assert.IsType<UpdateRequest>(request);
+            Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, update.ConcurrencyBehavior);
+            Assert.Equal(row.Id, update.Target.Id);
+            Assert.Equal("7", update.Target.RowVersion);
+            Assert.Equal(100000003, update.Target.GetAttributeValue<OptionSetValue>("new_trialsubmissionstage").Value);
+            arrived.SignalAndWait(timeout.Token);
+            return ReferenceEquals(Interlocked.CompareExchange(ref current, reserved, row), row)
+                ? new UpdateResponse() : throw Fault(0x80060882);
+        });
+        var first = CreateStore();
+        var second = CreateStore();
+        var expected = Assert.IsType<ActivationIntent>(await first.FindByTenantAsync(tenant, timeout.Token));
+
+        var attempts = await Task.WhenAll(
+            Task.Run(() => first.TryAdvanceTrialStageAsync(expected, TrialSubmissionStage.OrderReserved, timeout.Token), timeout.Token),
+            Task.Run(() => second.TryAdvanceTrialStageAsync(expected, TrialSubmissionStage.OrderReserved, timeout.Token), timeout.Token));
+
+        var winner = Assert.Single(attempts.OfType<ActivationIntent>());
+        Assert.Equal(expected with { TrialStage = TrialSubmissionStage.OrderReserved, Version = "8" }, winner);
+        Assert.Equal(winner, await second.FindByOrderAsync(expected.OrderNumber, timeout.Token));
+        sdk.Verify(service => service.Execute(It.IsAny<UpdateRequest>()), Times.Exactly(2));
+        sdk.Verify(service => service.Create(It.IsAny<Entity>()), Times.Never);
     }
 
     /// <summary>模擬另一操作先取得同教會鍵，確認重試直接讀回勝出的原單且不更新任何欄位。</summary>
@@ -263,7 +390,7 @@ public sealed class D365ActivationIntentStoreTests : IAsyncLifetime, IAsyncDispo
             ["new_purpose"] = new OptionSetValue(100000000),
             ["new_merchantorderno"] = id.ToString("N"),
             ["new_amount"] = 1,
-            ["new_activationmode"] = new OptionSetValue(100000000),
+            ["new_activationmode"] = new OptionSetValue(100000001),
             ["new_intentstatus"] = new OptionSetValue(100000000)
         };
     }

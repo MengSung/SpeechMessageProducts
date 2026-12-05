@@ -36,6 +36,19 @@ public enum ActivationPaymentStatus
     Cancelled
 }
 
+/// <summary>已發布的試用提交階段。每個銀行建立操作必須先以資料列版本取得該階段的唯一提交權。</summary>
+public enum TrialSubmissionStage
+{
+    /// <summary>新試用意圖尚未對銀行送出操作。</summary>
+    NotSubmitted = 100000000,
+    /// <summary>已保留綁卡提交，結果未知時只能查原綁卡。</summary>
+    BindingReserved = 100000001,
+    /// <summary>已用銀行簽章與原 BindNo 確認綁卡。</summary>
+    BindingConfirmed = 100000002,
+    /// <summary>已保留原訂單提交，結果未知時只能查原商戶訂單。</summary>
+    OrderReserved = 100000003
+}
+
 /// <summary>資料庫保存的獨立意圖，訂單號在所有已確認及未確認的重試中維持一致。</summary>
 /// <param name="Id">付款意圖資料列的正式主鍵，亦為成功啟用的伺服器事件識別。</param>
 /// <param name="TenantId">已驗證的教會 account。</param>
@@ -46,7 +59,11 @@ public enum ActivationPaymentStatus
 /// <param name="Version">供 CAS 使用的資料列版本。</param>
 /// <param name="Method">首次建立時保存的正式付款方式，不從回呼或新請求覆寫。</param>
 public sealed record ActivationIntent(Guid Id, Guid TenantId, string OrderNumber, decimal Amount, string Currency,
-    ActivationPaymentStatus Status, string Version, ActivationPaymentMethod Method);
+    ActivationPaymentStatus Status, string Version, ActivationPaymentMethod Method)
+{
+    /// <summary>明確保存的試用提交階段。歷史空值缺少階段證據，直接付款則不使用階段。</summary>
+    public TrialSubmissionStage? TrialStage { get; init; }
+}
 
 /// <summary>付款轉接驗證供應商回應後交付的資料。付款頁只供首次建立的請求使用，其餘欄位須為非機密資料。</summary>
 /// <param name="Authenticated">供應商驗證成功，且已核對固定商店。</param>

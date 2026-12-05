@@ -2,7 +2,8 @@
  * 檔案整體說明
  * 目的與定位：以 G1-3 產品轉接器驗收已發布的付款意圖與條件式更新，只限 goodshepherd20。
  * 主要流程：先驗線 A 專用 D365 鎖、F12 核定教會代碼與正式 account ID，並確認該教會沒有既有意圖。
- * 兩種啟用方式同時爭用同一用途鍵，只保存一張原單。再保留未知、寫一次合成查詢嘗試，核對正式列版本及 UTC 讀回。
+ * 兩種啟用方式同時爭用同一用途鍵，只保存一張原單。依勝出的付款方式首次保留未知。試用另驗 CR-A-008 的原子綁卡保留。
+ * 寫一次合成查詢嘗試，核對正式列版本及 UTC 讀回。不模擬綁卡已確認或銀行扣款。
  * 使用邊界與維護：不連銀行、不配名額、不變更帳戶或 F12 旗標。呼叫端擁有 F12 教會及清理清冊，案例只清理自己的意圖。
  * 容器管理 SDK 池，並行工作結束後才以獨立期限借用租約、核對列及 RowVersion 清理。新建回覆失去時，
  * 只檢查通過零基線的專用教會、固定合成金額及未入帳狀態。任何歧義停止刪除並保留失敗供後續讀回。
@@ -80,10 +81,16 @@ public sealed class ActivationD365LiveTests(ITestOutputHelper output)
             stage = "read-by-order";
             Assert.Equal(original, await store.FindByOrderAsync(original.OrderNumber, deadline.Token));
             stage = "reserve-original";
-            var reserved = Assert.IsType<ActivationIntent>(await store.TryRecordAsync(original,
-                ActivationPaymentStatus.Unknown, null, deadline.Token));
+            bool isTrial = original.Method == ActivationPaymentMethod.TrialCardBinding;
+            Assert.Equal(isTrial ? TrialSubmissionStage.NotSubmitted : null, original.TrialStage);
+            var reserved = Assert.IsType<ActivationIntent>(await (isTrial
+                ? store.TryAdvanceTrialStageAsync(original, TrialSubmissionStage.BindingReserved, deadline.Token)
+                : store.TryRecordAsync(original, ActivationPaymentStatus.Unknown, null, deadline.Token)));
             Assert.NotEqual(original.Version, reserved.Version);
-            Assert.Null(await store.TryRecordAsync(original, ActivationPaymentStatus.Unknown, null, deadline.Token));
+            Assert.Equal(isTrial ? TrialSubmissionStage.BindingReserved : null, reserved.TrialStage);
+            Assert.Null(await (isTrial
+                ? store.TryAdvanceTrialStageAsync(original, TrialSubmissionStage.BindingReserved, deadline.Token)
+                : store.TryRecordAsync(original, ActivationPaymentStatus.Unknown, null, deadline.Token)));
             stage = "record-original-query";
             var checkedAfter = DateTime.UtcNow.AddSeconds(-1);
             var queryEvidence = new ActivationPaymentEvidence(false, null, null, null,
@@ -91,7 +98,7 @@ public sealed class ActivationD365LiveTests(ITestOutputHelper output)
             var checkedOrder = Assert.IsType<ActivationIntent>(await store.TryRecordAsync(reserved,
                 ActivationPaymentStatus.Unknown, queryEvidence, deadline.Token));
             Assert.NotEqual(reserved.Version, checkedOrder.Version);
-            Assert.Equal(original with { Status = ActivationPaymentStatus.Unknown, Version = checkedOrder.Version }, checkedOrder);
+            Assert.Equal(reserved with { Version = checkedOrder.Version }, checkedOrder);
             stage = "verify-query-time";
             using var readLease = manager.Acquire(deadline.Token);
             var row = Assert.Single(ReadRows(readLease.Service, tenant).Entities);
