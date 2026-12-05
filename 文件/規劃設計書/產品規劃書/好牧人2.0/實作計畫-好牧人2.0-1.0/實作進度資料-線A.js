@@ -7,7 +7,7 @@
 window.GS2_PROGRESS = window.GS2_PROGRESS || {};
 window.GS2_PROGRESS.A = {
   lane: 'A',
-  lastUpdated: '2026-12-05T18:52:18+08:00',
+  lastUpdated: '2026-12-05T19:01:59+08:00',
   packages: {
     '開工': { status: '完成（自動測試通過）', started: '補記 2026-12-04 23:15 Asia/Taipei (UTC+08:00)（原開工時間未記錄）', finished: '補記 2026-12-04 23:15 Asia/Taipei (UTC+08:00)（原完成時間未記錄）', commit: '25aa562383fec1905d50cb86094c66ecf8cc5874', pending: '', report: '' },
     'G1-0a': { status: '完成（測試環境實機）', started: '2026-12-03 19:09 Asia/Taipei (UTC+08:00)', finished: '2026-12-04 00:34 Asia/Taipei (UTC+08:00)', commit: 'd0b86159174ee8c5f0301321c2252902a9651fda', pending: '', report: 'wp-reports/GS2-G1-0a-回報.md' },
@@ -24,6 +24,7 @@ window.GS2_PROGRESS.A = {
     'G5-2': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' }
   },
   log: [
+    '2026-12-05 19:01 Asia/Taipei (UTC+08:00)｜CX-005 回跳的 §8.4 原單查詢若驗簽失敗，現在由原 HTTP 入口回 403、通用訊息、零付款及名額寫入。缺幣別及逾時維持結果未知。 55 項定向通過。G1-5 隔離候選 Web 72 項、Core 雙目標各 21 項通過。整合基底更新至 5278c016d。',
     '2026-12-05 18:52 Asia/Taipei (UTC+08:00)｜C-043／CX-004／CX-005 候選 418472c56 的 Release 建置 0 錯誤、68 則警告，32 組 13,120 項離線通過，零失敗與略過。 C-013 的 Host 付款意圖資料層 19 項通過。新增 4 案驗空教會、錯帳戶主鍵、缺教會 Lookup 或讀回異教會時，建立、結果更新、試用階段更新皆零 SDK Create／Update，租約全數歸還。 合併候選另驗，CX-004 銀行幣別、CX-005 全站上限及外部安全審查待補。',
     '2026-12-05 18:46 Asia/Taipei (UTC+08:00)｜CX-003 續配接續使用正式 F3 原配發結果，重驗當前名額及 Channel 後，沿同一付款事件接續生命週期與宮格。合成驗已付款等待轉正式啟用，零銀行呼叫、零舊配發申請重建，兩次 SDK 借用均歸還。定向 39 項通過。 正式 F3 入口及實機待補。',
     '2026-12-05 18:40 Asia/Taipei (UTC+08:00)｜CX-001 原案 F12 產品接點定向 40 項合成通過。CX-002：g102 已由線 C 沿原清冊精確回收，清冊移除，三鎖釋放，回收前後 CR-A-008 核對皆回 0 且輸出雜湊相同。',
