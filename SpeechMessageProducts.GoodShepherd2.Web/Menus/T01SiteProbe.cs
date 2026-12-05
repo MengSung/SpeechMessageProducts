@@ -2,13 +2,16 @@
 檔案整體說明
 目的與定位：CX-007 的 GoodShepherd2Test 站內單次宮格探測，不提供 HTTP 入口。
 主要功能與流程：只在固定 VM、IIS 集區及測試版路徑檢查管理員控制檔。核對控制檔期限、
-F12 g201 清冊摘要、現行配發、三把寫入鎖與既有 SQL 目標。先獨占建立固定領取紀錄，再依序
+F12 g201 清冊摘要、工作站同一輪三鎖的受限交接與既有 SQL 目標。工作站維運作業取得權威鎖後，
+透過既有受限管道交付工作窗口收據，啟用檔綁定其雜湊。站內不接觸其他鎖根或攜帶工作站身分。
+先獨占建立固定領取紀錄，再依序
 以原站內身分查既有 C-012 第二版結構及所需物件權限，再核對 T01 清冊、初始化容量帳及探測一張宮格。重啟讀到原領取檔時停止，不自動重做。
 使用邊界與維護：管理員控制目錄只能由系統及管理員寫入，本站集區只可讀。回執子目錄另有
 明確集區寫入權，兩處皆拒絕重導及額外允許主體。只借用原 Host 的組態與 F3 目錄，不讀取、
 傳輸或匯出秘密檔。只借用原 Host 已就緒的 F4 預算，缺少時停止，不順帶初始化排程。當次背景工作由 Host
-等待排空，反序歸還 LINE owner、資料 scope 與鎖。失敗保留意圖及固定階段與 SQL
-錯誤碼，權限檢查另落固定缺項。真正例外交共用診斷。完成後由維運取下控制檔並回讀關閉狀態。
+等待排空，先釋放 LINE owner 與資料 scope，再落盤作業終止回執。失敗保留意圖及固定階段與 SQL
+錯誤碼，權限檢查另落固定缺項。真正例外交共用診斷。維運以相同作業核對站內終止及
+入口關閉，再反序釋放權威鎖。鎖以維運作業持有與釋放的實機回執為準。
 */
 using System.Security.AccessControl;
 using System.Security.Cryptography;
@@ -32,6 +35,8 @@ internal sealed class T01SiteProbe(IServiceScopeFactory scopes, IConfiguration c
 {
     private const string Root = @"C:\inetpub\GoodShepherd2Test\cx007";
     private const string ChurchCode = "g201";
+    private const string AuthorityMachine = "LENOVO-LEGION";
+    private static readonly string[] AuthorityLocks = ["test-env-d365.lock", "test-env-sql.lock", "test-env-line.lock"];
     private const string MessagingKey = "2012804957";
     private const string SqlPin = @"C:\ProgramData\SpeechMessage\certs\d365-9.1-sql-strict-pin.cer";
     private const string ManifestHash = "383AD478C9A1FAD03EB0E50B00B7DCEBD98D9D987A66AD91FA51AAFA835C408E";
@@ -62,19 +67,24 @@ internal sealed class T01SiteProbe(IServiceScopeFactory scopes, IConfiguration c
         deadline.CancelAfter(TimeSpan.FromMinutes(12));
         var ct = deadline.Token;
         var phase = "admission";
-        var owned = false;
+        var operationId = Guid.Empty;
         var receipts = Path.Combine(Root, "receipts");
         try
         {
             var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             using (lifetime.ApplicationStarted.UnsafeRegister(static value => ((TaskCompletionSource)value!).TrySetResult(), started))
                 await started.Task.WaitAsync(ct).ConfigureAwait(false);
-            var request = ReadRequest(receipts);
+            var (request, authorityExpiry) = ReadRequest(receipts);
+            var remaining = authorityExpiry - clock.GetUtcNow();
+            if (remaining <= TimeSpan.Zero)
+                throw Rejected();
+            deadline.CancelAfter(remaining < TimeSpan.FromMinutes(12) ? remaining : TimeSpan.FromMinutes(12));
+            ct.ThrowIfCancellationRequested();
             var church = ReadChurch(ReadLimited(Path.Combine(Root, "g201.json")));
             var settings = RequirePlatform();
-            using var locks = T01MenuLiveLocks.Hold();
-            WriteNew(receipts, "claimed.json", new { request.OperationId, Church = ChurchCode, Phase = phase });
-            owned = true;
+            WriteNew(receipts, "claimed.json", new { request.OperationId, request.AuthoritySha256,
+                AuthorityExpiresUtc = authorityExpiry, Church = ChurchCode, Phase = phase });
+            operationId = request.OperationId;
 
             await using var scope = scopes.CreateAsyncScope();
             var provider = scope.ServiceProvider;
@@ -126,9 +136,15 @@ internal sealed class T01SiteProbe(IServiceScopeFactory scopes, IConfiguration c
         catch (Exception exception)
         {
             diagnostics.Report(exception, "G1-4.CX007", stoppingToken, notify: false);
-            if (owned)
-                WriteNew(receipts, "failure.json", new { Phase = phase, Type = exception.GetType().Name,
-                    SqlNumber = (exception as SqlException)?.Number, SqlState = (exception as SqlException)?.State });
+            if (operationId != Guid.Empty)
+                WriteNew(receipts, "failure.json", new { OperationId = operationId, Phase = phase,
+                    Type = exception.GetType().Name, SqlNumber = (exception as SqlException)?.Number,
+                    SqlState = (exception as SqlException)?.State });
+        }
+        finally
+        {
+            if (operationId != Guid.Empty)
+                WriteNew(receipts, "settled.json", new { OperationId = operationId, Terminal = true });
         }
     }
 
@@ -200,9 +216,9 @@ internal sealed class T01SiteProbe(IServiceScopeFactory scopes, IConfiguration c
         return missing.AsReadOnly();
     }
 
-    /// <summary>用原管理員檔案及受限根確認授權。此階段至少還有十五分鐘，足以覆蓋單輪有界 I/O。</summary>
+    /// <summary>原受限根的 ACL 是站內信任來源。啟用檔連結同輪工作站交接的確切位元組。</summary>
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-    private ProbeRequest ReadRequest(string receipts)
+    private (ProbeRequest Request, DateTimeOffset AuthorityExpiresUtc) ReadRequest(string receipts)
     {
         var pool = (SecurityIdentifier)new NTAccount(@"IIS APPPOOL\GoodShepherd2Test").Translate(typeof(SecurityIdentifier));
         RequireAcl(new DirectoryInfo(Root), pool, writable: false);
@@ -210,7 +226,11 @@ internal sealed class T01SiteProbe(IServiceScopeFactory scopes, IConfiguration c
         var enable = Path.Combine(Root, "enable.json");
         RequireAcl(new FileInfo(enable), pool, writable: false);
         RequireAcl(new FileInfo(Path.Combine(Root, "g201.json")), pool, writable: false);
-        return ParseRequest(ReadLimited(enable), clock.GetUtcNow());
+        var authority = Path.Combine(Root, "authority.json");
+        RequireAcl(new FileInfo(authority), pool, writable: false);
+        var now = clock.GetUtcNow();
+        var request = ParseRequest(ReadLimited(enable), now);
+        return (request, ValidateAuthority(ReadLimited(authority), request, now));
     }
 
     /// <summary>只有系統、系統管理員及固定集區可存取。集區只可在回執目錄寫入。</summary>
@@ -246,16 +266,54 @@ internal sealed class T01SiteProbe(IServiceScopeFactory scopes, IConfiguration c
             throw Rejected();
         using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 2 });
         var root = document.RootElement;
-        if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 3 ||
+        if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 4 ||
             !root.TryGetProperty("OperationId", out var operation) || operation.ValueKind != JsonValueKind.String ||
             !operation.TryGetGuid(out var operationId) || operationId == Guid.Empty ||
             !root.TryGetProperty("ChannelId", out var channel) || channel.ValueKind != JsonValueKind.String ||
             !channel.TryGetGuid(out var channelId) || channelId == Guid.Empty ||
             !root.TryGetProperty("ExpiresUtc", out var expires) || expires.ValueKind != JsonValueKind.String ||
             !expires.TryGetDateTimeOffset(out var expiry) || expiry.Offset != TimeSpan.Zero ||
-            expiry < now.AddMinutes(15) || expiry > now.AddMinutes(30))
+            expiry < now.AddMinutes(15) || expiry > now.AddMinutes(30) ||
+            !root.TryGetProperty("AuthoritySha256", out var digest) || digest.ValueKind != JsonValueKind.String ||
+            digest.GetString() is not { Length: 64 } hash ||
+            !hash.All(static value => value is >= '0' and <= '9' or >= 'A' and <= 'F'))
             throw Rejected();
-        return new ProbeRequest(operationId, channelId);
+        return new ProbeRequest(operationId, channelId, expiry, hash);
+    }
+
+    /// <summary>
+    /// 以原授權啟用檔核對同輪工作站交接、固定取鎖順序與期限。
+    /// 收據由持鎖作業經原受限管道交付，實際持有把手及反序歸還由工作站維運作業負責。
+    /// </summary>
+    internal static DateTimeOffset ValidateAuthority(ReadOnlyMemory<byte> bytes, ProbeRequest request, DateTimeOffset now)
+    {
+        if (bytes.Length is < 2 or > 1024 ||
+            Convert.ToHexString(SHA256.HashData(bytes.Span)) != request.AuthoritySha256)
+            throw Rejected();
+
+        using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 3 });
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 5 ||
+            !root.TryGetProperty("OperationId", out var operation) || operation.ValueKind != JsonValueKind.String ||
+            !operation.TryGetGuid(out var operationId) || operationId != request.OperationId ||
+            !root.TryGetProperty("Machine", out var machine) || machine.ValueKind != JsonValueKind.String ||
+            !machine.ValueEquals(AuthorityMachine) ||
+            !root.TryGetProperty("StartedUtc", out var start) || start.ValueKind != JsonValueKind.String ||
+            !start.TryGetDateTimeOffset(out var started) || started.Offset != TimeSpan.Zero || started > now ||
+            !root.TryGetProperty("ExpiresUtc", out var expires) || expires.ValueKind != JsonValueKind.String ||
+            !expires.TryGetDateTimeOffset(out var expiry) || expiry.Offset != TimeSpan.Zero || expiry <= now ||
+            expiry > request.ExpiresUtc || expiry - started > TimeSpan.FromMinutes(15) ||
+            !root.TryGetProperty("Locks", out var locks) || locks.ValueKind != JsonValueKind.Array ||
+            locks.GetArrayLength() != AuthorityLocks.Length)
+            throw Rejected();
+
+        for (var index = 0; index < AuthorityLocks.Length; index++)
+        {
+            if (locks[index].ValueKind != JsonValueKind.String || !locks[index].ValueEquals(AuthorityLocks[index]))
+                throw Rejected();
+        }
+
+        return expiry;
     }
 
     /// <summary>只接受線 C 核對過的原始 F12 清冊，正式帳戶 ID 限同一次來源。</summary>
@@ -295,5 +353,5 @@ internal sealed class T01SiteProbe(IServiceScopeFactory scopes, IConfiguration c
     private static InvalidOperationException Rejected() => new("CX-007 site probe authorization or scope did not match.");
 
     /// <summary>已核對格式及期限的當輪識別，D365 仍須重驗正式 Channel。</summary>
-    internal readonly record struct ProbeRequest(Guid OperationId, Guid ChannelId);
+    internal readonly record struct ProbeRequest(Guid OperationId, Guid ChannelId, DateTimeOffset ExpiresUtc, string AuthoritySha256);
 }

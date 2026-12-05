@@ -4,9 +4,10 @@
 Channel 與短期 UTC 到期值。測試建立合成組態與固定時鐘輸入，不使用作業檔、真實網站、
 測試 SQL、F3 或 LINE。
 主要功能與流程：確認正常本機組合不註冊探測服務，並注入額外範圍欄、重複鍵、異常識別與
-超期工作及容量帳權限缺項。只有正確的固定形狀才交付可比對的純值，實機的 ACL、同站身分與鎖另須取證。
+超期工作、工作站鎖交接內容偏差及容量帳權限缺項。只有正確的固定形狀才交付可比對的純值，實機的 ACL、同站身分與鎖另須取證。
 使用邊界與維護：組態與 JSON 只留在單案，完畢確定歸還，不建立網路或背景工作。
 */
+using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Hosting;
@@ -75,7 +76,8 @@ public sealed class T01SiteProbeTests
         {
             ["OperationId"] = operation,
             ["ChannelId"] = scenario == "non-string-channel" ? 1 : channel,
-            ["ExpiresUtc"] = expiry
+            ["ExpiresUtc"] = expiry,
+            ["AuthoritySha256"] = new string('A', 64)
         };
         if (scenario == "wrong-scope")
             ticket["ChurchCode"] = "g202";
@@ -85,8 +87,54 @@ public sealed class T01SiteProbeTests
                 $",\"ChannelId\":\"{channel:D}\"}}");
 
         if (scenario == "match")
-            Assert.Equal(new T01SiteProbe.ProbeRequest(operation, channel), T01SiteProbe.ParseRequest(bytes, now));
+            Assert.Equal(new T01SiteProbe.ProbeRequest(operation, channel, expiry, new string('A', 64)), T01SiteProbe.ParseRequest(bytes, now));
         else
             Assert.Throws<InvalidOperationException>(() => T01SiteProbe.ParseRequest(bytes, now));
     }
+
+    /// <summary>
+    /// 使用固定時鐘及合成的兩份管理員檔。驗證缺檔、另一輪、VM 同名鎖、錯順序、
+    /// 逾期、逾十五分鐘及與啟用檔雜湊不一致均拒絕，沒有供應商呼叫。
+    /// </summary>
+    [Theory]
+    [InlineData("match")]
+    [InlineData("missing")]
+    [InlineData("different-operation")]
+    [InlineData("wrong-machine")]
+    [InlineData("wrong-order")]
+    [InlineData("expired")]
+    [InlineData("future")]
+    [InlineData("over-budget")]
+    [InlineData("different-digest")]
+    public void Authority_RequiresSameOperatorWindow(string scenario)
+    {
+        var now = new DateTimeOffset(2026, 12, 5, 3, 0, 0, TimeSpan.Zero);
+        var operation = Guid.NewGuid();
+        var locks = new[] { "test-env-d365.lock", "test-env-sql.lock", "test-env-line.lock" };
+        if (scenario == "wrong-order")
+            Array.Reverse(locks);
+        var start = scenario == "future" ? now.AddMinutes(1) : now.AddMinutes(-1);
+        var expiry = scenario switch
+        {
+            "expired" => now,
+            "over-budget" => start.AddMinutes(16),
+            _ => now.AddMinutes(12)
+        };
+        byte[] bytes = scenario == "missing" ? [] : JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            OperationId = scenario == "different-operation" ? Guid.NewGuid() : operation,
+            Machine = scenario == "wrong-machine" ? "D365APP01" : "LENOVO-LEGION",
+            StartedUtc = start,
+            ExpiresUtc = expiry,
+            Locks = locks
+        });
+        var hash = scenario == "different-digest" ? new string('A', 64) : Convert.ToHexString(SHA256.HashData(bytes));
+        var request = new T01SiteProbe.ProbeRequest(operation, Guid.NewGuid(), now.AddMinutes(20), hash);
+
+        if (scenario == "match")
+            Assert.Equal(expiry, T01SiteProbe.ValidateAuthority(bytes, request, now));
+        else
+            Assert.Throws<InvalidOperationException>(() => T01SiteProbe.ValidateAuthority(bytes, request, now));
+    }
+
 }
