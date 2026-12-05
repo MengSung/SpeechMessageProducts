@@ -400,7 +400,7 @@ public sealed class MenuCapacitySqlTests
         Assert.Equal(results[0] ? 7 : 12, await database.ReadUsageAsync(channel));
     }
 
-    /// <summary>新資料庫遇盤點不符時不建表，一致後才安裝結構並以原作業身分入帳。</summary>
+    /// <summary>在新 LocalDB 注入錯誤別名及教會宮格被設為預設兩種衝突，確認資料表皆保持零張；完整對帳後才以原作業入帳。</summary>
     [Fact]
     public async Task MenuCapacity_ReconciledInitialization_OnlyWritesCompleteMatchedInventory()
     {
@@ -447,12 +447,19 @@ public sealed class MenuCapacitySqlTests
         Assert.Equal(0, await database.ReadMenuTableCountAsync());
 
         target = menu;
+        var defaultId = menu;
+        line.Setup(item => item.GetDefaultRichMenuIdAsync()).ReturnsAsync(() => defaultId);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => MenuInventoryReconciler.InitializeAsync(
+            scope, route, authority, lineLease, sharedRows, store, ct));
+        Assert.Equal(0, await database.ReadMenuTableCountAsync());
+
+        defaultId = shared;
         Assert.True(await MenuInventoryReconciler.InitializeAsync(scope, route, authority, lineLease, sharedRows, store, ct));
         Assert.Equal(6, await database.ReadMenuTableCountAsync());
         Assert.True(await store.TryReserveAsync(church, channel, operation, 1, ct));
         Assert.False(await MenuInventoryReconciler.InitializeAsync(scope, route, authority, lineLease, sharedRows, store, ct));
         Assert.Equal(1, await database.ReadUsageAsync(channel));
-        Assert.Equal(["dispose", "dispose", "dispose"], releases);
+        Assert.Equal(["dispose", "dispose", "dispose", "dispose"], releases);
         Assert.False(lineLease.Disposed);
     }
 
@@ -479,6 +486,8 @@ public sealed class MenuCapacitySqlTests
         {
             Aliases = [new() { RichMenuAliasId = "church-staff-m", RichMenuId = menu }]
         });
+        line.Setup(client => client.GetDefaultRichMenuIdAsync()).ThrowsAsync(
+            new HttpRequestException("synthetic", null, System.Net.HttpStatusCode.NotFound));
 
         Assert.True(await store.InitializeChannelAsync(route.Id, [new(tenant, original, 1)], ct));
         await Assert.ThrowsAsync<InvalidOperationException>(() => MenuInventoryReconciler.InitializeAsync(
@@ -641,7 +650,7 @@ public sealed class MenuCapacitySqlTests
 
             line.Verify(client => client.CreateRichMenuAsync(It.IsAny<RichMenu>()), Times.Once);
             line.Verify(client => client.DeleteRichMenuAsync(It.IsAny<string>()), Times.Once);
-            line.Verify(client => client.GetDefaultRichMenuIdAsync(), Times.Exactly(2));
+            line.Verify(client => client.GetDefaultRichMenuIdAsync(), Times.Exactly(3));
             Assert.Equal(["richmenu-church", shared], menus.Select(menu => menu.RichMenuId));
             Assert.Equal(1, await database.ReadUsageAsync(route.Id));
             Assert.Equal(["dispose", "dispose", "dispose"], releases);

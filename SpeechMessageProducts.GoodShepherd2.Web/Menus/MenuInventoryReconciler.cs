@@ -1,8 +1,8 @@
 /*
 檔案整體說明
 目的與定位：在建立 G1-4 的 C-012 Channel 容量帳前，比對 LINE 實際宮格、別名及權威所有權盤點。
-主要功能與流程：先驗證完整 D365 教會宮格組及 Channel 共用資源的正式識別，再依序讀 LINE 宮格與別名。
-兩邊 ID 集合及別名指向必須完全相符，才在受鎖維運入口安裝資料表並以候選初始化容量帳。已存在的容量帳不重寫，
+主要功能與流程：先驗證完整 D365 教會宮格組及 Channel 共用資源的正式識別，再依序讀 LINE 宮格、別名與預設。
+兩邊 ID 集合、別名指向及預設歸屬必須相符，才在受鎖維運入口安裝資料表並以候選初始化容量帳。已存在的容量帳不重寫，
 返回前仍須以本次盤點逐筆確認該帳。拒絕重複、未知歸屬、
 跨 Channel 與仍在建立、換版或待清理的帳。顯示名稱不參與身分或容量計算。
 驗收基線額外核對既有 SQL 活動帳及 LINE 預設宮格，只發布識別摘要及張數，以精確比較清理前後。
@@ -40,7 +40,7 @@ internal sealed record MenuChannelBaseline(Guid OrganizationId, Guid ChannelId, 
 internal static class MenuInventoryReconciler
 {
     /// <summary>
-    /// 在已限制 Channel 寫入的部署盤點中，從權威來源取教會宮格並比對完整 LINE 清單後才初始化。
+    /// 在已限制 Channel 寫入的部署盤點中，從權威來源取教會宮格，比對 LINE 清單、別名與預設歸屬後才初始化。
     /// SDK 不會離開原租約。此方法只借用 LINE 租約，首次安裝資料表須使用已核定的測試平台 SQL。
     /// 資料表及 Channel 帳各只建立一次。重跑會保留原帳，
     /// 並在驗證原帳與本次盤點完全一致後才回傳 false。
@@ -58,9 +58,11 @@ internal static class MenuInventoryReconciler
         if (line.Channel != channel || systemMenus.Count > capacity.SystemReservedMenus)
             throw InvalidInventory();
 
+        var shared = systemMenus.ToArray();
         var churchMenus = authority.ReadInitializationMenus(scope, channel, cancellationToken);
-        var candidate = await ReadAsync(channel.Id, line.Client, churchMenus, systemMenus, cancellationToken)
+        var candidate = await ReadAsync(channel.Id, line.Client, churchMenus, shared, cancellationToken)
             .ConfigureAwait(false);
+        await ReadVerifiedDefaultAsync(line.Client, shared, cancellationToken).ConfigureAwait(false);
         await capacity.InstallSchemaAsync(scope, cancellationToken).ConfigureAwait(false);
         var created = await capacity.InitializeChannelAsync(channel.Id, candidate, cancellationToken).ConfigureAwait(false);
         if (!created)
@@ -86,9 +88,7 @@ internal static class MenuInventoryReconciler
         var churchMenus = authority.ReadInitializationMenus(scope, channel, ct);
         var client = line.Client;
         var inventory = await ReadAsync(channel.Id, client, churchMenus, shared, ct).ConfigureAwait(false);
-        var defaultMenu = await ReadDefaultMenuAsync(client, ct).ConfigureAwait(false);
-        if (defaultMenu is not null && !shared.Any(menu => menu.MenuId == defaultMenu))
-            throw InvalidInventory();
+        var defaultMenu = await ReadVerifiedDefaultAsync(client, shared, ct).ConfigureAwait(false);
         await capacity.VerifyQuiescentInventoryAsync(scope, channel.Id, inventory, ct).ConfigureAwait(false);
 
         // 欄位順序以此回執版本為準。只納入已對帳的正式身分與狀態，不保留供應商回覆或顯示名稱。
@@ -110,14 +110,16 @@ internal static class MenuInventoryReconciler
     }
 
     /// <summary>只把明確 404 當成沒有預設宮格。已送出的 SDK 呼叫先排空，取消後不發布推測結果。</summary>
-    private static async Task<string?> ReadDefaultMenuAsync(ILineMessagingClient client, CancellationToken ct)
+    private static async Task<string?> ReadVerifiedDefaultAsync(ILineMessagingClient client,
+        IReadOnlyList<SystemMenuInventoryEntry> shared, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         try
         {
             var value = await client.GetDefaultRichMenuIdAsync().ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
-            return MenuBuildSession.IsProviderId(value) ? value : throw InvalidInventory();
+            return MenuBuildSession.IsProviderId(value) && shared.Any(menu => menu.MenuId == value)
+                ? value : throw InvalidInventory();
         }
         catch (Exception exception) when (MenuBuildSession.IsProviderNotFound(exception))
         {
