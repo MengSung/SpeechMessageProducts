@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：將 G1-1／G1-2 Core TenantApplication 與 review ports 映射到規劃書 `new_tenantapplication` 實體與 CR-A-001／CR-A-003 提案，不執行或修改任何 schema。
-主要功能與流程：每項讀寫操作向 Host 擁有的 IDataverseConnectionManager 取得單次 lease，使用產品與 correlation/openGuard 精確條件查詢；Create 以正式 alternate key 原子新增。申請讀取包含同意時間與狀態，依正式 ID 進行審核或 CAS 時才另讀最終決定的稽核欄位。核驗 JSON 包含固定三項旗標及各項最近事件稽核。遇到 Dataverse duplicate-key fault 時，只在精確讀回唯一衝突列後分類成 correlation 或 openGuard 衝突，未知或多列狀態 fail closed。
+主要功能與流程：每項讀寫操作向 Host 擁有的 IDataverseConnectionManager 取得單次 lease，使用產品與 correlation/openGuard 精確條件查詢；3a 只取已核身申請人名下的唯一核准案件，通知提示另加正式案件主鍵。Create 以正式 alternate key 原子新增。申請讀取包含同意時間與狀態，依正式 ID 進行審核或 CAS 時才另讀最終決定的稽核欄位。核驗 JSON 包含固定三項旗標及各項最近事件稽核。遇到 Dataverse duplicate-key fault 時，只在精確讀回唯一衝突列後分類成 correlation 或 openGuard 衝突，未知或多列狀態 fail closed。
 信任與隔離：組織及連線範圍由 GoodShepherd2 Host manager 固定，request 不得選 D365 組織、產品或申請人。申請人 sub 只保存於當次候選及已授權的本產品資料列；adapter 不提供跨使用者查詢 API，不記錄 PII，不在靜態欄位或快取保留資料。
 資源與失敗：manager 由 DI 唯一擁有；adapter 每次 Acquire 後在 finally Dispose lease，SDK 故障時 MarkFaulted，取消只傳遞呼叫端 token。Create 確認成功後不以後到取消假稱未建立；alternate-key 衝突讀回失敗會保留原始錯誤或 fail closed，不重送 Create。
 驗證方式：Web.Tests 用真實 Program/Kestrel 管線與 Host-local atomic fake 驗證 Token 身分、匿名拒絕、競爭、冪等和租戶隔離；D365 Readback／唯一鍵仍由線 C 在測試組織完成，離線測試不等同實機。
@@ -25,7 +25,7 @@ using ToolUtilityNameSpace.Dataverse;
 namespace SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 
 /// <summary>以 Host 固定 GoodShepherd2 manager 實作 G1-1 application store，不保留 lease 或 request 狀態。</summary>
-internal sealed class D365TenantApplicationStore(IDataverseConnectionManager manager) : ITenantApplicationStore, IReviewStore
+internal sealed class D365TenantApplicationStore(IDataverseConnectionManager manager) : ITenantApplicationStore, IReviewStore, IActivationApplicationLookup
 {
     private const string EntityName = "new_tenantapplication";
     private const int DuplicateKeyModern = unchecked((int)0x80060892);
@@ -126,6 +126,22 @@ internal sealed class D365TenantApplicationStore(IDataverseConnectionManager man
                 new ConditionExpression("new_tenantapplicationid", ConditionOperator.Equal, applicationId));
             return application?.Product == product ? application : null;
         }, cancellationToken);
+    }
+
+    /// <summary>在固定產品內依登入者查詢核准列。通知帶有提示時，仍以登入者和案件兩個欄位同時限制查詢。</summary>
+    public Task<TenantApplication?> FindApprovedAsync(string applicantId, Guid? applicationId, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var conditions = new List<ConditionExpression>
+        {
+            new("new_product", ConditionOperator.Equal, GoodShepherd2Product.Name),
+            new("new_applicantlineid", ConditionOperator.Equal, applicantId),
+            new("new_appstatus", ConditionOperator.Equal, ToChoice(ApplicationStatus.Approved))
+        };
+        if (applicationId is { } hint)
+            conditions.Add(new("new_tenantapplicationid", ConditionOperator.Equal, hint));
+
+        return ExecuteAsync(service => ReadUnique(service, ReviewColumns, conditions.ToArray()), cancellationToken);
     }
 
     /// <summary>以 status、RowVersion 與固定產品複核審核候選，再一次 CAS 保存決定、稽核與結案 guard。</summary>

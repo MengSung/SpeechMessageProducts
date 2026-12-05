@@ -1,0 +1,27 @@
+<!doctype html>
+<!--
+檔案整體說明
+目的與定位：提供 T00 的 3a 專用靜態落地頁，與 A0 五個導覽頁分開。
+主要功能與流程：固定載入官方 LIFF SDK 與既有頁面 owner，由 entry.js 核身並查詢本人可啟用案件，確認後進到付款方案。
+使用邊界與維護：頁面不含任何預渲染案件、登入憑據或教會資料。網址上的案件提示只由後端核對。
+資源與驗證：本檔只宣告頁面，不自行開啟工作或保存身分。靜態管線禁用快取與 referrer。以 Kestrel 驗證靜態別名，以 Node 合成驗證導覽及離頁清理。
+-->
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>啟用好牧人</title>
+    <link rel="stylesheet" href="/liff/a0-info.css">
+    <script defer src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+    <script defer src="/liff/liff-router.js"></script>
+    <script defer src="/liff/speechmessage/activate/entry.js"></script>
+</head>
+<body>
+    <main>
+        <h1>啟用好牧人</h1>
+        <p id="activation-entry-status" role="status">正在確認啟用資格…</p>
+        <noscript>請啟用 JavaScript 後，再從 LINE 開啟此頁。</noscript>
+    </main>
+</body>
+</html>

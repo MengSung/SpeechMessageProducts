@@ -70,6 +70,7 @@ internal static class GoodShepherd2LaneComposition
         builder.Services.AddSingleton<IHostedService>(provider =>
             provider.GetRequiredService<ChurchMessageDispatchStartupValidator>());
         ApplyEndpoints.Add(builder);
+        ActivationEntry.Add(builder.Services);
         Webhooks.SpeechMessageOa.SpeechMessageOaWebhookEndpoint.AddSpeechMessageOaWebhook(builder);
         VerificationHosting.Add(builder);
         AddPlatformApprovalPostback(builder);
@@ -138,6 +139,7 @@ internal static class GoodShepherd2LaneComposition
     {
         ArgumentNullException.ThrowIfNull(endpoints);
         ApplyEndpoints.Map(endpoints);
+        ActivationEntry.Map(endpoints);
     }
 
     /// <summary>以原描述子的工廠、實例或型別建立當次 fallback，保留原 lifecycle 並避免遞迴解析 queue handler。</summary>
