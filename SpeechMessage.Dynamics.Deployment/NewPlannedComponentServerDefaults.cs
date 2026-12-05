@@ -1,6 +1,6 @@
 /*
 檔案整體說明
-目的與定位：FS 八個計畫新欄、account.new_ak_tenant 及 G2 六個先行字串欄的精確服務端補值器，
+目的與定位：FS 八個計畫新欄、account.new_ak_tenant、G2 先行鍵欄與指定既有表新元件的精確服務端補值器，
 由 UiMetadataPublicationGuard 在確認 baseline 不含正式 root、並綁定本輪 SDK 回應 ID 後呼叫。
 主要功能與流程：完整保留寫前純值候選，僅對明列欄位、鍵與固定成員產生預期；管理屬性、
 空說明、實體名、文字欄儲存長度及選項標籤均由候選與固定型別規則推導，不列舉 actual。
@@ -69,9 +69,7 @@ internal static class NewPlannedComponentServerDefaults
         // 外層 Equal 仍會拒絕額外成員，不能把原樣返回當作跳過原子樹比較。
         if (actual.TryGetValue(root + ".EntityLogicalName", out var observedEntity) && observedEntity == Null())
             return candidate;
-        var kind = addition.IsKey ? typeof(EntityKeyMetadata) :
-            name is "new_istenant" or "new_istesttenant" ? typeof(PicklistAttributeMetadata) :
-            name == "new_channelslot" ? typeof(LookupAttributeMetadata) : typeof(StringAttributeMetadata);
+        var kind = ComponentType(addition, name);
         if (!candidate.TryGetValue("", out var contract) || contract != Contract(kind) ||
             !actual.TryGetValue(root, out var observedContract) || observedContract != contract)
             throw Invalid();
@@ -88,7 +86,7 @@ internal static class NewPlannedComponentServerDefaults
         }
         else
         {
-            completion.Attribute(kind, addition.Entity, name, G2KeyColumnPhase.Columns.Any(column =>
+            completion.Attribute(kind, addition.Entity, name, addition.IsG2ExistingComponent || G2KeyColumnPhase.Columns.Any(column =>
                 column.Entity == addition.Entity && column.Field == name) ? addition.PriorColumnMaximum : null);
         }
         return completion.Finish();
@@ -98,12 +96,31 @@ internal static class NewPlannedComponentServerDefaults
     private static bool Allowed(Addition addition, string name)
     {
         if (addition.AttributeName is not null || addition.IsNewPlannedRelationship) return false;
+        if (addition.IsG2ExistingComponent)
+            return G2ProductPhase.IsExistingExtension(addition.Entity) &&
+                addition.Collection == (addition.IsKey ? "Keys" : "Attributes");
         if (addition.IsKey) return addition.Entity == "account" && addition.Collection == "Keys" && name == "new_ak_tenant";
         return addition.Collection == "Attributes" &&
             (addition.Entity == "account" && (name is "new_istenant" or "new_tenantcode" or "new_istesttenant" or
                 "new_timezone" or "new_logourl" or "new_themecolor" or "new_channelslot") ||
              addition.Entity == "contact" && name == "new_lineid" ||
              G2KeyColumnPhase.Columns.Any(column => column.Entity == addition.Entity && column.Field == name));
+    }
+
+    /// <summary>依本輪寫前候選辨識已驗證的 G2 元件型別。FS 沿用原欄名範圍與型別限制。</summary>
+    private static Type ComponentType(Addition addition, string name)
+    {
+        if (addition.IsKey) return typeof(EntityKeyMetadata);
+        if (!addition.IsG2ExistingComponent)
+            return name is "new_istenant" or "new_istesttenant" ? typeof(PicklistAttributeMetadata) :
+                name == "new_channelslot" ? typeof(LookupAttributeMetadata) : typeof(StringAttributeMetadata);
+        var contract = ScalarValue(addition.Values, "");
+        if (contract == Contract(typeof(StringAttributeMetadata))) return typeof(StringAttributeMetadata);
+        if (contract == Contract(typeof(DateTimeAttributeMetadata))) return typeof(DateTimeAttributeMetadata);
+        if (contract == Contract(typeof(IntegerAttributeMetadata))) return typeof(IntegerAttributeMetadata);
+        if (contract == Contract(typeof(PicklistAttributeMetadata))) return typeof(PicklistAttributeMetadata);
+        if (contract == Contract(typeof(LookupAttributeMetadata))) return typeof(LookupAttributeMetadata);
+        throw Invalid();
     }
 
     /// <summary>
@@ -249,7 +266,9 @@ internal static class NewPlannedComponentServerDefaults
             Fixed(".ColumnNumber", new(typeof(int).FullName!, column));
             Times();
             var code = kind == typeof(PicklistAttributeMetadata) ? AttributeTypeCode.Picklist :
-                kind == typeof(StringAttributeMetadata) ? AttributeTypeCode.String : AttributeTypeCode.Lookup;
+                kind == typeof(StringAttributeMetadata) ? AttributeTypeCode.String :
+                kind == typeof(DateTimeAttributeMetadata) ? AttributeTypeCode.DateTime :
+                kind == typeof(IntegerAttributeMetadata) ? AttributeTypeCode.Integer : AttributeTypeCode.Lookup;
             if (ScalarValue(candidate, ".AttributeType") != Enum(code)) throw Invalid();
             if (kind == typeof(LookupAttributeMetadata))
             {
@@ -270,17 +289,23 @@ internal static class NewPlannedComponentServerDefaults
                 Fixed(".ImeMode", Enum(ImeMode.Auto));
                 Fixed(".IsLocalizable", Boolean(false));
             }
-            else
+            else if (kind == typeof(DateTimeAttributeMetadata))
             {
-                Options(entity, name);
+                Managed(".CanChangeDateTimeBehavior", "canmodifybehavior", true);
+                Fixed(".ImeMode", Enum(ImeMode.Inactive));
+            }
+            else if (kind == typeof(PicklistAttributeMetadata))
+            {
+                Options(entity, name, priorColumnMaximum.HasValue);
             }
         }
 
-        /// <summary>僅處理本案既有兩個計畫 option；標籤與值取自候選，新增 option 留給 Equal 拒絕。</summary>
-        private void Options(string entity, string name)
+        /// <summary>標籤與值取自固定順號的寫前候選。FS 維持兩個選項，G2 已核定的既有表欄位只使用三或四個選項。</summary>
+        private void Options(string entity, string name, bool g2)
         {
+            var count = Read<int>(candidate, ".OptionSet.Options", "Collection");
             if (ScalarValue(candidate, ".OptionSet") != Contract(typeof(OptionSetMetadata)) ||
-                Read<int>(candidate, ".OptionSet.Options", "Collection") != 2) throw Invalid();
+                (g2 ? count is not (3 or 4) : count != 2)) throw Invalid();
             EmptyLabel(".OptionSet.Description");
             Label(".OptionSet.DisplayName", ".DisplayName");
             Fixed(".OptionSet.IntroducedVersion", Text("1.0.0.0"));
@@ -288,9 +313,10 @@ internal static class NewPlannedComponentServerDefaults
             Managed(".OptionSet.IsCustomizable", "iscustomizable", true);
             Fixed(".OptionSet.IsManaged", Boolean(false));
             Fixed(".OptionSet.MetadataId", new(typeof(Guid).FullName!, GuidValue(actual, root + ".OptionSet.MetadataId")));
-            Fixed(".OptionSet.Name", Text("new_" + entity + "_" + name));
-            foreach (var number in new[] { 100000000, 100000001 })
+            Fixed(".OptionSet.Name", Text((g2 ? entity : "new_" + entity) + "_" + name));
+            for (var index = 0; index < count; index++)
             {
+                var number = 100000000 + index;
                 var option = ".OptionSet.Options[option:" + number.ToString(CultureInfo.InvariantCulture) + "]";
                 if (ScalarValue(candidate, option) != Contract(typeof(OptionMetadata)) ||
                     Read<int>(candidate, option + ".Value", typeof(int).FullName!) != number) throw Invalid();

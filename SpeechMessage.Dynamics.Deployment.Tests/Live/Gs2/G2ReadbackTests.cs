@@ -3,7 +3,7 @@
  * 目的與定位：提供 G2-0 已發布的結構、檢視、替代鍵及只新增匯出驗收。
  * 主要功能與流程：由部署工具的唯讀 verify 檢查組織與檢視。兩份本機中繼資料匯出
  * 另核對同一個測試複本與所有既有定義，並要求 phase 10 宣告全部存在、選項集合完全相同、
- * 九個替代鍵都已啟用。先行欄診斷另比對已發布與未發布欄位純值，供離線重播。資料庫拒重
+ * 九個替代鍵都已啟用。先行欄與 G1 參照診斷另比對已發布與未發布的指定元件純值，供離線重播。資料庫拒重
  * 測試另用同一交易建立對照與故障列，交易最後清理自己的合成列。
  * 使用邊界與維護：固定 goodshepherd20。SDK 工作階段由部署工具或資料讀回基底釋放；
  * SDK 呼叫有逾時，發生不明回應時只確認原候選主鍵，不重送。匯出只包含純結構，
@@ -54,6 +54,18 @@ public sealed class G2ReadbackTests
     {
         Assert.Equal(G2KeyColumnPhase.Option, phase);
         Gs2ReadbackTestBase.Run(Organization, probe => Console.WriteLine(probe.CaptureKeyColumnDefaults()), WorkPackage);
+    }
+
+    /// <summary>
+    /// 唯讀保存本測試複本既有 G1 的日期、整數、局部選項、雙端查閱、衍生欄與鍵之 SDK 形狀。
+    /// 固定名稱任一缺漏或已／未發布有差異即拒絕產生回執；不執行任何建立或發布要求。
+    /// </summary>
+    [G2ReadbackTheory]
+    [InlineData("10")]
+    public void ReferenceServerDefaults_ReadOnly(string phase)
+    {
+        Assert.Equal(G2ProductPhase.Option, phase);
+        Gs2ReadbackTestBase.Run(Organization, probe => Console.WriteLine(probe.CaptureG2ReferenceDefaults()), WorkPackage);
     }
 
     /// <summary>沿用正式 verify 檢查當前已發布結構、六份公用檢視的正規化 XML、成員及 Active 鍵。</summary>

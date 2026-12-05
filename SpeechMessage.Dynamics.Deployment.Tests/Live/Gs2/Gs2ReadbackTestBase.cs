@@ -6,7 +6,7 @@
 主要功能與流程：先檢查 opt-in 及目標白名單，再以只讀控制代碼核對線 C 的 D365
 鎖，借用既有部署組態與組織寫入鎖；連線後先驗證伺服器身分，再進行已發布 metadata
 或資料操作。資料驗收在送出前取得每筆資料正式主鍵、驗證查無舊列並寫入唯一證據。
-發布前診斷只保存指定欄位的純值及同表既有欄位序號，供離線重播服務端預設。
+發布前診斷只保存指定欄位、鍵、雙端關聯的純值或同表欄位序號，供離線重播服務端預設。
 信任邊界與隔離：組織、協作鎖根、證據根均由部署契約指定，禁止從測試環境變數改選。
 候選教會使用線 C 保留代碼、測試旗標及合成名稱；查詢只限本次預定主鍵或候選代碼。
 不讀取正式使用者資料、LINE 或金流。失敗輸出只含核定組織、測試階段和例外類型。
@@ -156,6 +156,53 @@ internal sealed partial class Gs2ReadbackTestBase
         var directory = Path.Combine(artifactRoot, Guid.NewGuid().ToString("N"));
         SchemaDeploymentCli.EnsureNoLinks(directory);
         return SchemaFiles.WriteNew(directory, "key-column-defaults.json", evidence);
+    }
+
+    /// <summary>
+    /// 從已通過兩來源精確比對的 G1 元件保存固定型別的完整 SDK 樣本，供 G2 新元件差異診斷。
+    /// 樣本只含 metadata，沒有業務資料。遺漏、重複、兩來源差異或取消整體停止，不落部分證據。
+    /// </summary>
+    internal string CaptureG2ReferenceDefaults()
+    {
+        (string Entity, string Collection, string NameMember, string Name)[] components =
+        [
+            ("new_tenantapplication", "Attributes", "LogicalName", "new_consenton"),
+            ("new_tenantapplication", "Attributes", "LogicalName", "new_verifiedon"),
+            ("new_paymentintent", "Attributes", "LogicalName", "new_amount"),
+            ("new_paymentintent", "Attributes", "LogicalName", "new_activationmode"),
+            ("new_paymentintent", "Attributes", "LogicalName", "new_activationmodename"),
+            ("new_paymentintent", "Attributes", "LogicalName", "new_intentstatus"),
+            ("new_paymentintent", "Attributes", "LogicalName", "new_intentstatusname"),
+            ("new_paymentintent", "Attributes", "LogicalName", "new_tenantid"),
+            ("new_paymentintent", "Attributes", "LogicalName", "new_tenantidname"),
+            ("new_paymentintent", "Attributes", "LogicalName", "new_tenantidyominame"),
+            ("new_paymentintent", "ManyToOneRelationships", "SchemaName", "new_new_paymentintent_new_tenantid"),
+            ("account", "OneToManyRelationships", "SchemaName", "new_new_paymentintent_new_tenantid"),
+            ("new_pastoralnode", "Attributes", "LogicalName", "new_leadercontactid"),
+            ("new_pastoralnode", "Attributes", "LogicalName", "new_leadercontactidname"),
+            ("new_pastoralnode", "Attributes", "LogicalName", "new_leadercontactidyominame"),
+            ("new_pastoralnode", "ManyToOneRelationships", "SchemaName", "new_new_pastoralnode_new_leadercontactid"),
+            ("contact", "OneToManyRelationships", "SchemaName", "new_new_pastoralnode_new_leadercontactid"),
+            ("account", "Keys", "LogicalName", "new_ak_tenantapplication"),
+            ("new_paymentintent", "Keys", "LogicalName", "new_ak_paymentintent_order")
+        ];
+        var entities = components.Select(item => item.Entity).Distinct(StringComparer.Ordinal);
+        var snapshot = UiMetadataPublicationGuard.Check(service, entities, cancellationToken);
+        var evidence = components.Select(component =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var prefix = component.Entity + "." + component.Collection + "[id:";
+            var suffix = "]." + component.NameMember;
+            var member = snapshot.Values.Single(pair => pair.Key.StartsWith(prefix, StringComparison.Ordinal) &&
+                pair.Key.EndsWith(suffix, StringComparison.Ordinal) && Equals(pair.Value.Value, component.Name));
+            var root = member.Key[..^(component.NameMember.Length + 1)];
+            var wire = snapshot.Values.Where(pair => pair.Key == root || pair.Key.StartsWith(root + ".", StringComparison.Ordinal))
+                .ToDictionary(pair => pair.Key[root.Length..], pair => pair.Value, StringComparer.Ordinal);
+            return new { component.Entity, component.Collection, component.Name, Root = root, Wire = wire };
+        }).ToArray();
+        var directory = Path.Combine(artifactRoot, Guid.NewGuid().ToString("N"));
+        SchemaDeploymentCli.EnsureNoLinks(directory);
+        return SchemaFiles.WriteNew(directory, "phase10-reference-defaults.json", evidence);
     }
 
     /// <summary>只選線 C 保留、資料庫中當下未使用的代碼；本案交易仍以正式替代鍵拒絕競爭寫入。</summary>

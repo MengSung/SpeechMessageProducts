@@ -3,7 +3,9 @@
 目的與定位：隔離驗證 FS 八個計畫新欄與 account.new_ak_tenant 的純值補值器，
 使用唯讀重播 fixture 的寫前候選與服務端投影，不呼叫 SDK、SQL、LINE 或發布流程。
 主要功能與流程：以反射呼叫固定 Complete 介面，方法不存在時由明確斷言形成真 RED；
-八欄與鍵直接比較真實原子樹，G2 六欄以 FS 字串形狀、核定欄規格及實機序號合成重播，鍵的 Active(2)／空 job ID 僅是固定空參照占位，
+八欄與鍵直接比較真實原子樹，G2 六欄以 FS 字串形狀、核定欄規格及實機序號合成重播，
+phase 10 日期、整數、鍵、局部選項及雙端查閱以 goodshepherd20 G1 完整純值配合核定候選重播，
+並注入選項文字、衍生欄與關聯功能值異動。鍵的 Active(2)／空 job ID 僅是固定空參照占位，
 並非另一筆工作的正式身份；另測合成非空 job 收據，索引狀態仍由父 guard 既有規則負責。
 保護契約：完整保留候選的非空功能值，固定預設必須逐項符合型別和值；標籤文字、LCID、
 正式身份與使用者語系副本一致。未知節點、錯 root、日期逆序、空身份、舊候選及取消均拒絕。
@@ -21,6 +23,8 @@ using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using System.Threading;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Metadata;
 using SpeechMessage.Dynamics.Deployment.Schema;
 using Xunit;
 using Scalar = SpeechMessage.Dynamics.Deployment.UiMetadataPublicationGuard.Scalar;
@@ -111,6 +115,226 @@ public sealed class NewPlannedComponentServerDefaultsTests
         Addition addition, Dictionary<string, Scalar> actual) =>
         (IReadOnlyDictionary<string, Scalar>)Invoke(typeof(UiMetadataPublicationGuard).GetMethod("WithAdditions",
             BindingFlags.Static | BindingFlags.NonPublic)!, [baseline, new[] { addition }, actual, true, CancellationToken.None])!;
+
+    /// <summary>
+    /// 從完整 G1 SDK 形狀重播 phase 10 既有表的日期、整數及鍵。只替換此批寫前候選已指定的欄位、
+    /// 稽核與識別等可變值。先以正式寫前候選工廠重建全部純值，再注入一項功能差異，驗證完整比較拒絕。
+    /// </summary>
+    [Theory]
+    [InlineData("new_consenton", "new_registration_form", "new_paydueon", ".DateTimeBehavior.Value")]
+    [InlineData("new_amount", "new_disciple_lessons", "new_feeamount", ".MaxValue")]
+    [InlineData("new_ak_tenantapplication", "new_registration_form", "new_ak_registration_dedupe", ".KeyAttributes[text:new_dedupekey]")]
+    public void G2ExistingComponent_ReplaysSdkDefaultsAndRejectsFunctionDrift(string sample, string entityName,
+        string componentName, string faultPath)
+    {
+        var entity = SchemaFiles.LoadG2ProductPhase(DeploymentCli.FindRepositoryRoot()).Entities.Single(row => row.LogicalName == entityName);
+        var values = G2Reference(sample);
+        var id = (Guid)values[".MetadataId"].Value!;
+        var delta = new UiMetadataPublicationGuard.SchemaDelta();
+        const int language = 1028;
+        string label;
+        if (entity.Fields.SingleOrDefault(field => field.LogicalName == componentName) is { } field)
+        {
+            var request = BaselineNodeReplayProbe.Candidate(field, audit: false, language);
+            delta.Add(delta.CaptureAttribute(entityName, request, CancellationToken.None), id);
+            label = field.DisplayName;
+            values[".IsAuditEnabled.Value"] = new("System.Boolean", false);
+            values[".RequiredLevel.Value"] = new("Microsoft.Xrm.Sdk.Metadata.AttributeRequiredLevel", field.Required ? 2L : 0L);
+            if (request is IntegerAttributeMetadata number)
+            {
+                values[".MinValue"] = new("System.Int32", number.MinValue);
+                values[".MaxValue"] = new("System.Int32", number.MaxValue);
+            }
+        }
+        else
+        {
+            var key = entity.Keys.Single(key => key.LogicalName == componentName);
+            label = componentName;
+            delta.AddKey(delta.CaptureKey(entityName, new EntityKeyMetadata { SchemaName = componentName,
+                DisplayName = new Label(label, language), KeyAttributes = key.Attributes.ToArray() }, CancellationToken.None), id);
+            Assert.True(values.Remove(".KeyAttributes[text:new_applicationid]"));
+            values.Add(".KeyAttributes[text:new_dedupekey]", new("System.String", "new_dedupekey"));
+        }
+        values[".LogicalName"] = values[".SchemaName"] = new("System.String", componentName);
+        values[".EntityLogicalName"] = new("System.String", entityName);
+        values[".DisplayName.LocalizedLabels[lcid:1028].Label"] = values[".DisplayName.UserLocalizedLabel.Label"] = new("System.String", label);
+        var addition = Assert.Single(delta.Additions) with
+        {
+            IsG2ExistingComponent = true,
+            PriorColumnMaximum = values.TryGetValue(".ColumnNumber", out var ordinal) ? (int)ordinal.Value! - 1 : 0
+        };
+        var root = Root(addition);
+        var actual = values.ToDictionary(pair => root + pair.Key, pair => pair.Value, StringComparer.Ordinal);
+        var completed = Complete(addition, actual);
+        if (addition.IsKey) EqualWithParentKeyStatus(addition, completed, actual);
+        else Equal(completed, values);
+
+        actual[root + faultPath] = new("System.String", "unplanned");
+        _ = Assert.Throws<InvalidDataException>(() =>
+        {
+            var expected = Complete(addition, actual);
+            if (addition.IsKey) EqualWithParentKeyStatus(addition, expected, actual);
+            else Equal(expected, Tree(addition, actual));
+        });
+    }
+
+    /// <summary>三或四個核定選項和其名稱衍生欄整體重播。錯標籤、跨序號或缺衍生欄均不得成為完整候選。</summary>
+    [Theory]
+    [InlineData("new_disciple_lessons", "new_coursestatus")]
+    [InlineData("new_fee", "new_paymentoutcome")]
+    public void G2ChoiceAndDerivedName_CompareCompleteMetadata(string entity, string field)
+    {
+        var spec = G2Field(entity, field);
+        var wire = G2Reference("new_intentstatus");
+        var id = ReplaceG2FieldIdentity(wire, entity, spec);
+        wire[".OptionSet.Name"] = new("System.String", entity + "_" + field);
+        wire[".OptionSet.Options"] = new("Collection", spec.Options.Count);
+        for (var index = spec.Options.Count; index < 5; index++)
+        {
+            var prefix = $".OptionSet.Options[option:{100000000 + index}]";
+            foreach (var path in wire.Keys.Where(path => path.StartsWith(prefix, StringComparison.Ordinal)).ToArray())
+                _ = wire.Remove(path);
+        }
+        foreach (var option in spec.Options)
+        {
+            var prefix = $".OptionSet.Options[option:{option.Value}].Label";
+            wire[prefix + ".LocalizedLabels[lcid:1028].Label"] = wire[prefix + ".UserLocalizedLabel.Label"] = new("System.String", option.Label);
+        }
+        wire[".OptionSet.DisplayName.LocalizedLabels[lcid:1028].Label"] = wire[".OptionSet.DisplayName.UserLocalizedLabel.Label"] = new("System.String", spec.DisplayName);
+        var child = G2Reference("new_intentstatusname");
+        var column = (int)wire[".ColumnNumber"].Value!;
+        var delta = new UiMetadataPublicationGuard.SchemaDelta(g2ProductPhase: true);
+        delta.Add(delta.CaptureAttribute(entity, BaselineNodeReplayProbe.Candidate(spec, false, 1028), CancellationToken.None), id);
+        var baseline = G2Baseline(entity, column - 1);
+        var actual = new Dictionary<string, Scalar>(baseline.Values, StringComparer.Ordinal) { [entity + ".Attributes"] = new("Collection", 3) };
+        var root = AddReferenceTree(actual, entity, "Attributes", wire);
+        var childRoot = AddG2Child(actual, child, entity, field, "Name");
+        Equal(BaselineNodeReplayProbe.Expected(baseline, delta, actual, true, CancellationToken.None), actual);
+        var faulty = Copy(actual, root + ".OptionSet.Options[option:100000001].Label.UserLocalizedLabel.Label", new("System.String", "unplanned"));
+        _ = Assert.Throws<InvalidDataException>(() => Equal(BaselineNodeReplayProbe.Expected(baseline, delta, faulty, true, CancellationToken.None), faulty));
+        _ = actual.Remove(childRoot + ".LogicalName");
+        _ = Assert.Throws<InvalidDataException>(() => BaselineNodeReplayProbe.Expected(baseline, delta, actual, true, CancellationToken.None));
+    }
+
+    /// <summary>
+    /// Contact 查閱重播同時核對兩端關聯、正式欄、名稱及讀音。注入讀音長度或反向關聯的刪除設定差異，
+    /// 確認完整比較在缺陷下注銷發布。每個字典只屬目前同步案例，沒有連線或可變快取。
+    /// </summary>
+    [Fact]
+    public void G2ContactLookup_BothEndpointsAndDerivedColumnsCompareExactly()
+    {
+        const string entity = "new_dedication";
+        const string field = "new_reconciledbycontactid";
+        const string relationSample = "new_new_pastoralnode_new_leadercontactid";
+        var spec = G2Field(entity, field);
+        var wire = G2Reference("new_leadercontactid");
+        var id = ReplaceG2FieldIdentity(wire, entity, spec);
+        var relation = G2Reference(relationSample, "new_pastoralnode");
+        var inverse = G2Reference(relationSample, "contact");
+        var relationId = (Guid)relation[".MetadataId"].Value!;
+        var relationshipName = "new_" + entity + "_" + field;
+        foreach (var tree in new[] { relation, inverse })
+        {
+            tree[".SchemaName"] = tree[".ReferencedEntityNavigationPropertyName"] = new("System.String", relationshipName);
+            tree[".ReferencingAttribute"] = tree[".ReferencingEntityNavigationPropertyName"] = new("System.String", field);
+            tree[".ReferencingEntity"] = new("System.String", entity);
+        }
+        var metadata = new OneToManyRelationshipMetadata
+        {
+            SchemaName = relationshipName, ReferencedEntity = "contact", ReferencedAttribute = "contactid", ReferencingEntity = entity,
+            CascadeConfiguration = new CascadeConfiguration
+            {
+                Delete = CascadeType.Restrict, Assign = CascadeType.NoCascade, Merge = CascadeType.Cascade,
+                Reparent = CascadeType.NoCascade, Share = CascadeType.NoCascade, Unshare = CascadeType.NoCascade
+            }
+        };
+        var delta = new UiMetadataPublicationGuard.SchemaDelta(g2ProductPhase: true);
+        var lookup = (LookupAttributeMetadata)BaselineNodeReplayProbe.Candidate(spec, false, 1028);
+        delta.AddLookup(delta.CapturePlannedLookup(entity, lookup, metadata, CancellationToken.None), id, relationId);
+        var baseline = G2Baseline(entity, (int)wire[".ColumnNumber"].Value! - 1, includeContact: true);
+        var actual = new Dictionary<string, Scalar>(baseline.Values, StringComparer.Ordinal)
+        {
+            [entity + ".Attributes"] = new("Collection", 4), [entity + ".ManyToOneRelationships"] = new("Collection", 1),
+            ["contact.OneToManyRelationships"] = new("Collection", 1)
+        };
+        _ = AddReferenceTree(actual, entity, "Attributes", wire);
+        _ = AddG2Child(actual, G2Reference("new_leadercontactidname"), entity, field, "Name");
+        var yomiRoot = AddG2Child(actual, G2Reference("new_leadercontactidyominame"), entity, field, "YomiName");
+        _ = AddReferenceTree(actual, entity, "ManyToOneRelationships", relation);
+        var inverseRoot = AddReferenceTree(actual, "contact", "OneToManyRelationships", inverse);
+        Equal(BaselineNodeReplayProbe.Expected(baseline, delta, actual, true, CancellationToken.None), actual);
+        var wrongLength = Copy(actual, yomiRoot + ".MaxLength", new("System.Int32", 160));
+        _ = Assert.Throws<InvalidDataException>(() => BaselineNodeReplayProbe.Expected(baseline, delta, wrongLength, true, CancellationToken.None));
+        var wrongCascade = Copy(actual, inverseRoot + ".CascadeConfiguration.Delete", new("Microsoft.Xrm.Sdk.Metadata.CascadeType", 1L));
+        _ = Assert.Throws<InvalidDataException>(() => Equal(BaselineNodeReplayProbe.Expected(baseline, delta, wrongCascade, true, CancellationToken.None), wrongCascade));
+    }
+
+    /// <summary>離線用的正式 schema 欄位。只借用記憶體內宣告，不讀任意路徑或連線。</summary>
+    private static SchemaField G2Field(string entity, string field) =>
+        SchemaFiles.LoadG2ProductPhase(DeploymentCli.FindRepositoryRoot()).Entities.Single(row => row.LogicalName == entity)
+            .Fields.Single(spec => spec.LogicalName == field);
+
+    /// <summary>由連線回執保全的參照原子樹還原 CLR 純值，文件釋放前將值脫離。</summary>
+    private static Dictionary<string, Scalar> G2Reference(string name, string? entity = null)
+    {
+        using var document = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(DeploymentCli.FindRepositoryRoot(),
+            "SpeechMessage.Dynamics.Deployment.Tests", "Fixtures", "gs2-g2-phase10-reference-defaults.json")));
+        var wire = document.RootElement.EnumerateArray().Single(row => row.GetProperty("name").GetString() == name &&
+            (entity is null || row.GetProperty("entity").GetString() == entity)).GetProperty("wire");
+        var prefixed = wire.EnumerateObject().ToDictionary(pair => "sample" + pair.Name, pair => pair.Value, StringComparer.Ordinal);
+        using var wireDocument = JsonSerializer.SerializeToDocument(prefixed);
+        return BaselineNodeReplayProbe.RestoreScalars(wireDocument.RootElement)
+            .ToDictionary(pair => pair.Key[6..], pair => pair.Value, StringComparer.Ordinal);
+    }
+
+    /// <summary>把核定候選引入參照形狀，只替換計畫功能值及身分。其餘輔助預設沿用實測。</summary>
+    private static Guid ReplaceG2FieldIdentity(Dictionary<string, Scalar> values, string entity, SchemaField field)
+    {
+        values[".LogicalName"] = values[".SchemaName"] = new("System.String", field.LogicalName);
+        values[".EntityLogicalName"] = new("System.String", entity);
+        values[".DisplayName.LocalizedLabels[lcid:1028].Label"] = values[".DisplayName.UserLocalizedLabel.Label"] = new("System.String", field.DisplayName);
+        values[".IsAuditEnabled.Value"] = new("System.Boolean", false);
+        values[".RequiredLevel.Value"] = new("Microsoft.Xrm.Sdk.Metadata.AttributeRequiredLevel", field.Required ? 2L : 0L);
+        return (Guid)values[".MetadataId"].Value!;
+    }
+
+    /// <summary>建立帶舊欄序號的封閉寫前基線。Contact 端只納入同次新增反向關聯所需的原集合。</summary>
+    private static UiMetadataPublicationGuard.Snapshot G2Baseline(string entity, int column, bool includeContact = false)
+    {
+        var old = new Dictionary<string, Scalar>(StringComparer.Ordinal)
+        {
+            [entity] = new("Contract", "Microsoft.Xrm.Sdk.Metadata.EntityMetadata"), [entity + ".Attributes"] = new("Collection", 1),
+            [entity + ".Attributes[id:10000000-0000-0000-0000-000000000001].ColumnNumber"] = new("System.Int32", column)
+        };
+        if (includeContact)
+        {
+            old.Add(entity + ".ManyToOneRelationships", new("Collection", 0));
+            old.Add("contact", old[entity]);
+            old.Add("contact.OneToManyRelationships", new("Collection", 0));
+        }
+        return new UiMetadataPublicationGuard.Snapshot(old);
+    }
+
+    /// <summary>更換衍生欄的父欄和正式命名契約，保留回讀的型別、時序、長度及所有其他純值。</summary>
+    private static string AddG2Child(Dictionary<string, Scalar> target, Dictionary<string, Scalar> wire, string entity,
+        string parent, string suffix)
+    {
+        wire[".AttributeOf"] = new("System.String", parent);
+        wire[".EntityLogicalName"] = new("System.String", entity);
+        wire[".LogicalName"] = new("System.String", parent + suffix.ToLowerInvariant());
+        wire[".SchemaName"] = new("System.String", parent + suffix);
+        if (suffix == "YomiName") wire[".YomiOf"] = new("System.String", parent + "name");
+        return AddReferenceTree(target, entity, "Attributes", wire);
+    }
+
+    /// <summary>以真實 MetadataId 將完整原子樹加入當次讀回候選，重複鍵直接失敗。</summary>
+    private static string AddReferenceTree(Dictionary<string, Scalar> target, string entity, string collection,
+        Dictionary<string, Scalar> wire)
+    {
+        var root = entity + "." + collection + "[id:" + ((Guid)wire[".MetadataId"].Value!).ToString("D") + "]";
+        foreach (var pair in wire) target.Add(root + pair.Key, pair.Value);
+        return root;
+    }
 
     /// <summary>真 fixture 的 Active 空 job 占位須完成 21 個差異；正式鍵身份仍必須非空。</summary>
     [Fact]

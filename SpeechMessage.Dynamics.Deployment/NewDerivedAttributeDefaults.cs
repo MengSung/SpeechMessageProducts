@@ -1,7 +1,8 @@
 /*
 檔案整體說明
 目的與定位：FS本計畫新欄位的三個伺服器衍生名稱欄預期增量；只處理account的
-new_istenantname、new_istesttenantname、new_channelslotname，不接觸SDK或D365寫入。
+new_istenantname、new_istesttenantname、new_channelslotname，另處理 G2 既有表新選項的名稱欄與
+Contact 查閱的名稱、讀音欄。不接觸 SDK 或 D365 寫入。
 主要流程：先以本輪新增欄正式ID及寫前候選找到父欄，僅在父欄、衍生名稱與AttributeOf
 精確相符且原baseline不存在時，依固定Virtual／String規則組合完整80／90節點。
 集合計數由原預期加一，不抄actual計數。所有舊節點與未知新節點留給完整Equal檢查。
@@ -9,7 +10,7 @@ new_istenantname、new_istesttenantname、new_channelslotname，不接觸SDK或D
 本次新衍生欄的非空正式ID與建立時間收據。ID須與路徑一致且不同父ID；欄序號必為父欄
 加一，時間必在父欄建立後一分鐘內、ModifiedOn等於CreatedOn。這些服務端輔助資料
 不能作為放寬型別、讀寫權限、稽核、標籤或其他元件的依據；不採用整棵actual作預期。
-有界與清理：每次只掃一次完整純值來源，最多三個衍生欄、270固定節點；字典只活到
+有界與清理：每次只掃一次完整純值來源，每個欄位最多兩個衍生欄、每欄最多 90 固定節點；字典只活到
 本次同步Apply，沒有共享cache、SDK、Task、timer或取消註冊，取消逐階段檢查。
 驗證：真891差異fixture、錯父欄／名稱／型別／計數／時間及舊節點故障；離線不是實機。
 */
@@ -26,6 +27,17 @@ namespace SpeechMessage.Dynamics.Deployment;
 /// <summary>從核定的新父欄推導三種精確名稱欄，不存在通用前綴或寫後子樹忽略規則。</summary>
 internal static class NewDerivedAttributeDefaults
 {
+    /// <summary>依核定 G2 寫前欄型保留固定衍生欄序號。Contact 的雙衍生欄是兩個完整原子樹。</summary>
+    internal static int G2ChildCount(UiMetadataPublicationGuard.NodeAddition addition)
+    {
+        if (!addition.IsG2ExistingComponent || addition.Collection != "Attributes" ||
+            !addition.Values.TryGetValue("", out var contract)) return 0;
+        if (contract == Contract(typeof(PicklistAttributeMetadata))) return 1;
+        if (contract != Contract(typeof(LookupAttributeMetadata))) return 0;
+        if (addition.Values.TryGetValue(".Targets[text:contact]", out var target) && target == Text("contact")) return 2;
+        throw Invalid();
+    }
+
     /// <summary>完成本案精確衍生增量；呼叫端獨占expected，原baseline及actual永不修改。</summary>
     /// <param name="baseline">首寫前完整純值，保護舊元件及正式身分。</param>
     /// <param name="additions">本次寫前捕捉並綁定SDK正式回應的新增元件。</param>
@@ -38,61 +50,78 @@ internal static class NewDerivedAttributeDefaults
         Dictionary<string, UiMetadataPublicationGuard.Scalar> expected,
         IReadOnlyDictionary<string, UiMetadataPublicationGuard.Scalar> actual, bool requireAll, CancellationToken ct)
     {
-        var children = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var pair in actual)
-        {
-            ct.ThrowIfCancellationRequested();
-            if (!pair.Key.StartsWith("account.Attributes[id:", StringComparison.Ordinal) ||
-                !pair.Key.EndsWith("].AttributeOf", StringComparison.Ordinal) ||
-                pair.Value.Type != typeof(string).FullName || pair.Value.Value is not string parent ||
-                parent is not ("new_istenant" or "new_istesttenant" or "new_channelslot")) continue;
-            var root = pair.Key[..^12];
-            if (actual.TryGetValue(root + ".LogicalName", out var name) && name == Text(parent + "name") &&
-                !children.TryAdd(parent, root)) throw Invalid();
-        }
+        var parents = new Dictionary<(string Entity, string Parent), (UiMetadataPublicationGuard.NodeAddition Addition, int Children)>();
         foreach (var addition in additions)
         {
             ct.ThrowIfCancellationRequested();
-            if (addition.Entity != "account" || addition.Collection != "Attributes" ||
-                !addition.Values.TryGetValue(".LogicalName", out var name) ||
-                name.Value is not string parent || parent is not ("new_istenant" or "new_istesttenant" or "new_channelslot")) continue;
-            var parentRoot = "account.Attributes[" + addition.Identity + "]";
+            if (addition.Collection != "Attributes" || !addition.Values.TryGetValue(".LogicalName", out var name) ||
+                name.Value is not string parent) continue;
+            var count = G2ChildCount(addition);
+            if (count == 0 && addition.Entity == "account" && parent is "new_istenant" or "new_istesttenant" or "new_channelslot") count = 1;
+            if (count > 0 && !parents.TryAdd((addition.Entity, parent), (addition, count))) throw Invalid();
+        }
+        if (parents.Count == 0) return;
+        var children = new Dictionary<(string Entity, string Name), string>();
+        foreach (var pair in actual)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!pair.Key.EndsWith("].AttributeOf", StringComparison.Ordinal) ||
+                pair.Value.Type != typeof(string).FullName || pair.Value.Value is not string parent) continue;
+            var separator = pair.Key.IndexOf(".Attributes[id:", StringComparison.Ordinal);
+            if (separator <= 0) continue;
+            var entity = pair.Key[..separator];
+            if (!parents.TryGetValue((entity, parent), out var spec)) continue;
+            var root = pair.Key[..^12];
+            if (actual.TryGetValue(root + ".LogicalName", out var name) && name.Type == typeof(string).FullName &&
+                name.Value is string childName && (childName == parent + "name" || spec.Children == 2 && childName == parent + "yominame") &&
+                !children.TryAdd((entity, childName), root)) throw Invalid();
+        }
+        foreach (var (parentKey, spec) in parents)
+        {
+            ct.ThrowIfCancellationRequested();
+            var (entity, parent) = parentKey;
+            var parentRoot = entity + ".Attributes[" + spec.Addition.Identity + "]";
             if (!expected.ContainsKey(parentRoot)) continue;
-            // 原有合成SDK可原樣返回尚無伺服器補值的candidate；只在顯式父欄已經由
-            // 固定補值規則驗成account正式欄時要求衍生項，避免把新規則套到舊精確候選。
-            if (!expected.TryGetValue(parentRoot + ".EntityLogicalName", out var owner) || owner != Text("account")) continue;
-            if (!children.TryGetValue(parent, out var root))
-            {
-                if (requireAll) throw Invalid();
-                continue;
-            }
-            if (baseline.Values.ContainsKey(root) || expected.ContainsKey(root)) throw Invalid();
-            var parentId = GuidValue(expected, parentRoot + ".MetadataId");
-            var id = GuidValue(actual, root + ".MetadataId");
-            if (id == parentId || root != "account.Attributes[id:" + id.ToString("D") + "]") throw Invalid();
+            // 尚未補值的合成 SDK 精確候選不會產生衍生欄；由外層完整集合比較拒絕額外元件。
+            if (!expected.TryGetValue(parentRoot + ".EntityLogicalName", out var owner) || owner != Text(entity)) continue;
             var column = Value<int>(expected, parentRoot + ".ColumnNumber", typeof(int).FullName!);
             var created = Value<long>(expected, parentRoot + ".CreatedOn", "DateTime");
-            var childCreated = Value<long>(actual, root + ".CreatedOn", "DateTime");
-            if (column is < 10000 or int.MaxValue || childCreated < created ||
-                childCreated - created > TimeSpan.TicksPerMinute ||
-                Value<long>(actual, root + ".ModifiedOn", "DateTime") != childCreated) throw Invalid();
-            var defaults = Build(parent, id, column + 1, childCreated);
-            foreach (var pair in defaults)
+            if (column < (spec.Addition.IsG2ExistingComponent ? 1 : 10000) || column > int.MaxValue - spec.Children) throw Invalid();
+            var lookupLength = spec.Children == 2 ? 160 : parent == "new_channelslot" ? 100 : 0;
+            for (var offset = 1; offset <= spec.Children; offset++)
             {
                 ct.ThrowIfCancellationRequested();
-                if (!actual.TryGetValue(root + pair.Key, out var observed) || observed != pair.Value ||
-                    !expected.TryAdd(root + pair.Key, pair.Value) || expected.Count > 1_000_000) throw Invalid();
+                var yomi = offset == 2;
+                if (!children.TryGetValue((entity, parent + (yomi ? "yominame" : "name")), out var root))
+                {
+                    if (requireAll) throw Invalid();
+                    continue;
+                }
+                if (baseline.Values.ContainsKey(root) || expected.ContainsKey(root)) throw Invalid();
+                var id = GuidValue(actual, root + ".MetadataId");
+                if (id == GuidValue(expected, parentRoot + ".MetadataId") || root != entity + ".Attributes[id:" + id.ToString("D") + "]") throw Invalid();
+                var childCreated = Value<long>(actual, root + ".CreatedOn", "DateTime");
+                if (childCreated < created || childCreated > DateTime.MaxValue.Ticks || childCreated - created > TimeSpan.TicksPerMinute ||
+                    Value<long>(actual, root + ".ModifiedOn", "DateTime") != childCreated) throw Invalid();
+                var defaults = Build(entity, parent, id, column + offset, childCreated, yomi ? 450 : lookupLength, yomi);
+                foreach (var pair in defaults)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (!actual.TryGetValue(root + pair.Key, out var observed) || observed != pair.Value ||
+                        !expected.TryAdd(root + pair.Key, pair.Value) || expected.Count > 1_000_000) throw Invalid();
+                }
+                var count = Value<int>(expected, entity + ".Attributes", "Collection");
+                if (count is < 0 or >= 2048) throw Invalid();
+                expected[entity + ".Attributes"] = new("Collection", count + 1);
             }
-            var count = Value<int>(expected, "account.Attributes", "Collection");
-            if (count is < 0 or >= 2048) throw Invalid();
-            expected["account.Attributes"] = new("Collection", count + 1);
         }
     }
 
     /// <summary>固定型別規則產生完整原子樹；不從actual列舉或複製未知屬性。</summary>
-    private static Dictionary<string, UiMetadataPublicationGuard.Scalar> Build(string parent, Guid id, int column, long created)
+    private static Dictionary<string, UiMetadataPublicationGuard.Scalar> Build(string entity, string parent, Guid id, int column,
+        long created, int lookupLength, bool yomi)
     {
-        var lookup = parent == "new_channelslot";
+        var lookup = lookupLength > 0;
         var values = new Dictionary<string, UiMetadataPublicationGuard.Scalar>(StringComparer.Ordinal)
         {
             [""] = Contract(lookup ? typeof(StringAttributeMetadata) : typeof(AttributeMetadata)),
@@ -103,8 +132,8 @@ internal static class NewDerivedAttributeDefaults
             [".ColumnNumber"] = new(typeof(int).FullName!, column),
             [".CreatedOn"] = new("DateTime", created), [".CreatedOn.Kind"] = new("DateTimeKind", 0),
             [".ModifiedOn"] = new("DateTime", created), [".ModifiedOn.Kind"] = new("DateTimeKind", 0),
-            [".EntityLogicalName"] = Text("account"), [".IntroducedVersion"] = Text("1.0.0.0"),
-            [".LogicalName"] = Text(parent + "name"), [".SchemaName"] = Text(parent + "Name"),
+            [".EntityLogicalName"] = Text(entity), [".IntroducedVersion"] = Text("1.0.0.0"),
+            [".LogicalName"] = Text(parent + (yomi ? "yominame" : "name")), [".SchemaName"] = Text(parent + (yomi ? "YomiName" : "Name")),
             [".MetadataId"] = new(typeof(Guid).FullName!, id),
             [".SourceType"] = lookup ? new(typeof(int).FullName!, 0) : Null()
         };
@@ -133,8 +162,8 @@ internal static class NewDerivedAttributeDefaults
         EmptyLabel(values, ".DisplayName");
         if (lookup)
         {
-            values[".DatabaseLength"] = new(typeof(int).FullName!, 200);
-            values[".MaxLength"] = new(typeof(int).FullName!, 100);
+            values[".DatabaseLength"] = new(typeof(int).FullName!, lookupLength * 2);
+            values[".MaxLength"] = new(typeof(int).FullName!, lookupLength);
             values[".Format"] = Enum(StringFormat.Text);
             values[".FormatName"] = Contract(typeof(StringFormatName));
             values[".FormatName.Value"] = Text("Text");
@@ -142,7 +171,7 @@ internal static class NewDerivedAttributeDefaults
             values[".ImeMode"] = Enum(ImeMode.Auto);
             values[".IsLocalizable"] = Boolean(false);
             values[".SourceTypeMask"] = new(typeof(int).FullName!, 0);
-            values[".YomiOf"] = Null();
+            values[".YomiOf"] = yomi ? Text(parent + "name") : Null();
         }
         return values;
     }

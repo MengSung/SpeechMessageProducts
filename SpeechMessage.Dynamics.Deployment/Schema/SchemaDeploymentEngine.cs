@@ -218,7 +218,7 @@ internal sealed class SchemaDeploymentEngine
         if (plan.Ui is not null) _ = SchemaFiles.WriteNew(directory, "before-ui-plan.json", plan.Ui);
         var publisherId = plan.PublisherId;
         var created = new Dictionary<(string Entity, string Name), Guid>();
-        var metadataAdditions = new UiMetadataPublicationGuard.SchemaDelta();
+        var metadataAdditions = new UiMetadataPublicationGuard.SchemaDelta(definition.PhaseScope == G2ProductPhase.Option);
         foreach (var operation in plan.Operations)
         {
             cancellationToken.ThrowIfCancellationRequested();
