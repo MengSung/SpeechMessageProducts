@@ -1,8 +1,8 @@
 /*
 檔案整體說明
-目的與定位：G1-4 的兩項 LiveGS2 驗收入口，從真正的好牧人 Host 取得同一組合根登錄的宮格帳、F3 短期租約、F4 處理器及平台 SQL。
+目的與定位：G1-4 的 LiveGS2 唯讀盤點與兩項驗收入口，從真正的好牧人 Host 取得同一組合根登錄的宮格帳、F3 短期租約、F4 處理器及平台 SQL。
 主要流程：先持 D365、SQL、LINE 測試鎖。核對線 C 專用測試教會清冊、T01 配發與現行已發布宮格帳，再用維運清冊逐項對帳。
-探測只建立與刪除一張宮格。整組案例記錄原作業，再走真正的工作處理器驗證建立、重送、換版及清理。
+唯讀盤點列出 Channel 實際識別供核對，沒有歸屬依據的列不得作為容量初始化來源。探測只建立與刪除一張宮格。整組案例記錄原作業，再走真正的工作處理器驗證建立、重送、換版及清理。
 使用邊界與維護：只使用固定測試組織與具憑證釘選的測試 SQL。專用證據目錄只由本機維運交付，並限制輸入大小。
 密鑰只由 User Secrets 交給當次 Host，任何例外經本機共用診斷保存，測試輸出只列階段與型別。
 主機不開網站或排程 worker，確實等候各操作返回，反序處置 LINE、工作 scope、Host 與鎖。
@@ -31,6 +31,28 @@ public sealed class T01MenuLiveTests(ITestOutputHelper output)
 {
     private static readonly Guid Organization = new("ec4d281b-bbe7-f111-8cce-00155d007916");
     private const string SqlPin = @"C:\ProgramData\SpeechMessage\certs\d365-9.1-sql-strict-pin.cer";
+
+    /// <summary>讀回已核對 T01 的 D365 與 LINE 清冊，僅保存識別。沒有既有所有權證據的資源留待維運逐項核對。</summary>
+    [Fact]
+    public Task MenuInventory_Preflight_T01() => RunAsync("inventory", async (context, ct) =>
+    {
+        var church = context.Authority.ReadInitializationMenus(context.OrganizationScope, context.Channel, ct);
+        var provider = await context.Line.Client.GetRichMenuListAsync();
+        ct.ThrowIfCancellationRequested();
+        var aliases = await context.Line.Client.GetRichMenuAliasListAsync();
+        ct.ThrowIfCancellationRequested();
+        if (provider is null || provider.Count > MenuBudget.PlatformChannelLimit ||
+            aliases?.Aliases is not { Count: <= MenuBudget.PlatformChannelLimit } entries)
+            throw new InvalidOperationException("The T01 provider inventory exceeds the permitted scope.");
+
+        SaveNew(Path.Combine(context.Evidence, "inventory-readback.json"), new
+        {
+            ChurchMenuCount = church.Count,
+            ChurchMenus = church.Select(menu => new { menu.Row.RichMenuId, menu.Row.AliasId }),
+            ProviderMenus = provider.Select(menu => menu.RichMenuId),
+            Aliases = entries.Select(alias => new { alias.RichMenuAliasId, alias.RichMenuId })
+        });
+    });
 
     /// <summary>對帳後初始化 C-012，再以真實 F3 租約建立及刪除一張，驗證整個 Channel 回到基線。</summary>
     [Fact]
@@ -89,12 +111,12 @@ public sealed class T01MenuLiveTests(ITestOutputHelper output)
         var ct = deadline.Token;
         var common = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
         var root = Path.Combine(common, "SpeechMessage", "evidence", "gs2", "G1-4", "t01-live");
-        var inputPath = Path.Combine(root, "fixture.json");
+        var inputPath = Path.Combine(root, stage == "lifecycle" ? "fixture.json" : stage + "-fixture.json");
         var evidence = Path.Combine(root, stage);
         T01WebhookProbe.RequireOrdinaryPath(evidence);
         T01WebhookProbe.RequireOrdinaryPath(inputPath);
         T01WebhookProbe.RequireOrdinaryPath(SqlPin);
-        var input = ReadFixture(inputPath);
+        var input = ReadFixture(inputPath, stage);
         if (!File.Exists(SqlPin))
             throw new InvalidOperationException("The approved test SQL certificate pin is missing.");
 
@@ -123,7 +145,7 @@ public sealed class T01MenuLiveTests(ITestOutputHelper output)
             var capacity = services.GetRequiredService<SqlMenuCapacityStore>();
             phase = stage;
             await execute(new Context(root, evidence, input.ChurchCode, input.SwapOperation, input.LeaderContactId, churchScope,
-                churchScope with { TenantId = null }, channel, authority, line, input.SystemMenus, capacity, services), ct);
+                churchScope with { TenantId = null }, channel, authority, line, input.SystemMenus ?? [], capacity, services), ct);
             phase = "dispose";
         }
         catch (Exception exception)
@@ -194,13 +216,14 @@ public sealed class T01MenuLiveTests(ITestOutputHelper output)
     }
 
     /// <summary>限制維運清冊的大小、線 B 代碼區間及必要識別。共享宮格的完整所有權再由現場對帳驗證。</summary>
-    private static Fixture ReadFixture(string path)
+    private static Fixture ReadFixture(string path, string stage)
     {
         var fixture = ReadEvidence<Fixture>(path);
         if (fixture.ChurchCode is not { Length: 4 } code || code[0] != 'g' || code[1] != '2' ||
             !char.IsAsciiDigit(code[2]) || !char.IsAsciiDigit(code[3]) || code == "g200" ||
-            fixture.ChurchId == Guid.Empty || fixture.ChannelId == Guid.Empty || fixture.SwapOperation == Guid.Empty ||
-            fixture.LeaderContactId == Guid.Empty || fixture.SystemMenus is not { Length: <= 20 })
+            fixture.ChurchId == Guid.Empty || fixture.ChannelId == Guid.Empty ||
+            (stage != "inventory" && fixture.SystemMenus is not { Length: <= 20 }) ||
+            (stage == "lifecycle" && (fixture.SwapOperation == Guid.Empty || fixture.LeaderContactId == Guid.Empty)))
             throw new InvalidDataException("The T01 evidence fixture is invalid.");
         return fixture;
     }
@@ -229,7 +252,7 @@ public sealed class T01MenuLiveTests(ITestOutputHelper output)
 
     /// <summary>由線 C 與 T01 維運核定的單案識別及共用宮格，不含個資或憑證。</summary>
     private sealed record Fixture(string ChurchCode, Guid ChurchId, Guid ChannelId, Guid SwapOperation,
-        Guid LeaderContactId, SystemMenuInventoryEntry[] SystemMenus);
+        Guid LeaderContactId, SystemMenuInventoryEntry[]? SystemMenus);
 
     /// <summary>單案借用的服務與純值，離開實機入口前依序歸還，不保存於欄位或其他案例。</summary>
     private sealed record Context(string Root, string Evidence, string ChurchCode, Guid SwapOperation,
