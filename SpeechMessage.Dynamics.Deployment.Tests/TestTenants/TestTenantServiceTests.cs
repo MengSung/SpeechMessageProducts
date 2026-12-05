@@ -14,6 +14,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using LineMessagingProcessor.Core.Gateway;
 using Microsoft.Crm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Organization;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Metadata;
@@ -95,6 +96,38 @@ public sealed class TestTenantServiceTests
         await fixture.Service.CleanupAsync("g201", static (_, _, _) => Task.CompletedTask, default);
         Assert.All(manifest.Records, record =>
             Assert.False(fixture.Sdk.Rows.ContainsKey((record.EntityLogicalName, record.Id))));
+    }
+
+    /// <summary>以合成清冊驗證 CX-008 只寫唯一管理角色，重送沿用正式權限，缺角色或多筆管理角色零寫入，清理回到基線。</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task Cx008_RequiresUniqueAdmin_AndReplaysExactPermission(int admins)
+    {
+        using var fixture = new Fixture();
+        var manifest = fixture.Service.Create("g201", "測試審核", "2012804957", [], [], default);
+        fixture.Sdk.Rows[("account", manifest.TenantId)]["statecode"] = new OptionSetValue(0);
+        var roles = fixture.Sdk.Rows.Values.Where(row => row.LogicalName == "new_role").ToArray();
+        var admin = roles.Single(row => row.GetAttributeValue<string>("new_code") == "admin");
+        foreach (var role in roles) role["statecode"] = new OptionSetValue(0);
+        if (admins == 0) admin["new_isadmin"] = new OptionSetValue(100000000);
+        if (admins == 2) roles.Single(row => row.Id != admin.Id)["new_isadmin"] = new OptionSetValue(100000001);
+        if (admins != 1)
+        {
+            _ = Record.Exception(() => fixture.Service.GrantG201Review(manifest, default))
+                ?? throw new InvalidOperationException("The invalid scope must be refused.");
+            Assert.DoesNotContain(fixture.Sdk.Rows.Values, row => row.LogicalName == "new_rolepermission");
+            return;
+        }
+        var first = fixture.Service.GrantG201Review(manifest, default);
+        var replay = fixture.Service.GrantG201Review(manifest, default);
+        Assert.Equal((admin.Id, first.PermissionId, true), first);
+        Assert.Equal((admin.Id, first.PermissionId, false), replay);
+        Assert.Single(fixture.Sdk.Rows.Values, row => row.LogicalName == "new_rolepermission");
+        Assert.Equal(0, fixture.Sdk.UpdateCount);
+        await fixture.Service.CleanupAsync("g201", static (_, _, _) => Task.CompletedTask, default);
+        Assert.False(fixture.Sdk.Rows.ContainsKey(("new_rolepermission", first.PermissionId)));
     }
 
     /// <summary>F12 依彩排代碼只授權該教會管理角色的匯入操作，完成後依原有清理順序移除正式權限 ID。</summary>
@@ -762,6 +795,7 @@ public sealed class TestTenantServiceTests
             creates++;
             if (creates == FailCreateAt) throw TransactionFailure;
             entity.Id = entity.Id == Guid.Empty ? Guid.NewGuid() : entity.Id;
+            if (entity.LogicalName == "new_rolepermission") entity["statecode"] = new OptionSetValue(0);
             Rows.Add((entity.LogicalName, entity.Id), entity);
             if (entity.LogicalName == "new_slotrequest")
             {
@@ -808,7 +842,8 @@ public sealed class TestTenantServiceTests
             var matches = filter.Conditions.Select(condition =>
             {
                 var actual = condition.AttributeName.EndsWith("id", StringComparison.Ordinal) && condition.AttributeName == row.LogicalName + "id"
-                ? row.Id : row.Attributes.TryGetValue(condition.AttributeName, out var value) ? value is EntityReference reference ? reference.Id : value : null;
+                ? row.Id : row.Attributes.TryGetValue(condition.AttributeName, out var value) ? value switch
+                { EntityReference reference => reference.Id, OptionSetValue choice => choice.Value, _ => value } : null;
                 return condition.Operator == ConditionOperator.In ? condition.Values.Contains(actual) : Equals(actual, condition.Values.SingleOrDefault());
             }).Concat(filter.Filters.Select(child => Matches(row, child)));
             return filter.FilterOperator == LogicalOperator.Or ? matches.Any(match => match) : matches.All(match => match);
@@ -816,6 +851,18 @@ public sealed class TestTenantServiceTests
         /// <summary>回已發布試用 choice 及逐項交易回應；明確子項失敗還原快照，傳輸逾時則保留完整交易供同步閘門後續提交。</summary>
         public OrganizationResponse Execute(OrganizationRequest request)
         {
+            if (request is RetrieveCurrentOrganizationRequest)
+                return new RetrieveCurrentOrganizationResponse { Results = { ["Detail"] = new OrganizationDetail
+                { UniqueName = "goodshepherd20", OrganizationId = new Guid("ec4d281b-bbe7-f111-8cce-00155d007916") } } };
+            if (request is RetrieveEntityRequest { LogicalName: "new_rolepermission" })
+            {
+                var key = new EntityKeyMetadata { LogicalName = "new_ak_rolepermission",
+                    KeyAttributes = ["new_feature", "new_operation", "new_roleid", "new_scope"] };
+                typeof(EntityKeyMetadata).GetProperty(nameof(EntityKeyMetadata.EntityKeyIndexStatus))!.SetValue(key, EntityKeyIndexStatus.Active);
+                var entity = new EntityMetadata();
+                typeof(EntityMetadata).GetProperty(nameof(EntityMetadata.Keys))!.SetValue(entity, new[] { key });
+                return new RetrieveEntityResponse { Results = { ["EntityMetadata"] = entity } };
+            }
             if (request is RetrieveAttributeRequest)
             {
                 var metadata = new PicklistAttributeMetadata

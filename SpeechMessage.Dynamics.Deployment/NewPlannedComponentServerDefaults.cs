@@ -1,6 +1,6 @@
 /*
 檔案整體說明
-目的與定位：FS 八個計畫新欄、account.new_ak_tenant、G2 先行鍵欄與指定既有表新元件的精確服務端補值器，
+目的與定位：FS 八個計畫新欄、account.new_ak_tenant、G2 先行鍵欄與指定既有表新元件、CR-A-008 試用欄的精確服務端補值器，
 由 UiMetadataPublicationGuard 在確認 baseline 不含正式 root、並綁定本輪 SDK 回應 ID 後呼叫。
 主要功能與流程：完整保留寫前純值候選，僅對明列欄位、鍵與固定成員產生預期；管理屬性、
 空說明、實體名、文字欄儲存長度及選項標籤均由候選與固定型別規則推導，不列舉 actual。
@@ -86,7 +86,7 @@ internal static class NewPlannedComponentServerDefaults
         }
         else
         {
-            completion.Attribute(kind, addition.Entity, name, addition.IsG2ExistingComponent || G2KeyColumnPhase.Columns.Any(column =>
+            completion.Attribute(kind, addition.Entity, name, addition.UsesSequentialColumnNumbers || G2KeyColumnPhase.Columns.Any(column =>
                 column.Entity == addition.Entity && column.Field == name) ? addition.PriorColumnMaximum : null);
         }
         return completion.Finish();
@@ -96,6 +96,9 @@ internal static class NewPlannedComponentServerDefaults
     private static bool Allowed(Addition addition, string name)
     {
         if (addition.AttributeName is not null || addition.IsNewPlannedRelationship) return false;
+        if (addition.IsTrialStage)
+            return addition.Entity == G1SecondBatch.PaymentIntent && addition.Collection == "Attributes" &&
+                !addition.IsKey && name == G1SecondBatch.TrialStageField;
         if (addition.IsG2ExistingComponent)
             return G2ProductPhase.IsExistingExtension(addition.Entity) &&
                 addition.Collection == (addition.IsKey ? "Keys" : "Attributes");
@@ -111,6 +114,7 @@ internal static class NewPlannedComponentServerDefaults
     private static Type ComponentType(Addition addition, string name)
     {
         if (addition.IsKey) return typeof(EntityKeyMetadata);
+        if (addition.IsTrialStage) return typeof(PicklistAttributeMetadata);
         if (!addition.IsG2ExistingComponent)
             return name is "new_istenant" or "new_istesttenant" ? typeof(PicklistAttributeMetadata) :
                 name == "new_channelslot" ? typeof(LookupAttributeMetadata) : typeof(StringAttributeMetadata);

@@ -30,6 +30,7 @@ using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 using PowerPlatform.Dataverse.Client;
 using SpeechMessage.Dynamics.Deployment.Schema;
+using SpeechMessage.Dynamics.Deployment.TestTenants;
 
 namespace SpeechMessage.Dynamics.Deployment.Tests.Live.Gs2;
 
@@ -42,6 +43,8 @@ internal sealed partial class Gs2ReadbackTestBase
     private static readonly TimeSpan TransportTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan CaseTimeout = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan VerificationTimeout = TimeSpan.FromMinutes(1);
+    private static readonly IReadOnlyList<string> ReviewPermissionKeyColumns =
+        Array.AsReadOnly(new[] { "new_feature", "new_operation", "new_roleid", "new_scope" });
 
     private readonly IOrganizationService service;
     private readonly string artifactRoot;
@@ -62,7 +65,7 @@ internal sealed partial class Gs2ReadbackTestBase
         try
         {
             Require(organization == OrganizationName, "organization allowlist");
-            Require(workPackage is "G1-0b" or "G1-8" or "G2-0" &&
+            Require(workPackage is "G1-0b" or "G1-7" or "G1-8" or "G2-0" &&
                 Environment.GetEnvironmentVariable("GS2_D365_READBACK") == workPackage, "opt-in");
             using var deadline = new CancellationTokenSource(CaseTimeout);
             var common = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage");
@@ -88,7 +91,7 @@ internal sealed partial class Gs2ReadbackTestBase
                 throw new InvalidDataException("Approved on-premises SDK client required.");
             client.Timeout = TransportTimeout;
             ProductionGuard.VerifyServer(client, target, deadline.Token);
-            if (workPackage is "G1-8" or "G2-0")
+            if (workPackage is "G1-7" or "G1-8" or "G2-0")
             {
                 var identity = client.Execute(new Microsoft.Crm.Sdk.Messages.RetrieveCurrentOrganizationRequest())
                     as Microsoft.Crm.Sdk.Messages.RetrieveCurrentOrganizationResponse;
@@ -106,7 +109,7 @@ internal sealed partial class Gs2ReadbackTestBase
             // SDK 設定與錯誤本文可能含秘密；只帶本檔常數及實際例外型別。
             var detail = failure is ReadbackFailure mismatch ? " " + mismatch.Message : "";
             var target = organization == OrganizationName ? organization : "unknown";
-            throw new InvalidOperationException($"{(workPackage is "G1-8" or "G2-0" ? workPackage : "G1-0b")} {target} failed at {stage} ({failure.GetType().Name}).{detail}");
+            throw new InvalidOperationException($"{(workPackage is "G1-7" or "G1-8" or "G2-0" ? workPackage : "G1-0b")} {target} failed at {stage} ({failure.GetType().Name}).{detail}");
         }
     }
 
@@ -126,6 +129,74 @@ internal sealed partial class Gs2ReadbackTestBase
             string.IsNullOrWhiteSpace(metadata.PrimaryIdAttribute))
             throw new ReadbackFailure("published entity identity");
         return metadata;
+    }
+
+    /// <summary>
+    /// CX-008 只讀固定 F12 教會與 admin 角色，查詢皆有上限並以權威 lookup 約束。只保存識別及筆數，
+    /// 不保存 LINE 使用者識別。已發布索引欄序依集合精確核對，錯誤或重複均不得當成可授權。
+    /// </summary>
+    internal string CaptureCx008Scope()
+    {
+        var manifest = TestTenantManifest.Load(Path.Combine(DeploymentCli.FindRepositoryRoot(), "artifacts"), OrganizationName, "g201");
+        Require(manifest.Product == "GoodShepherd2" && manifest.CreationOutcome == TestTenantCreationOutcome.Confirmed, "CX-008 confirmed F12 scope");
+        var account = service.Retrieve("account", manifest.TenantId,
+            new ColumnSet("new_tenantcode", "new_istenant", "new_istesttenant", "new_product", "statecode"));
+        Require(account.Id == manifest.TenantId && account.GetAttributeValue<string>("new_tenantcode") == "g201" &&
+            account.GetAttributeValue<string>("new_product") == "GoodShepherd2" &&
+            account.GetAttributeValue<OptionSetValue>("new_istenant")?.Value == 100000001 &&
+            account.GetAttributeValue<OptionSetValue>("new_istesttenant")?.Value == 100000001 &&
+            account.GetAttributeValue<OptionSetValue>("statecode")?.Value == 0, "CX-008 g201 account");
+        var metadata = ReadMetadata("new_rolepermission");
+        var key = metadata.Keys.Single(item => item.LogicalName == "new_ak_rolepermission");
+        Require(key.EntityKeyIndexStatus == EntityKeyIndexStatus.Active && key.KeyAttributes.Order(StringComparer.Ordinal)
+            .SequenceEqual(ReviewPermissionKeyColumns, StringComparer.Ordinal), "CX-008 active permission key");
+        var roles = new QueryExpression("new_role") { TopCount = 3, ColumnSet = new ColumnSet("new_code", "new_isadmin", "new_tenantid", "statecode") };
+        roles.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, account.Id);
+        roles.Criteria.AddCondition("new_isadmin", ConditionOperator.Equal, 100000001);
+        roles.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
+        var roleRows = ReadScoped(roles);
+        var role = roleRows.Count == 1 ? roleRows[0] : null;
+        var roleMatches = role is not null && role.GetAttributeValue<string>("new_code") == "admin" &&
+            role.GetAttributeValue<EntityReference>("new_tenantid") is { LogicalName: "account" } owner && owner.Id == account.Id &&
+            manifest.Records.Any(record => record.EntityLogicalName == "new_role" && record.Id == role.Id);
+        var assignments = 0;
+        var permissions = 0;
+        var activePermissions = 0;
+        if (roleMatches)
+        {
+            var assignment = new QueryExpression("new_roleassignment") { TopCount = 65, ColumnSet = new ColumnSet("new_roleid") };
+            assignment.Criteria.AddCondition("new_roleid", ConditionOperator.Equal, role!.Id);
+            assignment.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
+            var contacts = assignment.AddLink("contact", "new_contactid", "contactid");
+            contacts.LinkCriteria.AddCondition("parentcustomerid", ConditionOperator.Equal, account.Id);
+            contacts.LinkCriteria.AddCondition("statecode", ConditionOperator.Equal, 0);
+            assignments = ReadScoped(assignment).Count;
+            var permission = new QueryExpression("new_rolepermission") { TopCount = 3, ColumnSet = new ColumnSet("statecode") };
+            permission.Criteria.AddCondition("new_roleid", ConditionOperator.Equal, role.Id);
+            permission.Criteria.AddCondition("new_feature", ConditionOperator.Equal, "memberregistration_review");
+            permission.Criteria.AddCondition("new_operation", ConditionOperator.Equal, 100000002);
+            permission.Criteria.AddCondition("new_scope", ConditionOperator.Equal, 100000002);
+            var permissionRows = ReadScoped(permission);
+            permissions = permissionRows.Count;
+            activePermissions = permissionRows.Count(row => row.GetAttributeValue<OptionSetValue>("statecode")?.Value == 0);
+        }
+        var directory = Path.Combine(artifactRoot, Guid.NewGuid().ToString("N"));
+        SchemaDeploymentCli.EnsureNoLinks(directory);
+        return SchemaFiles.WriteNew(directory, "cx008-scope.json", new { TenantId = account.Id, RoleId = roleMatches ? role!.Id : (Guid?)null,
+            ActiveAdminRoles = roleRows.Count, RoleMatchesManifest = roleMatches, ActiveSameChurchAssignments = assignments,
+            MatchingPermissions = permissions, ActivePermissions = activePermissions, Key = key.LogicalName, Index = "Active", ObservedUtc = DateTimeOffset.UtcNow });
+    }
+
+    /// <summary>固定查詢的唯一正式主鍵檢查。發生截斷或取消時停止整個證據，不傳回部分清冊。</summary>
+    private DataCollection<Entity> ReadScoped(QueryExpression query)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var rows = service.RetrieveMultiple(query);
+        cancellationToken.ThrowIfCancellationRequested();
+        Require(!rows.MoreRecords && rows.Entities.Count < query.TopCount &&
+            rows.Entities.All(row => row.Id != Guid.Empty && row.LogicalName == query.EntityName) &&
+            rows.Entities.Select(row => row.Id).Distinct().Count() == rows.Entities.Count, "CX-008 complete scoped rows");
+        return rows.Entities;
     }
 
     /// <summary>

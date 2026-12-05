@@ -3,6 +3,7 @@
 目的與定位：F12 測試租戶建立與精確清理的 SDK 作業邊界，僅接受三個核定測試組織及對應產品。
 主要功能與流程：建立時以 SDK 交易建立測試 account、角色、合成會友及配發申請。好牧人新建教會由核定組織對應填入產品，並接受 02 §5.5 的三線代碼。C-038 的 g201 合成資料在同一交易加入非管理角色、無 LINE 身分的會友及其指派，併入清冊。唯讀驗收逐項核對教會、名額、T01、角色及指派仍有效。好牧人彩排代碼另建立管理角色的會友匯入租戶級權限，一併保存於清冊及清理。建立前先保存只含穩定資料庫 ID 與提交結果的本地復原清單，未知結果不得自動清理；清理時重新驗證遠端父子 lookup 後才呼叫受限 LINE 清理委派及釋放名額。好牧人彩排會友匯入批次從教會及操作者兩個方向盤點，與所屬會友同一交易清理，批次先於操作者刪除。由批次正式 ID 推導 F5 事件，先驗產品、教會、配發 Channel、終態與 RowVersion，再於同一交易清理發送列。
 資源擁有權與隔離：SDK 及 LINE 委派由外層命令借入，命令必須持有整台電腦共用組織鎖；不建立背景工作、不保存 token 或使用者資料到 manifest。同步 SDK 入場後必須排空，原始例外由外層共用告警入口處理。
+CX-008 在同一組織鎖內核對 g201 已確認清冊及唯一啟用管理角色，只建立一筆教會級審核權限。權限歸屬由 F12 清理的既有角色查閱範圍掌握，寫後以原四欄鍵讀回，失敗不重送。
 失敗與驗證：任何範圍、穩定身分、容量或名額讀回衝突都拒絕；逾時、回應遺失或未知提交保留 manifest 至明確清理。account 尚不可見時，未知提交一律保留；已確定未送出、正式回滾或完整成功回應排除晚到建立後，仍須每個正式 ID 均不存在才接受空清理。合成 SDK 測試驗證正式拒絕、錯配釋放及跨租戶拒絕，不能當作實機結果。
 */
 using System;
@@ -27,6 +28,10 @@ namespace SpeechMessage.Dynamics.Deployment.TestTenants;
 internal sealed class TestTenantService
 {
     private const string TestGroupLeaderRoleCode = "gs2.groupleader";
+    private const string ReviewFeature = "memberregistration_review";
+    private const int TenantUpdate = 100000002;
+    private static readonly IReadOnlyList<string> ReviewPermissionKey = Array.AsReadOnly(
+        new[] { "new_feature", "new_operation", "new_roleid", "new_scope" });
     private const int MaximumRows = 128;
     private const int MaximumTransactionRequests = 512;
     private readonly IOrganizationService service;
@@ -44,6 +49,74 @@ internal sealed class TestTenantService
         this.organization = organization;
         this.product = product;
         this.artifactRoot = Path.GetFullPath(artifactRoot);
+    }
+
+    /// <summary>
+    /// 在既有部署租約與鎖內，僅為 g201 清冊中唯一啟用的管理角色新增核定權限。
+    /// 既有啟用且精確相符的列直接讀回，停用、重複或範圍異常即拒絕，從未改寫既有列。
+    /// </summary>
+    internal (Guid RoleId, Guid PermissionId, bool Created) GrantG201Review(TestTenantManifest manifest, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (organization != "goodshepherd20" || product != "GoodShepherd2" || manifest.Organization != organization ||
+            manifest.Product != product || manifest.Code != "g201" || manifest.CreationOutcome != TestTenantCreationOutcome.Confirmed ||
+            service.Execute(new RetrieveCurrentOrganizationRequest()) is not RetrieveCurrentOrganizationResponse
+            { Detail: { UniqueName: "goodshepherd20" } details } ||
+            details.OrganizationId != new Guid("ec4d281b-bbe7-f111-8cce-00155d007916")) throw ScopeFailure();
+        var account = GetRequired("account", manifest.TenantId, "new_tenantcode", "new_istenant", "new_istesttenant", "new_product", "statecode");
+        ValidateAccount(account, manifest.Code);
+        if (account.GetAttributeValue<string>("new_product") != product || account.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0)
+            throw ScopeFailure();
+        var roles = Read("new_role", "new_tenantid", account.Id, "new_tenantid", "new_code", "new_isadmin", "statecode");
+        var activeAdmins = roles.Where(row => row.GetAttributeValue<OptionSetValue>("new_isadmin")?.Value == 100000001 &&
+            row.GetAttributeValue<OptionSetValue>("statecode")?.Value == 0).ToArray();
+        if (activeAdmins.Length != 1) throw ScopeFailure();
+        var role = activeAdmins[0];
+        if (Reference(role, "new_tenantid", "account") != account.Id || role.GetAttributeValue<string>("new_code") != "admin" ||
+            !manifest.Records.Any(record => record.EntityLogicalName == "new_role" && record.Id == role.Id)) throw ScopeFailure();
+        ct.ThrowIfCancellationRequested();
+        var metadata = service.Execute(new RetrieveEntityRequest { LogicalName = "new_rolepermission", EntityFilters = EntityFilters.All,
+            RetrieveAsIfPublished = false }) as RetrieveEntityResponse;
+        var key = metadata?.EntityMetadata?.Keys?.SingleOrDefault(item => item.LogicalName == "new_ak_rolepermission");
+        if (key?.EntityKeyIndexStatus != EntityKeyIndexStatus.Active ||
+            !key.KeyAttributes.Order(StringComparer.Ordinal).SequenceEqual(ReviewPermissionKey, StringComparer.Ordinal)) throw ScopeFailure();
+        var existing = ReadReviewPermission(role.Id, ct);
+        if (existing is { } existingId) return (role.Id, existingId, false);
+
+        var row = New("new_rolepermission");
+        row["new_name"] = "測試會友註冊審核";
+        row["new_roleid"] = new EntityReference("new_role", role.Id);
+        row["new_feature"] = ReviewFeature;
+        row["new_operation"] = new OptionSetValue(TenantUpdate);
+        row["new_scope"] = new OptionSetValue(TenantUpdate);
+        ct.ThrowIfCancellationRequested();
+        if (service.Create(row) != row.Id || ReadReviewPermission(role.Id, ct) != row.Id) throw ScopeFailure();
+        return (role.Id, row.Id, true);
+    }
+
+    /// <summary>依權限正式唯一鍵讀回。最多兩列即可辨識衝突，任何停用或未知形狀均拒絕。</summary>
+    private Guid? ReadReviewPermission(Guid roleId, CancellationToken ct)
+    {
+        var query = new QueryExpression("new_rolepermission")
+        {
+            TopCount = 2,
+            ColumnSet = new ColumnSet("new_roleid", "new_feature", "new_operation", "new_scope", "statecode")
+        };
+        query.Criteria.AddCondition("new_roleid", ConditionOperator.Equal, roleId);
+        query.Criteria.AddCondition("new_feature", ConditionOperator.Equal, ReviewFeature);
+        query.Criteria.AddCondition("new_operation", ConditionOperator.Equal, TenantUpdate);
+        query.Criteria.AddCondition("new_scope", ConditionOperator.Equal, TenantUpdate);
+        ct.ThrowIfCancellationRequested();
+        var rows = service.RetrieveMultiple(query);
+        ct.ThrowIfCancellationRequested();
+        if (rows.MoreRecords || rows.Entities.Count > 1) throw ScopeFailure();
+        var row = rows.Entities.SingleOrDefault();
+        if (row is null) return null;
+        if (row.LogicalName != "new_rolepermission" || row.Id == Guid.Empty || Reference(row, "new_roleid", "new_role") != roleId ||
+            row.GetAttributeValue<string>("new_feature") != ReviewFeature || row.GetAttributeValue<OptionSetValue>("new_operation")?.Value != TenantUpdate ||
+            row.GetAttributeValue<OptionSetValue>("new_scope")?.Value != TenantUpdate || row.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0)
+            throw ScopeFailure();
+        return row.Id;
     }
 
     /// <summary>建立隔離測試租戶並保存精確復原清單；不輸出任何 LINE 使用者識別資料。</summary>

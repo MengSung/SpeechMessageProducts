@@ -182,11 +182,17 @@ public sealed class NewPlannedComponentServerDefaultsTests
     [Theory]
     [InlineData("new_disciple_lessons", "new_coursestatus")]
     [InlineData("new_fee", "new_paymentoutcome")]
+    [InlineData("new_paymentintent", "new_trialsubmissionstage")]
     public void G2ChoiceAndDerivedName_CompareCompleteMetadata(string entity, string field)
     {
-        var spec = G2Field(entity, field);
+        var trialStage = entity == G1SecondBatch.PaymentIntent;
+        var spec = trialStage
+            ? G1SecondBatch.ExtendTrialStage(SchemaFiles.LoadG1SecondBatch(DeploymentCli.FindRepositoryRoot())).Entities
+                .Single(item => item.LogicalName == entity).Fields.Single(item => item.LogicalName == field)
+            : G2Field(entity, field);
         var wire = G2Reference("new_intentstatus");
         var id = ReplaceG2FieldIdentity(wire, entity, spec);
+        wire[".IsAuditEnabled.Value"] = new("System.Boolean", trialStage);
         wire[".OptionSet.Name"] = new("System.String", entity + "_" + field);
         wire[".OptionSet.Options"] = new("Collection", spec.Options.Count);
         for (var index = spec.Options.Count; index < 5; index++)
@@ -203,8 +209,8 @@ public sealed class NewPlannedComponentServerDefaultsTests
         wire[".OptionSet.DisplayName.LocalizedLabels[lcid:1028].Label"] = wire[".OptionSet.DisplayName.UserLocalizedLabel.Label"] = new("System.String", spec.DisplayName);
         var child = G2Reference("new_intentstatusname");
         var column = (int)wire[".ColumnNumber"].Value!;
-        var delta = new UiMetadataPublicationGuard.SchemaDelta(g2ProductPhase: true);
-        delta.Add(delta.CaptureAttribute(entity, BaselineNodeReplayProbe.Candidate(spec, false, 1028), CancellationToken.None), id);
+        var delta = new UiMetadataPublicationGuard.SchemaDelta(g2ProductPhase: !trialStage, g1TrialStage: trialStage);
+        delta.Add(delta.CaptureAttribute(entity, BaselineNodeReplayProbe.Candidate(spec, trialStage, 1028), CancellationToken.None), id);
         var baseline = G2Baseline(entity, column - 1);
         var actual = new Dictionary<string, Scalar>(baseline.Values, StringComparer.Ordinal) { [entity + ".Attributes"] = new("Collection", 3) };
         var root = AddReferenceTree(actual, entity, "Attributes", wire);

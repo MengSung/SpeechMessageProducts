@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：FS本計畫新欄位的三個伺服器衍生名稱欄預期增量；只處理account的
 new_istenantname、new_istesttenantname、new_channelslotname，另處理 G2 既有表新選項的名稱欄與
-Contact 查閱的名稱、讀音欄。不接觸 SDK 或 D365 寫入。
+Contact 查閱的名稱、讀音欄，以及 CR-A-008 試用階段的名稱欄。不接觸 SDK 或 D365 寫入。
 主要流程：先以本輪新增欄正式ID及寫前候選找到父欄，僅在父欄、衍生名稱與AttributeOf
 精確相符且原baseline不存在時，依固定Virtual／String規則組合完整80／90節點。
 集合計數由原預期加一，不抄actual計數。所有舊節點與未知新節點留給完整Equal檢查。
@@ -27,10 +27,10 @@ namespace SpeechMessage.Dynamics.Deployment;
 /// <summary>從核定的新父欄推導三種精確名稱欄，不存在通用前綴或寫後子樹忽略規則。</summary>
 internal static class NewDerivedAttributeDefaults
 {
-    /// <summary>依核定 G2 寫前欄型保留固定衍生欄序號。Contact 的雙衍生欄是兩個完整原子樹。</summary>
-    internal static int G2ChildCount(UiMetadataPublicationGuard.NodeAddition addition)
+    /// <summary>依核定寫前欄型保留固定衍生欄序號。Contact 的雙衍生欄是兩個完整原子樹。</summary>
+    internal static int PlannedChildCount(UiMetadataPublicationGuard.NodeAddition addition)
     {
-        if (!addition.IsG2ExistingComponent || addition.Collection != "Attributes" ||
+        if (!addition.UsesSequentialColumnNumbers || addition.Collection != "Attributes" ||
             !addition.Values.TryGetValue("", out var contract)) return 0;
         if (contract == Contract(typeof(PicklistAttributeMetadata))) return 1;
         if (contract != Contract(typeof(LookupAttributeMetadata))) return 0;
@@ -56,7 +56,7 @@ internal static class NewDerivedAttributeDefaults
             ct.ThrowIfCancellationRequested();
             if (addition.Collection != "Attributes" || !addition.Values.TryGetValue(".LogicalName", out var name) ||
                 name.Value is not string parent) continue;
-            var count = G2ChildCount(addition);
+            var count = PlannedChildCount(addition);
             if (count == 0 && addition.Entity == "account" && parent is "new_istenant" or "new_istesttenant" or "new_channelslot") count = 1;
             if (count > 0 && !parents.TryAdd((addition.Entity, parent), (addition, count))) throw Invalid();
         }
@@ -86,7 +86,7 @@ internal static class NewDerivedAttributeDefaults
             if (!expected.TryGetValue(parentRoot + ".EntityLogicalName", out var owner) || owner != Text(entity)) continue;
             var column = Value<int>(expected, parentRoot + ".ColumnNumber", typeof(int).FullName!);
             var created = Value<long>(expected, parentRoot + ".CreatedOn", "DateTime");
-            if (column < (spec.Addition.IsG2ExistingComponent ? 1 : 10000) || column > int.MaxValue - spec.Children) throw Invalid();
+            if (column < (spec.Addition.UsesSequentialColumnNumbers ? 1 : 10000) || column > int.MaxValue - spec.Children) throw Invalid();
             var lookupLength = spec.Children == 2 ? 160 : parent == "new_channelslot" ? 100 : 0;
             for (var offset = 1; offset <= spec.Children; offset++)
             {

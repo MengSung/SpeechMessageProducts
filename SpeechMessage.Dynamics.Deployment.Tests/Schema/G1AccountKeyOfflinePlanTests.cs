@@ -2,7 +2,7 @@
  * 檔案整體說明
  * 目的與定位：以既有的已發布中繼資料匯出驗證 CR-A-004 的第二批及 CR-A-006 的獨立新增候選。
  * 主要功能與流程：讀取線 C 明確指定的 goodshepherd20 完整快照，從原 phase 9 分層清單加入
- * 一個 account 字串欄與一個替代鍵，再交給正式 SchemaPlanner 重算。逐項比對新增與納入的集合，
+ * 一個 account 字串欄與一個替代鍵，再交給正式 SchemaPlanner 重算。CR-A-008 以第二批後匯出只規劃一個已稽核選填欄。逐項比對新增與納入的集合，
  * 並注入既有案件查閱遺失或目標錯誤，確認驗收保護基線而且無法誤規劃重建 Lookup。
  * 使用邊界與維護：只有固定測試複本的組織 ID 可用。入口僅讀檔，SchemaFiles 在有界解析後釋放串流。
  * 快照及合成故障只存活於該測試，沒有 D365 連線、寫入、部署計畫檔或背景資源。輸出只列計畫摘要與雜湊。
@@ -126,6 +126,43 @@ public sealed class G1AccountKeyOfflinePlanTests
         Assert.Equal<string>(["new_consenton", "new_product", "new_verifiedon"],
             plan.Operations.Where(operation => operation.Kind == "CreateAttribute" && operation.Entity != intent.LogicalName)
                 .Select(operation => operation.Name).Order());
+    }
+
+    /// <summary>
+    /// 以第二批已發布結果證明只新增試用階段欄，原意圖主鍵、兩個替代鍵和已啟用的並行控制全數保留。
+    /// 注入錯組織或不屬本批的操作必須拒絕。本地檔案純值比較無連線、交易或可執行計畫輸出。
+    /// </summary>
+    [Fact]
+    [Trait("Category", "LiveGS2")]
+    public void CrA008_ObservedSecondBatch_OnlyPlansAuditedTrialStage()
+    {
+        var (baseDefinition, snapshot) = ReadObservedBaseline();
+        var original = G1SecondBatch.Extend(baseDefinition);
+        Assert.Empty(SchemaPlanner.Create(original, snapshot, DateTimeOffset.UnixEpoch).Operations);
+        var candidate = G1SecondBatch.ExtendTrialStage(original);
+        var entity = Assert.Single(candidate.Entities, item => item.LogicalName == G1SecondBatch.PaymentIntent);
+        var field = Assert.Single(entity.Fields, item => item.LogicalName == G1SecondBatch.TrialStageField);
+        Assert.True(entity.Audit);
+        Assert.True(entity.OptimisticConcurrency);
+        Assert.False(field.Required);
+        Assert.Equal("choice", field.Type);
+        Assert.Equal(new SchemaOption[]
+        {
+            new(100000000, "尚未提交"), new(100000001, "綁卡提交已保留"),
+            new(100000002, "綁卡已確認"), new(100000003, "原訂單提交已保留")
+        }, field.Options);
+        var plan = SchemaPlanner.Create(candidate, snapshot, DateTimeOffset.UnixEpoch);
+        G1SecondBatch.RequireTrialStageAdditions(plan);
+        SchemaPlanner.ValidatePlan(plan, candidate, snapshot);
+        Assert.Collection(plan.Operations,
+            item => Assert.Equal(("CreateAttribute", entity.LogicalName, field.LogicalName), (item.Kind, item.Entity, item.Name)),
+            item => Assert.Equal(("IncludeAttribute", entity.LogicalName, field.LogicalName), (item.Kind, item.Entity, item.Name)));
+        Assert.Throws<InvalidDataException>(() => G1SecondBatch.RequireTrialStageAdditions(plan with { OrganizationId = Guid.NewGuid() }));
+        Assert.Throws<InvalidDataException>(() => G1SecondBatch.RequireTrialStageAdditions(plan with
+        {
+            Operations = [.. plan.Operations, new SchemaOperation("AddOptionValue", entity.LogicalName, field.LogicalName, Guid.NewGuid())]
+        }));
+        output.WriteLine("CR-A-008 candidate: {0}; snapshot: {1}; offline plan: {2}", plan.SchemaHash, plan.Fingerprint, plan.Sha256);
     }
 
     /// <summary>在同一個已核准組織的匯出副本只破壞案件查閱目標或移除該欄，驗證候選拒絕基線不符。</summary>

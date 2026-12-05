@@ -86,6 +86,7 @@ internal sealed class SchemaDeploymentEngine
         ValidateMergePolicy(definition);
         var plan = SchemaPlanner.Create(definition, snapshot, clock.GetUtcNow(), catalog);
         if (definition.PhaseScope == G1SecondBatch.Option) G1SecondBatch.RequireApproved(plan);
+        if (definition.PhaseScope == G1SecondBatch.TrialStageOption) G1SecondBatch.RequireTrialStageAdditions(plan);
         if (definition.Views.Count == 0 && definition.Forms.Count == 0) return plan;
         plan = plan with { Ui = UiViewDeployment.Plan(service, definition, snapshot, ct, publishedOnly), Sha256 = "" };
         return plan with { Sha256 = SchemaFiles.HashValue(plan) };
@@ -160,6 +161,7 @@ internal sealed class SchemaDeploymentEngine
         var before = SchemaMetadata.Read(service, target, cancellationToken);
         SchemaPlanner.ValidatePlan(plan, definition, before, catalog);
         if (definition.PhaseScope == G1SecondBatch.Option) G1SecondBatch.RequireApproved(plan);
+        if (definition.PhaseScope == G1SecondBatch.TrialStageOption) G1SecondBatch.RequireTrialStageAdditions(plan);
         if (definition.PhaseScope == G2ProductPhase.Option)
             G2ProductPhase.RequirePreparedRows(service, cancellationToken);
         if (definition.Views.Count != 0 || definition.Forms.Count != 0)
@@ -218,7 +220,8 @@ internal sealed class SchemaDeploymentEngine
         if (plan.Ui is not null) _ = SchemaFiles.WriteNew(directory, "before-ui-plan.json", plan.Ui);
         var publisherId = plan.PublisherId;
         var created = new Dictionary<(string Entity, string Name), Guid>();
-        var metadataAdditions = new UiMetadataPublicationGuard.SchemaDelta(definition.PhaseScope == G2ProductPhase.Option);
+        var metadataAdditions = new UiMetadataPublicationGuard.SchemaDelta(
+            definition.PhaseScope == G2ProductPhase.Option, definition.PhaseScope == G1SecondBatch.TrialStageOption);
         foreach (var operation in plan.Operations)
         {
             cancellationToken.ThrowIfCancellationRequested();

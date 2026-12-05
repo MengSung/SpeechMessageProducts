@@ -6,7 +6,7 @@
  * 輸入與流程：schema限定本repo d365/schema，plan限定該組織artifacts；先核對路徑祖先link/junction、讀strict JSON，再由既有connector取得一次lease。
  * FS 三個新產品的 plan／apply／verify 不接受單檔覆寫，改從 layers.json 組合完整平台與產品層；
  * goodshepherdback 的明確 --schema 契約保持原樣。分層載入及未知目標拒絕都發生在連線之前。
- * goodshepherd20 的 --phase 9-second 僅接受 CR-A-004 至 CR-A-006 的獨立結構計畫，沿原租約與作用範圍重驗。
+ * goodshepherd20 的 --phase 9-second 驗 CR-A-004 至 CR-A-006。CR-A-008 使用獨立 --phase 9-trial-stage，沿原租約與作用範圍重驗。
  * goodshepherd20 可用 --phase 10-key-columns 選取先行六欄，或用 --phase 10 選取完整產品批次。套用須以相同模式重驗 plan。
  * apply沿用既有OrganizationWriteLock，持有期間重新盤點／驗plan／保存before／新增；唯讀匯出寫到d365/snapshots/組織的唯一操作目錄。
  * smoke與新Lookup稽核補正同持寫鎖；前者先確認已發布結構與Active key、建立及清理自身合成列，後者須原始plan/before且不允許通用metadata更新。
@@ -64,6 +64,7 @@ internal static class SchemaDeploymentCli
             var definition = phase switch
             {
                 G1SecondBatch.Option => SchemaFiles.LoadG1SecondBatch(root),
+                G1SecondBatch.TrialStageOption => G1SecondBatch.ExtendTrialStage(SchemaFiles.LoadG1SecondBatch(root)),
                 G2KeyColumnPhase.Option => G2KeyColumnPhase.Create(),
                 G2ProductPhase.Option => SchemaFiles.LoadG2ProductPhase(root),
                 _ => schemaPath is not null ? SchemaFiles.Load(schemaPath)
@@ -164,7 +165,7 @@ internal static class SchemaDeploymentCli
             else if (option == "--schema") schema = value;
             else if (option == "--plan") plan = value;
             else if (option == "--before") before = value;
-            else if (value is G1SecondBatch.Option or G2KeyColumnPhase.Option or G2ProductPhase.Option) phase = value;
+            else if (value is G1SecondBatch.Option or G1SecondBatch.TrialStageOption or G2KeyColumnPhase.Option or G2ProductPhase.Option) phase = value;
             else return false;
         }
         if (!string.Equals(organization, expectedOrganization, StringComparison.Ordinal)) return false;

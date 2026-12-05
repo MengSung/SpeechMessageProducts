@@ -94,10 +94,15 @@ internal static class UiMetadataPublicationGuard
         private readonly ProjectionBudget budget = new();
         private readonly List<NodeAddition> additions = new();
         private readonly bool g2ProductPhase;
+        private readonly bool g1TrialStage;
         private int captures;
 
-        /// <summary>只有已重驗 phase 10 產品計畫的引擎可啟用既有表新元件規則，其他使用者保留原契約。</summary>
-        internal SchemaDelta(bool g2ProductPhase = false) => this.g2ProductPhase = g2ProductPhase;
+        /// <summary>只有已重驗相應計畫的引擎可啟用 G2 或 CR-A-008 的新元件規則，既有呼叫沿用原契約。</summary>
+        internal SchemaDelta(bool g2ProductPhase = false, bool g1TrialStage = false)
+        {
+            this.g2ProductPhase = g2ProductPhase;
+            this.g1TrialStage = g1TrialStage;
+        }
 
         /// <summary>完整護欄同步消費的唯讀視圖，不能交背景工作或當下一命令的基準。</summary>
         internal IReadOnlyList<NodeAddition> Additions => additions.AsReadOnly();
@@ -112,7 +117,8 @@ internal static class UiMetadataPublicationGuard
         /// <summary>一般欄同步建立成功後只綁非空正式 ID，完整舊基準與新欄成員都繼續受檢。</summary>
         internal void Add(AttributeAddition addition, Guid id) => Append(new NodeAddition(addition.Entity,
             "Attributes", Identity(id), Bind(addition.Values, id, addition.Name), 2048,
-            IsG2ExistingComponent: g2ProductPhase && G2ProductPhase.IsExistingExtension(addition.Entity)));
+            IsG2ExistingComponent: g2ProductPhase && G2ProductPhase.IsExistingExtension(addition.Entity),
+            IsTrialStage: g1TrialStage && addition.Entity == G1SecondBatch.PaymentIntent && addition.Name == G1SecondBatch.TrialStageField));
 
         /// <summary>
         /// 在 CreateOneToMany 前複製查閱與雙端關聯；Targets／ReferencingAttribute只由明列請求推導。
@@ -267,10 +273,10 @@ internal static class UiMetadataPublicationGuard
                 !expected.TryGetValue(collection, out var count) || count.Type != "Collection" || count.Value is not int size || size >= addition.Maximum)
                 throw Invalid();
             var priorColumnMaximum = columnMaximums.GetValueOrDefault(addition.Entity);
-            if (addition.IsG2ExistingComponent && addition.Collection == "Attributes")
+            if (addition.UsesSequentialColumnNumbers && addition.Collection == "Attributes")
             {
                 // 伺服器建立順序由重驗計畫固定。已發布投影若暫缺某欄，仍須為其已建立的序號保留位置。
-                var reserved = 1 + NewDerivedAttributeDefaults.G2ChildCount(addition);
+                var reserved = 1 + NewDerivedAttributeDefaults.PlannedChildCount(addition);
                 if (priorColumnMaximum <= 0 || priorColumnMaximum > int.MaxValue - reserved) throw Invalid();
                 columnMaximums[addition.Entity] = priorColumnMaximum + reserved;
             }
@@ -354,7 +360,11 @@ internal static class UiMetadataPublicationGuard
     /// <summary>命令區域的封閉原子樹；父集合與正式身份明列，欄序號上限只取寫前純值基準。</summary>
     internal sealed record NodeAddition(string Entity, string Collection, string Identity, IReadOnlyDictionary<string, Scalar> Values,
         int Maximum, bool IsKey = false, string? AttributeName = null, bool IsNewPlannedRelationship = false,
-        int PriorColumnMaximum = 0, bool IsG2ExistingComponent = false);
+        int PriorColumnMaximum = 0, bool IsG2ExistingComponent = false, bool IsTrialStage = false)
+    {
+        /// <summary>兩批皆以寫前既有欄位最大序號推導本次新欄，FS 保留原有規則。</summary>
+        internal bool UsesSequentialColumnNumbers => IsG2ExistingComponent || IsTrialStage;
+    }
 
     /// <summary>依實體名稱完整讀取 metadata，前後檢查 caller 取消；缺少必要集合不能視為空且一致。</summary>
     private static void Read(IOrganizationService service, string name, bool unpublished,

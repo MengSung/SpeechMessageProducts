@@ -23,6 +23,28 @@ using Xunit;
 
 namespace SpeechMessage.Dynamics.Deployment.Tests.Live.Gs2;
 
+/// <summary>只有明示選取 G1-7 時才執行 CX-008 唯讀核對。</summary>
+public sealed class Cx008ReadbackFactAttribute : FactAttribute
+{
+    /// <summary>一般方案測試不會嘗試讀取測試複本或清冊。</summary>
+    public Cx008ReadbackFactAttribute()
+    {
+        if (Environment.GetEnvironmentVariable("GS2_D365_READBACK") != "G1-7")
+            Skip = "CX-008 readback requires GS2_D365_READBACK=G1-7.";
+    }
+}
+
+/// <summary>僅於 G1-7 明確啟用時讀回線 B 已交接的測試教會與 F8 權限範圍。</summary>
+public sealed class Cx008ReadbackTests
+{
+    /// <summary>核對測試教會、角色、指派與索引。缺管理員資格的結果只輸出本地計數，不寫 D365。</summary>
+    [Cx008ReadbackFact]
+    [Trait("Category", "LiveGS2")]
+    [Trait("WP", "G1-7")]
+    public void Cx008_AdminScope_ReadOnly() =>
+        Gs2ReadbackTestBase.Run("goodshepherd20", probe => Console.WriteLine(probe.CaptureCx008Scope()), "G1-7");
+}
+
 /// <summary>將 G2-0 實機案例的啟用條件與 xUnit 發現階段綁在一起。</summary>
 public sealed class G2ReadbackTheoryAttribute : TheoryAttribute
 {

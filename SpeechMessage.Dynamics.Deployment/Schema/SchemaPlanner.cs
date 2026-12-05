@@ -46,6 +46,7 @@ internal static class SchemaPlanner
             (snapshot.Organization != G2KeyColumnPhase.Organization || snapshot.Solutions.Count != 1))
             throw new InvalidDataException("G2 key columns require the goodshepherd20 solution baseline.");
         if (definition.PhaseScope == G2ProductPhase.Option) G2ProductPhase.RequireBaseline(snapshot);
+        if (definition.PhaseScope == G1SecondBatch.TrialStageOption) G1SecondBatch.RequireTrialStageBaseline(snapshot);
         if (createdUtc.Offset != TimeSpan.Zero || snapshot.OrganizationId == Guid.Empty
             || snapshot.LanguageCode <= 0 || snapshot.Entities.Count > 4096)
             throw new InvalidDataException("Schema plan scope or UTC time is invalid.");
