@@ -45,6 +45,58 @@ public sealed class RateBudgetSqlTests
         Assert.False(await second.AcquireAsync("SharedChannel", "richmenu-create"));
     }
 
+    /// <summary>Host 調低單一產品操作的限額後，同 Channel 競爭仍須原子扣額且不影響其他分區。</summary>
+    [Fact]
+    public async Task Budget_ConfiguredHourlyLimit_IsAtomicAndResetsOnUtcHour()
+    {
+        await using var database = await SchedulingDatabase.CreateAsync();
+        var clock = new SchedulingClock(new DateTimeOffset(2037, 2, 1, 3, 25, 0, TimeSpan.Zero));
+        await using var host = await SchedulingTestHost.CreateAsync(database, new SchedulingProbe(),
+            startServer: false, clock: clock, hostSettings: HostLimits("7"));
+        await using var otherProduct = await SchedulingTestHost.CreateAsync(database, new SchedulingProbe(),
+            startServer: false, clock: clock, product: "GoodButler", hostSettings: HostLimits("7"));
+        var acquisitions = await Task.WhenAll(Enumerable.Range(0, 12).Select(_ => Task.Run(() =>
+            host.AcquireAsync("ConfiguredChannel", "richmenu-create"))));
+
+        Assert.Equal(7, acquisitions.Count(value => value));
+        Assert.Equal(5, acquisitions.Count(value => !value));
+        Assert.False(await host.AcquireAsync("ConfiguredChannel", "richmenu-create"));
+
+        Assert.True(await host.AcquireAsync("OtherChannel", "richmenu-create"));
+        for (var i = 0; i < 8; i++)
+        {
+            Assert.True(await host.AcquireAsync("ConfiguredChannel", "richmenu-delete"));
+            Assert.True(await otherProduct.AcquireAsync("ConfiguredChannel", "richmenu-create"));
+        }
+
+        clock.Set(new DateTimeOffset(2037, 2, 1, 4, 0, 0, TimeSpan.Zero));
+        Assert.True(await host.AcquireAsync("ConfiguredChannel", "richmenu-create"));
+    }
+
+    /// <summary>設定了不可用的速率時，F4 啟動流程須拒絕且不回退為一百次。</summary>
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-1")]
+    [InlineData("101")]
+    [InlineData("invalid")]
+    [InlineData("")]
+    public async Task Budget_InvalidConfiguredLimit_RefusesStartup(string limit)
+    {
+        await using var database = await SchedulingDatabase.CreateAsync();
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+        {
+            await using var invalidHost = await SchedulingTestHost.CreateAsync(database, new SchedulingProbe(),
+                startServer: false, hostSettings: HostLimits(limit));
+        });
+        Assert.Contains("SchedulingRateLimits", error.Message, StringComparison.Ordinal);
+    }
+
+    private static Dictionary<string, string?> HostLimits(string createLimit) =>
+        new Dictionary<string, string?>
+        {
+            ["SchedulingRateLimits:GoodShepherd2:richmenu-create"] = createLimit
+        };
+
     /// <summary>重建相同產品與組織的 host 不能清掉已扣額；下一 UTC 整點才恢復一百次，前一小時紀錄不污染新時段。</summary>
     [Fact]
     public async Task Budget_RestartPreservesUsage_OnlyNextUtcHourResets()

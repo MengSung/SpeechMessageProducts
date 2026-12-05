@@ -6,6 +6,7 @@
 */
 using System.Collections.Concurrent;
 using Hangfire;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using SpeechMessage.Localization;
@@ -136,18 +137,21 @@ internal sealed class SchedulingTestHost : IAsyncDisposable
     /// <summary>直接組合正式服務；註冊或啟動失敗仍 Dispose 已建容器，讓 RED 保留原本未實作原因。</summary>
     internal static async Task<SchedulingTestHost> CreateAsync(SchedulingDatabase database, SchedulingProbe probe,
         bool startServer = true, SchedulingClock? clock = null, string product = "GoodShepherd2", Guid? organization = null,
-        bool writeExceptionLog = false)
+        bool writeExceptionLog = false, IReadOnlyDictionary<string, string?>? hostSettings = null)
     {
         var source = clock ?? new SchedulingClock();
         var organizationId = organization ?? Guid.NewGuid();
         var diagnosticsDirectory = Path.Combine(SchedulingDatabase.Evidence, "diagnostics-" + Guid.NewGuid().ToString("N"));
         var services = new ServiceCollection();
         services.AddLogging();
+        if (hostSettings is not null)
+            services.AddSingleton<IConfiguration>(_ => new ConfigurationBuilder().AddInMemoryCollection(hostSettings).Build());
         services.AddSingleton(_ => new ExceptionDiagnostics(diagnosticsDirectory, outputOptions: new ExceptionOutputOptions(writeExceptionLog, false)));
         services.AddSingleton<IChurchClock>(new ChurchClock(source));
         services.AddScoped<IScheduledJobScopeValidator>(_ => new SchedulingValidator(probe));
         services.AddScoped<IScheduledJobHandler>(sp => new SchedulingHandler(probe, sp.GetRequiredService<IChannelRateBudget>()));
         services.AddProductScheduling(new SchedulingOptions(product, organizationId, database.ConnectionString) { StartServer = startServer });
+        services.AddChannelJobGate();
         var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         try
         {
@@ -173,7 +177,22 @@ internal sealed class SchedulingTestHost : IAsyncDisposable
     internal async Task<bool> AcquireAsync(string channel, string operation, CancellationToken ct = default)
     {
         await using var scope = provider.CreateAsyncScope();
-        return await scope.ServiceProvider.GetRequiredService<IChannelRateBudget>().TryAcquireAsync(Product, channel, operation, ct);
+        return await scope.ServiceProvider.GetRequiredService<IChannelRateBudget>()
+            .TryAcquireAsync(Product, channel, operation, ct);
+    }
+
+    /// <summary>單案借用真 SQL gate；F4 身分以本案純值注入且 scope 確定釋放，免除 Hangfire 輪詢變數。</summary>
+    internal async Task<DateTimeOffset?> RunChannelGateAsync(JobScope requested, Guid channel,
+        Func<CancellationToken, Task> work, JobScope? authorized = null, CancellationToken cancellationToken = default)
+    {
+        await using var scope = provider.CreateAsyncScope();
+        using var operation = await Runtime.EnterOperationAsync(cancellationToken);
+        var state = scope.ServiceProvider.GetRequiredService<ScheduledJobExecution>();
+        state.IsExecuting = true;
+        state.ValidatedScope = authorized ?? requested;
+        _ = await scope.ServiceProvider.GetRequiredService<IChannelJobGate>()
+            .RunAsync(requested, channel, work, cancellationToken);
+        return state.DeferredUntil;
     }
 
     /// <summary>週期假時鐘測試只啟實際四 worker，不啟官方的實時排程器；occurrence 由測試明確驅動官方 scheduler。</summary>

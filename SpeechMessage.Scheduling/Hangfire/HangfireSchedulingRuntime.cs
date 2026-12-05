@@ -32,10 +32,11 @@ internal sealed class HangfireSchedulingRuntime : IHostedService, IAsyncDisposab
     private TaskCompletionSource? drained;
     private Task? stopTask;
 
-    /// <summary>只保存部署快照與借入的無使用者狀態服務；SQL及worker直到明確解析／啟動才建立。</summary>
+    /// <summary>DI 先完成 Host 限額設定驗證，才建立 runtime；SQL 及 worker 直至啟動才初始化。</summary>
     public HangfireSchedulingRuntime(SchedulingOptions options, IServiceScopeFactory scopes,
-        IChurchClock clock, ExceptionDiagnostics diagnostics)
+        IChurchClock clock, ExceptionDiagnostics diagnostics, ChannelRateLimits rateLimits)
     {
+        RateLimits = rateLimits;
         Options = options; this.scopes = scopes; Clock = clock; Diagnostics = diagnostics;
         filters.Add(new SchedulingStateFilter(clock, diagnostics));
         storage = new Lazy<SqlServerStorage>(() => new SqlServerStorage(options.ConnectionString,
@@ -52,6 +53,8 @@ internal sealed class HangfireSchedulingRuntime : IHostedService, IAsyncDisposab
 
     /// <summary>本Host固定產品及組織；不是工作參數的授權後備。</summary>
     internal SchedulingOptions Options { get; }
+    /// <summary>唯讀主機速率快照，由 DI 在 runtime 初始化 SQL 前完成驗證。</summary>
+    internal ChannelRateLimits RateLimits { get; }
     /// <summary>所有應用時間由借入的共用時鐘提供，不讀伺服器local。</summary>
     internal IChurchClock Clock { get; }
     /// <summary>借入既有告警owner；排程器不自行建立通知client或writer。</summary>

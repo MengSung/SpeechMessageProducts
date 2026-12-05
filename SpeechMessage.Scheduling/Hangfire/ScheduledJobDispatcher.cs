@@ -158,6 +158,7 @@ public sealed class ScheduledJobDispatcher
             else
             {
                 ct.ThrowIfCancellationRequested();
+                state.ValidatedScope = jobScope;
                 var handlers = services.GetServices<IScheduledJobHandler>().Take(65).ToArray();
                 if (handlers.Length > 64 || handlers.Any(h =>
                         JobKey.RequireIdentifier(h.Name, "handler") != h.Name) ||
@@ -214,6 +215,10 @@ internal sealed class ScheduledJobExecution
 {
     /// <summary>只有dispatcher啟用；一般獨立預算查詢不能替任意工作修改排程。</summary>
     internal bool IsExecuting { get; set; }
+    /// <summary>只在權威 validator 允許後填入；可選閘門不得以另一個範圍取得 Channel 執行權。</summary>
+    internal JobScope? ValidatedScope { get; set; }
+    /// <summary>單次工作只允許一個 Channel 操作，禁止同 scope 重新入鎖。</summary>
+    internal bool IsChannelGateRunning { get; set; }
     /// <summary>本次handler必須立即返回的最早重排時間，scope關閉後即不可再存取。</summary>
     internal DateTimeOffset? DeferredUntil { get; set; }
 }

@@ -1,66 +1,18 @@
 /*
 檔案整體說明
-目的與定位：提供 G1-6 權限管理的角色及會友指派清單，供管理中心以正式識別顯示既有狀態。
+目的與定位：G1-4 向 F8 資料列讀取同教會有效角色供宮格切換。
 主要功能與流程：伺服器決定組織及教會，確認有效會友、角色歸屬、唯一正式識別與已知旗標。
 指派按指定會友查詢，核對角色及會友兩端屬於同一教會，才發布不含 SDK 參照的唯讀資料。
-候選建成後重驗操作者歸屬，避免查詢期間轉籍仍收到原教會的資料。回應禁止快取，失敗不發布部分清單。
-使用邊界與維護：LIFF 與 F8 是授權入口，當次同步 SDK 由 Host 租約擁有。取消先等待
+候選建成後重驗操作者歸屬，避免查詢期間轉籍仍使用原教會的角色。失敗不發布部分清單。
+使用邊界與維護：角色及同教會 Contact 是上游授權的輸入，當次同步 SDK 由 Host 租約擁有。取消先等待
 SDK 返回，故障由共用診斷處理。此檔不保留租戶資料或背景資源。
 */
 using System.Collections.ObjectModel;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using SpeechMessage.Access;
-using SpeechMessage.Liff.AspNetCore;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Settings;
-
-/// <summary>只有已核對的教會級 F8 角色可發布至管理中心。</summary>
-internal static class RoleEndpoints
-{
-    /// <summary>註冊固定同源路由，所有讀取須先經官方 LIFF 身分驗證。</summary>
-    internal static void MapEndpoints(IEndpointRouteBuilder endpoints)
-    {
-        endpoints.MapGet("/api/gs2/admin/settings/roles",
-            (Delegate)((HttpContext context) => ReadAsync(context,
-                context.RequestServices.GetService<TenantSettingsHostService>())))
-            .AddEndpointFilter<LiffAuthenticationFilter>();
-        endpoints.MapGet("/api/gs2/admin/settings/roles/assignments",
-            (Delegate)((HttpContext context) => ReadAssignmentsAsync(context,
-                context.RequestServices.GetService<TenantSettingsHostService>())))
-            .AddEndpointFilter<LiffAuthenticationFilter>();
-    }
-
-    /// <summary>按已驗主體讀回角色清單，錯誤或權限不足時不發布候選。</summary>
-    internal static async Task<IResult> ReadAsync(HttpContext context, TenantSettingsHostService? service)
-    {
-        context.Response.Headers.CacheControl = "no-store";
-        if (context.Items[LiffAuthenticationFilter.ActorItemKey] is not LiffActor actor)
-            return Results.StatusCode(StatusCodes.Status403Forbidden);
-        if (service is null)
-            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
-        try { return Results.Ok(await service.ReadRolesAsync(actor, context.RequestAborted).ConfigureAwait(false)); }
-        catch (TenantSettingsPermissionDeniedException) { return Results.StatusCode(StatusCodes.Status403Forbidden); }
-    }
-
-    /// <summary>讀取本教會有效會友的角色指派，查詢參數的 Contact 只用來定位，不能提供授權。</summary>
-    /// <param name="context">目前 HTTP 請求與 LIFF filter 驗過的主體。</param>
-    /// <param name="service">當次設定服務，由 Host 容器持有。</param>
-    /// <returns>完整指派清單或固定拒絕狀態，均禁止快取。</returns>
-    internal static async Task<IResult> ReadAssignmentsAsync(HttpContext context, TenantSettingsHostService? service)
-    {
-        context.Response.Headers.CacheControl = "no-store";
-        if (context.Items[LiffAuthenticationFilter.ActorItemKey] is not LiffActor actor)
-            return Results.StatusCode(StatusCodes.Status403Forbidden);
-        if (service is null)
-            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
-        var target = context.Request.Query["contactId"];
-        if (target.Count != 1 || !Guid.TryParseExact(target[0], "D", out var contactId) || contactId == Guid.Empty)
-            return Results.BadRequest();
-        try { return Results.Ok(await service.ReadRoleAssignmentsAsync(actor, contactId, context.RequestAborted).ConfigureAwait(false)); }
-        catch (TenantSettingsPermissionDeniedException) { return Results.StatusCode(StatusCodes.Status403Forbidden); }
-    }
-}
 
 /// <summary>角色的唯讀顯示資料。正式 ID 是角色識別，名稱與旗標僅供已授權管理者查閱。</summary>
 /// <param name="Id">來自 D365 的非空正式角色識別。</param>

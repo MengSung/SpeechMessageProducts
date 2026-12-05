@@ -8,14 +8,6 @@
 同時具備 F3、平台容量帳及 C-038 角色代碼時，Host 註冊單人切換與固定、無 Cookie 的 LINE 傳輸。
 Host 同時有短期 LINE 租約與權威單人切換時，組裝圖面、D365 宮格帳和會友名單。申請 LIFF 僅供 S-A，教會作業只需要教會 LIFF。
 具備權威宮格操作轉接器與持久容量帳時才一起啟用 enqueue、分批閘門與 handler，避免排入無法執行的工作。
-角色宮格同步另需已註冊的權威切換與確認轉接器才啟用 F4 處理器。
-MapLaneB 映射帶 LIFF Authentication Filter 的 QR route，Church 與 Channel 作用範圍由共用 token resolver
-及 Host `LiffOptions` 提供。F8 與固定組織組態
-已齊備時，另外註冊 G1-6 教會設定寫入服務。教會識別卡入口同樣使用 LIFF 驗證，
-缺少該服務時不處理寫入。
-Logo 上傳需由部署明確啟用，並具備 F7、F8、F4 權威轉接及平台 SQL。公開素材仍由 F7 單一 owner 提供。
-邀請文字入口只在同時註冊權威範圍解析及持久兌換服務時啟用。用途及處理器的唯一性由分派啟動驗證檢查。
-待審草稿入口使用固定 LIFF 組態與原作業票證，僅在啟用組織部署時組合草稿服務及資料保護。
 使用邊界與維護：此檔不從 request 選產品、組織、教會、Channel、角色或加好友 URL，不保存 Session、
 使用者、token、快取或背景工作。Options 是單一 Host 的公開部署快照；F4、LIFF actor、D365 lease、
 LINE client 與 QR stream 的生命週期各由既有共用 owner 負責，字型集合與 immutable Font 由 Host DI 唯一持有至停止；模板清冊唯讀，合成像素只在單次操作中建立並由呼叫端確定釋放。本組合入口不建立外部連線。
@@ -25,7 +17,6 @@ D365 schema；由 Web.Tests LaneB 測試、CompositionTests、Options 啟動驗�
 守門驗證。空缺的加好友 URL 對應會使 endpoint fail closed，不代表實機 QR 已驗收。
 */
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -33,17 +24,12 @@ using Microsoft.Extensions.Options;
 using LineMessagingProcessor.Core.ChannelPool;
 using LineMessagingProcessor.RichMenus;
 using SixLabors.Fonts;
-using SpeechMessage.Access;
 using SpeechMessage.Assets;
 using SpeechMessage.Liff.AspNetCore;
 using SpeechMessage.Scheduling;
-using SpeechMessageProducts.GoodShepherd.Core.Invites;
 using SpeechMessageProducts.GoodShepherd.Core.MenuSets;
 using SpeechMessageProducts.GoodShepherd2.Web.Composition;
-using SpeechMessageProducts.GoodShepherd2.Web.Members;
 using SpeechMessageProducts.GoodShepherd2.Web.Menus;
-using SpeechMessageProducts.GoodShepherd2.Web.Settings;
-using ToolUtilityNameSpace.Dataverse;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.LaneB;
 
@@ -69,15 +55,6 @@ internal static class LaneBComposition
             AppContext.BaseDirectory, "Menus", "Templates")));
         builder.Services.AddSingleton(_ => SystemFonts.CreateFont("Microsoft JhengHei", 80));
         builder.Services.AddSingleton<RichMenuBrandRenderer>();
-        if (Guid.TryParseExact(builder.Configuration["Channels:OrganizationId"], "D", out var settingsOrganization)
-            && builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IAccessPolicy))
-            && settingsOrganization != Guid.Empty)
-        {
-            builder.Services.TryAddSingleton(TimeProvider.System);
-            builder.Services.AddScoped(provider => new TenantSettingsHostService(
-                provider.GetRequiredService<IAccessPolicy>(), provider.GetRequiredService<IDataverseConnectionManager>(),
-                provider.GetRequiredService<TimeProvider>(), settingsOrganization));
-        }
         if (builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IChannelRateBudget)))
         {
             builder.Services.TryAddSingleton(TimeProvider.System);
@@ -97,32 +74,12 @@ internal static class LaneBComposition
             builder.Services.AddScoped<MenuBuildBatch>();
             builder.Services.AddScoped<IScheduledJobHandler, MenuBuildJobs>();
             builder.Services.AddScoped<IMenuSetService, MenuSetService>();
-            if (builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IRoleMenuSyncSwitch)))
-            {
-                builder.Services.TryAddScoped<MenuJobChannelAuthority>();
-                builder.Services.AddScoped<IScheduledJobHandler, RoleMenuSyncJob>();
-            }
         }
         else
         {
             // 權威操作與持久容量帳均就緒後，才能允許排入宮格工作。
             builder.Services.AddScoped<IMenuSetService, UnconfiguredMenuSetService>();
         }
-        AddLogoUpload(builder, settingsOrganization);
-        if (builder.Services.Any(descriptor => descriptor.ServiceType == typeof(SchedulingOptions)) &&
-            builder.Services.Any(descriptor => descriptor.ServiceType == typeof(LiffOptions)))
-        {
-            builder.Services.TryAddSingleton(TimeProvider.System);
-            builder.Services.AddDataProtection();
-            builder.Services.TryAddScoped<MenuJobChannelAuthority>();
-            builder.Services.AddScoped<RegistrationDraftSubmission>();
-            builder.Services.AddSingleton(provider => new RegistrationSubmissionTickets(
-                provider.GetRequiredService<IDataProtectionProvider>(), provider.GetRequiredService<SchedulingOptions>().OrganizationId,
-                provider.GetRequiredService<LiffOptions>(), provider.GetRequiredService<TimeProvider>()));
-        }
-        if (builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IInviteWebhookScopeResolver)) &&
-            builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IInviteCodeService)))
-            builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<IChurchMessageHandler, InviteRedeemTextHandler>());
     }
 
     /// <summary>組合既有宮格工作依賴。正式 LINE 及角色服務尚未具備時保持拒絕排程。</summary>
@@ -181,46 +138,6 @@ internal static class LaneBComposition
         services.AddScoped<IMenuBuildJobOperations, MenuBuildJobOperations>();
     }
 
-    /// <summary>組合明確啟用的追蹤發布，不開 SQL 或建立資料表。發布及續排必須使用同一固定組織。</summary>
-    private static void AddLogoUpload(WebApplicationBuilder builder, Guid organization)
-    {
-        if (!builder.Configuration.GetValue<bool>("ChurchLogo:UploadEnabled"))
-            return;
-
-        var services = builder.Services;
-        if (organization == Guid.Empty || !services.Any(descriptor => descriptor.ServiceType == typeof(TenantSettingsHostService)) ||
-            !services.Any(descriptor => descriptor.ServiceType == typeof(AssetOptions)) ||
-            !services.Any(descriptor => descriptor.ServiceType == typeof(IPublicAssetStore)) ||
-            !services.Any(descriptor => descriptor.ServiceType == typeof(IMenuBuildJobOperations)) ||
-            !services.Any(descriptor => descriptor.ServiceType == typeof(IMenuBuildCapacity)) ||
-            !Guid.TryParseExact(builder.Configuration["Scheduling:OrganizationId"], "D", out var schedulingOrganization) ||
-            schedulingOrganization != organization)
-            throw new InvalidOperationException("Logo 上傳需要同組織的 F7、F8 及 F4 宮格部署。");
-
-        var sql = new SqlConnectionStringBuilder(builder.Configuration.GetConnectionString("Platform"))
-        {
-            ApplicationName = "SpeechMessage.GoodShepherd2.TrackedLogo",
-            ConnectTimeout = 5,
-            ConnectRetryCount = 0,
-            Enlist = false,
-            Pooling = false
-        };
-        if (sql.InitialCatalog != "GoodShepherd2Platform" || sql.Encrypt == SqlConnectionEncryptOption.Optional ||
-            sql.TrustServerCertificate)
-            throw new InvalidOperationException("Logo 上傳需要專用加密的平台 SQL 連線。");
-        var connectionString = sql.ConnectionString;
-        services.AddDataProtection();
-        services.AddSingleton(provider => new LogoUploadTickets(provider.GetRequiredService<IDataProtectionProvider>(), organization));
-        services.AddSingleton(new SqlTrackedLogoRegistry(() => new SqlConnection(connectionString)));
-        services.AddSingleton(provider => new TrackedLogoFileGate(provider.GetRequiredService<AssetOptions>()));
-        services.AddScoped(provider => new LogoChangeHandler(provider.GetRequiredService<IPublicAssetStore>(),
-            provider.GetRequiredService<TrackedLogoFileGate>()));
-        services.AddScoped(provider => new ChurchLogoReferenceAuthority(provider.GetRequiredService<IDataverseConnectionManager>(),
-            organization, provider.GetRequiredService<AssetOptions>()));
-        services.TryAddScoped<MenuJobChannelAuthority>();
-        services.AddScoped<LogoUploadServices>();
-    }
-
     /// <summary>
     /// 借用 F4 的固定組織與 GoodShepherd2Platform SQL 目標，讓容量帳可供受鎖盤點及排程工作共享。
     /// 容量命令每批執行，無須持有或清理獨立的 SQL 連線池。
@@ -256,14 +173,11 @@ internal static class LaneBComposition
         builder.Services.AddSingleton<IMenuBuildCapacity>(provider => provider.GetRequiredService<SqlMenuCapacityStore>());
     }
 
-    /// <summary>線 B 映射經 LIFF 驗證的教會 QR、設定與待審草稿路由。</summary>
+    /// <summary>線 B 映射 G1-4 的 LIFF 教會 QR 路由。</summary>
     /// <param name="endpoints">Program.BuildApplication 建立的 endpoint builder。</param>
     public static void MapLaneB(IEndpointRouteBuilder endpoints)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
         ChurchQrEndpoints.MapEndpoints(endpoints);
-        SettingsEndpoints.MapEndpoints(endpoints);
-        LogoUploadEndpoints.MapEndpoints(endpoints);
-        RegisterEndpoints.MapEndpoints(endpoints);
     }
 }
