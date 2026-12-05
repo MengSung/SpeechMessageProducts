@@ -5,6 +5,8 @@
  * 失敗與驗證：注入查無鍵、錯案件、錯實體及錯產品。只有明確查無才回空值，其餘不相符結果須拒絕並淘汰租約。
  * 資源與隔離：每案例獨佔 mock、計數與關閉輸出的診斷 owner，結束時由 xUnit 排空並釋放診斷。
  * 帳戶建立測試：合成 SDK 用原子資料列模擬同案件唯一鍵。兩個操作都必須讀到空值後才放行，確認最終只留下勝者。另注入提交後回應遺失、錯組織及未啟用索引。所有案例確認未對既有帳戶送出更新。
+ * CX-001 測試另使用本案獨有的合成 F12 保留。驗證錯組織、案件、產品、代碼、過期、缺寫前查證及既有帳戶皆零寫入，
+ * 並確認同一原案的併發與回覆遺失只得一個正式帳戶，測試旗標仍由 F12 管理。
  * 故障測試確認標記及歸還各嘗試一次、依序清理，且保留查詢逾時與原取消權杖。只有歸還失敗時，不得交付帳戶。
  */
 using System.ServiceModel;
@@ -31,13 +33,16 @@ public sealed class D365TenantApplicationAccountLookupTests : IAsyncLifetime, IA
 
     /// <summary>強制兩筆操作都先看到查無，唯一鍵只能接受一筆，後到者讀回勝者且不能覆寫。</summary>
     [Theory]
-    [InlineData(0x80060892u)]
-    [InlineData(0x80040237u)]
-    public async Task EnsureTenant_ConcurrentApprovedCaseKeepsOneAccount(uint duplicateCode)
+    [InlineData(0x80060892u, false)]
+    [InlineData(0x80040237u, false)]
+    [InlineData(0x80060892u, true)]
+    [InlineData(0x80040237u, true)]
+    public async Task EnsureTenant_ConcurrentApprovedCaseKeepsOneAccount(uint duplicateCode, bool withF12Reservation)
     {
         using var barrier = new Barrier(2);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var application = ApprovedApplication();
+        var reservation = withF12Reservation ? Reservation(application) : null;
         var sdk = SetupProvisioningSdk();
         Entity? saved = null;
         int reads = 0;
@@ -54,6 +59,7 @@ public sealed class D365TenantApplicationAccountLookupTests : IAsyncLifetime, IA
         sdk.Setup(service => service.Create(It.IsAny<Entity>())).Returns((Entity row) =>
         {
             AssertNewAccount(row, application);
+            Assert.Equal(reservation?.TenantCode ?? $"gs2-{application.Id:N}", row.GetAttributeValue<string>("new_tenantcode"));
             if (Interlocked.CompareExchange(ref saved, row, null) is not null) throw KeyFault(duplicateCode);
             return row.Id;
         });
@@ -62,8 +68,11 @@ public sealed class D365TenantApplicationAccountLookupTests : IAsyncLifetime, IA
             () => Interlocked.Increment(ref released));
         var service = new D365TenantApplicationAccountLookup(manager.Object, diagnostics);
 
-        var first = Task.Run(() => service.EnsureTenantAsync(application, deadline.Token), deadline.Token);
-        var second = Task.Run(() => service.EnsureTenantAsync(application, deadline.Token), deadline.Token);
+        Func<Task<Guid>> confirm = reservation is null
+            ? () => service.EnsureTenantAsync(application, deadline.Token)
+            : () => service.EnsureReservedTestTenantAsync(application, reservation, deadline.Token);
+        var first = Task.Run(confirm, deadline.Token);
+        var second = Task.Run(confirm, deadline.Token);
         var results = await Task.WhenAll(first, second);
 
         Assert.Equal(2, results.Length);
@@ -130,6 +139,86 @@ public sealed class D365TenantApplicationAccountLookupTests : IAsyncLifetime, IA
         sdk.Verify(s => s.Update(It.IsAny<Entity>()), Times.Never);
         if (fault == "status") manager.VerifyNoOtherCalls();
     }
+
+    /// <summary>F12 要求原案件、新代碼及寫前無帳戶證據。錯誤或已存在帳戶不可建立、更新或標記。</summary>
+    [Theory]
+    [InlineData("wrong-org")]
+    [InlineData("wrong-case")]
+    [InlineData("wrong-product")]
+    [InlineData("wrong-code")]
+    [InlineData("expired")]
+    [InlineData("unknown-prior-account")]
+    [InlineData("preexisting")]
+    public async Task EnsureReservedTestTenant_IncompatibleManifestDoesNotWrite(string fault)
+    {
+        var application = ApprovedApplication();
+        var certificate = Reservation(application);
+        certificate = fault switch
+        {
+            "wrong-org" => certificate with { OrganizationId = Guid.NewGuid() },
+            "wrong-case" => certificate with { ApplicationId = Guid.NewGuid() },
+            "wrong-product" => certificate with { Product = "OtherProduct" },
+            "wrong-code" => certificate with { TenantCode = "g201" },
+            "expired" => certificate with { ExpiresAtUtc = DateTimeOffset.UnixEpoch },
+            "unknown-prior-account" => certificate with { AccountAbsentAtReservation = false },
+            _ => certificate
+        };
+        var sdk = SetupProvisioningSdk();
+        var existing = Account(application.Id);
+        existing["new_tenantcode"] = "gs2-existing-synthetic";
+        sdk.Setup(x => x.Execute(It.IsAny<RetrieveRequest>())).Returns(ReadAccount(existing));
+        var manager = ProvisioningManager(sdk.Object, () => { }, () => { });
+        var service = new D365TenantApplicationAccountLookup(manager.Object, diagnostics);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.EnsureReservedTestTenantAsync(application, certificate, CancellationToken.None));
+
+        sdk.Verify(x => x.Create(It.IsAny<Entity>()), Times.Never);
+        sdk.Verify(x => x.Update(It.IsAny<Entity>()), Times.Never);
+        sdk.Verify(x => x.Execute(It.IsAny<RetrieveRequest>()), fault == "preexisting" ? Times.Once() : Times.Never());
+        Assert.Equal("gs2-existing-synthetic", existing.GetAttributeValue<string>("new_tenantcode"));
+    }
+
+    /// <summary>同一 F12 原案件遇建立回覆遺失時只讀回原帳戶，保持代碼、不設旗標且不做更新。</summary>
+    [Fact]
+    public async Task EnsureReservedTestTenant_LostCreateResponseReadsSameReservedCode()
+    {
+        var application = ApprovedApplication();
+        var reservation = Reservation(application);
+        var sdk = SetupProvisioningSdk();
+        Entity? created = null;
+        sdk.Setup(x => x.Execute(It.IsAny<RetrieveRequest>())).Returns((OrganizationRequest request) =>
+        {
+            AssertApplicationKey(Assert.IsType<RetrieveRequest>(request), application.Id);
+            return ReadAccount(created);
+        });
+        sdk.Setup(x => x.Create(It.IsAny<Entity>())).Returns((Entity row) =>
+        {
+            AssertNewAccount(row, application);
+            Assert.Equal(reservation.TenantCode, row.GetAttributeValue<string>("new_tenantcode"));
+            created = row;
+            throw new TimeoutException("Original account creation response was lost.");
+        });
+        int borrowed = 0;
+        int released = 0;
+        var manager = ProvisioningManager(sdk.Object, () => borrowed++, () => released++);
+        var first = new D365TenantApplicationAccountLookup(manager.Object, diagnostics);
+        await Assert.ThrowsAsync<TimeoutException>(() =>
+            first.EnsureReservedTestTenantAsync(application, reservation, CancellationToken.None));
+        var restarted = new D365TenantApplicationAccountLookup(manager.Object, diagnostics);
+        Assert.NotNull(created);
+        Assert.Equal(created.Id, await restarted.EnsureReservedTestTenantAsync(application, reservation, CancellationToken.None));
+        Assert.False(created.Contains("new_istesttenant"));
+        sdk.Verify(x => x.Create(It.IsAny<Entity>()), Times.Once());
+        sdk.Verify(x => x.Update(It.IsAny<Entity>()), Times.Never);
+        Assert.Equal(2, borrowed);
+        Assert.Equal(borrowed, released);
+    }
+
+    /// <summary>只在案例內建構合成的 F12 保留，沒有建立正式案件、帳戶或清冊。</summary>
+    private static F12ApprovedAccountReservation Reservation(TenantApplication application) =>
+        new(D365TenantApplicationAccountLookup.TestOrganizationId, application.Product, application.Id,
+            "g103", Guid.NewGuid(), DateTimeOffset.UtcNow.AddHours(1), AccountAbsentAtReservation: true);
 
     /// <summary>固定測試組織及發布鍵的合成 SDK。資料列與寫入另由案例安排。</summary>
     private static Mock<IOrganizationService> SetupProvisioningSdk(string? fault = null)
