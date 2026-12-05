@@ -1,5 +1,7 @@
 # GS2-G1-1　音訊科技 OA 與開通申請（線 A）
 
+- 2026-12-05 19:40 Asia/Taipei (UTC+08:00)｜線 C 於 2026-12-05 19:34 Asia/Taipei (UTC+08:00) 在測試站 d26d21cfd 以公開閘道及 D365APP01 本機嚴格 TLS 核對路由。GET /webhook/speechmessage 回 405，Allow POST。/liff/ 及 /liff/speechmessage/ 均回 200 text/html。GS2-C-G11-SPEECHMESSAGE-ROUTE-ACK-001 的唯讀回執 SHA-256 B8C91D92082ED52CF1A62DE824C5945B9560BF05D5D1F60C86B5013FE2BEEE26 已核對。T00 的 LINE 簽章正向與 EndpointVerify 仍待 CX-006／U1。共同規格與線 A 驗收名稱已在 775319675 同步為 SpeechMessage。
+
 - 2026-12-05 18:46 Asia/Taipei (UTC+08:00)｜線 C 交接 GS2-C-PHASE9-CR-RECONCILE-001。據既有匯出複核 CR-A-001 的地址字串上限 500 與預估人數整數欄，以及 CR-A-003 審核版本整數均已在 goodshepherd20 發布。三欄皆選填以相容舊資料。回執 receipt.json SHA-256 FE42A543D13A952A1289A964DB87B889BB15E9FB16FF60386835EC0ED60D0CEB。 G1-1 既有送件回執沿用。CX-006 的 T00、LIFF 手機及測試站部署待補。
 
 - 2026-12-05 12:27 Asia/Taipei (UTC+08:00)｜使用者採用 Codex CX-006。沿用下列 goodshepherd20 送件與清理回執。實機待補：獨立 SpeechMessage T00 Messaging API／LINE Login、Webhook 驗證及 A0 手機操作。U1 由使用者準備，到期依 C-008。
