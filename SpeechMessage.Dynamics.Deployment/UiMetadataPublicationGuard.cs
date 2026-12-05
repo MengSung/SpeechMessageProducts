@@ -366,6 +366,36 @@ internal static class UiMetadataPublicationGuard
         internal bool UsesSequentialColumnNumbers => IsG2ExistingComponent || IsTrialStage;
     }
 
+    /// <summary>
+    /// C-016 唯一三個允許變更的已知純值。實體發布前要求原已發布狀態逐項不變、未發布等於原基準疊加三值；
+    /// 發布後兩來源皆須等於疊加結果。缺節點、其他任一差異或錯實體不准以原欄位白名單豁免。
+    /// </summary>
+    internal static void VerifyChannelSlotIcons(IOrganizationService service, Snapshot baseline, EntityMetadata icons,
+        bool expectPublished, CancellationToken ct)
+    {
+        const string name = "new_channelslot";
+        if (icons.LogicalName != name) throw Invalid();
+        var expected = new Dictionary<string, Scalar>(baseline.Values, StringComparer.Ordinal);
+        Replace(nameof(EntityMetadata.IconVectorName), icons.IconVectorName);
+        Replace(nameof(EntityMetadata.IconSmallName), icons.IconSmallName);
+        Replace(nameof(EntityMetadata.IconMediumName), icons.IconMediumName);
+
+        var budget = new ProjectionBudget();
+        var published = new Dictionary<string, Scalar>(StringComparer.Ordinal);
+        var unpublished = new Dictionary<string, Scalar>(StringComparer.Ordinal);
+        Read(service, name, false, published, budget, ct);
+        Read(service, name, true, unpublished, budget, ct);
+        Equal(expectPublished ? expected : baseline.Values, published, ct);
+        Equal(expected, unpublished, ct);
+
+        void Replace(string field, string? value)
+        {
+            var path = name + "." + field;
+            if (value is null || !expected.ContainsKey(path)) throw Invalid();
+            expected[path] = new Scalar(typeof(string).FullName!, value);
+        }
+    }
+
     /// <summary>依實體名稱完整讀取 metadata，前後檢查 caller 取消；缺少必要集合不能視為空且一致。</summary>
     private static void Read(IOrganizationService service, string name, bool unpublished,
         Dictionary<string, Scalar> values, ProjectionBudget budget, CancellationToken ct)
