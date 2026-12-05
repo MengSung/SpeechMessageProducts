@@ -8,7 +8,7 @@ F12 g201 清冊摘要、工作站同一輪三鎖的受限交接與既有 SQL 目
 以原站內身分查既有 C-012 第二版結構及所需物件權限，再保存已核對的 T01 清冊摘要，初始化並讀回容量帳，最後探測一張宮格。重啟讀到原領取檔時停止，不自動重做。
 使用邊界與維護：管理員控制目錄只能由系統及管理員寫入，本站集區只可讀。回執子目錄另有
 明確集區寫入權，兩處皆拒絕重導及額外允許主體。只借用原 Host 的組態與 F3 目錄，不讀取、
-傳輸或匯出秘密檔。只借用原 Host 已就緒的 F4 預算，缺少時停止，不順帶初始化排程。當次背景工作由 Host
+傳輸或匯出秘密檔。只在核定測試站的控制檔存在時，從原 Host 平台組態註冊既有 F4 預算，不準備 SQL 結構或啟用一般排程。當次背景工作由 Host
 等待排空，先釋放 LINE owner 與資料 scope，再落盤作業終止回執。失敗保留意圖及固定階段與 SQL
 錯誤碼，權限檢查另落固定缺項。真正例外交共用診斷。維運以相同作業核對站內終止及
 入口關閉，再反序釋放權威鎖。鎖以維運作業持有與釋放的實機回執為準。
@@ -17,6 +17,7 @@ using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text.Json;
+using Hangfire.Storage;
 using LineMessagingProcessor.Core.ChannelPool;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Options;
@@ -53,9 +54,14 @@ internal sealed class T01SiteProbe(IServiceScopeFactory scopes, IConfiguration c
         if (!OperatingSystem.IsWindows() || !File.Exists(Path.Combine(Root, "enable.json")))
             return;
         using var identity = WindowsIdentity.GetCurrent();
-        if (F11AcceptanceDiagnostics.ApprovedHost(builder.Environment.EnvironmentName, Environment.MachineName,
+        if (!F11AcceptanceDiagnostics.ApprovedHost(builder.Environment.EnvironmentName, Environment.MachineName,
             identity.Name, builder.Environment.ContentRootPath))
-            builder.Services.AddHostedService<T01SiteProbe>();
+            return;
+
+        var platform = RequirePlatform(builder.Configuration);
+        builder.Services.AddExistingChannelRateBudget(
+            new SchedulingOptions(GoodShepherd2Product.Name, Organization, platform.ConnectionString), builder.Configuration);
+        builder.Services.AddHostedService<T01SiteProbe>();
     }
 
     /// <summary>等既有 F3 目錄啟動後借用單一作用範圍。失敗留下階段回執且不重送。</summary>
@@ -81,7 +87,7 @@ internal sealed class T01SiteProbe(IServiceScopeFactory scopes, IConfiguration c
             deadline.CancelAfter(remaining < TimeSpan.FromMinutes(12) ? remaining : TimeSpan.FromMinutes(12));
             ct.ThrowIfCancellationRequested();
             var church = ReadChurch(ReadLimited(Path.Combine(Root, "g201.json")));
-            var settings = RequirePlatform();
+            var settings = RequirePlatform(configuration);
             WriteNew(receipts, "claimed.json", new { request.OperationId, request.AuthoritySha256,
                 AuthorityExpiresUtc = authorityExpiry, Church = ChurchCode, Phase = phase });
             operationId = request.OperationId;
@@ -143,7 +149,8 @@ internal sealed class T01SiteProbe(IServiceScopeFactory scopes, IConfiguration c
             if (operationId != Guid.Empty)
                 WriteNew(receipts, "failure.json", new { OperationId = operationId, Phase = phase,
                     Type = exception.GetType().Name, SqlNumber = (exception as SqlException)?.Number,
-                    SqlState = (exception as SqlException)?.State });
+                    SqlState = (exception as SqlException)?.State,
+                    Code = exception is DistributedLockTimeoutException ? "F4.LockTimeout" : null });
         }
         finally
         {
@@ -153,7 +160,7 @@ internal sealed class T01SiteProbe(IServiceScopeFactory scopes, IConfiguration c
     }
 
     /// <summary>只使用網站既有固定平台組態。禁止其他組織、驗證模式、主機及憑證路徑。</summary>
-    private SqlConnectionStringBuilder RequirePlatform()
+    private static SqlConnectionStringBuilder RequirePlatform(IConfiguration configuration)
     {
         if (!Guid.TryParseExact(configuration["Channels:OrganizationId"], "D", out var organization) ||
             organization != Organization || configuration["CrmConnection:ServerUrl"] !=

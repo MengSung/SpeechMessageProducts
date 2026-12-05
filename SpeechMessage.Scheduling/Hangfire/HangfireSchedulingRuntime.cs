@@ -1,7 +1,7 @@
 /*
 檔案整體說明
-目的與定位：F4排程持久化與四worker的唯一Host資源owner，提供測試可查證的SQL儲存及本Host filter集合。
-主要功能與流程：延遲建立產品專用SqlServerStorage，以本Host的filter及activator啟動固定四worker。所有公開操作與dispatch先取有界生命週期lease，停止後拒絕新工作，再等待server及既有操作真正結束。
+目的與定位：F4 SQL 儲存及有界操作的唯一 Host 資源 owner。一般模式擁有四個 worker；既有預算模式只借用已部署的結構。
+主要功能與流程：兩種模式都延遲建立同產品的 SqlServerStorage。既有預算模式禁用結構準備與自動偵測，不建立工作 filter 或啟動 server。操作先取有界生命週期 lease，停止後拒絕新操作，等待既有工作與 SQL 真正結束。
 使用邊界與維護：不讀寫GlobalConfiguration、JobStorage.Current或全域filter；不保存request或使用者狀態。SQL操作各自using；SqlServerStorage本身沒有Dispose介面，停止排空後只清本產品ApplicationName的確切連線池。Host唯一owner重入停止共用同一Task，不以WaitAsync遺棄傳輸或處理器。
 */
 using Hangfire;
@@ -22,6 +22,7 @@ internal sealed class HangfireSchedulingRuntime : IHostedService, IAsyncDisposab
     /// <summary>32條專用池只讓16個外層操作同時進SQL，預留鎖內client與Hangfire內部查詢容量，避免持鎖者池飢餓。</summary>
     private readonly SemaphoreSlim capacity = new(16, 16);
     private readonly Lazy<SqlServerStorage> storage;
+    private readonly bool budgetOnly;
     private readonly IServiceScopeFactory scopes;
     private readonly JobFilterCollection filters = new();
     private BackgroundJobServer? server;
@@ -34,15 +35,17 @@ internal sealed class HangfireSchedulingRuntime : IHostedService, IAsyncDisposab
 
     /// <summary>DI 先完成 Host 限額設定驗證，才建立 runtime；SQL 及 worker 直至啟動才初始化。</summary>
     public HangfireSchedulingRuntime(SchedulingOptions options, IServiceScopeFactory scopes,
-        IChurchClock clock, ExceptionDiagnostics diagnostics, ChannelRateLimits rateLimits)
+        IChurchClock clock, ExceptionDiagnostics diagnostics, ChannelRateLimits rateLimits, bool budgetOnly = false)
     {
         RateLimits = rateLimits;
         Options = options; this.scopes = scopes; Clock = clock; Diagnostics = diagnostics;
-        filters.Add(new SchedulingStateFilter(clock, diagnostics));
+        this.budgetOnly = budgetOnly;
+        if (!budgetOnly)
+            filters.Add(new SchedulingStateFilter(clock, diagnostics));
         storage = new Lazy<SqlServerStorage>(() => new SqlServerStorage(options.ConnectionString,
             new SqlServerStorageOptions
             {
-                SchemaName = options.SchemaName, PrepareSchemaIfNecessary = true,
+                SchemaName = options.SchemaName, PrepareSchemaIfNecessary = !budgetOnly,
                 SqlClientFactory = SqlClientFactory.Instance, CommandTimeout = TimeSpan.FromSeconds(5),
                 CommandBatchMaxTimeout = TimeSpan.FromSeconds(5), TransactionTimeout = TimeSpan.FromSeconds(5),
                 QueuePollInterval = TimeSpan.FromMilliseconds(50), SlidingInvisibilityTimeout = TimeSpan.FromSeconds(30),
@@ -98,6 +101,8 @@ internal sealed class HangfireSchedulingRuntime : IHostedService, IAsyncDisposab
     /// <summary>完成schema初始化後啟四worker；不把呼叫者ExecutionContext流入常駐背景工作。</summary>
     public Task StartAsync(CancellationToken cancellationToken)
     {
+        if (budgetOnly)
+            throw new InvalidOperationException("A budget-only runtime cannot start the scheduler.");
         cancellationToken.ThrowIfCancellationRequested();
         lock (gate)
         {
