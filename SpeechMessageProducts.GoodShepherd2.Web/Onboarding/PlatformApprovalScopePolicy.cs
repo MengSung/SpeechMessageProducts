@@ -1,7 +1,7 @@
 /*
  * 檔案整體說明
  * 目的與定位：讓好牧人開通審核的 F9 查詢依賴固定的平台 account 與 T00，而非教會的名額。
- * 主要功能與流程：先確認固定平台及有效的 T00 數字頻道設定，再以正式案件 ID 讀取同產品的權威案件版本，核對已驗來源 Channel，僅在平台帳戶內解析唯一啟用的審核人 Contact。F9 另執行即時 F8 授權。帳戶核對也供 C-029 獨立核驗事件使用。
+ * 主要功能與流程：先確認固定平台及有效的 T00 數字頻道設定，再以正式案件 ID 讀取同產品的權威案件版本，核對已驗來源 Channel，僅在平台帳戶內解析唯一啟用的審核人 Contact。F9 另執行即時 F8 授權；只有已確認的同案補件會提供舊卡結果。帳戶核對也供 C-029 獨立核驗事件使用。
  * 使用邊界與維護：平台帳戶與 T00 只能由 Host 組裝提供。來源使用已驗簽的 Webhook，Contact 與案件資料不快取或發布給外部。每個查詢重驗實際返回的正式身分與範圍。
  * 資源與驗證：同步 SDK 由 F9 操作借出，返回後由該操作釋放。前後尊重取消，資料重複與真正 SDK 故障原樣交 F9 診斷與租約管理。離線測試使用合成 SDK，驗證跨範圍拒絕、舊版本拒絕及來源解析。
  */
@@ -14,7 +14,7 @@ using SpeechMessage.Approvals;
 namespace SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 
 /// <summary>限制 F9 一般開通審核的案件、平台及來源 Channel，權限則由即時 F8 決定。</summary>
-internal sealed class PlatformApprovalScopePolicy(Guid platformAccountId, string platformChannelId) : IApprovalScopePolicy
+internal sealed class PlatformApprovalScopePolicy(Guid platformAccountId, string platformChannelId) : IApprovalTypedScopePolicy
 {
     private const string Account = "account";
     private const string Application = "new_tenantapplication";
@@ -62,20 +62,32 @@ internal sealed class PlatformApprovalScopePolicy(Guid platformAccountId, string
     }
 
     /// <summary>消耗操作憑證前重新核對案件版本、平台與 Contact，防止轉移或撤銷後繼續處理。</summary>
-    public Task<bool> ValidatePlatformDecisionAsync(IOrganizationService service, Guid tenantId, string approvalType,
-        string subjectEntity, Guid subjectId, Actor actor, CancellationToken cancellationToken)
+    public async Task<bool> ValidatePlatformDecisionAsync(IOrganizationService service, Guid tenantId, string approvalType,
+        string subjectEntity, Guid subjectId, Actor actor, CancellationToken cancellationToken) =>
+        await ValidateTypedPlatformDecisionAsync(service, tenantId, approvalType, subjectEntity, subjectId, actor,
+            cancellationToken).ConfigureAwait(false) == ApprovalTypedDispatchStatus.Ready;
+
+    /// <summary>完整核對平台及審核人後，再區分同案內容已更新。缺版本或來源資格不符時不公開舊卡分類。</summary>
+    public Task<ApprovalTypedDispatchStatus> ValidateTypedPlatformDecisionAsync(IOrganizationService service, Guid tenantId,
+        string approvalType, string subjectEntity, Guid subjectId, Actor actor, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!IsConfiguredPlatformTenant(tenantId) || actor.TenantId != tenantId ||
             actor.Product != GoodShepherd2Product.Name || actor.ContactId == Guid.Empty ||
             !VerificationEventType.TryParseReview(approvalType, out int version))
-            return Task.FromResult(false);
+            return Task.FromResult(ApprovalTypedDispatchStatus.Forbidden);
         Entity? row = ReadCase(service, subjectEntity, subjectId, cancellationToken);
-        if (row is null || !HasVersion(row, version) || !IsActiveTestPlatform(service, platformAccountId, cancellationToken))
-            return Task.FromResult(false);
+        if (row is null || !row.Attributes.TryGetValue("new_reviewversion", out object? value) ||
+            value is not int publishedVersion || publishedVersion < version ||
+            !IsActiveTestPlatform(service, platformAccountId, cancellationToken))
+            return Task.FromResult(ApprovalTypedDispatchStatus.Forbidden);
+
         Entity contact = service.Retrieve(Contact, actor.ContactId, new ColumnSet("statecode", "parentcustomerid"));
         cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult(contact.Id == actor.ContactId && IsPlatformContact(contact));
+        if (contact.Id != actor.ContactId || !IsPlatformContact(contact))
+            return Task.FromResult(ApprovalTypedDispatchStatus.Forbidden);
+        return Task.FromResult(publishedVersion == version
+            ? ApprovalTypedDispatchStatus.Ready : ApprovalTypedDispatchStatus.StaleVersion);
     }
 
     /// <summary>以本產品及正式案件 ID 查詢，並核對 SDK 實際回傳的完整身分。</summary>

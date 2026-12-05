@@ -227,6 +227,81 @@ public sealed class ApprovalServiceTests
         Assert.Equal(f.Row.Id, card.ApprovalId); Assert.Equal(1, f.Created); Assert.Equal(1, f.CreateCalls); Assert.Equal(0, f.Faulted);
     }
 
+    /// <summary>模擬首張卡已建立但發送前 Host 中斷。跨實例重建同一憑證、正式 ID 和原效期，無第二次 Create 或更新。</summary>
+    [Fact]
+    public async Task CreateOrRecover_PlatformRestartUsesSameCardAndOriginalExpiry()
+    {
+        await using var f = new Fixture();
+        using var signer = new SyntheticCardProtector();
+        await using var original = f.CreateService(PlatformPolicy(f, f.Request), signer);
+        var first = await original.CreateOrRecoverAsync(f.Request);
+        await original.DisposeAsync();
+
+        await using var restarted = f.CreateService(PlatformPolicy(f, f.Request), signer);
+        var resumed = await restarted.CreateOrRecoverAsync(f.Request);
+        Assert.Equal(InputFrom(first), InputFrom(resumed));
+        Assert.Equal(first.ExpiresAt, resumed.ExpiresAt);
+        Assert.Equal(1, f.CreateCalls);
+        Assert.Equal(1, f.Created);
+        Assert.Equal(0, f.UpdateAttempts);
+        Assert.Equal(f.Acquired, f.Released);
+    }
+
+    /// <summary>注入教會範圍、舊版、到期、結案及摘要不符，全部拒絕且不增加已建立的審核或消耗現有憑證。</summary>
+    [Theory]
+    [InlineData("church")]
+    [InlineData("stale")]
+    [InlineData("expired")]
+    [InlineData("decided")]
+    [InlineData("hash")]
+    public async Task CreateOrRecover_RejectsInvalidPlatformRowWithoutWrite(string scenario)
+    {
+        await using var f = new Fixture();
+        using var signer = new SyntheticCardProtector();
+        await using var original = f.CreateService(PlatformPolicy(f, f.Request), signer);
+        await original.CreateOrRecoverAsync(f.Request);
+        if (scenario == "hash") f.Row["new_tokenhash"] = new string('0', 64);
+        if (scenario == "expired") f.Row["new_expiresat"] = Fixture.Now.UtcDateTime;
+        if (scenario == "decided") f.Row["new_status"] = new OptionSetValue(100000003);
+        var recoveryPolicy = PlatformPolicy(f, f.Request, scenario != "church", scenario != "stale");
+        await using var restarted = f.CreateService(recoveryPolicy, signer);
+
+        await Assert.ThrowsAnyAsync<InvalidOperationException>(() => restarted.CreateOrRecoverAsync(f.Request));
+        Assert.Equal(1, f.CreateCalls);
+        Assert.Equal(0, f.UpdateAttempts);
+        Assert.Equal(f.Acquired, f.Released);
+    }
+
+    /// <summary>本案例固定平台與權威同版判定，拒絕兩種情境時不能退回教會建立。</summary>
+    private static IApprovalScopePolicy PlatformPolicy(Fixture f, ApprovalRequest request,
+        bool isPlatform = true, bool isCurrent = true)
+    {
+        var scope = new Mock<IApprovalScopePolicy>(MockBehavior.Strict);
+        scope.Setup(p => p.IsPlatformTenant(f.TenantId)).Returns(isPlatform);
+        scope.Setup(p => p.ValidatePlatformCreateAsync(It.IsAny<IOrganizationService>(), request, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(isCurrent);
+        return scope.Object;
+    }
+
+    /// <summary>本案例專用短命測試密碼學 owner。測試結束清除金鑰，從不讀取 Host 或機器密鑰。</summary>
+    private sealed class SyntheticCardProtector : IPlatformApprovalCardProtector, IDisposable
+    {
+        private readonly byte[] key = RandomNumberGenerator.GetBytes(32);
+
+        /// <summary>產生確定性的同案憑證，寄存器上的正式 ID 變化時必須產生不同結果。</summary>
+        public void Derive(Guid organizationId, Guid approvalId, ApprovalRequest request, Span<byte> credential)
+        {
+            Span<byte> input = stackalloc byte[48];
+            organizationId.TryWriteBytes(input[..16]);
+            approvalId.TryWriteBytes(input[16..32]);
+            request.SubjectId.TryWriteBytes(input[32..]);
+            HMACSHA256.HashData(key, input, credential);
+        }
+
+        /// <summary>確定性清除測試 owner 所持有的複本。</summary>
+        public void Dispose() => CryptographicOperations.ZeroMemory(key);
+    }
+
     /// <summary>固定平台 account 的建立必須經選擇性權威 policy，且 Create 完成後只由 service 歸還租約。</summary>
     [Fact]
     public async Task Create_PlatformTenant_UsesScopePolicyAndReleasesLease()
@@ -676,8 +751,9 @@ public sealed class ApprovalServiceTests
         }
 
         /// <summary>為單一測試建立獨立服務並注入該案 policy；SDK、組織、Access 與 lease factory 仍由本 fixture 控管。</summary>
-        internal DataverseApprovalService CreateService(IApprovalScopePolicy? scopePolicy) =>
-            new(Acquire, accessPolicy, diagnostics, "GoodShepherd2", OrganizationId, new Clock(), scopePolicy);
+        internal DataverseApprovalService CreateService(IApprovalScopePolicy? scopePolicy,
+            IPlatformApprovalCardProtector? protector = null) =>
+            new(Acquire, accessPolicy, diagnostics, "GoodShepherd2", OrganizationId, new Clock(), scopePolicy, protector);
 
         /// <summary>固定權威租戶，只有本案資料具有此關係。</summary>
         internal Guid TenantId { get; }
@@ -818,6 +894,20 @@ public sealed class ApprovalServiceTests
                 return result;
             }
             Assert.Equal("new_approval", expression.EntityName);
+            if (expression.Criteria.Conditions.Count == 4)
+            {
+                Assert.Equal(EventColumns, expression.Criteria.Conditions.Select(c => c.AttributeName));
+                Assert.All(expression.Criteria.Conditions, c => Assert.Equal(ConditionOperator.Equal, c.Operator));
+                lock (sync)
+                {
+                    var matches = rows.Values.Where(entity => expression.Criteria.Conditions.All(c =>
+                    {
+                        object actual = entity[c.AttributeName];
+                        return Equals(actual is EntityReference reference ? reference.Id : actual, c.Values.Single());
+                    })).Take(2).Select(Copy).ToArray();
+                    return new EntityCollection(matches);
+                }
+            }
             var condition = Assert.Single(expression.Criteria.Conditions);
             Assert.Equal("new_approvalid", condition.AttributeName); Assert.Equal(ConditionOperator.Equal, condition.Operator);
             lock (sync)

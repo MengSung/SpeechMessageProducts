@@ -25,13 +25,13 @@ internal static class ReviewFlexBuilder
     /// </summary>
     internal static async Task<FlexMessage> CreateInitialAsync(TenantApplication application, Guid platformTenantId,
         IReadOnlyList<string> rejectionReasons, TimeSpan validFor, VerificationPostbackSigner signer,
-        IApprovalService approvals, CancellationToken ct)
+        Func<ApprovalRequest, CancellationToken, Task<ApprovalCard>> issueCard, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        ArgumentNullException.ThrowIfNull(approvals);
+        ArgumentNullException.ThrowIfNull(issueCard);
         var request = Build(application, platformTenantId, rejectionReasons, validFor);
         var verification = BuildVerificationButtons(application, signer);
-        var approval = await approvals.CreateAsync(request, ct).ConfigureAwait(false);
+        var approval = await issueCard(request, ct).ConfigureAwait(false);
         if (approval.Messages is not [FlexMessage { Contents: BubbleContainer { Footer: { } footer } } result])
             throw new InvalidOperationException("The initial approval did not provide its canonical Flex.");
 

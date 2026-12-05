@@ -1,8 +1,8 @@
 /*
 檔案整體說明
 目的與定位：提供 G1-1 的受保護申請 correlation 查詢與送件 endpoints，固定掛在 GoodShepherd2 Web Host 與線 A composition root。
-主要功能與流程：Add 在主機建置期間拒絕教會與 SpeechMessage Login Channel ID 重複，再註冊 server-owned clock/ID generators/ApplyService/D365 store；Map 發布 GET existing 與 POST apply。每筆 request 先驗證 bearer ID Token 對 server-configured SpeechMessage Login Channel，從官方回應 sub 傳入 Core；本文以 4 KiB 上限及嚴格 JSON 欄位檢查，結果只投影 outcome、correlation、本人案件號或衝突末四碼。
-信任與隔離：教會與 SpeechMessage 的 audience 必須是不同 LINE Login Channel，否則拒絕建立 Host；這項設定檢查防止兩個入口接受同一 audience token。從已驗證 Login Channel 與 sub 建立 Data Protection 目的，封裝伺服器產生的 correlation GUID。查詢從受保護標頭恢復同一填寫；送件在讀 D365 前拒絕無效或帳號不符的憑據。期限為 24 小時；憑據不含可直接使用的身分與權限。API 回應不含 TenantApplication、Contact、教會欄位或 SDK 結果。
+主要功能與流程：Add 在主機建置期間拒絕教會與 SpeechMessage Login Channel ID 重複，再註冊 server-owned clock/ID generators/ApplyService/D365 store；Map 發布 GET existing 與 POST apply。每筆 request 先驗證 bearer ID Token 對 server-configured SpeechMessage Login Channel，從官方回應 sub 傳入 Core；本文以 4 KiB 上限及嚴格 JSON 欄位檢查，結果只投影 outcome、correlation、本人案件號或衝突末四碼。配置平台發卡後，只有 POST 初次建立或同本人原表單重送才續送首張卡。
+信任與隔離：教會與 SpeechMessage 的 audience 必須是不同 LINE Login Channel，否則拒絕建立 Host；申請及後續啟用入口共用同一驗證方法。從已驗證 Login Channel 與 sub 建立 Data Protection 目的，封裝伺服器產生的 correlation GUID。查詢從受保護標頭恢復同一填寫；送件在讀 D365 前拒絕無效或帳號不符的憑據。期限為 24 小時；憑據不含可直接使用的身分與權限。API 回應不含 TenantApplication、Contact、教會欄位或 SDK 結果。
 資源與失敗：ID Token verifier 由 scoped HttpClientFactory owner 持有，endpoint 不處置借入 verifier；讀取的 ArrayPool buffer 在 finally 零化後歸還。D365 store 每操作短命 lease 並確定 Dispose。無效 token 與明確 ApplicationValidationException 回固定 401/400；資料層及其他服務故障保留原 Exception 交 Program 共用 diagnostics，避免同名 ArgumentException 被偽裝成使用者輸入錯誤。caller cancellation 原樣傳遞。
 驗證方式：ApplyEndpointTests 以真實 Program.BuildApplication/Kestrel、合成官方驗證回應及 Host-local atomic store 驗證 A/B 身分隔離、同 correlation 重送、並行 duplicate guard、無同意拒絕及匿名 401。離線結果不代表 D365 替代鍵 readback 或 LINE 實機驗收。
 */
@@ -132,8 +132,15 @@ internal static class ApplyEndpoints
             var submission = new ApplicationSubmission(request.OrganizationName!, request.OrganizationAddress!,
                 request.EstimatedMemberCount, request.TaxId, request.RegistrationNumber,
                 request.ContactName!, request.ContactPhone!, request.ContactEmail, request.ConsentAccepted);
-            var result = await applyService.ApplyAsync(identityResult.Identity!.UserId,
-                correlationId, submission, context.RequestAborted).ConfigureAwait(false);
+            string applicantId = identityResult.Identity!.UserId;
+            var result = await applyService.ApplyAsync(applicantId, correlationId, submission, context.RequestAborted)
+                .ConfigureAwait(false);
+            if ((result.Outcome is ApplyOutcome.Created or ApplyOutcome.AlreadySubmitted) &&
+                context.RequestServices.GetService<InitialReviewNotification>() is { } notification)
+            {
+                await notification.SendForSubmissionAsync(context.RequestServices.GetRequiredService<ITenantApplicationStore>(),
+                    result, applicantId, context.RequestAborted).ConfigureAwait(false);
+            }
             return Project(result, request.Correlation);
         }
         catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested) { throw; }

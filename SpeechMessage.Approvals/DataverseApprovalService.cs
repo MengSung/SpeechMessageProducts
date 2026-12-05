@@ -1,7 +1,7 @@
 /*
  * 檔案整體說明
  * 目的與定位：F9 固定產品及組織的審核資料 owner，透過短命獨占 SDK 租約完成建立、Actor 解析及 RowVersion 決定。
- * 主要功能與流程：建立使用權威事件唯一鍵與隨機 token hash；決定重新檢查有效 Actor、租戶、F8 權限及到期，條件衝突只讀完整終態，不以應用鎖代替跨程序一致性。
+ * 主要功能與流程：一般建立使用權威事件唯一鍵與隨機 token hash。核定的平台首張卡可沿同一事件恢復，重建的憑證必須核對已存摘要及原效期。決定重新檢查有效 Actor、租戶、F8 權限及到期，條件衝突只讀完整終態，不以應用鎖代替跨程序一致性。
  * 每次租約只讀已發布的審核表 Entity 與 Attributes 中繼資料，取得 D365 9.1 在純 Entity 範圍省略的 Keys；唯一鍵缺失仍在任何寫入前拒絕。平台最終決定分兩次借用 SDK，產品預檢、F8 與續作時不持有 F9 租約，關閉仍等候整次分派。
  * 使用邊界與維護：每次候選、token、Entity 只在當次操作存續，不快取使用者資料；工廠固定組織與有界傳輸，SDK 返回後才 fault／Dispose。關閉拒絕新操作並排空既有工作，取消不能遺棄租約或掩蓋已提交成功，故障交共用診斷保留真實 Exception。
  */
@@ -22,7 +22,7 @@ namespace SpeechMessage.Approvals;
 
 /// <summary>審核資料及生命週期的唯一 owner；不擁有借用的池、授權來源或 diagnostics。</summary>
 public sealed class DataverseApprovalService : IApprovalService, IApprovalActorResolver,
-    IApprovalTypedEventDispatcher, IAsyncDisposable
+    IApprovalTypedEventDispatcher, IPlatformApprovalCardService, IAsyncDisposable
 {
     private readonly Func<CancellationToken, IApprovalDataverseLease> acquire;
     private readonly IAccessPolicy policy;
@@ -31,6 +31,7 @@ public sealed class DataverseApprovalService : IApprovalService, IApprovalActorR
     private readonly Guid organizationId;
     private readonly TimeProvider clock;
     private readonly IApprovalScopePolicy? scopePolicy;
+    private readonly IPlatformApprovalCardProtector? cardProtector;
     private readonly object lifecycle = new();
     private readonly TaskCompletionSource drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int active;
@@ -39,7 +40,7 @@ public sealed class DataverseApprovalService : IApprovalService, IApprovalActorR
     /// <summary>組合根綁定固定產品、組織與時間；不能由請求提供連線或路由。</summary>
     public DataverseApprovalService(Func<CancellationToken, IApprovalDataverseLease> acquire, IAccessPolicy policy,
         ExceptionDiagnostics diagnostics, string product, Guid organizationId, TimeProvider? timeProvider = null,
-        IApprovalScopePolicy? scopePolicy = null)
+        IApprovalScopePolicy? scopePolicy = null, IPlatformApprovalCardProtector? cardProtector = null)
     {
         ArgumentNullException.ThrowIfNull(acquire); ArgumentNullException.ThrowIfNull(policy); ArgumentNullException.ThrowIfNull(diagnostics);
         if (product is not ("GoodShepherd2" or "GoodButler" or "GoodGuild") || organizationId == Guid.Empty)
@@ -47,17 +48,26 @@ public sealed class DataverseApprovalService : IApprovalService, IApprovalActorR
         this.acquire = acquire; this.policy = policy; this.diagnostics = diagnostics; this.product = product;
         this.organizationId = organizationId; this.scopePolicy = scopePolicy;
         clock = timeProvider ?? TimeProvider.System;
+        this.cardProtector = cardProtector;
     }
 
     /// <summary>建立並確認同一正式 ID 的審核，未知提交不換 ID 重送。</summary>
-    public Task<ApprovalCard> CreateAsync(ApprovalRequest request, CancellationToken ct = default) => OperationAsync(async () =>
+    public Task<ApprovalCard> CreateAsync(ApprovalRequest request, CancellationToken ct = default) =>
+        OperationAsync(() => CreateCoreAsync(request, recoverable: false, ct), ct);
+
+    /// <summary>在獨立可選入口內重驗平台與目前案件，原事件已存在時僅讀取及比對憑證，不重新計算效期或修改資料。</summary>
+    public Task<ApprovalCard> CreateOrRecoverAsync(ApprovalRequest request, CancellationToken cancellationToken = default) =>
+        OperationAsync(() => CreateCoreAsync(request, recoverable: true, cancellationToken), cancellationToken);
+
+    /// <summary>兩種建立共用唯一鍵、正式 ID 及未知提交處理。只有固定平台選擇恢復時才使用專用憑證。</summary>
+    private async Task<ApprovalCard> CreateCoreAsync(ApprovalRequest request, bool recoverable, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
+        if (recoverable && (cardProtector is null || scopePolicy?.IsPlatformTenant(request.TenantId) is not true))
+            throw InvalidData();
+
         Guid id = Guid.NewGuid();
-        byte[] random = RandomNumberGenerator.GetBytes(32);
-        string token, hash;
-        try { token = Convert.ToHexStringLower(random); hash = Convert.ToHexStringLower(SHA256.HashData(random)); }
-        finally { CryptographicOperations.ZeroMemory(random); }
+        var (token, hash) = IssueCredential(request, id, recoverable);
         // D365 datetime 傳輸以整秒穩定回讀，避免同一事件因儲存精度正規化而誤判未知提交。
         DateTimeOffset expires = DateTimeOffset.FromUnixTimeSeconds((clock.GetUtcNow() + request.ValidFor).ToUnixTimeSeconds());
         var candidate = new Entity("new_approval", id) { ["new_name"] = request.Title,
@@ -74,6 +84,8 @@ public sealed class DataverseApprovalService : IApprovalService, IApprovalActorR
                 {
                     if (!await scopePolicy.ValidatePlatformCreateAsync(service, request, ct).ConfigureAwait(false))
                         throw InvalidData();
+                    if (recoverable && FindEvent(service, request, ct) is { } existing)
+                        return RecoverCard(existing, request);
                 }
                 else
                 {
@@ -89,6 +101,16 @@ public sealed class DataverseApprovalService : IApprovalService, IApprovalActorR
                 // 已確認提交；取消不能把已建立記錄隱藏成未送出。只讀相同 ID，不再送 Create。
                 return ConfirmCreated(service, id, request, token, hash, expires, CancellationToken.None);
             }, "Approvals.Create", ct, false).ConfigureAwait(false);
+        }
+        catch (ApprovalEventAlreadyExistsException) when (attempted && recoverable)
+        {
+            // 僅處理精確四欄鍵的並行勝者。重新核對同案當前版本，再讀既有待決記錄。
+            return await LeaseAsync(async service =>
+            {
+                if (!await scopePolicy!.ValidatePlatformCreateAsync(service, request, ct).ConfigureAwait(false))
+                    throw InvalidData();
+                return RecoverCard(FindEvent(service, request, ct) ?? throw InvalidData(), request);
+            }, "Approvals.RecoverPlatformCard", ct).ConfigureAwait(false);
         }
         catch (Exception original) when (attempted && Uncertain(original))
         {
@@ -112,7 +134,59 @@ public sealed class DataverseApprovalService : IApprovalService, IApprovalActorR
             if (failure is not ApprovalEventAlreadyExistsException) Report(failure, "Approvals.Create", ct);
             throw;
         }
-    }, ct);
+    }
+
+    /// <summary>用 operation-local 緩衝產生憑證及保存用摘要。緩衝在兩個出口均確定清除。</summary>
+    private (string Token, string Hash) IssueCredential(ApprovalRequest request, Guid id, bool recoverable)
+    {
+        Span<byte> bytes = stackalloc byte[32];
+        Span<byte> hash = stackalloc byte[32];
+        try
+        {
+            if (recoverable) cardProtector!.Derive(organizationId, id, request, bytes);
+            else RandomNumberGenerator.Fill(bytes);
+            SHA256.HashData(bytes, hash);
+            return (Convert.ToHexStringLower(bytes), Convert.ToHexStringLower(hash));
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(bytes);
+            CryptographicOperations.ZeroMemory(hash);
+        }
+    }
+
+    /// <summary>以已發布的四欄唯一事件鍵查詢，最多讀二列偵測歧義，不採任何候選預設值。</summary>
+    private static Entity? FindEvent(IOrganizationService service, ApprovalRequest request, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var query = new QueryExpression("new_approval") { TopCount = 2, ColumnSet = Columns() };
+        query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, request.TenantId);
+        query.Criteria.AddCondition("new_type", ConditionOperator.Equal, request.Type);
+        query.Criteria.AddCondition("new_subjectentity", ConditionOperator.Equal, request.SubjectEntity);
+        query.Criteria.AddCondition("new_subjectid", ConditionOperator.Equal, request.SubjectId.ToString("N"));
+        EntityCollection result = service.RetrieveMultiple(query);
+        ct.ThrowIfCancellationRequested();
+        if (result is null || result.MoreRecords || result.Entities.Count > 1) throw InvalidData();
+        return result.Entities.SingleOrDefault();
+    }
+
+    /// <summary>重驗正式記錄範圍、原效期與已存摘要。結案或到期只拒絕重送，資料不符則交固定錯誤，不交付憑證。</summary>
+    private ApprovalCard RecoverCard(Entity row, ApprovalRequest request)
+    {
+        State state = Parse(row);
+        if (state.Tenant != request.TenantId || state.Type != request.Type || state.SubjectEntity != request.SubjectEntity ||
+            state.SubjectId != request.SubjectId || state.Feature != request.ApproverFeature ||
+            !state.Reasons.SequenceEqual(request.RejectReasons, StringComparer.Ordinal) ||
+            row.GetAttributeValue<string>("new_name") != request.Title)
+            throw InvalidData();
+        if (state.Status != 100000000 || clock.GetUtcNow() >= state.Expires)
+            throw new ApprovalEventAlreadyExistsException();
+
+        var (token, hash) = IssueCredential(request, row.Id, recoverable: true);
+        if (!CryptographicOperations.FixedTimeEquals(Convert.FromHexString(hash), Convert.FromHexString(state.Hash)))
+            throw InvalidData();
+        return new ApprovalCard(row.Id, state.Expires, request, token);
+    }
 
     /// <summary>透過即時權限與資料庫 CAS 選出唯一勝者；只有授權後可讀既有決定者。</summary>
     public Task<ApprovalOutcome> DecideAsync(ApprovalDecisionInput input, Actor actor, CancellationToken ct = default) =>
@@ -245,6 +319,15 @@ public sealed class DataverseApprovalService : IApprovalService, IApprovalActorR
 
             status = await LeaseAsync(service => CommitTypedDecisionAsync(service, candidate, input.Decision, cancellationToken),
                 "Approvals.CommitTypedDecision", cancellationToken).ConfigureAwait(false);
+            if (status == ApprovalTypedDispatchStatus.StaleVersion)
+            {
+                // 讀回新版本後再次驗 F8，此時 F9 租約已歸還。不把已撤權的事件交給回覆端。
+                var currentAccess = await policy.AuthorizeAsync(candidate.Actor, candidate.Event.ApproverFeature,
+                    AccessOperation.Update, new DataScope(candidate.Actor.TenantId, null, null), cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!currentAccess.Allowed || currentAccess.Scope != ScopeLevel.Tenant)
+                    return new ApprovalTypedDispatchResult(ApprovalTypedDispatchStatus.Forbidden);
+            }
             if (status != ApprovalTypedDispatchStatus.Ready)
                 return TypedResult(status, candidate.Event);
 
@@ -310,8 +393,18 @@ public sealed class DataverseApprovalService : IApprovalService, IApprovalActorR
         Entity row = Find(service, id, ct) ?? throw InvalidData();
         State current = Parse(row);
         if (!SameTypedEvent(candidate.State, current))
-            return ApprovalTypedDispatchStatus.StaleVersion;
-        if (!await scopePolicy!.ValidatePlatformDecisionAsync(service, current.Tenant, current.Type,
+            return ApprovalTypedDispatchStatus.Forbidden;
+
+        if (scopePolicy is IApprovalTypedScopePolicy typed)
+        {
+            var validation = await typed.ValidateTypedPlatformDecisionAsync(service, current.Tenant, current.Type,
+                current.SubjectEntity, current.SubjectId, candidate.Actor, ct).ConfigureAwait(false);
+            if (validation is ApprovalTypedDispatchStatus.Forbidden or ApprovalTypedDispatchStatus.StaleVersion)
+                return validation;
+            if (validation != ApprovalTypedDispatchStatus.Ready)
+                throw InvalidData();
+        }
+        else if (!await scopePolicy!.ValidatePlatformDecisionAsync(service, current.Tenant, current.Type,
             current.SubjectEntity, current.SubjectId, candidate.Actor, ct).ConfigureAwait(false))
             return ApprovalTypedDispatchStatus.Forbidden;
 

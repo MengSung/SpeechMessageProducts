@@ -5,7 +5,7 @@
  * 使用邊界與維護：固定平台帳戶及頻道由 Host 設定提供，簽章金鑰在測試內即時產生。錯頻道、變造動作、撤權、舊卡及重送全部驗證寫入次數。注入停用、取消測試旗標或換成不同 ID 的平台帳戶，須在查詢 Contact 前拒絕。
  * 資源與驗證：SDK 租約透過合成計數核對歸還；事件 scope 與 127.0.0.1 Host 皆確定處置。測試不連 LINE 或 D365。
  * 租約故障案例：從 Host 的事件 scope 借用正式核驗處理器，注入同步查詢逾時、呼叫端取消及歸還失敗。核對原例外、淘汰與歸還順序，並確認讀取失敗或歸還失敗都不交付營運身分。
- * 最終決定案例：合成 SDK 讀回 F9 的正式識別、發行結構與條件更新，真 F9 和產品處理器共用此 Host。竄改憑證、核驗未完整、撤權與重送各驗寫入界線，並核對帳戶配發與 3a 操作只接收原案。推播替身在核准通知到達時驗證 3a 已先切換，並檢查收件人。
+ * 最終決定案例：合成 SDK 讀回 F9 的正式識別、發行結構與條件更新，真 F9 和產品處理器共用此 Host。竄改憑證、核驗未完整、撤權、預檢後補件與重送各驗寫入界線，並核對帳戶配發與 3a 操作只接收原案。推播替身在核准通知到達時驗證 3a 已先切換，並檢查收件人。
  */
 using System.Collections.Concurrent;
 using System.Diagnostics;
@@ -386,7 +386,20 @@ public sealed class VerificationPostbackHostingTests
         var roster = new Mock<IReviewOperatorRoster>(MockBehavior.Strict);
         roster.Setup(r => r.IsOperatorAsync(contactId, It.IsAny<CancellationToken>())).ReturnsAsync(() => allowed);
         var store = new Mock<IReviewStore>(MockBehavior.Strict);
-        store.Setup(s => s.FindByIdAsync(Product, current.Id, It.IsAny<CancellationToken>())).ReturnsAsync(() => current);
+        bool supplementAfterRead = false;
+        bool revokeWhenSupplement = false;
+        store.Setup(s => s.FindByIdAsync(Product, current.Id, It.IsAny<CancellationToken>())).ReturnsAsync(() =>
+        {
+            TenantApplication snapshot = current;
+            if (supplementAfterRead)
+            {
+                supplementAfterRead = false;
+                current = CreateApplication(new VerificationChecklist(), "3", snapshot.Id, reviewVersion: 3);
+                caseRow["new_reviewversion"] = 3;
+                if (revokeWhenSupplement) allowed = false;
+            }
+            return snapshot;
+        });
         store.Setup(s => s.TryUpdateReviewAsync(It.IsAny<ReviewMutation>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((ReviewMutation mutation, CancellationToken _) =>
             {
@@ -465,6 +478,24 @@ public sealed class VerificationPostbackHostingTests
         provisioning.VerifyNoOtherCalls();
         allowed = true;
         current = CreateApplication(new VerificationChecklist(true, true, true), "2", current.Id);
+        supplementAfterRead = true;
+        await SendAsync(host, "stale-f9-after-preflight", approve);
+        Assert.False(supplementAfterRead);
+        Assert.Contains(("申請內容已更新，請看最新卡片。", "wh-stale-f9-after-preflight"), push.Deliveries);
+        caseRow["new_reviewversion"] = 2;
+        current = CreateApplication(new VerificationChecklist(true, true, true), "2", current.Id);
+        supplementAfterRead = true;
+        revokeWhenSupplement = true;
+        await SendAsync(host, "stale-f9-after-revocation", approve);
+        Assert.False(supplementAfterRead);
+        Assert.DoesNotContain(push.Deliveries, delivery => delivery.EventKey == "wh-stale-f9-after-revocation");
+        sdk.Verify(s => s.Execute(It.IsAny<UpdateRequest>()), Times.Never);
+        store.Verify(s => s.TryUpdateReviewAsync(It.IsAny<ReviewMutation>(), It.IsAny<CancellationToken>()), Times.Never);
+        provisioning.VerifyNoOtherCalls();
+
+        allowed = true;
+        caseRow["new_reviewversion"] = 2;
+        current = CreateApplication(new VerificationChecklist(true, true, true), "2", current.Id);
         await SendAsync(host, "valid-f9-approval", approve);
         await SendAsync(host, "valid-f9-approval", approve);
 
@@ -474,6 +505,7 @@ public sealed class VerificationPostbackHostingTests
         provisioning.Verify(p => p.EnsureTenantAsync(It.IsAny<TenantApplication>(), It.IsAny<CancellationToken>()), Times.Once);
         Assert.Collection(push.Deliveries,
             delivery => Assert.Equal(("請完成三項核驗後再核准。", "wh-incomplete-checklist"), delivery),
+            delivery => Assert.Equal(("申請內容已更新，請看最新卡片。", "wh-stale-f9-after-preflight"), delivery),
             delivery =>
             {
                 Assert.EndsWith($"https://liff.line.me/synthetic-speechmessage-liff-id/activate/?applicationId={caseRow.Id:D}",
@@ -612,8 +644,8 @@ public sealed class VerificationPostbackHostingTests
         }
     }
 
-    /// <summary>建立合成開通案，同案更新保留正式識別與建卡版本，只更新 checklist 及資料列版本。</summary>
-    private static TenantApplication CreateApplication(VerificationChecklist checklist, string version, Guid? id = null)
+    /// <summary>建立合成開通案，同案更新保留正式識別；只有模擬補件才指定新的內容版本。</summary>
+    private static TenantApplication CreateApplication(VerificationChecklist checklist, string version, Guid? id = null, int reviewVersion = 2)
     {
         const string number = "GS-2026-0001";
         const string taxId = "12345678";
@@ -621,6 +653,6 @@ public sealed class VerificationPostbackHostingTests
         return new TenantApplication(id ?? Guid.NewGuid(), Product, Guid.NewGuid(), number,
             "合成教會", null, null, taxId, null, "合成申請人", "0900000000", null, OperatorLineId,
             status, checklist, new ApplicationConsent("v1", DateTime.UnixEpoch),
-            OpenGuard.Create(status, number, taxId, null), version, reviewVersion: 2);
+            OpenGuard.Create(status, number, taxId, null), version, reviewVersion: reviewVersion);
     }
 }

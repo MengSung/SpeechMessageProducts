@@ -117,13 +117,16 @@ internal static class GoodShepherd2LaneComposition
             provider.GetRequiredService<IPlatformApplicationPush>()));
 
         if (!Has<VerificationPostbackSigner>() || !Has<IReviewStore>() || !Has<IReviewOperatorRoster>() ||
-            !Has<IApprovalService>() || !Has<ILinePushGateway>() || !Has<IDataverseConnectionManager>() ||
+            !Has<IPlatformApprovalCardService>() || !Has<ILinePushGateway>() || !Has<IDataverseConnectionManager>() ||
+            string.IsNullOrEmpty(builder.Configuration[PlatformApprovalCardProtector.SigningKey]) ||
             !Has<ExceptionDiagnostics>() ||
             !Guid.TryParseExact(builder.Configuration["Channels:OrganizationId"], "D", out Guid organizationId) ||
             organizationId == Guid.Empty)
             return;
 
-        // 首張卡的兩類按鈕都必須可用才註冊發卡服務。解析只借用依賴，實際操作由送件流程另行呼叫。
+        // 首張卡的兩種簽章用途各有 Host 金鑰。實際查詢及發送由已核身的送件流程等候。
+        services.TryAddSingleton<IPlatformApprovalCardProtector>(provider =>
+            new PlatformApprovalCardProtector(provider.GetRequiredService<IConfiguration>(), channel!));
         services.TryAddScoped(provider =>
         {
             var roster = provider.GetRequiredService<IReviewOperatorRoster>();
@@ -131,7 +134,7 @@ internal static class GoodShepherd2LaneComposition
                 provider.GetRequiredService<IDataverseConnectionManager>(),
                 provider.GetRequiredService<ExceptionDiagnostics>(), organizationId);
             return new InitialReviewNotification(provider.GetRequiredService<IReviewStore>(),
-                provider.GetRequiredService<IApprovalService>(), provider.GetRequiredService<VerificationPostbackSigner>(),
+                provider.GetRequiredService<IPlatformApprovalCardService>(), provider.GetRequiredService<VerificationPostbackSigner>(),
                 new PlatformApplicationPush(provider.GetRequiredService<ILinePushGateway>()),
                 ct => recipients.ListOperatorsAsync(roster, ct), platformId, channel!);
         });

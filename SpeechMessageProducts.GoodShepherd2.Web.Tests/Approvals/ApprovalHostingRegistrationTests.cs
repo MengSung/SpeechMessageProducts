@@ -87,6 +87,8 @@ public sealed class ApprovalHostingRegistrationTests
             {
                 builder.Configuration[VerificationHosting.SigningKey] = Convert.ToBase64String(
                     System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+                builder.Configuration[PlatformApprovalCardProtector.SigningKey] = Convert.ToBase64String(
+                    System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
                 if (platformDependencies)
                     builder.Services.AddSingleton(Mock.Of<ITenantProvisioning>(MockBehavior.Strict));
             }
@@ -105,6 +107,7 @@ public sealed class ApprovalHostingRegistrationTests
             Assert.Equal(platformRegistered, probe.IsService(typeof(IApprovalScopePolicy)));
             bool initialCardRegistered = platformRegistered && useProductProcessor;
             Assert.Equal(initialCardRegistered, probe.IsService(typeof(InitialReviewNotification)));
+            Assert.Equal(initialCardRegistered, probe.IsService(typeof(IPlatformApprovalCardProtector)));
             var queueHandlers = builder.Services.Where(descriptor => descriptor.ServiceType == typeof(IWebhookEnvelopeHandler)).ToArray();
             Assert.Single(queueHandlers);
             Assert.NotNull(queueHandlers[0].ImplementationFactory);

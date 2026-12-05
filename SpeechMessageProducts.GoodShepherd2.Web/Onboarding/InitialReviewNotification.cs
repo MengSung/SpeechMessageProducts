@@ -14,13 +14,41 @@ using SpeechMessageProducts.GoodShepherd.Core.Onboarding;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 
-/// <summary>串接正式案件、營運名單、F9 建卡與 F5。送件後的自動續送須由定案的恢復流程呼叫。</summary>
-internal sealed class InitialReviewNotification(IReviewStore cases, IApprovalService approvals,
+/// <summary>串接正式案件、營運名單、F9 建卡與 F5。送件與同一表單重送使用相同的可恢復路徑。</summary>
+internal sealed class InitialReviewNotification(IReviewStore cases, IPlatformApprovalCardService approvals,
     VerificationPostbackSigner signer, PlatformApplicationPush push, Func<CancellationToken, Task<IReadOnlyList<string>>> listOperators,
     Guid platformId, string channelId)
 {
     /// <summary>保留此類通知的伺服器事件前綴，供既有 F5 主機辨識必須全員重驗 F8 的初次審核卡。</summary>
     internal const string OperationPrefix = "onboarding-review:";
+
+    private static readonly IReadOnlyList<string> RejectionReasons = Array.AsReadOnly(
+        new[] { "資格資料不符", "無法確認公開電話", "無法確認代表人" });
+
+    /// <summary>先以原表單與已驗身分讀回本案，再送同案同版首張卡。已結案或 F9 到期時保留既有送件結果。</summary>
+    internal async Task SendForSubmissionAsync(ITenantApplicationStore applications, ApplyResult result, string applicantId,
+        CancellationToken ct)
+    {
+        var application = await applications.FindByCorrelationIdAsync(GoodShepherd2Product.Name, result.CorrelationId, ct)
+            .ConfigureAwait(false);
+        if (application is null || application.Id == Guid.Empty || application.Product != GoodShepherd2Product.Name ||
+            application.CorrelationId != result.CorrelationId || application.CaseNumber != result.CaseNumber ||
+            !string.Equals(application.ApplicantLineUserId, applicantId, StringComparison.Ordinal))
+            throw new InvalidOperationException("The committed application could not be verified for its review notification.");
+        if (application.Status is not (ApplicationStatus.Submitted or ApplicationStatus.UnderReview)) return;
+        if (application.ReviewVersion is not > 0)
+            throw new InvalidOperationException("The committed application has no review version.");
+        try
+        {
+            if (!await SendAsync(application.Id, application.ReviewVersion.Value, RejectionReasons, TimeSpan.FromHours(48), ct)
+                .ConfigureAwait(false))
+                throw new InvalidOperationException("The initial review notification was not confirmed.");
+        }
+        catch (ApprovalEventAlreadyExistsException)
+        {
+            // 已決定或逾期的既有 F9 不重開，原送件仍有效；不把此狀態回報為新的送件失敗。
+        }
+    }
 
     /// <summary>只有等到 F5 確認接受才回成功。建卡或查詢中斷時向呼叫端保留原失敗供恢復。</summary>
     internal async Task<bool> SendAsync(Guid applicationId, int reviewVersion, IReadOnlyList<string> rejectionReasons,
@@ -41,7 +69,7 @@ internal sealed class InitialReviewNotification(IReviewStore cases, IApprovalSer
         if (operators.Count == 0) return false;
 
         var card = await ReviewFlexBuilder.CreateInitialAsync(application, platformId, rejectionReasons, validFor, signer,
-            approvals, ct).ConfigureAwait(false);
+            approvals.CreateOrRecoverAsync, ct).ConfigureAwait(false);
         var current = await cases.FindByIdAsync(GoodShepherd2Product.Name, applicationId, ct).ConfigureAwait(false);
         if (current is null || current.Id != application.Id || current.Product != application.Product ||
             current.Status != application.Status || current.ReviewVersion != reviewVersion ||

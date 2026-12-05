@@ -116,7 +116,7 @@ public sealed class ReviewFlexBuilderTests
         using var signer = new VerificationPostbackSigner(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
 
         var card = await ReviewFlexBuilder.CreateInitialAsync(application, platform, RejectionReasons,
-            TimeSpan.FromHours(48), signer, approvals, CancellationToken.None);
+            TimeSpan.FromHours(48), signer, approvals.CreateAsync, CancellationToken.None);
 
         var bubble = Assert.IsType<BubbleContainer>(card.Contents);
         var actions = bubble.Footer.Contents.Select(component =>
@@ -156,8 +156,8 @@ public sealed class ReviewFlexBuilderTests
             .ReturnsAsync(application)
             .ReturnsAsync(sameSnapshot ? application : CreateApplication(ApplicationStatus.UnderReview, "v8",
                 id: application.Id, correlationId: application.CorrelationId));
-        var approvals = new Mock<IApprovalService>(MockBehavior.Strict);
-        approvals.Setup(x => x.CreateAsync(It.Is<ApprovalRequest>(request => request.TenantId == platform &&
+        var approvals = new Mock<IPlatformApprovalCardService>(MockBehavior.Strict);
+        approvals.Setup(x => x.CreateOrRecoverAsync(It.Is<ApprovalRequest>(request => request.TenantId == platform &&
                 request.SubjectId == application.Id && request.Type == "tenantapplication_v7"), CancellationToken.None))
             .Returns((ApprovalRequest request, CancellationToken _) => Task.FromResult(CreateApprovalCard(request)));
         var gateway = new Mock<ILinePushGateway>(MockBehavior.Strict);
@@ -193,7 +193,7 @@ public sealed class ReviewFlexBuilderTests
         var application = CreateApplication(ApplicationStatus.Submitted, "v7");
         var cases = new Mock<IReviewStore>(MockBehavior.Strict);
         cases.Setup(x => x.FindByIdAsync("GoodShepherd2", application.Id, CancellationToken.None)).ReturnsAsync(application);
-        var approvals = new Mock<IApprovalService>(MockBehavior.Strict);
+        var approvals = new Mock<IPlatformApprovalCardService>(MockBehavior.Strict);
         var gateway = new Mock<ILinePushGateway>(MockBehavior.Strict);
         using var signer = new VerificationPostbackSigner(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
         var notify = new InitialReviewNotification(cases.Object, approvals.Object, signer, new PlatformApplicationPush(gateway.Object),
@@ -207,7 +207,7 @@ public sealed class ReviewFlexBuilderTests
     }
 
     /// <summary>只組一張由真模型渲染的測試卡。憑證為合成值，所有參照於本案結束後釋放。</summary>
-    private static ApprovalCard CreateApprovalCard(ApprovalRequest request) =>
+    internal static ApprovalCard CreateApprovalCard(ApprovalRequest request) =>
         (ApprovalCard)typeof(ApprovalCard).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single()
             .Invoke([Guid.NewGuid(), new DateTimeOffset(2026, 12, 6, 0, 0, 0, TimeSpan.Zero), request, new string('1', 64)]);
 

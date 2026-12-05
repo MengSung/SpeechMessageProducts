@@ -7,11 +7,18 @@
 */
 using System.Net;
 using System.Net.Http.Json;
+using System.Reflection;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Line.Messaging;
+using LineMessagingProcessor.Core.Gateway;
 using Microsoft.Extensions.DependencyInjection;
+using Moq;
+using SpeechMessage.Approvals;
 using SpeechMessage.Liff.AspNetCore;
 using SpeechMessageProducts.GoodShepherd.Core.Onboarding;
+using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 using SpeechMessageProducts.GoodShepherd2.Web.Tests.TestSupport;
 using Xunit;
 
@@ -108,6 +115,84 @@ public sealed class ApplyEndpointTests
         Assert.Equal("synthetic-a", Assert.Single(store.Applications).ApplicantLineUserId);
         Assert.Equal("台北市中正區測試路 1 號", Assert.Single(store.Applications).OrganizationAddress);
         Assert.Equal(120, Assert.Single(store.Applications).EstimatedMemberCount);
+    }
+
+    /// <summary>首張卡傳輸逾時後，正式送件入口只允許原申請人用同表單續送，不建立第二個案件或新的 F5 鍵。</summary>
+    [Fact]
+    public async Task ApplyForm_ReviewPushInterrupted_ReplaysOriginalCaseAndEvent()
+    {
+        var applications = new AtomicMemoryTenantApplicationStore();
+        var cases = new Mock<IReviewStore>(MockBehavior.Strict);
+        cases.Setup(store => store.FindByIdAsync("GoodShepherd2", It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, Guid id, CancellationToken _) => applications.Applications.SingleOrDefault(row => row.Id == id));
+
+        var f9 = new Mock<IPlatformApprovalCardService>(MockBehavior.Strict);
+        ApprovalCard? saved = null;
+        f9.Setup(service => service.CreateOrRecoverAsync(It.IsAny<ApprovalRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ApprovalRequest request, CancellationToken _) =>
+            {
+                Assert.Equal(Assert.Single(applications.Applications).Id, request.SubjectId);
+                Assert.Equal("tenantapplication_v1", request.Type);
+                return saved ??= ReviewFlexBuilderTests.CreateApprovalCard(request);
+            });
+        var push = new Mock<ILinePushGateway>(MockBehavior.Strict);
+        Guid platformId = Guid.NewGuid();
+        const string channel = "1234";
+        const string operatorId = "U22222222222222222222222222222222";
+        int attempts = 0;
+        string? originalPostback = null;
+        push.Setup(service => service.SendAsync(It.IsAny<PushScope>(), It.IsAny<IReadOnlyList<string>>(),
+                It.IsAny<IReadOnlyList<ISendMessage>>(), MessageCategory.Transactional, "onboarding-review:1",
+                It.IsAny<CancellationToken>()))
+            .Returns((PushScope scope, IReadOnlyList<string> users, IReadOnlyList<ISendMessage> messages,
+                MessageCategory _, string _, CancellationToken _) =>
+            {
+                Assert.Equal(platformId, scope.TenantId);
+                Assert.Equal(channel, scope.ChannelKey);
+                Assert.Equal(Assert.Single(applications.Applications).Id, scope.PlatformApplicationId);
+                Assert.Equal(operatorId, Assert.Single(users));
+                var body = Assert.IsType<BubbleContainer>(Assert.IsType<FlexMessage>(Assert.Single(messages)).Contents);
+                string postback = Assert.IsType<PostbackTemplateAction>(
+                    Assert.IsType<ButtonComponent>(body.Footer.Contents[3]).Action).Data;
+                if (Interlocked.Increment(ref attempts) == 1)
+                {
+                    originalPostback = postback;
+                    throw new TimeoutException("synthetic review transport");
+                }
+                Assert.Equal(originalPostback, postback);
+                return Task.FromResult((LinePushGatewayResult)typeof(LinePushGatewayResult)
+                    .GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single()
+                    .Invoke([1, false, PushRejectedReason.None, Array.Empty<SendBatchSummary>()]));
+            });
+
+        using var signer = new VerificationPostbackSigner(RandomNumberGenerator.GetBytes(32));
+        await using var host = new GoodShepherd2TestHost(services =>
+        {
+            services.AddSingleton<ITenantApplicationStore>(applications);
+            services.AddScoped(_ => new InitialReviewNotification(cases.Object, f9.Object, signer,
+                new PlatformApplicationPush(push.Object), _ => Task.FromResult<IReadOnlyList<string>>([operatorId]), platformId, channel));
+        }, new Dictionary<string, string?>
+        {
+            ["ThreeProducts:Line:SpeechMessageLogin:ChannelId"] = "2012805181"
+        });
+        await host.InitializeAsync();
+
+        string correlation = await IssueCorrelationAsync(host, ApplicantA);
+        using var first = await PostAsync(host, ApplicantA, correlation);
+        using var foreign = await PostAsync(host, ApplicantB, correlation);
+        using var existing = await ExistingAsync(host, ApplicantA, correlation);
+        Assert.Equal(HttpStatusCode.InternalServerError, first.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, foreign.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, existing.StatusCode);
+        Assert.Equal(1, attempts);
+        Assert.Single(applications.Applications);
+
+        using var retry = await PostAsync(host, ApplicantA, correlation);
+        Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
+        using var response = JsonDocument.Parse(await retry.Content.ReadAsStringAsync());
+        Assert.Equal("AlreadySubmitted", response.RootElement.GetProperty("outcome").GetString());
+        Assert.Equal(1, applications.WriteCalls);
+        Assert.Equal(2, attempts);
     }
 
     /// <summary>本文夾帶另一位申請人 ID 時，儲存的申請人仍取自經官方核驗的 ID Token。</summary>
@@ -378,8 +463,15 @@ public sealed class ApplyEndpointTests
                     existing.OpenGuard.Equals(application.OpenGuard) && !OpenGuard.IsClosed(existing.Status));
                 if (openGuard is not null)
                     return Task.FromResult(ApplicationStoreCreateResult.OpenGuardConflict(openGuard));
-                applications.Add(application);
-                return Task.FromResult(ApplicationStoreCreateResult.Created(application));
+                // 真 D365 的正式讀回帶資料列版本。合成存放層亦只替已提交的候選附上版本。
+                var committed = new TenantApplication(application.Id, application.Product, application.CorrelationId,
+                    application.CaseNumber, application.OrganizationName, application.OrganizationAddress,
+                    application.EstimatedMemberCount, application.TaxId, application.RegistrationNumber,
+                    application.ContactName, application.ContactPhone, application.ContactEmail, application.ApplicantLineUserId,
+                    application.Status, application.VerificationChecklist, application.Consent, application.OpenGuard,
+                    "1", reviewVersion: application.ReviewVersion);
+                applications.Add(committed);
+                return Task.FromResult(ApplicationStoreCreateResult.Created(committed));
             }
         }
     }
