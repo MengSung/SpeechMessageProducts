@@ -301,8 +301,8 @@ internal static partial class DeploymentCli
             return RunChannelSlotIconApply(args, target, connector, output, report, artifactRoot,
                 sharedLockDirectory, writeLockTimeout, cancellationToken);
 
-        if (args[0] == ChannelSlotIconPlanCommand)
-            return RunChannelSlotIconPlan(args, target, connector, output, report, cancellationToken);
+        if (args[0] is ChannelSlotIconPlanCommand or ChannelSlotIconVerifyCommand)
+            return RunChannelSlotIconPlan(args, target, connector, output, report, artifactRoot, cancellationToken);
 
         if (args[0] == F8RoleInventoryCommand)
             return RunF8RoleInventory(args, target, connector, output, report, cancellationToken);
@@ -981,6 +981,7 @@ internal static partial class DeploymentCli
         output.WriteLine("          gs2-fs-publish --org goodshepherd20 (C-025 fixed Channel formatting publication)");
         output.WriteLine("          plan-gs2-channel-slot-icons --org goodshepherd20 (C-016 read-only channel slot icon plan)");
         output.WriteLine("          apply-gs2-channel-slot-icons --org goodshepherd20 --plan-sha256 <SHA-256> (C-016 scoped apply)");
+        output.WriteLine("          verify-gs2-channel-slot-icons --org goodshepherd20 (C-016 independent readback)");
         output.WriteLine("          export-legacy --org <name> (read-only; test stops on enabled legacy, production reports counts)");
         output.WriteLine("          switch --to legacy is retained for history and refused under revision 2; legacy code is never executed.");
         output.WriteLine("          export --org <name> | rollback --org <name> --from <file>");

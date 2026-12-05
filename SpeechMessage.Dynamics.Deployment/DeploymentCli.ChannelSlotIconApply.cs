@@ -128,16 +128,17 @@ internal static partial class DeploymentCli
             IconMediumName = plan.Icons[2].Name
         };
         ct.ThrowIfCancellationRequested();
+        var updateStartedUtc = DateTime.UtcNow;
         if (service.Execute(new UpdateEntityRequest { Entity = values, MergeLabels = true, SolutionUniqueName = plan.Solution })
             is not UpdateEntityResponse)
             throw new InvalidDataException("Channel slot icon metadata update was not acknowledged.");
         ct.ThrowIfCancellationRequested();
 
-        UiMetadataPublicationGuard.VerifyChannelSlotIcons(service, baseline, values, false, ct);
+        var alreadyPublished = UiMetadataPublicationGuard.VerifyChannelSlotIcons(service, baseline, values, false, updateStartedUtc, ct);
         CheckChannelSlotIconUi(service, scope, ct);
-        UiPublishScope.Publish(service, scope, ct);
+        if (!alreadyPublished) UiPublishScope.Publish(service, scope, ct);
 
-        UiMetadataPublicationGuard.VerifyChannelSlotIcons(service, baseline, values, true, ct);
+        UiMetadataPublicationGuard.VerifyChannelSlotIcons(service, baseline, values, true, updateStartedUtc, ct);
         CheckChannelSlotIconUi(service, scope, ct);
         var done = CaptureChannelSlotIconPlan(service, expected, ct);
         if (done.EntityId != plan.EntityId || done.SolutionId != plan.SolutionId ||

@@ -55,7 +55,7 @@ internal static class ProductionGuard
         if (production)
         {
             if (args[0] is "smoke" or "shadow" or "live-check" or "ui-export" or "gs2-fs-publish" ||
-                args[0] is DeploymentCli.ChannelSlotIconPlanCommand or DeploymentCli.ChannelSlotIconApplyCommand ||
+                args[0] is DeploymentCli.ChannelSlotIconPlanCommand or DeploymentCli.ChannelSlotIconApplyCommand or DeploymentCli.ChannelSlotIconVerifyCommand ||
                 args[0] == Legacy.LegacyKeyBackfillCli.CommandName ||
                 args[0] == "switch" && args.Contains("--module", StringComparer.Ordinal)) throw Invalid();
         }

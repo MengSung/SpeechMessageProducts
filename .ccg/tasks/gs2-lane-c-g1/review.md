@@ -155,3 +155,5 @@
 2026-12-05 20:27 Asia/Taipei (UTC+08:00)｜C-016／C-017 首批只讀計畫只接 goodshepherd20 的 new_channelslot。SDK 持鎖讀回三個屬性皆空且三個固定名稱資源均缺，計畫只列三筆新增 PNG／SVG 及 IconVectorName、IconSmallName、IconMediumName。實機唯讀 plan SHA-256 BED8D35D9CFCEF0CDA1F14CDFCB44B96DCE4646878B52CDA02DE427AF7333E74。定向 10／10，含錯複本、同名異圖、未發布差異、錯旗標及再執行零差異，測試 SHA-256 55B78998A4BFE00FD2786802C96184CDC6346C6D08540D6748A6D6EA62E7444A。套用入口另行檢查完整已／未發布 metadata、UI 及已建立資源序列；本候選無寫入能力。外部雙模型審查因供應商額度不足未完成。
 
 2026-12-05 20:38 Asia/Taipei (UTC+08:00)｜C-016 首批套用入口離線 15／15，部署離線 3,625 項通過。實作持組織鎖重驗原計畫雜湊、寫前保存完整基準、僅新增三個 Web 資源與三個屬性，使用兩次定向發布，且讀回資源正式主鍵、雜湊及完整結構允許的三項差異。合成測試確認舊計畫、意外 metadata、建立回覆遺失時停止及保留已取得的證據。存於 C:/ProgramData/SpeechMessage/evidence/gs2/G1-0b/channel-slot-icon-plan-20261205。外部雙模型審查因供應商額度不足未完成。安全審查及最終驗收保留待補。
+
+2026-12-05 20:51 Asia/Taipei (UTC+08:00)｜C-016 首次實機 apply=1，寫後 SDK verify=0、獨立圖示 verify=0。精確對照完整 metadata 只差三個圖示屬性與伺服器本輪自動 ModifiedOn，其餘 5,787 節點相同。18 項定向測試涵蓋同時可見、標準未發布、其他欄位漂移及越窗時間的拒絕。本輪套用只執行一次，未重送。外部雙模型審查因供應商額度不足未完成。

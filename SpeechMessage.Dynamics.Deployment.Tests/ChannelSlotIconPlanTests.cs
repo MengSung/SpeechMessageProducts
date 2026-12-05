@@ -107,16 +107,19 @@ public sealed class ChannelSlotIconPlanTests
     }
 
     /// <summary>依核定計畫建立三個資源並分別發布，只更新三個圖示屬性及發布原實體。再取計畫得到零操作。</summary>
-    [Fact]
-    public void Apply_WritesOnlyThreeAssetsAndExactIconBindings()
+    [Theory]
+    [InlineData("apply", true)]
+    [InlineData("immediate-publish", false)]
+    public void Apply_WritesOnlyThreeAssetsAndExactIconBindings(string scenario, bool requiresPublication)
     {
-        var service = new IconService("apply");
+        var service = new IconService(scenario);
         var connector = new IconConnector(service);
         using var output = new StringWriter();
         using var artifacts = new IconArtifacts();
 
         Assert.True(Apply(connector, output, artifacts.Root, PlanDigest(connector)) == 0, output.ToString());
-        Assert.Equal(["Create", "Create", "Create", "PublishResources", "UpdateEntity", "PublishEntity"], service.Writes);
+        string[] expected = ["Create", "Create", "Create", "PublishResources", "UpdateEntity"];
+        Assert.Equal(requiresPublication ? [.. expected, "PublishEntity"] : expected, service.Writes);
         Assert.Equal(2, connector.Returns);
         var receipts = Directory.GetFiles(artifacts.Root, "after-icon-apply.json", SearchOption.AllDirectories);
         Assert.Single(receipts);
@@ -130,11 +133,29 @@ public sealed class ChannelSlotIconPlanTests
         }
     }
 
+    /// <summary>驗證入口只接受發布後全數等值的圖示，保存可與寫前逐項核對的完整純值。</summary>
+    [Fact]
+    public void Verify_RecordsCompleteMatchingMetadataWithoutSdkWrites()
+    {
+        var service = new IconService("replay");
+        var connector = new IconConnector(service);
+        using var output = new StringWriter();
+        using var artifacts = new IconArtifacts();
+
+        Assert.Equal(0, DeploymentCli.Run(["verify-gs2-channel-slot-icons", "--org", "goodshepherd20"],
+            connector, output, _ => { }, artifacts.Root));
+        Assert.Contains("independently verified", output.ToString(), StringComparison.Ordinal);
+        Assert.Single(Directory.GetFiles(artifacts.Root, "verified-icon-metadata.json", SearchOption.AllDirectories));
+        Assert.Empty(service.Writes);
+        Assert.Equal(1, connector.Returns);
+    }
+
     /// <summary>不存在核准計畫或全表已有待發布變更時零寫入。其他屬性於更新後漂移時阻止實體發布並保存證據。</summary>
     [Theory]
     [InlineData("stale-plan", 0)]
     [InlineData("before-drift", 0)]
     [InlineData("after-drift", 5)]
+    [InlineData("timestamp-outside-window", 5)]
     [InlineData("unknown-create", 1)]
     public void Apply_StopsWithoutRetryWhenEvidenceIsUncertain(string fault, int writes)
     {
@@ -199,6 +220,8 @@ public sealed class ChannelSlotIconPlanTests
         private readonly HashSet<Guid> publishedResources = [];
         private EntityMetadata? pendingIcons;
         private EntityMetadata? publishedIcons;
+        private readonly DateTime originalModifiedOn = DateTime.UtcNow.AddDays(-1);
+        private DateTime? newModifiedOn;
         internal List<string> Writes { get; } = [];
 
         /// <summary>回傳核定測試複本、相同的兩份 metadata 或單一故障注入；未發布查詢只借用輸入。</summary>
@@ -308,6 +331,7 @@ public sealed class ChannelSlotIconPlanTests
             Set(metadata, nameof(EntityMetadata.ManyToOneRelationships), Array.Empty<OneToManyRelationshipMetadata>());
             Set(metadata, nameof(EntityMetadata.ManyToManyRelationships), Array.Empty<ManyToManyRelationshipMetadata>());
             Set(metadata, nameof(EntityMetadata.Privileges), Array.Empty<SecurityPrivilegeMetadata>());
+            Set(metadata, nameof(EntityMetadata.ModifiedOn), source is null ? originalModifiedOn : newModifiedOn ?? originalModifiedOn);
             return metadata;
         }
 
@@ -340,7 +364,9 @@ public sealed class ChannelSlotIconPlanTests
             Assert.Equal("new_/icons/new_channelslot_16.png", request.Entity.IconSmallName);
             Assert.Equal("new_/icons/new_channelslot_32.png", request.Entity.IconMediumName);
             Assert.Equal(3, publishedResources.Count);
-            pendingIcons = request.Entity;
+            newModifiedOn = fault == "timestamp-outside-window" ? DateTime.UtcNow.AddHours(1) : DateTime.UtcNow;
+            if (fault == "immediate-publish") publishedIcons = request.Entity;
+            else pendingIcons = request.Entity;
             Writes.Add("UpdateEntity");
             return new UpdateEntityResponse();
         }

@@ -28,6 +28,7 @@ namespace SpeechMessage.Dynamics.Deployment;
 internal static partial class DeploymentCli
 {
     internal const string ChannelSlotIconPlanCommand = "plan-gs2-channel-slot-icons";
+    internal const string ChannelSlotIconVerifyCommand = "verify-gs2-channel-slot-icons";
     private const string ChannelSlotIconOrganization = "goodshepherd20";
     private const string ChannelSlotIconEntity = "new_channelslot";
     private const string ChannelSlotIconSolution = "SpeechMessageCore";
@@ -38,10 +39,10 @@ internal static partial class DeploymentCli
 
     /// <summary>驗證指令與核定組織；整份計畫建好並歸還租約前不輸出部分結果。</summary>
     private static int RunChannelSlotIconPlan(string[] args, OrganizationDefinition target, IOrganizationConnector connector,
-        TextWriter output, Action<Exception> report, CancellationToken ct)
+        TextWriter output, Action<Exception> report, string? artifactRoot, CancellationToken ct)
     {
         if (target.Kind != "test" || target.Name != ChannelSlotIconOrganization ||
-            args is not [ChannelSlotIconPlanCommand, "--org", ChannelSlotIconOrganization])
+            args is not [ChannelSlotIconPlanCommand or ChannelSlotIconVerifyCommand, "--org", ChannelSlotIconOrganization])
         {
             output.WriteLine("Channel slot icon planning requires the approved test organization and read-only syntax.");
             return 2;
@@ -50,10 +51,16 @@ internal static partial class DeploymentCli
         try
         {
             ct.ThrowIfCancellationRequested();
-            var expected = LoadChannelSlotIconSpecs(FindRepositoryRoot(), ct);
+            var root = FindRepositoryRoot();
+            var expected = LoadChannelSlotIconSpecs(root, ct);
             string result;
             using (var lease = connector.Connect(target.Name))
-                result = SerializeChannelSlotIconPlan(CaptureChannelSlotIconPlan(lease.Service, expected, ct));
+            {
+                var plan = CaptureChannelSlotIconPlan(lease.Service, expected, ct);
+                result = args[0] == ChannelSlotIconVerifyCommand
+                    ? VerifyCurrentChannelSlotIcons(lease.Service, plan, root, artifactRoot, ct)
+                    : SerializeChannelSlotIconPlan(plan);
+            }
             ct.ThrowIfCancellationRequested();
             output.WriteLine(result);
             return 0;
@@ -71,6 +78,23 @@ internal static partial class DeploymentCli
             output.WriteLine($"Channel slot icon planning failed ({exception.GetType().Name}).");
             return 1;
         }
+    }
+
+    /// <summary>獨立只讀驗證三個發布圖示及完整已／未發布結構相等。只寫本機證據，供比對原寫前基準。</summary>
+    private static string VerifyCurrentChannelSlotIcons(IOrganizationService service, ChannelSlotIconPlan plan, string root,
+        string? artifactRoot, CancellationToken ct)
+    {
+        if (plan.Icons.Any(change => change.CreateResource || change.SetProperty))
+            throw new InvalidDataException("Published channel slot icons do not fully match the approved assets.");
+        string[] scope = [ChannelSlotIconEntity];
+        var fullMetadata = UiMetadataPublicationGuard.Check(service, scope, ct);
+        CheckChannelSlotIconUi(service, scope, ct);
+        var directory = Path.GetFullPath(Path.Combine(artifactRoot ?? Path.Combine(root, "artifacts", "d365"), plan.Organization));
+        Schema.SchemaDeploymentCli.EnsureNoLinks(directory);
+        var operationRoot = CreateOperationDirectory(directory);
+        _ = Schema.SchemaFiles.WriteNew(operationRoot, "verified-icon-plan.json", plan);
+        _ = Schema.SchemaFiles.WriteNew(operationRoot, "verified-icon-metadata.json", fullMetadata.Values);
+        return "Channel slot icons independently verified; receipt=" + Path.GetFileName(operationRoot);
     }
 
     /// <summary>三個核定檔名、類型及屬性共用於 plan 與 apply，避免執行端重新選擇來源。</summary>

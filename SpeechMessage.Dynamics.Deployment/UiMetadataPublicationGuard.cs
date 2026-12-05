@@ -367,11 +367,13 @@ internal static class UiMetadataPublicationGuard
     }
 
     /// <summary>
-    /// C-016 唯一三個允許變更的已知純值。實體發布前要求原已發布狀態逐項不變、未發布等於原基準疊加三值；
-    /// 發布後兩來源皆須等於疊加結果。缺節點、其他任一差異或錯實體不准以原欄位白名單豁免。
+    /// C-016 唯一三個允許變更的已知純值。未發布必須精確等於原基準疊加三值；
+    /// D365 9.1 的 UpdateEntity 有可能立即使三值可見，已發布須完整等於原基準或完整等於疊加結果。
+    /// 另允許同一操作視窗內服務端自動遞增的 ModifiedOn；日期型別、Kind、兩來源與其餘所有欄位仍完整比對。
+    /// 發布後兩來源皆須等於疊加結果。回傳是否已完整發布，任何其他節點變動或只有部分圖示可見都拒絕。
     /// </summary>
-    internal static void VerifyChannelSlotIcons(IOrganizationService service, Snapshot baseline, EntityMetadata icons,
-        bool expectPublished, CancellationToken ct)
+    internal static bool VerifyChannelSlotIcons(IOrganizationService service, Snapshot baseline, EntityMetadata icons,
+        bool expectPublished, DateTime updateStartedUtc, CancellationToken ct)
     {
         const string name = "new_channelslot";
         if (icons.LogicalName != name) throw Invalid();
@@ -385,8 +387,24 @@ internal static class UiMetadataPublicationGuard
         var unpublished = new Dictionary<string, Scalar>(StringComparer.Ordinal);
         Read(service, name, false, published, budget, ct);
         Read(service, name, true, unpublished, budget, ct);
-        Equal(expectPublished ? expected : baseline.Values, published, ct);
+        const string modification = name + ".ModifiedOn";
+        if (!expected.TryGetValue(modification, out var oldTimestamp) ||
+            !unpublished.TryGetValue(modification, out var observedTimestamp)) throw Invalid();
+        if (oldTimestamp != observedTimestamp)
+        {
+            if (oldTimestamp is not { Type: "DateTime", Value: long oldTicks } ||
+                observedTimestamp is not { Type: "DateTime", Value: long newTicks } ||
+                updateStartedUtc.Kind != DateTimeKind.Utc || oldTicks >= newTicks ||
+                newTicks < updateStartedUtc.AddSeconds(-15).Ticks || newTicks > DateTime.UtcNow.AddSeconds(15).Ticks)
+                throw Invalid();
+            expected[modification] = observedTimestamp;
+        }
         Equal(expected, unpublished, ct);
+        var alreadyPublished = published.Count == expected.Count &&
+            expected.All(pair => published.TryGetValue(pair.Key, out var actual) && actual == pair.Value);
+        if (expectPublished || !alreadyPublished)
+            Equal(expectPublished ? expected : baseline.Values, published, ct);
+        return alreadyPublished;
 
         void Replace(string field, string? value)
         {
