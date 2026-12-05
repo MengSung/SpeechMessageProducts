@@ -9,6 +9,7 @@
  * 驗證只回報固定階段與數量，診斷關閉 LINE，不輸出帳密、原單或教會內容。
  */
 using System.Runtime.ExceptionServices;
+using System.ServiceModel;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Xrm.Sdk;
@@ -67,7 +68,7 @@ public sealed class ActivationD365LiveTests(ITestOutputHelper output)
                 Assert.Empty(ReadRows(lease.Service, tenant).Entities);
                 isolatedBaseline = true;
             }
-            stage = "roundtrip";
+            stage = "concurrent-create";
             var store = new D365ActivationIntentStore(manager, diagnostics);
             var trial = Task.Run(() => store.GetOrCreateAsync(tenant, Amount, "TWD",
                 ActivationPaymentMethod.TrialCardBinding, deadline.Token), deadline.Token);
@@ -76,11 +77,14 @@ public sealed class ActivationD365LiveTests(ITestOutputHelper output)
             var results = await Task.WhenAll(trial, direct);
             original = results[0];
             Assert.Equal(original, results[1]);
+            stage = "read-by-order";
             Assert.Equal(original, await store.FindByOrderAsync(original.OrderNumber, deadline.Token));
+            stage = "reserve-original";
             var reserved = Assert.IsType<ActivationIntent>(await store.TryRecordAsync(original,
                 ActivationPaymentStatus.Unknown, null, deadline.Token));
             Assert.NotEqual(original.Version, reserved.Version);
             Assert.Null(await store.TryRecordAsync(original, ActivationPaymentStatus.Unknown, null, deadline.Token));
+            stage = "record-original-query";
             var checkedAfter = DateTime.UtcNow.AddSeconds(-1);
             var queryEvidence = new ActivationPaymentEvidence(false, null, null, null,
                 ActivationPaymentStatus.Unknown, false) { IsOriginalOrderQuery = true };
@@ -88,6 +92,7 @@ public sealed class ActivationD365LiveTests(ITestOutputHelper output)
                 ActivationPaymentStatus.Unknown, queryEvidence, deadline.Token));
             Assert.NotEqual(reserved.Version, checkedOrder.Version);
             Assert.Equal(original with { Status = ActivationPaymentStatus.Unknown, Version = checkedOrder.Version }, checkedOrder);
+            stage = "verify-query-time";
             using var readLease = manager.Acquire(deadline.Token);
             var row = Assert.Single(ReadRows(readLease.Service, tenant).Entities);
             Assert.Equal(original.Id, row.Id);
@@ -97,13 +102,19 @@ public sealed class ActivationD365LiveTests(ITestOutputHelper output)
         catch (Exception exception)
         {
             _ = diagnostics.Report(exception, "G1-3.Live.Intent." + stage, notify: false);
+            string fault = exception is FaultException<OrganizationServiceFault> { Detail: { } sdkFault }
+                ? ", SDK 0x" + unchecked((uint)sdkFault.ErrorCode).ToString("X8", System.Globalization.CultureInfo.InvariantCulture)
+                : string.Empty;
             failure = ExceptionDispatchInfo.Capture(new InvalidOperationException(
-                "G1-3 payment intent acceptance failed at " + stage + " (" + exception.GetType().Name + ")."));
+                "G1-3 payment intent acceptance failed at " + stage + " (" + exception.GetType().Name + fault + ")."));
         }
         try
         {
             if (isolatedBaseline)
+            {
                 Cleanup(manager, tenant, code, original?.Id);
+                output.WriteLine("G1-3 isolated test payment intent cleanup verified.");
+            }
         }
         catch (Exception exception)
         {

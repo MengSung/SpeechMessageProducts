@@ -42,6 +42,7 @@ internal sealed partial class D365ActivationIntentStore(IDataverseConnectionMana
     private const int Yes = 100000001;
     private const int MissingKey = unchecked((int)0x80060891);
     private const int DuplicateKey = unchecked((int)0x80060892);
+    private const int DuplicateRecord = unchecked((int)0x80040237);
     private const int ChangedVersion = unchecked((int)0x80060882);
 
     /// <summary>依已驗 test account 與啟用用途查找。只有 SDK 明確回鍵不存在時回空值。</summary>
@@ -99,8 +100,10 @@ internal sealed partial class D365ActivationIntentStore(IDataverseConnectionMana
                 if (service.Create(row) != id)
                     throw new InvalidOperationException("The activation intent creation returned a different identity.");
             }
-            catch (FaultException<OrganizationServiceFault> exception) when (exception.Detail?.ErrorCode == DuplicateKey)
+            catch (FaultException<OrganizationServiceFault> exception)
+                when (exception.Detail?.ErrorCode is DuplicateKey or DuplicateRecord)
             {
+                // D365 9.1 的實機併發回 DuplicateRecord。只能依原教會和用途查證勝者，查無時保留原錯誤。
                 if (ReadByTenant(service, tenantId) is { } winner) return winner;
                 throw;
             }

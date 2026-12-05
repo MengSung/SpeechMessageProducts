@@ -100,8 +100,10 @@ public sealed class D365ActivationIntentStoreTests : IAsyncLifetime, IAsyncDispo
     }
 
     /// <summary>模擬另一操作先取得同教會鍵，確認重試直接讀回勝出的原單且不更新任何欄位。</summary>
-    [Fact]
-    public async Task Intent_DuplicateCreate_ReadsWinningOrderOnly()
+    [Theory]
+    [InlineData(0x80060892u)]
+    [InlineData(0x80040237u)]
+    public async Task Intent_DuplicateCreate_ReadsWinningOrderOnly(uint duplicateCode)
     {
         int lookupCount = 0;
         var saved = IntentRow();
@@ -110,7 +112,7 @@ public sealed class D365ActivationIntentStoreTests : IAsyncLifetime, IAsyncDispo
             VerifyTenantKey(Assert.IsType<RetrieveRequest>(request));
             return Read(++lookupCount == 1 ? null : saved);
         });
-        sdk.Setup(service => service.Create(It.IsAny<Entity>())).Throws(Fault(0x80060892));
+        sdk.Setup(service => service.Create(It.IsAny<Entity>())).Throws(Fault(duplicateCode));
         var intent = await CreateStore().GetOrCreateAsync(tenant, 2m, "TWD", ActivationPaymentMethod.DirectPayment, default);
         Assert.Equal(saved.Id, intent.Id);
         Assert.Equal(saved.GetAttributeValue<string>("new_merchantorderno"), intent.OrderNumber);
