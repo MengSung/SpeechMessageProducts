@@ -7,7 +7,7 @@
 window.GS2_PROGRESS = window.GS2_PROGRESS || {};
 window.GS2_PROGRESS.C = {
   lane: 'C',
-  lastUpdated: '2026-12-05T15:59:26+08:00',
+  lastUpdated: '2026-12-05T20:13:35+08:00',
   packages: {
     'G1-0b': { status: '進行中', started: '2026-12-04 01:46 Asia/Taipei (UTC+08:00)', finished: '', commit: 'da160a16010022a1a7d0f1e3cfbbf4fa37f022f8', pending: '2026-12-05 15:59 Asia/Taipei (UTC+08:00) goodshepherd20 第二批獨立 verify=0、三鍵 Active、等值匯出已交接 A、B；C-013 SDK 43／43。C-038 與 CX-008 限指定教會完成讀回，管理員會友指派由 B 接續。原第二批首次發布檢查未保留完整寫後純值。construction／association 延期。外部雙模型審查因供應商額度不足未完成。外部安全審查與最終驗收待補。', report: 'wp-reports/GS2-G1-0b-D365地基.md' },
     'G1-8': { status: '進行中', started: '2026-12-04 16:51 Asia/Taipei (UTC+08:00)', finished: '', commit: 'da160a16010022a1a7d0f1e3cfbbf4fa37f022f8', pending: '2026-12-05 15:59 Asia/Taipei (UTC+08:00) goodshepherd20 已用正式引擎匯入 20 筆，同名保留獨立主鍵、同檔重送、精確清理至零均通過。實機待補：測試站的 F5 真實通知與手機。外部雙模型審查因供應商額度不足未完成。外部安全審查與最終驗收待補。', report: 'wp-reports/GS2-G1-8-會友匯入.md' },
@@ -22,13 +22,14 @@ window.GS2_PROGRESS.C = {
     '終點': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' }
   },
   rehearsals: {
-    M2: { result: '未開始', date: '', defects: '', report: '' },
+    M2: { result: '未開始', date: '', defects: '', report: 'wp-reports/GS2-M2-彩排腳本.md' },
     M3: { result: '未開始', date: '', defects: '', report: '' },
     M4: { result: '未開始', date: '', defects: '', report: '' },
     M5: { result: '未開始', date: '', defects: '', report: '' },
     M6: { result: '未開始', date: '', defects: '', report: '' }
   },
   log: [
+    '2026-12-05 20:13 Asia/Taipei (UTC+08:00)｜M2 彩排腳本已合併，正式備份與備料待全線 G1 合併、稽核 2、F12 原案銜接、F11 基線取樣和平台備份。GS2-AUD-001 的整合修正與發布匯出已重新核對。',
     '2026-12-05 15:59 Asia/Taipei (UTC+08:00)｜G2-0 整合候選全方案 32 組 12,853 項通過；G2-0 實機 17／17，CX-002 階段與 CX-008 指定角色讀回已交接。外部安全審查及 M2 實機準備仍待補。',
     '2026-12-05 09:59 Asia/Taipei (UTC+08:00)｜G2-0 六先行欄只新增計畫 16 項。C-038 已唯讀盤點 F8 零筆，依核定使用 gs2.groupleader，待 T01 測試教會就緒。',
     '2026-12-05 09:51 Asia/Taipei (UTC+08:00)｜goodshepherd20 的 G1-0b SDK 資料矩陣 43／43 通過，包含付款意圖守門及案件雙鍵拒重。G1-8 匯入 20 筆、同檔重送與清理 1／1 通過。',
