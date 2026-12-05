@@ -1,7 +1,7 @@
 # 檔案整體說明
 # 目的與定位：保護 M2 基線工具對固定資源範圍、完整計數及同回合時序的檢查。
 # 主要功能與流程：使用獨立合成前後收據，注入分組計數錯置、活動作業殘留、缺欄、
-# 重複欄、時序錯誤與兩份清理讀回同時漏查同一筆建立清冊資料。逐項斷言比較結果與命令退出碼及雜湊。
+# 重複欄、時序錯誤、切換部署或正式 Channel，以及清理同時漏查。逐項斷言比較結果、退出碼與雜湊。
 # 使用邊界與維護：全部資料由單案擁有，命令測試的獨立暫存目錄於 finally 路徑清除。
 # 不接觸真實組織、網路、憑證或背景服務，合成計數不代表彩排環境結果。
 
@@ -24,10 +24,11 @@ def fixture():
         "organizationId": "ec4d281b-bbe7-f111-8cce-00155d007916",
         "runId": "df4b6959-be45-4ac9-9535-9023fa25f65e",
         "capturedAt": "2026-12-04T20:00:00+08:00",
+        "deploymentSha": "a" * 40,
         "host": dict(webhookRetained=0, hangfireEnqueued=0, hangfireProcessing=0,
                      hangfireScheduled=8, activeConnections=1),
-        "channels": {"T00": dict(menus=1, aliases=0, availableSlots=0),
-                     "T01": dict(menus=2, aliases=1, availableSlots=12)},
+        "channels": {"T00": dict(lineChannelId="2000000001", menus=1, aliases=0, availableSlots=0),
+                     "T01": dict(lineChannelId="2000000002", menus=2, aliases=1, availableSlots=12)},
         "tenants": {code: dict(accounts=0, contacts=0, groups=0, nodes=0, settings=0,
                                importJobs=0, invites=0, auditEvents=0, sendRecords=0, allocations=0,
                                applications=0, approvals=0, paymentIntents=0, memberDrafts=0)
@@ -51,6 +52,20 @@ class M2BaselineTests(unittest.TestCase):
         after["tenants"]["g001"]["importJobs"] = 1
         self.assertEqual(["channel.T00.menus", "channel.T01.menus", "host.hangfireProcessing",
                           "tenant.g001.importJobs"], baseline.compare(before, after))
+
+    def test_rejects_replaced_channel_or_deployed_revision_even_with_equal_counts(self):
+        """同回合 T01 換正式頻道或 Host 換部署版本時，全部計數相同仍不能判定回到原基線。"""
+        for mutate in (
+            lambda value: value["channels"]["T01"].__setitem__("lineChannelId", "2000000003"),
+            lambda value: value["channels"]["T01"].__setitem__("lineChannelId", value["channels"]["T00"]["lineChannelId"]),
+            lambda value: value["channels"]["T01"].pop("lineChannelId"),
+            lambda value: value.__setitem__("deploymentSha", "b" * 40),
+            lambda value: value.pop("deploymentSha"),
+        ):
+            before, after = fixture()
+            mutate(after)
+            with self.assertRaises(ValueError):
+                baseline.compare(before, after)
 
     def test_onboarding_approval_and_invite_draft_cannot_be_omitted(self):
         """開通申請、F9 審核、付款意圖與待核驗草稿均獨立比較，不得省略。"""

@@ -73,7 +73,7 @@
 python -B tools/GoodShepherd2Test/compare_m2_baseline.py "<before.json>" "<after.json>"
 ~~~
 
-回執使用 UTF-8 JSON。前後必須使用相同 organization、organizationId 與 runId。organization 為 goodshepherd20，organizationId 由 SDK 核身讀回，runId 為本輪 GUID，capturedAt 使用附時區的 ISO 時間。計數使用非負整數。
+回執使用 UTF-8 JSON。前後使用相同 organization、organizationId、runId、deploymentSha 與各 Channel 的 lineChannelId。organization 為 goodshepherd20，organizationId 由 SDK 核身讀回，runId 為本輪 GUID，deploymentSha 為該測試站部署的 40 位整合 SHA，capturedAt 使用附時區的 ISO 時間。lineChannelId 使用權威讀回的正式 LINE 數字識別，按字串保存。任兩個測試 Channel 不得用同一正式識別。計數使用非負整數。
 
 | 區塊 | 欄位及取樣方式 |
 |---|---|
@@ -151,3 +151,5 @@ M2 步驟 1–4 覆蓋新教會的申請至啟用。步驟 7 使用步驟 1–3 
 2026-12-05 17:45 Asia/Taipei (UTC+08:00)｜核對精確 M2 候選 c964c7056430d58bd291944840142d3969274ed2，基底 b4236d316209474392538b82d999e3a855dd4fa7。Release 0 錯誤、68 警告，32 組 12,859 項通過，0 失敗、0 略過。檔案說明 2,722 檔、編碼 8 檔、方案清單通過。測試 SHA-256 50277D2FF36466B29E04AFF7C9992DDCDAFA3F5CFE044DF2FA54706286A75EA9，完整回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/integration-20261205-161921。外部雙模型審查因供應商額度不足未完成。
 
 2026-12-05 17:45 Asia/Taipei (UTC+08:00)｜M2 只依 C-006 載入會友與必要小組。步驟 7 必須使用步驟 1–3 啟用的甲。現行 F12 create 會先建一筆試用 account，CX-001 的共用候選只涵蓋 g101–g199。GS2-C-M2-F12-HANDOFF-001 待確認彩排代碼使用同一案件綁定接點。核定前維持同一教會身分檢查及現有方案範圍。
+
+2026-12-05 18:30 Asia/Taipei (UTC+08:00)｜M2 基線按測試站部署 SHA 與正式 LINE Channel ID 核對前後來源，即使資源計數相同，換頻道、換部署或缺來源欄仍拒絕。定向 7／7，回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/baseline-exact-source，SHA-256 44CCCAB1B427460E9C0888269E2629CD1871DDCD1674A66C8B06E53599EE715C。實機取樣、備份、甲教會接點及載入仍待 03 §6 前置。

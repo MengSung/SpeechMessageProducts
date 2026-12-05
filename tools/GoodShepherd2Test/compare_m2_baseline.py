@@ -1,7 +1,7 @@
 # 檔案整體說明
 # 目的與定位：比對 M2 彩排前與清理後的純計數證據，確認資源回到同一回合的基線。
 # 主要功能與流程：以固定 goodshepherd20 複本與回合識別核對兩份本機收據，逐項比較
-# 佇列、Hangfire、連線、每個 Channel 及每間測試教會。任一範圍或計數缺漏會中止，
+# 佇列、Hangfire、連線、每個 Channel 及每間測試教會。換部署或正式 Channel、任何範圍或計數缺漏皆中止，
 # 不用總和掩蓋個別差異。通過時回傳兩份原檔的 SHA-256，差異時只列固定資源位置。
 # 使用邊界與維護：每份檔案最多 64 KiB，在 with 區塊讀取並關閉。不建立網路連線、
 # 背景工作或暫存檔。數據由彩排腳本的權威來源取得，精確主鍵清理另有讀回清冊。
@@ -55,7 +55,7 @@ def counts(value, expected):
 def receipt(document):
     """同一固定複本使用唯一回合與具時區的實際取樣時間。"""
     if not isinstance(document, dict) or set(document) != {
-        "organization", "organizationId", "runId", "capturedAt", "host", "channels", "tenants"
+        "organization", "organizationId", "runId", "capturedAt", "deploymentSha", "host", "channels", "tenants"
     }:
         raise ValueError("基線收據欄位不符。")
     if document["organization"] != "goodshepherd20" or document["organizationId"] != ORG_ID:
@@ -69,27 +69,43 @@ def receipt(document):
     if captured.utcoffset() is None:
         raise ValueError("基線時間須含時區。")
 
+    deployment = document["deploymentSha"]
+    if not isinstance(deployment, str) or re.fullmatch(r"[0-9a-f]{40}", deployment) is None or deployment == "0" * 40:
+        raise ValueError("基線部署 SHA 不符。")
+
     host = counts(document["host"], HOST)
     channels = document["channels"]
     if not isinstance(channels, dict) or not channels or set(channels) - {"T00", "T01", "T02"}:
         raise ValueError("基線 Channel 範圍不符。")
+    channel_ids = {}
+    channel_counts = {}
+    for code, sample in channels.items():
+        if not isinstance(sample, dict) or set(sample) != CHANNEL | {"lineChannelId"}:
+            raise ValueError("基線 Channel 欄位不完整。")
+        channel_id = sample["lineChannelId"]
+        if not isinstance(channel_id, str) or re.fullmatch(r"[0-9]{10,20}", channel_id) is None:
+            raise ValueError("基線缺正式 LINE Channel ID。")
+        channel_ids[code] = channel_id
+        channel_counts[f"channel.{code}"] = counts({field: sample[field] for field in CHANNEL}, CHANNEL)
+    if len(set(channel_ids.values())) != len(channel_ids):
+        raise ValueError("基線正式 LINE Channel ID 重複。")
     tenants = document["tenants"]
     if not isinstance(tenants, dict) or len(tenants) < 2 or any(
         re.fullmatch(r"g0(?:0[1-9]|[1-4][0-9])", code) is None for code in tenants
     ):
         raise ValueError("基線測試教會範圍不符。")
-    return run, captured, {
+    return run, captured, (deployment, channel_ids), {
         "host": host,
-        **{f"channel.{key}": counts(value, CHANNEL) for key, value in channels.items()},
+        **channel_counts,
         **{f"tenant.{key}": counts(value, TENANT) for key, value in tenants.items()},
     }
 
 
 def compare(before, after):
     """逐範圍比較同一回合的前後觀察值，回傳固定的差異位置。"""
-    prior_run, prior_time, prior = receipt(before)
-    next_run, next_time, current = receipt(after)
-    if prior_run != next_run or prior_time >= next_time or prior.keys() != current.keys():
+    prior_run, prior_time, prior_scope, prior = receipt(before)
+    next_run, next_time, next_scope, current = receipt(after)
+    if prior_run != next_run or prior_time >= next_time or prior_scope != next_scope or prior.keys() != current.keys():
         raise ValueError("前後收據的回合、時序或資源範圍不符。")
     return [
         f"{scope}.{metric}"
@@ -155,8 +171,10 @@ def formal_id(value):
 
 def compare_cleanup(before, after, prior, current, created):
     """逐筆核對建立清冊與兩次讀回的範圍及時序，僅回傳殘留實體類型。"""
-    _, first_sample, _ = receipt(before)
-    _, last_sample, _ = receipt(after)
+    first_run, first_sample, first_scope, _ = receipt(before)
+    last_run, last_sample, last_scope, _ = receipt(after)
+    if first_run != last_run or first_scope != last_scope:
+        raise ValueError("清理前後部署或正式 Channel 範圍不符。")
     inventory_time, owners, identities = identity_receipt(created, before, "created")
     first_check, first_owners, first_rows = identity_receipt(prior, before, "before")
     last_check, last_owners, last_rows = identity_receipt(current, after, "after")
