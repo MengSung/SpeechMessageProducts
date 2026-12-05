@@ -157,3 +157,7 @@
 2026-12-05 20:38 Asia/Taipei (UTC+08:00)｜C-016 首批套用入口離線 15／15，部署離線 3,625 項通過。實作持組織鎖重驗原計畫雜湊、寫前保存完整基準、僅新增三個 Web 資源與三個屬性，使用兩次定向發布，且讀回資源正式主鍵、雜湊及完整結構允許的三項差異。合成測試確認舊計畫、意外 metadata、建立回覆遺失時停止及保留已取得的證據。存於 C:/ProgramData/SpeechMessage/evidence/gs2/G1-0b/channel-slot-icon-plan-20261205。外部雙模型審查因供應商額度不足未完成。安全審查及最終驗收保留待補。
 
 2026-12-05 20:51 Asia/Taipei (UTC+08:00)｜C-016 首次實機 apply=1，寫後 SDK verify=0、獨立圖示 verify=0。精確對照完整 metadata 只差三個圖示屬性與伺服器本輪自動 ModifiedOn，其餘 5,787 節點相同。18 項定向測試涵蓋同時可見、標準未發布、其他欄位漂移及越窗時間的拒絕。本輪套用只執行一次，未重送。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-05 21:28 Asia/Taipei (UTC+08:00)｜M2 基線納入角色、角色權限與角色指派三類計數；甲、乙首寫檢查及五份清理回執均拒絕非零教會基線。Python 離線回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/baseline-role-20261205-212852/python-tests.log，SHA-256 C3FC89FADD964AC544A004BB9F138DB4B45D46F899BCF409E8F980E248BD4297。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-05 21:42 Asia/Taipei (UTC+08:00)｜M2 基線候選 Release 建置零錯誤與警告，串行 32 組 13166 項通過，零失敗及略過。進度頁自動測試 28 項通過。原始測試回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/baseline-role-20261205-212852/release-tests.log，SHA-256 EBF3F7604864185E1423C62C5A021B9E1B012B2670A93BC158881F4626115B69。D365 實機備料待 03 §6 前置。外部雙模型審查因供應商額度不足未完成。

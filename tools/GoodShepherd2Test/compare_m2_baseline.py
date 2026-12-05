@@ -1,7 +1,8 @@
 # 檔案整體說明
 # 目的與定位：比對 M2 彩排前與清理後的純計數證據，確認資源回到同一回合的基線。
 # 主要功能與流程：以固定 goodshepherd20 複本與回合識別核對兩份本機收據，逐項比較
-# 佇列、Hangfire、連線、每個 Channel 及每間測試教會。換部署、工作程序或正式 Channel 與任何範圍、計數缺漏皆中止，
+# 佇列、Hangfire、連線、每個 Channel 及每間測試教會的角色、權限與其他資源。
+# 首寫檢查及正式清理皆要求教會初始計數為零。換部署、工作程序或正式 Channel，或任何範圍、計數缺漏皆中止，
 # 不用總和掩蓋個別差異。通過時回傳兩份原檔的 SHA-256，差異時只列固定資源位置。
 # 使用邊界與維護：每份檔案最多 64 KiB，在 with 區塊讀取並關閉。不建立網路連線、
 # 背景工作或暫存檔。數據由彩排腳本的權威來源取得，精確主鍵清理另有讀回清冊。
@@ -23,6 +24,7 @@ CHANNEL = {"menus", "aliases", "availableSlots"}
 TENANT = {
     "accounts", "contacts", "groups", "nodes", "settings", "importJobs", "invites", "auditEvents",
     "sendRecords", "allocations", "applications", "approvals", "paymentIntents", "memberDrafts",
+    "roles", "rolePermissions", "roleAssignments",
 }
 MAX_BYTES = 64 * 1024
 CLEANUP_ENTITIES = {
@@ -112,6 +114,13 @@ def receipt(document):
     }
 
 
+def require_empty_tenants(samples):
+    """首寫前的彩排教會各項資料須為零，Host 與 Channel 可保留既有基線。"""
+    if any(count for scope, metrics in samples.items() if scope.startswith("tenant.")
+           for count in metrics.values()):
+        raise ValueError("首寫前的彩排教會基線含既有資料。")
+
+
 def compare(before, after):
     """逐範圍比較同一回合的前後觀察值，回傳固定的差異位置。"""
     prior_run, prior_time, prior_scope, prior = receipt(before)
@@ -182,7 +191,8 @@ def formal_id(value):
 
 def compare_cleanup(before, after, prior, current, created):
     """逐筆核對建立清冊與兩次讀回的範圍及時序，僅回傳殘留實體類型。"""
-    first_run, first_sample, first_scope, _ = receipt(before)
+    first_run, first_sample, first_scope, first_counts = receipt(before)
+    require_empty_tenants(first_counts)
     last_run, last_sample, last_scope, _ = receipt(after)
     if first_run != last_run or first_scope != last_scope:
         raise ValueError("清理前後部署、工作程序或正式 Channel 範圍不符。")
@@ -210,19 +220,30 @@ def read_receipt(path):
 
 
 def main():
-    """命令回傳 0 代表計數一致，1 代表計數相異，2 代表證據不符。"""
+    """首寫證據有效或前後一致回傳 0，清理差異回傳 1，證據不符回傳 2。"""
     parser = argparse.ArgumentParser(description="比對 M2 彩排資源的前後計數。")
     parser.add_argument("before", type=Path)
-    parser.add_argument("after", type=Path)
+    parser.add_argument("after", type=Path, nargs="?")
+    parser.add_argument("--first-write-baseline", action="store_true", help="只驗證首筆寫入前的單份基線。")
     parser.add_argument("--cleanup-before", type=Path)
     parser.add_argument("--cleanup-after", type=Path)
     parser.add_argument("--created-records", type=Path)
     options = parser.parse_args()
     cleanup_paths = (options.cleanup_before, options.cleanup_after, options.created_records)
+    if options.first_write_baseline:
+        if options.after is not None or any(cleanup_paths):
+            parser.error("首寫核對只接受一份資源基線。")
+    elif options.after is None:
+        parser.error("比對須提供前後兩份資源基線。")
     if any(cleanup_paths) and not all(cleanup_paths):
         parser.error("正式清理驗收須提供建立清冊及前後兩份主鍵讀回。")
     try:
         before, before_hash = read_receipt(options.before)
+        if options.first_write_baseline:
+            _, _, _, first_counts = receipt(before)
+            require_empty_tenants(first_counts)
+            print(json.dumps({"beforeSha256": before_hash.upper()}))
+            return 0
         after, after_hash = read_receipt(options.after)
         differences = compare(before, after)
         result = {

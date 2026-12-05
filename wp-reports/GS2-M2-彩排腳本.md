@@ -67,7 +67,13 @@
 | 精確清理 | 依清冊核對教會及正式 ID。先處理本輪會友的群組參照，再由葉至根清理節點，最後處理本輪設定、匯入批次與事件。F12 的現有清理涵蓋角色、權限、會友、邀請、名額及教會。牧養節點、匯入批次與相關記錄的正式清理路徑待驗。 |
 | 基線回執 | 首筆寫入前及本輪作業排空、精確清理後，用同一部署版本及範圍取樣。各類資源逐項比較。D365 同時用本輪清冊讀回精確主鍵，確認已清除。 |
 
-準備或排空時可先比較兩份計數回執。彩排結束的清理驗收使用後述五份回執命令，以正式主鍵逐筆查證。
+首筆寫入前以單份回執驗證當輪甲、乙教會各項計數均為零，並保存 `beforeSha256`。Host 與 Channel 照實保留原有資源的計數。首寫核對回傳 0 時才可依當輪核定流程寫入。出現非零教會計數或無法證明歸屬時，停止首寫並補權威讀回。
+
+~~~powershell
+python -B tools/GoodShepherd2Test/compare_m2_baseline.py "<before.json>" --first-write-baseline
+~~~
+
+排空過程可用兩份計數回執追蹤變化。彩排結束以後述五份回執命令驗收。
 
 ~~~powershell
 python -B tools/GoodShepherd2Test/compare_m2_baseline.py "<before.json>" "<after.json>"
@@ -79,7 +85,7 @@ python -B tools/GoodShepherd2Test/compare_m2_baseline.py "<before.json>" "<after
 |---|---|
 | host | webhookRetained 取同一好牧人 2.0 測試 Host 的 F11 `webhook.queue.depth` 當時值，包含處理中的佇列項目。activeConnections 取同一 Host 的 `dataverse.leases.active`，計量單位為使用中的 SDK 租約。三個 Hangfire 計數取平台排程來源 `GoodShepherd2Platform.scheduler_goodshepherd2` 的 Enqueued、Processing、Scheduled 各自總數。 |
 | channels | 開始前鎖定本輪會使用的 Channel 代碼及已核身的正式 Channel ID。逐一從測試 LINE Channel 完整讀回宮格與 alias 各自總數。availableSlots 以 D365 SDK 在相同 Channel ID 下計數 `new_channelslot.new_slotstatus=100000000` 的可用名額。前後核對相同 Channel ID 與相同範圍。 |
-| tenants | 在每個當輪教會代碼下記錄 accounts、contacts、groups、nodes、settings、importJobs、invites、auditEvents、sendRecords、allocations、applications、approvals、paymentIntents、memberDrafts。依甲、乙的正式識別與本輪清冊讀回筆數。 |
+| tenants | 在每個當輪教會代碼下記錄 accounts、contacts、groups、nodes、settings、importJobs、invites、auditEvents、sendRecords、allocations、applications、approvals、paymentIntents、memberDrafts、roles、rolePermissions、roleAssignments。依甲、乙的權威識別讀回筆數。roles 取 `new_role.new_tenantid`；rolePermissions 從 `new_rolepermission.new_roleid` 對到同一教會角色；roleAssignments 檢查 `new_roleassignment` 的角色與會友兩端歸屬，任一端屬該教會即須核對，跨教會關聯使證據無效。三類分別計數，包含停用列。 |
 
 比較器以逐項一致為通過條件，輸出原始回執雜湊及有差異的計數位置。清理驗收還須保存正式主鍵讀回、部署版本、資料庫與 UI 備份、前版部署包證據。
 
@@ -93,7 +99,7 @@ python -B tools/GoodShepherd2Test/compare_m2_baseline.py "<before.json>" "<after
 
 - 建立清冊與兩份清理回執共用 organization、organizationId、runId 及教會對照，capturedAt 各自記錄封存或讀回的時間。tenants 以本輪各教會代碼對應 account 主鍵。建立清冊的 records 逐筆記錄 entity、id 和 tenantCode。兩次讀回另加布林 present，所有主鍵與歸屬須和清冊相符。甲、乙各有一筆對應的 account 記錄。
 - 牧養節點與 pastoral-structure 設定透過 new_tenantid 核對教會。若使用 list，應經 new_pastoralnodeid 驗證節點與教會，並記錄清理前的參照。匯入批次以 new_tenantid、原批次 ID 及檔案雜湊核對。牧養稽核以 new_tenantid、new_eventid 及 new_recordid 對到本輪節點。發送紀錄以 new_tenant、new_product 與本輪通知關聯核對。
-- 以線 B G1-6 候選 `5a6c65592` 查核，牧養操作同一交易寫入 `new_tenantsetting` 的 `pastoral-structure`、`new_pastoralnode` 和 `new_auditentry`。每次新增後比對該教會節點主鍵、設定主鍵及版號，以及稽核的 `new_eventid`、`new_entity` 和 `new_recordid`。若設定在首筆寫入前已存在，將先前狀態列入基線，由核准的設定服務驗證回復。小組若有獨立 `list` 主鍵，另核對它的 `new_pastoralnodeid` 與教會。
+- 以線 B G1-6 候選 `5a6c65592` 查核，牧養操作同一交易寫入 `new_tenantsetting` 的 `pastoral-structure`、`new_pastoralnode` 和 `new_auditentry`。每次新增後比對該教會節點主鍵、設定主鍵及版號，以及稽核的 `new_eventid`、`new_entity` 和 `new_recordid`。若屬甲、乙的設定在首筆寫入前已存在，停止首寫，核對選定教會與資料歸屬。小組若有獨立 `list` 主鍵，另核對它的 `new_pastoralnodeid` 與教會。
 - G1-8 送達紀錄由 F5 保存在 `new_sendrecord`。用本次匯入正式主鍵推得 `member-import:<不含連字號的主鍵>`，核對 `new_correlationid`、產品、教會、測試 Channel、`new_batchkey` 及正式發送紀錄主鍵。先確認同一事件已終結或對帳完畢，再使用適用的精確清理入口。F5 既有 c121／c124 測試探針限原測試範圍。F12 已納入 `new_importjob`，牧養節點、群組、設定、稽核與 F5 發送紀錄的 M2 專屬清理仍待接線與驗證。
 - F12 能執行的清理仍由原工具處理。本輪 G1-6 牧養資料與匯入通知走下述 F12 路徑。其他功能產生的稽核及通知須由來源功能提供清理和讀回證據。計數回復與主鍵不存在兩項都要有證據。
 
@@ -101,7 +107,7 @@ python -B tools/GoodShepherd2Test/compare_m2_baseline.py "<before.json>" "<after
 python -B tools/GoodShepherd2Test/compare_m2_baseline.py "<before.json>" "<after.json>" --cleanup-before "<cleanup-before.json>" --cleanup-after "<cleanup-after.json>" --created-records "<created-records.json>"
 ~~~
 
-回傳 0 表示逐項計數相同且清冊全數查無。回傳 1 表示有計數差異或殘留。回傳 2 表示證據缺漏、跨範圍或時序不符。報告保存建立清冊與四份回執的 SHA-256，正式主鍵只保存在本輪證據資料夾。
+回傳 0 要求首寫教會各項為零、前後逐項計數相同，且清冊全數查無。回傳 1 表示有計數差異或主鍵殘留。回傳 2 表示首寫教會已有資料，或證據缺漏、跨範圍、時序不符。驗收時核對 `beforeSha256` 與首寫前封存值一致。報告保存建立清冊與四份回執的 SHA-256，正式主鍵只保存在本輪證據資料夾。
 
 2026-12-04 20:55 Asia/Taipei (UTC+08:00)｜資源基線比較工具已可一併核對清理前後正式主鍵。合成驗證覆蓋殘留、跨教會及漏查。實機清理與測試站準備仍受停寫限制。
 
@@ -167,3 +173,7 @@ M2 步驟 1–4 覆蓋新教會的申請至啟用。步驟 7 使用步驟 1–3 
 2026-12-05 19:58 Asia/Taipei (UTC+08:00)｜公開測試閘道載入工具 bbb44498163e3987af59d6befc89b745e0db9945 已快轉合併推送，遠端 SHA 與候選相符。該版 Release 建置 0 錯誤、68 警告，32 組 13,148 項通過，零失敗及略過。文件、編碼、方案清單、進度頁 28／28 與兩頁 Chrome 渲染通過。證據 C:/ProgramData/SpeechMessage/evidence/gs2/M2/integration-import-gateway-20261205-194458，測試 SHA-256 C3CD7C907C2525206499BD1D4A7D628D78F46EA3FDBB1FD71AB5FF946E086748，整合回執 SHA-256 88694F6CFF3F927A3688EE9F585233E36D5A3A10DCE400AB2514F8362959FF5E。依 03 §6，測試站部署、當次備份、F12 接點、同一 IIS worker 的資源基線與正式備料仍待前置齊備。外部雙模型審查因供應商額度不足未完成。
 
 2026-12-05 20:06 Asia/Taipei (UTC+08:00)｜以當時遠端整合 HEAD 079be1afc 執行測試站保留原組態的部署乾跑。確認 D365APP01、GoodShepherd2Test 網站與集區、9443、備份要求及遠端驗證仍為 Pending。回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/deploy-preview-20261205-200610/dry-run.json，SHA-256 1A05C88D00E91424823BA04F24AC7E988A52C319CFB6AA6226F4675C64CF9164。併核 M2 作業指引，甲開通、備料及清理使用同一正式 account；待 GS2-C-M2-F12-HANDOFF-001 核定後才實作接點與執行。據 02 §4.2，該版程式沿用 bbb444981 的全方案守門。
+
+2026-12-05 21:28 Asia/Taipei (UTC+08:00)｜M2 基線納入角色、角色權限與角色指派三類計數；甲、乙首寫檢查及五份清理回執均拒絕非零教會基線。Python 離線回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/baseline-role-20261205-212852/python-tests.log，SHA-256 C3FC89FADD964AC544A004BB9F138DB4B45D46F899BCF409E8F980E248BD4297。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-05 21:42 Asia/Taipei (UTC+08:00)｜M2 基線候選 Release 建置零錯誤與警告，串行 32 組 13166 項通過，零失敗及略過。進度頁自動測試 28 項通過。原始測試回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/baseline-role-20261205-212852/release-tests.log，SHA-256 EBF3F7604864185E1423C62C5A021B9E1B012B2670A93BC158881F4626115B69。D365 實機備料待 03 §6 前置。外部雙模型審查因供應商額度不足未完成。

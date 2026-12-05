@@ -1,7 +1,8 @@
 # 檔案整體說明
 # 目的與定位：保護 M2 基線工具對固定資源範圍、完整計數及同回合時序的檢查。
 # 主要功能與流程：使用獨立合成前後收據，注入分組計數錯置、活動作業殘留、缺欄、
-# 重複欄、時序錯誤、切換部署、工作程序或正式 Channel，以及清理同時漏查。逐項斷言比較結果、退出碼與雜湊。
+# 重複欄、非零首寫基線、角色資料殘留、時序錯誤、切換部署、工作程序或正式 Channel，以及清理同時漏查。
+# 逐項斷言比較結果、退出碼與雜湊。
 # 使用邊界與維護：全部資料由單案擁有，命令測試的獨立暫存目錄於 finally 路徑清除。
 # 不接觸真實組織、網路、憑證或背景服務，合成計數不代表彩排環境結果。
 
@@ -32,7 +33,8 @@ def fixture():
                      "T01": dict(lineChannelId="2000000002", menus=2, aliases=1, availableSlots=12)},
         "tenants": {code: dict(accounts=0, contacts=0, groups=0, nodes=0, settings=0,
                                importJobs=0, invites=0, auditEvents=0, sendRecords=0, allocations=0,
-                               applications=0, approvals=0, paymentIntents=0, memberDrafts=0)
+                               applications=0, approvals=0, paymentIntents=0, memberDrafts=0,
+                               roles=0, rolePermissions=0, roleAssignments=0)
                     for code in ("g001", "g002")},
     }
     current = deepcopy(prior)
@@ -110,6 +112,30 @@ class M2BaselineTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             baseline.compare(before, after)
 
+    def test_role_counts_require_all_three_sources_and_expose_residual(self):
+        """三種權限資料各自不可省略，殘留回報對應教會與計數。"""
+        for field in ("roles", "rolePermissions", "roleAssignments"):
+            before, after = fixture()
+            after["tenants"]["g002"][field] = 1
+            with self.subTest(field=field):
+                self.assertEqual([f"tenant.g002.{field}"], baseline.compare(before, after))
+                del after["tenants"]["g002"][field]
+                with self.assertRaises(ValueError):
+                    baseline.compare(before, after)
+
+    def test_first_write_cli_rejects_nonzero_tenant_counts(self):
+        """單檔首寫只要求教會資料為零，既有 Host 與 Channel 計數可非零。"""
+        before, _ = fixture()
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "before.json"
+            command = [sys.executable, str(Path(baseline.__file__)), str(path), "--first-write-baseline"]
+            path.write_text(json.dumps(before), encoding="utf-8")
+            result = subprocess.run(command, capture_output=True, text=True, timeout=20, check=True)
+            self.assertEqual(sha256(path.read_bytes()).hexdigest().upper(),
+                             json.loads(result.stdout)["beforeSha256"])
+            before["tenants"]["g002"]["roleAssignments"] = 1
+            path.write_text(json.dumps(before), encoding="utf-8")
+            self.assertEqual(2, subprocess.run(command, capture_output=True, timeout=20).returncode)
 
     def test_rejects_missing_counts_and_wrong_run(self):
         """任何範圍、必需欄位、組織與時間缺漏均無法判為清理通過。"""
@@ -154,9 +180,9 @@ class M2BaselineTests(unittest.TestCase):
             paths = [Path(folder) / f"{index}.json" for index in range(5)]
             for path, document in zip(paths, (before, after, before_cleanup, after_cleanup, created)):
                 path.write_text(json.dumps(document), encoding="utf-8")
-            command = [sys.executable, str(Path(baseline.__file__)), str(paths[0]), str(paths[1]),
-                       "--cleanup-before", str(paths[2]), "--cleanup-after", str(paths[3]),
-                       "--created-records", str(paths[4])]
+            comparison_only = [sys.executable, str(Path(baseline.__file__)), str(paths[0]), str(paths[1])]
+            command = comparison_only + ["--cleanup-before", str(paths[2]), "--cleanup-after", str(paths[3]),
+                                         "--created-records", str(paths[4])]
             result = subprocess.run(command, capture_output=True, text=True, timeout=20)
             self.assertEqual(1, result.returncode)
             self.assertEqual(["new_importjob"], json.loads(result.stdout)["residualEntityTypes"])
@@ -165,6 +191,17 @@ class M2BaselineTests(unittest.TestCase):
             result = subprocess.run(command, capture_output=True, text=True, timeout=20, check=True)
             self.assertEqual(sha256(paths[3].read_bytes()).hexdigest().upper(),
                              json.loads(result.stdout)["cleanupAfterSha256"])
+            for proof, path in ((before, paths[0]), (after, paths[1])):
+                proof["tenants"]["g001"]["roles"] = 1
+                path.write_text(json.dumps(proof), encoding="utf-8")
+            self.assertEqual(0, subprocess.run(comparison_only, capture_output=True, timeout=20).returncode)
+            self.assertEqual(2, subprocess.run(command, capture_output=True, timeout=20).returncode)
+            before["tenants"]["g001"]["roles"] = 0
+            paths[0].write_text(json.dumps(before), encoding="utf-8")
+            result = subprocess.run(command, capture_output=True, text=True, timeout=20)
+            self.assertEqual(1, result.returncode)
+            self.assertEqual(["tenant.g001.roles"], json.loads(result.stdout)["differentCounters"])
+            after["tenants"]["g001"]["roles"] = 0
         after_cleanup["records"][2]["tenantCode"] = "g002"
         with self.assertRaises(ValueError):
             baseline.compare_cleanup(before, after, before_cleanup, after_cleanup, created)
