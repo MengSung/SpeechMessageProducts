@@ -5,7 +5,7 @@
 兩邊 ID 集合、別名指向及預設歸屬必須相符，才在受鎖維運入口安裝資料表並以候選初始化容量帳。已存在的容量帳不重寫，
 返回前仍須以本次盤點逐筆確認該帳。拒絕重複、未知歸屬、
 跨 Channel 與仍在建立、換版或待清理的帳。顯示名稱不參與身分或容量計算。
-驗收基線額外核對既有 SQL 活動帳及 LINE 預設宮格，只發布識別摘要及張數，以精確比較清理前後。
+已安裝結構的站內入口先保存已對帳的盤點摘要才寫 SQL。驗收基線也核對實際 SQL 活動帳，以同一摘要比較清理前後。
 信任邊界與生命週期：初始化先核對固定 SQL 組織和組織級維運範圍，再從 D365 讀回教會宮格。
 呼叫端須於完整盤點與初始化期間阻止該 Channel 的其他寫入。共用資源的正式 ID 與別名來自已核對的維運帳。
 LINE client 只借自同 Channel 的短期租約，呼叫端負責設定有界 HTTP 期限及釋放。SDK 不支援 caller 取消時仍完整 await，
@@ -48,18 +48,26 @@ internal static class MenuInventoryReconciler
     internal static Task<bool> InitializeAsync(JobScope scope, MenuJobChannel channel,
         MenuJobChannelAuthority authority, IMenuJobLineLease line, IReadOnlyList<SystemMenuInventoryEntry> systemMenus,
         SqlMenuCapacityStore capacity, CancellationToken cancellationToken) =>
-        InitializeCoreAsync(scope, channel, authority, line, systemMenus, capacity, installSchema: true, cancellationToken);
+        InitializeCoreAsync(scope, channel, authority, line, systemMenus, capacity, installSchema: true, beforeWrite: null, cancellationToken);
 
-    /// <summary>核對原盤點後在已安裝的 C-012 結構中初始化 Channel。呼叫端須先證明結構及精確權限。</summary>
+    /// <summary>
+    /// 在既有 C-012 結構中初始化 Channel。呼叫端先確認結構與權限，並在 beforeWrite 同步保存盤點摘要。
+    /// 回執寫入失敗時停在 SQL 寫入前。回傳前逐筆讀回活動帳，讓呼叫端辨識已確認的初始化結果。
+    /// </summary>
     internal static Task<bool> InitializeInstalledAsync(JobScope scope, MenuJobChannel channel,
         MenuJobChannelAuthority authority, IMenuJobLineLease line, IReadOnlyList<SystemMenuInventoryEntry> systemMenus,
-        SqlMenuCapacityStore capacity, CancellationToken cancellationToken) =>
-        InitializeCoreAsync(scope, channel, authority, line, systemMenus, capacity, installSchema: false, cancellationToken);
+        SqlMenuCapacityStore capacity, Action<MenuChannelBaseline> beforeWrite, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(beforeWrite);
+        return InitializeCoreAsync(scope, channel, authority, line, systemMenus, capacity, installSchema: false,
+            beforeWrite, cancellationToken);
+    }
 
     /// <summary>兩種入口共用同一盤點及容量帳讀回。只有部署入口有結構安裝責任。</summary>
     private static async Task<bool> InitializeCoreAsync(JobScope scope, MenuJobChannel channel,
         MenuJobChannelAuthority authority, IMenuJobLineLease line, IReadOnlyList<SystemMenuInventoryEntry> systemMenus,
-        SqlMenuCapacityStore capacity, bool installSchema, CancellationToken cancellationToken)
+        SqlMenuCapacityStore capacity, bool installSchema, Action<MenuChannelBaseline>? beforeWrite,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(capacity);
         ArgumentNullException.ThrowIfNull(authority);
@@ -74,11 +82,12 @@ internal static class MenuInventoryReconciler
         var churchMenus = authority.ReadInitializationMenus(scope, channel, cancellationToken);
         var candidate = await ReadAsync(channel.Id, line.Client, churchMenus, shared, cancellationToken)
             .ConfigureAwait(false);
-        await ReadVerifiedDefaultAsync(line.Client, shared, cancellationToken).ConfigureAwait(false);
+        var defaultMenu = await ReadVerifiedDefaultAsync(line.Client, shared, cancellationToken).ConfigureAwait(false);
+        beforeWrite?.Invoke(BuildBaseline(scope, channel, churchMenus, shared, candidate, defaultMenu, cancellationToken));
         if (installSchema)
             await capacity.InstallSchemaAsync(scope, cancellationToken).ConfigureAwait(false);
         var created = await capacity.InitializeChannelAsync(channel.Id, candidate, cancellationToken).ConfigureAwait(false);
-        if (!created)
+        if (!created || beforeWrite is not null)
             await capacity.VerifyQuiescentInventoryAsync(scope, channel.Id, candidate, cancellationToken).ConfigureAwait(false);
         return created;
     }
@@ -103,7 +112,15 @@ internal static class MenuInventoryReconciler
         var inventory = await ReadAsync(channel.Id, client, churchMenus, shared, ct).ConfigureAwait(false);
         var defaultMenu = await ReadVerifiedDefaultAsync(client, shared, ct).ConfigureAwait(false);
         await capacity.VerifyQuiescentInventoryAsync(scope, channel.Id, inventory, ct).ConfigureAwait(false);
+        return BuildBaseline(scope, channel, churchMenus, shared, inventory, defaultMenu, ct);
+    }
 
+    /// <summary>將已核對的 D365 與 LINE 盤點投影為固定摘要。此純函式不讀寫 SQL 或外部服務。</summary>
+    private static MenuChannelBaseline BuildBaseline(JobScope scope, MenuJobChannel channel,
+        IReadOnlyList<MenuInventoryBinding> churchMenus, SystemMenuInventoryEntry[] shared,
+        IReadOnlyList<MenuCapacityInventoryItem> inventory, string? defaultMenu, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
         // 欄位順序以此回執版本為準。只納入已對帳的正式身分與狀態，不保留供應商回覆或顯示名稱。
         var contents = JsonSerializer.SerializeToUtf8Bytes(new
         {

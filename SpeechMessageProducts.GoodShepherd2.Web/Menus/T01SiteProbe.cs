@@ -5,7 +5,7 @@
 F12 g201 清冊摘要、工作站同一輪三鎖的受限交接與既有 SQL 目標。工作站維運作業取得權威鎖後，
 透過既有受限管道交付工作窗口收據，啟用檔綁定其雜湊。站內不接觸其他鎖根或攜帶工作站身分。
 先獨占建立固定領取紀錄，再依序
-以原站內身分查既有 C-012 第二版結構及所需物件權限，再核對 T01 清冊、初始化容量帳及探測一張宮格。重啟讀到原領取檔時停止，不自動重做。
+以原站內身分查既有 C-012 第二版結構及所需物件權限，再保存已核對的 T01 清冊摘要，初始化並讀回容量帳，最後探測一張宮格。重啟讀到原領取檔時停止，不自動重做。
 使用邊界與維護：管理員控制目錄只能由系統及管理員寫入，本站集區只可讀。回執子目錄另有
 明確集區寫入權，兩處皆拒絕重導及額外允許主體。只借用原 Host 的組態與 F3 目錄，不讀取、
 傳輸或匯出秘密檔。只借用原 Host 已就緒的 F4 預算，缺少時停止，不順帶初始化排程。當次背景工作由 Host
@@ -123,8 +123,12 @@ internal sealed class T01SiteProbe(IServiceScopeFactory scopes, IConfiguration c
             phase = "line-lease";
             await using var line = await factory.OpenAsync(churchScope, channel, ct).ConfigureAwait(false);
             phase = "inventory-and-capacity";
-            await MenuInventoryReconciler.InitializeInstalledAsync(organizationScope, channel, authority, line, [], capacity, ct)
-                .ConfigureAwait(false);
+            var initialized = await MenuInventoryReconciler.InitializeInstalledAsync(
+                organizationScope, channel, authority, line, [], capacity,
+                baseline => WriteNew(receipts, "capacity-initialize-intent.json", new { request.OperationId, Baseline = baseline }),
+                ct).ConfigureAwait(false);
+            WriteNew(receipts, "capacity-initialize-readback.json",
+                new { request.OperationId, Created = initialized, InventoryVerified = true });
             phase = "f4-and-one-menu";
             await T01MenuPermissionProbe.RunReconciledAsync(organizationScope, channel, request.OperationId, receipts,
                 line, authority, [], capacity, budget, ct).ConfigureAwait(false);

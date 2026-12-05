@@ -533,6 +533,51 @@ public sealed class MenuCapacitySqlTests
         await store.VerifyQuiescentInventoryAsync(scope, channel, [], ct);
     }
 
+    /// <summary>
+    /// 使用已安裝的 LocalDB 與合成 D365／LINE 清冊。寫前回執失敗時 SQL 活動帳仍不存在，
+    /// 成功時將寫前摘要與初始化後重新讀回的完整基線比對，且原帳重讀不另建。
+    /// </summary>
+    [Fact]
+    public async Task MenuCapacity_InstalledInitializationPreservesBaselineBeforeFirstWrite()
+    {
+        await using var database = await CapacityDatabase.CreateAsync();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = deadline.Token;
+        var channel = new MenuJobChannel(Guid.NewGuid(), "1234");
+        var store = database.CreateStore();
+        var church = database.Scope();
+        var scope = church with { TenantId = null };
+        var operation = Guid.NewGuid();
+        var authority = CreateInventoryAuthority(scope, church.TenantId!.Value, channel, operation, [], ct);
+        var line = new Mock<ILineMessagingClient>(MockBehavior.Strict);
+        line.Setup(client => client.GetRichMenuListAsync()).ReturnsAsync(
+            [new("richmenu-church", new RichMenu()), new("richmenu-shared", new RichMenu())]);
+        line.Setup(client => client.GetRichMenuAliasListAsync()).ReturnsAsync(new RichMenuAliasList
+        {
+            Aliases = [new() { RichMenuAliasId = "church-staff-m", RichMenuId = "richmenu-church" }]
+        });
+        line.Setup(client => client.GetDefaultRichMenuIdAsync()).ReturnsAsync("richmenu-shared");
+        await using var lease = new InventoryLineLease(channel, line.Object);
+        SystemMenuInventoryEntry[] shared = [new("richmenu-shared", null)];
+        await store.InstallSchemaAsync(scope, ct);
+
+        await Assert.ThrowsAsync<IOException>(() => MenuInventoryReconciler.InitializeInstalledAsync(
+            scope, channel, authority, lease, shared, store, _ => throw new IOException("合成回執落盤失敗"), ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            store.VerifyQuiescentInventoryAsync(scope, channel.Id, [new(church.TenantId!.Value, operation, 1)], ct));
+
+        var intents = new List<MenuChannelBaseline>(2);
+        Assert.True(await MenuInventoryReconciler.InitializeInstalledAsync(scope, channel, authority, lease,
+            shared, store, intents.Add, ct));
+        var readback = await MenuInventoryReconciler.CaptureBaselineAsync(scope, channel, authority, lease,
+            shared, store, ct);
+        Assert.Equal(Assert.Single(intents), readback);
+        Assert.Equal(1, readback.ActiveMenuCount);
+        Assert.False(await MenuInventoryReconciler.InitializeInstalledAsync(scope, channel, authority, lease,
+            shared, store, intents.Add, ct));
+        Assert.Equal(new[] { readback, readback }, intents);
+    }
+
     /// <summary>以真容量帳及合成 LINE／D365 比較前後快照。調換同數量共用宮格或預設宮格都使基線不同。</summary>
     [Fact]
     public async Task MenuCapacity_CaptureBaselineDetectsSameSizeResourceChanges()
