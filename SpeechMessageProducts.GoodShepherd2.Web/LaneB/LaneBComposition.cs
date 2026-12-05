@@ -6,6 +6,7 @@
 上限及 Channel 加好友 URL，啟動時驗證數量公式與 URL host。具備共用 F4 SQL 預算時註冊轉接，
 容量帳沿用 F4 的組織及固定 GoodShepherd2Platform SQL 部署設定，註冊與解析皆不建表或開線。
 同時具備 F3、平台容量帳及 C-038 角色代碼時，Host 註冊單人切換與固定、無 Cookie 的 LINE 傳輸。
+已配置容量帳與教會 LIFF 時預設採線 C 核對的 gs2.groupleader，明確空值可停用。角色仍須逐筆讀回。
 Host 同時有短期 LINE 租約與權威單人切換時，組裝圖面、D365 宮格帳和會友名單。申請 LIFF 僅供 S-A，教會作業只需要教會 LIFF。
 具備權威宮格操作轉接器與持久容量帳時才一起啟用 enqueue、分批閘門與 handler，避免排入無法執行的工作。
 使用邊界與維護：此檔不從 request 選產品、組織、教會、Channel、角色或加好友 URL，不保存 Session、
@@ -92,7 +93,11 @@ internal static class LaneBComposition
         if (!services.Any(descriptor => descriptor.ServiceType == typeof(IMenuMemberSwitchOperation)))
         {
             var code = builder.Configuration["MenuSets:GroupLeaderRoleCode"];
-            // 只使用線 C 已核對的角色代碼，缺少設定時保留既有未啟用行為。
+            // C-038 與線 C 核定的預設僅用於已配置容量帳的測試部署。明確空值仍可停用。
+            if (code is null && services.Any(descriptor => descriptor.ServiceType == typeof(SqlMenuCapacityStore)) &&
+                services.Any(descriptor => descriptor.ServiceType == typeof(LiffOptions)) &&
+                !string.IsNullOrWhiteSpace(builder.Configuration["Liff:LiffId"]))
+                code = "gs2.groupleader";
             if (string.IsNullOrEmpty(code))
                 return;
             if (code.Length > 64 || code.Any(character => !(char.IsAsciiLetterOrDigit(character) || character is '.' or '_' or '-')))

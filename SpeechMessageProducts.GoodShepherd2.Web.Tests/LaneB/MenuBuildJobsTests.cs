@@ -101,7 +101,8 @@ public sealed class MenuBuildJobsTests
 
     /// <summary>配置核定角色代碼才讓正式的單人切換、LINE 租約與 F4 工作在主機範圍內一同解析。</summary>
     [Theory]
-    [InlineData(null, false)]
+    [InlineData(null, true)]
+    [InlineData("", false)]
     [InlineData("gs2.groupleader", true)]
     [InlineData("invalid role code", false)]
     public void Composition_WithVerifiedRoleSetting_ResolvesScopedWork(string? roleCode, bool enabled)
