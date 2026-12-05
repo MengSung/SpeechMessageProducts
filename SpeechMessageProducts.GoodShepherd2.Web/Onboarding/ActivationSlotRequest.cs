@@ -24,7 +24,8 @@ internal sealed record ActivationSlotResult(Guid RequestId, Guid? SlotId, Guid? 
 internal sealed class ActivationSlotRequest(IDataverseConnectionManager manager, ExceptionDiagnostics diagnostics)
 {
     private const string EntityName = "new_slotrequest";
-    private const int Allocate = 100000000;
+    /// <summary>F3 原名額申請的配發操作碼，手動續配沿用相同的正式作業。</summary>
+    internal const int Allocate = 100000000;
     private const int Allocated = 100000000;
     private const int Waiting = 100000001;
     private const int DuplicateKey = unchecked((int)0x80060892);

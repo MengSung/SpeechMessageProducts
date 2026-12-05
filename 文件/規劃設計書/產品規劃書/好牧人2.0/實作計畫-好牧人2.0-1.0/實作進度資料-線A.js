@@ -7,13 +7,13 @@
 window.GS2_PROGRESS = window.GS2_PROGRESS || {};
 window.GS2_PROGRESS.A = {
   lane: 'A',
-  lastUpdated: '2026-12-05T15:49:52+08:00',
+  lastUpdated: '2026-12-05T16:05:30+08:00',
   packages: {
     '開工': { status: '完成（自動測試通過）', started: '補記 2026-12-04 23:15 Asia/Taipei (UTC+08:00)（原開工時間未記錄）', finished: '補記 2026-12-04 23:15 Asia/Taipei (UTC+08:00)（原完成時間未記錄）', commit: '25aa562383fec1905d50cb86094c66ecf8cc5874', pending: '', report: '' },
     'G1-0a': { status: '完成（測試環境實機）', started: '2026-12-03 19:09 Asia/Taipei (UTC+08:00)', finished: '2026-12-04 00:34 Asia/Taipei (UTC+08:00)', commit: 'd0b86159174ee8c5f0301321c2252902a9651fda', pending: '', report: 'wp-reports/GS2-G1-0a-回報.md' },
     'G1-1': { status: '進行中', started: '補記 2026-12-04 06:43 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: '6eaa4edb13383588e9e68341540e5db0e09038b4', pending: 'goodshepherd20 實機送件、同意時間、雙鍵拒重與零殘留皆通過。T00 與 A0 待 U1 及測試站部署。外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G1-1-音訊科技OA與開通申請.md' },
     'G1-2': { status: '進行中', started: '', finished: '', commit: '77356dce3ebc5546bf87796ce236369af26ac1c3', pending: '全方案 12,455 項離線通過，CR-A-004／006 已發布讀回。F12 帳戶清理接點、T00 與外部安全審查待補。', report: 'wp-reports/GS2-G1-2-審核與核驗.md' },
-    'G1-3': { status: '進行中', started: '2026-12-05 09:36 Asia/Taipei (UTC+08:00)', finished: '', commit: 'c729657fedb8e6b5998a8b2064281a15b1ff4eed', pending: 'CX-002 已核對 CR-A-008 發布讀回。SDK 轉接以原意圖、原商戶訂單及資料列版本條件推進試用階段，歷史空值不推定。Web 離線 999 項，Core net10.0／net48 各 603 項通過。CX-005 回跳限額全方案 13,039 項離線通過。綁卡與原訂單銀行接線、重啟後的端對端續辦及實機讀回待補。信用卡付款成功實機待銀行幣別證明。外部雙模型審查因供應商額度不足未完成。 CX-003 F3 續配待共用入口，既有 g101 回執沿用。', report: 'wp-reports/GS2-G1-3-啟用與綁卡.md' },
+    'G1-3': { status: '進行中', started: '2026-12-05 09:36 Asia/Taipei (UTC+08:00)', finished: '', commit: 'c729657fedb8e6b5998a8b2064281a15b1ff4eed', pending: 'CX-002 已核對 CR-A-008 發布讀回。SDK 轉接以原意圖、原商戶訂單及資料列版本條件推進試用階段，歷史空值不推定。Web 離線 999 項，Core net10.0／net48 各 603 項通過。CX-005 回跳限額全方案 13,039 項離線通過。綁卡與原訂單銀行接線、重啟後的端對端續辦及實機讀回待補。信用卡付款成功實機待銀行幣別證明。外部雙模型審查因供應商額度不足未完成。 CX-003 續配服務已完成 Web 合成驗證，正式 F3 接點、營運入口及實機待補。既有 g101 回執沿用。', report: 'wp-reports/GS2-G1-3-啟用與綁卡.md' },
     'G1-5': { status: '進行中', started: '補記 2026-12-05 10:04 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: 'c4aa45a5ede996049c0da752aa1cc486d0ad36b9', pending: 'C-047 發碼入口離線驗證即時撤權、跨教會、改派及原作業重送，待管理中心、正式 F3 範圍、F8 種子、CR-A-007、QR、兌換及手機驗收。', report: 'wp-reports/GS2-G1-5-管理員加入Channel.md' },
     'G2-5': { status: '未開始', started: '', finished: '', commit: '', pending: '依 C-033 採草稿、已上架、已結束三態。草稿由管理員上架，上架後可依期間或由管理員結束，不可倒退。報名資格由伺服器另依期間、名額與付款判定，既有報名狀態沿用。', report: '' },
     'G2-6': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
@@ -24,6 +24,7 @@ window.GS2_PROGRESS.A = {
     'G5-2': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' }
   },
   log: [
+    '2026-12-05 16:05 Asia/Taipei (UTC+08:00)｜CX-003 線 A 續配服務先重驗 F8 及同教會原付款意圖，再依原配發鍵請求 F3。合成驗證池滿、跨教會、原結果回覆遺失及重送，續配無銀行依賴，付款零改寫。Web 離線 1,013 項通過。正式 F3 權威介面、站內營運入口、配發後接續生命週期及實機讀回待線 C 交接。外部雙模型審查因供應商額度不足未完成。',
     '2026-12-05 15:49 Asia/Taipei (UTC+08:00)｜CX-002 已核對 CR-A-008 發布讀回。SDK 轉接以原意圖、原商戶訂單及資料列版本條件推進試用階段，歷史空值不推定。Web 離線 999 項，Core net10.0／net48 各 603 項通過。綁卡與原訂單銀行接線、重啟後的端對端續辦及實機讀回待補。信用卡付款成功實機待銀行幣別證明。外部雙模型審查因供應商額度不足未完成。',
     '2026-12-05 12:56 Asia/Taipei (UTC+08:00)｜CX-005 提交 c729657fe 的 Release 全方案 32 組、13,039 項通過。CX-002 缺試用階段維持未知的獨立候選通過 10 項。F12 預留代碼與 F3 候選契約已交接，信用卡成功實機待銀行幣別證明。外部雙模型審查因供應商額度不足未完成。',
     '2026-12-05 12:42 Asia/Taipei (UTC+08:00)｜使用者採用 CX-001 至 CX-006。F12、試用階段 CR-A-008 與 F3 續配已交線 C。原信用卡回跳限來源、併發及單次查詢期限，Web 996 項通過。信用卡成功實機待銀行幣別證明，T00 待 U1。外部雙模型審查因供應商額度不足未完成。',
