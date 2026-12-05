@@ -2,7 +2,8 @@
  * 檔案整體說明
  * 目的與定位：驗證 G1-5 已配發後如何發出同案、同教會與同頻道的首次管理員邀請。
  * 主要流程：以合成 SDK 讀回正式名額、數字 Messaging Channel 與案件 Lookup，合成發布來源提供 QR，使用真正發碼流程與 F5 轉接。
- * 隔離與驗證：錯配的教會、頻道、QR 或案件不發碼；發碼後若名額轉移，不交付明碼。已接受的 F5 讀回須保有正式批次
+ * 隔離與驗證：錯配的教會、頻道、QR 或案件不發碼；以 F5 查詢及發碼結果注入權威資料改派。
+ * 發碼前改派須零發碼，發碼後改派須零推播。已接受的 F5 讀回須保有正式批次
  * 名稱及安全摘要。注入缺欄或格式不符時，檢查重送拒絕視為已交付、零再次發碼與推播、租約全部歸還。
  * 使用邊界與維護：測試資料限單案，立即等候所有工作，歸還 SDK 租約並釋放關閉輸出的診斷 owner。無遠端 D365 或 LINE。
  */
@@ -226,6 +227,26 @@ public sealed class AdminActivationInviteNotificationTests
         Assert.Equal(fixture.Borrowed, fixture.Released);
     }
 
+    /// <summary>在第一次 F3 與案件查核後、查閱 F5 回執期間變更權威配發。三種變更均須在發碼前攔下，並歸還本輪所有租約。</summary>
+    [Theory]
+    [InlineData("slot")]
+    [InlineData("case")]
+    [InlineData("messaging-key")]
+    public async Task AdminInvite_ScopeChangeDuringReceiptReadDoesNotIssue(string change)
+    {
+        await using var fixture = new Fixture();
+        fixture.ChangeScopeDuringReceiptRead(change);
+        fixture.AllowIssue();
+        fixture.AllowDelivery();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            fixture.Notification.SendAsync(fixture.Activation, CancellationToken.None));
+
+        fixture.Invites.VerifyNoOtherCalls();
+        fixture.Gateway.VerifyNoOtherCalls();
+        Assert.Equal(fixture.Borrowed, fixture.Released);
+    }
+
     /// <summary>發碼時注入名額、案件或正式頻道資料異動。同一邀請只保留原作業，異動後零推播。</summary>
     [Theory]
     [InlineData("slot")]
@@ -417,6 +438,32 @@ public sealed class AdminActivationInviteNotificationTests
                     .Returns(new WhoAmIResponse { Results = { ["OrganizationId"] = Guid.NewGuid() } });
         }
 
+        /// <summary>在 F5 回執查詢返回查無時，讓權威名額、案件或頻道已改派，模擬慢讀期間的變更。</summary>
+        internal void ChangeScopeDuringReceiptRead(string change) =>
+            sdk.Setup(service => service.RetrieveMultiple(It.Is<QueryExpression>(query => query.EntityName == "new_sendrecord")))
+                .Returns(() =>
+                {
+                    ChangeScope(change);
+                    return new EntityCollection();
+                });
+
+        /// <summary>只改當案的 SDK 替身投影，讓下一次權威讀取觀察到邊界已變更。</summary>
+        private void ChangeScope(string? change)
+        {
+            switch (change)
+            {
+                case "slot":
+                    slot["new_tenant"] = new EntityReference("account", Guid.NewGuid());
+                    break;
+                case "case":
+                    account.Id = Guid.NewGuid();
+                    break;
+                case "messaging-key":
+                    messagingChannel["new_channelid"] = "5432";
+                    break;
+            }
+        }
+
         /// <summary>以同一次保存結果交付發碼，亦可在完成前模擬 F3 名額轉移或案件改綁。</summary>
         internal void AllowIssue(string? changeAfterIssue = null)
         {
@@ -424,12 +471,7 @@ public sealed class AdminActivationInviteNotificationTests
             Invites.Setup(invites => invites.IssueAsync(ExpectedIssue, CancellationToken.None)).Returns(() =>
             {
                 Assert.Equal(Borrowed, Released);
-                if (changeAfterIssue == "slot")
-                    slot["new_tenant"] = new EntityReference("account", Guid.NewGuid());
-                if (changeAfterIssue == "case")
-                    account.Id = Guid.NewGuid();
-                if (changeAfterIssue == "messaging-key")
-                    messagingChannel["new_channelid"] = "5432";
+                ChangeScope(changeAfterIssue);
                 return Task.FromResult(invite);
             });
         }

@@ -2,8 +2,8 @@
  * 檔案整體說明
  * 目的與定位：把已成功啟用及配發的 G1-5 開通作業接到管理員發碼及固定 T00 推播。
  * 主要流程：讀回當前 F3 名額與正式 Channel 列的數字鍵，核對 QR 發布範圍，再以既有案件 Lookup 確認教會及正式案件。
- * 從該案件取得唯一申請人。若 F5 已接受同一邀請，無須再取明碼。查無紀錄時驗證 QR 才發碼，
- * 發碼後重讀案件與教會的關聯、目前名額及數字鍵，沿同一配發主鍵提交 F5。
+ * 從該案件取得唯一申請人。若 F5 已接受同一邀請，無須再取明碼。查無紀錄時驗證 QR，
+ * 發碼與推播前各自重讀案件與教會的關聯、目前名額及數字鍵，再沿同一配發主鍵提交 F5。
  * 信任與隔離：付款及配發結果均由產品服務取得。發布來源的案件連結與數字鍵必須另外吻合權威 D365 讀回。
  * F5 另以權威案件限制收件人只可為當案申請人。此層不接受路由或訊息提供的識別或取圖網址。
  * 資源與驗證：所有查詢、發碼及傳送均在當次操作等待，借用資料層各自歸還短期租約。無快取、背景工作、
@@ -109,15 +109,27 @@ internal sealed class AdminActivationInviteNotification(AdminInviteFlow invites,
         if (!AdminInviteMessageBuilder.IsValidQr(churchId, messagingKey, destination.Qr))
             throw new InvalidOperationException("The initial invitation QR did not match the confirmed allocation.");
 
+        // 發布、案件及回執讀回都可能等待。查無交付時，須在第一筆寫入前再次確認權威範圍。
+        RequireCurrentDestination(activation.Slot, churchId, application.Id, messagingKey, ct);
         await invites.DeliverInitialAsync(scope, activation.Slot.RequestId, (invite, token) =>
         {
-            if (accounts.FindByApplication(application.Id, token) != churchId)
-                throw new InvalidOperationException("The initial invitation application account changed before delivery.");
-            if (slots.RequireCurrentMessagingKey(organizationId, churchId, activation.Slot, token) != messagingKey)
-                throw new InvalidOperationException("The initial invitation Messaging Channel changed before delivery.");
+            RequireCurrentDestination(activation.Slot, churchId, application.Id, messagingKey, token);
             var messages = AdminInviteMessageBuilder.Build(churchId, messagingKey, destination.Qr, invite.Code);
             return push.SendMessagesAsync(platformId, t00ChannelId, application.Id, [application.ApplicantLineUserId],
                 messages, operation, token);
         }, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 核對同一案件、測試教會、正式名額與 LINE 數字鍵。兩次短期讀回各自歸還租約，
+    /// 在發碼及明碼交付前分別檢查，讓等待發布或回執時的改派停止後續寫入。
+    /// </summary>
+    private void RequireCurrentDestination(ActivationSlotResult allocation, Guid churchId, Guid applicationId,
+        string messagingKey, CancellationToken ct)
+    {
+        if (accounts.FindByApplication(applicationId, ct) != churchId)
+            throw new InvalidOperationException("The initial invitation application account has changed.");
+        if (slots.RequireCurrentMessagingKey(organizationId, churchId, allocation, ct) != messagingKey)
+            throw new InvalidOperationException("The initial invitation Messaging Channel has changed.");
     }
 }
