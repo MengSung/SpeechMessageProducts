@@ -7,14 +7,14 @@
 window.GS2_PROGRESS = window.GS2_PROGRESS || {};
 window.GS2_PROGRESS.A = {
   lane: 'A',
-  lastUpdated: '2026-12-05T22:48:01+08:00',
+  lastUpdated: '2026-12-05T23:04:56+08:00',
   packages: {
     '開工': { status: '完成（自動測試通過）', started: '補記 2026-12-04 23:15 Asia/Taipei (UTC+08:00)（原開工時間未記錄）', finished: '補記 2026-12-04 23:15 Asia/Taipei (UTC+08:00)（原完成時間未記錄）', commit: '25aa562383fec1905d50cb86094c66ecf8cc5874', pending: '', report: '' },
     'G1-0a': { status: '完成（測試環境實機）', started: '2026-12-03 19:09 Asia/Taipei (UTC+08:00)', finished: '2026-12-04 00:34 Asia/Taipei (UTC+08:00)', commit: 'd0b86159174ee8c5f0301321c2252902a9651fda', pending: '', report: 'wp-reports/GS2-G1-0a-回報.md' },
     'G1-1': { status: '進行中', started: '補記 2026-12-04 06:43 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: '6eaa4edb13383588e9e68341540e5db0e09038b4', pending: 'goodshepherd20 實機送件、同意時間、雙鍵拒重與零殘留皆通過。T00 與 A0 待 U1 及測試站部署。外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G1-1-音訊科技OA與開通申請.md' },
-    'G1-2': { status: '進行中', started: '', finished: '', commit: '92ed2d3c0ceb72022d2ee86e1dd814230b883160', pending: '具名讀回已整合。CX-015 依線 C 共用提案修訂，待權威 F12 保留、受控簽章、T00 與回收。 外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G1-2-審核與核驗.md' },
+    'G1-2': { status: '進行中', started: '', finished: '', commit: '92ed2d3c0ceb72022d2ee86e1dd814230b883160', pending: '具名讀回已整合。CX-022 的 F12 同事務保留設計複審可採用，待實作審查、已發布父 Action、正式保留、受控簽章、T00 與回收。外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G1-2-審核與核驗.md' },
     'G1-3': { status: '進行中', started: '2026-12-05 09:36 Asia/Taipei (UTC+08:00)', finished: '', commit: '92ed2d3c0ceb72022d2ee86e1dd814230b883160', pending: 'CX-023 已處理。使用者向永豐詢問 §8.4／§8.5 原單幣別，書面回覆待補，信用卡付款成功實機維持待補。CX-010 診斷待共用審查，CX-011 測試站回跳關閉，CX-012 第二期待另授權，CX-016 正式續配待補。 外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G1-3-啟用與綁卡.md' },
-    'G1-5': { status: '進行中', started: '補記 2026-12-05 10:04 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: 'b55ed2bed150f188a9ad25969e102adbac672822', pending: '候選 3a633b129 已可探索管理員綁定實機入口，定向 47 項、Web Release 離線 1,161 項通過。產品候選待合併。CX-009 等兩張 T01 核定 PNG。CX-017 已收共用六組向量，待發布欄位、Contact 鍵 Active、簽章兌換與手機。 外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G1-5-管理員加入Channel.md' },
+    'G1-5': { status: '進行中', started: '補記 2026-12-05 10:04 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: 'b55ed2bed150f188a9ad25969e102adbac672822', pending: '候選 3a633b129 已可探索管理員綁定實機入口，定向 47 項、Web Release 離線 1,161 項通過。 Release 全方案串行 13,307 項通過，零失敗及略過。產品候選待合併。CX-009 等兩張 T01 核定 PNG。CX-017 已收共用六組向量，待發布欄位、Contact 鍵 Active、簽章兌換與手機。 外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G1-5-管理員加入Channel.md' },
     'G2-5': { status: '未開始', started: '', finished: '', commit: '', pending: '依 C-033 採草稿、已上架、已結束三態。草稿由管理員上架，上架後可依期間或由管理員結束，不可倒退。報名資格由伺服器另依期間、名額與付款判定，既有報名狀態沿用。', report: '' },
     'G2-6': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
     'G3-4': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
@@ -24,6 +24,9 @@ window.GS2_PROGRESS.A = {
     'G5-2': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' }
   },
   log: [
+    '2026-12-05 23:04 Asia/Taipei (UTC+08:00)｜G1-0a 的 Deploy_Skeleton_ReadyOk 可探索。Web Release 離線 1,161 項通過，部署與固定 SNI HTTPS 200 沿用既有實機回執。',
+    '2026-12-05 23:04 Asia/Taipei (UTC+08:00)｜線 A 候選 3a633b129 Release 全方案串行 32 組 13,307 項通過，零失敗及略過。G1-5 實機持久化、QR 與手機待補。',
+    '2026-12-05 23:00 Asia/Taipei (UTC+08:00)｜CX-022 依線 C 回報完成單模型設計複審，合成 12／12。G1-2 F12 已發布父 Action、測試組織和同輪保留證據待交接。G1-3 三個沙箱分支續待同輪證據，原單保持結果未知。',
     '2026-12-05 22:48 Asia/Taipei (UTC+08:00)｜CX-023 已處理，§8.4／§8.5 書面證明待補，信用卡付款成功仍待實機。G1-5 已探索 AdminBinding_D365Readback，定向 47 項、Web Release 離線 1,161 項通過。簽章兌換與 Contact／角色正式讀回待補。',
     '2026-12-05 22:24 Asia/Taipei (UTC+08:00)｜CX-009 至 CX-012 已核定。CX-011 本機雙程序 12 輪、真實 Kestrel 合成定向 45 項、Web Release 離線 1,143 項通過。CX-012 僅測試方案設定／離線驗證。CX-015／016 待 F12／F3 修訂，CX-017 已交共用候選向量。測試站回跳仍關閉。',
     '2026-12-05 22:05 Asia/Taipei (UTC+08:00)｜已核對 G1-2 審核卡及簽章決定、G1-3 雙教會名額共三個具名 LiveGS2 入口。整合候選 92ed2d3c0 的 Release 建置 0 錯誤、68 則警告，串行離線 32 組 13,198 項通過。實機證據待交接。外部雙模型審查因供應商額度不足未完成。',
