@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：F12 測試租戶建立與精確清理的 SDK 作業邊界，僅接受三個核定測試組織及對應產品。
-主要功能與流程：建立時以 SDK 交易建立測試 account、角色、合成會友及配發申請。好牧人彩排代碼另建立管理角色的會友匯入租戶級權限，一併保存於清冊及清理。建立前先保存只含穩定資料庫 ID 與提交結果的本地復原清單，未知結果不得自動清理；清理時重新驗證遠端父子 lookup 後才呼叫受限 LINE 清理委派及釋放名額。好牧人彩排會友匯入批次從教會及操作者兩個方向盤點，與所屬會友同一交易清理，批次先於操作者刪除。由批次正式 ID 推導 F5 事件，先驗產品、教會、配發 Channel、終態與 RowVersion，再於同一交易清理發送列。
+主要功能與流程：建立時以 SDK 交易建立測試 account、角色、合成會友及配發申請。好牧人新建教會由核定組織對應填入產品，並接受 02 §5.5 的三線代碼。好牧人彩排代碼另建立管理角色的會友匯入租戶級權限，一併保存於清冊及清理。建立前先保存只含穩定資料庫 ID 與提交結果的本地復原清單，未知結果不得自動清理；清理時重新驗證遠端父子 lookup 後才呼叫受限 LINE 清理委派及釋放名額。好牧人彩排會友匯入批次從教會及操作者兩個方向盤點，與所屬會友同一交易清理，批次先於操作者刪除。由批次正式 ID 推導 F5 事件，先驗產品、教會、配發 Channel、終態與 RowVersion，再於同一交易清理發送列。
 資源擁有權與隔離：SDK 及 LINE 委派由外層命令借入，命令必須持有整台電腦共用組織鎖；不建立背景工作、不保存 token 或使用者資料到 manifest。同步 SDK 入場後必須排空，原始例外由外層共用告警入口處理。
 失敗與驗證：任何範圍、穩定身分、容量或名額讀回衝突都拒絕；逾時、回應遺失或未知提交保留 manifest 至明確清理。account 尚不可見時，未知提交一律保留；已確定未送出、正式回滾或完整成功回應排除晚到建立後，仍須每個正式 ID 均不存在才接受空清理。合成 SDK 測試驗證正式拒絕、錯配釋放及跨租戶拒絕，不能當作實機結果。
 */
@@ -72,7 +72,11 @@ internal sealed class TestTenantService
         account["new_tenantcode"] = code;
         account["new_istenant"] = new OptionSetValue(100000001);
         account["new_istesttenant"] = new OptionSetValue(100000001);
-        if (product == "GoodShepherd2") account["new_lifecyclestatus"] = new OptionSetValue(ReadTrialOption(ct));
+        if (product == "GoodShepherd2")
+        {
+            account["new_product"] = product;
+            account["new_lifecyclestatus"] = new OptionSetValue(ReadTrialOption(ct));
+        }
         var rows = new List<Entity> { account };
         var roleIds = new Dictionary<string, Guid>(StringComparer.Ordinal);
         foreach (var roleCode in new[] { "member", "admin" })
@@ -448,16 +452,17 @@ internal sealed class TestTenantService
             account.GetAttributeValue<OptionSetValue>("new_istesttenant")?.Value != 100000001) throw ScopeFailure();
     }
 
-    /// <summary>解析產品原有短代碼，好牧人彩排另外允許計畫核准的 g001 至 g049。</summary>
+    /// <summary>好牧人另允許 02 §5.5 的三線短代碼 g101 至 g399，沿用既有產品及彩排代碼。</summary>
     internal static bool IsAllowedCode(string product, string? code)
     {
         if (product == "GoodShepherd2" && MemberImportTemplate.IsRehearsalChurchCode(code)) return true;
+        if (code is not { Length: 4 } ||
+            !int.TryParse(code.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out var number))
+            return false;
+        if (product == "GoodShepherd2" && code[0] == 'g') return number is >= 101 and <= 399;
 
         var prefix = product == "GoodShepherd2" ? 'c' : product == "GoodButler" ? 'b' : 'g';
-        return code is { Length: 4 } && code[0] == prefix &&
-            code[1] is >= '0' and <= '9' && code[2] is >= '0' and <= '9' && code[3] is >= '0' and <= '9' &&
-            int.TryParse(code.AsSpan(1), System.Globalization.NumberStyles.None,
-                System.Globalization.CultureInfo.InvariantCulture, out var number) && number is >= 1 and <= 299;
+        return code[0] == prefix && number is >= 1 and <= 299;
     }
 
     /// <summary>建立與清理均驗證同一產品的短代碼，拒絕擴大其他組織的寫入範圍。</summary>

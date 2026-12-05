@@ -56,6 +56,24 @@ public sealed class TestTenantServiceTests
         Assert.All(manifest.Records, record => Assert.True(fixture.Sdk.Rows.ContainsKey((record.EntityLogicalName, record.Id))));
     }
 
+    /// <summary>線 A、B、C 的核定好牧人代碼可用，寫入產品取自組織映射，精確清冊可完整回收。</summary>
+    [Theory]
+    [InlineData("g101")]
+    [InlineData("g201")]
+    [InlineData("g399")]
+    public async Task LaneFixture_StampsProductAndCleansUp(string code)
+    {
+        using var fixture = new Fixture();
+        var manifest = fixture.Service.Create(code, "測試專用教會", "2012804957", [], [], default);
+        var account = fixture.Sdk.Rows[("account", manifest.TenantId)];
+        Assert.Equal("GoodShepherd2", account.GetAttributeValue<string>("new_product"));
+        Assert.Equal(100000001, account.GetAttributeValue<OptionSetValue>("new_istesttenant").Value);
+
+        await fixture.Service.CleanupAsync(code, static (_, _, _) => Task.CompletedTask, default);
+        Assert.All(manifest.Records, record =>
+            Assert.False(fixture.Sdk.Rows.ContainsKey((record.EntityLogicalName, record.Id))));
+    }
+
     /// <summary>F12 依彩排代碼只授權該教會管理角色的匯入操作，完成後依原有清理順序移除正式權限 ID。</summary>
     [Fact]
     public async Task M2_Create_SeedsOnlyAdminImportPermissionsAndCleansUp()

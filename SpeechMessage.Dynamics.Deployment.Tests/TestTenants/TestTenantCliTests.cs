@@ -98,6 +98,9 @@ public sealed class TestTenantCliTests
     [InlineData("goodshepherd20", "GoodShepherd2", "c201")]
     [InlineData("goodshepherd20", "GoodShepherd2", "g001")]
     [InlineData("goodshepherd20", "GoodShepherd2", "g049")]
+    [InlineData("goodshepherd20", "GoodShepherd2", "g101")]
+    [InlineData("goodshepherd20", "GoodShepherd2", "g201")]
+    [InlineData("goodshepherd20", "GoodShepherd2", "g399")]
     [InlineData("construction", "GoodButler", "b201")]
     [InlineData("association", "GoodGuild", "g201")]
     public void Parse_Create_MapsExactProductAndRedactsInput(string organization, string product, string code)
@@ -119,6 +122,8 @@ public sealed class TestTenantCliTests
     [InlineData("--code", "../c201")]
     [InlineData("--code", "g000")]
     [InlineData("--code", "g050")]
+    [InlineData("--code", "g100")]
+    [InlineData("--code", "g400")]
     [InlineData("--token", "must-not-be-an-option")]
     [InlineData("--org", "construction")]
     public void Parse_UnknownOrConflictingOption_Refused(string key, string value)
