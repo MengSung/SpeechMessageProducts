@@ -3,7 +3,7 @@
  * 目的與定位：串接 G1-3 已確認付款、F3 名額申請及配發後的教會生命週期轉換。
  * 主要功能與流程：先核對原訂單並取得成功意圖，以其正式教會及主鍵呼叫 F3。池滿由 F3 保存待配發狀態，已解決的續配沿用 F3 正式讀回，不重新走原配發提交。依意圖保存的付款方式選擇試用或進行中，先重查 F3 名額與 Channel 的目前歸屬，再將名額附於條件轉換。轉換後重查才接續排程與宮格；試用排程完成後在送出宮格前再次核對。
  * 使用邊界與維護：只接受 F10 驗證後的付款證據，或 Core 原單查詢確認的已保存意圖。教會、事件及付款方式只取自該意圖。回傳值限啟用程序內部使用，不直接送回供應商或瀏覽器。
- * 資源與驗證：資料限單次操作，依序等候付款、名額及狀態轉換。連線由各資料層借用並歸還。無快取或背景工作。中斷後使用相同原單及事件查回，狀態或名額衝突時拒絕發出啟用結果。合成測試核對驗證失敗、池滿、兩種付款方式與回呼重送。
+ * 資源與驗證：資料限單次操作，依序等候付款、名額及狀態轉換。連線由各資料層借用並歸還。無快取或背景工作。中斷後使用相同原單及事件查回，狀態或名額衝突時拒絕發出啟用結果。部署提供首次邀請服務時，宮格作業受理後等候交付。交付錯誤向上傳遞，原已確認付款不變。合成測試核對池滿、兩種付款方式及同配發重送。
  */
 using SpeechMessageProducts.GoodShepherd.Core.Activation;
 using SpeechMessageProducts.GoodShepherd.Core.MenuSets;
@@ -22,7 +22,7 @@ internal sealed record ActivationCallbackResult(ActivationIntent Payment, Activa
 /// <summary>從成功意圖接續 F3 與可重送的啟用轉換。各階段皆沿用同一付款意圖主鍵。</summary>
 internal sealed class ActivationCallbackHandler(ActivationService payments, ActivationSlotRequest slots,
     ITenantLifecycleService lifecycle, TrialExpiryJob trialExpiry, IDataverseConnectionManager manager,
-    IMenuSetService menus)
+    IMenuSetService menus, IActivationInviteNotifier? invites = null)
 {
     /// <summary>
     /// 確認原單後申請名額。已配發才提交啟用轉換，並在條件寫入時重驗當前名額歸屬。
@@ -99,6 +99,9 @@ internal sealed class ActivationCallbackHandler(ActivationService payments, Acti
         if (menuOperationId == Guid.Empty)
             throw new InvalidOperationException("The activation menu operation was not confirmed.");
 
-        return new ActivationCallbackResult(confirmed, slot, target, menuOperationId);
+        var activation = new ActivationCallbackResult(confirmed, slot, target, menuOperationId);
+        if (invites is not null)
+            await invites.SendAsync(activation, cancellationToken).ConfigureAwait(false);
+        return activation;
     }
 }

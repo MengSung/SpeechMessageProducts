@@ -3,7 +3,7 @@
  * 目的與定位：驗證 G1-3 付款成功後建立 F3 名額申請的重送與教會隔離契約。
  * 主要流程：以真實付款確認與回呼處理器串接 F3，透過案例獨有的意圖儲存、SDK 與租約替身捕捉 Create 欄位及讀回條件。同一意圖重送保留正式主鍵，第二次沿既有申請讀回。
  * 使用邊界與維護：識別為合成 GUID，不取得任何遠端連線。每次操作歸還自己的租約，manager 仍屬測試容器。
- * 失敗與驗證：注入建立後回覆中斷、其他教會的讀回、唯一鍵競爭、滿額與取消。F10 查找後更換教會不得確認付款。兩教會共用回呼處理器並在生命週期提交點重疊，讀回各自的配發與宮格作業，全部短期租約歸零。驗證同一付款事件不建立第二張單，已失效的名額不能進入生命週期，轉換後名額異動不得接續試用排程或宮格。租約清理失敗時保留原始逾時，沿原鍵讀回原申請。宮格替身以教會、Channel 與原意圖主鍵重用同一作業。
+ * 失敗與驗證：注入建立後回覆中斷、其他教會的讀回、唯一鍵競爭、滿額與取消。F10 查找後更換教會不得確認付款。兩教會共用回呼處理器並在生命週期提交點重疊，讀回各自的配發與宮格作業，全部短期租約歸零。驗證同一付款事件不建立第二張單，已失效的名額不能進入生命週期，轉換後名額異動不得接續試用排程或宮格。租約清理失敗時保留原始逾時，沿原鍵讀回原申請。宮格替身以教會、Channel 與原意圖主鍵重用同一作業。 首次邀請只在宮格作業受理後接續，交付中斷依原配發主鍵重送。
  */
 using System.Collections.Concurrent;
 using System.ServiceModel;
@@ -113,13 +113,14 @@ public sealed class ActivationSlotRequestTests : IAsyncLifetime, IAsyncDisposabl
 
     /// <summary>正常完成或 F3 已提交但回覆中斷時，回呼重送均依原三欄鍵查回，付款確認及名額建立各一次。</summary>
     [Theory]
-    [InlineData(false, ActivationPaymentMethod.TrialCardBinding, TenantLifecycleStatus.Trial, TenantLifecycleStatus.PendingActivation, false)]
-    [InlineData(true, ActivationPaymentMethod.TrialCardBinding, TenantLifecycleStatus.Trial, TenantLifecycleStatus.PendingActivation, false)]
-    [InlineData(false, ActivationPaymentMethod.DirectPayment, TenantLifecycleStatus.Active, TenantLifecycleStatus.PendingSlot, false)]
-    [InlineData(false, ActivationPaymentMethod.TrialCardBinding, TenantLifecycleStatus.PendingSlot, TenantLifecycleStatus.PendingActivation, false)]
-    [InlineData(false, ActivationPaymentMethod.DirectPayment, TenantLifecycleStatus.Active, TenantLifecycleStatus.PendingSlot, true)]
+    [InlineData(false, ActivationPaymentMethod.TrialCardBinding, TenantLifecycleStatus.Trial, TenantLifecycleStatus.PendingActivation, false, false)]
+    [InlineData(true, ActivationPaymentMethod.TrialCardBinding, TenantLifecycleStatus.Trial, TenantLifecycleStatus.PendingActivation, false, false)]
+    [InlineData(false, ActivationPaymentMethod.DirectPayment, TenantLifecycleStatus.Active, TenantLifecycleStatus.PendingSlot, false, false)]
+    [InlineData(false, ActivationPaymentMethod.TrialCardBinding, TenantLifecycleStatus.PendingSlot, TenantLifecycleStatus.PendingActivation, false, false)]
+    [InlineData(false, ActivationPaymentMethod.DirectPayment, TenantLifecycleStatus.Active, TenantLifecycleStatus.PendingSlot, true, false)]
+    [InlineData(false, ActivationPaymentMethod.DirectPayment, TenantLifecycleStatus.Active, TenantLifecycleStatus.PendingActivation, false, true)]
     public async Task Callback_Replayed_NoDuplicateSlot(bool loseCreateResponse, ActivationPaymentMethod method,
-        TenantLifecycleStatus target, TenantLifecycleStatus current, bool slotOwnershipLost)
+        TenantLifecycleStatus target, TenantLifecycleStatus current, bool slotOwnershipLost, bool loseInviteResponse)
     {
         var fixture = new Fixture(diagnostics);
         Entity? submitted = null;
@@ -205,10 +206,11 @@ public sealed class ActivationSlotRequestTests : IAsyncLifetime, IAsyncDisposabl
                     request.IdempotencyKey == fixture.Event), CancellationToken.None))
                 .Returns((MenuSetOperationRequest request, CancellationToken ct) => menuFake.BuildForChurchAsync(request, ct));
         }
+        var invites = new RecordingActivationInvites(loseInviteResponse);
         var callback = new ActivationCallbackHandler(new ActivationService(intents.Object, gateway.Object),
             fixture.Store, new TenantLifecycleService(lifecycle.Object),
             new TrialExpiryJob(organization, scheduler.Object, NullLogger<TrialExpiryJob>.Instance), fixture.Manager.Object,
-            menus.Object);
+            menus.Object, invites);
 
         Assert.Null(await callback.HandleConfirmedAsync(evidence with { Authenticated = false }, CancellationToken.None));
         Assert.Empty(fixture.Manager.Invocations);
@@ -216,7 +218,7 @@ public sealed class ActivationSlotRequestTests : IAsyncLifetime, IAsyncDisposabl
         Assert.Empty(scheduler.Invocations);
         Assert.Empty(menus.Invocations);
         ActivationCallbackResult? first = null;
-        if (loseCreateResponse)
+        if (loseCreateResponse || loseInviteResponse)
             await Assert.ThrowsAsync<TimeoutException>(() => callback.HandleConfirmedAsync(evidence, CancellationToken.None));
         else
             first = await callback.HandleConfirmedAsync(evidence, CancellationToken.None);
@@ -226,7 +228,7 @@ public sealed class ActivationSlotRequestTests : IAsyncLifetime, IAsyncDisposabl
         {
             var replay = await callback.HandleConfirmedAsync(evidence, CancellationToken.None);
             Assert.NotNull(replay);
-            if (!loseCreateResponse) Assert.Equal(first, replay);
+            if (!loseCreateResponse && !loseInviteResponse) Assert.Equal(first, replay);
             Assert.Equal(confirmed, replay.Payment);
             Assert.Equal(fixture.Allocation.Id, replay.Slot.RequestId);
             Assert.Equal(target, replay.LifecycleStatus);
@@ -249,6 +251,16 @@ public sealed class ActivationSlotRequestTests : IAsyncLifetime, IAsyncDisposabl
         menus.Verify(service => service.BuildForChurchAsync(It.IsAny<MenuSetOperationRequest>(), CancellationToken.None),
             Times.Exactly(menuRequests));
         menus.VerifyNoOtherCalls();
+        Assert.Equal(menuRequests, invites.Attempts.Count);
+        Assert.All(invites.Attempts, sent =>
+        {
+            Assert.Equal(confirmed, sent.Payment);
+            Assert.Equal(fixture.Allocation.Id, sent.Slot.RequestId);
+            Assert.Equal(channelId, sent.Slot.ChannelId);
+            Assert.Equal(target, sent.LifecycleStatus);
+            Assert.NotNull(sent.MenuOperationId);
+            Assert.Equal(invites.Attempts[0], sent);
+        });
         int allocationChecksBeforeTransition = target == TenantLifecycleStatus.PendingSlot ? 0 : loseCreateResponse ? 1 : 2;
         int totalLeases = 2 + allocationChecksBeforeTransition + menuRequests + 2 * schedules;
         fixture.Lease.Verify(lease => lease.Dispose(), Times.Exactly(totalLeases));
@@ -258,6 +270,23 @@ public sealed class ActivationSlotRequestTests : IAsyncLifetime, IAsyncDisposabl
         if (target == TenantLifecycleStatus.PendingSlot) Assert.Empty(lifecycle.Invocations);
         else lifecycle.Verify(store => store.CompareAndRecordAsync(transition, CancellationToken.None),
             loseCreateResponse ? Times.Once() : Times.Exactly(2));
+    }
+
+    /// <summary>單一測試擁有的邀請替身，捕捉已完成的啟用結果並可中斷首次回覆。無外部傳輸。</summary>
+    private sealed class RecordingActivationInvites(bool loseFirstResponse) : IActivationInviteNotifier
+    {
+        /// <summary>只保存此案例的合成付款及名額投影，測試結束後釋放。</summary>
+        internal List<ActivationCallbackResult> Attempts { get; } = [];
+
+        /// <summary>記錄原作業，首次注入通知逾時並保留後續重播機會。</summary>
+        public Task SendAsync(ActivationCallbackResult activation, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            Attempts.Add(activation);
+            return loseFirstResponse && Attempts.Count == 1
+                ? Task.FromException(new TimeoutException("Synthetic lost invitation response."))
+                : Task.CompletedTask;
+        }
     }
 
     /// <summary>讀回其他教會的資料時立即拒絕，既不回傳該名額也不寫第二張單。</summary>

@@ -2,15 +2,19 @@
  * 檔案整體說明
  * 目的與定位：將 G1-3 已確認付款的名額申請交給 F3 同步交易，並以既有替代鍵讀回同一申請。
  * 主要流程：驗證本產品的啟用中測試教會，以教會、配發操作及原付款事件查詢既有申請。不存在時只提交 F3 核定的三個欄位，由外掛決定結果、名額和 Channel。啟用後送宮格前可另用單次租約重查名額目前的教會及 Channel。
+ * 首次管理員邀請另於同一租約驗組織、名額及該產品池 Channel 的公開數字鍵，只交付純值，不讀取 Channel 憑證。
  * 信任與隔離：教會與付款事件由伺服器的已驗付款流程提供，本轉接器不接受瀏覽器參數作授權。讀回須吻合完整鍵，正式識別、參照或結果不完整時停止。
  * 資源與驗證：每次查詢至提交與讀回共用一個短期租約。兩種已知 SDK 重複回覆只依完整替代鍵讀回勝者，非預期故障嘗試淘汰並歸還，不在操作中重送 Create。次要清理故障交既有主機診斷，保留原始錯誤；單獨歸還失敗不交付結果。無背景工作或快取。合成 SDK 測試覆蓋重播、跨教會拒絕及清理故障，實機另驗證 F3 外掛配發與已發布替代鍵。
  */
 using System.ServiceModel;
 using LineMessagingProcessor.Core.ChannelPool;
+using LineMessagingProcessor.AspNetCore.Webhooks;
+using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using ToolUtilityNameSpace.Dataverse;
 using ToolUtilityNameSpace.Diagnostics;
+using ToolUtilityNameSpace.Channels;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 
@@ -28,6 +32,7 @@ internal sealed class ActivationSlotRequest(IDataverseConnectionManager manager,
     internal const int Allocate = 100000000;
     private const int Allocated = 100000000;
     private const int Waiting = 100000001;
+    private const int ProductPoolChannel = 100000001;
     private const int DuplicateKey = unchecked((int)0x80060892);
     private const int DuplicateRecord = unchecked((int)0x80040237);
 
@@ -85,24 +90,67 @@ internal sealed class ActivationSlotRequest(IDataverseConnectionManager manager,
     /// <summary>依權威名額主鍵重查實際配發，拒絕已釋放或轉給其他教會、Channel 的歷史結果。</summary>
     internal Guid RequireCurrentChannel(Guid tenantId, ActivationSlotResult allocation, CancellationToken ct)
     {
+        var (slotId, channelId) = RequireAllocationIds(tenantId, allocation, ct);
+        return WithLease(service =>
+        {
+            VerifyCurrentSlot(service, tenantId, slotId, channelId, ct);
+            return channelId;
+        }, ct);
+    }
+
+    /// <summary>
+    /// 首次邀請須在發碼與推播前各自重驗：組織、名額及產品池 Channel 有效，數字鍵來自正式 Channel 列。
+    /// 查詢只取公開鍵和狀態，併發異動或讀回不符時停止。租約歸還後才交付數字鍵，無跨操作快取。
+    /// </summary>
+    internal string RequireCurrentMessagingKey(Guid organizationId, Guid tenantId, ActivationSlotResult allocation, CancellationToken ct)
+    {
+        var (slotId, channelId) = RequireAllocationIds(tenantId, allocation, ct);
+        if (organizationId == Guid.Empty)
+            throw new ArgumentException("A fixed allocation organization is required.", nameof(organizationId));
+        return WithLease(service =>
+        {
+            var identity = service.Execute(new WhoAmIRequest()) as WhoAmIResponse;
+            ct.ThrowIfCancellationRequested();
+            if (identity?.OrganizationId != organizationId)
+                throw new InvalidOperationException("The initial invitation allocation organization is invalid.");
+            VerifyCurrentSlot(service, tenantId, slotId, channelId, ct);
+            var row = service.Retrieve("new_linechannel", channelId,
+                new ColumnSet("new_channelid", "new_product", "new_channeltype", "new_channelstatus", "statecode"));
+            ct.ThrowIfCancellationRequested();
+            if (row is not { LogicalName: "new_linechannel" } || row.Id != channelId ||
+                row.GetAttributeValue<string>("new_product") != GoodShepherd2Product.Name ||
+                row.GetAttributeValue<OptionSetValue>("new_channeltype")?.Value != ProductPoolChannel ||
+                row.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0 ||
+                row.GetAttributeValue<OptionSetValue>("new_channelstatus")?.Value is not
+                    ((int)DirectoryChannelStatus.Operating or (int)DirectoryChannelStatus.Full) ||
+                row.GetAttributeValue<string>("new_channelid") is not { } key || !WebhookOptions.IsValidChannelId(key))
+                throw new InvalidOperationException("The initial invitation Messaging Channel is not current.");
+            return key;
+        }, ct);
+    }
+
+    /// <summary>只有已配發且具備正式名額和 Channel 主鍵的結果才能借用 SDK 重驗。</summary>
+    private static (Guid Slot, Guid Channel) RequireAllocationIds(Guid tenantId, ActivationSlotResult allocation, CancellationToken ct)
+    {
         ct.ThrowIfCancellationRequested();
         if (tenantId == Guid.Empty || allocation.SlotId is not { } slotId || slotId == Guid.Empty ||
             allocation.ChannelId is not { } channelId || channelId == Guid.Empty)
             throw new InvalidOperationException("The activation allocation is incomplete.");
+        return (slotId, channelId);
+    }
 
-        return WithLease(service =>
-        {
-            var row = service.Retrieve("new_channelslot", slotId,
-                new ColumnSet("new_tenant", "new_channel", "new_slotstatus"));
-            ct.ThrowIfCancellationRequested();
-            if (row is not { LogicalName: "new_channelslot" } || row.Id != slotId ||
-                row.GetAttributeValue<OptionSetValue>("new_slotstatus")?.Value != (int)SlotStatus.Allocated ||
-                ReadReference(row, "new_tenant", "account") != tenantId ||
-                ReadReference(row, "new_channel", "new_linechannel") != channelId)
-                throw new InvalidOperationException("The activation allocation is no longer current.");
-
-            return channelId;
-        }, ct);
+    /// <summary>只在本次租約讀取正式名額，認列目前的反向教會與 Channel Lookup。</summary>
+    private static void VerifyCurrentSlot(IOrganizationService service, Guid tenantId, Guid slotId, Guid channelId,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var row = service.Retrieve("new_channelslot", slotId, new ColumnSet("new_tenant", "new_channel", "new_slotstatus"));
+        ct.ThrowIfCancellationRequested();
+        if (row is not { LogicalName: "new_channelslot" } || row.Id != slotId ||
+            row.GetAttributeValue<OptionSetValue>("new_slotstatus")?.Value != (int)SlotStatus.Allocated ||
+            ReadReference(row, "new_tenant", "account") != tenantId ||
+            ReadReference(row, "new_channel", "new_linechannel") != channelId)
+            throw new InvalidOperationException("The activation allocation is no longer current.");
     }
 
     /// <summary>等到同步 SDK 作業結束後歸還租約。保留未知提交或查詢失敗的原始例外，正常取消不淘汰連線。</summary>
