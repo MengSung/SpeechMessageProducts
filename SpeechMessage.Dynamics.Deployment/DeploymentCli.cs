@@ -16,6 +16,7 @@
  * inspect-application-key 只在同一測試複本讀 C-032 的案件關聯並輸出計數。
  * inspect-contact-bindings 核對相同測試複本與正式教會查閱，只輸出 CR-A-007 既有綁定計數。
  * inspect-f8-roles 只在同一複本盤點 C-038 的 F8 角色代碼與狀態計數。
+ * plan-gs2-channel-slot-icons 只讀 C-016 首批固定測試複本、方案及三個圖示檔案的計畫。
  * 這兩條結構／資料遷移路徑均不需Plugin DLL，且各自嚴格驗證輸入、寫鎖與一次性SDK租約。
  * 奉獻轉換的--backup只對核准測試組織唯讀查詢必要舊欄，並以ID-only格式建立遷移前復原檔。
  * export-legacy 以有界唯讀查詢匯出安全 metadata 並回報啟用筆數，不需要清單或 DLL；
@@ -295,6 +296,9 @@ internal static partial class DeploymentCli
 
         if (args[0] == ContactBindingInventoryCommand)
             return RunContactBindingInventory(args, target, connector, output, report, cancellationToken);
+
+        if (args[0] == ChannelSlotIconPlanCommand)
+            return RunChannelSlotIconPlan(args, target, connector, output, report, cancellationToken);
 
         if (args[0] == F8RoleInventoryCommand)
             return RunF8RoleInventory(args, target, connector, output, report, cancellationToken);
@@ -971,6 +975,7 @@ internal static partial class DeploymentCli
         output.WriteLine("          church-defaults --org <name> [--apply --plan <file> --plan-sha256 <sha256>]");
         output.WriteLine("          ui-export --org <test-name> --solution <name> | ui-import --org <name> --solution <name> --from <archive>");
         output.WriteLine("          gs2-fs-publish --org goodshepherd20 (C-025 fixed Channel formatting publication)");
+        output.WriteLine("          plan-gs2-channel-slot-icons --org goodshepherd20 (C-016 read-only channel slot icon plan)");
         output.WriteLine("          export-legacy --org <name> (read-only; test stops on enabled legacy, production reports counts)");
         output.WriteLine("          switch --to legacy is retained for history and refused under revision 2; legacy code is never executed.");
         output.WriteLine("          export --org <name> | rollback --org <name> --from <file>");

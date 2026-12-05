@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：部署CLI在任何命令分流及連線之前執行的正式組織關卡，不把白名單或plan雜湊當授權。
 主要流程：讀唯一org與production旗標，查catalog並拒絕測試專用命令，正式寫入再讀一行名稱確認。
-G2 舊列補鍵為測試專用命令，只有 --apply 計為寫入。
+G2 舊列補鍵為測試專用命令，只有 --apply 計為寫入。C-016 首批圖示計畫只讀，正式組織在建立連線前拒絕。
 連線後邊界：goodshepherd20、construction、association 即使為 test，也必須由 SDK 讀回精確
 UniqueName 與非空 OrganizationId；正式組織維持原本不分大小寫的名稱比對，goodshepherdback
 保留既有免讀身分的回歸契約。伺服器身分只活到當次核對，不以 caller 名稱或 host 取代。
@@ -55,6 +55,7 @@ internal static class ProductionGuard
         if (production)
         {
             if (args[0] is "smoke" or "shadow" or "live-check" or "ui-export" or "gs2-fs-publish" ||
+                args[0] == DeploymentCli.ChannelSlotIconPlanCommand ||
                 args[0] == Legacy.LegacyKeyBackfillCli.CommandName ||
                 args[0] == "switch" && args.Contains("--module", StringComparer.Ordinal)) throw Invalid();
         }
