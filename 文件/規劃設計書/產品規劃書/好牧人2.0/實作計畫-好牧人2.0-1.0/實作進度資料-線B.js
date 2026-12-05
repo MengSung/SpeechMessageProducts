@@ -7,9 +7,9 @@
 window.GS2_PROGRESS = window.GS2_PROGRESS || {};
 window.GS2_PROGRESS.B = {
   lane: 'B',
-  lastUpdated: '2026-12-05T11:26:08+08:00',
+  lastUpdated: '2026-12-05T11:48:23+08:00',
   packages: {
-    'G1-4': { status: '未開始', started: '', finished: '', commit: '25ab158a7', pending: '', report: '' },
+    'G1-4': { status: '自動測試通過（實機待補）', started: '2026-12-04 01:39 Asia/Taipei (UTC+08:00)', finished: '', commit: 'd26d21cfd', pending: '測試站已部署，就緒 200。C-012 寫入入口、g201 帶領關聯及原主題色作業、T01 建立換版與清理、外部安全審查待補', report: 'wp-reports/GS2-G1-4-租戶宮格產製與QR.md' },
     'G1-6': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
     'G1-7': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
     'G1-9': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
@@ -23,6 +23,7 @@ window.GS2_PROGRESS.B = {
     'G5-4': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' }
   },
   log: [
+    '2026-12-05 11:47 Asia/Taipei (UTC+08:00)｜G1-4 已合併並部署 d26d21cfd，Release 32 組 12,830 項通過，測試站就緒 200。T01 唯讀已驗，容量初始化、建立、換版及清理待補。外部雙模型審查因供應商額度不足未完成。',
     '2026-12-05 11:26 Asia/Taipei (UTC+08:00)｜G1-4 獨立候選前一版全方案 12,829 項通過。g201 配發、T01 唯讀及測試站 SQL 集區身分已核對。部署與實機寫入待補。',
     '2026-12-03 18:47 Asia/Taipei (UTC+08:00)｜使用者核定實作計畫 1.0；待貼 02 §13 提示詞，由線 A 開工。',
     '2026-12-03 16:25 Asia/Taipei (UTC+08:00)｜計畫草稿建立，待使用者核定後開工。'
