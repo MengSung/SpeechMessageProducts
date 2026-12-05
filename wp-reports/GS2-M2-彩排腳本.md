@@ -40,7 +40,7 @@
 
 2026-12-04 17:08 Asia/Taipei (UTC+08:00)｜離線範本已備妥，SHA-256 為 76B725099F57BCFEB7636763BBC5848241D46B20B5230BE9F7261B9144C683AF。G1-8 交易匯入、G1-6 建立小組、測試站資料準備與資源基線仍待執行。
 
-2026-12-04 17:43 Asia/Taipei (UTC+08:00)｜G1-8 彩排載入工具位於 tools/GoodShepherd2Test/Import-Gs2RehearsalData.ps1。傳入本次 F12 測試教會代碼及以 SecureString 暫存的當次 LIFF ID Token，先執行預覽。核對 20 筆及前列 SHA-256 後加 -ConfirmImport。以回傳的正式批次 ID 記入清冊，另以權威讀回記錄會友 ID 與基線。
+2026-12-04 17:43 Asia/Taipei (UTC+08:00)｜G1-8 彩排載入工具位於 tools/GoodShepherd2Test/Import-Gs2RehearsalData.ps1。從工作站使用固定公開測試閘道 https://gs2-test.speechmessage.com.tw，傳入本次 F12 測試教會代碼及以 SecureString 暫存的當次 LIFF ID Token，先執行預覽。核對 20 筆及前列 SHA-256 後加 -ConfirmImport。以回傳的正式批次 ID 記入清冊，另以權威讀回記錄會友 ID 與基線。
 
 2026-12-04 18:01 Asia/Taipei (UTC+08:00)｜F12 已可在 goodshepherd20 使用 g001–g049。建立彩排教會時，在同一交易加入管理角色的 member-import 租戶範圍讀取、新增、更新權限，於 F12 清理時移除。LINE 通知使用同一匯入批次的 F5 事件鍵，將實際發送紀錄的正式 ID 加入本次清冊並在清理後核對基線。
 
@@ -161,3 +161,5 @@ M2 步驟 1–4 覆蓋新教會的申請至啟用。步驟 7 使用步驟 1–3 
 2026-12-05 19:35 Asia/Taipei (UTC+08:00)｜在整合基底 dcc34b26881fe306e0e71c0dc405e71390e68e99 重驗 M2 worker 比對候選 c98c9631e53a3604e0a299d789053e868bad0463。Release 建置 0 錯誤、68 警告。串行全方案 32 組 13,148 項通過、零失敗及略過，SHA-256 1C5FCE26F7A673067119FB28C75FB22A6D10141898BCB62AEC6972901B5650A3。M2 定向 10／10、文件、編碼、方案清單及進度頁 28／28 通過，兩個進度頁均無紅色警告。證據 C:/ProgramData/SpeechMessage/evidence/gs2/M2/integration-worker-g13-20261205-192128。外部雙模型審查因供應商額度不足未完成。
 
 2026-12-05 19:35 Asia/Taipei (UTC+08:00)｜M2 備份前置。以部署工具在隔離目錄從 goodshepherd20 匯出 SpeechMessagePlatformUi，ZIP SHA-256 E1024DB70F043436A8DBDDA7393342D63AB8E1C82DBF1C69F8C59BDABA455F72。8 張主表單和 15 張檢視的正式主鍵集合與既有 G1／G2 回執逐筆相同，覆蓋 Channel 檢視、G1 和 G2 共 23 件，對照 SHA-256 ABEC05877A9242267A69C51A3DA894B9B2A9A355C804D1375F98BD4868C75907。另一白名單 GoodShepherd2Ui 匯出回 1、Dataverse 0x80040217，既有 G1／G2 方案範圍已由正式主鍵確認。已清理隔離暫存並保留原始 ZIP。測試站現行 d26d21cfd 的套件可讀，檔案 SHA-256 89CB71CEC76359E8C990F144998E95F565AD9EA678AB67958D0384687A02EFBC，唯讀回執 SHA-256 D8CA5716BFCBABF058E7A7369C165601A1BFDFFD3513AF860403E30AE4641DAE。完整前置證據 C:/ProgramData/SpeechMessage/evidence/gs2/M2/worker-baseline-20261205-190230。03 §6 放行後仍須當次匯出及備份 GoodShepherd2Platform，重驗切換前的版本包。
+
+2026-12-05 19:42 Asia/Taipei (UTC+08:00)｜M2 載入腳本改用工作站可達的固定公開測試閘道。工作站原 9443 預覽路徑逾時，公開 HTTPS 的 preview 與 confirm 兩路 GET 均回 405、Allow POST。路由回執 SHA-256 512D3AA29FC368EB775DDD0EB6DB8BDB759E1EB42677C176B220FC474A16A044。合成 3／3，驗預覽與確認使用相同公開閘道、停用轉址、雜湊不符零確認、CSV 緩衝歸零，SHA-256 2770DEDF43542AECFE503C253FCAFB1C7FD41FF8F57A7DC7A6FBA5417EDE38EE。回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/import-gateway-20261205-194016。正式 LIFF 驗證及載入依 03 §6；本輪未送正式憑證或寫入。外部雙模型審查因供應商額度不足未完成。

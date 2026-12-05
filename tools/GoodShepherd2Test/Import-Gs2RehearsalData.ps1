@@ -1,7 +1,7 @@
 <#
 檔案整體說明
 目的與定位：在 M2 彩排準備期間，呼叫測試站的 G1-8 核心載入 20 位合成會友。
-主要流程：核對固定測試站及 F12 教會代碼，從版控範本讀取一份操作內記憶體複本。先預覽並
+主要流程：從工作站經公開測試閘道連線，核對固定 HTTPS 測試站及 F12 教會代碼，從版控範本讀取一份操作內記憶體複本。先預覽並
 確認回傳雜湊及筆數，只有帶 ConfirmImport 才送原檔和短效預覽憑證以執行交易。
 使用邊界與維護：伺服器確認教會代碼、測試旗標與 LIFF 操作者。禁止重新導向，憑證使用
 SecureString，錯誤只回固定步驟與 HTTP 狀態。原檔位元組在 finally 清除，不寫其他檔案。
@@ -23,7 +23,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$origin = 'https://gs2-test.speechmessage.com.tw:9443'
+$origin = 'https://gs2-test.speechmessage.com.tw'
 $file = [IO.Path]::Combine($PSScriptRoot, 'RehearsalData', 'members-template.csv')
 $size = [IO.FileInfo]::new($file).Length
 if ($size -le 0 -or $size -gt 2MB) { throw 'The rehearsal template has an invalid file size.' }
