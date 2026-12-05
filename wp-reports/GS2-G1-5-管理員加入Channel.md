@@ -1,5 +1,7 @@
 # GS2 G1-5 管理員加入 Channel
 
+- 2026-12-05 22:43 Asia/Taipei (UTC+08:00)｜01A G1-5 具名 LiveGS2 入口 AdminBinding_D365Readback 已可探索。核對 CR-A-007 發布鍵 Active、CR-B-003 原邀請／Channel／同輪兌換事件與主體摘要、F3 正反向配發、同教會 Contact 綁定鍵與歷史列拒重、F8 唯一有效 admin 角色及本輪指派。18 項合成檢查，定向 47／47，Web Release 離線 1,161／1,161，未執行實機。回執 G1-5/admin-binding-final-20261205-224117，定向 SHA-256 17C3D063BDACD579295099DBC91F88339BF0DCD89DAF51E0C00C3090ECD1788C，Web SHA-256 7BA6A944E936886E2B227E3CE23A1533BF5AE172927A4B9AAB2C366CBE313427，探索 SHA-256 4EE8DCBA95130294883ECFD7AE65F11B7D43068688B8D81992684AF660C8A131。線 B 六組共用兌換向量 GS2-B-CX017-REDEEM-VECTORS-001 已讀且雜湊相符，管理員適用同一原事件／範圍契約。兩執行程序的單次持久交易／稽核、已部署欄位與 Active 鍵、貼附原簽章事件回執、清理和三項手機案例仍待。外部雙模型審查因供應商額度不足未完成。
+
 - 2026-12-05 22:30 Asia/Taipei (UTC+08:00)｜CX-017 已核對 GS2-B-CX017-VECTORS-ACK-001 的受限回執，SHA-256 E3C8D342EA351721012E0ACADDE54CD3374A81C76648C2B08C76C79733772B63。線 B 獨立重算同一合成主體的兩個跨教會鍵均相符，三項非法輸入均拒絕。共用兌換交易向量及 Active 鍵與欄位 SDK 讀回仍待。
 
 ## 第二批 CX 核定與證據
@@ -87,7 +89,7 @@
 | `AdminInvite_FiveFailures_Locked15Min` | 離線通過。假時鐘證實第五次錯誤觸發十五分鐘鎖定。 |
 | `AdminInvite_ConcurrentRedeem_OneWins` | 離線通過。合成邀請儲存只允許一個平行事件兌換。 |
 | `AdminInvite_AlreadyFriend_NoFollowNeeded` | 離線通過。管理員綁定使用已驗聊天事件接續，無須先發送 follow 事件。 |
-| `AdminBinding_D365Readback` | 實機待補。待 CR-A-007、正式邀請儲存與線 C 的 F8 權限種子，再以已驗事件執行及按清冊讀回。 |
+| `AdminBinding_D365Readback` | 具名入口已建置、探索通過。實機待 CR-A-007 Contact 鍵啟用、CR-B-003 已發布欄位、C-047 權限種子及核定的簽章模擬兌換。持線 A 的 D365／LINE 鎖，沿兩線 F12 原清冊用本輪 GS2_G1_5_BINDING_ 前綴交接：F12_CODE、ACCOUNT、CHANNEL、INVITE、CONTACT、OPERATION、SUBJECT_DIGEST、BINDING_KEY 及 STARTED_UTC（ISO UTC 秒精度）。後兩個摘要須由同一受限回執提供，只在測試程序交接。簽章事件、單次交易及精確回收各自留回執。 |
 
 ## 接線與實機待補
 
