@@ -83,3 +83,9 @@
 2026-12-04 23:16 Asia/Taipei (UTC+08:00)｜核對線 B f31dd9376 的 C-013 宮格、牧養節點及教會設定 Host 空範圍案例及 Release 82/82 回執。G1 包起點的差異編碼檢查 128 檔零失敗。三份版控 UI XML 只修正 BOM 或檔尾換行，解析結構前後相同。正規化前的三份檔案與 SHA-256 已保存在 C:/ProgramData/SpeechMessage/evidence/gs2/G1-0b/platform-ui-original-xml，Git 原始來源為 5267b958d。UI 封裝驗證 29 項通過。M2 載入腳本的固定診斷改用 ASCII 英文，合成傳輸驗證預覽、確認、錯誤結果拒絕及每個分支釋放 CSV 緩衝區。外部雙模型審查因供應商額度不足未完成。
 
 2026-12-04 23:23 Asia/Taipei (UTC+08:00)｜C-005 先以 F3 實際投影重現 goodshepherd20 的 list 歸屬缺口，再修正 G1 的逐項清單。部署離線 3,576 項、變更檔編碼 128 檔、文件檢查 2,562 檔通過。既有 metadata 匯出已核對 list 身分與方案元件。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-05 08:05 Asia/Taipei (UTC+08:00)｜C-037 已解除 goodshepherd20 D365 停寫，construction、association 維持延期。第二批兩次 SDK verify 於 OnPremiseClient 建立連線時回 1。測試公開 Organization.svc 與 WSDL 逾時，D365APP01 的核定 WinRM 位址不可達。未讀得當次匯出、未執行 apply、未寫種子；第二次回執 SHA-256 99B1BBA117165A5011C57E72E113D9C1823D0C65CBEC03BC886EE6FF228933A6，位於 C:/ProgramData/SpeechMessage/evidence/gs2/G1-0b/d365/second-batch-20261205-075319。未進入 apply，現有回執無法判定本次主機的 823／824／605 或磁碟狀態。連線恢復後依 C-037 重驗。
+
+2026-12-05 08:05 Asia/Taipei (UTC+08:00)｜CR-A-004／005／006 候選以 --phase 9-second 明確限制 goodshepherd20 平台層第二批。舊匯出離線核對新增 account 產品欄與原 Lookup 鍵、申請兩個選填時間欄、付款意圖及兩個替代鍵。C-035 啟用方式必填，C-039 保留原四態並加 100000004 已取消，new_amount 為整數 TWD 元 1 至 2,000,000。C-038 採既有 list 及有效 F8 指派，兩個帶領人不一致即拒絕，CR-B-002 結構退回。C-038 種子待既有角色唯讀盤點；C-049 種子待 GS2-C-C049-SEED-ROLES-001 確認授權角色與範圍。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-05 08:09 Asia/Taipei (UTC+08:00)｜第二批部署入口使用第一批定義重驗既有結構，拒絕異組織 GUID、第一批補寫及未核定操作。C-039 的 SDK 整數範圍與已發布 metadata 都由工具精確比對。定向測試 32 項通過，回執 second-batch-focused.log，SHA-256 59BB5FD3A3BD3A5DBBBC25C4EF563FC74BDC3F916FFC31ED9D2B315CE7ABF32D。C-013 實際守門註冊與兩組種子仍待實機，尚無第二批讀回。

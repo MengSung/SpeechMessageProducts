@@ -189,6 +189,7 @@ internal static class SchemaPlanner
         && (!requireAudit || actual.Audit == true)
         && actual.Required == (expected.Required ? "ApplicationRequired" : "None")
         && (expected.MaxLength == 0 || actual.MaxLength == expected.MaxLength)
+        && (!expected.Minimum.HasValue || (actual.Minimum, actual.Maximum) == (expected.Minimum, expected.Maximum))
         && (expected.Type != "lookup" || actual.Targets.Count == 1 && actual.Targets[0] == expected.Target)
         && (expected.Type != "datetime" || actual.Behavior == expected.Behavior && actual.Format == expected.Format)
 ;

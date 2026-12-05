@@ -88,6 +88,12 @@ internal sealed record SchemaField
     public string Type { get; init; } = "";
     /// <summary>文字型別的明確最大長度；非文字必須為零。</summary>
     public int MaxLength { get; init; }
+    /// <summary>新整數欄的下限。未宣告時維持舊版欄位的 SDK 預設及既有計畫雜湊。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? Minimum { get; init; }
+    /// <summary>新整數欄的上限。必須和下限同時宣告，才能以完整範圍做精確讀回。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? Maximum { get; init; }
     /// <summary>建立欄位時的ApplicationRequired設定；不得宣稱可替代伺服器業務驗證。</summary>
     public bool Required { get; init; }
     /// <summary>敏感加密欄的欄位安全；本工具不新增角色或FieldSecurityProfile權限。</summary>

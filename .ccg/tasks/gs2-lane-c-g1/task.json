@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "goodshepherd20 19:22–19:24 SDK verify=0 並已交接線 A、B。D365 寫入續停，含第二批。已從快照確認 2905／25 早於 construction 套用，CRM 記錄在 master 執行 p_FreeProcCache，各事件缺可連至 SQL SPID 的活動識別。22:40 五分鐘內仍有 195 筆嚴重性 25，SQL 日誌磁碟剩 96.77%。維護處置待 GS2-C-PHASE9-ASSERT-001 核定。六態已發布標籤已補驗，C-032 實機唯讀結果可規劃 Lookup 鍵。CR-A-004 離線核對精確四項操作，CR-A-005 取消狀態與金額精度待協助單核定。C-035 已保全，G2-0 完整 phase 10 入口及只新增守門已離線驗證，G2-0 的 15 個實機驗收入口已建置，停寫期間已離線驗證 G1-8 的 1,000 列單交易封套，實際 1,001 筆 SDK 命令容量待驗。接續 M2 可精確清理的正式來源盤點。",
+  "nextAction": "C-037 已解除 goodshepherd20 停寫。SDK 唯讀前置兩次在連線回 1，測試端點及 D365APP01 WinRM 不可達。恢復後依 C-037 持鎖重跑 verify 與當次匯出，重驗 CR-A-004／005／006 只新增計畫，套用後 verify 與匯出精確比對。C-038 先盤點既有 F8 角色，C-049 依協助單核對既定角色及教會範圍。",
   "createdAt": "2026-12-04T01:46:00+08:00",
   "branch": "gs2/lane-c",
   "reviewStatus": "外部雙模型審查因供應商額度不足未完成"

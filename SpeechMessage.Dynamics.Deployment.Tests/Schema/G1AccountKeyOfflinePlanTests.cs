@@ -94,6 +94,40 @@ public sealed class G1AccountKeyOfflinePlanTests
     }
 
 
+    /// <summary>
+    /// 以第一批已發布匯出驗第二批正式入口的三欄、付款實體及三鍵，並拒絕混入其他舊表。
+    /// 同時核對 C-039 的整數上下限及取消、C-035 的必填啟用方式，避免金流對錯單位。
+    /// </summary>
+    [Fact]
+    [Trait("Category", "LiveGS2")]
+    public void SecondBatch_ObservedBaseline_OnlyPlansApprovedAdditions()
+    {
+        var (_, snapshot) = ReadObservedBaseline();
+        var definition = SchemaFiles.LoadG1SecondBatch(DeploymentCli.FindRepositoryRoot());
+        var intent = Assert.Single(definition.Entities, entity => entity.LogicalName == "new_paymentintent");
+        Assert.True(intent.Audit);
+        Assert.Equal("UserOwned", intent.OwnershipType);
+        var amount = Assert.Single(intent.Fields, field => field.LogicalName == "new_amount");
+        Assert.Equal<(string, int?, int?)>(("integer", 1, 2_000_000), (amount.Type, amount.Minimum, amount.Maximum));
+        Assert.Equal("已取消", intent.Fields.Single(field => field.LogicalName == "new_intentstatus")
+            .Options.Single(option => option.Value == 100000004).Label);
+        Assert.True(intent.Fields.Single(field => field.LogicalName == "new_activationmode").Required);
+
+        var plan = SchemaPlanner.Create(definition, snapshot, DateTimeOffset.UnixEpoch);
+        Assert.Empty(plan.PendingKeys);
+        G1SecondBatch.RequireApproved(plan);
+        Assert.Throws<InvalidDataException>(() => G1SecondBatch.RequireApproved(plan with { OrganizationId = Guid.NewGuid() }));
+        Assert.Throws<InvalidDataException>(() => G1SecondBatch.RequireApproved(plan with
+        {
+            Operations = [.. plan.Operations, new SchemaOperation("CreateLookup", "account", "new_applicationid", Guid.Empty)]
+        }));
+        Assert.Equal<string>(["new_ak_paymentintent_order", "new_ak_paymentintent_tenant", "new_ak_tenantapplication"],
+            plan.Operations.Where(operation => operation.Kind == "CreateKey").Select(operation => operation.Name).Order());
+        Assert.Equal<string>(["new_consenton", "new_product", "new_verifiedon"],
+            plan.Operations.Where(operation => operation.Kind == "CreateAttribute" && operation.Entity != intent.LogicalName)
+                .Select(operation => operation.Name).Order());
+    }
+
     /// <summary>在同一個已核准組織的匯出副本只破壞案件查閱目標或移除該欄，驗證候選拒絕基線不符。</summary>
     /// <param name="removeLookup">為真時移除既有欄，為假時保留欄位並替換其目標。</param>
     [Theory]

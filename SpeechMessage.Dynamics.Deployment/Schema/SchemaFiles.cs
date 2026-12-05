@@ -214,6 +214,14 @@ internal static class SchemaFiles
         return definition;
     }
 
+    /// <summary>從固定 goodshepherd20 第一批定義合成第二批，保留既有欄位比對且獨立綁定計畫雜湊。</summary>
+    internal static SchemaDefinition LoadG1SecondBatch(string repositoryRoot)
+    {
+        var definition = G1SecondBatch.Extend(LoadForOrganization(repositoryRoot, G1SecondBatch.Organization));
+        Validate(definition);
+        return definition;
+    }
+
     /// <summary>讀取有界plan，不接受未知或重複屬性；語意與hash仍須由apply依即時server重驗。</summary>
     internal static SchemaPlan ReadPlan(string path) => Read<SchemaPlan>(path, 4 * 1024 * 1024);
 
@@ -357,7 +365,7 @@ internal static class SchemaFiles
             return;
         }
         var g2Product = definition.PhaseScope == G2ProductPhase.Option;
-        if (definition.PhaseScope is not null && !g2Product)
+        if (definition.PhaseScope is not null && !g2Product && definition.PhaseScope != G1SecondBatch.Option)
             throw new InvalidDataException("Unknown schema phase scope.");
         if (g2Product && definition.ActivePhase != G2KeyColumnPhase.Number)
             throw new InvalidDataException("G2 product fields require phase 10.");
@@ -801,7 +809,9 @@ internal static class SchemaFiles
             || (field.Type == "lookup" ? string.IsNullOrEmpty(field.Target) : field.Target.Length != 0)
             || (field.Type == "datetime" ? field.Behavior != "UserLocal" || field.Format != "DateAndTime"
                 : field.Behavior.Length != 0 || field.Format.Length != 0)
-            || (field.Type == "choice" ? field.Options.Count is < 1 or > 64 : field.Options.Count != 0))
+            || (field.Type == "choice" ? field.Options.Count is < 1 or > 64 : field.Options.Count != 0)
+            || field.Minimum.HasValue != field.Maximum.HasValue
+            || field.Minimum.HasValue && (field.Type != "integer" || field.Minimum > field.Maximum))
             throw new InvalidDataException("Unsupported field type or constraints.");
         var values = new HashSet<int>();
         foreach (var option in field.Options)

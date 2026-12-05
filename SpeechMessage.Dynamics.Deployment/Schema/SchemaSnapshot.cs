@@ -64,6 +64,12 @@ internal sealed record SchemaFieldState(Guid Id, string LogicalName, string Type
     /// <summary>choice是否全域；只有明確false的局部選項才允許AddOptionValue。未知為null並省略，保留舊快照hash。</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? ChoiceIsGlobal { get; init; }
+    /// <summary>本次受約束欄位的已發布 SDK 下限，早期匯出缺少時不得當成符合。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? Minimum { get; init; }
+    /// <summary>本次受約束欄位的已發布 SDK 上限；無上下限的新要求時延用既有比較。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? Maximum { get; init; }
 }
 
 /// <summary>正式alternate key與建置狀態；Active以外不能verify為成功。</summary>

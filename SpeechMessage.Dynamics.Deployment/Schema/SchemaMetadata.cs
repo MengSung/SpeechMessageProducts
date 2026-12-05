@@ -83,7 +83,7 @@ internal static class SchemaMetadata
             {
                 if (attribute is null || !Identity(attribute.MetadataId, attribute.LogicalName, fieldIds, fieldNames))
                     throw new InvalidDataException("Attribute metadata identity is invalid.");
-                fields.Add(ProjectField(attribute));
+                fields.Add(ProjectField(entity.LogicalName, attribute));
             }
             var keys = new List<SchemaKeyState>();
             var keyIds = new HashSet<Guid>();
@@ -148,7 +148,7 @@ internal static class SchemaMetadata
     }
 
     /// <summary>只映射schema功能約束；未知型別保留其正式名稱供匯出，不能在plan中假裝等於任一支援型別。</summary>
-    private static SchemaFieldState ProjectField(AttributeMetadata field)
+    private static SchemaFieldState ProjectField(string entityName, AttributeMetadata field)
     {
         var type = field switch
         {
@@ -166,6 +166,9 @@ internal static class SchemaMetadata
             || targets.Any(target => string.IsNullOrWhiteSpace(target) || target.Length > 128)
             || targets.Distinct(StringComparer.Ordinal).Count() != targets.Length)
             throw new InvalidDataException("Attribute metadata contains duplicate identities or exceeds its budget.");
+        // 只有第二批有核定的整數範圍。其他欄位維持相同匯出格式，避免令舊計畫的指紋失效。
+        var boundedAmount = entityName == G1SecondBatch.PaymentIntent && field.LogicalName == "new_amount"
+            ? field as IntegerAttributeMetadata : null;
         return new SchemaFieldState(field.MetadataId!.Value, field.LogicalName, type,
             field is StringAttributeMetadata text ? text.MaxLength : field is MemoAttributeMetadata memo ? memo.MaxLength : null,
             field.RequiredLevel?.Value.ToString() ?? "Unknown", field.IsSecured,
@@ -173,7 +176,11 @@ internal static class SchemaMetadata
             field is DateTimeAttributeMetadata date ? date.DateTimeBehavior?.Value ?? "Unknown" : "",
             field is DateTimeAttributeMetadata formatted ? formatted.Format?.ToString() ?? "Unknown" : "",
             Array.AsReadOnly(options.Order().ToArray()), field.IsManaged, field.IsAuditEnabled?.Value)
-        { ChoiceIsGlobal = field is PicklistAttributeMetadata picklist ? picklist.OptionSet?.IsGlobal : null };
+        {
+            ChoiceIsGlobal = field is PicklistAttributeMetadata picklist ? picklist.OptionSet?.IsGlobal : null,
+            Minimum = boundedAmount?.MinValue,
+            Maximum = boundedAmount?.MaxValue
+        };
     }
 
     /// <summary>重用Core單頁／正式ID守門，metadata匯出另以十頁五萬列有界聚合；不改Core業務查詢5000列契約，不回傳部分定義。</summary>
