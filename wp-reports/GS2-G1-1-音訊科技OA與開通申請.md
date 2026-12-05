@@ -1,5 +1,15 @@
 # GS2-G1-1　音訊科技 OA 與開通申請（線 A）
 
+## 目前驗收狀態
+
+| 項目 | 實機已驗證 | 待補 |
+|---|---|---|
+| `Application_D365_CreateReadbackCleanup` | 2026-12-05 09:28 Asia/Taipei (UTC+08:00) 在 goodshepherd20 通過 1／1，含同意時間、兩個替代鍵拒重、兩位申請人並行與精確清理。沿用該次回執。 | 此具名案例已驗收。 |
+| SpeechMessage 測試站路由 | 線 C 在 2026-12-05 19:34 Asia/Taipei (UTC+08:00) 於 d26d21cfd 的測試站核對。Webhook GET 回 405、允許 POST，兩個 LIFF 頁回 200。 | T00 簽章正向與 LINE 官方 Webhook 驗證仍待。 |
+| `SpeechMessageOaWebhook_EndpointVerify` 與 A0 | 已備具名測試，至今只有離線簽章、重送、宮格上傳與預設設定的合成證據。 | CX-006 等使用者通知 T00 和 SpeechMessage Login Channel 已備妥。線 A 依原測試鎖與當輪部署，先做官方 Webhook 驗證及 A0 預設讀回。申請頁手機操作由 M2 驗收。 |
+
+本包狀態維持進行中。下方原始紀錄保留各時點的前置與驗收證據。外部雙模型審查因供應商額度不足未完成。
+
 - 2026-12-05 19:40 Asia/Taipei (UTC+08:00)｜線 C 於 2026-12-05 19:34 Asia/Taipei (UTC+08:00) 在測試站 d26d21cfd 以公開閘道及 D365APP01 本機嚴格 TLS 核對路由。GET /webhook/speechmessage 回 405，Allow POST。/liff/ 及 /liff/speechmessage/ 均回 200 text/html。GS2-C-G11-SPEECHMESSAGE-ROUTE-ACK-001 的唯讀回執 SHA-256 B8C91D92082ED52CF1A62DE824C5945B9560BF05D5D1F60C86B5013FE2BEEE26 已核對。T00 的 LINE 簽章正向與 EndpointVerify 仍待 CX-006／U1。共同規格與線 A 驗收名稱已在 775319675 同步為 SpeechMessage。
 
 - 2026-12-05 18:46 Asia/Taipei (UTC+08:00)｜線 C 交接 GS2-C-PHASE9-CR-RECONCILE-001。據既有匯出複核 CR-A-001 的地址字串上限 500 與預估人數整數欄，以及 CR-A-003 審核版本整數均已在 goodshepherd20 發布。三欄皆選填以相容舊資料。回執 receipt.json SHA-256 FE42A543D13A952A1289A964DB87B889BB15E9FB16FF60386835EC0ED60D0CEB。 G1-1 既有送件回執沿用。CX-006 的 T00、LIFF 手機及測試站部署待補。
@@ -10,7 +20,7 @@
 
 - 狀態：進行中
 - 開始：補記 2026-12-04 06:43 Asia/Taipei (UTC+08:00)（原開包時間未記錄）；離線完成：2026-12-04 09:47 Asia/Taipei (UTC+08:00)。
-- 本包起點：`89eb8c9870c5315c03e36ce6ac8feb8425f2df2a`。報告前程式 SHA 於合併階段補登。
+- 本包起點：`89eb8c9870c5315c03e36ce6ac8feb8425f2df2a`。原報告前的程式提交為 `f8198abf9bb218f7d7df24d4d2774a2ff5ce9b42`，工作包首次推送於 `6eaa4edb13383588e9e68341540e5db0e09038b4`。
 - 時間盒：3 個工作天。
 
 ## 驗收條件
