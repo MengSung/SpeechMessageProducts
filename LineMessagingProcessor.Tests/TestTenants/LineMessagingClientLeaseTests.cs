@@ -77,6 +77,54 @@ public sealed class LineMessagingClientLeaseTests
         Assert.Equal(0, a.Active); Assert.Equal(0, b.Active);
     }
 
+    /// <summary>C-054 的共用傳輸按各租約帶入獨立認證，關閉租約後由 Host 處置共用傳輸。</summary>
+    [Fact]
+    public async Task F3Lease_SharesTransportWithoutSharingCredentials()
+    {
+        using var handler = new ProbeHandler();
+        using var first = LineMessagingClientLease.BorrowForHost(new LineChannelCredential("synthetic-A"), handler, default);
+        using var second = LineMessagingClientLease.BorrowForHost(new LineChannelCredential("synthetic-B"), handler, default);
+        await first.Client.GetBotInfoAsync();
+        await second.Client.GetBotInfoAsync();
+        second.Dispose();
+        await first.Client.GetBotInfoAsync();
+        first.Dispose();
+        Assert.Equal(new[] { "synthetic-A", "synthetic-B", "synthetic-A" }, handler.Tokens);
+        Assert.All(handler.Uris, uri => Assert.Equal("https://api.line.me/v2/bot/info", uri));
+        Assert.Equal(0, handler.Disposals);
+        Assert.Equal(0, handler.Active);
+    }
+
+    /// <summary>借用者取消後排空當次 SDK 請求，禁止該租約再發送，Host 仍持有傳輸。</summary>
+    [Fact]
+    public async Task F3Lease_CancellationDrainsTheRequestBeforeReturning()
+    {
+        using var handler = new ProbeHandler { WaitForCancellation = true };
+        using var stop = new CancellationTokenSource();
+        using var started = new ManualResetEventSlim();
+        handler.OnRequest = started.Set;
+        using var lease = LineMessagingClientLease.BorrowForHost(new LineChannelCredential("synthetic-A"), handler, stop.Token);
+        var pending = lease.Client.GetBotInfoAsync();
+        try { Assert.True(started.Wait(TimeSpan.FromSeconds(5))); }
+        finally { stop.Cancel(); }
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => lease.Client.GetBotInfoAsync());
+        Assert.Equal(0, handler.Active);
+        Assert.Single(handler.Tokens);
+        Assert.Equal(0, handler.Disposals);
+    }
+
+    /// <summary>帶 Cookie 或自動轉址的傳輸由公開入口拒絕，且保留 Host 所有權。</summary>
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void F3Lease_RejectsTransportWithUserStateOrRedirects(bool cookies, bool redirects)
+    {
+        using var handler = new SocketsHttpHandler { UseCookies = cookies, AllowAutoRedirect = redirects };
+        Assert.Throws<ArgumentException>(() => LineMessagingClientLease.OpenForHost(new LineChannelCredential("synthetic-A"),
+            handler, default));
+    }
+
     /// <summary>三十二輪並行 A/B 查詢先 await 再 Dispose，逐輪確認活躍資源歸零且 handler 恰關閉一次。</summary>
     /// <returns>六十四筆查詢及各輪 owner 皆已完成清理。</returns>
     [Fact]
@@ -318,6 +366,8 @@ public sealed class LineMessagingClientLeaseTests
         internal bool ThrowOnDispose { get; init; }
         /// <summary>短命同步清理觀察器，執行後即清除參照。</summary>
         internal Action? BeforeDispose { get; set; }
+        /// <summary>確認合成傳輸已收到當次請求，案例關閉前釋放等待。</summary>
+        internal Action? OnRequest { get; set; }
         /// <summary>操作返回之前必須由 finally 歸零的活躍計數。</summary>
         internal int Active => Volatile.Read(ref active);
         /// <summary>清理時的活躍數，區分正常排空與提前中止。</summary>
@@ -342,6 +392,7 @@ public sealed class LineMessagingClientLeaseTests
                 Tokens.Enqueue(request.Headers.Authorization?.Parameter);
                 Schemes.Enqueue(request.Headers.Authorization?.Scheme);
                 Uris.Enqueue(request.RequestUri?.AbsoluteUri);
+                OnRequest?.Invoke();
                 if (WaitForCancellation)
                 {
                     try { await Task.Delay(Timeout.Infinite, cancellationToken); }

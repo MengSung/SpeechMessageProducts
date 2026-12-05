@@ -1,13 +1,14 @@
 /*
  * 檔案整體說明
- * 目的與定位：F12 .NET 10 部署工具借用 LINE client 的 Core 傳輸 owner，公開入口只收單一
- * Channel token，不提供任意 URI 或共用認證狀態；舊 Framework 目標不提供此工具專用 API。
+ * 目的與定位：F12 部署工具及 C-054 Host 透過 .NET 10 Core 借用 LINE SDK。F12 使用單一
+ * Channel token，C-054 使用不透明憑證與 Host 擁有的無狀態傳輸。兩者端點固定。
  * 主要流程：先以既有 LineChannelCredential 驗證安全標頭輸入，再接管專屬 handler，配置
  * 十五秒 HttpClient 與 256KiB 一般回應緩衝，最後呼叫未過時的 SDK 建構式。端點沿用 SDK
  * 固定 LINE JSON／媒體端點，認證僅由 SDK 附於逐筆 request，不進入預設標頭或本類別欄位。
  * 資源與隔離：一個命令、一個 Channel、一個 lease 獨占 handler／HttpClient／SDK；不建立
- * 靜態狀態、快取、通知、重試或背景工作。caller 先 await 所有借用操作、處置回傳串流並排空，
- * 才能 Dispose；不得讓借用、操作與 Dispose 競爭。SDK 清除 credential 後，finally 關閉 HTTP。
+ * 靜態狀態、快取、通知、重試或背景工作。Host 模式的傳輸可跨租約共用，SDK 與取消只屬本租約。
+ * caller 先 await 所有借用操作、處置回傳串流並排空，
+ * 才能 Dispose；不得讓借用、操作與 Dispose 競爭。Dispose 先解除本次取消註冊並清 SDK 憑證，再關閉本次 HTTP wrapper，Host 自行關閉共用傳輸。
  * 保留邊界：token 字串無法保證抹除，只清掉 SDK 持有的參照；caller 自管秘密來源與最短存活期。
  * HttpClient 的期限與緩衝不限制 ResponseHeadersRead 後的媒體串流，該串流須由 caller 限期關閉。
  * 失敗與驗證：輸入或空 handler 被拒絕前不接管依賴；接受後的配置／建構失敗則回收已擁有資源。
@@ -19,6 +20,7 @@
 using System;
 using System.Net.Http;
 using System.Threading;
+using System.Threading.Tasks;
 using Line.Messaging;
 
 namespace LineMessagingProcessor.Core;
@@ -34,8 +36,38 @@ public sealed class LineMessagingClientLease : IDisposable
     /// <summary>此 lease 唯一擁有的 HTTP；SDK 僅借用，最後由 Dispose 的 finally 關閉。</summary>
     private readonly HttpClient _httpClient;
 
+    /// <summary>只取消本次包裝 client 的在途傳輸，釋放租約前先等取消回呼返回。</summary>
+    private readonly CancellationTokenRegistration _hostCancellation;
+
     /// <summary>唯一持有 Channel credential 的 SDK；原子取出並清空參照同時關閉 getter。</summary>
     private LineMessagingClient? _messagingClient;
+
+    /// <summary>用不透明憑證借用 Host 的固定 LINE 傳輸。每次租約擁有不同 SDK 和請求取消範圍。</summary>
+    /// <param name="credential">同產品與 Channel 的 F3 憑證。只有 Core 會讀取原值。</param>
+    /// <param name="transport">Host 擁有，必須停用 Cookie、自動轉址及預設認證。排空所有租約後由 Host 關閉。</param>
+    /// <param name="ct">該次工作或關機的合作式取消。取消後 caller 仍須等待呼叫與串流排空才釋放租約。</param>
+    /// <returns>只供單一 Channel 借用的 SDK owner。</returns>
+    public static LineMessagingClientLease OpenForHost(LineChannelCredential credential, SocketsHttpHandler transport,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(transport);
+        if (transport.UseCookies || transport.AllowAutoRedirect || transport.Credentials is not null || transport.PreAuthenticate)
+            throw new ArgumentException("LINE host transport must not retain caller authentication state or redirect.", nameof(transport));
+        return BorrowForHost(credential, transport, ct);
+    }
+
+    /// <summary>沿用相同的借用契約，以受信任傳輸驗證離線取消及憑證隔離。</summary>
+    /// <param name="credential">該 Channel 已取得的不透明憑證。</param>
+    /// <param name="transport">由 Host 或合成測試持有的唯一傳輸，租約不接管。</param>
+    /// <param name="ct">該次租約的取消訊號。</param>
+    internal static LineMessagingClientLease BorrowForHost(LineChannelCredential credential, HttpMessageHandler transport,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(credential);
+        ArgumentNullException.ThrowIfNull(transport);
+        ct.ThrowIfCancellationRequested();
+        return new LineMessagingClientLease(credential, new HostTransport(transport, ct), TimeSpan.FromSeconds(15), ct);
+    }
 
     /// <summary>先驗證 token，再配置獨占無 cookie／轉址的 Sockets 傳輸，不接受自訂端點。</summary>
     /// <param name="channelAccessToken">caller 從已授權秘密來源取得的單一 Channel token，不記錄或回顯。</param>
@@ -60,7 +92,9 @@ public sealed class LineMessagingClientLease : IDisposable
     /// <param name="credential">既有值物件已驗證的 token，只借給 SDK 建構，不保留此值物件。</param>
     /// <param name="handler">已接受且不可再由 caller 清理的專屬 handler。</param>
     /// <param name="timeout">接受後驗證的有限測試／正式期限。</param>
-    private LineMessagingClientLease(LineChannelCredential credential, HttpMessageHandler handler, TimeSpan timeout)
+    /// <param name="ct">Host 租約的取消。F12 使用預設值，沿用原有 HTTP 期限。</param>
+    private LineMessagingClientLease(LineChannelCredential credential, HttpMessageHandler handler, TimeSpan timeout,
+        CancellationToken ct = default)
     {
         HttpClient? ownedClient = null;
         try
@@ -72,6 +106,7 @@ public sealed class LineMessagingClientLease : IDisposable
             ownedClient.MaxResponseContentBufferSize = 256 * 1024;
             _messagingClient = new LineMessagingClient(ownedClient, credential.AccessToken);
             _httpClient = ownedClient;
+            _hostCancellation = ct.UnsafeRegister(static state => ((HttpClient)state!).CancelPendingRequests(), ownedClient);
         }
         catch (Exception original)
         {
@@ -104,8 +139,38 @@ public sealed class LineMessagingClientLease : IDisposable
     {
         var messagingClient = Interlocked.Exchange(ref _messagingClient, null);
         if (messagingClient == null) return;
+        _hostCancellation.Dispose();
         try { messagingClient.Dispose(); }
         finally { _httpClient.Dispose(); }
+    }
+
+    /// <summary>對同一 Host 傳輸建立非擁有的租約包裝，拒絕前往其他端點或在取消後發出新工作。</summary>
+    /// <param name="transport">Host 或合成測試擁有，借用期間不得關閉。</param>
+    /// <param name="leaseToken">本次工作及停止所使用的取消訊號。</param>
+    private sealed class HostTransport(HttpMessageHandler transport, CancellationToken leaseToken) : HttpMessageHandler
+    {
+        private readonly HttpMessageInvoker invoker = new(transport, disposeHandler: false);
+
+        /// <summary>只傳 LINE 官方 JSON 及資料端點。取消與外層 HTTP 的期限一起限制當次傳輸。</summary>
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            leaseToken.ThrowIfCancellationRequested();
+            var uri = request.RequestUri;
+            if (uri is not { IsAbsoluteUri: true, Scheme: "https", Port: 443, UserInfo.Length: 0 } ||
+                uri.IdnHost is not ("api.line.me" or "api-data.line.me") ||
+                !uri.AbsolutePath.StartsWith("/v2/", StringComparison.Ordinal))
+                throw new InvalidOperationException("The LINE request is outside the fixed host transport endpoints.");
+
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, leaseToken);
+            return await invoker.SendAsync(request, linked.Token).ConfigureAwait(false);
+        }
+
+        /// <summary>只關閉非擁有的 invoker，Host 的 Sockets handler 仍由 Host 關閉。</summary>
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) invoker.Dispose();
+            base.Dispose(disposing);
+        }
     }
 
     /// <summary>配置正式命令專屬傳輸；配置本身失敗時也由此工廠回收，成功才交給建構式接管。</summary>
