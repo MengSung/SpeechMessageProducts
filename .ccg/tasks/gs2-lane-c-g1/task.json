@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "G1-0b 守門註冊及 SDK 資料矩陣 43／43、G1-8 範本匯入 1／1 已通過並通知 A、B。續做 C-038／C-049 F8 種子、G2-0 時點匯出及只新增計畫、首次發布守門異常診斷與 M2 前置。",
+  "nextAction": "G1-0b 第二批複驗已通知 A、B。G2-0 六先行欄定位序號差異並通過定向回歸。續核對完整 phase 10 其餘元件的發布前精確比較，再重產當次新增計畫；C-049 與 M2 依各自前置。",
   "createdAt": "2026-12-04T01:46:00+08:00",
   "branch": "gs2/lane-c",
   "reviewStatus": "外部雙模型審查因供應商額度不足未完成"

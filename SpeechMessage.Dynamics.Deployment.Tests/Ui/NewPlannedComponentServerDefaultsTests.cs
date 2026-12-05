@@ -3,7 +3,7 @@
 目的與定位：隔離驗證 FS 八個計畫新欄與 account.new_ak_tenant 的純值補值器，
 使用唯讀重播 fixture 的寫前候選與服務端投影，不呼叫 SDK、SQL、LINE 或發布流程。
 主要功能與流程：以反射呼叫固定 Complete 介面，方法不存在時由明確斷言形成真 RED；
-八欄與鍵直接比較真實原子樹，鍵的 Active(2)／空 job ID 僅是固定空參照占位，
+八欄與鍵直接比較真實原子樹，G2 六欄以 FS 字串形狀、核定欄規格及實機序號合成重播，鍵的 Active(2)／空 job ID 僅是固定空參照占位，
 並非另一筆工作的正式身份；另測合成非空 job 收據，索引狀態仍由父 guard 既有規則負責。
 保護契約：完整保留候選的非空功能值，固定預設必須逐項符合型別和值；標籤文字、LCID、
 正式身份與使用者語系副本一致。未知節點、錯 root、日期逆序、空身份、舊候選及取消均拒絕。
@@ -21,6 +21,7 @@ using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using System.Threading;
+using SpeechMessage.Dynamics.Deployment.Schema;
 using Xunit;
 using Scalar = SpeechMessage.Dynamics.Deployment.UiMetadataPublicationGuard.Scalar;
 using Addition = SpeechMessage.Dynamics.Deployment.UiMetadataPublicationGuard.NodeAddition;
@@ -49,6 +50,67 @@ public sealed class NewPlannedComponentServerDefaultsTests
         Assert.Equal(differences, DifferenceCount(addition.Values, completed));
         Equal(completed, Tree(addition, actual));
     }
+
+    /// <summary>
+    /// 將 FS 伺服器形狀映射到 G2 六欄，注入已唯讀確認的各表序號及寫前上限。
+    /// 核對完整已發布比較，並拒絕舊欄序號、跳號及未知節點。字典為本案例獨占的純值。
+    /// </summary>
+    [Fact]
+    public void G2KeyColumns_CompleteOnlyKnownOptionalStringDefaults()
+    {
+        var maximumColumnNumbers = new Dictionary<string, int>(StringComparer.Ordinal)
+        {
+            ["new_present_record"] = 158,
+            ["new_group_present_weekly_report"] = 86,
+            ["new_registration_form"] = 55,
+            ["new_fee"] = 100,
+            ["new_dedication"] = 48,
+            ["new_dedication_booking"] = 69
+        };
+        foreach (var (entity, _, field, label, maximumLength) in G2KeyColumnPhase.Columns)
+        {
+            var (baseline, fixture) = Fixture("new_logourl");
+            var candidate = new Dictionary<string, Scalar>(baseline.Values, StringComparer.Ordinal);
+            var actualTree = Tree(baseline, fixture);
+            var maximumColumn = maximumColumnNumbers[entity];
+            actualTree[".ColumnNumber"] = new("System.Int32", maximumColumn + 1);
+            foreach (var path in new[] { ".LogicalName", ".SchemaName" })
+                candidate[path] = actualTree[path] = new("System.String", field);
+            candidate[".MaxLength"] = actualTree[".MaxLength"] = new("System.Int32", maximumLength);
+            actualTree[".DatabaseLength"] = new("System.Int32", maximumLength * 2);
+            actualTree[".EntityLogicalName"] = new("System.String", entity);
+            const string translation = ".DisplayName.LocalizedLabels[lcid:1028].Label";
+            candidate[translation] = actualTree[translation] = new("System.String", label);
+            actualTree[".DisplayName.UserLocalizedLabel.Label"] = new("System.String", label);
+            var addition = baseline with { Entity = entity, Values = candidate };
+            var prior = new Dictionary<string, Scalar>(StringComparer.Ordinal)
+            {
+                [entity] = new("Contract", "Microsoft.Xrm.Sdk.Metadata.EntityMetadata"),
+                [entity + ".Attributes"] = new("Collection", 1),
+                [entity + ".Attributes[id:10000000-0000-0000-0000-000000000001].ColumnNumber"] = new("System.Int32", maximumColumn)
+            };
+            var actual = new Dictionary<string, Scalar>(prior, StringComparer.Ordinal) { [entity + ".Attributes"] = new("Collection", 2) };
+            foreach (var pair in actualTree) actual.Add(Root(addition) + pair.Key, pair.Value);
+            var original = new UiMetadataPublicationGuard.Snapshot(prior);
+
+            Equal(CompleteWithBaseline(original, addition, actual), actual);
+            foreach (var wrongColumn in new[] { maximumColumn, maximumColumn + 2, 10000 })
+            {
+                actual[Root(addition) + ".ColumnNumber"] = new("System.Int32", wrongColumn);
+                _ = Assert.Throws<InvalidDataException>(() => CompleteWithBaseline(original, addition, actual));
+            }
+            actual[Root(addition) + ".ColumnNumber"] = actualTree[".ColumnNumber"];
+
+            actual[Root(addition) + ".UnexpectedSetting"] = new("System.String", "unplanned");
+            _ = Assert.Throws<InvalidDataException>(() => Equal(CompleteWithBaseline(original, addition, actual), actual));
+        }
+    }
+
+    /// <summary>使用部署時的原始基線及同一新增原子樹比較流程，確認欄序號由寫前表推導。</summary>
+    private static IReadOnlyDictionary<string, Scalar> CompleteWithBaseline(UiMetadataPublicationGuard.Snapshot baseline,
+        Addition addition, Dictionary<string, Scalar> actual) =>
+        (IReadOnlyDictionary<string, Scalar>)Invoke(typeof(UiMetadataPublicationGuard).GetMethod("WithAdditions",
+            BindingFlags.Static | BindingFlags.NonPublic)!, [baseline, new[] { addition }, actual, true, CancellationToken.None])!;
 
     /// <summary>真 fixture 的 Active 空 job 占位須完成 21 個差異；正式鍵身份仍必須非空。</summary>
     [Fact]

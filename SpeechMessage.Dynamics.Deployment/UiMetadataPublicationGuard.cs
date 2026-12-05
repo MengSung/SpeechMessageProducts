@@ -228,6 +228,7 @@ internal static class UiMetadataPublicationGuard
     {
         var expected = new Dictionary<string, Scalar>(baseline.Values, StringComparer.Ordinal);
         var fields = new Dictionary<(string Entity, string Attribute), string>();
+        var columnMaximums = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var pair in baseline.Values)
         {
             ct.ThrowIfCancellationRequested();
@@ -235,6 +236,12 @@ internal static class UiMetadataPublicationGuard
             var split = pair.Key.IndexOf(middle, StringComparison.Ordinal);
             if (split > 0 && pair.Key.EndsWith("].LogicalName", StringComparison.Ordinal) && pair.Value.Value is string name)
                 if (!fields.TryAdd((pair.Key[..split], name), pair.Key[..^12])) throw Invalid();
+            if (split > 0 && pair.Key.EndsWith("].ColumnNumber", StringComparison.Ordinal) &&
+                pair.Value.Type == typeof(int).FullName && pair.Value.Value is int column && column > 0)
+            {
+                var entity = pair.Key[..split];
+                columnMaximums[entity] = Math.Max(columnMaximums.GetValueOrDefault(entity), column);
+            }
         }
         var budget = new ProjectionBudget();
         var identities = new HashSet<string>(StringComparer.Ordinal);
@@ -261,7 +268,10 @@ internal static class UiMetadataPublicationGuard
             var plannedValues = addition.IsNewPlannedRelationship
                 ? NewLookupServerDefaults.Complete(addition.Values, actual, root, ct) : addition.Values;
             if (addition.Collection == "Attributes" || addition.IsKey)
-                plannedValues = NewPlannedComponentServerDefaults.Complete(addition with { Values = plannedValues }, actual, root, ct);
+                plannedValues = NewPlannedComponentServerDefaults.Complete(addition with
+                {
+                    Values = plannedValues, PriorColumnMaximum = columnMaximums.GetValueOrDefault(addition.Entity)
+                }, actual, root, ct);
             foreach (var pair in plannedValues)
             {
                 ct.ThrowIfCancellationRequested();
@@ -326,9 +336,10 @@ internal static class UiMetadataPublicationGuard
     internal sealed record KeyAddition(string Entity, string Name, IReadOnlyDictionary<string, Scalar> Values);
     /// <summary>局部選項只認穩定 Value 與完整 wire 值，不以顯示名刪除／合併任何舊值。</summary>
     internal sealed record OptionAddition(string Entity, string Attribute, int Value, IReadOnlyDictionary<string, Scalar> Values);
-    /// <summary>命令區域的封閉原子樹；父集合與正式身份明列，動態輔助收據只能走本計畫精確白名單。</summary>
+    /// <summary>命令區域的封閉原子樹；父集合與正式身份明列，欄序號上限只取寫前純值基準。</summary>
     internal sealed record NodeAddition(string Entity, string Collection, string Identity, IReadOnlyDictionary<string, Scalar> Values,
-        int Maximum, bool IsKey = false, string? AttributeName = null, bool IsNewPlannedRelationship = false);
+        int Maximum, bool IsKey = false, string? AttributeName = null, bool IsNewPlannedRelationship = false,
+        int PriorColumnMaximum = 0);
 
     /// <summary>依實體名稱完整讀取 metadata，前後檢查 caller 取消；缺少必要集合不能視為空且一致。</summary>
     private static void Read(IOrganizationService service, string name, bool unpublished,

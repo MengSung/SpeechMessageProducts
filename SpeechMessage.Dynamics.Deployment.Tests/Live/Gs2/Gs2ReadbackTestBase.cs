@@ -6,6 +6,7 @@
 主要功能與流程：先檢查 opt-in 及目標白名單，再以只讀控制代碼核對線 C 的 D365
 鎖，借用既有部署組態與組織寫入鎖；連線後先驗證伺服器身分，再進行已發布 metadata
 或資料操作。資料驗收在送出前取得每筆資料正式主鍵、驗證查無舊列並寫入唯一證據。
+發布前診斷只保存指定欄位的純值及同表既有欄位序號，供離線重播服務端預設。
 信任邊界與隔離：組織、協作鎖根、證據根均由部署契約指定，禁止從測試環境變數改選。
 候選教會使用線 C 保留代碼、測試旗標及合成名稱；查詢只限本次預定主鍵或候選代碼。
 不讀取正式使用者資料、LINE 或金流。失敗輸出只含核定組織、測試階段和例外類型。
@@ -125,6 +126,36 @@ internal sealed partial class Gs2ReadbackTestBase
             string.IsNullOrWhiteSpace(metadata.PrimaryIdAttribute))
             throw new ReadbackFailure("published entity identity");
         return metadata;
+    }
+
+    /// <summary>
+    /// 用正式發布護欄比對兩個 SDK 來源，再擷取指定欄位的完整純值及同表序號範圍。
+    /// 原表的其餘屬性及資料列不落檔，證據檔由單次有界寫入持有並關閉。
+    /// </summary>
+    internal string CaptureKeyColumnDefaults()
+    {
+        var columns = G2KeyColumnPhase.Columns;
+        var snapshot = UiMetadataPublicationGuard.Check(service, columns.Select(column => column.Entity), cancellationToken);
+        var evidence = columns.Select(column =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var prefix = column.Entity + ".Attributes[id:";
+            var field = snapshot.Values.Single(pair => pair.Key.StartsWith(prefix, StringComparison.Ordinal) &&
+                pair.Key.EndsWith("].LogicalName", StringComparison.Ordinal) && Equals(pair.Value.Value, column.Field));
+            var root = field.Key[..^".LogicalName".Length];
+            var ordinal = snapshot.Values[root + ".ColumnNumber"].Value;
+            Require(ordinal is int value && value > 0, "G2 key column number");
+            var existing = snapshot.Values.Where(pair => pair.Key.StartsWith(prefix, StringComparison.Ordinal) &&
+                pair.Key.EndsWith("].ColumnNumber", StringComparison.Ordinal) && pair.Key != root + ".ColumnNumber")
+                .Select(pair => pair.Value.Value).OfType<int>().Where(number => number > 0).ToArray();
+            Require(existing.Length > 0 && !existing.Contains((int)ordinal!), "G2 distinct column number within table");
+            var wire = snapshot.Values.Where(pair => pair.Key == root || pair.Key.StartsWith(root + ".", StringComparison.Ordinal))
+                .ToDictionary(pair => pair.Key[root.Length..], pair => pair.Value, StringComparer.Ordinal);
+            return new { column.Entity, column.Field, Root = root, ColumnNumber = ordinal, PreviousMaximum = existing.Max(), Wire = wire };
+        }).ToArray();
+        var directory = Path.Combine(artifactRoot, Guid.NewGuid().ToString("N"));
+        SchemaDeploymentCli.EnsureNoLinks(directory);
+        return SchemaFiles.WriteNew(directory, "key-column-defaults.json", evidence);
     }
 
     /// <summary>只選線 C 保留、資料庫中當下未使用的代碼；本案交易仍以正式替代鍵拒絕競爭寫入。</summary>

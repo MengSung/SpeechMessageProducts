@@ -1,6 +1,6 @@
 /*
 檔案整體說明
-目的與定位：FS 本案八個計畫新欄與 account.new_ak_tenant 的精確服務端補值器，
+目的與定位：FS 八個計畫新欄、account.new_ak_tenant 及 G2 六個先行字串欄的精確服務端補值器，
 由 UiMetadataPublicationGuard 在確認 baseline 不含正式 root、並綁定本輪 SDK 回應 ID 後呼叫。
 主要功能與流程：完整保留寫前純值候選，僅對明列欄位、鍵與固定成員產生預期；管理屬性、
 空說明、實體名、文字欄儲存長度及選項標籤均由候選與固定型別規則推導，不列舉 actual。
@@ -26,9 +26,11 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Metadata;
+using SpeechMessage.Dynamics.Deployment.Schema;
 using Scalar = SpeechMessage.Dynamics.Deployment.UiMetadataPublicationGuard.Scalar;
 using Addition = SpeechMessage.Dynamics.Deployment.UiMetadataPublicationGuard.NodeAddition;
 
@@ -86,7 +88,8 @@ internal static class NewPlannedComponentServerDefaults
         }
         else
         {
-            completion.Attribute(kind, addition.Entity, name);
+            completion.Attribute(kind, addition.Entity, name, G2KeyColumnPhase.Columns.Any(column =>
+                column.Entity == addition.Entity && column.Field == name) ? addition.PriorColumnMaximum : null);
         }
         return completion.Finish();
     }
@@ -99,7 +102,8 @@ internal static class NewPlannedComponentServerDefaults
         return addition.Collection == "Attributes" &&
             (addition.Entity == "account" && (name is "new_istenant" or "new_tenantcode" or "new_istesttenant" or
                 "new_timezone" or "new_logourl" or "new_themecolor" or "new_channelslot") ||
-             addition.Entity == "contact" && name == "new_lineid");
+             addition.Entity == "contact" && name == "new_lineid" ||
+             G2KeyColumnPhase.Columns.Any(column => column.Entity == addition.Entity && column.Field == name));
     }
 
     /// <summary>
@@ -219,9 +223,10 @@ internal static class NewPlannedComponentServerDefaults
 
         /// <summary>
         /// 共同新欄固定預設，子型別只由本案名稱與寫前契約決定；不覆蓋安全、稽核或必填設定。
-        /// ColumnNumber 與時間為本正式 root 的輔助收據，不作為接納任何功能差異的理由。
+        /// ColumnNumber 與時間為本正式 root 的輔助收據。六張舊表各建立一個可空鍵欄，
+        /// SDK 讀回證實序號為寫前最大值加一。FS 沿用原有序號門檻，兩者皆保留其他功能值的精確比較。
         /// </summary>
-        internal void Attribute(Type kind, string entity, string name)
+        internal void Attribute(Type kind, string entity, string name, int? priorColumnMaximum)
         {
             foreach (var path in new[] { ".CanBeSecuredForCreate", ".CanBeSecuredForRead", ".CanBeSecuredForUpdate",
                 ".IsCustomAttribute", ".IsValidForCreate", ".IsValidForForm", ".IsValidForGrid", ".IsValidForRead", ".IsValidForUpdate" })
@@ -238,7 +243,9 @@ internal static class NewPlannedComponentServerDefaults
             Fixed(".RequiredLevel.ManagedPropertyLogicalName", Text("canmodifyrequirementlevelsettings"));
             EmptyLabel(".Description");
             var column = Read<int>(actual, root + ".ColumnNumber", typeof(int).FullName!);
-            if (column < 10000) throw Invalid();
+            if (priorColumnMaximum is int maximum
+                ? maximum is <= 0 or int.MaxValue || column != maximum + 1
+                : column < 10000) throw Invalid();
             Fixed(".ColumnNumber", new(typeof(int).FullName!, column));
             Times();
             var code = kind == typeof(PicklistAttributeMetadata) ? AttributeTypeCode.Picklist :
