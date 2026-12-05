@@ -131,7 +131,7 @@ internal sealed class T01SiteProbe(IServiceScopeFactory scopes, IConfiguration c
                 new { request.OperationId, Created = initialized, InventoryVerified = true });
             phase = "f4-and-one-menu";
             await T01MenuPermissionProbe.RunReconciledAsync(organizationScope, channel, request.OperationId, receipts,
-                line, authority, [], capacity, budget, ct).ConfigureAwait(false);
+                line, authority, [], capacity, budget, ct, clock).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {

@@ -29,7 +29,7 @@ internal static class T01MenuPermissionProbe
     internal static Task RunReconciledAsync(JobScope scope, MenuJobChannel channel, Guid operation,
         string evidenceRoot, IMenuJobLineLease line, MenuJobChannelAuthority authority,
         IReadOnlyList<SystemMenuInventoryEntry> systemMenus, SqlMenuCapacityStore capacity,
-        MenuBuildRateBudget rate, CancellationToken ct)
+        MenuBuildRateBudget rate, CancellationToken ct, TimeProvider? clock = null)
     {
         ArgumentNullException.ThrowIfNull(line);
         ArgumentNullException.ThrowIfNull(authority);
@@ -43,7 +43,7 @@ internal static class T01MenuPermissionProbe
         var shared = systemMenus.ToArray();
         return RunAsync(channel.Id, operation, evidenceRoot, line.Client, rate,
             token => MenuInventoryReconciler.CaptureBaselineAsync(scope, channel, authority, line, shared, capacity, token),
-            ct);
+            ct, clock);
     }
 
     /// <summary>
@@ -51,7 +51,8 @@ internal static class T01MenuPermissionProbe
     /// 並在整段期間保持原短期 LINE 租約及權威基線讀取。失敗意圖禁止在此入口重新建立。
     /// </summary>
     internal static async Task RunAsync(Guid channel, Guid operation, string evidenceRoot, ILineMessagingClient client,
-        MenuBuildRateBudget rate, Func<CancellationToken, Task<MenuChannelBaseline>> captureBaseline, CancellationToken ct)
+        MenuBuildRateBudget rate, Func<CancellationToken, Task<MenuChannelBaseline>> captureBaseline, CancellationToken ct,
+        TimeProvider? clock = null)
     {
         ArgumentOutOfRangeException.ThrowIfEqual(channel, Guid.Empty);
         ArgumentOutOfRangeException.ThrowIfEqual(operation, Guid.Empty);
@@ -75,19 +76,24 @@ internal static class T01MenuPermissionProbe
             throw InvalidProbe();
 
         // F4 額度也可能已扣但回覆遺失，先落盤原作業與 UTC 時段，讓維運能對帳。
-        var hour = DateTime.UtcNow.Ticks / TimeSpan.TicksPerHour;
+        clock ??= TimeProvider.System;
+        var hour = clock.GetUtcNow().UtcTicks / TimeSpan.TicksPerHour;
         Save(intentPath, new { OperationId = operation, Name = name, Baseline = baseline, BudgetHourUtc = hour });
 
         // 先確認能清理才開始建立。額度回執缺失時，這次工作尚未送出 LINE 建立。
-        RequireSameHour(hour, ct);
-        if (!await rate.TryAcquireDeleteAsync(channel, ct).ConfigureAwait(false) ||
-            !await rate.TryAcquireCreateAsync(channel, ct).ConfigureAwait(false))
-            throw new InvalidOperationException("The T01 menu probe has no create or delete budget.");
-        RequireSameHour(hour, ct);
+        RequireSameHour(hour, clock, ct);
+        if (!await rate.TryAcquireDeleteAsync(channel, ct).ConfigureAwait(false))
+            throw new InvalidOperationException("The T01 menu probe has no delete budget.");
+
+        // 刪除額度的回覆可能跨整點。保留已落盤的作業，停止在下一筆額度前，避免跨時段混用。
+        RequireSameHour(hour, clock, ct);
+        if (!await rate.TryAcquireCreateAsync(channel, ct).ConfigureAwait(false))
+            throw new InvalidOperationException("The T01 menu probe has no create budget.");
+        RequireSameHour(hour, clock, ct);
         Save(Path.Combine(evidenceRoot, "menu-probe-budget.json"),
             new { OperationId = operation, BudgetHourUtc = hour, DeleteConfirmed = true, CreateConfirmed = true });
 
-        RequireSameHour(hour, ct);
+        RequireSameHour(hour, clock, ct);
         var createdId = await client.CreateRichMenuAsync(BuildMenu(name)).ConfigureAwait(false);
         var validId = MenuBuildSession.IsProviderId(createdId);
         // 供應商已返回時先留存已知結果，取消或下一次讀取故障仍可由原意圖對帳。此檔不授權刪除。
@@ -104,7 +110,7 @@ internal static class T01MenuPermissionProbe
             throw InvalidProbe();
         Save(Path.Combine(evidenceRoot, "menu-probe-created.json"), new { OperationId = operation, MenuId = createdId });
 
-        RequireSameHour(hour, ct);
+        RequireSameHour(hour, clock, ct);
         await client.DeleteRichMenuAsync(createdId).ConfigureAwait(false);
         Save(Path.Combine(evidenceRoot, "menu-probe-delete-response.json"), new { OperationId = operation, MenuId = createdId });
         ct.ThrowIfCancellationRequested();
@@ -147,10 +153,10 @@ internal static class T01MenuPermissionProbe
     };
 
     /// <summary>避免跨 UTC 小時使用過期 F4 額度，且不在呼叫端取消後再發起供應商寫入。</summary>
-    private static void RequireSameHour(long hour, CancellationToken ct)
+    private static void RequireSameHour(long hour, TimeProvider clock, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (DateTime.UtcNow.Ticks / TimeSpan.TicksPerHour != hour)
+        if (clock.GetUtcNow().UtcTicks / TimeSpan.TicksPerHour != hour)
             throw InvalidProbe();
     }
 
