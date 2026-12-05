@@ -4,8 +4,8 @@
 探測一張宮格的建立與刪除權限。此檔不註冊入口或自行決定操作者。
 主要功能與流程：以同一已驗證的 LINE 租約及共用宮格清單讀 D365、LINE 與平台 SQL 的權威基線，
 再讀 LINE 宮格清冊及檢查剩餘名額。
-建立及刪除額度都取得後，將原基線及一次性建立意圖寫入同一證據目錄。建立後只針對新增且與意圖吻合的
-唯一正式 ID 刪除，不上傳圖片、不改別名或連結。清理後回到原基線才保存完成收據。
+建立及刪除額度都取得後，將原基線及一次性建立意圖寫入同一證據目錄。建立回覆、權威歸屬確認、
+刪除回覆及基線恢復分開落盤。只有新增且與意圖吻合的唯一正式 ID 可刪除，不上傳圖片、不改別名或連結。
 使用邊界與維護：呼叫端是測試窗口鎖、證據根、截止時間及已核對 T01 短期 LINE 租約的唯一擁有者。
 本檔不讀憑證、不開外部傳輸、不寫 D365，沒有 Session、背景工作或回覆快取。檔案把手及暫存資料只活在
 當次工作。同步落盤須先完成才可送出建立，SDK 則完整等候再傳遞取消。結果不明會保留意圖及已知證據，
@@ -84,8 +84,12 @@ internal static class T01MenuPermissionProbe
 
         RequireSameHour(hour, ct);
         var createdId = await client.CreateRichMenuAsync(BuildMenu(name)).ConfigureAwait(false);
+        var validId = MenuBuildSession.IsProviderId(createdId);
+        // 供應商已返回時先留存已知結果，取消或下一次讀取故障仍可由原意圖對帳。此檔不授權刪除。
+        Save(Path.Combine(evidenceRoot, "menu-probe-create-response.json"),
+            new { OperationId = operation, MenuId = validId ? createdId : null, ValidId = validId });
         ct.ThrowIfCancellationRequested();
-        if (!MenuBuildSession.IsProviderId(createdId) || previous.ContainsKey(createdId))
+        if (!validId || previous.ContainsKey(createdId))
             throw InvalidProbe();
 
         var observed = await ReadMenusAsync(client, ct).ConfigureAwait(false);
@@ -97,6 +101,7 @@ internal static class T01MenuPermissionProbe
 
         RequireSameHour(hour, ct);
         await client.DeleteRichMenuAsync(createdId).ConfigureAwait(false);
+        Save(Path.Combine(evidenceRoot, "menu-probe-delete-response.json"), new { OperationId = operation, MenuId = createdId });
         ct.ThrowIfCancellationRequested();
         var restored = await captureBaseline(ct).ConfigureAwait(false);
         if (restored != baseline)

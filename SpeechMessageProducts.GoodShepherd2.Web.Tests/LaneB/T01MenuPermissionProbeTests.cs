@@ -1,11 +1,12 @@
 /*
 檔案整體說明
 目的與定位：驗證 G1-4 的 T01 單張宮格探測在寫入前持久保全意圖，且只清理由該次探測確認擁有的宮格。
-主要功能與流程：以合成 LINE SDK 及 F4 預算注入額度耗盡、建立回覆遺失、回傳其他宮格以及基線漂移。
-成功案例核對建立與刪除各一筆、結果前後一致。未知狀態保留原意圖，使用同一證據目錄重跑時不得重送建立。
+主要功能與流程：以合成 LINE SDK 及 F4 預算注入額度耗盡、建立與刪除回覆遺失、讀回逾時、錯誤宮格及基線漂移。
+成功案例核對建立與刪除各一筆、結果前後一致。回覆及權威確認分開驗證，未知狀態保留原意圖且原目錄禁止重送。
 使用邊界與維護：每案只持有合成服務、獨立暫存目錄及測試資料。外部連線均未開啟，
 測試完成後由目錄擁有者清理證據，離線結果不能視為 T01 實機成功。
 */
+using System.Text.Json;
 using Line.Messaging;
 using Moq;
 using SpeechMessage.Scheduling;
@@ -23,6 +24,8 @@ public sealed class T01MenuPermissionProbeTests
     [InlineData("matched")]
     [InlineData("create-timeout")]
     [InlineData("foreign-id")]
+    [InlineData("readback-timeout")]
+    [InlineData("delete-timeout")]
     [InlineData("delete-budget")]
     [InlineData("baseline-drift")]
     public async Task MenuLimit_Probe_OnlyCreatesAndDeletesOneOwnedMenu(string scenario)
@@ -39,12 +42,18 @@ public sealed class T01MenuPermissionProbeTests
         var line = new Mock<ILineMessagingClient>(MockBehavior.Strict);
         using var root = new TestDirectory();
         var intent = Path.Combine(root.Path, "menu-probe-intent.json");
+        var returned = Path.Combine(root.Path, "menu-probe-create-response.json");
+        var confirmed = Path.Combine(root.Path, "menu-probe-created.json");
+        var deleteResponse = Path.Combine(root.Path, "menu-probe-delete-response.json");
         var finished = Path.Combine(root.Path, "menu-probe-final.json");
         const string existing = "richmenu-existing";
         const string created = "richmenu-created";
         var before = new RichMenu { Name = "同 Channel 既有宮格" }.ToResponseRichMenu(existing);
         var provider = new List<ResponseRichMenu> { before };
-        line.Setup(client => client.GetRichMenuListAsync()).ReturnsAsync(() => provider.ToArray());
+        line.Setup(client => client.GetRichMenuListAsync()).Returns(() =>
+            scenario == "readback-timeout" && provider.Count > 1
+                ? Task.FromException<IList<ResponseRichMenu>>(new TimeoutException("合成建立後盤點逾時"))
+                : Task.FromResult<IList<ResponseRichMenu>>(provider.ToArray()));
         line.Setup(client => client.CreateRichMenuAsync(It.IsAny<RichMenu>())).Returns((RichMenu menu) =>
         {
             Assert.True(File.Exists(intent));
@@ -57,7 +66,9 @@ public sealed class T01MenuPermissionProbeTests
         line.Setup(client => client.DeleteRichMenuAsync(created)).Returns(() =>
         {
             Assert.Equal(1, provider.RemoveAll(item => item.RichMenuId == created));
-            return Task.CompletedTask;
+            return scenario == "delete-timeout"
+                ? Task.FromException(new TimeoutException("合成刪除回覆遺失"))
+                : Task.CompletedTask;
         });
         var captures = 0;
         Task<MenuChannelBaseline> Capture(CancellationToken ct)
@@ -72,7 +83,7 @@ public sealed class T01MenuPermissionProbeTests
         Task Run() => T01MenuPermissionProbe.RunAsync(channel, operation, root.Path, line.Object, rate, Capture, default);
         if (scenario == "matched")
             await Run();
-        else if (scenario == "create-timeout")
+        else if (scenario is "create-timeout" or "readback-timeout" or "delete-timeout")
         {
             await Assert.ThrowsAsync<TimeoutException>(Run);
             await Assert.ThrowsAsync<InvalidOperationException>(Run);
@@ -81,11 +92,21 @@ public sealed class T01MenuPermissionProbeTests
             await Assert.ThrowsAsync<InvalidOperationException>(Run);
 
         var creates = scenario == "delete-budget" ? Times.Never() : Times.Once();
-        var deletes = scenario is "matched" or "baseline-drift" ? Times.Once() : Times.Never();
+        var deletes = scenario is "matched" or "baseline-drift" or "delete-timeout" ? Times.Once() : Times.Never();
         line.Verify(client => client.CreateRichMenuAsync(It.IsAny<RichMenu>()), creates);
         line.Verify(client => client.DeleteRichMenuAsync(created), deletes);
         line.Verify(client => client.DeleteRichMenuAsync(existing), Times.Never());
         Assert.Equal(scenario != "delete-budget", File.Exists(intent));
+        if (scenario is "matched" or "baseline-drift" or "readback-timeout" or "delete-timeout" or "foreign-id")
+        {
+            using var receipt = JsonDocument.Parse(File.ReadAllBytes(returned));
+            Assert.Equal(operation, receipt.RootElement.GetProperty("OperationId").GetGuid());
+            Assert.Equal(scenario == "foreign-id" ? existing : created, receipt.RootElement.GetProperty("MenuId").GetString());
+        }
+        else
+            Assert.False(File.Exists(returned));
+        Assert.Equal(scenario is "matched" or "baseline-drift" or "delete-timeout", File.Exists(confirmed));
+        Assert.Equal(scenario is "matched" or "baseline-drift", File.Exists(deleteResponse));
         Assert.Equal(scenario == "matched", File.Exists(finished));
     }
 
