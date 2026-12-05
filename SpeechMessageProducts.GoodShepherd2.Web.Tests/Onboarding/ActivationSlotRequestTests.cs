@@ -15,6 +15,7 @@ using SpeechMessage.Payments.Models;
 using SpeechMessage.Payments.Workflows;
 using SpeechMessageProducts.GoodShepherd.Core.Activation;
 using SpeechMessageProducts.GoodShepherd.Core.MenuSets;
+using SpeechMessageProducts.GoodShepherd.Core.Onboarding;
 using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 using ToolUtilityNameSpace.Dataverse;
@@ -599,6 +600,83 @@ public sealed class ActivationSlotRequestTests : IAsyncLifetime, IAsyncDisposabl
         Assert.Throws<OperationCanceledException>(() => fixture.Store.Request(fixture.Tenant, fixture.Event, ct));
         Assert.Empty(fixture.Manager.Invocations);
         Assert.Empty(fixture.Sdk.Invocations);
+    }
+
+    /// <summary>營運續配取得原配發時，已確認付款只進入生命週期與宮格，不從普通入口重建名額或叫銀行。</summary>
+    [Fact]
+    public async Task Activation_ManualContinuationUsesF3ResultWithoutReissuingAllocation()
+    {
+        var fixture = new Fixture(diagnostics);
+        var ct = CancellationToken.None;
+        var paid = new ActivationIntent(fixture.Event, fixture.Tenant, "manual-resume-sample", 499m, "TWD",
+            ActivationPaymentStatus.Succeeded, "7", ActivationPaymentMethod.DirectPayment);
+        var slot = fixture.Allocation.GetAttributeValue<EntityReference>("new_slot").Id;
+        var channel = fixture.Allocation.GetAttributeValue<EntityReference>("new_channel").Id;
+        var result = new ActivationSlotContinuationResult(
+            new ActivationSlotContinuationKey(fixture.Tenant, ActivationSlotRequest.Allocate, fixture.Event),
+            Guid.NewGuid(), fixture.Allocation.Id, slot, channel);
+        fixture.Sdk.Setup(x => x.Retrieve("new_channelslot", slot, It.IsAny<ColumnSet>()))
+            .Returns(new Entity("new_channelslot", slot)
+            {
+                ["new_tenant"] = new EntityReference("account", fixture.Tenant),
+                ["new_channel"] = new EntityReference("new_linechannel", channel),
+                ["new_slotstatus"] = new OptionSetValue(100000001)
+            });
+        var paymentStore = new Mock<IActivationIntentStore>(MockBehavior.Strict);
+        var bank = new Mock<IActivationPaymentGateway>(MockBehavior.Strict);
+        var lifecycle = new Mock<ITenantLifecycleService>(MockBehavior.Strict);
+        var scheduler = new Mock<IJobScheduler>(MockBehavior.Strict);
+        var menus = new Mock<IMenuSetService>(MockBehavior.Strict);
+        var change = new TenantLifecycleChange(paid.TenantId, paid.Id, TenantLifecycleStatus.PendingActivation,
+            TenantLifecycleStatus.Active, slot);
+        lifecycle.Setup(x => x.TransitionAsync(change, ct)).ReturnsAsync(TenantLifecycleResult.Conflict);
+        var resumeChange = change with { Expected = TenantLifecycleStatus.PendingSlot };
+        lifecycle.Setup(x => x.TransitionAsync(resumeChange, ct))
+            .ReturnsAsync(TenantLifecycleResult.Applied);
+        Guid menu = Guid.NewGuid();
+        menus.Setup(x => x.BuildForChurchAsync(It.Is<MenuSetOperationRequest>(option => option.ChannelId == channel &&
+            option.ChurchId == fixture.Tenant && option.IdempotencyKey == paid.Id), ct)).ReturnsAsync(menu);
+        var callback = new ActivationCallbackHandler(new ActivationService(paymentStore.Object, bank.Object),
+            fixture.Store, lifecycle.Object, new TrialExpiryJob(Guid.NewGuid(), scheduler.Object, NullLogger<TrialExpiryJob>.Instance),
+            fixture.Manager.Object, menus.Object);
+
+        Guid operatorId = Guid.NewGuid();
+        var operatorLookup = new Mock<IReviewOperatorRoster>(MockBehavior.Strict);
+        operatorLookup.Setup(x => x.IsOperatorAsync(operatorId, ct)).ReturnsAsync(true);
+        paymentStore.Setup(x => x.FindByTenantAsync(paid.TenantId, ct)).ReturnsAsync(paid);
+        var continuation = new SlotContinuationFake(result);
+        var service = new ActivationPaidSlotResume(operatorLookup.Object, paymentStore.Object, continuation);
+
+        var completed = await service.ContinueAsync(operatorId, paid.TenantId, paid.Id, callback, ct);
+
+        Assert.NotNull(completed);
+        Assert.Equal(result.Key, continuation.Observed);
+        Assert.Equal(fixture.Allocation.Id, completed.Slot.RequestId);
+        Assert.Equal(TenantLifecycleStatus.Active, completed.LifecycleStatus);
+        Assert.Equal(menu, completed.MenuOperationId);
+        fixture.Sdk.Verify(x => x.Create(It.IsAny<Entity>()), Times.Never());
+        fixture.Sdk.Verify(x => x.RetrieveMultiple(It.IsAny<QueryExpression>()), Times.Never());
+        fixture.Lease.Verify(x => x.Dispose(), Times.Exactly(2));
+        paymentStore.Verify(x => x.FindByTenantAsync(paid.TenantId, ct), Times.Once());
+        paymentStore.VerifyNoOtherCalls();
+        bank.VerifyNoOtherCalls();
+        scheduler.VerifyNoOtherCalls();
+    }
+
+    /// <summary>本案的權威 F3 回覆。只保存一次原作業鍵，無 I/O、憑證或背景資源。</summary>
+    private sealed class SlotContinuationFake(ActivationSlotContinuationResult originalResult) : IF3ActivationSlotContinuation
+    {
+        /// <summary>續配收到的原作業鍵，測試用來核對帳戶及付款意圖未被切換。</summary>
+        internal ActivationSlotContinuationKey? Observed { get; private set; }
+
+        /// <summary>保留當次作業鍵並回合成 F3 正式事件，不自行改寫原付款。</summary>
+        public Task<ActivationSlotContinuationResult> ResumeAsync(ActivationSlotContinuationKey original, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            Assert.Null(Observed);
+            Observed = original;
+            return Task.FromResult(originalResult);
+        }
     }
 
     /// <summary>每案獨立的權威教會與申請替身，以 SDK 形狀模擬 F3 讀回。</summary>

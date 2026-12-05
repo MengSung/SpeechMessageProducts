@@ -19,14 +19,25 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 /// <param name="PaymentIntentId">已確認付款意圖的正式主鍵，持久關聯值用 GUID D 格式。</param>
 internal sealed record ActivationSlotContinuationKey(Guid TenantId, int Operation, Guid PaymentIntentId);
 
-/// <summary>F3 當次權威交易或既有續配的讀回。只有完整配發才帶 slot 與 Channel。</summary>
+/// <summary>F3 當次權威交易或既有續配的讀回。只有完整配發才帶 slot 與 Channel。原配發的正式資料列不改寫。</summary>
 /// <param name="Key">F3 已核對的原配發鍵，由原作業和原付款列讀回。</param>
 /// <param name="ContinuationId">續配正式資料列主鍵。</param>
 /// <param name="OriginalRequestId">原 F3 名額申請正式資料列主鍵。</param>
 /// <param name="SlotId">現有配發正式主鍵。可再嘗試的池滿狀態為空。</param>
 /// <param name="ChannelId">同產品、仍歸屬該教會之配發的正式 Channel 主鍵。池滿為空。</param>
 internal sealed record ActivationSlotContinuationResult(ActivationSlotContinuationKey Key,
-    Guid ContinuationId, Guid OriginalRequestId, Guid? SlotId, Guid? ChannelId);
+    Guid ContinuationId, Guid OriginalRequestId, Guid? SlotId, Guid? ChannelId)
+{
+    /// <summary>只交付同一原付款的正式配發。未取得名額時 slot 與 Channel 必須同時為空。</summary>
+    internal ActivationSlotResult RequireOriginalAllocation(ActivationIntent paid)
+    {
+        if (Key != new ActivationSlotContinuationKey(paid.TenantId, ActivationSlotRequest.Allocate, paid.Id) ||
+            ContinuationId == Guid.Empty || OriginalRequestId == Guid.Empty || SlotId.HasValue != ChannelId.HasValue ||
+            SlotId == Guid.Empty || ChannelId == Guid.Empty)
+            throw new InvalidOperationException("The activation continuation result is inconsistent.");
+        return new ActivationSlotResult(OriginalRequestId, SlotId, ChannelId);
+    }
+}
 
 /// <summary>線 C 權威續配接點。只有產品 Host 可呼叫，保留原申請與付款狀態。</summary>
 internal interface IF3ActivationSlotContinuation
@@ -49,6 +60,23 @@ internal sealed class ActivationPaidSlotResume(IReviewOperatorRoster roster, IAc
     internal async Task<ActivationSlotResult?> RequestAsync(Guid operatorContactId, Guid tenantId,
         Guid expectedIntentId, CancellationToken ct)
     {
+        var original = await AuthorizeContinuationAsync(operatorContactId, tenantId, expectedIntentId, ct).ConfigureAwait(false);
+        return original is { } authorized ? authorized.Result.RequireOriginalAllocation(authorized.Payment) : null;
+    }
+
+    /// <summary>營運續配具正式 F3 讀回後用同一配發接續原狀態，不發第二張原配發申請或等待結果。</summary>
+    internal async Task<ActivationCallbackResult?> ContinueAsync(Guid operatorContactId, Guid tenantId,
+        Guid expectedIntentId, ActivationCallbackHandler activation, CancellationToken ct)
+    {
+        var original = await AuthorizeContinuationAsync(operatorContactId, tenantId, expectedIntentId, ct).ConfigureAwait(false);
+        if (original is not { } authorized) return null;
+        return await activation.CompleteContinuationAsync(authorized.Payment, authorized.Result, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>讀取作用域及權限均相符的原付款後，只向權威 F3 送同一配發鍵。</summary>
+    private async Task<(ActivationIntent Payment, ActivationSlotContinuationResult Result)?> AuthorizeContinuationAsync(
+        Guid operatorContactId, Guid tenantId, Guid expectedIntentId, CancellationToken ct)
+    {
         ct.ThrowIfCancellationRequested();
         if (operatorContactId == Guid.Empty || tenantId == Guid.Empty || expectedIntentId == Guid.Empty ||
             !await roster.IsOperatorAsync(operatorContactId, ct).ConfigureAwait(false))
@@ -66,11 +94,6 @@ internal sealed class ActivationPaidSlotResume(IReviewOperatorRoster roster, IAc
         var original = new ActivationSlotContinuationKey(paid.TenantId, ActivationSlotRequest.Allocate, paid.Id);
         ct.ThrowIfCancellationRequested();
         var result = await continuation.ResumeAsync(original, ct).ConfigureAwait(false);
-        if (result is null || result.Key != original || result.ContinuationId == Guid.Empty ||
-            result.OriginalRequestId == Guid.Empty || result.SlotId.HasValue != result.ChannelId.HasValue ||
-            result.SlotId == Guid.Empty || result.ChannelId == Guid.Empty)
-            throw new InvalidOperationException("The activation continuation result is inconsistent.");
-
-        return new ActivationSlotResult(result.OriginalRequestId, result.SlotId, result.ChannelId);
+        return (paid, result ?? throw new InvalidOperationException("The activation continuation result is missing."));
     }
 }
