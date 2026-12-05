@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：F12 測試租戶建立與精確清理的 SDK 作業邊界，僅接受三個核定測試組織及對應產品。
-主要功能與流程：建立時以 SDK 交易建立測試 account、角色、合成會友及配發申請。好牧人新建教會由核定組織對應填入產品，並接受 02 §5.5 的三線代碼。好牧人彩排代碼另建立管理角色的會友匯入租戶級權限，一併保存於清冊及清理。建立前先保存只含穩定資料庫 ID 與提交結果的本地復原清單，未知結果不得自動清理；清理時重新驗證遠端父子 lookup 後才呼叫受限 LINE 清理委派及釋放名額。好牧人彩排會友匯入批次從教會及操作者兩個方向盤點，與所屬會友同一交易清理，批次先於操作者刪除。由批次正式 ID 推導 F5 事件，先驗產品、教會、配發 Channel、終態與 RowVersion，再於同一交易清理發送列。
+主要功能與流程：建立時以 SDK 交易建立測試 account、角色、合成會友及配發申請。好牧人新建教會由核定組織對應填入產品，並接受 02 §5.5 的三線代碼。C-038 的 g201 合成資料在同一交易加入非管理角色、無 LINE 身分的會友及其指派，併入清冊。唯讀驗收逐項核對教會、名額、T01、角色及指派仍有效。好牧人彩排代碼另建立管理角色的會友匯入租戶級權限，一併保存於清冊及清理。建立前先保存只含穩定資料庫 ID 與提交結果的本地復原清單，未知結果不得自動清理；清理時重新驗證遠端父子 lookup 後才呼叫受限 LINE 清理委派及釋放名額。好牧人彩排會友匯入批次從教會及操作者兩個方向盤點，與所屬會友同一交易清理，批次先於操作者刪除。由批次正式 ID 推導 F5 事件，先驗產品、教會、配發 Channel、終態與 RowVersion，再於同一交易清理發送列。
 資源擁有權與隔離：SDK 及 LINE 委派由外層命令借入，命令必須持有整台電腦共用組織鎖；不建立背景工作、不保存 token 或使用者資料到 manifest。同步 SDK 入場後必須排空，原始例外由外層共用告警入口處理。
 失敗與驗證：任何範圍、穩定身分、容量或名額讀回衝突都拒絕；逾時、回應遺失或未知提交保留 manifest 至明確清理。account 尚不可見時，未知提交一律保留；已確定未送出、正式回滾或完整成功回應排除晚到建立後，仍須每個正式 ID 均不存在才接受空清理。合成 SDK 測試驗證正式拒絕、錯配釋放及跨租戶拒絕，不能當作實機結果。
 */
@@ -26,6 +26,7 @@ namespace SpeechMessage.Dynamics.Deployment.TestTenants;
 /// <summary>命令範圍內借用 SDK 的測試租戶協調器，不擁有連線或全域狀態。</summary>
 internal sealed class TestTenantService
 {
+    private const string TestGroupLeaderRoleCode = "gs2.groupleader";
     private const int MaximumRows = 128;
     private const int MaximumTransactionRequests = 512;
     private readonly IOrganizationService service;
@@ -53,9 +54,12 @@ internal sealed class TestTenantService
     /// 明確 cleanup 命令須重新驗證 account 及所有父子範圍。已確認結果的復原失敗則聚合原始例外與清理例外。
     /// </remarks>
     internal TestTenantManifest Create(string code, string name, string? expectedChannel,
-        IReadOnlyList<string> admins, IReadOnlyList<string> members, CancellationToken ct, Action<string>? validateChannel = null)
+        IReadOnlyList<string> admins, IReadOnlyList<string> members, CancellationToken ct, Action<string>? validateChannel = null,
+        bool seedGroupLeader = false)
     {
         ValidateCode(code);
+        if (seedGroupLeader && (product != "GoodShepherd2" || code != "g201" || expectedChannel is null || validateChannel is null))
+            throw ScopeFailure();
         ArgumentNullException.ThrowIfNull(admins);
         ArgumentNullException.ThrowIfNull(members);
         if (string.IsNullOrWhiteSpace(name) || name.Length > 150 || admins.Count > 8 || members.Count > 24 ||
@@ -122,6 +126,25 @@ internal sealed class TestTenantService
                 rows.Add(assignment);
             }
         }
+        // 本案合成會友只供同教會帶領關聯測試，沒有 LINE ID，也沒有管理權限。
+        if (seedGroupLeader)
+        {
+            var leadRole = New("new_role");
+            leadRole["new_name"] = "測試小組長";
+            leadRole["new_tenantid"] = account.ToEntityReference();
+            leadRole["new_code"] = TestGroupLeaderRoleCode;
+            leadRole["new_isadmin"] = new OptionSetValue(100000000);
+
+            var leadContact = New("contact");
+            leadContact["lastname"] = "測試小組帶領人";
+            leadContact["parentcustomerid"] = account.ToEntityReference();
+
+            var leadAssignment = New("new_roleassignment");
+            leadAssignment["new_name"] = "測試小組長指派";
+            leadAssignment["new_contactid"] = leadContact.ToEntityReference();
+            leadAssignment["new_roleid"] = leadRole.ToEntityReference();
+            rows.AddRange([leadRole, leadContact, leadAssignment]);
+        }
         var allocation = SlotRequest(account.Id, release: false);
         rows.Add(allocation);
         var manifest = TestTenantManifest.Create(organization, product, code,
@@ -178,6 +201,42 @@ internal sealed class TestTenantService
         var result = ResolveFromSlot(account);
         ct.ThrowIfCancellationRequested();
         return result;
+    }
+
+    /// <summary>只讀 g201 已確認清冊中的教會、合成會友與指派，核對有效角色和 T01 之前不交付正式 ID。</summary>
+    internal (Guid TenantId, Guid ChannelId, Guid ContactId, Guid RoleId, Guid AssignmentId) ReadGroupLeaderFixture(
+        TestTenantManifest manifest, string expectedChannel, CancellationToken ct)
+    {
+        if (organization != "goodshepherd20" || product != "GoodShepherd2" || manifest.Organization != organization ||
+            manifest.Product != product || manifest.Code != "g201" || manifest.CreationOutcome != TestTenantCreationOutcome.Confirmed)
+            throw ScopeFailure();
+        ct.ThrowIfCancellationRequested();
+        var account = GetRequired("account", manifest.TenantId, "new_tenantcode", "new_istenant", "new_istesttenant", "new_product", "new_channelslot");
+        ValidateAccount(account, manifest.Code);
+        if (account.GetAttributeValue<string>("new_product") != product) throw ScopeFailure();
+        var slot = GetRequired("new_channelslot", Reference(account, "new_channelslot", "new_channelslot"), "new_tenant", "new_channel");
+        if (Reference(slot, "new_tenant", "account") != account.Id) throw ScopeFailure();
+        var channel = GetRequired("new_linechannel", Reference(slot, "new_channel", "new_linechannel"), "new_product", "new_channelid");
+        if (ChannelKey(channel) != expectedChannel) throw ScopeFailure();
+
+        Guid OnlyId(string table) => manifest.Records.Single(record => record.EntityLogicalName == table).Id;
+        var assignment = GetRequired("new_roleassignment", OnlyId("new_roleassignment"), "new_roleid", "new_contactid", "statecode");
+        var contact = GetRequired("contact", OnlyId("contact"), "parentcustomerid", "new_lineid", "statecode");
+        var role = GetRequired("new_role", Reference(assignment, "new_roleid", "new_role"), "new_tenantid", "new_code", "new_isadmin", "statecode");
+        if (!manifest.Records.Any(record => record.EntityLogicalName == "new_role" && record.Id == role.Id) ||
+            Reference(assignment, "new_contactid", "contact") != contact.Id ||
+            Reference(contact, "parentcustomerid", "account") != account.Id ||
+            Reference(role, "new_tenantid", "account") != account.Id ||
+            role.GetAttributeValue<string>("new_code") != TestGroupLeaderRoleCode ||
+            role.GetAttributeValue<OptionSetValue>("new_isadmin")?.Value != 100000000 ||
+            !string.IsNullOrEmpty(contact.GetAttributeValue<string>("new_lineid")) ||
+            assignment.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0 ||
+            contact.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0 ||
+            role.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0)
+            throw ScopeFailure();
+
+        ct.ThrowIfCancellationRequested();
+        return (account.Id, channel.Id, contact.Id, role.Id, assignment.Id);
     }
 
     /// <summary>依本地清單重驗遠端範圍，LINE 清理成功後才刪除本租戶資料並釋放名額。</summary>

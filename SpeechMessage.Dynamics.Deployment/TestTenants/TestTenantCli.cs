@@ -3,6 +3,7 @@
 目的與定位：F12 三產品測試租戶 CLI 的單命令組合根，只接受 create、invite 與 cleanup。
 主要流程：先完整驗證固定組織、產品、代碼與有界輸入，再經 ProductionGuard、整台電腦共用組織鎖及獨占 SDK lease；建立與清理委派 TestTenantService，邀請委派 TestInviteService 並明確交付 LIFF fragment 網址與 QR。
 信任與資料：LINE 金鑰僅來自 User Secrets 中明列測試 Channel，絕不載入複製的舊 Channel 或按資料庫第一列猜金鑰。LINE userId 不回顯、不入一般 log 或 manifest；邀請 token 僅存在指定交付網址及 QR。所有可變狀態只存單次命令。
+C-038 只在 g201 且指定已核定 T01 時建立合成角色與指派，inspect-g201 只讀取原清冊和啟用關聯。
 資源擁有權與隔離：SDK、鎖、短命 LINE client、DI budget scope 與 QR 圖像均有唯一 owner，按操作排空後反序釋放；取消不遺棄同步 SDK 或 HTTP。SQL 預算只接受已核定測試 VM、GoodShepherd2Platform、Windows 整合身分、Strict 與存在且非 link 的公鑰 pin，不接受 CRM catalog、SQL 帳密或替代端點；TLS 真公鑰比較仍由 SqlClient 握手負責。參數拒絕與額度耗盡使用固定文字，真正故障交外層共用診斷。離線 parser 與 owner 測試不能代表實機資料建立。
 */
 using System;
@@ -26,7 +27,7 @@ namespace SpeechMessage.Dynamics.Deployment.TestTenants;
 
 /// <summary>只在單命令保留輸入；格式化固定遮罩，不列印私人 LINE userId。</summary>
 internal sealed record TestTenantCommand(string Operation, string Organization, string Product, string Code,
-    string? Name, string? ExpectedChannel, IReadOnlyList<string> Admins, IReadOnlyList<string> Members, string? Role, int Minutes)
+    string? Name, string? ExpectedChannel, IReadOnlyList<string> Admins, IReadOnlyList<string> Members, string? Role, int Minutes, bool SeedGroupLeader)
 {
     /// <summary>不讓 record 自動 ToString 把使用者識別或邀請資訊寫到診斷。</summary>
     public override string ToString() => "TestTenantCommand([REDACTED])";
@@ -65,7 +66,11 @@ internal static class TestTenantCli
         {
             ct.ThrowIfCancellationRequested();
             // 只核定公開白名單是否存在；尚未配發前不能以第一筆 Channel 代替 F3 的選擇。
-            ReadApprovedChannels(command.Product, configuration);
+            var approvedChannels = ReadApprovedChannels(command.Product, configuration);
+            if (command.SeedGroupLeader &&
+                (!approvedChannels.TryGetValue(command.ExpectedChannel!, out var channelScope) ||
+                 channelScope != "ThreeProducts:Line:T01"))
+                throw new InvalidDataException("The group leader fixture requires the approved T01 allocation.");
             var artifacts = Path.GetFullPath(artifactRoot ?? Path.Combine(DeploymentCli.FindRepositoryRoot(), "artifacts"));
             Schema.SchemaDeploymentCli.EnsureNoLinks(artifacts);
             var organizationRoot = Path.Combine(artifacts, "d365", target.Name);
@@ -124,12 +129,23 @@ internal static class TestTenantCli
         if (command.Operation == "create")
         {
             tenants.Create(command.Code, command.Name!, command.ExpectedChannel, command.Admins, command.Members, ct,
-                actual => SelectChannel(command.Product, actual, configuration));
+                actual => SelectChannel(command.Product, actual, configuration), command.SeedGroupLeader);
             output.WriteLine("Test tenant created; identifier-only manifest: test-tenants/" + command.Code + ".json");
             return;
         }
         var manifest = TestTenantManifest.Load(artifacts, command.Organization, command.Code);
         if (manifest.Product != command.Product) throw new InvalidDataException("Test tenant manifest product does not match.");
+        if (command.Operation == "inspect-g201")
+        {
+            const string approved = "ThreeProducts:Line:T01";
+            var expected = configuration[approved + ":ChannelId"];
+            if (expected is null || SelectChannel(command.Product, expected, configuration) != approved)
+                throw new InvalidDataException("The group leader fixture requires the approved T01 allocation.");
+            var rows = tenants.ReadGroupLeaderFixture(manifest, expected, ct);
+            output.WriteLine(FormattableString.Invariant(
+                $"C-038 g201 T01: tenant={rows.TenantId:D} channel={rows.ChannelId:D} contact={rows.ContactId:D} role={rows.RoleId:D} assignment={rows.AssignmentId:D}"));
+            return;
+        }
         if (command.Operation == "invite")
         {
             var channelKey = tenants.ReadChannelKey(command.Code, ct);
@@ -271,7 +287,7 @@ internal static class TestTenantCli
     internal static TestTenantCommand Parse(string[] args)
     {
         ArgumentNullException.ThrowIfNull(args);
-        if (args.Length is < 2 or > 80 || args[0] != "test-tenant" || args[1] is not ("create" or "invite" or "cleanup")) throw Invalid();
+        if (args.Length is < 2 or > 80 || args[0] != "test-tenant" || args[1] is not ("create" or "invite" or "cleanup" or "inspect-g201")) throw Invalid();
         var operation = args[1];
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
         var members = new List<string>();
@@ -281,7 +297,7 @@ internal static class TestTenantCli
                 args[index + 1].StartsWith("--", StringComparison.Ordinal)) throw Invalid();
             var key = args[index];
             var value = args[index + 1];
-            var allowed = key is "--org" or "--code" || operation == "create" && key is "--product" or "--name" or "--expect-channel" or "--admin" or "--member" ||
+            var allowed = key is "--org" or "--code" || operation == "create" && key is "--product" or "--name" or "--expect-channel" or "--admin" or "--member" or "--seed-group-leader" ||
                 operation == "invite" && key is "--role" or "--minutes";
             if (!allowed) throw Invalid();
             if (key == "--member") members.Add(value);
@@ -290,10 +306,12 @@ internal static class TestTenantCli
         var organization = Require("--org");
         var product = organization switch { "goodshepherd20" => "GoodShepherd2", "construction" => "GoodButler", "association" => "GoodGuild", _ => throw Invalid() };
         var code = Require("--code");
-        if (!TestTenantService.IsAllowedCode(product, code)) throw Invalid();
+        if (!TestTenantService.IsAllowedCode(product, code) ||
+            operation == "inspect-g201" && (organization != "goodshepherd20" || code != "g201")) throw Invalid();
         string? name = null, expected = null, role = null;
         var admins = new List<string>(1);
         var minutes = 30;
+        var seedGroupLeader = values.TryGetValue("--seed-group-leader", out var seedValue);
         if (operation == "create")
         {
             if (Require("--product") != product) throw Invalid();
@@ -301,6 +319,7 @@ internal static class TestTenantCli
             if (string.IsNullOrWhiteSpace(name) || name.Length > 150 || name.Any(char.IsControl)) throw Invalid();
             expected = values.GetValueOrDefault("--expect-channel");
             if (expected is not null && !ValidChannel(expected)) throw Invalid();
+            if (seedGroupLeader && (seedValue != "true" || product != "GoodShepherd2" || code != "g201" || expected is null)) throw Invalid();
             if (values.TryGetValue("--admin", out var admin)) admins.Add(admin);
             if (members.Count > 24 || admins.Concat(members).Any(user => !ValidUserId(user)) ||
                 members.Distinct(StringComparer.Ordinal).Count() != members.Count) throw Invalid();
@@ -312,7 +331,7 @@ internal static class TestTenantCli
                 (!int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out minutes) || minutes is < 1 or > 30)) throw Invalid();
         }
         return new TestTenantCommand(operation, organization, product, code, name, expected,
-            admins.AsReadOnly(), members.AsReadOnly(), role, minutes);
+            admins.AsReadOnly(), members.AsReadOnly(), role, minutes, seedGroupLeader);
 
         string Require(string key) => values.TryGetValue(key, out var value) ? value : throw Invalid();
     }

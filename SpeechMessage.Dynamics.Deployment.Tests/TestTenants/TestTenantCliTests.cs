@@ -132,6 +132,22 @@ public sealed class TestTenantCliTests
             "--code", "c201", "--role", "member", key, value]));
     }
 
+    /// <summary>只允許線 B 指定的 g201 合成教會主動要求 C-038 角色，並要求配發後對照預期 Channel。</summary>
+    [Theory]
+    [InlineData("g201", "2010000001", true)]
+    [InlineData("g101", "2010000001", false)]
+    [InlineData("g201", null, false)]
+    public void Parse_GroupLeaderSeedRequiresDedicatedFixture(string code, string? channel, bool allowed)
+    {
+        string[] args = ["test-tenant", "create", "--org", "goodshepherd20", "--product", "GoodShepherd2",
+            "--code", code, "--name", "測試名單", "--seed-group-leader", "true"];
+        if (channel is not null) args = [.. args, "--expect-channel", channel];
+        if (allowed)
+            Assert.Equal(code, TestTenantCli.Parse(args).Code);
+        else
+            Assert.Throws<ArgumentException>(() => TestTenantCli.Parse(args));
+    }
+
     /// <summary>重複 member 參數是明定語法，保留不同使用者；同一輸入不能重複悄悄覆蓋。</summary>
     [Fact]
     public void Parse_Create_RepeatableMembersAreBoundedAndPreserved()

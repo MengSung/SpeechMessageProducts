@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：保護 F12 建立、名額錯配復原及清理的測試租戶隔離契約。
 主要功能與流程：使用 operation-local 記憶體 SDK 模擬資料庫主鍵、正式 metadata、同步配發結果、交易回復及可控延遲提交；真服務負責選項驗證、manifest 發布及遠端父子範圍判斷，fake 不代做這些規則。
-資源擁有權與隔離：所有 GUID、LINE 格式字串及路徑皆為合成；每個 fixture 唯一擁有暫存目錄與記憶體列，Dispose 僅刪自身目錄，不連線 D365、SQL 或 LINE。
+資源擁有權與隔離：所有 GUID、LINE 格式字串及路徑皆為合成；另核對 g201 小組長權限不含管理旗標、LINE 身分或跨教會指派。每個 fixture 唯一擁有暫存目錄與記憶體列，Dispose 僅刪自身目錄，不連線 D365、SQL 或 LINE。
 故障與斷言：注入 Channel 錯配、正式組織、他租戶清單、F5 待對帳或版本改變、LINE 故障、明確交易回滾、提交前取消及逾時後延遲提交；斷言不擴大清理、錯配精確釋放、無個資 manifest，且失敗保留可續跑證據。通過只表示離線契約成立。
 */
 using System;
@@ -70,6 +70,29 @@ public sealed class TestTenantServiceTests
         Assert.Equal(100000001, account.GetAttributeValue<OptionSetValue>("new_istesttenant").Value);
 
         await fixture.Service.CleanupAsync(code, static (_, _, _) => Task.CompletedTask, default);
+        Assert.All(manifest.Records, record =>
+            Assert.False(fixture.Sdk.Rows.ContainsKey((record.EntityLogicalName, record.Id))));
+    }
+
+    /// <summary>g201 小組長角色、合成會友及指派必須共用本輪教會且全部納入精確清冊，清理後零殘留。</summary>
+    [Fact]
+    public async Task GroupLeaderFixture_SeedsOnlyOneScopedAssignmentAndCleansUp()
+    {
+        using var fixture = new Fixture();
+        var manifest = fixture.Service.Create("g201", "測試小組長", "2012804957", [], [], default,
+            _ => { }, seedGroupLeader: true);
+        var role = Assert.Single(fixture.Sdk.Rows.Values, row => row.LogicalName == "new_role" &&
+            row.GetAttributeValue<string>("new_code") == "gs2.groupleader");
+        var contact = Assert.Single(fixture.Sdk.Rows.Values, row => row.LogicalName == "contact");
+        var assignment = Assert.Single(fixture.Sdk.Rows.Values, row => row.LogicalName == "new_roleassignment");
+        Assert.Equal(manifest.TenantId, role.GetAttributeValue<EntityReference>("new_tenantid").Id);
+        Assert.Equal(manifest.TenantId, contact.GetAttributeValue<EntityReference>("parentcustomerid").Id);
+        Assert.Equal(role.Id, assignment.GetAttributeValue<EntityReference>("new_roleid").Id);
+        Assert.Equal(contact.Id, assignment.GetAttributeValue<EntityReference>("new_contactid").Id);
+        Assert.Equal(100000000, role.GetAttributeValue<OptionSetValue>("new_isadmin").Value);
+        Assert.False(contact.Attributes.Contains("new_lineid"));
+
+        await fixture.Service.CleanupAsync("g201", static (_, _, _) => Task.CompletedTask, default);
         Assert.All(manifest.Records, record =>
             Assert.False(fixture.Sdk.Rows.ContainsKey((record.EntityLogicalName, record.Id))));
     }
