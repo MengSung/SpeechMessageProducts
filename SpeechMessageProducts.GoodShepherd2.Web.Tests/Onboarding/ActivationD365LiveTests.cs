@@ -3,7 +3,8 @@
  * 目的與定位：以 G1-3 產品轉接器驗收已發布的付款意圖與條件式更新，只限 goodshepherd20。
  * 主要流程：先驗線 A 專用 D365 鎖、F12 核定教會代碼與正式 account ID，並確認該教會沒有既有意圖。
  * 兩種啟用方式同時爭用同一用途鍵，只保存一張原單。依勝出的付款方式首次保留未知。試用另驗 CR-A-008 的原子綁卡保留。
- * 寫一次合成查詢嘗試，核對正式列版本及 UTC 讀回。不模擬綁卡已確認或銀行扣款。
+ * CR-A-008 專項固定兩筆競爭操作都使用試用，並以合成階段前置證據驗證四個階段和正式列版本。
+ * 兩種案例都寫一次合成查詢嘗試並驗 UTC；完全不連銀行，階段確認只代表模擬前置而不代表銀行成功或扣款。
  * 使用邊界與維護：不連銀行、不配名額、不變更帳戶或 F12 旗標。呼叫端擁有 F12 教會及清理清冊，案例只清理自己的意圖。
  * 容器管理 SDK 池，並行工作結束後才以獨立期限借用租約、核對列及 RowVersion 清理。新建回覆失去時，
  * 只檢查通過零基線的專用教會、固定合成金額及未入帳狀態。任何歧義停止刪除並保留失敗供後續讀回。
@@ -38,7 +39,16 @@ public sealed class ActivationD365LiveTests(ITestOutputHelper output)
 
     /// <summary>實機只做付款意圖資料列驗證。供應商未知結果使用合成證據，無任何金流或啟用副作用。</summary>
     [Fact]
-    public async Task PaymentIntent_D365_OriginalOrderReadbackCleanup()
+    public Task PaymentIntent_D365_OriginalOrderReadbackCleanup() =>
+        VerifyOriginalIntentAsync(verifyTrialStages: false);
+
+    /// <summary>使用獨立 F12 清冊驗 CR-A-008。兩個接受方均選試用，確認四個階段、原單、舊版本拒絕及零殘留。</summary>
+    [Fact]
+    public Task PaymentIntent_D365_TrialSubmissionStageReadbackCleanup() =>
+        VerifyOriginalIntentAsync(verifyTrialStages: true);
+
+    /// <summary>固定探測方式後執行原條件更新與精確清理。所有銀行結果以合成階段前置證據替代。</summary>
+    private async Task VerifyOriginalIntentAsync(bool verifyTrialStages)
     {
         string common = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage");
         using var resourceLock = G1ApplicationLiveLock.Open(Path.Combine(common, "locks", "test-env-d365.lock"), "G1-3");
@@ -73,15 +83,17 @@ public sealed class ActivationD365LiveTests(ITestOutputHelper output)
             var store = new D365ActivationIntentStore(manager, diagnostics);
             var trial = Task.Run(() => store.GetOrCreateAsync(tenant, Amount, "TWD",
                 ActivationPaymentMethod.TrialCardBinding, deadline.Token), deadline.Token);
-            var direct = Task.Run(() => store.GetOrCreateAsync(tenant, Amount, "TWD",
-                ActivationPaymentMethod.DirectPayment, deadline.Token), deadline.Token);
-            var results = await Task.WhenAll(trial, direct);
+            var concurrentMethod = verifyTrialStages ? ActivationPaymentMethod.TrialCardBinding : ActivationPaymentMethod.DirectPayment;
+            var concurrent = Task.Run(() => store.GetOrCreateAsync(tenant, Amount, "TWD",
+                concurrentMethod, deadline.Token), deadline.Token);
+            var results = await Task.WhenAll(trial, concurrent);
             original = results[0];
             Assert.Equal(original, results[1]);
             stage = "read-by-order";
             Assert.Equal(original, await store.FindByOrderAsync(original.OrderNumber, deadline.Token));
             stage = "reserve-original";
             bool isTrial = original.Method == ActivationPaymentMethod.TrialCardBinding;
+            if (verifyTrialStages) Assert.True(isTrial);
             Assert.Equal(isTrial ? TrialSubmissionStage.NotSubmitted : null, original.TrialStage);
             var reserved = Assert.IsType<ActivationIntent>(await (isTrial
                 ? store.TryAdvanceTrialStageAsync(original, TrialSubmissionStage.BindingReserved, deadline.Token)
@@ -91,6 +103,12 @@ public sealed class ActivationD365LiveTests(ITestOutputHelper output)
             Assert.Null(await (isTrial
                 ? store.TryAdvanceTrialStageAsync(original, TrialSubmissionStage.BindingReserved, deadline.Token)
                 : store.TryRecordAsync(original, ActivationPaymentStatus.Unknown, null, deadline.Token)));
+            if (verifyTrialStages)
+            {
+                stage = "trial-stage-readback";
+                // 此專項用合成驗證替代銀行回覆，只驗資料列及條件寫入，不查或建立銀行交易。
+                reserved = await VerifyRemainingTrialStagesAsync(store, reserved, deadline.Token);
+            }
             stage = "record-original-query";
             var checkedAfter = DateTime.UtcNow.AddSeconds(-1);
             var queryEvidence = new ActivationPaymentEvidence(false, null, null, null,
@@ -103,6 +121,9 @@ public sealed class ActivationD365LiveTests(ITestOutputHelper output)
             using var readLease = manager.Acquire(deadline.Token);
             var row = Assert.Single(ReadRows(readLease.Service, tenant).Entities);
             Assert.Equal(original.Id, row.Id);
+            if (verifyTrialStages)
+                Assert.Equal((int)TrialSubmissionStage.OrderReserved,
+                    row.GetAttributeValue<OptionSetValue>("new_trialsubmissionstage")?.Value);
             var queried = row.GetAttributeValue<DateTime>("new_lastqueriedon");
             Assert.InRange(queried, checkedAfter, DateTime.UtcNow.AddSeconds(1));
         }
@@ -130,6 +151,24 @@ public sealed class ActivationD365LiveTests(ITestOutputHelper output)
         }
         failure?.Throw();
         output.WriteLine("G1-3 goodshepherd20 verified: one original order, immutable activation mode, conditional update, original query time, zero residual payment intents.");
+        if (verifyTrialStages)
+            output.WriteLine("CR-A-008 verified: four durable trial stages, unchanged original order, stale version refused, synthetic bank evidence only.");
+    }
+
+    /// <summary>以合成成功綁卡前置推進後兩段，逐次從同一正式原單讀回新版本，不以資料儲存證據宣稱銀行結果。</summary>
+    private static async Task<ActivationIntent> VerifyRemainingTrialStagesAsync(D365ActivationIntentStore store,
+        ActivationIntent reserved, CancellationToken ct)
+    {
+        foreach (var next in new[] { TrialSubmissionStage.BindingConfirmed, TrialSubmissionStage.OrderReserved })
+        {
+            var updated = Assert.IsType<ActivationIntent>(await store.TryAdvanceTrialStageAsync(reserved, next, ct));
+            Assert.NotEqual(reserved.Version, updated.Version);
+            Assert.Equal(reserved with { Version = updated.Version, TrialStage = next }, updated);
+            Assert.Null(await store.TryAdvanceTrialStageAsync(reserved, next, ct));
+            Assert.Equal(updated, await store.FindByOrderAsync(reserved.OrderNumber, ct));
+            reserved = updated;
+        }
+        return reserved;
     }
 
     /// <summary>驗證正式組織及 F12 帳戶用途，拒絕以同名教會、錯組織、非線 A 或未加測試旗標的帳戶作驗收。</summary>
@@ -157,7 +196,7 @@ public sealed class ActivationD365LiveTests(ITestOutputHelper output)
         {
             TopCount = 2,
             ColumnSet = new ColumnSet("new_tenantid", "new_product", "new_purpose", "new_merchantorderno",
-                "new_amount", "new_intentstatus", "new_lastqueriedon", "versionnumber")
+                "new_amount", "new_intentstatus", "new_lastqueriedon", "new_trialsubmissionstage", "versionnumber")
         };
         query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, tenant);
         query.Criteria.AddCondition("new_purpose", ConditionOperator.Equal, 100000000);
