@@ -150,7 +150,7 @@ internal static class ApplyEndpoints
     }
 
     /// <summary>以部署中的 SpeechMessage Login Channel 驗證每筆 ID Token；不存在時拒絕服務而不改用其他 Channel。</summary>
-    private static async Task<ApplicantIdentityResult> VerifyApplicantAsync(HttpContext context,
+    internal static async Task<ApplicantIdentityResult> VerifyApplicantAsync(HttpContext context,
         IConfiguration configuration, LiffIdTokenVerifier verifier)
     {
         var authorization = context.Request.Headers.Authorization;
@@ -315,7 +315,7 @@ internal static class ApplyEndpoints
         string? ContactName, string? ContactPhone, string? ContactEmail, bool ConsentAccepted);
 
     /// <summary>同時回傳驗證身分或已完成的有限拒絕 response，呼叫端不得保留至其他 request。</summary>
-    private sealed record ApplicantIdentityResult(LiffIdentity? Identity, IResult? Result, string? LoginChannelId = null);
+    internal sealed record ApplicantIdentityResult(LiffIdentity? Identity, IResult? Result, string? LoginChannelId = null);
 
     /// <summary>借用 Host TimeProvider，回傳服務端 UTC，不自行建立 timer 或保存 request 值。</summary>
     private sealed class HostOnboardingClock(TimeProvider timeProvider) : IOnboardingClock
