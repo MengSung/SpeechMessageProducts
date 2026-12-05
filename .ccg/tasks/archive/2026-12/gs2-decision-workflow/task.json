@@ -1,0 +1,17 @@
+{
+  "id": "gs2-decision-workflow",
+  "title": "將好牧人三線決策回寫與待辦分流列為常設協作流程",
+  "status": "completed",
+  "complexity": "S",
+  "risk": "low",
+  "domain": "documentation",
+  "currentPhase": "completed",
+  "nextAction": "三線在每次開工、續跑與彙整時沿用共用答覆檔的常設流程。",
+  "createdAt": "2026-12-05T22:14:21.7449951+08:00",
+  "branch": "1.0.2.0.ImpletementGoodShepherd2.0.worktree",
+  "collaborationFiles": [
+    "C:/ProgramData/SpeechMessage/lanes/gs2/Codex答覆.md",
+    "C:/ProgramData/SpeechMessage/lanes/gs2/需要你協助.md"
+  ],
+  "verification": "2026-12-05 22:17 台北時間三線即時資料各顯示 4 筆具體待辦、0 筆手機驗收；決策原列已退出；前兩批歷史雜湊可還原；符合 UTF-8 無 BOM 與 CRLF。文件說明檢查 2765 項無失敗，進度頁既有 28 項測試通過。"
+}
