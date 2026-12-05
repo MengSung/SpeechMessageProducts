@@ -40,8 +40,12 @@ internal static class VerificationHosting
         builder.Services.TryAddSingleton<IReviewStore, D365TenantApplicationStore>();
         if (Guid.TryParseExact(builder.Configuration["Channels:OrganizationId"], "D", out var organizationId) &&
             organizationId == D365TenantApplicationAccountLookup.TestOrganizationId)
+        {
+            // 審核工作包可獨立啟動，因此由此組合根保證帳戶建立的 scoped owner 已註冊。
+            builder.Services.TryAddScoped<D365TenantApplicationAccountLookup>();
             builder.Services.TryAddScoped<ITenantProvisioning>(provider =>
                 provider.GetRequiredService<D365TenantApplicationAccountLookup>());
+        }
         builder.Services.TryAddSingleton<IReviewOperatorRoster>(services => new OperatorRoster(
             services.GetRequiredService<IAccessPolicy>(), platformAccountId, GoodShepherd2Product.Name,
             GoodShepherd2OnboardingFeatures.Review));
