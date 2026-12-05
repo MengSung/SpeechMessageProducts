@@ -142,6 +142,40 @@ public sealed class ActivationOriginalOrderQueryTests
         store.Verify(item => item.TryRecordAsync(afterRetry, ActivationPaymentStatus.Unknown, unknownQuery, ct), Times.Once);
     }
 
+    /// <summary>信用卡回跳須比對原單並用權威查詢另驗幣別，缺證據可保持未知，錯金額則不再查銀行。</summary>
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, true)]
+    public async Task CardReturn_OnlyFullOriginalEvidenceCanBeApplied(bool correctAmount, bool verifiedCurrency, bool shouldApply)
+    {
+        var original = CreateIntent(ActivationPaymentMethod.DirectPayment);
+        var f10 = new Mock<IPaymentMerchantOrderQueryGateway>(MockBehavior.Strict);
+        var store = new Mock<IActivationIntentStore>(MockBehavior.Strict);
+        store.Setup(s => s.FindByOrderAsync(original.OrderNumber, CancellationToken.None)).ReturnsAsync(original);
+        if (correctAmount)
+            f10.Setup(q => q.QueryByMerchantOrderAsync(It.Is<PaymentMerchantOrderQueryRequest>(r =>
+                    r.ProfileName == "test-onboarding" && r.MerchantOrderNumber == original.OrderNumber &&
+                    r.ExpectedAmount.Amount == original.Amount && r.ExpectedAmount.Currency == "TWD"),
+                CancellationToken.None)).ReturnsAsync(new PaymentMerchantOrderQueryResult(verifiedCurrency,
+                verifiedCurrency ? "1C400" : null, PaymentError.None));
+
+        var returnStatus = new PaymentStatusResult
+        {
+            Status = PaymentStatus.Succeeded, ProductOrderId = original.OrderNumber,
+            PaidAmount = new SpeechMessage.Localization.Money(correctAmount ? original.Amount : original.Amount + 1, "TWD")
+        };
+        var query = new ActivationOriginalOrderQuery(f10.Object, "test-onboarding");
+        var checkedOrder = await query.ValidateReturnAsync(store.Object, returnStatus, CancellationToken.None);
+        Assert.Equal(correctAmount, checkedOrder.Accepted);
+        Assert.Equal(shouldApply, checkedOrder.Payment is not null);
+        Assert.Equal(shouldApply ? original : null, checkedOrder.Intent);
+        if (shouldApply)
+            Assert.Equal(ActivationPaymentStatus.Succeeded, checkedOrder.Payment!.Status);
+        Assert.Equal(correctAmount ? 1 : 0, f10.Invocations.Count);
+        Assert.Single(store.Invocations);
+    }
+
     /// <summary>意圖識別或金額失效時拒絕傳輸，既有的呼叫端取消也不出網。</summary>
     [Fact]
     public async Task OriginalOrder_InvalidScopeAndCancellationNeverReachF10()

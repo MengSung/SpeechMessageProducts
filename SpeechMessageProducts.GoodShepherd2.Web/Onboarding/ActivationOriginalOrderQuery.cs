@@ -3,10 +3,12 @@
  * 目的與定位：把 F10 永豐商戶單號唯讀查詢結果轉換成 G1-3 的付款證據。
  * 主要流程：帶入已保存的原單、整元金額及幣別，交由 F10 驗證。試用只在 CX-002 原訂單提交已保留時查單；較早階段、歷史空值均維持未知。
  * 使用邊界與維護：固定產品組合傳入核定商店名稱，瀏覽器無法指定查詢範圍。驗證未完成或供應商回覆無法認定時維持未知。
+ * 信用卡回跳須先比對已核驗查詢投影的原單和金額，再從原單查詢取得可驗幣別，方可交付付款證據。
  * 資源與驗證：本類別不持有憑證、請求內容、連線或快取。等待借入的 F10 並傳遞呼叫端取消；合成測試核對來源關聯、原單查詢和有限分類。
  */
 using SpeechMessage.Localization;
 using SpeechMessage.Payments.Abstractions;
+using SpeechMessage.Payments.Models;
 using SpeechMessageProducts.GoodShepherd.Core.Activation;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
@@ -14,12 +16,41 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 /// <summary>查詢已保存的信用卡原單，只把 F10 確認的關聯及銀行狀態交給啟用服務。</summary>
 internal sealed class ActivationOriginalOrderQuery(IPaymentMerchantOrderQueryGateway gateway, string profileName)
 {
+    /// <summary>
+    /// 核對固定商店已驗簽的信用卡回跳查詢結果。金額或交易身分不符直接拒絕。
+    /// 只有原商戶訂單查詢提供完整的幣別、金額及請款證據才交給狀態更新；缺證據仍處理中。
+    /// </summary>
+    internal async Task<(bool Accepted, ActivationIntent? Intent, ActivationPaymentEvidence? Payment)> ValidateReturnAsync(
+        IActivationIntentStore store, PaymentStatusResult bankStatus, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        string order = bankStatus.ProductOrderId;
+        if (bankStatus.Error.HasError || !Guid.TryParseExact(order, "N", out Guid orderId) ||
+            orderId == Guid.Empty || order != orderId.ToString("N"))
+            return (false, null, null);
+        if (bankStatus.Status != PaymentStatus.Succeeded || bankStatus.PaidAmount is not { } reported)
+            return (true, null, null);
+
+        var intent = await store.FindByOrderAsync(order, ct).ConfigureAwait(false);
+        if (intent is null || intent.Id != orderId || intent.TenantId == Guid.Empty ||
+            intent.OrderNumber != order || intent.Amount != reported.Amount)
+            return (false, null, null);
+        if (intent.Status is not (ActivationPaymentStatus.Unknown or ActivationPaymentStatus.Succeeded))
+            return (true, null, null);
+
+        // §8.5 投影的 Money.Currency 可能是預設值；不用該欄補幣別。
+        var evidence = await ReadAsync(intent, ct).ConfigureAwait(false);
+        return evidence.Status == ActivationPaymentStatus.Succeeded && evidence.Authenticated
+            ? (true, intent, evidence with { IsOriginalOrderQuery = true })
+            : (true, null, null);
+    }
+
     /// <summary>只查原商戶訂單。試用需有已保留提交的權威階段，資料未齊或關聯證據不足時維持未知。</summary>
     internal async Task<ActivationPaymentEvidence> ReadAsync(ActivationIntent intent, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(intent);
         ct.ThrowIfCancellationRequested();
-        if (intent.Status != ActivationPaymentStatus.Unknown ||
+        if (intent.Status is not (ActivationPaymentStatus.Unknown or ActivationPaymentStatus.Succeeded) ||
             intent.Currency != ActivationService.Currency || !ActivationService.IsValidAmount(intent.Amount) ||
             intent.Id == Guid.Empty || intent.TenantId == Guid.Empty ||
             !string.Equals(intent.OrderNumber, intent.Id.ToString("N"), StringComparison.Ordinal) ||

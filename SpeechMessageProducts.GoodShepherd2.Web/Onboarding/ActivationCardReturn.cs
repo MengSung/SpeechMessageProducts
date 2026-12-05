@@ -61,6 +61,9 @@ internal sealed class ActivationCardReturn(string profile, string shop, int requ
             builder.Services.AddSpeechMessagePayments(builder.Configuration.GetSection("Payment"));
         builder.Services.AddSingleton(new ActivationCardReturn(profile, shop!, requests, concurrent, TimeSpan.FromMilliseconds(timeout)));
         AddTrialBinding(builder, settings["TrialReturnUrl"], profile);
+        if (builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IPaymentMerchantOrderQueryGateway)))
+            builder.Services.TryAddScoped(services => new ActivationOriginalOrderQuery(
+                services.GetRequiredService<IPaymentMerchantOrderQueryGateway>(), profile));
     }
 
     /// <summary>綁卡僅在已核定測試組織與測試站回跳明確設定時登錄。資料庫仍在每次操作重驗組織和教會。</summary>
@@ -178,7 +181,17 @@ internal sealed class ActivationCardReturn(string profile, string shop, int requ
                 result.ProviderData.GetValueOrDefault("pay_type") != "C" || !IsCallbackValue(result.ProductOrderId, 100))
                 return StatusCodes.Status403Forbidden;
 
-            // 即使已驗簽，既有 F10 金額投影的 TWD 也不是銀行回報的幣別。值不足以確認原付款，不交由 updater。
+            // 此處 §8.5 只證明簽章及固定商店，原單查詢另驗金額與幣別。
+            if (context.RequestServices.GetService<ActivationOriginalOrderQuery>() is { } originals &&
+                context.RequestServices.GetService<IActivationIntentStore>() is { } store &&
+                context.RequestServices.GetService<ActivationCallbackHandler>() is { } activation)
+            {
+                var validation = await originals.ValidateReturnAsync(store, result, query.Token).ConfigureAwait(false);
+                query.Token.ThrowIfCancellationRequested();
+                if (!validation.Accepted) return StatusCodes.Status403Forbidden;
+                if (validation.Payment is { } evidence && validation.Intent is { } intent)
+                    await activation.HandleConfirmedAsync(evidence, query.Token, intent).ConfigureAwait(false);
+            }
             return StatusCodes.Status202Accepted;
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
