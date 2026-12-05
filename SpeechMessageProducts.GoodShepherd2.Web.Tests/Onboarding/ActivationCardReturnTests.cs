@@ -5,18 +5,25 @@
  * 使用邊界與維護：嚴格替身只允許查詢，不連外，也不讀外部商店憑證。各 Host 持有獨立的設定及計數，
  * 測試集合依既有真實主機契約序列化程序級診斷 owner。輸入只用合成回跳提示，測試結束後不保存提示或銀行資料。
  * 失敗處理與驗證：注入無效簽章、錯商店、錯交易類型、缺幣別與查詢逾時，斷言超限無額外查詢、重送零產品資料操作。
- * 查詢競爭案例先確認第一筆進入替身，等待取消及 HTTP 回應後再驗證額度可重用。每個案例等候自己的工作，
+ * 查詢競爭案例先確認第一筆進入替身。原單查詢案例讓銀行工作在收到取消後延遲結束，確認額度等到工作排空才歸還。
+ * 每個案例等候自己的工作，
  * 依序釋放回應、請求及 Host，離線結果不當作銀行沙箱回執。
  */
 using System.Globalization;
 using System.Net;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using SpeechMessage.Localization;
 using SpeechMessage.Payments.Abstractions;
 using SpeechMessage.Payments.Models;
+using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.Activation;
+using SpeechMessageProducts.GoodShepherd.Core.MenuSets;
 using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 using SpeechMessageProducts.GoodShepherd2.Web.Tests.TestSupport;
+using ToolUtilityNameSpace.Dataverse;
+using ToolUtilityNameSpace.Diagnostics;
 using Xunit;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Onboarding;
@@ -115,6 +122,124 @@ public sealed class ActivationCardReturnTests
         using var response = await host.SendAsync(recovery);
         Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
         Assert.Equal(2, Volatile.Read(ref calls));
+    }
+
+    /// <summary>
+    /// §8.5 查到同筆交易後，§8.4 必須沿用其期限和額度。注入收到取消但尚未排空的原單查詢，斷言這時第二筆請求
+    /// 立即回 429 且零查詢。排空後的新請求只查同一原單，缺幣別維持 202，簽章錯誤回 403，全部零寫入。
+    /// </summary>
+    [Fact]
+    public async Task CardReturn_OriginalOrderDeadlineHoldsPermitUntilQueryDrains()
+    {
+        var id = Guid.NewGuid();
+        var intent = new ActivationIntent(id, Guid.NewGuid(), id.ToString("N"), 1m, "TWD",
+            ActivationPaymentStatus.Unknown, "5", ActivationPaymentMethod.DirectPayment);
+        var amount = new Money(intent.Amount, intent.Currency);
+        var firstQueryToken = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowDrain = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var testWait = TimeSpan.FromSeconds(4);
+        int originalCalls = 0;
+        var gateway = new Mock<IPaymentGateway>(MockBehavior.Strict);
+        gateway.Setup(bank => bank.QueryPaymentAsync(It.Is<PaymentQueryRequest>(input =>
+                input.ProfileName == "gs2-test" && input.ProviderHint == PaymentProviderKind.Sinopac &&
+                input.ProviderOrderRef == "synthetic-token" && input.ProductOrderId == string.Empty),
+            It.Is<CancellationToken>(token => token.CanBeCanceled)))
+            .ReturnsAsync((PaymentQueryRequest _, CancellationToken token) =>
+            {
+                firstQueryToken.TrySetResult(token);
+                return new PaymentStatusResult
+                {
+                    ProductOrderId = intent.OrderNumber,
+                    Status = PaymentStatus.Succeeded,
+                    PaidAmount = amount,
+                    ProviderData = new Dictionary<string, string> { ["shop_no"] = "synthetic-shop", ["pay_type"] = "C" }
+                };
+            });
+        var originalBank = new Mock<IPaymentMerchantOrderQueryGateway>(MockBehavior.Strict);
+        var originalOrder = new PaymentMerchantOrderQueryRequest("gs2-test", intent.OrderNumber, "C", amount);
+        originalBank.Setup(bank => bank.QueryByMerchantOrderAsync(originalOrder, It.IsAny<CancellationToken>()))
+            .Returns(async (PaymentMerchantOrderQueryRequest _, CancellationToken token) =>
+            {
+                int call = Interlocked.Increment(ref originalCalls);
+                if (call == 1)
+                {
+                    try
+                    {
+                        await Task.Delay(Timeout.InfiniteTimeSpan, token).WaitAsync(testWait, CancellationToken.None);
+                    }
+                    finally
+                    {
+                        cancelled.TrySetResult(token);
+                        // 工作已收到期限取消；清理門閂只由測試放行，另有固定等待上限。
+                        await allowDrain.Task.WaitAsync(testWait, CancellationToken.None);
+                    }
+                }
+                return new PaymentMerchantOrderQueryResult(false, null, new PaymentError
+                {
+                    Kind = call == 2 ? PaymentErrorKind.SerializationFailure : PaymentErrorKind.SignatureInvalid
+                });
+            });
+        var store = new Mock<IActivationIntentStore>(MockBehavior.Strict);
+        store.Setup(service => service.FindByOrderAsync(intent.OrderNumber, It.Is<CancellationToken>(token => token.CanBeCanceled)))
+            .ReturnsAsync(intent);
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        var lifecycle = new Mock<ITenantLifecycleService>(MockBehavior.Strict);
+        var scheduler = new Mock<IJobScheduler>(MockBehavior.Strict);
+        var menus = new Mock<IMenuSetService>(MockBehavior.Strict);
+        var activationBank = new Mock<IActivationPaymentGateway>(MockBehavior.Strict);
+        await using var host = CreateHost(gateway.Object, concurrentQueries: 1, timeoutMilliseconds: 1000,
+            store: store.Object, configureServices: services =>
+            {
+                services.AddSingleton(new ActivationOriginalOrderQuery(originalBank.Object, "gs2-test"));
+                services.AddSingleton(provider => new ActivationCallbackHandler(
+                    new ActivationService(store.Object, activationBank.Object),
+                    new ActivationSlotRequest(manager.Object, provider.GetRequiredService<ExceptionDiagnostics>()),
+                    lifecycle.Object, new TrialExpiryJob(Guid.NewGuid(), scheduler.Object, NullLogger<TrialExpiryJob>.Instance),
+                    manager.Object, menus.Object));
+            });
+        await host.InitializeAsync();
+        using var first = Request();
+        var inflight = host.SendAsync(first);
+        try
+        {
+            var cancelledToken = await cancelled.Task.WaitAsync(testWait);
+            Assert.Equal(await firstQueryToken.Task.WaitAsync(testWait), cancelledToken);
+            Assert.True(cancelledToken.IsCancellationRequested);
+            using var next = Request();
+            using var limited = await host.SendAsync(next);
+            Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+            Assert.Equal(GenericBody, await limited.Content.ReadAsStringAsync());
+            Assert.Single(gateway.Invocations);
+            Assert.Single(originalBank.Invocations);
+            Assert.Single(store.Invocations);
+        }
+        finally
+        {
+            allowDrain.TrySetResult(true);
+            using var timedOut = await inflight;
+            Assert.Equal(HttpStatusCode.Accepted, timedOut.StatusCode);
+            Assert.Equal(GenericBody, await timedOut.Content.ReadAsStringAsync());
+        }
+
+        using var missingCurrency = Request();
+        using var unknown = await host.SendAsync(missingCurrency);
+        Assert.Equal(HttpStatusCode.Accepted, unknown.StatusCode);
+        Assert.Equal(GenericBody, await unknown.Content.ReadAsStringAsync());
+        using var invalidSignature = Request();
+        using var forbidden = await host.SendAsync(invalidSignature);
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        Assert.Equal(GenericBody, await forbidden.Content.ReadAsStringAsync());
+        Assert.Equal(3, gateway.Invocations.Count);
+        originalBank.Verify(bank => bank.QueryByMerchantOrderAsync(originalOrder, It.IsAny<CancellationToken>()), Times.Exactly(3));
+        store.Verify(service => service.FindByOrderAsync(intent.OrderNumber, It.IsAny<CancellationToken>()), Times.Exactly(3));
+        originalBank.VerifyNoOtherCalls();
+        store.VerifyNoOtherCalls();
+        Assert.Empty(manager.Invocations);
+        Assert.Empty(lifecycle.Invocations);
+        Assert.Empty(scheduler.Invocations);
+        Assert.Empty(menus.Invocations);
+        Assert.Empty(activationBank.Invocations);
     }
 
     /// <summary>已驗簽的非信用卡結果無法確認付款，同一回跳重送仍只查詢且無產品資料操作。</summary>
@@ -276,12 +401,14 @@ public sealed class ActivationCardReturnTests
     /// <summary>測試一組固定、不含真實憑證的 Sandbox profile。替身覆寫只在這個 Kestrel Host 有效。</summary>
     private static GoodShepherd2TestHost CreateHost(IPaymentGateway gateway,
         int requestsPerMinute = 8, int concurrentQueries = 8, int timeoutMilliseconds = 5000,
-        IActivationIntentStore? store = null, ActivationTrialSubmission? trialService = null) =>
+        IActivationIntentStore? store = null, ActivationTrialSubmission? trialService = null,
+        Action<IServiceCollection>? configureServices = null) =>
         new(services =>
         {
             services.AddSingleton(gateway);
             if (store is not null) services.AddSingleton(store);
             if (trialService is not null) services.AddSingleton(trialService);
+            configureServices?.Invoke(services);
         }, new Dictionary<string, string?>
         {
             ["GoodShepherd2:Onboarding:CardReturn:Profile"] = "gs2-test",
