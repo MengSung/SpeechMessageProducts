@@ -7,9 +7,9 @@
 window.GS2_PROGRESS = window.GS2_PROGRESS || {};
 window.GS2_PROGRESS.B = {
   lane: 'B',
-  lastUpdated: '2026-12-03T18:47:00+08:00',
+  lastUpdated: '2026-12-05T11:26:08+08:00',
   packages: {
-    'G1-4': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
+    'G1-4': { status: '未開始', started: '', finished: '', commit: '25ab158a7', pending: '', report: '' },
     'G1-6': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
     'G1-7': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
     'G1-9': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
@@ -23,6 +23,7 @@ window.GS2_PROGRESS.B = {
     'G5-4': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' }
   },
   log: [
+    '2026-12-05 11:26 Asia/Taipei (UTC+08:00)｜G1-4 獨立候選前一版全方案 12,829 項通過。g201 配發、T01 唯讀及測試站 SQL 集區身分已核對。部署與實機寫入待補。',
     '2026-12-03 18:47 Asia/Taipei (UTC+08:00)｜使用者核定實作計畫 1.0；待貼 02 §13 提示詞，由線 A 開工。',
     '2026-12-03 16:25 Asia/Taipei (UTC+08:00)｜計畫草稿建立，待使用者核定後開工。'
   ]
