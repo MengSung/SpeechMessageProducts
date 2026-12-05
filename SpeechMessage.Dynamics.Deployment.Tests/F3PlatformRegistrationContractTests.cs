@@ -8,7 +8,7 @@
  * 再以 Loader 固定路徑讀取臨時 JSON，並測試 DeploymentEngine.WriteExport。
  * 真公開命令以當案產生的 net462 PE 驗三組織 plan／apply／verify／export／rollback；
  * 好牧人保留三組件，好管家／好學會只提供平台 DLL，故誤載教會組件必使測試失敗。
- * 守門模式另經案例私有鎖驗證新增清單、實體覆蓋、回復與既有 F3 組件身分。
+ * 守門模式另經案例私有鎖驗證新增清單、回復與既有 F3 組件身分，並核對好牧人第二批的付款意圖步驟。
  * 故障注入與決定性斷言：注入第四組件、額外或相似入口、其他產品鍵／錯誤映射、
  * 重複 JSON 欄位、錯誤事件階段／模式、Update filter／image 錯配與 secure config，
  * 必須拒絕；舊組件不得接受新設定。Plan／Apply 拒絕 legacy 組織，匯出與回復只允許
@@ -118,13 +118,13 @@ public sealed class F3PlatformRegistrationContractTests
         Assert.Equal(connector.Calls, connector.Returned);
     }
 
-/// <summary>
+    /// <summary>
     /// 用正式 phase 9 清單及當案合成 PE 經真 CLI 建立守門註冊。先驗證零寫入基線，
     /// 再檢查精確型別、步驟和映像；回復後既有 F3 組件與 SDK 租約數須回到基線。
     /// 所有寫入與鎖都屬案例私有範圍，結果只證明離線契約。
     /// </summary>
     [Theory]
-    [InlineData("goodshepherd20", 7)]
+    [InlineData("goodshepherd20", 8)]
     [InlineData("construction", 4)]
     [InlineData("association", 4)]
     public void GuardCli_OnlyAddsScopedRegistration_AndRollsBack(string organization, int expectedEntities)
@@ -176,7 +176,7 @@ public sealed class F3PlatformRegistrationContractTests
         Assert.Equal(1, Run("verify"));
         Assert.Equal(0, Run("export"));
         var backup = Find("export.json");
-        Assert.Equal(0, Run("plan"));
+        Assert.True(Run("plan") == 0, string.Join("\n", failures));
         var planPath = Find("plan.json");
         var plan = JsonSerializer.Deserialize<DeploymentPlan>(File.ReadAllText(planPath))!;
         Assert.Equal(expectedEntities * 3 + 2, plan.Operations.Count);
@@ -922,21 +922,27 @@ public sealed class F3PlatformRegistrationContractTests
     internal sealed class PlatformRegistrationService(MemoryOrganization inner, string organization, string[]? guardEntities = null) : IOrganizationService
     {
         private readonly NamedRegistrationService named = new(inner, organization);
-        /// <summary>按案例提供 F3 產品欄位或 G1 租戶欄位的前置 metadata，其他訊息保留原故障行為。</summary>
+        /// <summary>按案例提供 F3 產品欄位、G1 租戶欄位及付款意圖啟用方式，其他訊息保留原故障行為。</summary>
         public OrganizationResponse Execute(OrganizationRequest request)
         {
             if (request is RetrieveEntityRequest read)
             {
-                AttributeMetadata? attribute = null;
+                AttributeMetadata[] attributes;
                 if (read.LogicalName == "new_linechannel")
-                    attribute = new StringAttributeMetadata { LogicalName = "new_product" };
-                else if (guardEntities?.Contains(read.LogicalName, StringComparer.Ordinal) == true)
-                    attribute = new LookupAttributeMetadata { LogicalName = "new_tenantid" };
-                if (attribute is null) return named.Execute(request);
+                    attributes = [new StringAttributeMetadata { LogicalName = "new_product" }];
+                else if (guardEntities?.Contains(read.LogicalName, StringComparer.Ordinal) != true)
+                    return named.Execute(request);
+                else if (read.LogicalName == "new_paymentintent")
+                    attributes =
+                    [
+                        new LookupAttributeMetadata { LogicalName = "new_tenantid" },
+                        new PicklistAttributeMetadata { LogicalName = "new_activationmode" }
+                    ];
+                else
+                    attributes = [new LookupAttributeMetadata { LogicalName = "new_tenantid" }];
 
                 var entity = new EntityMetadata { LogicalName = read.LogicalName };
-                typeof(EntityMetadata).GetProperty(nameof(EntityMetadata.Attributes))!.SetValue(entity,
-                    new AttributeMetadata[] { attribute });
+                typeof(EntityMetadata).GetProperty(nameof(EntityMetadata.Attributes))!.SetValue(entity, attributes);
                 return new RetrieveEntityResponse { Results = { ["EntityMetadata"] = entity } };
             }
             return named.Execute(request);

@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "goodshepherd20 第二批已發布讀回 verify=0，三鍵 Active，前後只新增比對通過。原 apply=1 的首次發布守門差異仍待唯讀定位。C-013 守門註冊與實機拒絕、C-038 角色盤點、C-049 核定種子範圍，以及 G1-8／G2-0／M2 實機前置續辦。",
+  "nextAction": "G1-0b 守門註冊及 SDK 資料矩陣 43／43、G1-8 範本匯入 1／1 已通過並通知 A、B。續做 C-038／C-049 F8 種子、G2-0 時點匯出及只新增計畫、首次發布守門異常診斷與 M2 前置。",
   "createdAt": "2026-12-04T01:46:00+08:00",
   "branch": "gs2/lane-c",
   "reviewStatus": "外部雙模型審查因供應商額度不足未完成"

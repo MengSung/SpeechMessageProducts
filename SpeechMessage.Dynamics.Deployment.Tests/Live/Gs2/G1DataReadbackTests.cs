@@ -7,7 +7,7 @@
 交易先建立只變更目標鍵值的對照列及第一列，再建立重複鍵候選。只接受該候選位置
 回報的唯一鍵錯誤；最後附上反序精確刪除，因此索引意外放行也不能提交殘留資料。
 必填案例另讀已發布的稽核與擁有權，再讀 LookupMetadata 及 account 目標。Dataverse ApplicationRequired
-是應用層必填元資料。SDK 案例另驗合法寫入、缺值、清空及改租戶，並要求守門外掛的固定拒絕。
+是應用層必填元資料。SDK 案例另驗合法寫入、缺值、清空、改租戶及付款意圖改寫啟用方式，並要求守門外掛的固定拒絕。
 信任邊界與隔離：不使用既有教會、使用者、Channel、名額或秘密資料。宮格案例僅
 使用同一交易中的兩個合成登錄頻道，只在 Channel 不同時允許同教會、角色與版本並存。
 登錄模式會走既有 F3 配發鎖與資料驗證，但不建立名額，不連線 LINE。
@@ -106,6 +106,7 @@ public sealed class G1DataReadbackTests
     [InlineData("goodshepherd20", "new_pastoralnode")]
     [InlineData("goodshepherd20", "new_memberdraft")]
     [InlineData("goodshepherd20", "new_bulletin")]
+    [InlineData("goodshepherd20", "new_paymentintent")]
     public void Tenant_Lookup_Required_ApplicationMetadata(string organization, string entity) =>
         Gs2ReadbackTestBase.Run(organization, probe =>
         {
@@ -123,7 +124,7 @@ public sealed class G1DataReadbackTests
         });
 
     /// <summary>
-    /// C-013 逐表以有效建立及同教會 Update 作正向控制，再注入缺值、清空或換教會。
+    /// C-013 逐表以合法建立及同值 Update 作正向控制，再注入缺教會、清空或換教會；付款意圖另依 C-035 拒絕換啟用方式。
     /// 只接受發生在故障請求位置的守門外掛錯誤。正向控制屬同一自清理交易，失敗會全部回滾。
     /// </summary>
     [G1ReadbackTheory]
@@ -148,10 +149,25 @@ public sealed class G1DataReadbackTests
     [InlineData("goodshepherd20", "new_tenantsetting", "missing")]
     [InlineData("goodshepherd20", "new_tenantsetting", "clear")]
     [InlineData("goodshepherd20", "new_tenantsetting", "replace")]
+    [InlineData("goodshepherd20", "new_paymentintent", "missing")]
+    [InlineData("goodshepherd20", "new_paymentintent", "clear")]
+    [InlineData("goodshepherd20", "new_paymentintent", "replace")]
     public void Tenant_Lookup_Required_PluginRejectsInvalidSdkWrite(string organization, string table, string scenario) =>
+        VerifyGuardRejection(organization, table, scenario);
+
+    /// <summary>合法付款意圖可保留原啟用方式，改為另一個核定值時由外掛精確拒絕。</summary>
+    [G1ReadbackTheory]
+    [InlineData("goodshepherd20")]
+    public void PaymentIntent_ActivationMode_CannotBeChanged(string organization) =>
+        VerifyGuardRejection(organization, "new_paymentintent", "activation-mode");
+
+    /// <summary>單次交易包含建立、正向更新、故障注入及精確刪除。若拒絕條件未生效，清理仍在同交易完成。</summary>
+    private static void VerifyGuardRejection(string organization, string table, string scenario) =>
         Gs2ReadbackTestBase.Run(organization, probe =>
         {
-            const string rejection = "A valid tenant reference is required and cannot be changed.";
+            var rejection = scenario == "activation-mode"
+                ? "A valid activation mode is required and cannot be changed."
+                : "A valid tenant reference is required and cannot be changed.";
             var codes = probe.FindUnusedTenantCodes(2);
             var first = TestAccount(codes[0]);
             var second = TestAccount(codes[1]);
@@ -168,10 +184,9 @@ public sealed class G1DataReadbackTests
             }
             candidates.Add(valid);
             requests.Add(Create(valid));
-            requests.Add(new UpdateRequest
-            {
-                Target = new Entity(table, valid.Id) { ["new_tenantid"] = first.ToEntityReference() }
-            });
+            var same = new Entity(table, valid.Id) { ["new_tenantid"] = first.ToEntityReference() };
+            if (table == "new_paymentintent") same["new_activationmode"] = new OptionSetValue(100000000);
+            requests.Add(new UpdateRequest { Target = same });
             int faultIndex = requests.Count;
             if (scenario == "missing")
             {
@@ -182,13 +197,12 @@ public sealed class G1DataReadbackTests
             }
             else
             {
-                requests.Add(new UpdateRequest
-                {
-                    Target = new Entity(table, valid.Id)
-                    {
-                        ["new_tenantid"] = scenario == "clear" ? null : second.ToEntityReference()
-                    }
-                });
+                var invalid = new Entity(table, valid.Id);
+                if (scenario == "activation-mode")
+                    invalid["new_activationmode"] = new OptionSetValue(100000001);
+                else
+                    invalid["new_tenantid"] = scenario == "clear" ? null : second.ToEntityReference();
+                requests.Add(new UpdateRequest { Target = invalid });
             }
             for (int position = candidates.Count - 1; position >= 0; position--) requests.Add(Delete(candidates[position]));
 
@@ -310,12 +324,14 @@ public sealed class G1DataReadbackTests
         });
 
     /// <summary>依固定表建立合法候選，各列擁有不同主鍵及顯示名；只有外層故障注入明確覆寫目標鍵欄位。</summary>
-    private static Entity NewKeyRow(string logicalName, string organization, Entity? tenant)
+    internal static Entity NewKeyRow(string logicalName, string organization, Entity? tenant)
     {
         var row = NewRow(logicalName, tenant);
         switch (logicalName)
         {
             case "new_tenantapplication":
+                // 申請主名稱只容納 32 字元，超長會使首個控制請求先失敗，無法證明第三列的鍵拒重。
+                row["new_name"] = "GS2-" + UniqueText()[..28];
                 row["new_product"] = TestProduct(organization);
                 row["new_orgname"] = "GS2 synthetic organization";
                 row["new_applicantlineid"] = "U" + UniqueText();
@@ -333,6 +349,14 @@ public sealed class G1DataReadbackTests
             case "new_importjob":
                 row["new_importtype"] = new OptionSetValue(100000000);
                 row["new_filehash"] = UniqueText() + UniqueText();
+                break;
+            case "new_paymentintent":
+                row["new_product"] = TestProduct(organization);
+                row["new_purpose"] = new OptionSetValue(100000000);
+                row["new_merchantorderno"] = UniqueText();
+                row["new_intentstatus"] = new OptionSetValue(100000000);
+                row["new_amount"] = 1;
+                row["new_activationmode"] = new OptionSetValue(100000000);
                 break;
             case "new_tenantsetting":
                 row["new_settingkey"] = UniqueText();

@@ -8,7 +8,8 @@
  * - 從 repo 的固定清單位置讀取並驗證可解析的 JSON 結構。
  * - 非diagnostics的live分級與完整pass摘要必須有效；活動不能攜帶tokenKey，未驗收不當成功。
  * - 精確平台組件保留 F3 核定的兩個型別及三個同步步驟；G1 guard 型別與步驟另依 phase 9 schema 展開、驗證。
- * - LoadTenantGuards 依 G1 phase 9 的新實體必填 account lookup 建立獨立組件清單，
+ * - LoadTenantGuards 依各組織 G1 phase 9 新實體的必填 account lookup 建立獨立組件清單，
+ *   好牧人採包含第二批的完整結構；另外兩個組織沿用原平台定義。
  *   C-035 付款意圖只允許 goodshepherd20 且須有核定的兩種付款方式，Update 映像包含其原值。
  *   逐組織核對完整 Create／Update PreValidation 步驟集合，F3 三步驟由原入口讀取。
  * - 整份來源先驗證，再按已核定組織選取適用組件；好管家／好學會只取平台，
@@ -26,6 +27,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using SpeechMessage.Dynamics.Deployment.Schema;
 
 namespace SpeechMessage.Dynamics.Deployment;
 
@@ -47,7 +49,7 @@ internal static class RegistrationManifestLoader
         "SpeechMessage.Dynamics.Platform.Guards.TenantReferenceGuardPlugin";
     private const string TenantReferenceAttribute = "new_tenantid";
     private const string TenantReferenceImage = "TenantBefore";
-    private const string PaymentIntentEntity = "new_paymentintent";
+    private const string PaymentIntentEntity = G1SecondBatch.PaymentIntent;
     private const string ActivationModeAttribute = "new_activationmode";
     private static readonly string[] PlatformOrganizations = ["goodshepherd20", "construction", "association"];
     /// <summary>固定 schema 名稱與深度；序列化測試清單亦沿用此規約，未知欄位不得靜默丟棄。</summary>
@@ -132,18 +134,20 @@ internal static class RegistrationManifestLoader
         return manifest;
     }
 
-    /// <summary>依正式三組織分層 schema 推導必填教會業務表；不維護第二份表名清單。</summary>
+    /// <summary>自各組織有效 G1 結構推導必填教會業務表。僅好牧人納入驗證後的第二批結構。</summary>
     private static Dictionary<string, StepRegistration[]> BuildTenantGuardSteps(string repositoryRoot)
     {
         var schemas = PlatformOrganizations.ToDictionary(
             organization => organization,
-            organization => Schema.SchemaFiles.LoadForOrganization(repositoryRoot, organization),
+            organization => organization == G1SecondBatch.Organization
+                ? SchemaFiles.LoadG1SecondBatch(repositoryRoot)
+                : SchemaFiles.LoadForOrganization(repositoryRoot, organization),
             StringComparer.Ordinal);
         foreach (var (organization, schema) in schemas)
         {
             var intent = schema.Entities.SingleOrDefault(entity => entity.LogicalName == PaymentIntentEntity);
             if (intent is null) continue;
-            if (organization != "goodshepherd20" || !IsTenantGuardEntity(intent) ||
+            if (organization != G1SecondBatch.Organization || !IsTenantGuardEntity(intent) ||
                 intent.Fields.SingleOrDefault(field => field.LogicalName == ActivationModeAttribute) is not
                 {
                     Phase: 9, Required: true, Type: "choice", Options:
@@ -179,7 +183,7 @@ internal static class RegistrationManifestLoader
         return result;
     }
 
-    /// <summary>phase、擁有權、型別、目標及 required 必須同時吻合才納入 G1 守門。</summary>
+    /// <summary>只納入 G1 新表的必填 account 教會查閱，保留組織擁有的宮格組。</summary>
     private static bool IsTenantGuardEntity(Schema.SchemaEntity entity)
     {
         if (!entity.IsNew || entity.Fields.All(field => field.Phase != 9)) return false;
