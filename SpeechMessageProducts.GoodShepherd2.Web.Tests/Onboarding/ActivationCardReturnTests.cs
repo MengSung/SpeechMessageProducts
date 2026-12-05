@@ -15,6 +15,7 @@ using Moq;
 using SpeechMessage.Payments.Abstractions;
 using SpeechMessage.Payments.Models;
 using SpeechMessageProducts.GoodShepherd.Core.Activation;
+using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 using SpeechMessageProducts.GoodShepherd2.Web.Tests.TestSupport;
 using Xunit;
 
@@ -155,6 +156,116 @@ public sealed class ActivationCardReturnTests
         Assert.Equal(GenericBody, await response.Content.ReadAsStringAsync());
     }
 
+    /// <summary>原單提示只能選擇綁卡查證。無效銀行簽章固定拒絕，來源超限不查銀行、不讀取或寫入資料。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CardReturn_TrialHint_VerifiesBindingAndUsesSameLimit(bool verified)
+    {
+        var id = Guid.NewGuid();
+        var intent = new ActivationIntent(id, Guid.NewGuid(), id.ToString("N"), 1m, "TWD",
+            ActivationPaymentStatus.Unknown, "5", ActivationPaymentMethod.TrialCardBinding)
+            { TrialStage = TrialSubmissionStage.BindingReserved };
+        var trialStore = new CallbackTrialStore(intent, verified);
+        var gateway = new Mock<IPaymentGateway>(MockBehavior.Strict);
+        gateway.Setup(service => service.QueryCardBindAsync(It.Is<CardBindQueryRequest>(input =>
+            input.ProfileName == "gs2-test" && input.ExpectedBindNo == intent.OrderNumber && input.PayToken == "synthetic-token"),
+            It.Is<CancellationToken>(ct => ct.CanBeCanceled)))
+            .ReturnsAsync(verified
+                ? new CardBindQueryResult { Status = PaymentStatus.Succeeded, BindNo = intent.OrderNumber, ProtectedBindToken = "synthetic-bound" }
+                : new CardBindQueryResult { Error = new PaymentError { Kind = PaymentErrorKind.SignatureInvalid } });
+        if (verified)
+            gateway.Setup(bank => bank.CreatePaymentAsync(It.Is<PaymentCreateRequest>(r =>
+                    r.ProductOrderId == intent.OrderNumber && r.Metadata["ProtectedBindToken"] == "synthetic-bound"),
+                It.Is<CancellationToken>(ct => ct.CanBeCanceled)))
+                .ReturnsAsync(new PaymentCreateResult
+                {
+                    ProductOrderId = intent.OrderNumber,
+                    Error = new PaymentError { Kind = PaymentErrorKind.Unexpected, Code = "OrderOutcomeUnknown" },
+                    Diagnostics = new Dictionary<string, string>
+                    {
+                        ["order_no"] = intent.OrderNumber, ["status"] = "S",
+                        ["description"] = "synthetic-bound"
+                    }
+                });
+        var service = new ActivationTrialSubmission(trialStore, gateway.Object, "gs2-test",
+            new Uri("https://gs2-test.speechmessage.com.tw" + Route), new Uri("https://sandbox.sinopac.com/"), 30);
+        await using var host = CreateHost(gateway.Object, requestsPerMinute: 1, trialService: service);
+        await host.InitializeAsync();
+        using var first = Request(order: intent.OrderNumber);
+        using var rejected = await host.SendAsync(first);
+        using var second = Request(order: intent.OrderNumber);
+        using var limited = await host.SendAsync(second);
+
+        Assert.Equal(verified ? HttpStatusCode.Accepted : HttpStatusCode.Forbidden, rejected.StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+        Assert.Equal(GenericBody, await rejected.Content.ReadAsStringAsync());
+        Assert.Equal(GenericBody, await limited.Content.ReadAsStringAsync());
+        gateway.Verify(g => g.QueryCardBindAsync(It.IsAny<CardBindQueryRequest>(), It.IsAny<CancellationToken>()), Times.Once);
+        gateway.Verify(g => g.CreatePaymentAsync(It.IsAny<PaymentCreateRequest>(), It.IsAny<CancellationToken>()),
+            verified ? Times.Once() : Times.Never());
+        Assert.Equal(1, trialStore.Reads);
+        Assert.Equal(verified ? 2 : 0, trialStore.Writes);
+        Assert.Equal(verified ? "S" : null, trialStore.Diagnostic?.ProviderStatus);
+        Assert.Equal(ActivationPaymentStatus.Unknown, trialStore.Current.Status);
+    }
+
+    /// <summary>只交付當次原意圖，模擬依條件推進。簽章拒絕的案例執行任何寫入都直接失敗。</summary>
+    private sealed class CallbackTrialStore(ActivationIntent intent, bool verified) : IActivationTrialStageStore
+    {
+        /// <summary>當次 Host 的唯讀呼叫次數，逐一等待兩個請求後查看。</summary>
+        internal int Reads { get; private set; }
+
+        /// <summary>驗證成功的階段寫入次數；匿名超限與驗簽拒絕均不得增加。</summary>
+        internal int Writes { get; private set; }
+
+        /// <summary>只讀取當次合成的最新版本，以便斷言綁卡成功不等同付款成功。</summary>
+        internal ActivationIntent Current { get; private set; } = intent;
+
+        /// <summary>只保留已驗原單的非秘密診斷，用以核對持久欄位及遮蔽。</summary>
+        internal ActivationPaymentEvidence? Diagnostic { get; private set; }
+
+        /// <summary>銀行經核驗才接收診斷，確認前仍維持未知，試用密文及付款頁不得傳入。</summary>
+        public Task<ActivationIntent?> TryRecordAsync(ActivationIntent expected, ActivationPaymentStatus status,
+            ActivationPaymentEvidence? evidence, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            Assert.True(verified);
+            Assert.Equal(Current, expected);
+            Assert.Equal(ActivationPaymentStatus.Unknown, status);
+            Assert.Equal(TrialSubmissionStage.OrderReserved, Current.TrialStage);
+            Assert.Null(evidence?.ProviderMessage);
+            Assert.Null(evidence?.CheckoutUrl);
+            Diagnostic = evidence;
+            return Task.FromResult<ActivationIntent?>(Current);
+        }
+
+        /// <summary>匿名回跳不得建立意圖。</summary>
+        public Task<ActivationIntent> GetOrCreateAsync(Guid tenantId, decimal amount, string currency,
+            ActivationPaymentMethod method, CancellationToken ct) => throw new InvalidOperationException("Unexpected create.");
+
+        /// <summary>以當次合成主鍵查找原資料；不持有 SDK 或外部連線。</summary>
+        public Task<ActivationIntent?> FindByOrderAsync(string order, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            Reads++;
+            return Task.FromResult<ActivationIntent?>(order == Current.OrderNumber ? Current : null);
+        }
+
+        /// <summary>只允許銀行證據相符的案例依期待的版本順序寫入。</summary>
+        public Task<ActivationIntent?> TryAdvanceTrialStageAsync(ActivationIntent expected, TrialSubmissionStage stage,
+            CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            Assert.True(verified);
+            Assert.Equal(Current, expected);
+            Assert.Equal(Writes == 0 ? TrialSubmissionStage.BindingConfirmed : TrialSubmissionStage.OrderReserved, stage);
+            Writes++;
+            Current = expected with { Version = Guid.NewGuid().ToString("N"), TrialStage = stage };
+            return Task.FromResult<ActivationIntent?>(Current);
+        }
+    }
+
     /// <summary>使用有有效銀行回覆形狀、但缺權威幣別的合成結果。</summary>
     private static PaymentStatusResult Unconfirmed() => new()
     {
@@ -165,11 +276,12 @@ public sealed class ActivationCardReturnTests
     /// <summary>測試一組固定、不含真實憑證的 Sandbox profile。替身覆寫只在這個 Kestrel Host 有效。</summary>
     private static GoodShepherd2TestHost CreateHost(IPaymentGateway gateway,
         int requestsPerMinute = 8, int concurrentQueries = 8, int timeoutMilliseconds = 5000,
-        IActivationIntentStore? store = null) =>
+        IActivationIntentStore? store = null, ActivationTrialSubmission? trialService = null) =>
         new(services =>
         {
             services.AddSingleton(gateway);
             if (store is not null) services.AddSingleton(store);
+            if (trialService is not null) services.AddSingleton(trialService);
         }, new Dictionary<string, string?>
         {
             ["GoodShepherd2:Onboarding:CardReturn:Profile"] = "gs2-test",
@@ -183,7 +295,8 @@ public sealed class ActivationCardReturnTests
         });
 
     /// <summary>合成瀏覽器回跳，只提交測試表單並由呼叫端 Dispose。</summary>
-    private static HttpRequestMessage Request(string shop = "synthetic-shop") => new(HttpMethod.Post, Route)
+    private static HttpRequestMessage Request(string shop = "synthetic-shop", string? order = null) =>
+        new(HttpMethod.Post, order is null ? Route : Route + "?" + ActivationTrialSubmission.OrderHint + "=" + order)
     {
         Content = new FormUrlEncodedContent(new Dictionary<string, string>
         {

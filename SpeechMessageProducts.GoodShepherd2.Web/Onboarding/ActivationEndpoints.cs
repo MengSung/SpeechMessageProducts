@@ -1,7 +1,7 @@
 /*
  * 檔案整體說明
  * 目的與定位：提供好牧人 2.0 啟用頁的資格、付款選項及經核准本人發起的付款請求。
- * 主要流程：重用 SpeechMessage LIFF 驗證，核對正式案件、申請人與核准稽核。報價依案件 Lookup 唯讀顯示已有付款及等待名額狀態。提交委派 Core 保留或查原單；查詢入口只查既有付款，兩者成功後均以原事件申請名額，只依 F3 權威結果回報是否仍在等待。
+ * 主要流程：重用 SpeechMessage LIFF 驗證，核對正式案件、申請人與核准稽核。報價依案件 Lookup 唯讀顯示已有付款及等待名額狀態。試用在核定 Host 委派持久綁卡流程，其他提交委派 Core 保留或查原單；查詢入口只查既有付款，兩者成功後均以原事件申請名額，只依 F3 權威結果回報是否仍在等待。
  * 信任與隔離：路由 ID 只作查找條件，跨申請人、缺案及未核准共用固定回應。付款只接受固定方案識別，金額與教會 ID 均從伺服器取得。首次核驗相符的付款頁只交付當次本人請求，未知重送只回處理中或查單終態。
  * 資源與驗證：查詢與付款完整串接請求取消訊號。帳戶查詢先歸還 SDK 租約，再呼叫啟用服務，任一依賴未裝配時拒絕執行。無身分快取或背景工作。Kestrel 測試在 Host 內注入合成資料與金流，核對未知時不重送建立。
  */
@@ -95,17 +95,29 @@ internal static class ActivationEndpoints
         };
         if (method == default) return Results.BadRequest();
         if (amount is not { } quotedAmount) return Results.StatusCode(StatusCodes.Status409Conflict);
-        if (context.RequestServices.GetService<ActivationService>() is not { } service ||
-            context.RequestServices.GetService<ActivationCallbackHandler>() is not { } activation)
+        var trial = method == ActivationPaymentMethod.TrialCardBinding
+            ? context.RequestServices.GetService<ActivationTrialSubmission>()
+            : null;
+        var service = trial is null ? context.RequestServices.GetService<ActivationService>() : null;
+        var activation = trial is null ? context.RequestServices.GetService<ActivationCallbackHandler>() : null;
+        if (trial is null && (service is null || activation is null))
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
 
         var lookup = context.RequestServices.GetRequiredService<D365TenantApplicationAccountLookup>();
         if (lookup.FindByApplication(applicationId, context.RequestAborted) is not { } tenantId)
             return Results.StatusCode(StatusCodes.Status409Conflict);
 
-        var result = await service.ProcessAndReadConfirmationAsync(
+        if (trial is not null)
+        {
+            var checkout = await trial.StartAsync(tenantId, quotedAmount, context.RequestAborted).ConfigureAwait(false);
+            return checkout is null
+                ? Results.Json(new { status = "processing" }, statusCode: StatusCodes.Status202Accepted)
+                : Results.Json(new { status = "checkout", checkoutUrl = checkout.AbsoluteUri });
+        }
+
+        var result = await service!.ProcessAndReadConfirmationAsync(
             tenantId, quotedAmount, quote.Currency, method, context.RequestAborted, quote.CheckoutOrigin).ConfigureAwait(false);
-        return await CompletePaymentAsync(result, activation, context.RequestAborted).ConfigureAwait(false);
+        return await CompletePaymentAsync(result, activation!, context.RequestAborted).ConfigureAwait(false);
     }
 
     /// <summary>重新核對本人與測試教會，只確認已存在的原訂單，沒有建單或付款頁交付。</summary>

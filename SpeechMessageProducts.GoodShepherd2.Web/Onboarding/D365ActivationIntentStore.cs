@@ -28,7 +28,7 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 /// <summary>在受控測試組織內讀取原付款意圖，並以正式鍵和版本維持跨主機唯一性。</summary>
 internal sealed partial class D365ActivationIntentStore(IDataverseConnectionManager manager, ExceptionDiagnostics diagnostics,
     TimeProvider? clock = null)
-    : IActivationIntentStore
+    : IActivationIntentStore, IActivationTrialStageStore
 {
     private const string Table = "new_paymentintent";
     private const string Account = "account";
@@ -185,7 +185,7 @@ internal sealed partial class D365ActivationIntentStore(IDataverseConnectionMana
     /// 推進同一筆試用的持久階段。呼叫端只有在 F10 驗證原綁卡後才可要求綁卡已確認。
     /// 比對失敗或較新狀態先完成時回空值，呼叫端只能讀回，不可憑目前結果再次送銀行建立。
     /// </summary>
-    internal Task<ActivationIntent?> TryAdvanceTrialStageAsync(ActivationIntent expected, TrialSubmissionStage next,
+    public Task<ActivationIntent?> TryAdvanceTrialStageAsync(ActivationIntent expected, TrialSubmissionStage next,
         CancellationToken ct) =>
         ExecuteAsync<ActivationIntent?>(service =>
         {

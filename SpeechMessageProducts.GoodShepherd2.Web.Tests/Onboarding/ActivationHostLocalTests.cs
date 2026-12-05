@@ -9,17 +9,22 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using LineMessagingProcessor.Core.Gateway;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
+using SpeechMessage.Payments.Abstractions;
+using SpeechMessage.Payments.Models;
 using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.Activation;
 using SpeechMessageProducts.GoodShepherd.Core.MenuSets;
 using SpeechMessageProducts.GoodShepherd.Core.Onboarding;
 using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 using SpeechMessageProducts.GoodShepherd2.Web.Tests.TestSupport;
+using ToolUtilityNameSpace.Channels;
 using ToolUtilityNameSpace.Dataverse;
 using ToolUtilityNameSpace.Diagnostics;
 using Xunit;
@@ -352,6 +357,124 @@ public sealed class ActivationHostLocalTests
         Assert.Equal(confirmByQuery ? 8 : 4, released);
         await host.DisposeAsync();
         Assert.True(host.PortReleased);
+    }
+
+    /// <summary>以真實核身、正式案件 Lookup 及固定報價進入綁卡流程，外人不得借用其他教會的銀行頁。</summary>
+    [Fact]
+    public async Task ActivationSubmit_AuthorizedTrialUsesStageFlowAndOnlyReleasesFirstCheckout()
+    {
+        var applicationId = Guid.NewGuid();
+        var intentId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var stage = new TrialStartStore(new ActivationIntent(intentId, tenantId, intentId.ToString("N"), 1m,
+            "TWD", ActivationPaymentStatus.Pending, "1", ActivationPaymentMethod.TrialCardBinding)
+                { TrialStage = TrialSubmissionStage.NotSubmitted });
+        var review = new Mock<IReviewStore>(MockBehavior.Strict);
+        review.Setup(x => x.FindByIdAsync("GoodShepherd2", applicationId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Application(applicationId, Guid.NewGuid(), ApplicationStatus.Approved));
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        var applicationRef = new EntityReference("new_tenantapplication", applicationId);
+        var account = new Entity("account", tenantId)
+        {
+            ["new_applicationid"] = applicationRef, ["new_product"] = "GoodShepherd2",
+            ["new_istenant"] = new OptionSetValue(100000001), ["new_istesttenant"] = new OptionSetValue(100000001),
+            ["statecode"] = new OptionSetValue(0)
+        };
+        sdk.Setup(x => x.Execute(It.Is<RetrieveRequest>(r => r.Target.KeyAttributes["new_applicationid"].Equals(applicationRef))))
+            .Returns(new RetrieveResponse { Results = { ["Entity"] = account } });
+        var lease = new Mock<IClientLease>(MockBehavior.Strict);
+        lease.SetupGet(x => x.Service).Returns(sdk.Object);
+        lease.Setup(x => x.Dispose());
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        manager.Setup(x => x.Acquire(It.IsAny<CancellationToken>())).Returns(lease.Object);
+        var bank = new Mock<IPaymentGateway>(MockBehavior.Strict);
+        bank.Setup(x => x.CreateCardBindAsync(It.Is<CardBindRequest>(r => r.BindNo == intentId.ToString("N")),
+            It.IsAny<CancellationToken>())).ReturnsAsync(new CardBindResult
+            {
+                Status = PaymentStatus.Pending, BindNo = intentId.ToString("N"), PaymentPageUrl = "https://sandbox.sinopac.test/bind"
+            });
+        await using var host = new GoodShepherd2TestHost(services =>
+        {
+            services.AddSingleton(review.Object);
+            services.AddSingleton(manager.Object);
+            services.RemoveAll<ILinePushGateway>();
+            var directory = new Mock<IChannelDirectorySource>(MockBehavior.Strict);
+            var directoryLease = new Mock<IChannelDirectorySourceLease>(MockBehavior.Strict);
+            directoryLease.Setup(x => x.ReadAsync(It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Array.Empty<ChannelDirectoryRecord>());
+            directoryLease.Setup(x => x.DisposeAsync()).Returns(ValueTask.CompletedTask);
+            directory.SetupGet(x => x.OrganizationId).Returns(D365TenantApplicationAccountLookup.TestOrganizationId);
+            directory.SetupGet(x => x.Product).Returns("GoodShepherd2");
+            directory.Setup(x => x.OpenAsync(It.IsAny<CancellationToken>()))
+                .Returns(() => ValueTask.FromResult(directoryLease.Object));
+            services.AddSingleton(directory.Object);
+            services.AddSingleton<IActivationTrialStageStore>(stage);
+            services.AddSingleton(bank.Object);
+        }, new Dictionary<string, string?>
+        {
+            ["ThreeProducts:Line:SpeechMessageLogin:ChannelId"] = "2012805181",
+            ["Channels:OrganizationId"] = D365TenantApplicationAccountLookup.TestOrganizationId.ToString("D"),
+            ["LineChannels:TokenKey"] = Convert.ToBase64String(new byte[64]),
+            ["GoodShepherd2:Onboarding:Activation:CheckoutOrigin"] = "https://sandbox.sinopac.test/",
+            ["GoodShepherd2:Onboarding:CardReturn:Profile"] = "synthetic-trial",
+            ["GoodShepherd2:Onboarding:CardReturn:TrialReturnUrl"] = "https://gs2-test.speechmessage.com.tw" + ActivationCardReturn.Route,
+            ["GoodShepherd2:Onboarding:CardReturn:RequestsPerMinute"] = "4",
+            ["GoodShepherd2:Onboarding:CardReturn:ConcurrentQueries"] = "2",
+            ["GoodShepherd2:Onboarding:CardReturn:TimeoutMilliseconds"] = "2000",
+            ["Payment:Profiles:synthetic-trial:Provider"] = "Sinopac",
+            ["Payment:Profiles:synthetic-trial:Environment"] = "Sandbox",
+            ["Payment:Profiles:synthetic-trial:Credentials:ShopNo"] = "synthetic-shop",
+            ["Payment:Profiles:synthetic-trial:Endpoints:ApiBaseUrl"] = "https://sandbox.sinopac.com/QPay.WebAPI/api/"
+        });
+        await host.InitializeAsync();
+
+        string path = $"/api/onboarding/activate/{applicationId:D}/payment/trial";
+        using var denied = await PostActivationAsync(host, path, "synthetic-apply-token-b");
+        Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
+        Assert.Empty(manager.Invocations);
+        using var first = await PostActivationAsync(host, path, "synthetic-apply-token-a");
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.True(first.Headers.CacheControl?.NoStore);
+        using var body = JsonDocument.Parse(await first.Content.ReadAsStringAsync());
+        Assert.Equal("https://sandbox.sinopac.test/bind", body.RootElement.GetProperty("checkoutUrl").GetString());
+        using var repeated = await PostActivationAsync(host, path, "synthetic-apply-token-a");
+        Assert.Equal(HttpStatusCode.Accepted, repeated.StatusCode);
+        Assert.DoesNotContain("checkoutUrl", await repeated.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Single(bank.Invocations);
+        lease.Verify(x => x.Dispose(), Times.Exactly(2));
+    }
+
+    /// <summary>保存這個案例唯一原意圖，真實 Host 連續呼叫後只能保留一次。沒有網路或背景資源。</summary>
+    private sealed class TrialStartStore(ActivationIntent current) : IActivationTrialStageStore
+    {
+        /// <summary>固定同一教會及伺服器報價，回傳現有試用階段。</summary>
+        public Task<ActivationIntent> GetOrCreateAsync(Guid tenantId, decimal amount, string currency,
+            ActivationPaymentMethod method, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            Assert.Equal((current.TenantId, current.Amount, current.Currency, current.Method), (tenantId, amount, currency, method));
+            return Task.FromResult(current);
+        }
+
+        /// <summary>只接受第一次綁卡保留，案件的付款狀態維持未知。</summary>
+        public Task<ActivationIntent?> TryAdvanceTrialStageAsync(ActivationIntent expected, TrialSubmissionStage stage,
+            CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            Assert.Equal(current, expected);
+            Assert.Equal(TrialSubmissionStage.BindingReserved, stage);
+            current = expected with { Status = ActivationPaymentStatus.Unknown, TrialStage = stage, Version = "2" };
+            return Task.FromResult<ActivationIntent?>(current);
+        }
+
+        /// <summary>此案例無銀行回跳，試用開啟不應查其他訂單。</summary>
+        public Task<ActivationIntent?> FindByOrderAsync(string order, CancellationToken ct) =>
+            throw new InvalidOperationException("Unexpected order lookup.");
+
+        /// <summary>此案例只建立綁卡頁，不記錄任何付款證據。</summary>
+        public Task<ActivationIntent?> TryRecordAsync(ActivationIntent expected, ActivationPaymentStatus status,
+            ActivationPaymentEvidence? evidence, CancellationToken ct) =>
+            throw new InvalidOperationException("Unexpected payment write.");
     }
 
     /// <summary>以真實 HTTP 測試付款入口，只替換核發權杖與後端資源。</summary>

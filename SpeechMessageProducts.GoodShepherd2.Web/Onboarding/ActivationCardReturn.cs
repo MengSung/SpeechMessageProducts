@@ -3,17 +3,19 @@
  * 目的與定位：處理 CX-004／005 的好牧人 2.0 匿名信用卡回跳。只有固定的測試商店可呼叫 F10 唯讀查詢。
  * 主要流程：以伺服器連線位址扣取來源額度，驗證小型表單後以全站查詢額度與單次期限執行 §8.5。瀏覽器資料僅作查詢線索。
  * 信任與隔離：不接受轉送標頭自報來源。單一 Host 共享純計數，至多保留 2,048 個來源；在下一個計數視窗的首個呼叫或 Host 停止時釋放。表單及 PayToken 只留在當次請求。
- * 失敗與生命週期：超限立即拒絕且無等待佇列。借入查詢完成或取消後歸還額度，並確實處置期限與合併取消。銀行簽章或關聯不足時拒絕。§8.5 的中立金額可由 F10 補 TWD，現階段回跳沒有權威幣別，故無付款、綁卡、名額或其他資料寫入。Kestrel 合成案例驗收本文、限額、逾時與固定回應。
+ * 失敗與生命週期：超限立即拒絕且無等待佇列。借入查詢完成或取消後歸還額度，並確實處置期限與合併取消。銀行簽章或關聯不足時拒絕。§8.5 的中立金額可由 F10 補 TWD，付款路徑沒有權威幣別時保持零付款或名額寫入。試用綁卡須通過 F10 原 BindNo 驗證，使用同一個資源上限。Kestrel 合成案例驗收本文、限額、逾時與固定回應。
  */
 using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Text;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Net.Http.Headers;
 using SpeechMessage.Payments.Abstractions;
 using SpeechMessage.Payments.DependencyInjection;
 using SpeechMessage.Payments.Models;
+using SpeechMessageProducts.GoodShepherd.Core.Activation;
 using ToolUtilityNameSpace.Diagnostics;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
@@ -58,13 +60,39 @@ internal sealed class ActivationCardReturn(string profile, string shop, int requ
         if (!builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IPaymentGateway)))
             builder.Services.AddSpeechMessagePayments(builder.Configuration.GetSection("Payment"));
         builder.Services.AddSingleton(new ActivationCardReturn(profile, shop!, requests, concurrent, TimeSpan.FromMilliseconds(timeout)));
+        AddTrialBinding(builder, settings["TrialReturnUrl"], profile);
     }
 
-    /// <summary>只映射信用卡 POST。此回跳只會查詢銀行，付款狀態仍由獨立的權威流程推進。</summary>
+    /// <summary>綁卡僅在已核定測試組織與測試站回跳明確設定時登錄。資料庫仍在每次操作重驗組織和教會。</summary>
+    private static void AddTrialBinding(WebApplicationBuilder builder, string? returnUrl, string profile)
+    {
+        if (string.IsNullOrEmpty(returnUrl)) return;
+        const string testSite = "https://gs2-test.speechmessage.com.tw";
+        var options = builder.Configuration.GetSection("GoodShepherd2:Onboarding:Activation");
+        if (!string.Equals(returnUrl, testSite + Route, StringComparison.Ordinal) ||
+            !Guid.TryParseExact(builder.Configuration["Channels:OrganizationId"], "D", out var organizationId) ||
+            organizationId != D365TenantApplicationAccountLookup.TestOrganizationId ||
+            !bool.TryParse(options["RequireCardBinding"], out var required) || !required ||
+            !int.TryParse(options["TrialDays"], NumberStyles.None, CultureInfo.InvariantCulture, out var trialDays) ||
+            trialDays is < 1 or > 30 ||
+            !Uri.TryCreate(options["CheckoutOrigin"], UriKind.Absolute, out var checkoutOrigin) ||
+            checkoutOrigin is not { Scheme: "https", IsDefaultPort: true, HostNameType: UriHostNameType.Dns,
+                PathAndQuery: "/", UserInfo.Length: 0, Fragment.Length: 0 })
+            throw new InvalidOperationException("Activation trial requires complete test deployment settings.");
+
+        builder.Services.TryAddScoped<D365ActivationIntentStore>();
+        builder.Services.TryAddScoped<IActivationIntentStore>(services => services.GetRequiredService<D365ActivationIntentStore>());
+        builder.Services.TryAddScoped<IActivationTrialStageStore>(services => services.GetRequiredService<D365ActivationIntentStore>());
+        builder.Services.TryAddScoped(services => new ActivationTrialSubmission(
+            services.GetRequiredService<IActivationTrialStageStore>(), services.GetRequiredService<IPaymentGateway>(),
+            profile, new Uri(returnUrl, UriKind.Absolute), checkoutOrigin, trialDays));
+    }
+
+    /// <summary>只映射信用卡 POST。原訂單不足以確認付款時維持未知，已驗原綁卡可接續其試用提交階段。</summary>
     internal static void Map(IEndpointRouteBuilder endpoints) =>
         endpoints.MapPost(Route, (Delegate)HandleAsync).AllowAnonymous();
 
-    /// <summary>匿名拒絕、逾時與通過初步查證均使用固定文字及禁止快取。查詢不讀寫產品資料。</summary>
+    /// <summary>匿名拒絕、逾時與通過初步查證均使用固定文字及禁止快取。未驗證的回跳不改產品資料。</summary>
     private static async Task<IResult> HandleAsync(HttpContext context)
     {
         context.Response.Headers.CacheControl = "no-store";
@@ -125,6 +153,17 @@ internal sealed class ActivationCardReturn(string profile, string shop, int requ
         using var query = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
         try
         {
+            // 回跳 QueryString 只是程序分流與原單查找提示，不能替代同商店／原綁卡的銀行驗證。
+            if (context.Request.Query.TryGetValue(ActivationTrialSubmission.OrderHint, out var originalOrders))
+            {
+                if (originalOrders.Count != 1 || originalOrders[0] is not { Length: 32 } order ||
+                    context.RequestServices.GetService<ActivationTrialSubmission>() is not { } trial)
+                    return StatusCodes.Status403Forbidden;
+                var accepted = await trial.ConfirmBindingAsync(order, hint, query.Token).ConfigureAwait(false);
+                query.Token.ThrowIfCancellationRequested();
+                return accepted ? StatusCodes.Status202Accepted : StatusCodes.Status403Forbidden;
+            }
+
             var result = await context.RequestServices.GetRequiredService<IPaymentGateway>().QueryPaymentAsync(
                 new PaymentQueryRequest
                 {
