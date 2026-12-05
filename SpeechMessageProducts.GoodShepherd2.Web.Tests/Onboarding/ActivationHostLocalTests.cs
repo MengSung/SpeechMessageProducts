@@ -1,9 +1,10 @@
 /*
  * 檔案整體說明
  * 目的與定位：驗證好牧人測試 Host 內的啟用服務只使用案例自己的付款意圖及金流替身，並隔離不同申請人的啟用資格。
- * 主要功能與流程：以正式 Program 啟動各自容器及 loopback 主機，驗證啟用頁資產、本人報價與提交。付款測試以合成案件及 SDK 替代鍵綁定教會，覆蓋逾時、付款頁關聯、固定銀行來源與同號查詢。相同教會在兩個主機的資料互不影響。
+ * 主要功能與流程：以正式 Program 啟動各自容器及 loopback 主機，驗證啟用頁資產、本人報價與提交。付款測試以合成案件及 SDK 替代鍵綁定教會，覆蓋逾時、付款頁關聯、固定銀行來源與同號查詢。相同教會在兩個主機的資料互不影響。 已驗拒絕及取消回覆只記錄一次，再查只回已保存終態。
  * 使用邊界與維護：替身只保留自身案例的合成收據，無外部金流、D365 寫入或機器秘密。
  * 資源與驗證：程序相容診斷入口同時間只容許一個主機；停止並釋放第一個主機後才啟動第二個。核對原單回呼僅交付該主機的已保存方式和成功意圖，並透過真實 HTTP 測試匿名、教會 audience、其他申請人及未核准案件皆無法取得啟用資格。
+ * 試用回跳只注入本案額度替身，不接跨程序部署目錄。
  */
 using System.Net;
 using System.Net.Http.Headers;
@@ -359,6 +360,97 @@ public sealed class ActivationHostLocalTests
         Assert.True(host.PortReleased);
     }
 
+    /// <summary>
+    /// 以真實核身與查單 API 將合成已驗拒絕或取消保存在同一原單。第二次只讀終態，非本人零查單。
+    /// 嚴格替身只允許一次付款記錄，任何建單、配發或 SDK 寫入會失敗。停止後須歸還租約與動態埠。
+    /// </summary>
+    [Theory]
+    [InlineData(ActivationPaymentStatus.Failed, "declined", "synthetic-known-rejection")]
+    [InlineData(ActivationPaymentStatus.Cancelled, "cancelled", null)]
+    public async Task ActivationStatus_HostLocal_VerifiedTerminalOutcomeIsReadBackWithoutNewOrder(
+        ActivationPaymentStatus terminal, string expectedStatus, string? rejectionCode)
+    {
+        Guid applicationId = Guid.NewGuid();
+        Guid tenantId = Guid.NewGuid();
+        Guid intentId = Guid.NewGuid();
+        var original = new ActivationIntent(intentId, tenantId, intentId.ToString("N"), 499m, "TWD",
+            ActivationPaymentStatus.Unknown, "1", ActivationPaymentMethod.DirectPayment);
+        var saved = original with { Status = terminal, Version = "2" };
+        var evidence = new ActivationPaymentEvidence(true, original.OrderNumber, original.Amount, original.Currency,
+            terminal, rejectionCode is not null, ProviderStatus: "synthetic-" + expectedStatus, ProviderCode: rejectionCode,
+            ProviderMessage: "Synthetic evidence retained only by the test store.");
+        var review = new Mock<IReviewStore>(MockBehavior.Strict);
+        review.Setup(item => item.FindByIdAsync("GoodShepherd2", applicationId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Application(applicationId, Guid.NewGuid(), ApplicationStatus.Approved));
+        var lookup = new EntityReference("new_tenantapplication", applicationId);
+        var account = new Entity("account", tenantId)
+        {
+            ["new_applicationid"] = lookup, ["new_product"] = "GoodShepherd2",
+            ["new_istenant"] = new OptionSetValue(100000001), ["new_istesttenant"] = new OptionSetValue(100000001),
+            ["statecode"] = new OptionSetValue(0)
+        };
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(item => item.Execute(It.Is<RetrieveRequest>(request =>
+                request.Target.KeyAttributes.ContainsKey("new_applicationid") &&
+                Equals(request.Target.KeyAttributes["new_applicationid"], lookup))))
+            .Returns(new RetrieveResponse { Results = { ["Entity"] = account } });
+        var lease = new Mock<IClientLease>(MockBehavior.Strict);
+        lease.SetupGet(item => item.Service).Returns(sdk.Object);
+        lease.Setup(item => item.Dispose());
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        manager.Setup(item => item.Acquire(It.IsAny<CancellationToken>())).Returns(lease.Object);
+        var gateway = new Mock<IActivationPaymentGateway>(MockBehavior.Strict);
+        gateway.Setup(item => item.QueryAsync(original, It.IsAny<CancellationToken>())).ReturnsAsync(evidence);
+        var store = new Mock<IActivationIntentStore>(MockBehavior.Strict);
+        ActivationIntent current = original;
+        store.Setup(item => item.FindByTenantAsync(tenantId, It.IsAny<CancellationToken>())).ReturnsAsync(() => current);
+        var recorded = evidence with { IsOriginalOrderQuery = true };
+        store.Setup(item => item.TryRecordAsync(original, terminal, recorded, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => current = saved);
+
+        await using var host = new GoodShepherd2TestHost(services =>
+        {
+            services.AddSingleton(review.Object);
+            services.AddSingleton(manager.Object);
+            services.AddSingleton(store.Object);
+            services.AddSingleton(gateway.Object);
+            services.AddSingleton<ActivationService>();
+        }, new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["ThreeProducts:Line:SpeechMessageLogin:ChannelId"] = "2012805181"
+        });
+        await host.InitializeAsync();
+        string path = $"/api/onboarding/activate/{applicationId:D}/payment-status";
+        using var foreign = await PostActivationAsync(host, path, "synthetic-apply-token-b");
+        Assert.Equal(HttpStatusCode.NotFound, foreign.StatusCode);
+        Assert.Empty(gateway.Invocations);
+        Assert.Empty(store.Invocations);
+        Assert.Empty(manager.Invocations);
+
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            using var response = await PostActivationAsync(host, path, "synthetic-apply-token-a");
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            var status = Assert.Single(body.RootElement.EnumerateObject());
+            Assert.Equal("status", status.Name);
+            Assert.Equal(expectedStatus, status.Value.GetString());
+        }
+
+        Assert.Equal(saved, current);
+        gateway.Verify(item => item.QueryAsync(original, It.IsAny<CancellationToken>()), Times.Once);
+        gateway.VerifyNoOtherCalls();
+        store.Verify(item => item.TryRecordAsync(original, terminal, recorded, It.IsAny<CancellationToken>()), Times.Once);
+        store.Verify(item => item.FindByTenantAsync(tenantId, It.IsAny<CancellationToken>()), Times.Exactly(2));
+        store.VerifyNoOtherCalls();
+        lease.Verify(item => item.Dispose(), Times.Exactly(2));
+        await host.DisposeAsync();
+        Assert.True(host.HostStopped);
+        Assert.True(host.PortReleased);
+        Assert.False(Directory.Exists(host.ContentRootPath));
+    }
+
     /// <summary>以真實核身、正式案件 Lookup 及固定報價進入綁卡流程，外人不得借用其他教會的銀行頁。</summary>
     [Fact]
     public async Task ActivationSubmit_AuthorizedTrialUsesStageFlowAndOnlyReleasesFirstCheckout()
@@ -409,6 +501,7 @@ public sealed class ActivationHostLocalTests
                 .Returns(() => ValueTask.FromResult(directoryLease.Object));
             services.AddSingleton(directory.Object);
             services.AddSingleton<IActivationTrialStageStore>(stage);
+            services.AddSingleton<IActivationBankQueryCapacity>(_ => new OfflineActivationBankQueryCapacity(2));
             services.AddSingleton(bank.Object);
         }, new Dictionary<string, string?>
         {

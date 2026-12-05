@@ -2,8 +2,8 @@
  * 檔案整體說明
  * 目的與定位：保護 G1-3 直接 REGULAR 付款的出站契約及原單查回，不連銀行。
  * 主要流程：嚴格 F10 替身檢查唯一原單、信用卡、整數 TWD、伺服器週期及取消權杖。
- * 使用邊界與維護：合成設定僅供本案，不代表產品核定排程。替身沒有連線或背景 owner，操作完整等待。
- * 失敗與驗證：注入意圖或銀行主單不符、假成功和無效排程；只有相符受理可交付頁，任何結果均不得認定入帳。
+ * 使用邊界與維護：CX-012 的 JesusTest 排程只載入當次合成 Host 組態。替身不讀 User Secrets、沒有連線或背景 owner，操作完整等待。
+ * 失敗與驗證：注入意圖或銀行主單不符、假成功和無效排程；只有相符受理可交付頁，驗簽但缺幣別的第一期也不得入帳。兩期只驗設定與原單查回，不開立或維護真實訂單。
  */
 using Microsoft.Extensions.Configuration;
 using Moq;
@@ -18,7 +18,7 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Onboarding;
 /// <summary>合成銀行斷言產品直接付款沿用已保留之原單及用戶無法更動的部署合約。</summary>
 public sealed class ActivationRegularGatewayTests
 {
-    private const string Profile = "synthetic-regular";
+    private const string Profile = "JesusTest";
     private static readonly Uri ReturnUri = new("https://gs2-test.speechmessage.com.tw/api/QPayCard/QPayReturnUrl");
 
     /// <summary>只有驗證相符的 REGULAR 已受理回覆可提供付款頁，錯主單或銀行假成功均保留未知。</summary>
@@ -36,7 +36,7 @@ public sealed class ActivationRegularGatewayTests
             r.ProfileName == Profile && r.ProviderHint == PaymentProviderKind.Sinopac &&
             r.ProductOrderId == original.OrderNumber && r.Total.Amount == original.Amount &&
             r.Total.Currency == "TWD" && r.PaymentMethod == "CreditCard" && r.PaymentMethodSubType == "REGULAR" &&
-            r.Callbacks.ReturnUrl == ReturnUri.AbsoluteUri && r.Metadata["DeductTotalNum"] == "12" &&
+            r.Callbacks.ReturnUrl == ReturnUri.AbsoluteUri && r.Metadata["DeductTotalNum"] == "2" &&
             r.Metadata["DeductFreq"] == "1" && r.Metadata["PeriodType"] == "M"), cts.Token))
             .ReturnsAsync(new RecurringResult
             {
@@ -44,7 +44,7 @@ public sealed class ActivationRegularGatewayTests
                 PaymentPageUrl = "https://sandbox.sinopac.test/pay"
             });
         var subject = new ActivationRegularGateway(bank.Object, new ActivationOriginalOrderQuery(query.Object, Profile),
-            Profile, ReturnUri, new ActivationRegularTerms(12, "M", 1));
+            Profile, ReturnUri, ReadJesusTestTerms());
 
         var result = await subject.CreateAsync(original, cts.Token);
 
@@ -74,7 +74,7 @@ public sealed class ActivationRegularGatewayTests
         query.VerifyNoOtherCalls();
     }
 
-    /// <summary>權威原單已驗簽但缺幣別仍未知；只借用既有查詢 capability，銀行建單零呼叫。</summary>
+    /// <summary>即使沙箱報已請款，REGULAR 第一期缺幣別仍須沿用原單且保持未知，建單與後續扣款操作皆零呼叫。</summary>
     [Fact]
     public async Task Query_UnverifiedCurrencyDoesNotCallBankCreate()
     {
@@ -82,12 +82,18 @@ public sealed class ActivationRegularGatewayTests
         var f10 = new Mock<IPaymentMerchantOrderQueryGateway>(MockBehavior.Strict);
         var original = Intent();
         f10.Setup(x => x.QueryByMerchantOrderAsync(It.Is<PaymentMerchantOrderQueryRequest>(r =>
-            r.MerchantOrderNumber == original.OrderNumber && r.ProfileName == Profile), CancellationToken.None))
-            .ReturnsAsync(new PaymentMerchantOrderQueryResult(false, null,
+            r.MerchantOrderNumber == original.OrderNumber && r.ProfileName == Profile &&
+            r.ExpectedAmount.Amount == original.Amount && r.ExpectedAmount.Currency == original.Currency), CancellationToken.None))
+            .ReturnsAsync(new PaymentMerchantOrderQueryResult(false, "1C400",
                 new PaymentError { Kind = PaymentErrorKind.SerializationFailure }));
         var subject = new ActivationRegularGateway(bank.Object, new ActivationOriginalOrderQuery(f10.Object, Profile),
-            Profile, ReturnUri, new ActivationRegularTerms(12, "M", 1));
-        Assert.Equal(ActivationPaymentStatus.Unknown, (await subject.QueryAsync(original, CancellationToken.None)).Status);
+            Profile, ReturnUri, ReadJesusTestTerms());
+        var evidence = await subject.QueryAsync(original, CancellationToken.None);
+        Assert.Equal(ActivationPaymentStatus.Unknown, evidence.Status);
+        Assert.False(evidence.Authenticated);
+        Assert.False(evidence.KnownRejection);
+        Assert.Null(evidence.CheckoutUrl);
+        Assert.Single(f10.Invocations);
         bank.VerifyNoOtherCalls();
     }
 
@@ -107,6 +113,21 @@ public sealed class ActivationRegularGatewayTests
         config["Regular:Period"] = "invalid";
         Assert.Throws<InvalidOperationException>(() => ActivationPaymentHosting.ReadTerms(config.GetSection("Regular")));
     }
+
+    /// <summary>以服務端測試方案組態載入 CX-012 的最小月期數。組態只在解析期間存活，沒有機密或外部來源。</summary>
+    private static ActivationRegularTerms ReadJesusTestTerms()
+    {
+        const string section = "GoodShepherd2:Onboarding:Activation:Regular";
+        using var config = (ConfigurationRoot)new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?>
+            {
+                [section + ":Count"] = "2",
+                [section + ":Period"] = "M",
+                [section + ":Frequency"] = "1"
+            }).Build();
+        return Assert.IsType<ActivationRegularTerms>(ActivationPaymentHosting.ReadTerms(config.GetSection(section)));
+    }
+
 
     /// <summary>建立合成且含正式原單格式的已保留快照，無使用者資料。</summary>
     private static ActivationIntent Intent()

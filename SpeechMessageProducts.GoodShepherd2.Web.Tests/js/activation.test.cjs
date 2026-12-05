@@ -3,7 +3,7 @@
 目的與定位：驗證 G1-3 啟用頁的本人報價、單次付款提交與銀行付款頁導向。
 主要功能與流程：以 Node 執行頁面入口，截取報價與付款路徑、SDK 組態和 Bearer 標頭，核對方案顯示、點擊及有限結果。
 使用邊界與維護：合成案件及 SDK 宣告僅存在各測試的頁面物件內，無真實 LINE、D365、網路或付款操作。
-故障與驗證：注入未登入、歧義案件、HTTP 拒絕、快速點擊及等待中離頁，確認未知保持確認中、只送一次、遲到的付款頁不觸發跳轉。
+故障與驗證：注入未登入、歧義案件、HTTP 拒絕、快速點擊及等待中離頁，確認未知保持確認中、只送一次、遲到的付款頁不觸發跳轉。合成終態驗證拒絕與取消各自的固定訊息及後續零付款請求。
 資源與清理：各測試擁有自己的 window、DOM、fetch 與監聽清冊。離頁清空報價、停用按鈕、取消請求並回到零監聽、零 timer，無跨案共享狀態。
 */
 'use strict';
@@ -134,6 +134,39 @@ test('確認中的案件可查詢原單，急點不重複查詢且成功後不�
     assert.equal(page.actions.size, 0);
     assert.equal(page.timers.size, 0);
 });
+
+const terminalMessages = [
+    ['declined', '銀行已拒絕本次付款。'],
+    ['cancelled', '銀行已確認取消本次付款。']
+];
+
+for (const [status, message] of terminalMessages) {
+    test(`查原單後顯示 ${status} 終態並關閉付款與查詢`, async () => {
+        const page = createPage({
+            quoteResponse: () => ({ ok: true, status: 200, json: async () => ({
+                currency: 'TWD', trial: null, direct: null, paymentStatus: 'processing'
+            }) }),
+            paymentResponse: () => ({ ok: true, status: 200, json: async () => ({ status }) })
+        });
+        await start(page.win);
+        const check = page.actions.get('payment-status-checkclick');
+        await check();
+        await check();
+
+        const requests = page.calls.filter(call => call.options.method === 'POST');
+        assert.equal(requests.length, 1);
+        assert.equal(requests[0].url, `/api/onboarding/activate/${applicationId}/payment-status`);
+        assert.equal(page.elements.get('activation-status').textContent, message);
+        assert.ok(page.elements.get('payment-status-check').hidden);
+        assert.ok(page.elements.get('trial-submit').disabled);
+        assert.ok(page.elements.get('direct-submit').disabled);
+        assert.deepEqual(page.navigation, []);
+        page.listeners.get('pagehide')?.();
+        assert.equal(page.actions.size, 0);
+        assert.equal(page.listeners.size, 0);
+        assert.equal(page.timers.size, 0);
+    });
+}
 
 test('付款頁只能由完成中的同源提交回覆導向 HTTPS', async () => {
     for (const url of ['https://sandbox.sinopac.test/card', 'http://sandbox.sinopac.test/card']) {

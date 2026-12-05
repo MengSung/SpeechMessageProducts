@@ -1,9 +1,9 @@
 /*
  * 檔案整體說明
- * 目的與定位：處理 CX-004／005 的好牧人 2.0 匿名信用卡回跳。只有固定的測試商店可呼叫 F10 唯讀查詢。
+ * 目的與定位：處理 CX-004／005／011 的好牧人 2.0 匿名信用卡回跳。只有固定的測試商店可呼叫 F10 唯讀查詢。
  * 主要流程：以伺服器連線位址扣取來源額度，驗證小型表單後以全站查詢額度與單次期限執行 §8.5。瀏覽器資料僅作查詢線索。
  * 信任與隔離：不接受轉送標頭自報來源。單一 Host 共享純計數，至多保留 2,048 個來源；在下一個計數視窗的首個呼叫或 Host 停止時釋放。表單及 PayToken 只留在當次請求。
- * 失敗與生命週期：超限立即拒絕且無等待佇列。借入查詢完成或取消後歸還額度，並確實處置期限與合併取消。銀行簽章或關聯不足時拒絕。§8.5 的中立金額可由 F10 補 TWD，付款路徑沒有權威幣別時保持零付款或名額寫入。試用綁卡須通過 F10 原 BindNo 驗證，使用同一個資源上限。Kestrel 合成案例驗收本文、限額、逾時與固定回應。
+ * 失敗與生命週期：超限立即拒絕且無等待佇列。借入查詢排空後歸還跨程序額度，意外退出後保留標記，並確實處置期限與合併取消。銀行簽章或關聯不足時拒絕。§8.5 的金額投影不作幣別證據。缺權威幣別時保持零付款或名額寫入。試用綁卡須通過 F10 原 BindNo 驗證，使用同一個資源上限。Kestrel 合成案例驗收本文、限額、逾時與固定回應。
  */
 using System.Diagnostics;
 using System.Globalization;
@@ -20,8 +20,8 @@ using ToolUtilityNameSpace.Diagnostics;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 
-/// <summary>以 Host 擁有的有限來源計數及同時查詢數保護銀行回跳，保留無權威幣別的未知結果。</summary>
-internal sealed class ActivationCardReturn(string profile, string shop, int requestsPerMinute, int concurrentQueries,
+/// <summary>以 Host 擁有的有限來源計數及同站跨程序查詢名額保護銀行回跳，保留無權威幣別的未知結果。</summary>
+internal sealed class ActivationCardReturn(string profile, string shop, int requestsPerMinute, IActivationBankQueryCapacity capacity,
     TimeSpan queryTimeout)
 {
     /// <summary>C-045 核定的唯一匿名付款回跳路徑。</summary>
@@ -32,17 +32,20 @@ internal sealed class ActivationCardReturn(string profile, string shop, int requ
     private const int MaximumSources = 2048;
     private const int MaximumBodyBytes = 4096;
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+    private readonly IActivationBankQueryCapacity queryCapacity = capacity;
     private readonly object sourceLock = new();
     private readonly Dictionary<IPAddress, int> sources = new();
     private long windowStarted = Stopwatch.GetTimestamp();
-    private int activeQueries;
 
-    /// <summary>只有全部限額與固定永豐沙箱 profile 齊備時才啟用查詢。缺設定時路由保留固定拒絕回應。</summary>
+    /// <summary>只有固定永豐沙箱與部署確認的共享額度齊備才登錄。離線 Host 可明確注入替身，部署缺設定時固定拒絕。</summary>
     internal static void Add(WebApplicationBuilder builder)
     {
         var settings = builder.Configuration.GetSection(Section);
         var profile = settings["Profile"];
         if (string.IsNullOrWhiteSpace(profile)) return;
+        var localCapacity = builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IActivationBankQueryCapacity));
+        if (!localCapacity && !string.Equals(settings["SharedQueryCapacityReady"], "true", StringComparison.Ordinal))
+            return;
         if (profile.Length > 64 || profile.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '-' or '_')))
             throw new InvalidOperationException("The activation callback profile name is invalid.");
 
@@ -59,7 +62,11 @@ internal sealed class ActivationCardReturn(string profile, string shop, int requ
         var timeout = ReadLimit(settings, "TimeoutMilliseconds", 15000);
         if (!builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IPaymentGateway)))
             builder.Services.AddSpeechMessagePayments(builder.Configuration.GetSection("Payment"));
-        builder.Services.AddSingleton(new ActivationCardReturn(profile, shop!, requests, concurrent, TimeSpan.FromMilliseconds(timeout)));
+        builder.Services.TryAddSingleton<IActivationBankQueryCapacity>(_ => new ActivationBankQueryCapacity(
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                "SpeechMessage", "limits", "GoodShepherd2Test", "card-query"), concurrent));
+        builder.Services.AddSingleton(services => new ActivationCardReturn(profile, shop!, requests,
+            services.GetRequiredService<IActivationBankQueryCapacity>(), TimeSpan.FromMilliseconds(timeout)));
         AddTrialBinding(builder, settings["TrialReturnUrl"], profile);
         ActivationPaymentHosting.Add(builder, profile);
     }
@@ -103,14 +110,30 @@ internal sealed class ActivationCardReturn(string profile, string shop, int requ
         var ct = context.RequestAborted;
         string? hint = await handler.ReadHintAsync(context.Request, ct).ConfigureAwait(false);
         if (hint is null) return Respond(StatusCodes.Status403Forbidden);
-        if (!handler.TryStartQuery()) return Respond(StatusCodes.Status429TooManyRequests);
+        IDisposable? permit;
+        try
+        {
+            permit = handler.queryCapacity.TryAcquire();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            context.RequestServices.GetRequiredService<ExceptionDiagnostics>()
+                .Report(exception, "GoodShepherd2.ActivationCardReturn.Capacity");
+            return Respond(StatusCodes.Status429TooManyRequests);
+        }
+        if (permit is null) return Respond(StatusCodes.Status429TooManyRequests);
         try
         {
             return Respond(await handler.QueryAsync(context, hint, ct).ConfigureAwait(false));
         }
         finally
         {
-            Interlocked.Decrement(ref handler.activeQueries);
+            try { permit.Dispose(); }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                context.RequestServices.GetRequiredService<ExceptionDiagnostics>()
+                    .Report(exception, "GoodShepherd2.ActivationCardReturn.CapacityRelease");
+            }
         }
     }
 
@@ -132,18 +155,6 @@ internal sealed class ActivationCardReturn(string profile, string shop, int requ
             sources[address] = used + 1;
             return true;
         }
-    }
-
-    /// <summary>原子取得全 Host 的查詢額度。滿額立即拒絕，不分配等待者，也不呼叫 F10。</summary>
-    private bool TryStartQuery()
-    {
-        int observed;
-        do
-        {
-            observed = Volatile.Read(ref activeQueries);
-            if (observed >= concurrentQueries) return false;
-        } while (Interlocked.CompareExchange(ref activeQueries, observed + 1, observed) != observed);
-        return true;
     }
 
     /// <summary>使用固定商店向 F10 借用已驗簽的查詢。網路不確定保留未知，無簽章或不相符回應直接拒絕。</summary>

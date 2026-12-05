@@ -8,6 +8,7 @@
  * 查詢競爭案例先確認第一筆進入替身。原單查詢案例讓銀行工作在收到取消後延遲結束，確認額度等到工作排空才歸還。
  * 每個案例等候自己的工作，
  * 依序釋放回應、請求及 Host，離線結果不當作銀行沙箱回執。
+ * 額度替身由各 Host 透過 DI 注入，與部署用的跨程序額度分開。
  */
 using System.Globalization;
 using System.Net;
@@ -34,6 +35,67 @@ public sealed class ActivationCardReturnTests
 {
     private const string Route = "/api/QPayCard/QPayReturnUrl";
     private const string GenericBody = "付款結果正在確認。";
+
+    /// <summary>在真實回跳中借用共享磁碟名額，既有占用及容量設定不符都回通用 429 且零銀行呼叫。</summary>
+    [Fact]
+    public async Task CardReturn_SharedWorkerPermitStopsBeforeBank()
+    {
+        var directory = Directory.CreateTempSubdirectory("gs2-query-permit-");
+        string capacityPath = Path.Combine(directory.FullName, "capacity");
+        try
+        {
+            File.WriteAllText(capacityPath, "1");
+            var gateway = new Mock<IPaymentGateway>(MockBehavior.Strict);
+            gateway.Setup(service => service.QueryPaymentAsync(It.IsAny<PaymentQueryRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Unconfirmed());
+            var isolatedWorker = new ActivationBankQueryCapacity(directory.FullName, 1);
+            await using var host = CreateHost(gateway.Object, concurrentQueries: 1,
+                configureServices: services => services.AddSingleton<IActivationBankQueryCapacity>(
+                    new ActivationBankQueryCapacity(directory.FullName, 1)));
+            await host.InitializeAsync();
+
+            using (var permit = Assert.IsAssignableFrom<IDisposable>(isolatedWorker.TryAcquire()))
+            {
+                using var request = Request();
+                using var denied = await host.SendAsync(request);
+                Assert.Equal(HttpStatusCode.TooManyRequests, denied.StatusCode);
+                Assert.Equal(GenericBody, await denied.Content.ReadAsStringAsync());
+                gateway.VerifyNoOtherCalls();
+            }
+
+            File.WriteAllText(capacityPath, "2");
+            using var mismatchRequest = Request();
+            using var mismatch = await host.SendAsync(mismatchRequest);
+            Assert.Equal(HttpStatusCode.TooManyRequests, mismatch.StatusCode);
+            gateway.VerifyNoOtherCalls();
+
+            File.WriteAllText(capacityPath, "1");
+            using var acceptedRequest = Request();
+            using var accepted = await host.SendAsync(acceptedRequest);
+            Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode);
+            Assert.Single(gateway.Invocations);
+            Assert.Empty(directory.EnumerateFiles("query-*.active"));
+        }
+        finally
+        {
+            File.Delete(capacityPath);
+            directory.Delete();
+        }
+    }
+
+    /// <summary>即使有沙箱設定，缺部署的共享額度確認且無合成替身時保持匿名回跳關閉。</summary>
+    [Fact]
+    public async Task CardReturn_ConfiguredProfileWithoutSharedCapacityStaysDisabled()
+    {
+        var gateway = new Mock<IPaymentGateway>(MockBehavior.Strict);
+        await using var host = CreateHost(gateway.Object, injectCapacity: false);
+        await host.InitializeAsync();
+        using var request = Request();
+        using var response = await host.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(GenericBody, await response.Content.ReadAsStringAsync());
+        gateway.VerifyNoOtherCalls();
+    }
 
     /// <summary>Legacy F10 投影中的 TWD 不能認定入帳。簽章無效時拒絕，兩種回應都只回固定文字。</summary>
     [Theory]
@@ -128,9 +190,12 @@ public sealed class ActivationCardReturnTests
     /// §8.5 查到同筆交易後，§8.4 必須沿用其期限和額度。注入收到取消但尚未排空的原單查詢，斷言這時第二筆請求
     /// 立即回 429 且零查詢。排空後的新請求只查同一原單，缺幣別維持 202，簽章錯誤回 403，全部零寫入。
     /// </summary>
-    [Fact]
-    public async Task CardReturn_OriginalOrderDeadlineHoldsPermitUntilQueryDrains()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CardReturn_OriginalOrderDeadlineHoldsPermitUntilQueryDrains(bool sharedCapacity)
     {
+        using var permitDirectory = sharedCapacity ? new SharedPermitDirectory() : null;
         var id = Guid.NewGuid();
         var intent = new ActivationIntent(id, Guid.NewGuid(), id.ToString("N"), 1m, "TWD",
             ActivationPaymentStatus.Unknown, "5", ActivationPaymentMethod.DirectPayment);
@@ -192,6 +257,8 @@ public sealed class ActivationCardReturnTests
             store: store.Object, configureServices: services =>
             {
                 services.AddSingleton(new ActivationOriginalOrderQuery(originalBank.Object, "gs2-test"));
+                if (permitDirectory is not null)
+                    services.AddSingleton<IActivationBankQueryCapacity>(new ActivationBankQueryCapacity(permitDirectory.Path, 1));
                 services.AddSingleton(provider => new ActivationCallbackHandler(
                     new ActivationService(store.Object, activationBank.Object),
                     new ActivationSlotRequest(manager.Object, provider.GetRequiredService<ExceptionDiagnostics>()),
@@ -206,6 +273,8 @@ public sealed class ActivationCardReturnTests
             var cancelledToken = await cancelled.Task.WaitAsync(testWait);
             Assert.Equal(await firstQueryToken.Task.WaitAsync(testWait), cancelledToken);
             Assert.True(cancelledToken.IsCancellationRequested);
+            if (permitDirectory is not null)
+                Assert.True(File.Exists(System.IO.Path.Combine(permitDirectory.Path, "query-1.active")));
             using var next = Request();
             using var limited = await host.SendAsync(next);
             Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
@@ -391,6 +460,25 @@ public sealed class ActivationCardReturnTests
         }
     }
 
+    /// <summary>本案例唯一的共享容量暫存目錄，先由 Host 排空，再移除容量設定。未釋放的標記會使清理失敗。</summary>
+    private sealed class SharedPermitDirectory : IDisposable
+    {
+        private readonly DirectoryInfo owner = Directory.CreateTempSubdirectory("gs2-query-drain-");
+
+        /// <summary>區域性暫存路徑，兩段合成銀行查詢共用同一個有限名額。</summary>
+        internal string Path => owner.FullName;
+
+        /// <summary>在啟動測試 Host 前佈建與本案額度一致的單欄設定。</summary>
+        internal SharedPermitDirectory() => File.WriteAllText(System.IO.Path.Combine(Path, "capacity"), "1");
+
+        /// <summary>只移除本案容量描述。目錄若仍有名額標記，目錄刪除失敗即代表未回到基線。</summary>
+        public void Dispose()
+        {
+            File.Delete(System.IO.Path.Combine(Path, "capacity"));
+            owner.Delete();
+        }
+    }
+
     /// <summary>使用有有效銀行回覆形狀、但缺權威幣別的合成結果。</summary>
     private static PaymentStatusResult Unconfirmed() => new()
     {
@@ -402,10 +490,12 @@ public sealed class ActivationCardReturnTests
     private static GoodShepherd2TestHost CreateHost(IPaymentGateway gateway,
         int requestsPerMinute = 8, int concurrentQueries = 8, int timeoutMilliseconds = 5000,
         IActivationIntentStore? store = null, ActivationTrialSubmission? trialService = null,
-        Action<IServiceCollection>? configureServices = null) =>
+        Action<IServiceCollection>? configureServices = null, bool injectCapacity = true) =>
         new(services =>
         {
             services.AddSingleton(gateway);
+            if (injectCapacity)
+                services.AddSingleton<IActivationBankQueryCapacity>(_ => new OfflineActivationBankQueryCapacity(concurrentQueries));
             if (store is not null) services.AddSingleton(store);
             if (trialService is not null) services.AddSingleton(trialService);
             configureServices?.Invoke(services);
@@ -431,4 +521,25 @@ public sealed class ActivationCardReturnTests
             ["PayToken"] = "synthetic-token"
         })
     };
+}
+
+/// <summary>只供孤立 Kestrel 的單案額度替身，不接共享路徑或外部服務。由此測試 Host 的 DI 排空後處置。</summary>
+internal sealed class OfflineActivationBankQueryCapacity(int limit) : IActivationBankQueryCapacity, IDisposable
+{
+    private readonly SemaphoreSlim available = new(limit, limit);
+
+    /// <summary>不開等待佇列。滿額直接回空；成功時只交付一個測試請求的唯一許可。</summary>
+    public IDisposable? TryAcquire() => available.Wait(0) ? new Permit(available) : null;
+
+    /// <summary>測試 Host 停止各請求後釋放本案資源。</summary>
+    public void Dispose() => available.Dispose();
+
+    /// <summary>只在測試查詢排空後還一次額度，避免重複處置時跨請求影響下一筆。</summary>
+    private sealed class Permit(SemaphoreSlim owner) : IDisposable
+    {
+        private SemaphoreSlim? owned = owner;
+
+        /// <summary>原子移交唯一釋放權。</summary>
+        public void Dispose() => Interlocked.Exchange(ref owned, null)?.Release();
+    }
 }
