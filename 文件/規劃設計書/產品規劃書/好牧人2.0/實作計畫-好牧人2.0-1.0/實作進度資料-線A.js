@@ -7,13 +7,13 @@
 window.GS2_PROGRESS = window.GS2_PROGRESS || {};
 window.GS2_PROGRESS.A = {
   lane: 'A',
-  lastUpdated: '2026-12-05T10:52:09+08:00',
+  lastUpdated: '2026-12-05T11:08:02+08:00',
   packages: {
     '開工': { status: '完成（自動測試通過）', started: '補記 2026-12-04 23:15 Asia/Taipei (UTC+08:00)（原開工時間未記錄）', finished: '補記 2026-12-04 23:15 Asia/Taipei (UTC+08:00)（原完成時間未記錄）', commit: '25aa562383fec1905d50cb86094c66ecf8cc5874', pending: '', report: '' },
     'G1-0a': { status: '完成（測試環境實機）', started: '2026-12-03 19:09 Asia/Taipei (UTC+08:00)', finished: '2026-12-04 00:34 Asia/Taipei (UTC+08:00)', commit: 'd0b86159174ee8c5f0301321c2252902a9651fda', pending: '', report: 'wp-reports/GS2-G1-0a-回報.md' },
     'G1-1': { status: '進行中', started: '補記 2026-12-04 06:43 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: '6eaa4edb13383588e9e68341540e5db0e09038b4', pending: 'goodshepherd20 實機送件、同意時間、雙鍵拒重與零殘留皆通過。T00 與 A0 待 U1 及測試站部署。外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G1-1-音訊科技OA與開通申請.md' },
     'G1-2': { status: '進行中', started: '', finished: '', commit: '77356dce3ebc5546bf87796ce236369af26ac1c3', pending: '全方案 12,455 項離線通過，CR-A-004／006 已發布讀回。F12 帳戶清理接點、T00 與外部安全審查待補。', report: 'wp-reports/GS2-G1-2-審核與核驗.md' },
-    'G1-3': { status: '進行中', started: '2026-12-05 09:36 Asia/Taipei (UTC+08:00)', finished: '', commit: '', pending: 'C-039 整元金額與 C-043 原單查詢已離線驗證，C-044 的 3a 已驗本人隔離。CR-A-005 已發布讀回。Host-local fake 及付款意圖轉接器驗證通過。永豐沙箱查原單未回明示幣別，保持未知。C-013 守門實機 43／43。g101 付款意圖實機通過，意圖清理至零，已交線 C 回收 F12 教會，C-043 權威幣別、C-042 F3 續配及 C-045 回呼驗簽待裁定。', report: 'wp-reports/GS2-G1-3-啟用與綁卡.md' },
+    'G1-3': { status: '進行中', started: '2026-12-05 09:36 Asia/Taipei (UTC+08:00)', finished: '', commit: '', pending: 'C-039 整元金額與 C-043 原單查詢已離線驗證，C-044 的 3a 已驗本人隔離。CR-A-005 已發布讀回。Host-local fake 及付款意圖轉接器驗證通過。永豐沙箱查原單未回明示幣別，保持未知。C-013 守門實機 43／43。g101 付款意圖實機通過，意圖清理至零，線 C 已回收 F12 教會，C-043 權威幣別、C-042 F3 續配及 C-045 回呼驗簽待裁定。', report: 'wp-reports/GS2-G1-3-啟用與綁卡.md' },
     'G1-5': { status: '進行中', started: '補記 2026-12-05 10:04 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: 'c4aa45a5ede996049c0da752aa1cc486d0ad36b9', pending: 'C-047 發碼入口離線驗證即時撤權、跨教會、改派及原作業重送，待管理中心、正式 F3 範圍、F8 種子、CR-A-007、QR、兌換及手機驗收。', report: 'wp-reports/GS2-G1-5-管理員加入Channel.md' },
     'G2-5': { status: '未開始', started: '', finished: '', commit: '', pending: '依 C-033 採草稿、已上架、已結束三態。草稿由管理員上架，上架後可依期間或由管理員結束，不可倒退。報名資格由伺服器另依期間、名額與付款判定，既有報名狀態沿用。', report: '' },
     'G2-6': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
@@ -24,6 +24,8 @@ window.GS2_PROGRESS.A = {
     'G5-2': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' }
   },
   log: [
+    '2026-12-05 11:08 Asia/Taipei (UTC+08:00)｜線 C 已依原 F12 清冊回收 g101，核對名額、測試資料與清冊，精確清理回 0。 G1-3 生命週期轉接以單一 D365 交易寫入帳戶狀態及來源事件。合成測試核對試用期限、跨教會／錯付款方式／錯名額拒絕、帳戶版本競爭與提交回應遺失後讀回。Web 定向 100 項通過。生命週期產品實機及銀行接線待補。',
+    '2026-12-05 11:08 Asia/Taipei (UTC+08:00)｜G1-2 原案件帳戶讀回新增 D365 9.1 重複記錄回覆的回歸驗證。兩種 SDK 重複資料錯誤皆以原案件 Lookup 讀回勝者，既有帳戶零更新。線 A 20 項定向通過，已準備獨立修正候選。',
     '2026-12-05 10:52 Asia/Taipei (UTC+08:00)｜G1-3 付款意圖在 goodshepherd20 g101 實機 1／1。D365 9.1 併發 Create 返回 0x80040237，修正後與 0x80060892 均只以原教會＋用途鍵讀回勝者。兩筆並行保留同一原單及原啟用方式，列版本及 UTC 查單時間正確，付款意圖清理至零。未連銀行，已通知線 C 回收 F12 教會。',
     '2026-12-05 10:47 Asia/Taipei (UTC+08:00)｜線 A 已將 G1-3 同步線 C 整合 da160a160。前一候選 8726110b6 全方案 Release 32 組 12,642 項離線通過。同步後試用期滿清理修正定向 65 項通過。 線 C 的 F12 g101 交接已核對清冊雜湊。實機首輪在寫入／讀回收到 SDK FaultException，精確清理完成，未連銀行。已新增分階段及 SDK 錯誤碼，待 D365 鎖釋放後定位。',
     '2026-12-05 10:47 Asia/Taipei (UTC+08:00)｜G1-5 獨立候選 1fd28be2c 的 Release 全方案 32 組 12,712 項離線通過。已同步新基底成 c4aa45a5e，定向 Web 54 項、Core 雙目標各 21 項重跑通過。',
