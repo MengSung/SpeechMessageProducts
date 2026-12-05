@@ -1,0 +1,1174 @@
+{
+  "schemaVersion": 1,
+  "width": 2500,
+  "height": 1686,
+  "templates": [
+    {
+      "id": "a7f7766e-bc67-5a6e-8501-e7914e5b2531",
+      "role": 1,
+      "version": "gs2-11.2-v1",
+      "sourcePng": "恩典教會_01_註冊綁定.png",
+      "sourceSha256": "06699d157eab32204899d54453e19b79d1d5af869ade91d0ff57102aa308c85c",
+      "chatBarText": "註冊綁定",
+      "style": "registration",
+      "areas": [
+        {
+          "bounds": [
+            0,
+            240,
+            900,
+            1446
+          ],
+          "label": "會友註冊綁定",
+          "action": "churchLiff",
+          "target": "/register"
+        },
+        {
+          "bounds": [
+            900,
+            240,
+            800,
+            723
+          ],
+          "label": "審核進度",
+          "action": "churchLiff",
+          "target": "/register/status"
+        },
+        {
+          "bounds": [
+            1700,
+            240,
+            800,
+            723
+          ],
+          "label": "聚會資訊",
+          "action": "churchLiff",
+          "target": "/about/meetings"
+        },
+        {
+          "bounds": [
+            900,
+            963,
+            800,
+            723
+          ],
+          "label": "認識教會",
+          "action": "churchLiff",
+          "target": "/about"
+        },
+        {
+          "bounds": [
+            1700,
+            963,
+            800,
+            723
+          ],
+          "label": "聯絡教會",
+          "action": "churchLiff",
+          "target": "/about/contact"
+        }
+      ]
+    },
+    {
+      "id": "3788b17f-5d83-5bbf-bb3b-bd3cf3083767",
+      "role": 2,
+      "version": "gs2-11.2-v1",
+      "sourcePng": "恩典教會_02_一般會友.png",
+      "sourceSha256": "f4227cce02ac1b90d7e1e8be1576607c2545fe4e96805ae3bd913c4bfdc69feb",
+      "chatBarText": "會友服務",
+      "style": "member",
+      "areas": [
+        {
+          "bounds": [
+            0,
+            240,
+            833,
+            723
+          ],
+          "label": "出席簽到",
+          "action": "postback",
+          "target": "action=attend"
+        },
+        {
+          "bounds": [
+            833,
+            240,
+            834,
+            723
+          ],
+          "label": "代禱事項",
+          "action": "churchLiff",
+          "target": "/prayer"
+        },
+        {
+          "bounds": [
+            1667,
+            240,
+            833,
+            723
+          ],
+          "label": "裝備課程",
+          "action": "churchLiff",
+          "target": "/courses"
+        },
+        {
+          "bounds": [
+            0,
+            963,
+            833,
+            723
+          ],
+          "label": "我要奉獻",
+          "action": "churchLiff",
+          "target": "/offering"
+        },
+        {
+          "bounds": [
+            833,
+            963,
+            834,
+            723
+          ],
+          "label": "我的資料",
+          "action": "churchLiff",
+          "target": "/me"
+        },
+        {
+          "bounds": [
+            1667,
+            963,
+            833,
+            723
+          ],
+          "label": "教會消息",
+          "action": "postback",
+          "target": "action=bulletin"
+        }
+      ]
+    },
+    {
+      "id": "ec2d499b-8011-536e-b583-533b18e7a5a2",
+      "role": 3,
+      "version": "gs2-11.2-v1",
+      "sourcePng": "恩典教會_03_小組長.png",
+      "sourceSha256": "f080cab561137d526d1602fa4b91dd14cabceee2067c4938e2ba3196bd686002",
+      "chatBarText": "小組長服務",
+      "style": "member",
+      "areas": [
+        {
+          "bounds": [
+            0,
+            240,
+            833,
+            482
+          ],
+          "label": "出席簽到",
+          "action": "postback",
+          "target": "action=attend"
+        },
+        {
+          "bounds": [
+            833,
+            240,
+            834,
+            482
+          ],
+          "label": "代禱事項",
+          "action": "churchLiff",
+          "target": "/prayer"
+        },
+        {
+          "bounds": [
+            1667,
+            240,
+            833,
+            482
+          ],
+          "label": "裝備課程",
+          "action": "churchLiff",
+          "target": "/courses"
+        },
+        {
+          "bounds": [
+            0,
+            722,
+            833,
+            482
+          ],
+          "label": "我要奉獻",
+          "action": "churchLiff",
+          "target": "/offering"
+        },
+        {
+          "bounds": [
+            833,
+            722,
+            834,
+            482
+          ],
+          "label": "我的資料",
+          "action": "churchLiff",
+          "target": "/me"
+        },
+        {
+          "bounds": [
+            1667,
+            722,
+            833,
+            482
+          ],
+          "label": "教會消息",
+          "action": "postback",
+          "target": "action=bulletin"
+        },
+        {
+          "bounds": [
+            0,
+            1204,
+            833,
+            482
+          ],
+          "label": "小組點名",
+          "action": "churchLiff",
+          "target": "/group/attendance"
+        },
+        {
+          "bounds": [
+            833,
+            1204,
+            834,
+            482
+          ],
+          "label": "小組週報",
+          "action": "churchLiff",
+          "target": "/group/report"
+        },
+        {
+          "bounds": [
+            1667,
+            1204,
+            833,
+            482
+          ],
+          "label": "組員關懷",
+          "action": "churchLiff",
+          "target": "/care/mine"
+        }
+      ]
+    },
+    {
+      "id": "5cedd2c5-ec95-57c6-9a48-dd2f8a357d4b",
+      "role": 4,
+      "version": "gs2-11.2-v1",
+      "sourcePng": "恩典教會_04_同工會友_會友服務.png",
+      "sourceSha256": "edbabf693d3828b7dc07d25dc4c0958da6afa278ed3502a50027449fb1cf69a9",
+      "chatBarText": "會友服務",
+      "style": "member",
+      "areas": [
+        {
+          "bounds": [
+            1150,
+            0,
+            675,
+            240
+          ],
+          "label": "會友服務",
+          "action": "switch",
+          "target": "staff-m"
+        },
+        {
+          "bounds": [
+            1825,
+            0,
+            675,
+            240
+          ],
+          "label": "行政管理",
+          "action": "switch",
+          "target": "staff-a"
+        },
+        {
+          "bounds": [
+            0,
+            240,
+            833,
+            723
+          ],
+          "label": "出席簽到",
+          "action": "postback",
+          "target": "action=attend"
+        },
+        {
+          "bounds": [
+            833,
+            240,
+            834,
+            723
+          ],
+          "label": "代禱事項",
+          "action": "churchLiff",
+          "target": "/prayer"
+        },
+        {
+          "bounds": [
+            1667,
+            240,
+            833,
+            723
+          ],
+          "label": "裝備課程",
+          "action": "churchLiff",
+          "target": "/courses"
+        },
+        {
+          "bounds": [
+            0,
+            963,
+            833,
+            723
+          ],
+          "label": "我要奉獻",
+          "action": "churchLiff",
+          "target": "/offering"
+        },
+        {
+          "bounds": [
+            833,
+            963,
+            834,
+            723
+          ],
+          "label": "我的資料",
+          "action": "churchLiff",
+          "target": "/me"
+        },
+        {
+          "bounds": [
+            1667,
+            963,
+            833,
+            723
+          ],
+          "label": "教會消息",
+          "action": "postback",
+          "target": "action=bulletin"
+        }
+      ]
+    },
+    {
+      "id": "befaf1eb-ed61-5905-b325-5b5d601dbf31",
+      "role": 5,
+      "version": "gs2-11.2-v1",
+      "sourcePng": "恩典教會_05_同工會友_行政管理.png",
+      "sourceSha256": "0e3a302e4f53b2b68d0f54849944cdc05d7b50d72ab85603c3d682f65813f1ab",
+      "chatBarText": "行政管理",
+      "style": "administration",
+      "areas": [
+        {
+          "bounds": [
+            1150,
+            0,
+            675,
+            240
+          ],
+          "label": "會友服務",
+          "action": "switch",
+          "target": "staff-m"
+        },
+        {
+          "bounds": [
+            0,
+            240,
+            625,
+            723
+          ],
+          "label": "會友資料",
+          "action": "churchLiff",
+          "target": "/admin/members"
+        },
+        {
+          "bounds": [
+            625,
+            240,
+            625,
+            723
+          ],
+          "label": "註冊審核",
+          "action": "churchLiff",
+          "target": "/admin/registrations"
+        },
+        {
+          "bounds": [
+            1250,
+            240,
+            625,
+            723
+          ],
+          "label": "課程管理",
+          "action": "churchLiff",
+          "target": "/admin/courses"
+        },
+        {
+          "bounds": [
+            1875,
+            240,
+            625,
+            723
+          ],
+          "label": "奉獻報表",
+          "action": "churchLiff",
+          "target": "/admin/offerings"
+        },
+        {
+          "bounds": [
+            0,
+            963,
+            625,
+            723
+          ],
+          "label": "出席總覽",
+          "action": "churchLiff",
+          "target": "/admin/attendance"
+        },
+        {
+          "bounds": [
+            625,
+            963,
+            625,
+            723
+          ],
+          "label": "週報統計",
+          "action": "churchLiff",
+          "target": "/admin/weekly"
+        },
+        {
+          "bounds": [
+            1250,
+            963,
+            625,
+            723
+          ],
+          "label": "生日祝福",
+          "action": "churchLiff",
+          "target": "/admin/greetings"
+        },
+        {
+          "bounds": [
+            1875,
+            963,
+            625,
+            723
+          ],
+          "label": "管理中心",
+          "action": "churchLiff",
+          "target": "/admin"
+        }
+      ]
+    },
+    {
+      "id": "2d07f7f3-4c06-575a-afcd-c0d721c6096b",
+      "role": 6,
+      "version": "gs2-11.2-v1",
+      "sourcePng": "恩典教會_06_同工小組長_小組長服務.png",
+      "sourceSha256": "1bc9955b61ae5a73f924e1b1010734479b36b8f20e373054db424398845e903b",
+      "chatBarText": "小組長服務",
+      "style": "member",
+      "areas": [
+        {
+          "bounds": [
+            1150,
+            0,
+            675,
+            240
+          ],
+          "label": "小組長服務",
+          "action": "switch",
+          "target": "lead-m"
+        },
+        {
+          "bounds": [
+            1825,
+            0,
+            675,
+            240
+          ],
+          "label": "行政管理",
+          "action": "switch",
+          "target": "lead-a"
+        },
+        {
+          "bounds": [
+            0,
+            240,
+            833,
+            482
+          ],
+          "label": "出席簽到",
+          "action": "postback",
+          "target": "action=attend"
+        },
+        {
+          "bounds": [
+            833,
+            240,
+            834,
+            482
+          ],
+          "label": "代禱事項",
+          "action": "churchLiff",
+          "target": "/prayer"
+        },
+        {
+          "bounds": [
+            1667,
+            240,
+            833,
+            482
+          ],
+          "label": "裝備課程",
+          "action": "churchLiff",
+          "target": "/courses"
+        },
+        {
+          "bounds": [
+            0,
+            722,
+            833,
+            482
+          ],
+          "label": "我要奉獻",
+          "action": "churchLiff",
+          "target": "/offering"
+        },
+        {
+          "bounds": [
+            833,
+            722,
+            834,
+            482
+          ],
+          "label": "我的資料",
+          "action": "churchLiff",
+          "target": "/me"
+        },
+        {
+          "bounds": [
+            1667,
+            722,
+            833,
+            482
+          ],
+          "label": "教會消息",
+          "action": "postback",
+          "target": "action=bulletin"
+        },
+        {
+          "bounds": [
+            0,
+            1204,
+            833,
+            482
+          ],
+          "label": "小組點名",
+          "action": "churchLiff",
+          "target": "/group/attendance"
+        },
+        {
+          "bounds": [
+            833,
+            1204,
+            834,
+            482
+          ],
+          "label": "小組週報",
+          "action": "churchLiff",
+          "target": "/group/report"
+        },
+        {
+          "bounds": [
+            1667,
+            1204,
+            833,
+            482
+          ],
+          "label": "組員關懷",
+          "action": "churchLiff",
+          "target": "/care/mine"
+        }
+      ]
+    },
+    {
+      "id": "9c9e5703-ee29-5d96-89b8-f775911d565c",
+      "role": 7,
+      "version": "gs2-11.2-v1",
+      "sourcePng": "恩典教會_07_同工小組長_行政管理.png",
+      "sourceSha256": "a4baa8d6482a5a76bda539ce0f84d16b65edfa60ed5693b1d0c83c3af805b957",
+      "chatBarText": "行政管理",
+      "style": "administration",
+      "areas": [
+        {
+          "bounds": [
+            1150,
+            0,
+            675,
+            240
+          ],
+          "label": "小組長服務",
+          "action": "switch",
+          "target": "lead-m"
+        },
+        {
+          "bounds": [
+            0,
+            240,
+            625,
+            723
+          ],
+          "label": "會友資料",
+          "action": "churchLiff",
+          "target": "/admin/members"
+        },
+        {
+          "bounds": [
+            625,
+            240,
+            625,
+            723
+          ],
+          "label": "註冊審核",
+          "action": "churchLiff",
+          "target": "/admin/registrations"
+        },
+        {
+          "bounds": [
+            1250,
+            240,
+            625,
+            723
+          ],
+          "label": "課程管理",
+          "action": "churchLiff",
+          "target": "/admin/courses"
+        },
+        {
+          "bounds": [
+            1875,
+            240,
+            625,
+            723
+          ],
+          "label": "奉獻報表",
+          "action": "churchLiff",
+          "target": "/admin/offerings"
+        },
+        {
+          "bounds": [
+            0,
+            963,
+            625,
+            723
+          ],
+          "label": "出席總覽",
+          "action": "churchLiff",
+          "target": "/admin/attendance"
+        },
+        {
+          "bounds": [
+            625,
+            963,
+            625,
+            723
+          ],
+          "label": "週報統計",
+          "action": "churchLiff",
+          "target": "/admin/weekly"
+        },
+        {
+          "bounds": [
+            1250,
+            963,
+            625,
+            723
+          ],
+          "label": "生日祝福",
+          "action": "churchLiff",
+          "target": "/admin/greetings"
+        },
+        {
+          "bounds": [
+            1875,
+            963,
+            625,
+            723
+          ],
+          "label": "管理中心",
+          "action": "churchLiff",
+          "target": "/admin"
+        }
+      ]
+    },
+    {
+      "id": "c4f9116d-43d6-5bbd-be6b-5d3d78cda63d",
+      "role": 8,
+      "version": "gs2-11.2-v1",
+      "sourcePng": "4T_試用中管理選單.png",
+      "sourceSha256": "97c59aaace5553ed21c44f356028374effc1b8b1fe5e4fdd11f7beec486724bc",
+      "chatBarText": "試用管理",
+      "style": "trial",
+      "areas": [
+        {
+          "bounds": [
+            1150,
+            0,
+            675,
+            240
+          ],
+          "label": "會友服務",
+          "action": "switch",
+          "target": "staff-m"
+        },
+        {
+          "bounds": [
+            0,
+            240,
+            1300,
+            300
+          ],
+          "label": "試用狀態",
+          "action": "churchLiff",
+          "target": "/admin/trial"
+        },
+        {
+          "bounds": [
+            1300,
+            240,
+            650,
+            300
+          ],
+          "label": "立即正式啟用",
+          "action": "churchLiff",
+          "target": "/admin/trial/activate"
+        },
+        {
+          "bounds": [
+            1950,
+            240,
+            550,
+            300
+          ],
+          "label": "停止試用",
+          "action": "churchLiff",
+          "target": "/admin/trial"
+        },
+        {
+          "bounds": [
+            0,
+            540,
+            833,
+            573
+          ],
+          "label": "邀請會友",
+          "action": "churchLiff",
+          "target": "/admin/invite"
+        },
+        {
+          "bounds": [
+            833,
+            540,
+            833,
+            573
+          ],
+          "label": "會友名單",
+          "action": "churchLiff",
+          "target": "/admin/members"
+        },
+        {
+          "bounds": [
+            1666,
+            540,
+            834,
+            573
+          ],
+          "label": "課程管理",
+          "action": "churchLiff",
+          "target": "/admin/courses"
+        },
+        {
+          "bounds": [
+            0,
+            1113,
+            833,
+            573
+          ],
+          "label": "奉獻報表",
+          "action": "churchLiff",
+          "target": "/admin/offerings"
+        },
+        {
+          "bounds": [
+            833,
+            1113,
+            833,
+            573
+          ],
+          "label": "週報統計",
+          "action": "churchLiff",
+          "target": "/admin/weekly"
+        },
+        {
+          "bounds": [
+            1666,
+            1113,
+            834,
+            573
+          ],
+          "label": "管理中心",
+          "action": "churchLiff",
+          "target": "/admin"
+        }
+      ]
+    },
+    {
+      "id": "d02a50fc-52e8-56da-888e-597b28538792",
+      "role": 9,
+      "version": "gs2-11.2-v1",
+      "sourcePng": "4T_試用中管理選單.png",
+      "sourceSha256": "97c59aaace5553ed21c44f356028374effc1b8b1fe5e4fdd11f7beec486724bc",
+      "chatBarText": "試用管理",
+      "style": "trial",
+      "areas": [
+        {
+          "bounds": [
+            1150,
+            0,
+            675,
+            240
+          ],
+          "label": "小組長服務",
+          "action": "switch",
+          "target": "lead-m"
+        },
+        {
+          "bounds": [
+            0,
+            240,
+            1300,
+            300
+          ],
+          "label": "試用狀態",
+          "action": "churchLiff",
+          "target": "/admin/trial"
+        },
+        {
+          "bounds": [
+            1300,
+            240,
+            650,
+            300
+          ],
+          "label": "立即正式啟用",
+          "action": "churchLiff",
+          "target": "/admin/trial/activate"
+        },
+        {
+          "bounds": [
+            1950,
+            240,
+            550,
+            300
+          ],
+          "label": "停止試用",
+          "action": "churchLiff",
+          "target": "/admin/trial"
+        },
+        {
+          "bounds": [
+            0,
+            540,
+            833,
+            573
+          ],
+          "label": "邀請會友",
+          "action": "churchLiff",
+          "target": "/admin/invite"
+        },
+        {
+          "bounds": [
+            833,
+            540,
+            833,
+            573
+          ],
+          "label": "會友名單",
+          "action": "churchLiff",
+          "target": "/admin/members"
+        },
+        {
+          "bounds": [
+            1666,
+            540,
+            834,
+            573
+          ],
+          "label": "課程管理",
+          "action": "churchLiff",
+          "target": "/admin/courses"
+        },
+        {
+          "bounds": [
+            0,
+            1113,
+            833,
+            573
+          ],
+          "label": "奉獻報表",
+          "action": "churchLiff",
+          "target": "/admin/offerings"
+        },
+        {
+          "bounds": [
+            833,
+            1113,
+            833,
+            573
+          ],
+          "label": "週報統計",
+          "action": "churchLiff",
+          "target": "/admin/weekly"
+        },
+        {
+          "bounds": [
+            1666,
+            1113,
+            834,
+            573
+          ],
+          "label": "管理中心",
+          "action": "churchLiff",
+          "target": "/admin"
+        }
+      ]
+    },
+    {
+      "id": "ae0b49bf-d22d-510a-a7fb-5411a8652391",
+      "role": 10,
+      "version": "gs2-11.2-v1",
+      "sourcePng": "好牧人_00_預設選單.png",
+      "sourceSha256": "8b9b5eb84561e4e66b2b408547769837fae18f92a1b986186bb0f58834ebfd7e",
+      "chatBarText": "好牧人服務",
+      "style": "channelDefault",
+      "areas": [
+        {
+          "bounds": [
+            40,
+            300,
+            1170,
+            663
+          ],
+          "label": "加入我的教會",
+          "action": "churchLiff",
+          "target": "/join"
+        },
+        {
+          "bounds": [
+            1290,
+            300,
+            1170,
+            663
+          ],
+          "label": "好牧人介紹",
+          "action": "churchLiff",
+          "target": "/about-goodshepherd"
+        },
+        {
+          "bounds": [
+            40,
+            993,
+            1170,
+            663
+          ],
+          "label": "常見問題",
+          "action": "churchLiff",
+          "target": "/faq"
+        },
+        {
+          "bounds": [
+            1290,
+            993,
+            1170,
+            663
+          ],
+          "label": "聯絡客服",
+          "action": "churchLiff",
+          "target": "/support"
+        }
+      ]
+    },
+    {
+      "id": "ea84e2e7-ac1a-5174-8158-147c00cffa2b",
+      "role": 11,
+      "version": "gs2-11.2-v1",
+      "sourcePng": "6_服務暫停.png",
+      "sourceSha256": "a362aa05b610903d640e0f03dad448ada15380a793c9fe89436bca8b4bead7a7",
+      "chatBarText": "服務暫停",
+      "style": "suspendedAdministrator",
+      "areas": [
+        {
+          "bounds": [
+            0,
+            0,
+            2500,
+            470
+          ],
+          "label": "查看狀態",
+          "action": "applyLiff",
+          "target": "/admin/suspend-status"
+        },
+        {
+          "bounds": [
+            0,
+            470,
+            1666,
+            608
+          ],
+          "label": "立即恢復使用",
+          "action": "applyLiff",
+          "target": "/admin/resume"
+        },
+        {
+          "bounds": [
+            1666,
+            470,
+            834,
+            608
+          ],
+          "label": "更新信用卡",
+          "action": "applyLiff",
+          "target": "/admin/card"
+        },
+        {
+          "bounds": [
+            0,
+            1078,
+            625,
+            608
+          ],
+          "label": "查看狀態",
+          "action": "applyLiff",
+          "target": "/admin/suspend-status"
+        },
+        {
+          "bounds": [
+            625,
+            1078,
+            625,
+            608
+          ],
+          "label": "方案與費用",
+          "action": "applyLiff",
+          "target": "/pricing"
+        },
+        {
+          "bounds": [
+            1250,
+            1078,
+            625,
+            608
+          ],
+          "label": "常見問題",
+          "action": "applyLiff",
+          "target": "/faq"
+        },
+        {
+          "bounds": [
+            1875,
+            1078,
+            625,
+            608
+          ],
+          "label": "聯絡我們",
+          "action": "applyLiff",
+          "target": "/contact"
+        }
+      ]
+    },
+    {
+      "id": "2b44c4c5-c091-5a82-bde4-7465b467be13",
+      "role": 12,
+      "version": "gs2-11.2-v1",
+      "sourcePng": "6_服務暫停.png",
+      "sourceSha256": "a362aa05b610903d640e0f03dad448ada15380a793c9fe89436bca8b4bead7a7",
+      "chatBarText": "服務暫停",
+      "style": "suspendedMember",
+      "areas": [
+        {
+          "bounds": [
+            50,
+            270,
+            2400,
+            438
+          ],
+          "label": "服務暫停說明",
+          "action": "churchLiff",
+          "target": "/suspended"
+        },
+        {
+          "bounds": [
+            50,
+            723,
+            2400,
+            438
+          ],
+          "label": "聯絡教會",
+          "action": "churchLiff",
+          "target": "/about/contact"
+        },
+        {
+          "bounds": [
+            50,
+            1176,
+            2400,
+            438
+          ],
+          "label": "常見問題",
+          "action": "churchLiff",
+          "target": "/faq"
+        }
+      ]
+    }
+  ],
+  "samples": [
+    {
+      "file": "Samples/Logo_晨光教會.png",
+      "sha256": "76ccee82436f80bf419541b3f55a042c61dea72c1394b2a299b895331840341c"
+    },
+    {
+      "file": "Samples/Logo_活水教會.png",
+      "sha256": "526cd6ef81d831a9b8335272b637bc0403259275c138d46580f307797e6c5e42"
+    },
+    {
+      "file": "Samples/晨光教會_P1_一般會友.png",
+      "sha256": "c03c1652ad63e1fad334a62b9d7e9029f45d033528888a9130763bd3398c1bb0"
+    },
+    {
+      "file": "Samples/晨光教會_P4_會友服務.png",
+      "sha256": "a642c78dd81555d9a1deadd6f4d52a80ca53dd296acb3c6fef0c485c0eb6e40f"
+    },
+    {
+      "file": "Samples/晨光教會_P4_牧養管理.png",
+      "sha256": "b5ddd2ee9869f5f6e968ac6ec673ade727354c1d4f0a6943c063f8ee6112282a"
+    },
+    {
+      "file": "Samples/晨光教會_P4_行政管理.png",
+      "sha256": "f49954d8fcb391876404bd0ee45d1cf7f0a8554f3893047e7dbeac810dfdab30"
+    },
+    {
+      "file": "Samples/活水教會_P1_一般會友.png",
+      "sha256": "cd67d239529545fe8785d6e33f581419c2de8bccfdcb0f5ba74f89cb247ffae9"
+    },
+    {
+      "file": "Samples/活水教會_P2_牧養管理.png",
+      "sha256": "864018ededb7310a72cf829a35e5e5f2f120598fea53f1962e319f457915bcda"
+    }
+  ]
+}

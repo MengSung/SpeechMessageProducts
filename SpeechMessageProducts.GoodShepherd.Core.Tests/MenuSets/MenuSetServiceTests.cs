@@ -104,6 +104,24 @@ public sealed class MenuSetServiceTests
         Assert.Equal(originalId, await service.BuildForChurchAsync(build, CancellationToken.None));
     }
 
+    /// <summary>同一教會的兩個 Contact 不可共用同一切換請求鍵或取得彼此作業結果。</summary>
+    [Fact]
+    public async Task TenantIsolation_MenuSwitch_DifferentContactsCannotShareRetryKey()
+    {
+        using var service = new InMemoryMenuSetService();
+        var channelId = Guid.NewGuid();
+        var churchId = Guid.NewGuid();
+        var operationKey = Guid.NewGuid();
+        var contactA = new MenuSetMemberSwitchRequest(channelId, churchId, Guid.NewGuid(), operationKey, MenuRole.Member);
+        var contactB = new MenuSetMemberSwitchRequest(channelId, churchId, Guid.NewGuid(), operationKey, MenuRole.Member);
+
+        var operationId = await service.SwitchMemberMenuAsync(contactA, CancellationToken.None);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.SwitchMemberMenuAsync(contactB, CancellationToken.None));
+        Assert.Equal(operationId, await service.SwitchMemberMenuAsync(contactA, CancellationToken.None));
+    }
+
     /// <summary>四種業務命令皆回傳非空作業 ID，且作業種類不互相覆寫。</summary>
     [Fact]
     public async Task MenuOperation_AllCommands_ReturnOperationIds()

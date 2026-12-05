@@ -14,6 +14,14 @@
     <UserSecretsId>SpeechMessage.GoodShepherd2.Web</UserSecretsId>
   </PropertyGroup>
   <ItemGroup>
+    <None Update="Menus\Templates\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </None>
+    <Content Update="Menus\Templates\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
     <InternalsVisibleTo Include="SpeechMessageProducts.GoodShepherd2.Web.Tests" />
     <ProjectReference Include="..\SpeechMessage.Assets\SpeechMessage.Assets.csproj" />
     <ProjectReference Include="..\SpeechMessage.Approvals\SpeechMessage.Approvals.csproj" />
