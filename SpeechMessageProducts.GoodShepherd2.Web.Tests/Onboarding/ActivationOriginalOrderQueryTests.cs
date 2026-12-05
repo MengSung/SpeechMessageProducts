@@ -3,7 +3,7 @@
  * 目的與定位：驗證 G1-3 查詢轉接只採用 F10 已驗簽且關聯完整的原單狀態。
  * 主要流程：以嚴格替身檢查固定商店、原單號、整元金額、幣別及取消權杖，再投影可能的銀行結果。
  * 使用邊界與維護：每個案例獨佔當次意圖與假 F10，不連線、不建新單、不操作測試環境。
- * 失敗與驗證：注入未驗簽、缺關聯、尚未請款、未知碼及本身無效的意圖，確認安全結果及零多餘查詢。測試等候所有工作，沒有自有連線或需要排空的資源。
+ * 失敗與驗證：注入未驗簽、缺關聯、尚未請款、未知碼及本身無效的意圖，確認安全結果及零多餘查詢。另將真實產品查單轉接接到付款服務，遇銀行缺幣別時驗證改選方案及手動查單皆保留原單、零建立、零啟用交付。測試等候所有工作，沒有自有連線或需要排空的資源。
  */
 using Moq;
 using SpeechMessage.Payments.Abstractions;
@@ -66,6 +66,59 @@ public sealed class ActivationOriginalOrderQueryTests
         Assert.Null(evidence.OrderNumber);
         Assert.Null(evidence.ProviderStatus);
         Assert.Single(gateway.Invocations);
+    }
+
+    /// <summary>
+    /// 模擬銀行回覆缺明示幣別，使 F10 查證失敗。改選不同方案後再手動查詢，
+    /// 兩次依原意圖留存查詢嘗試，沒有重新建單、改寫付款方式或交付成功意圖。
+    /// </summary>
+    [Fact]
+    public async Task OriginalOrder_UnverifiedCurrencyCannotRestartOrConfirmPayment()
+    {
+        var original = CreateIntent(ActivationPaymentMethod.DirectPayment);
+        var afterRetry = original with { Version = "8" };
+        var afterCheck = afterRetry with { Version = "9" };
+        using var cts = new CancellationTokenSource();
+        var ct = cts.Token;
+        var f10 = new Mock<IPaymentMerchantOrderQueryGateway>(MockBehavior.Strict);
+        var request = new PaymentMerchantOrderQueryRequest("test-onboarding", original.OrderNumber, "C",
+            new SpeechMessage.Localization.Money(original.Amount, original.Currency));
+        f10.Setup(gateway => gateway.QueryByMerchantOrderAsync(request, ct)).ReturnsAsync(
+            new PaymentMerchantOrderQueryResult(false, null, new PaymentError
+            {
+                Kind = PaymentErrorKind.SerializationFailure,
+                Code = "OrderQuery:UnverifiedCorrelation"
+            }));
+        var query = new ActivationOriginalOrderQuery(f10.Object, "test-onboarding");
+        var paymentGateway = new Mock<IActivationPaymentGateway>(MockBehavior.Strict);
+        paymentGateway.Setup(gateway => gateway.QueryAsync(original, ct)).Returns(() => query.ReadAsync(original, ct));
+        paymentGateway.Setup(gateway => gateway.QueryAsync(afterRetry, ct)).Returns(() => query.ReadAsync(afterRetry, ct));
+        var store = new Mock<IActivationIntentStore>(MockBehavior.Strict);
+        store.Setup(item => item.GetOrCreateAsync(original.TenantId, 20m, "TWD", ActivationPaymentMethod.TrialCardBinding, ct))
+            .ReturnsAsync(original);
+        store.Setup(item => item.FindByTenantAsync(original.TenantId, ct)).ReturnsAsync(afterRetry);
+        var unknownQuery = new ActivationPaymentEvidence(false, null, null, null, ActivationPaymentStatus.Unknown, false)
+        {
+            IsOriginalOrderQuery = true
+        };
+        store.Setup(item => item.TryRecordAsync(original, ActivationPaymentStatus.Unknown, unknownQuery, ct))
+            .ReturnsAsync(afterRetry);
+        store.Setup(item => item.TryRecordAsync(afterRetry, ActivationPaymentStatus.Unknown, unknownQuery, ct))
+            .ReturnsAsync(afterCheck);
+        var service = new ActivationService(store.Object, paymentGateway.Object);
+
+        var retry = await service.ProcessAndReadConfirmationAsync(original.TenantId, 20m, "TWD",
+            ActivationPaymentMethod.TrialCardBinding, ct);
+        var check = await service.CheckExistingAsync(original.TenantId, ct);
+
+        var unresolved = new ActivationPaymentResolution(ActivationPaymentStatus.Unknown);
+        Assert.Equal(unresolved, retry);
+        Assert.Equal(unresolved, check);
+        paymentGateway.Verify(gateway => gateway.CreateAsync(It.IsAny<ActivationIntent>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+        f10.Verify(gateway => gateway.QueryByMerchantOrderAsync(request, ct), Times.Exactly(2));
+        store.Verify(item => item.TryRecordAsync(original, ActivationPaymentStatus.Unknown, unknownQuery, ct), Times.Once);
+        store.Verify(item => item.TryRecordAsync(afterRetry, ActivationPaymentStatus.Unknown, unknownQuery, ct), Times.Once);
     }
 
     /// <summary>意圖識別或金額失效時拒絕傳輸，既有的呼叫端取消也不出網。</summary>
