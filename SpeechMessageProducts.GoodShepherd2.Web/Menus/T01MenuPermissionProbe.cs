@@ -4,8 +4,8 @@
 探測一張宮格的建立與刪除權限。此檔不註冊入口或自行決定操作者。
 主要功能與流程：以同一已驗證的 LINE 租約及共用宮格清單讀 D365、LINE 與平台 SQL 的權威基線，
 再讀 LINE 宮格清冊及檢查剩餘名額。
-建立及刪除額度都取得後，將原基線及一次性建立意圖寫入同一證據目錄。建立回覆、權威歸屬確認、
-刪除回覆及基線恢復分開落盤。只有新增且與意圖吻合的唯一正式 ID 可刪除，不上傳圖片、不改別名或連結。
+先將原基線與一次性建立意圖落盤，再申領建立及刪除額度。兩種額度確認後另存同輪回執，
+才可呼叫 LINE 建立。建立回覆、權威歸屬確認、刪除回覆及基線恢復分開落盤。只有新增且與意圖吻合的唯一正式 ID 可刪除，不上傳圖片、不改別名或連結。
 使用邊界與維護：呼叫端是測試窗口鎖、證據根、截止時間及已核對 T01 短期 LINE 租約的唯一擁有者。
 本檔不讀憑證、不開外部傳輸、不寫 D365，沒有 Session、背景工作或回覆快取。檔案把手及暫存資料只活在
 當次工作。同步落盤須先完成才可送出建立，SDK 則完整等候再傳遞取消。結果不明會保留意圖及已知證據，
@@ -74,13 +74,18 @@ internal static class T01MenuPermissionProbe
             previous.Values.Any(menu => string.Equals(menu.Name, name, StringComparison.Ordinal)))
             throw InvalidProbe();
 
-        // 先確認能清理才開始建立。若換小時，保留原意圖並由維運另取得當時的刪除額度。
+        // F4 額度也可能已扣但回覆遺失，先落盤原作業與 UTC 時段，讓維運能對帳。
         var hour = DateTime.UtcNow.Ticks / TimeSpan.TicksPerHour;
+        Save(intentPath, new { OperationId = operation, Name = name, Baseline = baseline, BudgetHourUtc = hour });
+
+        // 先確認能清理才開始建立。額度回執缺失時，這次工作尚未送出 LINE 建立。
+        RequireSameHour(hour, ct);
         if (!await rate.TryAcquireDeleteAsync(channel, ct).ConfigureAwait(false) ||
             !await rate.TryAcquireCreateAsync(channel, ct).ConfigureAwait(false))
             throw new InvalidOperationException("The T01 menu probe has no create or delete budget.");
         RequireSameHour(hour, ct);
-        Save(intentPath, new { OperationId = operation, Name = name, Baseline = baseline });
+        Save(Path.Combine(evidenceRoot, "menu-probe-budget.json"),
+            new { OperationId = operation, BudgetHourUtc = hour, DeleteConfirmed = true, CreateConfirmed = true });
 
         RequireSameHour(hour, ct);
         var createdId = await client.CreateRichMenuAsync(BuildMenu(name)).ConfigureAwait(false);
