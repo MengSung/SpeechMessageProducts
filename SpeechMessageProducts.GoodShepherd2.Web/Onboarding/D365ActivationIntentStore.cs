@@ -5,17 +5,19 @@
  * 首次以 SDK Create 建立由伺服器產生的唯一訂單，若資料庫拒重只讀回既有列。更新只送原主鍵及 RowVersion，
  * 保留原教會、訂單、金額和付款方式。寫入後以原鍵讀回並驗證。任何終態後的更新一律拒絕。
  * 信任與隔離：只有產品已驗的教會及供應商證據可呼叫本轉接器。固定幣別與狀態欄位按 CR-A-005 映射。
- * 不接收請求本文、金鑰、權杖或付款頁。供應商診斷文字由呼叫端先確認為非機密，再按已發布欄位界限保存。
+ * 不接收請求本文、金鑰、權杖或付款頁。只有驗證相符的原單可附供應商診斷，再拒絕超長、疑似憑據或含付款資料的文字。
  * 資源與驗證：每操作只借用一個同步 SDK 租約，容器擁有 manager。檢查呼叫端取消後才啟動寫入；
  * 已送出的寫入先讀回才歸還，避免把取消誤報成未寫入。未知失敗保留原例外，故障租約淘汰，不跨請求保留資料。
  * 合成測試驗證鍵與欄位、跨產品及組織拒絕、CAS、結果確認和釋放。部署接線須有線 C 的實機守門與讀回證據。
  */
 using System.Globalization;
 using System.ServiceModel;
+using System.Text.RegularExpressions;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
+using SpeechMessage.Payments.Diagnostics;
 using SpeechMessageProducts.GoodShepherd.Core.Activation;
 using ToolUtilityNameSpace.Dataverse;
 using ToolUtilityNameSpace.Diagnostics;
@@ -23,7 +25,7 @@ using ToolUtilityNameSpace.Diagnostics;
 namespace SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 
 /// <summary>在受控測試組織內讀取原付款意圖，並以正式鍵和版本維持跨主機唯一性。</summary>
-internal sealed class D365ActivationIntentStore(IDataverseConnectionManager manager, ExceptionDiagnostics diagnostics,
+internal sealed partial class D365ActivationIntentStore(IDataverseConnectionManager manager, ExceptionDiagnostics diagnostics,
     TimeProvider? clock = null)
     : IActivationIntentStore
 {
@@ -123,9 +125,14 @@ internal sealed class D365ActivationIntentStore(IDataverseConnectionManager mana
 
             var update = new Entity(Table, expected.Id) { RowVersion = expected.Version };
             update[StatusField] = new OptionSetValue(WriteStatus(status));
-            CopyDiagnostic(update, "new_providerstatus", evidence?.ProviderStatus, 50);
-            CopyDiagnostic(update, "new_providercode", evidence?.ProviderCode, 64);
-            CopyDiagnostic(update, "new_providermessage", evidence?.ProviderMessage, 2000);
+            if (evidence is { Authenticated: true } && evidence.OrderNumber == expected.OrderNumber &&
+                (!evidence.Amount.HasValue || evidence.Amount == expected.Amount) &&
+                (evidence.Currency is null || evidence.Currency == expected.Currency))
+            {
+                CopyDiagnostic(update, "new_providerstatus", evidence.ProviderStatus, 50);
+                CopyDiagnostic(update, "new_providercode", evidence.ProviderCode, 64);
+                CopyDiagnostic(update, "new_providermessage", evidence.ProviderMessage, 2000);
+            }
             if (evidence is { IsOriginalOrderQuery: true })
                 update["new_lastqueriedon"] = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
             ct.ThrowIfCancellationRequested();
@@ -261,12 +268,19 @@ internal sealed class D365ActivationIntentStore(IDataverseConnectionManager mana
         }
     }
 
-    /// <summary>保留已清理的供應商文字原值；缺值不覆蓋已保存的診斷，超過發布界限或含控制字元時拒絕寫入該欄。</summary>
+    /// <summary>只保留可安全原樣保存的供應商文字，缺值與敏感內容都不得覆蓋既有診斷。</summary>
     private static void CopyDiagnostic(Entity row, string field, string? value, int limit)
     {
-        if (value is { Length: > 0 } && value.Length <= limit && !value.Any(char.IsControl))
+        if (value is { Length: > 0 } && value.Length <= limit && !value.Any(char.IsControl) &&
+            !SensitiveDiagnostic().IsMatch(value) &&
+            PaymentDiagnosticsSanitizer.Sanitize(new Dictionary<string, string> { [field] = value })[field] == value)
             row[field] = value;
     }
+
+    /// <summary>拒絕付款導向、憑據欄位及疑似憑據的長字串，避免將部分遮罩的銀行機密寫入稽核。</summary>
+    [GeneratedRegex(@"https?://|www\.|@|[a-z0-9_+/=-]{24,}|(?:token|OTP|CVV|CVC|CardNo|password|secret|key)\s*[:=：]",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex SensitiveDiagnostic();
 
     /// <summary>原始訂單由本資料層產生，必須可無損查回，不接受替代拼寫或外部任意字串。</summary>
     private static string ValidOrder(string order) =>

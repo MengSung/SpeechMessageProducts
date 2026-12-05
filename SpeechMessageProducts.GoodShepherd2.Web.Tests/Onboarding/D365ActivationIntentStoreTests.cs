@@ -197,6 +197,36 @@ public sealed class D365ActivationIntentStoreTests : IAsyncLifetime, IAsyncDispo
         sdk.Verify(service => service.Execute(It.IsAny<UpdateRequest>()), Times.Once);
     }
 
+    /// <summary>在未知查詢中注入異筆原單或含敏感字樣的回應。只保存可驗的原單診斷，未知狀態與 UTC 仍可寫入。</summary>
+    [Theory]
+    [InlineData(true, "Bank is processing", "Bank is processing")]
+    [InlineData(false, "Bank is processing", null)]
+    [InlineData(true, "PayToken=synthetic-only", null)]
+    [InlineData(true, "CVV: 000", null)]
+    [InlineData(true, "checkout https://sandbox.example.test/secret", null)]
+    public async Task Intent_UnknownDiagnostics_RequireOriginalOrderAndSafeText(bool sameOrder, string message, string? savedMessage)
+    {
+        var row = IntentRow();
+        row["new_intentstatus"] = new OptionSetValue(100000001);
+        sdk.Setup(service => service.Execute(It.IsAny<RetrieveRequest>())).Returns(() => Read(row));
+        sdk.Setup(service => service.Execute(It.IsAny<UpdateRequest>())).Returns((OrganizationRequest request) =>
+        {
+            var target = Assert.IsType<UpdateRequest>(request).Target;
+            Assert.Equal(savedMessage, target.GetAttributeValue<string>("new_providermessage"));
+            Assert.Equal(sameOrder ? "Pending" : null, target.GetAttributeValue<string>("new_providerstatus"));
+            Assert.Equal(100000001, target.GetAttributeValue<OptionSetValue>("new_intentstatus").Value);
+            Assert.Contains("new_lastqueriedon", target.Attributes.Keys);
+            row.RowVersion = "8";
+            return new UpdateResponse();
+        });
+        var store = CreateStore();
+        var intent = Assert.IsType<ActivationIntent>(await store.FindByTenantAsync(tenant, default));
+        var query = new ActivationPaymentEvidence(true, sameOrder ? intent.OrderNumber : Guid.NewGuid().ToString("N"),
+            null, null, ActivationPaymentStatus.Unknown, false, "Pending", null, message) { IsOriginalOrderQuery = true };
+        var saved = Assert.IsType<ActivationIntent>(await store.TryRecordAsync(intent, ActivationPaymentStatus.Unknown, query, default));
+        Assert.Equal("8", saved.Version);
+    }
+
     /// <summary>注入不同組織的正式識別，驗證不取得付款列、不建立訂單。</summary>
     [Fact]
     public async Task Intent_WrongOrganization_StopsBeforeDataAccess()

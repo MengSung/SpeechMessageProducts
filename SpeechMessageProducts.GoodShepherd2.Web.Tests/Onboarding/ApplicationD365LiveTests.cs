@@ -83,8 +83,8 @@ public sealed class ApplicationD365LiveTests(ITestOutputHelper output)
         }
     }
 
-    /// <summary>短期開啟具名 User Secrets 來源，僅當產品兩欄皆空才借用部署設定，不註冊重新載入。</summary>
-    private static IConfigurationRoot OpenConnectionConfiguration()
+    /// <summary>提供線 A 的 goodshepherd20 驗收組態，只有產品兩欄皆空才借部署設定，且不重新載入。</summary>
+    internal static IConfigurationRoot OpenConnectionConfiguration()
     {
         var product = new ConfigurationBuilder().AddUserSecrets("SpeechMessage.GoodShepherd2.Web", reloadOnChange: false).Build();
         using var productOwner = (IDisposable)product;
