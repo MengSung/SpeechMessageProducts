@@ -69,6 +69,14 @@ for (const hint of ['', '?applicationId=' + applicationId]) {
     });
 }
 
+test('宮格方案只帶顯示偏好，查找 API 與頁面探測不收此值', async () => {
+    const page = createPage('?mode=paid', () => resolved(applicationId));
+    await start(page.win);
+    assert.equal(page.calls[1].path, '/api/onboarding/activate/entry');
+    assert.equal(page.calls[2].path, '/liff/apply/activate.html');
+    assert.deepEqual(page.navigation, ['/liff/apply/activate.html?applicationId=' + applicationId + '&mode=paid']);
+});
+
 test('核准通知的提示與回應不同時不改為開啟另一案', async () => {
     const page = createPage('?applicationId=' + applicationId, () => resolved(otherId));
     await start(page.win);

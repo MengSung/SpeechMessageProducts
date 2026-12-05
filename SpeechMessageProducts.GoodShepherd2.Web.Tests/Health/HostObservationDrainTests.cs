@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：F11 一百事件跨四接點共同排空的離線整合，使用真正 queue、排程 scoped 核心、SDK 觀測殼與 F5 Gateway，而非直接 Track 四個票據冒稱整合。
-主要功能與流程：事件進真 queue，由測試專用 handler 呼叫真 ScheduledJobDispatcher 的 scoped 核心，再由 scheduled handler 把同一 wh correlation 交主機 Gateway 及真發送紀錄 adapter。HTTP barrier 期間四個計數均在途；解除後一百筆完成並逐筆核對 correlation、lease、request／response 與 scope 清理。另注入 HTTP、SDK 故障及 caller 取消。T00 單案通知以合成 SDK 及傳輸核對，駁回只送給當案申請人。
+主要功能與流程：事件進真 queue，由測試專用 handler 呼叫真 ScheduledJobDispatcher 的 scoped 核心，再由 scheduled handler 把同一 wh correlation 交主機 Gateway 及真發送紀錄 adapter。HTTP barrier 期間四個計數均在途；解除後一百筆完成並逐筆核對 correlation、lease、request／response 與 scope 清理。另注入 HTTP、SDK 故障及 caller 取消。T00 單案通知以合成 SDK 及傳輸核對，核准及駁回只送給當案申請人。
 使用邊界與維護：排程持久 SQL／Hangfire worker 沒有啟動，本案只驗其真 scope 執行接點，不能冒稱 F4 SQL 實機。反射只呼叫正式私有 scoped 方法，沒有複製產品邏輯或載入外部組件。全部資料合成；finally 解除 barrier、await queue Stop／Dispose 與所有工作，再關 DI 及 fixture，不遺棄 Task 或保留使用者狀態。
 */
 using System.Reflection;
@@ -84,11 +84,13 @@ public sealed class HostObservationDrainTests
             roster.Verify(x => x.IsOperatorAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
-    /// <summary>使用真 F5 核對駁回通知。即使替代收件人通過 F8，也不可收到非本人案件的駁回說明。</summary>
+    /// <summary>使用真 F5 核對核准及駁回。具 F8 權限的替代收件人也不可收到其他申請人的通知。</summary>
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task PlatformPush_RejectionOnlyTargetsCaseApplicant(bool sameApplicant)
+    [InlineData("onboarding-approved", true)]
+    [InlineData("onboarding-approved", false)]
+    [InlineData("onboarding-rejected", true)]
+    [InlineData("onboarding-rejected", false)]
+    public async Task PlatformPush_PrivateApplicationNotificationOnlyTargetsCaseApplicant(string operationType, bool sameApplicant)
     {
         await using var fixture = new PushObservationFixture();
         using var t00 = new SpeechMessageOaWebhookConfiguration("1234", "synthetic-webhook", "synthetic-t00");
@@ -100,8 +102,8 @@ public sealed class HostObservationDrainTests
             PlatformApplicationId = fixture.Application
         };
         string recipient = PushObservationFixture.User(sameApplicant ? 1 : 2);
-        string operation = FormattableString.Invariant($"onboarding-rejected:{fixture.Application:N}:7");
-        var result = await gateway.SendAsync(scope, [recipient], [new TextMessage("合成駁回說明")],
+        string operation = $"{operationType}:{fixture.Application:N}:7";
+        var result = await gateway.SendAsync(scope, [recipient], [new TextMessage("合成案件專屬通知")],
             MessageCategory.Transactional, operation, CancellationToken.None);
 
         Assert.Equal(sameApplicant ? PushRejectedReason.None : PushRejectedReason.ForeignRecipient, result.RejectedReason);

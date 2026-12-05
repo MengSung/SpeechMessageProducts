@@ -1,8 +1,8 @@
 /*
 檔案整體說明
-目的與定位：驗證 T00 A0 RichMenu catalog 只輸出規劃書核定的五個固定入口、預設選單及確定來源圖稿。
+目的與定位：驗證 T00 A0 RichMenu catalog 輸出 A0 的五個固定入口與 3a 啟用入口，並維持唯一預設選單與確定來源圖稿。
 主要流程：每案建立獨立 IConfiguration、WebRoot PhysicalFileProvider 與 IWebHostEnvironment mock，直接讀取真實產品 catalog；另以合成 LINE adapter 驗證共用 provisioning 確實建立 A0 並指為預設。
-故障注入與決定性斷言：LIFF ID 含 URL 控制字元時目錄拒絕；有效設定只回一個 A0 default、五個以目錄斜線結尾的固定 URI action 與同尺寸區域；結尾斜線確保資訊頁相對導覽留在 LIFF app base path；PNG stream 簽章及 2500×1686 維持一致；不同呼叫取得不同 RichMenu 與獨立可讀 stream。
+故障注入與決定性斷言：LIFF ID 含 URL 控制字元時目錄拒絕；有效設定只回一個 A0 default 與一張非預設 3a，A0 有五個以目錄斜線結尾的固定 URI action 與同尺寸區域；結尾斜線確保資訊頁相對導覽留在 LIFF app base path；PNG stream 簽章及 2500×1686 維持一致；不同呼叫取得不同 RichMenu 與獨立可讀 stream。
 資源與隔離：每個案例擁有 ConfigurationRoot、PhysicalFileProvider、definition 與圖片 stream，using／await using 關閉所有 owner；不保存 request、申請人或租戶資料，也不連 T00、D365、SQL 或金流。
 */
 using System;
@@ -21,18 +21,18 @@ using Xunit;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Webhooks.SpeechMessageOa;
 
-/// <summary>驗證 A0 catalog 的固定目標、純設定信任邊界及 PNG 資源生命週期。</summary>
+/// <summary>驗證 A0 與 3a 的固定目標、純設定信任邊界及 PNG 資源生命週期。</summary>
 public sealed class SpeechMessageOaA0RichMenuCatalogTests
 {
     private const string LiffId = "synthetic-speechmessage-liff-id";
 
-    /// <summary>catalog 只產生單一 A0 default，所有五個 action 精確指向申請 LIFF 固定路由鍵。</summary>
+    /// <summary>catalog 只將 A0 設為預設，所有五個 action 精確指向申請 LIFF 固定路由鍵。</summary>
     [Fact]
     public async Task Catalog_ReturnsOneDefaultA0WithFiveFixedDestinations()
     {
         using var assets = CreateAssets(LiffId, out var catalog);
 
-        var definition = Assert.Single(await catalog.GetDefinitionsAsync());
+        var definition = Assert.Single(await catalog.GetDefinitionsAsync(), menu => menu.IsDefault);
         Assert.Equal("A0", definition.MenuKey);
         Assert.Equal("speechmessage-oa-a0", definition.AliasId);
         Assert.True(definition.IsDefault);
@@ -50,13 +50,36 @@ public sealed class SpeechMessageOaA0RichMenuCatalogTests
         Assert.Equal("https://liff.line.me/" + LiffId + "/contact/", actions["聯絡我們"]);
     }
 
+    /// <summary>驗證 3a 僅在兩個方案熱區進入獨立頁，連結不含案件；圖稿有界且與 2500×1686 熱區一致。</summary>
+    [Fact]
+    public async Task Catalog_ActivationMenuUsesSameLiffAndIsNeverDefault()
+    {
+        using var assets = CreateAssets(LiffId, out var catalog);
+        var menus = await catalog.GetDefinitionsAsync();
+        Assert.Equal(2, menus.Count);
+        var activation = Assert.Single(menus, menu => menu.MenuKey == "3a");
+        Assert.False(activation.IsDefault);
+        Assert.Equal(7, activation.RichMenu.Areas.Count);
+
+        var urls = activation.RichMenu.Areas.Select(area => Assert.IsType<UriTemplateAction>(area.Action).Uri).ToArray();
+        Assert.Contains($"https://liff.line.me/{LiffId}/activate/?mode=trial", urls);
+        Assert.Contains($"https://liff.line.me/{LiffId}/activate/?mode=paid", urls);
+        Assert.All(urls, url => Assert.StartsWith($"https://liff.line.me/{LiffId}/", url, StringComparison.Ordinal));
+        await using var image = await activation.PngImageStreamFactory(CancellationToken.None);
+        Assert.InRange(image.Length, 25, 1_000_000);
+        var header = new byte[24];
+        await image.ReadExactlyAsync(header);
+        Assert.Equal(2500, BinaryPrimitives.ReadInt32BigEndian(header.AsSpan(16, 4)));
+        Assert.Equal(1686, BinaryPrimitives.ReadInt32BigEndian(header.AsSpan(20, 4)));
+    }
+
     /// <summary>圖稿 stream 每次各自開啟；PNG 固定尺寸與 RichMenu 碰撞區域一致並可重複讀取。</summary>
     [Fact]
     public async Task Catalog_ImageStream_IsIndependentAndMatchesLongMenuDimensions()
     {
         using var assets = CreateAssets(LiffId, out var catalog);
-        var first = Assert.Single(await catalog.GetDefinitionsAsync());
-        var second = Assert.Single(await catalog.GetDefinitionsAsync());
+        var first = Assert.Single(await catalog.GetDefinitionsAsync(), menu => menu.IsDefault);
+        var second = Assert.Single(await catalog.GetDefinitionsAsync(), menu => menu.IsDefault);
 
         Assert.NotSame(first.RichMenu, second.RichMenu);
         await using var firstImage = await first.PngImageStreamFactory(CancellationToken.None);
@@ -107,7 +130,11 @@ public sealed class SpeechMessageOaA0RichMenuCatalogTests
             .Returns(Task.CompletedTask);
         processor.InSequence(sequence).Setup(value => value.SetDefaultRichMenuAsync(menuId)).Returns(Task.CompletedTask);
 
-        var workflow = new LineRichMenuProvisioningWorkflow(catalog, processor.Object, new InMemoryLineRichMenuIdCache());
+        var preview = await catalog.GetDefinitionsAsync();
+        var defaultOnly = new Mock<ILineRichMenuCatalog>(MockBehavior.Strict);
+        defaultOnly.Setup(value => value.GetDefinitionsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { Assert.Single(preview, menu => menu.IsDefault) });
+        var workflow = new LineRichMenuProvisioningWorkflow(defaultOnly.Object, processor.Object, new InMemoryLineRichMenuIdCache());
         var result = await workflow.SyncAsync();
 
         Assert.Equal(LineRichMenuSyncOutcome.Created, Assert.Single(result.Items).Outcome);

@@ -29,7 +29,10 @@
                 return;
             }
 
-            const [hint, duplicate] = new win.URLSearchParams(win.location.search).getAll('applicationId');
+            const query = new win.URLSearchParams(win.location.search);
+            const [hint, duplicate] = query.getAll('applicationId');
+            const [mode, duplicateMode] = query.getAll('mode');
+            const preferred = duplicateMode === undefined && (mode === 'trial' || mode === 'paid') ? mode : null;
             if (duplicate !== undefined || (hint !== undefined && !liffRouter.isGuid(hint)))
                 throw new Error('Invalid activation case hint');
             const token = win.liff.getIDToken();
@@ -50,7 +53,8 @@
                 return;
             }
             if (probe !== 'available') throw new Error('Activation page unavailable');
-            win.location.replace(target + '?applicationId=' + encodeURIComponent(id));
+            const preference = preferred === null ? '' : '&mode=' + preferred;
+            win.location.replace(target + '?applicationId=' + encodeURIComponent(id) + preference);
         } catch (_error) {
             if (!scope.closed) status.textContent = '無法開啟這筆申請的啟用方案。';
         } finally {

@@ -128,7 +128,8 @@ public sealed class SpeechMessageOaWebhookEndpointTests
 
         var catalog = host.Services.GetRequiredService<ILineRichMenuCatalog>();
         var definitions = await catalog.GetDefinitionsAsync();
-        var a0 = Assert.Single(definitions);
+        var a0 = Assert.Single(definitions, menu => menu.IsDefault);
+        Assert.Contains(definitions, menu => menu.MenuKey == "3a" && !menu.IsDefault);
         Assert.Equal("A0", a0.MenuKey);
         Assert.True(a0.IsDefault);
 

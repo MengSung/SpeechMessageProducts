@@ -5,7 +5,7 @@
  * 使用邊界與維護：固定平台帳戶及頻道由 Host 設定提供，簽章金鑰在測試內即時產生。錯頻道、變造動作、撤權、舊卡及重送全部驗證寫入次數。注入停用、取消測試旗標或換成不同 ID 的平台帳戶，須在查詢 Contact 前拒絕。
  * 資源與驗證：SDK 租約透過合成計數核對歸還；事件 scope 與 127.0.0.1 Host 皆確定處置。測試不連 LINE 或 D365。
  * 租約故障案例：從 Host 的事件 scope 借用正式核驗處理器，注入同步查詢逾時、呼叫端取消及歸還失敗。核對原例外、淘汰與歸還順序，並確認讀取失敗或歸還失敗都不交付營運身分。
- * 最終決定案例：合成 SDK 讀回 F9 的正式識別、發行結構與條件更新，真 F9 和產品處理器共用此 Host。竄改憑證、核驗未完整、撤權與重送各驗寫入界線，並核對帳戶配發替身只接收原案。推播亦以單案替身驗收件人。
+ * 最終決定案例：合成 SDK 讀回 F9 的正式識別、發行結構與條件更新，真 F9 和產品處理器共用此 Host。竄改憑證、核驗未完整、撤權與重送各驗寫入界線，並核對帳戶配發與 3a 操作只接收原案。推播替身在核准通知到達時驗證 3a 已先切換，並檢查收件人。
  */
 using System.Collections.Concurrent;
 using System.Diagnostics;
@@ -17,6 +17,7 @@ using System.Text.Json;
 using LineMessagingProcessor.AspNetCore.Webhooks;
 using LineMessagingProcessor.AspNetCore.Webhooks.Queue;
 using LineMessagingProcessor.Core.Gateway;
+using LineMessagingProcessor.RichMenus;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -402,7 +403,11 @@ public sealed class VerificationPostbackHostingTests
         provisioning.Setup(p => p.EnsureTenantAsync(
             It.Is<TenantApplication>(row => row.Id == caseRow.Id && row.Status == ApplicationStatus.Approved),
             It.IsAny<CancellationToken>())).ReturnsAsync(Guid.NewGuid());
-        var push = new RecordingApprovalPush(platform, caseRow.Id);
+        var menus = new Mock<ILineRichMenuAssignmentWorkflow>(MockBehavior.Strict);
+        menus.Setup(workflow => workflow.AssignOrThrowAsync(OperatorLineId, "3a", It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        var push = new RecordingApprovalPush(platform, caseRow.Id, () =>
+            menus.Verify(workflow => workflow.AssignOrThrowAsync(OperatorLineId, "3a", It.IsAny<CancellationToken>()), Times.Once));
         int directoryOpened = 0, directoryClosed = 0;
         var channelSource = new Mock<IChannelDirectorySource>(MockBehavior.Strict);
         channelSource.SetupGet(s => s.Product).Returns(Product);
@@ -434,6 +439,7 @@ public sealed class VerificationPostbackHostingTests
             services.AddSingleton(roster.Object);
             services.AddSingleton(store.Object);
             services.AddSingleton(provisioning.Object);
+            services.AddSingleton(menus.Object);
             services.AddSingleton<IPlatformApplicationPush>(push);
             services.AddSingleton(CreateDeduplicator());
         }, new Dictionary<string, string?>
@@ -443,6 +449,7 @@ public sealed class VerificationPostbackHostingTests
             ["ThreeProducts:Line:T00:ChannelId"] = T00,
             ["ThreeProducts:Line:T00:ChannelSecret"] = ChannelSecret,
             ["ThreeProducts:Line:T00:ChannelAccessToken"] = "synthetic-approval-access",
+            ["ThreeProducts:Line:SpeechMessageLogin:LiffId"] = "synthetic-speechmessage-liff-id",
             [VerificationHosting.PlatformAccountKey] = platform.ToString("D"),
             [VerificationHosting.SigningKey] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
         });
@@ -467,6 +474,12 @@ public sealed class VerificationPostbackHostingTests
         provisioning.Verify(p => p.EnsureTenantAsync(It.IsAny<TenantApplication>(), It.IsAny<CancellationToken>()), Times.Once);
         Assert.Collection(push.Deliveries,
             delivery => Assert.Equal(("請完成三項核驗後再核准。", "wh-incomplete-checklist"), delivery),
+            delivery =>
+            {
+                Assert.EndsWith($"https://liff.line.me/synthetic-speechmessage-liff-id/activate/?applicationId={caseRow.Id:D}",
+                    delivery.Text, StringComparison.Ordinal);
+                Assert.Equal($"onboarding-approved:{caseRow.Id:N}:2", delivery.EventKey);
+            },
             delivery => Assert.Equal(("此審核已有決定。", "wh-valid-f9-approval"), delivery));
         var queue = Assert.IsType<BoundedWebhookEventQueue>(host.Queue);
         await host.DisposeAsync();
@@ -479,7 +492,7 @@ public sealed class VerificationPostbackHostingTests
     }
 
     /// <summary>僅接收當案、當頻道及當審核者的合成推播，不持有 HTTP 傳輸或其他主機資料。</summary>
-    private sealed class RecordingApprovalPush(Guid expectedPlatform, Guid expectedApplication) : IPlatformApplicationPush
+    private sealed class RecordingApprovalPush(Guid expectedPlatform, Guid expectedApplication, Action verifyMenu) : IPlatformApplicationPush
     {
         /// <summary>本案例的有限回覆及已驗事件鍵，於 queue 排空後讀取。</summary>
         public List<(string Text, string EventKey)> Deliveries { get; } = [];
@@ -493,6 +506,7 @@ public sealed class VerificationPostbackHostingTests
             Assert.Equal(T00, channelId);
             Assert.Equal(expectedApplication, applicationId);
             Assert.Equal(OperatorLineId, recipientId);
+            if (operationKey.StartsWith(ReviewApprovalFollowUp.OperationPrefix, StringComparison.Ordinal)) verifyMenu();
             Deliveries.Add((text, operationKey));
             return Task.FromResult(true);
         }

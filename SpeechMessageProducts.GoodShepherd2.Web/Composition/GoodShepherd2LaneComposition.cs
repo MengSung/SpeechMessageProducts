@@ -98,9 +98,13 @@ internal static class GoodShepherd2LaneComposition
                 var review = new ReviewService(store, provider.GetRequiredService<IReviewOperatorRoster>(),
                     provider.GetRequiredService<ITenantProvisioning>(), provider.GetRequiredService<IOnboardingClock>(),
                     GoodShepherd2Product.Name);
-                var rejection = new ReviewRejectionFollowUp(store, provider.GetRequiredService<IPlatformApplicationPush>(),
-                    provider.GetRequiredService<ILineRichMenuAssignmentWorkflow>(), platformId, channel!);
-                return new ReviewPostbackHandler(review, platformId, rejection);
+                var push = provider.GetRequiredService<IPlatformApplicationPush>();
+                var menus = provider.GetRequiredService<ILineRichMenuAssignmentWorkflow>();
+                var rejection = new ReviewRejectionFollowUp(store, push, menus, platformId, channel!);
+                var approval = new ReviewApprovalFollowUp(store, push, menus, platformId, channel!,
+                    provider.GetRequiredService<IConfiguration>()[
+                        Webhooks.SpeechMessageOa.SpeechMessageOaA0RichMenuCatalog.LiffIdKey]);
+                return new ReviewPostbackHandler(review, platformId, rejection, approval);
             });
         }
 

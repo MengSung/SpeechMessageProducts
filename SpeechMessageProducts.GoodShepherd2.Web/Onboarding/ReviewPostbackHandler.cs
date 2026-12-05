@@ -1,7 +1,7 @@
 /*
  * 檔案整體說明
  * 目的與定位：將 G1-2 的 F9 開通審核記錄轉為產品審核命令，提供消耗憑證前的唯讀預檢及確認 F9 決定後的案件寫入。
- * 主要流程：核對固定平台、F8 身分、案件實體、用途及 C-027 的內容版本，再委派 ReviewService 重讀營運資格及案件。舊版或核驗不完整由產品服務拒絕。駁回原因必須由 F9 的權威資料解析。只對已確認的原駁回等待 F5 與 A0 接續。
+ * 主要流程：核對固定平台、F8 身分、案件實體、用途及 C-027 的內容版本，再委派 ReviewService 重讀營運資格及案件。舊版或核驗不完整由產品服務拒絕。駁回原因必須由 F9 的權威資料解析。只對已確認的原駁回等待 F5 與 A0 接續，核准則等帳戶配發確認後指派 3a 並通知。
  * 信任與隔離：只接受 F9 分派器傳入的已驗資料，無 Webhook 或 HTTP 公開入口，不自行解析 LINE 事件、token 或原因索引。重送時傳入同一權威 F9 記錄與其已保存的決定，案件 CAS 與配發冪等由產品服務處理。三項核驗按鈕走獨立的 C-029 路徑。
  * 資源與驗證：所有資料限當次呼叫，不持有 Actor、案件、SDK、背景工作或快取。F9 歸還自有租約後才呼叫產品預檢及續作，並等待結果及傳遞取消。合成測試覆蓋預檢、駁回、舊版本和跨平台拒絕。Host Webhook 註冊與實機需另驗。
  */
@@ -13,7 +13,7 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 
 /// <summary>將固定平台的最終 F9 決定送往好牧人開通審核。</summary>
 internal sealed class ReviewPostbackHandler(ReviewService review, Guid platformAccountId,
-    ReviewRejectionFollowUp rejectionFollowUp) : IApprovalTypedEventProcessor
+    ReviewRejectionFollowUp rejectionFollowUp, ReviewApprovalFollowUp? approvalFollowUp = null) : IApprovalTypedEventProcessor
 {
     /// <summary>依權威審核列辨識固定平台、案件種類與正式識別，不讀取 Webhook 本文。</summary>
     bool IApprovalTypedEventProcessor.CanHandle(ApprovalTypedEvent approvalEvent) =>
@@ -84,12 +84,14 @@ internal sealed class ReviewPostbackHandler(ReviewService review, Guid platformA
         return apply ? ApplyDecisionAsync(command, reviewer.ContactId, ct) : review.ValidateAsync(command, reviewer.ContactId, ct);
     }
 
-    /// <summary>先完成產品決定，再接續相符的駁回。唯讀預檢及不符的重播均不會走這個後續作業。</summary>
+    /// <summary>先完成產品決定及帳戶配發，再接續相符的核准或駁回。唯讀預檢及不符的重播不執行通知。</summary>
     private async Task<ReviewResult> ApplyDecisionAsync(ReviewCommand command, Guid reviewerId, CancellationToken ct)
     {
         var result = await review.DecideAsync(command, reviewerId, ct).ConfigureAwait(false);
         if (result.RejectionConfirmed)
             await rejectionFollowUp.CompleteAsync(command, reviewerId, ct).ConfigureAwait(false);
+        if (approvalFollowUp is not null && result.TenantAccountId is { } tenantId && tenantId != Guid.Empty)
+            await approvalFollowUp.CompleteAsync(command, reviewerId, ct).ConfigureAwait(false);
         return result;
     }
 }
