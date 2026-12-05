@@ -1,5 +1,27 @@
 # GS2 G1-0a 回報：接線盤點與骨架
 
+- 狀態：完成（測試環境實機）
+- 開始／完成：2026-12-03 19:09 Asia/Taipei (UTC+08:00)／2026-12-04 00:34 Asia/Taipei (UTC+08:00)
+- 本包起點 → 原報告前 HEAD：`25aa562383fec1905d50cb86094c66ecf8cc5874` → `599449ec997fc3c74375ebf8219abfd0c20aa9a7`
+- 時間盒：2 個工作天。原回合未獨立記錄實際投入的工作天數。
+
+## 01A 驗收對照
+
+2026-12-06 02:25 Asia/Taipei (UTC+08:00) 在隔離整合候選 `cfb89aaa66e662ac40dda28e09a2e3476e59d564` 複驗，Web Release 通過 12／12，零失敗及略過。
+
+| 測試 | 預期 | 結果 |
+|---|---|---|
+| `Composition_AllLaneExtensionsRegistered` | 三條線的 Add 與 Map 各呼叫一次 | 讀 Program 原始碼核對六個入口，各一次。 |
+| `Composition_ProgramCsHasOnlyLaneEntryPoints` | 使用固定接線入口及線別設定 | 核對六個接線呼叫與三份必載設定。原始碼以既有設定判斷是否補預設值。 |
+| `Dispatcher_TwoHandlersSamePrefix_FailsAtStartup` | 重疊前綴使啟動失敗 | 三個重疊及巢狀前綴案例均拒絕。另驗 hosted work 尚未啟動。 |
+| `Dispatcher_NoHandler_NoReply` | 無 handler 時不回覆、不推播 | 交給分派器的訊息無匹配前綴，候選 handler 呼叫次數為零。 |
+| `Routes_Unauthenticated_401Or403` | 匿名白名單外 API 回 401 或 403 | 列舉目前端點及 middleware 路由，核對白名單無孤立路徑及方法。C-001 的設定路徑限 GET，回 200 且只含公開設定。C-045 另核定付款回跳限 POST，驗簽、查單額度與啟用依 G1-3。 |
+| `Routes_Unimplemented_404` | 未實作 API 回 404 | 合成 Host 回 404。 |
+| `Build_Net462AndNet10_Green` | Core 兩個目標框架建置通過 | 沿用下列原回合 Core Release 與全方案建置回執。 |
+| `Deploy_Skeleton_ReadyOk` | 測試站 HTTPS ready 與 LIFF 首頁可達 | 原部署 `d0b86159174ee8c5f0301321c2252902a9651fda` 已驗兩條 HTTPS 路徑皆 200。後續具名測試已探索，沿用原實機回執。 |
+
+資源檢查確認動態埠可重新綁定、背景工作停止、SDK 租約及暫存目錄歸零。本輪證據為 `G1-0a/01a-criterion-reconciliation-20261206-022355/summary.json`，SHA-256 `3A919C7CADB9109D781130E8E4EEE59A9216CE8A90A84BFE58655C34B1BE0027`，含 TRX 與原部署及建置回執雜湊。外部雙模型審查因供應商額度不足未完成。
+
 - 2026-12-05 23:25 Asia/Taipei (UTC+08:00)｜接線驗收及線 A 文件候選 c1bcde450e4a9bbbe89baaef68dfe0d38d4a95e9 已從遠端 88e109a23 重建。Release 全方案串行 32 組 13,198 項通過，零失敗、零略過，建置 0 錯誤及 67 則警告。Web 離線 1,094／1,094，具名部署案例只探索，進度頁 28／28，兩個頁面已實際渲染；65 個方案專案唯一、檔案說明及異動編碼通過。回執 G1-0a/integration-candidate-c1bcde450，建置 SHA-256 4B6639E08AD49A1C6C4C59B0940D47DF06B61DF26D08F189A55FCC608751689A、測試 SHA-256 AC28FF30001CA5B8307BE637A1F0F29A405F704FC1CD04EF792EF3025F3FF672。整合工作樹仍待原修改者清理及線 C 通知。
 
 - 2026-12-05 23:04 Asia/Taipei (UTC+08:00)｜補齊 01A 的具名 `Deploy_Skeleton_ReadyOk`。借用線 A 的 G1-0a D365 鎖，只讀固定測試站就緒與 LIFF 首頁。Web Release 離線 1,161／1,161，`LiveGS2&WP=G1-0a` 探索列出此案。本輪只建置、跑離線及探索具名入口。部署及 HTTPS 200 實機沿用原回執 `d0b861591`，已知該輪工作站直連逾時，當時於 D365APP01 以固定 SNI 完成讀回。新回執 G1-0a/readiness-discovery-20261205-230419，Web SHA-256 9F99F430BB6DC7B8DAA9DD6F0498B0F78BAE3202CB3527D22D5D4C2C6C9334DE，探索 SHA-256 C5A282E6D67911C48932487E623AC74DA2E8FC3C89878EB85A49FC0EBF556E2A。
@@ -21,7 +43,7 @@
 
 ## 核定例外
 
-- 計畫 01A 的匿名 API 通用敘述按使用者決定修正解讀（Claude 補登 C-001）。唯讀 GET `/api/liff/config` 是唯一匿名例外；集中白名單與 EndpointDataSource 路由列舉會拒絕白名單外的匿名 API，並確認公開回應只有非秘密 LIFF 設定。既有匿名 200 契約保留。此決定已記入 `GS2-決策紀錄-線A.md`，依 01 §1 第 7 條與 F6。
+- 計畫 01A 的匿名 API 通用敘述按使用者決定修正解讀（Claude 補登 C-001）。G1-0a 原核定只將唯讀 GET `/api/liff/config` 列為匿名例外；集中白名單與 EndpointDataSource 路由列舉會拒絕白名單外的匿名 API，並確認公開回應只有非秘密 LIFF 設定。既有匿名 200 契約保留。此決定已記入 `GS2-決策紀錄-線A.md`，依 01 §1 第 7 條與 F6。
 - 計畫 01 §4 的 `WebApplicationFactory` 依使用者決定改採同等隔離的 Kestrel／`Program.BuildApplication` 測試 Host（Claude 補登 C-002），不新增測試套件或修改測試專案依賴。此用語修正及限制已記入 `GS2-決策紀錄-線A.md`。
 
 ## 驗證
@@ -40,7 +62,7 @@
 | GoodShepherd.Core `net462`／`net10.0` 建置 | 通過，兩目標 0 warning、0 error |
 | Core.Tests | `net48` 與 `net10.0` 各通過 413／413 |
 | Dynamics Plugins.Tests | `net48` 通過 621／621 |
-| LiveGS2 部署、`/health/ready`、LIFF 首頁 | 通過；整合分支部署與 D365APP01 內固定 HTTPS/SNI 讀回見下節 |
+| 既有測試站部署、`/health/ready`、LIFF 首頁 | 通過。整合分支部署與 D365APP01 內固定 HTTPS／SNI 讀回見下節。後續具名 LiveGS2 案例只探索。 |
 | 外部雙模型審查 | Claude 單模型審查未發現 Critical；重複組合、匿名 verbs、路由列舉、Host 失敗清理與設定測試缺口已修，並新增 F9 `ap=` 專用分派保護。最終雙模型重試時 Gemini 受 403／503 阻擋，Claude 達月度支出上限；`dualModelComplete=false`，不得登記為雙模型審查通過。逐項結果見 `.ccg/tasks/gs2-lane-a-g1/review.md` |
 
 ## 測試站部署與讀回

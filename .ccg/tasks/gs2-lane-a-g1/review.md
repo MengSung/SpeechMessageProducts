@@ -1,5 +1,7 @@
 # 線 A G1 審查紀錄
 
+- 2026-12-06 02:25 Asia/Taipei (UTC+08:00)｜G1-0a 已補齊 01A 對照，候選 cfb89aaa6 的定向 Web Release 12／12，含匿名例外方法及 Host 資源釋放。沿用 d0b861591 既有測試站部署及嚴格 HTTPS 200 回執。摘要 G1-0a/01a-criterion-reconciliation-20261206-022355/summary.json，SHA-256 3A919C7CADB9109D781130E8E4EEE59A9216CE8A90A84BFE58655C34B1BE0027。無新部署。外部雙模型審查因供應商額度不足未完成。
+
 - 2026-12-06 02:20 Asia/Taipei (UTC+08:00)｜G1-2 以候選 359627700 重驗並補齊 01A 六項驗收。Core Release 雙目標各 5／5、Web 3／3，含兩個真實 Kestrel 合成案例。回執 G1-2/01a-criterion-reconciliation-20261206-021933/summary.json，SHA-256 `8C3A59C6B1B92E6EF6BBEC6A873ECBD3A696CCC81B8D3E57EFAC10FDF0D7AB1A`。T00、已發布父 Action、同輪 F12、正式簽章與清理仍待。外部雙模型審查因供應商額度不足未完成。
 
 - 2026-12-06 02:05 Asia/Taipei (UTC+08:00)｜線 C 的三線組合樹 `c00b4d58d3ae` 串行 Release 全方案 32 組、13,411 項通過，零失敗及略過。建置 0 錯誤、68 則警告，次要文件、編碼、方案、M2 基線及進度守門通過。原回執 `M2/cx013-combined-gate-20261206-014750/test-summary.json`，摘要 SHA-256 `7677CF692FB1ADCB9CC71E574D56E0502C29E9CB501BACD324507B9ADD737D86`，測試 SHA-256 `F751AF746793A008A935ACF4E2199D3A09A0B82FF217B4B811FD60F6E8F7E557`。線 A 五包另以固定測試產物列出 10 個 `LiveGS2` 案例，回執 `G1-5/integration-candidate-16bc2952f/all-g1-live-inventory.json`，SHA-256 `DBFA4DF4E995B70916C7D0B00681493365627F24C6C042036D4D971F8DD4F688`。G1-3 的永豐沙箱三種結果另待銀行權威回執。此次僅探索測試名稱，不新增實機證據。指定組合未推送，仍待整合工作樹清理及實際 HEAD 驗證。外部雙模型審查因供應商額度不足未完成。
