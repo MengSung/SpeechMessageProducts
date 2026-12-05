@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：本檔是好牧人 2.0 線 A 的三線組合根，收攏線 A、B、C 的服務及 HTTP endpoint 入口，並擁有匿名 API 方法清單；不承載教會業務資料。
-主要功能與流程：Program 先註冊共用服務及 F9，呼叫 AddLaneA 將既有審核 handler 保留為 scoped fallback，再以 ChurchMessageDispatcher 接管唯一 queue handler；AddSpeechMessageOaWebhook 在 F3 resolver 前加入固定 T00 secret 分派及 `/webhook/speechmessage` filter，數字 F3 Channel 仍委派原 Dataverse resolver。AddLaneB／C 委派各線模組。Host 建置後 Program 呼叫 MapLaneA／B／C。線 A 註冊受保護的啟用端點，並依部署組態以既有 F4 所有者註冊試用到期工作。當前唯一匿名 API 是唯讀 GET `/api/liff/config`；測試列舉所有 EndpointDataSource `/api/` 路由並掃描明確的 API middleware path literal，與集中清單核對後驗證匿名拒絕及公開回應欄位。此清單範圍只含 `/api/`；簽章驗證的 `/webhook` 與公開唯讀 `/assets` 不屬 API 白名單。
+主要功能與流程：Program 先註冊共用服務及 F9，呼叫 AddLaneA 將既有審核 handler 保留為 scoped fallback，再以 ChurchMessageDispatcher 接管唯一 queue handler；AddSpeechMessageOaWebhook 在 F3 resolver 前加入固定 T00 secret 分派及 `/webhook/speechmessage` filter，數字 F3 Channel 仍委派原 Dataverse resolver。AddLaneB／C 委派各線模組。Host 建置後 Program 呼叫 MapLaneA／B／C。線 A 註冊受保護的啟用端點，並依部署組態以既有 F4 所有者註冊試用到期工作。匿名 API 限唯讀 GET `/api/liff/config` 與 C-045／CX-005 信用卡查證 POST；測試列舉所有 EndpointDataSource `/api/` 路由並掃描明確的 API middleware path literal，核對固定方法與保護邊界。此清單範圍只含 `/api/`；簽章驗證的 `/webhook` 與公開唯讀 `/assets` 不屬 API 白名單。
 輸入與輸出：輸入是 Program 建立並擁有的 WebApplicationBuilder、既有 F9 服務描述子及同一 Host 的 endpoint builder；輸出是固定 DI 註冊、Webhook handler 與 lane 路由接線。核驗 handler 依 Host 固定 T00 與簽章設定接入 dispatcher。固定 T00 須有 F9、簽章核驗、帳戶配發、宮格與 F5 才可組裝產品最終決定，提供明確注入的處理器時仍須驗證平台組態。首張卡須先有最終簽核入口，並使用固定組織的營運名單讀取及同一 F5 出口。端點白名單以不可變唯讀字典暴露給同組件測試，沒有執行期設定或呼叫端輸入。
 使用邊界與維護：不得由 request 推導產品、Channel、Contact 或 Tenant。F9 fallback 與業務 handler 由每事件 queue scope 建立及釋放；啟動 validator 只建立暫存 scope 並立即 Dispose。本檔沒有共享使用者 state、背景 task、快取或長命連線。
 失敗處理與驗證：重複／重疊 handler 前綴、名稱衝突及多個 fallback 在 Host 啟動時 fail closed；匿名清單之外的 API 不得匿名成功。CompositionTests 驗證 Program 固定入口、endpoint 清冊、F12 middleware 路由、404、公開設定資料及 Host 資源排空；這些離線合成測試不代表 LiveGS2。
@@ -32,14 +32,15 @@ internal static class GoodShepherd2LaneComposition
     internal const string F9ApprovalPostbackPrefix = "ap=";
 
     /// <summary>
-    /// 唯一匿名 API 路由清單。該公開端點只回非秘密 LIFF 設定，不回傳 actor、角色、會友或教會資料。
+    /// 集中列出匿名 API。公開 GET 只回非秘密 LIFF 設定；信用卡 POST 依 C-045／CX-005 查證，兩者不回傳私有資料。
     /// 新增匿名 API 前需有使用者決定；測試必須枚舉全部 `/api/` endpoints 並比對此清單。
     /// </summary>
     internal static IReadOnlyDictionary<string, IReadOnlyCollection<string>> AnonymousApiRoutes { get; } =
         new ReadOnlyDictionary<string, IReadOnlyCollection<string>>(
             new Dictionary<string, IReadOnlyCollection<string>>(StringComparer.Ordinal)
             {
-                ["/api/liff/config"] = Array.AsReadOnly(["GET"])
+                ["/api/liff/config"] = Array.AsReadOnly(["GET"]),
+                [ActivationCardReturn.Route] = Array.AsReadOnly(["POST"])
             });
 
     /// <summary>先保留 F9 原 handler，再註冊 queue 唯一 dispatcher 與無使用者資料的啟動 validator。</summary>
@@ -72,6 +73,7 @@ internal static class GoodShepherd2LaneComposition
         ApplyEndpoints.Add(builder);
         ActivationEntry.Add(builder.Services);
         ActivationEndpoints.Add(builder);
+        ActivationCardReturn.Add(builder);
         Webhooks.SpeechMessageOa.SpeechMessageOaWebhookEndpoint.AddSpeechMessageOaWebhook(builder);
         VerificationHosting.Add(builder);
         AddPlatformApprovalPostback(builder);
@@ -150,6 +152,7 @@ internal static class GoodShepherd2LaneComposition
         ApplyEndpoints.Map(endpoints);
         ActivationEntry.Map(endpoints);
         ActivationEndpoints.Map(endpoints);
+        ActivationCardReturn.Map(endpoints);
     }
 
     /// <summary>以原描述子的工廠、實例或型別建立當次 fallback，保留原 lifecycle 並避免遞迴解析 queue handler。</summary>

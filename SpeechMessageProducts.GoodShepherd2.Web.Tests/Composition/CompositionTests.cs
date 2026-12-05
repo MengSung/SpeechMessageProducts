@@ -179,9 +179,10 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
 
         var discoveredPublic = endpoints.Where(path =>
             GoodShepherd2LaneComposition.AnonymousApiRoutes.ContainsKey(path)).ToArray();
-        Assert.Single(discoveredPublic);
-        Assert.Equal("/api/liff/config", Assert.Single(discoveredPublic));
-        Assert.Equal("/api/liff/config", Assert.Single(GoodShepherd2LaneComposition.AnonymousApiRoutes).Key);
+        Assert.Equal(2, discoveredPublic.Length);
+        Assert.Equal("/api/QPayCard/QPayReturnUrl", discoveredPublic[0]);
+        Assert.Equal("/api/liff/config", discoveredPublic[1]);
+        Assert.Equal(discoveredPublic, GoodShepherd2LaneComposition.AnonymousApiRoutes.Keys.Order(StringComparer.Ordinal));
         Assert.Equal(MiddlewareApiRoutes.Select(route => route.Path).Order(StringComparer.Ordinal),
             DiscoverMiddlewareApiRoutes());
         var publicEndpoint = Assert.Single(host.Endpoints.OfType<RouteEndpoint>()
@@ -201,8 +202,8 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
 
         foreach (var (path, methods) in GoodShepherd2LaneComposition.AnonymousApiRoutes)
         {
-            Assert.Equal(AnonymousMethods, methods);
-            Assert.Contains(path, endpoints, StringComparer.Ordinal);
+            Assert.Equal(path == "/api/liff/config" ? "GET" : "POST", Assert.Single(methods));
+            Assert.Equal(methods, apiCalls.Where(call => call.Path == path).Select(call => call.Method));
         }
 
         foreach (var (path, method) in MiddlewareApiRoutes)

@@ -1,5 +1,7 @@
 # GS2-G1-1　音訊科技 OA 與開通申請（線 A）
 
+- 2026-12-05 12:27 Asia/Taipei (UTC+08:00)｜使用者採用 Codex CX-006。沿用下列 goodshepherd20 送件與清理回執。實機待補：獨立 SpeechMessage T00 Messaging API／LINE Login、Webhook 驗證及 A0 手機操作。U1 由使用者準備，到期依 C-008。
+
 - 2026-12-05 09:28 Asia/Taipei (UTC+08:00)｜G1-1 的 goodshepherd20 實機送件通過。兩人並行只建立一筆，另一人只取得末四碼且無法讀回案件。已核對同意時間、已發布欄位、兩個 Active 鍵及兩次直接拒重，測試申請清理至零，測試鎖已釋放。T00 與 A0 仍待 U1 及測試站部署。 L3：`Application_D365_CreateReadbackCleanup` 1/1，exit 0。證據 `g11-d365-20261205-092801.log` SHA-256 `E35469D7ECC50662DEC65EECF862B271EBC910CB88D7323929C46D758BECF8A4`。線 C 09:22 交接 `GS2-C-SECOND-READBACK-001` 文件 SHA-256 `8E87259EEFCC11B9AC30430041E8275EFDFB2A61AC9E8111EE64AF2A2D718F79`，套用後已發布 metadata SHA-256 `F34D4C7E516F5345780CAC427B342BEF2DD1C72C969FBA2A91A65DC2D9EBB4E2`。外部雙模型審查因供應商額度不足未完成。
 
 - 狀態：進行中

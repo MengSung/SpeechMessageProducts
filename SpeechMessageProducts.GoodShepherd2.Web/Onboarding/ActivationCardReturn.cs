@@ -1,0 +1,206 @@
+/*
+ * 檔案整體說明
+ * 目的與定位：處理 CX-004／005 的好牧人 2.0 匿名信用卡回跳。只有固定的測試商店可呼叫 F10 唯讀查詢。
+ * 主要流程：以伺服器連線位址扣取來源額度，驗證小型表單後以全站查詢額度與單次期限執行 §8.5。瀏覽器資料僅作查詢線索。
+ * 信任與隔離：不接受轉送標頭自報來源。單一 Host 共享純計數，至多保留 2,048 個來源；在下一個計數視窗的首個呼叫或 Host 停止時釋放。表單及 PayToken 只留在當次請求。
+ * 失敗與生命週期：超限立即拒絕且無等待佇列。借入查詢完成或取消後歸還額度，並確實處置期限與合併取消。銀行簽章或關聯不足時拒絕。§8.5 的中立金額可由 F10 補 TWD，現階段回跳沒有權威幣別，故無付款、綁卡、名額或其他資料寫入。Kestrel 合成案例驗收本文、限額、逾時與固定回應。
+ */
+using System.Diagnostics;
+using System.Globalization;
+using System.Net;
+using System.Text;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Net.Http.Headers;
+using SpeechMessage.Payments.Abstractions;
+using SpeechMessage.Payments.DependencyInjection;
+using SpeechMessage.Payments.Models;
+using ToolUtilityNameSpace.Diagnostics;
+
+namespace SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
+
+/// <summary>以 Host 擁有的有限來源計數及同時查詢數保護銀行回跳，保留無權威幣別的未知結果。</summary>
+internal sealed class ActivationCardReturn(string profile, string shop, int requestsPerMinute, int concurrentQueries,
+    TimeSpan queryTimeout)
+{
+    /// <summary>C-045 核定的唯一匿名付款回跳路徑。</summary>
+    internal const string Route = "/api/QPayCard/QPayReturnUrl";
+
+    private const string Section = "GoodShepherd2:Onboarding:CardReturn";
+    private const string SandboxApi = "https://sandbox.sinopac.com/QPay.WebAPI/api";
+    private const int MaximumSources = 2048;
+    private const int MaximumBodyBytes = 4096;
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+    private readonly object sourceLock = new();
+    private readonly Dictionary<IPAddress, int> sources = new();
+    private long windowStarted = Stopwatch.GetTimestamp();
+    private int activeQueries;
+
+    /// <summary>只有全部限額與固定永豐沙箱 profile 齊備時才啟用查詢。缺設定時路由保留固定拒絕回應。</summary>
+    internal static void Add(WebApplicationBuilder builder)
+    {
+        var settings = builder.Configuration.GetSection(Section);
+        var profile = settings["Profile"];
+        if (string.IsNullOrWhiteSpace(profile)) return;
+        if (profile.Length > 64 || profile.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '-' or '_')))
+            throw new InvalidOperationException("The activation callback profile name is invalid.");
+
+        var merchant = builder.Configuration.GetSection("Payment:Profiles:" + profile);
+        var shop = merchant["Credentials:ShopNo"];
+        if (!string.Equals(merchant["Provider"], "Sinopac", StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(merchant["Environment"], "Sandbox", StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(merchant["Endpoints:ApiBaseUrl"]?.TrimEnd('/'), SandboxApi, StringComparison.Ordinal) ||
+            !IsCallbackValue(shop, 64))
+            throw new InvalidOperationException("Activation callback requires the fixed Sinopac sandbox.");
+
+        var requests = ReadLimit(settings, "RequestsPerMinute", 120);
+        var concurrent = ReadLimit(settings, "ConcurrentQueries", 32);
+        var timeout = ReadLimit(settings, "TimeoutMilliseconds", 15000);
+        if (!builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IPaymentGateway)))
+            builder.Services.AddSpeechMessagePayments(builder.Configuration.GetSection("Payment"));
+        builder.Services.AddSingleton(new ActivationCardReturn(profile, shop!, requests, concurrent, TimeSpan.FromMilliseconds(timeout)));
+    }
+
+    /// <summary>只映射信用卡 POST。此回跳只會查詢銀行，付款狀態仍由獨立的權威流程推進。</summary>
+    internal static void Map(IEndpointRouteBuilder endpoints) =>
+        endpoints.MapPost(Route, (Delegate)HandleAsync).AllowAnonymous();
+
+    /// <summary>匿名拒絕、逾時與通過初步查證均使用固定文字及禁止快取。查詢不讀寫產品資料。</summary>
+    private static async Task<IResult> HandleAsync(HttpContext context)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        var handler = context.RequestServices.GetService<ActivationCardReturn>();
+        if (handler is null) return Respond(StatusCodes.Status403Forbidden);
+        if (!handler.AllowSource(context.Connection.RemoteIpAddress)) return Respond(StatusCodes.Status429TooManyRequests);
+
+        var ct = context.RequestAborted;
+        string? hint = await handler.ReadHintAsync(context.Request, ct).ConfigureAwait(false);
+        if (hint is null) return Respond(StatusCodes.Status403Forbidden);
+        if (!handler.TryStartQuery()) return Respond(StatusCodes.Status429TooManyRequests);
+        try
+        {
+            return Respond(await handler.QueryAsync(context, hint, ct).ConfigureAwait(false));
+        }
+        finally
+        {
+            Interlocked.Decrement(ref handler.activeQueries);
+        }
+    }
+
+    /// <summary>在單一短鎖內更新有界來源清冊。來源缺失使用同一固定桶，避免被當作不限額。</summary>
+    private bool AllowSource(IPAddress? remote)
+    {
+        var address = remote ?? IPAddress.None;
+        if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
+        lock (sourceLock)
+        {
+            if (Stopwatch.GetElapsedTime(windowStarted) >= TimeSpan.FromMinutes(1))
+            {
+                sources.Clear();
+                windowStarted = Stopwatch.GetTimestamp();
+            }
+
+            var existing = sources.TryGetValue(address, out int used);
+            if (used >= requestsPerMinute || (!existing && sources.Count >= MaximumSources)) return false;
+            sources[address] = used + 1;
+            return true;
+        }
+    }
+
+    /// <summary>原子取得全 Host 的查詢額度。滿額立即拒絕，不分配等待者，也不呼叫 F10。</summary>
+    private bool TryStartQuery()
+    {
+        int observed;
+        do
+        {
+            observed = Volatile.Read(ref activeQueries);
+            if (observed >= concurrentQueries) return false;
+        } while (Interlocked.CompareExchange(ref activeQueries, observed + 1, observed) != observed);
+        return true;
+    }
+
+    /// <summary>使用固定商店向 F10 借用已驗簽的查詢。網路不確定保留未知，無簽章或不相符回應直接拒絕。</summary>
+    private async Task<int> QueryAsync(HttpContext context, string hint, CancellationToken ct)
+    {
+        using var deadline = new CancellationTokenSource(queryTimeout);
+        using var query = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
+        try
+        {
+            var result = await context.RequestServices.GetRequiredService<IPaymentGateway>().QueryPaymentAsync(
+                new PaymentQueryRequest
+                {
+                    ProfileName = profile,
+                    ProviderHint = PaymentProviderKind.Sinopac,
+                    ProviderOrderRef = hint
+                }, query.Token).ConfigureAwait(false);
+            query.Token.ThrowIfCancellationRequested();
+            if (result.Error.Kind is PaymentErrorKind.NetworkFailure or PaymentErrorKind.ProviderUnavailable)
+                return StatusCodes.Status202Accepted;
+            if (result.Error.HasError || result.ProviderData.GetValueOrDefault("shop_no") != shop ||
+                result.ProviderData.GetValueOrDefault("pay_type") != "C" || !IsCallbackValue(result.ProductOrderId, 100))
+                return StatusCodes.Status403Forbidden;
+
+            // 即使已驗簽，既有 F10 金額投影的 TWD 也不是銀行回報的幣別。值不足以確認原付款，不交由 updater。
+            return StatusCodes.Status202Accepted;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
+        {
+            return StatusCodes.Status202Accepted;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException && !ct.IsCancellationRequested)
+        {
+            // 銀行相依可能在逾時後才結束。當次錯誤交統一診斷，對外只回固定文字。
+            context.RequestServices.GetRequiredService<ExceptionDiagnostics>()
+                .Report(exception, "GoodShepherd2.ActivationCardReturn.Query", ct);
+            return StatusCodes.Status202Accepted;
+        }
+    }
+
+    /// <summary>用有界 request-local 緩衝讀取唯一 ShopNo／PayToken。長度、媒體類型或欄位歧義均拒絕。</summary>
+    private async Task<string?> ReadHintAsync(HttpRequest request, CancellationToken ct)
+    {
+        if (request.ContentLength is > MaximumBodyBytes ||
+            !MediaTypeHeaderValue.TryParse(request.ContentType, out var mediaType) ||
+            !string.Equals(mediaType.MediaType.Value, "application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        var bytes = new byte[MaximumBodyBytes + 1];
+        try
+        {
+            int count = 0;
+            while (count < bytes.Length)
+            {
+                int read = await request.Body.ReadAsync(bytes.AsMemory(count), ct).ConfigureAwait(false);
+                if (read == 0) break;
+                count += read;
+            }
+            if (count > MaximumBodyBytes) return null;
+
+            var fields = QueryHelpers.ParseQuery(StrictUtf8.GetString(bytes, 0, count));
+            if (!fields.TryGetValue("ShopNo", out var shops) || shops.Count != 1 || shops[0] != shop ||
+                !fields.TryGetValue("PayToken", out var tokens) || tokens.Count != 1 || !IsCallbackValue(tokens[0], 256))
+                return null;
+            return tokens[0];
+        }
+        catch (DecoderFallbackException)
+        {
+            return null;
+        }
+        finally
+        {
+            Array.Clear(bytes);
+        }
+    }
+
+    /// <summary>只接受無空白、無控制字元且長度有限的銀行識別。</summary>
+    private static bool IsCallbackValue(string? value, int maximum) =>
+        value is { Length: > 0 } && value.Length <= maximum && !value.Any(c => char.IsControl(c) || char.IsWhiteSpace(c));
+
+    /// <summary>啟動時要求明確的正整數限制，並限制可配置的最大資源容量。</summary>
+    private static int ReadLimit(IConfigurationSection settings, string key, int maximum) =>
+        int.TryParse(settings[key], NumberStyles.None, CultureInfo.InvariantCulture, out int limit) && limit >= 1 && limit <= maximum
+            ? limit : throw new InvalidOperationException("An activation callback resource limit is invalid.");
+
+    /// <summary>各結果皆回同一個不可區分商店、交易或查詢錯誤的公開文字。</summary>
+    private static IResult Respond(int statusCode) =>
+        Results.Text("付款結果正在確認。", "text/plain", Encoding.UTF8, statusCode);
+}

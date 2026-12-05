@@ -1,5 +1,7 @@
 # GS2 G1-5 管理員加入 Channel
 
+- 2026-12-05 12:27 Asia/Taipei (UTC+08:00)｜使用者採用 Codex CX-006。T00 首次邀請推播及三種手機情境待 U1。既有邀請與綁定合成證據保留。CX-004 的信用卡幣別證明也影響從 G1-3 付款成功到首次管理員邀請的串接實機。
+
 - 2026-12-05 10:47 Asia/Taipei (UTC+08:00)｜獨立候選 `1fd28be2c` 的 Release 全方案建置 0 錯誤、68 則警告，依 02 §4 離線篩選共 32 組、12,712 項通過，零失敗及跳過。同步新基底後的候選 `c4aa45a5e`，Web 54 項及 Core 兩個目標框架各 21 項定向複驗通過。
 - 回執位於 `C:/ProgramData/SpeechMessage/evidence/gs2/G1-5`。`1fd28be2c` 建置及測試 SHA-256 分別為 `68D807C2F9D48B0C849B2B4970D4AAB5ADEF23F7F688E563D8CC19C85335B94D`、`063CDE4A7CD092D7184D8ED35E0C44E7F5C4FB39A11AE86469562A179F3F939D`。`c4aa45a5e` Web 與 Core 回執 SHA-256 分別為 `96355EC4E4900BD4164AC3B06726D05C6B9C88697467A9976B6D13B632BCC195`、`8BD1F70232B8492A8F7569515C039A14EFC50677BD7CD22ACDAD91AF04328A99`。實機待補。外部雙模型審查因供應商額度不足未完成。
 
