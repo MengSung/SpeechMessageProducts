@@ -1,0 +1,49 @@
+<!doctype html>
+<!--
+檔案整體說明
+目的與定位：G3-2 場地資源借用 LIFF 頁，只向已授權的當前教會顯示場地、可選時段及自己的申請。
+主要流程：讀取權威資源及每日可用格，再以 30 分鐘邊界、用途、人數及數量送出。可查原單與取消。
+使用邊界與維護：頁面不包含正式教會資料、聯絡人或場地狀態，登入與資料取用由各次受保護 API 驗證。
+資源與驗證：由頁面控制器處理逾時、離頁清理及衝突建議。資料庫併行與手機依工作包驗收。
+-->
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>場地借用｜好牧人</title>
+    <link rel="stylesheet" href="/liff/a0-info.css">
+    <script defer src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+    <script defer src="/liff/liff-router.js"></script>
+    <script defer src="/liff/venue/venue.js"></script>
+</head>
+<body>
+    <main>
+        <h1>場地與資源借用</h1>
+        <p id="venue-status" role="status">正在讀取場地…</p>
+        <button id="venue-login" type="button" hidden>登入 LINE</button>
+        <form id="venue-form" hidden>
+            <label for="venue-resource">場地或資源</label>
+            <select id="venue-resource" required></select>
+            <label for="venue-day">查詢日期（臺北時間）</label>
+            <input id="venue-day" type="date">
+            <button id="venue-availability" type="button">查看可用時段</button>
+            <ul id="venue-slots" aria-label="當日可用時段"></ul>
+            <label for="venue-start">開始（臺北時間）</label>
+            <input id="venue-start" type="datetime-local" step="1800" required>
+            <label for="venue-end">結束（臺北時間）</label>
+            <input id="venue-end" type="datetime-local" step="1800" required>
+            <label for="venue-purpose">用途</label>
+            <input id="venue-purpose" type="text" maxlength="200" required>
+            <label for="venue-attendance">預計人數</label>
+            <input id="venue-attendance" type="number" min="1" max="5000" value="1" required>
+            <label for="venue-quantity">借用數量</label>
+            <input id="venue-quantity" type="number" min="1" max="1000" value="1" required>
+            <button type="submit">送出借用申請</button>
+        </form>
+        <ul id="venue-alternatives" aria-label="替代時段"></ul>
+        <button id="venue-read" type="button" hidden>查看這筆申請</button>
+        <button id="venue-cancel" type="button" hidden>取消這筆申請</button>
+    </main>
+</body>
+</html>
