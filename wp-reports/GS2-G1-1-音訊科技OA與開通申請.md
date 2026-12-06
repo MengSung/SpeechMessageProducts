@@ -108,3 +108,11 @@
 - 2026-12-04 22:54 Asia/Taipei (UTC+08:00)｜候選 `9ab9a8cf3` 使用兩個核定 LocalDB 名稱重跑全方案，32 個回合共 11,945 項通過，證據 `9ab9a8cf3-solution-offline-20261204-224344.log` SHA-256 `4F970AFC67E62EA67DE323E77517C47968EA64129E0FCDDEE19B8F78FF6D1E8C`。新候選 `bec8100bf` 加上資料列版本條件的實機前置。缺少或未啟用條件時拒絕送件，候選 Web 離線 485 項與線 A 598 項通過。合併前須依最終內容重跑全方案。
 - 2026-12-04 23:15 Asia/Taipei (UTC+08:00)｜候選 `bec8100bf` 依 02 §4 篩選及兩個核定 LocalDB 名稱跑完單次全方案 Release 測試，32 個回合共 11,947 項通過。證據 `bec8100bf-solution-offline-20261204-230622.log` SHA-256 `4663BEA99BA451921E2192E86B8ECA03091DCA4B820444DA63921413B26029D3`。線 C 的測試組織仍停寫，`new_consenton` 尚待發布讀回。
 - 2026-12-04 23:23 Asia/Taipei (UTC+08:00)｜候選 `bec8100bf` Release 增量建置 0 警告、0 錯誤。探查清冊找到兩個 G1-1 實機案例。U1 交接僅檢查欄位有無，T00 與 SpeechMessage Login 所需的 5 項本機設定皆未提供。兩個實機案例維持待補。外部雙模型審查因供應商額度不足未完成。
+
+## CX-032 合併前複驗
+
+2026-12-06 09:15 Asia/Taipei (UTC+08:00)｜CX-032 線 A 單線守門。線 C 依 GS2-C-CX032-CLEAN-BASE-001 複驗 0b1f3f09f。線 A 在該基底的候選 92e27d52f，Git 樹 c8c98903d31805fee2b598d20d833e9ee13bbe48，Release 建置 0 錯誤、68 警告。完整離線測試 32 組 13,361 項通過，零失敗及略過。檔案說明、異動編碼、方案清冊及進度測試通過。
+
+沿用 goodshepherd20 送件、替代鍵拒重與精確清理的既有實機回執。CX-006 仍待 T00 與官方 Webhook、A0 讀回。 外部雙模型審查因供應商額度不足未完成。
+
+回執 `G1-5/cx032-lane-a-gate-20261206-085847/verification.json`，SHA-256 `E7730C2694C812FD0B1EBDA3EB6ABB33AA3014DB0B31EAAA9A895B0A9928772C`。
