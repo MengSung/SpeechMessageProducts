@@ -222,3 +222,5 @@
 2026-12-06 08:35 Asia/Taipei (UTC+08:00)｜CX-030 採用原 F12 專用設計，各列以本輪原清冊與有效 SDK 列版本重驗。共用審查需核對產品、組織、當輪正式帳戶及 F4 排空證據、清冊外列或額外參照的拒絕、全批回滾、遺失回覆的原操作查回，以及既有產品歷史與 Restrict。取得審查與 M2 放行前，SQLite 的六案僅屬合成驗證。外部雙模型審查因供應商額度不足未完成。
 
 2026-12-06 09:19 Asia/Taipei (UTC+08:00)｜線 C 完整候選 933d662fa 的 Release 建置 0 錯誤、68 警告，32 組 13,206／13,206，零失敗與略過，具名 LocalDB 零殘留。回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/cx032-lane-c-guard-20261206-0900/verification.json，SHA-256 8087AA8EE312AA827AEF120CC741A469920931D2B4882FABA48BF5C31CC16196。共享整合基底已納入線 A 8498e62de，本次文件差異依 02 §4 沿用程式同版的 92e27d52f 守門，該版 32 組 13,361 項全數通過。CX-026、F11 與 M2 實機驗收另以對應版本取證。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-06 10:15 Asia/Taipei (UTC+08:00)｜包含線 B G1-4 的 F11 候選 430d175c441a52dcc4c1e7e893cee7594285c41e 通過 Release 32 組 13425 項，零失敗與略過，具名 LocalDB 零殘留。F11 三個程式檔與 245a9b3d3 的指定單模型審查版本位元組一致。當輪回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/cx032-lane-c-g14-20261206-0945/verification.json，SHA-256 1B5B07293FA84F5E55209B0DF0DA040C482AD19A52E5A244C174EF38C49E26E3。外部雙模型審查因供應商額度不足未完成。實際 F11 取樣、維運備份及 03 §6 彩排備料待放行。
