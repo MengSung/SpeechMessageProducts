@@ -15,6 +15,7 @@ D365 主機、ImageSharp 或其他僅 net10.0 能力。
 使用邊界與維護：修改 target、參考或資源處理前，必須同步核對方案架構測試、
 GoodShepherd.Core.Tests 兩目標建置及 P2/P5 工作包。Resources\GoodShepherdText.resx
 是文字來源，GoodShepherdText.g.cs 必須由 I18nCheck 產生，不得手改生成檔。
+G3-3 只內嵌線 C 核定的公版種子，內容及正式代碼由純核心的讀取驗證。
 本 MSBuild 檔不建立外部連線或擁有可清理資源；實際生命週期、隔離與失敗處理由
 各模組程式及其測試契約負責。
 -->
@@ -39,6 +40,9 @@ GoodShepherd.Core.Tests 兩目標建置及 P2/P5 工作包。Resources\GoodSheph
     <EmbeddedResource Remove="Resources\**\*.resx" />
     <!-- JSON僅含結構與取字key，範本以固定組件資源身分交由Core引擎解譯。 -->
     <EmbeddedResource Include="Resources\Flex\*.json" />
+    <!-- G3-3 由線 C 供應固定公開職分與互斥群組。核心只載正式內嵌資源，不接受部署檔案替換。 -->
+    <EmbeddedResource Include="..\d365\seed\goodshepherd\service-roles-61.json" LogicalName="GoodShepherd2.Service.Roles.v1.json" />
+    <EmbeddedResource Include="..\d365\seed\goodshepherd\conflict-groups-5.json" LogicalName="GoodShepherd2.Service.ConflictGroups.v1.json" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' == 'net462'">
