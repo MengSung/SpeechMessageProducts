@@ -2,7 +2,7 @@
 <!--
 檔案整體說明
 目的與定位：好牧人 2.0 的裝備課程 LIFF 頁，宮格和課程 Flex 共用。
-主要功能與流程：由同源控制器載入當前已登入教會的課程，顯示費用及報名結果。
+主要功能與流程：由同源控制器載入當前已登入教會的課程，顯示費用、報名結果與本人原單的付款狀態；只有伺服器已確認可首次送出時才顯示付款按鈕。
 使用邊界與維護：靜態頁面內無教會、課程或個人資料。F6 API 負責授權。
 離頁清除當次結果。登入、錯誤及逾時的狀態由控制器管理。
 -->
@@ -22,6 +22,8 @@
         <h1>裝備課程</h1>
         <p id="course-status" role="status">正在讀取課程…</p>
         <button id="course-login" type="button" hidden>登入 LINE</button>
+        <button id="course-checkout" type="button" hidden>前往付款</button>
+        <button id="course-payment-status" type="button" hidden>查看付款狀態</button>
         <ul id="course-list" aria-label="開放報名的課程"></ul>
     </main>
 </body>

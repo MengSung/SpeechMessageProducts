@@ -5,7 +5,7 @@
  * 回應只含當次操作資料，以 no-store 傳送。範圍錯誤、重複課程主鍵及不完整回執不發布。
  * 使用邊界與維護：教會、頻道、Contact 及金額不由瀏覽器傳入。未裝配權威資料端時停止在 HTTP 邊界。
  * SDK 借用由 F3 處理，本檔只保存當次脫離式結果，等候所有依賴及取消，無跨請求快取或背景工作。
- * 已保存的付費報名以同一原報名及期限安排 F4，失敗不發布已排程訊息。合成 Kestrel 驗匿名拒絕、兩教會隔離與原案重播。測試無實際金流。
+ * 已保存的付費報名以同一原報名及期限安排 F4；查證只有在原單未送出、未逾期且有付款服務時才回傳首次付款資格。合成 Kestrel 驗匿名拒絕、兩教會隔離與原案重播。測試無實際金流。
  */
 using SpeechMessage.Access;
 using SpeechMessage.Liff.AspNetCore;
@@ -124,7 +124,16 @@ internal static class CourseEnrollEndpoints
         var payment = await new CoursePaymentService(store, query)
             .ReadOriginalAsync(scope, enrollmentId, context.RequestAborted).ConfigureAwait(false);
         return payment is null ? Results.NotFound() :
-            Results.Ok(new { enrollmentId = payment.Enrollment.Id, status = payment.Stage.ToString() });
+            Results.Ok(new
+            {
+                enrollmentId = payment.Enrollment.Id,
+                status = payment.Stage.ToString(),
+                canStart = payment.Stage == CoursePaymentStage.NotSubmitted &&
+                    payment.Enrollment.Status == CourseEnrollmentStatus.Unpaid &&
+                    payment.DueAtUtc > context.RequestServices.GetRequiredService<IChurchClock>().UtcNow &&
+                    context.RequestServices.GetRequiredService<IServiceProviderIsService>()
+                        .IsService(typeof(CoursePaymentSubmission))
+            });
     }
 
     /// <summary>使用 F6 及 F3 讀回組成同一範圍，測試覆寫亦須回傳同教會及 Contact。</summary>

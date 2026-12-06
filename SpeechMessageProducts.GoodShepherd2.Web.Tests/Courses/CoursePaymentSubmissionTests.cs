@@ -28,6 +28,7 @@ using Xunit;
 namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Courses;
 
 /// <summary>驗證課程首次付款的持久保留、未知結果與付款頁來源守門。</summary>
+[Collection("F2Host")]
 public sealed class CoursePaymentSubmissionTests
 {
     private static readonly Uri CheckoutOrigin = new("https://sandbox.sinopac.com/");
