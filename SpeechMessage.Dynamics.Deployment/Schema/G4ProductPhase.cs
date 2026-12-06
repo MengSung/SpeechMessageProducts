@@ -2,10 +2,10 @@
  * 檔案整體說明
  *
  * 目的與定位：界定 G4-0 第 12 階段的三測試組織平台層，並將好牧人產品的
- * account 生命週期只新增值作業限制為不同的唯讀計畫。兩種範圍各參與結構雜湊。
+ * account 生命週期唯讀計畫及離線套用分開守門。兩種邏輯範圍各參與結構雜湊。
  * 主要功能與流程：清單載入後驗七張新表、教會查閱、五份公用檢視及所有新鍵。
  * 規劃前驗已知複本 GUID、既有未受控方案、跨表查閱依賴及好牧人的 G3 先行結構。
- * 產品計畫要求既有七值全部存在，只允許在同一既有欄位補兩個選項及讀回已發布值。
+ * 產品計畫要求既有七值全部存在，只允許在原欄追加兩個選項。離線套用比較完整前後快照並保留原欄與標籤。
  * 精確欄位讀回使用同一原欄 ID，數值須與完整快照相同，每個存在的選項均核對唯一 LCID 1028 標籤。
  * 隔離與生命週期：本檔只接受單次命令的清單和中繼資料純值，不持有 SDK、憑證、
  * 可變靜態集合、租戶列或背景資源。異組織、未放行前置或既有條件漂移即拒絕整份計畫。
@@ -19,7 +19,7 @@ using Microsoft.Xrm.Sdk.Metadata;
 
 namespace SpeechMessage.Dynamics.Deployment.Schema;
 
-/// <summary>只供離線規劃的 G4 平台／產品結構範圍與新增限制。</summary>
+/// <summary>G4 平台唯讀與產品生命週期離線套用的精確權威範圍。</summary>
 internal static class G4ProductPhase
 {
     /// <summary>平台結構批次的固定數值，前期與其他作用範圍不得共用。</summary>
@@ -128,8 +128,7 @@ internal static class G4ProductPhase
     /// <param name="metadata">從同一組織租約及同一發布模式讀回的單欄中繼資料。</param>
     internal static void RequireLifecycleLabels(SchemaSnapshot snapshot, AttributeMetadata metadata)
     {
-        var expectedField = snapshot.Entities.Single(entity => entity.LogicalName == "account")
-            .Fields.Single(field => field.LogicalName == "new_lifecyclestatus");
+        var expectedField = LifecycleField(snapshot);
         if (metadata is not PicklistAttributeMetadata
             {
                 LogicalName: "new_lifecyclestatus", OptionSet: { IsGlobal: false, Options: { } options }
@@ -149,12 +148,45 @@ internal static class G4ProductPhase
     /// <summary>只允許新增兩個固定數值。即使一般規劃器可新增欄或方案成員，本產品範圍遇到這類操作就停止。</summary>
     internal static void RequireLifecycleOperations(SchemaPlan plan)
     {
-        if (plan.Operations.Any(operation => operation is not
+        if (plan.Operations.Count > 2 || plan.Operations.Select(operation => operation.OptionValue).Distinct().Count() != plan.Operations.Count ||
+            plan.Operations.Any(operation => operation is not
             { Kind: "AddOptionValue", Entity: "account", Name: "new_lifecyclestatus" } ||
             operation.OptionValue is not (100000007 or 100000008) ||
             operation.OptionLabel != (operation.OptionValue == 100000007 ? "欠費" : "暫停")))
             throw new InvalidDataException("G4 lifecycle phase can only add the two approved choices.");
     }
+
+    /// <summary>套用候選必須使用組織基礎語言 1028 與正式欄 ID，不能以另一語系建立保留值。</summary>
+    internal static void RequireLifecycleApply(SchemaPlan plan, SchemaSnapshot before)
+    {
+        RequireLifecycleOperations(plan);
+        var field = LifecycleField(before);
+        if (before.LanguageCode != 1028 || field.Id == Guid.Empty || plan.Ui is not null ||
+            plan.PendingKeys.Count != 0 || plan.Operations.Any(operation => operation.Id != field.Id))
+            throw new InvalidDataException("G4 lifecycle apply requires the original LCID 1028 field and only approved option additions.");
+    }
+
+    /// <summary>以完整來源各自的寫前快照加上計畫數值產生預期，拒絕方案身分或任何其他欄位與關聯漂移。</summary>
+    internal static void RequireLifecycleDelta(SchemaSnapshot before, SchemaSnapshot after, SchemaPlan plan)
+    {
+        var field = LifecycleField(before);
+        var expectedOptions = field.Options.Concat(plan.Operations.Select(operation => operation.OptionValue!.Value))
+            .Order().ToArray();
+        var expected = before with
+        {
+            Entities = before.Entities.Select(entity => entity.LogicalName == "account"
+                ? entity with { Fields = entity.Fields.Select(attribute => attribute.Id == field.Id
+                    ? attribute with { Options = expectedOptions } : attribute).ToArray() }
+                : entity).ToArray()
+        };
+        if (SchemaFiles.HashValue(expected) != SchemaFiles.HashValue(after))
+            throw new InvalidDataException("G4 lifecycle apply detected metadata outside the exact option delta.");
+    }
+
+    /// <summary>只使用已驗完整快照中的既有正式單欄，所有讀回與差分沿同一識別。</summary>
+    private static SchemaFieldState LifecycleField(SchemaSnapshot snapshot) =>
+        snapshot.Entities.Single(entity => entity.LogicalName == "account")
+            .Fields.Single(field => field.LogicalName == "new_lifecyclestatus");
 
     /// <summary>每次回傳一份核定選項副本，保留既有標籤與新增選項的繁體中文正式值。</summary>
     private static SchemaOption[] LifecycleOptions() =>

@@ -19,7 +19,7 @@
  * 同表欄位／雙端關聯／鍵／局部選項只允許寫前SDK請求的完整wire候選加正式回應ID，保留所有舊metadata及新欄成員比較，不將寫後來源改認為核准基準。
  * 本次新鍵只容許Pending／InProgress／Active；本計畫新lookup僅依22:05決策接受固定補值白名單，其他server額外預設保守拒絕，須另行明確核定，不能略過整表或任意新子樹。
  * G3 固定續作重驗原件、雙來源、方案 UI、同輪剩餘計畫與寫後比較所需參照，再於首寫前保全不可覆寫送出標記。
- * G4 生命週期唯讀命令另在同一租約核對正式欄 ID、完整選項值與各 LCID 1028 標籤。
+ * G4 生命週期核對正式欄 ID 與 LCID 1028 標籤；專用候選要求已發布 G3，再比較兩資料來源與 account UI。
  * 再讀已發布metadata及key狀態；仍有新增差異拋錯，pending key交CLI回不完整結果。最後核對與發布間仍須由外層維持獨占，SDK不提供原子比較發布。
  * 資源與失敗：SDK由外層lease擁有；本類不Dispose它。同步I/O前後尊重caller取消，不建立背景排程；部分失敗保留before證據與原Exception，不自動刪元件或還原VM。
  * 隔離與限制：所有新ID只能取SDK正式回應，候選與created對照只存活本次apply；metadata備份不是組織資料庫備份，呼叫方法不等於環境獲准寫入。
@@ -90,17 +90,20 @@ internal sealed class SchemaDeploymentEngine
         var plan = SchemaPlanner.Create(definition, snapshot, clock.GetUtcNow(), catalog);
         if (definition.PhaseScope == G1SecondBatch.Option) G1SecondBatch.RequireApproved(plan);
         if (definition.PhaseScope == G1SecondBatch.TrialStageOption) G1SecondBatch.RequireTrialStageAdditions(plan);
-        if (definition.PhaseScope == G4ProductPhase.LifecycleScope)
-        {
-            var response = Execute<RetrieveAttributeResponse>(new RetrieveAttributeRequest
-            {
-                EntityLogicalName = "account", LogicalName = "new_lifecyclestatus", RetrieveAsIfPublished = !publishedOnly
-            }, ct);
-            G4ProductPhase.RequireLifecycleLabels(snapshot, response.AttributeMetadata);
-        }
+        if (definition.PhaseScope == G4ProductPhase.LifecycleScope) RequireLifecycleLabels(snapshot, publishedOnly, ct);
         if (definition.Views.Count == 0 && definition.Forms.Count == 0) return plan;
         plan = plan with { Ui = UiViewDeployment.Plan(service, definition, snapshot, ct, publishedOnly), Sha256 = "" };
         return plan with { Sha256 = SchemaFiles.HashValue(plan) };
+    }
+
+    /// <summary>以相同發布模式讀回精確正式欄，與完整快照比對選項值及 LCID 1028 標籤。</summary>
+    private void RequireLifecycleLabels(SchemaSnapshot snapshot, bool publishedOnly, CancellationToken ct)
+    {
+        var response = Execute<RetrieveAttributeResponse>(new RetrieveAttributeRequest
+        {
+            EntityLogicalName = "account", LogicalName = "new_lifecyclestatus", RetrieveAsIfPublished = !publishedOnly
+        }, ct);
+        G4ProductPhase.RequireLifecycleLabels(snapshot, response.AttributeMetadata);
     }
 
     /// <summary>用原始受審plan與完整before證明欄位於本輪新增後，只完成新Lookup稽核；其他既有衝突仍須停止，不能拿本入口作通用修改。</summary>
@@ -173,7 +176,7 @@ internal sealed class SchemaDeploymentEngine
     /// <param name="cancellationToken">命令owner取消，已入場同步I/O回來後才釋放lease。</param>
     /// <returns>寫後重新讀取的計畫；pending key仍須verify，不表示索引已Active。</returns>
     internal SchemaPlan Apply(SchemaPlan plan, SchemaDefinition definition, CancellationToken cancellationToken) =>
-        ApplyCore(plan, definition, continuationJournal: null, cancellationToken);
+        ApplyGeneral(plan, definition, continuationJournal: null, cancellationToken);
 
     /// <summary>
     /// 只為 goodshepherd20 的 pinned G3 取樣回執套用剩餘清單。先同租約讀回雙來源、樣本 UI，
@@ -206,7 +209,7 @@ internal sealed class SchemaDeploymentEngine
         plan = plan with { Sha256 = SchemaFiles.HashValue(plan) };
         SchemaPlanner.ValidateG3ContinuationPlan(plan, definition, before, catalog);
         G3ProductPhase.RequireContinuationWriteEvidence(plan, definition);
-        return ApplyCore(plan, definition, continuationJournal, cancellationToken);
+        return ApplyGeneral(plan, definition, continuationJournal, cancellationToken);
     }
 
     /// <summary>先重驗取樣前的 UI 範圍，再從目前範圍計畫六份新增檢視。呼叫者先驗雙來源樣本 UI 雜湊。</summary>
@@ -228,14 +231,41 @@ internal sealed class SchemaDeploymentEngine
         return plan;
     }
 
-    /// <summary>執行一般或已重驗取樣回執的部署；續作標記根由持有組織鎖的命令指定，標記只會在首寫前建立。</summary>
-    private SchemaPlan ApplyCore(SchemaPlan plan, SchemaDefinition definition, string? continuationJournal,
+    /// <summary>一般部署拒絕只可經專用契約執行的階段；續作標記由持有組織鎖的命令指定。</summary>
+    private SchemaPlan ApplyGeneral(SchemaPlan plan, SchemaDefinition definition, string? continuationJournal,
         CancellationToken cancellationToken)
     {
         if (definition.PhaseScope == F12ReservationSchema.Option)
             throw new InvalidDataException("F12 reservation schema is read-only until the action and write guards are proven.");
         RejectG4Write(definition);
+        return ApplyCore(plan, definition, continuationJournal, cancellationToken);
+    }
+
+    /// <summary>
+    /// 專用離線套用候選。由同一 SDK 租約重算已發布 G3 清單、檢視及 Active 鍵，全部完成才進入既有只新增引擎。
+    /// 正式 CLI 不呼叫此入口。外層維持組織獨占、同步 SDK 租約及取消所有權。
+    /// </summary>
+    internal SchemaPlan ApplyLifecycleCandidate(SchemaPlan plan, SchemaDefinition definition, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (target.Name != "goodshepherd20" || definition.PhaseScope != G4ProductPhase.LifecycleScope)
+            throw new InvalidDataException("G4 lifecycle candidate requires its fixed test organization and phase.");
+        var root = DeploymentCli.FindRepositoryRoot();
+        if (SchemaFiles.Hash(definition) != SchemaFiles.Hash(SchemaFiles.LoadG4LifecyclePhase(root, target.Name)))
+            throw new InvalidDataException("G4 lifecycle candidate requires the checked-in lifecycle definition.");
+
+        var prerequisite = Verify(SchemaFiles.LoadG3ProductPhase(root), ct);
+        if (prerequisite.Operations.Count != 0 || prerequisite.PendingKeys.Count != 0 ||
+            prerequisite.Ui is not { Changes: 0 })
+            throw new InvalidDataException("G4 lifecycle apply requires the complete published G3 schema, Active keys and views.");
+        return ApplyCore(plan, definition, continuationJournal: null, ct);
+    }
+
+    /// <summary>共用只新增引擎。生命週期只能從已通過前置條件的專用入口到達。</summary>
+    private SchemaPlan ApplyCore(SchemaPlan plan, SchemaDefinition definition, string? continuationJournal, CancellationToken cancellationToken)
+    {
         var g3 = definition.PhaseScope == G3ProductPhase.Option;
+        var g4Lifecycle = definition.PhaseScope == G4ProductPhase.LifecycleScope;
         ValidateMergePolicy(definition);
         var before = SchemaMetadata.Read(service, target, cancellationToken);
         if (continuationJournal is not null)
@@ -248,6 +278,7 @@ internal sealed class SchemaDeploymentEngine
         {
             SchemaPlanner.ValidatePlan(plan, definition, before, catalog);
         }
+        if (g4Lifecycle) G4ProductPhase.RequireLifecycleApply(plan, before);
         if (definition.PhaseScope == G1SecondBatch.Option) G1SecondBatch.RequireApproved(plan);
         if (definition.PhaseScope == G1SecondBatch.TrialStageOption) G1SecondBatch.RequireTrialStageAdditions(plan);
         if (definition.PhaseScope == G2ProductPhase.Option)
@@ -279,12 +310,21 @@ internal sealed class SchemaDeploymentEngine
             guarded.UnionWith(uiPlan.EntityShells.Where(shell => shell.NeedsInclude).Select(shell => shell.Entity));
         var existingGuarded = before.Entities.Where(entity => guarded.Contains(entity.LogicalName))
             .Select(entity => entity.LogicalName).ToArray();
+        SchemaSnapshot? lifecyclePublishedBefore = null;
+        if (g4Lifecycle)
+        {
+            lifecyclePublishedBefore = SchemaMetadata.Read(service, target, cancellationToken, retrieveAsIfPublished: false);
+            G4ProductPhase.RequireBaseline(definition, lifecyclePublishedBefore);
+            RequireLifecycleLabels(before, false, cancellationToken);
+            RequireLifecycleLabels(lifecyclePublishedBefore, true, cancellationToken);
+        }
         UiMetadataPublicationGuard.Snapshot? uiMetadataBaseline = null;
         if (existingGuarded.Length != 0)
         {
             // PublishXml以表為粒度；即使只有UI修改也會發布同表metadata，
             // 因此先保留涉及既有表的原schema規劃投影守門，且早於before與第一個寫入。
-            var published = SchemaMetadata.Read(service, target, cancellationToken, retrieveAsIfPublished: false);
+            var published = lifecyclePublishedBefore ??
+                SchemaMetadata.Read(service, target, cancellationToken, retrieveAsIfPublished: false);
             foreach (var entity in before.Entities.Where(entity => guarded.Contains(entity.LogicalName)))
             {
                 var old = published.Entities.SingleOrDefault(item => item.Id == entity.Id);
@@ -507,23 +547,35 @@ internal sealed class SchemaDeploymentEngine
                 UiViewDeployment.CheckUnchangedPublicationScope(schemaUiBaseline,
                     UiViewDeployment.ReadPublicationScope(service, publishing, cancellationToken), cancellationToken,
                     g3 ? g3NewViews : null);
+            if (lifecyclePublishedBefore is not null)
+            {
+                var current = SchemaMetadata.Read(service, target, cancellationToken);
+                var currentPublished = SchemaMetadata.Read(service, target, cancellationToken, retrieveAsIfPublished: false);
+                G4ProductPhase.RequireLifecycleDelta(before, current, plan);
+                G4ProductPhase.RequireLifecycleDelta(lifecyclePublishedBefore, currentPublished, plan with { Operations = [] });
+                RequireLifecycleLabels(current, false, cancellationToken);
+                RequireLifecycleLabels(currentPublished, true, cancellationToken);
+            }
             // RetrieveAsIfPublished只供衝突盤點，不能當已發布證據；僅定向發布本plan新增所涉表，不PublishAll其他產品變更。
             var xml = new XElement("importexportxml", new XElement("entities", changedEntities.Select(name => new XElement("entity", name))));
             _ = Execute<PublishXmlResponse>(new PublishXmlRequest { ParameterXml = xml.ToString(SaveOptions.DisableFormatting) }, cancellationToken);
         }
         var after = SchemaMetadata.Read(service, target, cancellationToken, retrieveAsIfPublished: false);
-        if (g3) _ = SchemaFiles.WriteNew(directory, "after-metadata.json", after);
-        if (g3 && changedEntities.Length != 0)
+        if (g3 || g4Lifecycle) _ = SchemaFiles.WriteNew(directory, "after-metadata.json", after);
+        if (lifecyclePublishedBefore is not null)
+            G4ProductPhase.RequireLifecycleDelta(lifecyclePublishedBefore, after, plan);
+        if ((g3 || g4Lifecycle) && changedEntities.Length != 0)
         {
             if (publicationMetadataBaseline is null || schemaUiBaseline is null)
-                throw new InvalidDataException("G3 publication requires both complete baselines.");
+                throw new InvalidDataException(g3 ? "G3 publication requires both complete baselines."
+                    : "G4 lifecycle publication requires both complete baselines.");
             _ = UiMetadataPublicationGuard.Check(service, guarded, cancellationToken, publicationMetadataBaseline, metadataAdditions,
                 requirePublishedAdditions: true);
             UiViewDeployment.CheckUnchangedPublicationScope(schemaUiBaseline with { Published = schemaUiBaseline.Unpublished },
                 UiViewDeployment.ReadPublicationScope(service, publishing, cancellationToken), cancellationToken, g3NewViews);
         }
         var remaining = CreatePlan(definition, after, cancellationToken, publishedOnly: true);
-        if (!g3) _ = SchemaFiles.WriteNew(directory, "after-metadata.json", after);
+        if (!g3 && !g4Lifecycle) _ = SchemaFiles.WriteNew(directory, "after-metadata.json", after);
         if (remaining.Operations.Count != 0 || remaining.Ui?.Changes > 0)
             throw new InvalidOperationException("Schema apply completed with missing metadata or published UI components.");
         return remaining;
