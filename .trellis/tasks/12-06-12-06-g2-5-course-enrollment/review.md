@@ -34,3 +34,5 @@
 - 結果：Release 建置零錯誤；全方案 32 組 14,360 項通過，三個 history-export case 在一般 suite 條件略過後，以核對過的三份線 C 匯出補跑 4/4 通過，零失敗。測試前後核准 LocalDB 零殘留。
 - 外部雙模型審查因供應商額度不足未完成。付款、權限、跨教會與資源安全的外部審查及最終交付驗收待第二輪。
 - 待補：CR-A-009 原 Lookup、Active 鍵與課程教會只由指定 Lookup 決定已在報告。05 §4 完整 M2 報告尚待線 C。
+
+2026-12-06 20:53 Asia/Taipei (UTC+08:00)｜M2 第一輪模擬報告 e3682419fa3f9e9aac0ec16740bf9601f47e8178 已核對，無未修阻擋缺陷，彩排結果待判定。程式候選 f7e8ea78811524e314bd5799f008f61e416a2248，整合起點 f6c9ce433e0a7e01e4ef6d9ed287ffcd6eabcf29。Release 全方案 32 組 14941 項通過，零失敗、零略過，LocalDB 前後零殘留。測試日誌 SHA-256 D0653DE805C5CC9F76BFE0C78FACDC787515C3D73CCDAA2A8645C33898E69CDE。本次報告、任務紀錄及進度欄位變更沿用此程式結果。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G2-5/gate-f7e8ea788。 外部雙模型審查因供應商額度不足未完成。
