@@ -80,7 +80,7 @@
 
 - 線 C 先核定並讀回 `new_tenantapplication`、兩個既有替代索引鍵及 CR-A-001。讀回後核對映射，再用獨立合成申請做 D365 建立、並行去重、讀回與精確清理。線 A 已提交變更單，驗證階段使用假資料層。
 - U1 還缺測試 T00 Messaging API Channel 與 SpeechMessage Login Channel。依轉使用者 C-008 等待使用者設定，對應提問保留「待處理」。準備後取得 `test-env-line.lock`，核對測試 T00 頻道身分與 LIFF App，執行 Webhook verify，再由手機按 M2 驗收申請頁。
-- A0 佈建使用共用工作流程。於核對測試 Channel 且持鎖的維護程序，借用該測試 Host 的 scoped 服務並執行 `await scope.ServiceProvider.GetRequiredService<ILineRichMenuProvisioningWorkflow>().SyncAsync(cancellationToken)`。核對回報的 A0 項目、預設選單讀回與固定五個入口後保存時間、計數及證據雜湊。A0 catalog 與圖稿已在離線測試驗證，T00 遠端尚未佈建。
+- A0 實機佈建只在 T00 就緒、站內交接核對、官方 Webhook 驗證及適用測試鎖具備後執行。共用工作流程須在受控維護執行範圍只接收唯一 A0 預設定義。預先讀回同一 T00 現有宮格、別名與預設，辨識既有正式宮格主鍵，有歧義即停；先保存原預設與本輪操作回執，再讀回 A0 預設及固定五個入口。3a 另循 G1-2／G1-3。現行完整 catalog 含 A0 和 3a，現行站台來源缺 3a 最終付款頁及付款端點接線。本輪只核對來源及既有定向測試，T00 遠端尚未佈建。
 
 ## 決策與資源基線
 
@@ -120,3 +120,5 @@
 - 2026-12-06 09:24 Asia/Taipei (UTC+08:00)｜CX-033／GS2-A-CX007-LANEA-DEPLOY-001。已對照 d26d21cfd 與 8498e62de 的 Program、SpeechMessage Webhook 模組及 SpeechMessage LIFF 靜態入口。這些入口來源相同。仍須等 CX-006 的 T00 就緒通知，核對當輪的實際組態與官方 Webhook，再讀回 A0。現有 goodshepherd20 送件、雙鍵拒重及清理回執繼續適用。 回執 `G1-3/cx007-public-config-identity-20261206-092119/public-config-identity.json`，SHA-256 `DF5E3779B69AADED4DDDEB6FCE727DEC7CC34C9FCADD5D3CBECAB9E9C5832DE7`。
 
 - 2026-12-06 09:30 Asia/Taipei (UTC+08:00)｜CX-006。GS2-A-CX006-HOST-PROFILE-001。工作站 Handoff 與測試站 Host 使用不同 User Secrets 來源。已部署與現行整合腳本各接受一組合成 CRM 基線，並拒絕 T00／SpeechMessage Login 的五鍵單鍵及整組，合計 12 項。請線 C 核對既有受權的 Host 交接路徑；待 CX-006 的 T00 就緒通知。CX-033 只處理公開試用設定。此次只執行本地驗證器，現場私有設定未讀。 回執 G1-1/t00-host-profile-guard-20261206-092806/verification.json，SHA-256 A7D6CFF859B30C4C86D57DB9A2CFD061D062BF4BD7F2B9A37E7A707906D14673。
+
+- 2026-12-06 09:34 Asia/Taipei (UTC+08:00)｜GS2-A-G11-A0-ONLY-001。核對已部署 d26d21cfd 與整合 cbfd12a62，兩版完整 catalog 與同步程式相同，完整同步會處理 A0 及 3a。d26d21cfd 尚無 3a 最終付款頁。沿用離線 SpeechMessageOaA0_Provisioning_AssignsDefaultAfterUpload 的唯一 A0 catalog 驗證，受控操作仍待 CX-006 及線 C 的測試主機交接。回執 G1-1/a0-3a-scope-20261206-093331/verification.json，SHA-256 B42F78749BCE85701E42E8D819E494C83604E65346D126233251D4BBA7FF10EE。
