@@ -288,12 +288,11 @@ public sealed class G4ProductCandidateTests
         Assert.Equal(0, store.Writes);
     }
 
-    /// <summary>適用範圍內的套用必須因 G4 未放行而拒絕，錯範圍、模糊階段及稽核補正也不得開連線。</summary>
+    /// <summary>平台套用、錯範圍、模糊階段及稽核補正不得開連線。</summary>
     [Theory]
     [InlineData("apply", "goodshepherd20", "12-platform", true)]
     [InlineData("apply", "construction", "12-platform", true)]
     [InlineData("apply", "association", "12-platform", true)]
-    [InlineData("apply", "goodshepherd20", "12-lifecycle", true)]
     [InlineData("apply", "construction", "12-lifecycle", false)]
     [InlineData("plan", "association", "12-lifecycle", false)]
     [InlineData("verify", "construction", "12-lifecycle", false)]

@@ -3,7 +3,7 @@
  *
  * 目的與定位：驗證 G4-0 的生命週期專用離線套用，保護 account 的原欄、原標籤和發布範圍。
  * 主要流程：先用真 G3 引擎建立合成已發布結構和 UI，再以真 G4 引擎檢查 G3、兩份欄位來源、
- * 完整 metadata 與 UI 差異，並捕捉實際 InsertOptionValue 和定向 PublishXml。
+ * 完整 metadata 與 UI 差異，並經正常 CLI 捕捉實際 InsertOptionValue、定向 PublishXml 和組織租約。
  * 使用邊界與維護：每案獨占合成 SDK、資料及暫存目錄，不連網路，也沒有 SQL 或真實業務列。
  * 注入缺 G3 鍵或檢視、舊標籤、兩來源及 UI 漂移；核對拒絕作用點、原值及實際寫入次數。
  * 操作同步結束後清除本案目錄，外掛或 D365 真實預設不由本測試推論。
@@ -35,7 +35,7 @@ public sealed class G4LifecycleApplyTests
     {
         using var fixture = new Fixture();
         var plan = fixture.Engine.Plan(fixture.Definition, default);
-        var result = fixture.Engine.ApplyLifecycleCandidate(plan, fixture.Definition, default);
+        var result = fixture.Engine.ApplyLifecycle(plan, fixture.Definition, default);
         Assert.Empty(result.Operations);
         Assert.Empty(result.PendingKeys);
         Assert.Equal(ExpectedValues, fixture.Sdk.Inserts.Select(write => write.Value));
@@ -50,6 +50,62 @@ public sealed class G4LifecycleApplyTests
         Assert.Empty(fixture.Engine.Verify(fixture.Definition, default).Operations);
     }
 
+    /// <summary>
+    /// 以正式 CLI 讀同組織計畫並持原寫鎖。G3 已發布時僅新增兩值並定向發布，
+    /// 注入未 Active 的 G3 鍵則零 G4 寫入。兩種終態均須釋放租約。
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LifecycleCliUsesOnlyTheScopedEngineAfterPublishedG3(bool missingPrerequisite)
+    {
+        using var fixture = new Fixture();
+        var plan = fixture.Engine.Plan(fixture.Definition, default);
+        var planRoot = Path.Combine(fixture.Root, "goodshepherd20");
+        Directory.CreateDirectory(planRoot);
+        _ = SchemaFiles.WriteNew(planRoot, "schema-plan.json", plan);
+        if (missingPrerequisite) fixture.Sdk.Inject("g3-key");
+        var connector = new LifecycleConnector(fixture.Sdk);
+        var failures = new List<Exception>();
+        using var output = new StringWriter();
+
+        var exit = DeploymentCli.Run(
+            ["apply", "--org", "goodshepherd20", "--phase", "12-lifecycle", "--plan", Path.Combine(planRoot, "schema-plan.json")],
+            connector, output, failures.Add, fixture.Root);
+
+        Assert.Equal(missingPrerequisite ? 1 : 0, exit);
+        Assert.True(connector.Returned);
+        if (missingPrerequisite)
+        {
+            Assert.IsType<InvalidDataException>(Assert.Single(failures));
+            Assert.Empty(fixture.Sdk.Inserts);
+            Assert.Empty(fixture.Sdk.Publications);
+            Assert.Empty(Directory.EnumerateFiles(planRoot, "before-metadata.json", SearchOption.AllDirectories));
+        }
+        else
+        {
+            Assert.Empty(failures);
+            Assert.Equal(ExpectedValues, fixture.Sdk.Inserts.Select(write => write.Value));
+            Assert.Equal("account", Assert.Single(XElement.Parse(Assert.Single(fixture.Sdk.Publications)).Descendants("entity")).Value);
+            Assert.Single(Directory.EnumerateFiles(planRoot, "before-metadata.json", SearchOption.AllDirectories));
+            Assert.Single(Directory.EnumerateFiles(planRoot, "after-metadata.json", SearchOption.AllDirectories));
+            Assert.Empty(fixture.Engine.Verify(fixture.Definition, default).Operations);
+        }
+    }
+
+    /// <summary>只借出本案合成 SDK，記錄原 CLI 在成功或拒絕時是否歸還租約。</summary>
+    private sealed class LifecycleConnector(IOrganizationService sdk) : IOrganizationConnector
+    {
+        internal bool Returned { get; private set; }
+
+        /// <summary>只有固定複本可取得本案連線，釋放動作由 CLI 的同步租約擁有。</summary>
+        public OrganizationLease Connect(string organization)
+        {
+            Assert.Equal("goodshepherd20", organization);
+            return new OrganizationLease(sdk, () => Returned = true);
+        }
+    }
+
     /// <summary>當已發布 G3 鍵、檢視、account 原標籤、UI 或 metadata 不符時，任何 G4 寫入皆不得開始。</summary>
     [Theory]
     [InlineData("g3-key")]
@@ -62,7 +118,7 @@ public sealed class G4LifecycleApplyTests
         using var fixture = new Fixture();
         var plan = fixture.Engine.Plan(fixture.Definition, default);
         fixture.Sdk.Inject(fault);
-        Assert.Throws<InvalidDataException>(() => fixture.Engine.ApplyLifecycleCandidate(plan, fixture.Definition, default));
+        Assert.Throws<InvalidDataException>(() => fixture.Engine.ApplyLifecycle(plan, fixture.Definition, default));
         Assert.Empty(fixture.Sdk.Inserts);
         Assert.Empty(fixture.Sdk.Publications);
         Assert.False(File.Exists(Path.Combine(fixture.Root, "before-metadata.json")));
@@ -78,7 +134,7 @@ public sealed class G4LifecycleApplyTests
         using var fixture = new Fixture();
         var plan = fixture.Engine.Plan(fixture.Definition, default);
         fixture.Sdk.Inject(fault);
-        Assert.Throws<InvalidDataException>(() => fixture.Engine.ApplyLifecycleCandidate(plan, fixture.Definition, default));
+        Assert.Throws<InvalidDataException>(() => fixture.Engine.ApplyLifecycle(plan, fixture.Definition, default));
         Assert.Equal(2, fixture.Sdk.Inserts.Count);
         Assert.Empty(fixture.Sdk.Publications);
         Assert.Equal(LifecycleSdk.OriginalLabels, fixture.Sdk.Published.Values);
@@ -92,7 +148,7 @@ public sealed class G4LifecycleApplyTests
         using var fixture = new Fixture();
         var plan = fixture.Engine.Plan(fixture.Definition, default);
         fixture.Sdk.Inject("post-label");
-        Assert.Throws<InvalidDataException>(() => fixture.Engine.ApplyLifecycleCandidate(plan, fixture.Definition, default));
+        Assert.Throws<InvalidDataException>(() => fixture.Engine.ApplyLifecycle(plan, fixture.Definition, default));
         Assert.Equal(2, fixture.Sdk.Inserts.Count);
         Assert.Single(fixture.Sdk.Publications);
         Assert.True(File.Exists(Path.Combine(fixture.Root, "after-metadata.json")));
@@ -271,8 +327,8 @@ public sealed class G4LifecycleApplyTests
                     var label = Assert.Single(insert.Label.LocalizedLabels);
                     Assert.Equal(1028, label.LanguageCode);
                     Assert.Equal(value == 100000007 ? "欠費" : "暫停", label.Label);
-                    Assert.True(File.Exists(Path.Combine(root, "before-metadata.json")));
-                    Assert.True(File.Exists(Path.Combine(root, "before-ui-metadata-baseline.json")));
+                    Assert.Single(Directory.EnumerateFiles(root, "before-metadata.json", SearchOption.AllDirectories));
+                    Assert.Single(Directory.EnumerateFiles(root, "before-ui-metadata-baseline.json", SearchOption.AllDirectories));
                     Inserts.Add((value, label.Label));
                     working.Add(value, fault == "inserted-label" && value == 100000008 ? "錯誤" : label.Label);
                     if (fault == "ui-before-publish" && value == 100000008) AddPendingForm();

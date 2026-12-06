@@ -242,10 +242,10 @@ internal sealed class SchemaDeploymentEngine
     }
 
     /// <summary>
-    /// 專用離線套用候選。由同一 SDK 租約重算已發布 G3 清單、檢視及 Active 鍵，全部完成才進入既有只新增引擎。
-    /// 正式 CLI 不呼叫此入口。外層維持組織獨占、同步 SDK 租約及取消所有權。
+    /// 專用生命週期套用。由同一 SDK 租約重算已發布 G3 清單、檢視及 Active 鍵，全部完成才進入既有只新增引擎。
+    /// 正式 CLI 持同組織獨占鎖及單一同步 SDK 租約。程序取消由原命令擁有，失敗即停止且保留取證。
     /// </summary>
-    internal SchemaPlan ApplyLifecycleCandidate(SchemaPlan plan, SchemaDefinition definition, CancellationToken ct)
+    internal SchemaPlan ApplyLifecycle(SchemaPlan plan, SchemaDefinition definition, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (target.Name != "goodshepherd20" || definition.PhaseScope != G4ProductPhase.LifecycleScope)

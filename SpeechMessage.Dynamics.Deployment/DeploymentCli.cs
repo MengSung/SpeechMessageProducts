@@ -1022,7 +1022,8 @@ internal static partial class DeploymentCli
         output.WriteLine("          " + Schema.SchemaDeploymentCli.G3CurrentObservedRemainingCommand + " --org goodshepherd20 (read-only SDK comparison)");
         output.WriteLine("          apply --org goodshepherd20 --phase 11 --plan <file>");
         output.WriteLine("          plan/verify --org goodshepherd20|construction|association --phase 12-platform (read-only)");
-        output.WriteLine("          plan/verify --org goodshepherd20 --phase 12-lifecycle (read-only)");
+        output.WriteLine("          plan/verify --org goodshepherd20 --phase 12-lifecycle");
+        output.WriteLine("          apply --org goodshepherd20 --phase 12-lifecycle --plan <file> (requires published phase 11)");
         output.WriteLine("          apply --org <name> --schema <file> --plan <file>");
         output.WriteLine("          migrate-offering-categories --org <test-name>");
         output.WriteLine("          migrate-offering-categories --org goodshepherdback --backup");

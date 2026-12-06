@@ -18,7 +18,7 @@
  * 同組織原件及同租約當輪組織／UI 一致。首寫標記持久化後，如有中斷則需先讀回，避免重送。
  * G3 新元件完整 wire 參照補齊前，--phase 11 apply 在連線和取得寫入鎖之前拒絕。
  * G4 的 --phase 12-platform 限三個核定測試組織，--phase 12-lifecycle 限 goodshepherd20。
- * 兩個清單與計畫各自驗證。套用在讀取計畫、開啟連線或取得寫入鎖之前拒絕。
+ * 平台套用在讀取計畫或取鎖前拒絕。生命週期套用持原組織寫鎖，先驗同租約 G3 已發布結構、Active 鍵與檢視，再限量追加兩個核定值。
  * apply沿用既有OrganizationWriteLock，持有期間重新盤點／驗plan／保存before／新增；唯讀匯出寫到d365/snapshots/組織的唯一操作目錄。
  * smoke與新Lookup稽核補正同持寫鎖；前者先確認已發布結構與Active key、建立及清理自身合成列，後者須原始plan/before且不允許通用metadata更新。
  * 輸出：plan同時提供JSON與可閱讀Markdown；verify有差異為1、key未Active為3、拒絕為2、caller取消為130，只有完整一致才為0。
@@ -71,7 +71,7 @@ internal static class SchemaDeploymentCli
             output.WriteLine("G3 phase 11 apply requires verified server wire references for all new component types.");
             return 2;
         }
-        if (command == "apply" && phase is G4ProductPhase.PlatformScope or G4ProductPhase.LifecycleScope)
+        if (command == "apply" && phase == G4ProductPhase.PlatformScope)
         {
             output.WriteLine("G4 phase 12 apply requires verified published prerequisites and server wire references.");
             return 2;
@@ -161,9 +161,14 @@ internal static class SchemaDeploymentCli
                 output.WriteLine("Schema plan created; additions=" + plan.Operations.Count.ToString(CultureInfo.InvariantCulture));
                 return 0;
             }
-            var result = command == "apply" ? engine.Apply(approved!, definition!, cancellationToken)
-                : command == "complete-created-audit" ? engine.CompleteCreatedAudits(approved!, before!, definition!, cancellationToken)
-                : engine.Verify(definition!, cancellationToken);
+            var result = command switch
+            {
+                "apply" when phase == G4ProductPhase.LifecycleScope =>
+                    engine.ApplyLifecycle(approved!, definition!, cancellationToken),
+                "apply" => engine.Apply(approved!, definition!, cancellationToken),
+                "complete-created-audit" => engine.CompleteCreatedAudits(approved!, before!, definition!, cancellationToken),
+                _ => engine.Verify(definition!, cancellationToken)
+            };
             if (result.Operations.Count != 0 || result.Ui?.Changes > 0)
             {
                 output.WriteLine("Schema differs from the definition; no implicit changes were made.");
