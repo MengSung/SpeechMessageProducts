@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：將本教會本人已完成的會友註冊 F9 審核，轉為 G1-9 我的通知。
 主要功能與流程：重驗目前 Contact 的教會與 LINE 綁定，讀同一正式會友及原 LINE 主體的註冊草稿。
-由原單 Lookup 聯結 F9，確認正式審核、草稿、教會、流程類型及決定時間。以線 C 可稽核的來源證據確認原 Channel，固定摘要只顯示決定。
+由原單 Lookup 聯結 F9，確認正式審核、草稿、教會、流程類型及決定時間。比對來源證據中的草稿及 F9 列版本，並確認原 Channel；固定摘要只顯示決定。
 使用邊界與維護：只借用入口已驗組織的同步 SDK。本檔無寫入、背景工作或跨請求快取。不讀報名本文、
 核退理由、卡片憑證或審核者資訊。所有結果當次派送前都受租約排空及身份重驗，錯配或超量拒絕整批。
 */
@@ -13,9 +13,9 @@ using SpeechMessageProducts.GoodShepherd2.Web.Members;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Bulletin;
 
-/// <summary>權威來源確認的原案、原作業、原 Channel 與已驗寫入者。各主鍵均來自同次讀回。</summary>
+/// <summary>權威來源確認的原案、原作業、原 Channel 與已驗寫入者。各主鍵與正整數列版本均來自同次權威讀回。</summary>
 internal sealed record BulletinRegistrationOrigin(Guid DraftId, Guid OperationId, Guid ApprovalId, Guid ChurchId,
-    Guid ChannelId, Guid ContactId, string Subject, Guid WriterId)
+    Guid ChannelId, Guid ContactId, string Subject, Guid WriterId, long DraftVersion, long ApprovalVersion)
 {
     /// <summary>來源識別及 LINE 主體僅供本次授權比對，診斷輸出只保留型別。</summary>
     public override string ToString() => nameof(BulletinRegistrationOrigin);
@@ -24,7 +24,7 @@ internal sealed record BulletinRegistrationOrigin(Guid DraftId, Guid OperationId
 /// <summary>用同案受限回執核對原草稿、原作業、雙向 F9、原 Channel 與寫入來源。</summary>
 internal interface IBulletinRegistrationOriginAuthority
 {
-    /// <summary>只借用當次唯讀 SDK。缺回執、範圍錯配或非權威寫入來源回空值，故障保留原錯。</summary>
+    /// <summary>只借用當次唯讀 SDK。驗證來源後重讀原草稿和 F9 的正式列版本，缺回執、錯配或驗證期間列版本改變回空值，故障保留原錯。</summary>
     BulletinRegistrationOrigin? Read(IOrganizationService service, BulletinNoticeScope scope, Guid draftId, Guid approvalId, CancellationToken ct);
 }
 
@@ -74,6 +74,8 @@ internal sealed class D365RegistrationApprovalNotices(IBulletinRegistrationOrigi
                 !Same(row.GetAttributeValue<EntityReference>("new_tenantid"), "account", viewer.ChurchId) ||
                 !Same(row.GetAttributeValue<EntityReference>("new_contactid"), "contact", viewer.ContactId) ||
                 row.GetAttributeValue<string>("new_lineuserid") != subject ||
+                row.GetAttributeValue<long?>("versionnumber") is not > 0 ||
+                Proof(row, "versionnumber") is not long approvalVersion || approvalVersion <= 0 ||
                 row.GetAttributeValue<EntityReference>(ApprovalId) is not { LogicalName: Approval, Id: var approvalId } ||
                 approvalId == Guid.Empty || !ids.Add(approvalId) || !Equals(Proof(row, ApprovalId), approvalId) ||
                 !Same(Proof(row, "new_tenantid"), "account", viewer.ChurchId) ||
@@ -90,7 +92,8 @@ internal sealed class D365RegistrationApprovalNotices(IBulletinRegistrationOrigi
             if (evidence is null || evidence.DraftId != row.Id || evidence.ApprovalId != approvalId ||
                 evidence.ChurchId != viewer.ChurchId || evidence.ChannelId != scope.ChannelId ||
                 evidence.ContactId != viewer.ContactId || evidence.Subject != subject ||
-                evidence.OperationId == Guid.Empty || evidence.WriterId == Guid.Empty)
+                evidence.OperationId == Guid.Empty || evidence.WriterId == Guid.Empty ||
+                evidence.DraftVersion != row.GetAttributeValue<long>("versionnumber") || evidence.ApprovalVersion != approvalVersion)
                 throw InvalidNotice();
 
             notices.Add(new MyNoticeRow(approvalId, viewer.ChurchId, viewer.ContactId, Kind,
@@ -105,7 +108,7 @@ internal sealed class D365RegistrationApprovalNotices(IBulletinRegistrationOrigi
     {
         var query = new QueryExpression(Draft)
         {
-            ColumnSet = new ColumnSet("new_tenantid", "new_contactid", "new_lineuserid", ApprovalId, "statecode"),
+            ColumnSet = new ColumnSet("new_tenantid", "new_contactid", "new_lineuserid", ApprovalId, "statecode", "versionnumber"),
             TopCount = MyNoticesQuery.MaximumCandidates + 1
         };
         query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, viewer.ChurchId);
@@ -115,7 +118,7 @@ internal sealed class D365RegistrationApprovalNotices(IBulletinRegistrationOrigi
         var approval = query.AddLink(Approval, ApprovalId, ApprovalId, JoinOperator.Inner);
         approval.EntityAlias = "approval";
         approval.Columns = new ColumnSet(ApprovalId, "new_tenantid", "new_type", "new_subjectentity", "new_subjectid",
-            "new_approverfeature", "new_status", "new_decidedat", "statecode");
+            "new_approverfeature", "new_status", "new_decidedat", "statecode", "versionnumber");
         approval.LinkCriteria.AddCondition("new_tenantid", ConditionOperator.Equal, viewer.ChurchId);
         approval.LinkCriteria.AddCondition("new_type", ConditionOperator.Equal, ApprovalType);
         approval.LinkCriteria.AddCondition("new_subjectentity", ConditionOperator.Equal, Draft);

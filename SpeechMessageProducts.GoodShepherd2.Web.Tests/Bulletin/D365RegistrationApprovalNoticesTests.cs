@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：離線驗證 G1-9 的 F9 審核結果來源與 Reply 補充資料的完整性。
 主要功能與流程：用嚴格 SDK 替身模擬當前會友、原草稿及正式審核聯結，注入不同教會與會友、
-錯 F9 主體、不同 LINE 綁定、原 Channel 不符、讀回故障及不完整查詢。固定文字摘要不讀表單或卡片憑證，來源沒有寫入。
+錯 F9 主體、不同 LINE 綁定、原 Channel 不符、列版本缺漏或漂移、讀回故障及不完整查詢。固定文字摘要不讀表單或卡片憑證，來源沒有寫入。
 使用邊界與維護：資料與 SDK 只屬測試案例，沒有登入、連線、背景工作或外部依賴。來源只借
 由外層持有的 SDK，以嚴格替身確認來源只借用本次 SDK，並驗證空來源與查詢異常的差異，正式寫入及手機驗收另依計畫。
 */
@@ -33,6 +33,10 @@ public sealed class D365RegistrationApprovalNoticesTests
     [InlineData("missing-origin-proof")]
     [InlineData("wrong-origin-approval")]
     [InlineData("missing-origin-writer")]
+    [InlineData("missing-draft-version")]
+    [InlineData("missing-approval-version")]
+    [InlineData("draft-version-drift")]
+    [InlineData("approval-version-drift")]
     [InlineData("query-failure")]
     public void Read_RequiresOriginalMemberAndApproval(string scenario)
     {
@@ -58,6 +62,10 @@ public sealed class D365RegistrationApprovalNoticesTests
             ["new_approvalid"] = new EntityReference("new_approval", approval),
             ["statecode"] = new OptionSetValue(0)
         };
+        if (scenario != "missing-draft-version")
+            row["versionnumber"] = 101L;
+        if (scenario != "missing-approval-version")
+            AddProof(row, "versionnumber", 202L);
         AddProof(row, "new_approvalid", approval);
         AddProof(row, "new_tenantid", new EntityReference("account", church));
         AddProof(row, "new_type", "memberregistration");
@@ -89,7 +97,8 @@ public sealed class D365RegistrationApprovalNoticesTests
         var proof = scenario == "missing-origin-proof" ? null : new BulletinRegistrationOrigin(
             draft, Guid.NewGuid(), scenario == "wrong-origin-approval" ? Guid.NewGuid() : approval, church,
             scenario == "reassigned-channel" ? Guid.NewGuid() : scope.ChannelId, contact, subject,
-            scenario == "missing-origin-writer" ? Guid.Empty : Guid.NewGuid());
+            scenario == "missing-origin-writer" ? Guid.Empty : Guid.NewGuid(),
+            scenario == "draft-version-drift" ? 102L : 101L, scenario == "approval-version-drift" ? 203L : 202L);
         var reader = new D365RegistrationApprovalNotices(new OriginAuthority(sdk.Object, scope, draft, approval, proof));
 
         if (scenario is "approved" or "returned")
