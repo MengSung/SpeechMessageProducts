@@ -7,6 +7,7 @@
  *
  * 主要功能與流程：先由catalog／ProductionGuard核定組織、旗標與正式寫入確認，再嚴格解析命令及檔案路徑；
  * 明確的 --schema、--phase 或 export-metadata 轉交 SchemaDeploymentCli，奉獻類別轉換交 OfferingMigrationCli。
+ * 固定 G3-0 建欄事件的剩餘規劃提早轉交唯讀本機證據路由，沒有 SDK／連線擁有權或原收據寫入。
  * G4 的平台及好牧人生命週期選項各用明確的唯讀階段參數，組織範圍由結構路由驗證。
  * FS 的三個新產品組織以 plan／apply／verify --org 預設載入核定分層結構，不要求 Plugin DLL；
  * 同三個動詞可加唯一 --registration 選取既有 Plugin 流程，或以 --gs2-guards 選 G1 獨立守門組件。
@@ -121,11 +122,11 @@ internal static partial class DeploymentCli
             GetSharedOrganizationLockDirectory(), artifactRoot, secretReader, writeLockTimeout, cancellationToken);
 
     /// <summary>
-    /// 僅供友元測試組件以合成 connector 執行 shadow／switch 及 GS2 守門註冊的隔離接縫，保留相同授權、
+    /// 僅供友元測試組件以合成 connector 執行受限命令的隔離接縫，含 G3 唯讀規劃。保留相同授權、
     /// parser、共享鎖及 SDK 歸還流程。正式組件 connector 與 Temp 外根在任何副作用前拒絕。
     /// 這不是寫入授權：正式入口不呼叫此方法，也沒有可選取此方法的 CLI 或環境開關。
     /// </summary>
-    /// <param name="args">當案 shadow／switch 或守門註冊參數；所有產品白名單及拒絕照常套用。</param>
+    /// <param name="args">當案受限命令參數。所有產品白名單、唯讀限制及拒絕規則照常套用。</param>
     /// <param name="connector">測試組件擁有的合成來源，不能使用正式組件 connector。</param>
     /// <param name="output">測試擁有的安全摘要 writer。</param>
     /// <param name="report">在鎖與 SDK 租約釋放後接收原始故障的測試回報。</param>
@@ -144,7 +145,8 @@ internal static partial class DeploymentCli
         ArgumentNullException.ThrowIfNull(report);
         ArgumentException.ThrowIfNullOrWhiteSpace(artifactRoot);
         var supportedCommand = args.Length != 0 &&
-            (args[0] is "shadow" or "switch" or Legacy.LegacyKeyBackfillCli.CommandName or ChannelSlotIconApplyCommand ||
+            (args[0] is "shadow" or "switch" or Legacy.LegacyKeyBackfillCli.CommandName or ChannelSlotIconApplyCommand
+                or Schema.SchemaDeploymentCli.G3ObservedRemainingCommand ||
              (args[0] is "plan" or "apply" or "verify" or "export" or "rollback" &&
               args.Contains("--gs2-guards", StringComparer.Ordinal)));
         if (!supportedCommand ||
@@ -244,6 +246,10 @@ internal static partial class DeploymentCli
             WriteUsage(output);
             return 0;
         }
+
+        if (args[0] == Schema.SchemaDeploymentCli.G3ObservedRemainingCommand)
+            return Schema.SchemaDeploymentCli.RunG3ObservedRemaining(args, target, output, report, sharedLockDirectory,
+                artifactRoot, cancellationToken);
 
         var guardRegistration = args.Contains("--gs2-guards", StringComparer.Ordinal);
         if (guardRegistration)
@@ -1003,6 +1009,7 @@ internal static partial class DeploymentCli
         output.WriteLine("          plan/verify --org goodshepherd20 --phase 10");
         output.WriteLine("          apply --org goodshepherd20 --phase 10 --plan <file>");
         output.WriteLine("          plan/verify --org goodshepherd20 --phase 11");
+        output.WriteLine("          " + Schema.SchemaDeploymentCli.G3ObservedRemainingCommand + " --org goodshepherd20 (offline evidence only)");
         output.WriteLine("          apply --org goodshepherd20 --phase 11 --plan <file>");
         output.WriteLine("          plan/verify --org goodshepherd20|construction|association --phase 12-platform (read-only)");
         output.WriteLine("          plan/verify --org goodshepherd20 --phase 12-lifecycle (read-only)");

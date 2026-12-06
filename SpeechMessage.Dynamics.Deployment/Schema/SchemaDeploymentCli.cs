@@ -12,6 +12,8 @@
  * --phase 11-dateonly-sampling 用原核定 plan 與 before 離線列出兩筆診斷取樣。apply 另驗精確計畫雜湊、
  * 02 §5.1 環境鎖、組織鎖、已發布 phase 10 與 UI／metadata 雙來源。只取樣，執行及續作證據保留於機器共享目錄。
  * --phase 11-dateonly-recovery-5bbd7278 專供已回執事件，餘下唯一日期欄須驗八份原件、鮮讀、UI 及兩把寫鎖。
+ * 固定 G3-0 事件的唯讀命令只重播十六份已鎖定的本機證據，另寫 371 筆尚缺操作與六個待驗檢視。
+ * 命令成功是證據重播成功，仍保留原建欄結果未完成，不會連 D365、取得環境鎖或寫入原收據。
  * G3 新元件完整 wire 參照補齊前，--phase 11 apply 在連線和取得寫入鎖之前拒絕。
  * G4 的 --phase 12-platform 限三個核定測試組織，--phase 12-lifecycle 限 goodshepherd20。
  * 兩個清單與計畫各自驗證。套用在讀取計畫、開啟連線或取得寫入鎖之前拒絕。
@@ -38,6 +40,9 @@ namespace SpeechMessage.Dynamics.Deployment.Schema;
 internal static class SchemaDeploymentCli
 {
     private const string G3SamplingPhase = "11-dateonly-sampling";
+
+    /// <summary>只讀固定測試組織與既定 G3-0 建欄事件，沒有其他回合、apply 或 SDK 入口。</summary>
+    internal const string G3ObservedRemainingCommand = "plan-g3-observed-remaining-5bbd7278";
     /// <summary>執行一個結構指令；全部輸入／白名單／路徑先驗，寫入命令取得同組織鎖，lease在終端report前已歸還。</summary>
     /// <param name="args">Host命令列，不回顯未知內容。</param><param name="connector">既有合法User Secrets connector。</param>
     /// <param name="target">共同入口已授權的canonical組織。</param><param name="catalog">本命令核定的不可變白名單。</param>
@@ -172,12 +177,61 @@ internal static class SchemaDeploymentCli
         }
         catch (Exception exception)
         {
-            try { report(exception); }
-            catch { try { Console.Error.WriteLine("Schema diagnostic reporting failed."); } catch { } }
-            DeploymentCli.WriteSupplementalFailureDiagnostics(exception, output);
-            output.WriteLine("Schema command failed (" + exception.GetType().Name + "). Sensitive details are not shown.");
-            return 1;
+            return ReportFailure(exception, report, output);
         }
+    }
+
+    /// <summary>
+    /// 只讀機器固定證據根，逐份核對雜湊及原身分後，另存審閱計畫。沒有 Connector、標準輸入或鎖，
+    /// 任何不符都留原件並拒絕輸出。合成根只由工具的隔離測試接縫注入。
+    /// </summary>
+    internal static int RunG3ObservedRemaining(string[] args, OrganizationDefinition target, TextWriter output, Action<Exception> report,
+        string sharedLockDirectory, string? artifactRoot, CancellationToken ct)
+    {
+        if (args is not [G3ObservedRemainingCommand, "--org", "goodshepherd20"] ||
+            target is not { Name: "goodshepherd20", Kind: "test" })
+        {
+            output.WriteLine("G3 observed remaining plan arguments are invalid or not allowlisted.");
+            return 2;
+        }
+
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            var root = DeploymentCli.FindRepositoryRoot();
+            var evidence = Path.Combine(sharedLockDirectory, G3SamplingRecovery.SourceDirectory);
+            var artifacts = Path.GetFullPath(artifactRoot ?? Path.Combine(root, "artifacts", "d365"));
+            var destination = Path.Combine(artifacts, target.Name);
+            EnsureNoLinks(destination);
+            var plan = SchemaPlanner.CreateG3ObservedRemaining(root, evidence, DateTimeOffset.UtcNow, ct);
+            ct.ThrowIfCancellationRequested();
+            var operationRoot = DeploymentCli.CreateOperationDirectory(destination);
+            var result = SchemaFiles.WriteNew(operationRoot, "g3-observed-remaining-plan.json", plan);
+            output.WriteLine("G3 observed remaining plan created offline. Operations: " +
+                plan.MetadataPlan.Operations.Count.ToString(CultureInfo.InvariantCulture) + ". Pending views: " +
+                plan.PendingViews.Count.ToString(CultureInfo.InvariantCulture) + ". Original write checkpoint: incomplete.");
+            output.WriteLine(result);
+            return 0;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            output.WriteLine("Schema command cancelled.");
+            return 130;
+        }
+        catch (Exception exception)
+        {
+            return ReportFailure(exception, report, output);
+        }
+    }
+
+    /// <summary>把原例外交給共用通知，終端只輸出安全型別及既有診斷摘要。</summary>
+    private static int ReportFailure(Exception exception, Action<Exception> report, TextWriter output)
+    {
+        try { report(exception); }
+        catch { try { Console.Error.WriteLine("Schema diagnostic reporting failed."); } catch { } }
+        DeploymentCli.WriteSupplementalFailureDiagnostics(exception, output);
+        output.WriteLine("Schema command failed (" + exception.GetType().Name + "). Sensitive details are not shown.");
+        return 1;
     }
 
     /// <summary>

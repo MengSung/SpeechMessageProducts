@@ -586,6 +586,65 @@ public sealed class G3Phase11DeploymentTests
             evidence.Approval.ObservedTable, changedBoth, evidence.ColumnId, default));
     }
 
+    /// <summary>部署工具主路由只讀固定的十六份本機原件，輸出正式計畫和未完成標記，毋須 Connector。</summary>
+    [G3ObservedColumnFact]
+    public void G3_Observed_Remaining_Cli_Uses_Local_Evidence_Without_Connecting()
+    {
+        using var fixture = new Fixture();
+        using var output = new StringWriter();
+        var connector = new ForbiddenConnector();
+        var failures = new List<Exception>();
+        var source = Environment.GetEnvironmentVariable("GS2_G3_OBSERVED_COLUMN_ARCHIVE")!;
+        var localEvidence = Path.Combine(fixture.Root, ".synthetic-shared-locks", "g3-dateonly-sampling-goodshepherd20");
+        var recovery = Path.Combine(localEvidence, "recovery-5bbd7278");
+        Directory.CreateDirectory(recovery);
+        foreach (var file in Directory.GetFiles(source))
+            File.Copy(file, Path.Combine(localEvidence, Path.GetFileName(file)));
+        foreach (var file in Directory.GetFiles(Path.Combine(source, "recovery-5bbd7278")))
+            File.Copy(file, Path.Combine(recovery, Path.GetFileName(file)));
+        var args = new[] { "plan-g3-observed-remaining-5bbd7278", "--org", "goodshepherd20" };
+
+        Assert.Equal(0, DeploymentCli.RunSynthetic(args, connector, output, failures.Add, artifactRoot: fixture.Root));
+        Assert.Empty(failures);
+        Assert.Equal(0, connector.ConnectionAttempts);
+        var filePath = Assert.Single(Directory.GetFiles(fixture.Root, "g3-observed-remaining-plan.json", SearchOption.AllDirectories));
+        using var parsed = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(filePath));
+        var document = parsed.RootElement;
+        Assert.Equal(371, document.GetProperty("metadataPlan").GetProperty("operations").GetArrayLength());
+        Assert.Equal(6, document.GetProperty("pendingViews").GetArrayLength());
+        Assert.False(document.GetProperty("hasCompletedWriteCheckpoint").GetBoolean());
+        Assert.Equal("54468F2AE6F7D3FE6363EE64E4C033FF2A722477F2361B59ED25C40A0905ECEB",
+            document.GetProperty("uiSha256").GetString());
+        Assert.False(File.Exists(Path.Combine(recovery, "column-checkpoint.json")));
+
+        File.AppendAllText(Path.Combine(recovery, "before-column-ui.json"), " ");
+        Assert.Equal(1, DeploymentCli.RunSynthetic(args, connector, output, failures.Add, artifactRoot: fixture.Root));
+        Assert.IsType<InvalidDataException>(Assert.Single(failures));
+        Assert.Equal(0, connector.ConnectionAttempts);
+        Assert.Single(Directory.GetFiles(fixture.Root, "g3-observed-remaining-plan.json", SearchOption.AllDirectories));
+    }
+
+    /// <summary>固定回合路由拒絕異組織、來源覆寫、變更旗標及其他回合，不讀 SDK。</summary>
+    [Theory]
+    [InlineData("plan-g3-observed-remaining-5bbd7278", "construction", null)]
+    [InlineData("plan-g3-observed-remaining-5bbd7278", "goodshepherd20", "--apply")]
+    [InlineData("plan-g3-observed-remaining-5bbd7278", "goodshepherd20", "--registration")]
+    [InlineData("plan-g3-observed-remaining-5bbd7278", "goodshepherd20", "--evidence")]
+    [InlineData("plan-g3-observed-remaining-abcd0000", "goodshepherd20", null)]
+    public void G3_Observed_Remaining_Cli_Rejects_Other_Scopes(string command, string org, string? extra)
+    {
+        using var fixture = new Fixture();
+        using var output = new StringWriter();
+        var failures = new List<Exception>();
+        var connector = new ForbiddenConnector();
+        string[] args = extra is null ? [command, "--org", org] : [command, "--org", org, extra];
+
+        Assert.Equal(2, DeploymentCli.Run(args, connector, output, failures.Add, artifactRoot: fixture.Root));
+        Assert.Empty(failures);
+        Assert.Equal(0, connector.ConnectionAttempts);
+        Assert.False(Directory.Exists(fixture.Root));
+    }
+
     /// <summary>只有另行提供本案正式封存原件時才跑唯讀重播。</summary>
     public sealed class G3ObservedColumnFactAttribute : FactAttribute
     {
