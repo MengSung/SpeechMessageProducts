@@ -6,6 +6,7 @@
 使用邊界與維護：資料與 SDK 只屬測試案例，沒有登入、連線、背景工作或外部依賴。來源只借
 由外層持有的 SDK，以嚴格替身確認來源只借用本次 SDK，並驗證空來源與查詢異常的差異，正式寫入及手機驗收另依計畫。
 */
+using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
@@ -113,6 +114,91 @@ public sealed class D365RegistrationApprovalNoticesTests
             Assert.Empty(reader.Read(sdk.Object, scope, now, default));
         else
             Assert.Throws<InvalidOperationException>(() => reader.Read(sdk.Object, scope, now, default));
+    }
+
+    /// <summary>正式唯讀來源只接受原草稿的單一建立稽核，核對原作業、實際寫入者與前後列版本。</summary>
+    [Theory]
+    [InlineData("valid")]
+    [InlineData("missing-audit")]
+    [InlineData("wrong-writer")]
+    [InlineData("changed-operation")]
+    [InlineData("changed-draft")]
+    [InlineData("wrong-channel")]
+    public void OriginAuthority_RequiresOriginalAuditAndStableVersions(string scenario)
+    {
+        var viewer = new BulletinViewer(Guid.NewGuid(), Guid.NewGuid(), false, false, null);
+        var scope = new BulletinNoticeScope(viewer, Guid.NewGuid(), "U" + new string('a', 32));
+        var draft = Guid.NewGuid();
+        var approval = Guid.NewGuid();
+        var writer = Guid.NewGuid();
+        var operation = Guid.NewGuid();
+        var audit = Guid.NewGuid();
+        var created = new DateTime(2026, 12, 6, 4, 0, 0, DateTimeKind.Utc);
+        static string Payload(Guid channel, Guid operationId) =>
+            $"{{\"Version\":1,\"ChannelId\":\"{channel:D}\",\"OperationId\":\"{operationId:D}\"}}";
+
+        var original = new Entity("new_memberdraft", draft)
+        {
+            ["new_tenantid"] = new EntityReference("account", viewer.ChurchId),
+            ["new_contactid"] = new EntityReference("contact", viewer.ContactId), ["new_lineuserid"] = scope.Subject,
+            ["statecode"] = new OptionSetValue(0), ["new_approvalid"] = new EntityReference("new_approval", approval),
+            ["new_payload"] = Payload(scope.ChannelId, operation), ["createdon"] = created, ["versionnumber"] = 10L,
+            ["createdby"] = new EntityReference("systemuser", writer)
+        };
+        var originalApproval = new Entity("new_approval", approval)
+        {
+            ["new_subjectentity"] = "new_memberdraft", ["new_subjectid"] = draft.ToString("N"),
+            ["new_tenantid"] = new EntityReference("account", viewer.ChurchId),
+            ["new_type"] = "memberregistration", ["new_approverfeature"] = "memberregistration_review",
+            ["statecode"] = new OptionSetValue(0), ["versionnumber"] = 20L
+        };
+        var auditRow = new Entity("audit", audit)
+        {
+            ["objectid"] = new EntityReference("new_memberdraft", draft),
+            ["userid"] = new EntityReference("systemuser", scenario == "wrong-writer" ? Guid.NewGuid() : writer),
+            ["createdon"] = created, ["operation"] = new OptionSetValue(1)
+        };
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(x => x.Retrieve("new_memberdraft", draft, It.IsAny<ColumnSet>())).Returns(() => original);
+        sdk.Setup(x => x.Retrieve("new_approval", approval, It.IsAny<ColumnSet>())).Returns(originalApproval);
+        sdk.Setup(x => x.Retrieve("new_linechannel", scope.ChannelId, It.IsAny<ColumnSet>()))
+            .Returns(new Entity("new_linechannel", scope.ChannelId)
+            {
+                ["new_product"] = scenario == "wrong-channel" ? "GoodButler" : GoodShepherd2Product.Name,
+                ["statecode"] = new OptionSetValue(0), ["new_channeltype"] = new OptionSetValue(100000001),
+                ["versionnumber"] = 30L
+            });
+        sdk.Setup(x => x.RetrieveMultiple(It.Is<QueryExpression>(q => q.EntityName == "audit")))
+            .Returns(new EntityCollection(scenario == "missing-audit" ? [] : [auditRow]));
+        sdk.Setup(x => x.RetrieveMultiple(It.Is<QueryExpression>(q => q.EntityName == "new_approval")))
+            .Returns(new EntityCollection([originalApproval]));
+        sdk.Setup(x => x.Execute(It.Is<RetrieveAuditDetailsRequest>(r => r.AuditId == audit))).Returns(() =>
+        {
+            if (scenario == "changed-draft")
+                original["versionnumber"] = 11L;
+            var response = new RetrieveAuditDetailsResponse();
+            response.Results["AuditDetail"] = new AttributeAuditDetail
+            {
+                AuditRecord = auditRow,
+                NewValue = new Entity("new_memberdraft", draft)
+                {
+                    ["new_payload"] = Payload(scope.ChannelId, scenario == "changed-operation" ? Guid.NewGuid() : operation)
+                }
+            };
+            return response;
+        });
+        var proof = new D365BulletinRegistrationOriginAuthority(writer).Read(sdk.Object, scope, draft, approval, default);
+        if (scenario == "valid")
+        {
+            Assert.NotNull(proof);
+            Assert.Equal(operation, proof.OperationId);
+            Assert.Equal(writer, proof.WriterId);
+            Assert.Equal(10L, proof.DraftVersion);
+            Assert.Equal(20L, proof.ApprovalVersion);
+        }
+        else Assert.Null(proof);
+        sdk.Verify(x => x.Create(It.IsAny<Entity>()), Times.Never());
+        sdk.Verify(x => x.Update(It.IsAny<Entity>()), Times.Never());
     }
 
     /// <summary>來源未就緒時不查詢，也不產生代表零筆的快照。</summary>

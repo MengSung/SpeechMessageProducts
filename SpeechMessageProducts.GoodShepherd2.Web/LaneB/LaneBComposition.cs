@@ -177,6 +177,13 @@ internal static class LaneBComposition
                     provider.GetRequiredService<LiffOptions>(), coworkerRole, leaderRole);
             });
             builder.Services.TryAddScoped<IBulletinViewerSource>(provider => provider.GetRequiredService<D365BulletinViewerSource>());
+            var writer = builder.Configuration["Bulletin:RegistrationDraftWriterId"];
+            if (writer is not null)
+            {
+                if (!Guid.TryParseExact(writer, "D", out var writerId) || writerId == Guid.Empty)
+                    throw new InvalidOperationException("公告原註冊來源的寫入者設定無效。");
+                builder.Services.TryAddScoped<IBulletinRegistrationOriginAuthority>(_ => new D365BulletinRegistrationOriginAuthority(writerId));
+            }
             if (builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IBulletinRegistrationOriginAuthority)))
             {
                 builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<IBulletinPersonalNoticeSource, D365RegistrationApprovalNotices>());
