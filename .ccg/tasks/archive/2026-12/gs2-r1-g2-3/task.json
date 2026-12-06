@@ -1,0 +1,12 @@
+{
+  "id": "gs2-r1-g2-3",
+  "title": "好牧人 2.0 G2-3 關懷預警",
+  "status": "completed",
+  "complexity": "L",
+  "risk": "high",
+  "domain": "backend",
+  "currentPhase": "completed",
+  "nextAction": "第一輪自動驗收已完。實機與外部雙模型審查因供應商額度不足未完成，列第二輪。",
+  "createdAt": "2026-12-06T17:39:09+08:00",
+  "branch": "gs2/lane-b"
+}
