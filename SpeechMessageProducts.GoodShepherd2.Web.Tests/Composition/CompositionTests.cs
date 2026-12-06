@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：保護 G1-0a 三線 Composition、Webhook dispatcher、公開 API allowlist、lane 組態預設、真實 Kestrel 測試 Host 與 LIFF 隔離契約。
 主要流程：以真實 Program.BuildApplication、Kestrel、F6 verifier/filter/router 與 EndpointDataSource 驗證線入口、
-匿名路由清單、未授權拒絕、404、LIFF 身分對應 A/B 教會及跨教會拒絕；純 Dispatcher 測試使用合成 handler/envelope。
+匿名路由清單、未授權拒絕、404、LIFF 身分對應 A/B 教會及跨教會拒絕；含 GUID 及整數年度路由，純 Dispatcher 測試使用合成 handler/envelope。
 故障注入：重複組合呼叫、衝突與互為前綴 postback prefix、非法／缺少 lane JSON、未知事件、匿名受保護路由、跨教會 ping、合成 endpoint probe。
 決定性斷言：啟動驗證前 queue 尚未啟動、同優先序衝突被拒、未知事件零 handler/fallback invocation、公開路由只為唯讀
 `/api/liff/config`、A/B 回應 tenant 各自唯一、A0 資訊頁使用相對連結保留原教會與 SpeechMessageOa 各自 base path、停止後 Kestrel port 可重綁、Host Stopped 與 temp root 清理。
@@ -431,12 +431,13 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 
-    /// <summary>以有效的合成 GUID 展開受保護端點路由，確保匿名測試命中 handler 再檢查拒絕結果。</summary>
+    /// <summary>以有效的合成 GUID 及年度展開受保護端點路由，確保匿名測試命中 handler 再檢查拒絕結果。</summary>
     private static IEnumerable<string> ApiPaths(string? rawText)
     {
         if (string.IsNullOrWhiteSpace(rawText)) yield break;
         rawText = Regex.Replace(rawText, @"\{[A-Za-z][A-Za-z0-9_]*:guid\}",
             GoodShepherd2TestHost.ChurchA.ToString("D"), RegexOptions.CultureInvariant);
+        rawText = Regex.Replace(rawText, @"\{[A-Za-z][A-Za-z0-9_]*:int\}", "2026", RegexOptions.CultureInvariant);
         if (rawText.StartsWith("/api/", StringComparison.Ordinal))
         {
             yield return rawText;

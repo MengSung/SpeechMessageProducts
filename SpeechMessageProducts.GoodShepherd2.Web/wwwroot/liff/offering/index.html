@@ -1,0 +1,39 @@
+<!doctype html>
+<!--
+檔案整體說明
+目的與定位：好牧人 2.0 宮格的奉獻 LIFF 頁面，供登入會友選擇當前教會類別及查既有原單。
+主要流程：依同源服務讀正規化狀態，只有新案或前單確認已支付時開啟資料輸入。付款頁須由單次建單提供。
+信任邊界與維護：頁面無真實教會、會友資料或金流設定；權威角色由產品 F6 查核。
+失敗及驗證：未確認提示查原單，離頁由共用 scope 取消請求及清除輸入後解除監聽；手機另驗。
+-->
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>奉獻｜好牧人</title>
+    <link rel="stylesheet" href="/liff/a0-info.css">
+    <script defer src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+    <script defer src="/liff/liff-router.js"></script>
+    <script defer src="/liff/offering/offering.js"></script>
+</head>
+<body>
+    <main>
+        <h1>奉獻</h1>
+        <p id="offering-status" role="status">正在讀取奉獻狀態…</p>
+        <button id="offering-login" type="button" hidden>登入 LINE</button>
+        <form id="offering-form" hidden>
+            <label for="offering-category">奉獻類別</label>
+            <select id="offering-category" required></select>
+            <label for="offering-amount">金額（新臺幣）</label>
+            <input id="offering-amount" type="number" min="1" max="2000000" step="1" inputmode="numeric" required>
+            <label for="offering-note">備註（選填）</label>
+            <input id="offering-note" type="text" maxlength="120" autocomplete="off">
+            <button id="offering-prepare" type="submit">確認奉獻資料</button>
+        </form>
+        <button id="offering-checkout" type="button" hidden>前往付款</button>
+        <button id="offering-check" type="button" hidden>查看原單狀態</button>
+        <button id="offering-new" type="button" hidden>新增一筆奉獻</button>
+    </main>
+</body>
+</html>
