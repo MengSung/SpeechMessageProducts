@@ -2,8 +2,8 @@
 檔案整體說明
 目的與定位：G5-1 唯一離線壓力 owner，將產品 Program/F6/queue、F5 gateway、F11 計數
 與真正 SDK HTTP 接到測試專用的資料、憑證、排程配額、單 Channel 假 LINE。
-主要功能與流程：清空環境組態後用固定合成資料啟動產品；探測缺少開通／簽到／報名
-資料端時是否拒絕。同一回合提供 G1-3／G2-1 核心服務及 G2-5 真實報名端點的合成權威資料端。
+主要功能與流程：清空環境組態後用固定合成資料啟動產品，核對開通驗證和日常頁票證
+的拒絕邊界。同一回合提供 G1-3／G2-1 核心服務及 G2-5 真實報名端點的合成權威資料端。
 不中途替換產品 handler；推播先借入觀測 SDK，再跑正式 claim／CAS。
 使用邊界與維護：每案有兩個 loopback 網路 owner、受限 in-memory 夾具、deadline 和
 獨立 temp 目錄。先釋放 HTTP 隔離閘並等待所有呼叫，然後停止產品、關閉傳輸及假 LINE，
@@ -35,7 +35,7 @@ using Xunit;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Stress.Support;
 
-/// <summary>只保留工作包與 HTTP 固定結果，避免離線探測輸出任意 endpoint 回應。</summary>
+/// <summary>只保留工作包與守門的 HTTP 狀態，避免離線探測輸出端點回應內容。</summary>
 /// <param name="WorkPackage">待接入的原工作包。</param>
 /// <param name="Status">真實產品本機 HTTP 狀態。</param>
 internal sealed record StressPendingFlow(string WorkPackage, HttpStatusCode Status);
@@ -221,27 +221,29 @@ internal sealed class StressFixture : IAsyncDisposable
         return true;
     }
 
-    /// <summary>只核對此基底的正式入口守門；不存在的路由保持缺項，拒絕提供虛構的資料替身成功。</summary>
+    /// <summary>日常靜態頁可載入，缺當頁票時業務入口必須拒絕；合成身分亦不能取得未授權開通案件。</summary>
     internal async Task<IReadOnlyList<StressPendingFlow>> ProbeUnavailableFlowsAsync(CancellationToken ct)
     {
-        var entries = new (string WorkPackage, string Path)[]
-        {
-            ("G1-3", "/api/onboarding/activate/00000000-0000-4000-8000-000000000001"),
-            ("G2-1", "/liff/daily/index.html")
-        };
         var all = await Task.WhenAll(Churches.Select(async church =>
         {
-            var missing = new List<StressPendingFlow>(entries.Length);
-            foreach (var entry in entries)
+            using var activation = await GetAsync("/api/onboarding/activate/00000000-0000-4000-8000-000000000001", church, ct)
+                .ConfigureAwait(false);
+            Assert.Equal(HttpStatusCode.Unauthorized, activation.StatusCode);
+            Assert.Empty(await activation.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false));
+
+            // 已整合的靜態頁本身沒有授權語意，以需要當頁票證的正式 API 驗證資料守門。
+            using var page = await GetAsync("/liff/daily/index.html", church, ct).ConfigureAwait(false);
+            Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+            using var directory = await GetAsync("/api/gs2/daily/proxy-directory", church, ct).ConfigureAwait(false);
+            Assert.Equal(HttpStatusCode.PreconditionRequired, directory.StatusCode);
+            Assert.True(directory.Headers.CacheControl?.NoStore);
+            Assert.Empty(await directory.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false));
+
+            return new StressPendingFlow[]
             {
-                using var response = await GetAsync(entry.Path, church, ct).ConfigureAwait(false);
-                if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Forbidden or
-                    HttpStatusCode.Unauthorized or HttpStatusCode.ServiceUnavailable)
-                    missing.Add(new StressPendingFlow(entry.WorkPackage, response.StatusCode));
-                else
-                    throw new InvalidOperationException("Rehearsal prerequisites changed; update the harness to verify the real flow.");
-            }
-            return missing;
+                new("G1-3", activation.StatusCode),
+                new("G2-1", directory.StatusCode)
+            };
         })).ConfigureAwait(false);
         return all.SelectMany(rows => rows).ToArray();
     }

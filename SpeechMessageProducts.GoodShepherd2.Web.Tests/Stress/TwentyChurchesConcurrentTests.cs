@@ -4,7 +4,7 @@
 主要功能與流程：以真 Program、F6、Webhook 佇列、F5 與宮格配額轉接，核對二十個
 教會可同時處理身分、開通、簽到、出席讀取、真實報名及收件；交叉測試故意異教會名額、
 會友與收件人。另注入每小時
-額度耗盡、取消與未整合階段，驗證沒有發送、錯誤成功或資源殘留。
+額度耗盡、取消、未授權開通與缺失日常頁票證，驗證沒有誤發、錯誤成功或資源殘留。
 使用邊界與維護：不使用真實 D365、SQL、LINE、金流或測試站。所有測試 owner 皆在
 單一案例建立，等待每個作業返回並釋放業務清冊、HTTP、計數及兩個 loopback listener。
 本套件沒有 LiveGS2 標記，不拿本機測試當作 M2–M5 或 L2/L3 實機彩排。
@@ -173,7 +173,7 @@ public sealed class TwentyChurchesConcurrentTests(ITestOutputHelper output)
         output.WriteLine("oneChannel=1, create=100+20-deferred, delete=100+20-deferred, nextUtcHour=1/1, menusRemaining=0");
     }
 
-    /// <summary>缺階段正式接點或證據輸入時彩排候選只能回傳阻擋，不能因壓力子步驟通過而標全流程成功。</summary>
+    /// <summary>二十間教會均需經開通案件授權和日常頁票證守門，只有日常靜態頁可正常載入。</summary>
     [Fact]
     public async Task Stress_RehearsalInputs_FailClosed()
     {
@@ -181,9 +181,8 @@ public sealed class TwentyChurchesConcurrentTests(ITestOutputHelper output)
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var pending = await fixture.ProbeUnavailableFlowsAsync(deadline.Token);
         Assert.Equal(40, pending.Count);
-        Assert.All(pending.GroupBy(row => row.WorkPackage), rows => Assert.Equal(20, rows.Count()));
-        Assert.Contains(pending, row => row.WorkPackage == "G1-3" && row.Status != HttpStatusCode.OK);
-        Assert.Contains(pending, row => row.WorkPackage == "G2-1" && row.Status != HttpStatusCode.OK);
+        Assert.Equal(20, pending.Count(row => row.WorkPackage == "G1-3" && row.Status == HttpStatusCode.Unauthorized));
+        Assert.Equal(20, pending.Count(row => row.WorkPackage == "G2-1" && row.Status == HttpStatusCode.PreconditionRequired));
         Assert.Empty(fixture.FakeLine.Notices);
         output.WriteLine(string.Join(", ", pending.GroupBy(row => (row.WorkPackage, row.Status))
             .OrderBy(group => group.Key.WorkPackage, StringComparer.Ordinal)
