@@ -19,8 +19,9 @@ internal static class F12ReservationRowClaim
     private const string ReservationTable = "new_f12reservation";
     private const string GenerationColumn = "new_generation";
 
-    /// <summary>同一服務先以原版本條件取得保留，再讀寫後世代與版本。RowVersion 衝突及不明 SDK 結果原樣外拋。</summary>
-    internal static Entity Run(IOrganizationService service, IPluginExecutionContext context, Entity prior)
+    /// <summary>同一服務先以原版本條件取得保留，再讀寫後世代與版本。呼叫端可提供包含世代的完整讀回投影，避免重讀同一列。RowVersion 衝突及不明 SDK 結果原樣外拋。</summary>
+    internal static Entity Run(IOrganizationService service, IPluginExecutionContext context, Entity prior,
+        ColumnSet? readbackColumns = null)
     {
         if (!context.IsInTransaction || context.Mode != 0 || context.OrganizationId != OrganizationId ||
             context.OrganizationName != "goodshepherd20" || prior.LogicalName != ReservationTable ||
@@ -39,7 +40,7 @@ internal static class F12ReservationRowClaim
             }) is not UpdateResponse)
             throw Rejected();
 
-        var current = service.Retrieve(ReservationTable, prior.Id, new ColumnSet(GenerationColumn, "versionnumber"));
+        var current = service.Retrieve(ReservationTable, prior.Id, (readbackColumns ?? new ColumnSet(GenerationColumn, "versionnumber")));
         if (current == null || current.LogicalName != ReservationTable || current.Id != prior.Id ||
             !ValidVersion(current.RowVersion) || string.Equals(current.RowVersion, prior.RowVersion, StringComparison.Ordinal) ||
             !current.Attributes.TryGetValue(GenerationColumn, out var actual) || actual is not int read || read != next)
