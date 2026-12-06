@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：將本教會本人已完成的會友註冊 F9 審核，轉為 G1-9 我的通知。
 主要功能與流程：重驗目前 Contact 的教會與 LINE 綁定，讀同一正式會友及原 LINE 主體的註冊草稿。
-由原單 Lookup 聯結 F9，確認正式審核、草稿、教會、流程類型及決定時間。固定摘要只顯示決定。
+由原單 Lookup 聯結 F9，確認正式審核、草稿、教會、流程類型及決定時間。以線 C 可稽核的來源證據確認原 Channel，固定摘要只顯示決定。
 使用邊界與維護：只借用入口已驗組織的同步 SDK。本檔無寫入、背景工作或跨請求快取。不讀報名本文、
 核退理由、卡片憑證或審核者資訊。所有結果當次派送前都受租約排空及身份重驗，錯配或超量拒絕整批。
 */
@@ -13,8 +13,23 @@ using SpeechMessageProducts.GoodShepherd2.Web.Members;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Bulletin;
 
+/// <summary>權威來源確認的原案、原作業、原 Channel 與已驗寫入者。各主鍵均來自同次讀回。</summary>
+internal sealed record BulletinRegistrationOrigin(Guid DraftId, Guid OperationId, Guid ApprovalId, Guid ChurchId,
+    Guid ChannelId, Guid ContactId, string Subject, Guid WriterId)
+{
+    /// <summary>來源識別及 LINE 主體僅供本次授權比對，診斷輸出只保留型別。</summary>
+    public override string ToString() => nameof(BulletinRegistrationOrigin);
+}
+
+/// <summary>用同案受限回執核對原草稿、原作業、雙向 F9、原 Channel 與寫入來源。</summary>
+internal interface IBulletinRegistrationOriginAuthority
+{
+    /// <summary>只借用當次唯讀 SDK。缺回執、範圍錯配或非權威寫入來源回空值，故障保留原錯。</summary>
+    BulletinRegistrationOrigin? Read(IOrganizationService service, BulletinNoticeScope scope, Guid draftId, Guid approvalId, CancellationToken ct);
+}
+
 /// <summary>從既有 G1-7 草稿及 F9 正式原單取得有權顯示的會友審核結果。</summary>
-internal sealed class D365RegistrationApprovalNotices : IBulletinPersonalNoticeSource
+internal sealed class D365RegistrationApprovalNotices(IBulletinRegistrationOriginAuthority origin) : IBulletinPersonalNoticeSource
 {
     private const string Draft = "new_memberdraft";
     private const string Approval = "new_approval";
@@ -27,10 +42,11 @@ internal sealed class D365RegistrationApprovalNotices : IBulletinPersonalNoticeS
     public MyNoticeKind Kind => MyNoticeKind.ApprovalResult;
 
     /// <summary>只查目前有效會友且保留正式本人 Lookup 的原單。無法證明時拒絕交付，無法證明本人 Lookup 的舊案不納入查詢。</summary>
-    public IReadOnlyList<MyNoticeRow> Read(IOrganizationService service, BulletinViewer viewer, DateTimeOffset asOf, CancellationToken ct)
+    public IReadOnlyList<MyNoticeRow> Read(IOrganizationService service, BulletinNoticeScope scope, DateTimeOffset asOf, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (viewer.ChurchId == Guid.Empty || viewer.ContactId == Guid.Empty)
+        var viewer = scope.Viewer;
+        if (viewer.ChurchId == Guid.Empty || viewer.ContactId == Guid.Empty || scope.ChannelId == Guid.Empty)
             throw InvalidNotice();
         var member = service.Retrieve("contact", viewer.ContactId,
             new ColumnSet("parentcustomerid", "new_lineid", "statecode"));
@@ -38,7 +54,7 @@ internal sealed class D365RegistrationApprovalNotices : IBulletinPersonalNoticeS
         if (member is not { LogicalName: "contact" } || member.Id != viewer.ContactId ||
             member.GetAttributeValue<OptionSetValue>("statecode") is not { Value: 0 } ||
             !Same(member.GetAttributeValue<EntityReference>("parentcustomerid"), "account", viewer.ChurchId) ||
-            member.GetAttributeValue<string>("new_lineid") is not { Length: 33 } subject || subject[0] != 'U' ||
+            member.GetAttributeValue<string>("new_lineid") is not { Length: 33 } subject || subject[0] != 'U' || subject != scope.Subject ||
             subject.Skip(1).Any(character => character is not (>= '0' and <= '9' or >= 'a' and <= 'f')))
             throw InvalidNotice();
 
@@ -67,6 +83,14 @@ internal sealed class D365RegistrationApprovalNotices : IBulletinPersonalNoticeS
                 Proof(row, "statecode") is not OptionSetValue { Value: 0 } ||
                 Proof(row, "new_status") is not OptionSetValue { Value: Approved or Rejected } status ||
                 Proof(row, "new_decidedat") is not DateTime { Kind: DateTimeKind.Utc } decided || decided > asOf.UtcDateTime)
+                throw InvalidNotice();
+
+            var evidence = origin.Read(service, scope, row.Id, approvalId, ct);
+            ct.ThrowIfCancellationRequested();
+            if (evidence is null || evidence.DraftId != row.Id || evidence.ApprovalId != approvalId ||
+                evidence.ChurchId != viewer.ChurchId || evidence.ChannelId != scope.ChannelId ||
+                evidence.ContactId != viewer.ContactId || evidence.Subject != subject ||
+                evidence.OperationId == Guid.Empty || evidence.WriterId == Guid.Empty)
                 throw InvalidNotice();
 
             notices.Add(new MyNoticeRow(approvalId, viewer.ChurchId, viewer.ContactId, Kind,

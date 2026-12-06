@@ -317,10 +317,10 @@ public sealed class D365BulletinViewerSourceTests
     private sealed class ReplySupplement(Guid church, Guid contact, DateTimeOffset time, bool absent) : IBulletinReplySupplementSource
     {
         /// <summary>核對公告讀取器傳入的唯一會友範圍。模擬缺少權威來源時回空值。</summary>
-        public BulletinReplySupplement? Read(IOrganizationService service, BulletinViewer viewer, DateTimeOffset asOf, CancellationToken ct)
+        public BulletinReplySupplement? Read(IOrganizationService service, BulletinNoticeScope scope, DateTimeOffset asOf, CancellationToken ct)
         {
-            Assert.Equal(church, viewer.ChurchId);
-            Assert.Equal(contact, viewer.ContactId);
+            Assert.Equal(church, scope.Viewer.ChurchId);
+            Assert.Equal(contact, scope.Viewer.ContactId);
             Assert.Equal(time, asOf);
             return absent ? null : new BulletinReplySupplement([],
                 [new MyNoticeRow(Guid.NewGuid(), church, contact, MyNoticeKind.ApprovalResult, "合成審核通知", time)]);

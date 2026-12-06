@@ -23,11 +23,11 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Bulletin;
 internal interface IBulletinReplySupplementSource
 {
     /// <summary>同教會週行事曆與本人通知均有權威結果才交付純值，來源缺項時回空。</summary>
-    BulletinReplySupplement? Read(IOrganizationService service, BulletinViewer viewer, DateTimeOffset asOf, CancellationToken ct);
+    BulletinReplySupplement? Read(IOrganizationService service, BulletinNoticeScope scope, DateTimeOffset asOf, CancellationToken ct);
 }
 
-/// <summary>已確認來源的第二、三張卡候選。零列須來自實際查詢或核定狀態。</summary>
-internal sealed record BulletinReplySupplement(IReadOnlyList<BulletinCalendarRow> Calendar, IReadOnlyList<MyNoticeRow> Notices)
+/// <summary>已確認來源的第二、三張卡候選。本人通知的零列須來自已啟用來源的成功查詢。</summary>
+internal sealed record BulletinReplySupplement(IReadOnlyList<BulletinCalendarRow> Calendar, IReadOnlyList<MyNoticeRow> Notices, bool RegistrationOnlyNotices = false)
 {
     /// <summary>固定診斷名稱，排除行事曆與個人事項。</summary>
     public override string ToString() => nameof(BulletinReplySupplement);
@@ -70,13 +70,13 @@ internal sealed class D365BulletinReplyReader(IDataverseConnectionManager manage
 
             var actor = new LiffActor(binding.Contact, binding.Church, []);
             if (viewers.ReadVerifiedMember(service, actor, ct, binding.Channel) is not { } viewer ||
-                supplement.Read(service, viewer, asOf, ct) is not { } other)
+                supplement.Read(service, new BulletinNoticeScope(viewer, binding.Channel, subject), asOf, ct) is not { } other)
                 return null;
 
             var announcements = D365BulletinReader.ReadLatest(service, viewer, asOf, ct);
             if (!ReadBindings(service, subject, channelKey, ct).SetEquals(candidates))
                 return null;
-            return new BulletinReplySnapshot(channelKey, subject, viewer, asOf, liff.LiffId, announcements, other.Calendar, other.Notices);
+            return new BulletinReplySnapshot(channelKey, subject, viewer, asOf, liff.LiffId, announcements, other.Calendar, other.Notices, other.RegistrationOnlyNotices);
         }, ct);
 
         if (snapshot is not null && candidates.Count > 1 &&

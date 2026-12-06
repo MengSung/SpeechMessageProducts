@@ -1,15 +1,21 @@
 /*
 檔案整體說明
-目的與定位：將 G1-9 第二及第三張卡所需的核定來源收斂為一次完整 Reply 候選。
-主要功能與流程：完整來源包含一份週行事曆及四種本人通知。依正式來源種類辨識唯一實作，
-任一缺項回空。逐份完成資料驗證後將同教會、同會友的純值提交同一 Reply 讀取器。
-使用邊界與維護：只借用同事件的 SDK 與取消，來源無權保留跨事件資料。SDK 由外層租約排空；
-來源或整批超量時維持明確失敗，無部分 Reply、背景重試或持久化。合成測試驗證來源缺項阻擋查詢。
+目的與定位：依核定的 04 補充，組裝 G1-9 當次 Reply 的過渡期第二、第三張卡。
+主要功能與流程：只啟用本人 F9 審核查詢，要求唯一來源。成功查詢後驗證資料歸屬與完整性，再交付純值。
+使用邊界與維護：已驗會友、原事件的 LINE 主體與正式 Channel 由外層同次查詢提供。只借用當次 SDK，
+查詢及驗證結束才歸還租約。無跨事件狀態、外部推播或重試。來源缺項拒絕交付，故障交原診斷。
 */
 using Microsoft.Xrm.Sdk;
 using SpeechMessageProducts.GoodShepherd.Core.Bulletin;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Bulletin;
+
+/// <summary>當次公告事件已驗的正式會友、配發 Channel 主鍵與 LINE 綁定。</summary>
+internal sealed record BulletinNoticeScope(BulletinViewer Viewer, Guid ChannelId, string Subject)
+{
+    /// <summary>診斷只輸出型別，不保留 LINE 主體與會友資料。</summary>
+    public override string ToString() => nameof(BulletinNoticeScope);
+}
 
 /// <summary>一種正式本人通知的查詢來源，執行於已驗組織及會友範圍。</summary>
 internal interface IBulletinPersonalNoticeSource
@@ -18,44 +24,31 @@ internal interface IBulletinPersonalNoticeSource
     MyNoticeKind Kind { get; }
 
     /// <summary>讀取完整有界的本人通知候選，資料缺欄、錯配或截斷時回報故障。</summary>
-    IReadOnlyList<MyNoticeRow> Read(IOrganizationService service, BulletinViewer viewer, DateTimeOffset asOf, CancellationToken ct);
+    IReadOnlyList<MyNoticeRow> Read(IOrganizationService service, BulletinNoticeScope scope, DateTimeOffset asOf, CancellationToken ct);
 }
 
-/// <summary>已核定的週行事曆來源，使用教會時區和會友範圍交付當週活動。</summary>
-internal interface IBulletinWeeklyCalendarSource
-{
-    /// <summary>交付已核定的資料候選，資料源若仍未就緒，回空值而非空清單。</summary>
-    IReadOnlyList<BulletinCalendarRow>? Read(IOrganizationService service, BulletinViewer viewer, DateTimeOffset asOf, CancellationToken ct);
-}
-
-/// <summary>將完整的三張卡來源與目前會友範圍交由外層 Reply 組裝。</summary>
-internal sealed class D365BulletinReplySupplementSource(IBulletinWeeklyCalendarSource calendar,
+/// <summary>G1 過渡期只讀已啟用的本人 F9，依 CX-028 交付週行事曆的未提供提示。</summary>
+internal sealed class D365BulletinReplySupplementSource(
     IEnumerable<IBulletinPersonalNoticeSource> noticeSources) : IBulletinReplySupplementSource
 {
-    private static readonly MyNoticeKind[] AllKinds = Enum.GetValues<MyNoticeKind>();
-
-    /// <summary>四類來源與週行事曆都可用才交付候選。來源分類、教會或本人錯配均停止發布。</summary>
-    public BulletinReplySupplement? Read(IOrganizationService service, BulletinViewer viewer, DateTimeOffset asOf, CancellationToken ct)
+    /// <summary>缺少來源時不交付；重複啟用、錯範圍與超量資料中止整則回覆。</summary>
+    public BulletinReplySupplement? Read(IOrganizationService service, BulletinNoticeScope scope, DateTimeOffset asOf, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var sources = noticeSources.ToDictionary(source => source.Kind);
-        if (sources.Count != AllKinds.Length || AllKinds.Any(kind => !sources.ContainsKey(kind)))
+        var sources = noticeSources.Where(source => source.Kind == MyNoticeKind.ApprovalResult).Take(2).ToArray();
+        if (sources.Length == 0)
             return null;
-        if (calendar.Read(service, viewer, asOf, ct) is not { } week)
-            return null;
+        if (sources.Length != 1)
+            throw new InvalidOperationException("本人審核通知有重複的權威來源。");
 
-        var notices = new List<MyNoticeRow>();
-        foreach (var source in sources.Values)
-        {
-            ct.ThrowIfCancellationRequested();
-            var rows = source.Read(service, viewer, asOf, ct);
-            if (rows.Count > MyNoticesQuery.MaximumCandidates - notices.Count ||
-                rows.Any(row => row.Kind != source.Kind || row.ChurchId != viewer.ChurchId || row.ContactId != viewer.ContactId))
-                throw new InvalidOperationException("本人通知批次來源或歸屬不完整。");
-            notices.AddRange(rows);
-        }
+        var rows = sources[0].Read(service, scope, asOf, ct);
+        ct.ThrowIfCancellationRequested();
+        if (rows.Count > MyNoticesQuery.MaximumCandidates ||
+            rows.Any(row => row.Kind != MyNoticeKind.ApprovalResult || row.ChurchId != scope.Viewer.ChurchId ||
+                row.ContactId != scope.Viewer.ContactId))
+            throw new InvalidOperationException("本人通知批次來源或歸屬不完整。");
 
-        var snapshot = MyNoticesQuery.ForViewer(notices, viewer, cancellationToken: ct);
-        return new BulletinReplySupplement(week, snapshot);
+        var snapshot = MyNoticesQuery.ForViewer(rows, scope.Viewer, cancellationToken: ct);
+        return new BulletinReplySupplement([], snapshot, RegistrationOnlyNotices: true);
     }
 }

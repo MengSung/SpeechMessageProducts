@@ -177,9 +177,11 @@ internal static class LaneBComposition
                     provider.GetRequiredService<LiffOptions>(), coworkerRole, leaderRole);
             });
             builder.Services.TryAddScoped<IBulletinViewerSource>(provider => provider.GetRequiredService<D365BulletinViewerSource>());
-            builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<IBulletinPersonalNoticeSource, D365RegistrationApprovalNotices>());
-            if (builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IBulletinWeeklyCalendarSource)))
+            if (builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IBulletinRegistrationOriginAuthority)))
+            {
+                builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<IBulletinPersonalNoticeSource, D365RegistrationApprovalNotices>());
                 builder.Services.TryAddScoped<IBulletinReplySupplementSource, D365BulletinReplySupplementSource>();
+            }
             if (builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IBulletinReplySupplementSource)) &&
                 builder.Services.Any(descriptor => descriptor.ServiceType == typeof(ICurrentTenantSelectionStore)))
                 builder.Services.TryAddScoped<IBulletinReplyReader, D365BulletinReplyReader>();

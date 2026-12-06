@@ -2,9 +2,9 @@
 檔案整體說明
 目的與定位：離線驗證 G1-9 的 F9 審核結果來源與 Reply 補充資料的完整性。
 主要功能與流程：用嚴格 SDK 替身模擬當前會友、原草稿及正式審核聯結，注入不同教會與會友、
-錯 F9 主體、不同 LINE 綁定及不完整查詢。固定文字摘要不讀表單或卡片憑證，來源沒有寫入。
+錯 F9 主體、不同 LINE 綁定、原 Channel 不符、讀回故障及不完整查詢。固定文字摘要不讀表單或卡片憑證，來源沒有寫入。
 使用邊界與維護：資料與 SDK 只屬測試案例，沒有登入、連線、背景工作或外部依賴。來源只借
-由外層持有的 SDK，聚合缺項時驗證沒有任何資料查詢，正式寫入及手機驗收另依計畫。
+由外層持有的 SDK，以嚴格替身確認來源只借用本次 SDK，並驗證空來源與查詢異常的差異，正式寫入及手機驗收另依計畫。
 */
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
@@ -29,6 +29,11 @@ public sealed class D365RegistrationApprovalNoticesTests
     [InlineData("broken-link")]
     [InlineData("truncated")]
     [InlineData("duplicate")]
+    [InlineData("reassigned-channel")]
+    [InlineData("missing-origin-proof")]
+    [InlineData("wrong-origin-approval")]
+    [InlineData("missing-origin-writer")]
+    [InlineData("query-failure")]
     public void Read_RequiresOriginalMemberAndApproval(string scenario)
     {
         var church = Guid.NewGuid();
@@ -38,6 +43,7 @@ public sealed class D365RegistrationApprovalNoticesTests
         var viewer = new BulletinViewer(church, contact, true, true, null);
         var now = new DateTimeOffset(2026, 12, 5, 12, 0, 0, TimeSpan.Zero);
         var subject = "U" + new string('a', 32);
+        var scope = new BulletinNoticeScope(viewer, Guid.NewGuid(), subject);
         var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
         sdk.Setup(x => x.Retrieve("contact", contact, It.IsAny<ColumnSet>())).Returns(new Entity("contact", contact)
         {
@@ -74,43 +80,58 @@ public sealed class D365RegistrationApprovalNoticesTests
             Assert.Contains(linked.LinkCriteria.Conditions, c => c.AttributeName == "new_tenantid" && Equals(c.Values[0], church));
             Assert.DoesNotContain("new_tokenhash", linked.Columns.Columns);
             Assert.DoesNotContain("new_rejectreason", linked.Columns.Columns);
+            if (scenario == "query-failure")
+                throw new InvalidOperationException("模擬來源不可用。");
             return new EntityCollection(scenario == "empty" ? [] : scenario == "duplicate" ? [row, row] : [row])
             { MoreRecords = scenario == "truncated" };
         });
 
-        var reader = new D365RegistrationApprovalNotices();
+        var proof = scenario == "missing-origin-proof" ? null : new BulletinRegistrationOrigin(
+            draft, Guid.NewGuid(), scenario == "wrong-origin-approval" ? Guid.NewGuid() : approval, church,
+            scenario == "reassigned-channel" ? Guid.NewGuid() : scope.ChannelId, contact, subject,
+            scenario == "missing-origin-writer" ? Guid.Empty : Guid.NewGuid());
+        var reader = new D365RegistrationApprovalNotices(new OriginAuthority(sdk.Object, scope, draft, approval, proof));
+
         if (scenario is "approved" or "returned")
         {
-            var result = Assert.Single(reader.Read(sdk.Object, viewer, now, default));
+            var result = Assert.Single(reader.Read(sdk.Object, scope, now, default));
             Assert.Equal(approval, result.Id);
             Assert.Equal(contact, result.ContactId);
             Assert.Equal(now.AddHours(-1), result.OccurredAt);
             Assert.Equal(scenario == "approved" ? "會友註冊審核已核准" : "會友註冊審核已退回", result.Title);
         }
         else if (scenario == "empty")
-            Assert.Empty(reader.Read(sdk.Object, viewer, now, default));
+            Assert.Empty(reader.Read(sdk.Object, scope, now, default));
         else
-            Assert.Throws<InvalidOperationException>(() => reader.Read(sdk.Object, viewer, now, default));
+            Assert.Throws<InvalidOperationException>(() => reader.Read(sdk.Object, scope, now, default));
     }
 
-    /// <summary>即使已有審核結果來源，未具其他正式來源時不能查詢或顯示部分卡片。</summary>
+    /// <summary>來源未就緒時不查詢，也不產生代表零筆的快照。</summary>
     [Fact]
-    public void Supplement_MissingKindsDoesNotReadAnySource()
+    public void Supplement_UnavailableSourceDoesNotRead()
     {
         var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
-        var calendar = new UnusedCalendar();
-        var supplement = new D365BulletinReplySupplementSource(calendar, [new D365RegistrationApprovalNotices()]);
         var viewer = new BulletinViewer(Guid.NewGuid(), Guid.NewGuid(), false, false, null);
-        Assert.Null(supplement.Read(sdk.Object, viewer, DateTimeOffset.UtcNow, default));
+        var scope = new BulletinNoticeScope(viewer, Guid.NewGuid(), "U" + new string('a', 32));
+        Assert.Null(new D365BulletinReplySupplementSource([]).Read(sdk.Object, scope, DateTimeOffset.UtcNow, default));
         sdk.VerifyNoOtherCalls();
     }
 
-    /// <summary>未註冊完整來源時的守門替身。若實際讀取立即失敗，無資源需釋放。</summary>
-    private sealed class UnusedCalendar : IBulletinWeeklyCalendarSource
+    /// <summary>只回本案例提供的原案回執，驗證外層傳入同一租約及正式主鍵。</summary>
+    private sealed class OriginAuthority(IOrganizationService sdk, BulletinNoticeScope expected,
+        Guid draft, Guid approval, BulletinRegistrationOrigin? proof) : IBulletinRegistrationOriginAuthority
     {
-        /// <summary>完整性檢查應先於讀取行事曆。</summary>
-        public IReadOnlyList<BulletinCalendarRow>? Read(IOrganizationService service, BulletinViewer viewer, DateTimeOffset asOf, CancellationToken ct) =>
-            throw new InvalidOperationException("缺少本人通知來源時不得讀取行事曆。");
+        /// <summary>拒絕用其他來源或跨案的查詢結果充作實機權威。</summary>
+        public BulletinRegistrationOrigin? Read(IOrganizationService service, BulletinNoticeScope scope,
+            Guid draftId, Guid approvalId, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            Assert.Same(sdk, service);
+            Assert.Equal(expected, scope);
+            Assert.Equal(draft, draftId);
+            Assert.Equal(approval, approvalId);
+            return proof;
+        }
     }
 
     /// <summary>建立帶正式來源名稱的審核聯結欄位，只供本案例驗證。</summary>

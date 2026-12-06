@@ -52,6 +52,32 @@ public sealed class BulletinReplyHandlerTests
         Assert.Equal(mismatchedReceipt ? 1 : 0, reader.Count);
     }
 
+    /// <summary>合成核定過渡來源。驗三類未提供的固定文案與查詢成功零筆的空狀態。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ApprovedTransition_ReportsUnavailableSourcesAndOnlyActualEmpty(bool empty)
+    {
+        var view = Snapshot();
+        var own = new MyNoticeRow(Guid.NewGuid(), view.Viewer.ChurchId, view.Viewer.ContactId,
+            MyNoticeKind.ApprovalResult, "本人的會友審核", Now);
+        var reader = new Reader(view with { Notices = empty ? [] : [own], RegistrationOnlyNotices = true });
+        var sender = new Sender(message =>
+        {
+            var carousel = Assert.IsType<CarouselContainer>(message.Contents);
+            Assert.Equal(3, carousel.Contents.Count);
+            var texts = Assert.IsType<BoxComponent>(carousel.Contents[2].Body).Contents
+                .OfType<TextComponent>().Select(part => part.Text).ToArray();
+            Assert.Contains("報名繳費、服事回覆、請假簽核資料尚未提供", texts);
+            Assert.Contains(empty ? "目前沒有通知" : own.Title, texts);
+            if (!empty)
+                Assert.DoesNotContain("目前沒有通知", texts);
+        });
+        await new BulletinReplyHandler(reader, sender).HandleAsync(
+            Envelope("postback", """{"data":"action=bulletin"}""", "user"), default);
+        Assert.Equal(1, sender.Count);
+    }
+
     /// <summary>經正式 dispatcher 使用當次資料，核對摘要、行事曆及本人通知各出現一次。</summary>
     private static async Task RepliesOnceAsync(string type, string detail)
     {

@@ -38,9 +38,10 @@ internal interface IBulletinReplySender
 /// <param name="Announcements">有界完整佈告候選。</param>
 /// <param name="Calendar">同教會當週行事曆候選，由來源先以教會時區取當週範圍。</param>
 /// <param name="Notices">有界完整的本人通知候選。</param>
+/// <param name="RegistrationOnlyNotices">核定過渡期，只啟用本人 F9 通知。此值由已驗來源提供。</param>
 internal sealed record BulletinReplySnapshot(string ChannelKey, string Subject, BulletinViewer Viewer,
     DateTimeOffset AsOf, string? LiffId, IReadOnlyList<BulletinRow> Announcements,
-    IReadOnlyList<BulletinCalendarRow> Calendar, IReadOnlyList<MyNoticeRow> Notices)
+    IReadOnlyList<BulletinCalendarRow> Calendar, IReadOnlyList<MyNoticeRow> Notices, bool RegistrationOnlyNotices = false)
 {
     /// <summary>固定診斷名稱，避免輸出候選、識別或標題。</summary>
     public override string ToString() => nameof(BulletinReplySnapshot);
@@ -91,6 +92,9 @@ internal sealed class BulletinReplyHandler(IBulletinReplyReader reader, IBulleti
         var announcements = AudienceFilter.Latest(snapshot.Announcements, snapshot.Viewer, snapshot.AsOf,
             cancellationToken: cancellationToken);
         var notices = MyNoticesQuery.ForViewer(snapshot.Notices, snapshot.Viewer, cancellationToken: cancellationToken);
+        if (snapshot.RegistrationOnlyNotices && snapshot.Notices.Any(row => row.Kind != MyNoticeKind.ApprovalResult ||
+            row.ChurchId != snapshot.Viewer.ChurchId || row.ContactId != snapshot.Viewer.ContactId))
+            throw new InvalidOperationException("過渡期通知來源與本人範圍不符。");
         var calendar = ReadCalendar(snapshot, cancellationToken);
         var liff = snapshot.LiffId;
         var link = liff is { Length: > 0 and <= 80 } && liff.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')
@@ -105,7 +109,9 @@ internal sealed class BulletinReplyHandler(IBulletinReplyReader reader, IBulleti
                 {
                     Card("教會公告", announcements.Select(row => row.Title), "目前沒有公告", link),
                     Card("本週行事曆", calendar.Select(row => row.Title), "本週行事曆資料尚未提供"),
-                    Card("我的通知", notices.Select(row => row.Title), "目前沒有個人通知")
+                    Card("我的通知", notices.Select(row => row.Title),
+                        snapshot.RegistrationOnlyNotices ? "目前沒有通知" : "目前沒有個人通知",
+                        unavailable: snapshot.RegistrationOnlyNotices ? "報名繳費、服事回覆、請假簽核資料尚未提供" : null)
                 }
             }
         };
@@ -134,7 +140,7 @@ internal sealed class BulletinReplyHandler(IBulletinReplyReader reader, IBulleti
     }
 
     /// <summary>每次組裝全新的卡片及有限摘要，超長或空白的來源摘要拒絕交付。</summary>
-    private static BubbleContainer Card(string title, IEnumerable<string> texts, string empty, UriTemplateAction? link = null)
+    private static BubbleContainer Card(string title, IEnumerable<string> texts, string empty, UriTemplateAction? link = null, string? unavailable = null)
     {
         var body = new BoxComponent(BoxLayout.Vertical) { Spacing = Spacing.Sm };
         body.Contents.Add(new TextComponent(title) { Weight = Weight.Bold, Wrap = true });
@@ -146,6 +152,8 @@ internal sealed class BulletinReplyHandler(IBulletinReplyReader reader, IBulleti
         }
         if (body.Contents.Count == 1)
             body.Contents.Add(new TextComponent(empty) { Wrap = true });
+        if (unavailable is not null)
+            body.Contents.Add(new TextComponent(unavailable) { Wrap = true });
         var card = new BubbleContainer { Body = body };
         if (link is not null)
         {
