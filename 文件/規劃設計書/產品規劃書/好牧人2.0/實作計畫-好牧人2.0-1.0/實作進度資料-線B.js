@@ -7,11 +7,11 @@
 window.GS2_PROGRESS = window.GS2_PROGRESS || {};
 window.GS2_PROGRESS.B = {
   lane: 'B',
-  lastUpdated: '2026-12-06T18:51:29+08:00',
+  lastUpdated: '2026-12-06T19:06:12+08:00',
   packages: {
     'G1-4': { status: '自動測試通過（實機待補）', started: '2026-12-04 01:39 Asia/Taipei (UTC+08:00)', finished: '2026-12-06 13:25 Asia/Taipei (UTC+08:00)', commit: '7ee422718', pending: '05 第一輪結案。T01、手機、維運與外審見第二輪待補清冊。G1-4 單包已合併，離線 Release 32 組 13,424/13,424。CX-013 共用實作 Claude 單模型審查通過，已審 5e86e5447 以目前已提交整合基底重驗為 7cdfbe108，單線全方案 Release 13,242/13,242，三線組合 13,411/13,411。線 B HEAD 全方案離線另重跑 13,155/13,155，原匯出鎖定回歸通過。實機待核定相容部署、同輪三鎖、操作者與時段及站內權限確認。整組另待 g201 同教會帶領關聯及已提交主題色的原換版作業。已補建立、換版與清理逐版主鍵回執，離線 117/117，Web 1,246/1,246。F4 與逐版回執同樹定向 121/121、Web 1,133/1,133。M2 另待核定測試資料實體清理。', report: 'wp-reports/GS2-G1-4-租戶宮格產製與QR.md' },
     'G1-6': { status: '自動測試通過（實機待補）', started: '2026-12-05 03:07 Asia/Taipei (UTC+08:00)', finished: '2026-12-06 13:29 Asia/Taipei (UTC+08:00)', commit: '38cd757e4', pending: '05 第一輪結案。已合併至 38cd757e4，Release 32 組 13,683/13,683，01B 七項具名通過，LocalDB 零殘留。F7 素材根與 ACL 已核對，平台 SQL、T01 與外部安全審查待補。C-047 管理中心第二位管理員邀請已接並通過離線驗證，線 A 端點本機配對 2/2，待正式持久發碼與有效管理員指派。角色管理中心、F7 回收、F4 待辦恢復與七天單次交接規則已離線驗證。角色提交至合成宮格確認 59 秒。Logo 更新已離線讀到同版署名及原宮格換版資料，T01 待實測。交接接手者有效回執已交 A、C，Core 邀請雙目標各 7/7，Web F8 31/31。仍待 CX-017 持久發碼與接手者讀回、CX-025 B 已核定設計方向，實際營運權限、發碼與接手依 CX-024 權威交易及實機讀回。', report: 'wp-reports/GS2-G1-6-教會設定與權限管理.md' },
-    'G1-7': { status: '進行中', started: '2026-12-05 03:58 Asia/Taipei (UTC+08:00)', finished: '', commit: '9b2be595f', pending: '2026-12-06 16:51 Asia/Taipei (UTC+08:00)｜已合併 9b2be595f。原卡導向、固定用途明選及人工續辦、原邀請定位與同版 CAS 已驗。正式決定交易仍需同次提交重驗 F8、綁定及配發，具名實機與 T01 宮格供應商確認待補。', report: 'wp-reports/GS2-G1-7-會友註冊與綁定.md' },
+    'G1-7': { status: '自動測試通過（實機待補）', started: '2026-12-05 03:58 Asia/Taipei (UTC+08:00)', finished: '2026-12-06 19:06 Asia/Taipei (UTC+08:00)', commit: '9b2be595f', pending: '2026-12-06 19:06 Asia/Taipei (UTC+08:00)｜依核定 05 §2 記錄第一輪自動驗收。原卡、已驗 LIFF 明選、同原 F9、原邀請定位與人工續辦已整合 9b2be595f。 實機待補：CR-B-005／CX-024 正式同提交重驗 F8、原配發、原 Channel、綁定、唯一稽核及原換版意圖，兩個具名實機、手機與外審依 R2-B-009／010／013／017／019。', report: 'wp-reports/GS2-G1-7-會友註冊與綁定.md' },
     'G1-9': { status: '自動測試通過（實機待補）', started: '', finished: '2026-12-06 16:51 Asia/Taipei (UTC+08:00)', commit: '3d3af6bdf', pending: '2026-12-06 16:51 Asia/Taipei (UTC+08:00)｜已合併 3d3af6bdf。01B 五項具名及 04 過渡卡片離線簽章回歸通過；站內稽核查閱、固定原寫入者及 04 §4 六項同輪 T01 證據待補。', report: 'wp-reports/GS2-G1-9-佈告欄與我的通知.md' },
     'G2-1': { status: '自動測試通過（實機待補）', started: '補記 2026-12-06 16:51 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '2026-12-06 18:51 Asia/Taipei (UTC+08:00)', commit: '21581579f', pending: '2026-12-06 18:51 Asia/Taipei (UTC+08:00)｜21581579f 串行 Release 全方案 32 組 14414 項通過，零失敗、零略過，含 Gs2Sql、EiSql 與兩個原匯出讀鎖案例。D365 等待正式提交及現場讀回，線 B 只做離線與既有測試結構證據核對。 CR-B-006 正式原週列同交易、代禱跨週十分鐘去重、正式教會經文來源與種子匯入、T01 及手機、外審見 R2-B-020～022。', report: 'wp-reports/GS2-G2-1-主日與小組出席.md' },
     'G2-3': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
@@ -23,6 +23,7 @@ window.GS2_PROGRESS.B = {
     'G5-4': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' }
   },
   log: [
+    '2026-12-06 19:06 Asia/Taipei (UTC+08:00)｜依核定 05 §2 記錄第一輪自動驗收。原卡、已驗 LIFF 明選、同原 F9、原邀請定位與人工續辦已整合 9b2be595f。',
     '2026-12-06 18:51 Asia/Taipei (UTC+08:00)｜21581579f 串行 Release 全方案 32 組 14414 項通過，零失敗、零略過，含 Gs2Sql、EiSql 與兩個原匯出讀鎖案例。D365 等待正式提交及現場讀回，線 B 只做離線與既有測試結構證據核對。',
     '2026-12-06 16:51 Asia/Taipei (UTC+08:00)｜e95209b7a 串行 Release 全方案 32 組 14,129／14,129。另以同版執行 Gs2Sql 22／22，零失敗、零略過。13:16 的 Windows 匯出讀鎖及持續讀鎖案例均通過。檔案說明 2,907、編碼 71、進度頁 28、方案清單均通過。測試回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-G2/r1-final-integrated-20261206/summary.json，SHA-256 8AE5AAD1CA456017C4EEF32C9B5265B8C22A8271AC5B325AE880D22E6436F2C5。',
     '2026-12-06 16:51 Asia/Taipei (UTC+08:00)｜G1-7 9b2be595f、G1-9 3d3af6bdf、G2-1 e95209b7a 分次推送並讀回，原站權限與各包後續承接列報告。',
