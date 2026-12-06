@@ -19,3 +19,7 @@ L2、L3、同版 M2–M5 與完整資源清場尚待。90 仍留原彩排狀態�
 ## 暫定
 
 以同一回合代碼、原事件及正式清冊做本機壓力。外部雙模型審查因供應商額度不足未完成。
+
+## 二十教會壓力回合複驗
+
+2026-12-06 19:51 Asia/Taipei (UTC+08:00)｜隔離 4d89dfc8d 的 TwentyChurchesConcurrentTests Release 四項重跑全過。核對二十教會的跨教會隔離、資源回基線、每小時宮格上限及無效輸入封鎖。合成回執 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/m6-stress-repeat-20261206/verification.json，SHA-256 B14A042ECA02DD70734D61858A34C29590F1EC52F6487EB26AFA89CD034AB5C3。正式 G5 合併、D365、LINE 及 M6 完整腳本仍待。

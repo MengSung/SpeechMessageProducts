@@ -28,3 +28,7 @@
 ## 關懷先行模擬（步驟 4–5）
 
 2026-12-06 19:36 Asia/Taipei (UTC+08:00)｜同一程式版 76fd5a283 以正式偵測、原任務 CAS、出席自動關閉及推播入口配合合成權威資料執行。驗合格的連續三次缺席、未知不算缺席、同觸發週僅一筆、改派重驗、原事件送交及結果未知、跨教會拒絕、真到場只關原任務與版本競爭。Core 55／55、Web 93／93，退出碼均 0。這是元件驗收，完整同案從三週缺席到下週簽到的回合、真實工作及通知讀回仍待。回執 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/m3-care-rehearsal-20261206/verification.json，SHA-256 D04AB92C23F2C200A919B94F140F0FAFB16A30EC0FD72F7D49F8ED7EBE6CF9C0。
+
+## 生日祝福先行模擬（步驟 6）
+
+2026-12-06 19:51 Asia/Taipei (UTC+08:00)｜已按線 B G2-4 併入的程式重跑祝福規劃、年度原意圖、同教會名單、本人開啟、無綁定與實際 F4 組合入口的離線案例。Core 28／28、Web 5／5。未送真實 LINE。正式同輪三人、唯一原作業回執及當次教會設定讀回仍待。回執 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/m3-greeting-rehearsal-20261206/verification.json，SHA-256 439237E46766695FA7882D60EB8CB67A53BD91360A26A4F6A652056F17F3127F。
