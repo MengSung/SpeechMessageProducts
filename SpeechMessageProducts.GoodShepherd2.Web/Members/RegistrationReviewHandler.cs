@@ -27,6 +27,9 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Members;
 internal sealed class RegistrationReviewHandler(IApprovalService approvals, IApprovalActorResolver actors, IAccessPolicy access,
     ILinePushGateway gateway, MenuJobChannelAuthority authority, SchedulingOptions deployment, ExceptionDiagnostics diagnostics)
 {
+    /// <summary>F9 持久事件用途。組合根以此排除通用決定，保存終態須由會友註冊專用交易完成。</summary>
+    internal const string ApprovalType = "memberregistration";
+
     /// <summary>會友註冊審核的固定 F8 功能，授權只接受教會級 Update。</summary>
     internal const string Feature = "memberregistration_review";
     private const int MaximumCandidates = 128;
@@ -38,7 +41,7 @@ internal sealed class RegistrationReviewHandler(IApprovalService approvals, IApp
     internal async Task SubmitAsync(RegistrationDraftSubmission submission, LiffIdentity identity,
         PendingRegistration review, Guid draftId, CancellationToken ct)
     {
-        var request = new ApprovalRequest("memberregistration", review.Scope.ChurchId, "new_memberdraft",
+        var request = new ApprovalRequest(ApprovalType, review.Scope.ChurchId, "new_memberdraft",
             draftId, "會友註冊待審", [], [], TimeSpan.FromDays(1), Feature);
         var prior = submission.RecoverApproval(review.Scope, identity, review, request, ct) ?? throw InvalidScope();
         if (prior.ApprovalId.HasValue)

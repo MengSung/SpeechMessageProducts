@@ -2,7 +2,7 @@
  * 檔案整體說明
  * 目的與定位：F9 正式 DataverseApprovalService 的離線契約，保護跨程序唯一勝者、憑證、過期、F8 即時授權、平台 scope policy 分流、typed event 重播及同租戶決定者資訊。
  * 主要功能與流程：合成 SDK 僅替換外部邊界，兩個獨立服務透過共同資料模型及真實 UpdateRequest 的 RowVersion 條件競爭；Barrier 強制同時到達 CAS，不能靠同一服務的應用鎖取得綠燈。
- * 故障注入與斷言：偽 token、過期、撤權、metadata、CAS回讀及雙清理故障均須拒絕或保留原例外；另重現 D365 只在 Entity|Attributes 回覆中提供已發布的唯一鍵。100個同時在途候選只能接受32個，其餘立即拒絕且不借lease，排空後計數歸零。多事件字典保留同名不同正式ID；跨租戶來源與卡片不互換。
+ * 故障注入與斷言：專用用途攔截、偽 token、過期、撤權、metadata、CAS回讀及雙清理故障均須拒絕或保留原例外；另重現 D365 只在 Entity|Attributes 回覆中提供已發布的唯一鍵。100個同時在途候選只能接受32個，其餘立即拒絕且不借lease，排空後計數歸零。多事件字典保留同名不同正式ID；跨租戶來源與卡片不互換。
  * 使用邊界與維護：資料只在 fixture 存續，SDK 不開網路、不讀 Secrets；診斷雙關不建立檔案或 LINE consumer。每案先 drain 服務再關診斷與 Barrier，失敗路徑仍 await 清理；這些結果不是實機 CAS 或手機投遞證據。
  */
 using System.Globalization;
@@ -50,6 +50,22 @@ public sealed class ApprovalServiceTests
         Assert.Equal("第一決定者", result.ByName);
         Assert.Equal(Fixture.Now, result.At);
         Assert.Equal(1, f.AppliedUpdates);
+    }
+
+    /// <summary>本 Host 專用用途沿原卡核憑證後拒絕通用提交；同服務的其他用途仍走原 CAS。</summary>
+    [Theory]
+    [InlineData("memberregistration", ApprovalOutcomeKind.Forbidden, 0)]
+    [InlineData("expense", ApprovalOutcomeKind.Applied, 1)]
+    public async Task Decide_DedicatedTypeCannotUseGenericDecision(string type, ApprovalOutcomeKind expected, int writes)
+    {
+        await using var fixture = new Fixture();
+        fixture.Row["new_type"] = type;
+        await using var service = fixture.CreateDedicatedDecisionService();
+        var result = await service.DecideAsync(fixture.Input, fixture.Actor);
+
+        Assert.Equal(expected, result.Kind);
+        Assert.Equal(writes, fixture.UpdateAttempts);
+        Assert.Equal(writes, fixture.PolicyCalls);
     }
 
     /// <summary>偽造同長度 token 必須 Invalid 且不得更新或輸出姓名；固定時間 hash 比對由正式服務執行。</summary>
@@ -754,6 +770,10 @@ public sealed class ApprovalServiceTests
         internal DataverseApprovalService CreateService(IApprovalScopePolicy? scopePolicy,
             IPlatformApprovalCardProtector? protector = null) =>
             new(Acquire, accessPolicy, diagnostics, "GoodShepherd2", OrganizationId, new Clock(), scopePolicy, protector);
+
+        /// <summary>模擬產品組合根保留某正式用途給同案交易，沿同一 SDK 租約與隔離。</summary>
+        internal DataverseApprovalService CreateDedicatedDecisionService() =>
+            new(Acquire, accessPolicy, diagnostics, "GoodShepherd2", OrganizationId, new Clock(), null, null, "memberregistration");
 
         /// <summary>固定權威租戶，只有本案資料具有此關係。</summary>
         internal Guid TenantId { get; }

@@ -1,7 +1,7 @@
 /*
  * 檔案整體說明
  * 目的與定位：F9 固定產品及組織的審核資料 owner，透過短命獨占 SDK 租約完成建立、Actor 解析及 RowVersion 決定。
- * 主要功能與流程：一般建立使用權威事件唯一鍵與隨機 token hash。核定的平台首張卡可沿同一事件恢復，重建的憑證必須核對已存摘要及原效期。決定重新檢查有效 Actor、租戶、F8 權限及到期，條件衝突只讀完整終態，不以應用鎖代替跨程序一致性。
+ * 主要功能與流程：一般建立使用權威事件唯一鍵與隨機 token hash。核定的平台首張卡可沿同一事件恢復，重建的憑證必須核對已存摘要及原效期。決定重新檢查有效 Actor、租戶、F8 權限及到期，並拒絕組合根保留給專用交易的用途，條件衝突只讀完整終態，不以應用鎖代替跨程序一致性。
  * 每次租約只讀已發布的審核表 Entity 與 Attributes 中繼資料，取得 D365 9.1 在純 Entity 範圍省略的 Keys；唯一鍵缺失仍在任何寫入前拒絕。平台最終決定分兩次借用 SDK，產品預檢、F8 與續作時不持有 F9 租約，關閉仍等候整次分派。
  * 使用邊界與維護：每次候選、token、Entity 只在當次操作存續，不快取使用者資料；工廠固定組織與有界傳輸，SDK 返回後才 fault／Dispose。關閉拒絕新操作並排空既有工作，取消不能遺棄租約或掩蓋已提交成功，故障交共用診斷保留真實 Exception。
  */
@@ -32,6 +32,7 @@ public sealed class DataverseApprovalService : IApprovalService, IApprovalActorR
     private readonly TimeProvider clock;
     private readonly IApprovalScopePolicy? scopePolicy;
     private readonly IPlatformApprovalCardProtector? cardProtector;
+    private readonly string? dedicatedDecisionType;
     private readonly object lifecycle = new();
     private readonly TaskCompletionSource drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int active;
@@ -41,6 +42,17 @@ public sealed class DataverseApprovalService : IApprovalService, IApprovalActorR
     public DataverseApprovalService(Func<CancellationToken, IApprovalDataverseLease> acquire, IAccessPolicy policy,
         ExceptionDiagnostics diagnostics, string product, Guid organizationId, TimeProvider? timeProvider = null,
         IApprovalScopePolicy? scopePolicy = null, IPlatformApprovalCardProtector? cardProtector = null)
+        : this(acquire, policy, diagnostics, product, organizationId, timeProvider, scopePolicy, cardProtector, null)
+    {
+    }
+
+    /// <summary>
+    /// 產品可固定一個須同業務交易決定的正式用途。通用決定只能在同租約讀原單驗憑證後拒絕，
+    /// 不會提交該用途的部分終態，也不改其他用途或卡片建立。設定值只由組合根持有至服務停止。
+    /// </summary>
+    public DataverseApprovalService(Func<CancellationToken, IApprovalDataverseLease> acquire, IAccessPolicy policy,
+        ExceptionDiagnostics diagnostics, string product, Guid organizationId, TimeProvider? timeProvider,
+        IApprovalScopePolicy? scopePolicy, IPlatformApprovalCardProtector? cardProtector, string? dedicatedDecisionType)
     {
         ArgumentNullException.ThrowIfNull(acquire); ArgumentNullException.ThrowIfNull(policy); ArgumentNullException.ThrowIfNull(diagnostics);
         if (product is not ("GoodShepherd2" or "GoodButler" or "GoodGuild") || organizationId == Guid.Empty)
@@ -49,6 +61,9 @@ public sealed class DataverseApprovalService : IApprovalService, IApprovalActorR
         this.organizationId = organizationId; this.scopePolicy = scopePolicy;
         clock = timeProvider ?? TimeProvider.System;
         this.cardProtector = cardProtector;
+        if (dedicatedDecisionType is not null && !ApprovalRequest.Identifier(dedicatedDecisionType))
+            throw new ArgumentException("Invalid dedicated approval type.", nameof(dedicatedDecisionType));
+        this.dedicatedDecisionType = dedicatedDecisionType;
     }
 
     /// <summary>建立並確認同一正式 ID 的審核，未知提交不換 ID 重送。</summary>
@@ -207,7 +222,8 @@ public sealed class DataverseApprovalService : IApprovalService, IApprovalActorR
                 if (!CryptographicOperations.FixedTimeEquals(actual, Convert.FromHexString(state.Hash))) return Outcome(ApprovalOutcomeKind.Invalid);
             }
             finally { CryptographicOperations.ZeroMemory(tokenBytes); CryptographicOperations.ZeroMemory(actual); }
-            if (state.Tenant != actor.TenantId) return Outcome(ApprovalOutcomeKind.Forbidden);
+            if (state.Tenant != actor.TenantId || state.Type == dedicatedDecisionType)
+                return Outcome(ApprovalOutcomeKind.Forbidden);
             bool platformScope = scopePolicy?.IsPlatformTenant(state.Tenant) is true;
             if (platformScope)
             {
