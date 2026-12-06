@@ -6,7 +6,8 @@
  * 組織白名單、固定artifacts邊界、寫鎖及終端例外回報；P2 Channel命令在清單路由前分流。
  *
  * 主要功能與流程：先由catalog／ProductionGuard核定組織、旗標與正式寫入確認，再嚴格解析命令及檔案路徑；
- * 明確--schema或export-metadata轉交SchemaDeploymentCli，奉獻類別轉換則交OfferingMigrationCli；
+ * 明確的 --schema、--phase 或 export-metadata 轉交 SchemaDeploymentCli，奉獻類別轉換交 OfferingMigrationCli。
+ * G4 的平台及好牧人生命週期選項各用明確的唯讀階段參數，組織範圍由結構路由驗證。
  * FS 的三個新產品組織以 plan／apply／verify --org 預設載入核定分層結構，不要求 Plugin DLL；
  * 同三個動詞可加唯一 --registration 選取既有 Plugin 流程，或以 --gs2-guards 選 G1 獨立守門組件。
  * 守門組件只限三個測試組織，規劃及套用都拒絕修改既有註冊。
@@ -1001,6 +1002,10 @@ internal static partial class DeploymentCli
         output.WriteLine("          apply --org goodshepherd20 --phase 10-key-columns --plan <file>");
         output.WriteLine("          plan/verify --org goodshepherd20 --phase 10");
         output.WriteLine("          apply --org goodshepherd20 --phase 10 --plan <file>");
+        output.WriteLine("          plan/verify --org goodshepherd20 --phase 11");
+        output.WriteLine("          apply --org goodshepherd20 --phase 11 --plan <file>");
+        output.WriteLine("          plan/verify --org goodshepherd20|construction|association --phase 12-platform (read-only)");
+        output.WriteLine("          plan/verify --org goodshepherd20 --phase 12-lifecycle (read-only)");
         output.WriteLine("          apply --org <name> --schema <file> --plan <file>");
         output.WriteLine("          migrate-offering-categories --org <test-name>");
         output.WriteLine("          migrate-offering-categories --org goodshepherdback --backup");

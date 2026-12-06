@@ -1,0 +1,138 @@
+/*
+ * 檔案整體說明
+ *
+ * 目的與定位：界定 G4-0 第 12 階段的三測試組織平台層，並將好牧人產品的
+ * account 生命週期只新增值作業限制為不同的唯讀計畫。兩種範圍各參與結構雜湊。
+ * 主要功能與流程：清單載入後驗七張新表、教會查閱、五份公用檢視及所有新鍵。
+ * 規劃前驗已知複本 GUID、既有未受控方案、跨表查閱依賴及好牧人的 G3 先行結構。
+ * 產品計畫要求既有七值全部存在，只允許在同一既有欄位補兩個選項及讀回已發布值。
+ * 隔離與生命週期：本檔只接受單次命令的清單和中繼資料純值，不持有 SDK、憑證、
+ * 可變靜態集合、租戶列或背景資源。異組織、未放行前置或既有條件漂移即拒絕整份計畫。
+ * 維護與驗證：測試以獨立的規劃書值、三個複本識別、缺少索引或查閱目標以及錯誤選項驗失敗。
+ * 純值候選不代表套用、索引已啟用、供應商交易或測試環境已驗收。
+ */
+using System;
+using System.IO;
+using System.Linq;
+
+namespace SpeechMessage.Dynamics.Deployment.Schema;
+
+/// <summary>只供離線規劃的 G4 平台／產品結構範圍與新增限制。</summary>
+internal static class G4ProductPhase
+{
+    /// <summary>平台結構批次的固定數值，前期與其他作用範圍不得共用。</summary>
+    internal const int Number = 12;
+
+    /// <summary>平台清單的雜湊範圍，其下七表在三測試組織共用。</summary>
+    internal const string PlatformScope = "12-platform";
+
+    /// <summary>產品清單的雜湊範圍，僅允許好牧人的既有選項新增。</summary>
+    internal const string LifecycleScope = "12-lifecycle";
+
+    /// <summary>供專屬載入器明確選取。前期平台資料夾的預設列舉會略過此檔。</summary>
+    internal const string PlatformFile = "gs2-g4-billing.schema.json";
+
+    /// <summary>五份公用檢視的隔離分組，不能被一般組織層當成 schema 層選取。</summary>
+    internal const string ViewLayer = "platform-phase12";
+
+    /// <summary>目前候選只接受三個已知測試複本，其他名稱在讀取清單前拒絕。</summary>
+    internal static bool IsPlatformOrganization(string organization) =>
+        organization is "goodshepherd20" or "construction" or "association";
+
+    /// <summary>平台批次只讀取 G1 已存在的查閱目標，不將它們新增、納入或重新定義。</summary>
+    internal static bool IsExistingTarget(string entity) => entity is "account" or "contact" or "new_linechannel";
+
+    /// <summary>完整範圍的結構白名單。行事曆及教會特有產品表不得進入平台候選。</summary>
+    internal static bool IsPlatformTable(string entity) =>
+        entity is "new_billingperiod" or "new_billingcharge" or "new_billingcontact" or "new_paymentattempt" or
+            "new_quotamonth" or "new_quotaledger" or "new_platformquotasnapshot";
+
+    /// <summary>檢查平台候選只含七張新表與五份非預設檢視，並保護教會識別。</summary>
+    internal static void RequirePlatformScope(SchemaDefinition definition)
+    {
+        if (definition.ActivePhase != Number || definition.Entities.Count != 7 || definition.Forms.Count != 0 ||
+            definition.Views is not { Count: 5 } ||
+            definition.Views.Any(view => view is null || view.IsDefault ||
+                view.Entity is not ("new_billingperiod" or "new_paymentattempt" or "new_platformquotasnapshot"
+                    or "new_billingcontact" or "new_quotamonth")) ||
+            definition.Views.Select(view => view.Entity).Distinct(StringComparer.Ordinal).Count() != 5 ||
+            definition.Entities.Any(entity => !entity.IsNew || !IsPlatformTable(entity.LogicalName) ||
+                entity.OwnershipType != (entity.LogicalName is "new_billingcontact" or "new_quotamonth" ? "UserOwned" : "OrganizationOwned") ||
+                entity.Fields.Any(field => field.Type == "lookup" && field.CascadeMerge is null) ||
+                entity.LogicalName != "new_paymentattempt" && entity.Keys.Count != 1 ||
+                entity.Keys.SelectMany(key => key.Attributes).Any(attribute =>
+                    !entity.Fields.Any(field => field.LogicalName == attribute && field.Required)) ||
+                (entity.LogicalName == "new_platformquotasnapshot"
+                    ? entity.Fields.Any(field => field.LogicalName == "new_tenantid")
+                    : !entity.Audit || !entity.Fields.Any(field => field is
+                        { LogicalName: "new_tenantid", Target: "account", Type: "lookup", CascadeMerge: "Cascade", Required: true }))))
+            throw new InvalidDataException("G4 platform scope requires the seven approved tables and five new views.");
+
+        var keys = definition.Entities.Single(entity => entity.LogicalName == "new_paymentattempt").Keys;
+        if (keys.Count != 2 ||
+            !keys.Any(key => key.Attributes is ["new_merchantorderno"]) ||
+            !keys.Any(key => key.Attributes is ["new_billingperiodid", "new_attemptno"]))
+            throw new InvalidDataException("G4 payment attempts require both independent alternate keys.");
+    }
+
+    /// <summary>確認只描述固定既有 account 欄、不加欄或表，其九個名稱和值完整一致。</summary>
+    internal static void RequireLifecycleScope(SchemaDefinition definition)
+    {
+        if (definition.ActivePhase != Number || definition.Views.Count != 0 || definition.Forms.Count != 0 ||
+            definition.Entities is not [{ LogicalName: "account", IsNew: false, Keys.Count: 0, Fields: [var field] }] ||
+            field is not { LogicalName: "new_lifecyclestatus", Type: "choice", Required: false, Secured: false } ||
+            !LifecycleOptions().SequenceEqual(field.Options))
+            throw new InvalidDataException("G4 lifecycle scope requires the approved existing field and its nine option values.");
+    }
+
+    /// <summary>核對既有測試複本、前期方案與參照目標。好牧人的第 11 階段所有產品表均須存在。</summary>
+    internal static void RequireBaseline(SchemaDefinition definition, SchemaSnapshot snapshot)
+    {
+        var expectedId = snapshot.Organization switch
+        {
+            "goodshepherd20" => new Guid("ec4d281b-bbe7-f111-8cce-00155d007916"),
+            "construction" => new Guid("9fec0fec-d8e7-f111-8cce-00155d007916"),
+            "association" => new Guid("8b55234c-f7e7-f111-8cce-00155d007916"),
+            _ => Guid.Empty
+        };
+        if (expectedId == Guid.Empty || snapshot.OrganizationId != expectedId ||
+            snapshot.Solutions is not [{ Name: "SpeechMessageCore", Managed: false }])
+            throw new InvalidDataException("G4 phase requires the approved test copy and existing schema solution.");
+
+        if (definition.PhaseScope == PlatformScope)
+        {
+            if (snapshot.Entities.Count(entity => IsExistingTarget(entity.LogicalName)) != 3 ||
+                snapshot.Organization == "goodshepherd20" &&
+                snapshot.Entities.Count(entity => G3ProductPhase.IsNewTable(entity.LogicalName)) != 22)
+                throw new InvalidDataException("G4 platform phase requires existing lookup targets and prior product tables.");
+            return;
+        }
+
+        var field = snapshot.Entities.SingleOrDefault(entity => entity.LogicalName == "account")?.Fields
+            .SingleOrDefault(item => item.LogicalName == "new_lifecyclestatus");
+        if (snapshot.Organization != "goodshepherd20" ||
+            field is not { Type: "choice", ChoiceIsGlobal: false, Managed: false, Secured: false } ||
+            !Enumerable.Range(100000000, 7).All(field.Options.Contains) ||
+            field.Options.Any(value => value < 100000000 || value > 100000008) ||
+            field.Options.Count != field.Options.Distinct().Count())
+            throw new InvalidDataException("G4 lifecycle phase requires the existing seven local option values.");
+    }
+
+    /// <summary>只允許新增兩個固定數值。即使一般規劃器可新增欄或方案成員，本產品範圍遇到這類操作就停止。</summary>
+    internal static void RequireLifecycleOperations(SchemaPlan plan)
+    {
+        if (plan.Operations.Any(operation => operation is not
+            { Kind: "AddOptionValue", Entity: "account", Name: "new_lifecyclestatus" } ||
+            operation.OptionValue is not (100000007 or 100000008) ||
+            operation.OptionLabel != (operation.OptionValue == 100000007 ? "欠費" : "暫停")))
+            throw new InvalidDataException("G4 lifecycle phase can only add the two approved choices.");
+    }
+
+    /// <summary>每次回傳一份核定選項副本，保留既有標籤與新增選項的繁體中文正式值。</summary>
+    private static SchemaOption[] LifecycleOptions() =>
+    [
+        new(100000000, "申請中"), new(100000001, "待啟用"), new(100000002, "試用中"),
+        new(100000003, "進行中"), new(100000004, "待配發名額"), new(100000005, "保留中"),
+        new(100000006, "已結束"), new(100000007, "欠費"), new(100000008, "暫停")
+    ];
+}

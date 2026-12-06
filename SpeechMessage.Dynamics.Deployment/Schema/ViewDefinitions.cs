@@ -8,6 +8,7 @@ savedquery 所需的 FetchXml、LayoutXml 與 QueryType 純值候選。
 QueryType 只能由既有資料庫元件更新，不能由本檔新建。所有 XML 均由 XDocument 建立，
 不拼接未驗證的 XML 標記。
 C-034 以兩個固定外連結顯示付款人教會，保留關聯缺漏的收費單，沒有授權判斷。
+G3 固定以排班主鍵連結單筆父表，只篩本週日期；不投影父表的教會或任何人員資料。
 信任邊界與生命週期：輸入是單次分層 parser 已驗證的純值，不包含業務資料、使用者輸入、
 憑證或 SDK；輸出只存於呼叫端候選，沒有快取、背景工作或外部資源。
 驗證方式：ViewDefinitionTests 驗證欄位白名單、FetchXml／LayoutXml 欄位及特殊檢視拒絕，
@@ -69,6 +70,7 @@ internal static class ViewDefinitions
 
         SchemaFiles.ValidateViewConditions(view, entity, schema.ActivePhase);
         SchemaFiles.ValidateFeePayerChurchProjection(view, schema.ActivePhase);
+        SchemaFiles.ValidateG3ServiceWeekProjection(schema, view);
 
         var fetchEntity = new XElement("entity", new XAttribute("name", entity.LogicalName));
         foreach (var column in view.Columns)
@@ -113,12 +115,24 @@ internal static class ViewDefinitions
                     new XElement("attribute", new XAttribute("name", "name")))));
         }
 
+        if (view.ShowG3ServiceWeek)
+            fetchEntity.Add(new XElement("link-entity",
+                new XAttribute("name", "new_serviceschedule"), new XAttribute("from", "new_servicescheduleid"),
+                new XAttribute("to", "new_servicescheduleid"), new XAttribute("alias", "schedule"),
+                new XAttribute("link-type", "inner"),
+                new XElement("attribute", new XAttribute("name", "new_servicedate")),
+                new XElement("order", new XAttribute("attribute", "new_servicedate")),
+                new XElement("filter", new XAttribute("type", "and"),
+                    new XElement("condition", new XAttribute("attribute", "new_servicedate"), new XAttribute("operator", "this-week")))));
+
         var fetch = new XDocument(new XElement("fetch", fetchEntity));
         var row = new XElement("row", new XAttribute("name", "result"), new XAttribute("id", primaryId ?? entity.LogicalName + "id"));
         foreach (var column in view.Columns)
             row.Add(new XElement("cell", new XAttribute("name", column), new XAttribute("width", "150")));
         if (view.ShowFeePayerChurch)
             row.Add(new XElement("cell", new XAttribute("name", "church.name"), new XAttribute("width", "150")));
+        if (view.ShowG3ServiceWeek)
+            row.Add(new XElement("cell", new XAttribute("name", "schedule.new_servicedate"), new XAttribute("width", "150")));
         var layout = new XDocument(new XElement("grid",
             new XAttribute("name", "resultset"),
             objectTypeCode is { } code ? new XAttribute("object", code) : null,

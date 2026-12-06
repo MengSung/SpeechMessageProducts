@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "activePhase": 12,
+  "solution": "SpeechMessageCore",
+  "publisher": "SpeechMessagePublisher",
+  "prefix": "new",
+  "entities": [
+    {
+      "logicalName": "account",
+      "displayName": "教會",
+      "pluralName": "教會",
+      "isNew": false,
+      "audit": false,
+      "fields": [
+        {"logicalName":"new_lifecyclestatus","displayName":"生命週期","type":"choice","phase":12,"options":[{"value":100000000,"label":"申請中"},{"value":100000001,"label":"待啟用"},{"value":100000002,"label":"試用中"},{"value":100000003,"label":"進行中"},{"value":100000004,"label":"待配發名額"},{"value":100000005,"label":"保留中"},{"value":100000006,"label":"已結束"},{"value":100000007,"label":"欠費"},{"value":100000008,"label":"暫停"}]}
+      ],
+      "keys": []
+    }
+  ]
+}

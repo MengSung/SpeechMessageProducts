@@ -166,8 +166,9 @@ internal static class SchemaMetadata
             || targets.Any(target => string.IsNullOrWhiteSpace(target) || target.Length > 128)
             || targets.Distinct(StringComparer.Ordinal).Count() != targets.Length)
             throw new InvalidDataException("Attribute metadata contains duplicate identities or exceeds its budget.");
-        // 只有第二批有核定的整數範圍。其他欄位維持相同匯出格式，避免令舊計畫的指紋失效。
-        var boundedAmount = entityName == G1SecondBatch.PaymentIntent && field.LogicalName == "new_amount"
+        // 只投影已核定的 G1 第二批金額及 G3 候選人限制；保留其他欄位的既有匯出指紋。
+        var bounded = (entityName == G1SecondBatch.PaymentIntent && field.LogicalName == "new_amount" ||
+            entityName == "new_slotcandidate" && field.LogicalName is "new_rank" or "new_remindcount")
             ? field as IntegerAttributeMetadata : null;
         return new SchemaFieldState(field.MetadataId!.Value, field.LogicalName, type,
             field is StringAttributeMetadata text ? text.MaxLength : field is MemoAttributeMetadata memo ? memo.MaxLength : null,
@@ -178,8 +179,8 @@ internal static class SchemaMetadata
             Array.AsReadOnly(options.Order().ToArray()), field.IsManaged, field.IsAuditEnabled?.Value)
         {
             ChoiceIsGlobal = field is PicklistAttributeMetadata picklist ? picklist.OptionSet?.IsGlobal : null,
-            Minimum = boundedAmount?.MinValue,
-            Maximum = boundedAmount?.MaxValue
+            Minimum = bounded?.MinValue,
+            Maximum = bounded?.MaxValue
         };
     }
 

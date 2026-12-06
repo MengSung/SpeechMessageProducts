@@ -18,6 +18,7 @@
  * 所有發布範圍內的既有表保存命令區域純值基準，並在首寫前完整落檔、flush／關閉及SHA讀回驗證；Publish前重驗兩來源及基準；新表尚不存在，不送RetrieveEntity。
  * 同表欄位／雙端關聯／鍵／局部選項只允許寫前SDK請求的完整wire候選加正式回應ID，保留所有舊metadata及新欄成員比較，不將寫後來源改認為核准基準。
  * 本次新鍵只容許Pending／InProgress／Active；本計畫新lookup僅依22:05決策接受固定補值白名單，其他server額外預設保守拒絕，須另行明確核定，不能略過整表或任意新子樹。
+ * G3 已重驗的定義只讓具參照支持的新表欄與鍵進入現有補值路徑；其正式命令套用仍由 CLI 於連線前守門。
  * 再讀已發布metadata及key狀態；仍有新增差異拋錯，pending key交CLI回不完整結果。最後核對與發布間仍須由外層維持獨占，SDK不提供原子比較發布。
  * 資源與失敗：SDK由外層lease擁有；本類不Dispose它。同步I/O前後尊重caller取消，不建立背景排程；部分失敗保留before證據與原Exception，不自動刪元件或還原VM。
  * 隔離與限制：所有新ID只能取SDK正式回應，候選與created對照只存活本次apply；metadata備份不是組織資料庫備份，呼叫方法不等於環境獲准寫入。
@@ -98,6 +99,9 @@ internal sealed class SchemaDeploymentEngine
     {
         cancellationToken.ThrowIfCancellationRequested();
         G1BindingInvitePhase.RejectAuditRepair(definition);
+        if (definition.PhaseScope == G3ProductPhase.Option)
+            throw new InvalidDataException("G3 phase cannot use the legacy audit completion command.");
+        RejectG4Write(definition);
         SchemaPlanner.ValidatePlan(original, definition, before, catalog);
         var current = SchemaMetadata.Read(service, target, cancellationToken);
         if (current.OrganizationId != before.OrganizationId) throw new InvalidDataException("Creation evidence belongs to another server organization.");
@@ -153,6 +157,8 @@ internal sealed class SchemaDeploymentEngine
     /// 所有發布範圍既有表發布前另與命令區域純值基準重驗；同表核定欄位／雙端關聯／鍵／局部選項以寫前wire候選
     /// 及SDK正式回應ID表達精確增量，其餘差異一律拒絕，不放寬原投影守門。中途故障／取消保留before及原例外，
     /// SDK與寫鎖仍由caller唯一擁有，局部基準不存SDK物件、不跨命令保留或交背景工作。
+    /// G3 額外保留新表建立後的完整基線，只允許核定的本輪新欄、查閱、鍵與新檢視，未知差異停止發布。
+    /// G4-0 平台與生命週期候選均限唯讀，直接呼叫引擎也會在第一次 SDK 讀取前拒絕。
     /// </summary>
     /// <param name="plan">已審核plan，不能以呼叫此方法取代環境隔離/備份授權。</param><param name="definition">本次SSOT。</param>
     /// <param name="cancellationToken">命令owner取消，已入場同步I/O回來後才釋放lease。</param>
@@ -161,6 +167,8 @@ internal sealed class SchemaDeploymentEngine
     {
         if (definition.PhaseScope == F12ReservationSchema.Option)
             throw new InvalidDataException("F12 reservation schema is read-only until the action and write guards are proven.");
+        RejectG4Write(definition);
+        var g3 = definition.PhaseScope == G3ProductPhase.Option;
         ValidateMergePolicy(definition);
         var before = SchemaMetadata.Read(service, target, cancellationToken);
         SchemaPlanner.ValidatePlan(plan, definition, before, catalog);
@@ -212,7 +220,7 @@ internal sealed class SchemaDeploymentEngine
             uiMetadataBaseline = UiMetadataPublicationGuard.Check(service, existingGuarded, cancellationToken);
         }
         UiViewScope? schemaUiBaseline = null;
-        if (plan.Ui is null && publishing.Count != 0)
+        if ((g3 || plan.Ui is null) && publishing.Count != 0)
         {
             schemaUiBaseline = UiViewDeployment.ReadPublicationScope(service, existingGuarded, cancellationToken);
             UiPublishScope.Check(UiViewDeployment.Pending(schemaUiBaseline), Array.Empty<Guid>());
@@ -222,11 +230,14 @@ internal sealed class SchemaDeploymentEngine
         // 沒有既有發布端點時保存明確空基準，絕不宣稱新表原先已有完整metadata。
         UiMetadataBaselineFile.Persist(directory, uiMetadataBaseline, plan, cancellationToken);
         if (plan.Ui is not null) _ = SchemaFiles.WriteNew(directory, "before-ui-plan.json", plan.Ui);
+        var g3TableBaselines = new List<UiMetadataPublicationGuard.Snapshot>();
+        var g3BaselineBytes = uiMetadataBaseline?.CapturedBytes ?? 0;
+        var g3BaselineNodes = uiMetadataBaseline?.Values.Count ?? 0;
         var publisherId = plan.PublisherId;
         var created = new Dictionary<(string Entity, string Name), Guid>();
         var metadataAdditions = new UiMetadataPublicationGuard.SchemaDelta(
             definition.PhaseScope == G2ProductPhase.Option, definition.PhaseScope == G1SecondBatch.TrialStageOption,
-            definition.PhaseScope == G1BindingInvitePhase.Option);
+            definition.PhaseScope == G1BindingInvitePhase.Option, g3 ? definition : null);
         foreach (var operation in plan.Operations)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -272,6 +283,17 @@ internal sealed class SchemaDeploymentEngine
                     }, cancellationToken);
                     created.Add((entity.LogicalName, ""), RequireId(response.EntityId));
                     created.Add((entity.LogicalName, entity.PrimaryName), RequireId(response.AttributeId));
+                    if (g3)
+                    {
+                        var newTable = UiMetadataPublicationGuard.Check(service, new[] { entity.LogicalName }, cancellationToken);
+                        UiMetadataPublicationGuard.RequireCreatedTable(newTable, entity, response.EntityId, response.AttributeId);
+                        if (newTable.CapturedBytes > 64L * 1024 * 1024 - g3BaselineBytes ||
+                            newTable.Values.Count > 500_000 - g3BaselineNodes)
+                            throw new InvalidDataException("G3 table baselines exceed the existing metadata publication budget.");
+                        g3BaselineBytes += newTable.CapturedBytes;
+                        g3BaselineNodes += newTable.Values.Count;
+                        g3TableBaselines.Add(newTable);
+                    }
                     if (schemaUiBaseline is not null)
                     {
                         // 僅允許本次正式建立的新表原生 UI；立即捕捉，不到發布前才採信任意新列。
@@ -288,7 +310,7 @@ internal sealed class SchemaDeploymentEngine
                     var field = entity.Fields.Single(field => field.LogicalName == operation.Name && field.Phase <= definition.ActivePhase);
                     var attribute = Attribute(field, entity.IsNew && entity.Audit, before.LanguageCode);
                     // SDK可能修改request，必須在入場前脫離純值；只有本次一般欄的正式回應ID可綁定增量。
-                    var addition = operation.Kind == "CreateAttribute" && existingGuarded.Contains(entity.LogicalName, StringComparer.Ordinal)
+                    var addition = operation.Kind == "CreateAttribute" && (g3 || existingGuarded.Contains(entity.LogicalName, StringComparer.Ordinal))
                         ? metadataAdditions.CaptureAttribute(entity.LogicalName, attribute, cancellationToken) : null;
                     Guid id;
                     if (operation.Kind == "CreateLookup")
@@ -374,6 +396,7 @@ internal sealed class SchemaDeploymentEngine
             cancellationToken.ThrowIfCancellationRequested();
         }
         var uiOwnedIds = Array.Empty<Guid>();
+        var g3NewViews = Array.Empty<Guid>();
         if (plan.Ui is not null)
         {
             var candidateMetadata = SchemaMetadata.Read(service, target, cancellationToken);
@@ -386,24 +409,42 @@ internal sealed class SchemaDeploymentEngine
             uiOwnedIds = UiViewDeployment.Apply(service, definition, candidateMetadata, plan.Ui, directory, cancellationToken).ToArray();
             var pendingScope = UiViewDeployment.ReadScope(service, definition, candidateMetadata, cancellationToken);
             UiViewDeployment.CheckBeforePublish(service, definition, candidateMetadata, plan.Ui, uiOwnedIds, pendingScope, cancellationToken);
+            if (g3)
+                g3NewViews = plan.Ui.Views.Select((view, index) => (view, index)).Where(item => item.view.Id == Guid.Empty)
+                    .Select(item => uiOwnedIds[item.index]).ToArray();
             UiPublishScope.Check(UiViewDeployment.Pending(pendingScope), uiOwnedIds.Concat(nativeIds).Distinct());
         }
         var changedEntities = publishing.Order(StringComparer.Ordinal).ToArray();
         // 即使不需要發布，方案外殼寫入也不得改到基準結構；不讀取或採用任意寫後值作期望。
-        if (uiMetadataBaseline is not null)
-            _ = UiMetadataPublicationGuard.Check(service, existingGuarded, cancellationToken, uiMetadataBaseline, metadataAdditions);
+        var publicationMetadataBaseline = g3 ? UiMetadataPublicationGuard.MergeCreatedBaselines(uiMetadataBaseline, g3TableBaselines, cancellationToken) : uiMetadataBaseline;
+        if (publicationMetadataBaseline is not null)
+        {
+            IEnumerable<string> checkedNames = g3 ? guarded : existingGuarded;
+            _ = UiMetadataPublicationGuard.Check(service, checkedNames, cancellationToken, publicationMetadataBaseline, metadataAdditions);
+        }
         if (changedEntities.Length != 0)
         {
             if (schemaUiBaseline is not null)
                 UiViewDeployment.CheckUnchangedPublicationScope(schemaUiBaseline,
-                    UiViewDeployment.ReadPublicationScope(service, publishing, cancellationToken), cancellationToken);
+                    UiViewDeployment.ReadPublicationScope(service, publishing, cancellationToken), cancellationToken,
+                    g3 ? g3NewViews : null);
             // RetrieveAsIfPublished只供衝突盤點，不能當已發布證據；僅定向發布本plan新增所涉表，不PublishAll其他產品變更。
             var xml = new XElement("importexportxml", new XElement("entities", changedEntities.Select(name => new XElement("entity", name))));
             _ = Execute<PublishXmlResponse>(new PublishXmlRequest { ParameterXml = xml.ToString(SaveOptions.DisableFormatting) }, cancellationToken);
         }
         var after = SchemaMetadata.Read(service, target, cancellationToken, retrieveAsIfPublished: false);
+        if (g3) _ = SchemaFiles.WriteNew(directory, "after-metadata.json", after);
+        if (g3 && changedEntities.Length != 0)
+        {
+            if (publicationMetadataBaseline is null || schemaUiBaseline is null)
+                throw new InvalidDataException("G3 publication requires both complete baselines.");
+            _ = UiMetadataPublicationGuard.Check(service, guarded, cancellationToken, publicationMetadataBaseline, metadataAdditions,
+                requirePublishedAdditions: true);
+            UiViewDeployment.CheckUnchangedPublicationScope(schemaUiBaseline with { Published = schemaUiBaseline.Unpublished },
+                UiViewDeployment.ReadPublicationScope(service, publishing, cancellationToken), cancellationToken, g3NewViews);
+        }
         var remaining = CreatePlan(definition, after, cancellationToken, publishedOnly: true);
-        _ = SchemaFiles.WriteNew(directory, "after-metadata.json", after);
+        if (!g3) _ = SchemaFiles.WriteNew(directory, "after-metadata.json", after);
         if (remaining.Operations.Count != 0 || remaining.Ui?.Changes > 0)
             throw new InvalidOperationException("Schema apply completed with missing metadata or published UI components.");
         return remaining;
@@ -421,6 +462,13 @@ internal sealed class SchemaDeploymentEngine
             throw new InvalidDataException("Planned account/contact lookup requires explicit Cascade merge.");
     }
 
+    /// <summary>G4 候選即使持有計畫，也不能進入套用或查閱稽核補正的 SDK 路徑。</summary>
+    private static void RejectG4Write(SchemaDefinition definition)
+    {
+        if (definition.PhaseScope is G4ProductPhase.PlatformScope or G4ProductPhase.LifecycleScope)
+            throw new InvalidDataException("G4 phase 12 remains a read-only candidate.");
+    }
+
     /// <summary>依已驗證定義建構純 SDK 欄位。保留實體預設與核定的單欄稽核要求，不取用服務或修改既有欄位。</summary>
     internal static AttributeMetadata Attribute(SchemaField field, bool audit, int language)
     {
@@ -429,6 +477,8 @@ internal sealed class SchemaDeploymentEngine
             "string" => new StringAttributeMetadata { MaxLength = field.MaxLength, Format = StringFormat.Text },
             "memo" => new MemoAttributeMetadata { MaxLength = field.MaxLength, Format = StringFormat.TextArea },
             "integer" => new IntegerAttributeMetadata { MinValue = field.Minimum ?? int.MinValue, MaxValue = field.Maximum ?? int.MaxValue, Format = IntegerFormat.None },
+            "datetime" when field is { Behavior: "DateOnly", Format: "DateOnly" } =>
+                new DateTimeAttributeMetadata { DateTimeBehavior = DateTimeBehavior.DateOnly, Format = DateTimeFormat.DateOnly },
             "datetime" => new DateTimeAttributeMetadata { DateTimeBehavior = DateTimeBehavior.UserLocal, Format = DateTimeFormat.DateAndTime },
             "lookup" => new LookupAttributeMetadata(),
             "choice" => new PicklistAttributeMetadata { OptionSet = Options(field, language) },

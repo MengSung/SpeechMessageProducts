@@ -8,6 +8,10 @@
  * goodshepherdback 的明確 --schema 契約保持原樣。分層載入及未知目標拒絕都發生在連線之前。
  * goodshepherd20 的 --phase 9-second 驗 CR-A-004 至 CR-A-006。CR-A-008 使用獨立 --phase 9-trial-stage，沿原租約與作用範圍重驗。
  * goodshepherd20 可用 --phase 10-key-columns 選取先行六欄，或用 --phase 10 選取完整產品批次。套用須以相同模式重驗 plan。
+ * goodshepherd20 的 --phase 11 與 --phase 11-readonly 可執行固定只新增方案的 plan／verify。
+ * G3 新元件完整 wire 參照補齊前，--phase 11 apply 在連線和取得寫入鎖之前拒絕。
+ * G4 的 --phase 12-platform 限三個核定測試組織，--phase 12-lifecycle 限 goodshepherd20。
+ * 兩個清單與計畫各自驗證。套用在讀取計畫、開啟連線或取得寫入鎖之前拒絕。
  * apply沿用既有OrganizationWriteLock，持有期間重新盤點／驗plan／保存before／新增；唯讀匯出寫到d365/snapshots/組織的唯一操作目錄。
  * smoke與新Lookup稽核補正同持寫鎖；前者先確認已發布結構與Active key、建立及清理自身合成列，後者須原始plan/before且不允許通用metadata更新。
  * 輸出：plan同時提供JSON與可閱讀Markdown；verify有差異為1、key未Active為3、拒絕為2、caller取消為130，只有完整一致才為0。
@@ -44,6 +48,16 @@ internal static class SchemaDeploymentCli
             output.WriteLine("Schema command arguments are invalid or not allowlisted.");
             return 2;
         }
+        if (command == "apply" && phase == G3ProductPhase.Option)
+        {
+            output.WriteLine("G3 phase 11 apply requires verified server wire references for all new component types.");
+            return 2;
+        }
+        if (command == "apply" && phase is G4ProductPhase.PlatformScope or G4ProductPhase.LifecycleScope)
+        {
+            output.WriteLine("G4 phase 12 apply requires verified published prerequisites and server wire references.");
+            return 2;
+        }
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -69,10 +83,14 @@ internal static class SchemaDeploymentCli
                 G2KeyColumnPhase.Option => G2KeyColumnPhase.Create(),
                 F12ReservationSchema.Option => F12ReservationSchema.Definition(),
                 G2ProductPhase.Option => SchemaFiles.LoadG2ProductPhase(root),
+                G3ProductPhase.Option or G3ProductPhase.ReadOnlyOption => SchemaFiles.LoadG3ProductPhase(root),
+                G4ProductPhase.PlatformScope => SchemaFiles.LoadG4PlatformPhase(root, target.Name),
+                G4ProductPhase.LifecycleScope => SchemaFiles.LoadG4LifecyclePhase(root, target.Name),
                 _ => schemaPath is not null ? SchemaFiles.Load(schemaPath)
                     : command is "plan" or "apply" or "verify" ? SchemaFiles.LoadForOrganization(root, target.Name) : null
             };
-            if (definition?.PhaseScope != phase)
+            var expectedScope = phase == G3ProductPhase.ReadOnlyOption ? G3ProductPhase.Option : phase;
+            if (definition?.PhaseScope != expectedScope)
             {
                 output.WriteLine("A scoped schema requires the matching explicit phase option.");
                 return 2;
@@ -167,7 +185,10 @@ internal static class SchemaDeploymentCli
             else if (option == "--schema") schema = value;
             else if (option == "--plan") plan = value;
             else if (option == "--before") before = value;
-            else if (value is G1SecondBatch.Option or G1SecondBatch.TrialStageOption or G1BindingInvitePhase.Option or G2KeyColumnPhase.Option or G2ProductPhase.Option or F12ReservationSchema.Option) phase = value;
+            else if (value is G1SecondBatch.Option or G1SecondBatch.TrialStageOption or G1BindingInvitePhase.Option or
+                F12ReservationSchema.Option or
+                G2KeyColumnPhase.Option or G2ProductPhase.Option or G3ProductPhase.Option or G3ProductPhase.ReadOnlyOption or
+                G4ProductPhase.PlatformScope or G4ProductPhase.LifecycleScope) phase = value;
             else return false;
         }
         if (!string.Equals(organization, expectedOrganization, StringComparison.Ordinal)) return false;
@@ -176,8 +197,14 @@ internal static class SchemaDeploymentCli
             return expectedOrganization == F12ReservationSchema.Organization && schema is null && before is null && plan is null
                 && command is "plan" or "verify";
         if (phase is not null)
-            return expectedOrganization == G2KeyColumnPhase.Organization && schema is null && before is null
-                && (command is "plan" or "verify" && plan is null || command == "apply" && plan is not null);
+        {
+            var phaseOrganizationAllowed = phase == G4ProductPhase.PlatformScope
+                ? G4ProductPhase.IsPlatformOrganization(expectedOrganization)
+                : expectedOrganization == G2KeyColumnPhase.Organization;
+            return phaseOrganizationAllowed && schema is null && before is null
+                && (command is "plan" or "verify" && plan is null ||
+                    phase != G3ProductPhase.ReadOnlyOption && command == "apply" && plan is not null);
+        }
         var layered = expectedOrganization is "goodshepherd20" or "construction" or "association";
         if (layered && schema is not null) return false;
         return command switch

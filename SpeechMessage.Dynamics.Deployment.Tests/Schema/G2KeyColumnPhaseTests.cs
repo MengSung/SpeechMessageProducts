@@ -89,7 +89,7 @@ public sealed class G2KeyColumnPhaseTests
     [InlineData("construction", "10", 0)]
     [InlineData("association", "10", 0)]
     [InlineData("goodshepherdback", "10", 0)]
-    [InlineData("goodshepherd20", "11", 0)]
+    [InlineData("goodshepherd20", "13", 0)]
     [InlineData("goodshepherd20", "10", 0, "--registration")]
     [InlineData("goodshepherd20", "10", 0, "--gs2-guards")]
     [InlineData("goodshepherd20", "10-key-columns", 0, "--registration")]

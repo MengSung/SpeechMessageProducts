@@ -1,6 +1,7 @@
 /*
 檔案整體說明
-目的與定位：FS 八個計畫新欄、account.new_ak_tenant、G2 先行鍵欄與指定既有表新元件、CR-A-008 試用欄的精確服務端補值器，
+目的與定位：補全 FS 八個計畫新欄、account.new_ak_tenant、G2 鍵欄及指定既有表新元件、
+CR-A-008 試用欄、CX-026 欄鍵與 G3 已有參照支持的元件預設，
 由 UiMetadataPublicationGuard 在確認 baseline 不含正式 root、並綁定本輪 SDK 回應 ID 後呼叫。
 主要功能與流程：完整保留寫前純值候選，僅對明列欄位、鍵與固定成員產生預期；管理屬性、
 空說明、實體名、文字欄儲存長度及選項標籤均由候選與固定型別規則推導，不列舉 actual。
@@ -9,6 +10,7 @@
 同文案的正式標籤同 ID；job 僅可在本鍵 root 下為 asyncoperation 的空 Name／RowVersion／
 KeyAttributes 參照。job ID 通常為非空正式工作身份；僅 Active(2) 可回空 GUID 的固定
 空參照占位，表示沒有另一筆 job，不是正式 metadata 或資料列身份的空 ID 豁免。
+G3 目前只採認 UserLocal／DateAndTime、整數、Contact 查閱與 Active 空 job 鍵的參照形狀。
 時間必須是有效 ticks、固定 wire Kind=0，
 ModifiedOn 不早於 CreatedOn 且最多晚一分鐘；不採本機時鐘，確保離線重播可重現。
 適用限制：其他元件及已帶 EntityLogicalName 的舊候選原樣返回；不處理衍生 250 節點，
@@ -82,7 +84,7 @@ internal static class NewPlannedComponentServerDefaults
         {
             completion.Fixed(".IsExportKey", Boolean(false));
             completion.Fixed(".IsSynchronous", Boolean(false));
-            completion.Job();
+            completion.Job(requireActiveEmpty: addition.IsG3WireReference);
         }
         else
         {
@@ -104,6 +106,7 @@ internal static class NewPlannedComponentServerDefaults
         if (addition.IsTrialStage)
             return addition.Entity == G1SecondBatch.PaymentIntent && addition.Collection == "Attributes" &&
                 !addition.IsKey && name == G1SecondBatch.TrialStageField;
+        if (addition.IsG3WireReference) return addition.Collection == (addition.IsKey ? "Keys" : "Attributes");
         if (addition.IsG2ExistingComponent)
             return G2ProductPhase.IsExistingExtension(addition.Entity) &&
                 addition.Collection == (addition.IsKey ? "Keys" : "Attributes");
@@ -115,16 +118,24 @@ internal static class NewPlannedComponentServerDefaults
              G2KeyColumnPhase.Columns.Any(column => column.Entity == addition.Entity && column.Field == name));
     }
 
-    /// <summary>依本輪寫前候選辨識已驗證的 G2 元件型別。FS 沿用原欄名範圍與型別限制。</summary>
+    /// <summary>依本輪寫前候選辨識 G2 或 G3 參照所支持的型別，FS 沿用原欄名及型別範圍。</summary>
     private static Type ComponentType(Addition addition, string name)
     {
         if (addition.IsKey) return typeof(EntityKeyMetadata);
         if (addition.IsTrialStage) return typeof(PicklistAttributeMetadata);
         if (addition.IsBindingInvite) return name == "new_channelid" ? typeof(LookupAttributeMetadata) : typeof(StringAttributeMetadata);
-        if (!addition.IsG2ExistingComponent)
+        if (!addition.IsG2ExistingComponent && !addition.IsG3WireReference)
             return name is "new_istenant" or "new_istesttenant" ? typeof(PicklistAttributeMetadata) :
                 name == "new_channelslot" ? typeof(LookupAttributeMetadata) : typeof(StringAttributeMetadata);
         var contract = ScalarValue(addition.Values, "");
+        if (addition.IsG3WireReference &&
+            !(contract == Contract(typeof(IntegerAttributeMetadata)) ||
+              contract == Contract(typeof(DateTimeAttributeMetadata)) &&
+                  ScalarValue(addition.Values, ".DateTimeBehavior.Value") == Text("UserLocal") &&
+                  ScalarValue(addition.Values, ".Format") == Enum(DateTimeFormat.DateAndTime) ||
+              contract == Contract(typeof(LookupAttributeMetadata)) &&
+                  ScalarValue(addition.Values, ".Targets[text:contact]") == Text("contact")))
+            throw Invalid();
         if (contract == Contract(typeof(StringAttributeMetadata))) return typeof(StringAttributeMetadata);
         if (contract == Contract(typeof(DateTimeAttributeMetadata))) return typeof(DateTimeAttributeMetadata);
         if (contract == Contract(typeof(IntegerAttributeMetadata))) return typeof(IntegerAttributeMetadata);
@@ -357,10 +368,12 @@ internal static class NewPlannedComponentServerDefaults
         /// Name、RowVersion 必須 null 且 KeyAttributes 為空，不能挾帶其他工作或替代身份。
         /// 正式鍵、Label、OptionSet 仍由非空 GuidValue 保護；不查詢或追蹤 job，未知成員由 Equal 拒絕。
         /// </summary>
-        internal void Job()
+        /// <param name="requireActiveEmpty">G3 參照只具 Active 空占位的讀回證據，未採樣的非空工作身分拒絕補值。</param>
+        internal void Job(bool requireActiveEmpty)
         {
             ct.ThrowIfCancellationRequested();
             var jobId = Read<Guid>(actual, root + ".AsyncJob.Id", typeof(Guid).FullName!);
+            if (requireActiveEmpty && jobId != Guid.Empty) throw Invalid();
             if (jobId == Guid.Empty && (!actual.TryGetValue(root + ".EntityKeyIndexStatus", out var status) ||
                 status != Enum(EntityKeyIndexStatus.Active))) throw Invalid();
             var shape = new Dictionary<string, Scalar>(StringComparer.Ordinal)

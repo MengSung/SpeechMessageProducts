@@ -13,7 +13,8 @@ SDK 回應只留在目前同步投影；回傳快照只含字串、CLR 純值與
 擁有權與驗證：service 與 transport timeout／組織寫鎖由外層命令 lease 擁有，本檔不保存或
 Dispose。匯入前拒絕既存 pending，匯入後同時拒絕 pending 與基準漂移；schema Apply 僅允許
 寫前完整 wire 候選加正式建立 ID 的欄位／雙端關聯／鍵／局部選項增量，不忽略新欄子樹或重新信任寫後來源；
-本計畫新lookup及精確列出的新欄／鍵／三個衍生欄只接受封閉型別規則的伺服器補值。
+本計畫新 lookup、精確列出的新欄、鍵與衍生欄只接受封閉型別規則的伺服器補值。
+G3 以本輪已重驗結構清單判定可補值的新表元件，並核對雙來源 Contact 衍生欄的正式根。
 固定功能值由候選推導，服務端輔助身分／時間／欄序號另驗且兩來源共同節點必須一致。不能防止外部管理員在
 最後一次核對與發布之間寫入，組織維護仍須保持獨占。合成 SDK 測試不代表實機發布證據。
 */
@@ -46,7 +47,7 @@ internal static class UiMetadataPublicationGuard
     /// 回傳候選不持有 SDK 物件；任一取消、SDK 故障或完整性問題皆不送寫入、不回傳部分資料。
     /// </summary>
     internal static Snapshot Check(IOrganizationService service, IEnumerable<string> entityNames,
-        CancellationToken ct, Snapshot? baseline = null, SchemaDelta? delta = null)
+        CancellationToken ct, Snapshot? baseline = null, SchemaDelta? delta = null, bool requirePublishedAdditions = false)
     {
         ArgumentNullException.ThrowIfNull(service);
         ArgumentNullException.ThrowIfNull(entityNames);
@@ -72,7 +73,7 @@ internal static class UiMetadataPublicationGuard
         if (delta is { Additions.Count: > 0 })
         {
             if (baseline is null) throw Invalid();
-            Equal(WithAdditions(baseline, delta.Additions, published, false, ct), published, ct);
+            Equal(WithAdditions(baseline, delta.Additions, published, requirePublishedAdditions, ct), published, ct);
             Equal(WithAdditions(baseline, delta.Additions, unpublished, true, ct), unpublished, ct);
             EqualSharedValues(published, unpublished, delta.Additions, ct);
         }
@@ -82,7 +83,57 @@ internal static class UiMetadataPublicationGuard
             if (baseline is not null) Equal(baseline.Values, published, ct);
         }
         ct.ThrowIfCancellationRequested();
-        return new Snapshot(new ReadOnlyDictionary<string, Scalar>(published));
+        return new Snapshot(new ReadOnlyDictionary<string, Scalar>(published)) { CapturedBytes = budget.Bytes };
+    }
+
+    /// <summary>
+    /// 驗證剛建立的 G3 實體與主欄正式 ID，確認基線尚無意外的自訂欄。完整結構已獨立比較兩來源；
+    /// 這個 guard 只允許由同步 CreateEntity 回應識別的新表，任何缺失都停止。
+    /// </summary>
+    internal static void RequireCreatedTable(Snapshot snapshot, SchemaEntity entity, Guid entityId, Guid primaryId)
+    {
+        var root = entity.LogicalName;
+        var primary = root + ".Attributes[id:" + primaryId.ToString("D") + "]";
+        var values = snapshot.Values;
+        if (entityId == Guid.Empty || primaryId == Guid.Empty || entityId == primaryId ||
+            !values.TryGetValue(root + ".MetadataId", out var actualEntity) || actualEntity.Value is not Guid identity || identity != entityId ||
+            !values.TryGetValue(root + ".LogicalName", out var logicalName) || logicalName.Value is not string actualName || actualName != root ||
+            !values.TryGetValue(root + ".PrimaryNameAttribute", out var main) || main.Value is not string actualMain || actualMain != entity.PrimaryName ||
+            !values.TryGetValue(root + ".OwnershipType", out var ownership) || ownership.Value is not long owner ||
+                owner != (long)(entity.OwnershipType == "UserOwned" ? OwnershipTypes.UserOwned : OwnershipTypes.OrganizationOwned) ||
+            !values.TryGetValue(root + ".IsAuditEnabled.Value", out var audit) || audit.Value is not true ||
+            entity.OptimisticConcurrency.HasValue &&
+                (!values.TryGetValue(root + ".IsOptimisticConcurrencyEnabled", out var concurrent) ||
+                 concurrent.Value is not bool enabled || enabled != entity.OptimisticConcurrency) ||
+            !values.TryGetValue(primary + ".MetadataId", out var actualField) || actualField.Value is not Guid field || field != primaryId ||
+            !values.TryGetValue(primary + ".LogicalName", out var logicalField) ||
+                logicalField.Value is not string fieldName || fieldName != entity.PrimaryName ||
+            values.Any(pair => pair.Key.StartsWith(root + ".Attributes[id:", StringComparison.Ordinal) &&
+                pair.Key.EndsWith("].LogicalName", StringComparison.Ordinal) && pair.Key != primary + ".LogicalName" &&
+                pair.Value.Value is string unexpected && unexpected.StartsWith("new_", StringComparison.Ordinal) &&
+                unexpected != root + "id"))
+            throw Invalid();
+    }
+
+    /// <summary>
+    /// 新表基線只在建立回應後加入當次完整純值。拒絕重覆根及超過百萬節點，不保存任何 SDK 資源。
+    /// </summary>
+    internal static Snapshot? MergeCreatedBaselines(Snapshot? baseline, IReadOnlyList<Snapshot> created, CancellationToken ct)
+    {
+        if (created.Count == 0) return baseline;
+        if (created.Count > 22) throw Invalid();
+        var combined = baseline is null ? new Dictionary<string, Scalar>(StringComparer.Ordinal)
+            : new Dictionary<string, Scalar>(baseline.Values, StringComparer.Ordinal);
+        foreach (var table in created)
+        {
+            if (table.Values.Count > 1_000_000 - combined.Count) throw Invalid();
+            foreach (var pair in table.Values)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!combined.TryAdd(pair.Key, pair.Value)) throw Invalid();
+            }
+        }
+        return new Snapshot(new ReadOnlyDictionary<string, Scalar>(combined));
     }
 
 
@@ -118,14 +169,18 @@ internal static class UiMetadataPublicationGuard
         private readonly bool g2ProductPhase;
         private readonly bool g1TrialStage;
         private readonly bool g1BindingInvite;
+        private readonly SchemaDefinition? g3Definition;
         private int captures;
 
-        /// <summary>只有已重驗相應計畫的引擎可啟用 G2、CR-A-008 或 CX-026 的新元件規則，既有呼叫沿用原契約。</summary>
-        internal SchemaDelta(bool g2ProductPhase = false, bool g1TrialStage = false, bool g1BindingInvite = false)
+        /// <summary>只有已重驗相應計畫的引擎可啟用 G2、CR-A-008、CX-026 或 G3 的新增元件補值。</summary>
+        internal SchemaDelta(bool g2ProductPhase = false, bool g1TrialStage = false, bool g1BindingInvite = false,
+            SchemaDefinition? g3Definition = null)
         {
             this.g2ProductPhase = g2ProductPhase;
             this.g1TrialStage = g1TrialStage;
             this.g1BindingInvite = g1BindingInvite;
+            if (g3Definition is not null && g3Definition.PhaseScope != G3ProductPhase.Option) throw Invalid();
+            this.g3Definition = g3Definition;
         }
 
         /// <summary>完整護欄同步消費的唯讀視圖，不能交背景工作或當下一命令的基準。</summary>
@@ -143,7 +198,8 @@ internal static class UiMetadataPublicationGuard
             "Attributes", Identity(id), Bind(addition.Values, id, addition.Name), 2048,
             IsG2ExistingComponent: g2ProductPhase && G2ProductPhase.IsExistingExtension(addition.Entity),
             IsTrialStage: g1TrialStage && addition.Entity == G1SecondBatch.PaymentIntent && addition.Name == G1SecondBatch.TrialStageField,
-            IsBindingInvite: g1BindingInvite && IsBindingInviteAttribute(addition.Entity, addition.Name)));
+            IsBindingInvite: g1BindingInvite && IsBindingInviteAttribute(addition.Entity, addition.Name),
+            IsG3WireReference: IsEvidencedG3Field(addition)));
 
         /// <summary>
         /// 在 CreateOneToMany 前複製查閱與雙端關聯；Targets／ReferencingAttribute只由明列請求推導。
@@ -202,7 +258,18 @@ internal static class UiMetadataPublicationGuard
         internal void AddKey(KeyAddition candidate, Guid id) => Append(new NodeAddition(candidate.Entity,
             "Keys", Identity(id), Bind(candidate.Values, id, candidate.Name), 32, true,
             IsG2ExistingComponent: g2ProductPhase && G2ProductPhase.IsExistingExtension(candidate.Entity),
-            IsBindingInvite: g1BindingInvite && candidate.Entity == "contact" && candidate.Name == "new_ak_gs2linebinding"));
+            IsBindingInvite: g1BindingInvite && candidate.Entity == "contact" && candidate.Name == "new_ak_gs2linebinding",
+            IsG3WireReference: g3Definition?.Entities.Any(entity => entity.IsNew && entity.LogicalName == candidate.Entity &&
+                entity.Keys.Any(key => key.LogicalName == candidate.Name)) == true));
+
+        /// <summary>只選取本輪清單中和已保存參照同形的欄位。其他欄位一律要求與候選完整相等。</summary>
+        private bool IsEvidencedG3Field(AttributeAddition addition)
+        {
+            var field = g3Definition?.Entities.SingleOrDefault(entity => entity.IsNew && entity.LogicalName == addition.Entity)?
+                .Fields.SingleOrDefault(field => field.LogicalName == addition.Name);
+            return field is { Type: "lookup", Target: "contact" } or
+                { Type: "datetime", Behavior: "UserLocal", Format: "DateAndTime" } or { Type: "integer" };
+        }
 
         /// <summary>CX-026 僅允許四個核定新欄，保留既有 Contact／邀請完整基準。</summary>
         private static bool IsBindingInviteAttribute(string entity, string name) =>
@@ -304,7 +371,9 @@ internal static class UiMetadataPublicationGuard
                 !expected.TryGetValue(collection, out var count) || count.Type != "Collection" || count.Value is not int size || size >= addition.Maximum)
                 throw Invalid();
             var priorColumnMaximum = columnMaximums.GetValueOrDefault(addition.Entity);
-            if (addition.UsesSequentialColumnNumbers && addition.Collection == "Attributes")
+            // 沒有欄序的 G3 基線只能重播未補值的精確候選；Attribute 在讀回補值時仍要求正的寫前最高欄序。
+            if (addition.UsesSequentialColumnNumbers && addition.Collection == "Attributes" &&
+                (!addition.IsG3WireReference || priorColumnMaximum > 0))
             {
                 // 伺服器建立順序由重驗計畫固定。已發布投影若暫缺某欄，仍須為其已建立的序號保留位置。
                 var reserved = 1 + NewDerivedAttributeDefaults.PlannedChildCount(addition);
@@ -346,23 +415,30 @@ internal static class UiMetadataPublicationGuard
     /// <summary>
     /// 新元件兩來源的輔助正式ID、時間與序號也必須一致，不能各自通過型別白名單就接受不同收據。
     /// 合法集合增量已由兩份WithAdditions公式驗證；僅原契約允許的本次新鍵索引狀態可以轉換。
-    /// 已發布的核定衍生欄必須在未發布來源保留同正式根，包含 CX-026 邀請名稱欄，防止邏輯名被另一個 ID 替換。
+    /// 已發布的核定衍生欄必須在未發布來源保留同正式根，防止只保留同名衍生欄並替換正式 ID。
     /// </summary>
     private static void EqualSharedValues(IReadOnlyDictionary<string, Scalar> published,
         Dictionary<string, Scalar> unpublished, IReadOnlyList<NodeAddition> additions, CancellationToken ct)
     {
         var statuses = new HashSet<string>(StringComparer.Ordinal);
+        var g3DerivedParents = new HashSet<(string Entity, string Attribute)>();
         foreach (var addition in additions)
         {
             ct.ThrowIfCancellationRequested();
             if (addition.IsKey)
                 _ = statuses.Add(addition.Entity + ".Keys[" + addition.Identity + "].EntityKeyIndexStatus");
+            if (addition.IsG3WireReference && NewDerivedAttributeDefaults.PlannedChildCount(addition) > 0 &&
+                addition.Values[".LogicalName"].Value is string attribute)
+                _ = g3DerivedParents.Add((addition.Entity, attribute));
         }
         foreach (var pair in published)
         {
             ct.ThrowIfCancellationRequested();
             if (!unpublished.TryGetValue(pair.Key, out var other))
             {
+                if (g3DerivedParents.Count != 0 && pair.Key.EndsWith("].AttributeOf", StringComparison.Ordinal) &&
+                    pair.Value.Value is string parent && pair.Key.IndexOf(".Attributes[id:", StringComparison.Ordinal) is > 0 and var separator &&
+                    g3DerivedParents.Contains((pair.Key[..separator], parent))) throw Invalid();
                 if (pair.Key.StartsWith("new_memberinvite.Attributes[id:", StringComparison.Ordinal) &&
                     pair.Key.EndsWith("].LogicalName", StringComparison.Ordinal) &&
                     pair.Value.Value is "new_channelidname" &&
@@ -395,10 +471,11 @@ internal static class UiMetadataPublicationGuard
     /// <summary>命令區域的封閉原子樹；父集合與正式身份明列，欄序號上限只取寫前純值基準。</summary>
     internal sealed record NodeAddition(string Entity, string Collection, string Identity, IReadOnlyDictionary<string, Scalar> Values,
         int Maximum, bool IsKey = false, string? AttributeName = null, bool IsNewPlannedRelationship = false,
-        int PriorColumnMaximum = 0, bool IsG2ExistingComponent = false, bool IsTrialStage = false, bool IsBindingInvite = false)
+        int PriorColumnMaximum = 0, bool IsG2ExistingComponent = false, bool IsTrialStage = false, bool IsBindingInvite = false,
+        bool IsG3WireReference = false)
     {
-        /// <summary>兩批皆以寫前既有欄位最大序號推導本次新欄，FS 保留原有規則。</summary>
-        internal bool UsesSequentialColumnNumbers => IsG2ExistingComponent || IsTrialStage || IsBindingInvite;
+        /// <summary>由寫前最高欄序推導已採樣範圍內的新欄與已知衍生欄序號。</summary>
+        internal bool UsesSequentialColumnNumbers => IsG2ExistingComponent || IsTrialStage || IsBindingInvite || IsG3WireReference;
     }
 
     /// <summary>
@@ -581,6 +658,8 @@ internal static class UiMetadataPublicationGuard
         internal Snapshot(IReadOnlyDictionary<string, Scalar> values) { Values = values; }
         /// <summary>僅供護欄再次比較的操作區域基準，呼叫端不得修改。</summary>
         internal IReadOnlyDictionary<string, Scalar> Values { get; }
+        /// <summary>本次兩來源實際計入的純值位元組數；累計多個新表基準時共享同一容量限制。</summary>
+        internal long CapturedBytes { get; init; }
     }
 
     /// <summary>節點純值及其確切型別；Value 僅由 Project 的封閉 CLR 純值分支建立，不含 SDK 可變物件。</summary>
@@ -592,6 +671,8 @@ internal static class UiMetadataPublicationGuard
         private int nodes;
         private long bytes;
         private readonly Dictionary<Type, PropertyInfo[]> contracts = new();
+        /// <summary>本次唯讀收據所佔兩來源的 UTF-8 容量，不延長投影器的存活時間。</summary>
+        internal long Bytes => bytes;
 
         /// <summary>
         /// 每種 SDK 契約僅在本次比較反射一次，快取只含型別與屬性描述，沒有實例或組織資料。

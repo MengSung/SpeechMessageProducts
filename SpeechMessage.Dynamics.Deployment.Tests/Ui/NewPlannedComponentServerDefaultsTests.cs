@@ -7,6 +7,8 @@
 phase 10 日期、整數、鍵、局部選項及雙端查閱以 goodshepherd20 G1 完整純值配合核定候選重播，
 並注入選項文字、衍生欄與關聯功能值異動。鍵的 Active(2)／空 job ID 僅是固定空參照占位，
 並非另一筆工作的正式身份；另測合成非空 job 收據，索引狀態仍由父 guard 既有規則負責。
+G3 以本輪清單將參照重綁到核定新表上的 Contact、UserLocal 日期時間、整數及 Active 鍵，
+驗證日期行為與格式各自不漂移、雙來源衍生欄正式 ID 一致，以及 DateOnly 形狀仍拒絕補值。
 保護契約：完整保留候選的非空功能值，固定預設必須逐項符合型別和值；標籤文字、LCID、
 正式身份與使用者語系副本一致。未知節點、錯 root、日期逆序、空身份、舊候選及取消均拒絕。
 隔離與擁有權：每案獨占字典，JsonDocument 以 using 同步釋放；測試後清空輸入驗證輸出
@@ -274,6 +276,222 @@ public sealed class NewPlannedComponentServerDefaultsTests
         var wrongCascade = Copy(actual, inverseRoot + ".CascadeConfiguration.Delete", new("Microsoft.Xrm.Sdk.Metadata.CascadeType", 1L));
         _ = Assert.Throws<InvalidDataException>(() => Equal(BaselineNodeReplayProbe.Expected(baseline, delta, wrongCascade, true, CancellationToken.None), wrongCascade));
     }
+
+    /// <summary>
+    /// 將已保全的 Contact 查閱實測原子樹重綁第 11 階段核定欄名、標籤及正式回應 ID。
+    /// 保留兩端關聯、連續欄序與兩衍生欄，注入偽造身分、稽核、讀音長度或未知 wire 節點。
+    /// </summary>
+    /// <param name="fault">本案注入的一種與正式回應不符的差異。</param>
+    [Theory]
+    [InlineData("none")]
+    [InlineData("identity")]
+    [InlineData("audit")]
+    [InlineData("yomi")]
+    [InlineData("unknown")]
+    [InlineData("shared-identity")]
+    public void G3_Contact_Lookup_Uses_Verified_Wire_And_Rejects_Drift(string fault)
+    {
+        const string entity = "new_staffprofile";
+        const string field = "new_contactid";
+        const string sample = "new_new_pastoralnode_new_leadercontactid";
+        var definition = SchemaFiles.LoadG3ProductPhase(DeploymentCli.FindRepositoryRoot());
+        var spec = definition.Entities.Single(item => item.LogicalName == entity).Fields.Single(item => item.LogicalName == field);
+        var wire = G2Reference("new_leadercontactid");
+        var id = ReplaceG2FieldIdentity(wire, entity, spec);
+        wire[".IsAuditEnabled.Value"] = new("System.Boolean", true);
+        var relation = G2Reference(sample, "new_pastoralnode");
+        var inverse = G2Reference(sample, "contact");
+        var relationshipName = "new_" + entity + "_" + field;
+        foreach (var tree in new[] { relation, inverse })
+        {
+            tree[".SchemaName"] = tree[".ReferencedEntityNavigationPropertyName"] = new("System.String", relationshipName);
+            tree[".ReferencingAttribute"] = tree[".ReferencingEntityNavigationPropertyName"] = new("System.String", field);
+            tree[".ReferencingEntity"] = new("System.String", entity);
+        }
+        var relationship = new OneToManyRelationshipMetadata
+        {
+            SchemaName = relationshipName, ReferencedEntity = "contact", ReferencedAttribute = "contactid", ReferencingEntity = entity,
+            CascadeConfiguration = new CascadeConfiguration
+            {
+                Delete = CascadeType.Restrict, Assign = CascadeType.NoCascade, Merge = CascadeType.Cascade,
+                Reparent = CascadeType.NoCascade, Share = CascadeType.NoCascade, Unshare = CascadeType.NoCascade
+            }
+        };
+        var delta = new UiMetadataPublicationGuard.SchemaDelta(g3Definition: definition);
+        var lookup = (LookupAttributeMetadata)BaselineNodeReplayProbe.Candidate(spec, true, 1028);
+        delta.AddLookup(delta.CapturePlannedLookup(entity, lookup, relationship, CancellationToken.None),
+            id, (Guid)relation[".MetadataId"].Value!);
+        var baseline = G2Baseline(entity, (int)wire[".ColumnNumber"].Value! - 1, includeContact: true);
+        var actual = new Dictionary<string, Scalar>(baseline.Values, StringComparer.Ordinal)
+        {
+            [entity + ".Attributes"] = new("Collection", 4), [entity + ".ManyToOneRelationships"] = new("Collection", 1),
+            ["contact.OneToManyRelationships"] = new("Collection", 1)
+        };
+        var root = AddReferenceTree(actual, entity, "Attributes", wire);
+        _ = AddG2Child(actual, G2Reference("new_leadercontactidname"), entity, field, "Name");
+        var yomi = AddG2Child(actual, G2Reference("new_leadercontactidyominame"), entity, field, "YomiName");
+        _ = AddReferenceTree(actual, entity, "ManyToOneRelationships", relation);
+        _ = AddReferenceTree(actual, "contact", "OneToManyRelationships", inverse);
+        switch (fault)
+        {
+            case "identity": actual[root + ".MetadataId"] = new("System.Guid", Guid.NewGuid()); break;
+            case "audit": actual[root + ".IsAuditEnabled.Value"] = new("System.Boolean", false); break;
+            case "yomi": actual[yomi + ".MaxLength"] = new("System.Int32", 160); break;
+            case "unknown": actual[root + ".UnobservedServerDefault"] = new("System.Boolean", true); break;
+        }
+        if (fault == "shared-identity")
+        {
+            var replacementId = Guid.NewGuid();
+            var replacementRoot = entity + ".Attributes[id:" + replacementId.ToString("D") + "]";
+            var unpublished = actual.ToDictionary(pair => pair.Key == yomi || pair.Key.StartsWith(yomi + ".", StringComparison.Ordinal)
+                ? replacementRoot + pair.Key[yomi.Length..] : pair.Key,
+                pair => pair.Key == yomi + ".MetadataId" ? new Scalar("System.Guid", replacementId) : pair.Value,
+                StringComparer.Ordinal);
+            AssertSharedValues(actual, actual, delta);
+            Compare();
+            Equal(BaselineNodeReplayProbe.Expected(baseline, delta, unpublished, true, CancellationToken.None), unpublished);
+            Assert.Throws<InvalidDataException>(() => AssertSharedValues(actual, unpublished, delta));
+        }
+        else if (fault == "none") Compare();
+        else Assert.Throws<InvalidDataException>(Compare);
+
+        void Compare() => Equal(BaselineNodeReplayProbe.Expected(baseline, delta, actual, true, CancellationToken.None), actual);
+    }
+
+    /// <summary>
+    /// 用真參照核對 G3 UserLocal 日期時間和整數原子樹。寫前明列欄序、稽核、必要性與定義，
+    /// 注入一筆差異後，日期行為、日期格式與整數上限都必須獨立受完整比較保護。
+    /// </summary>
+    [Theory]
+    [InlineData("new_consenton", "new_calendarevent", "new_starton", ".DateTimeBehavior.Value")]
+    [InlineData("new_consenton", "new_calendarevent", "new_starton", ".Format")]
+    [InlineData("new_amount", "new_venue", "new_capacity", ".MaxValue")]
+    public void G3_Scalar_Fields_Require_Referenced_Shape_And_Planned_Values(string sample, string entity, string field, string faultPath)
+    {
+        var definition = SchemaFiles.LoadG3ProductPhase(DeploymentCli.FindRepositoryRoot());
+        var table = definition.Entities.Single(item => item.LogicalName == entity);
+        var spec = table.Fields.Single(item => item.LogicalName == field);
+        var request = BaselineNodeReplayProbe.Candidate(spec, table.Audit, 1028);
+        var wire = G2Reference(sample);
+        var id = ReplaceG2FieldIdentity(wire, entity, spec);
+        wire[".IsAuditEnabled.Value"] = new("System.Boolean", table.Audit);
+        if (request is IntegerAttributeMetadata number)
+        {
+            wire[".MinValue"] = new("System.Int32", number.MinValue);
+            wire[".MaxValue"] = new("System.Int32", number.MaxValue);
+        }
+        var delta = new UiMetadataPublicationGuard.SchemaDelta(g3Definition: definition);
+        delta.Add(delta.CaptureAttribute(entity, request, CancellationToken.None), id);
+        Assert.True(Assert.Single(delta.Additions).IsG3WireReference);
+        var baseline = G2Baseline(entity, (int)wire[".ColumnNumber"].Value! - 1);
+        var actual = new Dictionary<string, Scalar>(baseline.Values, StringComparer.Ordinal)
+        {
+            [entity + ".Attributes"] = new("Collection", 2)
+        };
+        var root = AddReferenceTree(actual, entity, "Attributes", wire);
+        Compare();
+        var noOrdinal = G2Baseline(entity, 0);
+        Assert.Throws<InvalidDataException>(() =>
+            BaselineNodeReplayProbe.Expected(noOrdinal, delta, actual, true, CancellationToken.None));
+        actual[root + faultPath] = faultPath switch
+        {
+            ".DateTimeBehavior.Value" => new("System.String", "DateOnly"),
+            ".Format" => new("Microsoft.Xrm.Sdk.Metadata.DateTimeFormat", 0L),
+            _ => new("System.Int32", (int)wire[faultPath].Value! - 1)
+        };
+        Assert.Throws<InvalidDataException>(Compare);
+
+        void Compare() => Equal(BaselineNodeReplayProbe.Expected(baseline, delta, actual, true, CancellationToken.None), actual);
+    }
+
+    /// <summary>
+    /// 即使日期行為與格式都已換成第 11 階段的 DateOnly，從 UserLocal 參照搬入的預設
+    /// 也要被完整比較拒絕，避免以人工置換當作 D365 發布讀回的證據。
+    /// </summary>
+    [Fact]
+    public void G3_DateOnly_Rejects_Unverified_Readback_Defaults()
+    {
+        const string entity = "new_blockeddate";
+        var definition = SchemaFiles.LoadG3ProductPhase(DeploymentCli.FindRepositoryRoot());
+        var table = definition.Entities.Single(item => item.LogicalName == entity);
+        var spec = table.Fields.Single(item => item.LogicalName == "new_startdate");
+        var request = (DateTimeAttributeMetadata)BaselineNodeReplayProbe.Candidate(spec, table.Audit, 1028);
+        Assert.Equal("DateOnly", request.DateTimeBehavior.Value);
+        Assert.Equal(DateTimeFormat.DateOnly, request.Format);
+        var wire = G2Reference("new_consenton");
+        var id = ReplaceG2FieldIdentity(wire, entity, spec);
+        wire[".DateTimeBehavior.Value"] = new("System.String", request.DateTimeBehavior.Value);
+        wire[".Format"] = new("Microsoft.Xrm.Sdk.Metadata.DateTimeFormat", (long)DateTimeFormat.DateOnly);
+        wire[".IsAuditEnabled.Value"] = new("System.Boolean", table.Audit);
+        var delta = new UiMetadataPublicationGuard.SchemaDelta(g3Definition: definition);
+        delta.Add(delta.CaptureAttribute(entity, request, CancellationToken.None), id);
+        Assert.False(Assert.Single(delta.Additions).IsG3WireReference);
+        var baseline = G2Baseline(entity, (int)wire[".ColumnNumber"].Value! - 1);
+        var actual = new Dictionary<string, Scalar>(baseline.Values, StringComparer.Ordinal)
+        {
+            [entity + ".Attributes"] = new("Collection", 2)
+        };
+        _ = AddReferenceTree(actual, entity, "Attributes", wire);
+        Assert.Throws<InvalidDataException>(() =>
+            Equal(BaselineNodeReplayProbe.Expected(baseline, delta, actual, true, CancellationToken.None), actual));
+    }
+
+    /// <summary>
+    /// 用真 Active 鍵的固定空 job 參照重播 G3 複合鍵；鍵欄必須依核定清單組裝。
+    /// 插入非空工作 ID、改成 Pending 或換掉鍵欄值，都必須在發布前失敗。
+    /// </summary>
+    [Theory]
+    [InlineData("none")]
+    [InlineData("job")]
+    [InlineData("status")]
+    [InlineData("key-attribute")]
+    public void G3_Key_Accepts_Only_Referenced_Active_Empty_Job(string fault)
+    {
+        const string entity = "new_calendarevent";
+        const string keyName = "new_ak_calendarevent";
+        var definition = SchemaFiles.LoadG3ProductPhase(DeploymentCli.FindRepositoryRoot());
+        var key = definition.Entities.Single(item => item.LogicalName == entity).Keys.Single(item => item.LogicalName == keyName);
+        var wire = G2Reference("new_ak_tenantapplication");
+        var id = (Guid)wire[".MetadataId"].Value!;
+        Assert.Equal(new Scalar("System.Guid", Guid.Empty), wire[".AsyncJob.Id"]);
+        Assert.Equal(new Scalar("Microsoft.Xrm.Sdk.EntityKeyIndexStatus", 2L), wire[".EntityKeyIndexStatus"]);
+        var delta = new UiMetadataPublicationGuard.SchemaDelta(g3Definition: definition);
+        delta.AddKey(delta.CaptureKey(entity, new EntityKeyMetadata
+        {
+            SchemaName = keyName, DisplayName = new Label(keyName, 1028), KeyAttributes = key.Attributes.ToArray()
+        }, CancellationToken.None), id);
+        Assert.True(Assert.Single(delta.Additions).IsG3WireReference);
+        wire[".LogicalName"] = wire[".SchemaName"] = new("System.String", keyName);
+        wire[".EntityLogicalName"] = new("System.String", entity);
+        wire[".DisplayName.LocalizedLabels[lcid:1028].Label"] = wire[".DisplayName.UserLocalizedLabel.Label"] = new("System.String", keyName);
+        Assert.True(wire.Remove(".KeyAttributes[text:new_applicationid]"));
+        wire[".KeyAttributes"] = new("Collection", key.Attributes.Count);
+        foreach (var attribute in key.Attributes)
+            wire.Add(".KeyAttributes[text:" + attribute + "]", new("System.String", attribute));
+        var baseline = new UiMetadataPublicationGuard.Snapshot(new Dictionary<string, Scalar>(StringComparer.Ordinal)
+        {
+            [entity] = new("Contract", "Microsoft.Xrm.Sdk.Metadata.EntityMetadata"),
+            [entity + ".Keys"] = new("Collection", 0)
+        });
+        var actual = new Dictionary<string, Scalar>(baseline.Values, StringComparer.Ordinal) { [entity + ".Keys"] = new("Collection", 1) };
+        var root = AddReferenceTree(actual, entity, "Keys", wire);
+        switch (fault)
+        {
+            case "job": actual[root + ".AsyncJob.Id"] = new("System.Guid", Guid.NewGuid()); break;
+            case "status": actual[root + ".EntityKeyIndexStatus"] = new("Microsoft.Xrm.Sdk.EntityKeyIndexStatus", 0L); break;
+            case "key-attribute": actual[root + ".KeyAttributes[text:new_eventkey]"] = new("System.String", "new_unplanned"); break;
+        }
+        if (fault == "none") Compare();
+        else Assert.Throws<InvalidDataException>(Compare);
+
+        void Compare() => Equal(BaselineNodeReplayProbe.Expected(baseline, delta, actual, true, CancellationToken.None), actual);
+    }
+
+    /// <summary>沿正式護欄比較兩份已各自驗證的投影，檢查正式身分有無被另一來源更換。</summary>
+    private static void AssertSharedValues(IReadOnlyDictionary<string, Scalar> published, Dictionary<string, Scalar> unpublished,
+        UiMetadataPublicationGuard.SchemaDelta delta) =>
+        _ = Invoke(typeof(UiMetadataPublicationGuard).GetMethod("EqualSharedValues", BindingFlags.Static | BindingFlags.NonPublic)!,
+            [published, unpublished, delta.Additions, CancellationToken.None]);
 
     /// <summary>離線用的正式 schema 欄位。只借用記憶體內宣告，不讀任意路徑或連線。</summary>
     private static SchemaField G2Field(string entity, string field) =>

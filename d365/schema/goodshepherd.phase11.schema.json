@@ -1,0 +1,431 @@
+{
+  "schemaVersion": 1,
+  "activePhase": 11,
+  "solution": "SpeechMessageCore",
+  "publisher": "SpeechMessagePublisher",
+  "prefix": "new",
+  "entities": [
+    {
+      "logicalName": "new_calendarevent",
+      "displayName": "行事曆事件",
+      "pluralName": "行事曆事件",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "primaryName": "new_name",
+      "fields": [
+        {"logicalName":"new_name","displayName":"行事曆事件","type":"string","phase":11,"maxLength":100,"required":true},
+        {"logicalName":"new_tenantid","displayName":"教會","type":"lookup","phase":11,"target":"account","cascadeMerge":"Cascade","required":true},
+        {"logicalName":"new_eventtype","displayName":"事件類型","type":"choice","phase":11,"options":[{"value":100000000,"label":"主日"},{"value":100000001,"label":"課程"},{"value":100000002,"label":"小組"},{"value":100000003,"label":"服事"},{"value":100000004,"label":"場地"},{"value":100000005,"label":"教會活動"},{"value":100000006,"label":"停課通知"},{"value":100000007,"label":"個人"}]},
+        {"logicalName":"new_starton","displayName":"開始時間","type":"datetime","phase":11,"behavior":"UserLocal","format":"DateAndTime","required":true},
+        {"logicalName":"new_endon","displayName":"結束時間","type":"datetime","phase":11,"behavior":"UserLocal","format":"DateAndTime","required":true},
+        {"logicalName":"new_audience","displayName":"對象","type":"choice","phase":11,"options":[{"value":100000000,"label":"全體"},{"value":100000001,"label":"同工"},{"value":100000002,"label":"小組長"},{"value":100000003,"label":"指定小組"},{"value":100000004,"label":"本人"}]},
+        {"logicalName":"new_audiencelistid","displayName":"指定小組","type":"lookup","phase":11,"target":"list","cascadeMerge":"NoCascade"},
+        {"logicalName":"new_ismandatory","displayName":"強制通知","type":"choice","phase":11,"options":[{"value":100000000,"label":"否"},{"value":100000001,"label":"是"}]},
+        {"logicalName":"new_eventkey","displayName":"事件鍵","type":"string","phase":11,"maxLength":100,"required":true},
+        {"logicalName":"new_eventstatus","displayName":"事件狀態","type":"choice","phase":11,"options":[{"value":100000000,"label":"已排定"},{"value":100000001,"label":"已取消"}]}
+      ],
+      "keys": [{"logicalName":"new_ak_calendarevent","attributes":["new_tenantid","new_eventkey"]}]
+    },
+    {
+      "logicalName": "new_eventreminder",
+      "displayName": "提醒",
+      "pluralName": "提醒",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "primaryName": "new_name",
+      "fields": [
+        {"logicalName":"new_name","displayName":"提醒名稱","type":"string","phase":11,"maxLength":100,"required":true},
+        {"logicalName":"new_tenantid","displayName":"教會","type":"lookup","phase":11,"target":"account","cascadeMerge":"Cascade","required":true},
+        {"logicalName":"new_eventid","displayName":"行事曆事件","type":"lookup","phase":11,"target":"new_calendarevent","cascadeMerge":"NoCascade","required":true},
+        {"logicalName":"new_contactid","displayName":"會友","type":"lookup","phase":11,"target":"contact","cascadeMerge":"Cascade","required":true},
+        {"logicalName":"new_remindon","displayName":"提醒時間","type":"datetime","phase":11,"behavior":"UserLocal","format":"DateAndTime","required":true},
+        {"logicalName":"new_reminderkey","displayName":"提醒鍵","type":"string","phase":11,"maxLength":150,"required":true},
+        {"logicalName":"new_reminderstatus","displayName":"提醒狀態","type":"choice","phase":11,"options":[{"value":100000000,"label":"待送"},{"value":100000001,"label":"已送"},{"value":100000002,"label":"已合併"},{"value":100000003,"label":"已取消"}]},
+        {"logicalName":"new_sendrecordkey","displayName":"發送紀錄鍵","type":"string","phase":11,"maxLength":100}
+      ],
+      "keys": [{"logicalName":"new_ak_eventreminder","attributes":["new_reminderkey"]}]
+    },
+    {
+      "logicalName": "new_blockeddate",
+      "displayName": "無法服事日期",
+      "pluralName": "無法服事日期",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "primaryName": "new_name",
+      "fields": [
+        {"logicalName":"new_name","displayName":"紀錄名稱","type":"string","phase":11,"maxLength":100,"required":true},
+        {"logicalName":"new_tenantid","displayName":"教會","type":"lookup","phase":11,"target":"account","cascadeMerge":"Cascade","required":true},
+        {"logicalName":"new_contactid","displayName":"同工","type":"lookup","phase":11,"target":"contact","cascadeMerge":"Cascade","required":true},
+        {"logicalName":"new_startdate","displayName":"起日","type":"datetime","phase":11,"behavior":"DateOnly","format":"DateOnly","required":true},
+        {"logicalName":"new_enddate","displayName":"迄日","type":"datetime","phase":11,"behavior":"DateOnly","format":"DateOnly","required":true},
+        {"logicalName":"new_reason","displayName":"原因","type":"string","phase":11,"maxLength":200}
+      ],
+      "keys": []
+    },
+    {
+      "logicalName": "new_venue",
+      "displayName": "場地",
+      "pluralName": "場地",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "primaryName": "new_name",
+      "fields": [
+        {"logicalName":"new_name","displayName":"場地","type":"string","phase":11,"maxLength":100,"required":true},
+        {"logicalName":"new_tenantid","displayName":"教會","type":"lookup","phase":11,"target":"account","cascadeMerge":"Cascade","required":true},
+        {"logicalName":"new_code","displayName":"場地代碼","type":"string","phase":11,"maxLength":50,"required":true},
+        {"logicalName":"new_capacity","displayName":"容納人數","type":"integer","phase":11},
+        {"logicalName":"new_bufferminutes","displayName":"緩衝分鐘","type":"integer","phase":11},
+        {"logicalName":"new_isactive","displayName":"啟用","type":"choice","phase":11,"options":[{"value":100000000,"label":"否"},{"value":100000001,"label":"是"}]}
+      ],
+      "keys": [{"logicalName":"new_ak_venue","attributes":["new_tenantid","new_code"]}]
+    },
+    {
+      "logicalName": "new_venuebooking",
+      "displayName": "場地借用",
+      "pluralName": "場地借用",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "primaryName": "new_name",
+      "fields": [
+        {"logicalName":"new_name","displayName":"場地借用","type":"string","phase":11,"maxLength":100,"required":true},
+        {"logicalName":"new_tenantid","displayName":"教會","type":"lookup","phase":11,"target":"account","cascadeMerge":"Cascade","required":true},
+        {"logicalName":"new_venueid","displayName":"場地","type":"lookup","phase":11,"target":"new_venue","cascadeMerge":"NoCascade","required":true},
+        {"logicalName":"new_requestercontactid","displayName":"申請人","type":"lookup","phase":11,"target":"contact","cascadeMerge":"Cascade"},
+        {"logicalName":"new_starton","displayName":"開始時間","type":"datetime","phase":11,"behavior":"UserLocal","format":"DateAndTime","required":true},
+        {"logicalName":"new_endon","displayName":"結束時間","type":"datetime","phase":11,"behavior":"UserLocal","format":"DateAndTime","required":true},
+        {"logicalName":"new_bookingstatus","displayName":"借用狀態","type":"choice","phase":11,"options":[{"value":100000000,"label":"待簽核"},{"value":100000001,"label":"已核准"},{"value":100000002,"label":"已退回"},{"value":100000003,"label":"已取消"},{"value":100000004,"label":"已撤銷"},{"value":100000005,"label":"逾期失效"},{"value":100000006,"label":"已完成"}]},
+        {"logicalName":"new_holdexpireson","displayName":"暫保留到期時間","type":"datetime","phase":11,"behavior":"UserLocal","format":"DateAndTime"},
+        {"logicalName":"new_approvalid","displayName":"審核單","type":"lookup","phase":11,"target":"new_approval","cascadeMerge":"NoCascade"},
+        {"logicalName":"new_purpose","displayName":"用途","type":"string","phase":11,"maxLength":200}
+      ],
+      "keys": []
+    },
+    {
+      "logicalName": "new_venueslotlock",
+      "displayName": "場地時段鎖",
+      "pluralName": "場地時段鎖",
+      "isNew": true,
+      "ownershipType": "OrganizationOwned",
+      "audit": true,
+      "primaryName": "new_name",
+      "fields": [
+        {"logicalName":"new_name","displayName":"時段鎖名稱","type":"string","phase":11,"maxLength":100,"required":true},
+        {"logicalName":"new_venueid","displayName":"場地","type":"lookup","phase":11,"target":"new_venue","cascadeMerge":"NoCascade","required":true},
+        {"logicalName":"new_slotkey","displayName":"時段鍵","type":"string","phase":11,"maxLength":12,"required":true},
+        {"logicalName":"new_bookingid","displayName":"借用單","type":"lookup","phase":11,"target":"new_venuebooking","cascadeMerge":"NoCascade"}
+      ],
+      "keys": [{"logicalName":"new_ak_venueslotlock","attributes":["new_venueid","new_slotkey"]}]
+    },
+    {
+      "logicalName": "new_servicerole",
+      "displayName": "服事項目",
+      "pluralName": "服事項目",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "primaryName": "new_name",
+      "fields": [
+        {"logicalName":"new_name","displayName":"服事項目","type":"string","phase":11,"maxLength":100,"required":true},
+        {"logicalName":"new_tenantid","displayName":"教會","type":"lookup","phase":11,"target":"account","cascadeMerge":"Cascade","required":true},
+        {"logicalName":"new_code","displayName":"服事代碼","type":"string","phase":11,"maxLength":50,"required":true},
+        {"logicalName":"new_category","displayName":"類別","type":"choice","phase":11,"options":[{"value":100000000,"label":"主席與講台"},{"value":100000001,"label":"敬拜與音樂"},{"value":100000002,"label":"影音與多媒體"},{"value":100000003,"label":"接待與行政"},{"value":100000004,"label":"兒童與青少年"},{"value":100000005,"label":"禱告與關懷"},{"value":100000006,"label":"小組與團契"},{"value":100000007,"label":"統籌與其他"}]},
+        {"logicalName":"new_aliases","displayName":"別名","type":"string","phase":11,"maxLength":200},
+        {"logicalName":"new_requiredcount","displayName":"所需人數","type":"integer","phase":11},
+        {"logicalName":"new_sortorder","displayName":"排序","type":"integer","phase":11},
+        {"logicalName":"new_isactive","displayName":"啟用","type":"choice","phase":11,"options":[{"value":100000000,"label":"否"},{"value":100000001,"label":"是"}]},
+        {"logicalName":"new_serviceteamid","displayName":"服事團隊","type":"lookup","phase":11,"target":"new_serviceteam","cascadeMerge":"NoCascade"},
+        {"logicalName":"new_qualification","displayName":"資格","type":"string","phase":11,"maxLength":200},
+        {"logicalName":"new_intervalweeks","displayName":"建議間隔週數","type":"integer","phase":11},
+        {"logicalName":"new_monthlycap","displayName":"每月上限","type":"integer","phase":11}
+      ],
+      "keys": [{"logicalName":"new_ak_servicerole","attributes":["new_tenantid","new_code"]}]
+    },
+    {
+      "logicalName": "new_conflictgroup",
+      "displayName": "互斥群組",
+      "pluralName": "互斥群組",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "primaryName": "new_name",
+      "fields": [
+        {"logicalName":"new_name","displayName":"互斥群組","type":"string","phase":11,"maxLength":100,"required":true},
+        {"logicalName":"new_tenantid","displayName":"教會","type":"lookup","phase":11,"target":"account","cascadeMerge":"Cascade","required":true},
+        {"logicalName":"new_code","displayName":"群組代碼","type":"string","phase":11,"maxLength":50,"required":true},
+        {"logicalName":"new_level","displayName":"衝突層級","type":"choice","phase":11,"options":[{"value":100000000,"label":"紅色阻擋"},{"value":100000001,"label":"黃色提醒"}]}
+      ],
+      "keys": [{"logicalName":"new_ak_conflictgroup","attributes":["new_tenantid","new_code"]}]
+    },
+    {
+      "logicalName": "new_conflictmember",
+      "displayName": "互斥成員",
+      "pluralName": "互斥成員",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "primaryName": "new_name",
+      "fields": [
+        {"logicalName":"new_name","displayName":"關聯名稱","type":"string","phase":11,"maxLength":100,"required":true},
+        {"logicalName":"new_tenantid","displayName":"教會","type":"lookup","phase":11,"target":"account","cascadeMerge":"Cascade","required":true},
+        {"logicalName":"new_conflictgroupid","displayName":"互斥群組","type":"lookup","phase":11,"target":"new_conflictgroup","cascadeMerge":"NoCascade","required":true},
+        {"logicalName":"new_serviceroleid","displayName":"服事項目","type":"lookup","phase":11,"target":"new_servicerole","cascadeMerge":"NoCascade","required":true}
+      ],
+      "keys": [{"logicalName":"new_ak_conflictmember","attributes":["new_conflictgroupid","new_serviceroleid"]}]
+    },
+    {
+      "logicalName": "new_serviceteam",
+      "displayName": "服事團隊",
+      "pluralName": "服事團隊",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "primaryName": "new_name",
+      "fields": [
+        {"logicalName":"new_name","displayName":"服事團隊","type":"string","phase":11,"maxLength":100,"required":true},
+        {"logicalName":"new_tenantid","displayName":"教會","type":"lookup","phase":11,"target":"account","cascadeMerge":"Cascade","required":true},
+        {"logicalName":"new_code","displayName":"團隊代碼","type":"string","phase":11,"maxLength":50,"required":true},
+        {"logicalName":"new_leadercontactid","displayName":"團隊負責人","type":"lookup","phase":11,"target":"contact","cascadeMerge":"Cascade"}
+      ],
+      "keys": [{"logicalName":"new_ak_serviceteam","attributes":["new_tenantid","new_code"]}]
+    },
+    {
+      "logicalName": "new_serviceteammember",
+      "displayName": "服事團隊成員",
+      "pluralName": "服事團隊成員",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "primaryName": "new_name",
+      "fields": [
+        {"logicalName":"new_name","displayName":"關聯名稱","type":"string","phase":11,"maxLength":100,"required":true},
+        {"logicalName":"new_tenantid","displayName":"教會","type":"lookup","phase":11,"target":"account","cascadeMerge":"Cascade","required":true},
+        {"logicalName":"new_serviceteamid","displayName":"服事團隊","type":"lookup","phase":11,"target":"new_serviceteam","cascadeMerge":"NoCascade","required":true},
+        {"logicalName":"new_contactid","displayName":"成員","type":"lookup","phase":11,"target":"contact","cascadeMerge":"Cascade","required":true}
+      ],
+      "keys": [{"logicalName":"new_ak_serviceteammember","attributes":["new_serviceteamid","new_contactid"]}]
+    },
+    {
+      "logicalName": "new_serviceschedule",
+      "displayName": "主日排班",
+      "pluralName": "主日排班",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "primaryName": "new_name",
+      "fields": [
+        {"logicalName":"new_name","displayName":"主日排班","type":"string","phase":11,"maxLength":100,"required":true},
+        {"logicalName":"new_tenantid","displayName":"教會","type":"lookup","phase":11,"target":"account","cascadeMerge":"Cascade","required":true},
+        {"logicalName":"new_servicedate","displayName":"服事日期","type":"datetime","phase":11,"behavior":"DateOnly","format":"DateOnly","required":true},
+        {"logicalName":"new_session","displayName":"場次","type":"string","phase":11,"maxLength":50,"required":true},
+        {"logicalName":"new_schedulestatus","displayName":"排班狀態","type":"choice","phase":11,"options":[{"value":100000000,"label":"草稿"},{"value":100000001,"label":"已發布"}]},
+        {"logicalName":"new_publishedon","displayName":"發布時間","type":"datetime","phase":11,"behavior":"UserLocal","format":"DateAndTime"},
+        {"logicalName":"new_specialtype","displayName":"特殊類別","type":"string","phase":11,"maxLength":50},
+        {"logicalName":"new_calendareventid","displayName":"行事曆事件","type":"lookup","phase":11,"target":"new_calendarevent","cascadeMerge":"NoCascade"}
+      ],
+      "keys": [{"logicalName":"new_ak_serviceschedule","attributes":["new_tenantid","new_servicedate","new_session"]}]
+    },
+    {
+      "logicalName": "new_serviceslot",
+      "displayName": "服事名額",
+      "pluralName": "服事名額",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "primaryName": "new_name",
+      "optimisticConcurrency": true,
+      "fields": [
+        {"logicalName":"new_name","displayName":"服事名額","type":"string","phase":11,"maxLength":100,"required":true},
+        {"logicalName":"new_tenantid","displayName":"教會","type":"lookup","phase":11,"target":"account","cascadeMerge":"Cascade","required":true},
+        {"logicalName":"new_servicescheduleid","displayName":"主日排班","type":"lookup","phase":11,"target":"new_serviceschedule","cascadeMerge":"NoCascade","required":true},
+        {"logicalName":"new_serviceroleid","displayName":"服事項目","type":"lookup","phase":11,"target":"new_servicerole","cascadeMerge":"NoCascade","required":true},
+        {"logicalName":"new_seq","displayName":"名額序號","type":"integer","phase":11,"required":true},
+        {"logicalName":"new_slotstatus","displayName":"名額狀態","type":"choice","phase":11,"options":[{"value":100000000,"label":"草稿"},{"value":100000001,"label":"待回覆"},{"value":100000002,"label":"已接受"},{"value":100000003,"label":"遞補中"},{"value":100000004,"label":"缺口"},{"value":100000005,"label":"已完成"},{"value":100000006,"label":"已取消"}]},
+        {"logicalName":"new_currentrank","displayName":"目前順位","type":"integer","phase":11},
+        {"logicalName":"new_confirmedcontactid","displayName":"已確認會友","type":"lookup","phase":11,"target":"contact","cascadeMerge":"Cascade"},
+        {"logicalName":"new_confirmedon","displayName":"確認時間","type":"datetime","phase":11,"behavior":"UserLocal","format":"DateAndTime"}
+      ],
+      "keys": [{"logicalName":"new_ak_serviceslot","attributes":["new_servicescheduleid","new_serviceroleid","new_seq"]}]
+    },
+    {
+      "logicalName": "new_slotcandidate",
+      "displayName": "名額候選人",
+      "pluralName": "名額候選人",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "primaryName": "new_name",
+      "fields": [
+        {"logicalName":"new_name","displayName":"候選名稱","type":"string","phase":11,"maxLength":100,"required":true},
+        {"logicalName":"new_tenantid","displayName":"教會","type":"lookup","phase":11,"target":"account","cascadeMerge":"Cascade","required":true},
+        {"logicalName":"new_serviceslotid","displayName":"服事名額","type":"lookup","phase":11,"target":"new_serviceslot","cascadeMerge":"NoCascade","required":true},
+        {"logicalName":"new_rank","displayName":"順位","type":"integer","phase":11,"minimum":1,"maximum":3,"required":true},
+        {"logicalName":"new_contactid","displayName":"候選會友","type":"lookup","phase":11,"target":"contact","cascadeMerge":"Cascade","required":true},
+        {"logicalName":"new_invitedon","displayName":"邀請時間","type":"datetime","phase":11,"behavior":"UserLocal","format":"DateAndTime"},
+        {"logicalName":"new_repliedon","displayName":"回覆時間","type":"datetime","phase":11,"behavior":"UserLocal","format":"DateAndTime"},
+        {"logicalName":"new_reply","displayName":"回覆狀態","type":"choice","phase":11,"options":[{"value":100000000,"label":"未邀請"},{"value":100000001,"label":"待回覆"},{"value":100000002,"label":"接受"},{"value":100000003,"label":"婉拒"},{"value":100000004,"label":"跳過"}]},
+        {"logicalName":"new_declinereason","displayName":"婉拒原因","type":"string","phase":11,"maxLength":200},
+        {"logicalName":"new_remindcount","displayName":"催覆次數","type":"integer","phase":11,"minimum":0,"maximum":2},
+        {"logicalName":"new_skipreason","displayName":"跳過原因","type":"string","phase":11,"maxLength":200}
+      ],
+      "keys": [{"logicalName":"new_ak_slotcandidate","attributes":["new_serviceslotid","new_rank"]}]
+    },
+    {
+      "logicalName": "new_servicehistory",
+      "displayName": "服事紀錄",
+      "pluralName": "服事紀錄",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "primaryName": "new_name",
+      "fields": [
+        {"logicalName":"new_name","displayName":"紀錄名稱","type":"string","phase":11,"maxLength":100,"required":true},
+        {"logicalName":"new_tenantid","displayName":"教會","type":"lookup","phase":11,"target":"account","cascadeMerge":"Cascade","required":true},
+        {"logicalName":"new_contactid","displayName":"同工","type":"lookup","phase":11,"target":"contact","cascadeMerge":"Cascade","required":true},
+        {"logicalName":"new_servicedate","displayName":"服事日期","type":"datetime","phase":11,"behavior":"DateOnly","format":"DateOnly","required":true},
+        {"logicalName":"new_serviceroleid","displayName":"服事項目","type":"lookup","phase":11,"target":"new_servicerole","cascadeMerge":"NoCascade","required":true},
+        {"logicalName":"new_completed","displayName":"已完成","type":"choice","phase":11,"options":[{"value":100000000,"label":"否"},{"value":100000001,"label":"是"}]}
+      ],
+      "keys": [{"logicalName":"new_ak_servicehistory","attributes":["new_tenantid","new_contactid","new_servicedate","new_serviceroleid"]}]
+    },
+    {
+      "logicalName": "new_staffprofile",
+      "displayName": "同工檔",
+      "pluralName": "同工檔",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "primaryName": "new_name",
+      "fields": [
+        {"logicalName":"new_name","displayName":"同工檔名稱","type":"string","phase":11,"maxLength":100,"required":true},
+        {"logicalName":"new_tenantid","displayName":"教會","type":"lookup","phase":11,"target":"account","cascadeMerge":"Cascade","required":true},
+        {"logicalName":"new_contactid","displayName":"同工","type":"lookup","phase":11,"target":"contact","cascadeMerge":"Cascade","required":true},
+        {"logicalName":"new_hiredate","displayName":"到職日","type":"datetime","phase":11,"behavior":"DateOnly","format":"DateOnly"},
+        {"logicalName":"new_worksite","displayName":"工作地點","type":"string","phase":11,"maxLength":100},
+        {"logicalName":"new_residencecity","displayName":"居住縣市","type":"string","phase":11,"maxLength":20},
+        {"logicalName":"new_isemployee","displayName":"適用員工差勤","type":"choice","phase":11,"options":[{"value":100000000,"label":"否"},{"value":100000001,"label":"是"}]},
+        {"logicalName":"new_deputycontactid","displayName":"代理人","type":"lookup","phase":11,"target":"contact","cascadeMerge":"Cascade"},
+        {"logicalName":"new_approvercontactid","displayName":"簽核人","type":"lookup","phase":11,"target":"contact","cascadeMerge":"Cascade"}
+      ],
+      "keys": [{"logicalName":"new_ak_staffprofile","attributes":["new_tenantid","new_contactid"]}]
+    },
+    {
+      "logicalName": "new_workschedule",
+      "displayName": "班表",
+      "pluralName": "班表",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "primaryName": "new_name",
+      "fields": [
+        {"logicalName":"new_name","displayName":"班表名稱","type":"string","phase":11,"maxLength":100,"required":true},
+        {"logicalName":"new_tenantid","displayName":"教會","type":"lookup","phase":11,"target":"account","cascadeMerge":"Cascade","required":true},
+        {"logicalName":"new_staffprofileid","displayName":"同工檔","type":"lookup","phase":11,"target":"new_staffprofile","cascadeMerge":"NoCascade","required":true},
+        {"logicalName":"new_effectivedate","displayName":"生效日","type":"datetime","phase":11,"behavior":"DateOnly","format":"DateOnly","required":true},
+        {"logicalName":"new_pattern","displayName":"每週班表","type":"memo","phase":11,"maxLength":1000}
+      ],
+      "keys": [{"logicalName":"new_ak_workschedule","attributes":["new_staffprofileid","new_effectivedate"]}]
+    },
+    {
+      "logicalName": "new_leavetype",
+      "displayName": "假別",
+      "pluralName": "假別",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "primaryName": "new_name",
+      "fields": [
+        {"logicalName":"new_name","displayName":"假別","type":"string","phase":11,"maxLength":100,"required":true},
+        {"logicalName":"new_tenantid","displayName":"教會","type":"lookup","phase":11,"target":"account","cascadeMerge":"Cascade","required":true},
+        {"logicalName":"new_code","displayName":"假別代碼","type":"string","phase":11,"maxLength":30,"required":true},
+        {"logicalName":"new_version","displayName":"版本","type":"integer","phase":11,"required":true},
+        {"logicalName":"new_rules","displayName":"假別規則","type":"memo","phase":11,"maxLength":2000},
+        {"logicalName":"new_effectivefrom","displayName":"生效日","type":"datetime","phase":11,"behavior":"DateOnly","format":"DateOnly"}
+      ],
+      "keys": [{"logicalName":"new_ak_leavetype","attributes":["new_tenantid","new_code","new_version"]}]
+    },
+    {
+      "logicalName": "new_leaverequest",
+      "displayName": "請假出差單",
+      "pluralName": "請假出差單",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "primaryName": "new_name",
+      "fields": [
+        {"logicalName":"new_name","displayName":"請假出差單","type":"string","phase":11,"maxLength":100,"required":true},
+        {"logicalName":"new_tenantid","displayName":"教會","type":"lookup","phase":11,"target":"account","cascadeMerge":"Cascade","required":true},
+        {"logicalName":"new_staffprofileid","displayName":"同工檔","type":"lookup","phase":11,"target":"new_staffprofile","cascadeMerge":"NoCascade","required":true},
+        {"logicalName":"new_leavetypeid","displayName":"假別","type":"lookup","phase":11,"target":"new_leavetype","cascadeMerge":"NoCascade","required":true},
+        {"logicalName":"new_starton","displayName":"開始時間","type":"datetime","phase":11,"behavior":"UserLocal","format":"DateAndTime","required":true},
+        {"logicalName":"new_endon","displayName":"結束時間","type":"datetime","phase":11,"behavior":"UserLocal","format":"DateAndTime","required":true},
+        {"logicalName":"new_minutes","displayName":"請假分鐘","type":"integer","phase":11},
+        {"logicalName":"new_requeststatus","displayName":"申請狀態","type":"choice","phase":11,"options":[{"value":100000000,"label":"草稿"},{"value":100000001,"label":"待代理人"},{"value":100000002,"label":"待簽核"},{"value":100000003,"label":"已核准"},{"value":100000004,"label":"已退回"},{"value":100000005,"label":"已撤回"},{"value":100000006,"label":"已取消"}]},
+        {"logicalName":"new_approvalid","displayName":"審核單","type":"lookup","phase":11,"target":"new_approval","cascadeMerge":"NoCascade"},
+        {"logicalName":"new_attachmentref","displayName":"私有附件參照","type":"string","phase":11,"maxLength":200,"secured":true},
+        {"logicalName":"new_requestkey","displayName":"申請鍵","type":"string","phase":11,"maxLength":64,"required":true}
+      ],
+      "keys": [{"logicalName":"new_ak_leaverequest","attributes":["new_requestkey"]}]
+    },
+    {
+      "logicalName": "new_leavedetail",
+      "displayName": "請假每日明細",
+      "pluralName": "請假每日明細",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "primaryName": "new_name",
+      "fields": [
+        {"logicalName":"new_name","displayName":"明細名稱","type":"string","phase":11,"maxLength":100,"required":true},
+        {"logicalName":"new_tenantid","displayName":"教會","type":"lookup","phase":11,"target":"account","cascadeMerge":"Cascade","required":true},
+        {"logicalName":"new_leaverequestid","displayName":"請假出差單","type":"lookup","phase":11,"target":"new_leaverequest","cascadeMerge":"NoCascade","required":true},
+        {"logicalName":"new_date","displayName":"請假日期","type":"datetime","phase":11,"behavior":"DateOnly","format":"DateOnly","required":true},
+        {"logicalName":"new_minutes","displayName":"請假分鐘","type":"integer","phase":11},
+        {"logicalName":"new_detailstatus","displayName":"明細狀態","type":"choice","phase":11,"options":[{"value":100000000,"label":"有效"},{"value":100000001,"label":"颱風退回"},{"value":100000002,"label":"取消"}]}
+      ],
+      "keys": [{"logicalName":"new_ak_leavedetail","attributes":["new_leaverequestid","new_date"]}]
+    },
+    {
+      "logicalName": "new_leaveledger",
+      "displayName": "假勤額度帳",
+      "pluralName": "假勤額度帳",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "primaryName": "new_name",
+      "fields": [
+        {"logicalName":"new_name","displayName":"帳目名稱","type":"string","phase":11,"maxLength":100,"required":true},
+        {"logicalName":"new_tenantid","displayName":"教會","type":"lookup","phase":11,"target":"account","cascadeMerge":"Cascade","required":true},
+        {"logicalName":"new_staffprofileid","displayName":"同工檔","type":"lookup","phase":11,"target":"new_staffprofile","cascadeMerge":"NoCascade","required":true},
+        {"logicalName":"new_leavetypeid","displayName":"假別","type":"lookup","phase":11,"target":"new_leavetype","cascadeMerge":"NoCascade","required":true},
+        {"logicalName":"new_entrytype","displayName":"帳目類型","type":"choice","phase":11,"options":[{"value":100000000,"label":"給予"},{"value":100000001,"label":"使用"},{"value":100000002,"label":"退還"},{"value":100000003,"label":"結算"}]},
+        {"logicalName":"new_minutes","displayName":"額度分鐘","type":"integer","phase":11},
+        {"logicalName":"new_entrykey","displayName":"帳目鍵","type":"string","phase":11,"maxLength":100,"required":true},
+        {"logicalName":"new_entryon","displayName":"入帳時間","type":"datetime","phase":11,"behavior":"UserLocal","format":"DateAndTime"}
+      ],
+      "keys": [{"logicalName":"new_ak_leaveledger","attributes":["new_entrykey"]}]
+    },
+    {
+      "logicalName": "new_calendarday",
+      "displayName": "工作日曆",
+      "pluralName": "工作日曆",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "primaryName": "new_name",
+      "fields": [
+        {"logicalName":"new_name","displayName":"日期名稱","type":"string","phase":11,"maxLength":100,"required":true},
+        {"logicalName":"new_tenantid","displayName":"教會","type":"lookup","phase":11,"target":"account","cascadeMerge":"Cascade","required":true},
+        {"logicalName":"new_scopekey","displayName":"範圍鍵","type":"string","phase":11,"maxLength":64,"required":true},
+        {"logicalName":"new_date","displayName":"日期","type":"datetime","phase":11,"behavior":"DateOnly","format":"DateOnly","required":true},
+        {"logicalName":"new_daytype","displayName":"日期類型","type":"choice","phase":11,"options":[{"value":100000000,"label":"上班日"},{"value":100000001,"label":"國定假日"},{"value":100000002,"label":"補班"},{"value":100000003,"label":"教會休息日"},{"value":100000004,"label":"颱風停班"}]},
+        {"logicalName":"new_source","displayName":"資料來源","type":"string","phase":11,"maxLength":100}
+      ],
+      "keys": [{"logicalName":"new_ak_calendarday","attributes":["new_scopekey","new_date"]}]
+    }
+  ]
+}

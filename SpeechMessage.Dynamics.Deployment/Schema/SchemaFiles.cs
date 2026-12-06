@@ -4,6 +4,8 @@
  * 目的與定位：本檔是 SpeechMessage.Dynamics.Deployment 結構部署流程的檔案與序列化邊界。
  * CX-017 的離線候選只允許明示既有 Contact 新欄稽核；欄位與鍵的精確契約由該階段驗證。
  * G2-0 完整批次只由固定產品清單顯式選取，獨立驗證作用階段、查閱目標、四新表與八既有表，沿用有界讀取與查核。
+ * G3-0 與 G4-0 的第 11、12 階段清單使用各自的唯讀範圍。G4 帳務平台檔保留在平台資料夾，
+ * 一般分層列舉忽略該指定檔，只有專用入場核對能載入。其產品生命週期清單與舊清單逐列比對既有標籤。
  * 它把人工維護的 speechmessagecore.schema.json／審核過的 schema-plan.json 轉為可規劃的純值，
  * 並把完整 metadata 快照、計畫 JSON 與可閱讀摘要寫成可保留的本機證據；不連 D365、不執行部署。
  * SchemaDeploymentCli 負責路由、白名單與可信路徑，SchemaPlanner 負責即時組織差異與 plan 雜湊核對，
@@ -130,6 +132,7 @@ internal static class SchemaFiles
             var folder = Path.Combine(schemaRoot, layer);
             var folderFiles = Directory.Exists(folder)
                 ? Directory.EnumerateFiles(folder, "*.schema.json", SearchOption.TopDirectoryOnly)
+                    .Where(path => layer != "platform" || !string.Equals(Path.GetFileName(path), G4ProductPhase.PlatformFile, StringComparison.OrdinalIgnoreCase))
                     .OrderBy(path => path, StringComparer.OrdinalIgnoreCase).ToArray()
                 : Array.Empty<string>();
             if (folderFiles.Length != 0)
@@ -212,6 +215,72 @@ internal static class SchemaFiles
             throw new InvalidDataException("The G2 product manifest cannot specify its deployment scope.");
         var definition = source with { PhaseScope = G2ProductPhase.Option };
         Validate(definition);
+        return definition;
+    }
+
+    /// <summary>
+    /// 讀取固定第 11 階段清單和專屬檢視。舊版清單不得直接指定作用階段，
+    /// 同一套有界路徑及嚴格 JSON 驗證在任何純值規劃或 SDK 讀取前完成。
+    /// </summary>
+    internal static SchemaDefinition LoadG3ProductPhase(string repositoryRoot)
+    {
+        var root = Path.Combine(repositoryRoot, "d365", "schema");
+        var path = Path.Combine(root, "goodshepherd.phase11.schema.json");
+        var layerPath = Path.Combine(root, "layers.json");
+        SchemaDeploymentCli.EnsureNoLinks(path);
+        SchemaDeploymentCli.EnsureNoLinks(layerPath);
+        var source = Read<SchemaDefinition>(path, 1_048_576);
+        var layers = ReadLayerManifest(layerPath);
+        if (source.PhaseScope is not null || source.Views is not { Count: 0 } ||
+            !layers.Views.TryGetValue(G3ProductPhase.ViewLayer, out var views))
+            throw new InvalidDataException("G3 tables and views require their fixed manifest entries.");
+        var definition = source with { PhaseScope = G3ProductPhase.Option, Views = views };
+        Validate(definition);
+        return definition;
+    }
+
+    /// <summary>
+    /// 只為三個測試產品組織讀取同一份 G4 平台候選，與預設分層與生命週期產品範圍隔離。
+    /// 僅使用本機資料，組織與路徑先驗，JSON 解析完成並釋放資源後才回傳。
+    /// </summary>
+    internal static SchemaDefinition LoadG4PlatformPhase(string repositoryRoot, string organization)
+    {
+        if (!G4ProductPhase.IsPlatformOrganization(organization))
+            throw new InvalidDataException("G4 platform definition is limited to the three test organizations.");
+        var root = Path.Combine(repositoryRoot, "d365", "schema");
+        var path = Path.Combine(root, "platform", G4ProductPhase.PlatformFile);
+        var layerPath = Path.Combine(root, "layers.json");
+        SchemaDeploymentCli.EnsureNoLinks(path);
+        SchemaDeploymentCli.EnsureNoLinks(layerPath);
+        var source = Read<SchemaDefinition>(path, 1_048_576);
+        var layers = ReadLayerManifest(layerPath);
+        if (source.PhaseScope is not null || source.Views is not { Count: 0 } ||
+            !layers.Views.TryGetValue(G4ProductPhase.ViewLayer, out var views))
+            throw new InvalidDataException("G4 tables and views require their fixed manifest entries.");
+        var definition = source with { PhaseScope = G4ProductPhase.PlatformScope, Views = views };
+        Validate(definition);
+        return definition;
+    }
+
+    /// <summary>
+    /// 載入只新增選項的 G4 產品層候選，檢查舊清單仍保有相同的七個值與標籤。
+    /// 這只證明版控，已發布標籤必須再以 CRM 本機匯出獨立讀回。
+    /// </summary>
+    internal static SchemaDefinition LoadG4LifecyclePhase(string repositoryRoot, string organization)
+    {
+        if (organization != "goodshepherd20")
+            throw new InvalidDataException("G4 lifecycle definition is limited to the test product organization.");
+        var path = Path.Combine(repositoryRoot, "d365", "schema", "goodshepherd.phase12.schema.json");
+        SchemaDeploymentCli.EnsureNoLinks(path);
+        var source = Read<SchemaDefinition>(path, 1_048_576);
+        if (source.PhaseScope is not null) throw new InvalidDataException("G4 lifecycle definition cannot override its scope.");
+        var definition = source with { PhaseScope = G4ProductPhase.LifecycleScope };
+        Validate(definition);
+        var legacyField = LoadForOrganization(repositoryRoot, organization).Entities
+            .Single(entity => entity.LogicalName == "account").Fields
+            .Single(field => field.LogicalName == "new_lifecyclestatus");
+        if (!legacyField.Options.SequenceEqual(definition.Entities[0].Fields[0].Options.Take(7)))
+            throw new InvalidDataException("G4 lifecycle options cannot change any earlier value or label.");
         return definition;
     }
 
@@ -366,12 +435,18 @@ internal static class SchemaFiles
             return;
         }
         var g2Product = definition.PhaseScope == G2ProductPhase.Option;
-        if (definition.PhaseScope is not null && !g2Product && definition.PhaseScope is not (G1SecondBatch.Option or G1SecondBatch.TrialStageOption or G1BindingInvitePhase.Option or F12ReservationSchema.Option))
+        var g3Product = definition.PhaseScope == G3ProductPhase.Option;
+        var g4Platform = definition.PhaseScope == G4ProductPhase.PlatformScope;
+        var g4Lifecycle = definition.PhaseScope == G4ProductPhase.LifecycleScope;
+        var maximumPhase = g4Platform || g4Lifecycle ? G4ProductPhase.Number :
+            g3Product ? G3ProductPhase.Number : SchemaDefinition.MaximumPhase;
+        if (definition.PhaseScope is not null && !g2Product && !g3Product && !g4Platform && !g4Lifecycle &&
+            definition.PhaseScope is not (G1SecondBatch.Option or G1SecondBatch.TrialStageOption or G1BindingInvitePhase.Option or F12ReservationSchema.Option))
             throw new InvalidDataException("Unknown schema phase scope.");
         if (definition.PhaseScope == F12ReservationSchema.Option) F12ReservationSchema.RequireExactDefinition(definition);
         if (g2Product && definition.ActivePhase != G2KeyColumnPhase.Number)
             throw new InvalidDataException("G2 product fields require phase 10.");
-        if (definition.SchemaVersion != 1 || definition.ActivePhase is < 1 or > SchemaDefinition.MaximumPhase || definition.Solution != "SpeechMessageCore"
+        if (definition.SchemaVersion != 1 || (definition.ActivePhase < 1 || definition.ActivePhase > maximumPhase) || definition.Solution != "SpeechMessageCore"
             || definition.Publisher != "SpeechMessagePublisher" || definition.Prefix != "new"
             || definition.Entities is null || definition.Entities.Count > 32 ||
             !allowEmptyEntities && definition.Entities.Count < 1)
@@ -389,12 +464,13 @@ internal static class SchemaFiles
             foreach (var field in entity.Fields)
             {
                 if (field is null || !ValidName(field.LogicalName) || !fields.Add(field.LogicalName)
-                    || !ValidLabel(field.DisplayName) || field.Phase is < 1 or > SchemaDefinition.MaximumPhase || field.Options is null
+                    || !ValidLabel(field.DisplayName) || field.Phase < 1 || field.Phase > maximumPhase || field.Options is null
                     || field.RequiresAudit && (definition.PhaseScope != G1BindingInvitePhase.Option ||
                         (entity.LogicalName, field.LogicalName) != (G1BindingInvitePhase.Contact, G1BindingInvitePhase.BindingField))
-                    || g2Product && field.Phase != G2KeyColumnPhase.Number)
+                    || g2Product && field.Phase != G2KeyColumnPhase.Number || g3Product && field.Phase != G3ProductPhase.Number
+                    || (g4Platform || g4Lifecycle) && field.Phase != G4ProductPhase.Number)
                     throw new InvalidDataException("Invalid or duplicate schema field.");
-                ValidateField(field);
+                ValidateField(field, g3Product || g4Platform);
             }
             if (entity.IsNew && (!ValidName(entity.PrimaryName)
                 || !allowEmptyEntities && !entity.Fields.Any(field => field.LogicalName == entity.PrimaryName
@@ -414,11 +490,24 @@ internal static class SchemaFiles
         if (validateLookupTargets)
         {
             foreach (var field in definition.Entities.SelectMany(entity => entity.Fields).Where(field => field.Type == "lookup"))
-                if (!entities.Contains(field.Target) && !(g2Product && field.Target is "account" or "contact"))
+                if (!entities.Contains(field.Target) && !(g2Product && field.Target is "account" or "contact") &&
+                    !(g3Product && G3ProductPhase.IsExistingTarget(field.Target)) &&
+                    !(g4Platform && G4ProductPhase.IsExistingTarget(field.Target)))
                     throw new InvalidDataException("Unknown schema lookup target.");
         }
         ValidateForms(definition);
         if (definition.PhaseScope == G1BindingInvitePhase.Option) G1BindingInvitePhase.Validate(definition);
+        if (g4Platform)
+        {
+            G4ProductPhase.RequirePlatformScope(definition);
+            ValidateViews(definition);
+        }
+        if (g4Lifecycle) G4ProductPhase.RequireLifecycleScope(definition);
+        if (g3Product)
+        {
+            G3ProductPhase.RequireScope(definition);
+            ValidateLayeredContract(definition, G2KeyColumnPhase.Organization);
+        }
         if (g2Product)
         {
             if (definition.Forms.Count != 0 || definition.Views is not { Count: 6 } ||
@@ -539,6 +628,22 @@ internal static class SchemaFiles
         }
     }
 
+    /// <summary>
+    /// 只有 phase 11 的指定服事檢視能透過同一表的正式排班查閱取日期。
+    /// 候選不接受任意 join 或跨租戶識別；這個營運檢視仍由 D365 原生角色決定可見性。
+    /// </summary>
+    internal static void ValidateG3ServiceWeekProjection(SchemaDefinition definition, SchemaView view)
+    {
+        if (!view.ShowG3ServiceWeek) return;
+        if (definition.PhaseScope != G3ProductPhase.Option || view.Entity != "new_serviceslot" ||
+            view.Name != "本週服事缺口與遞補中" || view.IsDefault ||
+            !definition.Entities.Any(entity => entity.LogicalName == "new_serviceslot" &&
+                entity.Fields.Any(field => field is { LogicalName: "new_servicescheduleid", Target: "new_serviceschedule", Type: "lookup", Required: true })) ||
+            !definition.Entities.Any(entity => entity.LogicalName == "new_serviceschedule" &&
+                entity.Fields.Any(field => field is { LogicalName: "new_servicedate", Type: "datetime", Behavior: "DateOnly", Required: true })))
+            throw new InvalidDataException("The G3 service week projection is outside its fixed scope.");
+    }
+
     /// <summary>檢查 view 的實體／欄位白名單、typed condition與每個實體唯一預設公用檢視。</summary>
     private static void ValidateViews(SchemaDefinition definition)
     {
@@ -564,6 +669,7 @@ internal static class SchemaFiles
                 throw new InvalidDataException("Schema view contains an unknown or unsafe attribute.");
             ValidateViewConditions(view, entity, definition.ActivePhase);
             ValidateFeePayerChurchProjection(view, definition.ActivePhase);
+            ValidateG3ServiceWeekProjection(definition, view);
             if (view.IsDefault && !defaults.Add(view.Entity))
                 throw new InvalidDataException("An entity has more than one default public view.");
         }
@@ -630,6 +736,12 @@ internal static class SchemaFiles
                         || condition.Values.Distinct(StringComparer.Ordinal).Count() != condition.Values.Count)
                         throw new InvalidDataException("In view condition requires distinct choice values.");
                     foreach (var value in condition.Values) ValidateNumericConditionValue(field, value);
+                    break;
+                case "ge":
+                    if (activePhase != G4ProductPhase.Number || entity.LogicalName != "new_platformquotasnapshot" ||
+                        view.Name != "用量對帳差異超過 3%" || view.IsDefault ||
+                        field is not { LogicalName: "new_diffbasispoints", Type: "integer" } || condition.Values is not ["300"])
+                        throw new InvalidDataException("The G4 basis-points threshold is outside the approved operation view.");
                     break;
                 case "olderthan-x-minutes":
                     if (entity.LogicalName != "new_caretask" || field.LogicalName != "new_dueon"
@@ -705,7 +817,7 @@ internal static class SchemaFiles
                 throw new InvalidDataException("Schema organization layer list is invalid.");
             var names = item.Value.EnumerateArray().Select(value =>
                 value.ValueKind == JsonValueKind.String && value.GetString() is { } name ? name : throw new InvalidDataException("Schema layer name is invalid.")).ToArray();
-            if (names.Distinct(StringComparer.Ordinal).Count() != names.Length || names.Any(name => !IsLayerName(name)))
+            if (names.Distinct(StringComparer.Ordinal).Count() != names.Length || names.Any(name => !IsLayerName(name) || name is G3ProductPhase.ViewLayer or G4ProductPhase.ViewLayer))
                 throw new InvalidDataException("Schema layer list contains duplicates or invalid names.");
             if (!result.TryAdd(item.Name, Array.AsReadOnly(names)))
                 throw new InvalidDataException("Schema organization is duplicated.");
@@ -803,7 +915,7 @@ internal static class SchemaFiles
     }
 
     /// <summary>每種型別只接受可明確建立與比對的約束；未知欄位、錯日期或多餘參數全部fail closed。</summary>
-    private static void ValidateField(SchemaField field)
+    private static void ValidateField(SchemaField field, bool allowDateOnly)
     {
         if (field.CascadeMerge is not null && (field.Type != "lookup" ||
             field.CascadeMerge != (field.Target is "account" or "contact" ? "Cascade" : "NoCascade")))
@@ -812,7 +924,8 @@ internal static class SchemaFiles
             || field.Type is not ("string" or "memo" or "integer" or "choice" or "lookup" or "datetime")
             || (field.Type is "string" or "memo" ? field.MaxLength is < 1 or > 4000 : field.MaxLength != 0)
             || (field.Type == "lookup" ? string.IsNullOrEmpty(field.Target) : field.Target.Length != 0)
-            || (field.Type == "datetime" ? field.Behavior != "UserLocal" || field.Format != "DateAndTime"
+            || (field.Type == "datetime" ? !(field is { Behavior: "UserLocal", Format: "DateAndTime" } ||
+                    allowDateOnly && field is { Behavior: "DateOnly", Format: "DateOnly" })
                 : field.Behavior.Length != 0 || field.Format.Length != 0)
             || (field.Type == "choice" ? field.Options.Count is < 1 or > 64 : field.Options.Count != 0)
             || field.Minimum.HasValue != field.Maximum.HasValue

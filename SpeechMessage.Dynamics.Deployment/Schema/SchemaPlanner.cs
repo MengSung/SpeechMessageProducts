@@ -48,6 +48,9 @@ internal static class SchemaPlanner
             throw new InvalidDataException("G2 key columns require the goodshepherd20 solution baseline.");
         if (definition.PhaseScope == G2ProductPhase.Option) G2ProductPhase.RequireBaseline(snapshot);
         if (definition.PhaseScope == F12ReservationSchema.Option) F12ReservationSchema.RequireBaseline(snapshot);
+        if (definition.PhaseScope == G3ProductPhase.Option) G3ProductPhase.RequireBaseline(snapshot);
+        if (definition.PhaseScope is G4ProductPhase.PlatformScope or G4ProductPhase.LifecycleScope)
+            G4ProductPhase.RequireBaseline(definition, snapshot);
         if (definition.PhaseScope == G1SecondBatch.TrialStageOption) G1SecondBatch.RequireTrialStageBaseline(snapshot);
         if (definition.PhaseScope == G1BindingInvitePhase.Option) G1BindingInvitePhase.RequireBaseline(snapshot);
         if (createdUtc.Offset != TimeSpan.Zero || snapshot.OrganizationId == Guid.Empty
@@ -138,6 +141,8 @@ internal static class SchemaPlanner
         };
         if (definition.PhaseScope == G1BindingInvitePhase.Option) G1BindingInvitePhase.RequireAdditions(plan);
         if (definition.PhaseScope == F12ReservationSchema.Option) F12ReservationSchema.RequireAdditions(plan);
+        if (definition.PhaseScope == G3ProductPhase.Option) G3ProductPhase.RequireAddOnly(plan, snapshot);
+        if (definition.PhaseScope == G4ProductPhase.LifecycleScope) G4ProductPhase.RequireLifecycleOperations(plan);
         return plan with { Sha256 = SchemaFiles.HashValue(plan) };
     }
 

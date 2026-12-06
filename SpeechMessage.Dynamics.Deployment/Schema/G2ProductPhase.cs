@@ -32,10 +32,17 @@ internal static class G2ProductPhase
 
     /// <summary>前後兩次核定的 UI 流程共用同一方案；各階段只接受已知的其他階段根並保留其身分。</summary>
     internal static bool IsOtherUiPhase(SchemaDefinition definition, string entity) =>
-        definition.PhaseScope == Option
-            ? entity is "new_linechannel" or "new_tenantapplication" or "new_memberinvite" or "new_menuset"
-                or "new_importjob" or "new_tenantsetting" or "new_pastoralnode" or "new_memberdraft" or "new_bulletin"
-            : definition.ActivePhase == 9 && (IsNewTable(entity) || entity == "new_fee");
+        definition.PhaseScope switch
+        {
+            G3ProductPhase.Option => IsG1UiRoot(entity) || IsNewTable(entity) || entity == "new_fee",
+            Option => IsG1UiRoot(entity) || G3ProductPhase.IsViewRoot(entity),
+            _ => definition.ActivePhase == 9 && (IsNewTable(entity) || entity == "new_fee" || G3ProductPhase.IsViewRoot(entity))
+        };
+
+    /// <summary>已核定的 G1 共用方案根，不允許任意既有表透過此條件進入方案。</summary>
+    private static bool IsG1UiRoot(string entity) =>
+        entity is "new_linechannel" or "new_tenantapplication" or "new_memberinvite" or "new_menuset"
+            or "new_importjob" or "new_tenantsetting" or "new_pastoralnode" or "new_memberdraft" or "new_bulletin";
 
     /// <summary>核定的八張既有延伸表，account 和 contact 只提供查閱目標，沒有欄位可寫。</summary>
     internal static bool IsExistingExtension(string entity) => entity is

@@ -18,6 +18,21 @@
     ]
   },
   "views": {
+    "platform-phase12": [
+      {"entity":"new_paymentattempt","name":"結果未知的扣款（必須追查）","columns":["new_tenantid","new_billingperiodid","new_attemptno","new_merchantorderno","new_outcome","new_lastqueriedon"],"filter":[],"conditions":[{"attribute":"new_outcome","operator":"in","values":["100000002","100000003"]}],"order":["new_lastqueriedon"],"isDefault":false},
+      {"entity":"new_billingperiod","name":"欠費與暫停教會","columns":["new_tenantid","new_periodkey","new_amount","new_periodstatus","new_dueon"],"filter":[],"conditions":[{"attribute":"new_periodstatus","operator":"in","values":["100000003","100000004"]}],"order":["new_dueon"],"isDefault":false},
+      {"entity":"new_platformquotasnapshot","name":"用量對帳差異超過 3%","columns":["new_channelid","new_snapshotdate","new_lineusage","new_ledgertotal","new_diffbasispoints"],"filter":[],"conditions":[{"attribute":"new_diffbasispoints","operator":"ge","values":["300"]}],"order":["new_snapshotdate"],"isDefault":false},
+      {"entity":"new_billingcontact","name":"使用中的帳務聯絡人（依教會）","columns":["new_tenantid","new_contactid","new_rank"],"filter":[],"conditions":[{"attribute":"statecode","operator":"eq","values":["0"]}],"order":["new_tenantid","new_rank"],"isDefault":false},
+      {"entity":"new_quotamonth","name":"使用中的月額度（依教會）","columns":["new_tenantid","new_monthkey","new_allowance","new_quotastatus"],"filter":[],"conditions":[{"attribute":"statecode","operator":"eq","values":["0"]}],"order":["new_tenantid","new_monthkey"],"isDefault":false}
+    ],
+    "goodshepherd-phase11": [
+      {"entity":"new_calendarevent","name":"使用中的行事曆事件（依教會）","columns":["new_tenantid","new_name","new_eventtype","new_starton","new_endon"],"filter":[],"conditions":[{"attribute":"statecode","operator":"eq","values":["0"]}],"order":["new_tenantid","new_starton"],"isDefault":false},
+      {"entity":"new_venuebooking","name":"待審核場地借用","columns":["new_tenantid","new_venueid","new_requestercontactid","new_starton","new_endon","new_bookingstatus"],"filter":[],"conditions":[{"attribute":"new_bookingstatus","operator":"eq","values":["100000000"]}],"order":["new_starton"],"isDefault":false},
+      {"entity":"new_servicerole","name":"使用中的服事項目（依教會）","columns":["new_tenantid","new_name","new_code","new_category","new_sortorder"],"filter":[],"conditions":[{"attribute":"statecode","operator":"eq","values":["0"]},{"attribute":"new_isactive","operator":"eq","values":["100000001"]}],"order":["new_tenantid","new_sortorder"],"isDefault":false},
+      {"entity":"new_serviceslot","name":"本週服事缺口與遞補中","columns":["new_tenantid","new_serviceroleid","new_slotstatus","new_currentrank"],"filter":[],"conditions":[{"attribute":"new_slotstatus","operator":"in","values":["100000003","100000004"]}],"order":[],"isDefault":false,"showG3ServiceWeek":true},
+      {"entity":"new_leavetype","name":"使用中的假別（依教會）","columns":["new_tenantid","new_name","new_code","new_version","new_effectivefrom"],"filter":[],"conditions":[{"attribute":"statecode","operator":"eq","values":["0"]}],"order":["new_tenantid","new_code","new_version"],"isDefault":false},
+      {"entity":"new_leaverequest","name":"待簽核請假","columns":["new_tenantid","new_staffprofileid","new_leavetypeid","new_starton","new_endon","new_requeststatus"],"filter":[],"conditions":[{"attribute":"new_requeststatus","operator":"in","values":["100000001","100000002"]}],"order":["new_starton"],"isDefault":false}
+    ],
     "platform": [
       {
         "entity": "new_linechannel",

@@ -183,6 +183,8 @@ public sealed class SchemaMetadataTests
         private static readonly string[] AllowedTables = { "solution", "publisher", "solutioncomponent", "sdkmessagefilter", "sdkmessageprocessingstep" };
         /// <summary>每案獨立組織身份；衍生合成來源可在建構期明列基線 ID，不能以 alias 取代 server 身分。</summary>
         internal Guid OrganizationId { get; init; } = Guid.NewGuid();
+        /// <summary>預設使用舊測試組織。第 11 階段替身明確選用已核定複本。</summary>
+        internal string OrganizationName { get; init; } = "goodshepherdback";
         /// <summary>每案獨占的SDK來源，測試會mutation確認產品已脫離原物件。</summary>
         internal List<EntityMetadata> Entities { get; } = new() { BaseEntity("account", "name"), BaseEntity("contact", "fullname") };
         /// <summary>可選合成publisher定義，供官方內建空prefix的相容契約；不包含個人或token。</summary>
@@ -210,7 +212,7 @@ public sealed class SchemaMetadataTests
             if (Fault == "wrong-response") return new OrganizationResponse();
             if (request is RetrieveCurrentOrganizationRequest)
                 return new RetrieveCurrentOrganizationResponse { Results = { ["Detail"] = new OrganizationDetail
-                { OrganizationId = OrganizationId, UniqueName = Fault == "foreign-organization" ? "production" : "goodshepherdback", OrganizationVersion = "9.1.0.0" } } };
+                { OrganizationId = OrganizationId, UniqueName = Fault == "foreign-organization" ? "production" : OrganizationName, OrganizationVersion = "9.1.0.0" } } };
             if (request is RetrieveAllEntitiesRequest metadata)
             {
                 Assert.Equal(EntityFilters.All, metadata.EntityFilters);
@@ -250,7 +252,7 @@ public sealed class SchemaMetadataTests
         }
 
         /// <summary>建立具有正式metadata ID與主名稱欄的基礎實體；只有合成schema，不含業務記錄。</summary>
-        private static EntityMetadata BaseEntity(string name, string primary)
+        internal static EntityMetadata BaseEntity(string name, string primary)
         {
             var entity = new EntityMetadata { MetadataId = Guid.NewGuid(), LogicalName = name };
             // SDK的回應屬性由WCF設定而沒有公開setter；只對本案合成物件設定回應值，不修改產品或真連線。

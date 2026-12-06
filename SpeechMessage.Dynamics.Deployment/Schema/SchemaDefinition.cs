@@ -9,6 +9,7 @@
  * 輸入輸出與依賴：SchemaFiles從JSON建立候選並完整驗證，SchemaPlanner比較server投影，SchemaDeploymentEngine依清單新增。
  * G2 的六欄先行定義帶有獨立範圍識別，參與 plan 的結構雜湊。
  * CX-017 的既有 Contact 新欄採明示稽核約束，僅該離線階段可宣告，省略預設值保留歷史雜湊。
+ * G2 六欄先行及 G3 產品候選均帶有獨立範圍識別，參與 plan 的結構雜湊。
  * 此處建構record不會驗證授權或進行I/O，呼叫端不能以成功反序列化當成schema合法、組織授權或可安全寫入。
  * 隔離與生命週期：物件僅屬單次命令，不含SDK、連線、token、request或背景工作；集合在命令範圍獨佔，不作全域可變快取。
  * 重要限制：只有phase不高於ActivePhase的欄位參與目前規劃與寫入；階段範圍為1至10，主要名稱與索引鍵只能引用作用階段內欄位。
@@ -156,6 +157,10 @@ internal sealed record SchemaView
     /// <summary>C-034 收費單可顯示付款人教會。設定只屬檢視投影，不能當成授權或篩選條件。</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool ShowFeePayerChurch { get; init; }
+
+    /// <summary>Phase 11 指定服事檢視從排班取得本週日期，設定只影響公用檢視的 XML。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ShowG3ServiceWeek { get; init; }
 }
 
 /// <summary>單一view條件的純值描述；值只會依核准欄位型別轉成受限FetchXML attribute/value。</summary>

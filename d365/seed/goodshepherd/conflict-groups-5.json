@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "source": {"document":"AT-HMR-SRS-SVC-021","version":"2.1","section":"2.1","sha256":"40E4269C979785253C2A79628DA6AEB3F8045F25225200193BD792268ABF6567"},
+  "rows": [
+    {"code":"stage-leadership","name":"台上主領","level":100000000,"roleCodes":["worship-chair","speaker","worship-leader"],"reason":"同時段須站在不同位置主持不同段落"},
+    {"code":"instrument-playing","name":"樂器演奏","level":100000000,"roleCodes":["pianist","keyboard","acoustic-guitar","electric-guitar","bass-guitar","drummer"],"reason":"一人無法同時演奏兩種樂器"},
+    {"code":"technical-console","name":"技術控台","level":100000000,"roleCodes":["sound-control","video-switching","projection","livestream","venue-control"],"reason":"控台位置固定且須全程專注"},
+    {"code":"leaving-venue","name":"同時段離場","level":100000000,"roleCodes":["usher","offering-collector","children-teacher"],"reason":"崇拜期間須離開會堂或在門口，無法兼任堂內服事"},
+    {"code":"children-ministry","name":"兒童事工","level":100000000,"roleCodes":["children-teacher","children-assistant","children-accompanist"],"reason":"與成人崇拜同時進行，不可兼任成人崇拜項目"}
+  ]
+}

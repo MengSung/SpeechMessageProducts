@@ -152,13 +152,15 @@ internal static class UiViewDeployment
         return plan;
     }
 
-    /// <summary>G2 完整批次只允許新增檢視與加入元件；既有檢視異動或既有根模式修正需另行處理。</summary>
+    /// <summary>已核定的結構批次只允許新增檢視與加入元件；既有檢視或根模式異動必須拒絕。</summary>
     internal static void RequireProductAddOnly(SchemaDefinition definition, UiViewPlan plan)
     {
-        if (definition.PhaseScope == G2ProductPhase.Option &&
-            (plan.Views.Any(view => view.Id != Guid.Empty && view.NeedsWrite) ||
-             plan.EntityShells.Any(shell => shell.ComponentId != Guid.Empty && shell.NeedsInclude)))
-            throw new InvalidDataException("G2 UI scope requires new views and unchanged existing components.");
+        if (definition.PhaseScope is G2ProductPhase.Option or G3ProductPhase.Option or G4ProductPhase.PlatformScope &&
+            (plan.Views.Any(view => view.Id != Guid.Empty &&
+                (view.NeedsWrite || definition.PhaseScope == G3ProductPhase.Option && !view.Included)) ||
+             plan.EntityShells.Any(shell => shell.NeedsInclude &&
+                (shell.ComponentId != Guid.Empty || definition.PhaseScope == G3ProductPhase.Option && shell.EntityId != Guid.Empty))))
+            throw new InvalidDataException("Product phase UI scope requires new views and unchanged existing components.");
     }
 
     /// <summary>完整重算原 UI 計畫與未發布差異，任何漂移或計畫外元件在結構與 UI 首次寫入前拒絕。</summary>
@@ -389,8 +391,12 @@ internal static class UiViewDeployment
     /// 無 UI 計畫沒有修改既有 UI 的權限；兩來源各對首寫前基準逐 ID／hash 比較，
     /// 即使兩來源同時漂移亦拒絕。新表只允許建立回應後立即擷取的原生 UI 精確內容。
     /// </summary>
-    internal static void CheckUnchangedPublicationScope(UiViewScope baseline, UiViewScope current, CancellationToken ct)
+    internal static void CheckUnchangedPublicationScope(UiViewScope baseline, UiViewScope current, CancellationToken ct,
+        IReadOnlyList<Guid>? newSavedQueries = null)
     {
+        // 只有已由正式 UI 計畫及 SDK 建立回應核對的本輪 savedquery ID 可略過；
+        // 同 ID 的原生表單、既有檢視及其他元件仍須完整比對。
+        var approved = newSavedQueries?.ToHashSet() ?? [];
         CheckRows(baseline.Published, current.Published);
         CheckRows(baseline.Unpublished, current.Unpublished);
 
@@ -403,13 +409,16 @@ internal static class UiViewDeployment
                 ct.ThrowIfCancellationRequested();
                 if (!values.TryAdd((row.Type, row.Id), row.Hash)) throw new InvalidDataException("Duplicate UI baseline identity.");
             }
-            if (before.Count != after.Count) throw new InvalidDataException("UI publication scope changed during schema apply.");
+            if (before.Any(row => row.Type == "savedquery" && approved.Contains(row.Id)))
+                throw new InvalidDataException("An existing UI component cannot be treated as newly created.");
             foreach (var row in after)
             {
                 ct.ThrowIfCancellationRequested();
+                if (row.Type == "savedquery" && approved.Contains(row.Id)) continue;
                 if (!values.Remove((row.Type, row.Id), out var hash) || hash != row.Hash)
                     throw new InvalidDataException("Unapproved UI changed during schema apply.");
             }
+            if (values.Count != 0) throw new InvalidDataException("UI publication scope changed during schema apply.");
         }
     }
 

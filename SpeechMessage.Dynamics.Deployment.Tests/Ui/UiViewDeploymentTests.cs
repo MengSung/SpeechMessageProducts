@@ -942,9 +942,10 @@ public sealed class UiViewDeploymentTests
     }
 
     /// <summary>合成 SDK 只將真請求映射至本案列；metadata 沿用嚴格 Store，UI 與 published 狀態獨立。</summary>
-    internal sealed class UiService(string directory) : IOrganizationService
+    internal sealed class UiService(string directory, SchemaEngineTests.Store? scopedMetadata = null) : IOrganizationService
     {
-        private readonly SchemaEngineTests.Store metadata = new(directory);
+        private readonly SchemaEngineTests.Store metadata = scopedMetadata ?? new(directory);
+        private readonly bool isScoped = scopedMetadata is not null;
         private Entity? solution;
         private readonly List<Entity> components = new();
         /// <summary>只在本案合成服務查看精確方案成員；提供故障注入，不公開跨案可變狀態。</summary>
@@ -1042,7 +1043,7 @@ public sealed class UiViewDeploymentTests
             if (request is RetrieveCurrentOrganizationRequest)
             {
                 var response = (RetrieveCurrentOrganizationResponse)metadata.Execute(request);
-                response.Detail.UniqueName = "construction";
+                if (!isScoped) response.Detail.UniqueName = "construction";
                 return response;
             }
             if (request is RetrieveUnpublishedMultipleRequest unpublished)
@@ -1084,14 +1085,14 @@ public sealed class UiViewDeploymentTests
             }
             if (request is RetrieveEntityRequest entity)
             {
-                Assert.True(entity.LogicalName is "account" or "new_example");
+                if (!isScoped) Assert.True(entity.LogicalName is "account" or "new_example");
                 var row = metadata.Entities.Single(item => item.LogicalName == entity.LogicalName);
                 SchemaMetadataTests.MetadataService.SetResponse(row, "ObjectTypeCode", entity.LogicalName == "account" ? 1 : 10321);
                 if (entity.EntityFilters == EntityFilters.All)
                 {
                     Assert.Equal(Guid.Empty, entity.MetadataId);
                     FullMetadataReads.Add((entity.LogicalName, entity.RetrieveAsIfPublished));
-                    row = CompleteMetadata(row);
+                    row = CompleteMetadata(row, isScoped);
                     OnFullMetadataRead?.Invoke(row, entity.RetrieveAsIfPublished);
                 }
                 else Assert.Equal(EntityFilters.Entity, entity.EntityFilters);
@@ -1222,7 +1223,7 @@ public sealed class UiViewDeploymentTests
             Published.Add(Copy(row));
             if (AddLateNativeForm)
             {
-                var form = Form("new_example");
+                var form = Form(isScoped ? entity.GetAttributeValue<string>("returnedtypecode") : "new_example");
                 PublishedForms.Add(Copy(form));
                 form["formxml"] = "<form><tabs /></form>";
                 PendingForms.Add(form);
@@ -1250,7 +1251,7 @@ public sealed class UiViewDeploymentTests
         /// 不以該工具的其他欄位取代實際資料庫欄位，
         /// metadata ID 仍與 schema snapshot 一致，後續 UI 寫入不得改動已回傳物件或基準。
         /// </summary>
-        private static EntityMetadata CompleteMetadata(EntityMetadata source)
+        private static EntityMetadata CompleteMetadata(EntityMetadata source, bool preserveRelationships)
         {
             var serializer = new DataContractSerializer(typeof(EntityMetadata));
             using var stream = new MemoryStream();
@@ -1267,8 +1268,10 @@ public sealed class UiViewDeploymentTests
                             : new Guid("11c5aef1-6525-4a81-bdb1-a25afef9a102"),
                         LogicalName = result.PrimaryIdAttribute
                     }).ToArray());
-            SchemaMetadataTests.MetadataService.SetResponse(result, "OneToManyRelationships", synthetic.OneToManyRelationships);
-            SchemaMetadataTests.MetadataService.SetResponse(result, "ManyToOneRelationships", Array.Empty<OneToManyRelationshipMetadata>());
+            SchemaMetadataTests.MetadataService.SetResponse(result, "OneToManyRelationships",
+                preserveRelationships ? source.OneToManyRelationships ?? [] : synthetic.OneToManyRelationships);
+            SchemaMetadataTests.MetadataService.SetResponse(result, "ManyToOneRelationships",
+                preserveRelationships ? source.ManyToOneRelationships ?? [] : Array.Empty<OneToManyRelationshipMetadata>());
             SchemaMetadataTests.MetadataService.SetResponse(result, "ManyToManyRelationships", Array.Empty<ManyToManyRelationshipMetadata>());
             SchemaMetadataTests.MetadataService.SetResponse(result, "Privileges", Array.Empty<SecurityPrivilegeMetadata>());
             return result;

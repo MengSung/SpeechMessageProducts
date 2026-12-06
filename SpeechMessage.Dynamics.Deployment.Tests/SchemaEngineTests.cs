@@ -221,6 +221,8 @@ public sealed class SchemaEngineTests
         internal int KeyCreates { get; private set; }
         /// <summary>獨立確認四個時間點都明確UserLocal/DateAndTime。</summary>
         internal int DateCreates { get; private set; }
+        /// <summary>本次替身實際收到的明確 DateOnly 新欄數。</summary>
+        internal int DateOnlyCreates { get; private set; }
         /// <summary>兩個加密欄安全設定都必須出現在真實SDK參數。</summary>
         internal int SecuredCreates { get; private set; }
         /// <summary>新增結構後必須定向publish一次，不可以RetrieveAsIfPublished當作已發布。</summary>
@@ -264,8 +266,8 @@ public sealed class SchemaEngineTests
             var expression = UiFormFetchTestAdapter.Query(query);
             if (expression.EntityName is "systemform" or "savedquery")
                 return UiFormFetchTestAdapter.Wrap(query, EmptyUi(expression));
-            _ = base.RetrieveMultiple(query);
-            return new EntityCollection(rows.Where(row => row.LogicalName == expression.EntityName).ToList());
+            var baseline = base.RetrieveMultiple(query);
+            return new EntityCollection(baseline.Entities.Concat(rows.Where(row => row.LogicalName == expression.EntityName)).ToList());
         }
 
         /// <summary>
@@ -323,7 +325,10 @@ public sealed class SchemaEngineTests
             {
                 BeforeWrite(); Assert.Equal("SpeechMessageCore", createEntity.SolutionUniqueName);
                 var entity = createEntity.Entity;
-                Assert.Equal(OwnershipTypes.OrganizationOwned, entity.OwnershipType);
+                if (OrganizationName == "goodshepherd20")
+                    Assert.Equal(entity.SchemaName == "new_venueslotlock" ? OwnershipTypes.OrganizationOwned : OwnershipTypes.UserOwned,
+                        entity.OwnershipType);
+                else Assert.Equal(OwnershipTypes.OrganizationOwned, entity.OwnershipType);
                 entity.MetadataId = Guid.NewGuid(); entity.LogicalName = entity.SchemaName;
                 SetResponse(entity, "IsManaged", false);
                 SetResponse(entity, "IsOptimisticConcurrencyEnabled", true);
@@ -365,8 +370,13 @@ public sealed class SchemaEngineTests
             }
             if (request is UpdateAttributeRequest audit)
             {
-                Assert.True(audit.EntityName is "new_localizedtext" or "new_offeringcategory");
-                Assert.Equal("new_accountid", audit.Attribute.LogicalName);
+                if (OrganizationName == "goodshepherd20")
+                    Assert.IsType<LookupAttributeMetadata>(audit.Attribute);
+                else
+                {
+                    Assert.True(audit.EntityName is "new_localizedtext" or "new_offeringcategory");
+                    Assert.Equal("new_accountid", audit.Attribute.LogicalName);
+                }
                 Assert.True(audit.Attribute.IsAuditEnabled.Value);
                 Assert.Null(audit.Attribute.IsSecured);
                 Assert.Null(audit.Attribute.RequiredLevel);
@@ -465,7 +475,17 @@ public sealed class SchemaEngineTests
             field.MetadataId = Guid.NewGuid(); field.LogicalName = field.SchemaName; SetResponse(field, "IsManaged", false);
             if (field is DateTimeAttributeMetadata date)
             {
-                Assert.Equal("UserLocal", date.DateTimeBehavior.Value); Assert.Equal(DateTimeFormat.DateAndTime, date.Format); DateCreates++;
+                if (OrganizationName == "goodshepherd20" && date.DateTimeBehavior.Value == "DateOnly")
+                {
+                    Assert.Equal(DateTimeFormat.DateOnly, date.Format);
+                    DateOnlyCreates++;
+                }
+                else
+                {
+                    Assert.Equal("UserLocal", date.DateTimeBehavior.Value);
+                    Assert.Equal(DateTimeFormat.DateAndTime, date.Format);
+                    DateCreates++;
+                }
             }
             if (field.LogicalName.EndsWith("encrypted", StringComparison.Ordinal)) { Assert.True(field.IsSecured); SecuredCreates++; }
             return field;
