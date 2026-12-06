@@ -15,9 +15,9 @@ using SpeechMessage.Liff.AspNetCore;
 using SpeechMessage.Localization;
 using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.Care;
-using SpeechMessageProducts.GoodShepherd2.Web.Bulletin;
 using SpeechMessageProducts.GoodShepherd2.Web.Menus;
 using SpeechMessageProducts.GoodShepherd2.Web.Scheduling;
+using SpeechMessageProducts.GoodShepherd2.Web.Settings;
 using ToolUtilityNameSpace.Dataverse;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Members;
@@ -75,7 +75,7 @@ internal sealed class MemberProfileReader(IDataverseConnectionManager manager, M
         var zone = church.GetAttributeValue<string>("new_timezone");
         if (string.IsNullOrWhiteSpace(zone)) zone = "Asia/Taipei";
         var lookup = contact.GetAttributeValue<EntityReference>("new_cell_list_contact");
-        var group = D365BulletinViewerSource.ReadGroup(service, lookup, churchId, ct).HasValue
+        var group = D365PastoralGroupAuthority.ReadGroup(service, lookup, churchId, ct).HasValue
             ? BoundedText(lookup!.Name, 200) : null;
         return identity.ExpiresAt <= clock.UtcNow ? null : new MemberProfile(
             BoundedText(church.GetAttributeValue<string>("name"), 200) ?? throw InvalidProfile(),
