@@ -7,14 +7,14 @@
 window.GS2_PROGRESS = window.GS2_PROGRESS || {};
 window.GS2_PROGRESS.C = {
   lane: 'C',
-  lastUpdated: '2026-12-06T17:23:32+08:00',
+  lastUpdated: '2026-12-06T17:52:53+08:00',
   packages: {
     'G1-0b': { status: '自動測試通過（實機待補）', started: '2026-12-04 01:46 Asia/Taipei (UTC+08:00)', finished: '2026-12-06 13:21 Asia/Taipei (UTC+08:00)', commit: 'da160a16010022a1a7d0f1e3cfbbf4fa37f022f8', pending: '2026-12-05 15:59 Asia/Taipei (UTC+08:00) goodshepherd20 第二批獨立 verify=0、三鍵 Active、等值匯出已交接 A、B；C-013 SDK 43／43（含 C-020 宮格四欄鍵拒重與零殘留）。C-038 與 CX-008 限指定教會完成讀回，管理員會友指派由 B 接續。原第二批首次發布檢查未保留完整寫後純值。construction／association 延期。2026-12-05 20:50 Asia/Taipei (UTC+08:00) 已另完成 new_channelslot 三個圖示的已發布讀回，結構與圖示 verify 均回 0，整合含 23c3f7b6d。外部雙模型審查因供應商額度不足未完成。外部安全審查與最終驗收待補。 2026-12-06 04:31 Asia/Taipei (UTC+08:00) 複核既有工作包提交已在遠端 88e109a23；更新版報告列有原始回執與待補項目。 2026-12-06 13:21 Asia/Taipei (UTC+08:00)｜05 第一輪結案。goodshepherd20 已發布 Phase 9／C-013 讀回。construction／association 延期，原案公告以外的 Host 實機、原第二批首次寫後純值歷史缺檔及外審列第二輪（R2-C-001～003）。', report: 'wp-reports/GS2-G1-0b-D365地基.md' },
     'G1-8': { status: '自動測試通過（實機待補）', started: '2026-12-04 16:51 Asia/Taipei (UTC+08:00)', finished: '2026-12-06 13:21 Asia/Taipei (UTC+08:00)', commit: 'da160a16010022a1a7d0f1e3cfbbf4fa37f022f8', pending: '2026-12-05 15:59 Asia/Taipei (UTC+08:00) goodshepherd20 已用正式引擎匯入 20 筆，同名保留獨立主鍵、同檔重送、精確清理至零均通過。實機待補：測試站的 F5 真實通知與手機。外部雙模型審查因供應商額度不足未完成。外部安全審查與最終驗收待補。 2026-12-06 04:31 Asia/Taipei (UTC+08:00) 複核既有工作包提交已在遠端 88e109a23；更新版報告列有原始回執與待補項目。 2026-12-06 13:21 Asia/Taipei (UTC+08:00)｜05 第一輪結案。具名離線雙目標各 6／6。goodshepherd20 正式匯入 20 筆、原檔重送及精確回收通過。測試站 F5／LIFF 手機、實機容量及外審列第二輪（R2-C-004～006）。', report: 'wp-reports/GS2-G1-8-會友匯入.md' },
     'G2-0': { status: '完成（測試環境實機）', started: '2026-12-04 18:39 Asia/Taipei (UTC+08:00)', finished: '2026-12-06 13:21 Asia/Taipei (UTC+08:00)', commit: '3be479f5409c4afc711bf75f4209018af37bf886', pending: '2026-12-05 15:59 Asia/Taipei (UTC+08:00) goodshepherd20 phase 10 只新增 131 項，套用與獨立 SDK verify=0，LiveGS2 17／17；九鍵 Active 及逐鍵拒重、六份檢視與精確清理已交接 A、B。外部雙模型審查因供應商額度不足未完成。外部安全審查與最終驗收待補。 2026-12-06 04:31 Asia/Taipei (UTC+08:00) 複核既有工作包提交已在遠端 88e109a23；更新版報告列有原始回執與待補項目。 2026-12-06 13:21 Asia/Taipei (UTC+08:00)｜05 第一輪結案。goodshepherd20 Phase 10 只新增 131 項、SDK verify=0、LiveGS2 17／17。九鍵 Active、六份 XML 與精確清理通過。補充檢視資料情境與外審列第二輪（R2-C-007～008）。', report: 'wp-reports/GS2-G2-0-D365結構批次.md' },
     'G2-2': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
-    'G3-0': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
-    'G4-0': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
+    'G3-0': { status: '進行中', started: '2026-12-06 15:30 Asia/Taipei (UTC+08:00)', finished: '', commit: 'ff57d96f4d561eaa1f09763266894ca00f65193e', pending: 'phase 11 已讀唯讀新增 376 結構與 18 UI，缺完整 SDK 線上形狀及發布。Release 全方案 32 組 14,331／14,331。', report: 'wp-reports/GS2-G3-0-D365結構批次.md' },
+    'G4-0': { status: '進行中', started: '2026-12-06 15:30 Asia/Taipei (UTC+08:00)', finished: '', commit: 'ff57d96f4d561eaa1f09763266894ca00f65193e', pending: '生命週期兩選項已唯讀規劃，G4 平台待 G3 已發布讀回及完整形狀。Release 全方案 32 組 14,331／14,331。', report: 'wp-reports/GS2-G4-0-D365平台層批次.md' },
     'G4-3': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
     'G4-4': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
     'G5-0': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
@@ -29,6 +29,7 @@ window.GS2_PROGRESS.C = {
     M6: { result: '未開始', date: '', defects: '', report: '' }
   },
   log: [
+    '2026-12-06 17:52 Asia/Taipei (UTC+08:00)｜G3／G4 唯讀候選與 M2 第 8 步合成驗收全方案 32 組 14,331／14,331；G3／G4 發布與完整 M2 彩排仍待。',
     '2026-12-06 17:23 Asia/Taipei (UTC+08:00)｜CX-034 獨立候選全方案 32 組 14,248／14,248，goodshepherd20 父訊息與舊別名唯讀各零筆。M2 同名無邀請碼先行合成驗收已補，Web 32／32、基線 18／18，M3–M6 模擬腳本已備妥。',
     '2026-12-06 09:19 Asia/Taipei (UTC+08:00)｜複核三包原始匯出與讀回，更新三包報告、D365 變更紀錄及 M2 腳本。M2 實機仍待全線 G1、稽核 2 及當輪放行。',
     '2026-12-06 04:31 Asia/Taipei (UTC+08:00)｜CX-022 設計合成重跑 12／12，原協助單已處理。三線候選 6014c4d49 的同次 Release 32 組 13,965 項通過，更新版報告列有原始回執與待補項目。M2 離線基線 18／18、清理模型 6／6，實機仍待全線 G1、稽核 2 及當輪放行。',
