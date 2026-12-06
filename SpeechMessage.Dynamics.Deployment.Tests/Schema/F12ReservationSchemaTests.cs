@@ -7,6 +7,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using SpeechMessage.Dynamics.Deployment.Schema;
 using Xunit;
 
@@ -59,6 +60,41 @@ public sealed class F12ReservationSchemaTests
         Assert.Equal("goodshepherd20", plan.Organization);
         Assert.Empty(plan.PendingKeys);
         Assert.Equal(2, plan.Operations.Count(operation => operation.Kind == "CreateEntity"));
+    }
+
+
+    /// <summary>正式 CLI 的唯讀規劃與 verify 會進租約，但 apply 或錯組織在接觸任何路徑或網路之前拒絕。</summary>
+    [Theory]
+    [InlineData("plan", "goodshepherd20", 1, 1)]
+    [InlineData("verify", "goodshepherd20", 1, 1)]
+    [InlineData("apply", "goodshepherd20", 2, 0)]
+    [InlineData("plan", "construction", 2, 0)]
+    public void ReservationScopeAcceptsOnlyReadbackForOneOrganization(string verb, string organization, int code, int attempts)
+    {
+        var catalog = OrganizationCatalog.Load(DeploymentCli.FindRepositoryRoot());
+        var connector = new RefusingConnector();
+        using var output = new StringWriter();
+        string[] arguments = ["plan", "--org", organization, "--phase", "9-f12-readonly"];
+        arguments[0] = verb;
+        if (verb == "apply")
+            arguments = [.. arguments, "--plan", "cannot-write.json"];
+        Assert.Equal(code, SchemaDeploymentCli.Run(arguments, catalog.GetTest(organization), catalog,
+            connector, output, _ => { }, null, null, CancellationToken.None));
+        Assert.Equal(attempts, connector.Attempts);
+    }
+
+    /// <summary>測試只觀察 Connect 邊界，一律拋錯，不持有真實 SDK 或連線。</summary>
+    private sealed class RefusingConnector : IOrganizationConnector
+    {
+        /// <summary>由單案呼叫執行緒管理的呼叫次數。</summary>
+        internal int Attempts { get; private set; }
+
+        /// <summary>到達連線邊界後安全拒絕，無外部資料。</summary>
+        public OrganizationLease Connect(string organization)
+        {
+            Attempts++;
+            throw new InvalidOperationException("Offline connector boundary.");
+        }
     }
 
     /// <summary>建立受控的既有鍵、方案、發行者與帳戶純值，沒有秘密及業務列。</summary>

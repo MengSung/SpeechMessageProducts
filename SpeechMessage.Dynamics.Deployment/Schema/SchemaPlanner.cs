@@ -47,6 +47,7 @@ internal static class SchemaPlanner
             (snapshot.Organization != G2KeyColumnPhase.Organization || snapshot.Solutions.Count != 1))
             throw new InvalidDataException("G2 key columns require the goodshepherd20 solution baseline.");
         if (definition.PhaseScope == G2ProductPhase.Option) G2ProductPhase.RequireBaseline(snapshot);
+        if (definition.PhaseScope == F12ReservationSchema.Option) F12ReservationSchema.RequireBaseline(snapshot);
         if (definition.PhaseScope == G1SecondBatch.TrialStageOption) G1SecondBatch.RequireTrialStageBaseline(snapshot);
         if (definition.PhaseScope == G1BindingInvitePhase.Option) G1BindingInvitePhase.RequireBaseline(snapshot);
         if (createdUtc.Offset != TimeSpan.Zero || snapshot.OrganizationId == Guid.Empty
@@ -136,6 +137,7 @@ internal static class SchemaPlanner
             RetainedOwnership = retainedOwnership
         };
         if (definition.PhaseScope == G1BindingInvitePhase.Option) G1BindingInvitePhase.RequireAdditions(plan);
+        if (definition.PhaseScope == F12ReservationSchema.Option) F12ReservationSchema.RequireAdditions(plan);
         return plan with { Sha256 = SchemaFiles.HashValue(plan) };
     }
 

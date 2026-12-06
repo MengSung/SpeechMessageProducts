@@ -13,7 +13,9 @@ namespace SpeechMessage.Dynamics.Deployment.Schema;
 /// <summary>限定 CX-034 專用表和影子欄的結構候選，適用工作樹內的離線規劃。</summary>
 internal static class F12ReservationSchema
 {
-    private const string Organization = "goodshepherd20";
+    /// <summary>尚未登錄父 Action 與權限前，只允許固定複本的唯讀計畫。</summary>
+    internal const string Option = "9-f12-readonly";
+    internal const string Organization = "goodshepherd20";
     private static readonly Guid OrganizationId = new("ec4d281b-bbe7-f111-8cce-00155d007916");
     private const string Account = "account";
     private const string Reservation = "new_f12reservation";
@@ -22,22 +24,33 @@ internal static class F12ReservationSchema
     private const string ShadowKey = "new_ak_f12protectedcode";
 
     /// <summary>以原兩把正式帳戶唯一鍵及樂觀並行為前提，回傳純新增或等值納入的候選。</summary>
-    internal static SchemaPlan Plan(SchemaSnapshot snapshot, DateTimeOffset utc)
+    internal static SchemaPlan Plan(SchemaSnapshot snapshot, DateTimeOffset utc) =>
+        SchemaPlanner.Create(Definition(), snapshot, utc);
+
+    /// <summary>固定定義納入 phase 指紋，其他既有清單及欄不參加這一批。</summary>
+    internal static SchemaDefinition Definition() => new()
+    {
+        SchemaVersion = 1, ActivePhase = 9, PhaseScope = Option, Solution = "SpeechMessageCore",
+        Publisher = "SpeechMessagePublisher", Prefix = "new", Entities = Tables(),
+    };
+
+    /// <summary>獨立固定定義的任何值都不能被外部 JSON 或另一階段覆蓋。</summary>
+    internal static void RequireExactDefinition(SchemaDefinition definition)
+    {
+        if (SchemaFiles.HashValue(definition) != SchemaFiles.HashValue(Definition()))
+            throw new InvalidDataException("F12 reservation schema must match the dedicated definition.");
+    }
+
+    /// <summary>必須保留同一測試複本的原帳戶索引與樂觀並行能力，拒絕以缺少舊方案重建。</summary>
+    internal static void RequireBaseline(SchemaSnapshot snapshot)
     {
         var account = snapshot.Entities.SingleOrDefault(entity => entity.LogicalName == Account);
         if (snapshot.Organization != Organization || snapshot.OrganizationId != OrganizationId ||
-            account is not { OptimisticConcurrency: true } ||
+            account is not { OptimisticConcurrency: true } || snapshot.Solutions.Count != 1 ||
             !ActiveKey(account, "new_ak_tenant", "new_tenantcode") ||
             !ActiveKey(account, "new_ak_tenantapplication", "new_applicationid"))
             throw new InvalidDataException("F12 candidate requires the published account baseline.");
 
-        var plan = SchemaPlanner.Create(new SchemaDefinition
-        {
-            SchemaVersion = 1, ActivePhase = 9, Solution = "SpeechMessageCore",
-            Publisher = "SpeechMessagePublisher", Prefix = "new", Entities = Tables(),
-        }, snapshot, utc);
-        RequireAdditions(plan);
-        return plan;
     }
 
     /// <summary>逐條限定方案包含操作及新建操作。任何待建構索引、非預期表或 UI 項目拒絕。</summary>
@@ -117,6 +130,9 @@ internal static class F12ReservationSchema
                 Text("new_bootidentity", "經核對的啟動識別", 64),
                 Number("new_epoch", "權威世代"), Time("new_anchorutc", "UTC 錨點", true),
                 Text("new_anchorticks", "同世代單調起點", 20),
+                Text("new_tickfrequency", "同世代單調頻率", 20),
+                Time("new_validthroughutc", "時鐘錨點有效截止", true),
+                Number("new_maxwallskewms", "時鐘最大允許誤差毫秒"),
                 Time("new_highwaterutc", "權威 UTC 高水位", true),
             ],
             Keys = [Key("new_ak_f12clockauthority", "new_name")]

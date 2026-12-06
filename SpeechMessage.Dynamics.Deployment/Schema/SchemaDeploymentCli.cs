@@ -67,6 +67,7 @@ internal static class SchemaDeploymentCli
                 G1SecondBatch.TrialStageOption => G1SecondBatch.ExtendTrialStage(SchemaFiles.LoadG1SecondBatch(root)),
                 G1BindingInvitePhase.Option => G1BindingInvitePhase.Extend(G1SecondBatch.ExtendTrialStage(SchemaFiles.LoadG1SecondBatch(root))),
                 G2KeyColumnPhase.Option => G2KeyColumnPhase.Create(),
+                F12ReservationSchema.Option => F12ReservationSchema.Definition(),
                 G2ProductPhase.Option => SchemaFiles.LoadG2ProductPhase(root),
                 _ => schemaPath is not null ? SchemaFiles.Load(schemaPath)
                     : command is "plan" or "apply" or "verify" ? SchemaFiles.LoadForOrganization(root, target.Name) : null
@@ -166,10 +167,14 @@ internal static class SchemaDeploymentCli
             else if (option == "--schema") schema = value;
             else if (option == "--plan") plan = value;
             else if (option == "--before") before = value;
-            else if (value is G1SecondBatch.Option or G1SecondBatch.TrialStageOption or G1BindingInvitePhase.Option or G2KeyColumnPhase.Option or G2ProductPhase.Option) phase = value;
+            else if (value is G1SecondBatch.Option or G1SecondBatch.TrialStageOption or G1BindingInvitePhase.Option or G2KeyColumnPhase.Option or G2ProductPhase.Option or F12ReservationSchema.Option) phase = value;
             else return false;
         }
         if (!string.Equals(organization, expectedOrganization, StringComparison.Ordinal)) return false;
+        // 父 Action 和保護路徑就緒前，F12 結構入口僅供固定複本的當次唯讀診斷。
+        if (phase == F12ReservationSchema.Option)
+            return expectedOrganization == F12ReservationSchema.Organization && schema is null && before is null && plan is null
+                && command is "plan" or "verify";
         if (phase is not null)
             return expectedOrganization == G2KeyColumnPhase.Organization && schema is null && before is null
                 && (command is "plan" or "verify" && plan is null || command == "apply" && plan is not null);

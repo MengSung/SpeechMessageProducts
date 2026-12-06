@@ -159,6 +159,8 @@ internal sealed class SchemaDeploymentEngine
     /// <returns>寫後重新讀取的計畫；pending key仍須verify，不表示索引已Active。</returns>
     internal SchemaPlan Apply(SchemaPlan plan, SchemaDefinition definition, CancellationToken cancellationToken)
     {
+        if (definition.PhaseScope == F12ReservationSchema.Option)
+            throw new InvalidDataException("F12 reservation schema is read-only until the action and write guards are proven.");
         ValidateMergePolicy(definition);
         var before = SchemaMetadata.Read(service, target, cancellationToken);
         SchemaPlanner.ValidatePlan(plan, definition, before, catalog);

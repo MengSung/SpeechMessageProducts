@@ -366,8 +366,9 @@ internal static class SchemaFiles
             return;
         }
         var g2Product = definition.PhaseScope == G2ProductPhase.Option;
-        if (definition.PhaseScope is not null && !g2Product && definition.PhaseScope is not (G1SecondBatch.Option or G1SecondBatch.TrialStageOption or G1BindingInvitePhase.Option))
+        if (definition.PhaseScope is not null && !g2Product && definition.PhaseScope is not (G1SecondBatch.Option or G1SecondBatch.TrialStageOption or G1BindingInvitePhase.Option or F12ReservationSchema.Option))
             throw new InvalidDataException("Unknown schema phase scope.");
+        if (definition.PhaseScope == F12ReservationSchema.Option) F12ReservationSchema.RequireExactDefinition(definition);
         if (g2Product && definition.ActivePhase != G2KeyColumnPhase.Number)
             throw new InvalidDataException("G2 product fields require phase 10.");
         if (definition.SchemaVersion != 1 || definition.ActivePhase is < 1 or > SchemaDefinition.MaximumPhase || definition.Solution != "SpeechMessageCore"
