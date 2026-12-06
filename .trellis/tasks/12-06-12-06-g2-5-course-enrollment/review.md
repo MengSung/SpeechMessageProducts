@@ -25,3 +25,5 @@
 ## 全方案回執
 
 2026-12-06 17:33 Asia/Taipei (UTC+08:00) ｜ `14559cd0ce41451c62fabd2c2edb1e89a82612c6` 全方案 Release 32 組 14,184 通過，零失敗與略過。確認兩個 LocalDB 合計零殘留。C:/ProgramData/SpeechMessage/evidence/gs2/G2-5/gate-14559cd0c。候選後續已重基至含 F12 的新遠端，合併前仍需本版守門。M2 目前只到準備及合成回執，未標第一輪模擬完成。
+
+2026-12-06 18:29 Asia/Taipei (UTC+08:00)｜候選 aa42d823a：全方案 14,360 通過，零失敗，三個匯出類別條件略過後用雜湊相符的歷史匯出重跑四案例全過，LocalDB 零殘留。M2 報告等線 C 交接。
