@@ -1,0 +1,12 @@
+{
+  "id": "gs2-r1-g5-4",
+  "title": "好牧人 2.0 G5-4 Pilot 營運準備",
+  "status": "in_progress",
+  "complexity": "M",
+  "risk": "high",
+  "domain": "backend",
+  "currentPhase": "review",
+  "nextAction": "前序合併後重跑全方案與測試站允許來源、清理及正式保留排程。外部雙模型審查因供應商額度不足未完成。",
+  "createdAt": "2026-12-06T19:48:21.8606910+08:00",
+  "branch": "gs2/lane-b"
+}
