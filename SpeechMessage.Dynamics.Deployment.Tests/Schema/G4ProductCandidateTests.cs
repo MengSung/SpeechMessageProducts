@@ -4,7 +4,7 @@
  * 目的與定位：保護 G4-0 平台層及產品選項各自的部署契約。
  * 主要流程：核對規劃書的七表八鍵、五份公用檢視和既有七個生命週期標籤；將同一平台候選
  * 交正式規劃器，使用三個合成測試複本基線驗只新增。注入錯誤複本、缺前期結構、選項漂移及改寫 UI。
- * CLI 測試經正常入口驗兩範圍分流、發布讀回及套用的零連線拒絕。只接受合成 SDK 回應。
+ * CLI 測試經正常入口驗兩範圍分流、發布讀回及套用的零連線拒絕。生命週期另注入錯誤或重複標籤、正式欄 ID 漂移，以及雙來源同型別的選項數值漂移，必須拒絕。只接受合成 SDK 回應。
  * 隔離與生命週期：每案獨占 SDK 替身及輸出，lease 由命令歸還，測試關閉 writer 後清除專用暫存目錄。
  * 所有 SDK 資料都是合成中繼資料，無網路、憑證或真實租戶列。
  * 驗證：明確區分規劃、索引宣告與實機拒重，後者需有已發布三複本與實機證據。
@@ -253,8 +253,38 @@ public sealed class G4ProductCandidateTests
         store.PublishedChoiceCount = 9;
         Assert.Equal(0, fixture.Run(connector, "verify", "--org", organization, "--phase", "12-lifecycle"));
         Assert.Collection(store.RetrieveAsIfPublished, Assert.True, Assert.False, Assert.False);
+        Assert.Collection(store.AttributeReadSources, Assert.True, Assert.False, Assert.False);
         Assert.Equal(3, connector.Opened);
         Assert.Equal(3, connector.Returned);
+        Assert.Equal(0, store.Writes);
+    }
+
+    /// <summary>
+    /// 已發布驗收必須查對同一正式欄位及 LCID 1028。保持規劃快照的數字不變，
+    /// 注入標籤、身分或精確欄讀回不一致，驗證零寫入且保留拒絕原因。
+    /// </summary>
+    [Theory]
+    [InlineData("old-label")]
+    [InlineData("new-label")]
+    [InlineData("wrong-field")]
+    [InlineData("duplicate-label")]
+    [InlineData("different-options")]
+    public void G4_Lifecycle_Verify_Rejects_Labels_Identity_Or_Source_Drift(string fault)
+    {
+        const string organization = "goodshepherd20";
+        using var fixture = new CliFixture();
+        var catalog = OrganizationCatalog.LoadDefault();
+        var store = new LifecycleMetadata
+        {
+            OrganizationName = organization, OrganizationId = new Guid("ec4d281b-bbe7-f111-8cce-00155d007916"),
+            PublishedChoiceCount = 9, AttributeFault = fault
+        };
+        ConfigureCliMetadata(store, Baseline(organization, store.OrganizationId));
+        var engine = new SchemaDeploymentEngine(store, fixture.Root, TimeProvider.System, catalog.GetTest(organization), catalog);
+        var definition = SchemaFiles.LoadG4LifecyclePhase(DeploymentCli.FindRepositoryRoot(), organization);
+
+        Assert.Throws<InvalidDataException>(() => engine.Verify(definition, default));
+        Assert.False(Assert.Single(store.AttributeReadSources));
         Assert.Equal(0, store.Writes);
     }
 
@@ -358,6 +388,11 @@ public sealed class G4ProductCandidateTests
         internal Guid ChoiceId => Assert.IsType<PicklistAttributeMetadata>(Entities[0].Attributes[0]).MetadataId!.Value;
         internal int PublishedChoiceCount { get; set; } = 7;
         internal List<bool> RetrieveAsIfPublished { get; } = new();
+        /// <summary>只記測試案例正式欄讀回使用的已發布旗標，避免其他來源冒充產品驗收。</summary>
+        internal List<bool> AttributeReadSources { get; } = new();
+        /// <summary>只影響獨立欄位讀回，完整快照仍維持原形，模擬兩來源間的漂移。</summary>
+        internal string? AttributeFault { get; init; }
+        private static readonly string[] Labels = ["申請中", "待啟用", "試用中", "進行中", "待配發名額", "保留中", "已結束", "欠費", "暫停"];
         private int candidateChoiceCount;
 
         /// <summary>只改合成候選的選項數量，正式欄 ID 沿用基線方案成員。</summary>
@@ -366,23 +401,45 @@ public sealed class G4ProductCandidateTests
         /// <summary>依要求的正式 RetrieveAsIfPublished 旗標選擇來源，保留讀回欄位與方案成員的同一身分。</summary>
         public override OrganizationResponse Execute(OrganizationRequest request)
         {
+            if (request is RetrieveAttributeRequest attribute)
+            {
+                Assert.Equal("account", attribute.EntityLogicalName);
+                Assert.Equal("new_lifecyclestatus", attribute.LogicalName);
+                AttributeReadSources.Add(attribute.RetrieveAsIfPublished);
+                var choice = Choice(attribute.RetrieveAsIfPublished, AttributeFault);
+                return new RetrieveAttributeResponse { Results = { ["AttributeMetadata"] = choice } };
+            }
             if (request is RetrieveAllEntitiesRequest read)
             {
                 RetrieveAsIfPublished.Add(read.RetrieveAsIfPublished);
-                var count = read.RetrieveAsIfPublished ? candidateChoiceCount : PublishedChoiceCount;
-                var lifecycle = new PicklistAttributeMetadata
-                {
-                    MetadataId = ComponentRows.Single(row => row.GetAttributeValue<OptionSetValue>("componenttype").Value == 2)
-                        .GetAttributeValue<Guid>("objectid"),
-                    LogicalName = "new_lifecyclestatus", OptionSet = new OptionSetMetadata { IsGlobal = false },
-                    IsSecured = false, RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.None)
-                };
-                SetResponse(lifecycle, "IsManaged", false);
-                foreach (var value in Enumerable.Range(100000000, count))
-                    lifecycle.OptionSet.Options.Add(new OptionMetadata(new Label("合成選項", 1028), value));
-                SetResponse(Entities[0], "Attributes", new AttributeMetadata[] { lifecycle });
+                SetResponse(Entities[0], "Attributes", new AttributeMetadata[] { Choice(read.RetrieveAsIfPublished, null) });
             }
             return base.Execute(request);
+        }
+
+        /// <summary>逐次構造不同的合成讀回，不讓注入的漂移改寫先前取得的原來源。</summary>
+        private PicklistAttributeMetadata Choice(bool candidate, string? fault)
+        {
+            var count = candidate ? candidateChoiceCount : PublishedChoiceCount;
+            var lifecycle = new PicklistAttributeMetadata
+            {
+                MetadataId = fault == "wrong-field" ? Guid.NewGuid() :
+                    ComponentRows.Single(row => row.GetAttributeValue<OptionSetValue>("componenttype").Value == 2)
+                        .GetAttributeValue<Guid>("objectid"),
+                LogicalName = "new_lifecyclestatus", OptionSet = new OptionSetMetadata { IsGlobal = false },
+                IsSecured = false, RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.None)
+            };
+            SetResponse(lifecycle, "IsManaged", false);
+            if (fault == "different-options") count--;
+            for (var index = 0; index < count; index++)
+            {
+                var text = fault == "old-label" && index == 1 || fault == "new-label" && index == 8
+                    ? "未核定標籤" : Labels[index];
+                var label = new Label(text, 1028);
+                if (fault == "duplicate-label" && index == 2) label.LocalizedLabels.Add(new LocalizedLabel(text, 1028));
+                lifecycle.OptionSet.Options.Add(new OptionMetadata(label, 100000000 + index));
+            }
+            return lifecycle;
         }
     }
 

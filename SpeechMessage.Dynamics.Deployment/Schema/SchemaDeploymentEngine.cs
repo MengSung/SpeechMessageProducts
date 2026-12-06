@@ -19,6 +19,7 @@
  * 同表欄位／雙端關聯／鍵／局部選項只允許寫前SDK請求的完整wire候選加正式回應ID，保留所有舊metadata及新欄成員比較，不將寫後來源改認為核准基準。
  * 本次新鍵只容許Pending／InProgress／Active；本計畫新lookup僅依22:05決策接受固定補值白名單，其他server額外預設保守拒絕，須另行明確核定，不能略過整表或任意新子樹。
  * G3 固定續作重驗原件、雙來源、方案 UI、同輪剩餘計畫與寫後比較所需參照，再於首寫前保全不可覆寫送出標記。
+ * G4 生命週期唯讀命令另在同一租約核對正式欄 ID、完整選項值與各 LCID 1028 標籤。
  * 再讀已發布metadata及key狀態；仍有新增差異拋錯，pending key交CLI回不完整結果。最後核對與發布間仍須由外層維持獨占，SDK不提供原子比較發布。
  * 資源與失敗：SDK由外層lease擁有；本類不Dispose它。同步I/O前後尊重caller取消，不建立背景排程；部分失敗保留before證據與原Exception，不自動刪元件或還原VM。
  * 隔離與限制：所有新ID只能取SDK正式回應，候選與created對照只存活本次apply；metadata備份不是組織資料庫備份，呼叫方法不等於環境獲准寫入。
@@ -82,13 +83,21 @@ internal sealed class SchemaDeploymentEngine
     internal SchemaPlan Verify(SchemaDefinition definition, CancellationToken cancellationToken) =>
         CreatePlan(definition, SchemaMetadata.Read(service, target, cancellationToken, retrieveAsIfPublished: false), cancellationToken, publishedOnly: true);
 
-    /// <summary>在同一命令內把 metadata 與完整 UI 指紋綁入計畫；沒有 views／forms 的 legacy 格式完全省略 UI 欄位。</summary>
+    /// <summary>在同一命令內重驗核定選項標籤，再把 metadata 與完整 UI 指紋綁入計畫；沒有 views／forms 時完全省略 UI 欄位。</summary>
     private SchemaPlan CreatePlan(SchemaDefinition definition, SchemaSnapshot snapshot, CancellationToken ct, bool publishedOnly = false)
     {
         ValidateMergePolicy(definition);
         var plan = SchemaPlanner.Create(definition, snapshot, clock.GetUtcNow(), catalog);
         if (definition.PhaseScope == G1SecondBatch.Option) G1SecondBatch.RequireApproved(plan);
         if (definition.PhaseScope == G1SecondBatch.TrialStageOption) G1SecondBatch.RequireTrialStageAdditions(plan);
+        if (definition.PhaseScope == G4ProductPhase.LifecycleScope)
+        {
+            var response = Execute<RetrieveAttributeResponse>(new RetrieveAttributeRequest
+            {
+                EntityLogicalName = "account", LogicalName = "new_lifecyclestatus", RetrieveAsIfPublished = !publishedOnly
+            }, ct);
+            G4ProductPhase.RequireLifecycleLabels(snapshot, response.AttributeMetadata);
+        }
         if (definition.Views.Count == 0 && definition.Forms.Count == 0) return plan;
         plan = plan with { Ui = UiViewDeployment.Plan(service, definition, snapshot, ct, publishedOnly), Sha256 = "" };
         return plan with { Sha256 = SchemaFiles.HashValue(plan) };

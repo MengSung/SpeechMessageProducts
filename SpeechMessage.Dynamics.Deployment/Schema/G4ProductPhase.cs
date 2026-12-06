@@ -6,6 +6,7 @@
  * 主要功能與流程：清單載入後驗七張新表、教會查閱、五份公用檢視及所有新鍵。
  * 規劃前驗已知複本 GUID、既有未受控方案、跨表查閱依賴及好牧人的 G3 先行結構。
  * 產品計畫要求既有七值全部存在，只允許在同一既有欄位補兩個選項及讀回已發布值。
+ * 精確欄位讀回使用同一原欄 ID，數值須與完整快照相同，每個存在的選項均核對唯一 LCID 1028 標籤。
  * 隔離與生命週期：本檔只接受單次命令的清單和中繼資料純值，不持有 SDK、憑證、
  * 可變靜態集合、租戶列或背景資源。異組織、未放行前置或既有條件漂移即拒絕整份計畫。
  * 維護與驗證：測試以獨立的規劃書值、三個複本識別、缺少索引或查閱目標以及錯誤選項驗失敗。
@@ -14,6 +15,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using Microsoft.Xrm.Sdk.Metadata;
 
 namespace SpeechMessage.Dynamics.Deployment.Schema;
 
@@ -116,6 +118,32 @@ internal static class G4ProductPhase
             field.Options.Any(value => value < 100000000 || value > 100000008) ||
             field.Options.Count != field.Options.Distinct().Count())
             throw new InvalidDataException("G4 lifecycle phase requires the existing seven local option values.");
+    }
+
+    /// <summary>
+    /// 完整快照只有數值。獨立欄位讀回必須屬原正式欄與同一發布來源，且每個存在的值
+    /// 具有唯一正確的繁中標籤。規劃可見待發布選項，驗收只能由呼叫端提供已發布來源。
+    /// </summary>
+    /// <param name="snapshot">已通過 G4 生命週期基線及候選規劃的完整快照。</param>
+    /// <param name="metadata">從同一組織租約及同一發布模式讀回的單欄中繼資料。</param>
+    internal static void RequireLifecycleLabels(SchemaSnapshot snapshot, AttributeMetadata metadata)
+    {
+        var expectedField = snapshot.Entities.Single(entity => entity.LogicalName == "account")
+            .Fields.Single(field => field.LogicalName == "new_lifecyclestatus");
+        if (metadata is not PicklistAttributeMetadata
+            {
+                LogicalName: "new_lifecyclestatus", OptionSet: { IsGlobal: false, Options: { } options }
+            } || metadata.MetadataId != expectedField.Id || options.Count != expectedField.Options.Count ||
+            !options.Select(option => option.Value).ToHashSet().SetEquals(expectedField.Options.Select(value => (int?)value)))
+            throw new InvalidDataException("G4 lifecycle column identity or option set changed between reads.");
+
+        foreach (var expected in LifecycleOptions().Where(option => expectedField.Options.Contains(option.Value)))
+        {
+            var observed = options.Single(option => option.Value == expected.Value);
+            var localized = observed.Label?.LocalizedLabels.Where(label => label.LanguageCode == 1028).Take(2).ToArray();
+            if (localized is not [{ Label: var label }] || !string.Equals(label, expected.Label, StringComparison.Ordinal))
+                throw new InvalidDataException("G4 lifecycle option is missing its exact Traditional Chinese label.");
+        }
     }
 
     /// <summary>只允許新增兩個固定數值。即使一般規劃器可新增欄或方案成員，本產品範圍遇到這類操作就停止。</summary>
