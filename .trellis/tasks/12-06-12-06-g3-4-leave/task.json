@@ -3,7 +3,7 @@
   "name": "12-06-g3-4-leave",
   "title": "G3-4 同工差勤",
   "description": "線 A 第一輪工作包，依 01A、05 和父任務順序實作、驗收、記錄並依 02 §5.2 合併至整合分支。",
-  "status": "planning",
+  "status": "in_progress",
   "dev_type": null,
   "scope": null,
   "package": null,
@@ -21,6 +21,6 @@
   "children": [],
   "parent": "12-06-12-06-good-shepherd-lane-a-first-round",
   "relatedFiles": [],
-  "notes": "",
+  "notes": "離線候選 5be564699。外部雙模型審查因供應商額度不足未完成。合併沿 05 §4 與 02 §5.2。",
   "meta": {}
 }

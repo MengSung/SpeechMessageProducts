@@ -1,0 +1,12 @@
+{
+  "id": "gs2-lane-a-first-round",
+  "title": "好牧人 2.0 線 A 第一輪",
+  "status": "in_progress",
+  "complexity": "L+",
+  "risk": "high",
+  "domain": "backend",
+  "currentPhase": "review",
+  "nextAction": "持續本地守門，等線 C M2 模擬報告後依序合併",
+  "createdAt": "2026-12-06T18:37:02+08:00",
+  "branch": "gs2/lane-a"
+}
