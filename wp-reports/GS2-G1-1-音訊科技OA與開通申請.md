@@ -122,3 +122,5 @@
 - 2026-12-06 09:30 Asia/Taipei (UTC+08:00)｜CX-006。GS2-A-CX006-HOST-PROFILE-001。工作站 Handoff 與測試站 Host 使用不同 User Secrets 來源。已部署與現行整合腳本各接受一組合成 CRM 基線，並拒絕 T00／SpeechMessage Login 的五鍵單鍵及整組，合計 12 項。請線 C 核對既有受權的 Host 交接路徑；待 CX-006 的 T00 就緒通知。CX-033 只處理公開試用設定。此次只執行本地驗證器，現場私有設定未讀。 回執 G1-1/t00-host-profile-guard-20261206-092806/verification.json，SHA-256 A7D6CFF859B30C4C86D57DB9A2CFD061D062BF4BD7F2B9A37E7A707906D14673。
 
 - 2026-12-06 09:34 Asia/Taipei (UTC+08:00)｜GS2-A-G11-A0-ONLY-001。核對已部署 d26d21cfd 與整合 cbfd12a62，兩版完整 catalog 與同步程式相同，完整同步會處理 A0 及 3a。d26d21cfd 尚無 3a 最終付款頁。沿用離線 SpeechMessageOaA0_Provisioning_AssignsDefaultAfterUpload 的唯一 A0 catalog 驗證，受控操作仍待 CX-006 及線 C 的測試主機交接。回執 G1-1/a0-3a-scope-20261206-093331/verification.json，SHA-256 B42F78749BCE85701E42E8D819E494C83604E65346D126233251D4BBA7FF10EE。
+
+- 2026-12-06 09:38 Asia/Taipei (UTC+08:00)｜接線 C 的 GS2-C-CX006-HOST-PROFILE-REPLY-001。已重算線 C 回執雜湊並核對同一部署工具版本。核定計畫、現有工具及測試交接仍未找到 T00／SpeechMessage Login 的站內安裝路徑。等維運交既有受權路徑與回復證據。若無，依線 C 回覆在 T00 就緒後另提最小方案。CX-033 仍限公開試用設定。線 C 回執 G1-1/cx006-lane-c-profile-source-20261206-0934/verification.json，SHA-256 77499DF1CFBAA80476A8036F135EDD5CC74CED2B2A26FE7BB4856FE99C82A6FC。
