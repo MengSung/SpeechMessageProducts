@@ -26,7 +26,9 @@
  * - JSON 備份先在同目錄唯一暫存檔完整寫入、flush 並關閉，再以一次覆寫搬移原子發布。
  *   Windows 不分享 Delete 的讀取 handle 可回報 access denied；僅對精確拒絕／共享／鎖定碼
  *   在首次受阻後等待最多一秒、每次最多二十五毫秒，不改 ACL、不先刪舊檔、不重寫候選。
- *   到期保留第一次原例外，finally 清理本次暫存；沒有背景重試或跨命令共享的可變狀態。
+ *   搬移或寫入失敗時，只清理本次成功建立的暫存。刪除另有一秒相同類型的等待預算；
+ *   失敗時保留第一次發布例外，附上次要清理例外供 CLI 輸出代碼。不保留開啟的 handle，
+ *   不採背景重試，也不掃描其他命令的匯出。
  * 主要操作入口包含 Plan、Markdown、Apply、WriteExport、Rollback、SmokeAsync、Inspect、CreateAssembly；其餘入口見下方成員契約。
  *
  * 使用邊界與維護：
@@ -1839,10 +1841,10 @@ internal sealed partial class DeploymentEngine
     /// 同目錄候選完整寫入、flush 並關閉後，才以單次覆寫搬移原子發布；等待中保留舊完整快照。
     /// Windows 外部讀取 handle 即使沒有分享 Delete，也可能回報 UnauthorizedAccessException，
     /// 因此只對本機 Windows 的精確 access denied／sharing／lock violation HRESULT 有界等待。
-    /// 首次受阻才啟動單調一秒期限，每次最多同步等待二十五毫秒，不重設期限、不新增背景工作；
-    /// 正常路徑不等待。永久權限／唯讀／持續占用仍失敗，到期以外層 throw 保留首例外及堆疊。
-    /// 本呼叫唯一擁有 writer、stream 及暫存路徑，finally 清除未發布候選；不放寬屬性或 ACL，
-    /// 不先刪目的檔，也不把候選、SDK、身分或秘密保留至另一命令。最終失敗仍交呼叫端處理。
+    /// 寫入或搬移失敗後，先釋放本次 writer、stream，再單獨回收本次建立的暫存檔。
+    /// 搬移與刪除各自只在首次受阻時啟動一秒單調期限；成功路徑沒有等待或背景工作。
+    /// 權限或占用持續時保留原發布例外及原堆疊，附加清理例外；不改 ACL、不先刪目的檔，
+    /// 不釋放別人的檔案控制代碼，也不在後續命令掃描殘留暫存。
     /// </summary>
     /// <typeparam name="T">只屬本次呼叫、已由上層驗證可安全匯出的純值候選型別。</typeparam>
     /// <param name="path">部署者核定的本機輸出位置，不作為組織或授權依據。</param>
@@ -1855,12 +1857,14 @@ internal sealed partial class DeploymentEngine
         var parent = Path.GetDirectoryName(fullPath) ?? throw new InvalidOperationException("輸出位置沒有父目錄。");
         Directory.CreateDirectory(parent);
         var temporaryPath = Path.Combine(parent, "." + Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture) + ".tmp");
+        var ownsTemporary = false;
         try
         {
             using (var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None,
                        4096, FileOptions.WriteThrough))
-            using (var writer = new StreamWriter(stream, new UTF8Encoding(false), leaveOpen: true))
             {
+                ownsTemporary = true;
+                using var writer = new StreamWriter(stream, new UTF8Encoding(false), leaveOpen: true);
                 writer.Write(JsonSerializer.Serialize(value, JsonOptions));
                 writer.Flush();
                 stream.Flush(flushToDisk: true);
@@ -1870,43 +1874,89 @@ internal sealed partial class DeploymentEngine
             {
                 File.Move(temporaryPath, fullPath, overwrite: true);
             }
-            catch (Exception error) when (IsWindowsMoveContention(error))
+            catch (Exception error) when (IsWindowsExportContention(error))
             {
-                var started = System.Diagnostics.Stopwatch.GetTimestamp();
-                var budget = TimeSpan.FromSeconds(1);
-                var poll = TimeSpan.FromMilliseconds(25);
-                while (true)
-                {
-                    var remaining = budget - System.Diagnostics.Stopwatch.GetElapsedTime(started);
-                    if (remaining <= TimeSpan.Zero) throw;
-                    Thread.Sleep(remaining < poll ? remaining : poll);
-                    // 排程延遲不能延長期限，避免到期後才補一次搬移而誤報成功。
-                    if (System.Diagnostics.Stopwatch.GetElapsedTime(started) >= budget) throw;
-                    try
-                    {
-                        File.Move(temporaryPath, fullPath, overwrite: true);
-                        return;
-                    }
-                    catch (Exception retry) when (IsWindowsMoveContention(retry))
-                    {
-                        // 繼續同一固定期限；外層 catch 保有第一次真例外，不包裝或改成最後一次故障。
-                    }
-                }
+                if (!RetryWindowsExportFileOperation(temporaryPath, fullPath))
+                    throw;
             }
         }
-        finally
+        catch (Exception publicationFailure) when (ownsTemporary)
         {
-            if (File.Exists(temporaryPath))
+            try
             {
-                File.Delete(temporaryPath);
+                DeleteExportTemporary(temporaryPath);
+            }
+            catch (Exception cleanupFailure) when (cleanupFailure is IOException or UnauthorizedAccessException)
+            {
+                // 清理故障不能改變原例外物件或堆疊；CLI 只輸出兩個數字代碼。
+                publicationFailure.Data[ExportTemporaryCleanupFailureKey] = cleanupFailure;
+            }
+            throw;
+        }
+    }
+
+    /// <summary>本命令次要清理錯誤的固定鍵，僅供既有發布例外及 CLI 數字診斷共同辨識。</summary>
+    internal const string ExportTemporaryCleanupFailureKey = "ExportTemporaryCleanupFailure";
+
+    /// <summary>
+    /// 直接刪除本命令擁有的精確路徑。檔案已不存在視為回收完成；
+    /// 直接刪除使拒絕存取仍會回報，避免以 File.Exists 把清理故障當作檔案不存在。
+    /// </summary>
+    /// <param name="temporaryPath">本次成功建立且已釋放 writer 的唯一候選路徑。</param>
+    private static void DeleteExportTemporary(string temporaryPath)
+    {
+        try
+        {
+            File.Delete(temporaryPath);
+        }
+        catch (Exception error) when (IsWindowsExportContention(error))
+        {
+            if (!RetryWindowsExportFileOperation(temporaryPath, destinationPath: null))
+                throw;
+        }
+    }
+
+    /// <summary>
+    /// 僅在第一次受阻後同步重試原檔案操作，每次最多等二十五毫秒；
+    /// 不可重置一秒期限。超時讓呼叫端拋回初次例外，其他 I/O 直接停止並傳遞。
+    /// </summary>
+    /// <param name="temporaryPath">本次唯一候選；不重新開啟或寫入資料。</param>
+    /// <param name="destinationPath">發布的既定目的檔。清理時為 null，只刪本次暫存。</param>
+    /// <returns>期限內完成操作為 true；同類錯誤持續占用至到期為 false。</returns>
+    private static bool RetryWindowsExportFileOperation(string temporaryPath, string? destinationPath)
+    {
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var budget = TimeSpan.FromSeconds(1);
+        var poll = TimeSpan.FromMilliseconds(25);
+        while (true)
+        {
+            var remaining = budget - System.Diagnostics.Stopwatch.GetElapsedTime(started);
+            if (remaining <= TimeSpan.Zero)
+                return false;
+            Thread.Sleep(remaining < poll ? remaining : poll);
+            // 排程延遲不能延長期限，避免過期後再做一次操作。
+            if (System.Diagnostics.Stopwatch.GetElapsedTime(started) >= budget)
+                return false;
+            try
+            {
+                if (destinationPath is null)
+                    File.Delete(temporaryPath);
+                else
+                    File.Move(temporaryPath, destinationPath, overwrite: true);
+                return true;
+            }
+            catch (Exception retry) when (IsWindowsExportContention(retry))
+            {
+                // 維持單一截止時刻；外層仍保留第一個例外。
             }
         }
-
-        // 完整 HRESULT 與實際 OS 同時核對；其他 I/O、路徑或序列化錯誤直接向外傳遞。
-        static bool IsWindowsMoveContention(Exception error) => OperatingSystem.IsWindows() &&
-            error is IOException or UnauthorizedAccessException &&
-            error.HResult is unchecked((int)0x80070005) or unchecked((int)0x80070020) or unchecked((int)0x80070021);
     }
+
+    /// <summary>只接受 Windows 的完整拒絕存取、共享或鎖定 HRESULT。</summary>
+    /// <param name="error">本次實際檔案搬移或刪除遇到的例外。</param>
+    private static bool IsWindowsExportContention(Exception error) => OperatingSystem.IsWindows() &&
+        error is IOException or UnauthorizedAccessException &&
+        error.HResult is unchecked((int)0x80070005) or unchecked((int)0x80070020) or unchecked((int)0x80070021);
 
     private sealed record Inspection(string Fingerprint, List<DeploymentOperation> Operations);
 }

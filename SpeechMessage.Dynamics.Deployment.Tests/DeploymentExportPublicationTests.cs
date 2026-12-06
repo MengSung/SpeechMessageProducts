@@ -8,11 +8,13 @@
  * 主要功能與流程：先輸出沒有組件的完整舊快照，再在記憶體加入合成組件，
  * 以不分享 Delete 的真實 FileStream 阻擋覆寫；只觀察本次發布執行緒真正 MoveFile
  * 拋出的例外作因果屏障，驗證等待期間舊檔不變、暫存已完整關閉、解鎖後原子恢復。
- * 持續占用及合成唯讀目的檔分別保護固定等待上限、第一次例外身分與 finally 暫存清理。
+ * 持續占用及合成唯讀目的檔分別保護固定等待上限、第一次例外身分與暫存清理。
+ * 另以第二個讀取 handle 注入暫存刪除受阻，分別核對解鎖回收、持續占用的次要代碼
+ * 及清理錯誤不得取代原發布例外。
  *
  * 使用邊界與維護：測試擁有讀取 handle、唯讀屬性及 FirstChanceException 訂閱；
  * 訂閱按唯一發布執行緒與框架 MoveFile 堆疊過濾，不偽造 HRESULT、不觀察其他程序。
- * 首次例外由最長五秒的測試屏障暫停，讓舊檔／候選斷言不消耗產品的一秒重試預算。
+ * 首次搬移與清理例外各有最長五秒的測試屏障，讓斷言不消耗產品的重試預算。
  * 每案 finally 先解鎖或還原測試屬性、放行屏障，再 await 排空唯一發布工作，最後解除訂閱；
  * Fixture 最後刪除自己的根目錄。僅保留首個及最近一個例外與計數，不累積重試紀錄，
  * 沒有跨案例共用資料、背景 timer 或未觀察工作；獨占重開檔案證明產品 handle 已釋放。
@@ -129,6 +131,80 @@ public sealed class DeploymentExportPublicationTests
     }
 
     /// <summary>
+    /// 同時持有目的檔及本次暫存檔的 Windows 讀取鎖，迫使搬移先失敗、清理再受阻。
+    /// 暫存解鎖後應刪除，持續占用時須保留次要錯誤；兩種情形皆保留同一搬移原例外及舊快照。
+    /// 測試先釋放自己持有的鎖或屏障，再排空工作，最後由 Fixture 清除永久占用案例留下的檔案。
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WriteExport_TemporaryReaderLock_PreservesMoveFailureAndReportsCleanup(bool releaseTemporaryReader)
+    {
+        Assert.True(OperatingSystem.IsWindows(), "This test requires real Windows file sharing semantics.");
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "export.json");
+        fixture.Engine.WriteExport(Fixture.Organization, path);
+        var original = File.ReadAllBytes(path);
+        fixture.SeedAssembly();
+        using var probe = new WindowsMoveProbe(path, holdReader: true, observeCleanup: true);
+        var publication = probe.PublishAsync(fixture.Engine);
+        FileStream? temporaryReader = null;
+        try
+        {
+            var moveFailure = await probe.FirstFailure.WaitAsync(TimeSpan.FromSeconds(10));
+            AssertWindowsMoveError(moveFailure);
+            var temporary = Assert.Single(Directory.GetFiles(fixture.Root, ".*.tmp"));
+            AssertCompleteAssemblySnapshot(temporary);
+            temporaryReader = new FileStream(temporary, FileMode.Open, FileAccess.Read, FileShare.Read);
+            probe.ResumeMove();
+
+            var cleanupFailure = await probe.FirstCleanupFailure.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal(unchecked((int)0x80070020), cleanupFailure.HResult);
+            if (releaseTemporaryReader)
+            {
+                temporaryReader.Dispose();
+                temporaryReader = null;
+            }
+
+            probe.ResumeCleanup();
+            var actual = await Record.ExceptionAsync(() => publication.WaitAsync(TimeSpan.FromSeconds(10)));
+            Assert.Same(moveFailure, actual);
+            Assert.Equal(original, File.ReadAllBytes(path));
+            using var diagnostics = new StringWriter();
+            DeploymentCli.WriteSupplementalFailureDiagnostics(actual!, diagnostics);
+            if (releaseTemporaryReader)
+            {
+                Assert.Null(actual!.Data[DeploymentEngine.ExportTemporaryCleanupFailureKey]);
+                Assert.DoesNotContain("Export temporary cleanup failed", diagnostics.ToString(), StringComparison.Ordinal);
+                Assert.Empty(Directory.GetFiles(fixture.Root, ".*.tmp"));
+            }
+            else
+            {
+                Assert.Same(cleanupFailure, actual!.Data[DeploymentEngine.ExportTemporaryCleanupFailureKey]);
+                Assert.Contains("Export temporary cleanup failed (HRESULT 0x80070020).", diagnostics.ToString(), StringComparison.Ordinal);
+                Assert.DoesNotContain(temporary, diagnostics.ToString(), StringComparison.Ordinal);
+                Assert.Equal(temporary, Assert.Single(Directory.GetFiles(fixture.Root, ".*.tmp")));
+            }
+
+            Assert.Empty(fixture.Service.Writes);
+            Assert.Equal(0, fixture.SecretReads);
+        }
+        finally
+        {
+            temporaryReader?.Dispose();
+            probe.ReleaseReader();
+            probe.ResumeMove();
+            probe.ResumeCleanup();
+            await Record.ExceptionAsync(() => publication);
+        }
+
+        probe.Dispose();
+        Assert.Equal(0, probe.ActiveResources);
+        fixture.Engine.WriteExport(Fixture.Organization, path);
+        AssertCompleteAssemblySnapshot(path);
+    }
+
+    /// <summary>
     /// 唯讀目的檔是真實永久拒絕，不得被清除屬性、吞錯或無限等待；必須有限返回同一
     /// UnauthorizedAccessException，保留舊快照及屬性，並清除本次候選。finally 只還原測試檔屬性。
     /// </summary>
@@ -206,7 +282,7 @@ public sealed class DeploymentExportPublicationTests
 
     /// <summary>
     /// 本案例的真實鎖與只讀例外觀察 owner。只觀察單一 Task.Run 內的發布執行緒；
-    /// 首次失敗完成 TCS 後最多等五秒，讓測試在產品重試計時前驗證完整候選，再明確放行。
+    /// 首次搬移或啟用的清理失敗完成 TCS 後最多等五秒，隔離測試觀察與產品重試計時。
     /// 例外去重只保留最近一個物件，沒有無界集合。測試必須先解鎖、放行並 await 工作，
     /// 再 Dispose 解除全域事件、關閉唯一讀取 handle 及釋放屏障，不遺留等待執行緒。
     /// </summary>
@@ -215,6 +291,8 @@ public sealed class DeploymentExportPublicationTests
         private readonly string path;
         private readonly TaskCompletionSource<Exception> firstFailure = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly ManualResetEventSlim resumeMove = new(initialState: false);
+        private readonly TaskCompletionSource<Exception>? firstCleanupFailure;
+        private readonly ManualResetEventSlim? resumeCleanup;
         private FileStream? reader;
         private Exception? lastObserved;
         private int publishingThread;
@@ -226,23 +304,32 @@ public sealed class DeploymentExportPublicationTests
         /// <summary>僅對本案例目的檔選擇性持有讀取鎖；訂閱由此 owner 的 Dispose 唯一解除。</summary>
         /// <param name="path">Fixture 獨占的合成 export 路徑。</param>
         /// <param name="holdReader">true 以 Share.Read 拒絕刪除共享；false 只觀察唯讀故障。</param>
-        internal WindowsMoveProbe(string path, bool holdReader)
+        /// <param name="observeCleanup">是否為本案例額外擁有暫存刪除的例外屏障。</param>
+        internal WindowsMoveProbe(string path, bool holdReader, bool observeCleanup = false)
         {
             this.path = path;
+            if (observeCleanup)
+            {
+                firstCleanupFailure = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                resumeCleanup = new(initialState: false);
+            }
             if (holdReader) reader = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-            AppDomain.CurrentDomain.FirstChanceException += ObserveMoveFailure;
+            AppDomain.CurrentDomain.FirstChanceException += ObserveFileFailure;
             observing = 1;
         }
 
         /// <summary>真正框架搬移第一次失敗才完成，不依賴任意延遲或檔案建立通知猜測時序。</summary>
         internal Task<Exception> FirstFailure => firstFailure.Task;
+
+        /// <summary>只在設定清理注入的案例接收真實 DeleteFile 的首次例外。</summary>
+        internal Task<Exception> FirstCleanupFailure => firstCleanupFailure!.Task;
         /// <summary>本次工作實際搬移失敗次數；同一原例外再次 throw 不重複計數。</summary>
         internal int MoveFailures => Volatile.Read(ref moveFailures);
         /// <summary>自第一次受阻起計算的單調時間，與 Fixture 的合成業務時鐘無關。</summary>
         internal TimeSpan BlockedElapsed => Stopwatch.GetElapsedTime(Volatile.Read(ref blockedAt));
         /// <summary>本 owner 的讀取 handle、事件訂閱及屏障 owner 數；Dispose 後必須為零。</summary>
         internal int ActiveResources => (reader is null ? 0 : 1) + Volatile.Read(ref observing) +
-            (Volatile.Read(ref gateDisposed) == 0 ? 1 : 0);
+            (Volatile.Read(ref gateDisposed) == 0 ? (resumeCleanup is null ? 1 : 2) : 0);
 
         /// <summary>啟動唯一同步發布工作並限定觀察執行緒；呼叫端 finally 必須 await 排空。</summary>
         /// <param name="engine">只借用至本次工作返回的真實待測核心。</param>
@@ -254,13 +341,24 @@ public sealed class DeploymentExportPublicationTests
             finally { Volatile.Write(ref publishingThread, 0); }
         });
 
-        /// <summary>僅讀取本次發布的框架 MoveFile 故障，不記其他案例或產品錯誤、不改變例外。</summary>
-        private void ObserveMoveFailure(object? sender, FirstChanceExceptionEventArgs args)
+        /// <summary>僅觀察本次的真實搬移和選用清理故障；測試不改寫例外或持有其他作業的檔案。</summary>
+        private void ObserveFileFailure(object? sender, FirstChanceExceptionEventArgs args)
         {
             if (Environment.CurrentManagedThreadId != Volatile.Read(ref publishingThread) ||
                 args.Exception is not (IOException or UnauthorizedAccessException) ||
-                ReferenceEquals(lastObserved, args.Exception) ||
-                args.Exception.StackTrace?.Contains("System.IO.FileSystem.MoveFile", StringComparison.Ordinal) != true)
+                ReferenceEquals(lastObserved, args.Exception))
+                return;
+            var stack = args.Exception.StackTrace;
+            if (firstCleanupFailure is not null &&
+                (stack?.Contains("System.IO.FileSystem.DeleteFile", StringComparison.Ordinal) == true ||
+                 stack?.Contains("DeploymentEngine.DeleteExportTemporary", StringComparison.Ordinal) == true ||
+                 stack?.Contains("System.IO.File.Delete", StringComparison.Ordinal) == true))
+            {
+                if (firstCleanupFailure.TrySetResult(args.Exception))
+                    resumeCleanup!.Wait(TimeSpan.FromSeconds(5));
+                return;
+            }
+            if (stack?.Contains("System.IO.FileSystem.MoveFile", StringComparison.Ordinal) != true)
                 return;
             lastObserved = args.Exception;
             Interlocked.Increment(ref moveFailures);
@@ -275,6 +373,9 @@ public sealed class DeploymentExportPublicationTests
         /// <summary>完成首次故障的快照斷言後放行；必須在 await 發布前呼叫，finally 亦可重複放行。</summary>
         internal void ResumeMove() => resumeMove.Set();
 
+        /// <summary>允許首次清理失敗繼續傳遞，finally 可重複呼叫以保證合成工作排空。</summary>
+        internal void ResumeCleanup() => resumeCleanup?.Set();
+
         /// <summary>屏障確認已受阻後才解鎖；原子移交 handle 讓正常及 finally 清理可以重複執行。</summary>
         internal void ReleaseReader() => Interlocked.Exchange(ref reader, null)?.Dispose();
 
@@ -282,9 +383,13 @@ public sealed class DeploymentExportPublicationTests
         public void Dispose()
         {
             if (Interlocked.Exchange(ref observing, 0) != 0)
-                AppDomain.CurrentDomain.FirstChanceException -= ObserveMoveFailure;
+                AppDomain.CurrentDomain.FirstChanceException -= ObserveFileFailure;
             ReleaseReader();
-            if (Interlocked.Exchange(ref gateDisposed, 1) == 0) resumeMove.Dispose();
+            if (Interlocked.Exchange(ref gateDisposed, 1) == 0)
+            {
+                resumeMove.Dispose();
+                resumeCleanup?.Dispose();
+            }
         }
     }
 }

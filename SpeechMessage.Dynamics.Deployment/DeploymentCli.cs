@@ -1,6 +1,7 @@
 /*
  * 檔案整體說明
  *
+ * 例外診斷沿用單一命令的原始錯誤，匯出暫存回收失敗只補充數字代碼，不輸出路徑或資料。
  * 目的與定位：本檔是部署工具的共同命令入口，讓P0 Plugin註冊與P1結構操作共用既有connector、
  * 組織白名單、固定artifacts邊界、寫鎖及終端例外回報；P2 Channel命令在清單路由前分流。
  *
@@ -588,7 +589,10 @@ internal static partial class DeploymentCli
         }
     }
 
-    /// <summary>只輸出有限 SDK 數字碼與 seed 的安全識別，不展開任何原始例外本文。</summary>
+    /// <summary>
+    /// 只輸出有限 SDK 數字碼、匯出／暫存清理 HRESULT 與 seed 安全識別，
+    /// 不展開原始例外本文或本機路徑，輸出錯誤也不取代原命令失敗。
+    /// </summary>
     /// <param name="exception">命令失敗的原始或 seed 識別例外。</param>
     /// <param name="output">CLI 命令 owner 持有的摘要 writer。</param>
     internal static void WriteSupplementalFailureDiagnostics(Exception exception, TextWriter output)
@@ -611,6 +615,12 @@ internal static partial class DeploymentCli
                 if (!visited.Add(current))
                 {
                     continue;
+                }
+
+                if (current.Data[DeploymentEngine.ExportTemporaryCleanupFailureKey] is Exception cleanupFailure)
+                {
+                    output.WriteLine(
+                        $"Export failed (HRESULT 0x{current.HResult:X8}). Export temporary cleanup failed (HRESULT 0x{cleanupFailure.HResult:X8}).");
                 }
 
                 if (current is LivePreparationFailure preparation)
