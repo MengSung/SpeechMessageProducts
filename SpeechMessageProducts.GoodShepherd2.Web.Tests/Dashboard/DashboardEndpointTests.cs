@@ -3,16 +3,18 @@
 目的與定位：G4-4 完整 Program、F6 靜態分支及 Kestrel 離線測試，以實際 URL 核對兩數、營運授權與請求零 D365。
 主要功能與流程：借用既有 Product Host fixture 及官方 LINE 驗證回覆替身，F8、快照與排程使用當案具名替身。
 注入非營運、Self、錯平台、快照讀取中撤權或改綁、資料端失效、錯 audience、未啟用及路徑繞射。
-斷言只對授權者送兩數，HTTP 不觸發聚合來源。並行驗甲乙教會與單一營運範圍，再同程序換營運範圍驗隔離及連線基線。
+並以真 G4-3 純值服務及合成帳本驗同一批次的兩教會可用餘額，缺據不發布。HTTP 不觸發聚合來源。並行驗甲乙教會與單一營運範圍，再同程序換營運範圍驗隔離及連線基線。
 使用邊界與維護：每案先排空 loopback Host 再釋放 SDK／HTTP 及本機暫存。工作只手動觸發合成排程，
 資料均合成，無測試站、正式執行身分或遠端 D365、SQL、LINE。
 */
 using System.Net;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Moq;
 using SpeechMessage.Access;
 using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.Dashboard;
+using SpeechMessageProducts.GoodShepherd.Core.Quota;
 using SpeechMessageProducts.GoodShepherd2.Web.Dashboard;
 using SpeechMessageProducts.GoodShepherd2.Web.Menus;
 using SpeechMessageProducts.GoodShepherd2.Web.Tests.TestSupport;
@@ -56,6 +58,77 @@ public sealed class DashboardEndpointTests
         Assert.Equal(325, json.RootElement.GetProperty("remainingMessageQuota").GetInt64());
         Assert.Equal(1, dependencies.SourceReads);
     }
+
+    /// <summary>
+    /// 完整 Host 讓真 G4-3 服務驗教會帳本回條，排程才交 G4-4 聚合。HTTP 只讀已發布結果並每次核 F8。
+    /// 第二間教會缺據時整輪停止，兩種結果均禁止改查 Channel 累計或從 HTTP 從頭讀帳本。
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ScheduledDashboardUsesOnlySameLedgerChurchBalances(bool missingChurch)
+    {
+        using var host = Host(true, out var dependencies);
+        var queryA = new QuotaChurchBalanceQuery(Scope.OrganizationId, Scope.Product, GoodShepherd2TestHost.ChurchA,
+            202612, BindingId, SampleTime);
+        var queryB = queryA with { ChurchId = GoodShepherd2TestHost.ChurchB };
+        var quota = new Mock<IQuotaLedger>(MockBehavior.Strict);
+        var rowA = new QuotaChurchBalanceReading(queryA, Guid.NewGuid(), 100, 40, 11);
+        var rowB = new QuotaChurchBalanceReading(queryB, Guid.NewGuid(), 300, 75, 30);
+        quota.Setup(port => port.ReadChurchBalanceFactsAsync(queryA, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(rowA);
+        quota.Setup(port => port.ReadChurchBalanceFactsAsync(queryB, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(missingChurch ? null : rowB);
+        var balances = new QuotaLedgerService(quota.Object);
+        dependencies.SourceProjection = async (scope, ct) =>
+        {
+            var balanceA = await balances.ReadChurchBalanceAsync(queryA, ct);
+            var balanceB = await balances.ReadChurchBalanceAsync(queryB, ct);
+            DashboardSourceRow[] quotas = balanceA is not null && balanceB is not null
+                ?
+                [
+                    new(balanceA.Query.ChurchId, scope, balanceA.AvailableUnits),
+                    new(balanceB.Query.ChurchId, scope, balanceB.AvailableUnits)
+                ]
+                : [];
+            return new DashboardSourceBatch(scope, BindingId, 31, SampleTime, quotas.Length == 2,
+                [new(Guid.NewGuid(), scope, 7)], quotas);
+        };
+        await host.InitializeAsync();
+
+        using var unauthorized = await RequestAsync(host, "synthetic-apply-token-b");
+        Assert.Equal(HttpStatusCode.Forbidden, unauthorized.StatusCode);
+        Assert.Equal(0, dependencies.SnapshotReads);
+        Assert.Empty(quota.Invocations);
+
+        using var jobScope = host.Services.CreateScope();
+        var job = Assert.Single(jobScope.ServiceProvider.GetServices<IScheduledJobHandler>(),
+            handler => handler.Name == "operations-dashboard");
+        var work = Assert.Single(dependencies.Schedule);
+        if (missingChurch)
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => job.ExecuteAsync(work.Scope, "{}", CancellationToken.None));
+            Assert.Null(dependencies.Latest);
+            using var unavailable = await RequestAsync(host, OperatorToken);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailable.StatusCode);
+            Assert.Empty(await unavailable.Content.ReadAsStringAsync());
+        }
+        else
+        {
+            await job.ExecuteAsync(work.Scope, "{}", CancellationToken.None);
+            using var response = await RequestAsync(host, OperatorToken);
+            await AssertCountsAsync(response, 7, 244);
+        }
+
+        quota.Verify(port => port.ReadChurchBalanceFactsAsync(queryA, It.IsAny<CancellationToken>()), Times.Once);
+        quota.Verify(port => port.ReadChurchBalanceFactsAsync(queryB, It.IsAny<CancellationToken>()), Times.Once);
+        quota.VerifyNoOtherCalls();
+        Assert.Equal(1, dependencies.SourceReads);
+        Assert.Equal(1, dependencies.SnapshotReads);
+        Assert.Equal(0, host.LeaseAcquires);
+        Assert.Equal(0, host.ActiveLeases);
+    }
+
 
     /// <summary>先擺一筆完整的合成快照，同時要求來源任何被叫都丟錯。重複 HTTP 仍不查 SDK。</summary>
     [Fact]
@@ -447,6 +520,8 @@ public sealed class DashboardEndpointTests
         public DashboardSnapshot? Latest { get => Volatile.Read(ref latest); set => Volatile.Write(ref latest, value); }
         /// <summary>來源在 API 熱路徑不能被呼叫。</summary>
         public bool FailSource { get; set; }
+        /// <summary>由跨工作包案例擁有的合成來源接點，交真額度核心驗證後的純值。</summary>
+        public Func<DashboardScope, CancellationToken, Task<DashboardSourceBatch>>? SourceProjection { get; set; }
         /// <summary>一次權威 F8 重新檢查回傳的範圍。</summary>
         public ScopeLevel GrantedScope { get; set; } = ScopeLevel.Tenant;
         /// <summary>注入異平台的授權證據。</summary>
@@ -487,6 +562,7 @@ public sealed class DashboardEndpointTests
             Interlocked.Increment(ref sourceReads);
             if (FailSource) throw new InvalidOperationException("HTTP attempted to read authoritative bulk source.");
             Assert.Equal(scope, input);
+            if (SourceProjection is { } projection) return projection(input, ct);
             return Task.FromResult(new DashboardSourceBatch(scope, CurrentDataBindingId, 23, SampleTime, true,
                 [new(Guid.NewGuid(), scope, 4), new(Guid.NewGuid(), scope, 3)],
                 [new(GoodShepherd2TestHost.ChurchA, scope, 125), new(GoodShepherd2TestHost.ChurchB, scope, 200)]));
