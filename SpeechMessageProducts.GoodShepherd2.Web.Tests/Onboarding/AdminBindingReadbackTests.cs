@@ -2,7 +2,7 @@
  * 檔案整體說明
  * 目的與定位：用合成 Dataverse 列驗 G1-5 的管理員綁定讀回，保護受限實機入口的判定條件。
  * 主要流程：提供本輪教會、配發、邀請、Contact 及 F8 角色，逐案注入不同 Channel、原事件不符、
- * 舊兌換、重複 Contact、錯教會或角色停用；已發布中繼資料另驗綁定欄的長度與稽核。
+ * 同一 Channel 的異教會邀請、由不同 Contact 兌換、舊兌換、重複 Contact 或角色停用；已發布中繼資料另驗綁定欄長度與稽核。
  * 每個案例只有當次的記憶體資料與嚴格 SDK 替身，另注入原事件稽核缺失、錯配與重複，並驗證原回覆遺失後的唯讀續查。
  * 使用邊界與維護：不連測試組織、不寫入資料、不啟動工作。接受案例必須通過完整關聯；
  * 拒絕案例不將既有或其他教會的資料發布為本輪證據。查詢紀錄只在個別測試存活。
@@ -24,6 +24,8 @@ public sealed class AdminBindingReadbackTests
     [InlineData("matching", true)]
     [InlineData("old-redemption", false)]
     [InlineData("wrong-invite-channel", false)]
+    [InlineData("foreign-invite-on-same-channel", false)]
+    [InlineData("invite-used-by-another-contact", false)]
     [InlineData("wrong-event", false)]
     [InlineData("wrong-subject", false)]
     [InlineData("wrong-slot-owner", false)]
@@ -50,6 +52,7 @@ public sealed class AdminBindingReadbackTests
         const string binding = "cba33fc148696b94778250ecc69eeeb2c4ebf954e12a4b75bb4cb69354f96c88";
         const string digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
         var church = Guid.Parse("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+        var otherChurch = Guid.NewGuid();
         var channel = Guid.NewGuid();
         var slot = Guid.NewGuid();
         var invite = Guid.NewGuid();
@@ -69,9 +72,9 @@ public sealed class AdminBindingReadbackTests
         });
         ArrangeRow(sdk, new Entity("new_memberinvite", invite)
         {
-            ["new_tenantid"] = new EntityReference("account", church), ["new_purpose"] = new OptionSetValue(100000000),
+            ["new_tenantid"] = new EntityReference("account", fault == "foreign-invite-on-same-channel" ? otherChurch : church), ["new_purpose"] = new OptionSetValue(100000000),
             ["new_channelid"] = new EntityReference("new_linechannel", fault == "wrong-invite-channel" ? Guid.NewGuid() : channel),
-            ["new_usedbycontactid"] = new EntityReference("contact", contact),
+            ["new_usedbycontactid"] = new EntityReference("contact", fault == "invite-used-by-another-contact" ? Guid.NewGuid() : contact),
             ["new_usedon"] = fault == "old-redemption" ? start.AddSeconds(-1) : used,
             ["new_expireson"] = start.AddDays(1),
             ["new_redeemoperationid"] = (fault == "wrong-event" ? Guid.NewGuid() : operation).ToString("D"),
@@ -133,6 +136,13 @@ public sealed class AdminBindingReadbackTests
         }
 
         Assert.Equal(expected, run.Matches(sdk.Object, CancellationToken.None));
+        // Channel 相同時仍以邀請的教會與實際兌換人為準；拒絕前不得讀其他綁定資料。
+        if (fault is "foreign-invite-on-same-channel" or "invite-used-by-another-contact")
+        {
+            sdk.Verify(service => service.Retrieve(It.Is<string>(table => table != "account" && table != "new_memberinvite"),
+                It.IsAny<Guid>(), It.IsAny<ColumnSet>()), Times.Never);
+            sdk.Verify(service => service.RetrieveMultiple(It.IsAny<QueryBase>()), Times.Never);
+        }
     }
 
     /// <summary>保護 CR-A-007 的已發布唯一鍵及欄位稽核。注入未啟用鍵、資料表或欄位未啟用稽核、長度錯誤及欄位錯配，並驗證中繼資料查詢次數。</summary>

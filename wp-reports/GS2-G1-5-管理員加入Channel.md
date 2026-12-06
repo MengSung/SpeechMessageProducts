@@ -2,6 +2,8 @@
 
 ## CX-024 管理員邀請兌換
 
+- 2026-12-06 08:39 Asia/Taipei (UTC+08:00)｜CX-024 以同一正式 Channel 注入異教會邀請，另注入正式邀請由不同 Contact 兌換。兩案均拒絕，並在取得任何配發、Contact、角色或稽核前停止。Web Release 定向 38／38，回執 G1-5/cx024-readback-isolation-20261206-083820/summary.json，SHA-256 25D40308CB87BBC8EE8986D932652386D3C7708759AB81C26B398DC81EC06BE8。本輪驗證的是綁定後讀回守門。首次無 Contact 的教會定位、持久交易、回滾及實機仍待。外部雙模型審查因供應商額度不足未完成。
+
 2026-12-06 08:31 Asia/Taipei (UTC+08:00)｜已核對 GS2-B-CX017-ADMIN-TXN-CR-001 的使用者採用紀錄，以及線 B 的 GS2-B-CX024-REVIEW-001。共用交易已登錄待 01 §3 審查與審後核定。線 C 的 GS2-C-CX026-030-HANDOFF-001 另確認 CX-026 的測試結構窗口，範圍為 goodshepherd20 的 CR-A-007／CR-B-003 四欄一鍵與方案納入。已發布欄位、Lookup、稽核、鍵 Active 與執行權限仍待回執。
 
 - **原事件**：線 B 候選 `e72d2c7f4` 的文字入口以已驗 Webhook 的 Channel、教會和原 `webhookEventId` 等資料導出伺服器作業 ID。`InviteRedeemRequest` 帶作業 ID，現行 `InviteRedemption` 無此欄位。受審契約須讓同一作業連回原事件，回覆遺失時以原範圍唯讀查證。

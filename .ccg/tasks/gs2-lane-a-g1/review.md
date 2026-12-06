@@ -1,5 +1,7 @@
 # 線 A G1 審查紀錄
 
+- 2026-12-06 08:39 Asia/Taipei (UTC+08:00)｜CX-024 以同一正式 Channel 注入異教會邀請，另注入正式邀請由不同 Contact 兌換。兩案均拒絕，並在取得任何配發、Contact、角色或稽核前停止。Web Release 定向 38／38，回執 G1-5/cx024-readback-isolation-20261206-083820/summary.json，SHA-256 25D40308CB87BBC8EE8986D932652386D3C7708759AB81C26B398DC81EC06BE8。本輪驗證的是綁定後讀回守門。首次無 Contact 的教會定位、持久交易、回滾及實機仍待。外部雙模型審查因供應商額度不足未完成。
+
 - 2026-12-06 08:31 Asia/Taipei (UTC+08:00)｜CX-024 接 GS2-B-CX024-REVIEW-001 與 GS2-C-CX026-030-HANDOFF-001。現有原邀請、範圍與原宮格的離線定向 36／36；原作業尚未由共用結果向下游傳遞，同 Channel 多教會且首次無 Contact、四項同事務及發布讀回仍待。證據 G1-5/cx024-lane-a-baseline-20261206-082610/summary.json，SHA-256 20B7D0621B6F1897B8E4994A201EBCD605AE5E485751BBD2F4BE7A4686914670。外部雙模型審查因供應商額度不足未完成。
 
 - 2026-12-06 02:25 Asia/Taipei (UTC+08:00)｜G1-0a 已補齊 01A 對照，候選 cfb89aaa6 的定向 Web Release 12／12，含匿名例外方法及 Host 資源釋放。沿用 d0b861591 既有測試站部署及嚴格 HTTPS 200 回執。摘要 G1-0a/01a-criterion-reconciliation-20261206-022355/summary.json，SHA-256 3A919C7CADB9109D781130E8E4EEE59A9216CE8A90A84BFE58655C34B1BE0027。無新部署。外部雙模型審查因供應商額度不足未完成。
