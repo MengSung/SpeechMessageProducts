@@ -7,7 +7,7 @@
 window.GS2_PROGRESS = window.GS2_PROGRESS || {};
 window.GS2_PROGRESS.B = {
   lane: 'B',
-  lastUpdated: '2026-12-06T14:26:07+08:00',
+  lastUpdated: '2026-12-06T15:16:32+08:00',
   packages: {
     'G1-4': { status: '自動測試通過（實機待補）', started: '2026-12-04 01:39 Asia/Taipei (UTC+08:00)', finished: '2026-12-06 13:25 Asia/Taipei (UTC+08:00)', commit: '7ee422718', pending: '05 第一輪結案。T01、手機、維運與外審見第二輪待補清冊。G1-4 單包已合併，離線 Release 32 組 13,424/13,424。CX-013 共用實作 Claude 單模型審查通過，已審 5e86e5447 以目前已提交整合基底重驗為 7cdfbe108，單線全方案 Release 13,242/13,242，三線組合 13,411/13,411。線 B HEAD 全方案離線另重跑 13,155/13,155，原匯出鎖定回歸通過。實機待核定相容部署、同輪三鎖、操作者與時段及站內權限確認。整組另待 g201 同教會帶領關聯及已提交主題色的原換版作業。已補建立、換版與清理逐版主鍵回執，離線 117/117，Web 1,246/1,246。F4 與逐版回執同樹定向 121/121、Web 1,133/1,133。M2 另待核定測試資料實體清理。', report: 'wp-reports/GS2-G1-4-租戶宮格產製與QR.md' },
     'G1-6': { status: '自動測試通過（實機待補）', started: '2026-12-05 03:07 Asia/Taipei (UTC+08:00)', finished: '2026-12-06 13:29 Asia/Taipei (UTC+08:00)', commit: '38cd757e4', pending: '05 第一輪結案。已合併至 38cd757e4，Release 32 組 13,683/13,683，01B 七項具名通過，LocalDB 零殘留。F7 素材根與 ACL 已核對，平台 SQL、T01 與外部安全審查待補。C-047 管理中心第二位管理員邀請已接並通過離線驗證，線 A 端點本機配對 2/2，待正式持久發碼與有效管理員指派。角色管理中心、F7 回收、F4 待辦恢復與七天單次交接規則已離線驗證。角色提交至合成宮格確認 59 秒。Logo 更新已離線讀到同版署名及原宮格換版資料，T01 待實測。交接接手者有效回執已交 A、C，Core 邀請雙目標各 7/7，Web F8 31/31。仍待 CX-017 持久發碼與接手者讀回、CX-025 B 已核定設計方向，實際營運權限、發碼與接手依 CX-024 權威交易及實機讀回。', report: 'wp-reports/GS2-G1-6-教會設定與權限管理.md' },
@@ -23,6 +23,8 @@ window.GS2_PROGRESS.B = {
     'G5-4': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' }
   },
   log: [
+    '2026-12-06 15:16 Asia/Taipei (UTC+08:00)｜44a7bcb5b 疊合 c9f99157e 與 G1-9 原 Channel 唯讀候選，在整合 625db8770 上串行 Release 全方案 32 組 14,073／14,073，零失敗。13:16 的 Windows 匯出讀鎖案例與持續讀鎖回歸均通過。G2-1 疊合候選 fa34f64d6 另待複驗。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-9/r1-cx026-combined-20261206/summary.json，SHA-256 2F049BFCC2C270BE88FC1FD958C0DFC12EC8C7BD36CE9F5ED5D9B10581079887。',
+    '2026-12-06 14:55 Asia/Taipei (UTC+08:00)｜G1-7 c9f99157e 原邀請定位，重基前定向 89／89。已讀回 CX-026 四欄及 Active 鍵，CX-024 持久交易及 CR-B-005 原 F9 同案交易續作。',
     '2026-12-06 14:26 Asia/Taipei (UTC+08:00)｜G1-7／G1-9 疊合全方案 Release 14,050／14,050。G2-1 離線 Core 雙目標各 661／661、Web 1,477／1,477。',
     '2026-12-06 14:10 Asia/Taipei (UTC+08:00)｜G1-7／G1-9 疊合 Web 1,789／1,789。G2-1 離線 Core 兩目標各 660／660。G3-3 一頁規格已保存。',
     '2026-12-06 13:29 Asia/Taipei (UTC+08:00)｜G1-6 依 05 §2 結案為自動測試通過（實機待補）。',

@@ -6,8 +6,9 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "review",
-  "nextAction": "記錄 Claude-only 審查限制並完成首日介面切片本地 Critical/High 自審",
+  "nextAction": "接 CX-024 原事件及權威交易、CR-B-005 原 F9 同案交易，複驗 G1-9 44a7bcb5b；用 CX-033 已部署測試站沿原程序核對 SQL 權限與三鎖。G2-1 續辦權威出席與 Reply。",
   "createdAt": "2026-12-04T01:39:09+08:00",
   "branch": "gs2/lane-b",
-  "trellisTask": ".trellis/tasks/12-04-12-04-gs2-g1-lane-b"
+  "trellisTask": ".trellis/tasks/12-04-12-04-gs2-g1-lane-b",
+  "r1Cx026Handoff": "2026-12-06 14:55 Asia/Taipei (UTC+08:00)｜已核對 GS2-C-R1-CX026-READBACK-001。14:40 已發布 SDK 讀回 Contact 綁定欄與單欄 Active 鍵、邀請原 Channel Lookup／原作業／主體摘要、一衍生欄及雙端關聯。兩來源等值，phase verify 皆 0，只新增 1／1；原 apply 回 1 後未重試。回執 SHA-256 DEEFB185CE76F6136162DCB39F1D44872D587FFFF82627333449A5AE22C167D1。此證據供 CX-024 交易接線。 G1-7 候選 c9f99157e 已重基至 625db8770，含原 Flex 導向已驗 LIFF 明選及專用原卡／人工決定入口。新增首次無 Contact 的原邀請定位，以唯一雜湊讀原教會、原 Channel 與列版本，同租約核對現行配發。雙教會共用同 Channel 並行、舊列、錯配發、重複、取消與釋放已通過；引入定位後定向 89／89（重基前 8a32af9c0）。持久發碼與兌換、同作業四項交易及 F9 同案提交仍待接線。 線 C 14:52 已在 GoodShepherd2Test 受控部署 625db8770，CX-033 三個公開欄位及 Readiness 200 已讀回，原 IIS 與 profile 保全。回執 SHA-256 976D73600DF8392D7E36769FED5041A05539B951E1FB387F5C5D4FC69E292A2D。CX-007 仍待原站程序 SQL 寫入權限、同輪三鎖與單張探測。"
 }

@@ -17,3 +17,7 @@
 ## 範圍邊界
 
 這是首日介面與記憶體假服務切片，未驗證 F4 SQL 排程、LINE 佈建、alias、圖片、D365 讀回或測試環境實機；不能代表 G1-4 完成。需於 G1-4 全包完成前取得外部審查或依 02 §4 進一步記錄未取得外部審查。
+
+2026-12-06 14:55 Asia/Taipei (UTC+08:00)｜CX-024 首次定位的 Release 定向 89／89，含同 Channel 雙教會、故障標記後歸還及取消不借租約。檔案文件 2,854 檔及兩個變更 C# 位元組通過。正式持久交易及跨程序唯一性未驗。外部雙模型審查因供應商額度不足未完成。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-7/r1-invite-origin-20261206/origin-green.trx。
+
+2026-12-06 15:16 Asia/Taipei (UTC+08:00)｜44a7bcb5b 疊合 c9f99157e 與 G1-9 原 Channel 唯讀候選，在整合 625db8770 上串行 Release 全方案 32 組 14,073／14,073，零失敗。13:16 的 Windows 匯出讀鎖案例與持續讀鎖回歸均通過。G2-1 疊合候選 fa34f64d6 另待複驗。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-9/r1-cx026-combined-20261206/summary.json，SHA-256 2F049BFCC2C270BE88FC1FD958C0DFC12EC8C7BD36CE9F5ED5D9B10581079887。
