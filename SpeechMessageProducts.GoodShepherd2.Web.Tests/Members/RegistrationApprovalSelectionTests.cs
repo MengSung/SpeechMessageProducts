@@ -1,0 +1,263 @@
+/*
+檔案整體說明
+目的與定位：CX-035 A 的離線驗收，演練原 Flex 開啟已驗 LIFF 選人後，由原 F9 卡確認同一審核意圖。
+主要功能與流程：以既有 F9 解析器和每次測試獨立的合成 SDK 驗證選擇、憑證、原決定、冪等續作與宮格確認。
+使用邊界與維護：合成 SDK 只持有一件原案，原子讀寫由該案例的鎖保護。資料與事件均只在單一案例存續，
+無連線、共享狀態、背景工作或真實憑證。注入交易已提交但回覆遺失，斷言先對帳且不重做決定。
+時間以合成 UTC 的原決定及供應商確認為準。結果只證明離線契約，正式交易與 LINE 讀回另驗。
+*/
+using System.Security.Cryptography;
+using SpeechMessage.Approvals;
+using Xunit;
+
+namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Members;
+
+/// <summary>以原 F9 卡和測試專用交易替身演練核定的明選流程。</summary>
+public sealed class RegistrationApprovalSelectionTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 6, 4, 50, 0, TimeSpan.Zero);
+    private const string CardToken = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    /// <summary>同名候選以正式 Contact 選擇，唯一候選仍須明選，空集合必須明示新建。</summary>
+    [Theory]
+    [InlineData("SameNameDistinctContacts")]
+    [InlineData("SingleCandidateRequiresExplicitChoice")]
+    [InlineData("ZeroCandidatesRequiresExplicitCreate")]
+    public void LiffSelection_RequiresExplicitContactOrCreate(string scenario)
+    {
+        var sdk = new SyntheticApprovalSdk(scenario == "SameNameDistinctContacts" ? 2 :
+            scenario == "SingleCandidateRequiresExplicitChoice" ? 1 : 0);
+        Assert.Null(sdk.Select(sdk.Original, null, false));
+        if (sdk.Candidates.Length > 0)
+        {
+            Assert.Null(sdk.Select(sdk.Original, Guid.NewGuid(), false));
+            var selected = Assert.IsType<Selection>(sdk.Select(sdk.Original, sdk.Candidates[^1].Id, false));
+            Assert.Equal(sdk.Candidates[^1].Id, selected.Contact);
+            Assert.False(selected.CreateNew);
+            if (sdk.Candidates.Length == 2)
+            {
+                Assert.Equal(sdk.Candidates[0].Name, sdk.Candidates[1].Name);
+                Assert.NotEqual(sdk.Candidates[0].Id, selected.Contact);
+            }
+            Assert.Equal(Result.Committed, sdk.Confirm(sdk.Original, selected, sdk.OriginalCard, Now));
+        }
+        else
+        {
+            var selected = Assert.IsType<Selection>(sdk.Select(sdk.Original, null, true));
+            Assert.Null(selected.Contact);
+            Assert.True(selected.CreateNew);
+            Assert.Equal(Result.Committed, sdk.Confirm(sdk.Original, selected, sdk.OriginalCard, Now));
+        }
+    }
+
+    /// <summary>原卡確認時注入身分或版本變動，逐案驗證沒有決定、綁定或派工寫入。</summary>
+    [Theory]
+    [InlineData("BindingChanged")]
+    [InlineData("ChannelReassigned")]
+    [InlineData("ForeignChurch")]
+    [InlineData("ReviewerChanged")]
+    [InlineData("DraftChanged")]
+    [InlineData("DraftRevisionChanged")]
+    [InlineData("AuthorizationRevoked")]
+    [InlineData("Expired")]
+    [InlineData("SelectionRevisionChanged")]
+    [InlineData("WrongApproval")]
+    [InlineData("WrongOriginalCredential")]
+    [InlineData("WrongDecision")]
+    [InlineData("WrongContinuationKey")]
+    public void OriginalCard_RejectsChangedAuthorityOrCase(string scenario)
+    {
+        var sdk = new SyntheticApprovalSdk();
+        var selected = Assert.IsType<Selection>(sdk.Select(sdk.Original, sdk.Candidates[0].Id, false));
+        var observed = sdk.Original;
+        var input = sdk.OriginalCard;
+        var now = Now;
+        switch (scenario)
+        {
+            case "BindingChanged": sdk.Current = observed with { Binding = Guid.NewGuid() }; break;
+            case "ChannelReassigned": sdk.Current = observed with { Channel = Guid.NewGuid() }; break;
+            case "ForeignChurch": observed = observed with { Church = Guid.NewGuid() }; break;
+            case "ReviewerChanged": observed = observed with { Reviewer = Guid.NewGuid() }; break;
+            case "DraftChanged": observed = observed with { Draft = Guid.NewGuid() }; break;
+            case "DraftRevisionChanged": sdk.Current = observed with { DraftRevision = observed.DraftRevision + 1 }; break;
+            case "AuthorizationRevoked": sdk.Current = observed with { Authorized = false }; break;
+            case "Expired": now = sdk.Expiry; break;
+            case "SelectionRevisionChanged":
+                Assert.NotNull(sdk.Select(sdk.Original, null, true));
+                break;
+            case "WrongApproval": input = input with { ApprovalId = Guid.NewGuid() }; break;
+            case "WrongOriginalCredential": input = input with { Token = new string('b', 64) }; break;
+            case "WrongDecision": input = input with { Decision = ApprovalDecision.Reject }; break;
+            case "WrongContinuationKey": selected = selected with { Operation = Guid.NewGuid() }; break;
+        }
+
+        Assert.Equal(Result.Rejected, sdk.Confirm(observed, selected, input, now));
+        Assert.Equal(0, sdk.Writes);
+        Assert.Null(sdk.ReadReceipt());
+    }
+
+    /// <summary>原 F9 重送及提交回覆遺失均沿原作業鍵讀回同一原決定與換宮格意圖。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OriginalCard_ReplayOrLostReply_ReadsOriginalDecisionAndIntent(bool loseReply)
+    {
+        var sdk = new SyntheticApprovalSdk();
+        var choice = Assert.IsType<Selection>(sdk.Select(sdk.Original, sdk.Candidates[0].Id, false));
+        if (loseReply)
+            Assert.Throws<TimeoutException>(() => sdk.Confirm(sdk.Original, choice, sdk.OriginalCard, Now, loseReply));
+        else
+            Assert.Equal(Result.Committed, sdk.Confirm(sdk.Original, choice, sdk.OriginalCard, Now));
+        Assert.Equal(Result.Recovered, sdk.Confirm(sdk.Original, choice, sdk.OriginalCard, Now.AddSeconds(5)));
+        var receipt = Assert.IsType<DecisionReceipt>(sdk.ReadReceipt());
+        Assert.Equal(1, sdk.Writes);
+        Assert.Equal(sdk.Original.Approval, receipt.Approval);
+        Assert.Equal(choice.Operation, receipt.Operation);
+        Assert.Equal(Now, receipt.DecidedAt);
+        Assert.Equal(ApprovalDecision.Approve, receipt.Decision);
+        Assert.Equal(1, sdk.RecoveryReads);
+    }
+
+    /// <summary>以原決定 UTC 到同 Channel 的供應商回執量測，不以排入作業或請求時間當成確認時間。</summary>
+    [Theory]
+    [InlineData(59, true, false, Result.ConfirmedWithinMinute)]
+    [InlineData(60, true, false, Result.ConfirmedWithinMinute)]
+    [InlineData(61, true, false, Result.ConfirmedLate)]
+    [InlineData(59, false, false, Result.Unknown)]
+    [InlineData(59, true, true, Result.Unknown)]
+    public void MenuProvider_ConfirmsOriginalChannelWithinMinute(int seconds, bool hasReceipt, bool wrongChannel, Result expected)
+    {
+        var sdk = new SyntheticApprovalSdk();
+        var choice = Assert.IsType<Selection>(sdk.Select(sdk.Original, sdk.Candidates[0].Id, false));
+        Assert.Equal(Result.Committed, sdk.Confirm(sdk.Original, choice, sdk.OriginalCard, Now));
+        var saved = Assert.IsType<DecisionReceipt>(sdk.ReadReceipt());
+        var provider = hasReceipt
+            ? new MenuReceipt(wrongChannel ? Guid.NewGuid() : saved.Channel, saved.Operation, Now.AddSeconds(seconds))
+            : null;
+        Assert.Equal(expected, Measure(saved, provider));
+    }
+
+    /// <summary>未知、錯作業或錯 Channel 均維持待對帳，只有可信 UTC 確認能計算實際秒數。</summary>
+    private static Result Measure(DecisionReceipt decision, MenuReceipt? provider)
+    {
+        if (provider is null || provider.Channel != decision.Channel || provider.Operation != decision.Operation ||
+            provider.ConfirmedAt.Offset != TimeSpan.Zero || provider.ConfirmedAt < decision.DecidedAt)
+            return Result.Unknown;
+        return provider.ConfirmedAt - decision.DecidedAt <= TimeSpan.FromMinutes(1)
+            ? Result.ConfirmedWithinMinute : Result.ConfirmedLate;
+    }
+
+    /// <summary>離線交易、讀回及 LINE 確認的可觀察結果。</summary>
+    public enum Result
+    {
+        /// <summary>原案或授權不符，無決定寫入。</summary>
+        Rejected,
+        /// <summary>初次提交決定與原意圖。</summary>
+        Committed,
+        /// <summary>重送只讀回同一決定與原意圖。</summary>
+        Recovered,
+        /// <summary>同 Channel 供應商確認在 60 秒以內。</summary>
+        ConfirmedWithinMinute,
+        /// <summary>供應商確認成立，但超過 60 秒。</summary>
+        ConfirmedLate,
+        /// <summary>尚無同案同範圍的確認，須讀回。</summary>
+        Unknown
+    }
+
+    /// <summary>本案例伺服器驗出的原案身分與列版本。</summary>
+    private sealed record Authority(Guid Reviewer, Guid Church, Guid Channel, Guid Draft, Guid Approval,
+        Guid Binding, int DraftRevision, bool Authorized);
+
+    /// <summary>受限選擇保存正式 Contact 或明示新建，以及原案版次與續作識別。</summary>
+    private sealed record Selection(Authority Authority, Guid? Contact, bool CreateNew, int Revision, Guid Operation);
+
+    /// <summary>合成同交易中的決定及原換宮格意圖關聯。</summary>
+    private sealed record DecisionReceipt(Guid Approval, Guid Channel, Guid Operation, ApprovalDecision Decision,
+        DateTimeOffset DecidedAt);
+
+    /// <summary>合成供應商已確認的同 Channel 作業。</summary>
+    private sealed record MenuReceipt(Guid Channel, Guid Operation, DateTimeOffset ConfirmedAt);
+
+    /// <summary>每案唯一的簡化 SDK，持有原始權威、單一選擇與唯一交易回執。</summary>
+    private sealed class SyntheticApprovalSdk
+    {
+        private readonly object transaction = new();
+        private readonly byte[] cardHash = SHA256.HashData(Convert.FromHexString(CardToken));
+        private readonly Guid operation = Guid.NewGuid();
+        private Selection? persistedSelection;
+        private DecisionReceipt? persistedReceipt;
+
+        /// <summary>建立原始待審案件與有界候選名冊，同名列使用不同正式識別。</summary>
+        internal SyntheticApprovalSdk(int candidates = 1)
+        {
+            Original = new Authority(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+                Guid.NewGuid(), 1, true);
+            Current = Original;
+            Candidates = Enumerable.Range(0, candidates).Select(_ => (Guid.NewGuid(), "同名會友")).ToArray();
+        }
+
+        internal Authority Original { get; }
+        internal Authority Current { get; set; }
+        internal (Guid Id, string Name)[] Candidates { get; }
+        internal DateTimeOffset Expiry { get; } = Now.AddMinutes(2);
+        internal int Writes { get; private set; }
+        internal int RecoveryReads { get; private set; }
+
+        /// <summary>由既有 F9 parser 處理原 Flex 核准動作。</summary>
+        internal ApprovalDecisionInput OriginalCard
+        {
+            get
+            {
+                Assert.True(ApprovalPostbackParser.TryParse($"ap={Original.Approval:N}&t={CardToken}&d=approve", out var input));
+                return input!;
+            }
+        }
+
+        /// <summary>伺服器只保存原審核人的明確選擇。替換選擇必須增加版次。</summary>
+        internal Selection? Select(Authority reviewer, Guid? contact, bool createNew)
+        {
+            lock (transaction)
+            {
+                if (reviewer != Current || reviewer != Original || !reviewer.Authorized || persistedReceipt is not null ||
+                    createNew == contact.HasValue || contact.HasValue && !Candidates.Any(row => row.Id == contact.Value))
+                    return null;
+                return persistedSelection = new Selection(reviewer, contact, createNew,
+                    (persistedSelection?.Revision ?? 0) + 1, operation);
+            }
+        }
+
+        /// <summary>以原卡憑證、已保存選擇和即時權威核對後提交或恢復。讀回遺失故障發生在保存之後。</summary>
+        internal Result Confirm(Authority reviewer, Selection choice, ApprovalDecisionInput input, DateTimeOffset now,
+            bool loseReply = false)
+        {
+            lock (transaction)
+            {
+                if (reviewer != Current || !reviewer.Authorized || persistedSelection != choice ||
+                    choice.Authority != reviewer || input.ApprovalId != reviewer.Approval ||
+                    input.Decision != ApprovalDecision.Approve || input.ReasonIndex is not null ||
+                    !CryptographicOperations.FixedTimeEquals(cardHash, SHA256.HashData(Convert.FromHexString(input.Token))))
+                    return Result.Rejected;
+                if (persistedReceipt is not null)
+                {
+                    RecoveryReads++;
+                    return persistedReceipt.Approval == input.ApprovalId && persistedReceipt.Operation == choice.Operation &&
+                        persistedReceipt.Decision == input.Decision ? Result.Recovered : Result.Rejected;
+                }
+                if (now >= Expiry || now.Offset != TimeSpan.Zero)
+                    return Result.Rejected;
+                persistedReceipt = new DecisionReceipt(reviewer.Approval, reviewer.Channel, choice.Operation, input.Decision, now);
+                Writes++;
+                if (loseReply)
+                    throw new TimeoutException("模擬原交易已提交但回覆遺失。");
+                return Result.Committed;
+            }
+        }
+
+        /// <summary>交付純值原決定與換宮格意圖，不保留呼叫者或傳輸狀態。</summary>
+        internal DecisionReceipt? ReadReceipt()
+        {
+            lock (transaction)
+                return persistedReceipt;
+        }
+    }
+}
