@@ -1,4 +1,5 @@
 {
+  "SpeechMessageProducts.GoodShepherd2.Web/Daily/Seed/verses-cuv.json": "保存 G2-1 的 500 節繁體新標點和合本公版經文。每列為穩定代碼、中文出處、原版單節經文和譯本，供授權測試組織的經文匯入使用。由同目錄產生器核對 eBible.org VPL 原始壓縮檔雜湊後確定性產出，支援 --check 核對位元組。純資料，不接觸教會身分、連線或登入資料，也不執行匯入。",
   "SpeechMessage.Dynamics.Deployment.Tests/Fixtures/gs2-cx026-wire-replay.json": "保存 CX-026 四欄一鍵首寫後的已發布純值節錄，由報告中的完整前後 wire SHA 錨定。包含四欄、名稱衍生欄、同一關聯雙端及 Active 鍵，共 610 個新增節點，並保留首寫前表序號及稽核哨兵。供離線精確補值回歸，無登入、業務列、機密或發布授權。",
   "SpeechMessageProducts.GoodShepherd2.Web/Menus/Templates/templates.json": "G1-4 唯讀來源目錄清冊，記錄核准 019 角色 PNG、010 獨立範例與兩 Logo、S-A／試用樣式來源、固定角色／版本與 11.2 熱區。啟動時須完整核對相對檔名、SHA-256、尺寸、動作、邊界及非重疊後才提供 snapshot，不含 channel secret／userId 或業務資料。",
   "wp-reports/G1-0b-health-20261204-191926/D365APP01-crm-and-sql-events-20261204-223122.json": "G1-0b 的測試主機 Windows 事件及 SQL 日誌磁碟唯讀回執。保存分段的事件計數、遮罩後的診斷文字、組織比對結果與快照行號，供維護方核對程序、嚴重性及停寫決策。範圍限核定測試主機與既有快照，非 SQL 連線、清理或維護動作的紀錄。",
