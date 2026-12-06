@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：以合成 LIFF、DOM 與同源回覆測試 G2-3 權威指派任務及結果送出。
 主要功能與流程：注入不合法清單、精度超過 JavaScript 整數的版次、傳輸遺失、未知回覆、
-版本衝突、權限撤銷及登入切換，核對正式識別與固定欄位、原決定只會依同一契約續查，
+版本衝突、權限撤銷、登入切換與同一登入換教會，核對原頁票、正式識別與固定欄位，原決定只依同一契約續查，
 畫面只顯示安全狀態，舊資料與未經授權的資料不會傳出或留在畫面。
 使用邊界與維護：每案獨立擁有合成身分、路由回覆、DOM、監聽與計時器，無外部連線。
 觸發 pagehide 後，測試用零活動計時器、零事件監聽及零任務操控項確認排空。
@@ -25,10 +25,11 @@ const largeVersion = '9007199254740993';
 const task = (id = a, version = largeVersion) => ({
     id, status: 100000000, dueAtUtc: '2026-12-06T16:05:00.1234567+00:00', version
 });
+const originalPage = 'synthetic-original-page-ticket';
 const list = (...tasks) => ({ status: 200, data: { tasks } });
 
 /** 合成回覆將未消費的 body、JWT 借用及待處理請求留給個別測試觀察。 */
-function fixture(t, reads, writes = [], { loggedIn = true } = {}) {
+function fixture(t, reads, writes = [], { loggedIn = true, pageTicket = originalPage } = {}) {
     const monitors = new Set();
     const timers = new Set();
     const calls = [];
@@ -83,8 +84,10 @@ function fixture(t, reads, writes = [], { loggedIn = true } = {}) {
         async fetch(url, options) {
             if (url === '/api/liff/config') return response({ status: 200, data: { liffId: 'synthetic' } });
             const isGet = options.method === 'GET';
-            if (isGet) assert.equal(url, base);
+            const isOpening = url === base + '/page';
+            if (isGet) assert.equal(url, calls.length === 0 ? base + '/page' : base);
             else assert.match(url, /^\/api\/gs2\/care\/[0-9a-f-]{36}\/result$/);
+            assert.equal(options.headers['X-GS2-Care-Page'], isOpening ? undefined : pageTicket);
             assert.equal(options.credentials, 'omit');
             assert.equal(options.cache, 'no-store');
             assert.equal(options.redirect, 'error');
@@ -95,7 +98,10 @@ function fixture(t, reads, writes = [], { loggedIn = true } = {}) {
             assert.ok(next, url);
             if (typeof next === 'function') return next(options.signal);
             if (next instanceof Error) throw next;
-            return response(next);
+            const answer = isOpening && next.status === 200
+                ? { ...next, data: { pageTicket, ...next.data } }
+                : next;
+            return response(answer);
         }
     });
 
@@ -132,7 +138,7 @@ function response(answer) {
         status: answer.status,
         ok: answer.status >= 200 && answer.status < 300,
         async json() { return answer.read ? answer.read() : answer.data; },
-        body: { async cancel() {} }
+        body: { async cancel() { return answer.cancel?.(); } }
     };
 }
 
@@ -278,6 +284,58 @@ test('未登入只使用同頁登入入口，換登入時不向其他主體送�
     assert.match(page.field.status.textContent, /重新開啟/);
 });
 
+test('同一登入換教會後，重讀或續查的 428 清空原任務和未確認決定', async t => {
+    const rejectBody = () => assert.fail('失配回覆不可讀取');
+    await t.test('原頁重讀失配', async sub => {
+        const page = fixture(sub, [list(task(a)), { status: 428, read: rejectBody }]);
+        await startCarePage(page.win, router);
+        await page.choose(a, '100000003', true);
+        await page.reload();
+        assert.equal(page.field.content.hidden, true);
+        assert.equal(page.field.tasks.children.length, 0);
+        assert.equal(page.field.code.value, '');
+        assert.equal(page.field.close.checked, false);
+        assert.equal(page.field.details.textContent, '');
+        assert.match(page.field.status.textContent, /重新開啟/);
+        await page.reload();
+        assert.equal(page.calls.length, 2);
+    });
+    await t.test('未知結果續查失配', async sub => {
+        let cancellationCalls = 0;
+        const page = fixture(sub, [list(task(a))], [
+            { status: 503 },
+            { status: 428, read: rejectBody, cancel() { cancellationCalls++; } }
+        ]);
+        await startCarePage(page.win, router);
+        await page.choose(a, '100000003', true);
+        await page.submit();
+        assert.equal(page.field.retry.hidden, false);
+        await page.retry();
+        assert.equal(page.field.retry.hidden, true);
+        assert.equal(page.field.content.hidden, true);
+        assert.equal(page.field.tasks.children.length, 0);
+        assert.equal(page.field.code.value, '');
+        assert.equal(page.field.close.checked, false);
+        assert.equal(page.field.details.textContent, '');
+        assert.match(page.field.status.textContent, /重新開啟/);
+        assert.equal(page.calls[1].options.body, page.calls[2].options.body);
+        assert.equal(cancellationCalls, 0);
+        assert.equal(page.calls[2].options.signal.aborted, true);
+        await page.submit();
+        await page.retry();
+        await page.reload();
+        assert.equal(page.calls.length, 3);
+    });
+});
+
+test('初次清單缺少有效頁票時不發布任何任務', async t => {
+    const page = fixture(t, [{ status: 200, data: { tasks: [task(a)], pageTicket: '' } }]);
+    await startCarePage(page.win, router);
+    assert.equal(page.field.tasks.children.length, 0);
+    assert.equal(page.field.form.hidden, true);
+    assert.match(page.field.status.textContent, /無法讀取/);
+});
+
 test('離頁取消尚未確認的送出，晚到成功只排空而不重讀或恢復頁面', async t => {
     let finish;
     let markStarted;
@@ -310,7 +368,8 @@ test('並行的兩頁分別使用已指派任務，重複點擊只產生一筆�
         complete = resolve;
         markStarted();
     })]);
-    const second = fixture(t, [list(task(b, '88')), list()], [{ status: 200 }]);
+    const second = fixture(t, [list(task(b, '88')), list()], [{ status: 200 }],
+        { pageTicket: 'another-page-ticket' });
     second.changeIdentity('other-synthetic-login', userB);
     await Promise.all([startCarePage(first.win, router), startCarePage(second.win, router)]);
     await first.choose(a, '100000000');

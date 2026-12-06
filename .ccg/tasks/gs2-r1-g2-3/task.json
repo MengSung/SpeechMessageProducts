@@ -5,8 +5,8 @@
   "complexity": "L",
   "risk": "high",
   "domain": "backend",
-  "currentPhase": "implementation",
-  "nextAction": "合成 G2-3 F4 同週快照、關懷任務、結果碼、移轉與無會友推播，待前包整合後分包提交。",
+  "currentPhase": "review",
+  "nextAction": "重放關懷包與原教會頁票候選，依 02 §4 跑整合版全方案守門。正式週回報、交易、派送與實機讀回列第二輪。外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-06T17:39:09+08:00",
   "branch": "gs2/lane-b"
 }

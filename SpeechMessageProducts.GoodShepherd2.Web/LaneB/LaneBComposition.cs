@@ -22,7 +22,7 @@ Logo 上傳需由部署明確啟用，並具備 F7、F8、F4 權威轉接及平�
 佈告讀取與管理借用固定測試組織、教會與 LIFF 組態；F8 及資料保護金鑰環由 Host 持有。
 Reply 需要行事曆與本人通知來源，並使用同一驗簽事件、配發及教會選擇。HTTP 傳輸由 Host 於停止時釋放。
 G2-1 只在教會 Channel 權威、正式出席寫入與 Reply 都接好時註冊，離線記憶體儲存不接產品。
-G2-3 關懷偵測與通知各自等待正式權威；同工派送借原 F4 工作 scope 及唯一 F5 閘道，不另開傳輸。
+G2-3 關懷頁票借同一部署金鑰環，保護當次頁面與原教會。同工派送借原 F4 工作 scope 及唯一 F5 閘道；偵測及派送各自等待正式權威。
 使用邊界與維護：此檔不從 request 選產品、組織、教會、Channel、角色或加好友 URL，不保存 Session、
 使用者、token、快取或背景工作。Options 是單一 Host 的公開部署快照；F4、LIFF actor、D365 lease、
 LINE client 與 QR stream 的生命週期各由既有共用 owner 負責，字型集合與 immutable Font 由 Host DI 唯一持有至停止；模板清冊唯讀，合成像素只在單次操作中建立並由呼叫端確定釋放。本組合入口不建立外部連線。
@@ -87,6 +87,10 @@ internal static class LaneBComposition
         {
             builder.Services.AddDataProtection();
             builder.Services.TryAddSingleton(provider => new DailyPrayerTickets(
+                provider.GetRequiredService<IDataProtectionProvider>(),
+                provider.GetRequiredService<SchedulingOptions>().OrganizationId,
+                provider.GetRequiredService<LiffOptions>().MessagingChannelKey));
+            builder.Services.TryAddSingleton(provider => new CarePageTickets(
                 provider.GetRequiredService<IDataProtectionProvider>(),
                 provider.GetRequiredService<SchedulingOptions>().OrganizationId,
                 provider.GetRequiredService<LiffOptions>().MessagingChannelKey));

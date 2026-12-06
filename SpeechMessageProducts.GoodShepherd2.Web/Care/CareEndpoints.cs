@@ -1,9 +1,12 @@
 /*
 檔案整體說明
 目的與定位：G2-3 已核身同工的 LIFF 任務清單及結果送出，供 /care 頁面消費。
-主要功能與流程：沿 F6 request actor 走專用權威擁有者，整批讀回後才發布有界、範圍相符且正式 ID 唯一的
-指派任務。寫入只接受版次十進位字串、封閉結果碼及結案旗標，依伺服器範圍、已驗 actor 與原決定生成重試鍵。
-使用邊界與維護：教會、組織與角色不能由使用者輸入。權威擁有者須在查詢及提交各自重驗現行 F8、
+主要功能與流程：初次開頁沿 F6 actor 取得專用權威擁有者的有界清冊，整批驗證範圍及正式 ID 唯一性後
+才一起發布清冊與短期頁面票。後續讀寫先驗原頁票，異教會、異操作者、失效或缺票回 428，並在該次請求
+停止讀取業務資料和寫入。結果寫入接受版次十進位字串、封閉結果碼及結案旗標，依伺服器範圍、
+已驗 actor 與原決定生成重試鍵。
+使用邊界與維護：教會、組織與角色由伺服器驗定。頁票只比對十五分鐘內的原頁範圍，
+權威擁有者須在查詢及提交各自重驗現行 F8、
 同小組與指派，持久端以版本及原操作鍵原子提交或查回。拒絕及未知皆不回會友、理由或交易內容，真實
 故障由既有 Host HTTP 邊界處理。每個 request 的 actor、純值及有界讀取緩衝只存活至該次完成，body 由 Host
 擁有；沒有快取、連線、訂閱或背景工作。離線測試驗證完整來源、正式版次、嚴格輸入及失敗回應。
@@ -76,22 +79,38 @@ internal static class CareEndpoints
                 return next(invocation);
             })
             .AddEndpointFilter<LiffAuthenticationFilter>();
+        group.MapGet("/page", (Delegate)((HttpContext context) =>
+            OpenAsync(context, context.RequestServices.GetService<ICareOperations>(),
+                context.RequestServices.GetService<CarePageTickets>())));
         group.MapGet("", (Delegate)((HttpContext context) =>
-            ReadAsync(context, context.RequestServices.GetService<ICareOperations>())));
+            ReadAsync(context, context.RequestServices.GetService<ICareOperations>(),
+                context.RequestServices.GetService<CarePageTickets>())));
         group.MapPost("/{id}/result", (string id, HttpContext context) =>
-            SubmitAsync(context, id, context.RequestServices.GetService<ICareOperations>()));
+            SubmitAsync(context, id, context.RequestServices.GetService<ICareOperations>(),
+                context.RequestServices.GetService<CarePageTickets>()));
     }
 
-    /// <summary>在整份權威來源都符合受權與唯一正式鍵前不發布任何列。</summary>
-    internal static async Task<IResult> ReadAsync(HttpContext context, ICareOperations? authority)
+    /// <summary>初次開頁。只在權威來源完整且正式識別唯一時，一起發布清冊與目前操作者的頁面票。</summary>
+    internal static Task<IResult> OpenAsync(HttpContext context, ICareOperations? authority, CarePageTickets? tickets) =>
+        ReadTasksAsync(context, authority, tickets, opening: true);
+
+    /// <summary>既有頁面重讀。原頁票必須與此次 F6 操作者相符，正式擁有者仍須重查資格及指派。</summary>
+    internal static Task<IResult> ReadAsync(HttpContext context, ICareOperations? authority, CarePageTickets? tickets) =>
+        ReadTasksAsync(context, authority, tickets, opening: false);
+
+    /// <summary>共用原子清冊投影。重讀不可重新核發頁面票或延長頁面有效期間。</summary>
+    private static async Task<IResult> ReadTasksAsync(HttpContext context, ICareOperations? authority,
+        CarePageTickets? tickets, bool opening)
     {
         if (Actor(context) is not { } actor)
             return Results.StatusCode(StatusCodes.Status403Forbidden);
-        var organization = authority?.OrganizationId ?? Guid.Empty;
-        if (authority is null || organization == Guid.Empty)
-            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
-        if (context.Request.QueryString.HasValue)
+        if (!opening && !MatchesPage(context, actor, tickets))
+            return Results.StatusCode(StatusCodes.Status428PreconditionRequired);
+        if (context.Request.QueryString.HasValue || (opening && context.Request.Headers.ContainsKey(CarePageTickets.HeaderName)))
             return Results.BadRequest();
+        var organization = authority?.OrganizationId ?? Guid.Empty;
+        if (authority is null || tickets is not { IsConfigured: true } || tickets.OrganizationId != organization)
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
 
         var ct = context.RequestAborted;
         var tasks = await authority.ReadAssignedAsync(actor, MaximumTasks, ct).ConfigureAwait(false);
@@ -119,16 +138,22 @@ internal static class CareEndpoints
         if (tasks.Count != count)
             throw new InvalidOperationException("關懷任務清單在查閱期間改變。");
 
-        return Results.Ok(new { tasks = Array.AsReadOnly(items) });
+        var snapshot = Array.AsReadOnly(items);
+        return opening
+            ? Results.Ok(new { tasks = snapshot, pageTicket = tickets.Issue(actor) })
+            : Results.Ok(new { tasks = snapshot });
     }
 
-    /// <summary>提交固定結果欄與原資料列版次，無法確認提交時只回通用失敗並由同鍵續查。</summary>
-    internal static async Task<IResult> SubmitAsync(HttpContext context, string id, ICareOperations? authority)
+    /// <summary>先驗原頁，再提交固定結果欄與原版次。結果未知時只回通用失敗並由同鍵續查。</summary>
+    internal static async Task<IResult> SubmitAsync(HttpContext context, string id, ICareOperations? authority,
+        CarePageTickets? tickets)
     {
         if (Actor(context) is not { } actor)
             return Results.StatusCode(StatusCodes.Status403Forbidden);
+        if (!MatchesPage(context, actor, tickets))
+            return Results.StatusCode(StatusCodes.Status428PreconditionRequired);
         var organization = authority?.OrganizationId ?? Guid.Empty;
-        if (authority is null || organization == Guid.Empty)
+        if (authority is null || tickets?.OrganizationId != organization)
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
         if (context.Request.QueryString.HasValue || !Guid.TryParseExact(id, "D", out var taskId) || taskId == Guid.Empty)
             return Results.BadRequest();
@@ -167,12 +192,20 @@ internal static class CareEndpoints
         };
     }
 
-    /// <summary>讀取 F6 filter 在本次呼叫提供的 actor，不保存在 request 以外的資料。</summary>
+    /// <summary>比對唯一的原頁標頭。不從 query、表單、Cookie 或呼叫端聲稱的範圍取得授權資料。</summary>
+    private static bool MatchesPage(HttpContext context, LiffActor actor, CarePageTickets? tickets)
+    {
+        var header = context.Request.Headers[CarePageTickets.HeaderName];
+        return header.Count == 1 && tickets?.Matches(actor, header[0]) == true;
+    }
+
+    /// <summary>只取 F6 於本次呼叫提供的有效 actor，範圍缺漏時不可接觸資料擁有者。</summary>
     private static LiffActor? Actor(HttpContext context)
     {
         context.Response.Headers.CacheControl = "no-store";
         context.RequestAborted.ThrowIfCancellationRequested();
-        return context.Items[LiffAuthenticationFilter.ActorItemKey] as LiffActor;
+        return context.Items[LiffAuthenticationFilter.ActorItemKey] is LiffActor actor &&
+            actor.TenantId != Guid.Empty && actor.ContactId != Guid.Empty ? actor : null;
     }
 
     /// <summary>固定 JSON 輸入結構；版次使用十進位字串以避免瀏覽器數值精度誤差。</summary>

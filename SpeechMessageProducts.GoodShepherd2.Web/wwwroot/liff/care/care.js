@@ -3,11 +3,12 @@
 目的與定位：好牧人 2.0 G2-3 關懷任務控制器，只消費目前已驗登入者的權威指派，送固定關懷結果及結案意圖。
 主要功能與流程：原子驗證並發佈有界任務，只以正式任務 ID 作選擇，日期以台北時間呈現。
 POST 只用原字串版次、固定數值結果碼與布林結案。結果不明時只允許人工用完全相同的 URL 與內容續查；
-成功才清除原決定，版本衝突則清除舊清單後要求手動重讀。
-使用邊界與維護：令牌限傳輸期間借用，當頁只暫存用於偵測換登入的主體識別與至多一個原決定。
-伺服器負責重新核對指派、角色和版次。沒有 Storage、Cookie、背景重送或跨頁資料。共用頁面 owner
-及單一子 scope 讓每次等候最多十秒，離頁或授權失效即中止在途傳輸並清除所有任務及選擇。合成測試
-核對同一原版次續查、撤銷及晚到回覆，未代表實際登入與正式資料權限驗收。
+確認成功後清除原決定並重讀，版次衝突則清除舊清單及原決定後要求手動重讀。
+使用邊界與維護：令牌限傳輸期間借用。初次權威清冊通過後，將伺服器提供的十五分鐘頁面票置於頁面記憶體，
+之後只用原票讀寫及續查。伺服器以同一 F6 身分與教會比對頁面票，並重新核對 F8、指派和版次。
+當頁最多保留一個原決定，無 Storage、Cookie、背景重送或跨頁資料。共用頁面 owner 與單一子 scope
+讓每次等候最多十秒。離頁、頁票失配或授權撤銷時中止在途傳輸並清除票、任務、選擇及原決定。
+合成測試核對同一原版次續查、換教會及晚到回覆，未代表實機資料權限驗收。
 */
 (function (root, factory) {
     'use strict';
@@ -17,6 +18,7 @@ POST 只用原字串版次、固定數值結果碼與布林結案。結果不明
     'use strict';
 
     const base = '/api/gs2/care';
+    const pageHeader = 'X-GS2-Care-Page';
     const maximumVersion = '9223372036854775807';
     const maximumTasks = 200;
     const activeStatus = new Map([[100000000, '待處理'], [100000001, '處理中'], [100000003, '已升級']]);
@@ -56,6 +58,11 @@ POST 只用原字串版次、固定數值結果碼與布林結案。結果不明
         return candidate;
     }
 
+    /** 這些回應使本頁授權失效。原頁的資料與未確認決定都要立即清除。 */
+    function pageRejected(status) {
+        return status === 401 || status === 403 || status === 428;
+    }
+
     /** 開啟該次 LIFF 關懷頁，身分失效或離頁時由單一頁面 owner 排空子請求並清理。 */
     async function startCarePage(win, router) {
         const scope = router.createPageScope(win);
@@ -64,6 +71,7 @@ POST 只用原字串版次、固定數值結果碼與布林結案。結果不明
             'close', 'submit', 'retry', 'reload'].map(key => [key, find(key)]));
         let tasks = new Map();
         let subject;
+        let pageTicket;
         let activeRequest;
         let pending;
         let busy = false;
@@ -85,6 +93,7 @@ POST 只用原字串版次、固定數值結果碼與布林結案。結果不明
         scope.addCleanup(() => {
             activeRequest?.dispose();
             subject = undefined;
+            pageTicket = undefined;
             pending = undefined;
             clearTasks();
             field.content.hidden = true;
@@ -93,7 +102,7 @@ POST 只用原字串版次、固定數值結果碼與布林結案。結果不明
             field.status.textContent = '';
         });
 
-        /** 只借用本次 ID token 並核對登入未換人，回應不讀取非成功資料本文。 */
+        /** 只借用本次 ID token 與既有頁面票，登入或教會失配時由頁面 owner 收回資料。 */
         async function request(url, body) {
             scope.assertActive();
             const token = win.liff.getIDToken();
@@ -106,15 +115,20 @@ POST 只用原字串版次、固定數值結果碼與布林結案。結果不明
             try {
                 return await owner.waitFor((async () => {
                     const headers = { Authorization: 'Bearer ' + token };
+                    if (pageTicket) headers[pageHeader] = pageTicket;
                     if (body) headers['Content-Type'] = 'application/json';
                     const response = await win.fetch(url, {
                         method: body ? 'POST' : 'GET', headers, body, credentials: 'omit',
                         cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer', signal: owner.signal
                     });
                     if (body || response.status !== 200 || owner.signal.aborted || !matches()) {
+                        const status = matches() ? response.status : 401;
+                        owner.assertActive();
+                        // 已收到拒絕就先交由頁面清除。下方 finally 會以同一 AbortSignal 回收未讀回應。
+                        if (pageRejected(status)) return { status };
                         if (response.body) await response.body.cancel();
                         owner.assertActive();
-                        return { status: matches() ? response.status : 401 };
+                        return { status: matches() ? status : 401 };
                     }
                     const data = await response.json();
                     owner.assertActive();
@@ -130,10 +144,10 @@ POST 只用原字串版次、固定數值結果碼與布林結案。結果不明
         }
 
         function stopForAuthority(status, notice = '') {
-            if (status !== 401 && status !== 403 && status !== 428) return false;
+            if (!pageRejected(status)) return false;
             scope.dispose();
             field.status.textContent = notice + (status === 403 ? '目前無權查看或處理關懷任務。' :
-                '登入或目前教會已變更，請重新開啟此頁。');
+                '關懷頁面已失效，請重新開啟此頁。');
             return true;
         }
 
@@ -142,11 +156,18 @@ POST 只用原字串版次、固定數值結果碼與布林結案。結果不明
             clearTasks();
             field.status.textContent = '正在讀取指派任務…';
             try {
-                const result = await request(base);
+                const opening = !pageTicket;
+                const result = await request(opening ? base + '/page' : base);
                 scope.assertActive();
                 if (stopForAuthority(result.status, notice)) return;
                 if (result.status !== 200) throw new Error('Care task directory unavailable');
                 const candidate = validateTasks(router, result.data);
+                if (opening) {
+                    const issued = result.data.pageTicket;
+                    if (typeof issued !== 'string' || !/^[A-Za-z0-9_-]{1,512}$/.test(issued))
+                        throw new Error('Care page ticket unavailable');
+                    pageTicket = issued;
+                }
                 if (candidate.size === 0) {
                     field.status.textContent = notice + '目前沒有待處理的指派任務。';
                     return;
