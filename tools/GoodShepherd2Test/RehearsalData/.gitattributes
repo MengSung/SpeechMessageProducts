@@ -1,0 +1,2 @@
+# M2 載入器固定驗證此會友範本的 CRLF 原始位元組 SHA-256。
+members-template.csv text eol=crlf
