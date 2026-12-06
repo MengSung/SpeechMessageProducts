@@ -9,7 +9,8 @@ lookup 目標、8 個系統型別選項與新表的 16 個 filter、21 個 step�
 使用邊界與維護：本檔無 SDK、寫入檔、網路、資料列、發布、背景工作或跨命令快取。讀取
 handle 在同一方法內關閉，數值及投影僅由當次命令保存。雜湊釘選這次已審原件，非通用授權。
 未知差異、取消、連結、原件修改或任何現場步驟舊痕跡即停止。跨程序既有 UI 由外層另取
-當次完整雙來源基準，當時程序沒有持久的 UI 原件。維護驗證使用固定八份原件的離線重播。
+當次完整雙來源基準，當時程序沒有持久的 UI 原件。維護驗證使用固定八份原件的離線重播。另有獨立唯讀觀察重播，核對同次建欄原件及前後 UI，
+保留原命令未完成狀態。新欄補足節點以這次完整位元組鎖定，不能套用其他欄。
 */
 using System;
 using System.Collections.Generic;
@@ -39,6 +40,9 @@ internal static class G3SamplingRecovery
     private const int ObjectTypeCode = 10158;
     private const string BeforeBytes = "6D11112732F0F061A9B7EC8AA6DD72A73958B8AE7C7F78AABBEE3950574D7F3B";
     private const string TableBytes = "8D1456B65EF86798E70E8120E37CEF6F43E0EDCC2E6D3444CEABE6D77EC096B7";
+    private const string ObservedColumnBytes = "2E7B117AE4D5A4FD4C4E26A479D200FE8D519D2811E8045E8B63E27BEC51BAC4";
+    private const string ObservedUiBytes = "54468F2AE6F7D3FE6363EE64E4C033FF2A722477F2361B59ED25C40A0905ECEB";
+    private static readonly Guid ObservedColumnId = new("58b47917-6ef1-f111-8cd3-00155d007916");
     private static readonly Guid OperationId = new("5bbd7278-477a-4bc0-a4c7-9182bae879e7");
     private static readonly Guid EntityId = new("cc628228-6bf1-f111-8cd3-00155d007916");
     private static readonly Guid PrimaryId = new("cd628228-6bf1-f111-8cd3-00155d007916");
@@ -68,13 +72,14 @@ internal static class G3SamplingRecovery
         Flow.Readback ObservedTable, Flow.Readback ComparisonTable, Flow.Journal Journal);
 
     /// <summary>逐份核對八個固定雜湊，按已審的 native 精確增量重播原建表收據。</summary>
-    internal static Approved ReadApproval(string repositoryRoot, string directory, CancellationToken ct)
+    internal static Approved ReadApproval(string repositoryRoot, string directory, CancellationToken ct) =>
+        ReadApprovalCore(repositoryRoot, directory, SourceFiles, ct);
+
+    /// <summary>唯讀觀察可重驗原件加固定資料夾，寫入續作仍只接受剛好八份原件。</summary>
+    private static Approved ReadApprovalCore(string repositoryRoot, string directory, IReadOnlyCollection<string> names, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        SchemaDeploymentCli.EnsureNoLinks(directory);
-        if (!Directory.EnumerateFileSystemEntries(directory).Take(SourceFiles.Length + 1).Select(Path.GetFileName)
-            .Order(StringComparer.Ordinal).SequenceEqual(SourceFiles, StringComparer.Ordinal))
-            throw Invalid();
+        RequireEntries(directory, names);
 
         var plan = ReadVerified(directory, "plan.json", "BA0C2C0AE9179965F9E421F3A8F736733B347B57E2C1B84980824BB16BC1BEB3",
             document => Deserialize<SchemaPlan>(document), ct) ?? throw Invalid();
@@ -115,6 +120,97 @@ internal static class G3SamplingRecovery
         if (next.Original != approved.CreateAttribute || next.ParentEntityId != EntityId)
             throw Invalid();
         return new(plan, approved, original, observed, comparison, recovered);
+    }
+
+    /// <summary>實機欄的唯讀觀察，包括原送出順序、正式 ID、兩來源及前後 UI 雜湊，沒有完成收據。</summary>
+    internal sealed record ColumnObservation(Approved Approval, Flow.Readback Observed, Guid ColumnId, string UiSha256,
+        int Identical, int ServerFilled, int ServerAdded);
+
+    /// <summary>只讀事件的十六份原件。新子目錄必須沒有 completion 檔或其他痕跡，不重寫任何證據。</summary>
+    internal static ColumnObservation ReadColumnObservation(string repositoryRoot, string directory, CancellationToken ct)
+    {
+        var approval = ReadApprovalCore(repositoryRoot, directory, [.. SourceFiles, ReceiptDirectory], ct);
+        var observedDirectory = Path.Combine(directory, ReceiptDirectory);
+        RequireEntries(observedDirectory,
+        [
+            "before-column-published.json", "before-column-ui.json", "before-column-working.json", "column-in-flight.json",
+            "column-published.json", "column-response.json", "column-ui.json", "column-working.json"
+        ]);
+        _ = ReadVerified<object>(observedDirectory, "before-column-published.json", TableBytes, null, ct);
+        _ = ReadVerified<object>(observedDirectory, "before-column-working.json", TableBytes, null, ct);
+        _ = ReadVerified<object>(observedDirectory, "before-column-ui.json", ObservedUiBytes, null, ct);
+        _ = ReadVerified<object>(observedDirectory, "column-ui.json", ObservedUiBytes, null, ct);
+
+        var sent = ReadVerified(observedDirectory, "column-in-flight.json",
+            "FBA3DD3A14A47F54D35D1F0346E0D4CFB633D5A4695D163F693198D3AEFF283F",
+            document => Deserialize<ReceiptAnchor>(document), ct) ?? throw Invalid();
+        var response = ReadVerified(observedDirectory, "column-response.json",
+            "C149D50E52CEA851A38A92527821BAC24995956D191ABD896510E77DB1C423C9",
+            document => Deserialize<CreatedColumn>(document), ct) ?? throw Invalid();
+        if (sent.Journal != (approval.Journal with { ColumnStatus = Flow.Status.InFlight }) ||
+            sent.JournalSha256 != SchemaFiles.HashValue(sent.Journal) ||
+            response != new CreatedColumn(OperationId, PlanSha256, EntityId, ObservedColumnId))
+            throw Invalid();
+
+        _ = ReadVerified<object>(observedDirectory, "column-published.json", ObservedColumnBytes, null, ct);
+        var after = ReadVerified(observedDirectory, "column-working.json", ObservedColumnBytes,
+            document => ReadSource(document, ct), ct) ?? throw Invalid();
+        var observed = new Flow.Readback(after, after);
+        var counts = VerifyObservedProjection(approval.Selection, approval.ObservedTable, observed, response.ColumnId, ct);
+        return new(approval, observed, response.ColumnId, ObservedUiBytes, counts.Identical, counts.ServerFilled, counts.ServerAdded);
+    }
+
+    /// <summary>
+    /// 僅比較原事件的固定正式欄。驗原送件每個已設定值、欄前後完整純值、兩來源及本次原始證據雜湊。
+    /// 補值只供說明這次讀回，這個方法沒有建立完成狀態或改變嚴格續作驗證。
+    /// </summary>
+    internal static (int Identical, int ServerFilled, int ServerAdded) VerifyObservedProjection(G3DateOnlySampling.Selection selection,
+        Flow.Readback before, Flow.Readback after, Guid columnId, CancellationToken ct)
+    {
+        if (columnId != ObservedColumnId || selection.PlanSha256 != PlanSha256 ||
+            selection.OrganizationId != new Guid("ec4d281b-bbe7-f111-8cce-00155d007916") ||
+            selection.Entity.LogicalName != Table || selection.Field.LogicalName != G3DateOnlySampling.Column)
+            throw Invalid();
+
+        RequireCurrent(before, ct);
+        var details = G3DateOnlySampling.Compare(selection, new(EntityId, PrimaryId, columnId),
+            before.Working.Wire, after.Published.Wire, after.Working.Wire, ct);
+        var identical = 0;
+        var serverFilled = 0;
+        foreach (var (path, requested) in details.RequestedAttribute)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!details.ObservedAttribute.TryGetValue(path, out var got)) throw Invalid();
+            if (got == requested) identical++;
+            else if (requested == new Scalar("null", null) && got.Value is not null) serverFilled++;
+            else throw Invalid();
+        }
+
+        var serverAdded = details.ObservedAttribute.Count - details.RequestedAttribute.Count;
+        var metadata = after.Working.Metadata;
+        var entity = metadata.Entities.Single(item => item.LogicalName == Table && item.Id == EntityId);
+        var field = entity.Fields.Single(item => item.LogicalName == G3DateOnlySampling.Column && item.Id == columnId);
+        var originalShape = metadata with
+        {
+            Entities = metadata.Entities.Select(item => item == entity
+                ? item with { Fields = item.Fields.Where(value => value.Id != columnId).ToArray() } : item).ToArray()
+        };
+        if (identical != 31 || serverFilled != 39 || serverAdded != 29 || !details.PublishedContainsSample ||
+            !SchemaPlanner.Matches(selection.Field, field, requireAudit: true) ||
+            SchemaFiles.HashValue(originalShape) != SchemaFiles.HashValue(before.Working.Metadata) ||
+            G3SamplingExecution.SourceEvidenceHash(after.Working) != ObservedColumnBytes ||
+            (!ReferenceEquals(after.Working, after.Published) && G3SamplingExecution.SourceEvidenceHash(after.Published) != ObservedColumnBytes))
+            throw Invalid();
+        return (identical, serverFilled, serverAdded);
+    }
+
+    /// <summary>檢查唯讀目錄的固定原件集合，任何額外或欠缺都不能用這次證據視為完成。</summary>
+    private static void RequireEntries(string directory, IReadOnlyCollection<string> names)
+    {
+        SchemaDeploymentCli.EnsureNoLinks(directory);
+        if (!Directory.EnumerateFileSystemEntries(directory).Take(names.Count + 1).Select(Path.GetFileName)
+            .Order(StringComparer.Ordinal).SequenceEqual(names.Order(StringComparer.Ordinal), StringComparer.Ordinal))
+            throw Invalid();
     }
 
     /// <summary>鮮讀兩來源完整位元組必須等同建表收據，含原表、主欄、原生欄、關聯及現場所有既有投影。</summary>
@@ -295,6 +391,9 @@ internal static class G3SamplingRecovery
 
     /// <summary>只從釘選的正式 SDK 建表回應讀取兩個 ID。</summary>
     private sealed record CreatedTable(Guid OperationId, string PlanSha256, Guid EntityId, Guid PrimaryId);
+
+    /// <summary>釘選的未完成欄回應仍提供正式 SDK 欄、父表及原操作身分。</summary>
+    private sealed record CreatedColumn(Guid OperationId, string PlanSha256, Guid EntityId, Guid ColumnId);
 
     /// <summary>固定診斷分類，不回顯未經驗證的中繼資料本文。</summary>
     private static InvalidDataException Invalid() => new("G3 recovery requires the exact approved 5bbd7278 incident evidence.");

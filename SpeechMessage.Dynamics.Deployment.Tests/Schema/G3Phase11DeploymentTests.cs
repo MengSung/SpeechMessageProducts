@@ -8,6 +8,7 @@
  * 隔離與生命週期：每案只擁有一個隔離的暫存目錄和兩個同步替身，無 D365、網路、秘密或業務資料。
  * 另以原 plan 和前基線驗取樣 CLI 的固定兩步；續作另讀八份實測唯讀原件，將寫入證據限定於暫存副本。
  * 注入原證據微改、無法解釋的 DateOnly wire、舊操作重跑與完整規劃的當前來源漂移，確認不作誤寫。
+ * 實測日期欄另以十六份封存檔驗 39 個 null 補值及 29 個子節點，未知值與其他欄拒絕。
  * 驗收結束先清回呼及純值再清除本案目錄。正向回歸只證明協議與同形輸入，真實伺服器預設仍須實機證據。
  */
 using System;
@@ -545,6 +546,55 @@ public sealed class G3Phase11DeploymentTests
         var uncertain = SynthesizedRecoveryColumn(approval, fieldId, unexpectedWire: true);
         Assert.Throws<InvalidDataException>(() => SchemaPlanner.CreateG3Remaining(root, approval, journal, digest,
             uncertain, uncertain, now, default));
+    }
+
+    /// <summary>只讀正式日期欄和原始 UI 雙來源。其他正式 ID 或原送件顯式值有變即拒絕。</summary>
+    [G3ObservedColumnFact]
+    public void G3_Observed_Column_Replays_Formal_Evidence_Without_Completing_The_Write()
+    {
+        var root = DeploymentCli.FindRepositoryRoot();
+        var archive = Environment.GetEnvironmentVariable("GS2_G3_OBSERVED_COLUMN_ARCHIVE")!;
+        var evidence = G3SamplingRecovery.ReadColumnObservation(root, archive, default);
+        var plan = SchemaPlanner.CreateG3ObservedRemaining(root, archive, DateTimeOffset.UnixEpoch, default);
+        Assert.Equal(new Guid("58b47917-6ef1-f111-8cd3-00155d007916"), plan.SampleColumnId);
+        Assert.Equal(371, plan.MetadataPlan.Operations.Count);
+        Assert.Equal(21, plan.MetadataPlan.Operations.Count(operation => operation.Kind == "CreateEntity"));
+        Assert.Equal(20, plan.MetadataPlan.Operations.Count(operation => operation.Kind == "CreateKey"));
+        Assert.Equal(6, plan.PendingViews.Count);
+        Assert.False(plan.HasCompletedWriteCheckpoint);
+        Assert.Equal(31, evidence.Identical);
+        Assert.Equal(39, evidence.ServerFilled);
+        Assert.Equal(29, evidence.ServerAdded);
+        Assert.Equal("54468F2AE6F7D3FE6363EE64E4C033FF2A722477F2361B59ED25C40A0905ECEB", evidence.UiSha256);
+
+        var sibling = evidence.Observed.Working.Wire.Values.ToDictionary();
+        var fieldRoot = $"new_blockeddate.Attributes[id:{evidence.ColumnId:D}]";
+        sibling[fieldRoot + ".SchemaName"] = new("System.String", "new_enddate");
+        var tampered = evidence.Observed.Working with { Wire = new(sibling) };
+        Assert.Throws<InvalidDataException>(() => G3SamplingRecovery.VerifyObservedProjection(evidence.Approval.Selection,
+            evidence.Approval.ObservedTable, evidence.Observed with { Working = tampered }, evidence.ColumnId, default));
+        Assert.Throws<InvalidDataException>(() => G3SamplingRecovery.VerifyObservedProjection(evidence.Approval.Selection,
+            evidence.Approval.ObservedTable, evidence.Observed, Guid.NewGuid(), default));
+        sibling[fieldRoot + ".SchemaName"] = new("System.String", "new_startdate");
+        sibling[fieldRoot + ".IsSecured"] = new("System.Boolean", true);
+        Assert.Throws<InvalidDataException>(() => G3SamplingRecovery.VerifyObservedProjection(evidence.Approval.Selection,
+            evidence.Approval.ObservedTable, evidence.Observed with { Working = tampered }, evidence.ColumnId, default));
+        sibling[fieldRoot + ".IsSecured"] = new("System.Boolean", false);
+        sibling[fieldRoot + ".ColumnNumber"] = new("System.Int32", 35);
+        var changedBoth = new G3SamplingContinuation.Readback(tampered, tampered);
+        Assert.Throws<InvalidDataException>(() => G3SamplingRecovery.VerifyObservedProjection(evidence.Approval.Selection,
+            evidence.Approval.ObservedTable, changedBoth, evidence.ColumnId, default));
+    }
+
+    /// <summary>只有另行提供本案正式封存原件時才跑唯讀重播。</summary>
+    public sealed class G3ObservedColumnFactAttribute : FactAttribute
+    {
+        /// <summary>原件須是隔離離線副本，測試不連線也不改動原檔。</summary>
+        public G3ObservedColumnFactAttribute()
+        {
+            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("GS2_G3_OBSERVED_COLUMN_ARCHIVE")))
+                Skip = "Original archived G3 column evidence was not provided.";
+        }
     }
 
     /// <summary>原八份封存建表證據與合成欄的案例。測試不讀取或使用正式 D365 連線。</summary>
