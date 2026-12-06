@@ -228,3 +228,5 @@
 2026-12-06 10:56 Asia/Taipei (UTC+08:00)｜M2 載入器以核定範本 SHA-256 在 HTTP 前拒絕同筆數替換，載入與生命週期 5／5。線 B G1-6 的牧養入口與 28 個原始 TRX 案例同版，彩排腳本補 If-Match。完整候選 b4ec53336b6a6e0988a52ba83f012d04364591e9 共 32 組 13683 項通過，零失敗與略過，具名測試庫零殘留。全方案 C:\ProgramData\SpeechMessage\evidence\gs2\M2\template-scope-20261206-1020\formal-gate/verification.json，SHA-256 81953DD6A02D7855282215DF6796EF319D8DBCBAB50DA1DE1636A031D2D4F031。外部雙模型審查因供應商額度不足未完成。M2 實機待 03 §6。
 
 2026-12-06 11:12 Asia/Taipei (UTC+08:00)｜GS2-B-G17-EXPORT-CLEANUP-001 的本機合成故障重現：目的檔受阻時，暫存檔的刪除錯誤覆蓋第一次搬移原例外。修正讓兩個檔案操作各有一秒有界重試；暫存永久占用時保留搬移例外並補充安全 HRESULT，未改舊快照或掃描別輪檔案。合成先紅 2／2，最後匯出套件 5／5。線 B 原環境占用者仍未知。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-0b/export-cleanup-20261206/verification.json，SHA-256 8BBE9F79614C4150278795C9A6BEDFFC32FE014E4D1E98FC55B5B5D9D6330DF9。外部雙模型審查因供應商額度不足未完成；本輪未部署或寫 D365。
+
+2026-12-06 13:51 Asia/Taipei (UTC+08:00)｜05 已原樣登錄。三包第一輪結案已合併 ad379824b，第二輪清冊已建。CX-034 平台外掛及 Xrm CAS／旗標 170／170，兩新表／影子鍵離線規劃 3／3；父 Action 登錄、時鐘、配發清冊及實機續辦。CX-033 部署測試 44／44，整合候選的乾淨樹全方案尚在執行；原站只讀 Readiness 200。外部雙模型審查因供應商額度不足未完成，列第二輪。
