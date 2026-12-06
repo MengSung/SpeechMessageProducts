@@ -1,0 +1,40 @@
+<!doctype html>
+<!--
+檔案整體說明
+目的與定位：好牧人 2.0 G1-9 的 LIFF 教會公告頁，由既有佈告欄路由開啟。
+主要功能與流程：提供可逐筆開啟的公告摘要、全文及登入、回列表、重試控制項。重用專案既有 LIFF 樣式，
+由控制器初始化官方 SDK 並向同源 API 讀取。空內容、讀取中與拒絕狀態以可朗讀的狀態區顯示。
+使用邊界與維護：靜態頁不接受網址中的會友或教會範圍，不含任何個人資料或憑證。公告只來自
+伺服器的已驗讀取並以純文字呈現。離頁清理由控制器管理，鍵盤及窄螢幕可用性以合成頁面驗證。
+-->
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>教會公告｜好牧人</title>
+    <link rel="stylesheet" href="/liff/admin/settings.css">
+    <link rel="stylesheet" href="/liff/bulletin/bulletin.css">
+    <script defer src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+    <script defer src="/liff/liff-router.js"></script>
+    <script defer src="/liff/bulletin/bulletin.js"></script>
+</head>
+<body>
+    <header class="top"><div class="shell">好牧人</div></header>
+    <main class="shell">
+        <h1>教會公告</h1>
+        <p id="bulletin-status" class="settings-feedback" role="status">正在載入公告…</p>
+        <div class="actions">
+            <button type="button" id="bulletin-login" hidden>登入 LINE</button>
+            <button type="button" id="bulletin-retry" class="secondary" hidden>重新載入</button>
+            <button type="button" id="bulletin-back" class="secondary" hidden>回公告列表</button>
+        </div>
+        <ul id="bulletin-list" class="bulletin-list" hidden aria-label="公告列表"></ul>
+        <article id="bulletin-detail" aria-labelledby="bulletin-title" hidden>
+            <h2 id="bulletin-title" tabindex="-1"></h2>
+            <p id="bulletin-body"></p>
+        </article>
+        <noscript>請啟用 JavaScript 後重新開啟。</noscript>
+    </main>
+</body>
+</html>

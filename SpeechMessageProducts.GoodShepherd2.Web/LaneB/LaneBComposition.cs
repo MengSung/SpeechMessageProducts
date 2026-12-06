@@ -19,6 +19,8 @@ Logo 上傳需由部署明確啟用，並具備 F7、F8、F4 權威轉接及平�
 到期回收借用 F4 持久工作及同教會雙鎖，參數在註冊時完成驗證。
 註冊與本人資料入口使用固定組織及 LIFF 組態。送審須具備 F9、F8 與 F5，F4 到期工作沿用整合 Host。
 邀請文字只在註冊權威範圍解析與原兌換服務時啟用。處理器只借用當次原事件及正式教會範圍。
+佈告讀取與管理借用固定測試組織、教會與 LIFF 組態；F8 及資料保護金鑰環由 Host 持有。
+Reply 需要行事曆與本人通知來源，並使用同一驗簽事件、配發及教會選擇。HTTP 傳輸由 Host 於停止時釋放。
 使用邊界與維護：此檔不從 request 選產品、組織、教會、Channel、角色或加好友 URL，不保存 Session、
 使用者、token、快取或背景工作。Options 是單一 Host 的公開部署快照；F4、LIFF actor、D365 lease、
 LINE client 與 QR stream 的生命週期各由既有共用 owner 負責，字型集合與 immutable Font 由 Host DI 唯一持有至停止；模板清冊唯讀，合成像素只在單次操作中建立並由呼叫端確定釋放。本組合入口不建立外部連線。
@@ -44,6 +46,7 @@ using SpeechMessage.Liff.AspNetCore;
 using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.Invites;
 using SpeechMessageProducts.GoodShepherd.Core.MenuSets;
+using SpeechMessageProducts.GoodShepherd2.Web.Bulletin;
 using SpeechMessageProducts.GoodShepherd2.Web.Composition;
 using SpeechMessageProducts.GoodShepherd2.Web.Members;
 using SpeechMessageProducts.GoodShepherd2.Web.Menus;
@@ -156,6 +159,75 @@ internal static class LaneBComposition
         if (builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IInviteWebhookScopeResolver)) &&
             builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IInviteCodeService)))
             builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<IChurchMessageHandler, InviteRedeemTextHandler>());
+        if (settingsOrganization != Guid.Empty &&
+            builder.Services.Any(descriptor => descriptor.ServiceType == typeof(SchedulingOptions)) &&
+            builder.Services.Any(descriptor => descriptor.ServiceType == typeof(LiffOptions)) &&
+            builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IDataverseConnectionManager)))
+        {
+            var coworkerRole = ReadBulletinRoleCode(builder.Configuration["Bulletin:CoworkerRoleCode"]);
+            var leaderRole = ReadBulletinRoleCode(builder.Configuration["MenuSets:GroupLeaderRoleCode"] ?? "gs2.groupleader");
+            builder.Services.TryAddScoped<MenuJobChannelAuthority>();
+            builder.Services.TryAddScoped<D365BulletinViewerSource>(provider =>
+            {
+                var deployment = provider.GetRequiredService<SchedulingOptions>();
+                if (deployment.OrganizationId != settingsOrganization || deployment.Product != GoodShepherd2Product.Name)
+                    throw new InvalidOperationException("佈告權威必須使用同一固定測試組織及產品。");
+                return new D365BulletinViewerSource(provider.GetRequiredService<IDataverseConnectionManager>(),
+                    provider.GetRequiredService<MenuJobChannelAuthority>(), deployment,
+                    provider.GetRequiredService<LiffOptions>(), coworkerRole, leaderRole);
+            });
+            builder.Services.TryAddScoped<IBulletinViewerSource>(provider => provider.GetRequiredService<D365BulletinViewerSource>());
+            builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<IBulletinPersonalNoticeSource, D365RegistrationApprovalNotices>());
+            if (builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IBulletinWeeklyCalendarSource)))
+                builder.Services.TryAddScoped<IBulletinReplySupplementSource, D365BulletinReplySupplementSource>();
+            if (builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IBulletinReplySupplementSource)) &&
+                builder.Services.Any(descriptor => descriptor.ServiceType == typeof(ICurrentTenantSelectionStore)))
+                builder.Services.TryAddScoped<IBulletinReplyReader, D365BulletinReplyReader>();
+            if (builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IAccessPolicy)))
+            {
+                builder.Services.AddScoped(provider =>
+                {
+                    var deployment = provider.GetRequiredService<SchedulingOptions>();
+                    if (deployment.OrganizationId != settingsOrganization || deployment.Product != GoodShepherd2Product.Name)
+                        throw new InvalidOperationException("公告管理必須使用同一固定測試組織及產品。");
+                    return new BulletinAdministration(provider.GetRequiredService<IAccessPolicy>(),
+                        provider.GetRequiredService<IDataverseConnectionManager>(),
+                        provider.GetRequiredService<TimeProvider>(), settingsOrganization);
+                });
+                builder.Services.AddSingleton(provider =>
+                    new BulletinAdminTickets(provider.GetRequiredService<IDataProtectionProvider>(), settingsOrganization));
+            }
+        }
+        if (settingsOrganization != Guid.Empty &&
+            builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IBulletinViewerSource)) &&
+            builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IDataverseConnectionManager)))
+            builder.Services.TryAddScoped(provider => new D365BulletinReader(
+                provider.GetRequiredService<IDataverseConnectionManager>(), settingsOrganization));
+
+        if (builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IBulletinReplyReader)) &&
+            builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IChannelCredentialSource)))
+        {
+            builder.Services.AddKeyedSingleton(BulletinLineReplySender.TransportKey, (_, _) => new SocketsHttpHandler
+            {
+                UseCookies = false,
+                AllowAutoRedirect = false,
+                ConnectTimeout = TimeSpan.FromSeconds(5),
+                PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+                MaxConnectionsPerServer = 16
+            });
+            builder.Services.TryAddScoped<IBulletinReplySender, BulletinLineReplySender>();
+            builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<IChurchMessageHandler, BulletinReplyHandler>());
+        }
+    }
+
+    /// <summary>只接受部署明確指定的穩定 F8 角色代碼；空白停用該種受眾，無效格式拒絕啟動。</summary>
+    private static string? ReadBulletinRoleCode(string? code)
+    {
+        if (string.IsNullOrEmpty(code))
+            return null;
+        if (code.Length > 64 || code.Any(character => !(char.IsAsciiLetterOrDigit(character) || character is '.' or '_' or '-')))
+            throw new InvalidOperationException("佈告受眾的角色代碼格式無效。");
+        return code;
     }
 
     /// <summary>組合既有宮格工作依賴。正式 LINE 及角色服務尚未具備時保持拒絕排程。</summary>
@@ -303,7 +375,7 @@ internal static class LaneBComposition
         builder.Services.AddSingleton<IMenuBuildCapacity>(provider => provider.GetRequiredService<SqlMenuCapacityStore>());
     }
 
-    /// <summary>線 B 映射經 LIFF 驗證的教會 QR、設定、標誌上傳及會友註冊路由。</summary>
+    /// <summary>線 B 映射經 LIFF 驗證的教會 QR、設定、標誌上傳、會友註冊及佈告路由。</summary>
     /// <param name="endpoints">Program.BuildApplication 建立的 endpoint builder。</param>
     public static void MapLaneB(IEndpointRouteBuilder endpoints)
     {
@@ -312,5 +384,7 @@ internal static class LaneBComposition
         SettingsEndpoints.MapEndpoints(endpoints);
         LogoUploadEndpoints.MapEndpoints(endpoints);
         RegisterEndpoints.MapEndpoints(endpoints);
+        BulletinReadEndpoints.MapEndpoints(endpoints);
+        BulletinAdminEndpoints.MapEndpoints(endpoints);
     }
 }

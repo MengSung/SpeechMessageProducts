@@ -1,7 +1,7 @@
 <!doctype html>
 <!--
 檔案整體說明
-目的與定位：好牧人 2.0 LIFF 管理中心，提供教會識別、牧養節點、祝福設定與權限角色清單。
+目的與定位：好牧人 2.0 LIFF 管理中心，提供教會識別、牧養節點、祝福設定與權限角色清單，並連往同教會公告管理。
 主要功能與流程：依序載入官方 LIFF SDK、共用頁面資源管理與設定控制器。表單只在權威資料讀取完成後顯示，
 由控制器回報儲存、失敗或版本衝突。權限管理支援查詢會友及角色，再提交同教會角色指派操作。
 第二位管理員邀請由管理員操作發碼，待同源權威回覆後才顯示明碼與效期，離頁由控制器清除。
@@ -25,6 +25,7 @@
     <header class="top"><div class="shell">好牧人</div></header>
     <main class="shell">
         <h1>管理中心</h1>
+        <nav aria-label="管理功能"><a href="/liff/bulletin/manage/index.html">公告管理</a></nav>
         <section aria-labelledby="identity-title">
             <h2 id="identity-title">教會識別</h2>
             <form id="identity-form" hidden>

@@ -1,0 +1,74 @@
+<!doctype html>
+<!--
+檔案整體說明
+目的與定位：從好牧人管理中心開啟的同教會公告管理頁，顯示原公告與草稿、發布、下架操作。
+主要功能與流程：借用既有 LIFF 與管理中心樣式。表單由控制器填入同教會小組，公告與操作回饋只以文字顯示。
+使用邊界與維護：瀏覽器控制項不提供授權。F6、F8 和原作業由伺服器驗證。畫面及待續辦資料由單頁控制器
+在離頁時清除。合成互動核對原版本、換教會與回覆不明處置，手機另依工作包驗收。
+-->
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>公告管理｜好牧人</title>
+    <link rel="stylesheet" href="/liff/admin/settings.css">
+    <link rel="stylesheet" href="/liff/bulletin/manage/admin.css">
+    <script defer src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+    <script defer src="/liff/liff-router.js"></script>
+    <script defer src="/liff/bulletin/manage/admin.js"></script>
+</head>
+<body>
+    <header class="top"><div class="shell">好牧人</div></header>
+    <main class="shell">
+        <a href="/liff/admin/index.html">返回管理中心</a>
+        <h1>公告管理</h1>
+        <p id="manage-status" class="settings-feedback" role="status">正在載入公告…</p>
+        <button id="manage-retry" type="button" hidden>續辦原作業</button>
+        <div id="manage-operations" hidden>
+            <section aria-labelledby="manage-list-title">
+                <h2 id="manage-list-title">教會公告</h2>
+                <ul id="manage-list" class="manage-list"></ul>
+                <div class="actions">
+                    <button id="manage-reload" type="button" class="secondary">重新讀取</button>
+                    <button id="manage-prev" type="button" class="secondary" disabled>上一頁</button>
+                    <button id="manage-next" type="button" class="secondary" disabled>下一頁</button>
+                </div>
+            </section>
+            <section aria-labelledby="manage-draft-title">
+                <h2 id="manage-draft-title">建立草稿</h2>
+                <form id="manage-form" hidden>
+                    <label class="field" for="manage-title">標題
+                        <input id="manage-title" type="text" maxlength="100" required autocomplete="off">
+                    </label>
+                    <label class="field" for="manage-body">公告內容
+                        <textarea id="manage-body" rows="5" maxlength="4000"></textarea>
+                    </label>
+                    <label class="field" for="manage-audience">發布對象
+                        <select id="manage-audience">
+                            <option value="100000000">全體會友</option>
+                            <option value="100000001">同工</option>
+                            <option value="100000002">小組長</option>
+                            <option value="100000003">指定小組</option>
+                        </select>
+                    </label>
+                    <div id="manage-group-field" hidden>
+                        <label class="field" for="manage-group">小組
+                            <select id="manage-group"></select>
+                        </label>
+                        <div class="actions">
+                            <button id="manage-group-prev" type="button" class="secondary" disabled>上一頁小組</button>
+                            <button id="manage-group-next" type="button" class="secondary" disabled>下一頁小組</button>
+                        </div>
+                    </div>
+                    <label class="field" for="manage-expires">到期時間（選填，使用此裝置時區）
+                        <input id="manage-expires" type="datetime-local">
+                    </label>
+                    <button id="manage-save" type="submit">建立草稿</button>
+                </form>
+            </section>
+        </div>
+        <noscript>請啟用 JavaScript 後重新開啟。</noscript>
+    </main>
+</body>
+</html>

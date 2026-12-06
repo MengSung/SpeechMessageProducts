@@ -446,7 +446,7 @@ internal sealed class MenuJobChannelAuthority(IDataverseConnectionManager manage
         scope.Product == GoodShepherd2Product.Name && scope.Product == deployment.Product &&
         scope.OrganizationId == deployment.OrganizationId && liff.IsConfigured;
 
-    /// <summary>借用已核對組織的短期 SDK 租約，讀取同教會配發，檢查聯結來源及反向租戶關聯。本人資料入口須先核對當次操作者，返回只含配發純值。</summary>
+    /// <summary>借用已核對組織的短期 SDK 租約，讀取同教會配發，檢查聯結來源及反向租戶關聯。本人資料與佈告入口須先核對當次操作者或配發範圍，返回只含配發純值。</summary>
     internal MenuJobChannel? ReadCurrent(IOrganizationService service, Guid tenant, CancellationToken cancellationToken) =>
         ReadScopedAccount(service, tenant, includeBrand: false, cancellationToken)?.Channel;
 

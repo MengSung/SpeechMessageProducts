@@ -5,6 +5,7 @@
 角色異動先核發經 F8 確認的短期操作票證，提交只接受同主體的原票證，再重驗 F8、目標及交易。
 會友查詢以同教會的完整姓名比對，僅回傳正式主鍵與姓名，不讀取電話或 LINE 綁定。
 指派按指定會友查詢，核對角色及會友兩端屬於同一教會，才發布不含 SDK 參照的唯讀資料。
+佈告權威借用同一指派投影，只取得有效角色代碼以辨識當次受眾。
 候選建成後重驗操作者歸屬，避免查詢期間轉籍仍收到原教會的資料。回應禁止快取，失敗不發布部分清單。
 使用邊界與維護：LIFF 與 F8 是授權入口，當次同步 SDK 由 Host 租約擁有。取消先等待
 SDK 返回，故障由共用診斷處理。此檔不保留租戶資料或背景資源。
@@ -234,6 +235,15 @@ internal static class D365RoleDirectory
     internal static IReadOnlyList<RoleAssignmentDirectoryEntry> ReadAssignments(IOrganizationService service, Actor actor,
         Guid contactId, CancellationToken cancellationToken) =>
         ReadAssignmentSnapshot(service, actor, contactId, cancellationToken).Assignments;
+
+    /// <summary>以同一指派及角色快照回傳當下有效代碼，供已驗證本人身份的佈告權威判斷受眾。</summary>
+    internal static IReadOnlyCollection<string> ReadActiveRoleCodes(IOrganizationService service, Actor actor,
+        CancellationToken cancellationToken)
+    {
+        var (assignments, roles) = ReadAssignmentSnapshot(service, actor, actor.ContactId, cancellationToken);
+        return assignments.Where(assignment => assignment.IsActive)
+            .Select(assignment => roles[assignment.RoleId].Code).ToArray();
+    }
 
     /// <summary>以同一指派投影核對角色代碼及啟用旗標。角色未在該教會配置時不推定有小組權限。</summary>
     internal static (bool Administrator, bool GroupLeader) ReadActiveMenuRoles(IOrganizationService service, Actor actor,

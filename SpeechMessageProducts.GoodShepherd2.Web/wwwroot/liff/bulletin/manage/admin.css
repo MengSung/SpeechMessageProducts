@@ -1,0 +1,26 @@
+/*
+檔案整體說明
+目的與定位：公告管理頁的摘要卡片、本文輸入及選擇小組版面，延續既有管理中心色彩與鍵盤焦點。
+主要功能與流程：將摘要與操作排列成可在手機觸控的單欄，容許長標題、窄螢幕及正文輸入。
+使用邊界與維護：純樣式不持有狀態、資料、請求或權限，不影響表單提交。維護時檢查手機行寬及焦點順序。
+*/
+.manage-list { list-style: none; padding: 0; display: grid; gap: .65rem; }
+.manage-list li {
+    background: #fff;
+    border: 1px solid #c9d4cd;
+    border-radius: .5rem;
+    padding: .65rem .8rem;
+    overflow-wrap: anywhere;
+}
+.manage-list li p { margin: .2rem 0 .55rem; color: #52635a; }
+#manage-body {
+    width: 100%;
+    resize: vertical;
+    font: inherit;
+    color: inherit;
+    border-radius: 6px;
+    border: 1px solid #66776e;
+    padding: .5rem .65rem;
+}
+#manage-expires { padding: .5rem .65rem; width: 100%; }
+#manage-group-field { margin-bottom: 1rem; }

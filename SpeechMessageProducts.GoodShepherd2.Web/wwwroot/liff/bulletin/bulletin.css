@@ -1,0 +1,43 @@
+/*
+檔案整體說明
+目的與定位：補充教會公告 LIFF 頁面的列表與全文樣式，延續既有好牧人樣式及焦點規則。
+主要功能與流程：以一欄公告時間與可觸控的按鈕顯示列表，長標題和正文轉行，正文保留伺服器換行。
+使用邊界與維護：此檔只影響公告視覺排列，無請求、個資保留、授權及生命週期。維護時以窄螢幕
+檢查全文不溢出，鍵盤焦點沿共用設定樣式，載入失敗仍能使用原生按鈕與標題。
+*/
+.bulletin-list {
+    display: grid;
+    gap: .75rem;
+    padding: 0;
+    margin: .75rem 0 0;
+    list-style: none;
+}
+
+.bulletin-list li,
+#bulletin-detail {
+    border: 1px solid #c9d4cd;
+    border-radius: .5rem;
+    background: #fff;
+    padding: .8rem 1rem;
+    overflow-wrap: anywhere;
+}
+
+.bulletin-list button {
+    display: block;
+    width: 100%;
+    padding-inline: .5rem;
+    background: transparent;
+    border-color: transparent;
+    color: #244b3e;
+    text-align: start;
+}
+
+.bulletin-list time {
+    display: block;
+    padding-inline: .5rem;
+    color: #52635a;
+    font-size: .875rem;
+}
+
+#bulletin-detail { margin-top: 1rem; }
+#bulletin-body { white-space: pre-wrap; margin: 0; }
