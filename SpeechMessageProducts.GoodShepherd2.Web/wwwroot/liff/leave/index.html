@@ -1,0 +1,44 @@
+<!doctype html>
+<!--
+檔案整體說明
+目的與定位：G3-4 同工差勤 LIFF 申請頁，供教會核定適用的員工送件。
+主要功能與流程：正式假別和代理選項由同源讀取，請假時段使用教會本地日期與時間，保留同案讀回與附件上傳。
+使用邊界與維護：頁面不存員工個資、病名、LINE 憑證或公開檔案 URI。核驗及授權由伺服器處理。
+生命週期：共用頁面控制器負責取消、上傳及清理，未就緒使用固定說明。手機與真實資料讀回另驗。
+-->
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>請假申請｜好牧人</title>
+    <link rel="stylesheet" href="/liff/a0-info.css">
+    <script defer src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+    <script defer src="/liff/liff-router.js"></script>
+    <script defer src="/liff/leave/leave.js"></script>
+</head>
+<body>
+    <main>
+        <h1>請假申請</h1>
+        <p id="leave-status" role="status">正在讀取請假選項…</p>
+        <button id="leave-login" type="button" hidden>登入 LINE</button>
+        <form id="leave-form" hidden>
+            <label for="leave-type">假別</label>
+            <select id="leave-type" required></select>
+            <label for="leave-deputy">職務代理人</label>
+            <select id="leave-deputy" required></select>
+            <label for="leave-start">開始（教會當地時間）</label>
+            <input type="datetime-local" id="leave-start" required>
+            <label for="leave-end">結束（教會當地時間）</label>
+            <input type="datetime-local" id="leave-end" required>
+            <button id="leave-submit" type="submit">送出請假</button>
+        </form>
+        <button id="leave-refresh" type="button" hidden>查詢請假進度</button>
+        <form id="leave-attachment-form" hidden>
+            <label for="leave-attachment">補充附件（最多 5 MiB）</label>
+            <input id="leave-attachment" type="file" accept="application/pdf,image/jpeg,image/png" required>
+            <button type="submit">上傳附件</button>
+        </form>
+    </main>
+</body>
+</html>
