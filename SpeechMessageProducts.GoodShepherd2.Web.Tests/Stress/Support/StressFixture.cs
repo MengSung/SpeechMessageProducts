@@ -3,7 +3,7 @@
 目的與定位：G5-1 唯一離線壓力 owner，將產品 Program/F6/queue、F5 gateway、F11 計數
 與真正 SDK HTTP 接到測試專用的資料、憑證、排程配額、單 Channel 假 LINE。
 主要功能與流程：清空環境組態後用固定合成資料啟動產品；探測缺少開通／簽到／報名
-資料端時是否拒絕。同一回合提供 G1-3／G2-1 核心服務及 G2-5 實際報名路由探測。
+資料端時是否拒絕。同一回合提供 G1-3／G2-1 核心服務及 G2-5 真實報名端點的合成權威資料端。
 不中途替換產品 handler；推播先借入觀測 SDK，再跑正式 claim／CAS。
 使用邊界與維護：每案有兩個 loopback 網路 owner、受限 in-memory 夾具、deadline 和
 獨立 temp 目錄。先釋放 HTTP 隔離閘並等待所有呼叫，然後停止產品、關閉傳輸及假 LINE，
@@ -24,6 +24,8 @@ using SpeechMessage.Hosting.Observability;
 using SpeechMessage.Liff.AspNetCore;
 using SpeechMessage.Localization;
 using SpeechMessage.Scheduling;
+using SpeechMessageProducts.GoodShepherd.Core.Enrollment;
+using SpeechMessageProducts.GoodShepherd2.Web.Courses;
 using SpeechMessageProducts.GoodShepherd2.Web.LaneB;
 using SpeechMessageProducts.GoodShepherd2.Web.Observability;
 using SpeechMessageProducts.GoodShepherd2.Web.Tests.TestSupport;
@@ -56,6 +58,9 @@ internal sealed class StressFixture : IAsyncDisposable
     private readonly HttpClient productHttp;
     private int disposed;
 
+    /// <summary>本案擁有的課程、會員和報名純值資料端，只有 G2-5 端點會使用。</summary>
+    internal StressCourseStore Courses { get; }
+
     /// <summary>測試專屬並且永遠只指向本案 Kestrel 的假送訊端點。</summary>
     internal LoopbackLineApi FakeLine { get; }
     /// <summary>本次產品 Host 的真 queue，不由測試直接 Dispose。</summary>
@@ -82,10 +87,13 @@ internal sealed class StressFixture : IAsyncDisposable
     private StressFixture(LoopbackLineApi fakeLine)
     {
         FakeLine = fakeLine;
+        Courses = new StressCourseStore(data.ChannelId, data.Churches, DateTimeOffset.UtcNow);
         signer = new HttpClient(new SyntheticTokenVerification(data.Churches));
         product = new GoodShepherd2TestHost(services =>
         {
             services.AddSingleton(new LiffIdTokenVerifier(signer, new ChurchClock()));
+            services.AddSingleton<ICourseEnrollmentStore>(Courses);
+            services.AddSingleton<ICourseScopeResolver>(Courses);
             services.AddSingleton<IDataverseConnectionManager>(provider => new ObservedDataverseConnectionManager(
                 data.Manager, provider.GetRequiredService<HostingMeters>(), provider.GetRequiredService<ExceptionDiagnostics>()));
         }, new Dictionary<string, string?>
@@ -136,13 +144,9 @@ internal sealed class StressFixture : IAsyncDisposable
     internal Task<HttpResponseMessage> GetAsync(string path, StressChurch church, CancellationToken ct) =>
         SendProductAsync(HttpMethod.Get, path, church, ct);
 
-    /// <summary>對實際 G2-5 報名入口送出一次合成課程識別。回應只能證明該路由的當前整合狀態。</summary>
-    internal async Task<HttpStatusCode> ProbeEnrollmentAsync(StressChurch church, Guid course, CancellationToken ct)
-    {
-        using var response = await SendProductAsync(HttpMethod.Post, $"/api/courses/{course:D}/enroll", church, ct)
-            .ConfigureAwait(false);
-        return response.StatusCode;
-    }
+    /// <summary>以個別請求的合成教會登入送到 G2-5 真實 POST，回應所有權交給本案呼叫者。</summary>
+    internal Task<HttpResponseMessage> EnrollAsync(StressChurch church, Guid course, CancellationToken ct) =>
+        SendProductAsync(HttpMethod.Post, $"/api/courses/{course:D}/enroll", church, ct);
 
     /// <summary>唯一出站目的為本案產品 Kestrel，不將 bearer token 留在 HttpClient 或跨請求共享欄位。</summary>
     private async Task<HttpResponseMessage> SendProductAsync(HttpMethod method, string path, StressChurch church,
@@ -223,8 +227,7 @@ internal sealed class StressFixture : IAsyncDisposable
         var entries = new (string WorkPackage, string Path)[]
         {
             ("G1-3", "/api/onboarding/activate/00000000-0000-4000-8000-000000000001"),
-            ("G2-1", "/liff/daily/index.html"),
-            ("G2-5", "/liff/courses/index.html")
+            ("G2-1", "/liff/daily/index.html")
         };
         var all = await Task.WhenAll(Churches.Select(async church =>
         {
@@ -264,7 +267,11 @@ internal sealed class StressFixture : IAsyncDisposable
             {
                 signer.Dispose();
                 try { await FakeLine.DisposeAsync().ConfigureAwait(false); }
-                finally { data.Clear(); }
+                finally
+                {
+                    try { Courses.Clear(); }
+                    finally { data.Clear(); }
+                }
             }
         }
     }

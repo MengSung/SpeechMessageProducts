@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：好牧人 2.0 G5-1 單 Channel、二十個合成教會的離線壓力候選入口。
 主要功能與流程：以真 Program、F6、Webhook 佇列、F5 與宮格配額轉接，核對二十個
-教會可同時處理身分、開通、簽到、出席讀取、報名入口探測及收件；交叉測試故意異教會名額、
+教會可同時處理身分、開通、簽到、出席讀取、真實報名及收件；交叉測試故意異教會名額、
 會友與收件人。另注入每小時
 額度耗盡、取消與未整合階段，驗證沒有發送、錯誤成功或資源殘留。
 使用邊界與維護：不使用真實 D365、SQL、LINE、金流或測試站。所有測試 owner 皆在
@@ -16,6 +16,7 @@ using Line.Messaging;
 using LineMessagingProcessor.AspNetCore.Webhooks;
 using LineMessagingProcessor.Core.Gateway;
 using SpeechMessage.Hosting.Observability;
+using SpeechMessageProducts.GoodShepherd.Core.Enrollment;
 using SpeechMessageProducts.GoodShepherd2.Web.Tests.Stress.Support;
 using Xunit;
 using Xunit.Abstractions;
@@ -29,7 +30,7 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Stress;
 [Trait("WP", "G5-1")]
 public sealed class TwentyChurchesConcurrentTests(ITestOutputHelper output)
 {
-    /// <summary>g050–g069 共同走本機身份、啟用、簽到、出席和推播。報名端點隨同探測其整合狀態。</summary>
+    /// <summary>g050–g069 共同走本機身分、啟用、簽到、出席、課程報名與推播，重送保留報名與推播原事件。</summary>
     [Fact]
     public async Task Stress_TwentyChurches_NoCrossTenantLeak()
     {
@@ -52,7 +53,7 @@ public sealed class TwentyChurchesConcurrentTests(ITestOutputHelper output)
                 Assert.Equal(0, foreign.AcceptedRecipientCount);
                 var elapsed = Stopwatch.GetElapsedTime(before).TotalMilliseconds;
                 await business.RunAsync(church, neighbor, ct);
-                Assert.Equal(HttpStatusCode.NotFound, await fixture.ProbeEnrollmentAsync(church, Guid.NewGuid(), ct));
+                await CheckEnrollmentAsync(fixture, church, neighbor, ct);
                 return elapsed;
             }
             catch
@@ -65,6 +66,9 @@ public sealed class TwentyChurchesConcurrentTests(ITestOutputHelper output)
         Assert.Equal((20, 20), business.Reached);
         Assert.Equal(20, business.ActivatedCount);
         Assert.Equal(80, business.ReplyCount);
+        Assert.Equal((20, 20, 20, 20), fixture.Courses.State);
+        Assert.Equal((20, 0, 20), fixture.Courses.Reads);
+        Assert.Equal(20, fixture.Churches.Select(church => fixture.Courses.EnrollmentFor(church.ChurchId)!.Id).Distinct().Count());
         var requests = fixture.Churches.Select(church => fixture.SendAsync(church, church.LineId, "local-probe", ct)).ToArray();
         try
         {
@@ -98,9 +102,14 @@ public sealed class TwentyChurchesConcurrentTests(ITestOutputHelper output)
         Assert.Equal(0, business.ActivatedCount);
         Assert.Equal(0, business.ReplyCount);
         Assert.True(business.AttendanceReleased);
+        await fixture.DisposeAsync();
+        Assert.Equal((0, 0, 20, 20), fixture.Courses.State);
+        Assert.Equal(0, fixture.Courses.Reads.Active);
+        Assert.True(fixture.ProductPortReleased);
+        Assert.True(fixture.FakeLine.PortReleased);
         Array.Sort(timings);
         output.WriteLine(FormattableString.Invariant(
-            $"churches=20, activation=20, checkInReplies=80, attendanceRows=60, courseRoute404=20, peakPush=20, accepted=20, foreignRejected=20, replaysWithoutHttp=20, identityAndIsolationP95Ms={timings[18]:F1}, totalMs={start.Elapsed.TotalMilliseconds:F1}"));
+            $"churches=20, activation=20, checkInReplies=80, attendanceRows=60, courseEnrolled=20, courseReplayOriginal=20, courseForeign404=20, courseOccupiedAfterDrain=0, peakPush=20, accepted=20, foreignRejected=20, replaysWithoutHttp=20, identityAndIsolationP95Ms={timings[18]:F1}, totalMs={start.Elapsed.TotalMilliseconds:F1}"));
     }
 
     /// <summary>取消已進場的二十筆 HTTP，排空產品 queue、SDK 租約及傳輸後才釋放 owner 與各 listener。</summary>
@@ -171,15 +180,50 @@ public sealed class TwentyChurchesConcurrentTests(ITestOutputHelper output)
         await using var fixture = await StressFixture.StartAsync();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var pending = await fixture.ProbeUnavailableFlowsAsync(deadline.Token);
-        Assert.Equal(60, pending.Count);
+        Assert.Equal(40, pending.Count);
         Assert.All(pending.GroupBy(row => row.WorkPackage), rows => Assert.Equal(20, rows.Count()));
         Assert.Contains(pending, row => row.WorkPackage == "G1-3" && row.Status != HttpStatusCode.OK);
         Assert.Contains(pending, row => row.WorkPackage == "G2-1" && row.Status != HttpStatusCode.OK);
-        Assert.Contains(pending, row => row.WorkPackage == "G2-5" && row.Status != HttpStatusCode.OK);
         Assert.Empty(fixture.FakeLine.Notices);
         output.WriteLine(string.Join(", ", pending.GroupBy(row => (row.WorkPackage, row.Status))
             .OrderBy(group => group.Key.WorkPackage, StringComparer.Ordinal)
             .Select(group => FormattableString.Invariant($"{group.Key.WorkPackage}={(int)group.Key.Status}x{group.Count()}"))));
+    }
+
+    /// <summary>已綁會友的真 HTTP 報名保留原正式列，鄰教會即使同 Channel 也無法讀取它或占席。</summary>
+    private static async Task CheckEnrollmentAsync(StressFixture fixture, StressChurch church, StressChurch neighbor,
+        CancellationToken ct)
+    {
+        var course = fixture.Courses.CourseFor(church.ChurchId);
+        using var enroll = await fixture.EnrollAsync(church, course.Id, ct);
+        Assert.Equal(HttpStatusCode.OK, enroll.StatusCode);
+        using var first = JsonDocument.Parse(await enroll.Content.ReadAsByteArrayAsync(ct));
+        var original = first.RootElement;
+        var id = original.GetProperty("enrollmentId").GetGuid();
+        Assert.NotEqual(Guid.Empty, id);
+        Assert.Equal("Enrolled", original.GetProperty("status").GetString());
+        Assert.Equal(0, original.GetProperty("feeTwd").GetInt32());
+        Assert.Equal(3, original.EnumerateObject().Count());
+        var saved = Assert.IsType<CourseEnrollment>(
+            fixture.Courses.EnrollmentFor(church.ChurchId));
+        Assert.Equal(id, saved.Id);
+        Assert.Equal(church.ChurchId, saved.Member.ChurchId);
+        Assert.Equal(church.ContactId, saved.Member.ContactId);
+        Assert.Equal(course.Id, saved.CourseId);
+        Assert.Null(saved.FeeId);
+        Assert.Null(saved.OrderNumber);
+
+        using var retry = await fixture.EnrollAsync(church, course.Id, ct);
+        Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
+        using var repeated = JsonDocument.Parse(await retry.Content.ReadAsByteArrayAsync(ct));
+        Assert.Equal(original.GetRawText(), repeated.RootElement.GetRawText());
+        Assert.Equal(saved, fixture.Courses.EnrollmentFor(church.ChurchId));
+
+        using var denied = await fixture.EnrollAsync(neighbor, course.Id, ct);
+        Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
+        Assert.Empty(await denied.Content.ReadAsByteArrayAsync(ct));
+        Assert.True(denied.Headers.CacheControl?.NoStore);
+        Assert.Equal(saved, fixture.Courses.EnrollmentFor(church.ChurchId));
     }
 
     /// <summary>從產品 F6 HTTP 正常入口核對 Contact、教會及品牌，隔離檢查以另一教會正式鍵重入。</summary>
