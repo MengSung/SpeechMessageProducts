@@ -1,15 +1,15 @@
 /*
 檔案整體說明
-目的與定位：F11單一Host擁有的四項UpDownCounter owner，觀察Webhook總保留槽、SDK租約、執行工作及推播批次的在途生命週期，不承擔業務排程或授權。
+目的與定位：觀察單一 Host 的 Webhook 保留槽、SDK 租約、工作及推播批次的生命週期。核定的測試組合根可選擇開啟兩個絕對量 gauge，作為執行中資源基線。
 主要功能與流程：每次Track取得只持owner與固定種類的短命計數租約；第一次Dispose精確扣回一次，重入沒有副作用。GetSnapshot在同一鎖內發布四個一致純計數，同步listener故障交共用診斷而不讓觀測中斷取得／歸還；本地快照仍為真實票據權威。Meter名稱固定SpeechMessage.Hosting，instrument不含產品／租戶／事件／使用者tag，沒有高基數字典。
-使用邊界與維護：DI是唯一Meter owner、診斷為借用且不得早於Meter停止；無DI相容建構以既有程序轉接入口告警，不自行建新writer。各操作需先排空並歸還租約才Dispose；若仍在途則明確拒絕關閉，不能以Meter停止假造歸零。最多四計數器與當次有界工作數的租約，沒有timer、task、subscription或request參照；取消與故障沿呼叫端finally歸還。離線測試驗證四類各一百租約與重入Dispose，真正資源是否停止仍由各原始owner證明。
+使用邊界與維護：DI是唯一Meter owner、診斷為借用且不得早於Meter停止；無DI相容建構以既有程序轉接入口告警，不自行建新writer。各操作需先排空並歸還租約才Dispose；若仍在途則明確拒絕關閉，不能以Meter停止假造歸零。四個計數器、最多兩個絕對量 gauge 與當次有界工作數的租約，沒有timer、task、subscription或request參照；取消與故障沿呼叫端finally歸還。離線測試驗證四類各一百租約與重入Dispose，真正資源是否停止仍由各原始owner證明。
 */
 using System.Diagnostics.Metrics;
 using ToolUtilityNameSpace.Diagnostics;
 
 namespace SpeechMessage.Hosting.Observability;
 
-/// <summary>固定四項主機資源的唯一Meter owner；不保存任何使用者或業務操作內容。</summary>
+/// <summary>固定四項主機資源的唯一 Meter owner，可供核定測試取得兩項即時基線。</summary>
 public sealed class HostingMeters : IDisposable
 {
     private readonly object gate = new();
@@ -24,7 +24,12 @@ public sealed class HostingMeters : IDisposable
 
     /// <summary>建立固定instrument，不建立全域static狀態；建構失敗立即關Meter，成功後由同一Host確定性Dispose。</summary>
     /// <param name="diagnostics">只借同一Host的共用診斷owner；省略時沿既有程序相容入口，不另建通知器。</param>
-    public HostingMeters(ExceptionDiagnostics? diagnostics)
+    public HostingMeters(ExceptionDiagnostics? diagnostics) : this(diagnostics, enableRuntimeBaselineGauges: false) { }
+
+    /// <summary>同一 Host 保有四個增減計數器。只有已驗的測試組合根可開啟兩項即時計量。</summary>
+    /// <param name="diagnostics">借用同一 Host 的診斷 owner，關閉次序與相容建構一致。</param>
+    /// <param name="enableRuntimeBaselineGauges">由核定的測試診斷組合根傳入。啟用後仍無使用者或教會標籤。</param>
+    public HostingMeters(ExceptionDiagnostics? diagnostics, bool enableRuntimeBaselineGauges)
     {
         this.diagnostics = diagnostics;
         try
@@ -33,6 +38,13 @@ public sealed class HostingMeters : IDisposable
                 meter.CreateUpDownCounter<long>("dataverse.leases.active"),
                 meter.CreateUpDownCounter<long>("scheduler.jobs.running"),
                 meter.CreateUpDownCounter<long>("push.batches.inflight")];
+            if (enableRuntimeBaselineGauges)
+            {
+                meter.CreateObservableGauge("webhook.queue.depth.current", () => ObserveAbsoluteCount(0),
+                    description: "Current retained webhook operations.");
+                meter.CreateObservableGauge("dataverse.leases.active.current", () => ObserveAbsoluteCount(1),
+                    description: "Current active Dataverse leases.");
+            }
         }
         catch
         {
@@ -55,6 +67,15 @@ public sealed class HostingMeters : IDisposable
     public HostingMeterSnapshot GetSnapshot()
     {
         lock (gate) return new(values[0], values[1], values[2], values[3]);
+    }
+
+    /// <summary>
+    /// 回傳同一 owner 當下絕對值。關閉後忽略競態取樣，避免將已停止的 Host 誤報成正常零值。
+    /// 每次取樣最多產生一筆無標籤純量，回呼不持有請求、租約或其他 Host。
+    /// </summary>
+    private IEnumerable<Measurement<long>> ObserveAbsoluteCount(int index)
+    {
+        lock (gate) return disposed ? [] : [new Measurement<long>(values[index])];
     }
 
     /// <summary>在owner關閉後拒絕新租約；建立與遞增在相同鎖內，不留下未歸屬的正計數。</summary>

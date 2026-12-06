@@ -1,16 +1,20 @@
 # 檔案整體說明
 # 目的與定位：比對 M2 彩排前與清理後的純計數證據，確認資源回到同一回合的基線。
 # 主要功能與流程：以固定 goodshepherd20 複本與回合識別核對兩份本機收據，逐項比較
-# 佇列、Hangfire、連線、每個 Channel 及每間測試教會的角色、權限與其他資源。
+# 佇列、Hangfire、連線、每個 Channel 及每間測試教會的角色、權限、公告與 D365 宮格版本等資源。
 # 首寫檢查及正式清理皆要求教會初始計數為零。換部署、工作程序或正式 Channel，或任何範圍、計數缺漏皆中止，
-# 不用總和掩蓋個別差異。通過時回傳兩份原檔的 SHA-256，差異時只列固定資源位置。
+# 不用總和掩蓋個別差異。正式彩排同時核對 F11 原始 CSV 的絕對值和由維運記錄的取樣來源、時窗及檔案雜湊。
+# 正式首寫及清理須附完整 F11 取樣與來源回執。清理期間以逐筆讀回時刻約束後測時窗。
+# 回傳已驗原檔 SHA-256，差異時只列固定資源位置。雙檔診斷可只比較計數。
 # 使用邊界與維護：每份檔案最多 64 KiB，在 with 區塊讀取並關閉。不建立網路連線、
 # 背景工作或暫存檔。數據由彩排腳本的權威來源取得，精確主鍵清理另有讀回清冊。
 # 正式清理會以建立時獨立保存的主鍵清冊核對兩份 D365 讀回，避免前後同時漏查。合成測試注入缺漏、跨教會及殘留。
 
 import argparse
+import csv
 from datetime import datetime
 import hashlib
+from io import StringIO
 import json
 from pathlib import Path
 import re
@@ -20,18 +24,22 @@ from uuid import UUID
 
 ORG_ID = "ec4d281b-bbe7-f111-8cce-00155d007916"
 HOST = {"webhookRetained", "hangfireEnqueued", "hangfireProcessing", "hangfireScheduled", "activeConnections"}
+F11_METRICS = {
+    "webhook.queue.depth.current": "webhookRetained",
+    "dataverse.leases.active.current": "activeConnections",
+}
 CHANNEL = {"menus", "aliases", "availableSlots"}
 TENANT = {
     "accounts", "contacts", "groups", "nodes", "settings", "importJobs", "invites", "auditEvents",
     "sendRecords", "allocations", "applications", "approvals", "paymentIntents", "memberDrafts",
-    "roles", "rolePermissions", "roleAssignments",
+    "roles", "rolePermissions", "roleAssignments", "bulletins", "menuSets",
 }
 MAX_BYTES = 64 * 1024
 CLEANUP_ENTITIES = {
     "account", "contact", "list", "new_pastoralnode", "new_tenantsetting", "new_importjob",
     "new_testinvite", "new_memberinvite", "new_role", "new_rolepermission", "new_roleassignment",
     "new_auditentry", "new_sendrecord", "new_slotrequest", "new_tenantapplication", "new_approval",
-    "new_paymentintent", "new_memberdraft",
+    "new_paymentintent", "new_memberdraft", "new_bulletin", "new_menuset",
 }
 
 
@@ -75,15 +83,8 @@ def receipt(document):
     if not isinstance(deployment, str) or re.fullmatch(r"[0-9a-f]{40}", deployment) is None or deployment == "0" * 40:
         raise ValueError("基線部署 SHA 不符。")
 
-    worker = document["workerProcess"]
-    if not isinstance(worker, dict) or set(worker) != {"pid", "startedAt"}:
-        raise ValueError("基線工作程序識別不完整。")
-    pid = worker["pid"]
-    started = worker["startedAt"]
-    if type(pid) is not int or pid <= 0 or not isinstance(started, str):
-        raise ValueError("基線工作程序識別不符。")
-    started_at = datetime.fromisoformat(started)
-    if started_at.utcoffset() is None or started_at > captured:
+    worker = worker_identity(document["workerProcess"])
+    if worker[1] > captured:
         raise ValueError("基線工作程序時序不符。")
 
     host = counts(document["host"], HOST)
@@ -107,11 +108,25 @@ def receipt(document):
         re.fullmatch(r"g0(?:0[1-9]|[1-4][0-9])", code) is None for code in tenants
     ):
         raise ValueError("基線測試教會範圍不符。")
-    return run, captured, (deployment, (pid, started_at), channel_ids), {
+    return run, captured, (deployment, worker, channel_ids), {
         "host": host,
         **channel_counts,
         **{f"tenant.{key}": counts(value, TENANT) for key, value in tenants.items()},
     }
+
+
+def worker_identity(worker):
+    """驗證取樣程序的 PID 與具時區的啟動時刻，保留其值供前後核對。"""
+    if not isinstance(worker, dict) or set(worker) != {"pid", "startedAt"}:
+        raise ValueError("基線工作程序識別不完整。")
+    pid = worker["pid"]
+    started = worker["startedAt"]
+    if type(pid) is not int or pid <= 0 or not isinstance(started, str):
+        raise ValueError("基線工作程序識別不符。")
+    started_at = datetime.fromisoformat(started)
+    if started_at.utcoffset() is None:
+        raise ValueError("基線工作程序時間須含時區。")
+    return pid, started_at
 
 
 def require_empty_tenants(samples):
@@ -210,13 +225,83 @@ def compare_cleanup(before, after, prior, current, created):
     return sorted({entity for (entity, _), (_, present) in last_rows.items() if present})
 
 
-def read_receipt(path):
-    """只讀有界本機證據，關閉檔案後回傳純值與原檔雜湊。"""
+def read_bounded(path):
+    """取得單份有界原始證據，讀完立即關閉檔案。"""
     with path.open("rb") as stream:
         source = stream.read(MAX_BYTES + 1)
     if not source or len(source) > MAX_BYTES:
         raise ValueError("基線收據大小不符。")
+    return source
+
+
+def read_receipt(path):
+    """保留原始 JSON 的 SHA-256，拒絕同名屬性。"""
+    source = read_bounded(path)
     return json.loads(source.decode("utf-8"), object_pairs_hook=distinct_object), hashlib.sha256(source).hexdigest()
+
+
+def verify_f11_csv(path, host_counts, window=None):
+    """驗證具名絕對值與共同取樣秒，有來源證據時據本機取樣時區比對時窗。"""
+    source = read_bounded(path)
+    samples = {metric: set() for metric in F11_METRICS}
+    with StringIO(source.decode("utf-8-sig"), newline="") as stream:
+        rows = csv.reader(stream, strict=True)
+        if next(rows, None) != ["Timestamp", "Provider", "Counter Name", "Counter Type", "Mean/Increment"]:
+            raise ValueError("F11 CSV 表頭不符。")
+        for row in rows:
+            if len(row) != 5:
+                raise ValueError("F11 CSV 列格式不符。")
+            raw_time, provider, metric, kind, value = row
+            if provider != "SpeechMessage.Hosting" or kind != "Metric" or metric not in F11_METRICS:
+                raise ValueError("F11 CSV 含未核定的指標來源。")
+            stamp = datetime.strptime(raw_time, "%m/%d/%Y %H:%M:%S")
+            if window is not None:
+                start, end = window
+                # CSV 時間只有整秒且沒有偏移。取樣跨偏移已在來源回執拒絕。
+                stamp = stamp.replace(tzinfo=start.tzinfo)
+                if not start.replace(microsecond=0) <= stamp <= end:
+                    raise ValueError("F11 CSV 的樣本超出記錄時窗。")
+            if stamp in samples[metric] or value != str(host_counts[F11_METRICS[metric]]):
+                raise ValueError("F11 CSV 含重複取樣、變動值或與基線不符。")
+            samples[metric].add(stamp)
+    queue, leases = samples.values()
+    if queue != leases or len(queue) < 2:
+        raise ValueError("F11 CSV 缺兩項指標的完整共同取樣。")
+    return hashlib.sha256(source).hexdigest()
+
+
+def verify_f11_sample(csv_path, source_path, baseline, sample_after=None):
+    """核對維運來源回執與原始 CSV，有時序下界時，須在下界後開始取樣。"""
+    if source_path is None:
+        return verify_f11_csv(csv_path, baseline["host"]).upper(), None
+
+    source, source_hash = read_receipt(source_path)
+    if not isinstance(source, dict) or set(source) != {
+        "machine", "site", "runId", "deploymentSha", "collectorVersion", "exitCode",
+        "startedAt", "endedAt", "workerBefore", "workerAfter", "csvSha256"
+    } or source["machine"] != "D365APP01" or source["site"] != "GoodShepherd2Test":
+        raise ValueError("F11 來源回執的欄位或主機不符。")
+    if (source["runId"] != baseline["runId"] or source["deploymentSha"] != baseline["deploymentSha"]
+            or source["collectorVersion"] != "10.0.750501" or type(source["exitCode"]) is not int
+            or source["exitCode"] != 0):
+        raise ValueError("F11 來源回執的回合、部署或取樣工具不符。")
+    _, captured, (_, worker, _), _ = receipt(baseline)
+    if worker_identity(source["workerBefore"]) != worker or worker_identity(source["workerAfter"]) != worker:
+        raise ValueError("F11 取樣前後的工作程序與基線不符。")
+
+    if not isinstance(source["startedAt"], str) or not isinstance(source["endedAt"], str):
+        raise ValueError("F11 取樣時窗不符。")
+    start = datetime.fromisoformat(source["startedAt"])
+    end = datetime.fromisoformat(source["endedAt"])
+    if (start.utcoffset() is None or start.utcoffset() != end.utcoffset()
+            or not worker[1] <= start < end <= captured
+            or sample_after is not None and start <= sample_after):
+        raise ValueError("F11 取樣時窗不符。")
+
+    csv_hash = verify_f11_csv(csv_path, baseline["host"], (start, end)).upper()
+    if csv_hash != source["csvSha256"]:
+        raise ValueError("F11 CSV 與來源回執的雜湊不符。")
+    return csv_hash, source_hash.upper()
 
 
 def main():
@@ -224,25 +309,48 @@ def main():
     parser = argparse.ArgumentParser(description="比對 M2 彩排資源的前後計數。")
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path, nargs="?")
-    parser.add_argument("--first-write-baseline", action="store_true", help="只驗證首筆寫入前的單份基線。")
+    parser.add_argument("--first-write-baseline", action="store_true", help="驗證首筆寫入前的基線與 F11 來源。")
     parser.add_argument("--cleanup-before", type=Path)
     parser.add_argument("--cleanup-after", type=Path)
     parser.add_argument("--created-records", type=Path)
+    parser.add_argument("--f11-before-csv", type=Path)
+    parser.add_argument("--f11-after-csv", type=Path)
+    parser.add_argument("--f11-before-source", type=Path)
+    parser.add_argument("--f11-after-source", type=Path)
     options = parser.parse_args()
     cleanup_paths = (options.cleanup_before, options.cleanup_after, options.created_records)
     if options.first_write_baseline:
-        if options.after is not None or any(cleanup_paths):
+        if options.after is not None or any(cleanup_paths) or options.f11_after_csv or options.f11_after_source:
             parser.error("首寫核對只接受一份資源基線。")
+        if not options.f11_before_csv or not options.f11_before_source:
+            parser.error("正式首寫須提供 F11 原始 CSV 及來源回執。")
     elif options.after is None:
         parser.error("比對須提供前後兩份資源基線。")
-    if any(cleanup_paths) and not all(cleanup_paths):
-        parser.error("正式清理驗收須提供建立清冊及前後兩份主鍵讀回。")
+    if not options.first_write_baseline and bool(options.f11_before_csv) != bool(options.f11_after_csv):
+        parser.error("前後比對須一併提供兩份 F11 原始 CSV。")
+    sources = options.f11_before_source, options.f11_after_source
+    if options.f11_before_source and not options.f11_before_csv:
+        parser.error("F11 來源回執須附原始 CSV。")
+    if not options.first_write_baseline and any(sources) and not all(sources):
+        parser.error("前後比對須一併提供兩份 F11 來源回執。")
+    if options.f11_after_source and not options.f11_after_csv:
+        parser.error("F11 來源回執須附原始 CSV。")
+    if any(cleanup_paths):
+        if not all(cleanup_paths):
+            parser.error("正式清理驗收須提供建立清冊及前後兩份主鍵讀回。")
+        if not all(sources):
+            parser.error("正式清理驗收須提供前後兩份 F11 原始 CSV 及來源回執。")
     try:
         before, before_hash = read_receipt(options.before)
         if options.first_write_baseline:
             _, _, _, first_counts = receipt(before)
             require_empty_tenants(first_counts)
-            print(json.dumps({"beforeSha256": before_hash.upper()}))
+            csv_hash, source_hash = verify_f11_sample(options.f11_before_csv, options.f11_before_source, before)
+            print(json.dumps({
+                "beforeSha256": before_hash.upper(),
+                "f11BeforeCsvSha256": csv_hash,
+                "f11BeforeSourceSha256": source_hash,
+            }))
             return 0
         after, after_hash = read_receipt(options.after)
         differences = compare(before, after)
@@ -252,14 +360,27 @@ def main():
             "differentCounters": differences,
         }
         remaining = []
+        cleanup_finished_at = None
         if options.cleanup_before is not None:
             prior, prior_hash = read_receipt(options.cleanup_before)
             current, current_hash = read_receipt(options.cleanup_after)
             created, created_hash = read_receipt(options.created_records)
             remaining = compare_cleanup(before, after, prior, current, created)
+            cleanup_finished_at = datetime.fromisoformat(current["capturedAt"])
             result.update(cleanupBeforeSha256=prior_hash.upper(), cleanupAfterSha256=current_hash.upper(),
                           createdRecordsSha256=created_hash.upper(), residualEntityTypes=remaining)
-    except (OSError, ValueError, RecursionError):
+        if options.f11_before_csv is not None:
+            before_csv, before_source = verify_f11_sample(options.f11_before_csv, options.f11_before_source, before)
+            # 正式清理以逐筆讀回完成為時序下界，早於清理的相同絕對值不足以證明排空。
+            sample_after = cleanup_finished_at or datetime.fromisoformat(before["capturedAt"])
+            after_csv, after_source = verify_f11_sample(
+                options.f11_after_csv, options.f11_after_source, after, sample_after=sample_after)
+            if before_csv == after_csv:
+                raise ValueError("F11 首寫與清理 CSV 必須為各自取樣。")
+            result.update(f11BeforeCsvSha256=before_csv, f11AfterCsvSha256=after_csv)
+            if before_source:
+                result.update(f11BeforeSourceSha256=before_source, f11AfterSourceSha256=after_source)
+    except (OSError, ValueError, RecursionError, csv.Error):
         print("無法驗證 M2 基線收據。", file=sys.stderr)
         return 2
     print(json.dumps(result))

@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：核定 GoodShepherd2Test 網站每日健康工作的一次性實機取證；非營運日誌、不建立任意診斷端點。
 主要功能與流程：固定 ProgramData 開關不存在即不註冊；只允許 Development、指定 VM／IIS 集區與專用 release。
-只收同一 Host 既有的固定 JobKey scope 與兩個終態事件；Host 全部服務停機後記四項即時計數，不讀一般日誌或本文。
+只收同一 Host 既有的固定 JobKey scope 與兩個終態事件；停機後記四項即時計數。有效驗收開關也啟用同一 Meter 的兩項即時絕對量，供受限程序監控取樣。
 使用邊界與維護：固定 repo 外目錄，由管理者配置 ACL 與當輪純值 GUID；每次 Host 只持單一新檔及最多 16 筆。
 寫入、flush、停止、Dispose 由同一有界 writer 串行，沒有 timer、queue、client 或跨 Host 共享狀態；
 日誌異常只用固定 stderr，原工作結果不變；缺少收據不得宣稱實機通過。
@@ -11,7 +11,9 @@ using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
+using ToolUtilityNameSpace.Diagnostics;
 using SpeechMessage.Hosting.Observability;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Observability;
@@ -68,6 +70,9 @@ internal sealed class F11AcceptanceDiagnostics : ILoggerProvider, ISupportExtern
         if (!Guid.TryParseExact(id, "N", out var run) || run == Guid.Empty || run.ToString("N") != id)
             throw new InvalidDataException("F11 proof switch invalid.");
 
+        // 只有核定的 IIS 測試站與有效驗收開關可啟用絕對量；在 Build 前替換同一 DI 服務。
+        builder.Services.Replace(ServiceDescriptor.Singleton<HostingMeters>(provider =>
+            new HostingMeters(provider.GetRequiredService<ExceptionDiagnostics>(), enableRuntimeBaselineGauges: true)));
         var receipt = Path.Combine(Root, run.ToString("N") + ".jsonl");
         builder.Services.AddSingleton(provider => new F11AcceptanceDiagnostics(receipt, provider.GetRequiredService<HostingMeters>()));
         builder.Services.AddSingleton<ILoggerProvider>(provider => provider.GetRequiredService<F11AcceptanceDiagnostics>());

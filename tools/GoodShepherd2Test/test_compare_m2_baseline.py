@@ -1,8 +1,9 @@
 # 檔案整體說明
 # 目的與定位：保護 M2 基線工具對固定資源範圍、完整計數及同回合時序的檢查。
 # 主要功能與流程：使用獨立合成前後收據，注入分組計數錯置、活動作業殘留、缺欄、
-# 重複欄、非零首寫基線、角色資料殘留、時序錯誤、切換部署、工作程序或正式 Channel，以及清理同時漏查。
-# 逐項斷言比較結果、退出碼與雜湊。
+# 重複欄、非零首寫基線、角色或 D365 宮格版本殘留、時序錯誤、切換部署、工作程序或正式 Channel，以及清理同時漏查。
+# F11 樣本另注入缺欄、跳值、重用、換 worker 與日期偏移。正式首寫及清理驗收移除原始 CSV
+# 或來源回執時，須回傳 2 且不輸出成功收據。完整證據則逐項核對退出碼與原始檔雜湊。
 # 使用邊界與維護：全部資料由單案擁有，命令測試的獨立暫存目錄於 finally 路徑清除。
 # 不接觸真實組織、網路、憑證或背景服務，合成計數不代表彩排環境結果。
 
@@ -34,12 +35,29 @@ def fixture():
         "tenants": {code: dict(accounts=0, contacts=0, groups=0, nodes=0, settings=0,
                                importJobs=0, invites=0, auditEvents=0, sendRecords=0, allocations=0,
                                applications=0, approvals=0, paymentIntents=0, memberDrafts=0,
-                               roles=0, rolePermissions=0, roleAssignments=0)
+                               roles=0, rolePermissions=0, roleAssignments=0, bulletins=0, menuSets=0)
                     for code in ("g001", "g002")},
     }
     current = deepcopy(prior)
     current["capturedAt"] = "2026-12-04T21:00:00+08:00"
     return prior, current
+
+
+def write_sample(csv_path, source_path, document, hour, minute):
+    """以合成時刻生成獨立的兩個指標及同一期間的工作程序回執。"""
+    source = "Timestamp,Provider,Counter Name,Counter Type,Mean/Increment\n"
+    source += "".join(
+        f"12/04/2026 {hour}:{minute}:{second},SpeechMessage.Hosting,{metric},Metric,{value}\n"
+        for second in ("55", "56")
+        for metric, value in (("webhook.queue.depth.current", 0), ("dataverse.leases.active.current", 1))
+    )
+    csv_path.write_bytes(source.encode("utf-8"))
+    data = dict(machine="D365APP01", site="GoodShepherd2Test", runId=document["runId"],
+                deploymentSha=document["deploymentSha"], collectorVersion="10.0.750501", exitCode=0,
+                startedAt=f"2026-12-04T{hour}:{minute}:54+08:00", endedAt=f"2026-12-04T{hour}:{minute}:57+08:00",
+                workerBefore=document["workerProcess"], workerAfter=document["workerProcess"],
+                csvSha256=sha256(csv_path.read_bytes()).hexdigest().upper())
+    source_path.write_text(json.dumps(data), encoding="utf-8")
 
 
 class M2BaselineTests(unittest.TestCase):
@@ -112,6 +130,31 @@ class M2BaselineTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             baseline.compare(before, after)
 
+    def test_bulletin_count_is_required_and_exposes_residual(self):
+        """公告獨立計數。兩份回執皆漏列公告時，不能把相同的總數當成清理結果。"""
+        before, after = fixture()
+        for snapshot in (before, after):
+            for sample in snapshot["tenants"].values():
+                sample.pop("bulletins", None)
+        with self.assertRaises(ValueError):
+            baseline.compare(before, after)
+        before, after = fixture()
+        after["tenants"]["g001"]["bulletins"] = 1
+        self.assertEqual(["tenant.g001.bulletins"], baseline.compare(before, after))
+
+    def test_menu_set_count_detects_residual_despite_equal_line_counts(self):
+        """兩份舊回執都缺宮格版本時須拒絕；LINE 資源一致也須回報 D365 殘留。"""
+        before, after = fixture()
+        for snapshot in (before, after):
+            for sample in snapshot["tenants"].values():
+                del sample["menuSets"]
+        with self.assertRaises(ValueError):
+            baseline.compare(before, after)
+
+        before, after = fixture()
+        after["tenants"]["g001"]["menuSets"] = 1
+        self.assertEqual(["tenant.g001.menuSets"], baseline.compare(before, after))
+
     def test_role_counts_require_all_three_sources_and_expose_residual(self):
         """三種權限資料各自不可省略，殘留回報對應教會與計數。"""
         for field in ("roles", "rolePermissions", "roleAssignments"):
@@ -124,18 +167,30 @@ class M2BaselineTests(unittest.TestCase):
                     baseline.compare(before, after)
 
     def test_first_write_cli_rejects_nonzero_tenant_counts(self):
-        """單檔首寫只要求教會資料為零，既有 Host 與 Channel 計數可非零。"""
+        """正式首寫須有同一 worker 證據及零教會計數，Host 與 Channel 可有既定基線。"""
         before, _ = fixture()
         with TemporaryDirectory() as folder:
-            path = Path(folder) / "before.json"
+            path, csv_path, source_path = (Path(folder) / name for name in ("before.json", "before.csv", "source.json"))
             command = [sys.executable, str(Path(baseline.__file__)), str(path), "--first-write-baseline"]
             path.write_text(json.dumps(before), encoding="utf-8")
+            write_sample(csv_path, source_path, before, "19", "59")
+            for extra in ([], ["--f11-before-csv", str(csv_path)]):
+                with self.subTest(extra=extra):
+                    rejected = subprocess.run(command + extra, capture_output=True, timeout=20)
+                    self.assertEqual(2, rejected.returncode)
+                    self.assertEqual(b"", rejected.stdout)
+            command += ["--f11-before-csv", str(csv_path), "--f11-before-source", str(source_path)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=20, check=True)
             self.assertEqual(sha256(path.read_bytes()).hexdigest().upper(),
                              json.loads(result.stdout)["beforeSha256"])
-            before["tenants"]["g002"]["roleAssignments"] = 1
-            path.write_text(json.dumps(before), encoding="utf-8")
-            self.assertEqual(2, subprocess.run(command, capture_output=True, timeout=20).returncode)
+            for field in ("roleAssignments", "menuSets"):
+                with self.subTest(field=field):
+                    before["tenants"]["g002"][field] = 1
+                    path.write_text(json.dumps(before), encoding="utf-8")
+                    rejected = subprocess.run(command, capture_output=True, timeout=20)
+                    self.assertEqual(2, rejected.returncode)
+                    self.assertEqual(b"", rejected.stdout)
+                    before["tenants"]["g002"][field] = 0
 
     def test_rejects_missing_counts_and_wrong_run(self):
         """任何範圍、必需欄位、組織與時間缺漏均無法判為清理通過。"""
@@ -164,6 +219,8 @@ class M2BaselineTests(unittest.TestCase):
             dict(entity="account", id=other, tenantCode="g002", present=True),
             dict(entity="new_importjob", id="df4b6959-be45-4ac9-9535-9023fa25f65b", tenantCode="g001", present=True),
             dict(entity="new_tenantapplication", id="df4b6959-be45-4ac9-9535-9023fa25f65d", tenantCode="g001", present=True),
+            dict(entity="new_bulletin", id="df4b6959-be45-4ac9-9535-9023fa25f65f", tenantCode="g001", present=True),
+            dict(entity="new_menuset", id="df4b6959-be45-4ac9-9535-9023fa25f670", tenantCode="g002", present=True),
         ]
         created = deepcopy(before_cleanup)
         created["capturedAt"] = "2026-12-04T20:20:00+08:00"
@@ -176,6 +233,12 @@ class M2BaselineTests(unittest.TestCase):
         self.assertEqual([], baseline.compare_cleanup(before, after, before_cleanup, after_cleanup, created))
         after_cleanup["records"][2]["present"] = True
         self.assertEqual(["new_importjob"], baseline.compare_cleanup(before, after, before_cleanup, after_cleanup, created))
+        for index, entity in ((-2, "new_bulletin"), (-1, "new_menuset")):
+            with self.subTest(entity=entity):
+                after_cleanup["records"][index]["present"] = True
+                self.assertEqual(sorted([entity, "new_importjob"]),
+                                 baseline.compare_cleanup(before, after, before_cleanup, after_cleanup, created))
+                after_cleanup["records"][index]["present"] = False
         with TemporaryDirectory() as folder:
             paths = [Path(folder) / f"{index}.json" for index in range(5)]
             for path, document in zip(paths, (before, after, before_cleanup, after_cleanup, created)):
@@ -183,6 +246,10 @@ class M2BaselineTests(unittest.TestCase):
             comparison_only = [sys.executable, str(Path(baseline.__file__)), str(paths[0]), str(paths[1])]
             command = comparison_only + ["--cleanup-before", str(paths[2]), "--cleanup-after", str(paths[3]),
                                          "--created-records", str(paths[4])]
+            for stage, document, hour in (("before", before, "19"), ("after", after, "20")):
+                csv_path, source_path = Path(folder) / f"{stage}.csv", Path(folder) / f"{stage}-source.json"
+                write_sample(csv_path, source_path, document, hour, "59")
+                command.extend((f"--f11-{stage}-csv", str(csv_path), f"--f11-{stage}-source", str(source_path)))
             result = subprocess.run(command, capture_output=True, text=True, timeout=20)
             self.assertEqual(1, result.returncode)
             self.assertEqual(["new_importjob"], json.loads(result.stdout)["residualEntityTypes"])
@@ -234,14 +301,181 @@ class M2BaselineTests(unittest.TestCase):
                        "--cleanup-before", str(paths[2]), "--cleanup-after", str(paths[3])]
             self.assertEqual(2, subprocess.run(command, capture_output=True, timeout=20).returncode)
             command.extend(("--created-records", str(paths[4])))
-            result = subprocess.run(command, capture_output=True, text=True, timeout=20, check=True)
-            self.assertEqual(sha256(paths[4].read_bytes()).hexdigest().upper(),
-                             json.loads(result.stdout)["createdRecordsSha256"])
+            rejected = subprocess.run(command, capture_output=True, timeout=20)
+            self.assertEqual(2, rejected.returncode)
+            self.assertEqual(b"", rejected.stdout)
+            # 數值、主鍵與來源均完整時，清理後的 F11 時窗仍須晚於逐筆讀回。
+            sample_paths = {
+                stage: (Path(folder) / f"{stage}.csv", Path(folder) / f"{stage}-source.json")
+                for stage in ("before", "after")
+            }
+            write_sample(*sample_paths["before"], before, "19", "59")
+            write_sample(*sample_paths["after"], after, "20", "59")
+            csv_options = [option for stage, (csv_path, _) in sample_paths.items()
+                           for option in (f"--f11-{stage}-csv", str(csv_path))]
+            rejected = subprocess.run(command + csv_options, capture_output=True, timeout=20)
+            self.assertEqual(2, rejected.returncode)
+            self.assertEqual(b"", rejected.stdout)
+            command += csv_options
+            for stage, (_, source_path) in sample_paths.items():
+                command.extend((f"--f11-{stage}-source", str(source_path)))
+            cases = (("54", "20:55:00", 2), ("59", "20:59:54", 2), ("59", "20:55:00", 0))
+            for minute, cleanup_time, expected_exit in cases:
+                with self.subTest(after_minute=minute, cleanup_time=cleanup_time):
+                    current["capturedAt"] = f"2026-12-04T{cleanup_time}+08:00"
+                    paths[3].write_text(json.dumps(current), encoding="utf-8")
+                    write_sample(*sample_paths["after"], after, "20", minute)
+                    run = subprocess.run(command, capture_output=True, timeout=20)
+                    self.assertEqual(expected_exit, run.returncode, run.stderr or run.stdout)
+                    if expected_exit == 0:
+                        self.assertEqual(sha256(paths[4].read_bytes()).hexdigest().upper(),
+                                         json.loads(run.stdout)["createdRecordsSha256"])
             for path, document in zip(paths[2:4], (prior, current)):
                 document["records"].pop()
                 path.write_text(json.dumps(document), encoding="utf-8")
             self.assertEqual(2, subprocess.run(command, capture_output=True, timeout=20).returncode)
 
+
+
+    def test_f11_csv_requires_two_matching_absolute_series(self):
+        """以取樣工具的 CSV 格式驗證穩定計數並拒絕缺列、累計值及轉錄錯值。"""
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "f11.csv"
+            header = "Timestamp,Provider,Counter Name,Counter Type,Mean/Increment\r\n"
+            rows = [
+                f"12/05/2026 22:59:{second},SpeechMessage.Hosting,{metric},Metric,{count}\r\n"
+                for second in (25, 26)
+                for metric, count in (("webhook.queue.depth.current", 0), ("dataverse.leases.active.current", 1))
+            ]
+            source = header + "".join(rows)
+            path.write_bytes(source.encode("utf-8"))
+            before, _ = fixture()
+            self.assertEqual(sha256(path.read_bytes()).hexdigest(),
+                             baseline.verify_f11_csv(path, before["host"]))
+            variants = (
+                header,
+                header + "".join(rows[:-1]),
+                header + rows[0] + rows[0] + "".join(rows[1:]),
+                source.replace("SpeechMessage.Hosting", "System.Runtime", 1),
+                source.replace("dataverse.leases.active.current", "dataverse.leases.active", 1),
+                source.replace(",Metric,1", ",Rate,1", 1),
+                source.replace(",Metric,1", ",Metric,NaN", 1),
+                source.replace(",Metric,1", ",Metric,2", 1),
+                source.replace(",Metric,1", ",Metric,-1", 1),
+                source.replace("22:59:25", "garbled", 1),
+            )
+            for malformed in variants:
+                with self.subTest(malformed=malformed), self.assertRaises(ValueError):
+                    path.write_bytes(malformed.encode("utf-8"))
+                    baseline.verify_f11_csv(path, before["host"])
+
+    def test_f11_csv_cli_binds_both_original_hashes(self):
+        """雙檔診斷可核對原始 CSV 雜湊，單檔正式首寫須另有來源回執。"""
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            before, after = fixture()
+            prior, current = root / "before.json", root / "after.json"
+            prior.write_text(json.dumps(before), encoding="utf-8")
+            current.write_text(json.dumps(after), encoding="utf-8")
+            header = "Timestamp,Provider,Counter Name,Counter Type,Mean/Increment\n"
+            samples = (
+                ("12/05/2026 22:59:25", "12/05/2026 22:59:26"),
+                ("12/05/2026 23:59:25", "12/05/2026 23:59:26"),
+            )
+            csv_paths = root / "before.csv", root / "after.csv"
+            for target, times in zip(csv_paths, samples):
+                rows = (
+                    f"{stamp},SpeechMessage.Hosting,{metric},Metric,{count}\n"
+                    for stamp in times
+                    for metric, count in (("webhook.queue.depth.current", 0), ("dataverse.leases.active.current", 1))
+                )
+                target.write_bytes((header + "".join(rows)).encode("utf-8"))
+            command = [sys.executable, str(Path(baseline.__file__)), str(prior)]
+            earlier = ["--f11-before-csv", str(csv_paths[0])]
+            later = ["--f11-after-csv", str(csv_paths[1])]
+            first = subprocess.run(command + ["--first-write-baseline"] + earlier,
+                                   capture_output=True, timeout=20)
+            self.assertEqual(2, first.returncode)
+            self.assertEqual(b"", first.stdout)
+            self.assertEqual(2, subprocess.run(command + [str(current)] + earlier,
+                                              capture_output=True, timeout=20).returncode)
+            result = subprocess.run(command + [str(current)] + earlier + later,
+                                    capture_output=True, text=True, timeout=20, check=True)
+            self.assertEqual(sha256(csv_paths[1].read_bytes()).hexdigest().upper(),
+                             json.loads(result.stdout)["f11AfterCsvSha256"])
+            csv_paths[1].write_bytes(csv_paths[0].read_bytes())
+            self.assertEqual(2, subprocess.run(command + [str(current)] + earlier + later,
+                                              capture_output=True, timeout=20).returncode)
+
+    def test_f11_source_rejects_other_worker_and_out_of_window_samples(self):
+        """同值 CSV 交錯程序、部署、回合或取樣時窗，也須由正式首寫命令拒絕。"""
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            before, _ = fixture()
+            sample_path, csv_path, source_path = (root / name for name in ("before.json", "f11.csv", "source.json"))
+            sample_path.write_text(json.dumps(before), encoding="utf-8")
+            header = "Timestamp,Provider,Counter Name,Counter Type,Mean/Increment\n"
+            rows = (
+                f"12/04/2026 19:59:{seconds},SpeechMessage.Hosting,{metric},Metric,{value}\n"
+                for seconds in ("55", "56")
+                for metric, value in (("webhook.queue.depth.current", 0), ("dataverse.leases.active.current", 1))
+            )
+            csv_path.write_bytes((header + "".join(rows)).encode("utf-8"))
+            source = dict(machine="D365APP01", site="GoodShepherd2Test", runId=before["runId"],
+                          deploymentSha=before["deploymentSha"], collectorVersion="10.0.750501", exitCode=0,
+                          startedAt="2026-12-04T19:59:54.500+08:00", endedAt="2026-12-04T19:59:57+08:00",
+                          workerBefore=deepcopy(before["workerProcess"]),
+                          workerAfter=dict(pid=6420, startedAt="2026-12-04T11:58:00+00:00"),
+                          csvSha256=sha256(csv_path.read_bytes()).hexdigest().upper())
+            command = [sys.executable, "-B", str(Path(baseline.__file__)), str(sample_path),
+                       "--first-write-baseline", "--f11-before-csv", str(csv_path),
+                       "--f11-before-source", str(source_path)]
+            source_path.write_text(json.dumps(source), encoding="utf-8")
+            result = subprocess.run(command, capture_output=True, text=True, timeout=20)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual(sha256(source_path.read_bytes()).hexdigest().upper(),
+                             json.loads(result.stdout)["f11BeforeSourceSha256"])
+            variants = (
+                dict(workerAfter=dict(pid=6432, startedAt="2026-12-04T11:58:00+00:00")),
+                dict(workerAfter=dict(pid=6420, startedAt="2026-12-04T11:59:00+00:00")),
+                dict(deploymentSha="b" * 40),
+                dict(runId="df4b6959-be45-4ac9-9535-9023fa25f65a"),
+                dict(startedAt="2026-12-04T19:59:56+08:00"),
+                dict(endedAt="2026-12-04T20:01:00+08:00"),
+                dict(csvSha256="A" * 64),
+                dict(exitCode=True),
+                dict(exitCode=1),
+            )
+            for changes in variants:
+                with self.subTest(changes=changes):
+                    source_path.write_text(json.dumps(source | changes), encoding="utf-8")
+                    self.assertEqual(2, subprocess.run(command, capture_output=True, timeout=20).returncode)
+            without_csv = command[:5] + command[-2:]
+            self.assertEqual(2, subprocess.run(without_csv, capture_output=True, timeout=20).returncode)
+
+    def test_f11_source_pair_rejects_old_capture_even_if_csv_is_distinct(self):
+        """清理後 CSV 與雜湊都不同，來源早於首寫基線時仍拒絕；遺漏任一來源回執也拒絕。"""
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            before, after = fixture()
+            arguments = []
+            evidence = []
+            for label, document, hour, minute in (("before", before, "19", "59"), ("after", after, "20", "59")):
+                sample_path = root / f"{label}.json"
+                sample_path.write_text(json.dumps(document), encoding="utf-8")
+                csv_path = root / f"{label}.csv"
+                source_path = root / f"{label}-source.json"
+                arguments.append(str(sample_path))
+                evidence.extend((f"--f11-{label}-csv", str(csv_path), f"--f11-{label}-source", str(source_path)))
+                write_sample(csv_path, source_path, document, hour, minute)
+
+            command = [sys.executable, "-B", str(Path(baseline.__file__)), *arguments, *evidence]
+            result = subprocess.run(command, capture_output=True, text=True, timeout=20, check=True)
+            self.assertEqual(sha256(source_path.read_bytes()).hexdigest().upper(),
+                             json.loads(result.stdout)["f11AfterSourceSha256"])
+            self.assertEqual(2, subprocess.run(command[:-2], capture_output=True, timeout=20).returncode)
+            write_sample(csv_path, source_path, after, "19", "58")
+            self.assertEqual(2, subprocess.run(command, capture_output=True, timeout=20).returncode)
 
     def test_cli_hashes_and_rejects_duplicate_receipt_keys(self):
         """實際命令保留原始位元組雜湊，重複鍵或殘留連線各有明確退出碼。"""

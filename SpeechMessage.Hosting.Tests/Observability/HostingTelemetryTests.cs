@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：F11共用關聯編號與四項實際UpDownCounter的離線契約測試，不呼叫外部SQL、D365或LINE。
-主要功能與流程：以反射取得新增公開入口，先在功能不存在時產生決定性RED，再檢查HTTP字元白名單、Webhook／工作固定命名，以及一百次四類租約並行存在與重入釋放的計數。
+主要功能與流程：驗證 HTTP 關聯編號、四類租約的即時增減與重入釋放；額外以延遲掛入的 MeterListener 核對受限觀測的絕對值、兩個 Host owner 的隔離及關閉。
 使用邊界與維護：每案唯一擁有Meter及短命計數租約；finally釋放所有租約後才釋放Meter。不儲存身分、秘密或全域listener；測試以實際公開計數快照驗證排空，不把合成租約寫成實機發送或SDK結果。
 */
 using System.Diagnostics.Metrics;
@@ -114,6 +114,66 @@ public sealed class HostingTelemetryTests
         using (meters.TrackPushBatch()) { }
         Assert.Equal(4, observed.Count);
         Assert.All(observed.Values, values => Assert.Equal(new long[] { 1, -1 }, values));
+    }
+
+    /// <summary>
+    /// 晚於租約取得才啟動真實 listener，兩個核定觀測 owner 各自回報目前佇列與 SDK 租約。
+    /// 只訂閱本案兩個 Meter，核對無標籤、獨立排空與已關閉 owner 不再產生樣本。
+    /// </summary>
+    [Fact]
+    public void Meters_RuntimeBaselineCountsExistingWorkAndStopsWithOwner()
+    {
+        using var left = new HostingMeters(null, enableRuntimeBaselineGauges: true);
+        using var right = new HostingMeters(null, enableRuntimeBaselineGauges: true);
+        using var pendingWebhook = left.TrackWebhook();
+        using var activeLease = right.TrackDataverseLease();
+        var field = typeof(HostingMeters).GetField("meter",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var leftMeter = Assert.IsType<Meter>(field.GetValue(left));
+        var rightMeter = Assert.IsType<Meter>(field.GetValue(right));
+        var observations = new Dictionary<(Meter, string), long>();
+        using var listener = new MeterListener
+        {
+            InstrumentPublished = (instrument, current) =>
+            {
+                if ((ReferenceEquals(instrument.Meter, leftMeter) ||
+                     ReferenceEquals(instrument.Meter, rightMeter)) && instrument is ObservableGauge<long>)
+                    current.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>((instrument, count, tags, _) =>
+        {
+            Assert.Equal(0, tags.Length);
+            observations.Add((instrument.Meter, instrument.Name), count);
+        });
+        listener.Start();
+
+        const string queue = "webhook.queue.depth.current";
+        const string leases = "dataverse.leases.active.current";
+        listener.RecordObservableInstruments();
+        Assert.Equal(4, observations.Count);
+        Assert.Equal(1, observations[(leftMeter, queue)]);
+        Assert.Equal(0, observations[(leftMeter, leases)]);
+        Assert.Equal(0, observations[(rightMeter, queue)]);
+        Assert.Equal(1, observations[(rightMeter, leases)]);
+
+        pendingWebhook.Dispose();
+        activeLease.Dispose();
+        observations.Clear();
+        listener.RecordObservableInstruments();
+        Assert.Equal(4, observations.Count);
+        Assert.All(observations.Values, count => Assert.Equal(0, count));
+
+        // 模擬關閉前已擷取的回呼仍被執行；它應回空，不能偽造已停止的零計量。
+        var read = typeof(HostingMeters).GetMethod("ObserveAbsoluteCount",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .CreateDelegate<Func<int, IEnumerable<Measurement<long>>>>(left);
+        left.Dispose();
+        Assert.Empty(read(0));
+        observations.Clear();
+        listener.RecordObservableInstruments();
+        Assert.Equal(2, observations.Count);
+        Assert.All(observations.Keys, key => Assert.Same(rightMeter, key.Item1));
     }
 
     /// <summary>關機前仍有在途資源時明確拒絕，不以清空四計數掩蓋原owner未排空；歸還後可重試正常Dispose。</summary>
