@@ -1,0 +1,12 @@
+{
+  "id": "gs2-r1-g2-4",
+  "title": "好牧人 2.0 G2-4 生日與紀念日祝福",
+  "status": "completed",
+  "complexity": "L",
+  "risk": "high",
+  "domain": "backend",
+  "currentPhase": "completed",
+  "nextAction": "第一輪自動驗收已完。實機與外部雙模型審查因供應商額度不足未完成，列第二輪。",
+  "createdAt": "2026-12-06T18:24:56.0905361+08:00",
+  "branch": "gs2/lane-b"
+}
