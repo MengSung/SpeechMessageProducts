@@ -321,6 +321,89 @@ public sealed class VenueBookingTests
         Assert.Equal(VenueBookingState.Pending, pending?.State);
     }
 
+    /// <summary>後續週存在權威日曆衝突時，第一次和第三次的時格都不留下；建議須同時適用整組。</summary>
+    [Fact]
+    public async Task Venue_WeeklySeriesConflictRollsBackAllOccurrences()
+    {
+        var fixture = new Fixture();
+        var request = fixture.Request() with { WeeklyOccurrences = 3 };
+        fixture.Store.AddCalendarSlot(fixture.Applicant.TenantId, request.ResourceId, SlotKey.FromInstant(request.StartsAt.AddDays(7)));
+        var outcome = await fixture.Service.CreateAsync(fixture.Applicant, request, CancellationToken.None);
+
+        Assert.Equal(VenueBookingOutcome.Conflict, outcome.Outcome);
+        Assert.Equal(0, fixture.Store.BookingCount);
+        Assert.Equal(0, fixture.Store.LockCount);
+        Assert.Empty(fixture.Store.Intents);
+        Assert.Equal(request.StartsAt.AddMinutes(30), outcome.Alternatives[0].StartsAt);
+    }
+
+    /// <summary>最大允許系列的預約及緩衝共 768 格；超過限制時不進入權威交易。</summary>
+    [Fact]
+    public async Task Venue_WeeklySeriesLockBudgetIsBounded()
+    {
+        var fixture = new Fixture();
+        fixture.Store.BufferSlots = 8;
+        var regular = fixture.Request();
+        var fullDay = regular with { EndsAt = regular.StartsAt.AddDays(1) };
+        var ct = CancellationToken.None;
+
+        Assert.Equal(VenueBookingOutcome.Invalid,
+            (await fixture.Service.CreateAsync(fixture.Applicant, fullDay with { WeeklyOccurrences = 13 }, ct)).Outcome);
+        Assert.Equal(0, fixture.Store.LockCount);
+        Assert.Equal(VenueBookingOutcome.Created,
+            (await fixture.Service.CreateAsync(fixture.Applicant, fullDay with { WeeklyOccurrences = 12 }, ct)).Outcome);
+        Assert.Equal(768, fixture.Store.LockCount);
+    }
+
+    /// <summary>單純重送沿用系列與原請求；改週數的相同鍵被拒絕，取消後用新意圖可重訂同時地。</summary>
+    [Fact]
+    public async Task Venue_WeeklySeriesKeepsOriginalIdentityAndAllowsNewIntentAfterCancel()
+    {
+        var fixture = new Fixture();
+        fixture.Store.BufferSlots = 1;
+        var request = fixture.Request() with { WeeklyOccurrences = 3 };
+        var ct = CancellationToken.None;
+        var first = Assert.IsType<VenueBookingSnapshot>((await fixture.Service.CreateAsync(fixture.Applicant, request, ct)).Booking);
+        Assert.Equal(12, fixture.Store.LockCount);
+        Assert.Equal(request.StartsAt.AddDays(14), first.ReadOccurrences()[2].StartsAt);
+        Assert.Equal(first.BookingId, (await fixture.Service.CreateAsync(fixture.Applicant, request, ct)).Booking?.BookingId);
+        Assert.Equal(VenueBookingOutcome.Invalid,
+            (await fixture.Service.CreateAsync(fixture.Applicant, request with { WeeklyOccurrences = 2 }, ct)).Outcome);
+        Assert.Equal(VenueMutationOutcome.Applied, await fixture.Service.CancelAsync(fixture.Applicant, first.BookingId, first.Version, ct));
+        Assert.Equal(0, fixture.Store.LockCount);
+        Assert.Equal(VenueBookingState.Cancelled, (await fixture.Service.CreateAsync(fixture.Applicant, request, ct)).Booking?.State);
+
+        var repeated = await fixture.Service.CreateAsync(fixture.Applicant, request with { RequestKey = Guid.NewGuid() }, ct);
+        Assert.Equal(VenueBookingOutcome.Created, repeated.Outcome);
+        Assert.NotEqual(first.BookingId, repeated.Booking?.BookingId);
+        Assert.Equal(12, fixture.Store.LockCount);
+    }
+
+    /// <summary>權威擁有的撤銷須當前授權及正式版本，只移除原系列鎖與日曆，撤權或外教會不改寫。</summary>
+    [Fact]
+    public async Task Venue_AuthorizedRevocationReleasesAllSeriesSlots()
+    {
+        var fixture = new Fixture();
+        fixture.Store.NeedsApproval = false;
+        var request = fixture.Request() with { WeeklyOccurrences = 3 };
+        var ct = CancellationToken.None;
+        var booking = Assert.IsType<VenueBookingSnapshot>((await fixture.Service.CreateAsync(fixture.Applicant, request, ct)).Booking);
+        var manager = new VenueActor(fixture.Applicant.TenantId, fixture.Store.RevokerContactId);
+        Assert.Equal(VenueMutationOutcome.Forbidden, await fixture.Service.RevokeAsync(fixture.Applicant, booking.BookingId, booking.Version, ct));
+        Assert.Equal(VenueMutationOutcome.NotFound,
+            await fixture.Service.RevokeAsync(manager with { TenantId = Guid.NewGuid() }, booking.BookingId, booking.Version, ct));
+
+        fixture.Store.RevokeManagerAtCommit = true;
+        Assert.Equal(VenueMutationOutcome.Forbidden, await fixture.Service.RevokeAsync(manager, booking.BookingId, booking.Version, ct));
+        Assert.Equal(6, fixture.Store.LockCount);
+        fixture.Store.RevokeManagerAtCommit = false;
+        Assert.Equal(VenueMutationOutcome.Applied, await fixture.Service.RevokeAsync(manager, booking.BookingId, booking.Version, ct));
+        Assert.Equal(VenueMutationOutcome.AlreadyProcessed, await fixture.Service.RevokeAsync(manager, booking.BookingId, booking.Version, ct));
+        Assert.Equal(0, fixture.Store.LockCount);
+        Assert.Equal(VenueBookingState.Revoked, (await fixture.Service.GetMineAsync(fixture.Applicant, booking.BookingId, ct))?.State);
+        Assert.Single(fixture.Store.Intents, intent => intent.Kind == VenueIntentKind.RemoveCalendar);
+    }
+
     /// <summary>每個測試唯一的可控時計與合成權威；沒有使用者登入、連線、計時器或長效背景作業。</summary>
     private sealed class Fixture
     {

@@ -14,20 +14,23 @@
     const status = get('status'), form = get('form'), login = get('login'), resource = get('resource'),
         day = get('day'), slots = get('slots'), start = get('start'), end = get('end'), purpose = get('purpose'),
         attendance = get('attendance'), quantity = get('quantity'), alternatives = get('alternatives'),
-        read = get('read'), cancel = get('cancel');
+        read = get('read'), cancel = get('cancel'), weeks = get('weeks'), submit = get('submit'), newBooking = get('new');
+    const entryFields = [resource, day, start, end, purpose, attendance, quantity, weeks];
     const base = '/api/venues';
     let booking = null;
+    let pendingRequest = null;
     let busy = false;
     let selectionVersion = 0;
 
     scope.addCleanup(() => {
         booking = null;
-        form.hidden = login.hidden = read.hidden = cancel.hidden = true;
+        pendingRequest = null;
+        form.hidden = login.hidden = read.hidden = cancel.hidden = newBooking.hidden = true;
         status.textContent = '';
         resource.replaceChildren();
         slots.replaceChildren();
         alternatives.replaceChildren();
-        day.value = start.value = end.value = purpose.value = attendance.value = quantity.value = '';
+        day.value = start.value = end.value = purpose.value = attendance.value = quantity.value = weeks.value = '';
     });
 
     /** 只向固定相對 API 送取同次 LIFF token，等待所有回覆 JSON 讀取或釋放。 */
@@ -38,10 +41,16 @@
         const headers = { Authorization: 'Bearer ' + token };
         if (!payload) return router.requestJson(win, scope, path, headers);
         headers['Content-Type'] = 'application/json';
-        return scope.waitFor((async () => {
-            const response = await win.fetch(path, { method: 'POST', headers, signal: scope.signal,
+        // 此筆逾時只中止這次傳輸，頁面仍可用原鍵確認；離頁中止並清除 pendingRequest。
+        const owner = new win.AbortController();
+        const abort = () => owner.abort();
+        scope.signal.addEventListener('abort', abort, { once: true });
+        const timer = win.setTimeout(abort, 10000);
+        try {
+            const response = await win.fetch(path, { method: 'POST', headers, signal: owner.signal,
                 body: JSON.stringify(payload), cache: 'no-store', credentials: 'omit', redirect: 'error',
                 referrerPolicy: 'no-referrer' });
+            scope.assertActive();
             if (response.status === 204) return { ok: true };
             if (response.ok || response.status === 409) {
                 if (response.status === 409 && !response.headers.get('Content-Type')?.includes('json')) {
@@ -54,7 +63,10 @@
             }
             if (response.body) await response.body.cancel();
             return { ok: false, status: response.status };
-        })());
+        } finally {
+            win.clearTimeout(timer);
+            scope.signal.removeEventListener('abort', abort);
+        }
     }
 
     /** 每頁同時間只允許單一操作，離頁和資源失效時不套用回覆。 */
@@ -69,6 +81,10 @@
     /** 有限失敗提示不揭露私人預約、角色或原始關聯。 */
     function fail(code) {
         login.hidden = code !== 401;
+        if (pendingRequest && code !== 401) {
+            status.textContent = '這筆借用結果仍在確認。請使用原申請確認結果。';
+            return;
+        }
         status.textContent = code === 401 ? '請登入 LINE 後查看場地。'
             : code === 409 ? '時段有衝突或申請已變動，請查最新狀態。'
             : '目前無法處理場地借用，請稍後查看。';
@@ -122,11 +138,15 @@
     /** 只保留權威回覆的原借用及列版本，已知狀態再開啟本人取消。 */
     function show(row) {
         if (!router.isGuid(row?.bookingId) || (booking && booking.bookingId !== row.bookingId) ||
+            (pendingRequest && pendingRequest.resourceId !== row.resourceId) ||
+            !['Pending', 'Approved', 'Rejected', 'Cancelled', 'Expired', 'Revoked'].includes(row.status) ||
+            !Number.isInteger(row.weeklyOccurrences) || row.weeklyOccurrences < 1 || row.weeklyOccurrences > 12 ||
             !Number.isSafeInteger(row.version) || row.version < 1) throw new Error('Invalid booking reply');
         booking = row;
         form.hidden = true;
         read.hidden = false;
         cancel.hidden = row.status !== 'Pending' && row.status !== 'Approved';
+        newBooking.hidden = !cancel.hidden;
         status.textContent = row.status === 'Approved' ? '場地借用已核准。'
             : row.status === 'Pending' ? '已保留時段，等待簽核。' : '這筆借用已結束。';
     }
@@ -151,26 +171,41 @@
         if (!result.ok) return fail(result.status);
         publishSlots(slots, result.data, 48, false);
     }));
+    /** 未確認操作只保留在當前頁，鎖住輸入，重送使用相同的業務意圖與完整快照。 */
+    function setPending(request) {
+        pendingRequest = request;
+        for (const field of entryFields) field.disabled = !!request;
+        get('availability').disabled = !!request;
+        submit.textContent = request ? '確認原申請' : '送出借用申請';
+    }
+
     scope.listen(form, 'submit', event => {
         event.preventDefault();
         return run(async () => {
             if (form.hidden) return;
             const aligned = /^\d{4}-\d{2}-\d{2}T\d{2}:(00|30)$/;
-            if (!router.isGuid(resource.value) || !aligned.test(start.value) || !aligned.test(end.value) ||
-                end.value <= start.value || !purpose.value.trim()) return fail(400);
+            if (!pendingRequest) {
+                const count = Number(weeks.value);
+                if (!router.isGuid(resource.value) || !aligned.test(start.value) || !aligned.test(end.value) ||
+                    end.value <= start.value || !purpose.value.trim() || !Number.isInteger(count) || count < 1 || count > 12)
+                    return fail(400);
+                setPending(Object.freeze({
+                    operationId: win.crypto.randomUUID(), resourceId: resource.value, startsAt: start.value + ':00+08:00',
+                    endsAt: end.value + ':00+08:00', purpose: purpose.value, attendance: Number(attendance.value),
+                    quantity: Number(quantity.value), weeklyOccurrences: count
+                }));
+            }
             alternatives.replaceChildren();
             const requestedVersion = selectionVersion;
-            const result = await request(base + '/bookings', {
-                resourceId: resource.value, startsAt: start.value + ':00+08:00',
-                endsAt: end.value + ':00+08:00', purpose: purpose.value,
-                attendance: Number(attendance.value), quantity: Number(quantity.value)
-            });
+            const result = await request(base + '/bookings', pendingRequest);
             if (!result.ok) {
+                if (result.status === 400 || result.status === 409) setPending(null);
                 if (result.status === 409 && result.data && selectionVersion === requestedVersion)
                     publishSlots(alternatives, result.data.alternatives, 3, true);
                 return fail(result.status);
             }
             show(result.data);
+            setPending(null);
         });
     });
     scope.listen(read, 'click', () => run(async () => {
@@ -184,7 +219,17 @@
         const result = await request(base + '/bookings/' + booking.bookingId + '/cancel', { version: booking.version });
         if (!result.ok) return fail(result.status);
         cancel.hidden = true;
+        newBooking.hidden = false;
         status.textContent = '已取消這筆借用。';
+    }));
+    scope.listen(newBooking, 'click', () => run(() => {
+        if (newBooking.hidden || !booking) return;
+        booking = null;
+        setPending(null);
+        resetAvailability();
+        read.hidden = cancel.hidden = newBooking.hidden = true;
+        form.hidden = false;
+        status.textContent = '';
     }));
     void run(async () => {
         const config = await router.loadConfig(win, scope);

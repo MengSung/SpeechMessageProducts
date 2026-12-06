@@ -26,6 +26,12 @@ internal sealed class VenueStoreFake : IVenueBookingStore
     /// <summary>允許處理測試 F9 決定的唯一模擬同工。</summary>
     internal Guid ApproverContactId { get; } = Guid.NewGuid();
 
+    /// <summary>同教會有權管理原系列的合成同工。</summary>
+    internal Guid RevokerContactId { get; } = Guid.NewGuid();
+
+    /// <summary>注入預檢通過後、CAS 之前撤回管理權的故障。</summary>
+    internal bool RevokeManagerAtCommit { get; set; }
+
     /// <summary>在候選生成第一格後注入故障，權威不得有部分照寫的結果。</summary>
     internal bool FailCreateAfterFirstSlot { get; set; }
 
@@ -158,6 +164,13 @@ internal sealed class VenueStoreFake : IVenueBookingStore
                 MatchesDecision(approval, booking));
     }
 
+    /// <summary>只允許權威指定的合成管理員撤銷屬同教會的原案，沒完成真的組織授權。</summary>
+    public Task<bool> CanRevokeAsync(VenueActor actor, VenueBookingSnapshot booking, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(actor.TenantId == booking.TenantId && actor.ContactId == RevokerContactId);
+    }
+
     /// <summary>以原案、當前版本及合成權限執行原子變更，同交易精確釋放原案自己的鎖與加入意圖。</summary>
     public Task<VenueMutationOutcome> TryMutateAsync(VenueMutation mutation, CancellationToken cancellationToken)
     {
@@ -175,6 +188,9 @@ internal sealed class VenueStoreFake : IVenueBookingStore
             if (mutation.Kind == VenueMutationKind.Cancel &&
                 mutation.Actor != new VenueActor(current.TenantId, current.ApplicantContactId))
                 return Task.FromResult(VenueMutationOutcome.Forbidden);
+            if (mutation.Kind == VenueMutationKind.Revoke && (RevokeManagerAtCommit ||
+                mutation.Actor != new VenueActor(current.TenantId, RevokerContactId)))
+                return Task.FromResult(VenueMutationOutcome.Forbidden);
             if (mutation.Kind is VenueMutationKind.BindApproval or VenueMutationKind.Approve or VenueMutationKind.Reject &&
                 mutation.AtUtc >= current.HoldExpiresAtUtc)
                 return Task.FromResult(VenueMutationOutcome.Expired);
@@ -184,7 +200,7 @@ internal sealed class VenueStoreFake : IVenueBookingStore
                 mutation.Next.TenantId != current.TenantId || mutation.Next.ResourceId != current.ResourceId)
                 throw new InvalidOperationException("A synthetic venue transition did not match its original record.");
 
-            if (mutation.Kind is VenueMutationKind.Reject or VenueMutationKind.Cancel or VenueMutationKind.Expire)
+            if (mutation.Kind is VenueMutationKind.Reject or VenueMutationKind.Cancel or VenueMutationKind.Expire or VenueMutationKind.Revoke)
             {
                 var ownedLocks = _locks.Where(entry => entry.Key.Tenant == current.TenantId &&
                     entry.Key.Resource == current.ResourceId && entry.Value == current.BookingId)

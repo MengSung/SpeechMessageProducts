@@ -19,6 +19,9 @@ public readonly record struct SlotKey
 {
     private static readonly TimeSpan TaipeiOffset = TimeSpan.FromHours(8);
 
+    /// <summary>最多 12 次，每次 48 時格加上兩側各 8 格，總計不超過 768 格與其他同案交易資料。</summary>
+    public const int MaximumOccurrences = 12;
+
     private SlotKey(string value)
     {
         Value = value;
@@ -35,6 +38,12 @@ public readonly record struct SlotKey
 
         return new SlotKey(taipei.ToString("yyyyMMddHHmm", CultureInfo.InvariantCulture));
     }
+
+    /// <summary>保護所有場次、最大前後緩衝及建議窗口，不讓日期運算超出時格可表示範圍。</summary>
+    internal static bool IsValidSeries(DateTimeOffset start, DateTimeOffset end, int count) =>
+        count is >= 1 and <= MaximumOccurrences && TryNormalize(start, out _) && TryNormalize(end, out _) &&
+        end > start && end - start <= TimeSpan.FromHours(24) && TryNormalize(start.AddHours(-4), out _) &&
+        TryNormalize(end.AddDays(7 * (count - 1)).AddHours(28), out _);
 
     /// <summary>檢查可表示範圍及台北半小時格。保留後續緩衝及建議時段可加減的日期範圍。</summary>
     internal static bool TryNormalize(DateTimeOffset instant, out DateTimeOffset taipei)

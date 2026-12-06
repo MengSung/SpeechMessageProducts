@@ -1,59 +1,93 @@
 /*
  * 檔案整體說明
  *
- * 目的與定位：G3-2 以半小時格建構借用鍵與空檔建議。Core 組合確定範圍，資料層擁有跨程序唯一索引與交易。
+ * 目的與定位：G3-2 以半小時格建構借用鍵與同一系列的空檔建議。資料層擁有跨程序唯一索引與交易。
  *
- * 主要功能與流程：原半開區間前後加入權威緩衝，完整產生同資源的擬鎖集合，交單次權威操作寫入。
- * 衝突時只讀同教會同資源的有限視窗，驗證每個占用鍵在區間內且不重複，以一次線性掃描找最多三筆等長空檔。
+ * 主要功能與流程：每次場次前後加入權威緩衝，用一次提交包含全系列的擬鎖集合。衝突後逐次讀有限視窗，
+ * 驗證每格正式占用鍵範圍及唯一性，再取所有場次皆可用的整組等長位移，最多回三個。
  *
- * 使用邊界與維護：候選集合只在操作內建立並以唯讀值交給權威 Writer；不取得或保存連線、
- * 請求、Session 或背景工作。查詢及交易故障原樣交回呼叫端，建議時段仍應在新請求完成資料庫原子檢查。
+ * 使用邊界與維護：候選和占用資料限本案，只借用權威 Writer，不擁有連線、Session 或背景工作。一次系列最多
+ * 12 次、768 格；衝突查詢依序且可取消。任一場次未獲權威資料即不發布系列建議，正式交易仍重查全部占用。
  */
 using System;
 using System.Collections.Generic;
-using System.Collections.ObjectModel;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace SpeechMessageProducts.GoodShepherd.Core.Venue;
 
-/// <summary>用已驗資源政策建立全有或全無的借用候選，並以相同規則計算有界衝突建議。</summary>
+/// <summary>建立全有或全無的系列鎖候選，並對同一已驗資源計算有界衝突建議。</summary>
 public sealed class SlotLockWriter(IVenueBookingStore store)
 {
     private const int SlotMinutes = 30;
     private const int AlternativeWindowSlots = 48;
     private const int MaximumAlternatives = 3;
 
-    /// <summary>擴充權威緩衝後一次提交全部時段，不能讓任何 API 以逐格呼叫從旁建立部分預約。</summary>
+    /// <summary>用相同前後緩衝建立每次場次，全部時段連同原案與意圖一次交權威原子提交。</summary>
     internal Task<VenueStoreCreateResult> TryWriteAsync(VenueBookingSnapshot booking, VenueResourcePolicy policy,
         IReadOnlyList<VenueIntent> intents, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var from = booking.StartsAt.AddMinutes(-SlotMinutes * policy.BeforeSlots);
         var to = booking.EndsAt.AddMinutes(SlotMinutes * policy.AfterSlots);
-        var slots = CreateSlots(from, to);
-        return store.TryCreateAsync(new VenueCreateCandidate(booking, policy, slots, intents), cancellationToken);
+        var count = SlotCount(from, to);
+        var slots = new SlotKey[count * booking.WeeklyOccurrences];
+        for (int occurrence = 0; occurrence < booking.WeeklyOccurrences; occurrence++)
+        {
+            var weekStart = from.AddDays(7 * occurrence);
+            for (int slot = 0; slot < count; slot++)
+                slots[occurrence * count + slot] = SlotKey.FromInstant(weekStart.AddMinutes(SlotMinutes * slot));
+        }
+        return store.TryCreateAsync(new VenueCreateCandidate(booking, policy, Array.AsReadOnly(slots), intents), cancellationToken);
     }
 
-    /// <summary>
-    /// 只在原申請開始後二十四小時內，回傳相同長度與權威前後緩衝的最多三個空檔。
-    /// 讀取只消費狀態與時段鍵，無法探知其他占用的內容。
-    /// </summary>
+    /// <summary>只發布全系列的共同空檔。若任一週撤權或無法確認就不發布半套建議。</summary>
     internal async Task<IReadOnlyList<VenueAlternative>> FindAlternativesAsync(VenueBookingSnapshot booking,
         VenueResourcePolicy policy, DateTimeOffset nowUtc, CancellationToken cancellationToken)
     {
-        var from = booking.StartsAt.AddMinutes(-SlotMinutes * policy.BeforeSlots);
-        var originalTo = booking.EndsAt.AddMinutes(SlotMinutes * policy.AfterSlots);
-        var end = originalTo.AddMinutes(SlotMinutes * AlternativeWindowSlots);
-        var windowKeys = CreateSlots(from, end);
-        var allowed = new HashSet<SlotKey>(windowKeys);
+        ulong candidates = (1UL << AlternativeWindowSlots) - 1;
         var actor = new VenueActor(booking.TenantId, booking.ApplicantContactId);
-        var occupied = await store.ReadOccupiedSlotsAsync(actor, booking.ResourceId, from, end, cancellationToken)
-            .ConfigureAwait(false);
-        if (occupied is null)
-            return Array.Empty<VenueAlternative>();
-        if (occupied.Count > allowed.Count)
+        var start = booking.StartsAt.AddMinutes(-SlotMinutes * policy.BeforeSlots);
+        var end = booking.EndsAt.AddMinutes(SlotMinutes * policy.AfterSlots);
+        for (int occurrence = 0; occurrence < booking.WeeklyOccurrences && candidates != 0; occurrence++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var available = await FindAvailableOffsetsAsync(actor, booking.ResourceId, start.AddDays(7 * occurrence),
+                end.AddDays(7 * occurrence), cancellationToken).ConfigureAwait(false);
+            candidates &= available;
+        }
+
+        var duration = booking.EndsAt - booking.StartsAt;
+        var alternatives = new List<VenueAlternative>(MaximumAlternatives);
+        for (int offset = 0; offset < AlternativeWindowSlots && candidates != 0 && alternatives.Count < MaximumAlternatives; offset++)
+        {
+            if ((candidates & (1UL << offset)) == 0) continue;
+            var alternative = booking.StartsAt.AddMinutes(SlotMinutes * (offset + 1));
+            if (alternative > nowUtc)
+                alternatives.Add(new VenueAlternative(alternative, alternative.Add(duration)));
+        }
+        return alternatives.AsReadOnly();
+    }
+
+    /// <summary>每週各驗同教會同資源占用快照，用一個 48 位元集合回傳維持全長及緩衝的可用位移。</summary>
+    private async Task<ulong> FindAvailableOffsetsAsync(VenueActor actor, Guid resourceId, DateTimeOffset start,
+        DateTimeOffset originalEnd, CancellationToken cancellationToken)
+    {
+        var end = originalEnd.AddMinutes(SlotMinutes * AlternativeWindowSlots);
+        var occupied = await store.ReadOccupiedSlotsAsync(actor, resourceId, start, end, cancellationToken).ConfigureAwait(false);
+        if (occupied is null) return 0;
+
+        var count = SlotCount(start, end);
+        if (occupied.Count > count)
             throw new InvalidOperationException("A venue occupancy response exceeds its requested slot window.");
 
+        var keys = new SlotKey[count];
+        var allowed = new HashSet<SlotKey>();
+        for (int index = 0; index < keys.Length; index++)
+        {
+            keys[index] = SlotKey.FromInstant(start.AddMinutes(SlotMinutes * index));
+            allowed.Add(keys[index]);
+        }
         var filled = new HashSet<SlotKey>();
         foreach (var slot in occupied)
         {
@@ -61,34 +95,19 @@ public sealed class SlotLockWriter(IVenueBookingStore store)
                 throw new InvalidOperationException("A venue occupancy response has an invalid or repeated slot.");
         }
 
-        var required = SlotCount(from, originalTo);
-        var free = 0;
-        var duration = booking.EndsAt - booking.StartsAt;
-        var alternatives = new List<VenueAlternative>(MaximumAlternatives);
-        for (var index = 0; index < windowKeys.Count && alternatives.Count < MaximumAlternatives; index++)
+        int required = SlotCount(start, originalEnd);
+        int free = 0;
+        ulong available = 0;
+        for (int index = 0; index < keys.Length; index++)
         {
-            free = filled.Contains(windowKeys[index]) ? 0 : free + 1;
-            if (index < required || free < required)
-                continue;
-
-            var start = booking.StartsAt.AddMinutes(SlotMinutes * (index + 1 - required));
-            if (start > nowUtc)
-                alternatives.Add(new VenueAlternative(start, start.Add(duration)));
+            free = filled.Contains(keys[index]) ? 0 : free + 1;
+            if (index >= required && free >= required)
+                available |= 1UL << (index - required);
         }
-
-        return alternatives.AsReadOnly();
+        return available;
     }
 
-    /// <summary>半開正向區間提供完整的連續鍵；陣列與唯讀包裝只由本操作建立。</summary>
-    private static ReadOnlyCollection<SlotKey> CreateSlots(DateTimeOffset from, DateTimeOffset to)
-    {
-        var slots = new SlotKey[SlotCount(from, to)];
-        for (var index = 0; index < slots.Length; index++)
-            slots[index] = SlotKey.FromInstant(from.AddMinutes(SlotMinutes * index));
-        return Array.AsReadOnly(slots);
-    }
-
-    /// <summary>起訖由服務先驗證為半小時邊界，因此能精確計算格數。</summary>
+    /// <summary>起訖均為已驗半小時邊界，半開區間不含終點。</summary>
     private static int SlotCount(DateTimeOffset from, DateTimeOffset to) =>
         (int)((to - from).Ticks / (TimeSpan.TicksPerMinute * SlotMinutes));
 }

@@ -36,6 +36,9 @@ public sealed record VenueBookingRequest(Guid RequestKey, Guid ResourceId, DateT
     /// <summary>同一資源的借用數量，權威檢查上限，本工作包不做庫存扣減。</summary>
     public int Quantity { get; init; } = 1;
 
+    /// <summary>每週相同本地時段的總次數，包含第一次；預設一次並保存至原系列。</summary>
+    public int WeeklyOccurrences { get; init; } = 1;
+
     /// <summary>用途屬於申請人領域，不在一般診斷中展開。</summary>
     public override string ToString() => nameof(VenueBookingRequest);
 }
@@ -54,12 +57,35 @@ public sealed record VenueBookingSnapshot(Guid TenantId, Guid BookingId, Guid Ap
     /// <summary>本案資源數量，用於重送校驗及有限資料投影。</summary>
     public int Quantity { get; init; } = 1;
 
+    /// <summary>已確認的系列週次，舊單筆資料轉接時應讀為 1。</summary>
+    public int WeeklyOccurrences { get; init; } = 1;
+
+    /// <summary>以每週相同臺北時間產生已驗單筆快照的有界場次。消費端以原案及場次序號維持穩定身分。</summary>
+    public IReadOnlyList<VenueOccurrence> ReadOccurrences()
+    {
+        if (!SlotKey.IsValidSeries(StartsAt, EndsAt, WeeklyOccurrences))
+            throw new InvalidOperationException("The authoritative venue recurrence snapshot is invalid.");
+
+        var occurrences = new VenueOccurrence[WeeklyOccurrences];
+        for (var index = 0; index < occurrences.Length; index++)
+        {
+            occurrences[index] = new VenueOccurrence(index + 1, StartsAt.AddDays(7 * index), EndsAt.AddDays(7 * index));
+        }
+        return Array.AsReadOnly(occurrences);
+    }
+
     /// <summary>上移時保留被撤下的初始 F9 識別，避免舊卡片被重新綁定為新世代。</summary>
     public Guid? SupersededApprovalId { get; init; }
 
     /// <summary>避免將申請內容及關聯識別傳入通用診斷。</summary>
     public override string ToString() => nameof(VenueBookingSnapshot);
 }
+
+/// <summary>單一原系列的一次場次，與正式 BookingId 一起構成行事曆投影鍵。</summary>
+/// <param name="Ordinal">從 1 開始且與保存的週次一致，不能單獨作其他系列的身分。</param>
+/// <param name="StartsAt">該次場地實際起點，未含前置緩衝。</param>
+/// <param name="EndsAt">該次場地實際終點，未含收尾緩衝。</param>
+public readonly record struct VenueOccurrence(int Ordinal, DateTimeOffset StartsAt, DateTimeOffset EndsAt);
 
 /// <summary>完整借用狀態；權威資料層對應既有 schema 狀態值，不使用 C# enum 序數作外部值。</summary>
 public enum VenueBookingState
@@ -151,7 +177,9 @@ public enum VenueMutationKind
     /// <summary>依原建立時間記錄 24 小時提醒，原簽核綁定維持有效。</summary>
     Remind,
     /// <summary>依原建立時間上移 48 小時簽核；若提醒未發出，同批記錄兩個不同種類意圖。</summary>
-    Escalate
+    Escalate,
+    /// <summary>具該資源撤銷管理權的人移除原系列占用及行事曆。</summary>
+    Revoke
 }
 
 /// <summary>有限的行事曆、簽核及排程意圖種類，沒有 URL、群組、收件人或其他呼叫者可填的目的地。</summary>
@@ -169,9 +197,9 @@ public enum VenueIntentKind
     RemindApprovers,
     /// <summary>重新查詢同教會行政／權威目標，透過新的 F9 卡片延續簽核。</summary>
     EscalateApproval,
-    /// <summary>以教會與案件唯一鍵建立或更新核准行事曆項目。</summary>
+    /// <summary>以教會、案件及場次序號建立核准系列；按案單版本阻擋較舊意圖。</summary>
     UpsertCalendar,
-    /// <summary>移除這筆案件的同鍵行事曆項目，不按名稱或任意關聯刪除。</summary>
+    /// <summary>以原案鍵及場次序號移除整個系列的行事曆項目，保留最新版本防止舊建立。</summary>
     RemoveCalendar
 }
 
@@ -202,7 +230,7 @@ public interface IVenueBookingStore
     Task<VenueBookingSnapshot?> ReadAsync(Guid tenantId, Guid bookingId, CancellationToken cancellationToken);
 
     /// <summary>
-    /// 交易中重驗教會、申請人、政策版本、行事曆占用及全部鎖；一次提交預約、唯一請求鍵、唯一時段鎖與固定意圖。
+    /// 交易中重驗教會、申請人、政策與全系列場次；一次提交預約、唯一請求鍵、所有格鎖與固定意圖。
     /// 跨程序唯一性依資料庫索引。遇到精確時段鍵衝突整批回滾並回 Conflict；原請求已提交只能回讀原案件。
     /// 未知結果由原請求鍵回讀或傳遞原故障，不能僅提交部分內容或重建新業務事件。
     /// </summary>
@@ -218,9 +246,12 @@ public interface IVenueBookingStore
     /// <summary>核對當前精確 F9 事件與承辦人的即時授權，包含已結案原決定重送；交易執行時仍須再次檢查同案授權與版本。</summary>
     Task<bool> CanApproveAsync(VenueApprovalEvent approval, CancellationToken cancellationToken);
 
+    /// <summary>重驗同教會、原資源與現行管理資格，適用原預約撤銷及同版本重送讀回。</summary>
+    Task<bool> CanRevokeAsync(VenueActor actor, VenueBookingSnapshot booking, CancellationToken cancellationToken);
+
     /// <summary>
     /// 同一交易比對完整同教會、原案、版本、原狀態及時間；簽核須重查同案的事件識別、版本、已驗簽核人及現行權限，
-    /// 本人取消須重查本人，有效期限須按權威資料列。退回、取消及到期僅釋放原案的鎖，狀態與意圖不得分批提交。
+    /// 本人取消重查本人，撤銷重查同資源管理授權，期限按權威資料列。只釋放原案的全系列鎖，狀態與意圖不得分批提交。
     /// </summary>
     Task<VenueMutationOutcome> TryMutateAsync(VenueMutation mutation, CancellationToken cancellationToken);
 }

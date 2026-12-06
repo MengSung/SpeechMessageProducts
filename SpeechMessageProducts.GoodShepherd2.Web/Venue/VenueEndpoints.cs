@@ -8,10 +8,10 @@
  * 驗證：匿名路由全數拒絕；Kestrel 缺權威時不建立記錄。CAS 與隔離用明確的合成權威驗證。
  */
 using System.Globalization;
-using System.Security.Cryptography;
 using System.Text.Json;
 using SpeechMessage.Access;
 using SpeechMessage.Liff.AspNetCore;
+using SpeechMessageProducts.GoodShepherd.Core.Rules;
 using SpeechMessageProducts.GoodShepherd.Core.Venue;
 using SpeechMessageProducts.GoodShepherd2.Web.Settings;
 
@@ -22,6 +22,9 @@ internal static class VenueEndpoints
 {
     /// <summary>F8 授權本教會可申請或取消本人的場地借用。</summary>
     internal const string Feature = "venue.book";
+
+    /// <summary>獨立 F8 撤銷動作，須擁有該教會管理範圍且由交易重驗實際資源。</summary>
+    internal const string RevokeFeature = "venue.revoke";
 
     /// <summary>所有端點在 F6 驗證前設定 no-store，拒絕任何匿名選擇教會。</summary>
     internal static void Map(IEndpointRouteBuilder endpoints)
@@ -38,6 +41,7 @@ internal static class VenueEndpoints
         routes.MapGet("/bookings/{bookingId:guid}", (Delegate)ReadBookingAsync);
         routes.MapPost("/bookings", (Delegate)CreateAsync);
         routes.MapPost("/bookings/{bookingId:guid}/cancel", (Delegate)CancelAsync);
+        routes.MapPost("/bookings/{bookingId:guid}/revoke", (Delegate)RevokeAsync);
     }
 
     /// <summary>以 F6 驗證後的聯絡人建立一次操作的服務範圍。</summary>
@@ -53,12 +57,13 @@ internal static class VenueEndpoints
             : null;
 
     /// <summary>以同教會及正式會友主鍵核對本次操作，資料交易仍重驗權限及原件版本。</summary>
-    private static async Task<bool> AuthorizedAsync(HttpContext context, VenueActor actor, AccessOperation operation)
+    private static async Task<bool> AuthorizedAsync(HttpContext context, VenueActor actor, AccessOperation operation,
+        string feature = Feature)
     {
         if (context.RequestServices.GetService<IAccessPolicy>() is not { } policy) return false;
-        var access = await policy.AuthorizeAsync(new Actor(actor.ContactId, actor.TenantId, GoodShepherd2Product.Name), Feature,
+        var access = await policy.AuthorizeAsync(new Actor(actor.ContactId, actor.TenantId, GoodShepherd2Product.Name), feature,
             operation, new DataScope(actor.TenantId, actor.ContactId, null), context.RequestAborted).ConfigureAwait(false);
-        return access is { Allowed: true, Scope: ScopeLevel.Tenant or ScopeLevel.Self };
+        return access is { Allowed: true, Scope: ScopeLevel.Tenant } || feature == Feature && access is { Allowed: true, Scope: ScopeLevel.Self };
     }
 
     /// <summary>只有同教會、有效且正式主鍵無重複時才發布可借用候選。</summary>
@@ -116,16 +121,18 @@ internal static class VenueEndpoints
         if (Service(context) is not { } service) return Unavailable();
         var (body, failure) = await SettingsEndpoints.ReadEditAsync<VenueBookInput>(context, 2048).ConfigureAwait(false);
         if (failure is not null) return failure;
-        if (body is null || body.ResourceId == Guid.Empty ||
+        if (body is null || body.OperationId == Guid.Empty || body.ResourceId == Guid.Empty ||
             !TryReadExplicitInstant(body.StartsAt, out var startsAt) || !TryReadExplicitInstant(body.EndsAt, out var endsAt) ||
             startsAt <= DateTimeOffset.UnixEpoch || endsAt <= startsAt || endsAt - startsAt > TimeSpan.FromDays(1) ||
             body.Purpose is not { Length: > 0 and <= 200 } || string.IsNullOrWhiteSpace(body.Purpose) ||
-            body.Attendance is < 1 or > 5000 || body.Quantity is < 1 or > 1000 || body.Purpose.Any(char.IsControl))
+            body.Attendance is < 1 or > 5000 || body.Quantity is < 1 or > 1000 ||
+            body.WeeklyOccurrences is < 1 or > SlotKey.MaximumOccurrences || body.Purpose.Any(char.IsControl))
             return Results.BadRequest();
 
-        var request = new VenueBookingRequest(Key(actor, body, startsAt, endsAt), body.ResourceId, startsAt, endsAt)
+        var request = new VenueBookingRequest(DeterministicGuid.Create("goodshepherd.venue.operation", actor.TenantId, actor.ContactId, body.OperationId), body.ResourceId, startsAt, endsAt)
         {
-            Purpose = body.Purpose, Attendance = body.Attendance, Quantity = body.Quantity
+            Purpose = body.Purpose, Attendance = body.Attendance, Quantity = body.Quantity,
+            WeeklyOccurrences = body.WeeklyOccurrences
         };
         var booked = await service.CreateAsync(actor, request, context.RequestAborted).ConfigureAwait(false);
         return booked.Outcome switch
@@ -156,13 +163,30 @@ internal static class VenueEndpoints
         };
     }
 
+    /// <summary>只有具獨立教會級撤銷權的同工可提出請求，核心再核對當前資源授權與原版本。</summary>
+    private static async Task<IResult> RevokeAsync(Guid bookingId, HttpContext context)
+    {
+        if (ReadActor(context) is not { } actor ||
+            !await AuthorizedAsync(context, actor, AccessOperation.Update, RevokeFeature).ConfigureAwait(false)) return Reject();
+        if (Service(context) is not { } service) return Unavailable();
+        var (body, failure) = await SettingsEndpoints.ReadEditAsync<VenueCancelInput>(context, 512).ConfigureAwait(false);
+        if (failure is not null) return failure;
+        if (body is null || body.Version < 1 || bookingId == Guid.Empty) return Results.BadRequest();
+        return (await service.RevokeAsync(actor, bookingId, body.Version, context.RequestAborted).ConfigureAwait(false)) switch
+        {
+            VenueMutationOutcome.Applied or VenueMutationOutcome.AlreadyProcessed => Results.NoContent(),
+            VenueMutationOutcome.NotFound or VenueMutationOutcome.Forbidden => Results.NotFound(),
+            _ => Results.Conflict()
+        };
+    }
+
     /// <summary>只公布權限允許且屬於本人的回應，權威結果有錯教會時共用邊界記錄故障並拒絕發布。</summary>
     private static IResult Present(VenueBookingSnapshot booking, VenueActor actor)
     {
         if (booking.TenantId != actor.TenantId || booking.ApplicantContactId != actor.ContactId ||
             booking.BookingId == Guid.Empty) throw new InvalidOperationException("Venue booking is out of scope.");
         return Results.Ok(new { booking.BookingId, booking.ResourceId, booking.StartsAt, booking.EndsAt, booking.Version,
-            booking.HoldExpiresAtUtc, status = booking.State.ToString() });
+            booking.HoldExpiresAtUtc, booking.WeeklyOccurrences, status = booking.State.ToString() });
     }
 
     /// <summary>拒絕沒有 Z 或明確正負偏移的 ISO 字串，以免 JSON 轉換使用伺服器的本地時區。</summary>
@@ -177,11 +201,6 @@ internal static class VenueEndpoints
         return input.TryGetDateTimeOffset(out instant);
     }
 
-    /// <summary>產生同一人同一請求內容的原作業識別；不以顯示名稱或 UI 序號當正式資料身分。</summary>
-    private static Guid Key(VenueActor actor, VenueBookInput body, DateTimeOffset startsAt, DateTimeOffset endsAt) =>
-        new(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { actor.TenantId, actor.ContactId,
-            body.ResourceId, StartUtc = startsAt.UtcTicks, EndUtc = endsAt.UtcTicks,
-            body.Purpose, body.Attendance, body.Quantity })).AsSpan(0, 16));
 
     /// <summary>固定預期授權拒絕，沒有租戶或角色資訊。</summary>
     private static IResult Reject() => Results.StatusCode(StatusCodes.Status403Forbidden);
@@ -191,14 +210,16 @@ internal static class VenueEndpoints
 }
 
 /// <summary>客戶端只提供場地、區間與用途；正式教會及代表權限不從此取得。</summary>
+/// <param name="OperationId">本頁這次操作的重送識別，只用於與權威教會及同工衍生鍵，不是案單主鍵。</param>
 /// <param name="ResourceId">候選的正式場地主鍵。</param>
 /// <param name="StartsAt">明確 offset 的開始瞬間。</param>
 /// <param name="EndsAt">明確 offset 的結束瞬間。</param>
 /// <param name="Purpose">短用途，僅供本單及權責人員查看。</param>
 /// <param name="Attendance">預估人數，需核對該場地容量。</param>
 /// <param name="Quantity">預估借用數量，由權威政策核對上限。</param>
-internal sealed record VenueBookInput(Guid ResourceId, JsonElement StartsAt, JsonElement EndsAt,
-    string? Purpose, int Attendance, int Quantity = 1);
+/// <param name="WeeklyOccurrences">此申請每週相同起訖的總場次，未指定即一次。</param>
+internal sealed record VenueBookInput(Guid OperationId, Guid ResourceId, JsonElement StartsAt, JsonElement EndsAt,
+    string? Purpose, int Attendance, int Quantity = 1, int WeeklyOccurrences = 1);
 
 /// <summary>本人取消只需要目前資料端版本，身分由 HTTP filter 決定。</summary>
 /// <param name="Version">讀取當下的權威版本。</param>

@@ -21,7 +21,6 @@ namespace SpeechMessageProducts.GoodShepherd.Core.Venue;
 public sealed class VenueBookingService
 {
     private const int MaximumPurposeLength = 200;
-    private static readonly TimeSpan MaximumBookingLength = TimeSpan.FromHours(24);
     private readonly IVenueBookingStore _store;
     private readonly SlotLockWriter _locks;
     private readonly Func<DateTimeOffset> _utcNow;
@@ -45,9 +44,8 @@ public sealed class VenueBookingService
         if (actor.TenantId == Guid.Empty || actor.ContactId == Guid.Empty ||
             request is null || request.RequestKey == Guid.Empty || request.ResourceId == Guid.Empty ||
             request.Purpose is { Length: > MaximumPurposeLength } || request.Attendance <= 0 || request.Quantity <= 0 ||
-            !SlotKey.TryNormalize(request.StartsAt, out var start) || !SlotKey.TryNormalize(request.EndsAt, out var end) ||
-            end <= start || end - start > MaximumBookingLength ||
-            !SlotKey.TryNormalize(start.AddHours(-4), out _) || !SlotKey.TryNormalize(end.AddHours(28), out _))
+            !SlotKey.IsValidSeries(request.StartsAt, request.EndsAt, request.WeeklyOccurrences) ||
+            !SlotKey.TryNormalize(request.StartsAt, out var start) || !SlotKey.TryNormalize(request.EndsAt, out var end))
             return Result(VenueBookingOutcome.Invalid);
 
         var existing = await _store.ReadByRequestAsync(actor, request.RequestKey, cancellationToken).ConfigureAwait(false);
@@ -78,6 +76,7 @@ public sealed class VenueBookingService
             Purpose = request.Purpose,
             Attendance = request.Attendance,
             Quantity = request.Quantity,
+            WeeklyOccurrences = request.WeeklyOccurrences,
         };
         var commit = await _locks.TryWriteAsync(booking, policy, CreateIntents(booking), cancellationToken)
             .ConfigureAwait(false);
@@ -137,6 +136,29 @@ public sealed class VenueBookingService
         var next = booking with { State = VenueBookingState.Cancelled, Version = checked(booking.Version + 1) };
         var calendar = booking.State == VenueBookingState.Approved ? OneIntent(next, VenueIntentKind.RemoveCalendar) : [];
         return await _store.TryMutateAsync(new VenueMutation(booking, next, VenueMutationKind.Cancel,
+            _utcNow().ToUniversalTime(), actor, null, calendar), cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>只允許目前擁有同場地管理權的已驗同工撤銷原案，原子釋放全系列並撤回原日曆投影。</summary>
+    public async Task<VenueMutationOutcome> RevokeAsync(VenueActor actor, Guid bookingId, long expectedVersion,
+        CancellationToken cancellationToken)
+    {
+        if (actor.ContactId == Guid.Empty || expectedVersion <= 0)
+            return VenueMutationOutcome.Invalid;
+
+        var booking = await ReadScopedAsync(_store, actor.TenantId, bookingId, cancellationToken).ConfigureAwait(false);
+        if (booking is null)
+            return VenueMutationOutcome.NotFound;
+        if (!await _store.CanRevokeAsync(actor, booking, cancellationToken).ConfigureAwait(false))
+            return VenueMutationOutcome.Forbidden;
+        if (booking.State == VenueBookingState.Revoked && booking.Version - 1 == expectedVersion)
+            return VenueMutationOutcome.AlreadyProcessed;
+        if (booking.Version != expectedVersion || booking.State is not (VenueBookingState.Pending or VenueBookingState.Approved))
+            return VenueMutationOutcome.Stale;
+
+        var next = booking with { State = VenueBookingState.Revoked, Version = checked(booking.Version + 1) };
+        var calendar = booking.State == VenueBookingState.Approved ? OneIntent(next, VenueIntentKind.RemoveCalendar) : [];
+        return await _store.TryMutateAsync(new VenueMutation(booking, next, VenueMutationKind.Revoke,
             _utcNow().ToUniversalTime(), actor, null, calendar), cancellationToken).ConfigureAwait(false);
     }
 
@@ -227,7 +249,8 @@ public sealed class VenueBookingService
 
         return existing.ResourceId == request.ResourceId && existing.StartsAt == request.StartsAt &&
             existing.EndsAt == request.EndsAt && string.Equals(existing.Purpose, request.Purpose, StringComparison.Ordinal) &&
-            existing.Attendance == request.Attendance && existing.Quantity == request.Quantity
+            existing.Attendance == request.Attendance && existing.Quantity == request.Quantity &&
+            existing.WeeklyOccurrences == request.WeeklyOccurrences
             ? Result(VenueBookingOutcome.Existing, existing)
             : Result(VenueBookingOutcome.Invalid);
     }
@@ -235,7 +258,8 @@ public sealed class VenueBookingService
     /// <summary>核對需要權威正式識別的最小不變條件，空 GUID 或非正版本不能公開或提交 CAS。</summary>
     private static bool HasIdentity(VenueBookingSnapshot booking) =>
         booking.BookingId != Guid.Empty && booking.ApplicantContactId != Guid.Empty && booking.RequestKey != Guid.Empty &&
-        booking.ResourceId != Guid.Empty && booking.Version > 0;
+        booking.ResourceId != Guid.Empty && booking.Version > 0 &&
+        SlotKey.IsValidSeries(booking.StartsAt, booking.EndsAt, booking.WeeklyOccurrences);
 
     /// <summary>以固定種類建立同一交易的意圖；已免簽僅寫行事曆，未屆窗口的排程才建立。</summary>
     private static IReadOnlyList<VenueIntent> CreateIntents(VenueBookingSnapshot booking)

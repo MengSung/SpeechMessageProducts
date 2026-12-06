@@ -39,11 +39,14 @@
             <input id="venue-attendance" type="number" min="1" max="5000" value="1" required>
             <label for="venue-quantity">借用數量</label>
             <input id="venue-quantity" type="number" min="1" max="1000" value="1" required>
-            <button type="submit">送出借用申請</button>
+            <label for="venue-weeks">每週同一時段的總場次（含本次）</label>
+            <input id="venue-weeks" type="number" min="1" max="12" value="1" required>
+            <button id="venue-submit" type="submit">送出借用申請</button>
         </form>
         <ul id="venue-alternatives" aria-label="替代時段"></ul>
         <button id="venue-read" type="button" hidden>查看這筆申請</button>
         <button id="venue-cancel" type="button" hidden>取消這筆申請</button>
+        <button id="venue-new" type="button" hidden>新增借用申請</button>
     </main>
 </body>
 </html>

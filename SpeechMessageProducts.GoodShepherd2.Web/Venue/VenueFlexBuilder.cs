@@ -27,8 +27,11 @@ internal static class VenueFlexBuilder
 
         // 權威綁定原事件同時將版本加一；候選若遇其他更新就不可重新套用到新版本。
         string type = VenueApprovalHandler.Prefix + checked(row.Version + 1).ToString(CultureInfo.InvariantCulture);
+        var occurrences = row.ReadOccurrences();
         return new ApprovalRequest(type, row.TenantId, "new_venuebooking", row.BookingId, "場地借用簽核",
-            [new("場地", resource.Name), new("開始", Display(row.StartsAt)), new("結束", Display(row.EndsAt))],
+            [new("場地", resource.Name), new("第一次開始", Display(row.StartsAt)), new("第一次結束", Display(row.EndsAt)),
+                new("場次", occurrences.Count.ToString(CultureInfo.InvariantCulture)),
+                new("最後結束", Display(occurrences[^1].EndsAt))],
             ["無法安排"], duration, VenueApprovalHandler.Feature);
     }
 

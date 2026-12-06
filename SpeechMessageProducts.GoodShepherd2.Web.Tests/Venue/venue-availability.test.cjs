@@ -24,12 +24,15 @@ function element() {
         hidden: false, value: '', textContent: '', children: [], listeners: new Map(),
         append(child) { this.children.push(child); },
         replaceChildren(fragment) { this.children = fragment ? [...fragment.children] : []; },
-        fire(event) { return this.listeners.get(event)?.(); }
+        fire(event) { return this.listeners.get(event)?.({ preventDefault() {} }); }
     };
 }
 
 /** 每案單獨啟動真實控制器。HTTP 回應由測試顯式交還，不建立 HTTP 或共用瀏覽器狀態。 */
-async function page() {
+async function page(responses = []) {
+    const sent = [];
+    const operationIds = [resourceA, resourceB];
+    const controller = new AbortController();
     const elements = new Map();
     const get = name => {
         if (!elements.has(name)) elements.set(name, element());
@@ -37,11 +40,17 @@ async function page() {
     };
     let respondToAvailability;
     const scope = {
-        closed: false, assertActive() {}, addCleanup() {},
+        closed: false, signal: controller.signal, assertActive() {}, addCleanup() {},
         listen(node, event, listener) { node.listeners.set(event, listener); },
         waitFor(work) { return work; }
     };
     const window = {
+        AbortController, setTimeout, clearTimeout,
+        crypto: { randomUUID: () => operationIds.shift() },
+        fetch: async (_path, config) => {
+            sent.push(JSON.parse(config.body));
+            return responses.shift()();
+        },
         document: {
             getElementById: name => get(name.slice(6)),
             createDocumentFragment: element, createElement: element
@@ -60,7 +69,7 @@ async function page() {
     await new Promise(resolve => setImmediate(resolve));
     get('resource').value = resourceA;
     get('day').value = '2027-01-02';
-    return { get, respond: data => respondToAvailability(data) };
+    return { get, sent, respond: data => respondToAvailability(data) };
 }
 
 test('changing the venue date clears displayed slots', async () => {
@@ -87,4 +96,32 @@ test('a previous selection response stays stale after moving away and back', asy
     await loading;
 
     assert.equal(fixture.get('slots').children.length, 0);
+});
+
+test('confirming an uncertain submission preserves the key; booking again after cancel generates a new key', async () => {
+    const firstReceipt = { bookingId: resourceA, resourceId: resourceA, weeklyOccurrences: 2, version: 1, status: 'Pending' };
+    const secondReceipt = { ...firstReceipt, bookingId: resourceB };
+    const fixture = await page([
+        () => { throw new Error('Synthetic connection failure'); },
+        () => ({ ok: true, status: 200, json: async () => firstReceipt }),
+        () => ({ ok: true, status: 204 }),
+        () => ({ ok: true, status: 200, json: async () => secondReceipt })
+    ]);
+    fixture.get('start').value = '2027-01-02T09:00';
+    fixture.get('end').value = '2027-01-02T10:00';
+    fixture.get('purpose').value = '合成用途';
+    fixture.get('attendance').value = '2';
+    fixture.get('quantity').value = '1';
+    fixture.get('weeks').value = '2';
+
+    await fixture.get('form').fire('submit');
+    assert.equal(fixture.get('submit').textContent, '確認原申請');
+    assert.equal(fixture.get('purpose').disabled, true);
+    await fixture.get('form').fire('submit');
+    assert.deepEqual(fixture.sent[0], fixture.sent[1]);
+    await fixture.get('cancel').fire('click');
+    await fixture.get('new').fire('click');
+    await fixture.get('form').fire('submit');
+
+    assert.deepEqual(fixture.sent[3], { ...fixture.sent[0], operationId: resourceB });
 });
