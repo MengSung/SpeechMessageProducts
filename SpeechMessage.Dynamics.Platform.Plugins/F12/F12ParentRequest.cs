@@ -2,6 +2,7 @@
 檔案整體說明
 目的與定位：在 CX-034 F12 自訂 API 取得交易及原案之前，解析 D365 伺服器管線與固定業務參數。
 主要流程：校驗組織正式 ID、同步主要操作管線、根呼叫及已解析平台身分；每個動詞只接受該動詞固定的強型別參數。
+第 2 版傳輸由明確入口先轉為單次使用的強型別參數，再沿用同一業務解析。
 輸入不含角色、回合或時間。這些資料須由後續組織權威核實，解析成功不能提供存取權。
 資源與隔離：無 SDK 呼叫、快取、背景工作或連線。讀取平台當次參數，輸出不引用原參數集合，逾時與交易仍由平台擁有。
 失敗與維護：缺任一條件、輸入別名或額外參數以固定拒絕回應退出。部署登錄、父子交易與有效權限需要另行核對。
@@ -37,7 +38,13 @@ internal sealed record F12ParentRequest(F12ParentVerb Verb, F12Scope Scope, Guid
     private static readonly Guid OrganizationId = new("ec4d281b-bbe7-f111-8cce-00155d007916");
 
     /// <summary>嚴格檢查父操作必須位於受限組織的同步事務，並只複製此動詞的強型別參數。</summary>
-    internal static F12ParentRequest Read(IPluginExecutionContext context)
+    internal static F12ParentRequest Read(IPluginExecutionContext context) => Read(context, wireV2: false);
+
+    /// <summary>以第 2 版傳輸呼叫既有解析，版本和原 SDK 輸入集合不進入內部請求。</summary>
+    internal static F12ParentRequest ReadV2(IPluginExecutionContext context) => Read(context, wireV2: true);
+
+    /// <summary>兩個離線入口共用平台守門及業務解析，且必須由伺服器決定使用哪一種傳輸。</summary>
+    private static F12ParentRequest Read(IPluginExecutionContext context, bool wireV2)
     {
         if (context.OrganizationName != "goodshepherd20" || context.OrganizationId != OrganizationId ||
             context.Mode != 0 || context.Stage != 30 || context.Depth != 1 || context.ParentContext != null ||
@@ -54,7 +61,7 @@ internal sealed record F12ParentRequest(F12ParentVerb Verb, F12Scope Scope, Guid
             "new_F12FinishReservedCleanup" => (F12ParentVerb.FinishCleanup, 7),
             _ => throw Rejected()
         };
-        var input = context.InputParameters;
+        var input = wireV2 ? F12ParentWireV2.Decode(context.InputParameters, verb, count) : context.InputParameters;
         if (input.Count != count)
             throw Rejected();
 

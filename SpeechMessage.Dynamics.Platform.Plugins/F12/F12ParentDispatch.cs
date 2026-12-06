@@ -3,6 +3,7 @@
 目的與定位：將 CX-034 已驗形狀的 Xrm 父 Action 接至原保留交易與固定輸出。
 主要流程：透過伺服器提供的權威解析器驗證當次核定者、執行身分、組織和回合後，分派保留、建戶、確認及清理。
 完整同案權威結果存在後才把特定動詞的純值寫進平台輸出。任何拒絕需往上拋，由平台放棄同一同步事務。
+明確選取第 2 版入口時，整份強型別回執先轉換為傳輸形狀，再寫入平台輸出。
 使用邊界與維護：權威解析器由已核定登錄的外掛組合根提供，不能由 InputParameters、SharedVariables 或 caller 注入。
 本檔不註冊訊息、不升權；交易、連線、取消、逾時與輸出生命週期由平台及外層 owner 管理。
 資源與驗證：已讀回投影限定單次交易，無共用集合或重試。離線可驗解析及輸出契約，實機須另證正式解析器與事務。
@@ -22,9 +23,17 @@ internal sealed record F12Execution(F12Authorization Authorization, Guid Executo
 internal static class F12ParentDispatch
 {
     /// <summary>輸入與權威同時有效才將命令送入原事務。拋出後不補寫回執，也不釋放平台擁有的交易。</summary>
-    internal static void Run(IPluginExecutionContext context, Func<F12ParentRequest, F12Execution?> resolve)
+    internal static void Run(IPluginExecutionContext context, Func<F12ParentRequest, F12Execution?> resolve) =>
+        Run(context, resolve, wireV2: false);
+
+    /// <summary>供受限組合入口明確選取第 2 版傳輸，仍經原平台、身分及交易守門。</summary>
+    internal static void RunV2(IPluginExecutionContext context, Func<F12ParentRequest, F12Execution?> resolve) =>
+        Run(context, resolve, wireV2: true);
+
+    /// <summary>保留原權威分派，只有輸入解析和完整輸出投影依伺服器選定的傳輸版本決定。</summary>
+    private static void Run(IPluginExecutionContext context, Func<F12ParentRequest, F12Execution?> resolve, bool wireV2)
     {
-        var request = F12ParentRequest.Read(context);
+        var request = wireV2 ? F12ParentRequest.ReadV2(context) : F12ParentRequest.Read(context);
         if (context.OutputParameters.Count != 0)
             throw Rejected();
         var execution = resolve(request);
@@ -52,7 +61,8 @@ internal static class F12ParentDispatch
             _ => throw Rejected()
         };
 
-        foreach (var item in candidate)
+        var output = wireV2 ? F12ParentWireV2.Encode(candidate) : candidate;
+        foreach (var item in output)
             context.OutputParameters.Add(item.Key, item.Value);
     }
 
