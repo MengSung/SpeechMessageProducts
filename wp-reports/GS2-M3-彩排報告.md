@@ -52,7 +52,7 @@ G2-6 仍在線 A 整合窗口。正式模擬回合從該包推送後的整合版
 | 8 奉獻 | 合成沙箱成功回呼同一原單重送仍僅一筆，現金代登原 operation 重送仍僅一筆；權威核銷後收入報表 135、乙教會列零。Core net48 與 net10.0 各 17／17。 |
 | 2 與各手機步驟 | 全數保留在第二輪，未呼叫真人手機或真實 LINE。 |
 
-七個 Web 具名案例在同一次測試程序通過，Core 奉獻在兩目標各 17／17；每個合成測試清理自己的操作區域。完整證據 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/m3-rerun-dac8643a4-67d01ac51。Web TRX SHA-256 DA13F919A27CBE72A5A60CA1D795CA67A51C393534AD5B3D52FDBBD3D9393C42；Core 日誌 SHA-256 E09F2AD6077D90BB1326DA09ACCE74E3220ACE8D417051EAEAB34953200DE3CF。另用同一程式跑全方案篩選的 32 組宿主，只有 7 個 M3 Web 案例符合篩選；Core 奉獻另 17／17。沒有把「無匹配」的非 M3 組件宣稱為案例通過。
+七個 Web 具名案例在同一次測試程序通過，Core 奉獻在兩目標各 17／17；每個合成測試清理自己的操作區域。完整證據 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/m3-rerun-dac8643a4-67d01ac51。Web TRX SHA-256 0CB35E6BBABC8772367CAF9EBFE2CF09B5CF1FC927D822B6A1C367FD8856AB35；Core net10.0 TRX SHA-256 B6BE896D76B307597EBAB0A357DB101C1696138730EDB03C6961F504B905E49F；net48 TRX SHA-256 8A792631D5537F5D5E391CF0C72EEA20EB390E980E5D877B193AB6DD6F84AE72。另用同一程式跑全方案篩選的 32 組宿主，只有 7 個 M3 Web 案例符合篩選；Core 奉獻另 17／17。沒有把「無匹配」的非 M3 組件宣稱為案例通過。
 
 目前無 M3 模擬阻擋缺陷。90 M3 維持「待判定」。報名與付款、課程名額、邀請、出席、奉獻及租戶隔離均是合成資料證據，未讀同輪正式 F12 清冊，未載真實測試會友，未執行 F4/F5 實際排程／推播、實機資料逐鍵回收或真沙箱付款。上述外部條件、資源首末基線和使用者判定留第二輪；不可將本段當成 M3 手機或全流程實機驗收。
 
