@@ -53,7 +53,7 @@ internal sealed class ActivationOriginalOrderQuery(IPaymentMerchantOrderQueryGat
 
     /// <summary>
     /// 原單查詢的驗簽錯誤維持付款未知，但另交付拒絕訊號給匿名回跳。
-    /// 簽章有效而缺幣別及查詢逾時仍維持未知。只回固定分類，不攜帶銀行錯誤資料。
+    /// 簽章有效而缺幣別及查詢逾時仍維持未知。只有已驗原單且欠幣別時保留 F10 的安全診斷，匿名回跳仍不取得付款證據。
     /// </summary>
     private async Task<(ActivationPaymentEvidence Evidence, bool InvalidSignature)> VerifyOriginalOrderAsync(
         ActivationIntent intent, CancellationToken ct)
@@ -74,6 +74,13 @@ internal sealed class ActivationOriginalOrderQuery(IPaymentMerchantOrderQueryGat
         var result = await gateway.QueryByMerchantOrderAsync(new PaymentMerchantOrderQueryRequest(
             profileName, intent.OrderNumber, "C", new Money(intent.Amount, intent.Currency)), ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
+        if (!result.Verified && result.Error is { Kind: PaymentErrorKind.SerializationFailure, Code: "OrderQuery:UnverifiedCorrelation" } &&
+            result.Diagnostics is { } diagnostics)
+        {
+            // 權威簽章及原單已驗，僅幣別缺證。保留診斷，Currency 留空使所有付款終態守門均拒絕。
+            return (new(true, intent.OrderNumber, intent.Amount, null, ActivationPaymentStatus.Unknown, false,
+                diagnostics.ProviderStatus, diagnostics.ProviderCode, diagnostics.ProviderMessage), false);
+        }
         if (!result.Verified || result.Error.HasError)
             return (new(false, null, null, null, ActivationPaymentStatus.Unknown, false),
                 result.Error.Kind == PaymentErrorKind.SignatureInvalid);

@@ -10,7 +10,7 @@
  * 另以兩個不同 profile 同時呼叫同一 provider，確認 X-KeyID 僅掛在各自的 HttpRequestMessage、兩筆 Nonce 可併行，
  * HttpClient 不保留 profile 標頭；斷言並涵蓋批次日期、TWD Money 與簽章錯誤時不發布批次。
  *
- * 選擇性的 §8.4 原單查詢沿用本案的合成 Nonce 與 HTTP owner，驗證沒有 PayToken 的原單查詢，以及錯商店、單號、方式、金額、幣別或簽章一律沒有權威結果。
+ * 選擇性的 §8.4 原單查詢沿用本案的合成 Nonce 與 HTTP owner，驗證沒有 PayToken 的原單查詢，以及錯商店、單號、方式、金額、幣別或簽章一律沒有付款權威結果。只在原單其餘關聯都驗過且缺幣別時驗證受限診斷，並注入疑似秘密說明確認剔除。
  * 使用邊界與維護：憑證、nonce、商店與資料均為合成固定值，測試不連網、不讀取部署設定或 User Secrets；
  * fake handler 僅在單一測試內持有 Golden 內容，HttpClient 由 using 擁有，request／response 由 provider 的逐次呼叫範圍釋放。
  * JSON 欄位、密文或驗簽結果不符即明確失敗；不得以被測輸出重生期待值或修改核准 Golden。
@@ -66,6 +66,7 @@ public sealed class SinopacAllotQueryTests
     [InlineData("payment-type")]
     [InlineData("currency")]
     [InlineData("missing-currency")]
+    [InlineData("missing-currency-secret")]
     [InlineData("missing-row")]
     [InlineData("timeout")]
     public async Task MerchantOrderQuery_RequiresAuthenticatedCorrelatedResult(string scenario)
@@ -77,14 +78,14 @@ public sealed class SinopacAllotQueryTests
             ShopNo = scenario == "shop" ? "ANOTHER-SHOP" : shop,
             Date = "20261205",
             Status = "S",
-            Description = "S0000",
+            Description = scenario == "missing-currency-secret" ? "OTP=123456" : "原訂單查詢完成",
             OrderList = scenario == "missing-row" ? [] : new[]
             {
                 new
                 {
                     OrderNo = scenario == "order" ? "ANOTHER-ORDER" : original,
                     PayType = scenario == "payment-type" ? "A" : "C",
-                    CurrencyID = scenario == "missing-currency" ? null : scenario == "currency" ? "USD" : "TWD",
+                    CurrencyID = scenario.StartsWith("missing-currency", StringComparison.Ordinal) ? null : scenario == "currency" ? "USD" : "TWD",
                     Amount = scenario == "amount" ? 200 : 100,
                     PayStatus = "1C300"
                 }
@@ -138,6 +139,18 @@ public sealed class SinopacAllotQueryTests
             Assert.False(result.Verified);
             Assert.Null(result.ProviderStatus);
             Assert.True(result.Error.HasError);
+            if (scenario.StartsWith("missing-currency", StringComparison.Ordinal))
+            {
+                Assert.NotNull(result.Diagnostics);
+                Assert.Equal("1C300", result.Diagnostics.ProviderStatus);
+                Assert.Equal("S", result.Diagnostics.ProviderCode);
+                Assert.Equal(scenario == "missing-currency-secret" ? null : "原訂單查詢完成",
+                    result.Diagnostics.ProviderMessage);
+            }
+            else
+            {
+                Assert.Null(result.Diagnostics);
+            }
         }
     }
 

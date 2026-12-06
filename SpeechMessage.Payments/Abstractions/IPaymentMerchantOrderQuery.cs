@@ -2,7 +2,7 @@
  * 檔案整體說明
  * 目的與定位：提供選擇性的商戶原單唯讀查詢，讓建單回覆遺失時能沿伺服器產生的訂單號查證。
  * 主要功能與流程：Gateway 用固定部署 profile 選定適用 provider；提供原單、付款類型及金額的查證條件。只有完整驗簽及關聯的唯一結果可發布。
- * 使用邊界與維護：輸入不帶銀行 PayToken、卡號、金鑰或自訂網址。輸出缺完整證據時表示未知，其次要傳輸錯誤分類不得作交易失敗。
+ * 使用邊界與維護：輸入不帶銀行 PayToken、卡號、金鑰或自訂網址。輸出缺完整證據時表示未知，其次要傳輸錯誤分類不得作交易失敗。已驗簽且其餘原單關聯完整時可附受限診斷，診斷不替代幣別證據。
  * 資源與驗證：本檔為純值和介面，不持有憑證或資源。實作者負責 request、response 與有界取消。測試使用合成傳輸及簽章。
  */
 using SpeechMessage.Localization;
@@ -19,11 +19,21 @@ namespace SpeechMessage.Payments.Abstractions;
 public sealed record PaymentMerchantOrderQueryRequest(string ProfileName, string MerchantOrderNumber,
     string PaymentType, Money ExpectedAmount);
 
-/// <summary>可供產品判讀的已驗原單投影。缺原單證據時只交付不含回應原文的錯誤。</summary>
+/// <summary>可供產品判讀的已驗原單投影。缺完整原單證據時仍交有限錯誤，受限診斷另有明確欄位及信任邊界。</summary>
 /// <param name="Verified">驗簽以及全部原單關聯均確認才為 true。</param>
 /// <param name="ProviderStatus">已確認且格式受限的銀行交易狀態碼，未知或缺欄時可為 null。</param>
 /// <param name="Error">唯讀查證失敗的有限分類，不能據此推論銀行交易失敗。</param>
-public sealed record PaymentMerchantOrderQueryResult(bool Verified, string? ProviderStatus, PaymentError Error);
+public sealed record PaymentMerchantOrderQueryResult(bool Verified, string? ProviderStatus, PaymentError Error)
+{
+    /// <summary>已驗原單的受限診斷。缺幣別仍須保持 Verified=false，診斷不代表可確認任何終態。</summary>
+    public PaymentMerchantOrderDiagnostics? Diagnostics { get; init; }
+}
+
+/// <summary>已驗簽且其餘原單關聯均相符的純診斷欄位。供已授權的原單查詢消費，無持有、連線或資料落地行為。</summary>
+/// <param name="ProviderStatus">銀行原交易狀態碼，必須符合有限的 ASCII 格式。</param>
+/// <param name="ProviderCode">銀行查詢服務回覆代碼，不代表交易終態。</param>
+/// <param name="ProviderMessage">符合長度與敏感資料守門的原文，無法安全保留時為 null。</param>
+public sealed record PaymentMerchantOrderDiagnostics(string ProviderStatus, string ProviderCode, string? ProviderMessage);
 
 /// <summary>以伺服器提供的原商戶單號唯讀確認，保留既有 PayToken 查詢契約。</summary>
 public interface IPaymentMerchantOrderQueryGateway

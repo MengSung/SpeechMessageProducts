@@ -3,7 +3,7 @@
  * 目的與定位：驗證 G1-3 查詢轉接只採用 F10 已驗簽且關聯完整的原單狀態。
  * 主要流程：以嚴格替身檢查固定商店、原單號、整元金額、幣別及取消權杖，再投影可能的銀行結果。
  * 使用邊界與維護：每個案例獨佔當次意圖與假 F10，不連線、不建新單、不操作測試環境。
- * 失敗與驗證：注入第二次銀行查詢驗簽失敗、缺幣別與逾時並區分拒絕或未知，另驗未驗簽、缺關聯、尚未請款、未知碼及本身無效的意圖，確認安全結果及零多餘查詢。另將真實產品查單轉接接到付款服務，遇銀行缺幣別時驗證改選方案及手動查單皆保留原單、零建立、零啟用交付。測試等候所有工作，沒有自有連線或需要排空的資源。
+ * 失敗與驗證：注入第二次銀行查詢驗簽失敗、缺幣別與逾時並區分拒絕或未知，另驗未驗簽、缺關聯、尚未請款、未知碼及本身無效的意圖，確認安全結果及零多餘查詢。另將真實產品查單轉接接到付款服務，遇銀行缺幣別時驗證受權查詢只保存同單診斷，改選方案及手動查單皆保留原單、零建立、零啟用交付。測試等候所有工作，沒有自有連線或需要排空的資源。
  */
 using Moq;
 using SpeechMessage.Payments.Abstractions;
@@ -109,7 +109,10 @@ public sealed class ActivationOriginalOrderQueryTests
             {
                 Kind = PaymentErrorKind.SerializationFailure,
                 Code = "OrderQuery:UnverifiedCorrelation"
-            }));
+            })
+            {
+                Diagnostics = new PaymentMerchantOrderDiagnostics("1C400", "S", "原訂單查詢完成")
+            });
         var query = new ActivationOriginalOrderQuery(f10.Object, "test-onboarding");
         var paymentGateway = new Mock<IActivationPaymentGateway>(MockBehavior.Strict);
         paymentGateway.Setup(gateway => gateway.QueryAsync(original, ct)).Returns(() => query.ReadAsync(original, ct));
@@ -118,7 +121,8 @@ public sealed class ActivationOriginalOrderQueryTests
         store.Setup(item => item.GetOrCreateAsync(original.TenantId, 20m, "TWD", ActivationPaymentMethod.TrialCardBinding, ct))
             .ReturnsAsync(original);
         store.Setup(item => item.FindByTenantAsync(original.TenantId, ct)).ReturnsAsync(afterRetry);
-        var unknownQuery = new ActivationPaymentEvidence(false, null, null, null, ActivationPaymentStatus.Unknown, false)
+        var unknownQuery = new ActivationPaymentEvidence(true, original.OrderNumber, original.Amount, null,
+            ActivationPaymentStatus.Unknown, false, "1C400", "S", "原訂單查詢完成")
         {
             IsOriginalOrderQuery = true
         };
@@ -158,7 +162,11 @@ public sealed class ActivationOriginalOrderQueryTests
                     r.ProfileName == "test-onboarding" && r.MerchantOrderNumber == original.OrderNumber &&
                     r.ExpectedAmount.Amount == original.Amount && r.ExpectedAmount.Currency == "TWD"),
                 CancellationToken.None)).ReturnsAsync(new PaymentMerchantOrderQueryResult(verifiedCurrency,
-                verifiedCurrency ? "1C400" : null, PaymentError.None));
+                verifiedCurrency ? "1C400" : null, verifiedCurrency ? PaymentError.None :
+                    new PaymentError { Kind = PaymentErrorKind.SerializationFailure, Code = "OrderQuery:UnverifiedCorrelation" })
+            {
+                Diagnostics = verifiedCurrency ? null : new PaymentMerchantOrderDiagnostics("1C400", "S", "原訂單查詢完成")
+            });
 
         var returnStatus = new PaymentStatusResult
         {

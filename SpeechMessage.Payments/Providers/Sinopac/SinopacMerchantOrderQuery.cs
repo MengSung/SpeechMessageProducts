@@ -1,7 +1,7 @@
 /*
  * 檔案整體說明
  * 目的與定位：實作永豐 V2.6 §8.4 商戶單號查證，使用共同 Nonce／AES／驗簽管線。
- * 主要功能與流程：向伺服器固定的商店以原單查詢，驗簽後檢查唯一的 OrderList 列、商店、原單、付款類型、幣別及金額。只有完整證據交付原狀態碼，由產品決定可否確認付款。
+ * 主要功能與流程：向伺服器固定的商店以原單查詢，驗簽後檢查唯一的 OrderList 列、商店、原單、付款類型、幣別及金額。只有完整證據交付可判定交易的狀態碼。缺明示幣別但已核對其餘關聯時，另外交付不含機密的有限診斷，交易仍未知。
  * 使用邊界與維護：款項資料及 profile 限當次呼叫，交易明細內不取 token、卡號或其他敏感欄位。只允許信用卡及精確 TWD；欄位缺漏或回報形狀不明即拒絕判定。
  * 資源與失敗：借用現有 HttpClient owner 與大小上限，沿用 request/response 的取消、等待與釋放。正常呼叫端取消原樣向上，逾時或供應商結果不足只交付未知證據。
  * 驗證方式：以合成加密回應檢查 §8.4 封包及多種不符，並以既有 §8.5 測試守住相容性。未接正式或沙箱商家。
@@ -19,7 +19,7 @@ namespace SpeechMessage.Payments.Providers.Sinopac;
 /// <summary>永豐商戶原單讀回只借用既有簽章傳輸，與 PayToken 查詢各走自己的請求形狀。</summary>
 internal sealed partial class SinopacPaymentProvider : IPaymentMerchantOrderQueryProvider
 {
-    /// <summary>對可信原單進行一次唯讀查證。缺失及不符都沒有發布權威的銀行交易狀態。</summary>
+    /// <summary>對可信原單進行一次唯讀查證。缺失及不符都沒有發布權威的銀行交易狀態。只有缺幣別且完整驗過原單其餘欄位時才附診斷。</summary>
     public async Task<PaymentMerchantOrderQueryResult> QueryByMerchantOrderAsync(PaymentMerchantProfile profile,
         PaymentMerchantOrderQueryRequest request, CancellationToken cancellationToken)
     {
@@ -43,13 +43,26 @@ internal sealed partial class SinopacPaymentProvider : IPaymentMerchantOrderQuer
 
             if (response.ShopNo != shop || response.Status != "S" || response.OrderList is not [ { } transaction ] ||
                 transaction.OrderNo != order || transaction.PayType != request.PaymentType ||
-                transaction.CurrencyID != request.ExpectedAmount.Currency ||
                 !int.TryParse(transaction.Amount, NumberStyles.None, CultureInfo.InvariantCulture, out int paid) ||
                 paid != minorAmount || transaction.PayStatus is not { Length: >= 1 and <= 16 } status ||
                 status.Any(c => !char.IsAsciiLetterOrDigit(c)))
                 return QueryUnknown(PaymentErrorKind.SerializationFailure, "OrderQuery:UnverifiedCorrelation");
 
-            return new PaymentMerchantOrderQueryResult(true, status, PaymentError.None);
+            if (transaction.CurrencyID == request.ExpectedAmount.Currency)
+                return new PaymentMerchantOrderQueryResult(true, status, PaymentError.None);
+
+            var unknown = QueryUnknown(PaymentErrorKind.SerializationFailure, "OrderQuery:UnverifiedCorrelation");
+            // 已明示不同幣別屬關聯衝突。只對缺幣別且其他關聯已驗的單筆結果附受限診斷。
+            if (!string.IsNullOrEmpty(transaction.CurrencyID))
+                return unknown;
+
+            string? description = response.Description;
+            if (description is not { Length: > 0 and <= 512 } || description.Any(char.IsControl) ||
+                profile.Credentials.Values.Any(secret => secret is { Length: >= 4 } &&
+                    description.Contains(secret, StringComparison.Ordinal)) ||
+                UnsafeCreateDiagnostic().IsMatch(description))
+                description = null;
+            return unknown with { Diagnostics = new PaymentMerchantOrderDiagnostics(status, response.Status, description) };
         }
         catch (PaymentConfigurationException)
         {
@@ -101,7 +114,7 @@ internal sealed partial class SinopacPaymentProvider : IPaymentMerchantOrderQuer
         [DataMember] public string? Date { get; set; }
         /// <summary>查詢服務結果，成功僅代表可解析明細。</summary>
         [DataMember] public string? Status { get; set; }
-        /// <summary>銀行查詢說明僅供驗簽，不透過例外或結果揭露。</summary>
+        /// <summary>銀行原查詢說明參與驗簽，僅在安全診斷守門通過時保留。</summary>
         [DataMember] public string? Description { get; set; }
         /// <summary>原單明細。個案必須恰為一列，不能從多筆中任選。</summary>
         [DataMember] public MerchantOrderRow?[]? OrderList { get; set; }
