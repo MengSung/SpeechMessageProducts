@@ -1,0 +1,251 @@
+/*
+ * 檔案整體說明
+ *
+ * 目的與定位：驗證 CX-034／CX-036 父元件離線預檢只能由完整證據產生五個固定新增節點。
+ * 主要功能與流程：讀取既有固定 V2 封存取證檔並驗雜湊。其餘資料為案內合成，包括當次
+ * 組織、名稱盤點、欄位、外掛、有效角色、獨立時計與回滾。逐動詞比對原清冊及完整子欄。
+ * 注入組織不符、占名、欄位／選項異動、通用角色、交易／回滾證據不完整及不同權威等故障，
+ * 以 InvalidDataException 及沒有可用計畫作決定性斷言。
+ * 使用邊界與維護：測試不讀真正角色、憑證或資料，不連 D365 或 SQL，不發布也不註冊。
+ * 唯一輸入檔明示且限 32 KiB，同步關閉。所有合成主鍵只活在測試方法，沒有共用狀態或背景工作。
+ */
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using SpeechMessage.Dynamics.Deployment.Schema;
+using Xunit;
+using Preflight = SpeechMessage.Dynamics.Deployment.Schema.F12ParentDeploymentPreflight;
+using WireFact = SpeechMessage.Dynamics.Deployment.Tests.Schema.F12ParentWireV2DeploymentTests.F12WireV2EvidenceFactAttribute;
+
+namespace SpeechMessage.Dynamics.Deployment.Tests.Schema;
+
+/// <summary>離線通過只證明新增圖與拒絕路徑，實環境證據需由可信部署端另取得。</summary>
+public sealed class F12ParentDeploymentPreflightTests
+{
+    private const string Create = "new_F12CreateReservedAccount";
+    private const string Legacy = "F12CreateReservedAccount";
+
+    /// <summary>預檢沒有封存 V2 取證時拒絕，即使呼叫端傳入其他證據也沒有預設值。</summary>
+    [Fact]
+    public void Rejects_Missing_Wire_Evidence()
+    {
+        var fixture = NewFixture();
+        Assert.Throws<InvalidDataException>(() => Preflight.Build(ReadOnlyMemory<byte>.Empty, fixture.Approval, fixture.Observed));
+    }
+
+    /// <summary>五動詞順序、所有子欄和既有權限繫結，須與已重播 V2 契約逐筆吻合。</summary>
+    [WireFact]
+    public void Projects_Only_Five_Parents_And_Their_Exact_Wire_Children()
+    {
+        var wireBytes = ReadWire();
+        var wire = F12ParentWireV2Deployment.Replay(wireBytes);
+        var fixture = NewFixture();
+        var plan = Preflight.Build(wireBytes, fixture.Approval, fixture.Observed);
+
+        Assert.Equal(fixture.Observed.Target, plan.Target);
+        Assert.Equal(fixture.Approval.ApprovalId, plan.ApprovalId);
+        Assert.Equal("2", plan.WireVersion);
+        Assert.Equal(F12ParentWireV2Deployment.EvidenceSha256, plan.WireEvidenceSha256);
+        Assert.Equal(5, plan.Parents.Count);
+        Assert.DoesNotContain(plan.Parents, parent => parent.UniqueName == Legacy);
+        Assert.Equal(wire.Actions.Select(action => action.Name), plan.Parents.Select(parent => parent.UniqueName));
+        Assert.Equal(37, plan.Parents.SelectMany(parent => parent.Children).Count(child => child.Table == "customapirequestparameter"));
+        Assert.Equal(79, plan.Parents.SelectMany(parent => parent.Children).Count(child => child.Table == "customapiresponseproperty"));
+        foreach (var (parent, action) in plan.Parents.Zip(wire.Actions))
+        {
+            Assert.Equal("customapi", parent.Table);
+            Assert.Equal(0, parent.BindingType);
+            Assert.Equal(0, parent.AllowedCustomProcessingStepType);
+            Assert.False(parent.IsFunction);
+            Assert.Equal(fixture.Approval.Plugin.TypeId, parent.PluginTypeId);
+            Assert.Equal(fixture.Approval.Privilege.Name, parent.ExecutePrivilegeName);
+            Assert.Equal(action.Request, parent.Children.Where(child => child.Table == "customapirequestparameter")
+                .Select(child => child.Field));
+            Assert.Equal(action.Response, parent.Children.Where(child => child.Table == "customapiresponseproperty")
+                .Select(child => child.Field));
+            Assert.All(parent.Children, child =>
+            {
+                Assert.Equal(parent.UniqueName, child.ParentUniqueName);
+                Assert.Equal(child.Table == "customapirequestparameter" ? (bool?)false : null, child.IsOptional);
+                Assert.NotEqual(12, child.Field.WireType);
+            });
+            Assert.Equal("new_tenantapplication", Assert.Single(parent.Children,
+                child => child.Field.Name == "ApplicationLookup").Field.ReferenceTarget);
+        }
+    }
+
+    /// <summary>封存來源即使是真的，也不足以代替核准、組織、正式查詢或交易資格。</summary>
+    [WireFact]
+    public void Rejects_Missing_Or_Mismatched_Identity_And_Metadata()
+    {
+        var bytes = ReadWire();
+        var (approval, observed) = NewFixture();
+        Assert.Throws<InvalidDataException>(() => Preflight.Build(bytes, null, observed));
+        Assert.Throws<InvalidDataException>(() => Preflight.Build(bytes, approval, null));
+        Assert.Throws<InvalidDataException>(() => Preflight.Build(bytes, approval with { OrganizationId = Guid.NewGuid() }, observed));
+
+        RejectObservations(bytes, approval,
+        [
+            ("wrong organization", observed with { Target = observed.Target with { Organization = "construction" } }),
+            ("wrong WhoAmI", observed with { Target = observed.Target with { WhoAmIOrganizationId = Guid.NewGuid() } }),
+            ("missing scope", observed with { Components = observed.Components.Skip(1).ToArray() }),
+            ("incomplete inventory", observed with { Components = Replace(observed.Components, 1, scan => scan with { Complete = false }) }),
+            ("duplicate table", observed with { Components = Replace(observed.Components, 1, _ => observed.Components[0]) }),
+            ("occupied legacy alias", observed with { Components = Replace(observed.Components, 3, scan => scan with
+            {
+                Counts = scan.Counts.Select(pair => (pair.Key, Count: pair.Key == Legacy ? 1 : 0))
+                    .ToDictionary(pair => pair.Key, pair => pair.Count, StringComparer.Ordinal)
+            }) }),
+            ("occupied response property", observed with { Components = Replace(observed.Components, 6, scan => scan with
+            {
+                Counts = scan.Counts.Select(pair => (pair.Key, Count: pair.Key == Create ? 1 : 0))
+                    .ToDictionary(pair => pair.Key, pair => pair.Count, StringComparer.Ordinal)
+            }) }),
+            ("missing response reference metadata", observed with { Columns = observed.Columns
+                .Where(column => column.Name != "logicalentityname").ToArray() }),
+            ("lookup target drift", observed with { Columns = Replace(observed.Columns, 5,
+                column => column with { LookupTarget = "systemuser" }) }),
+            ("column denied create", observed with { Columns = Replace(observed.Columns, 5,
+                column => column with { Creatable = false }) }),
+            ("option-column mismatch", observed with { Columns = Replace(observed.Columns, 2,
+                column => column with { MetadataId = Guid.NewGuid() }) }),
+            ("unknown request schema", observed with { Options = Replace(observed.Options, 2,
+                option => option with { MetadataId = Guid.NewGuid() }) }),
+            ("incomplete option inventory", observed with { Options = Replace(observed.Options, 2,
+                option => option with { PublishedComplete = false }) }),
+            ("wrong option label", observed with { Options = Replace(observed.Options, 1,
+                option => option with { Values = new Dictionary<int, string> { [0] = "Async" } }) }),
+            ("observed native Guid", observed with { Options = Replace(observed.Options, 3,
+                option => option with { Values = new Dictionary<int, string>(option.Values) { [12] = "Guid" } }) })
+        ]);
+    }
+
+    /// <summary>任何異動使外掛、權限、執行主體、時計或父子同交易證據失真時，整批停止。</summary>
+    [WireFact]
+    public void Rejects_Pipeline_Privilege_And_Transaction_Drift()
+    {
+        var bytes = ReadWire();
+        var (approval, observed) = NewFixture();
+        var plugin = observed.Plugin;
+        var access = observed.Access;
+        var tx = observed.Transactions;
+        int createIndex = Array.FindIndex(tx.Witnesses.ToArray(), witness => witness.Action == Create);
+        RejectObservations(bytes, approval,
+        [
+            ("wrong assembly digest", observed with { Plugin = plugin with { Identity = plugin.Identity with { AssemblySha256 = new string('B', 64) } } }),
+            ("stale plugin inventory", observed with { Plugin = plugin with { ObservationId = Guid.NewGuid() } }),
+            ("wrong Stage", observed with { Plugin = plugin with { Pipeline = plugin.Pipeline with { Stage = 20 } } }),
+            ("wrong version", observed with { Plugin = plugin with { WireVersion = "1" } }),
+            ("generic privilege", observed with { Access = access with { DedicatedNonAdmin = false } }),
+            ("wrong privilege id", observed with { Access = access with { Privilege = access.Privilege with { Id = Guid.NewGuid() } } }),
+            ("wrong executing principal", observed with { Access = access with { ExecutorId = Guid.NewGuid() } }),
+            ("permission probe failed", observed with { Access = access with { OperatorCanExecute = false } }),
+            ("unauthorized probe succeeded", observed with { Access = access with { DeniedPrincipalRejected = false } }),
+            ("unbound transaction receipt", observed with { Transactions = tx with { ApprovalId = Guid.NewGuid() } }),
+            ("different platform revision", observed with { Transactions = tx with { ServerVersion = new Version(9, 1, 49, 14) } }),
+            ("clock unproven", observed with { Transactions = tx with { IndependentClockVerified = false } }),
+            ("wrong clock authority", observed with { Transactions = tx with { ClockAuthorityId = Guid.NewGuid() } }),
+            ("missing action qualification", observed with { Transactions = tx with { Witnesses = tx.Witnesses.Skip(1).ToArray() } }),
+            ("root async", WithWitness(observed, 0, witness => witness with { Mode = 1 })),
+            ("non-root depth", WithWitness(observed, 0, witness => witness with { Depth = 2, HasParent = true })),
+            ("root not in transaction", WithWitness(observed, 0, witness => witness with { IsInTransaction = false })),
+            ("rollback not verified", WithWitness(observed, 0, witness => witness with { RollbackReadbackUnchanged = false })),
+            ("different child correlation", WithWitness(observed, createIndex,
+                witness => witness with { AccountCreateCorrelationId = Guid.NewGuid() })),
+            ("child guard unverified", WithWitness(observed, createIndex,
+                witness => witness with { AccountChildGuardVerified = false }))
+        ]);
+    }
+
+    /// <summary>每個故障都須拒絕，測試診斷提供固定案例名稱。</summary>
+    private static void RejectObservations(byte[] bytes, Preflight.ApprovedRuntime approval,
+        (string Name, Preflight.Observation Value)[] attempts)
+    {
+        foreach (var (name, value) in attempts)
+        {
+            var result = Record.Exception(() => Preflight.Build(bytes, approval, value));
+            Assert.True(result is InvalidDataException, name + ": " + result?.GetType().Name);
+        }
+    }
+
+    /// <summary>複製回執後只擾動指定動詞，避免其他測試案例共享寫入。</summary>
+    private static Preflight.Observation WithWitness(Preflight.Observation observed, int index,
+        Func<Preflight.TransactionWitness, Preflight.TransactionWitness> change) => observed with
+    {
+        Transactions = observed.Transactions with { Witnesses = Replace(observed.Transactions.Witnesses, index, change) }
+    };
+
+    /// <summary>從案例原始快照建立一份獨立故障樣本。</summary>
+    private static T[] Replace<T>(IReadOnlyList<T> input, int index, Func<T, T> change) =>
+        input.Select((item, position) => position == index ? change(item) : item).ToArray();
+
+    /// <summary>與既有回執重播測試共用明示環境值，限固定大小且在驗證前釋放檔案。</summary>
+    private static byte[] ReadWire()
+    {
+        using var stream = File.OpenRead(Environment.GetEnvironmentVariable("GS2_CX034_OPTIONS_EVIDENCE")!);
+        Assert.InRange(stream.Length, 1L, 32L * 1024);
+        var data = new byte[checked((int)stream.Length)];
+        stream.ReadExactly(data);
+        return data;
+    }
+
+    /// <summary>純合成的部署後資格及目前讀回。固定的選項欄位識別沿用 9.1 封存 MetadataId，其他主鍵無環境含義。</summary>
+    private static (Preflight.ApprovedRuntime Approval, Preflight.Observation Observed) NewFixture()
+    {
+        var candidate = F12ParentActionDeployment.Candidate();
+        var scope = new Preflight.Target(candidate.Organization, candidate.OrganizationId, candidate.OrganizationId,
+            new Version(9, 1, 49, 13), Guid.NewGuid());
+        var type = new Preflight.PluginIdentity(Guid.NewGuid(), "Synthetic.F12ParentV2", Guid.NewGuid(), new string('A', 64));
+        var privilege = new Preflight.PrivilegeIdentity(Guid.NewGuid(), "prvSyntheticF12Execute");
+        var approval = new Preflight.ApprovedRuntime(Guid.NewGuid(), scope.OrganizationId, type, privilege,
+            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        string[] tables =
+        [
+            "sdkmessage", "sdkmessagefilter", "sdkmessageprocessingstep", "workflow", "customapi",
+            "customapirequestparameter", "customapiresponseproperty"
+        ];
+        var scans = tables.Select(table => new Preflight.Scan(table, true, F12ParentActionDeployment.NamesToInspect()
+            .ToDictionary(name => name, _ => 0, StringComparer.Ordinal))).ToArray();
+        var types = new Dictionary<int, string> { [0] = "Boolean", [1] = "DateTime", [5] = "EntityReference", [7] = "Integer", [10] = "String" };
+        Preflight.OptionSet[] options =
+        [
+            new("customapi", "bindingtype", new Guid("38f545ec-c8cc-4e4c-9838-7637009f9514"), true,
+                new Dictionary<int, string> { [0] = "Global" }),
+            new("customapi", "allowedcustomprocessingsteptype", new Guid("527e12f1-8031-4339-b8bc-82521026c392"), true,
+                new Dictionary<int, string> { [0] = "None" }),
+            new("customapirequestparameter", "type", new Guid("b3b02164-22bd-4709-b0cb-45ea5ad3d922"), true, types),
+            new("customapiresponseproperty", "type", new Guid("52c2e158-5208-499b-bd29-e27b800b55b5"), true, types)
+        ];
+        var api = "customapi";
+        var request = "customapirequestparameter";
+        var response = "customapiresponseproperty";
+        Preflight.ComponentColumn Column(string table, string name, string kind, string? lookup = null) =>
+            new(table, name, kind, lookup, options.SingleOrDefault(item => item.Table == table && item.Column == name)?.MetadataId
+                ?? Guid.NewGuid(), true, true);
+        Preflight.ComponentColumn[] columns =
+        [
+            Column(api, "uniquename", "String"), Column(api, "name", "String"),
+            Column(api, "bindingtype", "Picklist"), Column(api, "isfunction", "Boolean"),
+            Column(api, "allowedcustomprocessingsteptype", "Picklist"), Column(api, "plugintypeid", "Lookup", "plugintype"),
+            Column(api, "executeprivilegename", "String"),
+            Column(request, "customapiid", "Lookup", api), Column(request, "uniquename", "String"),
+            Column(request, "name", "String"), Column(request, "type", "Picklist"), Column(request, "isoptional", "Boolean"),
+            Column(response, "customapiid", "Lookup", api), Column(response, "uniquename", "String"),
+            Column(response, "name", "String"), Column(response, "type", "Picklist"), Column(response, "logicalentityname", "String")
+        ];
+        var plugin = new Preflight.PluginReadback(Guid.NewGuid(), scope.ObservationId, type, true, "2", candidate.Pipeline);
+        var access = new Preflight.AccessReadback(Guid.NewGuid(), scope.ObservationId, privilege, approval.ExecutorId,
+            approval.OperatorId, Guid.NewGuid(), true, true, true, true);
+        var witnesses = candidate.Actions.Select(action =>
+        {
+            var correlation = Guid.NewGuid();
+            bool isCreate = action.Name == Create;
+            return new Preflight.TransactionWitness(action.Name, correlation, 30, 0, 1, false, true,
+                isCreate ? correlation : null, isCreate, true);
+        }).ToArray();
+        var transactions = new Preflight.TransactionReadback(Guid.NewGuid(), approval.ApprovalId, scope.OrganizationId,
+            scope.ServerVersion, type, privilege, approval.ExecutorId, approval.OperatorId, approval.ClockAuthorityId, true, witnesses);
+        return (approval, new Preflight.Observation(scope, scans, options, columns, plugin, access, transactions));
+    }
+}
