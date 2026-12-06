@@ -6,7 +6,7 @@
 已耗用時只核對同一原作業、受控主體摘要與已使用的 Contact，回原 UTC 耗用時間，供外層繼續核對其他三項。
 使用邊界與維護：本檔不取得 SDK、不執行寫入，無快取或背景工作。合作方持有並釋放組織租約。
 摘要與列只在本次操作存續，呼叫前後傳遞取消，讀取故障保留原例外。已耗用的確認不延長效期，
-也不能用來認定其他寫入已提交。首次無 Contact 可組裝四項新增及耗用的單次 SDK 交易，既有 Contact 仍須由身份權威的條件寫入處理。離線合成 SDK 驗異教會、換頻道、過期、重送、部分資料與列版本衝突。
+也不能用來認定其他寫入已提交。首次無 Contact 可組裝四項新增及耗用的單次 SDK 交易，既有 Contact 必須先由身分權威核對，才用同版本 CAS 保留同一綁定鍵。離線合成 SDK 驗異教會、換頻道、過期、重送、部分資料與列版本衝突。
 */
 using System.Globalization;
 using System.Runtime.InteropServices;
@@ -106,6 +106,51 @@ internal static class D365AdminInviteConsumption
     internal static ExecuteTransactionRequest? PrepareTransaction(InviteScope scope, Guid operationId, Guid adminRoleId,
         AdminInviteConsumption consumption, CreateRequest contact, CreateRequest assignment, CreateRequest audit)
     {
+        if (contact.Target is not { LogicalName: "contact", Id: var contactId } member ||
+            !ReferenceMatches(member, "parentcustomerid", "account", scope.ChurchId) ||
+            member.GetAttributeValue<string>("new_gs2linebindingkey") is not { Length: 64 } bindingKey ||
+            !bindingKey.All(Uri.IsHexDigit))
+            return null;
+
+        return AssembleTransaction(scope, operationId, adminRoleId, consumption, contactId, contact, assignment, audit);
+    }
+
+    /// <summary>
+    /// 已經由權威找到既有 Contact 時，保留同一 LINE 綁定與鍵，只以比對過的列版本參與四項交易。
+    /// 限已啟用且目前綁定吻合的同教會會友。缺鍵的舊列、改綁、轉籍、停用不沿此入口修復。
+    /// </summary>
+    internal static ExecuteTransactionRequest? PrepareExistingContactTransaction(InviteScope scope, Guid operationId,
+        Guid adminRoleId, AdminInviteConsumption consumption, Entity existingContact, string verifiedSubject,
+        string verifiedBindingKey, CreateRequest assignment, CreateRequest audit)
+    {
+        if (existingContact.LogicalName != "contact" ||
+            existingContact.GetAttributeValue<OptionSetValue>("statecode") is not { Value: 0 } ||
+            !ReferenceMatches(existingContact, "parentcustomerid", "account", scope.ChurchId) ||
+            existingContact.RowVersion is not { Length: >= 1 and <= 20 } version || version[0] == '0' ||
+            !ulong.TryParse(version, NumberStyles.None, CultureInfo.InvariantCulture, out _) ||
+            verifiedSubject is not { Length: 33 } || verifiedSubject[0] != 'U' ||
+            verifiedSubject.Skip(1).Any(c => c is not (>= '0' and <= '9' or >= 'a' and <= 'f')) ||
+            existingContact.GetAttributeValue<string>("new_lineid") != verifiedSubject ||
+            verifiedBindingKey is not { Length: 64 } || !verifiedBindingKey.All(Uri.IsHexDigit) ||
+            existingContact.GetAttributeValue<string>("new_gs2linebindingkey") != verifiedBindingKey)
+            return null;
+
+        var contact = new UpdateRequest
+        {
+            Target = new Entity("contact", existingContact.Id)
+            {
+                RowVersion = version,
+                ["new_gs2linebindingkey"] = verifiedBindingKey
+            },
+            ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
+        };
+        return AssembleTransaction(scope, operationId, adminRoleId, consumption, existingContact.Id, contact, assignment, audit);
+    }
+
+    /// <summary>共同檢查邀請、會友、管理員指派與稽核是否為同一原案。只組裝，不執行外部 I/O。</summary>
+    private static ExecuteTransactionRequest? AssembleTransaction(InviteScope scope, Guid operationId, Guid adminRoleId,
+        AdminInviteConsumption consumption, Guid contactId, OrganizationRequest contact, CreateRequest assignment, CreateRequest audit)
+    {
         if (scope.ChurchId == Guid.Empty || scope.ChannelId == Guid.Empty || operationId == Guid.Empty || adminRoleId == Guid.Empty ||
             consumption.Scope != scope || consumption.OperationId != operationId ||
             consumption.Mutation is not { ConcurrencyBehavior: ConcurrencyBehavior.IfRowVersionMatches, Target: { } invite } mutation ||
@@ -113,11 +158,7 @@ internal static class D365AdminInviteConsumption
             invite.GetAttributeValue<string>(RedeemOperation) != operationId.ToString("D"))
             return null;
 
-        if (contact.Target is not { LogicalName: "contact", Id: var contactId } member || contactId == Guid.Empty ||
-            !ReferenceMatches(invite, UsedBy, "contact", contactId) ||
-            !ReferenceMatches(member, "parentcustomerid", "account", scope.ChurchId) ||
-            member.GetAttributeValue<string>("new_gs2linebindingkey") is not { Length: 64 } bindingKey ||
-            !bindingKey.All(Uri.IsHexDigit) ||
+        if (contactId == Guid.Empty || !ReferenceMatches(invite, UsedBy, "contact", contactId) ||
             assignment.Target is not { LogicalName: "new_roleassignment" } assigned ||
             !ReferenceMatches(assigned, "new_contactid", "contact", contactId) ||
             !ReferenceMatches(assigned, "new_roleid", "new_role", adminRoleId) ||
@@ -135,6 +176,7 @@ internal static class D365AdminInviteConsumption
             ReturnResponses = false
         };
     }
+
 
     /// <summary>同時比對 Lookup 實體及正式主鍵，拒絕無類型的識別。</summary>
     private static bool ReferenceMatches(Entity row, string field, string table, Guid id) =>

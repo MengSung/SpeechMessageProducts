@@ -173,6 +173,84 @@ public sealed class D365AdminInviteConsumptionTests
             request => Assert.Same(createAudit, request));
     }
 
+    /// <summary>沿已確認的既有會友綁定準備同筆 CAS，且不建立第二人。換綁、轉籍、停用或缺列版本均停止。</summary>
+    [Theory]
+    [InlineData("valid")]
+    [InlineData("rebound")]
+    [InlineData("foreign-tenant")]
+    [InlineData("old-binding")]
+    [InlineData("no-version")]
+    [InlineData("disabled")]
+    public void PrepareTransaction_ExistingContactKeepsSameBindingAndGuardsVersion(string scenario)
+    {
+        const string subject = "U0123456789abcdef0123456789abcdef";
+        var binding = new string('b', 64);
+        var scope = new InviteScope(Guid.NewGuid(), Guid.NewGuid());
+        var operation = Guid.NewGuid();
+        var contact = Guid.NewGuid();
+        var role = Guid.NewGuid();
+        var invite = Guid.NewGuid();
+        var mutation = new UpdateRequest
+        {
+            Target = new Entity("new_memberinvite", invite)
+            {
+                RowVersion = "42",
+                ["new_redeemoperationid"] = operation.ToString("D"),
+                ["new_usedbycontactid"] = new EntityReference("contact", contact)
+            },
+            ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
+        };
+        var consumption = new AdminInviteConsumption(scope, operation, mutation, Now.UtcDateTime);
+        var existing = new Entity("contact", contact)
+        {
+            RowVersion = scenario == "no-version" ? null : "31",
+            ["parentcustomerid"] = new EntityReference("account", scenario == "foreign-tenant" ? Guid.NewGuid() : scope.ChurchId),
+            ["statecode"] = new OptionSetValue(scenario == "disabled" ? 1 : 0),
+            ["new_lineid"] = scenario == "rebound" ? "U00000000000000000000000000000000" : subject,
+            ["new_gs2linebindingkey"] = scenario == "old-binding" ? null : binding
+        };
+        var assignment = new CreateRequest
+        {
+            Target = new Entity("new_roleassignment", Guid.NewGuid())
+            {
+                ["new_contactid"] = new EntityReference("contact", contact),
+                ["new_roleid"] = new EntityReference("new_role", role)
+            }
+        };
+        var audit = new CreateRequest
+        {
+            Target = new Entity("new_auditentry")
+            {
+                ["new_tenantid"] = new EntityReference("account", scope.ChurchId),
+                ["new_eventid"] = operation.ToString("D"),
+                ["new_entity"] = "new_memberinvite",
+                ["new_recordid"] = invite.ToString("D"),
+                ["new_actorcontactid"] = new EntityReference("contact", contact)
+            }
+        };
+
+        var transaction = D365AdminInviteConsumption.PrepareExistingContactTransaction(scope, operation, role,
+            consumption, existing, subject, binding, assignment, audit);
+        if (scenario != "valid")
+        {
+            Assert.Null(transaction);
+            return;
+        }
+
+        Assert.NotNull(transaction);
+        Assert.False(transaction.ReturnResponses);
+        var update = Assert.IsType<UpdateRequest>(transaction.Requests[0]);
+        Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, update.ConcurrencyBehavior);
+        Assert.Equal("31", update.Target.RowVersion);
+        Assert.Equal(contact, update.Target.Id);
+        var field = Assert.Single(update.Target.Attributes);
+        Assert.Equal("new_gs2linebindingkey", field.Key);
+        Assert.Equal(binding, field.Value);
+        Assert.Same(mutation, transaction.Requests[1]);
+        Assert.Same(assignment, transaction.Requests[2]);
+        Assert.Same(audit, transaction.Requests[3]);
+    }
+
     /// <summary>不同教會或已取消工作不能借正式邀請主鍵讀取資料。</summary>
     [Fact]
     public void Prepare_RejectsForeignOriginAndCancellationBeforeRead()
