@@ -6,7 +6,7 @@
 再保全並驗完整雙來源，最後寫完成點。第二步必須重驗原件和鎖內最新讀回，只用同輪正式表 ID。
 使用邊界與維護：專用共享目錄跨工作樹阻擋舊樣本及其他操作 ID 重送；已發送的不確定狀態
 不自動修復或刪除。SDK 與讀回由受信任的外層供應，實機仍須核定環境鎖、完整 SDK 投影及 UI
-狀態、單一組織服務與外部管理寫入隔離。CLI 尚未接入，不能藉此繞過一般 phase 11 套用守門。
+狀態、單一組織服務與外部管理寫入隔離。取樣 CLI 同次持有租約完成兩步，仍受一般 phase 11 套用守門。
 單一操作 owner 依 transport 後組織鎖的順序確定釋放，無背景工作、資料列、憑證、納入方案或發布。
 維護與驗證：合成 SDK 加真實機器鎖、不可覆寫證據檔。以讀回失敗、失聯及竄改證明無重送。
 */
@@ -26,7 +26,7 @@ using Scalar = SpeechMessage.Dynamics.Deployment.UiMetadataPublicationGuard.Scal
 
 namespace SpeechMessage.Dynamics.Deployment.Schema;
 
-/// <summary>未接 CLI 的單步證據 owner。只允許固定 CreateEntity／CreateAttribute，沒有發布或一般套用能力。</summary>
+/// <summary>負責取樣步驟的證據持久化。只允許固定 CreateEntity／CreateAttribute，沒有發布或一般套用能力。</summary>
 internal static class G3SamplingExecution
 {
     private const string Organization = "goodshepherd20";
@@ -35,7 +35,8 @@ internal static class G3SamplingExecution
 
     /// <summary>單一命令借用的 SDK 邊界。外層須先驗組織、服務身分及環境鎖，讀回不得包含不完整投影。</summary>
     internal sealed class Transport(Func<CancellationToken, Flow.Readback> read,
-        Func<OrganizationRequest, Guid?, CancellationToken, OrganizationResponse> send, Action release) : IDisposable
+        Func<OrganizationRequest, Guid?, CancellationToken, OrganizationResponse> send, Action release,
+        Action<CancellationToken>? validateUi = null) : IDisposable
     {
         private Action? releaseTransport = release;
 
@@ -45,6 +46,9 @@ internal static class G3SamplingExecution
         /// <summary>傳遞兩種之一的 SDK 建立請求。欄位額外帶鎖內已核對的正式父表 ID。</summary>
         internal OrganizationResponse Send(OrganizationRequest request, Guid? parentEntityId, CancellationToken ct) =>
             send(request, parentEntityId, ct);
+
+        /// <summary>獨立核對既有 UI。寫後等原始雙來源關閉才驗，避免 UI 漂移遮蔽同輪證據。</summary>
+        internal void ValidateUi(CancellationToken ct) => validateUi?.Invoke(ct);
 
         /// <summary>確定釋放 SDK 資源，重複釋放不重入外層 owner。</summary>
         public void Dispose() => Interlocked.Exchange(ref releaseTransport, null)?.Invoke();
@@ -56,7 +60,17 @@ internal static class G3SamplingExecution
 
     /// <summary>原計畫、首輪基準、InFlight 和正式回應皆在固定機器共享根，只允許一個未重發的樣本。</summary>
     internal static Completion ExecuteNext(string repositoryRoot, string organizationRoot, string sharedLockDirectory,
-        TimeSpan lockTimeout, Guid operationId, SchemaPlan plan, Func<Transport> open, Completion? previous, CancellationToken ct)
+        TimeSpan lockTimeout, Guid operationId, SchemaPlan plan, Func<Transport> open, Completion? previous, CancellationToken ct) =>
+        Execute(repositoryRoot, organizationRoot, sharedLockDirectory, lockTimeout, operationId, plan, open, previous, false, ct);
+
+    /// <summary>取樣 CLI 專用。兩步保留同一 SDK 租約與組織鎖，階段之間仍須重驗磁碟原件和當前來源。</summary>
+    internal static Completion ExecuteSample(string repositoryRoot, string organizationRoot, string sharedLockDirectory,
+        TimeSpan lockTimeout, Guid operationId, SchemaPlan plan, Func<Transport> open, CancellationToken ct) =>
+        Execute(repositoryRoot, organizationRoot, sharedLockDirectory, lockTimeout, operationId, plan, open, null, true, ct);
+
+    /// <summary>在開啟 SDK 前取得舊有機器與工作樹組織寫鎖，租約全程由同一次命令持有。</summary>
+    private static Completion Execute(string repositoryRoot, string organizationRoot, string sharedLockDirectory,
+        TimeSpan lockTimeout, Guid operationId, SchemaPlan plan, Func<Transport> open, Completion? previous, bool entireSample, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var local = Path.TrimEndingDirectorySeparator(Path.GetFullPath(organizationRoot));
@@ -78,12 +92,22 @@ internal static class G3SamplingExecution
             var before = transport.Read(ct);
             var baseline = Flow.Prepare(repositoryRoot, operationId, plan, before, ct);
             var selection = G3DateOnlySampling.Select(repositoryRoot, plan, before.Working.Metadata);
-            return CreateTable(repositoryRoot, directory, plan, before, selection, baseline, transport, ct);
+            var completedTable = CreateTable(repositoryRoot, directory, plan, before, selection, baseline, transport, ct);
+            if (!entireSample) return completedTable;
+            VerifyPrevious(directory, plan, operationId, completedTable, ct);
+            return Continue(repositoryRoot, directory, plan, completedTable, transport, ct);
         }
 
         VerifyPrevious(directory, plan, operationId, previous, ct);
         using var continued = open();
-        var current = continued.Read(ct);
+        return Continue(repositoryRoot, directory, plan, previous, continued, ct);
+    }
+
+    /// <summary>在鎖內重驗當前雙來源，下一步只能使用這輪同表回應的身分。</summary>
+    private static Completion Continue(string repositoryRoot, string directory, SchemaPlan plan, Completion previous,
+        Transport transport, CancellationToken ct)
+    {
+        var current = transport.Read(ct);
         var remaining = Flow.Verify(repositoryRoot, plan, previous.Before, previous.Journal.Before, previous.Journal,
             previous.JournalSha256, previous.AfterTable, null, current, ct);
         var next = remaining.SingleOrDefault();
@@ -91,7 +115,7 @@ internal static class G3SamplingExecution
         if (next is not { ParentEntityId: { } parentId } || next.Original != approved.CreateAttribute ||
             parentId != previous.Journal.Table!.EntityId)
             throw Invalid();
-        return CreateColumn(repositoryRoot, directory, plan, previous, approved, parentId, continued, ct);
+        return CreateColumn(repositoryRoot, directory, plan, previous, approved, parentId, transport, ct);
     }
 
     /// <summary>保全前基準後建立核定表及原主名稱欄。寫入傳輸等待或取消時保留 InFlight。</summary>
@@ -117,6 +141,7 @@ internal static class G3SamplingExecution
         Persist(directory, "plan.json", plan, ct);
         PersistReadback(directory, "before", before, ct);
         Persist(directory, "before-checkpoint.json", Anchor(journal), ct);
+        transport.ValidateUi(ct);
         Persist(directory, "table-in-flight.json", Anchor(journal with { TableStatus = Flow.Status.InFlight }), ct);
         var response = transport.Send(request, null, ct) as CreateEntityResponse ?? throw Invalid();
         var ids = new CreatedTable(baseline.OperationId, baseline.PlanSha256, response.EntityId, response.AttributeId);
@@ -125,6 +150,7 @@ internal static class G3SamplingExecution
         var table = transport.Read(ct);
         var fingerprint = Flow.Fingerprint(table, ct);
         PersistReadback(directory, "table", table, ct);
+        transport.ValidateUi(ct);
         var complete = journal with { TableStatus = Flow.Status.Captured, Table = new(ids.EntityId, ids.PrimaryId, fingerprint) };
         var anchor = Anchor(complete);
         _ = Flow.Verify(root, plan, before, baseline, complete, anchor.JournalSha256, table, null, table, ct);
@@ -142,6 +168,7 @@ internal static class G3SamplingExecution
             EntityName = selection.Entity.LogicalName, SolutionUniqueName = Solution,
             Attribute = SchemaDeploymentEngine.Attribute(selection.Field, selection.Entity.Audit, selection.LanguageCode)
         };
+        transport.ValidateUi(ct);
         Persist(directory, "column-in-flight.json", Anchor(journal with { ColumnStatus = Flow.Status.InFlight }), ct);
         var response = transport.Send(request, parentId, ct) as CreateAttributeResponse ?? throw Invalid();
         var ids = new CreatedColumn(journal.Before.OperationId, journal.Before.PlanSha256, parentId, response.AttributeId);
@@ -150,6 +177,7 @@ internal static class G3SamplingExecution
         var column = transport.Read(ct);
         var fingerprint = Flow.Fingerprint(column, ct);
         PersistReadback(directory, "column", column, ct);
+        transport.ValidateUi(ct);
         var complete = journal with { ColumnStatus = Flow.Status.Captured, Column = new(ids.ColumnId, fingerprint) };
         var anchor = Anchor(complete);
         _ = Flow.Verify(root, plan, previous.Before, journal.Before, complete, anchor.JournalSha256,

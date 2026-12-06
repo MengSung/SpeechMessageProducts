@@ -1,0 +1,165 @@
+/*
+檔案整體說明
+目的與定位：部署工具 G3-0 DateOnly 取樣的 SDK 轉接器，只在已保全計畫、取得本機兩種鎖且
+明確識別 goodshepherd20 時開啟命令獨享租約。以已發布第 10 階段的完整驗收做前置守門。
+主要流程：由同一租約讀雙來源全組織規劃資料、四個既有查閱端點及樣本表完整 SDK 投影。
+既有表的表單和檢視先驗雙來源等值，再逐階段與首寫前純值比對。寫入只有本輪建表與日期欄。
+信任邊界：外層程序先依 02 §5.1 建立鎖，本檔僅借用固定名稱、固定工作包的現場鎖；共享鎖
+是工作線互斥，須由部署人員另行保證 CRM 管理途徑遵守隔離。同一連線讀回組織正式 ID。
+生命週期：環境鎖借用期間禁止其他 writer 或刪除，租約在組織鎖之前確定歸還。同步 SDK 返回
+前不移交；不使用背景作業或跨命令快取。傳送後即使取消也先把回應交證據 owner 持久化。
+失敗與維護：錯組織、前置未齊、端點漂移、SDK 超時與未知投影皆停止，不發布、更新或補送。
+合成 SDK 回歸驗證讀取旗標與寫入白名單。環境與伺服器預設仍須獨立實機驗證。
+*/
+using System;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using Microsoft.Crm.Sdk.Messages;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
+using Flow = SpeechMessage.Dynamics.Deployment.Schema.G3SamplingContinuation;
+
+namespace SpeechMessage.Dynamics.Deployment.Schema;
+
+/// <summary>借用已核定組織的單一 SDK 租約。取樣期間只接受兩種目標固定的建立請求。</summary>
+internal static class G3SamplingSdk
+{
+    /// <summary>固定另行取得的工作線環境鎖，不從命令列接收替代路徑。</summary>
+    internal const string EnvironmentLockName = "test-env-d365.lock";
+
+    /// <summary>按 02 §5.1 核對線 C、工作包、時間和用途，借用存在的環境鎖直到命令歸還。</summary>
+    internal static FileStream BorrowEnvironmentLock(string directory, DateTimeOffset now, out TimeSpan remaining)
+    {
+        var path = Path.Combine(directory, EnvironmentLockName);
+        SchemaDeploymentCli.EnsureNoLinks(path);
+        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        try
+        {
+            if (stream.Length is <= 0 or > 256) throw Unproven();
+            using var reader = new StreamReader(stream, new UTF8Encoding(false, true), false, 256, leaveOpen: true);
+            const string prefix = "lane=C wp=G3-0 start=";
+            const string suffix = " purpose=DateOnlySampling";
+            var line = reader.ReadLine();
+            if (line is null || !line.StartsWith(prefix, StringComparison.Ordinal) ||
+                !line.EndsWith(suffix, StringComparison.Ordinal) || reader.ReadLine() != null ||
+                !DateTime.TryParseExact(line.AsSpan(prefix.Length, line.Length - prefix.Length - suffix.Length),
+                    "yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var local))
+                throw Unproven();
+            var started = new DateTimeOffset(local, TimeSpan.FromHours(8));
+            var elapsed = now - started;
+            remaining = TimeSpan.FromMinutes(45) - elapsed;
+            if (elapsed < TimeSpan.Zero || remaining <= TimeSpan.Zero) throw Unproven();
+            return stream;
+        }
+        catch
+        {
+            stream.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// 開立單次租約，先驗正式組織 ID 與已發布 phase 10。取得失敗時由此處歸還，成功時移交取樣 owner。
+    /// </summary>
+    internal static G3SamplingExecution.Transport Open(IOrganizationConnector connector, OrganizationDefinition target,
+        OrganizationCatalog catalog, string repositoryRoot, string workspace, SchemaPlan plan, Guid organizationId, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (target is not { Name: "goodshepherd20", Kind: "test" } || plan.Organization != target.Name ||
+            plan.OrganizationId != organizationId || organizationId == Guid.Empty)
+            throw Unproven();
+
+        var lease = connector.Connect(target.Name);
+        try
+        {
+            var service = lease.Service;
+            var identity = service.Execute(new RetrieveCurrentOrganizationRequest());
+            ct.ThrowIfCancellationRequested();
+            if (identity is not RetrieveCurrentOrganizationResponse { Detail: { } detail } ||
+                detail.OrganizationId != organizationId || detail.UniqueName != target.Name)
+                throw Unproven();
+            var phase10 = new SchemaDeploymentEngine(service, workspace, TimeProvider.System, target, catalog)
+                .Verify(SchemaFiles.LoadG2ProductPhase(repositoryRoot), ct);
+            if (phase10.Operations.Count != 0 || phase10.PendingKeys.Count != 0 || phase10.Ui?.Changes != 0)
+                throw Unproven();
+            return CreateTransport(service, target, repositoryRoot, plan, lease.Dispose);
+        }
+        catch
+        {
+            lease.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// 由已驗證的租約建立全量唯讀及極窄寫入邊界。只保留本輪 UI 基準與最後一次正式父表 ID；
+    /// 兩來源在同一同步命令內捕捉，任何未知投影都停止，不轉嫁 SDK 資源所有權。
+    /// </summary>
+    internal static G3SamplingExecution.Transport CreateTransport(IOrganizationService service, OrganizationDefinition target,
+        string repositoryRoot, SchemaPlan plan, Action dispose)
+    {
+        UiViewScope? uiBaseline = null;
+        string[]? existingNames = null;
+        Guid? verifiedParentId = null;
+        return new(Read, Send, dispose, ValidateUi);
+
+        Flow.Readback Read(CancellationToken ct)
+        {
+            var published = SchemaMetadata.Read(service, target, ct, retrieveAsIfPublished: false);
+            var working = SchemaMetadata.Read(service, target, ct);
+            var pendingParent = working.Entities.SingleOrDefault(entity => entity.LogicalName == G3DateOnlySampling.Table);
+            var wire = UiMetadataPublicationGuard.CaptureG3Sampling(service,
+                published.Entities.Any(entity => entity.LogicalName == G3DateOnlySampling.Table), pendingParent != null, ct);
+            if (existingNames is null)
+            {
+                G3ProductPhase.RequireBaseline(published);
+                UiViewDeployment.Validate(service, SchemaFiles.LoadG3ProductPhase(repositoryRoot), working, plan.Ui, ct);
+                existingNames = working.Entities.Select(entity => entity.LogicalName).Where(G3ProductPhase.IsExistingTarget).ToArray();
+                uiBaseline = ReadUi(existingNames, ct);
+            }
+
+            verifiedParentId = pendingParent?.Id;
+            return new(new(published, wire.Published), new(working, wire.Working));
+        }
+
+        OrganizationResponse Send(OrganizationRequest request, Guid? parentId, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            var approved = request switch
+            {
+                CreateEntityRequest table => parentId is null && verifiedParentId is null &&
+                    table.SolutionUniqueName == "SpeechMessageCore" && table.Entity?.SchemaName == G3DateOnlySampling.Table &&
+                    table.PrimaryAttribute?.SchemaName == "new_name",
+                CreateAttributeRequest column => parentId.HasValue && parentId == verifiedParentId &&
+                    column.SolutionUniqueName == "SpeechMessageCore" && column.EntityName == G3DateOnlySampling.Table &&
+                    column.Attribute is DateTimeAttributeMetadata date && date.SchemaName == G3DateOnlySampling.Column &&
+                    date.DateTimeBehavior?.Value == "DateOnly" && date.Format == DateTimeFormat.DateOnly,
+                _ => false
+            };
+            if (!approved || uiBaseline is null) throw Unproven();
+            // 這裡不在 Execute 返回後觀察取消。先將正式回應交給 owner 獨占保全。
+            return service.Execute(request);
+        }
+
+        void ValidateUi(CancellationToken ct)
+        {
+            if (existingNames is null || uiBaseline is null) throw Unproven();
+            UiViewDeployment.CheckUnchangedPublicationScope(uiBaseline, ReadUi(existingNames, ct), ct);
+        }
+
+        UiViewScope ReadUi(string[] names, CancellationToken ct)
+        {
+            if (names.Length != 4) throw Unproven();
+            var scope = UiViewDeployment.ReadPublicationScope(service, names, ct);
+            UiPublishScope.Check(UiViewDeployment.Pending(scope), Array.Empty<Guid>());
+            return scope;
+        }
+    }
+
+    /// <summary>固定停止訊息，故障交外層共用通知，不回顯組織設定或鎖本文。</summary>
+    private static InvalidDataException Unproven() => new("G3 sampling prerequisites or write scope could not be proven.");
+}

@@ -9,6 +9,8 @@
  * goodshepherd20 的 --phase 9-second 驗 CR-A-004 至 CR-A-006。CR-A-008 使用獨立 --phase 9-trial-stage，沿原租約與作用範圍重驗。
  * goodshepherd20 可用 --phase 10-key-columns 選取先行六欄，或用 --phase 10 選取完整產品批次。套用須以相同模式重驗 plan。
  * goodshepherd20 的 --phase 11 與 --phase 11-readonly 可執行固定只新增方案的 plan／verify。
+ * --phase 11-dateonly-sampling 用原核定 plan 與 before 離線列出兩筆診斷取樣。apply 另驗精確計畫雜湊、
+ * 02 §5.1 環境鎖、組織鎖、已發布 phase 10 與 UI／metadata 雙來源。只取樣，執行及續作證據保留於機器共享目錄。
  * G3 新元件完整 wire 參照補齊前，--phase 11 apply 在連線和取得寫入鎖之前拒絕。
  * G4 的 --phase 12-platform 限三個核定測試組織，--phase 12-lifecycle 限 goodshepherd20。
  * 兩個清單與計畫各自驗證。套用在讀取計畫、開啟連線或取得寫入鎖之前拒絕。
@@ -26,6 +28,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Threading;
 
 namespace SpeechMessage.Dynamics.Deployment.Schema;
@@ -33,6 +36,7 @@ namespace SpeechMessage.Dynamics.Deployment.Schema;
 /// <summary>明確--schema的結構命令路由；共用P0connector、單次lease與組織寫鎖，不依賴Plugin DLL，不讀request或機密。</summary>
 internal static class SchemaDeploymentCli
 {
+    private const string G3SamplingPhase = "11-dateonly-sampling";
     /// <summary>執行一個結構指令；全部輸入／白名單／路徑先驗，寫入命令取得同組織鎖，lease在終端report前已歸還。</summary>
     /// <param name="args">Host命令列，不回顯未知內容。</param><param name="connector">既有合法User Secrets connector。</param>
     /// <param name="target">共同入口已授權的canonical組織。</param><param name="catalog">本命令核定的不可變白名單。</param>
@@ -42,7 +46,7 @@ internal static class SchemaDeploymentCli
     internal static int Run(string[] args, OrganizationDefinition target, OrganizationCatalog catalog, IOrganizationConnector connector, TextWriter output, Action<Exception> report,
         string? artifactRoot, TimeSpan? writeLockTimeout, CancellationToken cancellationToken)
     {
-        if (!Parse(args, target.Name, out var command, out var schemaPath, out var planPath, out var beforePath, out var phase)
+        if (!Parse(args, target.Name, out var command, out var schemaPath, out var planPath, out var beforePath, out var phase, out var approvedHash)
             || phase is not null && target.Kind != "test")
         {
             output.WriteLine("Schema command arguments are invalid or not allowlisted.");
@@ -75,6 +79,10 @@ internal static class SchemaDeploymentCli
             if (planPath is not null) EnsureNoLinks(planPath);
             if (beforePath is not null) EnsureNoLinks(beforePath);
             EnsureNoLinks(organizationArtifacts);
+            if (phase == G3SamplingPhase)
+                return RunG3Sample(command, root, organizationArtifacts, planPath!, beforePath!, approvedHash, target, catalog,
+                    connector, output, writeLockTimeout, cancellationToken);
+
             var definition = phase switch
             {
                 G1SecondBatch.Option => SchemaFiles.LoadG1SecondBatch(root),
@@ -168,30 +176,79 @@ internal static class SchemaDeploymentCli
         }
     }
 
-    /// <summary>只接受唯一組織與明確命令／選項組合，任何重複、秘密選項或未辨識欄位皆在連線前拒絕。</summary>
-    private static bool Parse(string[] args, string expectedOrganization, out string command, out string? schema, out string? plan, out string? before, out string? phase)
+    /// <summary>
+    /// 用原計畫與原組織匯出重算固定兩步；離線只落審閱收據。取樣才借環境鎖，並在命令超時或中止後保留原送出證據。
+    /// </summary>
+    private static int RunG3Sample(string command, string root, string organizationArtifacts, string planPath, string beforePath,
+        string? approvedHash, OrganizationDefinition target, OrganizationCatalog catalog, IOrganizationConnector connector,
+        TextWriter output, TimeSpan? lockTimeout, CancellationToken ct)
     {
-        command = args[0]; schema = null; plan = null; before = null; phase = null;
+        var plan = SchemaFiles.ReadPlan(planPath);
+        if (plan.Ui is null || approvedHash is not null && approvedHash != plan.Sha256)
+        {
+            output.WriteLine("G3 sample requires the original complete phase 11 plan and its reviewed digest.");
+            return 2;
+        }
+        var before = SchemaFiles.ReadBeforeSnapshot(beforePath);
+        var selection = G3DateOnlySampling.Select(root, plan, before);
+        if (command == "plan")
+        {
+            var operation = DeploymentCli.CreateOperationDirectory(organizationArtifacts);
+            _ = SchemaFiles.WriteNew(operation, "g3-sampling-plan.json", new
+            {
+                selection.OrganizationId, selection.PlanSha256, BeforeFingerprint = plan.Fingerprint,
+                selection.Field.Behavior, selection.Field.Format,
+                Operations = new[] { selection.CreateEntity, selection.CreateAttribute }
+            });
+            output.WriteLine("G3 sample plan created offline; operations=2.");
+            return 0;
+        }
+
+        var shared = DeploymentCli.GetSharedOrganizationLockDirectory();
+        var lockDirectory = Path.Combine(Path.GetDirectoryName(shared)!, "locks");
+        using var environmentLock = G3SamplingSdk.BorrowEnvironmentLock(lockDirectory, DateTimeOffset.UtcNow, out var remaining);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(remaining);
+        var operationId = Guid.NewGuid();
+        output.WriteLine("G3 sample operation " + operationId.ToString("D") + "; preserving the shared receipt before each send.");
+        var completion = G3SamplingExecution.ExecuteSample(root, organizationArtifacts, shared,
+            lockTimeout ?? TimeSpan.FromMinutes(5), operationId, plan,
+            () => G3SamplingSdk.Open(connector, target, catalog, root, organizationArtifacts, plan, selection.OrganizationId, deadline.Token),
+            deadline.Token);
+        output.WriteLine("G3 sample transcript verified; checkpoint SHA-256=" + completion.JournalSha256);
+        return 0;
+    }
+
+    /// <summary>只接受唯一組織與明確命令／選項組合，任何重複、秘密選項或未辨識欄位皆在連線前拒絕。</summary>
+    private static bool Parse(string[] args, string expectedOrganization, out string command, out string? schema, out string? plan, out string? before, out string? phase, out string? approvedHash)
+    {
+        command = args[0]; schema = null; plan = null; before = null; phase = null; approvedHash = null;
         if (command is not ("plan" or "apply" or "verify" or "export-metadata" or "smoke" or "complete-created-audit")) return false;
         var seen = new HashSet<string>(StringComparer.Ordinal);
         string? organization = null;
         for (var index = 1; index < args.Length; index++)
         {
             var option = args[index];
-            if (option is not ("--org" or "--schema" or "--plan" or "--before" or "--phase") || !seen.Add(option) || index + 1 >= args.Length
+            if (option is not ("--org" or "--schema" or "--plan" or "--before" or "--phase" or "--plan-sha256") || !seen.Add(option) || index + 1 >= args.Length
                 || string.IsNullOrWhiteSpace(args[index + 1]) || args[index + 1].StartsWith("--", StringComparison.Ordinal)) return false;
             var value = args[++index];
             if (option == "--org") organization = value;
             else if (option == "--schema") schema = value;
             else if (option == "--plan") plan = value;
             else if (option == "--before") before = value;
+            else if (option == "--plan-sha256") approvedHash = value;
             else if (value is G1SecondBatch.Option or G1SecondBatch.TrialStageOption or G1BindingInvitePhase.Option or
                 F12ReservationSchema.Option or
                 G2KeyColumnPhase.Option or G2ProductPhase.Option or G3ProductPhase.Option or G3ProductPhase.ReadOnlyOption or
-                G4ProductPhase.PlatformScope or G4ProductPhase.LifecycleScope) phase = value;
+                G4ProductPhase.PlatformScope or G4ProductPhase.LifecycleScope or G3SamplingPhase) phase = value;
             else return false;
         }
         if (!string.Equals(organization, expectedOrganization, StringComparison.Ordinal)) return false;
+        if (phase == G3SamplingPhase)
+            return expectedOrganization == "goodshepherd20" && schema is null && plan is not null && before is not null &&
+                (command == "plan" && approvedHash is null ||
+                 command == "apply" && approvedHash is { Length: 64 } && approvedHash.All(char.IsAsciiHexDigitUpper));
+        if (approvedHash is not null) return false;
         // 父 Action 和保護路徑就緒前，F12 結構入口僅供固定複本的當次唯讀診斷。
         if (phase == F12ReservationSchema.Option)
             return expectedOrganization == F12ReservationSchema.Organization && schema is null && before is null && plan is null

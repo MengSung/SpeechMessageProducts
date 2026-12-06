@@ -6,6 +6,7 @@
  * 主要流程：先建立只含 G1 查閱目標和 G2 鍵狀態的操作內快照，再由正式規劃器與引擎產生及套用。
  * 故障注入在最後發布比較時修改新欄摘要，或增加未知原生 UI。預期保存寫前證據並拒絕 PublishXml。
  * 隔離與生命週期：每案只擁有一個隔離的暫存目錄和兩個同步替身，無 D365、網路、秘密或業務資料。
+ * 另以原 plan 和前基線驗取樣 CLI 的固定兩步；測試 connector 必須維持零呼叫，證據只寫入獨有目錄。
  * 驗收結束先清回呼及純值再清除本案目錄。正向回歸只證明協議與同形輸入，真實伺服器預設仍須實機證據。
  */
 using System;
@@ -15,6 +16,8 @@ using System.Linq;
 using System.Xml.Linq;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Metadata;
+using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Query;
 using SpeechMessage.Dynamics.Deployment.Schema;
 using SpeechMessage.Dynamics.Deployment.Tests.Live.Gs2;
 using SpeechMessage.Dynamics.Deployment.Tests.Ui;
@@ -97,6 +100,296 @@ public sealed class G3Phase11DeploymentTests
         Assert.Equal(0, fixture.Metadata.WriteCount);
         Assert.Equal(0, fixture.Service.UiWrites);
         Assert.False(File.Exists(Path.Combine(fixture.Root, "before-metadata.json")));
+    }
+
+    /// <summary>真正 CLI 用原 plan／before 產生兩筆唯讀取樣收據；沒有連線或套用完整 G3。</summary>
+    [Fact]
+    public void G3_Sampling_Dry_Plan_Uses_Only_The_Approved_Table_And_Date()
+    {
+        using var fixture = new Fixture();
+        var organizationRoot = Path.Combine(fixture.Root, "goodshepherd20");
+        var plan = fixture.Engine.Plan(fixture.Definition, default);
+        var before = SchemaMetadata.Read(fixture.Service, OrganizationCatalog.LoadDefault().GetTest("goodshepherd20"), default);
+        var planPath = SchemaFiles.WriteNew(organizationRoot, "phase11-plan.json", plan);
+        var beforePath = SchemaFiles.WriteNew(organizationRoot, "metadata-before.json", before);
+        using var output = new StringWriter();
+        var diagnostics = new List<Exception>();
+        var connector = new ForbiddenConnector();
+        var result = DeploymentCli.Run(
+            ["plan", "--org", "goodshepherd20", "--phase", "11-dateonly-sampling", "--plan", planPath, "--before", beforePath],
+            connector, output, diagnostics.Add, artifactRoot: fixture.Root);
+
+        Assert.Equal(0, result);
+        Assert.Empty(diagnostics);
+        Assert.Equal(0, connector.ConnectionAttempts);
+        Assert.Equal(0, fixture.Metadata.WriteCount);
+        var receiptPath = Assert.Single(Directory.GetFiles(organizationRoot, "g3-sampling-plan.json", SearchOption.AllDirectories));
+        using var receipt = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(receiptPath));
+        var data = receipt.RootElement;
+        Assert.Equal(plan.Sha256, data.GetProperty("planSha256").GetString());
+        Assert.Equal("DateOnly", data.GetProperty("behavior").GetString());
+        Assert.Equal("DateOnly", data.GetProperty("format").GetString());
+        Assert.Collection(data.GetProperty("operations").EnumerateArray(),
+            table =>
+            {
+                Assert.Equal("CreateEntity", table.GetProperty("kind").GetString());
+                Assert.Equal("new_blockeddate", table.GetProperty("entity").GetString());
+                Assert.Equal("new_name", table.GetProperty("name").GetString());
+            },
+            column =>
+            {
+                Assert.Equal("CreateAttribute", column.GetProperty("kind").GetString());
+                Assert.Equal("new_blockeddate", column.GetProperty("entity").GetString());
+                Assert.Equal("new_startdate", column.GetProperty("name").GetString());
+            });
+
+        var changedDigest = new string(plan.Sha256[0] == 'A' ? 'B' : 'A', 64);
+        Assert.Equal(2, DeploymentCli.Run(
+            ["apply", "--org", "goodshepherd20", "--phase", "11-dateonly-sampling", "--plan", planPath,
+                "--before", beforePath, "--plan-sha256", changedDigest],
+            connector, output, diagnostics.Add, artifactRoot: fixture.Root));
+        Assert.Empty(diagnostics);
+        Assert.Equal(0, connector.ConnectionAttempts);
+    }
+
+    /// <summary>不允許用其他組織、一般 apply 或沒有外部審核雜湊的參數到達取樣 SDK。</summary>
+    [Theory]
+    [InlineData("construction", "plan", "11-dateonly-sampling")]
+    [InlineData("goodshepherd20", "apply", "11-dateonly-sampling")]
+    [InlineData("goodshepherd20", "apply", "11")]
+    public void G3_Sampling_Route_Rejects_Unapproved_Parameters(string organization, string command, string phase)
+    {
+        using var fixture = new Fixture();
+        using var output = new StringWriter();
+        var connector = new ForbiddenConnector();
+        Assert.Equal(2, DeploymentCli.Run([command, "--org", organization, "--phase", phase, "--plan", "unexpected.json"],
+            connector, output, _ => { }, artifactRoot: fixture.Root));
+        Assert.Equal(0, connector.ConnectionAttempts);
+    }
+
+    /// <summary>
+    /// 真 SDK 轉接器走單租約兩步。合成已發佈來源可保留原欄，工作來源含正式新欄；既有 UI／關聯漂移則零寫入。
+    /// </summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("relationship")]
+    [InlineData("ui")]
+    public void G3_Sampling_Adapter_Captures_Two_Sources_Or_Stops_Before_Writes(string? drift)
+    {
+        using var fixture = new Fixture();
+        var sdk = new SamplingService(fixture);
+        foreach (var entity in fixture.Metadata.Entities.Where(entity => G3ProductPhase.IsExistingTarget(entity.LogicalName)))
+            SamplingService.CompletePrimaryId(entity);
+        if (drift == "relationship")
+        {
+            fixture.Service.OnFullMetadataRead = (entity, unpublished) =>
+            {
+                if (entity.LogicalName == "account" && unpublished)
+                    SchemaMetadataTests.MetadataService.SetResponse(entity, "OneToManyRelationships",
+                        new[] { new OneToManyRelationshipMetadata { MetadataId = Guid.NewGuid(), SchemaName = "unapproved" } });
+            };
+        }
+        if (drift == "ui")
+        {
+            fixture.Service.PendingForms.Add(new Entity("systemform", Guid.NewGuid())
+            {
+                ["objecttypecode"] = "account", ["name"] = "Pending outside sample", ["type"] = new OptionSetValue(2),
+                ["formactivationstate"] = new OptionSetValue(1), ["ismanaged"] = false, ["formxml"] = "<form />"
+            });
+        }
+        var plan = fixture.Engine.Plan(fixture.Definition, default);
+        var root = DeploymentCli.FindRepositoryRoot();
+        var target = OrganizationCatalog.LoadDefault().GetTest("goodshepherd20");
+        var organizationRoot = Path.Combine(fixture.Root, target.Name);
+        var shared = Path.Combine(fixture.Root, "shared");
+        var receipt = Path.Combine(shared, "g3-dateonly-sampling-goodshepherd20");
+        // 舊合成 Store 有自己的寫前檔名斷言。實際取樣的表及欄標記另在 SamplingService 檢查。
+        _ = SchemaFiles.WriteNew(fixture.Root, "before-metadata.json", new { Synthetic = true });
+        sdk.ReceiptRoot = receipt;
+
+        var released = 0;
+        G3SamplingExecution.Completion Run() => G3SamplingExecution.ExecuteSample(root, organizationRoot, shared,
+            TimeSpan.FromSeconds(1), Guid.NewGuid(), plan,
+            () => G3SamplingSdk.CreateTransport(sdk, target, root, plan, () => released++), default);
+        if (drift is not null)
+        {
+            Assert.Throws<InvalidDataException>(() => Run());
+            Assert.Equal(0, fixture.Metadata.WriteCount);
+            Assert.False(File.Exists(Path.Combine(receipt, "table-in-flight.json")));
+        }
+        else
+        {
+            var completed = Run();
+            var column = Assert.Single(completed.AfterColumn!.Working.Metadata.Entities
+                .Single(entity => entity.LogicalName == "new_blockeddate").Fields, field => field.LogicalName == "new_startdate");
+            Assert.Equal(completed.Journal.Column!.Id, column.Id);
+            Assert.Equal("DateOnly", column.Behavior);
+            Assert.Equal("DateOnly", column.Format);
+            Assert.Equal(2, fixture.Metadata.WriteCount);
+            Assert.Equal(1, fixture.Metadata.DateOnlyCreates);
+            Assert.DoesNotContain(completed.AfterColumn.Published.Metadata.Entities.Single(entity => entity.LogicalName == "new_blockeddate").Fields,
+                field => field.Id == column.Id);
+            Assert.Equal("new_startdate", completed.AfterColumn.Working.Wire.Values[
+                $"new_blockeddate.Attributes[id:{column.Id:D}].LogicalName"].Value);
+            Assert.Equal(["CreateEntity", "CreateAttribute"], sdk.Sends);
+            Assert.Empty(fixture.Service.LastPublishXml);
+        }
+        Assert.Equal(1, released);
+    }
+
+    /// <summary>已發布 phase 10 缺件時，在取樣 full wire／寫入前停止並歸還 SDK。</summary>
+    [Fact]
+    public void G3_Sampling_Sdk_Rejects_Incomplete_Published_Phase10()
+    {
+        using var fixture = new Fixture();
+        var plan = fixture.Engine.Plan(fixture.Definition, default);
+        var catalog = OrganizationCatalog.LoadDefault();
+        var target = catalog.GetTest("goodshepherd20");
+        var connector = new SingleServiceConnector(fixture.Service);
+
+        Assert.Throws<InvalidDataException>(() => G3SamplingSdk.Open(connector, target, catalog,
+            DeploymentCli.FindRepositoryRoot(), fixture.Root, plan, plan.OrganizationId, default));
+        Assert.Equal(1, connector.Releases);
+        Assert.Equal(0, fixture.Metadata.WriteCount);
+        Assert.Empty(fixture.Service.FullMetadataReads);
+    }
+
+    /// <summary>拒絕其他包持有的或已超過上限的環境鎖。有效借用不接管鎖檔的刪除責任。</summary>
+    [Theory]
+    [InlineData("C", "G3-0", "19:00", true)]
+    [InlineData("B", "G3-0", "19:00", false)]
+    [InlineData("C", "G4-0", "19:00", false)]
+    [InlineData("C", "G3-0", "18:15", false)]
+    public void G3_Sampling_Requires_The_Exact_Active_Environment_Lock(string lane, string package, string started, bool valid)
+    {
+        using var fixture = new Fixture();
+        Directory.CreateDirectory(fixture.Root);
+        var lockPath = Path.Combine(fixture.Root, "test-env-d365.lock");
+        File.WriteAllText(lockPath, $"lane={lane} wp={package} start=2026-12-06 {started} purpose=DateOnlySampling\r\n");
+        var now = new DateTimeOffset(2026, 12, 6, 19, 5, 0, TimeSpan.FromHours(8));
+        if (!valid)
+            Assert.Throws<InvalidDataException>(() => G3SamplingSdk.BorrowEnvironmentLock(fixture.Root, now, out _));
+        else
+        {
+            using var lease = G3SamplingSdk.BorrowEnvironmentLock(fixture.Root, now, out var remaining);
+            Assert.Equal(TimeSpan.FromMinutes(40), remaining);
+            Assert.Throws<IOException>(() =>
+            {
+                using var unexpected = File.Open(lockPath, FileMode.Open, FileAccess.Write);
+            });
+        }
+        Assert.True(File.Exists(lockPath));
+    }
+
+    /// <summary>單次合成 SDK 租約；唯讀失敗收回資源，無網路、背景工作或跨案例狀態。</summary>
+    private sealed class SingleServiceConnector(IOrganizationService service) : IOrganizationConnector
+    {
+        /// <summary>當案歸還計數。</summary>
+        internal int Releases { get; private set; }
+
+        /// <summary>為固定測試複本回傳可追蹤的唯一合成租約。</summary>
+        public OrganizationLease Connect(string organization)
+        {
+            Assert.Equal("goodshepherd20", organization);
+            return new(service, () => Releases++);
+        }
+    }
+
+    /// <summary>
+    /// 獨占合成 SDK 伺服器的取樣差異層。保留已發布取樣表的加日期欄前完整快照，
+    /// 並確保兩次建立在各自持久標記完成後才到原 Store；沒有寫回任何外部系統。
+    /// </summary>
+    private sealed class SamplingService(Fixture fixture) : IOrganizationService
+    {
+        private EntityMetadata? publishedTable;
+
+        /// <summary>測試獨有的暫存收據根。</summary>
+        internal string? ReceiptRoot { get; set; }
+
+        /// <summary>本案已進入合成寫入的固定動詞。</summary>
+        internal List<string> Sends { get; } = new();
+
+        /// <summary>
+        /// 回應前提供正式 ID、反映已發布與工作來源的獨立差異。合成主 ID 欄補齊原 Store 的簡化盤點。
+        /// </summary>
+        public OrganizationResponse Execute(OrganizationRequest request)
+        {
+            if (request is CreateEntityRequest)
+            {
+                Assert.True(File.Exists(Path.Combine(ReceiptRoot!, "table-in-flight.json")));
+                Sends.Add(request.RequestName);
+                var response = fixture.Service.Execute(request);
+                var table = fixture.Metadata.Entities.Single(entity => entity.LogicalName == "new_blockeddate");
+                CompletePrimaryId(table);
+                publishedTable = ((RetrieveEntityResponse)fixture.Service.Execute(new RetrieveEntityRequest
+                {
+                    LogicalName = "new_blockeddate", EntityFilters = EntityFilters.All, RetrieveAsIfPublished = false
+                })).EntityMetadata;
+                return response;
+            }
+            if (request is CreateAttributeRequest)
+            {
+                Assert.True(File.Exists(Path.Combine(ReceiptRoot!, "table-checkpoint.json")));
+                Assert.True(File.Exists(Path.Combine(ReceiptRoot!, "column-in-flight.json")));
+                Sends.Add(request.RequestName);
+                return fixture.Service.Execute(request);
+            }
+            if (publishedTable is not null && request is RetrieveEntityRequest
+                { LogicalName: "new_blockeddate", RetrieveAsIfPublished: false, EntityFilters: EntityFilters.All })
+                return new RetrieveEntityResponse { Results = { ["EntityMetadata"] = publishedTable } };
+
+            var result = fixture.Service.Execute(request);
+            if (publishedTable is not null && request is RetrieveAllEntitiesRequest { RetrieveAsIfPublished: false } &&
+                result is RetrieveAllEntitiesResponse all)
+                all.Results["EntityMetadata"] = all.EntityMetadata
+                    .Select(entity => entity.LogicalName == "new_blockeddate" ? publishedTable : entity).ToArray();
+            return result;
+        }
+
+        /// <summary>讓兩種合成 SDK 讀取都帶相同的正式主 ID 欄位。</summary>
+        internal static void CompletePrimaryId(EntityMetadata entity) =>
+            SchemaMetadataTests.MetadataService.SetResponse(entity, "Attributes",
+                entity.Attributes.Append(new UniqueIdentifierAttributeMetadata
+                {
+                    MetadataId = Guid.NewGuid(), LogicalName = entity.PrimaryIdAttribute
+                }).ToArray());
+
+        /// <summary>沿用原合成中繼資料唯讀。</summary>
+        public Entity Retrieve(string entityName, Guid id, ColumnSet columnSet) => fixture.Service.Retrieve(entityName, id, columnSet);
+
+        /// <summary>沿用原合成 UI 兩來源去識別投影與分頁。</summary>
+        public EntityCollection RetrieveMultiple(QueryBase query) => fixture.Service.RetrieveMultiple(query);
+
+        /// <summary>取樣不得作資料列建立。</summary>
+        public Guid Create(Entity entity) => throw new NotSupportedException();
+
+        /// <summary>取樣不得修改已存在資料列。</summary>
+        public void Update(Entity entity) => throw new NotSupportedException();
+
+        /// <summary>取樣不得刪除資料列或部分完成元件。</summary>
+        public void Delete(string entityName, Guid id) => throw new NotSupportedException();
+
+        /// <summary>取樣不得寫入核定範圍以外的關聯。</summary>
+        public void Associate(string entityName, Guid entityId, Relationship relationship, EntityReferenceCollection relatedEntities) =>
+            throw new NotSupportedException();
+
+        /// <summary>取樣不得移除現存關聯。</summary>
+        public void Disassociate(string entityName, Guid entityId, Relationship relationship, EntityReferenceCollection relatedEntities) =>
+            throw new NotSupportedException();
+    }
+
+    /// <summary>離線命令不應取得服務。故障注入會在意外連線的第一步留下決定性計數。</summary>
+    private sealed class ForbiddenConnector : IOrganizationConnector
+    {
+        /// <summary>本案中的同步嘗試次數，未保留連線或使用者狀態。</summary>
+        internal int ConnectionAttempts { get; private set; }
+
+        /// <summary>任何呼叫代表唯讀離線規格遭破壞，無服務或連線需要釋放。</summary>
+        public OrganizationLease Connect(string organization)
+        {
+            ConnectionAttempts++;
+            throw new InvalidOperationException("Offline sampling plan attempted to connect.");
+        }
     }
 
     /// <summary>在獨立目錄初始化已核定測試複本的合成中繼資料與回應，沒有寫入真實組織。</summary>

@@ -87,6 +87,30 @@ internal static class UiMetadataPublicationGuard
     }
 
     /// <summary>
+    /// 取樣雙來源各依當次正式組織盤點選定範圍。兩份共用既有完整投影預算，保留欄可能尚未發布的差異；
+    /// 上層必須驗證整份同輪紀錄，不能用其中一份冒充兩份或視為發布授權。
+    /// </summary>
+    internal static (Snapshot Published, Snapshot Working) CaptureG3Sampling(IOrganizationService service,
+        bool publishedSample, bool workingSample, CancellationToken ct)
+    {
+        var budget = new ProjectionBudget();
+        var published = Capture(false, publishedSample);
+        var working = Capture(true, workingSample);
+        return (published, working);
+
+        Snapshot Capture(bool unpublished, bool includeSample)
+        {
+            var values = new Dictionary<string, Scalar>(StringComparer.Ordinal);
+            var beforeBytes = budget.Bytes;
+            foreach (var name in new[] { "account", "contact", "list", "new_approval" })
+                Read(service, name, unpublished, values, budget, ct);
+            if (includeSample)
+                Read(service, G3DateOnlySampling.Table, unpublished, values, budget, ct);
+            return new(new ReadOnlyDictionary<string, Scalar>(values)) { CapturedBytes = budget.Bytes - beforeBytes };
+        }
+    }
+
+    /// <summary>
     /// 驗證剛建立的 G3 實體與主欄正式 ID，確認基線尚無意外的自訂欄。完整結構已獨立比較兩來源；
     /// 這個 guard 只允許由同步 CreateEntity 回應識別的新表，任何缺失都停止。
     /// </summary>
