@@ -1,9 +1,11 @@
 /*
 檔案整體說明
-目的與定位：在完整好牧人 2.0 Web Host 重演 M2 第 8 步的無邀請碼註冊與待審清單。
+目的與定位：在完整好牧人 2.0 Web Host 重演 M2 無邀請碼待審與甲身分攜乙代碼的隔離。
 主要流程：未綁定的 LINE 主體以甲教會代碼取得票證，送出與兩筆既有 Contact 相同的姓名與電話。
-重送同一票證後，按 SDK 寫入順序、草稿與 F9 雙向識別、兩筆候選及原作業識別確認只建立一案；
-再從真正 HTTP 路由驗甲教會可見、乙教會同 Channel 仍無權跨讀，以及甲管理員撤權即拒絕。
+重送同一票證後，按 SDK 寫入順序、草稿與 F9 雙向識別、兩筆候選及原作業識別確認只建立一案。
+再從真正 HTTP 路由驗甲教會可見、乙教會同 Channel 無權跨讀，以及甲管理員撤權即拒絕。
+同一主機驗乙可讀自己的真實路由，甲帶同一乙代碼與正式 ID 存取時回空本文 403。
+紀錄乙的帳戶、會友列版本、配發與當前 SDK 寫入項，驗請求前後的正式身分及寫入內容相同。
 使用邊界與維護：只有 Kestrel loopback 使用 TCP，LINE 驗證、SDK 資料、F8 判斷、F5 推播與 F4 排程均為單案替身。
 SDK 替身只允許本案預期的四次寫入，透過列版次確認更新，並以分離快照回應查詢。所有資料僅保留至此案結束。
 各 HTTP 請求自行持有授權與本文；Host 停止排空後檢查 listener 已關閉、SDK 租約全部歸還且沒有租約被淘汰。
@@ -142,6 +144,8 @@ public sealed class RegistrationRehearsalTests
             Assert.Equal(HttpStatusCode.Forbidden, foreignSelection.StatusCode);
             Assert.Empty(await foreignSelection.Content.ReadAsStringAsync());
 
+            await VerifyChurchCodeIsolationAsync(host, data);
+
             access.RevokeAdminA();
             using var revokedQueue = await host.GetAsync(QueueUrl, true, "admin-a");
             Assert.Equal(HttpStatusCode.Forbidden, revokedQueue.StatusCode);
@@ -161,6 +165,48 @@ public sealed class RegistrationRehearsalTests
         Assert.Equal(data.Acquires, data.Releases);
         Assert.Equal(0, data.Faults);
         Assert.Single(scheduler.Invocations);
+    }
+
+    /// <summary>在同一輪用當次甲、乙已綁身分核對 F6。乙代碼與路由目標都取自當次合成權威列。</summary>
+    private static async Task VerifyChurchCodeIsolationAsync(GoodShepherd2TestHost host, DataverseFixture data)
+    {
+        var (accountBefore, contactBefore) = data.ReadChurchB();
+        Assert.Equal(ChurchB, accountBefore.Id);
+        Assert.Equal(data.ContactB, contactBefore.Id);
+        Assert.NotEmpty(accountBefore.RowVersion!);
+        Assert.NotEmpty(contactBefore.RowVersion!);
+        var code = accountBefore.GetAttributeValue<string>("new_tenantcode");
+        Assert.Equal("g202", code);
+        var path = $"/api/liff/tenant/{accountBefore.Id:D}/ping?church_code={Uri.EscapeDataString(code)}";
+
+        using var identityA = await host.GetAsync("/api/liff/whoami", true, "admin-a");
+        using var identityB = await host.GetAsync("/api/liff/whoami", true, "admin-b");
+        Assert.Equal(HttpStatusCode.OK, identityA.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, identityB.StatusCode);
+        Assert.Equal(ChurchA, (await identityA.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("tenantId").GetGuid());
+        Assert.Equal(accountBefore.Id, (await identityB.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("tenantId").GetGuid());
+        using var allowed = await host.GetAsync(path, true, "admin-b");
+        Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+
+        var writesBefore = data.Writes.ToArray();
+        Assert.Equal(ExpectedWrites, writesBefore);
+        using var denied = await host.GetAsync(path, true, "admin-a");
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Assert.Empty(await denied.Content.ReadAsByteArrayAsync());
+        Assert.Null(denied.Headers.Location);
+        Assert.False(denied.Headers.Contains("Set-Cookie"));
+
+        var (accountAfter, contactAfter) = data.ReadChurchB();
+        Assert.Equal(accountBefore.Id, accountAfter.Id);
+        Assert.Equal(accountBefore.RowVersion, accountAfter.RowVersion);
+        Assert.Equal(code, accountAfter.GetAttributeValue<string>("new_tenantcode"));
+        Assert.Equal(accountBefore.GetAttributeValue<EntityReference>("new_channelslot").Id,
+            accountAfter.GetAttributeValue<EntityReference>("new_channelslot").Id);
+        Assert.Equal(contactBefore.Id, contactAfter.Id);
+        Assert.Equal(contactBefore.RowVersion, contactAfter.RowVersion);
+        Assert.Equal(accountBefore.Id, contactAfter.GetAttributeValue<EntityReference>("parentcustomerid").Id);
+        Assert.Equal(writesBefore, data.Writes.ToArray());
+        Assert.Equal(data.Acquires, data.Releases);
     }
 
     /// <summary>以同一申請人送出單次請求；票證屬該次表單作業，回應由測試呼叫端清理。</summary>
@@ -293,6 +339,8 @@ public sealed class RegistrationRehearsalTests
         private readonly Guid businessUnit = Guid.NewGuid();
         private readonly Guid slotA = Guid.NewGuid();
         private readonly Guid slotB = Guid.NewGuid();
+        private readonly Entity accountB;
+        private readonly Entity contactB;
         private Entity? draft;
         private Entity? approval;
         private int acquires;
@@ -341,6 +389,11 @@ public sealed class RegistrationRehearsalTests
         /// <summary>攔截此案例允許的 SDK 查詢與交易，其他呼叫用 strict mock 立即拒絕。</summary>
         internal DataverseFixture()
         {
+            accountB = BuildAccount(ChurchB);
+            accountB.RowVersion = "23";
+            contactB = Administrator(ChurchB, ContactB, AdminB);
+            contactB.RowVersion = "31";
+
             sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>())).Returns<OrganizationRequest>(Execute);
             sdk.Setup(service => service.RetrieveMultiple(It.IsAny<QueryBase>())).Returns<QueryBase>(
                 query => ReadMany(Assert.IsType<QueryExpression>(query)));
@@ -374,6 +427,9 @@ public sealed class RegistrationRehearsalTests
             manager.Setup(value => value.Acquire(It.IsAny<CancellationToken>())).Returns<CancellationToken>(Acquire);
             Manager = manager.Object;
         }
+
+        /// <summary>直接從 SDK 替身擁有的持久列讀取乙帳戶及會友的分離快照，保留正式識別與版本。</summary>
+        internal (Entity Account, Entity Contact) ReadChurchB() => (Snapshot(accountB), Snapshot(contactB));
 
         /// <summary>兩個產品入口皆借用當次獨占的合成 SDK 租約，取消在建立租約之前檢查。</summary>
         internal Lease Acquire(CancellationToken ct)
@@ -509,7 +565,7 @@ public sealed class RegistrationRehearsalTests
                 {
                     Applicant => new EntityCollection(),
                     AdminA => new EntityCollection([Administrator(ChurchA, ContactA, AdminA)]),
-                    AdminB => new EntityCollection([Administrator(ChurchB, ContactB, AdminB)]),
+                    AdminB => new EntityCollection([Snapshot(contactB)]),
                     _ => throw new InvalidOperationException("沒有核定此合成 Contact。")
                 };
             }
@@ -565,8 +621,11 @@ public sealed class RegistrationRehearsalTests
             return new EntityCollection([projected]);
         }
 
-        /// <summary>建立一間教會的實際查詢形狀，兩教會各有獨立 slot 與反向擁有者而共用測試 Channel。</summary>
-        private Entity Account(Guid church)
+        /// <summary>讀正式教會投影。乙從同一持久替身列讀出，讓其識別及列版本可獨立前後對照。</summary>
+        private Entity Account(Guid church) => church == ChurchB ? Snapshot(accountB) : BuildAccount(church);
+
+        /// <summary>兩教會各有獨立 slot 與反向擁有者，使用同一合成測試 Channel。</summary>
+        private Entity BuildAccount(Guid church)
         {
             var slot = church == ChurchA ? slotA : slotB;
             var row = new Entity("account", church)
@@ -649,11 +708,12 @@ public sealed class RegistrationRehearsalTests
             return result;
         }
 
-        /// <summary>只複製合成資料含有的兩種可變 SDK 欄位，其他皆為不可變純值。</summary>
+        /// <summary>分離查閱、選項及聯結欄位，防止讀取端間接修改乙的持久替身列。</summary>
         private static object CopyValue(object value) => value switch
         {
             EntityReference lookup => new EntityReference(lookup.LogicalName, lookup.Id),
             OptionSetValue choice => new OptionSetValue(choice.Value),
+            AliasedValue alias => new AliasedValue(alias.EntityLogicalName, alias.AttributeLogicalName, CopyValue(alias.Value)),
             _ => value
         };
 
