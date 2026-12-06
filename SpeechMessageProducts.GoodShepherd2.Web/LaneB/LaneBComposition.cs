@@ -22,6 +22,7 @@ Logo 上傳需由部署明確啟用，並具備 F7、F8、F4 權威轉接及平�
 佈告讀取與管理借用固定測試組織、教會與 LIFF 組態；F8 及資料保護金鑰環由 Host 持有。
 Reply 需要行事曆與本人通知來源，並使用同一驗簽事件、配發及教會選擇。HTTP 傳輸由 Host 於停止時釋放。
 G2-1 只在教會 Channel 權威、正式出席寫入與 Reply 都接好時註冊，離線記憶體儲存不接產品。
+G2-3 關懷偵測與通知各自等待正式權威；同工派送借原 F4 工作 scope 及唯一 F5 閘道，不另開傳輸。
 使用邊界與維護：此檔不從 request 選產品、組織、教會、Channel、角色或加好友 URL，不保存 Session、
 使用者、token、快取或背景工作。Options 是單一 Host 的公開部署快照；F4、LIFF actor、D365 lease、
 LINE client 與 QR stream 的生命週期各由既有共用 owner 負責，字型集合與 immutable Font 由 Host DI 唯一持有至停止；模板清冊唯讀，合成像素只在單次操作中建立並由呼叫端確定釋放。本組合入口不建立外部連線。
@@ -48,7 +49,9 @@ using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.Invites;
 using SpeechMessageProducts.GoodShepherd.Core.MenuSets;
 using SpeechMessageProducts.GoodShepherd2.Web.Bulletin;
+using SpeechMessageProducts.GoodShepherd.Core.CareTasks;
 using SpeechMessageProducts.GoodShepherd.Core.CheckIn;
+using SpeechMessageProducts.GoodShepherd2.Web.Care;
 using SpeechMessage.Localization;
 using SpeechMessageProducts.GoodShepherd2.Web.Daily;
 using SpeechMessageProducts.GoodShepherd2.Web.Composition;
@@ -68,6 +71,8 @@ internal static class LaneBComposition
     {
         ArgumentNullException.ThrowIfNull(builder);
         T01SiteProbe.AddIfEnabled(builder);
+        AddCareDetection(builder);
+        AddCareDispatch(builder.Services);
         if (builder.Services.Any(item => item.ServiceType == typeof(SchedulingOptions)) &&
             builder.Services.Any(item => item.ServiceType == typeof(LiffOptions)) &&
             builder.Services.Any(item => item.ServiceType == typeof(IDataverseConnectionManager)) &&
@@ -435,6 +440,50 @@ internal static class LaneBComposition
         builder.Services.AddSingleton<IMenuBuildCapacity>(provider => provider.GetRequiredService<SqlMenuCapacityStore>());
     }
 
+    /// <summary>已有正式權威與 F4 接點才組裝偵測；未定門檻由部署明填，空值不得啟用或造成假缺席。</summary>
+    private static void AddCareDetection(WebApplicationBuilder builder)
+    {
+        var services = builder.Services;
+        if (!services.Any(item => item.ServiceType == typeof(ICareDetectionSource)) ||
+            !services.Any(item => item.ServiceType == typeof(ICareTaskTransactions)) ||
+            !services.Any(item => item.ServiceType == typeof(SchedulingOptions)) ||
+            !services.Any(item => item.ServiceType == typeof(IJobScheduler)) ||
+            !services.Any(item => item.ServiceType == typeof(IChurchClock)))
+            return;
+
+        var config = builder.Configuration.GetSection("Care:Detection");
+        var recent = config.GetValue<int>("RecentWeeks");
+        var baseline = config.GetValue<int>("BaselineWeeks");
+        var drop = config.GetValue<decimal>("MinimumFrequencyDropPercentagePoints");
+        var followUp = config.GetValue<int>("NewVisitorFollowUpWeeks");
+        if (recent is < 1 or > 11 || baseline is < 1 or > 11 || recent + baseline > 12 ||
+            drop is <= 0 or > 100 || followUp is < 1 or > 11)
+            throw new InvalidOperationException("關懷偵測需明確且有效的伺服器門檻設定。");
+        var policy = new CareDetectionPolicy(recent, baseline, drop, followUp);
+        services.TryAddScoped<CareTaskService>();
+        services.TryAddScoped(provider => new CareDetectionSchedule(provider.GetRequiredService<SchedulingOptions>().OrganizationId,
+            provider.GetRequiredService<IChurchClock>(), provider.GetRequiredService<IJobScheduler>()));
+        services.AddScoped<IScheduledJobHandler>(provider => new CareDetectionHandler(
+            provider.GetRequiredService<SchedulingOptions>().OrganizationId, provider.GetRequiredService<IChurchClock>(),
+            provider.GetRequiredService<ICareDetectionSource>(), provider.GetRequiredService<CareTaskService>(), policy));
+    }
+
+    /// <summary>
+    /// 只有固定部署、正式收件權威及唯一 F5 閘道都有配置時才提供關懷派送。每次工作由 F4 建立 scope，
+    /// 解析後自動歸還借用依賴。未接真實權威時不使用離線資料，也不留下等待實作的後備通知。
+    /// </summary>
+    private static void AddCareDispatch(IServiceCollection services)
+    {
+        if (!services.Any(item => item.ServiceType == typeof(ICareDispatchAuthority)) ||
+            !services.Any(item => item.ServiceType == typeof(SchedulingOptions)) ||
+            !services.Any(item => item.ServiceType == typeof(ILinePushGateway)))
+            return;
+
+        services.AddScoped<IScheduledJobHandler>(provider => new CareDispatchJob(
+            provider.GetRequiredService<SchedulingOptions>().OrganizationId,
+            provider.GetRequiredService<ICareDispatchAuthority>(), provider.GetRequiredService<ILinePushGateway>()));
+    }
+
     /// <summary>線 B 映射經 LIFF 驗證的教會 QR、設定、標誌上傳、會友註冊及佈告路由。</summary>
     /// <param name="endpoints">Program.BuildApplication 建立的 endpoint builder。</param>
     public static void MapLaneB(IEndpointRouteBuilder endpoints)
@@ -445,6 +494,7 @@ internal static class LaneBComposition
         LogoUploadEndpoints.MapEndpoints(endpoints);
         RegisterEndpoints.MapEndpoints(endpoints);
         DailyEndpoints.MapEndpoints(endpoints);
+        CareEndpoints.MapEndpoints(endpoints);
         BulletinReadEndpoints.MapEndpoints(endpoints);
         BulletinAdminEndpoints.MapEndpoints(endpoints);
     }

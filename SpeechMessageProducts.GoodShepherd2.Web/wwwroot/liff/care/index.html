@@ -1,0 +1,62 @@
+<!doctype html>
+<!--
+檔案整體說明
+目的與定位：好牧人 2.0 G2-3 的關懷任務 LIFF 頁，由現行受權同工選擇本人已指派任務並記錄固定結果。
+主要功能與流程：既有 LIFF SDK 與共用同源路由工具初始化，控制器取得完整且正式識別唯一的任務。
+表單只有固定結果碼及結案意圖，不提供文字診斷。結果待確認時另由原決定的續查按鈕處理。
+使用邊界與維護：尚未完成驗證前表單隱藏。權限及資料版次由伺服器重驗，欄位沒有原生送出的名稱。
+控制器在離頁或失去權限時清理畫面。合成互動是離線驗證，實機依工作包驗收。
+-->
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>關懷任務｜好牧人</title>
+    <link rel="stylesheet" href="/liff/admin/settings.css">
+    <style>
+        #care-details { overflow-wrap: anywhere; }
+    </style>
+    <script defer src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+    <script defer src="/liff/liff-router.js"></script>
+    <script defer src="/liff/care/care.js"></script>
+</head>
+<body>
+    <header class="top"><div class="shell">好牧人</div></header>
+    <main class="shell">
+        <h1>關懷任務</h1>
+        <p id="care-status" class="settings-feedback" role="status">正在讀取指派任務…</p>
+        <button id="care-login" type="button" hidden>登入 LINE</button>
+        <div id="care-content" hidden>
+            <button id="care-reload" type="button" class="secondary">重新讀取任務</button>
+            <form id="care-form" method="post" autocomplete="off" hidden>
+                <section>
+                    <label class="field" for="care-tasks">已指派的任務
+                        <select id="care-tasks" required></select>
+                    </label>
+                    <p id="care-details" aria-live="polite"></p>
+                    <label class="field" for="care-code">關懷結果
+                        <select id="care-code" required>
+                            <option value="">請選擇結果</option>
+                            <option value="100000000">已聯絡</option>
+                            <option value="100000001">需持續關心</option>
+                            <option value="100000002">已轉介牧者</option>
+                            <option value="100000003">無法聯絡</option>
+                            <option value="100000004">其他</option>
+                        </select>
+                    </label>
+                    <label class="check" for="care-close">
+                        <input id="care-close" type="checkbox">
+                        結案
+                    </label>
+                </section>
+                <div class="actions">
+                    <button id="care-submit" type="submit">記錄結果</button>
+                    <button id="care-retry" type="button" class="secondary" hidden>查回原決定</button>
+                </div>
+            </form>
+        </div>
+        <noscript>請啟用 JavaScript 後重新開啟。</noscript>
+    </main>
+</body>
+</html>

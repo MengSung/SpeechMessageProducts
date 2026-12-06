@@ -1,0 +1,12 @@
+{
+  "id": "gs2-r1-g2-3",
+  "title": "好牧人 2.0 G2-3 關懷預警",
+  "status": "in_progress",
+  "complexity": "L",
+  "risk": "high",
+  "domain": "backend",
+  "currentPhase": "implementation",
+  "nextAction": "合成 G2-3 F4 同週快照、關懷任務、結果碼、移轉與無會友推播，待前包整合後分包提交。",
+  "createdAt": "2026-12-06T17:39:09+08:00",
+  "branch": "gs2/lane-b"
+}
