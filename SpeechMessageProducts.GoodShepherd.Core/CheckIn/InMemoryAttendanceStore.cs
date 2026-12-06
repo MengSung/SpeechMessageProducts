@@ -43,7 +43,7 @@ public sealed class InMemoryAttendanceStore : IAttendanceQuery, IAttendanceWrite
         record.Scope.Validate();
         CheckInService.ValidateWeek(record.LocalSunday);
         if (record.ContactId == Guid.Empty || record.GroupId == Guid.Empty ||
-            !(record.Meeting == AttendanceMeeting.Sunday && record.GroupId is null ||
+            !(record.Meeting is AttendanceMeeting.Sunday or AttendanceMeeting.PrayerMeeting && record.GroupId is null ||
               record.Meeting == AttendanceMeeting.SmallGroup && record.GroupId.HasValue) ||
             record.RecordedAtUtc.Offset != TimeSpan.Zero ||
             record.Id != CheckInService.RecordId(record.Scope, record.ContactId, record.Meeting, record.LocalSunday))

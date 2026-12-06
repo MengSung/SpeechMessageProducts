@@ -33,7 +33,9 @@ public enum AttendanceMeeting
     /// <summary>主日，無小組歸屬。</summary>
     Sunday = 1,
     /// <summary>已核對的小組聚會。</summary>
-    SmallGroup = 2
+    SmallGroup = 2,
+    /// <summary>從既有出席宮格選擇的教會禱告會，無小組歸屬。</summary>
+    PrayerMeeting = 3
 }
 
 /// <summary>對應唯一正式資料列的不可變出席投影，不保留 SDK、姓名、連線或憑證。</summary>

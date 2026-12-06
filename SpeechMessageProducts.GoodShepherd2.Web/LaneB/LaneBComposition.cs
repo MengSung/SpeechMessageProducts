@@ -21,6 +21,7 @@ Logo 上傳需由部署明確啟用，並具備 F7、F8、F4 權威轉接及平�
 邀請文字只在註冊權威範圍解析與原兌換服務時啟用。處理器只借用當次原事件及正式教會範圍。
 佈告讀取與管理借用固定測試組織、教會與 LIFF 組態；F8 及資料保護金鑰環由 Host 持有。
 Reply 需要行事曆與本人通知來源，並使用同一驗簽事件、配發及教會選擇。HTTP 傳輸由 Host 於停止時釋放。
+G2-1 只在教會 Channel 權威、正式出席寫入與 Reply 都接好時註冊，離線記憶體儲存不接產品。
 使用邊界與維護：此檔不從 request 選產品、組織、教會、Channel、角色或加好友 URL，不保存 Session、
 使用者、token、快取或背景工作。Options 是單一 Host 的公開部署快照；F4、LIFF actor、D365 lease、
 LINE client 與 QR stream 的生命週期各由既有共用 owner 負責，字型集合與 immutable Font 由 Host DI 唯一持有至停止；模板清冊唯讀，合成像素只在單次操作中建立並由呼叫端確定釋放。本組合入口不建立外部連線。
@@ -47,6 +48,9 @@ using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.Invites;
 using SpeechMessageProducts.GoodShepherd.Core.MenuSets;
 using SpeechMessageProducts.GoodShepherd2.Web.Bulletin;
+using SpeechMessageProducts.GoodShepherd.Core.CheckIn;
+using SpeechMessage.Localization;
+using SpeechMessageProducts.GoodShepherd2.Web.Daily;
 using SpeechMessageProducts.GoodShepherd2.Web.Composition;
 using SpeechMessageProducts.GoodShepherd2.Web.Members;
 using SpeechMessageProducts.GoodShepherd2.Web.Menus;
@@ -64,6 +68,14 @@ internal static class LaneBComposition
     {
         ArgumentNullException.ThrowIfNull(builder);
         T01SiteProbe.AddIfEnabled(builder);
+        if (builder.Services.Any(item => item.ServiceType == typeof(ICheckInEventAuthority)) &&
+            builder.Services.Any(item => item.ServiceType == typeof(IAttendanceWriter)) &&
+            builder.Services.Any(item => item.ServiceType == typeof(ICheckInReplySender)) &&
+            builder.Services.Any(item => item.ServiceType == typeof(IChurchClock)))
+        {
+            builder.Services.TryAddScoped<CheckInService>();
+            builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<IChurchMessageHandler, CheckInHandler>());
+        }
         builder.Services.AddOptions<MenuSetBudgetOptions>()
             .BindConfiguration(MenuSetBudgetOptions.SectionName)
             .Validate(options => options.IsValid(), "GoodShepherd2 Lane B menu budget settings are invalid.")

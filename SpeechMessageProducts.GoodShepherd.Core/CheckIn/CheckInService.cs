@@ -35,7 +35,7 @@ public sealed class CheckInService
         cancellationToken.ThrowIfCancellationRequested();
         scope.Validate();
         if (contactId == Guid.Empty || groupId == Guid.Empty ||
-            !(meeting == AttendanceMeeting.Sunday && groupId is null ||
+            !(meeting is AttendanceMeeting.Sunday or AttendanceMeeting.PrayerMeeting && groupId is null ||
               meeting == AttendanceMeeting.SmallGroup && groupId.HasValue))
             throw new ArgumentException("出席會友或聚會歸屬無效。");
         var now = clock.UtcNow.ToUniversalTime();

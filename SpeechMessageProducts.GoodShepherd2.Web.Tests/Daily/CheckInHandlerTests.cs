@@ -1,0 +1,133 @@
+/*
+檔案整體說明
+目的與定位：驗證 G2-1 出席簽到的已驗事件 handler，分開宮格選擇、完整關鍵字及拒絕。
+主要功能與流程：合成事件不開 LINE 或網站，使用有限記憶體正式鍵儲存測試重送、會友範圍及 Reply。
+使用邊界與維護：JsonDocument 由案例擁有，WebhookEnvelope 僅保存一次事件快照，無使用者狀態或背景程序。
+以二十筆合成投遞驗完整 await Reply 的本機延遲，並核對部分關鍵字零寫入。第二輪保留現場量測。
+*/
+using System.Diagnostics;
+using System.Text.Json;
+using LineMessagingProcessor.AspNetCore.Webhooks;
+using SpeechMessage.Localization;
+using SpeechMessageProducts.GoodShepherd.Core.CheckIn;
+using SpeechMessageProducts.GoodShepherd2.Web.Daily;
+using Xunit;
+
+namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Daily;
+
+/// <summary>從產品的固定入口測當次事件，唯一正式寫入與 Reply 均為案例自有。</summary>
+public sealed class CheckInHandlerTests
+{
+    /// <summary>部分關鍵字、前綴或額外空白均不產生寫入或回覆。</summary>
+    [Theory]
+    [InlineData("這週沒辦法主日出席")]
+    [InlineData("主日出席 ")]
+    [InlineData("小組")]
+    public async Task Attend_PartialKeyword_NotRecorded(string text)
+    {
+        var fixture = new Fixture();
+        var envelope = Text(text, "evt-partial");
+        Assert.False(fixture.Handler.CanHandle(envelope));
+        await fixture.Handler.HandleAsync(envelope, default);
+        Assert.Empty(fixture.Replies);
+        Assert.Equal(0, fixture.Reads);
+    }
+
+    /// <summary>宮格的既有 action=attend 只回選項。點擊小組與輸入完整關鍵字共用週鍵。</summary>
+    [Fact]
+    public async Task Attend_MenuPromptAndTextShareTheSameBusinessRecord()
+    {
+        var fixture = new Fixture();
+        await fixture.Handler.HandleAsync(Postback("action=attend", "evt-menu"), default);
+        await fixture.Handler.HandleAsync(Postback("action=attend-small-group", "evt-select"), default);
+        await fixture.Handler.HandleAsync(Text("小組出席", "evt-text"), default);
+        Assert.Equal(new[] { CheckInReply.Prompt, CheckInReply.Recorded, CheckInReply.AlreadyRecorded }, fixture.Replies);
+        Assert.Single(await fixture.Store.ReadWeekAsync(fixture.Scope, new DateTime(2026, 12, 6), null, fixture.Group, default));
+    }
+
+    /// <summary>使用本機有界替身測二十次端到端 await，斷言 p95 不超過兩秒。T01 網路與 D365 延遲另驗。</summary>
+    [Fact]
+    public async Task Attend_ReplyWithin2s()
+    {
+        var fixture = new Fixture();
+        var samples = new List<TimeSpan>();
+        for (var index = 0; index < 20; index++)
+        {
+            var start = Stopwatch.GetTimestamp();
+            await fixture.Handler.HandleAsync(Text("主日出席", $"evt-reply-{index}"), default);
+            samples.Add(Stopwatch.GetElapsedTime(start));
+        }
+
+        Assert.Equal(20, fixture.Replies.Count);
+        Assert.Equal(CheckInReply.Recorded, fixture.Replies[0]);
+        Assert.All(fixture.Replies.Skip(1), response => Assert.Equal(CheckInReply.AlreadyRecorded, response));
+        Assert.True(samples.Order().ElementAt(18) < TimeSpan.FromSeconds(2));
+    }
+
+    /// <summary>建立合成文字事件，交事件邊界複製且歸還來源 JsonDocument。</summary>
+    private static WebhookEnvelope Text(string text, string id) => Event(new
+    {
+        type = "message", webhookEventId = id, replyToken = "test-token",
+        source = User(), message = new { type = "text", text }
+    });
+
+    /// <summary>建立已解析的宮格或 Quick Reply 動作。</summary>
+    private static WebhookEnvelope Postback(string action, string id) => Event(new
+    {
+        type = "postback", webhookEventId = id, replyToken = "test-token", source = User(), postback = new { data = action }
+    });
+
+    /// <summary>每案固定合成 LINE 身分，不使用外部會員資料。</summary>
+    private static object User() => new { type = "user", userId = "U" + new string('a', 32) };
+
+    /// <summary>建立一次不可變 envelope；來源文件在返回前釋放。</summary>
+    private static WebhookEnvelope Event(object body)
+    {
+        using var document = JsonDocument.Parse(JsonSerializer.Serialize(body));
+        return new WebhookEnvelope("1234", document.RootElement);
+    }
+
+    /// <summary>同案唯一時間、權威、教會與儲存；全部回覆已 await，沒有背景或外部連線。</summary>
+    private sealed class Fixture : ICheckInEventAuthority, ICheckInReplySender, IClock
+    {
+        /// <summary>虛擬正式教會範圍。</summary>
+        public AttendanceScope Scope { get; } = new(Guid.NewGuid(), Guid.NewGuid());
+        /// <summary>測試班別只包含同教會小組。</summary>
+        public Guid Group { get; } = Guid.NewGuid();
+        /// <summary>當前會友正式主鍵。</summary>
+        public Guid Contact { get; } = Guid.NewGuid();
+        /// <summary>不依機器時區的固定時間。</summary>
+        public DateTimeOffset UtcNow { get; } = new(2026, 12, 6, 6, 0, 0, TimeSpan.Zero);
+        /// <summary>記錄本次假實作的有限狀態。</summary>
+        public InMemoryAttendanceStore Store { get; } = new(32);
+        /// <summary>供測試確認實際送出的 Reply。</summary>
+        public List<CheckInReply> Replies { get; } = [];
+        /// <summary>可驗證未命中原事件時零權威讀取。</summary>
+        public int Reads { get; private set; }
+        /// <summary>入口使用同一份 Core 寫入及權威接點。</summary>
+        public CheckInHandler Handler { get; }
+
+        /// <summary>建立合成 handler，所有依賴屬本案例。</summary>
+        public Fixture() => Handler = new CheckInHandler(this, new CheckInService(new ChurchClock(this), Store), this);
+
+        /// <summary>以固定已確認的正式教會與同 Channel 會友回應當次授權要求。</summary>
+        public ValueTask<CheckInMember?> ResolveAsync(WebhookEnvelope envelope, string subject, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            Assert.Equal("1234", envelope.ChannelId);
+            Assert.Equal("U" + new string('a', 32), subject);
+            Reads++;
+            return ValueTask.FromResult<CheckInMember?>(new CheckInMember(Scope, Contact, Group));
+        }
+
+        /// <summary>只保存回覆類型，不保存原事件或一次性 token。</summary>
+        public ValueTask SendAsync(WebhookEnvelope envelope, CheckInMember member, CheckInReply reply, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            Assert.Equal(Scope, member.Scope);
+            Assert.NotNull(envelope.ReplyToken);
+            Replies.Add(reply);
+            return ValueTask.CompletedTask;
+        }
+    }
+}
