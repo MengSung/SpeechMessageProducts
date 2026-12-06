@@ -144,6 +144,52 @@ public sealed class CheckInServiceTests
         }
     }
 
+    /// <summary>重送跨過整十分鐘刻度時仍去重，兩教會可各自提交，窗口過去可建立新事件。</summary>
+    [Fact]
+    public async Task Prayer_Resubmit10Min_Deduped()
+    {
+        var organization = Guid.NewGuid();
+        var church = new AttendanceScope(organization, Guid.NewGuid());
+        var other = new AttendanceScope(organization, Guid.NewGuid());
+        var contact = Guid.NewGuid();
+        var memory = new PrayerWriter();
+        var first = new PrayerService(new ChurchClock(new Clock("2026-12-06T00:09:59+00:00")), memory);
+        var second = new PrayerService(new ChurchClock(new Clock("2026-12-06T00:10:01+00:00")), memory);
+        var next = new PrayerService(new ChurchClock(new Clock("2026-12-06T00:20:00+00:00")), memory);
+        var operation = Guid.NewGuid();
+        Assert.True(await first.SubmitAsync(church, contact, operation, "合成代禱文字", default));
+        Assert.False(await second.SubmitAsync(church, contact, Guid.NewGuid(), "合成代禱文字", default));
+        Assert.True(await second.SubmitAsync(other, contact, operation, "合成代禱文字", default));
+        Assert.False(await next.SubmitAsync(church, contact, operation, "合成代禱文字", default));
+        Assert.True(await next.SubmitAsync(church, contact, Guid.NewGuid(), "合成代禱文字", default));
+        Assert.Equal(3, memory.Count);
+    }
+
+    /// <summary>測試擁有的有限交易替身，只保存合成資料。單案鎖模擬原子匹配，無租約或跨測試資料。</summary>
+    private sealed class PrayerWriter : IPrayerSubmissionWriter
+    {
+        private readonly object gate = new();
+        private readonly List<PrayerSubmission> entries = [];
+
+        /// <summary>單一測試 await 所有工作之後取得正式候選筆數。</summary>
+        public int Count => entries.Count;
+
+        /// <summary>以原操作鍵及最近窗口查位置相符的原意圖，已知重送不更新時間。</summary>
+        public Task<bool> TrySubmitAsync(PrayerSubmission submission, DateTimeOffset replayFromUtc, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (gate)
+            {
+                if (entries.Any(item => item.Scope == submission.Scope && item.ContactId == submission.ContactId &&
+                    (item.OperationId == submission.OperationId ||
+                    (item.Body == submission.Body && item.SubmittedAtUtc >= replayFromUtc))))
+                    return Task.FromResult(false);
+                entries.Add(submission);
+                return Task.FromResult(true);
+            }
+        }
+    }
+
     /// <summary>案例持有不可變 UTC 快照供共用教會時鐘轉換，沒有可釋放資源或可變全域測試資料。</summary>
     private sealed class Clock(string instant) : IClock
     {
