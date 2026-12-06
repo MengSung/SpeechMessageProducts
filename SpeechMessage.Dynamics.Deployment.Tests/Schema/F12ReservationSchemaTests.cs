@@ -46,6 +46,21 @@ public sealed class F12ReservationSchemaTests
         Assert.Throws<InvalidDataException>(() => F12ReservationSchema.Plan(input, DateTimeOffset.UnixEpoch));
     }
 
+    /// <summary>使用可選的封存已發布快照，驗 D365 9.1 正式身份以及輸出僅含試用結構增量。</summary>
+    [Fact]
+    public void ReplaysThePublishedSnapshotWhenProvided()
+    {
+        var path = Environment.GetEnvironmentVariable("GS2_F12_RESERVATION_SNAPSHOT");
+        if (string.IsNullOrWhiteSpace(path))
+            return;
+
+        var snapshot = SchemaFiles.ReadBeforeSnapshot(path);
+        var plan = F12ReservationSchema.Plan(snapshot, DateTimeOffset.UnixEpoch);
+        Assert.Equal("goodshepherd20", plan.Organization);
+        Assert.Empty(plan.PendingKeys);
+        Assert.Equal(2, plan.Operations.Count(operation => operation.Kind == "CreateEntity"));
+    }
+
     /// <summary>建立受控的既有鍵、方案、發行者與帳戶純值，沒有秘密及業務列。</summary>
     private static SchemaSnapshot Snapshot(string lookupStatus = "Active")
     {
