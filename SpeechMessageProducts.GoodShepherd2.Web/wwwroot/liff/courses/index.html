@@ -1,0 +1,28 @@
+<!doctype html>
+<!--
+檔案整體說明
+目的與定位：好牧人 2.0 的裝備課程 LIFF 頁，宮格和課程 Flex 共用。
+主要功能與流程：由同源控制器載入當前已登入教會的課程，顯示費用及報名結果。
+使用邊界與維護：靜態頁面內無教會、課程或個人資料。F6 API 負責授權。
+離頁清除當次結果。登入、錯誤及逾時的狀態由控制器管理。
+-->
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>裝備課程｜好牧人</title>
+    <link rel="stylesheet" href="/liff/a0-info.css">
+    <script defer src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+    <script defer src="/liff/liff-router.js"></script>
+    <script defer src="/liff/courses/courses.js"></script>
+</head>
+<body>
+    <main>
+        <h1>裝備課程</h1>
+        <p id="course-status" role="status">正在讀取課程…</p>
+        <button id="course-login" type="button" hidden>登入 LINE</button>
+        <ul id="course-list" aria-label="開放報名的課程"></ul>
+    </main>
+</body>
+</html>
