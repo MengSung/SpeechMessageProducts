@@ -104,7 +104,7 @@
 
 若新增小組的回覆遺失，先查同教會牧養版本、寫前後節點集合及稽核事件。只有能唯一對到本次寫入才續填正式主鍵。版本衝突或歸屬不明時保留回執並停止重送。腳本沿用獨立的會友邀請步驟，範本的牧養節點代碼留空。
 
-首筆寫入前以單份回執驗證當輪甲、乙教會各項計數均為零，並保存 `beforeSha256`。Host 與 Channel 照實保留原有資源的計數。正式首寫須同時提供 F11 原始 CSV 及其維運來源回執，命令回傳 0 時才可依當輪核定流程寫入。出現非零教會計數或無法證明歸屬時，停止首寫並補權威讀回。
+首筆寫入前以單份回執驗證當輪甲、乙教會各項計數均為零，並保存 `beforeSha256`。Host 與 Channel 照實保留原有資源的計數。正式首寫須同時提供 F11 原始 CSV 及其維運來源回執，並完成下列 CX-027 的排程回執核對。命令回傳 0 且當輪前置均齊備後，才依核定流程寫入。出現非零教會計數或無法證明歸屬時，停止首寫並補權威讀回。
 
 ~~~powershell
 python -B tools/GoodShepherd2Test/compare_m2_baseline.py "<before.json>" --first-write-baseline --f11-before-csv "<f11-before.csv>" --f11-before-source "<f11-before-source.json>"
@@ -127,6 +127,12 @@ python -B tools/GoodShepherd2Test/compare_m2_baseline.py "<before.json>" "<after
 比較器以逐項一致為通過條件，輸出原始回執雜湊及有差異的計數位置。清理驗收還須保存正式主鍵讀回、部署版本、資料庫與 UI 備份、前版部署包證據。
 
 前後在相同的運作狀態取樣，記錄實際測試站版本、程序識別、組織與 Channel 正式身分。workerProcess 含 pid（正整數）與 startedAt（附時區的 ISO 啟動時間）。以 D365APP01 的 GoodShepherd2Test 集區查出當時唯一服務的 worker，在 F11 讀值前後比對相同 PID 與啟動時刻。遇交疊啟動先等單一程序可核身。換程序、PID 被重用或 F11 樣本來源無法確認時，本輪保留清理讀回與原因，資源回到原 Host 基線維持待驗。CX-019 的兩個 `.current` 指標為同一 Host 的即時絕對值，取樣器可在 Host 啟動後連接。只收到舊計數器的增減量時，應保留待補。首筆測試寫入前先確定兩間教會代碼在權威範圍均未使用，才能記下其初始筆數。HostStopped 收據只佐證停機排空。健康端點只佐證就緒。基線需有執行中各項計數的原始證據。若權威計數來源不可達、資料不完整或讀取仍受停寫事件的維護限制，該欄標實機待補，取得有效證據後才能判定回到基線。
+
+### CX-027 維運排程回執核對
+
+在首寫前與精確清理後各收一份維運原始回執。從既有核定監控確認這是同一回合、同一部署 SHA、同一排程來源的兩次獨立取樣，來源固定為 GoodShepherd2Platform.scheduler_goodshepherd2。比對三項原值與當時摘要的 hangfireEnqueued、hangfireProcessing、hangfireScheduled，逐項一致才採計。保留含時區的取樣時間、來源與原件 SHA-256，將首寫回執與 beforeSha256 一起封存。清理後再與首寫原件逐項比較。任一原件缺漏、取樣時點不符或數值不一致，維持該階段待補。
+
+2026-12-06 12:31 Asia/Taipei (UTC+08:00)｜在整合版 e36e7a400 做兩個離線合成向量。兩案有有效 F11 原始 CSV 與來源回執，但均未提供維運排程原件。摘要中的 Scheduled 分別為 8 與 0，首寫比對器均回 0。比對器能核對摘要與 F11，維運排程原件由線 C 依上列條件核對。本次沒有進行實機取樣。回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/cx027-source-boundary-20261206-123136/verification.json，SHA-256 898AB30D4A30A2B7F94B9AE34E79AD1B814248A0CA9713532F52FE7187658215。
 
 ### F11 執行中取樣
 
@@ -160,7 +166,7 @@ dotnet-counters collect --process-id <核對的工作程序 PID> --counters 'Spe
 python -B tools/GoodShepherd2Test/compare_m2_baseline.py "<before.json>" "<after.json>" --cleanup-before "<cleanup-before.json>" --cleanup-after "<cleanup-after.json>" --created-records "<created-records.json>" --f11-before-csv "<f11-before.csv>" --f11-before-source "<f11-before-source.json>" --f11-after-csv "<f11-after.csv>" --f11-after-source "<f11-after-source.json>"
 ~~~
 
-回傳 0 要求首寫教會各項為零、前後逐項計數相同，且清冊全數查無。回傳 1 表示有計數差異或主鍵殘留。回傳 2 表示首寫教會已有資料，或證據缺漏、跨範圍、時序不符。正式首寫或清理缺少 F11 原始 CSV 或維運來源回執時，回傳 2 且不產生成功回執。驗收時核對 `beforeSha256`、`f11BeforeCsvSha256` 和 `f11BeforeSourceSha256` 與首寫前封存值一致，並保存清理後的 CSV 與來源回執雜湊。兩個指標至少須有兩個共同取樣秒，各列須落在來源時窗且等於基線值。報告保存建立清冊與四份回執的 SHA-256，正式主鍵只保存在本輪證據資料夾。
+回傳 0 要求首寫教會各項為零、前後逐項計數相同，且清冊全數查無。回傳 1 表示有計數差異或主鍵殘留。回傳 2 表示首寫教會已有資料，或證據缺漏、跨範圍、時序不符。正式首寫或清理缺少 F11 原始 CSV 或維運來源回執時，回傳 2 且不產生成功回執。驗收時核對 `beforeSha256`、`f11BeforeCsvSha256` 和 `f11BeforeSourceSha256` 與首寫前封存值一致，並保存清理後的 CSV 與來源回執雜湊。兩個指標至少須有兩個共同取樣秒，各列須落在來源時窗且等於基線值。另核對清理後的 CX-027 維運排程回執及其與原首寫回執的逐項計數。兩份來源回執均可追溯、前後三項都相同，才判定排程回到基線。報告保存清冊、比較器回執及前後維運原件雜湊，正式主鍵只保存在本輪證據資料夾。
 
 2026-12-04 20:55 Asia/Taipei (UTC+08:00)｜資源基線比較工具已可一併核對清理前後正式主鍵。合成驗證覆蓋殘留、跨教會及漏查。實機清理與測試站準備仍受停寫限制。
 
