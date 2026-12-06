@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "review",
-  "nextAction": "確認線 C 已發布讀回；整合內嵌資源、正式派送與資料權威。外部雙模型審查因供應商額度不足未完成。",
+  "nextAction": "待補：線 C phase 11 九實體與鍵已發布讀回、F12 測試教會種子、CR-B-008 正式名額／派送 CAS、F4／F5 及 M4；01B 一頁規格與短窗 3/7、6/7 為暫定。 外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-06T19:36:42.7944336+08:00",
   "branch": "gs2/lane-b"
 }
