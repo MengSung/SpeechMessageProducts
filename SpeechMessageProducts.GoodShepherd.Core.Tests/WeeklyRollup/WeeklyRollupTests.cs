@@ -4,7 +4,7 @@
 合成教會、牧養樹、出席列和原子資料端，不建立真實 D365、SQL 或 LINE 傳輸。
 主要功能與流程：注入牧養搬移、未回報、相同小組同週競爭、跨區、跨教會列和中途失敗，
 斷言歷史路徑、完整上一版、穩定識別和區長訊息；併行場景以可等待閘門阻隔讀取。
-使用邊界與維護：測試持有一次 fixture 並等待所有工作。阻隔閘門在 finally 開放，
+使用邊界與維護：測試各自持有 fixture，隔離案例使用一個共用快照資料端與閘門。阻隔閘門在 finally 開放，
 取消權杖由該測試釋放。測試資料於方法結束後不再保留，不把合成證據視為跨程序資料庫驗收。
 */
 using SpeechMessage.Localization;
@@ -139,18 +139,74 @@ public sealed class WeeklyRollupTests
         Assert.Equal(0, f.Gate.ActiveCount);
     }
 
-    /// <summary>同一資料端並行處理兩教會，異教會結果不混入；前後週查詢互相獨立。</summary>
+    /// <summary>對同一快照資料端並行提交四個重疊識別範圍，讀取按完整分區驗證並拒絕資料端錯投。</summary>
     [Fact]
     public async Task Weekly_ParallelChurchesAndWeeks_AreIsolated()
     {
-        var f = new Fixture();
-        var other = new Fixture();
-        await Task.WhenAll(f.SubmitAsync(f.GroupA, 6), other.SubmitAsync(other.GroupA, 14));
-        var both = await Task.WhenAll(f.CloseAndRunAsync(), other.CloseAndRunAsync());
-        Assert.Equal(6, both[0].Totals.Present);
-        Assert.Equal(14, both[1].Totals.Present);
-        Assert.Null(await f.Query.ReadChurchAsync(other.Period, CancellationToken.None));
-        Assert.Null(await f.Query.ReadChurchAsync(new WeeklyPeriod(f.Scope, f.Period.LocalSunday.AddDays(-7)), CancellationToken.None));
+        var snapshots = new SnapshotStore();
+        var gate = new WeeklyRollupGate();
+        var scope = new WeeklyScope(Guid.NewGuid(), Guid.NewGuid());
+        var earlier = new DateTimeOffset(2026, 11, 29, 3, 0, 0, TimeSpan.Zero);
+        var primary = new Fixture(snapshots, gate, scope);
+        var otherChurch = new Fixture(snapshots, gate, scope with { ChurchId = Guid.NewGuid() });
+        var otherOrganization = new Fixture(snapshots, gate, scope with { OrganizationId = Guid.NewGuid() });
+        var priorWeek = new Fixture(snapshots, gate, scope, earlier);
+        var fixtures = new[] { primary, otherChurch, otherOrganization, priorWeek };
+        var expected = new[] { 6, 14, 23, 37 };
+        await Task.WhenAll(fixtures.Select((item, index) => item.SubmitAsync(item.GroupA, expected[index])));
+
+        using var timeout = new CancellationTokenSource();
+        var allEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entered = 0;
+        foreach (var item in fixtures)
+            item.BeforeAttendance = () =>
+            {
+                if (Interlocked.Increment(ref entered) == fixtures.Length) allEntered.TrySetResult(true);
+                return release.Task;
+            };
+
+        var builds = fixtures.Select(item => item.CloseAndRunAsync()).ToArray();
+        var query = new PastorDashboardQuery(snapshots);
+        try
+        {
+            Assert.Same(allEntered.Task, await Task.WhenAny(allEntered.Task, Task.Delay(TimeSpan.FromSeconds(5), timeout.Token)));
+            Assert.Equal(fixtures.Length, gate.ActiveCount);
+            var pending = await Task.WhenAll(fixtures.Select(item => query.ReadChurchAsync(item.Period, CancellationToken.None)));
+            Assert.All(pending, snapshot => Assert.Null(snapshot));
+        }
+        finally
+        {
+            timeout.Cancel();
+            release.TrySetResult(true);
+            await Task.WhenAll(builds);
+            foreach (var item in fixtures) item.BeforeAttendance = null;
+        }
+
+        var published = await Task.WhenAll(fixtures.Select(item => query.ReadChurchAsync(item.Period, CancellationToken.None)));
+        for (var index = 0; index < fixtures.Length; index++)
+        {
+            var snapshot = Assert.IsType<WeeklySnapshot>(published[index]);
+            Assert.Equal(fixtures[index].Period, snapshot.Period);
+            Assert.Equal(1, snapshot.Version);
+            Assert.Equal(expected[index], snapshot.Totals.Present);
+            Assert.Equal(fixtures[index].GroupA, Assert.Single(snapshot.Rows, row => row.Present.HasValue).GroupId);
+        }
+        Assert.Equal(0, gate.ActiveCount);
+
+        foreach (var foreign in fixtures.Skip(1))
+        {
+            snapshots.ReadKey = _ => foreign.Period;
+            try
+            {
+                await Assert.ThrowsAsync<InvalidOperationException>(() => query.ReadChurchAsync(primary.Period, CancellationToken.None));
+                await Assert.ThrowsAsync<InvalidOperationException>(() => primary.Job.RunAsync(primary.Period, CancellationToken.None));
+            }
+            finally { snapshots.ReadKey = null; }
+
+            Assert.Same(published[0], await query.ReadChurchAsync(primary.Period, CancellationToken.None));
+            Assert.Equal(0, gate.ActiveCount);
+        }
     }
 
     /// <summary>讀取保留舊版期間，三十二個競爭作業不啟動第二份候選，取消後閘門歸零可重試。</summary>
@@ -237,29 +293,35 @@ public sealed class WeeklyRollupTests
 
     /// <summary>測試擁有的正式純值和原子替身；同步閘門只保護短期字典操作，不包住非同步阻隔。</summary>
     private sealed class Fixture : IClock, IPastoralTreeReader, IWeeklyReportStore, IWeeklyAttendanceQuery,
-        IWeeklySnapshotStore, IWeeklyAreaDirectory, IWeeklyAreaReportSender
+        IWeeklyAreaDirectory, IWeeklyAreaReportSender
     {
         private readonly object sync = new();
         private readonly Dictionary<(WeeklyPeriod, Guid), WeeklyReport> reports = new();
-        private readonly Dictionary<WeeklyPeriod, WeeklySnapshot> snapshots = new();
+        private readonly SnapshotStore snapshots;
         private bool moved;
 
-        internal Fixture()
+        /// <summary>建立指定範圍的離線作業，允許一組競爭測試共享快照資料端與閘門。</summary>
+        internal Fixture(SnapshotStore? snapshots = null, WeeklyRollupGate? gate = null, WeeklyScope? scope = null,
+            DateTimeOffset? initialTime = null)
         {
+            this.snapshots = snapshots ?? new SnapshotStore();
+            Gate = gate ?? new WeeklyRollupGate();
+            Scope = scope ?? new WeeklyScope(Guid.NewGuid(), Guid.NewGuid());
+            UtcNow = initialTime ?? new DateTimeOffset(2026, 12, 6, 3, 0, 0, TimeSpan.Zero);
             Period = WeeklyPeriod.At(Scope, Clock, UtcNow);
         }
 
-        public DateTimeOffset UtcNow { get; set; } = new(2026, 12, 6, 3, 0, 0, TimeSpan.Zero);
-        internal WeeklyScope Scope { get; } = new(Guid.NewGuid(), Guid.NewGuid());
+        public DateTimeOffset UtcNow { get; set; }
+        internal WeeklyScope Scope { get; }
         internal Guid AreaA { get; } = Guid.NewGuid();
         internal Guid AreaB { get; } = Guid.NewGuid();
         internal Guid GroupA { get; } = Guid.NewGuid();
         internal Guid GroupB { get; } = Guid.NewGuid();
         internal WeeklyPeriod Period { get; }
         internal IChurchClock Clock => new ChurchClock(this);
-        internal WeeklyRollupGate Gate { get; } = new();
-        internal WeeklyRollupJob Job => new(this, this, this, Gate, Clock);
-        internal PastorDashboardQuery Query => new(this);
+        internal WeeklyRollupGate Gate { get; }
+        internal WeeklyRollupJob Job => new(this, this, snapshots, Gate, Clock);
+        internal PastorDashboardQuery Query => new(snapshots);
         internal AreaLeaderReportJob AreaJob => new(Query, this, this);
         internal IReadOnlyList<WeeklyReport> Reports => reports.Values.ToArray();
         internal IReadOnlyList<WeeklyAttendance> Attendance { get; set; } = [];
@@ -326,11 +388,33 @@ public sealed class WeeklyRollupTests
             return groupId is null ? Attendance : Attendance.Where(row => row.GroupId == groupId).ToArray();
         }
 
+        public Task<IReadOnlyList<WeeklyAreaLeader>> ReadLeadersAsync(WeeklyScope scope, CancellationToken cancellationToken) =>
+            Task.FromResult(Recipients);
+
+        public Task SendOnceAsync(WeeklyAreaNotice notice, CancellationToken cancellationToken)
+        {
+            Notices.Add(notice);
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>模擬完整組織、教會與週鍵下的快照原子替換，字典與錯誤注入只活到本次測試結束。</summary>
+    private sealed class SnapshotStore : IWeeklySnapshotStore
+    {
+        private readonly object sync = new();
+        private readonly Dictionary<WeeklyPeriod, WeeklySnapshot> snapshots = new();
+
+        /// <summary>待並行工作完成後才由測試設定，模擬持久化來源錯投其他範圍的已發布快照。</summary>
+        internal Func<WeeklyPeriod, WeeklyPeriod>? ReadKey { get; set; }
+        /// <summary>只回指定分區的完整已發布版，特定故障案例可以模擬資料來源錯投。</summary>
         public Task<WeeklySnapshot?> ReadAsync(WeeklyPeriod period, CancellationToken cancellationToken)
         {
-            lock (sync) return Task.FromResult(snapshots.TryGetValue(period, out var prior) ? prior : null);
+            cancellationToken.ThrowIfCancellationRequested();
+            var key = ReadKey?.Invoke(period) ?? period;
+            lock (sync) return Task.FromResult(snapshots.TryGetValue(key, out var prior) ? prior : null);
         }
 
+        /// <summary>確認取消狀態與上一版後原子交換完整候選，競爭時維持原本的版本。</summary>
         public Task<bool> TryPublishAsync(WeeklySnapshot candidate, long expectedVersion, CancellationToken cancellationToken)
         {
             lock (sync)
@@ -341,15 +425,6 @@ public sealed class WeeklyRollupTests
                 snapshots[candidate.Period] = candidate;
                 return Task.FromResult(true);
             }
-        }
-
-        public Task<IReadOnlyList<WeeklyAreaLeader>> ReadLeadersAsync(WeeklyScope scope, CancellationToken cancellationToken) =>
-            Task.FromResult(Recipients);
-
-        public Task SendOnceAsync(WeeklyAreaNotice notice, CancellationToken cancellationToken)
-        {
-            Notices.Add(notice);
-            return Task.CompletedTask;
         }
     }
 }
