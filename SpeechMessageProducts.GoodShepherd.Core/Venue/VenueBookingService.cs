@@ -14,6 +14,9 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using SpeechMessage.Localization;
+using SpeechMessageProducts.GoodShepherd.Core.Calendar;
+using SpeechMessageProducts.GoodShepherd.Core.Rules;
 
 namespace SpeechMessageProducts.GoodShepherd.Core.Venue;
 
@@ -61,7 +64,7 @@ public sealed class VenueBookingService
             return Result(VenueBookingOutcome.NotFound);
         if (policy.TenantId != actor.TenantId || policy.ResourceId != request.ResourceId || policy.Version <= 0 ||
             policy.HoldHours is <= 0 or > 168 || policy.BeforeSlots is < 0 or > 8 || policy.AfterSlots is < 0 or > 8 ||
-            policy.MaximumAttendance <= 0 || policy.MaximumQuantity <= 0)
+            policy.MaximumAttendance <= 0 || policy.MaximumQuantity <= 0 || !MatchesCalendarScope(policy.CalendarScope, actor))
             throw new InvalidOperationException("A venue policy did not match the requested scope or limits.");
         if (request.Attendance > policy.MaximumAttendance || request.Quantity > policy.MaximumQuantity)
             return Result(VenueBookingOutcome.Invalid);
@@ -77,6 +80,7 @@ public sealed class VenueBookingService
             Attendance = request.Attendance,
             Quantity = request.Quantity,
             WeeklyOccurrences = request.WeeklyOccurrences,
+            CalendarScope = policy.CalendarScope,
         };
         var commit = await _locks.TryWriteAsync(booking, policy, CreateIntents(booking), cancellationToken)
             .ConfigureAwait(false);
@@ -236,9 +240,36 @@ public sealed class VenueBookingService
     internal static IReadOnlyList<VenueIntent> OneIntent(VenueBookingSnapshot booking, VenueIntentKind kind) =>
         Array.AsReadOnly(new[] { Intent(booking, kind) });
 
-    /// <summary>以完整書籤及版本建構固定意圖，投遞者再從權威讀回當下同教會與案件。</summary>
-    internal static VenueIntent Intent(VenueBookingSnapshot booking, VenueIntentKind kind) =>
-        new(kind, booking.TenantId, booking.BookingId, booking.Version);
+    /// <summary>以原案版本建構固定意圖，行事曆異動附每次場次的正式來源，不攜帶借用目的或通知收件人。</summary>
+    internal static VenueIntent Intent(VenueBookingSnapshot booking, VenueIntentKind kind)
+    {
+        var intent = new VenueIntent(kind, booking.TenantId, booking.BookingId, booking.Version);
+        if (kind is not (VenueIntentKind.UpsertCalendar or VenueIntentKind.RemoveCalendar) || booking.CalendarScope is not { } scope)
+            return intent;
+
+        if (!MatchesCalendarScope(scope, new VenueActor(booking.TenantId, booking.ApplicantContactId)))
+            throw new InvalidOperationException("The original venue booking calendar scope is invalid.");
+
+        var occurrences = booking.ReadOccurrences();
+        var changes = new CalendarEventChange[occurrences.Count];
+        var state = kind == VenueIntentKind.UpsertCalendar ? CalendarEventStatus.Scheduled : CalendarEventStatus.Cancelled;
+        for (int index = 0; index < changes.Length; index++)
+        {
+            var occurrence = occurrences[index];
+            var id = DeterministicGuid.Create("goodshepherd.venue.calendar-occurrence", scope.OrganizationId,
+                scope.ChurchId, booking.BookingId, occurrence.Ordinal);
+            changes[index] = new CalendarEventChange(scope, new CalendarSource(CalendarSourceKind.VenueBooking, id),
+                CalendarEventType.Venue, CalendarAudience.Self, "場地借用",
+                new LocalDateTimeOfChurch(occurrence.StartsAt.DateTime, scope.IanaTimeZoneId),
+                new LocalDateTimeOfChurch(occurrence.EndsAt.DateTime, scope.IanaTimeZoneId), booking.Version, state);
+        }
+        return intent with { CalendarChanges = Array.AsReadOnly(changes) };
+    }
+
+    /// <summary>確認權威的原組織、教會及申請人；本包時格使用核定臺北時區，其他來源不能替換原意圖。</summary>
+    private static bool MatchesCalendarScope(CalendarScope scope, VenueActor actor) =>
+        scope.OrganizationId != Guid.Empty && scope.ChurchId == actor.TenantId && scope.ContactId == actor.ContactId &&
+        string.Equals(scope.IanaTimeZoneId, "Asia/Taipei", StringComparison.Ordinal);
 
     /// <summary>確認資料層既有結果屬同一申請人，然後比較所有可改變業務意義的欄位。</summary>
     private static VenueBookingResult CheckExisting(VenueActor actor, VenueBookingRequest request, VenueBookingSnapshot existing)

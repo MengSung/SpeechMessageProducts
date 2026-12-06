@@ -7,9 +7,10 @@
  * 保留逾期及有界替代時段。兩教會共用合成輸入 GUID，但各有自己的正式業務識別及占用範圍。
  *
  * 使用邊界與維護：測試擁有每筆合成資料及並行閘門，最後等待所有工作完成。使用測試專用權威替身，
- * 以正式快照、唯一鎖及具名意圖為斷言，結果只驗證 Core 契約，未使用 Dataverse、LINE、行事曆或服務連線。
+ * 以正式快照、唯一鎖及具名意圖為斷言，結果只驗證 Core 契約，行事曆使用有界程序內 writer，沒有 Dataverse、LINE 或服務連線。
  */
 using System.Globalization;
+using SpeechMessageProducts.GoodShepherd.Core.Calendar;
 using SpeechMessageProducts.GoodShepherd.Core.Venue;
 using Xunit;
 
@@ -401,7 +402,44 @@ public sealed class VenueBookingTests
         Assert.Equal(VenueMutationOutcome.AlreadyProcessed, await fixture.Service.RevokeAsync(manager, booking.BookingId, booking.Version, ct));
         Assert.Equal(0, fixture.Store.LockCount);
         Assert.Equal(VenueBookingState.Revoked, (await fixture.Service.GetMineAsync(fixture.Applicant, booking.BookingId, ct))?.State);
-        Assert.Single(fixture.Store.Intents, intent => intent.Kind == VenueIntentKind.RemoveCalendar);
+        var removed = Assert.Single(fixture.Store.Intents, intent => intent.Kind == VenueIntentKind.RemoveCalendar);
+        var added = Assert.Single(fixture.Store.Intents, intent => intent.Kind == VenueIntentKind.UpsertCalendar);
+        Assert.Equal(3, added.CalendarChanges.Count);
+        Assert.Equal(3, removed.CalendarChanges.Count);
+        Assert.Equal(3, removed.CalendarChanges.Select(change => change.GetEventKey()).Distinct().Count());
+
+        using var calendar = new InMemoryCalendarStore(3);
+        for (int index = 0; index < removed.CalendarChanges.Count; index++)
+        {
+            var earlier = added.CalendarChanges[index];
+            var cancellation = removed.CalendarChanges[index];
+            Assert.Equal(earlier.GetEventKey(), cancellation.GetEventKey());
+            Assert.Equal(fixture.Store.OrganizationId, cancellation.Scope.OrganizationId);
+            Assert.Equal(fixture.Applicant.TenantId, cancellation.Scope.ChurchId);
+            Assert.Equal(fixture.Applicant.ContactId, cancellation.Scope.ContactId);
+            Assert.Equal("Asia/Taipei", cancellation.Scope.IanaTimeZoneId);
+            Assert.Equal(request.StartsAt.AddDays(7 * index).DateTime, cancellation.StartsAt.Value);
+            Assert.Equal(CalendarAudience.Self, cancellation.Audience);
+            Assert.Equal("場地借用", cancellation.Name);
+            Assert.True(cancellation.SourceVersion > earlier.SourceVersion);
+            Assert.Equal(CalendarEventStatus.Cancelled, cancellation.Status);
+            Assert.Equal(CalendarWriteOutcome.Applied, (await calendar.ApplyAsync(cancellation, ct)).Outcome);
+            Assert.Equal(CalendarWriteOutcome.StaleSource, (await calendar.ApplyAsync(earlier, ct)).Outcome);
+        }
+    }
+
+    /// <summary>注入外教會的投影範圍；讀到相同場地政策也不得提交本案鎖、預約或日曆內容。</summary>
+    [Fact]
+    public async Task Venue_CalendarScopeCannotTargetAnotherChurch()
+    {
+        var fixture = new Fixture();
+        fixture.Store.CalendarScopeOverride = new CalendarScope(fixture.Store.OrganizationId, Guid.NewGuid(),
+            fixture.Applicant.ContactId, "Asia/Taipei");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Service.CreateAsync(fixture.Applicant, fixture.Request(), default));
+        Assert.Equal(0, fixture.Store.BookingCount);
+        Assert.Equal(0, fixture.Store.LockCount);
+        Assert.Empty(fixture.Store.Intents);
     }
 
     /// <summary>每個測試唯一的可控時計與合成權威；沒有使用者登入、連線、計時器或長效背景作業。</summary>

@@ -7,13 +7,14 @@
  * 既存案件均以原教會、原案件及版本修改，並在同一交易清理原案鎖；簽核在交易內重查確切事件及同工當下授權。
  *
  * 使用邊界與維護：所有資料結構只保留已分離值，禁止提供連線、權杖、行事曆目的地、Session 或 HTTP 物件。
- * Store 擁有短命連線、逾時及跨程序原子性；發送方按持久化意圖的種類和世代重讀權威教會及收件／行事曆目標。
+ * Store 擁有短命連線、逾時及跨程序原子性；發送方按持久化意圖重讀權威教會、場次與世代，再提交共用行事曆資料。
  * 傳輸結果不明時以原案件／請求鍵確認，實際交易與跨租戶邊界需另以資料庫讀回證明。
  */
 using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using SpeechMessageProducts.GoodShepherd.Core.Calendar;
 
 namespace SpeechMessageProducts.GoodShepherd.Core.Venue;
 
@@ -60,16 +61,20 @@ public sealed record VenueBookingSnapshot(Guid TenantId, Guid BookingId, Guid Ap
     /// <summary>已確認的系列週次，舊單筆資料轉接時應讀為 1。</summary>
     public int WeeklyOccurrences { get; init; } = 1;
 
+    /// <summary>建單時的權威組織、教會、申請同工及場地時區。歷史列缺值只保留原意圖，派送前須補權威讀回。</summary>
+    public CalendarScope? CalendarScope { get; init; }
+
     /// <summary>以每週相同臺北時間產生已驗單筆快照的有界場次。消費端以原案及場次序號維持穩定身分。</summary>
     public IReadOnlyList<VenueOccurrence> ReadOccurrences()
     {
-        if (!SlotKey.IsValidSeries(StartsAt, EndsAt, WeeklyOccurrences))
+        if (!SlotKey.IsValidSeries(StartsAt, EndsAt, WeeklyOccurrences) ||
+            !SlotKey.TryNormalize(StartsAt, out var start) || !SlotKey.TryNormalize(EndsAt, out var end))
             throw new InvalidOperationException("The authoritative venue recurrence snapshot is invalid.");
 
         var occurrences = new VenueOccurrence[WeeklyOccurrences];
         for (var index = 0; index < occurrences.Length; index++)
         {
-            occurrences[index] = new VenueOccurrence(index + 1, StartsAt.AddDays(7 * index), EndsAt.AddDays(7 * index));
+            occurrences[index] = new VenueOccurrence(index + 1, start.AddDays(7 * index), end.AddDays(7 * index));
         }
         return Array.AsReadOnly(occurrences);
     }
@@ -128,7 +133,7 @@ public sealed record VenueBookingResult(VenueBookingOutcome Outcome, VenueBookin
 
 /// <summary>從權威資源及已驗申請人推得本次政策，版本供同交易重驗配置及免簽授權。</summary>
 public sealed record VenueResourcePolicy(Guid TenantId, Guid ResourceId, long Version, bool NeedsApproval, int HoldHours,
-    int BeforeSlots, int AfterSlots, int MaximumAttendance, int MaximumQuantity);
+    int BeforeSlots, int AfterSlots, int MaximumAttendance, int MaximumQuantity, CalendarScope CalendarScope);
 
 /// <summary>已由 F9 確認的精確決定，產品仍須核對同案事件與簽核版本。</summary>
 public readonly record struct VenueApprovalEvent(Guid TenantId, Guid BookingId, Guid ApprovalId, Guid ApproverContactId,
@@ -204,7 +209,12 @@ public enum VenueIntentKind
 }
 
 /// <summary>由狀態交易同時持久化的意圖，唯一鍵是教會、原案、種類及版本，消費端必須使用權威資料。</summary>
-public readonly record struct VenueIntent(VenueIntentKind Kind, Guid TenantId, Guid BookingId, long Version);
+public readonly record struct VenueIntent(VenueIntentKind Kind, Guid TenantId, Guid BookingId, long Version)
+{
+    /// <summary>共用行事曆 writer 的同案唯讀場次。派送者取得同教會最新權威後逐一以同來源版本套用。</summary>
+    /// <remarks>空集合代表本意圖沒有行事曆動作，或歷史原案待補權威範圍；不能以推測值新增事件。</remarks>
+    public IReadOnlyList<CalendarEventChange> CalendarChanges { get; init; } = Array.Empty<CalendarEventChange>();
+}
 
 /// <summary>單次建立候選。全部鎖須同時寫成並驗證原政策，只有完整結果可以公開。</summary>
 public sealed record VenueCreateCandidate(VenueBookingSnapshot Booking, VenueResourcePolicy Policy, IReadOnlyList<SlotKey> Slots,

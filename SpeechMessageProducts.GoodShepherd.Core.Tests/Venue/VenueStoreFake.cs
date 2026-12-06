@@ -9,6 +9,7 @@
  * 使用邊界與維護：有限字典與集合由單一測試擁有，在同個同步區段發布。沒有網路、Dataverse、快取、
  * 計時器或使用者 Session。測試等待所有 Task 後釋放替身，以獨立數量、鍵、事件與意圖驗證業務契約。
  */
+using SpeechMessageProducts.GoodShepherd.Core.Calendar;
 using SpeechMessageProducts.GoodShepherd.Core.Venue;
 
 namespace SpeechMessageProducts.GoodShepherd.Core.Tests.Venue;
@@ -22,6 +23,12 @@ internal sealed class VenueStoreFake : IVenueBookingStore
     private readonly Dictionary<(Guid Tenant, Guid Resource, SlotKey Slot), Guid> _locks = [];
     private readonly HashSet<(Guid Tenant, Guid Resource, SlotKey Slot)> _calendar = [];
     private readonly List<VenueIntent> _intents = [];
+
+    /// <summary>本測試 owner 專用正式組織識別，與其他測試的場地儲存隔離。</summary>
+    internal Guid OrganizationId { get; } = Guid.NewGuid();
+
+    /// <summary>注入外教會投影範圍，供決定性測試確認沒有預約、時格或投影發行。</summary>
+    internal CalendarScope? CalendarScopeOverride { get; set; }
 
     /// <summary>允許處理測試 F9 決定的唯一模擬同工。</summary>
     internal Guid ApproverContactId { get; } = Guid.NewGuid();
@@ -70,8 +77,9 @@ internal sealed class VenueStoreFake : IVenueBookingStore
     public Task<VenueResourcePolicy?> ReadPolicyAsync(VenueActor actor, Guid resourceId, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        var scope = CalendarScopeOverride ?? new CalendarScope(OrganizationId, actor.TenantId, actor.ContactId, "Asia/Taipei");
         return Task.FromResult<VenueResourcePolicy?>(new VenueResourcePolicy(actor.TenantId, resourceId, 1,
-            NeedsApproval, 72, BufferSlots, BufferSlots, 20, 5));
+            NeedsApproval, 72, BufferSlots, BufferSlots, 20, 5, scope));
     }
 
     /// <summary>僅按指定教會、同工及請求鍵讀回原案件。</summary>
