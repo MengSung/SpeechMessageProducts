@@ -1,0 +1,12 @@
+{
+  "id": "gs2-r1-g5-3",
+  "title": "好牧人 2.0 G5-3 手冊",
+  "status": "in_progress",
+  "complexity": "M",
+  "risk": "low",
+  "domain": "docs",
+  "currentPhase": "review",
+  "nextAction": "在前序工作包後合併 Markdown 與 Word，使用者核可列第二輪。外部雙模型審查因供應商額度不足未完成。",
+  "createdAt": "2026-12-06T19:46:43.5250303+08:00",
+  "branch": "gs2/lane-b"
+}
