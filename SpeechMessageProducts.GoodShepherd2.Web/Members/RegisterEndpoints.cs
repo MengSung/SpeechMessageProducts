@@ -5,6 +5,7 @@
 保存草稿時讀同主體的短期作業票證並解析有界表單。當次教會或配發失效時回相同的 403，不透露拒絕原因。
 只在權威服務確認草稿已保存時回應 202。管理中心清單以 F6、固定配發及即時 F8 查詢同 Channel 的待審摘要。
 管理員的明選以當次 F6、F8 與原審核正式 ID 交給固定用途選擇交易；只讀回選擇版次。
+人工續辦只在正式同案交易已接入時啟用，僅接受原 F9、明選版次與固定決定。結果未明回查原案。
 本人資料由固定 F6 解析後交給短租約查詢本次 Contact，沒有路由或查詢參數選擇他人。
 使用邊界與維護：教會代碼僅供定位，保存表單不接受教會、Channel、主體或作業鍵。票證與個資只在當次請求使用，回應禁止快取。
 Host 擁有請求串流，入口借用後清除租用緩衝，取消等待讀取返回，沒有跨請求狀態或背景工作。
@@ -17,6 +18,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using SpeechMessage.Liff.AspNetCore;
 using SpeechMessage.Access;
+using SpeechMessage.Approvals;
 using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.Invites;
 using SpeechMessageProducts.GoodShepherd.Core.Registration;
@@ -59,6 +61,12 @@ internal static class RegisterEndpoints
                 Guid.TryParse(context.Request.RouteValues["approvalId"] as string, out var approvalId) ? approvalId : Guid.Empty,
                 context.RequestServices.GetService<IAccessPolicy>(),
                 context.RequestServices.GetService<IRegistrationReviewSelectionStore>())))
+            .AddEndpointFilter<LiffAuthenticationFilter>();
+        endpoints.MapPost("/api/gs2/admin/registration-reviews/{approvalId:guid}/resume",
+            (Delegate)((HttpContext context) => ResumeOriginalReviewAsync(context,
+                Guid.TryParse(context.Request.RouteValues["approvalId"] as string, out var approvalId) ? approvalId : Guid.Empty,
+                context.RequestServices.GetService<IAccessPolicy>(),
+                context.RequestServices.GetService<IRegistrationManualDecisionStore>())))
             .AddEndpointFilter<LiffAuthenticationFilter>();
         endpoints.MapPost("/api/gs2/register/ticket", (Delegate)((HttpContext context) => IssueTicketAsync(context,
             context.RequestServices.GetRequiredService<LiffIdTokenVerifier>(),
@@ -132,6 +140,47 @@ internal static class RegisterEndpoints
         if (savedVersion <= 0)
             throw new InvalidOperationException("註冊明選交易沒有正式版次。");
         return Results.Ok(new { selectionVersion = savedVersion.Value.ToString(CultureInfo.InvariantCulture) });
+    }
+
+    /// <summary>
+    /// CX-014 的固定用途人工續辦。F6 與 F8 提供入口授權，原單與明選的同交易重驗由專用 owner 進行。
+    /// 未知結果只回待對帳，入口不重送、不發憑證，也不呼叫 F9 通用決定。
+    /// </summary>
+    internal static async Task<IResult> ResumeOriginalReviewAsync(HttpContext context, Guid approvalId,
+        IAccessPolicy? access, IRegistrationManualDecisionStore? store)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        var ct = context.RequestAborted;
+        ct.ThrowIfCancellationRequested();
+        if (context.Items[LiffAuthenticationFilter.ActorItemKey] is not LiffActor liff)
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        if (access is null || store is null)
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        if (!context.Request.HasJsonContentType())
+            return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
+        if (context.Request.ContentLength > MaximumBodyBytes)
+            return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+        var form = await ReadFormAsync<ManualReviewForm>(context.Request.Body, ct).ConfigureAwait(false);
+        if (approvalId == Guid.Empty || form?.SelectionVersion is not { Length: >= 1 and <= 19 } version ||
+            version[0] == '0' || !long.TryParse(version, NumberStyles.None, CultureInfo.InvariantCulture, out var selectionVersion) ||
+            form.Decision is not ("approve" or "reject"))
+            return Results.BadRequest();
+
+        var actor = new Actor(liff.ContactId, liff.TenantId, GoodShepherd2Product.Name);
+        var allowed = await access.AuthorizeAsync(actor, RegistrationReviewHandler.Feature, AccessOperation.Update,
+            new DataScope(actor.TenantId, null, null), ct).ConfigureAwait(false);
+        if (allowed is not { Allowed: true, Scope: ScopeLevel.Tenant })
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        ct.ThrowIfCancellationRequested();
+        var decision = form.Decision == "approve" ? ApprovalDecision.Approve : ApprovalDecision.Reject;
+        var outcome = await store.ResumeAsync(actor, approvalId, selectionVersion, decision, ct).ConfigureAwait(false);
+        return outcome switch
+        {
+            RegistrationManualDecisionResult.Applied or RegistrationManualDecisionResult.Recovered => Results.Ok(),
+            RegistrationManualDecisionResult.ReconciliationRequired => Results.StatusCode(StatusCodes.Status202Accepted),
+            RegistrationManualDecisionResult.Forbidden => Results.StatusCode(StatusCodes.Status403Forbidden),
+            _ => throw new InvalidOperationException("原審核續辦結果不明。")
+        };
     }
 
     /// <summary>同一 Login Channel 核身且教會配發於目前 Messaging Channel 才發票證。拒絕回應不帶教會資料。</summary>
@@ -258,6 +307,9 @@ internal static class RegisterEndpoints
         public override string ToString() => nameof(ReviewSelectionForm);
     }
 
+    /// <summary>人工續辦只接受原明選版次與固定決定。原案歸屬、權限與來源由伺服器查回。</summary>
+    private sealed record ManualReviewForm(string SelectionVersion, string Decision);
+
     /// <summary>單次送審表單的固定欄位。診斷不得輸出表單內容。</summary>
     /// <param name="Name">申請者姓名，後續沿用 Core 正規化與驗證。</param>
     /// <param name="Phone">申請者電話，後續沿用 Core 正規化與驗證。</param>
@@ -310,4 +362,28 @@ internal interface IRegistrationReviewSelectionStore
     /// </summary>
     Task<long?> SaveAsync(Actor actor, Guid approvalId, long draftVersion, Guid? selectedContactId,
         bool createNew, CancellationToken ct);
+}
+
+/// <summary>固定會友註冊人工續辦的純值結果，拒絕與未知均不附帶原單內容。</summary>
+internal enum RegistrationManualDecisionResult
+{
+    /// <summary>原單不符、過期、撤權、版本變動或案件不在固定用途，未提交決定。</summary>
+    Forbidden,
+    /// <summary>確認原案同交易及人工稽核均已提交。</summary>
+    Applied,
+    /// <summary>從同原案與明選版次讀回原決定、唯一稽核與續作。</summary>
+    Recovered,
+    /// <summary>保留原意圖，須先以原案與作業鍵對帳。</summary>
+    ReconciliationRequired
+}
+
+/// <summary>僅供管理中心的會友註冊原 F9 同案交易，不提供其他用途的決定入口。</summary>
+internal interface IRegistrationManualDecisionStore
+{
+    /// <summary>
+    /// 從原單查回組織、教會、原 Channel、草稿、受限明選及權限。沿同一決定核心獨占提交決定、綁定、
+    /// 唯一人工稽核、草稿終態及原宮格意圖。實作者管理租約與回覆遺失查回，不把權限重驗留在交易前。
+    /// </summary>
+    Task<RegistrationManualDecisionResult> ResumeAsync(Actor actor, Guid approvalId, long selectionVersion,
+        ApprovalDecision decision, CancellationToken ct);
 }

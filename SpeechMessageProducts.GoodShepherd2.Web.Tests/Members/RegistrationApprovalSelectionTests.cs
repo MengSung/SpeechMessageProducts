@@ -82,6 +82,68 @@ public sealed class RegistrationApprovalSelectionTests
         Assert.Equal(scenario is "selected" or "stale" ? 1 : 0, store.Calls);
     }
 
+    /// <summary>CX-014 管理中心只接原 F9、當次已驗 actor 及同版明選，拒絕通用免憑證參數。</summary>
+    [Theory]
+    [InlineData("applied", 200)]
+    [InlineData("recovered", 200)]
+    [InlineData("forbidden", 403)]
+    [InlineData("unknown", 202)]
+    [InlineData("missing-store", 503)]
+    [InlineData("foreign-input", 400)]
+    public async Task ManualDecision_SendsOnlyOriginalCaseAndVerifiedActor(string scenario, int status)
+    {
+        var reviewer = new LiffActor(Guid.NewGuid(), Guid.NewGuid(), []);
+        var approval = Guid.NewGuid();
+        var context = new DefaultHttpContext();
+        context.Request.ContentType = "application/json";
+        context.Items[LiffAuthenticationFilter.ActorItemKey] = reviewer;
+        var json = scenario == "foreign-input"
+            ? """{"selectionVersion":"12","decision":"approve","tenantId":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"}"""
+            : """{"selectionVersion":"12","decision":"approve"}""";
+        using var request = new MemoryStream(Encoding.UTF8.GetBytes(json));
+        context.Request.Body = request;
+        var actor = new Actor(reviewer.ContactId, reviewer.TenantId, GoodShepherd2Product.Name);
+        var access = new Mock<IAccessPolicy>(MockBehavior.Strict);
+        access.Setup(item => item.AuthorizeAsync(actor, RegistrationReviewHandler.Feature, AccessOperation.Update,
+            new DataScope(actor.TenantId, null, null), default)).ReturnsAsync(new AccessDecision(true, ScopeLevel.Tenant, "test"));
+        var result = scenario switch
+        {
+            "applied" => RegistrationManualDecisionResult.Applied,
+            "recovered" => RegistrationManualDecisionResult.Recovered,
+            "unknown" => RegistrationManualDecisionResult.ReconciliationRequired,
+            _ => RegistrationManualDecisionResult.Forbidden
+        };
+        var store = new EndpointManualDecisionStore(actor, approval, result);
+
+        var response = await RegisterEndpoints.ResumeOriginalReviewAsync(context, approval, access.Object,
+            scenario == "missing-store" ? null : store);
+
+        Assert.Equal(status, Assert.IsAssignableFrom<IStatusCodeHttpResult>(response).StatusCode);
+        Assert.Equal("no-store", context.Response.Headers.CacheControl.ToString());
+        Assert.Equal(scenario is "missing-store" or "foreign-input" ? 0 : 1, store.Calls);
+    }
+
+    /// <summary>案例持有不可變的原 F9 識別及測試結果。無連線、個資快取或跨案例資源。</summary>
+    private sealed class EndpointManualDecisionStore(Actor expectedActor, Guid expectedApproval,
+        RegistrationManualDecisionResult result) : IRegistrationManualDecisionStore
+    {
+        /// <summary>原案操作次數，未知後也只允許先持有原意圖，當次無第二次呼叫。</summary>
+        internal int Calls { get; private set; }
+
+        /// <summary>透過替身驗證入口傳遞的原案與明選版本，不接受額外憑證、範圍或新案。</summary>
+        public Task<RegistrationManualDecisionResult> ResumeAsync(Actor actor, Guid approval, long selectionVersion,
+            ApprovalDecision decision, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            Assert.Equal(expectedActor, actor);
+            Assert.Equal(expectedApproval, approval);
+            Assert.Equal(12, selectionVersion);
+            Assert.Equal(ApprovalDecision.Approve, decision);
+            Calls++;
+            return Task.FromResult(result);
+        }
+    }
+
     /// <summary>以案例專用的純值代替持久交易，核對入口只傳入由 F6 解析的操作者與原單識別。</summary>
     private sealed class EndpointSelectionStore(Actor expectedActor, Guid expectedApproval, Guid expectedContact,
         long? result) : IRegistrationReviewSelectionStore
