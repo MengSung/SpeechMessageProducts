@@ -2,6 +2,7 @@
 
 | 時間 | 工作包 | 依據 | 決定與驗證 |
 |---|---|---|---|
+| 2026-12-06 13:21 Asia/Taipei (UTC+08:00) | 第一輪 | GS2-AUD-002／05 §11 | 已讀 05 補充，原樣登錄為必修讀補充。G1-0b、G1-8 與 G2-0 依既有實機與自動證據作第一輪結案，缺件載於第二輪待補-線C.md。 |
 | 2026-12-05 22:21 Asia/Taipei (UTC+08:00) | G1-2／G1-3／G1-5／G1-7／M2 | 使用者採用 Codex CX-015～021 | F12、F3 提案須修正，F11 實作 Claude 單模型未見 Critical／High。CX-017 當次匯出與 10 項只新增候選已交接 A、B；F6、C-047、M2 實機保持各自放行條件。詳見 [線 C 交接](GS2-CX015-CX021-線C交接.md)。 |
 | 2026-12-05 20:27 Asia/Taipei (UTC+08:00) | G1-0b／圖示 | C-016／C-017，Channel 名額 | 先以獨立部署唯讀入口核對 goodshepherd20 的固定複本、目標實體及未受管理 SpeechMessageCore 方案。三個屬性目前皆空，三個固定 Web 資源都缺；原圖檔已進計畫並逐項保存雜湊。首批 plan SHA-256 BED8D35D9CFCEF0CDA1F14CDFCB44B96DCE4646878B52CDA02DE427AF7333E74，10 項定向測試通過。此回合零 D365 寫入。下一步沿 C-016 白名單驗證只新增三個資源、三個屬性更新及定向發布讀回。 |
 | 2026-12-05 20:00 Asia/Taipei (UTC+08:00) | G1-5／G1-6／G1-7 | C-047、CX-008、GS2-C-C047-G201-READBACK-002 | 持 D365 鎖以 SDK 核對 goodshepherd20 原 F12 g201，T01 配發、唯一啟用 admin、啟用的教會級 memberregistration_review Update 皆相符。有效管理員會友指派仍為 0。零 D365 寫入，已放鎖並交 A、B。線 B 沿原清冊交有效指派與同 T01 綁定回執後，線 C 才續辦 C-047 獨立種子。回執 SHA-256 443FDCE68D6508C2EFC57246EA09F8322DC8F947E01CE40552E2A6AF8303B5BB。 |
