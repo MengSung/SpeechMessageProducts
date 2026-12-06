@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：G4-4 營運快照的線 C 組合入口，借用 F4/F11 工作生命週期。
-主要功能與流程：只在顯式功能開關、正式排程、平台帳戶、分開的音訊科技 Login audience 與三份權威埠齊備時，
+主要功能與流程：只在顯式功能開關、正式排程、平台帳戶、分開的音訊科技 Login audience、權威資料端及即時 F8 授權埠齊備時，
 註冊單一每日台北排程及具名 handler。工作每次重驗固定組織和產品、null 租戶及無自訂 payload。
 使用邊界與維護：排程及 scope 清理由既有 F4 owner 管理。組合入口只保存公開映射、固定平台及借入服務。
 沒有自建 timer、worker、cache 或 D365／SQL 入口。主機啟動註冊真正故障交共用診斷，不以本機排程降級。
@@ -38,7 +38,7 @@ internal static class DashboardHosting
             liff is not { Length: >= 1 and <= 128 } || liff.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not '-' and not '_') ||
             !Guid.TryParseExact(builder.Configuration[VerificationHosting.PlatformAccountKey], "D", out var platform) ||
             platform == Guid.Empty || !HasSingle<SchedulingOptions>(services) || !HasSingle<IJobScheduler>(services) ||
-            !HasSingle<IDashboardSnapshotStore>(services) || !HasSingle<IDashboardSnapshotSource>(services) ||
+            !HasSingle<IDashboardDataAuthority>(services) ||
             !HasSingle<IDashboardAccessAuthority>(services))
             throw new InvalidOperationException("營運儀表板的正式授權、快照或排程設定不完整。");
 

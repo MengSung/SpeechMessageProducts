@@ -2,8 +2,8 @@
 檔案整體說明
 目的與定位：G4-4 完整 Program、F6 靜態分支及 Kestrel 離線測試，以實際 URL 核對兩數、營運授權與請求零 D365。
 主要功能與流程：借用既有 Product Host fixture 及官方 LINE 驗證回覆替身，F8、快照與排程使用當案具名替身。
-注入非營運、Self、錯平台、撤權、錯 audience、未啟用及大小寫、路徑繞射。斷言只對授權者送兩數，
-已發布讀取不觸發來源。背景 handler 另拒絕錯組織與有效租戶，取消及 Host 關閉後租約回到基線。
+注入非營運、Self、錯平台、快照讀取中撤權或改綁、資料端失效、錯 audience、未啟用及路徑繞射。
+斷言只對授權者送兩數，HTTP 不觸發聚合來源。並行驗甲乙教會與單一營運範圍，再同程序換營運範圍驗隔離及連線基線。
 使用邊界與維護：每案先排空 loopback Host 再釋放 SDK／HTTP 及本機暫存。工作只手動觸發合成排程，
 資料均合成，無測試站、正式執行身分或遠端 D365、SQL、LINE。
 */
@@ -31,6 +31,8 @@ public sealed class DashboardEndpointTests
     private static readonly Guid Organization = Guid.Parse("66250bc4-c062-47f8-9149-6d65eaa90945");
     private static readonly Guid PlatformAccount = Guid.Parse("c3fcb33f-3046-48b4-ae27-ec3851346dff");
     private static readonly DashboardScope Scope = new("GoodShepherd2", Organization, PlatformAccount);
+    private static readonly Guid BindingId = Guid.Parse("08f20cd5-2554-49cc-9977-a961c58847c4");
+    private static readonly Guid OperatorContact = Guid.Parse("333bd880-7162-4ea2-a2ca-edfd6b4925aa");
 
     /// <summary>從排程埠得到數字後，完整 API 只發布兩項且禁止快取。</summary>
     [Fact]
@@ -61,7 +63,7 @@ public sealed class DashboardEndpointTests
     {
         await using var host = Host(true, out var dependencies);
         dependencies.FailSource = true;
-        dependencies.Latest = new(Scope, 21, SampleTime, 13, 840);
+        dependencies.Latest = new(Scope, BindingId, 21, SampleTime, 13, 840);
         await host.InitializeAsync();
         int acquired = host.LeaseAcquires;
         for (int index = 0; index < 8; index++)
@@ -69,7 +71,7 @@ public sealed class DashboardEndpointTests
             using var response = await RequestAsync(host, OperatorToken);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         }
-        Assert.Equal(8, dependencies.AccessChecks);
+        Assert.Equal(16, dependencies.AccessChecks);
         Assert.Equal(8, dependencies.SnapshotReads);
         Assert.Equal(0, dependencies.SourceReads);
         Assert.Equal(acquired, host.LeaseAcquires);
@@ -81,7 +83,7 @@ public sealed class DashboardEndpointTests
     public async Task Dashboard_OperatorOnly()
     {
         await using var host = Host(true, out var dependencies);
-        dependencies.Latest = new(Scope, 21, SampleTime, 13, 840);
+        dependencies.Latest = new(Scope, BindingId, 21, SampleTime, 13, 840);
         await host.InitializeAsync();
 
         using var wrongAudience = await RequestAsync(host, "synthetic-church-token");
@@ -166,16 +168,16 @@ public sealed class DashboardEndpointTests
         using var absent = await RequestAsync(host, OperatorToken);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, absent.StatusCode);
 
-        dependencies.Latest = new(Scope, 9, SampleTime.AddHours(-27), 13, 840);
+        dependencies.Latest = new(Scope, BindingId, 9, SampleTime.AddHours(-27), 13, 840);
         using var stale = await RequestAsync(host, OperatorToken);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, stale.StatusCode);
 
-        dependencies.Latest = new(Scope with { PlatformAccountId = Guid.NewGuid() }, 9, SampleTime, 13, 840);
+        dependencies.Latest = new(Scope with { PlatformAccountId = Guid.NewGuid() }, BindingId, 9, SampleTime, 13, 840);
         using var foreign = await RequestAsync(host, OperatorToken);
         Assert.Equal(HttpStatusCode.InternalServerError, foreign.StatusCode);
         Assert.DoesNotContain("840", await foreign.Content.ReadAsStringAsync(), StringComparison.Ordinal);
 
-        dependencies.Latest = new(Scope, 9, SampleTime, long.MaxValue, 840);
+        dependencies.Latest = new(Scope, BindingId, 9, SampleTime, long.MaxValue, 840);
         using var overflow = await RequestAsync(host, OperatorToken);
         Assert.Equal(HttpStatusCode.InternalServerError, overflow.StatusCode);
         Assert.DoesNotContain("840", await overflow.Content.ReadAsStringAsync(), StringComparison.Ordinal);
@@ -201,10 +203,203 @@ public sealed class DashboardEndpointTests
         Assert.Equal(0, host.LeaseAcquires);
     }
 
-    /// <summary>使用與正式 Program 相同的 F6 filter 與 WebRoot。只有合成排程、時鐘與三個資料埠覆寫。</summary>
-    private static GoodShepherd2TestHost Host(bool enabled, out Dependencies dependencies)
+    /// <summary>啟用時缺少任何一個正式權威即拒絕啟動，原端點及排程不能由預設值冒充就緒。</summary>
+    [Theory]
+    [InlineData("access")]
+    [InlineData("data")]
+    public async Task EnabledHostRequiresBothAuthorities(string missing)
     {
-        var owner = new Dependencies();
+        using var host = Host(true, out var dependencies, missing: missing);
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(host.InitializeAsync);
+        Assert.Equal("營運儀表板的正式授權、快照或排程設定不完整。", failure.Message);
+        Assert.False(host.HostApplicationStarted);
+        Assert.Empty(dependencies.Schedule);
+        Assert.Equal(0, host.LeaseAcquires);
+    }
+
+    /// <summary>已有舊快照時資料端失效或改版，回應保持沒有數值，待同一現行版本完整發布才恢復。</summary>
+    [Fact]
+    public async Task SnapshotOnlyReturnsWhenItsDataBindingRemainsCurrent()
+    {
+        using var host = Host(true, out var dependencies);
+        var candidate = new DashboardSnapshot(Scope, BindingId, 9, SampleTime, 13, 840);
+        dependencies.Latest = candidate;
+        dependencies.CurrentDataBindingId = Guid.Empty;
+        await host.InitializeAsync();
+
+        using var unavailable = await RequestAsync(host, OperatorToken);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailable.StatusCode);
+        Assert.Empty(await unavailable.Content.ReadAsStringAsync());
+
+        dependencies.CurrentDataBindingId = Guid.NewGuid();
+        using var staleBinding = await RequestAsync(host, OperatorToken);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, staleBinding.StatusCode);
+        Assert.Empty(await staleBinding.Content.ReadAsStringAsync());
+
+        dependencies.Latest = candidate with { DataBindingId = dependencies.CurrentDataBindingId };
+        using var fresh = await RequestAsync(host, OperatorToken);
+        await AssertCountsAsync(fresh, 13, 840);
+        Assert.Equal(0, dependencies.SourceReads);
+        Assert.Equal(0, host.LeaseAcquires);
+    }
+
+    /// <summary>快照查詢中若撤銷 F8 或主體改綁，已讀兩數不能在回應中發布。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RevocationOrRebindingDuringSnapshotReadNeverPublishes(bool rebind)
+    {
+        using var host = Host(true, out var dependencies);
+        dependencies.Latest = new(Scope, BindingId, 9, SampleTime, 13, 840);
+        dependencies.BeforeSnapshotReturn = () =>
+        {
+            if (rebind) dependencies.ContactId = Guid.NewGuid();
+            else dependencies.Revoked = true;
+        };
+        await host.InitializeAsync();
+
+        using var response = await RequestAsync(host, OperatorToken);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Empty(await response.Content.ReadAsStringAsync());
+        Assert.Equal(2, dependencies.AccessChecks);
+        Assert.Equal(1, dependencies.SnapshotReads);
+        Assert.Equal(0, host.LeaseAcquires);
+    }
+
+    /// <summary>同程序依序啟動兩個完整 Host，以同一資料端查兩個營運範圍，並驗證甲乙教會及租約基線。</summary>
+    [Fact]
+    public async Task TwoChurchesAndTwoOperatingScopesKeepSnapshotsAndConnectionsIsolated()
+    {
+        var other = Scope with { PlatformAccountId = Guid.NewGuid() };
+        var data = new SharedDataAuthority(new Dictionary<DashboardScope, DashboardSnapshot>
+        {
+            [Scope] = new(Scope, BindingId, 9, SampleTime, 13, 840),
+            [other] = new(other, Guid.NewGuid(), 9, SampleTime, 27, 920)
+        });
+
+        using var left = Host(true, out _, sharedData: data);
+        await left.InitializeAsync();
+        await Task.WhenAll(AssertChurchIdentityAsync(left, "synthetic-token-a", GoodShepherd2TestHost.ChurchA),
+            AssertChurchIdentityAsync(left, "synthetic-token-b", GoodShepherd2TestHost.ChurchB));
+        int leaseLeft = left.LeaseAcquires;
+        var baselineLeft = left.Meters.GetSnapshot();
+        using var wrongChurchA = await RequestAsync(left, "synthetic-token-a");
+        using var wrongChurchB = await RequestAsync(left, "synthetic-token-b");
+        using var foreignLeft = await RequestAsync(left, "synthetic-apply-token-b");
+        Assert.Equal(HttpStatusCode.Unauthorized, wrongChurchA.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, wrongChurchB.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, foreignLeft.StatusCode);
+        Assert.Equal(0, data.TotalReads);
+
+        await Task.WhenAll(RequestCountsAsync(left, OperatorToken, 13, 840),
+            RequestCountsAsync(left, OperatorToken, 13, 840));
+        Assert.Equal(2, data.TotalReads);
+        Assert.True(data.ObservedOverlap);
+        Assert.Equal(0, data.ActiveReads);
+        Assert.Equal(leaseLeft, left.LeaseAcquires);
+        Assert.Equal(baselineLeft, left.Meters.GetSnapshot());
+        await left.DisposeAsync();
+        Assert.True(left.HostStopped && left.PortReleased);
+        Assert.Equal(0, left.ActiveLeases);
+
+        // 共用診斷在單一程序只允許一個 Host 持有。確認原 Host 停止後，再用同一資料端核對另一個營運範圍。
+        using var right = Host(true, out _, platform: other, subject: "synthetic-b", sharedData: data);
+        await right.InitializeAsync();
+        int leaseRight = right.LeaseAcquires;
+        var baselineRight = right.Meters.GetSnapshot();
+        using var foreignRight = await RequestAsync(right, OperatorToken);
+        Assert.Equal(HttpStatusCode.Forbidden, foreignRight.StatusCode);
+        Assert.Equal(2, data.TotalReads);
+
+        await RequestCountsAsync(right, "synthetic-apply-token-b", 27, 920);
+        Assert.Equal(3, data.TotalReads);
+        Assert.Equal(0, data.ActiveReads);
+        Assert.Equal(leaseRight, right.LeaseAcquires);
+        Assert.Equal(baselineRight, right.Meters.GetSnapshot());
+        await right.DisposeAsync();
+        Assert.True(right.HostStopped && right.PortReleased);
+        Assert.Equal(0, right.ActiveLeases);
+    }
+
+    /// <summary>透過真 F6 路由核對教會帳號可在自己的 audience 辨識為不同正式教會。</summary>
+    private static async Task AssertChurchIdentityAsync(GoodShepherd2TestHost host, string token, Guid churchId)
+    {
+        using var response = await host.GetAsync("/api/liff/whoami", true, token);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal(churchId, body.RootElement.GetProperty("tenantId").GetGuid());
+    }
+
+
+    /// <summary>各並行請求在驗證後獨立釋放回應，另一個範圍的請求失敗不會遺留。</summary>
+    private static async Task RequestCountsAsync(GoodShepherd2TestHost host, string token, long slots, long quota)
+    {
+        using var response = await RequestAsync(host, token);
+        await AssertCountsAsync(response, slots, quota);
+    }
+
+    /// <summary>成功時只公布該營運範圍的兩數，不帶權威、教會或使用者識別。</summary>
+    private static async Task AssertCountsAsync(HttpResponseMessage response, long slots, long quota)
+    {
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal(2, json.RootElement.EnumerateObject().Count());
+        Assert.Equal(slots, json.RootElement.GetProperty("availableSlots").GetInt64());
+        Assert.Equal(quota, json.RootElement.GetProperty("remainingMessageQuota").GetInt64());
+    }
+
+    /// <summary>兩個 Host 共用的資料端替身，讓兩筆非 D365 讀取重疊，並在返回純值前確定歸還本案讀取計數。</summary>
+    private sealed class SharedDataAuthority(IReadOnlyDictionary<DashboardScope, DashboardSnapshot> snapshots)
+        : IDashboardDataAuthority
+    {
+        private readonly TaskCompletionSource concurrent = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int activeReads;
+        private int totalReads;
+
+        /// <summary>本案讀取數，不含未經授權或資料範圍錯誤的請求。</summary>
+        internal int TotalReads => Volatile.Read(ref totalReads);
+
+        /// <summary>仍借用的合成連線數，HTTP 完成後應回零。</summary>
+        internal int ActiveReads => Volatile.Read(ref activeReads);
+
+        /// <summary>同一營運範圍的兩筆請求確實於共用資料端重疊。</summary>
+        internal bool ObservedOverlap => concurrent.Task.IsCompletedSuccessfully;
+
+        /// <summary>用完整營運範圍讀已發布純值，等待兩個請求重疊。等待由呼叫端取消，讀取計數必定歸還。</summary>
+        public async Task<DashboardSnapshotReadback?> ReadLatestAsync(DashboardScope scope, CancellationToken ct)
+        {
+            Interlocked.Increment(ref totalReads);
+            int active = Interlocked.Increment(ref activeReads);
+            try
+            {
+                if (active == 2) concurrent.TrySetResult();
+                await concurrent.Task.WaitAsync(ct);
+                var snapshot = snapshots[scope];
+                return new DashboardSnapshotReadback(scope, snapshot.DataBindingId, snapshot);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref activeReads);
+            }
+        }
+
+        /// <summary>HTTP 只能查已發布快照，碰觸真聚合入口即使測試失敗。</summary>
+        public Task<DashboardSourceBatch> ReadSourcesAsync(DashboardScope scope, CancellationToken ct) =>
+            throw new InvalidOperationException("營運 HTTP 不應讀原始來源。");
+
+        /// <summary>此隔離案例只讀已發布數值，禁止任何寫入。</summary>
+        public Task PublishAsync(DashboardSnapshot snapshot, CancellationToken ct) =>
+            throw new InvalidOperationException("營運 HTTP 不應發布快照。");
+    }
+
+
+    /// <summary>使用正式 Program、F6 filter 與 WebRoot，將本案的權威資料、權限及排程替身安裝於可信部署範圍。</summary>
+    private static GoodShepherd2TestHost Host(bool enabled, out Dependencies dependencies, DashboardScope? platform = null,
+        string subject = "synthetic-a", IDashboardDataAuthority? sharedData = null, string? missing = null)
+    {
+        var scope = platform ?? Scope;
+        var owner = new Dependencies(scope, subject);
         dependencies = owner;
         return new GoodShepherd2TestHost(services =>
         {
@@ -212,15 +407,14 @@ public sealed class DashboardEndpointTests
             services.AddSingleton<IJobScheduler>(owner);
             // 正式 Program 所需的其他功能在此輪不開真 SQL。若意外解析宮格容量立即確定性中止。
             services.AddSingleton<IMenuBuildCapacity>(_ => throw new InvalidOperationException("Unexpected synthetic menu capacity."));
-            services.AddSingleton(new SchedulingOptions("GoodShepherd2", Organization,
+            services.AddSingleton(new SchedulingOptions(scope.Product, scope.OrganizationId,
                 "Server=unopened.example;Database=synthetic;Integrated Security=true;Encrypt=true"));
-            services.AddSingleton<IDashboardSnapshotStore>(owner);
-            services.AddScoped<IDashboardSnapshotSource>(_ => owner);
-            services.AddScoped<IDashboardAccessAuthority>(_ => owner);
+            if (missing != "data") services.AddSingleton<IDashboardDataAuthority>(sharedData ?? owner);
+            if (missing != "access") services.AddScoped<IDashboardAccessAuthority>(_ => owner);
         }, new Dictionary<string, string?>(StringComparer.Ordinal)
         {
             ["Dashboard:Enabled"] = enabled ? "true" : "false",
-            ["GoodShepherd2:Onboarding:PlatformAccountId"] = PlatformAccount.ToString("D")
+            ["GoodShepherd2:Onboarding:PlatformAccountId"] = scope.PlatformAccountId.ToString("D")
         });
     }
 
@@ -240,7 +434,7 @@ public sealed class DashboardEndpointTests
     }
 
     /// <summary>本案唯一本機來源及隔離錄製。無租約、外部服務或常駐 worker。</summary>
-    private sealed class Dependencies : IDashboardSnapshotSource, IDashboardSnapshotStore, IDashboardAccessAuthority, IJobScheduler
+    private sealed class Dependencies(DashboardScope scope, string subject) : IDashboardDataAuthority, IDashboardAccessAuthority, IJobScheduler
     {
         private DashboardSnapshot? latest;
         private int sourceReads;
@@ -259,6 +453,12 @@ public sealed class DashboardEndpointTests
         public bool BadPlatform { get; set; }
         /// <summary>模擬本次請求前撤銷原有權限。</summary>
         public bool Revoked { get; set; }
+        /// <summary>注入原主體於快照讀取時改綁至另一個有效 Contact。</summary>
+        public Guid ContactId { get; set; } = OperatorContact;
+        /// <summary>當前資料端識別，空值代表未就緒。</summary>
+        public Guid CurrentDataBindingId { get; set; } = BindingId;
+        /// <summary>在快照讀取完成時注入資料端變更、權限撤回或改綁。</summary>
+        public Action? BeforeSnapshotReturn { get; set; }
         /// <summary>聚合來源實際被呼叫次數。</summary>
         public int SourceReads => Volatile.Read(ref sourceReads);
         /// <summary>快照已授權讀取次數。</summary>
@@ -270,38 +470,44 @@ public sealed class DashboardEndpointTests
         public Task<DashboardOperatorReadback?> AuthorizeAsync(DashboardOperatorRequest request, CancellationToken ct)
         {
             Interlocked.Increment(ref accessChecks);
-            Assert.Equal(Scope, request.Scope);
+            ct.ThrowIfCancellationRequested();
+            Assert.Equal(scope, request.Scope);
             Assert.Equal("2012805181", request.LoginChannelId);
             Assert.Equal("operations.dashboard", request.Feature);
             Assert.Equal(AccessOperation.Read, request.Operation);
-            if (request.Subject != "synthetic-a" || Revoked) return Task.FromResult<DashboardOperatorReadback?>(null);
-            var returned = BadPlatform ? request with { Scope = Scope with { PlatformAccountId = Guid.NewGuid() } } : request;
+            if (request.Subject != subject || Revoked) return Task.FromResult<DashboardOperatorReadback?>(null);
+            var returned = BadPlatform ? request with { Scope = scope with { PlatformAccountId = Guid.NewGuid() } } : request;
             return Task.FromResult<DashboardOperatorReadback?>(new(returned,
-                Guid.Parse("333bd880-7162-4ea2-a2ca-edfd6b4925aa"), new AccessDecision(true, GrantedScope, "synthetic")));
+                ContactId, new AccessDecision(true, GrantedScope, "synthetic")));
         }
 
         /// <summary>只從合成排程提供同一輪兩份完整來源。</summary>
-        public Task<DashboardSourceBatch> ReadAsync(DashboardScope input, CancellationToken ct)
+        public Task<DashboardSourceBatch> ReadSourcesAsync(DashboardScope input, CancellationToken ct)
         {
             Interlocked.Increment(ref sourceReads);
             if (FailSource) throw new InvalidOperationException("HTTP attempted to read authoritative bulk source.");
-            Assert.Equal(Scope, input);
-            return Task.FromResult(new DashboardSourceBatch(Scope, 23, SampleTime, true,
-                [new(Guid.NewGuid(), Scope, 4), new(Guid.NewGuid(), Scope, 3)],
-                [new(Guid.NewGuid(), Scope, 125), new(Guid.NewGuid(), Scope, 200)]));
+            Assert.Equal(scope, input);
+            return Task.FromResult(new DashboardSourceBatch(scope, CurrentDataBindingId, 23, SampleTime, true,
+                [new(Guid.NewGuid(), scope, 4), new(Guid.NewGuid(), scope, 3)],
+                [new(GoodShepherd2TestHost.ChurchA, scope, 125), new(GoodShepherd2TestHost.ChurchB, scope, 200)]));
         }
 
         /// <summary>真 API 只呼叫這個已發布快照介面。</summary>
-        public Task<DashboardSnapshot?> ReadLatestAsync(DashboardScope input, CancellationToken ct)
+        public Task<DashboardSnapshotReadback?> ReadLatestAsync(DashboardScope input, CancellationToken ct)
         {
             Interlocked.Increment(ref snapshotReads);
-            Assert.Equal(Scope, input);
-            return Task.FromResult(Latest);
+            Assert.Equal(scope, input);
+            ct.ThrowIfCancellationRequested();
+            BeforeSnapshotReturn?.Invoke();
+            return Task.FromResult<DashboardSnapshotReadback?>(new(input, CurrentDataBindingId, Latest));
         }
 
         /// <summary>保存該案唯一的完整純值結果。</summary>
         public Task PublishAsync(DashboardSnapshot snapshot, CancellationToken ct)
         {
+            ct.ThrowIfCancellationRequested();
+            Assert.Equal(scope, snapshot.Scope);
+            Assert.Equal(CurrentDataBindingId, snapshot.DataBindingId);
             Latest = snapshot;
             return Task.CompletedTask;
         }
@@ -310,6 +516,7 @@ public sealed class DashboardEndpointTests
         public Task ScheduleRecurringAsync(JobKey key, string cron, string timeZoneId, JobScope jobScope,
             string payloadJson, CancellationToken ct)
         {
+            if (key.Name == "member-draft-expiry") return Task.CompletedTask;
             Assert.Equal("operations-dashboard", key.Name);
             Assert.Equal("{}", payloadJson);
             Schedule.Add((cron, timeZoneId, jobScope));

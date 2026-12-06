@@ -29,6 +29,8 @@ scope 擁有 fetch 與取消。離頁清除兩個數字，bfcache 回復重新�
             status.textContent = '正在確認營運權限…';
         };
 
+        clean();
+
         // 頁面 scope 負責取消在途作業。這兩個頁生命週期事件另處理已呈現數字的快取還原。
         const lifecycle = new win.AbortController();
         win.addEventListener('pagehide', event => {

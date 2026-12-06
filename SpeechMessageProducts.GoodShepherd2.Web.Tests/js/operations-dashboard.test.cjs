@@ -104,11 +104,15 @@ test('離頁取消，遲到成功不可重新顯示並釋放所有短期計時�
 
 for (const [status, data] of [
     [403, { availableSlots: 7, remainingMessageQuota: 325 }],
+    [503, { availableSlots: 7, remainingMessageQuota: 325 }],
     [200, { availableSlots: 7, remainingMessageQuota: -1 }],
     [200, { availableSlots: 7, remainingMessageQuota: 325, live: true }]
 ]) {
-    test('權限或兩數形狀不符只保留固定畫面狀態 ' + status + JSON.stringify(data), async () => {
+    test('權限、就緒或兩數形狀不符時清除原值 ' + status + JSON.stringify(data), async () => {
         const page = fixture(() => response(status, data));
+        page.win.document.getElementById('operations-slots').textContent = '11';
+        page.win.document.getElementById('operations-quota').textContent = '130';
+        page.win.document.getElementById('operations-numbers').hidden = false;
         await start(page.win);
         assert.equal(page.nodes.get('operations-slots').textContent, '');
         assert.equal(page.nodes.get('operations-quota').textContent, '');

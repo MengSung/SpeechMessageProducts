@@ -3,9 +3,9 @@
 目的與定位：G4-4 真實產品 HTTP 路由、固定 SpeechMessage LIFF 空殼與每次營運授權。
 主要功能與流程：先以 F6 官方驗證器核對已固定的音訊科技 Login Channel，再要求該平台 F8
 即時讀取授權。只在同一已驗 subject、產品、組織、平台、固定 Read feature 及 Tenant scope 相符後，
-讀已發布的完整快照並回可用名額和剩餘點數。沒有已啟用設定時，頁面資產和資料路由均不可用。
+讀同一現行資料端的已發布完整快照。資料讀回後重驗同一 Contact 仍有權，才回可用名額和剩餘點數。
 使用邊界與維護：每次權限決策及 token 只由本請求保留，無 Session、權限快取、SDK 或原始資料來源。
-授權埠與已發布投影須提供非 D365 的即時存取。透過主機依賴借入權限與傳輸 owner，逾時或取消後
+沒有已啟用設定時，頁面資產和資料路由均不可用。授權埠與已發布投影須提供非 D365 即時存取。透過主機依賴借入 owner，逾時或取消後
 完整 await 才返回。來源故障經共用診斷，固定拒絕不回供應商本文。HTML 與腳本為嵌入資產，不受公開
 靜態檔案路徑規則影響。GET/HEAD 只可走白名單別名，response 及資產 stream 在返回前釋放。
 */
@@ -55,7 +55,6 @@ internal static class DashboardEndpoints
 {
     private const string Feature = "operations.dashboard";
     private const string AssetRoot = "GS2.OperationDashboard.";
-    private const long MaximumExactNumber = 9_007_199_254_740_991;
 
     /// <summary>沒有可信啟用描述子就不建立 API 路由，避免保留可探測的公開端點。</summary>
     internal static void Map(IEndpointRouteBuilder endpoints)
@@ -92,7 +91,7 @@ internal static class DashboardEndpoints
 
     /// <summary>已驗的身份與有效權限是每次讀取已發布快照的前置，不能用快照或角色名稱當授權快取。</summary>
     private static async Task<IResult> ReadAsync(HttpContext context, DashboardDeployment deployment,
-        LiffIdTokenVerifier verifier, IDashboardAccessAuthority access, IDashboardSnapshotStore store,
+        LiffIdTokenVerifier verifier, IDashboardAccessAuthority access, IDashboardDataAuthority data,
         TimeProvider clock, ExceptionDiagnostics diagnostics)
     {
         SafeHeaders(context.Response);
@@ -117,24 +116,39 @@ internal static class DashboardEndpoints
         deadline.CancelAfter(TimeSpan.FromSeconds(5));
         var request = new DashboardOperatorRequest(deployment.Scope, deployment.LoginChannelId, identity.UserId,
             Feature, AccessOperation.Read);
-        var proof = await access.AuthorizeAsync(request, deadline.Token).ConfigureAwait(false);
+        var contact = AuthorizedContact(await access.AuthorizeAsync(request, deadline.Token).ConfigureAwait(false), request);
         deadline.Token.ThrowIfCancellationRequested();
-        if (proof is not { Decision: { Allowed: true, Scope: ScopeLevel.Tenant } } || proof.Request != request ||
-            proof.ContactId == Guid.Empty)
+        if (contact is null)
             return Results.StatusCode(StatusCodes.Status403Forbidden);
 
-        var snapshot = await store.ReadLatestAsync(deployment.Scope, deadline.Token).ConfigureAwait(false);
+        var readback = await data.ReadLatestAsync(deployment.Scope, deadline.Token).ConfigureAwait(false);
+        deadline.Token.ThrowIfCancellationRequested();
+        if (readback is null || readback.CurrentDataBindingId == Guid.Empty || readback.Snapshot is not { } snapshot)
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        if (readback.Scope != deployment.Scope || snapshot.Scope != deployment.Scope || snapshot.Generation <= 0 ||
+            snapshot.AvailableSlots is < 0 or > DashboardSnapshotJob.MaximumDisplayCount ||
+            snapshot.RemainingMessageQuota is < 0 or > DashboardSnapshotJob.MaximumDisplayCount)
+            throw new InvalidOperationException("營運已發布快照無法確認本平台範圍。");
+        if (snapshot.DataBindingId != readback.CurrentDataBindingId ||
+            !DashboardSnapshotJob.IsCurrent(snapshot.CapturedAtUtc, clock.GetUtcNow()))
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+        // 快照讀取期間可能撤權或改綁。每次回應前以同一已驗主體重驗，已讀快照不得作為授權憑據。
+        var currentContact = AuthorizedContact(await access.AuthorizeAsync(request, deadline.Token).ConfigureAwait(false), request);
         deadline.Token.ThrowIfCancellationRequested();
         var now = clock.GetUtcNow();
         if (identity.ExpiresAt <= now) return Results.Unauthorized();
-        if (snapshot is null || !DashboardSnapshotJob.IsCurrent(snapshot.CapturedAtUtc, now))
+        if (currentContact != contact) return Results.StatusCode(StatusCodes.Status403Forbidden);
+        if (!DashboardSnapshotJob.IsCurrent(snapshot.CapturedAtUtc, now))
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
-        if (snapshot.Scope != deployment.Scope || snapshot.Generation <= 0 ||
-            snapshot.AvailableSlots is < 0 or > MaximumExactNumber || snapshot.RemainingMessageQuota is < 0 or > MaximumExactNumber)
-            throw new InvalidOperationException("營運已發布快照無法確認本平台範圍。");
 
         return Results.Ok(new { availableSlots = snapshot.AvailableSlots, remainingMessageQuota = snapshot.RemainingMessageQuota });
     }
+
+    /// <summary>只接受本次固定查詢、同 scope 及仍有效的正式 Contact；權限或關聯無法確認即拒絕。</summary>
+    private static Guid? AuthorizedContact(DashboardOperatorReadback? proof, DashboardOperatorRequest request) =>
+        proof is { Decision: { Allowed: true, Scope: ScopeLevel.Tenant } } &&
+        proof.Request == request && proof.ContactId != Guid.Empty ? proof.ContactId : null;
 
     /// <summary>固定禁止快取、來源洩漏及瀏覽器猜測回應類型。</summary>
     private static void SafeHeaders(HttpResponse response)
