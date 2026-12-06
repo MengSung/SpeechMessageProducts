@@ -10,6 +10,10 @@ using System.Security.Cryptography;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Moq;
+using Line.Messaging;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using SpeechMessageProducts.GoodShepherd.Core.Invites;
 using SpeechMessage.Access;
 using SpeechMessage.Liff.AspNetCore;
 using System.Text;
@@ -27,6 +31,104 @@ public sealed class RegistrationApprovalSelectionTests
     private static readonly DateTimeOffset Now = new(2026, 12, 6, 4, 50, 0, TimeSpan.Zero);
     private const string CardToken = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
+    /// <summary>原卡導引只帶正式審核識別；卡片核准／退回的原按鈕仍留在同一份 Flex。</summary>
+    [Fact]
+    public void OriginalFlex_SelectionLinkKeepsOriginalActions()
+    {
+        var approval = Guid.NewGuid();
+        var footer = new BoxComponent(BoxLayout.Vertical);
+        var original = new ButtonComponent(new PostbackTemplateAction("核准", $"ap={approval:N}&t={CardToken}&d=approve"));
+        footer.Contents.Add(original);
+        var message = new FlexMessage("同案") { Contents = new BubbleContainer { Footer = footer } };
+
+        RegistrationReviewHandler.AddSelectionLink([message], approval, new LiffOptions("123", "456", "123-AbCd_12"));
+
+        Assert.Same(original, footer.Contents[1]);
+        var action = Assert.IsType<UriTemplateAction>(Assert.IsType<ButtonComponent>(footer.Contents[0]).Action);
+        Assert.Equal($"https://liff.line.me/123-AbCd_12/admin?review={approval:D}", action.Uri);
+        Assert.DoesNotContain(CardToken, action.Uri, StringComparison.Ordinal);
+
+        RegistrationReviewHandler.AddSelectionLink([message], approval, new LiffOptions("123", "456", "123/../456"));
+        Assert.Equal(2, footer.Contents.Count);
+    }
+
+    /// <summary>
+    /// 由正式 F9 找原草稿與候選。兩個合法同名不合併，唯一本人仍列供明選，零筆有明示新建入口；
+    /// 原 Channel 錯、候選轉籍或草稿被改則拒絕。
+    /// </summary>
+    [Theory]
+    [InlineData(0, "valid")]
+    [InlineData(1, "valid")]
+    [InlineData(2, "valid")]
+    [InlineData(2, "other-channel")]
+    [InlineData(2, "foreign-member")]
+    [InlineData(2, "changed-version")]
+    public void LiffSelection_ReadsOnlyOriginalCaseAndCandidates(int count, string scenario)
+    {
+        var scope = new InviteScope(Guid.NewGuid(), Guid.NewGuid());
+        var approval = Guid.NewGuid();
+        var draft = Guid.NewGuid();
+        var candidateIds = Enumerable.Range(0, count).Select(_ => Guid.NewGuid()).ToArray();
+        var draftRow = new Entity("new_memberdraft", draft)
+        {
+            RowVersion = "17",
+            ["new_tenantid"] = new EntityReference("account", scope.ChurchId),
+            ["new_approvalid"] = new EntityReference("new_approval", approval),
+            ["new_expireson"] = Now.AddDays(1).UtcDateTime,
+            ["statecode"] = new OptionSetValue(0),
+            ["new_draftstatus"] = new OptionSetValue(100000001),
+            ["new_payload"] = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                Version = 1, ChannelId = scenario == "other-channel" ? Guid.NewGuid() : scope.ChannelId,
+                OperationId = Guid.NewGuid(), Name = "合成申請者", Phone = "0900000000", CandidateContactIds = candidateIds
+            })
+        };
+        var original = new Entity("new_approval", approval)
+        {
+            RowVersion = "12",
+            ["new_tenantid"] = new EntityReference("account", scope.ChurchId),
+            ["new_type"] = "memberregistration",
+            ["new_subjectentity"] = "new_memberdraft",
+            ["new_subjectid"] = draft.ToString("N"),
+            ["new_approverfeature"] = "memberregistration_review",
+            ["new_expiresat"] = Now.AddDays(1).UtcDateTime,
+            ["statecode"] = new OptionSetValue(0),
+            ["new_status"] = new OptionSetValue(100000000)
+        };
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(x => x.Retrieve("new_approval", approval, It.IsAny<ColumnSet>())).Returns(original);
+        sdk.Setup(x => x.Retrieve("new_memberdraft", draft, It.IsAny<ColumnSet>())).Returns<string, Guid, ColumnSet>(
+            (_, _, columns) => columns.Columns.Count == 1 && scenario == "changed-version"
+                ? new Entity("new_memberdraft", draft) { RowVersion = "18" } : draftRow);
+        sdk.Setup(x => x.RetrieveMultiple(It.IsAny<QueryBase>())).Returns<QueryBase>(request =>
+        {
+            var query = Assert.IsType<QueryExpression>(request);
+            Assert.Equal("contact", query.EntityName);
+            Assert.Contains(query.Criteria.Conditions, condition => condition.AttributeName == "parentcustomerid" &&
+                Equals(condition.Values[0], scope.ChurchId));
+            return new EntityCollection(candidateIds.Select(id => new Entity("contact", id)
+            {
+                ["parentcustomerid"] = new EntityReference("account", scenario == "foreign-member" ? Guid.NewGuid() : scope.ChurchId),
+                ["statecode"] = new OptionSetValue(0),
+                ["fullname"] = "同名會友",
+                ["mobilephone"] = "0900000001"
+            }).ToList());
+        });
+
+        var result = D365RegistrationDraftStore.ReadSelection(sdk.Object, scope, approval, Now, default);
+        if (scenario != "valid")
+        {
+            Assert.Null(result);
+            return;
+        }
+
+        Assert.NotNull(result);
+        Assert.Equal("17", result.DraftVersion);
+        Assert.Equal(candidateIds, result.Candidates.Select(candidate => candidate.Id));
+        Assert.All(result.Candidates, candidate => Assert.Equal("001", candidate.PhoneSuffix));
+        if (count == 0) sdk.Verify(x => x.RetrieveMultiple(It.IsAny<QueryBase>()), Times.Never());
+    }
+
     /// <summary>透過產品掛載入口驗證固定 F9 位置與 POST 方法，避免選人功能只存在合成交易內。</summary>
     [Fact]
     public async Task LiffSelection_UsesFixedRegistrationRoute()
@@ -36,10 +138,10 @@ public sealed class RegistrationApprovalSelectionTests
         await using var app = builder.Build();
         RegisterEndpoints.MapEndpoints(app);
 
-        var endpoint = Assert.Single(((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints)
+        var endpoints = ((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints)
             .OfType<RouteEndpoint>().Where(item =>
-                item.RoutePattern.RawText == "/api/gs2/admin/registration-reviews/{approvalId:guid}/selection"));
-        Assert.Equal("POST", Assert.Single(endpoint.Metadata.GetMetadata<IHttpMethodMetadata>()!.HttpMethods));
+                item.RoutePattern.RawText == "/api/gs2/admin/registration-reviews/{approvalId:guid}/selection");
+        Assert.Equal("GET,POST", string.Join(",", endpoints.SelectMany(item => item.Metadata.GetMetadata<IHttpMethodMetadata>()!.HttpMethods).Order()));
     }
 
     /// <summary>
@@ -125,10 +227,15 @@ public sealed class RegistrationApprovalSelectionTests
 
     /// <summary>案例持有不可變的原 F9 識別及測試結果。無連線、個資快取或跨案例資源。</summary>
     private sealed class EndpointManualDecisionStore(Actor expectedActor, Guid expectedApproval,
-        RegistrationManualDecisionResult result) : IRegistrationManualDecisionStore
+        RegistrationManualDecisionResult result) : IRegistrationReviewDecisionStore
     {
         /// <summary>原案操作次數，未知後也只允許先持有原意圖，當次無第二次呼叫。</summary>
         internal int Calls { get; private set; }
+
+        /// <summary>人工入口驗證不經卡片路徑。</summary>
+        public Task<RegistrationManualDecisionResult?> ConfirmOriginalCardAsync(Actor actor, ApprovalDecisionInput input,
+            string channel, string subject, string eventId, CancellationToken ct) =>
+            throw new InvalidOperationException("不應改走原卡確認。");
 
         /// <summary>透過替身驗證入口傳遞的原案與明選版本，不接受額外憑證、範圍或新案。</summary>
         public Task<RegistrationManualDecisionResult> ResumeAsync(Actor actor, Guid approval, long selectionVersion,

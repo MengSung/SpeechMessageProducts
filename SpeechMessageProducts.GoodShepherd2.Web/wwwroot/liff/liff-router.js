@@ -5,7 +5,7 @@
  * 主要功能與流程：教會首頁以固定同源 config 取得教會 LIFF ID 並載入 routes.js；
  * 固定 /liff/speechmessage/ 頁依靜態頁標記選 SpeechMessage LIFF ID，只使用五個 A0 路由。兩者等待 SDK
  * init 成功，才讀 liff.state；精確鍵只可導向自身 index.html。正式導頁前以同源無憑證 HEAD
- * 探測確認目標是 HTML，缺頁顯示固定「尚未開放」。內建 whoami 不可覆寫，F12 enroll 仍只在
+ * 探測確認目標是 HTML，缺頁顯示固定「尚未開放」。註冊審核原卡只可攜帶唯一正式識別至管理中心。內建 whoami 不可覆寫，F12 enroll 仍只在
  * Development 的明確白名單啟用；邀請頁的既有 token／短碼流程不變。
  * 信任與隔離邊界：設定與 state 都不是授權，沒有 ID 顯示尚未設定，不產生替代值。
  * 共用 helper 不保存每頁身分；F12 只在初始化後的單次操作讀取邀請及 ID Token，
@@ -292,6 +292,7 @@
             if (!liffId) { status.textContent = '尚未設定'; scope.dispose(); return scope; }
             const routes = speechMessageOa ? Object.assign(Object.create(null), SPEECHMESSAGE_ROUTES) : Object.create(null);
             if (!speechMessageOa && config.isDevelopment) routes.enroll = ENROLL;
+            let registrationReview = null;
             await bootstrapRouter({ init: options => scope.waitFor(win.liff.init(options)) }, {
                 liffId,
                 routes,
@@ -311,7 +312,15 @@
                     scope.assertActive();
                     const values = new win.URLSearchParams(win.location.search).getAll('liff.state');
                     if (values.length > 1) throw new Error('Ambiguous route');
-                    return values.length === 0 ? (speechMessageOa ? 'apply' : null) : values[0];
+                    if (values.length === 0) return speechMessageOa ? 'apply' : null;
+                    const state = values[0];
+                    if (!speechMessageOa && /^\/?admin\?review=/.test(state)) {
+                        const id = state.slice(state.indexOf('=') + 1);
+                        if (id.length !== 36 || !isGuid(id)) throw new Error('Invalid registration review route');
+                        registrationReview = id.toLowerCase();
+                        return 'admin';
+                    }
+                    return state;
                 },
                 async onRoute(target) {
                     scope.assertActive();
@@ -325,7 +334,8 @@
                         if (probe === 'missing') { status.textContent = '尚未開放'; return; }
                         if (probe !== 'available') throw new Error('LIFF route unavailable');
                     }
-                    win.location.replace(target);
+                    win.location.replace(registrationReview && target === '/liff/admin/index.html'
+                        ? target + '?review=' + registrationReview : target);
                 }
             });
         } catch (_error) {

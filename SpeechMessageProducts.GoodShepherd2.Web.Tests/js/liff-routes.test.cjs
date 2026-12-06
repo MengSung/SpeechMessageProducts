@@ -129,7 +129,7 @@ function routePageHarness(settings = {}) {
             return Promise.resolve({ ok: true, status: 200,
                 async json() { return { liffId: 'synthetic-liff-id', isDevelopment: false }; } });
         }
-        assert.equal(url, '/liff/apply/index.html');
+        assert.equal(url, settings.target ?? '/liff/apply/index.html');
         assert.equal(options.method, 'HEAD');
         probeStarted = true;
         if (settings.pendingProbe) {
@@ -257,3 +257,27 @@ for (const [state, target] of [
         assert.deepEqual(dispatched, []);
     });
 }
+
+test('原註冊卡只將唯一正式審核案提示帶到管理中心', async () => {
+    const id = '10000000-0000-4000-8000-000000000001';
+    const page = routePageHarness({ state: encodeURIComponent('/admin?review=' + id), target: '/liff/admin/index.html' });
+    const work = page.work();
+    assert.equal(page.stateReads, 0);
+    page.resolveInit();
+    await work;
+    assert.deepEqual(page.navigations, ['/liff/admin/index.html?review=' + id]);
+    assert.deepEqual(page.requests.map(x => x.url), ['/api/liff/config', '/liff/admin/index.html']);
+    assert.equal(page.timers.size, 0);
+});
+
+test('原註冊卡路由拒絕額外欄位與重複正式審核識別', async () => {
+    const id = '10000000-0000-4000-8000-000000000001';
+    for (const suffix of ['&tenant=other', '&review=' + id, '&token=synthetic']) {
+        const page = routePageHarness({ state: encodeURIComponent('/admin?review=' + id + suffix) });
+        const work = page.work();
+        page.resolveInit();
+        await work;
+        assert.deepEqual(page.navigations, []);
+        assert.equal(page.requests.length, 1);
+    }
+});

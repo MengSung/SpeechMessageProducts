@@ -8,7 +8,7 @@ F9 建案前以草稿列版本保留唯一一次建立資格，建案後再以�
 回覆遺失時，以已發布 Active 事件鍵讀回至多一筆原審核單。查無與關聯分歧分別處理，
 管理清單用同次查詢聯結原 F9 單，驗證雙向關聯及教會後才解讀審核狀態。退回與已過期的原單移出待審。
 原單明確核准而草稿仍為審核中時，保留該筆供對帳。無原單或原單超過受理期限也保留待對帳。
-換綁提醒只以原草稿持久保存的唯一候選定位原 Contact。
+換綁提醒只以原草稿持久保存的唯一候選定位原 Contact。明選頁以原 F9、原草稿及正式候選讀回，回應只交所需的人名、電話末碼及列版本。
 全程不投影憑證摘要、卡片或審核收件人。
 使用邊界與維護：呼叫端必須在同一已驗組織的短期租約內重驗教會、Channel 和已核身的
 主體。本類只借用 SDK，呼叫端等候同步操作返回後歸還租約。本類不持有跨請求資料或背景程序。輸入只供
@@ -43,6 +43,16 @@ internal sealed record RegistrationReviewQueueEntry(Guid Id, string Name, string
     /// <summary>診斷只輸出型別名稱，不展開姓名、電話或草稿識別。</summary>
     public override string ToString() => nameof(RegistrationReviewQueueEntry);
 }
+
+/// <summary>供已授權審核人明選的正式 Contact 候選。資料僅交當次 LIFF 回應。</summary>
+internal sealed record RegistrationSelectionCandidate(Guid Id, string Name, string PhoneSuffix)
+{
+    /// <summary>診斷不包含候選的姓名或電話末碼。</summary>
+    public override string ToString() => nameof(RegistrationSelectionCandidate);
+}
+
+/// <summary>已核對原 F9 的明選快照。版本保持字串以免跨 JavaScript 時損失精度。</summary>
+internal sealed record RegistrationSelectionSnapshot(string DraftVersion, IReadOnlyList<RegistrationSelectionCandidate> Candidates);
 
 /// <summary>已授權租約內的草稿持久操作，確認正式草稿及其 F9 審核事件的關聯。</summary>
 internal static class D365RegistrationDraftStore
@@ -317,6 +327,111 @@ internal static class D365RegistrationDraftStore
             throw InvalidDraft();
         return approval.Id;
     }
+
+    /// <summary>
+    /// 由 F9 主鍵讀固定用途、有效原單與原草稿。只讀原候選且全部仍屬同一教會；
+    /// 投影完成後再讀原案列版本，任何漂移都拒絕發出可明選的快照。
+    /// </summary>
+    internal static RegistrationSelectionSnapshot? ReadSelection(IOrganizationService service, InviteScope scope,
+        Guid approvalId, DateTimeOffset now, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (approvalId == Guid.Empty || scope.ChurchId == Guid.Empty || scope.ChannelId == Guid.Empty)
+            return null;
+        var approval = RetrieveSelectionRow(service, ApprovalEntity, approvalId, ct, "new_tenantid", "new_type",
+            "new_subjectentity", "new_subjectid", "new_approverfeature", "new_expiresat", "new_status", "statecode", "versionnumber");
+        if (approval is null ||
+            !SelectionReference(approval, "new_tenantid", "account", scope.ChurchId) ||
+            approval.GetAttributeValue<string>("new_type") != RegistrationReviewHandler.ApprovalType ||
+            approval.GetAttributeValue<string>("new_subjectentity") != EntityName ||
+            !Guid.TryParseExact(approval.GetAttributeValue<string>("new_subjectid"), "N", out var draftId) || draftId == Guid.Empty ||
+            approval.GetAttributeValue<string>("new_approverfeature") != RegistrationReviewHandler.Feature ||
+            approval.GetAttributeValue<OptionSetValue>("statecode") is not { Value: 0 } ||
+            approval.GetAttributeValue<OptionSetValue>("new_status") is not { Value: ApprovalPending } ||
+            approval.GetAttributeValue<DateTime?>("new_expiresat") is not { Kind: DateTimeKind.Utc } approvalExpiry ||
+            approvalExpiry <= now.UtcDateTime)
+            return null;
+        var approvalVersion = RequireVersion(approval);
+
+        var draft = RetrieveSelectionRow(service, EntityName, draftId, ct, "new_tenantid", "new_approvalid",
+            "new_expireson", "new_payload", "new_draftstatus", "statecode", "versionnumber");
+        if (draft is null || !SelectionReference(draft, "new_tenantid", "account", scope.ChurchId) ||
+            !SelectionReference(draft, "new_approvalid", ApprovalEntity, approvalId) ||
+            draft.GetAttributeValue<OptionSetValue>("statecode") is not { Value: 0 } ||
+            draft.GetAttributeValue<OptionSetValue>("new_draftstatus") is not { Value: PendingStatus } ||
+            draft.GetAttributeValue<DateTime?>("new_expireson") is not { Kind: DateTimeKind.Utc } draftExpiry ||
+            draftExpiry <= now.UtcDateTime)
+            return null;
+        var version = RequireVersion(draft);
+        var payload = ReadPayload(draft);
+        if (payload.ChannelId != scope.ChannelId || payload.CandidateContactIds is not { Length: <= CandidateMatcher.MaximumRecords } ids ||
+            ids.Contains(Guid.Empty) || ids.Distinct().Count() != ids.Length)
+            return null;
+
+        var candidates = ReadSelectionCandidates(service, scope.ChurchId, ids, ct);
+        if (candidates is null || RetrieveSelectionRow(service, EntityName, draftId, ct, "versionnumber")?.RowVersion != version ||
+            RetrieveSelectionRow(service, ApprovalEntity, approvalId, ct, "versionnumber")?.RowVersion != approvalVersion)
+            return null;
+        return new RegistrationSelectionSnapshot(version, candidates);
+    }
+
+    /// <summary>只取原候選且位於同一教會的有效會友。拒絕截斷、轉籍、重複或名冊範圍變動。</summary>
+    private static IReadOnlyList<RegistrationSelectionCandidate>? ReadSelectionCandidates(IOrganizationService service,
+        Guid church, Guid[] ids, CancellationToken ct)
+    {
+        if (ids.Length == 0)
+            return Array.Empty<RegistrationSelectionCandidate>();
+        var query = new QueryExpression("contact")
+        {
+            TopCount = ids.Length + 1,
+            ColumnSet = new ColumnSet("parentcustomerid", "statecode", "fullname", "mobilephone")
+        };
+        query.Criteria.AddCondition("parentcustomerid", ConditionOperator.Equal, church);
+        query.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
+        query.Criteria.AddCondition("contactid", ConditionOperator.In, ids.Cast<object>().ToArray());
+        ct.ThrowIfCancellationRequested();
+        var rows = service.RetrieveMultiple(query);
+        ct.ThrowIfCancellationRequested();
+        if (rows is not { MoreRecords: false } || rows.Entities.Count != ids.Length)
+            return null;
+        var expected = new HashSet<Guid>(ids);
+        var mapped = new Dictionary<Guid, RegistrationSelectionCandidate>(ids.Length);
+        foreach (var row in rows.Entities)
+        {
+            if (row is not { LogicalName: "contact" } || !expected.Remove(row.Id) ||
+                !SelectionReference(row, "parentcustomerid", "account", church) ||
+                row.GetAttributeValue<OptionSetValue>("statecode") is not { Value: 0 } ||
+                row.GetAttributeValue<string>("fullname") is not { Length: > 0 and <= 160 } name ||
+                string.IsNullOrWhiteSpace(name) || name.Any(char.IsControl) ||
+                row.GetAttributeValue<string>("mobilephone") is not { Length: >= 3 and <= 50 } phone ||
+                !char.IsAsciiDigit(phone[^3]) || !char.IsAsciiDigit(phone[^2]) || !char.IsAsciiDigit(phone[^1]))
+                return null;
+            mapped.Add(row.Id, new RegistrationSelectionCandidate(row.Id, name, phone[^3..]));
+        }
+        return Array.AsReadOnly(ids.Select(id => mapped[id]).ToArray());
+    }
+
+    /// <summary>只在短租約內按固定表與正式 ID 讀回。只有明確不存在才視為拒絕，其他故障交既有 owner。</summary>
+    private static Entity? RetrieveSelectionRow(IOrganizationService service, string table, Guid id, CancellationToken ct,
+        params string[] columns)
+    {
+        ct.ThrowIfCancellationRequested();
+        try
+        {
+            var row = service.Retrieve(table, id, new ColumnSet(columns));
+            ct.ThrowIfCancellationRequested();
+            return row is not null && row.LogicalName == table && row.Id == id ? row : null;
+        }
+        catch (FaultException<OrganizationServiceFault> fault) when (fault.Detail?.ErrorCode == unchecked((int)0x80040217))
+        {
+            ct.ThrowIfCancellationRequested();
+            return null;
+        }
+    }
+
+    /// <summary>正式 Lookup 必須同時核對實體與識別。</summary>
+    private static bool SelectionReference(Entity row, string column, string table, Guid id) =>
+        row.GetAttributeValue<EntityReference>(column) is { } reference && reference.LogicalName == table && reference.Id == id;
 
     /// <summary>核對原草稿及簽核關聯後，取已保存的唯一候選。零筆或多筆時由行政同工核對目標。</summary>
     internal static Guid? ReadSingleReviewCandidateForNotice(IOrganizationService service, PendingRegistration request,

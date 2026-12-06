@@ -6,9 +6,10 @@ F9 確認並關聯後，如原草稿只有一個已綁定候選，先核對現�
 與正式 Contact，重新檢查 F8 教會級 Update。F5 發送使用正式審核 ID 衍生的穩定鍵。
 使用邊界與維護：只借用 Host 的固定組織租約、F9、F8 和 F5。名冊完成並歸還 SDK 租約後
 才逐筆授權，所有卡片、明文憑證及收件人只在本次作業存續。失敗交既有診斷及原案對帳。
-超過收件候選上限、跨界、重複識別或配發改變會停止發送。重送僅確認原案，不重發卡片。
+超過收件候選上限、跨界、重複識別或配發改變會停止發送。重送僅確認原案，不重發卡片。會友卡的 LIFF 導引只帶原單正式 ID，原決定按鈕、憑證與 F5 規則維持。
 不持有連線、計時器、佇列或跨請求狀態，沒有自行重試送訊或重生憑證的路徑。
 */
+using System.Buffers;
 using LineMessagingProcessor.Core.Gateway;
 using Line.Messaging;
 using ToolUtilityNameSpace.Diagnostics;
@@ -25,7 +26,7 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Members;
 
 /// <summary>使用單一正式草稿事件協調建案、關聯及即時收件授權。租約和傳輸各由既有服務擁有。</summary>
 internal sealed class RegistrationReviewHandler(IApprovalService approvals, IApprovalActorResolver actors, IAccessPolicy access,
-    ILinePushGateway gateway, MenuJobChannelAuthority authority, SchedulingOptions deployment, ExceptionDiagnostics diagnostics)
+    ILinePushGateway gateway, MenuJobChannelAuthority authority, SchedulingOptions deployment, ExceptionDiagnostics diagnostics, LiffOptions? liff = null)
 {
     /// <summary>F9 持久事件用途。組合根以此排除通用決定，保存終態須由會友註冊專用交易完成。</summary>
     internal const string ApprovalType = "memberregistration";
@@ -33,6 +34,7 @@ internal sealed class RegistrationReviewHandler(IApprovalService approvals, IApp
     /// <summary>會友註冊審核的固定 F8 功能，授權只接受教會級 Update。</summary>
     internal const string Feature = "memberregistration_review";
     private const int MaximumCandidates = 128;
+    private static readonly SearchValues<char> LiffSuffix = SearchValues.Create("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-");
 
     /// <summary>
     /// 每份草稿只能由已確認保留的請求建案。舊案或並行拒重只讀回原關聯，
@@ -82,11 +84,30 @@ internal sealed class RegistrationReviewHandler(IApprovalService approvals, IApp
         if (authority.ResolveCurrent(scope, ct) != roster.Channel)
             throw InvalidScope();
         var pushScope = new PushScope(scope.Product, roster.Channel.MessagingKey, review.Scope.ChurchId, "", null);
-        var result = await gateway.SendAsync(pushScope, recipients, card.Messages, MessageCategory.Transactional,
+        var messages = card.Messages;
+        AddSelectionLink(messages, card.ApprovalId, liff);
+        var result = await gateway.SendAsync(pushScope, recipients, messages, MessageCategory.Transactional,
             $"member-registration-review:{card.ApprovalId:N}", ct).ConfigureAwait(false);
         if (result.RequiresReconciliation || result.RejectedReason != PushRejectedReason.None ||
             result.AcceptedRecipientCount != recipients.Count)
             throw new InvalidOperationException("註冊審核卡發送需要對帳。");
+    }
+
+    /// <summary>只在已驗部署的 LIFF 應用加入明選導引。原卡決定按鈕與憑證只留在原 Flex。</summary>
+    internal static void AddSelectionLink(IReadOnlyList<ISendMessage> messages, Guid approvalId, LiffOptions? options)
+    {
+        if (approvalId == Guid.Empty || options is not { IsConfigured: true, LiffId: { Length: >= 3 and <= 128 } id } ||
+            !id.StartsWith(options.LoginChannelId + "-", StringComparison.Ordinal))
+            return;
+
+        var suffix = id.AsSpan(options.LoginChannelId.Length + 1);
+        if (suffix.IsEmpty || suffix.ContainsAnyExcept(LiffSuffix))
+            return;
+        if (messages is [FlexMessage { Contents: BubbleContainer { Footer: { } footer } }])
+        {
+            footer.Contents.Insert(0, new ButtonComponent(new UriTemplateAction("選擇會友",
+                $"https://liff.line.me/{id}/admin?review={approvalId:D}")));
+        }
     }
 
     /// <summary>

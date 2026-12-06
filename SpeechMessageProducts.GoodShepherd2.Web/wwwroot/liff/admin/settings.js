@@ -258,6 +258,99 @@
         });
     }
 
+    /** 原卡只傳同案提示。從已驗 LIFF 讀候選並要求明選，資料與事件於離頁一併清除。 */
+    async function mountRegistrationSelection(win, scope, find) {
+        const form = find('registration-selection-form');
+        const select = find('registration-selection-contact');
+        const save = find('registration-selection-save');
+        const status = find('registration-selection-status');
+        const reviews = new win.URLSearchParams(win.location.search).getAll('review');
+        if (reviews.length === 0) return;
+        if (reviews.length !== 1 || reviews[0].length !== 36 || !router.isGuid(reviews[0])) {
+            status.textContent = '無法辨識原審核案件。';
+            return;
+        }
+
+        const endpoint = '/api/gs2/admin/registration-reviews/' + reviews[0].toLowerCase() + '/selection';
+        const version = /^[1-9][0-9]{0,18}$/;
+        let token = win.liff.getIDToken();
+        let candidates;
+        let draftVersion;
+        const clear = () => {
+            token = null;
+            candidates = undefined;
+            draftVersion = undefined;
+            select.value = '';
+            select.replaceChildren();
+            form.hidden = true;
+            save.disabled = true;
+        };
+        scope.addCleanup(() => { clear(); status.textContent = ''; });
+        status.textContent = '正在讀取原審核案件…';
+        try {
+            const result = await requestJson(win, scope, endpoint);
+            scope.assertActive();
+            if (result.status !== 200 || win.liff.getIDToken() !== token ||
+                typeof result.data?.draftVersion !== 'string' || !version.test(result.data.draftVersion))
+                throw new Error('Selection unavailable');
+            candidates = roleRecordIndex(result.data.candidates, 1000);
+            const option = (value, label) => {
+                const item = win.document.createElement('option');
+                item.value = value;
+                item.textContent = label;
+                return item;
+            };
+            const choices = [option('', '請選擇既有會友或明確新建')];
+            for (const [id, row] of candidates) {
+                if (typeof row.name !== 'string' || !row.name.trim() || row.name.length > 160 ||
+                    typeof row.phoneSuffix !== 'string' || !/^[0-9]{3}$/.test(row.phoneSuffix))
+                    throw new Error('Invalid registration candidate');
+                choices.push(option(id, row.name + '（電話末三碼 ' + row.phoneSuffix + '）'));
+            }
+            choices.push(option('new', '建立新會友'));
+            select.replaceChildren(...choices);
+            select.value = '';
+            draftVersion = result.data.draftVersion;
+            form.hidden = false;
+            save.disabled = false;
+            status.textContent = '';
+        } catch (_error) {
+            clear();
+            if (!scope.closed) status.textContent = '無法讀取原審核案件，請重新開啟原卡。';
+            return;
+        }
+
+        scope.listen(form, 'submit', async event => {
+            event.preventDefault();
+            if (save.disabled || scope.closed || scope.signal.aborted) return;
+            if (win.liff.getIDToken() !== token) {
+                clear();
+                status.textContent = '登入已變更，請重新開啟原卡。';
+                return;
+            }
+            const createNew = select.value === 'new';
+            if (!createNew && !candidates?.has(select.value)) {
+                status.textContent = '請選擇會友或建立新會友。';
+                return;
+            }
+            save.disabled = true;
+            try {
+                const result = await requestJson(win, scope, endpoint, undefined, { values: {
+                    draftVersion, contactId: createNew ? null : select.value, createNew
+                } });
+                scope.assertActive();
+                const accepted = result.status === 200 && typeof result.data?.selectionVersion === 'string' &&
+                    version.test(result.data.selectionVersion);
+                clear();
+                status.textContent = accepted ? '已儲存選擇，請回原審核卡確認。'
+                    : '無法確認選擇，請從原卡重新查詢。';
+            } catch (_error) {
+                clear();
+                if (!scope.closed) status.textContent = '尚未取得保存結果，請從原卡查詢。';
+            }
+        });
+    }
+
     /** 以正式識別驗重，再將最少必要欄位轉成純文字，避免輸入內容成為網頁標記。 */
     function buildRegistrationReviewItems(win, rows) {
         const records = roleRecordIndex(rows, 128);
@@ -702,6 +795,7 @@
             if (find('role-member-search')) mountRoleAssignments(win, scope, find);
             if (find('admin-invite-issue')) mountAdminInvite(win, scope, find);
             await Promise.all([
+                find('registration-selection-form') ? mountRegistrationSelection(win, scope, find) : undefined,
                 mountSettingsCard(win, scope, identityCard(find)),
                 pastoral.mountPastoralTree(win, scope),
                 find('pastoral-layers-form') ? mountSettingsCard(win, scope, pastoralLayersCard(find)) : undefined,
@@ -709,7 +803,7 @@
             ]);
         } catch (_error) {
             if (!scope.closed) {
-                for (const id of ['settings-status', 'pastoral-status', 'pastoral-layers-status', 'blessing-status', 'roles-status', 'registration-review-status', 'admin-invite-status']) {
+                for (const id of ['settings-status', 'pastoral-status', 'pastoral-layers-status', 'blessing-status', 'roles-status', 'registration-review-status', 'registration-selection-status', 'admin-invite-status']) {
                     const status = find(id);
                     if (status) status.textContent = '無法開啟管理中心，請重新開啟此頁。';
                 }

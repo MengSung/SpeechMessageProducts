@@ -24,7 +24,7 @@ const reviewsEndpoint = '/api/gs2/admin/registration-reviews';
 const tag = '"' + 'a'.repeat(64) + '"';
 
 /** 建立單案控制環境，直接等待委派給真實控制器的事件處理。 */
-function createPage(t, saveStatus, blessingReplies, layerReplies, roleReplies, assignmentReplies, reviewReplies, adminInviteReplies) {
+function createPage(t, saveStatus, blessingReplies, layerReplies, roleReplies, assignmentReplies, reviewReplies, adminInviteReplies, selection) {
     const ids = ['settings-status', 'identity-form', 'church-name', 'theme-color', 'save-button',
         'reload-button', 'login-button'];
     if (blessingReplies) ids.push('blessing-form', 'blessing-status', 'blessing-save', 'blessing-reload',
@@ -53,6 +53,11 @@ function createPage(t, saveStatus, blessingReplies, layerReplies, roleReplies, a
         nodes['registration-review-status'] = {};
         nodes['registration-review-reload'] = {};
     }
+    if (selection) {
+        for (const id of ['registration-selection-form', 'registration-selection-contact',
+            'registration-selection-save', 'registration-selection-status'])
+            nodes[id] = { value: '', hidden: false, children: [], replaceChildren(...children) { this.children = children; } };
+    }
     const requests = [];
     const listeners = new Map();
     const timers = new Set();
@@ -66,6 +71,8 @@ function createPage(t, saveStatus, blessingReplies, layerReplies, roleReplies, a
     const win = {
         AbortController,
         crypto: webcrypto,
+        URLSearchParams,
+        location: { search: selection?.search ?? '' },
         setTimeout(callback, delay) {
             const timer = setTimeout(callback, delay);
             timers.add(timer);
@@ -82,6 +89,7 @@ function createPage(t, saveStatus, blessingReplies, layerReplies, roleReplies, a
         async fetch(url, init) {
             requests.push({ url, init });
             if (url === '/api/liff/config') return response(200, { liffId: 'offline' });
+            if (selection && url === selection.endpoint) return selection.replies.shift();
             const replies = (url === reviewsEndpoint ? reviewReplies : undefined) ?? assignmentReplies?.get(url) ?? adminInviteReplies?.get(url) ??
                 (url === blessingEndpoint ? blessingReplies : url === layersEndpoint ? layerReplies : url === rolesEndpoint ? roleReplies : null);
             if (replies) {
@@ -499,4 +507,29 @@ test('原邀請結果未確認後切換 LIFF 身分，原憑據不會送到新�
     assert.equal(page.nodes['admin-invite-issue'].disabled, true);
     assert.match(page.nodes['admin-invite-status'].textContent, /登入已失效/);
     assert.equal(page.requests.filter(request => request.url === adminInviteEndpoint).length, 1);
+});
+
+test('原卡明選必須主動指定唯一候選或新建，保存後只提示回原卡決定', async t => {
+    const id = '10000000-0000-4000-8000-000000000001';
+    const contact = '20000000-0000-4000-8000-000000000001';
+    const route = reviewsEndpoint + '/' + id + '/selection';
+    const selection = { endpoint: route, search: '?review=' + id, replies: [
+        response(200, { draftVersion: '9007199254740993', candidates: [{ id: contact, name: '合成會友', phoneSuffix: '123' }] }),
+        response(200, { selectionVersion: '12' })
+    ] };
+    const page = createPage(t, 200, null, null, null, null, null, null, selection);
+    await startSettingsPage(page.win);
+    const select = page.nodes['registration-selection-contact'];
+    const status = page.nodes['registration-selection-status'];
+    assert.equal(select.children.length, 3);
+    await page.event('registration-selection-form');
+    assert.equal(page.requests.filter(item => item.url === route).length, 1);
+    select.value = contact;
+    await page.event('registration-selection-form');
+    const posts = page.requests.filter(item => item.url === route && item.init.method === 'POST');
+    assert.equal(posts.length, 1);
+    assert.deepEqual(JSON.parse(posts[0].init.body), { draftVersion: '9007199254740993', contactId: contact, createNew: false });
+    assert.match(status.textContent, /回原審核卡/);
+    page.hide();
+    assert.deepEqual(select.children, []);
 });

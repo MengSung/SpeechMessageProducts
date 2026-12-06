@@ -4,7 +4,7 @@
 主要功能與流程：使用固定 Login Channel 驗證主體，依 C-048 用教會代碼核對同 Channel 配發後發短期票證。
 保存草稿時讀同主體的短期作業票證並解析有界表單。當次教會或配發失效時回相同的 403，不透露拒絕原因。
 只在權威服務確認草稿已保存時回應 202。管理中心清單以 F6、固定配發及即時 F8 查詢同 Channel 的待審摘要。
-管理員的明選以當次 F6、F8 與原審核正式 ID 交給固定用途選擇交易；只讀回選擇版次。
+管理員的候選查詢只讀原 F9 的當次正式快照。管理員的明選以當次 F6、F8 與原審核正式 ID 交給固定用途選擇交易；只讀回選擇版次。
 人工續辦只在正式同案交易已接入時啟用，僅接受原 F9、明選版次與固定決定。結果未明回查原案。
 本人資料由固定 F6 解析後交給短租約查詢本次 Contact，沒有路由或查詢參數選擇他人。
 使用邊界與維護：教會代碼僅供定位，保存表單不接受教會、Channel、主體或作業鍵。票證與個資只在當次請求使用，回應禁止快取。
@@ -56,6 +56,11 @@ internal static class RegisterEndpoints
             (Delegate)((HttpContext context) => ReadReviewQueueAsync(context,
                 context.RequestServices.GetService<RegistrationReviewQueue>())))
             .AddEndpointFilter<LiffAuthenticationFilter>();
+        endpoints.MapGet("/api/gs2/admin/registration-reviews/{approvalId:guid}/selection",
+            (Delegate)((HttpContext context) => ReadReviewSelectionAsync(context,
+                Guid.TryParse(context.Request.RouteValues["approvalId"] as string, out var approvalId) ? approvalId : Guid.Empty,
+                context.RequestServices.GetService<RegistrationReviewQueue>())))
+            .AddEndpointFilter<LiffAuthenticationFilter>();
         endpoints.MapPost("/api/gs2/admin/registration-reviews/{approvalId:guid}/selection",
             (Delegate)((HttpContext context) => SaveReviewSelectionAsync(context,
                 Guid.TryParse(context.Request.RouteValues["approvalId"] as string, out var approvalId) ? approvalId : Guid.Empty,
@@ -66,7 +71,7 @@ internal static class RegisterEndpoints
             (Delegate)((HttpContext context) => ResumeOriginalReviewAsync(context,
                 Guid.TryParse(context.Request.RouteValues["approvalId"] as string, out var approvalId) ? approvalId : Guid.Empty,
                 context.RequestServices.GetService<IAccessPolicy>(),
-                context.RequestServices.GetService<IRegistrationManualDecisionStore>())))
+                context.RequestServices.GetService<IRegistrationReviewDecisionStore>())))
             .AddEndpointFilter<LiffAuthenticationFilter>();
         endpoints.MapPost("/api/gs2/register/ticket", (Delegate)((HttpContext context) => IssueTicketAsync(context,
             context.RequestServices.GetRequiredService<LiffIdTokenVerifier>(),
@@ -99,6 +104,18 @@ internal static class RegisterEndpoints
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
         var cases = await queue.ReadAsync(actor, context.RequestAborted).ConfigureAwait(false);
         return cases is null ? Results.StatusCode(StatusCodes.Status403Forbidden) : Results.Ok(cases);
+    }
+
+    /// <summary>以同一 F6 actor 及當次 F8 權限讀正式候選。拒絕與來源不可用皆不發布候選。</summary>
+    internal static async Task<IResult> ReadReviewSelectionAsync(HttpContext context, Guid approvalId, RegistrationReviewQueue? queue)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (context.Items[LiffAuthenticationFilter.ActorItemKey] is not LiffActor actor)
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        if (queue is null)
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        var selection = await queue.ReadSelectionAsync(actor, approvalId, context.RequestAborted).ConfigureAwait(false);
+        return selection is null ? Results.StatusCode(StatusCodes.Status403Forbidden) : Results.Ok(selection);
     }
 
     /// <summary>
@@ -147,7 +164,7 @@ internal static class RegisterEndpoints
     /// 未知結果只回待對帳，入口不重送、不發憑證，也不呼叫 F9 通用決定。
     /// </summary>
     internal static async Task<IResult> ResumeOriginalReviewAsync(HttpContext context, Guid approvalId,
-        IAccessPolicy? access, IRegistrationManualDecisionStore? store)
+        IAccessPolicy? access, IRegistrationReviewDecisionStore? store)
     {
         context.Response.Headers.CacheControl = "no-store";
         var ct = context.RequestAborted;
@@ -344,6 +361,24 @@ internal sealed class RegistrationReviewQueue(IAccessPolicy access, MenuJobChann
         return authority.ResolveCurrent(scope, ct) == channel ? cases : null;
     }
 
+    /// <summary>選人與待審清單共用即時授權和配發查核。確認所有資料已脫離該次租約才回傳。</summary>
+    internal async Task<RegistrationSelectionSnapshot?> ReadSelectionAsync(LiffActor liff, Guid approvalId, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var actor = new Actor(liff.ContactId, liff.TenantId, GoodShepherd2Product.Name);
+        if (approvalId == Guid.Empty || !await CanReviewAsync(actor, ct).ConfigureAwait(false))
+            return null;
+        var scope = new JobScope(actor.Product, deployment.OrganizationId, actor.TenantId);
+        if (authority.ResolveCurrent(scope, ct) is not { } channel)
+            return null;
+        var selection = authority.WithCurrentChannel(scope, channel.Id, (service, current, token) =>
+            current == channel ? D365RegistrationDraftStore.ReadSelection(service, new InviteScope(actor.TenantId, current.Id),
+                approvalId, clock.GetUtcNow(), token) : null, ct);
+        if (selection is null || !await CanReviewAsync(actor, ct).ConfigureAwait(false))
+            return null;
+        return authority.ResolveCurrent(scope, ct) == channel ? selection : null;
+    }
+
     /// <summary>核對 C-049 的教會級 Update，較窄範圍與其他教會的授權均無法讀取清單。</summary>
     private async Task<bool> CanReviewAsync(Actor actor, CancellationToken ct) =>
         await access.AuthorizeAsync(actor, RegistrationReviewHandler.Feature, AccessOperation.Update,
@@ -377,9 +412,17 @@ internal enum RegistrationManualDecisionResult
     ReconciliationRequired
 }
 
-/// <summary>僅供管理中心的會友註冊原 F9 同案交易，不提供其他用途的決定入口。</summary>
-internal interface IRegistrationManualDecisionStore
+/// <summary>會友註冊專用的決定 owner，兩個信任入口共用同一原案交易及讀回。禁止提供通用免憑證決定。</summary>
+internal interface IRegistrationReviewDecisionStore
 {
+    /// <summary>
+    /// 接已驗簽的原卡、單次事件及正式操作者。在同案交易重驗原卡雜湊、原 Channel、當下綁定、
+    /// 教會級授權、保存的明選版次及原意圖。只有權威確認此單屬其他用途才能回空值，缺原案證明回拒絕。
+    /// 明確確認後才回結果，未知保留原意圖。憑證及事件值只借用至該次交易或對帳結束，禁止資料留存。
+    /// </summary>
+    Task<RegistrationManualDecisionResult?> ConfirmOriginalCardAsync(Actor actor, ApprovalDecisionInput input,
+        string channel, string subject, string eventId, CancellationToken ct);
+
     /// <summary>
     /// 從原單查回組織、教會、原 Channel、草稿、受限明選及權限。沿同一決定核心獨占提交決定、綁定、
     /// 唯一人工稽核、草稿終態及原宮格意圖。實作者管理租約與回覆遺失查回，不把權限重驗留在交易前。

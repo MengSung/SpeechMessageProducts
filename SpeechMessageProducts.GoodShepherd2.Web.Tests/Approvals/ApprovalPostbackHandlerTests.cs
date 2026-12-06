@@ -15,6 +15,7 @@ using SpeechMessage.Access;
 using SpeechMessage.Approvals;
 using SpeechMessageProducts.GoodShepherd2.Web.Approvals;
 using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
+using SpeechMessageProducts.GoodShepherd2.Web.Members;
 using SpeechMessageProducts.GoodShepherd2.Web.Webhooks.SpeechMessageOa;
 using Xunit;
 
@@ -52,6 +53,62 @@ public sealed class ApprovalPostbackHandlerTests
         using var json = JsonDocument.Parse(JsonSerializer.Serialize(new { webhookEventId = "f9-event-1", type = "postback", source = new { type = "user", userId = User }, postback = new { data = Data } }));
         await handler.HandleAsync(new WebhookEnvelope("2012804957", json.RootElement), default);
         service.VerifyAll(); resolver.VerifyAll(); gateway.VerifyAll();
+    }
+
+    /// <summary>已知會友註冊原卡由專用交易處理，確認後才能回覆；未明結果保留原案且零推播。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Handler_RegistrationUsesOnlyOriginalDecisionOwner(bool known)
+    {
+        var actor = new Actor(Guid.NewGuid(), Guid.NewGuid(), "GoodShepherd2");
+        Assert.True(ApprovalPostbackParser.TryParse(Data, out var input));
+        var approvals = new Mock<IApprovalService>(MockBehavior.Strict);
+        var resolver = new Mock<IApprovalActorResolver>(MockBehavior.Strict);
+        resolver.Setup(x => x.ResolveAsync(input.ApprovalId, "2012804957", User, default)).ReturnsAsync(actor);
+        var gateway = new Mock<ILinePushGateway>(MockBehavior.Strict);
+        if (known)
+            gateway.Setup(x => x.SendAsync(It.IsAny<PushScope>(), It.IsAny<IReadOnlyList<string>>(),
+                It.IsAny<IReadOnlyList<ISendMessage>>(), MessageCategory.Transactional, "wh-f9-event-1", default))
+                .ReturnsAsync(Accepted());
+        var decision = new RegistrationDecisionStore(actor, input, known);
+
+        using var json = Event();
+        var handler = new ApprovalPostbackHandler(approvals.Object, resolver.Object, gateway.Object, registration: decision);
+        await handler.HandleAsync(new WebhookEnvelope("2012804957", json.RootElement), default);
+
+        Assert.Equal(1, decision.Calls);
+        approvals.VerifyNoOtherCalls();
+        resolver.VerifyAll();
+        gateway.VerifyAll();
+        if (!known) gateway.VerifyNoOtherCalls();
+    }
+
+    /// <summary>每案持有單一原卡命令的測試替身，沒有跨事件資料或資源。</summary>
+    private sealed class RegistrationDecisionStore(Actor expected, ApprovalDecisionInput original, bool known)
+        : IRegistrationReviewDecisionStore
+    {
+        /// <summary>本案只交一次專用權威交易。</summary>
+        public int Calls { get; private set; }
+
+        /// <summary>核對已驗的事件範圍、原卡和當次操作者，持久提交由資料 owner 另驗。</summary>
+        public Task<RegistrationManualDecisionResult?> ConfirmOriginalCardAsync(Actor actor, ApprovalDecisionInput input,
+            string channel, string subject, string eventId, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            Assert.Equal(expected, actor);
+            Assert.Equal(original, input);
+            Assert.Equal("2012804957", channel);
+            Assert.Equal(User, subject);
+            Assert.Equal("f9-event-1", eventId);
+            Calls++;
+            return Task.FromResult<RegistrationManualDecisionResult?>(known ? RegistrationManualDecisionResult.Applied :
+                RegistrationManualDecisionResult.ReconciliationRequired);
+        }
+
+        /// <summary>本案只驗原簽章卡的分派，因此沒有管理中心請求。</summary>
+        public Task<RegistrationManualDecisionResult> ResumeAsync(Actor actor, Guid approvalId, long selectionVersion,
+            ApprovalDecision decision, CancellationToken ct) => throw new InvalidOperationException("不應改走人工續辦。");
     }
 
     /// <summary>無關事件、無效 ap、非 user 來源或重複巢狀屬性不觸發任何資料或推播操作。</summary>

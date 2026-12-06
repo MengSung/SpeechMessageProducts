@@ -5,6 +5,7 @@
 主要功能與流程：依序載入官方 LIFF SDK、共用頁面資源管理與設定控制器。表單只在權威資料讀取完成後顯示，
 由控制器回報儲存、失敗或版本衝突。權限管理支援查詢會友及角色，再提交同教會角色指派操作。
 第二位管理員邀請由管理員操作發碼，待同源權威回覆後才顯示明碼與效期，離頁由控制器清除。
+原註冊卡可開啟同案明選區塊，由已驗連線取得候選並保存。審核決定仍在原卡進行。
 使用邊界與維護：靜態頁面不判斷權限、不從網址取得教會，也不保存登入或設定資料。伺服器的 LIFF 及 F8
 決定讀寫權限。頁面載入與離頁清理由設定控制器管理，應以離線互動測試和實際手機驗收分別驗證。
 -->
@@ -148,6 +149,12 @@
             <button id="registration-review-reload" type="button" class="secondary" disabled>查詢待審案件</button>
             <p id="registration-review-status" class="settings-feedback" role="status"></p>
             <ul id="registration-review-list" aria-label="待審案件"></ul>
+            <form id="registration-selection-form" hidden>
+                <label for="registration-selection-contact">會友綁定</label>
+                <select id="registration-selection-contact" required></select>
+                <button id="registration-selection-save" type="submit" disabled>儲存選擇</button>
+            </form>
+            <p id="registration-selection-status" class="settings-feedback" role="status"></p>
         </section>
     </main>
 </body>
