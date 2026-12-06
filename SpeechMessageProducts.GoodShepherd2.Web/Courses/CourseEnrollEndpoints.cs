@@ -5,7 +5,7 @@
  * 回應只含當次操作資料，以 no-store 傳送。範圍錯誤、重複課程主鍵及不完整回執不發布。
  * 使用邊界與維護：教會、頻道、Contact 及金額不由瀏覽器傳入。未裝配權威資料端時停止在 HTTP 邊界。
  * SDK 借用由 F3 處理，本檔只保存當次脫離式結果，等候所有依賴及取消，無跨請求快取或背景工作。
- * 合成 Kestrel 驗匿名拒絕、兩教會隔離、滿額與原案重播。測試無實際金流。
+ * 已保存的付費報名以同一原報名及期限安排 F4，失敗不發布已排程訊息。合成 Kestrel 驗匿名拒絕、兩教會隔離與原案重播。測試無實際金流。
  */
 using SpeechMessage.Access;
 using SpeechMessage.Liff.AspNetCore;
@@ -71,13 +71,21 @@ internal static class CourseEnrollEndpoints
         if (context.RequestServices.GetService<ICourseEnrollmentStore>() is not { } store)
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
 
+        var expiry = context.RequestServices.GetService<CourseExpiryScheduling>();
         var result = await new EnrollmentService(store).EnrollAsync(scope, courseId, clock.UtcNow,
-            context.RequestAborted).ConfigureAwait(false);
+            context.RequestAborted, canScheduleUnpaidExpiry: expiry is not null).ConfigureAwait(false);
+        if (result.Enrollment is { FeeTwd: > 0, Status: CourseEnrollmentStatus.Unpaid } payment)
+        {
+            if (expiry is null)
+                return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+            await expiry.ScheduleAsync(payment, context.RequestAborted).ConfigureAwait(false);
+        }
         return result.Outcome switch
         {
             EnrollmentOutcome.Enrolled when result.Enrollment is { } row =>
                 Results.Ok(new { enrollmentId = row.Id, status = row.Status.ToString(), row.FeeTwd }),
             EnrollmentOutcome.CapacityReached => Results.Conflict(new { message = result.Reason }),
+            EnrollmentOutcome.PaymentUnavailable => Results.StatusCode(StatusCodes.Status503ServiceUnavailable),
             _ => Results.NotFound()
         };
     }

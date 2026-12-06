@@ -60,7 +60,10 @@ public enum EnrollmentOutcome
     /// <summary>同教會且仍開放，但已無可用席次。</summary>
     CapacityReached,
     /// <summary>找不到符合組織或開放條件的課程。</summary>
-    Unavailable
+    Unavailable,
+
+    /// <summary>付費課程的權威回收機制未啟用，沒有建立新報名或新收費單。</summary>
+    PaymentUnavailable
 }
 
 /// <summary>報名的穩定結果或可對本人顯示的業務訊息。</summary>
@@ -86,9 +89,9 @@ public interface ICourseEnrollmentStore
 /// <summary>兩個入口共用的報名服務。只消費正式身分及權威資料端的快照，不保存跨請求狀態。</summary>
 public sealed class EnrollmentService(ICourseEnrollmentStore store)
 {
-    /// <summary>先查原報名，再依課程狀態和名額嘗試建立。重送與並行結果沿資料庫權威版本查回。</summary>
+    /// <summary>先查原報名，再依課程狀態和名額嘗試建立。重送與並行結果沿資料庫權威版本查回。付費新案必須已有到期回收能力。</summary>
     public async Task<EnrollmentResult> EnrollAsync(CourseMemberScope member, Guid courseId,
-        DateTimeOffset utcNow, CancellationToken ct)
+        DateTimeOffset utcNow, CancellationToken ct, bool canScheduleUnpaidExpiry = true)
     {
         ct.ThrowIfCancellationRequested();
         if (member is null || member.ChurchId == Guid.Empty || member.ChannelId == Guid.Empty ||
@@ -110,6 +113,9 @@ public sealed class EnrollmentService(ICourseEnrollmentStore store)
                 return Unavailable();
             if (snapshot.Occupied >= snapshot.Course.Capacity)
                 return new(EnrollmentOutcome.CapacityReached, null, "課程名額已滿。");
+
+            if (snapshot.Course.FeeTwd > 0 && !canScheduleUnpaidExpiry)
+                return new(EnrollmentOutcome.PaymentUnavailable, null, null);
 
             var candidate = CreateEnrollment(member, snapshot.Course);
             var committed = await store.TryCreateAsync(snapshot, candidate, utcNow, ct).ConfigureAwait(false);
