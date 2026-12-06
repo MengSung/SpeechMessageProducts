@@ -32,3 +32,9 @@
 ## 生日祝福先行模擬（步驟 6）
 
 2026-12-06 19:51 Asia/Taipei (UTC+08:00)｜已按線 B G2-4 併入的程式重跑祝福規劃、年度原意圖、同教會名單、本人開啟、無綁定與實際 F4 組合入口的離線案例。Core 28／28、Web 5／5。未送真實 LINE。正式同輪三人、唯一原作業回執及當次教會設定讀回仍待。回執 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/m3-greeting-rehearsal-20261206/verification.json，SHA-256 439237E46766695FA7882D60EB8CB67A53BD91360A26A4F6A652056F17F3127F。
+
+## G2-5 合併後的同版先行回合
+
+2026-12-06 21:00 Asia/Taipei (UTC+08:00)｜以正式整合 9f92d977c 的 G2-5 課程加線 A 同程式的 G2-6 奉獻候選及線 C 三組測試，隔離版 50e82ae7d 合跑。Web 7／7，含十人簽到、兩組週報及未回報組、同原案關懷與祝福、四案三席及同回覆的逾期回補、奉獻及財務路由。Core net48 與 net10.0 各 16／16，涵蓋原單查詢、同一已驗回呼、現金代登、唯一財務核銷、隔離與年度報表。
+
+G2-6 仍在線 A 整合窗口。正式模擬回合從該包推送後的整合版本開始，保留同版部署回執、同輪合成／實機資源基線及逐鍵回收。真實沙箱、LINE 與手機沒有在本次先行回合觸發。證據 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/m3-g25-merged-g26-rehearsal-50e82ae7d。Core 日誌 SHA-256 1788932B63AF7117C276ACDBF81322ABC3AEB492F3002794D2DA2366F79E5E1B，Web 日誌 SHA-256 1A5BE7D8C3CA17DA8B79484579B67F54DA15D05BF38699AD494EA900F111AEA9。
