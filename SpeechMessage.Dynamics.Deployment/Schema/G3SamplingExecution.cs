@@ -2,7 +2,8 @@
 檔案整體說明
 目的與定位：第 11 階段最小 DateOnly 取樣的離線執行邊界。每次在同一組織獨占租約中，只送一筆
 原核定建立，再保全 SDK 正式回應、兩來源快照和可重播的完成收據。
-主要流程：先在機器共享鎖之下保全原計畫、雙來源基準及 InFlight。SDK 返回後先落正式 ID，
+主要流程：先在機器共享鎖之下保全原計畫、雙來源基準及 InFlight。5bbd7278 的本次專用續作另
+比對八份釘選原件、同鎖鮮讀及當次雙來源 UI，續作收據只寫新的子目錄。SDK 返回後先落正式 ID，
 再保全並驗完整雙來源，最後寫完成點。第二步必須重驗原件和鎖內最新讀回，只用同輪正式表 ID。
 使用邊界與維護：專用共享目錄跨工作樹阻擋舊樣本及其他操作 ID 重送；已發送的不確定狀態
 不自動修復或刪除。SDK 與讀回由受信任的外層供應，實機仍須核定環境鎖、完整 SDK 投影及 UI
@@ -36,7 +37,7 @@ internal static class G3SamplingExecution
     /// <summary>單一命令借用的 SDK 邊界。外層須先驗組織、服務身分及環境鎖，讀回不得包含不完整投影。</summary>
     internal sealed class Transport(Func<CancellationToken, Flow.Readback> read,
         Func<OrganizationRequest, Guid?, CancellationToken, OrganizationResponse> send, Action release,
-        Action<CancellationToken>? validateUi = null) : IDisposable
+        Action<CancellationToken>? validateUi = null, Func<CancellationToken, UiViewScope>? captureUi = null) : IDisposable
     {
         private Action? releaseTransport = release;
 
@@ -49,6 +50,9 @@ internal static class G3SamplingExecution
 
         /// <summary>獨立核對既有 UI。寫後等原始雙來源關閉才驗，避免 UI 漂移遮蔽同輪證據。</summary>
         internal void ValidateUi(CancellationToken ct) => validateUi?.Invoke(ct);
+
+        /// <summary>續作需保存各自完整 UI 來源，只有實際雙來源讀回可供持久化。</summary>
+        internal UiViewScope CaptureUi(CancellationToken ct) => captureUi?.Invoke(ct) ?? throw Invalid();
 
         /// <summary>確定釋放 SDK 資源，重複釋放不重入外層 owner。</summary>
         public void Dispose() => Interlocked.Exchange(ref releaseTransport, null)?.Invoke();
@@ -68,21 +72,44 @@ internal static class G3SamplingExecution
         TimeSpan lockTimeout, Guid operationId, SchemaPlan plan, Func<Transport> open, CancellationToken ct) =>
         Execute(repositoryRoot, organizationRoot, sharedLockDirectory, lockTimeout, operationId, plan, open, null, true, ct);
 
+    /// <summary>
+    /// 只續作指定事件的原始日期欄。在同一機器鎖及租約內，重驗原件、先保存鮮讀和這次 UI，
+    /// 再送同 ID 的原操作。新子目錄存在即停止，包含首寫前故障也需明確回收，避免誤發。
+    /// </summary>
+    internal static string ExecuteRecovery(string repositoryRoot, string organizationRoot, string sharedLockDirectory,
+        TimeSpan lockTimeout, Func<G3SamplingRecovery.Approved, Transport> open, CancellationToken ct)
+    {
+        using var writeLease = Acquire(organizationRoot, sharedLockDirectory, lockTimeout, ct);
+        var original = Path.Combine(sharedLockDirectory, G3SamplingRecovery.SourceDirectory);
+        var approval = G3SamplingRecovery.ReadApproval(repositoryRoot, original, ct);
+        var directory = Path.Combine(original, G3SamplingRecovery.ReceiptDirectory);
+        using var transport = open(approval);
+        var current = transport.Read(ct);
+        G3SamplingRecovery.RequireCurrent(current, ct);
+        var beforeUi = transport.CaptureUi(ct);
+        PersistReadback(directory, "before-column", current, ct);
+        Persist(directory, "before-column-ui.json", beforeUi, ct);
+        var parentId = approval.Journal.Table!.EntityId;
+        var ids = SendColumn(directory, approval.Journal, approval.Selection, parentId, transport, ct);
+        ct.ThrowIfCancellationRequested();
+        var column = transport.Read(ct);
+        PersistReadback(directory, "column", column, ct);
+        var afterUi = transport.CaptureUi(ct);
+        Persist(directory, "column-ui.json", afterUi, ct);
+        UiViewDeployment.CheckUnchangedPublicationScope(beforeUi, afterUi, ct);
+        var verified = G3SamplingRecovery.VerifyColumn(repositoryRoot, approval, column, ids.ColumnId, ct);
+        var checkpoint = Anchor(verified);
+        Persist(directory, "column-checkpoint.json", checkpoint, ct);
+        return checkpoint.JournalSha256;
+    }
+
     /// <summary>在開啟 SDK 前取得舊有機器與工作樹組織寫鎖，租約全程由同一次命令持有。</summary>
     private static Completion Execute(string repositoryRoot, string organizationRoot, string sharedLockDirectory,
         TimeSpan lockTimeout, Guid operationId, SchemaPlan plan, Func<Transport> open, Completion? previous, bool entireSample, CancellationToken ct)
     {
-        ct.ThrowIfCancellationRequested();
-        var local = Path.TrimEndingDirectorySeparator(Path.GetFullPath(organizationRoot));
-        var shared = Path.GetFullPath(sharedLockDirectory);
-        if (plan.Organization != Organization || Path.GetFileName(local) != Organization || operationId == Guid.Empty)
-            throw Invalid();
-        SchemaDeploymentCli.EnsureNoLinks(local);
-        SchemaDeploymentCli.EnsureNoLinks(shared);
-        SchemaDeploymentCli.EnsureNoLinks(Path.Combine(local, ".deployment-write.lock"));
-        SchemaDeploymentCli.EnsureNoLinks(Path.Combine(shared, Organization + ".lock"));
-        using var writeLease = OrganizationWriteLock.Acquire(local, lockTimeout, shared, ct);
-        var directory = Path.Combine(shared, ScopeDirectory);
+        if (plan.Organization != Organization || operationId == Guid.Empty) throw Invalid();
+        using var writeLease = Acquire(organizationRoot, sharedLockDirectory, lockTimeout, ct);
+        var directory = Path.Combine(sharedLockDirectory, ScopeDirectory);
         SchemaDeploymentCli.EnsureNoLinks(directory);
         if (previous == null)
         {
@@ -101,6 +128,20 @@ internal static class G3SamplingExecution
         VerifyPrevious(directory, plan, operationId, previous, ct);
         using var continued = open();
         return Continue(repositoryRoot, directory, plan, previous, continued, ct);
+    }
+
+    /// <summary>共同先驗組織根與連結，再取得同一組織的本工作樹及機器寫入鎖。</summary>
+    private static OrganizationWriteLock Acquire(string organizationRoot, string sharedLockDirectory, TimeSpan timeout, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var local = Path.TrimEndingDirectorySeparator(Path.GetFullPath(organizationRoot));
+        var shared = Path.GetFullPath(sharedLockDirectory);
+        if (Path.GetFileName(local) != Organization) throw Invalid();
+        SchemaDeploymentCli.EnsureNoLinks(local);
+        SchemaDeploymentCli.EnsureNoLinks(shared);
+        SchemaDeploymentCli.EnsureNoLinks(Path.Combine(local, ".deployment-write.lock"));
+        SchemaDeploymentCli.EnsureNoLinks(Path.Combine(shared, Organization + ".lock"));
+        return OrganizationWriteLock.Acquire(local, timeout, shared, ct);
     }
 
     /// <summary>在鎖內重驗當前雙來源，下一步只能使用這輪同表回應的身分。</summary>
@@ -163,16 +204,7 @@ internal static class G3SamplingExecution
         G3DateOnlySampling.Selection selection, Guid parentId, Transport transport, CancellationToken ct)
     {
         var journal = previous.Journal;
-        var request = new CreateAttributeRequest
-        {
-            EntityName = selection.Entity.LogicalName, SolutionUniqueName = Solution,
-            Attribute = SchemaDeploymentEngine.Attribute(selection.Field, selection.Entity.Audit, selection.LanguageCode)
-        };
-        transport.ValidateUi(ct);
-        Persist(directory, "column-in-flight.json", Anchor(journal with { ColumnStatus = Flow.Status.InFlight }), ct);
-        var response = transport.Send(request, parentId, ct) as CreateAttributeResponse ?? throw Invalid();
-        var ids = new CreatedColumn(journal.Before.OperationId, journal.Before.PlanSha256, parentId, response.AttributeId);
-        Persist(directory, "column-response.json", ids, CancellationToken.None);
+        var ids = SendColumn(directory, journal, selection, parentId, transport, ct);
         ct.ThrowIfCancellationRequested();
         var column = transport.Read(ct);
         var fingerprint = Flow.Fingerprint(column, ct);
@@ -184,6 +216,23 @@ internal static class G3SamplingExecution
             previous.AfterTable, column, column, ct);
         Persist(directory, "column-checkpoint.json", anchor, ct);
         return new(complete, anchor.JournalSha256, previous.Before, previous.AfterTable, column);
+    }
+
+    /// <summary>正式回應在取消之前保全，當前組織及原父表都由外層同鎖驗證。</summary>
+    private static CreatedColumn SendColumn(string directory, Flow.Journal journal, G3DateOnlySampling.Selection selection,
+        Guid parentId, Transport transport, CancellationToken ct)
+    {
+        var request = new CreateAttributeRequest
+        {
+            EntityName = selection.Entity.LogicalName, SolutionUniqueName = Solution,
+            Attribute = SchemaDeploymentEngine.Attribute(selection.Field, selection.Entity.Audit, selection.LanguageCode)
+        };
+        transport.ValidateUi(ct);
+        Persist(directory, "column-in-flight.json", Anchor(journal with { ColumnStatus = Flow.Status.InFlight }), ct);
+        var response = transport.Send(request, parentId, ct) as CreateAttributeResponse ?? throw Invalid();
+        var ids = new CreatedColumn(journal.Before.OperationId, journal.Before.PlanSha256, parentId, response.AttributeId);
+        Persist(directory, "column-response.json", ids, CancellationToken.None);
+        return ids;
     }
 
     /// <summary>
@@ -248,6 +297,9 @@ internal static class G3SamplingExecution
         SchemaDeploymentCli.EnsureNoLinks(path);
         UiMetadataBaselineFile.VerifySha256(path, EvidenceHash(value), ct);
     }
+
+    /// <summary>比較與原來源檔完全相同的規劃、wire 和容量純值，不將來源重寫至原件。</summary>
+    internal static string SourceEvidenceHash(Flow.Source source) => EvidenceHash(Evidence(source));
 
     /// <summary>從本輪期望純值計算與 SchemaFiles.WriteNew 完全相同的 UTF-8 與行尾雜湊。</summary>
     private static string EvidenceHash<T>(T value)

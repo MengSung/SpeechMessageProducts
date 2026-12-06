@@ -6,7 +6,8 @@
  * 主要流程：先建立只含 G1 查閱目標和 G2 鍵狀態的操作內快照，再由正式規劃器與引擎產生及套用。
  * 故障注入在最後發布比較時修改新欄摘要，或增加未知原生 UI。預期保存寫前證據並拒絕 PublishXml。
  * 隔離與生命週期：每案只擁有一個隔離的暫存目錄和兩個同步替身，無 D365、網路、秘密或業務資料。
- * 另以原 plan 和前基線驗取樣 CLI 的固定兩步；測試 connector 必須維持零呼叫，證據只寫入獨有目錄。
+ * 另以原 plan 和前基線驗取樣 CLI 的固定兩步；續作另讀八份實測唯讀原件，將寫入證據限定於暫存副本。
+ * 注入原證據微改、無法解釋的 DateOnly wire 及舊操作重跑，確認不作誤寫或刪除現場原件。
  * 驗收結束先清回呼及純值再清除本案目錄。正向回歸只證明協議與同形輸入，真實伺服器預設仍須實機證據。
  */
 using System;
@@ -376,6 +377,135 @@ public sealed class G3Phase11DeploymentTests
         /// <summary>取樣不得移除現存關聯。</summary>
         public void Disassociate(string entityName, Guid entityId, Relationship relationship, EntityReferenceCollection relatedEntities) =>
             throw new NotSupportedException();
+    }
+
+    /// <summary>用機器共享八份唯讀實測證據走真正 CLI，續作離線計畫只留下原日期欄與原父表 ID。</summary>
+    [G3RecoveryEvidenceFact]
+    public void G3_Recovery_Dry_Plan_Replays_The_Exactly_Approved_Native_Changes()
+    {
+        using var fixture = new Fixture();
+        using var output = new StringWriter();
+        var connector = new ForbiddenConnector();
+        var diagnostics = new List<Exception>();
+
+        Assert.Equal(0, DeploymentCli.Run(["plan", "--org", "goodshepherd20", "--phase", "11-dateonly-recovery-5bbd7278"],
+            connector, output, diagnostics.Add, artifactRoot: fixture.Root));
+        Assert.Equal(0, connector.ConnectionAttempts);
+        Assert.Empty(diagnostics);
+        var path = Assert.Single(Directory.GetFiles(fixture.Root, "g3-sampling-recovery-plan.json", SearchOption.AllDirectories));
+        using var review = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(path));
+        var evidence = review.RootElement;
+        Assert.Equal(new Guid("5bbd7278-477a-4bc0-a4c7-9182bae879e7"), evidence.GetProperty("operationId").GetGuid());
+        Assert.Equal(new Guid("cc628228-6bf1-f111-8cd3-00155d007916"), evidence.GetProperty("parentEntityId").GetGuid());
+        Assert.Equal(new Guid("cd628228-6bf1-f111-8cd3-00155d007916"), evidence.GetProperty("primaryAttributeId").GetGuid());
+        var operation = Assert.Single(evidence.GetProperty("operations").EnumerateArray());
+        Assert.Equal("CreateAttribute", operation.GetProperty("kind").GetString());
+        Assert.Equal("new_startdate", operation.GetProperty("name").GetString());
+    }
+
+    /// <summary>封存本機原件到測試獨有目錄，合成 SDK 僅收到一次原欄寫入，重送與不同投影均拒絕。</summary>
+    [G3RecoveryEvidenceFact]
+    public void G3_Recovery_Uses_Official_Parent_And_Preserves_All_Readbacks_Before_Write_Or_Replay()
+    {
+        using var fixture = new Fixture();
+        var shared = Path.Combine(fixture.Root, "shared");
+        var original = Path.Combine(shared, G3SamplingRecovery.SourceDirectory);
+        Directory.CreateDirectory(original);
+        var authority = Path.Combine(DeploymentCli.GetSharedOrganizationLockDirectory(), G3SamplingRecovery.SourceDirectory);
+        foreach (var file in Directory.GetFiles(authority))
+            File.Copy(file, Path.Combine(original, Path.GetFileName(file)));
+        var root = DeploymentCli.FindRepositoryRoot();
+        var receipt = Path.Combine(original, G3SamplingRecovery.ReceiptDirectory);
+        var originalResponseFile = Path.Combine(original, "table-response.json");
+        var responseBytes = File.ReadAllBytes(originalResponseFile);
+        File.AppendAllText(originalResponseFile, " ");
+        Assert.Throws<InvalidDataException>(() => G3SamplingRecovery.ReadApproval(root, original, default));
+        File.WriteAllBytes(originalResponseFile, responseBytes);
+
+        var calls = 0;
+        var releases = 0;
+        var opened = 0;
+        var fieldId = new Guid("29557813-5344-4bdc-b7c2-8640d2578b3c");
+        var ui = new UiViewScope(Guid.Empty, "", Guid.Empty, [], [], []);
+        string Run() => G3SamplingExecution.ExecuteRecovery(root, Path.Combine(fixture.Root, "goodshepherd20"), shared,
+            TimeSpan.Zero, approval =>
+            {
+                opened++;
+                var ready = approval.ObservedTable;
+                var column = SynthesizedRecoveryColumn(approval, fieldId, unexpectedWire: false);
+                var unknown = SynthesizedRecoveryColumn(approval, fieldId, unexpectedWire: true);
+                Assert.Throws<InvalidDataException>(() => G3SamplingRecovery.VerifyColumn(root, approval, unknown, fieldId, default));
+                var mutated = ready.Working with { Metadata = ready.Working.Metadata with { Version = "9.1.1" } };
+                Assert.Throws<InvalidDataException>(() => G3SamplingRecovery.RequireCurrent(ready with { Working = mutated }, default));
+                return new(_ =>
+                {
+                    if (calls == 0) return ready;
+                    Assert.True(File.Exists(Path.Combine(receipt, "column-response.json")));
+                    return column;
+                }, (request, parentId, _) =>
+                {
+                    Assert.Equal(new Guid("cc628228-6bf1-f111-8cd3-00155d007916"), parentId);
+                    var date = Assert.IsType<DateTimeAttributeMetadata>(Assert.IsType<CreateAttributeRequest>(request).Attribute);
+                    Assert.Equal("new_startdate", date.SchemaName);
+                    Assert.Equal("DateOnly", date.DateTimeBehavior.Value);
+                    Assert.Equal(DateTimeFormat.DateOnly, date.Format);
+                    Assert.True(File.Exists(Path.Combine(receipt, "before-column-published.json")));
+                    Assert.True(File.Exists(Path.Combine(receipt, "before-column-working.json")));
+                    Assert.True(File.Exists(Path.Combine(receipt, "before-column-ui.json")));
+                    Assert.True(File.Exists(Path.Combine(receipt, "column-in-flight.json")));
+                    calls++;
+                    return new CreateAttributeResponse { Results = { ["AttributeId"] = fieldId } };
+                }, () => releases++, captureUi: _ => ui);
+            }, default);
+
+        Assert.Equal(64, Run().Length);
+        Assert.Throws<InvalidDataException>(() => Run());
+        Assert.Equal(1, opened);
+        Assert.Equal(1, calls);
+        Assert.Equal(1, releases);
+        Assert.Equal(responseBytes, File.ReadAllBytes(originalResponseFile));
+        foreach (var file in new[] { "column-published.json", "column-working.json", "column-ui.json", "column-checkpoint.json" })
+            Assert.True(File.Exists(Path.Combine(receipt, file)));
+    }
+
+    /// <summary>在本案合成 SDK 的工作來源回傳核定新欄；可注入額外屬性驗未知 wire 不會產生完成收據。</summary>
+    private static G3SamplingContinuation.Readback SynthesizedRecoveryColumn(G3SamplingRecovery.Approved approval,
+        Guid fieldId, bool unexpectedWire)
+    {
+        const string tableName = "new_blockeddate";
+        const string fields = tableName + ".Attributes";
+        var readback = approval.ObservedTable;
+        var snapshot = readback.Working.Metadata;
+        var wire = new Dictionary<string, UiMetadataPublicationGuard.Scalar>(readback.Working.Wire.Values, StringComparer.Ordinal);
+        var selected = approval.Selection;
+        var delta = new UiMetadataPublicationGuard.SchemaDelta();
+        delta.Add(delta.CaptureAttribute(tableName, SchemaDeploymentEngine.Attribute(selected.Field, true, selected.LanguageCode), default),
+            fieldId);
+        var fieldRoot = fields + "[id:" + fieldId.ToString("D") + "]";
+        foreach (var pair in delta.Additions.Single().Values) wire.Add(fieldRoot + pair.Key, pair.Value);
+        if (unexpectedWire) wire[fieldRoot + ".EntityLogicalName"] = new("System.String", tableName);
+        var sample = snapshot.Entities.Single(row => row.LogicalName == tableName);
+        var field = new SchemaFieldState(fieldId, "new_startdate", "datetime", null, "ApplicationRequired", false,
+            [], "DateOnly", "DateOnly", [], false, true);
+        wire[fields] = new("Collection", sample.Fields.Count + 1);
+        var schema = snapshot with
+        {
+            Entities = snapshot.Entities.Select(row => row.LogicalName == tableName
+                ? row with { Fields = row.Fields.Append(field).OrderBy(item => item.LogicalName, StringComparer.Ordinal).ToArray() }
+                : row).ToArray()
+        };
+        return new(readback.Published, new(schema, new(wire)));
+    }
+
+    /// <summary>只有明確啟用時才讀本機實測證據，外部測試環境仍以獨立的合成案例驗證。</summary>
+    public sealed class G3RecoveryEvidenceFactAttribute : FactAttribute
+    {
+        /// <summary>實測模式只讀固定證據根，沒有 SDK 或扣款／資料寫入權限。</summary>
+        public G3RecoveryEvidenceFactAttribute()
+        {
+            if (Environment.GetEnvironmentVariable("GS2_G3_RECOVERY_EVIDENCE") != "1")
+                Skip = "Original local G3 incident evidence was not requested.";
+        }
     }
 
     /// <summary>離線命令不應取得服務。故障注入會在意外連線的第一步留下決定性計數。</summary>

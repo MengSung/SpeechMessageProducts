@@ -3,7 +3,8 @@
 目的與定位：部署工具 G3-0 DateOnly 取樣的 SDK 轉接器，只在已保全計畫、取得本機兩種鎖且
 明確識別 goodshepherd20 時開啟命令獨享租約。以已發布第 10 階段的完整驗收做前置守門。
 主要流程：由同一租約讀雙來源全組織規劃資料、四個既有查閱端點及樣本表完整 SDK 投影。
-既有表的表單和檢視先驗雙來源等值，再逐階段與首寫前純值比對。寫入只有本輪建表與日期欄。
+既有表的表單和檢視先驗雙來源等值，再逐階段與首寫前純值比對。單次續作也納入已存在的樣本表
+原生 UI；這是續作當輪基準。寫入只有本輪建表與日期欄。
 信任邊界：外層程序先依 02 §5.1 建立鎖，本檔僅借用固定名稱、固定工作包的現場鎖；共享鎖
 是工作線互斥，須由部署人員另行保證 CRM 管理途徑遵守隔離。同一連線讀回組織正式 ID。
 生命週期：環境鎖借用期間禁止其他 writer 或刪除，租約在組織鎖之前確定歸還。同步 SDK 返回
@@ -66,7 +67,8 @@ internal static class G3SamplingSdk
     /// 開立單次租約，先驗正式組織 ID 與已發布 phase 10。取得失敗時由此處歸還，成功時移交取樣 owner。
     /// </summary>
     internal static G3SamplingExecution.Transport Open(IOrganizationConnector connector, OrganizationDefinition target,
-        OrganizationCatalog catalog, string repositoryRoot, string workspace, SchemaPlan plan, Guid organizationId, CancellationToken ct)
+        OrganizationCatalog catalog, string repositoryRoot, string workspace, SchemaPlan plan, Guid organizationId, CancellationToken ct,
+        SchemaSnapshot? originalBefore = null)
     {
         ct.ThrowIfCancellationRequested();
         if (target is not { Name: "goodshepherd20", Kind: "test" } || plan.Organization != target.Name ||
@@ -86,7 +88,7 @@ internal static class G3SamplingSdk
                 .Verify(SchemaFiles.LoadG2ProductPhase(repositoryRoot), ct);
             if (phase10.Operations.Count != 0 || phase10.PendingKeys.Count != 0 || phase10.Ui?.Changes != 0)
                 throw Unproven();
-            return CreateTransport(service, target, repositoryRoot, plan, lease.Dispose);
+            return CreateTransport(service, target, repositoryRoot, plan, lease.Dispose, originalBefore);
         }
         catch
         {
@@ -100,12 +102,12 @@ internal static class G3SamplingSdk
     /// 兩來源在同一同步命令內捕捉，任何未知投影都停止，不轉嫁 SDK 資源所有權。
     /// </summary>
     internal static G3SamplingExecution.Transport CreateTransport(IOrganizationService service, OrganizationDefinition target,
-        string repositoryRoot, SchemaPlan plan, Action dispose)
+        string repositoryRoot, SchemaPlan plan, Action dispose, SchemaSnapshot? originalBefore = null)
     {
         UiViewScope? uiBaseline = null;
         string[]? existingNames = null;
         Guid? verifiedParentId = null;
-        return new(Read, Send, dispose, ValidateUi);
+        return new(Read, Send, dispose, token => _ = CaptureUi(token), CaptureUi);
 
         Flow.Readback Read(CancellationToken ct)
         {
@@ -117,8 +119,10 @@ internal static class G3SamplingSdk
             if (existingNames is null)
             {
                 G3ProductPhase.RequireBaseline(published);
-                UiViewDeployment.Validate(service, SchemaFiles.LoadG3ProductPhase(repositoryRoot), working, plan.Ui, ct);
-                existingNames = working.Entities.Select(entity => entity.LogicalName).Where(G3ProductPhase.IsExistingTarget).ToArray();
+                UiViewDeployment.Validate(service, SchemaFiles.LoadG3ProductPhase(repositoryRoot), originalBefore ?? working, plan.Ui, ct);
+                existingNames = working.Entities.Select(entity => entity.LogicalName)
+                    .Where(name => G3ProductPhase.IsExistingTarget(name) || originalBefore is not null && name == G3DateOnlySampling.Table)
+                    .ToArray();
                 uiBaseline = ReadUi(existingNames, ct);
             }
 
@@ -145,15 +149,17 @@ internal static class G3SamplingSdk
             return service.Execute(request);
         }
 
-        void ValidateUi(CancellationToken ct)
+        UiViewScope CaptureUi(CancellationToken ct)
         {
             if (existingNames is null || uiBaseline is null) throw Unproven();
-            UiViewDeployment.CheckUnchangedPublicationScope(uiBaseline, ReadUi(existingNames, ct), ct);
+            var current = ReadUi(existingNames, ct);
+            UiViewDeployment.CheckUnchangedPublicationScope(uiBaseline, current, ct);
+            return current;
         }
 
         UiViewScope ReadUi(string[] names, CancellationToken ct)
         {
-            if (names.Length != 4) throw Unproven();
+            if (names.Length != (originalBefore is null ? 4 : 5)) throw Unproven();
             var scope = UiViewDeployment.ReadPublicationScope(service, names, ct);
             UiPublishScope.Check(UiViewDeployment.Pending(scope), Array.Empty<Guid>());
             return scope;

@@ -11,6 +11,7 @@
  * goodshepherd20 的 --phase 11 與 --phase 11-readonly 可執行固定只新增方案的 plan／verify。
  * --phase 11-dateonly-sampling 用原核定 plan 與 before 離線列出兩筆診斷取樣。apply 另驗精確計畫雜湊、
  * 02 §5.1 環境鎖、組織鎖、已發布 phase 10 與 UI／metadata 雙來源。只取樣，執行及續作證據保留於機器共享目錄。
+ * --phase 11-dateonly-recovery-5bbd7278 專供已回執事件，餘下唯一日期欄須驗八份原件、鮮讀、UI 及兩把寫鎖。
  * G3 新元件完整 wire 參照補齊前，--phase 11 apply 在連線和取得寫入鎖之前拒絕。
  * G4 的 --phase 12-platform 限三個核定測試組織，--phase 12-lifecycle 限 goodshepherd20。
  * 兩個清單與計畫各自驗證。套用在讀取計畫、開啟連線或取得寫入鎖之前拒絕。
@@ -79,6 +80,9 @@ internal static class SchemaDeploymentCli
             if (planPath is not null) EnsureNoLinks(planPath);
             if (beforePath is not null) EnsureNoLinks(beforePath);
             EnsureNoLinks(organizationArtifacts);
+            if (phase == G3SamplingRecovery.Phase)
+                return RunG3Recovery(command, root, organizationArtifacts, target, catalog, connector, output,
+                    writeLockTimeout, cancellationToken);
             if (phase == G3SamplingPhase)
                 return RunG3Sample(command, root, organizationArtifacts, planPath!, beforePath!, approvedHash, target, catalog,
                     connector, output, writeLockTimeout, cancellationToken);
@@ -219,6 +223,38 @@ internal static class SchemaDeploymentCli
         return 0;
     }
 
+    /// <summary>唯一已核定的取樣續作。plan 重播原件，apply 在原機器鎖內重驗，只使用原回應身分與操作。</summary>
+    private static int RunG3Recovery(string command, string root, string organizationArtifacts, OrganizationDefinition target,
+        OrganizationCatalog catalog, IOrganizationConnector connector, TextWriter output, TimeSpan? lockTimeout, CancellationToken ct)
+    {
+        var shared = DeploymentCli.GetSharedOrganizationLockDirectory();
+        if (command == "plan")
+        {
+            var approval = G3SamplingRecovery.ReadApproval(root, Path.Combine(shared, G3SamplingRecovery.SourceDirectory), ct);
+            var operation = DeploymentCli.CreateOperationDirectory(organizationArtifacts);
+            var table = approval.Journal.Table!;
+            _ = SchemaFiles.WriteNew(operation, "g3-sampling-recovery-plan.json", new
+            {
+                approval.Journal.Before.OperationId, approval.Selection.PlanSha256, approval.Selection.OrganizationId,
+                ParentEntityId = table.EntityId, PrimaryAttributeId = table.PrimaryId, approval.Selection.Field.Behavior,
+                approval.Selection.Field.Format, Operations = new[] { approval.Selection.CreateAttribute }
+            });
+            output.WriteLine("G3 recovery evidence replayed offline; operations=1.");
+            return 0;
+        }
+
+        var lockDirectory = Path.Combine(Path.GetDirectoryName(shared)!, "locks");
+        using var environmentLock = G3SamplingSdk.BorrowEnvironmentLock(lockDirectory, DateTimeOffset.UtcNow, out var remaining);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(remaining);
+        var checkpoint = G3SamplingExecution.ExecuteRecovery(root, organizationArtifacts, shared,
+            lockTimeout ?? TimeSpan.FromMinutes(5), approval => G3SamplingSdk.Open(connector, target, catalog, root,
+                organizationArtifacts, approval.Plan, approval.Selection.OrganizationId, deadline.Token, approval.Before.Working.Metadata),
+            deadline.Token);
+        output.WriteLine("G3 recovery transcript verified; checkpoint SHA-256=" + checkpoint);
+        return 0;
+    }
+
     /// <summary>只接受唯一組織與明確命令／選項組合，任何重複、秘密選項或未辨識欄位皆在連線前拒絕。</summary>
     private static bool Parse(string[] args, string expectedOrganization, out string command, out string? schema, out string? plan, out string? before, out string? phase, out string? approvedHash)
     {
@@ -240,10 +276,14 @@ internal static class SchemaDeploymentCli
             else if (value is G1SecondBatch.Option or G1SecondBatch.TrialStageOption or G1BindingInvitePhase.Option or
                 F12ReservationSchema.Option or
                 G2KeyColumnPhase.Option or G2ProductPhase.Option or G3ProductPhase.Option or G3ProductPhase.ReadOnlyOption or
-                G4ProductPhase.PlatformScope or G4ProductPhase.LifecycleScope or G3SamplingPhase) phase = value;
+                G4ProductPhase.PlatformScope or G4ProductPhase.LifecycleScope or G3SamplingPhase or G3SamplingRecovery.Phase) phase = value;
             else return false;
         }
         if (!string.Equals(organization, expectedOrganization, StringComparison.Ordinal)) return false;
+        if (phase == G3SamplingRecovery.Phase)
+            return expectedOrganization == "goodshepherd20" && schema is null && plan is null && before is null &&
+                (command == "plan" && approvedHash is null ||
+                 command == "apply" && approvedHash == G3SamplingRecovery.PlanSha256);
         if (phase == G3SamplingPhase)
             return expectedOrganization == "goodshepherd20" && schema is null && plan is not null && before is not null &&
                 (command == "plan" && approvedHash is null ||
