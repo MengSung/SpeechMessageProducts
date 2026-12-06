@@ -98,7 +98,7 @@ internal sealed partial class BulletinAdministration(IAccessPolicy access, IData
         if (groupId is { } selected)
         {
             if (selected == Guid.Empty ||
-                D365BulletinViewerSource.ReadGroup(service, new EntityReference("list", selected), actor.TenantId, ct) != selected)
+                D365PastoralGroupAuthority.ReadGroup(service, new EntityReference("list", selected), actor.TenantId, ct) != selected)
                 throw new BulletinWriteConflictException();
             group = new BulletinGroup(actor.TenantId, selected);
         }
@@ -218,7 +218,7 @@ internal sealed partial class BulletinAdministration(IAccessPolicy access, IData
             throw new BulletinWriteConflictException();
 
         if (desired == BulletinStatus.Published && previous.GroupId is { } group &&
-            D365BulletinViewerSource.ReadGroup(service, new EntityReference("list", group), actor.TenantId, ct) != group)
+            D365PastoralGroupAuthority.ReadGroup(service, new EntityReference("list", group), actor.TenantId, ct) != group)
             throw new BulletinWriteConflictException();
 
         var next = desired == BulletinStatus.Published

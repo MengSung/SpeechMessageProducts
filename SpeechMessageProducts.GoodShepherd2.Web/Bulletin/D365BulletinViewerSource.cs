@@ -57,34 +57,11 @@ internal sealed class D365BulletinViewerSource(IDataverseConnectionManager manag
             church != actor.TenantId)
             return null;
 
-        var group = ReadGroup(service, contact.GetAttributeValue<EntityReference>("new_cell_list_contact"), church, ct);
+        var group = D365PastoralGroupAuthority.ReadGroup(service, contact.GetAttributeValue<EntityReference>("new_cell_list_contact"), church, ct);
         var roles = D365RoleDirectory.ReadActiveRoleCodes(service, new Actor(actor.ContactId, church, deployment.Product), ct);
         var coworker = coworkerRole is not null && roles.Contains(coworkerRole, StringComparer.OrdinalIgnoreCase);
         var leader = leaderRole is not null && roles.Contains(leaderRole, StringComparer.OrdinalIgnoreCase) &&
             MenuGroupLeadership.Read(service, church, actor.ContactId, true, ct);
         return new BulletinViewer(church, actor.ContactId, coworker, leader, group);
-    }
-
-    /// <summary>只以原會友的正式小組 Lookup 授權指定小組，啟用名單及節點歸屬缺一時不加資格。</summary>
-    internal static Guid? ReadGroup(IOrganizationService service, EntityReference? reference, Guid church, CancellationToken ct)
-    {
-        if (reference is not { LogicalName: "list", Id: var groupId } || groupId == Guid.Empty)
-            return null;
-
-        var group = service.Retrieve("list", groupId, new ColumnSet("statecode", "new_pastoralnodeid"));
-        ct.ThrowIfCancellationRequested();
-        if (group is not { LogicalName: "list" } || group.Id != groupId ||
-            group.GetAttributeValue<OptionSetValue>("statecode") is not { Value: 0 } ||
-            group.GetAttributeValue<EntityReference>("new_pastoralnodeid") is not { LogicalName: "new_pastoralnode", Id: var nodeId } ||
-            nodeId == Guid.Empty)
-            return null;
-
-        var node = service.Retrieve("new_pastoralnode", nodeId, new ColumnSet("statecode", "new_isactive", "new_tenantid"));
-        ct.ThrowIfCancellationRequested();
-        return node is { LogicalName: "new_pastoralnode" } && node.Id == nodeId &&
-            node.GetAttributeValue<OptionSetValue>("statecode") is { Value: 0 } &&
-            node.GetAttributeValue<OptionSetValue>("new_isactive") is { Value: 100000001 } &&
-            node.GetAttributeValue<EntityReference>("new_tenantid") is { LogicalName: "account", Id: var owner } &&
-            owner == church ? groupId : null;
     }
 }
