@@ -2,7 +2,7 @@
 <!--
 檔案整體說明
 目的與定位：好牧人 2.0 實作計畫 1.0 的進度總覽頁，給使用者看三條線（三個 Codex 對話框）做到哪裡、哪一包超過最晚時點、哪些事在等使用者，以及稽核與彩排排在哪一天。
-主要功能與流程：讀取同資料夾的「實作進度資料-線A.js」「實作進度資料-線B.js」「實作進度資料-線C.js」（每包寫驗收報告時由各線更新），以及本機 C:\ProgramData\SpeechMessage\lanes\gs2\live-A.js、live-B.js、live-C.js（由 %USERPROFILE%\.speechmessage\Update-GS2LiveProgress.ps1 產生的即時資料；產生器由 Claude 在開工當天建立，之前不存在）。依序顯示：開工前的草稿提示、三條線的工作燈號（點進各線頁看細節）、需要使用者處理的事（需要你協助中待處理的「要停」「要你決定」，與手機驗收中還沒回覆的步驟）、六個數字、W1–W17 計畫時程圖（依 00 §3，以工作天為格，放假日加灰、緩衝週加斜線、今天畫紅線，稽核與彩排另列一行）、36 列工作包表（超過計畫最晚時點仍未完成的標「已過最晚」）、M2–M6 彩排結果、待補清單與三線合併的進度紀錄。依 00 §2 第 14 條換手的包，原線資料檔寫「已移交（線 X）」，本頁改讀接手線的資料並標示「B→C」。資料檔缺少、狀態值或彩排結果不合規、移交後接手線沒有該包時，在頁首顯示紅色警告。
+主要功能與流程：讀取同資料夾的「實作進度資料-線A.js」「實作進度資料-線B.js」「實作進度資料-線C.js」（每包寫驗收報告時由各線更新），以及本機 C:\ProgramData\SpeechMessage\lanes\gs2\live-A.js、live-B.js、live-C.js（由 %USERPROFILE%\.speechmessage\Update-GS2LiveProgress.ps1 產生的即時資料；產生器由 Claude 在開工當天建立，之前不存在）。依序顯示：開工前的草稿提示、三條線的工作燈號（點進各線頁看細節）、需要使用者處理的事（需要你協助中待處理的「要停」「要你決定」「要你做」，與手機驗收中還沒回覆的步驟）、六個數字、W1–W17 計畫時程圖（依 00 §3，以工作天為格，放假日加灰、緩衝週加斜線、今天畫紅線，稽核與彩排另列一行）、36 列工作包表（超過計畫最晚時點仍未完成的標「已過最晚」）、M2–M6 彩排結果、待補清單與三線合併的進度紀錄。依 00 §2 第 14 條換手的包，原線資料檔寫「已移交（線 X）」，本頁改讀接手線的資料並標示「B→C」。資料檔缺少、狀態值或彩排結果不合規、移交後接手線沒有該包時，在頁首顯示紅色警告。
 使用邊界與維護：本頁版面固定，三條線都不改，只改各自的資料檔（02 §2 第 5 步）。計畫週次、放假日與彩排日期取自 00 §3 與 03 §2，改計畫（補充檔經使用者核准）時才由 Claude 改本頁。本頁只讀、不寫任何檔、不連網，每 60 秒自動重新整理；即時資料不存在或過舊時只在該區提示，不影響以資料檔為準的工作包狀態。資料檔與即時資料的所有文字一律跳脫後才放進頁面；即時資料中的 Codex 說明已由產生器截短並遮罩疑似金鑰的字串。
 -->
 <html lang="zh-Hant-TW">
@@ -264,12 +264,12 @@ small{color:var(--mute)}
   document.getElementById('lanes').innerHTML = lanesHtml;
   document.getElementById('livegen').innerHTML = gens.length ? '即時資料產生：' + gens.join('　') + stale + '。想看最新：雙擊本資料夾的「立即更新進度.cmd」，或開「開始自動更新進度(每分鐘).cmd」。' : '即時資料不存在（開工當天才會有）：開工後雙擊本資料夾的「立即更新進度.cmd」。';
 
-  /* 需要你處理的事：需要你協助（同一份檔，取任一條線的即時資料）中待處理的「要停」「要你決定」，以及手機驗收中還沒回覆的步驟。 */
+  /* 需要你處理的事：需要你協助（同一份檔，取任一條線的即時資料）中待處理的「要停」「要你決定」「要你做」（已決定、只待你動手的事標「要你做」，不再標「要你決定」），以及手機驗收中還沒回覆的步驟。 */
   var anyLive = live.A || live.B || live.C;
   var need = '';
   if (!anyLive) need = '<small>開工後才有：需要你協助、手機驗收的待辦會出現在這裡。</small>';
   else {
-    var hp = arr(anyLive.help).filter(function (h) { return /要停|要你決定/.test(h.kind || '') && /^\s*待處理/.test(h.state || ''); });
+    var hp = arr(anyLive.help).filter(function (h) { return /要停|要你決定|要你做/.test(h.kind || '') && /^\s*待處理/.test(h.state || ''); });
     var ph = arr(anyLive.phone).filter(function (x) { return !String(x.reply || '').trim(); });
     if (hp.length) need += '<table><thead><tr><th style="width:150px">時間</th><th>線</th><th>類別</th><th>工作包</th><th>需要你做什麼</th><th>做完後 Codex 會做什麼</th></tr></thead><tbody>' + hp.map(function (h) { return '<tr><td>' + esc(h.time) + '</td><td>' + esc(h.lane) + '</td><td><b>' + esc(h.kind) + '</b></td><td>' + esc(h.wp) + '</td><td>' + esc(h.need) + '</td><td>' + esc(h.after) + '</td></tr>'; }).join('') + '</tbody></table>';
     if (ph.length) need += '<h3 style="font-size:16px;margin:14px 0 6px">等你用手機做的步驟（手機驗收.md）</h3><table><thead><tr><th>編號</th><th>工作包或彩排</th><th>手機</th><th>步驟</th><th>預期看到</th></tr></thead><tbody>' + ph.map(function (x) { return '<tr><td><b>' + esc(x.id) + '</b></td><td>' + esc(x.wp) + '</td><td>' + esc(x.phone) + '</td><td>' + esc(x.steps) + '</td><td>' + esc(x.expect) + '</td></tr>'; }).join('') + '</tbody></table><p><small>做完在任一條 Codex 對話框或 Claude 對話中回覆「編號 通過」或「不通過：看到什麼」。</small></p>';
