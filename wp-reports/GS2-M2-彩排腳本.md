@@ -284,3 +284,5 @@ M2 步驟 1–4 覆蓋新教會的申請至啟用。步驟 7 使用步驟 1–3 
 2026-12-06 02:44 Asia/Taipei (UTC+08:00)｜對照規劃書 v1.2 §14.1 原文補齊 A0、核驗結果、名額編號、甲乙併發時窗及 Reply 額度等值讀回。原規劃書 SHA-256 B24FB57F84B6441BBD30FEF3F98F82CAE0B4AFA485CB6E5CB32C5B0DD3C382C9。M2 實機取證待 03 §6 放行。
 
 2026-12-06 10:27 Asia/Taipei (UTC+08:00)｜依線 B G1-6 候選 `59f2e486c` 核對 M2 小組建立的正式入口。GET 發同一操作者、教會與版本的牧養樹 ETag；POST 在開始異動前核對唯一 If-Match，成功回傳新版本及 ETag。入口與測試來源位元組回執 `C:/ProgramData/SpeechMessage/evidence/gs2/M2/pastoral-form-contract-20261206-1027/verification.json`，SHA-256 `C64218E95AE77A336963EFB3403A9E189D3934E52218AF5FFB2D5B04B0FFAF7F`。實機以正式合併及 03 §6 放行後的部署版本讀回。
+
+2026-12-06 10:56 Asia/Taipei (UTC+08:00)｜會友載入器在 HTTP 前比對核定範本 SHA-256，正常預覽、確認、錯回執、同筆數替換及過大檔均已離線驗證。回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/template-scope-20261206-1020/verification.json，SHA-256 3FFF862913FF266935BF75C42B0B9047234B1AA0D86CF0757BEA741DE875086B。牧養入口與線 B 正式合併來源同位元組，28 個離線案例全數通過，回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/pastoral-form-contract-20261206-1027/formal-source-readback.json，SHA-256 F392B2334DE5982FADD2959E39A2C5FF82BD462A14E6C1B391402F44F2DFA2BF。當輪備份、帳戶、會友、小組及資源基線待 03 §6 放行。
