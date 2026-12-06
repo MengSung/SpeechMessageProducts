@@ -11,6 +11,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using SpeechMessageProducts.GoodShepherd.Core.Calendar;
 
 namespace SpeechMessageProducts.GoodShepherd.Core.Leave;
 
@@ -27,7 +28,7 @@ public interface ILeaveAuthority
 }
 
 /// <summary>受同一教會交易拘束的資料操作；不可跨請求或單獨存放引用。</summary>
-public interface ILeaveTransaction : IBlockedDateWriter, ICalendarEventWriter
+public interface ILeaveTransaction
 {
     /// <summary>回報目前交易核定的教會。核心會核對，不用輸入教會值重新導向交易。</summary>
     Guid TenantId { get; }
@@ -49,6 +50,9 @@ public interface ILeaveTransaction : IBlockedDateWriter, ICalendarEventWriter
 
     /// <summary>以已驗員工取得可覆蓋請假區間的本教會與個人日曆，包含已登記 GS-D7 日期。</summary>
     LeaveCalendarSnapshot? ReadCalendar(Guid contactId, DateTime startsAtLocal, DateTime endsAtLocal);
+
+    /// <summary>提交時讀取本組織、教會及有效同工的日曆範圍；來源未確認時拒絕，原案不補預設時區。</summary>
+    CalendarScope ReadCalendarScope(Guid contactId);
 
     /// <summary>只回傳目前已由這間教會確認生效的版本化假別資料，缺件回空。</summary>
     LeaveTypePolicy? FindActiveLeaveType(string leaveTypeCode);
@@ -98,20 +102,12 @@ public interface ILeaveTransaction : IBlockedDateWriter, ICalendarEventWriter
 
     /// <summary>與異動一起保存 F5 通知意圖，固定同教會及收件人；交易中不得直接呼叫 LINE。</summary>
     void StageNotification(LeaveNotificationIntent intent);
-}
 
-/// <summary>線 B 收取無法服事日投影的窄契約；在 G3-1 未整合時由測試交易替身消費。</summary>
-public interface IBlockedDateWriter
-{
-    /// <summary>只把已授權並帶唯一鍵的日期新增或撤除意圖納入同一交易。</summary>
-    void StageBlockedDate(LeaveScheduleIntent intent);
-}
+    /// <summary>與原案同交易保存 G3-1 無法服事日資料；提交後才交給共用 writer，未知提交沿原意圖讀回。</summary>
+    void StageBlockedDate(LeaveScheduleIntent<BlockedDateChange> intent);
 
-/// <summary>線 B 收取請假日曆投影的窄契約；不直接從資料庫交易中呼叫外部服務。</summary>
-public interface ICalendarEventWriter
-{
-    /// <summary>暫存按本教會、案單及日期隔離的日曆投影意圖至同一交易。</summary>
-    void StageCalendarEvent(LeaveScheduleIntent intent);
+    /// <summary>與原案同交易保存 G3-1 私有日曆投影；持久派送前須重驗教會、正式明細、版本及受眾。</summary>
+    void StageCalendarEvent(LeaveScheduleIntent<CalendarEventChange> intent);
 }
 
 /// <summary>F9 產品消費交易的不可變收據，精確比對原有值確定是否為同個事件重送。</summary>
@@ -129,17 +125,13 @@ public readonly record struct LeaveF9DecisionReceipt(Guid TenantId, Guid Contact
 /// <param name="RequestVersion">該關建立時的案單版本，用於續送關聯而非放棄後續 CAS。</param>
 public readonly record struct LeaveF9ApprovalIntent(Guid Id, Guid TenantId, Guid RequestId, LeaveApprovalStage Stage, long RequestVersion);
 
-/// <summary>核准及颱風回補的日期投影，只含可持久化的純值。</summary>
-/// <remarks>消費端依教會、案單、同工及日期比較最近套用版本；舊的新增不能覆蓋新版本撤除。撤除後也要保存版本以防遲到重送。</remarks>
-/// <param name="Id">提交後投影的唯一意圖主鍵。</param>
-/// <param name="TenantId">權威教會範圍。</param>
-/// <param name="RequestId">觸發投影的正式案單 ID。</param>
-/// <param name="ContactId">受影響的本教會同工 ID。</param>
-/// <param name="LocalDate">該教會的日曆日期。</param>
-/// <param name="Remove">true 代表撤回該申請的日期，其他申請的封鎖不受影響。</param>
-/// <param name="RequestVersion">產生投影的已提交案單版本，同一日期的新操作覆蓋較舊版本。</param>
-public readonly record struct LeaveScheduleIntent(Guid Id, Guid TenantId, Guid RequestId, Guid ContactId,
-    DateTime LocalDate, bool Remove, long RequestVersion);
+/// <summary>同一差勤交易中可重播的投影意圖，內容沿用 G3-1 版本化純值。</summary>
+/// <typeparam name="TChange">線 B writer 使用的核定非可變變更形狀。</typeparam>
+/// <param name="Id">差勤 outbox 的唯一意圖主鍵，不作投影目標主鍵。</param>
+/// <param name="RequestId">原請假單 ID，派送端用它核對核准或調整的正式明細。</param>
+/// <param name="Change">固定教會、人員、明細、原時區、版本與撤除狀態的共用資料。</param>
+public readonly record struct LeaveScheduleIntent<TChange>(Guid Id, Guid RequestId, TChange Change)
+    where TChange : class;
 
 /// <summary>供權威查證的業務稽核分類。</summary>
 public enum LeaveAuditKind

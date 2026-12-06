@@ -6,6 +6,7 @@
  * 使用邊界與維護：不在產品註冊；不佔用外部連線、檔案、排程或背景工作。鎖僅保護當次測試物件，無全域狀態。
  * 失敗與驗證：可撤銷 F9 權限或令特定意圖寫入失敗，供測試斷言無部分提交、同案只入帳一次及跨租戶無資料。
  */
+using SpeechMessageProducts.GoodShepherd.Core.Calendar;
 using SpeechMessageProducts.GoodShepherd.Core.Leave;
 
 namespace SpeechMessageProducts.GoodShepherd.Core.Tests.Leave;
@@ -28,6 +29,15 @@ internal sealed class LeaveTestAuthority : ILeaveAuthority
         Admin = new LeaveActorScope(tenant, Guid.NewGuid());
         SecondApprover = new LeaveActorScope(tenant, Guid.NewGuid());
     }
+
+    /// <summary>每個測試 owner 的正式組織替身，不共用跨測試資料。</summary>
+    internal Guid OrganizationId { get; } = Guid.NewGuid();
+
+    /// <summary>合成教會當下時區，測試在交易完成後改值以驗證重播保留案單原時區。</summary>
+    internal string IanaTimeZoneId { get; set; } = "Asia/Taipei";
+
+    /// <summary>注入錯置的教會或同工範圍，驗證當次受權申請沒有產生部分列或意圖。</summary>
+    internal CalendarScope? CalendarScopeOverride { get; set; }
 
     /// <summary>同教會測試申請者。</summary>
     internal LeaveActorScope Employee { get; }
@@ -54,10 +64,10 @@ internal sealed class LeaveTestAuthority : ILeaveAuthority
     internal IReadOnlyCollection<LeaveF9ApprovalIntent> ApprovalIntents => state.Approvals.Values;
 
     /// <summary>觀察本測試已提交的排班封鎖意圖。</summary>
-    internal IReadOnlyCollection<LeaveScheduleIntent> BlockedDates => state.BlockedDates.Values;
+    internal IReadOnlyCollection<LeaveScheduleIntent<BlockedDateChange>> BlockedDates => state.BlockedDates.Values;
 
     /// <summary>觀察本測試已提交的行事曆意圖。</summary>
-    internal IReadOnlyCollection<LeaveScheduleIntent> CalendarEvents => state.CalendarEvents.Values;
+    internal IReadOnlyCollection<LeaveScheduleIntent<CalendarEventChange>> CalendarEvents => state.CalendarEvents.Values;
 
     /// <summary>觀察本測試已提交的精確分錄。</summary>
     internal IReadOnlyCollection<LeaveLedgerEntry> Ledger => state.Ledger.Values;
@@ -121,10 +131,10 @@ internal sealed class LeaveTestAuthority : ILeaveAuthority
         internal Dictionary<Guid, LeaveF9ApprovalIntent> Approvals { get; private set; } = new();
 
         /// <summary>依排班封鎖事件主鍵保存當次候選。</summary>
-        internal Dictionary<Guid, LeaveScheduleIntent> BlockedDates { get; private set; } = new();
+        internal Dictionary<Guid, LeaveScheduleIntent<BlockedDateChange>> BlockedDates { get; private set; } = new();
 
         /// <summary>依行事曆事件主鍵保存當次候選。</summary>
-        internal Dictionary<Guid, LeaveScheduleIntent> CalendarEvents { get; private set; } = new();
+        internal Dictionary<Guid, LeaveScheduleIntent<CalendarEventChange>> CalendarEvents { get; private set; } = new();
 
         /// <summary>依分錄主鍵保存當次候選。</summary>
         internal Dictionary<Guid, LeaveLedgerEntry> Ledger { get; private set; } = new();
@@ -188,6 +198,10 @@ internal sealed class LeaveTestAuthority : ILeaveAuthority
             IsEmployee(contactId) ? LeaveCalculatorTests.CreateCalendar(church: candidate.Typhoons.Keys.ToDictionary(
                 date => date, _ => new LeaveDayOverride(Array.Empty<LeaveWorkPeriod>(), IsTyphoonClosed: true))) : null;
 
+        /// <summary>以這次模擬組織、教會和原員工組成送件時的可驗時區快照。</summary>
+        public CalendarScope ReadCalendarScope(Guid contactId) =>
+            owner.CalendarScopeOverride ?? new CalendarScope(owner.OrganizationId, TenantId, contactId, owner.IanaTimeZoneId);
+
         /// <summary>只提供當次假教會核定的假別政策，不把常數當產品法定值。</summary>
         public LeaveTypePolicy? FindActiveLeaveType(string leaveTypeCode) =>
             IsAttendanceEnabled() && string.Equals(leaveTypeCode, "annual", StringComparison.Ordinal)
@@ -241,10 +255,10 @@ internal sealed class LeaveTestAuthority : ILeaveAuthority
         public void StageApproval(LeaveF9ApprovalIntent intent) => candidate.Approvals.Add(intent.Id, intent);
 
         /// <summary>暫存線 B 合成封鎖意圖，供測試核對正負操作及案單。</summary>
-        public void StageBlockedDate(LeaveScheduleIntent intent) => candidate.BlockedDates.Add(intent.Id, intent);
+        public void StageBlockedDate(LeaveScheduleIntent<BlockedDateChange> intent) => candidate.BlockedDates.Add(intent.Id, intent);
 
         /// <summary>暫存線 B 合成行事曆意圖，無實際外部寫入。</summary>
-        public void StageCalendarEvent(LeaveScheduleIntent intent) => candidate.CalendarEvents.Add(intent.Id, intent);
+        public void StageCalendarEvent(LeaveScheduleIntent<CalendarEventChange> intent) => candidate.CalendarEvents.Add(intent.Id, intent);
 
         /// <summary>依正式唯一 ID 保存當次候選分錄。</summary>
         public void AppendLedgerEntry(LeaveLedgerEntry entry) => candidate.Ledger.Add(entry.Id, entry);

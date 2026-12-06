@@ -11,6 +11,8 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using SpeechMessage.Localization;
+using SpeechMessageProducts.GoodShepherd.Core.Calendar;
 using SpeechMessageProducts.GoodShepherd.Core.Rules;
 
 namespace SpeechMessageProducts.GoodShepherd.Core.Leave;
@@ -110,10 +112,20 @@ public sealed class LeaveRequestService
     {
         var blockedId = DeterministicGuid.Create("goodshepherd.leave.blocked-date", request.TenantId, request.Id, day.Id, remove);
         var eventId = DeterministicGuid.Create("goodshepherd.leave.calendar-date", request.TenantId, request.Id, day.Id, remove);
-        var intent = new LeaveScheduleIntent(blockedId, request.TenantId, request.Id, request.ApplicantContactId,
-            day.LocalDate, remove, request.Version);
-        transaction.StageBlockedDate(intent);
-        transaction.StageCalendarEvent(intent with { Id = eventId });
+        var scope = request.CalendarScope;
+        var source = new CalendarSource(CalendarSourceKind.ApprovedLeave, day.Id);
+        var date = ChurchDate.FromDateOnly(day.LocalDate);
+        var blocked = new BlockedDateChange(scope, source, date, date, request.Version, Active: !remove);
+
+        // 投影只使用已提交的請假區間與原教會時區。私有事件不帶假別、原因或附件資訊。
+        var starts = request.StartsAtLocal > day.LocalDate ? request.StartsAtLocal : day.LocalDate;
+        var ends = request.EndsAtLocal.Date == day.LocalDate ? request.EndsAtLocal : day.LocalDate.AddDays(1);
+        var status = remove ? CalendarEventStatus.Cancelled : CalendarEventStatus.Scheduled;
+        var calendar = new CalendarEventChange(scope, source, CalendarEventType.Personal, CalendarAudience.Self, "請假",
+            new LocalDateTimeOfChurch(starts, scope.IanaTimeZoneId), new LocalDateTimeOfChurch(ends, scope.IanaTimeZoneId),
+            request.Version, status);
+        transaction.StageBlockedDate(new LeaveScheduleIntent<BlockedDateChange>(blockedId, request.Id, blocked));
+        transaction.StageCalendarEvent(new LeaveScheduleIntent<CalendarEventChange>(eventId, request.Id, calendar));
     }
 
     /// <summary>先驗本人與重送，再完整建立新案，先前撤銷的代理資格不會修改已成立的同案收據。</summary>
@@ -155,7 +167,8 @@ public sealed class LeaveRequestService
         }
 
         var request = new LeaveRequestSnapshot(requestId, actor.TenantId, actor.ContactId, application.DeputyContactId,
-            policy, application.StartsAtLocal, application.EndsAtLocal, LeaveRequestStatus.Pending, LeaveApprovalStage.Deputy, 1, days);
+            policy, application.StartsAtLocal, application.EndsAtLocal, LeaveRequestStatus.Pending, LeaveApprovalStage.Deputy, 1, days,
+            transaction.ReadCalendarScope(actor.ContactId));
         if (request.TotalMinutes == 0 || request.TotalMinutes % policy.MinimumMinutes != 0)
             throw new LeaveRuleException(LeaveRuleFailure.InvalidDuration);
 

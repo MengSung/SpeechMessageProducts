@@ -6,6 +6,7 @@
  * 失敗與驗證：注入通知意圖失敗、跨教會、撤權、舊版本、相同重送鍵及併行重送，確認無部分發布或跨案存取。
  * 使用邊界與維護：權威是測試替身，沒有 D365、LINE、登入權杖、真實個資或外部資源。測試完成後放棄所有權威參照。
  */
+using SpeechMessageProducts.GoodShepherd.Core.Calendar;
 using SpeechMessageProducts.GoodShepherd.Core.Leave;
 using Xunit;
 
@@ -71,10 +72,17 @@ public sealed class LeaveWorkflowTests
 
         var date = Assert.Single(authority.BlockedDates);
         Assert.Equal(approved.Id, date.RequestId);
-        Assert.Equal(authority.Employee.ContactId, date.ContactId);
-        Assert.Equal(LeaveCalculatorTests.Day(8), date.LocalDate);
-        Assert.False(date.Remove);
-        Assert.Single(authority.CalendarEvents);
+        Assert.Equal(authority.OrganizationId, date.Change.Scope.OrganizationId);
+        Assert.Equal(authority.Employee.TenantId, date.Change.Scope.ChurchId);
+        Assert.Equal(authority.Employee.ContactId, date.Change.Scope.ContactId);
+        Assert.Equal(LeaveCalculatorTests.Day(8), date.Change.StartsOn.ToDateTime());
+        Assert.True(date.Change.Active);
+        Assert.Equal(new CalendarSource(CalendarSourceKind.ApprovedLeave, Assert.Single(approved.Days).Id), date.Change.Source);
+        var calendar = Assert.Single(authority.CalendarEvents).Change;
+        Assert.Equal(date.Change.Source, calendar.Source);
+        Assert.Equal(CalendarAudience.Self, calendar.Audience);
+        Assert.Equal("請假", calendar.Name);
+        Assert.Equal(approved.Version, calendar.SourceVersion);
         Assert.Equal(-480, Assert.Single(authority.Ledger).MinutesDelta);
     }
 
@@ -98,7 +106,7 @@ public sealed class LeaveWorkflowTests
         Assert.Equal(LeaveRequestStatus.Approved, (await service.DecideAsync(authority.SecondApprover, decision)).Status);
     }
 
-    /// <summary>颱風登記將核准案明細歸零、精確逐日退還及發出同一意圖；通知故障時完整回復，重試只入帳一次。</summary>
+    /// <summary>颱風登記歸零退還並保留案單原時區；通知故障時完整回復。反序投入線 B 替身以證明遲到核准不能覆蓋撤除。</summary>
     [Fact]
     public async Task Leave_TyphoonDay_HoursReturnedAndNotified()
     {
@@ -116,6 +124,7 @@ public sealed class LeaveWorkflowTests
         Assert.Single(authority.Ledger);
         Assert.False(authority.HasTyphoon(date));
 
+        authority.IanaTimeZoneId = "Asia/Tokyo";
         authority.FailTyphoonNotification = false;
         var receipt = await typhoon.RegisterAsync(authority.Admin, date);
         Assert.Equal(480, receipt.ReturnedMinutes);
@@ -129,10 +138,24 @@ public sealed class LeaveWorkflowTests
         Assert.True((await typhoon.RegisterAsync(authority.Admin, date)).AlreadyRegistered);
         Assert.Equal(2, authority.Ledger.Count);
         Assert.Single(authority.Notifications, intent => intent.Kind == LeaveNotificationKind.Typhoon);
-        var added = Assert.Single(authority.BlockedDates, item => !item.Remove);
-        var removed = Assert.Single(authority.BlockedDates, item => item.Remove && item.LocalDate == date);
-        Assert.True(removed.RequestVersion > added.RequestVersion);
-        Assert.Equal(removed.RequestVersion, Assert.Single(authority.CalendarEvents, item => item.Remove).RequestVersion);
+        var added = Assert.Single(authority.BlockedDates, item => item.Change.Active).Change;
+        var removed = Assert.Single(authority.BlockedDates, item => !item.Change.Active).Change;
+        Assert.Equal(date, removed.StartsOn.ToDateTime());
+        Assert.Equal(added.GetBlockedDateId(), removed.GetBlockedDateId());
+        Assert.True(removed.SourceVersion > added.SourceVersion);
+        var scheduled = Assert.Single(authority.CalendarEvents, item => item.Change.Status == CalendarEventStatus.Scheduled).Change;
+        var cancelled = Assert.Single(authority.CalendarEvents, item => item.Change.Status == CalendarEventStatus.Cancelled).Change;
+        Assert.Equal(removed.SourceVersion, cancelled.SourceVersion);
+        Assert.Equal(scheduled.GetEventKey(), cancelled.GetEventKey());
+        Assert.Equal("Asia/Taipei", cancelled.Scope.IanaTimeZoneId);
+        Assert.Equal(scheduled.StartsAt.Value, cancelled.StartsAt.Value);
+        Assert.Equal(scheduled.EndsAt.Value, cancelled.EndsAt.Value);
+
+        using var calendar = new InMemoryCalendarStore(2);
+        Assert.Equal(CalendarWriteOutcome.Applied, (await calendar.ApplyAsync(cancelled, default)).Outcome);
+        Assert.Equal(CalendarWriteOutcome.StaleSource, (await calendar.ApplyAsync(scheduled, default)).Outcome);
+        Assert.Equal(CalendarWriteOutcome.Applied, (await calendar.ApplyAsync(removed, default)).Outcome);
+        Assert.Equal(CalendarWriteOutcome.StaleSource, (await calendar.ApplyAsync(added, default)).Outcome);
     }
 
     /// <summary>以合成正式 ID 測試相同內容的逐筆加總，重複 ID 或混入另一教會資料會拒絕整集合。</summary>
@@ -242,6 +265,27 @@ public sealed class LeaveWorkflowTests
         Assert.False(authority.HasTyphoon(date));
         Assert.Equal(480, Assert.Single((await service.GetAsync(authority.Employee, pending.Id))!.Days).Minutes);
         Assert.DoesNotContain(authority.Notifications, item => item.Kind == LeaveNotificationKind.Typhoon);
+    }
+
+    /// <summary>權威行事曆回執若錯置教會或本人，送件須完整回復，沒有 F9、日曆或額度副作用。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Leave_MismatchedCalendarScopeDoesNotPublishRequest(bool anotherChurch)
+    {
+        var authority = new LeaveTestAuthority();
+        var service = new LeaveRequestService(authority, new LeaveCalculator());
+        var contact = authority.Employee;
+        authority.CalendarScopeOverride = new CalendarScope(authority.OrganizationId,
+            anotherChurch ? Guid.NewGuid() : contact.TenantId,
+            anotherChurch ? contact.ContactId : Guid.NewGuid(), "Asia/Taipei");
+
+        await Assert.ThrowsAsync<ArgumentException>(() => service.SubmitAsync(contact, Application(authority)));
+        Assert.Empty(authority.Requests);
+        Assert.Empty(authority.ApprovalIntents);
+        Assert.Empty(authority.BlockedDates);
+        Assert.Empty(authority.CalendarEvents);
+        Assert.Empty(authority.Ledger);
     }
 
     /// <summary>讓測試透過同一服務實例操作兩個獨立合成教會，僅依已驗的租戶範圍轉交。</summary>

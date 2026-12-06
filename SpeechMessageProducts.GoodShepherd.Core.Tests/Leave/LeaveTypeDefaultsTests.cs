@@ -43,6 +43,13 @@ public sealed class LeaveTypeDefaultsTests
         Assert.Throws<InvalidDataException>(() => LeaveTypeDefaults.Parse(new byte[65_537]));
     }
 
+    /// <summary>未收到線 C 核定清冊時，產品組件不能誤選擇一份本機假資料開始啟用。</summary>
+    [Fact]
+    public void LeaveSeed_MissingAuthoritativeFileHasNoEmbeddedCandidate()
+    {
+        Assert.False(LeaveTypeDefaults.HasEmbeddedSource);
+    }
+
     /// <summary>組出單測隔離的來源與原列，不持有任何正式政策資料。</summary>
     private static byte[] Catalog(params string[] rows) => Encoding.UTF8.GetBytes(
         "{\"schemaVersion\":1,\"source\":{\"document\":\"fixture\"},\"rows\":[" + string.Join(",", rows) + "]}");

@@ -8,6 +8,7 @@
  */
 using System;
 using System.Collections.Generic;
+using SpeechMessageProducts.GoodShepherd.Core.Calendar;
 
 namespace SpeechMessageProducts.GoodShepherd.Core.Leave;
 
@@ -113,10 +114,13 @@ public sealed class LeaveRequestSnapshot
     /// <summary>依權威案單資料重建完整快照，檢查逐日陣列與狀態，無有效完整結果就不發布。</summary>
     public LeaveRequestSnapshot(Guid id, Guid tenantId, Guid applicantContactId, Guid deputyContactId, LeaveTypePolicy policy,
         DateTime startsAtLocal, DateTime endsAtLocal, LeaveRequestStatus status, LeaveApprovalStage stage,
-        long version, IReadOnlyList<LeaveRequestDay> days)
+        long version, IReadOnlyList<LeaveRequestDay> days, CalendarScope calendarScope)
     {
         LeaveCalculator.ValidateInterval(startsAtLocal, endsAtLocal);
         policy.Validate();
+        calendarScope.Validate();
+        if (calendarScope.ChurchId != tenantId || calendarScope.ContactId != applicantContactId)
+            throw new ArgumentException("The leave calendar scope does not match its request.", nameof(calendarScope));
         if (id == Guid.Empty || tenantId == Guid.Empty || applicantContactId == Guid.Empty || deputyContactId == Guid.Empty ||
             applicantContactId == deputyContactId || version <= 0 ||
             status is < LeaveRequestStatus.Pending or > LeaveRequestStatus.Rejected ||
@@ -151,6 +155,7 @@ public sealed class LeaveRequestSnapshot
         Status = status;
         Stage = stage;
         Version = version;
+        CalendarScope = calendarScope;
         Days = Array.AsReadOnly(copy);
         TotalMinutes = total;
     }
@@ -191,6 +196,9 @@ public sealed class LeaveRequestSnapshot
     /// <summary>每次條件更新增加的版本，權威層以原版本 CAS。</summary>
     public long Version { get; }
 
+    /// <summary>送件時的已驗組織、同工及教會時區快照。案單更新保留原值，撤除會沿同一日曆鍵。</summary>
+    public CalendarScope CalendarScope { get; }
+
     /// <summary>已複製、按日期排序且主鍵唯一的完整每日明細。</summary>
     public IReadOnlyList<LeaveRequestDay> Days { get; }
 
@@ -203,5 +211,5 @@ public sealed class LeaveRequestSnapshot
     /// <summary>建立預備條件更新的快照，保留同案的身分和原始假別政策。</summary>
     internal LeaveRequestSnapshot Next(LeaveRequestStatus status, LeaveApprovalStage stage, IReadOnlyList<LeaveRequestDay> days) =>
         new(Id, TenantId, ApplicantContactId, DeputyContactId, Policy, StartsAtLocal, EndsAtLocal, status, stage,
-            checked(Version + 1), days);
+            checked(Version + 1), days, CalendarScope);
 }
