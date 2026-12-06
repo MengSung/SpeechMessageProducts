@@ -240,3 +240,15 @@ C-037 已解除 goodshepherd20 停寫。READBACK-001／002／003 的四欄 Activ
 2026-12-06 09:30 Asia/Taipei (UTC+08:00)｜線 C GS2-C-CX007-CONFIG-READBACK-001 已證實站台公開 Lane A 檔與候選 SHA-256 不同，PreserveConfiguration 套用須停止。已核對回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/cx007-public-config-20261206-0912/preserve-guard-verification.json。線 A／C 正式整合已推進至 12f9f50bb，G1-4 單包無衝突重基為 2ed06369f，正在重跑全方案守門。既有原設定與三鎖依舊適用。
 
 2026-12-06 09:42 Asia/Taipei (UTC+08:00)｜G1-4 單包候選 2ed06369f 在 12f9f50bb 通過本輪離線 Release，32 組 13,424／13,424，0 失敗及略過。六項具名、兩項 Windows 匯出讀鎖、文件說明 2,788 檔、編碼 17 檔及方案清單通過。正式基底 a85a7d9e9 只帶入線 A 紀錄與進度；重基內容 e74b3d968。實機待補：公開設定指紋差異已由線 C 證實，CX-007 待核定部署版本、原站台身分寫入權限與同輪三鎖；單張探測未執行。整組另待 g201 帶領關聯、已提交主題色與原換版作業。外部安全審查仍待補。 回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/cx032-formal-12f9f50bb-20261206/verification.json，SHA-256 CB14D03BEC9F1E163D06DD0F5C71F5271A61B9F0AA547EEF44E579A8DEE07647。外部雙模型審查因供應商額度不足未完成。
+
+## 第一輪結案
+
+2026-12-06 13:25 Asia/Taipei (UTC+08:00)｜依 05 §2 記為「自動測試通過（實機待補）」。整合提交 7ee422718，六項具名、全方案 Release 32 組 13,424／13,424。線 C 的 G1-0b 結構回執已核對 C-020 四欄 Active 鍵。並行隔離及資源檢查沿本報告合併回執。
+
+### 實機待補
+
+CX-007 原站程序 SQL 寫入權限、同輪 D365／SQL／LINE 鎖、C-012 容量帳、T01 單張探測、整組建立與換版清理及 M2 手機，依第二輪待補清冊追蹤。當驗收前置齊備，依 05 §5 執行可自辦測試。外部雙模型審查因供應商額度不足未完成，列第二輪外審。
+
+### 暫定
+
+本工作包沿用原核定的 CX-007、CX-013 與 C-012；第一輪暫無新增暫定方案。
