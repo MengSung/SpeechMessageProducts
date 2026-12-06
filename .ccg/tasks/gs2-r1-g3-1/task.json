@@ -1,0 +1,12 @@
+{
+  "id": "gs2-r1-g3-1",
+  "title": "好牧人 2.0 G3-1 教會行事曆",
+  "status": "in_progress",
+  "complexity": "L",
+  "risk": "high",
+  "domain": "backend",
+  "currentPhase": "review",
+  "nextAction": "驗證獨立整合版與 G3-0 已發布讀回。外部雙模型審查因供應商額度不足未完成。",
+  "createdAt": "2026-12-06T19:18:37.6626562+08:00",
+  "branch": "gs2/lane-b"
+}

@@ -1,0 +1,57 @@
+<!doctype html>
+<!--
+檔案整體說明
+目的與定位：好牧人 2.0 G3-1 會友的教會行事曆，只展示當次核對可見的事件。
+主要功能與流程：使用 LINE LIFF 與既有路由工具核身，在日、週、月間切換，選擇日期並讀取受權事件。載入、失效與
+空查詢均由控制器以可讀的固定狀態顯示。靜態頁沒有事件匯出、外部同步或權限資料。
+使用邊界與維護：全部事件由伺服器重新驗證受眾。控制器用 textContent 裝入事件名稱，離頁及權限失效須清除。
+文件、DOM 與取消驗證以合成為主，已部署測試站與手機驗收另記。
+-->
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>教會行事曆｜好牧人</title>
+    <link rel="stylesheet" href="/liff/admin/settings.css">
+    <style>
+        .calendar-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
+        .calendar-toolbar label { flex: 1 1 8rem; }
+        #calendar-events { padding: 0; list-style: none; }
+        #calendar-events li { padding: .75rem 0; border-top: 1px solid #d9e2dc; overflow-wrap: anywhere; }
+        #calendar-events p { margin: .25rem 0 0; }
+        #calendar-date { max-width: 100%; padding: .45rem; font: inherit; }
+    </style>
+    <script defer src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+    <script defer src="/liff/liff-router.js"></script>
+    <script defer src="/liff/calendar/calendar.js"></script>
+</head>
+<body>
+    <header class="top"><div class="shell">好牧人</div></header>
+    <main class="shell">
+        <h1>教會行事曆</h1>
+        <p id="calendar-status" class="settings-feedback" role="status">正在開啟行事曆…</p>
+        <button type="button" id="calendar-login" hidden>登入 LINE</button>
+        <div id="calendar-content" hidden>
+            <form id="calendar-filter" class="calendar-toolbar">
+                <label class="field" for="calendar-view">檢視
+                    <select id="calendar-view">
+                        <option value="day">日</option>
+                        <option value="week" selected>週</option>
+                        <option value="month">月</option>
+                    </select>
+                </label>
+                <label class="field" for="calendar-date">日期
+                    <input id="calendar-date" type="date" min="2000-01-01" max="2099-12-31" required>
+                </label>
+                <button id="calendar-submit" type="submit">顯示</button>
+            </form>
+            <section id="calendar-result" aria-labelledby="calendar-period" hidden>
+                <h2 id="calendar-period"></h2>
+                <ul id="calendar-events"></ul>
+            </section>
+        </div>
+        <noscript>請啟用 JavaScript 後重新開啟。</noscript>
+    </main>
+</body>
+</html>
