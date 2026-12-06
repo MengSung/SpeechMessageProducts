@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：限定 GS2 G5-0 問卷資料結構的唯讀規劃及匿名邊界。
 主要功能與流程：載入固定的三張新表、三個檢視及替代鍵。規劃前核對同一測試複本、
-G3／G4 前置和完整匿名資料欄位；還沒套用的匿名答案表可以由純值產生只新增計畫。
+G3／G4 前置和完整匿名資料欄位；首批只新增計畫另限三表皆未存在、三把鍵及三份新檢視。
 使用邊界與維護：只接收命令內脫離 SDK 的有界中繼資料。不得反查會友、寫入問卷、
 重播業務資料，或讓標準階段入口繞過核身。本檔沒有連線、識別令牌、快取、任務或
 需釋放資源。錯誤、漂移、匿名欄外溢或前期未完成都在規劃前停止。
@@ -33,6 +33,26 @@ internal static class G5ProductPhase
 
     private static readonly string[] AnswerFields =
         ["new_name", "new_surveyid", "new_responsetoken", "new_weekkey", "new_groupbucket", "new_answers"];
+
+    /// <summary>拒絕既有表、非本期元件及其他類型寫入。實際欄與檢視形狀由固定定義和重算計畫提供。</summary>
+    internal static void RequireFirstAdditions(SchemaPlan plan, SchemaSnapshot before)
+    {
+        if (before.Organization != "goodshepherd20" || before.LanguageCode != 1028 ||
+            plan.Organization != before.Organization || plan.OrganizationId != before.OrganizationId ||
+            before.Entities.Any(entity => entity.LogicalName is Survey or Answer or Handraise) || plan.PendingKeys.Count != 0 ||
+            plan.Operations.Where(operation => operation.Kind == "CreateEntity").Select(operation => operation.Entity)
+                .Distinct(StringComparer.Ordinal).Count() != 3 ||
+            plan.Operations.Count(operation => operation.Kind == "CreateEntity") != 3 ||
+            plan.Operations.Count(operation => operation.Kind == "CreateKey") != 3 ||
+            plan.Operations.Any(operation => operation.Entity is not (Survey or Answer or Handraise) || operation.Id != Guid.Empty ||
+                operation.Kind is not ("CreateEntity" or "CreateAttribute" or "CreateLookup" or
+                    "CreateKey" or "IncludeEntity" or "IncludeAttribute" or "IncludeKey")) ||
+            plan.Ui is not { SolutionId: var solution, Changes: 9, Views.Count: 3, EntityShells.Count: 3, Forms: null } ui ||
+            solution == Guid.Empty ||
+            ui.Views.Any(view => view.Id != Guid.Empty || !view.NeedsWrite || view.Included) ||
+            ui.EntityShells.Any(shell => !shell.NeedsInclude || shell.EntityId != Guid.Empty || shell.ComponentId != Guid.Empty))
+            throw new InvalidDataException("G5 first plan permits only three new survey tables, keys, views and necessary components.");
+    }
 
     /// <summary>G4 正式表名清單用於 G5 前置和 UI 既有根識別，沒有放寬其他批次的額外根。</summary>
     internal static bool IsG4Table(string entity) => entity is "new_billingperiod" or "new_billingcharge" or

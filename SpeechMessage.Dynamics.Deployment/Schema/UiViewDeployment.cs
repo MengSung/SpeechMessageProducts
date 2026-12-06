@@ -95,9 +95,9 @@ internal static class UiViewDeployment
 
     /// <summary>由 SDK 現況產生 UI 計畫；verify 僅用已發布資料，plan 同時記下未發布範圍指紋。</summary>
     internal static UiViewPlan Plan(IOrganizationService service, SchemaDefinition definition, SchemaSnapshot metadata,
-        CancellationToken ct, bool publishedOnly = false)
+        CancellationToken ct, bool publishedOnly = false, bool includeG4ViewRoots = false)
     {
-        var scope = ReadScope(service, definition, metadata, ct, publishedOnly);
+        var scope = ReadScope(service, definition, metadata, ct, publishedOnly, includeG4ViewRoots);
         var approvedPublisher = metadata.Publishers.SingleOrDefault(row => row.Name == definition.Publisher);
         if (scope.SolutionId != Guid.Empty && (scope.SolutionVersion != Version
             || approvedPublisher is null || scope.PublisherId != approvedPublisher.Id))
@@ -422,9 +422,9 @@ internal static class UiViewDeployment
         }
     }
 
-    /// <summary>完整讀取已存在受管實體的 UI 定義及平台方案元件；不存在的新表不送出無效 objecttype 查詢。</summary>
+    /// <summary>盤點受管 UI。只有 G5 的已發布前置重驗可在 G3 盤點時保留核定的 G4 外殼。</summary>
     internal static UiViewScope ReadScope(IOrganizationService service, SchemaDefinition definition, SchemaSnapshot metadata,
-        CancellationToken ct, bool publishedOnly = false)
+        CancellationToken ct, bool publishedOnly = false, bool includeG4ViewRoots = false)
     {
         var entities = definition.Entities.Select(row => row.LogicalName)
             .Intersect(metadata.Entities.Select(row => row.LogicalName), StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
@@ -502,7 +502,8 @@ internal static class UiViewDeployment
                     : new UiEntityShell(entity, id, Guid.Empty, null);
             }).ToArray();
         var retainedRoots = metadata.Organization == G2KeyColumnPhase.Organization
-            ? knownEntities.Where(entity => G2ProductPhase.IsOtherUiPhase(definition, entity.Key))
+            ? knownEntities.Where(entity => G2ProductPhase.IsOtherUiPhase(definition, entity.Key) ||
+                includeG4ViewRoots && publishedOnly && definition.PhaseScope == G3ProductPhase.Option && G5ProductPhase.IsG4ViewRoot(entity.Key))
                 .Select(entity => entity.Value).ToHashSet()
             : [];
         if (roots.Any(root => !retainedRoots.Contains(root.Key) ||

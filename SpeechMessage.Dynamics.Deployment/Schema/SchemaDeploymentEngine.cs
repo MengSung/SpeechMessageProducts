@@ -21,6 +21,7 @@
  * G3 固定續作重驗原件、雙來源、方案 UI、同輪剩餘計畫與寫後比較所需參照，再於首寫前保全不可覆寫送出標記。
  * G4 生命週期核對原欄與 LCID 1028 標籤。平台七表的專用離線入口先驗已發布 G3 與生命週期，
  * 沿用新表完整發布護欄。只有 G3 啟用原已查證的預設白名單，平台未知預設保持拒絕。
+ * G5 新增專用唯讀預檢，重用 G3／G4 的已發布及原件兩來源守門，三張問卷表只建立計畫。
  * 再讀已發布metadata及key狀態；仍有新增差異拋錯，pending key交CLI回不完整結果。最後核對與發布間仍須由外層維持獨占，SDK不提供原子比較發布。
  * 資源與失敗：SDK由外層lease擁有；本類不Dispose它。同步I/O前後尊重caller取消，不建立背景排程；部分失敗保留before證據與原Exception，不自動刪元件或還原VM。
  * 隔離與限制：所有新ID只能取SDK正式回應，候選與created對照只存活本次apply；metadata備份不是組織資料庫備份，呼叫方法不等於環境獲准寫入。
@@ -85,7 +86,8 @@ internal sealed class SchemaDeploymentEngine
         CreatePlan(definition, SchemaMetadata.Read(service, target, cancellationToken, retrieveAsIfPublished: false), cancellationToken, publishedOnly: true);
 
     /// <summary>在同一命令內重驗核定選項標籤，再把 metadata 與完整 UI 指紋綁入計畫；沒有 views／forms 時完全省略 UI 欄位。</summary>
-    private SchemaPlan CreatePlan(SchemaDefinition definition, SchemaSnapshot snapshot, CancellationToken ct, bool publishedOnly = false)
+    private SchemaPlan CreatePlan(SchemaDefinition definition, SchemaSnapshot snapshot, CancellationToken ct,
+        bool publishedOnly = false, bool includeG4ViewRoots = false)
     {
         ValidateMergePolicy(definition);
         var plan = SchemaPlanner.Create(definition, snapshot, clock.GetUtcNow(), catalog);
@@ -93,7 +95,7 @@ internal sealed class SchemaDeploymentEngine
         if (definition.PhaseScope == G1SecondBatch.TrialStageOption) G1SecondBatch.RequireTrialStageAdditions(plan);
         if (definition.PhaseScope == G4ProductPhase.LifecycleScope) RequireLifecycleLabels(snapshot, publishedOnly, ct);
         if (definition.Views.Count == 0 && definition.Forms.Count == 0) return plan;
-        plan = plan with { Ui = UiViewDeployment.Plan(service, definition, snapshot, ct, publishedOnly), Sha256 = "" };
+        plan = plan with { Ui = UiViewDeployment.Plan(service, definition, snapshot, ct, publishedOnly, includeG4ViewRoots), Sha256 = "" };
         return plan with { Sha256 = SchemaFiles.HashValue(plan) };
     }
 
@@ -262,6 +264,22 @@ internal sealed class SchemaDeploymentEngine
         return ApplyCore(plan, definition, continuationJournal: null, ct);
     }
 
+    /// <summary>在固定複本產生限定三表的 G5 只新增計畫，必須已有已發布 G3 和完整 G4。</summary>
+    internal SchemaPlan PlanG5Additions(SchemaDefinition definition, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var root = DeploymentCli.FindRepositoryRoot();
+        if (target.Name != "goodshepherd20" || definition.PhaseScope != G5ProductPhase.Option ||
+            SchemaFiles.Hash(definition) != SchemaFiles.Hash(SchemaFiles.LoadG5ProductPhase(root)))
+            throw new InvalidDataException("G5 first plan requires its fixed organization and checked-in definition.");
+
+        var before = SchemaMetadata.Read(service, target, ct);
+        _ = CheckPlatformPrerequisites(before, ct, platformInstalled: true);
+        var plan = CreatePlan(definition, before, ct);
+        G5ProductPhase.RequireFirstAdditions(plan, before);
+        return plan;
+    }
+
     /// <summary>用同一租約已發布的 G3、生命週期與先行 UI 產生離線七表首批候選，未接 CLI。</summary>
     internal SchemaPlan PlanPlatform(SchemaDefinition definition, CancellationToken ct)
     {
@@ -291,14 +309,16 @@ internal sealed class SchemaDeploymentEngine
     }
 
     /// <summary>重驗同一份已發布純值和兩來源 UI。生命週期另外讀取原欄的正式繁中標籤。</summary>
-    private (UiViewScope Ui, UiMetadataPublicationGuard.Snapshot Metadata) CheckPlatformPrerequisites(SchemaSnapshot before, CancellationToken ct)
+    private (UiViewScope Ui, UiMetadataPublicationGuard.Snapshot Metadata) CheckPlatformPrerequisites(
+        SchemaSnapshot before, CancellationToken ct, bool platformInstalled = false)
     {
         var published = SchemaMetadata.Read(service, target, ct, retrieveAsIfPublished: false);
         if (SchemaFiles.HashValue(before) != SchemaFiles.HashValue(published))
             throw new InvalidDataException("G4 platform candidate found pending existing schema changes.");
 
         var root = DeploymentCli.FindRepositoryRoot();
-        var g3 = CreatePlan(SchemaFiles.LoadG3ProductPhase(root), published, ct, publishedOnly: true);
+        var g3 = CreatePlan(SchemaFiles.LoadG3ProductPhase(root), published, ct,
+            publishedOnly: true, includeG4ViewRoots: platformInstalled);
         if (g3.Operations.Count != 0 || g3.PendingKeys.Count != 0 || g3.Ui is not { Changes: 0 })
             throw new InvalidDataException("G4 platform candidate requires published G3 schema, Active keys and all six views.");
 
@@ -307,10 +327,18 @@ internal sealed class SchemaDeploymentEngine
             throw new InvalidDataException("G4 platform candidate requires both published lifecycle options.");
         RequireLifecycleLabels(before, false, ct);
 
-        var priorNames = PlatformPriorNames(before).ToArray();
-        var priorUi = UiViewDeployment.ReadPublicationScope(service, priorNames, ct);
+        var priorNames = PlatformPriorNames(before);
+        if (platformInstalled)
+        {
+            var platform = CreatePlan(SchemaFiles.LoadG4PlatformPhase(root, target.Name), published, ct, publishedOnly: true);
+            if (platform.Operations.Count != 0 || platform.PendingKeys.Count != 0 || platform.Ui is not { Changes: 0 })
+                throw new InvalidDataException("G5 first plan requires published G4 platform schema, Active keys and all five views.");
+            priorNames = priorNames.Concat(before.Entities.Select(entity => entity.LogicalName).Where(G4ProductPhase.IsPlatformTable));
+        }
+        var names = priorNames.ToArray();
+        var priorUi = UiViewDeployment.ReadPublicationScope(service, names, ct);
         UiPublishScope.Check(UiViewDeployment.Pending(priorUi), Array.Empty<Guid>());
-        return (priorUi, UiMetadataPublicationGuard.Check(service, priorNames, ct));
+        return (priorUi, UiMetadataPublicationGuard.Check(service, names, ct));
     }
 
     /// <summary>G3 與既有查閱端點的 UI 須保留原始版本，先行表並未因此取得發布範圍。</summary>
