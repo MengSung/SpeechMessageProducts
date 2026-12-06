@@ -1,0 +1,254 @@
+/*
+檔案整體說明
+目的與定位：第 11 階段最小 DateOnly 取樣的離線執行邊界。每次在同一組織獨占租約中，只送一筆
+原核定建立，再保全 SDK 正式回應、兩來源快照和可重播的完成收據。
+主要流程：先在機器共享鎖之下保全原計畫、雙來源基準及 InFlight。SDK 返回後先落正式 ID，
+再保全並驗完整雙來源，最後寫完成點。第二步必須重驗原件和鎖內最新讀回，只用同輪正式表 ID。
+使用邊界與維護：專用共享目錄跨工作樹阻擋舊樣本及其他操作 ID 重送；已發送的不確定狀態
+不自動修復或刪除。SDK 與讀回由受信任的外層供應，實機仍須核定環境鎖、完整 SDK 投影及 UI
+狀態、單一組織服務與外部管理寫入隔離。CLI 尚未接入，不能藉此繞過一般 phase 11 套用守門。
+單一操作 owner 依 transport 後組織鎖的順序確定釋放，無背景工作、資料列、憑證、納入方案或發布。
+維護與驗證：合成 SDK 加真實機器鎖、不可覆寫證據檔。以讀回失敗、失聯及竄改證明無重送。
+*/
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
+using Flow = SpeechMessage.Dynamics.Deployment.Schema.G3SamplingContinuation;
+using Scalar = SpeechMessage.Dynamics.Deployment.UiMetadataPublicationGuard.Scalar;
+
+namespace SpeechMessage.Dynamics.Deployment.Schema;
+
+/// <summary>未接 CLI 的單步證據 owner。只允許固定 CreateEntity／CreateAttribute，沒有發布或一般套用能力。</summary>
+internal static class G3SamplingExecution
+{
+    private const string Organization = "goodshepherd20";
+    private const string ScopeDirectory = "g3-dateonly-sampling-goodshepherd20";
+    private const string Solution = "SpeechMessageCore";
+
+    /// <summary>單一命令借用的 SDK 邊界。外層須先驗組織、服務身分及環境鎖，讀回不得包含不完整投影。</summary>
+    internal sealed class Transport(Func<CancellationToken, Flow.Readback> read,
+        Func<OrganizationRequest, Guid?, CancellationToken, OrganizationResponse> send, Action release) : IDisposable
+    {
+        private Action? releaseTransport = release;
+
+        /// <summary>捕捉固定作用範圍的正式雙來源。由 owner 於同一租約中呼叫。</summary>
+        internal Flow.Readback Read(CancellationToken ct) => read(ct);
+
+        /// <summary>傳遞兩種之一的 SDK 建立請求。欄位額外帶鎖內已核對的正式父表 ID。</summary>
+        internal OrganizationResponse Send(OrganizationRequest request, Guid? parentEntityId, CancellationToken ct) =>
+            send(request, parentEntityId, ct);
+
+        /// <summary>確定釋放 SDK 資源，重複釋放不重入外層 owner。</summary>
+        public void Dispose() => Interlocked.Exchange(ref releaseTransport, null)?.Invoke();
+    }
+
+    /// <summary>完成同一輪一筆操作的唯讀結果。下一次 caller 可從保全原件恢復純值，仍需通過本機驗證。</summary>
+    internal sealed record Completion(Flow.Journal Journal, string JournalSha256, Flow.Readback Before, Flow.Readback AfterTable,
+        Flow.Readback? AfterColumn);
+
+    /// <summary>原計畫、首輪基準、InFlight 和正式回應皆在固定機器共享根，只允許一個未重發的樣本。</summary>
+    internal static Completion ExecuteNext(string repositoryRoot, string organizationRoot, string sharedLockDirectory,
+        TimeSpan lockTimeout, Guid operationId, SchemaPlan plan, Func<Transport> open, Completion? previous, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var local = Path.TrimEndingDirectorySeparator(Path.GetFullPath(organizationRoot));
+        var shared = Path.GetFullPath(sharedLockDirectory);
+        if (plan.Organization != Organization || Path.GetFileName(local) != Organization || operationId == Guid.Empty)
+            throw Invalid();
+        SchemaDeploymentCli.EnsureNoLinks(local);
+        SchemaDeploymentCli.EnsureNoLinks(shared);
+        SchemaDeploymentCli.EnsureNoLinks(Path.Combine(local, ".deployment-write.lock"));
+        SchemaDeploymentCli.EnsureNoLinks(Path.Combine(shared, Organization + ".lock"));
+        using var writeLease = OrganizationWriteLock.Acquire(local, lockTimeout, shared, ct);
+        var directory = Path.Combine(shared, ScopeDirectory);
+        SchemaDeploymentCli.EnsureNoLinks(directory);
+        if (previous == null)
+        {
+            if (Directory.Exists(directory) || File.Exists(directory))
+                throw Invalid();
+            using var transport = open();
+            var before = transport.Read(ct);
+            var baseline = Flow.Prepare(repositoryRoot, operationId, plan, before, ct);
+            var selection = G3DateOnlySampling.Select(repositoryRoot, plan, before.Working.Metadata);
+            return CreateTable(repositoryRoot, directory, plan, before, selection, baseline, transport, ct);
+        }
+
+        VerifyPrevious(directory, plan, operationId, previous, ct);
+        using var continued = open();
+        var current = continued.Read(ct);
+        var remaining = Flow.Verify(repositoryRoot, plan, previous.Before, previous.Journal.Before, previous.Journal,
+            previous.JournalSha256, previous.AfterTable, null, current, ct);
+        var next = remaining.SingleOrDefault();
+        var approved = G3DateOnlySampling.Select(repositoryRoot, plan, previous.Before.Working.Metadata);
+        if (next is not { ParentEntityId: { } parentId } || next.Original != approved.CreateAttribute ||
+            parentId != previous.Journal.Table!.EntityId)
+            throw Invalid();
+        return CreateColumn(repositoryRoot, directory, plan, previous, approved, parentId, continued, ct);
+    }
+
+    /// <summary>保全前基準後建立核定表及原主名稱欄。寫入傳輸等待或取消時保留 InFlight。</summary>
+    private static Completion CreateTable(string root, string directory, SchemaPlan plan, Flow.Readback before,
+        G3DateOnlySampling.Selection selection, Flow.Baseline baseline, Transport transport, CancellationToken ct)
+    {
+        var journal = new Flow.Journal(baseline, Flow.Status.NotSent, null, Flow.Status.NotSent, null);
+        var entity = selection.Entity;
+        var primary = entity.Fields.Single(field => field.LogicalName == entity.PrimaryName);
+        if (entity.OwnershipType != "UserOwned" || !entity.Audit)
+            throw Invalid();
+        var request = new CreateEntityRequest
+        {
+            SolutionUniqueName = Solution, HasActivities = false, HasNotes = false,
+            Entity = new EntityMetadata
+            {
+                SchemaName = entity.LogicalName, DisplayName = new Label(entity.DisplayName, selection.LanguageCode),
+                DisplayCollectionName = new Label(entity.PluralName, selection.LanguageCode), OwnershipType = OwnershipTypes.UserOwned,
+                IsActivity = false, IsAuditEnabled = new BooleanManagedProperty(true)
+            },
+            PrimaryAttribute = (StringAttributeMetadata)SchemaDeploymentEngine.Attribute(primary, entity.Audit, selection.LanguageCode)
+        };
+        Persist(directory, "plan.json", plan, ct);
+        PersistReadback(directory, "before", before, ct);
+        Persist(directory, "before-checkpoint.json", Anchor(journal), ct);
+        Persist(directory, "table-in-flight.json", Anchor(journal with { TableStatus = Flow.Status.InFlight }), ct);
+        var response = transport.Send(request, null, ct) as CreateEntityResponse ?? throw Invalid();
+        var ids = new CreatedTable(baseline.OperationId, baseline.PlanSha256, response.EntityId, response.AttributeId);
+        Persist(directory, "table-response.json", ids, CancellationToken.None);
+        ct.ThrowIfCancellationRequested();
+        var table = transport.Read(ct);
+        var fingerprint = Flow.Fingerprint(table, ct);
+        PersistReadback(directory, "table", table, ct);
+        var complete = journal with { TableStatus = Flow.Status.Captured, Table = new(ids.EntityId, ids.PrimaryId, fingerprint) };
+        var anchor = Anchor(complete);
+        _ = Flow.Verify(root, plan, before, baseline, complete, anchor.JournalSha256, table, null, table, ct);
+        Persist(directory, "table-checkpoint.json", anchor, ct);
+        return new(complete, anchor.JournalSha256, before, table, null);
+    }
+
+    /// <summary>要有精確表收據才送原日期欄。同輪欄 ID 先保全，後驗來源及完整差分。</summary>
+    private static Completion CreateColumn(string root, string directory, SchemaPlan plan, Completion previous,
+        G3DateOnlySampling.Selection selection, Guid parentId, Transport transport, CancellationToken ct)
+    {
+        var journal = previous.Journal;
+        var request = new CreateAttributeRequest
+        {
+            EntityName = selection.Entity.LogicalName, SolutionUniqueName = Solution,
+            Attribute = SchemaDeploymentEngine.Attribute(selection.Field, selection.Entity.Audit, selection.LanguageCode)
+        };
+        Persist(directory, "column-in-flight.json", Anchor(journal with { ColumnStatus = Flow.Status.InFlight }), ct);
+        var response = transport.Send(request, parentId, ct) as CreateAttributeResponse ?? throw Invalid();
+        var ids = new CreatedColumn(journal.Before.OperationId, journal.Before.PlanSha256, parentId, response.AttributeId);
+        Persist(directory, "column-response.json", ids, CancellationToken.None);
+        ct.ThrowIfCancellationRequested();
+        var column = transport.Read(ct);
+        var fingerprint = Flow.Fingerprint(column, ct);
+        PersistReadback(directory, "column", column, ct);
+        var complete = journal with { ColumnStatus = Flow.Status.Captured, Column = new(ids.ColumnId, fingerprint) };
+        var anchor = Anchor(complete);
+        _ = Flow.Verify(root, plan, previous.Before, journal.Before, complete, anchor.JournalSha256,
+            previous.AfterTable, column, column, ct);
+        Persist(directory, "column-checkpoint.json", anchor, ct);
+        return new(complete, anchor.JournalSha256, previous.Before, previous.AfterTable, column);
+    }
+
+    /// <summary>
+    /// 欄位尚未發送，只接受固定建表鏈的全部原件。任何多餘檔案及無法還原的收據都停止。
+    /// 外層恢復的純值只供重建獨立檔案雜湊，不能取代既有檔案或現場讀回。
+    /// </summary>
+    private static void VerifyPrevious(string directory, SchemaPlan plan, Guid operationId, Completion previous, CancellationToken ct)
+    {
+        var journal = previous.Journal;
+        if (journal.Before.OperationId != operationId || journal.Before.PlanSha256 != plan.Sha256 ||
+            journal is not { TableStatus: Flow.Status.Captured, Table: { } table, ColumnStatus: Flow.Status.NotSent, Column: null } ||
+            previous.AfterColumn != null || Anchor(journal).JournalSha256 != previous.JournalSha256 || !Directory.Exists(directory))
+            throw Invalid();
+        string[] expected =
+        [
+            "plan.json", "before-published.json", "before-working.json", "before-checkpoint.json",
+            "table-in-flight.json", "table-response.json", "table-published.json", "table-working.json", "table-checkpoint.json"
+        ];
+        if (!Directory.EnumerateFileSystemEntries(directory).Take(expected.Length + 1).Select(Path.GetFileName)
+            .Order(StringComparer.Ordinal).SequenceEqual(expected.Order(StringComparer.Ordinal)))
+            throw Invalid();
+        var before = journal with { TableStatus = Flow.Status.NotSent, Table = null };
+        VerifyEvidence(directory, "plan.json", plan, ct);
+        VerifyReadback(directory, "before", previous.Before, ct);
+        VerifyEvidence(directory, "before-checkpoint.json", Anchor(before), ct);
+        VerifyEvidence(directory, "table-in-flight.json", Anchor(before with { TableStatus = Flow.Status.InFlight }), ct);
+        VerifyEvidence(directory, "table-response.json", new CreatedTable(operationId, plan.Sha256, table.EntityId, table.PrimaryId), ct);
+        VerifyReadback(directory, "table", previous.AfterTable, ct);
+        VerifyEvidence(directory, "table-checkpoint.json", Anchor(journal), ct);
+    }
+
+    /// <summary>各來源分檔保全，避免合併或排序差項被掩蓋。</summary>
+    private static void PersistReadback(string directory, string step, Flow.Readback readback, CancellationToken ct)
+    {
+        Persist(directory, step + "-published.json", Evidence(readback.Published), ct);
+        Persist(directory, step + "-working.json", Evidence(readback.Working), ct);
+    }
+
+    /// <summary>重新讀回工作與已發布兩個固定檔名。</summary>
+    private static void VerifyReadback(string directory, string step, Flow.Readback readback, CancellationToken ct)
+    {
+        VerifyEvidence(directory, step + "-published.json", Evidence(readback.Published), ct);
+        VerifyEvidence(directory, step + "-working.json", Evidence(readback.Working), ct);
+    }
+
+    /// <summary>沿用既有 WriteNew 之獨占暫存、Flush(true)、關閉及原子改名，隨即驗證正式 bytes。</summary>
+    private static void Persist<T>(string directory, string name, T value, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var path = Path.Combine(directory, name);
+        SchemaDeploymentCli.EnsureNoLinks(path);
+        var expected = EvidenceHash(value);
+        _ = SchemaFiles.WriteNew(directory, name, value);
+        UiMetadataBaselineFile.VerifySha256(path, expected, ct);
+    }
+
+    /// <summary>讀回固定證據原件並核對期望雜湊，link 或不同內容不允許續跑。</summary>
+    private static void VerifyEvidence<T>(string directory, string name, T value, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var path = Path.Combine(directory, name);
+        SchemaDeploymentCli.EnsureNoLinks(path);
+        UiMetadataBaselineFile.VerifySha256(path, EvidenceHash(value), ct);
+    }
+
+    /// <summary>從本輪期望純值計算與 SchemaFiles.WriteNew 完全相同的 UTF-8 與行尾雜湊。</summary>
+    private static string EvidenceHash<T>(T value)
+    {
+        var canonical = JsonSerializer.Serialize(value, SchemaFiles.Json).Replace("\r\n", "\n", StringComparison.Ordinal)
+            .TrimEnd('\n').Replace("\n", "\r\n", StringComparison.Ordinal) + "\r\n";
+        if (Encoding.UTF8.GetByteCount(canonical) > 100 * 1024 * 1024) throw Invalid();
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
+    }
+
+    /// <summary>序號整理完整 SDK 純值，取得磁碟格式無需保留 SDK 或連線。</summary>
+    private static SourceEvidence Evidence(Flow.Source source) => new(source.Metadata, source.Wire.CapturedBytes,
+        new SortedDictionary<string, Scalar>(source.Wire.Values.ToDictionary(StringComparer.Ordinal), StringComparer.Ordinal));
+
+    /// <summary>從固定收據產生完成點，外層只有成功落檔後才可接受此摘要。</summary>
+    private static ReceiptAnchor Anchor(Flow.Journal journal) => new(journal, SchemaFiles.HashValue(journal));
+
+    /// <summary>磁碟讀回純值，不保存 SDK 對象。兩來源以檔名區分。</summary>
+    private sealed record SourceEvidence(SchemaSnapshot Metadata, long CapturedBytes, IReadOnlyDictionary<string, Scalar> Wire);
+
+    /// <summary>最新完成點與其可獨立讀回的摘要。</summary>
+    private sealed record ReceiptAnchor(Flow.Journal Journal, string JournalSha256);
+
+    /// <summary>先於建表讀回保全的正式 SDK ID。</summary>
+    private sealed record CreatedTable(Guid OperationId, string PlanSha256, Guid EntityId, Guid PrimaryId);
+
+    /// <summary>先於建欄讀回保全的正式 SDK ID 與本輪父表。</summary>
+    private sealed record CreatedColumn(Guid OperationId, string PlanSha256, Guid EntityId, Guid ColumnId);
+
+    /// <summary>可對外回報的固定停止分類，不帶組織內容或 SDK 資料。</summary>
+    private static InvalidDataException Invalid() => new("G3 sampling execution requires the original durable operation checkpoint.");
+}
