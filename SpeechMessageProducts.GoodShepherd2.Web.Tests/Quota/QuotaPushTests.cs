@@ -329,6 +329,11 @@ public sealed class QuotaPushTests
             return this;
         }
 
+        /// <summary>此 F5 夾具只執行寫入及原案讀回，若推播誤觸餘額擷取立即使測試失敗。</summary>
+        public Task<QuotaChurchBalanceReading?> ReadChurchBalanceFactsAsync(QuotaChurchBalanceQuery query, CancellationToken ct) =>
+            throw new InvalidOperationException("F5 推播不得呼叫營運餘額擷取。");
+
+
         /// <summary>同事件重播回原列；內容衝突或策略阻擋保持原列。</summary>
         public Task<QuotaReservation> ReserveAsync(QuotaDebit debit, CancellationToken ct)
         {

@@ -1,8 +1,8 @@
 /*
 檔案整體說明
-目的與定位：G4-3 領域服務重驗預扣回條，依已確認的 F5 事實產生原帳本結算。
+目的與定位：G4-3 領域服務重驗預扣回條，依已確認的 F5 事實產生原帳本結算，從同一帳本回教會可用餘額。
 主要功能與流程：以固定範圍、原 retry key 及內容指紋委派持久埠，再比對正式主鍵與月份。
-扣款與退還只在收到明確完成結果時執行，取消或結果未知保留原預扣供下次查回。
+明確完成才結算與退還。餘額只在原教會、台北月、版本與共同截止點吻合後，以淨結算及保留點數核算。
 使用邊界與維護：此同步檢查與非同步委派只持有單次純值，不建立租約、快取或背景程序。
 呼叫端負責短期限及完整 await，實作埠負責資料庫原子預扣、結算、退還及門檻待送。
 */
@@ -10,12 +10,45 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using LineMessagingProcessor.Core.Gateway;
+using SpeechMessage.Localization;
 
 namespace SpeechMessageProducts.GoodShepherd.Core.Quota;
 
 /// <summary>額度服務借用固定產品埠，不保存額度帳本或每租戶程序狀態。</summary>
-public sealed class QuotaLedgerService(IQuotaLedger store)
+public sealed class QuotaLedgerService(IQuotaLedger store) : IQuotaChurchBalanceReader
 {
+    private static readonly ChurchClock TaipeiClock = new();
+
+    /// <summary>
+    /// 同一帳本回到原教會、台北月及共同 UTC 截止點才交餘額。已結算淨用量及尚未結算預扣各計一次，
+    /// 資料不存在時保留未就緒，取消在資料端確實完成後重新核對。此方法沒有另一個查詢來源或帳本寫入。
+    /// </summary>
+    public async Task<QuotaChurchBalance?> ReadChurchBalanceAsync(QuotaChurchBalanceQuery query, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (query is null || query.OrganizationId == Guid.Empty || query.ChurchId == Guid.Empty ||
+            query.DataBindingId == Guid.Empty || string.IsNullOrWhiteSpace(query.Product) || query.Product.Length > 64 ||
+            !IsMonth(query.Month) || query.CutoffUtc == default || query.CutoffUtc.Offset != TimeSpan.Zero)
+            throw new ArgumentException("教會額度餘額的正式範圍或擷取點不完整。", nameof(query));
+
+        var localCutoff = TaipeiClock.ToChurchTime(query.CutoffUtc.UtcDateTime, "Asia/Taipei");
+        if (query.Month != localCutoff.Year * 100 + localCutoff.Month)
+            throw new ArgumentException("教會額度月份與同源擷取點不符。", nameof(query));
+
+        var reading = await store.ReadChurchBalanceFactsAsync(query, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        if (reading is null) return null;
+        if (reading.Query != query || reading.Query.CutoffUtc.Offset != TimeSpan.Zero ||
+            reading.QuotaMonthId == Guid.Empty || reading.EffectiveAllowance < 0 ||
+            reading.SettledUnits < 0 || reading.ReservedUnits < 0)
+            throw new InvalidOperationException("教會額度餘額無法確認原讀取範圍。");
+
+        // 分段扣減避免加總兩筆 long 計數溢位。有效核定額度下降時，可用餘額下限為零。
+        var afterSettlement = Math.Max(0, reading.EffectiveAllowance - reading.SettledUnits);
+        return new QuotaChurchBalance(query, reading.QuotaMonthId, Math.Max(0, afterSettlement - reading.ReservedUnits));
+    }
+
+
     /// <summary>預扣整案後比對原候選及固定回覆形狀，拒絕未確認或不一致回條。</summary>
     public async Task<QuotaReservation> ReserveAsync(QuotaDebit debit, CancellationToken ct)
     {
