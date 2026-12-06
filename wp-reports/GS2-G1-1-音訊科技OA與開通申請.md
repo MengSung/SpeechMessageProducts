@@ -118,3 +118,5 @@
 回執 `G1-5/cx032-lane-a-gate-20261206-085847/verification.json`，SHA-256 `E7730C2694C812FD0B1EBDA3EB6ABB33AA3014DB0B31EAAA9A895B0A9928772C`。
 
 - 2026-12-06 09:24 Asia/Taipei (UTC+08:00)｜CX-033／GS2-A-CX007-LANEA-DEPLOY-001。已對照 d26d21cfd 與 8498e62de 的 Program、SpeechMessage Webhook 模組及 SpeechMessage LIFF 靜態入口。這些入口來源相同。仍須等 CX-006 的 T00 就緒通知，核對當輪的實際組態與官方 Webhook，再讀回 A0。現有 goodshepherd20 送件、雙鍵拒重及清理回執繼續適用。 回執 `G1-3/cx007-public-config-identity-20261206-092119/public-config-identity.json`，SHA-256 `DF5E3779B69AADED4DDDEB6FCE727DEC7CC34C9FCADD5D3CBECAB9E9C5832DE7`。
+
+- 2026-12-06 09:30 Asia/Taipei (UTC+08:00)｜CX-006。GS2-A-CX006-HOST-PROFILE-001。工作站 Handoff 與測試站 Host 使用不同 User Secrets 來源。已部署與現行整合腳本各接受一組合成 CRM 基線，並拒絕 T00／SpeechMessage Login 的五鍵單鍵及整組，合計 12 項。請線 C 核對既有受權的 Host 交接路徑；待 CX-006 的 T00 就緒通知。CX-033 只處理公開試用設定。此次只執行本地驗證器，現場私有設定未讀。 回執 G1-1/t00-host-profile-guard-20261206-092806/verification.json，SHA-256 A7D6CFF859B30C4C86D57DB9A2CFD061D062BF4BD7F2B9A37E7A707906D14673。
