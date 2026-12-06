@@ -2,6 +2,8 @@
 
 ## CX-024 管理員邀請兌換
 
+- 2026-12-06 08:50 Asia/Taipei (UTC+08:00)｜CX-026 接線 C 08:47 的離線部署入口證據。重算計畫與 TRX 雜湊，核對 goodshepherd20 的四欄一鍵及各自方案納入，共 10 項，定向 128／128。新欄為 Contact 綁定鍵及邀請的正式 Channel Lookup、原兌換作業、LINE 主體摘要。正式入口仍待審查，之後須由線 C 以當輪匯出重產、確認 SDK 欄位預設值與 Lookup 衍生欄，並在發布後提供欄位稽核及鍵 Active 回執。本輪無 D365 連線或寫入。回執 G1-7/cx026-entry-review-20261206-0844/review-verification.json，SHA-256 1DA5FAC1B3317472A1E6CA573E56646411E2A9031122DC6B9D231DFFC7BD36C2。
+
 - 2026-12-06 08:44 Asia/Taipei (UTC+08:00)｜CX-024 兩個讀回拒絕案例已納入隔離三線樹 75352834e16f。Web Release 1,732／1,732，零失敗及略過。回執 G1-5/cx024-three-lane-candidate-20261206-084250/summary.json，SHA-256 E94F2D9F0639D93F22FDCE6AD484BDBD8BA0F110B665FC23300302B1E7A7CF14。此次只有本機隔離驗證，臨時工作樹已移除。CX-024 共用交易核定、CX-026 結構發布及 G1-5 實機仍待。
 
 - 2026-12-06 08:39 Asia/Taipei (UTC+08:00)｜CX-024 以同一正式 Channel 注入異教會邀請，另注入正式邀請由不同 Contact 兌換。兩案均拒絕，並在取得任何配發、Contact、角色或稽核前停止。Web Release 定向 38／38，回執 G1-5/cx024-readback-isolation-20261206-083820/summary.json，SHA-256 25D40308CB87BBC8EE8986D932652386D3C7708759AB81C26B398DC81EC06BE8。本輪驗證的是綁定後讀回守門。首次無 Contact 的教會定位、持久交易、回滾及實機仍待。外部雙模型審查因供應商額度不足未完成。
