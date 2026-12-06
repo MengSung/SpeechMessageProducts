@@ -2,7 +2,7 @@
 
 ## 第一輪結案（05 §2）
 
-2026-12-06 15:25 Asia/Taipei (UTC+08:00)｜狀態：自動測試通過（實機待補）。01A 六項具名邀請案例在 Core 雙目標各 6／6。同 Channel 兩教會以真實 Kestrel 與合成權威回執並行驗證，B 錯案讀回被拒，原邀請重播只接正確教會的原宮格。Web 定向 39／39。Release 完整方案 32 組 13,688 項全過，建置 0 錯誤、68 警告，兩個核定 LocalDB 零殘留。測試候選 396c692938b205b6376a241971ae2f4e3e702161；已整合程式提交 bce46d7786904fdcf7dde58efbf46128a511c912（程式與測試檔逐檔相同）；TRX 摘要 C:\ProgramData\SpeechMessage\evidence\gs2\G1-1\lane-a-resume-20261206-125348\g15-r1\cx033-synchronized\full-verification.json SHA-256 7FD2780DCCCAE89598E7151F5DC10385605CD5DA0867D1AA60A7BBBC92F944CB，TRX 摘要 $gatePath，SHA-256 $gateHash。
+2026-12-06 15:25 Asia/Taipei (UTC+08:00)｜狀態：自動測試通過（實機待補）。01A 六項具名邀請案例在 Core 雙目標各 6／6。同 Channel 兩教會以真實 Kestrel 與合成權威回執並行驗證，B 錯案讀回被拒，原邀請重播只接正確教會的原宮格。Web 定向 39／39。Release 完整方案 32 組 13,688 項全過，建置 0 錯誤、68 警告，兩個核定 LocalDB 零殘留。測試候選 396c692938b205b6376a241971ae2f4e3e702161；已整合程式提交 bce46d7786904fdcf7dde58efbf46128a511c912（程式與測試檔逐檔相同）；TRX 摘要 C:\ProgramData\SpeechMessage\evidence\gs2\G1-1\lane-a-resume-20261206-125348\g15-r1\cx033-synchronized\full-verification.json SHA-256 7FD2780DCCCAE89598E7151F5DC10385605CD5DA0867D1AA60A7BBBC92F944CB。
 
 ### D365 結構讀回
 
