@@ -3,6 +3,7 @@
 目的與定位：保護 F12 建立、名額錯配復原及清理的測試租戶隔離契約。
 主要功能與流程：使用 operation-local 記憶體 SDK 模擬資料庫主鍵、正式 metadata、同步配發結果、交易回復及可控延遲提交；真服務負責選項驗證、manifest 發布及遠端父子範圍判斷，fake 不代做這些規則。
 資源擁有權與隔離：所有 GUID、LINE 格式字串及路徑皆為合成；另核對 g201 小組長權限不含管理旗標、LINE 身分或跨教會指派。每個 fixture 唯一擁有暫存目錄與記憶體列，Dispose 僅刪自身目錄，不連線 D365、SQL 或 LINE。
+M2 同輪以合成 SDK 及 LINE 共用 Channel，比對甲乙各自名額、牧養節點、匯入批次、邀請、宮格與綁定。兩份清冊使用同一回合 ID，精確清理只回收所屬資源，第三教會列與宮格保留。
 故障與斷言：注入 Channel 錯配、正式組織、他租戶清單、F5 待對帳或版本改變、牧養清冊缺漏與跨教會關聯、LINE 故障、明確交易回滾、提交前取消及逾時後延遲提交；斷言不擴大清理、錯配精確釋放、無個資 manifest，且失敗保留可續跑證據。通過只表示離線契約成立。
 */
 using System;
@@ -401,6 +402,130 @@ public sealed class TestTenantServiceTests
         }
     }
 
+
+    /// <summary>
+    /// 同輪兩個獨立教會共用一個合成 Channel。兩份原清冊和唯一名額先被讀回，
+    /// 再依序使用真正 F12 和宮格清理服務，確認清甲時乙及第三教會的原資源仍存在，
+    /// 清乙後 SDK 全部主鍵及 LINE 宮格、alias、綁定與活動操作數都回原基線。
+    /// </summary>
+    [Fact]
+    public async Task M2_SameChannelRound_ExactCleanupLeavesOtherChurchAndReturnsToBaseline()
+    {
+        using var fixture = new Fixture();
+        fixture.Sdk.SeedRehearsalSlots();
+        const string channel = "2012804957";
+        const string otherUser = "U33333333333333333333333333333333";
+        const string secondUser = "U22222222222222222222222222222222";
+        var otherAccount = new Entity("account", Guid.NewGuid()) { RowVersion = "17", ["new_tenantcode"] = "g003" };
+        fixture.Sdk.Rows.Add((otherAccount.LogicalName, otherAccount.Id), otherAccount);
+        var baselineRows = fixture.Sdk.Rows.Keys.ToHashSet();
+        var roundId = Guid.NewGuid();
+        var first = fixture.Service.Create("g001", "同名測試教會", channel, [User], [], default);
+        var second = fixture.Service.Create("g002", "同名測試教會", channel, [secondUser], [], default);
+        Assert.NotEqual(first.TenantId, second.TenantId);
+
+        Entity SlotFor(TestTenantManifest manifest)
+        {
+            var slotId = fixture.Sdk.Rows[("account", manifest.TenantId)]
+                .GetAttributeValue<EntityReference>("new_channelslot").Id;
+            return fixture.Sdk.Rows[("new_channelslot", slotId)];
+        }
+
+        var firstSlot = SlotFor(first);
+        var secondSlot = SlotFor(second);
+        Assert.NotEqual(firstSlot.Id, secondSlot.Id);
+        Assert.Equal(firstSlot.GetAttributeValue<EntityReference>("new_channel").Id,
+            secondSlot.GetAttributeValue<EntityReference>("new_channel").Id);
+
+        var firstRows = AddInventory(first, "g001");
+        var secondRows = AddInventory(second, "g002");
+        var (client, provider) = TestTenantLineCleanupTests.SyntheticLineClient.Create(
+            ("g001-main", "menu-first"), ("g002-main", "menu-second"), ("g003-main", "menu-baseline"));
+        using var providerOwner = provider;
+        using var budget = new TestTenantLineCleanupTests.SyntheticBudget();
+        var cleanup = new TestTenantLineCleanup(client, budget, "GoodShepherd2", channel);
+        provider.Bindings.Add(User, "menu-first");
+        provider.Bindings.Add(secondUser, "menu-second");
+        provider.Bindings.Add(otherUser, "menu-baseline");
+
+        await fixture.Service.CleanupAsync("g001", (key, users, ct) =>
+        {
+            Assert.Equal(channel, key);
+            Assert.Equal(User, Assert.Single(users));
+            return cleanup.CleanupAsync("g001", users, ct);
+        }, default);
+        Assert.All(firstRows, key => Assert.False(fixture.Sdk.Rows.ContainsKey(key)));
+        Assert.All(secondRows, key => Assert.True(fixture.Sdk.Rows.ContainsKey(key)));
+        Assert.Equal(second.TenantId, SlotFor(second).GetAttributeValue<EntityReference>("new_tenant").Id);
+        Assert.Equal<string>(["menu-baseline", "menu-second"], provider.Menus.Order(StringComparer.Ordinal));
+        Assert.Equal("menu-second", provider.Bindings[secondUser]);
+
+        await fixture.Service.CleanupAsync("g002", (key, users, ct) =>
+        {
+            Assert.Equal(channel, key);
+            Assert.Equal(secondUser, Assert.Single(users));
+            return cleanup.CleanupAsync("g002", users, ct);
+        }, default);
+        Assert.All(secondRows, key => Assert.False(fixture.Sdk.Rows.ContainsKey(key)));
+        Assert.True(baselineRows.SetEquals(fixture.Sdk.Rows.Keys));
+        Assert.Equal("17", fixture.Sdk.Rows[("account", otherAccount.Id)].RowVersion);
+        Assert.Equal(2, fixture.Sdk.ReleaseCount);
+        Assert.All(fixture.Sdk.Rows.Values.Where(row => row.LogicalName == "new_channelslot"), row =>
+        {
+            Assert.Null(row.GetAttributeValue<EntityReference>("new_tenant"));
+            Assert.Equal(100000000, row.GetAttributeValue<OptionSetValue>("new_slotstatus").Value);
+        });
+        Assert.Equal("g003-main", Assert.Single(provider.Aliases).RichMenuAliasId);
+        Assert.Equal("menu-baseline", Assert.Single(provider.Menus));
+        Assert.Equal(KeyValuePair.Create(otherUser, "menu-baseline"), Assert.Single(provider.Bindings));
+        Assert.Equal(2, budget.Calls.Count);
+        Assert.Equal(0, budget.ActiveOperations);
+        Assert.Equal(0, provider.ActiveOperations);
+        Assert.False(File.Exists(Path.Combine(fixture.Root, "test-tenants", "g001.json")));
+        Assert.False(File.Exists(Path.Combine(fixture.Root, "test-tenants", "g002.json")));
+
+        // 每份精確清冊只供該教會讀取；加入真正讀回會檢查的父參照、狀態和 RowVersion。
+        (string Entity, Guid Id)[] AddInventory(TestTenantManifest manifest, string code)
+        {
+            var tenant = new EntityReference("account", manifest.TenantId);
+            var actor = manifest.Records.Single(record => record.EntityLogicalName == "contact");
+            var node = new Entity("new_pastoralnode", Guid.NewGuid())
+            {
+                RowVersion = "21", ["new_tenantid"] = tenant, ["new_level"] = 1
+            };
+            var import = new Entity("new_importjob", Guid.NewGuid())
+            {
+                ["new_tenantid"] = tenant, ["new_requestedbycontactid"] = new EntityReference("contact", actor.Id),
+                ["new_importtype"] = new OptionSetValue(100000000), ["new_jobstatus"] = new OptionSetValue(100000003),
+                ["new_filehash"] = new string('A', 64)
+            };
+            var invite = new Entity("new_testinvite", Guid.NewGuid())
+            {
+                RowVersion = "22", ["new_tenant"] = tenant
+            };
+            foreach (var row in new[] { node, import, invite })
+                fixture.Sdk.Rows.Add((row.LogicalName, row.Id), row);
+
+            var inventory = new
+            {
+                organization = "goodshepherd20",
+                organizationId = "ec4d281b-bbe7-f111-8cce-00155d007916",
+                runId = roundId,
+                capturedAt = DateTimeOffset.UtcNow,
+                tenants = new { g001 = first.TenantId, g002 = second.TenantId },
+                records = new[]
+                {
+                    new { entity = "account", id = tenant.Id, tenantCode = code },
+                    new { entity = node.LogicalName, id = node.Id, tenantCode = code }
+                }
+            };
+            File.WriteAllText(Path.Combine(fixture.Root, "test-tenants", code + ".m2-created.json"),
+                JsonSerializer.Serialize(inventory));
+            return manifest.Records.Select(record => (record.EntityLogicalName, record.Id))
+                .Concat(new[] { (node.LogicalName, node.Id), (import.LogicalName, import.Id), (invite.LogicalName, invite.Id) })
+                .ToArray();
+        }
+    }
 
     /// <summary>配到非預期 Channel 必須走正式釋放申請，刪除本次租戶，且回報失敗。</summary>
     [Fact]
@@ -892,6 +1017,24 @@ public sealed class TestTenantServiceTests
         private readonly Guid channel = Guid.NewGuid();
         private readonly Guid slot = Guid.NewGuid();
 
+        /// <summary>同輪兩教會案例專用的兩個名額基線；每筆名額以正式主鍵分開，未配發前沒有擁有者。</summary>
+        internal void SeedRehearsalSlots()
+        {
+            Rows.Add(("new_linechannel", channel), new Entity("new_linechannel", channel)
+            {
+                ["new_product"] = "GoodShepherd2", ["new_channelid"] = "2012804957"
+            });
+            foreach (var slotId in new[] { slot, Guid.NewGuid() })
+                Rows.Add(("new_channelslot", slotId), MakeSlot(slotId, null));
+        }
+
+        /// <summary>只根據名額正式 ID 和目前擁有者構建合成資料，釋放後還原可回收狀態。</summary>
+        private Entity MakeSlot(Guid slotId, EntityReference? owner) => new("new_channelslot", slotId)
+        {
+            ["new_channel"] = new EntityReference("new_linechannel", channel), ["new_tenant"] = owner,
+            ["new_slotstatus"] = new OptionSetValue(owner is null ? 100000000 : 100000001), ["new_usedrichmenus"] = 0
+        };
+
         /// <summary>保存 caller 指定正式主鍵並模擬配發／釋放結果；不代做產品範圍驗證。</summary>
         public Guid Create(Entity entity)
         {
@@ -911,11 +1054,13 @@ public sealed class TestTenantServiceTests
                 }
                 entity["new_result"] = new OptionSetValue(releasing ? 100000004 : 100000000);
                 entity["new_channel"] = new EntityReference("new_linechannel", channel);
-                entity["new_slot"] = new EntityReference("new_channelslot", slot);
-                account["new_channelslot"] = releasing ? null : new EntityReference("new_channelslot", slot);
-                Rows[("new_channelslot", slot)] = new Entity("new_channelslot", slot)
-                { ["new_channel"] = new EntityReference("new_linechannel", channel), ["new_tenant"] = releasing ? null : account.ToEntityReference(),
-                  ["new_slotstatus"] = new OptionSetValue(releasing ? 100000000 : 100000001), ["new_usedrichmenus"] = 0 };
+                var slotId = releasing
+                    ? account.GetAttributeValue<EntityReference>("new_channelslot").Id
+                    : Rows.Values.FirstOrDefault(row => row.LogicalName == "new_channelslot" &&
+                        row.GetAttributeValue<EntityReference>("new_tenant") is null)?.Id ?? slot;
+                entity["new_slot"] = new EntityReference("new_channelslot", slotId);
+                account["new_channelslot"] = releasing ? null : new EntityReference("new_channelslot", slotId);
+                Rows[("new_channelslot", slotId)] = MakeSlot(slotId, releasing ? null : account.ToEntityReference());
                 Rows[("new_linechannel", channel)] = new Entity("new_linechannel", channel)
                 { ["new_product"] = "GoodShepherd2", ["new_channelid"] = "2012804957" };
                 if (releasing) ReleaseCount++;

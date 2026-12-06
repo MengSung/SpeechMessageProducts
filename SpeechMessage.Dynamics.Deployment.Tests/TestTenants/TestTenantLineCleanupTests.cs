@@ -490,7 +490,7 @@ public sealed class TestTenantLineCleanupTests
         new(client, budget, "GoodShepherd2", "T01");
 
     /// <summary>只有記憶體事件與可控閘門的預算替身；測試 owner Dispose 僅標記所有權，不建立真實 SQL。</summary>
-    private sealed class SyntheticBudget : IChannelRateBudget, IDisposable
+    internal sealed class SyntheticBudget : IChannelRateBudget, IDisposable
     {
         /// <summary>依呼叫順序保存完整預算隔離鍵，以驗證沒有借用別的產品或 Channel 額度。</summary>
         internal List<string> Calls { get; } = [];
