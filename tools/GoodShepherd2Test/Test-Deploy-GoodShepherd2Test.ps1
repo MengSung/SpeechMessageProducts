@@ -360,7 +360,9 @@ $cases = [ordered]@{
         $rollbackScenario = [scriptblock]::Create(
             "try { throw [System.InvalidOperationException]::new('Synthetic liveness failure.') }`r`n" +
             $rollbackCatch.Extent.Text)
-        foreach ($failPoolStart in @($false, $true)) {
+        foreach ($variant in @('strict', 'pool-fail', 'cx033', 'cx033-drift', 'cx033-unready')) {
+        $failPoolStart = $variant -ceq 'pool-fail'
+        $ApplyCx033TrialValues = $variant -clike 'cx033*'
         $script:rollbackFixtureState = @{
             SitePath='C:\inetpub\GoodShepherd2Test\releases\20261127T000000Z-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
             SiteState='Started'; PoolState='Started'; Managers=[Collections.Generic.List[object]]::new()
@@ -455,7 +457,25 @@ $cases = [ordered]@{
         $remotePhase = 'Liveness'
         $id = '20261127T000000Z-cccccccccccccccccccccccccccccccc'
         $remoteFailure = ''
-        $expectedRollback = if ($failPoolStart) { 'PreviousConfigurationRestoredActivationIncomplete' } else { 'PreviousStateRestored' }
+        $originalSettingsFingerprint = 'before'
+        function Get-Gs2ReleaseConfigurationFingerprint {
+            param($Path)
+            Assert-Condition ($Path -ceq $previousPath)
+            if ($variant -ceq 'cx033-drift') { return 'wrong' }
+            return 'before'
+        }
+        function Invoke-Gs2StrictLiveness {
+            param($Record, [switch]$Readiness)
+            if ($Readiness) {
+                $events.Add('rollback.ready')
+                if ($variant -ceq 'cx033-unready') { throw 'SYNTHETIC_PREVIOUS_RELEASE_UNREADY' }
+            }
+            else { $events.Add('rollback.live') }
+        }
+        $expectedRollback = if ($failPoolStart -or $variant -in @('cx033-drift', 'cx033-unready')) {
+            'PreviousConfigurationRestoredActivationIncomplete'
+        }
+        else { 'PreviousStateRestored' }
         try { & $rollbackScenario }
         catch { $remoteFailure = $_.Exception.Message }
         try {
@@ -473,6 +493,9 @@ $cases = [ordered]@{
             Assert-Condition ($iis.SiteAutoStart -eq $previous.SiteAutoStart -and $iis.PoolAutoStart -eq $previous.PoolAutoStart)
             if (-not $failPoolStart) { Assert-Condition ($events.Contains('pool.start.manager-3') -and $events.Contains('site.start')) }
             Assert-Condition ($events.IndexOf('commit.manager-2') -lt $events.IndexOf('dispose.manager-2'))
+            $expectedProbes = $variant -in @('cx033', 'cx033-unready')
+            Assert-Condition ($events.Contains('rollback.live') -eq $expectedProbes -and
+                $events.Contains('rollback.ready') -eq $expectedProbes)
         }
         finally {
             try { foreach ($owner in $iis.Managers) { $owner.Dispose() } }
@@ -525,6 +548,7 @@ $cases = [ordered]@{
         $recordData=[ordered]@{ RunId='fixture'; Phase='Switch'; Result='Pending'; Rollback='Failed' }
         $remotePhase='Switch'; $id='20261127T000000Z-dddddddddddddddddddddddddddddd'; $failureType=''; $failureLine=0
         $remoteFailure=''
+        $ApplyCx033TrialValues = $false
         try { & $rollbackScenario } catch { $remoteFailure=$_.Exception.Message }
         try {
             Assert-Condition ($remoteFailure -match 'rollback=NoChangeCommitted')
@@ -588,6 +612,7 @@ $cases = [ordered]@{
         $recordData=[ordered]@{RunId='fixture';Phase='BeforeSwitch';Result='Pending';Rollback='Failed'}
         $remotePhase='BeforeSwitch'; $id='20261127T000000Z-ffffffffffffffffffffffffffffffff'; $failureType=''; $failureLine=0
         $remoteFailure=''
+        $ApplyCx033TrialValues = $false
         try { & $rollbackScenario } catch { $remoteFailure=$_.Exception.Message }
         try {
             Assert-Condition ($remoteFailure -match 'rollback=PreviousStateRestored')
@@ -660,6 +685,7 @@ $cases = [ordered]@{
         $recordData=[ordered]@{ RunId='fixture'; Phase='Liveness'; Result='Pending'; Rollback='Failed' }
         $remotePhase='Liveness'; $id='20261127T000000Z-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'; $failureType=''; $failureLine=0
         $remoteFailure=''
+        $ApplyCx033TrialValues = $false
         try { & $rollbackScenario } catch { $remoteFailure=$_.Exception.Message }
         try {
             Assert-Condition ($remoteFailure -match 'rollback=NewSiteKeptStopped')
@@ -1075,6 +1101,67 @@ $cases = [ordered]@{
             }
             if ([IO.Directory]::Exists($fixture)) { [IO.Directory]::Delete($fixture) }
         }
+    }
+    Cx033_AllowsOnlyThePinnedBeforeAndAfterFile = {
+        foreach ($name in @('Assert-Gs2NoReparse', 'Get-Gs2ReleaseConfigurationFingerprint')) {
+            $definition = $ast.Find({
+                param($node)
+                $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name
+            }, $true)
+            Assert-Condition ($null -ne $definition)
+            . ([scriptblock]::Create($definition.Extent.Text))
+        }
+        $fixture = Join-Path ([IO.Path]::GetTempPath()) ('gs2-cx033-' + [guid]::NewGuid().ToString('N'))
+        $one = Join-Path $fixture 'before'
+        $two = Join-Path $fixture 'candidate'
+        try {
+            foreach ($folder in @($one, $two)) {
+                [IO.Directory]::CreateDirectory($folder) | Out-Null
+                [IO.File]::WriteAllText((Join-Path $folder 'web.config'), '<configuration/>')
+                [IO.File]::WriteAllText((Join-Path $folder 'appsettings.json'), '{}')
+                [IO.File]::WriteAllText((Join-Path $folder 'appsettings.Development.json'), '{}')
+            }
+            $prior = Join-Path $one 'appsettings.GS2LaneA.json'
+            $next = Join-Path $two 'appsettings.GS2LaneA.json'
+            $approved = Join-Path (Split-Path $PSScriptRoot -Parent | Split-Path -Parent) 'SpeechMessageProducts.GoodShepherd2.Web/appsettings.GS2LaneA.json'
+            [IO.File]::WriteAllText($prior, ('{}' + [char]13 + [char]10))
+            [IO.File]::WriteAllBytes($next, [IO.File]::ReadAllBytes($approved))
+            $fullBefore = Get-Gs2ReleaseConfigurationFingerprint $one
+            $fullAfter = Get-Gs2ReleaseConfigurationFingerprint $two
+            Assert-Condition ($fullBefore -cne $fullAfter)
+            $baseline = Get-Gs2ReleaseConfigurationFingerprint $one -Cx033Role Installed
+            Assert-Condition ($baseline -ceq (Get-Gs2ReleaseConfigurationFingerprint $two -Cx033Role Candidate))
+            Assert-Condition ($baseline -ceq (Get-Gs2ReleaseConfigurationFingerprint $two -Cx033Role Installed))
+            Assert-Rejected { Get-Gs2ReleaseConfigurationFingerprint $one -Cx033Role Candidate }
+            [IO.File]::WriteAllText((Join-Path $two 'appsettings.Development.json'), '{"unapproved":true}')
+            Assert-Condition ($baseline -cne (Get-Gs2ReleaseConfigurationFingerprint $two -Cx033Role Candidate))
+            $candidateText = [IO.File]::ReadAllText($next)
+            foreach ($invalid in @($candidateText.Replace('30','"30"'),
+                    $candidateText.Replace('true','1'), $candidateText.Replace('30','31'),
+                    $candidateText.Replace('"TrialDays": 30,','"TrialDays": 30, "TrialDays": 30,'),
+                    $candidateText.Replace('"TrialDays": 30,','"TrialDays": 30, "Other": 0,'))) {
+                [IO.File]::WriteAllText($next, $invalid)
+                Assert-Rejected { Get-Gs2ReleaseConfigurationFingerprint $two -Cx033Role Candidate }
+            }
+            [IO.File]::Delete($next)
+            Assert-Rejected { Get-Gs2ReleaseConfigurationFingerprint $two -Cx033Role Candidate }
+        }
+        finally {
+            foreach ($folder in @($one, $two)) {
+                if ([IO.Directory]::Exists($folder)) {
+                    foreach ($file in [IO.Directory]::GetFiles($folder)) { [IO.File]::Delete($file) }
+                    [IO.Directory]::Delete($folder)
+                }
+            }
+            if ([IO.Directory]::Exists($fixture)) { [IO.Directory]::Delete($fixture) }
+        }
+    }
+    Cx033_DryRunRequiresPreservation = {
+        $sha = 'a' * 40
+        $result = & $runnerPath -Apply -WhatIf -PreserveConfiguration -ExpectedCommit $sha -ApplyCx033TrialValues
+        Assert-Condition ($result.Mode -ceq 'DryRun' -and $result.PreserveConfiguration -and $result.ApplyCx033TrialValues)
+        Assert-Rejected { & $runnerPath -ApplyCx033TrialValues }
+        Assert-Rejected { & $runnerPath -ApplyCx033TrialValues -PreserveConfiguration -ExpectedCommit $sha -EnableDevEnrollment }
     }
     DryRun_NoRemoteOrPublish = {
         function New-PSSession { throw 'Dry-run attempted remoting.' }
