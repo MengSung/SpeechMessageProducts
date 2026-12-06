@@ -36,6 +36,8 @@ internal static class G2ProductPhase
         {
             G3ProductPhase.Option => IsG1UiRoot(entity) || IsNewTable(entity) || entity == "new_fee",
             Option => IsG1UiRoot(entity) || G3ProductPhase.IsViewRoot(entity),
+            G4ProductPhase.PlatformScope => IsG1UiRoot(entity) || IsNewTable(entity)
+                || entity == "new_fee" || G3ProductPhase.IsViewRoot(entity),
             _ => definition.ActivePhase == 9 && (IsNewTable(entity) || entity == "new_fee" || G3ProductPhase.IsViewRoot(entity))
         };
 

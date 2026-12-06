@@ -326,8 +326,9 @@ public sealed class SchemaEngineTests
                 BeforeWrite(); Assert.Equal("SpeechMessageCore", createEntity.SolutionUniqueName);
                 var entity = createEntity.Entity;
                 if (OrganizationName == "goodshepherd20")
-                    Assert.Equal(entity.SchemaName == "new_venueslotlock" ? OwnershipTypes.OrganizationOwned : OwnershipTypes.UserOwned,
-                        entity.OwnershipType);
+                    Assert.Equal(entity.SchemaName is "new_venueslotlock" or "new_billingperiod" or "new_billingcharge"
+                        or "new_paymentattempt" or "new_quotaledger" or "new_platformquotasnapshot"
+                        ? OwnershipTypes.OrganizationOwned : OwnershipTypes.UserOwned, entity.OwnershipType);
                 else Assert.Equal(OwnershipTypes.OrganizationOwned, entity.OwnershipType);
                 entity.MetadataId = Guid.NewGuid(); entity.LogicalName = entity.SchemaName;
                 SetResponse(entity, "IsManaged", false);

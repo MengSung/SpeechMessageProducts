@@ -111,8 +111,8 @@ internal static class UiMetadataPublicationGuard
     }
 
     /// <summary>
-    /// 驗證剛建立的 G3 實體與主欄正式 ID，確認基線尚無意外的自訂欄。完整結構已獨立比較兩來源；
-    /// 這個 guard 只允許由同步 CreateEntity 回應識別的新表，任何缺失都停止。
+    /// 驗證剛由作用範圍建立的實體與主欄正式 ID，逐表比對核准稽核值，確認基線尚無意外自訂欄。
+    /// 完整兩來源均先比較。本檢查只接受同步 CreateEntity 回應識別的新表，任何缺失都停止。
     /// </summary>
     internal static void RequireCreatedTable(Snapshot snapshot, SchemaEntity entity, Guid entityId, Guid primaryId)
     {
@@ -125,7 +125,8 @@ internal static class UiMetadataPublicationGuard
             !values.TryGetValue(root + ".PrimaryNameAttribute", out var main) || main.Value is not string actualMain || actualMain != entity.PrimaryName ||
             !values.TryGetValue(root + ".OwnershipType", out var ownership) || ownership.Value is not long owner ||
                 owner != (long)(entity.OwnershipType == "UserOwned" ? OwnershipTypes.UserOwned : OwnershipTypes.OrganizationOwned) ||
-            !values.TryGetValue(root + ".IsAuditEnabled.Value", out var audit) || audit.Value is not true ||
+            !values.TryGetValue(root + ".IsAuditEnabled.Value", out var audit) ||
+                audit.Value is not bool auditEnabled || auditEnabled != entity.Audit ||
             entity.OptimisticConcurrency.HasValue &&
                 (!values.TryGetValue(root + ".IsOptimisticConcurrencyEnabled", out var concurrent) ||
                  concurrent.Value is not bool enabled || enabled != entity.OptimisticConcurrency) ||

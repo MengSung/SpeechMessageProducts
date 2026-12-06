@@ -6,7 +6,8 @@
  * 完整 metadata 與 UI 差異，並經正常 CLI 捕捉實際 InsertOptionValue、定向 PublishXml 和組織租約。
  * 使用邊界與維護：每案獨占合成 SDK、資料及暫存目錄，不連網路，也沒有 SQL 或真實業務列。
  * 注入缺 G3 鍵或檢視、舊標籤、兩來源及 UI 漂移；核對拒絕作用點、原值及實際寫入次數。
- * 操作同步結束後清除本案目錄，外掛或 D365 真實預設不由本測試推論。
+ * 操作同步結束後清除本案目錄，外掛或 D365 真實預設不由本測試推論。G4 平台測試另借用同一合成
+ * G3 布建夾具，先植入完整的已發布生命週期欄，再由平台測試單獨斷言資料表及檢視寫入。
  */
 using System;
 using System.Collections.Generic;
@@ -155,7 +156,7 @@ public sealed class G4LifecycleApplyTests
     }
 
     /// <summary>真引擎建立 G3 本機基準；生命週期產物存入另一目錄，避免借前一批的 before 檔作為證據。</summary>
-    private sealed class Fixture : IDisposable
+    internal sealed class Fixture : IDisposable
     {
         private readonly string parent = Directory.CreateTempSubdirectory("g4-lifecycle-apply-").FullName;
         internal string Root { get; }
@@ -163,8 +164,8 @@ public sealed class G4LifecycleApplyTests
         internal SchemaDeploymentEngine Engine { get; }
         internal SchemaDefinition Definition { get; }
 
-        /// <summary>重播已發布 G3 合成基準，再把同一個 SDK 夾具交生命週期候選。</summary>
-        internal Fixture()
+        /// <summary>重播已發布 G3 合成基準，依測試範圍載入生命週期或平台候選。</summary>
+        internal Fixture(bool platform = false)
         {
             try
             {
@@ -185,6 +186,8 @@ public sealed class G4LifecycleApplyTests
                     ["publisherid"] = publisher.ToEntityReference()
                 });
                 SeedPriorTables(metadata, SchemaFiles.LoadG2ProductPhase(repository));
+                if (platform)
+                    metadata.Entities.Add(SchemaMetadataTests.MetadataService.BaseEntity("new_linechannel", "new_name"));
                 var ui = new UiViewDeploymentTests.UiService(g3Root, metadata);
                 var catalog = OrganizationCatalog.LoadDefault();
                 var organization = catalog.GetTest("goodshepherd20");
@@ -194,8 +197,9 @@ public sealed class G4LifecycleApplyTests
                 Assert.Empty(g3Result.PendingKeys);
                 Assert.Equal(0, g3Result.Ui!.Changes);
 
-                Sdk = new LifecycleSdk(metadata, ui, Root);
-                Definition = SchemaFiles.LoadG4LifecyclePhase(repository, "goodshepherd20");
+                Sdk = new LifecycleSdk(metadata, ui, Root, platform);
+                Definition = platform ? SchemaFiles.LoadG4PlatformPhase(repository, "goodshepherd20")
+                    : SchemaFiles.LoadG4LifecyclePhase(repository, "goodshepherd20");
                 Engine = new SchemaDeploymentEngine(Sdk, Root, new SchemaEngineTests.Clock(), organization, catalog);
             }
             catch
@@ -247,8 +251,8 @@ public sealed class G4LifecycleApplyTests
         }
     }
 
-    /// <summary>重用 G3 已發布的本機資料，獨立保存 G4 已發布／候選標籤，拒絕額外寫入。</summary>
-    private sealed class LifecycleSdk : IOrganizationService
+    /// <summary>重用本機已發布 G3，分離兩個生命週期來源；只有平台案例可將後續新表寫入交合成資料端。</summary>
+    internal sealed class LifecycleSdk : IOrganizationService
     {
         private static readonly string[] Labels = ["申請中", "待啟用", "試用中", "進行中", "待配發名額", "保留中", "已結束"];
         private readonly EntityMetadata account;
@@ -258,6 +262,7 @@ public sealed class G4LifecycleApplyTests
         private readonly string root;
         private readonly SortedDictionary<int, string> working;
         private readonly SchemaEngineTests.Store store;
+        private readonly bool platform;
         private string? fault;
 
         internal static IReadOnlyList<string> OriginalLabels => Labels;
@@ -265,17 +270,25 @@ public sealed class G4LifecycleApplyTests
         internal List<(int Value, string Label)> Inserts { get; } = [];
         internal List<string> Publications { get; } = [];
         internal List<bool> PreciseReads { get; } = [];
+        internal SchemaEngineTests.Store Metadata => store;
+        internal UiViewDeploymentTests.UiService Ui => ui;
 
         /// <summary>把 G4 既有原欄加入一次合成基準，以獨立兩來源保存其相同初值。</summary>
-        internal LifecycleSdk(SchemaEngineTests.Store store, UiViewDeploymentTests.UiService ui, string root)
+        internal LifecycleSdk(SchemaEngineTests.Store store, UiViewDeploymentTests.UiService ui, string root, bool platform)
         {
             this.store = store;
             this.ui = ui;
             this.root = root;
+            this.platform = platform;
             account = store.Entities.Single(entity => entity.LogicalName == "account");
             priorAttributes = account.Attributes;
             Published = new SortedDictionary<int, string>(Labels.Select((label, index) => (Value: 100000000 + index, Label: label))
                 .ToDictionary(option => option.Value, option => option.Label));
+            if (platform)
+            {
+                Published.Add(100000007, "欠費");
+                Published.Add(100000008, "暫停");
+            }
             working = new SortedDictionary<int, string>(Published);
             store.ComponentRows.Add(new Entity("solutioncomponent", Guid.NewGuid())
             {
@@ -300,9 +313,15 @@ public sealed class G4LifecycleApplyTests
             if (name == "g3-view")
                 ui.Published.RemoveAll(view => view.GetAttributeValue<string>("returnedtypecode") == "new_calendarevent");
             if (name == "pending-ui") AddPendingForm();
+            if (name == "missing-published-option")
+            {
+                Published.Remove(100000008);
+                working.Remove(100000008);
+            }
+            if (name == "unpublished-option") Published.Remove(100000008);
         }
 
-        /// <summary>唯讀請求由原合成 SDK 回應，寫入僅接受核定選項及定向 account 發布。</summary>
+        /// <summary>唯讀交原合成 SDK。生命週期驗兩項固定追加，平台模式另允許新結構的合成寫入。</summary>
         public OrganizationResponse Execute(OrganizationRequest request)
         {
             switch (request)
@@ -333,6 +352,9 @@ public sealed class G4LifecycleApplyTests
                     working.Add(value, fault == "inserted-label" && value == 100000008 ? "錯誤" : label.Label);
                     if (fault == "ui-before-publish" && value == 100000008) AddPendingForm();
                     return new InsertOptionValueResponse { Results = { ["NewOptionValue"] = value } };
+                case PublishXmlRequest publish when platform:
+                    Publications.Add(publish.ParameterXml);
+                    return ui.Execute(request);
                 case PublishXmlRequest publish:
                     Assert.Equal("<importexportxml><entities><entity>account</entity></entities></importexportxml>", publish.ParameterXml);
                     Publications.Add(publish.ParameterXml);
@@ -341,6 +363,13 @@ public sealed class G4LifecycleApplyTests
                     return new PublishXmlResponse();
             }
 
+            if (platform && request is CreateEntityRequest or CreateAttributeRequest or CreateOneToManyRequest
+                or CreateEntityKeyRequest or AddSolutionComponentRequest or UpdateAttributeRequest)
+            {
+                Assert.True(File.Exists(Path.Combine(root, "before-metadata.json")));
+                Assert.True(File.Exists(Path.Combine(root, "before-ui-metadata-baseline.json")));
+                return ui.Execute(request);
+            }
             Assert.True(request.RequestName.StartsWith("Retrieve", StringComparison.Ordinal) || request is WhoAmIRequest or QueryExpressionToFetchXmlRequest,
                 request.RequestName);
             return ui.Execute(request);
@@ -389,8 +418,9 @@ public sealed class G4LifecycleApplyTests
         /// <summary>轉交原來的受限唯讀正式主鍵查詢。</summary>
         public Entity Retrieve(string name, Guid id, ColumnSet columns) => ui.Retrieve(name, id, columns);
 
-        /// <summary>拒絕非白名單直接資料建立。</summary>
-        public Guid Create(Entity entity) => throw new InvalidOperationException("非預期 SDK Create。");
+        /// <summary>只在平台合成案例交 UI 替身建立核定的檢視，不直接建立業務列。</summary>
+        public Guid Create(Entity entity) => platform && entity.LogicalName == "savedquery" ? ui.Create(entity)
+            : throw new InvalidOperationException("非預期 SDK Create。");
 
         /// <summary>拒絕任何直接資料更新。</summary>
         public void Update(Entity entity) => throw new InvalidOperationException("非預期 SDK Update。");

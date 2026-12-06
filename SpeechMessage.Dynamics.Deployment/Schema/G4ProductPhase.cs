@@ -2,10 +2,11 @@
  * 檔案整體說明
  *
  * 目的與定位：界定 G4-0 第 12 階段的三測試組織平台層，並將好牧人產品的
- * account 生命週期唯讀計畫及離線套用分開守門。兩種邏輯範圍各參與結構雜湊。
+ * account 生命週期與平台七表的離線套用各自守門。兩種邏輯範圍各參與結構雜湊。
  * 主要功能與流程：清單載入後驗七張新表、教會查閱、五份公用檢視及所有新鍵。
  * 規劃前驗已知複本 GUID、既有未受控方案、跨表查閱依賴及好牧人的 G3 先行結構。
- * 產品計畫要求既有七值全部存在，只允許在原欄追加兩個選項。離線套用比較完整前後快照並保留原欄與標籤。
+ * 產品計畫只允許在原欄追加兩個選項。平台候選限指定複本首批七張新表、五個新檢視及必要元件；
+ * 前後比較保留所有前期投影，既有目標的雙端關聯另由完整 SDK 護欄精確驗證。
  * 精確欄位讀回使用同一原欄 ID，數值須與完整快照相同，每個存在的選項均核對唯一 LCID 1028 標籤。
  * 隔離與生命週期：本檔只接受單次命令的清單和中繼資料純值，不持有 SDK、憑證、
  * 可變靜態集合、租戶列或背景資源。異組織、未放行前置或既有條件漂移即拒絕整份計畫。
@@ -13,13 +14,14 @@
  * 純值候選不代表套用、索引已啟用、供應商交易或測試環境已驗收。
  */
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Microsoft.Xrm.Sdk.Metadata;
 
 namespace SpeechMessage.Dynamics.Deployment.Schema;
 
-/// <summary>G4 平台唯讀與產品生命週期離線套用的精確權威範圍。</summary>
+/// <summary>G4 平台七表及產品生命週期的精確權威範圍與各自的離線套用守門。</summary>
 internal static class G4ProductPhase
 {
     /// <summary>平台結構批次的固定數值，前期與其他作用範圍不得共用。</summary>
@@ -75,6 +77,38 @@ internal static class G4ProductPhase
             !keys.Any(key => key.Attributes is ["new_merchantorderno"]) ||
             !keys.Any(key => key.Attributes is ["new_billingperiodid", "new_attemptno"]))
             throw new InvalidDataException("G4 payment attempts require both independent alternate keys.");
+    }
+
+    /// <summary>限定離線首批七表的操作及 UI。任何表已存在時必須另行盤點，不能補欄或重跑部分結果。</summary>
+    internal static void RequirePlatformAddOnly(SchemaPlan plan, SchemaSnapshot before)
+    {
+        if (before.Organization != "goodshepherd20" || before.LanguageCode != 1028 ||
+            plan.Organization != before.Organization || plan.OrganizationId != before.OrganizationId ||
+            before.Entities.Any(entity => IsPlatformTable(entity.LogicalName)) || plan.PendingKeys.Count != 0 ||
+            plan.Operations.Count(operation => operation.Kind == "CreateEntity") != 7 ||
+            plan.Operations.Where(operation => operation.Kind == "CreateEntity").Select(operation => operation.Entity)
+                .Distinct(StringComparer.Ordinal).Count() != 7 ||
+            plan.Operations.Any(operation => !IsPlatformTable(operation.Entity) || operation.Id != Guid.Empty ||
+                operation.Kind is not ("CreateEntity" or "CreateAttribute" or "CreateLookup" or "CreateKey"
+                    or "IncludeEntity" or "IncludeAttribute" or "IncludeKey")) ||
+            plan.Ui is not { Changes: 15, Views.Count: 5, EntityShells.Count: 5, Forms: null } ui ||
+            ui.SolutionId == Guid.Empty ||
+            ui.Views.Any(view => view.Id != Guid.Empty || !view.NeedsWrite || view.Included) ||
+            ui.EntityShells.Any(shell => !shell.NeedsInclude || shell.EntityId != Guid.Empty || shell.ComponentId != Guid.Empty))
+            throw new InvalidDataException("G4 platform apply permits only its seven first-time tables, new views and necessary components.");
+    }
+
+    /// <summary>用寫前投影驗既有表、元件和原組織不漂移，只排除本次真實回應 ID 的核准新增成員。</summary>
+    internal static void RequirePlatformExistingUnchanged(SchemaSnapshot before, SchemaSnapshot after,
+        IReadOnlySet<(int Type, Guid Id)> allowedComponents)
+    {
+        var priorShape = after with
+        {
+            Entities = after.Entities.Where(entity => !IsPlatformTable(entity.LogicalName)).ToArray(),
+            Components = after.Components.Where(component => !allowedComponents.Contains((component.Type, component.ObjectId))).ToArray()
+        };
+        if (SchemaFiles.HashValue(before) != SchemaFiles.HashValue(priorShape))
+            throw new InvalidDataException("G4 platform apply detected changes to existing schema or unrelated components.");
     }
 
     /// <summary>確認只描述固定既有 account 欄、不加欄或表，其九個名稱和值完整一致。</summary>
