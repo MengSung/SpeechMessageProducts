@@ -1,0 +1,50 @@
+<!doctype html>
+<!--
+檔案整體說明
+目的與定位：好牧人 2.0 牧師全教會及區長本區週報的 LIFF 儀表入口。
+主要功能與流程：頁面以已授權的教會或區域和已截止週請求一份完整快照。同名小組依
+正式鍵分開顯示，缺少回報顯示「未知」。唯有全部資料列通過驗證才替換畫面。
+使用邊界與維護：公開頁面不含資料與身分，只使用週報共用控制器與同源端點。離頁會
+取消傳輸、移除監聽及清空表格，不透過瀏覽器持久化；身分或權威資料讀取由 API 負責。
+-->
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>週報統計｜好牧人</title>
+    <link rel="stylesheet" href="/liff/weekly/weekly.css">
+    <script defer src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+    <script defer src="/liff/liff-router.js"></script>
+    <script defer src="/liff/weekly/weekly.js"></script>
+</head>
+<body>
+    <main>
+        <h1>週報統計</h1>
+        <p id="page-status" role="status">正在確認週報權限…</p>
+        <button id="login" type="button" hidden>登入 LINE</button>
+        <form id="dashboard-form" hidden>
+            <fieldset>
+                <legend>選擇週報</legend>
+                <label for="report-scope">查閱範圍</label>
+                <select id="report-scope" required></select>
+                <label for="report-week">週日日期</label>
+                <input id="report-week" type="date" required>
+                <button type="submit">查閱週報</button>
+            </fieldset>
+        </form>
+        <section id="report-view" hidden aria-labelledby="report-title">
+            <h2 id="report-title">小組統計</h2>
+            <p id="report-totals"></p>
+            <div class="table-wrap">
+                <table>
+                    <thead><tr><th scope="col">牧養路徑</th><th scope="col">出席</th><th scope="col">新朋友</th><th scope="col">簽到紀錄</th></tr></thead>
+                    <tbody id="report-results"></tbody>
+                </table>
+            </div>
+        </section>
+        <a href="/liff/weekly/index.html">返回小組週報</a>
+        <noscript>請啟用 JavaScript 後重新開啟。</noscript>
+    </main>
+</body>
+</html>

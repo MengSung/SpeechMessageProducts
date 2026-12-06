@@ -1,0 +1,47 @@
+<!doctype html>
+<!--
+檔案整體說明
+目的與定位：好牧人 2.0 小組長在 LIFF 提交週報的表單，以及區長可切換至自己的週報。
+主要功能與流程：由官方 SDK 和共用頁面 scope 載入週鍵與正式選項。群組、區與結果皆由
+週報 API 提供；頁面不從網址、瀏覽器日期或輸入的顯示文字推論實際權限。
+使用邊界與維護：本檔是靜態公開結構，沒有真實週報資料。控制器只有當頁表單與請求，
+離頁會清除表單、斷開監聽並取消傳輸。備註與代禱避免識別性資料，訊息不顯示原錯誤。
+-->
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>小組週報｜好牧人</title>
+    <link rel="stylesheet" href="/liff/weekly/weekly.css">
+    <script defer src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+    <script defer src="/liff/liff-router.js"></script>
+    <script defer src="/liff/weekly/weekly.js"></script>
+</head>
+<body>
+    <main>
+        <h1>小組週報</h1>
+        <p id="page-status" role="status">正在確認週報權限…</p>
+        <button id="login" type="button" hidden>登入 LINE</button>
+        <form id="submit-form" hidden>
+            <fieldset>
+                <legend id="submission-week">回報本週</legend>
+                <label for="group">小組</label>
+                <select id="group" required></select>
+                <div class="numbers">
+                    <div><label for="present">出席人數</label><input id="present" type="number" min="0" max="10000" inputmode="numeric" required></div>
+                    <div><label for="newcomers">新朋友人數</label><input id="newcomers" type="number" min="0" max="10000" inputmode="numeric" required></div>
+                </div>
+                <p id="privacy-note">請避免填寫姓名、聯絡資訊或病歷。</p>
+                <label for="prayer">代禱</label>
+                <textarea id="prayer" rows="3" maxlength="500" aria-describedby="privacy-note"></textarea>
+                <label for="notes">備註</label>
+                <textarea id="notes" rows="3" maxlength="500" aria-describedby="privacy-note"></textarea>
+                <button type="submit">送出本週回報</button>
+            </fieldset>
+        </form>
+        <a id="open-dashboard" href="/liff/dashboard/index.html" hidden>查看週報統計</a>
+        <noscript>請啟用 JavaScript 後重新開啟。</noscript>
+    </main>
+</body>
+</html>

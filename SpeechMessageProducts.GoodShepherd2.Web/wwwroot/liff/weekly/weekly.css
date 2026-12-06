@@ -1,0 +1,60 @@
+/*
+檔案整體說明
+目的與定位：好牧人 2.0 LIFF 小組回報及週報儀表共用的行動版樣式。
+主要功能與流程：統一欄位、按鈕、狀態提示與週報資料表留白。窄畫面上的表格使用局部
+水平滑動，保留列與欄的原生元素。所有文字色、控制項與焦點提供明確識別。
+使用邊界與維護：樣式不讀取教會或身分，不引用外部圖片或字型。公開資源由既有 LIFF
+Host 提供，沒有自己的快取、網路或非同步工作；頁面內容與授權仍由控制器和 API 負責。
+*/
+:root {
+    color: #142a24;
+    background: #f5f8f6;
+    font: 16px/1.6 system-ui, "Microsoft JhengHei", sans-serif;
+    color-scheme: light;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { width: min(100% - 2rem, 42rem); margin: 2rem auto; }
+h1 { margin: 0; font-size: clamp(1.7rem, 5vw, 2.2rem); }
+form, section { margin: 1.25rem 0; }
+fieldset, section {
+    min-width: 0;
+    padding: 1rem;
+    border: 1px solid #becdc4;
+    border-radius: .75rem;
+    background: #fff;
+}
+legend { padding: 0 .45rem; color: #275b48; font-weight: 650; }
+label { display: block; margin-top: .75rem; font-weight: 600; }
+input, select, textarea, button {
+    min-height: 2.75rem;
+    font: inherit;
+    border-radius: .45rem;
+}
+input, textarea, select {
+    width: 100%;
+    padding: .5rem .65rem;
+    border: 1px solid #82958b;
+    color: #142a24;
+    background: #fff;
+}
+textarea { display: block; resize: vertical; }
+button {
+    padding: .5rem 1rem;
+    border: 1px solid #205641;
+    background: #205641;
+    color: #fff;
+    font-weight: 650;
+    cursor: pointer;
+}
+form button { display: block; margin-top: 1rem; }
+button:disabled, fieldset:disabled button { opacity: .7; cursor: default; }
+a { color: #205641; }
+:focus-visible { outline: 3px solid #426cab; outline-offset: 3px; }
+.numbers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: .5rem; border-bottom: 1px solid #d5dfd9; text-align: left; }
+th:not(:first-child), td:not(:first-child) { text-align: right; white-space: nowrap; }
+td:first-child { min-width: 8rem; overflow-wrap: anywhere; }
+[hidden] { display: none; }
