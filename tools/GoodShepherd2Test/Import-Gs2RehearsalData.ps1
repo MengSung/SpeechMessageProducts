@@ -1,10 +1,11 @@
 <#
 檔案整體說明
 目的與定位：在 M2 彩排準備期間，呼叫測試站的 G1-8 核心載入 20 位合成會友。
-主要流程：從工作站經公開測試閘道連線，核對固定 HTTPS 測試站及 F12 教會代碼，從版控範本讀取一份操作內記憶體複本。先預覽並
+主要流程：核對固定 HTTPS 測試站及 F12 教會代碼，以單一唯讀檔案控制代碼取得最多 2 MiB 的版控範本。
+關閉檔案後比對核定的範本 SHA-256，再透過公開測試閘道預覽並
 確認回傳雜湊及筆數，只有帶 ConfirmImport 才送原檔和短效預覽憑證以執行交易。
 使用邊界與維護：伺服器確認教會代碼、測試旗標與 LIFF 操作者。禁止重新導向，憑證使用
-SecureString，錯誤只回固定步驟與 HTTP 狀態。原檔位元組在 finally 清除，不寫其他檔案。
+SecureString，遠端錯誤只回固定步驟與 HTTP 狀態。原檔位元組在 finally 清除，不寫其他檔案。
 上傳與結果均只經同一測試站和既有 G1-8 API。清理與資源基線依 M2 腳本另行核對。
 #>
 #requires -Version 7.4
@@ -25,12 +26,26 @@ $ErrorActionPreference = 'Stop'
 
 $origin = 'https://gs2-test.speechmessage.com.tw'
 $file = [IO.Path]::Combine($PSScriptRoot, 'RehearsalData', 'members-template.csv')
-$size = [IO.FileInfo]::new($file).Length
-if ($size -le 0 -or $size -gt 2MB) { throw 'The rehearsal template has an invalid file size.' }
-$bytes = [IO.File]::ReadAllBytes($file)
+$approvedTemplateHash = '76B725099F57BCFEB7636763BBC5848241D46B20B5230BE9F7261B9144C683AF'
+$bytes = $null
 try {
-    if ($bytes.Length -le 0 -or $bytes.Length -gt 2MB) { throw 'The rehearsal template has an invalid read size.' }
+    # 以同一控制代碼量測與讀取，避免檔案在大小檢查後被換成無界來源。
+    $stream = [IO.File]::OpenRead($file)
+    try {
+        $size = $stream.Length
+        if ($size -le 0 -or $size -gt 2MB) { throw 'The rehearsal template has an invalid file size.' }
+        $bytes = [byte[]]::new([int]$size)
+        $stream.ReadExactly($bytes)
+        if ($stream.ReadByte() -ne -1) { throw 'The rehearsal template has an invalid read size.' }
+    }
+    finally {
+        $stream.Dispose()
+    }
+
     $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
+    if ($hash -cne $approvedTemplateHash) {
+        throw 'The local file does not match the approved rehearsal template.'
+    }
     $request = @{
         Method = 'POST'
         ContentType = 'text/csv'
@@ -75,5 +90,5 @@ try {
     }
 }
 finally {
-    [Array]::Clear($bytes, 0, $bytes.Length)
+    if ($null -ne $bytes) { [Array]::Clear($bytes, 0, $bytes.Length) }
 }
