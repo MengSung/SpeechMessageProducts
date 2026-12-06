@@ -18,6 +18,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using SpeechMessage.Localization;
+using SpeechMessageProducts.GoodShepherd.Core.CheckIn;
 using SpeechMessageProducts.GoodShepherd.Core.Pastoral;
 using SpeechMessageProducts.GoodShepherd.Core.Rules;
 
@@ -51,8 +52,7 @@ public readonly record struct WeeklyPeriod(WeeklyScope Scope, DateTime LocalSund
     public static WeeklyPeriod At(WeeklyScope scope, IChurchClock clock, DateTimeOffset now)
     {
         scope.Validate();
-        var date = clock.ToChurchTime(now.UtcDateTime, "Asia/Taipei").Date;
-        var period = new WeeklyPeriod(scope, date.AddDays(1 - ((int)date.DayOfWeek + 1) % 7));
+        var period = new WeeklyPeriod(scope, CheckInService.LocalSunday(clock, now));
         period.Validate();
         return period;
     }
@@ -61,9 +61,7 @@ public readonly record struct WeeklyPeriod(WeeklyScope Scope, DateTime LocalSund
     internal void Validate()
     {
         Scope.Validate();
-        if (LocalSunday.Kind != DateTimeKind.Unspecified || LocalSunday.TimeOfDay != TimeSpan.Zero ||
-            LocalSunday.DayOfWeek != DayOfWeek.Sunday)
-            throw new ArgumentException("週報需要台北星期日午夜週鍵。");
+        CheckInService.ValidateWeek(LocalSunday);
     }
 }
 

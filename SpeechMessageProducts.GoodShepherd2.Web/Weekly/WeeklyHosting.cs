@@ -2,7 +2,8 @@
 檔案整體說明
 目的與定位：好牧人 2.0 G2-2 唯一的 Web／F4 接線。重用同一 Host 連線、時鐘和
 排程的所有權，未提供正式資料端時拒絕週報，沒有記憶體後備資料庫。
-主要功能與流程：從固定部署檢查有效組織；只在正式資料端完整時註冊 F4 排程處理器。
+主要功能與流程：從固定部署檢查有效組織。原出席讀端與歷史 List 權威對照均可解析時
+才能註冊 scoped 出席轉接。僅在正式資料端完整時註冊 F4 排程處理器。
 週六截止後在台北 00:05 由 F4 執行組織層入口，再向各已驗教會排入自己期別的單次工作。
 使用邊界與維護：名冊只活一個 F4 工作，最大一千個教會，先驗整份名冊再逐筆排程。
 排程 scope、產品、tenant、期別及 payload 均重驗，同鍵符合 F4 原有唯一性。
@@ -12,6 +13,7 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using SpeechMessage.Localization;
 using SpeechMessage.Scheduling;
+using SpeechMessageProducts.GoodShepherd.Core.CheckIn;
 using SpeechMessageProducts.GoodShepherd.Core.Pastoral;
 using SpeechMessageProducts.GoodShepherd.Core.WeeklyRollup;
 using ToolUtilityNameSpace.Diagnostics;
@@ -48,7 +50,9 @@ internal static class WeeklyHosting
     /// <summary>只組合完整依賴；測試可明確提供純值假實作，產品缺正式依賴時不自動替代。</summary>
     private static void AddAvailableDependencies(IServiceCollection services)
     {
-        bool Has<T>() => services.Any(descriptor => descriptor.ServiceType == typeof(T));
+        bool Has<T>() => services.Any(descriptor => descriptor.ServiceType == typeof(T) && !descriptor.IsKeyedService);
+        if (Has<IAttendanceQuery>() && Has<IWeeklyAttendanceListMappingSource>())
+            services.TryAddScoped<IWeeklyAttendanceQuery, WeeklyAttendanceQueryAdapter>();
         if (Has<IPastoralTreeReader>() && Has<IWeeklyReportStore>() && Has<IWeeklyAttendanceQuery>() && Has<IChurchClock>())
             services.TryAddScoped<WeeklyReportService>();
         if (Has<IWeeklySnapshotStore>())
