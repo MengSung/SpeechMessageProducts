@@ -3,8 +3,10 @@
  * 目的與定位：驗證 G1-2 開通審核從已驗 F9 記錄進入產品端時，必須使用固定案件、內容版本、平台與 F8 身分。
  * 主要流程：用真實 ReviewService 搭配嚴格 IReviewStore、營運名單與配發替身，供轉接器執行唯讀預檢及最終決定。
  * 故障注入：舊卡、錯主體、跨平台及未完整核驗均不得寫入或配發。駁回續作核對收件人與固定發送鍵，發送未知或權威收件人變動時禁止 A0 指派。配發或 A0 指派中斷後，以原決定恢復並驗證只保存一次決定。
+ * 並行隔離：兩間尚未開通的教會在同一平台 Channel 核准，A 的發送回覆遺失時按原案重播；核對兩個帳戶、各自收件人、宮格及固定事件鍵。
  * 生命週期：每案持有自己的合成資料與替身，所有 Task 由案例等待，無 SDK 租約、外部 LINE 或 D365 操作。這些測試不代替 F9 token／Webhook 實機驗收。
  */
+using System.Collections.Concurrent;
 using Moq;
 using LineMessagingProcessor.RichMenus;
 using SpeechMessage.Access;
@@ -231,6 +233,128 @@ public sealed class ReviewPostbackHandlerTests
             CancellationToken.None), Times.Exactly(2));
     }
 
+    /// <summary>
+    /// 同一 T00 並行核准兩個獨立申請。A 的通知回覆遺失時，只能重用 A 原案、帳戶、收件人及發送鍵；B 不受影響。
+    /// 兩個首次讀取以有界屏障重疊。替身保存獨立案件快照，跨平台重播在讀寫前拒絕。
+    /// </summary>
+    [Fact]
+    public async Task TenantIsolation_TenantReview_ConcurrentAB()
+    {
+        const string channel = "1234";
+        const string liff = "synthetic-speechmessage-liff";
+        const string applicantA = "U11111111111111111111111111111111";
+        const string applicantB = "U22222222222222222222222222222222";
+        var reviewer = new Actor(Guid.NewGuid(), Guid.NewGuid(), Product);
+        var clock = new FixedClock();
+        TenantApplication a = CreateConcurrentApplication(applicantA, "A", clock.UtcNow);
+        TenantApplication b = CreateConcurrentApplication(applicantB, "B", clock.UtcNow);
+        var rows = new ConcurrentDictionary<Guid, TenantApplication>();
+        Assert.True(rows.TryAdd(a.Id, a));
+        Assert.True(rows.TryAdd(b.Id, b));
+        var accounted = new ConcurrentDictionary<Guid, Guid>();
+        var writes = new ConcurrentQueue<Guid>();
+        var assignments = new ConcurrentQueue<string>();
+        var firstReads = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int readers = 0;
+        int loseFirstA = 1;
+
+        var store = new Mock<IReviewStore>(MockBehavior.Strict);
+        store.Setup(item => item.FindByIdAsync(Product, It.IsAny<Guid>(), CancellationToken.None))
+            .Returns(async (string _, Guid id, CancellationToken ct) =>
+            {
+                var row = rows[id];
+                if (row.Status == ApplicationStatus.UnderReview)
+                {
+                    if (Interlocked.Increment(ref readers) == 2) firstReads.SetResult();
+                    await firstReads.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+                }
+                return row;
+            });
+        store.Setup(item => item.TryUpdateReviewAsync(It.IsAny<ReviewMutation>(), CancellationToken.None))
+            .ReturnsAsync((ReviewMutation mutation, CancellationToken _) =>
+            {
+                var prior = rows[mutation.ApplicationId];
+                Assert.Equal(prior.Version, mutation.ExpectedVersion);
+                Assert.Equal(reviewer.ContactId, mutation.ReviewerContactId);
+                Assert.True(rows.TryUpdate(prior.Id, prior.WithReview(mutation, "rv-3"), prior));
+                writes.Enqueue(prior.Id);
+                return true;
+            });
+        var roster = new Mock<IReviewOperatorRoster>(MockBehavior.Strict);
+        roster.Setup(item => item.IsOperatorAsync(reviewer.ContactId, CancellationToken.None)).ReturnsAsync(true);
+        var provisioning = new Mock<ITenantProvisioning>(MockBehavior.Strict);
+        provisioning.Setup(item => item.EnsureTenantAsync(It.IsAny<TenantApplication>(), CancellationToken.None))
+            .ReturnsAsync((TenantApplication row, CancellationToken _) =>
+            {
+                Assert.Same(rows[row.Id], row);
+                Assert.Equal(ApplicationStatus.Approved, row.Status);
+                return accounted.GetOrAdd(row.Id, static _ => Guid.NewGuid());
+            });
+        var menus = new Mock<ILineRichMenuAssignmentWorkflow>(MockBehavior.Strict);
+        menus.Setup(item => item.AssignOrThrowAsync(It.IsAny<string>(), "3a", CancellationToken.None))
+            .Callback((string recipient, string _, CancellationToken __) => assignments.Enqueue(recipient))
+            .Returns(Task.CompletedTask);
+        var push = new RecordingPush
+        {
+            Handle = call =>
+            {
+                Assert.Equal(reviewer.TenantId, call.PlatformId);
+                Assert.Equal(channel, call.ChannelId);
+                return call.ApplicationId != a.Id || Interlocked.Exchange(ref loseFirstA, 0) == 0;
+            },
+        };
+        var service = new ReviewService(store.Object, roster.Object, provisioning.Object, clock, Product);
+        var rejection = new ReviewRejectionFollowUp(store.Object, push, menus.Object, reviewer.TenantId, channel);
+        var approval = new ReviewApprovalFollowUp(store.Object, push, menus.Object, reviewer.TenantId, channel, liff);
+        var handler = new ReviewPostbackHandler(service, reviewer.TenantId, rejection, approval);
+        var eventA = new ApprovalTypedEvent(Guid.NewGuid(), reviewer.TenantId, "tenantapplication_v2",
+            "new_tenantapplication", a.Id, GoodShepherd2OnboardingFeatures.Review);
+        var eventB = eventA with { ApprovalId = Guid.NewGuid(), SubjectId = b.Id };
+
+        var unknown = Assert.ThrowsAsync<InvalidOperationException>(() =>
+            handler.ApplyAsync(eventA, reviewer, ApprovalDecision.Approve, null, CancellationToken.None));
+        var successful = handler.ApplyAsync(eventB, reviewer, ApprovalDecision.Approve, null, CancellationToken.None);
+        await Task.WhenAll(unknown, successful);
+        var applied = await successful;
+        var resumed = await handler.ApplyAsync(eventA, reviewer, ApprovalDecision.Approve, null, CancellationToken.None);
+        var forbidden = await handler.ApplyAsync(eventA with { TenantId = accounted[b.Id] }, reviewer,
+            ApprovalDecision.Approve, null, CancellationToken.None);
+
+        Assert.Equal(2, readers);
+        Assert.Equal(ReviewResultKind.Applied, applied.Kind);
+        Assert.Equal(ReviewResultKind.AlreadyProcessed, resumed.Kind);
+        Assert.Equal(ReviewResultKind.Forbidden, forbidden.Kind);
+        Assert.Null(forbidden.TenantAccountId);
+        Assert.Equal(accounted[a.Id], resumed.TenantAccountId);
+        Assert.Equal(accounted[b.Id], applied.TenantAccountId);
+        Assert.NotEqual(resumed.TenantAccountId, applied.TenantAccountId);
+        Assert.Equal(2, accounted.Count);
+        Assert.Equal(new[] { a.Id, b.Id }.Order(), writes.Order());
+        Assert.Equal(new[] { applicantA, applicantA, applicantB }, assignments.Order(StringComparer.Ordinal));
+        Assert.Equal(3, push.Calls.Count);
+        foreach (var delivery in push.Calls)
+        {
+            var original = delivery.ApplicationId == a.Id ? a : b;
+            var other = original.Id == a.Id ? b : a;
+            Assert.Equal(original.ApplicantLineUserId, delivery.ApplicantId);
+            Assert.Equal($"onboarding-approved:{original.Id:N}:2", delivery.OperationKey);
+            Assert.Contains($"applicationId={original.Id:D}", delivery.Text, StringComparison.Ordinal);
+            Assert.DoesNotContain(other.Id.ToString("D"), delivery.Text, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>建立同一平台中各自獨立、已完成三項資格核驗的合成申請快照。</summary>
+    private static TenantApplication CreateConcurrentApplication(string applicant, string identity, DateTime utc)
+    {
+        const ApplicationStatus status = ApplicationStatus.UnderReview;
+        var number = $"GS2-REVIEW-{identity}";
+        var taxId = identity == "A" ? "12345678" : "87654321";
+        return new TenantApplication(Guid.NewGuid(), Product, Guid.NewGuid(), number, $"合成教會{identity}", null, null,
+            taxId, null, $"合成申請人{identity}", "0000000000", null, applicant, status,
+            new VerificationChecklist(true, true, true), new ApplicationConsent("v1", utc),
+            OpenGuard.Create(status, number, taxId, null), "rv-2", reviewVersion: 2);
+    }
+
     /// <summary>供測試個別持有的審核資料、固定平台身分與嚴格替身。</summary>
     private sealed class Fixture
     {
@@ -313,7 +437,7 @@ public sealed class ReviewPostbackHandlerTests
         public Func<PushCall, bool>? Handle { get; set; }
 
         /// <summary>只保存案例中的合成呼叫，沒有跨測試資料或外部資源。</summary>
-        public List<PushCall> Calls { get; } = [];
+        public ConcurrentQueue<PushCall> Calls { get; } = new();
 
         /// <summary>記錄當次發送參數與受控結果，傳遞呼叫端取消。</summary>
         public Task<bool> SendAsync(Guid platformId, string channelId, Guid applicationId, string applicantId,
@@ -321,7 +445,7 @@ public sealed class ReviewPostbackHandlerTests
         {
             ct.ThrowIfCancellationRequested();
             var call = new PushCall(platformId, channelId, applicationId, applicantId, text, operationKey);
-            Calls.Add(call);
+            Calls.Enqueue(call);
             return Task.FromResult((Handle ?? throw new InvalidOperationException("Unexpected push."))(call));
         }
     }
