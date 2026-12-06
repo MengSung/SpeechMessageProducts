@@ -6,7 +6,7 @@
 再用原作業核對唯一正式 ID。F9 建案保留測試另驗列版本、已關聯與回覆遺失後不再授權建立。另驗異作業、異教會與錯誤部署資料在 SDK 寫入前拒絕，
 以及送審候選讀回隔離、截斷拒絕與同名正式識別保留。HTTP 案例借合成 LIFF 傳輸驗證正式 audience，
 以狀態碼、無 Location／回應資料及 SDK 寫入次數確認票證與表單邊界。C-048 核發測試另驗同 Channel、
-異 audience 和配發查詢中身分到期。送審時注入兩次配發讀取間的教會停用或轉屬，分別比對原票證範圍、拒絕空回應、零交易及租約回收。另以合成 F9、F8 與 F5 驗證提交後回覆遺失、發送前撤權及原案續辦。換綁提醒驗證只有同教會已綁定者收到純文字，發送結果未明仍保留原審核。待審清單驗證同名正式主鍵、截斷拒絕及教會與 Channel 隔離。注入缺失、跨教會、錯原案或已決的 F9 聯結，
+異 audience 和配發查詢中身分到期。送審時注入兩次配發讀取間的教會停用或轉屬，分別比對原票證範圍、拒絕空回應、零交易及租約回收。另以合成 F9、F8 與 F5 驗證提交後回覆遺失、發送前撤權及原案續辦，並核對零收件人時已保留原草稿和原 F9 雙向關聯，重送不增建且不發送。換綁提醒驗證只有同教會已綁定者收到純文字，發送結果未明仍保留原審核。待審清單驗證同名正式主鍵、截斷拒絕及教會與 Channel 隔離。注入缺失、跨教會、錯原案或已決的 F9 聯結，
 核對待對帳、拒絕與排除退回或過期，並證明原單核准但草稿仍在審核中時保留對帳。查詢不擷取卡片憑證或建立資料。
 使用邊界與維護：每案持有自己的 SDK 替身及暫存列。沒有網路、背景工作或真實個資，SDK
 租約歸還於 Host 接續案例以合成 WhoAmI 與 Channel 配發測試，真實鍵讀回及並行交易於停寫解除後另驗。
@@ -845,9 +845,11 @@ public sealed class D365RegistrationDraftStoreTests
     /// <summary>
     /// 經一般註冊送審入口建立正式草稿。注入 F9 已提交但回覆遺失或發送前 F8 撤權，
     /// 驗證原草稿只建立一個 F9 事件，且只有已確認關聯和同範圍收件資格才發送一次。
+    /// 注入空的審核人清單時，重送須讀回同一草稿與原單，發送保持零次，SDK 租約已歸還。
     /// </summary>
     [Theory]
     [InlineData("eligible")]
+    [InlineData("empty-recipient-roster")]
     [InlineData("revoked")]
     [InlineData("unbound")]
     [InlineData("other-church")]
@@ -927,7 +929,7 @@ public sealed class D365RegistrationDraftStoreTests
             Assert.Equal("new_rolepermission", permission.LinkToEntityName);
             Assert.Contains(permission.LinkCriteria.Conditions, condition => condition.AttributeName == "new_feature" &&
                 Equals(Assert.Single(condition.Values), "memberregistration_review"));
-            return new EntityCollection([recipient]);
+            return new EntityCollection(scenario == "empty-recipient-roster" ? [] : [recipient]);
         });
         sdk.Setup(x => x.Execute(It.IsAny<CreateRequest>())).Returns<OrganizationRequest>(value =>
         {
@@ -1057,7 +1059,14 @@ public sealed class D365RegistrationDraftStoreTests
         if (scenario == "create-outcome-unknown")
             Assert.Null(link);
         else
+        {
+            Assert.Equal("new_approval", link.LogicalName);
             Assert.Equal(approvalId, link.Id);
+            Assert.Equal(draft.Id.ToString("N"), approval!.GetAttributeValue<string>("new_subjectid"));
+        }
+
+        if (scenario == "empty-recipient-roster")
+            actors.VerifyNoOtherCalls();
 
         approvals.Verify(x => x.CreateAsync(It.IsAny<ApprovalRequest>(), default), Times.Once());
         sdk.Verify(x => x.Execute(It.IsAny<CreateRequest>()), Times.Once());
