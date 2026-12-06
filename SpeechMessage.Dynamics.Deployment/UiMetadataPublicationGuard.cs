@@ -85,6 +85,28 @@ internal static class UiMetadataPublicationGuard
         return new Snapshot(new ReadOnlyDictionary<string, Scalar>(published));
     }
 
+
+    /// <summary>
+    /// 唯讀保存 CX-026 的三個關聯端點。獨立比較曾保全的全欄純值時才使用，兩份資料不視為等值也不作發布授權。
+    /// 固定名稱、正式鎖及測試組織由既有讀回入口核對。所有讀取複用同一投影容量，任一讀取失敗不回傳該輪的部分結果。
+    /// </summary>
+    internal static (Snapshot Published, Snapshot Working) CaptureBindingInviteRecovery(
+        IOrganizationService service, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(service);
+        ct.ThrowIfCancellationRequested();
+        var budget = new ProjectionBudget();
+        var published = new Dictionary<string, Scalar>(StringComparer.Ordinal);
+        var working = new Dictionary<string, Scalar>(StringComparer.Ordinal);
+        foreach (var name in new[] { "contact", "new_memberinvite", "new_linechannel" })
+        {
+            Read(service, name, false, published, budget, ct);
+            Read(service, name, true, working, budget, ct);
+        }
+
+        return (new(new ReadOnlyDictionary<string, Scalar>(published)),
+            new(new ReadOnlyDictionary<string, Scalar>(working)));
+    }
     /// <summary>
     /// 本次 Apply 唯一擁有的寫前增量與共用容量計數；只保存純值，不持有 SDK 或取消註冊。
     /// 最多2048個候選、6144個新增原子樹；完整投影共用一百萬節點／64MiB預算，命令結束即回收。
@@ -324,7 +346,7 @@ internal static class UiMetadataPublicationGuard
     /// <summary>
     /// 新元件兩來源的輔助正式ID、時間與序號也必須一致，不能各自通過型別白名單就接受不同收據。
     /// 合法集合增量已由兩份WithAdditions公式驗證；僅原契約允許的本次新鍵索引狀態可以轉換。
-    /// 已發布的三個衍生欄必須在未發布來源保留同正式根，防止相同邏輯名被另一個ID替換。
+    /// 已發布的核定衍生欄必須在未發布來源保留同正式根，包含 CX-026 邀請名稱欄，防止邏輯名被另一個 ID 替換。
     /// </summary>
     private static void EqualSharedValues(IReadOnlyDictionary<string, Scalar> published,
         Dictionary<string, Scalar> unpublished, IReadOnlyList<NodeAddition> additions, CancellationToken ct)
@@ -341,6 +363,10 @@ internal static class UiMetadataPublicationGuard
             ct.ThrowIfCancellationRequested();
             if (!unpublished.TryGetValue(pair.Key, out var other))
             {
+                if (pair.Key.StartsWith("new_memberinvite.Attributes[id:", StringComparison.Ordinal) &&
+                    pair.Key.EndsWith("].LogicalName", StringComparison.Ordinal) &&
+                    pair.Value.Value is "new_channelidname" &&
+                    additions.Any(addition => addition.IsBindingInvite && addition.Entity == "new_memberinvite" && addition.Collection == "Attributes")) throw Invalid();
                 if (pair.Key.StartsWith("account.Attributes[id:", StringComparison.Ordinal) &&
                     pair.Key.EndsWith("].LogicalName", StringComparison.Ordinal) &&
                     pair.Value.Value is "new_istenantname" or "new_istesttenantname" or "new_channelslotname") throw Invalid();
@@ -372,7 +398,7 @@ internal static class UiMetadataPublicationGuard
         int PriorColumnMaximum = 0, bool IsG2ExistingComponent = false, bool IsTrialStage = false, bool IsBindingInvite = false)
     {
         /// <summary>兩批皆以寫前既有欄位最大序號推導本次新欄，FS 保留原有規則。</summary>
-        internal bool UsesSequentialColumnNumbers => IsG2ExistingComponent || IsTrialStage;
+        internal bool UsesSequentialColumnNumbers => IsG2ExistingComponent || IsTrialStage || IsBindingInvite;
     }
 
     /// <summary>

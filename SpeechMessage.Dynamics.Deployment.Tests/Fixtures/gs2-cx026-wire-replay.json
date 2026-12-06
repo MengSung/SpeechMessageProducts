@@ -1,0 +1,2585 @@
+{
+  "originalWireSha256": "DDEBC3A8107A306211F7F127D5183B8828C0C84C6E341FA2DAB5B9D51B4A868F",
+  "originalBaselineSha256": "11D2FC8A1201E6C2DC02C3BE756D98F44916A1D4799EB4B38ACAC9DEFA81E03D",
+  "containsFullOriginalBaseline": false,
+  "baseline": {
+    "contact": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Metadata.EntityMetadata"
+    },
+    "contact.Attributes": {
+      "type": "Collection",
+      "value": 514
+    },
+    "contact.Attributes[id:f9c7cc05-d564-452b-9a31-10c80ffe5d41].ColumnNumber": {
+      "type": "System.Int32",
+      "value": 10331
+    },
+    "contact.Attributes[id:f9c7cc05-d564-452b-9a31-10c80ffe5d41].IsAuditEnabled.Value": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "contact.Attributes[id:f9c7cc05-d564-452b-9a31-10c80ffe5d41].LogicalName": {
+      "type": "System.String",
+      "value": "new_languagesourcename"
+    },
+    "contact.Keys": {
+      "type": "Collection",
+      "value": 0
+    },
+    "new_linechannel": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Metadata.EntityMetadata"
+    },
+    "new_linechannel.Attributes[id:d9ecb5cf-b2ef-f111-8cd2-00155d007916].ColumnNumber": {
+      "type": "System.Int32",
+      "value": 46
+    },
+    "new_linechannel.Attributes[id:d9ecb5cf-b2ef-f111-8cd2-00155d007916].IsAuditEnabled.Value": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_linechannel.Attributes[id:d9ecb5cf-b2ef-f111-8cd2-00155d007916].LogicalName": {
+      "type": "System.String",
+      "value": "new_suspendedadminrichmenuid"
+    },
+    "new_linechannel.OneToManyRelationships": {
+      "type": "Collection",
+      "value": 11
+    },
+    "new_memberinvite": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Metadata.EntityMetadata"
+    },
+    "new_memberinvite.Attributes": {
+      "type": "Collection",
+      "value": 51
+    },
+    "new_memberinvite.Attributes[id:837f8ae1-d66c-4007-982d-aa7c34928156].ColumnNumber": {
+      "type": "System.Int32",
+      "value": 52
+    },
+    "new_memberinvite.Attributes[id:837f8ae1-d66c-4007-982d-aa7c34928156].IsAuditEnabled.Value": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:837f8ae1-d66c-4007-982d-aa7c34928156].LogicalName": {
+      "type": "System.String",
+      "value": "new_issuedbycontactidyominame"
+    },
+    "new_memberinvite.ManyToOneRelationships": {
+      "type": "Collection",
+      "value": 12
+    }
+  },
+  "actual": {
+    "contact": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Metadata.EntityMetadata"
+    },
+    "contact.Attributes": {
+      "type": "Collection",
+      "value": 515
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916]": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Metadata.StringAttributeMetadata"
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].AttributeOf": {
+      "type": "null",
+      "value": null
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].AttributeType": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.AttributeTypeCode",
+      "value": 14
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].AttributeTypeName": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Metadata.AttributeTypeDisplayName"
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].AttributeTypeName.Value": {
+      "type": "System.String",
+      "value": "StringType"
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].AutoNumberFormat": {
+      "type": "null",
+      "value": null
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].CanBeSecuredForCreate": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].CanBeSecuredForRead": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].CanBeSecuredForUpdate": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].CanModifyAdditionalSettings": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].CanModifyAdditionalSettings.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].CanModifyAdditionalSettings.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "canmodifyadditionalsettings"
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].CanModifyAdditionalSettings.Value": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].ColumnNumber": {
+      "type": "System.Int32",
+      "value": 10332
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].CreatedOn": {
+      "type": "DateTime",
+      "value": 639321353556430000
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].CreatedOn.Kind": {
+      "type": "DateTimeKind",
+      "value": 0
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].DatabaseLength": {
+      "type": "System.Int32",
+      "value": 128
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].DeprecatedVersion": {
+      "type": "null",
+      "value": null
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].Description": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Label"
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].Description.LocalizedLabels": {
+      "type": "Collection",
+      "value": 0
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].Description.UserLocalizedLabel": {
+      "type": "null",
+      "value": null
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].DisplayName": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Label"
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].DisplayName.LocalizedLabels": {
+      "type": "Collection",
+      "value": 1
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].DisplayName.LocalizedLabels[lcid:1028]": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.LocalizedLabel"
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].DisplayName.LocalizedLabels[lcid:1028].IsManaged": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].DisplayName.LocalizedLabels[lcid:1028].Label": {
+      "type": "System.String",
+      "value": "好牧人 LINE 綁定鍵"
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].DisplayName.LocalizedLabels[lcid:1028].LanguageCode": {
+      "type": "System.Int32",
+      "value": 1028
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].DisplayName.LocalizedLabels[lcid:1028].MetadataId": {
+      "type": "System.Guid",
+      "value": "34ff77c2-80ba-4ba2-adda-2582e61cb32f"
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].DisplayName.UserLocalizedLabel": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.LocalizedLabel"
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].DisplayName.UserLocalizedLabel.IsManaged": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].DisplayName.UserLocalizedLabel.Label": {
+      "type": "System.String",
+      "value": "好牧人 LINE 綁定鍵"
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].DisplayName.UserLocalizedLabel.LanguageCode": {
+      "type": "System.Int32",
+      "value": 1028
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].DisplayName.UserLocalizedLabel.MetadataId": {
+      "type": "System.Guid",
+      "value": "34ff77c2-80ba-4ba2-adda-2582e61cb32f"
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].EntityLogicalName": {
+      "type": "System.String",
+      "value": "contact"
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].ExternalName": {
+      "type": "null",
+      "value": null
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].Format": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.StringFormat",
+      "value": 1
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].FormatName": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Metadata.StringFormatName"
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].FormatName.Value": {
+      "type": "System.String",
+      "value": "Text"
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].FormulaDefinition": {
+      "type": "System.String",
+      "value": ""
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].ImeMode": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.ImeMode",
+      "value": 0
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].InheritsFrom": {
+      "type": "null",
+      "value": null
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IntroducedVersion": {
+      "type": "System.String",
+      "value": "1.0.0.0"
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsAuditEnabled": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsAuditEnabled.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsAuditEnabled.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "canmodifyauditsettings"
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsAuditEnabled.Value": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsCustomAttribute": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsCustomizable": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsCustomizable.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsCustomizable.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "iscustomizable"
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsCustomizable.Value": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsDataSourceSecret": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsFilterable": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsGlobalFilterEnabled": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsGlobalFilterEnabled.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsGlobalFilterEnabled.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "canmodifyglobalfiltersettings"
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsGlobalFilterEnabled.Value": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsLocalizable": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsLogical": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsManaged": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsPrimaryId": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsPrimaryName": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsRenameable": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsRenameable.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsRenameable.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "isrenameable"
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsRenameable.Value": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsRequiredForForm": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsRetrievable": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsSearchable": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsSecured": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsSortableEnabled": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsSortableEnabled.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsSortableEnabled.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "canmodifyissortablesettings"
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsSortableEnabled.Value": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsValidForAdvancedFind": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsValidForAdvancedFind.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsValidForAdvancedFind.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "canmodifysearchsettings"
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsValidForAdvancedFind.Value": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsValidForCreate": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsValidForForm": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsValidForGrid": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsValidForRead": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsValidForUpdate": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].IsValidODataAttribute": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].LinkedAttributeId": {
+      "type": "null",
+      "value": null
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].LogicalName": {
+      "type": "System.String",
+      "value": "new_gs2linebindingkey"
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].MaxLength": {
+      "type": "System.Int32",
+      "value": 64
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].MetadataId": {
+      "type": "System.Guid",
+      "value": "7d40c75a-3ef1-f111-8cd3-00155d007916"
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].ModifiedOn": {
+      "type": "DateTime",
+      "value": 639321353556430000
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].ModifiedOn.Kind": {
+      "type": "DateTimeKind",
+      "value": 0
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].RequiredLevel": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Metadata.AttributeRequiredLevelManagedProperty"
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].RequiredLevel.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].RequiredLevel.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "canmodifyrequirementlevelsettings"
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].RequiredLevel.Value": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.AttributeRequiredLevel",
+      "value": 0
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].SchemaName": {
+      "type": "System.String",
+      "value": "new_gs2linebindingkey"
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].Settings": {
+      "type": "null",
+      "value": null
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].SourceType": {
+      "type": "System.Int32",
+      "value": 0
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].SourceTypeMask": {
+      "type": "System.Int32",
+      "value": 0
+    },
+    "contact.Attributes[id:7d40c75a-3ef1-f111-8cd3-00155d007916].YomiOf": {
+      "type": "null",
+      "value": null
+    },
+    "contact.Attributes[id:f9c7cc05-d564-452b-9a31-10c80ffe5d41].ColumnNumber": {
+      "type": "System.Int32",
+      "value": 10331
+    },
+    "contact.Attributes[id:f9c7cc05-d564-452b-9a31-10c80ffe5d41].IsAuditEnabled.Value": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "contact.Attributes[id:f9c7cc05-d564-452b-9a31-10c80ffe5d41].LogicalName": {
+      "type": "System.String",
+      "value": "new_languagesourcename"
+    },
+    "contact.Keys": {
+      "type": "Collection",
+      "value": 1
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916]": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Metadata.EntityKeyMetadata"
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916].AsyncJob": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.EntityReference"
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916].AsyncJob.Id": {
+      "type": "System.Guid",
+      "value": "00000000-0000-0000-0000-000000000000"
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916].AsyncJob.KeyAttributes": {
+      "type": "Collection",
+      "value": 0
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916].AsyncJob.LogicalName": {
+      "type": "System.String",
+      "value": "asyncoperation"
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916].AsyncJob.Name": {
+      "type": "null",
+      "value": null
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916].AsyncJob.RowVersion": {
+      "type": "null",
+      "value": null
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916].DisplayName": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Label"
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916].DisplayName.LocalizedLabels": {
+      "type": "Collection",
+      "value": 1
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916].DisplayName.LocalizedLabels[lcid:1028]": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.LocalizedLabel"
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916].DisplayName.LocalizedLabels[lcid:1028].IsManaged": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916].DisplayName.LocalizedLabels[lcid:1028].Label": {
+      "type": "System.String",
+      "value": "new_ak_gs2linebinding"
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916].DisplayName.LocalizedLabels[lcid:1028].LanguageCode": {
+      "type": "System.Int32",
+      "value": 1028
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916].DisplayName.LocalizedLabels[lcid:1028].MetadataId": {
+      "type": "System.Guid",
+      "value": "c0cc2883-776b-4ae1-ae89-0ed6ada76884"
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916].DisplayName.UserLocalizedLabel": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.LocalizedLabel"
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916].DisplayName.UserLocalizedLabel.IsManaged": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916].DisplayName.UserLocalizedLabel.Label": {
+      "type": "System.String",
+      "value": "new_ak_gs2linebinding"
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916].DisplayName.UserLocalizedLabel.LanguageCode": {
+      "type": "System.Int32",
+      "value": 1028
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916].DisplayName.UserLocalizedLabel.MetadataId": {
+      "type": "System.Guid",
+      "value": "c0cc2883-776b-4ae1-ae89-0ed6ada76884"
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916].EntityKeyIndexStatus": {
+      "type": "Microsoft.Xrm.Sdk.EntityKeyIndexStatus",
+      "value": 2
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916].EntityLogicalName": {
+      "type": "System.String",
+      "value": "contact"
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916].IntroducedVersion": {
+      "type": "System.String",
+      "value": "1.0.0.0"
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916].IsCustomizable": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916].IsCustomizable.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916].IsCustomizable.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "iscustomizable"
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916].IsCustomizable.Value": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916].IsExportKey": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916].IsManaged": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916].IsSecondaryKey": {
+      "type": "null",
+      "value": null
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916].IsSynchronous": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916].KeyAttributes": {
+      "type": "Collection",
+      "value": 1
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916].KeyAttributes[text:new_gs2linebindingkey]": {
+      "type": "System.String",
+      "value": "new_gs2linebindingkey"
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916].LogicalName": {
+      "type": "System.String",
+      "value": "new_ak_gs2linebinding"
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916].MetadataId": {
+      "type": "System.Guid",
+      "value": "8940c75a-3ef1-f111-8cd3-00155d007916"
+    },
+    "contact.Keys[id:8940c75a-3ef1-f111-8cd3-00155d007916].SchemaName": {
+      "type": "System.String",
+      "value": "new_ak_gs2linebinding"
+    },
+    "new_linechannel": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Metadata.EntityMetadata"
+    },
+    "new_linechannel.Attributes[id:d9ecb5cf-b2ef-f111-8cd2-00155d007916].ColumnNumber": {
+      "type": "System.Int32",
+      "value": 46
+    },
+    "new_linechannel.Attributes[id:d9ecb5cf-b2ef-f111-8cd2-00155d007916].IsAuditEnabled.Value": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_linechannel.Attributes[id:d9ecb5cf-b2ef-f111-8cd2-00155d007916].LogicalName": {
+      "type": "System.String",
+      "value": "new_suspendedadminrichmenuid"
+    },
+    "new_linechannel.OneToManyRelationships": {
+      "type": "Collection",
+      "value": 12
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916]": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Metadata.OneToManyRelationshipMetadata"
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].AssociatedMenuConfiguration": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Metadata.AssociatedMenuConfiguration"
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].AssociatedMenuConfiguration.AvailableOffline": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].AssociatedMenuConfiguration.Behavior": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.AssociatedMenuBehavior",
+      "value": 0
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].AssociatedMenuConfiguration.Group": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.AssociatedMenuGroup",
+      "value": 0
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].AssociatedMenuConfiguration.Icon": {
+      "type": "null",
+      "value": null
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].AssociatedMenuConfiguration.IsCustomizable": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].AssociatedMenuConfiguration.Label": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Label"
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].AssociatedMenuConfiguration.Label.LocalizedLabels": {
+      "type": "Collection",
+      "value": 0
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].AssociatedMenuConfiguration.Label.UserLocalizedLabel": {
+      "type": "null",
+      "value": null
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].AssociatedMenuConfiguration.MenuId": {
+      "type": "null",
+      "value": null
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].AssociatedMenuConfiguration.Order": {
+      "type": "System.Int32",
+      "value": 10000
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].AssociatedMenuConfiguration.QueryApi": {
+      "type": "null",
+      "value": null
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].AssociatedMenuConfiguration.ViewId": {
+      "type": "System.Guid",
+      "value": "00000000-0000-0000-0000-000000000000"
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].CascadeConfiguration": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Metadata.CascadeConfiguration"
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].CascadeConfiguration.Archive": {
+      "type": "null",
+      "value": null
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].CascadeConfiguration.Assign": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.CascadeType",
+      "value": 0
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].CascadeConfiguration.Delete": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.CascadeType",
+      "value": 5
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].CascadeConfiguration.Merge": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.CascadeType",
+      "value": 0
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].CascadeConfiguration.Reparent": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.CascadeType",
+      "value": 0
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].CascadeConfiguration.RollupView": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.CascadeType",
+      "value": 0
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].CascadeConfiguration.Share": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.CascadeType",
+      "value": 0
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].CascadeConfiguration.Unshare": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.CascadeType",
+      "value": 0
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].DenormalizedAttributeName": {
+      "type": "null",
+      "value": null
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].EntityKey": {
+      "type": "null",
+      "value": null
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].IntroducedVersion": {
+      "type": "System.String",
+      "value": "1.0.0.0"
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].IsCustomRelationship": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].IsCustomizable": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].IsCustomizable.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].IsCustomizable.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "iscustomizable"
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].IsCustomizable.Value": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].IsDenormalizedLookup": {
+      "type": "null",
+      "value": null
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].IsHierarchical": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].IsManaged": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].IsRelationshipAttributeDenormalized": {
+      "type": "null",
+      "value": null
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].IsValidForAdvancedFind": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].MetadataId": {
+      "type": "System.Guid",
+      "value": "8240c75a-3ef1-f111-8cd3-00155d007916"
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].ReferencedAttribute": {
+      "type": "System.String",
+      "value": "new_linechannelid"
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].ReferencedEntity": {
+      "type": "System.String",
+      "value": "new_linechannel"
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].ReferencedEntityNavigationPropertyName": {
+      "type": "System.String",
+      "value": "new_new_memberinvite_new_channelid"
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].ReferencingAttribute": {
+      "type": "System.String",
+      "value": "new_channelid"
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].ReferencingEntity": {
+      "type": "System.String",
+      "value": "new_memberinvite"
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].ReferencingEntityNavigationPropertyName": {
+      "type": "System.String",
+      "value": "new_channelid"
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].RelationshipAttributes": {
+      "type": "Collection",
+      "value": 0
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].RelationshipBehavior": {
+      "type": "System.Int32",
+      "value": 1
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].RelationshipType": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.RelationshipType",
+      "value": 0
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].SchemaName": {
+      "type": "System.String",
+      "value": "new_new_memberinvite_new_channelid"
+    },
+    "new_linechannel.OneToManyRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].SecurityTypes": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.SecurityTypes",
+      "value": 1
+    },
+    "new_memberinvite": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Metadata.EntityMetadata"
+    },
+    "new_memberinvite.Attributes": {
+      "type": "Collection",
+      "value": 55
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916]": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Metadata.StringAttributeMetadata"
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].AttributeOf": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].AttributeType": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.AttributeTypeCode",
+      "value": 14
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].AttributeTypeName": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Metadata.AttributeTypeDisplayName"
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].AttributeTypeName.Value": {
+      "type": "System.String",
+      "value": "StringType"
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].AutoNumberFormat": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].CanBeSecuredForCreate": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].CanBeSecuredForRead": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].CanBeSecuredForUpdate": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].CanModifyAdditionalSettings": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].CanModifyAdditionalSettings.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].CanModifyAdditionalSettings.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "canmodifyadditionalsettings"
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].CanModifyAdditionalSettings.Value": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].ColumnNumber": {
+      "type": "System.Int32",
+      "value": 53
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].CreatedOn": {
+      "type": "DateTime",
+      "value": 639321353576770000
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].CreatedOn.Kind": {
+      "type": "DateTimeKind",
+      "value": 0
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].DatabaseLength": {
+      "type": "System.Int32",
+      "value": 72
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].DeprecatedVersion": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].Description": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Label"
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].Description.LocalizedLabels": {
+      "type": "Collection",
+      "value": 0
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].Description.UserLocalizedLabel": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].DisplayName": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Label"
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].DisplayName.LocalizedLabels": {
+      "type": "Collection",
+      "value": 1
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].DisplayName.LocalizedLabels[lcid:1028]": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.LocalizedLabel"
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].DisplayName.LocalizedLabels[lcid:1028].IsManaged": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].DisplayName.LocalizedLabels[lcid:1028].Label": {
+      "type": "System.String",
+      "value": "原兌換作業識別"
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].DisplayName.LocalizedLabels[lcid:1028].LanguageCode": {
+      "type": "System.Int32",
+      "value": 1028
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].DisplayName.LocalizedLabels[lcid:1028].MetadataId": {
+      "type": "System.Guid",
+      "value": "ced76337-f429-461e-bca2-90bfdc68e7bb"
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].DisplayName.UserLocalizedLabel": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.LocalizedLabel"
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].DisplayName.UserLocalizedLabel.IsManaged": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].DisplayName.UserLocalizedLabel.Label": {
+      "type": "System.String",
+      "value": "原兌換作業識別"
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].DisplayName.UserLocalizedLabel.LanguageCode": {
+      "type": "System.Int32",
+      "value": 1028
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].DisplayName.UserLocalizedLabel.MetadataId": {
+      "type": "System.Guid",
+      "value": "ced76337-f429-461e-bca2-90bfdc68e7bb"
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].EntityLogicalName": {
+      "type": "System.String",
+      "value": "new_memberinvite"
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].ExternalName": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].Format": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.StringFormat",
+      "value": 1
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].FormatName": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Metadata.StringFormatName"
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].FormatName.Value": {
+      "type": "System.String",
+      "value": "Text"
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].FormulaDefinition": {
+      "type": "System.String",
+      "value": ""
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].ImeMode": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.ImeMode",
+      "value": 0
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].InheritsFrom": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IntroducedVersion": {
+      "type": "System.String",
+      "value": "1.0.0.0"
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsAuditEnabled": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsAuditEnabled.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsAuditEnabled.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "canmodifyauditsettings"
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsAuditEnabled.Value": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsCustomAttribute": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsCustomizable": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsCustomizable.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsCustomizable.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "iscustomizable"
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsCustomizable.Value": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsDataSourceSecret": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsFilterable": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsGlobalFilterEnabled": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsGlobalFilterEnabled.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsGlobalFilterEnabled.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "canmodifyglobalfiltersettings"
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsGlobalFilterEnabled.Value": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsLocalizable": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsLogical": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsManaged": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsPrimaryId": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsPrimaryName": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsRenameable": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsRenameable.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsRenameable.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "isrenameable"
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsRenameable.Value": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsRequiredForForm": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsRetrievable": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsSearchable": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsSecured": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsSortableEnabled": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsSortableEnabled.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsSortableEnabled.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "canmodifyissortablesettings"
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsSortableEnabled.Value": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsValidForAdvancedFind": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsValidForAdvancedFind.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsValidForAdvancedFind.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "canmodifysearchsettings"
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsValidForAdvancedFind.Value": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsValidForCreate": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsValidForForm": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsValidForGrid": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsValidForRead": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsValidForUpdate": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].IsValidODataAttribute": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].LinkedAttributeId": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].LogicalName": {
+      "type": "System.String",
+      "value": "new_redeemoperationid"
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].MaxLength": {
+      "type": "System.Int32",
+      "value": 36
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].MetadataId": {
+      "type": "System.Guid",
+      "value": "7f40c75a-3ef1-f111-8cd3-00155d007916"
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].ModifiedOn": {
+      "type": "DateTime",
+      "value": 639321353576770000
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].ModifiedOn.Kind": {
+      "type": "DateTimeKind",
+      "value": 0
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].RequiredLevel": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Metadata.AttributeRequiredLevelManagedProperty"
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].RequiredLevel.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].RequiredLevel.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "canmodifyrequirementlevelsettings"
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].RequiredLevel.Value": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.AttributeRequiredLevel",
+      "value": 0
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].SchemaName": {
+      "type": "System.String",
+      "value": "new_redeemoperationid"
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].Settings": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].SourceType": {
+      "type": "System.Int32",
+      "value": 0
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].SourceTypeMask": {
+      "type": "System.Int32",
+      "value": 0
+    },
+    "new_memberinvite.Attributes[id:7f40c75a-3ef1-f111-8cd3-00155d007916].YomiOf": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916]": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Metadata.StringAttributeMetadata"
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].AttributeOf": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].AttributeType": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.AttributeTypeCode",
+      "value": 14
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].AttributeTypeName": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Metadata.AttributeTypeDisplayName"
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].AttributeTypeName.Value": {
+      "type": "System.String",
+      "value": "StringType"
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].AutoNumberFormat": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].CanBeSecuredForCreate": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].CanBeSecuredForRead": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].CanBeSecuredForUpdate": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].CanModifyAdditionalSettings": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].CanModifyAdditionalSettings.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].CanModifyAdditionalSettings.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "canmodifyadditionalsettings"
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].CanModifyAdditionalSettings.Value": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].ColumnNumber": {
+      "type": "System.Int32",
+      "value": 54
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].CreatedOn": {
+      "type": "DateTime",
+      "value": 639321353583630000
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].CreatedOn.Kind": {
+      "type": "DateTimeKind",
+      "value": 0
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].DatabaseLength": {
+      "type": "System.Int32",
+      "value": 128
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].DeprecatedVersion": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].Description": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Label"
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].Description.LocalizedLabels": {
+      "type": "Collection",
+      "value": 0
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].Description.UserLocalizedLabel": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].DisplayName": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Label"
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].DisplayName.LocalizedLabels": {
+      "type": "Collection",
+      "value": 1
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].DisplayName.LocalizedLabels[lcid:1028]": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.LocalizedLabel"
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].DisplayName.LocalizedLabels[lcid:1028].IsManaged": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].DisplayName.LocalizedLabels[lcid:1028].Label": {
+      "type": "System.String",
+      "value": "兌換主體摘要"
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].DisplayName.LocalizedLabels[lcid:1028].LanguageCode": {
+      "type": "System.Int32",
+      "value": 1028
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].DisplayName.LocalizedLabels[lcid:1028].MetadataId": {
+      "type": "System.Guid",
+      "value": "aa1e5528-e0fa-429e-87be-3664b570bbb7"
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].DisplayName.UserLocalizedLabel": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.LocalizedLabel"
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].DisplayName.UserLocalizedLabel.IsManaged": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].DisplayName.UserLocalizedLabel.Label": {
+      "type": "System.String",
+      "value": "兌換主體摘要"
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].DisplayName.UserLocalizedLabel.LanguageCode": {
+      "type": "System.Int32",
+      "value": 1028
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].DisplayName.UserLocalizedLabel.MetadataId": {
+      "type": "System.Guid",
+      "value": "aa1e5528-e0fa-429e-87be-3664b570bbb7"
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].EntityLogicalName": {
+      "type": "System.String",
+      "value": "new_memberinvite"
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].ExternalName": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].Format": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.StringFormat",
+      "value": 1
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].FormatName": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Metadata.StringFormatName"
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].FormatName.Value": {
+      "type": "System.String",
+      "value": "Text"
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].FormulaDefinition": {
+      "type": "System.String",
+      "value": ""
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].ImeMode": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.ImeMode",
+      "value": 0
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].InheritsFrom": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IntroducedVersion": {
+      "type": "System.String",
+      "value": "1.0.0.0"
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsAuditEnabled": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsAuditEnabled.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsAuditEnabled.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "canmodifyauditsettings"
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsAuditEnabled.Value": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsCustomAttribute": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsCustomizable": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsCustomizable.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsCustomizable.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "iscustomizable"
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsCustomizable.Value": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsDataSourceSecret": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsFilterable": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsGlobalFilterEnabled": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsGlobalFilterEnabled.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsGlobalFilterEnabled.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "canmodifyglobalfiltersettings"
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsGlobalFilterEnabled.Value": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsLocalizable": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsLogical": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsManaged": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsPrimaryId": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsPrimaryName": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsRenameable": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsRenameable.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsRenameable.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "isrenameable"
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsRenameable.Value": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsRequiredForForm": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsRetrievable": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsSearchable": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsSecured": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsSortableEnabled": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsSortableEnabled.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsSortableEnabled.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "canmodifyissortablesettings"
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsSortableEnabled.Value": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsValidForAdvancedFind": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsValidForAdvancedFind.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsValidForAdvancedFind.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "canmodifysearchsettings"
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsValidForAdvancedFind.Value": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsValidForCreate": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsValidForForm": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsValidForGrid": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsValidForRead": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsValidForUpdate": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].IsValidODataAttribute": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].LinkedAttributeId": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].LogicalName": {
+      "type": "System.String",
+      "value": "new_redeemersubjectdigest"
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].MaxLength": {
+      "type": "System.Int32",
+      "value": 64
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].MetadataId": {
+      "type": "System.Guid",
+      "value": "8040c75a-3ef1-f111-8cd3-00155d007916"
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].ModifiedOn": {
+      "type": "DateTime",
+      "value": 639321353583630000
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].ModifiedOn.Kind": {
+      "type": "DateTimeKind",
+      "value": 0
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].RequiredLevel": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Metadata.AttributeRequiredLevelManagedProperty"
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].RequiredLevel.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].RequiredLevel.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "canmodifyrequirementlevelsettings"
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].RequiredLevel.Value": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.AttributeRequiredLevel",
+      "value": 0
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].SchemaName": {
+      "type": "System.String",
+      "value": "new_redeemersubjectdigest"
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].Settings": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].SourceType": {
+      "type": "System.Int32",
+      "value": 0
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].SourceTypeMask": {
+      "type": "System.Int32",
+      "value": 0
+    },
+    "new_memberinvite.Attributes[id:8040c75a-3ef1-f111-8cd3-00155d007916].YomiOf": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:837f8ae1-d66c-4007-982d-aa7c34928156].ColumnNumber": {
+      "type": "System.Int32",
+      "value": 52
+    },
+    "new_memberinvite.Attributes[id:837f8ae1-d66c-4007-982d-aa7c34928156].IsAuditEnabled.Value": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:837f8ae1-d66c-4007-982d-aa7c34928156].LogicalName": {
+      "type": "System.String",
+      "value": "new_issuedbycontactidyominame"
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1]": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Metadata.StringAttributeMetadata"
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].AttributeOf": {
+      "type": "System.String",
+      "value": "new_channelid"
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].AttributeType": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.AttributeTypeCode",
+      "value": 14
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].AttributeTypeName": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Metadata.AttributeTypeDisplayName"
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].AttributeTypeName.Value": {
+      "type": "System.String",
+      "value": "StringType"
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].AutoNumberFormat": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].CanBeSecuredForCreate": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].CanBeSecuredForRead": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].CanBeSecuredForUpdate": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].CanModifyAdditionalSettings": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].CanModifyAdditionalSettings.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].CanModifyAdditionalSettings.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "canmodifyadditionalsettings"
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].CanModifyAdditionalSettings.Value": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].ColumnNumber": {
+      "type": "System.Int32",
+      "value": 56
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].CreatedOn": {
+      "type": "DateTime",
+      "value": 639321353597370000
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].CreatedOn.Kind": {
+      "type": "DateTimeKind",
+      "value": 0
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].DatabaseLength": {
+      "type": "System.Int32",
+      "value": 200
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].DeprecatedVersion": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].Description": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Label"
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].Description.LocalizedLabels": {
+      "type": "Collection",
+      "value": 0
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].Description.UserLocalizedLabel": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].DisplayName": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Label"
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].DisplayName.LocalizedLabels": {
+      "type": "Collection",
+      "value": 0
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].DisplayName.UserLocalizedLabel": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].EntityLogicalName": {
+      "type": "System.String",
+      "value": "new_memberinvite"
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].ExternalName": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].Format": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.StringFormat",
+      "value": 1
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].FormatName": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Metadata.StringFormatName"
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].FormatName.Value": {
+      "type": "System.String",
+      "value": "Text"
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].FormulaDefinition": {
+      "type": "System.String",
+      "value": ""
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].ImeMode": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.ImeMode",
+      "value": 0
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].InheritsFrom": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IntroducedVersion": {
+      "type": "System.String",
+      "value": "1.0.0.0"
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsAuditEnabled": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsAuditEnabled.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsAuditEnabled.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "canmodifyauditsettings"
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsAuditEnabled.Value": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsCustomAttribute": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsCustomizable": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsCustomizable.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsCustomizable.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "iscustomizable"
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsCustomizable.Value": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsDataSourceSecret": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsFilterable": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsGlobalFilterEnabled": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsGlobalFilterEnabled.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsGlobalFilterEnabled.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "canmodifyglobalfiltersettings"
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsGlobalFilterEnabled.Value": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsLocalizable": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsLogical": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsManaged": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsPrimaryId": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsPrimaryName": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsRenameable": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsRenameable.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsRenameable.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "isrenameable"
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsRenameable.Value": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsRequiredForForm": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsRetrievable": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsSearchable": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsSecured": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsSortableEnabled": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsSortableEnabled.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsSortableEnabled.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "canmodifyissortablesettings"
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsSortableEnabled.Value": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsValidForAdvancedFind": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsValidForAdvancedFind.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsValidForAdvancedFind.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "canmodifysearchsettings"
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsValidForAdvancedFind.Value": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsValidForCreate": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsValidForForm": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsValidForGrid": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsValidForRead": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsValidForUpdate": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].IsValidODataAttribute": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].LinkedAttributeId": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].LogicalName": {
+      "type": "System.String",
+      "value": "new_channelidname"
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].MaxLength": {
+      "type": "System.Int32",
+      "value": 100
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].MetadataId": {
+      "type": "System.Guid",
+      "value": "afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1"
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].ModifiedOn": {
+      "type": "DateTime",
+      "value": 639321353597370000
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].ModifiedOn.Kind": {
+      "type": "DateTimeKind",
+      "value": 0
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].RequiredLevel": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Metadata.AttributeRequiredLevelManagedProperty"
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].RequiredLevel.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].RequiredLevel.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "canmodifyrequirementlevelsettings"
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].RequiredLevel.Value": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.AttributeRequiredLevel",
+      "value": 0
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].SchemaName": {
+      "type": "System.String",
+      "value": "new_channelidName"
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].Settings": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].SourceType": {
+      "type": "System.Int32",
+      "value": 0
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].SourceTypeMask": {
+      "type": "System.Int32",
+      "value": 0
+    },
+    "new_memberinvite.Attributes[id:afdbb6c2-1771-42e4-a9fa-5bcd1eb6bbf1].YomiOf": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9]": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Metadata.LookupAttributeMetadata"
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].AttributeOf": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].AttributeType": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.AttributeTypeCode",
+      "value": 6
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].AttributeTypeName": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Metadata.AttributeTypeDisplayName"
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].AttributeTypeName.Value": {
+      "type": "System.String",
+      "value": "LookupType"
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].AutoNumberFormat": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].CanBeSecuredForCreate": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].CanBeSecuredForRead": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].CanBeSecuredForUpdate": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].CanModifyAdditionalSettings": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].CanModifyAdditionalSettings.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].CanModifyAdditionalSettings.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "canmodifyadditionalsettings"
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].CanModifyAdditionalSettings.Value": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].ColumnNumber": {
+      "type": "System.Int32",
+      "value": 55
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].CreatedOn": {
+      "type": "DateTime",
+      "value": 639321353597370000
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].CreatedOn.Kind": {
+      "type": "DateTimeKind",
+      "value": 0
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].DeprecatedVersion": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].Description": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Label"
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].Description.LocalizedLabels": {
+      "type": "Collection",
+      "value": 0
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].Description.UserLocalizedLabel": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].DisplayName": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Label"
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].DisplayName.LocalizedLabels": {
+      "type": "Collection",
+      "value": 1
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].DisplayName.LocalizedLabels[lcid:1028]": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.LocalizedLabel"
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].DisplayName.LocalizedLabels[lcid:1028].IsManaged": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].DisplayName.LocalizedLabels[lcid:1028].Label": {
+      "type": "System.String",
+      "value": "發碼 Channel"
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].DisplayName.LocalizedLabels[lcid:1028].LanguageCode": {
+      "type": "System.Int32",
+      "value": 1028
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].DisplayName.LocalizedLabels[lcid:1028].MetadataId": {
+      "type": "System.Guid",
+      "value": "dab511bd-dd9b-4c0a-aecf-0ff22d7485eb"
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].DisplayName.UserLocalizedLabel": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.LocalizedLabel"
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].DisplayName.UserLocalizedLabel.IsManaged": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].DisplayName.UserLocalizedLabel.Label": {
+      "type": "System.String",
+      "value": "發碼 Channel"
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].DisplayName.UserLocalizedLabel.LanguageCode": {
+      "type": "System.Int32",
+      "value": 1028
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].DisplayName.UserLocalizedLabel.MetadataId": {
+      "type": "System.Guid",
+      "value": "dab511bd-dd9b-4c0a-aecf-0ff22d7485eb"
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].EntityLogicalName": {
+      "type": "System.String",
+      "value": "new_memberinvite"
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].ExternalName": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].Format": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.LookupFormat",
+      "value": 0
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].InheritsFrom": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IntroducedVersion": {
+      "type": "System.String",
+      "value": "1.0.0.0"
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsAuditEnabled": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsAuditEnabled.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsAuditEnabled.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "canmodifyauditsettings"
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsAuditEnabled.Value": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsCustomAttribute": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsCustomizable": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsCustomizable.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsCustomizable.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "iscustomizable"
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsCustomizable.Value": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsDataSourceSecret": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsFilterable": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsGlobalFilterEnabled": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsGlobalFilterEnabled.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsGlobalFilterEnabled.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "canmodifyglobalfiltersettings"
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsGlobalFilterEnabled.Value": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsLogical": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsManaged": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsPrimaryId": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsPrimaryName": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsRenameable": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsRenameable.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsRenameable.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "isrenameable"
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsRenameable.Value": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsRequiredForForm": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsRetrievable": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsSearchable": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsSecured": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsSortableEnabled": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsSortableEnabled.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsSortableEnabled.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "canmodifyissortablesettings"
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsSortableEnabled.Value": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsValidForAdvancedFind": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsValidForAdvancedFind.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsValidForAdvancedFind.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "canmodifysearchsettings"
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsValidForAdvancedFind.Value": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsValidForCreate": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsValidForForm": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsValidForGrid": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsValidForRead": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsValidForUpdate": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].IsValidODataAttribute": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].LinkedAttributeId": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].LogicalName": {
+      "type": "System.String",
+      "value": "new_channelid"
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].MetadataId": {
+      "type": "System.Guid",
+      "value": "ee936132-7f95-49d3-92e7-72975f54e3a9"
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].ModifiedOn": {
+      "type": "DateTime",
+      "value": 639321353617700000
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].ModifiedOn.Kind": {
+      "type": "DateTimeKind",
+      "value": 0
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].RequiredLevel": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Metadata.AttributeRequiredLevelManagedProperty"
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].RequiredLevel.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].RequiredLevel.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "canmodifyrequirementlevelsettings"
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].RequiredLevel.Value": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.AttributeRequiredLevel",
+      "value": 0
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].SchemaName": {
+      "type": "System.String",
+      "value": "new_channelid"
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].Settings": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].SourceType": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].Targets": {
+      "type": "Collection",
+      "value": 1
+    },
+    "new_memberinvite.Attributes[id:ee936132-7f95-49d3-92e7-72975f54e3a9].Targets[text:new_linechannel]": {
+      "type": "System.String",
+      "value": "new_linechannel"
+    },
+    "new_memberinvite.ManyToOneRelationships": {
+      "type": "Collection",
+      "value": 13
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916]": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Metadata.OneToManyRelationshipMetadata"
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].AssociatedMenuConfiguration": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Metadata.AssociatedMenuConfiguration"
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].AssociatedMenuConfiguration.AvailableOffline": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].AssociatedMenuConfiguration.Behavior": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.AssociatedMenuBehavior",
+      "value": 0
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].AssociatedMenuConfiguration.Group": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.AssociatedMenuGroup",
+      "value": 0
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].AssociatedMenuConfiguration.Icon": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].AssociatedMenuConfiguration.IsCustomizable": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].AssociatedMenuConfiguration.Label": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Label"
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].AssociatedMenuConfiguration.Label.LocalizedLabels": {
+      "type": "Collection",
+      "value": 0
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].AssociatedMenuConfiguration.Label.UserLocalizedLabel": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].AssociatedMenuConfiguration.MenuId": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].AssociatedMenuConfiguration.Order": {
+      "type": "System.Int32",
+      "value": 10000
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].AssociatedMenuConfiguration.QueryApi": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].AssociatedMenuConfiguration.ViewId": {
+      "type": "System.Guid",
+      "value": "00000000-0000-0000-0000-000000000000"
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].CascadeConfiguration": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.Metadata.CascadeConfiguration"
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].CascadeConfiguration.Archive": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].CascadeConfiguration.Assign": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.CascadeType",
+      "value": 0
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].CascadeConfiguration.Delete": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.CascadeType",
+      "value": 5
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].CascadeConfiguration.Merge": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.CascadeType",
+      "value": 0
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].CascadeConfiguration.Reparent": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.CascadeType",
+      "value": 0
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].CascadeConfiguration.RollupView": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.CascadeType",
+      "value": 0
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].CascadeConfiguration.Share": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.CascadeType",
+      "value": 0
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].CascadeConfiguration.Unshare": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.CascadeType",
+      "value": 0
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].DenormalizedAttributeName": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].EntityKey": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].IntroducedVersion": {
+      "type": "System.String",
+      "value": "1.0.0.0"
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].IsCustomRelationship": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].IsCustomizable": {
+      "type": "Contract",
+      "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].IsCustomizable.CanBeChanged": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].IsCustomizable.ManagedPropertyLogicalName": {
+      "type": "System.String",
+      "value": "iscustomizable"
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].IsCustomizable.Value": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].IsDenormalizedLookup": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].IsHierarchical": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].IsManaged": {
+      "type": "System.Boolean",
+      "value": false
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].IsRelationshipAttributeDenormalized": {
+      "type": "null",
+      "value": null
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].IsValidForAdvancedFind": {
+      "type": "System.Boolean",
+      "value": true
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].MetadataId": {
+      "type": "System.Guid",
+      "value": "8240c75a-3ef1-f111-8cd3-00155d007916"
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].ReferencedAttribute": {
+      "type": "System.String",
+      "value": "new_linechannelid"
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].ReferencedEntity": {
+      "type": "System.String",
+      "value": "new_linechannel"
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].ReferencedEntityNavigationPropertyName": {
+      "type": "System.String",
+      "value": "new_new_memberinvite_new_channelid"
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].ReferencingAttribute": {
+      "type": "System.String",
+      "value": "new_channelid"
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].ReferencingEntity": {
+      "type": "System.String",
+      "value": "new_memberinvite"
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].ReferencingEntityNavigationPropertyName": {
+      "type": "System.String",
+      "value": "new_channelid"
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].RelationshipAttributes": {
+      "type": "Collection",
+      "value": 0
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].RelationshipBehavior": {
+      "type": "System.Int32",
+      "value": 1
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].RelationshipType": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.RelationshipType",
+      "value": 0
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].SchemaName": {
+      "type": "System.String",
+      "value": "new_new_memberinvite_new_channelid"
+    },
+    "new_memberinvite.ManyToOneRelationships[id:8240c75a-3ef1-f111-8cd3-00155d007916].SecurityTypes": {
+      "type": "Microsoft.Xrm.Sdk.Metadata.SecurityTypes",
+      "value": 1
+    }
+  }
+}

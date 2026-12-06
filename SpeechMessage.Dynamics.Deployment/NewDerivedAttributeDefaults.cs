@@ -35,6 +35,9 @@ internal static class NewDerivedAttributeDefaults
         if (contract == Contract(typeof(PicklistAttributeMetadata))) return 1;
         if (contract != Contract(typeof(LookupAttributeMetadata))) return 0;
         if (addition.Values.TryGetValue(".Targets[text:contact]", out var target) && target == Text("contact")) return 2;
+        if (addition.IsBindingInvite && addition.Entity == "new_memberinvite" &&
+            addition.Values.TryGetValue(".LogicalName", out var name) && name == Text("new_channelid") &&
+            addition.Values.TryGetValue(".Targets[text:new_linechannel]", out var channel) && channel == Text("new_linechannel")) return 1;
         throw Invalid();
     }
 
@@ -87,7 +90,7 @@ internal static class NewDerivedAttributeDefaults
             var column = Value<int>(expected, parentRoot + ".ColumnNumber", typeof(int).FullName!);
             var created = Value<long>(expected, parentRoot + ".CreatedOn", "DateTime");
             if (column < (spec.Addition.UsesSequentialColumnNumbers ? 1 : 10000) || column > int.MaxValue - spec.Children) throw Invalid();
-            var lookupLength = spec.Children == 2 ? 160 : parent == "new_channelslot" ? 100 : 0;
+            var lookupLength = spec.Children == 2 ? 160 : parent == "new_channelslot" || spec.Addition.IsBindingInvite ? 100 : 0;
             for (var offset = 1; offset <= spec.Children; offset++)
             {
                 ct.ThrowIfCancellationRequested();

@@ -251,7 +251,8 @@ internal static class NewPlannedComponentServerDefaults
         /// <summary>
         /// 共同新欄固定預設，子型別只由本案名稱與寫前契約決定；不覆蓋安全、稽核或必填設定。
         /// ColumnNumber 與時間為本正式 root 的輔助收據。六張舊表各建立一個可空鍵欄，
-        /// SDK 讀回證實序號為寫前最大值加一。FS 沿用原有序號門檻，兩者皆保留其他功能值的精確比較。
+        /// SDK 讀回證實序號為寫前最大值加一；CX-026 依原計畫順序逐欄加一並保留一個名稱衍生欄。
+        /// FS 沿用原有序號門檻，各批完整保留其他功能值的精確比較。
         /// </summary>
         internal void Attribute(Type kind, string entity, string name, int? priorColumnMaximum)
         {
