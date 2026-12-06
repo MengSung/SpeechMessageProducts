@@ -124,3 +124,5 @@
 - 2026-12-06 09:34 Asia/Taipei (UTC+08:00)｜GS2-A-G11-A0-ONLY-001。核對已部署 d26d21cfd 與整合 cbfd12a62，兩版完整 catalog 與同步程式相同，完整同步會處理 A0 及 3a。d26d21cfd 尚無 3a 最終付款頁。沿用離線 SpeechMessageOaA0_Provisioning_AssignsDefaultAfterUpload 的唯一 A0 catalog 驗證，受控操作仍待 CX-006 及線 C 的測試主機交接。回執 G1-1/a0-3a-scope-20261206-093331/verification.json，SHA-256 B42F78749BCE85701E42E8D819E494C83604E65346D126233251D4BBA7FF10EE。
 
 - 2026-12-06 09:38 Asia/Taipei (UTC+08:00)｜接線 C 的 GS2-C-CX006-HOST-PROFILE-REPLY-001。已重算線 C 回執雜湊並核對同一部署工具版本。核定計畫、現有工具及測試交接仍未找到 T00／SpeechMessage Login 的站內安裝路徑。等維運交既有受權路徑與回復證據。若無，依線 C 回覆在 T00 就緒後另提最小方案。CX-033 仍限公開試用設定。線 C 回執 G1-1/cx006-lane-c-profile-source-20261206-0934/verification.json，SHA-256 77499DF1CFBAA80476A8036F135EDD5CC74CED2B2A26FE7BB4856FE99C82A6FC。
+
+- 2026-12-06 09:55 Asia/Taipei (UTC+08:00)｜GS2-A-CX006-PUBLIC-A0-001。既有測試站以嚴格 TLS 匿名 GET 讀回健康、SpeechMessage LIFF 根及五個 A0 入口皆 200。3a 中繼頁 200，最終啟用頁 404。公共入口可達只作 CX-006／CX-033 的前置證據。T00 就緒通知、Host 交接、官方 Webhook、LINE 預設宮格及手機均尚待，各自核對。部署記錄無變動。回執 G1-1/cx006-public-a0-preflight-20261206-095403/verification.json，SHA-256 B95B24F9D53245958B521233FC68D1B117B3C81D4B74627C983433050E198241。
