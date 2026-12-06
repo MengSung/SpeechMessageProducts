@@ -175,3 +175,5 @@ CX-024 待共用原事件交易審查、採用與正式接線。CX-026 已核對
 - 2026-12-06 09:24 Asia/Taipei (UTC+08:00)｜CX-033／GS2-A-CX007-LANEA-DEPLOY-001。接線 C GS2-C-CX007-CONFIG-READBACK-001，已證實現行 Release 的線 A 公開組態差異會觸發原部署守門。待核定測試部署方向。CX-024 共用交易、CX-026 結構讀回及有效權限、T01 公開素材與 T00 前置分別沿原單。 回執 `G1-3/cx007-public-config-identity-20261206-092119/public-config-identity.json`，SHA-256 `DF5E3779B69AADED4DDDEB6FCE727DEC7CC34C9FCADD5D3CBECAB9E9C5832DE7`。
 
 - 2026-12-06 11:06 Asia/Taipei (UTC+08:00)｜以最新整合 f8c877ff3 核對線 C 實際受測候選 b4ec53336 及 32 組 TRX。受測候選與整合的差異只有文件及進度，13,683 項全數通過，零失敗及略過。01A 六項管理員邀請測試在兩個目標各通過一次；G1-6 的七日交接用途透過獨立工廠建立，未被線 A 開通及第二位管理員發碼使用。CX-024 的持久交易與 CX-026 發布讀回仍待。回執 G1-5/g16-regression-reconciliation-20261206-1105/verification.json，SHA-256 1326836F17EF55C6115732BEEE52D8887A6317F5E28693FDA100298BED822BE4。
+
+- 2026-12-06 11:14 Asia/Taipei (UTC+08:00)｜CX-009／GS2-A-CX009-T01-PNG-001。核對新版 F7：既有 QR 路由仍需 LIFF，Logo 正規化仍會裁切，固定測試站維運工具範圍為合成 Logo。已在原協助單請維運確認是否有核定 T01 原圖／預覽與官方映射。若確認無素材，再依 CX-009 提出保留像素及留白的專用 QR 變更單。未取用、發布或推送圖片。回執 G1-5/cx009-f7-source-20261206-111328/verification.json，SHA-256 A5FD68D5B36E1D193765ACFEA8662046AA9E9D7E29ECCF48306F9BC1632B44CF。
