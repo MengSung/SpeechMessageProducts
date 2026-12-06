@@ -110,14 +110,67 @@ public sealed class G5ProductCandidateTests(ITestOutputHelper output)
     public void G5_Checklist_Regenerates_And_Does_Not_Pass_When_G4_Missing()
     {
         var root = DeploymentCli.FindRepositoryRoot();
-        var checklist = G5ReplayChecklist.Render(root);
-        Assert.Equal(checklist, G5ReplayChecklist.Render(root));
+        var checklist = G5ReplayChecklist.Render(root, null, null);
+        Assert.Equal(checklist, G5ReplayChecklist.Render(root, null, null));
         Assert.Contains("G4-0 階段 12 尚未整合", checklist, StringComparison.Ordinal);
         Assert.Contains("100000003 其他", checklist, StringComparison.Ordinal);
         Assert.Contains("牧養節點主表單", checklist, StringComparison.Ordinal);
         Assert.Contains("FetchXml／LayoutXml SHA-256", checklist, StringComparison.Ordinal);
-        Assert.Throws<InvalidDataException>(() => G5ReplayChecklist.ReplayMetadata(root, null, null, CreateSnapshot(true)));
+        var platform = SchemaFiles.LoadG4PlatformPhase(root, G2KeyColumnPhase.Organization);
+        var lifecycle = SchemaFiles.LoadG4LifecyclePhase(root, G2KeyColumnPhase.Organization);
+        var snapshot = CreateSnapshot(true);
+        Assert.Throws<InvalidDataException>(() => G5ReplayChecklist.ReplayMetadata(root, null, null, snapshot));
+        Assert.Throws<InvalidDataException>(() => G5ReplayChecklist.ReplayMetadata(root, platform, null, snapshot));
+        Assert.Throws<InvalidDataException>(() => G5ReplayChecklist.ReplayMetadata(root, null, lifecycle, snapshot));
+        Assert.Throws<InvalidDataException>(() => G5ReplayChecklist.ReplayMetadata(root, lifecycle, platform, snapshot));
+    }
+
+    /// <summary>同一快照重跑有序的各期正式定義，保留兩個 G4 scope 的獨立雜湊及零差異。</summary>
+    [Fact]
+    public void G5_Integrated_Phases_Replay_In_Order_From_One_Snapshot()
+    {
+        var root = DeploymentCli.FindRepositoryRoot();
+        var stages = G5ReplayFixture.Definitions(root);
+        var checklist = G5ReplayChecklist.Render(root);
+        Assert.Equal(checklist, G5ReplayChecklist.Render(root));
+        Assert.Contains("用量對帳差異超過 3%", checklist, StringComparison.Ordinal);
+        Assert.Contains("100000007 欠費／100000008 暫停", checklist, StringComparison.Ordinal);
+        Assert.DoesNotContain("階段 12 尚未整合", checklist, StringComparison.Ordinal);
+        Assert.Equal(9, stages.Count);
+        var snapshot = G5ReplayFixture.CreateComplete(stages);
+        var plans = G5ReplayChecklist.ReplayMetadata(root, snapshot);
+        Assert.Equal(stages.Select(SchemaFiles.Hash), plans.Select(plan => plan.SchemaHash));
+        Assert.Equal(plans.Count, plans.Select(plan => plan.Sha256).Distinct(StringComparer.Ordinal).Count());
+        Assert.All(plans, plan =>
+        {
+            Assert.Empty(plan.Operations);
+            Assert.Empty(plan.PendingKeys);
+            Assert.Equal(snapshot.OrganizationId, plan.OrganizationId);
+        });
         output.WriteLine(checklist);
+    }
+
+    /// <summary>已知階段缺少欄、選項或 Active 複合鍵時，不得把部分可重播標成成功。</summary>
+    [Theory]
+    [InlineData("new_paymentattempt", "new_merchantorderno", "G4-0 第 12 階段平台帳務")]
+    [InlineData("account", "new_lifecyclestatus", "G4-0 第 12 階段生命週期選項")]
+    [InlineData("new_surveyanswer", "new_ak_surveyanswer", "G5-0 第 13 階段")]
+    public void G5_Integrated_Replay_Rejects_Drift_Across_Phases(string target, string name, string expectedStage)
+    {
+        var root = DeploymentCli.FindRepositoryRoot();
+        var stages = G5ReplayFixture.Definitions(root);
+        var baseline = G5ReplayFixture.CreateComplete(stages);
+        var snapshot = baseline with
+        {
+            Entities = baseline.Entities.Select(entity => entity.LogicalName != target ? entity : entity with
+            {
+                Fields = entity.Fields.Where(field => field.LogicalName != name || name == "new_lifecyclestatus")
+                    .Select(field => field.LogicalName == name ? field with { Options = field.Options.Take(7).ToArray() } : field).ToArray(),
+                Keys = entity.Keys.Select(key => key.LogicalName == name ? key with { Status = "Pending" } : key).ToArray()
+            }).ToArray()
+        };
+        var error = Assert.Throws<InvalidDataException>(() => G5ReplayChecklist.ReplayMetadata(root, snapshot));
+        Assert.Contains(expectedStage, error.Message, StringComparison.Ordinal);
     }
 
     /// <summary>使既有多個產品和階段載入入口保持舊作用範圍，禁止未驗的清單單檔路徑繞過核身。</summary>

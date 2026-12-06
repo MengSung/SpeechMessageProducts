@@ -178,11 +178,7 @@ internal static class SchemaPlanner
         if (definition.PhaseScope == G3ProductPhase.Option) G3ProductPhase.RequireBaseline(snapshot);
         if (definition.PhaseScope is G4ProductPhase.PlatformScope or G4ProductPhase.LifecycleScope)
             G4ProductPhase.RequireBaseline(definition, snapshot);
-        if (definition.PhaseScope == G5ProductPhase.Option)
-        {
-            SchemaFiles.Validate(definition);
-            G5ProductPhase.RequireBaseline(snapshot);
-        }
+        if (definition.PhaseScope == G5ProductPhase.Option) G5ProductPhase.RequireBaseline(snapshot);
         if (definition.PhaseScope == G1SecondBatch.TrialStageOption) G1SecondBatch.RequireTrialStageBaseline(snapshot);
         if (definition.PhaseScope == G1BindingInvitePhase.Option) G1BindingInvitePhase.RequireBaseline(snapshot);
         if (createdUtc.Offset != TimeSpan.Zero || snapshot.OrganizationId == Guid.Empty

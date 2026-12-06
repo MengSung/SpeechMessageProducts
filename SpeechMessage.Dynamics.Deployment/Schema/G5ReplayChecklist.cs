@@ -3,7 +3,7 @@
 目的與定位：在 G5-0 凍結可重播的結構定義索引，向 G5-2 傳遞各階段的正式 metadata 內容
 及可重產 SHA-256；此清冊產生器不取得任何組織連線，不可作發布或身分授權。
 主要功能與流程：從受信任載入器組成有序定義，逐階段輸出實體、欄、索引、檢視、表單、
-選項值與 XML 模板摘要。階段 12 未供應時明確列缺項，完整重播不得省略該階段。
+選項值與 XML 模板摘要。實際載入階段 12 的平台與生命週期範圍。少任何一份都不得通過。
 使用邊界與維護：借用單次命令內的有界純值，輸出為無租約的字串；不讀業務列、認證、
 秘密或真實回覆。沒有快取、背景工作、SQL 或寫入行為。呼叫端負責重播前的固定測試
 複本核對與原始證據留存，不能從合成快照得出實機已部署。
@@ -19,18 +19,19 @@ using SpeechMessage.Dynamics.Deployment.Ui;
 
 namespace SpeechMessage.Dynamics.Deployment.Schema;
 
-/// <summary>把共同核定清單組成 G5 結構重播的唯讀階段來源，容許離線報告顯示尚未整合的階段 12。</summary>
+/// <summary>組合此基底已提供的各期正式清單，並在同一份快照執行不可跳期的純值重播。</summary>
 internal static class G5ReplayChecklist
 {
-    private const int BillingPhase = 12;
-    private const string BillingPlatformScope = "12-platform";
-    private const string BillingLifecycleScope = "12-lifecycle";
+    /// <summary>從規劃工具的作用域載入器產生清冊，兩份 G4 定義使用同一指定的測試複本。</summary>
+    internal static string Render(string repositoryRoot) => Render(repositoryRoot,
+        SchemaFiles.LoadG4PlatformPhase(repositoryRoot, G2KeyColumnPhase.Organization),
+        SchemaFiles.LoadG4LifecyclePhase(repositoryRoot, G2KeyColumnPhase.Organization));
 
-    /// <summary>產生尚可保全的定義清冊；若 G4 尚未併入，輸出加上清楚的缺項並保持回報可重現。</summary>
+    /// <summary>明示輸入缺少時仍可盤點有資料的階段，但報表必須標出 G4 缺項。</summary>
     /// <param name="repositoryRoot">由 Host 選定的受信任工作樹。</param>
-    /// <param name="platform">G4-0 固定測試複本的七表及公用檢視，隔離候選可省略。</param>
-    /// <param name="lifecycle">G4-0 好牧人既有生命週期欄的兩個新值，隔離候選可省略。</param>
-    internal static string Render(string repositoryRoot, SchemaDefinition? platform = null, SchemaDefinition? lifecycle = null)
+    /// <param name="platform">G4-0 核定平台七表及其公用檢視的純值。空值表示未取得。</param>
+    /// <param name="lifecycle">G4-0 好牧人既有生命週期欄的純值。空值表示未取得。</param>
+    internal static string Render(string repositoryRoot, SchemaDefinition? platform, SchemaDefinition? lifecycle)
     {
         var stages = ReadStages(repositoryRoot, platform, lifecycle);
         var text = new StringBuilder();
@@ -80,37 +81,46 @@ internal static class G5ReplayChecklist
         return text.ToString();
     }
 
-    /// <summary>在同一固定複本的唯讀 metadata 之上逐階段執行正式規劃器，缺一階段或任何差異均拒絕。</summary>
+    /// <summary>用固定測試複本的兩份正式 G4 定義，重播此基底已提供的各階段純值結構。</summary>
+    internal static IReadOnlyList<SchemaPlan> ReplayMetadata(string repositoryRoot, SchemaSnapshot snapshot) =>
+        ReplayMetadata(repositoryRoot,
+            SchemaFiles.LoadG4PlatformPhase(repositoryRoot, G2KeyColumnPhase.Organization),
+            SchemaFiles.LoadG4LifecyclePhase(repositoryRoot, G2KeyColumnPhase.Organization), snapshot);
+
+    /// <summary>在同一固定複本的唯讀 metadata 逐階段執行規劃器，指出首個有差異或缺少 Active 鍵的階段。</summary>
     /// <param name="repositoryRoot">由 Host 選定的受信任工作樹。</param>
-    /// <param name="platform">已驗固定測試複本的 G4-0 平台定義，缺省則不能通過。</param>
-    /// <param name="lifecycle">已驗好牧人產品的 G4-0 生命週期定義，缺省則不能通過。</param>
-    /// <param name="snapshot">同一個已驗測試複本的有界只讀 metadata 快照。</param>
-    /// <returns>交付的九份 metadata 計畫指紋，UI 真實發布狀態由部署 verify 擷取。</returns>
+    /// <param name="platform">固定測試複本的 G4-0 平台定義，空值不得通過。</param>
+    /// <param name="lifecycle">好牧人產品的 G4-0 生命週期定義，空值不得通過。</param>
+    /// <param name="snapshot">同一個已驗測試複本的有界唯讀 metadata 快照。</param>
+    /// <returns>已提供階段的計畫指紋。UI 真正發布須由部署 verify 擷取。</returns>
     internal static IReadOnlyList<SchemaPlan> ReplayMetadata(string repositoryRoot, SchemaDefinition? platform,
         SchemaDefinition? lifecycle, SchemaSnapshot snapshot)
     {
         if (platform is null || lifecycle is null)
             throw new InvalidDataException("Structure replay requires both integrated G4 scope definitions.");
-        G5ProductPhase.RequireBaseline(snapshot);
-        var plans = ReadStages(repositoryRoot, platform, lifecycle).Select(stage =>
-            SchemaPlanner.Create(stage.Definition!, snapshot, DateTimeOffset.UnixEpoch)).ToArray();
-        if (plans.Any(plan => plan.Operations.Count != 0 || plan.PendingKeys.Count != 0))
-            throw new InvalidDataException("Structure replay has schema differences or alternate keys that are not Active.");
-        return Array.AsReadOnly(plans);
+
+        var stages = ReadStages(repositoryRoot, platform, lifecycle);
+        var plans = new List<SchemaPlan>(stages.Length);
+        foreach (var (title, definition) in stages)
+        {
+            var plan = SchemaPlanner.Create(definition!, snapshot, DateTimeOffset.UnixEpoch);
+            if (plan.Operations.Count != 0 || plan.PendingKeys.Count != 0)
+                throw new InvalidDataException("Structure replay has schema differences or inactive alternate keys in " + title + ".");
+            plans.Add(plan);
+        }
+        return plans.AsReadOnly();
     }
 
     /// <summary>以正式階段順序重用各期載入器，保留已有 schema、UI 與範圍檢查。</summary>
     private static (string Title, SchemaDefinition? Definition)[] ReadStages(string root,
         SchemaDefinition? platform, SchemaDefinition? lifecycle)
     {
-        if (platform is not null && (platform.ActivePhase != BillingPhase || platform.PhaseScope != BillingPlatformScope ||
-            platform.Entities is not { Count: 7 } ||
-            !platform.Entities.All(entity => entity.IsNew && G5ProductPhase.IsG4Table(entity.LogicalName))))
+        if (platform is not null && platform.PhaseScope != G4ProductPhase.PlatformScope)
             throw new InvalidDataException("Billing stage does not describe the approved G4 platform scope.");
-        if (lifecycle is not null && (lifecycle.ActivePhase != BillingPhase || lifecycle.PhaseScope != BillingLifecycleScope ||
-            lifecycle.Entities is not [ { LogicalName: "account", IsNew: false, Fields: [
-                { LogicalName: "new_lifecyclestatus", Type: "choice" }] } ]))
+        if (lifecycle is not null && lifecycle.PhaseScope != G4ProductPhase.LifecycleScope)
             throw new InvalidDataException("Billing stage does not describe the approved G4 lifecycle scope.");
+        if (platform is not null) G4ProductPhase.RequirePlatformScope(platform);
+        if (lifecycle is not null) G4ProductPhase.RequireLifecycleScope(lifecycle);
         var first = SchemaFiles.LoadForOrganization(root, G2KeyColumnPhase.Organization);
         var second = SchemaFiles.LoadG1SecondBatch(root);
         return

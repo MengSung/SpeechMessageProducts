@@ -2,8 +2,8 @@
 檔案整體說明
 目的與定位：組成匿名資料表規劃的最小合成快照，以營運規劃中具名欄、鍵與讀回狀態
 測試真正的結構規劃器。正式規劃 def 與測試權威欄位形狀分開宣告，避免同源斷言。
-主要功能與流程：前期欄與 G3 表由既有定義提供，G4 只放合成前置形狀，不能拿來
-證明整體重播；G5 的欄位、鍵、owner 及 UI 測試預期可各自注入錯誤。
+主要功能與流程：單期測試沿用最小前置形狀。整套離線重播把各期實際定義合成同一測試快照，
+問卷沿用獨立形狀。正向確認規劃器順序和接線，反向逐期移除元件或索引狀態驗拒絕。
 使用邊界與維護：每次呼叫獨立分配正式形狀 ID、collection 與資料合成物件；沒有真實
 資料列、SDK、連線或資源，完全不執行資料庫新增。測試 owner 不共享或保存本次清單。
 */
@@ -82,6 +82,74 @@ internal static class G5ReplayFixture
             }).ToArray()
         };
     }
+
+    /// <summary>獨立載入本基底的九個版本化階段，供完整離線重播核對順序和雜湊。</summary>
+    internal static IReadOnlyList<SchemaDefinition> Definitions(string root)
+    {
+        const string organization = "goodshepherd20";
+        var first = SchemaFiles.LoadForOrganization(root, organization);
+        var second = SchemaFiles.LoadG1SecondBatch(root);
+        return [
+            first, second, G1SecondBatch.ExtendTrialStage(second),
+            G2KeyColumnPhase.Create(), SchemaFiles.LoadG2ProductPhase(root),
+            SchemaFiles.LoadG3ProductPhase(root),
+            SchemaFiles.LoadG4PlatformPhase(root, organization), SchemaFiles.LoadG4LifecyclePhase(root, organization),
+            SchemaFiles.LoadG5ProductPhase(root)
+        ];
+    }
+
+    /// <summary>依前期候選建立同一份包含 Active 索引的合成快照，保留問卷使用獨立欄位形狀。</summary>
+    internal static SchemaSnapshot CreateComplete(IReadOnlyList<SchemaDefinition> definitions)
+    {
+        var survey = Create(includeSurvey: true);
+        var rows = definitions.Take(definitions.Count - 1)
+            .SelectMany(stage => stage.Entities.Select(entity => (Entity: entity, stage.ActivePhase)))
+            .GroupBy(item => item.Entity.LogicalName, StringComparer.Ordinal)
+            .Select(group =>
+            {
+                var expected = group.Select(item => item.Entity).FirstOrDefault(entity => entity.IsNew) ?? group.First().Entity;
+                var fields = group.SelectMany(item => item.Entity.Fields.Where(field => field.Phase <= item.ActivePhase))
+                    .GroupBy(field => field.LogicalName, StringComparer.Ordinal)
+                    .Select(field => ProjectField(field.Last(), expected.Audit)).ToArray();
+                var keys = group.SelectMany(item => item.Entity.Keys)
+                    .DistinctBy(key => key.LogicalName, StringComparer.Ordinal)
+                    .Select(key => Key(key.LogicalName, key.Attributes)).ToArray();
+
+                var (id, owner) = expected.LogicalName switch
+                {
+                    "new_localizedtext" => (new Guid("f417a3e7-d3d9-f111-8cca-00155d007916"), "OrganizationOwned"),
+                    "new_offeringcategory" => (new Guid("8407cdf5-d3d9-f111-8cca-00155d007916"), "OrganizationOwned"),
+                    "new_paymentintent" => (new Guid("f1af6102-49f0-f111-8cd3-00155d007916"), "UserOwned"),
+                    _ => (Guid.NewGuid(), expected.OwnershipType ?? "OrganizationOwned")
+                };
+
+                return new SchemaEntityState(id, expected.LogicalName, expected.LogicalName + "id",
+                    expected.PrimaryName, owner, expected.Audit, expected.OptimisticConcurrency ?? true,
+                    false, fields, keys);
+            })
+            .Concat(survey.Entities.Where(entity => entity.LogicalName.StartsWith("new_survey", StringComparison.Ordinal)))
+            .ToArray();
+        return survey with
+        {
+            Entities = rows,
+            Components = rows.Select(entity => new SchemaComponentState(Guid.NewGuid(), 1, entity.Id)
+            {
+                RootBehavior = 0
+            }).ToArray()
+        };
+    }
+
+    /// <summary>以合成 Metadata 標記保留欄位限制及 local choice。實機稽核仍須用獨立讀回匯出。</summary>
+    private static SchemaFieldState ProjectField(SchemaField field, bool audit) =>
+        new(Guid.NewGuid(), field.LogicalName, field.Type, field.MaxLength == 0 ? null : field.MaxLength,
+            field.Required ? "ApplicationRequired" : "None", field.Secured,
+            field.Target.Length == 0 ? [] : [field.Target], field.Behavior, field.Format,
+            field.Options.Select(option => option.Value).ToArray(), false, audit)
+        {
+            ChoiceIsGlobal = field.Type == "choice" ? false : null,
+            Minimum = field.Minimum,
+            Maximum = field.Maximum
+        };
 
     /// <summary>未受管理新表的純值，合成 ID 只屬目前測試所需的關聯。</summary>
     private static SchemaEntityState Table(string name, string ownership, bool audit,
