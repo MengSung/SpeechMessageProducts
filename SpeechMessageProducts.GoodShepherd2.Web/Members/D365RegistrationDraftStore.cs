@@ -10,7 +10,7 @@ F9 建案前以草稿列版本保留唯一一次建立資格，建案後再以�
 原單明確核准而草稿仍為審核中時，保留該筆供對帳。無原單或原單超過受理期限也保留待對帳。
 換綁提醒只以原草稿持久保存的唯一候選定位原 Contact。明選頁以原 F9、原草稿及正式候選讀回，回應只交所需的人名、電話末碼及列版本。
 明選的交易候選保存所選會友或明示新建、審核人與前置草稿版次，保留原作業與 Channel。
-同案重送只回原選擇版次。更新僅能由另具即時授權與配發守門的 transaction owner 提交。本類不投影卡片憑證。
+同案重送只回原選擇版次。確認決定前重讀所選 Contact 與原案列版本。更新僅能由具即時授權與配發守門的交易擁有者提交。本類不投影卡片憑證。
 使用邊界與維護：呼叫端必須在同一已驗組織的短期租約內重驗教會、Channel 和已核身的
 主體。本類只借用 SDK，呼叫端等候同步操作返回後歸還租約。本類不持有跨請求資料或背景程序。輸入只供
 該次處理及草稿保留使用。資料庫明確拒絕重複鍵時，只以同一業務鍵讀回一次並完整核對原作業。
@@ -64,6 +64,12 @@ internal sealed record RegistrationSelectionWrite(Guid DraftId, Guid OperationId
     /// <summary>診斷不展開草稿更新的原資料。</summary>
     public override string ToString() => nameof(RegistrationSelectionWrite);
 }
+
+/// <summary>
+/// 原決定提交前的選擇與列版本。純值只在同案交易生命週期使用，審核授權仍必須由交易擁有者重驗。
+/// </summary>
+internal sealed record RegistrationDecisionSelection(Guid DraftId, Guid OperationId, string ApprovalVersion,
+    string DraftVersion, long SelectionVersion, Guid? ContactId, string? ContactVersion);
 
 /// <summary>已授權租約內的草稿持久操作，確認正式草稿及其 F9 審核事件的關聯。</summary>
 internal static class D365RegistrationDraftStore
@@ -387,8 +393,7 @@ internal static class D365RegistrationDraftStore
             return null;
 
         var candidates = ReadSelectionCandidates(service, scope.ChurchId, ids, ct);
-        if (candidates is null || RetrieveSelectionRow(service, EntityName, draftId, ct, "versionnumber")?.RowVersion != version ||
-            RetrieveSelectionRow(service, ApprovalEntity, approvalId, ct, "versionnumber")?.RowVersion != approvalVersion)
+        if (candidates is null || !SelectionVersionsMatch(service, approvalId, draftId, approvalVersion, version, ct))
             return null;
         return new SelectionCase(draftId, approvalVersion, payload, new RegistrationSelectionSnapshot(version, candidates));
     }
@@ -427,6 +432,47 @@ internal static class D365RegistrationDraftStore
         return new RegistrationSelectionWrite(original.DraftId, original.Payload.OperationId,
             original.ApprovalVersion, expectedVersion, update);
     }
+
+    /// <summary>
+    /// 為指定審核人讀回同版的選擇與最新可用列版本。選到既有 Contact 時重驗其當前教會與啟用狀態，
+    /// 只交正式 ID、RowVersion，避免資料轉籍或競爭寫入後套用舊決定。
+    /// 原 F9 憑證、已驗審核權限及同提交守門由決定交易擁有者負責。
+    /// </summary>
+    internal static RegistrationDecisionSelection? ReadDecisionSelection(IOrganizationService service, InviteScope scope,
+        Guid approvalId, Guid reviewerId, long selectionVersion, DateTimeOffset now, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (reviewerId == Guid.Empty || selectionVersion <= 0 ||
+            ReadSelectionCase(service, scope, approvalId, now, ct) is not { } original ||
+            original.Payload.Selection is not { } selection ||
+            selection.ReviewerId != reviewerId || selection.Version != selectionVersion ||
+            ulong.Parse(original.Snapshot.DraftVersion, CultureInfo.InvariantCulture) <= (ulong)selectionVersion)
+            return null;
+
+        string? contactVersion = null;
+        if (selection.ContactId is Guid contactId)
+        {
+            if (!original.Snapshot.Candidates.Any(candidate => candidate.Id == contactId) ||
+                RetrieveSelectionRow(service, "contact", contactId, ct, "parentcustomerid", "statecode", "versionnumber") is not { } contact ||
+                !SelectionReference(contact, "parentcustomerid", "account", scope.ChurchId) ||
+                contact.GetAttributeValue<OptionSetValue>("statecode") is not { Value: 0 })
+                return null;
+
+            contactVersion = RequireVersion(contact);
+            if (!SelectionVersionsMatch(service, approvalId, original.DraftId, original.ApprovalVersion,
+                    original.Snapshot.DraftVersion, ct))
+                return null;
+        }
+
+        return new RegistrationDecisionSelection(original.DraftId, original.Payload.OperationId,
+            original.ApprovalVersion, original.Snapshot.DraftVersion, selectionVersion, selection.ContactId, contactVersion);
+    }
+
+    /// <summary>重新核對雙向原案所使用的兩列，拒絕選擇投影期間的更新或取消。</summary>
+    private static bool SelectionVersionsMatch(IOrganizationService service, Guid approvalId, Guid draftId,
+        string approvalVersion, string draftVersion, CancellationToken ct) =>
+        RetrieveSelectionRow(service, EntityName, draftId, ct, "versionnumber")?.RowVersion == draftVersion &&
+        RetrieveSelectionRow(service, ApprovalEntity, approvalId, ct, "versionnumber")?.RowVersion == approvalVersion;
 
     /// <summary>只取原候選且位於同一教會的有效會友。拒絕截斷、轉籍、重複或名冊範圍變動。</summary>
     private static IReadOnlyList<RegistrationSelectionCandidate>? ReadSelectionCandidates(IOrganizationService service,

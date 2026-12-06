@@ -100,6 +100,7 @@ public sealed class RegistrationApprovalSelectionTests
             ["new_status"] = new OptionSetValue(100000000)
         };
         var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        bool selectedContactMoved = false;
         sdk.Setup(x => x.Retrieve("new_approval", approval, It.IsAny<ColumnSet>())).Returns<string, Guid, ColumnSet>(
             (_, _, columns) => columns.Columns.Count == 1 && scenario == "approval-version"
                 ? new Entity("new_approval", approval) { RowVersion = "13" } : original);
@@ -120,6 +121,14 @@ public sealed class RegistrationApprovalSelectionTests
                 ["mobilephone"] = "0900000001"
             }).ToList());
         });
+
+        foreach (var candidateId in candidateIds)
+            sdk.Setup(x => x.Retrieve("contact", candidateId, It.IsAny<ColumnSet>())).Returns(() => new Entity("contact", candidateId)
+            {
+                RowVersion = "25",
+                ["parentcustomerid"] = new EntityReference("account", selectedContactMoved ? Guid.NewGuid() : scope.ChurchId),
+                ["statecode"] = new OptionSetValue(0)
+            });
 
         var result = D365RegistrationDraftStore.ReadSelection(sdk.Object, scope, approval, Now, default);
         Guid? choice = count == 0 ? null : candidateIds[^1];
@@ -169,6 +178,19 @@ public sealed class RegistrationApprovalSelectionTests
         Assert.NotNull(replay);
         Assert.Equal(17, replay.SelectionVersion);
         Assert.Null(replay.DraftUpdate);
+        var pending = D365RegistrationDraftStore.ReadDecisionSelection(sdk.Object, scope, approval, reviewer, 17, Now, default);
+        Assert.NotNull(pending);
+        Assert.Equal((draft, operation, "12", "18", 17L, choice, count == 0 ? null : "25"),
+            (pending.DraftId, pending.OperationId, pending.ApprovalVersion, pending.DraftVersion,
+                pending.SelectionVersion, pending.ContactId, pending.ContactVersion));
+        Assert.Null(D365RegistrationDraftStore.ReadDecisionSelection(sdk.Object, scope, approval, Guid.NewGuid(), 17, Now, default));
+        Assert.Null(D365RegistrationDraftStore.ReadDecisionSelection(sdk.Object, scope, approval, reviewer, 16, Now, default));
+        if (count != 0)
+        {
+            selectedContactMoved = true;
+            Assert.Null(D365RegistrationDraftStore.ReadDecisionSelection(sdk.Object, scope, approval, reviewer, 17, Now, default));
+            selectedContactMoved = false;
+        }
         Assert.Null(D365RegistrationDraftStore.PrepareSelectionWrite(sdk.Object, scope, approval, Guid.NewGuid(),
             17, choice, count == 0, Now, default));
         if (count == 2)
@@ -180,6 +202,7 @@ public sealed class RegistrationApprovalSelectionTests
             Assert.Equal(18, changed.SelectionVersion);
             draftRow["new_payload"] = changed.DraftUpdate!.Target.GetAttributeValue<string>("new_payload");
             draftRow.RowVersion = "19";
+            Assert.Null(D365RegistrationDraftStore.ReadDecisionSelection(sdk.Object, scope, approval, reviewer, 17, Now, default));
             Assert.Null(D365RegistrationDraftStore.PrepareSelectionWrite(sdk.Object, scope, approval, reviewer,
                 17, choice, false, Now, default));
         }
