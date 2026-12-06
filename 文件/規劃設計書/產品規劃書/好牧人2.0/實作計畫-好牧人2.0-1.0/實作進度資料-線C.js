@@ -7,11 +7,11 @@
 window.GS2_PROGRESS = window.GS2_PROGRESS || {};
 window.GS2_PROGRESS.C = {
   lane: 'C',
-  lastUpdated: '2026-12-05T20:13:35+08:00',
+  lastUpdated: '2026-12-06T09:19:28+08:00',
   packages: {
-    'G1-0b': { status: '進行中', started: '2026-12-04 01:46 Asia/Taipei (UTC+08:00)', finished: '', commit: 'da160a16010022a1a7d0f1e3cfbbf4fa37f022f8', pending: '2026-12-05 15:59 Asia/Taipei (UTC+08:00) goodshepherd20 第二批獨立 verify=0、三鍵 Active、等值匯出已交接 A、B；C-013 SDK 43／43。C-038 與 CX-008 限指定教會完成讀回，管理員會友指派由 B 接續。原第二批首次發布檢查未保留完整寫後純值。construction／association 延期。外部雙模型審查因供應商額度不足未完成。外部安全審查與最終驗收待補。', report: 'wp-reports/GS2-G1-0b-D365地基.md' },
-    'G1-8': { status: '進行中', started: '2026-12-04 16:51 Asia/Taipei (UTC+08:00)', finished: '', commit: 'da160a16010022a1a7d0f1e3cfbbf4fa37f022f8', pending: '2026-12-05 15:59 Asia/Taipei (UTC+08:00) goodshepherd20 已用正式引擎匯入 20 筆，同名保留獨立主鍵、同檔重送、精確清理至零均通過。實機待補：測試站的 F5 真實通知與手機。外部雙模型審查因供應商額度不足未完成。外部安全審查與最終驗收待補。', report: 'wp-reports/GS2-G1-8-會友匯入.md' },
-    'G2-0': { status: '進行中', started: '2026-12-04 18:39 Asia/Taipei (UTC+08:00)', finished: '', commit: '3be479f5409c4afc711bf75f4209018af37bf886', pending: '2026-12-05 15:59 Asia/Taipei (UTC+08:00) goodshepherd20 phase 10 只新增 131 項，套用與獨立 SDK verify=0，LiveGS2 17／17；九鍵 Active 及逐鍵拒重、六份檢視與精確清理已交接 A、B。外部雙模型審查因供應商額度不足未完成。外部安全審查與最終驗收待補。', report: 'wp-reports/GS2-G2-0-D365結構批次.md' },
+    'G1-0b': { status: '進行中', started: '2026-12-04 01:46 Asia/Taipei (UTC+08:00)', finished: '', commit: 'da160a16010022a1a7d0f1e3cfbbf4fa37f022f8', pending: '2026-12-05 15:59 Asia/Taipei (UTC+08:00) goodshepherd20 第二批獨立 verify=0、三鍵 Active、等值匯出已交接 A、B；C-013 SDK 43／43（含 C-020 宮格四欄鍵拒重與零殘留）。C-038 與 CX-008 限指定教會完成讀回，管理員會友指派由 B 接續。原第二批首次發布檢查未保留完整寫後純值。construction／association 延期。2026-12-05 20:50 Asia/Taipei (UTC+08:00) 已另完成 new_channelslot 三個圖示的已發布讀回，結構與圖示 verify 均回 0，整合含 23c3f7b6d。外部雙模型審查因供應商額度不足未完成。外部安全審查與最終驗收待補。 2026-12-06 04:31 Asia/Taipei (UTC+08:00) 複核既有工作包提交已在遠端 88e109a23；更新版報告列有原始回執與待補項目。', report: 'wp-reports/GS2-G1-0b-D365地基.md' },
+    'G1-8': { status: '進行中', started: '2026-12-04 16:51 Asia/Taipei (UTC+08:00)', finished: '', commit: 'da160a16010022a1a7d0f1e3cfbbf4fa37f022f8', pending: '2026-12-05 15:59 Asia/Taipei (UTC+08:00) goodshepherd20 已用正式引擎匯入 20 筆，同名保留獨立主鍵、同檔重送、精確清理至零均通過。實機待補：測試站的 F5 真實通知與手機。外部雙模型審查因供應商額度不足未完成。外部安全審查與最終驗收待補。 2026-12-06 04:31 Asia/Taipei (UTC+08:00) 複核既有工作包提交已在遠端 88e109a23；更新版報告列有原始回執與待補項目。', report: 'wp-reports/GS2-G1-8-會友匯入.md' },
+    'G2-0': { status: '進行中', started: '2026-12-04 18:39 Asia/Taipei (UTC+08:00)', finished: '', commit: '3be479f5409c4afc711bf75f4209018af37bf886', pending: '2026-12-05 15:59 Asia/Taipei (UTC+08:00) goodshepherd20 phase 10 只新增 131 項，套用與獨立 SDK verify=0，LiveGS2 17／17；九鍵 Active 及逐鍵拒重、六份檢視與精確清理已交接 A、B。外部雙模型審查因供應商額度不足未完成。外部安全審查與最終驗收待補。 2026-12-06 04:31 Asia/Taipei (UTC+08:00) 複核既有工作包提交已在遠端 88e109a23；更新版報告列有原始回執與待補項目。', report: 'wp-reports/GS2-G2-0-D365結構批次.md' },
     'G2-2': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
     'G3-0': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
     'G4-0': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
@@ -29,6 +29,11 @@ window.GS2_PROGRESS.C = {
     M6: { result: '未開始', date: '', defects: '', report: '' }
   },
   log: [
+    '2026-12-06 09:19 Asia/Taipei (UTC+08:00)｜複核三包原始匯出與讀回，更新三包報告、D365 變更紀錄及 M2 腳本。M2 實機仍待全線 G1、稽核 2 及當輪放行。',
+    '2026-12-06 04:31 Asia/Taipei (UTC+08:00)｜CX-022 設計合成重跑 12／12，原協助單已處理。三線候選 6014c4d49 的同次 Release 32 組 13,965 項通過，更新版報告列有原始回執與待補項目。M2 離線基線 18／18、清理模型 6／6，實機仍待全線 G1、稽核 2 及當輪放行。',
+    '2026-12-06 00:56 Asia/Taipei (UTC+08:00)｜G2-0 補登 D365 變更紀錄 473d43c5b；六先行鍵欄後匯出與完整批次前匯出雜湊一致，完整批次 LiveGS2 17／17、九鍵 Active。M2 已修正 F11 清理後取樣時序，並納入測試公告計數與正式主鍵，合成 17／17。實機仍依 03 §6 等全線 G1 與稽核 2。',
+    '2026-12-06 00:16 Asia/Taipei (UTC+08:00)｜G1-0b 已核對 C-020 四欄鍵 Active、四欄同值拒重讀回及 C-013 SDK 43／43。C-037 本日 ERRORLOG 所在磁碟剩 96.66%。M2 仍依 03 §6 等全線 G1 與稽核 2。',
+    '2026-12-05 23:56 Asia/Taipei (UTC+08:00)｜三包的合併提交均在當前遠端。CX-017 只新增離線候選已交接；M2 基線含 F11 來源回執、維運備份收件條件及原教會清冊預檢。實機備料待全線 G1、稽核 2、F12、F11 及當輪維運回執。',
     '2026-12-05 20:13 Asia/Taipei (UTC+08:00)｜M2 彩排腳本已合併，正式備份與備料待全線 G1 合併、稽核 2、F12 原案銜接、F11 基線取樣和平台備份。GS2-AUD-001 的整合修正與發布匯出已重新核對。',
     '2026-12-05 15:59 Asia/Taipei (UTC+08:00)｜G2-0 整合候選全方案 32 組 12,853 項通過；G2-0 實機 17／17，CX-002 階段與 CX-008 指定角色讀回已交接。外部安全審查及 M2 實機準備仍待補。',
     '2026-12-05 09:59 Asia/Taipei (UTC+08:00)｜G2-0 六先行欄只新增計畫 16 項。C-038 已唯讀盤點 F8 零筆，依核定使用 gs2.groupleader，待 T01 測試教會就緒。',

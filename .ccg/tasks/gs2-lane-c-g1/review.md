@@ -161,3 +161,64 @@
 2026-12-05 21:28 Asia/Taipei (UTC+08:00)｜M2 基線納入角色、角色權限與角色指派三類計數；甲、乙首寫檢查及五份清理回執均拒絕非零教會基線。Python 離線回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/baseline-role-20261205-212852/python-tests.log，SHA-256 C3FC89FADD964AC544A004BB9F138DB4B45D46F899BCF409E8F980E248BD4297。外部雙模型審查因供應商額度不足未完成。
 
 2026-12-05 21:42 Asia/Taipei (UTC+08:00)｜M2 基線候選 Release 建置零錯誤與警告，串行 32 組 13166 項通過，零失敗及略過。進度頁自動測試 28 項通過。原始測試回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/baseline-role-20261205-212852/release-tests.log，SHA-256 EBF3F7604864185E1423C62C5A021B9E1B012B2670A93BC158881F4626115B69。D365 實機備料待 03 §6 前置。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-05 21:49 Asia/Taipei (UTC+08:00)｜載入工具先用同一檔案控制代碼有界讀取，再核對核定的範本 SHA-256。替換一個姓名但維持 20 列的檔案在舊版會送進合成閘道；修正後與超過 2 MiB 的檔案皆在零 HTTP 呼叫下拒絕。合成 5／5，涵蓋原路由、確認前憑證、緩衝清除及超限時控制代碼釋放；測試回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/template-integrity-20261205-214721/green.log，SHA-256 B728C73D03561F1E9FDDF51CB41D0A4649DB0ACB24AAC04D2E59C276862034E9。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-05 22:07 Asia/Taipei (UTC+08:00)｜載入工具候選 Release 0 錯誤、68 警告，32 組 13166 項通過，零失敗、零略過。文件與編碼、進度頁 28 項通過。原始回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/template-integrity-20261205-214721/release-tests.log，SHA-256 27F5ED0C737CE7635632CC173E52A34C12D2DB6B8822CD455AF1E6CE7189ED16。這次驗證涵蓋載入工具與腳本，外部雙模型審查因供應商額度不足未完成。
+
+2026-12-05 22:11 Asia/Taipei (UTC+08:00)｜使用者指定 Claude 單模型審查 CX-015／016／019／020 提案，1 次完成。CX-015／020 與 CX-016 須修正，CX-019 提案可採用、實作待複審。回執 SHA-256 BA07C7A006B44E4FEFC7B1A8FAFA1B599AC382D33748FC6A933700DF1F27970B。外部雙模型審查因供應商額度不足未完成。共用實作保持未合併、未部署。
+
+2026-12-05 22:21 Asia/Taipei (UTC+08:00)｜CX-019 實作經使用者指定的 Claude 單模型審查，未發現 Critical／High。固定 webhook.queue.depth.current 與 dataverse.leases.active.current 只在核定 GoodShepherd2Test 觀測開關啟用，由同一 Host owner 取樣；延遲掛入、雙 owner、排空及關閉後舊回呼已離線驗證。Hosting 14／14、Web 6／6。審查回執 SHA-256 7B8FFD6D74F000DBCB221561EB71646DB56A6353DC1A74A7E1916E6A531E6BA2。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-05 22:25 Asia/Taipei (UTC+08:00)｜CX-016 修訂提案的複審 runner 回 2，仍保全 stdout 所列三項 High，SHA-256 FCA2A49DA0949549D96F1332F97DE28219F4A29CA33B07C99340E46B58C875E1。先問線 A 取得退款與失效的權威來源；共用實作、合併與部署仍待通過。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-05 22:32 Asia/Taipei (UTC+08:00)｜CX-019 候選及同線 M2 文件在整合基底 88e109a23 上 Release 建置零錯誤、67 警告，串行 32 組 13199 項通過、零失敗及略過。SHA-256 B6C332FE005D07009E18293B5ED032E9F95063EFF7645D65B0B7C7DEE1D1E9D9，證據 C:/ProgramData/SpeechMessage/evidence/gs2/G1-7/cx017-additions-20261205-220541/f11-release-tests.log。另使用工作站隔離安裝的 dotnet-counters 10.0.750501 複驗，CSV 仍只有表頭；同一 IIS worker 的權威讀回留待有效的受限取樣方式。
+
+2026-12-05 22:51 Asia/Taipei (UTC+08:00)｜CX-022 A 限 goodshepherd20 設計與離線合成。合成 12／12，另外六輪 72／72；兩個本機程序驗同案／同碼競爭，資料庫時鐘驗到期與倒退，另一程序重播已提交確認的回執。Claude 指定單模型第三輪設計複審可採用，Critical／High 均 0。兩輪前的缺口以受限父 Action、保留世代、時鐘高水位及原清理操作重入修訂。Dataverse 9.1 的執行身分、父子事務、時基、鍵與回收均仍待後續放行。實作審查另追蹤 Retired 事故凍結、最小留存識別及 Cleaning 稽核期限。測試 SHA-256 EB58EA21D707AF1F36A6BA1E2404C1E7BBEA937CB5BF96CD7181CB5F03BE7623，Claude 回執 SHA-256 45CC5C88984EA4570A8128872EAFA930A0D002184034182A66EACBF778548CD1。外部雙模型審查因供應商額度不足未完成。
+
+複審提交後僅去除設計與測試末尾空白行。整理後再驗 12／12，回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/cx022-f12-20261205-224007/committed-format-tests.log。
+
+2026-12-05 23:01 Asia/Taipei (UTC+08:00)｜CX-019 本機取樣已驗。原合成程式的單檔預設 runtimeconfig 將 EventSource 關閉，故先前空檔由夾具設定造成，原設定 SHA-256 45633389B471E1CB7461D48211A7B3EAA41DE20D82076B2A626EBFDE9E688A15。以一般 JIT 組建同一夾具，確認 EventSource 未關閉，對同一 PID 及啟動時刻先後取得 14 筆在途與 14 筆排空樣本。兩項計量分別從 1 回到 0；回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/f11-counter-validation-20261205-225435/jit-receipt.json，SHA-256 C64A0BB20F8B63BC22BAFFD33A0F58FC859D52EF1386E7B13119615423A651D1。合成證據只覆蓋取樣工具與固定篩選，IIS 維運身分、實機計數與當輪證據仍待 03 §6。
+
+2026-12-05 23:07 Asia/Taipei (UTC+08:00)｜M2 收據原始 CSV 核對器離線 14／14，實際合成程序的兩份取樣均逐列解析，SHA-256 FEC908FFF4CA3CE296508A57E88260617275A911D96414CA27CC202E34400697。資料檔有界唯讀，未變更 D365 或 Host。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-05 23:35 Asia/Taipei (UTC+08:00)｜CX-017 修訂離線候選從已發布匯出 DBE85FA7BB01A9197FF4B02869F1163C8A46FD0A01190529036132BDA3C298A5 重算，四個欄位與一鍵各自的新增及方案納入共 10 項，無 UI、既有欄修正或待啟用舊鍵。Contact 綁定欄的 SDK 候選為稽核 true，已存在但為 false／null 的同名欄拒絕。定向含既有發佈案例 102／102，整套部署離線 3,635／3,635。歷史 phase 9-trial-stage 定義雜湊仍為 40CCE9A27CFF31D2400F66684EEB1F4CDEFC0981F2FF3D71D3E5CA27060FBC15。計畫檔案 SHA-256 AC81DB11B4E0477EEA0EA3C4708840C6AE08B4FB9032CE30A9D2FAA014615870，回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-7/cx017-audited-offline-20261205-233218。離線識別無 CLI 寫入口，引擎套用與稽核補正於 SDK 前拒絕。D365 無連線及寫入，正式發佈、稽核及鍵 Active 待補。外部雙模型審查因供應商額度不足未完成。
+
+首輪兩個稽核故障案例證明原規劃器接受 false／null。修訂曾因欄位工廠改名破壞既有純值回放六項，保留原方法名後定向和完整回歸均通過。完整部署回執 SHA-256 0CFFF96730ACA892AFDC54ED394C15834E5EE6D4D74CCB11B415FE7F5795C47A。6 個 C# 原始檔 UTF-8 無 BOM、CRLF，檔案說明 2,767 份通過。外部安全審查與正式驗收待補。
+
+2026-12-05 23:43 Asia/Taipei (UTC+08:00)｜F11 基線比對接上維運取樣來源回執，核對測試主機與站台、同回合、部署 SHA、前後 PID／啟動時刻、取樣區間及原 CSV SHA-256。對同值的換程序及過期取樣均拒絕。16 項本機通過，SHA-256 EB2E3DEAB1EF141F5630E9ED296B3FE087065BE879182768DC9D7D352F05BBCF。封存的本機 .NET CSV 用合成來源回放，首寫回 0，兩項計數 1→0 回 1，錯 PID 或開始早於程序啟動回 2，回執 SHA-256 46840A813F65D2EB0F5B0CD8783BF84C9C70AEC9BECA2CA66A0AFD9F3A9EF80D。證據 C:/ProgramData/SpeechMessage/evidence/gs2/M2/f11-source-validation-20261205-234206。本輪只驗比對器，IIS 來源及當輪正式基線待 03 §6。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-05 23:49 Asia/Taipei (UTC+08:00)｜CX-017 以線 A 提案 `6c85ae0cd`、線 B 文字入口 `c28b27d49` 與已發布匯出驗證既有鍵、角色及稽核欄位。複核結果交回共用變更單，仍待首次無 Contact 的索引解析、同 Channel 配發兩教會、跨寫入端的交易序列及真權限證據。回執 SHA-256 AEB379E5EE74D574FB75287914FAFF0B46D56670081412FC9A3E9B1657589BCF，零 D365 I/O。M2 代碼盤點僅有 g201 作用清冊，歷史完整及同輪甲乙權威讀回待補。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-06 00:10 Asia/Taipei (UTC+08:00)｜線 C 候選 77abdb266 的全方案 Release 建置零錯誤、68 警告，串行離線 32 組、13,206 項通過、零失敗與略過。Hosting 架構檢查於同一次程序完成。測試 SHA-256 408E6EC9962BD2E55E2C805676FFB0156CA1E8D5C68D9A06CE65AC404E8E02C4，建置 SHA-256 B1AAB47C8941700DDAD752A89A7809BCCDA5ADFB2AAF7368904A90076C57B92E，回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/lane-c-guard-20261205-235208。cea81f473 的後續差異限 M2 腳本、90 與線 C 進度資料，文件檢查 2,767 份、進度頁 28／28、兩頁 Chrome DOM 及基線比對器 16／16 通過。整合工作樹仍有他線未推送提交與修改，等擁有者依 02 §5.2 保全並清理。M2 首寫及正式備料待 03 §6。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-06 00:49 Asia/Taipei (UTC+08:00)｜M2 F11 時序：原 CLI 在資源值相等、清冊逐筆已清理時，接受早於清理讀回的後測 CSV，仍回 0。修訂後，含正式清理與來源回執的完整命令以已驗證清理讀回為時序下界。早於或等於讀回時刻均回 2，晚於讀回且其餘證據相符回 0。基線 16／16，原始測試 SHA-256 241EFF0613BE7EC2ACCF4B1F92EC95C4EC1F9EF732CD1D8CE8000881A3080CED。三檔 UTF-8 無 BOM／CRLF，檔案說明 2,767 份。外部雙模型審查因供應商額度不足未完成。當輪實機仍依 03 §6。
+
+2026-12-06 00:53 Asia/Taipei (UTC+08:00)｜M2 的公告悄悄漏列能讓兩份舊格式計數相等，清理清冊也會拒絕 new_bulletin。修訂加入逐教會 bulletin 計數及公告正式主鍵，離線驗漏欄拒絕、殘留顯示，17／17。SHA-256 243CC34E3366F736325318AF0F1549C7611DF7DF7C96C86D2E530FA1E0E6061E。正式公告與稽核清理入口仍待來源功能交接。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-06 02:06 Asia/Taipei (UTC+08:00)｜三線候選 A 16bc2952f、B 7cdfbe108、C 5f52237bc 的組合樹 c00b4d58d3ae6d7016e8e28a21bc534efd07089b，Release 建置 0 錯誤、68 警告，02 §4 同次 32 組 13,411 項通過、零失敗與略過。M2 基線 17／17、進度 28／28、檔案說明 2,790 份、71 檔編碼及方案清單通過。兩頁 Chrome 無紅色警告，90 三筆與線 C 進度資料各六欄一致。兩個本機合成測試庫零殘留，隔離快照已移除。離線回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/cx013-combined-gate-20261206-014750/verification.json，SHA-256 BCF431EAB40687D4BC90BA373BF67CAA1E00778424E5CF81B9E5892B9E98EE36。共享整合工作樹待擁有者保全，02 §5.2 以當時 HEAD 重驗。外部雙模型審查因供應商額度不足未完成。M2 依 03 §6 等全線 G1 合併、稽核 2 及當輪前置證據。
+
+2026-12-06 02:14 Asia/Taipei (UTC+08:00)｜CX-014 回線 B GS2-B-CX014-TRANSACTION-BOUNDARY-001。goodshepherd20 既有匯出及線 B 8027cd618 核對顯示原 Channel 候選為草稿版本 1 payload.ChannelId，待正式來源及不可改寫證據。原 F9 CAS、F8 授權／稽核與 F3 名額鎖尚缺同次提交證明。草稿 Release 80／80；回執 SHA-256 DC2D32AF43CC8A441632C0EED72425F8DD31A87474FE500370CF14E635AB7CDD。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-06 02:20 Asia/Taipei (UTC+08:00)｜M2 正式首寫及精確清理的 F11 證據檢查。舊命令在四個缺原始 CSV 或缺來源回執的場景仍回傳 0。修正後正式首寫要求首寫 CSV 及其來源，清理要求兩個時段完整回執。缺證據回傳 2，沒有成功收據。合成回歸 17／17；雙檔診斷、原始檔雜湊與既有精確主鍵檢查已複驗。回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/f11-required-source-20261206-021858/verification.json，SHA-256 E9D7B4D5E20C542E62B04EDF7E94E7DCE8B29C3D1867FFF03688BE30A85E9CF9。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-06 02:41 Asia/Taipei (UTC+08:00)｜含線 C 4305eb613 的指定三線候選 573b2494450e 已通過同次 Release 32 組 13,411 項，零失敗與略過，建置 0 錯誤、68 警告。M2 17／17、C-005／稽核與結構候選 10／10、進度 28／28、2,790 檔說明、71 檔編碼及 90 對照通過。原組態部署僅乾跑，遠端 Pending。隔離快照移除，本機測試庫零殘留。回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/f11-integrated-gate-20261206-022328/verification.json，SHA-256 9AE90A0C36B9303A4160CC63205057CF910B327BC7308D65FF2C84E455459050。 外部雙模型審查因供應商額度不足未完成。三包的提交已證實在遠端，更新版 G1-0b、D365 變更紀錄、90、線 C 進度與 M2 腳本仍待整合。當輪 M2 依 03 §6 以全線 G1 合併與稽核 2 為前置。
+
+2026-12-06 03:14 Asia/Taipei (UTC+08:00)｜M2 資源基線先用合成回執重現：兩份回執均漏 D365 宮格版本，舊比較仍回相等。修正後逐教會必須提供 menuSets，初始計數非零或缺欄時拒絕首寫。清理核對 new_menuset 正式主鍵及歸屬，LINE 宮格及 alias 照常獨立核對。18 項本地回歸通過，無 D365 I/O。與線 B 核對來源功能的正式精確清理及讀回仍列 M2 前置。外部雙模型審查因供應商額度不足未完成。回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/menu-set-baseline-20261206-0312/green.log，SHA-256 CAA53ED803D96B254638BC3D5E37A3E25E62BACCF69ABBFD8A394C0AE49BC1A9。
+
+2026-12-06 03:25 Asia/Taipei (UTC+08:00)｜M2 宮格版本精確清理提案於 SQLite Restrict 模型驗 6／6，原 CX-022 12／12，基線比對 18／18。首寫前清冊及原 F4 清理先核對，定稿待 F12 實作核定與審查。模型未執行 D365 的刪除、同事務或有效權限。回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/f12-menu-cleanup-model-20261206-032434/verification.json，SHA-256 754DB67454897414E4E5DA0AAA84F15481CA9BBF77007B1F726561089B85F828。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-06 04:31 Asia/Taipei (UTC+08:00)｜已重跑 CX-022 離線模型 12／12，核對既有 Claude 單模型設計回執和原協助單。三線候選 6014c4d491147c5ad51754e8d2601e7440a95d04 的 Release 建置 0 錯誤、68 警告，32 組 13,965／13,965，零失敗與略過。M2 基線 18／18、清理模型 6／6，隔離快照與具名本機測試庫已清。回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/lane-b-full-offline-20261206-041050/verification.json，SHA-256 1E56BA99111061680BCEC0A277F2758195F185B25CAA341B3AFA90F1B1C2AAF5。正式整合須以當時核定 HEAD 重驗。外部雙模型審查因供應商額度不足未完成。F12 實作與部署另候放行。
+
+2026-12-06 08:20 Asia/Taipei (UTC+08:00)｜0a414d922 的 Release 全方案首輪 32 組 13,980／13,981，唯一失敗是隔離匯出未提供 Git 索引的 Source_NoLineNotifyEndpoint。同樹先重現失敗，再提供候選索引重跑 1／1；無程式碼變更。前後證據維持兩輪。G1-7 候選 e72d2c7f4 的草稿資料層定向 96／96。最新候選合入線 B 公告本機驗簽測試。外部雙模型審查因供應商額度不足未完成。正式整合仍須依核定 HEAD 重驗，M2 實機待 03 §6。
+
+## CX-026／CX-030 共用審查待辦
+
+2026-12-06 08:35 Asia/Taipei (UTC+08:00)｜CX-026 本地審查。已重算歷史候選雜湊 AC81DB11B4E0477EEA0EA3C4708840C6AE08B4FB9032CE30A9D2FAA014615870，逐項與四欄、一鍵及各自納入比對。期望只新增 goodshepherd20，固定組織及 Contact、邀請、Channel 的正式實體 ID。現況 G1BindingInvitePhase 仍為純離線，SchemaDeploymentEngine 的套用及稽核補正均在查詢前拒絕。
+
+- 受控入口須獨立於既有 phase 和離線識別。先驗組織、部署身分與鎖，再核對已發布基線、四欄純值、三個舊鍵 Active、正式 Lookup 兩端及既有 PublishXml 範圍。替換或混入任一 plan operation 都須在首寫前拒絕。既有相符元件可讀回並從新增計畫扣除，原有同名差異不得修正。
+- 新鍵建立後需獨立讀回 Active，若套用回 SQL 錯誤、遇 823／824／605 或出現過量差分，停止並保留同輪計畫與前後匯出。只使用核定部署工具，不得用離線計畫繞過擋寫。此入口的實作審查與全套正反例仍待完成，無發布回執。
+
+2026-12-06 08:35 Asia/Taipei (UTC+08:00)｜CX-030 採用原 F12 專用設計，各列以本輪原清冊與有效 SDK 列版本重驗。共用審查需核對產品、組織、當輪正式帳戶及 F4 排空證據、清冊外列或額外參照的拒絕、全批回滾、遺失回覆的原操作查回，以及既有產品歷史與 Restrict。取得審查與 M2 放行前，SQLite 的六案僅屬合成驗證。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-06 09:19 Asia/Taipei (UTC+08:00)｜線 C 完整候選 933d662fa 的 Release 建置 0 錯誤、68 警告，32 組 13,206／13,206，零失敗與略過，具名 LocalDB 零殘留。回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/cx032-lane-c-guard-20261206-0900/verification.json，SHA-256 8087AA8EE312AA827AEF120CC741A469920931D2B4882FABA48BF5C31CC16196。共享整合基底已納入線 A 8498e62de，本次文件差異依 02 §4 沿用程式同版的 92e27d52f 守門，該版 32 組 13,361 項全數通過。CX-026、F11 與 M2 實機驗收另以對應版本取證。外部雙模型審查因供應商額度不足未完成。
