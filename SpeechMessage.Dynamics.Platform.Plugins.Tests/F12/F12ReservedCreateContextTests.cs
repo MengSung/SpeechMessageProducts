@@ -28,6 +28,7 @@ public sealed class F12ReservedCreateContextTests
     [InlineData("different-application-table", false)]
     [InlineData("different-account", false)]
     [InlineData("legacy-flag", false)]
+    [InlineData("wrong-shadow-key", false)]
     public void RequiresRealParentTransactionAndExactAccount(string variant, bool expected)
     {
         var org = new Guid("ec4d281b-bbe7-f111-8cce-00155d007916");
@@ -49,8 +50,9 @@ public sealed class F12ReservedCreateContextTests
                 ApplicationTable = "new_tenantapplication", ReservationId = reservation, CreateOperation = create,
             },
         };
-        var parent = BuildContext(variant == "different-message" ? "Create" : "F12CreateReservedAccount",
+        var parent = BuildContext(variant == "different-message" ? "Create" : "new_F12CreateReservedAccount",
             1, org, actor, user, variant == "different-correlation" ? Guid.NewGuid() : correlation);
+        parent.SetupGet(value => value.Stage).Returns(30);
         var child = BuildContext("Create", 2,
             variant == "different-organization" ? Guid.NewGuid() : org,
             variant == "different-originator" ? Guid.NewGuid() : actor,
@@ -66,6 +68,7 @@ public sealed class F12ReservedCreateContextTests
             ["new_applicationid"] = new EntityReference(
                 variant == "different-application-table" ? "contact" : "new_tenantapplication", application),
             ["new_tenantcode"] = "g101",
+            ["new_f12protectedcode"] = variant == "wrong-shadow-key" ? "g102" : "g101",
             ["new_product"] = "GoodShepherd2",
         };
         if (variant == "legacy-flag")

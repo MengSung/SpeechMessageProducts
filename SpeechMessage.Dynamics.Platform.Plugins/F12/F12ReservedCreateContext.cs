@@ -12,7 +12,7 @@ namespace SpeechMessage.Dynamics.Platform.Plugins.F12;
 /// <summary>驗證受保護帳戶的子 Create。呼叫端負責一般 C-041 分流及其他寫入訊息的守門。</summary>
 internal static class F12ReservedCreateContext
 {
-    private const string ParentMessage = "F12CreateReservedAccount";
+    private const string ParentMessage = F12ParentRequest.CreateMessage;
     private static readonly Guid OrganizationId = new("ec4d281b-bbe7-f111-8cce-00155d007916");
 
     /// <summary>只接受原交易內尚未完成的預定帳戶；呼叫端傳入的保留與執行者必須經伺服器驗證。</summary>
@@ -26,7 +26,7 @@ internal static class F12ReservedCreateContext
             reservation.State != F12State.Reserved || reservation.Generation <= 0 ||
             reservation.CreateOperation == Guid.Empty || parent == null ||
             !MatchesContext(parent, authorization, executor) || !MatchesContext(context, authorization, executor) ||
-            parent.MessageName != ParentMessage || parent.Depth != 1 || context.Depth != 2 ||
+            parent.MessageName != ParentMessage || parent.Stage != 30 || parent.Depth != 1 || context.Depth != 2 ||
             context.MessageName != "Create" || context.PrimaryEntityName != "account" || context.Stage != 20 ||
             context.CorrelationId == Guid.Empty || context.CorrelationId != parent.CorrelationId)
             return false;
@@ -42,6 +42,7 @@ internal static class F12ReservedCreateContext
             target.LogicalName == "account" && target.Id == planned.Id &&
             target.GetAttributeValue<string>("new_product") == "GoodShepherd2" &&
             target.GetAttributeValue<string>("new_tenantcode") == planned.Code &&
+            target.GetAttributeValue<string>("new_f12protectedcode") == planned.Code &&
             !target.Contains("new_istesttenant") &&
             target.GetAttributeValue<EntityReference>("new_applicationid") is EntityReference original &&
             original.LogicalName == planned.ApplicationTable && original.Id == planned.ApplicationId;
