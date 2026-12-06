@@ -14,8 +14,9 @@
  *
  * 使用邊界與維護：測試擁有讀取 handle、唯讀屬性及 FirstChanceException 訂閱；
  * 訂閱按唯一發布執行緒與框架 MoveFile 堆疊過濾，不偽造 HRESULT、不觀察其他程序。
- * 首次搬移與清理例外各有最長五秒的測試屏障，讓斷言不消耗產品的重試預算。
- * 每案 finally 先解鎖或還原測試屬性、放行屏障，再 await 排空唯一發布工作，最後解除訂閱；
+ * 解鎖恢復案例在首次搬移例外中同步查驗並解鎖，避免測試續體排程消耗產品重試預算。
+ * 其他搬移與清理案例各有最長五秒的測試屏障。每案 finally 先解鎖或還原測試屬性、
+ * 放行屏障，再 await 排空唯一發布工作，最後解除訂閱；
  * Fixture 最後刪除自己的根目錄。僅保留首個及最近一個例外與計數，不累積重試紀錄，
  * 沒有跨案例共用資料、背景 timer 或未觀察工作；獨占重開檔案證明產品 handle 已釋放。
  * 決定性斷言涵蓋完整新舊 JSON、同一原例外、有限失敗次數、零暫存及零觀察資源。
@@ -57,18 +58,17 @@ public sealed class DeploymentExportPublicationTests
         fixture.Engine.WriteExport(Fixture.Organization, path);
         var original = File.ReadAllBytes(path);
         fixture.SeedAssembly();
-        using var probe = new WindowsMoveProbe(path, holdReader: true);
+        using var probe = new WindowsMoveProbe(path, holdReader: true, verifyBeforeUnlock: () =>
+        {
+            Assert.Equal(original, File.ReadAllBytes(path));
+            var temporary = Assert.Single(Directory.GetFiles(fixture.Root, ".*.tmp"));
+            AssertCompleteAssemblySnapshot(temporary);
+        });
         var publication = probe.PublishAsync(fixture.Engine);
         try
         {
             var blocked = await probe.FirstFailure.WaitAsync(TimeSpan.FromSeconds(5));
             AssertWindowsMoveError(blocked);
-            Assert.False(publication.IsCompleted);
-            Assert.Equal(original, File.ReadAllBytes(path));
-            var temporary = Assert.Single(Directory.GetFiles(fixture.Root, ".*.tmp"));
-            AssertCompleteAssemblySnapshot(temporary);
-            probe.ReleaseReader();
-            probe.ResumeMove();
             await publication.WaitAsync(TimeSpan.FromSeconds(5));
             AssertCompleteAssemblySnapshot(path);
             Assert.Empty(Directory.GetFiles(fixture.Root, ".*.tmp"));
@@ -282,7 +282,8 @@ public sealed class DeploymentExportPublicationTests
 
     /// <summary>
     /// 本案例的真實鎖與只讀例外觀察 owner。只觀察單一 Task.Run 內的發布執行緒；
-    /// 首次搬移或啟用的清理失敗完成 TCS 後最多等五秒，隔離測試觀察與產品重試計時。
+    /// 解鎖恢復案例在首次搬移失敗的發布執行緒查驗、解鎖後才回報 TCS。其他案例的
+    /// 搬移或清理屏障最多等五秒。兩種路徑都不把測試斷言放進產品的重試計時內。
     /// 例外去重只保留最近一個物件，沒有無界集合。測試必須先解鎖、放行並 await 工作，
     /// 再 Dispose 解除全域事件、關閉唯一讀取 handle 及釋放屏障，不遺留等待執行緒。
     /// </summary>
@@ -293,6 +294,7 @@ public sealed class DeploymentExportPublicationTests
         private readonly ManualResetEventSlim resumeMove = new(initialState: false);
         private readonly TaskCompletionSource<Exception>? firstCleanupFailure;
         private readonly ManualResetEventSlim? resumeCleanup;
+        private readonly Action? verifyBeforeUnlock;
         private FileStream? reader;
         private Exception? lastObserved;
         private int publishingThread;
@@ -305,9 +307,12 @@ public sealed class DeploymentExportPublicationTests
         /// <param name="path">Fixture 獨占的合成 export 路徑。</param>
         /// <param name="holdReader">true 以 Share.Read 拒絕刪除共享；false 只觀察唯讀故障。</param>
         /// <param name="observeCleanup">是否為本案例額外擁有暫存刪除的例外屏障。</param>
-        internal WindowsMoveProbe(string path, bool holdReader, bool observeCleanup = false)
+        /// <param name="verifyBeforeUnlock">選用的同步快照斷言，僅讀本案例目錄；執行完成後必定解鎖。</param>
+        internal WindowsMoveProbe(string path, bool holdReader, bool observeCleanup = false,
+            Action? verifyBeforeUnlock = null)
         {
             this.path = path;
+            this.verifyBeforeUnlock = verifyBeforeUnlock;
             if (observeCleanup)
             {
                 firstCleanupFailure = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -361,12 +366,28 @@ public sealed class DeploymentExportPublicationTests
             if (stack?.Contains("System.IO.FileSystem.MoveFile", StringComparison.Ordinal) != true)
                 return;
             lastObserved = args.Exception;
-            Interlocked.Increment(ref moveFailures);
+            if (Interlocked.Increment(ref moveFailures) != 1)
+                return;
+
             Interlocked.CompareExchange(ref blockedAt, Stopwatch.GetTimestamp(), 0);
-            if (firstFailure.TrySetResult(args.Exception))
+            if (verifyBeforeUnlock is null)
             {
-                // 只暫停第一次真例外；五秒保險上限及測試 finally 都可放行，不改寫框架故障。
+                firstFailure.TrySetResult(args.Exception);
+                // 等待注入持續占用或其他錯誤的案例完成；finally 也會放行。
                 resumeMove.Wait(TimeSpan.FromSeconds(5));
+                return;
+            }
+
+            try
+            {
+                try { verifyBeforeUnlock(); }
+                finally { ReleaseReader(); }
+                firstFailure.TrySetResult(args.Exception);
+            }
+            catch (Exception assertionFailure)
+            {
+                // FirstChance 處理器只觀察產品例外。另由測試 TCS 傳遞斷言故障。
+                firstFailure.TrySetException(assertionFailure);
             }
         }
 
