@@ -14,12 +14,16 @@
  * 只保留既有不可變 owner，不重建、不改 owner，新組織仍依 UserOwned 建立；所有其他功能約束維持精確比對。
  * G2 補鍵前計畫須有原 solution。完整產品批次另檢查核定的複本 GUID、六個待建鍵欄與查閱目標。
  * CX-017 鎖定測試複本的正式中繼資料與只新增元件，既有 Contact 等值比對另要求新欄明確開啟稽核。
+ * G3 單次續作先重播原取樣完成收據及雙來源，另產生供規劃審閱的剩餘工作與未驗 UI 定義。
+ * 只有實測樣本表可以從 CreateEntity 清單移除；先前範圍與普通 CLI 規劃、套用的守門仍使用一般入口。
  * 維護驗證：SchemaPlannerTests逐一注入型別、長度、日期、安全、owner、audit、concurrency、key與managed衝突，並驗零差異、竄改與pending狀態。
  */
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
+using Flow = SpeechMessage.Dynamics.Deployment.Schema.G3SamplingContinuation;
 
 namespace SpeechMessage.Dynamics.Deployment.Schema;
 
@@ -38,7 +42,81 @@ internal static class SchemaPlanner
     /// <param name="createdUtc">Host提供明確UTC時刻，純函式不讀取系統時鐘。</param>
     /// <param name="catalog">命令區域完整驗證的核定組織清單，不含secret。</param>
     /// <returns>只含新增／加入solution及pending key的完整候選。</returns>
-    internal static SchemaPlan Create(SchemaDefinition definition, SchemaSnapshot snapshot, DateTimeOffset createdUtc, OrganizationCatalog catalog)
+    internal static SchemaPlan Create(SchemaDefinition definition, SchemaSnapshot snapshot, DateTimeOffset createdUtc, OrganizationCatalog catalog) =>
+        CreateCore(definition, snapshot, createdUtc, catalog, afterVerifiedG3Sample: false);
+
+    /// <summary>
+    /// 僅供離線審閱的剩餘結構及 UI 定義。原本取樣欄僅於工作來源存在時明確保留狀態，
+    /// 所有檢視仍待新一輪 SDK 取證，此型別不能用於一般 CLI apply。
+    /// </summary>
+    internal sealed record G3RemainingPlan(SchemaPlan MetadataPlan, IReadOnlyList<SchemaView> PendingViews,
+        Guid SampleOperationId, Guid SampleTableId, Guid SamplePrimaryId, Guid SampleColumnId, string SampleJournalSha256,
+        bool PublishedContainsSampleColumn);
+
+    /// <summary>
+    /// 重播固定建表事件的原始審閱與完成欄回應，只在當前雙來源與欄後收據精確吻合時規劃。
+    /// trustedJournalSha256 必須由呼叫端取自獨立保全的成功收據；這一層沒有連線、套用或發布入口。
+    /// </summary>
+    internal static G3RemainingPlan CreateG3Remaining(string repositoryRoot, G3SamplingRecovery.Approved original, Flow.Journal checkpoint,
+        string trustedJournalSha256, Flow.Readback capturedColumn, Flow.Readback current, DateTimeOffset createdUtc, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var tableId = new Guid("cc628228-6bf1-f111-8cd3-00155d007916");
+        var primaryId = new Guid("cd628228-6bf1-f111-8cd3-00155d007916");
+        var operationId = new Guid("5bbd7278-477a-4bc0-a4c7-9182bae879e7");
+        if (original.Plan.Sha256 != G3SamplingRecovery.PlanSha256 ||
+            checkpoint.Before.OperationId != operationId ||
+            checkpoint.Table is not { } completedTable || completedTable.EntityId != tableId || completedTable.PrimaryId != primaryId ||
+            checkpoint.ColumnStatus != Flow.Status.Captured || checkpoint.Column is not { } column || column.Id == Guid.Empty ||
+            SchemaFiles.HashValue(checkpoint) != trustedJournalSha256)
+            throw InvalidG3Remaining();
+
+        // 不能信任僅有相同工單或日期型別名稱。重驗釘選實測表、欄後未漂移的原生註冊以及完整新欄原子樹。
+        G3SamplingRecovery.RequireCurrent(original.ObservedTable, ct);
+        var verified = G3SamplingRecovery.VerifyColumn(repositoryRoot, original, capturedColumn, column.Id, ct);
+        if (verified != checkpoint ||
+            current.Published.Wire.CapturedBytes != capturedColumn.Published.Wire.CapturedBytes ||
+            current.Working.Wire.CapturedBytes != capturedColumn.Working.Wire.CapturedBytes ||
+            Flow.Fingerprint(current, ct) != Flow.Fingerprint(capturedColumn, ct))
+            throw InvalidG3Remaining();
+
+        var definition = SchemaFiles.LoadG3ProductPhase(repositoryRoot);
+        ValidatePlan(original.Plan, definition, original.Before.Working.Metadata);
+        var metadata = current.Working.Metadata;
+        if (metadata.Entities.Where(item => G3ProductPhase.IsNewTable(item.LogicalName)).SingleOrDefault() is not { } sample ||
+            sample.LogicalName != G3DateOnlySampling.Table || sample.Id != tableId)
+            throw InvalidG3Remaining();
+
+        var remaining = CreateCore(definition, metadata, createdUtc, OrganizationCatalog.LoadDefault(), afterVerifiedG3Sample: true);
+        var originalRemaining = original.Plan.Operations.Where(operation => !SatisfiedByG3Sample(operation));
+        if (remaining.PendingKeys.Count != 0 ||
+            !remaining.Operations.OrderBy(OperationIdentity, StringComparer.Ordinal).SequenceEqual(originalRemaining.OrderBy(OperationIdentity, StringComparer.Ordinal)) ||
+            original.Plan.Ui is not { Views.Count: 6 } originalUi ||
+            originalUi.Views.Any(view => view.Id != Guid.Empty || !view.NeedsWrite || view.Included) ||
+            originalUi.Forms?.Count > 0)
+            throw InvalidG3Remaining();
+
+        var published = current.Published.Metadata.Entities.Single(item => item.Id == tableId);
+        return new(remaining, Array.AsReadOnly(definition.Views.ToArray()), operationId, tableId, primaryId, column.Id,
+            trustedJournalSha256, published.Fields.Any(field => field.Id == column.Id));
+    }
+
+    /// <summary>唯有原表、原主欄與本輪日期欄的方案根及身分已獲核對，不刪除任何其他元件的計畫工作。</summary>
+    private static bool SatisfiedByG3Sample(SchemaOperation operation) => operation.Entity == G3DateOnlySampling.Table &&
+        (operation is { Kind: "CreateEntity", Name: "new_name" } or
+            { Kind: "IncludeEntity", Name: G3DateOnlySampling.Table } or
+            { Kind: "IncludeAttribute", Name: "new_name" } or
+            { Kind: "IncludeAttribute" or "CreateAttribute", Name: G3DateOnlySampling.Column });
+
+    /// <summary>比較原計畫剩餘操作的正式身分，個別計畫的依賴順序仍由普通規劃器產生。</summary>
+    private static string OperationIdentity(SchemaOperation operation) => operation.Kind + ":" + operation.Entity + ":" + operation.Name;
+
+    /// <summary>只顯示剩餘規劃拒絕，不傳回未核定的欄值、SDK 回應或環境資訊。</summary>
+    private static InvalidDataException InvalidG3Remaining() => new("G3 remaining planning requires the completed original sample and unchanged readbacks.");
+
+    /// <summary>共用差分仍完整驗 schema 與正式元件。單次取樣接點另逐筆證明剩餘操作與原計畫相同。</summary>
+    private static SchemaPlan CreateCore(SchemaDefinition definition, SchemaSnapshot snapshot, DateTimeOffset createdUtc,
+        OrganizationCatalog catalog, bool afterVerifiedG3Sample)
     {
         SchemaFiles.Validate(definition);
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -141,7 +219,7 @@ internal static class SchemaPlanner
         };
         if (definition.PhaseScope == G1BindingInvitePhase.Option) G1BindingInvitePhase.RequireAdditions(plan);
         if (definition.PhaseScope == F12ReservationSchema.Option) F12ReservationSchema.RequireAdditions(plan);
-        if (definition.PhaseScope == G3ProductPhase.Option) G3ProductPhase.RequireAddOnly(plan, snapshot);
+        if (definition.PhaseScope == G3ProductPhase.Option && !afterVerifiedG3Sample) G3ProductPhase.RequireAddOnly(plan, snapshot);
         if (definition.PhaseScope == G4ProductPhase.LifecycleScope) G4ProductPhase.RequireLifecycleOperations(plan);
         return plan with { Sha256 = SchemaFiles.HashValue(plan) };
     }

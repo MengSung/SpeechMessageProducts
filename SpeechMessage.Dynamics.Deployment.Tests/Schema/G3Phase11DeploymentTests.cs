@@ -7,7 +7,7 @@
  * 故障注入在最後發布比較時修改新欄摘要，或增加未知原生 UI。預期保存寫前證據並拒絕 PublishXml。
  * 隔離與生命週期：每案只擁有一個隔離的暫存目錄和兩個同步替身，無 D365、網路、秘密或業務資料。
  * 另以原 plan 和前基線驗取樣 CLI 的固定兩步；續作另讀八份實測唯讀原件，將寫入證據限定於暫存副本。
- * 注入原證據微改、無法解釋的 DateOnly wire 及舊操作重跑，確認不作誤寫或刪除現場原件。
+ * 注入原證據微改、無法解釋的 DateOnly wire、舊操作重跑與完整規劃的當前來源漂移，確認不作誤寫。
  * 驗收結束先清回呼及純值再清除本案目錄。正向回歸只證明協議與同形輸入，真實伺服器預設仍須實機證據。
  */
 using System;
@@ -495,6 +495,67 @@ public sealed class G3Phase11DeploymentTests
                 : row).ToArray()
         };
         return new(readback.Published, new(schema, new(wire)));
+    }
+
+    /// <summary>原實測建表快照加合成日期欄，重播補完後只移除兩筆已完成新增與三筆已有方案成員。</summary>
+    [G3RemainingPlanEvidenceFact]
+    public void G3_Remaining_Plan_Requires_Original_Receipt_And_Leaves_Missing_Work_Open()
+    {
+        var root = DeploymentCli.FindRepositoryRoot();
+        var archived = Environment.GetEnvironmentVariable("GS2_G3_REMAINING_TEST_ARCHIVE")!;
+        var approval = G3SamplingRecovery.ReadApproval(root, archived, default);
+        var fieldId = new Guid("e3c26403-c6f8-4e54-99f6-e480c3e1dd6d");
+        var after = SynthesizedRecoveryColumn(approval, fieldId, unexpectedWire: false);
+        var journal = G3SamplingRecovery.VerifyColumn(root, approval, after, fieldId, default);
+        var digest = SchemaFiles.HashValue(journal);
+        var now = DateTimeOffset.UnixEpoch;
+
+        var candidate = SchemaPlanner.CreateG3Remaining(root, approval, journal, digest, after, after, now, default);
+        var changed = candidate.MetadataPlan.Operations;
+        Assert.Equal(376, approval.Plan.Operations.Count);
+        Assert.Equal(371, changed.Count);
+        Assert.Equal(21, changed.Count(item => item.Kind == "CreateEntity"));
+        Assert.Equal(20, changed.Count(item => item.Kind == "CreateKey"));
+        Assert.Equal(6, candidate.PendingViews.Count);
+        Assert.Empty(candidate.MetadataPlan.PendingKeys);
+        Assert.Null(candidate.MetadataPlan.Ui);
+        Assert.Equal(fieldId, candidate.SampleColumnId);
+        Assert.False(candidate.PublishedContainsSampleColumn);
+        Assert.Collection(changed.Where(item => item.Entity == "new_blockeddate" && item.Kind.StartsWith("Create", StringComparison.Ordinal)),
+            end => Assert.Equal(("CreateAttribute", "new_enddate"), (end.Kind, end.Name)),
+            reason => Assert.Equal(("CreateAttribute", "new_reason"), (reason.Kind, reason.Name)),
+            tenant => Assert.Equal(("CreateLookup", "new_tenantid"), (tenant.Kind, tenant.Name)),
+            contact => Assert.Equal(("CreateLookup", "new_contactid"), (contact.Kind, contact.Name)));
+        Assert.Throws<InvalidDataException>(() => SchemaPlanner.ValidatePlan(candidate.MetadataPlan,
+            SchemaFiles.LoadG3ProductPhase(root), after.Working.Metadata));
+
+        var wrong = new string('0', 64);
+        Assert.Throws<InvalidDataException>(() => SchemaPlanner.CreateG3Remaining(root, approval, journal, wrong, after, after, now, default));
+        var wrongDateId = journal with { Column = journal.Column! with { Id = Guid.NewGuid() } };
+        Assert.Throws<InvalidDataException>(() => SchemaPlanner.CreateG3Remaining(root, approval, wrongDateId,
+            SchemaFiles.HashValue(wrongDateId), after, after, now, default));
+        var differentPublication = after with { Published = after.Working };
+        Assert.Throws<InvalidDataException>(() => SchemaPlanner.CreateG3Remaining(root, approval, journal, digest,
+            after, differentPublication, now, default));
+        var outside = after.Working.Metadata.Entities.Single(item => item.LogicalName == "account");
+        var extra = after.Working with { Metadata = after.Working.Metadata with { Entities =
+            [.. after.Working.Metadata.Entities, outside with { Id = Guid.NewGuid(), LogicalName = "new_calendarevent" }] } };
+        Assert.Throws<InvalidDataException>(() => SchemaPlanner.CreateG3Remaining(root, approval, journal, digest,
+            after, after with { Working = extra }, now, default));
+        var uncertain = SynthesizedRecoveryColumn(approval, fieldId, unexpectedWire: true);
+        Assert.Throws<InvalidDataException>(() => SchemaPlanner.CreateG3Remaining(root, approval, journal, digest,
+            uncertain, uncertain, now, default));
+    }
+
+    /// <summary>原八份封存建表證據與合成欄的案例。測試不讀取或使用正式 D365 連線。</summary>
+    public sealed class G3RemainingPlanEvidenceFactAttribute : FactAttribute
+    {
+        /// <summary>明確指定原件封存副本時才重播，避免把一般溫機環境的檔案當成實測。</summary>
+        public G3RemainingPlanEvidenceFactAttribute()
+        {
+            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("GS2_G3_REMAINING_TEST_ARCHIVE")))
+                Skip = "Original archived G3 table evidence was not provided.";
+        }
     }
 
     /// <summary>只有明確啟用時才讀本機實測證據，外部測試環境仍以獨立的合成案例驗證。</summary>
