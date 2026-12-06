@@ -88,7 +88,7 @@ public static class ServiceRoleDefaults
             foreach (var alias in row.GetProperty("aliases").EnumerateArray())
                 aliases.Add(Text(alias, 100));
             roleItems.Add(new ServiceRoleSeed(code, Text(row.GetProperty("name"), 100), category, aliases.AsReadOnly(),
-                minimum, maximum, row.GetProperty("defaultEnabled").GetBoolean(), Text(row.GetProperty("description"), 500)));
+                minimum, maximum, row.GetProperty("defaultEnabled").GetBoolean(), OptionalDescription(row)));
         }
 
         var groupItems = new List<ServiceConflictSeed>();
@@ -133,6 +133,16 @@ public static class ServiceRoleDefaults
             if (value is not (>= 'a' and <= 'z' or >= '0' and <= '9' or '-'))
                 throw new InvalidDataException("服事內嵌種子代碼含不允許字元。");
         return code;
+    }
+
+    /// <summary>核定公版有些職分沒有附說明。保留其空值，不以角色名合併或變造正式來源。</summary>
+    private static string OptionalDescription(JsonElement row)
+    {
+        if (!row.TryGetProperty("description", out var description) || description.ValueKind == JsonValueKind.Null)
+            return string.Empty;
+        var value = description.GetString();
+        return value is { Length: <= 500 }
+            ? value : throw new InvalidDataException("服事內嵌種子選填說明無效。");
     }
 
     /// <summary>拒絕不完整或超限輸入，不拿未知顯示資料補種子。</summary>
