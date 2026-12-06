@@ -1,0 +1,137 @@
+/*
+ * 檔案整體說明
+ * 目的與定位：描述線 C 的 CX-017／026 結構新增，對應 CR-A-007 與 CR-B-003。
+ * 主要流程：延伸已審 G1 定義，確認測試複本與三張相關實體的正式中繼資料識別，並檢查既有鍵。
+ * 正式 SchemaPlanner 逐欄比較後再限制新增／納入集合。鍵未啟用、跨組織或未核定操作均拒絕。
+ * 使用邊界與維護：純值方法不取時鐘、不持有連線、憑證、業務記錄或跨次可變資料。
+ * 欄位定義進入雜湊。只允許固定測試組織的捆綁 phase，計畫與套用共用操作白名單並禁止稽核補正。
+ * 驗證：合成測試注入稽核、欄位型別、目標及鍵錯誤，另以指定的歷史已發布匯出核對十項計畫。
+ */
+using System;
+using System.IO;
+using System.Linq;
+
+namespace SpeechMessage.Dynamics.Deployment.Schema;
+
+/// <summary>固定測試複本的綁定與邀請只新增約束，只在命令區域產生純值候選。</summary>
+internal static class G1BindingInvitePhase
+{
+    internal const string Option = "9-binding-invite";
+    internal const string Contact = "contact";
+    internal const string BindingField = "new_gs2linebindingkey";
+    private const string Invite = "new_memberinvite";
+    private const string Channel = "new_linechannel";
+    private const string BindingKey = "new_ak_gs2linebinding";
+    private const string IssuedChannel = "new_channelid";
+    private const string Operation = "new_redeemoperationid";
+    private const string Digest = "new_redeemersubjectdigest";
+    private static readonly Guid OrganizationId = new("ec4d281b-bbe7-f111-8cce-00155d007916");
+    private static readonly Guid ContactId = new("608861bc-50a4-4c5f-a02c-21fe1943e2cf");
+    private static readonly Guid InviteId = new("ee61bfa7-b2ef-f111-8cd2-00155d007916");
+    private static readonly Guid ChannelId = new("28fee595-d3d9-f111-8cca-00155d007916");
+
+    /// <summary>在已核定的付款試用階段基線加入四個選填欄及單欄唯一鍵。保留原追加欄及鍵，不納入 UI。</summary>
+    internal static SchemaDefinition Extend(SchemaDefinition baseline)
+    {
+        if (baseline.PhaseScope != G1SecondBatch.TrialStageOption || baseline.ActivePhase != 9)
+            throw new InvalidDataException("Binding and invite additions require the phase 9 trial-stage baseline.");
+
+        return baseline with
+        {
+            PhaseScope = Option,
+            Views = [],
+            Forms = [],
+            Entities = baseline.Entities.Select(entity => entity.LogicalName switch
+            {
+                Contact => entity with
+                {
+                    Fields = [.. entity.Fields, ContactField()],
+                    Keys = [.. entity.Keys, new SchemaKey { LogicalName = BindingKey, Attributes = [BindingField] }]
+                },
+                Invite => entity with { Fields = [.. entity.Fields, .. InviteFields()] },
+                _ => entity
+            }).ToArray()
+        };
+    }
+
+    /// <summary>比對四個新增欄位的完整純值及鍵欄集合。防止用同名候選變更型別、稽核、安全、查閱或 UI。</summary>
+    internal static void Validate(SchemaDefinition definition)
+    {
+        var contact = definition.Entities.SingleOrDefault(entity => entity.LogicalName == Contact);
+        var invite = definition.Entities.SingleOrDefault(entity => entity.LogicalName == Invite);
+        var key = contact?.Keys.SingleOrDefault(item => item.LogicalName == BindingKey);
+        if (definition.ActivePhase != 9 || definition.Views is not { Count: 0 } || definition.Forms.Count != 0 ||
+            contact is not { IsNew: false } || invite is not { IsNew: true, Audit: true } ||
+            key is null || !key.Attributes.SequenceEqual([BindingField]) ||
+            !ContainsExactField(contact, ContactField()) || !InviteFields().All(field => ContainsExactField(invite, field)))
+            throw new InvalidDataException("Binding and invite schema does not match the approved definitions.");
+    }
+
+    /// <summary>核對已發布快照中固定複本、正式表 ID、稽核及並行能力。三個原鍵須為 Active，不能混入重建操作。</summary>
+    internal static void RequireBaseline(SchemaSnapshot snapshot)
+    {
+        var contact = snapshot.Entities.SingleOrDefault(entity => entity.LogicalName == Contact);
+        var invite = snapshot.Entities.SingleOrDefault(entity => entity.LogicalName == Invite);
+        var channel = snapshot.Entities.SingleOrDefault(entity => entity.LogicalName == Channel);
+        if (snapshot.Organization != G1SecondBatch.Organization || snapshot.OrganizationId != OrganizationId ||
+            contact is not { Audit: true, OptimisticConcurrency: true } || contact.Id != ContactId ||
+            invite is not { Audit: true, OptimisticConcurrency: true } || invite.Id != InviteId || channel?.Id != ChannelId ||
+            !HasActiveKey(invite, "new_ak_memberinvite_codehash", "new_codehash") ||
+            !HasActiveKey(snapshot.Entities.SingleOrDefault(entity => entity.LogicalName == "new_auditentry"),
+                "new_ak_auditevent", "new_eventid", "new_tenantid") ||
+            !HasActiveKey(snapshot.Entities.SingleOrDefault(entity => entity.LogicalName == "new_roleassignment"),
+                "new_ak_roleassignment", "new_contactid", "new_roleid"))
+            throw new InvalidDataException("Binding and invite additions require the approved goodshepherd20 published baseline.");
+    }
+
+    /// <summary>只接受四個欄及一個鍵的新增或等值納入。已有的未啟用鍵和其他漂移均不得用此候選處理。</summary>
+    internal static void RequireAdditions(SchemaPlan plan)
+    {
+        if (plan.Organization != G1SecondBatch.Organization || plan.OrganizationId != OrganizationId ||
+            plan.Ui is not null || plan.PendingKeys.Count != 0 || !plan.Operations.All(Allows))
+            throw new InvalidDataException("Binding and invite plan is outside the approved additions.");
+    }
+
+    /// <summary>此階段不能藉補正入口修改既有欄，結構套用只可由明確 plan 進入。</summary>
+    internal static void RejectAuditRepair(SchemaDefinition definition)
+    {
+        if (definition.PhaseScope == Option)
+            throw new InvalidDataException("The binding and invite phase cannot repair existing metadata.");
+    }
+
+    /// <summary>以欄位 canonical 純值校驗固定形狀，包括 SDK 需求及基礎語言名稱。</summary>
+    private static bool ContainsExactField(SchemaEntity entity, SchemaField expected) =>
+        entity.Fields.SingleOrDefault(field => field.LogicalName == expected.LogicalName) is { } actual &&
+        SchemaFiles.HashValue(actual) == SchemaFiles.HashValue(expected);
+
+    /// <summary>驗證正式鍵識別及唯一欄集合並確認索引已完成，禁止把不存在或建置中的鍵視為可用。</summary>
+    private static bool HasActiveKey(SchemaEntityState? entity, string name, params string[] attributes) =>
+        entity?.Keys.SingleOrDefault(key => key.LogicalName == name) is { Status: "Active" } key &&
+        key.Id != Guid.Empty && key.Attributes.Order(StringComparer.Ordinal).SequenceEqual(attributes);
+
+    /// <summary>操作種類、表與元件三者皆須命中。建立Lookup不能改走一般欄位命令。</summary>
+    private static bool Allows(SchemaOperation operation) => (operation.Entity, operation.Kind, operation.Name) switch
+    {
+        (Contact, "CreateAttribute" or "IncludeAttribute", BindingField) => true,
+        (Contact, "CreateKey" or "IncludeKey", BindingKey) => true,
+        (Invite, "CreateLookup" or "IncludeAttribute", IssuedChannel) => true,
+        (Invite, "CreateAttribute" or "IncludeAttribute", Operation or Digest) => true,
+        _ => false
+    };
+
+    /// <summary>Contact 的既有實體維持原政策，只對本次新增的綁定鍵欄明確要求稽核。</summary>
+    private static SchemaField ContactField() => Text(BindingField, "好牧人 LINE 綁定鍵", 64) with { RequiresAudit = true };
+
+    /// <summary>邀請資料延續表稽核。既有列允許空值，發碼與兌換服務負責各自的必要欄及一致性。</summary>
+    private static SchemaField[] InviteFields() =>
+    [
+        new() { LogicalName = IssuedChannel, DisplayName = "發碼 Channel", Type = "lookup",
+            Target = Channel, CascadeMerge = "NoCascade", Phase = 9 },
+        Text(Operation, "原兌換作業識別", 36),
+        Text(Digest, "兌換主體摘要", 64)
+    ];
+
+    /// <summary>產生單次擁有的選填定長字串定義，歷史列維持不變。</summary>
+    private static SchemaField Text(string name, string label, int length) =>
+        new() { LogicalName = name, DisplayName = label, Type = "string", MaxLength = length, Phase = 9 };
+}

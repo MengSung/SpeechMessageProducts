@@ -96,6 +96,11 @@ internal static class NewPlannedComponentServerDefaults
     private static bool Allowed(Addition addition, string name)
     {
         if (addition.AttributeName is not null || addition.IsNewPlannedRelationship) return false;
+        if (addition.IsBindingInvite)
+            return addition.IsKey
+                ? addition.Entity == "contact" && addition.Collection == "Keys" && name == "new_ak_gs2linebinding"
+                : addition.Collection == "Attributes" && ((addition.Entity == "contact" && name == "new_gs2linebindingkey") ||
+                    (addition.Entity == "new_memberinvite" && name is "new_channelid" or "new_redeemoperationid" or "new_redeemersubjectdigest"));
         if (addition.IsTrialStage)
             return addition.Entity == G1SecondBatch.PaymentIntent && addition.Collection == "Attributes" &&
                 !addition.IsKey && name == G1SecondBatch.TrialStageField;
@@ -115,6 +120,7 @@ internal static class NewPlannedComponentServerDefaults
     {
         if (addition.IsKey) return typeof(EntityKeyMetadata);
         if (addition.IsTrialStage) return typeof(PicklistAttributeMetadata);
+        if (addition.IsBindingInvite) return name == "new_channelid" ? typeof(LookupAttributeMetadata) : typeof(StringAttributeMetadata);
         if (!addition.IsG2ExistingComponent)
             return name is "new_istenant" or "new_istesttenant" ? typeof(PicklistAttributeMetadata) :
                 name == "new_channelslot" ? typeof(LookupAttributeMetadata) : typeof(StringAttributeMetadata);

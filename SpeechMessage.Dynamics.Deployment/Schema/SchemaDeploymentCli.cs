@@ -65,6 +65,7 @@ internal static class SchemaDeploymentCli
             {
                 G1SecondBatch.Option => SchemaFiles.LoadG1SecondBatch(root),
                 G1SecondBatch.TrialStageOption => G1SecondBatch.ExtendTrialStage(SchemaFiles.LoadG1SecondBatch(root)),
+                G1BindingInvitePhase.Option => G1BindingInvitePhase.Extend(G1SecondBatch.ExtendTrialStage(SchemaFiles.LoadG1SecondBatch(root))),
                 G2KeyColumnPhase.Option => G2KeyColumnPhase.Create(),
                 G2ProductPhase.Option => SchemaFiles.LoadG2ProductPhase(root),
                 _ => schemaPath is not null ? SchemaFiles.Load(schemaPath)
@@ -165,7 +166,7 @@ internal static class SchemaDeploymentCli
             else if (option == "--schema") schema = value;
             else if (option == "--plan") plan = value;
             else if (option == "--before") before = value;
-            else if (value is G1SecondBatch.Option or G1SecondBatch.TrialStageOption or G2KeyColumnPhase.Option or G2ProductPhase.Option) phase = value;
+            else if (value is G1SecondBatch.Option or G1SecondBatch.TrialStageOption or G1BindingInvitePhase.Option or G2KeyColumnPhase.Option or G2ProductPhase.Option) phase = value;
             else return false;
         }
         if (!string.Equals(organization, expectedOrganization, StringComparison.Ordinal)) return false;

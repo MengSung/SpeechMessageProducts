@@ -2,6 +2,7 @@
  * 檔案整體說明
  *
  * 目的與定位：本檔是 SpeechMessage.Dynamics.Deployment 結構部署流程的檔案與序列化邊界。
+ * CX-017 的離線候選只允許明示既有 Contact 新欄稽核；欄位與鍵的精確契約由該階段驗證。
  * G2-0 完整批次只由固定產品清單顯式選取，獨立驗證作用階段、查閱目標、四新表與八既有表，沿用有界讀取與查核。
  * 它把人工維護的 speechmessagecore.schema.json／審核過的 schema-plan.json 轉為可規劃的純值，
  * 並把完整 metadata 快照、計畫 JSON 與可閱讀摘要寫成可保留的本機證據；不連 D365、不執行部署。
@@ -365,7 +366,7 @@ internal static class SchemaFiles
             return;
         }
         var g2Product = definition.PhaseScope == G2ProductPhase.Option;
-        if (definition.PhaseScope is not null && !g2Product && definition.PhaseScope is not (G1SecondBatch.Option or G1SecondBatch.TrialStageOption))
+        if (definition.PhaseScope is not null && !g2Product && definition.PhaseScope is not (G1SecondBatch.Option or G1SecondBatch.TrialStageOption or G1BindingInvitePhase.Option))
             throw new InvalidDataException("Unknown schema phase scope.");
         if (g2Product && definition.ActivePhase != G2KeyColumnPhase.Number)
             throw new InvalidDataException("G2 product fields require phase 10.");
@@ -388,6 +389,8 @@ internal static class SchemaFiles
             {
                 if (field is null || !ValidName(field.LogicalName) || !fields.Add(field.LogicalName)
                     || !ValidLabel(field.DisplayName) || field.Phase is < 1 or > SchemaDefinition.MaximumPhase || field.Options is null
+                    || field.RequiresAudit && (definition.PhaseScope != G1BindingInvitePhase.Option ||
+                        (entity.LogicalName, field.LogicalName) != (G1BindingInvitePhase.Contact, G1BindingInvitePhase.BindingField))
                     || g2Product && field.Phase != G2KeyColumnPhase.Number)
                     throw new InvalidDataException("Invalid or duplicate schema field.");
                 ValidateField(field);
@@ -414,6 +417,7 @@ internal static class SchemaFiles
                     throw new InvalidDataException("Unknown schema lookup target.");
         }
         ValidateForms(definition);
+        if (definition.PhaseScope == G1BindingInvitePhase.Option) G1BindingInvitePhase.Validate(definition);
         if (g2Product)
         {
             if (definition.Forms.Count != 0 || definition.Views is not { Count: 6 } ||

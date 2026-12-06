@@ -13,6 +13,7 @@
  * goodshepherd20 的兩張複製表另綁 F0 已觀察的正式組織及 metadata ID／owner，缺表或漂移拒絕；
  * 只保留既有不可變 owner，不重建、不改 owner，新組織仍依 UserOwned 建立；所有其他功能約束維持精確比對。
  * G2 補鍵前計畫須有原 solution。完整產品批次另檢查核定的複本 GUID、六個待建鍵欄與查閱目標。
+ * CX-017 鎖定測試複本的正式中繼資料與只新增元件，既有 Contact 等值比對另要求新欄明確開啟稽核。
  * 維護驗證：SchemaPlannerTests逐一注入型別、長度、日期、安全、owner、audit、concurrency、key與managed衝突，並驗零差異、竄改與pending狀態。
  */
 using System;
@@ -47,6 +48,7 @@ internal static class SchemaPlanner
             throw new InvalidDataException("G2 key columns require the goodshepherd20 solution baseline.");
         if (definition.PhaseScope == G2ProductPhase.Option) G2ProductPhase.RequireBaseline(snapshot);
         if (definition.PhaseScope == G1SecondBatch.TrialStageOption) G1SecondBatch.RequireTrialStageBaseline(snapshot);
+        if (definition.PhaseScope == G1BindingInvitePhase.Option) G1BindingInvitePhase.RequireBaseline(snapshot);
         if (createdUtc.Offset != TimeSpan.Zero || snapshot.OrganizationId == Guid.Empty
             || snapshot.LanguageCode <= 0 || snapshot.Entities.Count > 4096)
             throw new InvalidDataException("Schema plan scope or UTC time is invalid.");
@@ -133,6 +135,7 @@ internal static class SchemaPlanner
             Operations = Array.AsReadOnly(ordered), PendingKeys = Array.AsReadOnly(pending.ToArray()),
             RetainedOwnership = retainedOwnership
         };
+        if (definition.PhaseScope == G1BindingInvitePhase.Option) G1BindingInvitePhase.RequireAdditions(plan);
         return plan with { Sha256 = SchemaFiles.HashValue(plan) };
     }
 
@@ -174,6 +177,7 @@ internal static class SchemaPlanner
         if (plan.SchemaVersion != 1 || plan.Operations is null || plan.PendingKeys is null || plan.Operations.Count > 20_000
             || plan.Sha256 != SchemaFiles.HashValue(plan with { Sha256 = "" }))
             throw new InvalidDataException("Schema plan integrity validation failed.");
+        if (definition.PhaseScope == G1BindingInvitePhase.Option) G1BindingInvitePhase.RequireAdditions(plan);
         var expected = Create(definition, snapshot, plan.CreatedUtc, catalog);
         // UI 的 SDK 現況由同一引擎在首次寫入前完整重驗；此處保留純 metadata 比較，
         // 並將 UI 候選納入外層完整性 hash，不能把 UI 增補誤當成 metadata 漂移。
@@ -187,7 +191,7 @@ internal static class SchemaPlanner
     /// <summary>部署計畫與分階段唯讀驗收共用的功能約束；null 的伺服器政策不當 false，不能把受管理、未知安全或日期行為當相容。</summary>
     internal static bool Matches(SchemaField expected, SchemaFieldState actual, bool requireAudit) => actual.Type == expected.Type
         && actual.Managed == false && actual.Secured == expected.Secured
-        && (!requireAudit || actual.Audit == true)
+        && (!(requireAudit || expected.RequiresAudit) || actual.Audit == true)
         && actual.Required == (expected.Required ? "ApplicationRequired" : "None")
         && (expected.MaxLength == 0 || actual.MaxLength == expected.MaxLength)
         && (!expected.Minimum.HasValue || (actual.Minimum, actual.Maximum) == (expected.Minimum, expected.Maximum))

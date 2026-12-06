@@ -2,6 +2,7 @@
  * 檔案整體說明
  *
  * 目的與定位：本檔在單命令SDK租約內執行結構plan、唯讀export與只新增apply，是純規劃器和實際SDK metadata message之間的協調者。
+ * CX-017 限離線計畫，寫入口在 SDK 呼叫和檔案輸出前拒絕；純欄位 builder 仍可離線驗證明示稽核。
  * G2 完整批次於規劃與套用前沿用六欄唯讀盤點，空值或衝突停止，驗收仍讀已發布中繼資料與索引。
  * 輸入與依賴：借用Host授權的IOrganizationService、固定操作目錄及TimeProvider；CLI已先驗白名單／路徑，apply必須持同組織寫鎖。
  * 主要流程：重新讀完整server metadata→重驗schema/plan/fingerprint→核對涉及表的published/unpublished功能約束→before快照成功flush/close→依序新增。
@@ -96,6 +97,7 @@ internal sealed class SchemaDeploymentEngine
     internal SchemaPlan CompleteCreatedAudits(SchemaPlan original, SchemaSnapshot before, SchemaDefinition definition, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        G1BindingInvitePhase.RejectAuditRepair(definition);
         SchemaPlanner.ValidatePlan(original, definition, before, catalog);
         var current = SchemaMetadata.Read(service, target, cancellationToken);
         if (current.OrganizationId != before.OrganizationId) throw new InvalidDataException("Creation evidence belongs to another server organization.");
@@ -221,7 +223,8 @@ internal sealed class SchemaDeploymentEngine
         var publisherId = plan.PublisherId;
         var created = new Dictionary<(string Entity, string Name), Guid>();
         var metadataAdditions = new UiMetadataPublicationGuard.SchemaDelta(
-            definition.PhaseScope == G2ProductPhase.Option, definition.PhaseScope == G1SecondBatch.TrialStageOption);
+            definition.PhaseScope == G2ProductPhase.Option, definition.PhaseScope == G1SecondBatch.TrialStageOption,
+            definition.PhaseScope == G1BindingInvitePhase.Option);
         foreach (var operation in plan.Operations)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -416,8 +419,8 @@ internal sealed class SchemaDeploymentEngine
             throw new InvalidDataException("Planned account/contact lookup requires explicit Cascade merge.");
     }
 
-    /// <summary>建構明確新欄位，固定附錄型別、日期與安全；不轉換既有欄位，後續Update例外僅限新Lookup啟用稽核。</summary>
-    private static AttributeMetadata Attribute(SchemaField field, bool audit, int language)
+    /// <summary>依已驗證定義建構純 SDK 欄位。保留實體預設與核定的單欄稽核要求，不取用服務或修改既有欄位。</summary>
+    internal static AttributeMetadata Attribute(SchemaField field, bool audit, int language)
     {
         AttributeMetadata attribute = field.Type switch
         {
@@ -433,7 +436,7 @@ internal sealed class SchemaDeploymentEngine
         attribute.DisplayName = new Label(field.DisplayName, language);
         attribute.RequiredLevel = new AttributeRequiredLevelManagedProperty(field.Required ? AttributeRequiredLevel.ApplicationRequired : AttributeRequiredLevel.None);
         attribute.IsSecured = field.Secured;
-        attribute.IsAuditEnabled = new BooleanManagedProperty(audit);
+        attribute.IsAuditEnabled = new BooleanManagedProperty(audit || field.RequiresAudit);
         return attribute;
     }
 

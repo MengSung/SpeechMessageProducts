@@ -95,13 +95,15 @@ internal static class UiMetadataPublicationGuard
         private readonly List<NodeAddition> additions = new();
         private readonly bool g2ProductPhase;
         private readonly bool g1TrialStage;
+        private readonly bool g1BindingInvite;
         private int captures;
 
-        /// <summary>只有已重驗相應計畫的引擎可啟用 G2 或 CR-A-008 的新元件規則，既有呼叫沿用原契約。</summary>
-        internal SchemaDelta(bool g2ProductPhase = false, bool g1TrialStage = false)
+        /// <summary>只有已重驗相應計畫的引擎可啟用 G2、CR-A-008 或 CX-026 的新元件規則，既有呼叫沿用原契約。</summary>
+        internal SchemaDelta(bool g2ProductPhase = false, bool g1TrialStage = false, bool g1BindingInvite = false)
         {
             this.g2ProductPhase = g2ProductPhase;
             this.g1TrialStage = g1TrialStage;
+            this.g1BindingInvite = g1BindingInvite;
         }
 
         /// <summary>完整護欄同步消費的唯讀視圖，不能交背景工作或當下一命令的基準。</summary>
@@ -118,7 +120,8 @@ internal static class UiMetadataPublicationGuard
         internal void Add(AttributeAddition addition, Guid id) => Append(new NodeAddition(addition.Entity,
             "Attributes", Identity(id), Bind(addition.Values, id, addition.Name), 2048,
             IsG2ExistingComponent: g2ProductPhase && G2ProductPhase.IsExistingExtension(addition.Entity),
-            IsTrialStage: g1TrialStage && addition.Entity == G1SecondBatch.PaymentIntent && addition.Name == G1SecondBatch.TrialStageField));
+            IsTrialStage: g1TrialStage && addition.Entity == G1SecondBatch.PaymentIntent && addition.Name == G1SecondBatch.TrialStageField,
+            IsBindingInvite: g1BindingInvite && IsBindingInviteAttribute(addition.Entity, addition.Name)));
 
         /// <summary>
         /// 在 CreateOneToMany 前複製查閱與雙端關聯；Targets／ReferencingAttribute只由明列請求推導。
@@ -176,7 +179,13 @@ internal static class UiMetadataPublicationGuard
         /// <summary>綁定正式新鍵ID；非同步狀態只准0至2，本計畫新鍵另驗固定屬性與輔助收據，舊鍵不適用。</summary>
         internal void AddKey(KeyAddition candidate, Guid id) => Append(new NodeAddition(candidate.Entity,
             "Keys", Identity(id), Bind(candidate.Values, id, candidate.Name), 32, true,
-            IsG2ExistingComponent: g2ProductPhase && G2ProductPhase.IsExistingExtension(candidate.Entity)));
+            IsG2ExistingComponent: g2ProductPhase && G2ProductPhase.IsExistingExtension(candidate.Entity),
+            IsBindingInvite: g1BindingInvite && candidate.Entity == "contact" && candidate.Name == "new_ak_gs2linebinding"));
+
+        /// <summary>CX-026 僅允許四個核定新欄，保留既有 Contact／邀請完整基準。</summary>
+        private static bool IsBindingInviteAttribute(string entity, string name) =>
+            (entity == "contact" && name == "new_gs2linebindingkey") ||
+            (entity == "new_memberinvite" && name is "new_channelid" or "new_redeemoperationid" or "new_redeemersubjectdigest");
 
         /// <summary>捕捉局部選項的穩定 Value 與完整 Label／其他 wire 成員；父欄由原基準正式身份解析。</summary>
         internal OptionAddition CaptureOption(string entity, string attribute, OptionMetadata option, CancellationToken ct)
@@ -360,7 +369,7 @@ internal static class UiMetadataPublicationGuard
     /// <summary>命令區域的封閉原子樹；父集合與正式身份明列，欄序號上限只取寫前純值基準。</summary>
     internal sealed record NodeAddition(string Entity, string Collection, string Identity, IReadOnlyDictionary<string, Scalar> Values,
         int Maximum, bool IsKey = false, string? AttributeName = null, bool IsNewPlannedRelationship = false,
-        int PriorColumnMaximum = 0, bool IsG2ExistingComponent = false, bool IsTrialStage = false)
+        int PriorColumnMaximum = 0, bool IsG2ExistingComponent = false, bool IsTrialStage = false, bool IsBindingInvite = false)
     {
         /// <summary>兩批皆以寫前既有欄位最大序號推導本次新欄，FS 保留原有規則。</summary>
         internal bool UsesSequentialColumnNumbers => IsG2ExistingComponent || IsTrialStage;
