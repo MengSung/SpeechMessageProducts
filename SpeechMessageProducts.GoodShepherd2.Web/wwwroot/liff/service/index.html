@@ -1,0 +1,59 @@
+<!doctype html>
+<!--
+檔案整體說明
+目的與定位：好牧人 G3-3 服事排班管理頁，供已核身管理員查閱及發布自己教會的正式班表。
+主要功能與流程：LINE LIFF SDK 初始化後，以正式班表 ID 查完整名額狀態。管理員勾選確認才以所查原版發布，
+結果待確認時提供原作業續查。頁面僅列項目與狀態，沒有排名、姓名、聯絡資料或跨教會選擇。
+使用邊界與維護：伺服器在每次呼叫重驗 F6、F8、配發及教會。DOM 及 bearer 由控制器依頁面生命週期管理，
+AJAX 與子 owner 於離頁取消，登入失效清空資料。離線合成測試與實機手機驗收分別記錄。
+-->
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>服事排班管理｜好牧人</title>
+    <link rel="stylesheet" href="/liff/admin/settings.css">
+    <style>
+        #service-lookup { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
+        #service-lookup .field { flex: 1 1 17rem; }
+        #service-rows { padding: 0; list-style: none; }
+        #service-rows li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .75rem;
+            align-items: baseline; padding: .75rem 0; border-top: 1px solid #d9e2dc; overflow-wrap: anywhere; }
+        #service-confirm-form { margin-top: 1rem; }
+    </style>
+    <script defer src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+    <script defer src="/liff/liff-router.js"></script>
+    <script defer src="/liff/service/service.js"></script>
+</head>
+<body>
+    <header class="top"><div class="shell">好牧人</div></header>
+    <main class="shell">
+        <h1>服事排班管理</h1>
+        <p id="service-status" class="settings-feedback" role="status">正在開啟服事排班…</p>
+        <button id="service-login" type="button" hidden>登入 LINE</button>
+        <div id="service-content" hidden>
+            <form id="service-lookup" method="post" autocomplete="off">
+                <label class="field" for="service-schedule-id">班表 ID
+                    <input id="service-schedule-id" type="text" required maxlength="36" autocomplete="off"
+                        autocapitalize="off" spellcheck="false">
+                </label>
+                <button id="service-read" type="submit">查詢班表</button>
+            </form>
+            <section id="service-result" aria-labelledby="service-publication" hidden>
+                <h2 id="service-publication"></h2>
+                <ul id="service-rows" aria-label="服事名額"></ul>
+                <form id="service-confirm-form" method="post" autocomplete="off" hidden>
+                    <label class="check" for="service-confirm">
+                        <input id="service-confirm" type="checkbox" required>
+                        我確認發布這份班表
+                    </label>
+                    <button id="service-publish" type="submit" disabled>發布班表</button>
+                </form>
+            </section>
+            <button id="service-retry" type="button" class="secondary" hidden>查回發布結果</button>
+        </div>
+        <noscript>請啟用 JavaScript 後重新開啟。</noscript>
+    </main>
+</body>
+</html>

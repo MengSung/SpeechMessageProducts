@@ -24,7 +24,7 @@ Reply 需要行事曆與本人通知來源，並使用同一驗簽事件、配�
 G2-1 只在教會 Channel 權威、正式出席寫入與 Reply 都接好時註冊，離線記憶體儲存不接產品。
 G2-3 關懷頁票借同一部署金鑰環，保護當次頁面與原教會。同工派送借原 F4 工作 scope 及唯一 F5 閘道；偵測及派送各自等待正式權威。
 G2-4 只在已驗分頁、當前授權、原子額度和 F5 派送都到齊時註冊，借用同一 F4 scope。
-G3-1 只在正式本人及行事曆權威查詢到齊時註冊。
+G3-1 只在正式本人及行事曆權威查詢到齊時註冊。G3-3 限正式服事名額、原邀請與回覆擁有者都具備才啟用 postback。
 使用邊界與維護：此檔不從 request 選產品、組織、教會、Channel、角色或加好友 URL，不保存 Session、
 使用者、token、快取或背景工作。Options 是單一 Host 的公開部署快照；F4、LIFF actor、D365 lease、
 LINE client 與 QR stream 的生命週期各由既有共用 owner 負責，字型集合與 immutable Font 由 Host DI 唯一持有至停止；模板清冊唯讀，合成像素只在單次操作中建立並由呼叫端確定釋放。本組合入口不建立外部連線。
@@ -49,6 +49,7 @@ using SpeechMessage.Assets;
 using SpeechMessage.Liff.AspNetCore;
 using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.Invites;
+using SpeechMessageProducts.GoodShepherd.Core.Service;
 using SpeechMessageProducts.GoodShepherd.Core.MenuSets;
 using SpeechMessageProducts.GoodShepherd2.Web.Bulletin;
 using SpeechMessageProducts.GoodShepherd.Core.CareTasks;
@@ -62,6 +63,7 @@ using SpeechMessageProducts.GoodShepherd2.Web.Composition;
 using SpeechMessageProducts.GoodShepherd2.Web.Members;
 using SpeechMessageProducts.GoodShepherd2.Web.Menus;
 using SpeechMessageProducts.GoodShepherd2.Web.Settings;
+using SpeechMessageProducts.GoodShepherd2.Web.Service;
 using ToolUtilityNameSpace.Dataverse;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.LaneB;
@@ -76,6 +78,7 @@ internal static class LaneBComposition
         ArgumentNullException.ThrowIfNull(builder);
         T01SiteProbe.AddIfEnabled(builder);
         AddCareDetection(builder);
+        AddServiceInvitations(builder.Services);
         CalendarEndpoints.Add(builder.Services);
         AddCareDispatch(builder.Services);
         GreetingHosting.Add(builder.Services);
@@ -494,6 +497,19 @@ internal static class LaneBComposition
             provider.GetRequiredService<ICareDispatchAuthority>(), provider.GetRequiredService<ILinePushGateway>()));
     }
 
+    /// <summary>借用既有驗簽分派、原事件 Reply 與名額權威，只有正式交易已組裝才註冊服事回覆。</summary>
+    private static void AddServiceInvitations(IServiceCollection services)
+    {
+        if (!services.Any(item => item.ServiceType == typeof(IServiceSlotStore)) ||
+            !services.Any(item => item.ServiceType == typeof(IServiceInvitationReplyAuthority)) ||
+            !services.Any(item => item.ServiceType == typeof(IServiceInvitationReplySender)) ||
+            !services.Any(item => item.ServiceType == typeof(IChurchClock)))
+            return;
+
+        services.TryAddScoped<InvitationFlow>();
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<IChurchMessageHandler, ServicePostbackHandler>());
+    }
+
     /// <summary>線 B 映射經 LIFF 驗證的教會 QR、設定、標誌上傳、會友註冊及佈告路由。</summary>
     /// <param name="endpoints">Program.BuildApplication 建立的 endpoint builder。</param>
     public static void MapLaneB(IEndpointRouteBuilder endpoints)
@@ -506,6 +522,8 @@ internal static class LaneBComposition
         DailyEndpoints.MapEndpoints(endpoints);
         CareEndpoints.MapEndpoints(endpoints);
         CalendarEndpoints.MapEndpoints(endpoints);
+        ServiceAdminEndpoints.MapEndpoints(endpoints);
+        ServiceDashboardEndpoints.MapEndpoints(endpoints);
         BulletinReadEndpoints.MapEndpoints(endpoints);
         BulletinAdminEndpoints.MapEndpoints(endpoints);
     }

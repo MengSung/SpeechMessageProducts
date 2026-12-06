@@ -1,0 +1,12 @@
+{
+  "id": "gs2-r1-g3-3",
+  "title": "好牧人 2.0 G3-3 服事排班",
+  "status": "in_progress",
+  "complexity": "L",
+  "risk": "high",
+  "domain": "backend",
+  "currentPhase": "review",
+  "nextAction": "確認線 C 已發布讀回；整合內嵌資源、正式派送與資料權威。外部雙模型審查因供應商額度不足未完成。",
+  "createdAt": "2026-12-06T19:36:42.7944336+08:00",
+  "branch": "gs2/lane-b"
+}
