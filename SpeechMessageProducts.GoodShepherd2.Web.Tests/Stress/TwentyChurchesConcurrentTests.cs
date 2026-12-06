@@ -2,10 +2,11 @@
 檔案整體說明
 目的與定位：好牧人 2.0 G5-1 單 Channel、二十個合成教會的離線壓力候選入口。
 主要功能與流程：以真 Program、F6、Webhook 佇列、F5 與宮格配額轉接，核對二十個
-教會可同時處理身分、收件及有限路由；交叉測試故意帶異教會權威資料。另注入每小時
+教會可同時處理身分、開通、簽到、出席讀取、報名入口探測及收件；交叉測試故意異教會名額、
+會友與收件人。另注入每小時
 額度耗盡、取消與未整合階段，驗證沒有發送、錯誤成功或資源殘留。
 使用邊界與維護：不使用真實 D365、SQL、LINE、金流或測試站。所有測試 owner 皆在
-單一案例建立，等待每個並行作業返回並釋放 HTTP、計數及兩個 loopback listener。
+單一案例建立，等待每個作業返回並釋放業務清冊、HTTP、計數及兩個 loopback listener。
 本套件沒有 LiveGS2 標記，不拿本機測試當作 M2–M5 或 L2/L3 實機彩排。
 */
 using System.Diagnostics;
@@ -28,24 +29,42 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Stress;
 [Trait("WP", "G5-1")]
 public sealed class TwentyChurchesConcurrentTests(ITestOutputHelper output)
 {
-    /// <summary>二十個 worker 同時訪問各自資料，接著在同 Channel 一併推播；交叉載入和收件明確拒絕。</summary>
+    /// <summary>g050–g069 共同走本機身份、啟用、簽到、出席和推播。報名端點隨同探測其整合狀態。</summary>
     [Fact]
     public async Task Stress_TwentyChurches_NoCrossTenantLeak()
     {
         await using var fixture = await StressFixture.StartAsync();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(40));
         var ct = deadline.Token;
+        using var business = fixture.CreateBusinessRound();
         var start = Stopwatch.StartNew();
+        Assert.Equal(Enumerable.Range(50, 20).Select(index => FormattableString.Invariant($"g{index:000}")),
+            fixture.Churches.Select(church => church.Marker));
         var timings = await Task.WhenAll(fixture.Churches.Select(async (church, index) =>
         {
-            var before = Stopwatch.GetTimestamp();
-            var neighbor = fixture.Churches[(index + 1) % fixture.Churches.Count];
-            await CheckIdentityAsync(fixture, church, neighbor, ct);
-            var foreign = await fixture.SendAsync(church, neighbor.LineId, "cross-probe", ct);
-            Assert.Equal(PushRejectedReason.ForeignRecipient, foreign.RejectedReason);
-            Assert.Equal(0, foreign.AcceptedRecipientCount);
-            return Stopwatch.GetElapsedTime(before).TotalMilliseconds;
+            try
+            {
+                var before = Stopwatch.GetTimestamp();
+                var neighbor = fixture.Churches[(index + 1) % fixture.Churches.Count];
+                await CheckIdentityAsync(fixture, church, neighbor, ct);
+                var foreign = await fixture.SendAsync(church, neighbor.LineId, "cross-probe", ct);
+                Assert.Equal(PushRejectedReason.ForeignRecipient, foreign.RejectedReason);
+                Assert.Equal(0, foreign.AcceptedRecipientCount);
+                var elapsed = Stopwatch.GetElapsedTime(before).TotalMilliseconds;
+                await business.RunAsync(church, neighbor, ct);
+                Assert.Equal(HttpStatusCode.NotFound, await fixture.ProbeEnrollmentAsync(church, Guid.NewGuid(), ct));
+                return elapsed;
+            }
+            catch
+            {
+                // 任一教會前置失敗時取消共享回合，讓尚在二十人閘門的同伴立即離開。
+                await deadline.CancelAsync();
+                throw;
+            }
         }));
+        Assert.Equal((20, 20), business.Reached);
+        Assert.Equal(20, business.ActivatedCount);
+        Assert.Equal(80, business.ReplyCount);
         var requests = fixture.Churches.Select(church => fixture.SendAsync(church, church.LineId, "local-probe", ct)).ToArray();
         try
         {
@@ -73,9 +92,15 @@ public sealed class TwentyChurchesConcurrentTests(ITestOutputHelper output)
             Assert.Equal(church.Marker, row.Text);
         }
         Assert.Equal(40, fixture.RecordCount);
+        await fixture.WaitForDrainAsync(ct);
+        Assert.Equal(fixture.LeaseAcquires, fixture.LeaseReleases);
+        business.Dispose();
+        Assert.Equal(0, business.ActivatedCount);
+        Assert.Equal(0, business.ReplyCount);
+        Assert.True(business.AttendanceReleased);
         Array.Sort(timings);
         output.WriteLine(FormattableString.Invariant(
-            $"churches=20, peakPush=20, accepted=20, foreignRejected=20, replaysWithoutHttp=20, identityAndIsolationP95Ms={timings[18]:F1}, totalMs={start.Elapsed.TotalMilliseconds:F1}"));
+            $"churches=20, activation=20, checkInReplies=80, attendanceRows=60, courseRoute404=20, peakPush=20, accepted=20, foreignRejected=20, replaysWithoutHttp=20, identityAndIsolationP95Ms={timings[18]:F1}, totalMs={start.Elapsed.TotalMilliseconds:F1}"));
     }
 
     /// <summary>取消已進場的二十筆 HTTP，排空產品 queue、SDK 租約及傳輸後才釋放 owner 與各 listener。</summary>

@@ -3,7 +3,8 @@
 目的與定位：G5-1 唯一離線壓力 owner，將產品 Program/F6/queue、F5 gateway、F11 計數
 與真正 SDK HTTP 接到測試專用的資料、憑證、排程配額、單 Channel 假 LINE。
 主要功能與流程：清空環境組態後用固定合成資料啟動產品；探測缺少開通／簽到／報名
-資料端時是否拒絕。不中途替換產品 handler；推播先借入觀測 SDK，再跑正式 claim／CAS。
+資料端時是否拒絕。同一回合提供 G1-3／G2-1 核心服務及 G2-5 實際報名路由探測。
+不中途替換產品 handler；推播先借入觀測 SDK，再跑正式 claim／CAS。
 使用邊界與維護：每案有兩個 loopback 網路 owner、受限 in-memory 夾具、deadline 和
 獨立 temp 目錄。先釋放 HTTP 隔離閘並等待所有呼叫，然後停止產品、關閉傳輸及假 LINE，
 確認 listener 可重綁和庫內資源清空。完全不連接 D365、SQL、LINE、金流或測試站。
@@ -61,6 +62,9 @@ internal sealed class StressFixture : IAsyncDisposable
     internal IWebhookEventQueue Queue => product.Queue;
     /// <summary>本次產品 Host 的真 F11 觀測指標。</summary>
     internal HostingMeters Meters => product.Meters;
+    /// <summary>真業務服務用同一批合成教會、組織和 Channel 建立此次回合。</summary>
+    internal StressBusinessRound CreateBusinessRound() => new(data.Organization, Churches);
+
     /// <summary>各有不同 formal ID、品牌與綁定的二十個合成教會。</summary>
     internal IReadOnlyList<StressChurch> Churches => data.Churches;
     /// <summary>合成資料層已創建的租約數。</summary>
@@ -129,11 +133,24 @@ internal sealed class StressFixture : IAsyncDisposable
     }
 
     /// <summary>呼叫固定產品本機路徑，只將 token 寫在目的請求，避免 DefaultRequestHeaders 共用。</summary>
-    internal async Task<HttpResponseMessage> GetAsync(string path, StressChurch church, CancellationToken ct)
+    internal Task<HttpResponseMessage> GetAsync(string path, StressChurch church, CancellationToken ct) =>
+        SendProductAsync(HttpMethod.Get, path, church, ct);
+
+    /// <summary>對實際 G2-5 報名入口送出一次合成課程識別。回應只能證明該路由的當前整合狀態。</summary>
+    internal async Task<HttpStatusCode> ProbeEnrollmentAsync(StressChurch church, Guid course, CancellationToken ct)
+    {
+        using var response = await SendProductAsync(HttpMethod.Post, $"/api/courses/{course:D}/enroll", church, ct)
+            .ConfigureAwait(false);
+        return response.StatusCode;
+    }
+
+    /// <summary>唯一出站目的為本案產品 Kestrel，不將 bearer token 留在 HttpClient 或跨請求共享欄位。</summary>
+    private async Task<HttpResponseMessage> SendProductAsync(HttpMethod method, string path, StressChurch church,
+        CancellationToken ct)
     {
         if (path.Length == 0 || path[0] != '/' || path.StartsWith("//", StringComparison.Ordinal) || path.Contains('\\', StringComparison.Ordinal))
             throw new InvalidOperationException("Only fixed local product routes can be tested.");
-        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(path, UriKind.Relative));
+        using var request = new HttpRequestMessage(method, new Uri(path, UriKind.Relative));
         request.Headers.Authorization = new("Bearer", church.LiffToken);
         return await productHttp.SendAsync(request, ct).ConfigureAwait(false);
     }
