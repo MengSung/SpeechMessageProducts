@@ -1,5 +1,21 @@
 # GS2 G1-5 管理員加入 Channel
 
+## 第一輪結案（05 §2）
+
+2026-12-06 14:47 Asia/Taipei (UTC+08:00)｜狀態：自動測試通過（實機待補）。01A 六項具名邀請案例在 Core 雙目標各 6／6。同 Channel 兩教會以真實 Kestrel 與合成權威回執並行驗證，B 錯案讀回被拒，原邀請重播只接正確教會的原宮格。Web 定向 39／39，Release 建置零錯誤，32 組 13,688 項測試全過且兩個核定 LocalDB 零殘留。受測版 `d7d7f887ff65865ce78af0b1152c5d621f4ce370`，回執 `C:/ProgramData/SpeechMessage/evidence/gs2/G1-1/lane-a-resume-20261206-125348/g15-r1/full-verification.json`，SHA-256 `7E73CAEB6FDE44AD55DC0DB78CBD227979767E969F1906DCF4D046C04981E353`。
+
+### D365 結構讀回
+
+GS2-C-R1-CX026-READBACK-001。線 C 在 goodshepherd20 以已發布 SDK 核對 Contact 綁定鍵、邀請原 Channel Lookup、原作業、主體摘要、一個衍生欄、雙端 Lookup 關聯及 Active 唯一鍵。首次 apply 在顯式發布前回 1，線 C 保全原結果，隨後已發布與工作中來源等值，獨立 phase 驗證及舊批次複驗均回 0，前後只新增比對 1／1。讀回 `C:/ProgramData/SpeechMessage/evidence/gs2/M2/r1-cx034-20261206/cx026-live-apply-20261206-142333/readonly-verification.json`，SHA-256 `DEEFB185CE76F6136162DCB39F1D44872D587FFFF82627333449A5AE22C167D1`。
+
+### 實機待補
+
+第二輪追蹤 R2-A-008～012、016。待 T00、CX-009 兩張核定 T01 公開 PNG 與官方同一 Channel 映射、原站權限、CX-024 正式交易與三種手機情境。T01 素材由維運交付。正式交易驗原 webhook 事件、正式邀請、同 Channel 多教會歸屬、有效 F8 及唯一稽核，同一次提交須讀回邀請耗用、Contact、有效角色及一次稽核，再接原宮格。合成測試證明消費端守門，這次只取得已發布結構讀回。外部雙模型審查因供應商額度不足未完成。高風險授權、首次兌換及正式同交易仍待外部安全審查。
+
+### 暫定
+
+【暫定】已採 CX-024 的既有建議並以 GS2-A-R1-CX024-001 通知 B、C。線 A 消費端沿原案件、原事件、原邀請與同教會有效角色的權威回執，任一缺證時保持拒絕。正式交易確認與回覆遺失原案唯讀續查列第二輪。
+
 ## CX-024 管理員邀請兌換
 
 - 2026-12-06 08:50 Asia/Taipei (UTC+08:00)｜CX-026 接線 C 08:47 的離線部署入口證據。重算計畫與 TRX 雜湊，核對 goodshepherd20 的四欄一鍵及各自方案納入，共 10 項，定向 128／128。新欄為 Contact 綁定鍵及邀請的正式 Channel Lookup、原兌換作業、LINE 主體摘要。正式入口仍待審查，之後須由線 C 以當輪匯出重產、確認 SDK 欄位預設值與 Lookup 衍生欄，並在發布後提供欄位稽核及鍵 Active 回執。本輪無 D365 連線或寫入。回執 G1-7/cx026-entry-review-20261206-0844/review-verification.json，SHA-256 1DA5FAC1B3317472A1E6CA573E56646411E2A9031122DC6B9D231DFFC7BD36C2。

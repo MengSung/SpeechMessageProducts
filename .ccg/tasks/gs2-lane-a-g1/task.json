@@ -7,7 +7,7 @@
   "domain": "backend",
   "currentPhase": "implementation",
   "reviewStatus": "外部雙模型審查因供應商額度不足未完成。平台審核授權與付款結果的外部安全審查待補。",
-  "nextAction": "CX-006 等 T00 與 Host 交接後依 G1-1 清單先驗官方 Webhook 與 A0。CX-033 A 的三個公開值已交線 C 起草，維持現站及測試回跳關閉。CX-034 A 的 F12 向量已交線 C，等離線回執映射及已發布父 Action。CX-023 等永豐書面幣別。CX-009 等維運核定 QR。CX-024 待共用交易及外審，CX-026 待發布及權限讀回，CX-018 等操作者與時段。外部雙模型審查因供應商額度不足未完成。",
+  "nextAction": "依 05 完成 G1 第一輪後續接 G2-5。CX-026 已發布讀回。CX-024 正式權威同交易、T00、T01 QR、銀行書面、實機及外審依第二輪清冊繼續。",
   "createdAt": "2026-12-03T11:26:33Z",
   "branch": "gs2/lane-a"
 }

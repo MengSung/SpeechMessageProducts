@@ -5,6 +5,7 @@
 
 | 時間（Asia/Taipei） | 工作包 | 遇到的選擇 | 決定 | 依據 | 回復方式 |
 |---|---|---|---|---|---|
+| 2026-12-06 14:47 Asia/Taipei (UTC+08:00) | G1-5 | CX-024／CX-026／GS2-C-R1-CX026-READBACK-001 | 依 05 §2 確認線 C 已發布的四欄一鍵讀回、自動閘門及 A／B 隔離，第一輪結案。 | 全方案 32 組 13,688 項；結構回執 SHA-256 DEEFB185CE76F6136162DCB39F1D44872D587FFFF82627333449A5AE22C167D1。 | 正式權威兌換、有效 F8、T00、核定 QR、手機及外審沿第二輪清冊。 |
 | 2026-12-06 13:18 Asia/Taipei (UTC+08:00) | 線 A 第一輪 | GS2-A-R1-05-001／GS2-AUD-002 | 已讀 05 補充與受阻盤點第 2 節；依 13:16 核定，先結案 G1，再依 01A 順序開包。 | 05 §11、GS2-AUD-002 | 已建第二輪待補-線A.md。維持 00 §2 第 4 條、D365 只新增交線 C、原付款未知及外審暫停。 |
 | 2026-12-06 12:59 Asia/Taipei (UTC+08:00) | G1-1／G1-3／G1-5 | CX-033 A／GS2-A-CX033-PUBLIC-CONFIG-HANDOFF-001 | 使用者 12:50 核定只准線 C 起草；三項公開設定的型別、值與原雜湊已交。 | GS2-A-CX007-LANEA-DEPLOY-001 | 現站維持，測試回跳關閉。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-1/lane-a-resume-20261206-125348/cx033-public-config-handoff.json，SHA-256 D757447DF63CAC5C57AD72A217F683DA8E5C4298FC64D276ACA908F4F010E43A。 |
 | 2026-12-06 12:59 Asia/Taipei (UTC+08:00) | G1-2／M2 | CX-034 A／GS2-A-CX034-F12-RECEIPT-VECTORS-001 | 使用者 12:50 核定線 C 離線候選與回執對接；已交五個合成向量。 | GS2-C-CX022-F12-IMPLEMENTATION-001 | 仍待已發布的 F12 父 Action、同輪權威讀回與原主鍵清理。向量 C:/ProgramData/SpeechMessage/evidence/gs2/G1-1/lane-a-resume-20261206-125348/cx034-f12-test-vectors.md，SHA-256 4F81D54B81EAF2A0B5C32A48E5EADCC11BF846277F3D7E76819F288B01C81D7F。 |

@@ -7,14 +7,14 @@
 window.GS2_PROGRESS = window.GS2_PROGRESS || {};
 window.GS2_PROGRESS.A = {
   lane: 'A',
-  lastUpdated: '2026-12-06T14:23:02+08:00',
+  lastUpdated: '2026-12-06T14:47:51+08:00',
   packages: {
     '開工': { status: '完成（自動測試通過）', started: '補記 2026-12-04 23:15 Asia/Taipei (UTC+08:00)（原開工時間未記錄）', finished: '補記 2026-12-04 23:15 Asia/Taipei (UTC+08:00)（原完成時間未記錄）', commit: '25aa562383fec1905d50cb86094c66ecf8cc5874', pending: '', report: '' },
     'G1-0a': { status: '完成（測試環境實機）', started: '2026-12-03 19:09 Asia/Taipei (UTC+08:00)', finished: '2026-12-04 00:34 Asia/Taipei (UTC+08:00)', commit: 'd0b86159174ee8c5f0301321c2252902a9651fda', pending: '', report: 'wp-reports/GS2-G1-0a-回報.md' },
     'G1-1': { status: '自動測試通過（實機待補）', started: '補記 2026-12-04 06:43 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '2026-12-06 13:35 Asia/Taipei (UTC+08:00)', commit: '6eaa4edb13383588e9e68341540e5db0e09038b4', pending: '2026-12-06 13:35 Asia/Taipei (UTC+08:00)｜第一輪自動閘門通過。實機待補：T00 與受權 Host 交接、官方 Webhook、A0 預設、M2 申請頁手機（第二輪）。外部雙模型審查因供應商額度不足未完成。見第二輪待補線 A R2-A-001、002、011、012。', report: 'wp-reports/GS2-G1-1-音訊科技OA與開通申請.md' },
     'G1-2': { status: '自動測試通過（實機待補）', started: '補記 2026-12-05 09:32 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '2026-12-06 14:02 Asia/Taipei (UTC+08:00)', commit: '7de3e850ad26b50568afe3441158166cc4af2770', pending: '2026-12-06 14:02 Asia/Taipei (UTC+08:00)｜第一輪自動閘門通過。實機待補：原 T00 受權審核 Host、正式簽章與推播讀回，F12 受限父 Action 與當輪權威確認／清理另依線 C 交接（第二輪）。未取得外部審查（第二輪補）。見 R2-A-003、011、012。', report: 'wp-reports/GS2-G1-2-審核與核驗.md' },
     'G1-3': { status: '自動測試通過（實機待補）', started: '2026-12-05 09:36 Asia/Taipei (UTC+08:00)', finished: '2026-12-06 14:23 Asia/Taipei (UTC+08:00)', commit: '0f31d40ddc4de9a1cf3f13aaf542386582a0d898', pending: '2026-12-06 14:23 Asia/Taipei (UTC+08:00)｜第一輪自動閘門通過。實機待補：永豐書面幣別及成功、拒絕、取消、配發；試用設定測試站讀回、IIS 兩 worker、CX-016 續配、CX-012 第二期、M2 手機（第二輪）。未取得外部審查（第二輪補）。見 R2-A-004～007、011～015。', report: 'wp-reports/GS2-G1-3-啟用與綁卡.md' },
-    'G1-5': { status: '進行中', started: '補記 2026-12-05 10:04 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: '760a5ea7902f57a6b9896cff9c51673a8b13958f', pending: '2026-12-06 11:09 Asia/Taipei (UTC+08:00)｜整合版的六項具名邀請驗收雙目標通過。CX-024 待外審、核定與同交易接線；CX-026 四欄一鍵待發布、讀回與有效權限。T00、T01 核定公開 QR 及官方映射、有效 F8、正式簽章兌換與三個手機情境待補。 外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G1-5-管理員加入Channel.md' },
+    'G1-5': { status: '自動測試通過（實機待補）', started: '補記 2026-12-05 10:04 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '2026-12-06 14:47 Asia/Taipei (UTC+08:00)', commit: 'd7d7f887ff65865ce78af0b1152c5d621f4ce370', pending: '2026-12-06 14:47 Asia/Taipei (UTC+08:00)｜第一輪自動閘門通過，CX-026 四欄一鍵已發布讀回。正式兌換同交易、有效 F8、T00、T01 QR、手機及外審列第二輪 R2-A-008～012、016。', report: 'wp-reports/GS2-G1-5-管理員加入Channel.md' },
     'G2-5': { status: '未開始', started: '', finished: '', commit: '', pending: '依 C-033 採草稿、已上架、已結束三態。草稿由管理員上架，上架後可依期間或由管理員結束，不可倒退。報名資格由伺服器另依期間、名額與付款判定，既有報名狀態沿用。', report: '' },
     'G2-6': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
     'G3-4': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' },
@@ -24,6 +24,7 @@ window.GS2_PROGRESS.A = {
     'G5-2': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' }
   },
   log: [
+    '2026-12-06 14:47 Asia/Taipei (UTC+08:00)｜G1-5 第一輪自動測試通過。全方案 32 組 13,688 項，CX-026 四欄一鍵發布讀回。正式兌換、QR、手機及外審列第二輪。',
     '2026-12-06 14:23 Asia/Taipei (UTC+08:00)｜依核定 05 §2 將 G1-3 首輪結案。缺幣別的已驗原單只保留受限診斷，付款維持結果未知。全方案 32 組 13,687 項。',
     '2026-12-06 14:02 Asia/Taipei (UTC+08:00)｜依核定 05 §2 將 G1-2 首輪結案，並行 A／B 與原決定續送已驗，全方案 32 組 13,686 項。',
     '2026-12-06 13:35 Asia/Taipei (UTC+08:00)｜依核定 05 §2 將 G1-1 首輪結案，具名定向 11 項，全方案 32 組 13,685 項。第二輪補 T00、Host、官方 Webhook、A0 與手機。',
