@@ -5,7 +5,7 @@
 教會、名額與 Channel 關聯，再比對正式主鍵、反向歸屬、測試租戶旗標、狀態及固定測試 Channel 公開鍵。
 歸還租約後才回傳已驗證的純值。讀宮格帳時在同一租約重驗正式 Channel 並檢查已發布結構，
 通過後借給同步宮格帳操作，完成前不歸還租約，回傳只允許脫離 SDK 的純值。
-註冊票證及草稿皆在當次配發租約核對教會產品與試用／啟用狀態。停用或轉屬時不授權草稿操作，不讀宮格結構。
+註冊票證、草稿與原邀請皆在當次配發租約核對教會產品與試用／啟用狀態。邀請以受控雜湊定位原始教會及頻道，不依既有綁定推定。停用或轉屬時不授權草稿操作，不讀宮格結構。
 首次建立與 Logo 換版在同一權威範圍核對教會代碼、生命週期、識別設定與 F5 Logo 欄。換版另核對原排程意圖。C-052 首次無 Logo 時使用已驗教會名稱與固定預設色。
 會友名單先在短期租約投影活躍 Contact，再於租約外讀取有多個教會候選的目前選擇。
 單人切換讀指定 Contact 與同 LINE 主體的有效綁定。角色與實際宮格版本另依各自權威來源判定。
@@ -49,6 +49,9 @@ internal sealed record MenuJobBrand(Guid OrganizationId, Guid ChurchId, Guid Ope
 /// <summary>同次組織及 Channel 租約的脫離式目前會友候選，僅供本次換版授權。</summary>
 internal sealed record MenuJobMemberCandidates(MenuJobChannel Channel,
     IReadOnlyList<MenuJobMember> Members, IReadOnlySet<string> MultipleCandidates);
+
+/// <summary>同次租約內核對的正式邀請、教會、原頻道與列版本，只供本次同案兌換規劃。</summary>
+internal sealed record InviteOrigin(InviteScope Scope, Guid InviteId, string RowVersion);
 
 /// <summary>依固定部署重新授權現行 Channel。借用 Host 的 manager 與唯讀設定，資源由每次租約處理。</summary>
 internal sealed class MenuJobChannelAuthority(IDataverseConnectionManager manager, SchedulingOptions deployment,
@@ -99,6 +102,45 @@ internal sealed class MenuJobChannelAuthority(IDataverseConnectionManager manage
                     return null;
                 return new InviteScope(current.Row.Id, current.Channel.Id);
             }, ct);
+    }
+
+    /// <summary>
+    /// 從唯一邀請碼雜湊讀正式教會、原頻道與原邀請版次。固定同一租約比對現行配發，避免用登入選擇、
+    /// 既有 Contact 或同頻道的其他教會推定歸屬。呼叫端只傳已驗簽的 Messaging 鍵與受控金鑰導出的雜湊。
+    /// 資料列留在租約內。回傳是交易前定位，兌換須在寫入權威重驗原邀請、配發及版本。
+    /// </summary>
+    internal InviteOrigin? ReadInviteOrigin(string messagingChannelId, string codeDigest, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!liff.IsConfigured || deployment.Product != GoodShepherd2Product.Name ||
+            !string.Equals(messagingChannelId, liff.MessagingChannelKey, StringComparison.Ordinal) ||
+            codeDigest is not { Length: 64 } || !codeDigest.All(Uri.IsHexDigit))
+            return null;
+
+        return GoodShepherd2SchedulingCrmLease.Execute<InviteOrigin?>(manager, deployment.OrganizationId, service =>
+        {
+            const string inviteTable = "new_memberinvite";
+            var query = new QueryExpression(inviteTable)
+            {
+                ColumnSet = new ColumnSet("new_codehash", "new_tenantid", "new_channelid", "versionnumber"),
+                TopCount = 2
+            };
+            query.Criteria.AddCondition("new_codehash", ConditionOperator.Equal, codeDigest);
+            ct.ThrowIfCancellationRequested();
+            var rows = service.RetrieveMultiple(query);
+            ct.ThrowIfCancellationRequested();
+            if (rows is not { MoreRecords: false } || rows.Entities.Count != 1 ||
+                rows.Entities[0] is not { LogicalName: inviteTable, Id: var invite, RowVersion: { Length: > 0 } version } row ||
+                invite == Guid.Empty || !string.Equals(row.GetAttributeValue<string>("new_codehash"), codeDigest, StringComparison.Ordinal) ||
+                row.GetAttributeValue<EntityReference>("new_tenantid") is not { LogicalName: Account, Id: var tenant } ||
+                tenant == Guid.Empty ||
+                row.GetAttributeValue<EntityReference>("new_channelid") is not { LogicalName: Channel, Id: var original } ||
+                original == Guid.Empty ||
+                ReadScopedAccount(service, tenant, includeBrand: false, ct, requireRegistration: true)?.Channel.Id != original)
+                return null;
+
+            return new InviteOrigin(new InviteScope(tenant, original), invite, version);
+        }, ct);
     }
 
     /// <summary>同一租約重驗當次教會及正式 Channel，確認已發布結構後讀取宮格帳。</summary>
