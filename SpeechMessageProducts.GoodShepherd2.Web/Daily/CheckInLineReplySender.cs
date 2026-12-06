@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：G2-1 已授權簽到事件的單次 LINE Reply owner，將明確聚會選項及固定結果送回原事件。
 主要功能與流程：Prompt 使用三個 Quick Reply postback，分別選主日、小組與禱告會。
-結果訊息只回固定簽到成功、已回報或無小組提示。傳輸只使用原事件 Channel 及 ReplyToken。
+結果訊息只回固定簽到、代禱受理或表單提示，沒有代禱本文。傳輸只使用原事件 Channel 及 ReplyToken。
 使用邊界與維護：Credential source、Host lifetime、transport 由 Host DI 擁有，處理器只借用。
 每筆建立有限生命的 SDK lease，連結 request cancellation 及 Host stopping，完整 await 返回後 Dispose。
 缺憑證、取消與傳輸錯誤保留原始拒絕／例外；不轉 Push、不重送、不存 token 或使用者狀態。
@@ -22,7 +22,8 @@ internal sealed class CheckInLineReplySender(IChannelCredentialSource credential
     /// <summary>由 Host 唯一持有的簽到連線池識別，與佈告及宮格各自排空。</summary>
     internal const string TransportKey = "GoodShepherd2.CheckInReply";
 
-    private static readonly QuickReply Prompt = new(
+    /// <summary>每次建立當次 Reply 的可變 DTO，避免在不同事件間共享訊息模型。</summary>
+    private static QuickReply CreatePrompt() => new(
     [
         new QuickReplyButtonObject(new PostbackTemplateAction("主日出席", "action=attend-sunday")),
         new QuickReplyButtonObject(new PostbackTemplateAction("小組出席", "action=attend-small-group")),
@@ -46,10 +47,12 @@ internal sealed class CheckInLineReplySender(IChannelCredentialSource credential
 
         var message = reply switch
         {
-            CheckInReply.Prompt => new TextMessage("請選擇聚會", Prompt),
+            CheckInReply.Prompt => new TextMessage("請選擇聚會", CreatePrompt()),
             CheckInReply.Recorded => new TextMessage("本週出席已記錄。"),
             CheckInReply.AlreadyRecorded => new TextMessage("本週已回報。"),
             CheckInReply.NoGroup => new TextMessage("目前沒有可用的小組資料，請聯絡小組長。"),
+            CheckInReply.PrayerReceived => new TextMessage("代禱已收到。"),
+            CheckInReply.PrayerUseForm => new TextMessage("這則代禱超過文字限制，請使用 LIFF 代禱表單。"),
             _ => throw new ArgumentOutOfRangeException(nameof(reply))
         };
 

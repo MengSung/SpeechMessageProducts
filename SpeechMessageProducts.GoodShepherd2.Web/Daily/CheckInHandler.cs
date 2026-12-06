@@ -5,11 +5,15 @@
 只有已驗事件原 Reply token 及有權會友參與，失敗交現有 queue 診斷。沒有小組歸屬時只回引導。
 使用邊界與維護：真實權威以本次 LINE 主體、教會、Channel、Contact 與小組為界。Reply 擁有一次性傳輸，
 由發送器在回覆前再確認歸屬與教會署名。本入口 await 資料及回覆，不另設排程、不保存事件、會友或 token。
+代禱唯有固定前綴與非空本文才進產品流程，文字入口最多 500 字。已驗事件只導出一組持久操作鍵，
+即使重送時教會或會友改變，寫入器仍須以原鍵核對原範圍。本文只借用至交易返回，不加入 Reply 或診斷。
 資料和連線由各自在運作期間的擁有者處理；取消、例外與資源釋放由擁有者完成後才返回。離線量測不含現場網路。
 */
+using System.Globalization;
 using System.Text.Json;
 using LineMessagingProcessor.AspNetCore.Webhooks;
 using SpeechMessageProducts.GoodShepherd.Core.CheckIn;
+using SpeechMessageProducts.GoodShepherd.Core.Rules;
 using SpeechMessageProducts.GoodShepherd2.Web.Composition;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Daily;
@@ -34,7 +38,11 @@ internal enum CheckInReply
     /// <summary>查得原週簽到。回固定本週已回報提示及經文。</summary>
     AlreadyRecorded,
     /// <summary>會友沒有已驗小組，提示聯絡小組長。</summary>
-    NoGroup
+    NoGroup,
+    /// <summary>原操作已確定提交或已存在，回覆不含代禱本文。</summary>
+    PrayerReceived,
+    /// <summary>文字超過界線，提示使用 LIFF 代禱表單。</summary>
+    PrayerUseForm
 }
 
 /// <summary>本次事件的 LINE Reply 傳輸接點。負責教會署名、經文與正式資源排空。</summary>
@@ -45,7 +53,8 @@ internal interface ICheckInReplySender
 }
 
 /// <summary>驗證簽到命令後，依正式授權與同週原子鍵派送同一已驗事件。</summary>
-internal sealed class CheckInHandler(ICheckInEventAuthority authority, CheckInService checkIn, ICheckInReplySender sender)
+internal sealed class CheckInHandler(ICheckInEventAuthority authority, CheckInService checkIn,
+    ICheckInReplySender sender, PrayerService? prayer = null)
     : IChurchMessageHandler
 {
     /// <summary>組合根用的固定名稱。</summary>
@@ -56,14 +65,18 @@ internal sealed class CheckInHandler(ICheckInEventAuthority authority, CheckInSe
     public IReadOnlyCollection<string> PostbackPrefixes { get; } = Array.AsReadOnly(new[] { "action=attend" });
 
     /// <summary>僅命中已知操作，讀取 JSON 不觸及資料庫或 LINE。</summary>
-    public bool CanHandle(WebhookEnvelope envelope) => ReadCommand(envelope.Event) is not Command.None;
+    public bool CanHandle(WebhookEnvelope envelope)
+    {
+        var command = ReadCommand(envelope.Event, out _);
+        return command != Command.None && (command != Command.Prayer || prayer is not null);
+    }
 
     /// <summary>已授權的精確簽到走同一 Core，Reply 只向本事件，並等待傳輸完成。</summary>
     public async ValueTask HandleAsync(WebhookEnvelope envelope, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var command = ReadCommand(envelope.Event);
-        if (command == Command.None || envelope.ReplyToken is null ||
+        var command = ReadCommand(envelope.Event, out var prayerBody);
+        if (command == Command.None || command == Command.Prayer && prayer is null || envelope.ReplyToken is null ||
             !envelope.Event.TryGetProperty("source", out var source) || ReadString(source, "type") != "user" ||
             ReadString(source, "userId") is not { Length: 33 } subject || subject[0] != 'U' ||
             subject.Skip(1).Any(c => c is not (>= '0' and <= '9' or >= 'a' and <= 'f')))
@@ -73,7 +86,20 @@ internal sealed class CheckInHandler(ICheckInEventAuthority authority, CheckInSe
             return;
 
         CheckInReply reply;
-        if (command == Command.Prompt)
+        if (command == Command.Prayer && prayer is not null && prayerBody is not null)
+        {
+            reply = CheckInReply.PrayerUseForm;
+            if (FitsPrayerText(prayerBody))
+            {
+                // 原簽章事件在改綁或換教會後仍是同一操作。持久服務須拒絕以相同鍵改寫既有範圍。
+                var operation = DeterministicGuid.Create("Gs2.Prayer.Webhook.v1",
+                    member.Scope.OrganizationId, envelope.ChannelId, envelope.WebhookEventId);
+                await prayer.SubmitAsync(member.Scope, member.ContactId, operation, prayerBody, cancellationToken)
+                    .ConfigureAwait(false);
+                reply = CheckInReply.PrayerReceived;
+            }
+        }
+        else if (command == Command.Prompt)
             reply = CheckInReply.Prompt;
         else if (command == Command.SmallGroup && member.GroupId is null)
             reply = CheckInReply.NoGroup;
@@ -95,16 +121,27 @@ internal sealed class CheckInHandler(ICheckInEventAuthority authority, CheckInSe
     }
 
     /// <summary>僅接受完整合法的兩種輸入形狀與固定動作，不修剪、不猜聚會。</summary>
-    private static Command ReadCommand(JsonElement value)
+    private static Command ReadCommand(JsonElement value, out string? prayerBody)
     {
+        prayerBody = null;
         var type = ReadString(value, "type");
         if (type == "message" && value.TryGetProperty("message", out var message) && ReadString(message, "type") == "text")
-            return ReadString(message, "text") switch
+        {
+            var text = ReadString(message, "text");
+            const string prayerPrefix = "代禱：";
+            if (text is not null && text.StartsWith(prayerPrefix, StringComparison.Ordinal))
+            {
+                prayerBody = text[prayerPrefix.Length..].Trim();
+                return prayerBody.Length == 0 ? Command.None : Command.Prayer;
+            }
+
+            return text switch
             {
                 "主日出席" => Command.Sunday,
                 "小組出席" => Command.SmallGroup,
                 _ => Command.None
             };
+        }
         if (type == "postback" && value.TryGetProperty("postback", out var postback))
             return ReadString(postback, "data") switch
             {
@@ -115,6 +152,17 @@ internal sealed class CheckInHandler(ICheckInEventAuthority authority, CheckInSe
                 _ => Command.None
             };
         return Command.None;
+    }
+
+    /// <summary>以 Unicode 文字元素判斷 500 字，另遵循 Core 的 UTF-16 大小上限。</summary>
+    private static bool FitsPrayerText(string body)
+    {
+        if (body.Length > 2000)
+            return false;
+        var remaining = body.AsSpan();
+        for (var count = 0; count < 500 && !remaining.IsEmpty; count++)
+            remaining = remaining[StringInfo.GetNextTextElementLength(remaining)..];
+        return remaining.IsEmpty;
     }
 
     /// <summary>巢狀物件掃描有界，任何影響分類或身分的欄位只接受唯一有效字串。</summary>
@@ -151,6 +199,8 @@ internal sealed class CheckInHandler(ICheckInEventAuthority authority, CheckInSe
         /// <summary>明確小組簽到。</summary>
         SmallGroup,
         /// <summary>明確禱告會簽到。</summary>
-        PrayerMeeting
+        PrayerMeeting,
+        /// <summary>有正文的固定代禱文字指令，不寫出席紀錄。</summary>
+        Prayer
     }
 }

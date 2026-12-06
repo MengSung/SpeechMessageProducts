@@ -3,7 +3,7 @@
 目的與定位：驗證 G2-1 出席簽到的已驗事件 handler，分開宮格選擇、完整關鍵字及拒絕。
 主要功能與流程：合成事件不開 LINE 或網站，使用有限記憶體正式鍵儲存測試重送、會友範圍及 Reply。
 使用邊界與維護：JsonDocument 由案例擁有，WebhookEnvelope 僅保存一次事件快照，無使用者狀態或背景程序。
-以二十筆合成投遞驗完整 await Reply 的本機延遲，並核對部分關鍵字零寫入。第二輪保留現場量測。
+以二十筆合成投遞驗完整 await Reply 的本機延遲，並核對部分關鍵字零寫入。代禱測原事件鍵、超過限額及缺寫入器。第二輪保留現場量測。
 */
 using System.Diagnostics;
 using System.Text.Json;
@@ -64,6 +64,45 @@ public sealed class CheckInHandlerTests
         Assert.True(samples.Order().ElementAt(18) < TimeSpan.FromSeconds(2));
     }
 
+    /// <summary>代禱的重送必須帶同一訊息作業鍵。超長或空白不交交易，也不污染簽到資料。</summary>
+    [Fact]
+    public async Task Prayer_OriginalEventDeduplicatesAndLongTextUsesForm()
+    {
+        var fixture = new Fixture();
+        var original = Text("代禱：同行與平安", "evt-prayer");
+        Assert.True(fixture.Handler.CanHandle(original));
+        await fixture.Handler.HandleAsync(original, default);
+        await fixture.Handler.HandleAsync(original, default);
+        await fixture.Handler.HandleAsync(Text("代禱：" + new string('願', 501), "evt-long-prayer"), default);
+        await fixture.Handler.HandleAsync(Text("代禱：　", "evt-empty-prayer"), default);
+        await fixture.Handler.HandleAsync(Text("想代禱：同行", "evt-unrelated"), default);
+
+        Assert.Equal(new[] { CheckInReply.PrayerReceived, CheckInReply.PrayerReceived, CheckInReply.PrayerUseForm }, fixture.Replies);
+        Assert.Equal(2, fixture.Submissions.Count);
+        Assert.NotEqual(Guid.Empty, fixture.Submissions[0].OperationId);
+        Assert.Equal(fixture.Submissions[0].OperationId, fixture.Submissions[1].OperationId);
+        Assert.All(fixture.Submissions, item =>
+        {
+            Assert.Equal(fixture.Scope, item.Scope);
+            Assert.Equal(fixture.Contact, item.ContactId);
+            Assert.Equal("同行與平安", item.Body);
+        });
+        Assert.Empty(await fixture.Store.ReadWeekAsync(fixture.Scope, new DateTime(2026, 12, 6), null, null, default));
+    }
+
+    /// <summary>未配置專用交易時完全不分派代禱，也不要求讀會友或提供成功回覆。</summary>
+    [Fact]
+    public async Task Prayer_NoWriterDoesNotReadOrReply()
+    {
+        var fixture = new Fixture(prayerEnabled: false);
+        var envelope = Text("代禱：同行", "evt-no-prayer-store");
+        Assert.False(fixture.Handler.CanHandle(envelope));
+        await fixture.Handler.HandleAsync(envelope, default);
+        Assert.Equal(0, fixture.Reads);
+        Assert.Empty(fixture.Submissions);
+        Assert.Empty(fixture.Replies);
+    }
+
     /// <summary>建立合成文字事件，交事件邊界複製且歸還來源 JsonDocument。</summary>
     private static WebhookEnvelope Text(string text, string id) => Event(new
     {
@@ -88,7 +127,7 @@ public sealed class CheckInHandlerTests
     }
 
     /// <summary>同案唯一時間、權威、教會與儲存；全部回覆已 await，沒有背景或外部連線。</summary>
-    private sealed class Fixture : ICheckInEventAuthority, ICheckInReplySender, IClock
+    private sealed class Fixture : ICheckInEventAuthority, ICheckInReplySender, IClock, IPrayerSubmissionWriter
     {
         /// <summary>虛擬正式教會範圍。</summary>
         public AttendanceScope Scope { get; } = new(Guid.NewGuid(), Guid.NewGuid());
@@ -108,7 +147,25 @@ public sealed class CheckInHandlerTests
         public CheckInHandler Handler { get; }
 
         /// <summary>建立合成 handler，所有依賴屬本案例。</summary>
-        public Fixture() => Handler = new CheckInHandler(this, new CheckInService(new ChurchClock(this), Store), this);
+        public Fixture(bool prayerEnabled = true)
+        {
+            var clock = new ChurchClock(this);
+            Handler = new CheckInHandler(this, new CheckInService(clock, Store), this,
+                prayerEnabled ? new PrayerService(clock, this) : null);
+        }
+
+        /// <summary>保留各次合成的委派以便比對重送的固定鍵，資料只在本案例存活。</summary>
+        public List<PrayerSubmission> Submissions { get; } = [];
+
+        /// <summary>已見過相同原操作即回假，並確認滑動時間窗由伺服器時鐘傳入。</summary>
+        public Task<bool> TrySubmitAsync(PrayerSubmission submission, DateTimeOffset replayFromUtc, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            Assert.Equal(UtcNow.AddMinutes(-10), replayFromUtc);
+            var fresh = Submissions.All(item => item.OperationId != submission.OperationId);
+            Submissions.Add(submission);
+            return Task.FromResult(fresh);
+        }
 
         /// <summary>以固定已確認的正式教會與同 Channel 會友回應當次授權要求。</summary>
         public ValueTask<CheckInMember?> ResolveAsync(WebhookEnvelope envelope, string subject, CancellationToken ct)

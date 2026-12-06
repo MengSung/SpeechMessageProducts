@@ -1,0 +1,71 @@
+<!doctype html>
+<!--
+檔案整體說明
+目的與定位：好牧人 2.0 的 G2-1 教會日常 LIFF 頁面，提供代禱與已授權小組長的出席代登。
+主要功能與流程：官方 LIFF SDK 與共用路由工具初始化，控制器依權威目錄決定是否顯示代登選項。
+代禱由同一頁面提供原案續送按鈕，所有回饋為固定文字。欄位本身沒有原生送出的名稱。
+使用邊界與維護：靜態頁面不提供授權或保留輸入。個資由控制器在完成、失去權限或離頁時清理。
+離線合成驗證控制項及狀態；LINE 手機與正式來源讀回依工作包驗收。
+-->
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>教會日常｜好牧人</title>
+    <link rel="stylesheet" href="/liff/admin/settings.css">
+    <style>
+        #daily-prayer-body, #daily-proxy-sunday {
+            width: 100%;
+            min-width: 0;
+            padding: .5rem .65rem;
+            border: 1px solid #66776e;
+            border-radius: 6px;
+            background: #fff;
+            color: inherit;
+            font: inherit;
+        }
+        #daily-prayer-body { resize: vertical; }
+    </style>
+    <script defer src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+    <script defer src="/liff/liff-router.js"></script>
+    <script defer src="/liff/daily/daily.js"></script>
+</head>
+<body>
+    <header class="top"><div class="shell">好牧人</div></header>
+    <main class="shell">
+        <h1>教會日常</h1>
+        <p id="daily-status" class="settings-feedback" role="status">正在準備教會日常…</p>
+        <button id="daily-login" type="button" hidden>登入 LINE</button>
+        <div id="daily-operations" hidden>
+            <section aria-labelledby="daily-prayer-title">
+                <h2 id="daily-prayer-title">代禱</h2>
+                <form id="daily-prayer-form" method="post" autocomplete="off">
+                    <label class="field" for="daily-prayer-body">代禱內容
+                        <textarea id="daily-prayer-body" rows="5" maxlength="2000" required spellcheck="false"></textarea>
+                    </label>
+                    <div class="actions">
+                        <button id="daily-prayer-submit" type="submit">送出代禱</button>
+                        <button id="daily-prayer-retry" type="button" class="secondary" hidden>重送原代禱</button>
+                    </div>
+                </form>
+                <p id="daily-prayer-status" class="settings-feedback" role="status"></p>
+            </section>
+            <section aria-labelledby="daily-proxy-title">
+                <h2 id="daily-proxy-title">小組出席代登</h2>
+                <form id="daily-proxy-form" method="post" autocomplete="off" hidden>
+                    <label class="field" for="daily-proxy-contact">小組成員
+                        <select id="daily-proxy-contact" required></select>
+                    </label>
+                    <label class="field" for="daily-proxy-sunday">出席週的星期日
+                        <input id="daily-proxy-sunday" type="date" required>
+                    </label>
+                    <button id="daily-proxy-submit" type="submit">登記出席</button>
+                </form>
+                <p id="daily-proxy-status" class="settings-feedback" role="status"></p>
+            </section>
+        </div>
+        <noscript>請啟用 JavaScript 後重新開啟。</noscript>
+    </main>
+</body>
+</html>

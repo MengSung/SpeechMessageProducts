@@ -68,6 +68,29 @@ internal static class LaneBComposition
     {
         ArgumentNullException.ThrowIfNull(builder);
         T01SiteProbe.AddIfEnabled(builder);
+        if (builder.Services.Any(item => item.ServiceType == typeof(SchedulingOptions)) &&
+            builder.Services.Any(item => item.ServiceType == typeof(LiffOptions)) &&
+            builder.Services.Any(item => item.ServiceType == typeof(IDataverseConnectionManager)) &&
+            builder.Services.Any(item => item.ServiceType == typeof(ICurrentTenantSelectionStore)))
+        {
+            builder.Services.TryAddScoped<MenuJobChannelAuthority>();
+            builder.Services.TryAddScoped<ICheckInEventAuthority, D365CheckInEventAuthority>();
+        }
+
+        if (builder.Services.Any(item => item.ServiceType == typeof(IPrayerSubmissionWriter)) &&
+            builder.Services.Any(item => item.ServiceType == typeof(IChurchClock)) &&
+            builder.Services.Any(item => item.ServiceType == typeof(SchedulingOptions)) &&
+            builder.Services.Any(item => item.ServiceType == typeof(LiffOptions)))
+        {
+            builder.Services.AddDataProtection();
+            builder.Services.TryAddSingleton(provider => new DailyPrayerTickets(
+                provider.GetRequiredService<IDataProtectionProvider>(),
+                provider.GetRequiredService<SchedulingOptions>().OrganizationId,
+                provider.GetRequiredService<LiffOptions>().MessagingChannelKey));
+            builder.Services.TryAddScoped<PrayerService>();
+        }
+
+        // 讀取權威可以先接好。站內交易擁有者尚未接入時，簽到分派仍保持停用。
         if (builder.Services.Any(item => item.ServiceType == typeof(ICheckInEventAuthority)) &&
             builder.Services.Any(item => item.ServiceType == typeof(IAttendanceWriter)) &&
             builder.Services.Any(item => item.ServiceType == typeof(IChurchClock)))
@@ -90,7 +113,9 @@ internal static class LaneBComposition
                 builder.Services.TryAddScoped<CheckInService>();
                 builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<IChurchMessageHandler, CheckInHandler>());
             }
-        }        builder.Services.AddOptions<MenuSetBudgetOptions>()
+        }
+
+        builder.Services.AddOptions<MenuSetBudgetOptions>()
             .BindConfiguration(MenuSetBudgetOptions.SectionName)
             .Validate(options => options.IsValid(), "GoodShepherd2 Lane B menu budget settings are invalid.")
             .ValidateOnStart();
@@ -419,6 +444,7 @@ internal static class LaneBComposition
         SettingsEndpoints.MapEndpoints(endpoints);
         LogoUploadEndpoints.MapEndpoints(endpoints);
         RegisterEndpoints.MapEndpoints(endpoints);
+        DailyEndpoints.MapEndpoints(endpoints);
         BulletinReadEndpoints.MapEndpoints(endpoints);
         BulletinAdminEndpoints.MapEndpoints(endpoints);
     }
