@@ -1,0 +1,12 @@
+{
+  "id": "gs2-r1-g2-1",
+  "title": "好牧人 2.0 G2-1 主日與小組出席",
+  "status": "completed",
+  "complexity": "L",
+  "risk": "high",
+  "domain": "backend",
+  "currentPhase": "completed",
+  "nextAction": "第一輪自動驗收結案，正式交易、實機與外審列第二輪。",
+  "createdAt": "2026-12-06T17:39:09+08:00",
+  "branch": "gs2/lane-b"
+}
