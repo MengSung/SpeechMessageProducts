@@ -3,7 +3,7 @@
 目的與定位：G5-4 Pilot 先備的監控重試與保留排程登記契約測試。
 主要功能與流程：最小 Kestrel 主機以 loopback 映射真正的就緒端點，固定核准本機來源，並只注入四個合成探針。
 首個探針保留就緒槽，離線監控替身取得 503 busy 及 Retry-After 後才按所宣告間隔續查；永久的探針失敗不重試。
-另一案使用已核定的草稿過期登記碼與無連線 F4 替身，核對正式工作鍵、週期與部署範圍。
+非核定 TCP peer 不得借用探針。草稿過期驗收以無連線 F4 替身核對正式工作鍵、週期與部署範圍。
 使用邊界與維護：測試 owner 持有本機 HTTP 監聽、診斷設定與等待來源，所有請求均等待完成，finally 先放行探針
 並排空，接著停止 Host、處置 client 與容器，最後刪除本案專屬暫存目錄。本測試只證明本機接縫，不連正式監控、
 D365、LINE 或 SQL，不宣稱任何保留清理已在實機排程。
@@ -48,7 +48,7 @@ public sealed class PilotOperationalContractTests
             return true;
         }, async (client, ct) =>
         {
-            using var probe = client.GetAsync(ReadyUri, ct);
+            var probe = client.GetAsync(ReadyUri, ct);
             Task<MonitorResult>? monitoring = null;
             try
             {
@@ -63,8 +63,7 @@ public sealed class PilotOperationalContractTests
                 Assert.False(monitoring.IsCompleted);
                 Assert.Equal(1, Volatile.Read(ref probeCalls));
                 released.TrySetResult();
-                using var first = await probe;
-                Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await probe).StatusCode);
                 allowNextAttempt.TrySetResult();
                 Assert.Equal(new MonitorResult(HttpStatusCode.OK, 2), await monitoring);
                 Assert.Equal(2, Volatile.Read(ref probeCalls));
@@ -89,6 +88,28 @@ public sealed class PilotOperationalContractTests
                 throw new InvalidOperationException("一般故障不能進入忙碌重試。"), ct);
             Assert.Equal(new MonitorResult(HttpStatusCode.ServiceUnavailable, 1), outcome);
         });
+    }
+
+    /// <summary>透過真 HTTP 驗未核定來源在執行探針前拒絕，存活端點繼續回覆。</summary>
+    [Fact]
+    public async Task Ready_UnapprovedPeerNeverStartsReadinessProbes()
+    {
+        var probeCalls = 0;
+        await WithLocalReadyAsync(_ =>
+        {
+            Interlocked.Increment(ref probeCalls);
+            return Task.FromResult(true);
+        }, async (client, ct) =>
+        {
+            using var ready = await client.GetAsync(ReadyUri, ct);
+            Assert.Equal(HttpStatusCode.Forbidden, ready.StatusCode);
+            Assert.True(ready.Headers.CacheControl?.NoStore);
+            Assert.Null(ready.Headers.RetryAfter);
+            Assert.Empty(await ready.Content.ReadAsStringAsync(ct));
+            using var live = await client.GetAsync(new Uri("/health/live", UriKind.Relative), ct);
+            Assert.Equal(HttpStatusCode.OK, live.StatusCode);
+            Assert.Equal(0, Volatile.Read(ref probeCalls));
+        }, allowedSource: "192.0.2.8");
     }
 
     /// <summary>真草稿 hosted service 的開始只提交一筆固定 F4 週期；停止不新增工作，無真 SQL。</summary>
@@ -134,7 +155,7 @@ public sealed class PilotOperationalContractTests
 
     /// <summary>實際監聽僅位於 loopback 隨機埠。組合根刻意只註冊就緒 owner、允許本機的政策和合成 probes。</summary>
     private static async Task WithLocalReadyAsync(Func<CancellationToken, Task<bool>> probe,
-        Func<HttpClient, CancellationToken, Task> action)
+        Func<HttpClient, CancellationToken, Task> action, string allowedSource = "127.0.0.1")
     {
         var directory = Directory.CreateTempSubdirectory("gs2-pilot-health-").FullName;
         try
@@ -143,7 +164,7 @@ public sealed class PilotOperationalContractTests
             builder.Configuration.Sources.Clear();
             builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["ReadyMonitoring:AllowedSources:0"] = "127.0.0.1"
+                ["ReadyMonitoring:AllowedSources:0"] = allowedSource
             });
             builder.WebHost.UseUrls("http://127.0.0.1:0");
             builder.Services.AddSingleton(new ReadySourcePolicy(builder.Configuration));
