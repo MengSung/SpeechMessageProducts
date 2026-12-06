@@ -1,0 +1,12 @@
+{
+  "id": "gs2-r1-g4-5",
+  "title": "好牧人 2.0 G4-5 電子發票",
+  "status": "in_progress",
+  "complexity": "L",
+  "risk": "high",
+  "domain": "backend",
+  "currentPhase": "review",
+  "nextAction": "驗證 Host 拒絕正式平台及整合版守門，等線 A 同交易已入帳事件、線 C 帳期及 E0。外部雙模型審查因供應商額度不足未完成。",
+  "createdAt": "2026-12-06T19:30:40.8481505+08:00",
+  "branch": "gs2/lane-b"
+}

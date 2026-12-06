@@ -1,0 +1,63 @@
+/*
+檔案整體說明
+目的與定位：G4-5 只在已核對 E0 測試組態、同交易付款來源與共通發票持久擁有者就緒時接上帳期開立橋。
+主要功能與流程：驗固定部署端點，不接受已知正式主機、無法核對的模式、根端點混用或帶憑證的位置。
+轉接由既有帳務 outbox 明確註冊 scoped adapter。通知先交 G4-5 Core 重查原入帳與原帳期，尚未完成就保留原事件。
+使用邊界與維護：此模組不直接儲存金鑰、申請 E0 或建立 LINE、付款、財政部 HTTP 連線。只借用本次 Host
+資料與既有共通發票擁有者，不保存原帳單、聯絡資訊、工作佇列或 request 狀態。真正未知沿原鍵查回。
+沒有核定測試端點時功能保持關閉，正式財政部網址出現在發票組態時啟動失敗。離線測試使用非實機 synthetic endpoint。
+*/
+using SpeechMessage.Scheduling;
+using SpeechMessageProducts.GoodShepherd.Core.InvoiceBridge;
+
+namespace SpeechMessageProducts.GoodShepherd2.Web.Invoice;
+
+/// <summary>固定測試組合，不接受任何工作 payload 覆蓋測試平台或自行變更發票 owner。</summary>
+internal static class InvoiceHosting
+{
+    /// <summary>按既有主機組態拒絕正式 URI，僅在權威接口齊全時註冊單次投遞接點。</summary>
+    internal static void Add(WebApplicationBuilder builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        var section = builder.Configuration.GetSection("Invoicing");
+        var selected = section["PlatformApi:TestEndpoint"];
+        var issuing = section["GoodShepherd2:TestEndpoint"];
+        if (selected is not null)
+            _ = ValidateTestEndpoint(selected);
+        if (issuing is not null)
+            _ = ValidateTestEndpoint(issuing);
+
+        if (!section.GetValue<bool>("GoodShepherd2:Enabled"))
+            return;
+        if (issuing is null || !section.GetValue<bool>("GoodShepherd2:E0Verified") ||
+            !section.GetValue<bool>("GoodShepherd2:TestNumberRangesOnly"))
+            throw new InvalidOperationException("好牧人發票只接受完成 E0 且明確限用測試字軌的部署。");
+
+        var services = builder.Services;
+        bool Has<T>() => services.Any(item => item.ServiceType == typeof(T));
+        if (!Has<SchedulingOptions>() || !Has<IBillingInvoiceAuthority>() || !Has<IBillingInvoiceLedger>() ||
+            !Has<IBillingInvoiceStatusStore>())
+            throw new InvalidOperationException("好牧人發票缺少正式帳期、同交易原付款或共通發票擁有者。");
+
+        services.AddScoped<InvoiceStatusWriter>();
+        services.AddScoped(provider => new InvoiceIssueHandler(provider.GetRequiredService<SchedulingOptions>().OrganizationId,
+            provider.GetRequiredService<IBillingInvoiceAuthority>(), provider.GetRequiredService<IBillingInvoiceLedger>(),
+            provider.GetRequiredService<InvoiceStatusWriter>()));
+    }
+
+    /// <summary>只接受固定 HTTPS DNS 且無認證文字的已核定測試網址，正式與曖昧主機一律啟動拒絕。</summary>
+    internal static Uri ValidateTestEndpoint(string configured)
+    {
+        if (!Uri.TryCreate(configured, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps ||
+            !uri.IsDefaultPort || uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0 ||
+            uri.HostNameType != UriHostNameType.Dns)
+            throw new InvalidOperationException("好牧人發票需要核對的 HTTPS 測試端點。");
+
+        var host = uri.IdnHost.TrimEnd('.');
+        if (host.Equals("www-vc.einvoice.nat.gov.tw", StringComparison.OrdinalIgnoreCase) ||
+            host.Equals("einvoice.nat.gov.tw", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("好牧人發票部署拒絕正式財政部平台。");
+
+        return uri;
+    }
+}
