@@ -91,10 +91,12 @@ internal static class F12ReservationSchema
                 Time("new_lastutc", "最後權威時間", true), Time("new_expiresutc", "保留到期時間", true),
                 Text("new_accountguid", "原帳戶正式識別", 32, false),
                 Text("new_accountversion", "原帳戶版次", 128, false),
+                Number("new_accounttestflag", "原帳戶測試狀態", false, 1),
                 Text("new_createoperation", "原建戶作業", 32, false),
                 Number("new_createexpectedgeneration", "建戶原請求世代", false),
                 Text("new_confirmoperation", "原確認作業", 32, false),
                 Number("new_confirmexpectedgeneration", "確認原請求世代", false),
+                Number("new_confirmgeneration", "原確認提交世代", false),
                 Text("new_receiptguid", "確認回執識別", 32, false),
                 Time("new_confirmedutc", "確認提交權威時間", false),
                 Text("new_cleanupoperation", "原清理作業", 32, false),
@@ -126,8 +128,8 @@ internal static class F12ReservationSchema
         new() { LogicalName = name, DisplayName = label, Type = "string", MaxLength = length, Required = required, Phase = 9 };
 
     /// <summary>世代由 CAS 遞增，僅允許非負整數。</summary>
-    private static SchemaField Number(string name, string label, bool required = true) =>
-        new() { LogicalName = name, DisplayName = label, Type = "integer", Minimum = 0, Maximum = int.MaxValue,
+    private static SchemaField Number(string name, string label, bool required = true, int maximum = int.MaxValue) =>
+        new() { LogicalName = name, DisplayName = label, Type = "integer", Minimum = 0, Maximum = maximum,
             Required = required, Phase = 9 };
 
     /// <summary>同一權威資料使用 SDK 支援的 UTC 日期時間欄。</summary>
