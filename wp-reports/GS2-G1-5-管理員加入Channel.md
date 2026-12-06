@@ -171,3 +171,5 @@
 CX-024 待共用原事件交易審查、採用與正式接線。CX-026 已核對離線證據，待發布、正式讀回及有效權限。T00、T01 原圖／預覽／官方加好友映射、有效 F8、簽章兌換及手機驗收待補。 外部雙模型審查因供應商額度不足未完成。
 
 回執 `G1-5/cx032-lane-a-gate-20261206-085847/verification.json`，SHA-256 `E7730C2694C812FD0B1EBDA3EB6ABB33AA3014DB0B31EAAA9A895B0A9928772C`。
+
+- 2026-12-06 09:24 Asia/Taipei (UTC+08:00)｜CX-033／GS2-A-CX007-LANEA-DEPLOY-001。接線 C GS2-C-CX007-CONFIG-READBACK-001，已證實現行 Release 的線 A 公開組態差異會觸發原部署守門。待核定測試部署方向。CX-024 共用交易、CX-026 結構讀回及有效權限、T01 公開素材與 T00 前置分別沿原單。 回執 `G1-3/cx007-public-config-identity-20261206-092119/public-config-identity.json`，SHA-256 `DF5E3779B69AADED4DDDEB6FCE727DEC7CC34C9FCADD5D3CBECAB9E9C5832DE7`。

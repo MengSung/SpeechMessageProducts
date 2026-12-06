@@ -116,3 +116,5 @@
 沿用 goodshepherd20 送件、替代鍵拒重與精確清理的既有實機回執。CX-006 仍待 T00 與官方 Webhook、A0 讀回。 外部雙模型審查因供應商額度不足未完成。
 
 回執 `G1-5/cx032-lane-a-gate-20261206-085847/verification.json`，SHA-256 `E7730C2694C812FD0B1EBDA3EB6ABB33AA3014DB0B31EAAA9A895B0A9928772C`。
+
+- 2026-12-06 09:24 Asia/Taipei (UTC+08:00)｜CX-033／GS2-A-CX007-LANEA-DEPLOY-001。已對照 d26d21cfd 與 8498e62de 的 Program、SpeechMessage Webhook 模組及 SpeechMessage LIFF 靜態入口。這些入口來源相同。仍須等 CX-006 的 T00 就緒通知，核對當輪的實際組態與官方 Webhook，再讀回 A0。現有 goodshepherd20 送件、雙鍵拒重及清理回執繼續適用。 回執 `G1-3/cx007-public-config-identity-20261206-092119/public-config-identity.json`，SHA-256 `DF5E3779B69AADED4DDDEB6FCE727DEC7CC34C9FCADD5D3CBECAB9E9C5832DE7`。
