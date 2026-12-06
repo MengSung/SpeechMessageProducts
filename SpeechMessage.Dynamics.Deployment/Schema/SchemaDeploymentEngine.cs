@@ -114,7 +114,7 @@ internal sealed class SchemaDeploymentEngine
         G1BindingInvitePhase.RejectAuditRepair(definition);
         if (definition.PhaseScope == G3ProductPhase.Option)
             throw new InvalidDataException("G3 phase cannot use the legacy audit completion command.");
-        RejectG4Write(definition);
+        RejectReadOnlyCandidateWrite(definition);
         SchemaPlanner.ValidatePlan(original, definition, before, catalog);
         var current = SchemaMetadata.Read(service, target, cancellationToken);
         if (current.OrganizationId != before.OrganizationId) throw new InvalidDataException("Creation evidence belongs to another server organization.");
@@ -238,7 +238,7 @@ internal sealed class SchemaDeploymentEngine
     {
         if (definition.PhaseScope == F12ReservationSchema.Option)
             throw new InvalidDataException("F12 reservation schema is read-only until the action and write guards are proven.");
-        RejectG4Write(definition);
+        RejectReadOnlyCandidateWrite(definition);
         return ApplyCore(plan, definition, continuationJournal, cancellationToken);
     }
 
@@ -692,11 +692,13 @@ internal sealed class SchemaDeploymentEngine
             throw new InvalidDataException("Planned account/contact lookup requires explicit Cascade merge.");
     }
 
-    /// <summary>G4 候選即使持有計畫，也不能進入套用或查閱稽核補正的 SDK 路徑。</summary>
-    private static void RejectG4Write(SchemaDefinition definition)
+    /// <summary>G4 與 G5 候選即使持有計畫，也不能進入套用或查閱稽核補正的 SDK 路徑。</summary>
+    private static void RejectReadOnlyCandidateWrite(SchemaDefinition definition)
     {
         if (definition.PhaseScope is G4ProductPhase.PlatformScope or G4ProductPhase.LifecycleScope)
             throw new InvalidDataException("G4 phase 12 remains a read-only candidate.");
+        if (definition.PhaseScope == G5ProductPhase.Option)
+            throw new InvalidDataException("G5 product schema remains a read-only candidate.");
     }
 
     /// <summary>依已驗證定義建構純 SDK 欄位。保留實體預設與核定的單欄稽核要求，不取用服務或修改既有欄位。</summary>

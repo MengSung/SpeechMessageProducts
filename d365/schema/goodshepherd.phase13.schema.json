@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "activePhase": 13,
+  "solution": "SpeechMessageCore",
+  "publisher": "SpeechMessagePublisher",
+  "prefix": "new",
+  "entities": [
+    {
+      "logicalName": "new_survey",
+      "displayName": "教會問卷",
+      "pluralName": "教會問卷",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "primaryName": "new_name",
+      "fields": [
+        { "logicalName": "new_name", "displayName": "問卷名稱", "type": "string", "phase": 13, "maxLength": 100, "required": true },
+        { "logicalName": "new_tenantid", "displayName": "教會", "type": "lookup", "phase": 13, "target": "account", "cascadeMerge": "Cascade", "required": true },
+        { "logicalName": "new_code", "displayName": "問卷代碼", "type": "string", "phase": 13, "maxLength": 50, "required": true },
+        { "logicalName": "new_surveystatus", "displayName": "問卷狀態", "type": "choice", "phase": 13, "options": [{ "value": 100000000, "label": "草稿" }, { "value": 100000001, "label": "開放" }, { "value": 100000002, "label": "關閉" }] },
+        { "logicalName": "new_openson", "displayName": "開放時間", "type": "datetime", "phase": 13, "behavior": "UserLocal", "format": "DateAndTime" },
+        { "logicalName": "new_closeson", "displayName": "關閉時間", "type": "datetime", "phase": 13, "behavior": "UserLocal", "format": "DateAndTime" },
+        { "logicalName": "new_minimumresponses", "displayName": "顯示所需最低回覆數", "type": "integer", "phase": 13, "minimum": 5, "maximum": 2147483647 }
+      ],
+      "keys": [{ "logicalName": "new_ak_survey", "attributes": ["new_tenantid", "new_code"] }]
+    },
+    {
+      "logicalName": "new_surveyanswer",
+      "displayName": "匿名問卷答案",
+      "pluralName": "匿名問卷答案",
+      "isNew": true,
+      "ownershipType": "OrganizationOwned",
+      "audit": false,
+      "primaryName": "new_name",
+      "fields": [
+        { "logicalName": "new_name", "displayName": "系統固定名稱", "type": "string", "phase": 13, "maxLength": 100, "required": true },
+        { "logicalName": "new_surveyid", "displayName": "問卷", "type": "lookup", "phase": 13, "target": "new_survey", "cascadeMerge": "NoCascade", "required": true },
+        { "logicalName": "new_responsetoken", "displayName": "匿名一次性識別", "type": "string", "phase": 13, "maxLength": 64, "required": true },
+        { "logicalName": "new_weekkey", "displayName": "回覆週鍵", "type": "string", "phase": 13, "maxLength": 8 },
+        { "logicalName": "new_groupbucket", "displayName": "匿名區域", "type": "string", "phase": 13, "maxLength": 50 },
+        { "logicalName": "new_answers", "displayName": "匿名作答", "type": "memo", "phase": 13, "maxLength": 2000, "secured": true }
+      ],
+      "keys": [{ "logicalName": "new_ak_surveyanswer", "attributes": ["new_surveyid", "new_responsetoken"] }]
+    },
+    {
+      "logicalName": "new_surveyhandraise",
+      "displayName": "問卷具名舉手",
+      "pluralName": "問卷具名舉手",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "primaryName": "new_name",
+      "fields": [
+        { "logicalName": "new_name", "displayName": "系統名稱", "type": "string", "phase": 13, "maxLength": 100, "required": true },
+        { "logicalName": "new_tenantid", "displayName": "教會", "type": "lookup", "phase": 13, "target": "account", "cascadeMerge": "Cascade", "required": true },
+        { "logicalName": "new_surveyid", "displayName": "問卷", "type": "lookup", "phase": 13, "target": "new_survey", "cascadeMerge": "NoCascade", "required": true },
+        { "logicalName": "new_contactid", "displayName": "舉手會友", "type": "lookup", "phase": 13, "target": "contact", "cascadeMerge": "Cascade", "required": true },
+        { "logicalName": "new_item", "displayName": "舉手事項", "type": "choice", "phase": 13, "required": true, "options": [{ "value": 100000000, "label": "需要關懷" }, { "value": 100000001, "label": "願意服事" }, { "value": 100000002, "label": "想加入小組" }, { "value": 100000003, "label": "其他" }] },
+        { "logicalName": "new_raisedon", "displayName": "舉手時間", "type": "datetime", "phase": 13, "behavior": "UserLocal", "format": "DateAndTime" }
+      ],
+      "keys": [{ "logicalName": "new_ak_surveyhandraise", "attributes": ["new_surveyid", "new_contactid", "new_item"] }]
+    }
+  ]
+}

@@ -155,7 +155,7 @@ internal static class UiViewDeployment
     /// <summary>已核定的結構批次只允許新增檢視與加入元件；既有檢視或根模式異動必須拒絕。</summary>
     internal static void RequireProductAddOnly(SchemaDefinition definition, UiViewPlan plan)
     {
-        if (definition.PhaseScope is G2ProductPhase.Option or G3ProductPhase.Option or G4ProductPhase.PlatformScope &&
+        if (definition.PhaseScope is G2ProductPhase.Option or G3ProductPhase.Option or G4ProductPhase.PlatformScope or G5ProductPhase.Option &&
             (plan.Views.Any(view => view.Id != Guid.Empty &&
                 (view.NeedsWrite || definition.PhaseScope == G3ProductPhase.Option && !view.Included)) ||
              plan.EntityShells.Any(shell => shell.NeedsInclude &&

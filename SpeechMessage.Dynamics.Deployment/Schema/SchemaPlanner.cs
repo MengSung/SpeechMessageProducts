@@ -17,6 +17,7 @@
  * G3 單次續作先重播原取樣完成收據及雙來源，另產生供規劃審閱的剩餘工作與未驗 UI 定義。
  * G3 實測欄觀察另保留原未完成狀態。當輪證據在原件核對後須再驗相同完整雙來源與五表 UI，才輸出可審閱剩餘計畫。
  * 固定續作須重驗原件與本輪雙來源後才重算剩餘計畫，普通 CLI 的依據及守門保持獨立。
+ * G5 問卷候選只針對同一測試複本與既有 G3/G4 先決條件，會拒絕匿名資料或其反向查閱漂移。
  * 維護驗證：SchemaPlannerTests逐一注入型別、長度、日期、安全、owner、audit、concurrency、key與managed衝突，並驗零差異、竄改與pending狀態。
  */
 using System;
@@ -177,6 +178,11 @@ internal static class SchemaPlanner
         if (definition.PhaseScope == G3ProductPhase.Option) G3ProductPhase.RequireBaseline(snapshot);
         if (definition.PhaseScope is G4ProductPhase.PlatformScope or G4ProductPhase.LifecycleScope)
             G4ProductPhase.RequireBaseline(definition, snapshot);
+        if (definition.PhaseScope == G5ProductPhase.Option)
+        {
+            SchemaFiles.Validate(definition);
+            G5ProductPhase.RequireBaseline(snapshot);
+        }
         if (definition.PhaseScope == G1SecondBatch.TrialStageOption) G1SecondBatch.RequireTrialStageBaseline(snapshot);
         if (definition.PhaseScope == G1BindingInvitePhase.Option) G1BindingInvitePhase.RequireBaseline(snapshot);
         if (createdUtc.Offset != TimeSpan.Zero || snapshot.OrganizationId == Guid.Empty

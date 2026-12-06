@@ -6,6 +6,7 @@
  * G2-0 完整批次只由固定產品清單顯式選取，獨立驗證作用階段、查閱目標、四新表與八既有表，沿用有界讀取與查核。
  * G3-0 與 G4-0 分別載入第 11、12 階段清單。G3 的續作計畫以同一有界檔案快照解析及雜湊。G4 帳務平台檔保留在平台資料夾，
  * 一般分層列舉忽略該指定檔，只有專用入場核對能載入。其產品生命週期清單與舊清單逐列比對既有標籤。
+ * G5-0 的第 13 階段同樣單獨載入，並再驗問卷匿名及專屬檢視。
  * 它把人工維護的 speechmessagecore.schema.json／審核過的 schema-plan.json 轉為可規劃的純值，
  * 並把完整 metadata 快照、計畫 JSON 與可閱讀摘要寫成可保留的本機證據；不連 D365、不執行部署。
  * SchemaDeploymentCli 負責路由、白名單與可信路徑，SchemaPlanner 負責即時組織差異與 plan 雜湊核對，
@@ -222,19 +223,28 @@ internal static class SchemaFiles
     /// 讀取固定第 11 階段清單和專屬檢視。舊版清單不得直接指定作用階段，
     /// 同一套有界路徑及嚴格 JSON 驗證在任何純值規劃或 SDK 讀取前完成。
     /// </summary>
-    internal static SchemaDefinition LoadG3ProductPhase(string repositoryRoot)
+    internal static SchemaDefinition LoadG3ProductPhase(string repositoryRoot) =>
+        LoadIsolatedProductPhase(repositoryRoot, "goodshepherd.phase11.schema.json", G3ProductPhase.Option, G3ProductPhase.ViewLayer);
+
+    /// <summary>第 13 階段只從固定檔案和專用檢視分組載入；標準產品清單不能提前載入匿名結構。</summary>
+    internal static SchemaDefinition LoadG5ProductPhase(string repositoryRoot) =>
+        LoadIsolatedProductPhase(repositoryRoot, "goodshepherd.phase13.schema.json", G5ProductPhase.Option, G5ProductPhase.ViewLayer);
+
+    /// <summary>組合專用階段的表與 UI。由部署器提供固定檔名；拒絕連結、內嵌覆寫及獨立分組的表單。</summary>
+    private static SchemaDefinition LoadIsolatedProductPhase(string repositoryRoot, string manifestName, string scope, string viewLayer)
     {
         var root = Path.Combine(repositoryRoot, "d365", "schema");
-        var path = Path.Combine(root, "goodshepherd.phase11.schema.json");
+        var path = Path.Combine(root, manifestName);
         var layerPath = Path.Combine(root, "layers.json");
         SchemaDeploymentCli.EnsureNoLinks(path);
         SchemaDeploymentCli.EnsureNoLinks(layerPath);
         var source = Read<SchemaDefinition>(path, 1_048_576);
         var layers = ReadLayerManifest(layerPath);
         if (source.PhaseScope is not null || source.Views is not { Count: 0 } ||
-            !layers.Views.TryGetValue(G3ProductPhase.ViewLayer, out var views))
-            throw new InvalidDataException("G3 tables and views require their fixed manifest entries.");
-        var definition = source with { PhaseScope = G3ProductPhase.Option, Views = views };
+            !layers.Views.TryGetValue(viewLayer, out var views) ||
+            scope == G5ProductPhase.Option && layers.Forms.ContainsKey(viewLayer))
+            throw new InvalidDataException("Scoped tables and views require their fixed manifest entries.");
+        var definition = source with { PhaseScope = scope, Views = views };
         Validate(definition);
         return definition;
     }
@@ -470,9 +480,11 @@ internal static class SchemaFiles
         var g3Product = definition.PhaseScope == G3ProductPhase.Option;
         var g4Platform = definition.PhaseScope == G4ProductPhase.PlatformScope;
         var g4Lifecycle = definition.PhaseScope == G4ProductPhase.LifecycleScope;
-        var maximumPhase = g4Platform || g4Lifecycle ? G4ProductPhase.Number :
+        var g5Product = definition.PhaseScope == G5ProductPhase.Option;
+        var maximumPhase = g5Product ? G5ProductPhase.Number :
+            g4Platform || g4Lifecycle ? G4ProductPhase.Number :
             g3Product ? G3ProductPhase.Number : SchemaDefinition.MaximumPhase;
-        if (definition.PhaseScope is not null && !g2Product && !g3Product && !g4Platform && !g4Lifecycle &&
+        if (definition.PhaseScope is not null && !g2Product && !g3Product && !g4Platform && !g4Lifecycle && !g5Product &&
             definition.PhaseScope is not (G1SecondBatch.Option or G1SecondBatch.TrialStageOption or G1BindingInvitePhase.Option or F12ReservationSchema.Option))
             throw new InvalidDataException("Unknown schema phase scope.");
         if (definition.PhaseScope == F12ReservationSchema.Option) F12ReservationSchema.RequireExactDefinition(definition);
@@ -500,7 +512,8 @@ internal static class SchemaFiles
                     || field.RequiresAudit && (definition.PhaseScope != G1BindingInvitePhase.Option ||
                         (entity.LogicalName, field.LogicalName) != (G1BindingInvitePhase.Contact, G1BindingInvitePhase.BindingField))
                     || g2Product && field.Phase != G2KeyColumnPhase.Number || g3Product && field.Phase != G3ProductPhase.Number
-                    || (g4Platform || g4Lifecycle) && field.Phase != G4ProductPhase.Number)
+                    || (g4Platform || g4Lifecycle) && field.Phase != G4ProductPhase.Number
+                    || g5Product && field.Phase != G5ProductPhase.Number)
                     throw new InvalidDataException("Invalid or duplicate schema field.");
                 ValidateField(field, g3Product || g4Platform);
             }
@@ -524,7 +537,8 @@ internal static class SchemaFiles
             foreach (var field in definition.Entities.SelectMany(entity => entity.Fields).Where(field => field.Type == "lookup"))
                 if (!entities.Contains(field.Target) && !(g2Product && field.Target is "account" or "contact") &&
                     !(g3Product && G3ProductPhase.IsExistingTarget(field.Target)) &&
-                    !(g4Platform && G4ProductPhase.IsExistingTarget(field.Target)))
+                    !(g4Platform && G4ProductPhase.IsExistingTarget(field.Target)) &&
+                    !(g5Product && field.Target is "account" or "contact"))
                     throw new InvalidDataException("Unknown schema lookup target.");
         }
         ValidateForms(definition);
@@ -535,6 +549,11 @@ internal static class SchemaFiles
             ValidateViews(definition);
         }
         if (g4Lifecycle) G4ProductPhase.RequireLifecycleScope(definition);
+        if (g5Product)
+        {
+            ValidateLayeredContract(definition, G2KeyColumnPhase.Organization);
+            G5ProductPhase.RequireScope(definition);
+        }
         if (g3Product)
         {
             G3ProductPhase.RequireScope(definition);
@@ -849,7 +868,7 @@ internal static class SchemaFiles
                 throw new InvalidDataException("Schema organization layer list is invalid.");
             var names = item.Value.EnumerateArray().Select(value =>
                 value.ValueKind == JsonValueKind.String && value.GetString() is { } name ? name : throw new InvalidDataException("Schema layer name is invalid.")).ToArray();
-            if (names.Distinct(StringComparer.Ordinal).Count() != names.Length || names.Any(name => !IsLayerName(name) || name is G3ProductPhase.ViewLayer or G4ProductPhase.ViewLayer))
+            if (names.Distinct(StringComparer.Ordinal).Count() != names.Length || names.Any(name => !IsLayerName(name) || name is G3ProductPhase.ViewLayer or G4ProductPhase.ViewLayer or G5ProductPhase.ViewLayer))
                 throw new InvalidDataException("Schema layer list contains duplicates or invalid names.");
             if (!result.TryAdd(item.Name, Array.AsReadOnly(names)))
                 throw new InvalidDataException("Schema organization is duplicated.");

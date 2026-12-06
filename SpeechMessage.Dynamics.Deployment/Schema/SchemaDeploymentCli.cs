@@ -19,6 +19,7 @@
  * G3 新元件完整 wire 參照補齊前，--phase 11 apply 在連線和取得寫入鎖之前拒絕。
  * G4 的 --phase 12-platform 限三個核定測試組織，--phase 12-lifecycle 限 goodshepherd20。
  * 平台套用在讀取計畫或取鎖前拒絕。生命週期套用持原組織寫鎖，先驗同租約 G3 已發布結構、Active 鍵與檢視，再限量追加兩個核定值。
+ * "--phase 13-readonly" 限核定測試複本的唯讀計畫與驗證。
  * apply沿用既有OrganizationWriteLock，持有期間重新盤點／驗plan／保存before／新增；唯讀匯出寫到d365/snapshots/組織的唯一操作目錄。
  * smoke與新Lookup稽核補正同持寫鎖；前者先確認已發布結構與Active key、建立及清理自身合成列，後者須原始plan/before且不允許通用metadata更新。
  * 輸出：plan同時提供JSON與可閱讀Markdown；verify有差異為1、key未Active為3、拒絕為2、caller取消為130，只有完整一致才為0。
@@ -116,10 +117,16 @@ internal static class SchemaDeploymentCli
                 G3ProductPhase.Option or G3ProductPhase.ReadOnlyOption => SchemaFiles.LoadG3ProductPhase(root),
                 G4ProductPhase.PlatformScope => SchemaFiles.LoadG4PlatformPhase(root, target.Name),
                 G4ProductPhase.LifecycleScope => SchemaFiles.LoadG4LifecyclePhase(root, target.Name),
+                G5ProductPhase.ReadOnlyOption => SchemaFiles.LoadG5ProductPhase(root),
                 _ => schemaPath is not null ? SchemaFiles.Load(schemaPath)
                     : command is "plan" or "apply" or "verify" ? SchemaFiles.LoadForOrganization(root, target.Name) : null
             };
-            var expectedScope = phase == G3ProductPhase.ReadOnlyOption ? G3ProductPhase.Option : phase;
+            var expectedScope = phase switch
+            {
+                G3ProductPhase.ReadOnlyOption => G3ProductPhase.Option,
+                G5ProductPhase.ReadOnlyOption => G5ProductPhase.Option,
+                _ => phase
+            };
             if (definition?.PhaseScope != expectedScope)
             {
                 output.WriteLine("A scoped schema requires the matching explicit phase option.");
@@ -456,7 +463,8 @@ internal static class SchemaDeploymentCli
             else if (value is G1SecondBatch.Option or G1SecondBatch.TrialStageOption or G1BindingInvitePhase.Option or
                 F12ReservationSchema.Option or
                 G2KeyColumnPhase.Option or G2ProductPhase.Option or G3ProductPhase.Option or G3ProductPhase.ReadOnlyOption or
-                G4ProductPhase.PlatformScope or G4ProductPhase.LifecycleScope or G3SamplingPhase or G3SamplingRecovery.Phase) phase = value;
+                G4ProductPhase.PlatformScope or G4ProductPhase.LifecycleScope or G5ProductPhase.ReadOnlyOption or
+                G3SamplingPhase or G3SamplingRecovery.Phase) phase = value;
             else return false;
         }
         if (!string.Equals(organization, expectedOrganization, StringComparison.Ordinal)) return false;
@@ -480,7 +488,7 @@ internal static class SchemaDeploymentCli
                 : expectedOrganization == G2KeyColumnPhase.Organization;
             return phaseOrganizationAllowed && schema is null && before is null
                 && (command is "plan" or "verify" && plan is null ||
-                    phase != G3ProductPhase.ReadOnlyOption && command == "apply" && plan is not null);
+                    phase is not (G3ProductPhase.ReadOnlyOption or G5ProductPhase.ReadOnlyOption) && command == "apply" && plan is not null);
         }
         var layered = expectedOrganization is "goodshepherd20" or "construction" or "association";
         if (layered && schema is not null) return false;

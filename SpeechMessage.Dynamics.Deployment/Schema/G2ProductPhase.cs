@@ -34,6 +34,8 @@ internal static class G2ProductPhase
     internal static bool IsOtherUiPhase(SchemaDefinition definition, string entity) =>
         definition.PhaseScope switch
         {
+            G5ProductPhase.Option => IsG1UiRoot(entity) || IsNewTable(entity) || entity == "new_fee" ||
+                G3ProductPhase.IsViewRoot(entity) || G5ProductPhase.IsG4ViewRoot(entity),
             G3ProductPhase.Option => IsG1UiRoot(entity) || IsNewTable(entity) || entity == "new_fee",
             Option => IsG1UiRoot(entity) || G3ProductPhase.IsViewRoot(entity),
             G4ProductPhase.PlatformScope => IsG1UiRoot(entity) || IsNewTable(entity)
