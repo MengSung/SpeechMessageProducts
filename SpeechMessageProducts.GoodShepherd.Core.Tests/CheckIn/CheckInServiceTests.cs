@@ -32,15 +32,15 @@ public sealed class CheckInServiceTests
         Assert.NotEqual(Guid.Empty, rows[0].Id);
     }
 
-    /// <summary>固定時鐘在台北週日午夜前後各記一筆。Caller 僅可交範圍與聚會，週鍵由時鐘取得。</summary>
+    /// <summary>固定時鐘在沿用的台北週六午夜前後各記一筆。Caller 僅可交範圍與聚會，週鍵由時鐘取得。</summary>
     [Fact]
     public async Task Attend_WeekKeyServerSide()
     {
         var store = new InMemoryAttendanceStore(8);
         var scope = new AttendanceScope(Guid.NewGuid(), Guid.NewGuid());
         var contact = Guid.NewGuid();
-        var first = new CheckInService(new ChurchClock(new Clock("2026-12-05T15:59:59+00:00")), store);
-        var second = new CheckInService(new ChurchClock(new Clock("2026-12-05T16:00:00+00:00")), store);
+        var first = new CheckInService(new ChurchClock(new Clock("2026-12-04T15:59:59+00:00")), store);
+        var second = new CheckInService(new ChurchClock(new Clock("2026-12-04T16:00:00+00:00")), store);
         Assert.True(await first.CheckInAsync(scope, contact, null, AttendanceMeeting.Sunday, default));
         Assert.True(await second.CheckInAsync(scope, contact, null, AttendanceMeeting.Sunday, default));
         var lastWeek = Assert.Single(await store.ReadWeekAsync(scope, new DateTime(2026, 11, 29), contact, null, default));
@@ -91,6 +91,57 @@ public sealed class CheckInServiceTests
             await service.CheckInAsync(scope, Guid.NewGuid(), null, AttendanceMeeting.Sunday, default));
         var single = Assert.Single(await store.ReadWeekAsync(scope, new DateTime(2026, 12, 6), null, null, default));
         Assert.Equal(contact, single.ContactId);
+    }
+
+    /// <summary>兩週窗口以既有週六換週、週日作鍵。未來與三週前均不交代登交易。</summary>
+    [Theory]
+    [InlineData(2026, 11, 15, false)]
+    [InlineData(2026, 11, 22, true)]
+    [InlineData(2026, 12, 6, true)]
+    [InlineData(2026, 12, 13, false)]
+    public async Task Proxy_BackfillOver2Weeks_Rejected(int year, int month, int day, bool allowed)
+    {
+        var scope = new AttendanceScope(Guid.NewGuid(), Guid.NewGuid());
+        var contact = Guid.NewGuid();
+        var group = Guid.NewGuid();
+        var leader = Guid.NewGuid();
+        var week = new DateTime(year, month, day);
+        var writer = new ProxyWriter(leader, scope, contact, group, week);
+        var service = new ProxyAttendanceService(new ChurchClock(new Clock("2026-12-05T00:00:00+00:00")), writer);
+        Assert.Equal(allowed, await service.TryBackfillAsync(scope, leader, contact, group, week, default));
+        Assert.Equal(allowed ? 1 : 0, writer.Calls);
+    }
+
+    /// <summary>將一筆合法第十一節留在候選，並拒絕重複正式 ID。樣本沒有經文文字或外部資料。</summary>
+    [Fact]
+    public void VersePicker_ExcludesRecentTen()
+    {
+        var ids = Enumerable.Range(0, 11).Select(_ => Guid.NewGuid()).ToArray();
+        Assert.Equal(ids[10], VersePicker.Pick(ids, ids.Take(10).ToArray(), 0));
+        Assert.Null(VersePicker.Pick(ids.Take(10).ToArray(), ids.Take(10).ToArray(), 0));
+        Assert.Throws<InvalidOperationException>(() => VersePicker.Pick([ids[0], ids[0]], [], 0));
+    }
+
+    /// <summary>每案持有一個代登交易替身，只核對接點，無 SDK、共用快取或背景工作。</summary>
+    private sealed class ProxyWriter(Guid leader, AttendanceScope scope, Guid contact, Guid group, DateTime week)
+        : IProxyAttendanceWriter
+    {
+        /// <summary>呼叫次數可驗證窗口外沒有接觸寫入。</summary>
+        public int Calls { get; private set; }
+
+        /// <summary>核對已核身的小組長及正式候選，測試由替身回報已提交。</summary>
+        public Task<bool> TryRecordAsync(Guid leaderId, AttendanceRecord record, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Assert.Equal(leader, leaderId);
+            Assert.Equal(scope, record.Scope);
+            Assert.Equal(contact, record.ContactId);
+            Assert.Equal(group, record.GroupId);
+            Assert.Equal(week, record.LocalSunday);
+            Assert.Equal(AttendanceMeeting.SmallGroup, record.Meeting);
+            Calls++;
+            return Task.FromResult(true);
+        }
     }
 
     /// <summary>案例持有不可變 UTC 快照供共用教會時鐘轉換，沒有可釋放資源或可變全域測試資料。</summary>
