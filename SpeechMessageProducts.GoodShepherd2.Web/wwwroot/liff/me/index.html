@@ -1,0 +1,39 @@
+<!doctype html>
+<!--
+檔案整體說明
+目的與定位：好牧人 G1-7 的本人資料頁，由已核定的 /me LIFF 路由開啟。
+主要功能與流程：透過官方 LIFF SDK 驗證登入後讀取本人教會、姓名、手機、日期與小組資料。
+使用邊界與維護：本頁初始不含個資。只有本次服務回應才填入文字欄位，離頁清除，修改入口另依工作包驗收。
+沿用管理中心樣式與共用 LIFF 資源管理，使用本機合成測試檢查窄螢幕及拒絕畫面。
+-->
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>我的資料｜好牧人</title>
+    <link rel="stylesheet" href="/liff/admin/settings.css">
+    <script defer src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+    <script defer src="/liff/liff-router.js"></script>
+    <script defer src="/liff/me/profile.js"></script>
+</head>
+<body>
+    <header class="top"><div class="shell">好牧人</div></header>
+    <main class="shell">
+        <h1>我的資料</h1>
+        <p id="profile-status" class="settings-feedback" role="status">正在載入資料…</p>
+        <button type="button" id="profile-login" hidden>登入 LINE</button>
+        <button type="button" id="profile-retry" class="secondary" hidden>重新載入</button>
+        <dl id="profile-values" hidden>
+            <dt>教會</dt><dd id="profile-churchName"></dd>
+            <dt>姓名</dt><dd id="profile-fullName"></dd>
+            <dt>手機</dt><dd id="profile-phone"></dd>
+            <dt>小組</dt><dd id="profile-group"></dd>
+            <dt>委身類型</dt><dd id="profile-commitment"></dd>
+            <dt>生日</dt><dd id="profile-birthday"></dd>
+            <dt>結婚紀念日</dt><dd id="profile-anniversary"></dd>
+        </dl>
+        <noscript>請啟用 JavaScript 後重新開啟。</noscript>
+    </main>
+</body>
+</html>

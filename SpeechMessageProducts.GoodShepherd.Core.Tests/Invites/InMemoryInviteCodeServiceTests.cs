@@ -24,7 +24,7 @@ public sealed class InMemoryInviteCodeServiceTests
 
     /// <summary>不同事件並行只耗用一次，獲准的原事件可回讀，同一事件也不能耗用其他邀請。</summary>
     [Fact]
-    public async Task ConcurrentDistinctEvents_OneWins_AndOnlyOriginalCanResume()
+    public async Task Invite_ConcurrentRedeem_OneWins()
     {
         using var service = new InMemoryInviteCodeService(() => Start);
         var scope = new InviteScope(Guid.NewGuid(), Guid.NewGuid());
@@ -77,29 +77,70 @@ public sealed class InMemoryInviteCodeServiceTests
         Assert.NotNull(await service.RedeemAsync(request, default));
     }
 
-    /// <summary>他教會、其他 Channel、逾期、撤銷都回同一空結果。取消不得耗用邀請，所有者可關閉。</summary>
+    /// <summary>原事件可重查同一回執。改用新事件或另一主體重放已耗用的碼，均須回同一拒絕結果。</summary>
     [Fact]
-    public async Task ScopeExpiryRevocationAndCancellation_FailClosed()
+    public async Task Invite_Replay_Rejected()
+    {
+        using var service = new InMemoryInviteCodeService(() => Start);
+        var scope = new InviteScope(Guid.NewGuid(), Guid.NewGuid());
+        var issue = new InviteIssueRequest(scope, InvitePurpose.MemberBinding, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var invitation = await service.IssueAsync(issue, default);
+        var request = new InviteRedeemRequest(scope, FirstSubject, Guid.NewGuid(), invitation.Code);
+
+        var receipt = Assert.IsType<InviteRedemption>(await service.RedeemAsync(request, default));
+        Assert.Equal(receipt, await service.RedeemAsync(request, default));
+        Assert.Null(await service.RedeemAsync(request with { OperationId = Guid.NewGuid() }, default));
+        Assert.Null(await service.RedeemAsync(request with { LineUserId = OtherSubject }, default));
+    }
+
+    /// <summary>有相同 Channel 仍須驗證教會。異教會或異 Channel 不能耗用、撤銷或查出邀請歸屬。</summary>
+    [Fact]
+    public async Task Invite_CrossTenant_Rejected()
+    {
+        using var service = new InMemoryInviteCodeService(() => Start);
+        var scope = new InviteScope(Guid.NewGuid(), Guid.NewGuid());
+        var issue = new InviteIssueRequest(scope, InvitePurpose.MemberBinding, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var invitation = await service.IssueAsync(issue, default);
+        var request = new InviteRedeemRequest(scope, FirstSubject, Guid.NewGuid(), invitation.Code);
+        var foreignChurch = scope with { ChurchId = Guid.NewGuid() };
+
+        Assert.Null(await service.RedeemAsync(request with { Scope = foreignChurch }, default));
+        Assert.False(await service.RevokeAsync(foreignChurch, invitation.InviteId, default));
+        Assert.Null(await service.RedeemAsync(request with { Scope = scope with { ChannelId = Guid.NewGuid() } }, default));
+        var receipt = Assert.IsType<InviteRedemption>(await service.RedeemAsync(request, default));
+        Assert.Equal(invitation.InviteId, receipt.InviteId);
+    }
+
+    /// <summary>可控時鐘走到原到期時刻後，持有正確的碼與範圍仍無法兌換或撤銷。</summary>
+    [Fact]
+    public async Task Invite_Expired_Rejected()
     {
         var now = Start;
         using var service = new InMemoryInviteCodeService(() => now);
         var scope = new InviteScope(Guid.NewGuid(), Guid.NewGuid());
         var issue = new InviteIssueRequest(scope, InvitePurpose.MemberBinding, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         var invitation = await service.IssueAsync(issue, default);
+        now = invitation.ExpiresAt;
+
+        Assert.Null(await service.RedeemAsync(new(scope, FirstSubject, Guid.NewGuid(), invitation.Code), default));
+        Assert.False(await service.RevokeAsync(scope, invitation.InviteId, default));
+    }
+
+    /// <summary>取消不耗用邀請，撤銷後拒絕兌換，所有者關閉後停止受理。資源由本案例釋放。</summary>
+    [Fact]
+    public async Task RevocationAndCancellation_FailClosed()
+    {
+        using var service = new InMemoryInviteCodeService(() => Start);
+        var scope = new InviteScope(Guid.NewGuid(), Guid.NewGuid());
+        var issue = new InviteIssueRequest(scope, InvitePurpose.MemberBinding, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var invitation = await service.IssueAsync(issue, default);
         var request = new InviteRedeemRequest(scope, FirstSubject, Guid.NewGuid(), invitation.Code);
-        var foreignChurch = scope with { ChurchId = Guid.NewGuid() };
-        Assert.Null(await service.RedeemAsync(request with { Scope = foreignChurch }, default));
-        Assert.False(await service.RevokeAsync(foreignChurch, invitation.InviteId, default));
-        Assert.Null(await service.RedeemAsync(request with { Scope = scope with { ChannelId = Guid.NewGuid() } }, default));
+
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await service.RedeemAsync(request, cancelled.Token));
         Assert.True(await service.RevokeAsync(scope, invitation.InviteId, default));
         Assert.Null(await service.RedeemAsync(request, default));
-        var expires = await service.IssueAsync(issue with { OperationId = Guid.NewGuid() }, default);
-        now = expires.ExpiresAt;
-        Assert.Null(await service.RedeemAsync(request with { Code = expires.Code }, default));
-        Assert.False(await service.RevokeAsync(scope, expires.InviteId, default));
         service.Dispose();
         await Assert.ThrowsAsync<ObjectDisposedException>(async () => await service.IssueAsync(issue, default));
     }

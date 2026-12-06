@@ -1,0 +1,458 @@
+/*
+檔案整體說明
+目的與定位：G1-7 待審草稿的 Dataverse 資料層，提供後續 F9 接線使用的正式草稿主鍵。
+主要功能與流程：確認已發布的教會及 LINE 主體唯一鍵，讀回原作業或建立一筆待審草稿，
+於 JSON 保存作業、發起 Channel、正規化資料及候選。保存 UTC 的三十天期限。
+所有重讀共用拒絕重複屬性的版本 1 解析規則，以免多個值被當成同一權威欄位。
+F9 建案前以草稿列版本保留唯一一次建立資格，建案後再以原草稿與正式事件核對關聯。
+回覆遺失時，以已發布 Active 事件鍵讀回至多一筆原審核單。查無與關聯分歧分別處理，
+管理清單用同次查詢聯結原 F9 單，驗證雙向關聯及教會後才解讀審核狀態。退回與已過期的原單移出待審。
+原單明確核准而草稿仍為審核中時，保留該筆供對帳。無原單或原單超過受理期限也保留待對帳。
+換綁提醒只以原草稿持久保存的唯一候選定位原 Contact。
+全程不投影憑證摘要、卡片或審核收件人。
+使用邊界與維護：呼叫端必須在同一已驗組織的短期租約內重驗教會、Channel 和已核身的
+主體。本類只借用 SDK，呼叫端等候同步操作返回後歸還租約。本類不持有跨請求資料或背景程序。輸入只供
+該次處理及草稿保留使用。資料庫明確拒絕重複鍵時，只以同一業務鍵讀回一次並完整核對原作業。
+異範圍、不明提交或無法確認原作業即停止，不覆寫或重送建立。
+合成 SDK 測試檢查欄位、期限、原作業回復及審核關聯；本類不建立 F9 審核或賦予會友綁定權限。
+*/
+using System.Globalization;
+using System.ServiceModel;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
+using Microsoft.Xrm.Sdk.Query;
+using SpeechMessage.Approvals;
+using SpeechMessageProducts.GoodShepherd.Core.Registration;
+using SpeechMessageProducts.GoodShepherd.Core.Invites;
+using SpeechMessageProducts.GoodShepherd2.Web.Settings;
+
+namespace SpeechMessageProducts.GoodShepherd2.Web.Members;
+
+/// <summary>授權管理員可見的原草稿摘要，電話只保留最後三碼以輔助辨識同名案件。</summary>
+/// <param name="Id">D365 正式草稿主鍵。</param>
+/// <param name="Name">當前待審申請的姓名。</param>
+/// <param name="PhoneSuffix">電話末三碼，供人工辨識。</param>
+/// <param name="ExpiresAt">權威草稿到期 UTC。</param>
+/// <param name="NeedsReconciliation">原單缺失、停用、超過受理期限，或已核准而草稿仍未完成時，保留原案供查證。</param>
+internal sealed record RegistrationReviewQueueEntry(Guid Id, string Name, string PhoneSuffix,
+    DateTimeOffset ExpiresAt, bool NeedsReconciliation)
+{
+    /// <summary>診斷只輸出型別名稱，不展開姓名、電話或草稿識別。</summary>
+    public override string ToString() => nameof(RegistrationReviewQueueEntry);
+}
+
+/// <summary>已授權租約內的草稿持久操作，確認正式草稿及其 F9 審核事件的關聯。</summary>
+internal static class D365RegistrationDraftStore
+{
+    private const string EntityName = "new_memberdraft";
+    private const string ApprovalEntity = "new_approval";
+    private const string ApprovalAlias = "approval";
+    private const int ApprovalPending = 100000000;
+    private const int ApprovalApproved = 100000001;
+    private const int ApprovalRejected = 100000002;
+    private const int ApprovalExpired = 100000003;
+    private const int PendingStatus = 100000001;
+    private const int MaximumPayloadLength = 4000;
+    private const int DuplicateKey = unchecked((int)0x80060892);
+    private const int LegacyDuplicateKey = unchecked((int)0x80040237);
+    private static readonly JsonSerializerOptions PayloadReadOptions = new() { AllowDuplicateProperties = false };
+
+    /// <summary>
+    /// 使用 Active 業務鍵讀回原待審作業或建立候選。只接受同範圍、同資料的原作業，
+    /// 保存成功或讀回確認後交付正式草稿 ID。呼叫端擁有已重驗範圍的租約及未知提交復原流程。
+    /// </summary>
+    internal static Guid SavePending(IOrganizationService service, PendingRegistration request, DateTimeOffset now,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (request is null || request.Scope.ChurchId == Guid.Empty || request.Scope.ChannelId == Guid.Empty ||
+            request.OperationId == Guid.Empty || request.LineUserId is not { Length: 33 } ||
+            request.Name is not { Length: >= 1 and <= 50 } || request.Phone is not { Length: >= 7 and <= 16 } ||
+            request.CandidateContactIds is not { Count: <= CandidateMatcher.MaximumRecords })
+            throw new ArgumentException("待審草稿的範圍或內容無效。", nameof(request));
+
+        var candidates = new HashSet<Guid>();
+        foreach (var id in request.CandidateContactIds)
+            if (id == Guid.Empty || !candidates.Add(id))
+                throw InvalidDraft();
+
+        D365TenantSettingsStore.VerifyPublishedKey(service, EntityName, "new_ak_memberdraft", "new_lineuserid",
+            requireConcurrency: false);
+        ct.ThrowIfCancellationRequested();
+
+        if (ReadExisting(service, request, now.UtcDateTime, ct) is Guid existing)
+            return existing;
+
+        var payload = JsonSerializer.Serialize(new DraftPayload(1, request.Scope.ChannelId, request.OperationId,
+            request.Name, request.Phone, candidates.Order().ToArray()));
+        if (payload.Length > MaximumPayloadLength)
+            throw InvalidDraft();
+
+        var row = new Entity(EntityName, Guid.NewGuid())
+        {
+            ["new_name"] = "會友註冊待審草稿",
+            ["new_tenantid"] = new EntityReference("account", request.Scope.ChurchId),
+            ["new_lineuserid"] = request.LineUserId,
+            ["new_payload"] = payload,
+            ["new_draftstatus"] = new OptionSetValue(PendingStatus),
+            ["new_expireson"] = now.AddDays(30).UtcDateTime
+        };
+        ct.ThrowIfCancellationRequested();
+        try
+        {
+            if (service.Execute(new CreateRequest { Target = row }) is not CreateResponse response || response.id != row.Id)
+                throw InvalidDraft();
+        }
+        catch (FaultException<OrganizationServiceFault> fault) when (fault.Detail?.ErrorCode is DuplicateKey or LegacyDuplicateKey)
+        {
+            // 只有明確拒重才能以當次租約讀回競爭勝方。傳輸結果未明仍交原 owner 淘汰租約及查證。
+            if (ReadExisting(service, request, now.UtcDateTime, ct) is Guid winner)
+                return winner;
+            throw;
+        }
+        return row.Id;
+    }
+
+    /// <summary>
+    /// 讀取同教會已開始的未到期待審草稿。來源結果超限或正式主鍵重複時拒絕整批。
+    /// 呼叫端已持有當次 Channel 的權威租約。先比對原發起 Channel，再建立不含完整電話與主體的投影。
+    /// </summary>
+    internal static IReadOnlyList<RegistrationReviewQueueEntry> ReadReviewQueue(IOrganizationService service,
+        InviteScope scope, DateTimeOffset now, CancellationToken ct)
+    {
+        const int maximum = 128;
+        ct.ThrowIfCancellationRequested();
+        if (scope.ChurchId == Guid.Empty || scope.ChannelId == Guid.Empty)
+            throw InvalidDraft();
+
+        var query = new QueryExpression(EntityName)
+        {
+            TopCount = maximum + 1,
+            ColumnSet = new ColumnSet("new_tenantid", "statecode", "new_draftstatus", "new_expireson", "new_payload", "new_approvalid")
+        };
+        query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, scope.ChurchId);
+        query.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
+        query.Criteria.AddCondition("new_draftstatus", ConditionOperator.Equal, PendingStatus);
+        query.Criteria.AddCondition("new_expireson", ConditionOperator.GreaterThan, now.UtcDateTime);
+        query.AddOrder("new_expireson", OrderType.Ascending);
+        query.AddOrder("new_memberdraftid", OrderType.Ascending);
+        var approval = query.AddLink(ApprovalEntity, "new_approvalid", "new_approvalid", JoinOperator.LeftOuter);
+        approval.EntityAlias = ApprovalAlias;
+        approval.Columns = new ColumnSet("new_approvalid", "new_tenantid", "new_type", "new_subjectentity",
+            "new_subjectid", "new_approverfeature", "statecode", "new_status", "new_expiresat");
+        approval.LinkCriteria.AddCondition("new_tenantid", ConditionOperator.Equal, scope.ChurchId);
+
+        var batch = service.RetrieveMultiple(query);
+        ct.ThrowIfCancellationRequested();
+        if (batch is null || batch.MoreRecords || batch.Entities.Count > maximum)
+            throw InvalidDraft();
+
+        var ids = new HashSet<Guid>();
+        var cases = new List<RegistrationReviewQueueEntry>(batch.Entities.Count);
+        foreach (var row in batch.Entities)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (row is not { LogicalName: EntityName } || row.Id == Guid.Empty || !ids.Add(row.Id) ||
+                row.GetAttributeValue<EntityReference>("new_tenantid") is not { LogicalName: "account", Id: var tenant } ||
+                tenant != scope.ChurchId || row.GetAttributeValue<OptionSetValue>("statecode") is not { Value: 0 } ||
+                row.GetAttributeValue<OptionSetValue>("new_draftstatus") is not { Value: PendingStatus } ||
+                row.GetAttributeValue<DateTime?>("new_expireson") is not { Kind: DateTimeKind.Utc } expiry ||
+                expiry <= now.UtcDateTime)
+                throw InvalidDraft();
+
+            var payload = ReadPayload(row);
+            if (payload.ChannelId != scope.ChannelId)
+                continue;
+            if (payload.Name is not { Length: >= 1 and <= 50 } || payload.Name.Any(char.IsControl) ||
+                payload.Phone is not { Length: >= 7 and <= 16 } ||
+                payload.Phone[^3..].Any(digit => !char.IsAsciiDigit(digit)))
+                throw InvalidDraft();
+
+            var approvalState = ReadQueueApproval(row, scope.ChurchId, now.UtcDateTime);
+            if (approvalState != QueueApprovalState.Finished)
+                cases.Add(new RegistrationReviewQueueEntry(row.Id, payload.Name, payload.Phone[^3..], expiry,
+                    approvalState == QueueApprovalState.NeedsReconciliation));
+        }
+        return cases.AsReadOnly();
+    }
+
+    /// <summary>只讀管理清單使用的狀態分類，不代表授權或正式決定。</summary>
+    private enum QueueApprovalState
+    {
+        /// <summary>原單無法續辦，留原案供查證。</summary>
+        NeedsReconciliation,
+        /// <summary>同教會的未到期原單仍在待審。</summary>
+        Pending,
+        /// <summary>同教會原單已退回或已標記過期，從待審清單排除。</summary>
+        Finished
+    }
+
+    /// <summary>核對同一原單的正式關聯與唯讀狀態。左聯結沒有回列時保留對帳，錯配的投影拒絕整批。</summary>
+    private static QueueApprovalState ReadQueueApproval(Entity draft, Guid church, DateTime now)
+    {
+        draft.Attributes.TryGetValue("new_approvalid", out var linked);
+        var hasApproval = draft.Attributes.Contains(ApprovalAlias + ".new_approvalid");
+        if (linked is null && !hasApproval)
+            return QueueApprovalState.NeedsReconciliation;
+        if (linked is not EntityReference { LogicalName: ApprovalEntity, Id: var approvalId } || approvalId == Guid.Empty)
+            throw InvalidDraft();
+        if (!hasApproval)
+            return QueueApprovalState.NeedsReconciliation;
+
+        if (!Equals(ApprovalValue(draft, "new_approvalid"), approvalId) ||
+            ApprovalValue(draft, "new_tenantid") is not EntityReference { LogicalName: "account", Id: var owner } ||
+            owner != church || !Equals(ApprovalValue(draft, "new_type"), "memberregistration") ||
+            !Equals(ApprovalValue(draft, "new_subjectentity"), EntityName) ||
+            !Equals(ApprovalValue(draft, "new_subjectid"), draft.Id.ToString("N")) ||
+            !Equals(ApprovalValue(draft, "new_approverfeature"), RegistrationReviewHandler.Feature) ||
+            ApprovalValue(draft, "statecode") is not OptionSetValue { Value: 0 or 1 } state ||
+            ApprovalValue(draft, "new_status") is not OptionSetValue
+                { Value: ApprovalPending or ApprovalApproved or ApprovalRejected or ApprovalExpired } status ||
+            ApprovalValue(draft, "new_expiresat") is not DateTime { Kind: DateTimeKind.Utc } expires)
+            throw InvalidDraft();
+
+        // 此查詢只取得審核中草稿。F9 核准表示原單已有決定，草稿仍需會友綁定的正式讀回。
+        if (status.Value == ApprovalApproved)
+            return QueueApprovalState.NeedsReconciliation;
+        if (status.Value is ApprovalRejected or ApprovalExpired)
+            return QueueApprovalState.Finished;
+        return state.Value == 0 && expires > now ? QueueApprovalState.Pending : QueueApprovalState.NeedsReconciliation;
+    }
+
+    /// <summary>僅讀預期審核實體及原屬性投影，拒絕錯誤別名或欄位型別。</summary>
+    private static object? ApprovalValue(Entity draft, string field) =>
+        draft.Attributes.TryGetValue(ApprovalAlias + "." + field, out var value) &&
+        value is AliasedValue { EntityLogicalName: ApprovalEntity } evidence &&
+        evidence.AttributeLogicalName == field ? evidence.Value : null;
+
+    /// <summary>
+    /// 使用原待審草稿的版本保留唯一建案資格。只有取得確認的呼叫可嘗試建立；
+    /// 已關聯、已保留和不明提交交由原事件讀回，避免兩個 Host 重新核發憑證。
+    /// </summary>
+    internal static bool ReserveApprovalCreate(IOrganizationService service, PendingRegistration request, Guid draftId,
+        DateTimeOffset now, CancellationToken ct)
+    {
+        var draft = ReadApprovalDraft(service, draftId, ct);
+        var payload = VerifyPayload(draft, request, now.UtcDateTime);
+        if (draft.Id != draftId)
+            throw InvalidDraft();
+        if (draft.Attributes.TryGetValue("new_approvalid", out var linked) && linked is not null)
+        {
+            if (linked is not EntityReference { LogicalName: ApprovalEntity, Id: var existing } || existing == Guid.Empty)
+                throw InvalidDraft();
+            return false;
+        }
+        if (payload.ApprovalCreateReserved)
+            return false;
+
+        var reserved = JsonSerializer.Serialize(payload with { ApprovalCreateReserved = true });
+        if (reserved.Length > MaximumPayloadLength)
+            throw InvalidDraft();
+
+        var patch = new Entity(EntityName, draftId) { RowVersion = RequireVersion(draft), ["new_payload"] = reserved };
+        ct.ThrowIfCancellationRequested();
+        if (service.Execute(new UpdateRequest { Target = patch, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches })
+            is not UpdateResponse)
+            throw InvalidDraft();
+        return true;
+    }
+
+    /// <summary>
+    /// 在已驗組織及當前教會配發的 SDK 租約內，讀回原作業及已由 F9 確認的審核事件。
+    /// 只更新未關聯的原列版本。若回覆遺失，呼叫端以同一事件重驗，已存在相同關聯即返回。
+    /// 不建立或決定審核單，也不賦予推播收件人或會友綁定權限。
+    /// </summary>
+    internal static Guid? LinkApproval(IOrganizationService service, PendingRegistration request, ApprovalRequest approvalRequest,
+        Guid? approvalId, DateTimeOffset now, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (approvalId == Guid.Empty || request.Scope.ChurchId == Guid.Empty || request.Scope.ChannelId == Guid.Empty ||
+            request.OperationId == Guid.Empty || approvalRequest.TenantId != request.Scope.ChurchId ||
+            approvalRequest.SubjectEntity != EntityName)
+            throw InvalidDraft();
+
+        var draft = ReadApprovalDraft(service, approvalRequest.SubjectId, ct);
+        if (VerifyExisting(draft, request, now.UtcDateTime) != approvalRequest.SubjectId)
+            throw InvalidDraft();
+        draft.Attributes.TryGetValue("new_approvalid", out var linked);
+        var columns = new ColumnSet("new_tenantid", "new_type", "new_subjectentity", "new_subjectid", "new_approverfeature",
+            "new_expiresat", "new_status", "statecode");
+        var approval = approvalId is Guid expected
+            ? service.Retrieve(ApprovalEntity, expected, columns) ?? throw InvalidDraft()
+            : FindApprovalByEvent(service, approvalRequest, columns, ct);
+        ct.ThrowIfCancellationRequested();
+
+        if (approval is null)
+            return linked is null ? null : throw InvalidDraft();
+        if (approval.LogicalName != ApprovalEntity || approval.Id == Guid.Empty ||
+            (approvalId.HasValue && approval.Id != approvalId.Value) ||
+            approval.GetAttributeValue<EntityReference>("new_tenantid") is not { LogicalName: "account", Id: var church } ||
+            church != approvalRequest.TenantId || approval.GetAttributeValue<string>("new_type") != approvalRequest.Type ||
+            approval.GetAttributeValue<string>("new_subjectentity") != EntityName ||
+            approval.GetAttributeValue<string>("new_subjectid") != draft.Id.ToString("N") ||
+            approval.GetAttributeValue<string>("new_approverfeature") != approvalRequest.ApproverFeature ||
+            approval.GetAttributeValue<OptionSetValue>("statecode") is not { Value: 0 } ||
+            approval.GetAttributeValue<OptionSetValue>("new_status") is not { Value: 100000000 } ||
+            approval.GetAttributeValue<DateTime?>("new_expiresat") is not { Kind: DateTimeKind.Utc } expires || expires <= now.UtcDateTime)
+            throw InvalidDraft();
+
+        if (linked is not null)
+            return linked is EntityReference { LogicalName: ApprovalEntity, Id: var existing } && existing == approval.Id
+                ? existing : throw InvalidDraft();
+        var version = RequireVersion(draft);
+
+        // 保留 SDK 衝突或傳輸故障，由原租約完成排空。重送只認原事件，不會覆蓋其他關聯。
+        if (service.Execute(new UpdateRequest
+        {
+            Target = new Entity(EntityName, draft.Id)
+            {
+                RowVersion = version,
+                ["new_approvalid"] = approval.ToEntityReference()
+            },
+            ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
+        }) is not UpdateResponse)
+            throw InvalidDraft();
+        return approval.Id;
+    }
+
+    /// <summary>核對原草稿及簽核關聯後，取已保存的唯一候選。零筆或多筆時由行政同工核對目標。</summary>
+    internal static Guid? ReadSingleReviewCandidateForNotice(IOrganizationService service, PendingRegistration request,
+        Guid draftId, Guid approvalId, DateTimeOffset now, CancellationToken ct)
+    {
+        var draft = ReadApprovalDraft(service, draftId, ct);
+        var payload = VerifyPayload(draft, request, now.UtcDateTime);
+        if (draft.Id != draftId || approvalId == Guid.Empty ||
+            draft.GetAttributeValue<EntityReference>("new_approvalid") is not { LogicalName: ApprovalEntity, Id: var linked } ||
+            linked != approvalId)
+            throw InvalidDraft();
+        if (payload.CandidateContactIds is [var candidate])
+            return candidate != Guid.Empty ? candidate : throw InvalidDraft();
+        return null;
+    }
+
+    /// <summary>建案保留與關聯共用同一草稿投影和已發布的並行條件。</summary>
+    private static Entity ReadApprovalDraft(IOrganizationService service, Guid draftId, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (draftId == Guid.Empty)
+            throw InvalidDraft();
+        D365TenantSettingsStore.VerifyPublishedKey(service, EntityName, "new_ak_memberdraft", "new_lineuserid",
+            requireConcurrency: true);
+        ct.ThrowIfCancellationRequested();
+        var draft = service.Retrieve(EntityName, draftId,
+            new ColumnSet("new_tenantid", "new_lineuserid", "new_payload", "new_draftstatus", "new_expireson",
+                "statecode", "new_approvalid", "versionnumber"));
+        ct.ThrowIfCancellationRequested();
+        return draft ?? throw InvalidDraft();
+    }
+
+    /// <summary>確認 D365 列版本可供原子條件更新，缺少版本時停止。</summary>
+    private static string RequireVersion(Entity draft) =>
+        draft.RowVersion is { Length: >= 1 and <= 20 } version && version[0] != '0' &&
+        ulong.TryParse(version, NumberStyles.None, CultureInfo.InvariantCulture, out _) ? version : throw InvalidDraft();
+
+    /// <summary>
+    /// F9 憑證或回覆遺失時，固定從同一事件的四欄鍵讀回。只有已發布 Active 鍵及完整零筆可回空，
+    /// 既有連結不一致由上層拒絕。此結果不能單獨證明未知的建立未提交。
+    /// </summary>
+    private static Entity? FindApprovalByEvent(IOrganizationService service, ApprovalRequest request, ColumnSet columns,
+        CancellationToken ct)
+    {
+        var metadata = service.Execute(new RetrieveEntityRequest
+        {
+            LogicalName = ApprovalEntity,
+            EntityFilters = EntityFilters.Entity | EntityFilters.Attributes,
+            RetrieveAsIfPublished = false
+        }) as RetrieveEntityResponse;
+        ct.ThrowIfCancellationRequested();
+        if (metadata?.EntityMetadata is not { LogicalName: ApprovalEntity } entity ||
+            entity.Keys?.Where(key => key?.LogicalName == "new_ak_approval_event").Take(2).ToArray() is not
+                [{ EntityKeyIndexStatus: EntityKeyIndexStatus.Active, KeyAttributes: { Length: 4 } attributes }] ||
+            !attributes.Order(StringComparer.Ordinal).SequenceEqual(
+                ["new_subjectentity", "new_subjectid", "new_tenantid", "new_type"], StringComparer.Ordinal))
+            throw InvalidDraft();
+
+        var query = new QueryExpression(ApprovalEntity) { TopCount = 2, ColumnSet = columns };
+        query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, request.TenantId);
+        query.Criteria.AddCondition("new_type", ConditionOperator.Equal, request.Type);
+        query.Criteria.AddCondition("new_subjectentity", ConditionOperator.Equal, request.SubjectEntity);
+        query.Criteria.AddCondition("new_subjectid", ConditionOperator.Equal, request.SubjectId.ToString("N"));
+        var result = service.RetrieveMultiple(query);
+        ct.ThrowIfCancellationRequested();
+        if (result is null || result.MoreRecords || result.Entities.Count > 1)
+            throw InvalidDraft();
+        return result.Entities.Count == 0 ? null : result.Entities[0] ?? throw InvalidDraft();
+    }
+
+    /// <summary>以同一教會與主體業務鍵取得至多一筆，驗證完成才發布既有正式識別。</summary>
+    private static Guid? ReadExisting(IOrganizationService service, PendingRegistration request, DateTime now, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var query = new QueryExpression(EntityName)
+        {
+            TopCount = 2,
+            ColumnSet = new ColumnSet("new_tenantid", "new_lineuserid", "new_payload", "new_draftstatus", "new_expireson",
+                "statecode")
+        };
+        query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, request.Scope.ChurchId);
+        query.Criteria.AddCondition("new_lineuserid", ConditionOperator.Equal, request.LineUserId);
+        var result = service.RetrieveMultiple(query);
+        ct.ThrowIfCancellationRequested();
+        if (result is null || result.MoreRecords || result.Entities.Count > 1)
+            throw InvalidDraft();
+        return result.Entities.Count == 0 ? null : VerifyExisting(result.Entities[0], request, now);
+    }
+
+    /// <summary>只續辦當前範圍的原草稿。重送時候選資料來源可能已變，保留原本保存的候選。</summary>
+    private static Guid VerifyExisting(Entity row, PendingRegistration request, DateTime now)
+    {
+        _ = VerifyPayload(row, request, now);
+        return row.Id;
+    }
+
+    /// <summary>比對原身份、原作業和已保存的資料形狀，供建案保留與既有草稿讀回。</summary>
+    private static DraftPayload VerifyPayload(Entity row, PendingRegistration request, DateTime now)
+    {
+        if (row is not { LogicalName: EntityName } || row.Id == Guid.Empty ||
+            row.GetAttributeValue<EntityReference>("new_tenantid") is not { LogicalName: "account", Id: var tenant } ||
+            tenant != request.Scope.ChurchId || row.GetAttributeValue<string>("new_lineuserid") != request.LineUserId ||
+            row.GetAttributeValue<OptionSetValue>("statecode") is not { Value: 0 } ||
+            row.GetAttributeValue<OptionSetValue>("new_draftstatus") is not { Value: PendingStatus } ||
+            row.GetAttributeValue<DateTime?>("new_expireson") is not { Kind: DateTimeKind.Utc } expiry || expiry <= now)
+            throw InvalidDraft();
+
+        var payload = ReadPayload(row);
+        if (payload.ChannelId != request.Scope.ChannelId || payload.OperationId != request.OperationId ||
+            payload.Name != request.Name || payload.Phone != request.Phone)
+            throw InvalidDraft();
+        return payload;
+    }
+
+    /// <summary>讀取有界且版本已知的持久草稿。任何重複屬性均拒絕，正式 Channel 與原作業不可由後值覆寫。</summary>
+    private static DraftPayload ReadPayload(Entity row)
+    {
+        if (row.GetAttributeValue<string>("new_payload") is not { Length: > 0 and <= MaximumPayloadLength } json)
+            throw InvalidDraft();
+        DraftPayload? payload;
+        try { payload = JsonSerializer.Deserialize<DraftPayload>(json, PayloadReadOptions); }
+        catch (JsonException) { throw InvalidDraft(); }
+        if (payload is not { Version: 1 } || payload.ChannelId == Guid.Empty || payload.OperationId == Guid.Empty)
+            throw InvalidDraft();
+        return payload;
+    }
+
+    /// <summary>固定錯誤不帶出教會、草稿、電話或主體的原始值。</summary>
+    private static InvalidOperationException InvalidDraft() => new("無法確認待審草稿與原作業相符。");
+
+    /// <summary>單一草稿欄位的版本化文件，只在既有 D365 草稿權限與保留範圍內保存。</summary>
+    private sealed record DraftPayload(int Version, Guid ChannelId, Guid OperationId, string Name, string Phone,
+        Guid[] CandidateContactIds,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ApprovalCreateReserved = false)
+    {
+        /// <summary>診斷只顯示型別名稱，避免輸出原始草稿內容。</summary>
+        public override string ToString() => nameof(DraftPayload);
+    }
+}

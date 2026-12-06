@@ -5,7 +5,7 @@
 教會、名額與 Channel 關聯，再比對正式主鍵、反向歸屬、測試租戶旗標、狀態及固定測試 Channel 公開鍵。
 歸還租約後才回傳已驗證的純值。讀宮格帳時在同一租約重驗正式 Channel 並檢查已發布結構，
 通過後借給同步宮格帳操作，完成前不歸還租約，回傳只允許脫離 SDK 的純值。
-註冊票證以核身後的教會代碼定位同 Channel 配發，草稿沿用同一配發查核及租約，不讀宮格結構。
+註冊票證及草稿皆在當次配發租約核對教會產品與試用／啟用狀態。停用或轉屬時不授權草稿操作，不讀宮格結構。
 首次建立與 Logo 換版在同一權威範圍核對教會代碼、生命週期、識別設定與 F5 Logo 欄。換版另核對原排程意圖。C-052 首次無 Logo 時使用已驗教會名稱與固定預設色。
 會友名單先在短期租約投影活躍 Contact，再於租約外讀取有多個教會候選的目前選擇。
 單人切換讀指定 Contact 與同 LINE 主體的有效綁定。角色與實際宮格版本另依各自權威來源判定。
@@ -93,9 +93,9 @@ internal sealed class MenuJobChannelAuthority(IDataverseConnectionManager manage
         return GoodShepherd2SchedulingCrmLease.Execute<InviteScope?>(
             manager, deployment.OrganizationId, service =>
             {
-                var account = ReadScopedAccount(service, null, includeBrand: false, ct, code);
-                if (account is not { } current ||
-                    current.Row.GetAttributeValue<OptionSetValue>("new_lifecyclestatus")?.Value is not (TrialLifecycle or ActiveLifecycle))
+                var account = ReadScopedAccount(service, null, includeBrand: false, ct,
+                    registrationCode: code, requireRegistration: true);
+                if (account is not { } current)
                     return null;
                 return new InviteScope(current.Row.Id, current.Channel.Id);
             }, ct);
@@ -374,10 +374,12 @@ internal sealed class MenuJobChannelAuthority(IDataverseConnectionManager manage
 
     /// <summary>
     /// 以固定組織的租約查證測試教會與現行配發，完全符合預期 Channel 時才執行同步委派。
-    /// 委派必須在返回前完成 SDK 工作，不得保留租約或 SDK 資源。拒絕時不執行委派。
+    /// 註冊可要求在同一投影重驗教會產品及可註冊狀態。拒絕時不執行委派。
+    /// 委派須於返回前完成 SDK 工作，不得保留租約或 SDK 資源。
     /// </summary>
     internal T? WithCurrentChannel<T>(JobScope scope, Guid expectedChannel,
-        Func<IOrganizationService, MenuJobChannel, CancellationToken, T?> operation, CancellationToken cancellationToken)
+        Func<IOrganizationService, MenuJobChannel, CancellationToken, T?> operation, CancellationToken cancellationToken,
+        bool requireRegistration = false)
         where T : class
     {
         ArgumentNullException.ThrowIfNull(scope);
@@ -389,10 +391,11 @@ internal sealed class MenuJobChannelAuthority(IDataverseConnectionManager manage
 
         return GoodShepherd2SchedulingCrmLease.Execute<T?>(manager, deployment.OrganizationId, service =>
         {
-            if (ReadCurrent(service, tenant, cancellationToken) is not { } channel || channel.Id != expectedChannel)
+            if (ReadScopedAccount(service, tenant, includeBrand: false, cancellationToken,
+                    requireRegistration: requireRegistration) is not { } current || current.Channel.Id != expectedChannel)
                 return null;
 
-            return operation(service, channel, cancellationToken);
+            return operation(service, current.Channel, cancellationToken);
         }, cancellationToken);
     }
 
@@ -401,13 +404,13 @@ internal sealed class MenuJobChannelAuthority(IDataverseConnectionManager manage
         scope.Product == GoodShepherd2Product.Name && scope.Product == deployment.Product &&
         scope.OrganizationId == deployment.OrganizationId && liff.IsConfigured;
 
-    /// <summary>只讀取單一教會的完整投影，檢查聯結來源與反向租戶關聯，不把查詢條件視為授權。</summary>
-    private MenuJobChannel? ReadCurrent(IOrganizationService service, Guid tenant, CancellationToken cancellationToken) =>
+    /// <summary>借用已核對組織的短期 SDK 租約，讀取同教會配發，檢查聯結來源及反向租戶關聯。本人資料入口須先核對當次操作者，返回只含配發純值。</summary>
+    internal MenuJobChannel? ReadCurrent(IOrganizationService service, Guid tenant, CancellationToken cancellationToken) =>
         ReadScopedAccount(service, tenant, includeBrand: false, cancellationToken)?.Channel;
 
     /// <summary>在原租約內取回已驗證的帳戶列。只有品牌操作會讀取教會代碼和素材欄，資料列不得離開租約。</summary>
     private (MenuJobChannel Channel, Entity Row)? ReadScopedAccount(IOrganizationService service, Guid? tenant,
-        bool includeBrand, CancellationToken cancellationToken, string? registrationCode = null)
+        bool includeBrand, CancellationToken cancellationToken, string? registrationCode = null, bool requireRegistration = false)
     {
         var query = new QueryExpression(Account)
         {
@@ -416,11 +419,13 @@ internal sealed class MenuJobChannelAuthority(IDataverseConnectionManager manage
         };
         if (includeBrand)
             query.ColumnSet.AddColumns("name", "new_tenantcode", "new_logourl", "new_lifecyclestatus");
+        if (requireRegistration)
+            query.ColumnSet.AddColumns("new_product", "new_lifecyclestatus");
         if (registrationCode is null)
             query.Criteria.AddCondition("accountid", ConditionOperator.Equal, tenant.GetValueOrDefault());
         else
         {
-            query.ColumnSet.AddColumns("new_tenantcode", "new_lifecyclestatus");
+            query.ColumnSet.AddColumn("new_tenantcode");
             query.Criteria.AddCondition("new_tenantcode", ConditionOperator.Equal, registrationCode);
         }
         var slot = query.AddLink(Slot, "new_channelslot", "new_channelslotid", JoinOperator.Inner);
@@ -442,6 +447,7 @@ internal sealed class MenuJobChannelAuthority(IDataverseConnectionManager manage
         var row = rows.Entities.SingleOrDefault();
         if (row is null || row.LogicalName != Account || row.Id == Guid.Empty ||
             (registrationCode is null ? row.Id != tenant : row.GetAttributeValue<string>("new_tenantcode") != registrationCode) ||
+            (requireRegistration && !CanRegister(row)) ||
             row.GetAttributeValue<OptionSetValue>("new_istenant") is not { Value: Yes } ||
             row.GetAttributeValue<OptionSetValue>("new_istesttenant") is not { Value: Yes } ||
             row.GetAttributeValue<OptionSetValue>("statecode") is not { Value: 0 } ||
@@ -464,6 +470,12 @@ internal sealed class MenuJobChannelAuthority(IDataverseConnectionManager manage
 
         return (new MenuJobChannel(channelId, key), row);
     }
+
+    /// <summary>註冊當次需有明確本產品及試用或啟用帳戶。欠缺或非預期型別視為無法確認。</summary>
+    private static bool CanRegister(Entity row) =>
+        row.Attributes.TryGetValue("new_product", out var product) && Equals(product, GoodShepherd2Product.Name) &&
+        row.Attributes.TryGetValue("new_lifecyclestatus", out var lifecycle) &&
+        lifecycle is OptionSetValue { Value: TrialLifecycle or ActiveLifecycle };
 
     /// <summary>投影的別名、來源實體和欄位須同時吻合，避免不同來源的同名欄位被接受。</summary>
     private static object? Link(Entity row, string alias, string entityName, string field) =>

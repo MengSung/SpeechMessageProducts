@@ -5,7 +5,7 @@
 錯誤本文、等待閘門時更換 Channel、持久容量拒絕、有界延期及工作完成，核對排程只觸及本次教會與操作。
 使用邊界與維護：替身只在單案記錄呼叫，無資料庫、LINE、timer 或未觀察工作。單案替身注入
 供應商備妥、額度不足及候選隔離結果，確認 publication 的先後與 session 在閘門釋放前完成處置。
-另以正式組合根解析 C-038 角色設定、C-012、F3 短租約及 F4 工作，確認宮格和角色同步處理器可解析。確認角色同步恢復只在必要依賴齊備時登記，停止後歸還測試的例外診斷資源。
+另以正式組合根解析 C-038 角色設定、C-012、F3 短租約及 F4 工作，確認宮格和角色同步處理器可解析。另核對草稿到期在同一 F4 以固定組織登記，不依賴角色宮格開關。
 本組是離線執行期邊界證據，跨主機閘門由 F4 SQL 測試驗證，外部權威連線另由實機驗收。
 */
 using System.Text.Json;
@@ -21,6 +21,7 @@ using ToolUtilityNameSpace.Dataverse;
 using ToolUtilityNameSpace.Diagnostics;
 using SpeechMessageProducts.GoodShepherd.Core.MenuSets;
 using SpeechMessageProducts.GoodShepherd2.Web.LaneB;
+using SpeechMessageProducts.GoodShepherd2.Web.Members;
 using SpeechMessageProducts.GoodShepherd2.Web.Menus;
 using SpeechMessageProducts.GoodShepherd2.Web.Settings;
 using Xunit;
@@ -101,7 +102,7 @@ public sealed class MenuBuildJobsTests
         }
     }
 
-    /// <summary>依固定 F4 與核定角色設定，核對單人切換、LINE 租約、宮格工作與同組織角色同步恢復的條件式登記。</summary>
+    /// <summary>以固定 F4 組合核對草稿到期單獨排程，角色設定只控制單人切換、LINE 租約及宮格工作。</summary>
     [Theory]
     [InlineData(null, true)]
     [InlineData("", false)]
@@ -136,6 +137,9 @@ public sealed class MenuBuildJobsTests
             ((SchedulingOptions)builder.Services.Single(item => item.ServiceType == typeof(SchedulingOptions)).ImplementationInstance!).OrganizationId, null);
         scheduler.Setup(value => value.ScheduleRecurringAsync(recovery, "* * * * *", "Asia/Taipei", recoveryScope, "{}", default))
             .Returns(Task.CompletedTask);
+        var expiry = new JobKey("GoodShepherd2", "member-draft-expiry", "retention");
+        scheduler.Setup(value => value.ScheduleRecurringAsync(expiry, "*/15 * * * *", "Asia/Taipei", recoveryScope, "{}", default))
+            .Returns(Task.CompletedTask);
         builder.Services.AddSingleton(scheduler.Object);
         await using var diagnostics = new ExceptionDiagnostics(Path.GetTempPath(), outputOptions: new(false, false));
         builder.Services.AddSingleton(diagnostics);
@@ -152,6 +156,14 @@ public sealed class MenuBuildJobsTests
         using var services = builder.Services.BuildServiceProvider();
         using var scope = services.CreateScope();
         var handlers = scope.ServiceProvider.GetServices<IScheduledJobHandler>().ToArray();
+        Assert.Equal("member-draft-expiry", Assert.Single(handlers.OfType<DraftPurgeJob>()).Name);
+        var expiryRegistration = Assert.Single(services.GetServices<Microsoft.Extensions.Hosting.IHostedService>()
+            .OfType<DraftExpiryRegistration>());
+        await expiryRegistration.StartAsync(default);
+        await expiryRegistration.StopAsync(default);
+        scheduler.Verify(value => value.ScheduleRecurringAsync(expiry, "*/15 * * * *", "Asia/Taipei",
+            recoveryScope, "{}", default), Times.Once);
+
         if (enabled)
         {
             Assert.IsType<MenuMemberSwitchOperation>(scope.ServiceProvider.GetRequiredService<IMenuMemberSwitchOperation>());
@@ -159,7 +171,8 @@ public sealed class MenuBuildJobsTests
             Assert.Collection(handlers,
                 handler => Assert.IsType<MenuBuildJobs>(handler),
                 handler => Assert.IsType<RoleMenuSyncJob>(handler),
-                handler => Assert.IsType<RoleMenuSyncRecovery>(handler));
+                handler => Assert.IsType<RoleMenuSyncRecovery>(handler),
+                handler => Assert.IsType<DraftPurgeJob>(handler));
             Assert.IsType<MenuSetService>(scope.ServiceProvider.GetRequiredService<IMenuSetService>());
             Assert.NotNull(scope.ServiceProvider.GetRequiredService<RoleMenuSyncSchedule>());
             var registration = Assert.Single(services.GetServices<Microsoft.Extensions.Hosting.IHostedService>()
@@ -171,7 +184,7 @@ public sealed class MenuBuildJobsTests
         else
         {
             Assert.Null(scope.ServiceProvider.GetService<IMenuMemberSwitchOperation>());
-            Assert.Empty(handlers);
+            Assert.IsType<DraftPurgeJob>(Assert.Single(handlers));
             Assert.IsType<UnconfiguredMenuSetService>(scope.ServiceProvider.GetRequiredService<IMenuSetService>());
             Assert.Null(scope.ServiceProvider.GetService<RoleMenuSyncSchedule>());
             Assert.Empty(services.GetServices<Microsoft.Extensions.Hosting.IHostedService>()

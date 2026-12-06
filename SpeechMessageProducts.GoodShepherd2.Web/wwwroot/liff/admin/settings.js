@@ -7,6 +7,7 @@
 使用邊界與維護：資料只存在單頁 DOM 與頁面 scope。token 只存單次請求變數，不讀寫 storage、
 不記錄文字或 token。共用 scope 管理有界逾時、離頁取消及 listener，離頁後不得再發布資料。
 角色清單由使用者查詢，先驗證完整正式主鍵及欄位再以文字發布，重新查詢與離頁皆清除舊清單。
+待審清單只顯示已驗正式主鍵的申請摘要，重新查詢或離頁即清除。
 第二位管理員邀請只使用線 A 的同源 F6／F8 發碼入口。單頁最多保留一份伺服器發碼憑據，
 回覆不明只允許當次登入人工重送同一憑據。待重送時只保留 token 摘要及憑據。確認後的明碼只顯示在當頁，離頁清除明碼及憑據。
 角色指派按完整姓名查本教會會友，再核對指定會友的指派。未確認的提交只保留原票證，離頁確定清除。
@@ -214,6 +215,65 @@
                     issue.textContent = operation ? '重試原邀請' : '產生管理員邀請碼';
                 }
             }
+        });
+    }
+
+    /** 清單只在本頁借用一次 LIFF Bearer，完整驗證回應後才發布。 */
+    function mountRegistrationReviews(win, scope, find) {
+        const list = find('registration-review-list');
+        const status = find('registration-review-status');
+        const reload = find('registration-review-reload');
+        reload.disabled = false;
+        scope.addCleanup(() => {
+            list.replaceChildren();
+            status.textContent = '';
+            reload.disabled = true;
+        });
+        scope.listen(reload, 'click', async () => {
+            if (reload.disabled || scope.closed || scope.signal.aborted) return;
+            reload.disabled = true;
+            list.replaceChildren();
+            status.textContent = '正在讀取待審案件…';
+            try {
+                const result = await requestJson(win, scope, '/api/gs2/admin/registration-reviews');
+                scope.assertActive();
+                if (result.status === 401 || result.status === 412) {
+                    status.textContent = '請重新登入後查詢。';
+                    return;
+                }
+                if (result.status === 403) {
+                    status.textContent = '您沒有查詢會友註冊待審案件的權限。';
+                    return;
+                }
+                if (result.status !== 200) throw new Error('Unable to read registration reviews');
+                const items = buildRegistrationReviewItems(win, result.data);
+                list.replaceChildren(...items);
+                status.textContent = items.length === 0 ? '目前沒有待審案件。' : '';
+            } catch (_error) {
+                if (!scope.closed) status.textContent = scope.signal.aborted
+                    ? '讀取逾時，請重新開啟此頁。' : '無法讀取待審案件，請重新查詢。';
+            } finally {
+                if (!scope.closed) reload.disabled = scope.signal.aborted;
+            }
+        });
+    }
+
+    /** 以正式識別驗重，再將最少必要欄位轉成純文字，避免輸入內容成為網頁標記。 */
+    function buildRegistrationReviewItems(win, rows) {
+        const records = roleRecordIndex(rows, 128);
+        const date = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Taipei' });
+        return Array.from(records.values(), row => {
+            if (typeof row.name !== 'string' || !row.name.trim() || row.name.length > 50 ||
+                typeof row.phoneSuffix !== 'string' || !/^[0-9]{3}$/.test(row.phoneSuffix) ||
+                typeof row.expiresAt !== 'string' || !/^(?:[0-9]{4}-[0-9]{2}-[0-9]{2})T.+(?:Z|[+]00:00)$/.test(row.expiresAt) ||
+                typeof row.needsReconciliation !== 'boolean')
+                throw new Error('Invalid registration review');
+            const expiresAt = new Date(row.expiresAt);
+            if (!Number.isFinite(expiresAt.getTime())) throw new Error('Invalid registration review expiry');
+            const item = win.document.createElement('li');
+            const state = row.needsReconciliation ? '，待核對原審核單' : '';
+            item.textContent = row.name + '（電話末三碼 ' + row.phoneSuffix + '，到期 ' + date.format(expiresAt) + state + '）';
+            return item;
         });
     }
 
@@ -637,6 +697,7 @@
             if (!config) throw new Error('LIFF configuration unavailable');
             await scope.waitFor(win.liff.init({ liffId: config.liffId }));
             scope.assertActive();
+            if (find('registration-review-list')) mountRegistrationReviews(win, scope, find);
             if (find('roles-list')) mountRoleDirectory(win, scope, find);
             if (find('role-member-search')) mountRoleAssignments(win, scope, find);
             if (find('admin-invite-issue')) mountAdminInvite(win, scope, find);
@@ -648,7 +709,7 @@
             ]);
         } catch (_error) {
             if (!scope.closed) {
-                for (const id of ['settings-status', 'pastoral-status', 'pastoral-layers-status', 'blessing-status', 'roles-status', 'admin-invite-status']) {
+                for (const id of ['settings-status', 'pastoral-status', 'pastoral-layers-status', 'blessing-status', 'roles-status', 'registration-review-status', 'admin-invite-status']) {
                     const status = find(id);
                     if (status) status.textContent = '無法開啟管理中心，請重新開啟此頁。';
                 }

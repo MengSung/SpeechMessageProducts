@@ -1,0 +1,43 @@
+<!doctype html>
+<!--
+檔案整體說明
+目的與定位：好牧人 2.0 的 LIFF 會友註冊表單，收集教會代碼、姓名及電話以送件待審。
+主要功能與流程：官方 SDK 及共用頁面工具完成登入初始化後顯示表單，由控制器依序核對教會及送件。
+使用邊界與維護：表單沒有原生送件欄位名稱或授權判斷，所有資料經固定 API 交由伺服器驗證。
+HTML 不保存憑證或個資。控制器在離頁或完成時清除輸入，離線互動與手機實機需分開驗證。
+-->
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>會友註冊｜好牧人</title>
+    <link rel="stylesheet" href="/liff/admin/settings.css">
+    <script defer src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+    <script defer src="/liff/liff-router.js"></script>
+    <script defer src="/liff/register/register.js"></script>
+</head>
+<body>
+    <header class="top"><div class="shell">好牧人</div></header>
+    <main class="shell">
+        <h1>會友註冊</h1>
+        <form id="register-form" method="post" hidden>
+            <p>請填寫教會提供的代碼。送出後由教會審核。</p>
+            <label class="field" for="register-code">教會代碼
+                <input id="register-code" type="text" required maxlength="20" autocomplete="off"
+                    autocapitalize="none" spellcheck="false">
+            </label>
+            <label class="field" for="register-name">姓名
+                <input id="register-name" type="text" required maxlength="100" autocomplete="off">
+            </label>
+            <label class="field" for="register-phone">聯絡電話
+                <input id="register-phone" type="text" inputmode="tel" required maxlength="64" autocomplete="off">
+            </label>
+            <button id="register-submit" type="submit">送交教會審核</button>
+        </form>
+        <button id="register-login" type="button" hidden>登入 LINE</button>
+        <p id="register-status" class="settings-feedback" role="status">正在準備會友註冊…</p>
+        <noscript>請啟用 JavaScript 後重新開啟。</noscript>
+    </main>
+</body>
+</html>

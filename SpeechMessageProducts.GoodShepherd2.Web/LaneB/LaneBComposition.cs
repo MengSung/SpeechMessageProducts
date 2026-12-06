@@ -17,6 +17,8 @@ MapLaneB 映射帶 LIFF Authentication Filter 的 QR route，Church 與 Channel 
 缺少該服務時不處理寫入。角色異動票證借用既有資料保護金鑰環，與固定組織及 LIFF 操作者綁定。
 Logo 上傳需由部署明確啟用，並具備 F7、F8、F4 權威轉接及平台 SQL。公開素材仍由 F7 單一 owner 提供，
 到期回收借用 F4 持久工作及同教會雙鎖，參數在註冊時完成驗證。
+註冊與本人資料入口使用固定組織及 LIFF 組態。送審須具備 F9、F8 與 F5，F4 到期工作沿用整合 Host。
+邀請文字只在註冊權威範圍解析與原兌換服務時啟用。處理器只借用當次原事件及正式教會範圍。
 使用邊界與維護：此檔不從 request 選產品、組織、教會、Channel、角色或加好友 URL，不保存 Session、
 使用者、token、快取或背景工作。Options 是單一 Host 的公開部署快照；F4、LIFF actor、D365 lease、
 LINE client 與 QR stream 的生命週期各由既有共用 owner 負責，字型集合與 immutable Font 由 Host DI 唯一持有至停止；模板清冊唯讀，合成像素只在單次操作中建立並由呼叫端確定釋放。本組合入口不建立外部連線。
@@ -32,14 +34,18 @@ using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using LineMessagingProcessor.Core.ChannelPool;
+using LineMessagingProcessor.Core.Gateway;
 using LineMessagingProcessor.RichMenus;
 using SixLabors.Fonts;
 using SpeechMessage.Access;
+using SpeechMessage.Approvals;
 using SpeechMessage.Assets;
 using SpeechMessage.Liff.AspNetCore;
 using SpeechMessage.Scheduling;
+using SpeechMessageProducts.GoodShepherd.Core.Invites;
 using SpeechMessageProducts.GoodShepherd.Core.MenuSets;
 using SpeechMessageProducts.GoodShepherd2.Web.Composition;
+using SpeechMessageProducts.GoodShepherd2.Web.Members;
 using SpeechMessageProducts.GoodShepherd2.Web.Menus;
 using SpeechMessageProducts.GoodShepherd2.Web.Settings;
 using ToolUtilityNameSpace.Dataverse;
@@ -115,6 +121,41 @@ internal static class LaneBComposition
             builder.Services.AddScoped<IMenuSetService, UnconfiguredMenuSetService>();
         }
         AddLogoUpload(builder, settingsOrganization);
+        if (builder.Services.Any(descriptor => descriptor.ServiceType == typeof(SchedulingOptions)) &&
+            builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IDataverseConnectionManager)) &&
+            builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IJobScheduler)))
+        {
+            builder.Services.TryAddSingleton(TimeProvider.System);
+            builder.Services.AddScoped<IScheduledJobHandler>(provider => new DraftPurgeJob(
+                provider.GetRequiredService<IDataverseConnectionManager>(),
+                provider.GetRequiredService<SchedulingOptions>().OrganizationId,
+                provider.GetRequiredService<TimeProvider>()));
+            builder.Services.AddHostedService<DraftExpiryRegistration>();
+        }
+        if (builder.Services.Any(descriptor => descriptor.ServiceType == typeof(SchedulingOptions)) &&
+            builder.Services.Any(descriptor => descriptor.ServiceType == typeof(LiffOptions)))
+        {
+            builder.Services.TryAddSingleton(TimeProvider.System);
+            builder.Services.AddDataProtection();
+            builder.Services.TryAddScoped<MenuJobChannelAuthority>();
+            if (builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IAccessPolicy)) &&
+                builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IDataverseConnectionManager)))
+                builder.Services.AddScoped<RegistrationReviewQueue>();
+            if (builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IApprovalService)) &&
+                builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IApprovalActorResolver)) &&
+                builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IAccessPolicy)) &&
+                builder.Services.Any(descriptor => descriptor.ServiceType == typeof(ILinePushGateway)))
+                builder.Services.AddScoped<RegistrationReviewHandler>();
+            builder.Services.AddScoped<RegistrationDraftSubmission>();
+            if (builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IDataverseConnectionManager)))
+                builder.Services.AddScoped<MemberProfileReader>();
+            builder.Services.AddSingleton(provider => new RegistrationSubmissionTickets(
+                provider.GetRequiredService<IDataProtectionProvider>(), provider.GetRequiredService<SchedulingOptions>().OrganizationId,
+                provider.GetRequiredService<LiffOptions>(), provider.GetRequiredService<TimeProvider>()));
+        }
+        if (builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IInviteWebhookScopeResolver)) &&
+            builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IInviteCodeService)))
+            builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<IChurchMessageHandler, InviteRedeemTextHandler>());
     }
 
     /// <summary>組合既有宮格工作依賴。正式 LINE 及角色服務尚未具備時保持拒絕排程。</summary>
@@ -262,7 +303,7 @@ internal static class LaneBComposition
         builder.Services.AddSingleton<IMenuBuildCapacity>(provider => provider.GetRequiredService<SqlMenuCapacityStore>());
     }
 
-    /// <summary>線 B 映射經 LIFF 驗證的教會 QR、設定及標誌上傳路由。</summary>
+    /// <summary>線 B 映射經 LIFF 驗證的教會 QR、設定、標誌上傳及會友註冊路由。</summary>
     /// <param name="endpoints">Program.BuildApplication 建立的 endpoint builder。</param>
     public static void MapLaneB(IEndpointRouteBuilder endpoints)
     {
@@ -270,5 +311,6 @@ internal static class LaneBComposition
         ChurchQrEndpoints.MapEndpoints(endpoints);
         SettingsEndpoints.MapEndpoints(endpoints);
         LogoUploadEndpoints.MapEndpoints(endpoints);
+        RegisterEndpoints.MapEndpoints(endpoints);
     }
 }

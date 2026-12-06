@@ -4,7 +4,7 @@
 主要功能與流程：確認初次讀回後才能送出、PUT 帶同次編輯標記，版本衝突保持草稿並停用重送，
 只有使用者明確重新載入才替換草稿。教會範圍變動立即清除畫面。權限清單驗證同名角色保留、
 重複及空白識別拒絕、權限失效與離頁清除資料。
-角色指派涵蓋同名會友的選擇、正式指派識別、原票證重試及離頁歸還。
+角色指派涵蓋同名會友的選擇、正式指派識別、原票證重試及離頁歸還。待審清單覆蓋同名、重複主鍵、撤權與離頁。
 管理員邀請注入遺失的 POST 回覆、拒絕與延遲回應，驗證原操作重送、拒絕時不顯示明碼及離頁清除。
 使用邊界與維護：測試不連網，僅持有個別案例擁有的事件、假資料與請求記錄。結束以 pagehide 釋放
 scope、清除 DOM 值並驗證計時器歸零。此為離線驗證，手機及實際授權仍須另驗。
@@ -20,10 +20,11 @@ const blessingEndpoint = '/api/gs2/admin/settings/blessing';
 const layersEndpoint = '/api/gs2/admin/settings/pastoral-layer-names';
 const rolesEndpoint = '/api/gs2/admin/settings/roles';
 const adminInviteEndpoint = '/api/onboarding/admin-invite';
+const reviewsEndpoint = '/api/gs2/admin/registration-reviews';
 const tag = '"' + 'a'.repeat(64) + '"';
 
 /** 建立單案控制環境，直接等待委派給真實控制器的事件處理。 */
-function createPage(t, saveStatus, blessingReplies, layerReplies, roleReplies, assignmentReplies, adminInviteReplies) {
+function createPage(t, saveStatus, blessingReplies, layerReplies, roleReplies, assignmentReplies, reviewReplies, adminInviteReplies) {
     const ids = ['settings-status', 'identity-form', 'church-name', 'theme-color', 'save-button',
         'reload-button', 'login-button'];
     if (blessingReplies) ids.push('blessing-form', 'blessing-status', 'blessing-save', 'blessing-reload',
@@ -46,6 +47,11 @@ function createPage(t, saveStatus, blessingReplies, layerReplies, roleReplies, a
         nodes['roles-list'] = { children: [], replaceChildren(...children) { this.children = children; } };
         nodes['roles-status'] = {};
         nodes['roles-reload'] = {};
+    }
+    if (reviewReplies) {
+        nodes['registration-review-list'] = { children: [], replaceChildren(...children) { this.children = children; } };
+        nodes['registration-review-status'] = {};
+        nodes['registration-review-reload'] = {};
     }
     const requests = [];
     const listeners = new Map();
@@ -76,7 +82,7 @@ function createPage(t, saveStatus, blessingReplies, layerReplies, roleReplies, a
         async fetch(url, init) {
             requests.push({ url, init });
             if (url === '/api/liff/config') return response(200, { liffId: 'offline' });
-            const replies = assignmentReplies?.get(url) ?? adminInviteReplies?.get(url) ??
+            const replies = (url === reviewsEndpoint ? reviewReplies : undefined) ?? assignmentReplies?.get(url) ?? adminInviteReplies?.get(url) ??
                 (url === blessingEndpoint ? blessingReplies : url === layersEndpoint ? layerReplies : url === rolesEndpoint ? roleReplies : null);
             if (replies) {
                 assert.equal(init.headers.Authorization, 'Bearer synthetic-id-token');
@@ -105,6 +111,7 @@ function createPage(t, saveStatus, blessingReplies, layerReplies, roleReplies, a
         }
         if (layerReplies) assert.equal(nodes['pastoral-layer-1'].value, '');
         if (roleReplies) assert.deepEqual(nodes['roles-list'].children, []);
+        if (reviewReplies) assert.deepEqual(nodes['registration-review-list'].children, []);
         if (assignmentReplies) {
             assert.equal(nodes['role-member-name'].value, '');
             assert.deepEqual(nodes['role-member-select'].children, []);
@@ -347,9 +354,42 @@ test('離頁在角色讀取途中取消請求並拒絕延遲回應', async t => 
     assert.equal(page.requests.find(entry => entry.url === rolesEndpoint).init.signal.aborted, true);
 });
 
+test('待審清單保留同名正式案件，拒絕重複主鍵並在撤權及離頁時清除', async t => {
+    const first = { id: '10000000-0000-4000-8000-000000000001', name: '<同名>',
+        phoneSuffix: '123', expiresAt: '2027-01-04T04:30:00+00:00', needsReconciliation: true };
+    const second = { ...first, id: '10000000-0000-4000-8000-000000000002', phoneSuffix: '456',
+        needsReconciliation: false };
+    const replies = [response(200, [first, second]), response(200, [first, first]), response(403), response(200, [second])];
+    const page = createPage(t, 200, null, null, null, null, replies);
+    await startSettingsPage(page.win);
+
+    const list = page.nodes['registration-review-list'];
+    const status = page.nodes['registration-review-status'];
+    await page.event('registration-review-reload');
+    assert.equal(list.children.length, 2);
+    assert.match(list.children[0].textContent, /<同名>.*123.*待核對原審核單/);
+    assert.match(list.children[1].textContent, /<同名>.*456/);
+    assert.ok(list.children.every(item => item.innerHTML === undefined));
+    await page.event('registration-review-reload');
+    assert.deepEqual(list.children, []);
+    assert.match(status.textContent, /無法讀取/);
+    await page.event('registration-review-reload');
+    assert.deepEqual(list.children, []);
+    assert.match(status.textContent, /沒有查詢/);
+    await page.event('registration-review-reload');
+    assert.equal(list.children.length, 1);
+    page.hide();
+    assert.deepEqual(list.children, []);
+    assert.equal(status.textContent, '');
+    const queries = page.requests.filter(item => item.url === reviewsEndpoint);
+    assert.equal(queries.length, 4);
+    assert.ok(queries.every(item => item.init.method === 'GET' && item.init.cache === 'no-store'));
+});
+
+
 test('第二位管理員邀請在回覆遺失時只重送原操作，確認後顯示並在離頁清除', async t => {
     const expiry = new Date(Date.now() + 86400000).toISOString();
-    const page = createPage(t, 200, null, null, null, null, new Map([
+    const page = createPage(t, 200, null, null, null, null, null, new Map([
         [adminInviteEndpoint + '/operation', [response(200, { operation: 'original_operation' })]],
         [adminInviteEndpoint, [new Error('response lost'), response(200, { code: 'K2D7F4M9', expiresAt: expiry })]]
     ]));
@@ -384,7 +424,7 @@ test('管理員權限拒絕及失效操作不得顯示明碼或重新發新操�
         [response(403), [], 0],
         [response(200, { operation: 'original_operation' }), [response(403)], 1]
     ]) {
-        const page = createPage(t, 200, null, null, null, null, new Map([
+        const page = createPage(t, 200, null, null, null, null, null, new Map([
             [adminInviteEndpoint + '/operation', [prepare]],
             [adminInviteEndpoint, issue]
         ]));
@@ -404,7 +444,7 @@ test('管理員邀請等候回應時離頁，取消送出並丟棄延遲明碼',
     const ready = new Promise(ready => {
         delayed.json = () => new Promise(resolve => { release = resolve; ready(); });
     });
-    const page = createPage(t, 200, null, null, null, null, new Map([
+    const page = createPage(t, 200, null, null, null, null, null, new Map([
         [adminInviteEndpoint + '/operation', [response(200, { operation: 'original_operation' })]],
         [adminInviteEndpoint, [delayed]]
     ]));
@@ -427,7 +467,7 @@ test('發碼回應期間 LIFF 身分改變，拒絕發布及重送原操作', as
     const ready = new Promise(ready => {
         delayed.json = () => new Promise(resolve => { release = resolve; ready(); });
     });
-    const page = createPage(t, 200, null, null, null, null, new Map([
+    const page = createPage(t, 200, null, null, null, null, null, new Map([
         [adminInviteEndpoint + '/operation', [response(200, { operation: 'original_operation' })]],
         [adminInviteEndpoint, [delayed]]
     ]));
@@ -448,7 +488,7 @@ test('發碼回應期間 LIFF 身分改變，拒絕發布及重送原操作', as
 
 
 test('原邀請結果未確認後切換 LIFF 身分，原憑據不會送到新身分', async t => {
-    const page = createPage(t, 200, null, null, null, null, new Map([
+    const page = createPage(t, 200, null, null, null, null, null, new Map([
         [adminInviteEndpoint + '/operation', [response(200, { operation: 'original_operation' })]],
         [adminInviteEndpoint, [new Error('response lost')]]
     ]));
