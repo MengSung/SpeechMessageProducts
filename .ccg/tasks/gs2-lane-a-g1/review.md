@@ -1,5 +1,9 @@
 # 線 A G1 審查紀錄
 
+- 2026-12-06 13:04 Asia/Taipei (UTC+08:00)｜隔離候選 2ecacbab0 Release 建置零錯誤及 68 則警告。原始 TRX 逐方法核對五包具名定向 103／103，零失敗與略過。Core net48／net10.0 並驗、G1-0a 真實本地 Kestrel 排空和匿名路由驗證涵蓋在內。付款及 LINE 結果使用合成依賴。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-1/lane-a-resume-20261206-125348/focused-verification.json，SHA-256 D1888BAC7E7628D1CF3A6B93789EDF47F592E2C83125618A5019AE2E5F4DDE10。外部雙模型審查因供應商額度不足未完成。
+
+- 2026-12-06 12:59 Asia/Taipei (UTC+08:00)｜續跑離線準備。CX-033 A 的三項公開值與原候選 blob 相符，已交線 C 作草案輸入。CX-034 A 已交五個 F12 離線向量，含同案／同碼併發、權威到期、回覆遺失和按原主鍵清理。G1-1 已在實機待補段備妥官方 Webhook、A0 持鎖核對與清冊。外部雙模型審查因供應商額度不足未完成。測試站、D365、LINE 與銀行均未操作。
+
 - 2026-12-06 09:38 Asia/Taipei (UTC+08:00)｜GS2-A-G12-APPROVAL-HOST-001。G1-2 在 CX-006 的五項站內設定之外，還需同一固定平台帳戶及兩個獨立的 Host 簽章用途。已核對現行部署私有設定白名單沒有這些鍵，並逐檔比對本版組合根與原受測來源。原 TRX 中 10 個組合、核驗或最終決定案例通過。實機待線 C／維運核對各用途的站內組態與啟動範圍，不輸出金鑰或值。CX-022 父 Action、同輪 F12、簽章與精確清理仍待。外部雙模型審查因供應商額度不足未完成。回執 G1-2/cx006-approval-host-gates-20261206-093809/verification.json，SHA-256 1F3A2B277CC31846C1B06515ACC7BD3EC84096A329973CB1E4DD81E1C201C0F0。
 
 - 2026-12-06 09:30 Asia/Taipei (UTC+08:00)｜CX-006。GS2-A-CX006-HOST-PROFILE-001。工作站 Handoff 與測試站 Host 使用不同 User Secrets 來源。已部署與現行整合腳本各接受一組合成 CRM 基線，並拒絕 T00／SpeechMessage Login 的五鍵單鍵及整組，合計 12 項。請線 C 核對既有受權的 Host 交接路徑；待 CX-006 的 T00 就緒通知。CX-033 只處理公開試用設定。此次只執行本地驗證器，現場私有設定未讀。 回執 G1-1/t00-host-profile-guard-20261206-092806/verification.json，SHA-256 A7D6CFF859B30C4C86D57DB9A2CFD061D062BF4BD7F2B9A37E7A707906D14673。 外部雙模型審查因供應商額度不足未完成。

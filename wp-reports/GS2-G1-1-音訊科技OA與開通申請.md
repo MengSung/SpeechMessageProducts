@@ -69,6 +69,18 @@
 
 ## 實機待補
 
+### CX-006 官方 Webhook 與 A0 實機清單（待 T00）
+
+以下是就緒後逐項勾核的實機清單。沿用 `Application_D365_CreateReadbackCleanup` 的既有 `goodshepherd20` 送件、雙鍵拒重及零殘留回執。這一輪先完成 Webhook，再做 A0。
+
+1. **核對交接與站台。** 等 T00 Messaging API、SpeechMessage Login Channel／LIFF App 就緒通知，以及維運給同一 `GoodShepherd2Test` 的部署 SHA、受權 Host 組態來源、站台執行身分與回復回執。只用交接結論及公開讀回核對 HTTPS 主機、`/health/ready`、`/liff/speechmessage/`、固定 `/webhook/speechmessage`，並確認授權的 T00 與 T01／T02 不同。就緒後才用核定的執行程序載入工作站交接，證據不得含 token、Channel Secret、私有組態值或完整申請資料。缺同輪權威資料即停。
+2. **取得鎖與建立清冊。** Webhook 具名測試自行依 `test-env-d365.lock` → `test-env-line.lock` 取得，呼叫端不重複持同一鎖。A0 的受控程序依同一順序取得；若所核定的程序另須寫平台 SQL，則在 D365 與 LINE 之間取得 `test-env-sql.lock`，並反向釋放。D365／SQL 一般實機窗口各 15 分鐘，LINE 30 分鐘。先記本輪時間、站台 SHA、T00 Channel、操作識別、鎖與原狀態。A0 階段開始前重新讀回原預設、正式宮格 ID、別名及有無既有 A0，以防前後兩個持鎖窗口的基線已改變。
+3. **執行官方 Webhook 驗證。** 僅選 `SpeechMessageOaWebhook_EndpointVerify`，篩選 `Category=LiveGS2&WP=G1-1&FullyQualifiedName~SpeechMessageOaWebhook_EndpointVerify`。預期嚴格 TLS 健康 200、官方權杖驗證回同一 T00、原設定若已有值即為核定網址且 `active=true`。若端點原本未設定且核定窗口允許初建，先保存單次設定意圖；回覆不明只讀回原操作。官方測試須回 `success=true`、下游狀態 200，結束再讀同一 T00、同一網址且 `active=true`。封存基線、操作／驗證回執、最終讀回及雜湊；若結果未知或現況不符，停止 A0 並交維運從基線核銷。
+4. **佈建並讀回唯一 A0。** 確認核定的受控程序只收到 A0 預設定義，先核對既有同一 A0 是否可沿用。若必須建立，先立操作意圖，再讀取本輪正式宮格 ID，讀回核定 PNG 上傳成功後才設為預設。預期同一 T00 的預設 ID 等於本輪 A0 ID，官方宮格明細逐一對到核定 LIFF App 的 `/apply/`、`/pricing/`、`/trial-help/`、`/faq/`、`/contact/` 五個固定 URI 動作；對應公開站內入口以嚴格 TLS、無轉址的匿名 GET 讀回 200。遇歸屬歧義、缺回執或結果未知，保留原意圖，按原 ID 查回。完整 catalog 同時含 3a，須用可驗證的單張受控入口。
+5. **按清冊收尾。** 記原 Webhook 狀態與前後回執、本輪是否初建、原預設 ID、本輪 A0 ID、上傳及預設回執、前後別名／宮格清冊、五個入口 HTTP 結果，以及本輪臨時資源與清理結果。成功時保留驗收要求的正式 T00 Webhook 與 A0 預設，逐項確認原 3a 與既有宮格未變。回復僅在核定範圍內按原基線處理，先恢復並讀回原預設，再移除清冊證明為本輪新建的暫用宮格／別名。Webhook 設定不明時保留單次意圖並交維運核銷。收尾讀回原主鍵與零額外殘留，釋放 HTTP／串流與鎖，記最後狀態。實際手機申請頁由 M2 依 03 §5 辦理。
+
+本次只完成清單。官方驗證、A0 讀回與手機操作仍待各自的實機回執。
+
 - 2026-12-04 17:03 Asia/Taipei (UTC+08:00)｜已準備 `SpeechMessageOaWebhook_EndpointVerify`。沿用官方驗證、先保存設定證據、至多一次初建及讀回流程。請求限於音訊科技測試 OA 的固定 `/webhook/speechmessage` 路徑。T00 線上驗證需要已部署的測試站、U1 User Secrets，以及依 D365 → LINE 順序取得的線 A／G1-1 鎖。一般執行排除兩項實機案例，明確 `Category=LiveGS2&WP=G1-1` 可選到兩項。T00／T01 探測專項 17 項、Web Release 一般測試 518 項通過。
 
 - 2026-12-04 16:55 Asia/Taipei (UTC+08:00)｜已準備 `Application_D365_CreateReadbackCleanup`。以固定測試組織名稱與 ID 核身，核對已發布的同意時間欄位與兩個 Active 鍵後，才會經 Core 送出一筆合成申請、讀回及重送，並直接驗兩個替代鍵的拒絕結果。收尾只查發出的兩個關聯及本輪申請人和合成立案字號，重複鍵失效時可逐筆清理，SDK 刪除故障時停止並淘汰該連線。三項合成清理測試、一般 Web Release 516 項通過。實機案例已由測試探索確認，因仍待線 C 正式交接與 CR-A-006 欄位讀回，本輪未連線執行。

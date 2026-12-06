@@ -5,6 +5,8 @@
 
 | 時間（Asia/Taipei） | 工作包 | 遇到的選擇 | 決定 | 依據 | 回復方式 |
 |---|---|---|---|---|---|
+| 2026-12-06 12:59 Asia/Taipei (UTC+08:00) | G1-1／G1-3／G1-5 | CX-033 A／GS2-A-CX033-PUBLIC-CONFIG-HANDOFF-001 | 使用者 12:50 核定只准線 C 起草；三項公開設定的型別、值與原雜湊已交。 | GS2-A-CX007-LANEA-DEPLOY-001 | 現站維持，測試回跳關閉。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-1/lane-a-resume-20261206-125348/cx033-public-config-handoff.json，SHA-256 D757447DF63CAC5C57AD72A217F683DA8E5C4298FC64D276ACA908F4F010E43A。 |
+| 2026-12-06 12:59 Asia/Taipei (UTC+08:00) | G1-2／M2 | CX-034 A／GS2-A-CX034-F12-RECEIPT-VECTORS-001 | 使用者 12:50 核定線 C 離線候選與回執對接；已交五個合成向量。 | GS2-C-CX022-F12-IMPLEMENTATION-001 | 仍待已發布的 F12 父 Action、同輪權威讀回與原主鍵清理。向量 C:/ProgramData/SpeechMessage/evidence/gs2/G1-1/lane-a-resume-20261206-125348/cx034-f12-test-vectors.md，SHA-256 4F81D54B81EAF2A0B5C32A48E5EADCC11BF846277F3D7E76819F288B01C81D7F。 |
 | 2026-12-06 09:24 Asia/Taipei (UTC+08:00) | G1-1／G1-3／G1-5 | CX-033／GS2-A-CX007-LANEA-DEPLOY-001 | 由使用者指定彙整對話核對部署方向，維持原站台組態。 | CX-007、線 C 已部署雜湊與整合 Release | 候選只有三個公開試用值異動。待核定線 C 的受控方案，或 T00 備妥後先核對已部署 G1-1 入口。 |
 | 2026-12-06 09:15 Asia/Taipei (UTC+08:00) | G1 | CX-032／GS2-C-CX032-CLEAN-BASE-001 | 以線 C 複驗的基底單獨重基線 A，完整離線 13,361 項通過。共用 F10 與 CX-024 待審改動未納入。 | 02 §4、§5.2、§5.4 | 保留線 A 原分支歷史，實機及外部安全審查沿原工作包追蹤。 |
 | 2026-12-06 08:31 Asia/Taipei (UTC+08:00) | G1-5 | CX-024／GS2-B-CX017-ADMIN-TXN-CR-001 | 線 B 已登錄採用與 01 §3 待審；線 C 另行處理 CX-026 受控測試結構。 | GS2-B-CX024-REVIEW-001、GS2-C-CX026-030-HANDOFF-001 | 線 A 離線 36／36。待審後接原事件、正式邀請、同 Channel 多教會歸屬與四項同交易回執，再接原宮格。SHA-256 20B7D0621B6F1897B8E4994A201EBCD605AE5E485751BBD2F4BE7A4686914670 |
