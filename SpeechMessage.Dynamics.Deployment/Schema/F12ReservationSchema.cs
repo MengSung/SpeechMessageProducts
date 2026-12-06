@@ -1,0 +1,145 @@
+/*
+檔案整體說明
+目的與定位：CX-034 受限 F12 父 Action 的持久層離線定義，供既有新增規劃器辨識候選。
+主要流程：核對 goodshepherd20 正式組織及原帳戶鍵，再產生兩張新表、帳戶影子欄及各自索引的新增計畫。原模型及欄位不變。
+使用邊界與維護：本檔只接收發布純值快照，不連線、不讀取資料列、持有金鑰或發送 SDK。候選與正式註冊、Server UTC、權限及清理 owner 仍須一併驗證。無全域可變資料，所有計畫隨單次呼叫擁有。
+*/
+using System;
+using System.IO;
+using System.Linq;
+
+namespace SpeechMessage.Dynamics.Deployment.Schema;
+
+/// <summary>限定 CX-034 專用表和影子欄的結構候選，適用工作樹內的離線規劃。</summary>
+internal static class F12ReservationSchema
+{
+    private const string Organization = "goodshepherd20";
+    private static readonly Guid OrganizationId = new("ec4d281b-bbe7-f111-8cce-00155d007916");
+    private const string Account = "account";
+    private const string Reservation = "new_f12reservation";
+    private const string Clock = "new_f12clockauthority";
+    private const string ShadowCode = "new_f12protectedcode";
+    private const string ShadowKey = "new_ak_f12protectedcode";
+
+    /// <summary>以原兩把正式帳戶唯一鍵及樂觀並行為前提，回傳純新增或等值納入的候選。</summary>
+    internal static SchemaPlan Plan(SchemaSnapshot snapshot, DateTimeOffset utc)
+    {
+        var account = snapshot.Entities.SingleOrDefault(entity => entity.LogicalName == Account);
+        if (snapshot.Organization != Organization || snapshot.OrganizationId != OrganizationId ||
+            account is not { OptimisticConcurrency: true } ||
+            !ActiveKey(account, "new_ak_tenant", "new_tenantcode") ||
+            !ActiveKey(account, "new_ak_tenantapplication", "new_applicationid"))
+            throw new InvalidDataException("F12 candidate requires the published account baseline.");
+
+        var plan = SchemaPlanner.Create(new SchemaDefinition
+        {
+            SchemaVersion = 1, ActivePhase = 9, Solution = "SpeechMessageCore",
+            Publisher = "SpeechMessagePublisher", Prefix = "new", Entities = Tables(),
+        }, snapshot, utc);
+        RequireAdditions(plan);
+        return plan;
+    }
+
+    /// <summary>逐條限定方案包含操作及新建操作。任何待建構索引、非預期表或 UI 項目拒絕。</summary>
+    internal static void RequireAdditions(SchemaPlan plan)
+    {
+        var tables = Tables().ToDictionary(entity => entity.LogicalName, StringComparer.Ordinal);
+        if (plan.Organization != Organization || plan.OrganizationId != OrganizationId ||
+            plan.Ui is not null || plan.PendingKeys.Count != 0 || !plan.Operations.All(operation =>
+                tables.TryGetValue(operation.Entity, out var table) && Allows(table, operation)))
+            throw new InvalidDataException("F12 candidate contains an operation outside its additions.");
+    }
+
+    /// <summary>符合精確實體和元件的新增清單；不納入原帳戶整表或原索引。</summary>
+    private static bool Allows(SchemaEntity table, SchemaOperation operation) => operation.Kind switch
+    {
+        "CreateEntity" => table.IsNew && operation.Name == table.PrimaryName,
+        "IncludeEntity" => table.IsNew && operation.Name == table.LogicalName,
+        "CreateAttribute" or "IncludeAttribute" => table.Fields.Any(field => field.LogicalName == operation.Name),
+        "CreateKey" or "IncludeKey" => table.Keys.Any(key => key.LogicalName == operation.Name),
+        _ => false,
+    };
+
+    /// <summary>既有鍵必須已啟用且只有指定欄，確保本次不經手原唯一性。</summary>
+    private static bool ActiveKey(SchemaEntityState entity, string name, string column) =>
+        entity.Keys.SingleOrDefault(key => key.LogicalName == name) is { Status: "Active" } key &&
+        key.Id != Guid.Empty && key.Attributes.SequenceEqual([column]);
+
+    /// <summary>保留表採不會隨既有業務列 Merge 的正式 GUID 文字，關聯仍由權威交易精確重讀。</summary>
+    private static SchemaEntity[] Tables() =>
+    [
+        new()
+        {
+            LogicalName = Account, DisplayName = "組織", PluralName = "組織",
+            Fields = [Text(ShadowCode, "受保護測試代碼", 4, false)],
+            Keys = [Key(ShadowKey, ShadowCode)]
+        },
+        new()
+        {
+            LogicalName = Reservation, DisplayName = "測試建戶保留", PluralName = "測試建戶保留",
+            PrimaryName = "new_name", IsNew = true, OwnershipType = "OrganizationOwned",
+            Audit = true, OptimisticConcurrency = true,
+            Fields =
+            [
+                Text("new_name", "保留名稱", 32), Text("new_applicationguid", "原案件正式識別", 32),
+                Text("new_applicationversion", "原案件版次", 128), Text("new_code", "測試教會代碼", 4),
+                Text("new_reserveoperation", "原保留作業", 32), Text("new_operatorguid", "核定操作者", 32),
+                Text("new_roundguid", "核定回合", 32), Choice("new_purpose", "保留用途", "線 A 測試", "彩排"),
+                Choice("new_status", "保留狀態", "保留中", "已建戶", "已確認", "清理中", "已退休"),
+                Number("new_generation", "保留世代"),
+                Number("new_clockepoch", "權威時鐘世代"),
+                Time("new_lastutc", "最後權威時間", true), Time("new_expiresutc", "保留到期時間", true),
+                Text("new_accountguid", "原帳戶正式識別", 32, false),
+                Text("new_accountversion", "原帳戶版次", 128, false),
+                Text("new_createoperation", "原建戶作業", 32, false),
+                Number("new_createexpectedgeneration", "建戶原請求世代", false),
+                Text("new_confirmoperation", "原確認作業", 32, false),
+                Number("new_confirmexpectedgeneration", "確認原請求世代", false),
+                Text("new_receiptguid", "確認回執識別", 32, false),
+                Time("new_confirmedutc", "確認提交權威時間", false),
+                Text("new_cleanupoperation", "原清理作業", 32, false),
+                Number("new_cleanupexpectedgeneration", "清理原請求世代", false),
+                Time("new_retiredutc", "退休提交權威時間", false),
+            ],
+            Keys = [Key("new_ak_f12app", "new_applicationguid"), Key("new_ak_f12code", "new_code"),
+                Key("new_ak_f12reservationop", "new_reserveoperation")]
+        },
+        new()
+        {
+            LogicalName = Clock, DisplayName = "測試建戶權威時鐘", PluralName = "測試建戶權威時鐘",
+            PrimaryName = "new_name", IsNew = true, OwnershipType = "OrganizationOwned",
+            Audit = true, OptimisticConcurrency = true,
+            Fields =
+            [
+                Text("new_name", "固定權威時鐘代號", 32), Text("new_host", "核定伺服器節點", 64),
+                Text("new_bootidentity", "經核對的啟動識別", 64),
+                Number("new_epoch", "權威世代"), Time("new_anchorutc", "UTC 錨點", true),
+                Text("new_anchorticks", "同世代單調起點", 20),
+                Time("new_highwaterutc", "權威 UTC 高水位", true),
+            ],
+            Keys = [Key("new_ak_f12clockauthority", "new_name")]
+        }
+    ];
+
+    /// <summary>最長長度與必填由定稿的受限持久資料約束。</summary>
+    private static SchemaField Text(string name, string label, int length, bool required = true) =>
+        new() { LogicalName = name, DisplayName = label, Type = "string", MaxLength = length, Required = required, Phase = 9 };
+
+    /// <summary>世代由 CAS 遞增，僅允許非負整數。</summary>
+    private static SchemaField Number(string name, string label, bool required = true) =>
+        new() { LogicalName = name, DisplayName = label, Type = "integer", Minimum = 0, Maximum = int.MaxValue,
+            Required = required, Phase = 9 };
+
+    /// <summary>同一權威資料使用 SDK 支援的 UTC 日期時間欄。</summary>
+    private static SchemaField Time(string name, string label, bool required) =>
+        new() { LogicalName = name, DisplayName = label, Type = "datetime", Behavior = "UserLocal",
+            Format = "DateAndTime", Required = required, Phase = 9 };
+
+    /// <summary>狀態以固定本地選項提供穩定數值，候選重跑不改號。</summary>
+    private static SchemaField Choice(string name, string label, params string[] labels) =>
+        new() { LogicalName = name, DisplayName = label, Type = "choice", Required = true, Phase = 9,
+            Options = labels.Select((value, index) => new SchemaOption(100000000 + index, value)).ToArray() };
+
+    /// <summary>各項業務唯一性皆由獨立的正式資料庫索引仲裁。</summary>
+    private static SchemaKey Key(string name, string attribute) => new() { LogicalName = name, Attributes = [attribute] };
+}
