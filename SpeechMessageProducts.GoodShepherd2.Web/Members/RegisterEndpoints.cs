@@ -4,12 +4,14 @@
 主要功能與流程：使用固定 Login Channel 驗證主體，依 C-048 用教會代碼核對同 Channel 配發後發短期票證。
 保存草稿時讀同主體的短期作業票證並解析有界表單。當次教會或配發失效時回相同的 403，不透露拒絕原因。
 只在權威服務確認草稿已保存時回應 202。管理中心清單以 F6、固定配發及即時 F8 查詢同 Channel 的待審摘要。
+管理員的明選以當次 F6、F8 與原審核正式 ID 交給固定用途選擇交易；只讀回選擇版次。
 本人資料由固定 F6 解析後交給短租約查詢本次 Contact，沒有路由或查詢參數選擇他人。
 使用邊界與維護：教會代碼僅供定位，保存表單不接受教會、Channel、主體或作業鍵。票證與個資只在當次請求使用，回應禁止快取。
 Host 擁有請求串流，入口借用後清除租用緩衝，取消等待讀取返回，沒有跨請求狀態或背景工作。
 正常身份拒絕與欄位錯誤使用固定狀態，服務故障保留例外交由主機處理。
 */
 using System.Buffers;
+using System.Globalization;
 using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -52,6 +54,12 @@ internal static class RegisterEndpoints
             (Delegate)((HttpContext context) => ReadReviewQueueAsync(context,
                 context.RequestServices.GetService<RegistrationReviewQueue>())))
             .AddEndpointFilter<LiffAuthenticationFilter>();
+        endpoints.MapPost("/api/gs2/admin/registration-reviews/{approvalId:guid}/selection",
+            (Delegate)((HttpContext context) => SaveReviewSelectionAsync(context,
+                Guid.TryParse(context.Request.RouteValues["approvalId"] as string, out var approvalId) ? approvalId : Guid.Empty,
+                context.RequestServices.GetService<IAccessPolicy>(),
+                context.RequestServices.GetService<IRegistrationReviewSelectionStore>())))
+            .AddEndpointFilter<LiffAuthenticationFilter>();
         endpoints.MapPost("/api/gs2/register/ticket", (Delegate)((HttpContext context) => IssueTicketAsync(context,
             context.RequestServices.GetRequiredService<LiffIdTokenVerifier>(),
             context.RequestServices.GetRequiredService<LiffOptions>(),
@@ -83,6 +91,47 @@ internal static class RegisterEndpoints
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
         var cases = await queue.ReadAsync(actor, context.RequestAborted).ConfigureAwait(false);
         return cases is null ? Results.StatusCode(StatusCodes.Status403Forbidden) : Results.Ok(cases);
+    }
+
+    /// <summary>
+    /// 此入口只保存明選。先重驗 F8 教會級權限，再由交易擁有者以同一原案的當下權威確認選擇及版次。
+    /// 客戶端的核定案識別與列版本只作核對，教會、Channel、綁定及草稿均由伺服器取得。
+    /// </summary>
+    internal static async Task<IResult> SaveReviewSelectionAsync(HttpContext context, Guid approvalId,
+        IAccessPolicy? access, IRegistrationReviewSelectionStore? store)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        var ct = context.RequestAborted;
+        ct.ThrowIfCancellationRequested();
+        if (context.Items[LiffAuthenticationFilter.ActorItemKey] is not LiffActor liff)
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        if (access is null || store is null)
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        if (!context.Request.HasJsonContentType())
+            return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
+        if (context.Request.ContentLength > MaximumBodyBytes)
+            return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+
+        var form = await ReadFormAsync<ReviewSelectionForm>(context.Request.Body, ct).ConfigureAwait(false);
+        if (approvalId == Guid.Empty || form?.DraftVersion is not { Length: >= 1 and <= 19 } version ||
+            version[0] == '0' || !long.TryParse(version, NumberStyles.None, CultureInfo.InvariantCulture, out var draftVersion) ||
+            form.ContactId == Guid.Empty || form.CreateNew == form.ContactId.HasValue)
+            return Results.BadRequest();
+
+        var actor = new Actor(liff.ContactId, liff.TenantId, GoodShepherd2Product.Name);
+        var decision = await access.AuthorizeAsync(actor, RegistrationReviewHandler.Feature, AccessOperation.Update,
+            new DataScope(actor.TenantId, null, null), ct).ConfigureAwait(false);
+        if (decision is not { Allowed: true, Scope: ScopeLevel.Tenant })
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+
+        ct.ThrowIfCancellationRequested();
+        var savedVersion = await store.SaveAsync(actor, approvalId, draftVersion,
+            form.ContactId, form.CreateNew, ct).ConfigureAwait(false);
+        if (savedVersion is null)
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        if (savedVersion <= 0)
+            throw new InvalidOperationException("註冊明選交易沒有正式版次。");
+        return Results.Ok(new { selectionVersion = savedVersion.Value.ToString(CultureInfo.InvariantCulture) });
     }
 
     /// <summary>同一 Login Channel 核身且教會配發於目前 Messaging Channel 才發票證。拒絕回應不帶教會資料。</summary>
@@ -202,6 +251,13 @@ internal static class RegisterEndpoints
     /// <param name="ChurchCode">使用者輸入或教會連結預填的查找提示。</param>
     private sealed record ChurchCodeForm(string ChurchCode);
 
+    /// <summary>客戶端明選，版本用字串以保留正式列版本的整數精度，正式來源由同案交易重驗。</summary>
+    private sealed record ReviewSelectionForm(string DraftVersion, Guid? ContactId, bool CreateNew)
+    {
+        /// <summary>診斷僅顯示表單型別。</summary>
+        public override string ToString() => nameof(ReviewSelectionForm);
+    }
+
     /// <summary>單次送審表單的固定欄位。診斷不得輸出表單內容。</summary>
     /// <param name="Name">申請者姓名，後續沿用 Core 正規化與驗證。</param>
     /// <param name="Phone">申請者電話，後續沿用 Core 正規化與驗證。</param>
@@ -240,4 +296,18 @@ internal sealed class RegistrationReviewQueue(IAccessPolicy access, MenuJobChann
     private async Task<bool> CanReviewAsync(Actor actor, CancellationToken ct) =>
         await access.AuthorizeAsync(actor, RegistrationReviewHandler.Feature, AccessOperation.Update,
             new DataScope(actor.TenantId, null, null), ct).ConfigureAwait(false) is { Allowed: true, Scope: ScopeLevel.Tenant };
+}
+
+/// <summary>
+/// 會友註冊明選專用交易接點。借用當次已驗操作者，獨立推導原 Channel、原草稿、同案版次與原作業。
+/// 實作者擁有 SDK、逾時及未知交易查回，呼叫端不持有連線、卡片憑證或跨請求狀態。
+/// </summary>
+internal interface IRegistrationReviewSelectionStore
+{
+    /// <summary>
+    /// 在同次提交重驗原 F9、有效審核人、教會、原 Channel、原草稿列版本、正式候選或明示新建。
+    /// 僅保存明選並交付正整數的選擇版次。拒絕以空值回報，結果不明保留原交易並沿原識別查回。
+    /// </summary>
+    Task<long?> SaveAsync(Actor actor, Guid approvalId, long draftVersion, Guid? selectedContactId,
+        bool createNew, CancellationToken ct);
 }

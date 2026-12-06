@@ -7,6 +7,15 @@
 時間以合成 UTC 的原決定及供應商確認為準。結果只證明離線契約，正式交易與 LINE 讀回另驗。
 */
 using System.Security.Cryptography;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Moq;
+using SpeechMessage.Access;
+using SpeechMessage.Liff.AspNetCore;
+using System.Text;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using SpeechMessageProducts.GoodShepherd2.Web.Members;
 using SpeechMessage.Approvals;
 using Xunit;
 
@@ -17,6 +26,83 @@ public sealed class RegistrationApprovalSelectionTests
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 6, 4, 50, 0, TimeSpan.Zero);
     private const string CardToken = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    /// <summary>透過產品掛載入口驗證固定 F9 位置與 POST 方法，避免選人功能只存在合成交易內。</summary>
+    [Fact]
+    public async Task LiffSelection_UsesFixedRegistrationRoute()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Services.AddRouting();
+        await using var app = builder.Build();
+        RegisterEndpoints.MapEndpoints(app);
+
+        var endpoint = Assert.Single(((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints)
+            .OfType<RouteEndpoint>().Where(item =>
+                item.RoutePattern.RawText == "/api/gs2/admin/registration-reviews/{approvalId:guid}/selection"));
+        Assert.Equal("POST", Assert.Single(endpoint.Metadata.GetMetadata<IHttpMethodMetadata>()!.HttpMethods));
+    }
+
+    /// <summary>
+    /// 以當次 F6 actor、固定 F8 權限及原 F9 交易替身測產品入口。失去 actor、缺交易、
+    /// 只具小組範圍、空選擇或權威拒絕時，均不能發布選擇版次。
+    /// </summary>
+    [Theory]
+    [InlineData("missing-actor", 403)]
+    [InlineData("missing-store", 503)]
+    [InlineData("no-choice", 400)]
+    [InlineData("narrow-scope", 403)]
+    [InlineData("stale", 403)]
+    [InlineData("selected", 200)]
+    public async Task LiffSelection_UsesVerifiedActorAndAuthority(string scenario, int status)
+    {
+        var reviewer = new LiffActor(Guid.NewGuid(), Guid.NewGuid(), []);
+        var approval = Guid.NewGuid();
+        var selected = Guid.NewGuid();
+        var context = new DefaultHttpContext();
+        context.Request.ContentType = "application/json";
+        if (scenario != "missing-actor")
+            context.Items[LiffAuthenticationFilter.ActorItemKey] = reviewer;
+        var choice = scenario == "no-choice" ? "null" : $@"""{selected:D}""";
+        using var body = new MemoryStream(Encoding.UTF8.GetBytes(
+            $"{{\"draftVersion\":\"9007199254740993\",\"contactId\":{choice},\"createNew\":false}}"));
+        context.Request.Body = body;
+        var actor = new Actor(reviewer.ContactId, reviewer.TenantId, GoodShepherd2Product.Name);
+        var access = new Mock<IAccessPolicy>(MockBehavior.Strict);
+        var scope = new DataScope(actor.TenantId, null, null);
+        access.Setup(item => item.AuthorizeAsync(actor, RegistrationReviewHandler.Feature,
+            AccessOperation.Update, scope, default)).ReturnsAsync(scenario == "narrow-scope"
+            ? new AccessDecision(true, ScopeLevel.Group, "test") : new AccessDecision(true, ScopeLevel.Tenant, "test"));
+        var store = new EndpointSelectionStore(actor, approval, selected, scenario == "stale" ? null : 2L);
+
+        var result = await RegisterEndpoints.SaveReviewSelectionAsync(context, approval, access.Object,
+            scenario == "missing-store" ? null : store);
+
+        Assert.Equal(status, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
+        Assert.Equal("no-store", context.Response.Headers.CacheControl.ToString());
+        Assert.Equal(scenario is "selected" or "stale" ? 1 : 0, store.Calls);
+    }
+
+    /// <summary>以案例專用的純值代替持久交易，核對入口只傳入由 F6 解析的操作者與原單識別。</summary>
+    private sealed class EndpointSelectionStore(Actor expectedActor, Guid expectedApproval, Guid expectedContact,
+        long? result) : IRegistrationReviewSelectionStore
+    {
+        /// <summary>本案例的交易呼叫次數，確保拒絕路徑不碰資料。</summary>
+        internal int Calls { get; private set; }
+
+        /// <summary>保留大整數版次精度，並驗證原單及明選識別。替身無連線或跨案例狀態。</summary>
+        public Task<long?> SaveAsync(Actor actor, Guid approvalId, long draftVersion, Guid? selectedContactId,
+            bool createNew, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            Assert.Equal(expectedActor, actor);
+            Assert.Equal(expectedApproval, approvalId);
+            Assert.Equal(expectedContact, selectedContactId);
+            Assert.Equal(9007199254740993L, draftVersion);
+            Assert.False(createNew);
+            Calls++;
+            return Task.FromResult(result);
+        }
+    }
 
     /// <summary>同名候選以正式 Contact 選擇，唯一候選仍須明選，空集合必須明示新建。</summary>
     [Theory]
