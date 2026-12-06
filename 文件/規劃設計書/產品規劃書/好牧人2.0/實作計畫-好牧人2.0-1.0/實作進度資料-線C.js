@@ -7,7 +7,7 @@
 window.GS2_PROGRESS = window.GS2_PROGRESS || {};
 window.GS2_PROGRESS.C = {
   lane: 'C',
-  lastUpdated: '2026-12-06T19:00:57+08:00',
+  lastUpdated: '2026-12-06T19:15:27+08:00',
   packages: {
     'G1-0b': { status: '自動測試通過（實機待補）', started: '2026-12-04 01:46 Asia/Taipei (UTC+08:00)', finished: '2026-12-06 13:21 Asia/Taipei (UTC+08:00)', commit: 'da160a16010022a1a7d0f1e3cfbbf4fa37f022f8', pending: '2026-12-05 15:59 Asia/Taipei (UTC+08:00) goodshepherd20 第二批獨立 verify=0、三鍵 Active、等值匯出已交接 A、B；C-013 SDK 43／43（含 C-020 宮格四欄鍵拒重與零殘留）。C-038 與 CX-008 限指定教會完成讀回，管理員會友指派由 B 接續。原第二批首次發布檢查未保留完整寫後純值。construction／association 延期。2026-12-05 20:50 Asia/Taipei (UTC+08:00) 已另完成 new_channelslot 三個圖示的已發布讀回，結構與圖示 verify 均回 0，整合含 23c3f7b6d。外部雙模型審查因供應商額度不足未完成。外部安全審查與最終驗收待補。 2026-12-06 04:31 Asia/Taipei (UTC+08:00) 複核既有工作包提交已在遠端 88e109a23；更新版報告列有原始回執與待補項目。 2026-12-06 13:21 Asia/Taipei (UTC+08:00)｜05 第一輪結案。goodshepherd20 已發布 Phase 9／C-013 讀回。construction／association 延期，原案公告以外的 Host 實機、原第二批首次寫後純值歷史缺檔及外審列第二輪（R2-C-001～003）。', report: 'wp-reports/GS2-G1-0b-D365地基.md' },
     'G1-8': { status: '自動測試通過（實機待補）', started: '2026-12-04 16:51 Asia/Taipei (UTC+08:00)', finished: '2026-12-06 13:21 Asia/Taipei (UTC+08:00)', commit: 'da160a16010022a1a7d0f1e3cfbbf4fa37f022f8', pending: '2026-12-05 15:59 Asia/Taipei (UTC+08:00) goodshepherd20 已用正式引擎匯入 20 筆，同名保留獨立主鍵、同檔重送、精確清理至零均通過。實機待補：測試站的 F5 真實通知與手機。外部雙模型審查因供應商額度不足未完成。外部安全審查與最終驗收待補。 2026-12-06 04:31 Asia/Taipei (UTC+08:00) 複核既有工作包提交已在遠端 88e109a23；更新版報告列有原始回執與待補項目。 2026-12-06 13:21 Asia/Taipei (UTC+08:00)｜05 第一輪結案。具名離線雙目標各 6／6。goodshepherd20 正式匯入 20 筆、原檔重送及精確回收通過。測試站 F5／LIFF 手機、實機容量及外審列第二輪（R2-C-004～006）。', report: 'wp-reports/GS2-G1-8-會友匯入.md' },
@@ -22,13 +22,14 @@ window.GS2_PROGRESS.C = {
     '終點': { status: '未開始', started: '', finished: '', commit: '', pending: '', report: '' }
   },
   rehearsals: {
-    M2: { result: '未開始', date: '', defects: '', report: 'wp-reports/GS2-M2-彩排報告.md' },
+    M2: { result: '待判定', date: '2026-12-06 19:15 Asia/Taipei (UTC+08:00)', defects: '阻擋 0／一般 0', report: 'wp-reports/GS2-M2-彩排報告.md' },
     M3: { result: '未開始', date: '', defects: '', report: '' },
     M4: { result: '未開始', date: '', defects: '', report: '' },
     M5: { result: '未開始', date: '', defects: '', report: '' },
     M6: { result: '未開始', date: '', defects: '', report: '' }
   },
   log: [
+    '2026-12-06 19:15 Asia/Taipei (UTC+08:00)｜M2 第一輪四個模擬步驟重跑，Web 28、部署 17、資源比較 18 項通過，無未修阻擋缺陷。手機與最後判定列第二輪。',
     '2026-12-06 18:41 Asia/Taipei (UTC+08:00)｜F12 已在測試組織核對 Custom API 的綁定類型、處理步驟類型與五個參數型別。Guid=12 未觀察，五個父 Action 各零筆。CX-034 保持唯讀，暫定的字串傳輸與線 A 客戶端待整合。',
     '2026-12-06 18:34 Asia/Taipei (UTC+08:00)｜M2 第 8、10、11 步合成及 G3 最小取樣候選全方案 14,346／14,346。測試站已部署 c9aea4c88 且 Readiness 200，完整模擬仍待。',
     '2026-12-06 17:52 Asia/Taipei (UTC+08:00)｜G3／G4 唯讀候選與 M2 第 8 步合成驗收全方案 32 組 14,331／14,331；G3／G4 發布與完整 M2 彩排仍待。',
