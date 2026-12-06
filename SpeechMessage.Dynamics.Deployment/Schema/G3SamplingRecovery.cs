@@ -10,7 +10,8 @@ lookup 目標、8 個系統型別選項與新表的 16 個 filter、21 個 step�
 handle 在同一方法內關閉，數值及投影僅由當次命令保存。雜湊釘選這次已審原件，非通用授權。
 未知差異、取消、連結、原件修改或任何現場步驟舊痕跡即停止。跨程序既有 UI 由外層另取
 當次完整雙來源基準，當時程序沒有持久的 UI 原件。維護驗證使用固定八份原件的離線重播。另有獨立唯讀觀察重播，核對同次建欄原件及前後 UI，
-保留原命令未完成狀態。新欄補足節點以這次完整位元組鎖定，不能套用其他欄。
+保留原命令未完成狀態。新欄補足節點以這次完整位元組鎖定，不能套用其他欄。當輪唯讀驗證
+另以實際取得的兩來源及同一 UI 格式核對，改動或不完整的證據不能視為本輪完成。
 */
 using System;
 using System.Collections.Generic;
@@ -211,6 +212,41 @@ internal static class G3SamplingRecovery
         if (!Directory.EnumerateFileSystemEntries(directory).Take(names.Count + 1).Select(Path.GetFileName)
             .Order(StringComparer.Ordinal).SequenceEqual(names.Order(StringComparer.Ordinal), StringComparer.Ordinal))
             throw Invalid();
+    }
+
+    /// <summary>本輪成功符合釘選的三組雜湊。此記錄只描述讀取與比對，不代表建欄已完成。</summary>
+    internal sealed record CurrentObservationHashes(string PublishedSha256, string WorkingSha256, string UiSha256);
+
+    /// <summary>以同一完整序列化格式核對兩個獨立來源和五表 UI，任何漂移都不回報部分成功。</summary>
+    internal static CurrentObservationHashes RequireCurrentObservation(ColumnObservation archived, G3SamplingSdk.CurrentObservation current,
+        CancellationToken ct)
+    {
+        var organizationId = archived.Approval.Selection.OrganizationId;
+        if (archived.ColumnId != ObservedColumnId || archived.UiSha256 != ObservedUiBytes)
+            throw Invalid();
+
+        var publishedHash = VerifySource(current.Metadata.Published);
+        var workingHash = VerifySource(current.Metadata.Working);
+        ct.ThrowIfCancellationRequested();
+        var uiHash = G3SamplingExecution.UiEvidenceHash(current.Ui);
+        if (uiHash != ObservedUiBytes) throw Invalid();
+        ct.ThrowIfCancellationRequested();
+        return new(publishedHash, workingHash, uiHash);
+
+        string VerifySource(Flow.Source source)
+        {
+            ct.ThrowIfCancellationRequested();
+            var metadata = source.Metadata;
+            var table = metadata.Entities.SingleOrDefault(entity => entity.LogicalName == Table);
+            if (metadata.Organization != "goodshepherd20" || metadata.OrganizationId != organizationId ||
+                table is null || table.Id != EntityId ||
+                !table.Fields.Any(field => field.LogicalName == "new_name" && field.Id == PrimaryId) ||
+                !table.Fields.Any(field => field.LogicalName == G3DateOnlySampling.Column && field.Id == ObservedColumnId))
+                throw Invalid();
+            var hash = G3SamplingExecution.SourceEvidenceHash(source);
+            if (hash != ObservedColumnBytes) throw Invalid();
+            return hash;
+        }
     }
 
     /// <summary>鮮讀兩來源完整位元組必須等同建表收據，含原表、主欄、原生欄、關聯及現場所有既有投影。</summary>

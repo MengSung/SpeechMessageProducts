@@ -3,7 +3,7 @@
 目的與定位：第 11 階段最小 DateOnly 取樣的離線執行邊界。每次在同一組織獨占租約中，只送一筆
 原核定建立，再保全 SDK 正式回應、兩來源快照和可重播的完成收據。
 主要流程：先在機器共享鎖之下保全原計畫、雙來源基準及 InFlight。5bbd7278 的本次專用續作另
-比對八份釘選原件、同鎖鮮讀及當次雙來源 UI，續作收據只寫新的子目錄。SDK 返回後先落正式 ID，
+比對八份釘選原件、同鎖鮮讀及當次雙來源 UI，續作收據只寫新的子目錄；同一純值 SHA 格式也供唯讀比對使用。SDK 返回後先落正式 ID，
 再保全並驗完整雙來源，最後寫完成點。第二步必須重驗原件和鎖內最新讀回，只用同輪正式表 ID。
 使用邊界與維護：專用共享目錄跨工作樹阻擋舊樣本及其他操作 ID 重送；已發送的不確定狀態
 不自動修復或刪除。SDK 與讀回由受信任的外層供應，實機仍須核定環境鎖、完整 SDK 投影及 UI
@@ -300,6 +300,9 @@ internal static class G3SamplingExecution
 
     /// <summary>比較與原來源檔完全相同的規劃、wire 和容量純值，不將來源重寫至原件。</summary>
     internal static string SourceEvidenceHash(Flow.Source source) => EvidenceHash(Evidence(source));
+
+    /// <summary>雙來源 UI 取樣原件的固定序列化雜湊，唯讀呼叫不會寫檔。</summary>
+    internal static string UiEvidenceHash(UiViewScope scope) => EvidenceHash(scope);
 
     /// <summary>從本輪期望純值計算與 SchemaFiles.WriteNew 完全相同的 UTF-8 與行尾雜湊。</summary>
     private static string EvidenceHash<T>(T value)

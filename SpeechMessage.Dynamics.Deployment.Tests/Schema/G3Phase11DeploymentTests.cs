@@ -9,6 +9,7 @@
  * 另以原 plan 和前基線驗取樣 CLI 的固定兩步；續作另讀八份實測唯讀原件，將寫入證據限定於暫存副本。
  * 注入原證據微改、無法解釋的 DateOnly wire、舊操作重跑與完整規劃的當前來源漂移，確認不作誤寫。
  * 實測日期欄另以十六份封存檔驗 39 個 null 補值及 29 個子節點，未知值與其他欄拒絕。
+ * 當輪唯讀測試以封存純值驗兩來源與 UI 漂移；異組織的合成連線須立即釋放。
  * 驗收結束先清回呼及純值再清除本案目錄。正向回歸只證明協議與同形輸入，真實伺服器預設仍須實機證據。
  */
 using System;
@@ -380,39 +381,28 @@ public sealed class G3Phase11DeploymentTests
             throw new NotSupportedException();
     }
 
-    /// <summary>用機器共享八份唯讀實測證據走真正 CLI，續作離線計畫只留下原日期欄與原父表 ID。</summary>
-    [G3RecoveryEvidenceFact]
-    public void G3_Recovery_Dry_Plan_Replays_The_Exactly_Approved_Native_Changes()
+    /// <summary>重播當時精確八份原建表原件，確認復原核定仍只涵蓋原父表的一個指定日期欄。</summary>
+    [G3RemainingPlanEvidenceFact]
+    public void G3_Recovery_Archive_Replays_The_Exactly_Approved_Native_Changes()
     {
-        using var fixture = new Fixture();
-        using var output = new StringWriter();
-        var connector = new ForbiddenConnector();
-        var diagnostics = new List<Exception>();
+        var root = DeploymentCli.FindRepositoryRoot();
+        var archive = Environment.GetEnvironmentVariable("GS2_G3_REMAINING_TEST_ARCHIVE")!;
+        var approved = G3SamplingRecovery.ReadApproval(root, archive, default);
 
-        Assert.Equal(0, DeploymentCli.Run(["plan", "--org", "goodshepherd20", "--phase", "11-dateonly-recovery-5bbd7278"],
-            connector, output, diagnostics.Add, artifactRoot: fixture.Root));
-        Assert.Equal(0, connector.ConnectionAttempts);
-        Assert.Empty(diagnostics);
-        var path = Assert.Single(Directory.GetFiles(fixture.Root, "g3-sampling-recovery-plan.json", SearchOption.AllDirectories));
-        using var review = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(path));
-        var evidence = review.RootElement;
-        Assert.Equal(new Guid("5bbd7278-477a-4bc0-a4c7-9182bae879e7"), evidence.GetProperty("operationId").GetGuid());
-        Assert.Equal(new Guid("cc628228-6bf1-f111-8cd3-00155d007916"), evidence.GetProperty("parentEntityId").GetGuid());
-        Assert.Equal(new Guid("cd628228-6bf1-f111-8cd3-00155d007916"), evidence.GetProperty("primaryAttributeId").GetGuid());
-        var operation = Assert.Single(evidence.GetProperty("operations").EnumerateArray());
-        Assert.Equal("CreateAttribute", operation.GetProperty("kind").GetString());
-        Assert.Equal("new_startdate", operation.GetProperty("name").GetString());
+        Assert.Equal(new Guid("cc628228-6bf1-f111-8cd3-00155d007916"), approved.ObservedTable.Published.Metadata.Entities
+            .Single(item => item.LogicalName == "new_blockeddate").Id);
+        Assert.Equal("new_startdate", approved.Selection.Field.LogicalName);
     }
 
-    /// <summary>封存本機原件到測試獨有目錄，合成 SDK 僅收到一次原欄寫入，重送與不同投影均拒絕。</summary>
-    [G3RecoveryEvidenceFact]
+    /// <summary>將另行提供的原建表封存副本複製到測試獨有目錄，合成 SDK 僅收到一次原欄寫入，重送與不同投影均拒絕。</summary>
+    [G3RemainingPlanEvidenceFact]
     public void G3_Recovery_Uses_Official_Parent_And_Preserves_All_Readbacks_Before_Write_Or_Replay()
     {
         using var fixture = new Fixture();
         var shared = Path.Combine(fixture.Root, "shared");
         var original = Path.Combine(shared, G3SamplingRecovery.SourceDirectory);
         Directory.CreateDirectory(original);
-        var authority = Path.Combine(DeploymentCli.GetSharedOrganizationLockDirectory(), G3SamplingRecovery.SourceDirectory);
+        var authority = Environment.GetEnvironmentVariable("GS2_G3_REMAINING_TEST_ARCHIVE")!;
         foreach (var file in Directory.GetFiles(authority))
             File.Copy(file, Path.Combine(original, Path.GetFileName(file)));
         var root = DeploymentCli.FindRepositoryRoot();
@@ -631,6 +621,9 @@ public sealed class G3Phase11DeploymentTests
     [InlineData("plan-g3-observed-remaining-5bbd7278", "goodshepherd20", "--registration")]
     [InlineData("plan-g3-observed-remaining-5bbd7278", "goodshepherd20", "--evidence")]
     [InlineData("plan-g3-observed-remaining-abcd0000", "goodshepherd20", null)]
+    [InlineData("verify-g3-observed-remaining-5bbd7278", "construction", null)]
+    [InlineData("verify-g3-observed-remaining-5bbd7278", "goodshepherd20", "--apply")]
+    [InlineData("verify-g3-observed-remaining-5bbd7278", "goodshepherd20", "--evidence")]
     public void G3_Observed_Remaining_Cli_Rejects_Other_Scopes(string command, string org, string? extra)
     {
         using var fixture = new Fixture();
@@ -643,6 +636,109 @@ public sealed class G3Phase11DeploymentTests
         Assert.Empty(failures);
         Assert.Equal(0, connector.ConnectionAttempts);
         Assert.False(Directory.Exists(fixture.Root));
+    }
+
+    /// <summary>把封存純值當作 SDK 形狀送入當輪守門，逐一注入其中一來源、正式身分與 UI 漂移。</summary>
+    [G3ObservedColumnFact]
+    public void G3_Current_Observation_Replans_Only_When_Both_Sources_And_Ui_Match()
+    {
+        var root = DeploymentCli.FindRepositoryRoot();
+        var archive = Environment.GetEnvironmentVariable("GS2_G3_OBSERVED_COLUMN_ARCHIVE")!;
+        var original = G3SamplingRecovery.ReadColumnObservation(root, archive, default);
+        var uiPath = Path.Combine(archive, "recovery-5bbd7278", "column-ui.json");
+        var ui = System.Text.Json.JsonSerializer.Deserialize<UiViewScope>(File.ReadAllBytes(uiPath), SchemaFiles.Json)!;
+        var current = new G3SamplingSdk.CurrentObservation(original.Observed, ui);
+
+        var plan = SchemaPlanner.CreateG3CurrentObservedRemaining(root, original, current, DateTimeOffset.UnixEpoch, default);
+        Assert.Equal(371, plan.MetadataPlan.Operations.Count);
+        Assert.Equal(6, plan.PendingViews.Count);
+        Assert.False(plan.HasCompletedWriteCheckpoint);
+        Assert.Equal(original.UiSha256, plan.CurrentReadback!.UiSha256);
+        Assert.Equal("2E7B117AE4D5A4FD4C4E26A479D200FE8D519D2811E8045E8B63E27BEC51BAC4",
+            plan.CurrentReadback.PublishedSha256);
+        Assert.Equal(plan.CurrentReadback.PublishedSha256, plan.CurrentReadback.WorkingSha256);
+
+        var wrongOrg = original.Observed.Published with
+        {
+            Metadata = original.Observed.Published.Metadata with { OrganizationId = Guid.NewGuid() }
+        };
+        Reject(current with { Metadata = original.Observed with { Published = wrongOrg } });
+        var wire = original.Observed.Working.Wire.Values.ToDictionary();
+        wire[$"new_blockeddate.Attributes[id:{original.ColumnId:D}].MetadataId"] = new("System.Guid", Guid.NewGuid());
+        var wrongColumn = original.Observed.Working with { Wire = new(wire) };
+        Reject(current with { Metadata = original.Observed with { Working = wrongColumn } });
+
+        var firstUi = ui.Published[0];
+        Reject(current with { Ui = ui with { Published = [firstUi with { Name = "drift" }, .. ui.Published.Skip(1)] } });
+
+        void Reject(G3SamplingSdk.CurrentObservation changed) =>
+            Assert.Throws<InvalidDataException>(() => SchemaPlanner.CreateG3CurrentObservedRemaining(root, original, changed,
+                DateTimeOffset.UnixEpoch, default));
+    }
+
+    /// <summary>同一真 SDK 讀取器交給合成服務，取得正式範圍的全量雙來源及樣本表兩份 UI。</summary>
+    [Fact]
+    public void G3_Current_Observation_Sdk_Reads_Both_Sources_And_Five_Table_Ui()
+    {
+        using var fixture = new Fixture();
+        const string sample = "new_blockeddate";
+        var sampleEntity = SchemaMetadataTests.MetadataService.BaseEntity(sample, "new_name");
+        fixture.Metadata.Entities.Add(sampleEntity);
+        var formId = Guid.NewGuid();
+        Entity FakeForm() => new("systemform", formId)
+        {
+            ["objecttypecode"] = sample, ["name"] = "Synthetic DateOnly form", ["type"] = new OptionSetValue(2),
+            ["formactivationstate"] = new OptionSetValue(1), ["ismanaged"] = false, ["formxml"] = "<form />"
+        };
+        fixture.Service.PublishedForms.Add(FakeForm());
+        fixture.Service.PendingForms.Add(FakeForm());
+        var connector = new SingleServiceConnector(fixture.Service);
+        var target = OrganizationCatalog.LoadDefault().GetTest("goodshepherd20");
+
+        var read = G3SamplingSdk.ReadCurrentObservation(connector, target, fixture.Metadata.OrganizationId, default);
+
+        string[] expected = ["account", "contact", "list", "new_approval", sample];
+        Assert.Equal(10, fixture.Service.FullMetadataReads.Count);
+        foreach (var table in expected)
+        {
+            Assert.Contains((table, false), fixture.Service.FullMetadataReads);
+            Assert.Contains((table, true), fixture.Service.FullMetadataReads);
+        }
+        Assert.Contains(read.Metadata.Published.Metadata.Entities, row => row.Id == sampleEntity.MetadataId);
+        Assert.Contains(read.Metadata.Working.Metadata.Entities, row => row.Id == sampleEntity.MetadataId);
+        Assert.Equal(formId, Assert.Single(read.Ui.Published).Id);
+        Assert.Equal(formId, Assert.Single(read.Ui.Unpublished).Id);
+        Assert.Equal(1, connector.Releases);
+        Assert.Equal(0, fixture.Metadata.WriteCount);
+        Assert.Equal(0, fixture.Service.UiWrites);
+        Assert.Empty(fixture.Service.LastPublishXml);
+    }
+
+    /// <summary>門口只讀組織的第一個正式 SDK ID，身分不符須歸還租約及拒絕後續 SDK 或輸出。</summary>
+    [G3ObservedColumnFact]
+    public void G3_Current_Observation_Cli_Releases_Wrong_Organization_Without_Reading_Metadata()
+    {
+        using var fixture = new Fixture(Guid.NewGuid());
+        using var output = new StringWriter();
+        var connector = new SingleServiceConnector(fixture.Service);
+        var failures = new List<Exception>();
+        var source = Environment.GetEnvironmentVariable("GS2_G3_OBSERVED_COLUMN_ARCHIVE")!;
+        var localEvidence = Path.Combine(fixture.Root, ".synthetic-shared-locks", "g3-dateonly-sampling-goodshepherd20");
+        var child = Path.Combine(localEvidence, "recovery-5bbd7278");
+        Directory.CreateDirectory(child);
+        foreach (var file in Directory.GetFiles(source))
+            File.Copy(file, Path.Combine(localEvidence, Path.GetFileName(file)));
+        foreach (var file in Directory.GetFiles(Path.Combine(source, "recovery-5bbd7278")))
+            File.Copy(file, Path.Combine(child, Path.GetFileName(file)));
+
+        var args = new[] { "verify-g3-observed-remaining-5bbd7278", "--org", "goodshepherd20" };
+        Assert.Equal(1, DeploymentCli.RunSynthetic(args, connector, output, failures.Add, artifactRoot: fixture.Root));
+        Assert.IsType<InvalidDataException>(Assert.Single(failures));
+        Assert.Equal(1, connector.Releases);
+        Assert.Empty(fixture.Service.FullMetadataReads);
+        Assert.Equal(0, fixture.Metadata.WriteCount);
+        Assert.Empty(Directory.GetFiles(fixture.Root, "g3-current-observed-remaining-plan.json", SearchOption.AllDirectories));
+        Assert.False(File.Exists(Path.Combine(child, "column-checkpoint.json")));
     }
 
     /// <summary>只有另行提供本案正式封存原件時才跑唯讀重播。</summary>
@@ -664,17 +760,6 @@ public sealed class G3Phase11DeploymentTests
         {
             if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("GS2_G3_REMAINING_TEST_ARCHIVE")))
                 Skip = "Original archived G3 table evidence was not provided.";
-        }
-    }
-
-    /// <summary>只有明確啟用時才讀本機實測證據，外部測試環境仍以獨立的合成案例驗證。</summary>
-    public sealed class G3RecoveryEvidenceFactAttribute : FactAttribute
-    {
-        /// <summary>實測模式只讀固定證據根，沒有 SDK 或扣款／資料寫入權限。</summary>
-        public G3RecoveryEvidenceFactAttribute()
-        {
-            if (Environment.GetEnvironmentVariable("GS2_G3_RECOVERY_EVIDENCE") != "1")
-                Skip = "Original local G3 incident evidence was not requested.";
         }
     }
 
@@ -711,12 +796,12 @@ public sealed class G3Phase11DeploymentTests
         internal SchemaDeploymentEngine Engine { get; }
 
         /// <summary>組裝本次合成複本。此處不要求 user secrets，也不能替換組織的正式識別。</summary>
-        internal Fixture()
+        internal Fixture(Guid? organizationId = null)
         {
             Metadata = new SchemaEngineTests.Store(Root)
             {
                 OrganizationName = "goodshepherd20",
-                OrganizationId = new Guid("ec4d281b-bbe7-f111-8cce-00155d007916")
+                OrganizationId = organizationId ?? new Guid("ec4d281b-bbe7-f111-8cce-00155d007916")
             };
             var publisher = new Entity("publisher", Guid.NewGuid())
             {

@@ -13,7 +13,8 @@
  * 02 §5.1 環境鎖、組織鎖、已發布 phase 10 與 UI／metadata 雙來源。只取樣，執行及續作證據保留於機器共享目錄。
  * --phase 11-dateonly-recovery-5bbd7278 專供已回執事件，餘下唯一日期欄須驗八份原件、鮮讀、UI 及兩把寫鎖。
  * 固定 G3-0 事件的唯讀命令只重播十六份已鎖定的本機證據，另寫 371 筆尚缺操作與六個待驗檢視。
- * 命令成功是證據重播成功，仍保留原建欄結果未完成，不會連 D365、取得環境鎖或寫入原收據。
+ * 歷史命令只讀本機。當輪續驗另以同一 SDK 租約核對新鮮雙來源與五表 UI，不取得鎖或原收據寫入權。
+ * 兩命令均保留原建欄結果未完成，輸出到不同的新規劃收據。
  * G3 新元件完整 wire 參照補齊前，--phase 11 apply 在連線和取得寫入鎖之前拒絕。
  * G4 的 --phase 12-platform 限三個核定測試組織，--phase 12-lifecycle 限 goodshepherd20。
  * 兩個清單與計畫各自驗證。套用在讀取計畫、開啟連線或取得寫入鎖之前拒絕。
@@ -43,6 +44,9 @@ internal static class SchemaDeploymentCli
 
     /// <summary>只讀固定測試組織與既定 G3-0 建欄事件，沒有其他回合、apply 或 SDK 入口。</summary>
     internal const string G3ObservedRemainingCommand = "plan-g3-observed-remaining-5bbd7278";
+
+    /// <summary>固定回合及固定組織，當輪 SDK 只讀與保存的本機證據必須逐位元等值。</summary>
+    internal const string G3CurrentObservedRemainingCommand = "verify-g3-observed-remaining-5bbd7278";
     /// <summary>執行一個結構指令；全部輸入／白名單／路徑先驗，寫入命令取得同組織鎖，lease在終端report前已歸還。</summary>
     /// <param name="args">Host命令列，不回顯未知內容。</param><param name="connector">既有合法User Secrets connector。</param>
     /// <param name="target">共同入口已授權的canonical組織。</param><param name="catalog">本命令核定的不可變白名單。</param>
@@ -52,7 +56,7 @@ internal static class SchemaDeploymentCli
     internal static int Run(string[] args, OrganizationDefinition target, OrganizationCatalog catalog, IOrganizationConnector connector, TextWriter output, Action<Exception> report,
         string? artifactRoot, TimeSpan? writeLockTimeout, CancellationToken cancellationToken)
     {
-        if (!Parse(args, target.Name, out var command, out var schemaPath, out var planPath, out var beforePath, out var phase, out var approvedHash)
+        if (!Parse(args, target.Name, out var command, out var schemaPath, out var planPath, out var beforePath, out var phase)
             || phase is not null && target.Kind != "test")
         {
             output.WriteLine("Schema command arguments are invalid or not allowlisted.");
@@ -89,8 +93,13 @@ internal static class SchemaDeploymentCli
                 return RunG3Recovery(command, root, organizationArtifacts, target, catalog, connector, output,
                     writeLockTimeout, cancellationToken);
             if (phase == G3SamplingPhase)
-                return RunG3Sample(command, root, organizationArtifacts, planPath!, beforePath!, approvedHash, target, catalog,
-                    connector, output, writeLockTimeout, cancellationToken);
+            {
+                // Parse 已拒絕重複旗標、無值及將旗標當值；只有這個取樣路由需要使用核定雜湊。
+                var hashOption = Array.IndexOf(args, "--plan-sha256");
+                return RunG3Sample(command, root, organizationArtifacts, planPath!, beforePath!,
+                    hashOption < 0 ? null : args[hashOption + 1], target, catalog, connector, output,
+                    writeLockTimeout, cancellationToken);
+            }
 
             var definition = phase switch
             {
@@ -186,9 +195,29 @@ internal static class SchemaDeploymentCli
     /// 任何不符都留原件並拒絕輸出。合成根只由工具的隔離測試接縫注入。
     /// </summary>
     internal static int RunG3ObservedRemaining(string[] args, OrganizationDefinition target, TextWriter output, Action<Exception> report,
-        string sharedLockDirectory, string? artifactRoot, CancellationToken ct)
+        string sharedLockDirectory, string? artifactRoot, CancellationToken ct) =>
+        RunG3Observation(args, G3ObservedRemainingCommand, target, output, report, sharedLockDirectory, artifactRoot,
+            "g3-observed-remaining-plan.json", SchemaPlanner.CreateG3ObservedRemaining, ct);
+
+    /// <summary>
+    /// 先重播原 16 份原件，才開一個唯讀租約。新鮮資料有漂移就拒絕，過程不取得環境鎖或修改原件。
+    /// </summary>
+    internal static int RunG3CurrentObservedRemaining(string[] args, OrganizationDefinition target, IOrganizationConnector connector,
+        TextWriter output, Action<Exception> report, string sharedLockDirectory, string? artifactRoot, CancellationToken ct) =>
+        RunG3Observation(args, G3CurrentObservedRemainingCommand, target, output, report, sharedLockDirectory, artifactRoot,
+            "g3-current-observed-remaining-plan.json", (root, directory, now, token) =>
+            {
+                var evidence = G3SamplingRecovery.ReadColumnObservation(root, directory, token);
+                var current = G3SamplingSdk.ReadCurrentObservation(connector, target, evidence.Approval.Selection.OrganizationId, token);
+                return SchemaPlanner.CreateG3CurrentObservedRemaining(root, evidence, current, now, token);
+            }, ct);
+
+    /// <summary>固定組織與證據路徑，透過受限規劃來源寫新審閱原件並傳回安全摘要。</summary>
+    private static int RunG3Observation(string[] args, string command, OrganizationDefinition target, TextWriter output,
+        Action<Exception> report, string sharedLockDirectory, string? artifactRoot, string fileName,
+        Func<string, string, DateTimeOffset, CancellationToken, SchemaPlanner.G3ObservedRemainingPlan> read, CancellationToken ct)
     {
-        if (args is not [G3ObservedRemainingCommand, "--org", "goodshepherd20"] ||
+        if (args is not [var suppliedCommand, "--org", "goodshepherd20"] || suppliedCommand != command ||
             target is not { Name: "goodshepherd20", Kind: "test" })
         {
             output.WriteLine("G3 observed remaining plan arguments are invalid or not allowlisted.");
@@ -203,11 +232,12 @@ internal static class SchemaDeploymentCli
             var artifacts = Path.GetFullPath(artifactRoot ?? Path.Combine(root, "artifacts", "d365"));
             var destination = Path.Combine(artifacts, target.Name);
             EnsureNoLinks(destination);
-            var plan = SchemaPlanner.CreateG3ObservedRemaining(root, evidence, DateTimeOffset.UtcNow, ct);
+            var plan = read(root, evidence, DateTimeOffset.UtcNow, ct);
             ct.ThrowIfCancellationRequested();
             var operationRoot = DeploymentCli.CreateOperationDirectory(destination);
-            var result = SchemaFiles.WriteNew(operationRoot, "g3-observed-remaining-plan.json", plan);
-            output.WriteLine("G3 observed remaining plan created offline. Operations: " +
+            var result = SchemaFiles.WriteNew(operationRoot, fileName, plan);
+            output.WriteLine((plan.CurrentReadback is null ? "G3 observed remaining plan created offline. Operations: "
+                : "G3 current readbacks match the original evidence. Operations: ") +
                 plan.MetadataPlan.Operations.Count.ToString(CultureInfo.InvariantCulture) + ". Pending views: " +
                 plan.PendingViews.Count.ToString(CultureInfo.InvariantCulture) + ". Original write checkpoint: incomplete.");
             output.WriteLine(result);
@@ -310,9 +340,10 @@ internal static class SchemaDeploymentCli
     }
 
     /// <summary>只接受唯一組織與明確命令／選項組合，任何重複、秘密選項或未辨識欄位皆在連線前拒絕。</summary>
-    private static bool Parse(string[] args, string expectedOrganization, out string command, out string? schema, out string? plan, out string? before, out string? phase, out string? approvedHash)
+    private static bool Parse(string[] args, string expectedOrganization, out string command, out string? schema, out string? plan, out string? before, out string? phase)
     {
-        command = args[0]; schema = null; plan = null; before = null; phase = null; approvedHash = null;
+        command = args[0]; schema = null; plan = null; before = null; phase = null;
+        string? approvedHash = null;
         if (command is not ("plan" or "apply" or "verify" or "export-metadata" or "smoke" or "complete-created-audit")) return false;
         var seen = new HashSet<string>(StringComparer.Ordinal);
         string? organization = null;

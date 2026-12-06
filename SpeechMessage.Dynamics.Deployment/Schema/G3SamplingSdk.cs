@@ -3,7 +3,8 @@
 目的與定位：部署工具 G3-0 DateOnly 取樣的 SDK 轉接器，只在已保全計畫、取得本機兩種鎖且
 明確識別 goodshepherd20 時開啟命令獨享租約。以已發布第 10 階段的完整驗收做前置守門。
 主要流程：由同一租約讀雙來源全組織規劃資料、四個既有查閱端點及樣本表完整 SDK 投影。
-既有表的表單和檢視先驗雙來源等值，再逐階段與首寫前純值比對。單次續作也納入已存在的樣本表
+既有表的表單和檢視先驗雙來源等值，再逐階段與首寫前純值比對。獨立唯讀續驗在單租約內借同樣的
+讀取函式，不取得任何鎖或寫入入口，由呼叫端的作業協調避免同時改動。單次續作也納入已存在的樣本表
 原生 UI；這是續作當輪基準。寫入只有本輪建表與日期欄。
 信任邊界：外層程序先依 02 §5.1 建立鎖，本檔僅借用固定名稱、固定工作包的現場鎖；共享鎖
 是工作線互斥，須由部署人員另行保證 CRM 管理途徑遵守隔離。同一連線讀回組織正式 ID。
@@ -79,11 +80,7 @@ internal static class G3SamplingSdk
         try
         {
             var service = lease.Service;
-            var identity = service.Execute(new RetrieveCurrentOrganizationRequest());
-            ct.ThrowIfCancellationRequested();
-            if (identity is not RetrieveCurrentOrganizationResponse { Detail: { } detail } ||
-                detail.OrganizationId != organizationId || detail.UniqueName != target.Name)
-                throw Unproven();
+            RequireOrganization(service, target, organizationId, ct);
             var phase10 = new SchemaDeploymentEngine(service, workspace, TimeProvider.System, target, catalog)
                 .Verify(SchemaFiles.LoadG2ProductPhase(repositoryRoot), ct);
             if (phase10.Operations.Count != 0 || phase10.PendingKeys.Count != 0 || phase10.Ui?.Changes != 0)
@@ -95,6 +92,64 @@ internal static class G3SamplingSdk
             lease.Dispose();
             throw;
         }
+    }
+
+    /// <summary>只持有單輪 SDK 脫離後的雙來源及 UI 純值，不保留租約或任何可寫入 SDK 接點。</summary>
+    internal sealed record CurrentObservation(Flow.Readback Metadata, UiViewScope Ui);
+
+    /// <summary>取得固定測試複本的單一唯讀租約。先驗正式組織，再以原方式捕捉雙來源及五表 UI。</summary>
+    internal static CurrentObservation ReadCurrentObservation(IOrganizationConnector connector, OrganizationDefinition target,
+        Guid organizationId, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (target is not { Name: "goodshepherd20", Kind: "test" } || organizationId == Guid.Empty) throw Unproven();
+        using var lease = connector.Connect(target.Name);
+        var service = lease.Service;
+        RequireOrganization(service, target, organizationId, ct);
+        var metadata = ReadMetadata(service, target, ct);
+        G3ProductPhase.RequireBaseline(metadata.Published.Metadata);
+        if (!metadata.Published.Metadata.Entities.Any(entity => entity.LogicalName == G3DateOnlySampling.Table) ||
+            !metadata.Working.Metadata.Entities.Any(entity => entity.LogicalName == G3DateOnlySampling.Table))
+            throw Unproven();
+        var ui = ReadUi(service, SelectUiNames(metadata.Working.Metadata, includeSample: true), includeSample: true, ct);
+        return new(metadata, ui);
+    }
+
+    /// <summary>連線後的第一筆訊息只核對正式組織身分，錯誤或取消都停止後續讀取。</summary>
+    private static void RequireOrganization(IOrganizationService service, OrganizationDefinition target, Guid organizationId,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var identity = service.Execute(new RetrieveCurrentOrganizationRequest());
+        ct.ThrowIfCancellationRequested();
+        if (identity is not RetrieveCurrentOrganizationResponse { Detail: { } detail } ||
+            detail.OrganizationId != organizationId || detail.UniqueName != target.Name)
+            throw Unproven();
+    }
+
+    /// <summary>取樣與續驗共同的雙來源全量投影，完整 wire 限固定四端點及樣本表。</summary>
+    private static Flow.Readback ReadMetadata(IOrganizationService service, OrganizationDefinition target, CancellationToken ct)
+    {
+        var published = SchemaMetadata.Read(service, target, ct, retrieveAsIfPublished: false);
+        var working = SchemaMetadata.Read(service, target, ct);
+        var wire = UiMetadataPublicationGuard.CaptureG3Sampling(service,
+            published.Entities.Any(entity => entity.LogicalName == G3DateOnlySampling.Table),
+            working.Entities.Any(entity => entity.LogicalName == G3DateOnlySampling.Table), ct);
+        return new(new(published, wire.Published), new(working, wire.Working));
+    }
+
+    /// <summary>原有查閱端點再依當前模式包含正式樣本表，名稱只來自已驗組織的 metadata。</summary>
+    private static string[] SelectUiNames(SchemaSnapshot metadata, bool includeSample) =>
+        metadata.Entities.Select(entity => entity.LogicalName)
+            .Where(name => G3ProductPhase.IsExistingTarget(name) || includeSample && name == G3DateOnlySampling.Table).ToArray();
+
+    /// <summary>沿用原 UI 讀法。所有正式表單與檢視必須經兩來源及 pending 守門。</summary>
+    private static UiViewScope ReadUi(IOrganizationService service, string[] names, bool includeSample, CancellationToken ct)
+    {
+        if (names.Length != (includeSample ? 5 : 4)) throw Unproven();
+        var scope = UiViewDeployment.ReadPublicationScope(service, names, ct);
+        UiPublishScope.Check(UiViewDeployment.Pending(scope), Array.Empty<Guid>());
+        return scope;
     }
 
     /// <summary>
@@ -111,23 +166,18 @@ internal static class G3SamplingSdk
 
         Flow.Readback Read(CancellationToken ct)
         {
-            var published = SchemaMetadata.Read(service, target, ct, retrieveAsIfPublished: false);
-            var working = SchemaMetadata.Read(service, target, ct);
-            var pendingParent = working.Entities.SingleOrDefault(entity => entity.LogicalName == G3DateOnlySampling.Table);
-            var wire = UiMetadataPublicationGuard.CaptureG3Sampling(service,
-                published.Entities.Any(entity => entity.LogicalName == G3DateOnlySampling.Table), pendingParent != null, ct);
+            var metadata = ReadMetadata(service, target, ct);
+            var working = metadata.Working.Metadata;
             if (existingNames is null)
             {
-                G3ProductPhase.RequireBaseline(published);
+                G3ProductPhase.RequireBaseline(metadata.Published.Metadata);
                 UiViewDeployment.Validate(service, SchemaFiles.LoadG3ProductPhase(repositoryRoot), originalBefore ?? working, plan.Ui, ct);
-                existingNames = working.Entities.Select(entity => entity.LogicalName)
-                    .Where(name => G3ProductPhase.IsExistingTarget(name) || originalBefore is not null && name == G3DateOnlySampling.Table)
-                    .ToArray();
-                uiBaseline = ReadUi(existingNames, ct);
+                existingNames = SelectUiNames(working, includeSample: originalBefore is not null);
+                uiBaseline = ReadUi(service, existingNames, includeSample: originalBefore is not null, ct);
             }
 
-            verifiedParentId = pendingParent?.Id;
-            return new(new(published, wire.Published), new(working, wire.Working));
+            verifiedParentId = working.Entities.SingleOrDefault(entity => entity.LogicalName == G3DateOnlySampling.Table)?.Id;
+            return metadata;
         }
 
         OrganizationResponse Send(OrganizationRequest request, Guid? parentId, CancellationToken ct)
@@ -152,17 +202,9 @@ internal static class G3SamplingSdk
         UiViewScope CaptureUi(CancellationToken ct)
         {
             if (existingNames is null || uiBaseline is null) throw Unproven();
-            var current = ReadUi(existingNames, ct);
+            var current = ReadUi(service, existingNames, includeSample: originalBefore is not null, ct);
             UiViewDeployment.CheckUnchangedPublicationScope(uiBaseline, current, ct);
             return current;
-        }
-
-        UiViewScope ReadUi(string[] names, CancellationToken ct)
-        {
-            if (names.Length != (originalBefore is null ? 4 : 5)) throw Unproven();
-            var scope = UiViewDeployment.ReadPublicationScope(service, names, ct);
-            UiPublishScope.Check(UiViewDeployment.Pending(scope), Array.Empty<Guid>());
-            return scope;
         }
     }
 

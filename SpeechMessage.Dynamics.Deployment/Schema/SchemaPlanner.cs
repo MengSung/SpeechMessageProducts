@@ -15,7 +15,7 @@
  * G2 補鍵前計畫須有原 solution。完整產品批次另檢查核定的複本 GUID、六個待建鍵欄與查閱目標。
  * CX-017 鎖定測試複本的正式中繼資料與只新增元件，既有 Contact 等值比對另要求新欄明確開啟稽核。
  * G3 單次續作先重播原取樣完成收據及雙來源，另產生供規劃審閱的剩餘工作與未驗 UI 定義。
- * G3 實測欄觀察另保留原未完成狀態，輸出可審閱的靜態剩餘計畫。完整雙來源及 UI 實測證據由續作驗證讀入。
+ * G3 實測欄觀察另保留原未完成狀態。當輪證據在原件核對後須再驗相同完整雙來源與五表 UI，才輸出可審閱剩餘計畫。
  * 只有實測樣本表可以從 CreateEntity 清單移除；先前範圍與普通 CLI 規劃、套用的守門仍使用一般入口。
  * 維護驗證：SchemaPlannerTests逐一注入型別、長度、日期、安全、owner、audit、concurrency、key與managed衝突，並驗零差異、竄改與pending狀態。
  */
@@ -90,16 +90,39 @@ internal static class SchemaPlanner
     /// <summary>從正式的未完成取樣回應重播的審閱結果。沒有成功收據或可執行的 UI 計畫。</summary>
     internal sealed record G3ObservedRemainingPlan(SchemaPlan MetadataPlan, IReadOnlyList<SchemaView> PendingViews,
         Guid SampleOperationId, Guid SampleTableId, Guid SamplePrimaryId, Guid SampleColumnId,
-        string UiSha256, bool HasCompletedWriteCheckpoint);
+        string UiSha256, bool HasCompletedWriteCheckpoint)
+    {
+        /// <summary>只有獨立的當輪雙來源與 UI 通過才附上摘要，純歷史離線命令省略此欄。</summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public G3SamplingRecovery.CurrentObservationHashes? CurrentReadback { get; init; }
+    }
 
     /// <summary>先重驗已釘選的欄證據，唯讀列出歷史觀察時尚缺的 371 筆。呼叫端不得拿來套用或宣稱原命令成功。</summary>
     internal static G3ObservedRemainingPlan CreateG3ObservedRemaining(string repositoryRoot, string evidenceDirectory,
         DateTimeOffset createdUtc, CancellationToken ct)
     {
         var evidence = G3SamplingRecovery.ReadColumnObservation(repositoryRoot, evidenceDirectory, ct);
+        return CreateG3ObservationPlan(repositoryRoot, evidence, evidence.Observed.Working.Metadata, createdUtc);
+    }
+
+    /// <summary>核對這一輪取得的三組完整來源後，僅依當前結構規劃，不轉換原未完成狀態。</summary>
+    internal static G3ObservedRemainingPlan CreateG3CurrentObservedRemaining(string repositoryRoot, G3SamplingRecovery.ColumnObservation evidence,
+        G3SamplingSdk.CurrentObservation current, DateTimeOffset createdUtc, CancellationToken ct)
+    {
+        var hashes = G3SamplingRecovery.RequireCurrentObservation(evidence, current, ct);
+        return CreateG3ObservationPlan(repositoryRoot, evidence, current.Metadata.Working.Metadata, createdUtc) with
+        {
+            CurrentReadback = hashes
+        };
+    }
+
+    /// <summary>原件審閱與當輪重驗共用精確剩餘計畫輸出；UI 定義仍列待後續驗收。</summary>
+    private static G3ObservedRemainingPlan CreateG3ObservationPlan(string repositoryRoot, G3SamplingRecovery.ColumnObservation evidence,
+        SchemaSnapshot metadata, DateTimeOffset createdUtc)
+    {
         var original = evidence.Approval;
         var table = original.Journal.Table ?? throw InvalidG3Remaining();
-        var (remaining, pendingViews) = BuildG3Remaining(repositoryRoot, original, evidence.Observed.Working.Metadata, table.EntityId, createdUtc);
+        var (remaining, pendingViews) = BuildG3Remaining(repositoryRoot, original, metadata, table.EntityId, createdUtc);
         return new(remaining, pendingViews, original.Journal.Before.OperationId, table.EntityId, table.PrimaryId, evidence.ColumnId,
             evidence.UiSha256, HasCompletedWriteCheckpoint: false);
     }
