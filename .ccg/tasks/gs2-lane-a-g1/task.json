@@ -7,7 +7,7 @@
   "domain": "backend",
   "currentPhase": "implementation",
   "reviewStatus": "外部雙模型審查因供應商額度不足未完成。平台審核授權與付款結果的外部安全審查待補。",
-  "nextAction": "CX-006 私有 Host 交接見 GS2-A-CX006-HOST-PROFILE-001。CX-033／GS2-A-CX007-LANEA-DEPLOY-001 部署方向待核定。測試站的 Lane A 公開設定與整合 Release 差三個試用值，原部署守門拒絕此差異。 同步等待 CX-006 的 T00、CX-023 的永豐 §8.4／§8.5 書面證明、CX-022 的 F12 正式回執、CX-024 審查與正式交易及 CX-026 線 C 發布讀回。測試回跳維持關閉。外部雙模型審查因供應商額度不足未完成。",
+  "nextAction": "先接 CX-006 T00 與 Host 交接，驗 G1-1 官方 Webhook 與 A0。CX-034 等 F12 離線實作核定，CX-022 等已發布父 Action 與同輪回執。CX-033 等部署核定，CX-023 等永豐書面幣別，測試回跳保持關閉。CX-024 待共用交易及外審；CX-026 待發布讀回。外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-03T11:26:33Z",
   "branch": "gs2/lane-a"
 }
