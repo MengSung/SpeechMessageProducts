@@ -1,6 +1,7 @@
 # CR-B-006｜出席與代禱結構讀回
 
 2026-12-06 17:11 Asia/Taipei (UTC+08:00)｜測試複本 goodshepherd20，結構證據取自 16:48 SDK 唯讀匯出。線 B 已合併程式基底 294fe5611。
+
 | 項目 | 讀回與接線契約 |
 |---|---|
 | 同人同週一列 | `new_present_record` 啟用樂觀並行，`new_ak_presentrecord_dedupe` 以 `new_dedupekey` 單欄 Active。舊列可能是 `legacy:<正式主鍵>`，不能只查新鍵。用正式 Contact 與台北所屬週先核對舊列；存在唯一合法列時沿原 ID 及 RowVersion 寫入本次聚會的欄位。零筆才用伺服器穩定週列鍵競爭新建。多筆、來源欄衝突或跨教會時拒絕。主日、小組、禱告會沿同一週列更新各自欄位，不用每聚會事件 GUID 當週列鍵。|
