@@ -1,7 +1,9 @@
 /*
 檔案整體說明
 目的與定位：在好牧人 2.0 的 G2-1 提供代禱表單及小組代登的固定 LIFF 端點。
-主要功能與流程：F6 驗證每次請求。代禱核發短期、綁人綁教會的原作業票，同票重送只提交原意圖。
+主要功能與流程：F6 驗證每次請求。顯示輸入表單前先核發確認當次頁面所屬教會的 context 票；
+所有業務端點要求該票與目前 F6 actor 一致，切換教會立即拒絕。代禱另核發綁人綁教會的原作業票，
+同票重送只提交原意圖。
 代登名單先向權威取得本組候選，檢查完整正式主鍵再一次發布。同名不同 ID 保留，重複 ID 拒絕。
 POST 只辨識正式 Contact ID、週鍵或票證及正文。資料擁有者仍須在同一操作重驗現行配發、綁定、
 小組及 F8；動作不得要求伺服器相信客戶端教會、角色或登入資訊。
@@ -66,19 +68,31 @@ internal static class DailyEndpoints
     /// <summary>所有方法由既有 F6 filter 保護。使用固定路徑，不從前端讀取租戶與產品設定。</summary>
     internal static void MapEndpoints(IEndpointRouteBuilder endpoints)
     {
-        const string root = "/api/gs2/daily";
-        endpoints.MapGet(root + "/prayer-ticket", (Delegate)((HttpContext context) => IssuePrayerTicketAsync(
-            context, context.RequestServices.GetService<DailyPrayerTickets>(), context.RequestServices.GetService<PrayerService>())))
-            .AddEndpointFilter<LiffAuthenticationFilter>();
-        endpoints.MapPost(root + "/prayer", (Delegate)((HttpContext context) => SubmitPrayerAsync(
-            context, context.RequestServices.GetService<DailyPrayerTickets>(), context.RequestServices.GetService<PrayerService>())))
-            .AddEndpointFilter<LiffAuthenticationFilter>();
-        endpoints.MapGet(root + "/proxy-directory", (Delegate)((HttpContext context) => ReadProxyDirectoryAsync(
-            context, context.RequestServices.GetService<IDailyProxyAttendance>())))
-            .AddEndpointFilter<LiffAuthenticationFilter>();
-        endpoints.MapPost(root + "/proxy", (Delegate)((HttpContext context) => SubmitProxyAsync(
-            context, context.RequestServices.GetService<IDailyProxyAttendance>())))
-            .AddEndpointFilter<LiffAuthenticationFilter>();
+        var daily = endpoints.MapGroup("/api/gs2/daily");
+        daily.MapGet("/context", (Delegate)IssueContext).AddEndpointFilter<LiffAuthenticationFilter>();
+        var operations = daily.MapGroup("")
+            .AddEndpointFilter<DailyAccessBoundary>()
+            .AddEndpointFilter<LiffAuthenticationFilter>()
+            .AddEndpointFilter<DailyContextFilter>();
+        operations.MapGet("/prayer-ticket", (Delegate)((HttpContext context) => IssuePrayerTicketAsync(
+            context, context.RequestServices.GetService<DailyPrayerTickets>(), context.RequestServices.GetService<PrayerService>())));
+        operations.MapPost("/prayer", (Delegate)((HttpContext context) => SubmitPrayerAsync(
+            context, context.RequestServices.GetService<DailyPrayerTickets>(), context.RequestServices.GetService<PrayerService>())));
+        operations.MapGet("/proxy-directory", (Delegate)((HttpContext context) => ReadProxyDirectoryAsync(
+            context, context.RequestServices.GetService<IDailyProxyAttendance>())));
+        operations.MapPost("/proxy", (Delegate)((HttpContext context) => SubmitProxyAsync(
+            context, context.RequestServices.GetService<IDailyProxyAttendance>())));
+    }
+
+    /// <summary>顯示表單前，以當次 F6 actor 核發只供該教會日常頁使用的 context 票證。</summary>
+    private static IResult IssueContext(HttpContext context)
+    {
+        var actor = Actor(context);
+        if (actor is null)
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        var tickets = context.RequestServices.GetService<DailyPrayerTickets>();
+        return tickets is null ? Results.StatusCode(StatusCodes.Status503ServiceUnavailable)
+            : Results.Ok(new { contextTicket = tickets.IssueContext(actor) });
     }
 
     /// <summary>只有專用寫入器存在時才核發短時原作業。當次 actor 取自 F6，且票證回覆禁止快取。</summary>
@@ -219,4 +233,52 @@ internal static class DailyEndpoints
 
     /// <summary>代登 JSON 只接目標及台北週鍵。教會、小組或角色都由正式擁有者得出。</summary>
     private sealed record ProxyForm(Guid ContactId, string LocalSunday);
+}
+
+/// <summary>F6 之後再將已驗 actor 與初始頁面票比對。票證不授予讀寫權、沒有跨請求保留。</summary>
+internal sealed class DailyContextFilter : IEndpointFilter
+{
+    /// <summary>只用一份當頁原票比對，不得從 query、body 或 cookie 取得。</summary>
+    internal const string HeaderName = "X-GS2-Daily-Context";
+
+    /// <summary>舊頁面、過期或範圍改變時在讀 body 或查業務資料之前回 428，要求清除舊頁資料。</summary>
+    public ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    {
+        var http = context.HttpContext;
+        http.Response.Headers.CacheControl = "no-store";
+        http.RequestAborted.ThrowIfCancellationRequested();
+        var tickets = http.RequestServices.GetService<DailyPrayerTickets>();
+        var header = http.Request.Headers[HeaderName];
+        if (http.Items[LiffAuthenticationFilter.ActorItemKey] is not LiffActor actor || tickets is null ||
+            header.Count != 1 || !tickets.MatchesContext(actor, header[0]))
+            return ValueTask.FromResult<object?>(Results.StatusCode(StatusCodes.Status428PreconditionRequired));
+        http.Items[DailyAccessBoundary.VerifiedPage] = true;
+        return next(context);
+    }
+}
+
+/// <summary>區分 F6 已無 actor 與有效頁面的業務拒絕，讓舊頁清除全部資料。</summary>
+internal sealed class DailyAccessBoundary : IEndpointFilter
+{
+    /// <summary>當次請求的非秘密完成標記，請求結束即清除，不依用戶輸入或跨請求保存。</summary>
+    internal static readonly object VerifiedPage = new();
+
+    /// <summary>F6 若先拒絕範圍，在內側頁面票獲驗前用 428 要求清除。不改動已驗頁面的正常業務結果。</summary>
+    public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    {
+        var http = context.HttpContext;
+        http.Response.Headers.CacheControl = "no-store";
+        http.Items.Remove(VerifiedPage);
+        try
+        {
+            var result = await next(context).ConfigureAwait(false);
+            return !http.Items.ContainsKey(VerifiedPage) &&
+                result is IStatusCodeHttpResult { StatusCode: StatusCodes.Status403Forbidden }
+                    ? Results.StatusCode(StatusCodes.Status428PreconditionRequired) : result;
+        }
+        finally
+        {
+            http.Items.Remove(VerifiedPage);
+        }
+    }
 }

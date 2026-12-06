@@ -10,6 +10,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using SpeechMessage.Liff.AspNetCore;
 using SpeechMessage.Localization;
 using SpeechMessageProducts.GoodShepherd.Core.CheckIn;
@@ -89,6 +90,75 @@ public sealed class DailyEndpointsTests
         Assert.Equal(403, Status(await DailyEndpoints.SubmitProxyAsync(Context(fixture.Actor, wrongTarget), fixture)));
         Assert.Equal(200, Status(await DailyEndpoints.SubmitProxyAsync(Context(fixture.Actor, valid), fixture)));
         Assert.Equal((fixture.Actor, contact, new DateTime(2026, 12, 6)), fixture.LastProxy);
+    }
+
+    /// <summary>同一 LINE Contact 換教會後，頁面舊 context 在領票或任何業務呼叫前得到 428。</summary>
+    [Theory]
+    [InlineData("same")]
+    [InlineData("changed-church")]
+    [InlineData("changed-contact")]
+    [InlineData("missing")]
+    [InlineData("wrong-purpose")]
+    [InlineData("duplicate")]
+    public async Task DailyContext_ProtectsEveryOperationAgainstStalePageScope(string scenario)
+    {
+        var fixture = new Rig();
+        var filter = new DailyContextFilter();
+        var actor = scenario switch
+        {
+            "changed-church" => new LiffActor(fixture.Actor.ContactId, Guid.NewGuid(), []),
+            "changed-contact" => new LiffActor(Guid.NewGuid(), fixture.Actor.TenantId, []),
+            _ => fixture.Actor
+        };
+        var http = Context(actor);
+        var services = new ServiceCollection();
+        services.AddSingleton(fixture.Tickets);
+        using var provider = services.BuildServiceProvider();
+        http.RequestServices = provider;
+        var contextTicket = fixture.Tickets.IssueContext(fixture.Actor);
+        if (scenario != "missing")
+            http.Request.Headers[DailyContextFilter.HeaderName] = scenario switch
+            {
+                "duplicate" => new Microsoft.Extensions.Primitives.StringValues(new[] { contextTicket, contextTicket }),
+                "wrong-purpose" => new Microsoft.Extensions.Primitives.StringValues(fixture.Tickets.Issue(fixture.Actor)),
+                _ => new Microsoft.Extensions.Primitives.StringValues(contextTicket)
+            };
+
+        var called = false;
+        ValueTask<object?> Next(EndpointFilterInvocationContext current)
+        {
+            Assert.Same(http, current.HttpContext);
+            called = true;
+            return ValueTask.FromResult<object?>(Results.Ok());
+        }
+
+        var result = (IResult)(await filter.InvokeAsync(new DefaultEndpointFilterInvocationContext(http), Next))!;
+        Assert.Equal(scenario == "same" ? 200 : 428, Status(result));
+        Assert.Equal(scenario == "same", called);
+        Assert.Equal("no-store", http.Response.Headers.CacheControl);
+    }
+
+    /// <summary>身份來源失去 actor 的 403 要清整頁，已驗頁面的業務 403 必須保留。</summary>
+    [Theory]
+    [InlineData(false, 428)]
+    [InlineData(true, 403)]
+    public async Task DailyContext_SeparatesLostIdentityFromRoleDenial(bool verified, int expected)
+    {
+        var rig = new Rig();
+        var http = Context(rig.Actor);
+        var services = new ServiceCollection();
+        services.AddSingleton(rig.Tickets);
+        using var provider = services.BuildServiceProvider();
+        http.RequestServices = provider;
+        http.Request.Headers[DailyContextFilter.HeaderName] = rig.Tickets.IssueContext(rig.Actor);
+        var context = new DefaultEndpointFilterInvocationContext(http);
+        var boundary = new DailyAccessBoundary();
+
+        var result = await boundary.InvokeAsync(context, invocation => verified
+            ? new DailyContextFilter().InvokeAsync(invocation,
+                _ => ValueTask.FromResult<object?>(Results.StatusCode(403)))
+            : ValueTask.FromResult<object?>(Results.StatusCode(403)));
+        Assert.Equal(expected, Status(Assert.IsAssignableFrom<IResult>(result)));
     }
 
     /// <summary>產生測試擁有的記憶體串流，端點只有借用權。</summary>

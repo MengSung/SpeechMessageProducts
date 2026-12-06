@@ -1,11 +1,12 @@
 /*
 檔案整體說明
 目的與定位：好牧人 2.0 G2-1 教會日常的代禱及小組出席代登控制器，沿用共用 LIFF 初始化與頁面擁有者。
-主要功能與流程：代禱首次送出才申領伺服器原案票證，結果不明時只在當頁人工續送原票與原正文。
-代登只發佈完整權威目錄，允許同名不同正式主鍵。送出僅附成員正式主鍵及曆法週日，資格與時限由伺服器重驗。
-使用邊界與維護：ID token 只借用於當次固定同源請求。同頁暫存已登入主體識別以防切換，不能用來授權。
-不使用 Storage、Cookie、背景重送或 URL 傳私密內容。同時進行的表單會各自排空，單一傳輸等候最多十秒。
-拒絕、完成、切換登入或離頁時清理相應的輸入、票證與名單。離頁取消後的晚到回覆只能清理，不更新畫面。
+主要功能與流程：顯示表單及查閱代登名單前先取得伺服器核發的當頁授權，四個業務請求皆以同一授權識別原教會。
+代禱首次送出才申領原案票證，結果不明時只在當頁人工續送原票與原正文。代登只發佈完整權威目錄，
+允許同名不同正式主鍵。送出僅附成員正式主鍵及曆法週日，資格與時限由伺服器重驗。
+使用邊界與維護：ID token 只借用於當次固定同源請求。當頁授權只留在頁面記憶體，頁面失效不自動換票。
+瀏覽器比對同頁登入主體以避免換人，仍由伺服器查驗教會與會友。沒有 Storage、Cookie、背景重送或 URL 傳票證。
+每筆傳輸等候最多十秒。頁面授權失效立即排空在途請求並清除正文、票證與名單；晚到回覆只清理，不更新畫面。
 合成測試覆蓋穩定主鍵、拒絕、重送及資源回基線，手機登入與伺服器實機資料另依工作包驗收。
 */
 (function (root, factory) {
@@ -16,10 +17,16 @@
     'use strict';
 
     const base = '/api/gs2/daily';
+    const contextHeader = 'X-GS2-Daily-Context';
     const maximumPrayerLength = 2000;
     const maximumMembers = 5000;
     const maximumMemberNameLength = 200;
     const pendingPrayerMessage = '尚未確認代禱結果。可重送原代禱。';
+
+    /** 只接受具界限的 Data Protection Base64url 產物，不能把缺值或其他回應欄位當成票證。 */
+    function validTicket(value) {
+        return typeof value === 'string' && value.length > 0 && value.length <= 2048 && !/[^A-Za-z0-9_-]/.test(value);
+    }
 
     /** 檢查完整曆法日期及星期日，不根據使用者時區或裝置時鐘判定可補登範圍。 */
     function isLocalSunday(value) {
@@ -53,6 +60,7 @@
         const requests = new Set();
         const memberIds = new Set();
         let subject;
+        let contextTicket;
         let pending;
         let prayerBusy = false;
         let prayerBlocked = false;
@@ -76,6 +84,7 @@
             for (const request of requests) request.dispose();
             requests.clear();
             subject = undefined;
+            contextTicket = undefined;
             clearPrayer();
             hideProxy();
             field.operations.hidden = true;
@@ -85,9 +94,13 @@
             field['proxy-status'].textContent = '';
         });
 
-        /** 委派子 scope 限制一次傳輸及回覆釋放，變更登入後不交付舊文件或發送私密欄位。 */
+        /** 固定業務端點只接受當頁原授權。失效回應先封鎖全頁，再完成回應本文的清理。 */
         async function request(path, payload, readJson = false) {
             scope.assertActive();
+            const needsContext = path !== '/context';
+            const ticket = contextTicket;
+            if (needsContext && !ticket) return { status: 428 };
+
             const token = win.liff.getIDToken();
             const matches = () => subject === win.liff.getDecodedIDToken()?.sub && token === win.liff.getIDToken();
             if (typeof token !== 'string' || !token || token.length > 16384 || !subject || !matches())
@@ -98,6 +111,7 @@
             try {
                 return await owner.waitFor((async () => {
                     const headers = { Authorization: 'Bearer ' + token };
+                    if (needsContext) headers[contextHeader] = ticket;
                     if (payload) headers['Content-Type'] = 'application/json';
                     const response = await win.fetch(base + path, {
                         method: payload ? 'POST' : 'GET', headers,
@@ -105,6 +119,11 @@
                         credentials: 'omit', cache: 'no-store', redirect: 'error',
                         referrerPolicy: 'no-referrer', signal: owner.signal
                     });
+                    if (response.status === 428) {
+                        lostIdentity(428);
+                        if (response.body) await response.body.cancel();
+                        return { status: 428 };
+                    }
                     if (!readJson || response.status !== 200 || owner.signal.aborted || !matches()) {
                         if (response.body) await response.body.cancel();
                         owner.assertActive();
@@ -123,11 +142,14 @@
             }
         }
 
-        /** 失效的登入讓整頁失去既有候選，立即排空其他在途請求。 */
+        /** 登入失效、教會切換或頁票逾期時清空整頁與所有在途工作，需從新頁重新核身。 */
         function lostIdentity(status) {
             if (status !== 401 && status !== 428) return false;
-            scope.dispose();
-            field.status.textContent = '登入或目前教會已變更，請重新開啟此頁。';
+            if (!scope.closed) {
+                scope.dispose();
+                field.status.textContent = status === 428 ? '頁面授權已失效。請重新開啟此頁。' :
+                    '登入或目前教會已變更，請重新開啟此頁。';
+            }
             return true;
         }
 
@@ -202,8 +224,7 @@
                         return;
                     }
                     const operationTicket = issued.data?.operationTicket;
-                    if (issued.status !== 200 || typeof operationTicket !== 'string' ||
-                        !/^[A-Za-z0-9_-]{1,2048}$/.test(operationTicket))
+                    if (issued.status !== 200 || !validTicket(operationTicket))
                         throw new Error('Daily prayer ticket unavailable');
                     pending = { operationTicket, body };
                 }
@@ -303,6 +324,12 @@
             subject = win.liff.getDecodedIDToken()?.sub;
             if (typeof subject !== 'string' || subject.length !== 33 || !/^U[0-9a-f]{32}$/.test(subject))
                 throw new Error('Daily session unavailable');
+            const issued = await request('/context', undefined, true);
+            scope.assertActive();
+            if (lostIdentity(issued.status)) return scope;
+            if (issued.status !== 200 || !validTicket(issued.data?.contextTicket))
+                throw new Error('Daily page context unavailable');
+            contextTicket = issued.data.contextTicket;
             field.status.textContent = '';
             field.operations.hidden = false;
             field['proxy-status'].textContent = '正在確認小組代登權限…';

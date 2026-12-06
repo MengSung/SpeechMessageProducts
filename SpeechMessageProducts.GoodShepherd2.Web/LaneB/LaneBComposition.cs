@@ -77,9 +77,7 @@ internal static class LaneBComposition
             builder.Services.TryAddScoped<ICheckInEventAuthority, D365CheckInEventAuthority>();
         }
 
-        if (builder.Services.Any(item => item.ServiceType == typeof(IPrayerSubmissionWriter)) &&
-            builder.Services.Any(item => item.ServiceType == typeof(IChurchClock)) &&
-            builder.Services.Any(item => item.ServiceType == typeof(SchedulingOptions)) &&
+        if (builder.Services.Any(item => item.ServiceType == typeof(SchedulingOptions)) &&
             builder.Services.Any(item => item.ServiceType == typeof(LiffOptions)))
         {
             builder.Services.AddDataProtection();
@@ -87,7 +85,9 @@ internal static class LaneBComposition
                 provider.GetRequiredService<IDataProtectionProvider>(),
                 provider.GetRequiredService<SchedulingOptions>().OrganizationId,
                 provider.GetRequiredService<LiffOptions>().MessagingChannelKey));
-            builder.Services.TryAddScoped<PrayerService>();
+            if (builder.Services.Any(item => item.ServiceType == typeof(IPrayerSubmissionWriter)) &&
+                builder.Services.Any(item => item.ServiceType == typeof(IChurchClock)))
+                builder.Services.TryAddScoped<PrayerService>();
         }
 
         // 讀取權威可以先接好。站內交易擁有者尚未接入時，簽到分派仍保持停用。
