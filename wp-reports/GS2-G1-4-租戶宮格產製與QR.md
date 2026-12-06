@@ -1,5 +1,7 @@
 # GS2-G1-4　租戶宮格產製與 QR（線 B）
 
+2026-12-05 15:43 Asia/Taipei (UTC+08:00)｜已核對 GS2-C-CX007-AUTHORITY-001。權威鎖在 LENOVO-LEGION 的 C:/ProgramData/SpeechMessage/locks，D365APP01 同名目錄為另一套。沿用原集區、APPDATA 指標及受限 ACL 的部署方式仍待線 C。站內入口須和工作站持三鎖的同一輪作業綁定；目前保持關閉，F4 核定及同站 SQL 寫入驗證仍待補。證據 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/cx007-authority-20261205-1537/lock-authority.json，SHA-256 3893D31524D279F1D16475E81BA3E2D7D1777B92890FF6C1D2ADBBEEB08C8709。
+
 - 狀態：進行中
 - 開始：2026-12-04 01:39 Asia/Taipei (UTC+08:00)。完成時間待實機及審查。
 - 本包起點 → 本次驗證：`89eb8c9870c5315c03e36ce6ac8feb8425f2df2a` → `589327a1ee875e97177d7d2bed3582a34d9d375d`。
@@ -138,6 +140,91 @@ C-037 已解除 goodshepherd20 停寫。READBACK-001／002／003 的四欄 Activ
 驗收入口不啟動另一個網站或背景排程，直接解析產品 Host 登錄的 F4 工作，以同一測試部署的 D365、SQL 與 LINE 讀回驗收。
 有原意圖而未完成時，先核對原作業與供應商回執，再進行維運續辦。
 
-2026-12-05 11:47 Asia/Taipei (UTC+08:00)｜已持合併鎖快轉並核對遠端 SHA `d26d21cfdcfd2a6affc05beafea2a1fb61170e36`，依 GS2-B-F4-MERGE-001 通知線 A、C 同步。相同程式樹的全方案 Release 建置零警告、零錯誤，32 組 12,830 項通過、零失敗及略過。文件說明 2,718 檔、編碼 86 檔、進度頁 28 項及部署腳本 38 項通過。持 D365 測試鎖從整合 HEAD 乾跑再部署，測試站公開 `/health/ready` 回 200，排程仍停用。證據位於 `C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/lane-b-g14-isolated-d26d21cfd`，全方案測試紀錄 SHA-256 `3F7F27AB447688B091B2ACCD71B103F270CD0DA739A4E07630F95AB6AD03DD07`，部署紀錄 SHA-256 `14E711616A579E73AACC9C3BF004418B0936E50F2C9A2D4B8674FA90F3CBBD23`。
+2026-12-05 12:31 Asia/Taipei (UTC+08:00)｜使用者採用 Codex CX-007。固定程序限 `GoodShepherd2Test` 的既有集區身分、既有測試組態及 `goodshepherd20/g201/T01`。公開就緒仍為 200，已部署 `d26d21cfd` 的 Web 不含站內探測入口，既有部署工具會為新版寫入新 User Secrets，因此截至本次未部署、未初始化及未發送 LINE 建立請求。原探測目錄的意圖、正式 ID 及完成檔皆缺，先前 SQL 身分證據僅唯讀 7/7，無法判定寫入權限。續辦單一用途站內入口及沿用原組態的部署，持三鎖驗權限、初始化、單張及讀回。整組驗收另須 g201 同教會帶領關聯及已提交主題色原作業。
 
-實機待補：T01 唯讀盤點 1/1，D365 宮格、LINE 宮格及 alias 各 0。最近一輪單張探測在 SQL 登入停止，工作站錯誤 1326、VM WinRM 預設身分 18456，沒有 LINE 建立意圖。測試站集區的固定 SQL 身分和憑證釘選已以唯讀入口證明 7/7。C-012 須核定的完整寫入執行路徑。整組驗收另須 g201 同教會的 C-038 帶領關聯及原主題色作業。瀏覽器封鎖本機 HTML 預覽，進度頁自動檢查已通過。外部雙模型審查因供應商額度不足未完成，高風險安全審查待補。
+2026-12-05 10:41 Asia/Taipei (UTC+08:00)｜全方案 Release 離線複驗 exit 0，32 組 12,913 項通過、零失敗與零略過。13:16 的 Windows 匯出鎖定案例在全方案及定向回執均通過。G1-4 擷取為獨立候選 f61049db8，基底為線 C 已推送 da160a160。候選 Web Release 建置零警告、零錯誤，離線 911 項、文件 2,718 檔及進度頁 28 項通過。線 C 的 F12 對齊已通過 79 項定向測試，g201 的正式 T01 配發、C-038 指派、主題色換版意圖與共用宮格清冊仍待 GS2-B-G1-4-T01-RUN-001。外部雙模型審查因供應商額度不足未完成。 全方案回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/lane-b-release-20261205-101421/solution.log，SHA-256 D8A9F40C25A042803ECA224FF4CBEC8F9ECAA043DC9F4AD6B410F5743B39F275。獨立候選回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/lane-b-t01-live-entry/g14-isolated-web.trx。
+
+2026-12-05 11:09 Asia/Taipei (UTC+08:00)｜核對 GS2-C-G201-SCOPE-READBACK-001 的正式配發、測試旗標及指派，兩份線 C 回執雜湊相符。持三把測試鎖執行 T01 唯讀盤點 1/1，D365 宮格、LINE 宮格與 alias 各 0 筆。C-012 單張探測在平台 SQL 連線階段回 SqlException，獨立唯讀身分診斷回 1326、狀態 0、嚴重性 20。沒有建立 LINE 意圖或執行 LINE 建立。D365APP01 WinRM 識別、SQL 服務與 1433 監聽已確認，IIS 集區唯讀身分證明回 InvalidOperationException。已釋放線 B 鎖。外部雙模型審查因供應商額度不足未完成。 回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/t01-live/inventory-preflight.trx、C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/t01-live/probe-20261205-110334.trx、C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/t01-live/sql-identity-local.log、C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/t01-live/sql-app-pool-readonly.json。獨立候選 f61049db8 全方案離線 32 組 12,828 項通過，0 失敗、0 略過。含唯讀盤點及部署角色預設的 6cd1e65ff 已起跑全方案。
+
+2026-12-05 11:14 Asia/Taipei (UTC+08:00)｜D365APP01 的 GoodShepherd2Test 使用固定 9443 及有效 TLS 回 /health/ready 200。由已核對唯一集區工作程序執行既有唯讀身分證明，GoodShepherd2Platform Strict pin 回 7/7。同 VM 的 WinRM 預設身分查同一資料庫回 18456，工作站回 1326。可用身分已定位至測試站集區，C-012 的寫入權限與初始化仍待實機驗證。外部雙模型審查因供應商額度不足未完成。 回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/t01-live/sql-app-pool-worker-readonly.json，SHA-256 3A0F289F8E6E8D2DC270EE8C30B60BAB97A67735FEBE4A049D4C25AA2C43E973。
+## 2026-12-05 12:48 Asia/Taipei (UTC+08:00) CX-007 候選驗證
+
+2026-12-05 12:48 Asia/Taipei (UTC+08:00)｜CX-007 站內候選定向 Release 20/20，涵蓋控制檔解析、鎖及單張探測。候選未部署，未初始化 C-012 或執行 LINE 寫入。現行測試站停用排程，原 F4 啟動可觸發結構更新，已提出 GS2-B-CX007-F4-001，限既有預算帳且停用結構安裝及 worker。沿用原設定的部署待 GS2-B-CX007-DEPLOY-001。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/cx007-candidate/probe-candidate-current.trx，SHA-256 F34DF23A27D6D9316CA55B2B4A1D77963131225820C18EF16E56018400A1FB57。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-05 12:50 Asia/Taipei (UTC+08:00)｜候選 Web Release 離線完整套件 922/922，進度頁既有測試 28/28。Web 回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/cx007-candidate/probe-candidate-web-offline.trx。
+
+2026-12-05 12:52 Asia/Taipei (UTC+08:00)｜校正兩個候選 C# 檔的 CRLF 後，定向 Release 20/20，文件說明檢查 2,720 檔零失敗。線 B 工作站與測試站為不同主機，站內本機鎖路徑仍須以 GS2-B-CX007-LOCK-001 確認指向三線共同使用的權威鎖。
+
+2026-12-05 15:34 Asia/Taipei (UTC+08:00)｜CX-007 候選 bc459c1c3 在 C-012 寫入前核對 LINE 預設宮格歸屬。6a1fbe9f4 分別保存建立回覆、權威歸屬、刪除回覆及完整基線。合成 LINE 注入讀回逾時、刪除回覆遺失與錯誤 ID，確認保留已知回執且原目錄拒絕重送。候選 Web Release 離線 924/924、文件檢查 2,720 檔零失敗。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/cx007-candidate/cx007-receipt-web.trx，SHA-256 3DD20AEEC821045CB4771E26FF62C2CC0B86B5CFBB1C7CEFC6842BCED2EB3092。待原組態部署、共用鎖與 F4 核定。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-05 18:06 Asia/Taipei (UTC+08:00)｜CX-007 限 GoodShepherd2Test 原執行身分、原組態及 goodshepherd20/g201/T01。部署紀錄最新仍為 d26d21cfd，6a1fbe9f4 站內候選重跑定向 Release 16/16，尚未部署。線 C 原組態部署離線由 38/40 轉為 40/40，待整合提交、站台切換及原身分與原組態讀回。站內尚未與工作站同一輪三鎖作業繫結，GS2-B-CX007-F4-001 仍待核定。同站 SQL 回執 7/7 為唯讀，寫入權限尚無站內判定，沒有本輪 C-012 首寫或 LINE 建立、刪除及基線回執。整組另待 g201 的 C-038 同教會帶領關聯及已提交主題色的原換版作業。 定向回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/cx007-candidate/cx007-recheck-trusted-site.trx，SHA-256 AB5A6F93971AFEA701CA921675E470E656322443FF1FD84A2E25734006237C5F。部署離線回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/cx007-preserve-deployment/green.log，SHA-256 A5DFE46F54F5568CE5CE86FFE04FF686334637F6CE44C0AE0F9E0531209C3F40。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-05 18:15 Asia/Taipei (UTC+08:00)｜已核對 GS2-C-CX007-PRESERVE-001。線 C 原組態部署候選 1fce88e56 的部署離線 42/42、F7 2/2，待精確版本全方案、整合及原集區部署。現行部署仍為 d26d21cfd。線 B 續接工作站權威三鎖與單輪站內作業，GS2-B-CX007-F4-001 待核定。
+
+2026-12-05 18:40 Asia/Taipei (UTC+08:00)｜已核對 GS2-C-CX007-GATE-001，原組態部署候選 1fce88e56 的 Release 全方案 32 組 12,863 項通過、零失敗及略過。至本次查核，測試站部署仍為 d26d21cfd，CX-007 待整合部署、工作站三鎖繫結及 GS2-B-CX007-F4-001 核定。
+
+2026-12-05 19:06 Asia/Taipei (UTC+08:00)｜已核對 GS2-C-CX007-INTEGRATED-001。線 C 保留原組態部署工具已合併及推送 5278c016d，測試站讀回仍為 d26d21cfd。線 B 在獨立候選將原探測三筆提交同步到 5278c016d，原提交保存在 codex/gs2-b-cx007-before-integrated-20261205。同步後定向 22/22。候選 c72b4d1f1 新增用原站內 SQL 登入讀回 C-012 第二版結構及必要物件權限的守門，在權限缺失時固定記錄缺少的結構與操作。單次入口只會初始化既有 Channel 容量帳，結構安裝仍由原部署入口負責。權限守門定向 5/5，候選 Web Release 離線 929/929，文件 2,726 檔零失敗。待同輪三鎖繫結、F4 核定、候選整合及原組態站台部署。實際同站 SQL 首寫、C-012、LINE 單張及基線仍待實機。 回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/cx007-candidate/cx007-integrated-capacity.trx，SHA-256 8D0214B89831298993EF804B50CD71FD747722A28BD74907B09B1A233C8C94AA。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-05 19:20 Asia/Taipei (UTC+08:00)｜重讀 Codex CX-007。GoodShepherd2Test 最近部署紀錄為 d26d21cfd，19:17 台北時間公開 liveness 與 readiness 均逾時。站內候選目前讀取 D365APP01 本機的鎖目錄，三線權威鎖在 LENOVO-LEGION。待繫結相同作業的權威三鎖、F4 專用預算核定 GS2-B-CX007-F4-001 及原組態部署就緒。現有同站 SQL 7/7 為唯讀，C-012 寫入權限尚未由站內讀回。本輪尚未開啟入口、初始化 C-012 或向 LINE 送出建立與刪除。整組另待 g201 的 C-038 同教會帶領關聯，以及已提交的主題色與原換版作業。 回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-6/lane-b-sync-20261205/test-site-public-health.json。外部雙模型審查因供應商額度不足未完成，高風險安全審查待補。
+
+2026-12-05 19:23 Asia/Taipei (UTC+08:00)｜19:22 台北時間，以正式測試站主機名、原 TLS 憑證及測試 VM 內網路徑重讀 /health/live、/health/ready，兩者皆為 HTTP 200。19:17 公開路徑逾時保留原回執。 直連回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-6/lane-b-sync-20261205/test-site-vm-local-health.json。
+
+2026-12-05 19:29 Asia/Taipei (UTC+08:00)｜獨立工作樹同步 5278c016d 與線 B ee6d87f49，離線驗證樹保全於 54f0b2739。Release 建置零錯誤、68 警告。依 02 §4 重跑全方案，32 組 13,244 項通過、零失敗及略過。12 月 4 日 13:16 曾失敗的 Windows 匯出鎖定及同組另一回歸皆通過。Web 1,222 項通過。同步候選的兩份相同模板伴隨說明已去重，文件 2,783 檔及 C# 編碼 66 檔通過。線 B 進度與 LIFF JavaScript 187 項通過。CX-007 候選 c72b4d1f1 獨立重跑 27 項通過。整合 dcc34b268 原組態部署乾跑通過，實機部署待補。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-6/lane-b-sync-20261205/solution-summary.json。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-05 19:46 Asia/Taipei (UTC+08:00)｜CX-007 站內候選 8dd859241 已將啟用檔綁定同輪工作站權威三鎖交接。候選核對 LENOVO-LEGION、原作業 ID、回執雜湊、D365／SQL／LINE 順序和十五分鐘窗口。當輪工作返回並釋放 LINE 租約與資料範圍後才寫入終止回執。定向 36/36，Web Release 離線 938/938，文件 2,726 檔及兩檔編碼通過。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/cx007-lock-handoff-20261205。工作站實際持鎖、受限交付、終止與入口關閉讀回仍待線 C 維運接線。待 F4 核定及原組態部署後，由原站台身分驗 SQL 權限。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-05 20:05 Asia/Taipei (UTC+08:00)｜CX-007 候選 6c9be8520，以整合 673010a1c 為基底。同步後首次未還原相依套件的建置缺 Payments Workflows 參考，重新還原後建置零警告、零錯誤。全方案 Release 離線 32 組 13,173 項全數通過，原 13:16 Windows 匯出鎖定及另一項回歸均通過。文件 2,760 檔、九檔 C# 編碼及進度頁 28 項通過。線 C GS2-C-CX007-WIRE-ACK-001 的解析器與合成控制檔 3/3 已核對，VM 尚無控制檔與回執目錄。實際交付、F4 核定及原組態部署仍待驗。外部雙模型審查因供應商額度不足未完成。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/cx007-integration-673010a1c/summary.json。
+
+2026-12-05 20:18 Asia/Taipei (UTC+08:00)｜G1-4 CX-007 站內候選 d660ba6ea 在申領 F4 建立與刪除額度前先落盤原作業、UTC 小時與權威基線。兩種額度確認後另寫 menu-probe-budget.json 才可送出 LINE 建立。額度拒絕或回覆遺失時，保留原意圖並拒絕重送，合成案例證明零 LINE 建立與刪除。Release 定向 37/37，Web 離線 1,088/1,088，文件 2,760 檔及兩份 C# 編碼檢查通過。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/cx007-budget-intent-20261205。待 F4 核定、原組態部署及同輪三鎖交付。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-05 20:28 Asia/Taipei (UTC+08:00)｜CX-007 候選 37b9a199b 補齊 C-012 初始化前後回執。站內在首寫前保存當輪 D365 與 LINE 已對帳的清冊摘要，SQL 完成後逐筆讀回活動帳，再標記新建或既有。LocalDB 合成回執落盤失敗證明零初始化，順利執行後讀回與寫前摘要相符，重讀沿用既有容量帳。Release 定向 59/59，Web 離線 1,089/1,089，文件 2,760 檔及三份 C# 編碼通過。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/cx007-capacity-baseline-20261205。站內 SQL 權限及初始化實機待 F4 核定、原組態部署及同輪三鎖交付。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-05 20:44 Asia/Taipei (UTC+08:00)｜CX-007 限 GoodShepherd2Test 原站內身分與原組態。部署紀錄仍為 d26d21cfd，站內 SQL 7/7 為唯讀，寫入權限尚無站內判定。單次入口本輪未啟用，C-012 未初始化，LINE 未建立或刪除宮格。實機待補 GS2-B-CX007-F4-001 專用預算核定、候選整合與保留原組態部署、同輪三鎖交付。站內先讀回必要 SQL 權限，再對帳並執行單張。整組驗收另外待 G1-6 在 g201 建立同教會 C-038 帶領關聯，核對正式 list、牧養節點及有效指派，並備妥已提交的主題色及原換版作業識別。保留原 F12 清冊供後續驗收。候選 3025bca0f 已完成 Release 建置，0 錯誤、68 警告。13:16 曾失敗的 Windows 匯出鎖定案例於同候選重跑 1/1。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/cx007-integration-bcda2d409/windows-export-regression.trx。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-05 20:49 Asia/Taipei (UTC+08:00)｜3025bca0f 全方案 Release 離線 32 組 13,175 項全數通過，零失敗、零略過。13:16 匯出鎖定案例在全方案及定向測試皆通過。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/cx007-integration-bcda2d409/summary.json。站內實機仍待核定、原組態部署與三鎖交付。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-05 21:05 Asia/Taipei (UTC+08:00)｜CX-007 單張驗收入口改為唯讀驗證 GoodShepherd2Test 的同輪領取、終止與正式基線回執。整組驗收在開啟測試 Host 前先查回執，持鎖後仍重新比對權威基線。修正前 6 件合成回執錯配未遭拒絕，修正後 8/8。線 B 96a6e3292 Web Release 離線 1,096/1,096，整合候選 999f97d1e 站內探測與回執定向 31/31。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/cx007-live-receipt-handoff。實機待 F4 核定、原組態部署、三鎖作業及入口關閉讀回。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-05 21:21 Asia/Taipei (UTC+08:00)｜CX-007 候選 884499720 同步整合基底 b5f5ff9f9。全方案 Release 建置零錯誤、68 項警告，離線 32 組 13,183 項通過、零失敗與零略過。01B 六項具名條件、八項回執回歸及 13:16 匯出鎖定案例均通過。保留原組態部署乾跑通過，測試站實機部署、F4 核定與同輪三鎖交付待補。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/cx007-integration-b5f5ff9f9/summary.json。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-05 21:36 Asia/Taipei (UTC+08:00)｜CX-007 候選 5f462721e 已在申領刪除額度返回後重新檢查 UTC 小時。合成時鐘重現跨整點後還申領一筆建立額度。修正後保留原意圖，停止於下一筆額度前，LINE 建立及刪除皆零。Web Release 離線 1,098/1,098。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/cx007-budget-hour-rollover。站內實機待 F4 核定、原組態部署及同輪三鎖交付。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-05 21:53 Asia/Taipei (UTC+08:00)｜G1-4 候選 c62d8c59e 同步整合基底 23c3f7b6d，Release 建置 0 錯誤及 68 警告。全方案離線 32 組 13,202 項通過、零失敗與零略過。01B 六項具名條件、UTC 整點回歸、13:16 匯出鎖定及保留原組態部署乾跑通過。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/cx007-integration-23c3f7b6d/summary.json。站內探測仍待 F4 核定、原組態部署及同輪三鎖。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-05 21:59 Asia/Taipei (UTC+08:00)｜讀取 Codex答覆.md 第二批。CX-013 對應 GS2-B-CX007-F4-001，CX-014 對應 GS2-B-G1-7-F9-MANUAL-001。兩項仍待使用者採用，原待處理狀態照錄。已用獨立 LocalDB 驗證 CX-013 提議的 Hangfire 1.8.25 儲存選項。缺結構時 SQL 208，未建立 schema。使用既有儲存時計數沿用同一 F4 鍵，達限額即拒絕，刪除與其他 Channel 各自獨立。前後資料表與 Schema 版本相同，worker、SQL session、合成庫及檔案殘留均為零。此為本機儲存行為驗證。站內寫入權限、DI 註冊及 T01 實測仍待接續。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/cx013-localdb-20261205-215811/final.log。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-05 22:16 Asia/Taipei (UTC+08:00)｜CX-013／GS2-B-CX007-F4-001 經使用者採用，Claude 提案審查有條件同意。專用 F4 只註冊既有 SQL 計數，兩種模式互斥，保留既有分區與 Host 限額，停用 SQL 結構準備、自動偵測及一般排程。最新定向 Release 21/21，含缺結構 SQL 208、鎖逾時無半寫、UTC 整點與建立／刪除分區，LocalDB 資源排空已驗。全方案複驗與實作複審另行記錄。 回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/cx013-budget-di-20261205/scheduling-rate-budget-final.trx。CX-007 實機仍等原組態部署及 D365、SQL、LINE 三鎖同輪交接，須用同一 GoodShepherd2Test 程序身分驗權限與清冊，初始化 C-012，建立並清理一張後讀回基線及入口關閉。整組另待 g201 同教會帶領關聯、已提交主題色及原換版作業。
+
+2026-12-05 22:23 Asia/Taipei (UTC+08:00)｜CX-013 的 F4 候選 5e86e5447 完成 Claude 單模型實作審查，Critical、High 各零。測試站核對原組態時要確認一般 Scheduling 區段未啟用。若控制檔存在時組織、SQL 或額度設定不符，主機啟動即拒絕，應讀啟動診斷及恢復原配置。實機仍待原集區身分對既有 Hash 與應用程式鎖的權限，以及單張建立、歸屬清理、基線與關閉讀回。 審查證據 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/cx013-budget-di-20261205/claude/20261205-221938-gs2-b-cx013-implementation-budget-di-reviewer/claude-reviewer-attempt-1.stdout.md。
+
+2026-12-05 22:36 Asia/Taipei (UTC+08:00)｜候選 5e86e5447 全方案 Release 建置 0 錯誤、67 警告。更正 EINVOICE_TEST_DB 並以 -m:1 重跑，32 組 13,242 通過、0 失敗、0 略過。13:16 的匯出鎖定案例於第一輪並行重現，串行與定向複驗通過。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/cx013-budget-di-20261205/summary-final.json。 CX-013／CX-007 待整合與保留原組態部署，同輪三鎖後由原站內程序確認 SQL Hash 讀寫與分散鎖，再初始化容量帳及實機單張探測。CX-014 高風險授權與稽核待修及複審，CX-017 待新鍵 Active 與正式 SDK 讀回，CX-018 待核定 F6 入口、手機操作者與時段。
+
+2026-12-05 22:46 Asia/Taipei (UTC+08:00)｜CX-013／CX-007。以獨立 LocalDB 及 Hangfire 1.8.25 測兩個無登入合成使用者。只有 Hash SELECT 時回 SQL 229，零計數列。具 Hash SELECT、INSERT、UPDATE 時，沿既有應用程式鎖同鍵建立並遞增，達限額拒絕，刪除額度另桶。資料表、Schema 版本與 worker 數維持原基線，測試庫、檔與 SQL session 殘留零。正式站內身分的有效權限待 CX-007 實機回執。日誌 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/cx013-localdb-permissions-20261205/permissions.log，SHA-256 057FAB048B56D60DC088BF0E344A21EF03481079157684C5A3BB7A9A1FE9362A。
+
+2026-12-06 01:51 Asia/Taipei (UTC+08:00)｜CX-013／CX-007 在隔離工作樹將已審 5e86e5447 接到整合基底 9f137a474，候選 7cdfbe108，十筆變更比對一致。全方案 Release 建置 0 錯誤、68 警告，串行 32 組 13,242 通過、零失敗與略過。13:16 的匯出鎖定案例及持續鎖定案例均通過。三線組合使用 A eda0a53da 與 C 2bae87b45，Git 樹 a6b8d3b62e 無衝突。A 最新 b4cd20ed5 對原整合基底及新候選各有相同六處衝突，已通知 A、C GS2-B-CX013-INTEGRATION-PREFLIGHT-001。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/cx013-integration-9f137a474-20261206/summary.json。正式整合工作樹仍有既有修改與未推送提交，T01 仍待操作者與時段、原組態部署及三鎖。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-06 01:55 Asia/Taipei (UTC+08:00)｜CX-007／CX-013。對已審程式差異一致的候選 7cdfbe108 使用固定 SHA 執行保留原組態乾跑。GoodShepherd2Test、PreserveConfiguration 及 ExpectedCommit 相符，遠端驗證待執行。部署離線 42/42，站內探測與三鎖交接、權限和回執案例 46/46，F4 專用額度 8/8。未啟用測試站或接觸秘密。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/cx013-integration-9f137a474-20261206/cx007-handoff-summary.json，SHA-256 5997C8D9EED3FD10DFF2A9FD4F46F203098E400794234394D1021A2AFF9C68EF。採用 A 16bc2952f／B 7cdfbe108／C 5f52237bc 的相同組合樹 c00b4d58d3ae 已由 A、C 確認，線 C 全方案守門另行追蹤。正式整合待進度頁擁有者處理，實機待原站台及同輪三鎖、操作者與時段。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-06 02:06 Asia/Taipei (UTC+08:00)｜CX-013／CX-007。核對線 C 三線組合快照 c690c0646 的 Git 樹 c00b4d58d3ae、建置及測試日誌雜湊與 32 份 TRX。全方案離線 Release 13,411/13,411，零失敗、零略過。原 Windows 匯出鎖定與持續鎖定回歸均通過。原站內 SQL 寫入、容量初始化、單張建立、清理與基線仍待實機回執。回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/cx013-combined-gate-20261206-014750/test-summary.json，SHA-256 7677CF692FB1ADCB9CC71E574D56E0502C29E9CB501BACD324507B9ADD737D86。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-06 03:05 Asia/Taipei (UTC+08:00)｜CX-007（GS2-B-G1-4-T01-SQL-RUNNER-001）／CX-013（GS2-B-CX007-F4-001）。用線 C 原讀回交接與較新匯出重新交叉核對 goodshepherd20 的四欄鍵 Active、六態數值、標籤與候選程式對映 6/6。CX-013 的候選 7cdfbe108 四份實作／測試檔與 Claude 已審 5e86e5447 的 Git blob 逐檔相同，另有原組態乾跑與合成核對回執。站台最近部署紀錄仍為 d26d21cfd，已保存 7/7 僅證明既有集區的唯讀身分。線 B 受限回執位置沒有 claimed、settled、menu-probe-final 的本輪結果，因此沒有實際單張建立、清理或基線證明。離線回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/lane-b-release-20261206-025407/cx007-preflight-receipt-audit.json，SHA-256 31898DED351AB349EEEA795BB98549DC58A3D896113DC28278F61D05E92BB322。
+
+測試窗口先確認原組態及操作者，持 D365 → SQL → LINE 三鎖，由站內原程序確認 SQL 權限及原清冊，再初始化 C-012。單張只刪本輪有歸屬證明的正式 ID。權限缺項或未知結果保留原意圖與回執，先對帳。工作返回且讀回入口關閉後反序放鎖。整組換版另待 g201 同教會帶領關聯、已提交主題色及原換版作業識別。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-06 03:12 Asia/Taipei (UTC+08:00)｜線 B 原 HEAD 1265d5d85 全方案 Release 串行重跑。排除需連線的七類測試，建置 0 錯誤、68 警告，32 組 13,155/13,155，0 失敗、0 略過。13:16 曾失敗的 Windows 讀鎖釋放案例及持續鎖定案例均通過。電子發票合成庫排空後為零。CX-013 專用預算候選仍以已審 7cdfbe108 的專屬測試和三線組合離線回執判定。此輪無實機探測。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/lane-b-release-20261206-025407/summary.json，SHA-256 471E4120BA28697AA4AB9614AB2502110A5F8B61B3C924CDAC611A23CB821EC8。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-06 03:23 Asia/Taipei (UTC+08:00)｜GS2-B-M2-MENUSET-CLEANUP-001 回線 C。T01 整組驗收新增三份單次受限回執 operation-versions-built.json、operation-versions-swapped.json、operation-versions-cleaned.json，保存組織、g201、正式教會及 Channel、三個原作業、取樣時間和本輪正式主鍵、角色、範本版、狀態及 LINE 資源識別。建立回執在同鍵重送前保存，換版回執在啟動清理前保存。回執寫入故障立即停止，已有回執保留。終態只在同一批列已清理、歷史整組未變及 Channel 回到基線後保存。
+
+官方作業以 MenuSetService.CleanupChurchAsync 排入 F4 MenuBuildJobs；C-012 先綁定精確活動作業，再由已發布 D365 和 LINE 核對同組後標記已清理及歸還容量。SDK 唯讀採 MenuJobChannelAuthority.ReadPublished 的完整教會快照，或 WithPublishedStore 內的 D365MenuSetStore.ReadOperationVersion 讀原版，並確認正式主鍵、四欄鍵與狀態。M2 使用同份清冊另作實際不存在證據。線 C f08b08bb1 核對了 Account 關聯 Restrict，F12 既有流程不刪宮格列；已清理列仍報 present=true，M2 須待核定精確實體清理再辦測試帳戶回收。
+
+未接回執的合成案例 7 失敗、2 通過；補齊後宮格及清理定向 Release 117/117，Web 整組離線 1,246/1,246，均零失敗與略過。此輪未執行 LiveGS2、未改動 D365 結構或增加刪資料入口。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/t01-m2-version-readback-20261206/verification.json，SHA-256 8DA9625097E03609C0D1AAF6D166C8A13F865537A1967F83485AB34244171D17。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-06 03:30 Asia/Taipei (UTC+08:00)｜CX-013／GS2-B-M2-MENUSET-RECEIPTS-001。在已審 F4 候選 7cdfbe108 的隔離索引只納入 414fb7091 的三份 T01 測試，核對原檔與確切 Git 樹 cacef74dd103f12ae93ebac46e9e6e44e1eda9fe。已保全為本機候選 d52f8be43，從該樹匯出來源建置並執行 Release，F4 8/8、G1-4 定向 121/121、Web 全離線 1,133/1,133，皆零失敗與略過。此候選未納入線 B 後續工作包，未正式合併、部署或執行 T01。外部雙模型審查因供應商額度不足未完成。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/t01-m2-version-readback-20261206/exact-candidate-verification.json，SHA-256 C1A127181F57147247521F72D650988C8BAA1E20704F26C8700D17281D184252。
+
+2026-12-06 03:57 Asia/Taipei (UTC+08:00)｜CX-013／GS2-B-CX007-F4-001 回線 C 的 GS2-C-M2-COMBINED-EXACT-001。線 C 候選 34e636fa3 的四份已審 F4 檔案與 5e86e5447 同一 Git blob，三份 T01 逐版回執測試也與 d52f8be43 相同。線 C 同樹先跑全方案，發票設定漏傳後使用原樹補跑兩組，32 組共 13,414 項通過。比對回執含 22 處與目前線 B 分支直接組合時的衝突。正式候選應保持已審 F4 程式與逐版讀回，依包序套用線 B 後續差異，再以同一 HEAD 串行重驗。CX-007 待整合、原組態部署、操作者、時段、同輪三鎖及站內權威寫入。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-7/cx013-cx014-candidate-audit-20261206/candidate-audit.json，SHA-256 CA220C0FD7CD2C4464A7C38A47F55A358C65004602572772EF826D22AEED3562。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-06 04:22 Asia/Taipei (UTC+08:00)｜CX-013／GS2-B-CX007-F4-001。以線 C 34e636fa3 和線 B 55999e72e 組合離線候選 096845cc7，22 個衝突按檔案歸屬逐一處理。保留已審 F4、盤點預設宮格與既有 C-012 的寫前／寫後回執，線 B 後續接線保留教會設定、會友註冊與佈告。首次建置抓到兩份舊測試輔助類別遮蔽站內實作，文件守門抓到一筆完全相同的模板伴隨說明。候選移除重複項後，全方案 Release 32 組 13,965/13,965，原匯出讀鎖及持續鎖定案例均通過。F4 專用預算 8/8、Web 1,709/1,709、部署離線 42/42，保留原組態乾跑未進遠端驗證。發票合成庫殘留 0。正式整合依 02 §5.2 逐包重驗，CX-007 待原站台執行身分、同輪三鎖、操作者及時段。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/three-lane-reconcile-20261206/verification.json，SHA-256 849A8A5AE10715BC280CC1D2AC322B53EB2DEFDDA17986DBD6868F0CC89DD7B5。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-06 04:32 Asia/Taipei (UTC+08:00)｜GS2-B-CX007-CLOSURE-RECEIPT-001。補 CX-007 在維運撤除 enable.json 並讀回不存在後的同輪 closed.json。兩個驗收入口同用一個讀取器，須有同輪權威雜湊、原終止檔雜湊、固定站名、啟用檔不存在及權威期限內的 UTC 讀回。只讀交付檔案，單檔上限 8 KiB，原終止檔同一份位元組同時驗雜湊及解析。缺關閉、異作業、未關閉、異站、兩種雜湊錯配及超時七案修正前均未被拒絕，修正後定向 35/35。兩份測試檔已套入離線候選 748aadb76，Web Release 1,716/1,716、排程離線 69/69。保留前次較早候選的全方案證據。維運須在原三鎖下實際讀回，實機仍待原組態部署、時段及操作者。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/cx007-closure-receipt-20261206/verification.json，SHA-256 9FBC0C00CDE92EECBD70932BF333A7890118064E80F27D466BFA0A6B414F1B82。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-06 04:40 Asia/Taipei (UTC+08:00)｜GS2-B-CX007-PROBE-CHAIN-001。單張與整組驗收讀原站已產生的六份宮格回執，連同領取、終止與關閉回執核對同輪。從原意圖至基線復原須為相同正式操作，建立／刪除額度在同一 UTC 小時，建立回覆、本輪歸屬及刪除回覆須為同一有效 LINE ID。定向新增九種缺件或錯配，修改前九案皆未遭拒絕，修正後 44/44。離線候選 c60866a05 Web Release 1,725/1,725，文件 2,884 檔通過。保留已審的 F4 與站內探測程式，兩輪驗收測試差異可沿線 C 795eaa86a 的相同基底套入。尚待站內實機回執。驗證 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/cx007-probe-chain-20261206/verification.json，SHA-256 4CC1C5C955A6BA350EDD3427F9275D686D40C70A93026549BA87773C6F571BC0。外部雙模型審查因供應商額度不足未完成。

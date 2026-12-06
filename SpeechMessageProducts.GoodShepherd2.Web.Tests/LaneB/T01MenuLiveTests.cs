@@ -1,15 +1,18 @@
 /*
 檔案整體說明
 目的與定位：G1-4 的 LiveGS2 唯讀盤點、站內單張回執及整組宮格驗收。
-主要功能與流程：CX-007 單張探測由已部署的 GoodShepherd2Test 原程序執行。測試以維運交付的同輪領取、
-完成及終止回執驗證 g201／T01；這一步只讀本機檔案。整組案例先核對同一份回執，再借用 Host
-的 F3、F4、平台 SQL 及正式宮格作業重新比對基線，之後才執行建立、重送、換版及清理。
+主要功能與流程：CX-007 單張探測由已部署的 GoodShepherd2Test 原程序執行。測試只讀維運交付的同輪
+領取、原意圖、額度、LINE 建立／歸屬／刪除、基線、終止及入口關閉回執，確認 g201／T01 的成立條件。
+整組案例先核對同一組回執，再借用 Host
+的 F3、F4、平台 SQL 及正式宮格作業重新比對基線，之後才執行建立、重送、換版及清理。三份階段回執保存本次 D365 正式列識別，供線 C 核對已清理狀態與實體存在。
 使用邊界與維護：盤點及整組案例依序取得 D365、SQL、LINE 的測試鎖，只使用固定測試組織與具憑證
 釘選的測試 SQL。這兩個案例的 User Secrets 由當次測試 Host 借用，站內單張回執讀取器不載入秘密。
-維運在權威鎖下完成探測、關閉及讀回後，將同一輪回執交付到受限資料夾。檔案讀取有大小限制，
-每次同步釋放串流。測試 Host 等各操作返回後反序處置 LINE、作用範圍、Host 與鎖。
+維運在權威鎖下完成探測，撤除啟用檔並讀回不存在，關閉回執以同輪權威雜湊及原終止檔雜湊繫結。
+維運將回執交付到受限資料夾。檔案讀取有大小限制，
+每次同步寫入及釋放唯一串流；單份版本回執最多二十四筆，不保存原始資料列或錯誤欄位。測試 Host 等各操作返回後反序處置 LINE、作用範圍、Host 與鎖。
 資料不明或有遺留意圖即停止，保留原作業供對帳。驗收證據來自原站內作業及維運交付。
 */
+using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -58,7 +61,7 @@ public sealed class T01MenuLiveTests(ITestOutputHelper output)
         });
     });
 
-    /// <summary>以 g201 的固定清冊核對本站單張探測回執。驗證期間只讀交付檔案。</summary>
+    /// <summary>以 g201 的固定清冊核對站內單張、終止及維運關閉回執。驗證期間只讀交付檔案。</summary>
     [Fact]
     public void MenuLimit_Probe_T01()
     {
@@ -100,7 +103,24 @@ public sealed class T01MenuLiveTests(ITestOutputHelper output)
             Capture,
             token => authority.ReadLogoSwapBrand(scope, channel.Id, intent.Swap, token) == replacement
                 ? Task.CompletedTask : throw new InvalidOperationException("The T01 fixture theme intent has changed."),
-            ct);
+            (phase, rows) => SaveNew(Path.Combine(context.Evidence, $"operation-versions-{phase}.json"), new
+            {
+                scope.OrganizationId,
+                context.ChurchCode,
+                scope.TenantId,
+                ChannelId = channel.Id,
+                Operations = new { intent.Build, intent.Swap, intent.Cleanup },
+                CapturedAtUtc = DateTimeOffset.UtcNow,
+                Rows = rows.Select(row => new
+                {
+                    row.Id,
+                    row.RoleCode,
+                    row.TemplateVersion,
+                    State = row.State.ToString(),
+                    row.RichMenuId,
+                    row.AliasId
+                })
+            }), ct);
         SaveNew(Path.Combine(context.Evidence, "operation-final.json"), baseline);
     });
 
@@ -233,19 +253,32 @@ public sealed class T01MenuLiveTests(ITestOutputHelper output)
         return fixture;
     }
 
-    /// <summary>借用固定證據檔至讀取完成。拒絕連結、超量或無法解析的回執。</summary>
-    private static T ReadEvidence<T>(string path) where T : class
+    /// <summary>
+    /// 借用固定證據檔至讀取完成。限制單檔長度，拒絕連結、超量或無法解析的回執。
+    /// 有交接雜湊時，以同一批原始位元組完成雜湊與解析，避免兩次讀取確認不同版本。
+    /// </summary>
+    private static T ReadEvidence<T>(string path, string? expectedSha256 = null) where T : class
     {
         T01WebhookProbe.RequireOrdinaryPath(path);
+        if (!File.Exists(path))
+            throw new InvalidDataException("The T01 evidence file is missing.");
         using var stream = File.OpenRead(path);
-        if (stream.Length is < 2 or > 8192 || JsonSerializer.Deserialize<T>(stream, EvidenceJson) is not { } value)
-            throw new InvalidDataException("The T01 evidence shape is invalid.");
+        var length = stream.Length;
+        if (length is < 2 or > 8192)
+            throw new InvalidDataException("The T01 evidence size is invalid.");
+
+        var bytes = new byte[(int)length];
+        stream.ReadExactly(bytes);
+        if (stream.ReadByte() != -1 ||
+            expectedSha256 is not null && Convert.ToHexString(SHA256.HashData(bytes)) != expectedSha256 ||
+            JsonSerializer.Deserialize<T>(bytes, EvidenceJson) is not { } value)
+            throw new InvalidDataException("The T01 evidence shape or digest is invalid.");
         return value;
     }
 
     /// <summary>
-    /// 只接受維運從站內交付的同輪 g201 回執。領取與終止不代表探測成功，
-    /// 因此另核對失敗檔、正式完成檔及 T01 基線，讓後續步驟能拒絕舊版或錯配證據。
+    /// 只接受維運從站內交付的同輪 g201 回執。確認終態、原權威窗口以及同輪額度與 LINE 操作，
+    /// 讀回的基線須與原意圖一致。關閉讀回同時繫結啟用檔已移除、權威窗口及終止檔原始位元組。
     /// </summary>
     internal static MenuChannelBaseline ReadProbeBaseline(string evidence, Guid channel)
     {
@@ -253,26 +286,79 @@ public sealed class T01MenuLiveTests(ITestOutputHelper output)
         var claimPath = Path.Combine(evidence, "claimed.json");
         var settledPath = Path.Combine(evidence, "settled.json");
         var finalPath = Path.Combine(evidence, "menu-probe-final.json");
+        var closurePath = Path.Combine(evidence, "closed.json");
         if (!File.Exists(claimPath) || !File.Exists(settledPath) || !File.Exists(finalPath) ||
-            Directory.EnumerateFileSystemEntries(evidence, "failure.json").Any())
+            !File.Exists(closurePath) || Directory.EnumerateFileSystemEntries(evidence, "failure.json").Any())
             throw new InvalidDataException("The T01 site probe receipts are incomplete or show a failure.");
 
         var claim = ReadEvidence<ProbeClaim>(claimPath);
-        var settled = ReadEvidence<ProbeSettlement>(settledPath);
-        var receipt = ReadEvidence<ProbeReceipt>(finalPath);
+        var closure = ReadEvidence<ProbeClosure>(closurePath);
         if (channel == Guid.Empty || claim.OperationId == Guid.Empty || claim.Church != "g201" ||
             claim.AuthoritySha256 is not { Length: 64 } hash || !hash.All(char.IsAsciiHexDigitUpper) ||
-            !settled.Terminal || settled.OperationId != claim.OperationId || receipt.OperationId != claim.OperationId ||
+            claim.AuthorityExpiresUtc.Offset != TimeSpan.Zero ||
+            closure.OperationId != claim.OperationId || closure.AuthoritySha256 != hash ||
+            closure.SiteName != "GoodShepherd2Test" || !closure.EnableFileAbsent ||
+            closure.ObservedUtc == default || closure.ObservedUtc.Offset != TimeSpan.Zero ||
+            closure.ObservedUtc >= claim.AuthorityExpiresUtc ||
+            closure.SettlementSha256 is not { Length: 64 } settlementHash || !settlementHash.All(char.IsAsciiHexDigitUpper))
+            throw new InvalidDataException("The T01 site probe closure does not identify the original authority window.");
+
+        var settled = ReadEvidence<ProbeSettlement>(settledPath, settlementHash);
+        var receipt = ReadEvidence<ProbeReceipt>(finalPath);
+        if (!settled.Terminal || settled.OperationId != claim.OperationId || receipt.OperationId != claim.OperationId ||
             receipt.Baseline is not { } baseline || baseline.OrganizationId != Organization || baseline.ChannelId != channel)
             throw new InvalidDataException("The T01 site probe receipts do not identify one operation and channel.");
+
+        CheckProbeHistory(evidence, claim.OperationId, baseline);
         return baseline;
     }
 
-    /// <summary>站內領取證明，作業綁定同一教會與維運三鎖交接雜湊。</summary>
-    private sealed record ProbeClaim(Guid OperationId, string Church, string AuthoritySha256);
+    /// <summary>
+    /// 以站內原意圖為基準查五份受限回執，核對同一 UTC 額度桶及同一正式 LINE 宮格識別。
+    /// 歸屬回執才證明本輪讀回該識別，刪除回覆與回復基線同時成立才接受。每檔讀畢立即釋放，
+    /// 本方法不持有 LINE 用戶端、租約或任何可用於重送的狀態。
+    /// </summary>
+    private static void CheckProbeHistory(string evidence, Guid operation, MenuChannelBaseline restored)
+    {
+        var intent = ReadEvidence<ProbeIntent>(Path.Combine(evidence, "menu-probe-intent.json"));
+        var budget = ReadEvidence<ProbeBudget>(Path.Combine(evidence, "menu-probe-budget.json"));
+        var create = ReadEvidence<ProbeCreateResponse>(Path.Combine(evidence, "menu-probe-create-response.json"));
+        var owned = ReadEvidence<ProbeMenuReceipt>(Path.Combine(evidence, "menu-probe-created.json"));
+        var deleted = ReadEvidence<ProbeMenuReceipt>(Path.Combine(evidence, "menu-probe-delete-response.json"));
+        if (intent.OperationId != operation || intent.Name != $"gs2-t01-probe-{operation:N}" ||
+            intent.Baseline != restored || intent.BudgetHourUtc <= 0 ||
+            budget.OperationId != operation || budget.BudgetHourUtc != intent.BudgetHourUtc ||
+            !budget.CreateConfirmed || !budget.DeleteConfirmed ||
+            create.OperationId != operation || !create.ValidId || !MenuBuildSession.IsProviderId(create.MenuId) ||
+            owned.OperationId != operation || owned.MenuId != create.MenuId ||
+            deleted.OperationId != operation || deleted.MenuId != owned.MenuId)
+            throw new InvalidDataException("The T01 site probe receipts do not confirm the original intent, ownership and cleanup.");
+    }
+
+    /// <summary>站內領取證明，作業綁定同一教會、維運三鎖交接雜湊及權威期限。</summary>
+    private sealed record ProbeClaim(Guid OperationId, string Church, string AuthoritySha256, DateTimeOffset AuthorityExpiresUtc);
 
     /// <summary>站內租約均已歸還的終止證明，由同一作業固定回執傳回。</summary>
     private sealed record ProbeSettlement(Guid OperationId, bool Terminal);
+
+    /// <summary>
+    /// 既有維運管道在鎖有效期間讀回固定測試站啟用檔不存在。只保存原作業、權威與終止檔雜湊、
+    /// 固定站名及 UTC 觀測時間，供線 B 確認關閉回執屬於同一輪。
+    /// </summary>
+    private sealed record ProbeClosure(Guid OperationId, string AuthoritySha256, string SettlementSha256,
+        string SiteName, bool EnableFileAbsent, DateTimeOffset ObservedUtc);
+
+    /// <summary>對外建立前的原意圖，保存當時已對帳基線以及預計使用的 UTC 額度桶。</summary>
+    private sealed record ProbeIntent(Guid OperationId, string Name, MenuChannelBaseline Baseline, long BudgetHourUtc);
+
+    /// <summary>同一 F4 計數窗口內取得的建立與刪除額度讀回，台帳由原站內 F4 擁有。</summary>
+    private sealed record ProbeBudget(Guid OperationId, long BudgetHourUtc, bool CreateConfirmed, bool DeleteConfirmed);
+
+    /// <summary>LINE 回覆的候選 ID，只代表建立回覆，須有同輪歸屬讀回才可作為刪除的證據。</summary>
+    private sealed record ProbeCreateResponse(Guid OperationId, string? MenuId, bool ValidId);
+
+    /// <summary>站內盤點確認的本輪宮格或同一正式 ID 的刪除回覆，兩者由各自固定檔名區分。</summary>
+    private sealed record ProbeMenuReceipt(Guid OperationId, string MenuId);
 
     /// <summary>探測成功暨原基線讀回，以整體指紋供整組驗收重新對帳。</summary>
     private sealed record ProbeReceipt(Guid OperationId, MenuChannelBaseline Baseline);

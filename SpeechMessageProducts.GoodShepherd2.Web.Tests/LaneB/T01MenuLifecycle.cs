@@ -2,11 +2,11 @@
 檔案整體說明
 目的與定位：供 G1-4 的 T01 整組驗收依正式工作契約建立、重送、換版及清理單一測試教會的宮格。
 主要功能與流程：確認目標教會起初沒有活動宮格，保留 Channel 基線及歷史列。每次工作完成後重讀
-D365 與 LINE／C-012 對帳，核對精確作業、角色、正式宮格及清理狀態。延期或未知結果立即停止，
+D365 與 LINE／C-012 對帳，核對精確作業、角色、正式宮格及清理狀態。階段交付本輪的正式列，回執保存失敗停止後續命令。延期或未知結果立即停止，
 保留原作業識別，由呼叫者核對持久帳後處理。最終確認歷史列完整與 Channel 資源回到基線。
 使用邊界與維護：本檔借用受控測試窗口的 handler、讀回及品牌準備操作。呼叫者須持 G1-4 三把測試鎖、
 驗過組織及 T01、事先落盤保存三個伺服器作業識別，並在整個流程結束後歸還資源。此處只保留單次
-有界資料投影、依序等候且在下次寫入前再確認取消。沒有憑證、背景工作、使用者資料或全域快取。
+有界且唯讀的資料投影，每階段最多十二筆舊版與十二筆新版，依序等候且在下次寫入前再確認取消。回執同步交給同一次測試的檔案擁有者保存，沒有憑證、背景工作、使用者資料或全域快取。
 */
 using System.Text.Json;
 using SpeechMessage.Scheduling;
@@ -21,15 +21,19 @@ internal static class T01MenuLifecycle
 {
     /// <summary>
     /// 執行建立、同鍵重送、換版和精確清理。呼叫端事先核定角色及來源品牌，提供同一工作窗口
-    /// 的權威教會與 Channel 讀回。只有原型資料與完整身分回復至基線才回傳。
+    /// 的權威教會與 Channel 讀回。建立與換版的已查證主鍵須先進受限回執才執行下一個命令。
+    /// 清理後必須核對同一批列仍在且標為已清理，並驗證 LINE 與容量恢復基線後才交付終態。
     /// </summary>
+    /// <remarks>呼叫端的同步回執擁有者僅收到這次驗收已驗證的唯讀狀態。保存故障沿原例外返回。</remarks>
     internal static async Task<MenuChannelBaseline> RunAsync(IScheduledJobHandler handler, JobScope scope,
         MenuJobChannel channel, (Guid Build, Guid Swap, Guid Cleanup) operation,
         IReadOnlyList<MenuRole> expectedRoles, Func<CancellationToken, MenuJobInventory?> readChurch,
         Func<CancellationToken, Task<MenuChannelBaseline>> captureChannel,
-        Func<CancellationToken, Task> prepareSwap, CancellationToken ct)
+        Func<CancellationToken, Task> prepareSwap, Action<string, IReadOnlyList<D365MenuSetRecord>> saveReadback,
+        CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        ArgumentNullException.ThrowIfNull(saveReadback);
         if (scope.Product != GoodShepherd2Product.Name || scope.OrganizationId == Guid.Empty ||
             scope.TenantId is not Guid tenant || tenant == Guid.Empty || channel.Id == Guid.Empty ||
             handler.Name != MenuSetService.HandlerName || operation.Build == Guid.Empty ||
@@ -53,6 +57,7 @@ internal static class T01MenuLifecycle
         var original = RequireReady(builtRows, historical, operation.Build);
         var built = await CaptureAsync().ConfigureAwait(false);
         RequireCountDelta(baseline, built, original);
+        saveReadback("built", Array.AsReadOnly(original));
 
         await ExecuteAsync("build", operation.Build).ConfigureAwait(false);
         if (!Read().SequenceEqual(builtRows) || await CaptureAsync().ConfigureAwait(false) != built)
@@ -67,12 +72,19 @@ internal static class T01MenuLifecycle
         if (replacement.Select(row => row.RichMenuId).Intersect(original.Select(row => row.RichMenuId), StringComparer.Ordinal).Any())
             throw Reject();
         RequireCountDelta(baseline, await CaptureAsync().ConfigureAwait(false), replacement);
+        D365MenuSetRecord[] swapped = [.. originalCleaned, .. replacement];
+        saveReadback("swapped", Array.AsReadOnly(swapped));
 
         await ExecuteAsync("cleanup", operation.Cleanup).ConfigureAwait(false);
-        var expectedFinal = retired.Concat(replacement.Select(row => row with { State = D365MenuSetState.Cleaned }));
-        if (!Read().SequenceEqual(expectedFinal.OrderBy(row => row.Id)) ||
+        D365MenuSetRecord[] cleaned = [.. originalCleaned, .. replacement.Select(row => row with
+        {
+            State = D365MenuSetState.Cleaned
+        })];
+        if (!Read().SequenceEqual(historical.Concat(cleaned).OrderBy(row => row.Id)) ||
             await CaptureAsync().ConfigureAwait(false) != baseline)
             throw Reject();
+        ct.ThrowIfCancellationRequested();
+        saveReadback("cleaned", Array.AsReadOnly(cleaned));
         return baseline;
 
         // 每次都取得脫離 SDK 的候選。以正式主鍵比較，不依賴讀回順序。
