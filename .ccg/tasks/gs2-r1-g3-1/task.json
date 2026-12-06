@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "review",
-  "nextAction": "驗證獨立整合版與 G3-0 已發布讀回。外部雙模型審查因供應商額度不足未完成。",
+  "nextAction": "待補：線 C phase 11 已發布讀回、CR-B-007 原 Contact／來源版本、F4／F5 責任者及原取消未知查回，另有 M4／手機與外審。 外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-06T19:18:37.6626562+08:00",
   "branch": "gs2/lane-b"
 }
