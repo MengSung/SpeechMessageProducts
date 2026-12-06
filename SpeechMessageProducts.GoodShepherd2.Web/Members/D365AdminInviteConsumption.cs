@@ -6,7 +6,7 @@
 已耗用時只核對同一原作業、受控主體摘要與已使用的 Contact，回原 UTC 耗用時間，供外層繼續核對其他三項。
 使用邊界與維護：本檔不取得 SDK、不執行寫入，無快取或背景工作。合作方持有並釋放組織租約。
 摘要與列只在本次操作存續，呼叫前後傳遞取消，讀取故障保留原例外。已耗用的確認不延長效期，
-也不能用來認定其他寫入已提交。離線合成 SDK 驗異教會、換頻道、過期、重送、部分資料與列版本衝突。
+也不能用來認定其他寫入已提交。首次無 Contact 可組裝四項新增及耗用的單次 SDK 交易，既有 Contact 仍須由身份權威的條件寫入處理。離線合成 SDK 驗異教會、換頻道、過期、重送、部分資料與列版本衝突。
 */
 using System.Globalization;
 using System.Runtime.InteropServices;
@@ -20,7 +20,7 @@ using SpeechMessageProducts.GoodShepherd2.Web.Menus;
 namespace SpeechMessageProducts.GoodShepherd2.Web.Members;
 
 /// <summary>同一原邀請的前置條件或既有耗用證據，供同交易處理器核對。</summary>
-internal sealed record AdminInviteConsumption(UpdateRequest? Mutation, DateTime ConsumedAtUtc)
+internal sealed record AdminInviteConsumption(InviteScope Scope, Guid OperationId, UpdateRequest? Mutation, DateTime ConsumedAtUtc)
 {
     /// <summary>診斷不展開邀請鍵或受控主體摘要。</summary>
     public override string ToString() => nameof(AdminInviteConsumption);
@@ -77,7 +77,7 @@ internal static class D365AdminInviteConsumption
                     MemoryMarshal.AsBytes(subjectDigest.AsSpan())))
                 return null;
 
-            return new AdminInviteConsumption(null, used);
+            return new AdminInviteConsumption(scope, operationId, null, used);
         }
 
         if (expires <= now.UtcDateTime || row.RowVersion != version)
@@ -91,11 +91,49 @@ internal static class D365AdminInviteConsumption
             [RedeemOperation] = originalOperation,
             [SubjectDigest] = subjectDigest
         };
-        return new AdminInviteConsumption(new UpdateRequest
+        return new AdminInviteConsumption(scope, operationId, new UpdateRequest
         {
             Target = change,
             ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
         }, now.UtcDateTime);
+    }
+
+    /// <summary>
+    /// 組裝首次無 Contact 的四項原子寫入。只接受同一教會、Contact、有效管理員角色及原事件的已授權子請求。
+    /// 新 Contact 的正式 GUID 由交易擁有者在同次作業指定，Contact 必須在邀請及角色 Lookup 前建立。
+    /// 原驗簽事件、配發與角色能力仍須由擁有者在真正權威交易保護。這裡只組裝，既有會友與未知結果走各自的讀回。
+    /// </summary>
+    internal static ExecuteTransactionRequest? PrepareTransaction(InviteScope scope, Guid operationId, Guid adminRoleId,
+        AdminInviteConsumption consumption, CreateRequest contact, CreateRequest assignment, CreateRequest audit)
+    {
+        if (scope.ChurchId == Guid.Empty || scope.ChannelId == Guid.Empty || operationId == Guid.Empty || adminRoleId == Guid.Empty ||
+            consumption.Scope != scope || consumption.OperationId != operationId ||
+            consumption.Mutation is not { ConcurrencyBehavior: ConcurrencyBehavior.IfRowVersionMatches, Target: { } invite } mutation ||
+            invite.LogicalName != InviteTable || invite.Id == Guid.Empty || invite.RowVersion is not { Length: > 0 } ||
+            invite.GetAttributeValue<string>(RedeemOperation) != operationId.ToString("D"))
+            return null;
+
+        if (contact.Target is not { LogicalName: "contact", Id: var contactId } member || contactId == Guid.Empty ||
+            !ReferenceMatches(invite, UsedBy, "contact", contactId) ||
+            !ReferenceMatches(member, "parentcustomerid", "account", scope.ChurchId) ||
+            member.GetAttributeValue<string>("new_gs2linebindingkey") is not { Length: 64 } bindingKey ||
+            !bindingKey.All(Uri.IsHexDigit) ||
+            assignment.Target is not { LogicalName: "new_roleassignment" } assigned ||
+            !ReferenceMatches(assigned, "new_contactid", "contact", contactId) ||
+            !ReferenceMatches(assigned, "new_roleid", "new_role", adminRoleId) ||
+            audit.Target is not { LogicalName: "new_auditentry" } entry ||
+            !ReferenceMatches(entry, "new_tenantid", "account", scope.ChurchId) ||
+            !ReferenceMatches(entry, "new_actorcontactid", "contact", contactId) ||
+            entry.GetAttributeValue<string>("new_eventid") != operationId.ToString("D") ||
+            entry.GetAttributeValue<string>("new_entity") != InviteTable ||
+            entry.GetAttributeValue<string>("new_recordid") != invite.Id.ToString("D"))
+            return null;
+
+        return new ExecuteTransactionRequest
+        {
+            Requests = new OrganizationRequestCollection { contact, mutation, assignment, audit },
+            ReturnResponses = false
+        };
     }
 
     /// <summary>同時比對 Lookup 實體及正式主鍵，拒絕無類型的識別。</summary>

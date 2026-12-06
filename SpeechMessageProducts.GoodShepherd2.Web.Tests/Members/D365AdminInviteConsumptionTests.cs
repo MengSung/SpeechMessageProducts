@@ -101,6 +101,78 @@ public sealed class D365AdminInviteConsumptionTests
         sdk.VerifyNoOtherCalls();
     }
 
+    /// <summary>首次無 Contact 的四項變更必須同一 SDK 交易，拒絕其他教會、會友及稽核事件。重送只走讀回。</summary>
+    [Theory]
+    [InlineData("match")]
+    [InlineData("foreign-church")]
+    [InlineData("foreign-assignment")]
+    [InlineData("other-role")]
+    [InlineData("foreign-consumption")]
+    [InlineData("foreign-audit")]
+    [InlineData("already-used")]
+    public void PrepareTransaction_FirstBindingTiesFourWritesToSameOriginalEvent(string scenario)
+    {
+        var scope = new InviteScope(Guid.NewGuid(), Guid.NewGuid());
+        var operation = Guid.NewGuid();
+        var contact = Guid.NewGuid();
+        var invite = Guid.NewGuid();
+        var role = Guid.NewGuid();
+        var mutation = new UpdateRequest
+        {
+            Target = new Entity("new_memberinvite", invite)
+            {
+                RowVersion = "42",
+                ["new_redeemoperationid"] = operation.ToString("D"),
+                ["new_usedbycontactid"] = new EntityReference("contact", contact)
+            },
+            ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
+        };
+        var consumption = new AdminInviteConsumption(scenario == "foreign-consumption" ? scope with { ChurchId = Guid.NewGuid() } : scope,
+            operation, scenario == "already-used" ? null : mutation, Now.UtcDateTime);
+        var createContact = new CreateRequest
+        {
+            Target = new Entity("contact", contact)
+            {
+                ["parentcustomerid"] = new EntityReference("account", scenario == "foreign-church" ? Guid.NewGuid() : scope.ChurchId),
+                ["new_lineid"] = "U0123456789abcdef0123456789abcdef",
+                ["new_gs2linebindingkey"] = new string('b', 64)
+            }
+        };
+        var createAssignment = new CreateRequest
+        {
+            Target = new Entity("new_roleassignment", Guid.NewGuid())
+            {
+                ["new_contactid"] = new EntityReference("contact", scenario == "foreign-assignment" ? Guid.NewGuid() : contact),
+                ["new_roleid"] = new EntityReference("new_role", scenario == "other-role" ? Guid.NewGuid() : role)
+            }
+        };
+        var createAudit = new CreateRequest
+        {
+            Target = new Entity("new_auditentry")
+            {
+                ["new_tenantid"] = new EntityReference("account", scope.ChurchId),
+                ["new_eventid"] = (scenario == "foreign-audit" ? Guid.NewGuid() : operation).ToString("D"),
+                ["new_entity"] = "new_memberinvite",
+                ["new_recordid"] = invite.ToString("D"),
+                ["new_actorcontactid"] = new EntityReference("contact", contact)
+            }
+        };
+
+        var transaction = D365AdminInviteConsumption.PrepareTransaction(scope, operation, role, consumption, createContact,
+            createAssignment, createAudit);
+        if (scenario != "match")
+        {
+            Assert.Null(transaction);
+            return;
+        }
+
+        Assert.NotNull(transaction);
+        Assert.False(transaction.ReturnResponses);
+        Assert.Collection(transaction.Requests, request => Assert.Same(createContact, request),
+            request => Assert.Same(mutation, request), request => Assert.Same(createAssignment, request),
+            request => Assert.Same(createAudit, request));
+    }
+
     /// <summary>不同教會或已取消工作不能借正式邀請主鍵讀取資料。</summary>
     [Fact]
     public void Prepare_RejectsForeignOriginAndCancellationBeforeRead()
