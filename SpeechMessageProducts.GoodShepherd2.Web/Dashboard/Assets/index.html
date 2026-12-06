@@ -1,0 +1,33 @@
+<!doctype html>
+<!--
+檔案整體說明
+目的與定位：G4-4 音訊科技 LINE OA 的營運儀表板空殼，只經部署開關及固定 LIFF 別名送出。
+主要功能與流程：載入官方 LIFF 與既有頁面 scope，等待腳本驗證後顯示可用名額及剩餘訊息點數。
+使用邊界與維護：內含固定標籤，頁面不預渲染營運數值或個資。不讀網址的身分參數，
+不啟動背景或保存資源。Kestrel 檢查通用靜態路徑拒絕，腳本另驗離頁清空。
+-->
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>好牧人營運儀表板</title>
+    <link rel="stylesheet" href="/liff/a0-info.css">
+    <script defer src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+    <script defer src="/liff/liff-router.js"></script>
+    <script defer src="/liff/speechmessage/operations/read.js"></script>
+</head>
+<body>
+    <main class="content">
+        <h1>好牧人營運儀表板</h1>
+        <p id="operations-status" role="status">正在確認營運權限…</p>
+        <dl id="operations-numbers" hidden>
+            <dt>可用名額</dt>
+            <dd id="operations-slots"></dd>
+            <dt>剩餘訊息點數</dt>
+            <dd id="operations-quota"></dd>
+        </dl>
+        <noscript>請啟用 JavaScript 後，從音訊科技 LINE 官方帳號開啟。</noscript>
+    </main>
+</body>
+</html>
