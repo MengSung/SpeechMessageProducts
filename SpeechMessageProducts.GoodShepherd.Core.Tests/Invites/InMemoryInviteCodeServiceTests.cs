@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：驗證 G1-7 首日共用契約的離線假服務，讓 G1-5 呼叫者可以依固定結果開發。
 主要功能與流程：以合成範圍和可控時間，測試並行單次用碼、原事件續辦、失敗鎖定、
-跨教會及 Channel 的拒絕、效期與撤銷。驗證依據是回執與正式識別，不讀假服務私有欄位。
+跨教會及 Channel 的拒絕、效期與撤銷，並核對管理員交接的七天單次效期與原作業續辦。驗證依據是回執與正式識別，不讀假服務私有欄位。
 使用邊界與維護：每案唯一擁有假服務及時鐘。測試等候所有操作再 Dispose。
 本測試無資源共用或外部連線，持久層的原子性與實機仍需各自驗證。
 */
@@ -102,6 +102,65 @@ public sealed class InMemoryInviteCodeServiceTests
         Assert.False(await service.RevokeAsync(scope, expires.InviteId, default));
         service.Dispose();
         await Assert.ThrowsAsync<ObjectDisposedException>(async () => await service.IssueAsync(issue, default));
+    }
+
+    /// <summary>用可控時鐘驗證交接邀請在七天界線失效，一般管理員邀請仍可兌換。每案釋放自己的假服務。</summary>
+    [Fact]
+    public async Task AdministratorHandover_ExpiresAtSevenDays_StandardInviteStillRedeems()
+    {
+        var now = Start;
+        using var service = new InMemoryInviteCodeService(() => now);
+        var scope = new InviteScope(Guid.NewGuid(), Guid.NewGuid());
+        var issuer = Guid.NewGuid();
+        var handover = InviteIssueRequest.ForAdministratorHandover(scope, Guid.NewGuid(), issuer);
+        var invitation = await service.IssueAsync(handover, default);
+        var ordinary = await service.IssueAsync(new(scope, InvitePurpose.Administrator, Guid.NewGuid(), issuer, null), default);
+
+        Assert.Equal(Start.AddDays(7), invitation.ExpiresAt);
+        Assert.Equal(Start.AddDays(14), ordinary.ExpiresAt);
+        now = invitation.ExpiresAt;
+        Assert.Null(await service.RedeemAsync(new(scope, FirstSubject, Guid.NewGuid(), invitation.Code), default));
+        Assert.NotNull(await service.RedeemAsync(new(scope, FirstSubject, Guid.NewGuid(), ordinary.Code), default));
+    }
+
+    /// <summary>模擬發碼回覆遺失及重放。原交接作業回同一邀請，改用一般發碼會拒絕。七天界線前仍只耗用一次。</summary>
+    [Fact]
+    public async Task AdministratorHandover_OriginalIssueAndRedemptionCanResumeWithoutReissuing()
+    {
+        var now = Start;
+        using var service = new InMemoryInviteCodeService(() => now);
+        var scope = new InviteScope(Guid.NewGuid(), Guid.NewGuid());
+        var issuer = Guid.NewGuid();
+        var operation = Guid.NewGuid();
+        var issue = InviteIssueRequest.ForAdministratorHandover(scope, operation, issuer);
+        var original = await service.IssueAsync(issue, default);
+        now = Start.AddDays(7).AddTicks(-1);
+
+        Assert.Equal(original, await service.IssueAsync(issue, default));
+        var ordinary = new InviteIssueRequest(scope, InvitePurpose.Administrator, operation, issuer, null);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.IssueAsync(ordinary, default));
+
+        var redemption = new InviteRedeemRequest(scope, FirstSubject, Guid.NewGuid(), original.Code);
+        var receipt = Assert.IsType<InviteRedemption>(await service.RedeemAsync(redemption, default));
+        Assert.Equal(InvitePurpose.Administrator, receipt.Purpose);
+        Assert.Equal(receipt, await service.RedeemAsync(redemption, default));
+        Assert.Null(await service.RedeemAsync(redemption with { OperationId = Guid.NewGuid() }, default));
+    }
+
+    /// <summary>合成不完整發碼者及改寫用途的交接命令，確認兩者不得建立邀請或占用原作業識別。</summary>
+    [Fact]
+    public async Task AdministratorHandover_RequiresIssuerAndAdministratorPurpose()
+    {
+        using var service = new InMemoryInviteCodeService(() => Start);
+        var scope = new InviteScope(Guid.NewGuid(), Guid.NewGuid());
+        var operation = Guid.NewGuid();
+        Assert.Throws<ArgumentException>(() => InviteIssueRequest.ForAdministratorHandover(scope, operation, Guid.Empty));
+
+        var request = InviteIssueRequest.ForAdministratorHandover(scope, operation, Guid.NewGuid());
+        await Assert.ThrowsAsync<ArgumentException>(() => service.IssueAsync(request with { IssuerContactId = null }, default));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            service.IssueAsync(request with { Purpose = InvitePurpose.ProxyRegistration }, default));
+        Assert.NotEqual(Guid.Empty, (await service.IssueAsync(request, default)).InviteId);
     }
 
     /// <summary>發碼回覆遺失可用原作業取回同碼。異範圍或已過期的原作業禁止重發。</summary>

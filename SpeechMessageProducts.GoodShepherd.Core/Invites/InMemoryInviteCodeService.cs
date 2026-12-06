@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：供 G1-5 與 G1-7 從共用契約進行離線開發的邀請碼假服務。
 主要功能與流程：以八碼隨機值發出測試邀請。記憶體以執行個體的獨立金鑰雜湊明碼與 LINE
-主體，再依同教會、Channel 和原事件完成兌換、回讀或撤銷。第五次失敗起鎖十五分鐘。
+主體，再依同教會、Channel 和原事件完成兌換、回讀或撤銷。現任管理員交接邀請七天到期，其餘十四天。第五次失敗起鎖十五分鐘。
 使用邊界與維護：固定部署範圍由建立者負責。短鎖區內完成變更，不呼叫其他服務。邀請及
 嘗試各有固定容量。邀請到期後只保留作業索引以防重發，沒有背景清理。擁有者在測試結束時 Dispose，
 清空資料與金鑰。此假服務的競爭及生命週期驗證只適用於單一程序，不提供正式持久性。
@@ -31,14 +31,19 @@ public sealed class InMemoryInviteCodeService(Func<DateTimeOffset> utcNow) : IIn
     private readonly byte[] key = RandomBytes(32);
     private bool disposed;
 
-    /// <summary>在容量與已驗範圍內建立測試邀請，保存雜湊後才傳回明碼。</summary>
+    /// <summary>
+    /// 在容量與已驗範圍內建立測試邀請，保存雜湊後才傳回明碼。交接限定現任管理員用途與正式發碼者，
+    /// 原作業讀回比對完整命令，沿用已存期限，避免重試延長效期。
+    /// </summary>
     public Task<IssuedInvite> IssueAsync(InviteIssueRequest request, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (request is null || !Valid(request.Scope) || request.OperationId == Guid.Empty ||
             request.Purpose is not (InvitePurpose.Administrator or InvitePurpose.MemberBinding or InvitePurpose.ProxyRegistration) ||
             request.IssuerContactId == Guid.Empty || request.TargetContactId == Guid.Empty ||
-            (request.Purpose == InvitePurpose.MemberBinding && request.TargetContactId is null))
+            (request.Purpose == InvitePurpose.MemberBinding && request.TargetContactId is null) ||
+            (request.IsAdministratorHandover &&
+                (request.Purpose != InvitePurpose.Administrator || request.IssuerContactId is null)))
             throw new ArgumentException("發碼範圍或用途無效。", nameof(request));
 
         var now = clock();
@@ -61,7 +66,7 @@ public sealed class InMemoryInviteCodeService(Func<DateTimeOffset> utcNow) : IIn
                 var digest = Digest(1, code);
                 if (entries.ContainsKey(digest))
                     continue;
-                var expiry = now.AddDays(14);
+                var expiry = now.AddDays(request.IsAdministratorHandover ? 7 : 14);
                 entries.Add(digest, new Entry(id, request, expiry));
                 issuedByOperation.Add(request.OperationId, digest);
                 return Task.FromResult(new IssuedInvite(id, code, expiry));

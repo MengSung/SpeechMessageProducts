@@ -2,7 +2,8 @@
 檔案整體說明
 目的與定位：為 G1-4 的換版及單人切換讀取同教會宮格的授權主體。歷史連結須由供應商另行查證。
 主要功能與流程：在已驗組織、教會及 Channel 的短期 Dataverse 租約內，換版查本教會的有效名單，
-單人切換查指定 Contact 含停用狀態。兩者皆按 LINE 身分查同 Channel 的有效綁定。
+單人切換查指定 Contact 含停用狀態。角色同步可辨認正式 Contact 沒有 LINE 綁定或其他教會仍有優先權。
+兩者皆按 LINE 身分查同 Channel 的有效綁定。
 共用帳號只有目前選擇指向本次 Contact 才能使用。停用 Contact 仍有有效綁定時拒絕解除，
 避免覆蓋其他教會的宮格；沒有有效綁定時，下游仍須證明目前 LINE 連結屬於本教會。
 使用邊界與維護：分頁以正式主鍵排序，重複資料、越界投影或不完整分頁整次拒絕。
@@ -57,21 +58,34 @@ internal sealed class MenuJobMemberRoster(MenuJobChannelAuthority authority, ICu
 
     /// <summary>在 D365 租約歸還後檢查共用身分的目前選擇。停用且仍有其他有效綁定時拒絕所有單人操作。</summary>
     internal async Task<MenuJobSwitchMember> ReadSwitchMemberAsync(JobScope scope, MenuJobChannel channel,
-        Guid contactId, CancellationToken ct)
+        Guid contactId, CancellationToken ct) =>
+        await ReadMemberAsync(scope, channel, contactId, allowNoAction: false, ct).ConfigureAwait(false) ?? throw InvalidRoster();
+
+    /// <summary>角色同步若確認沒有可異動的綁定便回空。歸屬或投影無法驗證時仍回報故障。</summary>
+    internal Task<MenuJobSwitchMember?> ReadRoleSyncMemberAsync(JobScope scope, MenuJobChannel channel, Guid contactId,
+        CancellationToken ct) => ReadMemberAsync(scope, channel, contactId, allowNoAction: true, ct);
+
+    /// <summary>共用綁定及目前教會查詢。角色同步在回空前也要重新確認配發未改變。</summary>
+    private async Task<MenuJobSwitchMember?> ReadMemberAsync(JobScope scope, MenuJobChannel channel, Guid contactId,
+        bool allowNoAction, CancellationToken ct)
     {
-        var candidate = authority.ReadSwitchCandidate(scope, channel, contactId, ct);
-        var member = candidate.Member;
-        if (candidate.HasOtherActiveBinding && (!member.Enabled ||
+        var candidate = authority.ReadSwitchCandidate(scope, channel, contactId, allowNoAction, ct);
+        var member = candidate?.Member;
+        if (candidate is { HasOtherActiveBinding: true } && member is not null && (!member.Enabled ||
             await selection.GetAsync(scope.Product, channel.MessagingKey, member.UserId, ct).ConfigureAwait(false) != contactId))
-            throw InvalidRoster();
+        {
+            if (!allowNoAction)
+                throw InvalidRoster();
+            member = null;
+        }
         if (authority.ResolveCurrent(scope, ct) != channel)
             throw InvalidRoster();
         return member;
     }
 
     /// <summary>精確讀回單一 Contact，再核對同一 LINE 身分之有界有效綁定，拒絕重複教會或前後狀態不符。</summary>
-    internal static MenuJobSwitchCandidate ReadSwitchCandidate(IOrganizationService service, Guid church, Guid channelId,
-        Guid contactId, CancellationToken ct)
+    internal static MenuJobSwitchCandidate? ReadSwitchCandidate(IOrganizationService service, Guid church, Guid channelId,
+        Guid contactId, bool allowUnbound, CancellationToken ct)
     {
         var target = new QueryExpression("contact")
         {
@@ -85,12 +99,14 @@ internal sealed class MenuJobMemberRoster(MenuJobChannelAuthority authority, ICu
         ct.ThrowIfCancellationRequested();
         if (result is null || result.MoreRecords || result.Entities.Count != 1 ||
             result.Entities[0] is not { LogicalName: "contact", Id: var id } row || id != contactId ||
+            row.GetAttributeValue<EntityReference>("parentcustomerid") is not { LogicalName: "account", Id: var owner } ||
+            owner != church ||
             row.GetAttributeValue<OptionSetValue>("statecode")?.Value is not (0 or 1))
             throw InvalidRoster();
+        if (allowUnbound && (!row.Attributes.TryGetValue("new_lineid", out var lineId) || lineId is null))
+            return null;
         var enabled = row.GetAttributeValue<OptionSetValue>("statecode").Value == 0;
-        var user = RequireBoundIdentity(row, out var owner);
-        if (owner != church)
-            throw InvalidRoster();
+        var user = RequireBoundIdentity(row, out _);
 
         var linked = SameChannelQuery(channelId);
         linked.Criteria.AddCondition("new_lineid", ConditionOperator.Equal, user);

@@ -1,0 +1,148 @@
+<!doctype html>
+<!--
+檔案整體說明
+目的與定位：好牧人 2.0 LIFF 管理中心，提供教會識別、牧養節點、祝福設定與權限角色清單。
+主要功能與流程：依序載入官方 LIFF SDK、共用頁面資源管理與設定控制器。表單只在權威資料讀取完成後顯示，
+由控制器回報儲存、失敗或版本衝突。權限管理支援查詢會友及角色，再提交同教會角色指派操作。
+第二位管理員邀請由管理員操作發碼，待同源權威回覆後才顯示明碼與效期，離頁由控制器清除。
+使用邊界與維護：靜態頁面不判斷權限、不從網址取得教會，也不保存登入或設定資料。伺服器的 LIFF 及 F8
+決定讀寫權限。頁面載入與離頁清理由設定控制器管理，應以離線互動測試和實際手機驗收分別驗證。
+-->
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>管理中心｜好牧人</title>
+    <link rel="stylesheet" href="/liff/admin/settings.css">
+    <script defer src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+    <script defer src="/liff/liff-router.js"></script>
+    <script defer src="/liff/admin/pastoral-tree.js"></script>
+    <script defer src="/liff/admin/settings.js"></script>
+</head>
+<body>
+    <header class="top"><div class="shell">好牧人</div></header>
+    <main class="shell">
+        <h1>管理中心</h1>
+        <section aria-labelledby="identity-title">
+            <h2 id="identity-title">教會識別</h2>
+            <form id="identity-form" hidden>
+                <fieldset>
+                    <legend class="screen-reader">教會名稱與主題色</legend>
+                    <label class="field" for="church-name">教會名稱
+                        <input id="church-name" type="text" required autocomplete="off">
+                    </label>
+                    <label class="field" for="theme-color">主題色
+                        <input id="theme-color" type="color" value="#2f5f4f" required>
+                    </label>
+                </fieldset>
+                <button id="save-button" type="submit" disabled>儲存</button>
+            </form>
+            <p id="settings-status" role="status">正在讀取教會設定…</p>
+            <div class="actions">
+                <button id="reload-button" type="button" class="secondary" hidden>重新載入設定</button>
+                <button id="login-button" type="button" class="secondary" hidden>重新登入</button>
+            </div>
+            <noscript>請啟用 JavaScript 後重新開啟。</noscript>
+        </section>
+        <section aria-labelledby="pastoral-title">
+            <h2 id="pastoral-title">牧養架構</h2>
+            <form id="pastoral-form" hidden>
+                <label class="field" for="pastoral-node">節點
+                    <select id="pastoral-node"></select>
+                </label>
+                <label id="pastoral-name-field" class="field" for="pastoral-name">節點名稱
+                    <input id="pastoral-name" type="text" maxlength="100" required autocomplete="off">
+                </label>
+                <label class="field" for="pastoral-parent">上層節點
+                    <select id="pastoral-parent"></select>
+                </label>
+                <button id="pastoral-submit" type="submit" disabled>新增節點</button>
+            </form>
+            <p id="pastoral-status" role="status">正在讀取牧養架構…</p>
+            <button id="pastoral-reload" type="button" class="secondary" disabled>重新載入牧養架構</button>
+            <h3 id="pastoral-layers-title">層級名稱</h3>
+            <form id="pastoral-layers-form" aria-labelledby="pastoral-layers-title" hidden>
+                <label class="field" for="pastoral-layer-1">第一層
+                    <input id="pastoral-layer-1" type="text" maxlength="100" autocomplete="off">
+                </label>
+                <label class="field" for="pastoral-layer-2">第二層
+                    <input id="pastoral-layer-2" type="text" maxlength="100" autocomplete="off">
+                </label>
+                <label class="field" for="pastoral-layer-3">第三層
+                    <input id="pastoral-layer-3" type="text" maxlength="100" autocomplete="off">
+                </label>
+                <label class="field" for="pastoral-layer-4">第四層
+                    <input id="pastoral-layer-4" type="text" maxlength="100" autocomplete="off">
+                </label>
+                <button id="pastoral-layers-save" type="submit" disabled>儲存層名</button>
+            </form>
+            <p id="pastoral-layers-status" class="settings-feedback" role="status">正在讀取層名…</p>
+            <div class="actions">
+                <button id="pastoral-layers-reload" type="button" class="secondary" hidden>重新載入層名</button>
+                <button id="pastoral-layers-login" type="button" class="secondary" hidden>重新登入</button>
+            </div>
+        </section>
+        <section aria-labelledby="blessing-title">
+            <h2 id="blessing-title">祝福設定</h2>
+            <form id="blessing-form" hidden>
+                <fieldset>
+                    <legend class="screen-reader">祝福開關</legend>
+                    <label class="check" for="attendance-reply">
+                        <input id="attendance-reply" type="checkbox"> 出席祝福回覆
+                    </label>
+                    <label class="check" for="birthday-push">
+                        <input id="birthday-push" type="checkbox"> 生日祝福推播（計費）
+                    </label>
+                    <label class="check" for="anniversary-push">
+                        <input id="anniversary-push" type="checkbox"> 紀念日祝福推播（計費）
+                    </label>
+                </fieldset>
+                <label class="field" for="blessing-send-time">推播時間（教會當地時間）
+                    <input id="blessing-send-time" type="time" required>
+                </label>
+                <label class="field" for="blessing-role-level">最低角色等級
+                    <input id="blessing-role-level" type="number" min="10" max="80" step="1" required>
+                </label>
+                <label class="field" for="blessing-maximum-count">祝福次數上限（留空不限）
+                    <input id="blessing-maximum-count" type="number" min="1" max="2147483647" step="1">
+                </label>
+                <button id="blessing-save" type="submit" disabled>儲存祝福設定</button>
+            </form>
+            <p id="blessing-status" class="settings-feedback" role="status">正在讀取祝福設定…</p>
+            <div class="actions">
+                <button id="blessing-reload" type="button" class="secondary" hidden>重新載入祝福設定</button>
+                <button id="blessing-login" type="button" class="secondary" hidden>重新登入</button>
+            </div>
+        </section>
+        <section aria-labelledby="roles-title">
+            <h2 id="roles-title">權限管理</h2>
+            <button id="roles-reload" type="button" class="secondary" disabled>查詢教會角色</button>
+            <p id="roles-status" class="settings-feedback" role="status"></p>
+            <ul id="roles-list" aria-label="教會角色"></ul>
+            <form id="role-member-search">
+                <label class="field" for="role-member-name">會友完整姓名
+                    <input id="role-member-name" type="text" maxlength="160" autocomplete="off" required disabled>
+                </label>
+                <button id="role-member-find" type="submit" class="secondary" disabled>查詢會友</button>
+            </form>
+            <div id="role-assignment-controls" hidden>
+                <label class="field" for="role-member-select">會友
+                    <select id="role-member-select"></select>
+                </label>
+                <label class="field" for="role-assignment-select">角色
+                    <select id="role-assignment-select"></select>
+                </label>
+                <button id="role-assignment-apply" type="button" disabled>變更角色指派</button>
+            </div>
+            <p id="role-assignment-status" class="settings-feedback" role="status"></p>
+        </section>
+        <section aria-labelledby="admin-invite-title">
+            <h2 id="admin-invite-title">邀請第二位管理員</h2>
+            <button id="admin-invite-issue" type="button" class="secondary" disabled>產生管理員邀請碼</button>
+            <p id="admin-invite-status" class="settings-feedback" role="status"></p>
+            <p id="admin-invite-result" hidden></p>
+        </section>
+    </main>
+</body>
+</html>

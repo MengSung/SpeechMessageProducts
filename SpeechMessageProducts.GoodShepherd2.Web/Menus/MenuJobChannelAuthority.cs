@@ -238,9 +238,9 @@ internal sealed class MenuJobChannelAuthority(IDataverseConnectionManager manage
         }, ct);
     }
 
-    /// <summary>借短期租約核對現行 Channel 及指定 Contact。租約歸還後才可使用回傳純值讀平台選擇。</summary>
-    internal MenuJobSwitchCandidate ReadSwitchCandidate(JobScope scope, MenuJobChannel expected, Guid contactId,
-        CancellationToken ct)
+    /// <summary>借短期租約核對現行 Channel 及指定 Contact。角色同步可明確允許無 LINE 綁定，租約歸還後才讀平台選擇。</summary>
+    internal MenuJobSwitchCandidate? ReadSwitchCandidate(JobScope scope, MenuJobChannel expected, Guid contactId,
+        bool allowUnbound, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (!IsDeploymentScope(scope) || scope.TenantId is not Guid tenant || tenant == Guid.Empty || contactId == Guid.Empty)
@@ -250,7 +250,7 @@ internal sealed class MenuJobChannelAuthority(IDataverseConnectionManager manage
         {
             if (ReadCurrent(service, tenant, ct) != expected)
                 throw new InvalidOperationException("The menu job member Channel has changed.");
-            return MenuJobMemberRoster.ReadSwitchCandidate(service, tenant, expected.Id, contactId, ct);
+            return MenuJobMemberRoster.ReadSwitchCandidate(service, tenant, expected.Id, contactId, allowUnbound, ct);
         }, ct);
     }
 

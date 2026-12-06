@@ -5,7 +5,7 @@
 錯誤本文、等待閘門時更換 Channel、持久容量拒絕、有界延期及工作完成，核對排程只觸及本次教會與操作。
 使用邊界與維護：替身只在單案記錄呼叫，無資料庫、LINE、timer 或未觀察工作。單案替身注入
 供應商備妥、額度不足及候選隔離結果，確認 publication 的先後與 session 在閘門釋放前完成處置。
-另以正式組合根解析 C-038 角色設定、C-012、F3 短租約及 F4 工作，確認解析不開外部連線。
+另以正式組合根解析 C-038 角色設定、C-012、F3 短租約及 F4 工作，確認宮格和角色同步處理器可解析。確認角色同步恢復只在必要依賴齊備時登記，停止後歸還測試的例外診斷資源。
 本組是離線執行期邊界證據，跨主機閘門由 F4 SQL 測試驗證，外部權威連線另由實機驗收。
 */
 using System.Text.Json;
@@ -18,9 +18,11 @@ using SpeechMessage.Assets;
 using SpeechMessage.Liff.AspNetCore;
 using SpeechMessage.Scheduling;
 using ToolUtilityNameSpace.Dataverse;
+using ToolUtilityNameSpace.Diagnostics;
 using SpeechMessageProducts.GoodShepherd.Core.MenuSets;
 using SpeechMessageProducts.GoodShepherd2.Web.LaneB;
 using SpeechMessageProducts.GoodShepherd2.Web.Menus;
+using SpeechMessageProducts.GoodShepherd2.Web.Settings;
 using Xunit;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.LaneB;
@@ -99,13 +101,13 @@ public sealed class MenuBuildJobsTests
         }
     }
 
-    /// <summary>配置核定角色代碼才讓正式的單人切換、LINE 租約與 F4 工作在主機範圍內一同解析。</summary>
+    /// <summary>依固定 F4 與核定角色設定，核對單人切換、LINE 租約、宮格工作與同組織角色同步恢復的條件式登記。</summary>
     [Theory]
     [InlineData(null, true)]
     [InlineData("", false)]
     [InlineData("gs2.groupleader", true)]
     [InlineData("invalid role code", false)]
-    public void Composition_WithVerifiedRoleSetting_ResolvesScopedWork(string? roleCode, bool enabled)
+    public async Task Composition_WithVerifiedRoleSetting_ResolvesScopedWork(string? roleCode, bool enabled)
     {
         var builder = WebApplication.CreateSlimBuilder();
         using var configuration = builder.Configuration;
@@ -128,7 +130,15 @@ public sealed class MenuBuildJobsTests
         builder.Services.AddSingleton(Mock.Of<IDataverseConnectionManager>(MockBehavior.Strict));
         builder.Services.AddSingleton(Mock.Of<ICurrentTenantSelectionStore>(MockBehavior.Strict));
         builder.Services.AddSingleton(Mock.Of<IChannelCredentialSource>(MockBehavior.Strict));
-        builder.Services.AddSingleton(Mock.Of<IJobScheduler>(MockBehavior.Strict));
+        var scheduler = new Mock<IJobScheduler>(MockBehavior.Strict);
+        var recovery = new JobKey("GoodShepherd2", "role-menu-recovery", "pending");
+        var recoveryScope = new JobScope("GoodShepherd2",
+            ((SchedulingOptions)builder.Services.Single(item => item.ServiceType == typeof(SchedulingOptions)).ImplementationInstance!).OrganizationId, null);
+        scheduler.Setup(value => value.ScheduleRecurringAsync(recovery, "* * * * *", "Asia/Taipei", recoveryScope, "{}", default))
+            .Returns(Task.CompletedTask);
+        builder.Services.AddSingleton(scheduler.Object);
+        await using var diagnostics = new ExceptionDiagnostics(Path.GetTempPath(), outputOptions: new(false, false));
+        builder.Services.AddSingleton(diagnostics);
         builder.Services.AddScoped(_ => Mock.Of<IChannelRateBudget>(MockBehavior.Strict));
         builder.Services.AddScoped(_ => Mock.Of<IChannelJobGate>(MockBehavior.Strict));
         builder.Services.AddSingleton(Mock.Of<Microsoft.Extensions.Hosting.IHostApplicationLifetime>(MockBehavior.Strict));
@@ -141,18 +151,32 @@ public sealed class MenuBuildJobsTests
         LaneBComposition.AddLaneB(builder);
         using var services = builder.Services.BuildServiceProvider();
         using var scope = services.CreateScope();
+        var handlers = scope.ServiceProvider.GetServices<IScheduledJobHandler>().ToArray();
         if (enabled)
         {
             Assert.IsType<MenuMemberSwitchOperation>(scope.ServiceProvider.GetRequiredService<IMenuMemberSwitchOperation>());
             Assert.IsType<MenuJobLineLeaseFactory>(scope.ServiceProvider.GetRequiredService<IMenuJobLineLeaseFactory>());
-            Assert.IsType<MenuBuildJobs>(scope.ServiceProvider.GetRequiredService<IScheduledJobHandler>());
+            Assert.Collection(handlers,
+                handler => Assert.IsType<MenuBuildJobs>(handler),
+                handler => Assert.IsType<RoleMenuSyncJob>(handler),
+                handler => Assert.IsType<RoleMenuSyncRecovery>(handler));
             Assert.IsType<MenuSetService>(scope.ServiceProvider.GetRequiredService<IMenuSetService>());
+            Assert.NotNull(scope.ServiceProvider.GetRequiredService<RoleMenuSyncSchedule>());
+            var registration = Assert.Single(services.GetServices<Microsoft.Extensions.Hosting.IHostedService>()
+                .OfType<RoleMenuSyncRecoveryRegistration>());
+            await registration.StartAsync(default);
+            await registration.StopAsync(default);
+            scheduler.VerifyAll();
         }
         else
         {
             Assert.Null(scope.ServiceProvider.GetService<IMenuMemberSwitchOperation>());
-            Assert.Empty(scope.ServiceProvider.GetServices<IScheduledJobHandler>());
+            Assert.Empty(handlers);
             Assert.IsType<UnconfiguredMenuSetService>(scope.ServiceProvider.GetRequiredService<IMenuSetService>());
+            Assert.Null(scope.ServiceProvider.GetService<RoleMenuSyncSchedule>());
+            Assert.Empty(services.GetServices<Microsoft.Extensions.Hosting.IHostedService>()
+                .OfType<RoleMenuSyncRecoveryRegistration>());
+            scheduler.VerifyNoOtherCalls();
         }
     }
 

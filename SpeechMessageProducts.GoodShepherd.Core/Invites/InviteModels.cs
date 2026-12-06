@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：定義 G1-7 發碼、兌換與分派使用的跨線資料，供 G1-5 管理員及會友註冊共同使用。
-主要功能與流程：伺服器傳入已核對的教會與 Channel，發碼結果僅供一次交付，兌換回執
+主要功能與流程：伺服器傳入已核對的教會與 Channel，交接命令須由伺服器核對發碼者後建立。發碼結果僅供一次交付，兌換回執
 帶正式邀請識別供下游作業冪等。請求與回執的診斷文字不展開邀請碼、個資或穩定識別。
 使用邊界與維護：固定產品和組織由 Host 綁定。型別不核身、不保存全域資料或擁有資源。
 明碼、LINE 主體和 Contact 只由當次伺服器流程持有，不能加入日誌或診斷。隔離及有界保存由服務負責。
@@ -41,6 +41,30 @@ public readonly record struct InviteScope(Guid ChurchId, Guid ChannelId)
 public sealed record InviteIssueRequest(InviteScope Scope, InvitePurpose Purpose, Guid OperationId, Guid? IssuerContactId,
     Guid? TargetContactId)
 {
+    /// <summary>
+    /// 表示現任管理員發起的交接用途。發碼儲存以此區分原作業的效期，兌換仍交給既有管理員處理器。
+    /// </summary>
+    public bool IsAdministratorHandover { get; private init; }
+
+    /// <summary>
+    /// 由伺服器在重驗現任管理員與同教會 Channel 後建立交接發碼命令。
+    /// 此命令不提供授權證明，也不接收客戶端指定的效期。
+    /// </summary>
+    /// <param name="scope">已驗證的正式教會及 Channel。</param>
+    /// <param name="operationId">回覆遺失時沿用的伺服器原作業識別。</param>
+    /// <param name="issuerContactId">已核對的現任管理員 Contact。</param>
+    /// <returns>供原發碼服務使用的管理員交接命令。</returns>
+    public static InviteIssueRequest ForAdministratorHandover(InviteScope scope, Guid operationId, Guid issuerContactId)
+    {
+        if (issuerContactId == Guid.Empty)
+            throw new ArgumentException("交接邀請需要現任管理員。", nameof(issuerContactId));
+
+        return new InviteIssueRequest(scope, InvitePurpose.Administrator, operationId, issuerContactId, null)
+        {
+            IsAdministratorHandover = true
+        };
+    }
+
     /// <summary>只輸出型別名稱，避免日誌展開身分欄位。</summary>
     public override string ToString() => nameof(InviteIssueRequest);
 }

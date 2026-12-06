@@ -48,7 +48,22 @@ internal readonly record struct MenuJobCommand(MenuJobOperation Operation, Guid 
 /// <summary>在同一 Channel 閘門中由 C-012 讀回的單人切換活動版，與排入的作業識別分開。</summary>
 /// <param name="OperationId">目前唯一可用的原建立或換版作業。</param>
 /// <param name="Quantity">需由同教會和 Channel 的完整 D365 版本核對的張數。</param>
-internal readonly record struct MenuSwitchCapacityTarget(Guid OperationId, int Quantity);
+internal readonly record struct MenuSwitchCapacityTarget(Guid OperationId, int Quantity)
+{
+    /// <summary>在呼叫端已持有的 Channel 閘門中查回活動版與張數。共用預設的解除流程不借用容量帳。</summary>
+    internal static async Task<MenuSwitchCapacityTarget?> ReadAsync(IMenuBuildCapacity capacity, JobScope scope,
+        Guid channel, MenuRole? role, CancellationToken ct)
+    {
+        if (role is not (>= MenuRole.RegistrationReview and <= MenuRole.TrialGroupLeaderAdministration))
+            return null;
+
+        var operation = await capacity.ReadSwitchTargetAsync(scope, channel, ct).ConfigureAwait(false);
+        if (operation is not Guid active || active == Guid.Empty)
+            throw new InvalidOperationException("The active menu operation is unavailable for member switch.");
+        var count = await capacity.ReadActiveQuantityAsync(scope, channel, active, ct).ConfigureAwait(false);
+        return new MenuSwitchCapacityTarget(active, count);
+    }
+}
 
 /// <summary>建立候選與其操作資源的單次 owner，在批次成功、延期、取消或例外後釋放。</summary>
 internal interface IMenuBuildSession : IMenuBuildRun, IAsyncDisposable
@@ -217,15 +232,8 @@ internal sealed class MenuBuildJobs(SchedulingOptions deployment, IChannelJobGat
             }
             else
             {
-                MenuSwitchCapacityTarget? target = null;
-                if (command.Role is >= MenuRole.RegistrationReview and <= MenuRole.TrialGroupLeaderAdministration)
-                {
-                    var version = await capacity.ReadSwitchTargetAsync(scope, channel, gateToken).ConfigureAwait(false);
-                    if (version is not Guid active || active == Guid.Empty)
-                        throw new InvalidOperationException("The active menu operation is unavailable for member switch.");
-                    var count = await capacity.ReadActiveQuantityAsync(scope, channel, active, gateToken).ConfigureAwait(false);
-                    target = new MenuSwitchCapacityTarget(active, count);
-                }
+                var target = await MenuSwitchCapacityTarget.ReadAsync(capacity, scope, channel, command.Role, gateToken)
+                    .ConfigureAwait(false);
                 await operations.ExecuteExistingAsync(scope, command, target, gateToken).ConfigureAwait(false);
             }
         }, ct).ConfigureAwait(false);

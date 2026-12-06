@@ -10,6 +10,7 @@
 換版名單案例以同 Channel 的跨教會 Contact、錯誤投影及重複列驗證選擇索引與租約順序。
 Host 清理接線以合成 client 驗證權威租約先歸還、其他 Channel 被拒絕、同一 LINE 租約只歸還一次。
 單人切換案例精確查 Contact，注入其他教會選擇、停用後其他教會仍有效、Channel 移轉與執行故障。
+角色同步轉接用相同 Contact 權威測試無綁定、其他教會優先及停用後原事件解除。
 版本案例讓容量帳張數與已發布狀態分別不符，斷言沒有借出 LINE 租約。
 容量初始化案例只允許組織級讀取，注入錯誤測試 Channel、不完整盤點及異教會名額。
 使用邊界與維護：Moq SDK 與租約只活於單案，無真實連線、個資、秘密或背景工作。組織與投影衝突須先故障
@@ -29,6 +30,7 @@ using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.MenuSets;
 using SpeechMessageProducts.GoodShepherd2.Web.LaneB;
 using SpeechMessageProducts.GoodShepherd2.Web.Menus;
+using SpeechMessageProducts.GoodShepherd2.Web.Settings;
 using ToolUtilityNameSpace.Dataverse;
 using Xunit;
 
@@ -229,6 +231,9 @@ public sealed class MenuJobChannelAuthorityTests
     [InlineData("switch-version-ready")]
     [InlineData("switch-version-quantity-mismatch")]
     [InlineData("switch-version-incomplete")]
+    [InlineData("role-sync-unbound")]
+    [InlineData("role-sync-other-selected")]
+    [InlineData("role-sync-disabled")]
     public async Task ResolveCurrent_RevalidatesScopeAndReturnsLease(string scenario)
     {
         var organization = Guid.NewGuid();
@@ -243,12 +248,15 @@ public sealed class MenuJobChannelAuthorityTests
         var sole = Contact(tenant, soleUser, channel);
         var otherContact = Contact(otherTenant, sharedUser, scenario == "roster-wrong-channel" ? Guid.NewGuid() : channel);
         var readsRoster = scenario.StartsWith("roster-", StringComparison.Ordinal);
-        var switches = scenario.StartsWith("switch-", StringComparison.Ordinal);
+        var roleSync = scenario.StartsWith("role-sync-", StringComparison.Ordinal);
+        var switches = scenario.StartsWith("switch-", StringComparison.Ordinal) || roleSync;
         var switchVersion = scenario.StartsWith("switch-version-", StringComparison.Ordinal);
         const string readyMemberMenu = "richmenu-ready-member";
-        var disabled = scenario is "switch-disabled-alone" or "switch-disabled-other-active";
+        var disabled = scenario is "switch-disabled-alone" or "switch-disabled-other-active" or "role-sync-disabled";
         if (disabled)
             shared["statecode"] = new OptionSetValue(1);
+        if (scenario == "role-sync-unbound")
+            shared.Attributes.Remove("new_lineid");
         var rosterFault = scenario is "roster-duplicate" or "roster-wrong-channel";
         var hash = new string('a', 64);
         var logo = $"https://synthetic.invalid/GoodShepherd2/{tenant:N}/{hash[..16]}-0123456789abcdef.png";
@@ -265,6 +273,7 @@ public sealed class MenuJobChannelAuthorityTests
             ["new_istesttenant"] = new OptionSetValue(scenario == "non-test-tenant" ? 100000000 : 100000001),
             ["new_tenantcode"] = scenario == "registration-unproven-code" ? "g202" : "g201",
             ["name"] = "帳戶教會",
+            ["new_product"] = "GoodShepherd2",
             ["new_lifecyclestatus"] = new OptionSetValue(scenario switch
             {
                 "brand-initial-trial" or "brand-initial-no-identity" or "brand-initial-no-logo" => 100000002,
@@ -316,7 +325,7 @@ public sealed class MenuJobChannelAuthorityTests
                         Equals(Assert.Single(condition.Values), sharedUser));
                     return new EntityCollection(scenario switch
                     {
-                        "switch-disabled-alone" => [],
+                        "switch-disabled-alone" or "role-sync-disabled" => [],
                         "switch-disabled-other-active" => [otherContact],
                         "switch-own-only" => [shared],
                         _ => [shared, otherContact]
@@ -479,6 +488,42 @@ public sealed class MenuJobChannelAuthorityTests
             Assert.Equal(scenario == "host-cleanup-wrong-channel" ? 0 : 1, factory.Opens);
             Assert.Equal(factory.Opens, line.Releases);
             Assert.Equal(["dispose"], releases);
+        }
+        else if (roleSync)
+        {
+            var selection = new Mock<ICurrentTenantSelectionStore>(MockBehavior.Strict);
+            if (scenario == "role-sync-other-selected")
+                selection.Setup(store => store.GetAsync(scope.Product, "1234", sharedUser, default))
+                    .ReturnsAsync(otherContact.Id);
+            var roster = new MenuJobMemberRoster(authority, selection.Object);
+            var channelReadback = new MenuJobChannel(channel, "1234");
+            var command = new MenuJobCommand(MenuJobOperation.SwitchMember, channel, operation, shared.Id, MenuRole.ChannelDefault);
+            var line = new TestLineLease(channelReadback);
+            var factory = new TestLineFactory((actualScope, actualChannel) =>
+            {
+                Assert.True(disabled);
+                Assert.Equal(scope, actualScope);
+                Assert.Equal(channelReadback, actualChannel);
+                Assert.Equal(5, releases.Count);
+                return line;
+            });
+            var switchStep = new TestMemberSwitch((actualScope, actualChannel, actual, member, menuId, client) =>
+            {
+                Assert.Equal((scope, channelReadback, command), (actualScope, actualChannel, actual));
+                Assert.Equal(new MenuJobSwitchMember(shared.Id, sharedUser, false), member);
+                Assert.Null(menuId);
+                Assert.Same(line.Client, client);
+            });
+            var operations = new MenuBuildJobOperations(authority, null!, roster, factory, switchStep,
+                Options.Create(new MenuSetBudgetOptions()));
+            var adapter = new RoleMenuSyncSwitch(roster, new MenuMemberSwitchOperation(authority, roster, "gs2.groupleader"),
+                null!, operations);
+            await adapter.ApplyAndConfirmAsync(scope, channelReadback, shared.Id, operation, default);
+            Assert.All(releases, release => Assert.Equal("dispose", release));
+            Assert.Equal(disabled ? 5 : 2, releases.Count);
+            Assert.Equal(disabled ? 1 : 0, factory.Opens);
+            Assert.Equal(factory.Opens, line.Releases);
+            Assert.Equal(factory.Opens, switchStep.Calls);
         }
         else if (switches)
         {
@@ -664,6 +709,9 @@ public sealed class MenuJobChannelAuthorityTests
                     {
                         "switch-wrong-contact-owner" => 3,
                         "switch-other-selected" or "switch-disabled-other-active" => 4,
+                        "role-sync-unbound" => 3,
+                        "role-sync-other-selected" => 4,
+                        "role-sync-disabled" => 9,
                         _ when switchVersion => 7,
                         _ => 5
                     }) : readsRoster ? (rosterFault ? 3 : 4) :
