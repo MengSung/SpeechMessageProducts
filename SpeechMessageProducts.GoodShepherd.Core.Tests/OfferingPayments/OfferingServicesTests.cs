@@ -254,6 +254,58 @@ public sealed class OfferingServicesTests
         Assert.Equal(1, store.PaidFees);
     }
 
+    /// <summary>
+    /// M3 步驟 8 同輪保護卡付、現金代登與報表。注入無法驗簽的原回呼後讀同單；
+    /// 待合成已驗回覆及重播後，只能核銷兩張原費用，報表為已核銷的總額且乙教會為空。
+    /// </summary>
+    [Fact]
+    public async Task Offering_M3CardCashAndReplay_MatchReconciledOriginalFees()
+    {
+        var store = new OfferingAuthorityFake { Access = OfferingAccess.Finance };
+        var offerings = new OfferingService(store);
+        var reconciliation = new ReconciliationService(store);
+        var reports = new AnnualReceiptService(store);
+        var draft = await offerings.PrepareCardAsync(Donor, Category, 100m, null, Merchant, default);
+        var first = Assert.IsType<OfferingCardStart>(await offerings.BeginCardAsync(Donor, draft.DraftId, default));
+        Assert.True(first.MayCreate);
+        var proof = new OfferingPaidEvidence(Donor.ChurchId, Merchant, draft.OrderNumber, 100m, "TWD", Clock, true);
+        Assert.Equal(OfferingConfirmation.Unknown,
+            await offerings.ConfirmCardAsync(proof with { IsVerifiedPaid = false }, default));
+        Assert.Empty(store.Fees);
+        var unknown = Assert.IsType<OfferingCardStart>(await offerings.BeginCardAsync(Donor, draft.DraftId, default));
+        Assert.False(unknown.MayCreate);
+        Assert.Equal(draft.OrderNumber, unknown.Order.OrderNumber);
+
+        var cardOutcomes = await Task.WhenAll(offerings.ConfirmCardAsync(proof, default), offerings.ConfirmCardAsync(proof, default));
+        Assert.All(cardOutcomes, outcome => Assert.Equal(OfferingConfirmation.Paid, outcome));
+        var cardId = Assert.Single(store.Fees).Key;
+        Assert.Equal(1, store.PaidFees);
+        var cashOperation = Guid.NewGuid();
+        var cashId = await offerings.RecordCashAsync(Donor, cashOperation, Donor.ContactId, Category, 35m, null,
+            OfferingMethod.Cash, default);
+        Assert.NotNull(cashId);
+        Assert.Equal(cashId, await offerings.RecordCashAsync(Donor, cashOperation, Donor.ContactId, Category, 35m, null,
+            OfferingMethod.Cash, default));
+        Assert.Equal(2, store.Fees.Count);
+        Assert.Equal(0, (await reports.ReadAsync(Donor, 2026, default))?.Count);
+
+        foreach (var feeId in new[] { cardId, cashId.Value })
+        {
+            Assert.Equal(OfferingReconciliation.Reconciled, await reconciliation.ReconcileAsync(Donor, feeId, Clock, default));
+            Assert.Equal(OfferingReconciliation.AlreadyReconciled, await reconciliation.ReconcileAsync(Donor, feeId, Clock, default));
+        }
+
+        var receipt = Assert.IsType<OfferingAnnualReceipt>(await reports.ReadAsync(Donor, 2026, default));
+        Assert.Equal(135m, receipt.Total);
+        Assert.Equal(2, store.AuditCount);
+        Assert.Equal(2, receipt.Count);
+        Assert.Equal(new[] { cardId, cashId.Value }.OrderBy(id => id), receipt.Details.Select(row => row.FeeId).OrderBy(id => id));
+        var other = new OfferingActor(Guid.NewGuid(), Donor.ContactId);
+        var otherReceipt = Assert.IsType<OfferingAnnualReceipt>(await reports.ReadAsync(other, 2026, default));
+        Assert.Empty(otherReceipt.Details);
+        Assert.Equal(0m, otherReceipt.Total);
+    }
+
     /// <summary>向兩筆除了正式主鍵都相同的資料請求個人收據，保留合法雙列並拒絕統計角色推知個人金額。</summary>
     [Fact]
     public async Task Offering_ContactReceipt_PreservesDistinctFeesAndRequiresFinance()

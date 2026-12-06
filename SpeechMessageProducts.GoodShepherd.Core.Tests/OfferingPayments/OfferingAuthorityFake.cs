@@ -4,7 +4,7 @@
  * 目的與定位：為奉獻核心離線測試提供逐案例擁有的權威替身，模擬 D365 唯一鍵、列版本、
  * 現金代登與核銷稽核，無實機副作用。
  * 主要流程：以鎖保護測試集合中的原單、收費與稽核交易；注入回呼競爭、權限撤銷與重複項，
- * 令測試可驗證產品服務遇到資料庫 CAS 衝突及權限變動時的行為。
+ * 令測試可驗證產品服務遇到 CAS 衝突及權限變動的行為。收據資料沿原收費列、金額與實際核銷時間產生。
  * 使用邊界與維護：只用合成教會及會友，各案例建立自己的替身且等待所有注入工作結束，
  * 沒有程序共用集合、憑證、連線或需 Dispose 的物件；記錄與委派僅於案例期間持有。
  * 失敗與驗證：版本或範圍不符返回 CAS 衝突；回呼重播不得增加已付收費計數。
@@ -20,6 +20,7 @@ internal sealed class OfferingAuthorityFake : IOfferingAuthorityStore
     private readonly object _gate = new();
     private readonly List<OfferingCardOrder> _cards = new();
     private readonly HashSet<string> _paidFees = new(StringComparer.Ordinal);
+    private readonly Dictionary<Guid, OfferingReceiptRow> _receiptSources = new();
 
     /// <summary>取得目前可見的原單數量；只在測試已排空後讀取。</summary>
     internal int CardCount => _cards.Count;
@@ -114,6 +115,7 @@ internal sealed class OfferingAuthorityFake : IOfferingAuthorityStore
             var index = _cards.FindIndex(row => row.DraftId == expected.DraftId && row.Version == expected.Version &&
                 row.State == OfferingCardState.Unknown);
             if (index < 0 || !_paidFees.Add(expected.OrderNumber)) return false;
+            CreateFee(expected.ChurchId, expected.ContactId, expected.CategoryId, expected.Amount);
             _cards[index] = Copy(expected, OfferingCardState.Paid, "3");
             return true;
         }
@@ -138,10 +140,9 @@ internal sealed class OfferingAuthorityFake : IOfferingAuthorityStore
                 return Task.FromResult<Guid?>(saved.FeeId);
             }
 
-            var fee = new OfferingFeeForReconciliation(Guid.NewGuid(), entry.Actor.ChurchId, false, "1");
-            CashEntries.Add(identity, (entry, fee.FeeId));
-            Fees.Add(fee.FeeId, fee);
-            return Task.FromResult<Guid?>(fee.FeeId);
+            var feeId = CreateFee(entry.Actor.ChurchId, entry.DonorContactId, entry.CategoryId, entry.Amount);
+            CashEntries.Add(identity, (entry, feeId));
+            return Task.FromResult<Guid?>(feeId);
         }
     }
 
@@ -178,6 +179,8 @@ internal sealed class OfferingAuthorityFake : IOfferingAuthorityStore
             if (row.IsReconciled) return Task.FromResult(OfferingReconciliation.AlreadyReconciled);
             if (row.Version != expected.Version) return Task.FromResult(OfferingReconciliation.Conflict);
             Fees[row.FeeId] = new OfferingFeeForReconciliation(row.FeeId, row.ChurchId, true, "2");
+            if (_receiptSources.TryGetValue(row.FeeId, out var original))
+                Rows.Add(original with { ReconciledAt = reconciledAt });
             AuditCount++;
             AuditActor = actor.ContactId;
             AuditAt = reconciledAt;
@@ -194,6 +197,15 @@ internal sealed class OfferingAuthorityFake : IOfferingAuthorityStore
             row.ReconciledAt >= fromInclusiveUtc && row.ReconciledAt < beforeExclusiveUtc).ToArray();
         AfterRows?.Invoke();
         return Task.FromResult<IReadOnlyList<OfferingReceiptRow>>(rows);
+    }
+
+    /// <summary>以當次測試交易持有的原會友、類別及金額建立唯一收費列，核銷時才加入收據。</summary>
+    private Guid CreateFee(Guid churchId, Guid contactId, Guid categoryId, decimal amount)
+    {
+        var id = Guid.NewGuid();
+        Fees.Add(id, new OfferingFeeForReconciliation(id, churchId, false, "1"));
+        _receiptSources.Add(id, new OfferingReceiptRow(id, churchId, contactId, categoryId, amount, default));
+        return id;
     }
 
     /// <summary>複製既有教會、會友及原號；只允許測試交易更新狀態與版本。</summary>
