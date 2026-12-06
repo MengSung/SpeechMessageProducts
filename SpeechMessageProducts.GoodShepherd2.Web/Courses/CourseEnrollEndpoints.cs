@@ -41,6 +41,8 @@ internal static class CourseEnrollEndpoints
     {
         endpoints.MapGet("/api/courses", ListAsync).AddEndpointFilter<LiffAuthenticationFilter>();
         endpoints.MapPost("/api/courses/{courseId:guid}/enroll", EnrollAsync).AddEndpointFilter<LiffAuthenticationFilter>();
+        endpoints.MapPost("/api/courses/enrollments/{enrollmentId:guid}/checkout", StartCheckoutAsync)
+            .AddEndpointFilter<LiffAuthenticationFilter>();
         endpoints.MapPost("/api/courses/enrollments/{enrollmentId:guid}/payment-status", ReadPaymentAsync)
             .AddEndpointFilter<LiffAuthenticationFilter>();
     }
@@ -89,6 +91,24 @@ internal static class CourseEnrollEndpoints
             _ => Results.NotFound()
         };
     }
+
+    /// <summary>由正式權威資料端保留原單後才提供一次性付款頁。傳輸不明只回原單查證狀態。</summary>
+    private static async Task<IResult> StartCheckoutAsync(Guid enrollmentId, HttpContext context)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (enrollmentId == Guid.Empty) return Results.NotFound();
+        var (scope, failure) = await ReadScopeAsync(context).ConfigureAwait(false);
+        if (scope is null) return failure!;
+        if (context.RequestServices.GetService<CoursePaymentSubmission>() is not { } submission)
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+        var checkout = await submission.StartAsync(scope, enrollmentId, context.RequestAborted).ConfigureAwait(false);
+        return checkout.Found
+            ? Results.Ok(new { enrollmentId, status = checkout.Checkout is null ? "Unknown" : "Pending",
+                paymentPage = checkout.Checkout?.AbsoluteUri })
+            : Results.NotFound();
+    }
+
 
     /// <summary>只查本人的原收費單，未知以後端固定分類呈現且無重新付款提示。</summary>
     private static async Task<IResult> ReadPaymentAsync(Guid enrollmentId, HttpContext context)

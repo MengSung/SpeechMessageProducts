@@ -82,6 +82,34 @@ public interface ICourseOriginalPaymentQuery
 /// <summary>結果未知時續查同一收費單，只寫入權威且完整的終態。</summary>
 public sealed class CoursePaymentService(ICoursePaymentStore store, ICourseOriginalPaymentQuery query)
 {
+    /// <summary>
+    /// 只交付本次持久保留成功的原付款意圖。舊單、逾期或競爭失利只回已存在，呼叫端不可送銀行。
+    /// 先保存 Unknown 有助處理資料層或銀行回覆遺失，查證完成前仍不得重送原建單。
+    /// </summary>
+    public static async Task<(bool Found, CoursePaymentSnapshot? Reserved)> TryReserveSubmissionAsync(
+        ICoursePaymentStore store, CourseMemberScope member, Guid id, DateTimeOffset now, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var original = await store.ReadForMemberAsync(member, id, ct).ConfigureAwait(false);
+        if (original is null) return (false, null);
+        RequireOriginal(original);
+        if (original.Enrollment.Member != member || original.Enrollment.Id != id || now.Offset != TimeSpan.Zero)
+            throw new InvalidOperationException("The course checkout readback is out of scope.");
+
+        if (original.Stage != CoursePaymentStage.NotSubmitted ||
+            original.Enrollment.Status != CourseEnrollmentStatus.Unpaid || original.DueAtUtc <= now)
+            return (true, null);
+
+        var reservation = await store.TryUpdateAsync(original, CoursePaymentStage.Unknown,
+            CourseEnrollmentStatus.Unpaid, returnSeat: false, ct).ConfigureAwait(false);
+        if (reservation is null) return (true, null);
+        RequireOriginal(reservation);
+        if (!SameIntent(original, reservation) || reservation.Version == original.Version ||
+            reservation.Stage != CoursePaymentStage.Unknown || reservation.Enrollment.Status != CourseEnrollmentStatus.Unpaid)
+            throw new InvalidOperationException("The course checkout reservation is inconsistent.");
+        return (true, reservation);
+    }
+
     /// <summary>核對本人身分再問銀行，只查已可能送出的同一商戶訂單。</summary>
     public async Task<CoursePaymentSnapshot?> ReadOriginalAsync(CourseMemberScope member, Guid enrollmentId, CancellationToken ct)
     {

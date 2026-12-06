@@ -55,6 +55,21 @@ public sealed class CoursePaymentServiceTests
         Assert.Equal(0, fixture.ReturnedSeats);
     }
 
+    /// <summary>F10 已驗簽回跳但 §8.5 未提供幣別時仍保持未知，不入帳、不回補且不重建原單。</summary>
+    [Fact]
+    public async Task Course_CallbackWithoutCurrency_LeavesOriginalUnknown()
+    {
+        var fixture = new Fixture(CoursePaymentStage.Unknown);
+        var evidence = new CoursePaymentEvidence(fixture.Original.Enrollment.OrderNumber!, 30, null, true,
+            CoursePaymentOutcome.Confirmed, false);
+
+        var result = await new CoursePaymentService(fixture, fixture).ApplyAsync(evidence, CancellationToken.None);
+
+        Assert.Equal(fixture.Original, result);
+        Assert.Equal(0, fixture.Writes);
+        Assert.Equal(0, fixture.ReturnedSeats);
+    }
+
     /// <summary>從未提交的未繳費過期才直接釋出，未知交易只保留原單且同一取消事件不能回補兩次。</summary>
     [Theory]
     [InlineData(CoursePaymentStage.NotSubmitted, 1)]
