@@ -2,7 +2,8 @@
 檔案整體說明
 目的與定位：提供 GS2 G5-0 問卷三表、匿名欄邊界及結構重播的實機候選讀回入口。
 主要功能與流程：操作者顯式啟用時，使用 Tool 既有唯讀 verify，或讀本機兩份有界的
-已發布 metadata 匯出，證明從同一測試複本只加入 G5 表、欄和鍵，匿名答案沒有身分查閱。
+已發布 metadata 匯出，驗從同一複本只加入 G5 表、欄和鍵，匿名答案不含身分查閱。
+完整重播另以同一份最後匯出的已發布 metadata 跑十個正式階段，UI XML 由唯讀 verify 另驗。
 使用邊界與維護：預設測試不建立服務端連線。顯式執行走共同固定組織與單次租約守門；
 本測試只擁有配置、取消和安全摘要，結束時確定釋放。檔案由 SchemaFiles 讀取完就釋放。
 不建立合成問卷、答案或舉手紀錄，不刪除資料。資料庫替代鍵實際拒重另依 02 §7 核驗。
@@ -83,16 +84,20 @@ public sealed class G5ReadbackTests
         Assert.Equal("Active", Assert.Single(answer.Keys).Status);
     }
 
-    /// <summary>同一份最後匯出重新跑階段 13 的正式純值 plan，所有關聯、欄位及鍵須完全吻合。</summary>
+    /// <summary>用同一份最後匯出跑十個正式階段的純值 plan，零結構差異且所有替代鍵已 Active。</summary>
     [G5ReadbackFact]
     public void Replay_Plan_NoChanges()
     {
         var snapshot = Load(RequiredPath("GS2_D365_EXPORT_AFTER"));
-        var definition = Definition();
-        var plan = SchemaPlanner.Create(definition, snapshot, DateTimeOffset.UnixEpoch);
-        Assert.Empty(plan.Operations);
-        Assert.Empty(plan.PendingKeys);
-        SchemaPlanner.ValidatePlan(plan, definition, snapshot);
+        var root = DeploymentCli.FindRepositoryRoot();
+        var plans = G5ReplayChecklist.ReplayMetadata(root, snapshot);
+        Assert.Equal(10, plans.Count);
+        Assert.All(plans, plan =>
+        {
+            Assert.Equal(snapshot.OrganizationId, plan.OrganizationId);
+            Assert.Empty(plan.Operations);
+            Assert.Empty(plan.PendingKeys);
+        });
     }
 
     /// <summary>以正式路徑載入三張問卷資料表及對應的受限查詢檢視。</summary>

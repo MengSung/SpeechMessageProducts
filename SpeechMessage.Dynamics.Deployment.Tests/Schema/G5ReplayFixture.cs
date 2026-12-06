@@ -83,14 +83,15 @@ internal static class G5ReplayFixture
         };
     }
 
-    /// <summary>獨立載入本基底的九個版本化階段，供完整離線重播核對順序和雜湊。</summary>
+    /// <summary>獨立載入本基底的十個版本化階段，供完整離線重播核對順序和雜湊。</summary>
     internal static IReadOnlyList<SchemaDefinition> Definitions(string root)
     {
         const string organization = "goodshepherd20";
         var first = SchemaFiles.LoadForOrganization(root, organization);
         var second = SchemaFiles.LoadG1SecondBatch(root);
+        var trial = G1SecondBatch.ExtendTrialStage(second);
         return [
-            first, second, G1SecondBatch.ExtendTrialStage(second),
+            first, second, trial, G1BindingInvitePhase.Extend(trial),
             G2KeyColumnPhase.Create(), SchemaFiles.LoadG2ProductPhase(root),
             SchemaFiles.LoadG3ProductPhase(root),
             SchemaFiles.LoadG4PlatformPhase(root, organization), SchemaFiles.LoadG4LifecyclePhase(root, organization),
@@ -120,11 +121,14 @@ internal static class G5ReplayFixture
                     "new_localizedtext" => (new Guid("f417a3e7-d3d9-f111-8cca-00155d007916"), "OrganizationOwned"),
                     "new_offeringcategory" => (new Guid("8407cdf5-d3d9-f111-8cca-00155d007916"), "OrganizationOwned"),
                     "new_paymentintent" => (new Guid("f1af6102-49f0-f111-8cd3-00155d007916"), "UserOwned"),
+                    "contact" => (new Guid("608861bc-50a4-4c5f-a02c-21fe1943e2cf"), "OrganizationOwned"),
+                    "new_memberinvite" => (new Guid("ee61bfa7-b2ef-f111-8cd2-00155d007916"), "UserOwned"),
+                    "new_linechannel" => (new Guid("28fee595-d3d9-f111-8cca-00155d007916"), "OrganizationOwned"),
                     _ => (Guid.NewGuid(), expected.OwnershipType ?? "OrganizationOwned")
                 };
 
                 return new SchemaEntityState(id, expected.LogicalName, expected.LogicalName + "id",
-                    expected.PrimaryName, owner, expected.Audit, expected.OptimisticConcurrency ?? true,
+                    expected.PrimaryName, owner, expected.Audit || expected.LogicalName == "contact", expected.OptimisticConcurrency ?? true,
                     false, fields, keys);
             })
             .Concat(survey.Entities.Where(entity => entity.LogicalName.StartsWith("new_survey", StringComparison.Ordinal)))
@@ -144,7 +148,7 @@ internal static class G5ReplayFixture
         new(Guid.NewGuid(), field.LogicalName, field.Type, field.MaxLength == 0 ? null : field.MaxLength,
             field.Required ? "ApplicationRequired" : "None", field.Secured,
             field.Target.Length == 0 ? [] : [field.Target], field.Behavior, field.Format,
-            field.Options.Select(option => option.Value).ToArray(), false, audit)
+            field.Options.Select(option => option.Value).ToArray(), false, audit || field.RequiresAudit)
         {
             ChoiceIsGlobal = field.Type == "choice" ? false : null,
             Minimum = field.Minimum,

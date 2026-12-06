@@ -38,7 +38,7 @@ public sealed class G5ProductCandidateTests(ITestOutputHelper output)
         Assert.DoesNotContain(definition.Forms, form => form.Entity == answer.LogicalName);
     }
 
-    /// <summary>在獨立建成的完整合成結構對原定義再規劃，零新增、零 UI 待補與零等待索引需同時成立。</summary>
+    /// <summary>在獨立建成的完整合成結構對原定義再規劃，零新增與零等待索引需同時成立。</summary>
     [Fact]
     public void Replay_Plan_NoChanges()
     {
@@ -136,7 +136,13 @@ public sealed class G5ProductCandidateTests(ITestOutputHelper output)
         Assert.Contains("用量對帳差異超過 3%", checklist, StringComparison.Ordinal);
         Assert.Contains("100000007 欠費／100000008 暫停", checklist, StringComparison.Ordinal);
         Assert.DoesNotContain("階段 12 尚未整合", checklist, StringComparison.Ordinal);
-        Assert.Equal(9, stages.Count);
+        Assert.Contains("G1 第 9 階段綁定與邀請", checklist, StringComparison.Ordinal);
+        Assert.Contains("new_gs2linebindingkey`（string，64，欄位稽核）", checklist, StringComparison.Ordinal);
+        Assert.Contains("`new_ak_gs2linebinding`（new_gs2linebindingkey）", checklist, StringComparison.Ordinal);
+        Assert.Contains("`new_channelid`（lookup，new_linechannel）", checklist, StringComparison.Ordinal);
+        Assert.Contains("`new_redeemoperationid`（string，36）", checklist, StringComparison.Ordinal);
+        Assert.Contains("`new_redeemersubjectdigest`（string，64）", checklist, StringComparison.Ordinal);
+        Assert.Equal(10, stages.Count);
         var snapshot = G5ReplayFixture.CreateComplete(stages);
         var plans = G5ReplayChecklist.ReplayMetadata(root, snapshot);
         Assert.Equal(stages.Select(SchemaFiles.Hash), plans.Select(plan => plan.SchemaHash));
@@ -152,6 +158,8 @@ public sealed class G5ProductCandidateTests(ITestOutputHelper output)
 
     /// <summary>已知階段缺少欄、選項或 Active 複合鍵時，不得把部分可重播標成成功。</summary>
     [Theory]
+    [InlineData("contact", "new_gs2linebindingkey", "G1 第 9 階段綁定與邀請")]
+    [InlineData("contact", "new_ak_gs2linebinding", "G1 第 9 階段綁定與邀請")]
     [InlineData("new_paymentattempt", "new_merchantorderno", "G4-0 第 12 階段平台帳務")]
     [InlineData("account", "new_lifecyclestatus", "G4-0 第 12 階段生命週期選項")]
     [InlineData("new_surveyanswer", "new_ak_surveyanswer", "G5-0 第 13 階段")]

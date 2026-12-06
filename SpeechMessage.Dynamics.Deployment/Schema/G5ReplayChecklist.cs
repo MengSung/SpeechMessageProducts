@@ -3,7 +3,7 @@
 目的與定位：在 G5-0 凍結可重播的結構定義索引，向 G5-2 傳遞各階段的正式 metadata 內容
 及可重產 SHA-256；此清冊產生器不取得任何組織連線，不可作發布或身分授權。
 主要功能與流程：從受信任載入器組成有序定義，逐階段輸出實體、欄、索引、檢視、表單、
-選項值與 XML 模板摘要。實際載入階段 12 的平台與生命週期範圍。少任何一份都不得通過。
+選項值與 XML 模板摘要。phase 9 綁定與邀請緊接試用欄，階段 12 的平台與生命週期各用自己的正式定義。
 使用邊界與維護：借用單次命令內的有界純值，輸出為無租約的字串；不讀業務列、認證、
 秘密或真實回覆。沒有快取、背景工作、SQL 或寫入行為。呼叫端負責重播前的固定測試
 複本核對與原始證據留存，不能從合成快照得出實機已部署。
@@ -103,7 +103,12 @@ internal static class G5ReplayChecklist
         var plans = new List<SchemaPlan>(stages.Length);
         foreach (var (title, definition) in stages)
         {
-            var plan = SchemaPlanner.Create(definition!, snapshot, DateTimeOffset.UnixEpoch);
+            SchemaPlan plan;
+            try { plan = SchemaPlanner.Create(definition!, snapshot, DateTimeOffset.UnixEpoch); }
+            catch (InvalidDataException error)
+            {
+                throw new InvalidDataException("Structure replay rejected " + title + ".", error);
+            }
             if (plan.Operations.Count != 0 || plan.PendingKeys.Count != 0)
                 throw new InvalidDataException("Structure replay has schema differences or inactive alternate keys in " + title + ".");
             plans.Add(plan);
@@ -123,11 +128,13 @@ internal static class G5ReplayChecklist
         if (lifecycle is not null) G4ProductPhase.RequireLifecycleScope(lifecycle);
         var first = SchemaFiles.LoadForOrganization(root, G2KeyColumnPhase.Organization);
         var second = SchemaFiles.LoadG1SecondBatch(root);
+        var trial = G1SecondBatch.ExtendTrialStage(second);
         return
         [
             ("G1-0b 第 9 階段", first),
             ("G1-0b 第 9 階段第二批", second),
-            ("G1 試用階段欄", G1SecondBatch.ExtendTrialStage(second)),
+            ("G1 試用階段欄", trial),
+            ("G1 第 9 階段綁定與邀請", G1BindingInvitePhase.Extend(trial)),
             ("G2-0 第 10 階段六欄先行", G2KeyColumnPhase.Create()),
             ("G2-0 第 10 階段產品批次", SchemaFiles.LoadG2ProductPhase(root)),
             ("G3-0 第 11 階段", SchemaFiles.LoadG3ProductPhase(root)),
@@ -148,6 +155,7 @@ internal static class G5ReplayChecklist
         if (field.Behavior.Length != 0) details.Add(field.Behavior + "/" + field.Format);
         if (field.Required) details.Add("必填");
         if (field.Secured) details.Add("欄位安全");
+        if (field.RequiresAudit) details.Add("欄位稽核");
         if (field.Options.Count != 0)
             details.Add(string.Join("／", field.Options.Select(option =>
                 option.Value.ToString(CultureInfo.InvariantCulture) + " " + Escape(option.Label))));
