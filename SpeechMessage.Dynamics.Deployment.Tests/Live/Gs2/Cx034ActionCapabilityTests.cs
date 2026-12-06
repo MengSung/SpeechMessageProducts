@@ -2,7 +2,8 @@
 檔案整體說明
 目的與定位：唯讀核對 goodshepherd20 對 CX-034 F12 父 Action 的中繼資料與訊息表。
 主要流程：從固定部署組織及線 C 環境鎖取得唯讀 SDK 租約，讀既有 customapi、workflow 及 account
-註冊系統欄，並搜尋核定 F12 專用訊息的登錄狀態。只輸出形狀與筆數，不讀帳戶、案件、權限名冊或設定值。
+註冊系統欄，並逐一搜尋保留、建戶、確認、開始清理及完成清理五個父訊息和舊建戶別名的登錄狀態。
+只輸出形狀與筆數，不讀帳戶、案件、權限名冊或設定值。
 使用邊界與維護：不能以表欄的可建立旗標推定實際有效權限。事務、註冊及服務身分仍須各自取證。
 單次案例同步執行並由通用部署讀回 owner 釋放連線、組態與鎖，不修改、啟用、發布或嘗試呼叫目標訊息。
 */
@@ -59,8 +60,16 @@ internal sealed partial class Gs2ReadbackTestBase
                 }).ToArray()
             };
         }).ToArray();
-        var names = new[] { "F12CreateReservedAccount", "new_F12CreateReservedAccount",
-            "new_F12ReserveAccount", "new_F12ConfirmReservedAccount" };
+        // 原建戶別名與五個目前父訊息分開盤點，避免把未知清理訊息或同名舊工作流程視為已獲准的入口。
+        string[] names =
+        [
+            "F12CreateReservedAccount",
+            "new_F12ReserveAccount",
+            "new_F12CreateReservedAccount",
+            "new_F12ConfirmReservedAccount",
+            "new_F12BeginReservedCleanup",
+            "new_F12FinishReservedCleanup"
+        ];
         var messages = names.Select(name =>
         {
             cancellationToken.ThrowIfCancellationRequested();
