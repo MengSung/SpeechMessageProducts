@@ -20,7 +20,7 @@ using SpeechMessageProducts.GoodShepherd.Core.Leave;
 namespace SpeechMessageProducts.GoodShepherd2.Web.Leave;
 
 /// <summary>依內容拒絕一筆上傳，讓 HTTP 可區分空附件或超限，並將真正的檔案故障保留在共用通知邊界。</summary>
-public sealed class PrivateAttachmentContentException : IOException
+internal sealed class PrivateAttachmentContentException : IOException
 {
     /// <summary>由儲存層基於已讀長度建立固定訊息，訊息不含檔名、鍵或內容。</summary>
     internal PrivateAttachmentContentException(bool isTooLarge)
@@ -34,7 +34,7 @@ public sealed class PrivateAttachmentContentException : IOException
 }
 
 /// <summary>以每個附件獨立檔案實作私有儲存，實例只保存已驗證的根目錄及固定容量上限。</summary>
-public sealed class FileSystemPrivateAttachmentStore : IPrivateAttachmentStore
+internal sealed class FileSystemPrivateAttachmentStore : IPrivateAttachmentStore
 {
     /// <summary>預設每筆正式內容最多五 MiB。端點的傳輸上限與此檔案上限各自守住其邊界。</summary>
     public const int DefaultMaximumBytes = 5 * 1024 * 1024;
