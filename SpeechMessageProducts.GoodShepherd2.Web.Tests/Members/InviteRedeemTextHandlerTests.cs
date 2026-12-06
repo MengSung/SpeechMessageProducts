@@ -26,7 +26,7 @@ public sealed class InviteRedeemTextHandlerTests
     private const string Channel = "1234567890";
     private const string Code = "BCDE2345";
 
-    /// <summary>管理員邀請經 dispatcher 只交給管理員處理器，並等待其工作完整結束。</summary>
+    /// <summary>同一原事件經 dispatcher 帶入已驗事件 ID 及相同衍生作業，只交給管理員用途處理器並完整等待。</summary>
     [Fact]
     public async Task InviteRedeem_AdminPurpose_DelegatesToLaneA()
     {
@@ -36,7 +36,8 @@ public sealed class InviteRedeemTextHandlerTests
         var codes = new Mock<IInviteCodeService>(MockBehavior.Strict);
         var ids = new List<Guid>();
         codes.Setup(x => x.RedeemAsync(It.Is<InviteRedeemRequest>(request =>
-            request.Scope == scope && request.LineUserId == Subject && request.Code == Code), default))
+            request.Scope == scope && request.LineUserId == Subject && request.Code == Code &&
+            request.SourceWebhookEventId == "original-event"), default))
             .Callback<InviteRedeemRequest, CancellationToken>((request, _) => ids.Add(request.OperationId))
             .ReturnsAsync(receipt);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

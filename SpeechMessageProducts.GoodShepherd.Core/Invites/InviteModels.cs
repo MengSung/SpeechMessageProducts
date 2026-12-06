@@ -86,6 +86,12 @@ public sealed record IssuedInvite(Guid InviteId, string Code, DateTimeOffset Exp
 /// <param name="Code">使用者輸入的一次性明碼，僅在本次呼叫使用。</param>
 public sealed record InviteRedeemRequest(InviteScope Scope, string LineUserId, Guid OperationId, string Code)
 {
+    /// <summary>
+    /// 驗簽邊界確認的 LINE 原事件識別，供持久交易核對原來源和衍生作業。非 webhook 的既有呼叫可以不提供。
+    /// 此值只在當次伺服器命令流轉，不替代組織、教會、頻道或同案授權，也不進一般診斷。
+    /// </summary>
+    public string? SourceWebhookEventId { get; init; }
+
     /// <summary>只輸出型別名稱，避免日誌展開明碼或主體。</summary>
     public override string ToString() => nameof(InviteRedeemRequest);
 }

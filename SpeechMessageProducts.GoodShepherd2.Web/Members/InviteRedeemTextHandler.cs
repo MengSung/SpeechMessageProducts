@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：G1-7 教會 Channel 的唯一八碼文字入口，接收既有 ChurchMessageDispatcher 傳入的單次已驗事件。
-主要功能與流程：確認一對一文字的形狀，從權威來源取得教會與正式 Channel，再以穩定事件作業識別兌換。
+主要功能與流程：確認一對一文字的形狀，從權威來源取得教會與正式 Channel，再把驗簽原事件與衍生的穩定作業識別一併交給兌換權威。
 要求回執的範圍及主體相符，依已保存的用途委派給唯一處理器。拒絕的兌換不回傳邀請資訊。
 使用邊界與維護：本文只提供明碼。驗簽後的 Channel 與 LINE 識別仍須由解析器重驗教會範圍。
 兌換及下游均完整等待，取消不遺留子工作。服務與用途處理器由事件 DI scope 擁有，明碼、事件和
@@ -61,8 +61,11 @@ internal sealed class InviteRedeemTextHandler(
         // 事件識別只在原 Messaging Channel 的範圍內可重送，異教會或異 Channel 不得續辦原作業。
         var operation = DeterministicGuid.Create("gs2.member-invite.redeem.v1", verified.ChurchId,
             verified.ChannelId, envelope.ChannelId, envelope.WebhookEventId);
-        var redeemed = await codes.RedeemAsync(new InviteRedeemRequest(verified, subject, operation, code), cancellationToken)
-            .ConfigureAwait(false);
+        var request = new InviteRedeemRequest(verified, subject, operation, code)
+        {
+            SourceWebhookEventId = envelope.WebhookEventId
+        };
+        var redeemed = await codes.RedeemAsync(request, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         if (redeemed is null)
             return;
