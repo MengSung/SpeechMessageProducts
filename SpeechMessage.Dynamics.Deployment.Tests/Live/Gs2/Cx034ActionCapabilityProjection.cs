@@ -4,18 +4,23 @@
 主要流程：逐欄以穩定整數比對 F12 使用的公開參照值，只有同一份 OptionMetadata 的 1033
 標籤也精確吻合時才標為已核對。保留未知整數與型態，不把未知翻譯、顯示順位或任意文字
 當成語意依據。登錄識別只接受相同範圍、原文及非空正式 GUID，大小寫變體與歧義均另外標記。
-使用邊界與維護：本檔無 SDK 呼叫、寫入、檔案、角色或權限配置內容。回傳只含診斷常數和
+使用邊界與維護：純投影不呼叫 SDK、不配置角色或權限。測試只用合成 SDK 和本地暫存目錄。回傳只含診斷常數和
 正式 ID、數值。單次呼叫建立有界投影，不保存 SDK 標籤或資料列；沒有快取、背景資源或憑證。
 驗證：以合成 OptionMetadata 與登錄列注入錯型別、同值重複、翻譯漂移、別名和未探索值。
+七類取證案例使用各自擁有的合成 SDK 與暫存目錄，驗證正式鍵、精確父關聯、分頁與 SDK 錯誤，
+錯組織時禁止查元件及寫證據。測試在 finally 清理獨立目錄，不開啟 SDK 連線或呼叫實機入口。
 */
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.ServiceModel;
+using System.Text.Json;
+using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Metadata;
+using Microsoft.Xrm.Sdk.Organization;
 using Microsoft.Xrm.Sdk.Query;
 using SpeechMessage.Dynamics.Deployment.Schema;
 using Xunit;
@@ -287,5 +292,264 @@ public sealed class Cx034ActionCapabilityProjectionTests
         foreach (var (value, label, language) in options)
             metadata.OptionSet.Options.Add(new OptionMetadata(new Label(label, language), value));
         return metadata;
+    }
+}
+
+/// <summary>合成七類查詢與三個正式識別，封存檔與 SDK double 都由單次測試擁有。</summary>
+public sealed class Cx034F12ComponentInventoryTests
+{
+    private const string Reserve = "new_F12ReserveAccount";
+    private static readonly Guid ExpectedOrganization = new("ec4d281b-bbe7-f111-8cce-00155d007916");
+
+    /// <summary>五個父名稱及舊別名都要核對七類。子列只經指定父關聯，正常空值需有完整回應。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Captures_Only_Scoped_Components_And_Confirmed_Counts(bool present)
+    {
+        var sdk = new InventoryService(present ? "occupied" : "empty");
+        var directory = Directory.CreateTempSubdirectory("cx034-components-");
+        try
+        {
+            var verifier = new Gs2ReadbackTestBase(sdk, directory.FullName, default);
+            var path = verifier.CaptureF12ComponentInventory();
+            Assert.Equal("component-inventory.json", Path.GetFileName(path));
+            var text = File.ReadAllText(path);
+            using var document = JsonDocument.Parse(text);
+            var root = document.RootElement;
+            Assert.Equal(3, root.GetProperty("evidenceVersion").GetInt32());
+            var target = root.GetProperty("target");
+            Assert.Equal("goodshepherd20", target.GetProperty("organization").GetString());
+            Assert.Equal(ExpectedOrganization, target.GetProperty("organizationId").GetGuid());
+            Assert.Equal(ExpectedOrganization, target.GetProperty("whoAmIOrganizationId").GetGuid());
+            Assert.Equal("9.1.21.7", target.GetProperty("serverVersion").GetString());
+            Assert.NotEqual(Guid.Empty, target.GetProperty("observationId").GetGuid());
+            var components = root.GetProperty("components").EnumerateArray().ToArray();
+            Assert.Equal(7, components.Length);
+            Assert.Equal(42, sdk.Seen.Count);
+            Assert.Equal(3, sdk.IdentityRequests);
+            Assert.Equal(0, sdk.Writes);
+            Assert.Equal(!present, root.GetProperty("allNamesUnoccupied").GetBoolean());
+            Assert.All(components, component =>
+            {
+                Assert.True(component.GetProperty("complete").GetBoolean());
+                var counts = component.GetProperty("counts");
+                Assert.Equal(6, counts.EnumerateObject().Count());
+                Assert.Equal(present ? 1 : 0, counts.GetProperty(Reserve).GetInt32());
+                Assert.Equal(0, counts.GetProperty("F12CreateReservedAccount").GetInt32());
+            });
+            Assert.DoesNotContain(sdk.PrivateUserId.ToString("D"), text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(sdk.PrivateBusinessUnitId.ToString("D"), text, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>SDK 故障、分頁未盡、錯父參照、錯名及重複正式主鍵各有欠件，該筆一律沒有計數。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Faults_And_Malformed_Or_Incomplete_Results_Keep_Counts_Unknown(bool hasFaultDetail)
+    {
+        var sdk = new InventoryService(hasFaultDetail ? "uncertain" : "unclassified-fault");
+        var directory = Directory.CreateTempSubdirectory("cx034-components-");
+        try
+        {
+            var verifier = new Gs2ReadbackTestBase(sdk, directory.FullName, default);
+            var text = File.ReadAllText(verifier.CaptureF12ComponentInventory());
+            using var document = JsonDocument.Parse(text);
+            var root = document.RootElement;
+            Assert.False(root.GetProperty("allNamesUnoccupied").GetBoolean());
+            var components = root.GetProperty("components").EnumerateArray().ToDictionary(row => row.GetProperty("table").GetString()!);
+            Assert.Equal(7, components.Count);
+            Assert.Equal(42, sdk.Seen.Count);
+            Assert.All(components.Values, component =>
+            {
+                Assert.False(component.GetProperty("complete").GetBoolean());
+                Assert.Equal(JsonValueKind.Null, component.GetProperty("counts").GetProperty(Reserve).ValueKind);
+            });
+            Assert.Contains(hasFaultDetail ? "SdkFault" : "SdkFaultUnclassified", text, StringComparison.Ordinal);
+            Assert.Equal(hasFaultDetail, text.Contains("80041103", StringComparison.Ordinal));
+            Assert.Contains("PageIncomplete", text, StringComparison.Ordinal);
+            Assert.Contains("InvalidOrDuplicateRow", text, StringComparison.Ordinal);
+            Assert.Contains("MissingCollection", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("synthetic-private-fault", text, StringComparison.Ordinal);
+            Assert.Equal(0, sdk.Writes);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>錯複本、WhoAmI 比對失敗或伺服器版本不符時，應在查元件與產證據之前停止。</summary>
+    [Theory]
+    [InlineData("wrong-name")]
+    [InlineData("wrong-org")]
+    [InlineData("wrong-who")]
+    [InlineData("wrong-version")]
+    [InlineData("short-version")]
+    public void Rejects_Mismatched_Target_Before_Queries_Or_Evidence(string scenario)
+    {
+        var sdk = new InventoryService(scenario);
+        var directory = Directory.CreateTempSubdirectory("cx034-components-");
+        try
+        {
+            var verifier = new Gs2ReadbackTestBase(sdk, directory.FullName, default);
+            var error = Assert.ThrowsAny<Exception>(() => verifier.CaptureF12ComponentInventory());
+            Assert.Equal("F12 component inventory target identity", error.Message);
+            Assert.Empty(sdk.Seen);
+            Assert.Empty(directory.EnumerateFileSystemInfos());
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// 固定七個資料類別與公開 SDK 關聯，用合成正式鍵應答，意外的查詢、欄位或 SDK 動作會使測試失敗。
+    /// SDK double 無外部資源，僅在單次測試保留已觀察的表名及受限名稱。
+    /// </summary>
+    private sealed class InventoryService(string scenario) : SchemaMetadataTests.MetadataService
+    {
+        private static readonly string[] Names =
+        [
+            "F12CreateReservedAccount", Reserve, "new_F12CreateReservedAccount", "new_F12ConfirmReservedAccount",
+            "new_F12BeginReservedCleanup", "new_F12FinishReservedCleanup"
+        ];
+        private readonly Guid parentId = Guid.NewGuid();
+        internal HashSet<(string Table, string Name)> Seen { get; } = [];
+        internal Guid PrivateUserId { get; } = Guid.NewGuid();
+        internal Guid PrivateBusinessUnitId { get; } = Guid.NewGuid();
+        internal int IdentityRequests { get; private set; }
+
+        /// <summary>只答應三種已知識別，並注入錯複本、獨立 GUID 或不完整／不同版號。</summary>
+        public override OrganizationResponse Execute(OrganizationRequest request)
+        {
+            IdentityRequests++;
+            return request switch
+            {
+                RetrieveCurrentOrganizationRequest => new RetrieveCurrentOrganizationResponse
+                {
+                    Results =
+                    {
+                        ["Detail"] = new OrganizationDetail
+                        {
+                            UniqueName = scenario == "wrong-name" ? "construction" : "goodshepherd20",
+                            OrganizationId = scenario == "wrong-org" ? Guid.NewGuid() : ExpectedOrganization
+                        }
+                    }
+                },
+                WhoAmIRequest => new WhoAmIResponse
+                {
+                    Results =
+                    {
+                        ["OrganizationId"] = scenario == "wrong-who" ? Guid.NewGuid() : ExpectedOrganization,
+                        ["UserId"] = PrivateUserId,
+                        ["BusinessUnitId"] = PrivateBusinessUnitId
+                    }
+                },
+                RetrieveVersionRequest => new RetrieveVersionResponse
+                {
+                    Results = { ["Version"] = scenario switch { "wrong-version" => "9.2.21.7", "short-version" => "9.1", _ => "9.1.21.7" } }
+                },
+                _ => throw new InvalidOperationException("Unexpected readback SDK operation.")
+            };
+        }
+
+        /// <summary>獨立核對本表等值查詢或正式父關聯，並按案例注入 SDK 失敗、截斷及不合契約的回應。</summary>
+        public override EntityCollection RetrieveMultiple(QueryBase request)
+        {
+            var query = Assert.IsType<QueryExpression>(request);
+            Assert.Null(query.TopCount);
+            Assert.False(query.ColumnSet.AllColumns);
+            Assert.Equal(1, query.PageInfo.PageNumber);
+            Assert.Equal(100, query.PageInfo.Count);
+            Assert.False(query.PageInfo.ReturnTotalRecordCount);
+            Assert.False(query.Distinct);
+            Assert.Empty(query.Criteria.Filters);
+            var order = Assert.Single(query.Orders);
+            Assert.Equal(query.EntityName + "id", order.AttributeName);
+            Assert.Equal(OrderType.Ascending, order.OrderType);
+            var (parent, key, nameField) = query.EntityName switch
+            {
+                "sdkmessage" => ((string?)null, "name", "name"),
+                "workflow" or "customapi" => (null, "uniquename", "uniquename"),
+                "sdkmessagefilter" or "sdkmessageprocessingstep" => ("sdkmessage", "sdkmessageid", "name"),
+                "customapirequestparameter" or "customapiresponseproperty" => ("customapi", "customapiid", "uniquename"),
+                _ => throw new InvalidOperationException("Unexpected readback table.")
+            };
+            Assert.Equal(new[] { key, query.EntityName + "id" }.Order(), query.ColumnSet.Columns.Order());
+            ConditionExpression condition;
+            if (parent is null)
+            {
+                Assert.Empty(query.LinkEntities);
+                condition = Assert.Single(query.Criteria.Conditions);
+            }
+            else
+            {
+                Assert.Empty(query.Criteria.Conditions);
+                var link = Assert.Single(query.LinkEntities);
+                Assert.Equal(query.EntityName, link.LinkFromEntityName);
+                Assert.Equal(parent, link.LinkToEntityName);
+                Assert.Equal(key, link.LinkFromAttributeName);
+                Assert.Equal(key, link.LinkToAttributeName);
+                Assert.Equal(JoinOperator.Inner, link.JoinOperator);
+                Assert.Equal("parent", link.EntityAlias);
+                Assert.Empty(link.LinkEntities);
+                Assert.Empty(link.LinkCriteria.Filters);
+                Assert.Equal(new[] { key, nameField }.Order(), link.Columns.Columns.Order());
+                condition = Assert.Single(link.LinkCriteria.Conditions);
+            }
+
+            Assert.Equal(nameField, condition.AttributeName);
+            Assert.Equal(ConditionOperator.Equal, condition.Operator);
+            var name = Assert.IsType<string>(Assert.Single(condition.Values));
+            Assert.Contains(name, Names);
+            Assert.True(Seen.Add((query.EntityName, name)));
+            Assert.Equal(3, IdentityRequests);
+            if (name != Reserve || scenario == "empty") return new EntityCollection();
+
+            var row = new Entity(query.EntityName, Guid.NewGuid());
+            if (parent is null)
+            {
+                row[key] = name;
+            }
+            else
+            {
+                row[key] = new EntityReference(parent, parentId);
+                row["parent." + key] = new AliasedValue(parent, key, parentId);
+                row["parent." + nameField] = new AliasedValue(parent, nameField, name);
+            }
+
+            if (scenario == "occupied") return new EntityCollection([row]);
+
+            switch (query.EntityName)
+            {
+                case "sdkmessage":
+                    row[key] = name.ToLowerInvariant();
+                    break;
+                case "sdkmessagefilter":
+                    row[key] = new EntityReference("sdkmessage", Guid.NewGuid());
+                    break;
+                case "sdkmessageprocessingstep":
+                    return new EntityCollection { MoreRecords = true };
+                case "workflow":
+                    return new EntityCollection([row, row]);
+                case "customapi":
+                    return null!;
+                case "customapirequestparameter":
+                    row["parent." + nameField] = new AliasedValue("customapi", nameField, "new_ForeignAction");
+                    break;
+                case "customapiresponseproperty":
+                    if (scenario == "unclassified-fault") throw new FaultException("synthetic-private-fault");
+                    throw new FaultException<OrganizationServiceFault>(
+                        new() { ErrorCode = unchecked((int)0x80041103), Message = "synthetic-private-fault" }, "synthetic-private-fault");
+            }
+            return new EntityCollection([row]);
+        }
     }
 }

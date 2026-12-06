@@ -8,13 +8,20 @@
 使用邊界與維護：找到權限或外掛列仍不能證明可有效執行、同步事務或同一服務身分。
 新版回執引用舊欄位能力快照的 SHA-256，以單欄選項和精確組件讀回補足歷史回執。
 單次案例同步執行並由通用部署讀回 owner 釋放連線、組態與鎖，不修改、啟用、發布或嘗試呼叫目標訊息。
+第三版獨立保存正式組織識別和七類名稱。SDK 訊息／流程／Custom API 直接核對正式名，子元件
+沿固定外鍵驗證父名及父 ID。查詢單頁且有界，故障、錯關聯或尚有後頁追加固定診斷與未知計數。
+既有 owner 的單次租約、協作鎖及時限保護 V2/V3 固定測試複本，執行後由 owner 釋放 SDK、組態和鎖。
+結果只含正式組織 ID、版本、核定名稱、計數和安全錯誤分類，無背景工作、重試寫入或權限擴張。
 */
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.ServiceModel;
-using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Organization;
 using Microsoft.Xrm.Sdk.Query;
 using SpeechMessage.Dynamics.Deployment.Schema;
 using Xunit;
@@ -32,10 +39,194 @@ public sealed class Cx034ActionCapabilityTests
     [Fact]
     public void CaptureF12RegistrationCapability() =>
         Gs2ReadbackTestBase.Run("goodshepherd20", owner => Console.WriteLine(owner.CaptureF12RegistrationCapability()), "G1-7");
+
+    /// <summary>在同一固定組織與既有 G1-7 owner 的鎖內保存第三版七類占名唯讀證據。</summary>
+    [Fact]
+    public void CaptureF12ComponentInventory() =>
+        Gs2ReadbackTestBase.Run("goodshepherd20", owner => Console.WriteLine(owner.CaptureF12ComponentInventory()), "G1-7");
 }
 
 internal sealed partial class Gs2ReadbackTestBase
 {
+    /// <summary>
+    /// 保存第三版七類名稱查核。先在同一 SDK 租約核對目標，再以 42 個有界的獨立查詢建立一次性快照。
+    /// 只有表內六筆都有完整計數才標為完整，無法判明的計數以 null 保存。
+    /// </summary>
+    internal string CaptureF12ComponentInventory()
+    {
+        var target = ReadF12InventoryTarget();
+        var names = F12ParentActionDeployment.NamesToInspect();
+        F12ComponentScope[] scopes =
+        [
+            new("sdkmessage", "name"),
+            new("sdkmessagefilter", "name", "sdkmessage", "sdkmessageid"),
+            new("sdkmessageprocessingstep", "name", "sdkmessage", "sdkmessageid"),
+            new("workflow", "uniquename"),
+            new("customapi", "uniquename"),
+            new("customapirequestparameter", "uniquename", "customapi", "customapiid"),
+            new("customapiresponseproperty", "uniquename", "customapi", "customapiid")
+        ];
+
+        var components = scopes.Select(scope =>
+        {
+            var results = names.Select(name => ReadF12ComponentCount(scope, name)).ToArray();
+            var counts = results.ToDictionary(result => result.Name, result => result.Count, StringComparer.Ordinal);
+            return new
+            {
+                scope.Table,
+                Complete = results.All(result => result.Count.HasValue),
+                Counts = counts,
+                Issues = results.Where(result => !result.Count.HasValue).Select(result =>
+                    new { result.Name, result.State, result.SdkFaultCode }).ToArray()
+            };
+        }).ToArray();
+
+        cancellationToken.ThrowIfCancellationRequested();
+        var directory = Path.Combine(artifactRoot, "cx034-component-inventory-" + target.ObservationId.ToString("N"));
+        Directory.CreateDirectory(directory);
+        return SchemaFiles.WriteNew(directory, "component-inventory.json", new
+        {
+            EvidenceVersion = 3,
+            Target = target,
+            ObservedUtc = DateTimeOffset.UtcNow,
+            Components = components,
+            AllNamesUnoccupied = components.All(component => component.Complete && component.Counts.Values.All(count => count == 0)),
+            ExecutePrivilegeProven = false,
+            SynchronousTransactionProven = false,
+        });
+    }
+
+    /// <summary>
+    /// 先比對伺服器正式名稱、組織 GUID、獨立 WhoAmI 組織 GUID 與完整 9.1 版號。
+    /// 任何缺值或不一致都在查元件前停止，WhoAmI 的使用者及營業單位不進入投影。
+    /// </summary>
+    private F12InventoryTarget ReadF12InventoryTarget()
+    {
+        const string invalidTarget = "F12 component inventory target identity";
+        var expectedId = F12ParentActionDeployment.Candidate().OrganizationId;
+        cancellationToken.ThrowIfCancellationRequested();
+        var current = service.Execute(new RetrieveCurrentOrganizationRequest()) as RetrieveCurrentOrganizationResponse;
+        cancellationToken.ThrowIfCancellationRequested();
+        if (current is null || !current.Results.TryGetValue("Detail", out var detail) ||
+            detail is not OrganizationDetail { UniqueName: OrganizationName, OrganizationId: var organizationId } ||
+            organizationId != expectedId)
+            throw new ReadbackFailure(invalidTarget);
+
+        var who = service.Execute(new WhoAmIRequest()) as WhoAmIResponse;
+        cancellationToken.ThrowIfCancellationRequested();
+        if (who is null || !who.Results.TryGetValue("OrganizationId", out var whoValue) ||
+            whoValue is not Guid whoId || whoId != organizationId)
+            throw new ReadbackFailure(invalidTarget);
+
+        var server = service.Execute(new RetrieveVersionRequest()) as RetrieveVersionResponse;
+        cancellationToken.ThrowIfCancellationRequested();
+        if (server is null || !server.Results.TryGetValue("Version", out var versionValue) ||
+            versionValue is not string { Length: <= 32 } rawVersion || !Version.TryParse(rawVersion, out var version) ||
+            version is not { Major: 9, Minor: 1, Build: >= 0, Revision: >= 0 })
+            throw new ReadbackFailure(invalidTarget);
+
+        return new(OrganizationName, organizationId, whoId, version.ToString(), Guid.NewGuid());
+    }
+
+    /// <summary>
+    /// 本表用正式名稱作等值條件，從屬表只沿指定的正式父 lookup。固定取第一頁，
+    /// 超出上限、尚有後頁、回應不完整或伺服器回傳錯關聯時一律保留未知。
+    /// </summary>
+    private F12ComponentCount ReadF12ComponentCount(F12ComponentScope scope, string name)
+    {
+        const int pageSize = 100;
+        const string parentAlias = "parent";
+        var primaryId = scope.Table + "id";
+        var query = new QueryExpression(scope.Table)
+        {
+            ColumnSet = new ColumnSet(primaryId, scope.ParentKey ?? scope.NameField),
+            PageInfo = new PagingInfo { PageNumber = 1, Count = pageSize },
+        };
+        query.AddOrder(primaryId, OrderType.Ascending);
+        if (scope.ParentTable is { } parentTable && scope.ParentKey is { } parentKey)
+        {
+            var link = query.AddLink(parentTable, parentKey, parentKey, JoinOperator.Inner);
+            link.EntityAlias = parentAlias;
+            link.Columns = new ColumnSet(parentKey, scope.NameField);
+            link.LinkCriteria.AddCondition(scope.NameField, ConditionOperator.Equal, name);
+        }
+        else
+        {
+            query.Criteria.AddCondition(scope.NameField, ConditionOperator.Equal, name);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        EntityCollection? rows;
+        try
+        {
+            rows = service.RetrieveMultiple(query);
+        }
+        catch (FaultException<OrganizationServiceFault> failure) when (failure.Detail is not null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var code = FormattableString.Invariant($"{unchecked((uint)failure.Detail.ErrorCode):X8}");
+            return new(name, null, "SdkFault", code);
+        }
+        catch (FaultException)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return new(name, null, "SdkFaultUnclassified");
+        }
+        catch (Exception failure) when (failure is CommunicationException or TimeoutException)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return new(name, null, "TransportFailure");
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (rows?.Entities is not { } entities)
+            return new(name, null, "MissingCollection");
+        if (rows.MoreRecords || !string.IsNullOrEmpty(rows.PagingCookie) || entities.Count > pageSize)
+            return new(name, null, "PageIncomplete");
+        if (!string.IsNullOrEmpty(rows.EntityName) && rows.EntityName != scope.Table)
+            return new(name, null, "InvalidCollection");
+
+        var seen = new HashSet<Guid>();
+        foreach (var row in entities)
+        {
+            if (row is null || row.LogicalName != scope.Table || row.Id == Guid.Empty || !seen.Add(row.Id) ||
+                !MatchesF12ComponentScope(row, scope, name, parentAlias))
+                return new(name, null, "InvalidOrDuplicateRow");
+        }
+
+        return new(name, entities.Count, "Observed");
+    }
+
+    /// <summary>
+    /// 以大小寫精確的名稱核對 SDK 的等值結果。從屬列還須核對父別名的欄位身分，
+    /// 並確認父正式鍵等於子列 lookup，避免把錯父或顯示名稱當作占名。
+    /// </summary>
+    private static bool MatchesF12ComponentScope(Entity row, F12ComponentScope scope, string name, string parentAlias)
+    {
+        if (scope.ParentTable is not { } table || scope.ParentKey is not { } key)
+            return row.Attributes.TryGetValue(scope.NameField, out var directName) && directName is string text && text == name;
+
+        return row.Attributes.TryGetValue(key, out var rawReference) &&
+            rawReference is EntityReference { Id: var targetId, LogicalName: var targetTable } &&
+            targetId != Guid.Empty && targetTable == table &&
+            row.Attributes.TryGetValue(parentAlias + "." + key, out var rawParentId) &&
+            rawParentId is AliasedValue { EntityLogicalName: var idTable, AttributeLogicalName: var idField, Value: Guid parentId } &&
+            idTable == table && idField == key && parentId == targetId &&
+            row.Attributes.TryGetValue(parentAlias + "." + scope.NameField, out var rawParentName) &&
+            rawParentName is AliasedValue { EntityLogicalName: var nameTable, AttributeLogicalName: var nameField, Value: string parentName } &&
+            nameTable == table && nameField == scope.NameField && parentName == name;
+    }
+
+    /// <summary>只保存三個 SDK 回覆核對過的固定複本、完整版本和本次取證識別。</summary>
+    private sealed record F12InventoryTarget(string Organization, Guid OrganizationId, Guid WhoAmIOrganizationId,
+        string ServerVersion, Guid ObservationId);
+
+    /// <summary>固定組件的表身分和名稱欄位，只有子表才提供正式父表與 lookup 欄位。</summary>
+    private sealed record F12ComponentScope(string Table, string NameField, string? ParentTable = null, string? ParentKey = null);
+
+    /// <summary>只有足以核對整頁的已知結果公開計數。診斷僅保留固定名稱、狀態和 SDK 數字代碼。</summary>
+    private sealed record F12ComponentCount(string Name, int? Count, string State, string? SdkFaultCode = null);
+
     /// <summary>保存正式欄位選項及已登錄 Action 識別，執行權限、外掛能力和寫入保持待驗。</summary>
     internal string CaptureF12RegistrationCapability()
     {
