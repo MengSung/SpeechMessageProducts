@@ -9,7 +9,8 @@ F9 建案前以草稿列版本保留唯一一次建立資格，建案後再以�
 管理清單用同次查詢聯結原 F9 單，驗證雙向關聯及教會後才解讀審核狀態。退回與已過期的原單移出待審。
 原單明確核准而草稿仍為審核中時，保留該筆供對帳。無原單或原單超過受理期限也保留待對帳。
 換綁提醒只以原草稿持久保存的唯一候選定位原 Contact。明選頁以原 F9、原草稿及正式候選讀回，回應只交所需的人名、電話末碼及列版本。
-全程不投影憑證摘要、卡片或審核收件人。
+明選的交易候選保存所選會友或明示新建、審核人與前置草稿版次，保留原作業與 Channel。
+同案重送只回原選擇版次。更新僅能由另具即時授權與配發守門的 transaction owner 提交。本類不投影卡片憑證。
 使用邊界與維護：呼叫端必須在同一已驗組織的短期租約內重驗教會、Channel 和已核身的
 主體。本類只借用 SDK，呼叫端等候同步操作返回後歸還租約。本類不持有跨請求資料或背景程序。輸入只供
 該次處理及草稿保留使用。資料庫明確拒絕重複鍵時，只以同一業務鍵讀回一次並完整核對原作業。
@@ -53,6 +54,16 @@ internal sealed record RegistrationSelectionCandidate(Guid Id, string Name, stri
 
 /// <summary>已核對原 F9 的明選快照。版本保持字串以免跨 JavaScript 時損失精度。</summary>
 internal sealed record RegistrationSelectionSnapshot(string DraftVersion, IReadOnlyList<RegistrationSelectionCandidate> Candidates);
+
+/// <summary>
+/// 同一次原案讀回的受限明選寫入候選。只供核對審核權限與配發的交易 owner，不能直接回 HTTP。
+/// </summary>
+internal sealed record RegistrationSelectionWrite(Guid DraftId, Guid OperationId, string ApprovalVersion,
+    long SelectionVersion, UpdateRequest? DraftUpdate)
+{
+    /// <summary>診斷不展開草稿更新的原資料。</summary>
+    public override string ToString() => nameof(RegistrationSelectionWrite);
+}
 
 /// <summary>已授權租約內的草稿持久操作，確認正式草稿及其 F9 審核事件的關聯。</summary>
 internal static class D365RegistrationDraftStore
@@ -333,6 +344,13 @@ internal static class D365RegistrationDraftStore
     /// 投影完成後再讀原案列版本，任何漂移都拒絕發出可明選的快照。
     /// </summary>
     internal static RegistrationSelectionSnapshot? ReadSelection(IOrganizationService service, InviteScope scope,
+        Guid approvalId, DateTimeOffset now, CancellationToken ct) =>
+        ReadSelectionCase(service, scope, approvalId, now, ct)?.Snapshot;
+
+    /// <summary>
+    /// 同一次 SDK 借用內讀可明選的原案。保留正式列版本供條件提交，但不把交易前投影當成授權鎖。
+    /// </summary>
+    private static SelectionCase? ReadSelectionCase(IOrganizationService service, InviteScope scope,
         Guid approvalId, DateTimeOffset now, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -372,7 +390,42 @@ internal static class D365RegistrationDraftStore
         if (candidates is null || RetrieveSelectionRow(service, EntityName, draftId, ct, "versionnumber")?.RowVersion != version ||
             RetrieveSelectionRow(service, ApprovalEntity, approvalId, ct, "versionnumber")?.RowVersion != approvalVersion)
             return null;
-        return new RegistrationSelectionSnapshot(version, candidates);
+        return new SelectionCase(draftId, approvalVersion, payload, new RegistrationSelectionSnapshot(version, candidates));
+    }
+
+    /// <summary>
+    /// 以經會友候選及雙向原案核對的草稿列版本準備明選 CAS。選擇建立於前置正式列版本，
+    /// 後續更版須重新取得版次。同案、同審核人與同選擇的重送返回原版次且不再更新。
+    /// 呼叫端必須在提交交易重驗 F8、審核人綁定及現行配發。此方法只借用 SDK 讀取，不執行寫入。
+    /// </summary>
+    internal static RegistrationSelectionWrite? PrepareSelectionWrite(IOrganizationService service, InviteScope scope,
+        Guid approvalId, Guid reviewerId, long expectedVersion, Guid? contactId, bool createNew, DateTimeOffset now,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (reviewerId == Guid.Empty || expectedVersion <= 0 || contactId == Guid.Empty ||
+            createNew == contactId.HasValue ||
+            ReadSelectionCase(service, scope, approvalId, now, ct) is not { } original ||
+            contactId is Guid selected && !original.Snapshot.Candidates.Any(candidate => candidate.Id == selected))
+            return null;
+
+        var selection = new DraftSelection(reviewerId, expectedVersion, contactId, createNew);
+        if (original.Payload.Selection == selection)
+            return new RegistrationSelectionWrite(original.DraftId, original.Payload.OperationId,
+                original.ApprovalVersion, expectedVersion, null);
+
+        var originalVersion = expectedVersion.ToString(CultureInfo.InvariantCulture);
+        if (original.Snapshot.DraftVersion != originalVersion ||
+            original.Payload.Selection is { Version: var previous } && previous >= expectedVersion)
+            return null;
+
+        var json = JsonSerializer.Serialize(original.Payload with { Selection = selection });
+        if (json.Length > MaximumPayloadLength)
+            throw InvalidDraft();
+        var draft = new Entity(EntityName, original.DraftId) { RowVersion = originalVersion, ["new_payload"] = json };
+        var update = new UpdateRequest { Target = draft, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches };
+        return new RegistrationSelectionWrite(original.DraftId, original.Payload.OperationId,
+            original.ApprovalVersion, expectedVersion, update);
     }
 
     /// <summary>只取原候選且位於同一教會的有效會友。拒絕截斷、轉籍、重複或名冊範圍變動。</summary>
@@ -554,7 +607,9 @@ internal static class D365RegistrationDraftStore
         DraftPayload? payload;
         try { payload = JsonSerializer.Deserialize<DraftPayload>(json, PayloadReadOptions); }
         catch (JsonException) { throw InvalidDraft(); }
-        if (payload is not { Version: 1 } || payload.ChannelId == Guid.Empty || payload.OperationId == Guid.Empty)
+        if (payload is not { Version: 1 } || payload.ChannelId == Guid.Empty || payload.OperationId == Guid.Empty ||
+            payload.Selection is { } selection && (selection.ReviewerId == Guid.Empty || selection.Version <= 0 ||
+                selection.ContactId == Guid.Empty || selection.CreateNew == selection.ContactId.HasValue))
             throw InvalidDraft();
         return payload;
     }
@@ -565,9 +620,17 @@ internal static class D365RegistrationDraftStore
     /// <summary>單一草稿欄位的版本化文件，只在既有 D365 草稿權限與保留範圍內保存。</summary>
     private sealed record DraftPayload(int Version, Guid ChannelId, Guid OperationId, string Name, string Phone,
         Guid[] CandidateContactIds,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ApprovalCreateReserved = false)
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ApprovalCreateReserved = false,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DraftSelection? Selection = null)
     {
         /// <summary>診斷只顯示型別名稱，避免輸出原始草稿內容。</summary>
         public override string ToString() => nameof(DraftPayload);
     }
+
+    /// <summary>同次資料讀回的正式案件及候選，只在草稿更新候選形成前保留，不供外部序列化。</summary>
+    private sealed record SelectionCase(Guid DraftId, string ApprovalVersion, DraftPayload Payload,
+        RegistrationSelectionSnapshot Snapshot);
+
+    /// <summary>保存在原草稿的明選最小資料。前置版本由草稿權威提供，審核人由 LIFF 驗證。</summary>
+    private sealed record DraftSelection(Guid ReviewerId, long Version, Guid? ContactId, bool CreateNew);
 }

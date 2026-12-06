@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Http;
 using Moq;
 using Line.Messaging;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using SpeechMessageProducts.GoodShepherd.Core.Invites;
 using SpeechMessage.Access;
@@ -63,11 +64,14 @@ public sealed class RegistrationApprovalSelectionTests
     [InlineData(2, "other-channel")]
     [InlineData(2, "foreign-member")]
     [InlineData(2, "changed-version")]
+    [InlineData(2, "approval-version")]
     public void LiffSelection_ReadsOnlyOriginalCaseAndCandidates(int count, string scenario)
     {
         var scope = new InviteScope(Guid.NewGuid(), Guid.NewGuid());
         var approval = Guid.NewGuid();
         var draft = Guid.NewGuid();
+        var operation = Guid.NewGuid();
+        var reviewer = Guid.NewGuid();
         var candidateIds = Enumerable.Range(0, count).Select(_ => Guid.NewGuid()).ToArray();
         var draftRow = new Entity("new_memberdraft", draft)
         {
@@ -80,7 +84,7 @@ public sealed class RegistrationApprovalSelectionTests
             ["new_payload"] = System.Text.Json.JsonSerializer.Serialize(new
             {
                 Version = 1, ChannelId = scenario == "other-channel" ? Guid.NewGuid() : scope.ChannelId,
-                OperationId = Guid.NewGuid(), Name = "合成申請者", Phone = "0900000000", CandidateContactIds = candidateIds
+                OperationId = operation, Name = "合成申請者", Phone = "0900000000", CandidateContactIds = candidateIds
             })
         };
         var original = new Entity("new_approval", approval)
@@ -96,7 +100,9 @@ public sealed class RegistrationApprovalSelectionTests
             ["new_status"] = new OptionSetValue(100000000)
         };
         var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
-        sdk.Setup(x => x.Retrieve("new_approval", approval, It.IsAny<ColumnSet>())).Returns(original);
+        sdk.Setup(x => x.Retrieve("new_approval", approval, It.IsAny<ColumnSet>())).Returns<string, Guid, ColumnSet>(
+            (_, _, columns) => columns.Columns.Count == 1 && scenario == "approval-version"
+                ? new Entity("new_approval", approval) { RowVersion = "13" } : original);
         sdk.Setup(x => x.Retrieve("new_memberdraft", draft, It.IsAny<ColumnSet>())).Returns<string, Guid, ColumnSet>(
             (_, _, columns) => columns.Columns.Count == 1 && scenario == "changed-version"
                 ? new Entity("new_memberdraft", draft) { RowVersion = "18" } : draftRow);
@@ -116,9 +122,13 @@ public sealed class RegistrationApprovalSelectionTests
         });
 
         var result = D365RegistrationDraftStore.ReadSelection(sdk.Object, scope, approval, Now, default);
+        Guid? choice = count == 0 ? null : candidateIds[^1];
+        var planned = D365RegistrationDraftStore.PrepareSelectionWrite(sdk.Object, scope, approval, reviewer,
+            17, choice, count == 0, Now, default);
         if (scenario != "valid")
         {
             Assert.Null(result);
+            Assert.Null(planned);
             return;
         }
 
@@ -127,6 +137,52 @@ public sealed class RegistrationApprovalSelectionTests
         Assert.Equal(candidateIds, result.Candidates.Select(candidate => candidate.Id));
         Assert.All(result.Candidates, candidate => Assert.Equal("001", candidate.PhoneSuffix));
         if (count == 0) sdk.Verify(x => x.RetrieveMultiple(It.IsAny<QueryBase>()), Times.Never());
+        Assert.NotNull(planned);
+        Assert.Equal(draft, planned.DraftId);
+        Assert.Equal(operation, planned.OperationId);
+        Assert.Equal("12", planned.ApprovalVersion);
+        Assert.Equal(17, planned.SelectionVersion);
+        var patch = Assert.IsType<UpdateRequest>(planned.DraftUpdate);
+        Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, patch.ConcurrencyBehavior);
+        Assert.Equal("17", patch.Target.RowVersion);
+        Assert.Equal(draft, patch.Target.Id);
+        Assert.Equal("new_payload", Assert.Single(patch.Target.Attributes).Key);
+        using var document = System.Text.Json.JsonDocument.Parse(patch.Target.GetAttributeValue<string>("new_payload"));
+        var json = document.RootElement;
+        Assert.Equal(operation, json.GetProperty("OperationId").GetGuid());
+        Assert.Equal(scope.ChannelId, json.GetProperty("ChannelId").GetGuid());
+        var selected = json.GetProperty("Selection");
+        Assert.Equal(reviewer, selected.GetProperty("ReviewerId").GetGuid());
+        Assert.Equal(17, selected.GetProperty("Version").GetInt64());
+        Assert.Equal(count == 0, selected.GetProperty("CreateNew").GetBoolean());
+        Assert.Equal(choice, selected.GetProperty("ContactId").ValueKind == System.Text.Json.JsonValueKind.Null
+            ? (Guid?)null : selected.GetProperty("ContactId").GetGuid());
+        Assert.Null(D365RegistrationDraftStore.PrepareSelectionWrite(sdk.Object, scope, approval, reviewer,
+            16, choice, count == 0, Now, default));
+        Assert.Null(D365RegistrationDraftStore.PrepareSelectionWrite(sdk.Object, scope, approval, reviewer,
+            17, Guid.NewGuid(), false, Now, default));
+
+        draftRow["new_payload"] = patch.Target.GetAttributeValue<string>("new_payload");
+        draftRow.RowVersion = "18";
+        var replay = D365RegistrationDraftStore.PrepareSelectionWrite(sdk.Object, scope, approval, reviewer,
+            17, choice, count == 0, Now, default);
+        Assert.NotNull(replay);
+        Assert.Equal(17, replay.SelectionVersion);
+        Assert.Null(replay.DraftUpdate);
+        Assert.Null(D365RegistrationDraftStore.PrepareSelectionWrite(sdk.Object, scope, approval, Guid.NewGuid(),
+            17, choice, count == 0, Now, default));
+        if (count == 2)
+        {
+            var changed = D365RegistrationDraftStore.PrepareSelectionWrite(sdk.Object, scope, approval, reviewer,
+                18, candidateIds[0], false, Now, default);
+            Assert.NotNull(changed);
+            Assert.Equal("18", changed.DraftUpdate?.Target.RowVersion);
+            Assert.Equal(18, changed.SelectionVersion);
+            draftRow["new_payload"] = changed.DraftUpdate!.Target.GetAttributeValue<string>("new_payload");
+            draftRow.RowVersion = "19";
+            Assert.Null(D365RegistrationDraftStore.PrepareSelectionWrite(sdk.Object, scope, approval, reviewer,
+                17, choice, false, Now, default));
+        }
     }
 
     /// <summary>透過產品掛載入口驗證固定 F9 位置與 POST 方法，避免選人功能只存在合成交易內。</summary>
