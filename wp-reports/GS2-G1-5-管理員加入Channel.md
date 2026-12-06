@@ -2,7 +2,7 @@
 
 ## 第一輪結案（05 §2）
 
-2026-12-06 14:47 Asia/Taipei (UTC+08:00)｜狀態：自動測試通過（實機待補）。01A 六項具名邀請案例在 Core 雙目標各 6／6。同 Channel 兩教會以真實 Kestrel 與合成權威回執並行驗證，B 錯案讀回被拒，原邀請重播只接正確教會的原宮格。Web 定向 39／39，Release 建置零錯誤，32 組 13,688 項測試全過且兩個核定 LocalDB 零殘留。受測版 `d7d7f887ff65865ce78af0b1152c5d621f4ce370`，回執 `C:/ProgramData/SpeechMessage/evidence/gs2/G1-1/lane-a-resume-20261206-125348/g15-r1/full-verification.json`，SHA-256 `7E73CAEB6FDE44AD55DC0DB78CBD227979767E969F1906DCF4D046C04981E353`。
+2026-12-06 15:25 Asia/Taipei (UTC+08:00)｜狀態：自動測試通過（實機待補）。01A 六項具名邀請案例在 Core 雙目標各 6／6。同 Channel 兩教會以真實 Kestrel 與合成權威回執並行驗證，B 錯案讀回被拒，原邀請重播只接正確教會的原宮格。Web 定向 39／39。Release 完整方案 32 組 13,688 項全過，建置 0 錯誤、68 警告，兩個核定 LocalDB 零殘留。測試基底 $tested，TRX 摘要 $gatePath，SHA-256 $gateHash。
 
 ### D365 結構讀回
 

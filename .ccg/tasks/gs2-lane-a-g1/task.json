@@ -1,13 +1,13 @@
 {
   "id": "gs2-lane-a-g1",
   "title": "好牧人 2.0 G1 線 A",
-  "status": "in_progress",
+  "status": "completed",
   "complexity": "L",
   "risk": "high",
   "domain": "backend",
-  "currentPhase": "implementation",
+  "currentPhase": "completed",
   "reviewStatus": "外部雙模型審查因供應商額度不足未完成。平台審核授權與付款結果的外部安全審查待補。",
-  "nextAction": "依 05 完成 G1 第一輪後續接 G2-5。CX-026 已發布讀回。CX-024 正式權威同交易、T00、T01 QR、銀行書面、實機及外審依第二輪清冊繼續。",
+  "nextAction": "G1 五包已第一輪結案。正式兌換同交易、T00、QR、銀行書面、手機及外部安全審查列第二輪待補。",
   "createdAt": "2026-12-03T11:26:33Z",
   "branch": "gs2/lane-a"
 }
