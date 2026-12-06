@@ -70,13 +70,27 @@ internal static class LaneBComposition
         T01SiteProbe.AddIfEnabled(builder);
         if (builder.Services.Any(item => item.ServiceType == typeof(ICheckInEventAuthority)) &&
             builder.Services.Any(item => item.ServiceType == typeof(IAttendanceWriter)) &&
-            builder.Services.Any(item => item.ServiceType == typeof(ICheckInReplySender)) &&
             builder.Services.Any(item => item.ServiceType == typeof(IChurchClock)))
         {
-            builder.Services.TryAddScoped<CheckInService>();
-            builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<IChurchMessageHandler, CheckInHandler>());
-        }
-        builder.Services.AddOptions<MenuSetBudgetOptions>()
+            if (builder.Services.Any(item => item.ServiceType == typeof(IChannelCredentialSource)))
+            {
+                builder.Services.TryAddKeyedSingleton(CheckInLineReplySender.TransportKey, (_, _) => new SocketsHttpHandler
+                {
+                    UseCookies = false,
+                    AllowAutoRedirect = false,
+                    ConnectTimeout = TimeSpan.FromSeconds(5),
+                    PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+                    MaxConnectionsPerServer = 16
+                });
+                builder.Services.TryAddScoped<ICheckInReplySender, CheckInLineReplySender>();
+            }
+
+            if (builder.Services.Any(item => item.ServiceType == typeof(ICheckInReplySender)))
+            {
+                builder.Services.TryAddScoped<CheckInService>();
+                builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<IChurchMessageHandler, CheckInHandler>());
+            }
+        }        builder.Services.AddOptions<MenuSetBudgetOptions>()
             .BindConfiguration(MenuSetBudgetOptions.SectionName)
             .Validate(options => options.IsValid(), "GoodShepherd2 Lane B menu budget settings are invalid.")
             .ValidateOnStart();

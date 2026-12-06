@@ -1,0 +1,59 @@
+/*
+檔案整體說明
+目的與定位：G2-1 已授權簽到事件的單次 LINE Reply owner，將明確聚會選項及固定結果送回原事件。
+主要功能與流程：Prompt 使用三個 Quick Reply postback，分別選主日、小組與禱告會。
+結果訊息只回固定簽到成功、已回報或無小組提示。傳輸只使用原事件 Channel 及 ReplyToken。
+使用邊界與維護：Credential source、Host lifetime、transport 由 Host DI 擁有，處理器只借用。
+每筆建立有限生命的 SDK lease，連結 request cancellation 及 Host stopping，完整 await 返回後 Dispose。
+缺憑證、取消與傳輸錯誤保留原始拒絕／例外；不轉 Push、不重送、不存 token 或使用者狀態。
+合成 HTTP 測試逐請求驗 Channel、原 ReplyToken 及 Quick Reply，傳輸一律攔截不連外。
+*/
+using Line.Messaging;
+using LineMessagingProcessor.AspNetCore.Webhooks;
+using LineMessagingProcessor.Core;
+using LineMessagingProcessor.Core.ChannelPool;
+
+namespace SpeechMessageProducts.GoodShepherd2.Web.Daily;
+
+/// <summary>將已驗事件的固定簽到狀態轉為單次 Reply，不呼叫 push 或額度服務。</summary>
+internal sealed class CheckInLineReplySender(IChannelCredentialSource credentials, IHostApplicationLifetime lifetime,
+    [FromKeyedServices("GoodShepherd2.CheckInReply")] SocketsHttpHandler transport) : ICheckInReplySender
+{
+    /// <summary>由 Host 唯一持有的簽到連線池識別，與佈告及宮格各自排空。</summary>
+    internal const string TransportKey = "GoodShepherd2.CheckInReply";
+
+    private static readonly QuickReply Prompt = new(
+    [
+        new QuickReplyButtonObject(new PostbackTemplateAction("主日出席", "action=attend-sunday")),
+        new QuickReplyButtonObject(new PostbackTemplateAction("小組出席", "action=attend-small-group")),
+        new QuickReplyButtonObject(new PostbackTemplateAction("禱告會出席", "action=attend-prayer"))
+    ]);
+
+    /// <summary>使用原事件的驗簽 Channel、一次性 token 及分區憑證。每次訊息候選只屬本次呼叫。</summary>
+    public async ValueTask SendAsync(WebhookEnvelope envelope, CheckInMember member, CheckInReply reply,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(envelope);
+        ArgumentNullException.ThrowIfNull(member);
+        ct.ThrowIfCancellationRequested();
+        if (envelope.ReplyToken is not { Length: > 0 } replyToken ||
+            member.Scope.OrganizationId == Guid.Empty || member.Scope.ChurchId == Guid.Empty || member.ContactId == Guid.Empty)
+            throw new InvalidOperationException("出席 Reply 範圍缺漏。");
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(ct, lifetime.ApplicationStopping);
+        operation.Token.ThrowIfCancellationRequested();
+        if (!credentials.TryGetCredential(envelope.ChannelId, out var credential) || credential is null)
+            throw new InvalidOperationException("找不到已驗 Channel 的 Reply 憑證。");
+
+        var message = reply switch
+        {
+            CheckInReply.Prompt => new TextMessage("請選擇聚會", Prompt),
+            CheckInReply.Recorded => new TextMessage("本週出席已記錄。"),
+            CheckInReply.AlreadyRecorded => new TextMessage("本週已回報。"),
+            CheckInReply.NoGroup => new TextMessage("目前沒有可用的小組資料，請聯絡小組長。"),
+            _ => throw new ArgumentOutOfRangeException(nameof(reply))
+        };
+
+        using var lease = LineMessagingClientLease.OpenForHost(credential, transport, operation.Token);
+        await lease.Client.ReplyMessageAsync(replyToken, [message]).ConfigureAwait(false);
+    }
+}
