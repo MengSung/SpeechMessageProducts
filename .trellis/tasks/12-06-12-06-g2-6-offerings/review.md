@@ -22,3 +22,5 @@
 - 待補：同交易 Prepared、持久商店、權威幣別與正式讀回待交接；Unknown 始終只查原單。
 
 整合基底候選 785600f05 Release 建置 0 錯誤。全方案串行 32 組，共 14,400 通過、0 失敗、0 略過。完整日誌 SHA-256 462E15E1379442C4C9C6E383E8CB3A1A0EE68C64295816B52360BFEF97563C78。核准 LocalDB 測試後的 GS2／EInvoice 及衍生庫總數 0。M2 完整模擬尚待線 C。
+
+2026-12-06 21:08 Asia/Taipei (UTC+08:00)｜M2 第一輪模擬報告 e3682419fa3f9e9aac0ec16740bf9601f47e8178 已核對，無未修阻擋缺陷，彩排結果待判定。程式候選 ca138e3472332a6e909a33c6ba5367e4997d5bb9，整合起點 9f92d977c8fb6f6571bc67e072d399607602fbe0。Release 全方案 32 組 14977 項通過，零失敗、零略過，LocalDB 前後零殘留。測試日誌 SHA-256 D803CEBD962C2B1994CB6D378A404696265A9C62FA74462A3E2D593FC7D03FC9。本次報告、任務紀錄及進度欄位變更沿用此程式結果。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G2-6/gate-ca138e347。 外部雙模型審查因供應商額度不足未完成。
