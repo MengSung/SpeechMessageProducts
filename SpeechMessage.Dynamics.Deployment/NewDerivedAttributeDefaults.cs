@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：FS本計畫新欄位的三個伺服器衍生名稱欄預期增量；只處理account的
 new_istenantname、new_istesttenantname、new_channelslotname，另處理 G2 既有表新選項的名稱欄與
-Contact 查閱的名稱、讀音欄，以及 CR-A-008 試用階段的名稱欄。不接觸 SDK 或 D365 寫入。
+Contact 與 G3 Account 查閱各自的名稱及讀音欄，以及 CR-A-008 試用階段的名稱欄。不接觸 SDK 或 D365 寫入。
 主要流程：先以本輪新增欄正式ID及寫前候選找到父欄，僅在父欄、衍生名稱與AttributeOf
 精確相符且原baseline不存在時，依固定Virtual／String規則組合完整80／90節點。
 集合計數由原預期加一，不抄actual計數。所有舊節點與未知新節點留給完整Equal檢查。
@@ -27,14 +27,15 @@ namespace SpeechMessage.Dynamics.Deployment;
 /// <summary>從核定的新父欄推導三種精確名稱欄，不存在通用前綴或寫後子樹忽略規則。</summary>
 internal static class NewDerivedAttributeDefaults
 {
-    /// <summary>依核定寫前欄型保留固定衍生欄序號。Contact 的雙衍生欄是兩個完整原子樹。</summary>
+    /// <summary>依核定寫前欄型保留固定衍生欄序號。Contact 與 G3 Account 均有兩個完整衍生欄。</summary>
     internal static int PlannedChildCount(UiMetadataPublicationGuard.NodeAddition addition)
     {
         if (!addition.UsesSequentialColumnNumbers || addition.Collection != "Attributes" ||
             !addition.Values.TryGetValue("", out var contract)) return 0;
         if (contract == Contract(typeof(PicklistAttributeMetadata))) return 1;
         if (contract != Contract(typeof(LookupAttributeMetadata))) return 0;
-        if (addition.Values.TryGetValue(".Targets[text:contact]", out var target) && target == Text("contact")) return 2;
+        if (addition.Values.TryGetValue(".Targets[text:contact]", out var target) && target == Text("contact") ||
+            IsG3AccountLookup(addition)) return 2;
         if (addition.IsBindingInvite && addition.Entity == "new_memberinvite" &&
             addition.Values.TryGetValue(".LogicalName", out var name) && name == Text("new_channelid") &&
             addition.Values.TryGetValue(".Targets[text:new_linechannel]", out var channel) && channel == Text("new_linechannel")) return 1;
@@ -106,7 +107,8 @@ internal static class NewDerivedAttributeDefaults
                 var childCreated = Value<long>(actual, root + ".CreatedOn", "DateTime");
                 if (childCreated < created || childCreated > DateTime.MaxValue.Ticks || childCreated - created > TimeSpan.TicksPerMinute ||
                     Value<long>(actual, root + ".ModifiedOn", "DateTime") != childCreated) throw Invalid();
-                var defaults = Build(entity, parent, id, column + offset, childCreated, yomi ? 450 : lookupLength, yomi);
+                var length = yomi && !IsG3AccountLookup(spec.Addition) ? 450 : lookupLength;
+                var defaults = Build(entity, parent, id, column + offset, childCreated, length, yomi);
                 foreach (var pair in defaults)
                 {
                     ct.ThrowIfCancellationRequested();
@@ -119,6 +121,11 @@ internal static class NewDerivedAttributeDefaults
             }
         }
     }
+
+    /// <summary>Account 標準查閱須已由 G3 只新增清單核准，名稱和讀音皆為 160 字；其他查閱規則不沿用。</summary>
+    private static bool IsG3AccountLookup(UiMetadataPublicationGuard.NodeAddition addition) =>
+        addition.IsG3WireReference &&
+        addition.Values.TryGetValue(".Targets[text:account]", out var target) && target == Text("account");
 
     /// <summary>固定型別規則產生完整原子樹；不從actual列舉或複製未知屬性。</summary>
     private static Dictionary<string, UiMetadataPublicationGuard.Scalar> Build(string entity, string parent, Guid id, int column,

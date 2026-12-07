@@ -7,8 +7,10 @@
 phase 10 日期、整數、鍵、局部選項及雙端查閱以 goodshepherd20 G1 完整純值配合核定候選重播，
 並注入選項文字、衍生欄與關聯功能值異動。鍵的 Active(2)／空 job ID 僅是固定空參照占位，
 並非另一筆工作的正式身份；另測合成非空 job 收據，索引狀態仍由父 guard 既有規則負責。
-G3 以本輪清單將參照重綁到核定新表上的 Contact、UserLocal 日期時間、整數及 Active 鍵，
+G3 以本輪清單將參照重綁到核定新表上的 Contact 與 Account 查閱、UserLocal 日期時間、整數及 Active 鍵，
 驗證日期行為與格式各自不漂移、雙來源衍生欄正式 ID 一致，以及 DateOnly 只接受有實測參照的固定補值。
+一般文字沿用 FS 實測形狀，依 G3 寫前候選重播可選說明與必填事件鍵，故障注入錯誤的儲存長度及欄序。
+局部選項則重播同版數值、LCID 和名稱衍生欄，單一標籤或衍生欄漂移必須由完整比較拒絕。
 保護契約：完整保留候選的非空功能值，固定預設必須逐項符合型別和值；標籤文字、LCID、
 正式身份與使用者語系副本一致。未知節點、錯 root、日期逆序、空身份、舊候選及取消均拒絕。
 隔離與擁有權：每案獨占字典，JsonDocument 以 using 同步釋放；測試後清空輸入驗證輸出
@@ -180,21 +182,30 @@ public sealed class NewPlannedComponentServerDefaultsTests
         });
     }
 
-    /// <summary>三或四個核定選項和其名稱衍生欄整體重播。錯標籤、跨序號或缺衍生欄均不得成為完整候選。</summary>
+    /// <summary>
+    /// 以實測的局部選項重播 G2、試用及 G3 已觀察數量的清單，保護值、完整標籤與名稱衍生欄。
+    /// 修改讀回標籤或移除衍生欄時，完整候選必須遭拒。來源字典在各案例間完全隔離。
+    /// </summary>
     [Theory]
-    [InlineData("new_disciple_lessons", "new_coursestatus")]
-    [InlineData("new_fee", "new_paymentoutcome")]
-    [InlineData("new_paymentintent", "new_trialsubmissionstage")]
-    public void G2ChoiceAndDerivedName_CompareCompleteMetadata(string entity, string field)
+    [InlineData("new_disciple_lessons", "new_coursestatus", false)]
+    [InlineData("new_fee", "new_paymentoutcome", false)]
+    [InlineData("new_paymentintent", "new_trialsubmissionstage", false)]
+    [InlineData("new_calendarevent", "new_ismandatory", true)]
+    [InlineData("new_calendarevent", "new_audience", true)]
+    public void ScopedChoiceAndDerivedName_CompareCompleteMetadata(string entity, string field, bool g3)
     {
+        var repository = DeploymentCli.FindRepositoryRoot();
         var trialStage = entity == G1SecondBatch.PaymentIntent;
-        var spec = trialStage
-            ? G1SecondBatch.ExtendTrialStage(SchemaFiles.LoadG1SecondBatch(DeploymentCli.FindRepositoryRoot())).Entities
-                .Single(item => item.LogicalName == entity).Fields.Single(item => item.LogicalName == field)
-            : G2Field(entity, field);
+        var definition = g3 ? SchemaFiles.LoadG3ProductPhase(repository) : null;
+        var spec = definition?.Entities.Single(item => item.LogicalName == entity).Fields.Single(item => item.LogicalName == field)
+            ?? (trialStage
+                ? G1SecondBatch.ExtendTrialStage(SchemaFiles.LoadG1SecondBatch(repository)).Entities
+                    .Single(item => item.LogicalName == entity).Fields.Single(item => item.LogicalName == field)
+                : G2Field(entity, field));
+        var audit = trialStage || g3;
         var wire = G2Reference("new_intentstatus");
         var id = ReplaceG2FieldIdentity(wire, entity, spec);
-        wire[".IsAuditEnabled.Value"] = new("System.Boolean", trialStage);
+        wire[".IsAuditEnabled.Value"] = new("System.Boolean", audit);
         wire[".OptionSet.Name"] = new("System.String", entity + "_" + field);
         wire[".OptionSet.Options"] = new("Collection", spec.Options.Count);
         for (var index = spec.Options.Count; index < 5; index++)
@@ -211,8 +222,10 @@ public sealed class NewPlannedComponentServerDefaultsTests
         wire[".OptionSet.DisplayName.LocalizedLabels[lcid:1028].Label"] = wire[".OptionSet.DisplayName.UserLocalizedLabel.Label"] = new("System.String", spec.DisplayName);
         var child = G2Reference("new_intentstatusname");
         var column = (int)wire[".ColumnNumber"].Value!;
-        var delta = new UiMetadataPublicationGuard.SchemaDelta(g2ProductPhase: !trialStage, g1TrialStage: trialStage);
-        delta.Add(delta.CaptureAttribute(entity, BaselineNodeReplayProbe.Candidate(spec, trialStage, 1028), CancellationToken.None), id);
+        var delta = new UiMetadataPublicationGuard.SchemaDelta(g2ProductPhase: !trialStage && !g3, g1TrialStage: trialStage,
+            g3Definition: definition);
+        delta.Add(delta.CaptureAttribute(entity, BaselineNodeReplayProbe.Candidate(spec, audit, 1028), CancellationToken.None), id);
+        if (g3) Assert.True(Assert.Single(delta.Additions).IsG3WireReference);
         var baseline = G2Baseline(entity, column - 1);
         var actual = new Dictionary<string, Scalar>(baseline.Values, StringComparer.Ordinal) { [entity + ".Attributes"] = new("Collection", 3) };
         var root = AddReferenceTree(actual, entity, "Attributes", wire);
@@ -359,6 +372,73 @@ public sealed class NewPlannedComponentServerDefaultsTests
     }
 
     /// <summary>
+    /// 重播 goodshepherd20 同樣以 CreateOneToMany 建立的 Account 查閱，驗其雙端關聯和兩個
+    /// 160 字衍生欄。注入 Contact 的 450 字讀音欄，完整比較須拒絕；沒有真實 SDK 連線。
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void G3_Account_Lookup_Uses_Both_Observed_Endpoints_And_Exact_Derived_Widths(bool injectDrift)
+    {
+        const string entity = "new_blockeddate";
+        const string field = "new_tenantid";
+        const string target = "account";
+        const string sample = "new_new_paymentintent_new_tenantid";
+        var definition = SchemaFiles.LoadG3ProductPhase(DeploymentCli.FindRepositoryRoot());
+        var spec = definition.Entities.Single(item => item.LogicalName == entity).Fields.Single(item => item.LogicalName == field);
+        var wire = G2Reference(field, "new_paymentintent");
+        var id = ReplaceG2FieldIdentity(wire, entity, spec);
+        wire[".IsAuditEnabled.Value"] = new("System.Boolean", true);
+        var relation = G2Reference(sample, "new_paymentintent");
+        var inverse = G2Reference(sample, target);
+        var relationshipName = "new_" + entity + "_" + field;
+        foreach (var tree in new[] { relation, inverse })
+        {
+            tree[".SchemaName"] = tree[".ReferencedEntityNavigationPropertyName"] = new("System.String", relationshipName);
+            tree[".ReferencingEntity"] = new("System.String", entity);
+        }
+        var relationship = new OneToManyRelationshipMetadata
+        {
+            SchemaName = relationshipName, ReferencedEntity = target, ReferencedAttribute = "accountid", ReferencingEntity = entity,
+            CascadeConfiguration = new CascadeConfiguration
+            {
+                Delete = CascadeType.Restrict, Assign = CascadeType.NoCascade, Merge = CascadeType.Cascade,
+                Reparent = CascadeType.NoCascade, Share = CascadeType.NoCascade, Unshare = CascadeType.NoCascade
+            }
+        };
+        var delta = new UiMetadataPublicationGuard.SchemaDelta(g3Definition: definition);
+        var lookup = (LookupAttributeMetadata)BaselineNodeReplayProbe.Candidate(spec, true, 1028);
+        delta.AddLookup(delta.CapturePlannedLookup(entity, lookup, relationship, CancellationToken.None),
+            id, (Guid)relation[".MetadataId"].Value!);
+        Assert.True(delta.Additions.Single(addition => addition.Collection == "Attributes").IsG3WireReference);
+        var original = G2Baseline(entity, (int)wire[".ColumnNumber"].Value! - 1);
+        var old = new Dictionary<string, Scalar>(original.Values, StringComparer.Ordinal)
+        {
+            [entity + ".ManyToOneRelationships"] = new("Collection", 0),
+            [target] = original.Values[entity], [target + ".OneToManyRelationships"] = new("Collection", 0)
+        };
+        var before = new UiMetadataPublicationGuard.Snapshot(old);
+        var actual = new Dictionary<string, Scalar>(old, StringComparer.Ordinal)
+        {
+            [entity + ".Attributes"] = new("Collection", 4), [entity + ".ManyToOneRelationships"] = new("Collection", 1),
+            [target + ".OneToManyRelationships"] = new("Collection", 1)
+        };
+        _ = AddReferenceTree(actual, entity, "Attributes", wire);
+        _ = AddG2Child(actual, G2Reference("new_tenantidname", "new_paymentintent"), entity, field, "Name");
+        var yomi = AddG2Child(actual, G2Reference("new_tenantidyominame", "new_paymentintent"), entity, field, "YomiName");
+        _ = AddReferenceTree(actual, entity, "ManyToOneRelationships", relation);
+        _ = AddReferenceTree(actual, target, "OneToManyRelationships", inverse);
+        if (injectDrift)
+        {
+            actual[yomi + ".MaxLength"] = new("System.Int32", 450);
+            Assert.Throws<InvalidDataException>(Compare);
+        }
+        else Compare();
+
+        void Compare() => Equal(BaselineNodeReplayProbe.Expected(before, delta, actual, true, CancellationToken.None), actual);
+    }
+
+    /// <summary>
     /// 用真參照核對 G3 UserLocal 日期時間和整數原子樹。寫前明列欄序、稽核、必要性與定義，
     /// 注入一筆差異後，日期行為、日期格式與整數上限都必須獨立受完整比較保護。
     /// </summary>
@@ -402,6 +482,46 @@ public sealed class NewPlannedComponentServerDefaultsTests
         Assert.Throws<InvalidDataException>(Compare);
 
         void Compare() => Equal(BaselineNodeReplayProbe.Expected(baseline, delta, actual, true, CancellationToken.None), actual);
+    }
+
+    /// <summary>
+    /// 從實機 FS 新文字欄重播 G3 可選說明與必要事件鍵。只置換寫前已知的正式名稱、LCID 標籤、
+    /// 長度、稽核及必要性。錯儲存長度和不連續欄序均拒絕，字典只由當次離線案例擁有。
+    /// </summary>
+    [Theory]
+    [InlineData("new_blockeddate", "new_reason")]
+    [InlineData("new_calendarevent", "new_eventkey")]
+    public void G3_New_Text_Columns_Require_Exact_Storage_And_Sequential_Column(string entity, string field)
+    {
+        var definition = SchemaFiles.LoadG3ProductPhase(DeploymentCli.FindRepositoryRoot());
+        var table = definition.Entities.Single(item => item.LogicalName == entity);
+        var spec = table.Fields.Single(item => item.LogicalName == field);
+        var request = BaselineNodeReplayProbe.Candidate(spec, table.Audit, 1028);
+        var (fixture, source) = Fixture("new_logourl");
+        var wire = Tree(fixture, source);
+        var id = ReplaceG2FieldIdentity(wire, entity, spec);
+        wire[".IsAuditEnabled.Value"] = new("System.Boolean", table.Audit);
+        wire[".MaxLength"] = new("System.Int32", spec.MaxLength);
+        wire[".DatabaseLength"] = new("System.Int32", spec.MaxLength * 2);
+        wire[".ColumnNumber"] = new("System.Int32", 35);
+        var delta = new UiMetadataPublicationGuard.SchemaDelta(g3Definition: definition);
+        delta.Add(delta.CaptureAttribute(entity, request, CancellationToken.None), id);
+        Assert.True(Assert.Single(delta.Additions).IsG3WireReference);
+        var baseline = G2Baseline(entity, 34);
+        var readback = new Dictionary<string, Scalar>(baseline.Values, StringComparer.Ordinal)
+        {
+            [entity + ".Attributes"] = new("Collection", 2)
+        };
+        var root = AddReferenceTree(readback, entity, "Attributes", wire);
+
+        Compare();
+        readback[root + ".DatabaseLength"] = new("System.Int32", spec.MaxLength);
+        Assert.Throws<InvalidDataException>(Compare);
+        readback[root + ".DatabaseLength"] = wire[".DatabaseLength"];
+        readback[root + ".ColumnNumber"] = new("System.Int32", 36);
+        Assert.Throws<InvalidDataException>(Compare);
+
+        void Compare() => Equal(BaselineNodeReplayProbe.Expected(baseline, delta, readback, true, CancellationToken.None), readback);
     }
 
     /// <summary>

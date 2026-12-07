@@ -73,9 +73,11 @@ internal static class G3ProductPhase
 
     /// <summary>只有具正式參照的形狀可補值。日期行為與格式必須符合已讀回的同一配對。</summary>
     internal static bool HasServerWireReference(SchemaField? field) =>
-        field is { Type: "lookup", Target: "contact" } or
+        field is { Type: "lookup", Target: "account" or "contact" } or
             { Type: "datetime", Behavior: "UserLocal", Format: "DateAndTime" } or
-            { Type: "datetime", Behavior: "DateOnly", Format: "DateOnly" } or { Type: "integer" };
+            { Type: "datetime", Behavior: "DateOnly", Format: "DateOnly" } or
+            { Type: "integer" } or { Type: "string", MaxLength: > 0 and <= 4000 } or
+            { Type: "choice", Options.Count: >= 2 and <= 5 };
 
     /// <summary>既知缺參照的計畫在第一筆 D365 新增前停止，避免已建立多筆後才於完整發布比對失敗。</summary>
     internal static void RequireContinuationWriteEvidence(SchemaPlan plan, SchemaDefinition definition)

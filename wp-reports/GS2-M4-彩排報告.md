@@ -23,3 +23,9 @@ CR-A-011 先以同教會原申請、原 F9 版次及場次取得合成交易回�
 ## M4 單回合增補模擬
 
 2026-12-06 21:43 Asia/Taipei (UTC+08:00)｜在 G3-3 52e3fce67 的產品程式下再執行 M4_OneRoster_OriginalCandidateRemindersGapConflictAndScopedSummaries。單案涵蓋固定原順位、同組紅燈零異動、跨組黃燈允許、第二順位原邀請、D-3/D-6 原事件提醒重播、第三順位逾期後 Gap、儀表板跨教會拒絕及 D-3/D-1 受眾摘要，五筆合成通知重播仍沿同鍵。Web 1／1，TRX SHA-256 8D38AA7C7F2390D4B77DB7236B3669849BC04284789D31A0268188A208A2A830；log SHA-256 3942F4B312FCFB41AC76A7AE0CC5475BF9F0D6C2113972BE6FFA0518ECF206A0。此為單項本機產品回合，不足以把完整 M4 階段標為完成；G3-0／G3-2／G3-3／G3-4 正式合併及班表、假別讀回仍待。
+
+## 步驟 10 同一原簽核案的逾時向量
+
+2026-12-07 11:07 Asia/Taipei (UTC+08:00)｜已核對線 A 交接 GS2-A-R1-M4-APPROVAL-TIMEOUT-006 的原件 SHA-256 D88A105F76C0C45D5A5C5761C160E7C690ACAEF0EE7C3C3DB40DFC4A56F21407。線 C 接入 M4 步驟 10 作為具名驗收輸入，依原 F9 建立／發布 UTC 推進 24、48、72 小時，逐次核對提前、雙 worker 重送、回覆遺失、結案／換版、撤權、甲乙隔離和排空。三個門檻均須保持待決且額度帳無扣除。場地提醒與請假核心的離線結果已留在原回執。當前 LeaveRequestService 保存原案意圖，但本次尚無同案經 F4 權威排程及 F9 執行的時間軸，列步驟 10 待驗。
+
+原件 C:/ProgramData/SpeechMessage/evidence/gs2/M4/lane-a-step10-20261207/approval-timeout-vectors.md。

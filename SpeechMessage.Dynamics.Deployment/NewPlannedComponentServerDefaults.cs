@@ -10,7 +10,7 @@ CR-A-008 試用欄、CX-026 欄鍵與 G3 已有參照支持的元件預設，
 同文案的正式標籤同 ID；job 僅可在本鍵 root 下為 asyncoperation 的空 Name／RowVersion／
 KeyAttributes 參照。job ID 通常為非空正式工作身份；僅 Active(2) 可回空 GUID 的固定
 空參照占位，表示沒有另一筆 job，不是正式 metadata 或資料列身份的空 ID 豁免。
-G3 目前採認 UserLocal／DateAndTime、DateOnly／DateOnly、整數、Contact 查閱與 Active 空 job 鍵的參照形狀。
+G3 目前採認 UserLocal／DateAndTime、DateOnly／DateOnly、一般文字、整數、受限局部選項、Account／Contact 查閱與 Active 空 job 鍵的參照形狀。
 DateOnly 使用封存雙來源驗證既有補值，行為、格式與 OData 能力仍完整比對。
 時間必須是有效 ticks、固定 wire Kind=0，
 ModifiedOn 不早於 CreatedOn 且最多晚一分鐘；不採本機時鐘，確保離線重播可重現。
@@ -89,7 +89,7 @@ internal static class NewPlannedComponentServerDefaults
         }
         else
         {
-            completion.Attribute(kind, addition.Entity, name, addition.UsesSequentialColumnNumbers || G2KeyColumnPhase.Columns.Any(column =>
+            completion.Attribute(kind, addition.Entity, name, addition.IsG3WireReference, addition.UsesSequentialColumnNumbers || G2KeyColumnPhase.Columns.Any(column =>
                 column.Entity == addition.Entity && column.Field == name) ? addition.PriorColumnMaximum : null);
         }
         return completion.Finish();
@@ -131,10 +131,14 @@ internal static class NewPlannedComponentServerDefaults
         var contract = ScalarValue(addition.Values, "");
         if (addition.IsG3WireReference &&
             !(contract == Contract(typeof(IntegerAttributeMetadata)) ||
+              contract == Contract(typeof(PicklistAttributeMetadata)) ||
+              contract == Contract(typeof(StringAttributeMetadata)) &&
+                  ScalarValue(addition.Values, ".Format") == Enum(StringFormat.Text) ||
               contract == Contract(typeof(DateTimeAttributeMetadata)) &&
                   IsReferencedDateTime(addition.Values) ||
               contract == Contract(typeof(LookupAttributeMetadata)) &&
-                  ScalarValue(addition.Values, ".Targets[text:contact]") == Text("contact")))
+                  (addition.Values.TryGetValue(".Targets[text:account]", out var account) && account == Text("account") ||
+                   addition.Values.TryGetValue(".Targets[text:contact]", out var contact) && contact == Text("contact"))))
             throw Invalid();
         if (contract == Contract(typeof(StringAttributeMetadata))) return typeof(StringAttributeMetadata);
         if (contract == Contract(typeof(DateTimeAttributeMetadata))) return typeof(DateTimeAttributeMetadata);
@@ -274,7 +278,7 @@ internal static class NewPlannedComponentServerDefaults
         /// SDK 讀回證實序號為寫前最大值加一；CX-026 依原計畫順序逐欄加一並保留一個名稱衍生欄。
         /// FS 沿用原有序號門檻，各批完整保留其他功能值的精確比較。
         /// </summary>
-        internal void Attribute(Type kind, string entity, string name, int? priorColumnMaximum)
+        internal void Attribute(Type kind, string entity, string name, bool g3, int? priorColumnMaximum)
         {
             foreach (var path in new[] { ".CanBeSecuredForCreate", ".CanBeSecuredForRead", ".CanBeSecuredForUpdate",
                 ".IsCustomAttribute", ".IsValidForCreate", ".IsValidForForm", ".IsValidForGrid", ".IsValidForRead", ".IsValidForUpdate" })
@@ -327,16 +331,16 @@ internal static class NewPlannedComponentServerDefaults
             }
             else if (kind == typeof(PicklistAttributeMetadata))
             {
-                Options(entity, name, priorColumnMaximum.HasValue);
+                Options(entity, name, priorColumnMaximum.HasValue, g3);
             }
         }
 
-        /// <summary>標籤與值取自固定順號的寫前候選。FS 維持兩個選項，G2 已核定的既有表欄位只使用三或四個選項。</summary>
-        private void Options(string entity, string name, bool g2)
+        /// <summary>標籤與值取自固定順號的寫前候選。G3 只採已驗的二至五項形狀。各前期的選項數限制沿用。</summary>
+        private void Options(string entity, string name, bool sequentialColumn, bool g3)
         {
             var count = Read<int>(candidate, ".OptionSet.Options", "Collection");
-            if (ScalarValue(candidate, ".OptionSet") != Contract(typeof(OptionSetMetadata)) ||
-                (g2 ? count is not (3 or 4) : count != 2)) throw Invalid();
+            var validCount = g3 ? count is >= 2 and <= 5 : sequentialColumn ? count is 3 or 4 : count == 2;
+            if (ScalarValue(candidate, ".OptionSet") != Contract(typeof(OptionSetMetadata)) || !validCount) throw Invalid();
             EmptyLabel(".OptionSet.Description");
             Label(".OptionSet.DisplayName", ".DisplayName");
             Fixed(".OptionSet.IntroducedVersion", Text("1.0.0.0"));
@@ -344,7 +348,7 @@ internal static class NewPlannedComponentServerDefaults
             Managed(".OptionSet.IsCustomizable", "iscustomizable", true);
             Fixed(".OptionSet.IsManaged", Boolean(false));
             Fixed(".OptionSet.MetadataId", new(typeof(Guid).FullName!, GuidValue(actual, root + ".OptionSet.MetadataId")));
-            Fixed(".OptionSet.Name", Text((g2 ? entity : "new_" + entity) + "_" + name));
+            Fixed(".OptionSet.Name", Text((sequentialColumn ? entity : "new_" + entity) + "_" + name));
             for (var index = 0; index < count; index++)
             {
                 var number = 100000000 + index;
