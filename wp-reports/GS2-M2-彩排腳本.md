@@ -45,6 +45,16 @@
 
 - 03 §6 放行後，由既有維運作業交付 `GoodShepherd2Platform` 備份及來源驗證回執。回執應有 M2 回合、來源主機或執行個體、資料庫名稱、備份完成時間與時區、產物檔名、SHA-256、驗證方法及結果、維運負責人和回復步驟。資料庫驗證由維運交付，線 C 在受限位置核對檔案與回執，禁止登入 D365 SQL 或執行還原。
 - 線 C 核對資料庫名精確相符、備份完成及驗證均屬該輪，從受限位置重算產物 SHA-256。用同一個回合識別連結備份回執、該次 UI ZIP 及正式元件清單、切換前部署版本及套件雜湊。回執缺項、雜湊不符或維運未交付時，首筆彩排寫入維持待補，通知維運交付。
+
+正式首寫命令使用回復索引與三份維運原件。回復索引是本輪證據的 UTF-8 JSON，包含 organization、organizationId、runId、deploymentSha（與基線同值）、startedAt（當輪開始時間），以及三個子項：
+
+| 子項 | 權威欄位 |
+|---|---|
+| ui | solution 固定 SpeechMessagePlatformUi、exportedAt、匯出 ZIP 的 sha256。正式元件清單仍與 UI 原件一併封存。 |
+| platform | database 固定 GoodShepherd2Platform、completedAt、verifiedAt、verified 為 true、備份原件 sha256。維運提供備份與驗證原始回執。 |
+| previous | site 固定 GoodShepherd2Test、前版 deploymentSha、本輪 retainedAt、前版部署包原件 sha256。 |
+
+各時間須含時區。操作回執的時序在當輪開始後、資源基線封存前，平台驗證不得早於備份完成。sha256 使用 64 位大寫十六進位。比較器以唯讀方式重算三份檔案，驗證本輪組織、部署、回合、備份驗證條件及雜湊後，保存 recoveryReceiptSha256、uiExportSha256、platformBackupSha256、previousPackageSha256。維運來源、有效驗證及回復程序仍由原交付證據證明。
 - 既有 UI 匯出、前版套件清點與歷史回執供預檢。當輪重新核對三份產物後再填上表。
 
 ## 驗收步驟
@@ -109,7 +119,7 @@
 首筆寫入前以單份回執驗證當輪甲、乙教會各項計數均為零，並保存 `beforeSha256`。Host 與 Channel 照實保留原有資源的計數。正式首寫須同時提供 F11 原始 CSV 及其維運來源回執，並完成下列 CX-027 的排程回執核對。命令回傳 0 且當輪前置均齊備後，才依核定流程寫入。出現非零教會計數或無法證明歸屬時，停止首寫並補權威讀回。
 
 ~~~powershell
-python -B tools/GoodShepherd2Test/compare_m2_baseline.py "<before.json>" --first-write-baseline --f11-before-csv "<f11-before.csv>" --f11-before-source "<f11-before-source.json>" --hangfire-before-source "<hangfire-before.json>"
+python -B tools/GoodShepherd2Test/compare_m2_baseline.py "<before.json>" --first-write-baseline --f11-before-csv "<f11-before.csv>" --f11-before-source "<f11-before-source.json>" --hangfire-before-source "<hangfire-before.json>" --recovery-set "<recovery.json>" "<ui-export.zip>" "<platform.bak>" "<previous-deployment.zip>"
 ~~~
 
 排空過程可用兩份計數回執追蹤變化。彩排結束以後述清理命令提交建立清冊、主鍵讀回、前後原始 CSV 及來源回執。

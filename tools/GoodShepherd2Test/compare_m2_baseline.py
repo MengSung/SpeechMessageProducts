@@ -6,8 +6,10 @@
 # 不用總和掩蓋個別差異。正式彩排同時核對 F11 原始 CSV 的絕對值和由維運記錄的取樣來源、時窗及檔案雜湊。
 # 正式首寫及清理須附 F11 取樣與 CX-027 維運排程回執。維運回執必須繫結同部署、回合與固定儲存，
 # 核對三項絕對計數及原始檔雜湊。清理期間以逐筆讀回時刻約束兩個來源的後測。
-# 回傳已驗原檔 SHA-256，差異時只列固定資源位置。雙檔診斷可只比較計數。
-# 使用邊界與維護：每份檔案最多 64 KiB，在 with 區塊讀取並關閉。不建立網路連線、
+# M2 腳本的首寫命令另將維運回復索引與三份原件繫結到同回合。核對來源標記、驗證時間及逐檔 SHA-256，
+# 不能提供資料庫驗證或實際還原的替代證明。差異只列固定資源位置，雙檔診斷可只比較計數。
+# 使用邊界與維護：收據最多 64 KiB。回復原件分段讀取且不超過開啟時檔案大小，每檔確認穩定後即關閉。
+# 不建立網路連線、
 # 背景工作或暫存檔。數據由彩排腳本的權威來源取得，精確主鍵清理另有讀回清冊。
 # 正式清理會以建立時獨立保存的主鍵清冊核對兩份 D365 讀回，避免前後同時漏查。合成測試注入缺漏、跨教會及殘留。
 
@@ -17,8 +19,10 @@ from datetime import datetime
 import hashlib
 from io import StringIO
 import json
+import os
 from pathlib import Path
 import re
+import stat
 import sys
 from uuid import UUID
 
@@ -336,6 +340,76 @@ def verify_hangfire_sample(path, baseline, sample_after=None):
     return source_hash.upper()
 
 
+def evidence_time(value):
+    """以具偏移的瞬間核對維運回執；只接受可排序的原時間。"""
+    if not isinstance(value, str):
+        raise ValueError("回復證據時間不符。")
+    parsed = datetime.fromisoformat(value)
+    if parsed.utcoffset() is None:
+        raise ValueError("回復證據缺時區。")
+    return parsed
+
+
+def hash_recovery_artifact(path):
+    """一次最多保留一 MiB，僅讀初始長度的正式檔案。讀取途中同控制代碼觀察到變動即拒絕。"""
+    if not path.is_file():
+        raise ValueError("回復原件須為檔案。")
+    proof = hashlib.sha256()
+    with path.open("rb") as stream:
+        initial = os.fstat(stream.fileno())
+        if not stat.S_ISREG(initial.st_mode) or initial.st_size <= 0:
+            raise ValueError("回復原件格式或大小不符。")
+        remaining = initial.st_size
+        while remaining:
+            block = stream.read(min(remaining, 1024 * 1024))
+            if not block:
+                raise ValueError("回復原件在讀取期間縮短。")
+            proof.update(block)
+            remaining -= len(block)
+        final = os.fstat(stream.fileno())
+        if (initial.st_size, initial.st_mtime_ns) != (final.st_size, final.st_mtime_ns):
+            raise ValueError("回復原件在讀取期間變動。")
+    return proof.hexdigest().upper()
+
+
+def verify_recovery_set(paths, baseline):
+    """以 CX-021 維運索引與本輪基線逐項核對原件；不解析備份或啟動還原。"""
+    index, index_hash = read_receipt(paths[0])
+    scope = ("organization", "organizationId", "runId", "deploymentSha")
+    if (not isinstance(index, dict) or set(index) != set(scope) | {"startedAt", "ui", "platform", "previous"}
+            or any(index[key] != baseline[key] for key in scope)):
+        raise ValueError("回復資料的組織、部署或回合不符。")
+    ui, platform, previous = (index[key] for key in ("ui", "platform", "previous"))
+    shapes = (
+        (ui, {"solution", "exportedAt", "sha256"}),
+        (platform, {"database", "completedAt", "verifiedAt", "verified", "sha256"}),
+        (previous, {"site", "deploymentSha", "retainedAt", "sha256"}),
+    )
+    if any(not isinstance(value, dict) or set(value) != fields for value, fields in shapes):
+        raise ValueError("回復原件的索引欄位不符。")
+    if (ui["solution"] != "SpeechMessagePlatformUi" or platform["database"] != "GoodShepherd2Platform"
+            or platform["verified"] is not True or previous["site"] != "GoodShepherd2Test"
+            or not isinstance(previous["deploymentSha"], str) or previous["deploymentSha"] == "0" * 40
+            or re.fullmatch(r"[a-f0-9]{40}", previous["deploymentSha"]) is None):
+        raise ValueError("回復原件來源不符或備份未由維運驗證。")
+    start = evidence_time(index["startedAt"])
+    captured = evidence_time(baseline["capturedAt"])
+    if (not start <= evidence_time(platform["completedAt"]) <= evidence_time(platform["verifiedAt"]) <= captured
+            or not start <= evidence_time(ui["exportedAt"]) <= captured
+            or not start <= evidence_time(previous["retainedAt"]) <= captured):
+        raise ValueError("回復原件未在本輪基線前備妥。")
+
+    expected = [entry["sha256"] for entry in (ui, platform, previous)]
+    if (any(not isinstance(value, str) or re.fullmatch(r"[0-9A-F]{64}", value) is None for value in expected)
+            or len(set(expected)) != len(expected)):
+        raise ValueError("回復原件雜湊缺漏或重複。")
+    for path, digest in zip(paths[1:], expected, strict=True):
+        if hash_recovery_artifact(path) != digest:
+            raise ValueError("回復原件與索引雜湊不符。")
+    return dict(recoveryReceiptSha256=index_hash.upper(), uiExportSha256=expected[0],
+                platformBackupSha256=expected[1], previousPackageSha256=expected[2])
+
+
 def main():
     """首寫證據有效或前後一致回傳 0，清理差異回傳 1，證據不符回傳 2。"""
     parser = argparse.ArgumentParser(description="比對 M2 彩排資源的前後計數。")
@@ -351,7 +425,11 @@ def main():
     parser.add_argument("--f11-after-source", type=Path)
     parser.add_argument("--hangfire-before-source", type=Path)
     parser.add_argument("--hangfire-after-source", type=Path)
+    parser.add_argument("--recovery-set", type=Path, nargs=4,
+                        metavar=("索引", "UI匯出", "平台備份", "前版包"), help="核對 M2 腳本首寫用三份回復原件。")
     options = parser.parse_args()
+    if options.recovery_set and not options.first_write_baseline:
+        parser.error("回復原件只供首寫基線核對。")
     cleanup_paths = (options.cleanup_before, options.cleanup_after, options.created_records)
     hangfire_sources = options.hangfire_before_source, options.hangfire_after_source
     if options.first_write_baseline:
@@ -389,12 +467,15 @@ def main():
             require_empty_tenants(first_counts)
             csv_hash, source_hash = verify_f11_sample(options.f11_before_csv, options.f11_before_source, before)
             hangfire_hash = verify_hangfire_sample(options.hangfire_before_source, before)
-            print(json.dumps({
+            result = {
                 "beforeSha256": before_hash.upper(),
                 "f11BeforeCsvSha256": csv_hash,
                 "f11BeforeSourceSha256": source_hash,
                 "hangfireBeforeSourceSha256": hangfire_hash,
-            }))
+            }
+            if options.recovery_set:
+                result.update(verify_recovery_set(options.recovery_set, before))
+            print(json.dumps(result))
             return 0
         after, after_hash = read_receipt(options.after)
         differences = compare(before, after)

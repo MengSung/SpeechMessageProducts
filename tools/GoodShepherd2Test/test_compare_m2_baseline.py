@@ -73,6 +73,69 @@ def write_hangfire(path, document, captured_at, **overrides):
     path.write_text(json.dumps(window | overrides), encoding="utf-8")
 
 
+class M2RecoverySetTests(unittest.TestCase):
+    """以合成回復原件驗同回合、唯讀重算和失敗時零成功收據。"""
+
+    def test_formal_recovery_set_binds_bytes_scope_and_time(self):
+        """三份檔案成功才列雜湊；跨回合、未驗證、過時或原件遭替換時回 2。"""
+        before, _ = fixture()
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            baseline_file = root / "before.json"
+            baseline_file.write_text(json.dumps(before), encoding="utf-8")
+            csv_path, f11_path, hangfire_path = (root / f for f in ("f11.csv", "f11.json", "hangfire.json"))
+            write_sample(csv_path, f11_path, before, "19", "59")
+            write_hangfire(hangfire_path, before, "2026-12-04T19:59:55+08:00")
+            manifest = root / "recovery.json"
+            originals = [root / f for f in ("ui.zip", "platform.bak", "previous.zip")]
+            for index, artifact in enumerate(originals):
+                artifact.write_bytes(bytes((index + 1,)) * (1100 * 1024))
+            hashes = [sha256(artifact.read_bytes()).hexdigest().upper() for artifact in originals]
+            receipt = dict(
+                organization=before["organization"], organizationId=before["organizationId"],
+                runId=before["runId"], deploymentSha=before["deploymentSha"],
+                startedAt="2026-12-04T19:50:00+08:00",
+                ui=dict(solution="SpeechMessagePlatformUi", exportedAt="2026-12-04T19:51:00+08:00", sha256=hashes[0]),
+                platform=dict(database="GoodShepherd2Platform", completedAt="2026-12-04T19:53:00+08:00",
+                              verifiedAt="2026-12-04T19:54:00+08:00", verified=True, sha256=hashes[1]),
+                previous=dict(site="GoodShepherd2Test", deploymentSha="b" * 40,
+                              retainedAt="2026-12-04T19:52:00+08:00", sha256=hashes[2]),
+            )
+            gate = [sys.executable, "-B", str(Path(baseline.__file__)), str(baseline_file),
+                    "--first-write-baseline", "--f11-before-csv", str(csv_path),
+                    "--f11-before-source", str(f11_path), "--hangfire-before-source", str(hangfire_path),
+                    "--recovery-set", str(manifest), *map(str, originals)]
+            manifest.write_text(json.dumps(receipt), encoding="utf-8")
+            passed = subprocess.run(gate, capture_output=True, timeout=20)
+            self.assertEqual(0, passed.returncode, passed.stderr)
+            proof = json.loads(passed.stdout)
+            self.assertEqual(hashes, [proof[key] for key in ("uiExportSha256", "platformBackupSha256", "previousPackageSha256")])
+            self.assertEqual(sha256(manifest.read_bytes()).hexdigest().upper(), proof["recoveryReceiptSha256"])
+
+            for field, value in (("runId", "a" * 32), ("deploymentSha", "b" * 40),
+                                 ("organization", "association"),
+                                 ("platform", receipt["platform"] | {"verified": False}),
+                                 ("ui", receipt["ui"] | {"exportedAt": "2026-12-04T19:49:59+08:00"}),
+                                 ("previous", receipt["previous"] | {"retainedAt": "2026-12-04T20:01:00+08:00"})):
+                with self.subTest(field=field):
+                    manifest.write_text(json.dumps(receipt | {field: value}), encoding="utf-8")
+                    result = subprocess.run(gate, capture_output=True, timeout=20)
+                    self.assertEqual((2, b""), (result.returncode, result.stdout))
+
+            manifest.write_text(json.dumps(receipt), encoding="utf-8")
+            for artifact in originals:
+                with self.subTest(artifact=artifact.name):
+                    old = artifact.read_bytes()
+                    try:
+                        artifact.write_bytes(old[:-1] + b"\x00")
+                        result = subprocess.run(gate, capture_output=True, timeout=20)
+                        self.assertEqual((2, b""), (result.returncode, result.stdout))
+                    finally:
+                        artifact.write_bytes(old)
+            result = subprocess.run(gate[:-1], capture_output=True, timeout=20)
+            self.assertEqual((2, b""), (result.returncode, result.stdout))
+
+
 class M2BaselineTests(unittest.TestCase):
     """測試逐項差異、回合邊界及檔案介面，避免缺值與加總抵銷。"""
 

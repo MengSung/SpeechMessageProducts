@@ -308,3 +308,5 @@ G1 三包與 M2 模擬皆在更新後的遠端 `1a28e412344704f453b3c6c0dd6eab22
 2026-12-07 23:43 Asia/Taipei (UTC+08:00)｜F12 平台組件新增獨立的具名唯讀取證。封存已發布 metadata 確認 pluginassembly 的 name、version、content 為 string，versionnumber 為 BigInt。只在同名唯一時沿正式 ID 取內容。兩次的 SDK 資料版本相同後才雜湊、再核對當次同組件的 F12ParentV2Plugin。回執只留正式 ID、版號、SHA-256 與固定狀態。離線先紅 9 案，釘選已發布原件及相鄰 F12 契約後 66／66，零失敗、零略過。工作站至核定 SDK 主機仍逾時，未執行真組織組件查詢、註冊或父交易。 [原件與驗證](<C:/ProgramData/SpeechMessage/evidence/gs2/M2/lane-c-cx034-assembly-20261207-233801/assembly-evidence-preflight.json>)。 外部雙模型審查因供應商額度不足未完成。
 
 2026-12-08 00:17 Asia/Taipei (UTC+08:00)｜G4-3 補齊每日排程接線。自審固定組織、產品、台北日及已驗證目錄，不保留跨回合狀態、秘密或外部連線。先歸還唯一目錄租約，再送對帳。定向 37／37，含八項具名新增。正式埠仍待維運及 T01 同日驗證。外部雙模型審查因供應商額度不足未完成。 [回執](<C:/ProgramData/SpeechMessage/evidence/gs2/G4-3/lane-c-reconcile-20261208/quota-dashboard-schedule.trx>)
+
+2026-12-08 01:10 Asia/Taipei (UTC+08:00)｜M2 03 §6／CX-021 自審。回復原件分段計算 SHA-256，單一檔案控制代碼在比對返回前關閉。合成測試注入三份原件各自變更、跨組織、跨部署、跨回合、未驗證、越界時間與缺件；20／20。外部雙模型審查因供應商額度不足未完成。 [同版定向回執](<C:/ProgramData/SpeechMessage/evidence/gs2/M2/lane-c-recovery-set-20261208/green.log>) SHA-256 52E6B65145AF5B5C0C4B2280C7DD8107627A7BB805EEA342FDF330D9AF20AE0D。
