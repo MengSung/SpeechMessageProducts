@@ -1,0 +1,37 @@
+<!doctype html>
+<!--
+檔案整體說明
+目的與定位：好牧人 G4-1 的本人帳務頁，由固定 billing LIFF 路由開啟。
+主要功能與流程：呈現當前已授權應收，供本人查證原單或讀取既有虛擬補繳帳號。
+使用邊界與維護：靜態頁不嵌入帳單、憑證、教會或會友資料。只由控制器發布已驗回應，
+離頁即清空。未知付款只有查證入口，剩餘權限及期限由伺服器於每次操作重驗。
+驗證：以本機控制器及 Host 替身檢查未知、同原單與狀態更新，實際扣款另驗。
+-->
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>我的帳務｜好牧人</title>
+    <link rel="stylesheet" href="/liff/admin/settings.css">
+    <script defer src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+    <script defer src="/liff/liff-router.js"></script>
+    <script defer src="/liff/billing/billing.js"></script>
+</head>
+<body>
+    <header class="top"><div class="shell">好牧人</div></header>
+    <main class="shell">
+        <h1>我的帳務</h1>
+        <p id="billing-status" role="status">正在載入帳務…</p>
+        <button id="billing-login" type="button" hidden>登入 LINE</button>
+        <dl id="billing-bill" hidden>
+            <dt>帳期</dt><dd id="billing-period"></dd>
+            <dt>應收金額</dt><dd id="billing-amount"></dd>
+            <dt>截止日</dt><dd id="billing-due"></dd>
+        </dl>
+        <button id="billing-check" type="button" hidden>查詢原單</button>
+        <button id="billing-account" type="button" hidden>查看虛擬帳號</button>
+        <p id="billing-account-detail" hidden></p>
+    </main>
+</body>
+</html>

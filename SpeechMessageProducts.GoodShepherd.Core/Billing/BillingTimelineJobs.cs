@@ -1,0 +1,155 @@
+/*
+ * 檔案整體說明
+ *
+ * 目的與定位：承接 G4-1 D1 出帳、D5 初次、D8／D11 重試及 D12 欠費的 F4 工作契約。
+ * 主要功能與流程：權威時鐘及教會 IANA 設定計算未來 UTC 時槽，帳期、收件人與工作同一交易保存。
+ * 使用邊界與維護：核心只保留型別化工作意圖，無 Timer、queue、連線或自訂背景服務。F4 消費前須重驗本教會即時權威。
+ * 失敗與驗證：時間未到拒絕提早執行，D12 只有已驗的明確拒絕才進欠費；結果未知或待人工核對時保留原權限。作業重送不重複。離線測試使用假時鐘。
+ */
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using SpeechMessage.Localization;
+using SpeechMessageProducts.GoodShepherd.Core.Rules;
+
+namespace SpeechMessageProducts.GoodShepherd.Core.Billing;
+
+/// <summary>由權威資料層給出的個別教會聯絡人，只有生效的帳務聯絡人才可接收帳務通知。</summary>
+/// <param name="TenantId">權威 Contact 的教會。</param>
+/// <param name="ContactId">正式 Contact ID，不用名稱、LINE ID 或排序辨識。</param>
+/// <param name="IsBillingContact">權威帳務聯絡人旗標。</param>
+/// <param name="IsActive">權威啟用狀態。</param>
+public readonly record struct BillingContact(Guid TenantId, Guid ContactId, bool IsBillingContact, bool IsActive);
+
+/// <summary>固定帳期時鐘的工作類別，值即教會本地帳款月的對應日期。</summary>
+public enum BillingTimelineStage
+{
+    /// <summary>建立原應收、通知及未來工作。</summary>
+    Day1 = 1,
+
+    /// <summary>允許第一次 REGULAR 作業意圖。</summary>
+    Day5 = 5,
+
+    /// <summary>第一個同號對帳重試時槽。</summary>
+    Day8 = 8,
+
+    /// <summary>第二個同號對帳重試時槽。</summary>
+    Day11 = 11,
+
+    /// <summary>查本期付款狀態及評估欠費。</summary>
+    Day12 = 12
+}
+
+/// <summary>F4 耐久意圖只含該次帳期、教會、時槽及單一必要收件人。</summary>
+/// <param name="Id">正式工作唯一鍵。</param>
+/// <param name="Scope">核定教會與商店。</param>
+/// <param name="CycleId">正式帳單主鍵。</param>
+/// <param name="Stage">執行日或 D1 通知種類。</param>
+/// <param name="DueAtUtc">以權威時區計算，只有 UTC。</param>
+/// <param name="BillingContactId">只用於 D1 通知。消費前須重驗目前聯絡人授權及 scope。</param>
+public readonly record struct BillingJobIntent(Guid Id, BillingTenantScope Scope, Guid CycleId,
+    BillingTimelineStage Stage, DateTimeOffset DueAtUtc, Guid? BillingContactId = null);
+
+/// <summary>無預設背景傳輸的帳期排程候選；F4 依保存的唯一鍵交回本服務執行。</summary>
+public sealed class BillingTimelineJobs
+{
+    private readonly IBillingAuthority authority;
+    private readonly IClock clock;
+    private readonly ChurchClock churchClock;
+    private readonly PaymentAttemptService attempts;
+
+    /// <summary>借用權威交易、F4 查詢規則與時鐘，核心不保留 queue、request 或租約。</summary>
+    public BillingTimelineJobs(IBillingAuthority authority, IClock clock, PaymentAttemptService attempts)
+    {
+        this.authority = authority ?? throw new ArgumentNullException(nameof(authority));
+        this.clock = clock ?? throw new ArgumentNullException(nameof(clock));
+        this.attempts = attempts ?? throw new ArgumentNullException(nameof(attempts));
+        churchClock = new ChurchClock(clock);
+    }
+
+    /// <summary>D1 到時才原子建立唯一應收、最多三位帳務聯絡人通知及剩餘日期的 F4 工作。</summary>
+    public Task<BillingCycleSnapshot> OpenAsync(BillingTenantScope scope, BillingCycleInput input,
+        CancellationToken cancellationToken = default)
+    {
+        scope.Validate();
+        input.Validate();
+        return authority.ExecuteAsync(scope, transaction =>
+        {
+            ChargeService.ValidateScope(transaction, scope);
+            var cycle = BillingCycleService.Create(transaction, scope, input);
+            EnsureDue(cycle.Input, BillingTimelineStage.Day1);
+            if (!transaction.TryMarkTimelineOpened(cycle.Id)) return cycle;
+            foreach (var contact in ReadRecipients(transaction, scope.TenantId))
+                transaction.StageJob(Intent(scope, cycle, BillingTimelineStage.Day1, contact));
+            transaction.StageJob(Intent(scope, cycle, BillingTimelineStage.Day5));
+            transaction.StageJob(Intent(scope, cycle, BillingTimelineStage.Day8));
+            transaction.StageJob(Intent(scope, cycle, BillingTimelineStage.Day11));
+            transaction.StageJob(Intent(scope, cycle, BillingTimelineStage.Day12));
+            return cycle;
+        }, cancellationToken);
+    }
+
+    /// <summary>重查權威帳期和執行時間，再轉入當日工作。此入口只供已驗 F4 消費者呼叫。</summary>
+    public async Task<BillingPaymentStatus> ExecuteAsync(BillingTenantScope scope, Guid cycleId, BillingTimelineStage stage,
+        CancellationToken cancellationToken = default)
+    {
+        scope.Validate();
+        if (cycleId == Guid.Empty || stage is not (BillingTimelineStage.Day5 or BillingTimelineStage.Day8 or
+            BillingTimelineStage.Day11 or BillingTimelineStage.Day12))
+            throw new ArgumentException("Invalid billing job.");
+
+        var cycle = await authority.ExecuteAsync(scope, transaction =>
+        {
+            ChargeService.ValidateScope(transaction, scope);
+            var stored = transaction.FindCycle(cycleId) ?? throw new InvalidOperationException("The billing job has no matching cycle.");
+            stored.Validate(scope, cycleId);
+            EnsureDue(stored.Input, stage);
+            return stored;
+        }, cancellationToken).ConfigureAwait(false);
+
+        return await attempts.ProcessAsync(scope, cycle, stage, DueAt(cycle.Input, BillingTimelineStage.Day12),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>完整驗證來源名單後回傳本次有效收件人，已解除角色或停用的人不會進入工作。</summary>
+    private static List<Guid> ReadRecipients(IBillingTransaction transaction, Guid tenantId)
+    {
+        var source = transaction.ReadBillingContacts();
+        if (source is null || source.Count > 128)
+            throw new InvalidOperationException("Invalid billing contact data.");
+        var identities = new HashSet<Guid>();
+        var result = new List<Guid>(3);
+        foreach (var contact in source)
+        {
+            if (contact.TenantId != tenantId || contact.ContactId == Guid.Empty || !identities.Add(contact.ContactId))
+                throw new InvalidOperationException("Invalid billing contact scope or identity.");
+            if (contact.IsBillingContact && contact.IsActive) result.Add(contact.ContactId);
+        }
+
+        if (result.Count is < 1 or > 3)
+            throw new InvalidOperationException("The bill requires one to three active billing contacts.");
+        return result;
+    }
+
+    /// <summary>按本地次月指定日的午夜計算 UTC；未知或不合法時區不得猜測。</summary>
+    private DateTimeOffset DueAt(BillingCycleInput input, BillingTimelineStage stage)
+    {
+        var local = input.Period.FirstDay().AddMonths(1).AddDays((int)stage - 1);
+        return new DateTimeOffset(churchClock.ToUtc(new LocalDateTimeOfChurch(local, input.TimeZoneId)));
+    }
+
+    /// <summary>只用權威現在時間，F4 工作提早投遞時拒絕觸發任何資料異動。</summary>
+    private void EnsureDue(BillingCycleInput input, BillingTimelineStage stage)
+    {
+        if (clock.UtcNow < DueAt(input, stage))
+            throw new InvalidOperationException("The billing job is not due.");
+    }
+
+    /// <summary>以同帳期固定日期和可選收件正式 ID 產生永久 F4 唯一鍵。</summary>
+    private BillingJobIntent Intent(BillingTenantScope scope, BillingCycleSnapshot cycle, BillingTimelineStage stage, Guid? contact = null)
+    {
+        var id = DeterministicGuid.Create("goodshepherd.billing.job", scope.TenantId, cycle.Id, (int)stage, contact ?? Guid.Empty);
+        return new BillingJobIntent(id, scope, cycle.Id, stage, DueAt(cycle.Input, stage), contact);
+    }
+}
