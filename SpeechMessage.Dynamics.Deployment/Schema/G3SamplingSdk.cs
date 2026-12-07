@@ -34,8 +34,10 @@ internal static class G3SamplingSdk
     internal const string EnvironmentLockName = "test-env-d365.lock";
 
     /// <summary>按 02 §5.1 核對線 C、工作包、時間和用途，借用存在的環境鎖直到命令歸還。</summary>
-    internal static FileStream BorrowEnvironmentLock(string directory, DateTimeOffset now, out TimeSpan remaining)
+    internal static FileStream BorrowEnvironmentLock(string directory, DateTimeOffset now, out TimeSpan remaining,
+        string purpose = "DateOnlySampling")
     {
+        if (purpose is not ("DateOnlySampling" or "Phase11Continuation")) throw Unproven();
         var path = Path.Combine(directory, EnvironmentLockName);
         SchemaDeploymentCli.EnsureNoLinks(path);
         var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -44,7 +46,7 @@ internal static class G3SamplingSdk
             if (stream.Length is <= 0 or > 256) throw Unproven();
             using var reader = new StreamReader(stream, new UTF8Encoding(false, true), false, 256, leaveOpen: true);
             const string prefix = "lane=C wp=G3-0 start=";
-            const string suffix = " purpose=DateOnlySampling";
+            var suffix = " purpose=" + purpose;
             var line = reader.ReadLine();
             if (line is null || !line.StartsWith(prefix, StringComparison.Ordinal) ||
                 !line.EndsWith(suffix, StringComparison.Ordinal) || reader.ReadLine() != null ||
@@ -104,7 +106,16 @@ internal static class G3SamplingSdk
         ct.ThrowIfCancellationRequested();
         if (target is not { Name: "goodshepherd20", Kind: "test" } || organizationId == Guid.Empty) throw Unproven();
         using var lease = connector.Connect(target.Name);
-        var service = lease.Service;
+        return ReadCurrentObservation(lease.Service, target, organizationId, ct);
+    }
+
+    /// <summary>從已驗證租約借用單一服務，讀取 pinned G3 樣本的兩來源與 UI；不取得或釋放服務所有權。</summary>
+    internal static CurrentObservation ReadCurrentObservation(IOrganizationService service, OrganizationDefinition target,
+        Guid organizationId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(service);
+        ct.ThrowIfCancellationRequested();
+        if (target is not { Name: "goodshepherd20", Kind: "test" } || organizationId == Guid.Empty) throw Unproven();
         RequireOrganization(service, target, organizationId, ct);
         var metadata = ReadMetadata(service, target, ct);
         G3ProductPhase.RequireBaseline(metadata.Published.Metadata);

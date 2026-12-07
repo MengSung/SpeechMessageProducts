@@ -4,7 +4,7 @@
  * 目的與定位：本檔是 SpeechMessage.Dynamics.Deployment 結構部署流程的檔案與序列化邊界。
  * CX-017 的離線候選只允許明示既有 Contact 新欄稽核；欄位與鍵的精確契約由該階段驗證。
  * G2-0 完整批次只由固定產品清單顯式選取，獨立驗證作用階段、查閱目標、四新表與八既有表，沿用有界讀取與查核。
- * G3-0 與 G4-0 的第 11、12 階段清單使用各自的唯讀範圍。G4 帳務平台檔保留在平台資料夾，
+ * G3-0 與 G4-0 分別載入第 11、12 階段清單。G3 的續作計畫以同一有界檔案快照解析及雜湊。G4 帳務平台檔保留在平台資料夾，
  * 一般分層列舉忽略該指定檔，只有專用入場核對能載入。其產品生命週期清單與舊清單逐列比對既有標籤。
  * 它把人工維護的 speechmessagecore.schema.json／審核過的 schema-plan.json 轉為可規劃的純值，
  * 並把完整 metadata 快照、計畫 JSON 與可閱讀摘要寫成可保留的本機證據；不連 D365、不執行部署。
@@ -294,6 +294,38 @@ internal static class SchemaFiles
 
     /// <summary>讀取有界plan，不接受未知或重複屬性；語意與hash仍須由apply依即時server重驗。</summary>
     internal static SchemaPlan ReadPlan(string path) => Read<SchemaPlan>(path, 4 * 1024 * 1024);
+
+    /// <summary>
+    /// 以同一個唯讀 handle 讀取 G3 當輪剩餘計畫及原始檔 SHA-256，避免解析後再雜湊時被替換。
+    /// JSON 僅可來自核准組織的 artifacts 根，呼叫端仍須在 SDK 連線與任何寫入前重算服務端計畫。
+    /// </summary>
+    /// <param name="path">goodshepherd20 artifacts 中唯讀規劃器產生的剩餘計畫。</param>
+    /// <returns>嚴格解析後的 plan 及同一位元組快照的 SHA-256。</returns>
+    internal static G3ObservedRemainingDocument ReadG3ObservedRemainingPlan(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        var file = new FileInfo(path);
+        const int maximumBytes = 8 * 1024 * 1024;
+        if (!file.Exists || file.Length <= 0 || file.Length > maximumBytes ||
+            (file.Attributes & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidDataException("G3 observed plan is unavailable or outside its bounded budget.");
+
+        using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (stream.Length <= 0 || stream.Length > maximumBytes)
+            throw new InvalidDataException("G3 observed plan exceeds its bounded budget.");
+        var bytes = new byte[checked((int)stream.Length)];
+        stream.ReadExactly(bytes);
+        if (stream.ReadByte() != -1)
+            throw new InvalidDataException("G3 observed plan changed length during the read.");
+        using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 32 });
+        RejectDuplicateProperties(document.RootElement);
+        var plan = document.RootElement.Deserialize<SchemaPlanner.G3ObservedRemainingPlan>(Json)
+            ?? throw new InvalidDataException("G3 observed plan is empty.");
+        return new(plan, Convert.ToHexString(SHA256.HashData(bytes)));
+    }
+
+    /// <summary>單次命令擁有的 G3 plan 值與同一份原始檔的雜湊，不保留 stream 或 mutable buffer。</summary>
+    internal sealed record G3ObservedRemainingDocument(SchemaPlanner.G3ObservedRemainingPlan Plan, string Sha256);
 
     /// <summary>受限接續作業讀原始完整before，最多100MiB與同一JSON深度；語意必須由原plan完整hash重新驗證，不把任意snapshot當授權。</summary>
     internal static SchemaSnapshot ReadBeforeSnapshot(string path) => Read<SchemaSnapshot>(path, 100 * 1024 * 1024);

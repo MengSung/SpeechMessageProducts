@@ -255,6 +255,10 @@ internal static partial class DeploymentCli
             return Schema.SchemaDeploymentCli.RunG3CurrentObservedRemaining(args, target, connector, output, report,
                 sharedLockDirectory, artifactRoot, cancellationToken);
 
+        if (args[0] == Schema.SchemaDeploymentCli.G3ApplyObservedRemainingCommand)
+            return Schema.SchemaDeploymentCli.RunG3ObservedRemainingApply(args, target, catalog, connector, output,
+                report, sharedLockDirectory, artifactRoot, writeLockTimeout, cancellationToken);
+
         var guardRegistration = args.Contains("--gs2-guards", StringComparer.Ordinal);
         if (guardRegistration)
         {

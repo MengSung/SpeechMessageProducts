@@ -10,6 +10,7 @@
  * 注入原證據微改、無法解釋的 DateOnly wire、舊操作重跑與完整規劃的當前來源漂移，確認不作誤寫。
  * 實測日期欄另以十六份封存檔驗 39 個 null 補值及 29 個子節點，未知值與其他欄拒絕。
  * 當輪唯讀測試以封存純值驗兩來源與 UI 漂移；異組織的合成連線須立即釋放。
+ * 續作命令另驗核准方案位元組變更會在借鎖或連線前停止；本機送出標記不得覆寫，暫存由個案清理。
  * 驗收結束先清回呼及純值再清除本案目錄。正向回歸只證明協議與同形輸入，真實伺服器預設仍須實機證據。
  */
 using System;
@@ -281,6 +282,26 @@ public sealed class G3Phase11DeploymentTests
                 using var unexpected = File.Open(lockPath, FileMode.Open, FileAccess.Write);
             });
         }
+        Assert.True(File.Exists(lockPath));
+    }
+
+    /// <summary>phase 11 剩餘新增使用專屬工作包鎖用途，不能借用或冒用 DateOnly 取樣鎖。</summary>
+    [Fact]
+    public void G3_Continuation_Requires_Its_Exact_Environment_Lock_Purpose()
+    {
+        using var fixture = new Fixture();
+        Directory.CreateDirectory(fixture.Root);
+        var lockPath = Path.Combine(fixture.Root, "test-env-d365.lock");
+        File.WriteAllText(lockPath,
+            "lane=C wp=G3-0 start=2026-12-07 00:15 purpose=Phase11Continuation\r\n");
+        var now = new DateTimeOffset(2026, 12, 7, 0, 20, 0, TimeSpan.FromHours(8));
+
+        using var lease = G3SamplingSdk.BorrowEnvironmentLock(fixture.Root, now, out var remaining,
+            purpose: "Phase11Continuation");
+
+        Assert.Equal(TimeSpan.FromMinutes(40), remaining);
+        Assert.Throws<InvalidDataException>(() =>
+            G3SamplingSdk.BorrowEnvironmentLock(fixture.Root, now, out _, purpose: "DateOnlySampling"));
         Assert.True(File.Exists(lockPath));
     }
 
@@ -600,6 +621,9 @@ public sealed class G3Phase11DeploymentTests
         var filePath = Assert.Single(Directory.GetFiles(fixture.Root, "g3-observed-remaining-plan.json", SearchOption.AllDirectories));
         using var parsed = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(filePath));
         var document = parsed.RootElement;
+        var boundedPlan = SchemaFiles.ReadG3ObservedRemainingPlan(filePath);
+        Assert.Equal(GetSha256(filePath), boundedPlan.Sha256);
+        Assert.Contains("Plan SHA-256: " + boundedPlan.Sha256, output.ToString(), StringComparison.Ordinal);
         Assert.Equal(371, document.GetProperty("metadataPlan").GetProperty("operations").GetArrayLength());
         Assert.Equal(6, document.GetProperty("pendingViews").GetArrayLength());
         Assert.False(document.GetProperty("hasCompletedWriteCheckpoint").GetBoolean());
@@ -624,6 +648,8 @@ public sealed class G3Phase11DeploymentTests
     [InlineData("verify-g3-observed-remaining-5bbd7278", "construction", null)]
     [InlineData("verify-g3-observed-remaining-5bbd7278", "goodshepherd20", "--apply")]
     [InlineData("verify-g3-observed-remaining-5bbd7278", "goodshepherd20", "--evidence")]
+    [InlineData("apply-g3-observed-remaining-5bbd7278", "construction", null)]
+    [InlineData("apply-g3-observed-remaining-5bbd7278", "goodshepherd20", "--registration")]
     public void G3_Observed_Remaining_Cli_Rejects_Other_Scopes(string command, string org, string? extra)
     {
         using var fixture = new Fixture();
@@ -636,6 +662,57 @@ public sealed class G3Phase11DeploymentTests
         Assert.Empty(failures);
         Assert.Equal(0, connector.ConnectionAttempts);
         Assert.False(Directory.Exists(fixture.Root));
+    }
+
+    /// <summary>核對檔案本身的 SHA-256。即使 JSON 可解析，位元組與核准版本不同也不能進入 connector。</summary>
+    [G3ObservedColumnFact]
+    public void G3_Continuation_Rejects_Changed_Plan_Bytes_Before_Connecting()
+    {
+        using var fixture = new Fixture();
+        using var output = new StringWriter();
+        var diagnostics = new List<Exception>();
+        var connector = new ForbiddenConnector();
+        var root = DeploymentCli.FindRepositoryRoot();
+        var archive = Environment.GetEnvironmentVariable("GS2_G3_OBSERVED_COLUMN_ARCHIVE")!;
+        var reviewed = SchemaPlanner.CreateG3ObservedRemaining(root, archive, DateTimeOffset.UnixEpoch, default);
+        var planPath = SchemaFiles.WriteNew(Path.Combine(fixture.Root, "goodshepherd20"), "g3-plan.json", reviewed);
+        var reviewedSha = GetSha256(planPath);
+        File.AppendAllText(planPath, " ");
+
+        var exitCode = DeploymentCli.Run(
+            ["apply-g3-observed-remaining-5bbd7278", "--org", "goodshepherd20",
+                "--plan", planPath, "--plan-sha256", reviewedSha],
+            connector, output, diagnostics.Add, artifactRoot: fixture.Root);
+
+        Assert.Equal(2, exitCode);
+        Assert.Equal(0, connector.ConnectionAttempts);
+        Assert.Empty(diagnostics);
+        Assert.Contains("SHA-256 does not match", output.ToString(), StringComparison.Ordinal);
+    }
+
+    /// <summary>模擬首個 SDK 呼叫後程序中斷。再進入時固定標記仍存在，任何計畫都不能重用原事件。</summary>
+    [Fact]
+    public void G3_Continuation_Send_Marker_Cannot_Be_Overwritten()
+    {
+        using var fixture = new Fixture();
+        var plan = fixture.Engine.Plan(fixture.Definition, default);
+        var directory = Path.Combine(fixture.Root, "continuation-journal");
+        SchemaDeploymentEngine.PersistG3ContinuationAttempt(directory, plan);
+        var marker = Path.Combine(directory, "in-flight.json");
+        var original = GetSha256(marker);
+
+        Assert.ThrowsAny<IOException>(() =>
+            SchemaDeploymentEngine.PersistG3ContinuationAttempt(directory, plan with { Sha256 = new string('F', 64) }));
+        Assert.Equal(original, GetSha256(marker));
+        Assert.Single(Directory.GetFiles(directory));
+        Assert.Equal(0, fixture.Metadata.WriteCount);
+    }
+
+    /// <summary>以固定算法驗證單一有界檔案讀取回傳的SHA-256，測試不另開或保留內容。</summary>
+    private static string GetSha256(string path)
+    {
+        using var stream = File.OpenRead(path);
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream));
     }
 
     /// <summary>把封存純值當作 SDK 形狀送入當輪守門，逐一注入其中一來源、正式身分與 UI 漂移。</summary>
@@ -657,6 +734,15 @@ public sealed class G3Phase11DeploymentTests
         Assert.Equal("2E7B117AE4D5A4FD4C4E26A479D200FE8D519D2811E8045E8B63E27BEC51BAC4",
             plan.CurrentReadback.PublishedSha256);
         Assert.Equal(plan.CurrentReadback.PublishedSha256, plan.CurrentReadback.WorkingSha256);
+
+        var definition = SchemaFiles.LoadG3ProductPhase(root);
+        var catalog = OrganizationCatalog.LoadDefault();
+        SchemaPlanner.ValidateG3ContinuationPlan(plan.MetadataPlan, definition,
+            original.Observed.Working.Metadata, catalog);
+        var altered = plan.MetadataPlan with { Operations = Array.Empty<SchemaOperation>(), Sha256 = "" };
+        altered = altered with { Sha256 = SchemaFiles.HashValue(altered) };
+        Assert.Throws<InvalidDataException>(() => SchemaPlanner.ValidateG3ContinuationPlan(altered, definition,
+            original.Observed.Working.Metadata, catalog));
 
         var wrongOrg = original.Observed.Published with
         {

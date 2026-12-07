@@ -203,7 +203,7 @@ public sealed class G3ProductCandidateTests
             plan with { EntityShells = [new UiEntityShell(view.Entity, id, Guid.NewGuid(), 1)] }));
     }
 
-    /// <summary>即使提供計畫路徑也拒絕套用，且其他產品的唯讀 phase 11 同樣不得建立連線。</summary>
+    /// <summary>核准目錄內的計畫也不能解除 phase 11 apply 閘門；其他產品的唯讀 alias 同樣不得建立連線。</summary>
     /// <param name="command">應拒絕的部署指令。</param>
     /// <param name="organization">此情境的組織名稱。</param>
     /// <param name="phase">一般未放行階段或唯讀候選參數。</param>
@@ -220,8 +220,9 @@ public sealed class G3ProductCandidateTests
         var catalog = OrganizationCatalog.LoadDefault();
         var connector = new RejectConnection();
         using var output = new StringWriter();
+        var planPath = Path.Combine(DeploymentCli.FindRepositoryRoot(), "artifacts", "d365", organization, "unread-plan.json");
         string[] args = command == "apply"
-            ? [command, "--org", organization, "--phase", phase, "--plan", "unread-plan.json"]
+            ? [command, "--org", organization, "--phase", phase, "--plan", planPath]
             : [command, "--org", organization, "--phase", phase];
         var result = SchemaDeploymentCli.Run(args, catalog.GetTest(organization), catalog, connector,
             output, _ => { }, null, null, default);

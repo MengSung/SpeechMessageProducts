@@ -47,6 +47,9 @@ internal static class SchemaDeploymentCli
 
     /// <summary>固定回合及固定組織，當輪 SDK 只讀與保存的本機證據必須逐位元等值。</summary>
     internal const string G3CurrentObservedRemainingCommand = "verify-g3-observed-remaining-5bbd7278";
+
+    /// <summary>唯一可套用固定 G3 取樣後剩餘清單的命令，不開放一般 phase 11 apply。</summary>
+    internal const string G3ApplyObservedRemainingCommand = "apply-g3-observed-remaining-5bbd7278";
     /// <summary>執行一個結構指令；全部輸入／白名單／路徑先驗，寫入命令取得同組織鎖，lease在終端report前已歸還。</summary>
     /// <param name="args">Host命令列，不回顯未知內容。</param><param name="connector">既有合法User Secrets connector。</param>
     /// <param name="target">共同入口已授權的canonical組織。</param><param name="catalog">本命令核定的不可變白名單。</param>
@@ -208,9 +211,94 @@ internal static class SchemaDeploymentCli
             "g3-current-observed-remaining-plan.json", (root, directory, now, token) =>
             {
                 var evidence = G3SamplingRecovery.ReadColumnObservation(root, directory, token);
-                var current = G3SamplingSdk.ReadCurrentObservation(connector, target, evidence.Approval.Selection.OrganizationId, token);
-                return SchemaPlanner.CreateG3CurrentObservedRemaining(root, evidence, current, now, token);
+                using var lease = connector.Connect(target.Name);
+                var current = G3SamplingSdk.ReadCurrentObservation(lease.Service, target, evidence.Approval.Selection.OrganizationId, token);
+                var plan = SchemaPlanner.CreateG3CurrentObservedRemaining(root, evidence, current, now, token);
+                _ = SchemaDeploymentEngine.PlanG3ContinuationViews(lease.Service, SchemaFiles.LoadG3ProductPhase(root),
+                    current.Metadata.Working.Metadata, evidence.Approval.Plan.Ui, token);
+                return plan;
             }, ct);
+
+    /// <summary>固定 goodshepherd20 續作路由；先驗同一檔案快照與兩把鎖，再重播原件及當輪讀回才可新增。</summary>
+    internal static int RunG3ObservedRemainingApply(string[] args, OrganizationDefinition target, OrganizationCatalog catalog,
+        IOrganizationConnector connector, TextWriter output, Action<Exception> report, string sharedLockDirectory,
+        string? artifactRoot, TimeSpan? writeLockTimeout, CancellationToken ct)
+    {
+        if (args is not [var command, "--org", "goodshepherd20", "--plan", var planPath,
+                "--plan-sha256", var approvedHash] || command != G3ApplyObservedRemainingCommand ||
+            approvedHash.Length != 64 || !approvedHash.All(char.IsAsciiHexDigitUpper) ||
+            target is not { Name: "goodshepherd20", Kind: "test" })
+        {
+            output.WriteLine("G3 continuation arguments are invalid or not allowlisted.");
+            return 2;
+        }
+
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            var root = DeploymentCli.FindRepositoryRoot();
+            var artifacts = Path.GetFullPath(artifactRoot ?? Path.Combine(root, "artifacts", "d365"));
+            var organizationArtifacts = Path.Combine(artifacts, target.Name);
+            if (!DeploymentCli.IsContainedPath(organizationArtifacts, planPath, out planPath))
+            {
+                output.WriteLine("G3 continuation plan is outside the authorized organization directory.");
+                return 2;
+            }
+            EnsureNoLinks(planPath);
+            EnsureNoLinks(organizationArtifacts);
+            var document = SchemaFiles.ReadG3ObservedRemainingPlan(planPath);
+            if (!string.Equals(document.Sha256, approvedHash, StringComparison.Ordinal))
+            {
+                output.WriteLine("G3 continuation plan SHA-256 does not match the approved file.");
+                return 2;
+            }
+
+            var sharedParent = Path.GetDirectoryName(sharedLockDirectory)
+                ?? throw new InvalidDataException("Shared lock directory has no parent.");
+            var lockDirectory = Path.Combine(sharedParent, "locks");
+            using var environmentLock = G3SamplingSdk.BorrowEnvironmentLock(lockDirectory, DateTimeOffset.UtcNow,
+                out var remaining, purpose: "Phase11Continuation");
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(remaining);
+            using var writeLock = OrganizationWriteLock.Acquire(organizationArtifacts,
+                writeLockTimeout ?? TimeSpan.FromMinutes(5), sharedLockDirectory, deadline.Token);
+            var journal = Path.Combine(sharedLockDirectory, "g3-phase11-continuation-5bbd7278");
+            EnsureNoLinks(journal);
+            if (File.Exists(Path.Combine(journal, "in-flight.json")))
+                throw new InvalidDataException("A previous G3 continuation has a send marker. Reconcile published metadata before considering any recovery.");
+            var evidenceDirectory = Path.Combine(sharedLockDirectory, G3SamplingRecovery.SourceDirectory);
+            var evidence = G3SamplingRecovery.ReadColumnObservation(root, evidenceDirectory, deadline.Token);
+            deadline.Token.ThrowIfCancellationRequested();
+            using var lease = connector.Connect(target.Name);
+            ProductionGuard.VerifyServer(lease.Service, target, deadline.Token);
+
+            var operationRoot = DeploymentCli.CreateOperationDirectory(organizationArtifacts);
+            var engine = new SchemaDeploymentEngine(lease.Service, operationRoot, TimeProvider.System, target, catalog);
+            var result = engine.ApplyG3ObservedRemaining(document.Plan, evidence, root, journal, deadline.Token);
+            if (result.Operations.Count != 0 || result.Ui?.Changes > 0)
+            {
+                output.WriteLine("G3 continuation did not reach a published zero-difference state.");
+                return 1;
+            }
+            if (result.PendingKeys.Count != 0)
+            {
+                output.WriteLine("G3 continuation completed with alternate keys still pending.");
+                return 3;
+            }
+
+            output.WriteLine("G3 phase 11 additions and six views were published and verified.");
+            return 0;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            output.WriteLine("G3 continuation cancelled; do not resubmit the prior plan.");
+            return 130;
+        }
+        catch (Exception exception)
+        {
+            return ReportFailure(exception, report, output);
+        }
+    }
 
     /// <summary>固定組織與證據路徑，透過受限規劃來源寫新審閱原件並傳回安全摘要。</summary>
     private static int RunG3Observation(string[] args, string command, OrganizationDefinition target, TextWriter output,
@@ -241,6 +329,7 @@ internal static class SchemaDeploymentCli
                 plan.MetadataPlan.Operations.Count.ToString(CultureInfo.InvariantCulture) + ". Pending views: " +
                 plan.PendingViews.Count.ToString(CultureInfo.InvariantCulture) + ". Original write checkpoint: incomplete.");
             output.WriteLine(result);
+            output.WriteLine("Plan SHA-256: " + SchemaFiles.ReadG3ObservedRemainingPlan(result).Sha256);
             return 0;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

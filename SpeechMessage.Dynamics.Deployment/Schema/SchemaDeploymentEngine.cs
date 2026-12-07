@@ -18,7 +18,7 @@
  * 所有發布範圍內的既有表保存命令區域純值基準，並在首寫前完整落檔、flush／關閉及SHA讀回驗證；Publish前重驗兩來源及基準；新表尚不存在，不送RetrieveEntity。
  * 同表欄位／雙端關聯／鍵／局部選項只允許寫前SDK請求的完整wire候選加正式回應ID，保留所有舊metadata及新欄成員比較，不將寫後來源改認為核准基準。
  * 本次新鍵只容許Pending／InProgress／Active；本計畫新lookup僅依22:05決策接受固定補值白名單，其他server額外預設保守拒絕，須另行明確核定，不能略過整表或任意新子樹。
- * G3 已重驗的定義只讓具參照支持的新表欄與鍵進入現有補值路徑；其正式命令套用仍由 CLI 於連線前守門。
+ * G3 固定續作先重驗原件、雙來源、方案 UI 與同輪剩餘計畫，再於首個 SDK 新增前建立不可覆寫的送出標記。
  * 再讀已發布metadata及key狀態；仍有新增差異拋錯，pending key交CLI回不完整結果。最後核對與發布間仍須由外層維持獨占，SDK不提供原子比較發布。
  * 資源與失敗：SDK由外層lease擁有；本類不Dispose它。同步I/O前後尊重caller取消，不建立背景排程；部分失敗保留before證據與原Exception，不自動刪元件或還原VM。
  * 隔離與限制：所有新ID只能取SDK正式回應，候選與created對照只存活本次apply；metadata備份不是組織資料庫備份，呼叫方法不等於環境獲准寫入。
@@ -163,7 +163,64 @@ internal sealed class SchemaDeploymentEngine
     /// <param name="plan">已審核plan，不能以呼叫此方法取代環境隔離/備份授權。</param><param name="definition">本次SSOT。</param>
     /// <param name="cancellationToken">命令owner取消，已入場同步I/O回來後才釋放lease。</param>
     /// <returns>寫後重新讀取的計畫；pending key仍須verify，不表示索引已Active。</returns>
-    internal SchemaPlan Apply(SchemaPlan plan, SchemaDefinition definition, CancellationToken cancellationToken)
+    internal SchemaPlan Apply(SchemaPlan plan, SchemaDefinition definition, CancellationToken cancellationToken) =>
+        ApplyCore(plan, definition, continuationJournal: null, cancellationToken);
+
+    /// <summary>
+    /// 只為 goodshepherd20 的 pinned G3 取樣回執套用剩餘清單。先同租約讀回雙來源、樣本 UI，
+    /// 以原件和核定剩餘計畫重新比對，再由現有 ApplyCore 執行完整 before、只新增、發布及讀回守門。
+    /// 一般 Apply 無法選取此模式；CLI 呼叫端仍須先持外部 test-env-d365.lock 與機器組織鎖。
+    /// </summary>
+    internal SchemaPlan ApplyG3ObservedRemaining(SchemaPlanner.G3ObservedRemainingPlan approvedRemaining,
+        G3SamplingRecovery.ColumnObservation originalEvidence, string repositoryRoot, string continuationJournal, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(approvedRemaining);
+        ArgumentNullException.ThrowIfNull(originalEvidence);
+        ArgumentException.ThrowIfNullOrWhiteSpace(repositoryRoot);
+        ArgumentException.ThrowIfNullOrWhiteSpace(continuationJournal);
+        if (target is not { Name: "goodshepherd20", Kind: "test" })
+            throw new InvalidDataException("G3 continuation is restricted to goodshepherd20.");
+
+        var definition = SchemaFiles.LoadG3ProductPhase(repositoryRoot);
+        var current = G3SamplingSdk.ReadCurrentObservation(service, target,
+            originalEvidence.Approval.Selection.OrganizationId, cancellationToken);
+        var remaining = SchemaPlanner.CreateG3CurrentObservedRemaining(repositoryRoot, originalEvidence,
+            current, approvedRemaining.MetadataPlan.CreatedUtc, cancellationToken);
+        if (SchemaFiles.HashValue(remaining) != SchemaFiles.HashValue(approvedRemaining) ||
+            remaining.MetadataPlan.Operations.Count != 371 || remaining.PendingViews.Count != 6 ||
+            remaining.HasCompletedWriteCheckpoint)
+            throw new InvalidDataException("G3 continuation plan or current readbacks no longer match the approved evidence.");
+
+        var before = current.Metadata.Working.Metadata;
+        var uiPlan = PlanG3ContinuationViews(service, definition, before, originalEvidence.Approval.Plan.Ui, cancellationToken);
+        var plan = remaining.MetadataPlan with { Ui = uiPlan, Sha256 = "" };
+        plan = plan with { Sha256 = SchemaFiles.HashValue(plan) };
+        SchemaPlanner.ValidateG3ContinuationPlan(plan, definition, before, catalog);
+        return ApplyCore(plan, definition, continuationJournal, cancellationToken);
+    }
+
+    /// <summary>先重驗取樣前的 UI 範圍，再從目前範圍計畫六份新增檢視。呼叫者先驗雙來源樣本 UI 雜湊。</summary>
+    internal static UiViewPlan PlanG3ContinuationViews(IOrganizationService service, SchemaDefinition definition,
+        SchemaSnapshot current, UiViewPlan? originalPlan, CancellationToken ct)
+    {
+        // 原核定 UI 計畫早於樣本表建立。僅在重播原計畫的比較副本排除樣本表，
+        // 現況新計畫仍以完整資料核對，發布前的原生 UI 基線也包含樣本表。
+        var beforeSample = current with
+        {
+            Entities = current.Entities.Where(entity => entity.LogicalName != G3DateOnlySampling.Table).ToArray()
+        };
+        UiViewDeployment.Validate(service, definition, beforeSample, originalPlan, ct);
+        var plan = UiViewDeployment.Plan(service, definition, current, ct);
+        if (plan.Views.Count != 6 || plan.Views.Any(view => view.Id != Guid.Empty || !view.NeedsWrite || view.Included) ||
+            SchemaFiles.HashValue(plan.Views) != SchemaFiles.HashValue(originalPlan!.Views) ||
+            !plan.EntityShells.SequenceEqual(originalPlan.EntityShells))
+            throw new InvalidDataException("G3 continuation requires the original six unregistered views and identical component targets.");
+        return plan;
+    }
+
+    /// <summary>執行一般或已重驗取樣回執的部署；續作標記根由持有組織鎖的命令指定，標記只會在首寫前建立。</summary>
+    private SchemaPlan ApplyCore(SchemaPlan plan, SchemaDefinition definition, string? continuationJournal,
+        CancellationToken cancellationToken)
     {
         if (definition.PhaseScope == F12ReservationSchema.Option)
             throw new InvalidDataException("F12 reservation schema is read-only until the action and write guards are proven.");
@@ -171,7 +228,16 @@ internal sealed class SchemaDeploymentEngine
         var g3 = definition.PhaseScope == G3ProductPhase.Option;
         ValidateMergePolicy(definition);
         var before = SchemaMetadata.Read(service, target, cancellationToken);
-        SchemaPlanner.ValidatePlan(plan, definition, before, catalog);
+        if (continuationJournal is not null)
+        {
+            if (definition.PhaseScope != G3ProductPhase.Option)
+                throw new InvalidDataException("G3 continuation requires the fixed phase 11 definition.");
+            SchemaPlanner.ValidateG3ContinuationPlan(plan, definition, before, catalog);
+        }
+        else
+        {
+            SchemaPlanner.ValidatePlan(plan, definition, before, catalog);
+        }
         if (definition.PhaseScope == G1SecondBatch.Option) G1SecondBatch.RequireApproved(plan);
         if (definition.PhaseScope == G1SecondBatch.TrialStageOption) G1SecondBatch.RequireTrialStageAdditions(plan);
         if (definition.PhaseScope == G2ProductPhase.Option)
@@ -238,6 +304,9 @@ internal sealed class SchemaDeploymentEngine
         var metadataAdditions = new UiMetadataPublicationGuard.SchemaDelta(
             definition.PhaseScope == G2ProductPhase.Option, definition.PhaseScope == G1SecondBatch.TrialStageOption,
             definition.PhaseScope == G1BindingInvitePhase.Option, g3 ? definition : null);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (continuationJournal is not null)
+            PersistG3ContinuationAttempt(continuationJournal, plan);
         foreach (var operation in plan.Operations)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -448,6 +517,14 @@ internal sealed class SchemaDeploymentEngine
         if (remaining.Operations.Count != 0 || remaining.Ui?.Changes > 0)
             throw new InvalidOperationException("Schema apply completed with missing metadata or published UI components.");
         return remaining;
+    }
+
+    /// <summary>在固定機器目錄保全首次送出意圖。中斷即保留標記供人工讀回，後續不得用原取樣路徑重送。</summary>
+    internal static void PersistG3ContinuationAttempt(string continuationJournal, SchemaPlan plan)
+    {
+        SchemaDeploymentCli.EnsureNoLinks(continuationJournal);
+        var receipt = new { plan.OrganizationId, PlanSha256 = plan.Sha256, MetadataFingerprint = plan.Fingerprint };
+        _ = SchemaFiles.WriteNew(continuationJournal, "in-flight.json", receipt);
     }
 
     /// <summary>

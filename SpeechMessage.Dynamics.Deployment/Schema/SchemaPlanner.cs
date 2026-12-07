@@ -16,7 +16,7 @@
  * CX-017 鎖定測試複本的正式中繼資料與只新增元件，既有 Contact 等值比對另要求新欄明確開啟稽核。
  * G3 單次續作先重播原取樣完成收據及雙來源，另產生供規劃審閱的剩餘工作與未驗 UI 定義。
  * G3 實測欄觀察另保留原未完成狀態。當輪證據在原件核對後須再驗相同完整雙來源與五表 UI，才輸出可審閱剩餘計畫。
- * 只有實測樣本表可以從 CreateEntity 清單移除；先前範圍與普通 CLI 規劃、套用的守門仍使用一般入口。
+ * 固定續作須重驗原件與本輪雙來源後才重算剩餘計畫，普通 CLI 的依據及守門保持獨立。
  * 維護驗證：SchemaPlannerTests逐一注入型別、長度、日期、安全、owner、audit、concurrency、key與managed衝突，並驗零差異、竄改與pending狀態。
  */
 using System;
@@ -319,6 +319,44 @@ internal static class SchemaPlanner
         if (plan.Ui is not null)
             expected = expected with { Sha256 = SchemaFiles.HashValue(expected) };
         if (plan.Sha256 != expected.Sha256) throw new InvalidDataException("Schema plan no longer matches the definition or organization metadata.");
+    }
+
+    /// <summary>
+    /// 只驗證由固定 G3 取樣原件與同輪雙來源／UI 讀回先行確認的剩餘 plan。
+    /// 呼叫端必須先以 CreateG3CurrentObservedRemaining 驗證原取樣回執；
+    /// 本方法只允許原始完整計畫中仍未完成的新增操作，並在套用前以目前完整 metadata 重算。
+    /// 一般 CLI apply 不呼叫此方法，亦不能藉此方法略過組織白名單、寫入鎖、before 證據或發布守門。
+    /// </summary>
+    /// <param name="plan">人工核對的 G3 剩餘計畫。</param>
+    /// <param name="definition">固定的 phase 11 G3 定義。</param>
+    /// <param name="snapshot">本次取得的 goodshepherd20 完整 metadata 快照。</param>
+    /// <param name="catalog">部署工具的不可變組織白名單。</param>
+    internal static void ValidateG3ContinuationPlan(SchemaPlan plan, SchemaDefinition definition,
+        SchemaSnapshot snapshot, OrganizationCatalog catalog)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        ArgumentNullException.ThrowIfNull(definition);
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(catalog);
+        if (definition.PhaseScope != G3ProductPhase.Option || snapshot.Organization != "goodshepherd20" ||
+            snapshot.OrganizationId != Guid.Parse("ec4d281b-bbe7-f111-8cce-00155d007916") ||
+            plan.Organization != snapshot.Organization || plan.OrganizationId != snapshot.OrganizationId ||
+            snapshot.Entities.SingleOrDefault(entity => entity.LogicalName == G3DateOnlySampling.Table) is not
+                { Id: var entityId } || entityId != Guid.Parse("cc628228-6bf1-f111-8cd3-00155d007916") ||
+            snapshot.Entities.Single(entity => entity.LogicalName == G3DateOnlySampling.Table).Fields
+                .SingleOrDefault(field => field.LogicalName == G3DateOnlySampling.Column) is not
+                { Id: var columnId } || columnId != Guid.Parse("58b47917-6ef1-f111-8cd3-00155d007916") ||
+            plan.SchemaVersion != 1 || plan.Operations is null || plan.PendingKeys is null || plan.Operations.Count > 20_000 ||
+            plan.Sha256 != SchemaFiles.HashValue(plan with { Sha256 = "" }))
+            throw InvalidG3Remaining();
+
+        var expected = CreateCore(definition, snapshot, plan.CreatedUtc, catalog, afterVerifiedG3Sample: true);
+        if (plan.Ui is not null)
+            expected = expected with { Ui = plan.Ui, Sha256 = "" };
+        if (plan.Ui is not null)
+            expected = expected with { Sha256 = SchemaFiles.HashValue(expected) };
+        if (plan.Sha256 != expected.Sha256)
+            throw InvalidG3Remaining();
     }
 
     /// <summary>部署計畫與分階段唯讀驗收共用的功能約束；null 的伺服器政策不當 false，不能把受管理、未知安全或日期行為當相容。</summary>
