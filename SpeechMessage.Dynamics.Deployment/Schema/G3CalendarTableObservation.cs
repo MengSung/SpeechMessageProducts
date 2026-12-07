@@ -247,7 +247,9 @@ internal static class G3CalendarTableObservation
                 wire.GetValueOrDefault(path + ".RequiredLevel.Value") !=
                     new Scalar(typeof(AttributeRequiredLevel).FullName!, (long)AttributeRequiredLevel.ApplicationRequired)))
                 throw Invalid();
-            if (field.Id == key.Id && (type != typeof(UniqueIdentifierAttributeMetadata) ||
+            // D365 9.1 實際以基底 AttributeMetadata 投影新表主鍵。主鍵仍須是正式 Uniqueidentifier。
+            if (field.Id == key.Id && (type != typeof(AttributeMetadata) ||
+                wire.GetValueOrDefault(path + ".AttributeType") != new Scalar(typeof(AttributeTypeCode).FullName!, (long)AttributeTypeCode.Uniqueidentifier) ||
                 wire.GetValueOrDefault(path + ".IsPrimaryId") != Boolean(true)))
                 throw Invalid();
 

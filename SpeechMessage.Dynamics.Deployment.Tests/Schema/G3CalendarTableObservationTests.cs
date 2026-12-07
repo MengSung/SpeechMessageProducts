@@ -57,6 +57,40 @@ public sealed class G3CalendarTableObservationTests
         Assert.Matches("^[A-F0-9]{64}$", result.PublishedSha256);
     }
 
+    /// <summary>重播已封存的實機建表原件。從單一唯讀 handle 還原投影，未提供本機原件時維持明確略過。</summary>
+    [CalendarTableArchiveFact]
+    public void Replays_The_Official_Calendar_Table_Response()
+    {
+        var directory = Environment.GetEnvironmentVariable("GS2_G3_CALENDAR_TABLE_ARCHIVE")!;
+        var definition = SchemaFiles.LoadG3ProductPhase(DeploymentCli.FindRepositoryRoot());
+        var entity = definition.Entities.Single(row => row.LogicalName == Table);
+        var before = Read("before-working.json", "2E7B117AE4D5A4FD4C4E26A479D200FE8D519D2811E8045E8B63E27BEC51BAC4");
+        var after = Read("table-working.json", "C00EF31A47EB7392961CEC643353C95D3980DB2F6D2138A3990D4BD780613AA4");
+        var proof = G3CalendarTableObservation.Compare(entity, new(before, before), new(after, after),
+            new("40dfd8b0-2bf2-f111-8cd3-00155d007916"), new("41dfd8b0-2bf2-f111-8cd3-00155d007916"), default);
+        Assert.Equal(10159, proof.ObjectTypeCode);
+
+        Flow.Source Read(string file, string sha)
+        {
+            using var stream = File.OpenRead(Path.Combine(directory, file));
+            Assert.Equal(sha, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream)));
+            stream.Position = 0;
+            using var document = System.Text.Json.JsonDocument.Parse(stream);
+            return G3SamplingRecovery.ReadSource(document.RootElement, default);
+        }
+    }
+
+    /// <summary>證據路徑僅在離線回放時明確指定，測試不讀取現場連線設定。</summary>
+    public sealed class CalendarTableArchiveFactAttribute : FactAttribute
+    {
+        /// <summary>未提供當次原件時顯示明確略過原因。</summary>
+        public CalendarTableArchiveFactAttribute()
+        {
+            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("GS2_G3_CALENDAR_TABLE_ARCHIVE")))
+                Skip = "Official calendar table archive was not provided.";
+        }
+    }
+
     /// <summary>原端點、停事樣本、任一來源、新表的 raw 身分與集合或既有註冊有漂移須整案拒絕。</summary>
     [Theory]
     [InlineData("account")]
@@ -256,13 +290,14 @@ public sealed class G3CalendarTableObservationTests
         var primary = AttributeRootPrefix + primaryId.ToString("D") + "]";
         var id = AttributeRootPrefix + rowId.ToString("D") + "]";
         AddField(afterWire, primary, main, typeof(StringAttributeMetadata));
-        AddField(afterWire, id, created.Fields[0], typeof(UniqueIdentifierAttributeMetadata));
+        AddField(afterWire, id, created.Fields[0], typeof(AttributeMetadata));
         afterWire[primary + ".IsPrimaryName"] = new("System.Boolean", true);
         afterWire[primary + ".MaxLength"] = new("System.Int32", main.MaxLength);
         afterWire[primary + ".IsAuditEnabled.Value"] = new("System.Boolean", true);
         afterWire[primary + ".IsSecured"] = new("System.Boolean", false);
         afterWire[primary + ".RequiredLevel.Value"] = new(typeof(AttributeRequiredLevel).FullName!, (long)AttributeRequiredLevel.ApplicationRequired);
         afterWire[id + ".IsPrimaryId"] = new("System.Boolean", true);
+        afterWire[id + ".AttributeType"] = new(typeof(AttributeTypeCode).FullName!, (long)AttributeTypeCode.Uniqueidentifier);
         afterWire[id + ".ColumnNumber"] = new("System.Int32", 1);
         afterWire[primary + ".ColumnNumber"] = new("System.Int32", 33);
         afterWire[primary + ".IsAuditEnabled"] = new("Contract", typeof(Microsoft.Xrm.Sdk.BooleanManagedProperty).FullName);
@@ -275,7 +310,7 @@ public sealed class G3CalendarTableObservationTests
         AddLabel(afterWire, primary + ".DisplayName", entity.Fields.Single(field => field.LogicalName == "new_name").DisplayName);
         CompleteContract(afterWire, Table, typeof(EntityMetadata));
         CompleteContract(afterWire, primary, typeof(StringAttributeMetadata));
-        CompleteContract(afterWire, id, typeof(UniqueIdentifierAttributeMetadata));
+        CompleteContract(afterWire, id, typeof(AttributeMetadata));
         CompleteContract(afterWire, primary + ".IsAuditEnabled", typeof(Microsoft.Xrm.Sdk.BooleanManagedProperty));
         CompleteContract(afterWire, Table + ".IsAuditEnabled", typeof(Microsoft.Xrm.Sdk.BooleanManagedProperty));
         CompleteContract(afterWire, primary + ".RequiredLevel", typeof(AttributeRequiredLevelManagedProperty));
