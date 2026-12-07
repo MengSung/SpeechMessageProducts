@@ -31,3 +31,8 @@ CR-A-011 先以同教會原申請、原 F9 版次及場次取得合成交易回�
 原件 C:/ProgramData/SpeechMessage/evidence/gs2/M4/lane-a-step10-20261207/approval-timeout-vectors.md。
 
 2026-12-07 11:57 Asia/Taipei (UTC+08:00)｜線 C 在 ad3804398 重跑場地、排班候選及請假核心，net48 與 net10.0 各 35／35，含線 B 合併的同一原已核准請假封鎖與跨教會擋除。線 A 交付的 24／48／72 小時向量已加入步驟 10，尚缺 F4／F9 橫跨三門檻的同案時間軸。 回執 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/offline-port-exact-ad3804398-20261207-115332/focused-scenarios.json，SHA-256 54082007C2DDCD2070F1CBD729EAA14746205DE45C992AAD32E77AF0386D87D1。
+
+
+## 步驟 1 同月原事件與提醒
+
+2026-12-07 12:28 Asia/Taipei (UTC+08:00)｜線 C 在本機重基候選 `98cebfc2bbbcf1021c4c6517550fd4e4ea9851d4` 重跑線 B 已合併的 `Calendar_MonthSourcesKeepAudienceAndSameSlotReminders`。net48、net10.0 各 1／1，零失敗、零略過。同一台北月份核對人工活動、服事與課程三類原事件。符合權限的同工可見三類，會友只見教會活動，乙教會為零；服事與課程的提醒保留同一原事件主鍵與時點。正式 phase 11 已發布欄鍵、同輪資源回讀及步驟 10 的原 F4／F9 時間軸仍待補。[net48 TRX](<C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-c-ca07-exact-20261207-121920/m4-month-net48.trx>) · [net10.0 TRX](<C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-c-ca07-exact-20261207-121920/m4-month-net10.0.trx>)

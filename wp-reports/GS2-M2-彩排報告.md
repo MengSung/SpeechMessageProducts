@@ -64,3 +64,18 @@ F12 父訊息在 goodshepherd20 的唯讀登錄核對各零筆；原案、確認
 2026-12-07 10:34 Asia/Taipei (UTC+08:00)｜唯讀核對 GoodShepherd2Test 的原部署紀錄。前一版部署包仍在，SHA-256 `86004F3F3C60920265EC0190CD3257704B8AA2AA29FC0576C24FA43E9465963B`。本次主機查詢沒有觀察到 IIS worker，F11 開關未存在，PATH 未找到計數工具；資源數值仍待同輪取證。回執 `C:/ProgramData/SpeechMessage/evidence/gs2/M2/g1-closeout-audit-20261207-074912/test-station-preflight.json`，SHA-256 `232992143BFCA2C0071987DE5B9BED48528473B191F1D57151DE3C2AD1C13B03`。
 
 2026-12-07 12:07 Asia/Taipei (UTC+08:00)｜ad3804398 以核定篩選重跑 M2 雙教會原案與無邀請碼註冊等 Web 3／3，TRX SHA-256 A1D0F2597E3715F562411AC0BBD6E701D32EC61D8117189FF9A7F7A7832E77BF。資源基線比較器離線 18／18，UTF-8 紀錄 SHA-256 1C295B31311F2D5D4654E65F6BB920F232E681563CCBF3321E9627899887C35C。兩份原件 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/offline-port-exact-ad3804398-20261207-115332。F12 七類占名唯讀完成，正式可執行的組合根、甲乙權威歷史及同輪維運備份與資源基線仍缺，依 CX-037 繼續停寫和停合併。
+
+
+## 03 §6 實機備料逐項讀回
+
+2026-12-07 12:17 Asia/Taipei (UTC+08:00)｜整合遠端 `ca07c9819038d90f45d2a778654d1605ec8afdff` 已包含 G1-0b、G1-8、G2-0 結案及 M2 第一輪模擬報告。CX-037 原單仍為「要停／待處理」，本輪以原件核對備料。外部雙模型審查因供應商額度不足未完成。
+
+| §6 | 已核實的備料 | 正式回合的可驗證下一步 |
+|---|---|---|
+| 1 測試站 | 既有 GoodShepherd2Test 部署 625db8770 回 Readiness 200，10:32 主機前置回執保有前版包指紋。 | CX-037 放行後比對整合 HEAD、站台實際版本、部署回執、Readiness 及同一 worker 的 PID 和起始時間。 |
+| 2 三項備份 | 08:08 的 UI ZIP 已複驗 SHA-256 `97BD2A4E2C63E96E520857A5A85470632120C28AB4A4C3DFCB37A06C60DC0647`。前版部署包在 10:32 回執中的 SHA-256 為 `86004F3F3C60920265EC0190CD3257704B8AA2AA29FC0576C24FA43E9465963B`。 | 同輪重取 UI ZIP 與前版部署包指紋，收維運同輪 `GoodShepherd2Platform` 備份原件、來源、時間、雜湊及還原驗證回執（R2-C-012、014）。 |
+| 3 F12 與載入資料 | 版控 CSV 有 20 筆，SHA-256 `76B725099F57BCFEB7636763BBC5848241D46B20B5230BE9F7261B9144C683AF`。已有 G1-8 正式引擎匯入、同檔重送與精確回收的既有證據。F12 登錄清冊的 42 個查核全為零，SHA-256 `EB25E5D3DFC8B63A26172C767B494C8D99B446021D3FA192725D5AA0A4317005`。 | 先收齊 `g001–g049` 權威歷史、核對兩碼當輪狀態，並驗 F12 正式父交易、獨立權威時計、有效執行身分及逐鍵清理，再填甲乙原案和正式 ID。以 G1-8 載入當輪會友，僅用 G1-6 服務建必要小組。C-006 是 03 §6 用語修正，課程在含課程的彩排由對應服務建立（R2-C-009、018、021）。 |
+| 4 資源基線 | 離線比較器 18／18，涵蓋缺值及漏列拒絕。10:32 的前置回執未觀察到 F11 開關或取樣工具，原資料仍待補。 | 以同一組織、部署、worker、Hangfire 儲存及測試 Channel 取首寫前和清理後的佇列、Hangfire 三態、宮格與 alias、名額、連線及 D365 逐表筆數，精確核對清冊及基線（R2-C-015、026）。 |
+| 5 彩排腳本 | 11 個步驟都有【手機】或【模擬】標記、甲乙歸屬、預期結果與應收證據。已有當輪資料回收順序和首末資源檢查。 | 在受限清冊填寫核定代碼、原案與測試身分，手機依第二輪排程（R2-C-016、017）。 |
+
+整合版的 M2 第一輪模擬為「待判定」。實機備料維持待補，兩份平台對帳仍由 CX-037 原單追蹤。[彩排腳本](GS2-M2-彩排腳本.md) · [UI 匯出回執](<C:/ProgramData/SpeechMessage/evidence/gs2/M2/g1-closeout-audit-20261207-074912/ui-export-receipt.json>) · [站台前置回執](<C:/ProgramData/SpeechMessage/evidence/gs2/M2/g1-closeout-audit-20261207-074912/test-station-preflight.json>) · [F12 登錄清冊](<C:/ProgramData/SpeechMessage/evidence/gs2/M2/f12-component-inventory-20261207-105257/component-inventory.json>)
