@@ -1,0 +1,17 @@
+<!--
+檔案整體說明
+目的與定位：好牧人 2.0 依 02 §4 在產品方案的 VSTest 啟動前驗證有效選擇，避免命令列漏掉舊實機類別並覆蓋各專案的 runsettings。
+主要功能與流程：接受 02 §4 的完整離線篩選，或明確指定單一工作包的 LiveGS2 篩選。運用 MSBuild 已解析的屬性，缺項、任意附加選擇及行內 runsettings 篩選覆寫使用固定錯誤碼拒絕。一般篩選保留 Gs2Sql 與 EiSql 的本機資料庫案例。
+使用邊界與維護：此 target 在方案層級拒絕後才允許 VSTest 派送各測試專案，無外部連線、資料持久化、憑證、共用快取或背景工作。RepoQuality 以無專案的合成方案核對實際命令、固定診斷及退出碼。
+-->
+<Project>
+  <Target Name="ValidateSpeechMessageSolutionTestFilter"
+          BeforeTargets="VSTest">
+    <Error Code="GS2TEST001"
+           Text="Use the complete offline test filter from GS2 plan 02 section 4 or explicitly select one LiveGS2 work package."
+           Condition="(
+             '$(VSTestTestCaseFilter)' != 'Category!=P7Live&amp;Category!=P8Live&amp;Category!=PaymentsLive&amp;Category!=SqlIntegration&amp;Category!=Live3P&amp;Category!=LiveEI&amp;Category!=LiveGS2'
+             And !$([System.Text.RegularExpressions.Regex]::IsMatch('$(VSTestTestCaseFilter)', '^Category=LiveGS2&amp;WP=[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$')))
+             Or $([System.Text.RegularExpressions.Regex]::IsMatch('$(VSTestCLIRunSettings)', '(?i)TestCaseFilter\s*='))" />
+  </Target>
+</Project>

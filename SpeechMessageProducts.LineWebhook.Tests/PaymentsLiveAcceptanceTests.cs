@@ -1,7 +1,7 @@
 /*
  * 檔案整體說明
  *
- * 目的與定位：承接 P4-06 唯一核准的永豐沙箱與 goodshepherdback 實機驗收；案例使用正式 Payments gateway、Outbound registration、Worker 與 D365 儲存層，不啟動 LineWebhook HTTP 主機。
+ * 目的與定位：保留 P4-06 舊沙箱案例供證據核對。CX-037 停用固定舊組織的實機入口，測試進到 fixture 建立前即拒絕，無設定讀取、Host、SDK 或付款動作。
  * 主要功能與流程：每案先從 LineWebhook User Secrets 讀取固定教會 ID、Development CRM 與 Sandbox profile，確認 CRM HTTPS 主機、沙箱 API 主機、必要設定鍵及 account.new_timezone，再建立本次專屬 Contact、Fee、Outbound Task。測試完成後按正式資料 ID 刪除待辦、收費單與會友，並只在 account 設定仍等於本次測試值時恢復原 profile。
  * 使用邊界與維護：User Secrets 是設定來源，不是教會授權；教會 ID 必須是前置檢查取得的正式 ID，profile 由 account 欄位提供。每個 xUnit 案例擁有獨立 Host、DI scope、Dataverse 服務與測試資料；Worker 停止並排空後才清理資料、釋放 scope、Host 與設定根，不共用跨案例狀態。
  * 失敗與驗證：任何環境不符都在建立資料前 fail closed；測試只使用新永豐沙箱端點，不送真實付款。即時查詢案例最多等待 120 秒；一旦看到 Failed 或 Pending 且 attempts 大於零，立即停止 Worker、記錄安全的 new_lasterror 與 gateway 階段診斷並失敗，避免等待完整 timeout。診斷只接受固定階段／錯誤代碼、數字 HTTP 狀態與合規 APIM 數字碼，不讀取例外本文、request、response body 或秘密。寫回案例以合成 gateway 比對舊公式並明標不是永豐實回，收費日與撥款日共用同一個教會曆日，且逐欄精確比對金額、手續費、日期及撥款編號。合成寫回前唯讀查 TWD 幣別精度及兩個 Money 欄位精度，並在本機測試輸出記錄讀回金額與精度；純值回歸測試保護合成金額選擇不受幣別／欄位精度混淆。冪等案例核對正式待辦 ID、attempts、modifiedon 與單次 gateway 呼叫。每案最後以精確識別查詢確認殘留為零。
@@ -38,8 +38,8 @@ using LocalizationMoney = SpeechMessage.Localization.Money;
 namespace SpeechMessageProducts.LineWebhook.Tests;
 
 /// <summary>
-/// 驗證 P4-06 三個核准的沙箱實機案例。測試會修改 goodshepherdback 測試資料，
-/// 並以 User Secrets 驅動 Development CRM 與永豐 Sandbox；一般測試由 runsettings 排除本類別。
+/// 保留 P4-06 三個舊沙箱案例與其清理流程供稽核。三個 PaymentsLive 案例共用的入口拒絕一切目標。
+/// 純值診斷案例沿用原有本機接點。
 /// </summary>
 public sealed class PaymentsLiveAcceptanceTests
 {
@@ -365,11 +365,12 @@ public sealed class PaymentsLiveAcceptanceTests
             DateOnly.FromDateTime(
                 _host!.Services.GetRequiredService<IChurchClock>().TodayInChurch(_timeZoneId));
 
-        /// <summary>建立案例設定、檢查沙箱邊界、連線唯讀讀取 account，最後才建立測試資料。</summary>
+        /// <summary>固定舊組織的三個案例共用此入口，在配置及讀取設定前拒絕執行。保留原收據核對所需的 fixture 流程。</summary>
         internal static async Task<LiveFixture> CreateAsync(
             ITestOutputHelper output,
             Func<string, IPaymentAllotGateway>? gatewayFactory = null)
         {
+            Assert.Fail("GS2TEST002: This retired PaymentsLive fixture has no approved organization.");
             var fixture = new LiveFixture(output);
             try
             {

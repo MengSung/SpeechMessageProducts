@@ -2,7 +2,7 @@
  * 檔案整體說明
  *
  * 目的與定位：P8-01c 唯讀驗收 ChurchReport 的奉獻類別清單與既有收費單 lookup 解析；
- * 唯一實機案例以 Category=P8Live 隔離，一般測試設定預設排除。
+ * 唯一實機案例以 Category=P8Live 隔離。CX-037 停用固定舊組織入口，直接選取在設定讀取與 SDK 之前失敗。
  * 主要流程：只從 .NET User Secrets 儲存目錄與環境變數讀取 goodshepherdback URL／帳密及核定測試教會、
  * 測試聯絡人 ID；先核固定 HTTPS host/path 與 server uniqueName，再確認 contact 的
  * parentcustomerid、以 ChurchReport resolver 讀該教會類別、讀取該 contact 已回填收費單，
@@ -12,7 +12,7 @@
  * SDK client 與 IConfigurationRoot 由單一測試方法擁有，finally 先釋放 client 再 Dispose 組態；
  * 連線 timeout 固定 15 秒，所有 failure 僅保留固定型別訊息，不展開例外本文。
  * 使用邊界與維護：只可在核定測試組織明確篩選執行；錯誤只回固定訊息，client 與組態在finally確定釋放。
- * 本案需明確指定 Category=P8Live；離線測試不能取代本案，也不證明 migration verify 的全組織計數。
+ * 保留歷史唯讀流程供核對舊回執，直接選取舊案例會得到固定拒絕診斷。
  */
 using System;
 using System.Linq;
@@ -33,11 +33,12 @@ public sealed class OfferingCategoriesLiveAcceptanceTests
     private const string DeploymentSecretsId = "SpeechMessage.Dynamics.Deployment.P0";
     private const string OrganizationServicePath = "/XRMServices/2011/Organization.svc";
 
-    /// <summary>核對測試聯絡人的教會清單與一筆已回填收費單；全程只讀並抑制所有資料識別值。</summary>
+    /// <summary>固定舊組織的奉獻讀回入口在建立組態與 SDK 前拒絕，拒絕結果不包含實際主機或資料識別。</summary>
     [Fact]
     [Trait("Category", "P8Live")]
     public void OfferingCategories_Live_ListAndLookupResolve()
     {
+        Assert.Fail("GS2TEST002: This retired P8Live fixture has no approved organization.");
         IConfigurationRoot? configuration = null;
         IOrganizationService? service = null;
         try

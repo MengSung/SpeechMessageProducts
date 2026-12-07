@@ -15,7 +15,7 @@
  * 金鑰只從User Secrets進記憶體，finally清零且不輸出任何憑證或回應本文；查詢有界，未知值拒絕。
  * 主機設定由fixture持有至worker停止及DI scope釋放之後，例外退出不能提前關閉在用設定。
  * 驗證證據只輸出筆數、狀態、用量差與零殘留；前置失敗另輸出固定原因碼，不回顯例外本文。
- * 實機執行需明確Category篩選，離線不冒稱成功。
+ * CX-037 停用針對固定舊組織的實機入口。任何直接選取均在建立 HTTP、組態或 SDK owner 前失敗；上述流程供舊證據與回收核對。
  */
 using System.Net.Http.Headers;
 using System.Text;
@@ -265,14 +265,19 @@ public sealed class RelayLiveAcceptanceTests(ITestOutputHelper output)
         private bool preferredLanguageAttempted;
         private ServiceProvider? provider; private OutboundTaskWorker? worker;
         private IConfigurationRoot? hostConfiguration;
-        private readonly HttpClient http = new(new HttpClientHandler { UseCookies = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(15) };
+        private readonly HttpClient http;
         private readonly string root;
         private bool feeAttempted;
-        /// <summary>建構只讀固定User Secrets與端點，失敗立即釋放已建立owner；不在錯誤回顯值。</summary>
+        /// <summary>拒絕固定舊組織的 P7／P8 案例，先於組態、HTTP 資源與 SDK 配置。保留舊 owner 程式供證據核對。</summary>
         internal LiveOwner(ITestOutputHelper output, bool pseudoLocale = false)
         {
+            Assert.Fail("GS2TEST002: This retired P7/P8 live fixture has no approved organization.");
             this.output = output;
             this.pseudoLocale = pseudoLocale;
+            http = new(new HttpClientHandler { UseCookies = false, AllowAutoRedirect = false })
+            {
+                Timeout = TimeSpan.FromSeconds(15)
+            };
             marker = (pseudoLocale ? "SMV-TEST-P8-Relay-" : "SMV-TEST-P7-Relay-") + Guid.NewGuid().ToString("N");
             configuration = new ConfigurationBuilder().AddUserSecrets("SpeechMessage.Dynamics.Deployment.P0").Build();
             key = []; sdk = null!;

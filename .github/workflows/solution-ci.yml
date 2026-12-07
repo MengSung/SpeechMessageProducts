@@ -52,6 +52,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'File documentation contract tests failed.' }
           python tools/RepoQuality/check_file_documentation.py
           if ($LASTEXITCODE -ne 0) { throw 'File documentation is incomplete.' }
+      - name: Verify solution test filter guard
+        run: |
+          python -m unittest discover -s tools/RepoQuality/Tests -p test_solution_test_filter.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'Solution test filter guard failed.' }
       - name: Prepare Six Labors license
         env:
           SIXLABORS_LICENSE: ${{ secrets.SIXLABORS_LICENSE }}
@@ -102,7 +106,7 @@ jobs:
           }
       - name: Release solution tests and coverage
         run: |
-          dotnet test SpeechMessageProducts.CI.slnf -c Release --no-build --collect:"XPlat Code Coverage" --results-directory artifacts/ci/solution-tests
+          dotnet test SpeechMessageProducts.CI.slnf -c Release --no-build --filter "Category!=P7Live&Category!=P8Live&Category!=PaymentsLive&Category!=SqlIntegration&Category!=Live3P&Category!=LiveEI&Category!=LiveGS2" --collect:"XPlat Code Coverage" --results-directory artifacts/ci/solution-tests
           if ($LASTEXITCODE -ne 0) { throw 'Release solution tests failed.' }
       - name: Debug tracer contracts
         # 過渡期間依賴被排除的 ChurchReport；DevExtreme 來源核定並恢復完整 CI 後移除此條件。
