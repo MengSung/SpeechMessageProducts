@@ -68,3 +68,11 @@
 2026-12-05 18:56 Asia/Taipei (UTC+08:00)｜整合候選 4cc875f71dfe2d84141809a6684ee54d6934e456 的 Release 建置零錯誤、68 警告。首輪平行測試有四個排程案例在本機 LocalDB pre-login 握手逾時，回執 SHA-256 39CE7483F0E411126668E0CF43CC2ADE5F7C96EFFC12289A7FA4B6272C848D36。排程套件單獨複驗 61／61，SHA-256 BCB77BBCA4691B6E69FAF5475AE645D9BE14C99491B29D6C293409B360604C86。相同候選以原離線篩選串行重跑，32 組 12863 項全數通過，零失敗及略過，回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/integration-cx007-serial-20261205-184245，測試 SHA-256 A3CB32A4A036F6292AAA1DF1A2FB53010B6F3891F85B2E55B4F16482C0AF14CD。部署定向 42／42、F7 檔案生命週期 6／6，原設定模式乾跑回驗 D365APP01 及 9443，遠端狀態為 Pending。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/cx007-preserve-deployment/dry-run-20261205-185254。外部雙模型審查因供應商額度不足未完成。
 
 2026-12-05 18:56 Asia/Taipei (UTC+08:00)｜M2 取樣複核。合成程序在 listener 加入前已保留 1，listener 累計 0，排空後 listener 累計 -1、程序即時快照為 0。回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/observability/meter-listener-20261205-184957/result.log，SHA-256 063F1FDC663577CF5DFFA68ED8F4705A2DF498ED47E050D3CF79985AB9C0D26D。現行 F11 收據的 HostStopped 只證明停機排空。GS2-C-M2-F11-SAMPLE-001 記錄運作中絕對值取樣缺項，實機仍待 03 §6 前置。
+
+
+## CX-037 復工守門
+
+- [ ] 以合成方案測試實際 VSTest 入口。02 §4 七項排除逐項缺漏、整串遺漏、額外 OR 與實機選擇覆寫都應在任何 testhost 啟動前失敗。保留 02 §4 明列的 LiveGS2 單包模式與兩組 LocalDB。
+- [ ] 讓固定指向已退出範圍組織的 P7、P8、PaymentsLive 直接選取也在資源初始化前失敗，離線核對拒絕與無後續動作。
+- [ ] 完成受限本機測試、依同候選樹跑全方案守門並逐份讀回 TRX，復工後依 02 §5／§7 辦理各包。
+- [ ] 回寫原協助單、CX-037 與決策紀錄，第二輪列維運唯讀對帳與 03 §2 稽核書面版。

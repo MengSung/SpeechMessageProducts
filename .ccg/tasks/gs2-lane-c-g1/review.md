@@ -246,3 +246,8 @@
 原拒絕位置為 G3SamplingContinuation.VerifyTable:137。生效前後各自兩個來源等值，既有四個查閱端點完整 wire 相同，程序內 UI 守門已通過。差異限新表、主名稱及該表所觸發的 D365 自動新增。現正離線重播 13 表 15 欄的新增目標或實體代碼、16 個新表專屬訊息篩選以及 21 個專屬步驟。後續候選只可由同輪 SDK 已回的原 ID 精確續送原日期欄，並保全新欄前後 UI。尚無 DateOnly 已發布讀回。外部雙模型審查因供應商額度不足未完成。
 
 2026-12-06 20:17 Asia/Taipei (UTC+08:00)｜G3-0 持鎖同操作續作只送 CreateAttribute，沒有重送建表或 PublishXml。D365 SDK 返回正式欄 58b47917-6ef1-f111-8cd3-00155d007916。當次已發布匯出確認 new_blockeddate.new_startdate 為 DateOnly 行為及格式、必填、稽核啟用、未受管，前後五表範圍 UI 雜湊皆 54468F2AE6F7D3FE6363EE64E4C033FF2A722477F2361B59ED25C40A0905ECEB。已發布／工作全量 wire 皆 2E7B117AE4D5A4FD4C4E26A479D200FE8D519D2811E8045E8B63E27BEC51BAC4。續作回 1，原 VerifyColumnSource:223 拒絕了新欄服務端完整投影與前送候選差異。Phase 10 verify=0。只讀複驗的獨立匯出與正式 SDK 回應於 C:/ProgramData/SpeechMessage/evidence/gs2/G3-0/g3-dateonly-recovery-r1-20261206-200659，讀回摘要 SHA-256 2D10C6BCA0BCD9D6C35BD771358D4E5DE325B02830C0A7CE653359AAA0B61A9B。尚未通過完整取樣守門，維持只讀比對與不重送。
+
+
+## CX-037 復工守門
+
+使用者 12/07 採用事件影響判讀並解除停線。測試入口使用 MSBuild 在方案 VSTest 派送前核對 02 §4。逐項移除七種排除、欠缺篩選、加入 OR、行內 runsettings 覆寫均須回非零。P7、P8 與 PaymentsLive 的固定舊組織案例保留供查原回執，實機入口在配置資源前拒絕。合成守門不需要任何外部設定或測試資料。平台端證據及 03 §2 書面版列 R2-C-027。外部雙模型審查因供應商額度不足未完成。
