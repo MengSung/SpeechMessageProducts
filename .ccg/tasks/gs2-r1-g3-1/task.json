@@ -9,5 +9,6 @@
   "nextAction": "待補：線 C phase 11 已發布讀回、CR-B-007 原 Contact／來源版本、F4／F5 責任者及原取消未知查回，另有 M4／手機與外審。 外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-06T19:18:37.6626562+08:00",
   "branch": "gs2/lane-b",
-  "r1PublishedSchemaReadback": "2026-12-07 11:09 Asia/Taipei (UTC+08:00)｜phase 11 尚無 new_calendarevent 或 new_eventreminder 的已發布實體及鍵。new_blockeddate 已發布，仍缺 new_tenantid、new_contactid、new_enddate、new_reason。 版控候選已覆蓋本包原清冊的實體、欄位與鍵組合。必要結構讀回依 05 §2 尚待，沿 GS2-B-R1-CLOSEOUT-READBACK-001 接續。 已發布現況 SHA-256 615C17DBEB4B4F2D9AD5BD5B8C7370C450BCC217BA4F73FA9DEAB6B7C3A24E16。"
+  "r1PublishedSchemaReadback": "2026-12-07 11:09 Asia/Taipei (UTC+08:00)｜phase 11 尚無 new_calendarevent 或 new_eventreminder 的已發布實體及鍵。new_blockeddate 已發布，仍缺 new_tenantid、new_contactid、new_enddate、new_reason。 版控候選已覆蓋本包原清冊的實體、欄位與鍵組合。必要結構讀回依 05 §2 尚待，沿 GS2-B-R1-CLOSEOUT-READBACK-001 接續。 已發布現況 SHA-256 615C17DBEB4B4F2D9AD5BD5B8C7370C450BCC217BA4F73FA9DEAB6B7C3A24E16。",
+  "r1MonthCalendarOffline": "2026-12-07 12:08 Asia/Taipei (UTC+08:00)｜M4 步驟 1 離線覆蓋原教會活動、服事、課程與個人受眾，服事和課程的同時段提醒保留各自原事件。候選 b3f153fab 的 Release 32 組 15,272 項通過，零失敗、零略過，phase 11 已發布讀回仍待。 全方案來源 fb96c6638，與重基後 b3f153fab 的差異只含線 A 文件及進度。具名 Calendar_MonthSourcesKeepAudienceAndSameSlotReminders 在 net48 與 net10.0 各執行一次，依 02 §4 篩選未列出或執行 CX-037 十案。Windows 匯出讀鎖兩案通過。 全方案回執 C:/ProgramData/SpeechMessage/evidence/gs2/G3-1/m4-month-gate-20261207-115015/summary.json，SHA-256 B43AB90FFEFFC16B4444EAADC08D301C3B2DD317C02E99B0991E883666211BCA。"
 }
