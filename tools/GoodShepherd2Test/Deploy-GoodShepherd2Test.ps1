@@ -64,6 +64,9 @@ WinRM連線位址，可使用主機名稱或IP；遠端回報的主機名稱每�
 只使用現有Negotiate授權，不設定TrustedHosts、不讀取憑證檔或改用其他驗證機制。
 .PARAMETER Credential
 選用的既有PSCredential，由呼叫端持有；本檔不保存、列印或匯出其內容。
+.PARAMETER ApplyG54ReadySources
+只用於 GoodShepherd2Test 的保留組態部署。線 B 公開設定須精確符合已核定的 loopback 來源版本，
+其餘設定依原指紋比對。從舊版遷移或重跑時保留前版原始指紋，供切換前與回復後重驗。
 .PARAMETER ApplyCx033TrialValues
 只可與 PreserveConfiguration 及當次整合 SHA 一併使用。允許 GoodShepherd2Test 公開設定中核定的三個精確值，
 現行與候選公開檔必須符合事先核對的位元組 SHA-256，任何其餘設定差異照舊拒絕。
@@ -98,6 +101,7 @@ param(
     [switch]$EnableDevEnrollment,
     [switch]$PreserveConfiguration,
     [switch]$ApplyCx033TrialValues,
+    [switch]$ApplyG54ReadySources,
     [ValidatePattern('\A[0-9a-f]{40}\z')]
     [string]$ExpectedCommit
 )
@@ -462,13 +466,18 @@ function Assert-Gs2NoReparse {
 function Get-Gs2ReleaseConfigurationFingerprint {
     # 只比較本站啟動設定，最多十六份根層 JSON 加 web.config，每份最多 64 KiB。
     # 檔名與 SHA-256 成對組成指紋，避免換檔、增刪欄位或以連結迴避。內容不出現在記錄中。
-    param([string]$Release, [ValidateSet('', 'Installed', 'Candidate')][string]$Cx033Role = '')
+    param([string]$Release, [ValidateSet('', 'Installed', 'Candidate')][string]$Cx033Role = '',
+        [ValidateSet('', 'Installed', 'Candidate')][string]$G54Role = '')
     Assert-Gs2NoReparse $Release
     $settings = @(Get-ChildItem -LiteralPath $Release -Filter 'appsettings*.json' -Force | Select-Object -First 17)
     if ($settings.Count -gt 16 -or 'appsettings.json' -notin $settings.Name -or
         'appsettings.Development.json' -notin $settings.Name) { throw 'GS2_PUBLISHED_CONFIGURATION_SET_INVALID' }
     $files = @($settings) + @(Get-Item -LiteralPath (Join-Path $Release 'web.config') -Force)
     $trialFile = 'appsettings.GS2LaneA.json'
+    $readyFile = 'appsettings.GS2LaneB.json'
+    if ($G54Role -and @($settings | Where-Object Name -CEQ $readyFile).Count -ne 1) {
+        throw 'GS2_G54_READY_CONFIGURATION_FILE_REQUIRED'
+    }
     if ($Cx033Role -and @($settings | Where-Object Name -CEQ $trialFile).Count -ne 1) {
         throw 'GS2_CX033_TRIAL_CONFIGURATION_FILE_REQUIRED'
     }
@@ -483,6 +492,15 @@ function Get-Gs2ReleaseConfigurationFingerprint {
             $approved = '2F3791CA46AC52F2BDFD96933C2974F3CD9506AB73B9893798EC9A5B3844BF74'
             if ($hash -cne $approved -and ($Cx033Role -cne 'Installed' -or $hash -cne $before)) {
                 throw 'GS2_CX033_TRIAL_CONFIGURATION_SHA_MISMATCH'
+            }
+            $hash = $approved
+        }
+        if ($G54Role -and $file.Name -ceq $readyFile) {
+            # 固定已安裝位元組與核定的兩個 loopback 來源。其餘檔仍以完整指紋逐檔檢查。
+            $before = '72C2E45DA549FB3B5C951ACB594D5F2B65AC61A60EE3D935F6A7F56FB0BA29F4'
+            $approved = '760161DF80E58873B384652636C100DD0D2B99B68F0428F9FCFBFEAAD7A31B42'
+            if ($hash -cne $approved -and ($G54Role -cne 'Installed' -or $hash -cne $before)) {
+                throw 'GS2_G54_READY_CONFIGURATION_SHA_MISMATCH'
             }
             $hash = $approved
         }
@@ -511,7 +529,8 @@ function Assert-Gs2IntegrationCommit {
 Assert-Gs2CrmUrl $CrmServerUrl
 $configurationOverrides = @('CertificateThumbprint', 'CrmServerUrl', 'TestOrganizationId', 'EnableTestScheduling', 'EnableDevEnrollment')
 $requestedOverrides = @($configurationOverrides | Where-Object { $PSBoundParameters.ContainsKey($_) })
-if (($ApplyCx033TrialValues -and -not $PreserveConfiguration) -or
+if ((($ApplyCx033TrialValues -or $ApplyG54ReadySources) -and -not $PreserveConfiguration) -or
+    ($ApplyCx033TrialValues -and $ApplyG54ReadySources) -or
     [bool]$PreserveConfiguration -ne $PSBoundParameters.ContainsKey('ExpectedCommit') -or
     ($PreserveConfiguration -and ($ComputerName -notin @('D365APP01', '192.168.50.20') -or $requestedOverrides.Count -ne 0))) {
     throw 'GS2_PRESERVE_CONFIGURATION_ARGUMENTS_REJECTED'
@@ -538,6 +557,7 @@ $plan = [pscustomobject][ordered]@{
     TestSchedulingRequested = [bool]$EnableTestScheduling
     PreserveConfiguration = [bool]$PreserveConfiguration
     ApplyCx033TrialValues = [bool]$ApplyCx033TrialValues
+    ApplyG54ReadySources = [bool]$ApplyG54ReadySources
     ExpectedCommit = $ExpectedCommit
 }
 if (-not $Apply -or $WhatIfPreference) { return $plan }
@@ -574,7 +594,8 @@ $remoteDeployment = {
     param([string]$Stage, [string]$Id, [string]$Thumbprint, [string]$PackageHash, [string[]]$Validators,
         [Management.Automation.PSCredential]$CrmCredential, [Security.SecureString]$ChannelTokenKey,
         [guid]$TestOrganizationId = [guid]::Empty, [bool]$EnableTestScheduling = $false,
-        [bool]$PreserveConfiguration = $false, [string]$ExpectedCommit = '', [bool]$ApplyCx033TrialValues = $false)
+        [bool]$PreserveConfiguration = $false, [string]$ExpectedCommit = '', [bool]$ApplyCx033TrialValues = $false,
+        [bool]$ApplyG54ReadySources = $false)
     $ErrorActionPreference = 'Stop'
     Set-StrictMode -Version Latest
     # 每次遠端呼叫都重新驗證身分，不能把IP或前一次查詢視為永久授權。
@@ -591,7 +612,10 @@ $remoteDeployment = {
     if ($Stage -notin @('Prepare', 'Commit') -or $Id -cnotmatch '^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{32}$') {
         throw 'GS2_REMOTE_INPUT_REJECTED'
     }
-    if ($ApplyCx033TrialValues -and -not $PreserveConfiguration) { throw 'GS2_PRESERVE_CONFIGURATION_ARGUMENTS_REJECTED' }
+    if ((($ApplyCx033TrialValues -or $ApplyG54ReadySources) -and -not $PreserveConfiguration) -or
+        ($ApplyCx033TrialValues -and $ApplyG54ReadySources)) {
+        throw 'GS2_PRESERVE_CONFIGURATION_ARGUMENTS_REJECTED'
+    }
     if ($PreserveConfiguration -and ($ExpectedCommit -cnotmatch '\A[0-9a-f]{40}\z' -or
         $null -ne $CrmCredential -or $null -ne $ChannelTokenKey -or
         $TestOrganizationId -ne [guid]::Empty -or $EnableTestScheduling -or $Thumbprint)) {
@@ -1025,6 +1049,7 @@ $remoteDeployment = {
             if ((Test-Path -LiteralPath $package) -or (Test-Path -LiteralPath $record)) { throw 'GS2_PACKAGE_ALREADY_EXISTS' }
             $recordData.PreserveConfiguration = $PreserveConfiguration
             $recordData.ApplyCx033TrialValues = $ApplyCx033TrialValues
+            $recordData.ApplyG54ReadySources = $ApplyG54ReadySources
             $recordData.SourceCommit = $ExpectedCommit
             # 鎖內先保留記錄槽再允許上傳，並行Prepare也不能超過二十次證據上限。
             $recordData.Phase = 'Prepared'
@@ -1040,9 +1065,13 @@ $remoteDeployment = {
         $reservation = [IO.File]::ReadAllText($record) | ConvertFrom-Json
         # 舊版 Prepare 無旗標且只能以嚴格原模式提交；新例外要求同一次 Prepare 已明確綁定。
         $preparedTrialOption = $reservation.PSObject.Properties['ApplyCx033TrialValues']
+        $preparedReadyOption = $reservation.PSObject.Properties['ApplyG54ReadySources']
         if ($reservation.RunId -cne $Id -or $reservation.Phase -cne 'Prepared' -or $reservation.Result -cne 'PendingTransfer' -or
             $reservation.PreserveConfiguration -isnot [bool] -or $reservation.PreserveConfiguration -ne $PreserveConfiguration -or
             $reservation.SourceCommit -cne $ExpectedCommit -or
+            ($null -eq $preparedReadyOption -and $ApplyG54ReadySources) -or
+            ($null -ne $preparedReadyOption -and
+                ($preparedReadyOption.Value -isnot [bool] -or $preparedReadyOption.Value -ne $ApplyG54ReadySources)) -or
             ($null -eq $preparedTrialOption -and $ApplyCx033TrialValues) -or
             ($null -ne $preparedTrialOption -and
                 ($preparedTrialOption.Value -isnot [bool] -or $preparedTrialOption.Value -ne $ApplyCx033TrialValues))) {
@@ -1163,6 +1192,13 @@ $remoteDeployment = {
                 $recordData.ApplyCx033TrialValues = $true
                 $recordData.PreviousConfigurationSha256 = $originalSettingsFingerprint
             }
+            elseif ($ApplyG54ReadySources) {
+                $originalAllowed = Get-Gs2ReleaseConfigurationFingerprint $previous.PhysicalPath -G54Role Installed
+                $candidateAllowed = Get-Gs2ReleaseConfigurationFingerprint $release -G54Role Candidate
+                if ($candidateAllowed -cne $originalAllowed) { throw 'GS2_PRESERVED_PUBLISHED_CONFIGURATION_MISMATCH' }
+                $recordData.ApplyG54ReadySources = $true
+                $recordData.PreviousConfigurationSha256 = $originalSettingsFingerprint
+            }
             elseif ($settingsFingerprint -cne $originalSettingsFingerprint) {
                 throw 'GS2_PRESERVED_PUBLISHED_CONFIGURATION_MISMATCH'
             }
@@ -1190,9 +1226,10 @@ $remoteDeployment = {
         Backup-Gs2Iis $previous $previousCrmEnvironment ''
         $recordData.Backup = 'iis-snapshots\' + $backupName
         Write-Gs2Record $recordData
-        if ($ApplyCx033TrialValues -and
+        if (($ApplyCx033TrialValues -or $ApplyG54ReadySources) -and
             ((Get-Gs2ReleaseConfigurationFingerprint $previous.PhysicalPath) -cne $originalSettingsFingerprint -or
              (Get-Gs2ReleaseConfigurationFingerprint $release) -cne $settingsFingerprint)) {
+            if ($ApplyG54ReadySources) { throw 'GS2_G54_CONFIGURATION_DRIFT_BEFORE_ACTIVATION' }
             throw 'GS2_CX033_CONFIGURATION_DRIFT_BEFORE_ACTIVATION'
         }
         $changed = $true
@@ -1298,7 +1335,8 @@ $remoteDeployment = {
         Write-Gs2Record $recordData
         return [pscustomobject]@{ RunId=$Id; Result='LivenessPassed'; Backup=$recordData.Backup; Record=$record; Release=$release
             SourceCommit=$ExpectedCommit; ConfigurationSha256=$settingsFingerprint; OriginalProfilePreserved=$PreserveConfiguration
-            PreviousConfigurationSha256=$originalSettingsFingerprint; ApplyCx033TrialValues=$ApplyCx033TrialValues }
+            PreviousConfigurationSha256=$originalSettingsFingerprint; ApplyCx033TrialValues=$ApplyCx033TrialValues
+            ApplyG54ReadySources=$ApplyG54ReadySources }
     }
     catch {
         $failureType = $_.Exception.GetType().FullName
@@ -1474,9 +1512,10 @@ $remoteDeployment = {
                 }
             }
             catch { $rollback = 'Failed' }
-            if ($ApplyCx033TrialValues -and $rollback -ceq 'PreviousStateRestored') {
+            if (($ApplyCx033TrialValues -or $ApplyG54ReadySources) -and $rollback -ceq 'PreviousStateRestored') {
                 try {
                     if ((Get-Gs2ReleaseConfigurationFingerprint $previous.PhysicalPath) -cne $originalSettingsFingerprint) {
+                        if ($ApplyG54ReadySources) { throw 'GS2_G54_ROLLBACK_CONFIGURATION_MISMATCH' }
                         throw 'GS2_CX033_ROLLBACK_CONFIGURATION_MISMATCH'
                     }
                     Invoke-Gs2StrictLiveness -Record $recordData
@@ -1650,11 +1689,11 @@ try {
     if ($null -ne $Credential) { $connection.Credential = $Credential }
     $session = New-PSSession @connection
     $phase = 'Prepare'
-    $prepared = Invoke-Command -Session $session -ScriptBlock $remoteDeployment -ArgumentList @('Prepare', $runId, $CertificateThumbprint, '', $validatorSources, $null, $null, [guid]::Empty, $false, [bool]$PreserveConfiguration, $ExpectedCommit, [bool]$ApplyCx033TrialValues) -ErrorAction Stop
+    $prepared = Invoke-Command -Session $session -ScriptBlock $remoteDeployment -ArgumentList @('Prepare', $runId, $CertificateThumbprint, '', $validatorSources, $null, $null, [guid]::Empty, $false, [bool]$PreserveConfiguration, $ExpectedCommit, [bool]$ApplyCx033TrialValues, [bool]$ApplyG54ReadySources) -ErrorAction Stop
     $phase = 'Transfer'
     Copy-Item -LiteralPath $archivePath -Destination $prepared.PackagePath -ToSession $session -ErrorAction Stop
     $phase = 'Commit'
-    $result = Invoke-Command -Session $session -ScriptBlock $remoteDeployment -ArgumentList @('Commit', $runId, $CertificateThumbprint, $packageHash, $validatorSources, $crmCredential, $channelTokenKey, $TestOrganizationId, [bool]$EnableTestScheduling, [bool]$PreserveConfiguration, $ExpectedCommit, [bool]$ApplyCx033TrialValues) -ErrorAction Stop
+    $result = Invoke-Command -Session $session -ScriptBlock $remoteDeployment -ArgumentList @('Commit', $runId, $CertificateThumbprint, $packageHash, $validatorSources, $crmCredential, $channelTokenKey, $TestOrganizationId, [bool]$EnableTestScheduling, [bool]$PreserveConfiguration, $ExpectedCommit, [bool]$ApplyCx033TrialValues, [bool]$ApplyG54ReadySources) -ErrorAction Stop
     $plan.Mode = 'Applied'
     $plan.RemoteValidation = if ($PreserveConfiguration) { 'LivenessPassed;ReadinessPassed' } else { 'LivenessPassed;ReadinessNotChecked' }
     $plan | Add-Member -NotePropertyName Deployment -NotePropertyValue $result

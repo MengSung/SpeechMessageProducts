@@ -360,9 +360,10 @@ $cases = [ordered]@{
         $rollbackScenario = [scriptblock]::Create(
             "try { throw [System.InvalidOperationException]::new('Synthetic liveness failure.') }`r`n" +
             $rollbackCatch.Extent.Text)
-        foreach ($variant in @('strict', 'pool-fail', 'cx033', 'cx033-drift', 'cx033-unready')) {
+        foreach ($variant in @('strict', 'pool-fail', 'cx033', 'cx033-drift', 'cx033-unready', 'g54', 'g54-drift', 'g54-unready')) {
         $failPoolStart = $variant -ceq 'pool-fail'
         $ApplyCx033TrialValues = $variant -clike 'cx033*'
+        $ApplyG54ReadySources = $variant -clike 'g54*'
         $script:rollbackFixtureState = @{
             SitePath='C:\inetpub\GoodShepherd2Test\releases\20261127T000000Z-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
             SiteState='Started'; PoolState='Started'; Managers=[Collections.Generic.List[object]]::new()
@@ -461,18 +462,18 @@ $cases = [ordered]@{
         function Get-Gs2ReleaseConfigurationFingerprint {
             param($Path)
             Assert-Condition ($Path -ceq $previousPath)
-            if ($variant -ceq 'cx033-drift') { return 'wrong' }
+            if ($variant -in @('cx033-drift', 'g54-drift')) { return 'wrong' }
             return 'before'
         }
         function Invoke-Gs2StrictLiveness {
             param($Record, [switch]$Readiness)
             if ($Readiness) {
                 $events.Add('rollback.ready')
-                if ($variant -ceq 'cx033-unready') { throw 'SYNTHETIC_PREVIOUS_RELEASE_UNREADY' }
+                if ($variant -in @('cx033-unready', 'g54-unready')) { throw 'SYNTHETIC_PREVIOUS_RELEASE_UNREADY' }
             }
             else { $events.Add('rollback.live') }
         }
-        $expectedRollback = if ($failPoolStart -or $variant -in @('cx033-drift', 'cx033-unready')) {
+        $expectedRollback = if ($failPoolStart -or $variant -in @('cx033-drift', 'cx033-unready', 'g54-drift', 'g54-unready')) {
             'PreviousConfigurationRestoredActivationIncomplete'
         }
         else { 'PreviousStateRestored' }
@@ -493,7 +494,7 @@ $cases = [ordered]@{
             Assert-Condition ($iis.SiteAutoStart -eq $previous.SiteAutoStart -and $iis.PoolAutoStart -eq $previous.PoolAutoStart)
             if (-not $failPoolStart) { Assert-Condition ($events.Contains('pool.start.manager-3') -and $events.Contains('site.start')) }
             Assert-Condition ($events.IndexOf('commit.manager-2') -lt $events.IndexOf('dispose.manager-2'))
-            $expectedProbes = $variant -in @('cx033', 'cx033-unready')
+            $expectedProbes = $variant -in @('cx033', 'cx033-unready', 'g54', 'g54-unready')
             Assert-Condition ($events.Contains('rollback.live') -eq $expectedProbes -and
                 $events.Contains('rollback.ready') -eq $expectedProbes)
         }
@@ -549,6 +550,7 @@ $cases = [ordered]@{
         $remotePhase='Switch'; $id='20261127T000000Z-dddddddddddddddddddddddddddddd'; $failureType=''; $failureLine=0
         $remoteFailure=''
         $ApplyCx033TrialValues = $false
+        $ApplyG54ReadySources = $false
         try { & $rollbackScenario } catch { $remoteFailure=$_.Exception.Message }
         try {
             Assert-Condition ($remoteFailure -match 'rollback=NoChangeCommitted')
@@ -613,6 +615,7 @@ $cases = [ordered]@{
         $remotePhase='BeforeSwitch'; $id='20261127T000000Z-ffffffffffffffffffffffffffffffff'; $failureType=''; $failureLine=0
         $remoteFailure=''
         $ApplyCx033TrialValues = $false
+        $ApplyG54ReadySources = $false
         try { & $rollbackScenario } catch { $remoteFailure=$_.Exception.Message }
         try {
             Assert-Condition ($remoteFailure -match 'rollback=PreviousStateRestored')
@@ -686,6 +689,7 @@ $cases = [ordered]@{
         $remotePhase='Liveness'; $id='20261127T000000Z-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'; $failureType=''; $failureLine=0
         $remoteFailure=''
         $ApplyCx033TrialValues = $false
+        $ApplyG54ReadySources = $false
         try { & $rollbackScenario } catch { $remoteFailure=$_.Exception.Message }
         try {
             Assert-Condition ($remoteFailure -match 'rollback=NewSiteKeptStopped')
@@ -1155,6 +1159,65 @@ $cases = [ordered]@{
             }
             if ([IO.Directory]::Exists($fixture)) { [IO.Directory]::Delete($fixture) }
         }
+    }
+    G54_AllowsOnlyThePinnedReadySourcesChange = {
+        foreach ($name in @('Assert-Gs2NoReparse', 'Get-Gs2ReleaseConfigurationFingerprint')) {
+            $definition = $ast.Find({
+                param($node)
+                $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name
+            }, $true)
+            Assert-Condition ($null -ne $definition)
+            . ([scriptblock]::Create($definition.Extent.Text))
+        }
+        $fixture = Join-Path ([IO.Path]::GetTempPath()) ('gs2-g54-' + [guid]::NewGuid().ToString('N'))
+        $before = Join-Path $fixture 'before'
+        $after = Join-Path $fixture 'after'
+        try {
+            foreach ($folder in @($before, $after)) {
+                [IO.Directory]::CreateDirectory($folder) | Out-Null
+                [IO.File]::WriteAllText((Join-Path $folder 'web.config'), '<configuration/>')
+                [IO.File]::WriteAllText((Join-Path $folder 'appsettings.json'), '{}')
+                [IO.File]::WriteAllText((Join-Path $folder 'appsettings.Development.json'), '{}')
+            }
+            $file = 'appsettings.GS2LaneB.json'
+            $approvedPath = Join-Path (Split-Path $PSScriptRoot -Parent | Split-Path -Parent) "SpeechMessageProducts.GoodShepherd2.Web/$file"
+            $approved = [IO.File]::ReadAllText($approvedPath)
+            $prefix = '  "ReadyMonitoring": {'
+            $start = $approved.IndexOf($prefix, [StringComparison]::Ordinal)
+            $close = $approved.IndexOf('  },', $start, [StringComparison]::Ordinal)
+            $end = $approved.IndexOf([char]10, $close) + 1
+            Assert-Condition ($start -ge 0 -and $close -gt $start -and $end -gt $close)
+            $previous = $approved.Remove($start, $end - $start)
+            $beforeFile = Join-Path $before $file
+            $afterFile = Join-Path $after $file
+            [IO.File]::WriteAllText($beforeFile, $previous)
+            [IO.File]::WriteAllText($afterFile, $approved)
+            Assert-Condition ((Get-Gs2ReleaseConfigurationFingerprint $before) -cne (Get-Gs2ReleaseConfigurationFingerprint $after))
+            $expected = Get-Gs2ReleaseConfigurationFingerprint $before -G54Role Installed
+            Assert-Condition ($expected -ceq (Get-Gs2ReleaseConfigurationFingerprint $after -G54Role Candidate))
+            Assert-Condition ($expected -ceq (Get-Gs2ReleaseConfigurationFingerprint $after -G54Role Installed))
+            Assert-Rejected { Get-Gs2ReleaseConfigurationFingerprint $before -G54Role Candidate }
+            [IO.File]::WriteAllText((Join-Path $after 'appsettings.json'), '{"Extra":true}')
+            Assert-Condition ($expected -cne (Get-Gs2ReleaseConfigurationFingerprint $after -G54Role Candidate))
+            [IO.File]::WriteAllText($afterFile, $approved.Replace('127.0.0.1', '192.0.2.1'))
+            Assert-Rejected { Get-Gs2ReleaseConfigurationFingerprint $after -G54Role Candidate }
+        }
+        finally {
+            foreach ($folder in @($before, $after)) {
+                if ([IO.Directory]::Exists($folder)) {
+                    foreach ($path in [IO.Directory]::GetFiles($folder)) { [IO.File]::Delete($path) }
+                    [IO.Directory]::Delete($folder)
+                }
+            }
+            if ([IO.Directory]::Exists($fixture)) { [IO.Directory]::Delete($fixture) }
+        }
+    }
+    G54_DryRunRequiresPreservation = {
+        $sha = 'a' * 40
+        $result = & $runnerPath -Apply -WhatIf -PreserveConfiguration -ExpectedCommit $sha -ApplyG54ReadySources
+        Assert-Condition ($result.Mode -ceq 'DryRun' -and $result.ApplyG54ReadySources)
+        Assert-Rejected { & $runnerPath -ApplyG54ReadySources }
+        Assert-Rejected { & $runnerPath -PreserveConfiguration -ExpectedCommit $sha -ApplyG54ReadySources -ApplyCx033TrialValues }
     }
     Cx033_DryRunRequiresPreservation = {
         $sha = 'a' * 40

@@ -286,3 +286,5 @@ G1 三包與 M2 模擬皆在更新後的遠端 `1a28e412344704f453b3c6c0dd6eab22
 2026-12-07 12:11 Asia/Taipei (UTC+08:00)｜CX-037 後續同版複驗。含 G4-0／G4-3／G4-4／G5-0／G5-1 本機候選及 M3 離線案例的 ad38043987bcd18e62b9552767444597cabe24c6，以 02 §4 原篩選及啟動前案例列舉完成建置、32 組 Release 共 15,596／15,596，零失敗、零略過。逐案核對無原越界案例。檔案說明 3,174 檔、編碼 105 檔、進度 28／28，方案清單通過。摘要 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/offline-port-exact-ad3804398-20261207-115332/summary.json，SHA-256 3F2F3D20DCBC95FF031FD060DB2961EB93951214ECBB2B15FB901D9CC49C7C66。原外部結果仍缺獨立紀錄，線 C 寫入與合併放行依 CX-037 維持要停。外部雙模型審查因供應商額度不足未完成。
 
 2026-12-07 14:25 Asia/Taipei (UTC+08:00)｜G3-1／G3-3 依 GS2-B-R1-CLOSEOUT-READBACK-001 複核版控選項與五組封存原件。Release net48、net10.0 各 33／33。完整首寫及已發布讀回仍待驗。CX-038 仍待原件處置，外部雙模型審查因供應商額度不足未完成。回執 SHA-256 70D92F6BF96DEC019ABB737C2FC7F526A5B927011A52042A985C5B3B42B6F5FD。[線 C 離線核對回執](<C:/ProgramData/SpeechMessage/evidence/gs2/G3-0/lane-c-choice-contract-20261207-1422/lane-c-choice-contract.json>)
+
+2026-12-07 15:34 Asia/Taipei (UTC+08:00)｜G5-4 測試站保留組態遷移。原部署按完整指紋在切換前拒絕。D365APP01 唯讀比對唯一差異是 ReadyMonitoring:AllowedSources 的兩個 loopback 值。以顯式參數、前後檔案固定 SHA-256、部署準備與提交同參數、切換前原始指紋複驗、回復後舊站指紋及健康檢查限定。離線部署測試 46／46。外部雙模型審查因供應商額度不足未完成。
