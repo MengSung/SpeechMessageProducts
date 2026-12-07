@@ -1,0 +1,16 @@
+# 線 C 第一輪本地檢查記錄
+
+2026-12-06 23:57 Asia/Taipei (UTC+08:00)
+
+- 隔離候選 c004298cda0843bc0b305e297aefaae8bb35c9e：Release build exit 0；32 個 TRX 共 15,477 passed、0 failed、0 skipped。原始結果與逐檔雜湊彙總位於 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/g45-4c9-final-20261206-2334/summary.json，SHA-256 D948779787B6EEAE93F908B78E1C2EAD46F7F73CFEAF8CA466EF54B2807318F4。
+- 本檢查只核對隔離候選與本地 TRX，未審查 gs2-lane-c 尚未套用的程式差異，也未做 D365 結構讀回。
+- 外部雙模型審查因供應商額度不足未完成，未標記為雙模型通過。
+- 待在指定 gs2-lane-c 工作樹以 TDD 實作並驗證 phase 11 的證據綁定續作安全邊界，再在同一線 C SHA 重跑全方案與文件／編碼守門。
+
+## G1 與 M2 複核
+
+2026-12-07 07:56 Asia/Taipei (UTC+08:00)｜以遠端整合 `4c9af2b3d211d5a0a9dcb8bc28a449cbcf521033` 核對 G1 三包結案提交 `ad379824b584eb751b175a7bce55ac7dde95d7d4` 與 M2 模擬報告提交 `e3682419fa3f9e9aac0ec16740bf9601f47e8178` 均在整合歷史。三包報告、D365 變更紀錄、90 與線 C 進度資料均已登錄。本輪 goodshepherd20 已發布 `9-trial-stage`、`10` 唯讀 verify 均回 0，測試站公開 Readiness 回 HTTP 200。回執目錄 `C:/ProgramData/SpeechMessage/evidence/gs2/M2/g1-closeout-audit-20261207-074912`。會友範本 SHA-256 `76B725099F57BCFEB7636763BBC5848241D46B20B5230BE9F7261B9144C683AF` 與核定值一致，進度頁守門 28／28。
+
+原 03 §6 的實機備料仍缺同輪平台備份與驗證回執、甲乙測試教會歷史覆蓋、F12 父交易的已發布讀回，以及同部署首寫前可核的 F11／Hangfire／LINE／D365 資源基線。沿原清冊 R2-C-009、012–018、021 追蹤。M2 第一輪模擬已記「待判定」，當輪正式會友／小組尚未載入。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-07 08:09 Asia/Taipei (UTC+08:00)｜08:01 持環境鎖唯讀測試 1／1。goodshepherd20 的五個 F12 父 Action 與舊建戶別名登錄各 0 筆。回執 `C:/ProgramData/SpeechMessage/evidence/gs2/M2/g1-closeout-audit-20261207-074912/f12-registration-capability.json`，SHA-256 `C69B86D342B8DB2683803479D2ED8A86F3F0041B0DDA540D87BE9E03D6BCA165`。08:08 的 UI 匯出首輪因原目的地已存在而回 1。改在同工作樹的隔離輸出目錄後成功，原版控 UI 檔案保留。三份 XML 逐檔雜湊及 ZIP 內文均已核對。封存 `C:/ProgramData/SpeechMessage/evidence/gs2/M2/g1-closeout-audit-20261207-074912/ui-solution-export.zip`，SHA-256 `97BD2A4E2C63E96E520857A5A85470632120C28AB4A4C3DFCB37A06C60DC0647`。匯出回執 SHA-256 `3BB83D4EBD595035F6FC59DDB120656BF4225743C33288EBF34623F3C489E34D`。本次僅為前置快照，正式彩排首寫前仍須取同輪 UI 匯出與其餘基線。
