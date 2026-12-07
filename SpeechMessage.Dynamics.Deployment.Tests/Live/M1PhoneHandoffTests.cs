@@ -2,6 +2,7 @@
 檔案整體說明
 目的與定位：驗證本機人員回覆只能承接該輪已發布的精確步驟。
 主要功能與流程：合成回合在個別暫存根發布等待收據，再注入正確、拒絕、異輪、異步、異挑戰及提前回覆。決定性斷言驗檔案不被覆寫與錯回覆不得前進。
+初次等待與重開查驗各有獨立期限，並以已取消 token 明確驗證取消優先。兩次等待的 owner 都在本案內釋放。
 使用邊界與維護：不連 D365、SQL 或 LINE；使用者回覆全為合成，不存手機資料或邀請。讀者先關閉，測試只清自己獨有目錄。
 */
 using System;
@@ -56,7 +57,11 @@ public sealed class M1PhoneHandoffTests
                 Assert.Equal(fault == "pass", await pending);
             else
                 await Assert.ThrowsAsync<InvalidDataException>(() => pending);
-            await Assert.ThrowsAsync<InvalidDataException>(() => handoff.WaitAsync(phase, timeout.Token));
+            // 前一步資料已判定，重開是另一個呼叫。原等待時間不能改寫重播的業務拒絕。
+            timeout.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => handoff.WaitAsync(phase, timeout.Token));
+            using var replayTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            await Assert.ThrowsAsync<InvalidDataException>(() => handoff.WaitAsync(phase, replayTimeout.Token));
         }
         finally
         {
