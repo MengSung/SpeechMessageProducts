@@ -2,8 +2,8 @@
 檔案整體說明
 目的與定位：G3-3 候選規劃的純測試，保護三順位、日期與月次軟限制、缺口及固定候選來源。
 主要功能與流程：用同教會合成名額呈現符合排班、短間隔、已達月次、黃燈及硬性封鎖。
-驗證只按管理員所選正式 Contact 組成不可變結果，兩個人的資料彼此不相換，不以拒絕留空後外找人補入。
-使用邊界與維護：各案使用獨立集合，不連外、不載入使用者資料或呼叫邀請服務。
+驗證只按管理員所選正式 Contact 組成不可變結果。以行事曆日期寫入器查回生效與撤除版本，再驗排班硬性封鎖和同一 Contact 在兩教會的隔離。
+使用邊界與維護：各案使用獨立集合，合成行事曆清冊由本案 using 釋放，兩教會規劃完成後才結束。無外部連線、真實人員或邀請工作。
 測試用 Commitments 模擬已確認服務，不等同現場名額並行、授權或寫入。
 */
 using SpeechMessage.Localization;
@@ -82,6 +82,55 @@ public sealed class CandidatePlannerTests
             item => Assert.Equal(new RejectedServiceCandidate(red.Person.ContactId, ServiceHardConflict.SameGroupOverlap), item),
             item => Assert.Equal(new RejectedServiceCandidate(blocked.Person.ContactId, ServiceHardConflict.BlockedDate), item));
         Assert.True(rig.Plan([]).IsGap);
+    }
+
+    /// <summary>
+    /// M4 排班沿已核准請假日期讀回。重送不增列，已封鎖人員不能進入原名額，同一 Contact 的乙教會名額仍可安排。
+    /// 同一正式來源撤除後才恢復可選，遲到原核准不能再次封鎖。
+    /// </summary>
+    [Fact]
+    public async Task Service_OnLeave_NotScheduled()
+    {
+        var rig = new Rig();
+        using var calendar = new InMemoryCalendarStore(4);
+        var candidate = rig.Person();
+        var otherScope = candidate.Person with { ChurchId = Guid.NewGuid() };
+        var otherSlot = rig.Slot with { ChurchId = otherScope.ChurchId };
+        var planner = new CandidatePlanner(new ConflictChecker(new ChurchClock()));
+        var leaveDay = new ChurchDate(2026, 12, 27);
+        var source = new CalendarSource(CalendarSourceKind.ApprovedLeave, Guid.NewGuid());
+        var approval = new BlockedDateChange(candidate.Person, source, leaveDay, leaveDay, 1, true);
+
+        var accepted = await calendar.ApplyAsync(approval, default);
+        Assert.Equal(CalendarWriteOutcome.Applied, accepted.Outcome);
+        Assert.Equal(accepted with { Outcome = CalendarWriteOutcome.AlreadyApplied }, await calendar.ApplyAsync(approval, default));
+
+        var currentDates = calendar.ReadOwnBlockedDates(candidate.Person);
+        var currentDate = Assert.Single(currentDates);
+        Assert.Equal(accepted.Id, currentDate.Id);
+        Assert.Equal(leaveDay, currentDate.StartsOn);
+        var checks = await Task.WhenAll(
+            Task.Run(() => planner.Plan(rig.Slot, [candidate with { BlockedDates = currentDates }], default)),
+            Task.Run(() => planner.Plan(otherSlot, [candidate with
+            {
+                Person = otherScope, BlockedDates = calendar.ReadOwnBlockedDates(otherScope)
+            }], default)));
+        Assert.True(checks[0].IsGap);
+        Assert.Equal(new RejectedServiceCandidate(candidate.Person.ContactId, ServiceHardConflict.BlockedDate),
+            Assert.Single(checks[0].Rejected));
+        Assert.Equal(otherScope.ChurchId, checks[1].ChurchId);
+        Assert.Equal(candidate.Person.ContactId, Assert.Single(checks[1].Ranked).ContactId);
+        Assert.Empty(checks[1].Rejected);
+
+        var revoked = approval with { SourceVersion = 2, Active = false, ExpectedRowVersion = accepted.RowVersion };
+        var tombstone = await calendar.ApplyAsync(revoked, default);
+        Assert.Equal(CalendarWriteOutcome.Applied, tombstone.Outcome);
+        Assert.Equal(accepted.Id, tombstone.Id);
+        Assert.Equal(CalendarWriteOutcome.StaleSource, (await calendar.ApplyAsync(approval, default)).Outcome);
+        var datesAfterRevocation = calendar.ReadOwnBlockedDates(candidate.Person);
+        Assert.Empty(datesAfterRevocation);
+        Assert.Equal(candidate.Person.ContactId,
+            Assert.Single(rig.Plan([candidate with { BlockedDates = datesAfterRevocation }]).Ranked).ContactId);
     }
 
     /// <summary>正好有三人時保留、第四人明確拒絕，重複及跨教會名單不得只略過衝突資料。</summary>
