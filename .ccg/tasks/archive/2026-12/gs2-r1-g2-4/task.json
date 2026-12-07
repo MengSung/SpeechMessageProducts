@@ -8,5 +8,6 @@
   "currentPhase": "completed",
   "nextAction": "第一輪自動驗收已完。實機與外部雙模型審查因供應商額度不足未完成，列第二輪。",
   "createdAt": "2026-12-06T18:24:56.0905361+08:00",
-  "branch": "gs2/lane-b"
+  "branch": "gs2/lane-b",
+  "r1NamedGreetingOffline": "2026-12-07 12:57 Asia/Taipei (UTC+08:00)｜G2-4 六項具名祝福驗收在 net48、net10.0 各 6／6。候選 1ba5eb52e 的串行 Release 32 組 15,284 項通過，零失敗、零略過。實機沿 R2-B-026～028。 全方案來源 ce544e346。重基差異經逐檔核對，只含文件及進度。依 02 §4 篩選未列出或執行 CX-037 十案。Windows 匯出讀鎖兩案通過。首輪並行的課程 QR 持續讀鎖案例被 caller 的五秒取消中斷。第一輪串行的舊版快照回復遇到檔案拒絕存取。兩案已在定向與本輪串行同版通過，原失敗 TRX 保留。 全方案回執 C:/ProgramData/SpeechMessage/evidence/gs2/G2-4/r1-named-greeting-20261207-120918/serial-isolated/summary.json，SHA-256 380ABF2804194CE02151C7F0E35FB70B9DBDFC6ADCFDAFB5C1846D66AFB05EC3。"
 }
