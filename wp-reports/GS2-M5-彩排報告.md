@@ -33,3 +33,5 @@ G4 結構發布、T01、帳本持久原子性、測試站操作及同回合真�
 | 部署工具 net10.0，`G4_Views_Generate_Exact_Operations_Filters_And_Refuse_Existing_Changes`，1／1 | `A7FB0CD8D62AE18F7A325D1021E61856195FC5D85012CBBBBBBCFC0F9755CDB7` · [TRX](<C:/ProgramData/SpeechMessage/evidence/gs2/first-round/g54-serialization-20261207/final-gate/trx/Administrator_LENOVO-LEGION_2026-12-07_16_46_32_net10.0.trx>) |
 
 正式階段仍待 G4-1／G4-2 合併、phase 12 已發布欄鍵及同輪 F12 清冊。T01 原用量、D365 對帳與帳本讀回、資源首末及逐鍵清理仍待實機取證。
+
+2026-12-08 03:45 Asia/Taipei (UTC+08:00)｜整合程式 3ff22693e、報告提交 9c133d048。Web 56／56，Core net48、net10.0 各 80／80，儀表板前端 6／6。涵蓋同源額度、重播、營運權限、試用與發票的合成權威。待整合版 G4-1／G4-2、D1–D12 同一帳期及正式額度／儀表板資料端。 [同版具名回執](<C:/ProgramData/SpeechMessage/evidence/gs2/M2/lane-c-recovery-set-20261208/m6-m2-m5-same-version-20261208-034442/readback.json>)（SHA-256 2B20E165311D472BE6C895EF253E295606963EA5DD178483CBA6B06F906F821D）。

@@ -42,3 +42,5 @@ CR-A-011 先以同教會原申請、原 F9 版次及場次取得合成交易回�
 ## Phase 12 排程相容性
 
 2026-12-08 00:59 Asia/Taipei (UTC+08:00)｜整合 F4 仍只接受七個已發布生命週期值，phase 12 已有九個。影響租戶級工作，組織級每日對帳走 null 租戶分支。已通知 A、B，循 GS2-C-R1-F4-PHASE12-LIFECYCLE-001 修正共用編排，尚未執行租戶實機。 [比對原件](<C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-c-continuation-20261208/f4-published-lifecycle-compatibility.json>)。
+
+2026-12-08 03:45 Asia/Taipei (UTC+08:00)｜整合程式 3ff22693e、報告提交 9c133d048。Web 12／12，Core net48、net10.0 各 50／50。據同版產品程式驗行事曆、原表單授權、場地並行、提醒、排班與同教會請假。步驟 10 缺同一原請假 F4／F9 的 24／48／72 時間軸。場地 24／48 的具名回歸只供其原步驟。 [同版具名回執](<C:/ProgramData/SpeechMessage/evidence/gs2/M2/lane-c-recovery-set-20261208/m6-m2-m5-same-version-20261208-034442/readback.json>)（SHA-256 2B20E165311D472BE6C895EF253E295606963EA5DD178483CBA6B06F906F821D）。
