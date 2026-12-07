@@ -147,7 +147,8 @@ internal static partial class DeploymentCli
         var supportedCommand = args.Length != 0 &&
             (args[0] is "shadow" or "switch" or Legacy.LegacyKeyBackfillCli.CommandName or ChannelSlotIconApplyCommand
                 or Schema.SchemaDeploymentCli.G3ObservedRemainingCommand or Schema.SchemaDeploymentCli.G3CurrentObservedRemainingCommand
-                or Schema.SchemaDeploymentCli.G3ApplyObservedRemainingCommand or Schema.SchemaDeploymentCli.G3WireReferencesCommand ||
+                or Schema.SchemaDeploymentCli.G3ApplyObservedRemainingCommand or Schema.SchemaDeploymentCli.G3WireReferencesCommand
+                or Schema.G4WireReferenceCli.Command ||
              (args[0] is "plan" or "apply" or "verify" or "export" or "rollback" &&
               args.Contains("--gs2-guards", StringComparer.Ordinal)));
         if (!supportedCommand ||
@@ -247,6 +248,9 @@ internal static partial class DeploymentCli
             WriteUsage(output);
             return 0;
         }
+
+        if (args[0] == Schema.G4WireReferenceCli.Command)
+            return Schema.G4WireReferenceCli.Run(args, target, connector, output, report, artifactRoot, cancellationToken);
 
         if (args[0] == Schema.SchemaDeploymentCli.G3WireReferencesCommand)
             return Schema.SchemaDeploymentCli.RunG3WireReferences(args, target, connector, output, report, artifactRoot, cancellationToken);
@@ -1024,6 +1028,7 @@ internal static partial class DeploymentCli
         output.WriteLine("          " + Schema.SchemaDeploymentCli.G3ObservedRemainingCommand + " --org goodshepherd20 (offline evidence only)");
         output.WriteLine("          " + Schema.SchemaDeploymentCli.G3CurrentObservedRemainingCommand + " --org goodshepherd20 (read-only SDK comparison)");
         output.WriteLine("          " + Schema.SchemaDeploymentCli.G3WireReferencesCommand + " --org goodshepherd20 (read-only metadata evidence)");
+        output.WriteLine("          " + Schema.G4WireReferenceCli.Command + " --org goodshepherd20 (read-only phase 12 metadata evidence)");
         output.WriteLine("          apply --org goodshepherd20 --phase 11 --plan <file>");
         output.WriteLine("          plan/verify --org goodshepherd20|construction|association --phase 12-platform (read-only)");
         output.WriteLine("          plan/verify --org goodshepherd20 --phase 12-lifecycle");

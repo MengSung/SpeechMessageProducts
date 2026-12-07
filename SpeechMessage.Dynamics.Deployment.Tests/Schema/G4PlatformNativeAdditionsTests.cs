@@ -1,0 +1,233 @@
+/*
+檔案整體說明
+目的與定位：保護 G4 平台首批建表後輕量結構投影的原生增量驗證。
+主要功能與流程：以獨立合成組織基準和正式回應形狀建立七表，模擬多型查閱、物件型別與不同擁有權的
+訊息註冊。注入集合缺漏、舊欄換鍵、重複識別、擁有權錯誤、註冊異動和取消，斷言比對整次拒絕。
+使用邊界與維護：使用純值物件及合成正式識別，無 SDK 連線、實機資料、檔案或背景工作。輸出比較確認
+原生增量之外的資料仍可由 Apply 外層檢查，測試區域沒有外借資源或跨案狀態。
+*/
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using SpeechMessage.Dynamics.Deployment.Schema;
+using Xunit;
+using CreatedTable = SpeechMessage.Dynamics.Deployment.Schema.G4PlatformNativeAdditions.CreatedTable;
+
+namespace SpeechMessage.Dynamics.Deployment.Tests.Schema;
+
+/// <summary>以核定兩類擁有權及完整組織純值保護首批建表的差異比較。</summary>
+public sealed class G4PlatformNativeAdditionsTests
+{
+    private static readonly Guid OrganizationId = new("ec4d281b-bbe7-f111-8cce-00155d007916");
+    private static readonly string[] Names =
+    [
+        "new_billingperiod", "new_billingcharge", "new_billingcontact", "new_paymentattempt",
+        "new_quotamonth", "new_quotaledger", "new_platformquotasnapshot"
+    ];
+    private static readonly (string Table, string Field)[] Lookups =
+    [
+        ("asyncoperation", "regardingobjectid"), ("bulkdeletefailure", "regardingobjectid"),
+        ("mailboxtrackingfolder", "regardingobjectid"), ("principalobjectattributeaccess", "objectid"),
+        ("processsession", "regardingobjectid"), ("syncerror", "regardingobjectid"), ("userentityinstancedata", "objectid")
+    ];
+    private static readonly (string Table, string Field)[] Choices =
+    [
+        ("duplicaterule", "baseentitytypecode"), ("duplicaterule", "matchingentitytypecode"), ("importmap", "targetentity"),
+        ("msdyn_callablecontext", "msdyn_EntityOTC"), ("msdyn_playbookactivity", "msdyn_activityType"),
+        ("similarityrule", "baseentitytypecode"), ("similarityrule", "matchingentitytypecode"), ("sla", "objecttypecode")
+    ];
+
+    /// <summary>七表的五組 10／15 與兩組 16／21 正規增量可供精確比較，保留所有正式新表和方案元件。</summary>
+    [Fact]
+    public void Normalizes_All_Seven_Tables_Regardless_Of_Receipt_Order()
+    {
+        var data = Build();
+        var normalized = G4PlatformNativeAdditions.Normalize(data.Before, data.After, data.Receipts.Reverse().ToArray(),
+            CancellationToken.None);
+        Assert.Equal(data.Before.Filters.ToArray(), normalized.Filters.ToArray());
+        Assert.Equal(data.Before.Steps.ToArray(), normalized.Steps.ToArray());
+        Assert.Same(data.After.Components, normalized.Components);
+        Assert.Same(data.After.Solutions, normalized.Solutions);
+        foreach (var receipt in data.Receipts)
+            Assert.Same(data.After.Entities.Single(entity => entity.Id == receipt.EntityId),
+                normalized.Entities.Single(entity => entity.Id == receipt.EntityId));
+        var prior = normalized with { Entities = normalized.Entities.Where(entity => !Names.Contains(entity.LogicalName)).ToArray() };
+        var original = data.Before with { Components = data.After.Components };
+        Assert.Equal(SchemaFiles.HashValue(original), SchemaFiles.HashValue(prior));
+    }
+
+    /// <summary>保留原表的其他欄位和註冊改動，讓外層對完整快照拒絕無關漂移。</summary>
+    [Fact]
+    public void Preserves_Unrelated_Metadata_For_Outer_Verification()
+    {
+        var data = Build();
+        var affected = data.Before.Filters.First(filter => filter.Primary == "unrelated");
+        var oldStep = data.Before.Steps.Single(step => step.FilterId == affected.Id);
+        var drift = data.After with
+        {
+            Entities = data.After.Entities.Select(entity => entity.LogicalName == "asyncoperation" ? entity with { Audit = false } : entity).ToArray(),
+            Steps = data.After.Steps.Select(step => step.Id == oldStep.Id ? step with { Rank = 99 } : step).ToArray()
+        };
+        var result = G4PlatformNativeAdditions.Normalize(data.Before, drift, data.Receipts, CancellationToken.None);
+        Assert.False(result.Entities.Single(entity => entity.LogicalName == "asyncoperation").Audit);
+        Assert.Equal(99, result.Steps.Single(step => step.Id == oldStep.Id).Rank);
+    }
+
+    /// <summary>只有正式同輪的表／型別／原欄與完整註冊可去除，無法以名稱、筆數或相同擁有權冒充。</summary>
+    [Theory]
+    [InlineData("wrong-organization")]
+    [InlineData("wrong-owner")]
+    [InlineData("wrong-table-id")]
+    [InlineData("other-table")]
+    [InlineData("missing-receipt")]
+    [InlineData("duplicate-otc")]
+    [InlineData("lookup-wrong-id")]
+    [InlineData("lookup-omission")]
+    [InlineData("lookup-extra-target")]
+    [InlineData("choice-duplicate")]
+    [InlineData("choice-omission")]
+    [InlineData("wrong-message")]
+    [InlineData("wrong-handler")]
+    [InlineData("wrong-step-rank")]
+    [InlineData("wrong-filter-secondary")]
+    [InlineData("old-filter-reused")]
+    [InlineData("old-step-reused")]
+    [InlineData("unapproved-peer-owner")]
+    public void Refuses_Unproven_Registration_And_Field_Delta(string fault)
+    {
+        var data = Build();
+        var before = data.Before;
+        var after = data.After;
+        var receipts = data.Receipts.ToArray();
+        var newFilter = after.Filters.First(filter => filter.Primary == receipts[0].LogicalName &&
+            after.Steps.Any(step => step.FilterId == filter.Id));
+        var newStep = after.Steps.First(step => step.FilterId == newFilter.Id);
+
+        switch (fault)
+        {
+            case "wrong-organization": after = after with { Organization = "construction" }; break;
+            case "wrong-owner": after = ChangeEntity(after, receipts[0].LogicalName, entity => entity with { Ownership = "UserOwned" }); break;
+            case "wrong-table-id": receipts[0] = receipts[0] with { EntityId = Guid.NewGuid() }; break;
+            case "other-table": receipts[0] = receipts[0] with { LogicalName = "new_verse" }; break;
+            case "missing-receipt": receipts = receipts[1..]; break;
+            case "duplicate-otc": receipts[0] = receipts[0] with { ObjectTypeCode = receipts[1].ObjectTypeCode }; break;
+            case "lookup-wrong-id": after = ChangeField(after, Lookups[0], field => field with { Id = Guid.NewGuid() }); break;
+            case "lookup-omission": after = ChangeField(after, Lookups[0],
+                field => field with { Targets = field.Targets.Where(target => target != receipts[0].LogicalName).ToArray() }); break;
+            case "lookup-extra-target": after = ChangeField(after, Lookups[0],
+                field => field with { Targets = field.Targets.Append("extra").Order(StringComparer.Ordinal).ToArray() }); break;
+            case "choice-duplicate": after = ChangeField(after, Choices[0],
+                field => field with { Options = field.Options.Append(receipts[0].ObjectTypeCode).Order().ToArray() }); break;
+            case "choice-omission": after = ChangeField(after, Choices[0],
+                field => field with { Options = field.Options.Where(option => option != receipts[0].ObjectTypeCode).ToArray() }); break;
+            case "wrong-message": after = ChangeStep(after, newStep, step => step with { MessageId = Guid.NewGuid() }); break;
+            case "wrong-handler": after = ChangeStep(after, newStep, step => step with { HandlerId = Guid.NewGuid() }); break;
+            case "wrong-step-rank": after = ChangeStep(after, newStep, step => step with { Rank = 999 }); break;
+            case "wrong-filter-secondary": after = after with
+                { Filters = after.Filters.Select(filter => filter == newFilter ? filter with { Secondary = "other" } : filter).ToArray() }; break;
+            case "old-filter-reused": after = after with
+                { Filters = after.Filters.Select(filter => filter == newFilter ? filter with { Id = before.Filters[0].Id } : filter).ToArray() }; break;
+            case "old-step-reused": after = ChangeStep(after, newStep, step => step with { Id = before.Steps[0].Id }); break;
+            case "unapproved-peer-owner": before = ChangeEntity(before, "new_channelslot", entity => entity with { Ownership = "UserOwned" }); break;
+            default: throw new ArgumentOutOfRangeException(nameof(fault));
+        }
+        Assert.Throws<InvalidDataException>(() => G4PlatformNativeAdditions.Normalize(before, after, receipts, CancellationToken.None));
+    }
+
+    /// <summary>把一張受證表用於中途讀回，並核對取消時整次停止。</summary>
+    [Fact]
+    public void Supports_One_Received_Table_And_Propagates_Cancellation()
+    {
+        var data = Build(tableCount: 1);
+        var result = G4PlatformNativeAdditions.Normalize(data.Before, data.After, data.Receipts, CancellationToken.None);
+        Assert.Equal(data.Before.Filters.ToArray(), result.Filters.ToArray());
+        Assert.Throws<OperationCanceledException>(() => G4PlatformNativeAdditions.Normalize(data.Before, data.After, data.Receipts,
+            new CancellationToken(true)));
+    }
+
+    /// <summary>只改一筆指定實體，讓測項判別完整結構作用範圍。</summary>
+    private static SchemaSnapshot ChangeEntity(SchemaSnapshot source, string name, Func<SchemaEntityState, SchemaEntityState> change) =>
+        source with { Entities = source.Entities.Select(entity => entity.LogicalName == name ? change(entity) : entity).ToArray() };
+
+    /// <summary>只改一個具名原生欄，不改其他欄或其順序。</summary>
+    private static SchemaSnapshot ChangeField(SchemaSnapshot source, (string Table, string Field) name,
+        Func<SchemaFieldState, SchemaFieldState> change) =>
+        ChangeEntity(source, name.Table, entity => entity with
+        {
+            Fields = entity.Fields.Select(field => field.LogicalName == name.Field ? change(field) : field).ToArray()
+        });
+
+    /// <summary>注入一筆步驟漂移而維持其他步驟的完整純值。</summary>
+    private static SchemaSnapshot ChangeStep(SchemaSnapshot source, SchemaStepState old, Func<SchemaStepState, SchemaStepState> change) =>
+        source with { Steps = source.Steps.Select(step => step == old ? change(step) : step).ToArray() };
+
+    /// <summary>建立組織專屬純值。兩種擁有權的註冊使用不同訊息與處理器，並按真實投影維持順序。</summary>
+    private static Fixture Build(int tableCount = 7)
+    {
+        var receipt = Names.Take(tableCount).Select((name, index) => new CreatedTable(name, Guid.NewGuid(), 10_200 + index)).ToArray();
+        var lookupFields = Lookups.Select(name => (name.Table, Value: new SchemaFieldState(Guid.NewGuid(), name.Field,
+            "lookup", null, "None", false, ["account"], "", "", [], false)));
+        var choiceFields = Choices.Select(name => (name.Table, Value: new SchemaFieldState(Guid.NewGuid(), name.Field,
+            "choice", null, "None", false, [], "", "", [1, 2], false)));
+        var entities = lookupFields.Concat(choiceFields).GroupBy(field => field.Table).Select(group => Entity(group.Key,
+            Guid.NewGuid(), "OrganizationOwned", group.Select(field => field.Value).OrderBy(field => field.LogicalName, StringComparer.Ordinal).ToArray()))
+            .Concat([Entity("new_channelslot", Guid.NewGuid(), "OrganizationOwned", []), Entity("new_approval", Guid.NewGuid(), "UserOwned", [])])
+            .OrderBy(entity => entity.LogicalName, StringComparer.Ordinal).ToArray();
+
+        var filters = new List<SchemaFilterState>();
+        var steps = new List<SchemaStepState>();
+        AddPeer("new_channelslot", 10, 15);
+        AddPeer("new_approval", 16, 21);
+        AddPeer("unrelated", 1, 1);
+        var before = new SchemaSnapshot
+        {
+            OrganizationId = OrganizationId, Organization = "goodshepherd20", LanguageCode = 1028, Version = "9.1.49.13",
+            Entities = entities, Filters = filters.OrderBy(filter => filter.Id).ToArray(), Steps = steps.OrderBy(step => step.Id).ToArray()
+        };
+        foreach (var table in receipt)
+        {
+            var peerName = Owner(table.LogicalName) == "UserOwned" ? "new_approval" : "new_channelslot";
+            var mapping = before.Filters.Where(filter => filter.Primary == peerName)
+                .ToDictionary(filter => filter.Id, filter => filter with { Id = Guid.NewGuid(), Primary = table.LogicalName });
+            filters.AddRange(mapping.Values);
+            steps.AddRange(before.Steps.Where(step => mapping.ContainsKey(step.FilterId))
+                .Select(step => step with { Id = Guid.NewGuid(), FilterId = mapping[step.FilterId].Id }));
+        }
+        var after = before with
+        {
+            Entities = before.Entities.Select(entity => entity with { Fields = entity.Fields.Select(field => field.Type switch
+            {
+                "lookup" => field with { Targets = field.Targets.Concat(receipt.Select(table => table.LogicalName)).Order(StringComparer.Ordinal).ToArray() },
+                "choice" => field with { Options = field.Options.Concat(receipt.Select(table => table.ObjectTypeCode)).Order().ToArray() },
+                _ => field
+            }).ToArray() }).Concat(receipt.Select(table => Entity(table.LogicalName, table.EntityId, Owner(table.LogicalName), [])))
+                .OrderBy(entity => entity.LogicalName, StringComparer.Ordinal).ToArray(),
+            Filters = filters.OrderBy(filter => filter.Id).ToArray(), Steps = steps.OrderBy(step => step.Id).ToArray(),
+            Components = receipt.Select(table => new SchemaComponentState(Guid.NewGuid(), 1, table.EntityId) { RootBehavior = 0 }).ToArray()
+        };
+        return new(before, after, receipt);
+
+        void AddPeer(string name, int filterCount, int stepCount)
+        {
+            var own = Enumerable.Range(0, filterCount).Select(_ => new SchemaFilterState(Guid.NewGuid(), Guid.NewGuid(), name, "none")).ToArray();
+            filters.AddRange(own);
+            for (var index = 0; index < stepCount; index++)
+            {
+                var filter = own[index % own.Length];
+                steps.Add(new(Guid.NewGuid(), filter.MessageId, filter.Id, Guid.NewGuid(), 40, 0, index + 1, 0, ""));
+            }
+        }
+    }
+
+    /// <summary>平台唯二的使用者擁有表在其原生註冊須與相同擁有類型比對。</summary>
+    private static string Owner(string name) => name is "new_billingcontact" or "new_quotamonth" ? "UserOwned" : "OrganizationOwned";
+
+    /// <summary>建合成實體純值，具穩定身分且沒有外部依賴。</summary>
+    private static SchemaEntityState Entity(string name, Guid id, string owner, IReadOnlyList<SchemaFieldState> fields) =>
+        new(id, name, name + "id", "new_name", owner, true, true, false, fields, []);
+
+    /// <summary>單一測項擁有的純值，不涉及共用 SDK 或遠端資料。</summary>
+    private sealed record Fixture(SchemaSnapshot Before, SchemaSnapshot After, CreatedTable[] Receipts);
+}
