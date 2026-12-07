@@ -36,3 +36,5 @@
 2026-12-07 14:56 Asia/Taipei (UTC+08:00)｜CX-038：使用者核定解除三線整合停線。Claude 移出評估稿，SHA-256 EB4A4602AB1B57AA3592F9C1C721BF30EBCBBE4A54A1DA1E2B30602C7229A0FF。持鎖確認本機與遠端同 a74d034feed471eca5c1bb27d09adeb880989724 且 Git 狀態乾淨。評估稿、草稿一律放協作目錄，不放整合工作樹。[乾淨基底回執](<C:/ProgramData/SpeechMessage/evidence/gs2/first-round/cx038-release-20261207/clean-integration.json>)
 
 2026-12-08 00:17 Asia/Taipei (UTC+08:00)｜G4-3 每日對帳沿 F4 設台北 03:30，先於 G4-4 的 04:00 彙總。只在唯一正式排程、目錄、台北時鐘與對帳埠齊備時顯式啟用；逐 Channel 同日鍵沿既有快照唯一條件。
+
+2026-12-08 01:38 Asia/Taipei (UTC+08:00)｜M2 同版部署首輪因保留上限在 Publish 階段退出。持測試環境鎖只移存線 C 自有的舊部署組到封存目錄，保留原檔與 ACL，核對現役與回復版後再部署。[本機移存回執](<C:/ProgramData/SpeechMessage/evidence/gs2/M2/lane-c-recovery-set-20261208/site-local-retention-archive.json>)（SHA-256 40C86C26CDE4C3AD5AA4E1BD215CCAB0E4DD7A7ECF852155096E7A8ED5334C92）、[VM 移存回執](<C:/ProgramData/SpeechMessage/evidence/gs2/M2/lane-c-recovery-set-20261208/site-remote-retention-archive.json>)（SHA-256 77D35B2228409BECD3AC26B65ACBD39F9B0214215A512981E53919DB0E8F0B1E）。
