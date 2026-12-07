@@ -77,7 +77,8 @@ internal static class G3ProductPhase
             { Type: "datetime", Behavior: "UserLocal", Format: "DateAndTime" } or
             { Type: "datetime", Behavior: "DateOnly", Format: "DateOnly" } or
             { Type: "integer" } or { Type: "string", MaxLength: > 0 and <= 4000 } or
-            { Type: "choice", Options.Count: >= 2 and <= 5 };
+            { Type: "choice", Options.Count: >= 2 and <= 5 } or
+            { Type: "memo", MaxLength: > 0 and <= 4000 };
 
     /// <summary>既知缺參照的計畫在第一筆 D365 新增前停止，避免已建立多筆後才於完整發布比對失敗。</summary>
     internal static void RequireContinuationWriteEvidence(SchemaPlan plan, SchemaDefinition definition)

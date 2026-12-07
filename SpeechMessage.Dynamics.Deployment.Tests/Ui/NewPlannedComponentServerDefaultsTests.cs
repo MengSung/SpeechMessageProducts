@@ -11,6 +11,7 @@ G3 以本輪清單將參照重綁到核定新表上的 Contact 與 Account 查�
 驗證日期行為與格式各自不漂移、雙來源衍生欄正式 ID 一致，以及 DateOnly 只接受有實測參照的固定補值。
 一般文字沿用 FS 實測形狀，依 G3 寫前候選重播可選說明與必填事件鍵，故障注入錯誤的儲存長度及欄序。
 局部選項則重播同版數值、LCID 和名稱衍生欄，單一標籤或衍生欄漂移必須由完整比較拒絕。
+多行文字以 CX-026 同輪的 Memo 雙來源核對 TextArea、空 SourceType、稽核及儲存長度。
 保護契約：完整保留候選的非空功能值，固定預設必須逐項符合型別和值；標籤文字、LCID、
 正式身份與使用者語系副本一致。未知節點、錯 root、日期逆序、空身份、舊候選及取消均拒絕。
 隔離與擁有權：每案獨占字典，JsonDocument 以 using 同步釋放；測試後清空輸入驗證輸出
@@ -522,6 +523,44 @@ public sealed class NewPlannedComponentServerDefaultsTests
         Assert.Throws<InvalidDataException>(Compare);
 
         void Compare() => Equal(BaselineNodeReplayProbe.Expected(baseline, delta, readback, true, CancellationToken.None), readback);
+    }
+
+    /// <summary>
+    /// 以已發布與工作來源相同的 Memo 原子樹重播核定說明欄，僅替換顯式規格與身分。
+    /// 型別、來源模式與完整儲存長度不得漂移；無 SDK，來源字典由本案擁有。
+    /// </summary>
+    [Theory]
+    [InlineData("new_workschedule", "new_pattern")]
+    [InlineData("new_leavetype", "new_rules")]
+    public void G3_Memo_Preserves_Exact_Null_Source_And_TextArea_Storage(string entity, string field)
+    {
+        var definition = SchemaFiles.LoadG3ProductPhase(DeploymentCli.FindRepositoryRoot());
+        var table = definition.Entities.Single(item => item.LogicalName == entity);
+        var spec = table.Fields.Single(item => item.LogicalName == field);
+        var reference = G2Reference("new_accesstokenencrypted", "new_linechannel");
+        var id = ReplaceG2FieldIdentity(reference, entity, spec);
+        reference[".IsAuditEnabled.Value"] = new("System.Boolean", table.Audit);
+        reference[".IsSecured"] = new("System.Boolean", spec.Secured);
+        reference[".MaxLength"] = new("System.Int32", spec.MaxLength);
+        reference[".ColumnNumber"] = new("System.Int32", 35);
+        var delta = new UiMetadataPublicationGuard.SchemaDelta(g3Definition: definition);
+        delta.Add(delta.CaptureAttribute(entity, BaselineNodeReplayProbe.Candidate(spec, table.Audit, 1028),
+            CancellationToken.None), id);
+        Assert.True(Assert.Single(delta.Additions).IsG3WireReference);
+        var baseline = G2Baseline(entity, 34);
+        var actual = new Dictionary<string, Scalar>(baseline.Values, StringComparer.Ordinal)
+        {
+            [entity + ".Attributes"] = new("Collection", 2)
+        };
+        var root = AddReferenceTree(actual, entity, "Attributes", reference);
+        Compare();
+        actual[root + ".SourceType"] = new("System.Int32", 0);
+        Assert.Throws<InvalidDataException>(Compare);
+        actual[root + ".SourceType"] = reference[".SourceType"];
+        actual[root + ".MaxLength"] = new("System.Int32", spec.MaxLength - 1);
+        Assert.Throws<InvalidDataException>(Compare);
+
+        void Compare() => Equal(BaselineNodeReplayProbe.Expected(baseline, delta, actual, true, CancellationToken.None), actual);
     }
 
     /// <summary>

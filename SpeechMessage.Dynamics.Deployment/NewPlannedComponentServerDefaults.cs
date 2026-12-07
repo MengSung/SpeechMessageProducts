@@ -10,8 +10,9 @@ CR-A-008 試用欄、CX-026 欄鍵與 G3 已有參照支持的元件預設，
 同文案的正式標籤同 ID；job 僅可在本鍵 root 下為 asyncoperation 的空 Name／RowVersion／
 KeyAttributes 參照。job ID 通常為非空正式工作身份；僅 Active(2) 可回空 GUID 的固定
 空參照占位，表示沒有另一筆 job，不是正式 metadata 或資料列身份的空 ID 豁免。
-G3 目前採認 UserLocal／DateAndTime、DateOnly／DateOnly、一般文字、整數、受限局部選項、Account／Contact 查閱與 Active 空 job 鍵的參照形狀。
+G3 目前採認 UserLocal／DateAndTime、DateOnly／DateOnly、一般文字、多行文字、整數、受限局部選項、Account／Contact 查閱與 Active 空 job 鍵的參照形狀。
 DateOnly 使用封存雙來源驗證既有補值，行為、格式與 OData 能力仍完整比對。
+Memo TextArea 以較短界限核對長度及空 SourceType 等功能設定，保留候選的欄位安全和稽核。
 時間必須是有效 ticks、固定 wire Kind=0，
 ModifiedOn 不早於 CreatedOn 且最多晚一分鐘；不採本機時鐘，確保離線重播可重現。
 適用限制：其他元件及已帶 EntityLogicalName 的舊候選原樣返回；不處理衍生 250 節點，
@@ -132,6 +133,8 @@ internal static class NewPlannedComponentServerDefaults
         if (addition.IsG3WireReference &&
             !(contract == Contract(typeof(IntegerAttributeMetadata)) ||
               contract == Contract(typeof(PicklistAttributeMetadata)) ||
+              contract == Contract(typeof(MemoAttributeMetadata)) &&
+                  ScalarValue(addition.Values, ".Format") == Enum(StringFormat.TextArea) ||
               contract == Contract(typeof(StringAttributeMetadata)) &&
                   ScalarValue(addition.Values, ".Format") == Enum(StringFormat.Text) ||
               contract == Contract(typeof(DateTimeAttributeMetadata)) &&
@@ -141,6 +144,7 @@ internal static class NewPlannedComponentServerDefaults
                    addition.Values.TryGetValue(".Targets[text:contact]", out var contact) && contact == Text("contact"))))
             throw Invalid();
         if (contract == Contract(typeof(StringAttributeMetadata))) return typeof(StringAttributeMetadata);
+        if (addition.IsG3WireReference && contract == Contract(typeof(MemoAttributeMetadata))) return typeof(MemoAttributeMetadata);
         if (contract == Contract(typeof(DateTimeAttributeMetadata))) return typeof(DateTimeAttributeMetadata);
         if (contract == Contract(typeof(IntegerAttributeMetadata))) return typeof(IntegerAttributeMetadata);
         if (contract == Contract(typeof(PicklistAttributeMetadata))) return typeof(PicklistAttributeMetadata);
@@ -302,12 +306,21 @@ internal static class NewPlannedComponentServerDefaults
             Times();
             var code = kind == typeof(PicklistAttributeMetadata) ? AttributeTypeCode.Picklist :
                 kind == typeof(StringAttributeMetadata) ? AttributeTypeCode.String :
+                kind == typeof(MemoAttributeMetadata) ? AttributeTypeCode.Memo :
                 kind == typeof(DateTimeAttributeMetadata) ? AttributeTypeCode.DateTime :
                 kind == typeof(IntegerAttributeMetadata) ? AttributeTypeCode.Integer : AttributeTypeCode.Lookup;
             if (ScalarValue(candidate, ".AttributeType") != Enum(code)) throw Invalid();
             if (kind == typeof(LookupAttributeMetadata))
             {
                 Fixed(".Format", Enum(LookupFormat.None));
+                return;
+            }
+            if (kind == typeof(MemoAttributeMetadata))
+            {
+                // Memo 的實測來源保留 null；不得套用一般字串欄的公式與 SourceType 預設。
+                if (Read<int>(candidate, ".MaxLength", typeof(int).FullName!) is <= 0 or > 4000) throw Invalid();
+                Fixed(".ImeMode", Enum(ImeMode.Auto));
+                Fixed(".IsLocalizable", Boolean(false));
                 return;
             }
             Fixed(".FormulaDefinition", Text(""));

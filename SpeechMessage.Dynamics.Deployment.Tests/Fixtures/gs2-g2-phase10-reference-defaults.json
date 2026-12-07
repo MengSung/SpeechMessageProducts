@@ -2511,5 +2511,389 @@
         "value": 1
       }
     }
+  },
+  {
+    "entity": "new_linechannel",
+    "collection": "Attributes",
+    "name": "new_accesstokenencrypted",
+    "root": "new_linechannel.Attributes[id:a545ee05-d4d9-f111-8cca-00155d007916]",
+    "wire": {
+      "": {
+        "type": "Contract",
+        "value": "Microsoft.Xrm.Sdk.Metadata.MemoAttributeMetadata"
+      },
+      ".AttributeOf": {
+        "type": "null",
+        "value": null
+      },
+      ".AttributeType": {
+        "type": "Microsoft.Xrm.Sdk.Metadata.AttributeTypeCode",
+        "value": 7
+      },
+      ".AttributeTypeName": {
+        "type": "Contract",
+        "value": "Microsoft.Xrm.Sdk.Metadata.AttributeTypeDisplayName"
+      },
+      ".AttributeTypeName.Value": {
+        "type": "System.String",
+        "value": "MemoType"
+      },
+      ".AutoNumberFormat": {
+        "type": "null",
+        "value": null
+      },
+      ".CanBeSecuredForCreate": {
+        "type": "System.Boolean",
+        "value": true
+      },
+      ".CanBeSecuredForRead": {
+        "type": "System.Boolean",
+        "value": true
+      },
+      ".CanBeSecuredForUpdate": {
+        "type": "System.Boolean",
+        "value": true
+      },
+      ".CanModifyAdditionalSettings": {
+        "type": "Contract",
+        "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+      },
+      ".CanModifyAdditionalSettings.CanBeChanged": {
+        "type": "System.Boolean",
+        "value": true
+      },
+      ".CanModifyAdditionalSettings.ManagedPropertyLogicalName": {
+        "type": "System.String",
+        "value": "canmodifyadditionalsettings"
+      },
+      ".CanModifyAdditionalSettings.Value": {
+        "type": "System.Boolean",
+        "value": true
+      },
+      ".ColumnNumber": {
+        "type": "System.Int32",
+        "value": 29
+      },
+      ".CreatedOn": {
+        "type": "DateTime",
+        "value": 639295608147100000
+      },
+      ".CreatedOn.Kind": {
+        "type": "DateTimeKind",
+        "value": 0
+      },
+      ".DeprecatedVersion": {
+        "type": "null",
+        "value": null
+      },
+      ".Description": {
+        "type": "Contract",
+        "value": "Microsoft.Xrm.Sdk.Label"
+      },
+      ".Description.LocalizedLabels": {
+        "type": "Collection",
+        "value": 0
+      },
+      ".Description.UserLocalizedLabel": {
+        "type": "null",
+        "value": null
+      },
+      ".DisplayName": {
+        "type": "Contract",
+        "value": "Microsoft.Xrm.Sdk.Label"
+      },
+      ".DisplayName.LocalizedLabels[lcid:1028]": {
+        "type": "Contract",
+        "value": "Microsoft.Xrm.Sdk.LocalizedLabel"
+      },
+      ".DisplayName.LocalizedLabels[lcid:1028].IsManaged": {
+        "type": "System.Boolean",
+        "value": false
+      },
+      ".DisplayName.LocalizedLabels[lcid:1028].Label": {
+        "type": "System.String",
+        "value": "加密存取權杖"
+      },
+      ".DisplayName.LocalizedLabels[lcid:1028].LanguageCode": {
+        "type": "System.Int32",
+        "value": 1028
+      },
+      ".DisplayName.LocalizedLabels[lcid:1028].MetadataId": {
+        "type": "System.Guid",
+        "value": "29e9f176-9143-4a79-a824-b0dce6e70477"
+      },
+      ".DisplayName.LocalizedLabels": {
+        "type": "Collection",
+        "value": 1
+      },
+      ".DisplayName.UserLocalizedLabel": {
+        "type": "Contract",
+        "value": "Microsoft.Xrm.Sdk.LocalizedLabel"
+      },
+      ".DisplayName.UserLocalizedLabel.IsManaged": {
+        "type": "System.Boolean",
+        "value": false
+      },
+      ".DisplayName.UserLocalizedLabel.Label": {
+        "type": "System.String",
+        "value": "加密存取權杖"
+      },
+      ".DisplayName.UserLocalizedLabel.LanguageCode": {
+        "type": "System.Int32",
+        "value": 1028
+      },
+      ".DisplayName.UserLocalizedLabel.MetadataId": {
+        "type": "System.Guid",
+        "value": "29e9f176-9143-4a79-a824-b0dce6e70477"
+      },
+      ".EntityLogicalName": {
+        "type": "System.String",
+        "value": "new_linechannel"
+      },
+      ".ExternalName": {
+        "type": "null",
+        "value": null
+      },
+      ".Format": {
+        "type": "Microsoft.Xrm.Sdk.Metadata.StringFormat",
+        "value": 2
+      },
+      ".FormatName": {
+        "type": "null",
+        "value": null
+      },
+      ".ImeMode": {
+        "type": "Microsoft.Xrm.Sdk.Metadata.ImeMode",
+        "value": 0
+      },
+      ".InheritsFrom": {
+        "type": "null",
+        "value": null
+      },
+      ".IntroducedVersion": {
+        "type": "System.String",
+        "value": "1.0.0.0"
+      },
+      ".IsAuditEnabled": {
+        "type": "Contract",
+        "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+      },
+      ".IsAuditEnabled.CanBeChanged": {
+        "type": "System.Boolean",
+        "value": true
+      },
+      ".IsAuditEnabled.ManagedPropertyLogicalName": {
+        "type": "System.String",
+        "value": "canmodifyauditsettings"
+      },
+      ".IsAuditEnabled.Value": {
+        "type": "System.Boolean",
+        "value": false
+      },
+      ".IsCustomAttribute": {
+        "type": "System.Boolean",
+        "value": true
+      },
+      ".IsCustomizable": {
+        "type": "Contract",
+        "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+      },
+      ".IsCustomizable.CanBeChanged": {
+        "type": "System.Boolean",
+        "value": true
+      },
+      ".IsCustomizable.ManagedPropertyLogicalName": {
+        "type": "System.String",
+        "value": "iscustomizable"
+      },
+      ".IsCustomizable.Value": {
+        "type": "System.Boolean",
+        "value": true
+      },
+      ".IsDataSourceSecret": {
+        "type": "System.Boolean",
+        "value": false
+      },
+      ".IsFilterable": {
+        "type": "System.Boolean",
+        "value": false
+      },
+      ".IsGlobalFilterEnabled": {
+        "type": "Contract",
+        "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+      },
+      ".IsGlobalFilterEnabled.CanBeChanged": {
+        "type": "System.Boolean",
+        "value": true
+      },
+      ".IsGlobalFilterEnabled.ManagedPropertyLogicalName": {
+        "type": "System.String",
+        "value": "canmodifyglobalfiltersettings"
+      },
+      ".IsGlobalFilterEnabled.Value": {
+        "type": "System.Boolean",
+        "value": false
+      },
+      ".IsLocalizable": {
+        "type": "System.Boolean",
+        "value": false
+      },
+      ".IsLogical": {
+        "type": "System.Boolean",
+        "value": false
+      },
+      ".IsManaged": {
+        "type": "System.Boolean",
+        "value": false
+      },
+      ".IsPrimaryId": {
+        "type": "System.Boolean",
+        "value": false
+      },
+      ".IsPrimaryName": {
+        "type": "System.Boolean",
+        "value": false
+      },
+      ".IsRenameable": {
+        "type": "Contract",
+        "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+      },
+      ".IsRenameable.CanBeChanged": {
+        "type": "System.Boolean",
+        "value": true
+      },
+      ".IsRenameable.ManagedPropertyLogicalName": {
+        "type": "System.String",
+        "value": "isrenameable"
+      },
+      ".IsRenameable.Value": {
+        "type": "System.Boolean",
+        "value": true
+      },
+      ".IsRequiredForForm": {
+        "type": "System.Boolean",
+        "value": false
+      },
+      ".IsRetrievable": {
+        "type": "System.Boolean",
+        "value": false
+      },
+      ".IsSearchable": {
+        "type": "System.Boolean",
+        "value": false
+      },
+      ".IsSecured": {
+        "type": "System.Boolean",
+        "value": true
+      },
+      ".IsSortableEnabled": {
+        "type": "Contract",
+        "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+      },
+      ".IsSortableEnabled.CanBeChanged": {
+        "type": "System.Boolean",
+        "value": true
+      },
+      ".IsSortableEnabled.ManagedPropertyLogicalName": {
+        "type": "System.String",
+        "value": "canmodifyissortablesettings"
+      },
+      ".IsSortableEnabled.Value": {
+        "type": "System.Boolean",
+        "value": false
+      },
+      ".IsValidForAdvancedFind": {
+        "type": "Contract",
+        "value": "Microsoft.Xrm.Sdk.BooleanManagedProperty"
+      },
+      ".IsValidForAdvancedFind.CanBeChanged": {
+        "type": "System.Boolean",
+        "value": true
+      },
+      ".IsValidForAdvancedFind.ManagedPropertyLogicalName": {
+        "type": "System.String",
+        "value": "canmodifysearchsettings"
+      },
+      ".IsValidForAdvancedFind.Value": {
+        "type": "System.Boolean",
+        "value": true
+      },
+      ".IsValidForCreate": {
+        "type": "System.Boolean",
+        "value": true
+      },
+      ".IsValidForForm": {
+        "type": "System.Boolean",
+        "value": true
+      },
+      ".IsValidForGrid": {
+        "type": "System.Boolean",
+        "value": true
+      },
+      ".IsValidForRead": {
+        "type": "System.Boolean",
+        "value": true
+      },
+      ".IsValidForUpdate": {
+        "type": "System.Boolean",
+        "value": true
+      },
+      ".IsValidODataAttribute": {
+        "type": "System.Boolean",
+        "value": false
+      },
+      ".LinkedAttributeId": {
+        "type": "null",
+        "value": null
+      },
+      ".LogicalName": {
+        "type": "System.String",
+        "value": "new_accesstokenencrypted"
+      },
+      ".MaxLength": {
+        "type": "System.Int32",
+        "value": 4000
+      },
+      ".MetadataId": {
+        "type": "System.Guid",
+        "value": "a545ee05-d4d9-f111-8cca-00155d007916"
+      },
+      ".ModifiedOn": {
+        "type": "DateTime",
+        "value": 639295608147100000
+      },
+      ".ModifiedOn.Kind": {
+        "type": "DateTimeKind",
+        "value": 0
+      },
+      ".RequiredLevel": {
+        "type": "Contract",
+        "value": "Microsoft.Xrm.Sdk.Metadata.AttributeRequiredLevelManagedProperty"
+      },
+      ".RequiredLevel.CanBeChanged": {
+        "type": "System.Boolean",
+        "value": true
+      },
+      ".RequiredLevel.ManagedPropertyLogicalName": {
+        "type": "System.String",
+        "value": "canmodifyrequirementlevelsettings"
+      },
+      ".RequiredLevel.Value": {
+        "type": "Microsoft.Xrm.Sdk.Metadata.AttributeRequiredLevel",
+        "value": 0
+      },
+      ".SchemaName": {
+        "type": "System.String",
+        "value": "new_accesstokenencrypted"
+      },
+      ".Settings": {
+        "type": "null",
+        "value": null
+      },
+      ".SourceType": {
+        "type": "null",
+        "value": null
+      }
+    }
   }
 ]
