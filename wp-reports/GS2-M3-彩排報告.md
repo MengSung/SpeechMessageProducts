@@ -54,8 +54,10 @@ G2-6 仍在線 A 整合窗口。正式模擬回合從該包推送後的整合版
 
 七個 Web 具名案例在同一次測試程序通過，Core 奉獻在兩目標各 17／17；每個合成測試清理自己的操作區域。完整證據 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/m3-rerun-dac8643a4-67d01ac51。Web TRX SHA-256 0CB35E6BBABC8772367CAF9EBFE2CF09B5CF1FC927D822B6A1C367FD8856AB35；Core net10.0 TRX SHA-256 B6BE896D76B307597EBAB0A357DB101C1696138730EDB03C6961F504B905E49F；net48 TRX SHA-256 8A792631D5537F5D5E391CF0C72EEA20EB390E980E5D877B193AB6DD6F84AE72。另用同一程式跑全方案篩選的 32 組宿主，只有 7 個 M3 Web 案例符合篩選；Core 奉獻另 17／17。沒有把「無匹配」的非 M3 組件宣稱為案例通過。
 
-目前無 M3 模擬阻擋缺陷。90 M3 維持「待判定」。報名與付款、課程名額、邀請、出席、奉獻及租戶隔離均是合成資料證據，未讀同輪正式 F12 清冊，未載真實測試會友，未執行 F4/F5 實際排程／推播、實機資料逐鍵回收或真沙箱付款。上述外部條件、資源首末基線和使用者判定留第二輪；不可將本段當成 M3 手機或全流程實機驗收。
+當輪合成案例未發現 M3 模擬阻擋缺陷。當時擬於報告與 90 同批合併後登錄「待判定」。報名與付款、課程名額、邀請、出席、奉獻及租戶隔離均是合成資料證據，未讀同輪正式 F12 清冊，未載真實測試會友，未執行 F4/F5 實際排程／推播、實機資料逐鍵回收或真沙箱付款。上述外部條件、資源首末基線和使用者判定留第二輪；不可將本段當成 M3 手機或全流程實機驗收。
 
 測試站同版部署回執 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/m3-site-20261206-211403/verification.json，SHA-256 E426CDAB97B783C131DD970E27B4E0895318D7698BCA5A3AB708C281387E24B9。部署程序 SHA-256 96DE5AC20B455C410DE5DF838BC18303D20191FD56C213143D7B5D304BD7A575。
 
 2026-12-07 11:57 Asia/Taipei (UTC+08:00)｜線 C 在 ad3804398 同版重跑具名本機案例，涵蓋報到與週報、關懷與祝福、三席課程競爭及回補。與 M5、M6 共用的 Web 定向為 37／37。奉獻原單與核銷報表由 Core 另驗 17／17，m3-offering-net10.trx SHA-256 2D3CB7E77D87C240986CE939FA1A9274296C644A4B1B44B865C550DF5EAE84F9，和 Web 回執同目錄。各案例使用隔離資料，未視為一次有前後正式基線的階段彩排。 回執 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/offline-port-exact-ad3804398-20261207-115332/focused-scenarios.json，SHA-256 54082007C2DDCD2070F1CBD729EAA14746205DE45C992AAD32E77AF0386D87D1。
+
+2026-12-07 14:53 Asia/Taipei (UTC+08:00)｜依 05 §4 核對遠端整合 a74d034fe 與線 C 候選的 90，M3 當時狀態均為「未開始」。2026-12-06 的同版部署與合成回執仍可追溯，當輪 F12 帳戶、資源基線及逐鍵回收仍缺。M3 如取得完整回合證據，與對應 90 及進度資料一併登錄「待判定」。回執 SHA-256 ADCF692199BC8C34D21F5D9EFE5D1681046E87AE9203F8E85BE3DBB69969A087。[第一輪結案來源核對](<C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-c-closeout-source-check-20261207/source-check.json>)
