@@ -20,10 +20,11 @@ window.GS2_PROGRESS.A = {
     'G3-4': { status: '自動測試通過（實機待補）', started: '補記 2026-12-06 18:58 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '2026-12-07 15:09 Asia/Taipei (UTC+08:00)', commit: '394a5534f2d96512e03ce27af60a444a44e7f1c9', pending: '2026-12-07 19:48 Asia/Taipei (UTC+08:00)｜phase 11 差勤及停事八表、57 欄、7 Active 鍵已核對。前後匯出選項差分、M4 完整模擬與原案件實機待補。見 R2-A-022、024、025。', report: 'wp-reports/GS2-G3-4-同工差勤.md' },
     'G3-2': { status: '自動測試通過（實機待補）', started: '補記 2026-12-06 18:58 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '2026-12-07 15:09 Asia/Taipei (UTC+08:00)', commit: '394a5534f2d96512e03ce27af60a444a44e7f1c9', pending: '2026-12-07 19:48 Asia/Taipei (UTC+08:00)｜phase 11 場地及行事曆四表、30 欄、3 Active 鍵已核對。前後匯出選項差分、M4 完整模擬與場地原案實機待補。見 R2-A-023～025。', report: 'wp-reports/GS2-G3-2-場地與資源借用.md' },
     'G4-1': { status: '自動測試通過（實機待補）', started: '補記 2026-12-06 18:58 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '2026-12-07 15:09 Asia/Taipei (UTC+08:00)', commit: '0f63989f5855c3e48493e6a1e1d4e4dd36fcfe11', pending: '2026-12-07 15:09 Asia/Taipei (UTC+08:00)｜M4／M5 完整模擬、phase 12 已發布帳務及生命週期欄鍵，以及銀行幣別與發票接線列第二輪待補。見 R2-A-026、027、029、030。', report: 'wp-reports/GS2-G4-1-月結出帳與扣款.md' },
-    'G4-2': { status: '進行中', started: '補記 2026-12-06 18:58 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: '', pending: '2026-12-07 12:30 Asia/Taipei (UTC+08:00)｜候選 c9d1fd4b4 的 Release 全方案 32 組 15,373 項通過，零失敗及略過，LocalDB 前後 0。重基 eda455b23 後試用、清理與月曆雙目標各 6／6。待 M4 與原工作包順序整合。見 R2-A-027～030。', report: '' },
+    'G4-2': { status: '自動測試通過（實機待補）', started: '補記 2026-12-06 18:58 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '2026-12-07 15:09 Asia/Taipei (UTC+08:00)', commit: '383212fcbb0aac76859efa7e3ec2f7731cbaf190', pending: '2026-12-07 15:09 Asia/Taipei (UTC+08:00)｜M4／M5 完整模擬、phase 12 生命週期權威讀回、原試用世代、P／C 與逐鍵回收列第二輪待補。見 R2-A-027～030。', report: 'wp-reports/GS2-G4-2-試用轉正取消與名額釋放.md' },
     'G5-2': { status: '進行中', started: '補記 2026-12-06 18:58 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: '', pending: '2026-12-07 12:30 Asia/Taipei (UTC+08:00)｜候選 9240dde67 的準備清單核對 53 項結構，4 項直接教會 Lookup 已讀回。待 M5、G5-0 與 goodshepherd20 業務資料分表筆數，D12 正式操作循原核准條件。見 R2-A-031。', report: '' }
   },
   log: [
+    '2026-12-07 15:09 Asia/Taipei (UTC+08:00)｜G4-2 第一輪離線交付與第二輪待補已登錄。',
     '2026-12-07 15:09 Asia/Taipei (UTC+08:00)｜G4-1 第一輪離線交付與第二輪待補已登錄。',
     '2026-12-07 15:09 Asia/Taipei (UTC+08:00)｜G3-2 第一輪離線交付與第二輪待補已登錄。',
     '2026-12-07 15:09 Asia/Taipei (UTC+08:00)｜G3-4 第一輪離線交付與第二輪待補已登錄。',
