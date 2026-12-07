@@ -34,3 +34,5 @@
 2026-12-07 12:39 Asia/Taipei (UTC+08:00)｜CX-037 採使用者 12/07 判讀解除停線，先驗 02 §4 啟動守門與舊實機拒絕，再以同版測試恢復寫入與合併。原平台證據保留未知，維運唯讀對帳及 03 §2 書面稽核列 R2-C-027。
 
 2026-12-07 14:56 Asia/Taipei (UTC+08:00)｜CX-038：使用者核定解除三線整合停線。Claude 移出評估稿，SHA-256 EB4A4602AB1B57AA3592F9C1C721BF30EBCBBE4A54A1DA1E2B30602C7229A0FF。持鎖確認本機與遠端同 a74d034feed471eca5c1bb27d09adeb880989724 且 Git 狀態乾淨。評估稿、草稿一律放協作目錄，不放整合工作樹。[乾淨基底回執](<C:/ProgramData/SpeechMessage/evidence/gs2/first-round/cx038-release-20261207/clean-integration.json>)
+
+2026-12-08 00:17 Asia/Taipei (UTC+08:00)｜G4-3 每日對帳沿 F4 設台北 03:30，先於 G4-4 的 04:00 彙總。只在唯一正式排程、目錄、台北時鐘與對帳埠齊備時顯式啟用；逐 Channel 同日鍵沿既有快照唯一條件。
