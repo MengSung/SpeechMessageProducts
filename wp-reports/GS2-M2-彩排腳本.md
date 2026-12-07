@@ -109,7 +109,7 @@
 首筆寫入前以單份回執驗證當輪甲、乙教會各項計數均為零，並保存 `beforeSha256`。Host 與 Channel 照實保留原有資源的計數。正式首寫須同時提供 F11 原始 CSV 及其維運來源回執，並完成下列 CX-027 的排程回執核對。命令回傳 0 且當輪前置均齊備後，才依核定流程寫入。出現非零教會計數或無法證明歸屬時，停止首寫並補權威讀回。
 
 ~~~powershell
-python -B tools/GoodShepherd2Test/compare_m2_baseline.py "<before.json>" --first-write-baseline --f11-before-csv "<f11-before.csv>" --f11-before-source "<f11-before-source.json>"
+python -B tools/GoodShepherd2Test/compare_m2_baseline.py "<before.json>" --first-write-baseline --f11-before-csv "<f11-before.csv>" --f11-before-source "<f11-before-source.json>" --hangfire-before-source "<hangfire-before.json>"
 ~~~
 
 排空過程可用兩份計數回執追蹤變化。彩排結束以後述清理命令提交建立清冊、主鍵讀回、前後原始 CSV 及來源回執。
@@ -133,6 +133,8 @@ python -B tools/GoodShepherd2Test/compare_m2_baseline.py "<before.json>" "<after
 ### CX-027 維運排程回執核對
 
 在首寫前與精確清理後各收一份維運原始回執。從既有核定監控確認這是同一回合、同一部署 SHA、同一排程來源的兩次獨立取樣，來源固定為 GoodShepherd2Platform.scheduler_goodshepherd2。比對三項原值與當時摘要的 hangfireEnqueued、hangfireProcessing、hangfireScheduled，逐項一致才採計。保留含時區的取樣時間、來源與原件 SHA-256，將首寫回執與 beforeSha256 一起封存。清理後再與首寫原件逐項比較。任一原件缺漏、取樣時點不符或數值不一致，維持該階段待補。
+
+正式命令的 `--hangfire-before-source`、`--hangfire-after-source` 分別讀取維運依既有核定監控交付的 UTF-8 JSON。欄位固定為 `source`、`runId`、`deploymentSha`、具時區的 `capturedAt`，以及 `counts` 中的 `Enqueued`、`Processing`、`Scheduled` 三項非負整數。來源須為 `GoodShepherd2Platform.scheduler_goodshepherd2`。取樣在當輪 worker 啟動後、基線封存前，後測須晚於逐鍵清理讀回。如果既有監控只能輸出其他格式，由維運從同一原件轉出這五個欄位，並保留可追溯的原始證據與雜湊。比對器核對交付證據的範圍、時序及計數，來源與取樣身分仍以維運回執為準。
 
 2026-12-06 12:31 Asia/Taipei (UTC+08:00)｜在整合版 e36e7a400 做兩個離線合成向量。兩案有有效 F11 原始 CSV 與來源回執，但均未提供維運排程原件。摘要中的 Scheduled 分別為 8 與 0，首寫比對器均回 0。比對器能核對摘要與 F11，維運排程原件由線 C 依上列條件核對。本次沒有進行實機取樣。回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/cx027-source-boundary-20261206-123136/verification.json，SHA-256 898AB30D4A30A2B7F94B9AE34E79AD1B814248A0CA9713532F52FE7187658215。
 
@@ -165,10 +167,10 @@ dotnet-counters collect --process-id <核對的工作程序 PID> --counters 'Spe
 - F12 能執行的清理仍由原工具處理。本輪 G1-6 牧養資料與匯入通知走下述 F12 路徑。其他功能產生的稽核及通知須由來源功能提供清理和讀回證據。計數回復與主鍵不存在兩項都要有證據。
 
 ~~~powershell
-python -B tools/GoodShepherd2Test/compare_m2_baseline.py "<before.json>" "<after.json>" --cleanup-before "<cleanup-before.json>" --cleanup-after "<cleanup-after.json>" --created-records "<created-records.json>" --f11-before-csv "<f11-before.csv>" --f11-before-source "<f11-before-source.json>" --f11-after-csv "<f11-after.csv>" --f11-after-source "<f11-after-source.json>"
+python -B tools/GoodShepherd2Test/compare_m2_baseline.py "<before.json>" "<after.json>" --cleanup-before "<cleanup-before.json>" --cleanup-after "<cleanup-after.json>" --created-records "<created-records.json>" --f11-before-csv "<f11-before.csv>" --f11-before-source "<f11-before-source.json>" --f11-after-csv "<f11-after.csv>" --f11-after-source "<f11-after-source.json>" --hangfire-before-source "<hangfire-before.json>" --hangfire-after-source "<hangfire-after.json>"
 ~~~
 
-回傳 0 要求首寫教會各項為零、前後逐項計數相同，且清冊全數查無。回傳 1 表示有計數差異或主鍵殘留。回傳 2 表示首寫教會已有資料，或證據缺漏、跨範圍、時序不符。正式首寫或清理缺少 F11 原始 CSV 或維運來源回執時，回傳 2 且不產生成功回執。驗收時核對 `beforeSha256`、`f11BeforeCsvSha256` 和 `f11BeforeSourceSha256` 與首寫前封存值一致，並保存清理後的 CSV 與來源回執雜湊。兩個指標至少須有兩個共同取樣秒，各列須落在來源時窗且等於基線值。另核對清理後的 CX-027 維運排程回執及其與原首寫回執的逐項計數。兩份來源回執均可追溯、前後三項都相同，才判定排程回到基線。報告保存清冊、比較器回執及前後維運原件雜湊，正式主鍵只保存在本輪證據資料夾。
+回傳 0 要求首寫教會各項為零、前後逐項計數相同，且清冊全數查無。回傳 1 表示有計數差異或主鍵殘留。回傳 2 表示首寫教會已有資料，或證據缺漏、跨範圍、時序不符。正式首寫或清理缺少 F11 原始 CSV、F11 來源或 Hangfire 維運回執時，回傳 2 且不產生成功回執。驗收時核對 `beforeSha256`、`f11BeforeCsvSha256` 和 `f11BeforeSourceSha256` 與首寫前封存值一致，並保存清理後的 CSV 與來源回執雜湊。兩個指標至少須有兩個共同取樣秒，各列須落在來源時窗且等於基線值。使用 `hangfireBeforeSourceSha256` 與 `hangfireAfterSourceSha256` 回查兩份 CX-027 交付原件，並將首寫回執雜湊與本輪預檢結果核對。兩份來源回執均可追溯、前後三項都相同，才判定排程回到基線。報告保存清冊、比較器回執及前後維運原件雜湊，正式主鍵只保存在本輪證據資料夾。
 
 2026-12-04 20:55 Asia/Taipei (UTC+08:00)｜資源基線比較工具已可一併核對清理前後正式主鍵。合成驗證覆蓋殘留、跨教會及漏查。實機清理與測試站準備仍受停寫限制。
 
@@ -298,3 +300,5 @@ M2 步驟 1–4 覆蓋新教會的申請至啟用。步驟 7 使用步驟 1–3 
 2026-12-06 10:56 Asia/Taipei (UTC+08:00)｜會友載入器在 HTTP 前比對核定範本 SHA-256，正常預覽、確認、錯回執、同筆數替換及過大檔均已離線驗證。回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/template-scope-20261206-1020/verification.json，SHA-256 3FFF862913FF266935BF75C42B0B9047234B1AA0D86CF0757BEA741DE875086B。牧養入口與線 B 正式合併來源同位元組，28 個離線案例全數通過，回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/pastoral-form-contract-20261206-1027/formal-source-readback.json，SHA-256 F392B2334DE5982FADD2959E39A2C5FF82BD462A14E6C1B391402F44F2DFA2BF。當輪備份、帳戶、會友、小組及資源基線待 03 §6 放行。
 
 2026-12-07 23:00 Asia/Taipei (UTC+08:00)｜M2 依 02 §6 已部署整合 d3e429379d255e326d9cb3fa3f8a6bdf12744a19。正式部署記錄讀回 live、ready 各 200，保留原設定指紋與私有 profile，三項試用值為 30、true、1。前一版部署包已讀回 SHA-256 D131F5177A10591F167A64DEB9A804B13D65470BE7A078F1C22EDA9532B3C6CC。本輪 20 筆範本的核定雜湊相符。Core net48／net10.0 各 28／28，Web 34／34、F12 精確回收 17／17，基線比較 18／18。Web 已核原案、跨教會拒絕、牧養節點與會員匯入。當輪 UI 匯出仍待 SDK 路徑，平台備份由維運交付。F12 歷史、正式父交易與全套資源取樣待補，尚未建立或載入甲乙資料。 [03 §6 本輪回執](<C:\ProgramData\SpeechMessage\evidence\gs2\M2\lane-c-section6-exact-20261207-224412\section6-verification.json>)，SHA-256 3F7752C55049EFBDCC6A6B9B37C77400FFC20A961BE2A484F1FA13A0F4D369CF。
+
+2026-12-07 23:10 Asia/Taipei (UTC+08:00)｜CX-027 維運來源邊界自動化。以原比對器重現無 Hangfire 維運回執仍回 0，補正後正式首寫及清理須有各階段回執並逐項核對範圍、時序與三計數。合成 19／19，涵蓋缺件、錯來源／部署／回合、重用、早於逐鍵清理與範圍完整但有殘留。D365APP01 的唯讀盤點未找到可交付的具名排程監控，F11 開關及固定取樣器仍待；監控來源沿 CX-027 A。本輪無測試教會資料寫入。 [來源盤點](<C:/ProgramData/SpeechMessage/evidence/gs2/M2/lane-c-ops-sources-20261207-230520/monitor-source-inventory.json>) SHA-256 DF045D738CAA2639A0A849CF6C66857E0B83CC1A18F9A96578BDF4C3CF92536E。 [先紅](<C:/ProgramData/SpeechMessage/evidence/gs2/M2/lane-c-ops-sources-20261207-230520/hangfire-red.log>) SHA-256 A2D3EE043A1E42F93DC28F398FDC4F1D17362025715DB567616EE9C7F23B4383。 [後綠](<C:/ProgramData/SpeechMessage/evidence/gs2/M2/lane-c-ops-sources-20261207-230520/hangfire-green.log>) SHA-256 3FB28AC8330AD07E1D5657FEDE030A750C5AC3517E79F1709DB4FF9E3007E068。

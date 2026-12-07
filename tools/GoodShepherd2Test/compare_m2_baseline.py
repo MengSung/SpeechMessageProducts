@@ -4,7 +4,8 @@
 # 佇列、Hangfire、連線、每個 Channel 及每間測試教會的角色、權限、公告與 D365 宮格版本等資源。
 # 首寫檢查及正式清理皆要求教會初始計數為零。換部署、工作程序或正式 Channel，或任何範圍、計數缺漏皆中止，
 # 不用總和掩蓋個別差異。正式彩排同時核對 F11 原始 CSV 的絕對值和由維運記錄的取樣來源、時窗及檔案雜湊。
-# 正式首寫及清理須附完整 F11 取樣與來源回執。清理期間以逐筆讀回時刻約束後測時窗。
+# 正式首寫及清理須附 F11 取樣與 CX-027 維運排程回執。維運回執必須繫結同部署、回合與固定儲存，
+# 核對三項絕對計數及原始檔雜湊。清理期間以逐筆讀回時刻約束兩個來源的後測。
 # 回傳已驗原檔 SHA-256，差異時只列固定資源位置。雙檔診斷可只比較計數。
 # 使用邊界與維護：每份檔案最多 64 KiB，在 with 區塊讀取並關閉。不建立網路連線、
 # 背景工作或暫存檔。數據由彩排腳本的權威來源取得，精確主鍵清理另有讀回清冊。
@@ -27,6 +28,12 @@ HOST = {"webhookRetained", "hangfireEnqueued", "hangfireProcessing", "hangfireSc
 F11_METRICS = {
     "webhook.queue.depth.current": "webhookRetained",
     "dataverse.leases.active.current": "activeConnections",
+}
+HANGFIRE_SOURCE = "GoodShepherd2Platform.scheduler_goodshepherd2"
+HANGFIRE_METRICS = {
+    "Enqueued": "hangfireEnqueued",
+    "Processing": "hangfireProcessing",
+    "Scheduled": "hangfireScheduled",
 }
 CHANNEL = {"menus", "aliases", "availableSlots"}
 TENANT = {
@@ -304,12 +311,37 @@ def verify_f11_sample(csv_path, source_path, baseline, sample_after=None):
     return csv_hash, source_hash.upper()
 
 
+def verify_hangfire_sample(path, baseline, sample_after=None):
+    """核對既有維運監控原件的儲存、回合、部署、時序及三項值，回傳該原件 SHA-256。"""
+    source, source_hash = read_receipt(path)
+    if not isinstance(source, dict) or set(source) != {
+        "source", "runId", "deploymentSha", "capturedAt", "counts"
+    } or source["source"] != HANGFIRE_SOURCE:
+        raise ValueError("Hangfire 維運回執的欄位或儲存來源不符。")
+    if source["runId"] != baseline["runId"] or source["deploymentSha"] != baseline["deploymentSha"]:
+        raise ValueError("Hangfire 維運回執的回合或部署不符。")
+
+    _, captured, (_, worker, _), _ = receipt(baseline)
+    sampled_at = source["capturedAt"]
+    if not isinstance(sampled_at, str):
+        raise ValueError("Hangfire 維運回執的取樣時間不符。")
+    sample_time = datetime.fromisoformat(sampled_at)
+    if (sample_time.utcoffset() is None or not worker[1] <= sample_time <= captured
+            or sample_after is not None and sample_time <= sample_after):
+        raise ValueError("Hangfire 維運回執的取樣時間不符。")
+
+    observed = counts(source["counts"], HANGFIRE_METRICS.keys())
+    if any(observed[name] != baseline["host"][field] for name, field in HANGFIRE_METRICS.items()):
+        raise ValueError("Hangfire 維運回執與基線計數不符。")
+    return source_hash.upper()
+
+
 def main():
     """首寫證據有效或前後一致回傳 0，清理差異回傳 1，證據不符回傳 2。"""
     parser = argparse.ArgumentParser(description="比對 M2 彩排資源的前後計數。")
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path, nargs="?")
-    parser.add_argument("--first-write-baseline", action="store_true", help="驗證首筆寫入前的基線與 F11 來源。")
+    parser.add_argument("--first-write-baseline", action="store_true", help="驗證首寫基線及 F11、Hangfire 來源。")
     parser.add_argument("--cleanup-before", type=Path)
     parser.add_argument("--cleanup-after", type=Path)
     parser.add_argument("--created-records", type=Path)
@@ -317,13 +349,19 @@ def main():
     parser.add_argument("--f11-after-csv", type=Path)
     parser.add_argument("--f11-before-source", type=Path)
     parser.add_argument("--f11-after-source", type=Path)
+    parser.add_argument("--hangfire-before-source", type=Path)
+    parser.add_argument("--hangfire-after-source", type=Path)
     options = parser.parse_args()
     cleanup_paths = (options.cleanup_before, options.cleanup_after, options.created_records)
+    hangfire_sources = options.hangfire_before_source, options.hangfire_after_source
     if options.first_write_baseline:
-        if options.after is not None or any(cleanup_paths) or options.f11_after_csv or options.f11_after_source:
+        if (options.after is not None or any(cleanup_paths) or options.f11_after_csv
+                or options.f11_after_source or options.hangfire_after_source):
             parser.error("首寫核對只接受一份資源基線。")
         if not options.f11_before_csv or not options.f11_before_source:
             parser.error("正式首寫須提供 F11 原始 CSV 及來源回執。")
+        if not options.hangfire_before_source:
+            parser.error("正式首寫須提供 Hangfire 維運回執。")
     elif options.after is None:
         parser.error("比對須提供前後兩份資源基線。")
     if not options.first_write_baseline and bool(options.f11_before_csv) != bool(options.f11_after_csv):
@@ -340,16 +378,22 @@ def main():
             parser.error("正式清理驗收須提供建立清冊及前後兩份主鍵讀回。")
         if not all(sources):
             parser.error("正式清理驗收須提供前後兩份 F11 原始 CSV 及來源回執。")
+        if not all(hangfire_sources):
+            parser.error("正式清理驗收須提供前後兩份 Hangfire 維運回執。")
+    elif not options.first_write_baseline and any(hangfire_sources):
+        parser.error("Hangfire 維運回執只供正式首寫或清理驗收。")
     try:
         before, before_hash = read_receipt(options.before)
         if options.first_write_baseline:
             _, _, _, first_counts = receipt(before)
             require_empty_tenants(first_counts)
             csv_hash, source_hash = verify_f11_sample(options.f11_before_csv, options.f11_before_source, before)
+            hangfire_hash = verify_hangfire_sample(options.hangfire_before_source, before)
             print(json.dumps({
                 "beforeSha256": before_hash.upper(),
                 "f11BeforeCsvSha256": csv_hash,
                 "f11BeforeSourceSha256": source_hash,
+                "hangfireBeforeSourceSha256": hangfire_hash,
             }))
             return 0
         after, after_hash = read_receipt(options.after)
@@ -369,6 +413,11 @@ def main():
             cleanup_finished_at = datetime.fromisoformat(current["capturedAt"])
             result.update(cleanupBeforeSha256=prior_hash.upper(), cleanupAfterSha256=current_hash.upper(),
                           createdRecordsSha256=created_hash.upper(), residualEntityTypes=remaining)
+            result.update(
+                hangfireBeforeSourceSha256=verify_hangfire_sample(options.hangfire_before_source, before),
+                hangfireAfterSourceSha256=verify_hangfire_sample(
+                    options.hangfire_after_source, after, sample_after=cleanup_finished_at),
+            )
         if options.f11_before_csv is not None:
             before_csv, before_source = verify_f11_sample(options.f11_before_csv, options.f11_before_source, before)
             # 正式清理以逐筆讀回完成為時序下界，早於清理的相同絕對值不足以證明排空。

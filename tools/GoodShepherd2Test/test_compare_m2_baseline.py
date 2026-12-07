@@ -3,7 +3,8 @@
 # 主要功能與流程：使用獨立合成前後收據，注入分組計數錯置、活動作業殘留、缺欄、
 # 重複欄、非零首寫基線、角色或 D365 宮格版本殘留、時序錯誤、切換部署、工作程序或正式 Channel，以及清理同時漏查。
 # F11 樣本另注入缺欄、跳值、重用、換 worker 與日期偏移。正式首寫及清理驗收移除原始 CSV
-# 或來源回執時，須回傳 2 且不輸出成功收據。完整證據則逐項核對退出碼與原始檔雜湊。
+# 或來源回執時，須回傳 2 且不輸出成功收據。Hangfire 注入錯儲存、回合、部署與三項計數，
+# 清理後另驗原件重用或取樣早於逐鍵讀回。完整證據逐項核對退出碼與原始檔雜湊。
 # 使用邊界與維護：全部資料由單案擁有，命令測試的獨立暫存目錄於 finally 路徑清除。
 # 不接觸真實組織、網路、憑證或背景服務，合成計數不代表彩排環境結果。
 
@@ -58,6 +59,18 @@ def write_sample(csv_path, source_path, document, hour, minute):
                 workerBefore=document["workerProcess"], workerAfter=document["workerProcess"],
                 csvSha256=sha256(csv_path.read_bytes()).hexdigest().upper())
     source_path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def write_hangfire(path, document, captured_at, **overrides):
+    """以獨立的合成監控原件模擬同回合的三項排程絕對值。"""
+    window = {
+        "source": "GoodShepherd2Platform.scheduler_goodshepherd2",
+        "runId": document["runId"],
+        "deploymentSha": document["deploymentSha"],
+        "capturedAt": captured_at,
+        "counts": {"Enqueued": 0, "Processing": 0, "Scheduled": 8},
+    }
+    path.write_text(json.dumps(window | overrides), encoding="utf-8")
 
 
 class M2BaselineTests(unittest.TestCase):
@@ -179,7 +192,10 @@ class M2BaselineTests(unittest.TestCase):
                     rejected = subprocess.run(command + extra, capture_output=True, timeout=20)
                     self.assertEqual(2, rejected.returncode)
                     self.assertEqual(b"", rejected.stdout)
-            command += ["--f11-before-csv", str(csv_path), "--f11-before-source", str(source_path)]
+            monitor = Path(folder) / "hangfire.json"
+            write_hangfire(monitor, before, "2026-12-04T19:59:55+08:00")
+            command += ["--f11-before-csv", str(csv_path), "--f11-before-source", str(source_path),
+                        "--hangfire-before-source", str(monitor)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=20, check=True)
             self.assertEqual(sha256(path.read_bytes()).hexdigest().upper(),
                              json.loads(result.stdout)["beforeSha256"])
@@ -191,6 +207,45 @@ class M2BaselineTests(unittest.TestCase):
                     self.assertEqual(2, rejected.returncode)
                     self.assertEqual(b"", rejected.stdout)
                     before["tenants"]["g002"][field] = 0
+
+    def test_first_write_cli_requires_matching_operations_hangfire_receipt(self):
+        """即使 F11 有效，Hangfire 原件缺漏、錯範圍、時序或任一計數不符時都拒絕首寫。"""
+        before, _ = fixture()
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            document, csv_path, f11, monitor = (root / name for name in
+                                                 ("before.json", "before.csv", "f11.json", "hangfire.json"))
+            document.write_text(json.dumps(before), encoding="utf-8")
+            write_sample(csv_path, f11, before, "19", "59")
+            command = [sys.executable, "-B", str(Path(baseline.__file__)), str(document),
+                       "--first-write-baseline", "--f11-before-csv", str(csv_path),
+                       "--f11-before-source", str(f11)]
+            result = subprocess.run(command, capture_output=True, timeout=20)
+            self.assertEqual(2, result.returncode)
+            self.assertEqual(b"", result.stdout)
+
+            command.extend(("--hangfire-before-source", str(monitor)))
+            write_hangfire(monitor, before, "2026-12-04T11:59:55+00:00")
+            result = subprocess.run(command, capture_output=True, text=True, timeout=20, check=True)
+            self.assertEqual(sha256(monitor.read_bytes()).hexdigest().upper(),
+                             json.loads(result.stdout)["hangfireBeforeSourceSha256"])
+            variants = (
+                {"source": "GoodShepherd2Platform.scheduler_other"},
+                {"runId": "df4b6959-be45-4ac9-9535-9023fa25f65a"},
+                {"deploymentSha": "b" * 40},
+                {"capturedAt": "2026-12-04T19:57:59+08:00"},
+                {"capturedAt": "2026-12-04T20:00:01+08:00"},
+                {"capturedAt": "2026-12-04T19:59:55"},
+                {"counts": {"Enqueued": 0, "Processing": 0}},
+                {"counts": {"Enqueued": 0, "Processing": 0, "Scheduled": 7}},
+                {"counts": {"Enqueued": 0, "Processing": False, "Scheduled": 8}},
+            )
+            for changes in variants:
+                with self.subTest(changes=changes):
+                    write_hangfire(monitor, before, "2026-12-04T19:59:55+08:00", **changes)
+                    rejected = subprocess.run(command, capture_output=True, timeout=20)
+                    self.assertEqual(2, rejected.returncode)
+                    self.assertEqual(b"", rejected.stdout)
 
     def test_rejects_missing_counts_and_wrong_run(self):
         """任何範圍、必需欄位、組織與時間缺漏均無法判為清理通過。"""
@@ -249,7 +304,10 @@ class M2BaselineTests(unittest.TestCase):
             for stage, document, hour in (("before", before, "19"), ("after", after, "20")):
                 csv_path, source_path = Path(folder) / f"{stage}.csv", Path(folder) / f"{stage}-source.json"
                 write_sample(csv_path, source_path, document, hour, "59")
-                command.extend((f"--f11-{stage}-csv", str(csv_path), f"--f11-{stage}-source", str(source_path)))
+                monitor = Path(folder) / f"hangfire-{stage}.json"
+                write_hangfire(monitor, document, f"2026-12-04T{hour}:59:55+08:00")
+                command.extend((f"--f11-{stage}-csv", str(csv_path), f"--f11-{stage}-source", str(source_path),
+                                f"--hangfire-{stage}-source", str(monitor)))
             result = subprocess.run(command, capture_output=True, text=True, timeout=20)
             self.assertEqual(1, result.returncode)
             self.assertEqual(["new_importjob"], json.loads(result.stdout)["residualEntityTypes"])
@@ -319,6 +377,15 @@ class M2BaselineTests(unittest.TestCase):
             command += csv_options
             for stage, (_, source_path) in sample_paths.items():
                 command.extend((f"--f11-{stage}-source", str(source_path)))
+            missing_monitor = subprocess.run(command, capture_output=True, timeout=20)
+            self.assertEqual(2, missing_monitor.returncode)
+            self.assertEqual(b"", missing_monitor.stdout)
+            hangfire_before = Path(folder) / "hangfire-before.json"
+            hangfire_after = Path(folder) / "hangfire-after.json"
+            write_hangfire(hangfire_before, before, "2026-12-04T19:59:55+08:00")
+            write_hangfire(hangfire_after, after, "2026-12-04T20:59:58+08:00")
+            command.extend(("--hangfire-before-source", str(hangfire_before),
+                            "--hangfire-after-source", str(hangfire_after)))
             cases = (("54", "20:55:00", 2), ("59", "20:59:54", 2), ("59", "20:55:00", 0))
             for minute, cleanup_time, expected_exit in cases:
                 with self.subTest(after_minute=minute, cleanup_time=cleanup_time):
@@ -328,8 +395,22 @@ class M2BaselineTests(unittest.TestCase):
                     run = subprocess.run(command, capture_output=True, timeout=20)
                     self.assertEqual(expected_exit, run.returncode, run.stderr or run.stdout)
                     if expected_exit == 0:
+                        receipt = json.loads(run.stdout)
                         self.assertEqual(sha256(paths[4].read_bytes()).hexdigest().upper(),
-                                         json.loads(run.stdout)["createdRecordsSha256"])
+                                         receipt["createdRecordsSha256"])
+                        self.assertEqual(sha256(hangfire_before.read_bytes()).hexdigest().upper(),
+                                         receipt["hangfireBeforeSourceSha256"])
+                        self.assertEqual(sha256(hangfire_after.read_bytes()).hexdigest().upper(),
+                                         receipt["hangfireAfterSourceSha256"])
+            write_hangfire(hangfire_after, after, "2026-12-04T20:55:00+08:00")
+            too_early = subprocess.run(command, capture_output=True, timeout=20)
+            self.assertEqual(2, too_early.returncode)
+            self.assertEqual(b"", too_early.stdout)
+            hangfire_after.write_bytes(hangfire_before.read_bytes())
+            reused = subprocess.run(command, capture_output=True, timeout=20)
+            self.assertEqual(2, reused.returncode)
+            self.assertEqual(b"", reused.stdout)
+            write_hangfire(hangfire_after, after, "2026-12-04T20:59:58+08:00")
             for path, document in zip(paths[2:4], (prior, current)):
                 document["records"].pop()
                 path.write_text(json.dumps(document), encoding="utf-8")
@@ -427,9 +508,11 @@ class M2BaselineTests(unittest.TestCase):
                           workerBefore=deepcopy(before["workerProcess"]),
                           workerAfter=dict(pid=6420, startedAt="2026-12-04T11:58:00+00:00"),
                           csvSha256=sha256(csv_path.read_bytes()).hexdigest().upper())
+            monitor = root / "hangfire.json"
+            write_hangfire(monitor, before, "2026-12-04T19:59:55+08:00")
             command = [sys.executable, "-B", str(Path(baseline.__file__)), str(sample_path),
                        "--first-write-baseline", "--f11-before-csv", str(csv_path),
-                       "--f11-before-source", str(source_path)]
+                       "--f11-before-source", str(source_path), "--hangfire-before-source", str(monitor)]
             source_path.write_text(json.dumps(source), encoding="utf-8")
             result = subprocess.run(command, capture_output=True, text=True, timeout=20)
             self.assertEqual(0, result.returncode, result.stderr)
@@ -450,7 +533,7 @@ class M2BaselineTests(unittest.TestCase):
                 with self.subTest(changes=changes):
                     source_path.write_text(json.dumps(source | changes), encoding="utf-8")
                     self.assertEqual(2, subprocess.run(command, capture_output=True, timeout=20).returncode)
-            without_csv = command[:5] + command[-2:]
+            without_csv = command[:5] + command[7:]
             self.assertEqual(2, subprocess.run(without_csv, capture_output=True, timeout=20).returncode)
 
     def test_f11_source_pair_rejects_old_capture_even_if_csv_is_distinct(self):
