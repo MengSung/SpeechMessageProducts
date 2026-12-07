@@ -1,5 +1,6 @@
 /*
 檔案整體說明
+兩張 Phase 13 外殼對帳亦驗同類原生規則。只有正確兩表、無外部根與所有既有行維持精確才能取得對帳。
 目的與定位：保護第 11、12 與 13 階段首批建表後輕量結構投影的原生增量驗證。
 主要功能與流程：以獨立合成組織基準和各階段正式回應形狀建立新表，模擬多型查閱、物件型別與不同擁有權的
 訊息註冊。注入集合缺漏、舊欄換鍵、重複識別、擁有權錯誤、註冊異動和取消，斷言比對整次拒絕。
@@ -232,6 +233,44 @@ public sealed class G4PlatformNativeAdditionsTests
             Components = data.Before.Components
         };
         Assert.Equal(SchemaFiles.HashValue(data.Before), SchemaFiles.HashValue(restored));
+    }
+
+    /// <summary>取兩張外殼的合成工作版，證明完整既有結構對帳接受該批的原生增量，不接受其他表、根或原欄異動。</summary>
+    [Theory]
+    [InlineData("exact")]
+    [InlineData("third-table")]
+    [InlineData("other-root")]
+    [InlineData("existing-field")]
+    [InlineData("changed-code")]
+    public void Requires_Exact_Two_Table_Survey_Residue_Without_Relaxing_First_Additions(string fault)
+    {
+        var data = fault == "third-table"
+            ? BuildPhase13()
+            : Build(Phase13Names.Take(2), Phase13Owner);
+        var roots = data.Receipts.Select(table =>
+            new SchemaComponentState(Guid.NewGuid(), 1, table.EntityId) { RootBehavior = 0 }).ToArray();
+        var after = data.After with { Components = [.. data.Before.Components, .. roots] };
+        switch (fault)
+        {
+            case "other-root":
+                after = after with { Components = [.. after.Components, new(Guid.NewGuid(), 1, Guid.NewGuid()) { RootBehavior = 0 }] };
+                break;
+            case "existing-field":
+                after = ChangeField(after, ("importmap", "targetentity"), field => field with { MaxLength = 999 });
+                break;
+        }
+        var receipts = data.Receipts.ToArray();
+        if (fault == "changed-code")
+            receipts[0] = receipts[0] with { ObjectTypeCode = receipts[0].ObjectTypeCode + 100 };
+        if (fault == "exact")
+        {
+            G4PlatformNativeAdditions.RequirePhase13ResidueUnchanged(data.Before, after, receipts, CancellationToken.None);
+            Assert.Throws<InvalidDataException>(() =>
+                G4PlatformNativeAdditions.NormalizePhase13(data.Before, after, receipts, CancellationToken.None));
+        }
+        else
+            Assert.Throws<InvalidDataException>(() =>
+                G4PlatformNativeAdditions.RequirePhase13ResidueUnchanged(data.Before, after, receipts, CancellationToken.None));
     }
 
     /// <summary>注入收據不足、同擁有權範圍外新表、匿名答案擁有權不符及步驟簽章異動，逐一拒絕。</summary>

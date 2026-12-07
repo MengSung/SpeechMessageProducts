@@ -4,6 +4,7 @@
 主要功能與流程：使用正式表回應及同輪讀回的物件型別碼，逐一核對七個多型查閱、八個物件型別
 欄位和兩種擁有權的訊息註冊。比對前只從副本移除這些具名增量，其餘結構供外層完整比對。
 參照來自 phase 10 寫前及寫後原件，組織擁有的註冊與原名額表一致，使用者擁有的註冊與原簽核表一致。
+第 13 階段首批中斷時另以兩張已送外殼與其兩個 Core 方案根做完整來源比對，不降低三表結案門檻。
 使用邊界與維護：呼叫端使用本輪合法計畫、同一組織鎖及正式回應，並分別處理完整 SDK 純值與 UI。
 本檔不呼叫 SDK、不持有連線或寫入，純值索引只存活於本次同步比對，沒有跨回合快取。
 正式識別、所有預期增量或同屬組織的任一條件失敗即停止，取消不交付部分結果。
@@ -73,6 +74,41 @@ internal static class G4PlatformNativeAdditions
         return NormalizeCore(before, observed, createdTables,
             name => name is G5ProductPhase.Survey or G5ProductPhase.Answer or G5ProductPhase.Handraise,
             name => name == G5ProductPhase.Answer ? "OrganizationOwned" : "UserOwned", ct);
+    }
+
+    /// <summary>
+    /// 對帳第 13 階段中斷留下的兩表外殼。依原生查閱、型別選項及註冊簽章還原原基準，
+    /// 只略過兩張驗證身分的新表與各自唯一的 Core 根。既有行仍以完整 fingerprint 精確比對。
+    /// </summary>
+    internal static void RequirePhase13ResidueUnchanged(SchemaSnapshot before, SchemaSnapshot observed,
+        IReadOnlyCollection<CreatedTable> createdTables, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (createdTables.Count != 2 || !createdTables.Select(table => table.LogicalName).ToHashSet(StringComparer.Ordinal)
+                .SetEquals([G5ProductPhase.Survey, G5ProductPhase.Answer]))
+            throw Invalid();
+
+        var normalized = NormalizeCore(before, observed, createdTables, G5ProductPhase.IsSurveyTable,
+            name => name == G5ProductPhase.Answer ? "OrganizationOwned" : "UserOwned", ct);
+        var priorIds = before.Components.Select(component => component.Id).ToHashSet();
+        var remainingRoots = createdTables.Select(table => table.EntityId).ToHashSet();
+        var retained = new List<SchemaComponentState>(before.Components.Count);
+        foreach (var component in normalized.Components)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (priorIds.Contains(component.Id))
+                retained.Add(component);
+            else if (component.Id == Guid.Empty || component.Type != 1 || component.RootId is not null ||
+                component.RootBehavior != 0 || !remainingRoots.Remove(component.ObjectId))
+                throw Invalid();
+        }
+        var originalShape = normalized with
+        {
+            Entities = normalized.Entities.Where(entity => !G5ProductPhase.IsSurveyTable(entity.LogicalName)).ToArray(),
+            Components = retained,
+        };
+        if (remainingRoots.Count != 0 || SchemaFiles.HashValue(before) != SchemaFiles.HashValue(originalShape))
+            throw Invalid();
     }
 
     /// <summary>以固定階段範圍驗證同輪正式表與原生增量，將其他差異留給外層驗收。</summary>

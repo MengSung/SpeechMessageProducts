@@ -3,11 +3,13 @@
 目的與定位：限定 GS2 G5-0 問卷資料結構的唯讀規劃及匿名邊界。
 主要功能與流程：載入固定的三張新表、三個檢視及替代鍵。規劃前核對同一測試複本、
 G3／G4 前置和完整匿名資料欄位。只接受已驗平台欄位的原生多型參照。首批只新增計畫另限三表皆未存在、三把鍵及三份新檢視。
+兩張已建外殼的剩餘計畫由獨立唯讀入口核對原送出標記後，只比對移除已完成的六項及其原檢視。
 使用邊界與維護：只接收命令內脫離 SDK 的有界中繼資料。不得反查會友、寫入問卷、
 重播業務資料，或讓標準階段入口繞過核身。本檔沒有連線、識別令牌、快取、任務或
 需釋放資源。錯誤、漂移、匿名欄外溢或前期未完成都在規劃前停止。
 */
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 
@@ -58,6 +60,41 @@ internal static class G5ProductPhase
             ui.Views.Any(view => view.Id != Guid.Empty || !view.NeedsWrite || view.Included) ||
             ui.EntityShells.Any(shell => !shell.NeedsInclude || shell.EntityId != Guid.Empty || shell.ComponentId != Guid.Empty))
             throw new InvalidDataException("G5 first plan permits only three new survey tables, keys, views and necessary components.");
+    }
+
+    /// <summary>
+    /// 只接受原首批移除兩張已證明外殼各三項已完成操作後的原順序。兩張表的 UI 方案根仍須新增，
+    /// 三份檢視保持原定義且皆尚未建立。呼叫端負責原送出標記、正式 SDK 身分與即時快照驗證。
+    /// </summary>
+    internal static void RequireResiduePlan(SchemaPlan first, SchemaPlan remaining,
+        IReadOnlyCollection<G4PlatformNativeAdditions.CreatedTable> existing)
+    {
+        if (existing.Count != 2 || existing.Any(table => table.EntityId == Guid.Empty || table.ObjectTypeCode < 10_000) ||
+            existing.Select(table => table.EntityId).Distinct().Count() != 2 ||
+            existing.Select(table => table.ObjectTypeCode).Distinct().Count() != 2 ||
+            !existing.Select(table => table.LogicalName).ToHashSet(StringComparer.Ordinal).SetEquals([Survey, Answer]) ||
+            first.Organization != "goodshepherd20" || first.Organization != remaining.Organization ||
+            first.OrganizationId != remaining.OrganizationId || first.PublisherId != remaining.PublisherId ||
+            first.SchemaHash != remaining.SchemaHash || first.Operations.Count != 47 ||
+            remaining.Operations.Count != 41 || remaining.PendingKeys.Count != 0 ||
+            first.Ui is not { Changes: 9, Views.Count: 3, Forms: null } expectedUi ||
+            remaining.Ui is not { Changes: 9, Views.Count: 3, EntityShells.Count: 3, Forms: null } currentUi ||
+            currentUi.SolutionId != expectedUi.SolutionId || currentUi.Solution != expectedUi.Solution ||
+            currentUi.Product != expectedUi.Product || currentUi.Version != expectedUi.Version ||
+            SchemaFiles.HashValue(currentUi.Views) != SchemaFiles.HashValue(expectedUi.Views))
+            throw new InvalidDataException("G5 residue plan no longer matches the original additions and three new views.");
+
+        var known = existing.ToDictionary(table => table.LogicalName, table => table.EntityId, StringComparer.Ordinal);
+        if (!remaining.Operations.SequenceEqual(first.Operations.Where(operation => !IsAlreadyCreated(operation))) ||
+            !currentUi.EntityShells.Select(shell => shell.Entity).ToHashSet(StringComparer.Ordinal).SetEquals([Survey, Answer, Handraise]) ||
+            currentUi.EntityShells.Any(shell => shell.ComponentId != Guid.Empty || shell.Behavior is not null ||
+                shell.EntityId != known.GetValueOrDefault(shell.Entity)))
+            throw new InvalidDataException("G5 residue plan cannot repeat, omit or redirect an original component.");
+
+        // 每表的三筆依動詞與正式名稱認列。其餘任何舊操作、替代鍵與欄型都不從候選移除。
+        bool IsAlreadyCreated(SchemaOperation operation) => known.ContainsKey(operation.Entity) &&
+            (operation.Kind is "CreateEntity" or "IncludeEntity" ||
+                operation.Kind == "IncludeAttribute" && operation.Name == "new_name");
     }
 
     /// <summary>G4 正式表名清單用於 G5 前置和 UI 既有根識別，沒有放寬其他批次的額外根。</summary>

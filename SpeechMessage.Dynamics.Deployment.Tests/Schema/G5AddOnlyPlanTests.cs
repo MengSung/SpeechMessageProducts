@@ -2,7 +2,8 @@
 檔案整體說明
 目的與定位：保護 G5-0 三張問卷表首批只新增的離線規劃，驗已發布前置及匿名邊界。
 主要功能與流程：重用 G4 合成布建，產生真正規劃器與 SDK 訊息的回執；注入已發布鍵、欄、
-檢視與未發布 UI 漂移，再比對首次 G5 候選的明確操作。匿名與具名欄各從固定定義核對，且引擎仍拒絕套用。
+檢視與未發布 UI 漂移，再比對首次 G5 候選的明確操作。另用同一首批計畫驗兩張既有表外殼的剩餘計畫，
+注入重送、漏送、換根與其他 UI 變動，確認對帳只接受移除已完成的六項。匿名與具名欄仍依固定定義核對。
 使用邊界與維護：各案只借合成 SDK，G5 規劃不建立表或檔案。G4 假套用的臨時目錄由夾具
 於同步返回後清除，沒有 D365、SQL、LocalDB、使用者資料或背景工作。
 */
@@ -131,6 +132,68 @@ public sealed class G5AddOnlyPlanTests
                 ? view with { Columns = ["new_answers"] } : view).ToArray()
         }, default));
         Assert.Equal(reads, fixture.Sdk.PreciseReads.Count);
+    }
+
+    /// <summary>
+    /// 用合成 G4 前置產生真首批計畫，再注入兩張外殼已存在。只允許移除已完成的建表、納入表及納入主欄，
+    /// 並保持剩餘順序、三個新檢視及正式外殼身份；同一驗證不會寫入合成 CRM。
+    /// </summary>
+    [Theory]
+    [InlineData("exact")]
+    [InlineData("repeat-entity")]
+    [InlineData("omit-attribute")]
+    [InlineData("change-order")]
+    [InlineData("wrong-shell-id")]
+    [InlineData("existing-view")]
+    [InlineData("pending-key")]
+    public void G5ResiduePlan_OnlyAcceptsTheExactRemainingOperations(string fault)
+    {
+        using var fixture = PublishedG4();
+        var original = fixture.Engine.PlanG5Additions(Load(), default);
+        var originalUi = Assert.IsType<UiViewPlan>(original.Ui);
+        var existing = new[]
+        {
+            new G4PlatformNativeAdditions.CreatedTable(Tables[0], Guid.NewGuid(), 10187),
+            new G4PlatformNativeAdditions.CreatedTable(Tables[1], Guid.NewGuid(), 10188),
+        };
+        var existingNames = existing.Select(item => item.LogicalName).ToHashSet(StringComparer.Ordinal);
+        var actionable = original.Operations.Where(operation => !(existingNames.Contains(operation.Entity) &&
+            (operation.Kind is "CreateEntity" or "IncludeEntity" ||
+                operation.Kind == "IncludeAttribute" && operation.Name == "new_name"))).ToArray();
+        var ui = originalUi with
+        {
+            EntityShells = originalUi.EntityShells.Select(shell =>
+                existing.SingleOrDefault(item => item.LogicalName == shell.Entity) is { } table
+                    ? shell with { EntityId = table.EntityId }
+                    : shell).ToArray(),
+        };
+        var plan = original with { Operations = actionable, Ui = ui };
+        plan = fault switch
+        {
+            "exact" => plan,
+            "repeat-entity" => plan with
+            {
+                Operations = [.. plan.Operations, original.Operations.First(item => item is { Kind: "CreateEntity", Entity: "new_survey" })],
+            },
+            "omit-attribute" => plan with { Operations = plan.Operations.Where(item => item.Kind != "CreateAttribute").ToArray() },
+            "change-order" => plan with { Operations = plan.Operations.Reverse().ToArray() },
+            "wrong-shell-id" => plan with
+            {
+                Ui = ui with { EntityShells = ui.EntityShells.Select(shell => shell.Entity == Tables[0] ? shell with { EntityId = Guid.NewGuid() } : shell).ToArray() },
+            },
+            "existing-view" => plan with
+            {
+                Ui = ui with { Views = ui.Views.Select(view => view.Definition.Entity == Tables[0] ? view with { Id = Guid.NewGuid() } : view).ToArray() },
+            },
+            "pending-key" => plan with { PendingKeys = Keys },
+            _ => throw new ArgumentOutOfRangeException(nameof(fault)),
+        };
+        var writes = fixture.Sdk.Metadata.WriteCount;
+        if (fault == "exact")
+            G5ProductPhase.RequireResiduePlan(original, plan, existing);
+        else
+            Assert.Throws<InvalidDataException>(() => G5ProductPhase.RequireResiduePlan(original, plan, existing));
+        Assert.Equal(writes, fixture.Sdk.Metadata.WriteCount);
     }
 
     /// <summary>依版控原樣匹配本輪恰一份新檢視的完整定義。</summary>
