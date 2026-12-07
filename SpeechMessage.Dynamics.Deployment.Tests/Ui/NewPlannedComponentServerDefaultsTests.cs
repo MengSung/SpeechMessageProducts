@@ -8,7 +8,7 @@ phase 10 日期、整數、鍵、局部選項及雙端查閱以 goodshepherd20 G
 並注入選項文字、衍生欄與關聯功能值異動。鍵的 Active(2)／空 job ID 僅是固定空參照占位，
 並非另一筆工作的正式身份；另測合成非空 job 收據，索引狀態仍由父 guard 既有規則負責。
 G3 以本輪清單將參照重綁到核定新表上的 Contact、UserLocal 日期時間、整數及 Active 鍵，
-驗證日期行為與格式各自不漂移、雙來源衍生欄正式 ID 一致，以及 DateOnly 形狀仍拒絕補值。
+驗證日期行為與格式各自不漂移、雙來源衍生欄正式 ID 一致，以及 DateOnly 只接受有實測參照的固定補值。
 保護契約：完整保留候選的非空功能值，固定預設必須逐項符合型別和值；標籤文字、LCID、
 正式身份與使用者語系副本一致。未知節點、錯 root、日期逆序、空身份、舊候選及取消均拒絕。
 隔離與擁有權：每案獨占字典，JsonDocument 以 using 同步釋放；測試後清空輸入驗證輸出
@@ -405,11 +405,11 @@ public sealed class NewPlannedComponentServerDefaultsTests
     }
 
     /// <summary>
-    /// 即使日期行為與格式都已換成第 11 階段的 DateOnly，從 UserLocal 參照搬入的預設
-    /// 也要被完整比較拒絕，避免以人工置換當作 D365 發布讀回的證據。
+    /// 將封存 UserLocal 參照投影為合成 DateOnly，再注入錯誤的 OData 旗標。
+    /// 即使行為與格式相符，完整比較仍應拒絕此功能值漂移。
     /// </summary>
     [Fact]
-    public void G3_DateOnly_Rejects_Unverified_Readback_Defaults()
+    public void G3_DateOnly_Rejects_OData_Drift()
     {
         const string entity = "new_blockeddate";
         var definition = SchemaFiles.LoadG3ProductPhase(DeploymentCli.FindRepositoryRoot());
@@ -425,13 +425,15 @@ public sealed class NewPlannedComponentServerDefaultsTests
         wire[".IsAuditEnabled.Value"] = new("System.Boolean", table.Audit);
         var delta = new UiMetadataPublicationGuard.SchemaDelta(g3Definition: definition);
         delta.Add(delta.CaptureAttribute(entity, request, CancellationToken.None), id);
-        Assert.False(Assert.Single(delta.Additions).IsG3WireReference);
+        Assert.True(Assert.Single(delta.Additions).IsG3WireReference);
         var baseline = G2Baseline(entity, (int)wire[".ColumnNumber"].Value! - 1);
         var actual = new Dictionary<string, Scalar>(baseline.Values, StringComparer.Ordinal)
         {
             [entity + ".Attributes"] = new("Collection", 2)
         };
-        _ = AddReferenceTree(actual, entity, "Attributes", wire);
+        var root = AddReferenceTree(actual, entity, "Attributes", wire);
+        Equal(BaselineNodeReplayProbe.Expected(baseline, delta, actual, true, CancellationToken.None), actual);
+        actual[root + ".IsValidODataAttribute"] = new("System.Boolean", true);
         Assert.Throws<InvalidDataException>(() =>
             Equal(BaselineNodeReplayProbe.Expected(baseline, delta, actual, true, CancellationToken.None), actual));
     }

@@ -9,6 +9,7 @@
  * 另以原 plan 和前基線驗取樣 CLI 的固定兩步；續作另讀八份實測唯讀原件，將寫入證據限定於暫存副本。
  * 注入原證據微改、無法解釋的 DateOnly wire、舊操作重跑與完整規劃的當前來源漂移，確認不作誤寫。
  * 實測日期欄另以十六份封存檔驗 39 個 null 補值及 29 個子節點，未知值與其他欄拒絕。
+ * DateOnly 發布守門重播兩來源的完整欄位原子樹，注入 OData 語意漂移，驗證不得被補值吸收。
  * 當輪唯讀測試以封存純值驗兩來源與 UI 漂移；異組織的合成連線須立即釋放。
  * 續作命令另驗核准方案位元組變更會在借鎖或連線前停止。原件重播核對尚未驗證形狀拒絕進入套用，送出標記不得覆寫。
  * 驗收結束先清回呼及純值再清除本案目錄。正向回歸只證明協議與同形輸入，真實伺服器預設仍須實機證據。
@@ -626,6 +627,42 @@ public sealed class G3Phase11DeploymentTests
         var changedBoth = new G3SamplingContinuation.Readback(tampered, tampered);
         Assert.Throws<InvalidDataException>(() => G3SamplingRecovery.VerifyObservedProjection(evidence.Approval.Selection,
             evidence.Approval.ObservedTable, changedBoth, evidence.ColumnId, default));
+    }
+
+    /// <summary>
+    /// 以固定封存 DateOnly 實測驗證欄位建立後的完整純值。有界讀回兩個來源，逐個路徑
+    /// 比較補值結果，另注入非法 OData 語意變更。測試不借 SDK，所有重播字典只存活於本案。
+    /// </summary>
+    [G3ObservedColumnFact]
+    public void G3_DateOnly_Publication_Guard_Replays_The_Exact_Observed_Wire()
+    {
+        var repository = DeploymentCli.FindRepositoryRoot();
+        var archive = Environment.GetEnvironmentVariable("GS2_G3_OBSERVED_COLUMN_ARCHIVE")!;
+        var evidence = G3SamplingRecovery.ReadColumnObservation(repository, archive, default);
+        var definition = SchemaFiles.LoadG3ProductPhase(repository);
+        var sample = evidence.Approval.Selection;
+        var requested = SchemaDeploymentEngine.Attribute(sample.Field, sample.Entity.Audit, sample.LanguageCode);
+        var delta = new UiMetadataPublicationGuard.SchemaDelta(g3Definition: definition);
+        delta.Add(delta.CaptureAttribute(sample.Entity.LogicalName, requested, default), evidence.ColumnId);
+        var addition = Assert.Single(delta.Additions) with { PriorColumnMaximum = 33 };
+        var root = $"{addition.Entity}.Attributes[{addition.Identity}]";
+
+        Assert.True(addition.IsG3WireReference);
+        foreach (var source in new[] { evidence.Observed.Published, evidence.Observed.Working })
+        {
+            var expected = source.Wire.Values
+                .Where(item => item.Key == root || item.Key.StartsWith(root + ".", StringComparison.Ordinal))
+                .ToDictionary(item => item.Key[root.Length..], item => item.Value, StringComparer.Ordinal);
+            var completed = NewPlannedComponentServerDefaults.Complete(addition, source.Wire.Values, root, default);
+            Assert.Equal(expected.OrderBy(item => item.Key, StringComparer.Ordinal),
+                completed.OrderBy(item => item.Key, StringComparer.Ordinal));
+        }
+
+        var drifted = evidence.Observed.Working.Wire.Values.ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal);
+        drifted[root + ".IsValidODataAttribute"] = new("System.Boolean", true);
+        var driftedCompletion = NewPlannedComponentServerDefaults.Complete(addition, drifted, root, default);
+        Assert.Equal(new UiMetadataPublicationGuard.Scalar("System.Boolean", false), driftedCompletion[".IsValidODataAttribute"]);
+        Assert.NotEqual(drifted[root + ".IsValidODataAttribute"], driftedCompletion[".IsValidODataAttribute"]);
     }
 
     /// <summary>部署工具主路由只讀固定的十六份本機原件，輸出正式計畫和未完成標記，毋須 Connector。</summary>

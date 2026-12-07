@@ -71,10 +71,11 @@ internal static class G3ProductPhase
             throw new InvalidDataException("G3 phase permits additions only to tables created in the same plan.");
     }
 
-    /// <summary>只有具正式參照的欄位形狀可使用發布守門的 G3 服務端補值。</summary>
+    /// <summary>只有具正式參照的形狀可補值。日期行為與格式必須符合已讀回的同一配對。</summary>
     internal static bool HasServerWireReference(SchemaField? field) =>
         field is { Type: "lookup", Target: "contact" } or
-            { Type: "datetime", Behavior: "UserLocal", Format: "DateAndTime" } or { Type: "integer" };
+            { Type: "datetime", Behavior: "UserLocal", Format: "DateAndTime" } or
+            { Type: "datetime", Behavior: "DateOnly", Format: "DateOnly" } or { Type: "integer" };
 
     /// <summary>既知缺參照的計畫在第一筆 D365 新增前停止，避免已建立多筆後才於完整發布比對失敗。</summary>
     internal static void RequireContinuationWriteEvidence(SchemaPlan plan, SchemaDefinition definition)

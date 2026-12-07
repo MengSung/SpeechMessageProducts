@@ -10,7 +10,8 @@ CR-A-008 試用欄、CX-026 欄鍵與 G3 已有參照支持的元件預設，
 同文案的正式標籤同 ID；job 僅可在本鍵 root 下為 asyncoperation 的空 Name／RowVersion／
 KeyAttributes 參照。job ID 通常為非空正式工作身份；僅 Active(2) 可回空 GUID 的固定
 空參照占位，表示沒有另一筆 job，不是正式 metadata 或資料列身份的空 ID 豁免。
-G3 目前只採認 UserLocal／DateAndTime、整數、Contact 查閱與 Active 空 job 鍵的參照形狀。
+G3 目前採認 UserLocal／DateAndTime、DateOnly／DateOnly、整數、Contact 查閱與 Active 空 job 鍵的參照形狀。
+DateOnly 使用封存雙來源驗證既有補值，行為、格式與 OData 能力仍完整比對。
 時間必須是有效 ticks、固定 wire Kind=0，
 ModifiedOn 不早於 CreatedOn 且最多晚一分鐘；不採本機時鐘，確保離線重播可重現。
 適用限制：其他元件及已帶 EntityLogicalName 的舊候選原樣返回；不處理衍生 250 節點，
@@ -131,8 +132,7 @@ internal static class NewPlannedComponentServerDefaults
         if (addition.IsG3WireReference &&
             !(contract == Contract(typeof(IntegerAttributeMetadata)) ||
               contract == Contract(typeof(DateTimeAttributeMetadata)) &&
-                  ScalarValue(addition.Values, ".DateTimeBehavior.Value") == Text("UserLocal") &&
-                  ScalarValue(addition.Values, ".Format") == Enum(DateTimeFormat.DateAndTime) ||
+                  IsReferencedDateTime(addition.Values) ||
               contract == Contract(typeof(LookupAttributeMetadata)) &&
                   ScalarValue(addition.Values, ".Targets[text:contact]") == Text("contact")))
             throw Invalid();
@@ -142,6 +142,15 @@ internal static class NewPlannedComponentServerDefaults
         if (contract == Contract(typeof(PicklistAttributeMetadata))) return typeof(PicklistAttributeMetadata);
         if (contract == Contract(typeof(LookupAttributeMetadata))) return typeof(LookupAttributeMetadata);
         throw Invalid();
+    }
+
+    /// <summary>只認證已封存的行為及格式配對；混用或缺漏不得使用 G3 補值。</summary>
+    private static bool IsReferencedDateTime(IReadOnlyDictionary<string, Scalar> values)
+    {
+        var behavior = ScalarValue(values, ".DateTimeBehavior.Value");
+        var format = ScalarValue(values, ".Format");
+        return (behavior, format) == (Text("UserLocal"), Enum(DateTimeFormat.DateAndTime)) ||
+               (behavior, format) == (Text("DateOnly"), Enum(DateTimeFormat.DateOnly));
     }
 
     /// <summary>
