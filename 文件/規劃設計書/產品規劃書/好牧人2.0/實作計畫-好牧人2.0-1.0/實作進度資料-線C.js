@@ -14,7 +14,7 @@ window.GS2_PROGRESS.C = {
     'G2-0': { status: '完成（測試環境實機）', started: '2026-12-04 18:39 Asia/Taipei (UTC+08:00)', finished: '2026-12-06 13:21 Asia/Taipei (UTC+08:00)', commit: '3be479f5409c4afc711bf75f4209018af37bf886', pending: '2026-12-05 15:59 Asia/Taipei (UTC+08:00) goodshepherd20 phase 10 只新增 131 項，套用與獨立 SDK verify=0，LiveGS2 17／17；九鍵 Active 及逐鍵拒重、六份檢視與精確清理已交接 A、B。外部雙模型審查因供應商額度不足未完成。外部安全審查與最終驗收待補。 2026-12-06 04:31 Asia/Taipei (UTC+08:00) 複核既有工作包提交已在遠端 88e109a23；更新版報告列有原始回執與待補項目。 2026-12-06 13:21 Asia/Taipei (UTC+08:00)｜05 第一輪結案。goodshepherd20 Phase 10 只新增 131 項、SDK verify=0、LiveGS2 17／17。九鍵 Active、六份 XML 與精確清理通過。補充檢視資料情境與外審列第二輪（R2-C-007～008）。', report: 'wp-reports/GS2-G2-0-D365結構批次.md' },
     'G2-2': { status: '自動測試通過（實機待補）', started: '2026-12-06 14:59 Asia/Taipei (UTC+08:00)', finished: '2026-12-06 20:14 Asia/Taipei (UTC+08:00)', commit: '61300a20ec6b4d12b88270f01fdb87916fbda4dc', pending: '正式歷史 List、持久交易和快照、區長正式投遞及外審列第二輪待補。', report: 'wp-reports/GS2-G2-2-週報統計.md' },
     'G3-0': { status: '完成（測試環境實機）', started: '2026-12-06 15:30 Asia/Taipei (UTC+08:00)', finished: '2026-12-07 20:00 Asia/Taipei (UTC+08:00)', commit: '4b4a2f951bc09463add00e3718811374963340e1', pending: '2026-12-07 20:00 Asia/Taipei (UTC+08:00)｜goodshepherd20 phase 11 已發布 22 表、20 Active 鍵、6 檢視。SDK verify=0，具名實機 2／2，前後只新增比對通過。原續作 apply=1 保留在報告。外部審查列第二輪。', report: 'wp-reports/GS2-G3-0-D365結構批次.md' },
-    'G4-0': { status: '進行中', started: '2026-12-06 15:30 Asia/Taipei (UTC+08:00)', finished: '', commit: 'd0f906ace3e9a8f9a223b268b139532cac312bf7', pending: '2026-12-07 14:04 Asia/Taipei (UTC+08:00)｜七表與兩個生命週期選項離線重播完成，待 phase 11 已發布欄鍵及 phase 12 已發布讀回。同版 Release 32 組 15,610／15,610，零失敗、零略過，原十案零執行。', report: 'wp-reports/GS2-G4-0-D365平台層批次.md' },
+    'G4-0': { status: '完成（測試環境實機）', started: '2026-12-06 15:30 Asia/Taipei (UTC+08:00)', finished: '2026-12-07 21:19 Asia/Taipei (UTC+08:00)', commit: 'b881f9a2d845415bb80cf0c2e25106b020b750a9', pending: '2026-12-07 21:19 Asia/Taipei (UTC+08:00)｜已發布七表、52 欄、八 Active 鍵、五檢視，apply=0、獨立 verify=0、具名讀回 1／1。其他測試組織依核定延期。', report: 'wp-reports/GS2-G4-0-D365平台層批次.md' },
     'G4-3': { status: '進行中', started: '補記 2026-12-07 14:04 Asia/Taipei (UTC+08:00)（離線候選於 2026-12-06 15:28 Asia/Taipei (UTC+08:00) 留首份報告）', finished: '', commit: 'd0f906ace3e9a8f9a223b268b139532cac312bf7', pending: '2026-12-07 14:04 Asia/Taipei (UTC+08:00)｜離線已驗同一教會額度來源與隔離，待上游資料讀回及同帳期回合。同版 Release 32 組 15,610／15,610，零失敗、零略過，原十案零執行。', report: 'wp-reports/GS2-G4-3-訊息額度-離線候選.md' },
     'G4-4': { status: '進行中', started: '補記 2026-12-07 14:04 Asia/Taipei (UTC+08:00)（離線候選於 2026-12-06 15:52 Asia/Taipei (UTC+08:00) 留首份報告）', finished: '', commit: 'd0f906ace3e9a8f9a223b268b139532cac312bf7', pending: '2026-12-07 14:04 Asia/Taipei (UTC+08:00)｜離線已驗營運授權及同源快照，待具名排程、權威來源與測試站驗收。同版 Release 32 組 15,610／15,610，零失敗、零略過，原十案零執行。', report: 'wp-reports/GS2-G4-4-營運儀表板-離線候選.md' },
     'G5-0': { status: '進行中', started: '補記 2026-12-07 14:04 Asia/Taipei (UTC+08:00)（離線候選於 2026-12-06 15:33 Asia/Taipei (UTC+08:00) 留首份報告）', finished: '', commit: 'd0f906ace3e9a8f9a223b268b139532cac312bf7', pending: '2026-12-07 14:04 Asia/Taipei (UTC+08:00)｜問卷三表及十階段離線重播已驗，待已發布來源、欄鍵與實機讀回。同版 Release 32 組 15,610／15,610，零失敗、零略過，原十案零執行。', report: 'wp-reports/GS2-G5-0-結構重播清單.md' },
@@ -23,12 +23,13 @@ window.GS2_PROGRESS.C = {
   },
   rehearsals: {
     M2: { result: '待判定', date: '2026-12-06 19:15 Asia/Taipei (UTC+08:00)', defects: '阻擋 0／一般 0', report: 'wp-reports/GS2-M2-彩排報告.md' },
-    M3: { result: '未開始', date: '', defects: '', report: '' },
+    M3: { result: '待判定', date: '2026-12-07 21:19 Asia/Taipei (UTC+08:00)', defects: '阻擋 0／一般 0', report: 'wp-reports/GS2-M3-彩排報告.md' },
     M4: { result: '未開始', date: '', defects: '', report: '' },
     M5: { result: '未開始', date: '', defects: '', report: '' },
     M6: { result: '未開始', date: '', defects: '', report: '' }
   },
   log: [
+    '2026-12-07 21:19 Asia/Taipei (UTC+08:00)｜G4-0 已發布七表、52 欄、八 Active 鍵、五檢視，apply=0、獨立 verify=0、具名讀回 1／1。其他測試組織依核定延期。 M3 第一輪七步模擬回執齊全，手機與使用者判定列第二輪。',
     '2026-12-07 20:00 Asia/Taipei (UTC+08:00)｜goodshepherd20 phase 11 已發布 22 表、20 Active 鍵、6 檢視。SDK verify=0，具名實機 2／2，前後只新增比對通過。原續作 apply=1 保留在報告。外部審查列第二輪。',
     '2026-12-07 14:04 Asia/Taipei (UTC+08:00)｜CX-037 防護已合併，線 C 第一輪候選 同版 Release 32 組 15,610／15,610，零失敗、零略過，原十案零執行。G3 尚待已發布欄、Active 鍵及六份檢視，M2 實機備料與 M3–M6 同輪驗收續辦。',
     '2026-12-06 20:14 Asia/Taipei (UTC+08:00)｜G2-2 同版全方案 32 組 14818 項通過，完成第一輪自動測試。週報正式資料端及區長投遞待實機。',
