@@ -1,7 +1,7 @@
 /*
 檔案整體說明
-目的與定位：保護 G4 平台首批建表後輕量結構投影的原生增量驗證。
-主要功能與流程：以獨立合成組織基準和正式回應形狀建立七表，模擬多型查閱、物件型別與不同擁有權的
+目的與定位：保護第 11、12 與 13 階段首批建表後輕量結構投影的原生增量驗證。
+主要功能與流程：以獨立合成組織基準和各階段正式回應形狀建立新表，模擬多型查閱、物件型別與不同擁有權的
 訊息註冊。注入集合缺漏、舊欄換鍵、重複識別、擁有權錯誤、註冊異動和取消，斷言比對整次拒絕。
 使用邊界與維護：使用純值物件及合成正式識別，無 SDK 連線、實機資料、檔案或背景工作。輸出比較確認
 原生增量之外的資料仍可由 Apply 外層檢查，測試區域沒有外借資源或跨案狀態。
@@ -34,6 +34,7 @@ public sealed class G4PlatformNativeAdditionsTests
         "new_staffprofile", "new_workschedule", "new_leavetype", "new_leaverequest", "new_leavedetail",
         "new_leaveledger", "new_calendarday"
     ];
+    private static readonly string[] Phase13Names = ["new_survey", "new_surveyanswer", "new_surveyhandraise"];
     private static readonly (string Table, string Field)[] Lookups =
     [
         ("asyncoperation", "regardingobjectid"), ("bulkdeletefailure", "regardingobjectid"),
@@ -208,6 +209,72 @@ public sealed class G4PlatformNativeAdditionsTests
         Assert.Throws<InvalidDataException>(() => G4PlatformNativeAdditions.NormalizePhase11(before, after, receipts, CancellationToken.None));
     }
 
+    /// <summary>三張問卷表必須各自吻合擁有權範本，移除 42 筆篩選器及 57 筆步驟並保留正式新表與元件。</summary>
+    [Fact]
+    public void Normalizes_Phase13_Only_For_The_Three_Survey_Tables()
+    {
+        var data = BuildPhase13();
+        Assert.Equal(42, data.After.Filters.Count - data.Before.Filters.Count);
+        Assert.Equal(57, data.After.Steps.Count - data.Before.Steps.Count);
+
+        var normalized = G4PlatformNativeAdditions.NormalizePhase13(data.Before, data.After,
+            data.Receipts.Reverse().ToArray(), CancellationToken.None);
+
+        Assert.Equal(data.Before.Filters.ToArray(), normalized.Filters.ToArray());
+        Assert.Equal(data.Before.Steps.ToArray(), normalized.Steps.ToArray());
+        Assert.Same(data.After.Components, normalized.Components);
+        foreach (var receipt in data.Receipts)
+            Assert.Same(data.After.Entities.Single(entity => entity.Id == receipt.EntityId),
+                normalized.Entities.Single(entity => entity.Id == receipt.EntityId));
+        var restored = normalized with
+        {
+            Entities = normalized.Entities.Where(entity => !Phase13Names.Contains(entity.LogicalName)).ToArray(),
+            Components = data.Before.Components
+        };
+        Assert.Equal(SchemaFiles.HashValue(data.Before), SchemaFiles.HashValue(restored));
+    }
+
+    /// <summary>注入收據不足、同擁有權範圍外新表、匿名答案擁有權不符及步驟簽章異動，逐一拒絕。</summary>
+    [Theory]
+    [InlineData("missing-receipt")]
+    [InlineData("extra-receipt")]
+    [InlineData("other-table")]
+    [InlineData("answer-owner")]
+    [InlineData("step-signature")]
+    public void Rejects_Invalid_Phase13_Receipts_And_Registration(string fault)
+    {
+        var data = BuildPhase13();
+        var after = data.After;
+        var receipts = data.Receipts;
+        switch (fault)
+        {
+            case "missing-receipt":
+                receipts = receipts[..^1];
+                break;
+            case "extra-receipt":
+                receipts = [.. receipts, receipts[0] with { LogicalName = "new_unapprovedsurvey", EntityId = Guid.NewGuid() }];
+                break;
+            case "other-table":
+                data = Build(["new_survey", "new_surveyanswer", "new_unapprovedsurvey"], Phase13Owner);
+                after = data.After;
+                receipts = data.Receipts;
+                break;
+            case "answer-owner":
+                after = ChangeEntity(after, "new_surveyanswer", entity => entity with { Ownership = "UserOwned" });
+                break;
+            case "step-signature":
+                var id = after.Filters.First(filter => filter.Primary == "new_surveyanswer" &&
+                    after.Steps.Any(step => step.FilterId == filter.Id)).Id;
+                var chosen = after.Steps.First(step => step.FilterId == id);
+                after = ChangeStep(after, chosen, step => step with { Rank = 999 });
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(fault));
+        }
+        Assert.Throws<InvalidDataException>(() =>
+            G4PlatformNativeAdditions.NormalizePhase13(data.Before, after, receipts, CancellationToken.None));
+    }
+
     /// <summary>只改一筆指定實體，讓測項判別完整結構作用範圍。</summary>
     private static SchemaSnapshot ChangeEntity(SchemaSnapshot source, string name, Func<SchemaEntityState, SchemaEntityState> change) =>
         source with { Entities = source.Entities.Select(entity => entity.LogicalName == name ? change(entity) : entity).ToArray() };
@@ -224,11 +291,23 @@ public sealed class G4PlatformNativeAdditionsTests
     private static SchemaSnapshot ChangeStep(SchemaSnapshot source, SchemaStepState old, Func<SchemaStepState, SchemaStepState> change) =>
         source with { Steps = source.Steps.Select(step => step == old ? change(step) : step).ToArray() };
 
-    /// <summary>建立組織專屬純值。兩種擁有權的註冊使用不同訊息與處理器，並按真實投影維持順序。</summary>
+    /// <summary>沿用第 11 與 12 階段的既有清冊及可指定的分批收據筆數。</summary>
     private static Fixture Build(int? tableCount = null, bool phase11 = false)
     {
         var names = phase11 ? Phase11Names : Names;
-        var receipt = names.Take(tableCount ?? names.Length).Select((name, index) => new CreatedTable(name, Guid.NewGuid(), 10_200 + index)).ToArray();
+        return Build(names.Take(tableCount ?? names.Length), name => Owner(name, phase11));
+    }
+
+    /// <summary>第 13 階段以獨立的三張合成表及同類原生簽章建立完整收據。</summary>
+    private static Fixture BuildPhase13() => Build(Phase13Names, Phase13Owner);
+
+    /// <summary>測試清冊明定匿名答案由組織擁有，其餘問卷表由使用者擁有。</summary>
+    private static string Phase13Owner(string name) => name == "new_surveyanswer" ? "OrganizationOwned" : "UserOwned";
+
+    /// <summary>建立組織專屬純值。兩種擁有權的註冊使用不同訊息與處理器，並按真實投影維持順序。</summary>
+    private static Fixture Build(IEnumerable<string> names, Func<string, string> owner)
+    {
+        var receipt = names.Select((name, index) => new CreatedTable(name, Guid.NewGuid(), 10_200 + index)).ToArray();
         var lookupFields = Lookups.Select(name => (name.Table, Value: new SchemaFieldState(Guid.NewGuid(), name.Field,
             "lookup", null, "None", false, ["account"], "", "", [], false)));
         var choiceFields = Choices.Select(name => (name.Table, Value: new SchemaFieldState(Guid.NewGuid(), name.Field,
@@ -250,7 +329,7 @@ public sealed class G4PlatformNativeAdditionsTests
         };
         foreach (var table in receipt)
         {
-            var peerName = Owner(table.LogicalName, phase11) == "UserOwned" ? "new_approval" : "new_channelslot";
+            var peerName = owner(table.LogicalName) == "UserOwned" ? "new_approval" : "new_channelslot";
             var mapping = before.Filters.Where(filter => filter.Primary == peerName)
                 .ToDictionary(filter => filter.Id, filter => filter with { Id = Guid.NewGuid(), Primary = table.LogicalName });
             filters.AddRange(mapping.Values);
@@ -264,7 +343,7 @@ public sealed class G4PlatformNativeAdditionsTests
                 "lookup" => field with { Targets = field.Targets.Concat(receipt.Select(table => table.LogicalName)).Order(StringComparer.Ordinal).ToArray() },
                 "choice" => field with { Options = field.Options.Concat(receipt.Select(table => table.ObjectTypeCode)).Order().ToArray() },
                 _ => field
-            }).ToArray() }).Concat(receipt.Select(table => Entity(table.LogicalName, table.EntityId, Owner(table.LogicalName, phase11), [])))
+            }).ToArray() }).Concat(receipt.Select(table => Entity(table.LogicalName, table.EntityId, owner(table.LogicalName), [])))
                 .OrderBy(entity => entity.LogicalName, StringComparer.Ordinal).ToArray(),
             Filters = filters.OrderBy(filter => filter.Id).ToArray(), Steps = steps.OrderBy(step => step.Id).ToArray(),
             Components = receipt.Select(table => new SchemaComponentState(Guid.NewGuid(), 1, table.EntityId) { RootBehavior = 0 }).ToArray()

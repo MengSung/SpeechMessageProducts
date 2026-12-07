@@ -165,6 +165,7 @@ internal static class NewPlannedComponentServerDefaults
                 !addition.IsKey && name == G1SecondBatch.TrialStageField;
         if (addition.HasNewTableWireReference)
             return (!addition.IsG4WireReference || G4ProductPhase.IsPlatformTable(addition.Entity)) &&
+                (!addition.IsG5WireReference || G5ProductPhase.IsSurveyTable(addition.Entity)) &&
                 addition.Collection == (addition.IsKey ? "Keys" : "Attributes");
         if (addition.IsG2ExistingComponent)
             return G2ProductPhase.IsExistingExtension(addition.Entity) &&

@@ -198,13 +198,14 @@ internal static class UiMetadataPublicationGuard
         private readonly bool g1BindingInvite;
         private readonly SchemaDefinition? g3Definition;
         private readonly SchemaDefinition? g4Definition;
+        private readonly SchemaDefinition? g5Definition;
         private readonly G3EightChoiceColumnObservation.ServerTuple? g3EightChoiceReference;
         private int captures;
 
         /// <summary>只有已重驗相應計畫的引擎可啟用 G2、CR-A-008、CX-026 或 G3、G4 的新增元件補值。</summary>
         internal SchemaDelta(bool g2ProductPhase = false, bool g1TrialStage = false, bool g1BindingInvite = false,
             SchemaDefinition? g3Definition = null, G3EightChoiceColumnObservation.ServerTuple? g3EightChoiceReference = null,
-            SchemaDefinition? g4Definition = null)
+            SchemaDefinition? g4Definition = null, SchemaDefinition? g5Definition = null)
         {
             this.g2ProductPhase = g2ProductPhase;
             this.g1TrialStage = g1TrialStage;
@@ -213,7 +214,10 @@ internal static class UiMetadataPublicationGuard
             if (g3EightChoiceReference is not null && g3Definition is null) throw Invalid();
             if (g4Definition is not null && (g3Definition is not null || g4Definition.PhaseScope != G4ProductPhase.PlatformScope))
                 throw Invalid();
+            if (g5Definition is not null && (g3Definition is not null || g4Definition is not null || g5Definition.PhaseScope != G5ProductPhase.Option))
+                throw Invalid();
             this.g4Definition = g4Definition;
+            this.g5Definition = g5Definition;
             this.g3Definition = g3Definition;
             this.g3EightChoiceReference = g3EightChoiceReference;
         }
@@ -235,14 +239,18 @@ internal static class UiMetadataPublicationGuard
                 .Fields.SingleOrDefault(field => field.LogicalName == addition.Name);
             var g4Field = g4Definition?.Entities.SingleOrDefault(entity => entity.IsNew && entity.LogicalName == addition.Entity)?
                 .Fields.SingleOrDefault(item => item.LogicalName == addition.Name);
-            var wireDefinition = g3Definition ?? g4Definition;
-            var lookupLength = wireDefinition is null ? 0 : G3ProductPhase.LookupNameLength(wireDefinition, field ?? g4Field);
+            var g5Field = g5Definition?.Entities.SingleOrDefault(entity => entity.IsNew && entity.LogicalName == addition.Entity)?
+                .Fields.SingleOrDefault(item => item.LogicalName == addition.Name);
+            var wireDefinition = g3Definition ?? g4Definition ?? g5Definition;
+            var lookupLength = wireDefinition is null ? 0 : G3ProductPhase.LookupNameLength(wireDefinition, field ?? g4Field ?? g5Field);
             if (g4Field is { LogicalName: "new_channelid", Type: "lookup", Target: "new_linechannel", CascadeMerge: "NoCascade", Required: true } &&
                 addition.Entity == "new_platformquotasnapshot")
                 lookupLength = 100;
             var g4Reference = g4Field is not null && (G3ProductPhase.HasServerWireReference(g4Field, addition.Entity) ||
                 G4ProductPhase.HasSixOptionWireReference(addition.Entity, g4Field.LogicalName) && g4Field is { Type: "choice", Options.Count: 6 } ||
                 lookupLength > 0);
+            var g5Reference = g5Field is not null &&
+                (G3ProductPhase.HasServerWireReference(g5Field, addition.Entity) || lookupLength > 0);
             var eightChoice = field is { Type: "choice", Options.Count: 8 } &&
                 addition.Entity == "new_servicerole" && addition.Name == "new_category" ? g3EightChoiceReference : null;
             Append(new NodeAddition(addition.Entity, "Attributes", Identity(id), Bind(addition.Values, id, addition.Name), 2048,
@@ -251,7 +259,7 @@ internal static class UiMetadataPublicationGuard
                 IsBindingInvite: g1BindingInvite && IsBindingInviteAttribute(addition.Entity, addition.Name),
                 IsG3WireReference: G3ProductPhase.HasServerWireReference(field, addition.Entity) || field is not null && lookupLength > 0 ||
                     eightChoice is not null,
-                G3LookupNameLength: lookupLength, G3EightChoiceReference: eightChoice, IsG4WireReference: g4Reference));
+                G3LookupNameLength: lookupLength, G3EightChoiceReference: eightChoice, IsG4WireReference: g4Reference, IsG5WireReference: g5Reference));
         }
 
         /// <summary>
@@ -315,6 +323,8 @@ internal static class UiMetadataPublicationGuard
             IsG3WireReference: g3Definition?.Entities.Any(entity => entity.IsNew && entity.LogicalName == candidate.Entity &&
                 entity.Keys.Any(key => key.LogicalName == candidate.Name)) == true,
             IsG4WireReference: g4Definition?.Entities.Any(entity => entity.IsNew && entity.LogicalName == candidate.Entity &&
+                entity.Keys.Any(key => key.LogicalName == candidate.Name)) == true,
+            IsG5WireReference: g5Definition?.Entities.Any(entity => entity.IsNew && entity.LogicalName == candidate.Entity &&
                 entity.Keys.Any(key => key.LogicalName == candidate.Name)) == true));
 
 
@@ -520,13 +530,13 @@ internal static class UiMetadataPublicationGuard
         int Maximum, bool IsKey = false, string? AttributeName = null, bool IsNewPlannedRelationship = false,
         int PriorColumnMaximum = 0, bool IsG2ExistingComponent = false, bool IsTrialStage = false, bool IsBindingInvite = false,
         bool IsG3WireReference = false, int G3LookupNameLength = 0,
-        G3EightChoiceColumnObservation.ServerTuple? G3EightChoiceReference = null, bool IsG4WireReference = false)
+        G3EightChoiceColumnObservation.ServerTuple? G3EightChoiceReference = null, bool IsG4WireReference = false, bool IsG5WireReference = false)
     {
         /// <summary>由寫前最高欄序推導已採樣範圍內的新欄與已知衍生欄序號。</summary>
         internal bool UsesSequentialColumnNumbers => IsG2ExistingComponent || IsTrialStage || IsBindingInvite || HasNewTableWireReference;
 
         /// <summary>新表欄序及衍生欄的通用精確規則。各階段仍各自核對所屬的表與欄位。</summary>
-        internal bool HasNewTableWireReference => IsG3WireReference || IsG4WireReference;
+        internal bool HasNewTableWireReference => IsG3WireReference || IsG4WireReference || IsG5WireReference;
     }
 
     /// <summary>

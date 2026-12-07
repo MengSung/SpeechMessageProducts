@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：保護 G5 問卷三表的離線資料結構與只讀重播，避免匿名答案被加入人、時間或其他可回連欄位。
 主要功能與流程：從正式清單載入第 13 階段，透過合成 metadata 核對完整零變更、缺前期拒絕、
-新欄故障與索引未完成。測試使用工具的正式規劃器及 XML 產生器，不替換驗證本身。
+新欄故障與索引未完成。原生多型查閱由正式欄識別與參照形狀驗證。測試使用原規劃器及 XML 產生器。
 使用邊界與維護：全部輸入是各案例擁有的合成定義，無組織連線、秘密、業務列或背景工作。
 合成的 Active 索引只驗證規劃器語意，不代表 D365 或 SQL 真實拒重。
 */
@@ -213,9 +213,73 @@ public sealed class G5ProductCandidateTests(ITestOutputHelper output)
         Assert.Throws<InvalidDataException>(() => SchemaPlanner.Create(definition, swapped, DateTimeOffset.UnixEpoch));
     }
 
+    /// <summary>七個已知平台系統查閱仍能重播零操作。正式 ID、受管理身分和兩種擁有模式的先行目標一併核對。</summary>
+    [Theory]
+    [InlineData("asyncoperation", "regardingobjectid", "77987666-ceff-4d2a-91ef-87104bd0e8d7", "None", true)]
+    [InlineData("bulkdeletefailure", "regardingobjectid", "4861c672-77ae-4614-9d14-070d0d36ea44", "None", true)]
+    [InlineData("mailboxtrackingfolder", "regardingobjectid", "10735212-1df3-4f84-9c85-b4bd573c6127", "None", false)]
+    [InlineData("principalobjectattributeaccess", "objectid", "8fcb602f-2bcd-11df-80a6-00137299e1c2", "SystemRequired", true)]
+    [InlineData("processsession", "regardingobjectid", "0f83cda3-08e5-4436-a17f-22f56ab1f3ac", "None", true)]
+    [InlineData("syncerror", "regardingobjectid", "7de5b0cd-8ae5-4142-b605-7edc29d6fb8a", "None", true)]
+    [InlineData("userentityinstancedata", "objectid", "11bcce6f-507c-4b02-afbf-97ec98401788", "SystemRequired", true)]
+    public void Survey_Answer_Allows_Exact_Native_Polymorphic_Slots(string table, string column, string id,
+        string required, bool audited)
+    {
+        var field = NativeLookup(column, id, required, audited);
+        var snapshot = WithNativeInbound(CreateSnapshot(true), table, field);
+        var plan = SchemaPlanner.Create(Load(), snapshot, DateTimeOffset.UnixEpoch);
+        Assert.Empty(plan.Operations);
+        Assert.Empty(plan.PendingKeys);
+    }
+
+    /// <summary>系統同名、異表同欄、錯型別、單一或重複目標均不得冒充已驗原生多型查閱。</summary>
+    [Theory]
+    [InlineData("other-table")]
+    [InlineData("other-column")]
+    [InlineData("other-id")]
+    [InlineData("unmanaged")]
+    [InlineData("other-type")]
+    [InlineData("single-target")]
+    [InlineData("missing-peer")]
+    [InlineData("duplicate-target")]
+    [InlineData("answer-absent")]
+    public void Survey_Answer_Rejects_Spoofed_Native_Lookup(string fault)
+    {
+        var field = NativeLookup("regardingobjectid", "77987666-ceff-4d2a-91ef-87104bd0e8d7", "None", true);
+        var table = "asyncoperation";
+        switch (fault)
+        {
+            case "other-table": table = "new_shadowtable"; break;
+            case "other-column": field = field with { LogicalName = "objectid" }; break;
+            case "other-id": field = field with { Id = Guid.NewGuid() }; break;
+            case "unmanaged": field = field with { Managed = false }; break;
+            case "other-type": field = field with { Type = "string" }; break;
+            case "single-target": field = field with { Targets = ["new_surveyanswer"] }; break;
+            case "missing-peer": field = field with { Targets = ["account", "new_blockeddate", "new_surveyanswer"] }; break;
+            case "duplicate-target": field = field with { Targets = ["new_blockeddate", "new_channelslot", "new_surveyanswer", "new_surveyanswer"] }; break;
+        }
+        var snapshot = WithNativeInbound(CreateSnapshot(fault != "answer-absent"), table, field);
+        Assert.Throws<InvalidDataException>(() => SchemaPlanner.Create(Load(), snapshot, DateTimeOffset.UnixEpoch));
+    }
+
+    /// <summary>從固定證據取出已受管理的系統欄形狀，目標集合由當次測試擁有。</summary>
+    private static SchemaFieldState NativeLookup(string column, string id, string required, bool audited) =>
+        new(new Guid(id), column, "lookup", null, required, false, ["new_blockeddate", "new_channelslot", "new_surveyanswer"],
+            "", "", [], true, audited);
+
+    /// <summary>附上合成平台實體，保留原 G5 文件及其他已發布組件。</summary>
+    private static SchemaSnapshot WithNativeInbound(SchemaSnapshot snapshot, string table, SchemaFieldState field)
+    {
+        var native = new SchemaEntityState(Guid.NewGuid(), table, table + "id", "", "OrganizationOwned", true, false, true, [field], []);
+        return snapshot with { Entities = snapshot.Entities.Append(native).ToArray() };
+    }
+
     /// <summary>唯讀 scope 禁止任何套用，且相同名稱在非核定測試組織也不能開始連線。</summary>
     [Theory]
     [InlineData("apply", "goodshepherd20", "13-readonly")]
+    [InlineData("apply", "goodshepherd20", "13-survey-first")]
+    [InlineData("apply", "construction", "13-survey-first")]
+    [InlineData("apply", "association", "13-survey-first")]
     [InlineData("plan", "construction", "13-readonly")]
     [InlineData("verify", "association", "13-readonly")]
     [InlineData("plan", "goodshepherd20", "13")]

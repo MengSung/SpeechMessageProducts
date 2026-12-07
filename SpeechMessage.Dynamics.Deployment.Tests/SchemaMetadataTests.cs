@@ -5,6 +5,7 @@
  * 測試依賴：MetadataService只允許固定metadata messages、組織languagecode與指定metadata表；業務資料／設定本文／任何資料寫入都拒絕。
  * 故障注入：錯回應、空／重複metadata ID、重複名稱、別組織、空續頁、跨頁重複ID、原SDK故障與caller取消。
  * 相容與斷言：379目標多型lookup完整保留而4097拒絕；內建publisher空prefix保留正式身份；5001筆filter完整分頁且不改Core業務5000限制。
+ * 問卷門檻只於核定表欄投影完整整數區間，偏移任一界限使結構規劃判定不相容。
  * 隔離與回收：兩個server組織ID千次並行只回自己的scope，來源mutation不能改已回snapshot；百快照弱參照全部死亡，SDK替身持續存活。
  * 資源生命週期：每案只用合成SDK與記憶體metadata，沒有真連線／token／timer；readonly SDK回應屬性只由測試反射建立，不能搬到產品當setter。
  * 維護要求：新增只讀metadata類別時，同步擴充固定白名單及獨立錯誤樣本；不以metadata匯出成功推論VM隔離、備份或寫入驗收。
@@ -114,6 +115,57 @@ public sealed class SchemaMetadataTests
         Assert.Equal(379, SchemaMetadata.Read(service, default).Entities.Single(entity => entity.LogicalName == "account").Fields.Single().Targets.Count);
         lookup.Targets = Enumerable.Range(0, 4097).Select(index => "synthetic" + index.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToArray();
         Assert.Throws<InvalidDataException>(() => SchemaMetadata.Read(service, default));
+    }
+
+    /// <summary>
+    /// 由合成 SDK 讀取問卷門檻完整上下限，確保規劃核對能拒絕任一界限漂移。
+    /// 另一表的同名欄維持既有投影，避免改變其他表的歷史指紋。
+    /// </summary>
+    [Theory]
+    [InlineData(5, int.MaxValue, true)]
+    [InlineData(4, int.MaxValue, false)]
+    [InlineData(5, int.MaxValue - 1, false)]
+    public void Read_SurveyMinimumResponses_PreservesExactG5Range(int minimum, int maximum, bool matches)
+    {
+        var definition = SchemaFiles.LoadG5ProductPhase(DeploymentCli.FindRepositoryRoot());
+        var planned = definition.Entities.Single(entity => entity.LogicalName == "new_survey")
+            .Fields.Single(field => field.LogicalName == "new_minimumresponses");
+        var service = new MetadataService { OrganizationName = "goodshepherd20" };
+        var survey = MetadataService.BaseEntity("new_survey", "new_name");
+        var other = MetadataService.BaseEntity("new_surveyanswer", "new_name");
+        AddRange(survey);
+        AddRange(other);
+        service.Entities.AddRange([survey, other]);
+
+        var target = OrganizationCatalog.LoadDefault().GetTest("goodshepherd20");
+        var snapshot = SchemaMetadata.Read(service, target, default);
+        var projected = ReadRange("new_survey");
+        Assert.Equal(minimum, projected.Minimum);
+        Assert.Equal(maximum, projected.Maximum);
+        Assert.Equal(matches, SchemaPlanner.Matches(planned, projected, requireAudit: true));
+        var unrelated = ReadRange("new_surveyanswer");
+        Assert.Null(unrelated.Minimum);
+        Assert.Null(unrelated.Maximum);
+        Assert.Equal(0, service.Writes);
+
+        void AddRange(EntityMetadata entity)
+        {
+            var field = new IntegerAttributeMetadata
+            {
+                MetadataId = Guid.NewGuid(),
+                LogicalName = "new_minimumresponses",
+                MinValue = minimum,
+                MaxValue = maximum,
+                IsSecured = false,
+                IsAuditEnabled = new BooleanManagedProperty(true),
+                RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.None)
+            };
+            MetadataService.SetResponse(field, "IsManaged", false);
+            MetadataService.SetResponse(entity, "Attributes", new AttributeMetadata[] { field });
+        }
+
+        SchemaFieldState ReadRange(string entity) => snapshot.Entities.Single(row => row.LogicalName == entity)
+            .Fields.Single(field => field.LogicalName == "new_minimumresponses");
     }
 
     /// <summary>內建publisher可能沒有自訂prefix，完整唯讀匯出須保留正式ID而非拒絕或刪除；本產品仍只能使用new前綴。</summary>

@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "G3-0 已合併。G4 七表首批定向 107／107，執行同版全方案守門，再持鎖比對前檔、當次只新增計畫及已發布欄鍵。",
+  "nextAction": "G4 七表已發布且具名實機驗收通過。G5 問卷三表及 47 操作計畫準備完成，進行同版全方案及受限 SDK 驗收。",
   "createdAt": "2026-12-04T01:46:00+08:00",
   "branch": "gs2/lane-c",
   "reviewStatus": "外部雙模型審查因供應商額度不足未完成"

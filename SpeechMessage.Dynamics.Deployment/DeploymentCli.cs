@@ -1034,6 +1034,7 @@ internal static partial class DeploymentCli
         output.WriteLine("          plan/verify --org goodshepherd20 --phase 12-lifecycle");
         output.WriteLine("          apply --org goodshepherd20 --phase 12-lifecycle --plan <file> (requires published phase 11)");
         output.WriteLine("          apply --org goodshepherd20 --phase 12-platform-first --plan <file> --plan-sha256 <hash>");
+        output.WriteLine("          apply --org goodshepherd20 --phase 13-survey-first --plan <file> --plan-sha256 <hash>");
         output.WriteLine("          apply --org <name> --schema <file> --plan <file>");
         output.WriteLine("          migrate-offering-categories --org <test-name>");
         output.WriteLine("          migrate-offering-categories --org goodshepherdback --backup");

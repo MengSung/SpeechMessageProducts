@@ -1,6 +1,6 @@
 /*
 檔案整體說明
-目的與定位：供 goodshepherd20 第 11 階段驗收及 G4 平台套用，比較建立新表時的原生結構增量。
+目的與定位：供 goodshepherd20 第 11、12 與 13 階段，比較建立新表時的原生結構增量。
 主要功能與流程：使用正式表回應及同輪讀回的物件型別碼，逐一核對七個多型查閱、八個物件型別
 欄位和兩種擁有權的訊息註冊。比對前只從副本移除這些具名增量，其餘結構供外層完整比對。
 參照來自 phase 10 寫前及寫後原件，組織擁有的註冊與原名額表一致，使用者擁有的註冊與原簽核表一致。
@@ -58,6 +58,21 @@ internal static class G4PlatformNativeAdditions
         if (createdTables.Count != 22)
             throw Invalid();
         return NormalizeCore(before, observed, createdTables, G3ProductPhase.IsNewTable, Phase11Ownership, ct);
+    }
+
+    /// <summary>
+    /// 第 13 階段只接受同輪三張正式問卷表及完整原生增量。問卷及具名舉手屬使用者擁有，
+    /// 匿名答案屬組織擁有，分別沿用既有兩種訊息註冊比對。缺收據或取消時不回傳部分投影。
+    /// </summary>
+    internal static SchemaSnapshot NormalizePhase13(SchemaSnapshot before, SchemaSnapshot observed,
+        IReadOnlyCollection<CreatedTable> createdTables, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (createdTables.Count != 3)
+            throw Invalid();
+        return NormalizeCore(before, observed, createdTables,
+            name => name is G5ProductPhase.Survey or G5ProductPhase.Answer or G5ProductPhase.Handraise,
+            name => name == G5ProductPhase.Answer ? "OrganizationOwned" : "UserOwned", ct);
     }
 
     /// <summary>以固定階段範圍驗證同輪正式表與原生增量，將其他差異留給外層驗收。</summary>

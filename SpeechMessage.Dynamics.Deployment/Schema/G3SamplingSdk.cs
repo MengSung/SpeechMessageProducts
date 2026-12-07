@@ -40,7 +40,7 @@ internal static class G3SamplingSdk
     internal static FileStream BorrowEnvironmentLock(string directory, DateTimeOffset now, out TimeSpan remaining,
         string purpose = "DateOnlySampling")
     {
-        if (purpose is not ("DateOnlySampling" or "Phase11Continuation" or "Phase11CalendarSampling" or "Phase12PlatformFirst")) throw Unproven();
+        if (purpose is not ("DateOnlySampling" or "Phase11Continuation" or "Phase11CalendarSampling" or "Phase12PlatformFirst" or "Phase13SurveyFirst")) throw Unproven();
         var path = Path.Combine(directory, EnvironmentLockName);
         SchemaDeploymentCli.EnsureNoLinks(path);
         var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -48,7 +48,12 @@ internal static class G3SamplingSdk
         {
             if (stream.Length is <= 0 or > 256) throw Unproven();
             using var reader = new StreamReader(stream, new UTF8Encoding(false, true), false, 256, leaveOpen: true);
-            var prefix = purpose == "Phase12PlatformFirst" ? "lane=C wp=G4-0 start=" : "lane=C wp=G3-0 start=";
+            var prefix = purpose switch
+            {
+                "Phase12PlatformFirst" => "lane=C wp=G4-0 start=",
+                "Phase13SurveyFirst" => "lane=C wp=G5-0 start=",
+                _ => "lane=C wp=G3-0 start="
+            };
             var suffix = " purpose=" + purpose;
             var line = reader.ReadLine();
             if (line is null || !line.StartsWith(prefix, StringComparison.Ordinal) ||

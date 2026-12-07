@@ -166,9 +166,10 @@ internal static class SchemaMetadata
             || targets.Any(target => string.IsNullOrWhiteSpace(target) || target.Length > 128)
             || targets.Distinct(StringComparer.Ordinal).Count() != targets.Length)
             throw new InvalidDataException("Attribute metadata contains duplicate identities or exceeds its budget.");
-        // 只投影已核定的 G1 第二批金額及 G3 候選人限制；保留其他欄位的既有匯出指紋。
+        // 只投影清單明列的整數上下限，供規劃器逐值核對；其他欄位保留既有匯出指紋。
         var bounded = (entityName == G1SecondBatch.PaymentIntent && field.LogicalName == "new_amount" ||
-            entityName == "new_slotcandidate" && field.LogicalName is "new_rank" or "new_remindcount")
+            entityName == "new_slotcandidate" && field.LogicalName is "new_rank" or "new_remindcount" ||
+            entityName == G5ProductPhase.Survey && field.LogicalName == "new_minimumresponses")
             ? field as IntegerAttributeMetadata : null;
         return new SchemaFieldState(field.MetadataId!.Value, field.LogicalName, type,
             field is StringAttributeMetadata text ? text.MaxLength : field is MemoAttributeMetadata memo ? memo.MaxLength : null,

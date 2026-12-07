@@ -23,7 +23,7 @@
  * G4 的 --phase 12-platform 限三個核定測試組織，--phase 12-lifecycle 限 goodshepherd20。
  * 一般平台套用在讀取計畫或取鎖前拒絕。首次七表須選 12-platform-first、核對計畫雜湊及兩把寫鎖。
  * 完整先行證據、只新增重算及機器共用標記完成才可送出，曾送過要先核對現場。生命週期另有兩值入口。
- * "--phase 13-readonly" 限核定測試複本的唯讀計畫與驗證。
+ * "--phase 13-readonly" 限核定測試複本的唯讀計畫與驗證。13-survey-first 另驗三表固定計畫、兩鎖與送出標記。
  * apply沿用既有OrganizationWriteLock，持有期間重新盤點／驗plan／保存before／新增；唯讀匯出寫到d365/snapshots/組織的唯一操作目錄。
  * smoke與新Lookup稽核補正同持寫鎖；前者先確認已發布結構與Active key、建立及清理自身合成列，後者須原始plan/before且不允許通用metadata更新。
  * 輸出：plan同時提供JSON與可閱讀Markdown；verify有差異為1、key未Active為3、拒絕為2、caller取消為130，只有完整一致才為0。
@@ -102,9 +102,9 @@ internal static class SchemaDeploymentCli
             if (planPath is not null) EnsureNoLinks(planPath);
             if (beforePath is not null) EnsureNoLinks(beforePath);
             EnsureNoLinks(organizationArtifacts);
-            if (phase == G4ProductPhase.PlatformFirstOption)
-                return RunG4PlatformFirst(root, organizationArtifacts, planPath!, args[Array.IndexOf(args, "--plan-sha256") + 1],
-                    target, catalog, connector, output, writeLockTimeout, cancellationToken);
+            if (phase is G4ProductPhase.PlatformFirstOption or G5ProductPhase.FirstOption)
+                return RunFirstAdditions(root, organizationArtifacts, planPath!, args[Array.IndexOf(args, "--plan-sha256") + 1],
+                    target, catalog, connector, output, writeLockTimeout, survey: phase == G5ProductPhase.FirstOption, cancellationToken);
 
             if (phase == G3CalendarContinuationPhase)
                 return RunG3CalendarContinuation(command, root, organizationArtifacts, planPath, args, target, catalog, connector,
@@ -612,40 +612,43 @@ internal static class SchemaDeploymentCli
     /// 以本機同一份計畫的語意雜湊及固定組織核對首批。正式讀寫只用兩把鎖內的一個同步租約，
     /// 遇到中斷保留機器目錄的首次意圖供獨立讀回。已結束的 SDK 及鎖不會由回執持有。
     /// </summary>
-    private static int RunG4PlatformFirst(string root, string organizationArtifacts, string planPath, string approvedHash,
+    private static int RunFirstAdditions(string root, string organizationArtifacts, string planPath, string approvedHash,
         OrganizationDefinition target, OrganizationCatalog catalog, IOrganizationConnector connector, TextWriter output,
-        TimeSpan? lockTimeout, CancellationToken ct)
+        TimeSpan? lockTimeout, bool survey, CancellationToken ct)
     {
         var plan = SchemaFiles.ReadPlan(planPath);
         if (plan.Organization != target.Name || plan.Sha256 != approvedHash ||
-            plan.Sha256 != SchemaFiles.HashValue(plan with { Sha256 = "" }) || plan.Operations.Count != 127)
+            plan.Sha256 != SchemaFiles.HashValue(plan with { Sha256 = "" }) || plan.Operations.Count != (survey ? 47 : 127))
         {
-            output.WriteLine("G4 platform apply requires the exact reviewed 127-operation plan.");
+            output.WriteLine(survey ? "G5 survey apply requires the exact reviewed 47-operation plan." :
+                "G4 platform apply requires the exact reviewed 127-operation plan.");
             return 2;
         }
 
-        var definition = SchemaFiles.LoadG4PlatformPhase(root, target.Name);
+        var definition = survey ? SchemaFiles.LoadG5ProductPhase(root) : SchemaFiles.LoadG4PlatformPhase(root, target.Name);
         var shared = DeploymentCli.GetSharedOrganizationLockDirectory();
         var lockDirectory = Path.Combine(Path.GetDirectoryName(shared)!, "locks");
         using var environmentLock = G3SamplingSdk.BorrowEnvironmentLock(lockDirectory, DateTimeOffset.UtcNow,
-            out var remaining, purpose: "Phase12PlatformFirst");
+            out var remaining, purpose: survey ? "Phase13SurveyFirst" : "Phase12PlatformFirst");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(remaining);
         var token = deadline.Token;
         using var writeLock = OrganizationWriteLock.Acquire(organizationArtifacts, lockTimeout ?? TimeSpan.FromMinutes(5), shared, token);
-        var journal = Path.Combine(shared, "g4-phase12-platform-first-goodshepherd20");
+        var journal = Path.Combine(shared, survey ? "g5-phase13-survey-first-goodshepherd20" : "g4-phase12-platform-first-goodshepherd20");
         EnsureNoLinks(journal);
         if (File.Exists(Path.Combine(journal, "in-flight.json")))
-            throw new InvalidDataException("A G4 platform send marker already exists. Reconcile published metadata before any recovery.");
+            throw new InvalidDataException("A first-additions send marker already exists. Reconcile published metadata before any recovery.");
 
         using var lease = connector.Connect(target.Name);
         ProductionGuard.VerifyServer(lease.Service, target, token);
         var destination = DeploymentCli.CreateOperationDirectory(organizationArtifacts);
         var engine = new SchemaDeploymentEngine(lease.Service, destination, TimeProvider.System, target, catalog);
-        var result = engine.ApplyPlatform(plan, definition, token, journal);
+        var result = survey ? engine.ApplySurvey(plan, definition, token, journal)
+            : engine.ApplyPlatform(plan, definition, token, journal);
         if (result.Operations.Count != 0 || result.Ui is not { Changes: 0 }) return 1;
         if (result.PendingKeys.Count != 0) return 3;
-        output.WriteLine("G4 platform first additions were published and verified.");
+        output.WriteLine(survey ? "G5 survey first additions were published and verified." :
+            "G4 platform first additions were published and verified.");
         return 0;
     }
 
@@ -671,12 +674,12 @@ internal static class SchemaDeploymentCli
             else if (value is G1SecondBatch.Option or G1SecondBatch.TrialStageOption or G1BindingInvitePhase.Option or
                 F12ReservationSchema.Option or
                 G2KeyColumnPhase.Option or G2ProductPhase.Option or G3ProductPhase.Option or G3ProductPhase.ReadOnlyOption or
-                G4ProductPhase.PlatformScope or G4ProductPhase.PlatformFirstOption or G4ProductPhase.LifecycleScope or G5ProductPhase.ReadOnlyOption or
+                G4ProductPhase.PlatformScope or G4ProductPhase.PlatformFirstOption or G4ProductPhase.LifecycleScope or G5ProductPhase.ReadOnlyOption or G5ProductPhase.FirstOption or
                 G3SamplingPhase or G3SamplingRecovery.Phase or G3CalendarSamplingExecution.Phase or G3CalendarContinuationPhase) phase = value;
             else return false;
         }
         if (!string.Equals(organization, expectedOrganization, StringComparison.Ordinal)) return false;
-        if (phase == G4ProductPhase.PlatformFirstOption)
+        if (phase is G4ProductPhase.PlatformFirstOption or G5ProductPhase.FirstOption)
             return expectedOrganization == "goodshepherd20" && schema is null && before is null && plan is not null &&
                 command == "apply" && approvedHash is { Length: 64 } && approvedHash.All(char.IsAsciiHexDigitUpper);
         if (phase == G3CalendarContinuationPhase)

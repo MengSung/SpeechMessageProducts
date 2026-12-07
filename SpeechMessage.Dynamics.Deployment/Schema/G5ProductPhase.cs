@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：限定 GS2 G5-0 問卷資料結構的唯讀規劃及匿名邊界。
 主要功能與流程：載入固定的三張新表、三個檢視及替代鍵。規劃前核對同一測試複本、
-G3／G4 前置和完整匿名資料欄位；首批只新增計畫另限三表皆未存在、三把鍵及三份新檢視。
+G3／G4 前置和完整匿名資料欄位。只接受已驗平台欄位的原生多型參照。首批只新增計畫另限三表皆未存在、三把鍵及三份新檢視。
 使用邊界與維護：只接收命令內脫離 SDK 的有界中繼資料。不得反查會友、寫入問卷、
 重播業務資料，或讓標準階段入口繞過核身。本檔沒有連線、識別令牌、快取、任務或
 需釋放資源。錯誤、漂移、匿名欄外溢或前期未完成都在規劃前停止。
@@ -20,6 +20,9 @@ internal static class G5ProductPhase
     internal const string Option = "13";
     /// <summary>限用同一測試複本的 plan／verify。</summary>
     internal const string ReadOnlyOption = "13-readonly";
+
+    /// <summary>資料環境線以專屬首批方式套用三表，其他路徑維持僅供規劃或讀回。</summary>
+    internal const string FirstOption = "13-survey-first";
     /// <summary>本清單中每個欄位的固定階段，原一般 schema 最高版本保持不變。</summary>
     internal const int Number = 13;
     /// <summary>沒有加入任何普通組織路由的專屬檢視分組。</summary>
@@ -30,6 +33,9 @@ internal static class G5ProductPhase
     internal const string Survey = "new_survey";
     /// <summary>具名舉手只保留此表中的教會、問卷及會友指派。</summary>
     internal const string Handraise = "new_surveyhandraise";
+
+    /// <summary>問卷結構首批只認核定的三張表。不可由呼叫端擴充。</summary>
+    internal static bool IsSurveyTable(string logicalName) => logicalName is Survey or Answer or Handraise;
 
     private static readonly string[] AnswerFields =
         ["new_name", "new_surveyid", "new_responsetoken", "new_weekkey", "new_groupbucket", "new_answers"];
@@ -108,7 +114,7 @@ internal static class G5ProductPhase
             throw new InvalidDataException("G5 survey or handraise scope would break the privacy boundary.");
     }
 
-    /// <summary>檢查固定複本、上一階段與已發布匿名表的純值；其他資料表不得持有匿名答案的反向索引。</summary>
+    /// <summary>檢查固定複本、上一階段與已發布匿名表。反向參照限同一複本七個既有 D365 系統欄。</summary>
     internal static void RequireBaseline(SchemaSnapshot snapshot)
     {
         G3ProductPhase.RequireBaseline(snapshot);
@@ -121,13 +127,12 @@ internal static class G5ProductPhase
             lifecycle is null || !lifecycle.Options.Contains(100000007) || !lifecycle.Options.Contains(100000008))
             throw new InvalidDataException("G5 requires the G3 and G4 structure and Active G4 keys.");
 
-        if (snapshot.Entities.Where(entity => entity.LogicalName != Answer)
-            .SelectMany(entity => entity.Fields).Any(field =>
-                field.Targets.Contains(Answer, StringComparer.Ordinal) ||
-                field.LogicalName == "new_responsetoken"))
+        var answer = snapshot.Entities.SingleOrDefault(entity => entity.LogicalName == Answer);
+        if (snapshot.Entities.Where(entity => entity.LogicalName != Answer).Any(entity =>
+            entity.Fields.Any(field => field.LogicalName == "new_responsetoken" ||
+                field.Targets.Contains(Answer, StringComparer.Ordinal) && (answer is null || !IsNativeInboundLookup(entity, field)))))
             throw new InvalidDataException("A different table can link to an anonymous survey answer.");
 
-        var answer = snapshot.Entities.SingleOrDefault(entity => entity.LogicalName == Answer);
         if (answer is null) return;
 
         var allowed = AnswerFields.ToHashSet(StringComparer.Ordinal);
@@ -142,6 +147,31 @@ internal static class G5ProductPhase
         }
         if (answer.Keys.Any(key => key.LogicalName != "new_ak_surveyanswer"))
             throw new InvalidDataException("Published survey answers have an unexpected lookup key.");
+    }
+
+    /// <summary>
+    /// 只接受 goodshepherd20 已驗的正式平台欄 ID，以及同時指向既有 UserOwned、OrganizationOwned 同級表的多型形狀。
+    /// 套用端仍須以寫前對照、正式建表回應及雙端完整關聯證明當輪只追加核定三表。
+    /// </summary>
+    private static bool IsNativeInboundLookup(SchemaEntityState entity, SchemaFieldState field)
+    {
+        var (id, required, audited) = (entity.LogicalName, field.LogicalName) switch
+        {
+            ("asyncoperation", "regardingobjectid") => ("77987666-ceff-4d2a-91ef-87104bd0e8d7", "None", true),
+            ("bulkdeletefailure", "regardingobjectid") => ("4861c672-77ae-4614-9d14-070d0d36ea44", "None", true),
+            ("mailboxtrackingfolder", "regardingobjectid") => ("10735212-1df3-4f84-9c85-b4bd573c6127", "None", false),
+            ("principalobjectattributeaccess", "objectid") => ("8fcb602f-2bcd-11df-80a6-00137299e1c2", "SystemRequired", true),
+            ("processsession", "regardingobjectid") => ("0f83cda3-08e5-4436-a17f-22f56ab1f3ac", "None", true),
+            ("syncerror", "regardingobjectid") => ("7de5b0cd-8ae5-4142-b605-7edc29d6fb8a", "None", true),
+            ("userentityinstancedata", "objectid") => ("11bcce6f-507c-4b02-afbf-97ec98401788", "SystemRequired", true),
+            _ => (null, null, false)
+        };
+        return id is not null && entity is { Managed: true } && entity.Id != Guid.Empty &&
+            field.Id == new Guid(id) && field.Required == required && field.Audit == audited &&
+            field is { Type: "lookup", Managed: true, Secured: false, Options.Count: 0, Targets.Count: >= 3 and <= 4096 } &&
+            field.Targets.Contains("new_blockeddate", StringComparer.Ordinal) &&
+            field.Targets.Contains("new_channelslot", StringComparer.Ordinal) &&
+            field.Targets.Distinct(StringComparer.Ordinal).Count() == field.Targets.Count;
     }
 
     /// <summary>從 D365 組織擁有的新表內建欄位白名單區別平台維護資料和額外自訂資料。</summary>

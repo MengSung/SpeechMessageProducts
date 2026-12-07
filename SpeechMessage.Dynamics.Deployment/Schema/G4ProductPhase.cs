@@ -139,9 +139,11 @@ internal static class G4ProductPhase
     /// </summary>
     internal static void RequirePlatformExistingUnchanged(SchemaSnapshot before, SchemaSnapshot after,
         IReadOnlyCollection<G4PlatformNativeAdditions.CreatedTable> tables,
-        IReadOnlyDictionary<(int Type, Guid ObjectId), Guid> allowedComponents, CancellationToken ct)
+        IReadOnlyDictionary<(int Type, Guid ObjectId), Guid> allowedComponents, CancellationToken ct, bool survey = false)
     {
-        var normalized = G4PlatformNativeAdditions.Normalize(before, after, tables, ct);
+        var normalized = survey
+            ? G4PlatformNativeAdditions.NormalizePhase13(before, after, tables, ct)
+            : G4PlatformNativeAdditions.Normalize(before, after, tables, ct);
         var priorIds = before.Components.Select(component => component.Id).ToHashSet();
         var roots = normalized.Components.Where(component => component.Type == 1 && component.RootId is null)
             .ToDictionary(component => component.Id, component => component.ObjectId);
@@ -163,7 +165,8 @@ internal static class G4ProductPhase
         }
         var priorShape = normalized with
         {
-            Entities = normalized.Entities.Where(entity => !IsPlatformTable(entity.LogicalName)).ToArray(),
+            Entities = normalized.Entities.Where(entity =>
+                !(survey ? G5ProductPhase.IsSurveyTable(entity.LogicalName) : IsPlatformTable(entity.LogicalName))).ToArray(),
             Components = remainingComponents
         };
         if (SchemaFiles.HashValue(before) != SchemaFiles.HashValue(priorShape))
