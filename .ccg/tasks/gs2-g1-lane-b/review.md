@@ -29,3 +29,5 @@
 2026-12-07 10:00 Asia/Taipei (UTC+08:00)｜01B 的 Register_Approved_MenuSwitchedWithin1Min 具名合成量測 5／5。定向 Release 56／56，含 C-050 到期標記 12／12。合成依原 F9 決定 UTC 與同 Channel 確認時間判定，T01 實機與正式交易讀回待補。外部雙模型審查因供應商額度不足未完成。回執 C:\ProgramData\SpeechMessage\evidence\gs2\G1-7\r1-named-timing-20261207-081630\g1-7-named-timing.trx，SHA-256 848E2144C74C4BE6F94C5754C7F6B62A6913F8DCDF23096429C042AE6980CC3D。
 
 2026-12-07 10:38 Asia/Taipei (UTC+08:00)｜ac21932ad 建置通過，串行 Release 32 組共 15,267 項通過、1 失敗、零略過。五個宮格具名時間案例及兩個 Windows 匯出讀鎖回歸通過。M1 合成重開在第 59 行沿用已取消的 CTS，定向 7／7，已通知線 C GS2-B-R1-M1-HANDOFF-REPLAY-001。此候選等待最新基底全方案守門。回執 C:\ProgramData\SpeechMessage\evidence\gs2\G1-7\r1-named-integration-20261207-101947\summary.json，SHA-256 BBC536DD883BD8D4E8C2230B53387F5E2CA7D73117D21A9F2B271CFBCFFE5CD7。 外部雙模型審查因供應商額度不足未完成。
+
+2026-12-07 11:03 Asia/Taipei (UTC+08:00)｜G1-7 具名一分鐘換宮格五案通過。同版 ab87fed38 Release 建置及 32 組 15,268 項通過，零失敗、零略過。原 M1 被取消的重開案例與 Windows 匯出兩案本輪皆通過。T01、原 F9 同交易與兩個具名 LiveGS2 仍待。 回執 C:\ProgramData\SpeechMessage\evidence\gs2\G1-7\r1-named-integration-retry-20261207-104640\summary.json，SHA-256 763B6C98F2B0F8D53E0E6611C182A14240728E40FCD335E28FCCDDA07F761D74。外部雙模型審查因供應商額度不足未完成。
