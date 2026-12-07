@@ -10,7 +10,7 @@
  * 注入原證據微改、無法解釋的 DateOnly wire、舊操作重跑與完整規劃的當前來源漂移，確認不作誤寫。
  * 實測日期欄另以十六份封存檔驗 39 個 null 補值及 29 個子節點，未知值與其他欄拒絕。
  * 當輪唯讀測試以封存純值驗兩來源與 UI 漂移；異組織的合成連線須立即釋放。
- * 續作命令另驗核准方案位元組變更會在借鎖或連線前停止；本機送出標記不得覆寫，暫存由個案清理。
+ * 續作命令另驗核准方案位元組變更會在借鎖或連線前停止。原件重播核對尚未驗證形狀拒絕進入套用，送出標記不得覆寫。
  * 驗收結束先清回呼及純值再清除本案目錄。正向回歸只證明協議與同形輸入，真實伺服器預設仍須實機證據。
  */
 using System;
@@ -804,6 +804,9 @@ public sealed class G3Phase11DeploymentTests
         var catalog = OrganizationCatalog.LoadDefault();
         SchemaPlanner.ValidateG3ContinuationPlan(plan.MetadataPlan, definition,
             original.Observed.Working.Metadata, catalog);
+        var missingWire = Assert.Throws<InvalidDataException>(() =>
+            G3ProductPhase.RequireContinuationWriteEvidence(plan.MetadataPlan, definition));
+        Assert.Contains("missing server-wire references", missingWire.Message, StringComparison.Ordinal);
         var altered = plan.MetadataPlan with { Operations = Array.Empty<SchemaOperation>(), Sha256 = "" };
         altered = altered with { Sha256 = SchemaFiles.HashValue(altered) };
         Assert.Throws<InvalidDataException>(() => SchemaPlanner.ValidateG3ContinuationPlan(altered, definition,

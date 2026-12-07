@@ -291,8 +291,7 @@ internal static class UiMetadataPublicationGuard
         {
             var field = g3Definition?.Entities.SingleOrDefault(entity => entity.IsNew && entity.LogicalName == addition.Entity)?
                 .Fields.SingleOrDefault(field => field.LogicalName == addition.Name);
-            return field is { Type: "lookup", Target: "contact" } or
-                { Type: "datetime", Behavior: "UserLocal", Format: "DateAndTime" } or { Type: "integer" };
+            return G3ProductPhase.HasServerWireReference(field);
         }
 
         /// <summary>CX-026 僅允許四個核定新欄，保留既有 Contact／邀請完整基準。</summary>

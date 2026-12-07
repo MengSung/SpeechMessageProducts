@@ -6,7 +6,7 @@
  * 22 張新表及 6 份非預設檢視。SchemaPlanner 先核對已知測試複本的 G2 結構，
  * 確保本階段不會替前期新增解決方案、表或查閱目標。輸入只含清單或唯讀純值快照。
  * 使用邊界與維護：結構只能變更本次新表。已有同名表需要寫入或補納入時停下並另行核對，
- * 不能把中斷作業原樣重送。資料列種子另依測試教會與權威資料守門。
+ * 不能把中斷作業原樣重送。已核定樣本續作另在首寫前核對每個欄的服務端參照形狀。資料列種子另有守門。
  * 本檔沒有資料列、憑證、SDK 租約、靜態可變集合或背景作業。規劃失敗即拒絕整份候選。
  * 驗證：以合成快照比對僅新增的操作與正式索引鍵，注入其他組織及缺漏前期結構，
  * 並生成獨立的檢視 XML，避免將離線通過當成已發布或索引已啟用。
@@ -69,6 +69,21 @@ internal static class G3ProductPhase
             operation.Id != Guid.Empty || operation.Kind is not ("CreateEntity" or "CreateAttribute" or "CreateLookup"
                 or "CreateKey" or "IncludeEntity" or "IncludeAttribute" or "IncludeKey")))
             throw new InvalidDataException("G3 phase permits additions only to tables created in the same plan.");
+    }
+
+    /// <summary>只有具正式參照的欄位形狀可使用發布守門的 G3 服務端補值。</summary>
+    internal static bool HasServerWireReference(SchemaField? field) =>
+        field is { Type: "lookup", Target: "contact" } or
+            { Type: "datetime", Behavior: "UserLocal", Format: "DateAndTime" } or { Type: "integer" };
+
+    /// <summary>既知缺參照的計畫在第一筆 D365 新增前停止，避免已建立多筆後才於完整發布比對失敗。</summary>
+    internal static void RequireContinuationWriteEvidence(SchemaPlan plan, SchemaDefinition definition)
+    {
+        if (definition.PhaseScope != Option ||
+            plan.Operations.Where(operation => operation.Kind is "CreateAttribute" or "CreateLookup")
+                .Any(operation => !HasServerWireReference(definition.Entities.Single(entity => entity.LogicalName == operation.Entity)
+                    .Fields.Single(field => field.LogicalName == operation.Name))))
+            throw new InvalidDataException("G3 continuation has missing server-wire references for planned fields. No additions were sent.");
     }
 
     /// <summary>重用已確認的複本與 G2 先行欄守門，另要求 G2 四表及 G3 查閱目標已經存在。</summary>

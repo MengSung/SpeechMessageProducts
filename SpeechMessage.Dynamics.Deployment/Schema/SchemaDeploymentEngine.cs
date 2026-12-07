@@ -18,7 +18,7 @@
  * 所有發布範圍內的既有表保存命令區域純值基準，並在首寫前完整落檔、flush／關閉及SHA讀回驗證；Publish前重驗兩來源及基準；新表尚不存在，不送RetrieveEntity。
  * 同表欄位／雙端關聯／鍵／局部選項只允許寫前SDK請求的完整wire候選加正式回應ID，保留所有舊metadata及新欄成員比較，不將寫後來源改認為核准基準。
  * 本次新鍵只容許Pending／InProgress／Active；本計畫新lookup僅依22:05決策接受固定補值白名單，其他server額外預設保守拒絕，須另行明確核定，不能略過整表或任意新子樹。
- * G3 固定續作先重驗原件、雙來源、方案 UI 與同輪剩餘計畫，再於首個 SDK 新增前建立不可覆寫的送出標記。
+ * G3 固定續作重驗原件、雙來源、方案 UI、同輪剩餘計畫與寫後比較所需參照，再於首寫前保全不可覆寫送出標記。
  * 再讀已發布metadata及key狀態；仍有新增差異拋錯，pending key交CLI回不完整結果。最後核對與發布間仍須由外層維持獨占，SDK不提供原子比較發布。
  * 資源與失敗：SDK由外層lease擁有；本類不Dispose它。同步I/O前後尊重caller取消，不建立背景排程；部分失敗保留before證據與原Exception，不自動刪元件或還原VM。
  * 隔離與限制：所有新ID只能取SDK正式回應，候選與created對照只存活本次apply；metadata備份不是組織資料庫備份，呼叫方法不等於環境獲准寫入。
@@ -196,6 +196,7 @@ internal sealed class SchemaDeploymentEngine
         var plan = remaining.MetadataPlan with { Ui = uiPlan, Sha256 = "" };
         plan = plan with { Sha256 = SchemaFiles.HashValue(plan) };
         SchemaPlanner.ValidateG3ContinuationPlan(plan, definition, before, catalog);
+        G3ProductPhase.RequireContinuationWriteEvidence(plan, definition);
         return ApplyCore(plan, definition, continuationJournal, cancellationToken);
     }
 
