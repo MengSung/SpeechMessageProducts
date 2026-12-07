@@ -79,3 +79,11 @@ F12 父訊息在 goodshepherd20 的唯讀登錄核對各零筆；原案、確認
 | 5 彩排腳本 | 11 個步驟都有【手機】或【模擬】標記、甲乙歸屬、預期結果與應收證據。已有當輪資料回收順序和首末資源檢查。 | 在受限清冊填寫核定代碼、原案與測試身分，手機依第二輪排程（R2-C-016、017）。 |
 
 整合版的 M2 第一輪模擬為「待判定」。實機備料維持待補，兩份平台對帳仍由 CX-037 原單追蹤。[彩排腳本](GS2-M2-彩排腳本.md) · [UI 匯出回執](<C:/ProgramData/SpeechMessage/evidence/gs2/M2/g1-closeout-audit-20261207-074912/ui-export-receipt.json>) · [站台前置回執](<C:/ProgramData/SpeechMessage/evidence/gs2/M2/g1-closeout-audit-20261207-074912/test-station-preflight.json>) · [F12 登錄清冊](<C:/ProgramData/SpeechMessage/evidence/gs2/M2/f12-component-inventory-20261207-105257/component-inventory.json>)
+
+## CX-007 現站預檢與 M2 首寫前置
+
+2026-12-07 14:14 Asia/Taipei (UTC+08:00)｜依線 B 的 GS2-B-CX007-DEPLOYED-PREFLIGHT-001 複驗兩份回執。2026-12-07 13:14 台北時間，GoodShepherd2Test 的公開存活與就緒各回 HTTP 200。部署登錄 `dac8643a46b1e2977545e6d0617a839535a639c1` 為整合遠端 `a74d034feed471eca5c1bb27d09adeb880989724` 的祖先，兩份探測來源及修正後的 F4 額度與啟用呼叫已有版控核對。現站證據可供 M2 §6 第 1 項的部署比對。當輪站內版號、公開組態指紋、worker 身分與有效權限仍待原站回執。線 B 的 g201／T01 清冊用於 CX-007 宮格窗口，M2 甲乙仍依 R2-C-018 核對 g001–g049 全期歷史後選碼。[健康預檢](<C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/cx007-existing-site-preflight-20261207-131401/preflight.json>) · [版控來源核對](<C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/cx007-existing-site-preflight-20261207-131401/source-correction.json>)
+
+線 C 後續實機依 GS2-C-R1-INTEGRATION-UNTRACKED-002 暫停。M2 正式回合待同輪 UI 匯出與前版部署包指紋、維運備份與驗證回執、F12 正式父交易，以及 F11、Hangfire、LINE 和 D365 逐項基線。G1 三包結案與 M2 模擬提交已在本次整合歷史。
+
+此輪重新執行 M2 資源比較器，18／18 通過。相同計數仍須驗同一 worker、部署及 Channel，且每項當輪清冊主鍵均須查無殘留。本機測試回執 SHA-256 `0CD4F2E27D9E41B1B23034755E1A953EB3574A210AE2397A87FF0EC70FC5EF4C`。[基線測試回執](<C:/ProgramData/SpeechMessage/evidence/gs2/M2/cx007-readback-20261207-141641/m2-baseline.log>)
