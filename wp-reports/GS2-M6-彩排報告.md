@@ -23,3 +23,7 @@ L2、L3、同版 M2–M5 與完整資源清場尚待。90 仍留原彩排狀態�
 ## 二十教會壓力回合複驗
 
 2026-12-06 19:51 Asia/Taipei (UTC+08:00)｜隔離 4d89dfc8d 的 TwentyChurchesConcurrentTests Release 四項重跑全過。核對二十教會的跨教會隔離、資源回基線、每小時宮格上限及無效輸入封鎖。合成回執 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/m6-stress-repeat-20261206/verification.json，SHA-256 B14A042ECA02DD70734D61858A34C29590F1EC52F6487EB26AFA89CD034AB5C3。正式 G5 合併、D365、LINE 及 M6 完整腳本仍待。
+
+2026-12-07 11:57 Asia/Taipei (UTC+08:00)｜線 C 在 ad3804398 重跑二十合成教會的壓力四案，含隔離、資源排空、宮格預算與輸入拒絕，載於與 M3、M5 共用的 Web 定向 37／37。L2／L3、原回合逐鍵回收及 M2–M5 同輪重播仍依腳本等待同版正式前置。 回執 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/offline-port-exact-ad3804398-20261207-115332/focused-scenarios.json，SHA-256 54082007C2DDCD2070F1CBD729EAA14746205DE45C992AAD32E77AF0386D87D1。
+
+2026-12-07 12:04 Asia/Taipei (UTC+08:00)｜同一候選 ad3804398 再以 Gs2StressOffline 串行五輪，每輪五項，25／25，零失敗或略過。每輪含二十教會隔離、資源排空、宮格上限、輸入拒絕與三席課程原意圖及回補。五份獨立 TRX 摘要 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/offline-port-exact-ad3804398-20261207-115332/m6-stress-five-laps.json，SHA-256 12EE45ADFEC91DD7093D179F664E0449BB519FA9DEA3DAD56D9741830AC8C846。

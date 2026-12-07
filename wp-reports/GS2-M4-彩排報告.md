@@ -29,3 +29,5 @@ CR-A-011 先以同教會原申請、原 F9 版次及場次取得合成交易回�
 2026-12-07 11:07 Asia/Taipei (UTC+08:00)｜已核對線 A 交接 GS2-A-R1-M4-APPROVAL-TIMEOUT-006 的原件 SHA-256 D88A105F76C0C45D5A5C5761C160E7C690ACAEF0EE7C3C3DB40DFC4A56F21407。線 C 接入 M4 步驟 10 作為具名驗收輸入，依原 F9 建立／發布 UTC 推進 24、48、72 小時，逐次核對提前、雙 worker 重送、回覆遺失、結案／換版、撤權、甲乙隔離和排空。三個門檻均須保持待決且額度帳無扣除。場地提醒與請假核心的離線結果已留在原回執。當前 LeaveRequestService 保存原案意圖，但本次尚無同案經 F4 權威排程及 F9 執行的時間軸，列步驟 10 待驗。
 
 原件 C:/ProgramData/SpeechMessage/evidence/gs2/M4/lane-a-step10-20261207/approval-timeout-vectors.md。
+
+2026-12-07 11:57 Asia/Taipei (UTC+08:00)｜線 C 在 ad3804398 重跑場地、排班候選及請假核心，net48 與 net10.0 各 35／35，含線 B 合併的同一原已核准請假封鎖與跨教會擋除。線 A 交付的 24／48／72 小時向量已加入步驟 10，尚缺 F4／F9 橫跨三門檻的同案時間軸。 回執 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/offline-port-exact-ad3804398-20261207-115332/focused-scenarios.json，SHA-256 54082007C2DDCD2070F1CBD729EAA14746205DE45C992AAD32E77AF0386D87D1。

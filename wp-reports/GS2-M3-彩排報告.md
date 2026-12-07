@@ -57,3 +57,5 @@ G2-6 仍在線 A 整合窗口。正式模擬回合從該包推送後的整合版
 目前無 M3 模擬阻擋缺陷。90 M3 維持「待判定」。報名與付款、課程名額、邀請、出席、奉獻及租戶隔離均是合成資料證據，未讀同輪正式 F12 清冊，未載真實測試會友，未執行 F4/F5 實際排程／推播、實機資料逐鍵回收或真沙箱付款。上述外部條件、資源首末基線和使用者判定留第二輪；不可將本段當成 M3 手機或全流程實機驗收。
 
 測試站同版部署回執 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/m3-site-20261206-211403/verification.json，SHA-256 E426CDAB97B783C131DD970E27B4E0895318D7698BCA5A3AB708C281387E24B9。部署程序 SHA-256 96DE5AC20B455C410DE5DF838BC18303D20191FD56C213143D7B5D304BD7A575。
+
+2026-12-07 11:57 Asia/Taipei (UTC+08:00)｜線 C 在 ad3804398 同版重跑具名本機案例，涵蓋報到與週報、關懷與祝福、三席課程競爭及回補。與 M5、M6 共用的 Web 定向為 37／37。奉獻原單與核銷報表由 Core 另驗 17／17，m3-offering-net10.trx SHA-256 2D3CB7E77D87C240986CE939FA1A9274296C644A4B1B44B865C550DF5EAE84F9，和 Web 回執同目錄。各案例使用隔離資料，未視為一次有前後正式基線的階段彩排。 回執 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/offline-port-exact-ad3804398-20261207-115332/focused-scenarios.json，SHA-256 54082007C2DDCD2070F1CBD729EAA14746205DE45C992AAD32E77AF0386D87D1。

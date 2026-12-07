@@ -18,3 +18,5 @@ G4 結構發布、T01、帳本持久原子性、測試站操作及同回合真�
 ## 暫定
 
 銀行結果未知沿同一訂單查詢，待權威證據才入帳與發票。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-07 11:57 Asia/Taipei (UTC+08:00)｜線 C 在 ad3804398 重跑教會額度及營運儀表板，Core net48／net10.0 各 39／39，與 M3、M6 共用的 Web 定向 37／37，前端取消、恢復及資料拒絕 Node 6／6。適用於步驟 8 同源餘額、隔離、狀態與回復的本機證據。D1–D12 同帳期、正式發票、沙箱及實機資源仍待。 回執 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/offline-port-exact-ad3804398-20261207-115332/focused-scenarios.json，SHA-256 54082007C2DDCD2070F1CBD729EAA14746205DE45C992AAD32E77AF0386D87D1。
