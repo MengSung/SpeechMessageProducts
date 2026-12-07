@@ -5,10 +5,11 @@
   "complexity": "L",
   "risk": "high",
   "domain": "backend",
-  "currentPhase": "implementation",
-  "nextAction": "G1-7 續接原 F9、原邀請權威交易及守門。G1-9 依 04 §4 補同輪 T01。G2-1 續作出席資料端、代登、代禱及經文種子。",
+  "currentPhase": "review",
+  "nextAction": "G1 四包已整合，依 05 §2 保留 G1-9 的 04 §4 同輪六項、CX-007 原站程序 SQL 權限與三鎖、原權威交易及具名實機。第一輪整線續核線 C phase 11／12 已發布回執，再更新 G3-1、G3-3、G4-5 的結案狀態。",
   "createdAt": "2026-12-04T01:39:09+08:00",
   "branch": "gs2/lane-b",
   "trellisTask": ".trellis/tasks/12-04-12-04-gs2-g1-lane-b",
-  "r1Cx026Handoff": "2026-12-06 14:55 Asia/Taipei (UTC+08:00)｜已核對 GS2-C-R1-CX026-READBACK-001。14:40 已發布 SDK 讀回 Contact 綁定欄與單欄 Active 鍵、邀請原 Channel Lookup／原作業／主體摘要、一衍生欄及雙端關聯。兩來源等值，phase verify 皆 0，只新增 1／1；原 apply 回 1 後未重試。回執 SHA-256 DEEFB185CE76F6136162DCB39F1D44872D587FFFF82627333449A5AE22C167D1。此證據供 CX-024 交易接線。 G1-7 候選 c9f99157e 已重基至 625db8770，含原 Flex 導向已驗 LIFF 明選及專用原卡／人工決定入口。新增首次無 Contact 的原邀請定位，以唯一雜湊讀原教會、原 Channel 與列版本，同租約核對現行配發。雙教會共用同 Channel 並行、舊列、錯配發、重複、取消與釋放已通過；引入定位後定向 89／89（重基前 8a32af9c0）。持久發碼與兌換、同作業四項交易及 F9 同案提交仍待接線。 線 C 14:52 已在 GoodShepherd2Test 受控部署 625db8770，CX-033 三個公開欄位及 Readiness 200 已讀回，原 IIS 與 profile 保全。回執 SHA-256 976D73600DF8392D7E36769FED5041A05539B951E1FB387F5C5D4FC69E292A2D。CX-007 仍待原站程序 SQL 寫入權限、同輪三鎖與單張探測。"
+  "r1Cx026Handoff": "2026-12-06 14:55 Asia/Taipei (UTC+08:00)｜已核對 GS2-C-R1-CX026-READBACK-001。14:40 已發布 SDK 讀回 Contact 綁定欄與單欄 Active 鍵、邀請原 Channel Lookup／原作業／主體摘要、一衍生欄及雙端關聯。兩來源等值，phase verify 皆 0，只新增 1／1；原 apply 回 1 後未重試。回執 SHA-256 DEEFB185CE76F6136162DCB39F1D44872D587FFFF82627333449A5AE22C167D1。此證據供 CX-024 交易接線。 G1-7 候選 c9f99157e 已重基至 625db8770，含原 Flex 導向已驗 LIFF 明選及專用原卡／人工決定入口。新增首次無 Contact 的原邀請定位，以唯一雜湊讀原教會、原 Channel 與列版本，同租約核對現行配發。雙教會共用同 Channel 並行、舊列、錯配發、重複、取消與釋放已通過；引入定位後定向 89／89（重基前 8a32af9c0）。持久發碼與兌換、同作業四項交易及 F9 同案提交仍待接線。 線 C 14:52 已在 GoodShepherd2Test 受控部署 625db8770，CX-033 三個公開欄位及 Readiness 200 已讀回，原 IIS 與 profile 保全。回執 SHA-256 976D73600DF8392D7E36769FED5041A05539B951E1FB387F5C5D4FC69E292A2D。CX-007 仍待原站程序 SQL 寫入權限、同輪三鎖與單張探測。",
+  "r1G1Integration": "2026-12-07 07:59 Asia/Taipei (UTC+08:00)｜遠端讀回 G1-4 7ee422718、G1-6 38cd757e4、G1-7 9b2be595f、G1-9 3d3af6bdf 的提交、報告、90 及進度資料。線 C 已發布 phase 9-trial-stage／10 verify 均回 0。G1-9 維持自動測試通過（實機待補）。外部雙模型審查因供應商額度不足未完成。"
 }
