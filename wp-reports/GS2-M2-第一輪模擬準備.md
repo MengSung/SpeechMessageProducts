@@ -31,3 +31,5 @@
 | 彩排腳本 | 已合併腳本與第一輪模擬報告。 | 由當輪具名證據填寫甲乙、時間、備料與清理前後計數。 |
 
 回執 SHA-256 為 8EB285BC2F8AF939DDD73F9AA70D33557DCA24E6D4472DFC3DC9ED92E85C2A40。[03 §6 預檢原件](<C:/ProgramData/SpeechMessage/evidence/gs2/M2/lane-c-section6-preflight-20261207-1437/section6-preflight.json>)
+
+2026-12-07 14:48 Asia/Taipei (UTC+08:00)｜F12 與 M2 回收重驗。部署 73／73、Web 17／17，零失敗、零略過，涵蓋同 Channel 甲乙逐鍵精確清理、F12 父動作傳輸及正式確認的合成測試。歷史回放首次誤用能力摘要而遭 SHA-256 守門拒絕，改用釘選的完整註冊原件後通過。goodshepherd20 最後封存盤點的七類元件各查五個父訊息與一個舊別名，42 個計數皆為零，執行權限及同步交易的實機證據仍待補。回執 SHA-256 BBB53497900D1C92F4A090B03E9399507221ADAA649085AA3151189924EC429B。[F12 與回收重驗](<C:/ProgramData/SpeechMessage/evidence/gs2/M2/f12-and-cleanup-recheck-20261207-1445/m2-f12-replay.json>)
