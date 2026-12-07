@@ -11,6 +11,7 @@
  * 刻意不分享 Delete；只觀察本案 MoveDirectory 的真實例外，以 TCS 證明發布已受阻，
  * 不偽造 HResult、不查詢其他程序。驗證短暫鎖釋放、持鎖到期、原 caller 取消，
  * 以及等待中不公開部分正式圖片、全程持有 lease、原 IOException／取消不被清理蓋掉。
+ * 持續鎖定案例的準備階段設限與搬移結果分開等候，原 token 由測試清理時取消。
  * 每案 finally 取消並 await 發布、關閉讀取 handle；Dispose 解除例外觀察訂閱，
  * 重送回收固定 staging，獨占重開所有檔案確認產品 handle 已排空。
  * 使用邊界與維護：測試 fixture 是目錄及所有輸入 stream 的唯一 owner，Dispose
@@ -143,7 +144,8 @@ public sealed class LessonQrPublicationTests
     /// <summary>
     /// 真實讀取鎖持續到固定等待到期時，必須失敗且回傳第一次 Move 的同一 IOException。
     /// 清理也受鎖時不得蓋掉原例外；只保留一組固定 staging、不提交，解鎖後重送完整回收。
-    /// 移除期限、改丟 TimeoutException 或回傳最後一次 I/O 例外都會使此測試失敗。
+    /// 測試先等待真實受阻訊號，再為結果斷言設限。caller token 只由 finally 取消並排空，
+    /// 準備檔案的時間不會介入產品搬移期限。改丟逾時或最後一次 I/O 例外都會失敗。
     /// </summary>
     [Fact]
     public async Task Publication_PersistentWindowsRenameLock_PreservesOriginalIoAndRecoversOnRetry()
@@ -155,14 +157,14 @@ public sealed class LessonQrPublicationTests
         var staging = Path.Combine(parent, ".staging-v1-31");
         using var blocker = new WindowsRenameLockStream(staging, images[0].Descriptor.FieldName + ".png");
         images[^1] = new(images[^1].Descriptor, blocker);
-        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var cancellation = new CancellationTokenSource();
         var operation = fixture.Publish(images, cancellation.Token);
         try
         {
-            var original = await blocker.Blocked.WaitAsync(TimeSpan.FromSeconds(5));
+            var original = await blocker.Blocked.WaitAsync(TimeSpan.FromSeconds(30));
             AssertWindowsRenameError(original);
             _output.WriteLine($"Observed real blocked MoveDirectory: HResult=0x{original.HResult:X8}.");
-            var error = await Assert.ThrowsAsync<IOException>(() => operation);
+            var error = await Assert.ThrowsAsync<IOException>(() => operation.WaitAsync(TimeSpan.FromSeconds(5)));
             Assert.Same(original, error);
             Assert.InRange(blocker.BlockedElapsed.TotalMilliseconds, 800, 3000);
             Assert.True(blocker.MoveFailures > 1);
