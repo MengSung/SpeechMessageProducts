@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "review",
-  "nextAction": "G3-4、G3-2 程式已推送，結案待 phase 11 已發布必要欄鍵。G4 候選續驗並等待 M4，G5-2 維持準備清單。外部雙模型審查因供應商額度不足未完成。",
+  "nextAction": "核對線 C phase 11／12 發布與 M4／M5 模擬、G5-0 交接及分表唯讀筆數，再依序完成第一輪。外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-06T18:37:02+08:00",
   "branch": "gs2/lane-a"
 }

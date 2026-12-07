@@ -7,7 +7,7 @@
 window.GS2_PROGRESS = window.GS2_PROGRESS || {};
 window.GS2_PROGRESS.A = {
   lane: 'A',
-  lastUpdated: '2026-12-07T11:57+08:00',
+  lastUpdated: '2026-12-07T12:30+08:00',
   packages: {
     '開工': { status: '完成（自動測試通過）', started: '補記 2026-12-04 23:15 Asia/Taipei (UTC+08:00)（原開工時間未記錄）', finished: '補記 2026-12-04 23:15 Asia/Taipei (UTC+08:00)（原完成時間未記錄）', commit: '25aa562383fec1905d50cb86094c66ecf8cc5874', pending: '', report: '' },
     'G1-0a': { status: '完成（測試環境實機）', started: '2026-12-03 19:09 Asia/Taipei (UTC+08:00)', finished: '2026-12-04 00:34 Asia/Taipei (UTC+08:00)', commit: 'd0b86159174ee8c5f0301321c2252902a9651fda', pending: '', report: 'wp-reports/GS2-G1-0a-回報.md' },
@@ -19,11 +19,12 @@ window.GS2_PROGRESS.A = {
     'G2-6': { status: '自動測試通過（實機待補）', started: '補記 2026-12-06 18:58 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '2026-12-06 21:08 Asia/Taipei (UTC+08:00)', commit: 'ca138e3472332a6e909a33c6ba5367e4997d5bb9', pending: '2026-12-06 21:08 Asia/Taipei (UTC+08:00)｜Release 全方案 32 組 14977 項通過，LocalDB 零殘留。奉獻原單持久化、財務核銷交易、永豐明示幣別、手機及外部安全審查見 R2-A-018～021。', report: 'wp-reports/GS2-G2-6-奉獻.md' },
     'G3-4': { status: '進行中', started: '補記 2026-12-06 18:58 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: 'ef0a74276f3991df2cab9ccdab4e188f07e99123', pending: '2026-12-07 11:57 Asia/Taipei (UTC+08:00)｜Release 全方案 32 組 15,225 項通過，零失敗、零略過，LocalDB 前後零殘留。11:10 已發布讀回核對後，差勤七表尚未發布，停事表缺教會、Contact、結束日及原因。M4 步驟 7 同案排班離線雙目標各 4／4。見 R2-A-022、024、025。', report: 'wp-reports/GS2-G3-4-同工差勤.md' },
     'G3-2': { status: '進行中', started: '補記 2026-12-06 18:58 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: '774cfbe413632353a9027edeb9565c58f563f31b', pending: '2026-12-07 11:57 Asia/Taipei (UTC+08:00)｜Release 全方案 32 組 15,268 項通過，零失敗、零略過，LocalDB 前後零殘留。11:10 已發布讀回核對後，場地三表與共用行事曆表尚未發布，時格 Active 鍵待讀回。見 R2-A-023～025。', report: 'wp-reports/GS2-G3-2-場地與資源借用.md' },
-    'G4-1': { status: '進行中', started: '補記 2026-12-06 18:58 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: '', pending: '2026-12-07 08:05 Asia/Taipei (UTC+08:00)｜Release 全方案 15,332 項通過，LocalDB 零殘留。候選 d95a8d756，待 phase 12 帳務與 M4；銀行未明示幣別仍維持未知。見 R2-A-026、027、029、030。 外部雙模型審查因供應商額度不足未完成。', report: '' },
-    'G4-2': { status: '進行中', started: '補記 2026-12-06 18:58 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: '', pending: '2026-12-07 08:05 Asia/Taipei (UTC+08:00)｜Release 全方案 15,371 項通過，LocalDB 零殘留。候選 86ba932a1，待順序整合；P/C、保留世代與清理實機待補。見 R2-A-027～030。 外部雙模型審查因供應商額度不足未完成。', report: '' },
-    'G5-2': { status: '進行中', started: '補記 2026-12-06 18:58 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: '', pending: '2026-12-07 08:05 Asia/Taipei (UTC+08:00)｜候選 f773d0d44 的七步準備清單、分工、回復、估時及離線守門已核對。待 M5、G5-0 與 goodshepherd20 篩選後的唯讀測試資料筆數。見 R2-A-031。 外部雙模型審查因供應商額度不足未完成。', report: '' }
+    'G4-1': { status: '進行中', started: '補記 2026-12-06 18:58 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: '', pending: '2026-12-07 12:30 Asia/Taipei (UTC+08:00)｜候選 62afa5286 的 Release 全方案 32 組 15,334 項通過，零失敗及略過，LocalDB 前後 0。重基 cc543ce0c 後帳務與月曆雙目標各 6／6。待 M4 及 phase 12 已發布欄鍵。見 R2-A-026、027、029、030。', report: '' },
+    'G4-2': { status: '進行中', started: '補記 2026-12-06 18:58 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: '', pending: '2026-12-07 12:30 Asia/Taipei (UTC+08:00)｜候選 c9d1fd4b4 的 Release 全方案 32 組 15,373 項通過，零失敗及略過，LocalDB 前後 0。重基 eda455b23 後試用、清理與月曆雙目標各 6／6。待 M4 與原工作包順序整合。見 R2-A-027～030。', report: '' },
+    'G5-2': { status: '進行中', started: '補記 2026-12-06 18:58 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: '', pending: '2026-12-07 12:30 Asia/Taipei (UTC+08:00)｜候選 9240dde67 的準備清單核對 53 項結構，4 項直接教會 Lookup 已讀回。待 M5、G5-0 與 goodshepherd20 業務資料分表筆數，D12 正式操作循原核准條件。見 R2-A-031。', report: '' }
   },
   log: [
+    '2026-12-07 12:30 Asia/Taipei (UTC+08:00)｜G4-1、G4-2 離線全方案與最新基底定向回執已核對，G5-2 準備清單已補教會關聯。',
     '2026-12-07 11:57 Asia/Taipei (UTC+08:00)｜G3-4、G3-2 已推送程式，補列 phase 11 已發布讀回與第一輪結案前置。',
     '2026-12-07 10:00 Asia/Taipei (UTC+08:00)｜G3-2 程式守門通過，結案待必要 D365 讀回。',
     '2026-12-07 08:17 Asia/Taipei (UTC+08:00)｜G3-4 程式守門通過，結案待必要 D365 讀回。',
