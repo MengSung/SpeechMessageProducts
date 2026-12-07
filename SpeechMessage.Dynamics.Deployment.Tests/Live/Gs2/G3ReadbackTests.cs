@@ -10,12 +10,15 @@
  * 唯讀 SDK 驗證需顯式選取 G3-0，由配置擁有者、三分鐘期限及工具自身租約釋放；
  * 不保存連線、個資與測試業務列，也不建立種子、資料列、背景作業或其他資源。
  * 驗證斷言包含合成的錯誤組織、缺前期表、目標表數及只新增操作，避免把離線證據冒稱實機讀回。
+ * 原始前檔以同組織已發布 SDK 讀回的正式表 GUID 和物件型別碼驗原生增量。
  * 續作前檔須重播機器封存的原樣本與正式 ID；只允許該樣本補四欄及核定的查閱衍生欄。
  */
 using System;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
 using SpeechMessage.Dynamics.Deployment.Schema;
 using Xunit;
 using Xunit.Abstractions;
@@ -128,7 +131,19 @@ public sealed class G3ReadbackTests(ITestOutputHelper output)
             sampledTableId = evidence.Approval.Journal.Table!.EntityId;
         }
 
-        RequireExpectedMetadataDelta(before, after, definition, sampledTableId);
+        if (sampledTableId is null)
+        {
+            // 類型碼只由同組織已發布、同正式 GUID 的 SDK 結果取得，不能從系統欄差集猜測。
+            using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            var created = ReadPublishedObjectTypes(definition, after, deadline.Token);
+            var normalized = G4PlatformNativeAdditions.NormalizePhase11(before, after, created, deadline.Token);
+            RequireExpectedMetadataDelta(before, normalized, definition);
+            output.WriteLine("Exact native structures verified for {0} published tables.", created.Length);
+        }
+        else
+        {
+            RequireExpectedMetadataDelta(before, after, definition, sampledTableId);
+        }
         foreach (var expected in definition.Entities)
         {
             var actual = Assert.Single(after.Entities, entity => entity.LogicalName == expected.LogicalName);
@@ -197,6 +212,38 @@ public sealed class G3ReadbackTests(ITestOutputHelper output)
         Assert.All(required, name => Assert.True(added.Remove(name), name));
         Assert.All(added, name => Assert.True(name is
             "new_contactidname" or "new_contactidyominame" or "new_tenantidname" or "new_tenantidyominame", name));
+    }
+
+    /// <summary>從固定測試組織一次只讀表層，逐個核對正式 GUID 與物件型別碼。租約在純值交付前歸還。</summary>
+    private static G4PlatformNativeAdditions.CreatedTable[] ReadPublishedObjectTypes(
+        SchemaDefinition definition, SchemaSnapshot exported, CancellationToken ct)
+    {
+        var target = OrganizationCatalog.LoadDefault().GetTest("goodshepherd20");
+        using var configuration = (IDisposable)DeploymentConfiguration.Create(typeof(UserSecretsOrganizationConnector).Assembly);
+        var connector = new UserSecretsOrganizationConnector((Microsoft.Extensions.Configuration.IConfiguration)configuration);
+        using var lease = connector.Connect(target.Name);
+        ProductionGuard.VerifyServer(lease.Service, target, ct);
+        ct.ThrowIfCancellationRequested();
+        var response = Assert.IsType<RetrieveAllEntitiesResponse>(lease.Service.Execute(new RetrieveAllEntitiesRequest
+        {
+            EntityFilters = EntityFilters.Entity, RetrieveAsIfPublished = false
+        }));
+        ct.ThrowIfCancellationRequested();
+        var entities = response.EntityMetadata;
+        Assert.NotNull(entities);
+        Assert.InRange(entities.Length, 22, 4096);
+        var expected = definition.Entities.Select(row => row.LogicalName).ToHashSet(StringComparer.Ordinal);
+        var chosen = entities.Where(entity => expected.Contains(entity.LogicalName)).ToDictionary(entity => entity.LogicalName, StringComparer.Ordinal);
+        Assert.Equal(expected.Count, chosen.Count);
+        return definition.Entities.Select(row =>
+        {
+            ct.ThrowIfCancellationRequested();
+            var sdk = chosen[row.LogicalName];
+            var snapshot = Assert.Single(exported.Entities, entity => entity.LogicalName == row.LogicalName);
+            Assert.Equal(snapshot.Id, sdk.MetadataId);
+            Assert.True(sdk.ObjectTypeCode is >= 10_000);
+            return new G4PlatformNativeAdditions.CreatedTable(row.LogicalName, snapshot.Id, sdk.ObjectTypeCode!.Value);
+        }).ToArray();
     }
 
     /// <summary>取得呼叫端指定的證據檔，缺漏時回報環境欄位名稱，避免輸出原始路徑或內容。</summary>

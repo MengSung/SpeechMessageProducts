@@ -26,6 +26,14 @@ public sealed class G4PlatformNativeAdditionsTests
         "new_billingperiod", "new_billingcharge", "new_billingcontact", "new_paymentattempt",
         "new_quotamonth", "new_quotaledger", "new_platformquotasnapshot"
     ];
+    private static readonly string[] Phase11Names =
+    [
+        "new_calendarevent", "new_eventreminder", "new_blockeddate", "new_venue", "new_venuebooking",
+        "new_venueslotlock", "new_servicerole", "new_conflictgroup", "new_conflictmember", "new_serviceteam",
+        "new_serviceteammember", "new_serviceschedule", "new_serviceslot", "new_slotcandidate", "new_servicehistory",
+        "new_staffprofile", "new_workschedule", "new_leavetype", "new_leaverequest", "new_leavedetail",
+        "new_leaveledger", "new_calendarday"
+    ];
     private static readonly (string Table, string Field)[] Lookups =
     [
         ("asyncoperation", "regardingobjectid"), ("bulkdeletefailure", "regardingobjectid"),
@@ -147,6 +155,59 @@ public sealed class G4PlatformNativeAdditionsTests
             new CancellationToken(true)));
     }
 
+
+    /// <summary>phase 11 比對必須包含完整二十二張表與既有兩類註冊，並保留新表及原組件。</summary>
+    [Fact]
+    public void Normalizes_Phase11_Only_When_All_Twenty_Two_Receipts_Match()
+    {
+        var data = Build(phase11: true);
+        Assert.Equal(346, data.After.Filters.Count - data.Before.Filters.Count);
+        Assert.Equal(456, data.After.Steps.Count - data.Before.Steps.Count);
+        var normalized = G4PlatformNativeAdditions.NormalizePhase11(data.Before, data.After, data.Receipts, CancellationToken.None);
+
+        Assert.Equal(data.Before.Filters.ToArray(), normalized.Filters.ToArray());
+        Assert.Equal(data.Before.Steps.ToArray(), normalized.Steps.ToArray());
+        Assert.Same(data.After.Components, normalized.Components);
+        var prior = normalized with
+        {
+            Entities = normalized.Entities.Where(entity => !Phase11Names.Contains(entity.LogicalName)).ToArray(),
+            Components = data.Before.Components
+        };
+        Assert.Equal(SchemaFiles.HashValue(data.Before), SchemaFiles.HashValue(prior));
+    }
+
+    /// <summary>部分完成、舊基準已有 phase 11 表及錯誤擁有權都不能視為已完成的新表增量。</summary>
+    [Theory]
+    [InlineData("partial")]
+    [InlineData("prior-table")]
+    [InlineData("slot-lock-owner")]
+    [InlineData("other-owner")]
+    [InlineData("wrong-id")]
+    public void Rejects_Phase11_With_An_Incomplete_Or_Invalid_Receipt(string fault)
+    {
+        var data = Build(phase11: true);
+        var before = data.Before;
+        var after = data.After;
+        var receipts = data.Receipts.ToArray();
+        if (fault == "partial")
+        {
+            var partial = Build(tableCount: 21, phase11: true);
+            before = partial.Before;
+            after = partial.After;
+            receipts = partial.Receipts;
+        }
+        else if (fault == "prior-table")
+            before = before with { Entities = [.. before.Entities, Entity("new_calendarevent", Guid.NewGuid(), "UserOwned", [])] };
+        else if (fault == "slot-lock-owner")
+            after = ChangeEntity(after, "new_venueslotlock", entity => entity with { Ownership = "UserOwned" });
+        else if (fault == "other-owner")
+            after = ChangeEntity(after, "new_venue", entity => entity with { Ownership = "OrganizationOwned" });
+        else
+            receipts[0] = receipts[0] with { EntityId = Guid.NewGuid() };
+
+        Assert.Throws<InvalidDataException>(() => G4PlatformNativeAdditions.NormalizePhase11(before, after, receipts, CancellationToken.None));
+    }
+
     /// <summary>只改一筆指定實體，讓測項判別完整結構作用範圍。</summary>
     private static SchemaSnapshot ChangeEntity(SchemaSnapshot source, string name, Func<SchemaEntityState, SchemaEntityState> change) =>
         source with { Entities = source.Entities.Select(entity => entity.LogicalName == name ? change(entity) : entity).ToArray() };
@@ -164,9 +225,10 @@ public sealed class G4PlatformNativeAdditionsTests
         source with { Steps = source.Steps.Select(step => step == old ? change(step) : step).ToArray() };
 
     /// <summary>建立組織專屬純值。兩種擁有權的註冊使用不同訊息與處理器，並按真實投影維持順序。</summary>
-    private static Fixture Build(int tableCount = 7)
+    private static Fixture Build(int? tableCount = null, bool phase11 = false)
     {
-        var receipt = Names.Take(tableCount).Select((name, index) => new CreatedTable(name, Guid.NewGuid(), 10_200 + index)).ToArray();
+        var names = phase11 ? Phase11Names : Names;
+        var receipt = names.Take(tableCount ?? names.Length).Select((name, index) => new CreatedTable(name, Guid.NewGuid(), 10_200 + index)).ToArray();
         var lookupFields = Lookups.Select(name => (name.Table, Value: new SchemaFieldState(Guid.NewGuid(), name.Field,
             "lookup", null, "None", false, ["account"], "", "", [], false)));
         var choiceFields = Choices.Select(name => (name.Table, Value: new SchemaFieldState(Guid.NewGuid(), name.Field,
@@ -188,7 +250,7 @@ public sealed class G4PlatformNativeAdditionsTests
         };
         foreach (var table in receipt)
         {
-            var peerName = Owner(table.LogicalName) == "UserOwned" ? "new_approval" : "new_channelslot";
+            var peerName = Owner(table.LogicalName, phase11) == "UserOwned" ? "new_approval" : "new_channelslot";
             var mapping = before.Filters.Where(filter => filter.Primary == peerName)
                 .ToDictionary(filter => filter.Id, filter => filter with { Id = Guid.NewGuid(), Primary = table.LogicalName });
             filters.AddRange(mapping.Values);
@@ -202,7 +264,7 @@ public sealed class G4PlatformNativeAdditionsTests
                 "lookup" => field with { Targets = field.Targets.Concat(receipt.Select(table => table.LogicalName)).Order(StringComparer.Ordinal).ToArray() },
                 "choice" => field with { Options = field.Options.Concat(receipt.Select(table => table.ObjectTypeCode)).Order().ToArray() },
                 _ => field
-            }).ToArray() }).Concat(receipt.Select(table => Entity(table.LogicalName, table.EntityId, Owner(table.LogicalName), [])))
+            }).ToArray() }).Concat(receipt.Select(table => Entity(table.LogicalName, table.EntityId, Owner(table.LogicalName, phase11), [])))
                 .OrderBy(entity => entity.LogicalName, StringComparer.Ordinal).ToArray(),
             Filters = filters.OrderBy(filter => filter.Id).ToArray(), Steps = steps.OrderBy(step => step.Id).ToArray(),
             Components = receipt.Select(table => new SchemaComponentState(Guid.NewGuid(), 1, table.EntityId) { RootBehavior = 0 }).ToArray()
@@ -221,8 +283,10 @@ public sealed class G4PlatformNativeAdditionsTests
         }
     }
 
-    /// <summary>平台唯二的使用者擁有表在其原生註冊須與相同擁有類型比對。</summary>
-    private static string Owner(string name) => name is "new_billingcontact" or "new_quotamonth" ? "UserOwned" : "OrganizationOwned";
+    /// <summary>依各階段固定清冊判定擁有權，以相同類別建立原生註冊。</summary>
+    private static string Owner(string name, bool phase11) => phase11
+        ? (name == "new_venueslotlock" ? "OrganizationOwned" : "UserOwned")
+        : (name is "new_billingcontact" or "new_quotamonth" ? "UserOwned" : "OrganizationOwned");
 
     /// <summary>建合成實體純值，具穩定身分且沒有外部依賴。</summary>
     private static SchemaEntityState Entity(string name, Guid id, string owner, IReadOnlyList<SchemaFieldState> fields) =>

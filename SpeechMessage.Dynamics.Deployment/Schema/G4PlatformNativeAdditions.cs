@@ -1,6 +1,6 @@
 /*
 檔案整體說明
-目的與定位：供 G4 平台套用比較 goodshepherd20 第 12 階段建立新表時的原生結構增量。
+目的與定位：供 goodshepherd20 第 11 階段驗收及 G4 平台套用，比較建立新表時的原生結構增量。
 主要功能與流程：使用正式表回應及同輪讀回的物件型別碼，逐一核對七個多型查閱、八個物件型別
 欄位和兩種擁有權的訊息註冊。比對前只從副本移除這些具名增量，其餘結構供外層完整比對。
 參照來自 phase 10 寫前及寫後原件，組織擁有的註冊與原名額表一致，使用者擁有的註冊與原簽核表一致。
@@ -45,10 +45,28 @@ internal static class G4PlatformNativeAdditions
         IReadOnlyCollection<CreatedTable> createdTables, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        RequireScope(before);
-        RequireScope(observed);
         if (createdTables.Count is < 1 or > 7)
             throw Invalid();
+        return NormalizeCore(before, observed, createdTables, G4ProductPhase.IsPlatformTable, PlatformOwnership, ct);
+    }
+
+    /// <summary>第 11 階段必須從尚無本階段資料表的基準比對正式二十二表收據。場地時格鎖採組織擁有。</summary>
+    internal static SchemaSnapshot NormalizePhase11(SchemaSnapshot before, SchemaSnapshot observed,
+        IReadOnlyCollection<CreatedTable> createdTables, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (createdTables.Count != 22)
+            throw Invalid();
+        return NormalizeCore(before, observed, createdTables, G3ProductPhase.IsNewTable, Phase11Ownership, ct);
+    }
+
+    /// <summary>以固定階段範圍驗證同輪正式表與原生增量，將其他差異留給外層驗收。</summary>
+    private static SchemaSnapshot NormalizeCore(SchemaSnapshot before, SchemaSnapshot observed,
+        IReadOnlyCollection<CreatedTable> createdTables, Func<string, bool> isStageTable, Func<string, string> ownership,
+        CancellationToken ct)
+    {
+        RequireScope(before);
+        RequireScope(observed);
 
         var names = new HashSet<string>(StringComparer.Ordinal);
         var ids = new HashSet<Guid>();
@@ -59,19 +77,19 @@ internal static class G4PlatformNativeAdditions
         foreach (var receipt in createdTables)
         {
             ct.ThrowIfCancellationRequested();
-            if (!G4ProductPhase.IsPlatformTable(receipt.LogicalName) ||
+            if (!isStageTable(receipt.LogicalName) ||
                 receipt.EntityId == Guid.Empty || receipt.ObjectTypeCode < 10_000 ||
                 !names.Add(receipt.LogicalName) || !ids.Add(receipt.EntityId) || !codes.Add(receipt.ObjectTypeCode) ||
                 priorIds.Contains(receipt.EntityId) || !currentTables.TryGetValue(receipt.LogicalName, out var newTable) ||
-                newTable.Id != receipt.EntityId || newTable.Ownership != Ownership(receipt.LogicalName))
+                newTable.Id != receipt.EntityId || newTable.Ownership != ownership(receipt.LogicalName))
                 throw Invalid();
         }
-        if (priorTables.Keys.Any(G4ProductPhase.IsPlatformTable) ||
-            !names.SetEquals(currentTables.Keys.Where(G4ProductPhase.IsPlatformTable)))
+        if (priorTables.Keys.Any(isStageTable) ||
+            !names.SetEquals(currentTables.Keys.Where(isStageTable)))
             throw Invalid();
 
         var entities = ReverseFields(observed, priorTables, names, codes, ct);
-        var (filters, steps) = ReverseRegistrations(before, observed, priorTables, names, ct);
+        var (filters, steps) = ReverseRegistrations(before, observed, priorTables, names.Select(name => (name, ownership(name))), ct);
         ct.ThrowIfCancellationRequested();
         return observed with { Entities = entities, Filters = filters, Steps = steps };
     }
@@ -151,7 +169,7 @@ internal static class G4PlatformNativeAdditions
     /// </summary>
     private static (ReadOnlyCollection<SchemaFilterState> Filters, ReadOnlyCollection<SchemaStepState> Steps) ReverseRegistrations(
         SchemaSnapshot before, SchemaSnapshot observed, Dictionary<string, SchemaEntityState> priorTables,
-        HashSet<string> names, CancellationToken ct)
+        IEnumerable<(string Name, string Ownership)> created, CancellationToken ct)
     {
         var priorFilters = before.Filters.ToLookup(filter => filter.Primary, StringComparer.Ordinal);
         var currentFilters = observed.Filters.ToLookup(filter => filter.Primary, StringComparer.Ordinal);
@@ -163,15 +181,15 @@ internal static class G4PlatformNativeAdditions
         var removedSteps = new HashSet<Guid>();
         var signatures = new Dictionary<string, string>(StringComparer.Ordinal);
 
-        foreach (var name in names)
+        foreach (var (name, owner) in created)
         {
             ct.ThrowIfCancellationRequested();
-            var userOwned = Ownership(name) == "UserOwned";
+            var userOwned = owner == "UserOwned";
             var peer = userOwned ? "new_approval" : "new_channelslot";
             var filterCount = userOwned ? 16 : 10;
             var stepCount = userOwned ? 21 : 15;
             if (priorFilters.Contains(name) || !priorTables.TryGetValue(peer, out var peerTable) ||
-                peerTable.Ownership != Ownership(name))
+                peerTable.Ownership != owner)
                 throw Invalid();
             if (!signatures.TryGetValue(peer, out var signature))
             {
@@ -225,8 +243,12 @@ internal static class G4PlatformNativeAdditions
     }
 
     /// <summary>兩張固定平台表使用使用者擁有，其他核定平台表使用組織擁有。</summary>
-    private static string Ownership(string logicalName) =>
+    private static string PlatformOwnership(string logicalName) =>
         logicalName is "new_billingcontact" or "new_quotamonth" ? "UserOwned" : "OrganizationOwned";
+
+    /// <summary>第 11 階段僅場地時格鎖採組織擁有，其餘二十一表採使用者擁有。</summary>
+    private static string Phase11Ownership(string logicalName) =>
+        logicalName == "new_venueslotlock" ? "OrganizationOwned" : "UserOwned";
 
     /// <summary>正式識別不可為空或重複，避免把衝突資料從比較結果消去。</summary>
     private static bool UniqueIds(IEnumerable<Guid> values)
@@ -236,5 +258,5 @@ internal static class G4PlatformNativeAdditions
     }
 
     /// <summary>只回固定故障訊息，完整組織中繼資料由外層依權限保存。</summary>
-    private static InvalidDataException Invalid() => new("G4 platform native delta does not match the approved created tables.");
+    private static InvalidDataException Invalid() => new("Native table deltas do not match the approved created tables.");
 }
