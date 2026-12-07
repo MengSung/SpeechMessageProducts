@@ -5,6 +5,7 @@
 目的與定位：本檔屬於線Ｂ的Ｆ２部署工具測試，只使用合成憑證與站台快照，保護乾跑不連線、
 憑證精確選取、固定內容路徑、端口獨占、壓縮檔輸入，以及Development JSON與web.config
 使用Encrypt=Strict和固定ServerCertificate公鑰釘選的契約，並不代表任何實機結果。
+另驗證公開圖片路徑依既有站台順序產生，避免 PowerShell 程序改變部署指紋。
 另以公開LIFF映射驗證部署不遺失已核定的三項識別，只白名單複製純值，缺項、錯型別、
 未知鍵與app/login不符都拒絕；候選與來源不共用可變物件，不讀User Secrets或LINE。
 另以合成CRM帳密驗證只取用精確組織；私有JSON測試覆蓋成對目錄鍵、排程同組織與可維護的
@@ -1395,6 +1396,14 @@ $cases = [ordered]@{
         Assert-Condition ($parsed.ConnectionStrings.Platform -match 'Encrypt=Strict')
         Assert-Condition ($parsed.ConnectionStrings.Platform -match 'ServerCertificate=C:\\ProgramData\\SpeechMessage\\certs\\d365-9\.1-sql-strict-pin\.cer')
         Assert-Condition ($parsed.ConnectionStrings.Platform -notmatch '(?i)TrustServerCertificate\s*=\s*true')
+    }
+    DevelopmentSettings_PublicAssetsUsesInstalledByteOrder = {
+        # 公開路徑以既有測試站順序序列化，部署指紋才能跨 PowerShell 程序逐位元組等值。
+        # 以合成輸入執行生成器，先要求明確順序的集合，再核對實際 JSON 中兩個屬性的輸出順序。
+        $settings = New-Gs2DevelopmentSettings 'https://goodshepherd20.speechmessage.com.tw/XRMServices/2011/Organization.svc'
+        Assert-Condition ($settings.PublicAssets -is [Collections.Specialized.OrderedDictionary])
+        $published = ($settings | ConvertTo-Json -Depth 4) | ConvertFrom-Json
+        Assert-Condition (($published.PublicAssets.PSObject.Properties.Name -join ',') -ceq 'PublicBaseUrl,RootPath')
     }
     DevelopmentSettings_PreservesDetachedPublicLiffMapping = {
         $source = [pscustomobject]@{ LoginChannelId='2012805181'; MessagingChannelKey='2012804957'; LiffId='2012805181-synthetic' }

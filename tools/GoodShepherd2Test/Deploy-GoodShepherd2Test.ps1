@@ -6,7 +6,7 @@
 不負責組織資料、平台資料庫建置、網域轉接、防火牆或手機驗收，也不修改本機電腦設定。
 主要功能與流程：乾跑只回傳固定部署計畫，不發佈、不建立檔案或遠端連線。明確套用時，
 先從部署工具既有User Secrets精確取用goodshepherd20帳密，再以有界子程序發佈專案，
-產生無秘密的開發設定與網站設定；僅明確選用且 LIFF 公開映射齊全才為固定測試站啟用邀請，預設維持停用；只從已發佈的開發JSON白名單複製LIFF三項公開識別，
+產生無秘密的開發設定與網站設定；公開圖片區段使用與現行測試站一致的鍵序，以保留逐位元組指紋；僅明確選用且 LIFF 公開映射齊全才為固定測試站啟用邀請，預設維持停用；只從已發佈的開發JSON白名單複製LIFF三項公開識別，
 提供已核對的測試組織ID時，從同一組織的部署User Secrets精確讀取測試Channel金鑰，
 透過既有加密遠端會話以SecureString傳送，再建立專用集區的成對目錄欄位。首次啟用排程須
 明確選用，與目錄共用同一組織ID；例行部署只從已驗證的上一版專用設定保留目錄及排程。
@@ -137,7 +137,11 @@ function New-Gs2DevelopmentSettings {
         CrmConnection = @{ ServerUrl=$ServerUrl }
         GoodShepherd2 = @{ AllowedDevelopmentOrganizations=@('goodshepherd20.speechmessage.com.tw') }
         ConnectionStrings = @{ Platform=(Get-Gs2PlatformConnectionString) }
-        PublicAssets = @{ RootPath='C:\inetpub\GoodShepherd2Test\public-assets'; PublicBaseUrl='https://gs2-test.speechmessage.com.tw/assets/' }
+        # 與現行測試站的部署指紋使用相同鍵序，避免普通雜湊表在不同程序產生不同位元組。
+        PublicAssets = [ordered]@{
+            PublicBaseUrl = 'https://gs2-test.speechmessage.com.tw/assets/'
+            RootPath = 'C:\inetpub\GoodShepherd2Test\public-assets'
+        }
     }
     if ($PSBoundParameters.ContainsKey('LiffSettings')) {
         $names = @('LoginChannelId', 'MessagingChannelKey', 'LiffId')

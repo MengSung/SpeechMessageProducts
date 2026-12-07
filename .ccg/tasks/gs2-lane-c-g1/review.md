@@ -288,3 +288,5 @@ G1 三包與 M2 模擬皆在更新後的遠端 `1a28e412344704f453b3c6c0dd6eab22
 2026-12-07 14:25 Asia/Taipei (UTC+08:00)｜G3-1／G3-3 依 GS2-B-R1-CLOSEOUT-READBACK-001 複核版控選項與五組封存原件。Release net48、net10.0 各 33／33。完整首寫及已發布讀回仍待驗。CX-038 仍待原件處置，外部雙模型審查因供應商額度不足未完成。回執 SHA-256 70D92F6BF96DEC019ABB737C2FC7F526A5B927011A52042A985C5B3B42B6F5FD。[線 C 離線核對回執](<C:/ProgramData/SpeechMessage/evidence/gs2/G3-0/lane-c-choice-contract-20261207-1422/lane-c-choice-contract.json>)
 
 2026-12-07 15:34 Asia/Taipei (UTC+08:00)｜G5-4 測試站保留組態遷移。原部署按完整指紋在切換前拒絕。D365APP01 唯讀比對唯一差異是 ReadyMonitoring:AllowedSources 的兩個 loopback 值。以顯式參數、前後檔案固定 SHA-256、部署準備與提交同參數、切換前原始指紋複驗、回復後舊站指紋及健康檢查限定。離線部署測試 46／46。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-07 16:10 Asia/Taipei (UTC+08:00)｜G5-4 復工：線 C 一筆切換前失敗記錄已原樣封存，ACL 與 SHA-256 讀回相同。下一次套用通過 Prepare，於切換前因 Development JSON 的公開圖片兩鍵順序不同遭完整指紋拒絕。原站與集區 Started，ready=200。離線重現 46／47，固定為原站已讀回順序後 47／47，生成設定 SHA-256 07383171D5685A15AC10CE6350D2FF94E0A281716D31B43522EC503A39CADCE4 等於已安裝設定。保留完整指紋拒絕、原組態及回復路徑。外部雙模型審查因供應商額度不足未完成。
