@@ -7,7 +7,7 @@
 window.GS2_PROGRESS = window.GS2_PROGRESS || {};
 window.GS2_PROGRESS.A = {
   lane: 'A',
-  lastUpdated: '2026-12-06T21:08:30+08:00',
+  lastUpdated: '2026-12-07T08:05:33+08:00',
   packages: {
     '開工': { status: '完成（自動測試通過）', started: '補記 2026-12-04 23:15 Asia/Taipei (UTC+08:00)（原開工時間未記錄）', finished: '補記 2026-12-04 23:15 Asia/Taipei (UTC+08:00)（原完成時間未記錄）', commit: '25aa562383fec1905d50cb86094c66ecf8cc5874', pending: '', report: '' },
     'G1-0a': { status: '完成（測試環境實機）', started: '2026-12-03 19:09 Asia/Taipei (UTC+08:00)', finished: '2026-12-04 00:34 Asia/Taipei (UTC+08:00)', commit: 'd0b86159174ee8c5f0301321c2252902a9651fda', pending: '', report: 'wp-reports/GS2-G1-0a-回報.md' },
@@ -17,13 +17,14 @@ window.GS2_PROGRESS.A = {
     'G1-5': { status: '自動測試通過（實機待補）', started: '補記 2026-12-05 10:04 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '2026-12-06 15:25 Asia/Taipei (UTC+08:00)', commit: 'bce46d7786904fdcf7dde58efbf46128a511c912', pending: '2026-12-06 15:25 Asia/Taipei (UTC+08:00)｜第一輪自動閘門通過。Release 建置 0 錯誤，完整方案 32 組 13,688 項通過，兩個核定 LocalDB 零殘留；CX-026 四欄一鍵已發布讀回。正式兌換同交易、有效 F8、T00、T01 QR、手機及外審列第二輪 R2-A-008～012、016。', report: 'wp-reports/GS2-G1-5-管理員加入Channel.md' },
     'G2-5': { status: '自動測試通過（實機待補）', started: '2026-12-06 14:16 Asia/Taipei (UTC+08:00)', finished: '2026-12-06 20:53 Asia/Taipei (UTC+08:00)', commit: 'f7e8ea78811524e314bd5799f008f61e416a2248', pending: '2026-12-06 20:53 Asia/Taipei (UTC+08:00)｜Release 全方案 32 組 14941 項通過，LocalDB 零殘留。課程占席與收費同交易、永豐明示幣別、手機及外部安全審查見 R2-A-017～020。', report: 'wp-reports/GS2-G2-5-課程管理與報名.md' },
     'G2-6': { status: '自動測試通過（實機待補）', started: '補記 2026-12-06 18:58 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '2026-12-06 21:08 Asia/Taipei (UTC+08:00)', commit: 'ca138e3472332a6e909a33c6ba5367e4997d5bb9', pending: '2026-12-06 21:08 Asia/Taipei (UTC+08:00)｜Release 全方案 32 組 14977 項通過，LocalDB 零殘留。奉獻原單持久化、財務核銷交易、永豐明示幣別、手機及外部安全審查見 R2-A-018～021。', report: 'wp-reports/GS2-G2-6-奉獻.md' },
-    'G3-4': { status: '進行中', started: '補記 2026-12-06 18:58 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: '', pending: '2026-12-06 18:58 Asia/Taipei (UTC+08:00)｜差勤日曆、私有附件與初始化離線候選。Core 定向各 29，Web 疊合 22；假別規則與權威交易待交接。見 R2-A-022、024、025。 外部雙模型審查因供應商額度不足未完成。', report: '' },
-    'G3-2': { status: '進行中', started: '補記 2026-12-06 18:58 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: '', pending: '2026-12-06 18:58 Asia/Taipei (UTC+08:00)｜週期原子占位與原案撤銷離線候選，雙目標各 17、Web 疊合 29、Node 3。見 R2-A-023～025。 外部雙模型審查因供應商額度不足未完成。', report: '' },
-    'G4-1': { status: '進行中', started: '補記 2026-12-06 18:58 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: '', pending: '2026-12-06 18:58 Asia/Taipei (UTC+08:00)｜兩個入場測試先紅後綠，Core 雙目標各 701、帳務與 D1 定向 25、LIFF 2。原單缺明示幣別時維持未知。見 R2-A-026、027、029、030。 外部雙模型審查因供應商額度不足未完成。', report: '' },
-    'G4-2': { status: '進行中', started: '補記 2026-12-06 18:58 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: '', pending: '2026-12-06 18:58 Asia/Taipei (UTC+08:00)｜試用 P/C、30 天、原名額及跨教會精確清理離線候選。Core 具名各 10／Web 定向 56。見 R2-A-027～030。 外部雙模型審查因供應商額度不足未完成。', report: '' },
-    'G5-2': { status: '進行中', started: '補記 2026-12-06 18:58 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: '', pending: '2026-12-06 18:58 Asia/Taipei (UTC+08:00)｜已副本保全七步準備清單與分工、回復、估時。D12 未核准，只做書面準備。見 R2-A-031。 外部雙模型審查因供應商額度不足未完成。', report: '' }
+    'G3-4': { status: '進行中', started: '補記 2026-12-06 18:58 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: '', pending: '2026-12-07 08:05 Asia/Taipei (UTC+08:00)｜Release 全方案 15,225 項通過，LocalDB 零殘留。候選 b8dcfb969，待 phase 11 差勤必要結構與 M3 交接。見 R2-A-022、024、025。 外部雙模型審查因供應商額度不足未完成。', report: '' },
+    'G3-2': { status: '進行中', started: '補記 2026-12-06 18:58 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: '', pending: '2026-12-07 08:05 Asia/Taipei (UTC+08:00)｜Release 全方案 15,268 項通過，LocalDB 零殘留。候選 036847a5b，待場地三表、唯一鍵及順序整合。見 R2-A-023～025。 外部雙模型審查因供應商額度不足未完成。', report: '' },
+    'G4-1': { status: '進行中', started: '補記 2026-12-06 18:58 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: '', pending: '2026-12-07 08:05 Asia/Taipei (UTC+08:00)｜Release 全方案 15,332 項通過，LocalDB 零殘留。候選 d95a8d756，待 phase 12 帳務與 M4；銀行未明示幣別仍維持未知。見 R2-A-026、027、029、030。 外部雙模型審查因供應商額度不足未完成。', report: '' },
+    'G4-2': { status: '進行中', started: '補記 2026-12-06 18:58 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: '', pending: '2026-12-07 08:05 Asia/Taipei (UTC+08:00)｜Release 全方案 15,371 項通過，LocalDB 零殘留。候選 86ba932a1，待順序整合；P/C、保留世代與清理實機待補。見 R2-A-027～030。 外部雙模型審查因供應商額度不足未完成。', report: '' },
+    'G5-2': { status: '進行中', started: '補記 2026-12-06 18:58 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: '', pending: '2026-12-07 08:05 Asia/Taipei (UTC+08:00)｜候選 f773d0d44 的七步準備清單、分工、回復、估時及離線守門已核對。待 M5、G5-0 與 goodshepherd20 篩選後的唯讀測試資料筆數。見 R2-A-031。 外部雙模型審查因供應商額度不足未完成。', report: '' }
   },
   log: [
+    '2026-12-07 08:05 Asia/Taipei (UTC+08:00)｜線 A 四包全方案守門已驗證，G5-2 已核對七步準備清單，必要結構與彩排仍待交接。',
     '2026-12-06 21:08 Asia/Taipei (UTC+08:00)｜G2-6 第一輪守門 14977 項通過，回執與第二輪待補已登錄。',
     '2026-12-06 20:53 Asia/Taipei (UTC+08:00)｜G2-5 第一輪守門 14941 項通過，回執與第二輪待補已登錄。',
     '2026-12-06 18:58 Asia/Taipei (UTC+08:00)｜第一輪七包候選及清冊已保全。G2-5 及 G2-6 有全方案證據；等待 05 §4 的 M2 完整模擬，繼續疊合驗證。',
