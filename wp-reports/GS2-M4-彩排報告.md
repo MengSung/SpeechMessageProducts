@@ -38,3 +38,7 @@ CR-A-011 先以同教會原申請、原 F9 版次及場次取得合成交易回�
 2026-12-07 12:28 Asia/Taipei (UTC+08:00)｜線 C 在本機重基候選 `98cebfc2bbbcf1021c4c6517550fd4e4ea9851d4` 重跑線 B 已合併的 `Calendar_MonthSourcesKeepAudienceAndSameSlotReminders`。net48、net10.0 各 1／1，零失敗、零略過。同一台北月份核對人工活動、服事與課程三類原事件。符合權限的同工可見三類，會友只見教會活動，乙教會為零；服事與課程的提醒保留同一原事件主鍵與時點。正式 phase 11 已發布欄鍵、同輪資源回讀及步驟 10 的原 F4／F9 時間軸仍待補。[net48 TRX](<C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-c-ca07-exact-20261207-121920/m4-month-net48.trx>) · [net10.0 TRX](<C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-c-ca07-exact-20261207-121920/m4-month-net10.0.trx>)
 
 2026-12-07 17:10 Asia/Taipei (UTC+08:00)｜以 f19f12f5adcfe290c415f80bdbd06059d54928fb 的正式產品程式移植線 A 隔離候選 7592c22f1 的三個合成測試檔。Core 的 net48、net10.0 各 3／3，涵蓋月曆提醒、場地並行、原請假同教會封鎖及按原列撤除。Web 1／1，以同一原排班驗第 3、6 日催覆、紅黃互斥、遞補缺口及 D-3、D-1 受眾。G3-1 至 G3-4 的程式均在整合歷史。第 10 步仍須驗同一原請假 F4／F9 的 24、48、72 小時流程，phase 11 發布及各包結案待正式欄鍵讀回。 [Core 原始回執](<C:/ProgramData/SpeechMessage/evidence/gs2/first-round/g54-serialization-20261207/m4-core>) · [Web 原始回執](<C:/ProgramData/SpeechMessage/evidence/gs2/first-round/g54-serialization-20261207/m4-web>)
+
+## Phase 12 排程相容性
+
+2026-12-08 00:59 Asia/Taipei (UTC+08:00)｜整合 F4 仍只接受七個已發布生命週期值，phase 12 已有九個。影響租戶級工作，組織級每日對帳走 null 租戶分支。已通知 A、B，循 GS2-C-R1-F4-PHASE12-LIFECYCLE-001 修正共用編排，尚未執行租戶實機。 [比對原件](<C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-c-continuation-20261208/f4-published-lifecycle-compatibility.json>)。
