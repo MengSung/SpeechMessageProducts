@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "review",
-  "nextAction": "G2-6 守門通過，續 G3-4。外部雙模型審查因供應商額度不足未完成。",
+  "nextAction": "G3-4、G3-2 程式已推送，結案待 phase 11 已發布必要欄鍵。G4 候選續驗並等待 M4，G5-2 維持準備清單。外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-06T18:37:02+08:00",
   "branch": "gs2/lane-a"
 }
