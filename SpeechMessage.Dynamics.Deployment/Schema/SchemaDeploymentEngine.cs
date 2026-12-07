@@ -23,7 +23,8 @@
  * G3 固定續作重驗原件、雙來源、方案 UI、同輪剩餘計畫與寫後比較所需參照，再於首寫前保全不可覆寫送出標記。
  * G4 生命週期核對原欄與 LCID 1028 標籤。平台七表的專用離線入口先驗已發布 G3 與生命週期，
  * 沿用新表完整發布護欄。只有 G3 啟用原已查證的預設白名單，平台未知預設保持拒絕。
- * G5 新增專用唯讀預檢，重用 G3／G4 的已發布及原件兩來源守門，三張問卷表只建立計畫。
+ * G5 問卷首批另重驗 G3／G4。中斷續作比對原送出標記、兩個外殼的雙來源身分及原始寫前基準，
+ * 只送仍未存在的操作；續作使用新的非覆寫標記，發布前後仍以初次基準核對全部三表及原生增量。
  * 再讀已發布metadata及key狀態；仍有新增差異拋錯，pending key交CLI回不完整結果。最後核對與發布間仍須由外層維持獨占，SDK不提供原子比較發布。
  * 資源與失敗：SDK由外層lease擁有；本類不Dispose它。同步I/O前後尊重caller取消，不建立背景排程；部分失敗保留before證據與原Exception，不自動刪元件或還原VM。
  * 隔離與限制：所有新ID只能取SDK正式回應，候選與created對照只存活本次apply；metadata備份不是組織資料庫備份，呼叫方法不等於環境獲准寫入。
@@ -374,11 +375,27 @@ internal sealed class SchemaDeploymentEngine
     /// <summary>問卷首批只新增三表。寫前重驗已發布 G3／G4、匿名隔離和版控肯定的計畫。</summary>
     internal SchemaPlan ApplySurvey(SchemaPlan plan, SchemaDefinition definition, CancellationToken ct, string? firstWriteJournal = null)
     {
+        RequireSurveyDefinition(definition, ct);
+        return ApplyCore(plan, definition, continuationJournal: null, ct, platformJournal: firstWriteJournal);
+    }
+
+    /// <summary>續作須由已驗核身及鎖的 CLI 帶入初次寫前基準。再次讀取即時來源，以既有只新增與發布守門執行。</summary>
+    internal SchemaPlan ApplySurveyRecovery(SchemaPlan plan, SchemaDefinition definition, G5SurveyRecovery.Approval approval,
+        string journal, CancellationToken ct)
+    {
+        RequireSurveyDefinition(definition, ct);
+        if (plan.Sha256 != G5SurveyRecovery.RemainingSha256 || plan.Sha256 != approval.Expected.RemainingPlanSha256)
+            throw new InvalidDataException("G5 survey recovery cannot adopt a different plan.");
+        return ApplyCore(plan, definition, continuationJournal: null, ct, platformJournal: journal, surveyRecovery: approval);
+    }
+
+    /// <summary>兩個問卷寫入入口共用固定組織及原始版控清單，其他路由無法切換到本批。</summary>
+    private void RequireSurveyDefinition(SchemaDefinition definition, CancellationToken ct)
+    {
         ct.ThrowIfCancellationRequested();
-        if (target.Name != "goodshepherd20" || definition.PhaseScope != G5ProductPhase.Option ||
+        if (target is not { Name: "goodshepherd20", Kind: "test" } || definition.PhaseScope != G5ProductPhase.Option ||
             SchemaFiles.Hash(definition) != SchemaFiles.Hash(SchemaFiles.LoadG5ProductPhase(DeploymentCli.FindRepositoryRoot())))
             throw new InvalidDataException("G5 survey candidate requires its fixed organization and checked-in definition.");
-        return ApplyCore(plan, definition, continuationJournal: null, ct, platformJournal: firstWriteJournal);
     }
 
     /// <summary>組織與候選來源在任何 SDK 讀寫前固定；一般 CLI 不會選擇此接點。</summary>
@@ -430,7 +447,8 @@ internal sealed class SchemaDeploymentEngine
 
     /// <summary>兩種 G4 套用都只能從各自已通過固定範圍守門的入口到達。</summary>
     private SchemaPlan ApplyCore(SchemaPlan plan, SchemaDefinition definition, string? continuationJournal, CancellationToken cancellationToken,
-        G3CalendarSamplingExecution.Completed? calendarSample = null, string? platformJournal = null)
+        G3CalendarSamplingExecution.Completed? calendarSample = null, string? platformJournal = null,
+        G5SurveyRecovery.Approval? surveyRecovery = null)
     {
         var g3 = definition.PhaseScope == G3ProductPhase.Option;
         var g4Lifecycle = definition.PhaseScope == G4ProductPhase.LifecycleScope;
@@ -465,9 +483,13 @@ internal sealed class SchemaDeploymentEngine
             G4ProductPhase.RequirePlatformAddOnly(plan, before);
             platformPrior = CheckPlatformPrerequisites(before, cancellationToken);
         }
+        G5SurveyRecovery.Confirmed? confirmed = null;
         if (g5)
         {
-            G5ProductPhase.RequireFirstAdditions(plan, before);
+            if (surveyRecovery is null)
+                G5ProductPhase.RequireFirstAdditions(plan, before);
+            else
+                confirmed = G5SurveyRecovery.ValidateReadback(service, target, definition, surveyRecovery, before, cancellationToken);
             platformPrior = CheckPlatformPrerequisites(before, cancellationToken, platformInstalled: true);
         }
         if (g4Lifecycle) G4ProductPhase.RequireLifecycleApply(plan, before);
@@ -527,6 +549,8 @@ internal sealed class SchemaDeploymentEngine
             // 所有發布範圍既有表都保存完整基準；沒有UI操作的schema-only亦不得繞過完整比較。
             uiMetadataBaseline = UiMetadataPublicationGuard.Check(service, existingGuarded, cancellationToken);
         }
+        if (surveyRecovery is not null)
+            UiMetadataBaselineFile.RequireSurveyOriginalTargets(uiMetadataBaseline, surveyRecovery.FirstPlan, cancellationToken);
         UiViewScope? schemaUiBaseline = null;
         if ((captureNewTables || plan.Ui is null) && publishing.Count != 0)
         {
@@ -545,6 +569,17 @@ internal sealed class SchemaDeploymentEngine
         var created = new Dictionary<(string Entity, string Name), Guid>();
         var platformTables = new List<G4PlatformNativeAdditions.CreatedTable>();
         var platformComponents = new Dictionary<(int Type, Guid ObjectId), Guid>();
+        if (confirmed is not null)
+        {
+            // 兩張原生外殼的正式 ID 現已驗過，只作為本輪新增欄位與方案元件的父層。
+            foreach (var shell in confirmed.Shells)
+            {
+                created.Add((shell.LogicalName, ""), shell.EntityId);
+                platformTables.Add(shell.Owner);
+                platformComponents.Add((1, shell.EntityId), shell.EntityId);
+            }
+        }
+        var originalBefore = surveyRecovery?.Before ?? before;
         var metadataAdditions = new UiMetadataPublicationGuard.SchemaDelta(
             definition.PhaseScope == G2ProductPhase.Option, definition.PhaseScope == G1SecondBatch.TrialStageOption,
             definition.PhaseScope == G1BindingInvitePhase.Option, g3 ? definition : null, calendarSample?.ChoiceReference,
@@ -554,11 +589,10 @@ internal sealed class SchemaDeploymentEngine
             PersistG3ContinuationAttempt(continuationJournal, plan);
         if (platformJournal is not null)
         {
-            SchemaDeploymentCli.EnsureNoLinks(platformJournal);
-            _ = SchemaFiles.WriteNew(platformJournal, "in-flight.json", new
-            {
-                plan.OrganizationId, PlanSha256 = plan.Sha256, MetadataFingerprint = plan.Fingerprint
-            });
+            if (surveyRecovery is null)
+                PersistG3ContinuationAttempt(platformJournal, plan);
+            else
+                G5SurveyRecovery.PersistAttempt(platformJournal, plan, surveyRecovery.FirstPlan);
         }
         foreach (var operation in plan.Operations)
         {
@@ -759,7 +793,8 @@ internal sealed class SchemaDeploymentEngine
             if (platformPrior is { } prior)
             {
                 var current = SchemaMetadata.Read(service, target, cancellationToken);
-                G4ProductPhase.RequirePlatformExistingUnchanged(before, current, platformTables, platformComponents, cancellationToken, survey: g5);
+                if (confirmed is not null) G5SurveyRecovery.RequireOriginalRoots(confirmed, current);
+                G4ProductPhase.RequirePlatformExistingUnchanged(originalBefore, current, platformTables, platformComponents, cancellationToken, survey: g5);
                 CheckPlatformPriorUnchanged(before, prior, metadataAdditions, false, cancellationToken, platformInstalled: g5);
             }
             if (schemaUiBaseline is not null)
@@ -783,7 +818,8 @@ internal sealed class SchemaDeploymentEngine
         if (captureNewTables || g4Lifecycle) _ = SchemaFiles.WriteNew(directory, "after-metadata.json", after);
         if (platformPrior is { } completedPrior)
         {
-            G4ProductPhase.RequirePlatformExistingUnchanged(before, after, platformTables, platformComponents, cancellationToken, survey: g5);
+            if (confirmed is not null) G5SurveyRecovery.RequireOriginalRoots(confirmed, after);
+            G4ProductPhase.RequirePlatformExistingUnchanged(originalBefore, after, platformTables, platformComponents, cancellationToken, survey: g5);
             CheckPlatformPriorUnchanged(before, completedPrior, metadataAdditions, true, cancellationToken, platformInstalled: g5);
         }
         if (lifecyclePublishedBefore is not null)

@@ -265,6 +265,19 @@ public sealed class G4PlatformNativeAdditionsTests
         if (fault == "exact")
         {
             G4PlatformNativeAdditions.RequirePhase13ResidueUnchanged(data.Before, after, receipts, CancellationToken.None);
+            // 兩份來源及原件逐項一致才取得續作所有權。工作版等於舊讀回但已發布版漂移時仍須拒絕。
+            var fingerprint = SchemaFiles.HashValue(after);
+            var expected = new G5SurveyRecovery.Receipt(after.OrganizationId, "", "", fingerprint, fingerprint,
+                receipts.Select(table => new G5SurveyRecovery.Shell(table.LogicalName, table.EntityId,
+                    Guid.NewGuid(), table.ObjectTypeCode, "")).ToArray(), [], [], []);
+            G5SurveyRecovery.RequireObservedMetadata(data.Before, expected, after, after, CancellationToken.None);
+            var drift = ChangeField(after, ("importmap", "targetentity"), field => field with { MaxLength = 999 });
+            Assert.Throws<InvalidDataException>(() =>
+                G5SurveyRecovery.RequireObservedMetadata(data.Before, expected, after, drift, CancellationToken.None));
+            var confirmed = new G5SurveyRecovery.Confirmed(expected.Tables, roots);
+            G5SurveyRecovery.RequireOriginalRoots(confirmed, after);
+            var replacedRoot = after with { Components = [.. data.Before.Components, roots[0] with { Id = Guid.NewGuid() }, roots[1]] };
+            Assert.Throws<InvalidDataException>(() => G5SurveyRecovery.RequireOriginalRoots(confirmed, replacedRoot));
             Assert.Throws<InvalidDataException>(() =>
                 G4PlatformNativeAdditions.NormalizePhase13(data.Before, after, receipts, CancellationToken.None));
         }

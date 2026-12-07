@@ -13,7 +13,7 @@
  * SchemaDeploymentEngine 只有在本檔的 before snapshot 已成功 flush 並關閉後，才可發出新增請求。
  *
  * 主要功能與流程：Load 讀取最多 1 MiB 的 schema，ReadPlan 讀取最多 4 MiB 的 plan；
- * 共用的 Read<T> 開啟檔案後再次核對大小，解析深度最多 32，拒絕未知及重複 JSON 屬性。
+ * 共用的 Read<T> 開啟檔案後再次核對大小，解析深度最多 32，拒絕未知及重複 JSON 屬性。問卷續作回執在同一 handle 驗固定雜湊。
  * Validate 逐一確認固定 solution／publisher／new 前綴、ActivePhase範圍、精確既有實體白名單、欄位身份與唯一性、
  * 進入既有實體白名單輔助函式前先確認Fields／Keys不為null；null集合與其他結構錯誤一律轉成受控資料錯誤，
  * 型別／長度／phase 1至10、lookup 目標與明列Merge、選項數值與索引欄位；主要名稱及key欄位必須在active phase內，不能引用未啟用欄。
@@ -337,6 +337,11 @@ internal static class SchemaFiles
     /// <summary>單次命令擁有的 G3 plan 值與同一份原始檔的雜湊，不保留 stream 或 mutable buffer。</summary>
     internal sealed record G3ObservedRemainingDocument(SchemaPlanner.G3ObservedRemainingPlan Plan, string Sha256);
 
+    /// <summary>同一份雙來源問卷回執必須先以固定 SHA-256 驗原始 bytes，再進嚴格 JSON。
+    /// 單一讀取 handle 防止驗證與解析打開不同檔，64 KiB 以內且不保存串流。</summary>
+    internal static G5SurveyRecovery.Receipt ReadG5SurveyResidueReceipt(string path) =>
+        Read<G5SurveyRecovery.Receipt>(path, 64 * 1024, G5SurveyRecovery.ReceiptSha256);
+
     /// <summary>受限接續作業讀原始完整before，最多100MiB與同一JSON深度；語意必須由原plan完整hash重新驗證，不把任意snapshot當授權。</summary>
     internal static SchemaSnapshot ReadBeforeSnapshot(string path) => Read<SchemaSnapshot>(path, 100 * 1024 * 1024);
 
@@ -350,13 +355,19 @@ internal static class SchemaFiles
     }
 
     /// <summary>同一份嚴格JSON入口，取得獨占讀handle後再次驗大小，防止FileInfo與open之間的替換繞過預算。</summary>
-    private static T Read<T>(string path, long maximumBytes) where T : class
+    private static T Read<T>(string path, long maximumBytes, string? expectedSha256 = null) where T : class
     {
         var file = new FileInfo(path);
         if (!file.Exists || file.Length <= 0 || file.Length > maximumBytes || (file.Attributes & FileAttributes.ReparsePoint) != 0)
             throw new InvalidDataException("Schema file is unavailable or outside its bounded budget.");
         using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.Read);
         if (stream.Length <= 0 || stream.Length > maximumBytes) throw new InvalidDataException("Schema file exceeds its bounded budget.");
+        if (expectedSha256 is not null)
+        {
+            if (Convert.ToHexString(SHA256.HashData(stream)) != expectedSha256)
+                throw new InvalidDataException("Schema evidence SHA-256 is different from the fixed receipt.");
+            stream.Position = 0;
+        }
         using var document = JsonDocument.Parse(stream, new JsonDocumentOptions { MaxDepth = 32 });
         RejectDuplicateProperties(document.RootElement);
         return document.RootElement.Deserialize<T>(Json)

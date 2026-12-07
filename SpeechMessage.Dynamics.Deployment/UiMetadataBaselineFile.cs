@@ -6,7 +6,7 @@ published=unpublished的所有純值，不以SchemaSnapshot的規劃欄位投影
 SchemaFiles.CreateNew暫存、Flush(true)、關閉及禁止覆寫發布後，重新開檔串流讀回SHA比對，
 成功才保存SHA憑據並返回引擎；任一寫入、關閉、讀回或不符皆拒絕第一個SDK寫入。
 適用範圍：只有本輪發布範圍既有表的完整wire；沒有既有表時明確保存空值，不包含不存在新表。
-證據是metadata，不是組織DB備份；缺少歷史原基準不能靠新檔宣稱已復原。
+證據是metadata，不是組織DB備份；缺少歷史原基準不能靠新檔宣稱已復原。問卷續作另以原首批證據的固定指紋核對 account／contact。
 隔離與生命週期：每次命令獨有固定輸出目錄；僅純值、無credential或業務列，保留到計畫終點。
 單檔100MiB上限；序列化有界暫存，讀回以串流計算SHA；所有stream用using關閉，不跨命令快取。
 取消在I/O前後檢查，沒有背景Task或共享可變狀態；故障保留已發布證據、不刪舊檔、不自動重試。
@@ -36,21 +36,56 @@ internal static class UiMetadataBaselineFile
     internal static void Persist(string directory, UiMetadataPublicationGuard.Snapshot? snapshot, SchemaPlan plan, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var values = new SortedDictionary<string, UiMetadataPublicationGuard.Scalar>(StringComparer.Ordinal);
-        if (snapshot is not null)
-            foreach (var pair in snapshot.Values) { ct.ThrowIfCancellationRequested(); values.Add(pair.Key, pair.Value); }
-        var evidence = new { FormatVersion = 1, plan.OrganizationId, PlanSha256 = plan.Sha256,
-            plan.SchemaHash, PublishedAndUnpublishedEquivalent = true, Values = values };
-        var content = JsonSerializer.Serialize(evidence, SchemaFiles.Json).Replace("\r\n", "\n", StringComparison.Ordinal)
-            .TrimEnd('\n').Replace("\n", "\r\n", StringComparison.Ordinal) + "\r\n";
-        if (Encoding.UTF8.GetByteCount(content) > MaximumBytes) throw new InvalidDataException("Full baseline exceeds its bounded budget.");
-        var expected = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content)));
+        var evidence = CreateEvidence(plan, snapshot, ct);
+        var expected = ComputeSha256(evidence);
         var path = SchemaFiles.WriteNew(directory, "before-ui-metadata-baseline.json", evidence);
         VerifySha256(path, expected, ct);
         _ = SchemaFiles.WriteNew(directory, "before-ui-metadata-baseline.sha256.json",
-            new { plan.OrganizationId, PlanSha256 = plan.Sha256, BaselineSha256 = expected, NodeCount = values.Count });
+            new { plan.OrganizationId, PlanSha256 = plan.Sha256, BaselineSha256 = expected, NodeCount = evidence.Values.Count });
         ct.ThrowIfCancellationRequested();
     }
+
+    /// <summary>在本輪第一次寫入之前重算原始兩個已存在的發布目標，沿用初次寫前的檔案格式及指紋。
+    /// 不包含恢復對帳另有固定指紋的問卷外殼；同時讀到的其他表仍由當輪完整護欄保護。</summary>
+    internal static void RequireSurveyOriginalTargets(UiMetadataPublicationGuard.Snapshot? observed, SchemaPlan firstPlan,
+        CancellationToken ct)
+    {
+        if (observed is null || ComputeSha256(CreateEvidence(firstPlan, observed, ct, accountAndContactOnly: true)) !=
+            G5SurveyRecovery.OriginalWireSha256)
+            throw new InvalidDataException("G5 survey recovery changed the original account or contact wire metadata.");
+    }
+
+    /// <summary>同一格式供初次基準及其復驗使用，固定鍵順序與 schema 身分。</summary>
+    private static Baseline CreateEvidence(SchemaPlan plan, UiMetadataPublicationGuard.Snapshot? snapshot, CancellationToken ct,
+        bool accountAndContactOnly = false)
+    {
+        var values = new SortedDictionary<string, UiMetadataPublicationGuard.Scalar>(StringComparer.Ordinal);
+        if (snapshot is not null)
+        {
+            foreach (var pair in snapshot.Values)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (accountAndContactOnly && pair.Key is not ("account" or "contact") &&
+                    !pair.Key.StartsWith("account.", StringComparison.Ordinal) &&
+                    !pair.Key.StartsWith("contact.", StringComparison.Ordinal)) continue;
+                values.Add(pair.Key, pair.Value);
+            }
+        }
+        return new(1, plan.OrganizationId, plan.Sha256, plan.SchemaHash, true, values);
+    }
+
+    /// <summary>重用正式 UTF-8 CRLF 的原件格式，雜湊前檢查單次序列化上限。</summary>
+    private static string ComputeSha256(Baseline evidence)
+    {
+        var content = JsonSerializer.Serialize(evidence, SchemaFiles.Json).Replace("\r\n", "\n", StringComparison.Ordinal)
+            .TrimEnd('\n').Replace("\n", "\r\n", StringComparison.Ordinal) + "\r\n";
+        if (Encoding.UTF8.GetByteCount(content) > MaximumBytes) throw new InvalidDataException("Full baseline exceeds its bounded budget.");
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content)));
+    }
+
+    /// <summary>純值 JSON 格式與舊寫前證據字元相同。字典為單次同步命令所有，沒有跨命令快取。</summary>
+    private sealed record Baseline(int FormatVersion, Guid OrganizationId, string PlanSha256, string SchemaHash,
+        bool PublishedAndUnpublishedEquivalent, SortedDictionary<string, UiMetadataPublicationGuard.Scalar> Values);
 
     /// <summary>以受限串流讀回已關閉的證據；預期SHA由寫前本文計算，不可重信任當前檔內容。</summary>
     /// <param name="path">本輪固定證據路徑，拒絕link與超量。</param>

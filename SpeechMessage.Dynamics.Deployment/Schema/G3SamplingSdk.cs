@@ -36,11 +36,11 @@ internal static class G3SamplingSdk
     /// <summary>固定另行取得的工作線環境鎖，不從命令列接收替代路徑。</summary>
     internal const string EnvironmentLockName = "test-env-d365.lock";
 
-    /// <summary>按 02 §5.1 核對線 C、工作包、時間和固定用途。僅借用存在的 G3／G4 結構批次環境鎖直到命令歸還。</summary>
+    /// <summary>按 02 §5.1 核對線 C、工作包、時間和固定用途。僅借用存在的 G3 至 G5 結構批次環境鎖直到命令歸還。</summary>
     internal static FileStream BorrowEnvironmentLock(string directory, DateTimeOffset now, out TimeSpan remaining,
         string purpose = "DateOnlySampling")
     {
-        if (purpose is not ("DateOnlySampling" or "Phase11Continuation" or "Phase11CalendarSampling" or "Phase12PlatformFirst" or "Phase13SurveyFirst")) throw Unproven();
+        if (purpose is not ("DateOnlySampling" or "Phase11Continuation" or "Phase11CalendarSampling" or "Phase12PlatformFirst" or "Phase13SurveyFirst" or "Phase13SurveyResume")) throw Unproven();
         var path = Path.Combine(directory, EnvironmentLockName);
         SchemaDeploymentCli.EnsureNoLinks(path);
         var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -51,7 +51,7 @@ internal static class G3SamplingSdk
             var prefix = purpose switch
             {
                 "Phase12PlatformFirst" => "lane=C wp=G4-0 start=",
-                "Phase13SurveyFirst" => "lane=C wp=G5-0 start=",
+                "Phase13SurveyFirst" or "Phase13SurveyResume" => "lane=C wp=G5-0 start=",
                 _ => "lane=C wp=G3-0 start="
             };
             var suffix = " purpose=" + purpose;

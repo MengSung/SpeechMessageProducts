@@ -24,6 +24,7 @@
  * 一般平台套用在讀取計畫或取鎖前拒絕。首次七表須選 12-platform-first、核對計畫雜湊及兩把寫鎖。
  * 完整先行證據、只新增重算及機器共用標記完成才可送出，曾送過要先核對現場。生命週期另有兩值入口。
  * "--phase 13-readonly" 限核定測試複本的唯讀計畫與驗證。13-survey-first 另驗三表固定計畫、兩鎖與送出標記。
+ * 13-survey-resume 固定原首批證據及 41 項剩餘計畫，使用獨立的兩鎖窗口與不可覆寫續作標記。
  * apply沿用既有OrganizationWriteLock，持有期間重新盤點／驗plan／保存before／新增；唯讀匯出寫到d365/snapshots/組織的唯一操作目錄。
  * smoke與新Lookup稽核補正同持寫鎖；前者先確認已發布結構與Active key、建立及清理自身合成列，後者須原始plan/before且不允許通用metadata更新。
  * 輸出：plan同時提供JSON與可閱讀Markdown；verify有差異為1、key未Active為3、拒絕為2、caller取消為130，只有完整一致才為0。
@@ -105,6 +106,10 @@ internal static class SchemaDeploymentCli
             if (phase is G4ProductPhase.PlatformFirstOption or G5ProductPhase.FirstOption)
                 return RunFirstAdditions(root, organizationArtifacts, planPath!, args[Array.IndexOf(args, "--plan-sha256") + 1],
                     target, catalog, connector, output, writeLockTimeout, survey: phase == G5ProductPhase.FirstOption, cancellationToken);
+
+            if (phase == G5SurveyRecovery.Option)
+                return RunSurveyRecovery(root, organizationArtifacts, beforePath!, planPath!, target, catalog, connector,
+                    output, writeLockTimeout, cancellationToken);
 
             if (phase == G3CalendarContinuationPhase)
                 return RunG3CalendarContinuation(command, root, organizationArtifacts, planPath, args, target, catalog, connector,
@@ -634,7 +639,7 @@ internal static class SchemaDeploymentCli
         deadline.CancelAfter(remaining);
         var token = deadline.Token;
         using var writeLock = OrganizationWriteLock.Acquire(organizationArtifacts, lockTimeout ?? TimeSpan.FromMinutes(5), shared, token);
-        var journal = Path.Combine(shared, survey ? "g5-phase13-survey-first-goodshepherd20" : "g4-phase12-platform-first-goodshepherd20");
+        var journal = Path.Combine(shared, survey ? G5SurveyRecovery.FirstJournal : "g4-phase12-platform-first-goodshepherd20");
         EnsureNoLinks(journal);
         if (File.Exists(Path.Combine(journal, "in-flight.json")))
             throw new InvalidDataException("A first-additions send marker already exists. Reconcile published metadata before any recovery.");
@@ -649,6 +654,41 @@ internal static class SchemaDeploymentCli
         if (result.PendingKeys.Count != 0) return 3;
         output.WriteLine(survey ? "G5 survey first additions were published and verified." :
             "G4 platform first additions were published and verified.");
+        return 0;
+    }
+
+    /// <summary>
+    /// 續作沿機器鎖保護同一組織和明確用途。讀回、寫入、發布與最終投影只借一個 SDK 租約；
+    /// 先處理原件及送出標記，再連線，任一失敗都由 using 反序歸還資源。原送出記錄保留。
+    /// </summary>
+    private static int RunSurveyRecovery(string root, string organizationArtifacts, string beforePath, string planPath,
+        OrganizationDefinition target, OrganizationCatalog catalog, IOrganizationConnector connector, TextWriter output,
+        TimeSpan? lockTimeout, CancellationToken ct)
+    {
+        var plan = SchemaFiles.ReadPlan(planPath);
+        var definition = SchemaFiles.LoadG5ProductPhase(root);
+        var shared = DeploymentCli.GetSharedOrganizationLockDirectory();
+        var approval = G5SurveyRecovery.ReadApproval(beforePath, plan, shared, definition, catalog, ct);
+        var lockDirectory = Path.Combine(Path.GetDirectoryName(shared)!, "locks");
+        using var environmentLock = G3SamplingSdk.BorrowEnvironmentLock(lockDirectory, DateTimeOffset.UtcNow,
+            out var remaining, purpose: "Phase13SurveyResume");
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(remaining);
+        var token = deadline.Token;
+        using var writeLock = OrganizationWriteLock.Acquire(organizationArtifacts, lockTimeout ?? TimeSpan.FromMinutes(5), shared, token);
+        var journal = Path.Combine(shared, G5SurveyRecovery.ResumeJournal);
+        EnsureNoLinks(journal);
+        if (File.Exists(Path.Combine(journal, "in-flight.json")))
+            throw new InvalidDataException("A survey recovery send marker already exists. Reconcile before another write.");
+
+        using var lease = connector.Connect(target.Name);
+        ProductionGuard.VerifyServer(lease.Service, target, token);
+        var destination = DeploymentCli.CreateOperationDirectory(organizationArtifacts);
+        var engine = new SchemaDeploymentEngine(lease.Service, destination, TimeProvider.System, target, catalog);
+        var result = engine.ApplySurveyRecovery(plan, definition, approval, journal, token);
+        if (result.Operations.Count != 0 || result.Ui is not { Changes: 0 }) return 1;
+        if (result.PendingKeys.Count != 0) return 3;
+        output.WriteLine("G5 survey recovery additions were published and verified.");
         return 0;
     }
 
@@ -674,7 +714,7 @@ internal static class SchemaDeploymentCli
             else if (value is G1SecondBatch.Option or G1SecondBatch.TrialStageOption or G1BindingInvitePhase.Option or
                 F12ReservationSchema.Option or
                 G2KeyColumnPhase.Option or G2ProductPhase.Option or G3ProductPhase.Option or G3ProductPhase.ReadOnlyOption or
-                G4ProductPhase.PlatformScope or G4ProductPhase.PlatformFirstOption or G4ProductPhase.LifecycleScope or G5ProductPhase.ReadOnlyOption or G5ProductPhase.FirstOption or
+                G4ProductPhase.PlatformScope or G4ProductPhase.PlatformFirstOption or G4ProductPhase.LifecycleScope or G5ProductPhase.ReadOnlyOption or G5ProductPhase.FirstOption or G5SurveyRecovery.Option or
                 G3SamplingPhase or G3SamplingRecovery.Phase or G3CalendarSamplingExecution.Phase or G3CalendarContinuationPhase) phase = value;
             else return false;
         }
@@ -682,6 +722,9 @@ internal static class SchemaDeploymentCli
         if (phase is G4ProductPhase.PlatformFirstOption or G5ProductPhase.FirstOption)
             return expectedOrganization == "goodshepherd20" && schema is null && before is null && plan is not null &&
                 command == "apply" && approvedHash is { Length: 64 } && approvedHash.All(char.IsAsciiHexDigitUpper);
+        if (phase == G5SurveyRecovery.Option)
+            return expectedOrganization == "goodshepherd20" && schema is null && before is not null && plan is not null &&
+                command == "apply" && approvedHash == G5SurveyRecovery.RemainingSha256;
         if (phase == G3CalendarContinuationPhase)
             return expectedOrganization == "goodshepherd20" && schema is null && before is null &&
                 (command == "plan" && plan is null && approvedHash is null || command == "apply" && plan is not null &&
