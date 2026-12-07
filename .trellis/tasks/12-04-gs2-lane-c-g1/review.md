@@ -34,3 +34,10 @@
 2026-12-08 03:39 Asia/Taipei (UTC+08:00)｜goodshepherd20 phase 13 只新增續作，原剩餘 41 項只送一次。獨立 SDK verify=0，具名 LiveGS2 4／4。三表、19 個核定欄、三把 Active 替代鍵及三公用檢視，匿名答案無 Contact，十階段重播零變更。外部雙模型審查因供應商額度不足未完成，列第二輪。 [套用與獨立讀回](<C:/ProgramData/SpeechMessage/evidence/gs2/M2/lane-c-recovery-set-20261208/phase13-resume-20261208-033521/phase13-resume-receipt.json>)（SHA-256 E45C1A00E45EACAE30364DFAA631C85B1BE047E676F158078831169F545BD624）。[整合版全方案](<C:/ProgramData/SpeechMessage/evidence/gs2/M2/lane-c-recovery-set-20261208/phase13-resume-gate-3ff22693e/verified-selection-and-outcomes.json>)（SHA-256 18461CEDA6A31E1D1B9E540EA778812B0BCD0D83058DEBC26ABC10F6BBB76406）。
 
 2026-12-08 03:56 Asia/Taipei (UTC+08:00)｜線 C 完成 G5-2 核定測試組織的分表唯讀交接，53 項中根教會數 1、39 張直連業務表與 1 張場地時格間接歸屬表均為 0，12 張仍缺核定教會路徑。兩輪相向計數與兩份已發布指紋一致。SDK 具名 1／1、合成 11／11，最新同版 Release 32 組 15,860 項通過。外部雙模型審查因供應商額度不足未完成。 [原具名回執](<C:/ProgramData/SpeechMessage/evidence/gs2/M2/lane-c-recovery-set-20261208/g52-readonly-counts-20261208-035613/g52-test-church-counts.json>)（SHA-256 F4A6E52E279C3E0AD5691BE713C540DD3EDD41D2BB96A8CDBFA870DCDF2FAD9C）。
+
+2026-12-08 06:07 Asia/Taipei (UTC+08:00)
+
+- 本地品質檢查：32 份 Release TRX 共 15,868／15,868 通過，零失敗、零略過。進度頁測試 28／28 通過，git diff --check 通過。
+- F11 產品 Hosting 合成程序的保留與排空 CSV 已由既有 compare_m2_baseline.py 讀回，兩項 gauge 分別為 3／2 與 0／0。此為產品組件合成程序證據，不等同 GoodShepherd2Test IIS worker 的正式同輪基線。
+- 整合工作樹唯讀核對為乾淨，本機與遠端同 952ee96a0ed2831c881fb52759a3e98e446bad19，第二輪評估稿不在工作樹。
+- 外部雙模型審查因供應商額度不足未完成，未標記為已通過的雙模型審查。正式 F11、維運備份、F12 歷史、M2 首寫與第一輪終點仍未完成。

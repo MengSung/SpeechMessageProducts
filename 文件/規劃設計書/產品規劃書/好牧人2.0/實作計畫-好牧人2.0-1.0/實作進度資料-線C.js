@@ -7,7 +7,7 @@
 window.GS2_PROGRESS = window.GS2_PROGRESS || {};
 window.GS2_PROGRESS.C = {
   lane: 'C',
-  lastUpdated: '2026-12-08T02:28:17+08:00',
+  lastUpdated: '2026-12-08T06:07:33+08:00',
   packages: {
     'G1-0b': { status: '自動測試通過（實機待補）', started: '2026-12-04 01:46 Asia/Taipei (UTC+08:00)', finished: '2026-12-06 13:21 Asia/Taipei (UTC+08:00)', commit: 'da160a16010022a1a7d0f1e3cfbbf4fa37f022f8', pending: '2026-12-05 15:59 Asia/Taipei (UTC+08:00) goodshepherd20 第二批獨立 verify=0、三鍵 Active、等值匯出已交接 A、B；C-013 SDK 43／43（含 C-020 宮格四欄鍵拒重與零殘留）。C-038 與 CX-008 限指定教會完成讀回，管理員會友指派由 B 接續。原第二批首次發布檢查未保留完整寫後純值。construction／association 延期。2026-12-05 20:50 Asia/Taipei (UTC+08:00) 已另完成 new_channelslot 三個圖示的已發布讀回，結構與圖示 verify 均回 0，整合含 23c3f7b6d。外部雙模型審查因供應商額度不足未完成。外部安全審查與最終驗收待補。 2026-12-06 04:31 Asia/Taipei (UTC+08:00) 複核既有工作包提交已在遠端 88e109a23；更新版報告列有原始回執與待補項目。 2026-12-06 13:21 Asia/Taipei (UTC+08:00)｜05 第一輪結案。goodshepherd20 已發布 Phase 9／C-013 讀回。construction／association 延期，原案公告以外的 Host 實機、原第二批首次寫後純值歷史缺檔及外審列第二輪（R2-C-001～003）。', report: 'wp-reports/GS2-G1-0b-D365地基.md' },
     'G1-8': { status: '自動測試通過（實機待補）', started: '2026-12-04 16:51 Asia/Taipei (UTC+08:00)', finished: '2026-12-06 13:21 Asia/Taipei (UTC+08:00)', commit: 'da160a16010022a1a7d0f1e3cfbbf4fa37f022f8', pending: '2026-12-05 15:59 Asia/Taipei (UTC+08:00) goodshepherd20 已用正式引擎匯入 20 筆，同名保留獨立主鍵、同檔重送、精確清理至零均通過。實機待補：測試站的 F5 真實通知與手機。外部雙模型審查因供應商額度不足未完成。外部安全審查與最終驗收待補。 2026-12-06 04:31 Asia/Taipei (UTC+08:00) 複核既有工作包提交已在遠端 88e109a23；更新版報告列有原始回執與待補項目。 2026-12-06 13:21 Asia/Taipei (UTC+08:00)｜05 第一輪結案。具名離線雙目標各 6／6。goodshepherd20 正式匯入 20 筆、原檔重送及精確回收通過。測試站 F5／LIFF 手機、實機容量及外審列第二輪（R2-C-004～006）。', report: 'wp-reports/GS2-G1-8-會友匯入.md' },
@@ -29,6 +29,7 @@ window.GS2_PROGRESS.C = {
     M6: { result: '未開始', date: '', defects: '', report: '' }
   },
   log: [
+    '2026-12-08 06:07 Asia/Taipei (UTC+08:00)｜M2 F11 產品 Hosting 合成程序取樣經 compare_m2_baseline.py 核對為保留 3／2、排空 0／0；32 組同版 Release 15,868／15,868，零失敗、零略過。GoodShepherd2Test 受限取樣開關與 PATH 取樣器仍待，正式同輪 F11 基線未宣稱完成。整合工作樹 HEAD／遠端同 952ee96a0ed2831c881fb52759a3e98e446bad19 且乾淨。外部雙模型審查因供應商額度不足未完成。回執 SHA-256 70C1D710048C7B3BE21897FE58FAE52C60D21EAB0A5EE0B47723A763EAA5D329。',
     '2026-12-08 03:39 Asia/Taipei (UTC+08:00)｜goodshepherd20 phase 13 只新增續作，原剩餘 41 項只送一次。獨立 SDK verify=0，具名 LiveGS2 4／4。三表、19 個核定欄、三把 Active 替代鍵及三公用檢視，匿名答案無 Contact，十階段重播零變更。外部雙模型審查因供應商額度不足未完成，列第二輪。',
     '2026-12-08 02:24 Asia/Taipei (UTC+08:00)｜goodshepherd20 phase 13 首次通訊中斷，保留兩張新表及送出標記。獨立已發布 verify=1，唯讀核對剩餘 41 項均在原只新增清單，三檢視待驗。',
     '2026-12-08 01:50 Asia/Taipei (UTC+08:00)｜已合併十輪離線壓力回執，二十教會並行與課程 50／50，零失敗及略過。M2–M5 同版完整重播、L2／L3 及全輪清場續辦。',
