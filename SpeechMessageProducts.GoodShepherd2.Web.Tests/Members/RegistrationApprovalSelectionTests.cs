@@ -452,14 +452,14 @@ public sealed class RegistrationApprovalSelectionTests
         Assert.Equal(1, sdk.RecoveryReads);
     }
 
-    /// <summary>以原決定 UTC 到同 Channel 的供應商回執量測，不以排入作業或請求時間當成確認時間。</summary>
+    /// <summary>以合成原 F9 決定 UTC 到同 Channel 的供應商回執量測。斷言 59 與 60 秒完成、61 秒逾時，缺回執或 Channel 錯配時維持結果未知。</summary>
     [Theory]
     [InlineData(59, true, false, Result.ConfirmedWithinMinute)]
     [InlineData(60, true, false, Result.ConfirmedWithinMinute)]
     [InlineData(61, true, false, Result.ConfirmedLate)]
     [InlineData(59, false, false, Result.Unknown)]
     [InlineData(59, true, true, Result.Unknown)]
-    public void MenuProvider_ConfirmsOriginalChannelWithinMinute(int seconds, bool hasReceipt, bool wrongChannel, Result expected)
+    public void Register_Approved_MenuSwitchedWithin1Min(int seconds, bool hasReceipt, bool wrongChannel, Result expected)
     {
         var sdk = new SyntheticApprovalSdk();
         var choice = Assert.IsType<Selection>(sdk.Select(sdk.Original, sdk.Candidates[0].Id, false));

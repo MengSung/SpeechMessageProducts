@@ -25,3 +25,5 @@
 2026-12-06 16:51 Asia/Taipei (UTC+08:00)｜e95209b7a 串行 Release 全方案 32 組 14,129／14,129。另以同版執行 Gs2Sql 22／22，零失敗、零略過。13:16 的 Windows 匯出讀鎖及持續讀鎖案例均通過。檔案說明 2,907、編碼 71、進度頁 28、方案清單均通過。測試回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-G2/r1-final-integrated-20261206/summary.json，SHA-256 8AE5AAD1CA456017C4EEF32C9B5265B8C22A8271AC5B325AE880D22E6436F2C5。
 
 2026-12-06 16:51 Asia/Taipei (UTC+08:00)｜已合併 9b2be595f。原卡導向、固定用途明選及人工續辦、原邀請定位與同版 CAS 已驗。正式決定交易仍需同次提交重驗 F8、綁定及配發，具名實機與 T01 宮格供應商確認待補。 已合併 3d3af6bdf。01B 五項具名及 04 過渡卡片離線簽章回歸通過；站內稽核查閱、固定原寫入者及 04 §4 六項同輪 T01 證據待補。 外部雙模型審查因供應商額度不足未完成。
+
+2026-12-07 10:00 Asia/Taipei (UTC+08:00)｜01B 的 Register_Approved_MenuSwitchedWithin1Min 具名合成量測 5／5。定向 Release 56／56，含 C-050 到期標記 12／12。合成依原 F9 決定 UTC 與同 Channel 確認時間判定，T01 實機與正式交易讀回待補。外部雙模型審查因供應商額度不足未完成。回執 C:\ProgramData\SpeechMessage\evidence\gs2\G1-7\r1-named-timing-20261207-081630\g1-7-named-timing.trx，SHA-256 848E2144C74C4BE6F94C5754C7F6B62A6913F8DCDF23096429C042AE6980CC3D。
