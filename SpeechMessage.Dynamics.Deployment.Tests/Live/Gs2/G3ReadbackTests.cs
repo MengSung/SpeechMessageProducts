@@ -10,6 +10,7 @@
  * 唯讀 SDK 驗證需顯式選取 G3-0，由配置擁有者、三分鐘期限及工具自身租約釋放；
  * 不保存連線、個資與測試業務列，也不建立種子、資料列、背景作業或其他資源。
  * 驗證斷言包含合成的錯誤組織、缺前期表、目標表數及只新增操作，避免把離線證據冒稱實機讀回。
+ * 續作前檔須重播機器封存的原樣本與正式 ID；只允許該樣本補四欄及核定的查閱衍生欄。
  */
 using System;
 using System.IO;
@@ -115,11 +116,21 @@ public sealed class G3ReadbackTests(ITestOutputHelper output)
         var after = SchemaFiles.ReadBeforeSnapshot(afterPath);
         G3ProductPhase.RequireBaseline(before);
         G3ProductPhase.RequireBaseline(after);
-        var definition = SchemaFiles.LoadG3ProductPhase(DeploymentCli.FindRepositoryRoot());
-        RequireExpectedMetadataDelta(before, after, definition);
+        var root = DeploymentCli.FindRepositoryRoot();
+        var definition = SchemaFiles.LoadG3ProductPhase(root);
+        Guid? sampledTableId = null;
+        if (before.Entities.Any(entity => entity.LogicalName == G3DateOnlySampling.Table))
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            var archive = Path.Combine(DeploymentCli.GetSharedOrganizationLockDirectory(), G3SamplingRecovery.SourceDirectory);
+            var evidence = G3SamplingRecovery.ReadColumnObservation(root, archive, deadline.Token);
+            Assert.Equal(SchemaFiles.HashValue(evidence.Observed.Published.Metadata), SchemaFiles.HashValue(before));
+            sampledTableId = evidence.Approval.Journal.Table!.EntityId;
+        }
+
+        RequireExpectedMetadataDelta(before, after, definition, sampledTableId);
         foreach (var expected in definition.Entities)
         {
-            Assert.DoesNotContain(before.Entities, entity => entity.LogicalName == expected.LogicalName);
             var actual = Assert.Single(after.Entities, entity => entity.LogicalName == expected.LogicalName);
             Assert.Equal(expected.OwnershipType, actual.Ownership);
             Assert.True(actual.Audit);
@@ -141,25 +152,51 @@ public sealed class G3ReadbackTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// 獨立檢驗只新增第 11 階段新表。保護原表欄／鍵／局部選項集合，
-    /// 並保留核心比較對既有正式 ID 與系統查閱擴展的原有檢查。
+    /// 獨立檢驗第 11 階段新增的表及原樣本保留。除具正式 ID 的樣本外，原表欄／鍵數和選項集合需一致。
+    /// 實機呼叫端必須先重驗樣本原件與 before 等值。一般 G3 批次維持原本的 22 張新表核對。
     /// </summary>
-    internal static void RequireExpectedMetadataDelta(SchemaSnapshot before, SchemaSnapshot after, SchemaDefinition definition)
+    internal static void RequireExpectedMetadataDelta(SchemaSnapshot before, SchemaSnapshot after, SchemaDefinition definition,
+        Guid? sampledTableId = null)
     {
         SchemaAddOnlyReadbackTests.Compare(before, after);
         var earlierIds = before.Entities.Select(entity => entity.Id).ToHashSet();
-        Assert.Equal(definition.Entities.Select(entity => entity.LogicalName).Order(StringComparer.Ordinal),
+        var newTables = definition.Entities.Select(entity => entity.LogicalName);
+        if (sampledTableId.HasValue)
+        {
+            _ = Assert.Single(before.Entities, entity => entity.Id == sampledTableId && entity.LogicalName == G3DateOnlySampling.Table);
+            newTables = newTables.Where(name => name != G3DateOnlySampling.Table);
+        }
+        Assert.Equal(newTables.Order(StringComparer.Ordinal),
             after.Entities.Where(entity => !earlierIds.Contains(entity.Id)).Select(entity => entity.LogicalName).Order(StringComparer.Ordinal));
         var afterTables = after.Entities.ToDictionary(entity => entity.Id);
         foreach (var earlier in before.Entities)
         {
             var current = afterTables[earlier.Id];
-            Assert.Equal(earlier.Fields.Count, current.Fields.Count);
+            if (earlier.Id == sampledTableId)
+                RequireSampledTableAdditions(earlier, current);
+            else
+                Assert.Equal(earlier.Fields.Count, current.Fields.Count);
             Assert.Equal(earlier.Keys.Count, current.Keys.Count);
             var fields = current.Fields.ToDictionary(field => field.Id);
             foreach (var field in earlier.Fields)
                 Assert.Equal(field.Options.Order(), fields[field.Id].Options.Order());
         }
+    }
+
+    /// <summary>只接受已觀察樣本的剩餘四欄及兩個新查閱的固定系統衍生欄；其餘差異會使讀回失敗。</summary>
+    private static void RequireSampledTableAdditions(SchemaEntityState before, SchemaEntityState after)
+    {
+        var oldIds = before.Fields.Select(field => field.Id).ToHashSet();
+        var addedNames = after.Fields.Where(field => !oldIds.Contains(field.Id)).Select(field => field.LogicalName).ToArray();
+        var added = addedNames.ToHashSet(StringComparer.Ordinal);
+        Assert.Equal(addedNames.Length, added.Count);
+        string[] retained = ["new_name", "new_startdate"];
+        Assert.Equal(retained, before.Fields.Where(field =>
+            field.LogicalName is "new_name" or "new_startdate").Select(field => field.LogicalName).Order(StringComparer.Ordinal));
+        string[] required = ["new_contactid", "new_enddate", "new_reason", "new_tenantid"];
+        Assert.All(required, name => Assert.True(added.Remove(name), name));
+        Assert.All(added, name => Assert.True(name is
+            "new_contactidname" or "new_contactidyominame" or "new_tenantidname" or "new_tenantidyominame", name));
     }
 
     /// <summary>取得呼叫端指定的證據檔，缺漏時回報環境欄位名稱，避免輸出原始路徑或內容。</summary>

@@ -92,6 +92,37 @@ public sealed class G3Phase11DeploymentTests
         Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => G3ReadbackTests.RequireExpectedMetadataDelta(before, extraOldField, fixture.Definition));
     }
 
+    /// <summary>用同一合成套用的輸出作讀回，僅允許已驗樣本表保留原 ID 並補四欄，注入額外欄位即拒絕。</summary>
+    [Fact]
+    public void G3_Continuation_Readback_Preserves_The_Sample_Identity_And_Rejects_Extra_Columns()
+    {
+        using var fixture = new Fixture();
+        var plan = fixture.Engine.Plan(fixture.Definition, default);
+        _ = fixture.Engine.Apply(plan, fixture.Definition, default);
+        var before = SchemaFiles.ReadBeforeSnapshot(Path.Combine(fixture.Root, "before-metadata.json"));
+        var after = SchemaFiles.ReadBeforeSnapshot(Path.Combine(fixture.Root, "after-metadata.json"));
+        var table = Assert.Single(after.Entities, entity => entity.LogicalName == "new_blockeddate");
+        var addedNames = new[] { "new_tenantid", "new_contactid", "new_enddate", "new_reason" };
+        var sample = table with { Fields = table.Fields.Where(field => !addedNames.Contains(field.LogicalName)).ToArray() };
+        var continuationBefore = before with { Entities = [.. before.Entities, sample] };
+
+        G3ReadbackTests.RequireExpectedMetadataDelta(continuationBefore, after, fixture.Definition, sample.Id);
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() =>
+            G3ReadbackTests.RequireExpectedMetadataDelta(continuationBefore, after, fixture.Definition, Guid.NewGuid()));
+        var extra = table.Fields.Single(field => field.LogicalName == "new_reason") with
+        {
+            LogicalName = "new_unapproved",
+            Id = Guid.NewGuid()
+        };
+        var withExtra = after with
+        {
+            Entities = after.Entities.Select(entity => entity.Id == table.Id
+                ? entity with { Fields = [.. entity.Fields, extra] } : entity).ToArray()
+        };
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() =>
+            G3ReadbackTests.RequireExpectedMetadataDelta(continuationBefore, withExtra, fixture.Definition, sample.Id));
+    }
+
     /// <summary>計畫後發生任何既有正式欄位漂移時，即使本批沒有改舊表的計畫也要在首次寫入前拒絕。</summary>
     [Fact]
     public void G3_Apply_Rejects_A_Stale_Snapshot_Before_Any_Writes()
@@ -706,6 +737,40 @@ public sealed class G3Phase11DeploymentTests
         Assert.Equal(original, GetSha256(marker));
         Assert.Single(Directory.GetFiles(directory));
         Assert.Equal(0, fixture.Metadata.WriteCount);
+    }
+
+    /// <summary>在完整 CLI 模擬上一輪中斷後重送。舊送出標記必須早於原件與連線拒絕，並釋放裝置鎖。</summary>
+    [Fact]
+    public void G3_Continuation_Stops_Replay_Before_Connecting_When_The_Send_Marker_Exists()
+    {
+        using var fixture = new Fixture();
+        using var output = new StringWriter();
+        var connector = new ForbiddenConnector();
+        var failures = new List<Exception>();
+        var plan = fixture.Engine.Plan(fixture.Definition, default);
+        var sample = Guid.NewGuid();
+        var document = new SchemaPlanner.G3ObservedRemainingPlan(plan, fixture.Definition.Views,
+            sample, sample, sample, sample, new string('D', 64), false);
+        var path = SchemaFiles.WriteNew(Path.Combine(fixture.Root, "goodshepherd20"), "reviewed.json", document);
+        var locks = Directory.CreateDirectory(Path.Combine(fixture.Root, "locks"));
+        var lockPath = Path.Combine(locks.FullName, "test-env-d365.lock");
+        var time = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8));
+        var start = time.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+        File.WriteAllText(lockPath, "lane=C wp=G3-0 start=" + start + " purpose=Phase11Continuation\r\n");
+        var journal = Path.Combine(fixture.Root, ".synthetic-shared-locks", "g3-phase11-continuation-5bbd7278");
+        SchemaDeploymentEngine.PersistG3ContinuationAttempt(journal, plan);
+        var marker = Path.Combine(journal, "in-flight.json");
+        var before = GetSha256(marker);
+        string[] args = ["apply-g3-observed-remaining-5bbd7278", "--org", "goodshepherd20",
+            "--plan", path, "--plan-sha256", GetSha256(path)];
+
+        Assert.True(ProductionGuard.IsWrite(args));
+        Assert.Equal(1, DeploymentCli.RunSynthetic(args, connector, output, failures.Add, fixture.Root));
+        Assert.Equal(0, connector.ConnectionAttempts);
+        Assert.Contains("previous G3 continuation", Assert.IsType<InvalidDataException>(Assert.Single(failures)).Message,
+            StringComparison.Ordinal);
+        Assert.Equal(before, GetSha256(marker));
+        using var released = File.Open(lockPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
     }
 
     /// <summary>以固定算法驗證單一有界檔案讀取回傳的SHA-256，測試不另開或保留內容。</summary>

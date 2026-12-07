@@ -146,7 +146,8 @@ internal static partial class DeploymentCli
         ArgumentException.ThrowIfNullOrWhiteSpace(artifactRoot);
         var supportedCommand = args.Length != 0 &&
             (args[0] is "shadow" or "switch" or Legacy.LegacyKeyBackfillCli.CommandName or ChannelSlotIconApplyCommand
-                or Schema.SchemaDeploymentCli.G3ObservedRemainingCommand or Schema.SchemaDeploymentCli.G3CurrentObservedRemainingCommand ||
+                or Schema.SchemaDeploymentCli.G3ObservedRemainingCommand or Schema.SchemaDeploymentCli.G3CurrentObservedRemainingCommand
+                or Schema.SchemaDeploymentCli.G3ApplyObservedRemainingCommand ||
              (args[0] is "plan" or "apply" or "verify" or "export" or "rollback" &&
               args.Contains("--gs2-guards", StringComparer.Ordinal)));
         if (!supportedCommand ||
