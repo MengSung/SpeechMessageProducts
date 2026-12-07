@@ -5,7 +5,8 @@
 主要流程：由同一租約讀雙來源全組織規劃資料、四個既有查閱端點及樣本表完整 SDK 投影。
 既有表的表單和檢視先驗雙來源等值，再逐階段與首寫前純值比對。獨立唯讀續驗在單租約內借同樣的
 讀取函式，不取得任何鎖或寫入入口，由呼叫端的作業協調避免同時改動。單次續作也納入已存在的樣本表
-原生 UI；這是續作當輪基準。寫入只有本輪建表與日期欄。
+原生 UI；這是續作當輪基準。獨立參照匯出只讀固定八表，雙來源等值才返回脫離 SDK 的純值。
+寫入只有本輪建表與日期欄。
 信任邊界：外層程序先依 02 §5.1 建立鎖，本檔僅借用固定名稱、固定工作包的現場鎖；共享鎖
 是工作線互斥，須由部署人員另行保證 CRM 管理途徑遵守隔離。同一連線讀回組織正式 ID。
 生命週期：環境鎖借用期間禁止其他 writer 或刪除，租約在組織鎖之前確定歸還。同步 SDK 返回
@@ -14,6 +15,7 @@
 合成 SDK 回歸驗證讀取旗標與寫入白名單。環境與伺服器預設仍須獨立實機驗證。
 */
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -23,6 +25,7 @@ using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Metadata;
+using Microsoft.Xrm.Sdk.Organization;
 using Flow = SpeechMessage.Dynamics.Deployment.Schema.G3SamplingContinuation;
 
 namespace SpeechMessage.Dynamics.Deployment.Schema;
@@ -126,8 +129,28 @@ internal static class G3SamplingSdk
         return new(metadata, ui);
     }
 
+    private static readonly Guid ReferenceOrganizationId = new("ec4d281b-bbe7-f111-8cce-00155d007916");
+    private static readonly IReadOnlyList<string> ReferenceEntities = Array.AsReadOnly<string>(
+        ["account", "list", "new_approval", "new_bulletin", "new_carelog", "new_caretask", "new_memberdraft", "new_present_record"]);
+
+    /// <summary>固定八表的雙來源等值投影，只保存讀回純值與正式組織身分，不保留 SDK 物件。</summary>
+    internal sealed record ReferenceWire(Guid OrganizationId, string ServerVersion, IReadOnlyList<string> Entities,
+        UiMetadataPublicationGuard.Snapshot Snapshot);
+
+    /// <summary>單一唯讀租約只送正式組織查詢與八表雙來源完整讀取。同步 SDK 返回後才歸還租約。</summary>
+    internal static ReferenceWire ReadReferenceWire(IOrganizationConnector connector, OrganizationDefinition target, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (target is not { Name: "goodshepherd20", Kind: "test" }) throw Unproven();
+        using var lease = connector.Connect(target.Name);
+        var identity = RequireOrganization(lease.Service, target, ReferenceOrganizationId, ct);
+        if (!Version.TryParse(identity.OrganizationVersion, out _)) throw Unproven();
+        var wire = UiMetadataPublicationGuard.Check(lease.Service, ReferenceEntities, ct);
+        return new(identity.OrganizationId, identity.OrganizationVersion, ReferenceEntities, wire);
+    }
+
     /// <summary>連線後的第一筆訊息只核對正式組織身分，錯誤或取消都停止後續讀取。</summary>
-    private static void RequireOrganization(IOrganizationService service, OrganizationDefinition target, Guid organizationId,
+    private static OrganizationDetail RequireOrganization(IOrganizationService service, OrganizationDefinition target, Guid organizationId,
         CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -136,6 +159,7 @@ internal static class G3SamplingSdk
         if (identity is not RetrieveCurrentOrganizationResponse { Detail: { } detail } ||
             detail.OrganizationId != organizationId || detail.UniqueName != target.Name)
             throw Unproven();
+        return detail;
     }
 
     /// <summary>取樣與續驗共同的雙來源全量投影，完整 wire 限固定四端點及樣本表。</summary>

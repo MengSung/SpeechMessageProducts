@@ -7,7 +7,7 @@
  *
  * 主要功能與流程：先由catalog／ProductionGuard核定組織、旗標與正式寫入確認，再嚴格解析命令及檔案路徑；
  * 明確的 --schema、--phase 或 export-metadata 轉交 SchemaDeploymentCli，奉獻類別轉換交 OfferingMigrationCli。
- * 固定 G3-0 建欄事件的剩餘規劃提早轉交唯讀路由。歷史規劃只讀本機，當輪續驗借用一個唯讀 SDK 租約。
+ * 固定 G3-0 事件的剩餘規劃及八表參照匯出使用唯讀路由。歷史規劃只讀本機，SDK 讀回由各命令獨占一次租約。
  * G4 的平台及好牧人生命週期選項各用明確的唯讀階段參數，組織範圍由結構路由驗證。
  * FS 的三個新產品組織以 plan／apply／verify --org 預設載入核定分層結構，不要求 Plugin DLL；
  * 同三個動詞可加唯一 --registration 選取既有 Plugin 流程，或以 --gs2-guards 選 G1 獨立守門組件。
@@ -147,7 +147,7 @@ internal static partial class DeploymentCli
         var supportedCommand = args.Length != 0 &&
             (args[0] is "shadow" or "switch" or Legacy.LegacyKeyBackfillCli.CommandName or ChannelSlotIconApplyCommand
                 or Schema.SchemaDeploymentCli.G3ObservedRemainingCommand or Schema.SchemaDeploymentCli.G3CurrentObservedRemainingCommand
-                or Schema.SchemaDeploymentCli.G3ApplyObservedRemainingCommand ||
+                or Schema.SchemaDeploymentCli.G3ApplyObservedRemainingCommand or Schema.SchemaDeploymentCli.G3WireReferencesCommand ||
              (args[0] is "plan" or "apply" or "verify" or "export" or "rollback" &&
               args.Contains("--gs2-guards", StringComparer.Ordinal)));
         if (!supportedCommand ||
@@ -247,6 +247,9 @@ internal static partial class DeploymentCli
             WriteUsage(output);
             return 0;
         }
+
+        if (args[0] == Schema.SchemaDeploymentCli.G3WireReferencesCommand)
+            return Schema.SchemaDeploymentCli.RunG3WireReferences(args, target, connector, output, report, artifactRoot, cancellationToken);
 
         if (args[0] == Schema.SchemaDeploymentCli.G3ObservedRemainingCommand)
             return Schema.SchemaDeploymentCli.RunG3ObservedRemaining(args, target, output, report, sharedLockDirectory,
@@ -1020,6 +1023,7 @@ internal static partial class DeploymentCli
         output.WriteLine("          plan/verify --org goodshepherd20 --phase 11");
         output.WriteLine("          " + Schema.SchemaDeploymentCli.G3ObservedRemainingCommand + " --org goodshepherd20 (offline evidence only)");
         output.WriteLine("          " + Schema.SchemaDeploymentCli.G3CurrentObservedRemainingCommand + " --org goodshepherd20 (read-only SDK comparison)");
+        output.WriteLine("          " + Schema.SchemaDeploymentCli.G3WireReferencesCommand + " --org goodshepherd20 (read-only metadata evidence)");
         output.WriteLine("          apply --org goodshepherd20 --phase 11 --plan <file>");
         output.WriteLine("          plan/verify --org goodshepherd20|construction|association --phase 12-platform (read-only)");
         output.WriteLine("          plan/verify --org goodshepherd20 --phase 12-lifecycle");

@@ -4,6 +4,7 @@
  * 目的與定位：驗證 CX-034／CX-036 父元件離線預檢只能由完整證據產生五個固定新增節點。
  * 主要功能與流程：讀取既有固定 V2 封存取證檔並驗雜湊。其餘資料為案內合成，包括當次
  * 組織、名稱盤點、欄位、外掛、有效角色、獨立時計與回滾。逐動詞比對原清冊及完整子欄。
+ * 回應欄使用已發布的 entitylogicalname 和正式欄位 ID，注入舊拼法、欄型及可讀／可建旗標偏差。
  * 注入組織不符、占名、欄位／選項異動、通用角色、交易／回滾證據不完整及不同權威等故障，
  * 以 InvalidDataException 及沒有可用計畫作決定性斷言。
  * 使用邊界與維護：測試不讀真正角色、憑證或資料，不連 D365 或 SQL，不發布也不註冊。
@@ -25,6 +26,7 @@ public sealed class F12ParentDeploymentPreflightTests
 {
     private const string Create = "new_F12CreateReservedAccount";
     private const string Legacy = "F12CreateReservedAccount";
+    private const string ResponseEntityLogicalName = "entitylogicalname";
 
     /// <summary>預檢沒有封存 V2 取證時拒絕，即使呼叫端傳入其他證據也沒有預設值。</summary>
     [Fact]
@@ -75,6 +77,33 @@ public sealed class F12ParentDeploymentPreflightTests
         }
     }
 
+    /// <summary>只接受已發布的回應字串欄及雙能力旗標。逐項故障必須由元件欄位守門拒絕。</summary>
+    [WireFact]
+    public void Requires_Exact_Published_Response_Entity_Logical_Name_String_And_Flags()
+    {
+        var bytes = ReadWire();
+        var (approval, observed) = NewFixture();
+        int responseColumn = Array.FindIndex(observed.Columns.ToArray(), column =>
+            column.Table == "customapiresponseproperty" && column.Name == ResponseEntityLogicalName);
+
+        var plan = Preflight.Build(bytes, approval, observed);
+        Assert.Equal(5, plan.Parents.Count);
+
+        Preflight.ComponentColumn[] invalidColumns =
+        [
+            observed.Columns[responseColumn] with { Name = "logicalentityname" },
+            observed.Columns[responseColumn] with { Kind = "Picklist" },
+            observed.Columns[responseColumn] with { Readable = false },
+            observed.Columns[responseColumn] with { Creatable = false }
+        ];
+        foreach (var invalid in invalidColumns)
+        {
+            var changed = observed with { Columns = Replace(observed.Columns, responseColumn, _ => invalid) };
+            var failure = Assert.Throws<InvalidDataException>(() => Preflight.Build(bytes, approval, changed));
+            Assert.Contains("(component metadata)", failure.Message, StringComparison.Ordinal);
+        }
+    }
+
     /// <summary>封存來源即使是真的，也不足以代替核准、組織、正式查詢或交易資格。</summary>
     [WireFact]
     public void Rejects_Missing_Or_Mismatched_Identity_And_Metadata()
@@ -103,7 +132,7 @@ public sealed class F12ParentDeploymentPreflightTests
                     .ToDictionary(pair => pair.Key, pair => pair.Count, StringComparer.Ordinal)
             }) }),
             ("missing response reference metadata", observed with { Columns = observed.Columns
-                .Where(column => column.Name != "logicalentityname").ToArray() }),
+                .Where(column => column.Name != ResponseEntityLogicalName).ToArray() }),
             ("lookup target drift", observed with { Columns = Replace(observed.Columns, 5,
                 column => column with { LookupTarget = "systemuser" }) }),
             ("column denied create", observed with { Columns = Replace(observed.Columns, 5,
@@ -190,7 +219,7 @@ public sealed class F12ParentDeploymentPreflightTests
         return data;
     }
 
-    /// <summary>純合成的部署後資格及目前讀回。固定的選項欄位識別沿用 9.1 封存 MetadataId，其他主鍵無環境含義。</summary>
+    /// <summary>合成部署資格及讀回。只有已確認的回應欄與選項欄使用 9.1 正式 MetadataId，其他主鍵無環境含義。</summary>
     private static (Preflight.ApprovedRuntime Approval, Preflight.Observation Observed) NewFixture()
     {
         var candidate = F12ParentActionDeployment.Candidate();
@@ -232,7 +261,8 @@ public sealed class F12ParentDeploymentPreflightTests
             Column(request, "customapiid", "Lookup", api), Column(request, "uniquename", "String"),
             Column(request, "name", "String"), Column(request, "type", "Picklist"), Column(request, "isoptional", "Boolean"),
             Column(response, "customapiid", "Lookup", api), Column(response, "uniquename", "String"),
-            Column(response, "name", "String"), Column(response, "type", "Picklist"), Column(response, "logicalentityname", "String")
+            Column(response, "name", "String"), Column(response, "type", "Picklist"),
+            new(response, ResponseEntityLogicalName, "String", null, new Guid("8868d801-67ee-4531-b0bd-2e900b471e81"), true, true)
         ];
         var plugin = new Preflight.PluginReadback(Guid.NewGuid(), scope.ObservationId, type, true, "2", candidate.Pipeline);
         var access = new Preflight.AccessReadback(Guid.NewGuid(), scope.ObservationId, privilege, approval.ExecutorId,

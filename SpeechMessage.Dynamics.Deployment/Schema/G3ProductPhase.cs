@@ -6,7 +6,8 @@
  * 22 張新表及 6 份非預設檢視。SchemaPlanner 先核對已知測試複本的 G2 結構，
  * 確保本階段不會替前期新增解決方案、表或查閱目標。輸入只含清單或唯讀純值快照。
  * 使用邊界與維護：結構只能變更本次新表。已有同名表需要寫入或補納入時停下並另行核對，
- * 不能把中斷作業原樣重送。已核定樣本續作另在首寫前核對每個欄的服務端參照形狀。資料列種子另有守門。
+ * 不能把中斷作業原樣重送。已核定樣本續作另在首寫前核對每個欄的服務端參照形狀，
+ * 七值局部選項必須符合固定表欄配對才可採用參照。資料列種子另有守門。
  * 本檔沒有資料列、憑證、SDK 租約、靜態可變集合或背景作業。規劃失敗即拒絕整份候選。
  * 驗證：以合成快照比對僅新增的操作與正式索引鍵，注入其他組織及缺漏前期結構，
  * 並生成獨立的檢視 XML，避免將離線通過當成已發布或索引已啟用。
@@ -71,23 +72,55 @@ internal static class G3ProductPhase
             throw new InvalidDataException("G3 phase permits additions only to tables created in the same plan.");
     }
 
-    /// <summary>只有具正式參照的形狀可補值。日期行為與格式必須符合已讀回的同一配對。</summary>
-    internal static bool HasServerWireReference(SchemaField? field) =>
+    /// <summary>
+    /// 只有具正式參照的形狀可補值。日期行為與格式必須配對。既有 UI 捕捉入口已在本輪清單
+    /// 首寫與實際補值均核對正式表欄配對；自訂目標的名稱長度另外依本批清單和首寫快照核對。
+    /// </summary>
+    internal static bool HasServerWireReference(SchemaField? field, string entity) =>
         field is { Type: "lookup", Target: "account" or "contact" } or
             { Type: "datetime", Behavior: "UserLocal", Format: "DateAndTime" } or
             { Type: "datetime", Behavior: "DateOnly", Format: "DateOnly" } or
             { Type: "integer" } or { Type: "string", MaxLength: > 0 and <= 4000 } or
             { Type: "choice", Options.Count: >= 2 and <= 5 } or
-            { Type: "memo", MaxLength: > 0 and <= 4000 };
+            { Type: "memo", MaxLength: > 0 and <= 4000 } ||
+            field is { Type: "choice", Options.Count: 7 } && HasSevenOptionWireReference(entity, field.LogicalName);
 
-    /// <summary>既知缺參照的計畫在第一筆 D365 新增前停止，避免已建立多筆後才於完整發布比對失敗。</summary>
-    internal static void RequireContinuationWriteEvidence(SchemaPlan plan, SchemaDefinition definition)
+    /// <summary>只接受完成重播的三個七值選項欄，實體及欄名須與正式配對一致。</summary>
+    internal static bool HasSevenOptionWireReference(string entity, string field) => (entity, field) is
+        ("new_venuebooking", "new_bookingstatus") or ("new_serviceslot", "new_slotstatus") or ("new_leaverequest", "new_requeststatus");
+
+    /// <summary>
+    /// 已發布三組雙來源只含單一名稱衍生欄。兩個既有目標接受固定長度，新表只容許版控宣告的 100 字主欄；
+    /// 既有 Account／Contact 另有固定讀音欄規則。本方法不接受寫後 metadata 作預期長度。
+    /// </summary>
+    internal static int LookupNameLength(SchemaDefinition definition, SchemaField? field)
     {
-        if (definition.PhaseScope != Option ||
-            plan.Operations.Where(operation => operation.Kind is "CreateAttribute" or "CreateLookup")
-                .Any(operation => !HasServerWireReference(definition.Entities.Single(entity => entity.LogicalName == operation.Entity)
-                    .Fields.Single(field => field.LogicalName == operation.Name))))
+        if (field is not { Type: "lookup", CascadeMerge: "NoCascade" }) return 0;
+        if (!field.Required && field.Target is "list" or "new_approval") return field.Target == "list" ? 300 : 120;
+        var target = definition.Entities.SingleOrDefault(entity => entity.IsNew && entity.LogicalName == field.Target);
+        return target is not null && target.Fields.Any(primary => primary.LogicalName == target.PrimaryName &&
+            primary is { Type: "string", MaxLength: 100 }) ? 100 : 0;
+    }
+
+    /// <summary>首寫前先驗每欄有複本的已驗參照。既有兩個目標的主欄必須同當輪重驗快照一致。</summary>
+    internal static void RequireContinuationWriteEvidence(SchemaPlan plan, SchemaDefinition definition, SchemaSnapshot? before = null)
+    {
+        if (definition.PhaseScope != Option || plan.Operations.Where(operation => operation.Kind is "CreateAttribute" or "CreateLookup")
+            .Any(operation => !HasReference(operation)))
             throw new InvalidDataException("G3 continuation has missing server-wire references for planned fields. No additions were sent.");
+
+        bool HasReference(SchemaOperation operation)
+        {
+            var field = definition.Entities.Single(entity => entity.LogicalName == operation.Entity)
+                .Fields.Single(field => field.LogicalName == operation.Name);
+            if (HasServerWireReference(field, operation.Entity)) return true;
+            var length = LookupNameLength(definition, field);
+            if (length == 0) return false;
+            if (field.Target is not ("list" or "new_approval")) return true;
+            var target = before?.Entities.SingleOrDefault(entity => entity.LogicalName == field.Target);
+            return target is not null && target.Fields.Any(primary => primary.LogicalName == target.PrimaryName &&
+                primary.Type == "string" && primary.MaxLength == length);
+        }
     }
 
     /// <summary>重用已確認的複本與 G2 先行欄守門，另要求 G2 四表及 G3 查閱目標已經存在。</summary>

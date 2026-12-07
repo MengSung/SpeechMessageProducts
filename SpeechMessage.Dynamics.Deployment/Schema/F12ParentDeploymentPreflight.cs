@@ -4,7 +4,8 @@
  * 目的與定位：CX-034／CX-036 五個父 Action 的離線部署預檢。以固定 V2 傳輸清冊與獨立核准的
  * 執行繫結，交叉驗證同次 goodshepherd20 盤點，再產生只有 Custom API 父列、請求及回應的新增圖。
  * 主要功能與流程：先重播封存證據，再驗證正式組織、各類元件的完整零筆盤點、目前已發布選項、
- * 核准與讀回間一致的外掛、有效專用權限、父管線及逐動詞同交易回滾證據。
+ * 核准與讀回間一致的外掛、有效專用權限、父管線及逐動詞同交易回滾證據。回應的實體名稱依正式
+ * 中繼資料使用 Custom API 回應表的 entitylogicalname 字串欄，並核對該欄可讀且可建立。
  * 使用邊界與維護：此類只比較資料形狀與關聯，不認證證據提供者。未來僅可信部署端可從獨立核准和權威
  * SDK／驗收帳填入純值，不能以 HTML、設定預設或由使用者指定的 JSON 填足。沒有權威來源、同名
  * 已占用或任何不一致都不得產圖。驗收測試的合成資料不表明環境可套用。
@@ -39,7 +40,7 @@ internal static class F12ParentDeploymentPreflight
         ("customapirequestparameter", "type", "Picklist", null), ("customapirequestparameter", "isoptional", "Boolean", null),
         ("customapiresponseproperty", "customapiid", "Lookup", "customapi"),
         ("customapiresponseproperty", "uniquename", "String", null), ("customapiresponseproperty", "name", "String", null),
-        ("customapiresponseproperty", "type", "Picklist", null), ("customapiresponseproperty", "logicalentityname", "String", null)
+        ("customapiresponseproperty", "type", "Picklist", null), ("customapiresponseproperty", "entitylogicalname", "String", null)
     ];
 
     private static readonly IReadOnlyDictionary<int, string> WireTypes = new Dictionary<int, string>
@@ -101,7 +102,7 @@ internal static class F12ParentDeploymentPreflight
         Version ServerVersion, PluginIdentity Plugin, PrivilegeIdentity Privilege, Guid ExecutorId, Guid OperatorId,
         Guid ClockAuthorityId, bool IndependentClockVerified, IReadOnlyList<TransactionWitness> Witnesses);
 
-    /// <summary>可信部署端一次性提交的純值投影。建欄能力包括實際寫入必需欄及 EntityReference 的 logicalentityname。</summary>
+    /// <summary>可信部署端一次性提交的純值投影。欄位取證涵蓋實際寫入必需欄及回應的 entitylogicalname 字串欄。</summary>
     internal sealed record Observation(Target Target, IReadOnlyList<Scan> Components, IReadOnlyList<OptionSet> Options,
         IReadOnlyList<ComponentColumn> Columns, PluginReadback Plugin, AccessReadback Access,
         TransactionReadback Transactions);

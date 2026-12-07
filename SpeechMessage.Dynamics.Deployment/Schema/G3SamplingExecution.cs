@@ -305,7 +305,7 @@ internal static class G3SamplingExecution
     internal static string UiEvidenceHash(UiViewScope scope) => EvidenceHash(scope);
 
     /// <summary>從本輪期望純值計算與 SchemaFiles.WriteNew 完全相同的 UTF-8 與行尾雜湊。</summary>
-    private static string EvidenceHash<T>(T value)
+    internal static string EvidenceHash<T>(T value)
     {
         var canonical = JsonSerializer.Serialize(value, SchemaFiles.Json).Replace("\r\n", "\n", StringComparison.Ordinal)
             .TrimEnd('\n').Replace("\n", "\r\n", StringComparison.Ordinal) + "\r\n";

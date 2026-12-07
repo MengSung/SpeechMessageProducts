@@ -12,6 +12,10 @@
 沿固定外鍵驗證父名及父 ID。查詢單頁且有界，故障、錯關聯或尚有後頁追加固定診斷與未知計數。
 既有 owner 的單次租約、協作鎖及時限保護 V2/V3 固定測試複本，執行後由 owner 釋放 SDK、組態和鎖。
 結果只含正式組織 ID、版本、核定名稱、計數和安全錯誤分類，無背景工作、重試寫入或權限擴張。
+單欄案例另在同一租約重新核對複本名稱、兩份組織 ID 和完整版本，再只讀已發布回應欄。
+可讀與可建立旗標保留 SDK 的三態，僅精確字串欄及正式 ID 的雙 true 可表示欄位能力已核對。
+單欄證據以一次觀察專屬目錄原子發布，故障只保留固定分類與具型別錯誤代碼，並由既有 owner
+在取消、逾時或完成後釋放連線與鎖。離線合成案例驗證錯欄身分與旗標三態，無外部資源。
 */
 using System;
 using System.Collections.Generic;
@@ -21,6 +25,7 @@ using System.ServiceModel;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Organization;
 using Microsoft.Xrm.Sdk.Query;
 using SpeechMessage.Dynamics.Deployment.Schema;
@@ -44,10 +49,102 @@ public sealed class Cx034ActionCapabilityTests
     [Fact]
     public void CaptureF12ComponentInventory() =>
         Gs2ReadbackTestBase.Run("goodshepherd20", owner => Console.WriteLine(owner.CaptureF12ComponentInventory()), "G1-7");
+
+    /// <summary>沿既有 G1-7 owner 查固定測試組織的單一已發布回應欄。此案例不進入註冊或業務路徑。</summary>
+    [Fact]
+    public void CaptureF12ResponseEntityLogicalName() =>
+        Gs2ReadbackTestBase.Run("goodshepherd20", owner => Console.WriteLine(owner.CaptureF12ResponseEntityLogicalName()), "G1-7");
 }
 
 internal sealed partial class Gs2ReadbackTestBase
 {
+    private const string F12ResponseTable = "customapiresponseproperty";
+    private const string F12ResponseField = "entitylogicalname";
+    private static readonly Guid F12ResponseMetadataId = new("8868d801-67ee-4531-b0bd-2e900b471e81");
+
+    /// <summary>
+    /// 在既有 G1-7 SDK 租約確認固定複本，再由同一租約只讀單欄已發布形狀。
+    /// 取證僅證欄位旗標，執行權限及父交易須各自取證。證據由單次觀察的目錄擁有。
+    /// </summary>
+    internal string CaptureF12ResponseEntityLogicalName()
+    {
+        var target = ReadF12InventoryTarget();
+        var field = ReadF12ResponseEntityLogicalName();
+        cancellationToken.ThrowIfCancellationRequested();
+        var directory = Path.Combine(artifactRoot, "cx034-response-field-" + target.ObservationId.ToString("N"));
+        return SchemaFiles.WriteNew(directory, "response-entity-logical-name.json", new
+        {
+            EvidenceVersion = 1,
+            Target = target,
+            ObservedUtc = DateTimeOffset.UtcNow,
+            Table = F12ResponseTable,
+            Column = F12ResponseField,
+            RetrieveAsIfPublished = false,
+            Field = field,
+        });
+    }
+
+    /// <summary>範圍固定單一正式欄。取消向外傳播，SDK 故障只投影固定狀態及可用的數字代碼。</summary>
+    private F12ResponseFieldEvidence ReadF12ResponseEntityLogicalName()
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        try
+        {
+            var response = service.Execute(new RetrieveAttributeRequest
+            {
+                EntityLogicalName = F12ResponseTable,
+                LogicalName = F12ResponseField,
+                RetrieveAsIfPublished = false,
+            }) as RetrieveAttributeResponse;
+            cancellationToken.ThrowIfCancellationRequested();
+            return ProjectF12ResponseEntityLogicalName(response is not null &&
+                response.Results.TryGetValue("AttributeMetadata", out var raw) ? raw as AttributeMetadata : null);
+        }
+        catch (FaultException<OrganizationServiceFault> failure) when (failure.Detail is not null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var code = FormattableString.Invariant($"{unchecked((uint)failure.Detail.ErrorCode):X8}");
+            return new("SdkFault", SdkFaultCode: code);
+        }
+        catch (FaultException)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return new("SdkFaultUnclassified");
+        }
+        catch (Exception failure) when (failure is CommunicationException or TimeoutException)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return new("TransportFailure");
+        }
+    }
+
+    /// <summary>
+    /// 用伺服器的精確字串欄身分確認旗標歸屬。未知值保持 null，錯身分的資料一律不進證據。
+    /// 此純投影只取允許欄位，回傳結果不持有 SDK metadata。
+    /// </summary>
+    internal static F12ResponseFieldEvidence ProjectF12ResponseEntityLogicalName(AttributeMetadata? metadata)
+    {
+        if (metadata is not StringAttributeMetadata
+            {
+                EntityLogicalName: F12ResponseTable, LogicalName: F12ResponseField, MetadataId: { } id
+            } field || id != F12ResponseMetadataId)
+            return new("MissingOrInvalidMetadata");
+
+        var readable = field.IsValidForRead;
+        var creatable = field.IsValidForCreate;
+        var state = (readable, creatable) switch
+        {
+            (true, true) => "VerifiedReadCreate",
+            (false, _) or (_, false) => "CapabilityNotSupported",
+            _ => "CapabilityUnknown",
+        };
+        return new(state, id, "String", readable, creatable);
+    }
+
+    /// <summary>保存一次觀察的正式欄 ID、欄型、三態旗標及安全診斷。型別或身分不符時旗標保持未知。</summary>
+    internal sealed record F12ResponseFieldEvidence(string State, Guid? MetadataId = null, string? Kind = null,
+        bool? IsValidForRead = null, bool? IsValidForCreate = null, string? SdkFaultCode = null);
+
     /// <summary>
     /// 保存第三版七類名稱查核。先在同一 SDK 租約核對目標，再以 42 個有界的獨立查詢建立一次性快照。
     /// 只有表內六筆都有完整計數才標為完整，無法判明的計數以 null 保存。
@@ -335,4 +432,63 @@ internal sealed partial class Gs2ReadbackTestBase
     private sealed record F12ActionEvidence(string Name, bool IsLegacyAlias, Cx034ActionCapabilityProjection.RegistrationIdentity Message,
         Cx034ActionCapabilityProjection.RegistrationIdentity CustomApi, bool? IsFunction,
         F12ReferenceEvidence ExecutePrivilege, F12ReferenceEvidence PluginType);
+}
+
+/// <summary>以操作局部的合成欄位證據驗證單欄投影，無 SDK 租約、暫存檔或背景資源。</summary>
+public sealed class Cx034ResponseEntityLogicalNameProjectionTests
+{
+    /// <summary>確切欄位只有在雙旗標明確為 true 時已核對能力，false 及未知旗標保留原值。</summary>
+    [Theory]
+    [InlineData(true, true, "VerifiedReadCreate")]
+    [InlineData(false, true, "CapabilityNotSupported")]
+    [InlineData(true, false, "CapabilityNotSupported")]
+    [InlineData(true, null, "CapabilityUnknown")]
+    [InlineData(null, true, "CapabilityUnknown")]
+    [InlineData(null, false, "CapabilityNotSupported")]
+    public void Preserves_Scoped_Read_And_Create_Flags(bool? readable, bool? creatable, string state)
+    {
+        var id = new Guid("8868d801-67ee-4531-b0bd-2e900b471e81");
+        var metadata = PublishedMetadata(id, "entitylogicalname");
+        if (readable is { } read) SchemaMetadataTests.MetadataService.SetResponse(metadata, "IsValidForRead", read);
+        if (creatable is { } create) SchemaMetadataTests.MetadataService.SetResponse(metadata, "IsValidForCreate", create);
+
+        var result = Gs2ReadbackTestBase.ProjectF12ResponseEntityLogicalName(metadata);
+
+        Assert.Equal(state, result.State);
+        Assert.Equal(id, result.MetadataId);
+        Assert.Equal("String", result.Kind);
+        Assert.Equal(readable, result.IsValidForRead);
+        Assert.Equal(creatable, result.IsValidForCreate);
+    }
+
+    /// <summary>注入舊拼法或非核定正式 ID，觀察結果應隱去不屬本案的欄位和旗標。</summary>
+    [Theory]
+    [InlineData("logicalentityname", "8868d801-67ee-4531-b0bd-2e900b471e81")]
+    [InlineData("entitylogicalname", "77361f4e-4efb-4bdb-93a4-d9fb1af62209")]
+    public void Rejects_Unapproved_Field_Identity(string name, string id)
+    {
+        var result = Gs2ReadbackTestBase.ProjectF12ResponseEntityLogicalName(PublishedMetadata(Guid.Parse(id), name));
+
+        Assert.Equal("MissingOrInvalidMetadata", result.State);
+        Assert.Null(result.MetadataId);
+        Assert.Null(result.IsValidForRead);
+        Assert.Null(result.IsValidForCreate);
+    }
+
+    /// <summary>沒有欄位回覆或欄型不符時保持未知，避免錯把缺資料當成已驗旗標。</summary>
+    [Fact]
+    public void Missing_Or_Wrong_Metadata_Type_Is_Unknown()
+    {
+        Assert.Equal("MissingOrInvalidMetadata", Gs2ReadbackTestBase.ProjectF12ResponseEntityLogicalName(null).State);
+        Assert.Equal("MissingOrInvalidMetadata",
+            Gs2ReadbackTestBase.ProjectF12ResponseEntityLogicalName(new PicklistAttributeMetadata()).State);
+    }
+
+    /// <summary>在本案獨占的合成物件上指定表名及正式欄身分，測試結束後由呼叫者自然釋放。</summary>
+    private static StringAttributeMetadata PublishedMetadata(Guid id, string name)
+    {
+        var metadata = new StringAttributeMetadata { MetadataId = id, LogicalName = name };
+        SchemaMetadataTests.MetadataService.SetResponse(metadata, "EntityLogicalName", "customapiresponseproperty");
+        return metadata;
+    }
 }

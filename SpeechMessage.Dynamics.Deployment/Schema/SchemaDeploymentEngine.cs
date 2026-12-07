@@ -211,7 +211,7 @@ internal sealed class SchemaDeploymentEngine
         var plan = remaining.MetadataPlan with { Ui = uiPlan, Sha256 = "" };
         plan = plan with { Sha256 = SchemaFiles.HashValue(plan) };
         SchemaPlanner.ValidateG3ContinuationPlan(plan, definition, before, catalog);
-        G3ProductPhase.RequireContinuationWriteEvidence(plan, definition);
+        G3ProductPhase.RequireContinuationWriteEvidence(plan, definition, before);
         return ApplyGeneral(plan, definition, continuationJournal, cancellationToken);
     }
 

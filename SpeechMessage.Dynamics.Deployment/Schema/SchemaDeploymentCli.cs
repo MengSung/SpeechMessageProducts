@@ -16,6 +16,7 @@
  * 歷史命令只讀本機。當輪續驗另以同一 SDK 租約核對新鮮雙來源與五表 UI，不取得鎖或原收據寫入權。
  * 兩個唯讀命令均保留原建欄結果未完成，各自輸出規劃收據。固定續作要求核准檔案雜湊、兩把鎖、
  * 同組織原件及同租約當輪組織／UI 一致。首寫標記持久化後，如有中斷則需先讀回，避免重送。
+ * 八表參照匯出只讀固定測試組織的兩個完整 SDK 來源，等值後才另存原件及 SHA 收據。此證據提供審閱及離線重播。
  * G3 新元件完整 wire 參照補齊前，--phase 11 apply 在連線和取得寫入鎖之前拒絕。
  * G4 的 --phase 12-platform 限三個核定測試組織，--phase 12-lifecycle 限 goodshepherd20。
  * 平台套用在讀取計畫或取鎖前拒絕。生命週期套用持原組織寫鎖，先驗同租約 G3 已發布結構、Active 鍵與檢視，再限量追加兩個核定值。
@@ -43,6 +44,9 @@ namespace SpeechMessage.Dynamics.Deployment.Schema;
 internal static class SchemaDeploymentCli
 {
     private const string G3SamplingPhase = "11-dateonly-sampling";
+
+    /// <summary>固定八表的獨立參照匯出命令，僅接受 goodshepherd20 測試組織。</summary>
+    internal const string G3WireReferencesCommand = "export-g3-wire-references";
 
     /// <summary>只讀固定測試組織與既定 G3-0 建欄事件，沒有其他回合、apply 或 SDK 入口。</summary>
     internal const string G3ObservedRemainingCommand = "plan-g3-observed-remaining-5bbd7278";
@@ -343,6 +347,69 @@ internal static class SchemaDeploymentCli
                 plan.PendingViews.Count.ToString(CultureInfo.InvariantCulture) + ". Original write checkpoint: incomplete.");
             output.WriteLine(result);
             output.WriteLine("Plan SHA-256: " + SchemaFiles.ReadG3ObservedRemainingPlan(result).Sha256);
+            return 0;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            output.WriteLine("Schema command cancelled.");
+            return 130;
+        }
+        catch (Exception exception)
+        {
+            return ReportFailure(exception, report, output);
+        }
+    }
+
+    /// <summary>
+    /// 先驗固定組織與輸出根，借一次唯讀 SDK 租約擷取完整參照。兩來源等值且租約歸還後才另建輸出，
+    /// 原件經關閉及 SHA 讀回核對後才保存收據。呼叫者只能看到成功收據路徑或既有安全診斷。
+    /// </summary>
+    internal static int RunG3WireReferences(string[] args, OrganizationDefinition target, IOrganizationConnector connector,
+        TextWriter output, Action<Exception> report, string? artifactRoot, CancellationToken ct)
+    {
+        if (args is not [G3WireReferencesCommand, "--org", "goodshepherd20"] ||
+            target is not { Name: "goodshepherd20", Kind: "test" })
+        {
+            output.WriteLine("G3 wire reference arguments are invalid or not allowlisted.");
+            return 2;
+        }
+
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            var root = DeploymentCli.FindRepositoryRoot();
+            var artifacts = Path.GetFullPath(artifactRoot ?? Path.Combine(root, "artifacts", "d365"));
+            var destination = Path.Combine(artifacts, target.Name);
+            EnsureNoLinks(destination);
+            var capture = G3SamplingSdk.ReadReferenceWire(connector, target, ct);
+            var values = new SortedDictionary<string, UiMetadataPublicationGuard.Scalar>(StringComparer.Ordinal);
+            foreach (var pair in capture.Snapshot.Values)
+            {
+                ct.ThrowIfCancellationRequested();
+                values.Add(pair.Key, pair.Value);
+            }
+
+            var evidence = new
+            {
+                FormatVersion = 1, Organization = target.Name, capture.OrganizationId, capture.ServerVersion,
+                capture.Entities, ObservedUtc = DateTimeOffset.UtcNow, PublishedAndUnpublishedEquivalent = true,
+                capture.Snapshot.CapturedBytes, Values = values
+            };
+            var sha256 = G3SamplingExecution.EvidenceHash(evidence);
+            ct.ThrowIfCancellationRequested();
+            EnsureNoLinks(destination);
+            var operationRoot = DeploymentCli.CreateOperationDirectory(destination);
+            EnsureNoLinks(operationRoot);
+            const string evidenceFile = "g3-wire-references.json";
+            var evidencePath = SchemaFiles.WriteNew(operationRoot, evidenceFile, evidence);
+            UiMetadataBaselineFile.VerifySha256(evidencePath, sha256, ct);
+            var receipt = SchemaFiles.WriteNew(operationRoot, "g3-wire-references.sha256.json", new
+            {
+                evidence.Organization, evidence.OrganizationId, evidence.ServerVersion, evidence.ObservedUtc,
+                evidence.Entities, EvidenceFile = evidenceFile, BaselineSha256 = sha256, NodeCount = values.Count
+            });
+            output.WriteLine("G3 wire references captured from equal published and working metadata.");
+            output.WriteLine(receipt);
             return 0;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

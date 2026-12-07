@@ -12,14 +12,15 @@ KeyAttributes 參照。job ID 通常為非空正式工作身份；僅 Active(2) 
 空參照占位，表示沒有另一筆 job，不是正式 metadata 或資料列身份的空 ID 豁免。
 G3 目前採認 UserLocal／DateAndTime、DateOnly／DateOnly、一般文字、多行文字、整數、受限局部選項、Account／Contact 查閱與 Active 空 job 鍵的參照形狀。
 DateOnly 使用封存雙來源驗證既有補值，行為、格式與 OData 能力仍完整比對。
+七值選項僅採認訂場狀態、服事時段狀態與請假狀態的正式表欄配對，沿用寫前選項值與標籤。
 Memo TextArea 以較短界限核對長度及空 SourceType 等功能設定，保留候選的欄位安全和稽核。
 時間必須是有效 ticks、固定 wire Kind=0，
 ModifiedOn 不早於 CreatedOn 且最多晚一分鐘；不採本機時鐘，確保離線重播可重現。
 適用限制：其他元件及已帶 EntityLogicalName 的舊候選原樣返回；不處理衍生 250 節點，
 不改新鍵既有 index status 規則。未知、缺少或異動節點仍由外層完整 Equal 拒絕；
 兩來源同一 root 的輔助收據一致性亦由父 guard 保護，本檔不把單來源收據當雙來源證明。
-資源與隔離：完成補值的候選與輸出各最多 256 節點，取消逐節點檢查；補值輸出為唯讀
-獨立字典，只有不可變 CLR 純值。範圍外／舊候選與尚未補值的原樣來源直接借用原候選；
+資源與隔離：一般候選與輸出各最多 256 節點，三個經封存驗證的七值選項欄各最多 293 節點。
+取消逐節點檢查，補值輸出為唯讀獨立字典，只有不可變 CLR 純值。範圍外／舊候選與尚未補值的原樣來源直接借用原候選；
 這些早退路徑不轉移所有權，父 guard 的 Capture／Bind 已負責純值、唯讀與整體預算。
 無 SDK、憑證、快取、背景工作、取消註冊或待釋放外部資源。
 驗證方式：八欄真 fixture 的 619 差異及真 Active 空 job 占位鍵的 21 差異，配合錯功能值、
@@ -43,6 +44,12 @@ namespace SpeechMessage.Dynamics.Deployment;
 /// <summary>只生成本案新元件的明列純值預期，所有完整比較及建立授權仍由父護欄擁有。</summary>
 internal static class NewPlannedComponentServerDefaults
 {
+    /// <summary>七值局部選項參照完整父欄的節點數。衍生欄由獨立規則驗證。</summary>
+    private const int SevenOptionNodeLimit = 293;
+
+    /// <summary>其餘受支持元件原有的複製與補值節點上限。</summary>
+    private const int DefaultNodeLimit = 256;
+
     /// <summary>
     /// 以寫前候選為唯一功能值來源，補入經固定型別／值及正式 root 驗證的服務端輔助資訊。
     /// 非空候選值永不覆蓋；不屬精確名單或已完成的舊候選保留原參照，不能藉此正規化舊 metadata。
@@ -61,7 +68,11 @@ internal static class NewPlannedComponentServerDefaults
             logical.Value is not string name || !Allowed(addition, name) ||
             !candidate.TryGetValue(".EntityLogicalName", out var entity) || entity != Null())
             return candidate;
-        if (candidate.Count > 256 || Read<string>(candidate, ".SchemaName", typeof(string).FullName!) != name)
+        var nodeLimit = addition.IsG3WireReference && G3ProductPhase.HasSevenOptionWireReference(addition.Entity, name) &&
+            candidate.TryGetValue("", out var candidateContract) && candidateContract == Contract(typeof(PicklistAttributeMetadata)) &&
+            candidate.TryGetValue(".OptionSet.Options", out var options) && options == new Scalar("Collection", 7)
+            ? SevenOptionNodeLimit : DefaultNodeLimit;
+        if (candidate.Count > nodeLimit || Read<string>(candidate, ".SchemaName", typeof(string).FullName!) != name)
             throw Invalid();
         var id = GuidValue(candidate, ".MetadataId");
         if (addition.Identity != "id:" + id.ToString("D") ||
@@ -77,7 +88,7 @@ internal static class NewPlannedComponentServerDefaults
         if (!candidate.TryGetValue("", out var contract) || contract != Contract(kind) ||
             !actual.TryGetValue(root, out var observedContract) || observedContract != contract)
             throw Invalid();
-        var completion = new Completion(candidate, actual, root, ct);
+        var completion = new Completion(candidate, actual, root, nodeLimit, ct);
         completion.Fixed(".EntityLogicalName", Text(addition.Entity));
         completion.Fixed(".IntroducedVersion", Text("1.0.0.0"));
         completion.Label(".DisplayName", ".DisplayName");
@@ -141,7 +152,8 @@ internal static class NewPlannedComponentServerDefaults
                   IsReferencedDateTime(addition.Values) ||
               contract == Contract(typeof(LookupAttributeMetadata)) &&
                   (addition.Values.TryGetValue(".Targets[text:account]", out var account) && account == Text("account") ||
-                   addition.Values.TryGetValue(".Targets[text:contact]", out var contact) && contact == Text("contact"))))
+                   addition.Values.TryGetValue(".Targets[text:contact]", out var contact) && contact == Text("contact") ||
+                   addition.G3LookupNameLength is 100 or 120 or 300)))
             throw Invalid();
         if (contract == Contract(typeof(StringAttributeMetadata))) return typeof(StringAttributeMetadata);
         if (addition.IsG3WireReference && contract == Contract(typeof(MemoAttributeMetadata))) return typeof(MemoAttributeMetadata);
@@ -163,28 +175,30 @@ internal static class NewPlannedComponentServerDefaults
 
     /// <summary>
     /// 單次操作區域 owner；只保留純值來源到同步 Finish，沒有共享狀態或外部資源。
-    /// 複製候選前先限 256 節點，之後每次補值亦限制總數；任何失敗不發布部分結果。
+    /// 複製候選與補值均使用呼叫端已依元件身分選定的固定上限，任何失敗不發布部分結果。
     /// </summary>
     private sealed class Completion
     {
         private readonly IReadOnlyDictionary<string, Scalar> candidate;
         private readonly IReadOnlyDictionary<string, Scalar> actual;
         private readonly string root;
+        private readonly int nodeLimit;
         private readonly CancellationToken ct;
         private readonly Dictionary<string, Scalar> result = new(StringComparer.Ordinal);
 
         /// <summary>完整複製寫前候選的不可變值，逐項檢查取消，不取得 actual 的列舉器或 SDK 參照。</summary>
         internal Completion(IReadOnlyDictionary<string, Scalar> candidate,
-            IReadOnlyDictionary<string, Scalar> actual, string root, CancellationToken ct)
+            IReadOnlyDictionary<string, Scalar> actual, string root, int nodeLimit, CancellationToken ct)
         {
             this.candidate = candidate;
             this.actual = actual;
             this.root = root;
+            this.nodeLimit = nodeLimit;
             this.ct = ct;
             foreach (var pair in candidate)
             {
                 ct.ThrowIfCancellationRequested();
-                if (result.Count >= 256 || !IsPure(pair.Value) || !result.TryAdd(pair.Key, pair.Value)) throw Invalid();
+                if (result.Count >= nodeLimit || !IsPure(pair.Value) || !result.TryAdd(pair.Key, pair.Value)) throw Invalid();
             }
         }
 
@@ -212,7 +226,7 @@ internal static class NewPlannedComponentServerDefaults
             }
             if (!actual.TryGetValue(root + path, out var observed) || observed != expected) throw Invalid();
             result[path] = expected;
-            if (result.Count > 256) throw Invalid();
+            if (result.Count > nodeLimit) throw Invalid();
         }
 
         /// <summary>建立固定 managed property 四個成員；名稱與 Value 不從服務端推測。</summary>
@@ -348,11 +362,13 @@ internal static class NewPlannedComponentServerDefaults
             }
         }
 
-        /// <summary>標籤與值取自固定順號的寫前候選。G3 只採已驗的二至五項形狀。各前期的選項數限制沿用。</summary>
+        /// <summary>標籤與值取自固定順號的寫前候選。G3 支援二至五項及三個已驗證表欄的七項形狀，各前期沿用原限制。</summary>
         private void Options(string entity, string name, bool sequentialColumn, bool g3)
         {
             var count = Read<int>(candidate, ".OptionSet.Options", "Collection");
-            var validCount = g3 ? count is >= 2 and <= 5 : sequentialColumn ? count is 3 or 4 : count == 2;
+            var validCount = g3
+                ? count is >= 2 and <= 5 || count == 7 && G3ProductPhase.HasSevenOptionWireReference(entity, name)
+                : sequentialColumn ? count is 3 or 4 : count == 2;
             if (ScalarValue(candidate, ".OptionSet") != Contract(typeof(OptionSetMetadata)) || !validCount) throw Invalid();
             EmptyLabel(".OptionSet.Description");
             Label(".OptionSet.DisplayName", ".DisplayName");

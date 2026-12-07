@@ -14,7 +14,7 @@ SDK 回應只留在目前同步投影；回傳快照只含字串、CLR 純值與
 Dispose。匯入前拒絕既存 pending，匯入後同時拒絕 pending 與基準漂移；schema Apply 僅允許
 寫前完整 wire 候選加正式建立 ID 的欄位／雙端關聯／鍵／局部選項增量，不忽略新欄子樹或重新信任寫後來源；
 本計畫新 lookup、精確列出的新欄、鍵與衍生欄只接受封閉型別規則的伺服器補值。
-G3 以本輪已重驗結構清單判定可補值的新表元件，並核對雙來源 Contact 衍生欄的正式根。
+G3 以本輪已重驗結構清單判定可補值的新表元件及查閱名稱長度，並核對雙來源衍生欄的正式根。
 固定功能值由候選推導，服務端輔助身分／時間／欄序號另驗且兩來源共同節點必須一致。不能防止外部管理員在
 最後一次核對與發布之間寫入，組織維護仍須保持獨占。合成 SDK 測試不代表實機發布證據。
 */
@@ -219,12 +219,18 @@ internal static class UiMetadataPublicationGuard
         }
 
         /// <summary>一般欄同步建立成功後只綁非空正式 ID，完整舊基準與新欄成員都繼續受檢。</summary>
-        internal void Add(AttributeAddition addition, Guid id) => Append(new NodeAddition(addition.Entity,
-            "Attributes", Identity(id), Bind(addition.Values, id, addition.Name), 2048,
-            IsG2ExistingComponent: g2ProductPhase && G2ProductPhase.IsExistingExtension(addition.Entity),
-            IsTrialStage: g1TrialStage && addition.Entity == G1SecondBatch.PaymentIntent && addition.Name == G1SecondBatch.TrialStageField,
-            IsBindingInvite: g1BindingInvite && IsBindingInviteAttribute(addition.Entity, addition.Name),
-            IsG3WireReference: IsEvidencedG3Field(addition)));
+        internal void Add(AttributeAddition addition, Guid id)
+        {
+            var field = g3Definition?.Entities.SingleOrDefault(entity => entity.IsNew && entity.LogicalName == addition.Entity)?
+                .Fields.SingleOrDefault(field => field.LogicalName == addition.Name);
+            var lookupLength = g3Definition is null ? 0 : G3ProductPhase.LookupNameLength(g3Definition, field);
+            Append(new NodeAddition(addition.Entity, "Attributes", Identity(id), Bind(addition.Values, id, addition.Name), 2048,
+                IsG2ExistingComponent: g2ProductPhase && G2ProductPhase.IsExistingExtension(addition.Entity),
+                IsTrialStage: g1TrialStage && addition.Entity == G1SecondBatch.PaymentIntent && addition.Name == G1SecondBatch.TrialStageField,
+                IsBindingInvite: g1BindingInvite && IsBindingInviteAttribute(addition.Entity, addition.Name),
+                IsG3WireReference: G3ProductPhase.HasServerWireReference(field, addition.Entity) || lookupLength > 0,
+                G3LookupNameLength: lookupLength));
+        }
 
         /// <summary>
         /// 在 CreateOneToMany 前複製查閱與雙端關聯；Targets／ReferencingAttribute只由明列請求推導。
@@ -287,13 +293,6 @@ internal static class UiMetadataPublicationGuard
             IsG3WireReference: g3Definition?.Entities.Any(entity => entity.IsNew && entity.LogicalName == candidate.Entity &&
                 entity.Keys.Any(key => key.LogicalName == candidate.Name)) == true));
 
-        /// <summary>只選取本輪清單中和已保存參照同形的欄位。其他欄位一律要求與候選完整相等。</summary>
-        private bool IsEvidencedG3Field(AttributeAddition addition)
-        {
-            var field = g3Definition?.Entities.SingleOrDefault(entity => entity.IsNew && entity.LogicalName == addition.Entity)?
-                .Fields.SingleOrDefault(field => field.LogicalName == addition.Name);
-            return G3ProductPhase.HasServerWireReference(field);
-        }
 
         /// <summary>CX-026 僅允許四個核定新欄，保留既有 Contact／邀請完整基準。</summary>
         private static bool IsBindingInviteAttribute(string entity, string name) =>
@@ -496,7 +495,7 @@ internal static class UiMetadataPublicationGuard
     internal sealed record NodeAddition(string Entity, string Collection, string Identity, IReadOnlyDictionary<string, Scalar> Values,
         int Maximum, bool IsKey = false, string? AttributeName = null, bool IsNewPlannedRelationship = false,
         int PriorColumnMaximum = 0, bool IsG2ExistingComponent = false, bool IsTrialStage = false, bool IsBindingInvite = false,
-        bool IsG3WireReference = false)
+        bool IsG3WireReference = false, int G3LookupNameLength = 0)
     {
         /// <summary>由寫前最高欄序推導已採樣範圍內的新欄與已知衍生欄序號。</summary>
         internal bool UsesSequentialColumnNumbers => IsG2ExistingComponent || IsTrialStage || IsBindingInvite || IsG3WireReference;

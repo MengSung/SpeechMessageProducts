@@ -10,6 +10,7 @@
  * 注入原證據微改、無法解釋的 DateOnly wire、舊操作重跑與完整規劃的當前來源漂移，確認不作誤寫。
  * 實測日期欄另以十六份封存檔驗 39 個 null 補值及 29 個子節點，未知值與其他欄拒絕。
  * DateOnly 發布守門重播兩來源的完整欄位原子樹，注入 OData 語意漂移，驗證不得被補值吸收。
+ * 固定參照匯出以合成 SDK 記錄 16 次完整讀取，注入異組織和工作來源漂移，核對零寫入與收據 SHA。
  * 當輪唯讀測試以封存純值驗兩來源與 UI 漂移；異組織的合成連線須立即釋放。
  * 續作命令另驗核准方案位元組變更會在借鎖或連線前停止。原件重播核對尚未驗證形狀拒絕進入套用，送出標記不得覆寫。
  * 驗收結束先清回呼及純值再清除本案目錄。正向回歸只證明協議與同形輸入，真實伺服器預設仍須實機證據。
@@ -930,6 +931,101 @@ public sealed class G3Phase11DeploymentTests
         Assert.Equal(0, fixture.Metadata.WriteCount);
         Assert.Empty(Directory.GetFiles(fixture.Root, "g3-current-observed-remaining-plan.json", SearchOption.AllDirectories));
         Assert.False(File.Exists(Path.Combine(child, "column-checkpoint.json")));
+    }
+
+    /// <summary>完整雙來源 SDK 投影須等值才保存原件與獨立檔案雜湊；任何漂移都在無寫入的同一租約內停止。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void G3_Wire_Reference_Cli_Exports_Only_Equal_Dual_Sources(bool drift)
+    {
+        using var fixture = new Fixture();
+        using var output = new StringWriter();
+        var reports = new List<Exception>();
+        var connector = new SingleServiceConnector(fixture.Service);
+        string[] names = ["account", "list", "new_approval", "new_bulletin", "new_carelog", "new_caretask",
+            "new_memberdraft", "new_present_record"];
+        foreach (var name in names.Where(name => fixture.Metadata.Entities.All(entity => entity.LogicalName != name)))
+            fixture.Metadata.Entities.Add(SchemaMetadataTests.MetadataService.BaseEntity(name, "new_name"));
+        if (drift)
+            fixture.Service.OnFullMetadataRead = (entity, working) =>
+            {
+                if (entity.LogicalName == "new_present_record" && working)
+                    entity.Attributes[0].DisplayName = new Label("未發布差異", 1028);
+            };
+
+        var result = DeploymentCli.RunSynthetic(["export-g3-wire-references", "--org", "goodshepherd20"],
+            connector, output, reports.Add, artifactRoot: fixture.Root);
+
+        Assert.Equal(drift ? 1 : 0, result);
+        Assert.Equal(1, connector.Releases);
+        Assert.Equal(0, fixture.Metadata.WriteCount);
+        Assert.Equal(0, fixture.Service.UiWrites);
+        Assert.Empty(fixture.Service.LastPublishXml);
+        Assert.Equal(names.SelectMany(name => new[] { (name, false), (name, true) }), fixture.Service.FullMetadataReads);
+        if (drift)
+        {
+            Assert.IsType<InvalidDataException>(Assert.Single(reports));
+            Assert.False(Directory.Exists(Path.Combine(fixture.Root, "goodshepherd20")));
+            return;
+        }
+
+        Assert.Empty(reports);
+        var organization = Path.Combine(fixture.Root, "goodshepherd20");
+        var operation = Assert.Single(Directory.GetDirectories(organization));
+        var evidencePath = Path.Combine(operation, "g3-wire-references.json");
+        using var evidence = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(evidencePath));
+        using var receipt = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(Path.Combine(operation, "g3-wire-references.sha256.json")));
+        var record = evidence.RootElement;
+        var values = record.GetProperty("values");
+        Assert.Equal(new Guid("ec4d281b-bbe7-f111-8cce-00155d007916"), record.GetProperty("organizationId").GetGuid());
+        Assert.Equal("9.1.0.0", record.GetProperty("serverVersion").GetString());
+        Assert.True(record.GetProperty("publishedAndUnpublishedEquivalent").GetBoolean());
+        Assert.Equal(names, record.GetProperty("entities").EnumerateArray().Select(value => value.GetString()));
+        Assert.Equal(names, values.EnumerateObject().Select(node => node.Name).Where(name => !name.Contains('.', StringComparison.Ordinal)));
+        Assert.All(names, name => Assert.Equal("Collection", values.GetProperty(name + ".OneToManyRelationships").GetProperty("type").GetString()));
+        Assert.Equal(values.EnumerateObject().Count(), receipt.RootElement.GetProperty("nodeCount").GetInt32());
+        using var stream = File.OpenRead(evidencePath);
+        Assert.Equal(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream)),
+            receipt.RootElement.GetProperty("baselineSha256").GetString());
+    }
+
+    /// <summary>同名異 GUID 的組織在第一筆身分讀取後停止，不接觸完整中繼資料、不產出收據，租約仍歸還。</summary>
+    [Fact]
+    public void G3_Wire_Reference_Cli_Rejects_Wrong_Organization_Id()
+    {
+        using var fixture = new Fixture(Guid.NewGuid());
+        using var output = new StringWriter();
+        var reports = new List<Exception>();
+        var connector = new SingleServiceConnector(fixture.Service);
+        var result = DeploymentCli.RunSynthetic(["export-g3-wire-references", "--org", "goodshepherd20"],
+            connector, output, reports.Add, artifactRoot: fixture.Root);
+        Assert.Equal(1, result);
+        Assert.IsType<InvalidDataException>(Assert.Single(reports));
+        Assert.Equal(1, connector.Releases);
+        Assert.Empty(fixture.Service.FullMetadataReads);
+        Assert.Equal(0, fixture.Metadata.WriteCount);
+        Assert.False(Directory.Exists(Path.Combine(fixture.Root, "goodshepherd20")));
+    }
+
+    /// <summary>固定八表匯出沒有其他組織、來源路徑或寫入旗標；解析不符須在建立目錄及取得租約以前拒絕。</summary>
+    [Theory]
+    [InlineData("construction", null)]
+    [InlineData("goodshepherd20", "--apply")]
+    [InlineData("goodshepherd20", "--evidence")]
+    [InlineData("goodshepherd20", "--org")]
+    public void G3_Wire_Reference_Cli_Rejects_Invalid_Arguments(string organization, string? option)
+    {
+        using var fixture = new Fixture();
+        using var output = new StringWriter();
+        var reports = new List<Exception>();
+        var connector = new ForbiddenConnector();
+        string[] args = option is null ? ["export-g3-wire-references", "--org", organization]
+            : ["export-g3-wire-references", "--org", organization, option, "goodshepherd20"];
+        Assert.Equal(2, DeploymentCli.Run(args, connector, output, reports.Add, artifactRoot: fixture.Root));
+        Assert.Empty(reports);
+        Assert.Equal(0, connector.ConnectionAttempts);
+        Assert.False(Directory.Exists(fixture.Root));
     }
 
     /// <summary>只有另行提供本案正式封存原件時才跑唯讀重播。</summary>

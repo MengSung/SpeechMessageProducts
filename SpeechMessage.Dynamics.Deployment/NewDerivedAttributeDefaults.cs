@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：FS本計畫新欄位的三個伺服器衍生名稱欄預期增量；只處理account的
 new_istenantname、new_istesttenantname、new_channelslotname，另處理 G2 既有表新選項的名稱欄與
-Contact 與 G3 Account 查閱各自的名稱及讀音欄，以及 CR-A-008 試用階段的名稱欄。不接觸 SDK 或 D365 寫入。
+Contact 與 G3 Account 查閱各自的名稱及讀音欄，以及 CR-A-008 試用階段的名稱欄。G3 核定的自訂查閱只有單一名稱欄。不接觸 SDK 或 D365 寫入。
 主要流程：先以本輪新增欄正式ID及寫前候選找到父欄，僅在父欄、衍生名稱與AttributeOf
 精確相符且原baseline不存在時，依固定Virtual／String規則組合完整80／90節點。
 集合計數由原預期加一，不抄actual計數。所有舊節點與未知新節點留給完整Equal檢查。
@@ -36,6 +36,7 @@ internal static class NewDerivedAttributeDefaults
         if (contract != Contract(typeof(LookupAttributeMetadata))) return 0;
         if (addition.Values.TryGetValue(".Targets[text:contact]", out var target) && target == Text("contact") ||
             IsG3AccountLookup(addition)) return 2;
+        if (addition is { IsG3WireReference: true, G3LookupNameLength: 100 or 120 or 300 }) return 1;
         if (addition.IsBindingInvite && addition.Entity == "new_memberinvite" &&
             addition.Values.TryGetValue(".LogicalName", out var name) && name == Text("new_channelid") &&
             addition.Values.TryGetValue(".Targets[text:new_linechannel]", out var channel) && channel == Text("new_linechannel")) return 1;
@@ -91,7 +92,8 @@ internal static class NewDerivedAttributeDefaults
             var column = Value<int>(expected, parentRoot + ".ColumnNumber", typeof(int).FullName!);
             var created = Value<long>(expected, parentRoot + ".CreatedOn", "DateTime");
             if (column < (spec.Addition.UsesSequentialColumnNumbers ? 1 : 10000) || column > int.MaxValue - spec.Children) throw Invalid();
-            var lookupLength = spec.Children == 2 ? 160 : parent == "new_channelslot" || spec.Addition.IsBindingInvite ? 100 : 0;
+            var lookupLength = spec.Children == 2 ? 160 : parent == "new_channelslot" || spec.Addition.IsBindingInvite
+                ? 100 : spec.Addition.G3LookupNameLength;
             for (var offset = 1; offset <= spec.Children; offset++)
             {
                 ct.ThrowIfCancellationRequested();

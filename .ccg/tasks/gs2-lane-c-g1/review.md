@@ -290,3 +290,5 @@ G1 三包與 M2 模擬皆在更新後的遠端 `1a28e412344704f453b3c6c0dd6eab22
 2026-12-07 15:34 Asia/Taipei (UTC+08:00)｜G5-4 測試站保留組態遷移。原部署按完整指紋在切換前拒絕。D365APP01 唯讀比對唯一差異是 ReadyMonitoring:AllowedSources 的兩個 loopback 值。以顯式參數、前後檔案固定 SHA-256、部署準備與提交同參數、切換前原始指紋複驗、回復後舊站指紋及健康檢查限定。離線部署測試 46／46。外部雙模型審查因供應商額度不足未完成。
 
 2026-12-07 16:10 Asia/Taipei (UTC+08:00)｜G5-4 復工：線 C 一筆切換前失敗記錄已原樣封存，ACL 與 SHA-256 讀回相同。下一次套用通過 Prepare，於切換前因 Development JSON 的公開圖片兩鍵順序不同遭完整指紋拒絕。原站與集區 Started，ready=200。離線重現 46／47，固定為原站已讀回順序後 47／47，生成設定 SHA-256 07383171D5685A15AC10CE6350D2FF94E0A281716D31B43522EC503A39CADCE4 等於已安裝設定。保留完整指紋拒絕、原組態及回復路徑。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-07 17:36 Asia/Taipei (UTC+08:00)｜G3 已確認三個七值選項與三種非 Contact 查閱完整重播，依原方案清單處理 22 個查閱和三個七值欄。保留正式主欄長度、雙端關聯、舊欄不漂移、配置的標籤與值及未知節點拒絕。G3-0 尚待新建八值欄的新鮮伺服器預設。new_calendarevent.new_eventtype 與 new_servicerole.new_category 維持首寫拒絕；歷史八值的 DefaultFormValue=-1、IntroducedVersion=1.0 與同複本的七值新欄不同。CX-034 正式欄兼容修正、G3、原回放及 F12 相關回歸 216／216，外部雙模型審查因供應商額度不足未完成。TRX SHA-256 06B6052204B32D6AC191883F8A38E7334E5E7219DB02523B5FA516F9E36CA035。 [定向回執](<C:/ProgramData/SpeechMessage/evidence/gs2/first-round/g54-serialization-20261207/phase11-f12/focused.trx>)
