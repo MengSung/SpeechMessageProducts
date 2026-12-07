@@ -13,13 +13,15 @@ KeyAttributes 參照。job ID 通常為非空正式工作身份；僅 Active(2) 
 G3 目前採認 UserLocal／DateAndTime、DateOnly／DateOnly、一般文字、多行文字、整數、受限局部選項、Account／Contact 查閱與 Active 空 job 鍵的參照形狀。
 DateOnly 使用封存雙來源驗證既有補值，行為、格式與 OData 能力仍完整比對。
 七值選項僅採認訂場狀態、服事時段狀態與請假狀態的正式表欄配對，沿用寫前選項值與標籤。
+職分類別用已驗行事曆收據中的單一八值預設組合，職分原清單的值與標籤仍為功能值來源。
 Memo TextArea 以較短界限核對長度及空 SourceType 等功能設定，保留候選的欄位安全和稽核。
 時間必須是有效 ticks、固定 wire Kind=0，
 ModifiedOn 不早於 CreatedOn 且最多晚一分鐘；不採本機時鐘，確保離線重播可重現。
 適用限制：其他元件及已帶 EntityLogicalName 的舊候選原樣返回；不處理衍生 250 節點，
 不改新鍵既有 index status 規則。未知、缺少或異動節點仍由外層完整 Equal 拒絕；
 兩來源同一 root 的輔助收據一致性亦由父 guard 保護，本檔不把單來源收據當雙來源證明。
-資源與隔離：一般候選與輸出各最多 256 節點，三個經封存驗證的七值選項欄各最多 293 節點。
+資源與隔離：一般候選與輸出各最多 256 節點，三個經封存驗證的七值選項欄各最多 293 節點，
+持同輪八值參照的職分類別各最多 317 節點。
 取消逐節點檢查，補值輸出為唯讀獨立字典，只有不可變 CLR 純值。範圍外／舊候選與尚未補值的原樣來源直接借用原候選；
 這些早退路徑不轉移所有權，父 guard 的 Capture／Bind 已負責純值、唯讀與整體預算。
 無 SDK、憑證、快取、背景工作、取消註冊或待釋放外部資源。
@@ -47,6 +49,9 @@ internal static class NewPlannedComponentServerDefaults
     /// <summary>七值局部選項參照完整父欄的節點數。衍生欄由獨立規則驗證。</summary>
     private const int SevenOptionNodeLimit = 293;
 
+    /// <summary>行事曆八值參照完整父欄的節點數，只供同一組合的 G3 職分類別使用。</summary>
+    private const int EightOptionNodeLimit = 317;
+
     /// <summary>其餘受支持元件原有的複製與補值節點上限。</summary>
     private const int DefaultNodeLimit = 256;
 
@@ -64,11 +69,13 @@ internal static class NewPlannedComponentServerDefaults
     {
         ct.ThrowIfCancellationRequested();
         var candidate = addition.Values;
+        var eightChoice = GetEightChoiceReference(addition);
         if (!candidate.TryGetValue(".LogicalName", out var logical) || logical.Type != typeof(string).FullName ||
             logical.Value is not string name || !Allowed(addition, name) ||
             !candidate.TryGetValue(".EntityLogicalName", out var entity) || entity != Null())
             return candidate;
-        var nodeLimit = addition.IsG3WireReference && G3ProductPhase.HasSevenOptionWireReference(addition.Entity, name) &&
+        var nodeLimit = eightChoice is not null ? EightOptionNodeLimit :
+            addition.IsG3WireReference && G3ProductPhase.HasSevenOptionWireReference(addition.Entity, name) &&
             candidate.TryGetValue("", out var candidateContract) && candidateContract == Contract(typeof(PicklistAttributeMetadata)) &&
             candidate.TryGetValue(".OptionSet.Options", out var options) && options == new Scalar("Collection", 7)
             ? SevenOptionNodeLimit : DefaultNodeLimit;
@@ -83,14 +90,19 @@ internal static class NewPlannedComponentServerDefaults
         // 合成 SDK 或尚未補值的完整來源可以仍是原候選；此時不接受任何預設差異。
         // 外層 Equal 仍會拒絕額外成員，不能把原樣返回當作跳過原子樹比較。
         if (actual.TryGetValue(root + ".EntityLogicalName", out var observedEntity) && observedEntity == Null())
+        {
+            if (eightChoice is not null) throw Invalid();
             return candidate;
+        }
         var kind = ComponentType(addition, name);
         if (!candidate.TryGetValue("", out var contract) || contract != Contract(kind) ||
             !actual.TryGetValue(root, out var observedContract) || observedContract != contract)
             throw Invalid();
         var completion = new Completion(candidate, actual, root, nodeLimit, ct);
         completion.Fixed(".EntityLogicalName", Text(addition.Entity));
-        completion.Fixed(".IntroducedVersion", Text("1.0.0.0"));
+        completion.Fixed(".IntroducedVersion", Text(eightChoice?.AttributeIntroducedVersion ?? "1.0.0.0"));
+        if (eightChoice is not null)
+            completion.Fixed(".DefaultFormValue", eightChoice.DefaultFormValue is int value ? new(typeof(int).FullName!, value) : Null());
         completion.Label(".DisplayName", ".DisplayName");
         completion.Managed(".IsCustomizable", "iscustomizable", !addition.IsKey);
         if (addition.IsKey)
@@ -102,9 +114,36 @@ internal static class NewPlannedComponentServerDefaults
         else
         {
             completion.Attribute(kind, addition.Entity, name, addition.IsG3WireReference, addition.UsesSequentialColumnNumbers || G2KeyColumnPhase.Columns.Any(column =>
-                column.Entity == addition.Entity && column.Field == name) ? addition.PriorColumnMaximum : null);
+                column.Entity == addition.Entity && column.Field == name) ? addition.PriorColumnMaximum : null, eightChoice);
         }
-        return completion.Finish();
+        var completed = completion.Finish();
+        if (eightChoice is not null && completed.Count != EightOptionNodeLimit) throw Invalid();
+        return completed;
+    }
+
+    /// <summary>
+    /// 只允許在核定的新職分類別父欄使用取證組合。呼叫端先重驗行事曆正式收據，
+    /// 此處再核對表欄、局部選項型別及兩個已知完整組合，避免其他欄取得額外預設能力。
+    /// </summary>
+    internal static G3EightChoiceColumnObservation.ServerTuple? GetEightChoiceReference(Addition addition)
+    {
+        var reference = addition.G3EightChoiceReference;
+        if (reference is null) return null;
+        if (addition is not { Entity: "new_servicerole", Collection: "Attributes", IsKey: false, AttributeName: null,
+                IsNewPlannedRelationship: false, IsG3WireReference: true, G3LookupNameLength: 0,
+                IsG2ExistingComponent: false, IsTrialStage: false, IsBindingInvite: false } ||
+            ScalarValue(addition.Values, "") != Contract(typeof(PicklistAttributeMetadata)) ||
+            ScalarValue(addition.Values, ".LogicalName") != Text("new_category") ||
+            ScalarValue(addition.Values, ".EntityLogicalName") != Null() ||
+            ScalarValue(addition.Values, ".DefaultFormValue") != Null() ||
+            ScalarValue(addition.Values, ".IntroducedVersion") != Null() ||
+            ScalarValue(addition.Values, ".OptionSet.IntroducedVersion") != Null() ||
+            ScalarValue(addition.Values, ".OptionSet.IsGlobal") != Boolean(false) ||
+            ScalarValue(addition.Values, ".OptionSet.Options") != new Scalar("Collection", 8) ||
+            reference is not ({ DefaultFormValue: null, AttributeIntroducedVersion: "1.0.0.0", OptionSetIntroducedVersion: "1.0.0.0", DerivedIntroducedVersion: "1.0.0.0" } or
+                { DefaultFormValue: -1, AttributeIntroducedVersion: "1.0", OptionSetIntroducedVersion: "1.0.0.0", DerivedIntroducedVersion: "1.0" }))
+            throw Invalid();
+        return reference;
     }
 
     /// <summary>名稱必須與正式實體及集合配對；局部選項與關聯不共用這項補值授權。</summary>
@@ -296,7 +335,8 @@ internal static class NewPlannedComponentServerDefaults
         /// SDK 讀回證實序號為寫前最大值加一；CX-026 依原計畫順序逐欄加一並保留一個名稱衍生欄。
         /// FS 沿用原有序號門檻，各批完整保留其他功能值的精確比較。
         /// </summary>
-        internal void Attribute(Type kind, string entity, string name, bool g3, int? priorColumnMaximum)
+        internal void Attribute(Type kind, string entity, string name, bool g3, int? priorColumnMaximum,
+            G3EightChoiceColumnObservation.ServerTuple? eightChoice)
         {
             foreach (var path in new[] { ".CanBeSecuredForCreate", ".CanBeSecuredForRead", ".CanBeSecuredForUpdate",
                 ".IsCustomAttribute", ".IsValidForCreate", ".IsValidForForm", ".IsValidForGrid", ".IsValidForRead", ".IsValidForUpdate" })
@@ -358,21 +398,23 @@ internal static class NewPlannedComponentServerDefaults
             }
             else if (kind == typeof(PicklistAttributeMetadata))
             {
-                Options(entity, name, priorColumnMaximum.HasValue, g3);
+                Options(entity, name, priorColumnMaximum.HasValue, g3, eightChoice);
             }
         }
 
-        /// <summary>標籤與值取自固定順號的寫前候選。G3 支援二至五項及三個已驗證表欄的七項形狀，各前期沿用原限制。</summary>
-        private void Options(string entity, string name, bool sequentialColumn, bool g3)
+        /// <summary>標籤與值取自固定順號的寫前候選。八項只限已由同輪收據確認的指定職分欄，其餘 G3 與前期沿用原限制。</summary>
+        private void Options(string entity, string name, bool sequentialColumn, bool g3,
+            G3EightChoiceColumnObservation.ServerTuple? eightChoice)
         {
             var count = Read<int>(candidate, ".OptionSet.Options", "Collection");
             var validCount = g3
-                ? count is >= 2 and <= 5 || count == 7 && G3ProductPhase.HasSevenOptionWireReference(entity, name)
+                ? count is >= 2 and <= 5 || count == 7 && G3ProductPhase.HasSevenOptionWireReference(entity, name) ||
+                    count == 8 && eightChoice is not null
                 : sequentialColumn ? count is 3 or 4 : count == 2;
             if (ScalarValue(candidate, ".OptionSet") != Contract(typeof(OptionSetMetadata)) || !validCount) throw Invalid();
             EmptyLabel(".OptionSet.Description");
             Label(".OptionSet.DisplayName", ".DisplayName");
-            Fixed(".OptionSet.IntroducedVersion", Text("1.0.0.0"));
+            Fixed(".OptionSet.IntroducedVersion", Text(eightChoice?.OptionSetIntroducedVersion ?? "1.0.0.0"));
             Fixed(".OptionSet.IsCustomOptionSet", Boolean(true));
             Managed(".OptionSet.IsCustomizable", "iscustomizable", true);
             Fixed(".OptionSet.IsManaged", Boolean(false));

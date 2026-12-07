@@ -234,6 +234,77 @@ internal sealed class SchemaDeploymentEngine
         return plan;
     }
 
+    /// <summary>
+    /// 以已驗證的同輪行事曆正式表 ID 綁定原待建 UI 外殼。原 DateOnly 取證仍保持原樣，
+    /// 六個檢視、方案正式身分、其餘五個外殼及計畫變更數均與原案逐項相同。
+    /// </summary>
+    internal static UiViewPlan PlanG3CalendarContinuationViews(IOrganizationService service, SchemaDefinition definition,
+        SchemaSnapshot current, UiViewPlan originalPlan, Guid calendarTableId, CancellationToken ct)
+    {
+        if (definition.PhaseScope != G3ProductPhase.Option || calendarTableId == Guid.Empty ||
+            current.Entities.SingleOrDefault(entity => entity.LogicalName == G3CalendarSamplingPlan.Table)?.Id != calendarTableId)
+            throw new InvalidDataException("G3 calendar UI shell requires its same-run entity identity.");
+        var start = current with
+        {
+            Entities = current.Entities.Where(entity => entity.LogicalName != G3DateOnlySampling.Table &&
+                entity.LogicalName != G3CalendarSamplingPlan.Table).ToArray()
+        };
+        UiViewDeployment.Validate(service, definition, start, originalPlan, ct);
+        var plan = UiViewDeployment.Plan(service, definition, current, ct, g3CalendarSampleId: calendarTableId);
+        var originalShell = new UiEntityShell(G3CalendarSamplingPlan.Table, Guid.Empty, Guid.Empty, null);
+        var expectedShells = originalPlan.EntityShells.Select(shell =>
+            shell == originalShell ? shell with { EntityId = calendarTableId } : shell).ToArray();
+        if (originalPlan.EntityShells.Count(shell => shell == originalShell) != 1 ||
+            plan.EntityShells.Count != 6 || !plan.EntityShells.SequenceEqual(expectedShells) ||
+            plan.Views.Count != 6 || plan.Views.Any(view => view.Id != Guid.Empty || !view.NeedsWrite || view.Included) ||
+            SchemaFiles.HashValue(plan.Views) != SchemaFiles.HashValue(originalPlan.Views) ||
+            plan.Forms is not null || originalPlan.Forms is not null || plan.SolutionId != originalPlan.SolutionId ||
+            plan.Solution != originalPlan.Solution || plan.Version != originalPlan.Version ||
+            plan.Product != originalPlan.Product || plan.Changes != originalPlan.Changes)
+            throw new InvalidDataException("G3 calendar continuation requires the original six new views and authorized shells.");
+        return plan;
+    }
+
+    /// <summary>
+    /// 持同一環境／組織鎖及 SDK 租約，重算兩次行事曆 Create 的正式回執與當次 366 筆計畫。
+    /// plan 只讀，apply 另需已審查且與當輪 UI／結構完全等值的計畫及一次性的送出標記。
+    /// </summary>
+    internal SchemaPlan RunG3CalendarContinuation(string repositoryRoot, string sharedLockDirectory, SchemaPlan? approvedPlan,
+        CancellationToken ct)
+    {
+        if (target is not { Name: "goodshepherd20", Kind: "test" })
+            throw new InvalidDataException("G3 calendar continuation requires goodshepherd20.");
+        var definition = SchemaFiles.LoadG3ProductPhase(repositoryRoot);
+        var journal = Path.Combine(sharedLockDirectory, "g3-calendar-continuation-goodshepherd20");
+        SchemaDeploymentCli.EnsureNoLinks(journal);
+        if (File.Exists(Path.Combine(journal, "in-flight.json")))
+            throw new InvalidDataException("G3 calendar continuation has a prior send. Reconcile the environment before any retry.");
+
+        SchemaSnapshot? readback = null;
+        var sample = G3CalendarSamplingExecution.ReplayCompleted(repositoryRoot, sharedLockDirectory, catalog, approval =>
+        {
+            var probe = G3SamplingSdk.CreateCalendarTransport(service, target, repositoryRoot, approval.OriginalUi, () => { });
+            // 本回合重播已持同一 SDK；外層仍須從同租約再驗 UI 型別、方案及計畫。
+            return new G3SamplingExecution.Transport(token =>
+            {
+                var current = probe.Read(token);
+                readback = current.Working.Metadata;
+                return current;
+            }, (_, _, _) => throw new InvalidDataException("Replay cannot send."), probe.Dispose, captureUi: probe.CaptureUi);
+        }, ct);
+        var before = readback ?? throw new InvalidDataException("G3 calendar continuation requires fresh metadata.");
+        var approval = G3CalendarSamplingExecution.ReadApproval(repositoryRoot, sharedLockDirectory, ct);
+        var ui = PlanG3CalendarContinuationViews(service, definition, before, approval.OriginalUi, sample.EntityId, ct);
+        var plan = sample.RemainingPlan with { Ui = ui, Sha256 = "" };
+        plan = plan with { Sha256 = SchemaFiles.HashValue(plan) };
+        G3ProductPhase.RequireContinuationWriteEvidence(plan, definition, before, sample.ChoiceReference);
+        if (approvedPlan is null) return plan;
+
+        if (plan.Sha256 != approvedPlan.Sha256 || SchemaFiles.HashValue(approvedPlan with { Sha256 = "" }) != plan.Sha256)
+            throw new InvalidDataException("G3 calendar continuation approved plan does not match the same-run receipt.");
+        return ApplyCore(plan, definition, journal, ct, sample);
+    }
+
     /// <summary>一般部署拒絕只可經專用契約執行的階段；續作標記由持有組織鎖的命令指定。</summary>
     private SchemaPlan ApplyGeneral(SchemaPlan plan, SchemaDefinition definition, string? continuationJournal,
         CancellationToken cancellationToken)
@@ -346,7 +417,8 @@ internal sealed class SchemaDeploymentEngine
         .Select(entity => entity.LogicalName).Where(name => G3ProductPhase.IsNewTable(name) || G4ProductPhase.IsExistingTarget(name));
 
     /// <summary>兩種 G4 套用都只能從各自已通過固定範圍守門的入口到達。</summary>
-    private SchemaPlan ApplyCore(SchemaPlan plan, SchemaDefinition definition, string? continuationJournal, CancellationToken cancellationToken)
+    private SchemaPlan ApplyCore(SchemaPlan plan, SchemaDefinition definition, string? continuationJournal, CancellationToken cancellationToken,
+        G3CalendarSamplingExecution.Completed? calendarSample = null)
     {
         var g3 = definition.PhaseScope == G3ProductPhase.Option;
         var g4Lifecycle = definition.PhaseScope == G4ProductPhase.LifecycleScope;
@@ -354,7 +426,16 @@ internal sealed class SchemaDeploymentEngine
         var captureNewTables = g3 || g4Platform;
         ValidateMergePolicy(definition);
         var before = SchemaMetadata.Read(service, target, cancellationToken);
-        if (continuationJournal is not null)
+        if (calendarSample is not null)
+        {
+            if (continuationJournal is null || definition.PhaseScope != G3ProductPhase.Option ||
+                SchemaFiles.HashValue(before) != calendarSample.RemainingPlan.Fingerprint ||
+                plan.Fingerprint != calendarSample.RemainingPlan.Fingerprint ||
+                !plan.Operations.SequenceEqual(calendarSample.RemainingPlan.Operations) || plan.Operations.Count != 366 ||
+                plan.Ui?.EntityShells.SingleOrDefault(shell => shell.Entity == G3CalendarSamplingPlan.Table)?.EntityId != calendarSample.EntityId)
+                throw new InvalidDataException("G3 calendar continuation changed after its verified receipt.");
+        }
+        else if (continuationJournal is not null)
         {
             if (definition.PhaseScope != G3ProductPhase.Option)
                 throw new InvalidDataException("G3 continuation requires the fixed phase 11 definition.");
@@ -376,7 +457,7 @@ internal sealed class SchemaDeploymentEngine
         if (definition.PhaseScope == G2ProductPhase.Option)
             G2ProductPhase.RequirePreparedRows(service, cancellationToken);
         if (definition.Views.Count != 0 || definition.Forms.Count != 0)
-            UiViewDeployment.Validate(service, definition, before, plan.Ui, cancellationToken);
+            UiViewDeployment.Validate(service, definition, before, plan.Ui, cancellationToken, calendarSample?.EntityId);
         else if (plan.Ui is not null)
             throw new InvalidDataException("Legacy schema plans cannot contain unrequested UI operations.");
         var schemaPublishing = plan.Operations.Where(operation => operation.Kind is "CreateEntity" or "CreateAttribute" or "CreateLookup" or "CreateKey" or "AddOptionValue")
@@ -445,7 +526,7 @@ internal sealed class SchemaDeploymentEngine
         var created = new Dictionary<(string Entity, string Name), Guid>();
         var metadataAdditions = new UiMetadataPublicationGuard.SchemaDelta(
             definition.PhaseScope == G2ProductPhase.Option, definition.PhaseScope == G1SecondBatch.TrialStageOption,
-            definition.PhaseScope == G1BindingInvitePhase.Option, g3 ? definition : null);
+            definition.PhaseScope == G1BindingInvitePhase.Option, g3 ? definition : null, calendarSample?.ChoiceReference);
         cancellationToken.ThrowIfCancellationRequested();
         if (continuationJournal is not null)
             PersistG3ContinuationAttempt(continuationJournal, plan);

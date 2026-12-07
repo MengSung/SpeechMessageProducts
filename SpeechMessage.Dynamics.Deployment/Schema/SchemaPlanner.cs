@@ -150,6 +150,34 @@ internal static class SchemaPlanner
         return (remaining, Array.AsReadOnly(definition.Views.ToArray()));
     }
 
+    /// <summary>
+    /// 對已逐項核對的行事曆取證讀回重新規劃。只允許原日期樣本和本次行事曆表兩個正式身分，
+    /// 輸出仍供取證及續作審查，普通 Apply 與 UI 守門不會從此純值自動取得新授權。
+    /// </summary>
+    internal static SchemaPlan ReplanAfterG3CalendarSampling(SchemaDefinition definition, SchemaPlan original,
+        SchemaSnapshot snapshot, Guid originalTableId, Guid calendarTableId, bool columnCaptured,
+        OrganizationCatalog catalog, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var observed = snapshot.Entities.Where(entity => G3ProductPhase.IsNewTable(entity.LogicalName)).ToArray();
+        if (definition.PhaseScope != G3ProductPhase.Option ||
+            snapshot.OrganizationId != original.OrganizationId || snapshot.Organization != original.Organization ||
+            observed.Length != 2 || originalTableId == Guid.Empty || calendarTableId == Guid.Empty ||
+            originalTableId == calendarTableId ||
+            !observed.Any(row => row.LogicalName == G3DateOnlySampling.Table && row.Id == originalTableId) ||
+            !observed.Any(row => row.LogicalName == G3CalendarSamplingPlan.Table && row.Id == calendarTableId))
+            throw InvalidG3Remaining();
+        var root = snapshot.Components.SingleOrDefault(component => component.Type == 1 && component.ObjectId == calendarTableId)
+            ?? throw InvalidG3Remaining();
+        var expected = G3CalendarSamplingPlan.ExpectedRemaining(original, calendarTableId, root, columnCaptured);
+        var actual = CreateCore(definition, snapshot, original.CreatedUtc, catalog, afterVerifiedG3Sample: true);
+        if (actual.SchemaHash != original.SchemaHash || actual.PendingKeys.Count != 0 ||
+            !actual.Operations.SequenceEqual(expected))
+            throw InvalidG3Remaining();
+        ct.ThrowIfCancellationRequested();
+        return actual;
+    }
+
     /// <summary>唯有原表、原主欄與本輪日期欄的方案根及身分已獲核對，不刪除任何其他元件的計畫工作。</summary>
     private static bool SatisfiedByG3Sample(SchemaOperation operation) => operation.Entity == G3DateOnlySampling.Table &&
         (operation is { Kind: "CreateEntity", Name: "new_name" } or

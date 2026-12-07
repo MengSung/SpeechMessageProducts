@@ -5,7 +5,8 @@ new_istenantname、new_istesttenantname、new_channelslotname，另處理 G2 既
 Contact 與 G3 Account 查閱各自的名稱及讀音欄，以及 CR-A-008 試用階段的名稱欄。G3 核定的自訂查閱只有單一名稱欄。不接觸 SDK 或 D365 寫入。
 主要流程：先以本輪新增欄正式ID及寫前候選找到父欄，僅在父欄、衍生名稱與AttributeOf
 精確相符且原baseline不存在時，依固定Virtual／String規則組合完整80／90節點。
-集合計數由原預期加一，不抄actual計數。所有舊節點與未知新節點留給完整Equal檢查。
+集合計數由原預期加一，不抄actual計數。G3 職分類別的名稱欄版本由同一已驗八值收據固定。
+所有舊節點與未知新節點留給完整Equal檢查。
 信任與隔離：固定功能值、名稱、型別與選項來源均由本計畫候選推導；唯一動態資料是
 本次新衍生欄的非空正式ID與建立時間收據。ID須與路徑一致且不同父ID；欄序號必為父欄
 加一，時間必在父欄建立後一分鐘內、ModifiedOn等於CreatedOn。這些服務端輔助資料
@@ -89,6 +90,7 @@ internal static class NewDerivedAttributeDefaults
             if (!expected.ContainsKey(parentRoot)) continue;
             // 尚未補值的合成 SDK 精確候選不會產生衍生欄；由外層完整集合比較拒絕額外元件。
             if (!expected.TryGetValue(parentRoot + ".EntityLogicalName", out var owner) || owner != Text(entity)) continue;
+            var version = NewPlannedComponentServerDefaults.GetEightChoiceReference(spec.Addition)?.DerivedIntroducedVersion ?? "1.0.0.0";
             var column = Value<int>(expected, parentRoot + ".ColumnNumber", typeof(int).FullName!);
             var created = Value<long>(expected, parentRoot + ".CreatedOn", "DateTime");
             if (column < (spec.Addition.UsesSequentialColumnNumbers ? 1 : 10000) || column > int.MaxValue - spec.Children) throw Invalid();
@@ -110,7 +112,7 @@ internal static class NewDerivedAttributeDefaults
                 if (childCreated < created || childCreated > DateTime.MaxValue.Ticks || childCreated - created > TimeSpan.TicksPerMinute ||
                     Value<long>(actual, root + ".ModifiedOn", "DateTime") != childCreated) throw Invalid();
                 var length = yomi && !IsG3AccountLookup(spec.Addition) ? 450 : lookupLength;
-                var defaults = Build(entity, parent, id, column + offset, childCreated, length, yomi);
+                var defaults = Build(entity, parent, id, column + offset, childCreated, length, yomi, version);
                 foreach (var pair in defaults)
                 {
                     ct.ThrowIfCancellationRequested();
@@ -129,9 +131,9 @@ internal static class NewDerivedAttributeDefaults
         addition.IsG3WireReference &&
         addition.Values.TryGetValue(".Targets[text:account]", out var target) && target == Text("account");
 
-    /// <summary>固定型別規則產生完整原子樹；不從actual列舉或複製未知屬性。</summary>
+    /// <summary>以固定型別及已由父欄核對的版本產生完整原子樹；不從 actual 列舉或複製未知屬性。</summary>
     private static Dictionary<string, UiMetadataPublicationGuard.Scalar> Build(string entity, string parent, Guid id, int column,
-        long created, int lookupLength, bool yomi)
+        long created, int lookupLength, bool yomi, string version)
     {
         var lookup = lookupLength > 0;
         var values = new Dictionary<string, UiMetadataPublicationGuard.Scalar>(StringComparer.Ordinal)
@@ -144,7 +146,7 @@ internal static class NewDerivedAttributeDefaults
             [".ColumnNumber"] = new(typeof(int).FullName!, column),
             [".CreatedOn"] = new("DateTime", created), [".CreatedOn.Kind"] = new("DateTimeKind", 0),
             [".ModifiedOn"] = new("DateTime", created), [".ModifiedOn.Kind"] = new("DateTimeKind", 0),
-            [".EntityLogicalName"] = Text(entity), [".IntroducedVersion"] = Text("1.0.0.0"),
+            [".EntityLogicalName"] = Text(entity), [".IntroducedVersion"] = Text(version),
             [".LogicalName"] = Text(parent + (yomi ? "yominame" : "name")), [".SchemaName"] = Text(parent + (yomi ? "YomiName" : "Name")),
             [".MetadataId"] = new(typeof(Guid).FullName!, id),
             [".SourceType"] = lookup ? new(typeof(int).FullName!, 0) : Null()

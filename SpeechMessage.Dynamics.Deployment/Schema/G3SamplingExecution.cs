@@ -131,7 +131,7 @@ internal static class G3SamplingExecution
     }
 
     /// <summary>共同先驗組織根與連結，再取得同一組織的本工作樹及機器寫入鎖。</summary>
-    private static OrganizationWriteLock Acquire(string organizationRoot, string sharedLockDirectory, TimeSpan timeout, CancellationToken ct)
+    internal static OrganizationWriteLock Acquire(string organizationRoot, string sharedLockDirectory, TimeSpan timeout, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var local = Path.TrimEndingDirectorySeparator(Path.GetFullPath(organizationRoot));
@@ -265,21 +265,25 @@ internal static class G3SamplingExecution
     }
 
     /// <summary>各來源分檔保全，避免合併或排序差項被掩蓋。</summary>
-    private static void PersistReadback(string directory, string step, Flow.Readback readback, CancellationToken ct)
+    internal static void PersistReadback(string directory, string step, Flow.Readback readback, CancellationToken ct)
     {
         Persist(directory, step + "-published.json", Evidence(readback.Published), ct);
         Persist(directory, step + "-working.json", Evidence(readback.Working), ct);
     }
 
+    /// <summary>保全單一完整 SDK 來源，供不同步驟在既有證據旁新增缺少的同輪原件。</summary>
+    internal static void PersistSource(string directory, string name, Flow.Source source, CancellationToken ct) =>
+        Persist(directory, name, Evidence(source), ct);
+
     /// <summary>重新讀回工作與已發布兩個固定檔名。</summary>
-    private static void VerifyReadback(string directory, string step, Flow.Readback readback, CancellationToken ct)
+    internal static void VerifyReadback(string directory, string step, Flow.Readback readback, CancellationToken ct)
     {
         VerifyEvidence(directory, step + "-published.json", Evidence(readback.Published), ct);
         VerifyEvidence(directory, step + "-working.json", Evidence(readback.Working), ct);
     }
 
     /// <summary>沿用既有 WriteNew 之獨占暫存、Flush(true)、關閉及原子改名，隨即驗證正式 bytes。</summary>
-    private static void Persist<T>(string directory, string name, T value, CancellationToken ct)
+    internal static void Persist<T>(string directory, string name, T value, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var path = Path.Combine(directory, name);
@@ -290,7 +294,7 @@ internal static class G3SamplingExecution
     }
 
     /// <summary>讀回固定證據原件並核對期望雜湊，link 或不同內容不允許續跑。</summary>
-    private static void VerifyEvidence<T>(string directory, string name, T value, CancellationToken ct)
+    internal static void VerifyEvidence<T>(string directory, string name, T value, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var path = Path.Combine(directory, name);

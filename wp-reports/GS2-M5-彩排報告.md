@@ -20,3 +20,16 @@ G4 結構發布、T01、帳本持久原子性、測試站操作及同回合真�
 銀行結果未知沿同一訂單查詢，待權威證據才入帳與發票。外部雙模型審查因供應商額度不足未完成。
 
 2026-12-07 11:57 Asia/Taipei (UTC+08:00)｜線 C 在 ad3804398 重跑教會額度及營運儀表板，Core net48／net10.0 各 39／39，與 M3、M6 共用的 Web 定向 37／37，前端取消、恢復及資料拒絕 Node 6／6。適用於步驟 8 同源餘額、隔離、狀態與回復的本機證據。D1–D12 同帳期、正式發票、沙箱及實機資源仍待。 回執 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/offline-port-exact-ad3804398-20261207-115332/focused-scenarios.json，SHA-256 54082007C2DDCD2070F1CBD729EAA14746205DE45C992AAD32E77AF0386D87D1。
+
+## 步驟 8 整合版離線對帳
+
+2026-12-07 17:54 Asia/Taipei (UTC+08:00)｜從整合版 `f19f12f5adcfe290c415f80bdbd06059d54928fb` 依 02 §4 執行的全方案 Release 原件擷取步驟 8 結果，19／19 通過，零失敗、零略過。G4-3 的業務告警只在差異 **大於 3.00%** 時觸發，恰好 3.00% 不告警。G4-0 營運檢視的 FetchXML 條件為 `new_diffbasispoints ge 300`，包含 **3.00% 及以上**。兩教會分別從同一帳本依教會與台北月份取數。Web 排程以相同帳本來源組合快照，缺任一教會資料回 503，未授權先回 403。[整合版全方案回執](<C:/ProgramData/SpeechMessage/evidence/gs2/first-round/g54-serialization-20261207/final-gate/verification.json>)
+
+| 步驟 8 測項與結果 | 原始 TRX SHA-256 |
+| --- | --- |
+| Core net48，`Quota_ReconcileDiffOver3Percent_Alert` 七種向量與 `ChurchBalances_UseExactChurchAndTaipeiMonthFromTheSameLedger`，8／8 | `9A5D7BD325DBF892EB085C4816CAF11FA3BF0C79ADE9880ED7ED9F2BB61AB352` · [TRX](<C:/ProgramData/SpeechMessage/evidence/gs2/first-round/g54-serialization-20261207/final-gate/trx/Administrator_LENOVO-LEGION_2026-12-07_17_01_26_net48.trx>) |
+| Core net10.0，同上八例，8／8 | `0C82CCEA10B70EFCF508741598F7DC403D07B456FA438E7B26590F2CEA4DBB7D` · [TRX](<C:/ProgramData/SpeechMessage/evidence/gs2/first-round/g54-serialization-20261207/final-gate/trx/Administrator_LENOVO-LEGION_2026-12-07_17_01_29_net10.0.trx>) |
+| Web net10.0，`ScheduledDashboardUsesOnlySameLedgerChurchBalances`，2／2 | `E3FE88E44187A9C934CCD4840DEF737FBC7B01B7B4B0F103EF56070F299B8AC4` · [TRX](<C:/ProgramData/SpeechMessage/evidence/gs2/first-round/g54-serialization-20261207/final-gate/trx/Administrator_LENOVO-LEGION_2026-12-07_17_01_48_net10.0.trx>) |
+| 部署工具 net10.0，`G4_Views_Generate_Exact_Operations_Filters_And_Refuse_Existing_Changes`，1／1 | `A7FB0CD8D62AE18F7A325D1021E61856195FC5D85012CBBBBBBCFC0F9755CDB7` · [TRX](<C:/ProgramData/SpeechMessage/evidence/gs2/first-round/g54-serialization-20261207/final-gate/trx/Administrator_LENOVO-LEGION_2026-12-07_16_46_32_net10.0.trx>) |
+
+正式階段仍待 G4-1／G4-2 合併、phase 12 已發布欄鍵及同輪 F12 清冊。T01 原用量、D365 對帳與帳本讀回、資源首末及逐鍵清理仍待實機取證。

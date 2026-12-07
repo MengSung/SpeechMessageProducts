@@ -1,0 +1,456 @@
+/*
+檔案整體說明
+目的與定位：替好牧人 2.0 的 CX-034 父 Action 驗證 V2 分派、真實 Xrm 交易轉接器和正式
+SDK 請求之間的接合。此離線測試使用合成組織及原案，不提供 D365 實機同步交易或清理資格。
+主要流程：同一父次借用一次合成 SDK 交易。確認案例在旗標 CAS 並讀回新版後注入最後保留寫入
+故障，清理案例在原帳戶帶版本刪除後故意使清冊基線失敗。正向控制用相同接線核對回執及終態。
+使用邊界與維護：以一次案例獨占的資料快照模擬提交，失敗即丟棄候選，再從獨立的合成唯讀
+服務讀回原保留、版本、旗標及同頻道另一教會。該教會只為合成對照，不測 LINE 副作用。
+本檔不建立平台租約、連線、背景工作或真實個資，測試結束後不保留任何實體參照或快照。
+*/
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
+using SpeechMessage.Dynamics.Platform.Plugins.F12;
+using Xunit;
+
+namespace SpeechMessage.Dynamics.Platform.Plugins.Tests.F12;
+
+/// <summary>證明父次例外離開分派且不發布回執，並由測試事務 owner 撤銷原帳戶及保留的候選寫入。</summary>
+public sealed class F12ParentSdkTransactionRollbackTests
+{
+    private const string ReservationTable = "new_f12reservation";
+    private const string AccountTable = "account";
+    private const string ConfirmMessage = "new_F12ConfirmReservedAccount";
+    private const string FinishMessage = "new_F12FinishReservedCleanup";
+    private static readonly string[] ExpectedConfirmPath =
+    [
+        "claim", "reservation-read", "fence", "reservation-read", "flag", "flag-read", "receipt"
+    ];
+
+    /// <summary>確認失敗必須發生在旗標已寫後讀回時。用相同平台接點的成功案例確認測試真的走到持久化。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Confirm_Uses_One_Sdk_Transaction_And_Publishes_Only_A_Complete_Receipt(bool failReceipt)
+    {
+        var row = Reservation(cleaning: false);
+        var account = row.Account!;
+        var other = OtherAccount();
+        var owner = new SyntheticTransaction(row, other);
+        var context = RootContext(ConfirmMessage, row, Guid.NewGuid());
+        var evidence = new RoundEvidence(row, owner, baselineMatches: true);
+
+        var fault = Record.Exception(() => owner.Run(context, row.Authorization, evidence, failReceipt));
+        string[] expectedPath = failReceipt ? ExpectedConfirmPath : [.. ExpectedConfirmPath, "reservation-read"];
+        Assert.Equal(expectedPath, owner.ConfirmPath);
+        if (failReceipt)
+        {
+            Assert.Same(owner.ReceiptFault, fault);
+            Assert.Empty(context.OutputParameters);
+            AssertOriginalRows(owner, row, other);
+            return;
+        }
+
+        Assert.Null(fault);
+        var reader = owner.OpenReadback();
+        var savedEntity = reader.Retrieve(ReservationTable, row.Id, new ColumnSet());
+        var saved = F12ReservationProjection.Read(savedEntity);
+        var receipt = Assert.IsType<F12Confirmation>(saved.Confirmation);
+        Assert.Equal(F12State.Confirmed, saved.State);
+        Assert.Equal(row.Generation + 1, saved.Generation);
+        Assert.Equal("14", savedEntity.RowVersion);
+        Assert.Equal("22", receipt.Account.Version);
+        Assert.Equal(receipt.Id.ToString("D"), context.OutputParameters["ConfirmationId"]);
+        Assert.Equal(account.Id.ToString("D"), context.OutputParameters["AccountId"]);
+        Assert.Equal("2", context.OutputParameters["WireVersion"]);
+        Assert.Equal(100000001, Flag(reader.Retrieve(AccountTable, account.Id, new ColumnSet())));
+        AssertOtherAccount(reader, other);
+    }
+
+    /// <summary>清冊比較在精確刪除後發生。比較失敗時保留原 Cleaning；只有等值時才能發布 Retired。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Finish_Cleanup_Rolls_Back_Exact_Delete_When_Baseline_Is_Unproven(bool baselineMatches)
+    {
+        var row = Reservation(cleaning: true);
+        var account = row.Account!;
+        var other = OtherAccount();
+        var owner = new SyntheticTransaction(row, other);
+        var context = RootContext(FinishMessage, row, row.CleanupOperation);
+        var evidence = new RoundEvidence(row, owner, baselineMatches);
+
+        var error = Record.Exception(() => owner.Run(context, row.Authorization, evidence, failReceipt: false));
+        Assert.Equal(1, evidence.Preparations);
+        Assert.Equal(1, evidence.BaselineChecks);
+        if (!baselineMatches)
+        {
+            Assert.IsType<InvalidOperationException>(error);
+            Assert.Empty(context.OutputParameters);
+            AssertOriginalRows(owner, row, other);
+            return;
+        }
+
+        Assert.Null(error);
+        var reader = owner.OpenReadback();
+        var savedEntity = reader.Retrieve(ReservationTable, row.Id, new ColumnSet());
+        var saved = F12ReservationProjection.Read(savedEntity);
+        Assert.Equal(F12State.Retired, saved.State);
+        Assert.Equal(row.Generation + 1, saved.Generation);
+        Assert.Equal("13", savedEntity.RowVersion);
+        Assert.Equal(row.CleanupOperation, saved.CleanupOperation);
+        Assert.Null(saved.Confirmation);
+        Assert.Null(reader.Retrieve(AccountTable, account.Id, new ColumnSet()));
+        Assert.Equal((int)F12State.Retired, context.OutputParameters["State"]);
+        Assert.Equal(account.Id.ToString("D"), context.OutputParameters["AccountId"]);
+        AssertOtherAccount(reader, other);
+    }
+
+    /// <summary>執行完成後使用另一個合成 SDK 快照核對提交版本，避免從作業的候選物件判定回滾。</summary>
+    private static void AssertOriginalRows(SyntheticTransaction owner, F12Reservation original, Entity other)
+    {
+        var reader = owner.OpenReadback();
+        var reservation = reader.Retrieve(ReservationTable, original.Id, new ColumnSet());
+        Assert.Equal("11", reservation.RowVersion);
+        Assert.Equal(original, F12ReservationProjection.Read(reservation));
+        var account = original.Account!;
+        var actual = reader.Retrieve(AccountTable, account.Id, new ColumnSet());
+        Assert.Equal(account.Version, actual.RowVersion);
+        Assert.Equal(account.TestTenant ? 100000001 : 100000000, Flag(actual));
+        Assert.Equal(account.ApplicationId, actual.GetAttributeValue<EntityReference>("new_applicationid").Id);
+        AssertOtherAccount(reader, other);
+    }
+
+    /// <summary>相同合成頻道的另一教會維持主鍵、關聯、旗標、代碼及版本，範圍以正式帳戶鍵區隔。</summary>
+    private static void AssertOtherAccount(IOrganizationService reader, Entity before)
+    {
+        var after = reader.Retrieve(AccountTable, before.Id, new ColumnSet());
+        Assert.Equal(before.RowVersion, after.RowVersion);
+        Assert.Equal(before.GetAttributeValue<string>("new_tenantcode"), after.GetAttributeValue<string>("new_tenantcode"));
+        Assert.Equal(before.GetAttributeValue<EntityReference>("new_applicationid").Id,
+            after.GetAttributeValue<EntityReference>("new_applicationid").Id);
+        Assert.Equal(Flag(before), Flag(after));
+        Assert.Equal(before.GetAttributeValue<EntityReference>("new_linechannelid").Id,
+            after.GetAttributeValue<EntityReference>("new_linechannelid").Id);
+    }
+
+    /// <summary>合成根同步主要操作。原作業與正式主鍵按 V2 用字串傳入，身分由上下文提供。</summary>
+    private static IPluginExecutionContext RootContext(string message, F12Reservation row, Guid operation)
+    {
+        var input = new ParameterCollection
+        {
+            ["WireVersion"] = "2", ["ApplicationId"] = row.Scope.ApplicationId.ToString("D"),
+            ["ApplicationVersion"] = row.Scope.ApplicationVersion, ["TenantCode"] = row.Scope.Code,
+            ["OperationId"] = operation.ToString("D"), ["ReservationId"] = row.Id.ToString("D"),
+            ["Generation"] = row.Generation, ["AccountId"] = row.Account!.Id.ToString("D"),
+        };
+        if (message == ConfirmMessage)
+            input["AccountVersion"] = row.Account!.Version;
+        var context = new Mock<IPluginExecutionContext>();
+        context.SetupGet(x => x.OrganizationName).Returns(row.Authorization.OrganizationName);
+        context.SetupGet(x => x.OrganizationId).Returns(row.Authorization.OrganizationId);
+        context.SetupGet(x => x.UserId).Returns(Guid.NewGuid());
+        context.SetupGet(x => x.InitiatingUserId).Returns(row.Authorization.Operator);
+        context.SetupGet(x => x.CorrelationId).Returns(Guid.NewGuid());
+        context.SetupGet(x => x.MessageName).Returns(message);
+        context.SetupGet(x => x.Stage).Returns(30);
+        context.SetupGet(x => x.Mode).Returns(0);
+        context.SetupGet(x => x.Depth).Returns(1);
+        context.SetupGet(x => x.IsInTransaction).Returns(true);
+        context.SetupGet(x => x.InputParameters).Returns(input);
+        context.SetupGet(x => x.OutputParameters).Returns(new ParameterCollection());
+        return context.Object;
+    }
+
+    /// <summary>確認從已建戶開始。清理從已確認且完成 BeginCleanup 封存的原列開始。</summary>
+    private static F12Reservation Reservation(bool cleaning)
+    {
+        var auth = new F12Authorization("goodshepherd20", new Guid("ec4d281b-bbe7-f111-8cce-00155d007916"),
+            Guid.NewGuid(), Guid.NewGuid(), true, "g001");
+        var scope = new F12Scope(Guid.NewGuid(), "17", "g001");
+        var utc = new DateTime(2026, 12, 6, 8, 0, 0, DateTimeKind.Utc);
+        var reservation = Guid.NewGuid();
+        var create = Guid.NewGuid();
+        var account = new F12Account(Guid.NewGuid(), scope.ApplicationId, scope.Code, "21", cleaning)
+        {
+            ApplicationTable = "new_tenantapplication", ReservationId = reservation, CreateOperation = create,
+        };
+        return new F12Reservation(reservation, auth, scope, Guid.NewGuid(), 8, utc, utc.AddMinutes(10))
+        {
+            State = cleaning ? F12State.Cleaning : F12State.Created,
+            Generation = cleaning ? 3 : 1,
+            Account = account,
+            CreateOperation = create,
+            CleanupOperation = cleaning ? Guid.NewGuid() : Guid.Empty,
+            CleanupRequestGeneration = cleaning ? 2 : 0,
+            Confirmation = cleaning ? new F12Confirmation(Guid.NewGuid(), scope, reservation, Guid.NewGuid(), 1, 2, utc, account)
+            {
+                OrganizationId = auth.OrganizationId, Round = auth.Round,
+            } : null,
+        };
+    }
+
+    /// <summary>使對照帳戶與原帳戶共用合成頻道，但屬另一教會及另一原案。</summary>
+    private static Entity OtherAccount() =>
+        AccountRow(new F12Account(Guid.NewGuid(), Guid.NewGuid(), "g002", "99", true)
+        {
+            ApplicationTable = "new_tenantapplication",
+        }, Guid.NewGuid());
+
+    /// <summary>建立有效帳戶的合成正式欄位與測試旗標，資料只由案例區域 SDK 擁有。</summary>
+    private static Entity AccountRow(F12Account account, Guid channelId) => new(AccountTable, account.Id)
+    {
+        RowVersion = account.Version,
+        ["new_product"] = "GoodShepherd2",
+        ["new_istenant"] = new OptionSetValue(100000001),
+        ["new_istesttenant"] = new OptionSetValue(account.TestTenant ? 100000001 : 100000000),
+        ["new_tenantcode"] = account.Code,
+        ["new_f12protectedcode"] = account.Code,
+        ["new_applicationid"] = new EntityReference("new_tenantapplication", account.ApplicationId),
+        ["new_linechannelid"] = new EntityReference("new_linechannel", channelId),
+    };
+
+    /// <summary>以已知選項讀回合成旗標。缺旗標直接測試失敗。</summary>
+    private static int Flag(Entity account) => account.GetAttributeValue<OptionSetValue>("new_istesttenant").Value;
+
+    /// <summary>唯一合成交易 owner。持有已提交及單次候選快照，只有完整父分派返回才換成候選。</summary>
+    private sealed class SyntheticTransaction
+    {
+        private Dictionary<Guid, Entity> committed;
+        private Dictionary<Guid, Entity>? candidate;
+        private readonly Guid reservationId;
+        private readonly Guid accountId;
+        private readonly Guid otherId;
+        private bool accountDeleted;
+        private bool flagWritten;
+        private bool flagRead;
+
+        /// <summary>只有最後保留寫入會收到此例外，以便斷言原例外確實離開分派。</summary>
+        internal Exception ReceiptFault { get; } = new TimeoutException("synthetic receipt persistence failure");
+
+        /// <summary>只保存確認案例的固定寫入順序與必要讀回，避免用未到達故障點的拋出通過測試。</summary>
+        internal List<string> ConfirmPath { get; } = new();
+
+        /// <summary>固定初始版本。先複製原保留與兩個正式帳戶，避免替身持有測試預期斷言的 SDK 實體。</summary>
+        internal SyntheticTransaction(F12Reservation row, Entity other)
+        {
+            reservationId = row.Id;
+            accountId = row.Account!.Id;
+            otherId = other.Id;
+            var reservation = F12ReservationProjection.Write(row);
+            reservation.RowVersion = "11";
+            committed = new Dictionary<Guid, Entity>
+            {
+                [reservationId] = reservation,
+                [accountId] = AccountRow(row.Account!, other.GetAttributeValue<EntityReference>("new_linechannelid").Id),
+                [other.Id] = Copy(other),
+            };
+        }
+
+        /// <summary>在同一父次，將真 Xrm adapter 接進 V2 resolver。例外時只丟棄測試候選，並原樣外拋。</summary>
+        internal void Run(IPluginExecutionContext context, F12Authorization auth, IF12RoundEvidence authority, bool failReceipt)
+        {
+            var pending = new Dictionary<Guid, Entity>(committed);
+            candidate = pending;
+            try
+            {
+                var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+                sdk.Setup(x => x.RetrieveMultiple(It.IsAny<QueryExpression>())).Returns<QueryBase>(raw =>
+                {
+                    var query = Assert.IsType<QueryExpression>(raw);
+                    var condition = Assert.Single(query.Criteria.Conditions);
+                    Assert.Equal(2, query.TopCount);
+                    Assert.Equal(ConditionOperator.Equal, condition.Operator);
+                    var id = Assert.IsType<Guid>(Assert.Single(condition.Values));
+                    Assert.Equal(query.EntityName == ReservationTable ? reservationId : accountId, id);
+                    Assert.Equal(query.EntityName == ReservationTable ? "new_f12reservationid" : "accountid", condition.AttributeName);
+                    var entity = Read(pending, query.EntityName, id);
+                    return entity is null ? new EntityCollection() : new EntityCollection { Entities = { entity } };
+                });
+                sdk.Setup(x => x.Retrieve(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<ColumnSet>()))
+                    .Returns<string, Guid, ColumnSet>((table, id, _) =>
+                    {
+                        var entity = Read(pending, table, id);
+                        if (table == ReservationTable)
+                            ConfirmPath.Add("reservation-read");
+                        if (table == AccountTable && flagWritten)
+                        {
+                            Assert.Equal("22", entity!.RowVersion);
+                            Assert.Equal(100000001, Flag(entity));
+                            Assert.False(flagRead);
+                            flagRead = true;
+                            ConfirmPath.Add("flag-read");
+                        }
+                        return entity!;
+                    });
+                sdk.Setup(x => x.Execute(It.IsAny<UpdateRequest>()))
+                    .Returns<OrganizationRequest>(request => Update(pending, Assert.IsType<UpdateRequest>(request), failReceipt));
+                sdk.Setup(x => x.Execute(It.IsAny<DeleteRequest>()))
+                    .Returns<OrganizationRequest>(request => Delete(pending, Assert.IsType<DeleteRequest>(request)));
+                F12ParentDispatch.RunV2(context, _ =>
+                    new F12Execution(auth, context.UserId, new F12XrmReservationTransaction(sdk.Object, context, auth, context.UserId, authority)));
+                committed = pending;
+            }
+            finally
+            {
+                candidate = null;
+            }
+        }
+
+        /// <summary>依原版本套用真實 SDK 條件更新。確認回執失敗必須發生在 flag 寫後核驗完成之後。</summary>
+        private UpdateResponse Update(Dictionary<Guid, Entity> pending, UpdateRequest request, bool failReceipt)
+        {
+            var target = request.Target;
+            Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, request.ConcurrencyBehavior);
+            Assert.Equal(target.LogicalName == ReservationTable ? reservationId : accountId, target.Id);
+            var prior = pending[target.Id];
+            Assert.Equal(prior.LogicalName, target.LogicalName);
+            Assert.Equal(prior.RowVersion, target.RowVersion);
+            if (target.LogicalName == AccountTable)
+            {
+                Assert.Equal("new_istesttenant", Assert.Single(target.Attributes).Key);
+                Assert.Equal(100000001, Flag(target));
+                Assert.Equal(100000000, Flag(prior));
+                Assert.False(flagWritten);
+                flagWritten = true;
+                ConfirmPath.Add("flag");
+            }
+            else if (target.Attributes.Count == 1)
+            {
+                Assert.Equal("new_generation", Assert.Single(target.Attributes).Key);
+                Assert.Equal(prior.GetAttributeValue<int>("new_generation") + 1,
+                    target.GetAttributeValue<int>("new_generation"));
+                ConfirmPath.Add("claim");
+            }
+            else if (target.GetAttributeValue<string>("new_receiptguid") != null && flagWritten)
+            {
+                Assert.True(flagRead);
+                Assert.Equal("22", target.GetAttributeValue<string>("new_accountversion"));
+                Assert.Equal(100000002, target.GetAttributeValue<OptionSetValue>("new_status").Value);
+                ConfirmPath.Add("receipt");
+                if (failReceipt)
+                    throw ReceiptFault;
+            }
+            else
+            {
+                ConfirmPath.Add("fence");
+            }
+
+            var updated = Copy(prior);
+            foreach (var attribute in target.Attributes)
+                updated[attribute.Key] = attribute.Value;
+            updated.RowVersion = (int.Parse(prior.RowVersion, CultureInfo.InvariantCulture) + 1).ToString(CultureInfo.InvariantCulture);
+            pending[target.Id] = updated;
+            return new UpdateResponse();
+        }
+
+        /// <summary>只允許刪除本輪原帳戶與其正式版本，先記住成功的刪除再交給權威基線。</summary>
+        private DeleteResponse Delete(Dictionary<Guid, Entity> pending, DeleteRequest request)
+        {
+            Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, request.ConcurrencyBehavior);
+            Assert.Equal(AccountTable, request.Target.LogicalName);
+            Assert.Equal(accountId, request.Target.Id);
+            Assert.Equal(pending[accountId].RowVersion, request.Target.RowVersion);
+            Assert.False(accountDeleted);
+            Assert.True(pending.Remove(accountId));
+            accountDeleted = true;
+            return new DeleteResponse();
+        }
+
+        /// <summary>基線確認先驗明原帳戶已在候選刪除，且另一教會仍在場。結果由外層案例模擬。</summary>
+        internal void AssertCandidateAccountDeleted()
+        {
+            var pending = Assert.IsType<Dictionary<Guid, Entity>>(candidate);
+            Assert.True(accountDeleted);
+            Assert.False(pending.ContainsKey(accountId));
+            Assert.True(pending.ContainsKey(otherId));
+        }
+
+        /// <summary>另起唯讀替身，只持有該次已提交快照，無權修改或觀察未提交資料。</summary>
+        internal IOrganizationService OpenReadback()
+        {
+            Assert.Null(candidate);
+            var snapshot = committed;
+            var reader = new Mock<IOrganizationService>(MockBehavior.Strict);
+            reader.Setup(x => x.Retrieve(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<ColumnSet>()))
+                .Returns<string, Guid, ColumnSet>((table, id, _) => Read(snapshot, table, id)!);
+            return reader.Object;
+        }
+
+        /// <summary>以精確表名及正式主鍵取出同一份狀態的獨立 SDK 實體。</summary>
+        private static Entity? Read(Dictionary<Guid, Entity> rows, string table, Guid id)
+        {
+            if (!rows.TryGetValue(id, out var entity))
+                return null;
+            Assert.Equal(table, entity.LogicalName);
+            return Copy(entity);
+        }
+
+        /// <summary>合成 SDK 不共享可變屬性容器。欄位值只用不可變純值或獨立參照、選項物件。</summary>
+        private static Entity Copy(Entity row)
+        {
+            var copy = new Entity(row.LogicalName, row.Id) { RowVersion = row.RowVersion };
+            foreach (var attribute in row.Attributes)
+                copy[attribute.Key] = attribute.Value switch
+                {
+                    OptionSetValue option => new OptionSetValue(option.Value),
+                    EntityReference reference => new EntityReference(reference.LogicalName, reference.Id),
+                    _ => attribute.Value,
+                };
+            return copy;
+        }
+    }
+
+    /// <summary>單案合成權威，只核對已知組織及原案，並控制本輪清理基線結果。無外部服務或權限主張。</summary>
+    private sealed class RoundEvidence(F12Reservation original, SyntheticTransaction owner, bool baselineMatches) : IF12RoundEvidence
+    {
+        /// <summary>計數精確原帳戶移除前的清冊核對。</summary>
+        internal int Preparations { get; private set; }
+
+        /// <summary>計數原帳戶移除後的基線核對。</summary>
+        internal int BaselineChecks { get; private set; }
+
+        /// <summary>只對此案例的上下文與權威允許進入真轉接器。</summary>
+        public bool IsReady(IPluginExecutionContext context, F12Authorization authorization) =>
+            context.OrganizationId == original.Authorization.OrganizationId && authorization == original.Authorization;
+
+        /// <summary>確認僅允許原案及原版次的合成投影。</summary>
+        public F12ApprovedApplication? FindOriginal(F12Authorization authorization, F12Scope scope) =>
+            authorization == original.Authorization && scope == original.Scope
+                ? new F12ApprovedApplication(scope.ApplicationId, scope.ApplicationVersion, "合成教會")
+                : null;
+
+        /// <summary>提供與原始世代一致的固定合成錨點及其單調觀察。此值不來自主機或 SDK 時間。</summary>
+        public (F12ClockAnchor Anchor, F12ClockObservation Observation) ReadClock(F12Authorization authorization)
+        {
+            Assert.Equal(original.Authorization, authorization);
+            var boot = Guid.NewGuid();
+            var utc = original.LastUtc;
+            return (new("D365APP01", boot, original.ClockEpoch, utc, 0, 1, utc, utc.AddMinutes(20), TimeSpan.FromSeconds(1)),
+                new("D365APP01", boot, 1, 1, utc.AddSeconds(1)));
+        }
+
+        /// <summary>模擬相依列只留下本案原帳戶，並核對同一清理操作。</summary>
+        public bool PrepareAccountRemoval(F12Reservation row, F12Account account)
+        {
+            Preparations++;
+            Assert.Equal(original.CleanupOperation, row.CleanupOperation);
+            Assert.Equal(original.Account, account);
+            return true;
+        }
+
+        /// <summary>刪除已在同次候選發生才回覆注入的基線結果，失敗由外層交易丟棄候選。</summary>
+        public bool CleanupMatchesBaseline(F12Reservation row)
+        {
+            BaselineChecks++;
+            Assert.Equal(original.Id, row.Id);
+            owner.AssertCandidateAccountDeleted();
+            return baselineMatches;
+        }
+    }
+}

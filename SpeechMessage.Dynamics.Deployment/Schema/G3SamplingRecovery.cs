@@ -381,8 +381,8 @@ internal static class G3SamplingRecovery
         return parse(document.RootElement);
     }
 
-    /// <summary>從釘選的純值 JSON 恢復每個 scalar 的確切 CLR 表示，完整投影仍走現有續作型別守門。</summary>
-    private static Flow.Source ReadSource(JsonElement document, CancellationToken ct)
+    /// <summary>從已於同一持有的檔案把手驗證雜湊的 JSON 恢復 CLR 純值，後續仍需完整結構與型別守門。</summary>
+    internal static Flow.Source ReadSource(JsonElement document, CancellationToken ct)
     {
         var meta = Deserialize<SchemaSnapshot>(document.GetProperty("metadata"));
         var wire = new SortedDictionary<string, Scalar>(StringComparer.Ordinal);

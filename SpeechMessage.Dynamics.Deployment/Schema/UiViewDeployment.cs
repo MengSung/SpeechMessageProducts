@@ -95,7 +95,7 @@ internal static class UiViewDeployment
 
     /// <summary>由 SDK 現況產生 UI 計畫；verify 僅用已發布資料，plan 同時記下未發布範圍指紋。</summary>
     internal static UiViewPlan Plan(IOrganizationService service, SchemaDefinition definition, SchemaSnapshot metadata,
-        CancellationToken ct, bool publishedOnly = false, bool includeG4ViewRoots = false)
+        CancellationToken ct, bool publishedOnly = false, bool includeG4ViewRoots = false, Guid? g3CalendarSampleId = null)
     {
         var scope = ReadScope(service, definition, metadata, ct, publishedOnly, includeG4ViewRoots);
         var approvedPublisher = metadata.Publishers.SingleOrDefault(row => row.Name == definition.Publisher);
@@ -148,26 +148,27 @@ internal static class UiViewDeployment
             EntityShells = scope.EntityShells,
             Forms = forms.Count == 0 ? null : forms.AsReadOnly()
         };
-        RequireProductAddOnly(definition, plan);
+        RequireProductAddOnly(definition, plan, g3CalendarSampleId);
         return plan;
     }
 
-    /// <summary>已核定的結構批次只允許新增檢視與加入元件；既有檢視或根模式異動必須拒絕。</summary>
-    internal static void RequireProductAddOnly(SchemaDefinition definition, UiViewPlan plan)
+    /// <summary>已核定的結構批次只允許新增檢視與加入元件。行事曆取證可帶同輪正式表 ID，新外殼仍須沒有成員。</summary>
+    internal static void RequireProductAddOnly(SchemaDefinition definition, UiViewPlan plan, Guid? g3CalendarSampleId = null)
     {
         if (definition.PhaseScope is G2ProductPhase.Option or G3ProductPhase.Option or G4ProductPhase.PlatformScope or G5ProductPhase.Option &&
             (plan.Views.Any(view => view.Id != Guid.Empty &&
                 (view.NeedsWrite || definition.PhaseScope == G3ProductPhase.Option && !view.Included)) ||
              plan.EntityShells.Any(shell => shell.NeedsInclude &&
-                (shell.ComponentId != Guid.Empty || definition.PhaseScope == G3ProductPhase.Option && shell.EntityId != Guid.Empty))))
+                (shell.ComponentId != Guid.Empty || definition.PhaseScope == G3ProductPhase.Option && shell.EntityId != Guid.Empty &&
+                    (g3CalendarSampleId != shell.EntityId || shell.Entity != G3CalendarSamplingPlan.Table || shell.Behavior is not null)))))
             throw new InvalidDataException("Product phase UI scope requires new views and unchanged existing components.");
     }
 
     /// <summary>完整重算原 UI 計畫與未發布差異，任何漂移或計畫外元件在結構與 UI 首次寫入前拒絕。</summary>
     internal static void Validate(IOrganizationService service, SchemaDefinition definition, SchemaSnapshot metadata,
-        UiViewPlan? plan, CancellationToken ct)
+        UiViewPlan? plan, CancellationToken ct, Guid? g3CalendarSampleId = null)
     {
-        if (plan is null || SchemaFiles.HashValue(plan) != SchemaFiles.HashValue(Plan(service, definition, metadata, ct)))
+        if (plan is null || SchemaFiles.HashValue(plan) != SchemaFiles.HashValue(Plan(service, definition, metadata, ct, g3CalendarSampleId: g3CalendarSampleId)))
             throw new InvalidDataException("UI plan no longer matches its approved component fingerprints.");
         var scope = ReadScope(service, definition, metadata, ct);
         UiPublishScope.Check(Pending(scope), plan.Views.Where(view => view.Id != Guid.Empty && view.NeedsWrite).Select(view => view.Id)

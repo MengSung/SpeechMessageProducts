@@ -11,6 +11,8 @@
  * goodshepherd20 的 --phase 11 與 --phase 11-readonly 可執行固定只新增方案的 plan／verify。
  * --phase 11-dateonly-sampling 用原核定 plan 與 before 離線列出兩筆診斷取樣。apply 另驗精確計畫雜湊、
  * 02 §5.1 環境鎖、組織鎖、已發布 phase 10 與 UI／metadata 雙來源。只取樣，執行及續作證據保留於機器共享目錄。
+ * --phase 11-calendar-sampling 只取原建行事曆表及一個八值欄。11-calendar-continuation 要求兩次正式收據、
+ * 同輪完整讀回及受控 366 筆剩餘計畫，兩種動作皆須持有專用時間窗。
  * --phase 11-dateonly-recovery-5bbd7278 專供已回執事件，餘下唯一日期欄須驗八份原件、鮮讀、UI 及兩把寫鎖。
  * 固定 G3-0 事件的唯讀命令只重播十六份已鎖定的本機證據，另寫 371 筆尚缺操作與六個待驗檢視。
  * 歷史命令只讀本機。當輪續驗另以同一 SDK 租約核對新鮮雙來源與五表 UI，不取得鎖或原收據寫入權。
@@ -44,6 +46,7 @@ namespace SpeechMessage.Dynamics.Deployment.Schema;
 internal static class SchemaDeploymentCli
 {
     private const string G3SamplingPhase = "11-dateonly-sampling";
+    private const string G3CalendarContinuationPhase = "11-calendar-continuation";
 
     /// <summary>固定八表的獨立參照匯出命令，僅接受 goodshepherd20 測試組織。</summary>
     internal const string G3WireReferencesCommand = "export-g3-wire-references";
@@ -98,6 +101,13 @@ internal static class SchemaDeploymentCli
             if (planPath is not null) EnsureNoLinks(planPath);
             if (beforePath is not null) EnsureNoLinks(beforePath);
             EnsureNoLinks(organizationArtifacts);
+            if (phase == G3CalendarContinuationPhase)
+                return RunG3CalendarContinuation(command, root, organizationArtifacts, planPath, args, target, catalog, connector,
+                    output, writeLockTimeout, cancellationToken);
+
+            if (phase == G3CalendarSamplingExecution.Phase)
+                return RunG3CalendarSample(command, root, organizationArtifacts, target, catalog, connector, output, writeLockTimeout, cancellationToken);
+
             if (phase == G3SamplingRecovery.Phase)
                 return RunG3Recovery(command, root, organizationArtifacts, target, catalog, connector, output,
                     writeLockTimeout, cancellationToken);
@@ -508,6 +518,91 @@ internal static class SchemaDeploymentCli
         return 0;
     }
 
+    /// <summary>
+    /// 持線 C 指定的環境鎖與固定複本執行兩筆行事曆取證。plan 只重算封存證據，不開啟 SDK。
+    /// apply 明確固定原計畫 SHA，並在任何 SDK 寫入前由執行器先保存不可覆寫的原件。
+    /// </summary>
+    private static int RunG3CalendarSample(string command, string root, string organizationArtifacts, OrganizationDefinition target,
+        OrganizationCatalog catalog, IOrganizationConnector connector, TextWriter output, TimeSpan? lockTimeout, CancellationToken ct)
+    {
+        if (target is not { Name: "goodshepherd20", Kind: "test" })
+        {
+            output.WriteLine("G3 calendar sampling requires the fixed test organization.");
+            return 2;
+        }
+        var shared = DeploymentCli.GetSharedOrganizationLockDirectory();
+        if (command == "plan")
+        {
+            var approval = G3CalendarSamplingExecution.ReadApproval(root, shared, ct);
+            var selected = G3CalendarSamplingPlan.SelectOperations(approval.Original.MetadataPlan);
+            var directory = DeploymentCli.CreateOperationDirectory(organizationArtifacts);
+            _ = SchemaFiles.WriteNew(directory, "g3-calendar-sampling-plan.json", new
+            {
+                approval.Original.MetadataPlan.OrganizationId, approval.Original.MetadataPlan.Sha256,
+                approval.Original.SampleOperationId, approval.Original.HasCompletedWriteCheckpoint,
+                Operations = new[] { selected.Table, selected.Column }
+            });
+            output.WriteLine("G3 calendar sample planned offline; operations=2.");
+            return 0;
+        }
+
+        var lockDirectory = Path.Combine(Path.GetDirectoryName(shared)!, "locks");
+        using var environmentLock = G3SamplingSdk.BorrowEnvironmentLock(lockDirectory, DateTimeOffset.UtcNow,
+            out var remaining, purpose: "Phase11CalendarSampling");
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(remaining);
+        var result = G3CalendarSamplingExecution.Run(root, organizationArtifacts, shared, lockTimeout ?? TimeSpan.FromMinutes(5),
+            catalog, approval => G3SamplingSdk.OpenCalendar(connector, target, catalog, root, organizationArtifacts,
+                approval.Original.MetadataPlan, approval.OriginalUi, deadline.Token), deadline.Token);
+        var outputDirectory = DeploymentCli.CreateOperationDirectory(organizationArtifacts);
+        _ = SchemaFiles.WriteNew(outputDirectory, "g3-calendar-sampling-readback.json", result);
+        output.WriteLine("G3 calendar observation verified; checkpoint SHA-256=" + result.CheckpointSha256);
+        return 0;
+    }
+
+    /// <summary>
+    /// 限另一個受控窗口重播行事曆雙回執。確認原案數量、正式組織、方案和當輪 plan 後才可續作。
+    /// 操作根保留規劃、套用前後證據，任何之前送出未結算的情況由引擎拒絕重送。
+    /// </summary>
+    private static int RunG3CalendarContinuation(string command, string root, string organizationArtifacts, string? planPath,
+        string[] args, OrganizationDefinition target, OrganizationCatalog catalog, IOrganizationConnector connector, TextWriter output,
+        TimeSpan? lockTimeout, CancellationToken ct)
+    {
+        var plan = planPath is null ? null : SchemaFiles.ReadPlan(planPath);
+        if (plan is not null && (plan.Organization != target.Name || plan.Sha256 != args[Array.IndexOf(args, "--plan-sha256") + 1] ||
+            plan.Sha256 != SchemaFiles.HashValue(plan with { Sha256 = "" }) || plan.Operations.Count != 366))
+        {
+            output.WriteLine("G3 calendar continuation requires its exact approved 366-operation plan.");
+            return 2;
+        }
+
+        var shared = DeploymentCli.GetSharedOrganizationLockDirectory();
+        var lockDirectory = Path.Combine(Path.GetDirectoryName(shared)!, "locks");
+        using var environmentLock = G3SamplingSdk.BorrowEnvironmentLock(lockDirectory, DateTimeOffset.UtcNow, out var remaining,
+            purpose: "Phase11Continuation");
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(remaining);
+        var token = deadline.Token;
+        using var writeLock = G3SamplingExecution.Acquire(organizationArtifacts, shared, lockTimeout ?? TimeSpan.FromMinutes(5), token);
+        using var lease = connector.Connect(target.Name);
+        ProductionGuard.VerifyServer(lease.Service, target, token);
+        var directory = DeploymentCli.CreateOperationDirectory(organizationArtifacts);
+        var result = new SchemaDeploymentEngine(lease.Service, directory, TimeProvider.System, target, catalog)
+            .RunG3CalendarContinuation(root, shared, plan, token);
+        if (command == "plan")
+        {
+            _ = SchemaFiles.WriteNew(directory, "g3-calendar-continuation-plan.json", result);
+            output.WriteLine("G3 calendar continuation plan verified; SHA-256=" + result.Sha256);
+            return 0;
+        }
+
+        _ = SchemaFiles.WriteNew(directory, "g3-calendar-continuation-published.json", result);
+        if (result.Operations.Count != 0 || result.Ui is not { Changes: 0 }) return 1;
+        if (result.PendingKeys.Count != 0) return 3;
+        output.WriteLine("G3 calendar continuation published and verified.");
+        return 0;
+    }
+
     /// <summary>只接受唯一組織與明確命令／選項組合，任何重複、秘密選項或未辨識欄位皆在連線前拒絕。</summary>
     private static bool Parse(string[] args, string expectedOrganization, out string command, out string? schema, out string? plan, out string? before, out string? phase)
     {
@@ -531,10 +626,17 @@ internal static class SchemaDeploymentCli
                 F12ReservationSchema.Option or
                 G2KeyColumnPhase.Option or G2ProductPhase.Option or G3ProductPhase.Option or G3ProductPhase.ReadOnlyOption or
                 G4ProductPhase.PlatformScope or G4ProductPhase.LifecycleScope or G5ProductPhase.ReadOnlyOption or
-                G3SamplingPhase or G3SamplingRecovery.Phase) phase = value;
+                G3SamplingPhase or G3SamplingRecovery.Phase or G3CalendarSamplingExecution.Phase or G3CalendarContinuationPhase) phase = value;
             else return false;
         }
         if (!string.Equals(organization, expectedOrganization, StringComparison.Ordinal)) return false;
+        if (phase == G3CalendarContinuationPhase)
+            return expectedOrganization == "goodshepherd20" && schema is null && before is null &&
+                (command == "plan" && plan is null && approvedHash is null || command == "apply" && plan is not null &&
+                    approvedHash is { Length: 64 } && approvedHash.All(char.IsAsciiHexDigitUpper));
+        if (phase == G3CalendarSamplingExecution.Phase)
+            return expectedOrganization == "goodshepherd20" && schema is null && plan is null && before is null &&
+                (command == "plan" && approvedHash is null || command == "apply" && approvedHash == G3CalendarSamplingExecution.ApprovalSha256);
         if (phase == G3SamplingRecovery.Phase)
             return expectedOrganization == "goodshepherd20" && schema is null && plan is null && before is null &&
                 (command == "plan" && approvedHash is null ||

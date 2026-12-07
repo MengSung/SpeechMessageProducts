@@ -91,14 +91,14 @@ internal static class UiMetadataPublicationGuard
     /// 上層必須驗證整份同輪紀錄，不能用其中一份冒充兩份或視為發布授權。
     /// </summary>
     internal static (Snapshot Published, Snapshot Working) CaptureG3Sampling(IOrganizationService service,
-        bool publishedSample, bool workingSample, CancellationToken ct)
+        bool publishedSample, bool workingSample, CancellationToken ct, bool publishedCalendar = false, bool workingCalendar = false)
     {
         var budget = new ProjectionBudget();
-        var published = Capture(false, publishedSample);
-        var working = Capture(true, workingSample);
+        var published = Capture(false, publishedSample, publishedCalendar);
+        var working = Capture(true, workingSample, workingCalendar);
         return (published, working);
 
-        Snapshot Capture(bool unpublished, bool includeSample)
+        Snapshot Capture(bool unpublished, bool includeSample, bool includeCalendar)
         {
             var values = new Dictionary<string, Scalar>(StringComparer.Ordinal);
             var beforeBytes = budget.Bytes;
@@ -106,6 +106,8 @@ internal static class UiMetadataPublicationGuard
                 Read(service, name, unpublished, values, budget, ct);
             if (includeSample)
                 Read(service, G3DateOnlySampling.Table, unpublished, values, budget, ct);
+            if (includeCalendar)
+                Read(service, G3CalendarSamplingPlan.Table, unpublished, values, budget, ct);
             return new(new ReadOnlyDictionary<string, Scalar>(values)) { CapturedBytes = budget.Bytes - beforeBytes };
         }
     }
@@ -195,17 +197,20 @@ internal static class UiMetadataPublicationGuard
         private readonly bool g1TrialStage;
         private readonly bool g1BindingInvite;
         private readonly SchemaDefinition? g3Definition;
+        private readonly G3EightChoiceColumnObservation.ServerTuple? g3EightChoiceReference;
         private int captures;
 
         /// <summary>只有已重驗相應計畫的引擎可啟用 G2、CR-A-008、CX-026 或 G3 的新增元件補值。</summary>
         internal SchemaDelta(bool g2ProductPhase = false, bool g1TrialStage = false, bool g1BindingInvite = false,
-            SchemaDefinition? g3Definition = null)
+            SchemaDefinition? g3Definition = null, G3EightChoiceColumnObservation.ServerTuple? g3EightChoiceReference = null)
         {
             this.g2ProductPhase = g2ProductPhase;
             this.g1TrialStage = g1TrialStage;
             this.g1BindingInvite = g1BindingInvite;
             if (g3Definition is not null && g3Definition.PhaseScope != G3ProductPhase.Option) throw Invalid();
+            if (g3EightChoiceReference is not null && g3Definition is null) throw Invalid();
             this.g3Definition = g3Definition;
+            this.g3EightChoiceReference = g3EightChoiceReference;
         }
 
         /// <summary>完整護欄同步消費的唯讀視圖，不能交背景工作或當下一命令的基準。</summary>
@@ -224,12 +229,14 @@ internal static class UiMetadataPublicationGuard
             var field = g3Definition?.Entities.SingleOrDefault(entity => entity.IsNew && entity.LogicalName == addition.Entity)?
                 .Fields.SingleOrDefault(field => field.LogicalName == addition.Name);
             var lookupLength = g3Definition is null ? 0 : G3ProductPhase.LookupNameLength(g3Definition, field);
+            var eightChoice = field is { Type: "choice", Options.Count: 8 } &&
+                addition.Entity == "new_servicerole" && addition.Name == "new_category" ? g3EightChoiceReference : null;
             Append(new NodeAddition(addition.Entity, "Attributes", Identity(id), Bind(addition.Values, id, addition.Name), 2048,
                 IsG2ExistingComponent: g2ProductPhase && G2ProductPhase.IsExistingExtension(addition.Entity),
                 IsTrialStage: g1TrialStage && addition.Entity == G1SecondBatch.PaymentIntent && addition.Name == G1SecondBatch.TrialStageField,
                 IsBindingInvite: g1BindingInvite && IsBindingInviteAttribute(addition.Entity, addition.Name),
-                IsG3WireReference: G3ProductPhase.HasServerWireReference(field, addition.Entity) || lookupLength > 0,
-                G3LookupNameLength: lookupLength));
+                IsG3WireReference: G3ProductPhase.HasServerWireReference(field, addition.Entity) || lookupLength > 0 || eightChoice is not null,
+                G3LookupNameLength: lookupLength, G3EightChoiceReference: eightChoice));
         }
 
         /// <summary>
@@ -495,7 +502,8 @@ internal static class UiMetadataPublicationGuard
     internal sealed record NodeAddition(string Entity, string Collection, string Identity, IReadOnlyDictionary<string, Scalar> Values,
         int Maximum, bool IsKey = false, string? AttributeName = null, bool IsNewPlannedRelationship = false,
         int PriorColumnMaximum = 0, bool IsG2ExistingComponent = false, bool IsTrialStage = false, bool IsBindingInvite = false,
-        bool IsG3WireReference = false, int G3LookupNameLength = 0)
+        bool IsG3WireReference = false, int G3LookupNameLength = 0,
+        G3EightChoiceColumnObservation.ServerTuple? G3EightChoiceReference = null)
     {
         /// <summary>由寫前最高欄序推導已採樣範圍內的新欄與已知衍生欄序號。</summary>
         internal bool UsesSequentialColumnNumbers => IsG2ExistingComponent || IsTrialStage || IsBindingInvite || IsG3WireReference;

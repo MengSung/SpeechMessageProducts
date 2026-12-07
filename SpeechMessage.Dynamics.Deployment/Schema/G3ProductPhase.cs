@@ -103,7 +103,8 @@ internal static class G3ProductPhase
     }
 
     /// <summary>首寫前先驗每欄有複本的已驗參照。既有兩個目標的主欄必須同當輪重驗快照一致。</summary>
-    internal static void RequireContinuationWriteEvidence(SchemaPlan plan, SchemaDefinition definition, SchemaSnapshot? before = null)
+    internal static void RequireContinuationWriteEvidence(SchemaPlan plan, SchemaDefinition definition, SchemaSnapshot? before = null,
+        G3EightChoiceColumnObservation.ServerTuple? g3EightChoiceReference = null)
     {
         if (definition.PhaseScope != Option || plan.Operations.Where(operation => operation.Kind is "CreateAttribute" or "CreateLookup")
             .Any(operation => !HasReference(operation)))
@@ -114,6 +115,8 @@ internal static class G3ProductPhase
             var field = definition.Entities.Single(entity => entity.LogicalName == operation.Entity)
                 .Fields.Single(field => field.LogicalName == operation.Name);
             if (HasServerWireReference(field, operation.Entity)) return true;
+            if (g3EightChoiceReference is not null && operation.Entity == "new_servicerole" &&
+                field is { LogicalName: "new_category", Type: "choice", Options.Count: 8 }) return true;
             var length = LookupNameLength(definition, field);
             if (length == 0) return false;
             if (field.Target is not ("list" or "new_approval")) return true;

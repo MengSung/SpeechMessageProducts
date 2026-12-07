@@ -40,7 +40,7 @@ internal static class G3SamplingSdk
     internal static FileStream BorrowEnvironmentLock(string directory, DateTimeOffset now, out TimeSpan remaining,
         string purpose = "DateOnlySampling")
     {
-        if (purpose is not ("DateOnlySampling" or "Phase11Continuation")) throw Unproven();
+        if (purpose is not ("DateOnlySampling" or "Phase11Continuation" or "Phase11CalendarSampling")) throw Unproven();
         var path = Path.Combine(directory, EnvironmentLockName);
         SchemaDeploymentCli.EnsureNoLinks(path);
         var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -163,13 +163,15 @@ internal static class G3SamplingSdk
     }
 
     /// <summary>取樣與續驗共同的雙來源全量投影，完整 wire 限固定四端點及樣本表。</summary>
-    private static Flow.Readback ReadMetadata(IOrganizationService service, OrganizationDefinition target, CancellationToken ct)
+    private static Flow.Readback ReadMetadata(IOrganizationService service, OrganizationDefinition target, CancellationToken ct, bool calendar = false)
     {
         var published = SchemaMetadata.Read(service, target, ct, retrieveAsIfPublished: false);
         var working = SchemaMetadata.Read(service, target, ct);
         var wire = UiMetadataPublicationGuard.CaptureG3Sampling(service,
             published.Entities.Any(entity => entity.LogicalName == G3DateOnlySampling.Table),
-            working.Entities.Any(entity => entity.LogicalName == G3DateOnlySampling.Table), ct);
+            working.Entities.Any(entity => entity.LogicalName == G3DateOnlySampling.Table), ct,
+            calendar && published.Entities.Any(entity => entity.LogicalName == G3CalendarSamplingPlan.Table),
+            calendar && working.Entities.Any(entity => entity.LogicalName == G3CalendarSamplingPlan.Table));
         return new(new(published, wire.Published), new(working, wire.Working));
     }
 
@@ -179,9 +181,9 @@ internal static class G3SamplingSdk
             .Where(name => G3ProductPhase.IsExistingTarget(name) || includeSample && name == G3DateOnlySampling.Table).ToArray();
 
     /// <summary>沿用原 UI 讀法。所有正式表單與檢視必須經兩來源及 pending 守門。</summary>
-    private static UiViewScope ReadUi(IOrganizationService service, string[] names, bool includeSample, CancellationToken ct)
+    private static UiViewScope ReadUi(IOrganizationService service, string[] names, bool includeSample, CancellationToken ct, bool includeCalendar = false)
     {
-        if (names.Length != (includeSample ? 5 : 4)) throw Unproven();
+        if (names.Length != (includeSample ? 5 : 4) + (includeCalendar ? 1 : 0)) throw Unproven();
         var scope = UiViewDeployment.ReadPublicationScope(service, names, ct);
         UiPublishScope.Check(UiViewDeployment.Pending(scope), Array.Empty<Guid>());
         return scope;
@@ -240,6 +242,95 @@ internal static class G3SamplingSdk
             var current = ReadUi(service, existingNames, includeSample: originalBefore is not null, ct);
             UiViewDeployment.CheckUnchangedPublicationScope(uiBaseline, current, ct);
             return current;
+        }
+    }
+
+    /// <summary>
+    /// 只打開行事曆取證的固定組織及 9.1 複本。已有的 G2 結構、Active 鍵及檢視先通過已發布驗收，
+    /// 成功由外層歸還租約。失敗在此立即釋放。正式寫入版由外層提供開啟前核對過的計畫。
+    /// </summary>
+    internal static G3SamplingExecution.Transport OpenCalendar(IOrganizationConnector connector, OrganizationDefinition target,
+        OrganizationCatalog catalog, string repositoryRoot, string workspace, SchemaPlan original, UiViewPlan originalUi, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (target is not { Name: "goodshepherd20", Kind: "test" } || original.Organization != target.Name ||
+            original.OrganizationId != ReferenceOrganizationId)
+            throw Unproven();
+        _ = G3CalendarSamplingPlan.SelectOperations(original);
+        var lease = connector.Connect(target.Name);
+        try
+        {
+            var service = lease.Service;
+            if (RequireOrganization(service, target, original.OrganizationId, ct).OrganizationVersion != "9.1.49.13")
+                throw Unproven();
+            var phase10 = new SchemaDeploymentEngine(service, workspace, TimeProvider.System, target, catalog)
+                .Verify(SchemaFiles.LoadG2ProductPhase(repositoryRoot), ct);
+            if (phase10.Operations.Count != 0 || phase10.PendingKeys.Count != 0 || phase10.Ui is not { Changes: 0 })
+                throw Unproven();
+            return CreateCalendarTransport(service, target, repositoryRoot, originalUi, lease.Dispose);
+        }
+        catch
+        {
+            lease.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// 同一借用租約只送固定行事曆 CreateEntity 及 CreateAttribute，第二筆使用當次完整讀回的正式父表。
+    /// UI 由資料讀回的作用範圍推導，不能透過命令列追加表或變更別的元件。
+    /// </summary>
+    internal static G3SamplingExecution.Transport CreateCalendarTransport(IOrganizationService service, OrganizationDefinition target,
+        string repositoryRoot, UiViewPlan originalUi, Action dispose)
+    {
+        var definition = SchemaFiles.LoadG3ProductPhase(repositoryRoot);
+        SchemaSnapshot? current = null;
+        return new(Read, Send, dispose, captureUi: CaptureUi);
+
+        Flow.Readback Read(CancellationToken ct)
+        {
+            var readback = ReadMetadata(service, target, ct, calendar: true);
+            current = readback.Working.Metadata;
+            G3ProductPhase.RequireBaseline(readback.Published.Metadata);
+            return readback;
+        }
+
+        UiViewScope CaptureUi(CancellationToken ct)
+        {
+            if (current is null) throw Unproven();
+            var calendar = current.Entities.SingleOrDefault(entity => entity.LogicalName == G3CalendarSamplingPlan.Table);
+            string[] names = ["account", "contact", "list", "new_approval", G3DateOnlySampling.Table];
+            if (calendar is null)
+                _ = SchemaDeploymentEngine.PlanG3ContinuationViews(service, definition, current, originalUi, ct);
+            else
+            {
+                _ = SchemaDeploymentEngine.PlanG3CalendarContinuationViews(service, definition, current, originalUi, calendar.Id, ct);
+                names = [.. names, G3CalendarSamplingPlan.Table];
+            }
+            return ReadUi(service, names, includeSample: true, ct, includeCalendar: calendar is not null);
+        }
+
+        OrganizationResponse Send(OrganizationRequest request, Guid? parent, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (current is null || current.OrganizationId != ReferenceOrganizationId || current.LanguageCode != 1028)
+                throw Unproven();
+            var calendar = current.Entities.SingleOrDefault(entity => entity.LogicalName == G3CalendarSamplingPlan.Table);
+            var allowed = request switch
+            {
+                CreateEntityRequest table => parent is null && calendar is null &&
+                    table.SolutionUniqueName == "SpeechMessageCore" && table.Entity?.SchemaName == G3CalendarSamplingPlan.Table &&
+                    table.PrimaryAttribute?.SchemaName == "new_name",
+                CreateAttributeRequest field => parent.HasValue && parent == calendar?.Id &&
+                    field.SolutionUniqueName == "SpeechMessageCore" && field.EntityName == G3CalendarSamplingPlan.Table &&
+                    field.Attribute is PicklistAttributeMetadata { SchemaName: G3CalendarSamplingPlan.Column } choice &&
+                    choice.OptionSet is { IsGlobal: false, Options.Count: 8 } &&
+                    calendar!.Fields.All(value => value.LogicalName != G3CalendarSamplingPlan.Column),
+                _ => false
+            };
+            if (!allowed) throw Unproven();
+            // SDK 返回後，正式回應由外層先保存，再感知命令取消。
+            return service.Execute(request);
         }
     }
 
