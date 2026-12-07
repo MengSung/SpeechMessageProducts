@@ -8,5 +8,6 @@
   "currentPhase": "review",
   "nextAction": "待補：線 C phase 11 九實體與鍵已發布讀回、F12 測試教會種子、CR-B-008 正式名額／派送 CAS、F4／F5 及 M4；01B 一頁規格與短窗 3/7、6/7 為暫定。 外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-06T19:36:42.7944336+08:00",
-  "branch": "gs2/lane-b"
+  "branch": "gs2/lane-b",
+  "r1PublishedSchemaReadback": "2026-12-07 11:09 Asia/Taipei (UTC+08:00)｜phase 11 服事九張目標表均未發布，依原清冊逐表讀回欄位與 Active 鍵。 版控候選已覆蓋本包原清冊的實體、欄位與鍵組合。必要結構讀回依 05 §2 尚待，沿 GS2-B-R1-CLOSEOUT-READBACK-001 接續。 已發布現況 SHA-256 615C17DBEB4B4F2D9AD5BD5B8C7370C450BCC217BA4F73FA9DEAB6B7C3A24E16。"
 }
