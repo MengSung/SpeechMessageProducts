@@ -36,8 +36,8 @@ internal static class NewDerivedAttributeDefaults
         if (contract == Contract(typeof(PicklistAttributeMetadata))) return 1;
         if (contract != Contract(typeof(LookupAttributeMetadata))) return 0;
         if (addition.Values.TryGetValue(".Targets[text:contact]", out var target) && target == Text("contact") ||
-            IsG3AccountLookup(addition)) return 2;
-        if (addition is { IsG3WireReference: true, G3LookupNameLength: 100 or 120 or 300 }) return 1;
+            IsNewTableAccountLookup(addition)) return 2;
+        if (addition is { HasNewTableWireReference: true, G3LookupNameLength: 100 or 120 or 300 }) return 1;
         if (addition.IsBindingInvite && addition.Entity == "new_memberinvite" &&
             addition.Values.TryGetValue(".LogicalName", out var name) && name == Text("new_channelid") &&
             addition.Values.TryGetValue(".Targets[text:new_linechannel]", out var channel) && channel == Text("new_linechannel")) return 1;
@@ -111,7 +111,7 @@ internal static class NewDerivedAttributeDefaults
                 var childCreated = Value<long>(actual, root + ".CreatedOn", "DateTime");
                 if (childCreated < created || childCreated > DateTime.MaxValue.Ticks || childCreated - created > TimeSpan.TicksPerMinute ||
                     Value<long>(actual, root + ".ModifiedOn", "DateTime") != childCreated) throw Invalid();
-                var length = yomi && !IsG3AccountLookup(spec.Addition) ? 450 : lookupLength;
+                var length = yomi && !IsNewTableAccountLookup(spec.Addition) ? 450 : lookupLength;
                 var defaults = Build(entity, parent, id, column + offset, childCreated, length, yomi, version);
                 foreach (var pair in defaults)
                 {
@@ -126,9 +126,9 @@ internal static class NewDerivedAttributeDefaults
         }
     }
 
-    /// <summary>Account 標準查閱須已由 G3 只新增清單核准，名稱和讀音皆為 160 字；其他查閱規則不沿用。</summary>
-    private static bool IsG3AccountLookup(UiMetadataPublicationGuard.NodeAddition addition) =>
-        addition.IsG3WireReference &&
+    /// <summary>Account 標準查閱須已由 G3 或 G4 只新增清單核准，名稱和讀音皆為 160 字；其他查閱規則不沿用。</summary>
+    private static bool IsNewTableAccountLookup(UiMetadataPublicationGuard.NodeAddition addition) =>
+        addition.HasNewTableWireReference &&
         addition.Values.TryGetValue(".Targets[text:account]", out var target) && target == Text("account");
 
     /// <summary>以固定型別及已由父欄核對的版本產生完整原子樹；不從 actual 列舉或複製未知屬性。</summary>

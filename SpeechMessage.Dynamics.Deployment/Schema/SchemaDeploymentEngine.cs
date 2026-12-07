@@ -15,6 +15,8 @@
  * 發布與驗證：schema與UI-only修改共同決定PublishXml實體邊界；保留原schema投影守門，另於before前完整核對所有發布範圍內的既有表metadata。
  * 平台 UI 方案根的補建／原位修正只加入完整 metadata 基準核對，不把實體加入 PublishXml；寫後對照原基準。
  * 即使沒有views或forms仍於首寫前與發布前盤點systemform／savedquery，兩來源各對初始UI基準比較；新表只納入建立後立即捕捉的原生UI。
+ * G4 平台套用另以當次 CreateEntity 的正式 ID 和完整雙來源型別碼保存新表收據，在工作與已發布投影各證明原生增量，
+ * 同時保留完整原始中繼資料與 UI 校驗。Core 只接受正式回應識別及所屬根可追溯的新元件。
  * 所有發布範圍內的既有表保存命令區域純值基準，並在首寫前完整落檔、flush／關閉及SHA讀回驗證；Publish前重驗兩來源及基準；新表尚不存在，不送RetrieveEntity。
  * 同表欄位／雙端關聯／鍵／局部選項只允許寫前SDK請求的完整wire候選加正式回應ID，保留所有舊metadata及新欄成員比較，不將寫後來源改認為核准基準。
  * 本次新鍵只容許Pending／InProgress／Active；本計畫新lookup僅依22:05決策接受固定補值白名單，其他server額外預設保守拒絕，須另行明確核定，不能略過整表或任意新子樹。
@@ -362,11 +364,11 @@ internal sealed class SchemaDeploymentEngine
         return plan;
     }
 
-    /// <summary>僅由專用離線入口進入既有只新增引擎。呼叫端仍擁有隔離及同步租約。</summary>
-    internal SchemaPlan ApplyPlatform(SchemaPlan plan, SchemaDefinition definition, CancellationToken ct)
+    /// <summary>專用入口保留既有只新增引擎，傳入正式標記時在全部寫前守門通過後持久化送出意圖。</summary>
+    internal SchemaPlan ApplyPlatform(SchemaPlan plan, SchemaDefinition definition, CancellationToken ct, string? platformJournal = null)
     {
         RequirePlatformDefinition(definition, ct);
-        return ApplyCore(plan, definition, continuationJournal: null, ct);
+        return ApplyCore(plan, definition, continuationJournal: null, ct, platformJournal: platformJournal);
     }
 
     /// <summary>組織與候選來源在任何 SDK 讀寫前固定；一般 CLI 不會選擇此接點。</summary>
@@ -418,7 +420,7 @@ internal sealed class SchemaDeploymentEngine
 
     /// <summary>兩種 G4 套用都只能從各自已通過固定範圍守門的入口到達。</summary>
     private SchemaPlan ApplyCore(SchemaPlan plan, SchemaDefinition definition, string? continuationJournal, CancellationToken cancellationToken,
-        G3CalendarSamplingExecution.Completed? calendarSample = null)
+        G3CalendarSamplingExecution.Completed? calendarSample = null, string? platformJournal = null)
     {
         var g3 = definition.PhaseScope == G3ProductPhase.Option;
         var g4Lifecycle = definition.PhaseScope == G4ProductPhase.LifecycleScope;
@@ -524,12 +526,23 @@ internal sealed class SchemaDeploymentEngine
         var baselineNodes = uiMetadataBaseline?.Values.Count ?? 0;
         var publisherId = plan.PublisherId;
         var created = new Dictionary<(string Entity, string Name), Guid>();
+        var platformTables = new List<G4PlatformNativeAdditions.CreatedTable>();
+        var platformComponents = new Dictionary<(int Type, Guid ObjectId), Guid>();
         var metadataAdditions = new UiMetadataPublicationGuard.SchemaDelta(
             definition.PhaseScope == G2ProductPhase.Option, definition.PhaseScope == G1SecondBatch.TrialStageOption,
-            definition.PhaseScope == G1BindingInvitePhase.Option, g3 ? definition : null, calendarSample?.ChoiceReference);
+            definition.PhaseScope == G1BindingInvitePhase.Option, g3 ? definition : null, calendarSample?.ChoiceReference,
+            g4Definition: g4Platform ? definition : null);
         cancellationToken.ThrowIfCancellationRequested();
         if (continuationJournal is not null)
             PersistG3ContinuationAttempt(continuationJournal, plan);
+        if (platformJournal is not null)
+        {
+            SchemaDeploymentCli.EnsureNoLinks(platformJournal);
+            _ = SchemaFiles.WriteNew(platformJournal, "in-flight.json", new
+            {
+                plan.OrganizationId, PlanSha256 = plan.Sha256, MetadataFingerprint = plan.Fingerprint
+            });
+        }
         foreach (var operation in plan.Operations)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -579,6 +592,8 @@ internal sealed class SchemaDeploymentEngine
                     {
                         var newTable = UiMetadataPublicationGuard.Check(service, new[] { entity.LogicalName }, cancellationToken);
                         UiMetadataPublicationGuard.RequireCreatedTable(newTable, entity, response.EntityId, response.AttributeId);
+                        if (g4Platform)
+                            platformTables.Add(G4ProductPhase.ReadCreatedPlatformTable(newTable, entity.LogicalName, response.EntityId));
                         if (newTable.CapturedBytes > 64L * 1024 * 1024 - baselineBytes ||
                             newTable.Values.Count > 500_000 - baselineNodes)
                             throw new InvalidDataException("New table baselines exceed the existing metadata publication budget.");
@@ -627,7 +642,10 @@ internal sealed class SchemaDeploymentEngine
                             OneToManyRelationship = relationship
                         }, cancellationToken);
                         id = RequireId(response.AttributeId);
-                        metadataAdditions.AddLookup(lookupAddition, id, RequireId(response.RelationshipId));
+                        var relationshipId = RequireId(response.RelationshipId);
+                        metadataAdditions.AddLookup(lookupAddition, id, relationshipId);
+                        if (g4Platform)
+                            platformComponents.Add((10, relationshipId), created[(entity.LogicalName, "")]);
                         if (entity.IsNew && entity.Audit) EnableCreatedLookupAudit(entity.LogicalName, field.LogicalName, id, definition.Solution, cancellationToken);
                     }
                     else id = RequireId(Execute<CreateAttributeResponse>(new CreateAttributeRequest
@@ -676,6 +694,8 @@ internal sealed class SchemaDeploymentEngine
                     var type = operation.Kind == "IncludeEntity" ? 1 : operation.Kind == "IncludeAttribute" ? 2 : 14;
                     var name = operation.Kind == "IncludeEntity" ? "" : operation.Name;
                     var id = operation.Id != Guid.Empty ? operation.Id : created[(operation.Entity, name)];
+                    if (g4Platform)
+                        platformComponents.Add((type, id), created[(operation.Entity, "")]);
                     _ = Execute<AddSolutionComponentResponse>(new AddSolutionComponentRequest
                     {
                         ComponentType = type, ComponentId = RequireId(id), SolutionUniqueName = definition.Solution,
@@ -714,18 +734,15 @@ internal sealed class SchemaDeploymentEngine
         if (publicationMetadataBaseline is not null)
         {
             IEnumerable<string> checkedNames = captureNewTables ? guarded : existingGuarded;
-            _ = UiMetadataPublicationGuard.Check(service, checkedNames, cancellationToken, publicationMetadataBaseline, metadataAdditions);
+            var currentWire = UiMetadataPublicationGuard.Check(service, checkedNames, cancellationToken, publicationMetadataBaseline, metadataAdditions);
+            G4ProductPhase.RequireSameCreatedPlatformTables(currentWire, platformTables, cancellationToken);
         }
-        var platformComponents = g4Platform ? plan.Operations.Where(operation =>
-                operation.Kind is "IncludeEntity" or "IncludeAttribute" or "IncludeKey")
-            .Select(operation => operation.Kind == "IncludeEntity" ? (1, created[(operation.Entity, "")])
-                : (operation.Kind == "IncludeAttribute" ? 2 : 14, created[(operation.Entity, operation.Name)])).ToHashSet() : null;
         if (changedEntities.Length != 0)
         {
-            if (platformComponents is not null && platformPrior is { } prior)
+            if (platformPrior is { } prior)
             {
                 var current = SchemaMetadata.Read(service, target, cancellationToken);
-                G4ProductPhase.RequirePlatformExistingUnchanged(before, current, platformComponents);
+                G4ProductPhase.RequirePlatformExistingUnchanged(before, current, platformTables, platformComponents, cancellationToken);
                 CheckPlatformPriorUnchanged(before, prior, metadataAdditions, false, cancellationToken);
             }
             if (schemaUiBaseline is not null)
@@ -747,9 +764,9 @@ internal sealed class SchemaDeploymentEngine
         }
         var after = SchemaMetadata.Read(service, target, cancellationToken, retrieveAsIfPublished: false);
         if (captureNewTables || g4Lifecycle) _ = SchemaFiles.WriteNew(directory, "after-metadata.json", after);
-        if (platformComponents is not null && platformPrior is { } completedPrior)
+        if (platformPrior is { } completedPrior)
         {
-            G4ProductPhase.RequirePlatformExistingUnchanged(before, after, platformComponents);
+            G4ProductPhase.RequirePlatformExistingUnchanged(before, after, platformTables, platformComponents, cancellationToken);
             CheckPlatformPriorUnchanged(before, completedPrior, metadataAdditions, true, cancellationToken);
         }
         if (lifecyclePublishedBefore is not null)
@@ -758,8 +775,9 @@ internal sealed class SchemaDeploymentEngine
         {
             if (publicationMetadataBaseline is null || schemaUiBaseline is null)
                 throw new InvalidDataException("Scoped publication requires both complete baselines.");
-            _ = UiMetadataPublicationGuard.Check(service, guarded, cancellationToken, publicationMetadataBaseline, metadataAdditions,
+            var publishedWire = UiMetadataPublicationGuard.Check(service, guarded, cancellationToken, publicationMetadataBaseline, metadataAdditions,
                 requirePublishedAdditions: true);
+            G4ProductPhase.RequireSameCreatedPlatformTables(publishedWire, platformTables, cancellationToken);
             UiViewDeployment.CheckUnchangedPublicationScope(schemaUiBaseline with { Published = schemaUiBaseline.Unpublished },
                 UiViewDeployment.ReadPublicationScope(service, publishing, cancellationToken), cancellationToken, newViews);
         }

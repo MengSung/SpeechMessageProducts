@@ -197,18 +197,23 @@ internal static class UiMetadataPublicationGuard
         private readonly bool g1TrialStage;
         private readonly bool g1BindingInvite;
         private readonly SchemaDefinition? g3Definition;
+        private readonly SchemaDefinition? g4Definition;
         private readonly G3EightChoiceColumnObservation.ServerTuple? g3EightChoiceReference;
         private int captures;
 
-        /// <summary>只有已重驗相應計畫的引擎可啟用 G2、CR-A-008、CX-026 或 G3 的新增元件補值。</summary>
+        /// <summary>只有已重驗相應計畫的引擎可啟用 G2、CR-A-008、CX-026 或 G3、G4 的新增元件補值。</summary>
         internal SchemaDelta(bool g2ProductPhase = false, bool g1TrialStage = false, bool g1BindingInvite = false,
-            SchemaDefinition? g3Definition = null, G3EightChoiceColumnObservation.ServerTuple? g3EightChoiceReference = null)
+            SchemaDefinition? g3Definition = null, G3EightChoiceColumnObservation.ServerTuple? g3EightChoiceReference = null,
+            SchemaDefinition? g4Definition = null)
         {
             this.g2ProductPhase = g2ProductPhase;
             this.g1TrialStage = g1TrialStage;
             this.g1BindingInvite = g1BindingInvite;
             if (g3Definition is not null && g3Definition.PhaseScope != G3ProductPhase.Option) throw Invalid();
             if (g3EightChoiceReference is not null && g3Definition is null) throw Invalid();
+            if (g4Definition is not null && (g3Definition is not null || g4Definition.PhaseScope != G4ProductPhase.PlatformScope))
+                throw Invalid();
+            this.g4Definition = g4Definition;
             this.g3Definition = g3Definition;
             this.g3EightChoiceReference = g3EightChoiceReference;
         }
@@ -228,15 +233,25 @@ internal static class UiMetadataPublicationGuard
         {
             var field = g3Definition?.Entities.SingleOrDefault(entity => entity.IsNew && entity.LogicalName == addition.Entity)?
                 .Fields.SingleOrDefault(field => field.LogicalName == addition.Name);
-            var lookupLength = g3Definition is null ? 0 : G3ProductPhase.LookupNameLength(g3Definition, field);
+            var g4Field = g4Definition?.Entities.SingleOrDefault(entity => entity.IsNew && entity.LogicalName == addition.Entity)?
+                .Fields.SingleOrDefault(item => item.LogicalName == addition.Name);
+            var wireDefinition = g3Definition ?? g4Definition;
+            var lookupLength = wireDefinition is null ? 0 : G3ProductPhase.LookupNameLength(wireDefinition, field ?? g4Field);
+            if (g4Field is { LogicalName: "new_channelid", Type: "lookup", Target: "new_linechannel", CascadeMerge: "NoCascade", Required: true } &&
+                addition.Entity == "new_platformquotasnapshot")
+                lookupLength = 100;
+            var g4Reference = g4Field is not null && (G3ProductPhase.HasServerWireReference(g4Field, addition.Entity) ||
+                G4ProductPhase.HasSixOptionWireReference(addition.Entity, g4Field.LogicalName) && g4Field is { Type: "choice", Options.Count: 6 } ||
+                lookupLength > 0);
             var eightChoice = field is { Type: "choice", Options.Count: 8 } &&
                 addition.Entity == "new_servicerole" && addition.Name == "new_category" ? g3EightChoiceReference : null;
             Append(new NodeAddition(addition.Entity, "Attributes", Identity(id), Bind(addition.Values, id, addition.Name), 2048,
                 IsG2ExistingComponent: g2ProductPhase && G2ProductPhase.IsExistingExtension(addition.Entity),
                 IsTrialStage: g1TrialStage && addition.Entity == G1SecondBatch.PaymentIntent && addition.Name == G1SecondBatch.TrialStageField,
                 IsBindingInvite: g1BindingInvite && IsBindingInviteAttribute(addition.Entity, addition.Name),
-                IsG3WireReference: G3ProductPhase.HasServerWireReference(field, addition.Entity) || lookupLength > 0 || eightChoice is not null,
-                G3LookupNameLength: lookupLength, G3EightChoiceReference: eightChoice));
+                IsG3WireReference: G3ProductPhase.HasServerWireReference(field, addition.Entity) || field is not null && lookupLength > 0 ||
+                    eightChoice is not null,
+                G3LookupNameLength: lookupLength, G3EightChoiceReference: eightChoice, IsG4WireReference: g4Reference));
         }
 
         /// <summary>
@@ -298,6 +313,8 @@ internal static class UiMetadataPublicationGuard
             IsG2ExistingComponent: g2ProductPhase && G2ProductPhase.IsExistingExtension(candidate.Entity),
             IsBindingInvite: g1BindingInvite && candidate.Entity == "contact" && candidate.Name == "new_ak_gs2linebinding",
             IsG3WireReference: g3Definition?.Entities.Any(entity => entity.IsNew && entity.LogicalName == candidate.Entity &&
+                entity.Keys.Any(key => key.LogicalName == candidate.Name)) == true,
+            IsG4WireReference: g4Definition?.Entities.Any(entity => entity.IsNew && entity.LogicalName == candidate.Entity &&
                 entity.Keys.Any(key => key.LogicalName == candidate.Name)) == true));
 
 
@@ -403,7 +420,7 @@ internal static class UiMetadataPublicationGuard
             var priorColumnMaximum = columnMaximums.GetValueOrDefault(addition.Entity);
             // 沒有欄序的 G3 基線只能重播未補值的精確候選；Attribute 在讀回補值時仍要求正的寫前最高欄序。
             if (addition.UsesSequentialColumnNumbers && addition.Collection == "Attributes" &&
-                (!addition.IsG3WireReference || priorColumnMaximum > 0))
+                (!addition.HasNewTableWireReference || priorColumnMaximum > 0))
             {
                 // 伺服器建立順序由重驗計畫固定。已發布投影若暫缺某欄，仍須為其已建立的序號保留位置。
                 var reserved = 1 + NewDerivedAttributeDefaults.PlannedChildCount(addition);
@@ -457,7 +474,7 @@ internal static class UiMetadataPublicationGuard
             ct.ThrowIfCancellationRequested();
             if (addition.IsKey)
                 _ = statuses.Add(addition.Entity + ".Keys[" + addition.Identity + "].EntityKeyIndexStatus");
-            if (addition.IsG3WireReference && NewDerivedAttributeDefaults.PlannedChildCount(addition) > 0 &&
+            if (addition.HasNewTableWireReference && NewDerivedAttributeDefaults.PlannedChildCount(addition) > 0 &&
                 addition.Values[".LogicalName"].Value is string attribute)
                 _ = g3DerivedParents.Add((addition.Entity, attribute));
         }
@@ -503,10 +520,13 @@ internal static class UiMetadataPublicationGuard
         int Maximum, bool IsKey = false, string? AttributeName = null, bool IsNewPlannedRelationship = false,
         int PriorColumnMaximum = 0, bool IsG2ExistingComponent = false, bool IsTrialStage = false, bool IsBindingInvite = false,
         bool IsG3WireReference = false, int G3LookupNameLength = 0,
-        G3EightChoiceColumnObservation.ServerTuple? G3EightChoiceReference = null)
+        G3EightChoiceColumnObservation.ServerTuple? G3EightChoiceReference = null, bool IsG4WireReference = false)
     {
         /// <summary>由寫前最高欄序推導已採樣範圍內的新欄與已知衍生欄序號。</summary>
-        internal bool UsesSequentialColumnNumbers => IsG2ExistingComponent || IsTrialStage || IsBindingInvite || IsG3WireReference;
+        internal bool UsesSequentialColumnNumbers => IsG2ExistingComponent || IsTrialStage || IsBindingInvite || HasNewTableWireReference;
+
+        /// <summary>新表欄序及衍生欄的通用精確規則。各階段仍各自核對所屬的表與欄位。</summary>
+        internal bool HasNewTableWireReference => IsG3WireReference || IsG4WireReference;
     }
 
     /// <summary>

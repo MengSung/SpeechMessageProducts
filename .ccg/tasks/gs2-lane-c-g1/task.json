@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "G3 行事曆及職分類別同版定向通過。依 02 §4 跑全方案，再持鎖核對 goodshepherd20 新鮮讀回及受限兩筆取證，完成 366 筆續作後交線 A、B。",
+  "nextAction": "G3-0 已合併。G4 七表首批定向 107／107，執行同版全方案守門，再持鎖比對前檔、當次只新增計畫及已發布欄鍵。",
   "createdAt": "2026-12-04T01:46:00+08:00",
   "branch": "gs2/lane-c",
   "reviewStatus": "外部雙模型審查因供應商額度不足未完成"

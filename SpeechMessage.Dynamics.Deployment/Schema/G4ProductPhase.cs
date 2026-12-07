@@ -17,6 +17,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using Microsoft.Xrm.Sdk.Metadata;
 
 namespace SpeechMessage.Dynamics.Deployment.Schema;
@@ -32,6 +33,9 @@ internal static class G4ProductPhase
 
     /// <summary>產品清單的雜湊範圍，僅允許好牧人的既有選項新增。</summary>
     internal const string LifecycleScope = "12-lifecycle";
+
+    /// <summary>七張平台表首次套用的受限命令列範圍，只能進入 goodshepherd20 和單次送出標記。</summary>
+    internal const string PlatformFirstOption = "12-platform-first";
 
     /// <summary>供專屬載入器明確選取。前期平台資料夾的預設列舉會略過此檔。</summary>
     internal const string PlatformFile = "gs2-g4-billing.schema.json";
@@ -50,6 +54,10 @@ internal static class G4ProductPhase
     internal static bool IsPlatformTable(string entity) =>
         entity is "new_billingperiod" or "new_billingcharge" or "new_billingcontact" or "new_paymentattempt" or
             "new_quotamonth" or "new_quotaledger" or "new_platformquotasnapshot";
+
+    /// <summary>六值局部選項補值只適用最初建立的帳期狀態。其他表欄不可引用六值參照。</summary>
+    internal static bool HasSixOptionWireReference(string entity, string field) =>
+        entity == "new_billingperiod" && field == "new_periodstatus";
 
     /// <summary>檢查平台候選只含七張新表與五份非預設檢視，並保護教會識別。</summary>
     internal static void RequirePlatformScope(SchemaDefinition definition)
@@ -98,14 +106,65 @@ internal static class G4ProductPhase
             throw new InvalidDataException("G4 platform apply permits only its seven first-time tables, new views and necessary components.");
     }
 
-    /// <summary>用寫前投影驗既有表、元件和原組織不漂移，只排除本次真實回應 ID 的核准新增成員。</summary>
-    internal static void RequirePlatformExistingUnchanged(SchemaSnapshot before, SchemaSnapshot after,
-        IReadOnlySet<(int Type, Guid Id)> allowedComponents)
+    /// <summary>
+    /// 只以同租約完整雙來源的純值綁定 CreateEntity 當次正式 ID 與物件型別碼。輕量投影及全域差集不作型別碼來源。
+    /// </summary>
+    internal static G4PlatformNativeAdditions.CreatedTable ReadCreatedPlatformTable(UiMetadataPublicationGuard.Snapshot wire,
+        string logicalName, Guid entityId)
     {
-        var priorShape = after with
+        if (entityId == Guid.Empty ||
+            wire.Values.GetValueOrDefault(logicalName + ".MetadataId") is not { Type: "System.Guid", Value: Guid observedId } ||
+            observedId != entityId ||
+            wire.Values.GetValueOrDefault(logicalName + ".ObjectTypeCode") is not { Type: "System.Int32", Value: int code } ||
+            code < 10_000)
+            throw new InvalidDataException("G4 platform apply could not bind the created table identity and object type code.");
+        return new(logicalName, entityId, code);
+    }
+
+    /// <summary>發布前後沿用首讀的正式表收據，先驗完整純值基準再複驗同一張表與型別碼。</summary>
+    internal static void RequireSameCreatedPlatformTables(UiMetadataPublicationGuard.Snapshot wire,
+        IReadOnlyCollection<G4PlatformNativeAdditions.CreatedTable> tables, CancellationToken ct)
+    {
+        foreach (var table in tables)
         {
-            Entities = after.Entities.Where(entity => !IsPlatformTable(entity.LogicalName)).ToArray(),
-            Components = after.Components.Where(component => !allowedComponents.Contains((component.Type, component.ObjectId))).ToArray()
+            ct.ThrowIfCancellationRequested();
+            if (ReadCreatedPlatformTable(wire, table.LogicalName, table.EntityId) != table)
+                throw new InvalidDataException("G4 platform apply detected a change to a created table identity or object type code.");
+        }
+    }
+
+    /// <summary>
+    /// 在工作版本及發布版本先逆轉具名原生增量，再比對所有既有表及 Core 元件。只接受本輪正式回應識別，
+    /// 不移除原元件列。明列的子元件若帶根，須指向其本輪實體；根已包含子元件時可省略子列。
+    /// </summary>
+    internal static void RequirePlatformExistingUnchanged(SchemaSnapshot before, SchemaSnapshot after,
+        IReadOnlyCollection<G4PlatformNativeAdditions.CreatedTable> tables,
+        IReadOnlyDictionary<(int Type, Guid ObjectId), Guid> allowedComponents, CancellationToken ct)
+    {
+        var normalized = G4PlatformNativeAdditions.Normalize(before, after, tables, ct);
+        var priorIds = before.Components.Select(component => component.Id).ToHashSet();
+        var roots = normalized.Components.Where(component => component.Type == 1 && component.RootId is null)
+            .ToDictionary(component => component.Id, component => component.ObjectId);
+        var remainingComponents = new List<SchemaComponentState>();
+        foreach (var component in normalized.Components)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (priorIds.Contains(component.Id) ||
+                !allowedComponents.TryGetValue((component.Type, component.ObjectId), out var owningTable))
+            {
+                remainingComponents.Add(component);
+                continue;
+            }
+            // 只承認 Core 的新表根及核准的欄、鍵或當次 CreateOneToMany 回應關聯。
+            if (component.Type == 1 && (component.RootId is not null || component.RootBehavior == 2) ||
+                component.RootId is { } rootId && roots.GetValueOrDefault(rootId) != owningTable ||
+                component.Type == 10 && (component.RootId is null || component.RootBehavior != 0))
+                throw new InvalidDataException("G4 platform apply detected unexpected ownership of a created solution component.");
+        }
+        var priorShape = normalized with
+        {
+            Entities = normalized.Entities.Where(entity => !IsPlatformTable(entity.LogicalName)).ToArray(),
+            Components = remainingComponents
         };
         if (SchemaFiles.HashValue(before) != SchemaFiles.HashValue(priorShape))
             throw new InvalidDataException("G4 platform apply detected changes to existing schema or unrelated components.");

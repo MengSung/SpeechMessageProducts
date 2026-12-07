@@ -4,6 +4,7 @@
  * 目的與定位：以合成 SDK 驗 G4-0 平台七張表的離線首寫前置、只新增及精確發布邊界。
  * 主要流程：重用 G4 生命週期測試的合成 G3 夾具，驗證同一份核准計畫新增七張表、八鍵與五個檢視。
  * 注入已發布 G3 缺項、原生命週期、待發布 UI、已存在平台表與未知 DateOnly 線上預設，確認停止位置。
+ * 以兩組原生訊息範本核對新表、副作用與根元件，注入物件型別碼、目標集合、關聯識別／歸屬及發布後漂移。
  * 隔離與生命週期：每案的 SDK、寫入回執與暫存目錄由合成夾具擁有，所有呼叫同步排空後才清理。
  * 沒有實機、SQL 或網路。通過只證明指定合成回應，真實 D365 預設仍須以已發布原件核對。
  */
@@ -23,12 +24,16 @@ public sealed class G4PlatformApplyTests
 {
     private static readonly string[] LookupTargets = ["account", "contact", "new_linechannel"];
 
-    /// <summary>七表、八鍵及五檢視只在專用接點建立，發布目標含必要反向關聯端點但無舊表操作。</summary>
-    [Fact]
-    public void PlatformCandidateCreatesSevenTablesAndOnlyTheExpectedComponents()
+    /// <summary>驗證七表、八鍵、五檢視與精確原生增量，涵蓋明列及由根包含子元件兩種方案回應。</summary>
+    /// <param name="implicitChildren">讓替身的 Core 根自動包含關聯、欄與鍵，省略逐筆元件。</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PlatformCandidateCreatesSevenTablesAndOnlyTheExpectedComponents(bool implicitChildren)
     {
         using var fixture = new G4LifecycleApplyTests.Fixture(platform: true);
         var metadata = fixture.Sdk.Metadata;
+        metadata.IncludeChildrenThroughRoot = implicitChildren;
         var keysBefore = metadata.KeyCreates;
         var datesBefore = metadata.DateOnlyCreates;
         var viewsBefore = fixture.Sdk.Ui.ViewCreates;
@@ -39,7 +44,9 @@ public sealed class G4PlatformApplyTests
         Assert.Equal(5, plan.Ui!.Views.Count);
         Assert.Throws<InvalidDataException>(() => fixture.Engine.Apply(plan, fixture.Definition, default));
 
-        var result = fixture.Engine.ApplyPlatform(plan, fixture.Definition, default);
+        var journal = Path.Combine(fixture.Root, "first-attempt");
+        var result = fixture.Engine.ApplyPlatform(plan, fixture.Definition, default, journal);
+        Assert.True(File.Exists(Path.Combine(journal, "in-flight.json")));
 
         Assert.Empty(result.Operations);
         Assert.Empty(result.PendingKeys);
@@ -57,6 +64,15 @@ public sealed class G4PlatformApplyTests
         var after = SchemaFiles.ReadBeforeSnapshot(Path.Combine(fixture.Root, "after-metadata.json"));
         Assert.Empty(before.Entities.Where(entity => G4ProductPhase.IsPlatformTable(entity.LogicalName)));
         Assert.Equal(7, after.Entities.Count(entity => G4ProductPhase.IsPlatformTable(entity.LogicalName)));
+        Assert.Equal(82, after.Filters.Count - before.Filters.Count);
+        Assert.Equal(117, after.Steps.Count - before.Steps.Count);
+        var priorComponentIds = before.Components.Select(component => component.Id).ToHashSet();
+        var explicitRelationships = after.Components.Where(component => component.Type == 10 &&
+            !priorComponentIds.Contains(component.Id)).ToArray();
+        if (implicitChildren)
+            Assert.Empty(explicitRelationships);
+        else
+            Assert.NotEmpty(explicitRelationships);
         Assert.Equal(0, fixture.Engine.Verify(fixture.Definition, default).Ui!.Changes);
     }
 
@@ -132,6 +148,44 @@ public sealed class G4PlatformApplyTests
         {
             Operations = [.. plan.Operations, new SchemaOperation("IncludeEntity", "account", "account", before.Entities[0].Id)]
         }, before));
+    }
+
+    /// <summary>原生欄位、物件型別或未受權關聯在定向發布前被拒，保留寫前封存且無發布後回執。</summary>
+    /// <param name="fault">兩來源一致但與正式表結果不符的原生增量，或未核定的 Core 關聯元件。</param>
+    [Theory]
+    [InlineData("wrong-platform-otc")]
+    [InlineData("missing-platform-target")]
+    [InlineData("unknown-platform-relationship")]
+    [InlineData("wrong-platform-relationship-root")]
+    public void PlatformCandidateRejectsUnprovenNativeDeltasBeforePublish(string fault)
+    {
+        using var fixture = new G4LifecycleApplyTests.Fixture(platform: true);
+        var plan = fixture.Engine.PlanPlatform(fixture.Definition, default);
+        fixture.Sdk.Inject(fault);
+
+        Assert.Throws<InvalidDataException>(() => fixture.Engine.ApplyPlatform(plan, fixture.Definition, default));
+
+        Assert.Empty(fixture.Sdk.Publications);
+        Assert.True(File.Exists(Path.Combine(fixture.Root, "before-metadata.json")));
+        Assert.False(File.Exists(Path.Combine(fixture.Root, "after-metadata.json")));
+        Assert.Equal(7, fixture.Sdk.Metadata.Entities.Count(entity => G4ProductPhase.IsPlatformTable(entity.LogicalName)));
+    }
+
+    /// <summary>只在定向發布後變動原生步驟或表型別碼，驗已發布版本再個別核對並拒發成功結果。</summary>
+    /// <param name="fault">由發布回應注入的簽章或完整表的物件型別碼異動。</param>
+    [Theory]
+    [InlineData("post-platform-registration")]
+    [InlineData("post-platform-otc")]
+    public void PlatformCandidateRechecksPublishedNativeDeltas(string fault)
+    {
+        using var fixture = new G4LifecycleApplyTests.Fixture(platform: true);
+        var plan = fixture.Engine.PlanPlatform(fixture.Definition, default);
+        fixture.Sdk.Inject(fault);
+
+        Assert.Throws<InvalidDataException>(() => fixture.Engine.ApplyPlatform(plan, fixture.Definition, default));
+
+        Assert.Single(fixture.Sdk.Publications);
+        Assert.True(File.Exists(Path.Combine(fixture.Root, "after-metadata.json")));
     }
 
     /// <summary>未查證的 DateOnly 寫回預設或在先行表出現的新待發布 UI 皆須停在發布之前。</summary>

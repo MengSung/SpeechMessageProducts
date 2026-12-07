@@ -7,7 +7,8 @@
  * 使用邊界與維護：每案獨占合成 SDK、資料及暫存目錄，不連網路，也沒有 SQL 或真實業務列。
  * 注入缺 G3 鍵或檢視、舊標籤、兩來源及 UI 漂移；核對拒絕作用點、原值及實際寫入次數。
  * 操作同步結束後清除本案目錄，外掛或 D365 真實預設不由本測試推論。G4 平台測試另借用同一合成
- * G3 布建夾具，先植入完整的已發布生命週期欄，再由平台測試單獨斷言資料表及檢視寫入。
+ * G3 布建夾具。平台模式另外種入完整的已發布生命週期欄、物件型別選項、多型查閱及原生 SDK 註冊，
+ * 由平台測試斷言新表的正式回應識別、發布前後原生增量、關聯元件歸屬及漂移時的停止位置。
  */
 using System;
 using System.Collections.Generic;
@@ -263,6 +264,12 @@ public sealed class G4LifecycleApplyTests
         private readonly SortedDictionary<int, string> working;
         private readonly SchemaEngineTests.Store store;
         private readonly bool platform;
+        private readonly Dictionary<string, int> platformObjectTypeCodes = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, List<Guid>> platformRelationships = new(StringComparer.Ordinal);
+        private readonly List<(string Table, LookupAttributeMetadata Field)> platformNativeLookups = [];
+        private readonly List<PicklistAttributeMetadata> platformNativeChoices = [];
+        private readonly List<Entity> nativeSteps = [];
+        private readonly Guid nativeHandler = Guid.NewGuid();
         private string? fault;
 
         internal static IReadOnlyList<string> OriginalLabels => Labels;
@@ -288,6 +295,7 @@ public sealed class G4LifecycleApplyTests
             {
                 Published.Add(100000007, "欠費");
                 Published.Add(100000008, "暫停");
+                SeedPlatformNativeMetadata();
             }
             working = new SortedDictionary<int, string>(Published);
             store.ComponentRows.Add(new Entity("solutioncomponent", Guid.NewGuid())
@@ -354,7 +362,10 @@ public sealed class G4LifecycleApplyTests
                     return new InsertOptionValueResponse { Results = { ["NewOptionValue"] = value } };
                 case PublishXmlRequest publish when platform:
                     Publications.Add(publish.ParameterXml);
-                    return ui.Execute(request);
+                    var published = ui.Execute(request);
+                    if (fault == "post-platform-registration")
+                        nativeSteps.Last()["rank"] = 99;
+                    return published;
                 case PublishXmlRequest publish:
                     Assert.Equal("<importexportxml><entities><entity>account</entity></entities></importexportxml>", publish.ParameterXml);
                     Publications.Add(publish.ParameterXml);
@@ -368,11 +379,147 @@ public sealed class G4LifecycleApplyTests
             {
                 Assert.True(File.Exists(Path.Combine(root, "before-metadata.json")));
                 Assert.True(File.Exists(Path.Combine(root, "before-ui-metadata-baseline.json")));
-                return ui.Execute(request);
+                var response = ui.Execute(request);
+                if (request is CreateEntityRequest create)
+                    AddPlatformNativeMetadata(create.Entity.LogicalName, create.Entity.OwnershipType == OwnershipTypes.UserOwned);
+                if (request is CreateOneToManyRequest relationship && response is CreateOneToManyResponse created)
+                {
+                    var owner = relationship.OneToManyRelationship.ReferencingEntity;
+                    if (!platformRelationships.TryGetValue(owner, out var ids))
+                        platformRelationships.Add(owner, ids = []);
+                    ids.Add(created.RelationshipId);
+                }
+                if (request is AddSolutionComponentRequest { ComponentType: 1, SolutionUniqueName: "SpeechMessageCore" } include)
+                    AddExplicitPlatformRelationshipComponents(include.ComponentId);
+                return response;
             }
             Assert.True(request.RequestName.StartsWith("Retrieve", StringComparison.Ordinal) || request is WhoAmIRequest or QueryExpressionToFetchXmlRequest,
                 request.RequestName);
-            return ui.Execute(request);
+            var read = ui.Execute(request);
+            if (request is RetrieveEntityRequest entityRequest && read is RetrieveEntityResponse entityResponse &&
+                platformObjectTypeCodes.TryGetValue(entityRequest.LogicalName, out var code))
+            {
+                if (fault == "wrong-platform-otc" && entityRequest.LogicalName == "new_billingperiod")
+                    code += 100;
+                if (fault == "post-platform-otc" && Publications.Count != 0)
+                    code += 100;
+                SchemaMetadataTests.MetadataService.SetResponse(entityResponse.EntityMetadata, "ObjectTypeCode", code);
+            }
+            return read;
+        }
+
+        /// <summary>
+        /// 各案例在首寫前種入七個多型查閱、八個物件型別欄與兩種原生註冊範本。原範本採不同的訊息識別，
+        /// 每個情境都重用自身組織的穩定 ID，目標與補丁相互獨立。
+        /// </summary>
+        private void SeedPlatformNativeMetadata()
+        {
+            (string Table, string Field)[] lookupFields =
+            [
+                ("asyncoperation", "regardingobjectid"), ("bulkdeletefailure", "regardingobjectid"),
+                ("mailboxtrackingfolder", "regardingobjectid"), ("principalobjectattributeaccess", "objectid"),
+                ("processsession", "regardingobjectid"), ("syncerror", "regardingobjectid"), ("userentityinstancedata", "objectid")
+            ];
+            foreach (var (table, field) in lookupFields)
+            {
+                var attribute = new LookupAttributeMetadata { MetadataId = Guid.NewGuid(), LogicalName = field, Targets = ["account", "contact"] };
+                AddNativeField(table, attribute);
+                platformNativeLookups.Add((table, attribute));
+            }
+            (string Table, string Field)[] choiceFields =
+            [
+                ("duplicaterule", "baseentitytypecode"), ("duplicaterule", "matchingentitytypecode"), ("importmap", "targetentity"),
+                ("msdyn_callablecontext", "msdyn_EntityOTC"), ("msdyn_playbookactivity", "msdyn_activityType"),
+                ("similarityrule", "baseentitytypecode"), ("similarityrule", "matchingentitytypecode"), ("sla", "objecttypecode")
+            ];
+            foreach (var (table, field) in choiceFields)
+            {
+                var attribute = new PicklistAttributeMetadata
+                {
+                    MetadataId = Guid.NewGuid(), LogicalName = field, OptionSet = new OptionSetMetadata { IsGlobal = false }
+                };
+                foreach (var code in new[] { 1, 2 })
+                    attribute.OptionSet.Options.Add(new OptionMetadata(new Label("合成既有型別", 1028), code));
+                AddNativeField(table, attribute);
+                platformNativeChoices.Add(attribute);
+            }
+            var channelSlot = store.Entities.SingleOrDefault(entity => entity.LogicalName == "new_channelslot");
+            if (channelSlot is null)
+            {
+                channelSlot = SchemaMetadataTests.MetadataService.BaseEntity("new_channelslot", "new_name");
+                store.Entities.Add(channelSlot);
+            }
+            channelSlot.OwnershipType = OwnershipTypes.OrganizationOwned;
+            store.Entities.Single(entity => entity.LogicalName == "new_approval").OwnershipType = OwnershipTypes.UserOwned;
+            AddNativeRegistrations("new_channelslot", Enumerable.Range(0, 10).Select(_ => Guid.NewGuid()).ToArray());
+            AddNativeRegistrations("new_approval", Enumerable.Range(0, 16).Select(_ => Guid.NewGuid()).ToArray());
+        }
+
+        /// <summary>在本案唯一的合成組織表新增原生欄位；同一舊表的多欄共用 metadata 識別。</summary>
+        private void AddNativeField(string logicalName, AttributeMetadata attribute)
+        {
+            var table = store.Entities.SingleOrDefault(entity => entity.LogicalName == logicalName);
+            if (table is null)
+            {
+                table = SchemaMetadataTests.MetadataService.BaseEntity(logicalName, "syntheticname");
+                store.Entities.Add(table);
+            }
+            SchemaMetadataTests.MetadataService.SetResponse(table, "Attributes", table.Attributes.Append(attribute).ToArray());
+        }
+
+        /// <summary>建立表時模擬原生欄位及註冊同步生效。型別碼由本案資料端配置，原欄 ID 不變。</summary>
+        private void AddPlatformNativeMetadata(string table, bool userOwned)
+        {
+            var code = 11000 + platformObjectTypeCodes.Count;
+            platformObjectTypeCodes.Add(table, code);
+            foreach (var (name, field) in platformNativeLookups)
+                if (fault != "missing-platform-target" || name != "asyncoperation" || table != "new_billingperiod")
+                    field.Targets = field.Targets.Append(table).ToArray();
+            foreach (var field in platformNativeChoices)
+                field.OptionSet.Options.Add(new OptionMetadata(new Label("合成新型別", 1028), code));
+            var peer = userOwned ? "new_approval" : "new_channelslot";
+            AddNativeRegistrations(table, store.FilterRows.Where(row => row.GetAttributeValue<string>("primaryobjecttypecode") == peer)
+                .Select(row => row.GetAttributeValue<EntityReference>("sdkmessageid").Id).ToArray());
+        }
+
+        /// <summary>每個訊息配置一筆 filter，前五個訊息各多一個 step，保留同擁有權範本的完整簽章。</summary>
+        private void AddNativeRegistrations(string table, Guid[] messages)
+        {
+            for (var index = 0; index < messages.Length; index++)
+            {
+                var message = new EntityReference("sdkmessage", messages[index]);
+                var filter = new Entity("sdkmessagefilter", Guid.NewGuid())
+                {
+                    ["sdkmessageid"] = message, ["primaryobjecttypecode"] = table, ["secondaryobjecttypecode"] = "none"
+                };
+                store.FilterRows.Add(filter);
+                for (var rank = 1; rank <= (index < 5 ? 2 : 1); rank++)
+                    nativeSteps.Add(new Entity("sdkmessageprocessingstep", Guid.NewGuid())
+                    {
+                        ["sdkmessageid"] = message, ["sdkmessagefilterid"] = filter.ToEntityReference(),
+                        ["eventhandler"] = new EntityReference("plugintype", nativeHandler),
+                        ["stage"] = new OptionSetValue(20), ["mode"] = new OptionSetValue(0),
+                        ["rank"] = rank, ["statecode"] = new OptionSetValue(0)
+                    });
+            }
+        }
+
+        /// <summary>驗有明列 type 10 的正式關聯及根。故障可以另換關聯 ID 或錯綁 Core 既有根。</summary>
+        private void AddExplicitPlatformRelationshipComponents(Guid tableId)
+        {
+            var entity = store.Entities.Single(table => table.MetadataId == tableId);
+            if (store.IncludeChildrenThroughRoot || !platformRelationships.TryGetValue(entity.LogicalName, out var relationships))
+                return;
+            var rows = store.RetrieveMultiple(new QueryExpression("solutioncomponent") { ColumnSet = new ColumnSet("objectid") }).Entities;
+            var rootId = rows.Single(row => row.GetAttributeValue<Guid>("objectid") == tableId).Id;
+            foreach (var relationship in relationships)
+                store.ComponentRows.Add(new Entity("solutioncomponent", Guid.NewGuid())
+                {
+                    ["objectid"] = fault == "unknown-platform-relationship" ? Guid.NewGuid() : relationship,
+                    ["componenttype"] = new OptionSetValue(10), ["rootcomponentbehavior"] = new OptionSetValue(0),
+                    ["rootsolutioncomponentid"] = fault == "wrong-platform-relationship-root"
+                        ? rows.Single(row => row.GetAttributeValue<Guid>("objectid") == account.MetadataId).Id : rootId
+                });
         }
 
         /// <summary>依實際請求來源重新構造欄位，標籤錯誤可只存在於第二精確來源或兩個 wire 來源。</summary>
@@ -412,8 +559,14 @@ public sealed class G4LifecycleApplyTests
             });
         }
 
-        /// <summary>轉交原來的受限唯讀資料查詢。</summary>
-        public EntityCollection RetrieveMultiple(QueryBase query) => ui.RetrieveMultiple(query);
+        /// <summary>平台原生 step 只在本案回傳，其他受限唯讀資料查詢沿用原替身的斷言及結果。</summary>
+        public EntityCollection RetrieveMultiple(QueryBase query)
+        {
+            var result = ui.RetrieveMultiple(query);
+            if (platform && query is QueryExpression { EntityName: "sdkmessageprocessingstep" })
+                result.Entities.AddRange(nativeSteps);
+            return result;
+        }
 
         /// <summary>轉交原來的受限唯讀正式主鍵查詢。</summary>
         public Entity Retrieve(string name, Guid id, ColumnSet columns) => ui.Retrieve(name, id, columns);

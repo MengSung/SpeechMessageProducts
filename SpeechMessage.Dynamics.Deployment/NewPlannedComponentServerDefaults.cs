@@ -49,6 +49,9 @@ internal static class NewPlannedComponentServerDefaults
     /// <summary>七值局部選項參照完整父欄的節點數。衍生欄由獨立規則驗證。</summary>
     private const int SevenOptionNodeLimit = 293;
 
+    /// <summary>帳期狀態的六值父欄沿用同複本 ImportJob 的 125 個固定與每選項 24 個純值節點。</summary>
+    private const int SixOptionNodeLimit = 269;
+
     /// <summary>行事曆八值參照完整父欄的節點數，只供同一組合的 G3 職分類別使用。</summary>
     private const int EightOptionNodeLimit = 317;
 
@@ -75,6 +78,8 @@ internal static class NewPlannedComponentServerDefaults
             !candidate.TryGetValue(".EntityLogicalName", out var entity) || entity != Null())
             return candidate;
         var nodeLimit = eightChoice is not null ? EightOptionNodeLimit :
+            addition.IsG4WireReference && G4ProductPhase.HasSixOptionWireReference(addition.Entity, name)
+            ? SixOptionNodeLimit :
             addition.IsG3WireReference && G3ProductPhase.HasSevenOptionWireReference(addition.Entity, name) &&
             candidate.TryGetValue("", out var candidateContract) && candidateContract == Contract(typeof(PicklistAttributeMetadata)) &&
             candidate.TryGetValue(".OptionSet.Options", out var options) && options == new Scalar("Collection", 7)
@@ -113,7 +118,7 @@ internal static class NewPlannedComponentServerDefaults
         }
         else
         {
-            completion.Attribute(kind, addition.Entity, name, addition.IsG3WireReference, addition.UsesSequentialColumnNumbers || G2KeyColumnPhase.Columns.Any(column =>
+            completion.Attribute(kind, addition.Entity, name, addition.HasNewTableWireReference, addition.UsesSequentialColumnNumbers || G2KeyColumnPhase.Columns.Any(column =>
                 column.Entity == addition.Entity && column.Field == name) ? addition.PriorColumnMaximum : null, eightChoice);
         }
         var completed = completion.Finish();
@@ -158,7 +163,9 @@ internal static class NewPlannedComponentServerDefaults
         if (addition.IsTrialStage)
             return addition.Entity == G1SecondBatch.PaymentIntent && addition.Collection == "Attributes" &&
                 !addition.IsKey && name == G1SecondBatch.TrialStageField;
-        if (addition.IsG3WireReference) return addition.Collection == (addition.IsKey ? "Keys" : "Attributes");
+        if (addition.HasNewTableWireReference)
+            return (!addition.IsG4WireReference || G4ProductPhase.IsPlatformTable(addition.Entity)) &&
+                addition.Collection == (addition.IsKey ? "Keys" : "Attributes");
         if (addition.IsG2ExistingComponent)
             return G2ProductPhase.IsExistingExtension(addition.Entity) &&
                 addition.Collection == (addition.IsKey ? "Keys" : "Attributes");
@@ -176,11 +183,11 @@ internal static class NewPlannedComponentServerDefaults
         if (addition.IsKey) return typeof(EntityKeyMetadata);
         if (addition.IsTrialStage) return typeof(PicklistAttributeMetadata);
         if (addition.IsBindingInvite) return name == "new_channelid" ? typeof(LookupAttributeMetadata) : typeof(StringAttributeMetadata);
-        if (!addition.IsG2ExistingComponent && !addition.IsG3WireReference)
+        if (!addition.IsG2ExistingComponent && !addition.HasNewTableWireReference)
             return name is "new_istenant" or "new_istesttenant" ? typeof(PicklistAttributeMetadata) :
                 name == "new_channelslot" ? typeof(LookupAttributeMetadata) : typeof(StringAttributeMetadata);
         var contract = ScalarValue(addition.Values, "");
-        if (addition.IsG3WireReference &&
+        if (addition.HasNewTableWireReference &&
             !(contract == Contract(typeof(IntegerAttributeMetadata)) ||
               contract == Contract(typeof(PicklistAttributeMetadata)) ||
               contract == Contract(typeof(MemoAttributeMetadata)) &&
@@ -195,7 +202,7 @@ internal static class NewPlannedComponentServerDefaults
                    addition.G3LookupNameLength is 100 or 120 or 300)))
             throw Invalid();
         if (contract == Contract(typeof(StringAttributeMetadata))) return typeof(StringAttributeMetadata);
-        if (addition.IsG3WireReference && contract == Contract(typeof(MemoAttributeMetadata))) return typeof(MemoAttributeMetadata);
+        if (addition.HasNewTableWireReference && contract == Contract(typeof(MemoAttributeMetadata))) return typeof(MemoAttributeMetadata);
         if (contract == Contract(typeof(DateTimeAttributeMetadata))) return typeof(DateTimeAttributeMetadata);
         if (contract == Contract(typeof(IntegerAttributeMetadata))) return typeof(IntegerAttributeMetadata);
         if (contract == Contract(typeof(PicklistAttributeMetadata))) return typeof(PicklistAttributeMetadata);
@@ -408,7 +415,7 @@ internal static class NewPlannedComponentServerDefaults
         {
             var count = Read<int>(candidate, ".OptionSet.Options", "Collection");
             var validCount = g3
-                ? count is >= 2 and <= 5 || count == 7 && G3ProductPhase.HasSevenOptionWireReference(entity, name) ||
+                ? count is >= 2 and <= 5 || count == 6 && G4ProductPhase.HasSixOptionWireReference(entity, name) || count == 7 && G3ProductPhase.HasSevenOptionWireReference(entity, name) ||
                     count == 8 && eightChoice is not null
                 : sequentialColumn ? count is 3 or 4 : count == 2;
             if (ScalarValue(candidate, ".OptionSet") != Contract(typeof(OptionSetMetadata)) || !validCount) throw Invalid();

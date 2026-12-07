@@ -317,6 +317,27 @@ public sealed class G4ProductCandidateTests
                 fixture.Output.ToString(), StringComparison.Ordinal);
     }
 
+    /// <summary>首次七表命令缺精確核定雜湊、非指定複本或計畫越界時，零連線及零產物。</summary>
+    /// <param name="organization">由非測試服務或錯複本故障注入取得的組織輸入。</param>
+    /// <param name="hash">缺少、錯形狀或在授權目錄外的計畫雜湊。</param>
+    [Theory]
+    [InlineData("goodshepherd20", "")]
+    [InlineData("goodshepherd20", "xyz")]
+    [InlineData("construction", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")]
+    [InlineData("association", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")]
+    [InlineData("goodshepherd20", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")]
+    public void G4_Platform_First_Apply_Rejects_Unreviewed_Inputs_Before_Connection(string organization, string hash)
+    {
+        using var fixture = new CliFixture();
+        var connector = new CliConnector(null, organization);
+        var args = new List<string> { "apply", "--org", organization, "--phase", "12-platform-first", "--plan", "outside.json" };
+        if (hash.Length != 0) args.AddRange(["--plan-sha256", hash]);
+        Assert.Equal(2, fixture.Run(connector, args.ToArray()));
+        Assert.Equal(0, connector.Opened);
+        Assert.Equal(0, connector.Returned);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(fixture.Root));
+    }
+
     /// <summary>把獨立合成基線的正式 ID、方案與查閱名稱裝入一次性 SDK 讀取替身。</summary>
     private static void ConfigureCliMetadata(SchemaMetadataTests.MetadataService store, SchemaSnapshot baseline)
     {

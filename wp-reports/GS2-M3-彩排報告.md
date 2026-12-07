@@ -63,3 +63,5 @@ G2-6 仍在線 A 整合窗口。正式模擬回合從該包推送後的整合版
 2026-12-07 14:53 Asia/Taipei (UTC+08:00)｜依 05 §4 核對遠端整合 a74d034fe 與線 C 候選的 90，M3 當時狀態均為「未開始」。2026-12-06 的同版部署與合成回執仍可追溯，當輪 F12 帳戶、資源基線及逐鍵回收仍缺。M3 如取得完整回合證據，與對應 90 及進度資料一併登錄「待判定」。回執 SHA-256 ADCF692199BC8C34D21F5D9EFE5D1681046E87AE9203F8E85BE3DBB69969A087。[第一輪結案來源核對](<C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-c-closeout-source-check-20261207/source-check.json>)
 
 2026-12-07 17:10 Asia/Taipei (UTC+08:00)｜在 f19f12f5adcfe290c415f80bdbd06059d54928fb 的已整合程式複驗 M3 簽到與歷史週報、缺席關懷及祝福、課程滿額及逾期、奉獻與回呼原案。四個具名案例通過。各步驟為離線取證，整輪仍缺正式備料與當輪資源首末清冊。 [同版回執](<C:/ProgramData/SpeechMessage/evidence/gs2/first-round/g54-serialization-20261207/m2-m3/verification.json>)
+
+2026-12-07 20:19 Asia/Taipei (UTC+08:00)｜在 908b02390 同版重跑 M3 合成回合。Web 七個具名案例 7／7。奉獻 Core net48、net10.0 各 17／17，三組零失敗、零略過。涵蓋甲乙出席、回報有無、關懷、本人同意祝福、三席競爭、原案付款與權威核銷。此回合使用合成資料。正式當輪 F12 帳戶、前後資源與逐鍵回收仍待補。TRX 原件 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/g54-serialization-20261207/m3-908b-simulation-replay。
