@@ -300,3 +300,5 @@ G1 三包與 M2 模擬皆在更新後的遠端 `1a28e412344704f453b3c6c0dd6eab22
 2026-12-07 20:35 Asia/Taipei (UTC+08:00)｜G4 定向 Release 107／107，零失敗與略過。已用同複本已發布六值參照驗證帳期狀態，DateOnly 用原雙來源與核定 audit=false 合成重播，仍需原欄發布讀回。首批入口固定 goodshepherd20、127 操作、五檢視及首寫標記。外部雙模型審查因供應商額度不足未完成。C:/ProgramData/SpeechMessage/evidence/gs2/first-round/g54-serialization-20261207/g4-native-focus/g4-platform-first-final.trx，SHA-256 A47AF94741F5F2EF4D7E5818A8214FF7FDD2426395AA5473E5A560F5CF026450。
 
 2026-12-07 22:37 Asia/Taipei (UTC+08:00)｜G5 d95b1cd0366e04532083858ae009e950773ec829 同版建置、全方案 Release 32 組 15,811／15,811、守門單元 3／3、程式檔說明、編碼、進度頁及方案清單通過。原十案零執行。整合遠端與本機 SHA 相同。G5 寫前 SDK 連線失敗，尚無任何 phase 13 寫入及已發布讀回。外部雙模型審查因供應商額度不足未完成。 [全方案回執](<C:/ProgramData/SpeechMessage/evidence/gs2/first-round/g54-serialization-20261207/g5-exact-release-20261207-215948/verification.json>)
+
+2026-12-07 23:00 Asia/Taipei (UTC+08:00)｜M2 同版範本、匯入、牧養、精確回收、基線定向複驗通過。嚴格保留組態的測試站部署已讀回，仍缺當輪備份、正式 F12 與完整基線。外部雙模型審查因供應商額度不足未完成。 [本輪回執](<C:\ProgramData\SpeechMessage\evidence\gs2\M2\lane-c-section6-exact-20261207-224412\section6-verification.json>)

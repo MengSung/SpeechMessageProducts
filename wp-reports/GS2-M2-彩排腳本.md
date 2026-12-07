@@ -22,7 +22,7 @@
 
 | 欄位 | 實際值 |
 |---|---|
-| 整合分支部署 SHA／前版部署包 | 待填 |
+| 整合分支部署 SHA／前版部署包 | 2026-12-07 23:00 Asia/Taipei (UTC+08:00)｜d3e429379d255e326d9cb3fa3f8a6bdf12744a19，套件 20261207T090635Z-e9ed273ee51f4a1fbce36dece315d768 SHA-256 D131F5177A10591F167A64DEB9A804B13D65470BE7A078F1C22EDA9532B3C6CC。本輪前置部署已驗 live／ready 各 200。 |
 | 當輪 UI 匯出與平台資料庫備份的 SHA-256／驗證回執 | 待填 |
 | 甲／乙測試教會代碼與本次清冊 | 待填 |
 | 佇列長度／Hangfire 工作數 | 待填 |
@@ -296,3 +296,5 @@ M2 步驟 1–4 覆蓋新教會的申請至啟用。步驟 7 使用步驟 1–3 
 2026-12-06 10:27 Asia/Taipei (UTC+08:00)｜依線 B G1-6 候選 `59f2e486c` 核對 M2 小組建立的正式入口。GET 發同一操作者、教會與版本的牧養樹 ETag；POST 在開始異動前核對唯一 If-Match，成功回傳新版本及 ETag。入口與測試來源位元組回執 `C:/ProgramData/SpeechMessage/evidence/gs2/M2/pastoral-form-contract-20261206-1027/verification.json`，SHA-256 `C64218E95AE77A336963EFB3403A9E189D3934E52218AF5FFB2D5B04B0FFAF7F`。實機以正式合併及 03 §6 放行後的部署版本讀回。
 
 2026-12-06 10:56 Asia/Taipei (UTC+08:00)｜會友載入器在 HTTP 前比對核定範本 SHA-256，正常預覽、確認、錯回執、同筆數替換及過大檔均已離線驗證。回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/template-scope-20261206-1020/verification.json，SHA-256 3FFF862913FF266935BF75C42B0B9047234B1AA0D86CF0757BEA741DE875086B。牧養入口與線 B 正式合併來源同位元組，28 個離線案例全數通過，回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/pastoral-form-contract-20261206-1027/formal-source-readback.json，SHA-256 F392B2334DE5982FADD2959E39A2C5FF82BD462A14E6C1B391402F44F2DFA2BF。當輪備份、帳戶、會友、小組及資源基線待 03 §6 放行。
+
+2026-12-07 23:00 Asia/Taipei (UTC+08:00)｜M2 依 02 §6 已部署整合 d3e429379d255e326d9cb3fa3f8a6bdf12744a19。正式部署記錄讀回 live、ready 各 200，保留原設定指紋與私有 profile，三項試用值為 30、true、1。前一版部署包已讀回 SHA-256 D131F5177A10591F167A64DEB9A804B13D65470BE7A078F1C22EDA9532B3C6CC。本輪 20 筆範本的核定雜湊相符。Core net48／net10.0 各 28／28，Web 34／34、F12 精確回收 17／17，基線比較 18／18。Web 已核原案、跨教會拒絕、牧養節點與會員匯入。當輪 UI 匯出仍待 SDK 路徑，平台備份由維運交付。F12 歷史、正式父交易與全套資源取樣待補，尚未建立或載入甲乙資料。 [03 §6 本輪回執](<C:\ProgramData\SpeechMessage\evidence\gs2\M2\lane-c-section6-exact-20261207-224412\section6-verification.json>)，SHA-256 3F7752C55049EFBDCC6A6B9B37C77400FFC20A961BE2A484F1FA13A0F4D369CF。
