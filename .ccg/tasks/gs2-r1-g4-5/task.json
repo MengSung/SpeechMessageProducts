@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "review",
-  "nextAction": "待補：A 原 IBillingEvents 已入帳事件宿主、C 正式帳期權威及 E0／測試字軌與財政部測試讀回；外審。 外部雙模型審查因供應商額度不足未完成。",
+  "nextAction": "本機發票定向 62／62，已交四態顯示與六態權威的候選對照。待補：A 原 IBillingEvents 已入帳事件宿主、C 正式帳期權威及 E0／測試字軌與財政部測試讀回；外審。 外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-06T19:30:40.8481505+08:00",
   "branch": "gs2/lane-b",
   "r1PublishedSchemaReadback": "2026-12-07 11:09 Asia/Taipei (UTC+08:00)｜phase 12 的 new_billingperiod、發票欄與帳期 Active 鍵未發布。當輪平台計畫因 G3 前置未齊停止。 版控候選已覆蓋本包原清冊的實體、欄位與鍵組合。必要結構讀回依 05 §2 尚待，沿 GS2-B-R1-CLOSEOUT-READBACK-001 接續。 已發布現況 SHA-256 615C17DBEB4B4F2D9AD5BD5B8C7370C450BCC217BA4F73FA9DEAB6B7C3A24E16。"
