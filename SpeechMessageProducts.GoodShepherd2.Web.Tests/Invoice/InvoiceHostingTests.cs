@@ -8,8 +8,13 @@ URL 帶入本機識別、缺 E0 與無權威擁有者，核對啟動拒絕及停
 */
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Moq;
+using SpeechMessage.Scheduling;
+using SpeechMessageProducts.GoodShepherd.Core.Billing;
 using SpeechMessageProducts.GoodShepherd.Core.InvoiceBridge;
 using SpeechMessageProducts.GoodShepherd2.Web.Invoice;
+using SpeechMessageProducts.GoodShepherd2.Web.LaneB;
 using Xunit;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Invoice;
@@ -61,6 +66,69 @@ public sealed class InvoiceHostingTests
         var builder = Builder([]);
         InvoiceHosting.Add(builder);
         Assert.DoesNotContain(builder.Services, item => item.ServiceType == typeof(InvoiceIssueHandler));
+        Assert.DoesNotContain(builder.Services, item => item.ServiceType == typeof(BillingPaidEventConsumer));
+    }
+
+    /// <summary>測試平台與三個權威 owner 齊備時，Host 必須解析已付款事件消費入口。</summary>
+    [Fact]
+    public async Task Invoice_RegistersBillingPaidEventConsumerWhenAllOwnersAreAvailable()
+    {
+        var organization = Guid.NewGuid();
+        var tenant = Guid.NewGuid();
+        var eventId = Guid.NewGuid();
+        var billId = Guid.NewGuid();
+        var sellerId = Guid.NewGuid();
+        var billingPeriodId = Guid.NewGuid();
+        var paidAt = new DateTimeOffset(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
+        var source = new BillingInvoiceSource(organization, tenant, billingPeriodId);
+        const string merchantId = "synthetic-merchant";
+        const string orderNumber = "synthetic-order-001";
+        const decimal amount = 1250m;
+        var payment = new BillingInvoicePayment(source, eventId, billId, sellerId, true, merchantId,
+            orderNumber, amount, "TWD", true,
+            new BillingPaymentEvidence(tenant, merchantId, orderNumber, amount, "TWD", paidAt, true, true));
+        var intent = new BillingInvoiceIntent(source, sellerId, billId, merchantId, orderNumber, amount, "TWD");
+        var snapshot = new InvoiceIssueSnapshot(intent, Guid.NewGuid(), "synthetic-channel-order",
+            BillingInvoiceState.Pending, 1);
+        var authority = new Mock<IBillingInvoiceAuthority>(MockBehavior.Strict);
+        authority.Setup(owner => owner.ReadAsync(organization, tenant, eventId, billId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(payment);
+        var ledger = new Mock<IBillingInvoiceLedger>(MockBehavior.Strict);
+        ledger.Setup(owner => owner.FindBySourceAsync(source, It.IsAny<CancellationToken>())).ReturnsAsync(snapshot);
+        var status = new Mock<IBillingInvoiceStatusStore>(MockBehavior.Strict);
+        status.Setup(owner => owner.ApplyAsync(It.IsAny<BillingInvoiceStatusUpdate>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        var builder = Builder(new Dictionary<string, string?>
+        {
+            ["Invoicing:GoodShepherd2:Enabled"] = "true",
+            ["Invoicing:GoodShepherd2:TestEndpoint"] = "https://test-issuer.invalid/",
+            ["Invoicing:GoodShepherd2:E0Verified"] = "true",
+            ["Invoicing:GoodShepherd2:TestNumberRangesOnly"] = "true"
+        });
+        builder.Services.AddSingleton(new SchedulingOptions("GoodShepherd2", organization,
+            "Server=unused;Database=Synthetic;Integrated Security=true"));
+        builder.Services.AddSingleton(authority.Object);
+        builder.Services.AddSingleton(ledger.Object);
+        builder.Services.AddSingleton(status.Object);
+
+        LaneBComposition.AddLaneB(builder);
+
+        using var provider = builder.Services.BuildServiceProvider(validateScopes: true);
+        using var scope = provider.CreateScope();
+        var consumer = scope.ServiceProvider.GetRequiredService<BillingPaidEventConsumer>();
+        Assert.IsType<InvoiceIssueHandler>(scope.ServiceProvider.GetRequiredService<InvoiceIssueHandler>());
+
+        var result = await consumer.HandleAsync(new BillingPaidEvent(eventId, tenant, billId, orderNumber,
+            amount, "TWD", paidAt), CancellationToken.None);
+
+        Assert.Equal(InvoiceBridgeResult.HandedOff, result);
+        authority.Verify(owner => owner.ReadAsync(organization, tenant, eventId, billId,
+            It.IsAny<CancellationToken>()), Times.Once);
+        ledger.Verify(owner => owner.FindBySourceAsync(source, It.IsAny<CancellationToken>()), Times.Once);
+        status.Verify(owner => owner.ApplyAsync(It.Is<BillingInvoiceStatusUpdate>(update =>
+            update.Source == source && update.SellerId == sellerId && update.InvoiceId == snapshot.InvoiceId &&
+            update.State == BillingInvoiceState.Pending && update.Revision == 1 && update.InvoiceNumber == null),
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 
     /// <summary>每案擁有無外部設定的 builder，沒有啟動實際主機或裝載秘密。</summary>

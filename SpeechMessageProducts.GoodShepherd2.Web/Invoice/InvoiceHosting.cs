@@ -43,6 +43,7 @@ internal static class InvoiceHosting
         services.AddScoped(provider => new InvoiceIssueHandler(provider.GetRequiredService<SchedulingOptions>().OrganizationId,
             provider.GetRequiredService<IBillingInvoiceAuthority>(), provider.GetRequiredService<IBillingInvoiceLedger>(),
             provider.GetRequiredService<InvoiceStatusWriter>()));
+        services.AddScoped<BillingPaidEventConsumer>();
     }
 
     /// <summary>只接受固定 HTTPS DNS 且無認證文字的已核定測試網址，正式與曖昧主機一律啟動拒絕。</summary>
