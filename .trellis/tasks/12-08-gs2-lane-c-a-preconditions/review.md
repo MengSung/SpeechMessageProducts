@@ -68,3 +68,7 @@ Adapter 以 tenant＋OperationId 查 receipt，而 OperationId 不含 tenant／C
 線 B 現行未提交候選已將 receipt Active key 改為全組織唯一單欄 `new_operationid`，history 維持 `(new_tenantid,new_contactid)`。候選符合 UserOwned／Audit=true、Primary ID／Name、RowVersion／optimistic concurrency、必要欄位 RequiredLevel、Selected／NoVerseAvailable 終態及四個父列 Delete=Restrict gate。history RowVersion `IfRowVersionMatches` Update 或首筆 Create，與 receipt Create 位於同一 `ExecuteTransactionRequest`。線 C 定向 Release 測試在測試檔更新後 42／42 通過，輸出 log SHA-256 `A4C3F699B886D6955915A63AEDDCD3002A7A6105364F220A9085ECA8A039940F`。第一次嘗試曾遇測試檔編譯錯誤，未計入成功；未修改線 B 檔案。
 
 GS-D15 尚無權威原事件 receipt 保存期或重送上限，故不核准 TTL、清理排程或刪除。此為離線候選條件式核對，不是新鮮 D365 metadata 讀回、schema 核准或正式來源註冊。未建立 plan、未連線／寫入 D365；外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-09 02:14 CR-B-011 最新候選複核
+
+重新唯讀核對線 B 未提交候選並重跑 VerseReply 定向 Release 測試，42／42 通過、0 失敗、0 略過。欄型、兩表 UserOwned／Audit=true、Primary ID／Primary Name、optimistic concurrency、history Active key `(new_tenantid,new_contactid)` 與全組織 receipt Active key `(new_operationid)`，以及 history RowVersion `IfRowVersionMatches` 和 receipt Create 的單一 ExecuteTransactionRequest 形狀均符合本次離線候選核對。Receipt 全域按 OperationId 查回並核對 tenant／Contact／Channel／終態，四個 Account／Contact Delete=Restrict 關聯均有 fail-closed metadata 測試。此為未提交候選的離線結果，不是 D365 已發布讀回或 schema 核准。90 的 GS-D15 仍待決，沒有權威保存期限或來源重送上限，收據清理維持停用。外部雙模型審查因供應商額度不足未完成。
