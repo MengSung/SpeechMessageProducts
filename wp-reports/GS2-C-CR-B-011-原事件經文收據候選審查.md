@@ -31,3 +31,27 @@ Active `90_工作包清冊.md` 的 GS-D15「資料保留表」仍為「待決定
 線 B 的合成 SDK 矩陣至少覆蓋兩 Contact 隔離、同 Contact 不同 OperationId 並行、同 OperationId 併發單一收據、歷史首次 Create key 衝突、RowVersion CAS 衝突後完整回滾、收據 key 衝突讀回、舊事件重送、提交回覆遺失、無可用經文的終態重送、最多十筆歷史格式與資源釋放。所有案例均為離線證據，不能替代 D365 欄鍵發布讀回。
 
 Microsoft Learn 對 Dataverse optimistic concurrency、`ExecuteTransactionRequest` rollback 及 DateTime behavior 的說明已作為 API 契約參照。此審查不代表線 B 的合成測試已完成，也不構成 D365 權威讀回或 schema 核准。
+
+## 2026-12-08 22:24 補核線 B 21:56 候選 adapter 補充
+
+線 B 已在變更單加入穩定原事件識別：OperationId 依固定組織、原已驗 Channel 及原 Webhook EventId 產生，重送沿用同值；歷史 Create／RowVersion CAS 與收據 Create 共用單一 `ExecuteTransactionRequest`；鍵／版本競爭或提交結果不明時沿原操作鍵讀回，查明無收據後最多重規劃三次；候選耗盡時仍建立 `NoVerseAvailable` 收據。這些補充解決先前「只存最後事件」與無經文重送會重新抽選的設計缺口，足以讓線 B 繼續合成 SDK 離線矩陣。
+
+尚需在線 B 的精確 request／metadata gate 與測試中固定以下判定，否則本回執不視為欄位契約核定：
+
+- `new_verseid` Lookup 必須明確為選填；只有已建立且依原 `(new_tenantid,new_operationid)` 讀回的 receipt 可以將它為 null，且該 null 唯一表示 `NoVerseAvailable`。成功選擇時必須非 null，且讀回經文及 tenant、Contact、Channel 均符合原事件。不可把欄位未送、部分提交或未知狀態解讀為無經文。
+- 明列兩實體所有欄位的 requiredness、Lookup target、字串長度、選項／空值語意、Primary ID logical name，以及 receipt `new_name` 的穩定值來源。特別確認無經文 receipt 仍有必要的 `new_selectedon` 事件時間。
+- OperationId 的 canonical GUID 衍生演算法及輸入正規化需明列，包含固定組織、已驗 Channel 與原 EventId 的無歧義編碼，證明重送穩定且不會因 Contact／教會綁定變更而改值；不可只以「依事件產生」代替可重現契約。
+- `new_selectedon` metadata 必須是 DateAndTime／UserLocal，服務端寫 UTC 並依 SDK 契約正規化讀回。變更單目前的「DateTime/UTC」不足以驗證 metadata behavior。
+- 明列 Account／Contact Lookup 刪除、合併時的 cascade 行為，並以測試證明不會未核准地連帶刪除原事件收據或 Contact 歷史。
+
+已核對的部分：兩表均為候選 UserOwned／Audit=true；history key 欄序為 `(new_tenantid,new_contactid)`，receipt key 欄序為 `(new_tenantid,new_operationid)`，均要求 Active；history optimistic concurrency 與系統 RowVersion `IfRowVersionMatches`、Create／CAS 加 receipt Create 的單一交易及碰撞後原鍵讀回方向正確。這是文件候選核對，尚無新鮮 D365 metadata，因此不代表實體、欄位或 key 已發布。
+
+GS-D15 仍待決定，沒有權威收據保存期限或來源重送上限。線 C 不核定 TTL、清理排程或刪除授權；線 B 已在 21:56 明確停用清理，符合此限制。正式結構審查仍待上述契約補齊、新鮮已發布 metadata 讀回及授權驗收。此次僅離線文件審查，未產生 schema plan、未連線或寫入 D365；外部雙模型分析與審查仍暫停、未完成。
+
+## 2026-12-08 22:33 補核線 B 22:31 候選通知
+
+線 B 再補 `new_selectionstatus` Choice（暫定 `100000000=Selected`、`100000001=NoVerseAvailable`），明定 Selected 才要求 `new_verseid`，並將 `new_selectedon` 定為 UserLocal／DateAndTime、UTC 寫入及正規化讀回。OperationId 的來源擴為固定組織、原已驗 Channel、WebhookEventId，且與目前 Contact 綁定解耦。候選因此可明確區分已選經文與無可用經文，前述日期 metadata 缺口已補，兩把 Active key 欄序及 Owner／Audit、RowVersion／交易形狀維持符合候選方向，可進合成 SDK 矩陣。
+
+仍待補強或提供證據的事項：`NoVerseAvailable` 必須明確要求 `new_verseid=null`，`Selected` 必須為非 null，且讀回僅可由原 Active receipt 狀態判定，不能把漏欄或未知提交當成無經文；固定組織＋Channel＋WebhookEventId 到 canonical GUID 的無歧義、可重現編碼／衍生方式尚未寫明；兩實體全部欄位 requiredness、Primary ID logical name 與 receipt `new_name` 來源尚未完整列出；Account／Contact Lookup 刪除與合併的 cascade 行為仍未定義。線 B 通知提及 `D365VerseReplySource` strict metadata gate 與合成 SDK 測試，但該來源及測試結果不在本線工作樹，本回執未能獨立驗證，尚需提供檔案／提交及逐項 TRX 或測試摘要。
+
+線 C 對暫定 Choice 值、欄位形狀及 key 順序作條件式結構核對，同意繼續離線矩陣；此非 D365 schema 核准、正式 DI 放行或部署授權。GS-D15 仍待決定，權威收據保存期與清理授權未提供，清理維持停用。未連線或寫入 D365，未執行 LINE／LiveGS2。

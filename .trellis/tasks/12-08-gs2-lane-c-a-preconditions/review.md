@@ -45,3 +45,9 @@
 ## 2026-12-08 22:05 Asia/Taipei (UTC+08:00)｜M2–M5 模擬回執補記
 
 整合工作樹缺少 Release 測試輸出時首跑 M2–M5 腳本產生零 TRX，未計為通過。還原並建置 Web.Tests 與 Core.Tests 所需目標後，使用同一腳本重跑，六組具名離線案例 62／62 通過、0 失敗、0 略過。M2-Web-Onboarding 2／2。TRX、log 與 summary 位於 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/m2-m5-simulated-rehearsal/20261208-215905/`。ProgressPage 28／28、進度 JS 語法、文件說明守門 3,244 檔及 `git diff --check` 均通過。沒有建立或匯入 D365 彩排資料；90 的 M2 狀態仍待判定。外部雙模型審查仍依指示暫停。
+
+## 2026-12-08 23:15 Asia/Taipei (UTC+08:00) CR-B-013 本地審查
+
+線 C 核對封存 metadata SHA-256 `A5474AA08C53B30DF95AB4756D40491F81345C74C51D0F311F0CF5746DC2B568`、Core Store 介面及部署器來源。資料列為 OrganizationOwned、Audit=true、optimistic concurrency=true，Active key 欄序按封存 metadata 保留 `(new_periodkey,new_tenantid)`。候選三欄可空且舊資料不回填，Revision 寫入需限於 `1..Int64.MaxValue`；未知提交按同一 Primary ID 完整讀回。現行部署工具不支援 phase 12 既有表新增欄位或自訂 BigInt，未產生 plan、未連線／寫入 D365，正式 writer 維持關閉。文件檢查與編碼檢查通過，本次沒有執行產品測試。
+
+外部雙模型審查因供應商額度不足未完成，且依使用者指示維持暫停。此本地檢查不是已通過外部審查或 D365 發布讀回。

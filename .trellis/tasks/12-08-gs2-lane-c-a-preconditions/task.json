@@ -5,7 +5,7 @@
   "description": "維護線 A 前置交接，處理線 B 依序送來的 G1-7 D365 變更候選，完成離線彩排證據與第一輪整合前檢查。",
   "status": "in_progress",
   "dev_type": "backend",
-  "scope": "GS-D8 暫定範本、CX-034 六項離線證據、F3 G1-3 讀回入口、CR-B-009／010 離線 schema 候選、CR-B-011 重播契約核對、M4／M5／G5-1 模擬驗證與第一輪整合守門",
+  "scope": "GS-D8 暫定範本、CX-034 六項離線證據、F3 G1-3 讀回入口、CR-B-009／010 離線 schema 候選、CR-B-011／012／013 變更契約核對、M4／M5／G5-1 模擬驗證與第一輪整合守門",
   "package": null,
   "priority": "P1",
   "creator": "Codex",
@@ -24,6 +24,7 @@
     "d365/seed/goodshepherd/leave-types.json",
     "wp-reports/GS2-C-線A前置交接-20261208.md",
     "wp-reports/GS2-C-CR-B-011-原事件經文收據候選審查.md",
+    "wp-reports/GS2-C-CR-B-013-帳期原發票投影CAS候選審查.md",
     "wp-reports/GS2-G1-7-會友註冊與綁定.md",
     "wp-reports/GS2-M4-彩排報告.md",
     "wp-reports/GS2-M5-彩排報告.md",
@@ -32,6 +33,6 @@
   "notes": "外部模型分析與審查維持暫停。CX-034 六個環境變數證據閘門在正式執行中跳過，不標記為通過。F12 apply 入口不存在，部署／apply 保持關閉。2026-12-08 22:01 Asia/Taipei M2–M5 離線彩排重跑 62／62，M2-Web-Onboarding 2／2；不代表 03 §6 實機資料準備，90 的 M2 仍待判定。",
   "meta": {
     "currentPhase": "implementation",
-    "nextAction": "線 C 已依 02 §5.2 快轉至整合遠端 SHA 4c342739f6e6c0347d39a7602f92c02269de407c。重基後 Release 全方案 32 TRX 共 15972 項，15930 通過、42 略過、0 失敗；略過分類 F12 6、G3 30、G4 5、G5Answers 1。整合後文件說明、篩選守門、進度頁、方案清單與 JS 語法核對均通過。繼續接收線 B G1-7 D365 欄位變更單並依序離線評估；M4／M5 權威實機、G5-1 L2／L3、CR-B-009／010 新鮮匯出及 CX-037 維運對帳按 R2-C 清冊續辦。F12 apply 關閉，外部雙模型審查未完成，第一輪保持進行中。"
+    "nextAction": "CR-B-013 已完成離線契約審查，回執記錄 phase 12 既有帳期列、Active key 實際欄序、RowVersion 能力及部署器不支援既有表欄位／自訂 BigInt；未產生 plan、未連線或寫入 D365。依序接收線 B 後續欄位變更單並繼續第一輪離線收尾；M4／M5 權威實機、G5-1 L2／L3、CR-B-009／010 新鮮匯出及 CX-037 維運對帳按 R2-C 清冊續辦。F12 apply 關閉，外部雙模型審查未完成，第一輪保持進行中。"
   }
 }

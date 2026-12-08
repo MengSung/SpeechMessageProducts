@@ -42,3 +42,12 @@
 - [ ] M4 同一原案 F4／F9 24／48／72 小時權威時間軸，LeaveApprovalHandler 尚未接到共用 F9 typed dispatcher，列 R2-C-030。
 - [ ] D365 CR-B-009／010 新鮮匯出、只新增 plan、apply、verify、SDK 讀回及 before/after 比較，待 goodshepherd20 端點可達後依 02 §7 續做。
 - [ ] 完成報告／90／lane-C 同步、合併前 02 §4 全方案守門與 02 §5.2 整合推送；外部模型審查保持未完成。
+
+## 2026-12-08 23:15 Asia/Taipei (UTC+08:00) CR-B-013
+
+- [x] 核對封存 goodshepherd20 metadata、`new_billingperiod` OrganizationOwned／Audit／Primary ID／RowVersion／Active key 與 Core `IBillingInvoiceStatusStore` 契約。新增審查回執及本地 D365 變更紀錄，並更新協作原列及 lane-C 進度。
+- [x] 確認 CR-B-013 三個候選欄位須可空且不回填舊列，`ulong Revision` 寫入前只接受正 Int64；RowVersion 更新與未知提交需按同一 `new_billingperiodid` 完整核對。
+- [x] 確認現行 phase 12 部署器不支援既有表欄位變更或自訂 BigInt。未產生 plan、未連線 D365、未部署、未寫資料列；正式 writer 維持關閉。
+- [x] 文件說明檢查 3,244 檔零失敗、變更編碼檢查 4 檔零問題、`git diff --check` 通過。未跑產品測試，因本次為文件審查。
+
+外部雙模型審查因供應商額度不足未完成，且依使用者指示維持暫停，未標記為通過。
