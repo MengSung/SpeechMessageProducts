@@ -22,6 +22,12 @@
 - F12 父 Action 部署／apply 仍依 CX-034／CX-036 關閉。G1-3 F3 入口與 GS-D8 範本已在前置交接回執中提供 A；首次並行 13 個 LocalDB 失敗依使用者紀錄登錄，原始並行回執仍未找到，串行全方案不代表那 13 項有逐筆驗證。
 - M4 同案 F4／F9 權威時間軸列 R2-C-030，M5 測試站帳期及同輪資源列 R2-C-031，CX-037 平台端外部紀錄列 R2-C-027。第一輪仍有實機待補，不標記完成。
 
+## 2026-12-08 20:26 Asia/Taipei (UTC+08:00) 全方案守門重跑
+
+合併候選首次串行全方案執行因未設定 `EINVOICE_TEST_DB`，電子發票 LocalDB 專案 6 項失敗且錯誤均為測試資料庫環境變數未設定；該次 exit=1，不作為通過回執。依 `LocalDbFixture` 核准名稱，重跑已設定 `GS2_TEST_DB=GS2_LaneC_Test` 與 `EINVOICE_TEST_DB=EInvoice_Audit_Test`，加入 `-m:1 -p:TestTfmsInParallel=false` 保持序列。重跑仍在 Hosting 架構測試專案執行，TRX 與完整輸出保存於 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-c-wip-01a0b7494-retry1-20261208-2005/`；最終總數與 exit code 待程序完成後補記。
+
+補記：串行全方案重跑 exit=0，32 TRX、15,930 總項、15,888 通過、0 失敗、42 略過。六項 F12 證據閘門因環境變數未設定而跳過，30 項 G3 歷史證據案例缺封存來源，5 項 G4 歷史案例缺封存來源；另 1 項 G5Answers wire replay 明確缺 G4 wire reference archive，併列 G4 缺件。略過項目均未計入通過。完整 TRX 清單、逐檔 SHA-256、篩選條件、資料庫環境與守門摘要在同目錄 `summary.json`。方案清單 SHA-256 `ED3D23D2B0FEF53990064B8978FD175F2F7F02CEFBDA575B15FBD1721A47F485`。篩選守門 3／3、文件說明 3,236 檔 0 失敗、變更檔編碼 15 檔 0 問題、進度頁 28／28、線 C 進度 JS 語法及方案清單均通過。首次並行 13 項 LocalDB 失敗仍只有使用者提供的紀錄，未找到原始並行 TRX。
+
 
 狀態更正 2026-12-08 12:22 Asia/Taipei (UTC+08:00)：CX-034／CX-036 2026-12-08 補記要求六個證據閘門維持跳過。外部模型分析與審查維持暫停。
 
