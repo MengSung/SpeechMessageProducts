@@ -69,3 +69,11 @@ GS-D15 仍待決定，沒有權威收據保存期限或來源重送上限。線 
 收據保存期限仍無權威值。Active 90 的 GS-D15「資料保留表」為待決定，01B G2-1 僅規定最近十節，未規定原 Webhook 收據期限或來源重送上限。Audit log 期限、邀請期限或自行設定 TTL 都不能代替該決定。因此不核定期限、清理排程或刪除授權，收據清理保持停用，亦不因未定期限而阻止線 B 繼續離線 SDK 矩陣。正式欄鍵驗收仍需新鮮已發布 metadata 讀回及 GS-D15 權威決定。
 
 本次僅唯讀檢視線 B 工作樹與計畫文件，未修改線 B 檔案，未產生 schema plan，未連線或寫入 D365；外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-09 00:16 原事件鍵與教會範圍補核
+
+另核對 `CheckInHandler`、`VerseReplyPersistenceProtocol.CreateOperationId` 與 `D365VerseReplySource.ReadReceipt`。OperationId 只依固定組織、Webhook 原 Channel 與 EventId 產生，刻意不含 Contact／目前教會；但 receipt Alternate Key 是 `(new_tenantid,new_operationid)`，資料讀取也必須先以當次 `scope.ChurchId` 篩選 `new_tenantid`。因此 tenant-scoped key 只保證同一教會內唯一，不能單獨保證跨教會重綁後仍找到同一原事件收據。若原事件在重送時解析至不同教會，adapter 可能查不到原教會的收據；在同一 Channel 被重新歸屬且伺服器接受新範圍的情況下，資料庫鍵也允許另一教會建立相同 OperationId 的第二張收據。
+
+此為需線 B 明確解決的操作契約，不據此自行改 schema。請證明原 Webhook 的教會範圍在所有重送期間由權威來源固定且不能改派，並測試同 OperationId 換教會／Contact 時 fail closed；若此不變條件不能成立，應調整原事件定位／鍵模型，使原事件先被唯一識別並可拒絕範圍變更，而不跨教會暴露收據。既有測試只證明 `CreateOperationId` 不以 Contact 作輸入，沒有驗證 adapter 對改變 tenant scope 的重播行為。
+
+本補核仍為唯讀源碼／測試契約檢查，未修改線 B 工作樹、未產生 schema plan、未連線或寫入 D365；外部雙模型審查維持未完成。
