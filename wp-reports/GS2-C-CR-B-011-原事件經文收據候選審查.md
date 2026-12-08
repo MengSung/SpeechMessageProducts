@@ -101,3 +101,13 @@ RequiredLevel gate 現已涵蓋候選必填欄及 PrimaryNameAttribute `new_name
 ## 2026-12-09 01:15 線 B 檔案品質補核
 
 線 B 工作樹 `python tools/RepoQuality/check_file_documentation.py` 檢查 3,274 個檔案、零失敗。CR-B-011 的三個新 adapter／協議檔及三個新測試檔均核對為 UTF-8 無 BOM、CRLF、末尾 CRLF。此項只證明文件結構與位元組格式，不替代完整語意審查、外部雙模型審查或 D365 已發布 metadata 讀回。線 B 工作樹仍有未提交變更，本次未修改其檔案。
+
+## 2026-12-09 01:36 線 B CR-B-011 候選續核
+
+唯讀核對線 B 最新未提交的 `D365VerseReplySchemaCapability`、D365 adapter、純協議及合成測試。`new_gs2versehistory` 候選為 `UserOwned`、`Audit=true`、Primary ID `new_gs2versehistoryid`、Primary Name `new_name`、BigInt `versionnumber` 且啟用 optimistic concurrency；必填欄位是 `new_name` String(100)、`new_tenantid` Lookup(account)、`new_contactid` Lookup(contact)、`new_recentverseids` Memo(4000)。其 Active key 為 `new_ak_gs2versehistory_contact(new_tenantid,new_contactid)`。
+
+`new_gs2versereceipt` 候選亦為 `UserOwned`、`Audit=true`、Primary ID `new_gs2versereceiptid`、Primary Name `new_name`、BigInt `versionnumber` 且啟用 optimistic concurrency；欄位含必填的 tenant／Contact／Channel、String(36) canonical GUID `new_operationid`、Selected／NoVerseAvailable Choice、必填 UserLocal／DateAndTime `new_selectedon`，以及選填 `new_verseid`。其 Active key 已改為全組織唯一單欄 `new_ak_gs2versereceipt_operation(new_operationid)`，與 history 複合鍵不同。adapter 按原 OperationId 全域讀回後逐欄比較 tenant、Contact、Channel 及終態，範圍不符拒絕；`new_name` 目前由 `Gs2VerseReceipt:{OperationId:N}` 穩定產生。候選結構欄型及 D365 9.1 字串鍵限制相容，但尚未有 goodshepherd20 新鮮已發布 metadata 讀回。
+
+既有 history 以系統 RowVersion 和 `IfRowVersionMatches` 更新，首次 history Create 或 CAS Update 與 receipt Create 放在同一 `ExecuteTransactionRequest`。測試定義也涵蓋 no-verse 終態收據及跨教會重送拒絕。Schema gate 對四個 Account／Contact relationship 都要求 Delete=Restrict，負向測試各注入 Cascade 漂移；必填欄位 RequiredLevel 與 PrimaryName 的負向項目已列入測試矩陣。線 C 首次定向執行曾在測試檔兩個 `Relationship` helper 呼叫編譯失敗，測試檔隨後更新，再執行 `dotnet test .\\SpeechMessageProducts.GoodShepherd2.Web.Tests\\SpeechMessageProducts.GoodShepherd2.Web.Tests.csproj --no-restore -c Release --filter FullyQualifiedName~VerseReply` 得 42／42 通過、0 失敗、0 略過。保存輸出於 `C:/ProgramData/SpeechMessage/evidence/gs2/G2-1/cr-b-011-lane-c-review-20261209-0133/dotnet-test.log`，SHA-256 `A4C3F699B886D6955915A63AEDDCD3002A7A6105364F220A9085ECA8A039940F`。所有結果均為離線合成候選驗證。
+
+GS-D15「資料保留表」仍為待決定，沒有原 Webhook receipt 的權威保存期限或來源重送上限。線 C 不推定 TTL、不核准清理排程或刪除；清理保持停用。結論為欄鍵與交易候選可繼續離線驗證，並非 D365 schema 核准、正式 DI 註冊或部署放行。未產生 schema plan、未連線或寫入 D365、未修改線 B 工作樹。外部雙模型審查因供應商額度不足未完成，維持未完成。

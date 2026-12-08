@@ -62,3 +62,9 @@
 ## 2026-12-09 00:16 CR-B-011 範圍重播補核
 
 Adapter 以 tenant＋OperationId 查 receipt，而 OperationId 不含 tenant／Contact。若原事件重送時教會歸屬可能改變，現有 Active key 只保證同教會唯一，無法單獨定位原教會 receipt；需由線 B 證明原事件 scope 不可變並提供跨範圍 fail-closed 測試，或調整原事件唯一定位模型。未修改線 B 檔案、未跑 D365／產品測試。外部雙模型審查仍因供應商額度不足未完成。
+
+## 2026-12-09 01:36 CR-B-011 全域鍵與離線矩陣續核
+
+線 B 現行未提交候選已將 receipt Active key 改為全組織唯一單欄 `new_operationid`，history 維持 `(new_tenantid,new_contactid)`。候選符合 UserOwned／Audit=true、Primary ID／Name、RowVersion／optimistic concurrency、必要欄位 RequiredLevel、Selected／NoVerseAvailable 終態及四個父列 Delete=Restrict gate。history RowVersion `IfRowVersionMatches` Update 或首筆 Create，與 receipt Create 位於同一 `ExecuteTransactionRequest`。線 C 定向 Release 測試在測試檔更新後 42／42 通過，輸出 log SHA-256 `A4C3F699B886D6955915A63AEDDCD3002A7A6105364F220A9085ECA8A039940F`。第一次嘗試曾遇測試檔編譯錯誤，未計入成功；未修改線 B 檔案。
+
+GS-D15 尚無權威原事件 receipt 保存期或重送上限，故不核准 TTL、清理排程或刪除。此為離線候選條件式核對，不是新鮮 D365 metadata 讀回、schema 核准或正式來源註冊。未建立 plan、未連線／寫入 D365；外部雙模型審查因供應商額度不足未完成。

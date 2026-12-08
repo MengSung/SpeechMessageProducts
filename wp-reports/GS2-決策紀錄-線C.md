@@ -49,3 +49,4 @@
 2026-12-08 23:15 Asia/Taipei (UTC+08:00)｜CR-B-013：以封存 goodshepherd20 metadata 及 Core 契約完成離線核對。既有帳期列為 OrganizationOwned、Audit=true 且支援 RowVersion，Active key 欄序保留 `(new_periodkey,new_tenantid)`；舊列不回填、候選三欄可空，Revision 僅接受正 Int64。phase 12 部署器拒絕既有平台欄位寫入且不支援自訂 BigInt，因此不產生 plan、不連線或寫 D365；回執列明合成矩陣條件。
 2026-12-08 23:30 Asia/Taipei (UTC+08:00)｜CR-B-013 補核：本地 phase 12 schema 的 Active key 欄序與封存 metadata 回報不同，沒有新鮮匯出不能判定發布端是否一致。保持原 key、不重建；任何後續候選先取當次匯出核對，並處理 BigInt／既有表欄位部署器缺口。
 2026-12-08 23:49 Asia/Taipei (UTC+08:00)｜合併核對：線 C `d7c1c9436` 已推至遠端；整合遠端仍為 `84ec2cfd1`，本機整合工作樹有線 B 未提交／未追蹤檔且落後遠端 17 個提交。依 02 §5.2 不在髒工作樹合併、不改他線檔；已用通知回寫協作表，續做獨立離線工作。
+2026-12-09 01:36 Asia/Taipei (UTC+08:00)｜CR-B-011：線 B 未提交候選之 history 複合 Active key、receipt 全域單欄 Active key、UserOwned／Audit、Primary ID／Name、RequiredLevel、四個 Delete=Restrict 關聯 gate 與 RowVersion／同交易形狀，經唯讀程式核對及定向 Release 合成測試 42／42 通過。首次編譯失敗未計成功。GS-D15 無權威 receipt 保存期／原事件重送上限，清理維持停用；未有 D365 新鮮發布讀回，故僅供離線續驗、不核准 schema 或正式 DI。外部雙模型審查未完成。
