@@ -1,8 +1,8 @@
 /*
 檔案整體說明
-目的與定位：F4跨產品排程服務、產品處理器及執行前重驗的公開契約，讓後續健康檢查與租戶清理只依賴中立純值。
-主要功能與流程：同一工作鍵覆寫未執行候選；週期使用明確IANA時區；取消阻擋舊generation。每次工作建立獨立DI scope並先重查租戶，再呼叫同名handler。
-使用邊界與維護：payload只能包含可重驗的有界JSON純值，不得放秘密、HttpContext或連線。handler必須以BusinessKey實作資料庫原子冪等；程序中斷後不明外部副作用不能由本介面宣稱恰好一次。
+目的與定位：F4跨產品排程服務、產品處理器及執行前重驗的公開契約，讓健康檢查與租戶清理只依賴中立純值。
+主要功能與流程：同一工作鍵覆寫未執行候選；週期使用明確IANA時區；取消阻擋舊generation。每次工作建立獨立DI scope，重查租戶後呼叫同名handler；需細分工作權限的產品可另實作具名執行驗證介面。
+使用邊界與維護：payload只能包含可重驗的有界JSON純值，不得放秘密、HttpContext或連線。具名驗證只借用當次JobKey及payload，不形成授權快取；handler仍須以BusinessKey實作資料庫原子冪等，程序中斷後不明外部副作用不能由本介面宣稱恰好一次。
 */
 namespace SpeechMessage.Scheduling;
 
@@ -31,4 +31,17 @@ public interface IScheduledJobScopeValidator
 {
     /// <summary>只在固定產品、組織與可執行租戶皆一致時回true；false跳過且不執行handler。</summary>
     Task<bool> CanExecuteAsync(JobScope scope, CancellationToken ct);
+}
+
+/// <summary>需要依固定工作種類與原始純值本文收斂例外範圍的產品驗證器。</summary>
+/// <remarks>一般排程器仍先執行產品、組織及租戶驗證；只有產品主動實作本介面時才收到完整工作識別。JobKey與本文僅存活於單次執行，不得快取成後續工作的授權。</remarks>
+public interface IScheduledJobExecutionScopeValidator : IScheduledJobScopeValidator
+{
+    /// <summary>以權威租戶scope、固定伺服器工作鍵及已持久化本文判斷該次工作是否可進入handler。</summary>
+    /// <param name="key">持久化工作原鍵，內含產品、固定handler名稱及穩定業務鍵。</param>
+    /// <param name="scope">由持久化紀錄讀回的產品、組織及可選租戶純值。</param>
+    /// <param name="payloadJson">已受共用排程器長度與深度限制的本文原文。</param>
+    /// <param name="ct">當次工作取消訊號；所有同步資料來源仍須在返回前排空。</param>
+    /// <returns>完整的工作身分與權威狀態符合產品政策時為true，預期拒絕時為false。</returns>
+    Task<bool> CanExecuteAsync(JobKey key, JobScope scope, string payloadJson, CancellationToken ct);
 }

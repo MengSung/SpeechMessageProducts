@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：F4產品執行前重驗的離線安全與生命週期測試，保護固定產品、權威組織與租戶即時狀態，禁止重用上次授權結果。
-主要功能與流程：真實validator及啟動守門借用Moq SDK／manager／lease；租戶旗標直接讀平台清單的choice選項建立SDK列，另以合成WhoAmI及生命週期metadata區分伺服器選項值與標籤。故障注入越界組織、停用／保留／結束、缺欄、未知或重複metadata、重複列、SDK及清理例外；結構缺損必須拋固定安全例外進既有重試告警，不能冒充租戶正常跳過。決定性斷言是拒絕結果、查詢次數、原始例外身分與fault→release順序。
+主要功能與流程：真實validator及啟動守門借用Moq SDK／manager／lease；租戶旗標直接讀平台清單的choice選項建立SDK列，合成WhoAmI及生命週期metadata涵蓋舊七值與已發布九值。故障注入越界組織、停用／保留／結束、錯誤工作鍵或本文、非測試租戶、缺欄、未知或重複metadata、重複列、SDK及清理例外；只允許固定清理工作通過保留狀態，且不放行已結束或帳務限制狀態。決定性斷言是授權結果、查詢次數、原始例外身分與fault→release順序。
 使用邊界與維護：所有GUID、生命週期數值及名稱只屬單案，不是正式schema。不讀User Secrets、不連D365、SQL或LINE。受控阻塞由測試finally解除並等待真實工作排空，訊號及CancellationTokenSource當案Dispose；fixture不擁有真實連線、timer或背景owner。並行測試每次Acquire建立獨立租約，確認不同租戶不共享查詢候選且active租約回零；不把離線證據冒稱實機驗收。
 */
 using Microsoft.Crm.Sdk.Messages;
@@ -124,6 +124,48 @@ public sealed class ScheduledJobScopeValidatorTests
 
         Assert.True(await f.Validator.CanExecuteAsync(f.Scope, CancellationToken.None));
         Assert.Equal(1, f.MetadataReads);
+        Assert.Equal(1, f.Released);
+        Assert.Equal(0, f.Active);
+    }
+
+    /// <summary>保留狀態只對測試租戶的具名清理鍵及同一原試用GUID本文放行；一般入口仍拒絕且每次重驗後租約歸零。</summary>
+    [Fact]
+    public async Task RetainedTenant_AllowsOnlyExactRetentionCleanupIdentity()
+    {
+        var f = new Fixture();
+        var trialId = Guid.NewGuid();
+        f.Row["new_lifecyclestatus"] = new OptionSetValue(ChoiceValue(5));
+        var key = new JobKey("GoodShepherd2", "trial-retention-cleanup", trialId.ToString("N"));
+        var payload = System.Text.Json.JsonSerializer.Serialize(trialId.ToString("D"));
+
+        Assert.False(await f.Validator.CanExecuteAsync(f.Scope, CancellationToken.None));
+        Assert.True(await f.Validator.CanExecuteAsync(key, f.Scope, payload, CancellationToken.None));
+        Assert.False(await f.Validator.CanExecuteAsync(
+            new JobKey(key.Product, "trial-menu-swap", key.BusinessKey), f.Scope, payload, CancellationToken.None));
+        Assert.False(await f.Validator.CanExecuteAsync(
+            new JobKey(key.Product, key.Name, Guid.NewGuid().ToString("N")), f.Scope, payload, CancellationToken.None));
+        Assert.False(await f.Validator.CanExecuteAsync(key, f.Scope, "{}", CancellationToken.None));
+        f.Row["new_istesttenant"] = new OptionSetValue(100000000);
+        Assert.False(await f.Validator.CanExecuteAsync(key, f.Scope, payload, CancellationToken.None));
+        Assert.Equal(6, f.Released);
+        Assert.Equal(0, f.Active);
+    }
+
+    /// <summary>已結束、欠費與暫停租戶即使帶清理工作鍵仍不執行，避免將九值支援擴大為終態或帳務權限。</summary>
+    /// <param name="index">合成生命週期metadata位置，5為保留、6為結束、7為欠費、8為暫停。</param>
+    [Theory]
+    [InlineData(6)]
+    [InlineData(7)]
+    [InlineData(8)]
+    public async Task RetentionCleanup_DoesNotAllowEndedOrBillingRestrictedTenant(int index)
+    {
+        var f = new Fixture();
+        var trialId = Guid.NewGuid();
+        f.Row["new_lifecyclestatus"] = new OptionSetValue(ChoiceValue(index));
+        var key = new JobKey("GoodShepherd2", "trial-retention-cleanup", trialId.ToString("N"));
+        var payload = System.Text.Json.JsonSerializer.Serialize(trialId.ToString("D"));
+
+        Assert.False(await f.Validator.CanExecuteAsync(key, f.Scope, payload, CancellationToken.None));
         Assert.Equal(1, f.Released);
         Assert.Equal(0, f.Active);
     }
@@ -483,7 +525,8 @@ public sealed class ScheduledJobScopeValidatorTests
         /// <summary>建立完整account；租戶旗標採平台choice值，生命週期來自本案合成metadata，兩者不能誤用bool或顯示順序。</summary>
         internal static Entity Account(Guid id) => new("account", id)
         {
-            ["new_istenant"] = new OptionSetValue(100000001), ["statecode"] = new OptionSetValue(0),
+            ["new_istenant"] = new OptionSetValue(100000001), ["new_istesttenant"] = new OptionSetValue(100000001),
+            ["statecode"] = new OptionSetValue(0),
             ["new_lifecyclestatus"] = new OptionSetValue(ChoiceValue(3))
         };
 

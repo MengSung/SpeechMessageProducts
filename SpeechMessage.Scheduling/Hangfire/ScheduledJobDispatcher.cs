@@ -154,7 +154,10 @@ public sealed class ScheduledJobDispatcher
             var state = services.GetRequiredService<ScheduledJobExecution>();
             state.IsExecuting = true;
             var validator = services.GetRequiredService<IScheduledJobScopeValidator>();
-            if (!await validator.CanExecuteAsync(jobScope, ct).ConfigureAwait(false)) result = (true, null);
+            var allowed = validator is IScheduledJobExecutionScopeValidator scopedValidator
+                ? await scopedValidator.CanExecuteAsync(key, jobScope, payload, ct).ConfigureAwait(false)
+                : await validator.CanExecuteAsync(jobScope, ct).ConfigureAwait(false);
+            if (!allowed) result = (true, null);
             else
             {
                 ct.ThrowIfCancellationRequested();
