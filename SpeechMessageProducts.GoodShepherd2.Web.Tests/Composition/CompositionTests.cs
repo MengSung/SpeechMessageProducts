@@ -30,6 +30,7 @@ using SpeechMessageProducts.GoodShepherd.Core.Onboarding;
 using SpeechMessageProducts.GoodShepherd2.Web.Composition;
 using SpeechMessageProducts.GoodShepherd2.Web.Courses;
 using SpeechMessageProducts.GoodShepherd2.Web.Members;
+using SpeechMessageProducts.GoodShepherd2.Web.Offering;
 using SpeechMessageProducts.GoodShepherd2.Web.Tests.TestSupport;
 using ToolUtilityNameSpace.Dataverse;
 using Xunit;
@@ -87,6 +88,7 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
         {
             Assert.IsType<D365CourseCatalogReader>(app.Services.GetRequiredService<ICourseCatalogReader>());
             Assert.IsType<D365CourseAdminStore>(app.Services.GetRequiredService<ICourseAdminStore>());
+            Assert.IsType<D365OfferingCategories>(app.Services.GetRequiredService<IOfferingCategories>());
             var enrollment = Assert.IsType<D365CourseEnrollmentStore>(app.Services.GetRequiredService<ICourseEnrollmentStore>());
             Assert.Same(enrollment, app.Services.GetRequiredService<ICoursePaymentStore>());
             Assert.Same(enrollment, app.Services.GetRequiredService<ICourseExpiryScopeReader>());
@@ -147,6 +149,8 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
                 scope.ServiceProvider.GetRequiredService<ICourseEnrollmentStore>());
             Assert.Same(enrollment, scope.ServiceProvider.GetRequiredService<ICoursePaymentStore>());
             Assert.IsType<D365AdminBindingStore>(scope.ServiceProvider.GetRequiredService<IAdminBindingStore>());
+            Assert.IsType<D365OfferingCategories>(scope.ServiceProvider.GetRequiredService<IOfferingCategories>());
+            Assert.IsType<D365OfferingCategories>(scope.ServiceProvider.GetRequiredService<IOfferingCategories>());
 
             var endpoint = Assert.Single(((IEndpointRouteBuilder)app).DataSources
                 .SelectMany(source => source.Endpoints).OfType<RouteEndpoint>()
@@ -169,6 +173,17 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
             await adminEndpoint.RequestDelegate!(adminContext);
             Assert.True(adminContext.Response.StatusCode is StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden,
                 $"The anonymous admin invite endpoint returned {adminContext.Response.StatusCode}, expected authorization rejection rather than 503.");
+
+            var offeringEndpoint = Assert.Single(((IEndpointRouteBuilder)app).DataSources
+                .SelectMany(source => source.Endpoints).OfType<RouteEndpoint>()
+                .Where(candidate => candidate.RoutePattern.RawText == "/api/offerings/categories"));
+            var offeringContext = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+            offeringContext.Request.Method = HttpMethods.Get;
+            offeringContext.Request.Path = "/api/offerings/categories";
+            offeringContext.Response.Body = new MemoryStream();
+            await offeringEndpoint.RequestDelegate!(offeringContext);
+            Assert.True(offeringContext.Response.StatusCode is StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden,
+                $"The anonymous offering categories endpoint returned {offeringContext.Response.StatusCode}, expected authorization rejection rather than 503.");
         }
         finally
         {

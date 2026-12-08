@@ -10,6 +10,10 @@
 
 G2-5 的 §8.4 查詢結果契約沒有幣別欄位。`CourseOriginalPaymentQuery` 曾在 `Verified=true` 且狀態為 `1C400` 時自行輸出 `Currency="TWD"`，使回應型別沒有提供的證據被升級為成功。已修正為保留已驗證狀態但回傳 `Currency=null` 與 `Outcome=Unknown`。`CourseOriginalPaymentQueryTests` Release 定向 3／3 通過，`git diff --check` 通過。未連銀行、未查未知原單、未建立沙箱單，未執行外部審查。外部雙模型審查因供應商額度不足未完成。
 
+## 2026-12-08 21:44 G2-6 本機檢查
+
+新增只讀 `D365OfferingCategories`，限 goodshepherd20／已核驗測試教會 Contact，按既有 `new_offeringcategory.new_accountid` Lookup 查詢。SDK 合成測試驗同名異 ID 保留、重複 ID 拒絕整頁、跨教會 Contact 不發類別查詢及 lease 確定釋放。真實 `Program.BuildApplication` Host 的 DI 解析通過，匿名類別路由回 F6 401／403。G2-6 定向／組合 5／5、完整 Web.Tests Release 2,337／2,337、文件守門 3,254 檔零失敗、C# 位元組格式與 `git diff --check` 通過。沒有連 D365、LINE、銀行或執行付款／核銷。CR-A-010 的原單寫入及 F8 同交易依賴仍缺線 C 已發布讀回。外部雙模型審查因供應商額度不足未完成。
+
 ## G2-5 本地檢查
 
 - 整合分支遠端已查核至 `3c38d05ad`，線 A 工作樹為 `gs2/lane-a`，G2-5 尚在進行中。
