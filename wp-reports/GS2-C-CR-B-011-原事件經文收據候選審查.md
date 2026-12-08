@@ -87,3 +87,13 @@ GS-D15 仍待決定，沒有權威收據保存期限或來源重送上限。線 
 metadata gate 仍只對 `new_verseid` 核 `RequiredLevel.None`，未對其餘必填欄位驗 RequiredLevel，亦未核 `PrimaryNameAttribute`；現有負向測試只注入部分 Owner／Audit／key／選項差異，未覆蓋這兩種 gate 缺口。CR-B-011 仍未逐欄列出完整 requiredness，receipt `new_name` 雖在 adapter 以 OperationId 衍生，變更單未明定該來源及穩定格式；Account／Contact Lookup 刪除或合併的 cascade 契約亦未定義。請補明並加入 fail-closed 負向測試。OperationId 使用 `DeterministicGuid.Create("Gs2.CheckIn.VerseReply.v2", organizationId, channelId, webhookEventId)`，為固定組織、原 Channel 與原 EventId 的穩定識別，但不含教會。收據 Active key 仍含 tenant，故必須另外解決跨教會原事件定位，不能以此衍生鍵代替。
 
 GS-D15 沒有原 Webhook 收據權威保存期間或來源重送上限，線 C 不設定 TTL、不核准排程或清理，收據清理維持停用。線 B 工作樹有未提交變更，本次未修改其檔案；未產生 schema plan、未連線或寫入 D365。正式 DI／LiveGS2 維持關閉。外部雙模型審查因供應商額度不足未完成，未標記通過。
+
+## 2026-12-09 01:03 線 B 全域原事件鍵修正複核
+
+線 B 00:48 修正後，`new_gs2versereceipt` 的暫定 Active key 改為單欄 `(new_operationid)`，`ReadReceipt` 只按全組織唯一 OperationId 查詢，再逐項驗證保存的 tenant、Contact、Channel、狀態及經文；scope 不符即拒絕。原跨教會重播案例現在可讀到原教會收據並在交易前 fail closed。定向 `dotnet test SpeechMessageProducts.GoodShepherd2.Web.Tests.csproj --no-restore --filter FullyQualifiedName~VerseReply` 為 29／29 通過；較窄的 `FullyQualifiedName~Daily.D365VerseReply` 為 15／15 通過。這些是線 B 離線合成測試，不是 D365 發布讀回。
+
+全組織單欄鍵的欄型可行性已核對。Microsoft Dynamics 365 Customer Engagement on-premises 9.1 文件列 `StringAttributeMetadata`（單行文字）為有效 Alternate Key 欄型，並限制每鍵 900 bytes、16 欄。候選 `new_operationid` 為必填 `String(36)`，只存 canonical GUID D 格式，單欄且不含文件列出的特殊字元，因此在平台限制內可作唯一鍵。此僅確認候選形狀可行，仍需以部署工具及新鮮已發布 metadata 確認 key 存在且索引狀態為 Active。
+
+RequiredLevel gate 現已涵蓋候選必填欄及 PrimaryNameAttribute `new_name`。負向測試包含兩實體 PrimaryName、history `new_name`、receipt `new_operationid` 及選填 `new_verseid` 的 RequiredLevel 差異；尚未逐項注入 `new_tenantid`、`new_contactid`、`new_recentverseids`、`new_channelid`、`new_selectionstatus`、`new_selectedon` 的錯誤 RequiredLevel。程式均使用共同 `IsRequired` 守門，但建議補齊逐欄 metadata 突變測試以防日後欄位各自偏離。
+
+尚未補入 CR-B-011 的兩項持久契約是 receipt `new_name` 的穩定來源／格式（現 adapter 使用 `Gs2VerseReceipt:{OperationId:N}`），以及 Account／Contact 刪除或合併時的 relationship cascade 行為。GS-D15 原事件 receipt 權威保存期限與來源重送上限仍未核定；線 C 不設定 TTL、不授權清理，清理保持停用。故本次只條件式確認全域唯一字串鍵與程式 gate 候選，不批准 D365 結構，不產生 schema plan、不連線或寫入 D365，也不開啟正式 DI／LiveGS2。外部雙模型審查因供應商額度不足未完成。
