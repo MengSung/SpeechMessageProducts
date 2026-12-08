@@ -14,6 +14,10 @@ G2-5 的 §8.4 查詢結果契約沒有幣別欄位。`CourseOriginalPaymentQuer
 
 新增只讀 `D365OfferingCategories`，限 goodshepherd20／已核驗測試教會 Contact，按既有 `new_offeringcategory.new_accountid` Lookup 查詢。SDK 合成測試驗同名異 ID 保留、重複 ID 拒絕整頁、跨教會 Contact 不發類別查詢及 lease 確定釋放。真實 `Program.BuildApplication` Host 的 DI 解析通過，匿名類別路由回 F6 401／403。G2-6 定向／組合 5／5、完整 Web.Tests Release 2,337／2,337、文件守門 3,254 檔零失敗、C# 位元組格式與 `git diff --check` 通過。沒有連 D365、LINE、銀行或執行付款／核銷。CR-A-010 的原單寫入及 F8 同交易依賴仍缺線 C 已發布讀回。外部雙模型審查因供應商額度不足未完成。
 
+## 2026-12-08 21:51 G1-5／G3-2 離線複驗
+
+G1-5 的 `D365AdminBindingStoreTests` 精確類別 Release 8／8 通過。另一次較寬的 filter 意外包含 LiveGS2 `AdminBinding_D365Readback`，該案例因缺少 coordinated round 輸入於連線前失敗，未取 lease、未連 D365；改用明確離線類別後通過。G3-2 `D365VenueBookingStoreTests` Release 3／3 通過，仍只證候選 request shape。沒有執行外部模型審查，外部雙模型審查因供應商額度不足未完成。
+
 ## G2-5 本地檢查
 
 - 整合分支遠端已查核至 `3c38d05ad`，線 A 工作樹為 `gs2/lane-a`，G2-5 尚在進行中。
