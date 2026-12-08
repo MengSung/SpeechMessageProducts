@@ -21,9 +21,9 @@ public sealed class CourseOriginalPaymentQueryTests
 {
     private const string Profile = "JesusTest";
 
-    /// <summary>只有已驗證原單且銀行明確回傳完整成功狀態才能交付 TWD 成功證據。</summary>
+    /// <summary>保護 CX-004 幣別契約：即使原單查詢已驗簽且狀態為已請款，回應型別沒有幣別時仍只能交付未知證據。</summary>
     [Fact]
-    public async Task VerifiedOriginalOrder_ReturnsExplicitCurrencyEvidence()
+    public async Task VerifiedOriginalOrderWithoutCurrencyField_RemainsUnknown()
     {
         var gateway = new Mock<IPaymentMerchantOrderQueryGateway>(MockBehavior.Strict);
         var order = Guid.NewGuid().ToString("N");
@@ -35,9 +35,9 @@ public sealed class CourseOriginalPaymentQueryTests
         var evidence = await new CourseOriginalPaymentQuery(gateway.Object, Profile)
             .ReadAsync(order, 125, CancellationToken.None);
 
-        Assert.Equal("TWD", evidence!.Currency);
+        Assert.Null(evidence!.Currency);
         Assert.True(evidence.Authenticated);
-        Assert.Equal(CoursePaymentOutcome.Confirmed, evidence.Outcome);
+        Assert.Equal(CoursePaymentOutcome.Unknown, evidence.Outcome);
         Assert.False(evidence.KnownRejection);
         gateway.VerifyAll();
     }

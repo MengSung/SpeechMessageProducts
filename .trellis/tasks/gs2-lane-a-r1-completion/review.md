@@ -6,6 +6,10 @@
 
 外部雙模型審查因供應商額度不足未完成。此任務依使用者指示暫停 Gemini、Claude 及外部模型審查流程；不得標記為雙模型通過或最終交付驗收完成。
 
+## 2026-12-08 21:20 本機付款分類複核
+
+G2-5 的 §8.4 查詢結果契約沒有幣別欄位。`CourseOriginalPaymentQuery` 曾在 `Verified=true` 且狀態為 `1C400` 時自行輸出 `Currency="TWD"`，使回應型別沒有提供的證據被升級為成功。已修正為保留已驗證狀態但回傳 `Currency=null` 與 `Outcome=Unknown`。`CourseOriginalPaymentQueryTests` Release 定向 3／3 通過，`git diff --check` 通過。未連銀行、未查未知原單、未建立沙箱單，未執行外部審查。外部雙模型審查因供應商額度不足未完成。
+
 ## G2-5 本地檢查
 
 - 整合分支遠端已查核至 `3c38d05ad`，線 A 工作樹為 `gs2/lane-a`，G2-5 尚在進行中。
