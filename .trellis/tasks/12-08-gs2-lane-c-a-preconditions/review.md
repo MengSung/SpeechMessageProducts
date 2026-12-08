@@ -51,3 +51,4 @@
 線 C 核對封存 metadata SHA-256 `A5474AA08C53B30DF95AB4756D40491F81345C74C51D0F311F0CF5746DC2B568`、Core Store 介面及部署器來源。資料列為 OrganizationOwned、Audit=true、optimistic concurrency=true，Active key 欄序按封存 metadata 保留 `(new_periodkey,new_tenantid)`。候選三欄可空且舊資料不回填，Revision 寫入需限於 `1..Int64.MaxValue`；未知提交按同一 Primary ID 完整讀回。現行部署工具不支援 phase 12 既有表新增欄位或自訂 BigInt，未產生 plan、未連線／寫入 D365，正式 writer 維持關閉。文件檢查與編碼檢查通過，本次沒有執行產品測試。
 
 外部雙模型審查因供應商額度不足未完成，且依使用者指示維持暫停。此本地檢查不是已通過外部審查或 D365 發布讀回。
+2026-12-08 23:30 Asia/Taipei (UTC+08:00) 補核：本地 phase 12 schema 的 `new_ak_billingperiod` 順序 `(new_tenantid,new_periodkey)` 與封存 metadata 的 `(new_periodkey,new_tenantid)` 不同。尚無新鮮匯出判定差異來源；本地審查維持只讀，沒有按任一順序重建 key 或假定 D365 已變更。

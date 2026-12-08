@@ -27,3 +27,7 @@ CR-B-013 的 `new_invoicesellerid` String(36)、`new_invoiceledgerid` String(36)
 3. E0／測試字軌、正式 Outbox 及財政部測試端點仍依原工作包條件處理，CR-B-013 不替代其權威來源與放行條件。
 
 外部雙模型審查因供應商額度不足未完成，且依使用者指示維持暫停；本回執是本地離線核對，不是外部審查通過，也不是實機結構讀回。
+
+## 2026-12-08 23:30 欄序差異補核
+
+對照本地 `d365/schema/platform/gs2-g4-billing.schema.json` 後，發現該版定義的 `new_ak_billingperiod` attributes 順序為 `new_tenantid`、`new_periodkey`，但封存 goodshepherd20 metadata 的 Active key 順序為 `new_periodkey`、`new_tenantid`。兩者是相同 key logical name 與欄位集合，但本輪沒有新鮮匯出，無法判定差異源自既有部署差異或 metadata 序列化慣例。CR-B-013 不新增或重建此 key；後續若需產生候選 plan，必須先用當次新鮮匯出確認已發布 key，並原樣保留，不得依本地 schema 陣列重排既有 key。
