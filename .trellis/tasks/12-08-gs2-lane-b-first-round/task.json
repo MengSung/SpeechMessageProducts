@@ -5,8 +5,8 @@
   "complexity": "L",
   "risk": "medium",
   "domain": "backend",
-  "currentPhase": "implementation",
-  "nextAction": "重跑完整 Release 守門並依 05 核對 12 個工作包的報告、90、線 B 進度與第二輪待補清冊，然後持鎖重基、推送及讀回遠端",
+  "currentPhase": "review",
+  "nextAction": "完成 90、線 B 進度、第二輪待補與 lane-B 狀態核對；取得 gs2-merge.lock 後提交、整合推送並讀回遠端 SHA。",
   "createdAt": "2026-12-08T09:30:00+08:00",
   "branch": "gs2/lane-b"
 }
