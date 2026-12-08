@@ -55,3 +55,17 @@ GS-D15 仍待決定，沒有權威收據保存期限或來源重送上限。線 
 仍待補強或提供證據的事項：`NoVerseAvailable` 必須明確要求 `new_verseid=null`，`Selected` 必須為非 null，且讀回僅可由原 Active receipt 狀態判定，不能把漏欄或未知提交當成無經文；固定組織＋Channel＋WebhookEventId 到 canonical GUID 的無歧義、可重現編碼／衍生方式尚未寫明；兩實體全部欄位 requiredness、Primary ID logical name 與 receipt `new_name` 來源尚未完整列出；Account／Contact Lookup 刪除與合併的 cascade 行為仍未定義。線 B 通知提及 `D365VerseReplySource` strict metadata gate 與合成 SDK 測試，但該來源及測試結果不在本線工作樹，本回執未能獨立驗證，尚需提供檔案／提交及逐項 TRX 或測試摘要。
 
 線 C 對暫定 Choice 值、欄位形狀及 key 順序作條件式結構核對，同意繼續離線矩陣；此非 D365 schema 核准、正式 DI 放行或部署授權。GS-D15 仍待決定，權威收據保存期與清理授權未提供，清理維持停用。未連線或寫入 D365，未執行 LINE／LiveGS2。
+
+## 2026-12-09 00:02 線 B adapter 與測試補核
+
+唯讀檢視線 B 工作樹 `gs2-lane-b` 的 `D365VerseReplySchemaCapability.cs`、`D365VerseReplySource.cs`、`VerseReplyPersistenceProtocol.cs` 及其 CR-B-011 合成測試。離線候選的結構方向如下，均不是已發布 D365 讀回：
+
+- `new_gs2versehistory` 使用 Primary ID `new_gs2versehistoryid`、`UserOwned`、`Audit=true`、`versionnumber` 與啟用的 optimistic concurrency。欄位候選為 `new_name` String(100)、`new_tenantid` Lookup(account)、`new_contactid` Lookup(contact)、`new_recentverseids` Memo(4000)。Active key 欄序為 `(new_tenantid,new_contactid)`。
+- `new_gs2versereceipt` 使用 Primary ID `new_gs2versereceiptid`、`UserOwned`、`Audit=true`、`versionnumber` 與啟用的 optimistic concurrency。欄位候選為 `new_name` String(100)、`new_tenantid` Lookup(account)、`new_contactid` Lookup(contact)、`new_channelid` Lookup(new_linechannel)、`new_operationid` String(36)、`new_selectionstatus` Choice（100000000 Selected、100000001 NoVerseAvailable）、選填 `new_verseid` Lookup(new_verse)、`new_selectedon` UserLocal／DateAndTime。Active key 欄序為 `(new_tenantid,new_operationid)`。
+- adapter 對兩表檢查 Primary ID、UserOwned、Audit=true、BigInt `versionnumber`、optimistic concurrency 及兩把 key 的唯一名稱、Active 狀態與欄序。既有 history 使用 RowVersion 和 `IfRowVersionMatches` 更新；首次 history Create（若需要）及 receipt Create 放在單一 `ExecuteTransactionRequest`，競爭或結果不明後沿原 OperationId 查回。測試源碼有核對該 request shape、NoVerseAvailable 的 null verse 收據及重播；這些是合成 SDK 測試，不是 D365 實機結果。
+
+發現 metadata gate 尚未驗證全部必要欄位的 `RequiredLevel`，也沒有核對 `PrimaryNameAttribute`。目前 `RequireString`／`RequireLookup` 只核型別、長度或 target；`new_recentverseids`、`new_name`、`new_channelid`、`new_selectionstatus`、`new_selectedon` 等必要性不符時仍可能使 gate 回報 Ready。線 B 應將 requiredness 與 Primary Name logical name 納入 strict gate，並以合成錯誤 metadata 測試證明 fail closed。此缺口不改變上述欄型候選，但在修正及測試前，metadata gate 不足以作為完整 schema acceptance。
+
+收據保存期限仍無權威值。Active 90 的 GS-D15「資料保留表」為待決定，01B G2-1 僅規定最近十節，未規定原 Webhook 收據期限或來源重送上限。Audit log 期限、邀請期限或自行設定 TTL 都不能代替該決定。因此不核定期限、清理排程或刪除授權，收據清理保持停用，亦不因未定期限而阻止線 B 繼續離線 SDK 矩陣。正式欄鍵驗收仍需新鮮已發布 metadata 讀回及 GS-D15 權威決定。
+
+本次僅唯讀檢視線 B 工作樹與計畫文件，未修改線 B 檔案，未產生 schema plan，未連線或寫入 D365；外部雙模型審查因供應商額度不足未完成。
