@@ -111,3 +111,11 @@ RequiredLevel gate 現已涵蓋候選必填欄及 PrimaryNameAttribute `new_name
 既有 history 以系統 RowVersion 和 `IfRowVersionMatches` 更新，首次 history Create 或 CAS Update 與 receipt Create 放在同一 `ExecuteTransactionRequest`。測試定義也涵蓋 no-verse 終態收據及跨教會重送拒絕。Schema gate 對四個 Account／Contact relationship 都要求 Delete=Restrict，負向測試各注入 Cascade 漂移；必填欄位 RequiredLevel 與 PrimaryName 的負向項目已列入測試矩陣。線 C 首次定向執行曾在測試檔兩個 `Relationship` helper 呼叫編譯失敗，測試檔隨後更新，再執行 `dotnet test .\\SpeechMessageProducts.GoodShepherd2.Web.Tests\\SpeechMessageProducts.GoodShepherd2.Web.Tests.csproj --no-restore -c Release --filter FullyQualifiedName~VerseReply` 得 42／42 通過、0 失敗、0 略過。保存輸出於 `C:/ProgramData/SpeechMessage/evidence/gs2/G2-1/cr-b-011-lane-c-review-20261209-0133/dotnet-test.log`，SHA-256 `A4C3F699B886D6955915A63AEDDCD3002A7A6105364F220A9085ECA8A039940F`。所有結果均為離線合成候選驗證。
 
 GS-D15「資料保留表」仍為待決定，沒有原 Webhook receipt 的權威保存期限或來源重送上限。線 C 不推定 TTL、不核准清理排程或刪除；清理保持停用。結論為欄鍵與交易候選可繼續離線驗證，並非 D365 schema 核准、正式 DI 註冊或部署放行。未產生 schema plan、未連線或寫入 D365、未修改線 B 工作樹。外部雙模型審查因供應商額度不足未完成，維持未完成。
+
+## 2026-12-09 02:14 線 B CR-B-011 再核
+
+重新唯讀核對 `gs2-lane-b` 現有候選檔與測試，並執行 `dotnet test SpeechMessageProducts.GoodShepherd2.Web.Tests/SpeechMessageProducts.GoodShepherd2.Web.Tests.csproj --no-restore -c Release --filter FullyQualifiedName~VerseReply`，42／42 通過、0 失敗、0 略過。history 欄型為 `new_name` String(100)、`new_tenantid` Account Lookup、`new_contactid` Contact Lookup、`new_recentverseids` Memo(4000)，history 與 receipt 皆為 UserOwned、Audit=true，Primary ID／Primary Name、BigInt `versionnumber` 與 optimistic concurrency 均由 strict metadata gate 核對。history Active key 欄序為 `(new_tenantid,new_contactid)`；receipt Active key 欄序為全組織唯一 `(new_operationid)`。receipt 其餘候選欄位及 `new_selectedon` UserLocal／DateAndTime、Selected／NoVerseAvailable 終態與選填 `new_verseid` 亦由 gate 核對。
+
+adapter 以系統 RowVersion 和 `IfRowVersionMatches` 更新既有 history，首次 history Create 或 CAS Update 與原事件 receipt Create 位於同一 `ExecuteTransactionRequest`。receipt 依全組織唯一原 OperationId 讀回，再核對 tenant、Contact、Channel、狀態及經文；跨 scope 不符拒絕。候選 metadata gate 對四個 Account／Contact 關聯要求 Delete=Restrict，測試注入四種級聯差異並驗證 fail closed。以上均為線 B 未提交候選的離線核對與合成測試，不代表 goodshepherd20 已發布 metadata 讀回或 schema 核准。
+
+計畫 `90_工作包清冊.md` 的 GS-D15 仍為「待決定」，01B G2-1 亦未提供 Webhook 原事件 receipt 的保留期限或來源重送上限。故無可引用的權威期限或清理授權；receipt 清理保持停用，不推定 TTL，不排清理工作。正式 DI／LiveGS2、D365 plan／apply 仍未放行。外部雙模型審查因供應商額度不足未完成，未標示通過。

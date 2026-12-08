@@ -71,3 +71,5 @@ G2-6 仍在線 A 整合窗口。正式模擬回合從該包推送後的整合版
 2026-12-08 03:45 Asia/Taipei (UTC+08:00)｜整合程式 3ff22693e、報告提交 9c133d048。Web 7／7。覆蓋原出席及週報、三次缺席到原關懷結案、本人同意的生日祝福、課程三席及奉獻入口。當輪真 T01、票證及物件清冊列原實機待補。 [同版具名回執](<C:/ProgramData/SpeechMessage/evidence/gs2/M2/lane-c-recovery-set-20261208/m6-m2-m5-same-version-20261208-034442/readback.json>)（SHA-256 2B20E165311D472BE6C895EF253E295606963EA5DD178483CBA6B06F906F821D）。
 
 2026-12-08 10:35 Asia/Taipei (UTC+08:00)｜線 C 在目前整合候選重跑 M3 離線彩排入口，Web 2／2、零失敗及略過。TRX SHA-256 AC9C55E09A021D796EE40CD1DF5CFADB41D1B5FDE865459309DE33EE7AA579D5，回執目錄 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/m2-m5-simulated-rehearsal/20261208-103345。手機、真 T01 及同輪權威清場仍列第二輪。
+
+2026-12-09 01:54 Asia/Taipei (UTC+08:00)｜依 02 §4 篩選守門 3／3 通過後，在線 C `gs2/lane-c` HEAD `4728692febda5e6a8d87879cc921db9eb9057bf4` 重跑 M3-Web-CareAndCourse，2／2、零失敗、零略過。M2–M5 同輪摘要 SHA-256 `6B80F49665F1423CC15CD302BF3067AA01C83CCAA8FF2666CD955C4433D2F567`，位於 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/m2-m5-simulated-rehearsal/lane-c-20261209/20261209-015426/summary.md`。結果只屬離線模擬；手機、真 T01 與權威資料及資源清場仍依第二輪清冊。
