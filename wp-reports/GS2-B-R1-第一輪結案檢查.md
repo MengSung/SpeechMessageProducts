@@ -4,7 +4,7 @@
 
 ## 完整 Release 守門
 
-2026-12-08 09:58 Asia/Taipei (UTC+08:00)｜在 `EInvoice_LaneB_Test` 與 13 份已核對雜湊的本機唯讀證據下，以 05 §2 核定篩選執行方案 Release。32 份 TRX 共 15,978／15,978 通過，失敗、錯誤、中止、略過及未執行均為 0，結束碼 0。兩個 Windows 匯出讀鎖回歸案例均通過；另檢視 981 個名稱涉及隔離、生命週期、排空與資源的測試結果，全部通過。LocalDB 執行完成後為 Stopped。完整結果位於 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-b-release-rerun-20261208-0955/`，摘要 SHA-256 `D7915B7042C1F808F7797577AC92E76742F73E1BE98952513B019C7A698AA156`，測試日誌 SHA-256 `3DAA465ADD9B372713C45CCC10C5CF5B78DABA92CD1812B7517FB5D8CBE7D368`。
+2026-12-08 09:58 Asia/Taipei (UTC+08:00)｜在 `EInvoice_LaneB_Test` 與 13 份已核對雜湊的本機唯讀證據下，以 05 §2 核定篩選執行方案 Release。32 份 TRX 共 15,978／15,978 通過，失敗、錯誤、中止、略過及未執行均為 0，結束碼 0。兩個 Windows 匯出讀鎖回歸案例均通過；另檢視 981 個名稱涉及隔離、生命週期、排空與資源的測試結果，全部通過。LocalDB 執行完成後為 Stopped。完整結果位於 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-b-release-rerun-20261208-0955/`，摘要 SHA-256 `D7915B7042C1F808F7797577AC92E76742F73E1BE98952513B019C7A698AA156`，測試日誌 SHA-256 `3DAA465ADD9B372713C45CCC10C5CF5B78DABA92CD1812B7517FB5D8CBE7D368`。13 份離線輸入清冊 `C:/ProgramData/SpeechMessage/evidence/gs2/M2/lane-c-recovery-set-20261208/m2-occupancy-gate-b18d4ad04/offline-inputs.json` SHA-256 `F162118C5C9C89CB2BC5804BD538A83D9401476ED310FB7972E02CF9EAECD8F0`。
 
 ## 必要已發布結構讀回
 
