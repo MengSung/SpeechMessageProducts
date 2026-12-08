@@ -100,3 +100,5 @@
 - 線 B 將收據鍵改為單欄全組織唯一 `new_operationid`，並改為全域按原 OperationId 讀回、再比對 tenant／Contact／Channel。Dataverse 9.1 on-premises 文件允許單行文字作 Alternate Key，900 bytes、16 欄上限；`String(36)` canonical GUID 候選符合形狀。此為離線候選，不是已發布結構。
 - 線 B `FullyQualifiedName~VerseReply` 定向測試 29／29 通過；較窄 `FullyQualifiedName~Daily.D365VerseReply` 15／15 通過，包含原跨教會重播 fail-closed 案例。RequiredLevel 負向案例尚未逐項覆蓋所有必填欄位。
 - CR-B-011 仍缺 receipt `new_name` 穩定來源／格式與 Account／Contact relationship cascade 契約。GS-D15 保存期限、重送上限未核定，清理停用。沒有新鮮已發布 metadata，故不批准 schema／正式 DI／LiveGS2。外部雙模型審查因供應商額度不足未完成。
+
+- 2026-12-09 01:15 Asia/Taipei (UTC+08:00)｜線 B 工作樹檔案說明檢查 3,274 檔、零失敗。CR-B-011 三個 adapter／協議檔及三個測試檔均 UTF-8 無 BOM、CRLF、末尾 CRLF。此為文件與編碼檢查，不是 D365 發布或外部審查結果。
