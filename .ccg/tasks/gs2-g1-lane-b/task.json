@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "第一輪補完續作：先推進 G1-7 可離線部分並保留原 F9 同案決定／綁定／稽核交易缺口；接續完成 G2-1、G2-3、G2-4、G3-1、G3-3、G4-5、G5-4 的產品層與 AddLaneB 組合驗收。缺發布欄鍵只列待線 C，不宣稱 LiveGS2。",
+  "nextAction": "G1-7：補完正式用途 owner 與 F9 原決定／Contact 綁定／唯一稽核／草稿終態同交易，欄鍵或共用接點不足時維持 fail closed；已新增並通過 AddLaneB 處理器實際解析定向測試 4/4。完成 G1-7 可離線部分後續 G2-1，再逐包完成資料層與 AddLaneB 組合驗收。外部雙模型審查依使用者指示暫停並記為未完成。",
   "createdAt": "2026-12-04T01:39:09+08:00",
   "branch": "gs2/lane-b",
   "trellisTask": ".trellis/tasks/12-04-12-04-gs2-g1-lane-b",

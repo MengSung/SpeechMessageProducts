@@ -20,6 +20,12 @@
 
 2026-12-06 14:55 Asia/Taipei (UTC+08:00)｜CX-024 首次定位的 Release 定向 89／89，含同 Channel 雙教會、故障標記後歸還及取消不借租約。檔案文件 2,854 檔及兩個變更 C# 位元組通過。正式持久交易及跨程序唯一性未驗。外部雙模型審查因供應商額度不足未完成。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-7/r1-invite-origin-20261206/origin-green.trx。
 
+## 2026-12-08 21:46 Asia/Taipei (UTC+08:00) 第一輪補完續驗
+
+外部雙模型審查因供應商額度不足未完成，不得標記為已通過；依使用者指示僅執行本地檢查。
+
+本地複核確認 G1-7 邀請入口仍依完整用途處理器與權威服務條件註冊。補充 AddLaneB 組合測試，在核准依賴完整的合成服務範圍內實際解析 `InviteRedeemTextHandler`，缺任一必要依賴時仍不註冊；Release 定向 4／4 通過。此結果只驗 Host DI 解析，不證明正式用途交易、F9 同案決定／綁定／稽核／草稿終態原子性或 LiveGS2。驗證回合於 2026-12-08 21:46 Asia/Taipei (UTC+08:00) 執行，TRX 匯出仍待本輪完整驗證。
+
 2026-12-06 15:16 Asia/Taipei (UTC+08:00)｜44a7bcb5b 疊合 c9f99157e 與 G1-9 原 Channel 唯讀候選，在整合 625db8770 上串行 Release 全方案 32 組 14,073／14,073，零失敗。13:16 的 Windows 匯出讀鎖案例與持續讀鎖回歸均通過。G2-1 疊合候選 fa34f64d6 另待複驗。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-9/r1-cx026-combined-20261206/summary.json，SHA-256 2F049BFCC2C270BE88FC1FD958C0DFC12EC8C7BD36CE9F5ED5D9B10581079887。
 
 2026-12-06 16:51 Asia/Taipei (UTC+08:00)｜e95209b7a 串行 Release 全方案 32 組 14,129／14,129。另以同版執行 Gs2Sql 22／22，零失敗、零略過。13:16 的 Windows 匯出讀鎖及持續讀鎖案例均通過。檔案說明 2,907、編碼 71、進度頁 28、方案清單均通過。測試回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-G2/r1-final-integrated-20261206/summary.json，SHA-256 8AE5AAD1CA456017C4EEF32C9B5265B8C22A8271AC5B325AE880D22E6436F2C5。

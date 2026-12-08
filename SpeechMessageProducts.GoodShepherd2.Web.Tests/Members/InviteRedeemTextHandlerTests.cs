@@ -176,6 +176,14 @@ public sealed class InviteRedeemTextHandlerTests
             descriptor.ServiceType == typeof(IChurchMessageHandler) &&
             descriptor.ImplementationType == typeof(InviteRedeemTextHandler) &&
             descriptor.Lifetime == ServiceLifetime.Scoped));
+
+        if (hasAuthority && hasStore)
+        {
+            using var provider = builder.Services.BuildServiceProvider(validateScopes: true);
+            using var scope = provider.CreateScope();
+            Assert.IsType<InviteRedeemTextHandler>(scope.ServiceProvider.GetServices<IChurchMessageHandler>()
+                .Single(handler => handler.GetType() == typeof(InviteRedeemTextHandler)));
+        }
     }
 
     /// <summary>只在固定 goodshepherd20 Host 註冊可解析的 D365 Channel resolver，錯誤組織不得取得入口。</summary>
