@@ -7,7 +7,7 @@
 window.GS2_PROGRESS = window.GS2_PROGRESS || {};
 window.GS2_PROGRESS.A = {
   lane: 'A',
-  lastUpdated: '2026-12-08T18:17:00+08:00',
+  lastUpdated: '2026-12-08T18:25:00+08:00',
   packages: {
     '開工': { status: '完成（自動測試通過）', started: '補記 2026-12-04 23:15 Asia/Taipei (UTC+08:00)（原開工時間未記錄）', finished: '補記 2026-12-04 23:15 Asia/Taipei (UTC+08:00)（原完成時間未記錄）', commit: '25aa562383fec1905d50cb86094c66ecf8cc5874', pending: '', report: '' },
     'G1-0a': { status: '完成（測試環境實機）', started: '2026-12-03 19:09 Asia/Taipei (UTC+08:00)', finished: '2026-12-04 00:34 Asia/Taipei (UTC+08:00)', commit: 'd0b86159174ee8c5f0301321c2252902a9651fda', pending: '', report: 'wp-reports/GS2-G1-0a-回報.md' },
@@ -15,7 +15,7 @@ window.GS2_PROGRESS.A = {
     'G1-2': { status: '自動測試通過（實機待補）', started: '補記 2026-12-05 09:32 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '2026-12-06 14:02 Asia/Taipei (UTC+08:00)', commit: '7de3e850ad26b50568afe3441158166cc4af2770', pending: '2026-12-06 14:02 Asia/Taipei (UTC+08:00)｜第一輪自動閘門通過。實機待補：原 T00 受權審核 Host、正式簽章與推播讀回，F12 受限父 Action 與當輪權威確認／清理另依線 C 交接（第二輪）。未取得外部審查（第二輪補）。見 R2-A-003、011、012。', report: 'wp-reports/GS2-G1-2-審核與核驗.md' },
     'G1-3': { status: '自動測試通過（實機待補）', started: '2026-12-05 09:36 Asia/Taipei (UTC+08:00)', finished: '2026-12-06 14:23 Asia/Taipei (UTC+08:00)', commit: '0f31d40ddc4de9a1cf3f13aaf542386582a0d898', pending: '2026-12-06 14:23 Asia/Taipei (UTC+08:00)｜第一輪自動閘門通過。實機待補：永豐書面幣別及成功、拒絕、取消、配發；試用設定測試站讀回、IIS 兩 worker、CX-016 續配、CX-012 第二期、M2 手機（第二輪）。未取得外部審查（第二輪補）。見 R2-A-004～007、011～015。', report: 'wp-reports/GS2-G1-3-啟用與綁卡.md' },
     'G1-5': { status: '自動測試通過（實機待補）', started: '補記 2026-12-05 10:04 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '2026-12-06 15:25 Asia/Taipei (UTC+08:00)', commit: 'bce46d7786904fdcf7dde58efbf46128a511c912', pending: '2026-12-06 15:25 Asia/Taipei (UTC+08:00)｜第一輪自動閘門通過。Release 建置 0 錯誤，完整方案 32 組 13,688 項通過，兩個核定 LocalDB 零殘留；CX-026 四欄一鍵已發布讀回。正式兌換同交易、有效 F8、T00、T01 QR、手機及外審列第二輪 R2-A-008～012、016。', report: 'wp-reports/GS2-G1-5-管理員加入Channel.md' },
-    'G2-5': { status: '自動測試通過（實機待補）', started: '2026-12-06 14:16 Asia/Taipei (UTC+08:00)', finished: '2026-12-08 18:17 Asia/Taipei (UTC+08:00)', commit: 'e75a93e97', pending: '2026-12-08 18:17 Asia/Taipei (UTC+08:00)｜資料端候選已提交，待合併；Release Web.Tests 2,301／2,301、Core 付款／報名 net10.0 與 net48 各 11／11。完整 Program.BuildApplication 組合解析及課程匿名路由 401／403、不回 503。LiveGS2 等線 C CR-A-013 發布讀回後執行；F12 測試教會、明示幣別、手機與外審見 R2-A-017～020。', report: 'wp-reports/GS2-G2-5-課程管理與報名.md' },
+    'G2-5': { status: '自動測試通過（實機待補）', started: '2026-12-06 14:16 Asia/Taipei (UTC+08:00)', finished: '2026-12-08 18:25 Asia/Taipei (UTC+08:00)', commit: '9663073c4', pending: '2026-12-08 18:25 Asia/Taipei (UTC+08:00)｜候選 9663073c4 已重基至 b9b14090e 並重跑 Release Web.Tests 2,301／2,301、Core 付款／報名 net10.0 與 net48 各 11／11。完整 Program.BuildApplication 組合解析及課程匿名路由 401／403、不回 503。尚待整合合併與 LiveGS2；F12 測試教會等線 C CR-A-013 發布讀回，銀行幣別、手機及外審見 R2-A-017～020。', report: 'wp-reports/GS2-G2-5-課程管理與報名.md' },
     'G2-6': { status: '自動測試通過（實機待補）', started: '補記 2026-12-06 18:58 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '2026-12-06 21:08 Asia/Taipei (UTC+08:00)', commit: 'ca138e3472332a6e909a33c6ba5367e4997d5bb9', pending: '2026-12-06 21:08 Asia/Taipei (UTC+08:00)｜Release 全方案 32 組 14977 項通過，LocalDB 零殘留。奉獻原單持久化、財務核銷交易、永豐明示幣別、手機及外部安全審查見 R2-A-018～021。', report: 'wp-reports/GS2-G2-6-奉獻.md' },
     'G3-4': { status: '自動測試通過（實機待補）', started: '補記 2026-12-06 18:58 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '2026-12-07 15:09 Asia/Taipei (UTC+08:00)', commit: '394a5534f2d96512e03ce27af60a444a44e7f1c9', pending: '2026-12-07 19:48 Asia/Taipei (UTC+08:00)｜phase 11 差勤及停事八表、57 欄、7 Active 鍵已核對。線 C 具名前後匯出驗收 2／2。M4 完整模擬與原案件實機待補。見 R2-A-022、024、025。', report: 'wp-reports/GS2-G3-4-同工差勤.md' },
     'G3-2': { status: '自動測試通過（實機待補）', started: '補記 2026-12-06 18:58 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '2026-12-07 15:09 Asia/Taipei (UTC+08:00)', commit: '394a5534f2d96512e03ce27af60a444a44e7f1c9', pending: '2026-12-07 19:48 Asia/Taipei (UTC+08:00)｜phase 11 場地及行事曆四表、30 欄、3 Active 鍵已核對。線 C 具名前後匯出驗收 2／2。M4 完整模擬與場地原案實機待補。見 R2-A-023～025。', report: 'wp-reports/GS2-G3-2-場地與資源借用.md' },
@@ -24,7 +24,7 @@ window.GS2_PROGRESS.A = {
     'G5-2': { status: '完成（自動測試通過）（縮減）', started: '補記 2026-12-06 18:58 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '2026-12-07 15:09 Asia/Taipei (UTC+08:00)', commit: 'f805e53cad1b8715565925e603c673d833d5b17d', pending: '2026-12-08 03:56 Asia/Taipei (UTC+08:00)｜G5-0 已發布重播具名 4／4。53 項計數涵蓋 1 個測試教會與 40 張零筆業務表，12 張及問卷三表仍未核驗。M5 待補，D12 未核准。見 R2-A-031、033。', report: 'wp-reports/GS2-G5-2-轉正式準備清單.md' }
   },
   log: [
-    '2026-12-08 18:17 Asia/Taipei (UTC+08:00)｜G2-5 課程資料端候選 e75a93e97 通過 Release Web.Tests 2,301／2,301、Core net10.0／net48 各 11／11；Program.BuildApplication 合成組合斷言課程服務解析且匿名路由不回 503。待整合合併與 CR-A-013 發布讀回後 F12 實機。',
+    '2026-12-08 18:25 Asia/Taipei (UTC+08:00)｜G2-5 候選重基至 b9b14090e，提交 9663073c4；重跑 Release Web.Tests 2,301／2,301、Core net10.0／net48 各 11／11，文件說明 3,244 檔零失敗。待整合合併及 CR-A-013 發布讀回後 F12 實機。',
     '2026-12-08 03:56 Asia/Taipei (UTC+08:00)｜線 C 兩輪唯讀分表計數一致，已驗 40 張業務表均零筆，覆蓋缺口續列第二輪。',
     '2026-12-08 03:39 Asia/Taipei (UTC+08:00)｜G5-0 已發布驗證與十階段重播讀回，G5-2 仍待分表總數及 D12 書面核定。',
     '2026-12-07 21:14 Asia/Taipei (UTC+08:00)｜phase 12 帳務與 Active 鍵已讀回，G5-2 更新結構形狀。',

@@ -21,6 +21,7 @@
 - `git diff --check` 通過；四個修改的 C# 檔均驗證為 UTF-8 無 BOM、CRLF 且以 CRLF 結尾。
 - 原單讀回改用已發布的 `new_fee.new_merchantorderno` Active Key，再按 fee 主鍵反查報名，避免依賴未確認唯一性的 `new_orderno` 欄位。
 - 新增 `Composition_ProgramBuildApplication_CourseServicesResolveAndAnonymousRouteDoesNotReturn503`。完整 `Program.BuildApplication` 使用獨立合成組態建置，課程目錄、管理、報名及付款 adapter 均可由 Host scope 解析，課程列表 endpoint 委派在匿名輸入下回 401／403。此案例不啟動第二個 Kestrel listener，亦不連線任何外部服務。定向測試 1／1 通過，完整 Web.Tests 最終回歸 2,301／2,301 通過。
+- 依 02 §5.2 重基至整合遠端 `b9b14090e` 後，課程候選提交改為 `9663073c4`。Release Web.Tests 重跑 2,301／2,301，Core `net10.0`／`net48` 各 11／11，文件說明檢查 3,244 檔零失敗。
 
 ## 尚待驗證
 
