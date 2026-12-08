@@ -1,0 +1,311 @@
+/*
+ * 檔案整體說明
+ * 目的與定位：驗證 G4-1 Dataverse 候選交易在權威欄位及 F4／F5 耐久契約不足時 fail closed。
+ * 主要流程：以固定 goodshepherd20 組織、合成 account 與嚴格 SDK 替身執行實際 adapter，
+ * 故障注入缺少付款事件 outbox 或 F4 工作儲存，並確認已暫存的帳期候選不會部分提交。
+ * 使用邊界與不變條件：測試只使用候選 schema 欄位與合成主鍵，不連線 D365、LINE、銀行或 SQL。
+ * 這些測試驗證離線 adapter 的交易界線，不代表 G4-1 欄鍵已發布或可在 LiveGS2 使用。
+ * 失敗處理與資源生命週期：每個案例擁有 Strict IOrganizationService、manager 與 lease 替身；
+ * 即使 delegate 失敗，仍斷言租約 fault／Dispose，並確認沒有 ExecuteTransactionRequest。
+ */
+using Microsoft.Crm.Sdk.Messages;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
+using SpeechMessage.Scheduling;
+using SpeechMessageProducts.GoodShepherd.Core.Billing;
+using SpeechMessageProducts.GoodShepherd2.Web.Billing;
+using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
+using SpeechMessageProducts.GoodShepherd2.Web.Scheduling;
+using ToolUtilityNameSpace.Dataverse;
+using Xunit;
+
+namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Billing;
+
+/// <summary>保護帳務資料層在缺少耐久交易邊界時不發布部分寫入，並限制於核定測試組織。</summary>
+public sealed class D365BillingAuthorityTests
+{
+    private static readonly Guid Organization = D365TenantApplicationAccountLookup.TestOrganizationId;
+    private static readonly Guid Church = Guid.Parse("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+
+    /// <summary>錯誤產品組織不得取得 lease，更不得依呼叫端提供的 scope 讀取另一個 D365 組織。</summary>
+    [Fact]
+    public async Task ExecuteAsync_WrongDeploymentOrganization_RejectsBeforeLease()
+    {
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        var authority = CreateAuthority(manager.Object, Guid.NewGuid());
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => authority.ExecuteAsync(Scope(), _ => true,
+            CancellationToken.None));
+
+        manager.Verify(value => value.Acquire(It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    /// <summary>
+    /// 帳期列先進入交易候選後，缺少已發布付款事件 outbox 必須令整次 callback 中止；
+    /// 決定性斷言是沒有送出 ExecuteTransactionRequest，且 lease 已 fault 並歸還。
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_MissingPaidEventOutbox_RejectsBeforeTransaction()
+    {
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
+            .Returns<OrganizationRequest>(request => request is WhoAmIRequest ? Identity() :
+                throw new InvalidOperationException("Unexpected SDK request."));
+        sdk.Setup(service => service.Retrieve("account", Church, It.IsAny<ColumnSet>()))
+            .Returns(TestAccount());
+        var lease = new Mock<IClientLease>(MockBehavior.Strict);
+        lease.SetupGet(value => value.Service).Returns(sdk.Object);
+        lease.Setup(value => value.MarkFaulted());
+        lease.Setup(value => value.Dispose());
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        manager.Setup(value => value.Acquire(It.IsAny<CancellationToken>())).Returns(lease.Object);
+        var authority = CreateAuthority(manager.Object, Organization);
+
+        await Assert.ThrowsAsync<BillingPersistenceContractException>(() => authority.ExecuteAsync(Scope(), transaction =>
+        {
+            transaction.StagePaidEvent(new BillingPaidEvent(Guid.NewGuid(), Church, Guid.NewGuid(),
+                "GS2BILLINGORDER0001", 100m, "TWD", DateTimeOffset.UtcNow));
+            return true;
+        }, CancellationToken.None));
+
+        sdk.Verify(value => value.Execute(It.IsAny<ExecuteTransactionRequest>()), Times.Never);
+        lease.Verify(value => value.MarkFaulted(), Times.Once);
+        lease.Verify(value => value.Dispose(), Times.Once);
+    }
+
+    /// <summary>沒有可驗證的 F4 耐久 job storage 時，已暫存的帳期列不得單獨寫入。</summary>
+    [Fact]
+    public async Task ExecuteAsync_MissingF4JobStorage_RejectsBeforeTransaction()
+    {
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
+            .Returns<OrganizationRequest>(request => request is WhoAmIRequest ? Identity() :
+                throw new InvalidOperationException("Unexpected SDK request."));
+        sdk.Setup(service => service.Retrieve("account", Church, It.IsAny<ColumnSet>()))
+            .Returns(TestAccount());
+        var lease = new Mock<IClientLease>(MockBehavior.Strict);
+        lease.SetupGet(value => value.Service).Returns(sdk.Object);
+        lease.Setup(value => value.MarkFaulted());
+        lease.Setup(value => value.Dispose());
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        manager.Setup(value => value.Acquire(It.IsAny<CancellationToken>())).Returns(lease.Object);
+        var authority = CreateAuthority(manager.Object, Organization);
+        var intent = new BillingJobIntent(Guid.NewGuid(), Scope(), Guid.NewGuid(), BillingTimelineStage.Day5,
+            DateTimeOffset.UtcNow.AddDays(5));
+
+        await Assert.ThrowsAsync<BillingPersistenceContractException>(() => authority.ExecuteAsync(Scope(), transaction =>
+        {
+            transaction.StageJob(intent);
+            return true;
+        }, CancellationToken.None));
+
+        sdk.Verify(value => value.Execute(It.IsAny<ExecuteTransactionRequest>()), Times.Never);
+        lease.Verify(value => value.MarkFaulted(), Times.Once);
+        lease.Verify(value => value.Dispose(), Times.Once);
+    }
+
+    /// <summary>原時區未在候選帳期 entity 持久化時，建立帳期必須在交易送出前拒絕。</summary>
+    [Fact]
+    public async Task ExecuteAsync_CycleTimezoneCannotRoundTrip_RejectsBeforeTransaction()
+    {
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
+            .Returns<OrganizationRequest>(request => request is WhoAmIRequest ? Identity() :
+                throw new InvalidOperationException("Unexpected SDK request."));
+        sdk.Setup(service => service.Retrieve("account", Church, It.IsAny<ColumnSet>()))
+            .Returns(TestAccount());
+        var lease = new Mock<IClientLease>(MockBehavior.Strict);
+        lease.SetupGet(value => value.Service).Returns(sdk.Object);
+        lease.Setup(value => value.MarkFaulted());
+        lease.Setup(value => value.Dispose());
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        manager.Setup(value => value.Acquire(It.IsAny<CancellationToken>())).Returns(lease.Object);
+        var authority = CreateAuthority(manager.Object, Organization);
+
+        await Assert.ThrowsAsync<BillingPersistenceContractException>(() => authority.ExecuteAsync(Scope(), transaction =>
+        {
+            transaction.CreateCycle(Cycle());
+            return true;
+        }, CancellationToken.None));
+
+        sdk.Verify(value => value.Execute(It.IsAny<ExecuteTransactionRequest>()), Times.Never);
+        lease.Verify(value => value.MarkFaulted(), Times.Once);
+        lease.Verify(value => value.Dispose(), Times.Once);
+    }
+
+    /// <summary>沒有 F5 Channel／綁定世代持久 fence 時不得呼叫推播委派。</summary>
+    [Fact]
+    public async Task D1RecipientAuthority_MissingFence_ReturnsUnavailableWithoutDelivery()
+    {
+        var authority = new D365BillingD1RecipientAuthority();
+        var delivered = false;
+        var intent = new BillingJobIntent(Guid.NewGuid(), Scope(), Guid.NewGuid(), BillingTimelineStage.Day1,
+            DateTimeOffset.UtcNow.AddMinutes(-1), Guid.NewGuid());
+
+        var outcome = await authority.WithCurrentRecipientAsync(new JobScope("GoodShepherd2", Organization, Church),
+            intent, (_, _) =>
+            {
+                delivered = true;
+                return Task.FromResult(BillingD1DeliveryOutcome.Accepted);
+            }, CancellationToken.None);
+
+        Assert.Equal(BillingD1DeliveryOutcome.Unavailable, outcome);
+        Assert.False(delivered);
+    }
+
+    /// <summary>尚未配置經核定 F10 原單查詢時只能回未知，且不呼叫外部支付供應商。</summary>
+    [Fact]
+    public async Task QueryOriginal_WithoutVerifiedGateway_ReturnsUnknown()
+    {
+        var query = new D365BillingOrderQuery();
+
+        var evidence = await query.QueryOriginalAsync(Scope(), "GS2BILLINGORDER0001", CancellationToken.None);
+
+        Assert.Equal(BillingProviderOutcome.Unknown, evidence.Outcome);
+        Assert.False(evidence.SignatureVerified);
+        Assert.False(evidence.CorrelationVerified);
+        Assert.Null(evidence.Amount);
+        Assert.Null(evidence.Currency);
+    }
+
+    /// <summary>
+    /// 驗證已發布帳務聯絡人 Lookup 只投影同教會、仍啟用且具穩定主鍵的 Contact。
+    /// 故障注入使用跨教會 Contact；決定性斷言為整批拒絕，而非把越界聯絡人從結果中靜默移除。
+    /// 測試僅持有嚴格 SDK mock，無連線、背景工作或需額外清理的資源。
+    /// </summary>
+    [Fact]
+    public void ReadBillingContacts_CrossTenantContact_FailsClosed()
+    {
+        var contactId = Guid.Parse("cccccccc-cccc-4ccc-8ccc-cccccccccccc");
+        var otherTenantId = Guid.Parse("ffffffff-ffff-4fff-8fff-ffffffffffff");
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(service => service.RetrieveMultiple(It.IsAny<QueryBase>()))
+            .Returns((QueryBase _) => new EntityCollection(new List<Entity>
+            {
+                BillingContactRow(contactId, Church)
+            }));
+        sdk.Setup(service => service.Retrieve("contact", contactId, It.IsAny<ColumnSet>()))
+            .Returns(new Entity("contact", contactId)
+            {
+                ["parentcustomerid"] = new EntityReference("account", otherTenantId),
+                ["statecode"] = new OptionSetValue(0)
+            });
+        var transaction = new D365BillingTransaction(sdk.Object, Scope());
+
+        Assert.Throws<InvalidOperationException>(() => transaction.ReadBillingContacts());
+
+        sdk.Verify(service => service.RetrieveMultiple(It.IsAny<QueryBase>()), Times.Once);
+        sdk.Verify(service => service.Retrieve("contact", contactId, It.IsAny<ColumnSet>()), Times.Once);
+    }
+
+    /// <summary>
+    /// 已發布帳務聯絡人及 Contact 欄位一致時，只發布該教會的啟用 Contact 主鍵。
+    /// 嚴格 SDK 替身核對查詢範圍；投影不包含 SDK Entity 或名稱等額外個資。
+    /// 案例只使用記憶體物件，沒有外部連線、背景工作或跨測試保留狀態。
+    /// </summary>
+    [Fact]
+    public void ReadBillingContacts_ValidSameTenantContact_ReturnsDetachedIdentity()
+    {
+        var contactId = Guid.Parse("cccccccc-cccc-4ccc-8ccc-cccccccccccc");
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(service => service.RetrieveMultiple(It.IsAny<QueryBase>()))
+            .Returns((QueryBase queryBase) =>
+            {
+                var query = Assert.IsType<QueryExpression>(queryBase);
+                Assert.Equal("new_billingcontact", query.EntityName);
+                Assert.Equal(4, query.TopCount);
+                Assert.Contains(query.Criteria.Conditions, condition =>
+                    condition.AttributeName == "new_tenantid" && condition.Values.Contains(Church));
+                Assert.Contains(query.Criteria.Conditions, condition =>
+                    condition.AttributeName == "statecode" && condition.Values.Contains(0));
+                return new EntityCollection(new List<Entity> { BillingContactRow(contactId, Church) });
+            });
+        sdk.Setup(service => service.Retrieve("contact", contactId, It.IsAny<ColumnSet>()))
+            .Returns(new Entity("contact", contactId)
+            {
+                ["parentcustomerid"] = new EntityReference("account", Church),
+                ["statecode"] = new OptionSetValue(0)
+            });
+        var transaction = new D365BillingTransaction(sdk.Object, Scope());
+
+        var contacts = transaction.ReadBillingContacts();
+
+        var contact = Assert.Single(contacts);
+        Assert.Equal(new BillingContact(Church, contactId, IsBillingContact: true, IsActive: true), contact);
+        sdk.Verify(service => service.RetrieveMultiple(It.IsAny<QueryBase>()), Times.Once);
+        sdk.Verify(service => service.Retrieve("contact", contactId, It.IsAny<ColumnSet>()), Times.Once);
+    }
+
+    /// <summary>
+    /// 帳務聯絡人集合上限為三；以四筆 SDK 回應故障注入超量，確認 adapter 不截斷或發布部分名單。
+    /// 測試只建立案例本地 Entity 集合，不保留共享狀態或外部資源。
+    /// </summary>
+    [Fact]
+    public void ReadBillingContacts_MoreThanThreeRows_RejectsWholeProjection()
+    {
+        var rows = Enumerable.Range(1, 4)
+            .Select(index => BillingContactRow(Guid.NewGuid(), Church, index))
+            .ToList();
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(service => service.RetrieveMultiple(It.IsAny<QueryBase>()))
+            .Returns((QueryBase _) => new EntityCollection(rows));
+        var transaction = new D365BillingTransaction(sdk.Object, Scope());
+
+        Assert.Throws<InvalidOperationException>(() => transaction.ReadBillingContacts());
+
+        sdk.Verify(service => service.RetrieveMultiple(It.IsAny<QueryBase>()), Times.Once);
+        sdk.Verify(service => service.Retrieve("contact", It.IsAny<Guid>(), It.IsAny<ColumnSet>()), Times.Never);
+    }
+
+    /// <summary>建立固定測試部署的候選資料端；組織錯置應在取得任何 lease 前拒絕。</summary>
+    private static D365BillingAuthority CreateAuthority(IDataverseConnectionManager manager, Guid organizationId) =>
+        new(manager, new SchedulingOptions("GoodShepherd2", organizationId,
+            "Server=synthetic.invalid;Database=GoodShepherd2Platform;Integrated Security=true;Encrypt=true"),
+            "Sinopac", "JesusTest");
+
+    /// <summary>合成同教會、供應商與商店範圍。</summary>
+    private static BillingTenantScope Scope() => new(Church, "Sinopac", "JesusTest");
+
+    /// <summary>合成候選月帳期，金額與幣別只由 Core 輸入提供，不由本 adapter 計價。</summary>
+    private static BillingCycleSnapshot Cycle()
+    {
+        var scope = Scope();
+        var input = new BillingCycleInput(new BillingMonth(2026, 12), "trial-monthly-v1", 1,
+            new SpeechMessage.Localization.Money(100m, "TWD"), "Asia/Taipei");
+        var id = Guid.Parse("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");
+        return new BillingCycleSnapshot(id, scope, input, id.ToString("N"));
+    }
+
+    /// <summary>模擬固定 goodshepherd20 的 WhoAmI，所有 SDK 物件均由單一測試案例擁有。</summary>
+    private static WhoAmIResponse Identity() => new()
+    {
+        Results =
+        {
+            ["OrganizationId"] = Organization,
+            ["UserId"] = Guid.Parse("dddddddd-dddd-4ddd-8ddd-dddddddddddd"),
+            ["BusinessUnitId"] = Guid.Parse("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee")
+        }
+    };
+
+    /// <summary>只含候選契約核對需要的測試組織欄位，不模擬真實 D365 狀態。</summary>
+    private static Entity TestAccount() => new("account", Church)
+    {
+        ["new_product"] = "GoodShepherd2",
+        ["new_istenant"] = new OptionSetValue(100000001),
+        ["new_istesttenant"] = new OptionSetValue(100000001),
+        ["new_lifecyclestatus"] = new OptionSetValue(100000003),
+        ["statecode"] = new OptionSetValue(0)
+    };
+
+    /// <summary>建立一筆合成帳務聯絡人列，其 Lookup 與排序值只由測試案例持有。</summary>
+    private static Entity BillingContactRow(Guid contactId, Guid tenantId, int rank = 1) =>
+        new("new_billingcontact", Guid.NewGuid())
+        {
+            ["new_tenantid"] = new EntityReference("account", tenantId),
+            ["new_contactid"] = new EntityReference("contact", contactId),
+            ["new_rank"] = rank,
+            ["statecode"] = new OptionSetValue(0)
+        };
+}
