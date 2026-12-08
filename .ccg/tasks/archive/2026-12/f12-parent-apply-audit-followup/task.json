@@ -1,0 +1,12 @@
+{
+  "id": "f12-parent-apply-audit-followup",
+  "title": "補記 F12 父動作唯讀查核狀態",
+  "status": "completed",
+  "complexity": "S",
+  "risk": "low",
+  "domain": "documentation",
+  "currentPhase": "completed",
+  "nextAction": "已驗證並封存",
+  "createdAt": "2026-12-08T04:15:48Z",
+  "branch": "1.0.2.0.ImpletementGoodShepherd2.0.worktree"
+}
