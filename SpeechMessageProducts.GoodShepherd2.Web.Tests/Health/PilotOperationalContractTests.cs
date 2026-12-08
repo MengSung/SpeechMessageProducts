@@ -5,8 +5,8 @@
 首個探針保留就緒槽，離線監控替身取得 503 busy 及 Retry-After 後才按所宣告間隔續查；永久的探針失敗不重試。
 非核定 TCP peer 不得借用探針。草稿過期驗收以無連線 F4 替身核對正式工作鍵、週期與部署範圍。
 使用邊界與維護：測試 owner 持有本機 HTTP 監聽、診斷設定與等待來源，所有請求均等待完成，finally 先放行探針
-並排空，接著停止 Host、處置 client 與容器，最後刪除本案專屬暫存目錄。本測試只證明本機接縫，不連正式監控、
-D365、LINE 或 SQL，不宣稱任何保留清理已在實機排程。
+並排空，接著停止 Host、處置 client 與容器，最後刪除本案專屬暫存目錄。§15.6 十列只核對明示的 F4 登記或待清理，
+草稿另由真註冊服務搭配無連線替身驗證；本測試不連正式監控、D365、LINE 或 SQL，也不宣稱清理已在實機排程。
 */
 using System.Net;
 using System.Text.Json;
@@ -131,6 +131,32 @@ public sealed class PilotOperationalContractTests
         Assert.Equal("Asia/Taipei", call.TimeZone);
         Assert.Equal(new JobScope("GoodShepherd2", organization, null), call.Scope);
         Assert.Equal("{}", call.Payload);
+    }
+
+    /// <summary>逐列核對 §15.6 十個保留項目均明示 F4 登記或待清理；不允許文件把未核定排程寫成已登記。</summary>
+    [Fact]
+    public void Retention_AllJobsScheduled_DeclaresF4OrPendingForEverySection15Row()
+    {
+        var repository = new DirectoryInfo(AppContext.BaseDirectory);
+        while (repository is not null && !File.Exists(Path.Combine(repository.FullName,
+                   "wp-reports", "GS2-G5-4-保留與監控驗證.md")))
+            repository = repository.Parent;
+
+        Assert.NotNull(repository);
+        var rows = File.ReadAllLines(Path.Combine(repository!.FullName,
+                "wp-reports", "GS2-G5-4-保留與監控驗證.md"))
+            .Where(line => line.StartsWith("| ", StringComparison.Ordinal) &&
+                           !line.StartsWith("| ---", StringComparison.Ordinal))
+            .Select(line => line.Split('|', StringSplitOptions.TrimEntries).Skip(1).SkipLast(1).ToArray())
+            .Where(columns => columns.Length >= 4 && columns[0] != "項目")
+            .ToArray();
+
+        Assert.Equal(10, rows.Length);
+        Assert.All(rows, columns => Assert.True(columns[^1] is "已登記 F4" or "標待清理",
+            $"保留項目 {columns[0]} 必須標示 F4 登記或待清理。"));
+        Assert.Contains(rows, columns => columns[0] == "註冊草稿（B，G1-7）" && columns[^1] == "已登記 F4");
+        Assert.All(rows.Where(columns => columns[0] != "註冊草稿（B，G1-7）"),
+            columns => Assert.Equal("標待清理", columns[^1]));
     }
 
     /// <summary>展示監控使用 HTTP Retry-After 的離線接點；只識別本站封閉 busy 本文並最多續查一次。</summary>
