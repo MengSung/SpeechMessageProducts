@@ -25,3 +25,5 @@
 重基後 Release 全方案 32 TRX 共 15,972 項，15,930 通過、42 略過、0 失敗。建置、篩選守門及全方案測試 exit 均為 0。證據目錄 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-c-rebased-3bd928a0-20261208-2052/`。外部雙模型審查仍暫停且未完成，未標為通過。
 
 42 個未執行案例逐份 TRX 分類為 F12 證據閘門 6、G3 歷史證據 30、G4 歷史證據 5、G5Answers 歷史回放 1，沒有其他或未知分類。首次並行全方案 13 個 LocalDB 失敗依使用者提供紀錄登錄，未找到原始並行 TRX；本次串行結果不替代那次逐項證據。
+
+整合推送後於 02 §5.2 快轉內容重跑適用守門：文件說明檢查 3,236 檔、0 失敗；篩選守門 3／3；進度頁測試 28／28；`dotnet sln list` 讀回 65 個專案、0 重複，保存於 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-c-rebased-3bd928a0-20261208-2052/dotnet-sln-list.txt`，SHA-256 `ED3D23D2B0FEF53990064B8978FD175F2F7F02CEFBDA575B15FBD1721A47F485`；進度 JS `node --check` 通過。外部雙模型審查仍未完成。
