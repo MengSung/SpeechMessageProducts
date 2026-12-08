@@ -149,8 +149,8 @@ internal sealed class CourseOriginalPaymentQuery(IPaymentMerchantOrderQueryGatew
         var result = await gateway.QueryByMerchantOrderAsync(new PaymentMerchantOrderQueryRequest(
             profile, order, "C", new Money(amountTwd, "TWD")), ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
-        if (result.Verified && result.ProviderStatus == "1C400")
-            return new(order, amountTwd, "TWD", true, CoursePaymentOutcome.Confirmed, false,
+        if (result.Verified)
+            return new(order, amountTwd, null, true, CoursePaymentOutcome.Unknown, false,
                 result.ProviderStatus, result.Error.Code, result.Error.Message);
 
         if (result.Diagnostics is { } diagnostics)
