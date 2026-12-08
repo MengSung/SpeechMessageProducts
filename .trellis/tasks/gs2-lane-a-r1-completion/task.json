@@ -1,0 +1,12 @@
+{
+  "id": "gs2-lane-a-r1-completion",
+  "title": "線 A 第一輪恢復與功能入口補齊",
+  "status": "in_progress",
+  "complexity": "L+",
+  "risk": "high",
+  "domain": "backend",
+  "currentPhase": "implementation",
+  "nextAction": "G2-5 feat e75a93e97 已提交並完成自動測試，等待整合工作樹乾淨後依 02 §5.2 合併；先接續 G2-6 離線實作。G2-5 F12 實機建立、最後席次競爭、讀回與精確清理等線 C 發布 CR-A-013 讀回，讀回前不連 D365",
+  "createdAt": "2026-12-08T05:04:12Z",
+  "branch": "gs2/lane-a"
+}
