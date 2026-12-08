@@ -52,3 +52,9 @@
 
 外部雙模型審查因供應商額度不足未完成，且依使用者指示維持暫停。此本地檢查不是已通過外部審查或 D365 發布讀回。
 2026-12-08 23:30 Asia/Taipei (UTC+08:00) 補核：本地 phase 12 schema 的 `new_ak_billingperiod` 順序 `(new_tenantid,new_periodkey)` 與封存 metadata 的 `(new_periodkey,new_tenantid)` 不同。尚無新鮮匯出判定差異來源；本地審查維持只讀，沒有按任一順序重建 key 或假定 D365 已變更。
+
+## 2026-12-09 00:02 CR-B-011 離線核對
+
+唯讀檢視線 B `gs2-lane-b` 的 CR-B-011 metadata gate、Dataverse adapter、純協議與合成測試。兩候選表的 UserOwned／Audit=true、Primary ID、versionnumber／optimistic concurrency、Active key 名稱與欄序、history RowVersion CAS 與 receipt Create 同一 ExecuteTransaction 方向符合候選。metadata gate 仍漏必要欄位 RequiredLevel 與 PrimaryNameAttribute，已記錄為需補的本地審查項目並通知線 B。GS-D15 未核定原事件 receipt 保存期或來源重送上限，不核定清理。
+
+沒有執行 D365／LINE 或產品測試，沒有建立 schema plan、修改線 B 工作樹或寫入 D365。外部雙模型審查因供應商額度不足未完成，依使用者指示維持暫停，未標為通過。
