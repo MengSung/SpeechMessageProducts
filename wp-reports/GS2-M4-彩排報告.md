@@ -44,3 +44,7 @@ CR-A-011 先以同教會原申請、原 F9 版次及場次取得合成交易回�
 2026-12-08 00:59 Asia/Taipei (UTC+08:00)｜整合 F4 仍只接受七個已發布生命週期值，phase 12 已有九個。影響租戶級工作，組織級每日對帳走 null 租戶分支。已通知 A、B，循 GS2-C-R1-F4-PHASE12-LIFECYCLE-001 修正共用編排，尚未執行租戶實機。 [比對原件](<C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-c-continuation-20261208/f4-published-lifecycle-compatibility.json>)。
 
 2026-12-08 03:45 Asia/Taipei (UTC+08:00)｜整合程式 3ff22693e、報告提交 9c133d048。Web 12／12，Core net48、net10.0 各 50／50。據同版產品程式驗行事曆、原表單授權、場地並行、提醒、排班與同教會請假。步驟 10 缺同一原請假 F4／F9 的 24／48／72 時間軸。場地 24／48 的具名回歸只供其原步驟。 [同版具名回執](<C:/ProgramData/SpeechMessage/evidence/gs2/M2/lane-c-recovery-set-20261208/m6-m2-m5-same-version-20261208-034442/readback.json>)（SHA-256 2B20E165311D472BE6C895EF253E295606963EA5DD178483CBA6B06F906F821D）。
+
+2026-12-08 08:52 Asia/Taipei (UTC+08:00)｜線 C 在 `gs2/lane-c` HEAD `3ec9cc39b396bc9f77c83ad352ea48c30c684e78` 重跑可用的 M4 離線向量。`M4_ApprovedLeaveProjectionBlocksOnlyItsChurchUntilOriginalDayIsRemoved` Core net10.0 1／1、Core net48 1／1；`M4_OneRoster_OriginalCandidateRemindersGapConflictAndScopedSummaries` Web net10.0 1／1。結果涵蓋 F9 核准後同一請假來源的日期投影、同教會阻擋、跨教會隔離、舊版本拒絕，以及同班表催覆與摘要。
+
+這些離線測試未建立同一請假案橫跨 F4 權威排程與 F9 24／48／72 小時逾時簽核的完整端到端時間軸，故不宣稱完整 M4 通過。TRX 分別保存於 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-c-continuation-20261208-0851/`，Core net10.0 SHA-256 `65A02F003E79AA1D529E310704D3F1229FDC39AB0A20C52C4A3853AAB7F9DE10`，Core net48 `D8457291D0A7501BB2946BAF2F6DD9E5B4BA69D939309252978AF2CC139E7A6D`，Web net10.0 `4B27E1D6A118DF4BD6F62B3160F2DEFFA91E7DF150356723FE2D8913EBA72941`。同案 F4／F9 時間軸列入 `R2-C-030`。

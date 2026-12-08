@@ -70,6 +70,19 @@
 2026-12-05 18:56 Asia/Taipei (UTC+08:00)｜M2 取樣複核。合成程序在 listener 加入前已保留 1，listener 累計 0，排空後 listener 累計 -1、程序即時快照為 0。回執 C:/ProgramData/SpeechMessage/evidence/gs2/M2/observability/meter-listener-20261205-184957/result.log，SHA-256 063F1FDC663577CF5DFFA68ED8F4705A2DF498ED47E050D3CF79985AB9C0D26D。現行 F11 收據的 HostStopped 只證明停機排空。GS2-C-M2-F11-SAMPLE-001 記錄運作中絕對值取樣缺項，實機仍待 03 §6 前置。
 
 
+## 2026-12-08 第一輪連續續作
+
+- [x] 對線 B phase 11／12 必要清冊比對封存 SDK 讀回：13 個實體、90 個欄位、12 把 Active 鍵；明確標示為離線對照而非本日新讀回。
+- [x] 執行方案篩選守門合成測試 3／3，及 G5-1 `Gs2StressOffline` 定向測試 4／4。
+- [x] G5-2 count-only 範圍由 53 列擴充至含 phase 13 問卷三表；新增匿名答案與具名舉手的已發布 Lookup 路徑測試、唯一根教會前置測試及多型／缺欄拒絕測試，原 12 個未核驗路徑保持未核驗。
+- [x] G5-2 query-shape 定向測試 18／18 通過；SDK 唯讀入口已持鎖嘗試一次，於 goodshepherd20 服務端點連線逾時，尚未送出 SDK 查詢，TRX 已保存。線 C 不重試連線，將 D365 新鮮讀回列第二輪。
+- [x] M4 可執行離線向量在本候選重跑：Core net10.0 1／1、Core net48 1／1、Web net10.0 1／1；同一原請假案經實際 F4／F9 的權威完整時間軸缺項已列第二輪。
+- [x] M5 D1／D5／D8／D11／D12 假時鐘帳期回放在本候選重跑：Core net10.0 5／5、Core net48 5／5；測試站正式帳務資料端及同輪資源仍列第二輪待補。
+- [x] 方案篩選實際 VSTest 入口守門 3／3 通過；缺漏、額外 OR 與 runsettings 覆寫均拒絕，核定離線及單包 LiveGS2 模式接受。
+- [x] 設定 `GS2_TEST_DB=GS2_LaneC_Test`、`EINVOICE_TEST_DB=EInvoice_Audit_Test` 並啟動本機 MSSQLLocalDB 後，在本候選完成 Release 建置及全方案核定篩選串行測試：27 個 TRX、13,085 通過、0 失敗、0 略過；詳細結果與逐檔雜湊另附報告。
+- [ ] 先保全本候選提交，整合來源已更新至 `728732b099b871ec055591a511fc78f6ade9c9d`，需以該最新遠端整合 HEAD 重基並再次跑 02 §4 全方案守門；通過後依 02 §5.2 快轉合併並核對推送 SHA。
+- [ ] 完成 G5-1／M2–M6 報告與進度同步，持續第一輪其他包，直到 `lane-C.md` 寫入「狀態：階段完成（第一輪）」。
+
 ## CX-037 復工守門
 
 - [ ] 以合成方案測試實際 VSTest 入口。02 §4 七項排除逐項缺漏、整串遺漏、額外 OR 與實機選擇覆寫都應在任何 testhost 啟動前失敗。保留 02 §4 明列的 LiveGS2 單包模式與兩組 LocalDB。

@@ -35,3 +35,7 @@ G4 結構發布、T01、帳本持久原子性、測試站操作及同回合真�
 正式階段仍待 G4-1／G4-2 合併、phase 12 已發布欄鍵及同輪 F12 清冊。T01 原用量、D365 對帳與帳本讀回、資源首末及逐鍵清理仍待實機取證。
 
 2026-12-08 03:45 Asia/Taipei (UTC+08:00)｜整合程式 3ff22693e、報告提交 9c133d048。Web 56／56，Core net48、net10.0 各 80／80，儀表板前端 6／6。涵蓋同源額度、重播、營運權限、試用與發票的合成權威。待整合版 G4-1／G4-2、D1–D12 同一帳期及正式額度／儀表板資料端。 [同版具名回執](<C:/ProgramData/SpeechMessage/evidence/gs2/M2/lane-c-recovery-set-20261208/m6-m2-m5-same-version-20261208-034442/readback.json>)（SHA-256 2B20E165311D472BE6C895EF253E295606963EA5DD178483CBA6B06F906F821D）。
+
+2026-12-08 08:52 Asia/Taipei (UTC+08:00)｜線 C 在 `gs2/lane-c` HEAD `3ec9cc39b396bc9f77c83ad352ea48c30c684e78` 重跑 `Billing_FullTimelineWithFakeClock` 及 D12 原單查詢／結果分類向量。D1 建立與假時鐘推進至 D5、D8、D11、D12 的同一帳期回放，Core net10.0 5／5、net48 5／5，零失敗、零略過；不會送出真實付款。這只證明離線帳務狀態機，未證明測試站 D365 帳務資料、發票回執、權威帳本及同輪資源基線。
+
+TRX 保存於 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-c-continuation-20261208-0851/`，net10.0 SHA-256 `C3664508AC918E63680247B3B74D2D35D704F6F5DD0801A0B7325A2D62D117EC`，net48 `E7F6061EEE30D8D0BBACD8CCC2F57A7F6BEADAE1B621AB8810C6D061BD2BBC96`。測試站權威帳務資料與同輪資源狀態列入 `R2-C-031`。

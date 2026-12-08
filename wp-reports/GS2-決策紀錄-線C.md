@@ -40,3 +40,4 @@
 
 2026-12-08 01:38 Asia/Taipei (UTC+08:00)｜M2 同版部署首輪因保留上限在 Publish 階段退出。持測試環境鎖只移存線 C 自有的舊部署組到封存目錄，保留原檔與 ACL，核對現役與回復版後再部署。[本機移存回執](<C:/ProgramData/SpeechMessage/evidence/gs2/M2/lane-c-recovery-set-20261208/site-local-retention-archive.json>)（SHA-256 40C86C26CDE4C3AD5AA4E1BD215CCAB0E4DD7A7ECF852155096E7A8ED5334C92）、[VM 移存回執](<C:/ProgramData/SpeechMessage/evidence/gs2/M2/lane-c-recovery-set-20261208/site-remote-retention-archive.json>)（SHA-256 77D35B2228409BECD3AC26B65ACBD39F9B0214215A512981E53919DB0E8F0B1E）。
 2026-12-08 07:42 Asia/Taipei (UTC+08:00)｜CX-037 復工後以封存 SDK 讀回離線核對 phase 11／12，13 實體、90 欄位、12 把 Active 鍵均與線 B 必要清冊相符；本次未重新讀回 D365。外部平台對帳維持第二輪。
+2026-12-08 08:52 Asia/Taipei (UTC+08:00)｜G5-2 離線補入問卷三表查詢，18／18 通過；唯一 SDK count-only 讀回嘗試在 goodshepherd20 連線逾時、尚未送查詢，鎖已釋放。M4 離線 3／3、M5 同帳期 D1–D12 離線 Core net10.0／net48 各 5／5 通過；F4／F9 權威同案與 M5 實機資料列第二輪。外部雙模型審查仍未完成。

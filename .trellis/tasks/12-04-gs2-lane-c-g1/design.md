@@ -26,3 +26,14 @@
 ## M2 準備
 
 只有 G1 全部合併且 M2 前稽核無未處理要停／必修時執行。部署整合分支 HEAD，保留 UI 匯出、`GoodShepherd2Platform` 備份及前一版部署包，配置未用 `g001`–`g049` 測試教會，依 C-006 以 G1-8 引擎匯入範本會友，使用 G1-6 牧養節點服務建立必要小組，M2 不載入課程。以本次教會及正式 ID 精確清理小組、會友與測試教會，逐項確認回到基線。在彩排開始前，記錄資源基線並撰寫逐步標示【手機】或【模擬】的 M2 腳本。
+
+## 2026-12-08 第一輪續作：G5-2 count-only
+
+G5-2 延續既有 53 個具名清冊列，另納入 G5-0 phase 13 的 `new_survey`、`new_surveyanswer`、`new_surveyhandraise` 三表。所有查詢只聚合正式主鍵數量，保留 Published metadata 指紋、兩輪結果相同、固定測試組織及旗標限制；不得讀取業務列或輸出任何主鍵、名稱、答案或 Contact 資料。
+
+- `new_survey` 以已發布的單一 `new_tenantid -> account` 關聯及三個權威測試旗標計數。
+- `new_surveyanswer` 僅經 `new_surveyid -> new_survey -> new_tenantid -> account` 計數，不加 Contact 條件，維持匿名答案只依原問卷歸屬。
+- `new_surveyhandraise` 同時驗證自己的 `new_tenantid -> account` 與原 `new_surveyid -> new_survey -> new_tenantid -> account` 均命中唯一測試教會；任一欄不存在、型別或單一目標不符時保留未核驗。
+- 其餘 12 個 `ownership-unverified` 列只有在已發布 metadata 證明精確、單一且權威的教會路徑後才可計數；不可依名稱、狀態或候選 schema 推測。
+- 回執只存實體、覆蓋狀態、計數、觀測時間與 metadata 指紋。若測試教會非唯一、兩輪不一致、聚合回應截斷或查詢不完整，整體不得宣稱完整覆蓋。
+- 在任何子表聚合前，以固定三項測試教會旗標連續讀取根 Account 數量兩次，兩次都必須恰為 1；缺欄、零筆、多筆或結果未知時立即拒絕後續查詢。

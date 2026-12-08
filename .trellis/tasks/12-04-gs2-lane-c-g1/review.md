@@ -41,3 +41,23 @@
 - F11 產品 Hosting 合成程序的保留與排空 CSV 已由既有 compare_m2_baseline.py 讀回，兩項 gauge 分別為 3／2 與 0／0。此為產品組件合成程序證據，不等同 GoodShepherd2Test IIS worker 的正式同輪基線。
 - 整合工作樹唯讀核對為乾淨，本機與遠端同 952ee96a0ed2831c881fb52759a3e98e446bad19，第二輪評估稿不在工作樹。
 - 外部雙模型審查因供應商額度不足未完成，未標記為已通過的雙模型審查。正式 F11、維運備份、F12 歷史、M2 首寫與第一輪終點仍未完成。
+
+## 2026-12-08 G5-2、M4、M5 續作本地檢查
+
+2026-12-08 08:52 Asia/Taipei (UTC+08:00)
+
+- `G52CountScopeTests` 18／18 通過，包含三問卷表已發布 Lookup 查詢形狀、匿名答案不連 Contact、舉手直接及原問卷雙路徑、缺欄／多型拒絕與根測試教會恰好唯一。
+- G5-2 SDK 只讀測試使用 `goodshepherd20` 與專用 readback 開關，持有後釋放 `test-env-d365.lock`。連線在 metadata 及業務查詢前逾時，沒有 count 回執或 D365 寫入。TRX SHA-256 `B59B6B05EFBBAD4340F6A45667DC53A467654F5546DDDD349D5E0B94860F8DBC`。
+- M4 Core net10.0 1／1、Core net48 1／1、Web net10.0 1／1；M5 同帳期 D1–D12 Core net10.0 5／5、net48 5／5。各框架 TRX 及 SHA-256 記於 M4／M5 報告。
+- 外部雙模型審查因供應商額度不足未完成，未標記為雙模型通過。以上是本地檢查，尚非全方案合併前守門或第一輪最終審查。
+- 尚待 goodshepherd20 新鮮 G5-2 count-only 讀回、M4 同案 F4／F9 權威時間軸、M5 測試站帳務資料端及同輪資源基線，均已列入第二輪清冊。
+
+## 2026-12-08 本候選合併前全方案本地檢查
+
+2026-12-08 09:41 Asia/Taipei (UTC+08:00)
+
+- 方案篩選實際 VSTest 入口測試 3／3 通過，缺任一核定排除、額外 OR、runsettings 覆寫均在 testhost 前拒絕，核定一般離線與單包 LiveGS2 模式保留。
+- 使用 `GS2_TEST_DB=GS2_LaneC_Test`、`EINVOICE_TEST_DB=EInvoice_Audit_Test`，啟動既有本機 MSSQLLocalDB；Release 建置 exit 0。相同候選以 02 §4 完整排除式和 `-m:1` 串行跑完整方案，27 份 TRX 共 13,085 passed、0 failed、0 skipped，exit 0。首次未預熱 LocalDB 的平行全方案曾有 2 項 pre-login timeout；啟動 LocalDB 後定向重驗 2／2 通過，串行全方案同樣通過。
+- 全方案逐項 TRX SHA-256 及原始 log 位於 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-c-continuation-20261208-0851/solution-release-tests-serial.log`；篩選守門 `python -m unittest tools.RepoQuality.Tests.test_solution_test_filter -v` 3／3。
+- 文件說明守門 3,234 檔零失敗；文字編碼守門在全方案前對 9 個變更檔 0 問題，`git diff --check` 通過。外部雙模型審查因供應商額度不足未完成。
+- 之後線 A 更新了遠端整合基底到 `728732b099b871ec055591a511fc78f6ade9c9d`。上述全方案結果對應重基前候選，不能代替新基底下的合併前守門。工作樹需先提交保全、重基，再完整重跑。

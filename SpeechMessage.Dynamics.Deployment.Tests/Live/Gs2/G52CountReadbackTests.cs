@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：線 C 以部署測試入口供 G5-2 準備清單讀回固定測試組織的分表筆數。
-主要功能與流程：核同一來源兩次已發布結構，對原 53 表清冊逐表建立唯一的正式教會路徑。
+主要功能與流程：核同一來源兩次已發布結構，對原 53 表清冊及 phase 13 問卷三表逐表建立唯一的正式教會路徑。
 聚合只回正式主鍵計數，教會端同時限定產品、教會旗標與測試旗標，不以名稱代碼或啟用狀態作判斷。
 完整兩輪計數相同才保留總數。缺正式欄鍵、超過聚合限制、無權限或回應漂移各自保留未核驗狀態。
 使用邊界與維護：合成測試不連線。具名 LiveGS2 只借 goodshepherd20 的部署 SDK 及此回合機器鎖，
@@ -33,7 +33,7 @@ public sealed class G52CountReadbackFactAttribute : FactAttribute
     }
 }
 
-/// <summary>固定 53 表中可由已發布結構核證正式教會歸屬的業務列。全程僅取伺服器聚合值。</summary>
+/// <summary>固定 53 表清冊及 phase 13 問卷三表中可由已發布結構核證正式教會歸屬的業務列。全程僅取伺服器聚合值。</summary>
 [Trait("Category", "LiveGS2")]
 [Trait("WP", "G5-2")]
 [Trait("Kind", "D365Readback")]
@@ -54,7 +54,8 @@ public sealed class G52CountReadbackTests
         "new_present_record", "new_quotaledger", "new_quotamonth", "new_registration_form", "new_servicehistory",
         "new_servicerole", "new_serviceschedule", "new_serviceslot", "new_serviceteam", "new_serviceteammember",
         "new_slotcandidate", "new_staffprofile", "new_stor_lessons", "new_tenantapplication", "new_tenantsetting",
-        "new_venue", "new_venuebooking", "new_venueslotlock", "new_verse", "new_workschedule"
+        "new_survey", "new_surveyanswer", "new_surveyhandraise", "new_venue", "new_venuebooking",
+        "new_venueslotlock", "new_verse", "new_workschedule"
     });
 
     /// <summary>由已發布結構建出的單一資料查詢，不含任何範圍內正式教會 ID。</summary>
@@ -98,18 +99,25 @@ public sealed class G52CountReadbackTests
         var before = SchemaMetadata.Read(lease.Service, target, ct, retrieveAsIfPublished: false);
         var fingerprint = SchemaFiles.HashValue(before);
         var candidates = BuildQueries(before);
-        var first = candidates.Select(query => Read(lease.Service, query, ct)).ToArray();
-        var confirmed = candidates.Reverse().Select(query => Read(lease.Service, query, ct))
+        var rootQuery = candidates.Single(query => query.Entity == "account");
+        var rootFirst = Read(lease.Service, rootQuery, ct);
+        var rootSecond = Read(lease.Service, rootQuery, ct);
+        if (!IsUniqueTestChurch(rootQuery.Entity, rootFirst.Coverage, rootFirst.Count) ||
+            !IsUniqueTestChurch(rootQuery.Entity, rootSecond.Coverage, rootSecond.Count))
+            throw Rejected();
+        var scopedCandidates = candidates.Where(query => query.Entity != "account").ToArray();
+        var first = scopedCandidates.Select(query => Read(lease.Service, query, ct)).ToArray();
+        var confirmed = scopedCandidates.Reverse().Select(query => Read(lease.Service, query, ct))
             .ToDictionary(row => row.Entity, StringComparer.Ordinal);
         var after = SchemaMetadata.Read(lease.Service, target, ct, retrieveAsIfPublished: false);
         if (SchemaFiles.HashValue(after) != fingerprint) throw Rejected();
-        var results = first.Select(row =>
+        var results = new[] { rootSecond }.Concat(first.Select(row =>
         {
             var second = confirmed[row.Entity];
             return row.Count == second.Count && row.Coverage == second.Coverage
                 ? second
                 : second with { Count = null, Coverage = "changed-between-passes" };
-        }).ToArray();
+        })).ToArray();
         ct.ThrowIfCancellationRequested();
         var destination = DeploymentCli.CreateOperationDirectory(artifacts);
         _ = SchemaFiles.WriteNew(destination, "g52-test-church-counts.json", new
@@ -138,6 +146,27 @@ public sealed class G52CountReadbackTests
             if (!tables.TryGetValue(name, out var table)) return new CountQuery(name, "", "unpublished", null);
             if (!HasPrimary(table)) return new CountQuery(name, "", "primary-key-unverified", null);
             if (name == account.LogicalName) return Create(table, "test-church-root", TenantFilter());
+            if (name == "new_survey" && Lookup(table, "new_tenantid", "account"))
+                return Create(table, "direct-published-tenant-lookup", Join(account, "new_tenantid", TenantFilter(), "survey_tenant"));
+            if (name == "new_surveyanswer")
+            {
+                if (tables.TryGetValue("new_survey", out var answerSurvey) && HasPrimary(answerSurvey) &&
+                    Lookup(table, "new_surveyid", answerSurvey.LogicalName) && Lookup(answerSurvey, "new_tenantid", "account"))
+                    return Create(table, "via-original-survey", Join(answerSurvey, "new_surveyid",
+                        Join(account, "new_tenantid", TenantFilter(), "survey_tenant"), "original_survey"));
+                return new CountQuery(name, table.PrimaryId, "ownership-unverified", null);
+            }
+            if (name == "new_surveyhandraise")
+            {
+                if (tables.TryGetValue("new_survey", out var handraiseSurvey) && HasPrimary(handraiseSurvey) &&
+                    Lookup(table, "new_tenantid", "account") && Lookup(table, "new_surveyid", handraiseSurvey.LogicalName) &&
+                    Lookup(handraiseSurvey, "new_tenantid", "account"))
+                    return CreateWithLinks(table, "direct-and-original-survey-tenant",
+                        Join(account, "new_tenantid", TenantFilter(), "tenant_direct"),
+                        Join(handraiseSurvey, "new_surveyid",
+                            Join(account, "new_tenantid", TenantFilter(), "survey_tenant"), "original_survey"));
+                return new CountQuery(name, table.PrimaryId, "ownership-unverified", null);
+            }
             if (name == "new_venueslotlock" && tables.TryGetValue("new_venuebooking", out var booking) &&
                 HasPrimary(booking) && Lookup(table, "new_bookingid", booking.LogicalName) && Lookup(booking, "new_tenantid", "account"))
                 return Create(table, "via-original-booking", Join(booking, "new_bookingid", Join(account, "new_tenantid", TenantFilter())));
@@ -173,12 +202,30 @@ public sealed class G52CountReadbackTests
         new("link-entity", new XAttribute("name", target.LogicalName), new XAttribute("from", target.PrimaryId),
             new XAttribute("to", fromSource), new XAttribute("link-type", "inner"), contents);
 
+    /// <summary>重複連結同一表時提供固定別名，避免查詢形狀含糊或把兩個教會路徑合併。</summary>
+    private static XElement Join(SchemaEntityState target, string fromSource, XElement contents, string alias) =>
+        new("link-entity", new XAttribute("name", target.LogicalName), new XAttribute("from", target.PrimaryId),
+            new XAttribute("to", fromSource), new XAttribute("link-type", "inner"), new XAttribute("alias", alias), contents);
+
+    /// <summary>只有固定組織內恰有一筆符合全部測試教會旗標的 Account 才可查詢子表。</summary>
+    internal static bool IsUniqueTestChurch(string entity, string coverage, long? count) =>
+        entity == "account" && coverage == "test-church-root" && count == 1;
+
     /// <summary>僅要求計數 alias。沒有查 worker/process、業務欄內容、教會名稱或正式記錄 ID。</summary>
     private static CountQuery Create(SchemaEntityState table, string coverage, XElement condition)
     {
         var query = new XElement("fetch", new XAttribute("aggregate", "true"), new XElement("entity",
             new XAttribute("name", table.LogicalName), new XElement("attribute", new XAttribute("name", table.PrimaryId),
                 new XAttribute("alias", Alias), new XAttribute("aggregate", "count")), condition));
+        return new(table.LogicalName, table.PrimaryId, coverage, query.ToString(SaveOptions.DisableFormatting));
+    }
+
+    /// <summary>將各條單一 Lookup 路徑作為根實體的平行連結，讓伺服器同時驗證兩個教會歸屬。</summary>
+    private static CountQuery CreateWithLinks(SchemaEntityState table, string coverage, params XElement[] links)
+    {
+        var query = new XElement("fetch", new XAttribute("aggregate", "true"), new XElement("entity",
+            new XAttribute("name", table.LogicalName), new XElement("attribute", new XAttribute("name", table.PrimaryId),
+                new XAttribute("alias", Alias), new XAttribute("aggregate", "count")), links));
         return new(table.LogicalName, table.PrimaryId, coverage, query.ToString(SaveOptions.DisableFormatting));
     }
 
