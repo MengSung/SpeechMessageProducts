@@ -93,3 +93,10 @@
 - 線 B `Daily.D365VerseReply` 定向測試 11 項中 10 通過、1 失敗。`ExecuteWithChannel_OriginalEventReplayAfterChurchChangeDoesNotCreateSecondReceipt` 未拒絕換教會重播，實際 adapter 按新 tenant 與原 OperationId 查收據，讀不到原列後允許交易。這是阻斷缺陷，候選不可視為通過。
 - metadata gate 未驗全部必填欄位 RequiredLevel 或 PrimaryNameAttribute。CR-B-011 也需明確逐欄 requiredness、receipt `new_name` 穩定來源及 Account／Contact cascade 行為。GS-D15 保留期限未知，收據清理維持停用。
 - 本地檔案說明守門 3,244 檔、零失敗；外部雙模型審查因供應商額度不足未完成，未標記通過。整合工作樹仍有線 B 未提交差異，且本機落後遠端 17 個提交，未合併。
+
+
+## 2026-12-09 01:03 Asia/Taipei (UTC+08:00)｜CR-B-011 全域鍵修正複核
+
+- 線 B 將收據鍵改為單欄全組織唯一 `new_operationid`，並改為全域按原 OperationId 讀回、再比對 tenant／Contact／Channel。Dataverse 9.1 on-premises 文件允許單行文字作 Alternate Key，900 bytes、16 欄上限；`String(36)` canonical GUID 候選符合形狀。此為離線候選，不是已發布結構。
+- 線 B `FullyQualifiedName~VerseReply` 定向測試 29／29 通過；較窄 `FullyQualifiedName~Daily.D365VerseReply` 15／15 通過，包含原跨教會重播 fail-closed 案例。RequiredLevel 負向案例尚未逐項覆蓋所有必填欄位。
+- CR-B-011 仍缺 receipt `new_name` 穩定來源／格式與 Account／Contact relationship cascade 契約。GS-D15 保存期限、重送上限未核定，清理停用。沒有新鮮已發布 metadata，故不批准 schema／正式 DI／LiveGS2。外部雙模型審查因供應商額度不足未完成。
