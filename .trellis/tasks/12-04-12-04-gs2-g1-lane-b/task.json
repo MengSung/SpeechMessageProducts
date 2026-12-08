@@ -23,9 +23,9 @@
   ],
   "parent": null,
   "relatedFiles": [],
-  "notes": "2026-12-08 19:46 Asia/Taipei (UTC+08:00) 續作：Core Release net10.0/net48 各 1,067/1,067，Web Release 全套 2,315/2,315。G1-7 D365 invite service、scope resolver、ProxyRegistrationService 與 BoundMemberGuard 離線案例通過，但 MemberBinding/ProxyRegistration handler 與 IRegistrationReviewSelectionStore/IRegistrationReviewDecisionStore 正式同交易 owner 尚缺，InviteRedeemTextHandler 依 fail-closed 條件未註冊，G1-7 維持進行中。G2-3 new_carelog 原交易識別與唯一鍵缺失，交易/F4 維持 fail closed。完整方案 Release 與文件／編碼守門最近一次於 19:31 通過；本輪只改報告與狀態資料，待執行文件及進度頁驗證後保全提交。外部雙模型審查因供應商額度不足未完成。",
+  "notes": "2026-12-08 20:00 Asia/Taipei (UTC+08:00) 續作：G2-3 依暫定 CR-B-012 增加 CareLog new_operationid String(36) 與 (new_tenantid,new_operationid) Active key capability gate。Care schema Release 8/8，TRX SHA-256 C776D68EA6EEADE24ECFA04643B58F74964D152DF6873A67A5F3A8001C67F8C0，缺鍵 fail closed、候選鍵齊備時 gate 仍零資料列寫入。變更單與線 C 通知已記錄，未寫 D365 結構。G1-7 用途 owner 與 F9 同交易資料層仍未完成，工作樹與最新 Care 變更待下一次全套文件／編碼檢查後提交；外部雙模型審查因供應商額度不足未完成。",
   "meta": {
     "currentPhase": "implementation",
-    "nextAction": "先補 G1-7 MemberBinding/ProxyRegistration 用途 owner 與正式 F9 明選／決定同交易資料層；每一接線先有合成 SDK 組合測試並驗證 F4 註冊條件，缺 D365 欄鍵只提線 C 變更單。完成後按提示詞第 2 至 12 項續辦，lane-B 檔尾狀態保持進行中。"
+    "nextAction": "接續 G1-7 MemberBinding/ProxyRegistration 用途 owner 與正式 F9 明選／決定同交易資料層；每一接線先有合成 SDK 組合測試並驗證 F4 註冊條件。G2-3 CR-B-012 等線 C 核定及發布 SDK 讀回前維持 writer/F4 關閉，先續其他可離線包，依補完提示詞第 2 至 12 項完成。"
   }
 }

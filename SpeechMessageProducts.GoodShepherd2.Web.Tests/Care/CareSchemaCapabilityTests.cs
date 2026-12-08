@@ -37,6 +37,20 @@ public sealed class CareSchemaCapabilityTests
         Assert.Equal(0, fixture.Writes);
     }
 
+    /// <summary>原操作欄與教會分區 Active 鍵發布後才允許交易能力，唯讀 gate 仍不得寫入資料列。</summary>
+    [Fact]
+    public void PublishedCareLogOperationKey_AllowsCapabilityWithoutWritingRows()
+    {
+        var fixture = new Fixture(careLogIdempotencyKey: true);
+
+        var readiness = D365CareSchemaCapability.Read(fixture.Manager.Object, Organization);
+
+        Assert.True(readiness.CanTransact);
+        Assert.Empty(readiness.Blockers);
+        Assert.Equal(2, fixture.MetadataReads);
+        Assert.Equal(0, fixture.Writes);
+    }
+
     /// <summary>缺任務主鍵、RowVersion 或 Active 替代鍵任一能力時不宣告可寫，且不會呼叫 SDK 修改。</summary>
     [Theory]
     [InlineData("primary")]
@@ -71,7 +85,7 @@ public sealed class CareSchemaCapabilityTests
     /// <summary>測試 owner 持有嚴格合成 SDK；metadata 僅回傳固定產品 phase 10 結構且任何非讀取訊息都計為寫入。</summary>
     private sealed class Fixture
     {
-        public Fixture(string? missing = null, bool wrongOrganization = false)
+        public Fixture(string? missing = null, bool wrongOrganization = false, bool careLogIdempotencyKey = false)
         {
             var task = Metadata("new_caretask", "new_caretaskid", true,
                 new EntityKeyMetadata
@@ -84,7 +98,16 @@ public sealed class CareSchemaCapabilityTests
             if (missing == "version") SetMetadataProperty(task, nameof(EntityMetadata.Attributes), task.Attributes!.Where(attribute => attribute.LogicalName != "versionnumber").ToArray());
             if (missing == "concurrency") SetConcurrency(task, false);
             if (missing == "field") SetMetadataProperty(task, nameof(EntityMetadata.Attributes), task.Attributes!.Where(attribute => attribute.LogicalName != "new_taskstatus").ToArray());
-            var careLog = Metadata("new_carelog", "new_carelogid", true);
+            var careLog = careLogIdempotencyKey
+                ? Metadata("new_carelog", "new_carelogid", true, new EntityKeyMetadata
+                {
+                    LogicalName = "new_ak_carelog_operation",
+                    KeyAttributes = ["new_tenantid", "new_operationid"]
+                })
+                : Metadata("new_carelog", "new_carelogid", true);
+            if (careLogIdempotencyKey)
+                SetMetadataProperty(careLog, nameof(EntityMetadata.Attributes), careLog.Attributes!
+                    .Append((AttributeMetadata)new StringAttributeMetadata { LogicalName = "new_operationid", MaxLength = 36 }).ToArray());
 
             Service = new Mock<IOrganizationService>(MockBehavior.Strict);
             var lease = new Mock<IClientLease>(MockBehavior.Strict);

@@ -31,7 +31,8 @@ internal static class D365CareSchemaCapability
         "new_dueon", "new_taskstatus", "new_resultcode", "new_escalationlevel"
     ];
     private static readonly string[] CareLogFields =
-    ["new_name", "new_tenantid", "new_caretaskid", "new_actorcontactid", "new_loggedon", "new_resultcode"];
+    ["new_name", "new_tenantid", "new_caretaskid", "new_actorcontactid", "new_loggedon", "new_resultcode", "new_operationid"];
+    private static readonly string[] CareLogOperationKey = ["new_tenantid", "new_operationid"];
 
     /// <summary>以固定部署組織取得一次 lease，在同一 service 驗 WhoAmI 並讀兩表 metadata。</summary>
     /// <param name="manager">Host 擁有的 Dataverse manager，本方法只借用及歸還 lease。</param>
@@ -62,8 +63,10 @@ internal static class D365CareSchemaCapability
         if (!HasActiveKey(task, "new_ak_caretask", TaskKey))
             blockers.Add("new_caretask 的 new_ak_caretask 欄鍵或 Active 狀態不符");
 
-        // 現行 phase 10 僅定義 CareLog 的任務 lookup，未定義原操作識別欄或可作重試對帳的唯一鍵。
-        blockers.Add("new_carelog 未發布可對帳的原操作唯一鍵");
+        var operationId = log.Attributes?.SingleOrDefault(attribute => attribute.LogicalName == "new_operationid");
+        if (operationId is not StringAttributeMetadata { MaxLength: 36 } ||
+            !HasActiveKey(log, "new_ak_carelog_operation", CareLogOperationKey))
+            blockers.Add("new_carelog 未發布可對帳的原操作唯一鍵");
         return new CareSchemaReadiness(blockers.Count == 0, blockers.AsReadOnly());
     }
 
