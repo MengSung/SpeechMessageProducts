@@ -23,6 +23,23 @@
 - 新增 `Composition_ProgramBuildApplication_CourseServicesResolveAndAnonymousRouteDoesNotReturn503`。完整 `Program.BuildApplication` 使用獨立合成組態建置，課程目錄、管理、報名及付款 adapter 均可由 Host scope 解析，課程列表 endpoint 委派在匿名輸入下回 401／403。此案例不啟動第二個 Kestrel listener，亦不連線任何外部服務。定向測試 1／1 通過，完整 Web.Tests 最終回歸 2,301／2,301 通過。
 - 依 02 §5.2 重基至整合遠端 `b9b14090e` 後，課程候選提交改為 `9663073c4`。Release Web.Tests 重跑 2,301／2,301，Core `net10.0`／`net48` 各 11／11，文件說明檢查 3,244 檔零失敗。
 
+## 2026-12-08 補做候選本地檢查
+
+2026-12-08 20:52 Asia/Taipei (UTC+08:00)
+
+- G1-5 `D365AdminBindingStore` 已依固定 goodshepherd20 條件接入 AddLaneA。其 F3 同值 RowVersion CAS、Contact、角色、邀請耗用與稽核同一交易的實機更新管線尚未由 LiveGS2 驗證。Program.BuildApplication 組合測試可解析 IAdminBindingStore，匿名邀請路由回 401／403。
+- G2-5 使用已重基候選 `9663073c4`。課程 Release 回歸證據沿既有報告，未重新連 D365；CR-A-013 發布讀回與 F12 最後席次競爭及精確清理仍缺。
+- G2-6 新增 callback handler 的未驗簽與缺可信 ChurchId 案例，Release 定向 9／9 通過。既有 F10 callback 只提供 ShopNo／PayToken，不能安全定位奉獻原單；未新增回跳 route、銀行查詢、入帳或新沙箱單，G2-6 未結案。
+- G3-2 `D365VenueBookingStore` 父預約、完整時段鎖及意圖交易候選 Release 定向 3／3 通過，CR-A-011【暫定】補列 `new_originalrequestid`。場地表／鍵讀回、F9／F8 同交易權限、AddLaneA 註冊、Program.BuildApplication 組合測試及 LiveGS2 尚未完成。
+- G4-1 帳務聯絡人唯讀投影 Release 定向 9／9 通過。CR-A-014【暫定】列出本人 GET F8、帳期時區、付款 outbox、F4 durable job／transport fence、事件收據及 F5 綁定世代 fence 缺口；不得將本子範圍標為整包完成。
+- G4-2 F4 九值相容修正沿 `c501df710`，未在本輪另行修改。
+- 完整 Web.Tests Release 2,334／2,334 通過。`check_file_documentation.py` 檢查 3,252 檔、零失敗；受影響 C# 檔 UTF-8 無 BOM、CRLF、檔尾 CRLF；`git diff --check` 通過。
+- 外部雙模型審查因供應商額度不足未完成。依使用者指示未啟動外部模型或其執行器；不得標記為外審通過或最終交付驗收完成。
+
+## 仍未完成
+
+線 A 尚有 G2-6、G1-5、G3-2、G4-1 的整包資料端／回跳／權限 fence、組合測試與適用 LiveGS2 驗收未完成。整合工作樹仍有線 B 未提交檔案及稽核任務修改，未宣告乾淨，因此沒有執行合併或推送。共享整合遠端仍為 `b9b14090e`，線 A 分支目前為 `c501df710`。`lane-A.md` 維持進行中，第一輪不可結案。
+
 ## 尚待驗證
 
 - 尚缺 CR-A-013 發布讀回後在 LiveGS2 F12 測試教會實際建立、最後席次競爭、讀回及精確清理。離線 SDK 競爭與交易形狀已驗證，不代表 D365 實機。
