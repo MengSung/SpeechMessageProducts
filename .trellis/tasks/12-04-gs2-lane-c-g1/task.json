@@ -5,7 +5,7 @@
   "description": "",
   "status": "in_progress",
   "dev_type": null,
-  "scope": "G1-0b -> G1-8 -> G2-0 -> M2 preparation, D365 add-only in approved test orgs",
+  "scope": "第一輪 R1：G1-0b 至 G5-1、M2–M6 模擬彩排與結案；測試環境 D365 依核准範圍只新增",
   "package": null,
   "priority": "P2",
   "creator": "Codex",
