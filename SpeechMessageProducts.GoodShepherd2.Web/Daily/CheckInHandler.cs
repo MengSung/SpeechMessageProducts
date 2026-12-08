@@ -2,6 +2,7 @@
 檔案整體說明
 目的與定位：好牧人 2.0 G2-1 已驗教會 Channel 的簽到事件入口，支援宮格及完整文字命令。
 主要功能與流程：宮格 action=attend 只請求聚會選項；每個明確聚會動作與對應文字由同一 Core 寫入同一業務鍵。
+已確認出席後可選擇經文回覆來源，沿原 webhook 衍生鍵取得並重用原選擇；正式來源尚須由 D365 owner 以已核定的歷史欄鍵實作。
 只有已驗事件原 Reply token 及有權會友參與，失敗交現有 queue 診斷。沒有小組歸屬時只回引導。
 使用邊界與維護：真實權威以本次 LINE 主體、教會、Channel、Contact 與小組為界。Reply 擁有一次性傳輸，
 由發送器在回覆前再確認歸屬與教會署名。本入口 await 資料及回覆，不另設排程、不保存事件、會友或 token。
@@ -45,16 +46,35 @@ internal enum CheckInReply
     PrayerUseForm
 }
 
+/// <summary>可安全附加到已確認出席回覆的經文純值；正式 ID 用於最近十節排除，不作文字身分。</summary>
+internal sealed record CheckInVerseReply(Guid Id, string Reference, string Text)
+{
+    /// <summary>診斷只交固定型別，不輸出經文內容或識別。</summary>
+    public override string ToString() => nameof(CheckInVerseReply);
+}
+
+/// <summary>按同一 webhook 衍生作業鍵取得或恢復經文；資料 owner 須原子保存選擇並在重送時交還原經文。</summary>
+internal interface ICheckInVerseReplySource
+{
+    /// <summary>
+    /// 只接受伺服器已驗範圍及穩定原作業鍵。實作者以正式經文 ID 呼叫 VersePicker，排除本人最近十節，
+    /// 以原鍵重送回原選擇；有效候選皆已用盡時回 null，簽到結果仍可回覆。
+    /// </summary>
+    Task<CheckInVerseReply?> GetOrCreateAsync(AttendanceScope scope, Guid contactId, Guid operationId,
+        CancellationToken cancellationToken);
+}
+
 /// <summary>本次事件的 LINE Reply 傳輸接點。負責教會署名、經文與正式資源排空。</summary>
 internal interface ICheckInReplySender
 {
     /// <summary>將固定結果交一次性 Reply。結果未明保留當次記錄，不改用推播或新鍵補送。</summary>
-    ValueTask SendAsync(WebhookEnvelope envelope, CheckInMember member, CheckInReply reply, CancellationToken ct);
+    ValueTask SendAsync(WebhookEnvelope envelope, CheckInMember member, CheckInReply reply,
+        CheckInVerseReply? verse, CancellationToken ct);
 }
 
 /// <summary>驗證簽到命令後，依正式授權與同週原子鍵派送同一已驗事件。</summary>
 internal sealed class CheckInHandler(ICheckInEventAuthority authority, CheckInService checkIn,
-    ICheckInReplySender sender, PrayerService? prayer = null)
+    ICheckInReplySender sender, PrayerService? prayer = null, ICheckInVerseReplySource? verses = null)
     : IChurchMessageHandler
 {
     /// <summary>組合根用的固定名稱。</summary>
@@ -117,7 +137,16 @@ internal sealed class CheckInHandler(ICheckInEventAuthority authority, CheckInSe
             reply = added ? CheckInReply.Recorded : CheckInReply.AlreadyRecorded;
         }
 
-        await sender.SendAsync(envelope, member, reply, cancellationToken).ConfigureAwait(false);
+        CheckInVerseReply? verse = null;
+        if (verses is not null && reply is (CheckInReply.Recorded or CheckInReply.AlreadyRecorded))
+        {
+            var operation = DeterministicGuid.Create("Gs2.CheckIn.VerseReply.v1", member.Scope.OrganizationId,
+                member.Scope.ChurchId, member.ContactId, envelope.ChannelId, envelope.WebhookEventId);
+            verse = await verses.GetOrCreateAsync(member.Scope, member.ContactId, operation, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        await sender.SendAsync(envelope, member, reply, verse, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>僅接受完整合法的兩種輸入形狀與固定動作，不修剪、不猜聚會。</summary>

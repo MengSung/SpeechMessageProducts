@@ -290,9 +290,11 @@ public sealed class M3AttendanceWeeklyRehearsalTests
         }
 
         /// <summary>僅保存回覆類型及合成正式範圍，避免把原事件或 Reply token 留在測試收據。</summary>
-        public ValueTask SendAsync(WebhookEnvelope envelope, CheckInMember member, CheckInReply reply, CancellationToken ct)
+        public ValueTask SendAsync(WebhookEnvelope envelope, CheckInMember member, CheckInReply reply,
+            CheckInVerseReply? verse, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
+            Assert.Null(verse);
             Replies.Add(envelope.WebhookEventId, (member, reply));
             return ValueTask.CompletedTask;
         }

@@ -49,9 +49,9 @@ public sealed class CheckInLineReplySenderTests
         };
         var sender = new CheckInLineReplySender(new Credentials(), new Lifetime(CancellationToken.None), transport);
         var first = sender.SendAsync(Envelope("1001", "reply-a"), new CheckInMember(Scope("church-a"), Guid.NewGuid(), Guid.NewGuid()),
-            CheckInReply.Prompt, default).AsTask();
+            CheckInReply.Prompt, null, default).AsTask();
         var second = sender.SendAsync(Envelope("1002", "reply-b"), new CheckInMember(Scope("church-b"), Guid.NewGuid(), null),
-            CheckInReply.Prompt, default).AsTask();
+            CheckInReply.Prompt, null, default).AsTask();
 
         await Assert.ThrowsAsync<HttpRequestException>(() => Task.WhenAll(first, second));
         Assert.Equal(2, sent.Count);
@@ -90,12 +90,36 @@ public sealed class CheckInLineReplySenderTests
         var sender = new CheckInLineReplySender(credentials, new Lifetime(stopped.Token), transport);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => sender.SendAsync(Envelope("1999", "missing"),
-            new CheckInMember(Scope("church"), Guid.NewGuid(), null), CheckInReply.Recorded, default).AsTask());
+            new CheckInMember(Scope("church"), Guid.NewGuid(), null), CheckInReply.Recorded, null, default).AsTask());
         stopped.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => sender.SendAsync(Envelope("1001", "stopped"),
-            new CheckInMember(Scope("church"), Guid.NewGuid(), null), CheckInReply.Recorded, default).AsTask());
+            new CheckInMember(Scope("church"), Guid.NewGuid(), null), CheckInReply.Recorded, null, default).AsTask());
         Assert.Equal(0, connections);
         Assert.Equal(1, credentials.Lookups);
+    }
+
+    /// <summary>已確認出席可附加有界經文，而其他 Reply 類別不可誤帶經文。</summary>
+    [Fact]
+    public async Task Reply_AttendanceIncludesValidatedVerse()
+    {
+        using var transport = LocalOnly();
+        string? body = null;
+        transport.ConnectCallback = async (context, ct) =>
+        {
+            var request = context.InitialRequestMessage!;
+            using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+            body = json.RootElement.GetProperty("messages")[0].GetProperty("text").GetString();
+            throw new HttpRequestException("合成傳輸故障");
+        };
+        var sender = new CheckInLineReplySender(new Credentials(), new Lifetime(CancellationToken.None), transport);
+        var verse = new CheckInVerseReply(Guid.NewGuid(), "詩篇 23:1", "耶和華是我的牧者，我必不致缺乏。 ");
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => sender.SendAsync(Envelope("1001", "reply-verse"),
+            new CheckInMember(Scope("church"), Guid.NewGuid(), null), CheckInReply.Recorded, verse, default).AsTask());
+
+        Assert.True(body?.Contains("本週出席已記錄。", StringComparison.Ordinal));
+        Assert.True(body?.Contains(verse.Text, StringComparison.Ordinal));
+        Assert.True(body?.Contains(verse.Reference, StringComparison.Ordinal));
     }
 
     /// <summary>LINE 傳輸接點只在兩個授權 service 與 credential source 都有時註冊。</summary>

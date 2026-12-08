@@ -139,9 +139,11 @@ internal sealed class StressBusinessRound : ITenantLifecycleStore, ICheckInEvent
     }
 
     /// <summary>將真 handler 回覆分類存入本案純值收據，驗證使用原事件與同一組織成員。</summary>
-    public ValueTask SendAsync(WebhookEnvelope envelope, CheckInMember member, CheckInReply reply, CancellationToken ct)
+    public ValueTask SendAsync(WebhookEnvelope envelope, CheckInMember member, CheckInReply reply,
+        CheckInVerseReply? verse, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        Assert.Null(verse);
         Assert.Equal(organization, member.Scope.OrganizationId);
         var church = byChurch[member.Scope.ChurchId];
         Assert.Equal(church.ContactId, member.ContactId);

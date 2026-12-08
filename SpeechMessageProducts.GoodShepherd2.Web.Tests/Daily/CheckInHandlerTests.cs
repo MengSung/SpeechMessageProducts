@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：驗證 G2-1 出席簽到的已驗事件 handler，分開宮格選擇、完整關鍵字及拒絕。
-主要功能與流程：合成事件不開 LINE 或網站，使用有限記憶體正式鍵儲存測試重送、會友範圍及 Reply。
+主要功能與流程：合成事件不開 LINE 或網站，使用有限記憶體正式鍵儲存測試重送、會友範圍、VersePicker 與 Reply。
 使用邊界與維護：JsonDocument 由案例擁有，WebhookEnvelope 僅保存一次事件快照，無使用者狀態或背景程序。
 以二十筆合成投遞驗完整 await Reply 的本機延遲，並核對部分關鍵字零寫入。代禱測原事件鍵、超過限額及缺寫入器。第二輪保留現場量測。
 */
@@ -62,6 +62,24 @@ public sealed class CheckInHandlerTests
         Assert.Equal(CheckInReply.Recorded, fixture.Replies[0]);
         Assert.All(fixture.Replies.Skip(1), response => Assert.Equal(CheckInReply.AlreadyRecorded, response));
         Assert.True(samples.Order().ElementAt(18) < TimeSpan.FromSeconds(2));
+    }
+
+    /// <summary>原簽章事件重送沿相同鍵恢復經文正式 ID，避免簽到結果改搭不同經文。</summary>
+    [Fact]
+    public async Task Attend_OriginalEventReplayReusesPickedVerse()
+    {
+        var fixture = new Fixture();
+        var original = Text("主日出席", "evt-verse-replay");
+        await fixture.Handler.HandleAsync(original, default);
+        await fixture.Handler.HandleAsync(original, default);
+
+        Assert.Equal(new[] { CheckInReply.Recorded, CheckInReply.AlreadyRecorded }, fixture.Replies);
+        Assert.Equal(2, fixture.VerseOperationIds.Count);
+        Assert.NotEqual(Guid.Empty, fixture.VerseOperationIds[0]);
+        Assert.Equal(fixture.VerseOperationIds[0], fixture.VerseOperationIds[1]);
+        Assert.NotNull(fixture.ReplyVerses[0]);
+        Assert.Equal(fixture.ReplyVerses[0], fixture.ReplyVerses[1]);
+        Assert.Equal(fixture.VerseCandidates[10], fixture.ReplyVerses[0]!.Id);
     }
 
     /// <summary>代禱的重送必須帶同一訊息作業鍵。超長或空白不交交易，也不污染簽到資料。</summary>
@@ -127,7 +145,8 @@ public sealed class CheckInHandlerTests
     }
 
     /// <summary>同案唯一時間、權威、教會與儲存；全部回覆已 await，沒有背景或外部連線。</summary>
-    private sealed class Fixture : ICheckInEventAuthority, ICheckInReplySender, IClock, IPrayerSubmissionWriter
+    private sealed class Fixture : ICheckInEventAuthority, ICheckInReplySender, ICheckInVerseReplySource,
+        IClock, IPrayerSubmissionWriter
     {
         /// <summary>虛擬正式教會範圍。</summary>
         public AttendanceScope Scope { get; } = new(Guid.NewGuid(), Guid.NewGuid());
@@ -141,6 +160,13 @@ public sealed class CheckInHandlerTests
         public InMemoryAttendanceStore Store { get; } = new(32);
         /// <summary>供測試確認實際送出的 Reply。</summary>
         public List<CheckInReply> Replies { get; } = [];
+        /// <summary>被原事件鍵保存的候選 ID；前十節視為本人近期歷史。</summary>
+        public Guid[] VerseCandidates { get; } = Enumerable.Range(0, 12).Select(_ => Guid.NewGuid()).ToArray();
+        /// <summary>記錄選經文原鍵，用於檢查原事件重送穩定性。</summary>
+        public List<Guid> VerseOperationIds { get; } = [];
+        /// <summary>保留每次 Reply 收到的純值，不保存經文歷史以外的請求資料。</summary>
+        public List<CheckInVerseReply?> ReplyVerses { get; } = [];
+        private readonly Dictionary<Guid, CheckInVerseReply> verseReceipts = [];
         /// <summary>可驗證未命中原事件時零權威讀取。</summary>
         public int Reads { get; private set; }
         /// <summary>入口使用同一份 Core 寫入及權威接點。</summary>
@@ -151,7 +177,7 @@ public sealed class CheckInHandlerTests
         {
             var clock = new ChurchClock(this);
             Handler = new CheckInHandler(this, new CheckInService(clock, Store), this,
-                prayerEnabled ? new PrayerService(clock, this) : null);
+                prayerEnabled ? new PrayerService(clock, this) : null, this);
         }
 
         /// <summary>保留各次合成的委派以便比對重送的固定鍵，資料只在本案例存活。</summary>
@@ -178,13 +204,35 @@ public sealed class CheckInHandlerTests
         }
 
         /// <summary>只保存回覆類型，不保存原事件或一次性 token。</summary>
-        public ValueTask SendAsync(WebhookEnvelope envelope, CheckInMember member, CheckInReply reply, CancellationToken ct)
+        public ValueTask SendAsync(WebhookEnvelope envelope, CheckInMember member, CheckInReply reply,
+            CheckInVerseReply? verse, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
             Assert.Equal(Scope, member.Scope);
             Assert.NotNull(envelope.ReplyToken);
             Replies.Add(reply);
+            ReplyVerses.Add(verse);
             return ValueTask.CompletedTask;
+        }
+
+        /// <summary>使用產品 VersePicker 排除十節合成歷史，並以原 operation 保存可重播回執。</summary>
+        public Task<CheckInVerseReply?> GetOrCreateAsync(AttendanceScope scope, Guid contactId, Guid operationId,
+            CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Assert.Equal(Scope, scope);
+            Assert.Equal(Contact, contactId);
+            VerseOperationIds.Add(operationId);
+            if (verseReceipts.TryGetValue(operationId, out var saved))
+                return Task.FromResult<CheckInVerseReply?>(saved);
+
+            var recent = VerseCandidates.Take(10).ToArray();
+            var id = VersePicker.Pick(VerseCandidates, recent, selection: 0);
+            if (id is null)
+                return Task.FromResult<CheckInVerseReply?>(null);
+            var receipt = new CheckInVerseReply(id.Value, "約翰福音 1:1", "太初有道，道與神同在，道就是神。 ");
+            verseReceipts.Add(operationId, receipt);
+            return Task.FromResult<CheckInVerseReply?>(receipt);
         }
     }
 }
