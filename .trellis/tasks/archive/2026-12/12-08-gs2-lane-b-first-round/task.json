@@ -1,0 +1,12 @@
+{
+  "id": "12-08-gs2-lane-b-first-round",
+  "title": "好牧人 2.0 線 B 第一輪結案",
+  "status": "completed",
+  "complexity": "L",
+  "risk": "medium",
+  "domain": "backend",
+  "currentPhase": "completed",
+  "nextAction": "線 B 第一輪結案已推送並驗證遠端 SHA，工作追蹤已封存。",
+  "createdAt": "2026-12-08T09:30:00+08:00",
+  "branch": "gs2/lane-b"
+}
