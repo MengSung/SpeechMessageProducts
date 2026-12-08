@@ -1,7 +1,8 @@
 /*
  * 檔案整體說明
- * 目的與定位：以正式 SchemaPlanner 驗證 CX-017 的 Contact 與邀請新增計畫。
- * 主要功能與流程：在合成已發布中繼資料注入同名舊欄及稽核差異，驗證拒絕不符的欄位和精確計畫範圍。
+ * 目的與定位：以正式 SchemaPlanner 驗證 CX-017、CR-B-003／009／010 的綁定、失敗鎖定及保護碼結構。
+ * 主要功能與流程：驗證合成已發布中繼資料下的新增欄位、OrganizationOwned 稽核旁表、Channel 與主體摘要鍵，
+ * 並注入同名舊欄、稽核差異、錯誤實體與額外操作，確認只新增計畫及精確範圍。
  * 使用邊界與維護：合成快照為測試方法所有；正式複本的歷史匯出另在明確指定的離線案例使用。
  * 測試不連線或執行實機部署。物件限單次測試，沒有背景程序、共享可變資料或需清理的遠端資源。
  */
@@ -16,13 +17,14 @@ using Xunit.Abstractions;
 
 namespace SpeechMessage.Dynamics.Deployment.Tests.Schema;
 
-/// <summary>核對核定測試複本、欄位契約、只新增邊界與稽核。</summary>
+/// <summary>核對核定測試複本、CR-B-003／009／010 欄位契約、只新增邊界與稽核。</summary>
 public sealed class G1BindingInviteOfflinePlanTests
 {
     private static readonly Guid OrganizationId = new("ec4d281b-bbe7-f111-8cce-00155d007916");
     private static readonly Guid ContactId = new("608861bc-50a4-4c5f-a02c-21fe1943e2cf");
     private static readonly Guid InviteId = new("ee61bfa7-b2ef-f111-8cd2-00155d007916");
     private static readonly Guid ChannelId = new("28fee595-d3d9-f111-8cca-00155d007916");
+    private static readonly string[] FailureKeyAttributes = ["new_channelid", "new_subjectdigest"];
     private readonly ITestOutputHelper output;
 
     /// <summary>由測試框架暫存離線計畫雜湊及操作，不輸出可執行的部署檔案。</summary>
@@ -42,12 +44,98 @@ public sealed class G1BindingInviteOfflinePlanTests
         Assert.Contains("contact.new_gs2linebindingkey", failure.Message, StringComparison.Ordinal);
     }
 
-    /// <summary>模擬完整前置條件，驗證每一項新增及納入，計畫不含舊欄修正或 UI。</summary>
+    /// <summary>模擬完整前置條件，驗證綁定欄、邀請欄與失敗摘要表只產生核定新增，不含舊欄修正或 UI。</summary>
     [Fact]
-    public void MissingFourFieldsAndOneKeyProduceExactAdditions()
+    public void MissingBindingInviteAndFailureSummaryProduceExactAdditions()
     {
         var (definition, snapshot) = Candidate();
         AssertPlan(definition, snapshot);
+    }
+
+    /// <summary>
+    /// 保護 CR-B-009 的失敗限制持久結構。合成定義直接驗 OrganizationOwned、Audit、七欄型別、
+    /// 必填性、Channel 查閱目標及 Channel＋主體摘要鍵的精確順序；所有純值僅由本測試方法擁有，
+    /// 不連線 D365，也不保留跨案例資料。
+    /// </summary>
+    [Fact]
+    public void InviteRedeemFailureDefinitionHasExactAuditedChannelScopedContract()
+    {
+        var (definition, _) = Candidate();
+        var entity = Assert.Single(definition.Entities, candidate => candidate.LogicalName == "new_inviteredeemfailure");
+
+        Assert.True(entity.IsNew);
+        Assert.Equal("OrganizationOwned", entity.OwnershipType);
+        Assert.True(entity.Audit);
+        Assert.Equal("new_name", entity.PrimaryName);
+        Assert.Collection(entity.Fields,
+            field => AssertField(field, "new_name", "string", 100, required: true),
+            field =>
+            {
+                AssertField(field, "new_channelid", "lookup", 0, required: true);
+                Assert.Equal("new_linechannel", field.Target);
+                Assert.Equal("NoCascade", field.CascadeMerge);
+            },
+            field => AssertField(field, "new_subjectdigest", "string", 64, required: true),
+            field => AssertField(field, "new_recentattempts", "memo", 4000, required: true),
+            field => AssertField(field, "new_failedattempts", "integer", 0, required: true),
+            field =>
+            {
+                AssertField(field, "new_lockoutuntil", "datetime", 0, required: false);
+                Assert.Equal("UserLocal", field.Behavior);
+                Assert.Equal("DateAndTime", field.Format);
+            },
+            field =>
+            {
+                AssertField(field, "new_lastattempton", "datetime", 0, required: true);
+                Assert.Equal("UserLocal", field.Behavior);
+                Assert.Equal("DateAndTime", field.Format);
+            });
+
+        var key = Assert.Single(entity.Keys);
+        Assert.Equal("new_ak_inviteredeemfailure", key.LogicalName);
+        Assert.Equal(FailureKeyAttributes, key.Attributes);
+    }
+
+    /// <summary>
+    /// 保護 CR-B-010 僅將 Data Protection 輸出放入既有邀請實體的必要 Memo 欄，並保留原雜湊唯一鍵。
+    /// 合成定義斷言欄位型別、容量與必填性，合成快照不提供受保護碼或業務列，測試不接觸 D365。
+    /// </summary>
+    [Fact]
+    public void MemberInviteProtectedCodeIsRequiredMemoAndKeepsTheExistingUniqueHashKey()
+    {
+        var (definition, snapshot) = Candidate();
+        var invite = Assert.Single(definition.Entities, candidate => candidate.LogicalName == "new_memberinvite");
+        var field = Assert.Single(invite.Fields, candidate => candidate.LogicalName == "new_codeprotected");
+
+        Assert.Equal("memo", field.Type);
+        Assert.Equal(4000, field.MaxLength);
+        Assert.True(field.Required);
+        var key = Assert.Single(snapshot.Entities.Single(entity => entity.LogicalName == "new_memberinvite").Keys);
+        Assert.Equal("new_ak_memberinvite_codehash", key.LogicalName);
+        Assert.Equal("new_codehash", Assert.Single(key.Attributes));
+        Assert.Equal("Active", key.Status);
+    }
+
+    /// <summary>防止同名保護碼欄在欄位稽核關閉時被視為已符合 CR-B-010；失敗必須在建立計畫前發生。</summary>
+    [Fact]
+    public void MemberInviteProtectedCodeWithAuditDisabledIsRejected()
+    {
+        var (definition, snapshot) = Candidate();
+        var invite = definition.Entities.Single(entity => entity.LogicalName == "new_memberinvite");
+        var published = State(invite, InviteId) with
+        {
+            Keys = [Key("new_ak_memberinvite_codehash", "new_codehash")]
+        };
+        published = published with
+        {
+            Fields = published.Fields.Select(field => field.LogicalName == "new_codeprotected"
+                ? field with { Audit = false } : field).ToArray()
+        };
+        snapshot = ReplaceEntity(snapshot, "new_memberinvite", _ => published);
+
+        var failure = Assert.Throws<InvalidDataException>(() =>
+            SchemaPlanner.Create(definition, snapshot, DateTimeOffset.UnixEpoch));
+        Assert.Contains("new_memberinvite.new_codeprotected", failure.Message, StringComparison.Ordinal);
     }
 
     /// <summary>產生 SDK 純值，既有 Contact 新欄必須啟用稽核；舊有欄位的預設仍為原值。</summary>
@@ -84,6 +172,25 @@ public sealed class G1BindingInviteOfflinePlanTests
 
         var key = Key("new_ak_gs2linebinding", "new_gs2linebindingkey") with { Status = "Pending" };
         Assert.Throws<InvalidDataException>(() => Create(ReplaceEntity(snapshot, "contact", entity => entity with { Keys = [key] })));
+
+        var failureDefinition = definition.Entities.Single(entity => entity.LogicalName == "new_inviteredeemfailure");
+        var failureState = State(failureDefinition, Guid.NewGuid()) with
+        {
+            Keys = [Key("new_ak_inviteredeemfailure", "new_channelid", "new_subjectdigest")]
+        };
+        Assert.Throws<InvalidDataException>(() => Create(snapshot with
+        {
+            Entities = [.. snapshot.Entities, failureState with { Ownership = "UserOwned" }]
+        }));
+        Assert.Throws<InvalidDataException>(() => Create(snapshot with
+        {
+            Entities = [.. snapshot.Entities, failureState with { Audit = false }]
+        }));
+        Assert.Throws<InvalidDataException>(() => Create(snapshot with
+        {
+            Entities = [.. snapshot.Entities,
+                failureState with { Keys = [Key("new_ak_inviteredeemfailure", "new_channelid", "new_lockoutuntil")] }]
+        }));
         SchemaPlan Create(SchemaSnapshot candidate) => SchemaPlanner.Create(definition, candidate, DateTimeOffset.UnixEpoch);
     }
 
@@ -98,11 +205,23 @@ public sealed class G1BindingInviteOfflinePlanTests
             snapshot = ReplaceEntity(snapshot, name, entity => entity with
             {
                 Fields = [.. entity.Fields, .. fields.Select(field => new SchemaFieldState(Guid.NewGuid(),
-                    field.LogicalName, field.Type, field.Type == "string" ? field.MaxLength : null,
-                    "None", false, field.Type == "lookup" ? [field.Target] : [], "", "", [], false, true))],
+                    field.LogicalName, field.Type, field.MaxLength > 0 ? field.MaxLength : null,
+                    field.Required ? "ApplicationRequired" : "None", false,
+                    field.Type == "lookup" ? [field.Target] : [], field.Behavior, field.Format, [], false, true))],
                 Keys = name == "contact" ? [Key("new_ak_gs2linebinding", "new_gs2linebindingkey")] : entity.Keys
             });
         }
+        var failure = definition.Entities.Single(entity => entity.LogicalName == "new_inviteredeemfailure");
+        var failureState = State(failure, Guid.NewGuid()) with
+        {
+            Keys = [Key("new_ak_inviteredeemfailure", "new_channelid", "new_subjectdigest")]
+        };
+        snapshot = snapshot with
+        {
+            Entities = [.. snapshot.Entities, failureState],
+            Components = [.. snapshot.Components,
+                new SchemaComponentState(Guid.NewGuid(), 1, failureState.Id) { RootBehavior = 0 }]
+        };
         var plan = SchemaPlanner.Create(definition, snapshot, DateTimeOffset.UnixEpoch);
         Assert.Empty(plan.Operations);
         Assert.Empty(plan.PendingKeys);
@@ -118,6 +237,15 @@ public sealed class G1BindingInviteOfflinePlanTests
         var altered = plan with { Operations = [.. plan.Operations, extra], Sha256 = "" };
         altered = altered with { Sha256 = SchemaFiles.HashValue(altered) };
         Assert.Throws<InvalidDataException>(() => SchemaPlanner.ValidatePlan(altered, definition, snapshot));
+        var invalidLookupOperation = plan with
+        {
+            Operations = plan.Operations.Select(operation => operation.Entity == "new_inviteredeemfailure" &&
+                operation.Kind == "CreateLookup" && operation.Name == "new_channelid"
+                    ? operation with { Kind = "CreateAttribute" } : operation).ToArray(),
+            Sha256 = ""
+        };
+        invalidLookupOperation = invalidLookupOperation with { Sha256 = SchemaFiles.HashValue(invalidLookupOperation) };
+        Assert.Throws<InvalidDataException>(() => G1BindingInvitePhase.RequireAdditions(invalidLookupOperation));
         Assert.Throws<InvalidDataException>(() => SchemaFiles.Validate(definition with { PhaseScope = null }));
         Assert.Throws<InvalidDataException>(() => SchemaFiles.Validate(definition with { Views = [new SchemaView()] }));
 
@@ -181,7 +309,7 @@ public sealed class G1BindingInviteOfflinePlanTests
             _ = SchemaFiles.WriteNew(destination, "cx017-offline-plan.json", plan);
     }
 
-    /// <summary>以明確測試資料核對完全相符的十項操作及重算完整性。</summary>
+    /// <summary>以明確測試資料核對完整新增與納入順序，並重算計畫完整性。</summary>
     private SchemaPlan AssertPlan(SchemaDefinition definition, SchemaSnapshot snapshot)
     {
         var plan = SchemaPlanner.Create(definition, snapshot, DateTimeOffset.UnixEpoch);
@@ -190,16 +318,35 @@ public sealed class G1BindingInviteOfflinePlanTests
         Assert.Null(plan.Ui);
         Assert.Equal(new[]
         {
+            ("CreateEntity", "new_inviteredeemfailure", "new_name"),
             ("CreateAttribute", "contact", "new_gs2linebindingkey"),
             ("CreateAttribute", "new_memberinvite", "new_redeemoperationid"),
             ("CreateAttribute", "new_memberinvite", "new_redeemersubjectdigest"),
+            ("CreateAttribute", "new_memberinvite", "new_codeprotected"),
+            ("CreateAttribute", "new_inviteredeemfailure", "new_subjectdigest"),
+            ("CreateAttribute", "new_inviteredeemfailure", "new_recentattempts"),
+            ("CreateAttribute", "new_inviteredeemfailure", "new_failedattempts"),
+            ("CreateAttribute", "new_inviteredeemfailure", "new_lockoutuntil"),
+            ("CreateAttribute", "new_inviteredeemfailure", "new_lastattempton"),
             ("CreateLookup", "new_memberinvite", "new_channelid"),
+            ("CreateLookup", "new_inviteredeemfailure", "new_channelid"),
             ("CreateKey", "contact", "new_ak_gs2linebinding"),
+            ("CreateKey", "new_inviteredeemfailure", "new_ak_inviteredeemfailure"),
             ("IncludeAttribute", "contact", "new_gs2linebindingkey"),
             ("IncludeKey", "contact", "new_ak_gs2linebinding"),
             ("IncludeAttribute", "new_memberinvite", "new_channelid"),
             ("IncludeAttribute", "new_memberinvite", "new_redeemoperationid"),
-            ("IncludeAttribute", "new_memberinvite", "new_redeemersubjectdigest")
+            ("IncludeAttribute", "new_memberinvite", "new_redeemersubjectdigest"),
+            ("IncludeAttribute", "new_memberinvite", "new_codeprotected"),
+            ("IncludeEntity", "new_inviteredeemfailure", "new_inviteredeemfailure"),
+            ("IncludeAttribute", "new_inviteredeemfailure", "new_name"),
+            ("IncludeAttribute", "new_inviteredeemfailure", "new_channelid"),
+            ("IncludeAttribute", "new_inviteredeemfailure", "new_subjectdigest"),
+            ("IncludeAttribute", "new_inviteredeemfailure", "new_recentattempts"),
+            ("IncludeAttribute", "new_inviteredeemfailure", "new_failedattempts"),
+            ("IncludeAttribute", "new_inviteredeemfailure", "new_lockoutuntil"),
+            ("IncludeAttribute", "new_inviteredeemfailure", "new_lastattempton"),
+            ("IncludeKey", "new_inviteredeemfailure", "new_ak_inviteredeemfailure")
         }, plan.Operations.Select(operation => (operation.Kind, operation.Entity, operation.Name)));
         output.WriteLine("schema={0}; snapshot={1}; plan={2}", plan.SchemaHash, plan.Fingerprint, plan.Sha256);
         return plan;
@@ -221,7 +368,7 @@ public sealed class G1BindingInviteOfflinePlanTests
         };
         SchemaEntityState[] entities =
         [
-            State(baseline.Entities[0], ContactId),
+            State(baseline.Entities[0], ContactId) with { Audit = true },
             State(baseline.Entities[1], InviteId) with { Keys = [Key("new_ak_memberinvite_codehash", "new_codehash")] },
             State(baseline.Entities[2], ChannelId),
             State(Entity("new_auditentry", true, Text("new_name", 100)), Guid.NewGuid()) with
@@ -245,16 +392,28 @@ public sealed class G1BindingInviteOfflinePlanTests
     private static SchemaField Text(string name, int size) =>
         new() { LogicalName = name, DisplayName = name, Type = "string", Phase = 9, MaxLength = size };
 
+    /// <summary>對單一欄位純值作決定性契約斷言，不接受同名但型別、長度或必填性不同的宣告。</summary>
+    private static void AssertField(SchemaField field, string name, string type, int maxLength, bool required)
+    {
+        Assert.Equal(name, field.LogicalName);
+        Assert.Equal(type, field.Type);
+        Assert.Equal(maxLength, field.MaxLength);
+        Assert.Equal(required, field.Required);
+    }
+
     /// <summary>使用一個既有欄位表達基線；測試不把已有 Contact 視為新表。</summary>
     private static SchemaEntity Entity(string name, bool isNew, SchemaField field) =>
         new() { LogicalName = name, DisplayName = name, PluralName = name, IsNew = isNew, Audit = isNew,
             OwnershipType = "UserOwned", PrimaryName = field.LogicalName, Fields = [field] };
 
-    /// <summary>將已存在的基線欄位轉成真規劃器使用的純值，刻意讓 Contact 實體稽核開啟。</summary>
+    /// <summary>將定義轉成已發布合成純值，保留欄型、必要性、owner、稽核與並行政策。</summary>
     private static SchemaEntityState State(SchemaEntity entity, Guid id) =>
-        new(id, entity.LogicalName, entity.LogicalName + "id", entity.PrimaryName, "UserOwned", true, true, false,
-            entity.Fields.Select(field => new SchemaFieldState(Guid.NewGuid(), field.LogicalName, "string",
-                field.MaxLength, "None", false, [], "", "", [], false, entity.IsNew)).ToArray(), []);
+        new(id, entity.LogicalName, entity.LogicalName + "id", entity.PrimaryName,
+            entity.OwnershipType ?? "UserOwned", entity.Audit, entity.OptimisticConcurrency ?? true, false,
+            entity.Fields.Select(field => new SchemaFieldState(Guid.NewGuid(), field.LogicalName, field.Type,
+                field.MaxLength, field.Required ? "ApplicationRequired" : "None", field.Secured,
+                field.Type == "lookup" ? [field.Target] : [], field.Behavior, field.Format, [], false,
+                entity.IsNew && entity.Audit || field.RequiresAudit)).ToArray(), []);
 
     /// <summary>以完整有序欄位保留既有唯一鍵約束，狀態明記為 Active。</summary>
     private static SchemaKeyState Key(string name, params string[] attributes) => new(Guid.NewGuid(), name, attributes, "Active");

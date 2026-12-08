@@ -1,0 +1,17 @@
+# 本地回執核對
+
+2026-12-08 19:03 Asia/Taipei (UTC+08:00)
+
+外部雙模型審查因供應商額度不足未完成，且依使用者指示維持暫停。不得標記為已通過的雙模型審查或最終交付審查。
+
+本地核對確認 CX-034／CX-036 六個正式 F12 證據閘門因環境變數未設定而跳過。先前另存的 F12 離線 TRX 僅保留為非驗收附件，不得沖抵閘門或作為通過證據。F12 父 Action V2 沒有受支援的 apply 入口，所需權限、執行者、權威時鐘及交易／回滾證據未備，部署／apply 維持關閉。
+
+已同步更正《需要你協助.md》原 17:05 線 A 通知列，狀態標為「已更正（19:03）」。
+
+驗證結果：`node --test tools/RepoQuality/Tests/Test-ProgressPage.cjs` 通過 28／28；進度 JS 語法檢查通過；`git diff --check` 通過；文件說明檢查 3,236 檔、0 失敗。
+
+## 2026-12-08 19:28 Asia/Taipei (UTC+08:00) 本地續驗
+
+篩選守門 3／3、G1-7 可離線純值案例 13／13、GS-D8 parser／內嵌資源 net10.0 與 net48 各 4／4、G5-1 二十教會隔離案例 1／1 通過。`ObservedPublishedExportProducesExactOfflinePlan` 未能通過執行前置，因沒有 `GS2_CX017_EXPORTED_METADATA` 當次核准匯出；不得用舊匯出補作本輪讀回。這是缺少測試輸入，不是已通過的 schema 驗收。
+
+本地差異檢視確認 CR-B-009／010 目前只形成離線 schema 候選。18:00 goodshepherd20 新鮮匯出連線初始化失敗，故沒有本輪 snapshot、plan、apply、publish 或 SDK 讀回。F12 父 Action V2 缺受支援 apply 入口，且有效 privilege、核准執行者、權威時鐘及同步交易／回滾證據未備，部署／apply 維持關閉。外部雙模型審查仍依使用者要求暫停，狀態為未完成。本地檢查不構成外部審查或實機驗收。

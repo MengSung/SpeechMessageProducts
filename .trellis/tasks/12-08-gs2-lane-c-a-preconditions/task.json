@@ -1,11 +1,11 @@
 {
   "id": "12-08-gs2-lane-c-a-preconditions",
   "name": "12-08-gs2-lane-c-a-preconditions",
-  "title": "線 C 提供 GS-D8、F12 與 F3 前置交接",
-  "description": "交付線 A 的三項前置與守門證據，並完整記錄 F12 尚未具備實機發布資格的缺項。",
+  "title": "線 C 第一輪續作與 G1-7 變更交接",
+  "description": "維護線 A 前置交接，處理線 B 依序送來的 G1-7 D365 變更候選，完成離線彩排證據與第一輪整合前檢查。",
   "status": "in_progress",
   "dev_type": "backend",
-  "scope": "GS-D8 暫定範本、CX-034 六項證據重播、F3 G1-3 讀回入口及全方案守門證據",
+  "scope": "GS-D8 暫定範本、CX-034 六項離線證據、F3 G1-3 讀回入口、CR-B-009／010 離線 schema 候選、CR-B-011 重播契約核對、M4／M5／G5-1 模擬驗證與第一輪整合守門",
   "package": null,
   "priority": "P1",
   "creator": "Codex",
@@ -22,11 +22,15 @@
   "parent": null,
   "relatedFiles": [
     "d365/seed/goodshepherd/leave-types.json",
-    "wp-reports/GS2-C-線A前置交接-20261208.md"
+    "wp-reports/GS2-C-線A前置交接-20261208.md",
+    "wp-reports/GS2-G1-7-會友註冊與綁定.md",
+    "wp-reports/GS2-M4-彩排報告.md",
+    "wp-reports/GS2-M5-彩排報告.md",
+    "wp-reports/GS2-G5-1-壓力與基線.md"
   ],
   "notes": "外部模型分析與審查維持暫停。CX-034 六個環境變數證據閘門在正式執行中跳過，不標記為通過。F12 apply 入口不存在，部署／apply 保持關閉。",
   "meta": {
     "currentPhase": "implementation",
-    "nextAction": "保全成果後重基遠端，依 02 §5.2 完成合併推送與 SHA 驗證；CX-034／CX-036 維持 apply 關閉及六證據閘門跳過"
+    "nextAction": "已同步離線續驗回執；第一輪仍缺 M4 同案 F4／F9 權威時間軸、測試站 M5 帳期與資源基線、CX-037 外部平台唯讀對帳及 D365 新鮮讀回。收到可用的當次 goodshepherd20 匯出後先重跑 CR-B-009／010 離線計畫與守門，再依 02 §7 處理；CX-034／CX-036 apply 維持關閉"
   }
 }
