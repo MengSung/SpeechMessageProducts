@@ -5,7 +5,7 @@
 | 欄位或約束 | 已有或缺少 | 暫定接法 |
 |---|---|---|
 | 教會、場地、申請人、時段 | 候選有 new_tenantid、new_venueid、new_requestercontactid、new_starton、new_endon。場地鍵為 new_tenantid＋new_code。 | 保留原欄。建立時在同一交易驗有效申請人、場地教會及政策列版本。歷史申請人未知時保留未知，讀取不代造身份。 |
-| 原申請重送 | 場地借用表沒有可用原操作鍵。A 的候選以已驗教會、申請人及 Guid RequestKey 保存重送。 | 在新表定義內準備選填 64 字元 new_requestkey。新建立路徑按已驗教會、有效 Contact 與操作 Guid 產生固定雜湊，資料庫以教會＋該鍵保證唯一。用原 intent 語意比對同鍵重送，字段空值留給歷史資料。 |
+| 原申請重送 | 場地借用表沒有可用原操作鍵。A 的候選以已驗教會、申請人及 Guid RequestKey 保存重送；讀回 Core 原案時也必須還原原始 Guid，單靠不可逆雜湊無法投影該識別。 | 【暫定】在 `new_venuebooking` 新增選填文字欄 `new_originalrequestid`，長度 36，保存標準 `D` 格式原操作 Guid；新建交易必填，歷史列可空且不得代造。另保留選填 64 字元 `new_requestkey` 作教會＋已驗 Contact 範圍內的伺服器雜湊冪等鍵，對該欄建立適用新資料的 Active 唯一鍵。線 C 須核對欄位型別、長度、可空性及唯一鍵讀回後才可啟用 adapter。 |
 | F9 簽核世代 | new_approvalid 具正式 Lookup；已發布 new_approval 的 new_ak_approval_event 只覆蓋原教會、類型及原 subject，沒有借用列所需的 ApprovalVersion 或已退場 F9 Lookup。 | 暫定在借用列保存原 F9 識別、現行回合及正式 F9 RowVersion。正式 RowVersion 採不透明值，世代採有限正整數。以同案 CAS 保存已離場原單與新案，再授權新事件。 |
 | 週期、人數、數量 | 資源含精確容量及單一緩衝分鐘；借用列還沒有週次或本次申請人數、數量。A 週次上限 12，舊單筆視為一次。 | 新定義準備週次 1–12、申請人數、借用數量及 A 確認的資源上限。開新案才寫；實際政策來源、預設與上下限以 A 對接為準。 |
 | 時格歸屬 | 候選 new_venueslotlock 已有 new_bookingid 正式 Lookup。索引按 new_venueid＋台北半小時 new_slotkey。 | 保留原鍵與 Lookup；建全系列與固定意圖同一交易，任何一格碰撞整批回滾。跨教會不得只以資源 GUID 地址做查改。 |
