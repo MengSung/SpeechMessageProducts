@@ -1,0 +1,12 @@
+{
+  "id": "12-08-gs2-lane-b-first-round",
+  "title": "好牧人 2.0 線 B 第一輪結案",
+  "status": "in_progress",
+  "complexity": "L",
+  "risk": "medium",
+  "domain": "backend",
+  "currentPhase": "implementation",
+  "nextAction": "重跑完整 Release 守門並依 05 核對 12 個工作包的報告、90、線 B 進度與第二輪待補清冊，然後持鎖重基、推送及讀回遠端",
+  "createdAt": "2026-12-08T09:30:00+08:00",
+  "branch": "gs2/lane-b"
+}
