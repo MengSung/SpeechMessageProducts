@@ -7,7 +7,7 @@
 window.GS2_PROGRESS = window.GS2_PROGRESS || {};
 window.GS2_PROGRESS.C = {
   lane: 'C',
-  lastUpdated: '2026-12-08T20:26:00+08:00',
+  lastUpdated: '2026-12-08T22:01:00+08:00',
   packages: {
     'G1-0b': { status: '自動測試通過（實機待補）', started: '2026-12-04 01:46 Asia/Taipei (UTC+08:00)', finished: '2026-12-06 13:21 Asia/Taipei (UTC+08:00)', commit: 'da160a16010022a1a7d0f1e3cfbbf4fa37f022f8', pending: '2026-12-05 15:59 Asia/Taipei (UTC+08:00) goodshepherd20 第二批獨立 verify=0、三鍵 Active、等值匯出已交接 A、B；C-013 SDK 43／43（含 C-020 宮格四欄鍵拒重與零殘留）。C-038 與 CX-008 限指定教會完成讀回，管理員會友指派由 B 接續。原第二批首次發布檢查未保留完整寫後純值。construction／association 延期。2026-12-05 20:50 Asia/Taipei (UTC+08:00) 已另完成 new_channelslot 三個圖示的已發布讀回，結構與圖示 verify 均回 0，整合含 23c3f7b6d。外部雙模型審查因供應商額度不足未完成。外部安全審查與最終驗收待補。 2026-12-06 04:31 Asia/Taipei (UTC+08:00) 複核既有工作包提交已在遠端 88e109a23；更新版報告列有原始回執與待補項目。 2026-12-06 13:21 Asia/Taipei (UTC+08:00)｜05 第一輪結案。goodshepherd20 已發布 Phase 9／C-013 讀回。construction／association 延期，原案公告以外的 Host 實機、原第二批首次寫後純值歷史缺檔及外審列第二輪（R2-C-001～003）。', report: 'wp-reports/GS2-G1-0b-D365地基.md' },
     'G1-8': { status: '自動測試通過（實機待補）', started: '2026-12-04 16:51 Asia/Taipei (UTC+08:00)', finished: '2026-12-06 13:21 Asia/Taipei (UTC+08:00)', commit: 'da160a16010022a1a7d0f1e3cfbbf4fa37f022f8', pending: '2026-12-05 15:59 Asia/Taipei (UTC+08:00) goodshepherd20 已用正式引擎匯入 20 筆，同名保留獨立主鍵、同檔重送、精確清理至零均通過。實機待補：測試站的 F5 真實通知與手機。外部雙模型審查因供應商額度不足未完成。外部安全審查與最終驗收待補。 2026-12-06 04:31 Asia/Taipei (UTC+08:00) 複核既有工作包提交已在遠端 88e109a23；更新版報告列有原始回執與待補項目。 2026-12-06 13:21 Asia/Taipei (UTC+08:00)｜05 第一輪結案。具名離線雙目標各 6／6。goodshepherd20 正式匯入 20 筆、原檔重送及精確回收通過。測試站 F5／LIFF 手機、實機容量及外審列第二輪（R2-C-004～006）。', report: 'wp-reports/GS2-G1-8-會友匯入.md' },
@@ -29,6 +29,7 @@ window.GS2_PROGRESS.C = {
     M6: { result: '待判定', date: '2026-12-08 10:35 Asia/Taipei (UTC+08:00)', defects: '阻擋 0／一般 0（第一輪模擬完成；L2／L3 與同輪權威資源讀回列第二輪）', report: 'wp-reports/GS2-M6-彩排報告.md' }
   },
   log: [
+    '2026-12-08 22:01 Asia/Taipei (UTC+08:00)｜整合版 M2–M5 離線彩排入口六組具名 Release 測試共 62／62 通過、零失敗、零略過；M2-Web-Onboarding 2／2。TRX 與 summary SHA-256 保存於 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/m2-m5-simulated-rehearsal/20261208-215905/。此為離線模擬，90 的 M2 結果仍待判定；未載入 D365 彩排資料，03 §6 的 F12 放行、當輪備份及完整資源基線仍待補。',
     '2026-12-08 20:26 Asia/Taipei (UTC+08:00)｜G5-1 合併候選 01a0b7494 全方案 Release 建置 exit 0、串行測試 exit 0；32 TRX／15,930 項、15,888 通過、0 失敗、42 略過（F12 6、G3 歷史 30、G4 歷史 5、缺 G4 wire archive 的 G5Answers 1）。六個 F12 閘門維持跳過，不計通過。文件 3,236 檔、編碼 15 檔、進度頁 28／28、方案清單均通過。TRX 與摘要見 lane-c-wip-01a0b7494-retry1-20261208-2005。G5-1 二十教會隔離定向 1／1。整合樹目前含線 B 未提交差異且落後線 A 三個提交，線 C 變更已提交並推到自身分支，尚未合併整合。首次並行 13 項 LocalDB 失敗仍無原始 TRX，外部雙模型審查未完成。',
     '2026-12-08 19:03 Asia/Taipei (UTC+08:00)｜原《需要你協助.md》17:05 線 A 通知已改正，六個正式 F12 證據閘門維持跳過，另存 TRX 僅為非驗收附件。父 Action V2 無受支援 apply 入口，部署／apply 關閉；外部模型分析與審查未完成且暫停。',
     '2026-12-08 18:40 Asia/Taipei (UTC+08:00)｜更正 F12 狀態：六個正式證據閘門因環境變數未設定而跳過，未計入通過。先前另存的 F12 離線 TRX 僅為非驗收附件，不作六閘門通過證據；父 Action V2 部署／apply 關閉，權限、執行者、權威時鐘與交易／回滾證據仍缺。外部模型分析與審查暫停。G5-1 定向 4／4、篩選守門 3／3；首次並行 13 個 LocalDB 失敗依使用者紀錄，原始 TRX 未找到；M4／M5 與實機待補依 R2-C-028、030、031。',

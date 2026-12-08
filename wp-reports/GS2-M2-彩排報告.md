@@ -47,6 +47,8 @@ F12 父訊息在 goodshepherd20 的唯讀登錄核對各零筆；原案、確認
 
 沿用 18:32 已部署的 c9aea4c88，Readiness 200。19:07 已取得可辨識的單一 worker，受限 F11 取樣未啟用，正式兩項資源值維持待補。這一輪沒有選用正式甲乙代碼或在測試環境建立彩排資料。F12 正式父交易、甲乙歷史清冊、同輪維運備份、F11 與 Hangfire 原件、同輪 LINE 回執等逐項列在第二輪清冊。手機及使用者判定亦在第二輪。
 
+2026-12-08 22:01 Asia/Taipei (UTC+08:00)｜在整合遠端 `7c98004a9891e34c7cd8413740300e3db2a467db` 對應的目前整合工作樹重跑 `Test-Rehearsal-M2ToM5-AllSimulatedStepsPass.ps1`。六組具名 Release 離線案例共 62／62 通過、零失敗、零略過，其中 M2-Web-Onboarding 2／2。逐份 TRX、log 與 summary 位於 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/m2-m5-simulated-rehearsal/20261208-215905/`；M2 TRX SHA-256 `B1A0D586D4DE3AF30E4A9783503BE8DF4F642CEE9EF300B93547845BE26CD46A`，總結 SHA-256 `6C0ADA6B7AE3CE792678E779F6E5FE2EA354C9C2C91B201500A1ABDC94E9100E`。本次只驗離線合成流程，沒有建立／匯入 D365 彩排資料或執行 F12 清理；因此 90 的 M2「待判定」維持不變。03 §6 的當輪 F12 權威放行、平台備份、甲乙正式清冊、F11／Hangfire／D365 資源基線仍待補。本輪曾先以 Windows PowerShell 5.1 啟動腳本，因 `#requires -Version 7.0` 被拒；改用既有 PowerShell 7 runtime 後首跑因整合副本未建置而產生零 TRX，該次不計入通過。為本輪生成所需 Release 程序集後以同一腳本重跑成功，未更改程式碼。
+
 ## 第 4 步原案串接補驗
 
 2026-12-06 19:51 Asia/Taipei (UTC+08:00)｜隔離程式 5a1294967 將兩個原申請、F9 決定、合成 F12 Account、原付款確認、F3 名額及宮格讀回串在同回合。58／58，兩案各七格與四個 alias，重送沿同原鍵。實機接點與資料基線沿原缺項。 [雙教會補驗](GS2-M2-第4步雙教會離線串接.md)

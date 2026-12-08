@@ -28,6 +28,10 @@
 
 整合推送後於 02 §5.2 快轉內容重跑適用守門：文件說明檢查 3,236 檔、0 失敗；篩選守門 3／3；進度頁測試 28／28；`dotnet sln list` 讀回 65 個專案、0 重複，保存於 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-c-rebased-3bd928a0-20261208-2052/dotnet-sln-list.txt`，SHA-256 `ED3D23D2B0FEF53990064B8978FD175F2F7F02CEFBDA575B15FBD1721A47F485`；進度 JS `node --check` 通過。外部雙模型審查仍未完成。
 
+## 2026-12-08 22:01 Asia/Taipei (UTC+08:00)｜M2–M5 離線彩排重跑
+
+目前整合版執行 `Test-Rehearsal-M2ToM5-AllSimulatedStepsPass.ps1`，六組具名 Release 離線測試共 62／62 通過、0 失敗、0 略過，M2-Web-Onboarding 2／2。TRX 與摘要在 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/m2-m5-simulated-rehearsal/20261208-215905/`。報告已追加到 `wp-reports/GS2-M2-彩排報告.md`。這不代表 03 §6 實機資料準備或 D365 首寫完成；90 的 M2 結果仍待判定，F12 放行、同輪備份、正式甲乙清冊及資源基線仍待補。
+
 ## 2026-12-08 21:44 Asia/Taipei (UTC+08:00)｜CR-B-011 原事件經文收據候選審查
 
 線 B 的兩表欄型與複合鍵順序可供離線矩陣驗證，前提是啟用 history optimistic concurrency 並採系統 RowVersion／`IfRowVersionMatches`，Contact 教會關係每次伺服器驗證，`new_selectedon` 明定 `UserLocal`／`DateAndTime` 的 UTC 語意，且 OperationId 對同一原始 Webhook 重送穩定不變。發現「無可用經文不建收據」無法保證同事件在歷史改變後重送仍維持無選擇結果，要求補 terminal no-verse receipt 或等效冪等狀態。90 的 GS-D15 仍待決定，無權威收據保留期間，因此不核定清理或刪除。詳細審查回執在 `wp-reports/GS2-C-CR-B-011-原事件經文收據候選審查.md`。本次未修改線 B 檔案，未建立 D365 plan、未連線或寫入 D365；未執行產品測試，因只新增審查文件。外部雙模型審查維持暫停且未完成。
@@ -37,3 +41,7 @@
 已核對線 B 21:31 CR-B-011 提案、01B G2-1 與 01C 結構範圍。兩實體欄位和複合鍵方向可進入離線 SDK 矩陣，前提是明列 history optimistic concurrency、RowVersion `IfRowVersionMatches`、Contact 所屬教會驗證、原 Webhook OperationId 重送穩定性，以及 `new_selectedon` 的 `UserLocal`／`DateAndTime` UTC 語意。兩 Active keys 的順序為 history `(new_tenantid,new_contactid)`、receipt `(new_tenantid,new_operationid)`，所有鍵欄需必填並拒絕不一致的撞鍵結果。
 
 發現一項重播契約缺口：目前「無可用經文不建收據」會令同事件在歷史後續改變時可能得到不同結果。需為無選擇保存同鍵終態，或提供等效冪等結果。GS-D15 在 90 仍為「待決定」，沒有核定 Webhook 收據保存期；不得推定邀請或草稿期限、建立清理排程或刪除收據。詳細逐欄、交易及測試建議見 `wp-reports/GS2-C-CR-B-011-原事件經文收據候選審查.md`。本次沒有修改線 B 檔案，沒有建立 D365 plan，沒有連線或寫入 D365。外部雙模型審查仍依使用者指示暫停。
+
+## 2026-12-08 22:05 Asia/Taipei (UTC+08:00)｜M2–M5 模擬回執補記
+
+整合工作樹缺少 Release 測試輸出時首跑 M2–M5 腳本產生零 TRX，未計為通過。還原並建置 Web.Tests 與 Core.Tests 所需目標後，使用同一腳本重跑，六組具名離線案例 62／62 通過、0 失敗、0 略過。M2-Web-Onboarding 2／2。TRX、log 與 summary 位於 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/m2-m5-simulated-rehearsal/20261208-215905/`。ProgressPage 28／28、進度 JS 語法、文件說明守門 3,244 檔及 `git diff --check` 均通過。沒有建立或匯入 D365 彩排資料；90 的 M2 狀態仍待判定。外部雙模型審查仍依指示暫停。
