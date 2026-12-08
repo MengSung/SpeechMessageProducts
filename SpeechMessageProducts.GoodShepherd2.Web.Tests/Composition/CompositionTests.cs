@@ -1,10 +1,10 @@
 /*
 檔案整體說明
-目的與定位：保護 G1-0a 三線 Composition、Webhook dispatcher、公開 API allowlist、lane 組態預設、固定 goodshepherd20 課程 adapter 註冊、真實 Kestrel 測試 Host 與 LIFF 隔離契約。
+目的與定位：保護 G1-0a 三線 Composition、Webhook dispatcher、公開 API allowlist、lane 組態預設、固定 goodshepherd20 課程與管理員綁定 adapter 註冊、真實 Kestrel 測試 Host 與 LIFF 隔離契約。
 主要流程：以真實 Program.BuildApplication、Kestrel、F6 verifier/filter/router 與 EndpointDataSource 驗證線入口、
 匿名路由清單、未授權拒絕、404、LIFF 身分對應 A/B 教會及跨教會拒絕；含 GUID 及整數年度路由，純 Dispatcher 測試使用合成 handler/envelope。
 故障注入：重複組合呼叫、衝突與互為前綴 postback prefix、非法／缺少 lane JSON、未知事件、匿名受保護路由、跨教會 ping、合成 endpoint probe。
-決定性斷言：固定 goodshepherd20 Program.BuildApplication Host 能解析課程目錄、管理及報名／付款 adapter，課程匿名路由回 401／403 而非 503；啟動驗證前 queue 尚未啟動、同優先序衝突被拒、未知事件零 handler/fallback invocation、公開路由只為唯讀
+決定性斷言：固定 goodshepherd20 Program.BuildApplication Host 能解析課程目錄、管理及報名／付款 adapter，以及管理員綁定資料端；課程與管理員邀請匿名路由回 401／403 而非 503；啟動驗證前 queue 尚未啟動、同優先序衝突被拒、未知事件零 handler/fallback invocation、公開路由只為唯讀
 `/api/liff/config`、A/B 回應 tenant 各自唯一、A0 資訊頁使用相對連結保留原教會與 SpeechMessageOa 各自 base path、停止後 Kestrel port 可重綁、Host Stopped 與 temp root 清理。
 資源與隔離：Host fixture 每案單一 owner，使用 loopback 動態埠、隔離組態／DI、合成 HTTP verifier、假時鐘及推播，
 不讀 machine environment/User Secrets、不連 D365、SQL、LINE 或金流；`IAsyncLifetime` 確保 Stop／Dispose 後清理。
@@ -26,8 +26,10 @@ using Moq;
 using SpeechMessage.Tenancy;
 using SpeechMessage.Hosting.Observability;
 using SpeechMessageProducts.GoodShepherd.Core.Enrollment;
+using SpeechMessageProducts.GoodShepherd.Core.Onboarding;
 using SpeechMessageProducts.GoodShepherd2.Web.Composition;
 using SpeechMessageProducts.GoodShepherd2.Web.Courses;
+using SpeechMessageProducts.GoodShepherd2.Web.Members;
 using SpeechMessageProducts.GoodShepherd2.Web.Tests.TestSupport;
 using ToolUtilityNameSpace.Dataverse;
 using Xunit;
@@ -99,9 +101,9 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
         }
     }
 
-    /// <summary>完整 Program 組合根解析 goodshepherd20 課程資料端，並確認映射的匿名課程路由由認證邊界拒絕而非 503。</summary>
+    /// <summary>完整 Program 組合根解析 goodshepherd20 課程及管理員綁定資料端，匿名路由須在資料層之前遭認證拒絕。</summary>
     [Fact]
-    public async Task Composition_ProgramBuildApplication_CourseServicesResolveAndAnonymousRouteDoesNotReturn503()
+    public async Task Composition_ProgramBuildApplication_LaneAServicesResolveAndAnonymousRoutesReject()
     {
         const string organization = "ec4d281b-bbe7-f111-8cce-00155d007916";
         var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions
@@ -144,6 +146,7 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
             var enrollment = Assert.IsType<D365CourseEnrollmentStore>(
                 scope.ServiceProvider.GetRequiredService<ICourseEnrollmentStore>());
             Assert.Same(enrollment, scope.ServiceProvider.GetRequiredService<ICoursePaymentStore>());
+            Assert.IsType<D365AdminBindingStore>(scope.ServiceProvider.GetRequiredService<IAdminBindingStore>());
 
             var endpoint = Assert.Single(((IEndpointRouteBuilder)app).DataSources
                 .SelectMany(source => source.Endpoints).OfType<RouteEndpoint>()
@@ -155,6 +158,17 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
             await endpoint.RequestDelegate!(context);
             Assert.True(context.Response.StatusCode is StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden,
                 $"The anonymous course endpoint returned {context.Response.StatusCode}, expected authorization rejection rather than 503.");
+
+            var adminEndpoint = Assert.Single(((IEndpointRouteBuilder)app).DataSources
+                .SelectMany(source => source.Endpoints).OfType<RouteEndpoint>()
+                .Where(candidate => candidate.RoutePattern.RawText == "/api/onboarding/admin-invite/operation"));
+            var adminContext = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+            adminContext.Request.Method = HttpMethods.Get;
+            adminContext.Request.Path = "/api/onboarding/admin-invite/operation";
+            adminContext.Response.Body = new MemoryStream();
+            await adminEndpoint.RequestDelegate!(adminContext);
+            Assert.True(adminContext.Response.StatusCode is StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden,
+                $"The anonymous admin invite endpoint returned {adminContext.Response.StatusCode}, expected authorization rejection rather than 503.");
         }
         finally
         {
