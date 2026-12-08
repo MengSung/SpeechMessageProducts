@@ -1,0 +1,12 @@
+{
+  "id": "gs2-g45-outbox-owner-audit",
+  "title": "核對 G4-5 正式付款事件 Outbox 責任",
+  "status": "completed",
+  "complexity": "S",
+  "risk": "low",
+  "domain": "documentation",
+  "currentPhase": "completed",
+  "nextAction": "已核對原始碼與線 B 候選並回寫 CX-041",
+  "createdAt": "2026-12-08T14:47:09Z",
+  "branch": "1.0.2.0.ImpletementGoodShepherd2.0.worktree"
+}
