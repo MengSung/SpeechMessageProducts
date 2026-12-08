@@ -47,7 +47,8 @@ internal static class SecondAdminEndpoints
         var (identity, rejection) = await ReadAuthorizedAsync(context).ConfigureAwait(false);
         if (identity is null) return rejection!;
 
-        string operation = ForScope(protection, identity).Protect(Guid.NewGuid().ToString("D"), TimeSpan.FromMinutes(10));
+        string operation = ForScope(protection, identity, "GoodShepherd2.AdminInvite.Operation.v1")
+            .Protect(Guid.NewGuid().ToString("D"), TimeSpan.FromMinutes(10));
         return Results.Json(new { operation });
     }
 
@@ -58,7 +59,8 @@ internal static class SecondAdminEndpoints
         var (identity, rejection) = await ReadAuthorizedAsync(context).ConfigureAwait(false);
         if (identity is null) return rejection!;
         var headers = context.Request.Headers[OperationHeader];
-        if (headers.Count != 1 || !TryReadOperation(protection, identity, headers[0], out Guid operation))
+        if (headers.Count != 1 || !TryReadOperation(protection, identity, headers[0],
+                "GoodShepherd2.AdminInvite.Operation.v1", out Guid operation))
             return Results.StatusCode(StatusCodes.Status403Forbidden);
 
         var invites = context.RequestServices.GetRequiredService<IInviteCodeService>();
@@ -75,7 +77,9 @@ internal static class SecondAdminEndpoints
     }
 
     /// <summary>不依賴 LIFF 頁面顯示的角色字串。正式 F8 必須在每個 GET 或 POST 即時回覆同教會 Create。</summary>
-    private static async Task<(AuthorizedScope? Identity, IResult? Failure)> ReadAuthorizedAsync(HttpContext context)
+    /// <param name="context">當次已由 LIFF filter 驗證的 HTTP 請求。</param>
+    /// <returns>固定教會與 Channel 範圍，或不含敏感值的 HTTP 拒絕結果。</returns>
+    internal static async Task<(AuthorizedScope? Identity, IResult? Failure)> ReadAuthorizedAsync(HttpContext context)
     {
         if (context.Items[LiffAuthenticationFilter.ActorItemKey] is not LiffActor current ||
             current.ContactId == Guid.Empty || current.TenantId == Guid.Empty)
@@ -117,14 +121,25 @@ internal static class SecondAdminEndpoints
     }
 
     /// <summary>用途、正式發碼者、教會及頻道各自隔離。每次只借用 Host 金鑰環，不保存用途憑據。</summary>
-    private static ITimeLimitedDataProtector ForScope(IDataProtectionProvider protection, AuthorizedScope identity) =>
-        protection.CreateProtector("GoodShepherd2.AdminInvite.Operation.v1",
+    /// <param name="protection">Host 管理且跨執行個體穩定的資料保護 provider。</param>
+    /// <param name="identity">本次請求剛完成 F6、F8 與 F3 核對的純值範圍。</param>
+    /// <param name="purpose">入口專用的固定保護用途，用來隔離不同發碼流程的短期 token。</param>
+    /// <returns>已依操作者、教會及 Channel 分區的限時 protector。</returns>
+    internal static ITimeLimitedDataProtector ForScope(IDataProtectionProvider protection, AuthorizedScope identity,
+        string purpose) =>
+        protection.CreateProtector(purpose,
             identity.ContactId.ToString("N"), identity.Scope.ChurchId.ToString("N"), identity.Scope.ChannelId.ToString("N"))
             .ToTimeLimitedDataProtector();
 
     /// <summary>只接受 Host 簽發且未過期的固定憑據，不能使用可自行生成的任意 UUID 啟動發碼。</summary>
-    private static bool TryReadOperation(IDataProtectionProvider protection, AuthorizedScope identity, string? value,
-        out Guid operation)
+    /// <param name="protection">Host 管理的資料保護 provider。</param>
+    /// <param name="identity">目前請求重新驗證後的發碼人及 F3 範圍。</param>
+    /// <param name="value">單一操作標頭中的限時保護值。</param>
+    /// <param name="purpose">簽發該值時使用的固定入口用途。</param>
+    /// <param name="operation">只有成功解封且為非空 GUID 時才輸出的原作業識別。</param>
+    /// <returns>值與簽發者、教會、Channel 及用途全部相符時為 true。</returns>
+    internal static bool TryReadOperation(IDataProtectionProvider protection, AuthorizedScope identity, string? value,
+        string purpose, out Guid operation)
     {
         operation = Guid.Empty;
         if (value is not { Length: > 0 and <= 256 } ||
@@ -132,11 +147,12 @@ internal static class SecondAdminEndpoints
             return false;
         try
         {
-            return Guid.TryParseExact(ForScope(protection, identity).Unprotect(value), "D", out operation) && operation != Guid.Empty;
+            return Guid.TryParseExact(ForScope(protection, identity, purpose).Unprotect(value), "D", out operation) &&
+                operation != Guid.Empty;
         }
         catch (CryptographicException) { return false; }
     }
 
     /// <summary>單一請求的正式發碼人和範圍；不保存原 LINE 憑據或對其他請求發布。</summary>
-    private sealed record AuthorizedScope(Guid ContactId, InviteScope Scope);
+    internal sealed record AuthorizedScope(Guid ContactId, InviteScope Scope);
 }

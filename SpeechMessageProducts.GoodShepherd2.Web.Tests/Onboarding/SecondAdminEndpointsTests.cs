@@ -31,6 +31,70 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Onboarding;
 public sealed class SecondAdminEndpointsTests
 {
     private const string IssuePath = "/api/onboarding/admin-invite";
+    private const string HandoverIssuePath = "/api/onboarding/admin-handover";
+
+    /// <summary>交接路由沿用即時教會管理權限，但使用獨立的七天單次邀請命令及不相容的操作憑據。</summary>
+    [Fact]
+    public async Task Handover_UsesSevenDaySingleUseInviteAndScopedOperation()
+    {
+        var actor = new LiffActor(Guid.NewGuid(), Guid.NewGuid(), []);
+        var selected = new ScopeReader(actor.TenantId, Guid.NewGuid());
+        var access = new Mock<IAccessPolicy>(MockBehavior.Strict);
+        access.Setup(policy => policy.AuthorizeAsync(It.Is<Actor>(value => value.ContactId == actor.ContactId &&
+                value.TenantId == actor.TenantId), "onboarding.admininvite", AccessOperation.Create,
+                It.Is<DataScope>(value => value.TenantId == actor.TenantId), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AccessDecision(true, ScopeLevel.Tenant, "synthetic"));
+
+        var received = new List<InviteIssueRequest>();
+        var issued = new IssuedInvite(Guid.NewGuid(), "ABCDEFGH", DateTimeOffset.UtcNow.AddDays(7));
+        var invites = new Mock<IInviteCodeService>(MockBehavior.Strict);
+        invites.Setup(service => service.IssueAsync(It.IsAny<InviteIssueRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((InviteIssueRequest request, CancellationToken _) =>
+            {
+                received.Add(request);
+                return issued;
+            });
+
+        await using var host = new GoodShepherd2TestHost(services =>
+        {
+            services.RemoveAll<ILiffActorResolver>();
+            services.AddScoped<ILiffActorResolver>(_ => new ActorReader(actor, actor));
+            services.AddSingleton<IAdminInviteCurrentScope>(selected);
+            services.AddSingleton(access.Object);
+            services.AddSingleton(invites.Object);
+        });
+        await host.InitializeAsync();
+
+        using var prepared = await host.GetAsync(HandoverIssuePath + "/operation", bearer: true, token: "synthetic-token-a");
+        Assert.Equal(HttpStatusCode.OK, prepared.StatusCode);
+        Assert.True(prepared.Headers.CacheControl?.NoStore);
+        using var preparedBody = JsonDocument.Parse(await prepared.Content.ReadAsStringAsync());
+        string operation = preparedBody.RootElement.GetProperty("operation").GetString()!;
+
+        using var wrongRoute = await IssueAsync(host, operation, "synthetic-token-a");
+        Assert.Equal(HttpStatusCode.Forbidden, wrongRoute.StatusCode);
+        Assert.Empty(received);
+
+        using var issuedResponse = await IssueHandoverAsync(host, operation, "synthetic-token-a");
+        Assert.Equal(HttpStatusCode.OK, issuedResponse.StatusCode);
+        Assert.True(issuedResponse.Headers.CacheControl?.NoStore);
+        using var result = JsonDocument.Parse(await issuedResponse.Content.ReadAsStringAsync());
+        Assert.Equal(issued.Code, result.RootElement.GetProperty("code").GetString());
+
+        using var resumed = await IssueHandoverAsync(host, operation, "synthetic-token-a");
+        Assert.Equal(HttpStatusCode.OK, resumed.StatusCode);
+        Assert.Equal(await issuedResponse.Content.ReadAsStringAsync(), await resumed.Content.ReadAsStringAsync());
+        Assert.Equal(2, received.Count);
+        Assert.All(received, request =>
+        {
+            Assert.True(request.IsAdministratorHandover);
+            Assert.Equal(InvitePurpose.Administrator, request.Purpose);
+            Assert.Equal(actor.ContactId, request.IssuerContactId);
+            Assert.Equal(new InviteScope(actor.TenantId, selected.ActiveChannelA), request.Scope);
+        });
+        Assert.Equal(received[0].OperationId, received[1].OperationId);
+        invites.Verify(service => service.IssueAsync(It.IsAny<InviteIssueRequest>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
 
     /// <summary>核對 F8 撤權與 Channel 改派後舊操作立即被拒，兩人也不能互用憑據。只有同作業可取相同原邀請。</summary>
     [Fact]
@@ -233,6 +297,15 @@ public sealed class SecondAdminEndpointsTests
         using var request = new HttpRequestMessage(HttpMethod.Post, IssuePath);
         request.Headers.Authorization = new("Bearer", bearer);
         request.Headers.Add("X-Admin-Invite-Operation", operation);
+        return await host.SendAsync(request);
+    }
+
+    /// <summary>只透過獨立交接標頭送出伺服器簽發的短期作業憑據。</summary>
+    private static async Task<HttpResponseMessage> IssueHandoverAsync(GoodShepherd2TestHost host, string operation, string bearer)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, HandoverIssuePath);
+        request.Headers.Authorization = new("Bearer", bearer);
+        request.Headers.Add("X-Admin-Handover-Operation", operation);
         return await host.SendAsync(request);
     }
 

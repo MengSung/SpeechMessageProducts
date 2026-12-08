@@ -29,6 +29,7 @@ G3-1 只在正式本人及行事曆權威查詢到齊時註冊。G3-3 限正式�
 使用者、token、快取或背景工作。Options 是單一 Host 的公開部署快照；F4、LIFF actor、D365 lease、
 LINE client 與 QR stream 的生命週期各由既有共用 owner 負責，字型集合與 immutable Font 由 Host DI 唯一持有至停止；模板清冊唯讀，合成像素只在單次操作中建立並由呼叫端確定釋放。本組合入口不建立外部連線。
 容量帳與 F7 登記只保留部署級連線組態到 Host 停止。SQL 命令獨占短期連線，完成後關閉實體連線。
+G1-6 管理員交接 routes 於 MapLaneB 映射，沿用 F6／F8／F3 的即時權威與既有邀請服務，專用操作憑據不與線 A 第二管理員發碼互通。
 維護與驗證：變更須遵守 01B 檔案歸屬及 `lane-B.md` 狀態，不修改 Program、線 A／C composition 或
 D365 schema；由 Web.Tests LaneB 測試、CompositionTests、Options 啟動驗證、全方案建置與文件／位元組
 守門驗證。空缺的加好友 URL 對應會使 endpoint fail closed，不代表實機 QR 已驗收。
@@ -64,6 +65,7 @@ using SpeechMessageProducts.GoodShepherd2.Web.Daily.Seed;
 using SpeechMessageProducts.GoodShepherd2.Web.Composition;
 using SpeechMessageProducts.GoodShepherd2.Web.Members;
 using SpeechMessageProducts.GoodShepherd2.Web.Menus;
+using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 using SpeechMessageProducts.GoodShepherd2.Web.Settings;
 using SpeechMessageProducts.GoodShepherd2.Web.Service;
 using ToolUtilityNameSpace.Dataverse;
@@ -573,6 +575,7 @@ internal static class LaneBComposition
     public static void MapLaneB(IEndpointRouteBuilder endpoints)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
+        AdminHandoverEndpoints.Map(endpoints);
         ChurchQrEndpoints.MapEndpoints(endpoints);
         SettingsEndpoints.MapEndpoints(endpoints);
         LogoUploadEndpoints.MapEndpoints(endpoints);
