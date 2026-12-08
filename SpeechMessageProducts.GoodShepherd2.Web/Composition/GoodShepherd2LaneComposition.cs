@@ -17,6 +17,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using SpeechMessage.Approvals;
+using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.Invites;
 using SpeechMessageProducts.GoodShepherd.Core.Onboarding;
 using SpeechMessageProducts.GoodShepherd.Core.Enrollment;
@@ -125,8 +126,17 @@ internal static class GoodShepherd2LaneComposition
             Courses.CoursePaymentCallbackHosting.Add(builder);
             Leave.LeaveHosting.Add(services, configuration["GoodShepherd2:PrivateFiles:Root"], contentRoot, webRoot);
             Billing.LifecycleJobHosting.Add(services, configuration["Channels:OrganizationId"]);
+            if (hasTestOrganization && hasDataverseManager && hasChannelAuthority &&
+                services.Any(descriptor => descriptor.ServiceType == typeof(SchedulingOptions)))
+            {
+                services.TryAddScoped<Members.D365AdminBindingStore>();
+                services.TryAddScoped<IAdminBindingStore>(provider =>
+                    provider.GetRequiredService<Members.D365AdminBindingStore>());
+            }
             AdminActivationInviteNotification.Add(services, configuration);
-            if (!services.Any(descriptor => descriptor.ServiceType == typeof(IAdminBindingStore))) return;
+            if (!services.Any(descriptor => descriptor.ServiceType == typeof(IAdminBindingStore)) ||
+                !services.Any(descriptor => descriptor.ServiceType == typeof(SpeechMessageProducts.GoodShepherd.Core.MenuSets.IMenuSetService)))
+                return;
 
             services.TryAddScoped<AdminBindingService>();
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IInvitePurposeHandler, AdminInvitePurposeHandler>());

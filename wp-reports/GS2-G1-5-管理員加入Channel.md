@@ -1,5 +1,15 @@
 # GS2 G1-5 管理員加入 Channel
 
+## 2026-12-08 20:18 Asia/Taipei (UTC+08:00) 續作狀態
+
+狀態：進行中。`D365AdminBindingStore` 僅在固定 `goodshepherd20`、Dataverse manager、F3 `MenuJobChannelAuthority` 與 F4 `SchedulingOptions` 可解析時註冊 `IAdminBindingStore`。資料端重驗原邀請、教會、Channel、用途、期限、原事件及主體摘要，依同教會 LINE 綁定鍵查 Contact 並核對 `admin` 角色與唯一稽核。交易首項現在以帳戶 `new_channelslot` 同值更新搭配帳戶 RowVersion CAS，與 Contact 建立／綁定、邀請 RowVersion 耗用、角色指派及稽核同處一筆 `ExecuteTransactionRequest`。F3 改派若先提交，版本衝突會回滾整筆兌換。成功兌換會推進帳戶 RowVersion 並觸發既有更新／稽核管線，這是跨程序序列化的明確副作用，仍待 LiveGS2 驗證。
+
+新增 RowVersion guard 的離線測試，驗原 slot lookup、`IfRowVersionMatches` 與無效版本 fail closed。新一輪 Release 定向驗證尚未完成。首次重跑時 G2-6／G4-1 其他工作者的測試檔仍在編輯，編譯因 `FakeOfferingAuthorityStore` 與 `D365BillingAuthority` 尚未完成而停止；舊 42／42 為 CAS 變更前結果，不作此版通過證據。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-08 19:56 Asia/Taipei (UTC+08:00)｜嘗試既有唯讀 `LiveGS2` 測試 `AdminBinding_D365Readback`。測試在 4 毫秒內因 coordinated G1-5 test round 未提供完整輸入而停止，未取得 D365／LINE 鎖、未載入連線組態、未連線、未查詢或寫入資料。錯誤為固定訊息 `The coordinated G1-5 test round is incomplete.`，不列實機通過。
+
+G1-5 仍未完成。F12 同輪原事件與清理資料尚缺；LiveGS2 `AdminBinding_D365Readback` 在連線前因測試回合輸入不完整而停止。帳戶 CAS 的 SDK request-shape 測試已新增，但測試專案目前尚未完成新一輪編譯與執行，也沒有 goodshepherd20 回執驗證帳戶 RowVersion、既有更新管線及 F3 改派競爭。未做 D365 寫入、LINE 連線、推播或手機操作。CX-024／CX-026 的既有結構回執不替代本輪交易讀回。
+
 ## 第一輪結案（05 §2）
 
 2026-12-06 15:25 Asia/Taipei (UTC+08:00)｜狀態：自動測試通過（實機待補）。01A 六項具名邀請案例在 Core 雙目標各 6／6。同 Channel 兩教會以真實 Kestrel 與合成權威回執並行驗證，B 錯案讀回被拒，原邀請重播只接正確教會的原宮格。Web 定向 39／39。Release 完整方案 32 組 13,688 項全過，建置 0 錯誤、68 警告，兩個核定 LocalDB 零殘留。測試候選 396c692938b205b6376a241971ae2f4e3e702161；已整合程式提交 bce46d7786904fdcf7dde58efbf46128a511c912（程式與測試檔逐檔相同）；TRX 摘要 C:\ProgramData\SpeechMessage\evidence\gs2\G1-1\lane-a-resume-20261206-125348\g15-r1\cx033-synchronized\full-verification.json SHA-256 7FD2780DCCCAE89598E7151F5DC10385605CD5DA0867D1AA60A7BBBC92F944CB。
