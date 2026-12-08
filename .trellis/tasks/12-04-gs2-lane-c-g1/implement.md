@@ -88,7 +88,9 @@
 
 ## CX-037 復工守門
 
-- [ ] 以合成方案測試實際 VSTest 入口。02 §4 七項排除逐項缺漏、整串遺漏、額外 OR 與實機選擇覆寫都應在任何 testhost 啟動前失敗。保留 02 §4 明列的 LiveGS2 單包模式與兩組 LocalDB。
-- [ ] 讓固定指向已退出範圍組織的 P7、P8、PaymentsLive 直接選取也在資源初始化前失敗，離線核對拒絕與無後續動作。
-- [ ] 完成受限本機測試、依同候選樹跑全方案守門並逐份讀回 TRX，復工後依 02 §5／§7 辦理各包。
-- [ ] 回寫原協助單、CX-037 與決策紀錄，第二輪列維運唯讀對帳與 03 §2 稽核書面版。
+- [x] 以合成方案測試實際 VSTest 入口。02 §4 七項排除逐項缺漏、整串遺漏、額外 OR 與實機選擇覆寫都應在任何 testhost 啟動前失敗。保留 02 §4 明列的 LiveGS2 單包模式與兩組 LocalDB。
+- [x] 讓固定指向已退出範圍組織的 P7、P8、PaymentsLive 直接選取也在資源初始化前失敗，離線核對拒絕與無後續動作。
+- [x] 完成受限本機測試、依同候選樹跑全方案守門並逐份讀回 TRX，復工後依 02 §5／§7 辦理各包。
+- [x] 回寫原協助單、CX-037 與決策紀錄，第二輪列維運唯讀對帳與 03 §2 稽核書面版。
+
+2026-12-09 00:33 Asia/Taipei (UTC+08:00)｜復核 CX-037 復工守門項目。`python -m unittest tools.RepoQuality.Tests.test_solution_test_filter` 重跑 3／3 通過。舊 P7／P8 `LiveOwner`、奉獻 `P8Live` 入口與 `PaymentsLive` `LiveFixture.CreateAsync` 均在設定、HTTP／SDK 資源與秘密讀取前以 `GS2TEST002` 拒絕。合併前同版 Release 回執位於 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-c-final-rebased-20261208-1605/`，一般 32 TRX 合計 15,927，執行／通過 15,885，失敗 0；摘要分類 42 項未執行，不計通過。封存輸入回放 32 TRX 為 15,978 總計、15,972 通過、6 項 F12 閘門略過。協助單、CX-037 採用紀錄、決策紀錄及 R2-C-027 均已核對；LINE／永豐及維運平台端紀錄仍未知，列第二輪。
