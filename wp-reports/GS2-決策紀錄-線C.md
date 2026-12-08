@@ -43,3 +43,7 @@
 2026-12-08 07:42 Asia/Taipei (UTC+08:00)｜CX-037 復工後以封存 SDK 讀回離線核對 phase 11／12，13 實體、90 欄位、12 把 Active 鍵均與線 B 必要清冊相符；本次未重新讀回 D365。外部平台對帳維持第二輪。
 2026-12-08 08:52 Asia/Taipei (UTC+08:00)｜G5-2 離線補入問卷三表查詢，18／18 通過；唯一 SDK count-only 讀回嘗試在 goodshepherd20 連線逾時、尚未送查詢，鎖已釋放。M4 離線 3／3、M5 同帳期 D1–D12 離線 Core net10.0／net48 各 5／5 通過；F4／F9 權威同案與 M5 實機資料列第二輪。外部雙模型審查仍未完成。
 2026-12-08 18:18 Asia/Taipei (UTC+08:00)｜採用 CR-B-009／010 的既有欄位形狀，僅新增離線 phase 候選並以 13／13 部署測試核對；D365 端點 TCP 443 不可達，停止本輪寫入路徑，不用舊匯出作基線，鎖已釋放。CR-B-011 暫不產生 schema，因只存最後 OperationId 無法保證較舊事件在後續事件後重播同一結果，已請 B 修訂原事件收據契約。M4 重跑可用分段向量，缺同一 F4／F9 正式 adapter，沿 R2-C-030；M5 同帳期雙目標 16／16、G5-1 定向 4／4 已取回執。外部雙模型審查仍未完成。
+
+2026-12-08 22:57 Asia/Taipei (UTC+08:00)｜CR-A-015：account 無既有試用世代欄；phase12 apply 僅允許 lifecycle 選項，現有部署 schema 不支援自訂 BigInt 或所提三個旁表，故只完成離線結構審查、不 plan、不連線或寫入 D365。世代定義應限定為 epoch；以 Account RowVersion CAS 加同世代 claim 唯一鍵保護 P／C，lease 接手需 fence；逐資源清理及宮格換版各保留可恢復 saga，GS-D15 未核定前不清 ledger。回執見 GS2-C-CR-A-015-G4-2試用世代與續作鍵候選審查.md。
+2026-12-08 23:06 Asia/Taipei (UTC+08:00)｜CR-A-015 補充：F4 scope 另含 trial ID，要求確認 tenant／trial account 的權威關係並每次重驗；舊試用世代 null 時禁止外部操作，若需初始化須先有核准原鍵清冊及前後讀回。
+2026-12-08 23:15 Asia/Taipei (UTC+08:00)｜CR-B-013：以封存 goodshepherd20 metadata 及 Core 契約完成離線核對。既有帳期列為 OrganizationOwned、Audit=true 且支援 RowVersion，Active key 欄序保留 `(new_periodkey,new_tenantid)`；舊列不回填、候選三欄可空，Revision 僅接受正 Int64。phase 12 部署器拒絕既有平台欄位寫入且不支援自訂 BigInt，因此不產生 plan、不連線或寫 D365；回執列明合成矩陣條件。
