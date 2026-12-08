@@ -17,3 +17,9 @@
 本地差異檢視確認 CR-B-009／010 目前只形成離線 schema 候選。18:00 goodshepherd20 新鮮匯出連線初始化失敗，故沒有本輪 snapshot、plan、apply、publish 或 SDK 讀回。F12 父 Action V2 缺受支援 apply 入口，且有效 privilege、核准執行者、權威時鐘及同步交易／回滾證據未備，部署／apply 維持關閉。外部雙模型審查仍依使用者要求暫停，狀態為未完成。本地檢查不構成外部審查或實機驗收。
 
 2026-12-08 20:26 Asia/Taipei (UTC+08:00)｜合併候選完整測試首跑因缺少 `EINVOICE_TEST_DB` 有 6 項環境設定失敗，不標記為通過或產品缺陷。依 `LocalDbFixture` 固定白名單補設 `EInvoice_Audit_Test` 後串行重跑 exit=0，32 TRX、15,930 總項、15,888 通過、0 失敗、42 略過。略過原因為 F12 證據閘門 6 項、G3 歷史來源 30 項、G4 歷史來源 5 項及缺 G4 wire reference archive 的 G5Answers 回放 1 項。沒有把未執行案例計入通過。篩選守門、文件說明、變更編碼、進度頁測試及方案清單皆通過，摘要與逐 TRX 雜湊位於 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-c-wip-01a0b7494-retry1-20261208-2005/summary.json`。外部雙模型審查仍依使用者要求暫停且未完成。整合工作樹有線 B 未提交檔案，未在髒工作樹執行合併。
+
+## 2026-12-08 21:08 Asia/Taipei (UTC+08:00)｜CX-034／CX-036 回執更新
+
+依《Codex答覆.md》CX-034／CX-036 補記更新既有 F12 接線回執。六個正式證據閘門因環境變數未設定而跳過，未計為通過。父 Action V2 沒有受支援的 apply 入口，專用權限、核准執行者、權威時鐘及同交易／回滾證據未備，部署／apply 維持關閉；本次未新增 CLI、未連線 D365。
+
+重基後 Release 全方案 32 TRX 共 15,972 項，15,930 通過、42 略過、0 失敗。建置、篩選守門及全方案測試 exit 均為 0。證據目錄 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-c-rebased-3bd928a0-20261208-2052/`。外部雙模型審查仍暫停且未完成，未標為通過。
