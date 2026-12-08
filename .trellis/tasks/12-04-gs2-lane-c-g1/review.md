@@ -86,3 +86,10 @@
 - 無受支援的 F12 apply 入口；權限、核准執行者、權威時鐘與同交易／回滾證據不足，保持 apply 關閉。
 - 外部模型分析與審查維持暫停。
 - G1-7 唯讀執行於組織驗證連線階段失敗，沒有取得讀回；後續本次狀態更新不再連線 D365。
+
+
+## 2026-12-09 00:56 Asia/Taipei (UTC+08:00)｜CR-B-011 現行候選複核
+
+- 線 B `Daily.D365VerseReply` 定向測試 11 項中 10 通過、1 失敗。`ExecuteWithChannel_OriginalEventReplayAfterChurchChangeDoesNotCreateSecondReceipt` 未拒絕換教會重播，實際 adapter 按新 tenant 與原 OperationId 查收據，讀不到原列後允許交易。這是阻斷缺陷，候選不可視為通過。
+- metadata gate 未驗全部必填欄位 RequiredLevel 或 PrimaryNameAttribute。CR-B-011 也需明確逐欄 requiredness、receipt `new_name` 穩定來源及 Account／Contact cascade 行為。GS-D15 保留期限未知，收據清理維持停用。
+- 本地檔案說明守門 3,244 檔、零失敗；外部雙模型審查因供應商額度不足未完成，未標記通過。整合工作樹仍有線 B 未提交差異，且本機落後遠端 17 個提交，未合併。
