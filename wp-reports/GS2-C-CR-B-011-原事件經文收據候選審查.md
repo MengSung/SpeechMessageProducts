@@ -77,3 +77,13 @@ GS-D15 仍待決定，沒有權威收據保存期限或來源重送上限。線 
 此為需線 B 明確解決的操作契約，不據此自行改 schema。請證明原 Webhook 的教會範圍在所有重送期間由權威來源固定且不能改派，並測試同 OperationId 換教會／Contact 時 fail closed；若此不變條件不能成立，應調整原事件定位／鍵模型，使原事件先被唯一識別並可拒絕範圍變更，而不跨教會暴露收據。既有測試只證明 `CreateOperationId` 不以 Contact 作輸入，沒有驗證 adapter 對改變 tenant scope 的重播行為。
 
 本補核仍為唯讀源碼／測試契約檢查，未修改線 B 工作樹、未產生 schema plan、未連線或寫入 D365；外部雙模型審查維持未完成。
+
+## 2026-12-09 00:45 線 B 現行候選與定向測試複核
+
+唯讀複核 `gs2-lane-b` 現行 `D365VerseReplySchemaCapability`、`D365VerseReplySource`、純協議及 CR-B-011 測試。欄型候選、兩表 `UserOwned`／`Audit=true`、Primary ID 名稱、BigInt `versionnumber`、optimistic concurrency、兩把 Active key 欄序 `(new_tenantid,new_contactid)` 與 `(new_tenantid,new_operationid)`，以及 history RowVersion `IfRowVersionMatches` 更新和歷史變更／receipt Create 同一 `ExecuteTransactionRequest` 的方向仍符合暫定契約。`new_selectedon` 為 UserLocal／DateAndTime；`new_selectionstatus` 區分 Selected 與 NoVerseAvailable，後者明確以 null verse 表示。此為候選程式核對，不是已發布 D365 metadata 讀回。
+
+定向執行 `dotnet test SpeechMessageProducts.GoodShepherd2.Web.Tests.csproj --no-restore --filter FullyQualifiedName~Daily.D365VerseReply`，11 項中 10 通過、1 失敗。失敗 `D365VerseReplySourceTests.ExecuteWithChannel_OriginalEventReplayAfterChurchChangeDoesNotCreateSecondReceipt` 預期拒絕跨教會重播，實際沒有丟出例外。原因可由現行程式及替身重現：`ReadReceipt` 同時按新 `scope.ChurchId` 與原 OperationId 查詢，因 tenant 不同讀不到原教會收據；接著新教會歷史讀回成功並送出新交易。該測試沒有證明目前 adapter 能阻止同一原事件跨教會建立第二張收據，這是候選的阻斷缺陷。線 B 須修正事件唯一定位／讀回契約或提供可驗證的權威不可改派不變條件，且定向測試全數通過後再交核。
+
+metadata gate 仍只對 `new_verseid` 核 `RequiredLevel.None`，未對其餘必填欄位驗 RequiredLevel，亦未核 `PrimaryNameAttribute`；現有負向測試只注入部分 Owner／Audit／key／選項差異，未覆蓋這兩種 gate 缺口。CR-B-011 仍未逐欄列出完整 requiredness，receipt `new_name` 雖在 adapter 以 OperationId 衍生，變更單未明定該來源及穩定格式；Account／Contact Lookup 刪除或合併的 cascade 契約亦未定義。請補明並加入 fail-closed 負向測試。OperationId 使用 `DeterministicGuid.Create("Gs2.CheckIn.VerseReply.v2", organizationId, channelId, webhookEventId)`，為固定組織、原 Channel 與原 EventId 的穩定識別，但不含教會。收據 Active key 仍含 tenant，故必須另外解決跨教會原事件定位，不能以此衍生鍵代替。
+
+GS-D15 沒有原 Webhook 收據權威保存期間或來源重送上限，線 C 不設定 TTL、不核准排程或清理，收據清理維持停用。線 B 工作樹有未提交變更，本次未修改其檔案；未產生 schema plan、未連線或寫入 D365。正式 DI／LiveGS2 維持關閉。外部雙模型審查因供應商額度不足未完成，未標記通過。
