@@ -1,5 +1,13 @@
 # CR-B-011 G2-1 原事件經文收據候選審查
 
+## 2026-12-09 02:47 現行候選複核
+
+唯讀重查 `gs2-lane-b` 的 CR-B-011 schema gate、adapter、協議及合成測試。history 候選 `new_gs2versehistory` 為 `UserOwned`、`Audit=true`，必要欄位為 `new_name` String(100)、`new_tenantid` Account Lookup、`new_contactid` Contact Lookup、`new_recentverseids` Memo(4000)，Active key 欄序為 `(new_tenantid,new_contactid)`。receipt 候選 `new_gs2versereceipt` 同為 `UserOwned`、`Audit=true`，含必填 `new_name` String(100)、`new_operationid` String(36) canonical GUID、tenant／Contact／Channel Lookup、Required Choice `new_selectionstatus` 值 `100000000`／`100000001`、UserLocal DateAndTime `new_selectedon`，以及選填 Verse Lookup；Active key 為全組織唯一單欄 `(new_operationid)`。兩表均檢查主鍵、Primary Name、BigInt `versionnumber`、optimistic concurrency、必填程度及 Active key。四個 Account／Contact 關聯要求 Delete=Restrict。
+
+adapter 依全域原 OperationId 讀回收據，再驗證 tenant、Contact、Channel、狀態與經文；history 首次 Create 或既有 RowVersion `IfRowVersionMatches` 更新，與 receipt Create 放在同一 `ExecuteTransactionRequest`。receipt `new_name` 目前固定由 `Gs2VerseReceipt:{OperationId:N}` 衍生。線 B 工作樹現行候選的 VerseReply Release 定向測試本次重跑 42／42、0 失敗、0 略過；TRX `gs2-lane-b/SpeechMessageProducts.GoodShepherd2.Web.Tests/TestResults/cr-b-011-current.trx` SHA-256 `8EF1CEF47E280A33EBC429EBD7FEB936EF6AD0623EAD61521647DCCF59DE6409`。這是離線候選與合成 SDK 結果，並非 D365 已發布 metadata 讀回。
+
+`90_工作包清冊.md` 的 GS-D15 仍為待決定，01B 未定原 Webhook 收據保存期間或來源重送上限，因此沒有權威期限可供核定，也沒有清理／刪除授權。收據清理保持停用。未產生 schema plan、未連線或寫入 D365、未修改線 B 工作樹；外部雙模型審查因供應商額度不足未完成。
+
 2026-12-08 21:41 Asia/Taipei (UTC+08:00)
 
 審查範圍限線 B 2026-12-08 21:31 提出的兩張 `goodshepherd20` 只新增候選。未修改線 B 工作樹，未產生 schema plan，未連線或寫入 D365。結論為**欄位與鍵候選有條件可進入離線 SDK 矩陣**。正式結構驗收仍需補齊下列操作與保留契約，並以新鮮已發布 metadata 讀回確認。
