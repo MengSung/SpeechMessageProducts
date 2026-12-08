@@ -27,3 +27,13 @@
 42 個未執行案例逐份 TRX 分類為 F12 證據閘門 6、G3 歷史證據 30、G4 歷史證據 5、G5Answers 歷史回放 1，沒有其他或未知分類。首次並行全方案 13 個 LocalDB 失敗依使用者提供紀錄登錄，未找到原始並行 TRX；本次串行結果不替代那次逐項證據。
 
 整合推送後於 02 §5.2 快轉內容重跑適用守門：文件說明檢查 3,236 檔、0 失敗；篩選守門 3／3；進度頁測試 28／28；`dotnet sln list` 讀回 65 個專案、0 重複，保存於 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-c-rebased-3bd928a0-20261208-2052/dotnet-sln-list.txt`，SHA-256 `ED3D23D2B0FEF53990064B8978FD175F2F7F02CEFBDA575B15FBD1721A47F485`；進度 JS `node --check` 通過。外部雙模型審查仍未完成。
+
+## 2026-12-08 21:44 Asia/Taipei (UTC+08:00)｜CR-B-011 原事件經文收據候選審查
+
+線 B 的兩表欄型與複合鍵順序可供離線矩陣驗證，前提是啟用 history optimistic concurrency 並採系統 RowVersion／`IfRowVersionMatches`，Contact 教會關係每次伺服器驗證，`new_selectedon` 明定 `UserLocal`／`DateAndTime` 的 UTC 語意，且 OperationId 對同一原始 Webhook 重送穩定不變。發現「無可用經文不建收據」無法保證同事件在歷史改變後重送仍維持無選擇結果，要求補 terminal no-verse receipt 或等效冪等狀態。90 的 GS-D15 仍待決定，無權威收據保留期間，因此不核定清理或刪除。詳細審查回執在 `wp-reports/GS2-C-CR-B-011-原事件經文收據候選審查.md`。本次未修改線 B 檔案，未建立 D365 plan、未連線或寫入 D365；未執行產品測試，因只新增審查文件。外部雙模型審查維持暫停且未完成。
+
+## 2026-12-08 21:41 Asia/Taipei (UTC+08:00)｜CR-B-011 候選結構審查
+
+已核對線 B 21:31 CR-B-011 提案、01B G2-1 與 01C 結構範圍。兩實體欄位和複合鍵方向可進入離線 SDK 矩陣，前提是明列 history optimistic concurrency、RowVersion `IfRowVersionMatches`、Contact 所屬教會驗證、原 Webhook OperationId 重送穩定性，以及 `new_selectedon` 的 `UserLocal`／`DateAndTime` UTC 語意。兩 Active keys 的順序為 history `(new_tenantid,new_contactid)`、receipt `(new_tenantid,new_operationid)`，所有鍵欄需必填並拒絕不一致的撞鍵結果。
+
+發現一項重播契約缺口：目前「無可用經文不建收據」會令同事件在歷史後續改變時可能得到不同結果。需為無選擇保存同鍵終態，或提供等效冪等結果。GS-D15 在 90 仍為「待決定」，沒有核定 Webhook 收據保存期；不得推定邀請或草稿期限、建立清理排程或刪除收據。詳細逐欄、交易及測試建議見 `wp-reports/GS2-C-CR-B-011-原事件經文收據候選審查.md`。本次沒有修改線 B 檔案，沒有建立 D365 plan，沒有連線或寫入 D365。外部雙模型審查仍依使用者指示暫停。
