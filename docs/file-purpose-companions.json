@@ -135,4 +135,5 @@
   "SpeechMessage.Dynamics.Deployment.Tests/Fixtures/gs2-g2-phase10-reference-defaults.json": "G2-0 發布前護欄的離線測試資料。從 goodshepherd20 2026-12-05 11:42 已發布與未發布一致的 G1 唯讀投影選取日期、整數、替代鍵、局部選項、Contact 與 Account 雙端查閱及各自衍生欄的完整純值，另含 CX-026 雙來源相符的 Memo TextArea 中繼資料。保留型別、標籤與 metadata 識別。測試依核定 phase 10 候選換入本批身分及功能設定，沒有業務資料、連線或寫入授權。",
   "SpeechMessage.Dynamics.Deployment.Tests/Fixtures/fs-new-components-normalization.json": "FS construction 首次apply之891節點差異的精簡離線重播fixture；從SHA綁定的完整67291節點原baseline與唯讀來源抽出8個新欄、1個新鍵、3個精確AttributeOf衍生欄及6個原基準哨兵／計數。保存寫前候選、正式ID與技術純值，不含credential、LINE userId、業務列或XML；containsFullOriginalBaseline=false如實揭露範圍。由真正WithAdditions／Equal驗證正向及舊漂移、未知元件、錯功能值、錯衍生父欄負向，不單獨形成寫入授權。",
   "d365/schema/platform/f9-approval.schema.json": "定義F9共用審核單的UserOwned表、樂觀並行、租戶／類型／主體實體／正式事件ID四欄唯一鍵，以及token SHA-256、UTC到期／決定、決定者及伺服器保存原因與授權功能。只宣告新增metadata，不包含明文憑證、不執行寫入；正式部署須先保全原baseline、計畫審查與測試鎖，離線解析不能冒稱實機Active索引或CAS已驗。"
-}
+,
+  "d365/seed/goodshepherd/leave-types.json": "GS-D8 假別範本版本 1，僅適用 new_isemployee=true 的同工。每列標記 provisional、須教會確認，並以 pending-church-confirmation 表示法定額度尚未核定；範本不可在教會確認前啟用為有效假別。此 JSON 是 GoodShepherd.Core 條件內嵌的固定模板，不含教會資料、個資、憑證或任何部署／寫入證據。檔案中的來源日期只記錄建立版次，不替代法規版本與教會生效日。"}

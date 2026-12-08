@@ -69,3 +69,5 @@ G2-6 仍在線 A 整合窗口。正式模擬回合從該包推送後的整合版
 2026-12-07 21:17 Asia/Taipei (UTC+08:00)｜第一輪模擬七個步驟回執已依 G2-0 至 G2-6 的整合狀態與 908b02390 同版 TRX 綁定。實機備料、正式首末資源及逐鍵回收列待補。手機與判定在第二輪。C:/ProgramData/SpeechMessage/evidence/gs2/first-round/g54-serialization-20261207/m3-908b-simulation-replay/rehearsal-steps.json，SHA-256 EB2738D458C6958DAB92ED277CFEA0170A90A8901A10D3C14A26C0699551B6C7。
 
 2026-12-08 03:45 Asia/Taipei (UTC+08:00)｜整合程式 3ff22693e、報告提交 9c133d048。Web 7／7。覆蓋原出席及週報、三次缺席到原關懷結案、本人同意的生日祝福、課程三席及奉獻入口。當輪真 T01、票證及物件清冊列原實機待補。 [同版具名回執](<C:/ProgramData/SpeechMessage/evidence/gs2/M2/lane-c-recovery-set-20261208/m6-m2-m5-same-version-20261208-034442/readback.json>)（SHA-256 2B20E165311D472BE6C895EF253E295606963EA5DD178483CBA6B06F906F821D）。
+
+2026-12-08 10:35 Asia/Taipei (UTC+08:00)｜線 C 在目前整合候選重跑 M3 離線彩排入口，Web 2／2、零失敗及略過。TRX SHA-256 AC9C55E09A021D796EE40CD1DF5CFADB41D1B5FDE865459309DE33EE7AA579D5，回執目錄 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/m2-m5-simulated-rehearsal/20261208-103345。手機、真 T01 及同輪權威清場仍列第二輪。

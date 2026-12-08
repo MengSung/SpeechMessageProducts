@@ -60,4 +60,29 @@
 - 使用 `GS2_TEST_DB=GS2_LaneC_Test`、`EINVOICE_TEST_DB=EInvoice_Audit_Test`，啟動既有本機 MSSQLLocalDB；Release 建置 exit 0。相同候選以 02 §4 完整排除式和 `-m:1` 串行跑完整方案，27 份 TRX 共 13,085 passed、0 failed、0 skipped，exit 0。首次未預熱 LocalDB 的平行全方案曾有 2 項 pre-login timeout；啟動 LocalDB 後定向重驗 2／2 通過，串行全方案同樣通過。
 - 全方案逐項 TRX SHA-256 及原始 log 位於 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-c-continuation-20261208-0851/solution-release-tests-serial.log`；篩選守門 `python -m unittest tools.RepoQuality.Tests.test_solution_test_filter -v` 3／3。
 - 文件說明守門 3,234 檔零失敗；文字編碼守門在全方案前對 9 個變更檔 0 問題，`git diff --check` 通過。外部雙模型審查因供應商額度不足未完成。
-- 之後線 A 更新了遠端整合基底到 `728732b099b871ec055591a511fc78f6ade9c9d`。上述全方案結果對應重基前候選，不能代替新基底下的合併前守門。工作樹需先提交保全、重基，再完整重跑。
+- 線 C 遠端分支原有 HEAD `728732b099b871ec055591a511fc78f6ade9c9d1`，不是整合分支 HEAD；整合遠端維持 `f16b800fc81d99d01d3b6619987700454ebbdc9d`。此候選含線 C 提交並以 `-m:1` 在同版整合基底完成合併前全方案檢查，提交 `ba6acbf7f213487d5ad514089b3a0f4f563de7d5` 已快轉推送，整合遠端 SHA 相同。
+
+## 2026-12-08 G4-3／G4-4、M6 第一輪狀態更新
+
+2026-12-08 09:58 Asia/Taipei (UTC+08:00)
+
+- G4-3 與 G4-4 的既有定向驗收、同版整合測試均通過。本候選全方案串行 Release 為 27 TRX、13,085 passed、0 failed、0 skipped；依 05 §2 將狀態記為「自動測試通過（實機待補）」。權威 T01／帳本、測試站 F8／排程與同世代畫面讀回列 R2-C-031。
+- M6 第一輪模擬回執包含既有 M2–M5 357／357、phase 13 真已發布結構零新增重播、本輪 G5-1 離線壓力 5／5，及既有步驟 4／5 離線向量。M6 在 90 與進度資料保留「待判定」，未宣稱 Pilot 或測試站完整通過。
+- G5-1 尚待核對可自行完成的 L2 條件及包結案資料，L3 管理員、T01 與本輪逐鍵資源證據保留 R2-C-028。外部雙模型審查仍未完成。
+
+
+## 最終全方案閘門
+
+2026-12-08 11:38 Asia/Taipei (UTC+08:00)
+
+- 02 §4 全方案 Release 串行建置與測試 exit 皆為 0。32 份 TRX 合計 15,978 通過、0 失敗、0 略過。十三份條件式封存來源依既有 offline-inputs.json 路徑及摘要逐項核對後，條件式原件回歸均執行，未以略過代替驗收。
+- 篩選守門 3／3、文件說明 3,235 檔、進度頁 28／28、變更檔編碼 11 檔均通過。TRX 摘要、逐案 SHA-256 與原始日誌位於 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-c-final-gate-20261208-1045。
+- 外部雙模型審查因供應商額度不足未完成。本紀錄是本地驗證，不代表雙模型審查通過。
+
+
+## 2026-12-08 12:22 Asia/Taipei (UTC+08:00)｜CX-034／CX-036 狀態補記
+
+- 六個 F12 環境變數證據閘門因環境變數未設定而跳過，不能標成測試通過。手動指定封存檔的 focused replay TRX 不沖抵這六項。
+- 無受支援的 F12 apply 入口；權限、核准執行者、權威時鐘與同交易／回滾證據不足，保持 apply 關閉。
+- 外部模型分析與審查維持暫停。
+- G1-7 唯讀執行於組織驗證連線階段失敗，沒有取得讀回；後續本次狀態更新不再連線 D365。

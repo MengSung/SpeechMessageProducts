@@ -1,0 +1,96 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "document": "GS-D8 暫定版 v1；2026-12-08 建立。僅限 new_isemployee=true；教會確認前不得視為生效假別或法定數值。",
+    "templateVersion": 1,
+    "status": "provisional",
+    "churchConfirmationRequired": true,
+    "entitlementValues": "pending-church-confirmation"
+  },
+  "rows": [
+    {
+      "code": "annual-leave",
+      "version": 1,
+      "name": "特別休假（暫定範本）",
+      "effectiveFrom": "2026-12-08",
+      "rules": {
+        "status": "provisional",
+        "employeeOnly": true,
+        "eligibilityField": "new_isemployee",
+        "eligibilityValue": true,
+        "churchConfirmationRequired": true,
+        "entitlementValues": "pending-church-confirmation"
+      }
+    },
+    {
+      "code": "ordinary-sick-leave",
+      "version": 1,
+      "name": "普通傷病假（暫定範本）",
+      "effectiveFrom": "2026-12-08",
+      "rules": {
+        "status": "provisional",
+        "employeeOnly": true,
+        "eligibilityField": "new_isemployee",
+        "eligibilityValue": true,
+        "churchConfirmationRequired": true,
+        "entitlementValues": "pending-church-confirmation"
+      }
+    },
+    {
+      "code": "personal-leave",
+      "version": 1,
+      "name": "事假（暫定範本）",
+      "effectiveFrom": "2026-12-08",
+      "rules": {
+        "status": "provisional",
+        "employeeOnly": true,
+        "eligibilityField": "new_isemployee",
+        "eligibilityValue": true,
+        "churchConfirmationRequired": true,
+        "entitlementValues": "pending-church-confirmation"
+      }
+    },
+    {
+      "code": "marriage-leave",
+      "version": 1,
+      "name": "婚假（暫定範本）",
+      "effectiveFrom": "2026-12-08",
+      "rules": {
+        "status": "provisional",
+        "employeeOnly": true,
+        "eligibilityField": "new_isemployee",
+        "eligibilityValue": true,
+        "churchConfirmationRequired": true,
+        "entitlementValues": "pending-church-confirmation"
+      }
+    },
+    {
+      "code": "bereavement-leave",
+      "version": 1,
+      "name": "喪假（暫定範本）",
+      "effectiveFrom": "2026-12-08",
+      "rules": {
+        "status": "provisional",
+        "employeeOnly": true,
+        "eligibilityField": "new_isemployee",
+        "eligibilityValue": true,
+        "churchConfirmationRequired": true,
+        "entitlementValues": "pending-church-confirmation"
+      }
+    },
+    {
+      "code": "maternity-leave",
+      "version": 1,
+      "name": "產假（暫定範本）",
+      "effectiveFrom": "2026-12-08",
+      "rules": {
+        "status": "provisional",
+        "employeeOnly": true,
+        "eligibilityField": "new_isemployee",
+        "eligibilityValue": true,
+        "churchConfirmationRequired": true,
+        "entitlementValues": "pending-church-confirmation"
+      }
+    }
+  ]
+}

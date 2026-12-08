@@ -35,3 +35,19 @@ L2、L3、同版 M2–M5 與完整資源清場尚待。90 仍留原彩排狀態�
 2026-12-08 03:39 Asia/Taipei (UTC+08:00)｜M6 步驟 3 的必要來源已取得。以 goodshepherd20 正式已發布匯出核對十階段，零結構新增、零待建鍵。真 SDK 驗三表及匿名隔離，具名 4／4。M2–M5 同版重播、L2／L3 與整輪逐鍵清場尚待。[套用與獨立讀回](<C:/ProgramData/SpeechMessage/evidence/gs2/M2/lane-c-recovery-set-20261208/phase13-resume-20261208-033521/phase13-resume-receipt.json>)（SHA-256 E45C1A00E45EACAE30364DFAA631C85B1BE047E676F158078831169F545BD624）。
 
 2026-12-08 03:45 Asia/Taipei (UTC+08:00)｜整合程式 3ff22693e、報告提交 9c133d048。Web 壓力與課程 5／5。M2–M5 各組連同本組共 357／357，均通過且無略過。Phase 13 真已發布的十階段重播已補。M2–M5 的整輪業務清場與同回合 L2／L3 尚待。 [同版具名回執](<C:/ProgramData/SpeechMessage/evidence/gs2/M2/lane-c-recovery-set-20261208/m6-m2-m5-same-version-20261208-034442/readback.json>)（SHA-256 2B20E165311D472BE6C895EF253E295606963EA5DD178483CBA6B06F906F821D）。
+
+## 第一輪模擬回合
+
+2026-12-08 09:58 Asia/Taipei (UTC+08:00)｜M6 第一輪模擬完成，已執行步驟均無未修阻擋缺陷。步驟 1 同版 M2–M5 具名重播 357／357 已於 03:45 回執記錄，本日 M4／M5 可用離線向量另行重跑；步驟 2 G5-1 Gs2StressOffline 5／5，TRX SpeechMessageProducts.GoodShepherd2.Web.Tests/TestResults/G5-1-M6-stress-20261208.trx，SHA-256 0C04E5D60BBB5EA7A61DBC121A51CBDA34D5AF202391FC217AFCC357DFF4AE0B；步驟 3 goodshepherd20 已發布結構十階段零新增、零待建鍵，具名 LiveGS2 4／4，回執見 03:39 記錄。步驟 4／5 的離線精確回收、監控保留與 busy 重試向量沿本報告 12/7 17:10 及同版回執已驗。
+
+L2／L3 的 D365／T01 端到端實機、M2 原始資料歷史覆蓋、有效管理員指派、同輪逐鍵清場與資源基線尚無足夠權威來源，依 R2-C-014、017、018、028 保留第二輪；不把本地壓力向量當成實機證據。此為第一輪模擬結果，90 彩排表依 05 §4 記「待判定」，外部雙模型審查因供應商額度不足未完成。
+2026-12-08 10:21 Asia/Taipei (UTC+08:00)｜新增並執行具名離線整合入口 Rehearsal_M2ToM5_AllSimulatedStepsPass。入口逐一串行調用既有案例：M2 Web 2／2，M3 Web 2／2，M4 Core 1／1、Web 1／1，M5 Core 26／26、Web 30／30；總計 62 通過、0 失敗、0 略過。總結 SHA-256 785F40B00CDDD90B039F7E680BB2FA325CB3B13CFE2441C28C03FC9B0E1CF2A6，六份逐案 TRX 與逐檔 SHA-256 保存在 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/m2-m5-simulated-rehearsal/20261208-102101`。此為完整離線合成案例回執，D365／T01／測試站實機與資源基線仍依 R2-C-028、030、031 待補。
+
+
+## 第一輪模擬複驗
+
+2026-12-08 10:35 Asia/Taipei (UTC+08:00)｜M6 第一輪模擬步驟已完成，沒有未修的阻擋缺陷。步驟 1 的 M2–M5 同版回放為 357／357，並於本日以具名整合入口重跑 62／62，零失敗及略過。步驟 2 以 Category=Gs2StressOffline 重跑 G5-1 壓力 5／5，TRX SHA-256 F3715BB4D0987179369B6A7FC0302729863CC849AE93F32B4A12800D25FFD23E。步驟 3 的 goodshepherd20 十階段已發布結構重播零新增、零待建鍵，LiveGS2 4／4，見 03:39 回執。步驟 4／5 僅以已記錄的離線精確清理、監控保留及 busy 重試向量驗證，沒有同輪實機資源清場。
+
+M2–M5 本次重跑總結回執 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/m2-m5-simulated-rehearsal/20261208-103345，SHA-256 45D00B545B8334B11282D2D34F784CCA52EDC8EF84FE3217236E0F707B946D9A。完整 M6 TRX 與逐案 SHA-256 M2–M5 TRX 位於 `
+
+L2／L3 的實機端到端、M2 原始資料歷史覆蓋、有效管理員指派、同輪逐鍵清場與權威資源基線依 R2-C-014、017、018、028 保留第二輪。此為第一輪模擬結果，90 彩排結果維持「待判定」，外部雙模型審查因供應商額度不足未完成。

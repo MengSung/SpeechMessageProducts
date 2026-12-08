@@ -1,0 +1,32 @@
+{
+  "id": "12-08-gs2-lane-c-a-preconditions",
+  "name": "12-08-gs2-lane-c-a-preconditions",
+  "title": "線 C 提供 GS-D8、F12 與 F3 前置交接",
+  "description": "交付線 A 的三項前置與守門證據，並完整記錄 F12 尚未具備實機發布資格的缺項。",
+  "status": "in_progress",
+  "dev_type": "backend",
+  "scope": "GS-D8 暫定範本、CX-034 六項證據重播、F3 G1-3 讀回入口及全方案守門證據",
+  "package": null,
+  "priority": "P1",
+  "creator": "Codex",
+  "assignee": "Codex",
+  "createdAt": "2026-12-08",
+  "completedAt": null,
+  "branch": "gs2/lane-c",
+  "base_branch": "gs2/lane-c",
+  "worktree_path": "D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-c",
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    "d365/seed/goodshepherd/leave-types.json",
+    "wp-reports/GS2-C-線A前置交接-20261208.md"
+  ],
+  "notes": "外部模型分析與審查維持暫停。CX-034 六個環境變數證據閘門在正式執行中跳過，不標記為通過。F12 apply 入口不存在，部署／apply 保持關閉。",
+  "meta": {
+    "currentPhase": "implementation",
+    "nextAction": "保全成果後重基遠端，依 02 §5.2 完成合併推送與 SHA 驗證；CX-034／CX-036 維持 apply 關閉及六證據閘門跳過"
+  }
+}

@@ -39,3 +39,7 @@ G4 結構發布、T01、帳本持久原子性、測試站操作及同回合真�
 2026-12-08 08:52 Asia/Taipei (UTC+08:00)｜線 C 在 `gs2/lane-c` HEAD `3ec9cc39b396bc9f77c83ad352ea48c30c684e78` 重跑 `Billing_FullTimelineWithFakeClock` 及 D12 原單查詢／結果分類向量。D1 建立與假時鐘推進至 D5、D8、D11、D12 的同一帳期回放，Core net10.0 5／5、net48 5／5，零失敗、零略過；不會送出真實付款。這只證明離線帳務狀態機，未證明測試站 D365 帳務資料、發票回執、權威帳本及同輪資源基線。
 
 TRX 保存於 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-c-continuation-20261208-0851/`，net10.0 SHA-256 `C3664508AC918E63680247B3B74D2D35D704F6F5DD0801A0B7325A2D62D117EC`，net48 `E7F6061EEE30D8D0BBACD8CCC2F57A7F6BEADAE1B621AB8810C6D061BD2BBC96`。測試站權威帳務資料與同輪資源狀態列入 `R2-C-031`。
+
+2026-12-08 10:35 Asia/Taipei (UTC+08:00)｜線 C 在目前整合候選重跑 M5 D1–D12 離線彩排入口，Core 26／26、Web 30／30，零失敗及略過。TRX SHA-256 分別為 083BDC504313005865948FD92EC3E00C615A3F5FCFA268D2F9D96EE2D3A85831、D94787679F2B6F4E5DE497F00DA5FFDDCED2462B6B6937AE66E70BEF670B62B3，回執目錄 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/m2-m5-simulated-rehearsal/20261208-103345。同一測試站帳期與權威資源讀回仍依 R2-C-031。
+
+2026-12-08 15:17 Asia/Taipei (UTC+08:00)｜依使用者要求在 G5-1 篩選守門 3／3 通過後，重跑 M5 `BillingTimelineTests`。同一個合成權威與帳期測試涵蓋 D1、D5、D8、D11、D12；net10.0 16／16、net48 16／16，零失敗及略過，不連 D365 或付款平台。TRX SHA-256 分別為 `DD4CA08DB670DD76FB71A2C45961163930CFBC85E18A96B1326B5C98F24E47BE`、`834DA45B552982235BEF376247B17312CFCF2F684108FCF0DC234CB6653E71B7`，位於 `TestResults/M5-BillingTimeline-20261208-151722-net10.0/` 與 `TestResults/M5-BillingTimeline-20261208-151722-net48/`。這只驗證同一合成帳期狀態機；測試站權威帳務資料與同輪資源基線仍列 R2-C-031。

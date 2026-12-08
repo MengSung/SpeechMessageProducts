@@ -1,11 +1,10 @@
 /*
  * 檔案整體說明
- * 目的與定位：驗證 G3-4 的版本化假別清冊在正式教會啟用前已完整確認。
- * 主要功能與流程：用合成 JSON 注入同代碼不同版次及精確重複鍵，
- * 區分可以並存的法規版本與不得靜默覆蓋的相同來源列。
- * 使用邊界與維護：合成資料沒有法定時數或權威假別，與版本控制內的線 C
- * 資源分離。測試以本機純值驗證，JSON owner 在解析後立即 Dispose，
- * 不開啟任何連線、測試 Host 或 SDK。
+ * 目的與定位：驗證 G3-4 的版本化假別清冊，以及線 C 提供的 GS-D8 暫定範本。
+ * 主要功能與流程：用合成 JSON 注入同代碼不同版次及精確重複鍵，並讀取正式內嵌資源，
+ * 確認只適用新_isemployee 為是的同工、明確維持暫定，且教會確認前沒有生效法定數值。
+ * 使用邊界與維護：正式清冊只標記範本與待教會確認狀態，不能由此推定已核定的法律數值。
+ * 測試以本機純值驗證，JSON owner 在解析後立即 Dispose，不開啟連線、測試 Host 或 SDK。
  */
 using System.IO;
 using System.Text;
@@ -43,11 +42,29 @@ public sealed class LeaveTypeDefaultsTests
         Assert.Throws<InvalidDataException>(() => LeaveTypeDefaults.Parse(new byte[65_537]));
     }
 
-    /// <summary>未收到線 C 核定清冊時，產品組件不能誤選擇一份本機假資料開始啟用。</summary>
+    /// <summary>目前由線 C 提供的內嵌清冊須保留 GS-D8 限定對象與暫定狀態，不得假稱已生效。</summary>
     [Fact]
-    public void LeaveSeed_MissingAuthoritativeFileHasNoEmbeddedCandidate()
+    public void LeaveSeed_EmbeddedGsD8TemplateRemainsProvisionalUntilChurchConfirmation()
     {
-        Assert.False(LeaveTypeDefaults.HasEmbeddedSource);
+        Assert.True(LeaveTypeDefaults.HasEmbeddedSource);
+        using var stream = typeof(LeaveTypeDefaults).Assembly.GetManifestResourceStream(
+            "SpeechMessageProducts.GoodShepherd.Core.Leave.leave-types.json")
+            ?? throw new InvalidOperationException("The GS-D8 provisional template resource is missing.");
+        using var source = new MemoryStream();
+        stream.CopyTo(source);
+        var rows = LeaveTypeDefaults.Parse(source.ToArray());
+        Assert.Equal(6, rows.Count);
+        Assert.All(rows, row =>
+        {
+            using var rules = System.Text.Json.JsonDocument.Parse(row.RulesJson);
+            var root = rules.RootElement;
+            Assert.Equal("provisional", root.GetProperty("status").GetString());
+            Assert.True(root.GetProperty("employeeOnly").GetBoolean());
+            Assert.Equal("new_isemployee", root.GetProperty("eligibilityField").GetString());
+            Assert.True(root.GetProperty("eligibilityValue").GetBoolean());
+            Assert.True(root.GetProperty("churchConfirmationRequired").GetBoolean());
+            Assert.Equal("pending-church-confirmation", root.GetProperty("entitlementValues").GetString());
+        });
     }
 
     /// <summary>組出單測隔離的來源與原列，不持有任何正式政策資料。</summary>
