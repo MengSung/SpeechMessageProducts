@@ -27,7 +27,7 @@ public sealed class GreetingCompositionTests
     [Fact]
     public void GreetingHostingRegistersBothF4HandlersWhenAllAuthoritiesArePresent()
     {
-        var services = CreateServices(includePlanAuthority: true);
+        var services = CreateServices();
         GreetingHosting.Add(services);
 
         using var provider = services.BuildServiceProvider(validateScopes: true);
@@ -50,7 +50,7 @@ public sealed class GreetingCompositionTests
     [Fact]
     public void GreetingHostingDoesNotPartiallyRegisterWhenPlanAuthorityIsMissing()
     {
-        var services = CreateServices(includePlanAuthority: false);
+        var services = CreateServices(missingDependency: nameof(IGreetingPlanAuthority));
         GreetingHosting.Add(services);
 
         using var provider = services.BuildServiceProvider(validateScopes: true);
@@ -62,23 +62,59 @@ public sealed class GreetingCompositionTests
         Assert.Null(scope.ServiceProvider.GetService<GreetingJob>());
     }
 
-    /// <summary>建立單一測試擁有的最小有效 Host 服務集合，不啟動 SQL 或外部工作 runtime。</summary>
-    /// <param name="includePlanAuthority">控制是否提供唯一分頁權威，以注入組合缺件。</param>
+    /// <summary>
+    /// 逐一移除 F4 與祝福資料流程的每個必要依賴，注入啟動時可能出現的組態缺件。
+    /// 決定性斷言是每個缺件都不註冊規劃或派送 handler，也不註冊可被其他入口誤用的核心業務服務。
+    /// 全程使用合成服務，不建立 F4 worker、D365／SQL 連線或 LINE 傳輸。
+    /// </summary>
+    [Theory]
+    [InlineData(nameof(IGreetingPlanAuthority))]
+    [InlineData(nameof(IGreetingAuthority))]
+    [InlineData(nameof(IGreetingCapStore))]
+    [InlineData(nameof(IGreetingDelivery))]
+    [InlineData(nameof(IJobScheduler))]
+    [InlineData(nameof(IChurchClock))]
+    public void GreetingHosting_FailsClosedForEveryMissingDependency(string missingDependency)
+    {
+        var services = CreateServices(missingDependency);
+        GreetingHosting.Add(services);
+
+        using var provider = services.BuildServiceProvider(validateScopes: true);
+        using var scope = provider.CreateScope();
+
+        Assert.Empty(scope.ServiceProvider.GetServices<IScheduledJobHandler>());
+        Assert.Null(scope.ServiceProvider.GetService<GreetingPlanner>());
+        Assert.Null(scope.ServiceProvider.GetService<GreetingCap>());
+        Assert.Null(scope.ServiceProvider.GetService<GreetingJob>());
+    }
+
+    /// <summary>建立單一測試擁有的最小 Host 服務集合，並可精確移除一項依賴注入缺件。</summary>
+    /// <param name="missingDependency">要從合成容器移除的型別名稱；空值代表全部依賴齊備。</param>
     /// <returns>可供 GreetingHosting 條件檢查的合成服務集合。</returns>
-    private static ServiceCollection CreateServices(bool includePlanAuthority)
+    private static ServiceCollection CreateServices(string? missingDependency = null)
     {
         var services = new ServiceCollection();
         services.AddSingleton(new SchedulingOptions("GoodShepherd2", OrganizationId,
             "Server=localhost;Database=GreetingCompositionTests;Encrypt=True;TrustServerCertificate=False;"));
-        services.AddSingleton(Mock.Of<IJobScheduler>());
-        services.AddSingleton(Mock.Of<IChurchClock>());
-        services.AddSingleton(Mock.Of<IGreetingAuthority>());
-        services.AddSingleton(Mock.Of<IGreetingCapStore>());
-        services.AddSingleton(Mock.Of<IGreetingDelivery>());
-        if (includePlanAuthority)
+        AddIfPresent<IJobScheduler>(services, missingDependency);
+        AddIfPresent<IChurchClock>(services, missingDependency);
+        AddIfPresent<IGreetingAuthority>(services, missingDependency);
+        AddIfPresent<IGreetingCapStore>(services, missingDependency);
+        AddIfPresent<IGreetingDelivery>(services, missingDependency);
+        if (missingDependency != nameof(IGreetingPlanAuthority))
             services.AddSingleton<IGreetingPlanAuthority, EmptyPlanAuthority>();
 
         return services;
+    }
+
+    /// <summary>只在非故障案例註冊合成替身，讓每次測試精確模擬單一缺件。</summary>
+    /// <typeparam name="T">Host 需要的固定服務契約。</typeparam>
+    /// <param name="services">本案例獨占的 DI 服務集合。</param>
+    /// <param name="missingDependency">缺件型別名稱。</param>
+    private static void AddIfPresent<T>(IServiceCollection services, string? missingDependency) where T : class
+    {
+        if (missingDependency != typeof(T).Name)
+            services.AddSingleton(Mock.Of<T>());
     }
 
     /// <summary>提供固定空頁的離線來源，驗證容器可解析內部 Host 權威而不做代理或執行資料存取。</summary>
