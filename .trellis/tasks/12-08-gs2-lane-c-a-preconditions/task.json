@@ -33,6 +33,6 @@
   "notes": "外部模型分析與審查維持暫停。CX-034 六個環境變數證據閘門在正式執行中跳過，不標記為通過。F12 apply 入口不存在，部署／apply 保持關閉。2026-12-08 22:01 Asia/Taipei M2–M5 離線彩排重跑 62／62，M2-Web-Onboarding 2／2；不代表 03 §6 實機資料準備，90 的 M2 仍待判定。",
   "meta": {
     "currentPhase": "implementation",
-    "nextAction": "CR-B-011 離線複核完成：候選欄型、Owner／Audit、兩把 Active key 欄序及 RowVersion／同交易方向符合；metadata gate 未核必要欄位 RequiredLevel 與 PrimaryNameAttribute，已記錄並通知線 B 補負向測試。GS-D15 尚無收據保留期限或重送上限，清理保持停用。未產生 plan、未連線或寫入 D365。續核線 B 後續變更單並推進第一輪離線收尾；M4／M5 權威實機、G5-1 L2／L3、CR-B-009／010 新鮮匯出及 CX-037 維運對帳依 R2-C 清冊續辦。整合工作樹重核乾淨與遠端同步後才依 02 §5.2 合併。F12 apply 關閉，外部雙模型審查未完成，第一輪保持進行中。"
+    "nextAction": "CR-B-011 離線複核發現兩項 gate／交易契約缺口：metadata gate 未核必要欄位 RequiredLevel 與 PrimaryNameAttribute；OperationId 不含 tenant，但 receipt 查詢與 Active key 限定 tenant，需證明原事件 scope 不可變或修正跨教會重播定位並補 fail-closed 測試。均已通知線 B，未產生 plan、未連線或寫入 D365。GS-D15 尚無收據保留期限或重送上限，清理保持停用。續核線 B 後續變更單並推進第一輪離線收尾；M4／M5 權威實機、G5-1 L2／L3、CR-B-009／010 新鮮匯出及 CX-037 維運對帳依 R2-C 清冊續辦。整合工作樹仍有線 B 未提交變更，不合併；清潔且同步遠端後才依 02 §5.2 重核合併。F12 apply 關閉，外部雙模型審查未完成，第一輪保持進行中。"
   }
 }

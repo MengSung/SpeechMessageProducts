@@ -58,3 +58,7 @@
 唯讀檢視線 B `gs2-lane-b` 的 CR-B-011 metadata gate、Dataverse adapter、純協議與合成測試。兩候選表的 UserOwned／Audit=true、Primary ID、versionnumber／optimistic concurrency、Active key 名稱與欄序、history RowVersion CAS 與 receipt Create 同一 ExecuteTransaction 方向符合候選。metadata gate 仍漏必要欄位 RequiredLevel 與 PrimaryNameAttribute，已記錄為需補的本地審查項目並通知線 B。GS-D15 未核定原事件 receipt 保存期或來源重送上限，不核定清理。
 
 沒有執行 D365／LINE 或產品測試，沒有建立 schema plan、修改線 B 工作樹或寫入 D365。外部雙模型審查因供應商額度不足未完成，依使用者指示維持暫停，未標為通過。
+
+## 2026-12-09 00:16 CR-B-011 範圍重播補核
+
+Adapter 以 tenant＋OperationId 查 receipt，而 OperationId 不含 tenant／Contact。若原事件重送時教會歸屬可能改變，現有 Active key 只保證同教會唯一，無法單獨定位原教會 receipt；需由線 B 證明原事件 scope 不可變並提供跨範圍 fail-closed 測試，或調整原事件唯一定位模型。未修改線 B 檔案、未跑 D365／產品測試。外部雙模型審查仍因供應商額度不足未完成。
