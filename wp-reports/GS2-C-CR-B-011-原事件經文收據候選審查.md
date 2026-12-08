@@ -97,3 +97,7 @@ GS-D15 沒有原 Webhook 收據權威保存期間或來源重送上限，線 C �
 RequiredLevel gate 現已涵蓋候選必填欄及 PrimaryNameAttribute `new_name`。負向測試包含兩實體 PrimaryName、history `new_name`、receipt `new_operationid` 及選填 `new_verseid` 的 RequiredLevel 差異；尚未逐項注入 `new_tenantid`、`new_contactid`、`new_recentverseids`、`new_channelid`、`new_selectionstatus`、`new_selectedon` 的錯誤 RequiredLevel。程式均使用共同 `IsRequired` 守門，但建議補齊逐欄 metadata 突變測試以防日後欄位各自偏離。
 
 尚未補入 CR-B-011 的兩項持久契約是 receipt `new_name` 的穩定來源／格式（現 adapter 使用 `Gs2VerseReceipt:{OperationId:N}`），以及 Account／Contact 刪除或合併時的 relationship cascade 行為。GS-D15 原事件 receipt 權威保存期限與來源重送上限仍未核定；線 C 不設定 TTL、不授權清理，清理保持停用。故本次只條件式確認全域唯一字串鍵與程式 gate 候選，不批准 D365 結構，不產生 schema plan、不連線或寫入 D365，也不開啟正式 DI／LiveGS2。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-09 01:15 線 B 檔案品質補核
+
+線 B 工作樹 `python tools/RepoQuality/check_file_documentation.py` 檢查 3,274 個檔案、零失敗。CR-B-011 的三個新 adapter／協議檔及三個新測試檔均核對為 UTF-8 無 BOM、CRLF、末尾 CRLF。此項只證明文件結構與位元組格式，不替代完整語意審查、外部雙模型審查或 D365 已發布 metadata 讀回。線 B 工作樹仍有未提交變更，本次未修改其檔案。
