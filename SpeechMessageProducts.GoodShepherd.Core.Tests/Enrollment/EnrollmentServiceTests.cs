@@ -1,8 +1,9 @@
 /*
  * 檔案整體說明
  * 目的與定位：驗證 G2-5 會友報名名額與同一 Contact＋課程的原報名重用。
- * 主要流程：以兩組已核身的合成會友操作真實報名服務，在最後一席的首次讀取設有界屏障。
- * 權威替身以版本及唯一鍵決定是否能提交，測試確認並行勝方、滿額理由及兩個入口的結果相同。
+ * 主要流程：以已核身的合成會友操作真實報名服務，在最後一席的首次讀取設有界屏障；另以兩個獨立 Store
+ * 重播相同教會／Contact／課程，驗證正式報名 ID、原收費列 ID 與商戶訂單號跨 Host 穩定。
+ * 權威替身以版本及唯一鍵決定是否能提交，測試確認並行勝方、滿額理由、入口一致性與穩定列身分。
  * 使用邊界與維護：每案持有測試資料、假時鐘、鎖及屏障，無 SDK、HTTP、付款或背景工作。
  * 所有操作均由測試等候；記憶體的 CAS 僅模擬交易契約，不能當成 D365 已有同交易能力。
  */
@@ -50,6 +51,27 @@ public sealed class EnrollmentServiceTests
         Assert.Equal(1, store.Created);
     }
 
+    /// <summary>不同 Host 對相同已核驗教會、Contact 與課程產生相同資料庫主鍵、收費單及商戶單，資料列穩定 ID 承接冪等。</summary>
+    [Fact]
+    public async Task Course_ConcurrentHosts_ReuseStableEnrollmentAndOrderIdentity()
+    {
+        var firstStore = new Store();
+        var member = firstStore.Member();
+        var replayStore = new Store(course: firstStore.Course);
+        var first = await new EnrollmentService(firstStore).EnrollAsync(member, firstStore.Course.Id,
+            firstStore.Now, CancellationToken.None);
+        var replay = await new EnrollmentService(replayStore).EnrollAsync(member, replayStore.Course.Id,
+            replayStore.Now, CancellationToken.None);
+
+        Assert.Equal(EnrollmentOutcome.Enrolled, first.Outcome);
+        Assert.Equal(EnrollmentOutcome.Enrolled, replay.Outcome);
+        Assert.Equal(first.Enrollment!.Id, replay.Enrollment!.Id);
+        Assert.Equal(first.Enrollment.FeeId, replay.Enrollment.FeeId);
+        Assert.Equal(first.Enrollment.OrderNumber, replay.Enrollment.OrderNumber);
+        Assert.Equal(1, firstStore.Created);
+        Assert.Equal(1, replayStore.Created);
+    }
+
     /// <summary>兩個不同會友同讀最後一席，以交易版本原子裁決，敗者重讀後得到滿額。</summary>
     [Fact]
     public async Task Course_ConcurrentLastSeat_OneWins()
@@ -86,7 +108,7 @@ public sealed class EnrollmentServiceTests
     }
 
     /// <summary>單一測試持有的兩位會友與版本化課程。同步屏障以固定秒數失敗，不借用背景 owner。</summary>
-    private sealed class Store(bool synchronizeFirstReaders = false) : ICourseEnrollmentStore
+    private sealed class Store(bool synchronizeFirstReaders = false, CourseDefinition? course = null) : ICourseEnrollmentStore
     {
         /// <summary>保護合成讀寫；不要求正式資料層實作程序內鎖。</summary>
         private readonly object gate = new();
@@ -102,7 +124,7 @@ public sealed class EnrollmentServiceTests
         internal DateTimeOffset Now { get; } = new(2026, 12, 6, 7, 0, 0, TimeSpan.Zero);
 
         /// <summary>投影固定一席可報名的課程，回傳不可變快照。</summary>
-        internal CourseDefinition Course { get; } = new(Guid.NewGuid(), Guid.NewGuid(), "測試課程", 1, 0,
+        internal CourseDefinition Course { get; } = course ?? new(Guid.NewGuid(), Guid.NewGuid(), "測試課程", 1, 0,
             new DateTimeOffset(2026, 12, 6, 6, 0, 0, TimeSpan.Zero),
             new DateTimeOffset(2026, 12, 6, 8, 0, 0, TimeSpan.Zero), CourseStatus.Published, false);
 

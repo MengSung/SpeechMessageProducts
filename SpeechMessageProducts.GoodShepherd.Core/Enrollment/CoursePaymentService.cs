@@ -4,6 +4,8 @@
  * 主要流程：已有付款嘗試時只向權威供應方查原單；驗簽、金額、幣別與訂單關聯完整才允許推進。
  * 寫入以權威列版本及當前狀態做一次條件更新，重送讀回原結果，不建立新的付款意圖。
  * 使用邊界與維護：固定商店及組織由 Host 的付款轉接核定，Case 不含卡號、交易 token、私鑰或存取權。
+ * 非成功結果把供應商有限狀態、拒絕碼及非秘密原文交給權威資料層與原單狀態同一條件更新，
+ * 只有已驗簽、金額及原單關聯相符且屬已知拒絕碼時才能保存拒絕；此拒絕分類不要求幣別。
  * 類別借用資料及金流接點，逐次等候及傳遞呼叫端取消，不保存跨請求狀態、連線或工作。
  * 合成測試注入缺幣別、並行重送及到期，正式轉接需在交易內重驗範圍與付款版本。
  */
@@ -45,8 +47,12 @@ public enum CoursePaymentOutcome
 /// <param name="Stage">正規化付款狀態。</param>
 /// <param name="DueAtUtc">已保存的繳費截止 UTC。</param>
 /// <param name="RequiresApproval">成功繳費後是否還須課程人工審核。</param>
+/// <param name="ProviderStatus">最後已驗原單回覆的有限狀態原文，用於未知結果追查。</param>
+/// <param name="ProviderCode">最後已驗原單回覆的有限供應商代碼。</param>
+/// <param name="ProviderMessage">最後已驗原單回覆的非秘密說明原文。</param>
 public sealed record CoursePaymentSnapshot(CourseEnrollment Enrollment, string Version,
-    CoursePaymentStage Stage, DateTimeOffset DueAtUtc, bool RequiresApproval);
+    CoursePaymentStage Stage, DateTimeOffset DueAtUtc, bool RequiresApproval,
+    string? ProviderStatus = null, string? ProviderCode = null, string? ProviderMessage = null);
 
 /// <summary>只供伺服器的已驗付款來源交付；不存在幣別時不得補預設。</summary>
 /// <param name="OrderNumber">已核實的銀行原商戶訂單號。</param>
@@ -55,8 +61,12 @@ public sealed record CoursePaymentSnapshot(CourseEnrollment Enrollment, string V
 /// <param name="Authenticated">固定商店且驗簽及交易來源通過才為真。</param>
 /// <param name="Outcome">來源宣告的付款結果，產品仍重新檢查欄位。</param>
 /// <param name="KnownRejection">供應商已知拒絕碼才為真。</param>
+/// <param name="ProviderStatus">非成功或未知狀態的供應商狀態原文，僅由權威持久端按原單留存。</param>
+/// <param name="ProviderCode">供應商拒絕碼原文，不含簽章、token 或付款憑證。</param>
+/// <param name="ProviderMessage">供應商對拒絕或未知結果的原始非秘密說明。</param>
 public sealed record CoursePaymentEvidence(string OrderNumber, int? AmountTwd, string? Currency,
-    bool Authenticated, CoursePaymentOutcome Outcome, bool KnownRejection);
+    bool Authenticated, CoursePaymentOutcome Outcome, bool KnownRejection,
+    string? ProviderStatus = null, string? ProviderCode = null, string? ProviderMessage = null);
 
 /// <summary>正式報名、收費單與座位異動的權威資料端。</summary>
 public interface ICoursePaymentStore
@@ -69,7 +79,7 @@ public interface ICoursePaymentStore
 
     /// <summary>使用原版本及付款狀態做原子更新，回補要求與報名及收費單狀態同交易。衝突回空值，未知保留原錯。</summary>
     Task<CoursePaymentSnapshot?> TryUpdateAsync(CoursePaymentSnapshot expected, CoursePaymentStage stage,
-        CourseEnrollmentStatus status, bool returnSeat, CancellationToken ct);
+        CourseEnrollmentStatus status, bool returnSeat, CancellationToken ct, CoursePaymentEvidence? evidence = null);
 }
 
 /// <summary>只查固定商店的已保存原單。沒有建單、重送或改付款方式的能力。</summary>
@@ -146,26 +156,28 @@ public sealed class CoursePaymentService(ICoursePaymentStore store, ICourseOrigi
     private async Task<CoursePaymentSnapshot?> ConfirmAsync(CoursePaymentSnapshot original, CoursePaymentEvidence? evidence,
         CancellationToken ct)
     {
-        if (original.Stage != CoursePaymentStage.Unknown || evidence is not { Authenticated: true, Currency: "TWD" } ||
+        if (original.Stage != CoursePaymentStage.Unknown || evidence is not { Authenticated: true } ||
             evidence.OrderNumber != original.Enrollment.OrderNumber || evidence.AmountTwd != original.Enrollment.FeeTwd)
             return original;
         if (original.Enrollment.Status != CourseEnrollmentStatus.Unpaid)
             throw new InvalidOperationException("Only a pending course payment can be recorded.");
 
         if (evidence.Outcome == CoursePaymentOutcome.Rejected && evidence.KnownRejection)
-            return await UpdateAsync(store, original, CoursePaymentStage.Rejected, CourseEnrollmentStatus.Unpaid, false, ct)
+            return await UpdateAsync(store, original, CoursePaymentStage.Rejected, CourseEnrollmentStatus.Unpaid, false, ct, evidence)
                 .ConfigureAwait(false);
-        if (evidence.Outcome != CoursePaymentOutcome.Confirmed)
-            return original;
+        if (evidence.Currency != "TWD" || evidence.Outcome != CoursePaymentOutcome.Confirmed)
+            return SameEvidence(original, evidence) ? original : await UpdateAsync(store, original,
+                CoursePaymentStage.Unknown, CourseEnrollmentStatus.Unpaid, false, ct, evidence).ConfigureAwait(false);
         var status = original.RequiresApproval ? CourseEnrollmentStatus.AwaitingApproval : CourseEnrollmentStatus.Enrolled;
-        return await UpdateAsync(store, original, CoursePaymentStage.Confirmed, status, false, ct).ConfigureAwait(false);
+        return await UpdateAsync(store, original, CoursePaymentStage.Confirmed, status, false, ct, evidence).ConfigureAwait(false);
     }
 
     /// <summary>等待資料端單次條件更新，成功回執須保留原身分與資料；衝突只查回原單。</summary>
     internal static async Task<CoursePaymentSnapshot?> UpdateAsync(ICoursePaymentStore store, CoursePaymentSnapshot original,
-        CoursePaymentStage stage, CourseEnrollmentStatus status, bool returnSeat, CancellationToken ct)
+        CoursePaymentStage stage, CourseEnrollmentStatus status, bool returnSeat, CancellationToken ct,
+        CoursePaymentEvidence? evidence = null)
     {
-        var updated = await store.TryUpdateAsync(original, stage, status, returnSeat, ct).ConfigureAwait(false);
+        var updated = await store.TryUpdateAsync(original, stage, status, returnSeat, ct, evidence).ConfigureAwait(false);
         if (updated is not null)
         {
             RequireOriginal(updated);
@@ -200,6 +212,11 @@ public sealed class CoursePaymentService(ICoursePaymentStore store, ICourseOrigi
     private static bool SameIntent(CoursePaymentSnapshot left, CoursePaymentSnapshot right) =>
         left.Enrollment == (right.Enrollment with { Status = left.Enrollment.Status }) &&
         left.DueAtUtc == right.DueAtUtc && left.RequiresApproval == right.RequiresApproval;
+
+    /// <summary>避免相同未知回執重播造成無意義的列版本遞增，供權威讀回比較受限原文。</summary>
+    private static bool SameEvidence(CoursePaymentSnapshot snapshot, CoursePaymentEvidence evidence) =>
+        snapshot.ProviderStatus == evidence.ProviderStatus && snapshot.ProviderCode == evidence.ProviderCode &&
+        snapshot.ProviderMessage == evidence.ProviderMessage;
 
     /// <summary>只接受後端生成且序列化為小寫 N 格式的正式訂單編號。</summary>
     private static bool IsOriginalKey(string order) =>

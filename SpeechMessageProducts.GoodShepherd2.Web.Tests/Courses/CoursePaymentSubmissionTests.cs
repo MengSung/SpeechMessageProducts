@@ -1,12 +1,14 @@
 /*
  * 檔案整體說明
- * 目的與定位：保護 G2-5 首次課程付款只能由持久保留勝者送出，並保持付款結果未知時不可重新建單。
+ * 目的與定位：保護 G2-5 首次課程付款只能由持久保留勝者送出，並驗證測試組態的原單查詢 callback 不會因服務缺失回 503。
  * 主要流程：以固定 UTC 時鐘、原報名付款快照、CAS 合成資料端及 F10 替身執行送出流程。
  * 使用邊界與維護：不連 D365、永豐或 LINE；每個案例自行擁有付款替身及資料快照，不保存付款憑證。
- * 失敗與驗證：注入回覆逾時、無效付款導向與正常待付款回應，斷言只呼叫一次建單、沿用原商戶單號，
+ * 失敗與驗證：注入回覆逾時、無效付款導向、查單容量拒絕與正常待付款回應，斷言 callback fail closed 而非 503、
+ * 只呼叫一次建單、沿用原商戶單號，
  * 且付款服務只保留 Unknown。所有非同步呼叫均等待完成，案例結束即釋放替身。
  */
 using System;
+using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -20,9 +22,11 @@ using SpeechMessage.Payments.Models;
 using SpeechMessageProducts.GoodShepherd.Core.Enrollment;
 using SpeechMessageProducts.GoodShepherd2.Web.Courses;
 using SpeechMessageProducts.GoodShepherd2.Web.Tests.TestSupport;
+using ToolUtilityNameSpace.Channels;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using SpeechMessage.Access;
+using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 using Xunit;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Courses;
@@ -33,6 +37,67 @@ public sealed class CoursePaymentSubmissionTests
 {
     private static readonly Uri CheckoutOrigin = new("https://sandbox.sinopac.com/");
     private static readonly IChurchClock Clock = new ChurchClock(new FixedClock());
+
+    /// <summary>固定測試組織設定下真實 Program 會解析付款送出及查詢服務，callback 路由不落入 503 fallback。</summary>
+    [Fact]
+    public async Task CoursePaymentComposition_TestOrganizationRegistersSubmissionService()
+    {
+        var fixture = new Fixture(CoursePaymentStage.NotSubmitted);
+        var gateway = new Mock<IPaymentGateway>(MockBehavior.Loose).Object;
+        var identity = new TestIdentity(fixture.Member);
+        var course = new CourseDefinition(fixture.Original.Enrollment.CourseId, fixture.Member.ChurchId,
+            "合成課程", 8, 30, new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero), CourseStatus.Published, false);
+        await using var host = new GoodShepherd2TestHost(services =>
+        {
+            services.RemoveAll<LineMessagingProcessor.Core.Gateway.ILinePushGateway>();
+            services.RemoveAll<IChannelDirectorySource>();
+            services.AddSingleton<IChannelDirectorySource>(new EmptyChannelSource(
+                D365TenantApplicationAccountLookup.TestOrganizationId));
+            services.RemoveAll<ILiffActorResolver>();
+            services.AddSingleton<ILiffActorResolver>(identity);
+            services.AddSingleton<ICourseScopeResolver>(identity);
+            services.AddSingleton<ICourseCatalogReader>(new TestCatalogReader(course));
+            services.AddSingleton<ICoursePaymentStore>(fixture);
+            services.AddSingleton(gateway);
+            services.AddSingleton<IPaymentMerchantOrderQueryGateway>(
+                new Mock<IPaymentMerchantOrderQueryGateway>(MockBehavior.Strict).Object);
+            services.AddSingleton<IActivationBankQueryCapacity>(new TestQueryCapacity());
+        }, new Dictionary<string, string?>
+        {
+            ["Channels:OrganizationId"] = "ec4d281b-bbe7-f111-8cce-00155d007916",
+            ["LineChannels:TokenKey"] = Convert.ToBase64String(new byte[64]),
+            ["GoodShepherd2:Onboarding:CardReturn:Profile"] = "JesusTest",
+            ["GoodShepherd2:Onboarding:CardReturn:CheckoutOrigin"] = CheckoutOrigin.AbsoluteUri,
+            ["GoodShepherd2:Onboarding:CardReturn:RequestsPerMinute"] = "120",
+            ["GoodShepherd2:Onboarding:CardReturn:ConcurrentQueries"] = "32",
+            ["GoodShepherd2:Onboarding:CardReturn:TimeoutMilliseconds"] = "15000",
+            ["Payment:Profiles:JesusTest:Provider"] = "Sinopac",
+            ["Payment:Profiles:JesusTest:Environment"] = "Sandbox",
+            ["Payment:Profiles:JesusTest:Endpoints:ApiBaseUrl"] = "https://sandbox.sinopac.com/QPay.WebAPI/api",
+            ["Payment:Profiles:JesusTest:Credentials:ShopNo"] = "synthetic-shop"
+        });
+        await host.InitializeAsync();
+
+        Assert.NotNull(host.Services.GetService<CoursePaymentSubmission>());
+        Assert.NotNull(host.Services.GetService<ICourseOriginalPaymentQuery>());
+        Assert.NotNull(host.Services.GetService<CoursePaymentCallbackHandler>());
+        Assert.True(host.HostApplicationStarted);
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/courses");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "synthetic-token-a");
+        using var response = await host.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("合成課程", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+
+        using var callbackRequest = new HttpRequestMessage(HttpMethod.Post, CoursePaymentCallbackHosting.ReturnEndpoint)
+        {
+            Content = new FormUrlEncodedContent(new Dictionary<string, string>())
+        };
+        using var callbackResponse = await host.SendAsync(callbackRequest);
+        Assert.NotEqual(HttpStatusCode.ServiceUnavailable, callbackResponse.StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, callbackResponse.StatusCode);
+    }
 
     /// <summary>真實 Program、Kestrel、認證 filter 與路由只在 Host 注入合成付款服務後送出一次原單。</summary>
     [Fact]
@@ -189,7 +254,7 @@ public sealed class CoursePaymentSubmissionTests
 
         /// <summary>依快照版本原子保留 Unknown；競爭失敗不會覆寫已保存的原單。</summary>
         public Task<CoursePaymentSnapshot?> TryUpdateAsync(CoursePaymentSnapshot expected, CoursePaymentStage stage,
-            CourseEnrollmentStatus status, bool returnSeat, CancellationToken ct)
+            CourseEnrollmentStatus status, bool returnSeat, CancellationToken ct, CoursePaymentEvidence? evidence = null)
         {
             ct.ThrowIfCancellationRequested();
             lock (sync)
@@ -203,6 +268,64 @@ public sealed class CoursePaymentSubmissionTests
                 };
                 return Task.FromResult<CoursePaymentSnapshot?>(current);
             }
+        }
+    }
+
+    /// <summary>組合註冊案例使用的無資源容量替身，避免外部查詢或檔案鎖副作用。</summary>
+    private sealed class TestQueryCapacity : IActivationBankQueryCapacity
+    {
+        /// <summary>本案只驗證 DI 註冊，不執行回跳查詢，因此不發放任何查詢名額。</summary>
+        public IDisposable? TryAcquire() => null;
+    }
+
+    /// <summary>本案例的無資源 F3 來源；空目錄讓正式 Host 啟動守門執行而不借 SDK 或讀取秘密。</summary>
+    private sealed class EmptyChannelSource(Guid organizationId) : IChannelDirectorySource
+    {
+        /// <summary>固定為本案例設定的 goodshepherd20 組織。</summary>
+        public Guid OrganizationId { get; } = organizationId;
+
+        /// <summary>固定產品名稱，不依請求或測試輸入改寫。</summary>
+        public string Product => "GoodShepherd2";
+
+        /// <summary>回傳只在本次目錄讀取中存活的空 lease，沒有 SDK、檔案或外部連線。</summary>
+        public ValueTask<IChannelDirectorySourceLease> OpenAsync(CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return ValueTask.FromResult<IChannelDirectorySourceLease>(new EmptyChannelLease());
+        }
+    }
+
+    /// <summary>只交付空的 metadata 快照，並拒絕本組合註冊測試未授權的健康寫入。</summary>
+    private sealed class EmptyChannelLease : IChannelDirectorySourceLease
+    {
+        /// <summary>沒有 Channel 列或密文；每次回傳獨立唯讀空集合。</summary>
+        public Task<IReadOnlyList<ChannelDirectoryRecord>> ReadAsync(bool includeCredentials,
+            CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult<IReadOnlyList<ChannelDirectoryRecord>>(Array.Empty<ChannelDirectoryRecord>());
+        }
+
+        /// <summary>組合註冊測試不允許健康寫入。</summary>
+        public Task WriteHealthAsync(ChannelDirectoryRecord channel, ChannelHealthResult result, bool disable,
+            CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("Unexpected F3 directory health write in composition test.");
+
+        /// <summary>Lease 沒有任何待釋放資源。</summary>
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    /// <summary>此組合案例只發布一筆同教會正式課程，筆數受呼叫端上限約束。</summary>
+    private sealed class TestCatalogReader(CourseDefinition course) : ICourseCatalogReader
+    {
+        /// <summary>只在已核對教會內回傳候選，沒有快取、外部 I/O 或跨案例參照。</summary>
+        public Task<IReadOnlyList<CourseDefinition>> ReadAsync(CourseMemberScope member, int limit,
+            CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            IReadOnlyList<CourseDefinition> result = member.ChurchId == course.ChurchId && limit >= 1
+                ? [course] : Array.Empty<CourseDefinition>();
+            return Task.FromResult(result);
         }
     }
 

@@ -90,7 +90,7 @@ public sealed class ScheduledJobScopeValidatorTests
         Assert.Equal(0, f.Active);
     }
 
-    /// <summary>生命週期數值以本案metadata決定；保留中與已結束拒絕，其他計畫已知狀態才准執行。</summary>
+    /// <summary>生命週期數值以當次已發布metadata決定；九種已知狀態完整辨識，只有允許中的五種可執行排程。</summary>
     /// <param name="index">合成metadata中的選項位置，不是正式產品數值。</param>
     /// <param name="expected">該計畫狀態的准許結果。</param>
     [Theory]
@@ -101,6 +101,8 @@ public sealed class ScheduledJobScopeValidatorTests
     [InlineData(4, true)]
     [InlineData(5, false)]
     [InlineData(6, false)]
+    [InlineData(7, false)]
+    [InlineData(8, false)]
     public async Task Lifecycle_UsesPublishedMetadataAndRejectsRetainedOrEnded(int index, bool expected)
     {
         var f = new Fixture();
@@ -108,6 +110,22 @@ public sealed class ScheduledJobScopeValidatorTests
         Assert.Equal(expected, await f.Validator.CanExecuteAsync(f.Scope, CancellationToken.None));
         Assert.Equal(1, f.MetadataReads);
         Assert.Equal(1, f.Released);
+    }
+
+    /// <summary>舊七值與 phase 12 新九值均可完整辨識；每種形狀都以其正式繁中標籤與不連續值建立，僅執行中的試用租戶放行。</summary>
+    /// <param name="choiceCount">核定舊版七選項或已發布 phase 12 九選項形狀。</param>
+    [Theory]
+    [InlineData(7)]
+    [InlineData(9)]
+    public async Task Lifecycle_LegacyAndPublishedShapes_AreRecognized(int choiceCount)
+    {
+        var f = new Fixture { Metadata = Fixture.Choices(choiceCount) };
+        f.Row["new_lifecyclestatus"] = new OptionSetValue(ChoiceValue(2));
+
+        Assert.True(await f.Validator.CanExecuteAsync(f.Scope, CancellationToken.None));
+        Assert.Equal(1, f.MetadataReads);
+        Assert.Equal(1, f.Released);
+        Assert.Equal(0, f.Active);
     }
 
     /// <summary>租戶必要欄位不能由default補成可執行，缺資料或非租戶均拒絕並釋放租約。</summary>
@@ -469,12 +487,12 @@ public sealed class ScheduledJobScopeValidatorTests
             ["new_lifecyclestatus"] = new OptionSetValue(ChoiceValue(3))
         };
 
-        /// <summary>計畫七個繁中label映射為不連續的測試數值，順序不具業務意義。</summary>
-        private static PicklistAttributeMetadata Choices()
+        /// <summary>已發布生命週期九個繁中label映射為不連續的測試數值，順序不具業務意義。</summary>
+        internal static PicklistAttributeMetadata Choices(int count = 9)
         {
             var metadata = new PicklistAttributeMetadata { LogicalName = "new_lifecyclestatus", OptionSet = new OptionSetMetadata() };
-            var labels = new[] { "申請中", "待啟用", "試用中", "進行中", "待配發名額", "保留中", "已結束" };
-            for (var index = labels.Length - 1; index >= 0; index--)
+            var labels = new[] { "申請中", "待啟用", "試用中", "進行中", "待配發名額", "保留中", "已結束", "欠費", "暫停" };
+            for (var index = count - 1; index >= 0; index--)
                 metadata.OptionSet.Options.Add(new OptionMetadata(new Label(labels[index], 1028), ChoiceValue(index)));
             return metadata;
         }

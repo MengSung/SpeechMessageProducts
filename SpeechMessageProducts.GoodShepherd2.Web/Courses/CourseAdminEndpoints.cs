@@ -2,6 +2,7 @@
  * 檔案整體說明
  * 目的與定位：提供 G2-5 教會管理者新增課程草稿、上架及結束的受保護入口。
  * 主要功能與流程：F6 加 F3 決定當前正式教會，F8 每次核對該教會 Create 或 Update，之後才接資料端。
+ * 新增草稿要求 canonical GUID Idempotency-Key，資料端跨程序保存原意圖並重播同一課程，不以重試新建第二列。
  * 儲存端依正式課程的狀態及版本原子提交，更新只允許草稿到上架、上架到結束，版本競爭回 409。
  * 使用邊界與維護：輸入只接受課程內容與正式資源主鍵，不接受教會、Channel、權限或版本作為授權。
  * 等候同一請求的權威資料端，不建立資源 owner、計時器、推播或跨請求快照。
@@ -21,8 +22,9 @@ internal sealed record CourseAdminSnapshot(CourseDefinition Course, string Versi
 /// <summary>具權的課程管理資料端，必須在同一次寫入重驗教會歸屬與有效資料版本。</summary>
 internal interface ICourseAdminStore
 {
-    /// <summary>只在已驗教會新增伺服器生成主鍵的草稿，回傳該筆已保存的定義。</summary>
-    Task<CourseDefinition> CreateAsync(CourseMemberScope scope, CourseDefinition draft, CancellationToken ct);
+    /// <summary>依同教會的明確冪等鍵建立或讀回草稿，回傳唯一已保存課程。</summary>
+    Task<CourseDefinition> CreateAsync(CourseMemberScope scope, CourseDefinition draft, string idempotencyKey,
+        CancellationToken ct);
 
     /// <summary>以當次權威管理範圍讀取同一正式課程，並附唯一列版本。</summary>
     Task<CourseAdminSnapshot?> ReadAsync(CourseMemberScope scope, Guid id, CancellationToken ct);
@@ -48,7 +50,7 @@ internal static class CourseAdminEndpoints
             TransitionAsync(courseId, CourseStatus.Ended, context)).AddEndpointFilter<LiffAuthenticationFilter>();
     }
 
-    /// <summary>驗證合法草稿後才呼叫資料端，輸入時間以正規 UTC 保存。</summary>
+    /// <summary>驗證合法草稿及穩定冪等鍵後才呼叫資料端，輸入時間以正規 UTC 保存。</summary>
     private static async Task<IResult> CreateAsync(HttpContext context)
     {
         context.Response.Headers.CacheControl = "no-store";
@@ -77,15 +79,24 @@ internal static class CourseAdminEndpoints
             input.EnrollFrom >= input.EnrollUntil || input.EnrollFrom == default)
             return Results.BadRequest();
 
+        var idempotencyKey = context.Request.Headers["Idempotency-Key"].ToString();
+        if (!Guid.TryParseExact(idempotencyKey, "D", out var operationId) || operationId == Guid.Empty ||
+            !string.Equals(idempotencyKey, operationId.ToString("D"), StringComparison.OrdinalIgnoreCase))
+            return Results.BadRequest();
+        idempotencyKey = operationId.ToString("D");
+
         if (context.RequestServices.GetService<ICourseAdminStore>() is not { } store)
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
 
         var draft = new CourseDefinition(Guid.NewGuid(), scope.ChurchId, input.Name.Trim(),
             input.Capacity, input.FeeTwd, input.EnrollFrom.ToUniversalTime(), input.EnrollUntil.ToUniversalTime(),
             CourseStatus.Draft, input.RequiresApproval);
-        var result = await store.CreateAsync(scope, draft, context.RequestAborted).ConfigureAwait(false);
-        if (result != draft)
-            throw new InvalidOperationException("The saved course did not match the authorized draft.");
+        var result = await store.CreateAsync(scope, draft, idempotencyKey, context.RequestAborted).ConfigureAwait(false);
+        if (result.Id == Guid.Empty || result.ChurchId != draft.ChurchId || result.Name != draft.Name ||
+            result.Capacity != draft.Capacity || result.FeeTwd != draft.FeeTwd ||
+            result.EnrollFromUtc != draft.EnrollFromUtc || result.EnrollUntilUtc != draft.EnrollUntilUtc ||
+            result.Status != draft.Status || result.RequiresApproval != draft.RequiresApproval)
+            throw new InvalidOperationException("The saved course did not match the authorized idempotent request.");
         return Results.Json(new { result.Id, status = result.Status.ToString() }, statusCode: StatusCodes.Status201Created);
     }
 

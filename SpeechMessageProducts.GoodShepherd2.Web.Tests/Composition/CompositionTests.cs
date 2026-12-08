@@ -1,10 +1,10 @@
 /*
 檔案整體說明
-目的與定位：保護 G1-0a 三線 Composition、Webhook dispatcher、公開 API allowlist、lane 組態預設、真實 Kestrel 測試 Host 與 LIFF 隔離契約。
+目的與定位：保護 G1-0a 三線 Composition、Webhook dispatcher、公開 API allowlist、lane 組態預設、固定 goodshepherd20 課程 adapter 註冊、真實 Kestrel 測試 Host 與 LIFF 隔離契約。
 主要流程：以真實 Program.BuildApplication、Kestrel、F6 verifier/filter/router 與 EndpointDataSource 驗證線入口、
 匿名路由清單、未授權拒絕、404、LIFF 身分對應 A/B 教會及跨教會拒絕；含 GUID 及整數年度路由，純 Dispatcher 測試使用合成 handler/envelope。
 故障注入：重複組合呼叫、衝突與互為前綴 postback prefix、非法／缺少 lane JSON、未知事件、匿名受保護路由、跨教會 ping、合成 endpoint probe。
-決定性斷言：啟動驗證前 queue 尚未啟動、同優先序衝突被拒、未知事件零 handler/fallback invocation、公開路由只為唯讀
+決定性斷言：固定 goodshepherd20 Program.BuildApplication Host 能解析課程目錄、管理及報名／付款 adapter，課程匿名路由回 401／403 而非 503；啟動驗證前 queue 尚未啟動、同優先序衝突被拒、未知事件零 handler/fallback invocation、公開路由只為唯讀
 `/api/liff/config`、A/B 回應 tenant 各自唯一、A0 資訊頁使用相對連結保留原教會與 SpeechMessageOa 各自 base path、停止後 Kestrel port 可重綁、Host Stopped 與 temp root 清理。
 資源與隔離：Host fixture 每案單一 owner，使用 loopback 動態埠、隔離組態／DI、合成 HTTP verifier、假時鐘及推播，
 不讀 machine environment/User Secrets、不連 D365、SQL、LINE 或金流；`IAsyncLifetime` 確保 Stop／Dispose 後清理。
@@ -14,6 +14,8 @@ using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using LineMessagingProcessor.AspNetCore.Webhooks;
 using LineMessagingProcessor.AspNetCore.Webhooks.Queue;
 using Microsoft.Extensions.Hosting;
@@ -23,8 +25,11 @@ using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using SpeechMessage.Tenancy;
 using SpeechMessage.Hosting.Observability;
+using SpeechMessageProducts.GoodShepherd.Core.Enrollment;
 using SpeechMessageProducts.GoodShepherd2.Web.Composition;
+using SpeechMessageProducts.GoodShepherd2.Web.Courses;
 using SpeechMessageProducts.GoodShepherd2.Web.Tests.TestSupport;
+using ToolUtilityNameSpace.Dataverse;
 using Xunit;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Composition;
@@ -53,6 +58,108 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
         var source = File.ReadAllText(FindProgramPath());
         foreach (var method in LaneEntries)
             Assert.Equal(1, Count(source, method));
+    }
+
+    /// <summary>固定 goodshepherd20 AddLaneA 組合根解析課程讀寫 adapter，不連 D365 或建立資料列。</summary>
+    [Fact]
+    public void Composition_GoodShepherdTestConfiguration_ResolvesCourseReadAndAdminAdapters()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Configuration["Channels:OrganizationId"] = "ec4d281b-bbe7-f111-8cce-00155d007916";
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        builder.Services.AddSingleton<IDataverseConnectionManager>(manager.Object);
+        builder.Services.AddSingleton(new SpeechMessage.Scheduling.SchedulingOptions("GoodShepherd2",
+            Guid.Parse("ec4d281b-bbe7-f111-8cce-00155d007916"),
+            "Server=synthetic.invalid;Database=GoodShepherd2Platform;Integrated Security=true;Encrypt=true"));
+        builder.Services.AddSingleton(new SpeechMessage.Liff.AspNetCore.LiffOptions("12345", "1234", ""));
+        builder.Services.AddSingleton<SpeechMessage.Localization.IChurchClock>(
+            new Mock<SpeechMessage.Localization.IChurchClock>(MockBehavior.Strict).Object);
+        builder.Services.AddSingleton<SpeechMessageProducts.GoodShepherd2.Web.Menus.MenuJobChannelAuthority>();
+        var resolver = new Mock<IWebhookChannelSecretResolver>(MockBehavior.Strict);
+        resolver.SetupGet(value => value.ConfiguredChannelIds).Returns(Array.Empty<string>());
+        resolver.Setup(value => value.ValidateConfiguration());
+        builder.Services.AddSingleton(resolver.Object);
+        GoodShepherd2LaneComposition.AddLaneA(builder);
+        using var app = builder.Build();
+        try
+        {
+            Assert.IsType<D365CourseCatalogReader>(app.Services.GetRequiredService<ICourseCatalogReader>());
+            Assert.IsType<D365CourseAdminStore>(app.Services.GetRequiredService<ICourseAdminStore>());
+            var enrollment = Assert.IsType<D365CourseEnrollmentStore>(app.Services.GetRequiredService<ICourseEnrollmentStore>());
+            Assert.Same(enrollment, app.Services.GetRequiredService<ICoursePaymentStore>());
+            Assert.Same(enrollment, app.Services.GetRequiredService<ICourseExpiryScopeReader>());
+            CourseEnrollEndpoints.Map(app);
+            CourseAdminEndpoints.Map(app);
+            Assert.Contains(((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints)
+                .OfType<RouteEndpoint>(), endpoint => endpoint.RoutePattern.RawText == "/api/courses");
+        }
+        finally
+        {
+            ((IDisposable)builder.Configuration).Dispose();
+        }
+    }
+
+    /// <summary>完整 Program 組合根解析 goodshepherd20 課程資料端，並確認映射的匿名課程路由由認證邊界拒絕而非 503。</summary>
+    [Fact]
+    public async Task Composition_ProgramBuildApplication_CourseServicesResolveAndAnonymousRouteDoesNotReturn503()
+    {
+        const string organization = "ec4d281b-bbe7-f111-8cce-00155d007916";
+        var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions
+        {
+            Args = [],
+            EnvironmentName = Environments.Development,
+            ApplicationName = typeof(global::SpeechMessageProducts.GoodShepherd2.Web.Program).Assembly.FullName,
+            ContentRootPath = Path.GetTempPath(),
+            WebRootPath = Path.GetTempPath()
+        });
+        builder.WebHost.UseKestrel();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["CrmConnection:ServerUrl"] = "https://goodshepherd20.example/XRMServices/2011/Organization.svc",
+            ["CrmConnection:Username"] = "synthetic-service",
+            ["CrmConnection:Password"] = "synthetic-password",
+            ["GoodShepherd2:AllowedDevelopmentOrganizations:0"] = "goodshepherd20",
+            ["Channels:OrganizationId"] = organization,
+            ["LineChannels:TokenKey"] = Convert.ToBase64String(new byte[64]),
+            ["Scheduling:OrganizationId"] = organization,
+            ["ConnectionStrings:Platform"] = "Server=unopened.example;Database=GoodShepherd2Platform;Integrated Security=true;Encrypt=true",
+            ["Liff:LiffId"] = "synthetic-liff-id",
+            ["PublicAssets:RootPath"] = Path.GetTempPath(),
+            ["PublicAssets:PublicBaseUrl"] = "https://assets.example/assets/",
+            ["ThreeProducts:Line:SpeechMessageLogin:ChannelId"] = "2012805181",
+            ["ThreeProducts:Line:SpeechMessageLogin:LiffId"] = "synthetic-speechmessage-liff-id",
+            ["ExceptionNotifications:WriteExceptionLog"] = "false",
+            ["ExceptionNotifications:SendLine"] = "false"
+        });
+        builder.Services.AddLogging();
+        builder.Services.AddSingleton<IDataverseConnectionManager>(
+            new Mock<IDataverseConnectionManager>(MockBehavior.Strict).Object);
+
+        var app = global::SpeechMessageProducts.GoodShepherd2.Web.Program.BuildApplication(builder);
+        try
+        {
+            using var scope = app.Services.CreateScope();
+            Assert.IsType<D365CourseCatalogReader>(scope.ServiceProvider.GetRequiredService<ICourseCatalogReader>());
+            Assert.IsType<D365CourseAdminStore>(scope.ServiceProvider.GetRequiredService<ICourseAdminStore>());
+            var enrollment = Assert.IsType<D365CourseEnrollmentStore>(
+                scope.ServiceProvider.GetRequiredService<ICourseEnrollmentStore>());
+            Assert.Same(enrollment, scope.ServiceProvider.GetRequiredService<ICoursePaymentStore>());
+
+            var endpoint = Assert.Single(((IEndpointRouteBuilder)app).DataSources
+                .SelectMany(source => source.Endpoints).OfType<RouteEndpoint>()
+                .Where(candidate => candidate.RoutePattern.RawText == "/api/courses"));
+            var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+            context.Request.Method = HttpMethods.Get;
+            context.Request.Path = "/api/courses";
+            context.Response.Body = new MemoryStream();
+            await endpoint.RequestDelegate!(context);
+            Assert.True(context.Response.StatusCode is StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden,
+                $"The anonymous course endpoint returned {context.Response.StatusCode}, expected authorization rejection rather than 503.");
+        }
+        finally
+        {
+            await app.DisposeAsync();
+        }
     }
 
     /// <summary>重複呼叫 AddLaneA 在註冊階段拒絕，避免 dispatcher 被包成自身 fallback。</summary>
@@ -179,9 +286,8 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
 
         var discoveredPublic = endpoints.Where(path =>
             GoodShepherd2LaneComposition.AnonymousApiRoutes.ContainsKey(path)).ToArray();
-        Assert.Equal(2, discoveredPublic.Length);
-        Assert.Equal("/api/QPayCard/QPayReturnUrl", discoveredPublic[0]);
-        Assert.Equal("/api/liff/config", discoveredPublic[1]);
+        Assert.Equal(3, discoveredPublic.Length);
+        Assert.Equal(GoodShepherd2LaneComposition.AnonymousApiRoutes.Keys.Order(StringComparer.Ordinal), discoveredPublic);
         Assert.Equal(discoveredPublic, GoodShepherd2LaneComposition.AnonymousApiRoutes.Keys.Order(StringComparer.Ordinal));
         Assert.Equal(MiddlewareApiRoutes.Select(route => route.Path).Order(StringComparer.Ordinal),
             DiscoverMiddlewareApiRoutes());
@@ -205,6 +311,10 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
             Assert.Equal(path == "/api/liff/config" ? "GET" : "POST", Assert.Single(methods));
             Assert.Equal(methods, apiCalls.Where(call => call.Path == path).Select(call => call.Method));
         }
+
+        using var courseReturn = await host.SendAsync(new HttpRequestMessage(HttpMethod.Post,
+            global::SpeechMessageProducts.GoodShepherd2.Web.Courses.CoursePaymentCallbackHosting.ReturnEndpoint));
+        Assert.Equal(HttpStatusCode.Forbidden, courseReturn.StatusCode);
 
         foreach (var (path, method) in MiddlewareApiRoutes)
         {

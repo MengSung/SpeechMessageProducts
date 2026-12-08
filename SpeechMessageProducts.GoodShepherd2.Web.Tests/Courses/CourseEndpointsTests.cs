@@ -4,7 +4,8 @@
  * 主要流程：Host-local F3、F8 與資料端分別模擬兩間教會、撤權與版本更新。A／B 並行讀取及報名，
  * 將 A 取得的課程主鍵拿給 B 時應拒絕，匯合後兩案分別沿原正式主鍵續辦。
  * 使用邊界與維護：全部識別及權限是單測合成資料。測試擁有每份 HTTP 回應及唯一 loopback Host，
- * 結束時等待釋放。此處不使用 D365、銀行、LINE API、全域可變資料或真實會友。
+ * 結束時等待釋放。課程草稿另要求 canonical Idempotency-Key，避免回覆遺失時重建第二列。
+ * 此處不使用 D365、銀行、LINE API、全域可變資料或真實會友。
  */
 using System.Net;
 using System.Net.Http.Headers;
@@ -120,6 +121,48 @@ public sealed class CourseEndpointsTests
         Assert.Equal(2, policy.Invocations.Count);
     }
 
+    /// <summary>草稿建立未提供穩定冪等鍵時，在呼叫資料端前拒絕，避免未知結果後重建第二門課程。</summary>
+    [Fact]
+    public async Task CourseAdmin_CreateWithoutIdempotencyKey_IsRejectedBeforeStore()
+    {
+        var a = new CourseMemberScope(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var b = new CourseMemberScope(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var policy = new Mock<IAccessPolicy>(MockBehavior.Strict);
+        policy.Setup(s => s.AuthorizeAsync(new Actor(a.ContactId, a.ChurchId, "GoodShepherd2"),
+                CourseAdminEndpoints.Feature, AccessOperation.Create, new DataScope(a.ChurchId, null, null),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AccessDecision(true, ScopeLevel.Tenant, "synthetic"));
+        var draft = OpenCourse(a.ChurchId, "新課程") with { Status = CourseStatus.Draft };
+        var store = new AdminStore(a, new CourseAdminSnapshot(draft, "1"), draft with { Status = CourseStatus.Published });
+
+        await using var host = CreateHost(a, b, services =>
+        {
+            services.RemoveAll<IAccessPolicy>();
+            services.AddSingleton(policy.Object);
+            services.AddSingleton<ICourseAdminStore>(store);
+        });
+        await host.InitializeAsync();
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/courses/admin")
+        {
+            Content = JsonContent.Create(new
+            {
+                Name = "新課程",
+                Capacity = 8,
+                FeeTwd = 350,
+                EnrollFrom = "2026-12-09T00:00:00+00:00",
+                EnrollUntil = "2027-01-09T00:00:00+00:00",
+                RequiresApproval = true
+            })
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "synthetic-token-a");
+
+        using var response = await host.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(0, store.CreateCalls);
+        Assert.Single(policy.Invocations);
+    }
+
     /// <summary>使用測試 Host 的固定 UTC 時鐘，避免因執行日期讓驗收落在窗口外。</summary>
     private static CourseDefinition OpenCourse(Guid church, string name) =>
         new(Guid.NewGuid(), church, name, 5, 0,
@@ -180,13 +223,21 @@ public sealed class CourseEndpointsTests
         : ICourseAdminStore
     {
         private int calls;
+        private int createCalls;
 
         /// <summary>資料端操作數用於斷言撤權後未觸及資料。</summary>
         internal int Calls => Volatile.Read(ref calls);
 
+        /// <summary>建立呼叫數，供缺少冪等鍵的邊界測試確認資料端零寫入。</summary>
+        internal int CreateCalls => Volatile.Read(ref createCalls);
+
         /// <summary>本案只測上架，若意外讀取建立功能立即失敗。</summary>
-        public Task<CourseDefinition> CreateAsync(CourseMemberScope scope, CourseDefinition draft, CancellationToken ct) =>
+        public Task<CourseDefinition> CreateAsync(CourseMemberScope scope, CourseDefinition draft, string idempotencyKey,
+            CancellationToken ct)
+        {
+            Interlocked.Increment(ref createCalls);
             throw new InvalidOperationException("The publishing test cannot create drafts.");
+        }
 
         /// <summary>必須使用本教會正式課程的原主鍵。</summary>
         public Task<CourseAdminSnapshot?> ReadAsync(CourseMemberScope scope, Guid id, CancellationToken ct)

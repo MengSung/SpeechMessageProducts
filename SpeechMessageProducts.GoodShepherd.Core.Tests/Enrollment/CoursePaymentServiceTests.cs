@@ -61,12 +61,34 @@ public sealed class CoursePaymentServiceTests
     {
         var fixture = new Fixture(CoursePaymentStage.Unknown);
         var evidence = new CoursePaymentEvidence(fixture.Original.Enrollment.OrderNumber!, 30, null, true,
-            CoursePaymentOutcome.Confirmed, false);
+            CoursePaymentOutcome.Unknown, false, "1C400", "CURRENCY_MISSING", "原單回應未提供幣別");
+
+        var service = new CoursePaymentService(fixture, fixture);
+        var result = await service.ApplyAsync(evidence, CancellationToken.None);
+        var replay = await service.ApplyAsync(evidence, CancellationToken.None);
+
+        Assert.Equal(CoursePaymentStage.Unknown, result!.Stage);
+        Assert.Equal("CURRENCY_MISSING", result.ProviderCode);
+        Assert.Equal("原單回應未提供幣別", result.ProviderMessage);
+        Assert.Equal(result, replay);
+        Assert.Equal(1, fixture.Writes);
+        Assert.Equal(0, fixture.ReturnedSeats);
+    }
+
+    /// <summary>已驗簽、同原單、同金額且帶已知拒絕碼可在沒有幣別時確認拒絕；不以拒絕結果回補已經確認付款的席位。</summary>
+    [Fact]
+    public async Task Course_SignedKnownRejection_DoesNotRequireCurrency()
+    {
+        var fixture = new Fixture(CoursePaymentStage.Unknown);
+        var evidence = new CoursePaymentEvidence(fixture.Original.Enrollment.OrderNumber!, 30, null, true,
+            CoursePaymentOutcome.Rejected, true, "F", "R001", "授權拒絕");
 
         var result = await new CoursePaymentService(fixture, fixture).ApplyAsync(evidence, CancellationToken.None);
 
-        Assert.Equal(fixture.Original, result);
-        Assert.Equal(0, fixture.Writes);
+        Assert.Equal(CoursePaymentStage.Rejected, result!.Stage);
+        Assert.Equal(CourseEnrollmentStatus.Unpaid, result.Enrollment.Status);
+        Assert.Equal(evidence, fixture.LastEvidence);
+        Assert.Equal(1, fixture.Writes);
         Assert.Equal(0, fixture.ReturnedSeats);
     }
 
@@ -124,6 +146,8 @@ public sealed class CoursePaymentServiceTests
         internal int ReturnedSeats { get; private set; }
         /// <summary>原單查詢實際使用的商戶單號。</summary>
         internal string? QueriedOrder { get; private set; }
+        /// <summary>確認資料端收到非成功原文的結構化投影，不包含任何付款秘密。</summary>
+        internal CoursePaymentEvidence? LastEvidence { get; private set; }
 
         /// <summary>透過相同教會與本人的原報名讀取。</summary>
         public Task<CoursePaymentSnapshot?> ReadForMemberAsync(CourseMemberScope member, Guid enrollmentId, CancellationToken ct) =>
@@ -136,13 +160,16 @@ public sealed class CoursePaymentServiceTests
 
         /// <summary>模擬付款狀態、報名狀態及回補同交易並回傳新快照。</summary>
         public Task<CoursePaymentSnapshot?> TryUpdateAsync(CoursePaymentSnapshot expected, CoursePaymentStage stage,
-            CourseEnrollmentStatus status, bool returnSeat, CancellationToken ct)
+            CourseEnrollmentStatus status, bool returnSeat, CancellationToken ct, CoursePaymentEvidence? evidence = null)
         {
             Assert.Equal(current, expected);
+            LastEvidence = evidence;
             Writes++;
             if (returnSeat) ReturnedSeats++;
             current = current with { Version = "version-2", Stage = stage,
-                Enrollment = current.Enrollment with { Status = status } };
+                Enrollment = current.Enrollment with { Status = status },
+                ProviderStatus = evidence?.ProviderStatus, ProviderCode = evidence?.ProviderCode,
+                ProviderMessage = evidence?.ProviderMessage };
             return Task.FromResult<CoursePaymentSnapshot?>(current);
         }
 

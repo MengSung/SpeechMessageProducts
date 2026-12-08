@@ -258,7 +258,7 @@ public sealed class M3CourseRehearsalTests
 
         /// <summary>同一原子操作比較原列版，設定付款、報名狀態與可用席位，返回新版本。</summary>
         public Task<CoursePaymentSnapshot?> TryUpdateAsync(CoursePaymentSnapshot expected, CoursePaymentStage stage,
-            CourseEnrollmentStatus status, bool returnSeat, CancellationToken ct)
+            CourseEnrollmentStatus status, bool returnSeat, CancellationToken ct, CoursePaymentEvidence? evidence = null)
         {
             ct.ThrowIfCancellationRequested();
             lock (gate)

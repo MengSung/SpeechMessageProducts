@@ -10,6 +10,7 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using SpeechMessageProducts.GoodShepherd.Core.Rules;
 
 namespace SpeechMessageProducts.GoodShepherd.Core.Enrollment;
 
@@ -130,13 +131,17 @@ public sealed class EnrollmentService(ICourseEnrollmentStore store)
         throw new InvalidOperationException("The enrollment is busy. Read the original enrollment before retrying.");
     }
 
-    /// <summary>只對新的正式報名配置識別；付款單號在資料庫確認原業務意圖後才交付款端使用。</summary>
+    /// <summary>以已核驗教會、Contact 及課程主鍵產生穩定正式列 ID，讓跨程序重送服從資料庫主鍵唯一性。</summary>
     private static CourseEnrollment CreateEnrollment(CourseMemberScope member, CourseDefinition course)
     {
-        Guid? feeId = course.FeeTwd > 0 ? Guid.NewGuid() : null;
+        var enrollmentId = DeterministicGuid.Create("GoodShepherd.G2-5.Enrollment.v1",
+            member.ChurchId, member.ContactId, course.Id);
+        Guid? feeId = course.FeeTwd > 0
+            ? DeterministicGuid.Create("GoodShepherd.G2-5.Fee.v1", member.ChurchId, member.ContactId, course.Id)
+            : null;
         var status = feeId.HasValue ? CourseEnrollmentStatus.Unpaid :
             course.RequiresApproval ? CourseEnrollmentStatus.AwaitingApproval : CourseEnrollmentStatus.Enrolled;
-        return new(Guid.NewGuid(), member, course.Id, status, course.FeeTwd, feeId, feeId?.ToString("N"));
+        return new(enrollmentId, member, course.Id, status, course.FeeTwd, feeId, feeId?.ToString("N"));
     }
 
     /// <summary>保守驗證既有或新寫入列的正式身分及費用關聯，才能向原會友發布。</summary>
