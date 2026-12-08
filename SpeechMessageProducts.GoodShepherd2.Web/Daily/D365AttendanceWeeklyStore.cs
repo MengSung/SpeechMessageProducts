@@ -1,24 +1,28 @@
 /*
 檔案整體說明
-目的與定位：G2-1 消費線 C CR-B-006 交接的 Dataverse 出席週列。定位正式週列與規劃候選，
-供日後具備交易內授權守門的寫入者接入。目前此處只讀取資料及建立未執行的 SDK 請求。
+目的與定位：G2-1 消費線 C CR-B-006 交接的 Dataverse 出席週列，實作正式讀取、提交及同鍵對帳。
+主要功能與流程：驗證固定測試組織、教會、Contact、小組與臺北週鍵，以資料庫唯一鍵建立，或用原列
+RowVersion 條件更新；提交後讀回確認。傳輸結果不明時丟棄原租約，在新租約只查原週鍵，不重送寫入。
 主要功能與流程：同一個已核對組織的租約內驗證 Contact 與原教會，再用 G2-0 週鍵和精確台北
 UserLocal 日期合併定位。任何多列、錯歸屬、週鍵衝突、未知來源或缺版本皆拒絕。舊列維持原主鍵、
 替代鍵、來源與小組。已出席保留原回執，原時間缺值也不補寫；否則只規劃該聚會旗標及 UTC 時間的 CAS。
 確認原範圍零列才規劃建立，正式週列鍵涵蓋組織、教會、會友及週日，與各聚會事件鍵無關。
 使用邊界與維護：借用已核對組織的 SDK 與明確台北時鐘。同步呼叫前後檢查取消，不保留原列、
 SDK、跨請求快取或背景工作。貸出者仍唯一擁有租約，等待同步返回後才決定淘汰及歸還。
-交付的純值與 SDK 候選只屬本次作業，不代替提交前的交易內授權、命中查回或並行重試。
-合成測試驗證原始故障、跨週隔離、重送不改時間及候選的精確欄位，沒有真實提交。
+交付的純值與 SDK 候選只屬本次作業。資料庫唯一鍵及 RowVersion 保護跨程序並行，未知提交只查回而不重送。
+合成測試驗證原始故障、跨週隔離、重送不改時間、實際 Execute 及完成後讀回；LiveGS2 另驗正式測試組織。
 */
 using System.Globalization;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
+using SpeechMessage.Scheduling;
 using SpeechMessage.Localization;
 using SpeechMessageProducts.GoodShepherd.Core.CheckIn;
 using SpeechMessageProducts.GoodShepherd.Core.Rules;
+using SpeechMessageProducts.GoodShepherd2.Web.Scheduling;
 using SpeechMessageProducts.GoodShepherd2.Web.Settings;
+using ToolUtilityNameSpace.Dataverse;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Daily;
 
@@ -59,9 +63,8 @@ internal sealed record D365AttendanceWeeklyRow(Guid Id, string RowVersion, strin
 /// <param name="Candidate">具原版本的 SDK UpdateRequest 或首次 CreateRequest，由後續交易 owner 重驗後決定是否提交。</param>
 internal sealed record D365AttendanceWeeklyPlan(Guid RowId, D365AttendanceWeeklyMeeting? Existing, OrganizationRequest? Candidate);
 
-/// <summary>在同一個已驗證的租約中唯讀定位正式週列，或組成可供後續交易守門消費的未執行候選。</summary>
-/// <param name="clock">Host 擁有的共用教會時鐘，僅用明確的台北日期轉為 UTC 界限。</param>
-internal sealed class D365AttendanceWeeklyStore(IChurchClock clock)
+/// <summary>定位並提交正式出席週列，SDK 租約由管理器短期借用且由固定組織守門完整歸還。</summary>
+internal sealed class D365AttendanceWeeklyStore : IAttendanceWriter
 {
     private const string Table = "new_present_record";
     private const string ContactField = "new_contact_new_present_record";
@@ -75,6 +78,105 @@ internal sealed class D365AttendanceWeeklyStore(IChurchClock clock)
     private static readonly MeetingFields Sunday = new("new_sunday_present_this_week", "new_sunday_signing_time");
     private static readonly MeetingFields SmallGroup = new("new_group_present_this_week", "new_small_group_signing_time");
     private static readonly MeetingFields PrayerMeeting = new("new_prayer_meeting_number", "new_prayer_meeting_on_time");
+    private readonly IChurchClock clock;
+    private readonly IDataverseConnectionManager? manager;
+    private readonly SchedulingOptions? deployment;
+
+    /// <summary>供離線純查詢及候選測試使用，不註冊為正式寫入器。</summary>
+    internal D365AttendanceWeeklyStore(IChurchClock clock)
+    {
+        this.clock = clock ?? throw new ArgumentNullException(nameof(clock));
+    }
+
+    /// <summary>正式 Host 建構式，固定組織與租約管理器由啟動組態提供。</summary>
+    internal D365AttendanceWeeklyStore(IChurchClock clock, IDataverseConnectionManager manager,
+        SchedulingOptions deployment) : this(clock)
+    {
+        this.manager = manager ?? throw new ArgumentNullException(nameof(manager));
+        this.deployment = deployment ?? throw new ArgumentNullException(nameof(deployment));
+    }
+
+    /// <summary>在已驗固定組織的租約中提交一次出席；不明結果以新租約讀回原週列，不重送寫入。</summary>
+    public Task<bool> TryRecordAsync(AttendanceRecord record, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (manager is null || deployment is null || deployment.Product != GoodShepherd2Product.Name ||
+            deployment.OrganizationId == Guid.Empty || record.Scope.OrganizationId != deployment.OrganizationId)
+            throw new InvalidOperationException("出席寫入器未設定為固定 GoodShepherd2 測試組織。");
+
+        try
+        {
+            var written = GoodShepherd2SchedulingCrmLease.Execute(manager, deployment.OrganizationId,
+                service => Commit(service, record, cancellationToken), cancellationToken);
+            return Task.FromResult(written);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (AttendanceWriteOutcomeUnknownException unknown)
+        {
+            var writeFailure = unknown.InnerException ?? unknown;
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                var recovered = GoodShepherd2SchedulingCrmLease.Execute(manager, deployment.OrganizationId,
+                    service => Read(service, record.Scope, record.ContactId, record.LocalSunday, cancellationToken),
+                    cancellationToken);
+                if (recovered is not null && recovered.Id == WeeklyRowId(record.Scope, record.ContactId, record.LocalSunday) &&
+                    HasMeeting(recovered, record.Meeting))
+                    return Task.FromResult(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(writeFailure).Throw();
+            }
+
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(writeFailure).Throw();
+            throw new InvalidOperationException("出席原週列尚待對帳。");
+        }
+    }
+
+    /// <summary>先重驗原候選，再執行單筆 SDK 寫入並在同一租約確認正式 ID 與場次欄位。</summary>
+    internal bool Commit(IOrganizationService service, AttendanceRecord record, CancellationToken ct)
+    {
+        var plan = Plan(service, record, D365AttendanceSource.CheckIn, ct);
+        if (plan.Existing is not null)
+            return false;
+        var request = plan.Candidate ?? throw InvalidRow();
+        OrganizationResponse response;
+        try
+        {
+            response = service.Execute(request);
+        }
+        catch (Exception error)
+        {
+            throw new AttendanceWriteOutcomeUnknownException(error);
+        }
+        ct.ThrowIfCancellationRequested();
+        if (request is CreateRequest && response is not CreateResponse ||
+            request is UpdateRequest && response is not UpdateResponse)
+            throw new AttendanceWriteOutcomeUnknownException(InvalidRow());
+
+        D365AttendanceWeeklyRow? confirmed;
+        try
+        {
+            confirmed = Read(service, record.Scope, record.ContactId, record.LocalSunday, ct);
+        }
+        catch (Exception error)
+        {
+            throw new AttendanceWriteOutcomeUnknownException(error);
+        }
+        if (confirmed is null || confirmed.Id != plan.RowId || !HasMeeting(confirmed, record.Meeting) ||
+            MeetingTime(confirmed, record.Meeting) != record.RecordedAtUtc)
+            throw new AttendanceWriteOutcomeUnknownException(
+                new InvalidOperationException("出席提交結果無法由原週列讀回確認。"));
+        return true;
+    }
 
     /// <summary>讀取已授權會友的唯一合法週列。真正零列回空，任何歧義或錯誤保持拒絕。</summary>
     /// <param name="service">借入同組織已由 WhoAmI 證明的 SDK，呼叫端須持有唯一租約。</param>
@@ -103,7 +205,8 @@ internal sealed class D365AttendanceWeeklyStore(IChurchClock clock)
             AttendanceMeeting.PrayerMeeting => PrayerMeeting,
             _ => throw new ArgumentOutOfRangeException(nameof(record))
         };
-        if (record.Id == Guid.Empty || !Enum.IsDefined(source) || record.RecordedAtUtc == default ||
+        if (record.Id == Guid.Empty || record.Id != EventId(record) || !Enum.IsDefined(source) ||
+            record.RecordedAtUtc == default || record.RecordedAtUtc.Offset != TimeSpan.Zero ||
             (record.Meeting == AttendanceMeeting.SmallGroup ? record.GroupId is null || record.GroupId == Guid.Empty
                 : record.GroupId.HasValue))
             throw new ArgumentException("出席候選的來源、時間或小組無效。", nameof(record));
@@ -261,8 +364,40 @@ internal sealed class D365AttendanceWeeklyStore(IChurchClock clock)
             date is { } stored ? new DateTimeOffset(DateTime.SpecifyKind(stored, DateTimeKind.Utc)) : null);
     }
 
+    /// <summary>原週列正式 ID 與業務事件 ID 分開計算，三聚會共用週列但不可互換事件。</summary>
+    private static Guid EventId(AttendanceRecord record) => DeterministicGuid.Create("Gs2.CheckIn.Record.v1",
+        record.Scope.OrganizationId, record.Scope.ChurchId, record.ContactId, (int)record.Meeting,
+        record.LocalSunday);
+
+    /// <summary>依同一週鍵規則重建新週列 ID，未知提交對帳不使用輸入端傳來的列主鍵。</summary>
+    private static Guid WeeklyRowId(AttendanceScope scope, Guid contactId, DateTime localSunday) =>
+        DeterministicGuid.Create("Gs2.CheckIn.WeeklyAttendance.v1", scope.OrganizationId, scope.ChurchId,
+            contactId, localSunday.ToString("yyyyMMdd", CultureInfo.InvariantCulture));
+
+    /// <summary>只有正式週列已記錄指定場次才確認原意圖，其他場次的出席不能代替。</summary>
+    private static bool HasMeeting(D365AttendanceWeeklyRow row, AttendanceMeeting meeting) => meeting switch
+    {
+        AttendanceMeeting.Sunday => row.Sunday.Count > 0,
+        AttendanceMeeting.SmallGroup => row.SmallGroup.Count > 0,
+        AttendanceMeeting.PrayerMeeting => row.PrayerMeeting.Count > 0,
+        _ => false
+    };
+
+    /// <summary>回讀指定場次原 UTC 時間，不接納伺服器本地時間或另一聚會欄位。</summary>
+    private static DateTimeOffset? MeetingTime(D365AttendanceWeeklyRow row, AttendanceMeeting meeting) => meeting switch
+    {
+        AttendanceMeeting.Sunday => row.Sunday.RecordedAtUtc,
+        AttendanceMeeting.SmallGroup => row.SmallGroup.RecordedAtUtc,
+        AttendanceMeeting.PrayerMeeting => row.PrayerMeeting.RecordedAtUtc,
+        _ => null
+    };
+
     /// <summary>以固定原因拒絕整筆，診斷不得包含正式識別、教會、原資料欄位值或使用者內容。</summary>
     private static InvalidOperationException InvalidRow() => new("出席週列的身分、日期、版本或來源不一致。");
+
+    /// <summary>寫入邊界已呼叫 SDK 後的未明結果標記，供外層丟棄租約並改用新租約讀回。</summary>
+    private sealed class AttendanceWriteOutcomeUnknownException(Exception innerException)
+        : Exception("出席原週列尚待對帳。", innerException);
 
     /// <summary>每場聚會由固定欄位表示，不能以請求文字或其他場次的旗標動態決定。</summary>
     private readonly record struct MeetingFields(string Count, string Time);

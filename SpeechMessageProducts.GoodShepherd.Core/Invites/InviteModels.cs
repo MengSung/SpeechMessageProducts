@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：定義 G1-7 發碼、兌換與分派使用的跨線資料，供 G1-5 管理員及會友註冊共同使用。
-主要功能與流程：伺服器傳入已核對的教會與 Channel，交接命令須由伺服器核對發碼者後建立。發碼結果僅供一次交付，兌換回執
+主要功能與流程：伺服器傳入已核對的教會與 Channel；首次未綁定 Webhook 可先傳入已驗 Channel、ChurchId 留空，持久服務再以邀請碼唯一解析正式教會。交接命令須由伺服器核對發碼者後建立。發碼結果僅供一次交付，兌換回執
 帶正式邀請識別供下游作業冪等。請求與回執的診斷文字不展開邀請碼、個資或穩定識別。
 使用邊界與維護：固定產品和組織由 Host 綁定。型別不核身、不保存全域資料或擁有資源。
 明碼、LINE 主體和 Contact 只由當次伺服器流程持有，不能加入日誌或診斷。隔離及有界保存由服務負責。
@@ -23,8 +23,8 @@ public enum InvitePurpose
     ProxyRegistration
 }
 
-/// <summary>固定產品組織內已核對的發碼或兌換範圍。</summary>
-/// <param name="ChurchId">正式教會帳戶。</param>
+/// <summary>固定產品組織內已核對的發碼範圍，或首次 Webhook 的已驗 Channel 前置範圍。</summary>
+/// <param name="ChurchId">正式教會帳戶。首次 Webhook 前置值可為空，兌換持久層必須由邀請 Active 鍵讀回正式教會。</param>
 /// <param name="ChannelId">正式 Channel 資料列識別。</param>
 public readonly record struct InviteScope(Guid ChurchId, Guid ChannelId)
 {
@@ -80,7 +80,7 @@ public sealed record IssuedInvite(Guid InviteId, string Code, DateTimeOffset Exp
 }
 
 /// <summary>已驗證來源的兌換命令。明碼是唯一由訊息本文帶入的值。</summary>
-/// <param name="Scope">Host 由已驗證事件推導的教會和 Channel。</param>
+/// <param name="Scope">Host 由已驗事件推導的 Channel；首次 Webhook 的 ChurchId 可為空，持久層須由邀請列唯一讀回正式教會。</param>
 /// <param name="LineUserId">已驗證事件的 LINE 主體。</param>
 /// <param name="OperationId">伺服器依正式來源事件產生的穩定識別，原事件重送沿用同值。</param>
 /// <param name="Code">使用者輸入的一次性明碼，僅在本次呼叫使用。</param>

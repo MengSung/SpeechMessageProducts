@@ -3,7 +3,7 @@
   "name": "gs2-g1-4-menu-management",
   "title": "G1-4 租戶宮格產製與 QR",
   "description": "",
-  "status": "in_progress",
+  "status": "completed",
   "dev_type": null,
   "scope": null,
   "package": null,
@@ -11,7 +11,7 @@
   "creator": "codex",
   "assignee": "codex",
   "createdAt": "2026-12-04",
-  "completedAt": null,
+  "completedAt": "2026-12-08",
   "branch": null,
   "base_branch": "gs2/lane-b",
   "worktree_path": null,
@@ -21,6 +21,6 @@
   "children": [],
   "parent": "12-04-12-04-gs2-g1-lane-b",
   "relatedFiles": [],
-  "notes": "",
+  "notes": "狀態依 90_工作包清冊.md 的 G1-4 第一輪驗收狀態更新。",
   "meta": {}
 }

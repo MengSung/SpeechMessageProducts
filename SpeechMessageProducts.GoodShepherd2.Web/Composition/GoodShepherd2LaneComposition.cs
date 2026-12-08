@@ -8,6 +8,7 @@
 */
 using System.Collections.ObjectModel;
 using LineMessagingProcessor.AspNetCore.Webhooks.Queue;
+using LineMessagingProcessor.Core;
 using LineMessagingProcessor.Core.Gateway;
 using LineMessagingProcessor.RichMenus;
 using Microsoft.AspNetCore.Builder;
@@ -21,6 +22,7 @@ using SpeechMessageProducts.GoodShepherd.Core.Onboarding;
 using SpeechMessageProducts.GoodShepherd.Core.Enrollment;
 using SpeechMessageProducts.GoodShepherd2.Web.Approvals;
 using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
+using SpeechMessageProducts.GoodShepherd2.Web.Members;
 using SpeechMessageProducts.GoodShepherd2.Web.Startup;
 using ToolUtilityNameSpace.Dataverse;
 using ToolUtilityNameSpace.Diagnostics;
@@ -128,6 +130,10 @@ internal static class GoodShepherd2LaneComposition
 
             services.TryAddScoped<AdminBindingService>();
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IInvitePurposeHandler, AdminInvitePurposeHandler>());
+            if (services.Count(descriptor => descriptor.ServiceType == typeof(IInvitePurposeHandler)) == 3 &&
+                services.Any(descriptor => descriptor.ServiceType == typeof(IInviteWebhookScopeResolver)) &&
+                services.Any(descriptor => descriptor.ServiceType == typeof(IInviteCodeService)))
+                services.TryAddEnumerable(ServiceDescriptor.Scoped<IChurchMessageHandler, InviteRedeemTextHandler>());
         });
     }
 

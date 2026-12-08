@@ -23,7 +23,8 @@ public interface IInviteCodeService
     Task<IssuedInvite> IssueAsync(InviteIssueRequest request, CancellationToken cancellationToken);
 
     /// <summary>
-    /// 原子確認同教會、同 Channel 的一次兌換。拒絕、逾期、撤銷、異範圍、不同事件的重放或
+    /// 原子確認同教會、同 Channel 的一次兌換。首次 Webhook 可只傳已驗 Channel 並將 ChurchId 留空，
+    /// 實作必須從輸入碼的正式 Active 鍵唯一讀回教會，再做完整範圍檢查。拒絕、逾期、撤銷、異範圍、不同事件的重放或
     /// 鎖定都回空。每個 LINE 主體在同 Channel 五次失敗即鎖十五分鐘。只有已確認的同範圍、
     /// 同主體且同來源事件可讀回原回執以續辦，不能重新耗用或觸發其他邀請。
     /// </summary>

@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：供 G1-5 與 G1-7 從共用契約進行離線開發的邀請碼假服務。
 主要功能與流程：以八碼隨機值發出測試邀請。記憶體以執行個體的獨立金鑰雜湊明碼與 LINE
-主體，再依同教會、Channel 和原事件完成兌換、回讀或撤銷。現任管理員交接邀請七天到期，其餘十四天。第五次失敗起鎖十五分鐘。
+主體，再依已驗 Channel、邀請保存的教會及原事件完成兌換、回讀或撤銷；也接受完整教會 scope 供離線呼叫者驗證。現任管理員交接邀請七天到期，其餘十四天。第五次失敗起鎖十五分鐘。
 使用邊界與維護：固定部署範圍由建立者負責。短鎖區內完成變更，不呼叫其他服務。邀請及
 嘗試各有固定容量。邀請到期後只保留作業索引以防重發，沒有背景清理。擁有者在測試結束時 Dispose，
 清空資料與金鑰。此假服務的競爭及生命週期驗證只適用於單一程序，不提供正式持久性。
@@ -79,7 +79,7 @@ public sealed class InMemoryInviteCodeService(Func<DateTimeOffset> utcNow) : IIn
     public Task<InviteRedemption?> RedeemAsync(InviteRedeemRequest request, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (request is null || !Valid(request.Scope) || request.OperationId == Guid.Empty || !ValidSubject(request.LineUserId))
+        if (request is null || !ValidChannel(request.Scope) || request.OperationId == Guid.Empty || !ValidSubject(request.LineUserId))
             return Task.FromResult<InviteRedemption?>(null);
 
         var now = clock();
@@ -91,13 +91,13 @@ public sealed class InMemoryInviteCodeService(Func<DateTimeOffset> utcNow) : IIn
             var code = NormalizeCode(request.Code);
             var digest = code is null ? null : Digest(1, code);
             if (digest is not null && operations.TryGetValue(request.OperationId, out var saved) && saved == digest &&
-                entries.TryGetValue(saved, out var previous) && previous.Request.Scope == request.Scope &&
+                entries.TryGetValue(saved, out var previous) && ScopeMatches(previous.Request.Scope, request.Scope) &&
                 previous.SubjectDigest == subject)
                 return Task.FromResult<InviteRedemption?>(previous.Receipt(request.LineUserId));
 
             if (failures.TryGetValue(bucket, out var failure) && failure.Count >= 5)
                 return Task.FromResult<InviteRedemption?>(null);
-            if (digest is not null && entries.TryGetValue(digest, out var entry) && entry.Request.Scope == request.Scope &&
+            if (digest is not null && entries.TryGetValue(digest, out var entry) && ScopeMatches(entry.Request.Scope, request.Scope) &&
                 !entry.Revoked && entry.OperationId == Guid.Empty && !operations.ContainsKey(request.OperationId))
             {
                 operations.Add(request.OperationId, digest);
@@ -253,8 +253,16 @@ public sealed class InMemoryInviteCodeService(Func<DateTimeOffset> utcNow) : IIn
         return true;
     }
 
-    /// <summary>正式識別不可為空，實際教會與 Channel 關聯由伺服器查證。</summary>
-    private static bool Valid(InviteScope scope) => scope.ChurchId != Guid.Empty && scope.ChannelId != Guid.Empty;
+    /// <summary>發碼及撤銷需要完整正式範圍；新 Webhook 只有已驗 Channel 時另用 ValidChannel。</summary>
+    private static bool Valid(InviteScope scope) => scope.ChurchId != Guid.Empty && ValidChannel(scope);
+
+    /// <summary>只有持久邀請查詢才可補出空教會前置範圍，Channel 必須已由 Webhook resolver 驗證。</summary>
+    private static bool ValidChannel(InviteScope scope) => scope.ChannelId != Guid.Empty;
+
+    /// <summary>候選可不帶教會，但一旦呼叫端給定教會就必須與邀請正式 Lookup 完全相同。</summary>
+    private static bool ScopeMatches(InviteScope stored, InviteScope requested) =>
+        stored.ChannelId == requested.ChannelId &&
+        (requested.ChurchId == Guid.Empty || stored.ChurchId == requested.ChurchId);
 
     /// <summary>在此執行個體的鎖內存活至到期的邀請，僅保留主體雜湊。</summary>
     private sealed class Entry(Guid id, InviteIssueRequest request, DateTimeOffset expiresAt)

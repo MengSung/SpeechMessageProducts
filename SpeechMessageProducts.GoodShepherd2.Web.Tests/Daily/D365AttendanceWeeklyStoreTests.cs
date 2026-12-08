@@ -13,6 +13,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using SpeechMessage.Localization;
 using SpeechMessageProducts.GoodShepherd.Core.CheckIn;
+using SpeechMessageProducts.GoodShepherd.Core.Rules;
 using SpeechMessageProducts.GoodShepherd2.Web.Daily;
 using Xunit;
 
@@ -149,6 +150,60 @@ public sealed class D365AttendanceWeeklyStoreTests
         Assert.NotEqual(sunday["new_dedupekey"], otherChurch["new_dedupekey"]);
     }
 
+    /// <summary>首次簽到實際送出正式 CreateRequest，並以同一教會與 Contact 週列讀回確認結果。</summary>
+    [Fact]
+    public void Commit_NewWeeklyRow_ExecutesCreateAndReadsBackPersistedMeeting()
+    {
+        var fixture = new Fixture();
+        fixture.OnExecute = request =>
+        {
+            var create = Assert.IsType<CreateRequest>(request);
+            Assert.Equal("new_present_record", create.Target.LogicalName);
+            Assert.Equal($"gs2wk1-{create.Target.Id:N}", create.Target["new_dedupekey"]);
+            Assert.Equal(1, create.Target["new_sunday_present_this_week"]);
+            create.Target["statecode"] = new OptionSetValue(0);
+            create.Target.RowVersion = "902";
+            fixture.Rows = new EntityCollection([create.Target]);
+            return new CreateResponse();
+        };
+
+        var saved = fixture.Commit(AttendanceMeeting.Sunday);
+
+        Assert.True(saved);
+        fixture.Sdk.Verify(sdk => sdk.Execute(It.IsAny<OrganizationRequest>()), Times.Once);
+        Assert.Equal(1, fixture.Rows.Entities[0].GetAttributeValue<int>("new_sunday_present_this_week"));
+        Assert.Equal(RecordTime.UtcDateTime,
+            fixture.Rows.Entities[0].GetAttributeValue<DateTime>("new_sunday_signing_time"));
+    }
+
+    /// <summary>既有週列以原列版本更新單一聚會，成功後讀回新版本及指定場次時間。</summary>
+    [Fact]
+    public void Commit_ExistingWeeklyRow_UsesRowVersionAndReadsBackUpdate()
+    {
+        var fixture = new Fixture();
+        fixture.Rows = new EntityCollection([fixture.WeeklyRow()]);
+        fixture.OnExecute = request =>
+        {
+            var update = Assert.IsType<UpdateRequest>(request);
+            Assert.Equal(fixture.RowId, update.Target.Id);
+            Assert.Equal("901", update.Target.RowVersion);
+            Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, update.ConcurrencyBehavior);
+            var saved = fixture.Rows.Entities[0];
+            foreach (var attribute in update.Target.Attributes)
+                saved[attribute.Key] = attribute.Value;
+            saved.RowVersion = "902";
+            return new UpdateResponse();
+        };
+
+        var saved = fixture.Commit(AttendanceMeeting.PrayerMeeting);
+
+        Assert.True(saved);
+        Assert.Equal(1, fixture.Rows.Entities[0].GetAttributeValue<int>("new_prayer_meeting_number"));
+        Assert.Equal(RecordTime.UtcDateTime,
+            fixture.Rows.Entities[0].GetAttributeValue<DateTime>("new_prayer_meeting_on_time"));
+        fixture.Sdk.Verify(sdk => sdk.Execute(It.IsAny<OrganizationRequest>()), Times.Once);
+    }
+
     /// <summary>舊列和新鍵列並存、重複 ID 或結果尚有下一頁均不得回傳可更新或可建立的候選。</summary>
     [Theory]
     [InlineData("legacy-and-keyed")]
@@ -262,6 +317,7 @@ public sealed class D365AttendanceWeeklyStoreTests
         internal Entity Node { get; }
         internal EntityCollection Rows { get; set; } = new([]);
         internal Func<EntityCollection>? OnRows { get; set; }
+        internal Func<OrganizationRequest, OrganizationResponse>? OnExecute { get; set; }
         internal Mock<IOrganizationService> Sdk { get; } = new(MockBehavior.Strict);
         internal D365AttendanceWeeklyStore Store { get; } = new(new ChurchClock());
 
@@ -297,6 +353,8 @@ public sealed class D365AttendanceWeeklyStoreTests
             Sdk.Setup(sdk => sdk.Retrieve("list", GroupId, It.IsAny<ColumnSet>())).Returns(list);
             Sdk.Setup(sdk => sdk.Retrieve("new_pastoralnode", Node.Id, It.IsAny<ColumnSet>())).Returns(Node);
             Sdk.Setup(sdk => sdk.RetrieveMultiple(It.IsAny<QueryBase>())).Returns<QueryBase>(ReadRows);
+            Sdk.Setup(sdk => sdk.Execute(It.IsAny<OrganizationRequest>())).Returns<OrganizationRequest>(request =>
+                OnExecute?.Invoke(request) ?? throw new InvalidOperationException("Unexpected SDK write."));
         }
 
         /// <summary>建立署於本教會及星期日的舊鍵列，注入案例再個別移除或替換欄位。</summary>
@@ -316,9 +374,17 @@ public sealed class D365AttendanceWeeklyStoreTests
 
         /// <summary>每次送入獨立事件 ID。正式週列鍵依組織、教會、會友及週鍵決定。</summary>
         internal D365AttendanceWeeklyPlan Plan(AttendanceMeeting meeting, CancellationToken ct = default) =>
-            Store.Plan(Sdk.Object, new AttendanceRecord(Guid.NewGuid(), Scope, ContactId,
-                meeting == AttendanceMeeting.SmallGroup ? GroupId : null, meeting, Sunday, RecordTime),
+            Store.Plan(Sdk.Object, Record(meeting),
                 D365AttendanceSource.CheckIn, ct);
+
+        /// <summary>建立由 CheckInService 相同伺服器規則產生的事件識別，不把隨機值當作業權威。</summary>
+        internal AttendanceRecord Record(AttendanceMeeting meeting) => new(
+            DeterministicGuid.Create("Gs2.CheckIn.Record.v1", Scope.OrganizationId, Scope.ChurchId,
+                ContactId, (int)meeting, Sunday), Scope, ContactId,
+            meeting == AttendanceMeeting.SmallGroup ? GroupId : null, meeting, Sunday, RecordTime);
+
+        /// <summary>送出合成資料端提交並觀察指定週列的正式讀回。</summary>
+        internal bool Commit(AttendanceMeeting meeting) => Store.Commit(Sdk.Object, Record(meeting), default);
 
         /// <summary>候選、取消及正常讀取都不得經 SDK Execute 或其他寫入方法。</summary>
         internal void VerifyReadOnly()

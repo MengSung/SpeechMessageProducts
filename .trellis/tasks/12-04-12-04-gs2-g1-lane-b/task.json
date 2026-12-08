@@ -3,7 +3,7 @@
   "name": "12-04-gs2-g1-lane-b",
   "title": "好牧人 2.0 G1 線 B",
   "description": "",
-  "status": "planning",
+  "status": "in_progress",
   "dev_type": null,
   "scope": null,
   "package": null,
@@ -23,6 +23,9 @@
   ],
   "parent": null,
   "relatedFiles": [],
-  "notes": "",
-  "meta": {}
+  "notes": "2026-12-08 19:46 Asia/Taipei (UTC+08:00) 續作：Core Release net10.0/net48 各 1,067/1,067，Web Release 全套 2,315/2,315。G1-7 D365 invite service、scope resolver、ProxyRegistrationService 與 BoundMemberGuard 離線案例通過，但 MemberBinding/ProxyRegistration handler 與 IRegistrationReviewSelectionStore/IRegistrationReviewDecisionStore 正式同交易 owner 尚缺，InviteRedeemTextHandler 依 fail-closed 條件未註冊，G1-7 維持進行中。G2-3 new_carelog 原交易識別與唯一鍵缺失，交易/F4 維持 fail closed。完整方案 Release 與文件／編碼守門最近一次於 19:31 通過；本輪只改報告與狀態資料，待執行文件及進度頁驗證後保全提交。外部雙模型審查因供應商額度不足未完成。",
+  "meta": {
+    "currentPhase": "implementation",
+    "nextAction": "先補 G1-7 MemberBinding/ProxyRegistration 用途 owner 與正式 F9 明選／決定同交易資料層；每一接線先有合成 SDK 組合測試並驗證 F4 註冊條件，缺 D365 欄鍵只提線 C 變更單。完成後按提示詞第 2 至 12 項續辦，lane-B 檔尾狀態保持進行中。"
+  }
 }

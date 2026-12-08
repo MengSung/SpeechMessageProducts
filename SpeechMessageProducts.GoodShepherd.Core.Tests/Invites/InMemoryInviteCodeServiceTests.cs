@@ -53,6 +53,27 @@ public sealed class InMemoryInviteCodeServiceTests
         Assert.Null(await service.RedeemAsync(original with { Code = another.Code }, default));
     }
 
+    /// <summary>未綁定 Webhook 只帶已驗 Channel；服務須由唯一邀請碼讀回教會並拒絕錯 Channel 重放。</summary>
+    [Fact]
+    public async Task Invite_FirstWebhook_ResolvesChurchFromStoredCode()
+    {
+        using var service = new InMemoryInviteCodeService(() => Start);
+        var storedScope = new InviteScope(Guid.NewGuid(), Guid.NewGuid());
+        var invitation = await service.IssueAsync(
+            new(storedScope, InvitePurpose.Administrator, Guid.NewGuid(), null, null), default);
+        var channelOnly = new InviteScope(Guid.Empty, storedScope.ChannelId);
+        var request = new InviteRedeemRequest(channelOnly, FirstSubject, Guid.NewGuid(), invitation.Code);
+
+        Assert.Null(await service.RedeemAsync(request with
+        {
+            Scope = channelOnly with { ChannelId = Guid.NewGuid() }
+        }, default));
+        var receipt = Assert.IsType<InviteRedemption>(await service.RedeemAsync(request, default));
+
+        Assert.Equal(storedScope, receipt.Scope);
+        Assert.Null(await service.RedeemAsync(request with { OperationId = Guid.NewGuid() }, default));
+    }
+
     /// <summary>第五次失敗起鎖十五分鐘，同 Channel 其他主體與同主體其他 Channel 可獨立兌換。</summary>
     [Fact]
     public async Task FifthFailure_LocksOnlyThatChannelAndSubjectUntilDeadline()

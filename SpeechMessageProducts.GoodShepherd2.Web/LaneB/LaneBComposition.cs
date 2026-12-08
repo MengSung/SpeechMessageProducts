@@ -60,6 +60,7 @@ using SpeechMessageProducts.GoodShepherd2.Web.Greeting;
 using SpeechMessageProducts.GoodShepherd2.Web.Invoice;
 using SpeechMessage.Localization;
 using SpeechMessageProducts.GoodShepherd2.Web.Daily;
+using SpeechMessageProducts.GoodShepherd2.Web.Daily.Seed;
 using SpeechMessageProducts.GoodShepherd2.Web.Composition;
 using SpeechMessageProducts.GoodShepherd2.Web.Members;
 using SpeechMessageProducts.GoodShepherd2.Web.Menus;
@@ -85,6 +86,59 @@ internal static class LaneBComposition
         AddCareDispatch(builder.Services);
         GreetingHosting.Add(builder.Services);
         InvoiceHosting.Add(builder);
+        if (builder.Services.Any(item => item.ServiceType == typeof(SchedulingOptions)) &&
+            builder.Services.Any(item => item.ServiceType == typeof(IDataverseConnectionManager)) &&
+            builder.Services.Any(item => item.ServiceType == typeof(IChurchClock)) &&
+            Guid.TryParseExact(builder.Configuration["Channels:OrganizationId"], "D", out var attendanceOrganization) &&
+            attendanceOrganization == VerseSeedImporter.TestOrganizationId)
+        {
+            builder.Services.TryAddScoped(provider => new D365AttendanceWeeklyStore(
+                provider.GetRequiredService<IChurchClock>(),
+                provider.GetRequiredService<IDataverseConnectionManager>(),
+                provider.GetRequiredService<SchedulingOptions>()));
+            builder.Services.TryAddScoped<IAttendanceWriter>(provider =>
+                provider.GetRequiredService<D365AttendanceWeeklyStore>());
+        }
+        if (builder.Services.Any(item => item.ServiceType == typeof(SchedulingOptions)) &&
+            builder.Services.Any(item => item.ServiceType == typeof(IDataverseConnectionManager)) &&
+            Guid.TryParseExact(builder.Configuration["Channels:OrganizationId"], "D", out var verseOrganization) &&
+            verseOrganization == VerseSeedImporter.TestOrganizationId)
+        {
+            builder.Services.TryAddScoped(provider => new D365VerseSeedImportOperation(
+                provider.GetRequiredService<IDataverseConnectionManager>(),
+                provider.GetRequiredService<SchedulingOptions>()));
+        }
+        if (builder.Services.Any(item => item.ServiceType == typeof(SchedulingOptions)) &&
+            builder.Services.Any(item => item.ServiceType == typeof(LiffOptions)) &&
+            builder.Services.Any(item => item.ServiceType == typeof(IDataverseConnectionManager)) &&
+            Guid.TryParseExact(builder.Configuration["Channels:OrganizationId"], "D", out var inviteOrganization) &&
+            inviteOrganization == VerseSeedImporter.TestOrganizationId)
+        {
+            builder.Services.TryAddSingleton(TimeProvider.System);
+            builder.Services.AddDataProtection();
+            builder.Services.TryAddScoped<D365InviteWebhookScopeResolver>();
+            builder.Services.TryAddScoped<IInviteWebhookScopeResolver>(provider =>
+            {
+                var deployment = provider.GetRequiredService<SchedulingOptions>();
+                if (deployment.OrganizationId != inviteOrganization || deployment.Product != GoodShepherd2Product.Name)
+                    throw new InvalidOperationException("邀請 Webhook 必須使用固定的 goodshepherd20 測試組織及產品。");
+                return provider.GetRequiredService<D365InviteWebhookScopeResolver>();
+            });
+            builder.Services.TryAddScoped<MenuJobChannelAuthority>();
+            builder.Services.TryAddScoped<IInviteScopeVerifier>(provider =>
+                provider.GetRequiredService<MenuJobChannelAuthority>());
+            builder.Services.TryAddScoped<D365InviteCodeService>(provider =>
+            {
+                var deployment = provider.GetRequiredService<SchedulingOptions>();
+                if (deployment.OrganizationId != inviteOrganization || deployment.Product != GoodShepherd2Product.Name)
+                    throw new InvalidOperationException("邀請資料端必須使用固定 goodshepherd20 測試組織及產品。");
+                return new D365InviteCodeService(provider.GetRequiredService<IDataverseConnectionManager>(), deployment,
+                    provider.GetRequiredService<IInviteScopeVerifier>(),
+                    provider.GetRequiredService<IDataProtectionProvider>(), provider.GetRequiredService<TimeProvider>());
+            });
+            builder.Services.TryAddScoped<IInviteCodeService>(provider =>
+                provider.GetRequiredService<D365InviteCodeService>());
+        }
         if (builder.Services.Any(item => item.ServiceType == typeof(SchedulingOptions)) &&
             builder.Services.Any(item => item.ServiceType == typeof(LiffOptions)) &&
             builder.Services.Any(item => item.ServiceType == typeof(IDataverseConnectionManager)) &&
@@ -229,7 +283,8 @@ internal static class LaneBComposition
                 provider.GetRequiredService<LiffOptions>(), provider.GetRequiredService<TimeProvider>()));
         }
         if (builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IInviteWebhookScopeResolver)) &&
-            builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IInviteCodeService)))
+            builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IInviteCodeService)) &&
+            builder.Services.Count(descriptor => descriptor.ServiceType == typeof(IInvitePurposeHandler)) == 3)
             builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<IChurchMessageHandler, InviteRedeemTextHandler>());
         if (settingsOrganization != Guid.Empty &&
             builder.Services.Any(descriptor => descriptor.ServiceType == typeof(SchedulingOptions)) &&

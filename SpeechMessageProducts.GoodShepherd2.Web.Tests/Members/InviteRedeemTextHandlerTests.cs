@@ -9,12 +9,15 @@
 using System.Text.Json;
 using LineMessagingProcessor.AspNetCore.Webhooks;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
+using SpeechMessage.Liff.AspNetCore;
 using SpeechMessageProducts.GoodShepherd.Core.Invites;
 using SpeechMessageProducts.GoodShepherd2.Web.Composition;
 using SpeechMessageProducts.GoodShepherd2.Web.LaneB;
 using SpeechMessageProducts.GoodShepherd2.Web.Members;
+using SpeechMessage.Scheduling;
 using Xunit;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Members;
@@ -68,6 +71,29 @@ public sealed class InviteRedeemTextHandlerTests
         Assert.NotEqual(Guid.Empty, ids[0]);
         Assert.Equal(ids[0], ids[1]);
         admin.Verify(x => x.HandleAsync(receipt, default), Times.Exactly(2));
+    }
+
+    /// <summary>初次事件只有公開 Channel 前置範圍；成功回執必須由邀請儲存提供非空教會與同 Channel。</summary>
+    [Fact]
+    public async Task InviteRedeem_ChannelOnlyScope_UsesChurchFromPersistentInviteReceipt()
+    {
+        var channel = Guid.NewGuid();
+        var initialScope = new InviteScope(Guid.Empty, channel);
+        var storedScope = new InviteScope(Guid.NewGuid(), channel);
+        var receipt = new InviteRedemption(Guid.NewGuid(), storedScope, InvitePurpose.Administrator, Subject, null);
+        var codes = new Mock<IInviteCodeService>(MockBehavior.Strict);
+        codes.Setup(service => service.RedeemAsync(It.Is<InviteRedeemRequest>(request =>
+            request.Scope == initialScope && request.LineUserId == Subject && request.Code == Code), default))
+            .ReturnsAsync(receipt);
+        var admin = Handler(InvitePurpose.Administrator);
+        admin.Setup(service => service.HandleAsync(receipt, default)).Returns(Task.CompletedTask);
+        var handler = new InviteRedeemTextHandler(new ScopeResolver(initialScope), codes.Object,
+            [Handler(InvitePurpose.MemberBinding).Object, admin.Object, Handler(InvitePurpose.ProxyRegistration).Object]);
+
+        await handler.HandleAsync(Envelope(), CancellationToken.None);
+
+        admin.Verify(service => service.HandleAsync(receipt, CancellationToken.None), Times.Once);
+        codes.VerifyAll();
     }
 
     /// <summary>任一範圍無權威時在兌換前返回，已保存回執不相符時保留異常且不會呼叫用途處理器。</summary>
@@ -127,7 +153,7 @@ public sealed class InviteRedeemTextHandlerTests
         codes.VerifyNoOtherCalls();
     }
 
-    /// <summary>線 B 組合只在兩個權威服務均已提供時宣告單一入口，避免不完整部署接管文字。</summary>
+    /// <summary>線 B 組合只在權威服務及三種用途 handler 均已提供時宣告單一入口，避免不完整部署接管文字。</summary>
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
@@ -140,6 +166,9 @@ public sealed class InviteRedeemTextHandlerTests
             builder.Services.AddScoped<IInviteWebhookScopeResolver>(_ => new ScopeResolver(null));
         if (hasStore)
             builder.Services.AddScoped(_ => new Mock<IInviteCodeService>(MockBehavior.Strict).Object);
+        builder.Services.AddScoped<IInvitePurposeHandler>(_ => Handler(InvitePurpose.Administrator).Object);
+        builder.Services.AddScoped<IInvitePurposeHandler>(_ => Handler(InvitePurpose.MemberBinding).Object);
+        builder.Services.AddScoped<IInvitePurposeHandler>(_ => Handler(InvitePurpose.ProxyRegistration).Object);
 
         LaneBComposition.AddLaneB(builder);
 
@@ -147,6 +176,39 @@ public sealed class InviteRedeemTextHandlerTests
             descriptor.ServiceType == typeof(IChurchMessageHandler) &&
             descriptor.ImplementationType == typeof(InviteRedeemTextHandler) &&
             descriptor.Lifetime == ServiceLifetime.Scoped));
+    }
+
+    /// <summary>只在固定 goodshepherd20 Host 註冊可解析的 D365 Channel resolver，錯誤組織不得取得入口。</summary>
+    [Theory]
+    [InlineData("ec4d281b-bbe7-f111-8cce-00155d007916", true)]
+    [InlineData("00000000-0000-0000-0000-000000000001", false)]
+    [InlineData("not-a-guid", false)]
+    public void LaneBComposition_RegistersInviteWebhookResolverOnlyForFixedTestOrganization(
+        string organization, bool expected)
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Channels:OrganizationId"] = organization
+        });
+        if (Guid.TryParseExact(organization, "D", out var organizationId))
+            builder.Services.AddSingleton(new SchedulingOptions("GoodShepherd2", organizationId,
+                "Server=synthetic.invalid;Database=GoodShepherd2Platform;Integrated Security=true;Encrypt=true"));
+        builder.Services.AddSingleton(new LiffOptions("5678", Channel, "1234-abcd"));
+        builder.Services.AddSingleton<global::ToolUtilityNameSpace.Dataverse.IDataverseConnectionManager>(
+            new Mock<global::ToolUtilityNameSpace.Dataverse.IDataverseConnectionManager>(MockBehavior.Strict).Object);
+
+        LaneBComposition.AddLaneB(builder);
+
+        var descriptors = builder.Services.Where(descriptor =>
+            descriptor.ServiceType == typeof(IInviteWebhookScopeResolver)).ToArray();
+        Assert.Equal(expected ? 1 : 0, descriptors.Length);
+        if (!expected)
+            return;
+        Assert.Equal(ServiceLifetime.Scoped, Assert.Single(descriptors).Lifetime);
+        using var provider = builder.Services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        Assert.IsType<D365InviteWebhookScopeResolver>(scope.ServiceProvider.GetRequiredService<IInviteWebhookScopeResolver>());
     }
 
     /// <summary>建立已由測試邊界確認的合成事件。Envelope 自行複製 JSON，來源文件當場歸還。</summary>

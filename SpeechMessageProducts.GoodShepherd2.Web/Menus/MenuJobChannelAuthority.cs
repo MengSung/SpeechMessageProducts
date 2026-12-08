@@ -28,6 +28,7 @@ using SpeechMessageProducts.GoodShepherd.Core.MenuSets;
 using SpeechMessageProducts.GoodShepherd.Core.Settings;
 using SpeechMessageProducts.GoodShepherd.Core.TenantSettings;
 using SpeechMessageProducts.GoodShepherd2.Web.LaneB;
+using SpeechMessageProducts.GoodShepherd2.Web.Members;
 using SpeechMessageProducts.GoodShepherd2.Web.Scheduling;
 using SpeechMessageProducts.GoodShepherd2.Web.Settings;
 using ToolUtilityNameSpace.Channels;
@@ -55,7 +56,7 @@ internal sealed record InviteOrigin(InviteScope Scope, Guid InviteId, string Row
 
 /// <summary>依固定部署重新授權現行 Channel。借用 Host 的 manager 與唯讀設定，資源由每次租約處理。</summary>
 internal sealed class MenuJobChannelAuthority(IDataverseConnectionManager manager, SchedulingOptions deployment,
-    LiffOptions liff)
+    LiffOptions liff) : IInviteScopeVerifier
 {
     private const int Yes = 100000001;
     private const int Assigned = 100000001;
@@ -449,6 +450,21 @@ internal sealed class MenuJobChannelAuthority(IDataverseConnectionManager manage
     /// <summary>借用已核對組織的短期 SDK 租約，讀取同教會配發，檢查聯結來源及反向租戶關聯。本人資料與佈告入口須先核對當次操作者或配發範圍，返回只含配發純值。</summary>
     internal MenuJobChannel? ReadCurrent(IOrganizationService service, Guid tenant, CancellationToken cancellationToken) =>
         ReadScopedAccount(service, tenant, includeBrand: false, cancellationToken)?.Channel;
+
+    /// <summary>
+    /// 邀請資料交易已依固定組織借入並驗 WhoAmI 的同一 SDK 時，重驗其教會仍配置於原 Channel。
+    /// 僅回傳脫離 SDK 的布林候選，不自行開租約；呼叫端須在完成原子寫入前持續持有該租約。
+    /// </summary>
+    public bool IsCurrentScope(IOrganizationService service, InviteScope scope, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(service);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (scope.ChurchId == Guid.Empty || scope.ChannelId == Guid.Empty ||
+            deployment.Product != GoodShepherd2Product.Name || deployment.OrganizationId == Guid.Empty || !liff.IsConfigured)
+            return false;
+        return ReadScopedAccount(service, scope.ChurchId, includeBrand: false, cancellationToken,
+            requireRegistration: true) is { } current && current.Channel.Id == scope.ChannelId;
+    }
 
     /// <summary>在原租約內取回已驗證的帳戶列。只有品牌操作會讀取教會代碼和素材欄，資料列不得離開租約。</summary>
     private (MenuJobChannel Channel, Entity Row)? ReadScopedAccount(IOrganizationService service, Guid? tenant,

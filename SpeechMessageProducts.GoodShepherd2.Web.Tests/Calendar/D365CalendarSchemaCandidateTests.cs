@@ -1,0 +1,128 @@
+/*
+檔案整體說明
+目的與定位：驗證 G3-1 D365 schema 候選只比較離線 metadata，並在正式來源版本、提醒批次保留或資料庫鍵不完整時 fail closed。
+主要功能與流程：以合成的 Phase 11 三表結構重播現有欄位，再逐項加入候選欄位與 key；檢查回報缺項、型別不符及 key 欄位組合差異，最後確認完整候選只回空缺項清單。
+使用邊界與維護：測試不建立 D365 連線、不呼叫 LINE、不執行寫入，也不代表候選已獲核定或正式發布。欄位清單須與核定 G3-1 事件來源、RowVersion CAS 與 F4/F5 原批次對帳契約同步。
+資源與驗證：所有資料為測試方法區域內的唯讀合成字典，無長生命週期 owner 或外部資源。決定性斷言確認未完成結構不能被誤判為可用，且完整結構需同時匹配欄位型別及 alternate-key 欄位組合。
+*/
+using System;
+using System.Collections.Generic;
+using SpeechMessageProducts.GoodShepherd2.Web.Calendar;
+using Xunit;
+
+namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Calendar;
+
+/// <summary>保護 D365 日曆候選的離線形狀檢核，避免缺少來源版本或派送保留欄鍵時誤認可寫。</summary>
+public sealed class D365CalendarSchemaCandidateTests
+{
+    /// <summary>使用當前 Phase 11 已發布形狀時，明確指出三表及提醒派送所缺的權威持久欄位。</summary>
+    [Fact]
+    public void Candidate_CurrentPhase11ShapeFailsClosedWithExactMissingItems()
+    {
+        var missing = D365CalendarSchemaCandidate.FindMissing(CurrentPhase11Shape());
+
+        Assert.Contains("new_calendarevent.new_sourcekind:attribute", missing);
+        Assert.Contains("new_calendarevent.new_sourceid:attribute", missing);
+        Assert.Contains("new_calendarevent.new_sourceversion:attribute", missing);
+        Assert.Contains("new_calendarevent.new_contactid:attribute", missing);
+        Assert.Contains("new_blockeddate.new_sourceversion:attribute", missing);
+        Assert.Contains("new_eventreminder.new_dispatchkey:attribute", missing);
+        Assert.Contains("new_eventreminder.new_dispatchpayload:attribute", missing);
+        Assert.Contains("new_reminderdispatch:entity", missing);
+        Assert.DoesNotContain("new_eventreminder.new_ak_eventreminder:key", missing);
+        Assert.DoesNotContain("new_calendarevent.new_ak_calendarevent:key", missing);
+    }
+
+    /// <summary>已具備欄位名稱仍不能通過錯誤型別或不同 alternate key 欄位組合。</summary>
+    [Fact]
+    public void Candidate_RejectsTypeAndAlternateKeyMismatch()
+    {
+        var shape = CompleteCandidateShape();
+        var calendar = shape["new_calendarevent"];
+        var altered = new Dictionary<string, D365CalendarEntityShape>(shape, StringComparer.Ordinal)
+        {
+            ["new_calendarevent"] = calendar with
+            {
+                Attributes = new Dictionary<string, string>(calendar.Attributes, StringComparer.Ordinal)
+                {
+                    ["new_sourceversion"] = "String"
+                },
+                Keys = [new D365CalendarAlternateKeyShape("new_ak_calendarevent",
+                    ["new_eventkey", "new_tenantid"])]
+            }
+        };
+
+        var missing = D365CalendarSchemaCandidate.FindMissing(altered);
+
+        Assert.Contains("new_calendarevent.new_sourceversion:type:BigInt", missing);
+        Assert.Contains("new_calendarevent.new_ak_calendarevent:key-attributes", missing);
+    }
+
+    /// <summary>候選具備所有欄位及既有／新增鍵時才回空，該結果僅代表 shape match。</summary>
+    [Fact]
+    public void Candidate_CompleteSyntheticShapeHasNoMissingItems()
+    {
+        Assert.Empty(D365CalendarSchemaCandidate.FindMissing(CompleteCandidateShape()));
+    }
+
+    /// <summary>從目前 Phase 11 JSON 結構抽取的合成欄位與鍵，不包含尚未核定欄位。</summary>
+    private static Dictionary<string, D365CalendarEntityShape> CurrentPhase11Shape() =>
+        new Dictionary<string, D365CalendarEntityShape>(StringComparer.Ordinal)
+        {
+            ["new_calendarevent"] = Entity("new_calendarevent", new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["new_tenantid"] = "Lookup", ["new_name"] = "String", ["new_eventtype"] = "Picklist",
+                ["new_starton"] = "DateTime", ["new_endon"] = "DateTime", ["new_audience"] = "Picklist",
+                ["new_audiencelistid"] = "Lookup", ["new_ismandatory"] = "Picklist", ["new_eventkey"] = "String",
+                ["new_eventstatus"] = "Picklist"
+            }, new D365CalendarAlternateKeyShape("new_ak_calendarevent", ["new_tenantid", "new_eventkey"])),
+            ["new_blockeddate"] = Entity("new_blockeddate", new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["new_tenantid"] = "Lookup", ["new_contactid"] = "Lookup", ["new_startdate"] = "DateTime",
+                ["new_enddate"] = "DateTime"
+            }),
+            ["new_eventreminder"] = Entity("new_eventreminder", new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["new_tenantid"] = "Lookup", ["new_eventid"] = "Lookup", ["new_contactid"] = "Lookup",
+                ["new_remindon"] = "DateTime", ["new_reminderkey"] = "String", ["new_reminderstatus"] = "Picklist",
+                ["new_sendrecordkey"] = "String"
+            }, new D365CalendarAlternateKeyShape("new_ak_eventreminder", ["new_reminderkey"]))
+        };
+
+    /// <summary>建構包含全部候選欄位及指定 key 的合成 metadata，沒有 SDK 或資料端副作用。</summary>
+    private static Dictionary<string, D365CalendarEntityShape> CompleteCandidateShape() =>
+        new Dictionary<string, D365CalendarEntityShape>(StringComparer.Ordinal)
+        {
+            ["new_calendarevent"] = Entity("new_calendarevent", new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["new_tenantid"] = "Lookup", ["new_name"] = "String", ["new_eventtype"] = "Picklist",
+                ["new_starton"] = "DateTime", ["new_endon"] = "DateTime", ["new_audience"] = "Picklist",
+                ["new_audiencelistid"] = "Lookup", ["new_ismandatory"] = "Picklist", ["new_eventkey"] = "String",
+                ["new_eventstatus"] = "Picklist", ["new_sourcekind"] = "Picklist", ["new_sourceid"] = "Uniqueidentifier",
+                ["new_sourceversion"] = "BigInt", ["new_contactid"] = "Lookup"
+            }, new D365CalendarAlternateKeyShape("new_ak_calendarevent", ["new_tenantid", "new_eventkey"])),
+            ["new_blockeddate"] = Entity("new_blockeddate", new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["new_tenantid"] = "Lookup", ["new_contactid"] = "Lookup", ["new_startdate"] = "DateTime",
+                ["new_enddate"] = "DateTime", ["new_sourcekind"] = "Picklist", ["new_sourceid"] = "Uniqueidentifier",
+                ["new_sourceversion"] = "BigInt"
+            }),
+            ["new_eventreminder"] = Entity("new_eventreminder", new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["new_tenantid"] = "Lookup", ["new_eventid"] = "Lookup", ["new_contactid"] = "Lookup",
+                ["new_remindon"] = "DateTime", ["new_reminderkey"] = "String", ["new_reminderstatus"] = "Picklist",
+                ["new_sendrecordkey"] = "String", ["new_dispatchkey"] = "String", ["new_dispatchstatus"] = "Picklist",
+                ["new_dispatchpayload"] = "Memo"
+            }, new D365CalendarAlternateKeyShape("new_ak_eventreminder", ["new_reminderkey"])),
+            ["new_reminderdispatch"] = Entity("new_reminderdispatch", new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["new_dispatchkey"] = "String", ["new_tenantid"] = "Lookup", ["new_contactid"] = "Lookup",
+                ["new_throughon"] = "DateTime", ["new_payload"] = "Memo", ["new_status"] = "Picklist",
+                ["new_sendrecordkey"] = "String"
+            }, new D365CalendarAlternateKeyShape("new_ak_reminderdispatch", ["new_dispatchkey"]))
+        };
+
+    /// <summary>建立離線 metadata 形狀，不持有 SDK 實體或可變資料來源。</summary>
+    private static D365CalendarEntityShape Entity(string logicalName, IReadOnlyDictionary<string, string> attributes,
+        params D365CalendarAlternateKeyShape[] keys) => new(logicalName, attributes, Array.AsReadOnly(keys));
+}
