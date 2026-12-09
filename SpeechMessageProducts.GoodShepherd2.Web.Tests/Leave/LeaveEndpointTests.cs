@@ -1,10 +1,10 @@
 /*
  * 檔案整體說明
  * 目的與定位：保護 G3-4 差勤、停班及醫療附件的 HTTP 邊界，以完整 Program 與 Kestrel 驗證。
- * 主要功能與流程：以獨立 Kestrel Host 的真實 Program.BuildApplication、F6、F8 與 MapLaneA 驗證匿名拒絕、無 authority 回 503、Host-local 假 authority 路由，以及固定 goodshepherd20 D365LeaveEntryOptions adapter 的完整選項 HTTP 請求。
+ * 主要功能與流程：以獨立 Kestrel Host 的真實 Program.BuildApplication、F6、F8 與 MapLaneA 驗證匿名拒絕、approved development organization 的 fail-closed authority 解析、Host-local 假 authority 路由，以及固定 goodshepherd20 D365LeaveEntryOptions adapter 的完整選項 HTTP 請求。
  * 使用邊界與維護：合成 token、metadata、account、staff profile、contact、SDK lease 與 F8 決策只由各測試建立；不讀 secrets、不連 D365、SQL、LINE、銀行或真人資料。metadata gate／同教會結果是合成 adapter 證據，不代表 D365 發布或 LiveGS2。
  * 合成 F9 向量涵蓋不符用途、非正規案件版本及不同教會，驗證權威資料端完全未觸及。
- * 失敗與排空：HTTP 回應由呼叫端 Dispose，Host 停止後 Kestrel 埠與 temp root 釋放；每個 SDK lease 成功歸還或故障標記後歸還。驗證匿名回 401、無服務回 503、合成有效選項回 200/no-store。
+ * 失敗與排空：HTTP 回應由呼叫端 Dispose，Host 停止後 Kestrel 埠與 temp root 釋放；每個 SDK lease 成功歸還或故障標記後歸還。驗證匿名回 401、已核准開發組態解析服務且持久權威固定拒絕不回 503、合成有效選項回 200/no-store。
  */
 using System.Net;
 using System.Net.Http.Headers;
@@ -105,7 +105,7 @@ public sealed class LeaveEndpointTests
         Assert.False(Directory.Exists(tempRoot));
     }
 
-    /// <summary>全球同源 API 仍須驗身分，無資料端時讀取本人請假也回固定服務未就緒。</summary>
+    /// <summary>全球同源 API 仍須驗身分；approved development organization 下資料服務已解析，缺發布權威以固定 500 邊界拒絕而非 503。</summary>
     [Fact]
     public async Task Leave_RoutesRequireIdentityAndAuthority()
     {
@@ -117,13 +117,90 @@ public sealed class LeaveEndpointTests
         using var anonymous = await host.GetAsync(path);
         Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
         using var member = await host.GetAsync(path, true, "synthetic-token-a");
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, member.StatusCode);
+        Assert.Equal(HttpStatusCode.InternalServerError, member.StatusCode);
         Assert.True(member.Headers.CacheControl?.NoStore);
 
         using var typhoon = new HttpRequestMessage(HttpMethod.Post, "/api/leave/typhoon");
         typhoon.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "synthetic-token-b");
         using var denied = await host.SendAsync(typhoon);
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+    }
+
+    /// <summary>固定 goodshepherd20 Test Host 必須解析所有 G3-4 服務；未發布資料權威時授權請求不得因缺 DI 回 503。</summary>
+    [Fact]
+    public async Task Leave_TestOrganizationComposition_ResolvesFailClosedAuthoritiesWithout503()
+    {
+        var accessPolicy = new Mock<IAccessPolicy>(MockBehavior.Strict);
+        accessPolicy.Setup(policy => policy.AuthorizeAsync(It.IsAny<Actor>(), It.IsAny<string>(),
+                It.IsAny<AccessOperation>(), It.IsAny<DataScope>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AccessDecision(true, ScopeLevel.Tenant, "synthetic-allowed"));
+        var options = new SyntheticLeaveEntryOptions();
+        await using var host = new GoodShepherd2TestHost(services =>
+        {
+            services.AddSingleton<IAccessPolicy>(accessPolicy.Object);
+            services.AddSingleton<ILeaveEntryOptions>(options);
+        });
+        await host.InitializeAsync();
+
+        using (var scope = host.Services.CreateScope())
+        {
+            var adapter = Assert.IsType<LeavePersistenceContractAdapter>(
+                scope.ServiceProvider.GetRequiredService<ILeaveAuthority>());
+            Assert.Same(adapter, scope.ServiceProvider.GetRequiredService<ILeaveTypeDefaultAuthority>());
+            Assert.Same(adapter, scope.ServiceProvider.GetRequiredService<ILeaveAttachmentGrantSource>());
+            Assert.Same(adapter, scope.ServiceProvider.GetRequiredService<ILeaveAttachmentRetentionStore>());
+            Assert.Same(adapter, scope.ServiceProvider.GetRequiredService<ILeaveAttachmentUpload>());
+            Assert.Same(adapter, scope.ServiceProvider.GetRequiredService<IPrivateAttachmentStore>());
+            Assert.IsType<LeaveRequestService>(scope.ServiceProvider.GetRequiredService<LeaveRequestService>());
+            Assert.IsType<LeaveAttachmentAccessService>(scope.ServiceProvider.GetRequiredService<LeaveAttachmentAccessService>());
+            Assert.IsType<AttachmentRetentionJob>(scope.ServiceProvider.GetRequiredService<AttachmentRetentionJob>());
+        }
+
+        var requestId = Guid.NewGuid();
+        var attachmentId = Guid.NewGuid();
+        var responses = new List<HttpResponseMessage>();
+        try
+        {
+            responses.Add(await host.GetAsync("/api/leave/options", bearer: true));
+            responses.Add(await host.GetAsync($"/api/leave/requests/{requestId:D}", bearer: true));
+            responses.Add(await SendJsonAsync($"/api/leave/initialize", "{}"));
+            responses.Add(await SendJsonAsync("/api/leave/requests",
+                $"{{\"leaveTypeCode\":\"annual\",\"deputyContactId\":\"{Guid.NewGuid():D}\",\"startsAtLocal\":\"2026-12-11T09:00:00\",\"endsAtLocal\":\"2026-12-11T10:00:00\"}}"));
+            responses.Add(await SendJsonAsync("/api/leave/typhoon", "{\"date\":\"2026-12-11\"}"));
+            using (var upload = new HttpRequestMessage(HttpMethod.Post, $"/api/leave/requests/{requestId:D}/attachments"))
+            {
+                upload.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "synthetic-token-a");
+                upload.Content = new ByteArrayContent([0x01, 0x02, 0x03]);
+                upload.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+                responses.Add(await host.SendAsync(upload));
+            }
+            responses.Add(await host.GetAsync(
+                $"/api/leave/requests/{requestId:D}/attachments/{attachmentId:D}", bearer: true));
+
+            Assert.Equal(HttpStatusCode.OK, responses[0].StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, responses[^1].StatusCode);
+            Assert.All(responses, response => Assert.NotEqual(HttpStatusCode.ServiceUnavailable, response.StatusCode));
+            foreach (var response in responses.Where(response => response.StatusCode == HttpStatusCode.InternalServerError))
+                Assert.DoesNotContain(LeavePersistenceContractException.SafeMessage,
+                    await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+            accessPolicy.Verify(policy => policy.AuthorizeAsync(It.IsAny<Actor>(), It.IsAny<string>(),
+                It.IsAny<AccessOperation>(), It.IsAny<DataScope>(), It.IsAny<CancellationToken>()), Times.Exactly(5));
+        }
+        finally
+        {
+            foreach (var response in responses)
+                response.Dispose();
+        }
+
+        Assert.Equal(0, host.ActiveLeases);
+
+        async Task<HttpResponseMessage> SendJsonAsync(string path, string json)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, path);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "synthetic-token-a");
+            request.Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
+            return await host.SendAsync(request);
+        }
     }
 
     /// <summary>以完整 Program／Kestrel 管線證明合成 G3-4 authority 已註冊時服務可解析、匿名請求仍拒絕，已驗身分不回 503。</summary>
