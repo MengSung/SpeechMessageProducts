@@ -348,3 +348,11 @@ G2-2/R2-C-008 離線 Published SavedQuery 查詢範圍測試 4／4，零失敗�
 2026-12-09 19:24 Asia/Taipei (UTC+08:00)｜G2-2 合併前守門：Release 全方案建置 0 錯誤／67 警告；串行篩選測試 15,946 通過、0 失敗、42 略過，略過為 F12 6／G3 30／G4 5／G5 1 LiveGS2，未計通過。第一次測試缺 EINVOICE_TEST_DB 導致電子發票 60 個 LocalDB fixture 即時拒絕，改設 EInvoice_Audit_Test 後完整重跑通過。文件 3,247／0、變更編碼 12／0、ProgressPage 28／28、方案 65 專案。完整 log SHA-256 675700A4A2063252BDF65F6FE6B96671F574016E95BC9E2E7F699FFAA1A84881。
 
 2026-12-09 19:24 Asia/Taipei (UTC+08:00)｜G2-2 LiveGS2 測試執行呼叫在執行前遭環境政策拒絕，PowerShell command 未啟動，無鎖檔、無 D365 連線與寫入；未用替代入口重試，LiveGS2 保留實機待補。CR-B-015 現用 12/07 封存快照部分回覆，relationship Merge/Delete 與產品端 durable F4 owner 尚未證實，外部審查未完成。
+2026-12-09 23:47 Asia/Taipei (UTC+08:00)｜按好牧人 2.0 計畫 02 §4 完成全方案 Release build 與一般測試守門。`dotnet build` exit 0、0 warnings／0 errors；測試使用完整七項排除篩選，保留 Gs2Sql／EiSql，設定 `GS2_TEST_DB=GS2_LaneC_Test`、`EINVOICE_TEST_DB=EInvoice_Audit_Test`，32 個測試回合 15,958 通過、42 跳過、0 失敗。42 項未計通過。完整輸出 `wp-reports/evidence/full-solution-build-20261209-lane-c-final.log` SHA-256 `5D43C78CFB5AA0326ACEF97982B12433291E910503DABD19E517C67C3A3FA7F6`；測試 log SHA-256 `EEDE7DD995AF96FEE92FFD8B8A926F0898754DD396724264C7176FBB2844C535`。測試前後 LocalDB 狀態已核對並回到 Stopped。外部雙模型審查因供應商額度不足未完成，沒有標記為通過。第一輪未結案。
+
+## 2026-12-10 00:51 Asia/Taipei (UTC+08:00)｜G2-2 本地複核
+
+LiveGS2 保存證據顯示 Published SavedQuery 定位成功，而 FetchXML RetrieveMultiple 回 0x80040203／內層 0x80040216。證據含 olderthan-x-minutes value="0"，但缺完整 fault detail 及可隔離伺服器重現，根因未定，不能歸因於零分鐘條件。最新離線 G2ViewScenarioReadbackTests 10／10 通過，TRX SHA-256 A029EF0EFF731D99A3E1236160A1DAEA4BC86474EB6E78D6803678BEE1970236。文件說明 3,249／0、diff check 與兩個 C# 檔 UTF-8／CRLF 檢查通過。未重跑 LiveGS2，未連線或寫入 D365，合併鎖仍由線 C 持有。外部雙模型審查因供應商額度不足未完成。全方案守門需在本輪修改後重跑。
+## 2026-12-10 01:16 Asia/Taipei (UTC+08:00)｜修改後全方案本地守門
+
+方案篩選守門 3／3 通過。單一 MSBuild 節點 Release 全方案 32 個 target-framework 測試回合共 15,962 Passed、0 Failed、42 NotExecuted。42 個 Deployment LiveGS2 閘門未計為通過。27 個本輪各專案 TRX 及五個多目標專案 net48 獨立補測 TRX 已保存，五個補測均通過。Deployment.Tests 4,109 Passed、42 NotExecuted、0 Failed。G2-2 定向 TRX 10／10，SHA-256 A029EF0EFF731D99A3E1236160A1DAEA4BC86474EB6E78D6803678BEE1970236；文件說明 3,249／0、C# 位元組格式與 diff check 通過。此為離線／LocalDB 結果，不代表 LiveGS2 通過。FetchXML 實機拒絕根因仍未確認，未重跑 D365。外部雙模型審查因供應商額度不足未完成。merge lock 仍由線 C 持有，因此尚未合併。

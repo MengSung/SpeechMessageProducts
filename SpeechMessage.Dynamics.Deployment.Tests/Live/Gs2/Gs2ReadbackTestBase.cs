@@ -6,11 +6,12 @@
 主要功能與流程：先檢查 opt-in 及目標白名單，再以只讀控制代碼核對線 C 的 D365
 鎖，借用既有部署組態與組織寫入鎖；連線後先驗證伺服器身分，再進行已發布 metadata
 或資料操作。資料驗收在送出前取得每筆資料正式主鍵、驗證查無舊列並寫入唯一證據；G2-2
-只讀明列的已發布 SavedQuery，將原 FetchXML 保留並加上單一本輪主鍵條件。
+先以單一交易建立合成列，於交易外只讀明列的已發布 SavedQuery，再以獨立交易精確清理。
+`querytype` 依系統欄位的 Int32 wire type 比對，原 FetchXML 限定本輪單一主鍵。
 發布前診斷只保存指定欄位、鍵、雙端關聯的純值或同表欄位序號，供離線重播服務端預設。
 信任邊界與隔離：組織、協作鎖根、證據根均由部署契約指定，禁止從測試環境變數改選。
 候選教會使用線 C 保留代碼、測試旗標及合成名稱；查詢只限本次預定主鍵或候選代碼。
-不讀取正式使用者資料、LINE 或金流。失敗輸出只含核定組織、測試階段和例外類型。
+不讀取正式使用者資料、LINE 或金流。失敗輸出只含核定組織、測試階段、例外類型及 SDK 數字錯誤碼，不讀取 fault 本文。
 資源擁有權：每案擁有取消來源、鎖與組態、SDK 租約，依取得反序釋放。每次 SDK
 傳輸上限三十秒，個案檢查及資料確認分開計時；已開始的同步 SDK 呼叫完成才釋放租約。
 沒有重試寫入、任務或長期快取。持久證據只含合成標記與穩定主鍵，供案例中斷後精確查核。
@@ -23,6 +24,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.ServiceModel;
 using System.Text;
 using System.Threading;
 using Microsoft.Xrm.Sdk;
@@ -359,12 +361,119 @@ internal sealed partial class Gs2ReadbackTestBase
             throw new ReadbackFailure($"candidate baseline confirmation failed ({error.GetType().Name}{initial}); evidence {operation}");
         }
         if (failure is not null)
-            throw new ReadbackFailure($"transaction failed ({failure.GetType().Name}); evidence {operation}");
+            throw new ReadbackFailure($"transaction failed ({SafeFailureSummary(failure)}); evidence {operation}");
         cancellationToken.ThrowIfCancellationRequested();
     }
 
     /// <summary>
-    /// 只讀固定 G2-2 已發布 SavedQuery，並把本輪合成列的正式主鍵加成根層 AND 條件。
+    /// 先以單一 ExecuteTransaction 建立本輪候選，再於交易外執行唯讀檢視查詢，最後以另一個交易清理。
+    /// 建立結果未知時按原主鍵確認哪些列存在，只刪除欄位標記及租戶範圍都符合本輪候選的列。
+    /// </summary>
+    /// <param name="candidates">本輪唯一正式主鍵的合成候選列。</param>
+    /// <param name="createTransaction">僅含一筆對應 CreateRequest 的原子建立交易。</param>
+    /// <param name="inspectCreated">候選建立後執行的有界只讀驗收；例外會觸發精確清理。</param>
+    internal void ExecuteCreateReadCleanup(IReadOnlyList<Entity> candidates,
+        ExecuteTransactionRequest createTransaction, Action inspectCreated)
+    {
+        ArgumentNullException.ThrowIfNull(candidates);
+        ArgumentNullException.ThrowIfNull(createTransaction);
+        ArgumentNullException.ThrowIfNull(inspectCreated);
+        Require(candidates.Count is >= 1 and <= 6 && createTransaction.Requests.Count == candidates.Count &&
+            candidates.All(row => row.Id != Guid.Empty) &&
+            candidates.Select(row => row.Id).Distinct().Count() == candidates.Count &&
+            createTransaction.Requests.All(request => request is CreateRequest) &&
+            createTransaction.Requests.Cast<CreateRequest>().Select(request =>
+                (request.Target.LogicalName, request.Target.Id)).SequenceEqual(candidates.Select(candidate =>
+                (candidate.LogicalName, candidate.Id))), "create transaction identity");
+        RequireAbsent(candidates, cancellationToken);
+
+        var operation = Guid.NewGuid().ToString("N");
+        var directory = Path.Combine(artifactRoot, operation);
+        SchemaDeploymentCli.EnsureNoLinks(directory);
+        _ = SchemaFiles.WriteNew(directory, "candidates.json", new
+        {
+            Operation = operation,
+            Candidates = candidates.Select(row => new
+            {
+                Entity = row.LogicalName,
+                row.Id,
+                Marker = row.GetAttributeValue<string>(CandidateMarkerAttribute(row.LogicalName)),
+                Scope = row.Attributes.TryGetValue(CandidateScopeAttribute(row.LogicalName), out var scope)
+                    ? scope is EntityReference reference ? reference.Id : scope
+                    : null
+            }).ToArray()
+        });
+
+        Exception? failure = null;
+        var creationConfirmed = false;
+        try
+        {
+            if (service.Execute(createTransaction) is not ExecuteTransactionResponse)
+                throw new InvalidOperationException("G2-2 creation transaction response type mismatch.");
+            creationConfirmed = true;
+            inspectCreated();
+        }
+        catch (Exception error)
+        {
+            failure = error;
+        }
+
+        using var verification = new CancellationTokenSource(VerificationTimeout);
+        IReadOnlyList<EntityReference> present;
+        if (creationConfirmed)
+        {
+            present = candidates.Select(candidate => candidate.ToEntityReference()).ToArray();
+        }
+        else
+        {
+            try
+            {
+                present = ReadPresentCandidates(candidates, verification.Token);
+            }
+            catch (Exception error)
+            {
+                throw new ReadbackFailure($"candidate presence confirmation failed ({SafeFailureSummary(error)}); evidence {operation}");
+            }
+        }
+
+        Exception? cleanupFailure = null;
+        if (present.Count > 0)
+        {
+            var cleanup = new ExecuteTransactionRequest { Requests = [], ReturnResponses = false };
+            foreach (var reference in present.Reverse())
+                cleanup.Requests.Add(new DeleteRequest { Target = reference });
+            try
+            {
+                if (service.Execute(cleanup) is not ExecuteTransactionResponse)
+                    throw new InvalidOperationException("G2-2 cleanup transaction response type mismatch.");
+            }
+            catch (Exception error)
+            {
+                cleanupFailure = error;
+            }
+        }
+
+        try
+        {
+            RequireAbsent(candidates, verification.Token);
+        }
+        catch (Exception error)
+        {
+            var original = failure is null ? string.Empty : "; original " + SafeFailureSummary(failure);
+            var cleanup = cleanupFailure is null ? string.Empty : "; cleanup " + SafeFailureSummary(cleanupFailure);
+            throw new ReadbackFailure($"candidate cleanup confirmation failed ({SafeFailureSummary(error)}{original}{cleanup}); evidence {operation}");
+        }
+
+        if (failure is not null)
+            throw new ReadbackFailure($"create/readback failed ({SafeFailureSummary(failure)}); evidence {operation}");
+        if (cleanupFailure is not null)
+            throw new ReadbackFailure($"cleanup transaction failed ({SafeFailureSummary(cleanupFailure)}); evidence {operation}");
+        cancellationToken.ThrowIfCancellationRequested();
+    }
+
+    /// <summary>
+    /// 只讀固定 G2-2 已發布 SavedQuery。系統欄 querytype 必須以 Int32 0 表示 system view，
+    /// statecode 仍以 OptionSetValue 讀取；再把本輪合成列的正式主鍵加成根層 AND 條件。
     /// 來源 View 只接受明列實體與名稱，必須唯一、啟用且為系統檢視；回傳請求不保留 SDK 列，
     /// 呼叫端只把單筆範圍查詢放進自清理交易，並以資料列主鍵驗證成員資格。
     /// </summary>
@@ -396,14 +505,56 @@ internal sealed partial class Gs2ReadbackTestBase
         Require(views.Count == 1, "G2-2 unique active system view");
         var view = views[0];
         var fetchXml = view.GetAttributeValue<string>("fetchxml");
+        var isSystemView = view.Attributes.TryGetValue("querytype", out var queryTypeValue) &&
+            queryTypeValue is int queryType && queryType == 0;
         Require(view.GetAttributeValue<string>("name") == viewName &&
             view.GetAttributeValue<string>("returnedtypecode") == entity &&
-            view.GetAttributeValue<OptionSetValue>("querytype")?.Value == 0 &&
+            isSystemView &&
             view.GetAttributeValue<OptionSetValue>("statecode")?.Value == 0 &&
             !string.IsNullOrWhiteSpace(fetchXml), "G2-2 published system view identity");
 
         var scopedFetchXml = G2ViewReadbackScope.ConstrainToRecordId(fetchXml!, entity, primaryId, recordId);
         return new RetrieveMultipleRequest { Query = new FetchExpression(scopedFetchXml) };
+    }
+
+    /// <summary>
+    /// 執行已通過 entity／view 白名單與正式 SavedQuery 核對的單主鍵讀取，並只回傳命中布林值。
+    /// 先保存 FetchXML 純值供故障重現；例外摘要只含固定 SDK 型別與數字錯誤碼，不含伺服器本文。
+    /// </summary>
+    internal bool PublishedViewContains(string entity, string viewName, Guid recordId)
+    {
+        var request = ReadPublishedViewMatchRequest(entity, viewName, recordId);
+        if (request.Query is not FetchExpression fetch)
+            throw new ReadbackFailure("G2-2 fetch expression identity");
+
+        var evidenceDirectory = Path.Combine(artifactRoot, Guid.NewGuid().ToString("N"));
+        SchemaDeploymentCli.EnsureNoLinks(evidenceDirectory);
+        var evidencePath = SchemaFiles.WriteNew(evidenceDirectory, "g2-2-view-query.json", new
+        {
+            Entity = entity,
+            ViewName = viewName,
+            RecordId = recordId,
+            FetchXml = fetch.Query,
+            ObservedUtc = DateTimeOffset.UtcNow
+        });
+
+        RetrieveMultipleResponse response;
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            response = service.Execute(request) as RetrieveMultipleResponse ??
+                throw new ReadbackFailure("G2-2 retrieve multiple response type");
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+        catch (Exception error) when (error is not ReadbackFailure)
+        {
+            throw new ReadbackFailure($"G2-2 view query failed ({SafeFailureSummary(error)}); evidence {evidencePath}");
+        }
+
+        var rows = response.EntityCollection;
+        Require(!rows.MoreRecords && rows.Entities.Count <= 1 &&
+            rows.Entities.All(row => row.LogicalName == entity && row.Id == recordId), "G2-2 single-record view result");
+        return rows.Entities.Count == 1;
     }
 
     /// <summary>以固定失敗訊息標明斷言位置；訊息只能由程式或合成證據識別組成。</summary>
@@ -433,6 +584,78 @@ internal sealed partial class Gs2ReadbackTestBase
             ct.ThrowIfCancellationRequested();
             Require(result.Entities.Count == 0 && !result.MoreRecords, "candidate ID collision or residual row");
         }
+    }
+
+    /// <summary>依精確候選主鍵辨識仍存在的本輪列，並核對合成名稱及教會識別後才允許清理。</summary>
+    private System.Collections.ObjectModel.ReadOnlyCollection<EntityReference> ReadPresentCandidates(
+        IReadOnlyList<Entity> candidates, CancellationToken ct)
+    {
+        var present = new List<EntityReference>();
+        foreach (var group in candidates.GroupBy(candidate => candidate.LogicalName, StringComparer.Ordinal))
+        {
+            ct.ThrowIfCancellationRequested();
+            var exemplar = group.First();
+            var markerAttribute = CandidateMarkerAttribute(group.Key);
+            var scopeAttribute = CandidateScopeAttribute(group.Key);
+            var query = ExactIds(group.Key, group.Key + "id", group.Select(candidate => candidate.Id),
+                markerAttribute, scopeAttribute);
+            var rows = service.RetrieveMultiple(query);
+            ct.ThrowIfCancellationRequested();
+            Require(!rows.MoreRecords && rows.Entities.Count <= group.Count(), "candidate presence result bounds");
+            foreach (var row in rows.Entities)
+            {
+                var expected = group.SingleOrDefault(candidate => candidate.Id == row.Id);
+                Require(expected is not null && row.LogicalName == group.Key &&
+                    row.GetAttributeValue<string>(markerAttribute) == expected.GetAttributeValue<string>(markerAttribute) &&
+                    SameCandidateScope(expected, row, scopeAttribute), "candidate presence identity");
+                present.Add(row.ToEntityReference());
+            }
+        }
+        return present.AsReadOnly();
+    }
+
+    /// <summary>只回傳測試候選採用的固定名稱欄，避免清理查詢讀取不必要的業務欄位。</summary>
+    private static string CandidateMarkerAttribute(string entity) => entity switch
+    {
+        "account" => "name",
+        "contact" => "lastname",
+        "new_caretask" or "new_greetinglog" => "new_name",
+        _ => throw new ReadbackFailure("candidate entity allowlist")
+    };
+
+    /// <summary>逐一比對 account 代碼或子列教會 Lookup，拒絕清理身分不符的候選列。</summary>
+    private static bool SameCandidateScope(Entity expected, Entity actual, string scopeAttribute)
+    {
+        if (!expected.Attributes.TryGetValue(scopeAttribute, out var expectedValue))
+            return true;
+        if (!actual.Attributes.TryGetValue(scopeAttribute, out var actualValue))
+            return false;
+        if (expectedValue is EntityReference expectedReference)
+            return actualValue is EntityReference actualReference &&
+                expectedReference.LogicalName == actualReference.LogicalName && expectedReference.Id == actualReference.Id;
+        return Equals(expectedValue, actualValue);
+    }
+
+    /// <summary>以明確實體清單決定回復範圍欄，絕不由伺服器回應或使用者輸入推導。</summary>
+    private static string CandidateScopeAttribute(string entity) => entity switch
+    {
+        "account" => "new_tenantcode",
+        "contact" => "parentcustomerid",
+        "new_caretask" or "new_greetinglog" => "new_tenantid",
+        _ => throw new ReadbackFailure("candidate entity allowlist")
+    };
+
+    /// <summary>以既有 CLI 安全投影輸出 SDK 數字碼及 ExecuteTransaction 請求索引，不含 fault 本文。</summary>
+    private static string SafeFailureSummary(Exception failure)
+    {
+        using var diagnostics = new StringWriter(CultureInfo.InvariantCulture);
+        DeploymentCli.WriteSupplementalFailureDiagnostics(failure, diagnostics);
+        var summary = diagnostics.ToString().Trim();
+        if (failure is FaultException<OrganizationServiceFault> { Detail: ExecuteTransactionFault transactionFault })
+            summary = string.IsNullOrEmpty(summary)
+                ? $"faulted request index {transactionFault.FaultedRequestIndex}"
+                : summary + $"; faulted request index {transactionFault.FaultedRequestIndex}";
+        return summary.Length == 0 ? failure.GetType().Name : failure.GetType().Name + "; " + summary;
     }
 
     /// <summary>讀取固定工作包鎖，拒絕舊格式鎖同存或任意擴張的 owner；成功後只允許其他讀者共用 handle。</summary>

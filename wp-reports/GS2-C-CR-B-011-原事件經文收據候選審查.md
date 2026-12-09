@@ -219,3 +219,14 @@ CR-B-011 候選的欄型、Owner／Audit、history／receipt Active key 與 CAS�
 重核 G4-2 CR-A-015 離線候選時，將 phase 12 自訂 BigInt 支援限制於 `12-lifecycle-persistence`，其餘 schema scope 不接受 BigInt；為五張旁表建立精確欄位清冊與只新增 plan gate，明確限 goodshepherd20，CLI apply 在連線前拒絕。Release/net10.0 定向測試 21／21 通過、零失敗、零略過，包含欄鍵清冊、未核欄位拒絕、plan 動詞白名單、錯誤組織、BigInt metadata 投影、非 lifecycle scope BigInt 拒絕及 apply 零連線拒絕。TRX `wp-reports/evidence/g4-lifecycle-persistence-20261209.trx` SHA-256 `0414990ED6EA49AA26787C399C6446E6B03F763F51D799F7E81AAD26F644D118`。
 
 這是離線定義與部署工具候選，不是 plan/apply 或 D365 讀回。沒有新鮮 goodshepherd20 metadata，未連線或寫入 D365。GS-D15 原事件 receipt 權威保存期限與重送上限仍待決，receipt 清理保持停用。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-09 23:16 Asia/Taipei (UTC+08:00) 線 B CR-B-011 最新候選核對
+
+線 B `gs2/lane-b` HEAD 為 `615690d0bfaee6ec26f7c93003452b7a3374e078`。唯讀比較確認 CR-B-011 schema capability、adapter 與兩個合成測試檔相對 `dbb6a31b61d8fa86bda155bf3beef6ad184ee520` 無差異；線 B 的其他未提交檔案與本案無關，未修改。
+
+- 欄位與擁有權：`new_gs2versehistory`、`new_gs2versereceipt` 候選均為 `UserOwned`、`Audit=true`，各自 Primary ID、`new_name` Primary Name、BigInt `versionnumber` 及 optimistic concurrency 均由 strict gate 精確檢查。History 的必填欄為 String(100)、Account／Contact Lookup、Memo(4000)；receipt 的必填欄為 String(100)、Account／Contact／`new_linechannel` Lookup、String(36) OperationId、兩值 Choice、UserLocal／DateAndTime `new_selectedon`。選填 `new_verseid` 只允許 `NoVerseAvailable` 為 null；Selected 必須指向正式經文。
+- Active key：history `new_ak_gs2versehistory_contact` 欄序 `(new_tenantid,new_contactid)`；receipt `new_ak_gs2versereceipt_operation` 為全組織唯一單欄 `(new_operationid)`。兩者都要求 metadata 狀態為 Active，欄序逐項相等。
+- RowVersion／原子性：history 既有列帶原生 RowVersion 並使用 `UpdateRequest.ConcurrencyBehavior=IfRowVersionMatches`；首次 history Create 或 CAS Update 與 receipt Create 放進同一 `ExecuteTransactionRequest`。交易錯誤／回覆未知後使用新租約依原 OperationId 唯讀查 receipt，核對 tenant、Contact、Channel 與終態；不換鍵、不重送該交易。四條父 Account／Contact relationship gate 精確要求 `Delete=Restrict`、【暫定】`Merge=Cascade`。
+- 保存／清理：實作計畫 90 的 GS-D15 仍為「待決定」，01B 未給 Webhook receipt 權威保存期限或來源重送上限。沒有可核定的 TTL、到期狀態或刪除授權；receipt cleanup 維持停用，不排程、不刪除。這是未閉合的權威資料缺項。
+
+最近可對應此程式候選的 VerseReply Release 合成回執為 46／46，TRX SHA-256 `E62455268357A9B3E346370BD73AFFCD243614D3F91B816FCC00D508070713BB`。本次是文件與源碼唯讀核對，未重跑測試、未取得 goodshepherd20 新鮮已發布 metadata，未產生 schema plan，未連線或寫入 D365。候選符合離線 gate 與同交易方向，仍不構成已發布讀回或清理期限核定。外部雙模型審查因供應商額度不足未完成。

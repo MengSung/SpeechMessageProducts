@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "依 02 §5.2 重基最新整合遠端，持鎖重跑與合併內容相同的 02 §4 全方案守門並 fast-forward 整合；G2-2 LiveGS2 保留實機待補，CR-B-015 fresh metadata／F4 outbox 依線 B owner 續核。外部雙模型審查因供應商額度不足未完成，第一輪結案尚未成立。",
+  "nextAction": "修改後方案篩選守門 3/3；全方案 Release 串行 32 個 target-framework 回合 15,962 Passed、0 Failed、42 個 LiveGS2 證據／實機閘門 NotExecuted，未計通過。42 個未執行項目不代表實機驗收。G2-2 LiveGS2 Published SavedQuery 執行 fault 根因仍未確認，olderthan-x-minutes=0 僅待驗假說。接續離線 fault 矩陣與第一輪／M2-M6 差距，合併鎖仍由線 C 持有。外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-04T01:46:00+08:00",
   "branch": "gs2/lane-c",
   "reviewStatus": "外部雙模型審查因供應商額度不足未完成"

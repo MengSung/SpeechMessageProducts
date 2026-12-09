@@ -1,15 +1,16 @@
 /*
 檔案整體說明
 目的與定位：本測試檔驗證 G2-2 已發布關懷及祝福檢視對合成資料的實際篩選，並驗證 FetchXML 範圍轉換器保留原查詢條件且只命中本輪正式主鍵。
-主要功能與流程：離線案例以合成 SDK 驗證 Published SavedQuery 的實體、名稱、系統檢視與啟用條件，並以合成 XML 驗證根層 AND 主鍵限制、拒絕實體不符、連結實體、空主鍵、DTD 及無效 XML。LiveGS2 案例明確要求 `GS2_D365_READBACK=G2-2`，由共用測試基底驗證固定 goodshepherd20、鎖及 SDK 身分，再建立僅含合成值的教會、Contact、關懷任務與祝福記錄，以已發布 SavedQuery 執行四筆主鍵限定查詢，並在單一 ExecuteTransactionRequest 中反序刪除全部候選。
+主要功能與流程：離線案例以合成 SDK 驗證 Published SavedQuery 的實體、名稱、系統檢視與啟用條件；系統欄 `querytype` 以 Int32 讀回，`statecode` 仍使用 OptionSetValue。並以合成 XML 驗證根層 AND 主鍵限制、拒絕實體不符、連結實體、空主鍵、DTD 及無效 XML。交易 fault 案例注入 SDK 失敗並核對診斷只輸出數字錯誤碼與請求序號。另以合成資料端驗證建立交易、外部唯讀檢視查詢、清理交易的先後及失敗清理。LiveGS2 案例明確要求 `GS2_D365_READBACK=G2-2`；一項只讀案例先以隨機不存在主鍵核對發布檢視，另一項以原子建立交易建立合成候選、在交易外查詢，再以獨立 Delete 交易回收候選。
 使用邊界與維護：View 實體及名稱採固定白名單，檢視必須唯一、啟用且為系統檢視。查詢只加本輪主鍵，不回顯其他教會或 Contact 資料。候選資料使用本線預留代碼、獨立 GUID 與合成名稱。交易或 SDK 結果不確定時不重送建立，測試基底按原主鍵確認零殘留並保留錯誤類型。
-資源與驗證：鎖、使用者組態、SDK lease、取消來源及證據目錄由 Gs2ReadbackTestBase 持有並依反序釋放；SDK 呼叫與整案均有時限，不建立背景工作或跨案例快取。離線測試只證明轉換器契約，LiveGS2 才能證明 D365 發布檢視結果，兩者不可互相代替。
+資源與驗證：鎖、使用者組態、SDK lease、取消來源及證據目錄由 Gs2ReadbackTestBase 持有並依反序釋放；SDK 呼叫與整案均有時限，不建立背景工作或跨案例快取。交易故障測試使用案例擁有的臨時目錄並在 finally 回收。離線測試只證明轉換器與診斷契約，LiveGS2 才能證明 D365 發布檢視結果，兩者不可互相代替。
 */
 using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.IO;
+using System.ServiceModel;
 using System.Xml;
 using System.Xml.Linq;
 using Microsoft.Xrm.Sdk;
@@ -22,7 +23,7 @@ namespace SpeechMessage.Dynamics.Deployment.Tests.Live.Gs2;
 /// <summary>保護 G2 view scoped query 對原始 FetchXML 語意與單列範圍的安全轉換。</summary>
 public sealed class G2ViewScenarioReadbackTests
 {
-    /// <summary>確認 live helper 只讀核定的唯一啟用 system view，並在執行查詢前加入本輪主鍵範圍。</summary>
+    /// <summary>確認 helper 以 Int32 讀回系統檢視類型、只選唯一啟用檢視，並在 FetchXML 加入本輪主鍵範圍。</summary>
     [Fact]
     public void ReadPublishedViewMatchRequest_UsesExactSystemViewAndScopedFetchXml()
     {
@@ -31,7 +32,7 @@ public sealed class G2ViewScenarioReadbackTests
         {
             ["name"] = "逾期關懷任務",
             ["returnedtypecode"] = "new_caretask",
-            ["querytype"] = new OptionSetValue(0),
+            ["querytype"] = 0,
             ["statecode"] = new OptionSetValue(0),
             ["fetchxml"] = "<fetch><entity name='new_caretask'><filter type='or'>" +
                 "<condition attribute='new_taskstatus' operator='eq' value='100000000'/>" +
@@ -72,6 +73,113 @@ public sealed class G2ViewScenarioReadbackTests
         var idCondition = Assert.Single(idFilter.Elements("condition"));
         Assert.Equal("and", (string?)idFilter.Attribute("type"));
         Assert.Equal(recordId.ToString("D"), (string?)idCondition.Attribute("value"));
+    }
+
+    /// <summary>缺少或以錯誤 SDK 型別表示的 querytype 必須拒絕，不能假定該列是系統檢視。</summary>
+    [Fact]
+    public void ReadPublishedViewMatchRequest_RejectsNonIntegerQueryType()
+    {
+        var view = PublishedView("d92dd8d9-4f0d-4a8d-9204-451e9c755401");
+        view["querytype"] = new OptionSetValue(0);
+        var service = new PublishedViewService(view);
+        var probe = new Gs2ReadbackTestBase(service, "unused-offline-root", default);
+
+        var error = Assert.ThrowsAny<Exception>(() =>
+            probe.ReadPublishedViewMatchRequest("new_caretask", "逾期關懷任務",
+                Guid.Parse("8b4b05bd-29f9-4e56-a4d1-a4135218b632")));
+
+        Assert.Equal("G2-2 published system view identity", error.Message);
+    }
+
+    /// <summary>Published view 查詢失敗時保存 FetchXML 證據，輸出只含安全錯誤類型與證據位置。</summary>
+    [Fact]
+    public void PublishedViewContains_PreservesScopedFetchXmlWhenSdkQueryFails()
+    {
+        var artifactRoot = Path.Combine(Path.GetTempPath(), "Gs2ReadbackTest-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(artifactRoot);
+        try
+        {
+            var service = new PublishedViewService(PublishedView("d92dd8d9-4f0d-4a8d-9204-451e9c755401"));
+            var probe = new Gs2ReadbackTestBase(service, artifactRoot, default);
+
+            var error = Assert.ThrowsAny<Exception>(() =>
+                probe.PublishedViewContains("new_caretask", "逾期關懷任務",
+                    Guid.Parse("8b4b05bd-29f9-4e56-a4d1-a4135218b632")));
+
+            Assert.Contains("G2-2 view query failed (NotSupportedException)", error.Message, StringComparison.Ordinal);
+            var evidencePath = Assert.Single(Directory.GetFiles(artifactRoot, "g2-2-view-query.json", SearchOption.AllDirectories));
+            var evidence = File.ReadAllText(evidencePath);
+            Assert.Contains("new_caretaskid", evidence, StringComparison.Ordinal);
+            Assert.DoesNotContain("private server message", error.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(artifactRoot, recursive: true);
+        }
+    }
+
+    /// <summary>交易 fault 摘要只保留 Dataverse 數字碼與失敗請求序號，不輸出原始伺服器本文。</summary>
+    [Fact]
+    public void ExecuteSelfCleaning_FaultSummaryContainsOnlySafeCodeAndRequestIndex()
+    {
+        var artifactRoot = Path.Combine(Path.GetTempPath(), "Gs2ReadbackTest-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(artifactRoot);
+        try
+        {
+            var id = Guid.Parse("cd64db53-baa7-4946-8ad6-429eb18354fe");
+            var candidate = new Entity("account", id) { ["name"] = "synthetic" };
+            var transaction = new ExecuteTransactionRequest { Requests = [] };
+            transaction.Requests.Add(new CreateRequest { Target = candidate });
+            transaction.Requests.Add(new DeleteRequest { Target = candidate.ToEntityReference() });
+            var probe = new Gs2ReadbackTestBase(new ExecuteTransactionFaultService(), artifactRoot, default);
+
+            var error = Assert.ThrowsAny<Exception>(() => probe.ExecuteSelfCleaning([candidate], transaction,
+                _ => throw new InvalidOperationException("The synthetic transaction unexpectedly succeeded.")));
+
+            Assert.Contains("Dataverse fault code[0]: 0x80040216", error.Message, StringComparison.Ordinal);
+            Assert.Contains("faulted request index 3", error.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("synthetic private server message", error.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(artifactRoot, recursive: true);
+        }
+    }
+
+    /// <summary>建立交易成功後，檢視讀取在交易外執行，完成或失敗都必須清掉同一候選主鍵。</summary>
+    [Fact]
+    public void ExecuteCreateReadCleanup_UsesSeparateTransactionsAndCleansAfterReadFailure()
+    {
+        var artifactRoot = Path.Combine(Path.GetTempPath(), "Gs2ReadbackTest-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(artifactRoot);
+        try
+        {
+            var id = Guid.Parse("0af3e890-f142-46e4-9714-6c92aaae7ba6");
+            var candidate = new Entity("account", id)
+            {
+                ["name"] = "GS2-G2-2-synthetic",
+                ["new_tenantcode"] = "g399"
+            };
+            var create = new ExecuteTransactionRequest { Requests = [] };
+            create.Requests.Add(new CreateRequest { Target = candidate });
+            var service = new SelfCleaningLifecycleService();
+            var probe = new Gs2ReadbackTestBase(service, artifactRoot, default);
+
+            var error = Assert.ThrowsAny<Exception>(() => probe.ExecuteCreateReadCleanup([candidate], create,
+                () =>
+                {
+                    Assert.NotNull(service.Stored);
+                    throw new InvalidOperationException("synthetic view read failure");
+                }));
+
+            Assert.Contains("create/readback failed (InvalidOperationException)", error.Message, StringComparison.Ordinal);
+            Assert.Null(service.Stored);
+            Assert.Equal("baseline,create,delete,baseline", string.Join(",", service.Operations));
+        }
+        finally
+        {
+            Directory.Delete(artifactRoot, recursive: true);
+        }
     }
 
     /// <summary>重複的已發布檢視名稱會失敗關閉，避免任選其中一份 FetchXML。</summary>
@@ -141,7 +249,7 @@ public sealed class G2ViewScenarioReadbackTests
     {
         ["name"] = "逾期關懷任務",
         ["returnedtypecode"] = "new_caretask",
-        ["querytype"] = new OptionSetValue(0),
+        ["querytype"] = 0,
         ["statecode"] = new OptionSetValue(0),
         ["fetchxml"] = "<fetch><entity name='new_caretask'/></fetch>"
     };
@@ -191,6 +299,108 @@ public sealed class G2ViewScenarioReadbackTests
         public void Disassociate(string entityName, Guid id, Relationship relationship, EntityReferenceCollection rows) =>
             throw new NotSupportedException("Read-only synthetic service.");
     }
+
+    /// <summary>只在 Execute 注入自清理交易 fault，其餘精確主鍵讀回皆回空集合以模擬回滾確認。</summary>
+    private sealed class ExecuteTransactionFaultService : IOrganizationService
+    {
+        /// <summary>所有基線與交易後查核都回傳空集合，確定合成列沒有殘留。</summary>
+        public EntityCollection RetrieveMultiple(QueryBase query) => new([]);
+
+        /// <summary>模擬包含敏感本文的伺服器 fault，供安全診斷契約驗收。</summary>
+        public OrganizationResponse Execute(OrganizationRequest request) =>
+            throw new FaultException<OrganizationServiceFault>(new ExecuteTransactionFault
+            {
+                ErrorCode = unchecked((int)0x80040216),
+                FaultedRequestIndex = 3,
+                Message = "synthetic private server message"
+            });
+
+        /// <summary>這個合成案例必須透過交易入口執行，因此拒絕其他 SDK 寫入方式。</summary>
+        public Guid Create(Entity entity) => throw new NotSupportedException();
+        /// <summary>這個合成案例不使用逐筆更新。</summary>
+        public void Update(Entity entity) => throw new NotSupportedException();
+        /// <summary>這個合成案例不使用逐筆刪除。</summary>
+        public void Delete(string entityName, Guid id) => throw new NotSupportedException();
+        /// <summary>這個合成案例不建立關聯。</summary>
+        public void Associate(string entityName, Guid id, Relationship relationship, EntityReferenceCollection rows) =>
+            throw new NotSupportedException();
+        /// <summary>這個合成案例不解除關聯。</summary>
+        public void Disassociate(string entityName, Guid id, Relationship relationship, EntityReferenceCollection rows) =>
+            throw new NotSupportedException();
+        /// <summary>此案例只測資料列範圍與 fault 摘要，不允許單列取得。</summary>
+        public Entity Retrieve(string entityName, Guid id, ColumnSet columnSet) => throw new NotSupportedException();
+    }
+
+    /// <summary>模擬獨立建立及刪除交易，讓回歸案例確認唯讀查詢與交易彼此分離。</summary>
+    private sealed class SelfCleaningLifecycleService : IOrganizationService
+    {
+        /// <summary>單一合成帳戶目前存在狀態，隨測試服務回收。</summary>
+        internal Entity? Stored { get; private set; }
+
+        /// <summary>逐項記錄受控生命週期，證明讀取失敗後仍完成清理。</summary>
+        internal List<string> Operations { get; } = [];
+
+        /// <summary>以候選正式主鍵回讀目前合成列或明確回空結果。</summary>
+        public EntityCollection RetrieveMultiple(QueryBase query)
+        {
+            var request = Assert.IsType<QueryExpression>(query);
+            var primaryIds = request.Criteria.Conditions.SelectMany(condition => condition.Values)
+                .OfType<Guid>().ToHashSet();
+            if (Stored is null)
+            {
+                Operations.Add("baseline");
+                return new EntityCollection([]);
+            }
+
+            Operations.Add("presence");
+            if (!primaryIds.Contains(Stored.Id))
+                return new EntityCollection([]);
+
+            var row = new Entity(Stored.LogicalName, Stored.Id);
+            foreach (var attribute in request.ColumnSet.Columns)
+                if (Stored.Attributes.TryGetValue(attribute, out var value))
+                    row[attribute] = value;
+            return new EntityCollection([row]);
+        }
+
+        /// <summary>只接受明確的 Create 或 Delete ExecuteTransaction，拒絕把查詢包進交易。</summary>
+        public OrganizationResponse Execute(OrganizationRequest request)
+        {
+            var transaction = Assert.IsType<ExecuteTransactionRequest>(request);
+            if (transaction.Requests.All(item => item is CreateRequest))
+            {
+                Operations.Add("create");
+                foreach (var create in transaction.Requests.Cast<CreateRequest>())
+                    Stored = create.Target;
+            }
+            else if (transaction.Requests.All(item => item is DeleteRequest))
+            {
+                Operations.Add("delete");
+                Stored = null;
+            }
+            else
+            {
+                throw new InvalidOperationException("Synthetic service refuses mixed transaction requests.");
+            }
+
+            return new ExecuteTransactionResponse();
+        }
+
+        /// <summary>此生命週期案例只透過 ExecuteTransaction 寫入。</summary>
+        public Guid Create(Entity entity) => throw new NotSupportedException();
+        /// <summary>此生命週期案例不逐筆更新。</summary>
+        public void Update(Entity entity) => throw new NotSupportedException();
+        /// <summary>此生命週期案例不逐筆刪除。</summary>
+        public void Delete(string entityName, Guid id) => throw new NotSupportedException();
+        /// <summary>此生命週期案例不建立關聯。</summary>
+        public void Associate(string entityName, Guid id, Relationship relationship, EntityReferenceCollection rows) =>
+            throw new NotSupportedException();
+        /// <summary>此生命週期案例不解除關聯。</summary>
+        public void Disassociate(string entityName, Guid id, Relationship relationship, EntityReferenceCollection rows) =>
+            throw new NotSupportedException();
+        /// <summary>此生命週期案例只執行集合讀回。</summary>
+        public Entity Retrieve(string entityName, Guid id, ColumnSet columnSet) => throw new NotSupportedException();
+    }
 }
 
 /// <summary>G2-2 逾期關懷與當年祝福的正式已發布檢視範圍驗收入口。</summary>
@@ -204,7 +414,7 @@ public sealed class G2ViewScenarioReadbackFactAttribute : FactAttribute
     }
 }
 
-/// <summary>以同組織正式 SavedQuery 執行期限及年度資料情境，所有候選只在單次交易內存在。</summary>
+    /// <summary>以同組織正式 SavedQuery 執行期限及年度情境，先原子建立候選、外部唯讀查詢，再精確清理。</summary>
 [Trait("Category", "LiveGS2")]
 [Trait("Kind", "D365Readback")]
 [Trait("WP", "G2-2")]
@@ -215,6 +425,15 @@ public sealed class G2ViewScenarioLiveReadbackTests
     private const int FollowUpReason = 100000000;
     private const int Birthday = 100000000;
     private const int Active = 0;
+
+    /// <summary>只讀執行主鍵限定的逾期關懷檢視，使用隨機不存在 ID 防止讀回其他教會資料列。</summary>
+    [G2ViewScenarioReadbackFact]
+    public void G2_2_PublishedView_ExecutesSingleIdReadOnlyQuery()
+    {
+        var unknownId = Guid.NewGuid();
+        Gs2ReadbackTestBase.Run("goodshepherd20", probe =>
+            Assert.False(probe.PublishedViewContains("new_caretask", "逾期關懷任務", unknownId)), "G2-2");
+    }
 
     /// <summary>測試已逾期、未逾期、已結案與當年祝福列均依實際發布檢視 FetchXML 篩選。</summary>
     [G2ViewScenarioReadbackFact]
@@ -232,47 +451,18 @@ public sealed class G2ViewScenarioLiveReadbackTests
             var greeting = CreateGreeting(tenant, contact, now.Year);
             Entity[] candidates = [tenant, contact, overdue, future, completed, greeting];
 
-            var overdueQuery = probe.ReadPublishedViewMatchRequest("new_caretask", "逾期關懷任務", overdue.Id);
-            var futureQuery = probe.ReadPublishedViewMatchRequest("new_caretask", "逾期關懷任務", future.Id);
-            var completedQuery = probe.ReadPublishedViewMatchRequest("new_caretask", "逾期關懷任務", completed.Id);
-            var greetingQuery = probe.ReadPublishedViewMatchRequest("new_greetinglog", "本年祝福", greeting.Id);
-            var transaction = new ExecuteTransactionRequest { Requests = [], ReturnResponses = true };
+            var createTransaction = new ExecuteTransactionRequest { Requests = [], ReturnResponses = false };
             foreach (var row in candidates)
-                transaction.Requests.Add(new CreateRequest { Target = row, Parameters = { ["SuppressDuplicateDetection"] = true } });
+                createTransaction.Requests.Add(new CreateRequest { Target = row, Parameters = { ["SuppressDuplicateDetection"] = true } });
 
-            var overdueIndex = AddQuery(overdueQuery);
-            var futureIndex = AddQuery(futureQuery);
-            var completedIndex = AddQuery(completedQuery);
-            var greetingIndex = AddQuery(greetingQuery);
-            for (var index = candidates.Length - 1; index >= 0; index--)
-                transaction.Requests.Add(new DeleteRequest { Target = candidates[index].ToEntityReference() });
-
-            probe.ExecuteSelfCleaning(candidates, transaction, response =>
+            probe.ExecuteCreateReadCleanup(candidates, createTransaction, () =>
             {
-                var replies = Assert.IsType<ExecuteTransactionResponse>(response).Responses;
-                Assert.Equal(transaction.Requests.Count, replies.Count);
-                AssertMembership(replies[overdueIndex], overdue.Id, expected: true);
-                AssertMembership(replies[futureIndex], future.Id, expected: false);
-                AssertMembership(replies[completedIndex], completed.Id, expected: false);
-                AssertMembership(replies[greetingIndex], greeting.Id, expected: true);
+                Assert.True(probe.PublishedViewContains("new_caretask", "逾期關懷任務", overdue.Id));
+                Assert.False(probe.PublishedViewContains("new_caretask", "逾期關懷任務", future.Id));
+                Assert.False(probe.PublishedViewContains("new_caretask", "逾期關懷任務", completed.Id));
+                Assert.True(probe.PublishedViewContains("new_greetinglog", "本年祝福", greeting.Id));
             });
-
-            int AddQuery(RetrieveMultipleRequest request)
-            {
-                var index = transaction.Requests.Count;
-                transaction.Requests.Add(request);
-                return index;
-            }
         }, "G2-2");
-    }
-
-    /// <summary>檢查檢視查詢只回傳單筆指定主鍵或明確空集合，不依顯示名稱判定。</summary>
-    private static void AssertMembership(OrganizationResponse response, Guid id, bool expected)
-    {
-        var rows = Assert.IsType<RetrieveMultipleResponse>(response).EntityCollection;
-        Assert.False(rows.MoreRecords);
-        Assert.All(rows.Entities, row => Assert.Equal(id, row.Id));
-        Assert.Equal(expected ? 1 : 0, rows.Entities.Count);
     }
 
     /// <summary>建立本輪獨有的旗標測試教會，正式帳戶 ID 固定且只在原交易存活。</summary>
