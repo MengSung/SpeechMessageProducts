@@ -3,7 +3,8 @@
 目的與定位：保護 CR-B-011 暫定 G2-1 歷史／收據 adapter 的已發布 metadata fail-closed gate。
 主要功能與流程：以合成 IOrganizationService 回傳固定 WhoAmI、兩個候選實體及兩個父實體關聯 metadata，驗證精確兩把 Active key、
 UserOwned、Audit、Primary ID／Name、RowVersion、Concurrency、欄位 RequiredLevel、型別／長度／Lookup target、
-父列刪除限制、UserLocal DateAndTime 及 Selected／NoVerseAvailable 選項值。負向案例逐欄注入缺必填程度、級聯漂移及錯 Owner／Audit。
+父列 Delete=Restrict／Merge=Cascade、UserLocal DateAndTime 及 Selected／NoVerseAvailable 選項值。負向案例逐欄注入缺必填程度、
+Delete／Merge 策略漂移及錯 Owner／Audit。
 使用邊界與維護：Fixture 由單一測試擁有，所有 SDK 呼叫均在 Moq strict substitute 內完成，Create／Update／
 ExecuteTransaction 永遠拒絕。這些案例僅驗離線 capability gate，不連 D365、不發布結構，也不證明候選已核定。
 */
@@ -63,6 +64,10 @@ public sealed class D365VerseReplySchemaCapabilityTests
     [InlineData("history-contact-cascade")]
     [InlineData("receipt-tenant-cascade")]
     [InlineData("receipt-contact-cascade")]
+    [InlineData("history-tenant-merge")]
+    [InlineData("history-contact-merge")]
+    [InlineData("receipt-tenant-merge")]
+    [InlineData("receipt-contact-merge")]
     public void CandidateMetadataMismatch_FailsClosedBeforeDataWrites(string mismatch)
     {
         var fixture = new Fixture(mismatch);
@@ -252,7 +257,7 @@ public sealed class D365VerseReplySchemaCapabilityTests
             ];
         }
 
-        /// <summary>建立父教會或 Contact 關聯 metadata，並可獨立注入刪除級聯漂移。</summary>
+        /// <summary>建立父教會或 Contact 關聯 metadata，並可獨立注入 Delete 或 Merge 策略漂移。</summary>
         private static EntityMetadata ParentMetadata(string logicalName,
             params OneToManyRelationshipMetadata[] relationships)
         {
@@ -273,7 +278,10 @@ public sealed class D365VerseReplySchemaCapabilityTests
                 {
                     Delete = mismatch == $"{tableName}-{fieldName}-cascade"
                         ? CascadeType.Cascade
-                        : CascadeType.Restrict
+                        : CascadeType.Restrict,
+                    Merge = mismatch == $"{tableName}-{fieldName}-merge"
+                        ? CascadeType.NoCascade
+                        : CascadeType.Cascade
                 }
             };
         }

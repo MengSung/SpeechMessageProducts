@@ -3,7 +3,7 @@
 目的與定位：G2-1 暫定經文歷史與原事件收據結構的唯讀能力守門。
 主要功能與流程：只對固定 goodshepherd20 借用短期 SDK 租約，驗 WhoAmI 後以 RetrieveAsIfPublished=false
 讀兩個候選實體，精確核對 Primary ID／Name、欄位 RequiredLevel、欄型、長度、Lookup target、父列刪除策略、
-Audit、Owner、Concurrency、Active key 欄序及 NoVerseAvailable 選項值，最後回傳不含 SDK 物件的能力純值。
+父列合併策略、Audit、Owner、Concurrency、Active key 欄序及 NoVerseAvailable 選項值，最後回傳不含 SDK 物件的能力純值。
 使用邊界與維護：本檔絕不建立或修改結構及資料。欄鍵為 CR-B-011 暫定草案，任何未知、缺欄或不符都回報
 未就緒；呼叫端只有明確 IsReady 才可繼續。租約由共用 helper 在同步讀取完成後 fault／Dispose，沒有快取、
 背景工作或資源所有權轉移。合成 SDK 測試不代表 D365 已發布讀回，收據保存期限未核定前清理仍停用。
@@ -40,7 +40,7 @@ internal static class D365VerseReplySchemaCapability
         return GoodShepherd2SchedulingCrmLease.Execute(manager, expectedOrganizationId, ReadMetadata, cancellationToken);
     }
 
-    /// <summary>在一個 WhoAmI 已驗證的租約內讀取候選兩表，不觸及任何資料列。</summary>
+    /// <summary>在一個 WhoAmI 已驗證的租約內讀取候選兩表及父關聯，不觸及任何資料列。</summary>
     private static VerseReplySchemaReadiness ReadMetadata(IOrganizationService service)
     {
         var blockers = new List<string>();
@@ -67,16 +67,16 @@ internal static class D365VerseReplySchemaCapability
             if (account is not null)
             {
                 if (history is not null)
-                    RequireRestrictedDelete(account, "new_gs2versehistory", "new_tenantid", blockers);
+                    RequireDeleteRestrictMergeCascade(account, "new_gs2versehistory", "new_tenantid", blockers);
                 if (receipt is not null)
-                    RequireRestrictedDelete(account, "new_gs2versereceipt", "new_tenantid", blockers);
+                    RequireDeleteRestrictMergeCascade(account, "new_gs2versereceipt", "new_tenantid", blockers);
             }
             if (contact is not null)
             {
                 if (history is not null)
-                    RequireRestrictedDelete(contact, "new_gs2versehistory", "new_contactid", blockers);
+                    RequireDeleteRestrictMergeCascade(contact, "new_gs2versehistory", "new_contactid", blockers);
                 if (receipt is not null)
-                    RequireRestrictedDelete(contact, "new_gs2versereceipt", "new_contactid", blockers);
+                    RequireDeleteRestrictMergeCascade(contact, "new_gs2versereceipt", "new_contactid", blockers);
             }
         }
         return new VerseReplySchemaReadiness(blockers.Count == 0, blockers.AsReadOnly());
@@ -182,15 +182,16 @@ internal static class D365VerseReplySchemaCapability
             blockers.Add($"{table}.{field} 必須為選填 Lookup({target})");
     }
 
-    /// <summary>父實體讀回的關聯必須指向指定子表與欄位，且刪除策略為 Restrict。</summary>
-    private static void RequireRestrictedDelete(EntityMetadata parent, string childTable, string field,
+    /// <summary>父實體讀回的唯一關聯須精確符合 Delete=Restrict 與 Merge=Cascade 的既有平台契約。</summary>
+    private static void RequireDeleteRestrictMergeCascade(EntityMetadata parent, string childTable, string field,
         List<string> blockers)
     {
         var relationships = parent.OneToManyRelationships?.Where(relationship =>
             relationship?.ReferencingEntity == childTable && relationship.ReferencingAttribute == field)
             .Take(2).ToArray();
-        if (relationships is not [{ CascadeConfiguration.Delete: CascadeType.Restrict }])
-            blockers.Add($"{childTable}.{field} 必須限制父列刪除級聯");
+        if (relationships is not [{ CascadeConfiguration.Delete: CascadeType.Restrict,
+                CascadeConfiguration.Merge: CascadeType.Cascade }])
+            blockers.Add($"{childTable}.{field} 必須符合 Delete=Restrict、Merge=Cascade");
     }
 
     /// <summary>只接受明確必填或平台系統必填欄位；None、unknown 與缺失 RequiredLevel 均拒絕。</summary>

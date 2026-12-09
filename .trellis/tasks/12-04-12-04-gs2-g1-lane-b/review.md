@@ -15,3 +15,7 @@
 2026-12-09 19:49 Asia/Taipei (UTC+08:00)｜G2-3【暫定】schema candidate gate 新增原小組 Lookup RequiredLevel、Delete／Merge 行為、outbox 欄型／主鍵／versionnumber／併發與 Active key 檢查。Release 定向 17／17、CareHostComposition 7／7，未連 D365／LINE，沒有 plan／apply 或資料列寫入。只代表合成候選檢核；現有 Care transaction、outbox owner 及 F4 工作仍未實作，外部雙模型審查因供應商額度不足未完成。
 
 2026-12-09 19:58 Asia/Taipei (UTC+08:00)｜本地複核 G2-3 CR-B-015【暫定】gate。Release 定向 24／24、Web.Tests 全套 Release 2,434／2,434 通過，零失敗、零略過。TRX SHA-256 分別為 `A6D9DF60AF067E6D35DD7F56A33BB75F0686F11B64347969BE7FC3CFD9FFE6AA` 與 `7D2524FC0A54B91BA494692C5DEC1A72AC4566AAAB8C49A4D5AA7A95832DF944`。確認 gate 只表示合成候選欄型及 DI 形狀，不能授權資料交易或 F4；Care writer／排程仍 fail closed。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-09 20:14 Asia/Taipei (UTC+08:00)｜依線 C CR-B-011 20:01 通知補上四條 Account／Contact parent relationship 的 `Merge=Cascade` 精確檢查，負向測試逐條注入 NoCascade。測試在 gate 修正前先得到預期 RED，修正後 Release 定向 29／29 通過，TRX SHA-256 `90DFB5806AFB1D7A3BE3424EDE7D1893113E606B4F78898AFBF3262471D4D238`。能力結果仍只是【暫定】候選驗收，沒有新鮮 D365 metadata 或 schema 核准。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-09 20:18 Asia/Taipei (UTC+08:00)｜完整 Web.Tests Release 2,438／2,438 通過，零失敗、零略過，TRX SHA-256 `F20A5CC10B71C394ECD813322F310498327457557E0638F27C91328E158CFC4D`。文件說明 3,278 檔、ProgressPage 28／28、JS 語法與 C# 位元組檢查均通過。外部雙模型審查因供應商額度不足未完成，未標記為已審查。
