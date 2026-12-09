@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "2026-12-10 02:27 Asia/Taipei (UTC+08:00)：G4-2 metadata gate 候選 Release 17／17 通過，四 authority 仍由既有 fail-closed adapter 提供，候選未加入 AddLaneA。CR-A-015 世代欄／旁表及同交易權威未發布。按順序續做 G4-1 離線部分；共享整合鎖由 C／G2-2 持有，不推送／合併。",
+  "nextAction": "2026-12-10 02:34 Asia/Taipei (UTC+08:00)：G4-2 候選提交 6926c20a8；定向 17／17、Web.Tests 2,405／2,405、文件守門 3,265／0、ProgressPage 28／28。候選未加入 AddLaneA，CR-A-015 世代欄／旁表及同交易權威未發布。按序續做 G4-1 離線部分；共享整合鎖由 C／G2-2 持有，不推送／合併。",
   "createdAt": "2026-12-08T05:04:12Z",
   "branch": "gs2/lane-a"
 }
