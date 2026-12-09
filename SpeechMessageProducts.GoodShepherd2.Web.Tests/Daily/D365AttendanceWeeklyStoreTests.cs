@@ -1,11 +1,12 @@
 /*
 檔案整體說明
-目的與定位：G2-1 出席週列查詢與寫入候選的合成 SDK 契約測試，覆蓋既有單列寫入與新增完整週快照。
+目的與定位：G2-1 出席週列合成 SDK 契約測試，覆蓋唯讀週快照、明確寫入及結果未知後的原鍵對帳。
 主要功能與流程：固定台北星期日對照 UTC 半開日期，合成已發布週鍵、舊鍵、缺時間的舊出席、場次旗標、
 合法零列及跨教會／週／小組、重複列、缺版本、互相矛盾的來源。以查詢欄位、SDK CAS 候選及正式主鍵驗證，
 確認三種聚會首次建立用同一週列鍵，既有列僅規劃單場次旗標與時間。
-使用邊界與維護：替身只接受同步讀取，沒有實機、網路、資料建立或狀態提交。每案獨立擁有候選 SDK，
-取消以當次 token 驅動，驗證原故障向呼叫者傳播，沒有背景工作或保留其他案例的資料。
+使用邊界與維護：合成 SDK 不連線實機或網路。一般候選案例不提交資料；明確寫入案例只在個案記憶體中模擬
+Create、回覆未知及新租約讀回。每個 lease 由個案建立並在斷言後 Dispose，未知結果不得重送 Create，
+回覆分類只映射已讀回的原週列。案例不啟動背景工作，也不保留其他測試的資料。
 */
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
@@ -177,6 +178,82 @@ public sealed class D365AttendanceWeeklyStoreTests
         Assert.Equal(1, fixture.Rows.Entities[0].GetAttributeValue<int>("new_sunday_present_this_week"));
         Assert.Equal(RecordTime.UtcDateTime,
             fixture.Rows.Entities[0].GetAttributeValue<DateTime>("new_sunday_signing_time"));
+    }
+
+    /// <summary>
+    /// 注入 Create 已持久化後傳輸逾時，保護未知結果分類：僅以新 lease 讀回原週鍵並回傳 false，
+    /// 不重送 Create。斷言唯一資料列存在、建立呼叫一次、失敗 lease 標記淘汰且兩個 lease 均已釋放。
+    /// </summary>
+    [Fact]
+    public async Task TryRecordAsync_UnknownCreateRecoveredByOriginalWeekKey_ReturnsAlreadyRecordedWithoutRetry()
+    {
+        var fixture = new Fixture();
+        Entity? persisted = null;
+        var identity = new WhoAmIResponse
+        {
+            Results = new ParameterCollection
+            {
+                ["OrganizationId"] = fixture.Scope.OrganizationId,
+                ["UserId"] = Guid.NewGuid(),
+                ["BusinessUnitId"] = Guid.NewGuid()
+            }
+        };
+        var leaseMocks = new[]
+        {
+            new Mock<IClientLease>(MockBehavior.Strict),
+            new Mock<IClientLease>(MockBehavior.Strict)
+        };
+        foreach (var lease in leaseMocks)
+        {
+            lease.SetupGet(item => item.Service).Returns(fixture.Sdk.Object);
+            lease.Setup(item => item.MarkFaulted());
+            lease.Setup(item => item.Dispose());
+        }
+
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        var leaseIndex = 0;
+        manager.Setup(item => item.Acquire(It.IsAny<CancellationToken>()))
+            .Returns(() => leaseMocks[leaseIndex++].Object);
+        fixture.Sdk.Setup(item => item.Execute(It.IsAny<OrganizationRequest>()))
+            .Returns<OrganizationRequest>(request =>
+            {
+                if (request is WhoAmIRequest)
+                    return identity;
+
+                var create = Assert.IsType<CreateRequest>(request);
+                var committed = new Entity(create.Target.LogicalName, create.Target.Id)
+                {
+                    RowVersion = "902"
+                };
+                foreach (var attribute in create.Target.Attributes)
+                    committed[attribute.Key] = attribute.Value;
+                committed["statecode"] = new OptionSetValue(0);
+                persisted = committed;
+                fixture.WeekRows = new EntityCollection([committed]);
+                throw new TimeoutException("合成 Create 回覆遺失");
+            });
+        fixture.Sdk.Setup(item => item.Retrieve("contact", fixture.ContactId, It.IsAny<ColumnSet>()))
+            .Returns(fixture.Contact);
+        fixture.Sdk.Setup(item => item.Retrieve("account", fixture.Scope.ChurchId, It.IsAny<ColumnSet>()))
+            .Returns(fixture.Account);
+        fixture.Sdk.Setup(item => item.RetrieveMultiple(It.IsAny<QueryBase>()))
+            .Returns<QueryBase>(_ => new EntityCollection(persisted is null ? [] : [persisted]));
+
+        var deployment = new SchedulingOptions("GoodShepherd2", fixture.Scope.OrganizationId,
+            "Server=unused;Database=Synthetic;Integrated Security=true;Encrypt=true");
+        var store = new D365AttendanceWeeklyStore(new ChurchClock(), manager.Object, deployment);
+
+        bool added = await store.TryRecordAsync(fixture.Record(AttendanceMeeting.Sunday), default);
+
+        Assert.False(added);
+        Assert.NotNull(persisted);
+        Assert.Equal(2, leaseIndex);
+        manager.Verify(item => item.Acquire(It.IsAny<CancellationToken>()), Times.Exactly(2));
+        fixture.Sdk.Verify(item => item.Execute(It.IsAny<CreateRequest>()), Times.Once);
+        leaseMocks[0].Verify(item => item.MarkFaulted(), Times.Once);
+        leaseMocks[0].Verify(item => item.Dispose(), Times.Once);
+        leaseMocks[1].Verify(item => item.MarkFaulted(), Times.Never);
+        leaseMocks[1].Verify(item => item.Dispose(), Times.Once);
     }
 
     /// <summary>小組長代登首次建立週列時標記 Proxy；此列級來源只代表首筆建立者，後續場次不得覆寫。</summary>
