@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "2026-12-10 02:41 Asia/Taipei (UTC+08:00)：G4-1 未發布交易 fail-closed 矩陣提交 eba39044e，定向 50／50、Web.Tests 2,406／2,406、文件守門 3,265／0。CR-A-014 欄鍵／F8-F4-F5 權威未發布，正式資料寫入仍拒絕。依序續做 G4-2 四 authority 離線矩陣與 G3-4；共享整合鎖由 C／G2-2 持有，不推送／合併。",
+  "nextAction": "2026-12-10 03:16 Asia/Taipei (UTC+08:00)：G3-4 fail-closed composition adapter 提交 5da9808b5；Host services 全解析、匿名拒絕及 authenticated request 不回 503。CR-A-012 欄鍵／F9-F4-F5 outbox／附件 authority 未發布，未接正式 D365 writer。G4-2／G3-4 其他可驗離線部分續辦；遠端整合 HEAD c2a92c6d，未推送／合併。",
   "createdAt": "2026-12-08T05:04:12Z",
   "branch": "gs2/lane-a"
 }
