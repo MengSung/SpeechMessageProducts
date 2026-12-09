@@ -16,7 +16,7 @@ window.GS2_PROGRESS.B = {
 
   lane: 'B',
 
-  lastUpdated: '2026-12-09T17:52:00+08:00',
+  lastUpdated: '2026-12-09T17:59:00+08:00',
 
   packages: {
 
@@ -47,7 +47,8 @@ window.GS2_PROGRESS.B = {
   },
 
   log: [
-    '2026-12-09 17:52 Asia/Taipei (UTC+08:00)｜G2-1 代登安全接線修正提交 4ce6654d0；Release composition 3／3、檔案說明 3,278 檔零失敗，G1-7 仍為第一個未完成包。外部雙模型審查因供應商額度不足未完成。',
+    '2026-12-09 17:59 Asia/Taipei (UTC+08:00)｜G2-1 代登修正後 Web.Tests 全套 Release 2,417／2,417 通過、零失敗與略過；進度頁 28／28，檔案說明 3,278 檔零失敗。編譯輸出既有 ToolUtility CS8632 一項警告。G1-7 仍為第一個未完成包，外部雙模型審查因額度不足未完成。',
+    '2026-12-09 17:52 Asia/Taipei (UTC+08:00)｜G2-1 代登安全接線修正提交 4ce6654d0；Release composition 3／3、Web.Tests 全套 Release 2,417／2,417，檔案說明 3,278 檔零失敗、進度頁 28／28；G1-7 仍為第一個未完成包。編譯另有既有 ToolUtility CS8632 一項警告。外部雙模型審查因供應商額度不足未完成。',
     '2026-12-09 13:38 Asia/Taipei (UTC+08:00)｜最終本地守門：全方案 Release 測試 exit 0；檔案說明 3,276 檔、TextEncoding 21 檔、ProgressPage 28／28、git diff --check 均通過。LocalDB 已停止。G1-7 仍缺 F9 同案交易 owner 與兩用途 handler，入口保持未註冊。外部雙模型審查因額度不足未完成。',
     '2026-12-09 13:34 Asia/Taipei (UTC+08:00)｜當前差異全方案 Release 建置 0 警告／錯誤，核定 filter 測試 exit 0。Web 2,412／2,412、Core net10.0／net48 各 1,069／1,069、Hosting 458／458、Deployment 4,084 通過與 42 項 filter 排除。LocalDB 已停止。外部雙模型審查因供應商額度不足未完成。G1-7 仍缺同案權威 owner，邀請兌換維持未註冊。',
 
