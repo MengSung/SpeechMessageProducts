@@ -327,7 +327,7 @@ G1 三包與 M2 模擬皆在更新後的遠端 `1a28e412344704f453b3c6c0dd6eab22
 
 2026-12-09 10:25 Asia/Taipei (UTC+08:00)｜另確認 `new_auditentry` 規劃鍵欄序 `(new_tenantid,new_eventid)` 與 12/07 封存已發布 metadata 的 Active 順序 `(new_eventid,new_tenantid)` 不一致。已記入 CR-B-014 報告與 D365 變更紀錄，要求後續精確 gate 以新鮮 SDK metadata 為準。
 
-2026-12-09 10:37 Asia/Taipei (UTC+08:00)｜部署工具唯讀 export-metadata `goodshepherd20` exit 1，僅顯示一般 Exception，無新快照；已查工具診斷輸出會隱去原始例外本文，未找到本輪本機詳細日誌。根因與本日已發布欄鍵狀態未確認，不重試相同命令，也不把 12/07 封存資料列為本日讀回。
+2026-12-09 10:37 Asia/Taipei (UTC+08:00)｜部署工具唯讀 export-metadata `goodshepherd20` exit 1。Release `Exception.log` 補出 10:34:23 Asia/Taipei、IncidentId `92ca58186ef34aa69bad2124da2415f8`、`CrmConnectionService.CreateOnPremiseClient`，尚未進 metadata 讀取；SHA-256 `ABADDD549F0A40212C2ED86B5E222F459644F36BEA622F68834E227A06A66D9E`。端點／認證／其他連線根因未定，不重試相同命令，不把 12/07 封存資料列為本日讀回；摘要證據 JSON SHA-256 `E1BD4BCD9EDD9342BD32D35C6C19F6B0312AE34707DE3B05C52035BC07A80FD6`。
 
 2026-12-09 10:47 Asia/Taipei (UTC+08:00)｜M5 同帳期全時間軸定向測試 `Billing_FullTimelineWithFakeClock` Core net10.0／net48 各 1／1，篩選守門 3／3。D1 投影與 D5／D8／D11／D12 同帳期，第二帳期 D5／D12 的轉態有獨立 TRX 雜湊，詳見 M5 報告。全為合成離線測試，M5 D365 權威帳務與資源基線未驗。
 
