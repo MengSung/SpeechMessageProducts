@@ -7,7 +7,7 @@
 window.GS2_PROGRESS = window.GS2_PROGRESS || {};
 window.GS2_PROGRESS.C = {
   lane: 'C',
-  lastUpdated: '2026-12-10T02:10:00+08:00',
+  lastUpdated: '2026-12-10T02:11:00+08:00',
   packages: {
     'G1-0b': { status: '自動測試通過（實機待補）', started: '2026-12-04 01:46 Asia/Taipei (UTC+08:00)', finished: '2026-12-06 13:21 Asia/Taipei (UTC+08:00)', commit: 'da160a16010022a1a7d0f1e3cfbbf4fa37f022f8', pending: '2026-12-05 15:59 Asia/Taipei (UTC+08:00) goodshepherd20 第二批獨立 verify=0、三鍵 Active、等值匯出已交接 A、B；C-013 SDK 43／43（含 C-020 宮格四欄鍵拒重與零殘留）。C-038 與 CX-008 限指定教會完成讀回，管理員會友指派由 B 接續。原第二批首次發布檢查未保留完整寫後純值。construction／association 延期。2026-12-05 20:50 Asia/Taipei (UTC+08:00) 已另完成 new_channelslot 三個圖示的已發布讀回，結構與圖示 verify 均回 0，整合含 23c3f7b6d。外部雙模型審查因供應商額度不足未完成。外部安全審查與最終驗收待補。 2026-12-06 04:31 Asia/Taipei (UTC+08:00) 複核既有工作包提交已在遠端 88e109a23；更新版報告列有原始回執與待補項目。 2026-12-06 13:21 Asia/Taipei (UTC+08:00)｜05 第一輪結案。goodshepherd20 已發布 Phase 9／C-013 讀回。construction／association 延期，原案公告以外的 Host 實機、原第二批首次寫後純值歷史缺檔及外審列第二輪（R2-C-001～003）。', report: 'wp-reports/GS2-G1-0b-D365地基.md' },
     'G1-8': { status: '自動測試通過（實機待補）', started: '2026-12-04 16:51 Asia/Taipei (UTC+08:00)', finished: '2026-12-06 13:21 Asia/Taipei (UTC+08:00)', commit: 'da160a16010022a1a7d0f1e3cfbbf4fa37f022f8', pending: '2026-12-05 15:59 Asia/Taipei (UTC+08:00) goodshepherd20 已用正式引擎匯入 20 筆，同名保留獨立主鍵、同檔重送、精確清理至零均通過。實機待補：測試站的 F5 真實通知與手機。外部雙模型審查因供應商額度不足未完成。外部安全審查與最終驗收待補。 2026-12-06 04:31 Asia/Taipei (UTC+08:00) 複核既有工作包提交已在遠端 88e109a23；更新版報告列有原始回執與待補項目。 2026-12-06 13:21 Asia/Taipei (UTC+08:00)｜05 第一輪結案。具名離線雙目標各 6／6。goodshepherd20 正式匯入 20 筆、原檔重送及精確回收通過。測試站 F5／LIFF 手機、實機容量及外審列第二輪（R2-C-004～006）。', report: 'wp-reports/GS2-G1-8-會友匯入.md' },
@@ -29,6 +29,7 @@ window.GS2_PROGRESS.C = {
     M6: { result: '待判定', date: '2026-12-09 13:07 Asia/Taipei (UTC+08:00)', defects: '阻擋 0／一般 0（第一輪模擬完成；L2／L3 與同輪權威資源讀回列第二輪）', report: 'wp-reports/GS2-M6-彩排報告.md' }
   },
   log: [
+    '2026-12-10 02:11 Asia/Taipei (UTC+08:00)｜同步 lane-C.md、第一輪結案快照及進度資料。線 C／整合遠端最新 SHA 為 382b262e9385f6a8d68847dbf83a82e4ceddf3cf；90 核對 28／34 包已整合，6 個 A 包及 B 的 G1-7 仍待完成。',
     '2026-12-10 02:10 Asia/Taipei (UTC+08:00)｜線 C 遠端分支與整合分支均推至 cd307978b53073439190c60a1176b44b7e9ef35a；G5-1 已含於整合歷史。90 核對 28／34 包已整合、6 個 A 包仍待整合；B 的 G1-7 進行中。第一輪狀態維持未結案。',
     '2026-12-10 02:06 Asia/Taipei (UTC+08:00)｜G5-1 清冊提交已隨線 C 歷史合併 commit 46b5275accdd93f66ca6add9ca3c5901db6b9156 推送至整合分支與 gs2/lane-c。整合比對為 28／34 包，仍有 6 個線 A 包提交未整合，線 B G1-7 進行中。第一輪結案快照更新至此 SHA，狀態仍未結案。',
     '2026-12-10 01:49 Asia/Taipei (UTC+08:00)｜第一輪結案彙總快照已建立，明確標記未結案：90 的 34 包中 27 個提交為整合 HEAD 祖先、7 個尚未整合；A／B 仍進行中。三線第二輪清冊目前 103 筆。M2–M6 依 05 §4 保持待判定。',
