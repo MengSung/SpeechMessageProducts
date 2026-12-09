@@ -326,3 +326,9 @@ G1 三包與 M2 模擬皆在更新後的遠端 `1a28e412344704f453b3c6c0dd6eab22
 2026-12-09 10:19 Asia/Taipei (UTC+08:00)｜證據時間界線補記：`new_auditentry` 欄鍵與 Owner／Audit 結論依 2026-12-07 19:38 本機最新封存 metadata，非本日新鮮 SDK 讀回。已更新 CR-B-014 審查與 D365 變更紀錄，避免把封存基線表述為即時環境狀態。
 
 2026-12-09 10:25 Asia/Taipei (UTC+08:00)｜另確認 `new_auditentry` 規劃鍵欄序 `(new_tenantid,new_eventid)` 與 12/07 封存已發布 metadata 的 Active 順序 `(new_eventid,new_tenantid)` 不一致。已記入 CR-B-014 報告與 D365 變更紀錄，要求後續精確 gate 以新鮮 SDK metadata 為準。
+
+2026-12-09 10:37 Asia/Taipei (UTC+08:00)｜部署工具唯讀 export-metadata `goodshepherd20` exit 1，僅顯示一般 Exception，無新快照；已查工具診斷輸出會隱去原始例外本文，未找到本輪本機詳細日誌。根因與本日已發布欄鍵狀態未確認，不重試相同命令，也不把 12/07 封存資料列為本日讀回。
+
+2026-12-09 10:47 Asia/Taipei (UTC+08:00)｜M5 同帳期全時間軸定向測試 `Billing_FullTimelineWithFakeClock` Core net10.0／net48 各 1／1，篩選守門 3／3。D1 投影與 D5／D8／D11／D12 同帳期，第二帳期 D5／D12 的轉態有獨立 TRX 雜湊，詳見 M5 報告。全為合成離線測試，M5 D365 權威帳務與資源基線未驗。
+
+2026-12-09 10:57 Asia/Taipei (UTC+08:00)｜線 C `實作進度資料-線C.js` 更新 M5 同帳期全時間軸結果與 lastUpdated。ProgressPage 28／28、JS syntax 與 diff check 通過。Edge 的既有本機頁仍顯示整合工作樹，CUA 拒絕導覽至線 C 工作樹 URL，故目視檢查目標頁未完成，不宣稱無紅色警告。
