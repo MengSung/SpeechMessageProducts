@@ -16,7 +16,7 @@ window.GS2_PROGRESS.B = {
 
   lane: 'B',
 
-  lastUpdated: '2026-12-09T13:38:00+08:00',
+  lastUpdated: '2026-12-09T17:52:00+08:00',
 
   packages: {
 
@@ -28,7 +28,7 @@ window.GS2_PROGRESS.B = {
 
     'G1-9': { status: '進行中', started: '', finished: '', commit: '066dc44a8', pending: '2026-12-06 16:51 Asia/Taipei (UTC+08:00)｜已合併 3d3af6bdf。01B 五項具名及 04 過渡卡片離線簽章回歸通過；站內稽核查閱、固定原寫入者及 04 §4 六項同輪 T01 證據待補。', report: 'wp-reports/GS2-G1-9-佈告欄與我的通知.md' },
 
-    'G2-1': { status: '進行中', started: '補記 2026-12-06 16:51 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: '066dc44a8', pending: '2026-12-06 18:51 Asia/Taipei (UTC+08:00)｜21581579f 串行 Release 全方案 32 組 14414 項通過，零失敗、零略過，含 Gs2Sql、EiSql 與兩個原匯出讀鎖案例。D365 等待正式提交及現場讀回，線 B 只做離線與既有測試結構證據核對。 CR-B-006 正式原週列同交易、代禱跨週十分鐘去重、正式教會經文來源與種子匯入、T01 及手機、外審見 R2-B-020～022。 2026-12-09 12:47 Asia/Taipei (UTC+08:00)｜在 EInvoice_LaneB_Test 與 13 份唯讀輸入證據核對下，完整 Release 32 TRX、16,044／16,044 已執行案例通過、零失敗；42 項依 filter 排除。經文種子 LiveGS2 500／500 已於 11:50 讀回。本次未重跑 LiveGS2。CR-B-014 新鮮 metadata／F6 fencing 與同週、代禱交易仍待。', report: 'wp-reports/GS2-G2-1-主日與小組出席.md' },
+    'G2-1': { status: '進行中', started: '補記 2026-12-06 16:51 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: '066dc44a8', pending: '2026-12-06 18:51 Asia/Taipei (UTC+08:00)｜21581579f 串行 Release 全方案 32 組 14414 項通過，零失敗、零略過，含 Gs2Sql、EiSql 與兩個原匯出讀鎖案例。D365 等待正式提交及現場讀回，線 B 只做離線與既有測試結構證據核對。 CR-B-006 正式原週列同交易、代禱跨週十分鐘去重、正式教會經文來源與種子匯入、T01 及手機、外審見 R2-B-020～022。 2026-12-09 12:47 Asia/Taipei (UTC+08:00)｜在 EInvoice_LaneB_Test 與 13 份唯讀輸入證據核對下，完整 Release 32 TRX、16,044／16,044 已執行案例通過、零失敗；42 項依 filter 排除。經文種子 LiveGS2 500／500 已於 11:50 讀回。本次未重跑 LiveGS2。CR-B-014 新鮮 metadata／F6 fencing 與同週、代禱交易仍待。 2026-12-09 17:52 Asia/Taipei (UTC+08:00)｜代登候選安全接線修正已提交 4ce6654d0。Host 缺同交易授權 writer 時不註冊代登服務，composition 定向 3／3；合成 writer 測試僅證條件解析，未證實際權威 writer。G2-1 仍進行中。', report: 'wp-reports/GS2-G2-1-主日與小組出席.md' },
 
     'G2-3': { status: '進行中', started: '2026-12-06 17:39 Asia/Taipei (UTC+08:00)', finished: '', commit: '066dc44a8', pending: '2026-12-08 20:00 Asia/Taipei (UTC+08:00)｜Core CareTasks net10.0／net48 各 55/55；Web Care schema capability 8/8。依【暫定】CR-B-012 gate 驗 new_carelog.new_operationid String(36) 及 new_ak_carelog_operation(new_tenantid,new_operationid) Active key；候選齊備時只允許 capability、仍零資料列寫入。已通知線 C 核對原事件來源、Owner／Audit、欄鍵及 Active 讀回。正式 Care writer/F4 尚未接線，R2-B-023～025 實機／暫定／外審待補。', report: 'wp-reports/GS2-G2-3-關懷預警.md' },
 
@@ -47,6 +47,7 @@ window.GS2_PROGRESS.B = {
   },
 
   log: [
+    '2026-12-09 17:52 Asia/Taipei (UTC+08:00)｜G2-1 代登安全接線修正提交 4ce6654d0；Release composition 3／3、檔案說明 3,278 檔零失敗，G1-7 仍為第一個未完成包。外部雙模型審查因供應商額度不足未完成。',
     '2026-12-09 13:38 Asia/Taipei (UTC+08:00)｜最終本地守門：全方案 Release 測試 exit 0；檔案說明 3,276 檔、TextEncoding 21 檔、ProgressPage 28／28、git diff --check 均通過。LocalDB 已停止。G1-7 仍缺 F9 同案交易 owner 與兩用途 handler，入口保持未註冊。外部雙模型審查因額度不足未完成。',
     '2026-12-09 13:34 Asia/Taipei (UTC+08:00)｜當前差異全方案 Release 建置 0 警告／錯誤，核定 filter 測試 exit 0。Web 2,412／2,412、Core net10.0／net48 各 1,069／1,069、Hosting 458／458、Deployment 4,084 通過與 42 項 filter 排除。LocalDB 已停止。外部雙模型審查因供應商額度不足未完成。G1-7 仍缺同案權威 owner，邀請兌換維持未註冊。',
 
