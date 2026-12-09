@@ -1,10 +1,10 @@
 /*
 檔案整體說明
 目的與定位：驗證 G1-7 的唯一邀請文字入口在既有 ChurchMessageDispatcher 中的分派契約。
-主要功能與流程：交付合成的已驗事件、權威範圍及兌換回執，核對管理員只交線 A 的用途處理器。
+主要功能與流程：交付合成已驗事件、權威範圍及兌換服務回執，核對穩定 OperationId 與原 WebhookEventId 由原事件保留並交付管理員用途處理器。
 注入跨教會回執、異主體、重複欄位與用途組合缺漏，驗證不派送或不耗用邀請。
 使用邊界與維護：測試使用獨立的合成依賴及事件文件。文件由各案例處置，等待分派返回才完成；
-不連 LINE、D365 或平台 SQL，實際持久兌換與資源讀回須另行驗收。
+不連 LINE、D365 或平台 SQL。故障案例涵蓋異教會、異 Channel、異主體、空回執及事件識別漂移；實際持久兌換與資源讀回須另行驗收。
 */
 using System.Text.Json;
 using LineMessagingProcessor.AspNetCore.Webhooks;
@@ -35,15 +35,18 @@ public sealed class InviteRedeemTextHandlerTests
         var authority = new ScopeResolver(scope);
         var codes = new Mock<IInviteCodeService>(MockBehavior.Strict);
         var ids = new List<Guid>();
+        var delegated = new List<InviteRedemption>();
         codes.Setup(x => x.RedeemAsync(It.Is<InviteRedeemRequest>(request =>
             request.Scope == scope && request.LineUserId == Subject && request.Code == Code &&
             request.SourceWebhookEventId == "original-event"), default))
             .Callback<InviteRedeemRequest, CancellationToken>((request, _) => ids.Add(request.OperationId))
-            .ReturnsAsync(receipt);
+            .Returns((InviteRedeemRequest request, CancellationToken _) => Task.FromResult<InviteRedemption?>(
+                receipt with { OperationId = request.OperationId, SourceWebhookEventId = request.SourceWebhookEventId }));
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var admin = Handler(InvitePurpose.Administrator);
-        admin.Setup(x => x.HandleAsync(receipt, default)).Returns(() =>
+        admin.Setup(x => x.HandleAsync(It.IsAny<InviteRedemption>(), default))
+            .Callback<InviteRedemption, CancellationToken>((value, _) => delegated.Add(value)).Returns(() =>
         {
             started.TrySetResult();
             return completed.Task;
@@ -67,7 +70,13 @@ public sealed class InviteRedeemTextHandlerTests
         Assert.Equal(2, ids.Count);
         Assert.NotEqual(Guid.Empty, ids[0]);
         Assert.Equal(ids[0], ids[1]);
-        admin.Verify(x => x.HandleAsync(receipt, default), Times.Exactly(2));
+        Assert.Equal(2, delegated.Count);
+        Assert.All(delegated, value =>
+        {
+            Assert.Equal(ids[0], value.OperationId);
+            Assert.Equal("original-event", value.SourceWebhookEventId);
+        });
+        admin.Verify(x => x.HandleAsync(It.IsAny<InviteRedemption>(), default), Times.Exactly(2));
     }
 
     /// <summary>任一範圍無權威時在兌換前返回，已保存回執不相符時保留異常且不會呼叫用途處理器。</summary>
@@ -94,7 +103,12 @@ public sealed class InviteRedeemTextHandlerTests
             scenario == "foreign-subject" ? "U0123456789abcdef0123456789abcdee" : Subject, null);
         if (scenario != "unknown")
             codes.Setup(x => x.RedeemAsync(It.IsAny<InviteRedeemRequest>(), default))
-                .ReturnsAsync(scenario == "denied" ? null : receipt);
+                .Returns((InviteRedeemRequest request, CancellationToken _) => Task.FromResult<InviteRedemption?>(
+                    scenario == "denied" ? null : receipt with
+                    {
+                        OperationId = request.OperationId,
+                        SourceWebhookEventId = request.SourceWebhookEventId
+                    }));
         var handler = new InviteRedeemTextHandler(authority, codes.Object,
             [Handler(InvitePurpose.Administrator).Object, Handler(InvitePurpose.MemberBinding).Object,
                 Handler(InvitePurpose.ProxyRegistration).Object]);

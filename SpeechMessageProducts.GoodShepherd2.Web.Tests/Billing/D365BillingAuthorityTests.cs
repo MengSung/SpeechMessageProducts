@@ -2,7 +2,8 @@
  * 檔案整體說明
  * 目的與定位：驗證 G4-1 Dataverse 候選交易在權威欄位及 F4／F5 耐久契約不足時 fail closed。
  * 主要流程：以固定 goodshepherd20 組織、合成 account 與嚴格 SDK 替身執行實際 adapter，
- * 故障注入缺少付款事件 outbox 或 F4 工作儲存，並確認已暫存的帳期候選不會部分提交。
+ * 故障注入缺少付款事件 outbox 或 F4 工作儲存，並確認帳期候選不會部分提交；另核對本人帳單、虛擬帳號、
+ * F8 Tenant Read 聯絡人投影及 F5 收件人介面的權限、資料隔離和 fail-closed 邊界。
  * 使用邊界與不變條件：測試只使用候選 schema 欄位與合成主鍵，不連線 D365、LINE、銀行或 SQL。
  * 這些測試驗證離線 adapter 的交易界線，不代表 G4-1 欄鍵已發布或可在 LiveGS2 使用。
  * 失敗處理與資源生命週期：每個案例擁有 Strict IOrganizationService、manager 與 lease 替身；
@@ -13,6 +14,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
+using SpeechMessage.Access;
 using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.Billing;
 using SpeechMessageProducts.GoodShepherd2.Web.Billing;
@@ -170,6 +172,120 @@ public sealed class D365BillingAuthorityTests
         Assert.Null(evidence.Currency);
     }
 
+    /// <summary>未具備完整帳期、F8 與付款讀回契約時，拒絕將本人帳單錯誤表述為查無資料。</summary>
+    [Fact]
+    public async Task BillingReadStore_IncompletePublishedContract_ThrowsInsteadOfReturningNotFound()
+    {
+        var store = new D365BillingReadStore();
+        var actor = Actor();
+
+        await Assert.ThrowsAsync<BillingPersistenceContractException>(() =>
+            store.ReadMineAsync(actor, CancellationToken.None));
+        await Assert.ThrowsAsync<BillingPersistenceContractException>(() =>
+            store.ReconcileOriginalAsync(actor, Guid.NewGuid(), CancellationToken.None));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            store.ReadMineAsync(actor, new CancellationToken(canceled: true)));
+    }
+
+    /// <summary>沒有原帳單、本人授權與有效期讀回時，不建立或回傳虛擬帳號。</summary>
+    [Fact]
+    public async Task VirtualAccountBilling_IncompleteReadbackContract_RejectsBeforeReturningAccount()
+    {
+        var store = new D365VirtualAccountBilling();
+
+        await Assert.ThrowsAsync<BillingPersistenceContractException>(() =>
+            store.ReadOriginalAsync(Actor(), Guid.NewGuid(), CancellationToken.None));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            store.ReadOriginalAsync(Actor(), Guid.NewGuid(), new CancellationToken(canceled: true)));
+    }
+
+    /// <summary>未讀回 F8 專用 feature 與範圍時拒絕讀寫帳務聯絡人，不以 Contact 資料替代授權。</summary>
+    [Fact]
+    public async Task BillingContactAdministration_MissingF8Authority_DeniesAndRejectsDirectAccess()
+    {
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        var administration = new D365BillingContactAdministration(CreateAuthority(manager.Object, Organization));
+        var actor = Actor();
+
+        Assert.False(await administration.CanReadAsync(actor, CancellationToken.None));
+        Assert.False(await administration.CanEditAsync(actor, CancellationToken.None));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            administration.ReadAsync(actor, CancellationToken.None));
+        await Assert.ThrowsAsync<BillingPersistenceContractException>(() =>
+            administration.SaveAsync(actor, [Guid.NewGuid()], CancellationToken.None));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            administration.CanReadAsync(actor, new CancellationToken(canceled: true)));
+        manager.Verify(value => value.Acquire(It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    /// <summary>F8 必須明確授予同教會 Tenant Read，資料 adapter 才可回傳正式 Contact 主鍵與同次讀回姓名。</summary>
+    [Fact]
+    public async Task BillingContactAdministration_TenantF8Read_ReturnsDetachedSameTenantProjection()
+    {
+        Guid contactId = Guid.Parse("cccccccc-cccc-4ccc-8ccc-cccccccccccc");
+        var actor = Actor();
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
+            .Returns<OrganizationRequest>(request => request is WhoAmIRequest ? Identity() :
+                throw new InvalidOperationException("Unexpected SDK request."));
+        sdk.Setup(service => service.Retrieve("account", Church, It.IsAny<ColumnSet>())).Returns(TestAccount());
+        sdk.Setup(service => service.RetrieveMultiple(It.IsAny<QueryBase>()))
+            .Returns((QueryBase _) => new EntityCollection([BillingContactRow(contactId, Church)]));
+        sdk.Setup(service => service.Retrieve("contact", contactId, It.IsAny<ColumnSet>()))
+            .Returns(new Entity("contact", contactId)
+            {
+                ["parentcustomerid"] = new EntityReference("account", Church),
+                ["statecode"] = new OptionSetValue(0),
+                ["fullname"] = "測試帳務聯絡人"
+            });
+
+        int released = 0;
+        var lease = new Mock<IClientLease>(MockBehavior.Strict);
+        lease.SetupGet(value => value.Service).Returns(sdk.Object);
+        lease.Setup(value => value.Dispose()).Callback(() => released++);
+        lease.Setup(value => value.MarkFaulted());
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        manager.Setup(value => value.Acquire(It.IsAny<CancellationToken>())).Returns(lease.Object);
+
+        var policy = new Mock<IAccessPolicy>(MockBehavior.Strict);
+        policy.Setup(value => value.AuthorizeAsync(actor, "billing.contacts", AccessOperation.Read,
+                new DataScope(Church, null, null), CancellationToken.None))
+            .ReturnsAsync(new AccessDecision(true, ScopeLevel.Tenant, "Allowed"));
+        var administration = new D365BillingContactAdministration(CreateAuthority(manager.Object, Organization), policy.Object);
+
+        var result = await administration.ReadAsync(actor, CancellationToken.None);
+
+        var row = Assert.Single(result);
+        Assert.Equal(contactId, row.ContactId);
+        Assert.Equal(Church, row.TenantId);
+        Assert.Equal("測試帳務聯絡人", row.DisplayName);
+        policy.Verify(value => value.AuthorizeAsync(actor, "billing.contacts", AccessOperation.Read,
+            new DataScope(Church, null, null), CancellationToken.None), Times.Once);
+        manager.Verify(value => value.Acquire(It.IsAny<CancellationToken>()), Times.Once);
+        lease.Verify(value => value.Dispose(), Times.Once);
+        Assert.Equal(1, released);
+    }
+
+    /// <summary>F8 Allow 若只有 Self 範圍，不能讀取全教會帳務聯絡人集合，也不得開啟 D365 lease。</summary>
+    [Fact]
+    public async Task BillingContactAdministration_SelfF8Read_DeniesBeforeD365Lease()
+    {
+        var actor = Actor();
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        var policy = new Mock<IAccessPolicy>(MockBehavior.Strict);
+        policy.Setup(value => value.AuthorizeAsync(actor, "billing.contacts", AccessOperation.Read,
+                new DataScope(Church, null, null), CancellationToken.None))
+            .ReturnsAsync(new AccessDecision(true, ScopeLevel.Self, "Allowed"));
+        var administration = new D365BillingContactAdministration(CreateAuthority(manager.Object, Organization), policy.Object);
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            administration.ReadAsync(actor, CancellationToken.None));
+
+        policy.Verify(value => value.AuthorizeAsync(actor, "billing.contacts", AccessOperation.Read,
+            new DataScope(Church, null, null), CancellationToken.None), Times.Once);
+        manager.Verify(value => value.Acquire(It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     /// <summary>
     /// 驗證已發布帳務聯絡人 Lookup 只投影同教會、仍啟用且具穩定主鍵的 Contact。
     /// 故障注入使用跨教會 Contact；決定性斷言為整批拒絕，而非把越界聯絡人從結果中靜默移除。
@@ -226,14 +342,19 @@ public sealed class D365BillingAuthorityTests
             .Returns(new Entity("contact", contactId)
             {
                 ["parentcustomerid"] = new EntityReference("account", Church),
-                ["statecode"] = new OptionSetValue(0)
+                ["statecode"] = new OptionSetValue(0),
+                ["fullname"] = "測試帳務聯絡人"
             });
         var transaction = new D365BillingTransaction(sdk.Object, Scope());
 
         var contacts = transaction.ReadBillingContacts();
 
         var contact = Assert.Single(contacts);
-        Assert.Equal(new BillingContact(Church, contactId, IsBillingContact: true, IsActive: true), contact);
+        Assert.Equal(new BillingContact(Church, contactId, IsBillingContact: true, IsActive: true)
+        {
+            DisplayName = "測試帳務聯絡人"
+        }, contact);
+        Assert.Equal("測試帳務聯絡人", contact.DisplayName);
         sdk.Verify(service => service.RetrieveMultiple(It.IsAny<QueryBase>()), Times.Once);
         sdk.Verify(service => service.Retrieve("contact", contactId, It.IsAny<ColumnSet>()), Times.Once);
     }
@@ -267,6 +388,9 @@ public sealed class D365BillingAuthorityTests
 
     /// <summary>合成同教會、供應商與商店範圍。</summary>
     private static BillingTenantScope Scope() => new(Church, "Sinopac", "JesusTest");
+
+    /// <summary>固定合成 F6 伺服器主體，不代表實際測試教會或其授權。</summary>
+    private static Actor Actor() => new(Guid.NewGuid(), Church, "GoodShepherd2");
 
     /// <summary>合成候選月帳期，金額與幣別只由 Core 輸入提供，不由本 adapter 計價。</summary>
     private static BillingCycleSnapshot Cycle()

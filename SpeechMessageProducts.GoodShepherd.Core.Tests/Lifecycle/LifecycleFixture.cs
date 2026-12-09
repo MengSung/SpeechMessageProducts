@@ -21,7 +21,7 @@ internal sealed class LifecycleFixture
     {
         Trial = new TrialLifecycleSnapshot(new LifecycleScope(organizationId ?? Guid.NewGuid(), Guid.NewGuid()), Guid.NewGuid(), Guid.NewGuid(),
             channelId ?? Guid.NewGuid(), "GS2TestOriginal01", 1m, "TWD", Now, null, "1", TrialLifecycleState.Trial)
-            { PaymentProfileId = Guid.NewGuid() };
+            { PaymentProfileId = Guid.NewGuid(), Generation = 1 };
         Authority = new LifecycleAuthorityFake(Trial, ActorId);
         Conversion = new TrialConversionService(Authority, Authority, () => Now);
     }
@@ -93,7 +93,17 @@ internal sealed class LifecycleAuthorityFake : ITrialMaintenanceStore, ITrialMai
         _remaining = new HashSet<CleanupResource>(_resources);
 
         CleanupResource Resource(CleanupResourceKind kind, Guid id) =>
-            new(trial.Scope, trial.TrialId, trial.ChannelId, trial.SlotId, kind, id);
+            new CleanupResource(trial.Scope, trial.TrialId, trial.ChannelId, trial.SlotId, kind, id)
+            {
+                EntityLogicalName = kind switch
+                {
+                    CleanupResourceKind.UnlinkMenu or CleanupResourceKind.DeleteMenu => "new_menuset",
+                    CleanupResourceKind.CancelJob => "asyncoperation",
+                    CleanupResourceKind.DeleteAlias => "new_alias",
+                    CleanupResourceKind.ReleaseSlot => "account",
+                    _ => throw new ArgumentOutOfRangeException(nameof(kind))
+                }
+            };
     }
 
     /// <summary>讀回本案例唯一資料列；狀態操作在替身鎖內發布，fixture 初始化時可設定。</summary>
@@ -101,6 +111,9 @@ internal sealed class LifecycleAuthorityFake : ITrialMaintenanceStore, ITrialMai
 
     /// <summary>在送出後阻塞，供測試注入真實並行時序且必須於測試中排空。</summary>
     internal Func<Task>? BlockSubmission { get; set; }
+
+    /// <summary>只供故障注入：在權威回傳首次 claim 前改寫欄位，確認 Core 不會在缺 fence 時呼叫銀行。</summary>
+    internal Func<TrialMaintenanceClaim, TrialMaintenanceClaim>? RewriteMaintenanceClaim { get; set; }
 
     /// <summary>在第一次命令已傳送後模擬網路逾時，不能將未見回覆當成未送出。</summary>
     internal bool TimeoutAfterSubmit { get; set; }
@@ -122,6 +135,27 @@ internal sealed class LifecycleAuthorityFake : ITrialMaintenanceStore, ITrialMai
 
     /// <summary>額外注入來自其他租戶或重複的權限錯誤清冊項目。</summary>
     internal CleanupResource? InvalidManifestItem { get; set; }
+
+    /// <summary>測試可破壞權威回傳的清理計畫，以確認服務在外部資源操作前拒絕不完整 fence。</summary>
+    internal Func<TenantCleanupPlan, TenantCleanupPlan>? RewriteCleanupPlan { get; set; }
+
+    /// <summary>測試可破壞權威換版計畫，以確認失效世代或租約不會連結或退役宮格。</summary>
+    internal Func<TrialMenuSwapPlan, TrialMenuSwapPlan>? RewriteMenuSwapPlan { get; set; }
+
+    /// <summary>觀察清理權威收到的資源操作數，判定計畫驗證是否先於所有外部副作用。</summary>
+    internal int CleanupResourceCalls { get; private set; }
+
+    /// <summary>觀察清理權威收到的異常寫入數，無效計畫不得被記成可執行失敗。</summary>
+    internal int CleanupFailureCalls { get; private set; }
+
+    /// <summary>觀察換版權威收到的目的宮格連結數。</summary>
+    internal int MenuLinkCalls { get; private set; }
+
+    /// <summary>觀察換版權威收到的原宮格退役數。</summary>
+    internal int MenuRetireCalls { get; private set; }
+
+    /// <summary>觀察換版權威收到的異常寫入數。</summary>
+    internal int MenuFailureCalls { get; private set; }
 
     /// <summary>模擬 Channel 實際宮格數仍不一致，避免把名額提早釋放。</summary>
     internal bool ChannelInventoryMatches { get; set; } = true;
@@ -176,7 +210,15 @@ internal sealed class LifecycleAuthorityFake : ITrialMaintenanceStore, ITrialMai
                 (action == TrialMaintenanceAction.Capture ? nowUtc < Current.TrialEndsAtUtc : nowUtc >= Current.TrialEndsAtUtc))
                 return Task.FromResult(new TrialClaimResult(TrialLifecycleOutcome.NotDue));
 
-            _claim = new TrialMaintenanceClaim(Current, Guid.NewGuid(), action);
+            _claim = new TrialMaintenanceClaim(Current, Guid.NewGuid(), action)
+            {
+                OperationId = Guid.NewGuid(),
+                Generation = Current.Generation,
+                Fence = 1,
+                LeaseExpiresAtUtc = DateTimeOffset.MaxValue
+            };
+            if (RewriteMaintenanceClaim is not null)
+                _claim = RewriteMaintenanceClaim(_claim);
             Current = Current with { State = TrialLifecycleState.MaintenancePending, Version = "2" };
             return Task.FromResult(new TrialClaimResult(TrialLifecycleOutcome.Processing, _claim, MaySubmit: true));
         }
@@ -294,7 +336,15 @@ internal sealed class LifecycleAuthorityFake : ITrialMaintenanceStore, ITrialMai
             _cleanupClaim = claim;
             Current = Current with { State = TrialLifecycleState.CleanupPending, Version = "5" };
             var resources = InvalidManifestItem is { } invalid ? _resources.Append(invalid).ToArray() : _resources;
-            var plan = new TenantCleanupPlan(Current, claim, Array.AsReadOnly(resources));
+            var plan = new TenantCleanupPlan(Current, claim, Array.AsReadOnly(resources))
+            {
+                Generation = Current.Generation,
+                OperationId = Guid.NewGuid(),
+                Fence = 1,
+                LeaseExpiresAtUtc = DateTimeOffset.MaxValue
+            };
+            if (RewriteCleanupPlan is { } rewrite)
+                plan = rewrite(plan);
             return Task.FromResult(new TenantCleanupClaimResult(TrialLifecycleOutcome.Processing, plan));
         }
     }
@@ -304,6 +354,7 @@ internal sealed class LifecycleAuthorityFake : ITrialMaintenanceStore, ITrialMai
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        CleanupResourceCalls++;
         lock (_gate)
         {
             if (plan.ClaimId != _cleanupClaim || plan.Trial != Current || !_resources.Contains(resource))
@@ -330,6 +381,7 @@ internal sealed class LifecycleAuthorityFake : ITrialMaintenanceStore, ITrialMai
     public Task RecordCleanupFailureAsync(TenantCleanupPlan plan, LifecycleAnomaly anomaly, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        CleanupFailureCalls++;
         lock (_gate)
         {
             if (plan.ClaimId == _cleanupClaim && anomaly.Scope == Current.Scope)
@@ -353,14 +405,23 @@ internal sealed class LifecycleAuthorityFake : ITrialMaintenanceStore, ITrialMai
         if (!MenuDestinationReady)
             return Task.FromResult(new TrialMenuSwapClaim(TrialLifecycleOutcome.Processing));
 
-        return Task.FromResult(new TrialMenuSwapClaim(TrialLifecycleOutcome.Processing,
-            new TrialMenuSwapPlan(scope, trialId, Current.SlotId, Current.ChannelId, _swapId, _oldMenu, _newMenu)));
+        var plan = new TrialMenuSwapPlan(scope, trialId, Current.SlotId, Current.ChannelId, _swapId, _oldMenu, _newMenu)
+        {
+            Generation = Current.Generation,
+            OperationId = Guid.NewGuid(),
+            Fence = 1,
+            LeaseExpiresAtUtc = DateTimeOffset.MaxValue
+        };
+        if (RewriteMenuSwapPlan is { } rewrite)
+            plan = rewrite(plan);
+        return Task.FromResult(new TrialMenuSwapClaim(TrialLifecycleOutcome.Processing, plan));
     }
 
     /// <summary>新目的地取得可確認連結之前，保持舊宮格可用。</summary>
     public Task<TrialLifecycleOutcome> LinkAndVerifyAsync(TrialMenuSwapPlan plan, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        MenuLinkCalls++;
         if (!MenuDestinationReady || plan.SwapId != _swapId || !OldMenuAvailable)
             return Task.FromResult(TrialLifecycleOutcome.Conflict);
         if (CannotVerifyNewLinks)
@@ -374,6 +435,7 @@ internal sealed class LifecycleAuthorityFake : ITrialMaintenanceStore, ITrialMai
     public Task<TrialLifecycleOutcome> RetireOriginalAsync(TrialMenuSwapPlan plan, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        MenuRetireCalls++;
         if (!NewMenuLinked || !MenuDestinationReady || plan.SwapId != _swapId)
             return Task.FromResult(TrialLifecycleOutcome.Conflict);
 
@@ -386,6 +448,7 @@ internal sealed class LifecycleAuthorityFake : ITrialMaintenanceStore, ITrialMai
     public Task RecordSwapFailureAsync(TrialMenuSwapPlan plan, LifecycleAnomaly anomaly, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        MenuFailureCalls++;
         lock (_gate)
         {
             if (plan.SwapId == _swapId && anomaly.Scope == Current.Scope)

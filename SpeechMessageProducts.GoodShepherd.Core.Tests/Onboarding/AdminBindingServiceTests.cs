@@ -1,12 +1,12 @@
 /*
  * 檔案整體說明
  * 目的與定位：驗證 G1-5 管理員兌換後的 Core 綁定流程與宮格作業範圍。
- * 主要流程：以伺服器的已驗事件範圍及合成邀請收據呼叫正式服務。資料層替身回傳同案持久結果，
+ * 主要流程：以帶同一 OperationId／WebhookEventId 的伺服器兌換回執及已驗事件範圍呼叫正式服務。資料層替身回傳同案持久結果，
  * 宮格以有界記憶體服務保存當次測試的作業，驗證即使沒有追蹤事件也能接續。
  * 故障與隔離：注入零教會、異教會、異 Channel、異帳號或資料層範圍不符。
  * 認證不符須在零資料層呼叫且零宮格提交時拒絕，資料層拒絕與錯誤讀回均不能排程。
  * 資源與清理：測試獨占合成身分與替身，完整等待每次操作，最後處置有界宮格服務。
- * 無 D365、LINE、F4 或真實邀請，測試未證明資料庫唯一鍵與實機角色指派。
+ * 注入缺少 OperationId 的舊式回執，必須在零資料層呼叫下拒絕。無 D365、LINE、F4 或真實邀請，測試未證明資料庫唯一鍵與實機角色指派。
  */
 using System;
 using System.Threading;
@@ -27,7 +27,7 @@ public sealed class AdminBindingServiceTests
     [Fact]
     public async Task AdminInvite_AlreadyFriend_NoFollowNeeded()
     {
-        var invite = new AdminInviteRedemption(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), LineUser);
+        var invite = CreateRedemption();
         Guid contactId = Guid.NewGuid();
         using var menus = new InMemoryMenuSetService(1);
         var store = new BindingStore(invite, contactId, MenuRole.TrialStaffAdministration);
@@ -49,9 +49,12 @@ public sealed class AdminBindingServiceTests
     [InlineData("church")]
     [InlineData("channel")]
     [InlineData("user")]
+    [InlineData("missing-operation")]
     public async Task AdminBinding_ScopeMismatch_RejectsBeforeStore(string scenario)
     {
-        var invite = new AdminInviteRedemption(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), LineUser);
+        var invite = scenario == "missing-operation"
+            ? CreateRedemption() with { OperationId = Guid.Empty }
+            : CreateRedemption();
         var store = new BindingStore(invite, Guid.NewGuid(), MenuRole.TrialStaffAdministration);
         using var menus = new InMemoryMenuSetService(1);
         var service = new AdminBindingService(store, menus);
@@ -72,7 +75,7 @@ public sealed class AdminBindingServiceTests
     [InlineData("role")]
     public async Task AdminBinding_InconsistentReadback_RejectsBeforeMenu(string scenario)
     {
-        var invite = new AdminInviteRedemption(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), LineUser);
+        var invite = CreateRedemption();
         var resultInvite = scenario == "user" ? invite with { LineUserId = OtherLineUser } : invite;
         var store = new BindingStore(resultInvite, scenario == "contact" ? Guid.Empty : Guid.NewGuid(),
             scenario == "role" ? MenuRole.Member : MenuRole.StaffAdministration);
@@ -90,7 +93,7 @@ public sealed class AdminBindingServiceTests
     [Fact]
     public async Task AdminBinding_AuthoritativeRejection_LeavesMenuUnchanged()
     {
-        var invite = new AdminInviteRedemption(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), LineUser);
+        var invite = CreateRedemption();
         var store = new BindingStore(invite, Guid.NewGuid(), MenuRole.TrialStaffAdministration, denied: true);
         using var menus = new InMemoryMenuSetService(1);
         var service = new AdminBindingService(store, menus);
@@ -100,6 +103,14 @@ public sealed class AdminBindingServiceTests
         Assert.NotEqual(Guid.Empty, await menus.BuildForChurchAsync(
             new MenuSetOperationRequest(invite.ChannelId, invite.ChurchId, Guid.NewGuid()), CancellationToken.None));
     }
+
+    /// <summary>建立帶伺服器原事件識別的合成兌換，測試不略過正式冪等前置。</summary>
+    private static AdminInviteRedemption CreateRedemption() =>
+        new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), LineUser)
+        {
+            OperationId = Guid.NewGuid(),
+            SourceWebhookEventId = "admin-binding-test-event"
+        };
 
     /// <summary>每個案例獨占一筆合成資料層結果。只記入場次數，無外部依賴或待釋放資源。</summary>
     private sealed class BindingStore(AdminInviteRedemption invite, Guid contactId, MenuRole role, bool denied = false) : IAdminBindingStore

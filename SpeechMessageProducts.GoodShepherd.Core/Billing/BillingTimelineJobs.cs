@@ -1,9 +1,10 @@
 /*
  * 檔案整體說明
  *
- * 目的與定位：承接 G4-1 D1 出帳、D5 初次、D8／D11 重試及 D12 欠費的 F4 工作契約。
+ * 目的與定位：承接 G4-1 D1 出帳、D5 初次、D8／D11 重試及 D12 欠費的 F4 工作契約，並提供同次聯絡人唯讀投影純值。
  * 主要功能與流程：權威時鐘及教會 IANA 設定計算未來 UTC 時槽，帳期、收件人與工作同一交易保存。
  * 使用邊界與維護：核心只保留型別化工作意圖，無 Timer、queue、連線或自訂背景服務。F4 消費前須重驗本教會即時權威。
+ * BillingContact 的 ContactId 是穩定身分，DisplayName 只為當次 UI 顯示，不能作替代鍵或合併依據。
  * 失敗與驗證：時間未到拒絕提早執行，D12 只有已驗的明確拒絕才進欠費；結果未知或待人工核對時保留原權限。作業重送不重複。離線測試使用假時鐘。
  */
 using System;
@@ -20,7 +21,11 @@ namespace SpeechMessageProducts.GoodShepherd.Core.Billing;
 /// <param name="ContactId">正式 Contact ID，不用名稱、LINE ID 或排序辨識。</param>
 /// <param name="IsBillingContact">權威帳務聯絡人旗標。</param>
 /// <param name="IsActive">權威啟用狀態。</param>
-public readonly record struct BillingContact(Guid TenantId, Guid ContactId, bool IsBillingContact, bool IsActive);
+public readonly record struct BillingContact(Guid TenantId, Guid ContactId, bool IsBillingContact, bool IsActive)
+{
+    /// <summary>同次權威 Contact 讀回的顯示名稱，只供當次本人管理介面，不作穩定列識別。</summary>
+    public string DisplayName { get; init; } = string.Empty;
+}
 
 /// <summary>固定帳期時鐘的工作類別，值即教會本地帳款月的對應日期。</summary>
 public enum BillingTimelineStage

@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "G2-5 CX-004 幣別缺欄修正已推送 b724ed9ba。G2-6 唯讀奉獻類別 adapter 已加入固定測試組織 DI，定向／組合 5／5、完整 Web.Tests 2,337／2,337、文件守門 3,254 檔零失敗；付款意圖表、F10 原單派送及 F8 同交易仍待 CR-A-010 已發布欄鍵／權限讀回。接續不依賴該交接的 G1-5、G3-2、G4-1、G4-2 四個權威介面與 G3-4 離線工作。F12/F3 實機入口與精確清理條件未具備時不做寫入；共享整合樹仍有線 B 未提交檔案，未合併。",
+  "nextAction": "2026-12-09 13:17 Asia/Taipei (UTC+08:00)：G2-6 callback／authority／composition 定向 Release 46／46，完整 Web.Tests 2,361／2,361；G4-2 LifecyclePersistenceContractAdapterTests／CompositionTests 34／34、Core TrialLifecycleTests net10.0／net48 各 24／24；G3-4 Core Leave net10.0／net48 各 39／39，Web LeaveEndpointTests／FileSystemPrivateAttachmentStoreTests 9／9；G1-3 Core ActivationServiceTests net10.0／net48 各 48／48，Web submission／gateway／callback 定向 24／24。文件守門 3,258 檔零失敗，git diff --check 通過。付款測試只使用合成 gateway，未建立銀行單；未知原單未操作。下一步續作不依賴 CR-A-010／012／014／015 新鮮讀回的離線契約，之後再接有權威證據支持的 adapter。F12／F8／F9、銀行幣別、實機操作者與外審仍待補，不能標第一輪結案。整合遠端 84ec2cfd1a6ee12bd7423ec1f67225e4ded932f1，整合工作樹有線 B 未提交差異，未合併或推送。未連 D365、LINE、銀行或 SQL，未部署或執行 LiveGS2。外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-08T05:04:12Z",
   "branch": "gs2/lane-a"
 }

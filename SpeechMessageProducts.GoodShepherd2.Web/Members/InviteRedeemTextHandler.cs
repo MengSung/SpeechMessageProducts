@@ -1,11 +1,11 @@
 /*
 檔案整體說明
 目的與定位：G1-7 教會 Channel 的唯一八碼文字入口，接收既有 ChurchMessageDispatcher 傳入的單次已驗事件。
-主要功能與流程：確認一對一文字的形狀，從權威來源取得教會與正式 Channel，再把驗簽原事件與衍生的穩定作業識別一併交給兌換權威。
-要求回執的範圍及主體相符，依已保存的用途委派給唯一處理器。拒絕的兌換不回傳邀請資訊。
+主要功能與流程：確認一對一文字的形狀，從權威來源取得教會與正式 Channel，再把驗簽原事件及衍生 OperationId 交給兌換權威。
+要求回執同時帶回相同範圍、主體、OperationId 及原 WebhookEventId，依已保存用途委派給唯一處理器。拒絕的兌換不回傳邀請資訊。
 使用邊界與維護：本文只提供明碼。驗簽後的 Channel 與 LINE 識別仍須由解析器重驗教會範圍。
 兌換及下游均完整等待，取消不遺留子工作。服務與用途處理器由事件 DI scope 擁有，明碼、事件和
-回執只在呼叫中使用，無快取、背景程序或額外連線。真正故障交既有 queue 診斷，異常訊息不帶個資或明碼。
+回執與事件識別只在呼叫中使用，無快取、背景程序或額外連線。真正故障交既有 queue 診斷，異常訊息不帶個資或明碼。
 */
 using System.Text.Json;
 using LineMessagingProcessor.AspNetCore.Webhooks;
@@ -55,7 +55,8 @@ internal sealed class InviteRedeemTextHandler(
 
         var scope = await authority.ResolveAsync(envelope.ChannelId, subject, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
-        if (scope is not { } verified || verified.ChurchId == Guid.Empty || verified.ChannelId == Guid.Empty)
+        if (scope is not { } verified || verified.ChurchId == Guid.Empty || verified.ChannelId == Guid.Empty ||
+            string.IsNullOrWhiteSpace(envelope.WebhookEventId))
             return;
 
         // 事件識別只在原 Messaging Channel 的範圍內可重送，異教會或異 Channel 不得續辦原作業。
@@ -70,6 +71,7 @@ internal sealed class InviteRedeemTextHandler(
         if (redeemed is null)
             return;
         if (redeemed.InviteId == Guid.Empty || redeemed.Scope != verified ||
+            redeemed.OperationId != operation || redeemed.SourceWebhookEventId != envelope.WebhookEventId ||
             !string.Equals(redeemed.LineUserId, subject, StringComparison.Ordinal) ||
             redeemed.TargetContactId == Guid.Empty ||
             (redeemed.Purpose == InvitePurpose.MemberBinding && redeemed.TargetContactId is null) ||

@@ -3,8 +3,9 @@
  * 目的與定位：協調 G1-5 已成功兌換的管理員邀請與同教會個人宮格切換。
  * 主要流程：以伺服器獨立解析的教會、Channel 和 LINE 帳號核對已保存兌換，請資料層確認管理員綁定後，
  * 再以正式邀請主鍵作宮格冪等鍵。現有好友可以直接使用已確認兌換，流程不依賴 follow。
- * 信任與隔離：呼叫端需先驗簽並核對有效的管理員邀請。資料層負責在同一次操作重驗目前 Channel 歸屬、
- * 兌換所有權、Contact 與角色，並保護唯一寫入。Core 拒絕錯誤範圍與未確認角色，不保存 LINE 身分。
+ * 信任與隔離：呼叫端需先驗簽並核對有效的管理員邀請，且將同一 operationId 與原 webhookEventId 隨回執傳入。
+ * 資料層負責在同一次操作重驗目前 Channel 歸屬、兌換所有權、Contact 與角色，並保護唯一寫入。
+ * Core 拒絕缺少原事件識別的 G1-5 兌換、錯誤範圍與未確認角色，不保存跨請求 LINE 身分。
  * 資源與失敗：本服務借用儲存及宮格服務，依序完整等待兩者，傳遞取消與故障。兩個階段各自有冪等鍵，
  * 重送仍須重驗同一兌換。無背景工作、資源所有權或快取。合成測試涵蓋拒絕、讀回及原作業接續。
  */
@@ -22,6 +23,12 @@ namespace SpeechMessageProducts.GoodShepherd.Core.Onboarding;
 /// <param name="LineUserId">已保存兌換的 LINE 帳號，只供當次操作驗證。</param>
 public sealed record AdminInviteRedemption(Guid InviteId, Guid ChurchId, Guid ChannelId, string LineUserId)
 {
+    /// <summary>原已驗 Webhook 導出的固定兌換識別，資料端需與邀請耗用及稽核同交易保存。</summary>
+    public Guid OperationId { get; init; }
+
+    /// <summary>對應的已驗來源事件 ID，只在當次綁定流程存續，不寫入一般診斷。</summary>
+    public string? SourceWebhookEventId { get; init; }
+
     /// <summary>一般診斷不展開邀請和 LINE 身分欄位。</summary>
     public override string ToString() => nameof(AdminInviteRedemption);
 }
@@ -59,6 +66,7 @@ public sealed class AdminBindingService(IAdminBindingStore store, IMenuSetServic
     {
         ct.ThrowIfCancellationRequested();
         if (redemption is null || redemption.InviteId == Guid.Empty || verifiedChurchId == Guid.Empty ||
+            redemption.OperationId == Guid.Empty ||
             verifiedChannelId == Guid.Empty || redemption.ChurchId != verifiedChurchId ||
             redemption.ChannelId != verifiedChannelId || !VerificationAudit.IsValidOperator(verifiedLineUserId) ||
             !string.Equals(redemption.LineUserId, verifiedLineUserId, StringComparison.Ordinal))

@@ -1,8 +1,8 @@
 /*
  * 檔案整體說明
  * 目的與定位：驗證 G1-5 能從線 B 已合併的兌換契約，接續同一管理員綁定與宮格作業。
- * 主要流程：以隔離 Kestrel 啟動真實 Program，從事件 scope 解析管理員用途處理器。發碼及兌換使用線 B 的合成邀請儲存。測試在管理員綁定接點注入宮格替身，保留線 B 的預設拒絕設定。
- * 故障與驗證：錯教會或錯 Channel 無法兌換，錯用途、指定 Contact 或空範圍不進綁定。原事件重送沿用正式邀請及宮格鍵。
+ * 主要流程：以隔離 Kestrel 啟動真實 Program，從事件 scope 解析管理員用途處理器。發碼及兌換使用線 B 的合成邀請儲存，回執攜帶原 OperationId／WebhookEventId。測試在管理員綁定接點注入宮格替身，保留線 B 的預設拒絕設定。
+ * 故障與驗證：錯教會或錯 Channel 無法兌換，錯用途、指定 Contact、空範圍或缺少原事件識別不進綁定。原事件重送沿用正式邀請、綁定交易鍵及宮格鍵。
  * A／B 同 Channel 並行使用同一 LINE 主體，各自按原邀請確認 Contact 與宮格。注入跨案讀回，敗案只用原事件重播。
  * 沒有管理員綁定依賴時主機不提供該用途。資料層替身拒絕時不排宮格，也不回報接續成功。
  * 資源與隔離：每案例獨佔合成資料。測試擁有邀請儲存、動態 loopback 主機及事件 scope，依序釋放。無外部服務及實機資料。
@@ -43,7 +43,10 @@ public sealed class AdminInvitePurposeHandlerTests
         var inviteScope = new InviteScope(GoodShepherd2TestHost.ChurchA, Guid.NewGuid());
         var issued = await invites.IssueAsync(new InviteIssueRequest(inviteScope, InvitePurpose.Administrator,
             Guid.NewGuid(), null, null), CancellationToken.None);
-        var request = new InviteRedeemRequest(inviteScope, LineUser, Guid.NewGuid(), issued.Code);
+        var request = new InviteRedeemRequest(inviteScope, LineUser, Guid.NewGuid(), issued.Code)
+        {
+            SourceWebhookEventId = "admin-invite-original-event"
+        };
         Assert.Null(await invites.RedeemAsync(request with
         {
             Scope = inviteScope with { ChurchId = GoodShepherd2TestHost.ChurchB }
@@ -56,7 +59,11 @@ public sealed class AdminInvitePurposeHandlerTests
         menus.VerifyNoOtherCalls();
 
         Guid contactId = Guid.NewGuid();
-        var expected = new AdminInviteRedemption(issued.InviteId, inviteScope.ChurchId, inviteScope.ChannelId, LineUser);
+        var expected = new AdminInviteRedemption(issued.InviteId, inviteScope.ChurchId, inviteScope.ChannelId, LineUser)
+        {
+            OperationId = request.OperationId,
+            SourceWebhookEventId = request.SourceWebhookEventId
+        };
         binding.Setup(store => store.EnsureBindingAsync(expected, CancellationToken.None))
             .ReturnsAsync(new AdminBindingReceipt(expected, contactId, MenuRole.TrialStaffAdministration));
         Guid menuId = Guid.NewGuid();
@@ -107,8 +114,14 @@ public sealed class AdminInvitePurposeHandlerTests
             Guid.NewGuid(), null, null), CancellationToken.None);
         var b = await invites.IssueAsync(new InviteIssueRequest(churchB, InvitePurpose.Administrator,
             Guid.NewGuid(), null, null), CancellationToken.None);
-        var eventA = new InviteRedeemRequest(churchA, LineUser, Guid.NewGuid(), a.Code);
-        var eventB = new InviteRedeemRequest(churchB, LineUser, Guid.NewGuid(), b.Code);
+        var eventA = new InviteRedeemRequest(churchA, LineUser, Guid.NewGuid(), a.Code)
+        {
+            SourceWebhookEventId = "admin-invite-event-a"
+        };
+        var eventB = new InviteRedeemRequest(churchB, LineUser, Guid.NewGuid(), b.Code)
+        {
+            SourceWebhookEventId = "admin-invite-event-b"
+        };
         Assert.Null(await invites.RedeemAsync(eventA with { Scope = churchB }, CancellationToken.None));
         Assert.Null(await invites.RedeemAsync(eventB with { Scope = churchA }, CancellationToken.None));
 
@@ -116,8 +129,16 @@ public sealed class AdminInvitePurposeHandlerTests
             invites.RedeemAsync(eventB, CancellationToken.None));
         var redemptionA = Assert.IsType<InviteRedemption>(redeemed[0]);
         var redemptionB = Assert.IsType<InviteRedemption>(redeemed[1]);
-        var expectedA = new AdminInviteRedemption(a.InviteId, churchA.ChurchId, channel, LineUser);
-        var expectedB = new AdminInviteRedemption(b.InviteId, churchB.ChurchId, channel, LineUser);
+        var expectedA = new AdminInviteRedemption(a.InviteId, churchA.ChurchId, channel, LineUser)
+        {
+            OperationId = eventA.OperationId,
+            SourceWebhookEventId = eventA.SourceWebhookEventId
+        };
+        var expectedB = new AdminInviteRedemption(b.InviteId, churchB.ChurchId, channel, LineUser)
+        {
+            OperationId = eventB.OperationId,
+            SourceWebhookEventId = eventB.SourceWebhookEventId
+        };
         var receiptA = new AdminBindingReceipt(expectedA, Guid.NewGuid(), MenuRole.TrialStaffAdministration);
         var receiptB = new AdminBindingReceipt(expectedB, Guid.NewGuid(), MenuRole.TrialStaffAdministration);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -192,7 +213,11 @@ public sealed class AdminInvitePurposeHandlerTests
         await using var scope = host.Services.CreateAsyncScope();
         var handler = Assert.Single(scope.ServiceProvider.GetServices<IInvitePurposeHandler>());
         var verified = new InviteRedemption(Guid.NewGuid(), new InviteScope(GoodShepherd2TestHost.ChurchA, Guid.NewGuid()),
-            InvitePurpose.Administrator, LineUser, null);
+            InvitePurpose.Administrator, LineUser, null)
+        {
+            OperationId = Guid.NewGuid(),
+            SourceWebhookEventId = "admin-invite-unconfirmed-event"
+        };
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             handler.HandleAsync(verified with { Purpose = InvitePurpose.ProxyRegistration }, CancellationToken.None));
         await Assert.ThrowsAsync<InvalidOperationException>(() =>

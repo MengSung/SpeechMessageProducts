@@ -1,0 +1,44 @@
+# 線 A 第一輪補做本地審查
+
+## 2026-12-08 22:53 本地續行
+
+- Web.Tests Release 全套 2,345／2,345 通過，G3-2 `FullyQualifiedName~Venue` 10／10，G4-2 Program組合根解析 1／1，G4-2 暫行 adapter 3／3。
+- GS-D8 parser Release net10.0、net48 各 8／8；Core Leave 全套兩個目標各 32／32 的既有回執與本輪 parser 改動相符。
+- `check_file_documentation.py` 檢查 3,256 檔，零失敗；11 個變更 C# 檔 UTF-8 無 BOM、CRLF、末尾 CRLF；`git diff --check` 通過。
+- G2-6 回跳仍缺 CR-A-010 原教會／意圖唯一讀取與 F8 同交易能力。G1-5 邀請兌換與綁定仍缺同一交易入口。G3-2 adapter 已有離線候選但 CR-A-011 欄位及 F8／F9 原子守門未讀回，未接可寫 DI。G4-1 的本人帳單、虛擬帳號及聯絡人管理 adapter fail closed。G4-2 新增四介面 12 方法的契約拒絕 adapter並完成 goodshepherd20 DI 解析，並非生產資料端。G3-4 只有 GS-D8 parser，七個差勤實體的本輪發布讀回欠缺。
+- 外部雙模型審查因供應商額度不足未完成，依使用者指示未呼叫 Gemini、Claude、`codeagent-wrapper` 或外部審查執行器。本輪未連 D365、LINE 或銀行，未部署、未執行 LiveGS2、未查詢或重建未知付款原單。
+- 第一輪仍為進行中。整合工作樹有線 B 未提交內容，未合併或推送整合分支。
+
+2026-12-08 19:00 Asia/Taipei (UTC+08:00)
+
+## 本次範圍
+
+- 共用 F4 新增 `IScheduledJobExecutionScopeValidator`，既有 `IScheduledJobScopeValidator` 呼叫契約保留。
+- dispatcher 只在驗證器明確實作新介面時傳遞單次工作鍵與本文。
+- G4-2 僅在核定測試組織、測試租戶、固定 `trial-retention-cleanup`、本文原試用 GUID 與 JobKey 業務鍵一致時，允許「保留中」。
+- 原試用世代、期限及資源清理仍由後續權威處理器驗證。
+
+## 本地驗證
+
+- G4-2 `ScheduledJobScopeValidatorTests` Release 47／47 通過。
+- `SpeechMessage.Scheduling.Tests` 排除需 D365 鎖的 Live 案例後 Release 69／69 通過。
+- Web.Tests Release 2,305／2,305 通過。
+- `check_file_documentation.py` 檢查 3,244 檔案，零失敗。
+- 四個修改的 C# 檔案均為 UTF-8 無 BOM、CRLF 且以 CRLF 結尾。
+- `git diff --check` 通過。
+
+## 審查限制
+
+外部雙模型審查因供應商額度不足未完成。依使用者指示未呼叫 Gemini、Claude、`codeagent-wrapper` 或雙模型執行器，不能將本地檢查標示為外部審查通過。
+
+共用 F4 Live 測試因 `C:\ProgramData\SpeechMessage\locks\test-env-d365.lock` 不存在而未執行。未建立鎖，未連 D365，未執行 F12 清理、銀行或 LINE 操作。整合候選尚未合併。
+
+## 2026-12-08 補做候選更新
+
+2026-12-08 20:52 Asia/Taipei (UTC+08:00)
+
+完整 Web.Tests Release 2,334／2,334 通過；`python tools/RepoQuality/check_file_documentation.py` 檢查 3,252 檔、零失敗；目前變更的 C# 檔均通過 UTF-8 無 BOM、CRLF、末尾 CRLF 位元組檢查，`git diff --check` 通過。
+
+G1-5、G2-6、G3-2、G4-1 已完成各自可離線驗證的子範圍，完整工作包仍未完成。G2-6 尚缺 F10 callback 到奉獻原單的可信唯一派送及持久資料端。G1-5 F3 RowVersion 首項 CAS 的更新管線影響及跨程序互斥待線 C 確認。G3-2 欄鍵發布讀回、F9／F8 同交易 authority 與組合註冊未完成。G4-1 目前只有帳務聯絡人唯讀投影，完整帳期、授權、outbox、F4/F5 fences 未完成。外部雙模型審查因供應商額度不足未完成，依使用者指示未呼叫任何外部模型或其執行器。
+
+整合工作樹目前有線 B 未提交來源及稽核任務修改，未合併或推送整合分支。線 A 分支已推送且本機／遠端同為 `e5f7a4fc7e2d81a00a12507199a220e9d8b8713a`，整合遠端為 `b9b14090e`。第一輪狀態維持進行中。

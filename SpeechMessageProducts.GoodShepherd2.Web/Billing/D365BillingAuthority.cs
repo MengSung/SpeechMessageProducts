@@ -5,6 +5,8 @@
  * 欄位現況：帳務聯絡人只讀投影以 phase 12 已發布的 new_billingcontact、Contact 與教會關聯為依據；
  * `gs2-g4-billing.schema.json` 仍是欄位形狀參考，並非此程式執行時的發布能力證明。候選沒有帳期原時區、
  * F4 耐久工作、付款事件 outbox、未知／不符事件唯一收據及傳輸完成 fence，故相關交易方法明確拒絕。
+ * 本檔另提供本人帳單、虛擬帳號 fail-closed adapter，及暫定 `billing.contacts` Tenant Read F8 保護的唯讀名單。
+ * 聯絡人更新仍需 CR-A-014 原子權限／寫入契約；本人帳單缺資料不以 null 假裝查無，不建立或補發付款資料。
  * 使用邊界與維護：scope 必須由伺服器既有授權流程建立；每次同步 SDK 呼叫使用固定組織 WhoAmI
  * 並在操作完成或例外時確定 Dispose lease。SDK entity、scope 及操作委派不會逃逸本次呼叫。
  * 失敗與驗證：不完整交易契約一律在送出 ExecuteTransactionRequest 前 fail closed；F10 未接正式
@@ -13,6 +15,7 @@
  */
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
+using SpeechMessage.Access;
 using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.Billing;
 using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
@@ -73,6 +76,14 @@ internal sealed class D365BillingAuthority : IBillingAuthority
             return operation(transaction);
         }, cancellationToken);
         return Task.FromResult(result);
+    }
+
+    /// <summary>由 Host 固定的供應商與商店識別建立本人帳務查詢範圍，拒絕只靠 tenant ID 自行選商店。</summary>
+    internal BillingTenantScope CreateScope(Guid tenantId)
+    {
+        if (tenantId == Guid.Empty || !IsIdentifier(providerCode) || !IsIdentifier(merchantId))
+            throw new InvalidOperationException("The billing deployment scope is invalid.");
+        return new BillingTenantScope(tenantId, providerCode, merchantId);
     }
 
     /// <summary>
@@ -163,14 +174,18 @@ internal sealed class D365BillingTransaction(IOrganizationService service, Billi
                 throw new InvalidOperationException("The billing contact projection is inconsistent.");
 
             var contactRow = service.Retrieve("contact", contact.Id,
-                new ColumnSet("parentcustomerid", "statecode"));
+                new ColumnSet("parentcustomerid", "statecode", "fullname"));
             if (contactRow is not { LogicalName: "contact", Id: var contactId } || contactId != contact.Id ||
                 contactRow.GetAttributeValue<EntityReference>("parentcustomerid") is not
                     { LogicalName: "account" } parent || parent.Id != Scope.TenantId ||
-                contactRow.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0)
+                contactRow.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0 ||
+                contactRow.GetAttributeValue<string>("fullname") is not { Length: > 0 and <= 200 } displayName)
                 throw new InvalidOperationException("A billing contact is outside the active tenant.");
 
-            contacts.Add(new BillingContact(Scope.TenantId, contact.Id, IsBillingContact: true, IsActive: true));
+            contacts.Add(new BillingContact(Scope.TenantId, contact.Id, IsBillingContact: true, IsActive: true)
+            {
+                DisplayName = displayName
+            });
         }
 
         return contacts.AsReadOnly();
@@ -230,5 +245,115 @@ internal sealed class D365BillingD1RecipientAuthority : IBillingD1RecipientAutho
         ArgumentNullException.ThrowIfNull(deliver);
         cancellationToken.ThrowIfCancellationRequested();
         return Task.FromResult(BillingD1DeliveryOutcome.Unavailable);
+    }
+}
+
+/// <summary>本人帳單端點的固定拒絕 adapter，避免未確認欄位時把不完整資料當成不存在。</summary>
+internal sealed class D365BillingReadStore : IBillingReadStore
+{
+    /// <summary>原時區、權限與付款狀態讀回契約未齊備前，拒絕發布本人帳單投影。</summary>
+    public Task<BillingReadModel?> ReadMineAsync(Actor actor, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        ArgumentNullException.ThrowIfNull(actor);
+        return Task.FromException<BillingReadModel?>(ReadContractGap());
+    }
+
+    /// <summary>不能在原帳單資料形狀未驗證時將同一 bill ID 誤當查無原單。</summary>
+    public Task<BillingReadModel?> ReconcileOriginalAsync(Actor actor, Guid billId, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        ArgumentNullException.ThrowIfNull(actor);
+        if (billId == Guid.Empty)
+            throw new ArgumentException("A saved billing record is required.", nameof(billId));
+        return Task.FromException<BillingReadModel?>(ReadContractGap());
+    }
+
+    /// <summary>例外不包含教會、付款、銀行或個人識別值。</summary>
+    private static BillingPersistenceContractException ReadContractGap() =>
+        new("The published G4-1 readback contract is incomplete.");
+}
+
+/// <summary>虛擬帳號補繳 adapter，在權威原單及 F8／金流讀回未確認前不提供任何帳號。</summary>
+internal sealed class D365VirtualAccountBilling : IVirtualAccountBilling
+{
+    /// <summary>拒絕缺少已驗原帳單、本人授權及有效期限的補繳資料。</summary>
+    public Task<VirtualAccountReadback?> ReadOriginalAsync(Actor actor, Guid billId, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        ArgumentNullException.ThrowIfNull(actor);
+        if (billId == Guid.Empty)
+            throw new ArgumentException("A saved billing record is required.", nameof(billId));
+        return Task.FromException<VirtualAccountReadback?>(
+            new BillingPersistenceContractException("The published virtual-account readback contract is incomplete."));
+    }
+}
+
+/// <summary>以 F8 即時 Tenant Read 權限保護已發布帳務聯絡人唯讀投影；更新仍需原子寫入契約。</summary>
+internal sealed class D365BillingContactAdministration(D365BillingAuthority authority, IAccessPolicy? accessPolicy = null)
+    : IBillingContactAdministration
+{
+    private const string Feature = "billing.contacts";
+
+    /// <summary>每次依暫定固定功能代碼及同教會 Tenant 範圍即時查 F8 Read，缺 policy 時拒絕。</summary>
+    public Task<bool> CanReadAsync(Actor scope, CancellationToken ct) => AuthorizeAsync(scope, AccessOperation.Read, ct);
+
+    /// <summary>CR-A-014 尚未確認帳務聯絡人更新 feature 與範圍，因此不授予更新。</summary>
+    public Task<bool> CanEditAsync(Actor scope, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        ArgumentNullException.ThrowIfNull(scope);
+        return Task.FromResult(false);
+    }
+
+    /// <summary>先重查 F8，再用固定 Host 商店與同教會資料範圍讀取不超過三位的已發布名單。</summary>
+    public async Task<IReadOnlyList<BillingContactRow>> ReadAsync(Actor scope, CancellationToken ct)
+    {
+        if (!await CanReadAsync(scope, ct).ConfigureAwait(false))
+            throw new UnauthorizedAccessException("The billing contact read permission was denied.");
+
+        var persisted = await authority.ExecuteAsync(authority.CreateScope(scope.TenantId),
+            transaction => transaction.ReadBillingContacts(), ct).ConfigureAwait(false);
+        var candidate = new BillingContactRow[persisted.Count];
+        for (var index = 0; index < persisted.Count; index++)
+        {
+            var contact = persisted[index];
+            if (contact.TenantId != scope.TenantId || contact.ContactId == Guid.Empty ||
+                !contact.IsBillingContact || !contact.IsActive ||
+                contact.DisplayName is not { Length: > 0 and <= 200 })
+                throw new InvalidOperationException("The billing contact projection is inconsistent.");
+            candidate[index] = new BillingContactRow(contact.ContactId, contact.DisplayName, scope.TenantId);
+        }
+        return Array.AsReadOnly(candidate);
+    }
+
+    /// <summary>防止呼叫端略過 CanEditAsync 後寫入尚未證實授權的帳務聯絡人。</summary>
+    public Task<bool> SaveAsync(Actor scope, IReadOnlyList<Guid> contactIds, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        ArgumentNullException.ThrowIfNull(scope);
+        ArgumentNullException.ThrowIfNull(contactIds);
+        throw new BillingPersistenceContractException("The billing-contact F8 update authority is unavailable.");
+    }
+
+    /// <summary>每次授權都重新核對產品主體與 Tenant 範圍，不快取角色或決策。</summary>
+    private Task<bool> AuthorizeAsync(Actor scope, AccessOperation operation, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        ArgumentNullException.ThrowIfNull(scope);
+        if (scope.ContactId == Guid.Empty || scope.TenantId == Guid.Empty ||
+            scope.Product != "GoodShepherd2" || accessPolicy is null)
+            return Task.FromResult(false);
+
+        return AuthorizeCoreAsync(scope, operation, ct);
+    }
+
+    /// <summary>只有明確 tenant-level Allow 才讀取，Self／Group 範圍不能取得帳務聯絡人全集。</summary>
+    private async Task<bool> AuthorizeCoreAsync(Actor actor, AccessOperation operation, CancellationToken ct)
+    {
+        var decision = await accessPolicy!.AuthorizeAsync(actor, Feature, operation,
+            new DataScope(actor.TenantId, null, null), ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        return decision.Allowed && decision.Scope == ScopeLevel.Tenant;
     }
 }

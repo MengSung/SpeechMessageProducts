@@ -1,0 +1,12 @@
+{
+  "nextAction": "G4-2 暫行 fail-closed authority 已註冊並通過組合解析；G2-6 callback guard、G3-2 現有 D365 候選及 G3-4 GS-D8 parser 已複驗。先續做不依賴線 C 發布讀回的離線資料端與組合測試，G2-6 CR-A-010、G3-2 CR-A-011、G4-2 CR-A-015、G4-1 CR-A-014、G3-4 CR-A-012 權威欄鍵／同交易缺口未完成前不宣告工作包結案",
+  "title": "好牧人 2.0 線 A 第一輪功能與驗收補齊",
+  "id": "gs2-lane-a-r1-completion",
+  "status": "in_progress",
+  "complexity": "L",
+  "risk": "high",
+  "currentPhase": "implementation",
+  "domain": "backend",
+  "branch": "gs2/lane-a",
+  "createdAt": "2026-12-08T04:07:31Z"
+}

@@ -74,6 +74,8 @@ public sealed class TrialConversionService(ITrialMaintenanceStore store, ITrialM
         }
 
         ValidateClaim(claim, scope, action);
+        if (result.MaySubmit && claim.LeaseExpiresAtUtc <= now)
+            throw new InvalidOperationException("The trial maintenance submission lease is no longer valid.");
         if (result.Outcome != TrialLifecycleOutcome.Processing ||
             (result.MaySubmit && action == TrialMaintenanceAction.Capture && now < claim.Trial.TrialEndsAtUtc))
             throw new InvalidOperationException("The trial maintenance claim was returned outside its authority contract.");
@@ -163,6 +165,8 @@ public sealed class TrialConversionService(ITrialMaintenanceStore store, ITrialM
         var trial = claim.Trial;
         if (!RetentionService.MatchesScope(trial, scope) || claim.ClaimId == Guid.Empty ||
             action is not (TrialMaintenanceAction.Capture or TrialMaintenanceAction.Cancel) || claim.Action != action ||
+            claim.OperationId == Guid.Empty || claim.Generation <= 0 || claim.Generation != trial.Generation || claim.Fence <= 0 ||
+            claim.LeaseExpiresAtUtc == default || claim.LeaseExpiresAtUtc.Offset != TimeSpan.Zero ||
             trial.OriginalOrderNumber is not { Length: > 0 and <= 64 } || trial.Amount <= 0 ||
             trial.PaymentProfileId == Guid.Empty || trial.State is not (TrialLifecycleState.Trial or TrialLifecycleState.MaintenancePending) ||
             !string.Equals(trial.Currency, "TWD", StringComparison.Ordinal) || trial.TrialEndsAtUtc == default ||
