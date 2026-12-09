@@ -19,3 +19,5 @@
 2026-12-09 20:14 Asia/Taipei (UTC+08:00)｜依線 C CR-B-011 20:01 通知補上四條 Account／Contact parent relationship 的 `Merge=Cascade` 精確檢查，負向測試逐條注入 NoCascade。測試在 gate 修正前先得到預期 RED，修正後 Release 定向 29／29 通過，TRX SHA-256 `90DFB5806AFB1D7A3BE3424EDE7D1893113E606B4F78898AFBF3262471D4D238`。能力結果仍只是【暫定】候選驗收，沒有新鮮 D365 metadata 或 schema 核准。外部雙模型審查因供應商額度不足未完成。
 
 2026-12-09 20:18 Asia/Taipei (UTC+08:00)｜完整 Web.Tests Release 2,438／2,438 通過，零失敗、零略過，TRX SHA-256 `F20A5CC10B71C394ECD813322F310498327457557E0638F27C91328E158CFC4D`。文件說明 3,278 檔、ProgressPage 28／28、JS 語法與 C# 位元組檢查均通過。外部雙模型審查因供應商額度不足未完成，未標記為已審查。
+
+2026-12-09 20:26 Asia/Taipei (UTC+08:00)｜G1-7 離線矩陣複驗：明選／原卡 Web Release 44／44，TRX SHA-256 `5CB4014267D77D0EA8A129C128C1916BBF5EB504EDD085F136724B42FFDE92B8`；Core Invite isolation net10.0／net48 各 10／10，TRX SHA-256 `2704195F2B728FC9AE8140BF9B316031275E0C9164705852EA8E8882262A9699`、`D17AEE690CB4D30C049D69345316483222254DC0EEE5353E503039AFE68E2E54`。F9 同交易 owner、兩用途 owner 與核准 T01 媒體交接仍缺；正式兌換入口維持未註冊，相關 LiveGS2 未執行。外部雙模型審查因供應商額度不足未完成。
