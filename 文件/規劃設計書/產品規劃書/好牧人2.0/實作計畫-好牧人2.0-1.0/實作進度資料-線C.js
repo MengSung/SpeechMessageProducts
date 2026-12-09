@@ -24,11 +24,12 @@ window.GS2_PROGRESS.C = {
   rehearsals: {
     M2: { result: '待判定', date: '2026-12-09 01:54 Asia/Taipei (UTC+08:00)', defects: '阻擋 0／一般 0（第一輪模擬完成；手機、維運備份、F12 首寫及同輪清場列第二輪）', report: 'wp-reports/GS2-M2-彩排報告.md' },
     M3: { result: '待判定', date: '2026-12-09 01:54 Asia/Taipei (UTC+08:00)', defects: '阻擋 0／一般 0（第一輪模擬完成；手機、真 T01 及權威清場列第二輪）', report: 'wp-reports/GS2-M3-彩排報告.md' },
-    M4: { result: '待判定', date: '2026-12-09 01:54 Asia/Taipei (UTC+08:00)', defects: '阻擋 0／一般 0（第一輪模擬完成；同一原請假案 F4／F9 權威時間軸列 R2-C-030）', report: 'wp-reports/GS2-M4-彩排報告.md' },
+    M4: { result: '待判定', date: '2026-12-09 09:44 Asia/Taipei (UTC+08:00)', defects: '阻擋 0／一般 0（第一輪模擬完成；同一原請假案 F4／F9 權威時間軸列 R2-C-030）', report: 'wp-reports/GS2-M4-彩排報告.md' },
     M5: { result: '待判定', date: '2026-12-09 10:47 Asia/Taipei (UTC+08:00)', defects: '阻擋 0／一般 0（全時間軸合成回放 Core net10.0／net48 各 1／1；測試站權威帳務及同輪資源列 R2-C-031）', report: 'wp-reports/GS2-M5-彩排報告.md' },
-    M6: { result: '待判定', date: '2026-12-09 02:00 Asia/Taipei (UTC+08:00)', defects: '阻擋 0／一般 0（第一輪模擬完成；L2／L3 與同輪權威資源讀回列第二輪）', report: 'wp-reports/GS2-M6-彩排報告.md' }
+    M6: { result: '待判定', date: '2026-12-09 13:07 Asia/Taipei (UTC+08:00)', defects: '阻擋 0／一般 0（第一輪模擬完成；L2／L3 與同輪權威資源讀回列第二輪）', report: 'wp-reports/GS2-M6-彩排報告.md' }
   },
   log: [
+    '2026-12-09 14:07 Asia/Taipei (UTC+08:00)｜同步 90 彩排日期至各報告最新具名回執：M2／M3 01:54 離線入口，M4 09:44，M5 10:47，M6 13:07。M2–M6 彩排狀態維持「待判定」，離線模擬及全方案 42 個未執行案例不升格為通過。',
     '2026-12-09 13:41 Asia/Taipei (UTC+08:00)｜CR-B-011 現行候選檔與 02:47 複核比對，未見較新程式變更；既有離線 VerseReply 42／42 TRX SHA-256 8EF1CEF47E280A33EBC429EBD7FEB936EF6AD0623EAD61521647DCCF59DE6409。history／receipt 欄鍵、UserOwned／Audit、CAS 與同交易形狀符合暫定候選。四條關聯目前只驗 Delete=Restrict，Merge gate 尚缺；GS-D15 權威保存期與重送上限未定，清理停用。未讀回新鮮 D365 metadata，未產生 plan／apply。第一輪仍進行中。',
     '2026-12-09 12:36 Asia/Taipei (UTC+08:00)｜先以 02 §4 篩選守門 3／3，再以 Release 執行 G5-1 `Category=Gs2StressOffline`，5／5 通過、零失敗、零略過，TRX SHA-256 0A43134C9A64DF4052FA159ECF474528CC8951A274DBA0817C8E194F203FC846。M2–M5 彩排腳本 62／62 離線合成通過，摘要 SHA-256 6B80F49665F1423CC15CD302BF3067AA01C83CCAA8FF2666CD955C4433D2F567。這些結果不等於 L2／L3、M4 同案 F4／F9 Host 時間軸或 M5 權威帳務及同輪資源讀回，依 R2-C-028／030／031 待補。',
     '2026-12-09 10:47 Asia/Taipei (UTC+08:00)｜篩選守門 3／3 通過，M5 Billing_FullTimelineWithFakeClock Core net10.0／net48 各 1／1 通過。同一合成帳期覆蓋 D1 應收與排程投影、D5／D8／D11／D12；第二帳期 D5／D12 驗未知、明確拒絕、部分補繳與全額清償轉態。TRX SHA-256 FCA4592D5101ADDCA9D09B88146338F129A5549423DD4267E580D90351C4720D／94E1574D68077A571F3A6A4CFF38986BE71B171FEE4EB4EB97B0841C98EA713C。離線模擬，不改 90 的待判定；測試站權威帳務及同輪資源仍列 R2-C-031。',
