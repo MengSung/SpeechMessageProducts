@@ -378,3 +378,8 @@ LiveGS2 保存證據顯示 Published SavedQuery 定位成功，而 FetchXML Retr
 ## 2026-12-10 02:36 Asia/Taipei (UTC+08:00)｜G2-2 Datetime 運算子相容性查核
 
 Microsoft Learn 將 olderthan-x-minutes 定義為 Datetime 運算子並排除 DateOnly；封存 goodshepherd20 metadata 的 new_dueon 是 UserLocal／DateAndTime，故欄型不符不是現有證據支持的原因。文件未定義 value=0，D365 9.1.49.13 RetrieveMultiple 0x80040203／0x80040216 根因仍未知。不重跑 LiveGS2，不改已發布檢視。
+
+
+## 2026-12-10 02:41 Asia/Taipei (UTC+08:00)｜G2-2 錯誤碼範圍
+
+官方錯誤碼表中 0x80040203 為 InvalidArgument、0x80040216 為 UnExpected。兩者未指明具體 FetchXML 條件；本次無原始 fault message／trace，故不能判定 olderthan-x-minutes=0 是根因。LiveGS2 仍不重跑。

@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "G2-2 查核確認封存 new_dueon 為 DateTime／DateAndTime，Microsoft Learn 將 olderthan-x-minutes 定義為 Datetime 運算子，欄型不符假說不成立；value=0 未獲官方文件定義，RetrieveMultiple fault 根因未明，不重跑 LiveGS2。全方案與 ProgressPage 守門已通過。90 仍有六個 A 包未整合，B G1-7 進行中。繼續離線查核與第一輪快照更新。",
+  "nextAction": "G2-2 fault 詳查：metadata 欄位與選項對帳通過；官方錯誤碼只有 InvalidArgument／UnExpected 通用分類，無原始 fault detail，根因未知。olderthan-x-minutes=0 仍是假說，不重跑 LiveGS2。全方案篩選 Release 已通過；28/34 包整合，六個 A 包及 B G1-7 未結。持續 C 線離線查核與第一輪快照。外部雙模型審查未完成。",
   "createdAt": "2026-12-04T01:46:00+08:00",
   "branch": "gs2/lane-c",
   "reviewStatus": "外部雙模型審查因供應商額度不足未完成"
