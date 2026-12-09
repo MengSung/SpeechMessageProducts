@@ -7,7 +7,7 @@
  * 權威 lookup 只能按固定商店及原商戶單讀回原奉獻意圖，之後才查同一原單。§8.4／§8.5 的共用結果沒有幣別欄，
  * 因此現行 handler 一律保留 Unknown，不能將共用模型預設 TWD 轉成入帳證據。
  * 使用邊界與不變條件：只有 goodshepherd20 測試組態、固定 JesusTest profile、既有跨程序 query capacity、
- * callback parser、merchant-order query 及奉獻權威服務都齊備時才註冊處理器。CR-A-010 未發布時資料端 lookup
+ * callback parser、merchant-order query 及奉獻權威服務都齊備時才註冊處理器與同組態結帳服務。CR-A-010 未發布時資料端 lookup
  * fail closed；此錯誤只回通用 202，不建立訂單、不寫奉獻或收費資料。簽章或商店驗證失敗回 403 且不查原單。
  * 資源與隔離：每個 request 只保存有界表單與付款查詢線索；不記錄 PayToken，不將回呼資料放入 singleton。
  * 每來源計數最多 2,048 個 IP，於 1 分鐘窗重設；全站查詢借用共用 capacity，銀行呼叫有 15 秒上限。
@@ -117,6 +117,8 @@ internal sealed class OfferingPaymentCallback(string profile, string shop, int r
             services.AddSpeechMessagePayments(configuration.GetSection("Payment"));
         if (!services.Any(item => item.ServiceType == typeof(IPaymentMerchantOrderQueryGateway))) return;
 
+        // 結帳與回跳使用同一個固定沙箱組態；缺少可查同單的權威 gateway 時兩者都不註冊。
+        services.TryAddScoped<OfferingCheckout>();
         int limit = ReadLimit(settings["RequestsPerMinute"], defaultValue: 120, maximum: 120);
         int timeoutMilliseconds = ReadLimit(settings["TimeoutMilliseconds"], defaultValue: 15000, maximum: 30000);
         services.TryAddScoped<OfferingCallbackHandler>();

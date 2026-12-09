@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "2026-12-09 13:17 Asia/Taipei (UTC+08:00)：G2-6 callback／authority／composition 定向 Release 46／46，完整 Web.Tests 2,361／2,361；G4-2 LifecyclePersistenceContractAdapterTests／CompositionTests 34／34、Core TrialLifecycleTests net10.0／net48 各 24／24；G3-4 Core Leave net10.0／net48 各 39／39，Web LeaveEndpointTests／FileSystemPrivateAttachmentStoreTests 9／9；G1-3 Core ActivationServiceTests net10.0／net48 各 48／48，Web submission／gateway／callback 定向 24／24。文件守門 3,258 檔零失敗，git diff --check 通過。付款測試只使用合成 gateway，未建立銀行單；未知原單未操作。下一步續作不依賴 CR-A-010／012／014／015 新鮮讀回的離線契約，之後再接有權威證據支持的 adapter。F12／F8／F9、銀行幣別、實機操作者與外審仍待補，不能標第一輪結案。整合遠端 84ec2cfd1a6ee12bd7423ec1f67225e4ded932f1，整合工作樹有線 B 未提交差異，未合併或推送。未連 D365、LINE、銀行或 SQL，未部署或執行 LiveGS2。外部雙模型審查因供應商額度不足未完成。",
+  "nextAction": "2026-12-09 19:21 Asia/Taipei (UTC+08:00)：G2-6 離線意圖／原單／CAS／current-chain 已驗定向25、Web.Tests 2,376、Core 雙目標各17，F8與D365發布讀回未交所以財務寫入保持拒絕。G1-5 重基後完整 Host／F3 交易定向46通過。下一包 G3-2，F12 V2與原邀請交接未到，不執行LiveGS2。外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-08T05:04:12Z",
   "branch": "gs2/lane-a"
 }

@@ -235,3 +235,13 @@ G1-5、InviteRedeemTextHandler、AdminInvitePurposeHandler 與 Composition 定�
 `D365AdminBindingStoreTests` 加入完整合成 SDK 成功路徑，逐項套用 F3 帳戶同值 RowVersion CAS、Contact 建立、原邀請耗用、管理員指派及唯一 audit 五項交易結果，並依交易後權威列讀回完整 `AdminBindingReceipt`。另一案例在五項交易已提交後故意丟失 SDK 回覆，驗證資料端使用同一邀請與 OperationId 做唯讀恢復；原事件重送返回同一 Contact／角色，不再次提交交易。錯誤回覆路徑共釋放六個短期租約，其中交易不確定的租約標記 fault。此為合成 SDK 交易／資源生命週期驗證，不等同 Dataverse 實機交易或跨程序測試。
 
 G1-5、InviteRedeemTextHandler、AdminInvitePurposeHandler 與 Composition 定向 Release 58／58；`D365AdminBindingStoreTests` Release 11／11；完整 Web.Tests Release 2,355／2,355，零失敗、零略過。文件守門 3,258 檔零失敗；變更 C# 檔 UTF-8 無 BOM、純 CRLF、末尾 CRLF；`git diff --check` 通過。測試僅使用合成 Entity／SDK 與固定測試組態，沒有呼叫 D365、LINE、銀行或 SQL，沒有部署、推播或 LiveGS2。F12 父 Action V2、正式執行身分、測試教會原事件回執與精確清理仍待線 C，G1-5 保持進行中；外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-09 19:05 重基後 G1-5 交易與組合複驗
+
+在整合遠端 `f1cd65850` 基底的線 A 候選重跑 G1-5 定向測試。`D365AdminBindingStoreTests` 驗證 F3 account RowVersion 同值 CAS 與 Contact、邀請耗用、admin assignment、audit 同一 `ExecuteTransactionRequest`；模擬交易成功與交易提交後回覆遺失，依原 OperationId／原事件讀回完整結果且不再次提交；另注入 F3 改派版本衝突，整筆兌換交易回滾。連同 `AdminInvitePurposeHandler` 與完整 `Program.BuildApplication` 組合解析／Kestrel 授權端點案例，Release 定向 46／46 通過。合成 SDK 不等同 D365 實機併發證據。
+
+G1-5 生產 adapter 在固定 goodshepherd20 組合下可解析；完整 Host 的匿名邀請入口依授權回 401／403，不回 503。F12 父 Action V2 apply／發布條件、核定 F12 測試教會與同輪邀請事件回執尚未提供，因此未執行 `AdminBinding_D365Readback`、未取得 D365 lease、未連線或寫入 D365，亦未觸發 LINE 邀請或宮格操作。需具備實際邀請的清理清冊後再驗 LiveGS2。
+
+此外，`D365AdminBindingStoreTests` 成功與回覆遺失案例可讀回完整 `AdminBindingReceipt`，沒有邀請主鍵／來源 webhook event 形狀的 Core 欄位遺漏；既有 `InviteRedeemTextHandler` 只在一般 router 已收妥回執後派發，G1-5 adapter 的重播依教會與 OperationId 及邀請列版本讀回。此離線結果不證明跨 router 入口會使用同一交易，現有 CX-024 協作事項仍須以線 B／C 已採用契約與其讀回證據結清。
+
+本次沒有呼叫 LINE、D365、銀行或 SQL，沒有部署或操作測試資料。外部雙模型審查因供應商額度不足未完成。
