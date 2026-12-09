@@ -4,20 +4,25 @@
  * 目的與定位：保護 G2-6 Dataverse 奉獻權威候選的已發布 metadata、付款原單隔離及 lease 生命週期契約。
  * 測試僅使用合成 IOrganizationService，不連線 goodshepherd20、LINE 或銀行，也不把合成回執當作實機讀回。
  *
- * 主要流程：以 WhoAmI 合成回覆固定測試組織，注入缺少 CR-A-010 暫定意圖表及 Active key 的 metadata，
- * 再呼叫付款原單建立或 callback lookup；嚴格 SDK mock 會讓任何未預期的資料查詢或寫入立即失敗。
+ * 主要流程：以 WhoAmI 合成回覆固定測試組織，分別提供缺 CR-A-010 欄位／Active key 的 metadata，以及完整候選
+ * metadata／教會／Contact／類別／意圖列，驗證付款意圖建立、未知交易恢復、回跳讀回、current-chain、代登草稿唯讀與 Prepared CAS。
+ * 嚴格 SDK mock 會檢查 Alternate Key、ExecuteTransaction、RowVersion、資源所有權與教會隔離查詢形狀。
  *
  * 使用邊界與維護：新結構未發布或 metadata 不符時，資料列讀寫必須在同一短期 lease 內 fail closed；
  * 教會、Contact、商戶訂單號與結果都不能跨請求保存。合成服務只由測試 owner 持有，測試結束即驗證 lease Dispose。
  *
- * 故障注入與決定性斷言：注入缺表／缺 Active key，要求操作拒絕、沒有 ExecuteTransaction 或 CreateRequest，
- * 且 lease 僅釋放一次。通過只能證明 gate 的離線行為，不代表欄位已發布或 F8、付款及同交易已實機驗證。
+ * 故障注入與決定性斷言：注入缺表／欄位／Active key，要求操作拒絕且不建立資料列；完整合成結構下，
+ * 驗證唯一 SHA-256 業務鍵、固定 merchant key、同教會 Lookup、持久原單讀回與單次送出 CAS。每案核對 lease 確定釋放。
+ * 通過只能證明合成 SDK 流程，不代表欄位已發布或 F8、付款、收費交易及 LiveGS2 已實機驗證。
  */
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Metadata;
 using Moq;
+using System.ServiceModel;
+using System.Security.Cryptography;
+using System.Text;
 using SpeechMessageProducts.GoodShepherd.Core.OfferingPayments;
 using SpeechMessageProducts.GoodShepherd2.Web.Offering;
 using ToolUtilityNameSpace.Dataverse;
@@ -28,6 +33,7 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Offering;
 /// <summary>以合成 metadata 缺口證明奉獻付款資料端在資料存取前 fail closed。</summary>
 public sealed class D365OfferingAuthorityStoreTests
 {
+    private const string IntentTableName = "new_gs2offeringintent";
     private static readonly Guid OrganizationId = Guid.Parse("ec4d281b-bbe7-f111-8cce-00155d007916");
     private static readonly Guid ChurchId = Guid.Parse("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
     private static readonly Guid ContactId = Guid.Parse("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");
@@ -53,8 +59,9 @@ public sealed class D365OfferingAuthorityStoreTests
         manager.Setup(value => value.Acquire(It.IsAny<CancellationToken>())).Returns(lease.Object);
         var policy = new Mock<SpeechMessage.Access.IAccessPolicy>(MockBehavior.Strict);
         var store = new D365OfferingAuthorityStore(manager.Object, policy.Object);
-        var candidate = new OfferingCardOrder(Guid.NewGuid(), ChurchId, ContactId, CategoryId, 1m, null,
-            "JesusTest", "GS2O" + Guid.NewGuid().ToString("N"), OfferingCardState.Prepared, string.Empty);
+        var draftId = Guid.NewGuid();
+        var candidate = new OfferingCardOrder(draftId, ChurchId, ContactId, CategoryId, 1m, null,
+            "JesusTest", "GS2O" + draftId.ToString("N"), OfferingCardState.Prepared, string.Empty);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             store.PrepareCardAsync(candidate, CancellationToken.None));
@@ -97,6 +104,349 @@ public sealed class D365OfferingAuthorityStoreTests
         lease.Verify(value => value.MarkFaulted(), Times.Once);
     }
 
+    /// <summary>兩把 Active key 存在但 CR-A-010 欄位不完整時，禁止繼續教會讀取或意圖交易。</summary>
+    [Fact]
+    public async Task PrepareCard_ActiveKeysWithoutRequiredFields_FailsBeforeRowAccess()
+    {
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
+            .Returns((OrganizationRequest request) => request switch
+            {
+                WhoAmIRequest => Identity(),
+                RetrieveEntityRequest metadata when metadata.LogicalName == "new_gs2offeringintent" =>
+                    ReadMetadata(CreatePublishedIntentMetadata(includeRequiredFields: false)),
+                _ => throw new InvalidOperationException("A missing required field must stop before row access.")
+            });
+        var lease = Lease(sdk.Object);
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        manager.Setup(value => value.Acquire(It.IsAny<CancellationToken>())).Returns(lease.Object);
+        var policy = new Mock<SpeechMessage.Access.IAccessPolicy>(MockBehavior.Strict);
+        var store = new D365OfferingAuthorityStore(manager.Object, policy.Object);
+        var candidate = Candidate();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            store.PrepareCardAsync(candidate, CancellationToken.None));
+
+        sdk.Verify(service => service.Retrieve(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Microsoft.Xrm.Sdk.Query.ColumnSet>()), Times.Never);
+        sdk.Verify(service => service.RetrieveMultiple(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryBase>()), Times.Never);
+        sdk.Verify(service => service.Execute(It.Is<OrganizationRequest>(request =>
+            request.GetType() == typeof(ExecuteTransactionRequest) || request.GetType() == typeof(CreateRequest))), Times.Never);
+        lease.Verify(value => value.Dispose(), Times.Once);
+    }
+
+    /// <summary>完整候選結構下以同教會 Lookup 與 Alternate Key 建立唯一 Prepared 意圖並讀回原商戶單。</summary>
+    [Fact]
+    public async Task PrepareCard_PublishedCandidateSchema_CreatesTransactionAndReadsBackIntent()
+    {
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        var persisted = (Entity?)null;
+        sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
+            .Returns((OrganizationRequest request) => request switch
+            {
+                WhoAmIRequest => Identity(),
+                RetrieveEntityRequest metadata when metadata.LogicalName == "new_gs2offeringintent" =>
+                    ReadMetadata(CreatePublishedIntentMetadata(includeRequiredFields: true)),
+                ExecuteTransactionRequest transaction => CommitIntent(transaction, row => persisted = row),
+                _ => throw new InvalidOperationException("Unexpected Dataverse request in the synthetic success path.")
+            });
+        sdk.Setup(service => service.Retrieve("contact", ContactId, It.IsAny<Microsoft.Xrm.Sdk.Query.ColumnSet>()))
+            .Returns(new Entity("contact", ContactId)
+            {
+                ["parentcustomerid"] = new EntityReference("account", ChurchId),
+                ["statecode"] = new OptionSetValue(0)
+            });
+        sdk.Setup(service => service.Retrieve("account", ChurchId, It.IsAny<Microsoft.Xrm.Sdk.Query.ColumnSet>()))
+            .Returns(new Entity("account", ChurchId)
+            {
+                ["new_product"] = "GoodShepherd2",
+                ["new_istenant"] = new OptionSetValue(100000001),
+                ["new_istesttenant"] = new OptionSetValue(100000001),
+                ["statecode"] = new OptionSetValue(0)
+            });
+        sdk.Setup(service => service.Retrieve("new_offeringcategory", CategoryId,
+                It.IsAny<Microsoft.Xrm.Sdk.Query.ColumnSet>()))
+            .Returns(new Entity("new_offeringcategory", CategoryId)
+            {
+                ["new_accountid"] = new EntityReference("account", ChurchId),
+                ["statecode"] = new OptionSetValue(0)
+            });
+        sdk.Setup(service => service.RetrieveMultiple(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryBase>()))
+            .Returns(() => persisted is null ? new EntityCollection() : new EntityCollection([persisted]));
+        var lease = Lease(sdk.Object);
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        manager.Setup(value => value.Acquire(It.IsAny<CancellationToken>())).Returns(lease.Object);
+        var policy = new Mock<SpeechMessage.Access.IAccessPolicy>(MockBehavior.Strict);
+        var candidate = Candidate();
+        var store = new D365OfferingAuthorityStore(manager.Object, policy.Object);
+
+        var saved = await store.PrepareCardAsync(candidate, CancellationToken.None);
+
+        Assert.Equal(candidate.DraftId, saved.DraftId);
+        Assert.Equal(candidate.OrderNumber, saved.OrderNumber);
+        Assert.Equal(candidate.Amount, saved.Amount);
+        Assert.Equal(64, Assert.IsType<string>(persisted!.GetAttributeValue<string>("new_businesskey")).Length);
+        Assert.Equal(OfferingCardState.Prepared, saved.State);
+        sdk.Verify(service => service.Execute(It.Is<ExecuteTransactionRequest>(request =>
+            request.Requests.Count == 1 && request.Requests[0].GetType() == typeof(CreateRequest) &&
+            ((CreateRequest)request.Requests[0]).Target.Id == candidate.DraftId)), Times.Once);
+        lease.Verify(value => value.Dispose(), Times.Once);
+        lease.Verify(value => value.MarkFaulted(), Times.Never);
+    }
+
+    /// <summary>交易已提交但回覆遺失時只依同一 business key 讀回原付款訂單，不重送 Create。</summary>
+    [Fact]
+    public async Task PrepareCard_LostCommitResponse_RecoversOriginalIntentWithoutSecondCreate()
+    {
+        var persisted = (Entity?)null;
+        var candidate = Candidate();
+        var sdk = PublishedIntentSdk(new Entity(IntentTableName, candidate.DraftId));
+        sdk.Setup(service => service.RetrieveMultiple(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryBase>()))
+            .Returns((Microsoft.Xrm.Sdk.Query.QueryBase _) =>
+                persisted is null ? new EntityCollection() : new EntityCollection([persisted]));
+        sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
+            .Returns((OrganizationRequest request) => request switch
+            {
+                WhoAmIRequest => Identity(),
+                RetrieveEntityRequest metadata when metadata.LogicalName == IntentTableName =>
+                    ReadMetadata(CreatePublishedIntentMetadata(includeRequiredFields: true)),
+                ExecuteTransactionRequest transaction => CommitThenLoseResponse(transaction, row => persisted = row),
+                _ => throw new InvalidOperationException("Unexpected SDK request in the lost-response case.")
+            });
+        sdk.Setup(service => service.Retrieve("contact", ContactId, It.IsAny<Microsoft.Xrm.Sdk.Query.ColumnSet>()))
+            .Returns(new Entity("contact", ContactId)
+            {
+                ["parentcustomerid"] = new EntityReference("account", ChurchId),
+                ["statecode"] = new OptionSetValue(0)
+            });
+        sdk.Setup(service => service.Retrieve("account", ChurchId, It.IsAny<Microsoft.Xrm.Sdk.Query.ColumnSet>()))
+            .Returns(new Entity("account", ChurchId)
+            {
+                ["new_product"] = "GoodShepherd2",
+                ["new_istenant"] = new OptionSetValue(100000001),
+                ["new_istesttenant"] = new OptionSetValue(100000001),
+                ["statecode"] = new OptionSetValue(0)
+            });
+        sdk.Setup(service => service.Retrieve("new_offeringcategory", CategoryId,
+                It.IsAny<Microsoft.Xrm.Sdk.Query.ColumnSet>()))
+            .Returns(new Entity("new_offeringcategory", CategoryId)
+            {
+                ["new_accountid"] = new EntityReference("account", ChurchId),
+                ["statecode"] = new OptionSetValue(0)
+            });
+        var firstLease = Lease(sdk.Object);
+        var recoveryLease = Lease(sdk.Object);
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        manager.SetupSequence(value => value.Acquire(It.IsAny<CancellationToken>()))
+            .Returns(firstLease.Object).Returns(recoveryLease.Object);
+        var policy = new Mock<SpeechMessage.Access.IAccessPolicy>(MockBehavior.Strict);
+        var store = new D365OfferingAuthorityStore(manager.Object, policy.Object);
+
+        var saved = await store.PrepareCardAsync(candidate, CancellationToken.None);
+
+        Assert.Equal(candidate.DraftId, saved.DraftId);
+        Assert.Equal(candidate.OrderNumber, saved.OrderNumber);
+        sdk.Verify(service => service.Execute(It.Is<ExecuteTransactionRequest>(_ => true)), Times.Once);
+        firstLease.Verify(value => value.MarkFaulted(), Times.Once);
+        firstLease.Verify(value => value.Dispose(), Times.Once);
+        recoveryLease.Verify(value => value.Dispose(), Times.Once);
+    }
+
+    /// <summary>銀行原商戶鍵唯一定位 Unknown 意圖，回讀完整資料列且不建立奉獻收費。</summary>
+    [Fact]
+    public async Task CallbackLookup_PublishedIntentSchema_ReadsOriginalOrderByMerchantKey()
+    {
+        var candidate = Candidate() with { State = OfferingCardState.Unknown, Version = "21" };
+        var row = PersistedIntent(candidate, 100000001, "21");
+        var sdk = PublishedIntentSdk(row);
+        sdk.Setup(service => service.RetrieveMultiple(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryBase>()))
+            .Returns((Microsoft.Xrm.Sdk.Query.QueryBase query) =>
+            {
+                var expression = Assert.IsType<Microsoft.Xrm.Sdk.Query.QueryExpression>(query);
+                Assert.Equal("new_gs2offeringintent", expression.EntityName);
+                Assert.Equal(2, expression.TopCount);
+                Assert.Equal("new_merchantkey", Assert.Single(expression.Criteria.Conditions).AttributeName);
+                return new EntityCollection([row]);
+            });
+        var lease = Lease(sdk.Object);
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        manager.Setup(value => value.Acquire(It.IsAny<CancellationToken>())).Returns(lease.Object);
+        var policy = new Mock<SpeechMessage.Access.IAccessPolicy>(MockBehavior.Strict);
+        var store = new D365OfferingAuthorityStore(manager.Object, policy.Object);
+
+        var result = await store.FindCallbackOrderAsync("JesusTest", candidate.OrderNumber, CancellationToken.None);
+
+        Assert.Equal(candidate.DraftId, result!.DraftId);
+        Assert.Equal(ChurchId, result.ChurchId);
+        Assert.Equal(ContactId, result.ContactId);
+        Assert.Equal(OfferingCardState.Unknown, result.State);
+        sdk.Verify(service => service.Execute(It.Is<OrganizationRequest>(request =>
+            request.GetType() == typeof(ExecuteTransactionRequest) || request.GetType() == typeof(CreateRequest))), Times.Never);
+        lease.Verify(value => value.Dispose(), Times.Once);
+    }
+
+    /// <summary>Prepared 原單以 RowVersion CAS 只取得一次銀行送出權，重播不再次更新。</summary>
+    [Fact]
+    public async Task TryBeginCard_PreparedIntent_UsesRowVersionCompareAndSet()
+    {
+        var candidate = Candidate();
+        var current = PersistedIntent(candidate, 100000000, "31");
+        var sdk = PublishedIntentSdk(current);
+        sdk.Setup(service => service.Retrieve(IntentTableName, candidate.DraftId,
+                It.IsAny<Microsoft.Xrm.Sdk.Query.ColumnSet>()))
+            .Returns(() => current);
+        sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
+            .Returns((OrganizationRequest request) => request switch
+            {
+                WhoAmIRequest => Identity(),
+                RetrieveEntityRequest metadata when metadata.LogicalName == IntentTableName =>
+                    ReadMetadata(CreatePublishedIntentMetadata(includeRequiredFields: true)),
+                UpdateRequest update => ApplyDispatchCas(update, value => current = value),
+                _ => throw new InvalidOperationException("Unexpected request in the synthetic dispatch CAS path.")
+            });
+        var lease = Lease(sdk.Object);
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        manager.Setup(value => value.Acquire(It.IsAny<CancellationToken>())).Returns(lease.Object);
+        var policy = new Mock<SpeechMessage.Access.IAccessPolicy>(MockBehavior.Strict);
+        var store = new D365OfferingAuthorityStore(manager.Object, policy.Object);
+
+        var updated = await store.TryBeginCardAsync(candidate with { Version = "31" }, CancellationToken.None);
+
+        Assert.Equal(OfferingCardState.Unknown, updated!.State);
+        Assert.Equal("32", updated.Version);
+        sdk.Verify(service => service.Execute(It.Is<UpdateRequest>(request =>
+            request.ConcurrencyBehavior == ConcurrencyBehavior.IfRowVersionMatches &&
+            request.Target.RowVersion == "31" &&
+            request.Target.GetAttributeValue<OptionSetValue>("new_intentstatus")!.Value == 100000001)), Times.Once);
+        lease.Verify(value => value.Dispose(), Times.Once);
+        lease.Verify(value => value.MarkFaulted(), Times.Never);
+    }
+
+    /// <summary>另一程序先改付款狀態時 CAS 只回未取得送出權，不發出第二筆付款建立交易。</summary>
+    [Fact]
+    public async Task TryBeginCard_RowVersionConflict_ReturnsNoDispatchClaim()
+    {
+        var candidate = Candidate();
+        var current = PersistedIntent(candidate, 100000000, "41");
+        var sdk = PublishedIntentSdk(current);
+        sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
+            .Returns((OrganizationRequest request) => request switch
+            {
+                WhoAmIRequest => Identity(),
+                RetrieveEntityRequest metadata when metadata.LogicalName == IntentTableName =>
+                    ReadMetadata(CreatePublishedIntentMetadata(includeRequiredFields: true)),
+                UpdateRequest => throw new FaultException<OrganizationServiceFault>(
+                    new OrganizationServiceFault { ErrorCode = unchecked((int)0x80060882) }),
+                _ => throw new InvalidOperationException("Unexpected SDK request in the CAS-conflict case.")
+            });
+        var lease = Lease(sdk.Object);
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        manager.Setup(value => value.Acquire(It.IsAny<CancellationToken>())).Returns(lease.Object);
+        var policy = new Mock<SpeechMessage.Access.IAccessPolicy>(MockBehavior.Strict);
+        var store = new D365OfferingAuthorityStore(manager.Object, policy.Object);
+
+        var updated = await store.TryBeginCardAsync(candidate with { Version = "41" }, CancellationToken.None);
+
+        Assert.Null(updated);
+        sdk.Verify(service => service.Execute(It.Is<UpdateRequest>(request =>
+            request.ConcurrencyBehavior == ConcurrencyBehavior.IfRowVersionMatches)), Times.Once);
+        sdk.Verify(service => service.Execute(It.Is<ExecuteTransactionRequest>(_ => true)), Times.Never);
+        lease.Verify(value => value.Dispose(), Times.Once);
+    }
+
+    /// <summary>付款意圖旁表缺少任何已發布必填欄位時，現行原案查找不可讀資料或返回空表單。</summary>
+    [Fact]
+    public async Task CurrentDraft_UnpublishedIntentSchema_FailsBeforeRowAccessAndReleasesLease()
+    {
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
+            .Returns((OrganizationRequest request) => request switch
+            {
+                WhoAmIRequest => Identity(),
+                RetrieveEntityRequest metadata when metadata.LogicalName == IntentTableName =>
+                    ReadMetadata(CreatePublishedIntentMetadata(includeRequiredFields: false)),
+                _ => throw new InvalidOperationException("An unpublished schema must block row queries.")
+            });
+        var lease = Lease(sdk.Object);
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        manager.Setup(value => value.Acquire(It.IsAny<CancellationToken>())).Returns(lease.Object);
+        var policy = new Mock<SpeechMessage.Access.IAccessPolicy>(MockBehavior.Strict);
+        var store = new D365OfferingAuthorityStore(manager.Object, policy.Object);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            store.FindAsync(new OfferingActor(ChurchId, ContactId), CancellationToken.None));
+
+        sdk.Verify(service => service.RetrieveMultiple(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryBase>()), Times.Never);
+        lease.Verify(value => value.Dispose(), Times.Once);
+        lease.Verify(value => value.MarkFaulted(), Times.Once);
+    }
+
+    /// <summary>當前意圖依同一教會／會友下唯一前案鏈讀回末端，不按時間或顯示文字排序。</summary>
+    [Fact]
+    public async Task CurrentDraft_PublishedIntentChain_ReturnsUniqueLatestIntent()
+    {
+        var rootId = Guid.Parse("ffffffff-ffff-4fff-8fff-ffffffffffff");
+        var latest = Candidate();
+        var root = ChainIntent(rootId, previousId: null, status: 100000002, version: "51");
+        var child = ChainIntent(latest.DraftId, rootId, status: 100000000, version: "52");
+        var sdk = PublishedIntentSdk(root);
+        sdk.Setup(service => service.RetrieveMultiple(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryBase>()))
+            .Returns((Microsoft.Xrm.Sdk.Query.QueryBase query) =>
+            {
+                var expression = Assert.IsType<Microsoft.Xrm.Sdk.Query.QueryExpression>(query);
+                Assert.Equal(500, expression.PageInfo.Count);
+                Assert.Equal(ChurchId, Assert.Single(expression.Criteria.Conditions
+                    .Where(condition => condition.AttributeName == "new_tenantid")).Values[0]);
+                Assert.Equal(ContactId, Assert.Single(expression.Criteria.Conditions
+                    .Where(condition => condition.AttributeName == "new_contactid")).Values[0]);
+                return new EntityCollection([root, child]);
+            });
+        var lease = Lease(sdk.Object);
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        manager.Setup(value => value.Acquire(It.IsAny<CancellationToken>())).Returns(lease.Object);
+        var policy = new Mock<SpeechMessage.Access.IAccessPolicy>(MockBehavior.Strict);
+        var store = new D365OfferingAuthorityStore(manager.Object, policy.Object);
+
+        var id = await store.FindAsync(new OfferingActor(ChurchId, ContactId), CancellationToken.None);
+
+        Assert.Equal(latest.DraftId, id);
+        lease.Verify(value => value.Dispose(), Times.Once);
+        lease.Verify(value => value.MarkFaulted(), Times.Never);
+    }
+
+    /// <summary>代登草稿 schema 尚未完整發布時，不能依 operation ID 查詢或洩漏原代登資料。</summary>
+    [Fact]
+    public async Task CashDraft_UnpublishedSchema_FailsBeforeOperationLookup()
+    {
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        var metadata = new EntityMetadata
+        {
+            LogicalName = "new_gs2offeringcashdraft"
+        };
+        SetMetadata(metadata, nameof(EntityMetadata.PrimaryIdAttribute), "new_gs2offeringcashdraftid");
+        SetMetadata(metadata, nameof(EntityMetadata.Attributes), Array.Empty<AttributeMetadata>());
+        SetMetadata(metadata, nameof(EntityMetadata.Keys), Array.Empty<EntityKeyMetadata>());
+        sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
+            .Returns((OrganizationRequest request) => request switch
+            {
+                WhoAmIRequest => Identity(),
+                RetrieveEntityRequest retrieve when retrieve.LogicalName == "new_gs2offeringcashdraft" =>
+                    ReadMetadata(metadata),
+                _ => throw new InvalidOperationException("Missing cash-draft schema must block operation lookup.")
+            });
+        var lease = Lease(sdk.Object);
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        manager.Setup(value => value.Acquire(It.IsAny<CancellationToken>())).Returns(lease.Object);
+        var policy = new Mock<SpeechMessage.Access.IAccessPolicy>(MockBehavior.Strict);
+        var store = new D365OfferingAuthorityStore(manager.Object, policy.Object);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            store.ReadAsync(new OfferingActor(ChurchId, ContactId), Guid.NewGuid(), CancellationToken.None));
+
+        sdk.Verify(service => service.RetrieveMultiple(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryBase>()), Times.Never);
+        lease.Verify(value => value.Dispose(), Times.Once);
+        lease.Verify(value => value.MarkFaulted(), Times.Once);
+    }
+
     /// <summary>回傳固定測試組織身分，使測試不依賴目前工作站或 User Secrets。</summary>
     private static WhoAmIResponse Identity() => new()
     {
@@ -114,6 +464,254 @@ public sealed class D365OfferingAuthorityStoreTests
         var response = new RetrieveEntityResponse();
         response.Results["EntityMetadata"] = metadata;
         return response;
+    }
+
+    /// <summary>建立與 CR-A-010 暫定意圖旁表一致的合成 published metadata，不連線或讀取環境設定。</summary>
+    private static EntityMetadata CreatePublishedIntentMetadata(bool includeRequiredFields)
+    {
+        var entity = new EntityMetadata
+        {
+            LogicalName = "new_gs2offeringintent",
+            OwnershipType = OwnershipTypes.UserOwned,
+            IsAuditEnabled = new BooleanManagedProperty(true)
+        };
+        SetMetadata(entity, nameof(EntityMetadata.PrimaryIdAttribute), "new_gs2offeringintentid");
+        SetMetadata(entity, nameof(EntityMetadata.PrimaryNameAttribute), "new_name");
+        var businessKey = ActiveKey("new_ak_gs2offeringintent_business", "new_businesskey");
+        var merchantKey = ActiveKey("new_ak_gs2offeringintent_merchant", "new_merchantkey");
+        SetMetadata(entity, nameof(EntityMetadata.Keys), new[] { businessKey, merchantKey });
+        if (!includeRequiredFields)
+        {
+            SetMetadata(entity, nameof(EntityMetadata.Attributes), Array.Empty<AttributeMetadata>());
+            return entity;
+        }
+
+        AttributeMetadata[] attributes =
+        [
+            StringField("new_name", 100, required: true),
+            LookupField("new_tenantid", "account", required: true),
+            LookupField("new_contactid", "contact", required: true),
+            LookupField("new_offeringcategoryid", "new_offeringcategory", required: true),
+            LookupField("new_previousintentid", "new_gs2offeringintent", required: false),
+            StringField("new_businesskey", 64, required: true),
+            StringField("new_merchantkey", 128, required: true),
+            StringField("new_merchantprofile", 64, required: true),
+            StringField("new_merchantorderno", 40, required: true),
+            new IntegerAttributeMetadata
+            {
+                LogicalName = "new_amount",
+                RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.ApplicationRequired)
+            },
+            StringField("new_note", 120, required: false),
+            IntentStatusField(),
+            LookupField("new_feeid", "new_fee", required: false)
+        ];
+        SetMetadata(entity, nameof(EntityMetadata.Attributes), attributes);
+        return entity;
+    }
+
+    /// <summary>建立與指定唯一欄位相符且狀態明確為 Active 的合成 alternate key。</summary>
+    private static EntityKeyMetadata ActiveKey(string logicalName, string field)
+    {
+        var key = new EntityKeyMetadata { LogicalName = logicalName, KeyAttributes = [field] };
+        SetMetadata(key, nameof(EntityKeyMetadata.EntityKeyIndexStatus), EntityKeyIndexStatus.Active);
+        return key;
+    }
+
+    /// <summary>只在合成 SDK metadata fixture 設定 SDK 的唯讀 response 欄位。</summary>
+    private static void SetMetadata(object target, string propertyName, object value) =>
+        target.GetType().GetProperty(propertyName)!.SetValue(target, value);
+
+    /// <summary>建立含精確 RequiredLevel 與最大長度的合成文字欄位 metadata。</summary>
+    private static StringAttributeMetadata StringField(string name, int length, bool required) => new()
+    {
+        LogicalName = name,
+        MaxLength = length,
+        RequiredLevel = new AttributeRequiredLevelManagedProperty(required
+            ? AttributeRequiredLevel.ApplicationRequired : AttributeRequiredLevel.None)
+    };
+
+    /// <summary>建立含唯一 lookup 目標及精確 RequiredLevel 的合成 lookup metadata。</summary>
+    private static LookupAttributeMetadata LookupField(string name, string target, bool required) => new()
+    {
+        LogicalName = name,
+        Targets = [target],
+        RequiredLevel = new AttributeRequiredLevelManagedProperty(required
+            ? AttributeRequiredLevel.ApplicationRequired : AttributeRequiredLevel.None)
+    };
+
+    /// <summary>建立只含 CR-A-010 Prepared、Unknown、Paid 三個值的合成付款狀態選項。</summary>
+    private static PicklistAttributeMetadata IntentStatusField()
+    {
+        var field = new PicklistAttributeMetadata
+        {
+            LogicalName = "new_intentstatus",
+            RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.ApplicationRequired),
+            OptionSet = new OptionSetMetadata()
+        };
+        field.OptionSet.Options.Add(new OptionMetadata(new Label("Prepared", 1028), 100000000));
+        field.OptionSet.Options.Add(new OptionMetadata(new Label("Unknown", 1028), 100000001));
+        field.OptionSet.Options.Add(new OptionMetadata(new Label("Paid", 1028), 100000002));
+        return field;
+    }
+
+    /// <summary>固定輸入與同一 DraftId 產生 canonical 商戶單號，供資料端不變條件測試。</summary>
+    private static OfferingCardOrder Candidate()
+    {
+        var id = Guid.Parse("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee");
+        return new OfferingCardOrder(id, ChurchId, ContactId, CategoryId, 125m, "合成奉獻", "JesusTest",
+            "GS2O" + id.ToString("N"), OfferingCardState.Prepared, string.Empty);
+    }
+
+    /// <summary>每次測試建立不共享的完整合成 intent row，保留正式 Primary ID 與 RowVersion。</summary>
+    private static Entity PersistedIntent(OfferingCardOrder order, int status, string rowVersion) =>
+        new("new_gs2offeringintent", order.DraftId)
+        {
+            RowVersion = rowVersion,
+            ["new_name"] = "Gs2OfferingIntent:" + order.DraftId.ToString("N"),
+            ["new_tenantid"] = new EntityReference("account", order.ChurchId),
+            ["new_contactid"] = new EntityReference("contact", order.ContactId),
+            ["new_offeringcategoryid"] = new EntityReference("new_offeringcategory", order.CategoryId),
+            ["new_businesskey"] = BusinessKey(order.ChurchId, order.ContactId, order.PreviousSettledDraftId),
+            ["new_merchantkey"] = "JesusTest:" + order.OrderNumber,
+            ["new_merchantprofile"] = order.MerchantProfile,
+            ["new_merchantorderno"] = order.OrderNumber,
+            ["new_amount"] = checked((int)order.Amount),
+            ["new_note"] = order.Note,
+            ["new_intentstatus"] = new OptionSetValue(status)
+        };
+
+    /// <summary>依正式付款前案鍵建立已付款根或待付款子列，供 current-chain 讀取契約測試。</summary>
+    private static Entity ChainIntent(Guid id, Guid? previousId, int status, string version)
+    {
+        var order = new OfferingCardOrder(id, ChurchId, ContactId, CategoryId, 125m, "合成奉獻", "JesusTest",
+            "GS2O" + id.ToString("N"), status switch
+            {
+                100000000 => OfferingCardState.Prepared,
+                100000001 => OfferingCardState.Unknown,
+                100000002 => OfferingCardState.Paid,
+                _ => throw new ArgumentOutOfRangeException(nameof(status))
+            }, version, previousId);
+        var row = PersistedIntent(order, status, version);
+        row["new_businesskey"] = BusinessKey(churchId: ChurchId, contactId: ContactId, previousId);
+        if (status == 100000002) row["new_feeid"] = new EntityReference("new_fee", Guid.NewGuid());
+        if (previousId is Guid previous)
+            row["new_previousintentid"] = new EntityReference(IntentTableName, previous);
+        return row;
+    }
+
+    /// <summary>使用 CR-A-010 伺服器冪等鍵的相同正規化計算合成資料列值。</summary>
+    private static string BusinessKey(Guid churchId, Guid contactId, Guid? previousId)
+    {
+        var source = Encoding.ASCII.GetBytes($"{churchId:N}:{contactId:N}:{previousId?.ToString("N") ?? "first"}");
+        return Convert.ToHexString(SHA256.HashData(source)).ToLowerInvariant();
+    }
+
+    /// <summary>建立固定 WhoAmI 與 published intent schema 回應，所有其他未預期 SDK 呼叫仍失敗。</summary>
+    private static Mock<IOrganizationService> PublishedIntentSdk(Entity row)
+    {
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(service => service.Retrieve(row.LogicalName, row.Id,
+                It.IsAny<Microsoft.Xrm.Sdk.Query.ColumnSet>()))
+            .Returns(row);
+        var churchId = row.GetAttributeValue<EntityReference>("new_tenantid")?.Id ?? ChurchId;
+        var contactId = row.GetAttributeValue<EntityReference>("new_contactid")?.Id ?? ContactId;
+        var categoryId = row.GetAttributeValue<EntityReference>("new_offeringcategoryid")?.Id ?? CategoryId;
+        sdk.Setup(service => service.Retrieve("contact", contactId,
+                It.IsAny<Microsoft.Xrm.Sdk.Query.ColumnSet>()))
+            .Returns(new Entity("contact", contactId)
+            {
+                ["parentcustomerid"] = new EntityReference("account", churchId),
+                ["statecode"] = new OptionSetValue(0)
+            });
+        sdk.Setup(service => service.Retrieve("account", churchId,
+                It.IsAny<Microsoft.Xrm.Sdk.Query.ColumnSet>()))
+            .Returns(new Entity("account", churchId)
+            {
+                ["new_product"] = "GoodShepherd2",
+                ["new_istenant"] = new OptionSetValue(100000001),
+                ["new_istesttenant"] = new OptionSetValue(100000001),
+                ["statecode"] = new OptionSetValue(0)
+            });
+        sdk.Setup(service => service.Retrieve("new_offeringcategory", categoryId,
+                It.IsAny<Microsoft.Xrm.Sdk.Query.ColumnSet>()))
+            .Returns(new Entity("new_offeringcategory", categoryId)
+            {
+                ["new_accountid"] = new EntityReference("account", churchId),
+                ["statecode"] = new OptionSetValue(0)
+            });
+        sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
+            .Returns((OrganizationRequest request) => request switch
+            {
+                WhoAmIRequest => Identity(),
+                RetrieveEntityRequest metadata when metadata.LogicalName == IntentTableName =>
+                    ReadMetadata(CreatePublishedIntentMetadata(includeRequiredFields: true)),
+                _ => throw new InvalidOperationException("Unexpected SDK request in the published metadata fixture.")
+            });
+        return sdk;
+    }
+
+    /// <summary>驗證 CAS request 只改 Prepared 狀態並模擬 Dataverse 版本遞增後的同一權威列。</summary>
+    private static UpdateResponse ApplyDispatchCas(UpdateRequest request, Action<Entity> save)
+    {
+        Assert.Equal("31", request.Target.RowVersion);
+        Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, request.ConcurrencyBehavior);
+        Assert.Equal(new OptionSetValue(100000001), request.Target["new_intentstatus"]);
+        var row = new Entity(IntentTableName, request.Target.Id)
+        {
+            RowVersion = "32",
+            ["new_name"] = "Gs2OfferingIntent:" + request.Target.Id.ToString("N"),
+            ["new_tenantid"] = new EntityReference("account", ChurchId),
+            ["new_contactid"] = new EntityReference("contact", ContactId),
+            ["new_offeringcategoryid"] = new EntityReference("new_offeringcategory", CategoryId),
+            ["new_businesskey"] = BusinessKey(ChurchId, ContactId, previousId: null),
+            ["new_merchantkey"] = "JesusTest:" + "GS2O" + request.Target.Id.ToString("N"),
+            ["new_merchantprofile"] = "JesusTest",
+            ["new_merchantorderno"] = "GS2O" + request.Target.Id.ToString("N"),
+            ["new_amount"] = 125,
+            ["new_note"] = "合成奉獻",
+            ["new_intentstatus"] = new OptionSetValue(100000001)
+        };
+        save(row);
+        return new UpdateResponse();
+    }
+
+    /// <summary>驗證同一交易只建立指定原意圖，並模擬 Dataverse 提交後的權威讀回列。</summary>
+    private static ExecuteTransactionResponse CommitIntent(ExecuteTransactionRequest transaction,
+        Action<Entity> save)
+    {
+        Assert.Single(transaction.Requests);
+        var create = Assert.IsType<CreateRequest>(transaction.Requests[0]);
+        Assert.Equal("new_gs2offeringintent", create.Target.LogicalName);
+        Assert.Equal(ChurchId, Assert.IsType<EntityReference>(create.Target["new_tenantid"]).Id);
+        Assert.Equal(ContactId, Assert.IsType<EntityReference>(create.Target["new_contactid"]).Id);
+        Assert.Equal(CategoryId, Assert.IsType<EntityReference>(create.Target["new_offeringcategoryid"]).Id);
+        Assert.Equal(new OptionSetValue(100000000), create.Target["new_intentstatus"]);
+        var row = new Entity(create.Target.LogicalName, create.Target.Id)
+        {
+            RowVersion = "17",
+            ["new_name"] = create.Target["new_name"],
+            ["new_tenantid"] = create.Target["new_tenantid"],
+            ["new_contactid"] = create.Target["new_contactid"],
+            ["new_offeringcategoryid"] = create.Target["new_offeringcategoryid"],
+            ["new_businesskey"] = create.Target["new_businesskey"],
+            ["new_merchantkey"] = create.Target["new_merchantkey"],
+            ["new_merchantprofile"] = create.Target["new_merchantprofile"],
+            ["new_merchantorderno"] = create.Target["new_merchantorderno"],
+            ["new_amount"] = create.Target["new_amount"],
+            ["new_note"] = create.Target["new_note"],
+            ["new_intentstatus"] = create.Target["new_intentstatus"]
+        };
+        save(row);
+        return new ExecuteTransactionResponse();
+    }
+
+    /// <summary>模擬 Dataverse 已提交原交易後只遺失回覆，重試只可沿 Alternate Key 查回原列。</summary>
+    private static ExecuteTransactionResponse CommitThenLoseResponse(ExecuteTransactionRequest transaction,
+        Action<Entity> save)
+    {
+        _ = CommitIntent(transaction, save);
+        throw new IOException("Synthetic response loss after transaction commit.");
     }
 
     /// <summary>租約 owner 由測試持有，故障後只標記一次並確定歸還，不關閉外借 SDK。</summary>

@@ -152,3 +152,6 @@ Release 定向 `D365VenueBookingStoreTests` 8／8 通過；`FullyQualifiedName~V
 新增 `D365AdminBindingStoreTests` 合成資料端狀態 fixture，模擬 D365 交易套用同值 account CAS、Contact 建立、邀請耗用、admin role assignment 與原事件 audit 後再回傳結果；另故意在同一五項交易提交後丟失呼叫回覆。兩種路徑都核對同一邀請、Contact、目前有效角色及唯一 audit；回覆遺失時以原 OperationId 恢復，重送不得再次提交。`D365AdminBindingStoreTests` Release 11／11，G1-5 分派／用途／Composition 定向 Release 58／58，完整 Web.Tests Release 2,355／2,355。
 
 文件守門 3,258 檔零失敗；變更 C# 測試檔 UTF-8 無 BOM／純 CRLF／末尾 CRLF；`git diff --check` 通過。合成替身共釋放六個短期 lease，交易回覆不確定的 lease 標記 fault。這是本機合成 SDK 結果，不是 D365 同交易、F3 競態或 LiveGS2 證據。F12 父 Action V2 與精確清理交接仍待補，未連線外部系統。外部雙模型審查因供應商額度不足未完成，未呼叫外部模型。
+## 2026-12-09 19:21 Asia/Taipei (UTC+08:00) 線 A G2-6／G1-5 離線複驗
+
+G2-6／G1-5 具名定向 25／25、46／46；完整 Web.Tests 2,376／2,376，Core OfferingPayments net10.0／net48 各 17／17。進度頁 28／28、文件說明 3,260 檔零失敗、差異檢查通過。G2-6 CR-A-010 仍暫定且尚無 D365 發布讀回，F8 同交易財務寫入保持 fail closed；G1-5 F12 V2／精確清理交接未到，LiveGS2 未執行。外部雙模型審查因供應商額度不足未完成，未呼叫外部模型。
