@@ -109,3 +109,4 @@ RegistrationDecisionCompositionTests 已改為刻意驗證未提供原 F9 同交
 G2-1 VerseReply protocol、D365 source 與 CheckInHandler Release 回歸 26／26 通過，TRX SHA-256 `BA2C78138FB5AC28419C142FD48628425E13D6FD41F55EF47C6911D7A0405680`。
 更正 G2-1 VerseReply DI：線 C 最新 CR-B-011 回覆明確未核准 schema、DI 或 LiveGS2。曾短暫建立的 scoped Host 候選接線已於提交前撤回。後續 `VerseSeedCompositionTests` 必須確認 Reply adapter 維持未註冊；保留 D365 source 的離線候選測試，不把暫時 3／3 composition 結果作為驗收。
 最終 composition suite Release 10／10，TRX SHA-256 `17F2AD6DA2C75F543AF5409959EA52337D30DF86DD69CD05E958606090996527`。線 C CR-B-011 最新回覆未核准 schema、DI 或 LiveGS2；正式 Reply source 維持未註冊。外部雙模型審查因供應商額度不足未完成。
+G4-5 CR-B-013【暫定】status adapter／metadata gate 與 fixed-organization AddLaneB 組合測試完成。新欄缺少時 schema gate 在資料列 Retrieve 前拒絕；合成 SDK 測試覆蓋 IfRowVersionMatches、賣方／InvoiceId 綁定、版次、狀態回退、未知提交後原帳期讀回與 lease fault／Dispose。定向 9／9、InvoiceHosting／IssueHandler 20／20、Web.Tests 全套 2,450／2,450。線 A durable Outbox／publisher、共通發票 ledger、E0／測試字軌及新鮮欄位讀回仍缺，沒有 D365 寫入或部署。外部雙模型審查因供應商額度不足未完成。
