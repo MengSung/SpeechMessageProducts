@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "持續第一輪：依序核線 B 新增的正式 D365 變更單；CR-B-014 僅續離線矩陣，正文留存、OperationId、RequiredLevel／Lookup Delete 及提交時 F6 fencing 尚待明定，goodshepherd20 fresh export 本輪 exit 1、根因未明。G5-1／M4／M5 離線回歸已更新至2026-12-09 10:47。ProgressPage 測試 28／28 通過，線 C 頁目視核對尚未完成，因現有 Edge 頁屬整合樹且 CUA 拒絕目標 URL。M4完整同案F4/F9 dispatcher時間軸仍缺產品Host路徑；CR-B-011 等 GS-D15 權威期限與新鮮發布讀回前收據清理停用。",
+  "nextAction": "持續第一輪線 C 自主項並逐序審核新 D365 變更單。已於 2026-12-09 對齊 90 與線 C 進度資料中 M2–M6 最新具名彩排日期，結果維持待判定；G5-1 Gs2StressOffline 5／5、M2–M5 離線入口 62／62。整合遠端與本機 SHA 為 066b6e0d3187e85af259819d3edb41af04c50220，工作樹乾淨、合併鎖已釋放。CR-B-011 等線 B 提供 Merge gate 不可變候選與測試回執；GS-D15 保存期限未定，receipt 清理停用。M4 同原案 F4／F9 Host 時間軸、M5 權威帳務／資源、G5-1 L2／L3 依 R2-C-030／031／028 待補。外部雙模型審查因供應商額度不足未完成。第一輪未結案。",
   "createdAt": "2026-12-04T01:46:00+08:00",
   "branch": "gs2/lane-c",
   "reviewStatus": "外部雙模型審查因供應商額度不足未完成"
