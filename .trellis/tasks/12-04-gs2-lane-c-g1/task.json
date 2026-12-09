@@ -18,7 +18,9 @@
   "commit": null,
   "pr_url": null,
   "subtasks": [],
-  "children": [],
+  "children": [
+    "12-09-good-shepherd-lane-c-first-round-audit"
+  ],
   "parent": null,
   "relatedFiles": [],
   "notes": "",

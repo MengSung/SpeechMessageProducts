@@ -336,3 +336,15 @@ G1 三包與 M2 模擬皆在更新後的遠端 `1a28e412344704f453b3c6c0dd6eab22
 2026-12-09 14:17 Asia/Taipei (UTC+08:00)｜線 C 重核線 B CR-B-011 現行候選，既有 VerseReply Release 42／42 TRX SHA-256 `8EF1CEF47E280A33EBC429EBD7FEB936EF6AD0623EAD61521647DCCF59DE6409`。history／receipt Active key、UserOwned／Audit、RowVersion CAS 與同交易符合暫定候選；四條 Account／Contact 關聯已有 Delete=Restrict gate，Merge gate 仍缺。GS-D15 未提供權威收據保存期或來源重送上限，清理停用，沒有新鮮發布 metadata，未產生 plan 或 apply。G5-1 Gs2StressOffline 5／5、M2–M5 模擬 62／62；90 與線 C 進度資料日期已同步，M2–M6 均維持「待判定」。整合 SHA `066b6e0d3187e85af259819d3edb41af04c50220` 已推送且本機／遠端相同。外部雙模型審查因供應商額度不足未完成，未標為通過。線 C 第一輪與結案檔仍未完成。
 
 2026-12-09 14:21 Asia/Taipei (UTC+08:00)｜任務摘要修正為整合遠端最新 SHA `713c7b8abfa1515068025092f47ea229fc4a2c40`。線 C 第一輪仍進行中；線 B G1-7 未完成，M2–M6 均維持待判定。CR-B-011 Merge gate 與 GS-D15 權威保存期限仍待線 B／資料負責者補件，收據清理維持停用。外部雙模型審查因供應商額度不足未完成，沒有標記為通過。
+
+2026-12-09 15:02 Asia/Taipei (UTC+08:00)｜核對線 B 提交 `9645c4fb0ca4b5b5319243848dd42965cf4b9f8a` 的 G2-1 代登 owner；提交後定向 Release 33／33 通過、零略過。`new_present_record.new_source` 是 phase 10 已有 Choice，phase 11 同名字串欄屬 `new_calendarday`，不構成型別衝突或新 D365 結構需求。已補線 C CR-B-011 報告。CR-B-011 Merge gate 及 GS-D15 收據保存期限仍缺，receipt 清理停用；第一輪未結案。外部雙模型審查因供應商額度不足未完成。
+
+
+2026-12-09 18:20 Asia/Taipei (UTC+08:00)｜線 B CR-B-011 現行候選再核：history／receipt 欄型、必填性、Primary ID／Name、UserOwned／Audit=true、Active key 欄序、RowVersion IfRowVersionMatches 與單一 ExecuteTransaction 形狀符合暫定候選。線 B Release VerseReply 42／42，TRX SHA-256 54140D8FAC95CE9AB65F8DF12886147D050604FEACE68C0D3E6D520BF97471A7。四條 Account／Contact relationship Merge gate 未驗，GS-D15 權威保存期／重送上限未決，清理停用；無 D365 新鮮讀回。外部雙模型審查因供應商額度不足未完成。
+
+G2-2/R2-C-008 離線 Published SavedQuery 查詢範圍測試 4／4，零失敗、零略過；新 helper 限定兩個核准實體／檢視配對並加入本輪 GUID 根層 AND。LiveGS2 未執行，沒有 D365 寫入。文件說明 3,247／0、ProgressPage 28／28、git diff --check 與變更 C# UTF-8／CRLF 位元組檢查通過。
+
+
+2026-12-09 19:24 Asia/Taipei (UTC+08:00)｜G2-2 合併前守門：Release 全方案建置 0 錯誤／67 警告；串行篩選測試 15,946 通過、0 失敗、42 略過，略過為 F12 6／G3 30／G4 5／G5 1 LiveGS2，未計通過。第一次測試缺 EINVOICE_TEST_DB 導致電子發票 60 個 LocalDB fixture 即時拒絕，改設 EInvoice_Audit_Test 後完整重跑通過。文件 3,247／0、變更編碼 12／0、ProgressPage 28／28、方案 65 專案。完整 log SHA-256 675700A4A2063252BDF65F6FE6B96671F574016E95BC9E2E7F699FFAA1A84881。
+
+2026-12-09 19:24 Asia/Taipei (UTC+08:00)｜G2-2 LiveGS2 測試執行呼叫在執行前遭環境政策拒絕，PowerShell command 未啟動，無鎖檔、無 D365 連線與寫入；未用替代入口重試，LiveGS2 保留實機待補。CR-B-015 現用 12/07 封存快照部分回覆，relationship Merge/Delete 與產品端 durable F4 owner 尚未證實，外部審查未完成。

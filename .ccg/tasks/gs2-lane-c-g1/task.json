@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "持續第一輪線 C 自主項並逐序審核新 D365 變更單。已於 2026-12-09 對齊 90 與線 C 進度資料中 M2–M6 最新具名彩排日期，結果維持待判定；G5-1 Gs2StressOffline 5／5、M2–M5 離線入口 62／62。整合遠端與本機同步、工作樹乾淨且合併鎖已釋放；最新 SHA 以 lane-C.md 為準。CR-B-011 等線 B 提供 Merge gate 不可變候選與測試回執；GS-D15 保存期限未定，receipt 清理停用。M4 同原案 F4／F9 Host 時間軸、M5 權威帳務／資源、G5-1 L2／L3 依 R2-C-030／031／028 待補。外部雙模型審查因供應商額度不足未完成。第一輪未結案。",
+  "nextAction": "依 02 §5.2 重基最新整合遠端，持鎖重跑與合併內容相同的 02 §4 全方案守門並 fast-forward 整合；G2-2 LiveGS2 保留實機待補，CR-B-015 fresh metadata／F4 outbox 依線 B owner 續核。外部雙模型審查因供應商額度不足未完成，第一輪結案尚未成立。",
   "createdAt": "2026-12-04T01:46:00+08:00",
   "branch": "gs2/lane-c",
   "reviewStatus": "外部雙模型審查因供應商額度不足未完成"

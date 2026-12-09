@@ -1,11 +1,12 @@
 /*
 檔案整體說明
 
-目的與定位：本檔是 G1-0b、G1-8 與 G2-0 資料讀回測試的實機執行層，將固定測試組織、協作鎖、
+目的與定位：本檔是 G1-0b、G1-8、G2-0 與 G2-2 資料讀回測試的實機執行層，將固定測試組織、協作鎖、
 部署 SDK 租約、精確資料識別與操作證據集中在同一個有界案例內。
 主要功能與流程：先檢查 opt-in 及目標白名單，再以只讀控制代碼核對線 C 的 D365
 鎖，借用既有部署組態與組織寫入鎖；連線後先驗證伺服器身分，再進行已發布 metadata
-或資料操作。資料驗收在送出前取得每筆資料正式主鍵、驗證查無舊列並寫入唯一證據。
+或資料操作。資料驗收在送出前取得每筆資料正式主鍵、驗證查無舊列並寫入唯一證據；G2-2
+只讀明列的已發布 SavedQuery，將原 FetchXML 保留並加上單一本輪主鍵條件。
 發布前診斷只保存指定欄位、鍵、雙端關聯的純值或同表欄位序號，供離線重播服務端預設。
 信任邊界與隔離：組織、協作鎖根、證據根均由部署契約指定，禁止從測試環境變數改選。
 候選教會使用線 C 保留代碼、測試旗標及合成名稱；查詢只限本次預定主鍵或候選代碼。
@@ -65,7 +66,7 @@ internal sealed partial class Gs2ReadbackTestBase
         try
         {
             Require(organization == OrganizationName, "organization allowlist");
-            Require(workPackage is "G1-0b" or "G1-7" or "G1-8" or "G2-0" &&
+            Require(workPackage is "G1-0b" or "G1-7" or "G1-8" or "G2-0" or "G2-2" &&
                 Environment.GetEnvironmentVariable("GS2_D365_READBACK") == workPackage, "opt-in");
             using var deadline = new CancellationTokenSource(CaseTimeout);
             var common = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage");
@@ -91,7 +92,7 @@ internal sealed partial class Gs2ReadbackTestBase
                 throw new InvalidDataException("Approved on-premises SDK client required.");
             client.Timeout = TransportTimeout;
             ProductionGuard.VerifyServer(client, target, deadline.Token);
-            if (workPackage is "G1-7" or "G1-8" or "G2-0")
+            if (workPackage is "G1-7" or "G1-8" or "G2-0" or "G2-2")
             {
                 var identity = client.Execute(new Microsoft.Crm.Sdk.Messages.RetrieveCurrentOrganizationRequest())
                     as Microsoft.Crm.Sdk.Messages.RetrieveCurrentOrganizationResponse;
@@ -109,7 +110,7 @@ internal sealed partial class Gs2ReadbackTestBase
             // SDK 設定與錯誤本文可能含秘密；只帶本檔常數及實際例外型別。
             var detail = failure is ReadbackFailure mismatch ? " " + mismatch.Message : "";
             var target = organization == OrganizationName ? organization : "unknown";
-            throw new InvalidOperationException($"{(workPackage is "G1-7" or "G1-8" or "G2-0" ? workPackage : "G1-0b")} {target} failed at {stage} ({failure.GetType().Name}).{detail}");
+            throw new InvalidOperationException($"{(workPackage is "G1-7" or "G1-8" or "G2-0" or "G2-2" ? workPackage : "G1-0b")} {target} failed at {stage} ({failure.GetType().Name}).{detail}");
         }
     }
 
@@ -360,6 +361,49 @@ internal sealed partial class Gs2ReadbackTestBase
         if (failure is not null)
             throw new ReadbackFailure($"transaction failed ({failure.GetType().Name}); evidence {operation}");
         cancellationToken.ThrowIfCancellationRequested();
+    }
+
+    /// <summary>
+    /// 只讀固定 G2-2 已發布 SavedQuery，並把本輪合成列的正式主鍵加成根層 AND 條件。
+    /// 來源 View 只接受明列實體與名稱，必須唯一、啟用且為系統檢視；回傳請求不保留 SDK 列，
+    /// 呼叫端只把單筆範圍查詢放進自清理交易，並以資料列主鍵驗證成員資格。
+    /// </summary>
+    /// <param name="entity">核准的關懷任務或祝福記錄實體。</param>
+    /// <param name="viewName">該實體在本輪核定清冊中的精確已發布檢視名稱。</param>
+    /// <param name="recordId">本輪新建候選列的正式主鍵。</param>
+    /// <returns>以發布 FetchXML 限定單一本輪主鍵的唯讀查詢請求。</returns>
+    internal RetrieveMultipleRequest ReadPublishedViewMatchRequest(string entity, string viewName, Guid recordId)
+    {
+        var primaryId = (entity, viewName) switch
+        {
+            ("new_caretask", "逾期關懷任務") => "new_caretaskid",
+            ("new_greetinglog", "本年祝福") => "new_greetinglogid",
+            _ => throw new ReadbackFailure("G2-2 published view allowlist")
+        };
+        Require(recordId != Guid.Empty, "G2-2 candidate primary ID");
+
+        var query = new QueryExpression("savedquery")
+        {
+            ColumnSet = new ColumnSet("savedqueryid", "name", "returnedtypecode", "querytype", "statecode", "fetchxml"),
+            TopCount = 2
+        };
+        query.Criteria.AddCondition("name", ConditionOperator.Equal, viewName);
+        query.Criteria.AddCondition("returnedtypecode", ConditionOperator.Equal, entity);
+        query.Criteria.AddCondition("querytype", ConditionOperator.Equal, 0);
+        query.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
+
+        var views = ReadScoped(query);
+        Require(views.Count == 1, "G2-2 unique active system view");
+        var view = views[0];
+        var fetchXml = view.GetAttributeValue<string>("fetchxml");
+        Require(view.GetAttributeValue<string>("name") == viewName &&
+            view.GetAttributeValue<string>("returnedtypecode") == entity &&
+            view.GetAttributeValue<OptionSetValue>("querytype")?.Value == 0 &&
+            view.GetAttributeValue<OptionSetValue>("statecode")?.Value == 0 &&
+            !string.IsNullOrWhiteSpace(fetchXml), "G2-2 published system view identity");
+
+        var scopedFetchXml = G2ViewReadbackScope.ConstrainToRecordId(fetchXml!, entity, primaryId, recordId);
+        return new RetrieveMultipleRequest { Query = new FetchExpression(scopedFetchXml) };
     }
 
     /// <summary>以固定失敗訊息標明斷言位置；訊息只能由程式或合成證據識別組成。</summary>

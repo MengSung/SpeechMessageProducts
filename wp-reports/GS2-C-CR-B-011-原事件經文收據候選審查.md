@@ -145,3 +145,36 @@ adapter 以系統 RowVersion 和 `IfRowVersionMatches` 更新既有 history，�
 仍有一項 metadata gate 缺口：`D365VerseReplySchemaCapability` 僅核對四個 Account／Contact relationship 的 `CascadeConfiguration.Delete=Restrict`，未檢查 `CascadeConfiguration.Merge` 或定義父 Account／Contact 合併時子列應有的權威行為。既有 42 項結果只證明 Delete 差異 fail closed，不足以證明 Merge 語意。已通知線 B 補明預期 Merge 行為，並在 metadata gate 與合成負向測試驗證；補齊前本候選仍屬條件式離線核對。
 
 GS-D15 仍無原 Webhook receipt 權威保留期或來源重送上限；receipt 只新增而無授權清理時會持續累積。線 C 不推定 TTL、不核准排程或刪除，清理停用。此次未產生 schema plan、未連線／寫入 D365、未改線 B 工作樹，未開正式 DI／LiveGS2；外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-09 14:51 Asia/Taipei (UTC+08:00) 線 B 交接再核
+
+依線 B 新交接再次比對協作 `D365變更單.md` 的 CR-B-011、線 B `gs2/lane-b` 的 `D365VerseReplySchemaCapability`／`D365VerseReplySource` 與前次保存的 VerseReply Release TRX。線 B 工作樹目前未提交變更是代登出席，不包含 CR-B-011 adapter 或 metadata gate 更新；CR-B-011 檔案仍為 2026-12-08 17:34–17:35 UTC 修改版本，因此沒有新的 CR-B-011 測試回執可替代前次結果。
+
+CR-B-011 暫定候選欄位仍為：`new_gs2versehistory` 的 `new_name` String(100)、`new_tenantid` Account Lookup、`new_contactid` Contact Lookup、`new_recentverseids` Memo(4000)；`new_gs2versereceipt` 的 `new_name` String(100)、`new_tenantid` Account Lookup、`new_contactid` Contact Lookup、`new_channelid` Lookup(`new_linechannel`)、`new_operationid` String(36)、`new_selectionstatus` Choice（100000000 Selected、100000001 NoVerseAvailable）、選填 `new_verseid` Lookup(`new_verse`) 及 `new_selectedon` DateTime/UserLocal/DateAndTime。兩表候選皆 UserOwned、Audit=true，Primary ID／Primary Name 及必要欄位 RequiredLevel 由 metadata gate 檢查。History Active key 欄序為 `(new_tenantid,new_contactid)`；receipt 是全組織唯一 Active key `(new_operationid)`。History 首次 Create 或 RowVersion `IfRowVersionMatches` CAS Update 與 receipt Create 使用同一 `ExecuteTransactionRequest`。
+
+剩餘阻斷項未變：strict metadata gate 只驗四條父 Account／Contact 關聯的 Delete=Restrict，沒有定義或驗證 Merge；GS-D15 仍沒有原事件 receipt 的權威保存期間及來源重送上限。故 receipt 清理維持停用，不設定 TTL、排程或刪除授權。前次 42／42 是離線合成測試，沒有 D365 新鮮已發布 metadata 讀回；不核准 schema、DI 或 LiveGS2。
+
+另對線 B 未提交的 `D365ProxyAttendanceOwner` 做結構唯讀交叉核對：它以 `OptionSetValue` 將伺服器來源 `D365AttendanceSource.Proxy=100000001` 寫入 `new_present_record.new_source`。phase 10 候選及 2026-12-07 19:38 goodshepherd20 metadata 快照均將該欄定義為 Choice，含 100000000–100000003 四值，快照 SHA-256 為 `A5474AA08C53B30DF95AB4756D40491F81345C74C51D0F311F0CF5746DC2B568`。因此 Proxy 值不是新 D365 結構需求；此快照屬歷史封存資料，不是本日新鮮讀回，也不授權部署。
+
+另依線 B 候選執行 `dotnet test .\SpeechMessageProducts.GoodShepherd2.Web.Tests\SpeechMessageProducts.GoodShepherd2.Web.Tests.csproj --no-restore -c Release --filter "FullyQualifiedName~DailyProxyAttendance|FullyQualifiedName~D365AttendanceWeeklyStore"`，net10.0 33／33 通過、零失敗、零略過。測試涵蓋來源選項寫入、既有來源保留與代登 Host 組合；此為線 B 未提交候選的離線測試，未執行 CR-B-011 測試，不代表 D365 發布讀回。建置輸出有既存 `ToolUtility/Channels/ChannelCredentialExecutor.cs` CS8632 nullable context 警告。
+
+本次僅做協作單、候選源碼、schema 清單及歷史快照的唯讀核對與定向離線測試，未修改線 B 工作樹，未產生 plan／apply，未連線或寫入 D365。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-09 15:02 Asia/Taipei (UTC+08:00) 線 B 代登出席提交複核
+
+重新核對線 B `gs2/lane-b` 最新提交 `9645c4fb0ca4b5b5319243848dd42965cf4b9f8a`（`G2-1 feat: 接入小組代登週列寫入 owner`），其工作樹乾淨。此提交加入 `D365ProxyAttendanceOwner`，由伺服器固定來源 `D365AttendanceSource.Proxy=100000001` 委派既有 `D365AttendanceWeeklyStore` 建立 G2-1 週列，並以合成測試驗證來源 Choice、既有來源不被改標及 Host 組合。提交後重跑 `dotnet test .\SpeechMessageProducts.GoodShepherd2.Web.Tests\SpeechMessageProducts.GoodShepherd2.Web.Tests.csproj --no-restore -c Release --filter "FullyQualifiedName~DailyProxyAttendance|FullyQualifiedName~D365AttendanceWeeklyStore"`，net10.0 33／33 通過，零失敗、零略過。建置仍有既存 `ToolUtility/Channels/ChannelCredentialExecutor.cs(30,78)` CS8632 nullable context 警告。
+
+欄位歸屬複核：phase 10 `new_present_record.new_source` 是 Choice，既有候選選項值為 100000000–100000003；2026-12-07 19:38 goodshepherd20 封存 metadata 亦為 Choice，快照 SHA-256 `A5474AA08C53B30DF95AB4756D40491F81345C74C51D0F311F0CF5746DC2B568`。phase 11 schema 中同名字串欄屬 `new_calendarday.new_source`，並非 `new_present_record`，兩者沒有 entity/type 衝突。封存快照不是本日新鮮讀回。這次候選未提出 D365 結構變更單，無新 schema plan 或 apply 需求。
+
+CR-B-011 不隨本次代登提交更新：Merge 語意 gate 及 GS-D15 收據保存期限仍待補，receipt 清理維持停用；沒有新鮮已發布 metadata，正式 DI／LiveGS2 仍關閉。上述測試只驗證線 B 已提交的離線候選，不代替 CR-B-011 的 42 項測試或 D365 讀回。未連線或寫入 D365、未修改線 B 工作樹。外部雙模型審查因供應商額度不足未完成。## 2026-12-09 18:09 Asia/Taipei (UTC+08:00) 線 B 最新交接複核
+
+唯讀檢視線 B `gs2/lane-b`，HEAD 為 `42edd77f9 docs: 更新 G2-1 實機前置進度`，工作樹乾淨。現行候選核對結果如下。
+
+- `new_gs2versehistory`：`UserOwned`、`Audit=true`；Primary ID `new_gs2versehistoryid`、Primary Name `new_name`；必填 `new_name` String(100)、`new_tenantid` Lookup(account)、`new_contactid` Lookup(contact)、`new_recentverseids` Memo(4000)。要求 BigInt `versionnumber` 及 optimistic concurrency。Active key `new_ak_gs2versehistory_contact` 欄序為 `(new_tenantid,new_contactid)`。
+- `new_gs2versereceipt`：`UserOwned`、`Audit=true`；Primary ID `new_gs2versereceiptid`、Primary Name `new_name`；必填 `new_name` String(100)、`new_tenantid` Lookup(account)、`new_contactid` Lookup(contact)、`new_channelid` Lookup(new_linechannel)、`new_operationid` String(36) canonical GUID、`new_selectionstatus` Choice（100000000 Selected、100000001 NoVerseAvailable）、`new_selectedon` UserLocal／DateAndTime；選填 `new_verseid` Lookup(new_verse)。要求 BigInt `versionnumber` 及 optimistic concurrency。Active key `new_ak_gs2versereceipt_operation` 是全組織唯一單欄 `(new_operationid)`。
+- 既有歷史更新使用系統 RowVersion 與 `IfRowVersionMatches`；新歷史 Create 或 CAS Update 和該原事件 receipt Create 置於單一 `ExecuteTransactionRequest`，交易失敗會整體回滾。`NoVerseAvailable` 不改歷史，只需在同事件鍵下原子建立終態 receipt。結果未知時以原 OperationId 新租約唯讀讀回，最多三次；不換鍵或重送原交易。
+- 以線 B 當前 Release/net10.0 候選重跑 `FullyQualifiedName~VerseReply`，42／42 通過、0 失敗、0 略過。新 TRX `gs2-lane-b/SpeechMessageProducts.GoodShepherd2.Web.Tests/TestResults/crb011-lane-c-review-20261209-1808.trx` SHA-256 `54140D8FAC95CE9AB65F8DF12886147D050604FEACE68C0D3E6D520BF97471A7`。此為離線合成 SDK 測試。
+
+仍有兩個未閉合項目。metadata gate 只驗四條 Account／Contact 關聯的 `Delete=Restrict`，未定義或驗證 Merge 行為，需線 B 補權威預期值與 strict gate 測試。GS-D15 尚未核定原 Webhook receipt 保存期限或來源重送上限，故無權威清理期間；不設定 TTL、不排清理、不刪除，receipt cleanup 維持停用。
+
+無 goodshepherd20 新鮮已發布 metadata 讀回；本次不產生 schema plan、不核准結構、正式 DI 或 LiveGS2，也未連線／寫入 D365。外部雙模型審查因供應商額度不足未完成。

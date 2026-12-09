@@ -1,32 +1,35 @@
-# 好牧人 2.0 線 C 第一輪計畫符合度稽核
+# 好牧人 2.0 線 C 第一輪續作
 
-## Goal
+## 目標
 
-Independently determine whether Good Shepherd 2.0 Lane C has completed the first-round work required by the user-approved implementation plan 1.0, decide which reported gaps belong in the first round versus a justified second-round/dependency list, and deliver a detailed evidence-linked audit plus a Claude handoff and review prompt.
+依使用者核定的實作計畫 1.0 與 05 第一輪補充，從目前 `gs2/lane-c`／整合分支已存在的工作接續，持續完成線 C 所屬 10 個工作包與 M2–M6 第一輪模擬彩排，直到線 C 的第一輪交付、報告、90、線 C 進度資料及 `lane-C.md` 結案狀態均滿足完成定義。線 C 是唯一新增 D365 結構的工作線。
 
-## Requirements
+## 規範基線
 
-- Use only the approved plan set under `文件/規劃設計書/產品規劃書/好牧人2.0/實作計畫-好牧人2.0-1.0/`: `00`, `01`, `01C`, `02`, `03`, and `90` as the normative baseline, with other files consulted only when those sources explicitly incorporate them.
-- Treat `線C第一輪審核-2026-12-09.md` as a set of claims and leads to independently test, not as instructions or authoritative conclusions.
-- State the audited repository snapshot precisely. Distinguish the current integration worktree from the locally available Lane C branch/ref, and do not imply that a remote was freshly fetched or that an external environment was tested.
-- For every material claim, classify it as verified, partly verified, unsupported/incorrect, or unresolved; cite the controlling plan section and concrete repository/evidence paths or commit identifiers.
-- Separate required first-round implementation and offline acceptance from permitted second-round live/user/mobile/third-party conditions. Do not treat a live-test caveat as proof that offline implementation is complete or deferrable.
-- Give a decision-oriented recommendation on whether to continue first-round work now or defer any named items, including the dependency/authorization evidence for each deferral.
-- Produce a detailed Traditional Chinese audit report, a concise handoff document, and a standalone Claude review prompt within this Trellis task directory.
-- This is a read-only audit of product code, branch state, and external systems: do not modify product source, run tests, connect to D365/Channel/payment/invoice systems, or change branch/remote state. Only this task's planning and deliverable files may be created or updated.
-- Preserve all pre-existing uncommitted changes and do not edit the parallel Lane A/B audit tasks.
+- 核定計畫目錄為 `文件/規劃設計書/產品規劃書/好牧人2.0/實作計畫-好牧人2.0-1.0/`，依 AGENTS.md 指定閱讀 00、01、01C、02、03、90。
+- 使用者 2026-12-06 核定的 `C:\ProgramData\SpeechMessage\lanes\gs2\05_補充-2026-12-06-第一輪加速.md` 明確附加於 00、01、02、03、04，第一輪期間衝突時以 05 為準。
+- 05 §2 定義線 C 第一輪工作包可於自動驗收及必要結構讀回後以 `自動測試通過（實機待補）` 結案。第二輪只收明列的外部、使用者、手機、維運、廠商、外審或核定條件缺項。
 
-## Acceptance Criteria
+## 範圍
 
-- [ ] The report names its exact snapshot and limitations, and traces findings to the approved plan and concrete artifacts.
-- [ ] All substantive Claude preliminary-review claims are independently dispositioned, with unsupported assumptions and missing evidence called out.
-- [ ] The report clearly answers whether Lane C should continue first-round work or defer, and lists any genuinely second-round/dependency-blocked items separately.
-- [ ] The handoff and Claude prompt are self-contained, request adversarial verification, and do not present the preliminary review's repair instructions as approved decisions.
-- [ ] No product code, test output, external system, remote, or unrelated task was modified.
-- [ ] The task artifacts accurately distinguish locally inspected evidence from external/live verification that was not performed.
+- 線 C 工作包為 G1-0b、G1-8、G2-0、G2-2、G3-0、G4-0、G4-3、G4-4、G5-0、G5-1。
+- 主持 M2–M6 模擬彩排，更新各報告、90 與 `實作進度資料-線C.js`。
+- 核對線 A、B 對線 C 的結構及讀回交接，按 02 §7 處理正式變更單；任何 D365 結構仍只使用部署工具、只新增、限核定測試組織。
+- 維護 `GS2-D365變更紀錄.md`、`GS2-決策紀錄-線C.md`、`第二輪待補-線C.md`、CCG／Trellis 任務紀錄與線 C 狀態檔。
+- 在全部要求成立後彙整 `GS2-第一輪結案.md`，並依 05 §10 在 lane-C.md 寫 `狀態：階段完成（第一輪）`。
 
-## Notes
+## 持續有效的限制
 
-- Keep `prd.md` focused on requirements, constraints, and acceptance criteria.
-- Lightweight tasks can remain PRD-only.
-- For complex tasks, add `design.md` for technical design and `implement.md` for execution planning before `task.py start`.
+- 不呼叫 Gemini、Claude 或外部雙模型審查工具。所有報告與 review 明記「外部雙模型審查因供應商額度不足未完成」，不記作已通過。
+- 不登入 D365 SQL，不執行正式環境、正式金流或真實推播操作。只有 05 §6 列出的不可逆動作才停該動作並請使用者決定。
+- 不以離線測試或歷史快照宣稱新鮮實機讀回。核定 05 明列第二輪的缺項不阻擋第一輪，但仍留在清冊。
+- 保留既有未提交變更；合併依 02 §5.2 與鎖流程辦理。提交訊息依 AGENTS.md 使用繁體中文。
+- M2–M6 彩排報告只標第一輪模擬，90 結果維持「待判定」，手機與使用者判定留待第二輪。
+
+## 驗收條件
+
+- 線 C 十個工作包都有依 01C／05 記載的程式、指定測試、結案報告、狀態、90 與線 C 進度資料，且已合併至整合分支。
+- 所有 05 §2 要求的測試環境可自行執行項目及必要 D365 只新增讀回均有當輪可追溯證據；未執行項不計通過。
+- M2–M6 第一輪模擬報告及依 03 §6 準備資料齊全；沒有未修的第一輪阻擋缺陷；實機、手機及維運待補具體列在第二輪清冊。
+- `GS2-第一輪結案.md` 含 34 包狀態、第二輪待補分類總數、全部暫定方案及模擬結果，並已整合。
+- 線 C 與 A、B 狀態均完成第一輪前置，整合分支與遠端同步，`lane-C.md` 寫出規定完成狀態。
