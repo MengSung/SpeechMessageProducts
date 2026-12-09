@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "線 C／整合遠端 SHA 12ee81c92cd94a9354ef15926636ab2ffa8d3fd0，90 核對 28／34 包已整合、六個 A 包待整合、B 的 G1-7 進行中。繼續可自辦離線／實機待補項與 G2-2 根因診斷；第一輪不宣告完成。外部雙模型審查未完成。",
+  "nextAction": "線 C／整合遠端 SHA fe81a2fec699e7a6f85f44c3e5e62c1e57e6b531，90 核對 28／34 包已整合、6 個待整合包屬 A，B 的 G1-7 仍進行中。繼續線 C 自主離線／實機待補查核與 G2-2 fault 診斷，更新未結案快照；外部雙模型審查未完成。",
   "createdAt": "2026-12-04T01:46:00+08:00",
   "branch": "gs2/lane-c",
   "reviewStatus": "外部雙模型審查因供應商額度不足未完成"
