@@ -127,3 +127,13 @@ GS-D15「資料保留表」仍為待決定，沒有原 Webhook receipt 的權威
 adapter 以系統 RowVersion 和 `IfRowVersionMatches` 更新既有 history，首次 history Create 或 CAS Update 與原事件 receipt Create 位於同一 `ExecuteTransactionRequest`。receipt 依全組織唯一原 OperationId 讀回，再核對 tenant、Contact、Channel、狀態及經文；跨 scope 不符拒絕。候選 metadata gate 對四個 Account／Contact 關聯要求 Delete=Restrict，測試注入四種級聯差異並驗證 fail closed。以上均為線 B 未提交候選的離線核對與合成測試，不代表 goodshepherd20 已發布 metadata 讀回或 schema 核准。
 
 計畫 `90_工作包清冊.md` 的 GS-D15 仍為「待決定」，01B G2-1 亦未提供 Webhook 原事件 receipt 的保留期限或來源重送上限。故無可引用的權威期限或清理授權；receipt 清理保持停用，不推定 TTL，不排清理工作。正式 DI／LiveGS2、D365 plan／apply 仍未放行。外部雙模型審查因供應商額度不足未完成，未標示通過。
+
+## 2026-12-09 11:43 線 B CR-B-011 最新候選複核
+
+唯讀檢視 `gs2-lane-b` 當前未提交候選，並重新執行 `dotnet test .\SpeechMessageProducts.GoodShepherd2.Web.Tests\SpeechMessageProducts.GoodShepherd2.Web.Tests.csproj --no-restore -c Release --filter FullyQualifiedName~VerseReply`，net10.0 42／42 通過、零失敗、零略過。TRX 位於線 B 工作樹 `SpeechMessageProducts.GoodShepherd2.Web.Tests/TestResults/crb011-review.trx`，SHA-256 `5D1E9EA4E5C47490184D727793C3BF6BBA3633A0484CF67A56C4BA47242AB168`。
+
+現有候選欄型、兩表 UserOwned／Audit=true、Primary ID／Name、必填欄位 RequiredLevel、版本欄與 optimistic concurrency、history Active key `(new_tenantid,new_contactid)`、receipt 全組織唯一 Active key `(new_operationid)`，以及 history Create／RowVersion CAS 與 receipt Create 同一 `ExecuteTransactionRequest`，均與暫定方案一致。`CreateOperationId` 使用固定 purpose `Gs2.CheckIn.VerseReply.v2`，依序輸入 organization GUID、原 Channel 與 Webhook EventId，底層以帶型別及長度的 UTF-8 SHA-256 輸入產生穩定 GUID；不依目前教會或 Contact 綁定。Receipt `new_name` 使用 `Gs2VerseReceipt:{OperationId:N}`，實際長度為 48 字元，修正 01:36 審查文字所載 51 字元。
+
+仍有一項 metadata gate 缺口：`D365VerseReplySchemaCapability` 僅核對四個 Account／Contact relationship 的 `CascadeConfiguration.Delete=Restrict`，未檢查 `CascadeConfiguration.Merge` 或定義父 Account／Contact 合併時子列應有的權威行為。既有 42 項結果只證明 Delete 差異 fail closed，不足以證明 Merge 語意。已通知線 B 補明預期 Merge 行為，並在 metadata gate 與合成負向測試驗證；補齊前本候選仍屬條件式離線核對。
+
+GS-D15 仍無原 Webhook receipt 權威保留期或來源重送上限；receipt 只新增而無授權清理時會持續累積。線 C 不推定 TTL、不核准排程或刪除，清理停用。此次未產生 schema plan、未連線／寫入 D365、未改線 B 工作樹，未開正式 DI／LiveGS2；外部雙模型審查因供應商額度不足未完成。
