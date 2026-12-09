@@ -8,6 +8,14 @@ adapter 依全域原 OperationId 讀回收據，再驗證 tenant、Contact、Cha
 
 `90_工作包清冊.md` 的 GS-D15 仍為待決定，01B 未定原 Webhook 收據保存期間或來源重送上限，因此沒有權威期限可供核定，也沒有清理／刪除授權。收據清理保持停用。未產生 schema plan、未連線或寫入 D365、未修改線 B 工作樹；外部雙模型審查因供應商額度不足未完成。
 
+## 2026-12-09 13:41 候選現況核對
+
+線 B 的 CR-B-011 adapter、schema gate、純協議及合成測試檔最後修改時間為 2026-12-09 00:46–01:35，未見晚於 02:47 複核的新變更。`cr-b-011-current.trx` 的 SHA-256 仍為 `8EF1CEF47E280A33EBC429EBD7FEB936EF6AD0623EAD61521647DCCF59DE6409`。因此 02:47 的 42／42 結果可對應目前這批候選，仍只代表離線合成 SDK 測試。
+
+重核結論維持：history Active key 為 `(new_tenantid,new_contactid)`，receipt Active key 為全組織唯一 `(new_operationid)`；兩者皆 `UserOwned`／`Audit=true`，history RowVersion CAS／Create 與 receipt Create 同一 `ExecuteTransactionRequest`。schema gate 驗證四條 Account／Contact 關聯的 `Delete=Restrict`，但沒有驗證 `Merge` 行為。請線 B 為四條關聯明定預期 Merge 值並加入 strict metadata gate 與合成正／負向案例，再交付不可變提交及新測試回執供複核。
+
+GS-D15 仍無權威收據保存期間或來源重送上限，故不核定 TTL、清理排程或刪除；清理保持停用。沒有新鮮已發布 metadata，未產生 schema plan、未連線或寫入 D365，未修改線 B 工作樹。外部雙模型審查因供應商額度不足未完成。
+
 2026-12-08 21:41 Asia/Taipei (UTC+08:00)
 
 審查範圍限線 B 2026-12-08 21:31 提出的兩張 `goodshepherd20` 只新增候選。未修改線 B 工作樹，未產生 schema plan，未連線或寫入 D365。結論為**欄位與鍵候選有條件可進入離線 SDK 矩陣**。正式結構驗收仍需補齊下列操作與保留契約，並以新鮮已發布 metadata 讀回確認。
