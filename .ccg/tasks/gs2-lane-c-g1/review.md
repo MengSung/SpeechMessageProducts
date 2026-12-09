@@ -373,3 +373,8 @@ LiveGS2 保存證據顯示 Published SavedQuery 定位成功，而 FetchXML Retr
 ## 2026-12-10 02:28 Asia/Taipei (UTC+08:00)｜G2-2 FetchXML 欄位盤點
 
 既有 2026-12-09 goodshepherd20 metadata 封存 SHA-256 `7F381956AE3E80CCA38266F1041EA2ECE0708A3165A24D49C34837132237B987` 確認 G2-2 FetchXML 引用的 `new_caretask` 欄位存在、`new_dueon` 為 DateTime／DateAndTime，三個 `new_taskstatus` 值存在。該快照早於 fault，不能證明 SavedQuery 當時可執行。RetrieveMultiple 的 0x80040203／0x80040216 根因未確認，不重跑 LiveGS2。外部雙模型審查未完成。
+
+
+## 2026-12-10 02:36 Asia/Taipei (UTC+08:00)｜G2-2 Datetime 運算子相容性查核
+
+Microsoft Learn 將 olderthan-x-minutes 定義為 Datetime 運算子並排除 DateOnly；封存 goodshepherd20 metadata 的 new_dueon 是 UserLocal／DateAndTime，故欄型不符不是現有證據支持的原因。文件未定義 value=0，D365 9.1.49.13 RetrieveMultiple 0x80040203／0x80040216 根因仍未知。不重跑 LiveGS2，不改已發布檢視。

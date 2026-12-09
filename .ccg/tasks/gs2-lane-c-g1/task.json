@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "已核對 90 中 34/34 報告路徑存在、28/34 提交為整合 HEAD 祖先，6 個未整合包全屬線 A（G1-3、G3-4、G3-2、G4-1、G4-2、G5-2）；線 B G1-7 仍進行中。線 C／整合遠端 SHA e688e7c91313df689d11fe8ecf6b7a5080efe823。繼續核對最新變更單及本線可自辦缺項，更新未結案快照；G2-2 LiveGS2 fault 根因未明，外部雙模型審查未完成。",
+  "nextAction": "G2-2 查核確認封存 new_dueon 為 DateTime／DateAndTime，Microsoft Learn 將 olderthan-x-minutes 定義為 Datetime 運算子，欄型不符假說不成立；value=0 未獲官方文件定義，RetrieveMultiple fault 根因未明，不重跑 LiveGS2。全方案與 ProgressPage 守門已通過。90 仍有六個 A 包未整合，B G1-7 進行中。繼續離線查核與第一輪快照更新。",
   "createdAt": "2026-12-04T01:46:00+08:00",
   "branch": "gs2/lane-c",
   "reviewStatus": "外部雙模型審查因供應商額度不足未完成"
