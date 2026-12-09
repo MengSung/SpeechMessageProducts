@@ -1,20 +1,26 @@
 /*
  * 檔案整體說明
  * 目的與定位：保護 G3-4 差勤、停班及醫療附件的 HTTP 邊界，以完整 Program 與 Kestrel 驗證。
- * 主要功能與流程：同個測試 Host 以已核身會友及匿名請求比對，並檢查無權威服務不會建立測試資料；另一組合案例以 Host 專屬假權威確認 G3-4 介面解析與請假選項路由。
- * 使用邊界與維護：合成 F6 憑證、短期 loopback 及各段假資料均只留本案例。假權威只驗證組合與 HTTP 邊界，不代表 D365 adapter 或實機讀回。無 D365、真實附件或真人發訊。
+ * 主要功能與流程：以獨立 Kestrel Host 的真實 Program.BuildApplication、F6、F8 與 MapLaneA 驗證匿名拒絕、無 authority 回 503、Host-local 假 authority 路由，以及固定 goodshepherd20 D365LeaveEntryOptions adapter 的完整選項 HTTP 請求。
+ * 使用邊界與維護：合成 token、metadata、account、staff profile、contact、SDK lease 與 F8 決策只由各測試建立；不讀 secrets、不連 D365、SQL、LINE、銀行或真人資料。metadata gate／同教會結果是合成 adapter 證據，不代表 D365 發布或 LiveGS2。
  * 合成 F9 向量涵蓋不符用途、非正規案件版本及不同教會，驗證權威資料端完全未觸及。
- * 失敗與排空：HTTP 回應由呼叫端 Dispose，Host 停止後無暫用連線。確認未登入回 401、缺依賴回 503。
+ * 失敗與排空：HTTP 回應由呼叫端 Dispose，Host 停止後 Kestrel 埠與 temp root 釋放；每個 SDK lease 成功歸還或故障標記後歸還。驗證匿名回 401、無服務回 503、合成有效選項回 200/no-store。
  */
 using System.Net;
 using System.Net.Http.Headers;
+using System.Text.Json;
 using SpeechMessageProducts.GoodShepherd2.Web.Tests.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using SpeechMessage.Access;
 using SpeechMessage.Approvals;
 using SpeechMessageProducts.GoodShepherd.Core.Leave;
+using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 using SpeechMessageProducts.GoodShepherd2.Web.Leave;
+using ToolUtilityNameSpace.Dataverse;
 using Xunit;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Leave;
@@ -23,6 +29,82 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Leave;
 [Collection("F2Host")]
 public sealed class LeaveEndpointTests
 {
+    /// <summary>經真實 F6、F8、MapLaneA 與 Kestrel 呼叫已註冊 D365 adapter，確認固定測試組態不回 503。</summary>
+    [Fact]
+    public async Task Leave_D365EntryOptionsThroughProgramHost_ReturnsAuthorizedOptionsWithout503()
+    {
+        var applicantId = D365LeaveEntryOptionsTests.ApplicantId;
+        var tenantId = D365LeaveEntryOptionsTests.TenantId;
+        var slotId = Guid.Parse("aaaaaaaa-aaaa-4aaa-8aaa-000000000002");
+        var channelId = Guid.Parse("aaaaaaaa-aaaa-4aaa-8aaa-000000000003");
+        var identityProjection = LiffContact(applicantId, tenantId, slotId, channelId);
+        var sdk = D365LeaveEntryOptionsTests.CreateService(query =>
+        {
+            var contact = query.Criteria.Conditions.Single(condition => condition.AttributeName == "new_contactid")
+                .Values.Single();
+            Assert.Equal(applicantId, Assert.IsType<Guid>(contact));
+            return new EntityCollection([LeaveStaffProfile(applicantId, tenantId)]);
+        }, liffActor: identityProjection);
+
+        int acquired = 0;
+        int released = 0;
+        var leases = new List<Mock<IClientLease>>();
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        manager.Setup(value => value.Acquire(It.IsAny<CancellationToken>())).Returns(() =>
+        {
+            Interlocked.Increment(ref acquired);
+            var lease = new Mock<IClientLease>(MockBehavior.Strict);
+            lease.SetupGet(value => value.Service).Returns(sdk.Object);
+            lease.Setup(value => value.MarkFaulted());
+            lease.Setup(value => value.Dispose()).Callback(() => Interlocked.Increment(ref released));
+            leases.Add(lease);
+            return lease.Object;
+        });
+        manager.Setup(value => value.GetMetrics()).Returns(new DataversePoolMetrics());
+        manager.Setup(value => value.Dispose());
+
+        var policy = new Mock<IAccessPolicy>(MockBehavior.Strict);
+        policy.Setup(value => value.AuthorizeAsync(
+                It.Is<Actor>(actor => actor.ContactId == applicantId && actor.TenantId == tenantId),
+                "leave.apply", AccessOperation.Create,
+                new DataScope(tenantId, applicantId, null), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AccessDecision(true, ScopeLevel.Tenant, "synthetic-tenant-read"));
+
+        await using var host = new GoodShepherd2TestHost(services =>
+        {
+            // 直接註冊實際 adapter，隔離 D365 呼叫與 F3 Channel 啟動路徑；Program 的完整組合另由 CompositionTests 覆蓋。
+            services.RemoveAll<IDataverseConnectionManager>();
+            services.AddSingleton<IDataverseConnectionManager>(manager.Object);
+            services.AddSingleton<IAccessPolicy>(policy.Object);
+            services.AddScoped<D365LeaveEntryOptions>();
+            services.AddScoped<ILeaveEntryOptions>(provider => provider.GetRequiredService<D365LeaveEntryOptions>());
+        }, new Dictionary<string, string?>
+        {
+            // 明確清除隨應用程式複製的部署 Channel 值，避免從測試設定啟動 D365／LINE 通道。
+            ["Channels:OrganizationId"] = null,
+            ["LineChannels:TokenKey"] = null
+        });
+        await host.InitializeAsync();
+
+        using var response = await host.GetAsync("/api/leave/options", bearer: true);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        using var payload = JsonDocument.Parse(await response.Content.ReadAsStreamAsync());
+        Assert.Empty(payload.RootElement.GetProperty("types").EnumerateArray());
+        Assert.Empty(payload.RootElement.GetProperty("deputies").EnumerateArray());
+        Assert.Equal(2, acquired);
+        Assert.Equal(2, released);
+        Assert.All(leases, lease => lease.Verify(value => value.Dispose(), Times.Once));
+        policy.Verify(value => value.AuthorizeAsync(It.IsAny<Actor>(), "leave.apply", AccessOperation.Create,
+            new DataScope(tenantId, applicantId, null), It.IsAny<CancellationToken>()), Times.Once);
+
+        var tempRoot = host.ContentRootPath;
+        await host.DisposeAsync();
+        Assert.True(host.HostStopped);
+        Assert.True(host.PortReleased);
+        Assert.False(Directory.Exists(tempRoot));
+    }
+
     /// <summary>全球同源 API 仍須驗身分，無資料端時讀取本人請假也回固定服務未就緒。</summary>
     [Fact]
     public async Task Leave_RoutesRequireIdentityAndAuthority()
@@ -109,6 +191,40 @@ public sealed class LeaveEndpointTests
             return Task.FromResult<LeaveEntryOptions?>(new LeaveEntryOptions(scope.TenantId, scope.ContactId, [], []));
         }
     }
+
+    /// <summary>建立 F6 joined projection，所有租戶、名額與 Channel Lookup 均採固定正式 ID。</summary>
+    private static Entity LiffContact(Guid applicantId, Guid tenantId, Guid slotId, Guid channelId)
+    {
+        var contact = new Entity("contact", applicantId)
+        {
+            ["new_lineid"] = "synthetic-a",
+            ["parentcustomerid"] = new EntityReference("account", tenantId)
+        };
+        Add("tenant", "account", "accountid", tenantId);
+        Add("tenant", "account", "name", "好牧人測試教會 A");
+        Add("tenant", "account", "new_istenant", new OptionSetValue(100000001));
+        Add("tenant", "account", "new_channelslot", new EntityReference("new_channelslot", slotId));
+        Add("slot", "new_channelslot", "new_channelslotid", slotId);
+        Add("slot", "new_channelslot", "new_tenant", new EntityReference("account", tenantId));
+        Add("slot", "new_channelslot", "new_channel", new EntityReference("new_linechannel", channelId));
+        Add("channel", "new_linechannel", "new_linechannelid", channelId);
+        Add("channel", "new_linechannel", "new_product", "GoodShepherd2");
+        Add("channel", "new_linechannel", "new_channelid", "2012804957");
+        return contact;
+
+        void Add(string alias, string entityName, string attribute, object value) =>
+            contact[alias + "." + attribute] = new AliasedValue(entityName, attribute, value);
+    }
+
+    /// <summary>建立固定測試教會的合成啟用 StaffProfile，不透過字串或姓名指定 Contact 歸屬。</summary>
+    private static Entity LeaveStaffProfile(Guid applicantId, Guid tenantId) => new("new_staffprofile",
+        Guid.Parse("aaaaaaaa-aaaa-4aaa-8aaa-000000000004"))
+    {
+        ["new_tenantid"] = new EntityReference("account", tenantId),
+        ["new_contactid"] = new EntityReference("contact", applicantId),
+        ["new_isemployee"] = new OptionSetValue(100000001),
+        ["statecode"] = new OptionSetValue(0)
+    };
 
     /// <summary>不讀取或寫入本文的附件 upload 替身，測試只要求 Host 能解析其介面。</summary>
     private sealed class SyntheticLeaveAttachmentUpload : ILeaveAttachmentUpload

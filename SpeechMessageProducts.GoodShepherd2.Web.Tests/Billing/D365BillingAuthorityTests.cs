@@ -3,7 +3,7 @@
  * 目的與定位：驗證 G4-1 Dataverse 候選交易在權威欄位及 F4／F5 耐久契約不足時 fail closed。
  * 主要流程：以固定 goodshepherd20 組織、合成 account 與嚴格 SDK 替身執行實際 adapter，
  * 故障注入缺少付款事件 outbox 或 F4 工作儲存，並確認帳期候選不會部分提交；另核對本人帳單、虛擬帳號、
- * F8 Tenant Read 聯絡人投影及 F5 收件人介面的權限、資料隔離和 fail-closed 邊界。
+ * F8 Tenant Read 聯絡人投影及其 Published metadata／Active key gate，並驗證 F5 收件人介面的權限、資料隔離和 fail-closed 邊界。
  * 使用邊界與不變條件：測試只使用候選 schema 欄位與合成主鍵，不連線 D365、LINE、銀行或 SQL。
  * 這些測試驗證離線 adapter 的交易界線，不代表 G4-1 欄鍵已發布或可在 LiveGS2 使用。
  * 失敗處理與資源生命週期：每個案例擁有 Strict IOrganizationService、manager 與 lease 替身；
@@ -12,6 +12,7 @@
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using SpeechMessage.Access;
@@ -25,7 +26,7 @@ using Xunit;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Billing;
 
-/// <summary>保護帳務資料層在缺少耐久交易邊界時不發布部分寫入，並限制於核定測試組織。</summary>
+/// <summary>保護帳務資料層在缺少耐久交易邊界時不發布部分寫入，並確保聯絡人唯讀資料只在 Published metadata 與 Active key 欄序吻合時查詢。</summary>
 public sealed class D365BillingAuthorityTests
 {
     private static readonly Guid Organization = D365TenantApplicationAccountLookup.TestOrganizationId;
@@ -228,6 +229,7 @@ public sealed class D365BillingAuthorityTests
         sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
             .Returns<OrganizationRequest>(request => request is WhoAmIRequest ? Identity() :
                 throw new InvalidOperationException("Unexpected SDK request."));
+        SetupBillingContactMetadata(sdk, EntityKeyIndexStatus.Active, "new_contactid", "new_tenantid");
         sdk.Setup(service => service.Retrieve("account", Church, It.IsAny<ColumnSet>())).Returns(TestAccount());
         sdk.Setup(service => service.RetrieveMultiple(It.IsAny<QueryBase>()))
             .Returns((QueryBase _) => new EntityCollection([BillingContactRow(contactId, Church)]));
@@ -287,6 +289,27 @@ public sealed class D365BillingAuthorityTests
     }
 
     /// <summary>
+    /// 已發布帳務聯絡人欄鍵必須符合新鮮 goodshepherd20 讀回的 Active 順序。
+    /// 故障注入 Pending key 與反序欄位；決定性斷言是任何資料列查詢前以固定契約錯誤拒絕。
+    /// SDK 與 metadata 均由本測試擁有，不連線 D365，也不持有需跨案例清理的資源。
+    /// </summary>
+    [Theory]
+    [InlineData(EntityKeyIndexStatus.Pending, "new_contactid", "new_tenantid")]
+    [InlineData(EntityKeyIndexStatus.Active, "new_tenantid", "new_contactid")]
+    public void ReadBillingContacts_UnpublishedOrDriftedActiveKey_FailsBeforeRows(
+        EntityKeyIndexStatus keyStatus, string firstKeyField, string secondKeyField)
+    {
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        SetupBillingContactMetadata(sdk, keyStatus, firstKeyField, secondKeyField);
+        var transaction = new D365BillingTransaction(sdk.Object, Scope());
+
+        Assert.Throws<BillingPersistenceContractException>(() => transaction.ReadBillingContacts());
+
+        sdk.Verify(service => service.Execute(It.IsAny<RetrieveEntityRequest>()), Times.Once);
+        sdk.Verify(service => service.RetrieveMultiple(It.IsAny<QueryBase>()), Times.Never);
+    }
+
+    /// <summary>
     /// 驗證已發布帳務聯絡人 Lookup 只投影同教會、仍啟用且具穩定主鍵的 Contact。
     /// 故障注入使用跨教會 Contact；決定性斷言為整批拒絕，而非把越界聯絡人從結果中靜默移除。
     /// 測試僅持有嚴格 SDK mock，無連線、背景工作或需額外清理的資源。
@@ -297,6 +320,7 @@ public sealed class D365BillingAuthorityTests
         var contactId = Guid.Parse("cccccccc-cccc-4ccc-8ccc-cccccccccccc");
         var otherTenantId = Guid.Parse("ffffffff-ffff-4fff-8fff-ffffffffffff");
         var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        SetupBillingContactMetadata(sdk, EntityKeyIndexStatus.Active, "new_contactid", "new_tenantid");
         sdk.Setup(service => service.RetrieveMultiple(It.IsAny<QueryBase>()))
             .Returns((QueryBase _) => new EntityCollection(new List<Entity>
             {
@@ -326,6 +350,7 @@ public sealed class D365BillingAuthorityTests
     {
         var contactId = Guid.Parse("cccccccc-cccc-4ccc-8ccc-cccccccccccc");
         var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        SetupBillingContactMetadata(sdk, EntityKeyIndexStatus.Active, "new_contactid", "new_tenantid");
         sdk.Setup(service => service.RetrieveMultiple(It.IsAny<QueryBase>()))
             .Returns((QueryBase queryBase) =>
             {
@@ -370,6 +395,7 @@ public sealed class D365BillingAuthorityTests
             .Select(index => BillingContactRow(Guid.NewGuid(), Church, index))
             .ToList();
         var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        SetupBillingContactMetadata(sdk, EntityKeyIndexStatus.Active, "new_contactid", "new_tenantid");
         sdk.Setup(service => service.RetrieveMultiple(It.IsAny<QueryBase>()))
             .Returns((QueryBase _) => new EntityCollection(rows));
         var transaction = new D365BillingTransaction(sdk.Object, Scope());
@@ -432,4 +458,64 @@ public sealed class D365BillingAuthorityTests
             ["new_rank"] = rank,
             ["statecode"] = new OptionSetValue(0)
         };
+
+    /// <summary>回傳合成 Published metadata，欄位只涵蓋帳務聯絡人唯讀查詢依賴的實際契約。</summary>
+    private static void SetupBillingContactMetadata(Mock<IOrganizationService> sdk, EntityKeyIndexStatus status,
+        string firstKeyField, string secondKeyField)
+    {
+        var metadata = new EntityMetadata
+        {
+            LogicalName = "new_billingcontact",
+            OwnershipType = OwnershipTypes.UserOwned,
+            IsAuditEnabled = new BooleanManagedProperty(true)
+        };
+        SetMetadata(metadata, nameof(EntityMetadata.PrimaryIdAttribute), "new_billingcontactid");
+        SetMetadata(metadata, nameof(EntityMetadata.PrimaryNameAttribute), "new_name");
+        SetMetadata(metadata, nameof(EntityMetadata.IsOptimisticConcurrencyEnabled), true);
+        SetMetadata(metadata, nameof(EntityMetadata.Attributes), new AttributeMetadata[]
+        {
+            new LookupAttributeMetadata
+            {
+                LogicalName = "new_tenantid",
+                Targets = ["account"],
+                RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.ApplicationRequired)
+            },
+            new LookupAttributeMetadata
+            {
+                LogicalName = "new_contactid",
+                Targets = ["contact"],
+                RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.ApplicationRequired)
+            },
+            new IntegerAttributeMetadata { LogicalName = "new_rank" },
+            new StateAttributeMetadata { LogicalName = "statecode" }
+        });
+        var key = new EntityKeyMetadata
+        {
+            LogicalName = "new_ak_billingcontact",
+            KeyAttributes = [firstKeyField, secondKeyField]
+        };
+        SetMetadata(key, nameof(EntityKeyMetadata.EntityKeyIndexStatus), status);
+        SetMetadata(metadata, nameof(EntityMetadata.Keys), new[] { key });
+
+        sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
+            .Returns<OrganizationRequest>(request =>
+            {
+                if (request is WhoAmIRequest)
+                    return Identity();
+                if (request is RetrieveEntityRequest retrieve && retrieve.LogicalName == "new_billingcontact")
+                {
+                    Assert.Equal(EntityFilters.Entity | EntityFilters.Attributes, retrieve.EntityFilters);
+                    Assert.False(retrieve.RetrieveAsIfPublished);
+                    return new RetrieveEntityResponse
+                    {
+                        Results = { ["EntityMetadata"] = metadata }
+                    };
+                }
+                throw new InvalidOperationException("Unexpected metadata request.");
+            });
+    }
+
+    /// <summary>以反射設定 Dataverse SDK 的唯讀 metadata 屬性，避免測試資料與產品邏輯共用判讀 helper。</summary>
+    private static void SetMetadata(object target, string propertyName, object value) =>
+        target.GetType().GetProperty(propertyName)!.SetValue(target, value);
 }

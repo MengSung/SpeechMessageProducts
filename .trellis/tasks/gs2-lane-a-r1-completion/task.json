@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "2026-12-09 19:21 Asia/Taipei (UTC+08:00)：G2-6 離線意圖／原單／CAS／current-chain 已驗定向25、Web.Tests 2,376、Core 雙目標各17，F8與D365發布讀回未交所以財務寫入保持拒絕。G1-5 重基後完整 Host／F3 交易定向46通過。下一包 G3-2，F12 V2與原邀請交接未到，不執行LiveGS2。外部雙模型審查因供應商額度不足未完成。",
+  "nextAction": "2026-12-10 00:56 Asia/Taipei (UTC+08:00)：G3-4 Core Leave Release net10.0／net48 各 39／39，Web Leave／D365 options／private attachment／Composition 定向 46／46。Kestrel options 200/no-store、匿名 401、lease／Host cleanup 通過。CR-A-012 權威與附件讀回仍待；核對線 C 新交接後依序續其他可做包。整合鎖仍由線 C 持有。",
   "createdAt": "2026-12-08T05:04:12Z",
   "branch": "gs2/lane-a"
 }

@@ -108,6 +108,10 @@ internal static class GoodShepherd2LaneComposition
                 descriptor.ServiceType == typeof(Menus.MenuJobChannelAuthority));
             if (hasTestOrganization && hasDataverseManager)
             {
+                services.TryAddScoped<Leave.D365LeaveEntryOptions>();
+                services.TryAddScoped<Leave.ILeaveEntryOptions>(provider =>
+                    provider.GetRequiredService<Leave.D365LeaveEntryOptions>());
+
                 services.TryAddScoped<Billing.LifecyclePersistenceContractAdapter>();
                 services.TryAddScoped<SpeechMessageProducts.GoodShepherd.Core.Lifecycle.ITrialMaintenanceStore>(provider =>
                     provider.GetRequiredService<Billing.LifecyclePersistenceContractAdapter>());

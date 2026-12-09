@@ -1,10 +1,10 @@
 /*
 檔案整體說明
-目的與定位：保護 G1-0a 三線 Composition、Webhook dispatcher、公開 API allowlist、lane 組態預設、固定 goodshepherd20 課程、管理員綁定、場地借用 adapter 註冊、真實 Kestrel 測試 Host 與 LIFF 隔離契約。
+目的與定位：保護 G1-0a 三線 Composition、Webhook dispatcher、公開 API allowlist、lane 組態預設、固定 goodshepherd20 課程、管理員綁定、場地借用 adapter 與差勤選項解析、真實 Kestrel 測試 Host 與 LIFF 隔離契約。
 主要流程：以真實 Program.BuildApplication、Kestrel、F6 verifier/filter/router 與 EndpointDataSource 驗證線入口、
 匿名路由清單、未授權拒絕、404、LIFF 身分對應 A/B 教會及跨教會拒絕；含 GUID 及整數年度路由，純 Dispatcher 測試使用合成 handler/envelope。
 故障注入：重複組合呼叫、衝突與互為前綴 postback prefix、非法／缺少 lane JSON、未知事件、匿名受保護路由、跨教會 ping、合成 endpoint probe。
-決定性斷言：固定 goodshepherd20 Program.BuildApplication 組合根能解析課程、管理員綁定、奉獻含 callback lookup、場地、帳務、G4-1 F4／F5 D1 接點及 G4-2 authority；JesusTest 組態以嚴格合成銀行 gateway、原單 query gateway 與零容量查詢替身解析 OfferingCheckout，不呼叫外部付款；D1 dispatcher 與 fail-closed recipient authority 可解析，缺少交付權威時不得呼叫 F5；現有真實 Kestrel Host 上線 A 匿名路由回 401／403 而非 503；啟動驗證前 queue 尚未啟動、同優先序衝突被拒、未知事件零 handler/fallback invocation、匿名清單含唯讀 GET `/api/liff/config` 與具名 callback POST，未註冊奉獻 callback 固定回 403；A/B 回應 tenant 各自唯一、A0 資訊頁使用相對連結保留原教會與 SpeechMessageOa 各自 base path、停止後 Kestrel port 可重綁、Host Stopped 與 temp root 清理。
+決定性斷言：固定 goodshepherd20 Program.BuildApplication 組合根能解析課程、管理員綁定、奉獻含 callback lookup、場地、差勤選項、帳務、G4-1 F4／F5 D1 接點及 G4-2 authority；JesusTest 組態以嚴格合成銀行 gateway、原單 query gateway 與零容量查詢替身解析 OfferingCheckout，不呼叫外部付款；D1 dispatcher 與 fail-closed recipient authority 可解析，缺少交付權威時不得呼叫 F5；現有真實 Kestrel Host 上線 A 匿名路由回 401／403 而非 503；啟動驗證前 queue 尚未啟動、同優先序衝突被拒、未知事件零 handler/fallback invocation、匿名清單含唯讀 GET `/api/liff/config` 與具名 callback POST，未註冊奉獻 callback 固定回 403；A/B 回應 tenant 各自唯一、A0 資訊頁使用相對連結保留原教會與 SpeechMessageOa 各自 base path、停止後 Kestrel port 可重綁、Host Stopped 與 temp root 清理。
 資源與隔離：Host fixture 每案單一 owner，使用 loopback 動態埠、隔離組態／DI、合成 HTTP verifier、假時鐘及推播，
 不讀 machine environment/User Secrets、不連 D365、SQL、LINE 或金流；`IAsyncLifetime` 確保 Stop／Dispose 後清理。
 離線合成結果不代表 LiveGS2 或手機驗收；修改後以 Release Web.Tests 與 node 路由測試驗證。
@@ -34,6 +34,7 @@ using SpeechMessageProducts.GoodShepherd2.Web.Members;
 using SpeechMessageProducts.GoodShepherd2.Web.Offering;
 using SpeechMessageProducts.GoodShepherd.Core.Venue;
 using SpeechMessageProducts.GoodShepherd2.Web.Venue;
+using SpeechMessageProducts.GoodShepherd2.Web.Leave;
 using SpeechMessageProducts.GoodShepherd2.Web.Tests.TestSupport;
 using ToolUtilityNameSpace.Dataverse;
 using Xunit;
@@ -206,6 +207,9 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
             Assert.IsType<D365VirtualAccountBilling>(scope.ServiceProvider.GetRequiredService<IVirtualAccountBilling>());
             Assert.IsType<D365BillingContactAdministration>(
                 scope.ServiceProvider.GetRequiredService<IBillingContactAdministration>());
+            var leaveEntryOptions = Assert.IsType<D365LeaveEntryOptions>(
+                scope.ServiceProvider.GetRequiredService<D365LeaveEntryOptions>());
+            Assert.Same(leaveEntryOptions, scope.ServiceProvider.GetRequiredService<ILeaveEntryOptions>());
             Assert.IsType<D365BillingD1RecipientAuthority>(
                 scope.ServiceProvider.GetRequiredService<IBillingD1RecipientAuthority>());
             Assert.IsType<BillingD1NotificationDispatcher>(
@@ -275,6 +279,17 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
             await billingEndpoint.RequestDelegate!(billingContext);
             Assert.True(billingContext.Response.StatusCode is StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden,
                 $"The anonymous billing endpoint returned {billingContext.Response.StatusCode}, expected authorization rejection rather than 503.");
+
+            var leaveOptionsEndpoint = Assert.Single(((IEndpointRouteBuilder)app).DataSources
+                .SelectMany(source => source.Endpoints).OfType<RouteEndpoint>()
+                .Where(candidate => candidate.RoutePattern.RawText == "/api/leave/options"));
+            var leaveOptionsContext = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+            leaveOptionsContext.Request.Method = HttpMethods.Get;
+            leaveOptionsContext.Request.Path = "/api/leave/options";
+            leaveOptionsContext.Response.Body = new MemoryStream();
+            await leaveOptionsEndpoint.RequestDelegate!(leaveOptionsContext);
+            Assert.True(leaveOptionsContext.Response.StatusCode is StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden,
+                $"The anonymous leave options endpoint returned {leaveOptionsContext.Response.StatusCode}, expected authorization rejection rather than 503.");
         }
         finally
         {
