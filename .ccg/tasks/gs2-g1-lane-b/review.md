@@ -131,3 +131,7 @@ G2-1 代登／經文／簽到 Reply 定向 Release 15／15。TDD 組合涵蓋無
 ## 2026-12-10 02:29 Asia/Taipei (UTC+08:00) 最終線 B 定向組合複驗
 
 Release 定向過濾 62／62 通過，涵蓋 G1-7／G1-6、G2-1、G2-3、G2-4、G3-1、G3-3、G4-5 與 G5-4 相關的組合及資料 gate。TRX `C:\ProgramData\SpeechMessage\evidence\gs2\first-round\lane-b-final-local-recheck-20261210-0229\lane-b-focused-reverify.trx` SHA-256 `FCF3D257F70BB19010139B55504FBC3BF98697E93ACA972008C2B13B8F19369C`。這些是離線合成／容器測試，不代表正式 writer、F4 工作或 LiveGS2 已接通。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-10 02:35 Asia/Taipei (UTC+08:00) G1-7 Core 防護複驗
+
+ProxyRegistrationService／BoundMemberGuard 與一般註冊服務定向 Release，net10.0 9／9、net48 9／9。前者 TRX SHA-256 C7E994F2277AC7B4D0E65C3E72DA0A2BF485863B037DC586FF2AEFA97BB14369，後者 CA9D20F10B3B1C48BC580D14F8C616849AE9C6E8DAE356D9568D3D941349A778。測試只涵蓋 Core 層的已兌換代理邀請候選處理與改綁判定；Host purpose handler／F9 同交易 owner 未接，仍 fail closed。外部雙模型審查因供應商額度不足未完成。
