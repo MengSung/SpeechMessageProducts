@@ -3,7 +3,8 @@
 目的與定位：G3-3 排班摘要與完整名單純規則驗收，保護管理員和已接受同工的不同授權邊界。
 主要功能與流程：合成跨 UTC 日／年的排班，注入同名異名額、待回覆、缺口、錯教會、錯班表及不完整快照。
 斷言 D-3／D-1 當地日期、缺口置前、只允許正式受眾，序列化前的快照與來源分離。
-使用邊界與維護：每案持有短期合成快照及 CTS，using 清理後沒有任何外部工作、連線或等待。
+使用邊界與維護：每案持有短期合成快照及 CTS，注入超長或含控制字元的已接受者名稱，斷言發布前整批拒絕；
+using 清理後沒有任何外部工作、連線或等待。
 不讀現有個資、D365、F4 或 F5，派送及授權正式來源留給業務介接層。
 */
 using SpeechMessage.Localization;
@@ -79,6 +80,22 @@ public sealed class ServiceSummaryJobsTests
         var snapshot = f.Schedule with { Rows = [f.Rows[0], bad], HasMore = fault == "truncated" };
         Assert.Throws<InvalidOperationException>(() => ServiceSummaryJobs.Plan(snapshot,
             new ServiceSummaryAudience(f.Admin, true, true), ServiceNoticeKind.AdminSummary, LocalSendTime, new ChurchClock(), default));
+    }
+
+    /// <summary>已接受者名稱超長或含控制字元時，在建立通知投影前拒絕整份名單。</summary>
+    [Theory]
+    [InlineData("long")]
+    [InlineData("control")]
+    public void Service_SummaryRejectsUnboundedOrUnsafeAcceptedNames(string fault)
+    {
+        var f = new Fixture();
+        var name = fault == "long" ? new string('名', 101) : "合成\n會友";
+        var rows = f.Rows.ToArray();
+        rows[0] = rows[0] with { AcceptedName = name };
+
+        Assert.Throws<InvalidOperationException>(() => ServiceSummaryJobs.Plan(f.Schedule with { Rows = rows },
+            new ServiceSummaryAudience(f.Admin, false, true), ServiceNoticeKind.AdminSummary,
+            LocalSendTime, new ChurchClock(), default));
     }
 
     /// <summary>非本人受眾、無效送出時刻、未發布與取消均不產生揭露；已交付集合與輸入分離。</summary>

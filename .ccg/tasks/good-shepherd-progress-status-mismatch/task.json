@@ -1,0 +1,14 @@
+{
+  "id": "good-shepherd-progress-status-mismatch",
+  "title": "釐清好牧人進度頁工作包狀態差異",
+  "status": "completed",
+  "complexity": "S",
+  "risk": "low",
+  "domain": "docs",
+  "currentPhase": "completed",
+  "nextAction": "已確認兩頁涵蓋範圍不同，並完成唯讀證據整理與使用者說明。",
+  "createdAt": "2026-12-09T10:36:19+08:00",
+  "branch": "1.0.2.0.ImpletementGoodShepherd2.0.worktree",
+  "completedAt": "2026-12-09T10:44:18+08:00",
+  "reviewStatus": "唯讀文件查因，未變更產品程式或進度頁；無需程式碼審查"
+}

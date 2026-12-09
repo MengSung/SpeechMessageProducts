@@ -6,6 +6,7 @@ D-3 只可交目前有權的排班管理者，依缺口在前列出完整 roster
 本人名額置頂，兩份都核對整表，通知列重新投影為僅在當次可見的完整快照。
 使用邊界與維護：host 提供每位目前受權對象的已讀快照，writer 按通知鍵、列版本、權限與 Channel 原子保存。
 未知要沿相同本人、班表、用途鍵回讀，不能改投其他人或另一 Channel。Roster 純值最多二百列，離開方法後釋放；
+每列顯示名稱最多一百字且不得含控制字元，避免通知內容無界膨脹或注入格式控制值；
 沒有背景工作、隊列、憑證或長期名單快取。緩存與授權彼此獨立，正式宿主需重驗本次角色。
 測試使用合成列驗證教會日界、缺口次序、本人欄標記及失敗關閉，不連 D365、F4 或 LINE。
 */
@@ -98,6 +99,7 @@ public readonly record struct ServiceSummaryAudience(CalendarScope Person, bool 
 public static class ServiceSummaryJobs
 {
     private const int MaximumSlots = 200;
+    private const int MaximumDisplayNameLength = 100;
 
     /// <summary>教會本地 D-3 管理摘要或 D-1 本人 roster。每日送達時刻須從 Host 設定明確注入。</summary>
     public static ServiceNotificationIntent? Plan(ServiceSummarySchedule schedule, ServiceSummaryAudience audience,
@@ -162,7 +164,8 @@ public static class ServiceSummaryJobs
 
             var accepted = row.State == ServiceRosterState.Accepted;
             if (accepted != row.AcceptedContactId.HasValue || accepted != !string.IsNullOrWhiteSpace(row.AcceptedName) ||
-                row.AcceptedContactId == Guid.Empty)
+                row.AcceptedContactId == Guid.Empty || row.AcceptedName is { Length: > MaximumDisplayNameLength } ||
+                row.AcceptedName?.Any(char.IsControl) == true)
                 throw new InvalidOperationException("服事通知已接受列缺少正式人員識別。");
             if (row.State is ServiceRosterState.Draft or ServiceRosterState.Cancelled or ServiceRosterState.Completed)
                 continue;
