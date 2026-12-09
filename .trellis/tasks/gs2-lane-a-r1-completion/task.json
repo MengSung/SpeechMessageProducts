@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "2026-12-10 01:10 Asia/Taipei (UTC+08:00)：候選本地提交 5a4d4901e 與 b64a1a47b；Web.Tests 2,388／2,388，G3-2 gate 12／12、G3-4、G4-1、G4-2、G1-3 定向驗證均通過。繼續做可獨立資料端工作並讀線 C 新交接；CR-A-011／012／014／015 權威契約未交。共享 gs2-merge.lock 仍由 C／G2-2 持有，不能合併／推送；外部雙模型審查未完成。",
+  "nextAction": "2026-12-10 01:20 Asia/Taipei (UTC+08:00)：G2-5 Courses Release 39／39，G2-6 Web Offering 31／31、Core雙目標各17／17。離線候選通過，CR-A-013／010 正式結構與 F12／F8 權威讀回仍待；共享鎖由 C／G2-2 持有，繼續獨立工作不推送。",
   "createdAt": "2026-12-08T05:04:12Z",
   "branch": "gs2/lane-a"
 }
