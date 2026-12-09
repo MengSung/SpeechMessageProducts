@@ -121,3 +121,8 @@ G4-5 ledger publisher/adapter 仍無法接線：`BillingInvoiceIntent` 缺 `Issu
 ## 2026-12-10 02:17 Asia/Taipei (UTC+08:00) G3-3 CandidatePlanner Host 接線
 
 本地 TDD 先在 AddLaneB 組合測試加入 CandidatePlanner 解析斷言，缺實作時兩個既有案例 2／2 按預期失敗；完成時鐘條件註冊後三案例 3／3 通過。此服務只提供純候選排序，缺少教會時鐘時不註冊，且不依此開啟持久化、F4 或 F5。TRX C:\ProgramData\SpeechMessage\evidence\gs2\first-round\lane-b-g33-candidate-planner-20261210-0211\service-host-composition-candidate-planner.trx SHA-256 CB72B348AC683DC90F61583CE8D218260C225B8F0B552CC77BB1DF8C7CEA17DE。C# 檔案位元組檢查通過，文件說明 3,283 檔零失敗。外部雙模型審查因供應商額度不足未完成。
+
+
+## 2026-12-10 02:22 Asia/Taipei (UTC+08:00) G2-1 Proxy／Verse／Reply 離線複驗
+
+G2-1 代登／經文／簽到 Reply 定向 Release 15／15。TDD 組合涵蓋無同交易 proxy writer 時不註冊 owner、固定測試組織限制、VerseSeedImport 組織限定、Prayer 缺 writer 時不讀寫、原事件去重與 Reply 經文重播。TRX C:\ProgramData\SpeechMessage\evidence\gs2\first-round\lane-b-g21-offline-20261210-0220\g21-proxy-verse-reply-offline.trx SHA-256 8BED67D7809BB0CD674B66824FAD7B4F4D1C1D9901F3C1638FBE53D7EBD11356。沒有 D365／LINE 操作；正式 Prayer writer、Proxy writer 與 VerseReply adapter 仍依權威缺件保持未註冊。外部雙模型審查因供應商額度不足未完成。
