@@ -334,3 +334,5 @@ G1 三包與 M2 模擬皆在更新後的遠端 `1a28e412344704f453b3c6c0dd6eab22
 2026-12-09 10:57 Asia/Taipei (UTC+08:00)｜線 C `實作進度資料-線C.js` 更新 M5 同帳期全時間軸結果與 lastUpdated。ProgressPage 28／28、JS syntax 與 diff check 通過。Edge 的既有本機頁仍顯示整合工作樹，CUA 拒絕導覽至線 C 工作樹 URL，故目視檢查目標頁未完成，不宣稱無紅色警告。
 
 2026-12-09 14:17 Asia/Taipei (UTC+08:00)｜線 C 重核線 B CR-B-011 現行候選，既有 VerseReply Release 42／42 TRX SHA-256 `8EF1CEF47E280A33EBC429EBD7FEB936EF6AD0623EAD61521647DCCF59DE6409`。history／receipt Active key、UserOwned／Audit、RowVersion CAS 與同交易符合暫定候選；四條 Account／Contact 關聯已有 Delete=Restrict gate，Merge gate 仍缺。GS-D15 未提供權威收據保存期或來源重送上限，清理停用，沒有新鮮發布 metadata，未產生 plan 或 apply。G5-1 Gs2StressOffline 5／5、M2–M5 模擬 62／62；90 與線 C 進度資料日期已同步，M2–M6 均維持「待判定」。整合 SHA `066b6e0d3187e85af259819d3edb41af04c50220` 已推送且本機／遠端相同。外部雙模型審查因供應商額度不足未完成，未標為通過。線 C 第一輪與結案檔仍未完成。
+
+2026-12-09 14:21 Asia/Taipei (UTC+08:00)｜任務摘要修正為整合遠端最新 SHA `713c7b8abfa1515068025092f47ea229fc4a2c40`。線 C 第一輪仍進行中；線 B G1-7 未完成，M2–M6 均維持待判定。CR-B-011 Merge gate 與 GS-D15 權威保存期限仍待線 B／資料負責者補件，收據清理維持停用。外部雙模型審查因供應商額度不足未完成，沒有標記為通過。
