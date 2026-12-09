@@ -1,7 +1,7 @@
 /*
 檔案整體說明
-目的與定位：驗證 G1-7 的唯一邀請文字入口在既有 ChurchMessageDispatcher 中的分派契約。
-主要功能與流程：交付合成的已驗事件、權威範圍及兌換回執，核對管理員只交線 A 的用途處理器。
+目的與定位：驗證 G1-7 的邀請 Host 組合與唯一邀請文字入口在既有 ChurchMessageDispatcher 中的分派契約。
+主要功能與流程：交付合成的已驗事件、權威範圍及兌換回執，核對管理員只交線 A 的用途處理器，並確認固定測試組織可解析 D365 邀請碼資料端與 Channel scope resolver。
 注入跨教會回執、異主體、重複欄位與用途組合缺漏，驗證不派送或不耗用邀請。
 使用邊界與維護：測試使用獨立的合成依賴及事件文件。文件由各案例處置，等待分派返回才完成；
 不連 LINE、D365 或平台 SQL，實際持久兌換與資源讀回須另行驗收。
@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
+using SpeechMessage.Access;
 using SpeechMessage.Liff.AspNetCore;
 using SpeechMessageProducts.GoodShepherd.Core.Invites;
 using SpeechMessageProducts.GoodShepherd2.Web.Composition;
@@ -155,29 +156,37 @@ public sealed class InviteRedeemTextHandlerTests
 
     /// <summary>線 B 組合只在權威服務及三種用途 handler 均已提供時宣告單一入口，避免不完整部署接管文字。</summary>
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public void LaneBComposition_RequiresBothAuthorityServices(bool hasAuthority, bool hasStore)
+    [InlineData(false, true, true, true, true)]
+    [InlineData(true, false, true, true, true)]
+    [InlineData(true, true, false, true, true)]
+    [InlineData(true, true, true, false, true)]
+    [InlineData(true, true, true, true, false)]
+    [InlineData(true, true, true, true, true)]
+    public void LaneBComposition_RequiresAllAuthorityAndPurposeServices(bool hasAuthority, bool hasStore,
+        bool hasAdministratorPurpose, bool hasMemberBindingPurpose, bool hasProxyRegistrationPurpose)
     {
         var builder = WebApplication.CreateSlimBuilder();
         if (hasAuthority)
             builder.Services.AddScoped<IInviteWebhookScopeResolver>(_ => new ScopeResolver(null));
         if (hasStore)
             builder.Services.AddScoped(_ => new Mock<IInviteCodeService>(MockBehavior.Strict).Object);
-        builder.Services.AddScoped<IInvitePurposeHandler>(_ => Handler(InvitePurpose.Administrator).Object);
-        builder.Services.AddScoped<IInvitePurposeHandler>(_ => Handler(InvitePurpose.MemberBinding).Object);
-        builder.Services.AddScoped<IInvitePurposeHandler>(_ => Handler(InvitePurpose.ProxyRegistration).Object);
+        if (hasAdministratorPurpose)
+            builder.Services.AddScoped<IInvitePurposeHandler>(_ => Handler(InvitePurpose.Administrator).Object);
+        if (hasMemberBindingPurpose)
+            builder.Services.AddScoped<IInvitePurposeHandler>(_ => Handler(InvitePurpose.MemberBinding).Object);
+        if (hasProxyRegistrationPurpose)
+            builder.Services.AddScoped<IInvitePurposeHandler>(_ => Handler(InvitePurpose.ProxyRegistration).Object);
 
         LaneBComposition.AddLaneB(builder);
 
-        Assert.Equal(hasAuthority && hasStore ? 1 : 0, builder.Services.Count(descriptor =>
+        var allDependenciesPresent = hasAuthority && hasStore && hasAdministratorPurpose &&
+            hasMemberBindingPurpose && hasProxyRegistrationPurpose;
+        Assert.Equal(allDependenciesPresent ? 1 : 0, builder.Services.Count(descriptor =>
             descriptor.ServiceType == typeof(IChurchMessageHandler) &&
             descriptor.ImplementationType == typeof(InviteRedeemTextHandler) &&
             descriptor.Lifetime == ServiceLifetime.Scoped));
 
-        if (hasAuthority && hasStore)
+        if (allDependenciesPresent)
         {
             using var provider = builder.Services.BuildServiceProvider(validateScopes: true);
             using var scope = provider.CreateScope();
@@ -216,7 +225,66 @@ public sealed class InviteRedeemTextHandlerTests
         Assert.Equal(ServiceLifetime.Scoped, Assert.Single(descriptors).Lifetime);
         using var provider = builder.Services.BuildServiceProvider();
         using var scope = provider.CreateScope();
-        Assert.IsType<D365InviteWebhookScopeResolver>(scope.ServiceProvider.GetRequiredService<IInviteWebhookScopeResolver>());
+        var services = scope.ServiceProvider;
+        var resolver = services.GetRequiredService<IInviteWebhookScopeResolver>();
+        var inviteCodes = services.GetRequiredService<IInviteCodeService>();
+        Assert.IsType<D365InviteWebhookScopeResolver>(resolver);
+        Assert.IsType<D365InviteCodeService>(inviteCodes);
+        Assert.Same(services.GetRequiredService<D365InviteCodeService>(), inviteCodes);
+        Assert.Same(services.GetRequiredService<D365InviteWebhookScopeResolver>(), resolver);
+    }
+
+    /// <summary>固定 goodshepherd20 可解析明選資料 store；原 F9 決定 owner 缺席時決定 store 仍不註冊。</summary>
+    [Theory]
+    [InlineData("ec4d281b-bbe7-f111-8cce-00155d007916", true)]
+    [InlineData("00000000-0000-0000-0000-000000000001", false)]
+    public void LaneBComposition_RegistersRegistrationSelectionStoreOnlyForFixedTestOrganization(
+        string organization, bool expected)
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Channels:OrganizationId"] = organization
+        });
+        if (Guid.TryParseExact(organization, "D", out var organizationId))
+            builder.Services.AddSingleton(new SchedulingOptions("GoodShepherd2", organizationId,
+                "Server=synthetic.invalid;Database=GoodShepherd2Platform;Integrated Security=true;Encrypt=true"));
+        builder.Services.AddSingleton(new LiffOptions("5678", Channel, "1234-abcd"));
+        builder.Services.AddSingleton<global::ToolUtilityNameSpace.Dataverse.IDataverseConnectionManager>(
+            new Mock<global::ToolUtilityNameSpace.Dataverse.IDataverseConnectionManager>(MockBehavior.Strict).Object);
+        builder.Services.AddSingleton(Mock.Of<IAccessPolicy>());
+
+        LaneBComposition.AddLaneB(builder);
+        using var provider = builder.Services.BuildServiceProvider(validateScopes: true);
+        using var scope = provider.CreateScope();
+
+        var selection = scope.ServiceProvider.GetService<IRegistrationReviewSelectionStore>();
+        Assert.Equal(expected, selection is not null);
+        Assert.Null(scope.ServiceProvider.GetService<IRegistrationReviewDecisionStore>());
+    }
+
+    /// <summary>即使 Channels 組織為核定值，排程部署組織不一致時也不得建立明選寫入 owner。</summary>
+    [Fact]
+    public void LaneBComposition_RejectsRegistrationSelectionStoreWhenSchedulingOrganizationDiffers()
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Channels:OrganizationId"] = "ec4d281b-bbe7-f111-8cce-00155d007916"
+        });
+        builder.Services.AddSingleton(new SchedulingOptions("GoodShepherd2", Guid.NewGuid(),
+            "Server=synthetic.invalid;Database=GoodShepherd2Platform;Integrated Security=true;Encrypt=true"));
+        builder.Services.AddSingleton(new LiffOptions("5678", Channel, "1234-abcd"));
+        builder.Services.AddSingleton<global::ToolUtilityNameSpace.Dataverse.IDataverseConnectionManager>(
+            new Mock<global::ToolUtilityNameSpace.Dataverse.IDataverseConnectionManager>(MockBehavior.Strict).Object);
+        builder.Services.AddSingleton(Mock.Of<IAccessPolicy>());
+
+        LaneBComposition.AddLaneB(builder);
+        using var provider = builder.Services.BuildServiceProvider(validateScopes: true);
+        using var scope = provider.CreateScope();
+
+        Assert.Throws<InvalidOperationException>(
+            () => scope.ServiceProvider.GetRequiredService<IRegistrationReviewSelectionStore>());
     }
 
     /// <summary>建立已由測試邊界確認的合成事件。Envelope 自行複製 JSON，來源文件當場歸還。</summary>

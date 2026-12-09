@@ -58,6 +58,8 @@ public sealed class VerseSeedCompositionTests
 
         var attendanceRegistrations = builder.Services.Where(item => item.ServiceType == typeof(IAttendanceWriter));
         Assert.Equal(expected ? 1 : 0, attendanceRegistrations.Count());
+        var verseReplyRegistrations = builder.Services.Where(item => item.ServiceType == typeof(ICheckInVerseReplySource));
+        Assert.Empty(verseReplyRegistrations);
         if (expected)
         {
             Assert.Equal(ServiceLifetime.Scoped, Assert.Single(attendanceRegistrations).Lifetime);
@@ -67,6 +69,7 @@ public sealed class VerseSeedCompositionTests
             Assert.IsType<D365AttendanceWeeklyStore>(scope.ServiceProvider.GetRequiredService<IAttendanceWriter>());
             Assert.IsType<D365VerseSeedImportOperation>(
                 scope.ServiceProvider.GetRequiredService<D365VerseSeedImportOperation>());
+            Assert.Null(scope.ServiceProvider.GetService<ICheckInVerseReplySource>());
             Assert.IsType<D365InviteCodeService>(scope.ServiceProvider.GetRequiredService<IInviteCodeService>());
             Assert.DoesNotContain(builder.Services, item => item.ImplementationType == typeof(InviteRedeemTextHandler));
         }

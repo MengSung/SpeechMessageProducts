@@ -22,9 +22,10 @@ Logo 上傳需由部署明確啟用，並具備 F7、F8、F4 權威轉接及平�
 佈告讀取與管理借用固定測試組織、教會與 LIFF 組態；F8 及資料保護金鑰環由 Host 持有。
 Reply 需要行事曆與本人通知來源，並使用同一驗簽事件、配發及教會選擇。HTTP 傳輸由 Host 於停止時釋放。
 G2-1 只在教會 Channel 權威、正式出席寫入與 Reply 都接好時註冊，離線記憶體儲存不接產品。
-G2-3 關懷頁票借同一部署金鑰環，保護當次頁面與原教會。同工派送借原 F4 工作 scope 及唯一 F5 閘道；偵測及派送各自等待正式權威。
+G2-1 經文 Reply D365 adapter 保留離線候選；原事件全組織唯一鍵與已發布欄鍵／留存契約核定前不註冊資料 writer。
+G2-3 關懷頁票借同一部署金鑰環，保護當次頁面與原教會。升級與自動結案純 Core operations 僅在原子交易與時鐘已註冊時解析；F4 偵測、逾期升級及派送仍須各自的完整權威與同交易 outbox，F5 僅經唯一閘道。
 G2-4 只在已驗分頁、當前授權、原子額度和 F5 派送都到齊時註冊，借用同一 F4 scope。
-G3-1 只在正式本人及行事曆權威查詢到齊時註冊。G3-3 限正式服事名額、原邀請與回覆擁有者都具備才啟用 postback。G4-5 啟動驗正式平台拒絕、E0 與測試字軌模式。G5-4 啟動時驗證 ready 的固定監控來源。
+G3-1 的 D365 viewer/read adapter 僅註冊於固定 goodshepherd20，缺原事件或受眾權威時拒絕查詢；提醒與取消 F4/F5 工作仍需完整交易 owner。G3-3 限正式服事名額、原邀請與回覆擁有者都具備才啟用 postback。G4-5 啟動驗正式平台拒絕、E0 與測試字軌模式。G5-4 啟動時驗證 ready 的固定監控來源。
 使用邊界與維護：此檔不從 request 選產品、組織、教會、Channel、角色或加好友 URL，不保存 Session、
 使用者、token、快取或背景工作。Options 是單一 Host 的公開部署快照；F4、LIFF actor、D365 lease、
 LINE client 與 QR stream 的生命週期各由既有共用 owner 負責，字型集合與 immutable Font 由 Host DI 唯一持有至停止；模板清冊唯讀，合成像素只在單次操作中建立並由呼叫端確定釋放。本組合入口不建立外部連線。
@@ -51,6 +52,7 @@ using SpeechMessage.Liff.AspNetCore;
 using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.Invites;
 using SpeechMessageProducts.GoodShepherd.Core.Service;
+using SpeechMessageProducts.GoodShepherd.Core.Calendar;
 using SpeechMessageProducts.GoodShepherd.Core.MenuSets;
 using SpeechMessageProducts.GoodShepherd2.Web.Bulletin;
 using SpeechMessageProducts.GoodShepherd.Core.CareTasks;
@@ -82,8 +84,11 @@ internal static class LaneBComposition
         ArgumentNullException.ThrowIfNull(builder);
         T01SiteProbe.AddIfEnabled(builder);
         builder.Services.TryAddSingleton(new ReadySourcePolicy(builder.Configuration));
+        AddCareDetectionSource(builder);
+        AddCareTaskOperations(builder.Services);
         AddCareDetection(builder);
         AddServiceInvitations(builder.Services);
+        AddCalendarAuthority(builder);
         CalendarEndpoints.Add(builder.Services);
         AddCareDispatch(builder.Services);
         GreetingHosting.Add(builder.Services);
@@ -277,6 +282,15 @@ internal static class LaneBComposition
                 builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IAccessPolicy)) &&
                 builder.Services.Any(descriptor => descriptor.ServiceType == typeof(ILinePushGateway)))
                 builder.Services.AddScoped<RegistrationReviewHandler>();
+            if (settingsOrganization == VerseSeedImporter.TestOrganizationId &&
+                builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IAccessPolicy)) &&
+                builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IDataverseConnectionManager)))
+            {
+                builder.Services.TryAddSingleton(TimeProvider.System);
+                builder.Services.TryAddScoped<D365RegistrationReviewSelectionStore>();
+                builder.Services.TryAddScoped<IRegistrationReviewSelectionStore>(provider =>
+                    provider.GetRequiredService<D365RegistrationReviewSelectionStore>());
+            }
             builder.Services.AddScoped<RegistrationDraftSubmission>();
             if (builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IDataverseConnectionManager)))
                 builder.Services.AddScoped<MemberProfileReader>();
@@ -539,6 +553,63 @@ internal static class LaneBComposition
         services.AddScoped<IScheduledJobHandler>(provider => new CareDetectionHandler(
             provider.GetRequiredService<SchedulingOptions>().OrganizationId, provider.GetRequiredService<IChurchClock>(),
             provider.GetRequiredService<ICareDetectionSource>(), provider.GetRequiredService<CareTaskService>(), policy));
+    }
+
+    /// <summary>只在 Host 已提供原子 Care 交易與各自時鐘時註冊純 Core 操作服務，不建立或登記 F4 工作。</summary>
+    private static void AddCareTaskOperations(IServiceCollection services)
+    {
+        if (!services.Any(item => item.ServiceType == typeof(ICareTaskTransactions)))
+            return;
+
+        if (services.Any(item => item.ServiceType == typeof(IClock)))
+            services.TryAddScoped<CareEscalationJob>();
+        if (services.Any(item => item.ServiceType == typeof(IChurchClock)))
+            services.TryAddScoped<CareAutoCloseHandler>();
+    }
+
+    /// <summary>只在核定 goodshepherd20 測試組織註冊唯讀關懷來源；交易權威缺席時不會啟用 F4 handler。</summary>
+    private static void AddCareDetectionSource(WebApplicationBuilder builder)
+    {
+        var services = builder.Services;
+        if (!services.Any(item => item.ServiceType == typeof(SchedulingOptions)) ||
+            !services.Any(item => item.ServiceType == typeof(IDataverseConnectionManager)) ||
+            !services.Any(item => item.ServiceType == typeof(IChurchClock)) ||
+            !Guid.TryParseExact(builder.Configuration["Channels:OrganizationId"], "D", out var organizationId) ||
+            organizationId != D365CareSchemaCapability.GoodsShepherd20Organization)
+            return;
+
+        services.TryAddScoped<ICareDetectionSource>(provider =>
+        {
+            var deployment = provider.GetRequiredService<SchedulingOptions>();
+            if (deployment.Product != GoodShepherd2Product.Name || deployment.OrganizationId != organizationId)
+                throw new InvalidOperationException("關懷來源僅能使用固定 goodshepherd20 測試部署。");
+            return new D365CareDetectionSource(provider.GetRequiredService<IDataverseConnectionManager>(),
+                deployment, provider.GetRequiredService<IChurchClock>());
+        });
+    }
+
+    /// <summary>只在核定 goodshepherd20 註冊同一個 scoped D365 viewer/read authority，不啟動提醒或取消工作。</summary>
+    private static void AddCalendarAuthority(WebApplicationBuilder builder)
+    {
+        var services = builder.Services;
+        if (!services.Any(item => item.ServiceType == typeof(SchedulingOptions)) ||
+            !services.Any(item => item.ServiceType == typeof(LiffOptions)) ||
+            !services.Any(item => item.ServiceType == typeof(IDataverseConnectionManager)) ||
+            !Guid.TryParseExact(builder.Configuration["Channels:OrganizationId"], "D", out var organizationId) ||
+            organizationId != D365CalendarAuthority.GoodsShepherd20Organization)
+            return;
+
+        services.TryAddScoped<D365CalendarAuthority>(provider =>
+        {
+            var deployment = provider.GetRequiredService<SchedulingOptions>();
+            if (deployment.Product != GoodShepherd2Product.Name || deployment.OrganizationId != organizationId)
+                throw new InvalidOperationException("日曆權威僅能使用固定 goodshepherd20 測試部署。");
+            return new D365CalendarAuthority(provider.GetRequiredService<IDataverseConnectionManager>(), deployment);
+        });
+        services.TryAddScoped<ICalendarViewerAuthority>(provider =>
+            provider.GetRequiredService<D365CalendarAuthority>());
+        services.TryAddScoped<ICalendarReadAuthority>(provider =>
+            provider.GetRequiredService<D365CalendarAuthority>());
     }
 
     /// <summary>

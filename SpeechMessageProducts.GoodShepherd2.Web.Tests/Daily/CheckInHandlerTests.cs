@@ -80,6 +80,24 @@ public sealed class CheckInHandlerTests
         Assert.NotNull(fixture.ReplyVerses[0]);
         Assert.Equal(fixture.ReplyVerses[0], fixture.ReplyVerses[1]);
         Assert.Equal(fixture.VerseCandidates[10], fixture.ReplyVerses[0]!.Id);
+        Assert.Equal(2, fixture.VerseChannelIds.Count);
+        Assert.All(fixture.VerseChannelIds, channelId => Assert.Equal("1234", channelId));
+    }
+
+    /// <summary>同一簽章事件在會員綁定改變後仍帶原 OperationId，來源必須拒絕跨 Contact 重播。</summary>
+    [Fact]
+    public async Task Attend_OriginalEventReplayAfterBindingChangeKeepsEventKeyAndRejectsScopeChange()
+    {
+        var fixture = new Fixture();
+        var original = Text("主日出席", "evt-verse-binding-change");
+        await fixture.Handler.HandleAsync(original, default);
+        var originalOperation = Assert.Single(fixture.VerseOperationIds);
+        fixture.ChangeContactBinding();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Handler.HandleAsync(original, default).AsTask());
+
+        Assert.Equal(originalOperation, fixture.VerseOperationIds[1]);
+        Assert.Single(fixture.Replies);
     }
 
     /// <summary>代禱的重送必須帶同一訊息作業鍵。超長或空白不交交易，也不污染簽到資料。</summary>
@@ -153,7 +171,7 @@ public sealed class CheckInHandlerTests
         /// <summary>測試班別只包含同教會小組。</summary>
         public Guid Group { get; } = Guid.NewGuid();
         /// <summary>當前會友正式主鍵。</summary>
-        public Guid Contact { get; } = Guid.NewGuid();
+        public Guid Contact { get; private set; } = Guid.NewGuid();
         /// <summary>不依機器時區的固定時間。</summary>
         public DateTimeOffset UtcNow { get; } = new(2026, 12, 6, 6, 0, 0, TimeSpan.Zero);
         /// <summary>記錄本次假實作的有限狀態。</summary>
@@ -164,9 +182,11 @@ public sealed class CheckInHandlerTests
         public Guid[] VerseCandidates { get; } = Enumerable.Range(0, 12).Select(_ => Guid.NewGuid()).ToArray();
         /// <summary>記錄選經文原鍵，用於檢查原事件重送穩定性。</summary>
         public List<Guid> VerseOperationIds { get; } = [];
+        /// <summary>檢查持久收據核對原 Channel，不能只依賴不可逆 operation key 推測。</summary>
+        public List<string> VerseChannelIds { get; } = [];
         /// <summary>保留每次 Reply 收到的純值，不保存經文歷史以外的請求資料。</summary>
         public List<CheckInVerseReply?> ReplyVerses { get; } = [];
-        private readonly Dictionary<Guid, CheckInVerseReply> verseReceipts = [];
+        private readonly Dictionary<Guid, (Guid ContactId, CheckInVerseReply Reply)> verseReceipts = [];
         /// <summary>可驗證未命中原事件時零權威讀取。</summary>
         public int Reads { get; private set; }
         /// <summary>入口使用同一份 Core 寫入及權威接點。</summary>
@@ -182,6 +202,9 @@ public sealed class CheckInHandlerTests
 
         /// <summary>保留各次合成的委派以便比對重送的固定鍵，資料只在本案例存活。</summary>
         public List<PrayerSubmission> Submissions { get; } = [];
+
+        /// <summary>模擬原 webhook 重送前，現在的 LINE 主體已綁到另一筆正式 Contact。</summary>
+        public void ChangeContactBinding() => Contact = Guid.NewGuid();
 
         /// <summary>已見過相同原操作即回假，並確認滑動時間窗由伺服器時鐘傳入。</summary>
         public Task<bool> TrySubmitAsync(PrayerSubmission submission, DateTimeOffset replayFromUtc, CancellationToken ct)
@@ -216,22 +239,28 @@ public sealed class CheckInHandlerTests
         }
 
         /// <summary>使用產品 VersePicker 排除十節合成歷史，並以原 operation 保存可重播回執。</summary>
-        public Task<CheckInVerseReply?> GetOrCreateAsync(AttendanceScope scope, Guid contactId, Guid operationId,
+        public Task<CheckInVerseReply?> GetOrCreateAsync(AttendanceScope scope, string channelId, Guid contactId, Guid operationId,
             CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
             Assert.Equal(Scope, scope);
-            Assert.Equal(Contact, contactId);
+            VerseChannelIds.Add(channelId);
             VerseOperationIds.Add(operationId);
+            if (contactId != Contact)
+                throw new InvalidOperationException("Synthetic current binding mismatch.");
             if (verseReceipts.TryGetValue(operationId, out var saved))
-                return Task.FromResult<CheckInVerseReply?>(saved);
+            {
+                if (saved.ContactId != contactId)
+                    throw new InvalidOperationException("Synthetic receipt Contact mismatch.");
+                return Task.FromResult<CheckInVerseReply?>(saved.Reply);
+            }
 
             var recent = VerseCandidates.Take(10).ToArray();
             var id = VersePicker.Pick(VerseCandidates, recent, selection: 0);
             if (id is null)
                 return Task.FromResult<CheckInVerseReply?>(null);
             var receipt = new CheckInVerseReply(id.Value, "約翰福音 1:1", "太初有道，道與神同在，道就是神。 ");
-            verseReceipts.Add(operationId, receipt);
+            verseReceipts.Add(operationId, (contactId, receipt));
             return Task.FromResult<CheckInVerseReply?>(receipt);
         }
     }

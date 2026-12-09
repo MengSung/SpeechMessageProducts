@@ -26,6 +26,26 @@
 
 本地複核確認 G1-7 邀請入口仍依完整用途處理器與權威服務條件註冊。補充 AddLaneB 組合測試，在核准依賴完整的合成服務範圍內實際解析 `InviteRedeemTextHandler`，缺任一必要依賴時仍不註冊；Release 定向 4／4 通過。此結果只驗 Host DI 解析，不證明正式用途交易、F9 同案決定／綁定／稽核／草稿終態原子性或 LiveGS2。驗證回合於 2026-12-08 21:46 Asia/Taipei (UTC+08:00) 執行，TRX 匯出仍待本輪完整驗證。
 
+## 2026-12-09 00:07 Asia/Taipei (UTC+08:00) 第一輪資料層續驗
+
+外部雙模型審查因供應商額度不足未完成。本輪只做本地驗證。
+
+Web.Tests Release 全套 2,382／2,382 通過。Core.Tests 定向雙目標各 99／99 通過。檔案說明 3,273 檔零失敗，變更編碼 15 檔零問題，進度頁 28／28 通過，`git diff --check` 通過。G1-7 原 F9 決定、Contact 綁定、稽核、草稿終態同交易 owner 與兩用途 owner 尚未交付，兌換 handler 維持未註冊。新增的 G2-1、G2-3、G2-4、G3-1 資料 adapter 仍依已發布 schema／原子交易能力 fail closed，測試只代表合成 SDK 與 Host 組合行為。未執行 D365、LINE、部署、LiveGS2 或結構發布。完整方案 Release 守門與外部雙模型審查尚未完成。
+
+## 2026-12-09 02:12 Asia/Taipei (UTC+08:00) G2-1 LiveGS2 結果
+
+新增固定 goodshepherd20 經文種子 LiveGS2 案例，Release 建置 0 警告、0 錯誤。案例執行時取得 D365 鎖並建立正式 Host，固定端點 `goodshepherd20.speechmessage.com.tw:443` 於 WSDL 取得階段逾時；沒有送 WhoAmI、資料查詢或寫入。唯讀 TCP 443 檢查亦回 false，TRX `SpeechMessage.GoodShepherd2.Web.Tests/TestResults/g2-1-verse-seed-live.trx` 保存失敗結果，鎖已釋放。此項保持實機待補，待端點恢復後重跑。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-09 02:47 Asia/Taipei (UTC+08:00) G3-3 首讀初始化與同版驗證
+
+Dashboard 首讀現在要求 `IServiceDefaultsStore`。先完成 F6／F8 與固定教會驗證，再呼叫 `ServiceRoleDefaults.EnsureAsync`，最後讀正式班表。Store 缺席回 503，授權拒絕不呼叫初始化。定向 ServiceAdmin 22／22 通過，M4 離線彩排 fixture 已實作相同介面並驗固定 61 職分及 5 群組。最新 Web.Tests Release 2,406／2,406，文件說明 3,275 檔及變更 C# 格式檢查通過。正式 defaults owner、D365 讀回及 G3-3 名額交易／F4/F5 owner 仍缺，離線測試不構成實機驗收。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-09 03:02 Asia/Taipei (UTC+08:00) G1-7 AddLaneB D365 service 解析
+
+G1-7 固定 goodshepherd20 組合測試現已解析 `IInviteWebhookScopeResolver` 及 `IInviteCodeService`，並驗證各自的 scoped D365 concrete 與介面為同一實例。定向 Release 3／3，TRX SHA-256 `57B7D83DEAF8C956414E33CB8FAB31F2271E952CF9237DD893A9750E2E0E6B07`；Web.Tests Release 全套 2,406／2,406；檔案說明 3,275 檔零失敗，`git diff --check` 通過。
+
+這只證明依賴注冊與解析，不證明 SDK 讀寫或實機完成。F9／Contact／唯一稽核／草稿終態同交易 owner 與 MemberBinding／ProxyRegistration 用途 owner 未交付，因此 `InviteRedeemTextHandler` 保持未註冊。外部雙模型審查因供應商額度不足未完成，未標示為通過。
+
 2026-12-06 15:16 Asia/Taipei (UTC+08:00)｜44a7bcb5b 疊合 c9f99157e 與 G1-9 原 Channel 唯讀候選，在整合 625db8770 上串行 Release 全方案 32 組 14,073／14,073，零失敗。13:16 的 Windows 匯出讀鎖案例與持續讀鎖回歸均通過。G2-1 疊合候選 fa34f64d6 另待複驗。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-9/r1-cx026-combined-20261206/summary.json，SHA-256 2F049BFCC2C270BE88FC1FD958C0DFC12EC8C7BD36CE9F5ED5D9B10581079887。
 
 2026-12-06 16:51 Asia/Taipei (UTC+08:00)｜e95209b7a 串行 Release 全方案 32 組 14,129／14,129。另以同版執行 Gs2Sql 22／22，零失敗、零略過。13:16 的 Windows 匯出讀鎖及持續讀鎖案例均通過。檔案說明 2,907、編碼 71、進度頁 28、方案清單均通過。測試回執 C:/ProgramData/SpeechMessage/evidence/gs2/G1-G2/r1-final-integrated-20261206/summary.json，SHA-256 8AE5AAD1CA456017C4EEF32C9B5265B8C22A8271AC5B325AE880D22E6436F2C5。
@@ -37,3 +57,26 @@
 2026-12-07 10:38 Asia/Taipei (UTC+08:00)｜ac21932ad 建置通過，串行 Release 32 組共 15,267 項通過、1 失敗、零略過。五個宮格具名時間案例及兩個 Windows 匯出讀鎖回歸通過。M1 合成重開在第 59 行沿用已取消的 CTS，定向 7／7，已通知線 C GS2-B-R1-M1-HANDOFF-REPLAY-001。此候選等待最新基底全方案守門。回執 C:\ProgramData\SpeechMessage\evidence\gs2\G1-7\r1-named-integration-20261207-101947\summary.json，SHA-256 BBC536DD883BD8D4E8C2230B53387F5E2CA7D73117D21A9F2B271CFBCFFE5CD7。 外部雙模型審查因供應商額度不足未完成。
 
 2026-12-07 11:03 Asia/Taipei (UTC+08:00)｜G1-7 具名一分鐘換宮格五案通過。同版 ab87fed38 Release 建置及 32 組 15,268 項通過，零失敗、零略過。原 M1 被取消的重開案例與 Windows 匯出兩案本輪皆通過。T01、原 F9 同交易與兩個具名 LiveGS2 仍待。 回執 C:\ProgramData\SpeechMessage\evidence\gs2\G1-7\r1-named-integration-retry-20261207-104640\summary.json，SHA-256 763B6C98F2B0F8D53E0E6611C182A14240728E40FCD335E28FCCDDA07F761D74。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-09 10:59 Asia/Taipei (UTC+08:00) 本地實作複核
+
+外部雙模型審查因供應商額度不足未完成，不得標記為通過。本地新增的 G1-7 選擇 store 僅以原草稿 RowVersion CAS 保存明選並回讀，同時拒絕 Channels／Scheduling 組織不一致；它不執行 F9 決定、Contact 綁定或稽核。AddLaneB 3／3、F9 選人矩陣 44／44、Web.Tests Release 2,412／2,412。檔案說明、進度頁及 C# 位元組檢查通過。G1-7 的 DecisionStore、MemberBinding／ProxyRegistration 用途 owner 及原決定同交易仍缺，該包未完成。
+
+## 2026-12-09 11:40 Asia/Taipei (UTC+08:00) 本地續驗與 CR-B-014 診斷更正
+
+目前工作樹 Web.Tests Release 全套 2,412／2,412 通過，G1-7 定向 21／21，文件說明檢查 3,276 檔、0 失敗，進度頁 28／28。CR-B-014 最新更正證據記錄 IncidentId `92ca58186ef34aa69bad2124da2415f8`，事件時間 `2026-12-09T02:34:23.6064584Z`，失敗發生於 `CrmConnectionService.CreateOnPremiseClient`，沒有進入 metadata 讀取；摘要 JSON SHA-256 `E1BD4BCD9EDD9342BD32D35C6C19F6B0312AE34707DE3B05C52035BC07A80FD6`。不得據封存 metadata 宣稱本日結構讀回。G1-7 DecisionStore、Contact 綁定／稽核同交易及兩個用途 owner 仍缺；該包未完成。外部雙模型審查因供應商額度不足未完成。
+## 2026-12-09 12:47 Asia/Taipei (UTC+08:00) 全方案 Release 複驗
+
+完整方案 Release 以 EINVOICE_TEST_DB=EInvoice_LaneB_Test 及核定 filter 重跑，32 份 TRX，16,044／16,044 已執行案例通過、零失敗；42 項由 filter 排除。13 份唯讀輸入清冊 13／13 可讀，具 SHA-256 項相符，EInvoice LocalDB 夾具已清理，MSSQLLocalDB 已停止。TRX／摘要見 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-b-release-rerun-20261209-1230/summary.json，SHA-256 5524A14239DB8EEC31437EE18F5FC56733C75AC1E79D34B04D84AAC48FECC203。外部雙模型審查因供應商額度不足未完成，仍未完成審查，不得標為通過。工作包仍有權威資料 owner／F4 接線缺項，第一輪不結案。
+
+## 2026-12-09 13:09 Asia/Taipei (UTC+08:00) 當前差異 Release 複驗
+
+外部雙模型審查因供應商額度不足未完成，本次僅執行本地驗證。當前工作樹 Web.Tests Release 2,412／2,412、Core.Tests net10.0 與 net48 各 1,069／1,069、文件說明 3,276 檔零失敗、進度頁 28／28 通過。G1-7 的原 F9 決定、Contact 綁定、唯一稽核、草稿終態及宮格意圖原子交易 owner 未交付，MemberBinding／ProxyRegistration 用途 handler 亦未完成，因此兌換入口維持未註冊。G2-1 等其餘包仍依原序續做，測試通過不代表資料層權威或實機完成。未連線 D365／LINE、未部署或發布結構。
+
+## 2026-12-09 13:34 Asia/Taipei (UTC+08:00) 當前差異全方案 Release 守門
+
+以 `GS2_TEST_DB=GS2_LaneB_Test`、`EINVOICE_TEST_DB=EInvoice_LaneB_Test` 及 02 §4 核定 filter 執行全方案 Release。建置成功，零警告、零錯誤；全方案測試 exit 0。Web.Tests 2,412／2,412，Core.Tests net10.0／net48 各 1,069／1,069，Hosting 458／458，Deployment 4,084 通過、42 項依 filter 排除。檔案說明檢查第一次因本次寫入產生的 CRCRLF 回報一項格式問題，已修正換行；TextEncoding 21 檔零問題、ProgressPage 28／28 通過。LocalDB 已停止。G1-7 仍缺原 F9 決定／Contact 綁定／稽核／草稿終態同交易 owner 與用途處理器，兌換入口維持未註冊。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-09 13:38 Asia/Taipei (UTC+08:00) 最終文件與位元組複核
+
+修正 CRCRLF 後重跑檔案說明檢查，3,276 檔、0 失敗。`Test-TextEncoding.ps1 -Scope Changed -Base 8a03f2e9d` 檢查 21 檔、0 問題；`Test-ProgressPage.cjs` 28／28；`git diff --check` 通過。線 B 進度 JS 為 UTF-8 無 BOM、608 個 CRLF、0 個裸 LF，並以進度頁測試確認可解析。G1-7 與其他包狀態未因此改標完成。

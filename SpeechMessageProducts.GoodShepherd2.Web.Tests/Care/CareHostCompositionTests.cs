@@ -1,10 +1,10 @@
 /*
 檔案整體說明
-目的與定位：驗證 G2-3 關懷 F4 工作由 GoodShepherd2 Lane B 組合根依完整依賴條件註冊。
-主要功能與流程：使用記憶體服務替身建立 AddLaneB 的最小 Host 組合，檢查偵測與派送 handler 能解析，
-並在缺少權威偵測來源時確定兩個 F4 handler 都不會被部分註冊。測試不呼叫排程器、Dataverse 或 LINE。
+目的與定位：驗證 G2-3 關懷的 Lane B 組合根只在依賴齊備時解析純 Core 操作與 F4 handler。
+主要功能與流程：使用記憶體服務替身建立 AddLaneB 的最小 Host 組合，檢查偵測、派送、升級及自動結案服務解析，
+並在缺少交易、時鐘或權威來源時確定不部分註冊。測試不呼叫排程器、Dataverse 或 LINE。
 使用邊界與維護：每個測例獨立建立 DI 容器；替身只提供本案解析所需的無狀態契約，不保存請求、租戶資料或背景工作。
-本測試保護 F4 handler 的 AddLaneB 啟用條件及解析契約，不能代表正式資料交易、D365 欄鍵或測試站部署已驗收。
+本測試保護純操作與 F4 handler 的 AddLaneB 啟用條件及解析契約，不代表正式資料交易、F4 持久工作登記、D365 欄鍵或測試站部署已驗收。
 */
 using LineMessagingProcessor.Core.Gateway;
 using Microsoft.AspNetCore.Builder;
@@ -16,16 +16,17 @@ using SpeechMessageProducts.GoodShepherd.Core.CareTasks;
 using SpeechMessageProducts.GoodShepherd.Core.CheckIn;
 using SpeechMessageProducts.GoodShepherd2.Web.Care;
 using SpeechMessageProducts.GoodShepherd2.Web.LaneB;
+using ToolUtilityNameSpace.Dataverse;
 using Xunit;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Care;
 
-/// <summary>固定測試 Host 中驗證關懷偵測及投遞工作有條件地經 AddLaneB 接入 F4。</summary>
+/// <summary>固定測試 Host 中驗證關懷偵測／派送的 F4 handler 與升級／結案 Core 操作各自的註冊條件。</summary>
 public sealed class CareHostCompositionTests
 {
     private static readonly Guid OrganizationId = Guid.Parse("ec4d281b-bbe7-f111-8cce-00155d007916");
 
-    /// <summary>權威與 F4/F5 依賴齊備時，AddLaneB 必須註冊且能解析偵測及派送 handler。</summary>
+    /// <summary>權威與傳輸依賴齊備時，AddLaneB 註冊偵測／派送 F4 handler，並解析交易所需的 Core 操作。</summary>
     [Fact]
     public void AddLaneB_ResolvesCareDetectionAndDispatchF4HandlersWhenAuthoritiesExist()
     {
@@ -39,6 +40,8 @@ public sealed class CareHostCompositionTests
         Assert.Contains(handlers, handler => handler is CareDispatchJob);
         Assert.Contains(handlers, handler => handler.Name == CareDetectionHandler.HandlerName);
         Assert.Contains(handlers, handler => handler.Name == CareDispatchJob.HandlerName);
+        Assert.IsType<CareEscalationJob>(scope.ServiceProvider.GetRequiredService<CareEscalationJob>());
+        Assert.IsType<CareAutoCloseHandler>(scope.ServiceProvider.GetRequiredService<CareAutoCloseHandler>());
     }
 
     /// <summary>缺少正式偵測來源時不得只註冊無法工作的 F4 handler，派送 handler 亦維持獨立前置判斷。</summary>
@@ -55,6 +58,63 @@ public sealed class CareHostCompositionTests
         Assert.Contains(handlers, handler => handler is CareDispatchJob);
     }
 
+    /// <summary>缺少 Care 交易或任一必要時鐘時，不註冊無法完成的純 Core 操作服務。</summary>
+    [Theory]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    public void AddLaneB_DoesNotRegisterCareOperationsWithoutTheirRequiredOwners(
+        bool includeTransactions, bool includeUtcClock, bool includeChurchClock)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Services.AddSingleton(new SchedulingOptions("GoodShepherd2", OrganizationId,
+            "Server=unused;Database=Synthetic;Integrated Security=true;Encrypt=true"));
+        builder.Services.AddSingleton(Mock.Of<IJobScheduler>());
+        if (includeUtcClock)
+            builder.Services.AddSingleton(Mock.Of<IClock>());
+        if (includeChurchClock)
+            builder.Services.AddSingleton(Mock.Of<IChurchClock>());
+        if (includeTransactions)
+            builder.Services.AddSingleton(Mock.Of<ICareTaskTransactions>());
+
+        LaneBComposition.AddLaneB(builder);
+        using var provider = BuildServices(builder);
+        using var scope = provider.CreateScope();
+
+        Assert.Equal(includeTransactions && includeUtcClock,
+            scope.ServiceProvider.GetService<CareEscalationJob>() is not null);
+        Assert.Equal(includeTransactions && includeChurchClock,
+            scope.ServiceProvider.GetService<CareAutoCloseHandler>() is not null);
+    }
+
+    /// <summary>唯讀 Care 來源只在 Channels 組織與不可變部署同為核定測試組織時可解析。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AddLaneB_RegistersCareReadSourceOnlyForApprovedTestOrganization(bool approvedOrganization)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Configuration["Channels:OrganizationId"] = approvedOrganization
+            ? OrganizationId.ToString("D") : Guid.NewGuid().ToString("D");
+        builder.Services.AddSingleton(new SchedulingOptions("GoodShepherd2", OrganizationId,
+            "Server=unused;Database=Synthetic;Integrated Security=true;Encrypt=true"));
+        builder.Services.AddSingleton(Mock.Of<IDataverseConnectionManager>());
+        builder.Services.AddSingleton(Mock.Of<IChurchClock>());
+        builder.Services.AddSingleton(Mock.Of<IClock>());
+
+        LaneBComposition.AddLaneB(builder);
+        using var provider = BuildServices(builder);
+        using var scope = provider.CreateScope();
+
+        var source = scope.ServiceProvider.GetService<ICareDetectionSource>();
+        if (approvedOrganization)
+            Assert.IsType<D365CareDetectionSource>(source);
+        else
+            Assert.Null(source);
+        Assert.DoesNotContain(scope.ServiceProvider.GetServices<IScheduledJobHandler>(),
+            handler => handler is CareDetectionHandler);
+    }
+
     /// <summary>建立明確政策設定及核定測試組織，避免 AddLaneB 從執行環境推導關懷門檻。</summary>
     private static WebApplicationBuilder CreateBuilder(bool includeDetectionAuthority)
     {
@@ -66,6 +126,7 @@ public sealed class CareHostCompositionTests
         builder.Services.AddSingleton(new SchedulingOptions("GoodShepherd2", OrganizationId,
             "Server=unused;Database=Synthetic;Integrated Security=true;Encrypt=true"));
         builder.Services.AddSingleton(Mock.Of<IChurchClock>());
+        builder.Services.AddSingleton(Mock.Of<IClock>());
         builder.Services.AddSingleton(Mock.Of<IJobScheduler>());
         builder.Services.AddSingleton(Mock.Of<ICareTaskTransactions>());
         builder.Services.AddSingleton<ICareDispatchAuthority, EmptyDispatchAuthority>();

@@ -1,9 +1,9 @@
 /*
 檔案整體說明
-目的與定位：驗證好牧人 G3-3 管理發布與儀表板沿 F6、F8 權威處理原班表。
+目的與定位：驗證好牧人 G3-3 管理發布與儀表板沿 F6、F8 權威處理原班表，並在首次看板讀取時執行同教會公版職分初始化。
 主要功能與流程：合成發布前後版本、婉拒／接受狀態及暨同名異 ID，並注入未知提交、跨教會、
 撤權、過大／重複 JSON、重複名額與來源故障，確認整批拒絕，沒有替換原作業及部分輸出。
-使用邊界與維護：每案獨立持有 HTTP Context、body stream 與權威快照，取消／測試結束清理。
+使用邊界與維護：每案獨立持有 HTTP Context、body stream、權威快照與一次性種子 store，取消／測試結束清理。
 本機於發布後五秒內同步重讀，不開 D365、LINE 或網路，不代表正式環境五秒驗收。
 */
 using System.Diagnostics;
@@ -50,6 +50,34 @@ public sealed class ServiceAdminTests
         Assert.True(rig.Reads >= 2);
     }
 
+    /// <summary>首次經授權讀看板時，以已驗組織及教會先提交固定公版種子，再查班表快照。</summary>
+    [Fact]
+    public async Task Service_FirstDashboardReadEnsuresDefaultsAfterAuthorizationBeforeScheduleRead()
+    {
+        var rig = new Rig();
+        var store = new DefaultsStore(() => Assert.Equal(0, rig.Reads));
+
+        var result = await rig.ReadAsync(rig.Context(), defaults: store);
+
+        Assert.IsType<ServiceDashboardView>(Assert.IsAssignableFrom<IValueHttpResult>(result).Value);
+        Assert.Equal(1, store.Calls);
+        Assert.Equal(rig.OrganizationId, store.OrganizationId);
+        Assert.Equal(rig.ChurchId, store.ChurchId);
+        Assert.Equal(61, Assert.IsType<ServiceDefaultsSnapshot>(store.Seeds).Roles.Count);
+        Assert.Equal(5, store.Seeds!.Groups.Count);
+        Assert.Equal(1, rig.Reads);
+    }
+
+    /// <summary>Host 缺少職分初始化 owner 時看板不可讀取，避免空白公版被誤認為完整設定。</summary>
+    [Fact]
+    public async Task Service_DashboardRequiresDefaultsStore()
+    {
+        var rig = new Rig();
+
+        Assert.Equal(503, Status(await rig.ReadWithoutDefaultsAsync(rig.Context())));
+        Assert.Equal(0, rig.Reads);
+    }
+
     /// <summary>未知與重送沿同一權威教會及資料版次，已確認的成功只提交一次。</summary>
     [Fact]
     public async Task Service_UnknownAndReplayUseTheOriginalVersionAndOperation()
@@ -81,6 +109,7 @@ public sealed class ServiceAdminTests
     public async Task Service_AuthorityFailureNeverReadsOrPublishes(string fault, int status)
     {
         var rig = new Rig { AuthorityFault = fault };
+        var defaults = new DefaultsStore();
         using var input = rig.OpenRequest(rig.WireVersion(10));
         var read = rig.Context();
         if (fault == "actor")
@@ -90,11 +119,12 @@ public sealed class ServiceAdminTests
         }
 
         Assert.Equal(status, Status(await rig.PublishAsync(input.Context, fault != "owner")));
-        Assert.Equal(status, Status(await rig.ReadAsync(read, fault != "owner")));
+        Assert.Equal(status, Status(await rig.ReadAsync(read, fault != "owner", defaults)));
         Assert.Equal("no-store", input.Context.Response.Headers.CacheControl.ToString());
         Assert.Equal("no-store", read.Response.Headers.CacheControl.ToString());
         Assert.Empty(rig.Commands);
         Assert.Equal(0, rig.Reads);
+        Assert.Equal(0, defaults.Calls);
     }
 
     /// <summary>拒絕前端附加教會、重複屬性、未完整版本及超限 JSON，資料端沒有收到任何發布。</summary>
@@ -182,12 +212,17 @@ public sealed class ServiceAdminTests
     {
         private readonly LiffOptions options = new("222", "111", "synthetic-liff");
         private readonly ServiceAdminScope scope;
+        private readonly DefaultsStore defaults = new();
         private long version = 10;
         private bool published;
         private Guid? operation;
 
         /// <summary>同一測試教會的正式班表 ID。</summary>
         internal Guid ScheduleId { get; } = Guid.NewGuid();
+        /// <summary>由本案正式權威模擬提供的組織識別。</summary>
+        internal Guid OrganizationId => scope.OrganizationId;
+        /// <summary>由本案正式權威模擬提供的教會識別。</summary>
+        internal Guid ChurchId => scope.ChurchId;
         /// <summary>對應的兩個合法同名服事名額。</summary>
         internal ServiceDashboardSourceRow[] Rows { get; }
         /// <summary>權威 API 的測試失敗模式。</summary>
@@ -231,9 +266,15 @@ public sealed class ServiceAdminTests
         /// <summary>呼叫附正式 owner 的真實發布 handler。</summary>
         internal Task<IResult> PublishAsync(HttpContext context, bool owner = true) =>
             ServiceAdminEndpoints.PublishAsync(context, owner ? this : null, scope.OrganizationId, options);
-        /// <summary>呼叫附正式 owner 的真實儀表板 handler。</summary>
-        internal Task<IResult> ReadAsync(HttpContext context, bool owner = true) =>
-            ServiceDashboardEndpoints.ReadAsync(ScheduleId.ToString("D"), context, owner ? this : null, scope.OrganizationId, options);
+        /// <summary>呼叫正式儀表板 handler，可注入本案唯一初始化 owner 驗證首次開啟接點。</summary>
+        internal Task<IResult> ReadAsync(HttpContext context, bool owner = true, IServiceDefaultsStore? defaults = null) =>
+            ServiceDashboardEndpoints.ReadAsync(ScheduleId.ToString("D"), context, owner ? this : null,
+                scope.OrganizationId, options, defaults ?? this.defaults);
+
+        /// <summary>刻意不提供初始化 owner，驗證正式路由的缺件拒絕路徑。</summary>
+        internal Task<IResult> ReadWithoutDefaultsAsync(HttpContext context) =>
+            ServiceDashboardEndpoints.ReadAsync(ScheduleId.ToString("D"), context, this,
+                scope.OrganizationId, options, null);
 
         /// <summary>模擬正式角色讀回及不同隔離邊界。重新授權每次皆依目前 actor 執行。</summary>
         public Task<ServiceAdminScope?> AuthorizeAsync(LiffActor actor, ServiceAdminOperation operationKind, CancellationToken ct)
@@ -286,6 +327,31 @@ public sealed class ServiceAdminTests
             };
             return Task.FromResult<ServiceDashboardSnapshot?>(new(scope, ScheduleId, version,
                 published, SnapshotFault != "truncated", rows));
+        }
+    }
+
+    /// <summary>只接收本案的固定公版種子；不接觸 SDK、F4、資料列或其他教會狀態。</summary>
+    private sealed class DefaultsStore(Action? onEnsure = null) : IServiceDefaultsStore
+    {
+        /// <summary>記錄是否已通過權威讀取後呼叫唯一初始化 owner。</summary>
+        internal int Calls { get; private set; }
+        /// <summary>本次受權的固定組織。</summary>
+        internal Guid OrganizationId { get; private set; }
+        /// <summary>本次受權的固定教會。</summary>
+        internal Guid ChurchId { get; private set; }
+        /// <summary>已由 ServiceRoleDefaults 驗證完成的不可變種子。</summary>
+        internal ServiceDefaultsSnapshot? Seeds { get; private set; }
+
+        /// <summary>拒絕取消後續工作，保存純值供決定性斷言。</summary>
+        public Task EnsureAsync(Guid organizationId, Guid churchId, ServiceDefaultsSnapshot seeds, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            onEnsure?.Invoke();
+            Calls++;
+            OrganizationId = organizationId;
+            ChurchId = churchId;
+            Seeds = seeds;
+            return Task.CompletedTask;
         }
     }
 }

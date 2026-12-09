@@ -2,7 +2,7 @@
  * 檔案整體說明
  * 目的與定位：為 M4 步驟 5、6、9 共享同一套有限排班資料、權威讀取、原事件及派送回執。
  * 主要功能與流程：從產品公版資產映射本次職分與互斥群組，按產品 Core 的原狀態提交名額、
- * 原事件及唯一待派送。用同一正式班表內容供 Dashboard、催覆來源、D-3 與 D-1。
+ * 原事件及唯一待派送。Dashboard 首讀時驗證同教會公版 defaults 初始化，再共用正式班表內容供催覆來源、D-3 與 D-1。
  * 使用邊界與維護：單案例以序列方式使用此 owner；沒有處理器、遠端連線、背景工作或共享快取。
  * 合成持久及傳輸保留原鍵，手動排空待派送並留下歷史回執。權限固定在合成甲管理員及同輪當前人員，
  * 另一教會帶同一識別仍無權。此架構只供測試，正式 F4、F5、D365 權限與原子性須實機讀回。
@@ -19,7 +19,7 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Service;
 
 /// <summary>單一案例擁有的伺服器權威形狀。只保存本回合有限的班表及通知純值。</summary>
 internal sealed class M4ServiceRosterFixture : IClock, IServiceSlotStore, IServiceNotificationOwner,
-    IServiceAdministrationAuthority
+    IServiceAdministrationAuthority, IServiceDefaultsStore
 {
     private readonly Guid channel = Guid.NewGuid();
     private readonly DateTimeOffset serviceAt;
@@ -230,7 +230,8 @@ internal sealed class M4ServiceRosterFixture : IClock, IServiceSlotStore, IServi
     {
         var context = new DefaultHttpContext { RequestAborted = ct };
         context.Items[LiffAuthenticationFilter.ActorItemKey] = new LiffActor(actor.ContactId, actor.ChurchId, []);
-        return ServiceDashboardEndpoints.ReadAsync(ScheduleId.ToString("D"), context, this, Scope.OrganizationId, liff);
+        return ServiceDashboardEndpoints.ReadAsync(ScheduleId.ToString("D"), context, this,
+            Scope.OrganizationId, liff, this);
     }
 
     /// <summary>只允許本輪已驗的合成管理員，不因 Contact ID 文字相同而放行別的教會。</summary>
@@ -252,6 +253,19 @@ internal sealed class M4ServiceRosterFixture : IClock, IServiceSlotStore, IServi
         var rows = model.Rows.Select(row => new ServiceDashboardSourceRow(scope, scheduleId, row.SlotId, row.RoleId,
             row.RoleName, row.State, slots[row.SlotId].RowVersion)).ToArray();
         return Task.FromResult<ServiceDashboardSnapshot?>(new(scope, scheduleId, model.SourceVersion, model.Published, true, rows));
+    }
+
+    /// <summary>模擬看板首讀的冪等初始化 store，只接受固定本輪教會與完整產品公版種子。</summary>
+    public Task EnsureAsync(Guid organizationId, Guid churchId, ServiceDefaultsSnapshot seeds, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        Assert.Equal(Scope.OrganizationId, organizationId);
+        Assert.Equal(Scope.ChurchId, churchId);
+        Assert.Equal(61, seeds.Roles.Count);
+        Assert.Equal(5, seeds.Groups.Count);
+        var roleCodes = roles.Keys.Order(StringComparer.Ordinal).ToArray();
+        Assert.Equal(roleCodes, seeds.Roles.Select(role => role.Code).Order(StringComparer.Ordinal).ToArray());
+        return Task.CompletedTask;
     }
 
     /// <summary>本案例以產品 Core 開啟邀請，保留 Web 發布的正式驗收範圍。</summary>

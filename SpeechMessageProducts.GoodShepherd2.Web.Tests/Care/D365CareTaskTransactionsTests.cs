@@ -1,0 +1,311 @@
+/*
+檔案整體說明
+目的與定位：驗證 G2-3 D365 CareTask transaction adapter 對已發布 schema 與未核定權威缺件的拒絕契約。
+主要功能與流程：以合成 WhoAmI、new_caretask／new_carelog metadata 與 CR-B-012 暫定操作鍵建立兩種 schema，
+再呼叫四個 ICareTaskTransactions 操作。故障注入包含非 Active 原操作鍵、WhoAmI 組織錯誤及只有暫定候選欄鍵；
+決定性斷言為缺件例外含具名原因、metadata-only gate 先於資料列操作，且 Retrieve、RetrieveMultiple、Create、
+Update 與 ExecuteTransaction 一律為零。測試 owner 管理每個 Moq 服務與 lease，並驗證 lease 每次歸還。
+使用邊界與維護：所有依賴都在程序內，不連線 D365、SQL 或 LINE。成功讀到候選 metadata 不等於欄鍵已發布；
+此測試不宣稱寫入、CAS、未知結果讀回、F4 投遞或正式權限已驗收。
+*/
+using Microsoft.Crm.Sdk.Messages;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
+using SpeechMessage.Scheduling;
+using SpeechMessageProducts.GoodShepherd.Core.CareTasks;
+using SpeechMessageProducts.GoodShepherd.Core.CheckIn;
+using SpeechMessageProducts.GoodShepherd2.Web.Care;
+using ToolUtilityNameSpace.Dataverse;
+using Xunit;
+
+namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Care;
+
+/// <summary>以合成 SDK 保護 Care 交易不得在 schema 或權威契約未完整時讀寫資料列。</summary>
+public sealed class D365CareTaskTransactionsTests
+{
+    private static readonly Guid Organization = D365CareSchemaCapability.GoodsShepherd20Organization;
+    private static readonly Guid Church = Guid.Parse("b25ff30f-58bb-4d40-a92d-4537a84a8493");
+    private static readonly Guid Contact = Guid.Parse("c1435d46-32d9-41e6-a8b2-135796442925");
+    private static readonly Guid Group = Guid.Parse("021d56b6-030b-47e0-af80-0cc5f196cc9f");
+    private static readonly Guid Leader = Guid.Parse("014ac4a1-e522-4784-89bb-41b01720daeb");
+    private static readonly DateTime TriggerWeek = new(2026, 12, 6, 0, 0, 0, DateTimeKind.Unspecified);
+    private static readonly DateTimeOffset Now = new(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
+
+    /// <summary>舊 phase 10 metadata 缺 CR-B-012 原操作鍵時，先讀兩表 published metadata 後拒絕且不做資料列 I/O。</summary>
+    [Fact]
+    public async Task Phase10Metadata_MissingOperationKey_RefusesBeforeAnyDataRowIo()
+    {
+        var fixture = new Fixture(includeOperationKey: false);
+
+        var error = await Assert.ThrowsAsync<D365CareTaskTransactionsUnavailableException>(
+            () => fixture.Adapter.CreateAsync(CreateCommand(), default));
+
+        Assert.Contains("new_carelog.new_operationid", string.Join(" ", error.Blockers), StringComparison.Ordinal);
+        fixture.AssertMetadataOnlyAndReleased(1);
+    }
+
+    /// <summary>暫定原操作欄及 Active 鍵齊備仍須逐項拒絕四個寫入，因正式小組、角色與 F4 原子接點尚未定義。</summary>
+    [Theory]
+    [InlineData("create")]
+    [InlineData("result")]
+    [InlineData("escalate")]
+    [InlineData("autoclose")]
+    public async Task TemporaryOperationKey_StillFailsClosedBeforeRows(string operation)
+    {
+        var fixture = new Fixture(includeOperationKey: true);
+
+        var error = await Assert.ThrowsAsync<D365CareTaskTransactionsUnavailableException>(() => operation switch
+        {
+            "create" => fixture.Adapter.CreateAsync(CreateCommand(), default),
+            "result" => fixture.Adapter.RecordResultAsync(ResultCommand(), default),
+            "escalate" => fixture.Adapter.EscalateAsync(EscalationCommand(), default),
+            "autoclose" => fixture.Adapter.AutoCloseAsync(AutoCloseCommand(), default),
+            _ => throw new InvalidOperationException("Unknown test operation.")
+        });
+
+        Assert.Equal(operation switch
+        {
+            "create" => nameof(ICareTaskTransactions.CreateAsync),
+            "result" => nameof(ICareTaskTransactions.RecordResultAsync),
+            "escalate" => nameof(ICareTaskTransactions.EscalateAsync),
+            _ => nameof(ICareTaskTransactions.AutoCloseAsync)
+        }, error.Operation);
+        Assert.Contains("new_caretask 未有已核定且穩定保存原任務小組的欄位",
+            string.Join(" ", error.Blockers), StringComparison.Ordinal);
+        if (operation is "create" or "escalate")
+            Assert.Contains("同交易 outbox", string.Join(" ", error.Blockers), StringComparison.Ordinal);
+        if (operation == "autoclose")
+            Assert.Contains("OccurredAt", string.Join(" ", error.Blockers), StringComparison.Ordinal);
+        fixture.AssertMetadataOnlyAndReleased(1);
+    }
+
+    /// <summary>未完成索引仍是 schema blocker；讀取中繼資料不會執行 Retrieve／Create／Update 或原子交易。</summary>
+    [Fact]
+    public async Task TemporaryOperationKeyWithoutActiveIndex_RefusesBeforeAnyDataRowIo()
+    {
+        var fixture = new Fixture(includeOperationKey: true, operationKeyActive: false);
+
+        var error = await Assert.ThrowsAsync<D365CareTaskTransactionsUnavailableException>(
+            () => fixture.Adapter.RecordResultAsync(ResultCommand(), default));
+
+        Assert.Contains("new_ak_carelog_operation", string.Join(" ", error.Blockers), StringComparison.Ordinal);
+        fixture.AssertMetadataOnlyAndReleased(1);
+    }
+
+    /// <summary>WhoAmI 回傳異組織時，拒絕在任何 Care metadata 或資料列查詢前停止。</summary>
+    [Fact]
+    public async Task WrongWhoAmIOrganization_StopsBeforeMetadataOrDataRows()
+    {
+        var fixture = new Fixture(includeOperationKey: true, wrongOrganization: true);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => fixture.Adapter.AutoCloseAsync(AutoCloseCommand(), default));
+
+        Assert.Equal(0, fixture.MetadataReads);
+        Assert.Equal(0, fixture.DataRowReads);
+        Assert.Equal(0, fixture.Writes);
+        Assert.Equal(1, fixture.LeaseDisposals);
+        Assert.Equal(1, fixture.LeaseFaults);
+    }
+
+    /// <summary>adapter 建立時即拒絕非 goodshepherd20 部署，不能等到查詢時才切換組織。</summary>
+    [Fact]
+    public void WrongDeploymentOrganization_RejectsAdapterConstruction()
+    {
+        var manager = Mock.Of<IDataverseConnectionManager>();
+        var deployment = new SchedulingOptions("GoodShepherd2", Guid.NewGuid(),
+            "Server=unused;Database=Synthetic;Integrated Security=true;Encrypt=true");
+
+        Assert.Throws<InvalidOperationException>(() => new D365CareTaskTransactions(manager, deployment));
+    }
+
+    /// <summary>建立含正式已發布欄型及 CR-B-012 候選鍵的有效純值建立命令。</summary>
+    private static CareTaskCreate CreateCommand()
+    {
+        var scope = new AttendanceScope(Organization, Church);
+        var key = new CareTaskKey(scope, Contact, CareTaskReason.ConsecutiveAbsences, TriggerWeek);
+        var recipient = new CareWorker(scope, Group, Leader, CareWorkerRole.GroupLeader);
+        var delivery = new CareDeliveryIntent(Guid.NewGuid(), key.GetTaskId(), CareEscalationLevel.Group, recipient);
+        return new CareTaskCreate(key, Now, Now.AddDays(7), delivery);
+    }
+
+    /// <summary>建立一筆版次及執行者均自洽的結果命令，避免測試只覆蓋輸入格式錯誤。</summary>
+    private static CareResultWrite ResultCommand()
+    {
+        var task = ExpectedTask();
+        return new CareResultWrite(task, new CareWorker(task.Key.Scope, Group, Leader, CareWorkerRole.GroupLeader),
+            Guid.Parse("8dd3bb79-0250-4120-90c0-650d81362868"), CareResultCode.Contacted, false, Now);
+    }
+
+    /// <summary>建立同一任務向區長升級的純值指令。</summary>
+    private static CareEscalationWrite EscalationCommand()
+    {
+        var task = ExpectedTask();
+        var recipient = new CareWorker(task.Key.Scope, Group, Guid.Parse("a0d7f9b0-a5f5-4ef6-a966-c89506e45dc5"), CareWorkerRole.AreaLeader);
+        var delivery = new CareDeliveryIntent(Guid.NewGuid(), task.Id, CareEscalationLevel.Area, recipient);
+        return new CareEscalationWrite(task, Now, Now.AddDays(7), delivery);
+    }
+
+    /// <summary>建立一筆同 Contact 同教會的正式出席投影；實際 occurrence 仍須由交易端重讀。</summary>
+    private static CareAutoCloseWrite AutoCloseCommand()
+    {
+        var task = ExpectedTask();
+        var record = new AttendanceRecord(Guid.Parse("739939f0-c64d-46c6-8e2c-7967a930fb9f"), task.Key.Scope,
+            Contact, null, AttendanceMeeting.Sunday, TriggerWeek, Now);
+        return new CareAutoCloseWrite(task, new CareConfirmedAttendance(record, Now.AddMinutes(-5)));
+    }
+
+    /// <summary>提供 Core 驗證可接受的固定任務版次與期限。</summary>
+    private static CareTaskSnapshot ExpectedTask()
+    {
+        var key = new CareTaskKey(new AttendanceScope(Organization, Church), Contact,
+            CareTaskReason.ConsecutiveAbsences, TriggerWeek);
+        return new CareTaskSnapshot(key.GetTaskId(), key, Group, Leader, CareTaskStatus.Pending,
+            CareEscalationLevel.Group, Now.AddDays(-1), Now.AddDays(6), 7);
+    }
+
+    /// <summary>測試 fixture 私有擁有合成 SDK 和單次 lease，未知讀寫一律計數並拒絕。</summary>
+    private sealed class Fixture
+    {
+        private readonly Mock<IOrganizationService> service = new(MockBehavior.Strict);
+
+        internal Fixture(bool includeOperationKey, bool operationKeyActive = true, bool wrongOrganization = false)
+        {
+            var task = CreateTaskMetadata();
+            var log = CreateCareLogMetadata(includeOperationKey, operationKeyActive);
+            var lease = new Mock<IClientLease>(MockBehavior.Strict);
+            lease.SetupGet(value => value.Service).Returns(service.Object);
+            lease.Setup(value => value.MarkFaulted()).Callback(() => LeaseFaults++);
+            lease.Setup(value => value.Dispose()).Callback(() => LeaseDisposals++);
+            var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+            manager.Setup(value => value.Acquire(It.IsAny<CancellationToken>())).Returns(lease.Object);
+
+            service.Setup(value => value.Execute(It.IsAny<OrganizationRequest>())).Returns<OrganizationRequest>(request =>
+            {
+                if (request is WhoAmIRequest)
+                {
+                    var identity = new WhoAmIResponse();
+                    identity.Results["OrganizationId"] = wrongOrganization ? Guid.NewGuid() : Organization;
+                    identity.Results["UserId"] = Guid.NewGuid();
+                    identity.Results["BusinessUnitId"] = Guid.NewGuid();
+                    return identity;
+                }
+
+                if (request is RetrieveEntityRequest read)
+                {
+                    MetadataReads++;
+                    Assert.False(read.RetrieveAsIfPublished);
+                    var response = new RetrieveEntityResponse();
+                    response.Results["EntityMetadata"] = read.LogicalName switch
+                    {
+                        "new_caretask" => task,
+                        "new_carelog" => log,
+                        _ => throw new InvalidOperationException("Unexpected entity metadata request.")
+                    };
+                    return response;
+                }
+
+                Writes++;
+                throw new InvalidOperationException("Schema gate tests forbid all D365 writes.");
+            });
+            service.Setup(value => value.Retrieve(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<ColumnSet>()))
+                .Returns<string, Guid, ColumnSet>((_, _, _) => { DataRowReads++; throw new InvalidOperationException("Data-row Retrieve is forbidden."); });
+            service.Setup(value => value.RetrieveMultiple(It.IsAny<QueryBase>()))
+                .Returns<QueryBase>(_ => { DataRowReads++; throw new InvalidOperationException("Data-row RetrieveMultiple is forbidden."); });
+
+            Adapter = new D365CareTaskTransactions(manager.Object,
+                new SchedulingOptions("GoodShepherd2", Organization,
+                    "Server=unused;Database=Synthetic;Integrated Security=true;Encrypt=true"));
+        }
+
+        internal D365CareTaskTransactions Adapter { get; }
+        internal int MetadataReads { get; private set; }
+        internal int DataRowReads { get; private set; }
+        internal int Writes { get; private set; }
+        internal int LeaseDisposals { get; private set; }
+        internal int LeaseFaults { get; private set; }
+
+        /// <summary>嚴格斷言兩表 metadata 恰讀一次，所有資料列 I/O 為零，且借用 lease 已釋放。</summary>
+        internal void AssertMetadataOnlyAndReleased(int leaseCount)
+        {
+            Assert.Equal(2 * leaseCount, MetadataReads);
+            Assert.Equal(0, DataRowReads);
+            Assert.Equal(0, Writes);
+            Assert.Equal(leaseCount, LeaseDisposals);
+            Assert.Equal(0, LeaseFaults);
+        }
+
+        /// <summary>合成 G5-0 任務欄位、正式主鍵、versionnumber、樂觀並行及目前 Active 去重鍵。</summary>
+        private static EntityMetadata CreateTaskMetadata()
+        {
+            var metadata = new EntityMetadata { LogicalName = "new_caretask" };
+            Set(metadata, nameof(EntityMetadata.PrimaryIdAttribute), "new_caretaskid");
+            Set(metadata, nameof(EntityMetadata.IsOptimisticConcurrencyEnabled), true);
+            Set(metadata, nameof(EntityMetadata.Attributes), new AttributeMetadata[]
+            {
+                new UniqueIdentifierAttributeMetadata { LogicalName = "new_caretaskid" },
+                new BigIntAttributeMetadata { LogicalName = "versionnumber" },
+                new StringAttributeMetadata { LogicalName = "new_name", MaxLength = 100 },
+                new LookupAttributeMetadata { LogicalName = "new_tenantid" },
+                new LookupAttributeMetadata { LogicalName = "new_contactid" },
+                new PicklistAttributeMetadata { LogicalName = "new_reason" },
+                new StringAttributeMetadata { LogicalName = "new_triggerweek", MaxLength = 8 },
+                new LookupAttributeMetadata { LogicalName = "new_assigneecontactid" },
+                new DateTimeAttributeMetadata { LogicalName = "new_dueon" },
+                new PicklistAttributeMetadata { LogicalName = "new_taskstatus" },
+                new PicklistAttributeMetadata { LogicalName = "new_resultcode" },
+                new IntegerAttributeMetadata { LogicalName = "new_escalationlevel" }
+            });
+            Set(metadata, nameof(EntityMetadata.Keys), new[]
+            {
+                Key("new_ak_caretask", "new_tenantid", "new_contactid", "new_reason", "new_triggerweek")
+            });
+            return metadata;
+        }
+
+        /// <summary>合成現有 CareLog 欄位及 CR-B-012 暫定原操作欄／Active key。</summary>
+        private static EntityMetadata CreateCareLogMetadata(bool includeOperationKey, bool operationKeyActive)
+        {
+            var metadata = new EntityMetadata { LogicalName = "new_carelog" };
+            Set(metadata, nameof(EntityMetadata.PrimaryIdAttribute), "new_carelogid");
+            Set(metadata, nameof(EntityMetadata.IsOptimisticConcurrencyEnabled), true);
+            var fields = new AttributeMetadata[]
+            {
+                new UniqueIdentifierAttributeMetadata { LogicalName = "new_carelogid" },
+                new BigIntAttributeMetadata { LogicalName = "versionnumber" },
+                new StringAttributeMetadata { LogicalName = "new_name", MaxLength = 100 },
+                new LookupAttributeMetadata { LogicalName = "new_tenantid" },
+                new LookupAttributeMetadata { LogicalName = "new_caretaskid" },
+                new LookupAttributeMetadata { LogicalName = "new_actorcontactid" },
+                new DateTimeAttributeMetadata { LogicalName = "new_loggedon" },
+                new PicklistAttributeMetadata { LogicalName = "new_resultcode" }
+            };
+            if (includeOperationKey)
+                fields = fields.Append(new StringAttributeMetadata { LogicalName = "new_operationid", MaxLength = 36 }).ToArray();
+            Set(metadata, nameof(EntityMetadata.Attributes), fields);
+            if (includeOperationKey)
+            {
+                var key = Key("new_ak_carelog_operation", "new_tenantid", "new_operationid");
+                if (!operationKeyActive)
+                    Set(key, nameof(EntityKeyMetadata.EntityKeyIndexStatus), EntityKeyIndexStatus.InProgress);
+                Set(metadata, nameof(EntityMetadata.Keys), new[] { key });
+            }
+            return metadata;
+        }
+
+        /// <summary>建立唯一鍵候選，並用私有 SDK setter 模擬平台回讀的索引生命週期。</summary>
+        private static EntityKeyMetadata Key(string logicalName, params string[] attributes)
+        {
+            var key = new EntityKeyMetadata { LogicalName = logicalName, KeyAttributes = attributes };
+            Set(key, nameof(EntityKeyMetadata.EntityKeyIndexStatus), EntityKeyIndexStatus.Active);
+            return key;
+        }
+
+        /// <summary>以反射設定 SDK metadata 唯讀屬性，不依賴外部 Dataverse 連線或測試環境寫入。</summary>
+        private static void Set(object target, string propertyName, object value) =>
+            target.GetType().GetProperty(propertyName)!.SetValue(target, value);
+    }
+}

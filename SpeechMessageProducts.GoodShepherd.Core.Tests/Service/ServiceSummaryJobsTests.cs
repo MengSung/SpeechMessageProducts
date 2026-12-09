@@ -59,6 +59,22 @@ public sealed class ServiceSummaryJobsTests
             ServiceNoticeKind.AcceptedRoster, LocalSendTime, new ChurchClock(), default));
     }
 
+    /// <summary>已接受者名稱超長或含控制字元時，在建立通知投影前拒絕整份名單。</summary>
+    [Theory]
+    [InlineData("long")]
+    [InlineData("control")]
+    public void Service_SummaryRejectsUnboundedOrUnsafeAcceptedNames(string fault)
+    {
+        var f = new Fixture();
+        var name = fault == "long" ? new string('名', 101) : "合成\n會友";
+        var rows = f.Rows.ToArray();
+        rows[0] = rows[0] with { AcceptedName = name };
+
+        Assert.Throws<InvalidOperationException>(() => ServiceSummaryJobs.Plan(f.Schedule with { Rows = rows },
+            new ServiceSummaryAudience(f.Admin, false, true), ServiceNoticeKind.AdminSummary,
+            LocalSendTime, new ChurchClock(), default));
+    }
+
     /// <summary>來源跨組織、教會、班表，缺漏或重複正式名額時，整批拒絕。</summary>
     [Theory]
     [InlineData("church")]

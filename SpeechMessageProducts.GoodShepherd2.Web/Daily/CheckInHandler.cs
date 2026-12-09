@@ -53,14 +53,20 @@ internal sealed record CheckInVerseReply(Guid Id, string Reference, string Text)
     public override string ToString() => nameof(CheckInVerseReply);
 }
 
-/// <summary>按同一 webhook 衍生作業鍵取得或恢復經文；資料 owner 須原子保存選擇並在重送時交還原經文。</summary>
+/// <summary>按已驗 scope、原 Channel 與 webhook 衍生作業鍵取得或恢復經文。</summary>
 internal interface ICheckInVerseReplySource
 {
     /// <summary>
-    /// 只接受伺服器已驗範圍及穩定原作業鍵。實作者以正式經文 ID 呼叫 VersePicker，排除本人最近十節，
-    /// 以原鍵重送回原選擇；有效候選皆已用盡時回 null，簽到結果仍可回覆。
+    /// 只接受伺服器已驗範圍、原 Channel 及穩定作業鍵。實作者以正式經文 ID 呼叫 VersePicker，排除
+    /// 本人最近十節，並以教會、Channel、Contact 與原鍵核對事件收據。新的歷史 CAS／Create 與收據 Create
+    /// 必須原子提交；結果未知時先讀回原收據。有效候選皆已用盡時回 null，簽到結果仍可回覆。
     /// </summary>
-    Task<CheckInVerseReply?> GetOrCreateAsync(AttendanceScope scope, Guid contactId, Guid operationId,
+    /// <param name="scope">事件通過權威驗證的組織與教會。</param>
+    /// <param name="channelId">LINE webhook 原 Channel，不由衍生操作鍵反推。</param>
+    /// <param name="contactId">事件當次已驗證的資料庫 Contact ID。</param>
+    /// <param name="operationId">由伺服器依原事件建立且重送穩定的操作鍵。</param>
+    /// <param name="cancellationToken">呼叫端取消訊號；同步 SDK 必須返回及歸還租約後才可傳遞。</param>
+    Task<CheckInVerseReply?> GetOrCreateAsync(AttendanceScope scope, string channelId, Guid contactId, Guid operationId,
         CancellationToken cancellationToken);
 }
 
@@ -140,9 +146,9 @@ internal sealed class CheckInHandler(ICheckInEventAuthority authority, CheckInSe
         CheckInVerseReply? verse = null;
         if (verses is not null && reply is (CheckInReply.Recorded or CheckInReply.AlreadyRecorded))
         {
-            var operation = DeterministicGuid.Create("Gs2.CheckIn.VerseReply.v1", member.Scope.OrganizationId,
-                member.Scope.ChurchId, member.ContactId, envelope.ChannelId, envelope.WebhookEventId);
-            verse = await verses.GetOrCreateAsync(member.Scope, member.ContactId, operation, cancellationToken)
+            var operation = VerseReplyPersistenceProtocol.CreateOperationId(member.Scope.OrganizationId,
+                envelope.ChannelId, envelope.WebhookEventId);
+            verse = await verses.GetOrCreateAsync(member.Scope, envelope.ChannelId, member.ContactId, operation, cancellationToken)
                 .ConfigureAwait(false);
         }
 

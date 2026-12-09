@@ -6,6 +6,8 @@
 同一來源重複 ID、跨教會、不完整或超限均整批拒絕。
 使用邊界與維護：沒有管理員共享名單、分散式快取、外連、背景計時或自動重讀；逐次 HTTP 皆 no-store。
 本次 F6 資料與短期查詢資料只存活於本次 handler，持久來源擁有連線、取消及排空。
+首次開啟管理看板時，Host 必須提供 IServiceDefaultsStore，先以同次 F6／F8 驗證的固定教會執行冪等公版職分初始化，
+完成後才讀正式班表；缺 owner 回 503，資料層須在提交時重驗授權與教會，初始化故障不會回退為空預設或略過。
 離線五秒以本機發布後讀回驗證，正式測試站延遲與手機另外驗收。
 */
 using System.Globalization;
@@ -72,26 +74,28 @@ internal static class ServiceDashboardEndpoints
 {
     private const int MaximumRows = 200;
 
-    /// <summary>掛載正式班表查詢路由。與發布入口同一 F6 filter 及 no-store。</summary>
+    /// <summary>掛載正式班表查詢路由。缺少管理 authority 或公版初始化 store 時由 handler 回 503。</summary>
     internal static void MapEndpoints(IEndpointRouteBuilder endpoints)
     {
         ServiceAdminEndpoints.MapAuthenticatedGroup(endpoints).MapGet("/{scheduleId}/dashboard",
             (string scheduleId, HttpContext context) => ReadAsync(scheduleId, context,
                 context.RequestServices.GetService<IServiceAdministrationAuthority>(),
                 context.RequestServices.GetService<SchedulingOptions>()?.OrganizationId ?? Guid.Empty,
-                context.RequestServices.GetService<LiffOptions>()));
+                context.RequestServices.GetService<LiffOptions>(),
+                context.RequestServices.GetService<IServiceDefaultsStore>()));
     }
 
     /// <summary>僅在役管理權能讀，與目前正式班表同範圍時才回完整結果。</summary>
     internal static async Task<IResult> ReadAsync(string schedule, HttpContext context,
-        IServiceAdministrationAuthority? authority, Guid organizationId, LiffOptions? options)
+        IServiceAdministrationAuthority? authority, Guid organizationId, LiffOptions? options,
+        IServiceDefaultsStore? defaults = null)
     {
         context.Response.Headers.CacheControl = "no-store";
         var ct = context.RequestAborted;
         ct.ThrowIfCancellationRequested();
         if (context.Items[LiffAuthenticationFilter.ActorItemKey] is not LiffActor actor)
             return Results.StatusCode(StatusCodes.Status403Forbidden);
-        if (authority is null || organizationId == Guid.Empty || options is not { IsConfigured: true })
+        if (authority is null || defaults is null || organizationId == Guid.Empty || options is not { IsConfigured: true })
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
         if (context.Request.QueryString.HasValue || schedule.Length != 36 ||
             !Guid.TryParseExact(schedule, "D", out var scheduleId) || scheduleId == Guid.Empty)
@@ -100,6 +104,9 @@ internal static class ServiceDashboardEndpoints
         var scope = await ServiceAdminEndpoints.ReadScopeAsync(authority, actor, organizationId, options,
             ServiceAdminOperation.ReadDashboard, ct).ConfigureAwait(false);
         if (scope is not { } confirmed) return Results.StatusCode(StatusCodes.Status403Forbidden);
+
+        await ServiceRoleDefaults.EnsureAsync(confirmed.OrganizationId, confirmed.ChurchId, defaults, ct)
+            .ConfigureAwait(false);
 
         var source = await authority.ReadDashboardAsync(confirmed, scheduleId, MaximumRows, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
