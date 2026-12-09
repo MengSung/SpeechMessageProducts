@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "G1-7 仍是第一個未完成包。先在不改共用 Core 的前提下完成可行的產品層決定交易與邀請用途接線候選，缺欄位依 05 §7 提暫定變更單；正式 InviteRedeemTextHandler 只有在三種用途 owner 與同交易決定 owner 可解析時才啟用。其後依序完成 G1-6、G2-1、G2-3、G2-4、G3-1、G3-3、G4-5、G5-4。2026-12-09 23:12 Asia/Taipei (UTC+08:00) 已完成全方案 Release 建置及測試，16,072 通過、42 排除、0 失敗。外部雙模型審查因供應商額度不足未完成。",
+  "nextAction": "G1-7 仍首個未完成項：正式 F9 決定、Contact 綁定、草稿終態、唯一稽核及原 F4 意圖的同交易 owner 尚待線 C 權威接點，維持 fail closed。G1-6 AdminHandoverEndpoints 已重驗 5/5。G2-1 週列、種子與 VerseReply 離線協議已有回執；線 C 最新 CR-B-011 明確未核准 schema、D365 DI 或 LiveGS2，故 VerseReply source 維持未註冊。接著續做不依賴該核准的 G2-1／G2-3／G2-4／G3-1／G3-3／G4-5／G5-4 候選與組合測試。外部雙模型審查因額度不足未完成。",
   "createdAt": "2026-12-04T01:39:09+08:00",
   "branch": "gs2/lane-b",
   "trellisTask": ".trellis/tasks/12-04-12-04-gs2-g1-lane-b",
