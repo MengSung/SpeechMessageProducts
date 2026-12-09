@@ -16,7 +16,7 @@ window.GS2_PROGRESS.B = {
 
   lane: 'B',
 
-  lastUpdated: '2026-12-09T17:59:00+08:00',
+  lastUpdated: '2026-12-09T19:58:00+08:00',
 
   packages: {
 
@@ -30,7 +30,7 @@ window.GS2_PROGRESS.B = {
 
     'G2-1': { status: '進行中', started: '補記 2026-12-06 16:51 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '', commit: '066dc44a8', pending: '2026-12-06 18:51 Asia/Taipei (UTC+08:00)｜21581579f 串行 Release 全方案 32 組 14414 項通過，零失敗、零略過，含 Gs2Sql、EiSql 與兩個原匯出讀鎖案例。D365 等待正式提交及現場讀回，線 B 只做離線與既有測試結構證據核對。 CR-B-006 正式原週列同交易、代禱跨週十分鐘去重、正式教會經文來源與種子匯入、T01 及手機、外審見 R2-B-020～022。 2026-12-09 12:47 Asia/Taipei (UTC+08:00)｜在 EInvoice_LaneB_Test 與 13 份唯讀輸入證據核對下，完整 Release 32 TRX、16,044／16,044 已執行案例通過、零失敗；42 項依 filter 排除。經文種子 LiveGS2 500／500 已於 11:50 讀回。本次未重跑 LiveGS2。CR-B-014 新鮮 metadata／F6 fencing 與同週、代禱交易仍待。 2026-12-09 17:52 Asia/Taipei (UTC+08:00)｜代登候選安全接線修正已提交 4ce6654d0。Host 缺同交易授權 writer 時不註冊代登服務，composition 定向 3／3；合成 writer 測試僅證條件解析，未證實際權威 writer。G2-1 仍進行中。 2026-12-09 19:01 Asia/Taipei (UTC+08:00)｜G2-1 出席週列完整讀取 adapter 已提交 272a6a083。AddLaneB 讓 IAttendanceQuery／IAttendanceWriter 共用 scoped store；合成 SDK 定向 42／42，Web.Tests Release 2,425／2,425，TRX SHA-256 8B8581E5DBBFE5B743EF03763636AC848AB71C8F5211B5DC6EA0BD83DB4F3B9E。文件說明 3,278 檔、ProgressPage 28／28、C# UTF-8／CRLF 與差異格式檢查通過。未連 D365／LINE，G2-1 仍待原子交易、F12 清冊與其餘來源接線；G1-7 仍是第一個未完成包。外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G2-1-主日與小組出席.md' },
 
-    'G2-3': { status: '進行中', started: '2026-12-06 17:39 Asia/Taipei (UTC+08:00)', finished: '', commit: '066dc44a8', pending: '2026-12-08 20:00 Asia/Taipei (UTC+08:00)｜Core CareTasks net10.0／net48 各 55/55；Web Care schema capability 8/8。依【暫定】CR-B-012 gate 驗 new_carelog.new_operationid String(36) 及 new_ak_carelog_operation(new_tenantid,new_operationid) Active key；候選齊備時只允許 capability、仍零資料列寫入。已通知線 C 核對原事件來源、Owner／Audit、欄鍵及 Active 讀回。正式 Care writer/F4 尚未接線，R2-B-023～025 實機／暫定／外審待補。 2026-12-09 19:13 Asia/Taipei (UTC+08:00)｜G2-3 新增 CR-B-015【暫定】交線 C 唯讀核對建案時原小組／牧養節點欄位及 CareTask／CareLog 同交易 F4 durable outbox owner。缺少原範圍及投遞權威時 D365 writer 與 F4 escalation／auto-close 保持 fail closed；未建立 plan、未寫 D365 結構或資料。外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G2-3-關懷預警.md' },
+    'G2-3': { status: '進行中', started: '2026-12-06 17:39 Asia/Taipei (UTC+08:00)', finished: '', commit: '066dc44a8', pending: '2026-12-08 20:00 Asia/Taipei (UTC+08:00)｜Core CareTasks net10.0／net48 各 55/55；Web Care schema capability 8/8。依【暫定】CR-B-012 gate 驗 new_carelog.new_operationid String(36) 及 new_ak_carelog_operation(new_tenantid,new_operationid) Active key；候選齊備時只允許 capability、仍零資料列寫入。已通知線 C 核對原事件來源、Owner／Audit、欄鍵及 Active 讀回。正式 Care writer/F4 尚未接線，R2-B-023～025 實機／暫定／外審待補。 2026-12-09 19:13 Asia/Taipei (UTC+08:00)｜G2-3 新增 CR-B-015【暫定】交線 C 唯讀核對建案時原小組／牧養節點欄位及 CareTask／CareLog 同交易 F4 durable outbox owner。缺少原範圍及投遞權威時 D365 writer 與 F4 escalation／auto-close 保持 fail closed；未建立 plan、未寫 D365 結構或資料。外部雙模型審查因供應商額度不足未完成。 2026-12-09 19:49 Asia/Taipei (UTC+08:00)｜G2-3 CR-B-015【暫定】離線 capability gate 加入原小組選填 Lookup、Restrict／NoCascade relationship、CareDeliveryOutbox 欄位／主鍵／versionnumber／併發與 Active key 的精確核對；失配時不回 SchemaReady。合成 SDK 定向 17／17，CareHostComposition 7／7。證據只依 12/07 封存 metadata，非新鮮讀回；D365 Care writer 與 F4 escalation／auto-close 仍未接線，未連 D365／LINE 或發布結構。外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G2-3-關懷預警.md' },
 
     'G2-4': { status: '自動測試通過（實機待補）', started: '2026-12-06 18:24 Asia/Taipei (UTC+08:00)', finished: '2026-12-06 19:38 Asia/Taipei (UTC+08:00)', commit: '1ba5eb52e', pending: '2026-12-06 19:38 Asia/Taipei (UTC+08:00)｜G2-4 串行 Release 32 組 14680 項通過，零失敗、零略過。查核本人明確開啟、當日原額度、同年度意圖與未知同鍵對帳。 實機待補：正式 CX-029 三態、角色與同意、核定卡片、日額度及唯一 F5 claim、跨日對帳與手機；R2-B-026～028。 2026-12-07 12:57 Asia/Taipei (UTC+08:00)｜G2-4 六項具名祝福驗收在 net48、net10.0 各 6／6。候選 1ba5eb52e 的串行 Release 32 組 15,284 項通過，零失敗、零略過。實機沿 R2-B-026～028。', report: 'wp-reports/GS2-G2-4-生日與紀念日祝福.md' },
 
@@ -47,6 +47,7 @@ window.GS2_PROGRESS.B = {
   },
 
   log: [
+    '2026-12-09 19:58 Asia/Taipei (UTC+08:00)｜G2-3 CR-B-015【暫定】合成 schema gate 定向 Release 24／24、Web.Tests 全套 Release 2,434／2,434 通過，零失敗、零略過。TRX SHA-256 A6D9DF60AF067E6D35DD7F56A33BB75F0686F11B64347969BE7FC3CFD9FFE6AA、7D2524FC0A54B91BA494692C5DEC1A72AC4566AAAB8C49A4D5AA7A95832DF944。只驗離線候選 metadata／Host composition；Care writer 與 F4 仍 fail closed。外部雙模型審查因供應商額度不足未完成。',
     '2026-12-09 17:59 Asia/Taipei (UTC+08:00)｜G2-1 代登修正後 Web.Tests 全套 Release 2,417／2,417 通過、零失敗與略過；進度頁 28／28，檔案說明 3,278 檔零失敗。編譯輸出既有 ToolUtility CS8632 一項警告。G1-7 仍為第一個未完成包，外部雙模型審查因額度不足未完成。',
     '2026-12-09 17:52 Asia/Taipei (UTC+08:00)｜G2-1 代登安全接線修正提交 4ce6654d0；Release composition 3／3、Web.Tests 全套 Release 2,417／2,417，檔案說明 3,278 檔零失敗、進度頁 28／28；G1-7 仍為第一個未完成包。編譯另有既有 ToolUtility CS8632 一項警告。外部雙模型審查因供應商額度不足未完成。',
     '2026-12-09 13:38 Asia/Taipei (UTC+08:00)｜最終本地守門：全方案 Release 測試 exit 0；檔案說明 3,276 檔、TextEncoding 21 檔、ProgressPage 28／28、git diff --check 均通過。LocalDB 已停止。G1-7 仍缺 F9 同案交易 owner 與兩用途 handler，入口保持未註冊。外部雙模型審查因額度不足未完成。',

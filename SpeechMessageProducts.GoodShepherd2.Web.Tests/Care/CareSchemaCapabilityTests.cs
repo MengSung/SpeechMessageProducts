@@ -1,7 +1,7 @@
 /*
 檔案整體說明
-目的與定位：保護 G2-3 D365 關懷介接啟用前的已發布結構與組織身分門檻。
-主要功能與流程：以合成 IOrganizationService 回傳 WhoAmI 與兩張 Care 表 metadata，注入缺表、缺欄、錯主鍵、
+目的與定位：保護 G2-3 D365 關懷介接的固定組織與【暫定】原小組／outbox 候選結構門檻。
+主要功能與流程：以合成 IOrganizationService 回傳 WhoAmI、Care 表、原小組及 outbox metadata，注入缺表、缺欄、錯主鍵、
 非 Active 任務替代鍵、未啟用樂觀並行、缺 versionnumber 及未具備關懷紀錄原操作鍵等狀態。
 使用邊界與維護：測試只使用記憶體合成 SDK，斷言錯誤組織在讀 metadata 前拒絕、形狀未就緒不取得寫入權，
 且 SDK Create／Update 呼叫維持零。每個 fixture 只在單案生命週期內持有合成資料，沒有連線或背景工作。
@@ -18,12 +18,12 @@ using Xunit;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Care;
 
-/// <summary>驗證關懷 D365 adapter 只在固定組織及已發布結構完整時宣告可用，未知資料不可取得寫入路徑。</summary>
+/// <summary>驗證 Care 候選結構只在固定組織與 metadata 形狀相符時通過，且始終不寫資料列。</summary>
 public sealed class CareSchemaCapabilityTests
 {
     private static readonly Guid Organization = Guid.Parse("ec4d281b-bbe7-f111-8cce-00155d007916");
 
-    /// <summary>合成 phase 10 metadata 與權威身分可讀回，但缺少 CareLog 原操作唯一鍵時保持不可交易且零寫入。</summary>
+    /// <summary>phase 10 形狀缺原小組、原操作鍵與 outbox 時保持 shape not ready 且零寫入。</summary>
     [Fact]
     public void PublishedPhase10Schema_ReportsMissingCareLogIdempotencyKeyWithoutWrites()
     {
@@ -31,23 +31,25 @@ public sealed class CareSchemaCapabilityTests
 
         var readiness = D365CareSchemaCapability.Read(fixture.Manager.Object, Organization);
 
-        Assert.False(readiness.CanTransact);
+        Assert.False(readiness.SchemaReady);
         Assert.Contains("new_carelog 未發布可對帳的原操作唯一鍵", readiness.Blockers);
-        Assert.Equal(2, fixture.MetadataReads);
+        Assert.Contains(readiness.Blockers, blocker => blocker.Contains("new_originalgroupid", StringComparison.Ordinal));
+        Assert.Contains(readiness.Blockers, blocker => blocker.Contains("new_caredeliveryoutbox", StringComparison.Ordinal));
+        Assert.Equal(4, fixture.MetadataReads);
         Assert.Equal(0, fixture.Writes);
     }
 
-    /// <summary>原操作欄與教會分區 Active 鍵發布後才允許交易能力，唯讀 gate 仍不得寫入資料列。</summary>
+    /// <summary>候選原小組、原操作與 outbox shape 完整時只回 schema ready，唯讀 gate 仍不得寫入資料列。</summary>
     [Fact]
-    public void PublishedCareLogOperationKey_AllowsCapabilityWithoutWritingRows()
+    public void CompleteSyntheticCandidateShape_AllowsSchemaReadinessWithoutWritingRows()
     {
-        var fixture = new Fixture(careLogIdempotencyKey: true);
+        var fixture = new Fixture(candidateReady: true);
 
         var readiness = D365CareSchemaCapability.Read(fixture.Manager.Object, Organization);
 
-        Assert.True(readiness.CanTransact);
+        Assert.True(readiness.SchemaReady);
         Assert.Empty(readiness.Blockers);
-        Assert.Equal(2, fixture.MetadataReads);
+        Assert.Equal(4, fixture.MetadataReads);
         Assert.Equal(0, fixture.Writes);
     }
 
@@ -56,15 +58,51 @@ public sealed class CareSchemaCapabilityTests
     [InlineData("primary")]
     [InlineData("version")]
     [InlineData("key")]
+    [InlineData("key-order")]
     [InlineData("concurrency")]
     [InlineData("field")]
     public void MissingTaskConcurrencyCapability_FailsClosed(string missing)
     {
-        var fixture = new Fixture(missing);
+        var fixture = new Fixture(missing, candidateReady: true);
 
         var readiness = D365CareSchemaCapability.Read(fixture.Manager.Object, Organization);
 
-        Assert.False(readiness.CanTransact);
+        Assert.False(readiness.SchemaReady);
+        Assert.NotEmpty(readiness.Blockers);
+        Assert.Equal(0, fixture.Writes);
+    }
+
+    /// <summary>原牧養節點關聯必須保留歷史任務，不接受刪除級聯、合併級聯或關聯缺失。</summary>
+    [Theory]
+    [InlineData("group-relationship")]
+    [InlineData("group-delete")]
+    [InlineData("group-merge")]
+    [InlineData("group-required")]
+    public void OriginalGroupRelationship_MustRestrictDeleteAndPreventMergeCascade(string mismatch)
+    {
+        var fixture = new Fixture(candidateReady: true, relationshipMismatch: mismatch);
+
+        var readiness = D365CareSchemaCapability.Read(fixture.Manager.Object, Organization);
+
+        Assert.False(readiness.SchemaReady);
+        Assert.Contains(readiness.Blockers, blocker => blocker.Contains(mismatch == "group-required"
+            ? "new_originalgroupid 必須是選填" : "new_originalgroupid relationship", StringComparison.Ordinal));
+        Assert.Equal(0, fixture.Writes);
+    }
+
+    /// <summary>F4 原事件候選的欄型、上限、Active 唯一鍵及併發能力漂移時拒絕 shape readiness。</summary>
+    [Theory]
+    [InlineData("outbox-key")]
+    [InlineData("outbox-eventid")]
+    [InlineData("outbox-target")]
+    [InlineData("outbox-concurrency")]
+    public void DeliveryOutboxCandidate_MustMatchExactSchemaAndActiveKey(string mismatch)
+    {
+        var fixture = new Fixture(candidateReady: true, outboxMismatch: mismatch);
+
+        var readiness = D365CareSchemaCapability.Read(fixture.Manager.Object, Organization);
+
+        Assert.False(readiness.SchemaReady);
         Assert.NotEmpty(readiness.Blockers);
         Assert.Equal(0, fixture.Writes);
     }
@@ -85,29 +123,45 @@ public sealed class CareSchemaCapabilityTests
     /// <summary>測試 owner 持有嚴格合成 SDK；metadata 僅回傳固定產品 phase 10 結構且任何非讀取訊息都計為寫入。</summary>
     private sealed class Fixture
     {
-        public Fixture(string? missing = null, bool wrongOrganization = false, bool careLogIdempotencyKey = false)
+        public Fixture(string? missing = null, bool wrongOrganization = false, bool candidateReady = false,
+            string? relationshipMismatch = null, string? outboxMismatch = null)
         {
+            var taskKey = missing == "key-order"
+                ? new[] { "new_contactid", "new_reason", "new_tenantid", "new_triggerweek" }
+                : new[] { "new_tenantid", "new_contactid", "new_reason", "new_triggerweek" };
             var task = Metadata("new_caretask", "new_caretaskid", true,
                 new EntityKeyMetadata
                 {
                     LogicalName = "new_ak_caretask",
-                    KeyAttributes = ["new_tenantid", "new_contactid", "new_reason", "new_triggerweek"]
+                    KeyAttributes = taskKey
                 });
             SetKeyState(task.Keys![0], missing == "key" ? EntityKeyIndexStatus.InProgress : EntityKeyIndexStatus.Active);
             if (missing == "primary") SetMetadataProperty(task, nameof(EntityMetadata.PrimaryIdAttribute), "new_wrongid");
             if (missing == "version") SetMetadataProperty(task, nameof(EntityMetadata.Attributes), task.Attributes!.Where(attribute => attribute.LogicalName != "versionnumber").ToArray());
             if (missing == "concurrency") SetConcurrency(task, false);
             if (missing == "field") SetMetadataProperty(task, nameof(EntityMetadata.Attributes), task.Attributes!.Where(attribute => attribute.LogicalName != "new_taskstatus").ToArray());
-            var careLog = careLogIdempotencyKey
+            if (candidateReady && missing != "field")
+            {
+                var originalGroup = new LookupAttributeMetadata
+                    { LogicalName = "new_originalgroupid", Targets = ["new_pastoralnode"] };
+                SetMetadataProperty(originalGroup, nameof(AttributeMetadata.RequiredLevel),
+                    new AttributeRequiredLevelManagedProperty(relationshipMismatch == "group-required"
+                        ? AttributeRequiredLevel.ApplicationRequired : AttributeRequiredLevel.None));
+                SetMetadataProperty(task, nameof(EntityMetadata.Attributes), task.Attributes!
+                    .Append(originalGroup).ToArray());
+            }
+            var careLog = candidateReady
                 ? Metadata("new_carelog", "new_carelogid", true, new EntityKeyMetadata
                 {
                     LogicalName = "new_ak_carelog_operation",
                     KeyAttributes = ["new_tenantid", "new_operationid"]
                 })
                 : Metadata("new_carelog", "new_carelogid", true);
-            if (careLogIdempotencyKey)
+            if (candidateReady)
                 SetMetadataProperty(careLog, nameof(EntityMetadata.Attributes), careLog.Attributes!
                     .Append((AttributeMetadata)new StringAttributeMetadata { LogicalName = "new_operationid", MaxLength = 36 }).ToArray());
+            var outbox = OutboxMetadata(candidateReady, outboxMismatch);
+            var pastoralNode = PastoralNodeMetadata(candidateReady, relationshipMismatch);
 
             Service = new Mock<IOrganizationService>(MockBehavior.Strict);
             var lease = new Mock<IClientLease>(MockBehavior.Strict);
@@ -136,6 +190,8 @@ public sealed class CareSchemaCapabilityTests
                         {
                             "new_caretask" => task,
                             "new_carelog" => careLog,
+                            "new_caredeliveryoutbox" => outbox,
+                            "new_pastoralnode" => pastoralNode,
                             _ => throw new InvalidOperationException("Unexpected metadata entity.")
                         };
                         var response = new RetrieveEntityResponse();
@@ -177,11 +233,64 @@ public sealed class CareSchemaCapabilityTests
             return metadata;
         }
 
+        /// <summary>建立線 C【暫定】outbox 欄位與 Active key；錯配 fixture 驗證離線 gate 的精確拒絕。</summary>
+        private static EntityMetadata OutboxMetadata(bool candidateReady, string? mismatch)
+        {
+            if (!candidateReady)
+                return Metadata("new_caredeliveryoutbox", "new_caredeliveryoutboxid", true);
+            var key = new EntityKeyMetadata
+            {
+                LogicalName = "new_ak_caredeliveryoutbox",
+                KeyAttributes = mismatch == "outbox-key"
+                    ? ["new_eventid"]
+                    : ["new_tenantid", "new_eventid"]
+            };
+            var metadata = Metadata("new_caredeliveryoutbox", "new_caredeliveryoutboxid",
+                mismatch != "outbox-concurrency", key);
+            SetMetadataProperty(metadata, nameof(EntityMetadata.Attributes), new AttributeMetadata[]
+            {
+                new UniqueIdentifierAttributeMetadata { LogicalName = "new_caredeliveryoutboxid" },
+                new BigIntAttributeMetadata { LogicalName = "versionnumber" },
+                new StringAttributeMetadata { LogicalName = "new_name", MaxLength = 100 },
+                new LookupAttributeMetadata { LogicalName = "new_tenantid", Targets = ["account"] },
+                new LookupAttributeMetadata { LogicalName = "new_caretaskid", Targets = ["new_caretask"] },
+                new StringAttributeMetadata { LogicalName = "new_eventid", MaxLength = mismatch == "outbox-eventid" ? 35 : 36 },
+                new LookupAttributeMetadata { LogicalName = "new_recipientcontactid", Targets = [mismatch == "outbox-target" ? "account" : "contact"] },
+                new StringAttributeMetadata { LogicalName = "new_channelkey", MaxLength = 20 },
+                new StringAttributeMetadata { LogicalName = "new_liffid", MaxLength = 128 },
+                new PicklistAttributeMetadata { LogicalName = "new_level" }
+            });
+            return metadata;
+        }
+
+        /// <summary>建立原牧養節點父實體的合成 relationship metadata，可注入 Delete／Merge 漂移。</summary>
+        private static EntityMetadata PastoralNodeMetadata(bool candidateReady, string? mismatch)
+        {
+            var metadata = Metadata("new_pastoralnode", "new_pastoralnodeid", true);
+            var relationships = candidateReady && mismatch != "group-relationship"
+                ? new[]
+                {
+                    new OneToManyRelationshipMetadata
+                    {
+                        ReferencingEntity = "new_caretask",
+                        ReferencingAttribute = "new_originalgroupid",
+                        CascadeConfiguration = new CascadeConfiguration
+                        {
+                            Delete = mismatch == "group-delete" ? CascadeType.Cascade : CascadeType.Restrict,
+                            Merge = mismatch == "group-merge" ? CascadeType.Cascade : CascadeType.NoCascade
+                        }
+                    }
+                }
+                : Array.Empty<OneToManyRelationshipMetadata>();
+            SetMetadataProperty(metadata, nameof(EntityMetadata.OneToManyRelationships), relationships);
+            return metadata;
+        }
+
         private static void SetConcurrency(EntityMetadata metadata, bool enabled) =>
             typeof(EntityMetadata).GetProperty(nameof(EntityMetadata.IsOptimisticConcurrencyEnabled))!.SetValue(metadata, enabled);
 
-        private static void SetMetadataProperty(EntityMetadata metadata, string property, object value) =>
-            typeof(EntityMetadata).GetProperty(property)!.SetValue(metadata, value);
+        private static void SetMetadataProperty(object metadata, string property, object value) =>
+            metadata.GetType().GetProperty(property)!.SetValue(metadata, value);
 
         private static void SetKeyState(EntityKeyMetadata key, EntityKeyIndexStatus state) =>
             typeof(EntityKeyMetadata).GetProperty(nameof(EntityKeyMetadata.EntityKeyIndexStatus))!.SetValue(key, state);

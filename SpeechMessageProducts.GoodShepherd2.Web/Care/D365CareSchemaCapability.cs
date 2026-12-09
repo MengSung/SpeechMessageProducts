@@ -1,14 +1,14 @@
 /*
 檔案整體說明
-目的與定位：G2-3 關懷 D365 介接的固定 goodshepherd20 結構能力守門，供後續資料來源與交易 adapter 在任何資料存取前呼叫。
+目的與定位：G2-3 關懷 D365 介接的固定 goodshepherd20 離線候選結構守門，供後續資料來源與交易 adapter 在資料列存取前呼叫。
 主要功能與流程：以單次 Host 擁有的 Dataverse lease 驗 WhoAmI 組織，再以 RetrieveAsIfPublished=false 讀取
-new_caretask 與 new_carelog。檢查正式主鍵、versionnumber、樂觀並行及 new_ak_caretask 欄鍵與 Active 狀態，
-回傳有限純值能力結果。任何結構差異 fail closed；現行已發布契約的 new_carelog 沒有原操作唯一鍵，因此永遠回報
-不可交易，直到資料契約增加可核對操作鍵與 Active alternate key。
+new_caretask、new_carelog、new_caredeliveryoutbox 與 new_pastoralnode。檢查正式主鍵、versionnumber、樂觀並行、
+原小組 Lookup 及其 Restrict／NoCascade 關聯、兩個持久表的 Active 欄鍵與 outbox 欄位形狀，回傳有限純值候選結果。
+任何結構差異 fail closed；`SchemaReady` 僅表示合成候選形狀相符，不表示交易、角色授權、F4 poller 或實機已就緒。
 使用邊界與維護：固定組織 GUID 及 GoodShepherd2 產品在本檔驗證，呼叫端不能以租戶或工作資料覆寫。SDK 同步讀取
 在租約內完成，例外時標記 fault 並仍 Dispose，僅回純值，不保存 service、租約、使用者資料或跨次快取。
 本檔絕不呼叫 Create／Update；後續正式 adapter 必須在 capability 成功且有經核定 CareLog 對帳鍵後另行實作，
-並由 F4/HTTP Host 擁有租約逾時、取消、排空與告警。合成 SDK 測試只驗離線守門，不代表實機讀回。
+並由 F4/HTTP Host 擁有租約逾時、取消、排空與告警。合成 SDK 測試只驗離線候選守門，不代表實機讀回。
 */
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
@@ -18,7 +18,7 @@ using ToolUtilityNameSpace.Dataverse;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Care;
 
-/// <summary>Care 的唯讀 D365 capability gate。它不提供任何資料列讀寫介面。</summary>
+/// <summary>Care 的唯讀 D365 候選結構 gate。通過只代表形狀相符，不提供資料列讀寫或 Host 啟用授權。</summary>
 internal static class D365CareSchemaCapability
 {
     /// <summary>已核定測試組織 goodshepherd20 的固定 D365 OrganizationId。</summary>
@@ -33,12 +33,14 @@ internal static class D365CareSchemaCapability
     private static readonly string[] CareLogFields =
     ["new_name", "new_tenantid", "new_caretaskid", "new_actorcontactid", "new_loggedon", "new_resultcode", "new_operationid"];
     private static readonly string[] CareLogOperationKey = ["new_tenantid", "new_operationid"];
+    private const string OutboxTable = "new_caredeliveryoutbox";
+    private static readonly string[] OutboxKey = ["new_tenantid", "new_eventid"];
 
     /// <summary>以固定部署組織取得一次 lease，在同一 service 驗 WhoAmI 並讀兩表 metadata。</summary>
     /// <param name="manager">Host 擁有的 Dataverse manager，本方法只借用及歸還 lease。</param>
     /// <param name="expectedOrganizationId">部署設定中的組織 ID，必須是 goodshepherd20。</param>
     /// <param name="cancellationToken">呼叫端取消；同步 SDK 返回前保留 lease，返回後才傳遞取消。</param>
-    /// <returns>精簡結構狀態；只有交易安全能力完整且有原操作對帳鍵時才可交易。</returns>
+    /// <returns>精簡結構狀態；SchemaReady 只確認候選結構，不等同交易或 F4 接線可用。</returns>
     internal static CareSchemaReadiness Read(IDataverseConnectionManager manager, Guid expectedOrganizationId,
         CancellationToken cancellationToken = default)
     {
@@ -50,16 +52,24 @@ internal static class D365CareSchemaCapability
             ReadMetadata, cancellationToken);
     }
 
-    /// <summary>只在已由本方法 WhoAmI 驗證的同一租約內讀取兩表 metadata。</summary>
+    /// <summary>只在已由本方法 WhoAmI 驗證的同一租約內讀取固定四表與原小組關聯 metadata。</summary>
     private static CareSchemaReadiness ReadMetadata(IOrganizationService service)
     {
         var blockers = new List<string>();
         var task = ReadPublished(service, "new_caretask");
         var log = ReadPublished(service, "new_carelog");
+        var outbox = ReadPublished(service, OutboxTable);
+        var pastoralNode = ReadPublished(service, "new_pastoralnode");
         ValidateTable(task, "new_caretask", "new_caretaskid", blockers);
         ValidateTable(log, "new_carelog", "new_carelogid", blockers);
+        ValidateTable(outbox, OutboxTable, "new_caredeliveryoutboxid", blockers);
         ValidateFields(task, "new_caretask", TaskFields, blockers);
         ValidateFields(log, "new_carelog", CareLogFields, blockers);
+        ValidateOriginalGroup(task, blockers);
+        ValidateOutboxFields(outbox, blockers);
+        if (!HasActiveKey(outbox, "new_ak_caredeliveryoutbox", OutboxKey))
+            blockers.Add("new_caredeliveryoutbox 未讀回 (new_tenantid,new_eventid) Active 鍵");
+        ValidateOriginalGroupRelationship(pastoralNode, blockers);
         if (!HasActiveKey(task, "new_ak_caretask", TaskKey))
             blockers.Add("new_caretask 的 new_ak_caretask 欄鍵或 Active 狀態不符");
 
@@ -76,7 +86,7 @@ internal static class D365CareSchemaCapability
         var response = service.Execute(new RetrieveEntityRequest
         {
             LogicalName = logicalName,
-            EntityFilters = EntityFilters.Entity | EntityFilters.Attributes,
+            EntityFilters = EntityFilters.Entity | EntityFilters.Attributes | EntityFilters.Relationships,
             RetrieveAsIfPublished = false
         }) as RetrieveEntityResponse;
         if (response?.EntityMetadata is not { } metadata || metadata.LogicalName != logicalName)
@@ -111,16 +121,73 @@ internal static class D365CareSchemaCapability
                 blockers.Add($"{table} 缺少已發布欄位 {field}");
     }
 
-    /// <summary>鍵名及欄位集合皆精確比對，並只接受平台確認完成的 Active 索引。</summary>
+    /// <summary>核對建案時固定保存的原牧養節點 Lookup，不可用 Contact 當前可變歸屬重建舊任務授權。</summary>
+    private static void ValidateOriginalGroup(EntityMetadata task, List<string> blockers)
+    {
+        var fields = task.Attributes?.Where(attribute => attribute.LogicalName == "new_originalgroupid").Take(2).ToArray();
+        var lookup = fields is [LookupAttributeMetadata value] ? value : null;
+        if (lookup is not { Targets: { Length: 1 } targets } || targets[0] != "new_pastoralnode" ||
+            lookup.RequiredLevel?.Value != AttributeRequiredLevel.None)
+            blockers.Add("new_caretask.new_originalgroupid 必須是選填 Lookup(new_pastoralnode)");
+    }
+
+    /// <summary>只接受由候選契約列出的 payload 欄型與上限，避免把收件路由或秘密交給通用字串欄。</summary>
+    private static void ValidateOutboxFields(EntityMetadata outbox, List<string> blockers)
+    {
+        RequireString(outbox, "new_name", 100, blockers);
+        RequireLookup(outbox, "new_tenantid", "account", blockers);
+        RequireLookup(outbox, "new_caretaskid", "new_caretask", blockers);
+        RequireString(outbox, "new_eventid", 36, blockers);
+        RequireLookup(outbox, "new_recipientcontactid", "contact", blockers);
+        RequireString(outbox, "new_channelkey", 20, blockers);
+        RequireString(outbox, "new_liffid", 128, blockers);
+        if (!HasAttribute<PicklistAttributeMetadata>(outbox, "new_level"))
+            blockers.Add($"{OutboxTable}.new_level 必須為 Choice");
+    }
+
+    /// <summary>原牧養節點不得透過刪除或合併父列而改寫歷史任務的歸屬。</summary>
+    private static void ValidateOriginalGroupRelationship(EntityMetadata pastoralNode, List<string> blockers)
+    {
+        var relationships = pastoralNode.OneToManyRelationships?.Where(relationship =>
+            relationship?.ReferencingEntity == "new_caretask" &&
+            relationship.ReferencingAttribute == "new_originalgroupid").Take(2).ToArray();
+        if (relationships is not [{ CascadeConfiguration.Delete: CascadeType.Restrict,
+                CascadeConfiguration.Merge: CascadeType.NoCascade }])
+            blockers.Add("new_caretask.new_originalgroupid relationship 必須 Delete=Restrict 且 Merge=NoCascade");
+    }
+
+    /// <summary>欄位重名、欄型或上限不同均拒絕，不以寬鬆轉型掩蓋發布差異。</summary>
+    private static void RequireString(EntityMetadata metadata, string field, int length, List<string> blockers)
+    {
+        var matches = metadata.Attributes?.Where(attribute => attribute.LogicalName == field).Take(2).ToArray();
+        if (matches is not [StringAttributeMetadata { MaxLength: var actual }] || actual != length)
+            blockers.Add($"{OutboxTable}.{field} 必須為 String({length})");
+    }
+
+    /// <summary>Lookup 必須恰指向核定實體，不把同名但錯 target 的識別當成正式範圍。</summary>
+    private static void RequireLookup(EntityMetadata metadata, string field, string target, List<string> blockers)
+    {
+        var matches = metadata.Attributes?.Where(attribute => attribute.LogicalName == field).Take(2).ToArray();
+        if (matches is not [LookupAttributeMetadata { Targets: { Length: 1 } targets }] || targets[0] != target)
+            blockers.Add($"{OutboxTable}.{field} 必須為 Lookup({target})");
+    }
+
+    /// <summary>單一欄位須是唯一指定的 SDK metadata 型別。</summary>
+    private static bool HasAttribute<T>(EntityMetadata metadata, string field) where T : AttributeMetadata =>
+        metadata.Attributes is { } attributes &&
+        attributes.Count(attribute => attribute.LogicalName == field && attribute is T) == 1 &&
+        attributes.Count(attribute => attribute.LogicalName == field) == 1;
+
+    /// <summary>鍵名、欄位順序及平台 Active 狀態皆須精確相符候選定義。</summary>
     private static bool HasActiveKey(EntityMetadata metadata, string name, string[] attributes)
     {
         var key = metadata.Keys?.SingleOrDefault(candidate => candidate.LogicalName == name);
         return key?.EntityKeyIndexStatus == EntityKeyIndexStatus.Active && key.KeyAttributes is { Length: > 0 } actual &&
-            actual.Length == attributes.Length && attributes.All(attribute => actual.Contains(attribute, StringComparer.Ordinal));
+            actual.SequenceEqual(attributes, StringComparer.Ordinal);
     }
 }
 
 /// <summary>關懷資料表 capability 結果，不包含 SDK metadata 可變物件或任何連線資源。</summary>
-/// <param name="CanTransact">只有所有已核定結構及重試對帳鍵就緒時才為 true。</param>
+/// <param name="SchemaReady">候選欄鍵結構相符時為 true；不表示產品交易、角色權威或 F4 已可啟用。</param>
 /// <param name="Blockers">有限且不含資料列／個資的固定阻斷原因。</param>
-internal sealed record CareSchemaReadiness(bool CanTransact, IReadOnlyList<string> Blockers);
+internal sealed record CareSchemaReadiness(bool SchemaReady, IReadOnlyList<string> Blockers);
