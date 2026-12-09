@@ -120,3 +120,11 @@ R2-A-034 最初記載 2026-12-08 07:19 的測試候選 `728732b099b871ec055591a5
 ## 稽核限制
 
 本次沒有重跑全方案建置或測試，沒有操作 D365、測試 Channel、永豐沙箱或其他外部環境，也沒有修改產品程式。各工作包所列測試數、報告 SHA 與環境回執是依已保存報告核對，並未逐項重新執行或重新計算 C:/ProgramData 原始證據的雜湊。正常入口是否註冊 G2-5／G2-6 介面則以整合 HEAD 原始碼及全 repo 生產來源搜尋交叉查核。
+
+## 2026-12-10 01:46 Asia/Taipei (UTC+08:00) 線 A 本機續驗
+
+以目前 `gs2/lane-a` 候選重新執行 Web.Tests Release，明確排除 `P7Live`、`P8Live`、`PaymentsLive`、`SqlIntegration`、`Live3P`、`LiveEI` 與 `LiveGS2`，結果 2,388／2,388 通過，零失敗、零略過。這證明目前候選的離線 Host／路由與服務組合測試通過，不構成 D365、銀行或 LiveGS2 證據。建置出現既有 `ToolUtility/Channels/ChannelCredentialExecutor.cs` CS8632 nullable 註解警告。
+
+相較本稽核原基準 `ba6acbf7f213487d5ad514089b3a0f4f563de7d5`，後續線 A 候選已新增 G2-5 課程 catalog／enrollment／admin／付款資料端、G2-6 offering authority／callback lookup 與 composition 註冊。現有 `CoursePaymentCallbackHosting`、`OfferingPaymentCallback` 及 `GoodShepherd2LaneComposition` 有獨立回跳路由與 handler；課程與奉獻匿名 API 白名單／簽章入口另受測試覆蓋。原稽核指出的一般組合缺服務、回 503 及 callback 無呼叫端，不再符合目前候選程式狀態。G2-5 CR-A-013 發布欄鍵與 F12 同案競爭／精確清理、G2-6 CR-A-010 欄鍵與 F8 同交易權限仍未讀回，故兩包尚不能按目前交付目標結案。
+
+其餘實作缺口仍在。G4-1 的 CR-A-014 與 G4-2 的 CR-A-015 欄位／交易 authority 未發布，G3-4 的 CR-A-012 完整差勤與附件權威未讀回；G1-3 新沙箱拒絕／取消實機回執、G1-2 F12 父 Action V2、G1-3 雙教會 F3 讀回也未交付。CX-004 原未知付款單仍未查詢或重建。共享整合鎖由線 C／G2-2 持有，線 A 本次沒有推送或合併。外部雙模型審查因供應商額度不足未完成，沒有呼叫外部模型。
