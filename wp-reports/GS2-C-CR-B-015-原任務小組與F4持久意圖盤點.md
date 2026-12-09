@@ -24,3 +24,7 @@
 LiveGS2 `WP=G2-3` 使用本輪前綴合成教會、Contact、小組、任務及唯一 outbox event。依原正式鍵讀回 CareTask 的原小組與兩教會隔離；故障注入覆蓋 Create／CAS 競爭、交易中止、回覆遺失、原事件重播及 F4 enqueue 結果未知。核對原 D365 event、同一 F4 `JobKey` ledger、F4 完成狀態及精確回收；任何環節未知均不得改鍵重送。刪除或合併關係以獨立合成 metadata gate 驗證，完成後按原 ID 讀回零殘留及基線。
 
 目前可用 metadata 僅為 2026-12-07 封存快照。線 C 2026-12-09 曾有 goodshepherd20 export 在 `CrmConnectionService.CreateOnPremiseClient` 階段失敗的記錄，依既有規則沒有重試相同命令。故 Delete／Merge 現況、新增欄鍵可部署性、outbox 是否另有 VM／平台持久實作及 LiveGS2 實機結果仍未確認。本回覆為封存基線條件式盤點與【暫定】設計交接，不是新鮮 D365 讀回、結構核准或部署授權。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-09 20:21 Asia/Taipei (UTC+08:00)｜CR-B-015 fresh metadata 嘗試
+
+依 02 §7 以部署工具對 goodshepherd20 執行唯讀 `export-metadata --org goodshepherd20`，命令 exit=1，固定安全輸出為 `Schema command failed (TimeoutException)`。當次操作目錄 `d365/snapshots/goodshepherd20/20261209-121359-8073400-8c50776a689747299dd7cafc48bb5492/` 為空、未產生 metadata.json；最新可用仍是 2026-12-07 19:38 快照，SHA-256 `A5474AA08C53B30DF95AB4756D40491F81345C74C51D0F311F0CF5746DC2B568`。因此 `new_caretask` 目前原小組欄、Active key、Merge/Delete 現況及 durable F4 outbox 本輪仍無新鮮 metadata 證據，既有封存基線與【暫定】欄位／交易交接維持部分交付。沒有 plan／apply、D365 資料列寫入或其他組織操作；未另起替代連線途徑。外部雙模型審查因供應商額度不足未完成。

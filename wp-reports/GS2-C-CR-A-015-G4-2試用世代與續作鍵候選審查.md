@@ -45,3 +45,25 @@ F4 的 `LifecycleScope` 同時帶 tenant ID 與原 trial ID，而候選把兩者
 ## 2026-12-08 23:06 補充邊界
 
 既有 F4 `LifecycleScope` 同時攜帶 tenant ID 與 trial ID，而新候選把兩者都設為 Account Lookup。資料契約需定義兩個欄位是否必須相同，或若不同則其權威關聯來源為何；claim／清理／換版每次操作都需由伺服器重驗，拒絕 caller 提供的任意組合。因歷史 generation 不回填，null 世代的既有試用不可進 P／C、資源清理或換版。若第一輪要處理已有試用資料，須有獨立核准的具名原鍵初始化及前後讀回證據。本補充未產生 schema plan、未連線或寫入 D365。
+
+## 2026-12-09 20:18 Asia/Taipei (UTC+08:00)｜CR-A-015 20:03 欄鍵與部署能力續核
+
+依線 A 20:03 補充核對暫定候選、目前 phase 12 G4 部署工具及唯一可用的 2026-12-07 19:38 goodshepherd20 metadata 快照。該快照 SHA-256 `A5474AA08C53B30DF95AB4756D40491F81345C74C51D0F311F0CF5746DC2B568`；搜尋其中 `new_trialgeneration`、三個 CR 原旁表及新增 `new_gs2trialjob`／`new_gs2lifecycleincident` 均不存在，故只能證明舊快照沒有這些項目，不能當成本日發布讀回。
+
+### 現行工具與已知 metadata
+
+`G4ProductPhase` 的 phase 12 platform scope 固定七張平台表及五個檢視，`LifecycleScope` 僅放行 account 生命週期 Choice 的既有選項新增。`SchemaMetadata` 可讀取完整發布 metadata、Owner、Audit、optimistic concurrency 與 Active key；Schema 定義白名單沒有自訂 BigInt 型別，只有系統 `versionnumber` 的 BigInt 讀回辨識。phase 12 不允許擴充既有 account，也不允許建立 CR-A-015 的五張新實體。因此現行部署工具不能為 `account.new_trialgeneration` 或這些新表產生核准 plan／apply；缺少已發布結構時也沒有可宣稱通過的逐表 metadata／key-index／RowVersion 證據。
+
+依 02 §7 使用部署工具執行一次唯讀 `export-metadata --org goodshepherd20`，程序以 exit 1 回傳 `Schema command failed (TimeoutException)`。當次操作目錄 `d365/snapshots/goodshepherd20/20261209-121359-8073400-8c50776a689747299dd7cafc48bb5492/` 為空，沒有 `metadata.json`，故未取得新快照；沒有 plan、apply、D365 資料列寫入或其他組織連線。此為新的受限唯讀嘗試，沒有改用第二種連線途徑重試。
+
+### 20:03 候選尚需補齊的形狀
+
+- `account.new_trialgeneration`：候選 BigInt，舊列 nullable，新試用由應用程式設正值；以 Account 原生 RowVersion CAS，世代不可由 RowVersion 派生。當前工具不能建立自訂 BigInt。
+- `new_gs2trialclaim`：已列 Primary ID／Name、UserOwned、Audit、optimistic concurrency 及候選欄位，但逐欄 RequiredLevel、四個 Choice 的精確標籤／終態規則、Lookup cascade 行為仍未完整列明。原 key `(new_tenantid,new_trialid)` 不含 `new_generation`，若同一 trial account 可進入下一世代，舊 claim 會佔住新世代；【暫定】應改為 `(new_tenantid,new_trialid,new_generation)`，另增 `(new_tenantid,new_operationid)` 供原操作重送唯一查回。
+- `new_gs2cleanupresource`：新增 `new_entitylogicalname` 後，候選 key 仍只含 tenant／trial／generation／resourcekind／resourceid。因 `resourceid` 是 canonical GUID 字串而非跨實體全域主鍵，【暫定】key 應納入 `new_entitylogicalname`，或先以嚴格 enum 明證每一 resourcekind 唯一對應單一 entity，並加跨實體同 GUID 碰撞測試。其逐欄 RequiredLevel 與 relationship Delete 行為亦未明定。
+- `new_gs2menuswap`：Primary ID／Name、Owner／Audit／Concurrency、世代鍵與 lookup 目標已有候選；每個狀態／時間欄 RequiredLevel、Channel／MenuSet 關聯 Delete／Merge 行為及逐階段讀回矩陣仍需補完整。
+- 新增 `new_gs2trialjob`、`new_gs2lifecycleincident`：20:03 只給部分業務欄／唯一鍵意圖，尚缺 Primary ID／Name、完整 logical name／型別／長度、RequiredLevel、Owner／Audit、optimistic concurrency、lookup targets／cascade、完整 Active key 名稱與欄序、option set 固定值／標籤。它們不能進嚴格 schema gate 或 deployment plan，直到契約補足。
+
+D365 的 ExecuteTransaction 可原子提交同一 Dataverse 內的 account／claim／resource／menu／job／incident 列；它不能把 Hangfire／SQL enqueue、銀行或 LINE 副作用包進同一交易。F4 應由持久 D365 job/outbox 作權威，dispatcher 以穩定 JobKey、fence 與可重入回寫續作；若缺少這條持久邊界，Core writer 保持 fail closed。CR-A-015 只作離線候選，未部署、未讀回或批准；P／C、清理、名額釋放、F5／LINE 都沒有執行。
+
+外部雙模型審查因供應商額度不足未完成。

@@ -178,3 +178,25 @@ CR-B-011 不隨本次代登提交更新：Merge 語意 gate 及 GS-D15 收據保
 仍有兩個未閉合項目。metadata gate 只驗四條 Account／Contact 關聯的 `Delete=Restrict`，未定義或驗證 Merge 行為，需線 B 補權威預期值與 strict gate 測試。GS-D15 尚未核定原 Webhook receipt 保存期限或來源重送上限，故無權威清理期間；不設定 TTL、不排清理、不刪除，receipt cleanup 維持停用。
 
 無 goodshepherd20 新鮮已發布 metadata 讀回；本次不產生 schema plan、不核准結構、正式 DI 或 LiveGS2，也未連線／寫入 D365。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-09 19:50 Asia/Taipei (UTC+08:00) 線 B CR-B-011 候選再核
+
+唯讀檢查線 B `gs2/lane-b` 現況。分支 HEAD 為 `49b816ab7f5a82662bb5c8145e17bf85cdd897da`；工作樹有三個 CareTask 檔案未提交修改，CR-B-011 的 schema gate、adapter 與測試檔未列為修改。本輪未碰線 B 檔案。
+
+欄型與交易候選符合變更單目前標示的暫定形狀：兩表均為 `UserOwned`、`Audit=true`，`new_gs2versehistory` 必填 `new_name` String(100)、`new_tenantid` Account Lookup、`new_contactid` Contact Lookup、`new_recentverseids` Memo(4000)，Active key 欄序 `(new_tenantid,new_contactid)`；`new_gs2versereceipt` 必填 `new_name` String(100)、tenant／Contact／Channel Lookup、`new_operationid` String(36)、兩個固定 Choice 值及 `new_selectedon` UserLocal／DateAndTime，`new_verseid` 為選填 Lookup，Active key 為全組織單欄 `(new_operationid)`。adapter 以固定組織、原 Channel、原 Webhook EventId 產生不含可變教會／Contact 的原事件鍵，讀回後比對保存範圍及終態；history Create 或 RowVersion `IfRowVersionMatches` 更新與 receipt Create 置於同一 `ExecuteTransactionRequest`。`NoVerseAvailable` 不改歷史且 receipt 不帶 verse。
+
+本輪以線 B 當前程式重跑 Release/net10.0 `FullyQualifiedName~VerseReply`，42／42 通過、0 失敗、0 略過。TRX：`gs2-lane-b/SpeechMessageProducts.GoodShepherd2.Web.Tests/TestResults/crb011-lane-c-followup.trx`，SHA-256 `097A5812C93E3A48E03AF78C97E491711EE3B10A01FF121C7DA337302D48F607`。結果是離線合成測試。
+
+阻擋仍在：metadata gate 對四條 Account／Contact relationship 僅核 `Delete=Restrict`，沒有定義或核對 `Merge` 行為，也沒有 Merge 漂移負向測試；不得據此宣稱父列合併語意已驗收。GS-D15 未提供原 Webhook receipt 權威保存期及來源重送上限，故保留／清理期間無法核定，receipt 清理維持停用。沒有 goodshepherd20 新鮮已發布 metadata 讀回，不批准 schema、正式 DI、LiveGS2、plan 或 apply。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-09 20:01 Asia/Taipei (UTC+08:00)｜CR-B-011 Merge 行為決定
+
+依 05 §7 對尚未寫明的平台選擇作【暫定】判定：CR-B-011 四條父 Account／Contact 關聯的預期 `CascadeConfiguration.Merge` 一律為 `CascadeType.Cascade`，原 `Delete=Restrict` 不變。Microsoft Learn 的 Dynamics 365 Customer Engagement on-premises 關聯文件說明 Merge 使用 Cascade All，且當被參照實體為 account、contact 或 lead 時會執行級聯。此平台規則適用於本案四條 Account／Contact lookup 關聯。參考 [Create 1:N relationships in Dynamics 365 Customer Engagement (on-premises)](https://learn.microsoft.com/en-us/dynamics365/customerengagement/on-premises/customize/create-and-edit-1n-relationships) 與 [Configure table relationship cascading behavior](https://learn.microsoft.com/en-us/power-apps/developer/data-platform/configure-entity-relationship-cascading-behavior)。
+
+已在協作通知交線 B 依此值補 strict metadata gate，對四條 relationship 各自注入非 Cascade 的負向測試，並保留正向精確讀回。這是暫定欄鍵／gate 設計決策，不是 goodshepherd20 新鮮已發布 metadata、schema plan 或 apply 證據；沒有 D365 操作。GS-D15 收據保存期與來源重送上限仍缺權威值，receipt 清理繼續停用。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-09 20:20 Asia/Taipei (UTC+08:00)｜線 B Merge gate 提交複核
+
+線 B 已提交 `dbb6a31b61d8fa86bda155bf3beef6ad184ee520`（`G2-1 fix: 驗證經文關聯合併行為`）。提交內 strict metadata gate 對四條 Account／Contact relationship 要求 `Delete=Restrict` 及 `Merge=Cascade`，合成 metadata 對每條 Merge 注入 `NoCascade`，未就緒且資料寫入數為零。線 C 對該提交後乾淨工作樹以 Release/net10.0 重跑 `FullyQualifiedName~VerseReply`，46／46 通過、0 失敗、0 略過；TRX `gs2-lane-b/SpeechMessageProducts.GoodShepherd2.Web.Tests/TestResults/crb011-merge-commit-dbb6a31.trx`，SHA-256 `FF1BD20C7B619DC98C0771DBE2A77067F8F0FB3AD43D9285A830A0C661B98EFF`。此為離線合成 gate 與 adapter 測試，不是 goodshepherd20 新鮮 metadata 或 schema 核准。
+
+CR-B-011 候選的欄型、Owner／Audit、history／receipt Active key 與 CAS／同交易形狀仍符合暫定設計。GS-D15 收據權威保存期及來源重送上限仍無依據，清理停用；正式 DI／LiveGS2／schema plan／apply 保持關閉。外部雙模型審查因供應商額度不足未完成。

@@ -43,3 +43,14 @@ F4 候選 job 必須先定義由 D365 job 列作 durable source of truth，或�
 唯讀檢查線 A 最新未提交候選後，執行篩選守門 3／3，再跑 `D365BillingAuthorityTests`、`BillingD1NotificationTests` 與 `CompositionTests`，net10.0 共 67／67 通過、零失敗、零略過。TRX SHA-256 `15DB0B5B56502672185E1B4B20FA5B3C3C9DC1273DA79CC60D7D8037B01018B7`。Host 組合根現在條件式註冊 `BillingD1NotificationDispatcher`，在固定產品／組織、manager 與 Host 排程組態齊備時可解析；離線 tests 以合成 IAccessPolicy、SDK、F5 gateway 驗 Tenant Read、Self scope 拒絕、收件資料隔離及 D1 proof 比對。
 
 但正式 `D365BillingD1RecipientAuthority.WithCurrentRecipientAsync` 仍固定回 `Unavailable`，不讀原 D1 job、帳期、Contact、Channel、F3 配發／綁定世代，也不執行 delegate。proof 介面要求原 D1 intent、同帳期、同教會有效聯絡人、已凍結 Channel／BindingVersion 與不超過一分鐘的 UTC grant，尚無可取得該 proof 的持久權威實作。故 67／67 只證明離線合成契約與 Host 註冊，不證明有可推播的正式 F3/F4 fence、D365 讀回或 LINE 傳送。CR-A-014 仍未具備可寫交易及部署條件。
+
+## 2026-12-09 20:07 Asia/Taipei (UTC+08:00)｜CR-A-014 20:01 補充續核
+
+依線 A 20:01 補充對照 D365 變更單、既有 2026-12-09 11:54／12:16 審查、線 A 當前 Core／Web 候選，以及唯一可用的 2026-12-07 19:38 goodshepherd20 metadata 快照（`d365/snapshots/goodshepherd20/20261207-193838-1820587-104c4cf241134960af54636c1977238a/metadata.json`，SHA-256 `A5474AA08C53B30DF95AB4756D40491F81345C74C51D0F311F0CF5746DC2B568`）。這不是新鮮讀回。
+
+- `BillingOrder.Version` 是正 Int64 業務版次，不可取代或從原生 RowVersion 推導。Core 已定義 `long Version` 並拒絕 `<= 0`，但 D365 transaction `TryUpdateOrder` 目前為 ContractGap；快照無 `new_businessversion`。補充提出的 BigInt 欄與遞增規則仍屬【暫定】只新增候選，phase 12 部署器不支援既有表增欄／自訂 BigInt，故此欄沒有可用 apply 路徑或發布證據。
+- D1 唯一開帳：Core `OpenAsync` 先建立／讀取 cycle，再呼叫 `TryMarkTimelineOpened`，成功才同一抽象交易內 stage D1 與 D5／D8／D11／D12 jobs；D365 實作 `TryMarkTimelineOpened`、`StageJob` 目前均 fail closed。歷史快照無 `new_timelineopened` 或 `new_timelineopenedon`。欲使用兩欄及原 `new_billingperiod` RowVersion CAS，仍需支援既有表增欄的部署工具與具名已發布讀回；D1 標記、版次、durable job／outbox 必須由同一 Dataverse transaction owner 原子提交。外部 Hangfire／SQL 不可冒稱與 Dataverse 同一交易，應由 D365 持久 outbox/job 作權威並以穩定 JobKey、可恢復 dispatcher 和消費端冪等處理。
+- 原虛擬帳號來源：已發布快照的 `new_paymentattempt` 沒有 `new_virtualbankcode`、`new_virtualaccount`、`new_virtualaccountexpireson`，沒有可證明原帳號來源的讀回欄。`D365VirtualAccountBilling.ReadOriginalAsync` 目前明確回 ContractGap，沒有呼叫銀行或建立新帳號的路徑。因此不能提供來源或授權讀回欄，補充欄位仍未發布／未部署。不得查銀行、建立新帳號或以目前付款帳號代替原帳單帳號。
+- F8／F4／F5 權威：`billing.contacts` 的 Tenant Read 是線 A 程式端暫定 policy code，未有已發布 F8 feature／角色種子讀回；`CanEditAsync` 固定 false，更新拒絕。F4 `IBillingAuthority`／`IBillingTransaction` 介面存在，但 D365 transaction 的交易方法仍回 ContractGap；D1 `D365BillingD1RecipientAuthority` 固定回 `Unavailable` 且不呼叫 F5。未找到可把付款狀態、帳期版次、D1 唯一標記、F4 job/outbox、incident 及 F5 原事件 Contact／Channel／BindingVersion fence 序列化的已驗證持久 owner。故正式 writer、入帳、虛擬帳號讀取、F4 job 消費、F5 發送仍維持 fail closed。
+
+結論：20:01 的欄位與契約方向可留在線 A 離線合成候選，未能從既有發布證據核成現況或批准 schema。此快照 key 欄序差異、phase 12 工具能力不足與 fresh export 缺失仍是結構限制；不建立 schema plan，不套用、不連 D365、不查付款原單、不入帳、不發送 LINE。外部雙模型審查因供應商額度不足未完成。
