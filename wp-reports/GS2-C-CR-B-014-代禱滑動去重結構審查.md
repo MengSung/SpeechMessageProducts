@@ -1,0 +1,24 @@
+# CR-B-014 G2-1 代禱原事件與十分鐘滑動去重結構審查
+
+## 2026-12-09 09:53 Asia/Taipei (UTC+08:00)
+
+本次唯讀核對線 B 提出的【暫定】`new_gs2prayersubmission`／`new_gs2prayerwindow` 候選、目前已發布 `new_auditentry` 快照及 G2-1 原事件重試責任。未修改線 B 工作樹，未產生 schema plan，未連線或寫入 D365。外部雙模型審查仍暫停且未完成。
+
+## 候選結構判讀
+
+- 將代禱提交原事件與每位 Contact 的滑動視窗分成兩個實體，方向合理。Submission 全組織唯一 OperationId 可供未知結果依原鍵讀回；Window 以 `(new_tenantid,new_contactid)` 唯一列及 RowVersion CAS 作跨主機序列化點。兩者在同一 `ExecuteTransactionRequest` 內提交，CAS 競爭後重新讀取並重規劃，可避免同一教會、同一 Contact 的並行請求各自通過十分鐘去重。
+- 已發布快照 `d365/snapshots/goodshepherd20/20261207-193838-1820587-104c4cf241134960af54636c1977238a/metadata.json` 顯示 `new_auditentry` 為 `OrganizationOwned`、`audit=false`，主鍵為 `new_auditentryid`，主名稱為 `new_name`，且只有 Active 鍵 `(new_eventid,new_tenantid)`。它按事件追加記錄，沒有 Contact 範圍唯一鍵與每 Contact 可變 CAS 視窗，不能替代 `new_gs2prayerwindow`。可用的系統 `versionnumber` 不會補足缺失的 scope 唯一性或視窗狀態。
+- Submission 與 Window 均提議 `UserOwned`、`Audit=true`，符合按使用者／Contact 隔離與持久操作歷程的方向，但尚非核准或已發布結構。必須由 fresh metadata gate 精確核 Primary ID、`PrimaryNameAttribute=new_name`、各欄位型別／長度／RequiredLevel、Owner、Audit、樂觀並行、Active key 欄序，以及 Account／Contact Lookup 的 Delete 行為。候選目前沒有逐欄 RequiredLevel、主鍵名稱與關聯刪除行為定義。
+- `new_generation` 應為必填正 BigInt 的業務世代，首次建立及每次 CAS 成功的增量規則須固定；RowVersion 是獨立的 CAS 版本，不能互相代替。當 Window 首次 Create 發生唯一鍵競爭時，整筆交易回滾後須按原 Contact scope 讀回並重規劃。
+- 十分鐘判定應使用伺服器權威 UTC 時鐘及 `new_submittedon` 的正規化 UTC 值，明定邊界條件與重試時鐘快照。查重必須限定同一已驗 Tenant／Contact，且原文字比較要沿用固定正規化規則；跨台北日期、週期或 DST 不應改變十分鐘範圍。
+
+## 尚待補齊的契約
+
+- `new_body` 保存祈禱正文。提案未定義資料列與 `Audit=true` 稽核副本的權限、保存期限及清理授權，也未說明原事件長期重送時所需的冪等資料如何與正文刪除協調。GS-D15 若未涵蓋此類資料，需由資料擁有者提供權威期限；期限未決前不設 TTL、不啟動清理，也不註冊正式 writer。
+- OperationId 的權威來源與格式需同時涵蓋 LINE Webhook 與 LIFF，明定伺服器如何將原事件／提交意圖映射成 canonical GUID，並保證重送固定沿用、不接受客戶端任意鍵作為授權。原鍵命中時須核對 Tenant、Contact、正文、提交時間與結果；任何 scope 不符均 fail closed。
+- F6 原 Channel／Contact 綁定與有效操作者須在提交時由權威來源 fencing。交易前唯讀查詢不足以阻止查詢後撤權的競爭。現有 CR-B-014 未提供可證明與 D365 寫入原子化的 Host 入口；線 C 尚未確認可用的提交時 F6 權威入口，需線 A／C 另交具名介面、交易序列及撤權競爭回執。結構候選不能自行授權。
+- `new_body` 長度 2000、所有新欄位必填性、Primary Name 值格式、四個 Account／Contact 關聯的 Restrict／刪除政策、OperationId 全組織唯一性與未知結果恢復上限，需在變更單及離線 metadata／交易矩陣中明文固定。
+
+## 結論與邊界
+
+CR-B-014 可依上述條件繼續離線 SDK 合成矩陣；現階段不核准欄鍵，不以 `new_auditentry` 取代 Window CAS。權威保存期限、原始操作鍵契約、RequiredLevel／主鍵／Lookup 關聯及提交時 F6 fencing 未補前，正式 Prayer writer、AddLaneB 註冊與資料列寫入保持關閉。此次沒有 D365 plan、apply、發布讀回或外部模型審查。完整結論已登錄《需要你協助.md》及 `GS2-D365變更紀錄.md`。
