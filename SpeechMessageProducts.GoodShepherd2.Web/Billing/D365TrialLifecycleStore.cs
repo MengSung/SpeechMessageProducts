@@ -1,0 +1,209 @@
+/*
+ * 檔案整體說明
+ * 目的與定位：G4-2 D365 試用生命週期四個 Core port 的隔離候選，依 CR-A-015 僅限 goodshepherd20 測試組織。
+ * 主要流程：每次呼叫先檢查呼叫端取消、固定產品及組織設定，再借用單次 SDK lease 驗證 WhoAmI 與組織唯一名稱；
+ * 接著以 RetrieveAsIfPublished=false 取得 Account、claim、cleanup resource、menu swap 的新鮮 metadata，核對
+ * 試用世代欄位能力、UserOwned／Audit／樂觀並行及三把 Active alternate key。任一缺少或形狀不符即在業務列 I/O 前拒絕。
+ * 適用範圍與不變條件：CR-A-015 目前仍是暫定欄鍵提案，未交付發布 SDK 讀回；完整欄位映射、同交易 F8 權限、
+ * account RowVersion CAS、租約 fence 及原事件復原尚無可執行的權威契約。因此 metadata 通過也不會讀寫業務列，
+ * 而是回固定契約例外；不得把暫定欄位推測成已核定結構或回報成功／查無／衝突。
+ * 使用邊界與維護：manager 由 Host 擁有，本類只借用並確定釋放一次 lease；任何 SDK 身分或 metadata 故障淘汰該 lease。
+ * 同步 SDK 操作在返回前完整排空，呼叫端取消於 SDK 邊界前後傳遞。每次操作的資料只留在 stack，無 cache、timer、背景工作或跨租戶狀態。
+ * 驗證方式：合成 SDK 測試移除或扭曲每項 Published metadata，斷言任何 mismatch 都早於業務列讀寫；此離線候選不代表實機發布讀回。
+ */
+using Microsoft.Crm.Sdk.Messages;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
+using SpeechMessage.Scheduling;
+using SpeechMessageProducts.GoodShepherd.Core.Lifecycle;
+using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
+using SpeechMessageProducts.GoodShepherd2.Web.Scheduling;
+using ToolUtilityNameSpace.Dataverse;
+
+namespace SpeechMessageProducts.GoodShepherd2.Web.Billing;
+
+/// <summary>表示 CR-A-015 尚無完整發布讀回與可安全映射的生命週期欄位契約。</summary>
+internal sealed class D365TrialLifecycleContractException : InvalidOperationException
+{
+    /// <summary>固定且不包含教會、試用、付款或 SDK 欄位資料的錯誤訊息。</summary>
+    internal const string SafeMessage = "G4-2 權威資料契約尚未完成發布讀回；操作已拒絕。";
+
+    /// <summary>建立可安全分類的固定契約錯誤。</summary>
+    internal D365TrialLifecycleContractException() : base(SafeMessage) { }
+}
+
+/// <summary>依暫定 CR-A-015 守門四個 G4-2 Core port，發布能力確認前拒絕所有業務列 I/O。</summary>
+internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetentionStore,
+    ITenantCleanupAuthority, ITrialMenuSwapAuthority
+{
+    private const string Product = "GoodShepherd2";
+    private const string TrialClaim = "new_gs2trialclaim";
+    private const string CleanupResource = "new_gs2cleanupresource";
+    private const string MenuSwap = "new_gs2menuswap";
+    private const string TrialGeneration = "new_trialgeneration";
+    private const int Yes = 100000001;
+    private readonly IDataverseConnectionManager manager;
+    private readonly SchedulingOptions deployment;
+
+    /// <summary>保存 Host 的固定測試部署快照與借用型連線管理器，不接收 request 權限或 SDK service。</summary>
+    public D365TrialLifecycleStore(IDataverseConnectionManager manager, SchedulingOptions deployment)
+    {
+        this.manager = manager ?? throw new ArgumentNullException(nameof(manager));
+        this.deployment = deployment ?? throw new ArgumentNullException(nameof(deployment));
+    }
+
+    /// <summary>以新鮮 Published metadata 守門，未核定的原單 claim 欄位不能讀取或建立。</summary>
+    public Task<TrialClaimResult> ClaimAsync(LifecycleScope scope, TrialMaintenanceAction action, Guid? actorId,
+        DateTimeOffset nowUtc, CancellationToken cancellationToken) => Reject<TrialClaimResult>(scope, cancellationToken);
+
+    /// <summary>缺完整 claim 欄位與原鍵復原契約時拒絕讀取，不能以 null 假裝沒有 pending claim。</summary>
+    public Task<TrialMaintenanceClaim?> ReadPendingClaimAsync(LifecycleScope scope, Guid trialId,
+        CancellationToken cancellationToken) => Reject<TrialMaintenanceClaim?>(scope, cancellationToken);
+
+    /// <summary>未知欄位映射與原交易尚未發布前拒絕保存付款結果或後續生命週期意圖。</summary>
+    public Task<TrialLifecycleOutcome> RecordAsync(TrialMaintenanceClaim claim, TrialLifecycleOutcome outcome,
+        TrialBankEvidence? evidence, DateTimeOffset? retainUntilUtc, CancellationToken cancellationToken) =>
+        Reject<TrialLifecycleOutcome>(claim?.Trial.Scope ?? default, cancellationToken);
+
+    /// <summary>拒絕以不完整試用狀態映射回傳查無，且不讀取任何試用或教會資料列。</summary>
+    public Task<TrialLifecycleSnapshot?> ReadAsync(LifecycleScope scope, Guid actorId,
+        CancellationToken cancellationToken) => Reject<TrialLifecycleSnapshot?>(scope, cancellationToken);
+
+    /// <summary>在恢復條件、F8 權限及原名額同交易 CAS 未有發布契約時拒絕任何更新。</summary>
+    public Task<TrialLifecycleOutcome> TryRestoreAsync(TrialLifecycleSnapshot expected, Guid actorId,
+        DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+        Reject<TrialLifecycleOutcome>(expected?.Scope ?? default, cancellationToken);
+
+    /// <summary>清理 claim 及完整資源清冊未有發布欄鍵讀回時拒絕清理或名額釋放。</summary>
+    public Task<TenantCleanupClaimResult> ClaimCleanupAsync(LifecycleScope scope, Guid expectedTrialId,
+        DateTimeOffset nowUtc, CancellationToken cancellationToken) => Reject<TenantCleanupClaimResult>(scope, cancellationToken);
+
+    /// <summary>逐資源唯一鍵、狀態、owner 與 fencing 尚未核准前拒絕執行外部或 Dataverse 清理。</summary>
+    public Task<TrialLifecycleOutcome> ProcessResourceAsync(TenantCleanupPlan plan, CleanupResource resource,
+        CancellationToken cancellationToken) => Reject<TrialLifecycleOutcome>(plan?.Trial.Scope ?? default, cancellationToken);
+
+    /// <summary>異常 outbox 尚無已發布的原子範圍與映射，拒絕寫入任何業務列。</summary>
+    public Task RecordCleanupFailureAsync(TenantCleanupPlan plan, LifecycleAnomaly anomaly,
+        CancellationToken cancellationToken) => Reject(plan?.Trial.Scope ?? default, cancellationToken);
+
+    /// <summary>換版 saga 及其 Active key 未完成發布讀回前拒絕建立或取得續作權。</summary>
+    public Task<TrialMenuSwapClaim> PrepareDestinationAsync(LifecycleScope scope, Guid trialId,
+        CancellationToken cancellationToken) => Reject<TrialMenuSwapClaim>(scope, cancellationToken);
+
+    /// <summary>LINE 權限、目的地及同世代 stage fence 未有可驗證契約時拒絕連結或驗證宮格。</summary>
+    public Task<TrialLifecycleOutcome> LinkAndVerifyAsync(TrialMenuSwapPlan plan,
+        CancellationToken cancellationToken) => Reject<TrialLifecycleOutcome>(plan?.Scope ?? default, cancellationToken);
+
+    /// <summary>未能證明原宮格與已連結目的地仍屬同世代時拒絕退役來源宮格。</summary>
+    public Task<TrialLifecycleOutcome> RetireOriginalAsync(TrialMenuSwapPlan plan,
+        CancellationToken cancellationToken) => Reject<TrialLifecycleOutcome>(plan?.Scope ?? default, cancellationToken);
+
+    /// <summary>換版異常原鍵及 outbox 欄位尚未發布讀回時拒絕保存失敗狀態。</summary>
+    public Task RecordSwapFailureAsync(TrialMenuSwapPlan plan, LifecycleAnomaly anomaly,
+        CancellationToken cancellationToken) => Reject(plan?.Scope ?? default, cancellationToken);
+
+    /// <summary>以固定部署及新鮮 metadata 驗證組織邊界；任何缺口都不觸碰業務列，SDK lease 由同一呼叫釋放。</summary>
+    private Task<T> Reject<T>(LifecycleScope scope, CancellationToken cancellationToken)
+    {
+        EnsurePublishedContract(scope, cancellationToken);
+        return Task.FromException<T>(new D365TrialLifecycleContractException());
+    }
+
+    /// <summary>Task 型介面共用同一取消、lease 與 Published metadata 守門路徑。</summary>
+    private Task Reject(LifecycleScope scope, CancellationToken cancellationToken)
+    {
+        EnsurePublishedContract(scope, cancellationToken);
+        return Task.FromException(new D365TrialLifecycleContractException());
+    }
+
+    /// <summary>在業務列 I/O 前驗證固定部署、實際組織及所有四組新鮮 Published metadata。</summary>
+    private void EnsurePublishedContract(LifecycleScope scope, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!scope.IsValid || deployment.Product != Product ||
+            deployment.OrganizationId != D365TenantApplicationAccountLookup.TestOrganizationId)
+            throw new InvalidOperationException("The G4-2 deployment scope is invalid.");
+
+        GoodShepherd2SchedulingCrmLease.Execute<object?>(manager, deployment.OrganizationId, service =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (service.Execute(new RetrieveCurrentOrganizationRequest()) is not RetrieveCurrentOrganizationResponse organization ||
+                organization.Detail is not { UniqueName: "goodshepherd20" } detail ||
+                detail.OrganizationId != D365TenantApplicationAccountLookup.TestOrganizationId)
+                throw new InvalidOperationException("The G4-2 organization identity is invalid.");
+
+            RequirePublishedContract(service);
+            cancellationToken.ThrowIfCancellationRequested();
+            return null;
+        }, cancellationToken);
+    }
+
+    /// <summary>要求明確的非 AsIfPublished metadata、正式主鍵及 CR-A-015 已提議的 Active keys。</summary>
+    private static void RequirePublishedContract(IOrganizationService service)
+    {
+        var account = ReadMetadata(service, "account");
+        var claim = ReadMetadata(service, TrialClaim);
+        var cleanup = ReadMetadata(service, CleanupResource);
+        var swap = ReadMetadata(service, MenuSwap);
+
+        if (account.PrimaryIdAttribute != "accountid" || !HasBigInt(account, TrialGeneration) ||
+            account.IsOptimisticConcurrencyEnabled != true)
+            throw new D365TrialLifecycleContractException();
+
+        RequireTable(claim, TrialClaim, ["new_tenantid", "new_trialid"]);
+        RequireTable(cleanup, CleanupResource,
+            ["new_tenantid", "new_trialid", "new_generation", "new_resourcekind", "new_resourceid"]);
+        RequireTable(swap, MenuSwap, ["new_tenantid", "new_trialid", "new_generation"]);
+    }
+
+    /// <summary>只讀取發布 metadata；response 缺失、LogicalName 不一致或候選要求 AsIfPublished 都拒絕。</summary>
+    private static EntityMetadata ReadMetadata(IOrganizationService service, string logicalName)
+    {
+        var response = service.Execute(new RetrieveEntityRequest
+        {
+            LogicalName = logicalName,
+            EntityFilters = EntityFilters.Entity | EntityFilters.Attributes | EntityFilters.Relationships,
+            RetrieveAsIfPublished = false
+        }) as RetrieveEntityResponse;
+        if (response?.EntityMetadata is not { } metadata || metadata.LogicalName != logicalName)
+            throw new D365TrialLifecycleContractException();
+        return metadata;
+    }
+
+    /// <summary>檢查 UserOwned、Audit、RowVersion 能力與唯一且 Active 的精確 key 欄序。</summary>
+    private static void RequireTable(EntityMetadata metadata, string logicalName, string[] keyFields)
+    {
+        var keyName = logicalName switch
+        {
+            TrialClaim => "new_ak_gs2trialclaim_scope",
+            CleanupResource => "new_ak_gs2cleanupresource_resource",
+            MenuSwap => "new_ak_gs2menuswap_trialgeneration",
+            _ => throw new D365TrialLifecycleContractException()
+        };
+        var key = metadata.Keys?.SingleOrDefault(candidate => candidate.LogicalName == keyName);
+        if (metadata.PrimaryIdAttribute != logicalName + "id" || metadata.PrimaryNameAttribute != "new_name" ||
+            metadata.OwnershipType != OwnershipTypes.UserOwned || metadata.IsAuditEnabled?.Value != true ||
+            metadata.IsOptimisticConcurrencyEnabled != true || key is not
+                { EntityKeyIndexStatus: EntityKeyIndexStatus.Active } ||
+            !key.KeyAttributes.SequenceEqual(keyFields, StringComparer.Ordinal) ||
+            !HasUniqueAttributes(metadata, keyFields) ||
+            !HasRequiredAccountLookup(metadata, "new_tenantid") ||
+            !HasRequiredAccountLookup(metadata, "new_trialid") ||
+            keyFields.Contains("new_generation", StringComparer.Ordinal) && !HasBigInt(metadata, "new_generation"))
+            throw new D365TrialLifecycleContractException();
+    }
+
+    /// <summary>每一正式 key 欄位都必須恰有一份 Published attribute 定義，不能依缺值或同名欄位猜測。</summary>
+    private static bool HasUniqueAttributes(EntityMetadata metadata, string[] fieldNames) =>
+        fieldNames.All(field => metadata.Attributes?.Count(attribute => attribute.LogicalName == field) == 1);
+
+    /// <summary>教會與原試用 key 欄位必須是唯一目標 account 的 Lookup，避免跨實體 GUID 混用。</summary>
+    private static bool HasRequiredAccountLookup(EntityMetadata metadata, string fieldName) =>
+        metadata.Attributes?.OfType<LookupAttributeMetadata>().SingleOrDefault(attribute => attribute.LogicalName == fieldName)
+            is { Targets: { Length: 1 } targets } && targets[0] == "account";
+
+    /// <summary>只接受正式 Int64 metadata，避免把選項整數或系統 versionnumber 當業務世代。</summary>
+    private static bool HasBigInt(EntityMetadata metadata, string field) =>
+        metadata.Attributes?.OfType<BigIntAttributeMetadata>().Count(attribute => attribute.LogicalName == field) == 1;
+}
