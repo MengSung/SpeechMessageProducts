@@ -245,3 +245,10 @@ G1-5 生產 adapter 在固定 goodshepherd20 組合下可解析；完整 Host �
 此外，`D365AdminBindingStoreTests` 成功與回覆遺失案例可讀回完整 `AdminBindingReceipt`，沒有邀請主鍵／來源 webhook event 形狀的 Core 欄位遺漏；既有 `InviteRedeemTextHandler` 只在一般 router 已收妥回執後派發，G1-5 adapter 的重播依教會與 OperationId 及邀請列版本讀回。此離線結果不證明跨 router 入口會使用同一交易，現有 CX-024 協作事項仍須以線 B／C 已採用契約與其讀回證據結清。
 
 本次沒有呼叫 LINE、D365、銀行或 SQL，沒有部署或操作測試資料。外部雙模型審查因供應商額度不足未完成。
+
+
+## 2026-12-10 03:46 Asia/Taipei (UTC+08:00) 重基後管理員綁定離線複驗
+
+重基至整合基底 `3b84e7bdf` 後，`D365AdminBindingStoreTests`、`AdminBindingReadbackTests` 與 `CompositionTests` 的 Release 定向測試合計 77／77 通過，零失敗、零略過。覆蓋合成 SDK 的 F3 account 同值 RowVersion CAS、Contact／原邀請／admin assignment／audit 原子交易路徑、回覆遺失原 OperationId 讀回，以及 Host 服務解析與匿名拒絕。這不是 D365 跨程序 CAS 或 LiveGS2 實機證據。
+
+F12 父 Action V2、核定測試教會、正式原事件與權限讀回及精確清理仍未交付，故未執行 `AdminBinding_D365Readback`，未取得 D365 lease，未呼叫 LINE 或寫入 D365。外部雙模型審查仍未完成。
