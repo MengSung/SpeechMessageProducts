@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "第一個未完成包仍 G1-7：正式 F9 同交易 owner 缺席，入口維持 fail closed；保持每包依序續做離線工作。G1-6 七日交接已 5/5 離線重驗。G2-1 的週列、Prayer/Proxy fail-closed 與簽到 LiveGS2 原回執已對帳；VerseReply 依線 C 未核准 schema／DI 維持未註冊。G2-3 CR-B-015 的 fresh metadata／durable F4 outbox 仍待。G4-5 CR-B-013 暫定帳期 CAS store 已由 AddLaneB 固定測試組織註冊，metadata gate／9個候選測試／20個 Invoice 回歸與 Web 2,450 通過；三欄未發布、IInvoicingService payload／原來源讀回、A Outbox owner、E0及測試字軌未齊，consumer 未註冊。接續 G2-3 可自辦項及其後工作包，不等待協助回覆。外部雙模型審查因額度不足未完成。",
+  "nextAction": "繼續逐包完成可自辦的資料層與 Host/F4 接線。G1-7 原 F9 同交易 owner、G2-1 Prayer／F6 與 VerseReply 核准、G2-3 原小組／durable outbox、G2-4 授權／額度／投遞 owner、G3-1 原來源／F4/F5、G3-3 Slot CAS／Reply owner、G4-5 invoice payload／原來源讀回／Outbox 尚缺時，保留 fail closed 並沿協助單交接。AddLaneB 組合 Release 26/26 通過，TRX SHA-256 4B8C7A015209118BE91B78529A36889BD952D1CBBD0DD9D0116D499EA893C0E2。接續 G2-1 可離線補完項及其後第一輪項目；G4-5 status CAS 候選回歸 20/20。外部雙模型審查因額度不足未完成。",
   "createdAt": "2026-12-04T01:39:09+08:00",
   "branch": "gs2/lane-b",
   "trellisTask": ".trellis/tasks/12-04-12-04-gs2-g1-lane-b",

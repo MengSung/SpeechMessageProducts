@@ -111,3 +111,8 @@ G2-1 VerseReply protocol、D365 source 與 CheckInHandler Release 回歸 26／26
 最終 composition suite Release 10／10，TRX SHA-256 `17F2AD6DA2C75F543AF5409959EA52337D30DF86DD69CD05E958606090996527`。線 C CR-B-011 最新回覆未核准 schema、DI 或 LiveGS2；正式 Reply source 維持未註冊。外部雙模型審查因供應商額度不足未完成。
 G4-5 CR-B-013【暫定】status adapter／metadata gate 與 fixed-organization AddLaneB 組合測試完成。新欄缺少時 schema gate 在資料列 Retrieve 前拒絕；合成 SDK 測試覆蓋 IfRowVersionMatches、賣方／InvoiceId 綁定、版次、狀態回退、未知提交後原帳期讀回與 lease fault／Dispose。定向 9／9、InvoiceHosting／IssueHandler 20／20、Web.Tests 全套 2,450／2,450。線 A durable Outbox／publisher、共通發票 ledger、E0／測試字軌及新鮮欄位讀回仍缺，沒有 D365 寫入或部署。外部雙模型審查因供應商額度不足未完成。
 G4-5 ledger publisher/adapter 仍無法接線：`BillingInvoiceIntent` 缺 `IssueRequest` 所需買受人與明細，公開共通服務缺原來源讀回 API；已通知線 A。E0、測試字軌與 Outbox owner 亦未齊，consumer 維持未註冊。外部雙模型審查因供應商額度不足未完成。
+
+
+## 2026-12-10 02:04 Asia/Taipei (UTC+08:00) 線 B 組合續驗
+
+本地 Release AddLaneB／F4 條件組合 26／26 通過。此回合包含 G1-7 決定 owner 的 fail-closed 2 案、G2-3 Care 8 案、G2-4 Greeting 8 案、G3-1 Calendar 2 案、G3-3 Service 2 案及 G5-4 retention 2 案。它只證明各 Host 組合與明列條件下可解析或拒絕註冊，沒有證明正式 D365 writers、durable F4 outbox 或實機工作已接通。TRX 位於 C:\ProgramData\SpeechMessage\evidence\gs2\first-round\lane-b-recomposition-20261210-0159\lane-b-composition-verified.trx，SHA-256 4B8C7A015209118BE91B78529A36889BD952D1CBBD0DD9D0116D499EA893C0E2。外部雙模型審查因供應商額度不足未完成。
