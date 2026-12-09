@@ -88,3 +88,13 @@ G1-7 固定 goodshepherd20 組合測試現已解析 `IInviteWebhookScopeResolver
 剩餘風險：`gs2.daily.proxy-attendance` 與 `small-group-leader` 尚未以測試站權限讀回確認，`new_source` 欄位尚無本輪 D365 fresh metadata 證據。本提交只證明組合及合成行為，不能作為 Host 部署、F8 授權、D365 寫入或 LiveGS2 通過依據。Prayer writer、F6 提交 fencing 及同週原子交易仍未實作。G2-1 未完成。
 
 外部雙模型審查因供應商額度不足未完成。本地審查不是外部審查，也不標記為已通過雙模型審查。
+
+
+2026-12-09 22:05 Asia/Taipei (UTC+08:00)｜本地驗證與安全界線。Web.Tests Release 2,438／2,438 通過。G2-1 LiveGS2 專項 1／1 通過，回執 SHA-256 653D4559DF59CD46960155430B43B4F23DF75F3E7EC44A635C3D5F0186EA28A8；8 列與 8 Contact 清理歸零。writer 十次均回 false、Reply 均 AlreadyRecorded，需再查未知提交回讀的分類語意；未標記八次首次回覆通過。兩次失敗試跑留下的本輪資料均依各自前綴及 RowVersion 清理並讀回零。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-09 22:32 Asia/Taipei (UTC+08:00)｜全方案本地守門已依 02 §4 完成：Release build 0 錯誤／67 警告；32 個 TRX、16,072 通過、42 依核定 filter 排除、0 失敗。檔案說明 3,279 檔、TextEncoding Changed 6 檔、ProgressPage 28／28、JS 語法、65 項方案清單及 diff check 通過。外部雙模型審查因供應商額度不足未完成。
+
+
+2026-12-09 23:12 Asia/Taipei (UTC+08:00)｜02 §4 Release 守門重跑。完整方案 Release 建置 0 警告／0 錯誤；32 個測試回合共 16,072 通過、42 項依核定 filter 排除、0 失敗。 GS2_TEST_DB=GS2_LaneB_Test、EINVOICE_TEST_DB=EInvoice_LaneB_Test。建置 log SHA-256 012B5EC01ABC85AD1083BFDE1B5FF4E1F94888E032D01AF2E588764975B1CDB2，測試 log SHA-256 A91498E0D103CD94DD92A8864A19BE19DEF5AB09931F12C5F4899AAEA41A7BAE，證據目錄 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-b-final-gate-20261209-2241。 檔案說明 3,279 檔零失敗、Changed 編碼檢查 6 檔零問題、ProgressPage 28／28、進度 JavaScript 語法、方案 65 項與 git diff --check 通過。 外部雙模型審查因供應商額度不足未完成，未標記為通過。
+2026-12-09 23:12 Asia/Taipei (UTC+08:00)｜測試篩選處置紀錄。初次只使用 Category!=LiveGS2，因未依 02 §4 完整列出排除類別而意外納入 Live3P／T01 GET 測試；T01 寫入案例在缺少 D365 鎖時於讀取秘密及 HTTP 呼叫前拒絕，其他站台探測皆為 GET，逾時或 readiness 失敗，沒有 D365 或 LINE 寫入。該次被中止且沒有完整 TRX，不作驗收證據。其後已按 02 §4 原樣 filter 重跑並通過。
+2026-12-09 23:21 Asia/Taipei (UTC+08:00)｜線 C CR-B-011 候選唯讀複核交接。其 23:16 核對本地 HEAD 615690d0b 與 dbb6a31b6 的 capability、adapter、兩個合成測試檔無差異；欄鍵／欄型 gate、RowVersion CAS 與同一 ExecuteTransactionRequest 候選相符。此為離線候選，不是 fresh goodshepherd20 已發布 metadata；GS-D15 保存期限／重送上限未決，清理停用。沿用既有 Release 46／46 回執，未重跑、未產生 plan 或連線／寫入 D365。
