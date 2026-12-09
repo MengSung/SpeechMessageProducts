@@ -37,3 +37,9 @@ F4 候選 job 必須先定義由 D365 job 列作 durable source of truth，或�
 ## 結論
 
 候選方向可供線 A 離線合成測試，但沒有新鮮發布讀回，也沒有可支持 CR-A-014 欄位／表的部署入口。歷史已發布快照確認三把既有 key 的欄序與版控 schema 不同。F8 feature／讀寫權限、F4 durable job 原子來源及 F5 綁定 fence 尚未形成已驗證權威契約。此為條件式離線結構與交易能力審查，不是 schema 核准、部署放行或實機通過。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-09 12:16 D1／F5 組合接線複核
+
+唯讀檢查線 A 最新未提交候選後，執行篩選守門 3／3，再跑 `D365BillingAuthorityTests`、`BillingD1NotificationTests` 與 `CompositionTests`，net10.0 共 67／67 通過、零失敗、零略過。TRX SHA-256 `15DB0B5B56502672185E1B4B20FA5B3C3C9DC1273DA79CC60D7D8037B01018B7`。Host 組合根現在條件式註冊 `BillingD1NotificationDispatcher`，在固定產品／組織、manager 與 Host 排程組態齊備時可解析；離線 tests 以合成 IAccessPolicy、SDK、F5 gateway 驗 Tenant Read、Self scope 拒絕、收件資料隔離及 D1 proof 比對。
+
+但正式 `D365BillingD1RecipientAuthority.WithCurrentRecipientAsync` 仍固定回 `Unavailable`，不讀原 D1 job、帳期、Contact、Channel、F3 配發／綁定世代，也不執行 delegate。proof 介面要求原 D1 intent、同帳期、同教會有效聯絡人、已凍結 Channel／BindingVersion 與不超過一分鐘的 UTC grant，尚無可取得該 proof 的持久權威實作。故 67／67 只證明離線合成契約與 Host 註冊，不證明有可推播的正式 F3/F4 fence、D365 讀回或 LINE 傳送。CR-A-014 仍未具備可寫交易及部署條件。
