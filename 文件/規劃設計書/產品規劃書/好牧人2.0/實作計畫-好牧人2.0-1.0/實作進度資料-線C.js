@@ -7,7 +7,7 @@
 window.GS2_PROGRESS = window.GS2_PROGRESS || {};
 window.GS2_PROGRESS.C = {
   lane: 'C',
-  lastUpdated: '2026-12-10T02:28:00+08:00',
+  lastUpdated: '2026-12-10T02:34:00+08:00',
   packages: {
     'G1-0b': { status: '自動測試通過（實機待補）', started: '2026-12-04 01:46 Asia/Taipei (UTC+08:00)', finished: '2026-12-06 13:21 Asia/Taipei (UTC+08:00)', commit: 'da160a16010022a1a7d0f1e3cfbbf4fa37f022f8', pending: '2026-12-05 15:59 Asia/Taipei (UTC+08:00) goodshepherd20 第二批獨立 verify=0、三鍵 Active、等值匯出已交接 A、B；C-013 SDK 43／43（含 C-020 宮格四欄鍵拒重與零殘留）。C-038 與 CX-008 限指定教會完成讀回，管理員會友指派由 B 接續。原第二批首次發布檢查未保留完整寫後純值。construction／association 延期。2026-12-05 20:50 Asia/Taipei (UTC+08:00) 已另完成 new_channelslot 三個圖示的已發布讀回，結構與圖示 verify 均回 0，整合含 23c3f7b6d。外部雙模型審查因供應商額度不足未完成。外部安全審查與最終驗收待補。 2026-12-06 04:31 Asia/Taipei (UTC+08:00) 複核既有工作包提交已在遠端 88e109a23；更新版報告列有原始回執與待補項目。 2026-12-06 13:21 Asia/Taipei (UTC+08:00)｜05 第一輪結案。goodshepherd20 已發布 Phase 9／C-013 讀回。construction／association 延期，原案公告以外的 Host 實機、原第二批首次寫後純值歷史缺檔及外審列第二輪（R2-C-001～003）。', report: 'wp-reports/GS2-G1-0b-D365地基.md' },
     'G1-8': { status: '自動測試通過（實機待補）', started: '2026-12-04 16:51 Asia/Taipei (UTC+08:00)', finished: '2026-12-06 13:21 Asia/Taipei (UTC+08:00)', commit: 'da160a16010022a1a7d0f1e3cfbbf4fa37f022f8', pending: '2026-12-05 15:59 Asia/Taipei (UTC+08:00) goodshepherd20 已用正式引擎匯入 20 筆，同名保留獨立主鍵、同檔重送、精確清理至零均通過。實機待補：測試站的 F5 真實通知與手機。外部雙模型審查因供應商額度不足未完成。外部安全審查與最終驗收待補。 2026-12-06 04:31 Asia/Taipei (UTC+08:00) 複核既有工作包提交已在遠端 88e109a23；更新版報告列有原始回執與待補項目。 2026-12-06 13:21 Asia/Taipei (UTC+08:00)｜05 第一輪結案。具名離線雙目標各 6／6。goodshepherd20 正式匯入 20 筆、原檔重送及精確回收通過。測試站 F5／LIFF 手機、實機容量及外審列第二輪（R2-C-004～006）。', report: 'wp-reports/GS2-G1-8-會友匯入.md' },
@@ -29,6 +29,7 @@ window.GS2_PROGRESS.C = {
     M6: { result: '待判定', date: '2026-12-09 13:07 Asia/Taipei (UTC+08:00)', defects: '阻擋 0／一般 0（第一輪模擬完成；L2／L3 與同輪權威資源讀回列第二輪）', report: 'wp-reports/GS2-M6-彩排報告.md' }
   },
   log: [
+    '2026-12-10 02:34 Asia/Taipei (UTC+08:00)｜結案一致性盤點：90 的 34 個報告路徑全部存在；28 個提交為整合 HEAD 祖先，6 個未整合包全屬 A。線 C／整合遠端 SHA 為 e688e7c91313df689d11fe8ecf6b7a5080efe823，B 的 G1-7 仍進行中。',
     '2026-12-10 02:28 Asia/Taipei (UTC+08:00)｜離線核對 12/9 goodshepherd20 metadata：G2-2 new_caretask 查詢欄位、new_dueon DateTime／DateAndTime 及三個 taskstatus 值均存在。舊快照不證明 fault 時已發布檢視有效；0x80040203／0x80040216 根因未確認，未重跑 LiveGS2。',
     '2026-12-10 02:21 Asia/Taipei (UTC+08:00)｜第一輪未結案快照同步至線 C／整合遠端 SHA fe81a2fec699e7a6f85f44c3e5e62c1e57e6b531。34 包中 28 包已整合、6 個未整合包皆屬 A；B 的 G1-7 仍進行中，G2-2 LiveGS2 fault 根因未確認。',
     '2026-12-10 02:12 Asia/Taipei (UTC+08:00)｜結案快照與進度資料同步至線 C／整合遠端 SHA fe81a2fec699e7a6f85f44c3e5e62c1e57e6b531。90 對照仍為 28／34 包已整合，六個未整合包屬線 A，線 B G1-7 進行中。第一輪未結案。',

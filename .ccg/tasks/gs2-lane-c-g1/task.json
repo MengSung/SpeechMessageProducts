@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "G2-2 SavedQuery 欄位離線對帳確認 snapshot 欄位／選項存在，但快照早於 fault；RetrieveMultiple 0x80040203／0x80040216 根因仍未定，不重跑 LiveGS2。Release 全方案守門已通過，28/34 包已整合、6 包 A 待整合、B G1-7 進行中。繼續線 C 離線工作與第一輪結案差距更新；外部雙模型審查未完成。",
+  "nextAction": "已核對 90 中 34/34 報告路徑存在、28/34 提交為整合 HEAD 祖先，6 個未整合包全屬線 A（G1-3、G3-4、G3-2、G4-1、G4-2、G5-2）；線 B G1-7 仍進行中。線 C／整合遠端 SHA e688e7c91313df689d11fe8ecf6b7a5080efe823。繼續核對最新變更單及本線可自辦缺項，更新未結案快照；G2-2 LiveGS2 fault 根因未明，外部雙模型審查未完成。",
   "createdAt": "2026-12-04T01:46:00+08:00",
   "branch": "gs2/lane-c",
   "reviewStatus": "外部雙模型審查因供應商額度不足未完成"
