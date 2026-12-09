@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "持續第一輪：依線 B 回覆核清 G3-3 預設種子的版本化來源／D365 持久化契約，處理後續正式 D365 變更單；續做 G5-1 定向測試與 M4／M5 離線回放。CR-B-011 等 GS-D15 權威保存期及新鮮發布讀回，收據清理停用。",
+  "nextAction": "持續第一輪：依序核線 B 新增的正式 D365 變更單；CR-B-014 可續離線矩陣，但正文留存、OperationId、RequiredLevel／Lookup Delete 及提交時 F6 fencing 尚待明定。G5-1／M4可用案例／M5離線回歸已於2026-12-09 09:44重跑。M4完整同案F4/F9 dispatcher時間軸仍缺產品Host路徑；CR-B-011等GS-D15權威期限及新鮮發布讀回前收據清理停用。",
   "createdAt": "2026-12-04T01:46:00+08:00",
   "branch": "gs2/lane-c",
   "reviewStatus": "外部雙模型審查因供應商額度不足未完成"
