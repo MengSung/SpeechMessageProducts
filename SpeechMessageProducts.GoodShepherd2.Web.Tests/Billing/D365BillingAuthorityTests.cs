@@ -138,6 +138,45 @@ public sealed class D365BillingAuthorityTests
         lease.Verify(value => value.Dispose(), Times.Once);
     }
 
+    /// <summary>CR-A-014 持久欄鍵未發布時，所有未實作交易操作都必須明確拒絕，且不得向 SDK 發送讀寫要求。</summary>
+    [Fact]
+    public void UnpublishedBillingTransactionMethods_FailClosedWithoutSdkRequests()
+    {
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        var transaction = new D365BillingTransaction(sdk.Object, Scope());
+        var cycle = Cycle();
+        var billId = cycle.Id;
+        var operationId = Guid.NewGuid();
+        var orderNo = cycle.OrderNo;
+        var money = new SpeechMessage.Localization.Money(100m, "TWD");
+        Action[] refusedOperations =
+        [
+            () => transaction.FindOrder(orderNo),
+            () => transaction.TryUpdateOrder(new BillingOrder(billId, Scope(), orderNo, money, 1), 1),
+            () => transaction.StagePaidEvent(new BillingPaidEvent(operationId, Church, billId, orderNo,
+                100m, "TWD", DateTimeOffset.UnixEpoch)),
+            () => transaction.RecordIncident(new BillingIncident(operationId, Church, orderNo,
+                BillingPaymentStatus.Unknown, "P", "P001", "合成未知結果"), alert: false),
+            () => transaction.FindCycle(billId),
+            () => transaction.CreateCycle(cycle),
+            () => transaction.TryMarkTimelineOpened(billId),
+            () => transaction.StageJob(new BillingJobIntent(operationId, Scope(), billId,
+                BillingTimelineStage.Day5, DateTimeOffset.UnixEpoch.AddDays(5))),
+            () => transaction.StageAttempt(new BillingAttemptIntent(operationId, Scope(), billId, orderNo,
+                1, "REGULAR", DateTimeOffset.UnixEpoch.AddDays(30))),
+            () => transaction.MarkUnpaidPeriod(cycle.Input.Period, billId),
+            () => transaction.HasUnpaidDelinquency(),
+            () => transaction.ReadDelinquency(),
+            () => transaction.SaveDelinquency(new BillingDelinquencyState(null, 0, 1, BillingAccessStatus.Active))
+        ];
+
+        foreach (var operation in refusedOperations)
+            Assert.Throws<BillingPersistenceContractException>(operation);
+
+        Assert.False(transaction.IsAttemptTransportClosed(billId, 1));
+        sdk.VerifyNoOtherCalls();
+    }
+
     /// <summary>沒有 F5 Channel／綁定世代持久 fence 時不得呼叫推播委派。</summary>
     [Fact]
     public async Task D1RecipientAuthority_MissingFence_ReturnsUnavailableWithoutDelivery()
