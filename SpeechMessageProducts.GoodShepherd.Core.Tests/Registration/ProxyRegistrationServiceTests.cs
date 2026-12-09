@@ -1,8 +1,8 @@
 /*
 檔案整體說明
 目的與定位：驗證 G1-7 代理註冊邀請會沿一般人工審核流程建立待審案件。
-主要功能與流程：以合成 ProxyRegistration 回執及同教會候選來源提交姓名電話，檢查伺服器作業鍵穩定、
-資料進入待審儲存且唯一候選仍不自動綁定；其他用途、指定 Contact 或空範圍拒絕。
+主要功能與流程：以合成 ProxyRegistration 回執及同教會候選來源提交姓名電話，檢查同一邀請重送沿用伺服器作業鍵、
+不同正式邀請彼此隔離，資料進入待審儲存且唯一候選仍不自動綁定；其他用途、指定 Contact 或空範圍拒絕。
 使用邊界與維護：替身只保存當案呼叫值供斷言，不連接 D365、LINE 或 F9。測試等待每個非同步呼叫結束，
 沒有背景工作及外部資源。決定性斷言是只有已兌換的 ProxyRegistration 可進候選與 SavePending，
 而回傳值必須是儲存 owner 的正式審核 ID。
@@ -46,6 +46,29 @@ public sealed class ProxyRegistrationServiceTests
         Assert.Equal(store.FirstOperationId, store.LastSubmission.OperationId);
     }
 
+    /// <summary>同範圍、同主體但不同正式邀請仍代表不同業務意圖，不可合併至同一待審作業鍵。</summary>
+    [Fact]
+    public async Task Submit_DistinctInvitations_UsesDistinctRegistrationOperations()
+    {
+        var scope = new InviteScope(Guid.NewGuid(), Guid.NewGuid());
+        var store = new Store(scope, Guid.NewGuid());
+        var service = new ProxyRegistrationService(new RegistrationService(store));
+        var firstInvite = new InviteRedemption(Guid.NewGuid(), scope, InvitePurpose.ProxyRegistration, UserId, null);
+        var secondInvite = new InviteRedemption(Guid.NewGuid(), scope, InvitePurpose.ProxyRegistration, UserId, null);
+
+        await service.SubmitAsync(firstInvite, "王小明", "0912345678", default);
+        await service.SubmitAsync(secondInvite, "王小明", "0912345678", default);
+
+        Assert.Equal(2, store.OperationIds.Count);
+        Assert.NotEqual(store.OperationIds[0], store.OperationIds[1]);
+        Assert.All(store.Submissions, submission =>
+        {
+            Assert.Equal(scope, submission.Scope);
+            Assert.Equal(UserId, submission.LineUserId);
+            Assert.Equal(new[] { store.ContactId }, submission.CandidateContactIds);
+        });
+    }
+
     /// <summary>拒絕其他用途、預先指定 Contact、缺失 scope 及取消，且不讀取會友候選。</summary>
     [Fact]
     public async Task Submit_InvalidRedemptionOrCancellation_DoesNotQueryCandidates()
@@ -85,6 +108,12 @@ public sealed class ProxyRegistrationServiceTests
         internal int SaveCount { get; private set; }
         /// <summary>首次送審的伺服器作業識別。</summary>
         internal Guid FirstOperationId { get; private set; }
+        /// <summary>逐次觀察伺服器作業鍵，供邀請間隔離斷言使用。</summary>
+        internal List<Guid> OperationIds { get; } = [];
+        /// <summary>單次替身 owner 保存的送審命令快照。</summary>
+        internal List<PendingRegistration> Submissions { get; } = [];
+        /// <summary>本案唯一正式 Contact 候選。</summary>
+        internal Guid ContactId => contactId;
         /// <summary>最新收到的完整候選批次。</summary>
         internal RegistrationCandidate[] LastCandidates { get; private set; } = Array.Empty<RegistrationCandidate>();
         /// <summary>最新的待審命令。</summary>
@@ -109,6 +138,8 @@ public sealed class ProxyRegistrationServiceTests
             SaveCount++;
             if (FirstOperationId == Guid.Empty)
                 FirstOperationId = review.OperationId;
+            OperationIds.Add(review.OperationId);
+            Submissions.Add(review);
             LastSubmission = review;
             return Task.FromResult(new RegistrationReviewReceipt(review.Scope, review.OperationId, ReviewId));
         }
