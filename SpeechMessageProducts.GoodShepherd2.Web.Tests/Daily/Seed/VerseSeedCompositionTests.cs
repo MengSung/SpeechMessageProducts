@@ -69,11 +69,11 @@ public sealed class VerseSeedCompositionTests
             Assert.IsType<D365AttendanceWeeklyStore>(scope.ServiceProvider.GetRequiredService<IAttendanceWriter>());
             Assert.IsType<D365VerseSeedImportOperation>(
                 scope.ServiceProvider.GetRequiredService<D365VerseSeedImportOperation>());
+            Assert.Null(scope.ServiceProvider.GetService<PrayerService>());
             Assert.IsType<D365InviteCodeService>(scope.ServiceProvider.GetRequiredService<IInviteCodeService>());
             Assert.DoesNotContain(builder.Services, item => item.ImplementationType == typeof(InviteRedeemTextHandler));
         }
         else
             Assert.DoesNotContain(builder.Services, item => item.ServiceType == typeof(IInviteCodeService));
     }
-
 }
