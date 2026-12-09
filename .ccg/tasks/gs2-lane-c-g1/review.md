@@ -356,3 +356,11 @@ LiveGS2 保存證據顯示 Published SavedQuery 定位成功，而 FetchXML Retr
 ## 2026-12-10 01:16 Asia/Taipei (UTC+08:00)｜修改後全方案本地守門
 
 方案篩選守門 3／3 通過。單一 MSBuild 節點 Release 全方案 32 個 target-framework 測試回合共 15,962 Passed、0 Failed、42 NotExecuted。42 個 Deployment LiveGS2 閘門未計為通過。27 個本輪各專案 TRX 及五個多目標專案 net48 獨立補測 TRX 已保存，五個補測均通過。Deployment.Tests 4,109 Passed、42 NotExecuted、0 Failed。G2-2 定向 TRX 10／10，SHA-256 A029EF0EFF731D99A3E1236160A1DAEA4BC86474EB6E78D6803678BEE1970236；文件說明 3,249／0、C# 位元組格式與 diff check 通過。此為離線／LocalDB 結果，不代表 LiveGS2 通過。FetchXML 實機拒絕根因仍未確認，未重跑 D365。外部雙模型審查因供應商額度不足未完成。merge lock 仍由線 C 持有，因此尚未合併。
+
+## 2026-12-10 01:32 Asia/Taipei (UTC+08:00)｜線 C 合併與遠端讀回
+
+依 02 §5.2，線 C WIP 提交 750283c2e9a451fb564c9152ad808a4fee48291e 是整合分支 b8c724860ed441d58b1f14acbe8f64fdcc4cd5e3 的後代；整合工作樹乾淨，fast-forward 合併及 push 成功。獨立 ls-remote 讀回與整合工作樹 HEAD 一致，均為 750283c2e9a451fb564c9152ad808a4fee48291e。全方案同版 Release 32 target-framework 回合 15,962 通過、0 失敗、42 LiveGS2 閘門略過未計通過。剩餘結案項目仍需對照 90 與第一輪逐包結案矩陣；G2-2 LiveGS2 FetchXML fault 根因未確認。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-10 01:49 Asia/Taipei (UTC+08:00)｜第一輪結案資料快照
+
+已建立 wp-reports/GS2-第一輪結案.md，依 90 清冊列出 34 個工作包及三線第二輪待補 103 筆。當前整合 HEAD 750283c2e9a451fb564c9152ad808a4fee48291e 是 27 個清冊提交的祖先，尚有 G1-3、G3-4、G3-2、G4-1、G4-2、G5-1、G5-2 七個清冊提交未整合。線 A lane 仍進行中且其工作提交未整合，線 B G1-7 仍進行中並有未提交候選。M2–M6 的 90 彩排結果依 05 §4 保持待判定。報告明確標為未結案快照，未變更三線終點狀態。G2-2 LiveGS2 FetchXML fault 與外部雙模型審查仍未完成。
