@@ -14,3 +14,9 @@
 ## 2026-12-09 20:50 Asia/Taipei (UTC+08:00)
 
 發現並修正 `實作進度資料-線C.js` G2-2 歷史紀錄多餘引號造成的解析錯誤，將 `lastUpdated` 更新至 2026-12-09T20:50:00+08:00 並記錄此次工作樹與鎖狀態。`node --check` 通過；`node --test tools/RepoQuality/Tests/Test-ProgressPage.cjs` 28／28 通過。位元組檢查 UTF-8 無 BOM、全 CRLF、末尾 CRLF 通過。第一輪仍進行中，未標記完結。
+
+## 2026-12-10 03:01 Asia/Taipei (UTC+08:00)
+
+- CR-B-011：核對線 B HEAD `ec4a7e398da8078630cfb4dd0cf4e2b83ca0038c`，CR-B-011 capability、adapter、交易協議與測試相對 `dbb6a31b6` 無變更。兩表欄型、UserOwned／Audit、Active key、RowVersion CAS／同交易及四個 `Delete=Restrict`／【暫定】`Merge=Cascade` 閘門符合候選。沿用合成 Release 46／46 回執，SHA-256 `E62455268357A9B3E346370BD73AFFCD243614D3F91B816FCC00D508070713BB`，本輪未重跑測試。
+- 90 的 GS-D15 仍為待決定；原 Webhook Receipt 保存期間及來源重送上限沒有權威值，清理保持停用。沒有新鮮 goodshepherd20 已發布 metadata，未批准 schema、DI、LiveGS2、plan 或 apply，未連線／寫入 D365。
+- 外部雙模型審查因供應商額度不足未完成，未標記通過。

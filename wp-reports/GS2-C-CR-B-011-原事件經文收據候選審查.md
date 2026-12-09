@@ -230,3 +230,15 @@ CR-B-011 候選的欄型、Owner／Audit、history／receipt Active key 與 CAS�
 - 保存／清理：實作計畫 90 的 GS-D15 仍為「待決定」，01B 未給 Webhook receipt 權威保存期限或來源重送上限。沒有可核定的 TTL、到期狀態或刪除授權；receipt cleanup 維持停用，不排程、不刪除。這是未閉合的權威資料缺項。
 
 最近可對應此程式候選的 VerseReply Release 合成回執為 46／46，TRX SHA-256 `E62455268357A9B3E346370BD73AFFCD243614D3F91B816FCC00D508070713BB`。本次是文件與源碼唯讀核對，未重跑測試、未取得 goodshepherd20 新鮮已發布 metadata，未產生 schema plan，未連線或寫入 D365。候選符合離線 gate 與同交易方向，仍不構成已發布讀回或清理期限核定。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-10 03:01 Asia/Taipei (UTC+08:00) CR-B-011 線 B 最新候選覆核
+
+唯讀檢查線 B `gs2/lane-b`，目前 HEAD 為 `ec4a7e398da8078630cfb4dd0cf4e2b83ca0038c`。相對 Merge gate 提交 `dbb6a31b61d8fa86bda155bf3beef6ad184ee520`，CR-B-011 的 schema capability、D365 adapter、純交易協議與相關測試沒有變更；線 B 工作樹的未提交內容是其他每日出席測試、90 清冊與進度資料，未碰觸。
+
+- 欄位與結構候選：兩表均為 UserOwned、Audit=true，Primary Name 為 `new_name`，Primary ID、BigInt `versionnumber` 與 optimistic concurrency 由 strict metadata gate 核對。History 的必填欄位為 `new_name` String(100)、`new_tenantid` Account Lookup、`new_contactid` Contact Lookup、`new_recentverseids` Memo(4000)。Receipt 的必填欄位為 `new_name` String(100)、tenant／Contact／Channel Lookup、`new_operationid` String(36)、`new_selectionstatus` Choice、`new_selectedon` UserLocal／DateAndTime；`new_verseid` Lookup 為選填，Selected 必須有正式 Verse，NoVerseAvailable 必須為 null。選項值為 100000000 與 100000001。
+- 唯一鍵：History `new_ak_gs2versehistory_contact` 必須 Active，欄序 `(new_tenantid,new_contactid)`。Receipt `new_ak_gs2versereceipt_operation` 必須 Active 且全組織唯一，欄序 `(new_operationid)`。此單欄全域鍵與當前變更單表格一致，正文較早的 tenant 複合鍵文字已由後續修訂取代。
+- 併發與交易：既有 History 以原生 RowVersion 搭配 `IfRowVersionMatches` 更新；首次 History Create 或 CAS Update 與原事件 Receipt Create 同置一個 `ExecuteTransactionRequest`。未知結果只依原 OperationId 讀回並驗證 tenant、Contact、Channel 與終態，不換鍵、不重送原交易；查明無收據後最多三次重規劃。OperationId 由固定組織、原已驗 Channel、Webhook EventId 及固定用途版本衍生，不受現行教會或 Contact 綁定影響。
+- 關聯閘門：四條 Account／Contact 關聯均要求 `Delete=Restrict` 與 `Merge=Cascade`。Merge 值依線 C 2026-12-09 20:01【暫定】決定，線 B 已以 strict gate 及逐關聯 NoCascade 負向案例覆蓋。這是離線 gate 核對，不是 D365 實際關聯讀回。
+- 保存與清理：90 的 GS-D15「資料保留表」仍為待決定，01B G2-1 沒有 Webhook 原事件 Receipt 的權威保存期間或來源重送上限。不能從最近十節歷史上限、Audit log 保存期或其他資料的期限推定 Receipt TTL。故無法提供權威保留期或清理時點，Receipt cleanup 必須維持停用，不排程、不刪除。
+
+線 B 最近可對應現行 CR-B-011 程式候選的定向 Release 合成測試為 46／46，零失敗、零略過，TRX SHA-256 `E62455268357A9B3E346370BD73AFFCD243614D3F91B816FCC00D508070713BB`；測試回執對應 `dbb6a31b6`。本輪未重跑測試。沒有新鮮 goodshepherd20 已發布 metadata，未核准 schema、正式 DI、LiveGS2、schema plan 或 apply；未連線或寫入 D365。外部雙模型審查因供應商額度不足未完成。
