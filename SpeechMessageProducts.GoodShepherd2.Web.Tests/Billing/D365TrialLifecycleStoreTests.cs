@@ -1,0 +1,317 @@
+/*
+ * 檔案整體說明
+ * 目的與定位：驗證 G4-2 D365 試用生命週期候選在 CR-A-015 結構尚未發布或形狀不符時拒絕所有權威資料列操作。
+ * 主要流程：使用嚴格合成 IDataverseConnectionManager、短效 lease、固定測試組織身分及可控 RetrieveEntityResponse，
+ * 直接呼叫四個 Core port，確認未通過 Published metadata gate 時不讀取或寫入任何業務資料列。
+ * 信任邊界與隔離：測試不連線真實 D365、銀行、LINE 或排程，不執行 LiveGS2，也不建立 schema 或業務資料；
+ * 每個案例獨佔合成 SDK 與 lease，結束時確認 lease 被確定歸還，沒有跨案例狀態。
+ * 故障注入與決定性斷言：缺少實體、主鍵／Owner／Audit／RowVersion、必要欄位、Lookup 目標或 Active key 時，
+ * 必須回固定 fail-closed 例外，且 business Retrieve／RetrieveMultiple／Create／Update／ExecuteTransaction 次數皆為零。
+ * 本檔只證明離線守門，不代表 CR-A-015 已核准、已發布、已讀回或具備真實同交易能力。
+ */
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using LineMessagingProcessor.Core.ChannelPool;
+using Microsoft.Crm.Sdk.Messages;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
+using Microsoft.Xrm.Sdk.Organization;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
+using SpeechMessage.Scheduling;
+using SpeechMessageProducts.GoodShepherd.Core.Lifecycle;
+using SpeechMessageProducts.GoodShepherd2.Web.Billing;
+using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
+using ToolUtilityNameSpace.Dataverse;
+using Xunit;
+
+namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Billing;
+
+/// <summary>確認未發布的 G4-2 中繼資料在任何業務資料列 I/O 前封閉四個 Core port。</summary>
+public sealed class D365TrialLifecycleStoreTests
+{
+    /// <summary>四個 authority 的十二個方法都必須先完成完整 Published metadata 守門，再以固定契約拒絕業務操作。</summary>
+    [Fact]
+    public async Task EveryAuthorityMethod_ValidatesAllPublishedMetadataThenFailsClosed()
+    {
+        foreach (var invoke in AuthorityCalls)
+        {
+            var scenario = new Scenario(string.Empty);
+
+            await Assert.ThrowsAsync<D365TrialLifecycleContractException>(() => invoke(scenario)(CancellationToken.None));
+
+            Assert.Equal(4, scenario.PublishedMetadataReads);
+            Assert.Equal(0, scenario.BusinessRowReads);
+            Assert.Equal(0, scenario.BusinessRowWrites);
+            Assert.Equal(1, scenario.LeaseDisposals);
+        }
+    }
+
+    /// <summary>呼叫端預先取消時不應借用 SDK lease、讀 metadata 或產生業務列副作用。</summary>
+    [Fact]
+    public async Task EveryAuthorityMethod_PreCanceled_DoesNotAcquireLease()
+    {
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        foreach (var invoke in AuthorityCalls)
+        {
+            var scenario = new Scenario(string.Empty);
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => invoke(scenario)(cancellation.Token));
+
+            Assert.Equal(0, scenario.PublishedMetadataReads);
+            Assert.Equal(0, scenario.BusinessRowReads);
+            Assert.Equal(0, scenario.BusinessRowWrites);
+            Assert.Equal(0, scenario.LeaseDisposals);
+        }
+    }
+
+    private static readonly Func<Scenario, Func<CancellationToken, Task>>[] AuthorityCalls =
+    [
+        scenario => cancellationToken => scenario.Store.ClaimAsync(Scope, TrialMaintenanceAction.Capture, null,
+            DateTimeOffset.UnixEpoch, cancellationToken),
+        scenario => cancellationToken => scenario.Store.ReadPendingClaimAsync(Scope, TrialId, cancellationToken),
+        scenario => cancellationToken => scenario.Store.RecordAsync(MaintenanceClaim!, TrialLifecycleOutcome.Unknown,
+            null, null, cancellationToken),
+        scenario => cancellationToken => scenario.Store.ReadAsync(Scope, ActorId, cancellationToken),
+        scenario => cancellationToken => scenario.Store.TryRestoreAsync(Snapshot!, ActorId, DateTimeOffset.UnixEpoch,
+            cancellationToken),
+        scenario => cancellationToken => scenario.Store.ClaimCleanupAsync(Scope, TrialId, DateTimeOffset.UnixEpoch,
+            cancellationToken),
+        scenario => cancellationToken => scenario.Store.ProcessResourceAsync(CleanupPlan!, CleanupResource, cancellationToken),
+        scenario => cancellationToken => scenario.Store.RecordCleanupFailureAsync(CleanupPlan!, Anomaly!, cancellationToken),
+        scenario => cancellationToken => scenario.Store.PrepareDestinationAsync(Scope, TrialId, cancellationToken),
+        scenario => cancellationToken => scenario.Store.LinkAndVerifyAsync(MenuSwapPlan!, cancellationToken),
+        scenario => cancellationToken => scenario.Store.RetireOriginalAsync(MenuSwapPlan!, cancellationToken),
+        scenario => cancellationToken => scenario.Store.RecordSwapFailureAsync(MenuSwapPlan!, Anomaly!, cancellationToken)
+    ];
+
+    private static readonly LifecycleScope Scope = new(D365TenantApplicationAccountLookup.TestOrganizationId,
+        Guid.NewGuid());
+    private static readonly Guid TrialId = Guid.NewGuid();
+    private static readonly Guid ActorId = Guid.NewGuid();
+    private static readonly TrialLifecycleSnapshot Snapshot = new(Scope, TrialId, Guid.NewGuid(), Guid.NewGuid(),
+        "SYNTHETIC-ORDER", 1m, "TWD", DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddDays(30),
+        "1", TrialLifecycleState.Retained) { Generation = 1 };
+    private static readonly TrialMaintenanceClaim MaintenanceClaim = new(Snapshot, Guid.NewGuid(),
+        TrialMaintenanceAction.Cancel) { Generation = 1, OperationId = Guid.NewGuid(), Fence = 1,
+            LeaseExpiresAtUtc = DateTimeOffset.UnixEpoch.AddMinutes(1) };
+    private static readonly TenantCleanupPlan CleanupPlan = new(Snapshot, Guid.NewGuid(),
+        [new CleanupResource(Scope, TrialId, Snapshot.ChannelId, Snapshot.SlotId, CleanupResourceKind.UnlinkMenu,
+            Guid.NewGuid()) { EntityLogicalName = "new_menuset" }])
+        { Generation = 1, OperationId = Guid.NewGuid(), Fence = 1, LeaseExpiresAtUtc = DateTimeOffset.UnixEpoch.AddMinutes(1) };
+    private static readonly CleanupResource CleanupResource = CleanupPlan.Resources[0];
+    private static readonly TrialMenuSwapPlan MenuSwapPlan = new(Scope, TrialId, Snapshot.SlotId, Snapshot.ChannelId,
+        Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid())
+        { Generation = 1, OperationId = Guid.NewGuid(), Fence = 1, LeaseExpiresAtUtc = DateTimeOffset.UnixEpoch.AddMinutes(1) };
+    private static readonly LifecycleAnomaly Anomaly = new(Scope, TrialId, LifecycleAnomalyKind.CleanupFailed);
+
+    /// <summary>測試逐個移除或扭曲 CR-A-015 的必要 Published metadata，並斷言業務資料列操作為零。</summary>
+    [Theory]
+    [InlineData("account")]
+    [InlineData("new_gs2trialclaim")]
+    [InlineData("new_gs2cleanupresource")]
+    [InlineData("new_gs2menuswap")]
+    public async Task MissingPublishedEntity_RejectsBeforeBusinessRows(string missingEntity)
+    {
+        var scenario = new Scenario(missingEntity);
+        var exception = await Assert.ThrowsAsync<D365TrialLifecycleContractException>(() =>
+            scenario.Store.ReadAsync(new LifecycleScope(D365TenantApplicationAccountLookup.TestOrganizationId, Guid.NewGuid()),
+                Guid.NewGuid(), CancellationToken.None));
+
+        Assert.Contains("G4-2", exception.Message, StringComparison.Ordinal);
+        Assert.Equal(0, scenario.BusinessRowReads);
+        Assert.Equal(0, scenario.BusinessRowWrites);
+        Assert.Equal(1, scenario.LeaseDisposals);
+    }
+
+    /// <summary>Published metadata 的識別、Owner、Audit、並行、欄型或 Active key 不符時都不得讀寫業務列。</summary>
+    [Theory]
+    [InlineData("primary-id")]
+    [InlineData("ownership")]
+    [InlineData("audit")]
+    [InlineData("concurrency")]
+    [InlineData("generation-type")]
+    [InlineData("claim-generation-type")]
+    [InlineData("tenant-lookup-target")]
+    [InlineData("missing-key-field")]
+    [InlineData("key-pending")]
+    [InlineData("key-order")]
+    public async Task MismatchedPublishedMetadata_RejectsBeforeBusinessRows(string metadataFault)
+    {
+        var scenario = new Scenario(string.Empty, metadataFault);
+
+        await Assert.ThrowsAsync<D365TrialLifecycleContractException>(() =>
+            scenario.Store.ReadAsync(new LifecycleScope(D365TenantApplicationAccountLookup.TestOrganizationId, Guid.NewGuid()),
+                Guid.NewGuid(), CancellationToken.None));
+
+        Assert.Equal(0, scenario.BusinessRowReads);
+        Assert.Equal(0, scenario.BusinessRowWrites);
+        Assert.Equal(1, scenario.LeaseDisposals);
+    }
+
+    /// <summary>寫入型原單 claim 在缺少 account 世代 metadata 時拒絕，且不呼叫任何業務列寫入 API。</summary>
+    [Fact]
+    public async Task Claim_MissingAccountGeneration_RejectsBeforeBusinessWrites()
+    {
+        var scenario = new Scenario("account");
+        var scope = new LifecycleScope(D365TenantApplicationAccountLookup.TestOrganizationId, Guid.NewGuid());
+
+        await Assert.ThrowsAsync<D365TrialLifecycleContractException>(() => scenario.Store.ClaimAsync(scope,
+            TrialMaintenanceAction.Capture, null, DateTimeOffset.UtcNow, CancellationToken.None));
+
+        Assert.Equal(0, scenario.BusinessRowReads);
+        Assert.Equal(0, scenario.BusinessRowWrites);
+        Assert.Equal(1, scenario.LeaseDisposals);
+    }
+
+    /// <summary>合成唯一 lease，只允許 WhoAmI 與 metadata request，並計數所有業務資料列 API。</summary>
+    private sealed class Scenario
+    {
+        private readonly Mock<IClientLease> lease = new(MockBehavior.Strict);
+        private readonly string missingEntity;
+        private readonly string? metadataFault;
+
+        /// <summary>建立與 goodshepherd20 固定主鍵相符的合成租約，不存取外部系統。</summary>
+        internal Scenario(string missingEntity, string? metadataFault = null)
+        {
+            this.missingEntity = missingEntity;
+            this.metadataFault = metadataFault;
+            Sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
+                .Returns((OrganizationRequest request) => Execute(request));
+            Sdk.Setup(service => service.Retrieve(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<ColumnSet>()))
+                .Callback(() => BusinessRowReads++).Throws(new InvalidOperationException("Unexpected business row read."));
+            Sdk.Setup(service => service.RetrieveMultiple(It.IsAny<QueryBase>()))
+                .Callback(() => BusinessRowReads++).Throws(new InvalidOperationException("Unexpected business query."));
+            Sdk.Setup(service => service.Create(It.IsAny<Entity>()))
+                .Callback(() => BusinessRowWrites++).Throws(new InvalidOperationException("Unexpected business create."));
+            Sdk.Setup(service => service.Update(It.IsAny<Entity>()))
+                .Callback(() => BusinessRowWrites++).Throws(new InvalidOperationException("Unexpected business update."));
+            Sdk.Setup(service => service.Delete(It.IsAny<string>(), It.IsAny<Guid>()))
+                .Callback(() => BusinessRowWrites++).Throws(new InvalidOperationException("Unexpected business delete."));
+            lease.SetupGet(item => item.Service).Returns(Sdk.Object);
+            lease.Setup(item => item.MarkFaulted());
+            lease.Setup(item => item.Dispose()).Callback(() => LeaseDisposals++);
+            Manager.Setup(item => item.Acquire(It.IsAny<CancellationToken>())).Returns(lease.Object);
+            Store = new D365TrialLifecycleStore(Manager.Object, new SchedulingOptions("GoodShepherd2",
+                D365TenantApplicationAccountLookup.TestOrganizationId,
+                "Server=localhost;Database=G4CandidateTests;Encrypt=True;TrustServerCertificate=False"));
+        }
+
+        /// <summary>嚴格檢查服務；任何業務列存取均記錄，供 gate 前置斷言使用。</summary>
+        internal Mock<IOrganizationService> Sdk { get; } = new(MockBehavior.Strict);
+        /// <summary>提供本案例唯一借用的 SDK 租約。</summary>
+        internal Mock<IDataverseConnectionManager> Manager { get; } = new(MockBehavior.Strict);
+        /// <summary>直接測試本次建立的候選 D365 adapter。</summary>
+        internal D365TrialLifecycleStore Store { get; }
+        /// <summary>已 Dispose 的 lease 數，檢查單一 owner 的確定性清理。</summary>
+        internal int LeaseDisposals { get; private set; }
+        /// <summary>已讀取的非 AsIfPublished entity metadata 數，通過 gate 前必須逐項讀四個 entity。</summary>
+        internal int PublishedMetadataReads { get; private set; }
+        /// <summary>在任何 metadata gate 通過前不得發生的業務 Retrieve 數。</summary>
+        internal int BusinessRowReads { get; private set; }
+        /// <summary>在任何 metadata gate 通過前不得發生的業務寫入數。</summary>
+        internal int BusinessRowWrites { get; private set; }
+
+        /// <summary>回傳本案例指定的缺失 metadata，並記錄其他業務列讀寫以確保 fail closed 次序。</summary>
+        private OrganizationResponse Execute(OrganizationRequest request)
+        {
+            if (request is WhoAmIRequest)
+                return new WhoAmIResponse { Results = { ["OrganizationId"] = D365TenantApplicationAccountLookup.TestOrganizationId,
+                    ["UserId"] = Guid.NewGuid(), ["BusinessUnitId"] = Guid.NewGuid() } };
+            if (request is RetrieveCurrentOrganizationRequest)
+                return new RetrieveCurrentOrganizationResponse
+                {
+                    Results = { ["Detail"] = new OrganizationDetail
+                    {
+                        UniqueName = "goodshepherd20",
+                        OrganizationId = D365TenantApplicationAccountLookup.TestOrganizationId
+                    } }
+                };
+            if (request is RetrieveEntityRequest metadataRequest)
+            {
+                if (!metadataRequest.RetrieveAsIfPublished)
+                    PublishedMetadataReads++;
+                if (metadataRequest.RetrieveAsIfPublished || metadataRequest.LogicalName == missingEntity)
+                    return new RetrieveEntityResponse();
+                return PublishedShape(metadataRequest.LogicalName, metadataFault);
+            }
+
+            BusinessRowWrites++;
+            throw new InvalidOperationException("Unexpected synthetic business write.");
+        }
+
+        /// <summary>建立最低必要實體形狀，正式候選必須再逐一核對欄位及鍵細節。</summary>
+        private static RetrieveEntityResponse PublishedShape(string logicalName, string? metadataFault)
+        {
+            bool faulty(string value) => metadataFault == value;
+            bool account = logicalName == "account";
+            var metadata = new EntityMetadata
+            {
+                LogicalName = logicalName,
+                OwnershipType = faulty("ownership") ? OwnershipTypes.OrganizationOwned : OwnershipTypes.UserOwned,
+                IsAuditEnabled = new BooleanManagedProperty(!faulty("audit"))
+            };
+            SetMetadata(metadata, nameof(EntityMetadata.PrimaryIdAttribute), faulty("primary-id") ? "wrongid" : account ? "accountid" : logicalName + "id");
+            SetMetadata(metadata, nameof(EntityMetadata.PrimaryNameAttribute), "new_name");
+            SetMetadata(metadata, nameof(EntityMetadata.IsOptimisticConcurrencyEnabled), !faulty("concurrency"));
+            if (account)
+                SetMetadata(metadata, nameof(EntityMetadata.Attributes), new AttributeMetadata[]
+                {
+                    faulty("generation-type")
+                        ? new IntegerAttributeMetadata { LogicalName = "new_trialgeneration" }
+                        : new BigIntAttributeMetadata { LogicalName = "new_trialgeneration" }
+                });
+            else
+            {
+                string[] fields = logicalName switch
+                {
+                    "new_gs2trialclaim" => ["new_tenantid", "new_trialid"],
+                    "new_gs2cleanupresource" => ["new_tenantid", "new_trialid", "new_generation", "new_resourcekind", "new_resourceid"],
+                    _ => ["new_tenantid", "new_trialid", "new_generation"]
+                };
+                if (faulty("key-order")) Array.Reverse(fields);
+                var key = new EntityKeyMetadata
+                {
+                    LogicalName = logicalName switch
+                    {
+                        "new_gs2trialclaim" => "new_ak_gs2trialclaim_scope",
+                        "new_gs2cleanupresource" => "new_ak_gs2cleanupresource_resource",
+                        _ => "new_ak_gs2menuswap_trialgeneration"
+                    },
+                    KeyAttributes = fields
+                };
+                typeof(EntityKeyMetadata).GetProperty(nameof(EntityKeyMetadata.EntityKeyIndexStatus))!
+                    .SetValue(key, faulty("key-pending") ? EntityKeyIndexStatus.Pending : EntityKeyIndexStatus.Active);
+                SetMetadata(metadata, nameof(EntityMetadata.Keys), new[] { key });
+                var attributes = new List<AttributeMetadata>();
+                foreach (var field in fields)
+                {
+                    if (field is "new_tenantid" or "new_trialid")
+                        attributes.Add(new LookupAttributeMetadata
+                        {
+                            LogicalName = field,
+                            Targets = field == "new_tenantid" && faulty("tenant-lookup-target") ? ["contact"] : ["account"]
+                        });
+                    else if (field == "new_generation")
+                        attributes.Add(faulty("claim-generation-type") && logicalName == "new_gs2trialclaim"
+                            ? new IntegerAttributeMetadata { LogicalName = field }
+                            : new BigIntAttributeMetadata { LogicalName = field });
+                    else
+                        attributes.Add(new StringAttributeMetadata { LogicalName = field });
+                }
+                if (faulty("missing-key-field")) attributes.RemoveAt(attributes.Count - 1);
+                SetMetadata(metadata, nameof(EntityMetadata.Attributes), attributes.ToArray());
+            }
+            return new RetrieveEntityResponse { Results = { ["EntityMetadata"] = metadata } };
+        }
+
+        /// <summary>SDK metadata DTO 的唯讀屬性只由此合成測試設定，不改變產品執行中的 metadata。</summary>
+        private static void SetMetadata(EntityMetadata metadata, string propertyName, object value) =>
+            typeof(EntityMetadata).GetProperty(propertyName)!.SetValue(metadata, value);
+    }
+}

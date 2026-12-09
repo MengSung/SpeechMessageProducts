@@ -1,5 +1,8 @@
 # GS2 線 A 決策紀錄
 
+| 2026-12-10 02:27 Asia/Taipei (UTC+08:00) | G4-2 | CR-A-015 僅是暫定 schema；線 C 已讀回世代欄及五張候選旁表不存在，且部署工具不支援自訂 BigInt／Account 擴欄／新增旁表。 | 保留 D365 lifecycle metadata gate 作離線候選，不加入 AddLaneA，不把 fail-closed adapter 換成未完成資料端；正式業務操作維持拒絕，續做依序可獨立的 G4-1。 | 線 C 2026-12-09 22:36 CR-A-015 唯讀交接；G4-2 2026-12-10 02:27 Release 測試 17／17。 | 取得可發布 schema、完整逐欄／RequiredLevel／Active key 讀回及 F8/F3/F4 同交易權威契約後，補齊 adapter 與組合驗證；未滿足前不做 LiveGS2。外部雙模型審查未完成。 |
+| 2026-12-10 02:34 Asia/Taipei (UTC+08:00) | G4-2 | 全套與文件守門複驗。 | 同候選 Web.Tests Release 2,405／2,405、文件守門 3,265／0、ProgressPage 28／28、C# 位元組與 diff check 通過；只證離線程式與文件，不代表資料端或實機。 | D365TrialLifecycleStoreTests Release 17／17。 | CR-A-015 正式結構／權威仍未交；依序續做 G4-1。 |
+
 | 補記 2026-12-03 19:45 Asia/Taipei (UTC+08:00)（原事件時間未記錄） | G1-0a | 01 §4 要求 `WebApplicationFactory`，但目前 Web.Tests 沒有 MVC.Testing／TestHost 依賴，01A 未列測試專案或中央套件檔為 Modify。 | 依使用者核定，`GoodShepherd2TestHost` 使用真實 Kestrel 與 `Program.BuildApplication`，不新增套件、不修改測試 csproj。每個 Host 使用獨立組態／DI 容器，只綁 `127.0.0.1:0`，不讀機器環境或 User Secrets；假 LIFF 身分、假時鐘、假推播及 A/B 測試資料以服務覆寫注入；`IAsyncLifetime` 確定 Stop／Dispose 並斷言埠與背景工作釋放。報告註明此為 01 §4 測試 Host 用語修正。 | 使用者 2026-12-03 核定「選 1」；01 §4、01A G1-0a 與既有 Host 測試慣例。 | 測試 Host 僅為測試支援程式；若不符合已核定隔離條件，停止實機／合併並修正測試 Host，不改產品依賴。 |
 | 2026-12-03 20:00 Asia/Taipei (UTC+08:00) | G1-0a | 新 dispatcher 與新 LIFF index 路由需要更新既有 `ApprovalHostingRegistrationTests.cs` 和 `liff-router.test.cjs` 的契約斷言，兩檔未列在 G1-0a Modify。 | 依 01 §1 第 7 條作最小測試調整：F9 測試仍斷言單一 queue handler，並改驗 wrapper 確實委派既有審核 handler；router 測試只新增固定 index 路由、同源缺頁顯示與資源排空案例。產品 `Approvals\`、`Liff\` 不改，所有其他測試與原契約保留。 | 01 §1 第 7 條、01A G1-0a dispatcher／router 驗收與指定改動落點。 | 若測試結果要求改產品 F9 或 F6 行為，停止並依 02 §8 記錄，不以測試放寬取代安全契約。 |
 
