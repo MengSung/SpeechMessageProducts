@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "G2-1 已有 Proxy／VerseSeed／CheckIn Reply 15/15 離線組合複驗，但 Prayer/Proxy 持久 writer、F6 同交易授權與 CR-B-011 Reply 新鮮 schema/保存核准缺件，保持未註冊。G3-3 CandidatePlanner Host 純排序器已接 AddLaneB、缺時鐘不註冊，Release 3/3。續辦 G2-3、G2-4、G3-1、G3-3 資料端與 F4 接線、G4-5 ledger 缺件處置、G5-4；缺權威時採 fail closed 並沿協助單交接。外部雙模型審查因額度不足未完成。",
+  "nextAction": "第一輪仍未完成。G1-7 F9 同交易與 proxy 用途 owner、G2-1 Prayer／Proxy writer、F6 fencing 與 CR-B-011 新鮮 metadata、G2-3 Care durable outbox、G2-4 偏好／同意／額度／F5 owner、G3-1 calendar writer／source／outbox、G3-3 D365 slot/defaults/F4/F5、G4-5 invoice ledger payload／原來源查回／A outbox、G5-4 正式 F4 清冊均未完成。G3-3 純 CandidatePlanner 已接 AddLaneB，G2-1 Proxy／Verse／Reply 與各包條件矩陣有離線回執。62 項定向複驗通過，TRX SHA-256 FCF3D257F70BB19010139B55504FBC3BF98697E93ACA972008C2B13B8F19369C。從第一個未完成 G1-7 續辦，缺權威時維持 fail closed，不標第一輪完成。外部雙模型審查因額度不足未完成。",
   "createdAt": "2026-12-04T01:39:09+08:00",
   "branch": "gs2/lane-b",
   "trellisTask": ".trellis/tasks/12-04-12-04-gs2-g1-lane-b",

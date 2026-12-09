@@ -32,3 +32,5 @@
 ## 隔離工作樹與整合
 
 線 A 整合工作樹的 `.trellis/tasks/12-06-12-06-good-shepherd-lane-a-first-round/task.json` 與 `.trellis/tasks/12-08-audit-good-shepherd-lane-a/` 是線 A 未提交產物，未修改、移動或提交。線 B 後續依 02 §5.2 使用隔離整合副本完成快轉。推送與遠端 SHA 讀回仍待共用鎖取得後完成。
+
+2026-12-10 02:29 Asia/Taipei (UTC+08:00)｜線 B AddLaneB／資料 gate 定向複驗 Release 62／62 通過。TRX C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-b-final-local-recheck-20261210-0229/lane-b-focused-reverify.trx，SHA-256 FCF3D257F70BB19010139B55504FBC3BF98697E93ACA972008C2B13B8F19369C。文件說明守門 3,249 檔零失敗。這是離線／合成驗收，不能代替缺失的原子資料 owner、F4 durable outbox 或 LiveGS2 驗收。
