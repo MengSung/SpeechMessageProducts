@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "2026-12-10 00:56 Asia/Taipei (UTC+08:00)：G3-4 Core Leave Release net10.0／net48 各 39／39，Web Leave／D365 options／private attachment／Composition 定向 46／46。Kestrel options 200/no-store、匿名 401、lease／Host cleanup 通過。CR-A-012 權威與附件讀回仍待；核對線 C 新交接後依序續其他可做包。整合鎖仍由線 C 持有。",
+  "nextAction": "2026-12-10 01:05 Asia/Taipei (UTC+08:00)：G1-3 同原單成功／明確拒絕／取消／未知離線分類已複驗，Core net10.0／net48 各 48／48、Web 24／24；未建立銀行訂單。CX-004 原未知單未動，銀行幣別書面證據及拒絕／取消沙箱實機回執仍待。繼續第一輪剩餘可做項目；整合鎖由線 C 持有。",
   "createdAt": "2026-12-08T05:04:12Z",
   "branch": "gs2/lane-a"
 }

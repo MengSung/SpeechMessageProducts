@@ -215,3 +215,6 @@ G3-4 完整 adapter 仍缺獨立 Int64 業務版本、F9／F4／F5 同交易耐�
 ## 2026-12-10 00:50 Asia/Taipei (UTC+08:00) G4-2 離線複驗
 
 TrialLifecycleTests Release net10.0 與 net48 各 24／24 通過。Lifecycle persistence adapter 與 Program composition 測試合計 35／35 通過。CR-A-015 已發布結構及受支援交易入口仍未交付，因此四個權威介面保持 fail closed。沒有連 D365、銀行或 LINE。外部雙模型審查仍未完成。
+## 2026-12-10 01:05 Asia/Taipei (UTC+08:00) G1-3 沙箱終態離線複驗
+
+Core ActivationServiceTests Release net10.0／net48 各 48／48 通過；Web ActivationTrialSubmissionTests、ActivationRegularGatewayTests 與 ActivationCardReturnTests 合計 24／24 通過。案例只使用合成 payment gateway／query，未建立永豐沙箱訂單。明確拒絕及取消符合同一原單分類；沒有已驗 TWD 證據時，成功仍為 Unknown。CX-004 原未知付款單未查詢、未重建、未重扣、未入帳或配發。成功實機待使用者提供永豐書面幣別證明，拒絕／取消新沙箱單實機回執仍待。外部雙模型審查未完成。
