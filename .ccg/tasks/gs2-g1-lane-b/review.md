@@ -80,3 +80,11 @@ G1-7 固定 goodshepherd20 組合測試現已解析 `IInviteWebhookScopeResolver
 ## 2026-12-09 13:38 Asia/Taipei (UTC+08:00) 最終文件與位元組複核
 
 修正 CRCRLF 後重跑檔案說明檢查，3,276 檔、0 失敗。`Test-TextEncoding.ps1 -Scope Changed -Base 8a03f2e9d` 檢查 21 檔、0 問題；`Test-ProgressPage.cjs` 28／28；`git diff --check` 通過。線 B 進度 JS 為 UTF-8 無 BOM、608 個 CRLF、0 個裸 LF，並以進度頁測試確認可解析。G1-7 與其他包狀態未因此改標完成。
+
+## 2026-12-09 14:32 Asia/Taipei (UTC+08:00) G2-1 代登離線候選
+
+本地審查確認代登 owner 僅由 AddLaneB 固定 goodshepherd20 組態註冊，讀寫介面共用 scoped instance，週列建立帶 Proxy source，更新既有週列不覆寫來源。composition 與週列合成 SDK 定向 33／33，Web.Tests Release 全套 2,416／2,416，文件說明 3,278 檔零失敗，進度頁 28／28。
+
+剩餘風險：`gs2.daily.proxy-attendance` 與 `small-group-leader` 尚未以測試站權限讀回確認，`new_source` 欄位尚無本輪 D365 fresh metadata 證據。本提交只證明組合及合成行為，不能作為 Host 部署、F8 授權、D365 寫入或 LiveGS2 通過依據。Prayer writer、F6 提交 fencing 及同週原子交易仍未實作。G2-1 未完成。
+
+外部雙模型審查因供應商額度不足未完成。本地審查不是外部審查，也不標記為已通過雙模型審查。

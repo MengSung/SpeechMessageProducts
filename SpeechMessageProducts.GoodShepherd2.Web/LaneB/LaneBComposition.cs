@@ -105,7 +105,10 @@ internal static class LaneBComposition
                 provider.GetRequiredService<SchedulingOptions>()));
             builder.Services.TryAddScoped<IAttendanceWriter>(provider =>
                 provider.GetRequiredService<D365AttendanceWeeklyStore>());
+            builder.Services.TryAddScoped<ID365AttendanceSourceWriter>(provider =>
+                provider.GetRequiredService<D365AttendanceWeeklyStore>());
         }
+        AddDailyProxyAttendance(builder);
         if (builder.Services.Any(item => item.ServiceType == typeof(SchedulingOptions)) &&
             builder.Services.Any(item => item.ServiceType == typeof(IDataverseConnectionManager)) &&
             Guid.TryParseExact(builder.Configuration["Channels:OrganizationId"], "D", out var verseOrganization) &&
@@ -370,6 +373,32 @@ internal static class LaneBComposition
             builder.Services.TryAddScoped<IBulletinReplySender, BulletinLineReplySender>();
             builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<IChurchMessageHandler, BulletinReplyHandler>());
         }
+    }
+
+    /// <summary>固定 goodshepherd20 測試部署且授權、時鐘與 D365 租約前置齊備時，註冊小組代登 owner。</summary>
+    private static void AddDailyProxyAttendance(WebApplicationBuilder builder)
+    {
+        var services = builder.Services;
+        if (!services.Any(item => item.ServiceType == typeof(SchedulingOptions)) ||
+            !services.Any(item => item.ServiceType == typeof(IDataverseConnectionManager)) ||
+            !services.Any(item => item.ServiceType == typeof(IChurchClock)) ||
+            !services.Any(item => item.ServiceType == typeof(IAccessPolicy)) ||
+            !Guid.TryParseExact(builder.Configuration["Channels:OrganizationId"], "D", out var organizationId) ||
+            organizationId != VerseSeedImporter.TestOrganizationId)
+            return;
+
+        services.TryAddScoped<D365ProxyAttendanceOwner>(provider => new D365ProxyAttendanceOwner(
+            provider.GetRequiredService<IDataverseConnectionManager>(),
+            provider.GetRequiredService<SchedulingOptions>(),
+            provider.GetRequiredService<IChurchClock>(),
+            provider.GetRequiredService<IAccessPolicy>(),
+            provider.GetRequiredService<ID365AttendanceSourceWriter>()));
+        services.TryAddScoped<IDailyProxyAttendance>(provider =>
+            provider.GetRequiredService<D365ProxyAttendanceOwner>());
+        services.TryAddScoped<IProxyAttendanceWriter>(provider =>
+            provider.GetRequiredService<D365ProxyAttendanceOwner>());
+        services.TryAddScoped(provider => new ProxyAttendanceService(
+            provider.GetRequiredService<IChurchClock>(), provider.GetRequiredService<IProxyAttendanceWriter>()));
     }
 
     /// <summary>只接受部署明確指定的穩定 F8 角色代碼；空白停用該種受眾，無效格式拒絕啟動。</summary>

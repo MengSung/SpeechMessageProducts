@@ -39,6 +39,17 @@ internal enum D365AttendanceSource
     Import = 100000003
 }
 
+/// <summary>讓 G2-1 指定受控資料列首次建立來源，同時沿用唯一週列 CAS 與未知結果查回。</summary>
+internal interface ID365AttendanceSourceWriter
+{
+    /// <summary>以伺服器提供的來源建立或更新一筆週列；既有列的來源不會被後續場次覆寫。</summary>
+    Task<bool> TryRecordAsync(AttendanceRecord record, D365AttendanceSource source, CancellationToken cancellationToken);
+}
+
+/// <summary>代登提交沒有權威終態讀回時，要求呼叫端沿用原週鍵續查，不得另建新意圖。</summary>
+internal sealed class AttendanceWriteReconciliationRequiredException(Exception? innerException = null)
+    : Exception("代登原週列有待對帳。", innerException);
+
 /// <summary>同一週列的一場聚會純值。正數代表已出席，歷史匯入未保留時間時原樣為空。</summary>
 /// <param name="Count">既有出席值。大於零代表已出席，舊系統可能有大於一的人次。</param>
 /// <param name="RecordedAtUtc">既有 UserLocal 時間對應的 UTC 瞬間。缺少原時間時不以本次時鐘補值。</param>
@@ -64,7 +75,7 @@ internal sealed record D365AttendanceWeeklyRow(Guid Id, string RowVersion, strin
 internal sealed record D365AttendanceWeeklyPlan(Guid RowId, D365AttendanceWeeklyMeeting? Existing, OrganizationRequest? Candidate);
 
 /// <summary>定位並提交正式出席週列，SDK 租約由管理器短期借用且由固定組織守門完整歸還。</summary>
-internal sealed class D365AttendanceWeeklyStore : IAttendanceWriter
+internal sealed class D365AttendanceWeeklyStore : IAttendanceWriter, ID365AttendanceSourceWriter
 {
     private const string Table = "new_present_record";
     private const string ContactField = "new_contact_new_present_record";
@@ -98,16 +109,22 @@ internal sealed class D365AttendanceWeeklyStore : IAttendanceWriter
 
     /// <summary>在已驗固定組織的租約中提交一次出席；不明結果以新租約讀回原週列，不重送寫入。</summary>
     public Task<bool> TryRecordAsync(AttendanceRecord record, CancellationToken cancellationToken)
+        => TryRecordAsync(record, D365AttendanceSource.CheckIn, cancellationToken);
+
+    /// <summary>提交固定來源的出席週列；來源僅在首次建立時落欄，既有週列不會被錯誤改標。</summary>
+    public Task<bool> TryRecordAsync(AttendanceRecord record, D365AttendanceSource source,
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (manager is null || deployment is null || deployment.Product != GoodShepherd2Product.Name ||
-            deployment.OrganizationId == Guid.Empty || record.Scope.OrganizationId != deployment.OrganizationId)
+            deployment.OrganizationId == Guid.Empty || record.Scope.OrganizationId != deployment.OrganizationId ||
+            !Enum.IsDefined(source))
             throw new InvalidOperationException("出席寫入器未設定為固定 GoodShepherd2 測試組織。");
 
         try
         {
             var written = GoodShepherd2SchedulingCrmLease.Execute(manager, deployment.OrganizationId,
-                service => Commit(service, record, cancellationToken), cancellationToken);
+                service => Commit(service, record, source, cancellationToken), cancellationToken);
             return Task.FromResult(written);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -133,8 +150,14 @@ internal sealed class D365AttendanceWeeklyStore : IAttendanceWriter
             }
             catch
             {
+                if (source == D365AttendanceSource.Proxy)
+                    throw new AttendanceWriteReconciliationRequiredException(writeFailure);
+
                 System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(writeFailure).Throw();
             }
+
+            if (source == D365AttendanceSource.Proxy)
+                throw new AttendanceWriteReconciliationRequiredException(writeFailure);
 
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(writeFailure).Throw();
             throw new InvalidOperationException("出席原週列尚待對帳。");
@@ -142,9 +165,14 @@ internal sealed class D365AttendanceWeeklyStore : IAttendanceWriter
     }
 
     /// <summary>先重驗原候選，再執行單筆 SDK 寫入並在同一租約確認正式 ID 與場次欄位。</summary>
-    internal bool Commit(IOrganizationService service, AttendanceRecord record, CancellationToken ct)
+    internal bool Commit(IOrganizationService service, AttendanceRecord record, CancellationToken ct) =>
+        Commit(service, record, D365AttendanceSource.CheckIn, ct);
+
+    /// <summary>在已驗組織租約內以原週鍵提交，來源值只用於週列首建。</summary>
+    internal bool Commit(IOrganizationService service, AttendanceRecord record, D365AttendanceSource source,
+        CancellationToken ct)
     {
-        var plan = Plan(service, record, D365AttendanceSource.CheckIn, ct);
+        var plan = Plan(service, record, source, ct);
         if (plan.Existing is not null)
             return false;
         var request = plan.Candidate ?? throw InvalidRow();

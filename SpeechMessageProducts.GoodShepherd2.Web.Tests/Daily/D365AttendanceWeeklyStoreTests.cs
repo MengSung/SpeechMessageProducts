@@ -176,6 +176,53 @@ public sealed class D365AttendanceWeeklyStoreTests
             fixture.Rows.Entities[0].GetAttributeValue<DateTime>("new_sunday_signing_time"));
     }
 
+    /// <summary>小組長代登首次建立週列時標記 Proxy；此列級來源只代表首筆建立者，後續場次不得覆寫。</summary>
+    [Fact]
+    public void Commit_NewWeeklyRow_UsesProxySourceWhenRequested()
+    {
+        var fixture = new Fixture();
+        fixture.OnExecute = request =>
+        {
+            var create = Assert.IsType<CreateRequest>(request);
+            Assert.Equal((int)D365AttendanceSource.Proxy,
+                Assert.IsType<OptionSetValue>(create.Target["new_source"]).Value);
+            create.Target["statecode"] = new OptionSetValue(0);
+            create.Target.RowVersion = "902";
+            fixture.Rows = new EntityCollection([create.Target]);
+            return new CreateResponse();
+        };
+
+        var saved = fixture.Commit(AttendanceMeeting.SmallGroup, D365AttendanceSource.Proxy);
+
+        Assert.True(saved);
+        fixture.Sdk.Verify(sdk => sdk.Execute(It.IsAny<OrganizationRequest>()), Times.Once);
+    }
+
+    /// <summary>代登追加場次時保留原週列首建來源，不把另一來源改標為 Proxy。</summary>
+    [Fact]
+    public void Commit_ExistingWeeklyRow_ProxyDoesNotOverwriteOriginalSource()
+    {
+        var fixture = new Fixture();
+        var row = fixture.WeeklyRow();
+        row["new_source"] = new OptionSetValue((int)D365AttendanceSource.Import);
+        fixture.Rows = new EntityCollection([row]);
+        fixture.OnExecute = request =>
+        {
+            var update = Assert.IsType<UpdateRequest>(request);
+            Assert.False(update.Target.Attributes.Contains("new_source"));
+            var saved = fixture.Rows.Entities[0];
+            foreach (var attribute in update.Target.Attributes)
+                saved[attribute.Key] = attribute.Value;
+            saved.RowVersion = "902";
+            return new UpdateResponse();
+        };
+
+        Assert.True(fixture.Commit(AttendanceMeeting.SmallGroup, D365AttendanceSource.Proxy));
+
+        Assert.Equal((int)D365AttendanceSource.Import,
+            Assert.IsType<OptionSetValue>(fixture.Rows.Entities[0]["new_source"]).Value);
+    }
+
     /// <summary>既有週列以原列版本更新單一聚會，成功後讀回新版本及指定場次時間。</summary>
     [Fact]
     public void Commit_ExistingWeeklyRow_UsesRowVersionAndReadsBackUpdate()
@@ -384,7 +431,10 @@ public sealed class D365AttendanceWeeklyStoreTests
             meeting == AttendanceMeeting.SmallGroup ? GroupId : null, meeting, Sunday, RecordTime);
 
         /// <summary>送出合成資料端提交並觀察指定週列的正式讀回。</summary>
-        internal bool Commit(AttendanceMeeting meeting) => Store.Commit(Sdk.Object, Record(meeting), default);
+        internal bool Commit(AttendanceMeeting meeting) => Commit(meeting, D365AttendanceSource.CheckIn);
+
+        internal bool Commit(AttendanceMeeting meeting, D365AttendanceSource source) =>
+            Store.Commit(Sdk.Object, Record(meeting), source, default);
 
         /// <summary>候選、取消及正常讀取都不得經 SDK Execute 或其他寫入方法。</summary>
         internal void VerifyReadOnly()
