@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "繼續逐包完成可自辦的資料層與 Host/F4 接線。G1-7 原 F9 同交易 owner、G2-1 Prayer／F6 與 VerseReply 核准、G2-3 原小組／durable outbox、G2-4 授權／額度／投遞 owner、G3-1 原來源／F4/F5、G3-3 Slot CAS／Reply owner、G4-5 invoice payload／原來源讀回／Outbox 尚缺時，保留 fail closed 並沿協助單交接。AddLaneB 組合 Release 26/26 通過，TRX SHA-256 4B8C7A015209118BE91B78529A36889BD952D1CBBD0DD9D0116D499EA893C0E2。接續 G2-1 可離線補完項及其後第一輪項目；G4-5 status CAS 候選回歸 20/20。外部雙模型審查因額度不足未完成。",
+  "nextAction": "G3-3 已由 AddLaneB 在教會時鐘存在時註冊純 CandidatePlanner／ConflictChecker，TDD 組合 3/3 通過，缺時鐘不註冊。此不代表 D365 Slot/defaults、F4 reminder/summary 或 F5 owner 已完成。續做 G2-1 可離線補完的 Prayer／Proxy 路徑並保留權威缺件時 fail closed；再沿序處理 G2-3、G2-4、G3-1、G3-3 資料接線、G4-5 ledger／Outbox 和 G5-4。G1-7 F9 同交易 owner、G2-1 CR-B-014、G2-3 CR-B-015、G4-5 CX-041 等權威缺件已留協助單。外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-04T01:39:09+08:00",
   "branch": "gs2/lane-b",
   "trellisTask": ".trellis/tasks/12-04-12-04-gs2-g1-lane-b",

@@ -1,8 +1,8 @@
 /*
 檔案整體說明
 目的與定位：驗證 G3-3 Service 回覆 handler 經正式 Lane B 組合入口按權威依賴條件註冊。
-主要功能與流程：以 AddLaneB 組成純記憶體 Host 服務，檢查 IServiceSlotStore、原邀請讀回、原事件 Reply 及教會時鐘齊備時
-ServicePostbackHandler 可由 scoped provider 解析；缺任一必要資料端時不註冊半成品 handler。
+主要功能與流程：以 AddLaneB 組成純記憶體 Host 服務，檢查純 CandidatePlanner 只依教會時鐘解析，且 IServiceSlotStore、
+原邀請讀回、原事件 Reply 及教會時鐘齊備時 ServicePostbackHandler 才可解析；缺時鐘不註冊規劃器，缺名額資料端不註冊 handler。
 使用邊界與維護：測試替身不連 D365、不呼叫 LINE、F4 或背景工作，不能代表正式交易與供應商送達驗收。
 資源與驗證：每案建立並 Dispose 獨立 DI provider 與 scope，替身沒有跨測例狀態或長生命週期資源；斷言驗證實際 AddLaneB 註冊結果。
 */
@@ -39,6 +39,7 @@ public sealed class ServiceHostCompositionTests
             item => item is ServicePostbackHandler);
 
         Assert.Equal("gs2-service-invitation", handler.Name);
+        Assert.IsType<CandidatePlanner>(scope.ServiceProvider.GetRequiredService<CandidatePlanner>());
     }
 
     /// <summary>缺正式名額資料端時不得留下無法安全提交的 Service postback handler。</summary>
@@ -51,6 +52,20 @@ public sealed class ServiceHostCompositionTests
 
         Assert.DoesNotContain(scope.ServiceProvider.GetServices<IChurchMessageHandler>(),
             item => item is ServicePostbackHandler);
+        Assert.IsType<CandidatePlanner>(scope.ServiceProvider.GetRequiredService<CandidatePlanner>());
+    }
+
+    /// <summary>純順位規劃缺少教會時鐘時不可解析，避免以主機時區產生排班排序。</summary>
+    [Fact]
+    public void AddLaneB_DoesNotRegisterCandidatePlannerWithoutChurchClock()
+    {
+        var builder = WebApplication.CreateBuilder();
+        LaneBComposition.AddLaneB(builder);
+        using var provider = builder.Services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        using var scope = provider.CreateScope();
+
+        Assert.Null(scope.ServiceProvider.GetService<CandidatePlanner>());
+        Assert.Null(scope.ServiceProvider.GetService<ConflictChecker>());
     }
 
     /// <summary>建立不啟動背景工作、不使用外部設定的固定 Lane B 組合。</summary>

@@ -25,7 +25,7 @@ G2-1 的 D365 正式週列讀取與寫入由同一 scoped store 提供，限制�
 G2-1 經文 Reply D365 adapter 保留離線候選；原事件全組織唯一鍵與已發布欄鍵／留存契約取得新鮮讀回核准前不註冊資料 writer。
 G2-3 關懷頁票借同一部署金鑰環，保護當次頁面與原教會。升級與自動結案純 Core operations 僅在原子交易與時鐘已註冊時解析；F4 偵測、逾期升級及派送仍須各自的完整權威與同交易 outbox，F5 僅經唯一閘道。
 G2-4 只在已驗分頁、當前授權、原子額度和 F5 派送都到齊時註冊，借用同一 F4 scope。
-G3-1 的 D365 viewer/read adapter 僅註冊於固定 goodshepherd20，缺原事件或受眾權威時拒絕查詢；提醒與取消 F4/F5 工作仍需完整交易 owner。G3-3 限正式服事名額、原邀請與回覆擁有者都具備才啟用 postback。G4-5 帳期狀態 writer 只以 CR-B-013【暫定】候選註冊於固定 goodshepherd20，資料列操作須先通過已發布 metadata gate；E0、測試字軌與正式帳務／共通發票權威未齊時 InvoiceHosting 不註冊 consumer。G5-4 啟動時驗證 ready 的固定監控來源。
+G3-1 的 D365 viewer/read adapter 僅註冊於固定 goodshepherd20，缺原事件或受眾權威時拒絕查詢；提醒與取消 F4/F5 工作仍需完整交易 owner。G3-3 的純 CandidatePlanner 只借用教會時鐘即可解析，不代表資料權威或排班寫入已啟用；原邀請 postback 仍須正式名額、原邀請與回覆 owner 全部具備。G4-5 帳期狀態 writer 只以 CR-B-013【暫定】候選註冊於固定 goodshepherd20，資料列操作須先通過已發布 metadata gate；E0、測試字軌與正式帳務／共通發票權威未齊時 InvoiceHosting 不註冊 consumer。G5-4 啟動時驗證 ready 的固定監控來源。
 使用邊界與維護：此檔不從 request 選產品、組織、教會、Channel、角色或加好友 URL，不保存 Session、
 使用者、token、快取或背景工作。Options 是單一 Host 的公開部署快照；F4、LIFF actor、D365 lease、
 LINE client 與 QR stream 的生命週期各由既有共用 owner 負責，字型集合與 immutable Font 由 Host DI 唯一持有至停止；模板清冊唯讀，合成像素只在單次操作中建立並由呼叫端確定釋放。本組合入口不建立外部連線。
@@ -89,6 +89,7 @@ internal static class LaneBComposition
         AddCareTaskOperations(builder.Services);
         AddCareDetection(builder);
         AddServiceInvitations(builder.Services);
+        AddServicePlanning(builder.Services);
         AddCalendarAuthority(builder);
         CalendarEndpoints.Add(builder.Services);
         AddCareDispatch(builder.Services);
@@ -696,6 +697,16 @@ internal static class LaneBComposition
 
         services.TryAddScoped<InvitationFlow>();
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IChurchMessageHandler, ServicePostbackHandler>());
+    }
+
+    /// <summary>教會時鐘已提供時註冊純服事順位規劃器；不啟用資料讀取、持久寫入、邀請或 F4 工作。</summary>
+    private static void AddServicePlanning(IServiceCollection services)
+    {
+        if (!services.Any(item => item.ServiceType == typeof(IChurchClock)))
+            return;
+
+        services.TryAddScoped<ConflictChecker>();
+        services.TryAddScoped<CandidatePlanner>();
     }
 
     /// <summary>線 B 映射經 LIFF 驗證的教會 QR、設定、標誌上傳、會友註冊及佈告路由。</summary>
