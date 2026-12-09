@@ -1,7 +1,7 @@
 /*
  * 檔案整體說明
  *
- * 目的與定位：本檔驗證只讀metadata投影真正遵守查詢範圍、完整發布、正式身份與不保留SDK結果的契約。
+ * 目的與定位：本檔驗證只讀metadata投影真正遵守查詢範圍、完整發布、正式身份、BigInt型別與不保留SDK結果的契約。
  * 測試依賴：MetadataService只允許固定metadata messages、組織languagecode與指定metadata表；業務資料／設定本文／任何資料寫入都拒絕。
  * 故障注入：錯回應、空／重複metadata ID、重複名稱、別組織、空續頁、跨頁重複ID、原SDK故障與caller取消。
  * 相容與斷言：379目標多型lookup完整保留而4097拒絕；內建publisher空prefix保留正式身份；5001筆filter完整分頁且不改Core業務5000限制。
@@ -130,7 +130,11 @@ public sealed class SchemaMetadataTests
         var definition = SchemaFiles.LoadG5ProductPhase(DeploymentCli.FindRepositoryRoot());
         var planned = definition.Entities.Single(entity => entity.LogicalName == "new_survey")
             .Fields.Single(field => field.LogicalName == "new_minimumresponses");
-        var service = new MetadataService { OrganizationName = "goodshepherd20" };
+        var service = new MetadataService
+        {
+            OrganizationName = "goodshepherd20",
+            OrganizationId = new Guid("ec4d281b-bbe7-f111-8cce-00155d007916")
+        };
         var survey = MetadataService.BaseEntity("new_survey", "new_name");
         var other = MetadataService.BaseEntity("new_surveyanswer", "new_name");
         AddRange(survey);
@@ -166,6 +170,44 @@ public sealed class SchemaMetadataTests
 
         SchemaFieldState ReadRange(string entity) => snapshot.Entities.Single(row => row.LogicalName == entity)
             .Fields.Single(field => field.LogicalName == "new_minimumresponses");
+    }
+
+    /// <summary>BigInt metadata投影維持獨立於32位Integer的型別，不虛構整數上下限或放寬其他欄位。</summary>
+    [Fact]
+    public void Read_BigIntAttribute_PreservesDistinctUnboundedType()
+    {
+        var service = new MetadataService { OrganizationName = "goodshepherd20" };
+        var account = service.Entities.Single(entity => entity.LogicalName == "account");
+        MetadataService.SetResponse(account, "Attributes", new AttributeMetadata[]
+        {
+            new BigIntAttributeMetadata
+            {
+                MetadataId = Guid.NewGuid(),
+                LogicalName = "new_trialgeneration",
+                RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.None),
+                IsSecured = false,
+                IsAuditEnabled = new BooleanManagedProperty(false)
+            },
+            new BigIntAttributeMetadata
+            {
+                MetadataId = Guid.NewGuid(),
+                LogicalName = "versionnumber",
+                RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.None),
+                IsSecured = false,
+                IsAuditEnabled = new BooleanManagedProperty(false)
+            }
+        });
+
+        var target = OrganizationCatalog.LoadDefault().GetTest("goodshepherd20");
+        var accountFields = SchemaMetadata.Read(service, target, default).Entities.Single(entity => entity.LogicalName == "account")
+            .Fields;
+        var field = accountFields.Single(attribute => attribute.LogicalName == "new_trialgeneration");
+
+        Assert.Equal("bigint", field.Type);
+        Assert.Null(field.Minimum);
+        Assert.Null(field.Maximum);
+        Assert.Equal("BigInt", accountFields.Single(attribute => attribute.LogicalName == "versionnumber").Type);
+        Assert.Equal(0, service.Writes);
     }
 
     /// <summary>內建publisher可能沒有自訂prefix，完整唯讀匯出須保留正式ID而非拒絕或刪除；本產品仍只能使用new前綴。</summary>

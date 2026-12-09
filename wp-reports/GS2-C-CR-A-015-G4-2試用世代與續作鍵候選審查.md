@@ -67,3 +67,31 @@ F4 的 `LifecycleScope` 同時帶 tenant ID 與原 trial ID，而候選把兩者
 D365 的 ExecuteTransaction 可原子提交同一 Dataverse 內的 account／claim／resource／menu／job／incident 列；它不能把 Hangfire／SQL enqueue、銀行或 LINE 副作用包進同一交易。F4 應由持久 D365 job/outbox 作權威，dispatcher 以穩定 JobKey、fence 與可重入回寫續作；若缺少這條持久邊界，Core writer 保持 fail closed。CR-A-015 只作離線候選，未部署、未讀回或批准；P／C、清理、名額釋放、F5／LINE 都沒有執行。
 
 外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-09 22:36 Asia/Taipei (UTC+08:00)｜phase 12 lifecycle-persistence 離線守門與 fresh metadata 複核
+
+本輪在 `gs2-lane-c` 將 CR-A-015 定義為獨立 `12-lifecycle-persistence` 候選，將 BigInt schema 型別限制於此 scope，增加 account 世代欄與五張 UserOwned／Audit=true lifecycle 旁表的精確欄位清冊、Active key 欄序與 add-only plan gate。部署 CLI 只允許 goodshepherd20 的 plan／verify 語法，apply 在連線前拒絕；引擎亦對直接呼叫保持 read-only candidate guard。Release/net10.0 定向測試 21／21 通過、零失敗、零略過，TRX `wp-reports/evidence/g4-lifecycle-persistence-20261209.trx` SHA-256 `0414990ED6EA49AA26787C399C6446E6B03F763F51D799F7E81AAD26F644D118`。測試包含 schema 正負向、未核欄位與 key drift 拒絕、BigInt 投影、非該 phase 禁止 BigInt、plan 動詞白名單與 CLI apply 零連線拒絕。
+
+持有 `test-env-d365.lock`，只透過核准 Deployment 工具執行一次 `export-metadata --org goodshepherd20`，exit 0。快照 `d365/snapshots/goodshepherd20/20261209-142546-7428105-75346a8812b34bce818424b7efe3ef0f/metadata.json`，SHA-256 `7F381956AE3E80CCA38266F1041EA2ECE0708A3165A24D49C34837132237B987`，組織版本 9.1.49.13、625 個實體、LCID 1028。該快照中 `account.new_trialgeneration` 與五張 CR-A-015 旁表均不存在；`new_menuset` 存在；CR-A-015 的 account、new_linechannel、new_menuset 14 個 lookup 目標均存在；phase 11 的 22 張 G3 表及 phase 12 lifecycle 九值基線均在快照中。這些觀察只描述該匯出快照，不代表候選欄鍵已發布。
+
+同一測試鎖窗口另執行候選 `plan` 與 `verify`，兩命令皆在 SDK 呼叫端回 `TimeoutException`、exit 1，沒有產生本輪 plan artifact。輸出分別保存在 `wp-reports/evidence/g4-lifecycle-persistence-plan-20261209.log` 與 `...-verify-20261209.log`，兩者 SHA-256 皆為 `1DC52F3FC2E21C1503FC88B7A3E8254F48BFC42F04AADC537B4A9299623B62F1`。PowerShell finally 已確認 `test-env-d365.lock` 釋放。沒有 apply、結構／資料寫入、SQL 存取或其他組織連線。因 fresh metadata 已取得但 plan／verify 均逾時，本輪不重播相同命令；需先恢復 SDK plan／verify 路徑再取得正式伺服器重算證據。
+
+CR-B-011 Merge 結論依線 C 2026-12-09 20:01 決策紀錄更正為已採【暫定】`Merge=Cascade`，不再列為無決定。GS-D15 原事件收據保存期限與來源重送上限仍待決，cleanup 停用。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-09 22:47 Asia/Taipei (UTC+08:00)｜Deployment 專案完整 Release 回歸
+
+對本輪修改後的 `SpeechMessage.Dynamics.Deployment.Tests.csproj` 執行完整 Release 測試，TRX `wp-reports/evidence/deployment-release-20261209-lane-c.trx` SHA-256 `2956F2DBD0DBE73E4DAB353BC803134D1503805BFC17944EA71368FDD2D5ACBF`。結果 4,146 項中 4,104 通過、42 項由測試執行器標為 NotExecuted、零失敗；不得把 42 項算成通過。本結果限 Deployment.Tests 專案，不是整個 solution 測試或 D365 實機驗收。文件說明 3,249 檔零失敗、變更編碼 13 檔零問題、`git diff --check` 通過。
+
+## 2026-12-09 22:55 Asia/Taipei (UTC+08:00)｜BigInt 快照相容修正及 Deployment 專案最終回歸
+
+BigInt metadata 投影已收窄至 `account.new_trialgeneration`，其餘系統與歷史 BigInt 欄（包括 `versionnumber`）保留既有投影字串，避免全組織 metadata fingerprint／舊 plan 雜湊因版本欄映射改變。合成 metadata 回歸同時斷言新候選欄映射為 `bigint`、系統 `versionnumber` 仍為原 `BigInt`。
+
+此修正後再次執行完整 Deployment.Tests Release，TRX `wp-reports/evidence/deployment-release-20261209-lane-c-final.trx` SHA-256 `D4E3648954F0FD286161444E1FF03D7BF04B48DDC4EB37B829AE8089304263D6`。共 4,146 項，4,104 通過、42 個結果標為 `NotExecuted`、零失敗；42 項未執行不計作通過。這是 Deployment.Tests 專案，不是全方案守門或 D365 驗收。
+
+## 2026-12-09 23:00 Asia/Taipei (UTC+08:00)｜BigInt 純 SDK builder 合約測試
+
+新增一項合成 metadata-builder 案例，直接確認 CR-A-015 `account.new_trialgeneration` 會建立 `BigIntAttributeMetadata`、維持 Optional／未加密設定；同時 BigInt reader 仍保留系統 `versionnumber` 舊投影。phase 與 apply 拒絕守門、欄鍵清冊測試一併重跑，合計 22／22 通過、零失敗、零略過。TRX `wp-reports/evidence/g4-lifecycle-persistence-final-20261209.trx` SHA-256 `7FE0F206E0AC4FE0E00F58589F9572C4DEACF63844F1C8EA12EDD4A0F7641B69`。這些均為離線 schema／builder 驗證，不代表已發布 metadata 或 D365 寫入。
+
+## 2026-12-09 23:04 Asia/Taipei (UTC+08:00)｜含 BigInt builder 案例之最終 Deployment.Tests Release 結果
+
+加入 BigInt builder 正向測試後再次執行 Deployment.Tests 完整 Release：4,147 項中 4,105 通過、42 項由 runner 標為 NotExecuted、零失敗。最終 TRX `wp-reports/evidence/deployment-release-20261209-lane-c-final.trx` SHA-256 `B647594CC9DAE71669D28ED218F7A03FC14231D835EBB6EABF9F89B6BD025A12`。僅表示該測試專案的離線結果，不是全 solution／D365 驗收。

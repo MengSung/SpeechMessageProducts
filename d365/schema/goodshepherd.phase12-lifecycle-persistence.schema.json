@@ -1,0 +1,159 @@
+{
+  "schemaVersion": 1,
+  "activePhase": 12,
+  "solution": "SpeechMessageCore",
+  "publisher": "SpeechMessagePublisher",
+  "prefix": "new",
+  "entities": [
+    {
+      "logicalName": "account",
+      "displayName": "教會",
+      "pluralName": "教會",
+      "isNew": false,
+      "audit": false,
+      "fields": [
+        { "logicalName": "new_trialgeneration", "displayName": "試用世代", "type": "bigint", "phase": 12, "required": false }
+      ],
+      "keys": []
+    },
+    {
+      "logicalName": "new_gs2trialclaim",
+      "displayName": "試用生命週期占用",
+      "pluralName": "試用生命週期占用",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "optimisticConcurrency": true,
+      "primaryName": "new_name",
+      "fields": [
+        { "logicalName": "new_name", "displayName": "占用識別", "type": "string", "phase": 12, "maxLength": 100, "required": true },
+        { "logicalName": "new_tenantid", "displayName": "教會", "type": "lookup", "phase": 12, "target": "account", "cascadeMerge": "Cascade", "required": true },
+        { "logicalName": "new_trialid", "displayName": "試用案件", "type": "lookup", "phase": 12, "target": "account", "cascadeMerge": "Cascade", "required": true },
+        { "logicalName": "new_generation", "displayName": "試用世代", "type": "bigint", "phase": 12, "required": true },
+        { "logicalName": "new_operationid", "displayName": "原操作識別", "type": "string", "phase": 12, "maxLength": 36, "required": true },
+        { "logicalName": "new_action", "displayName": "生命週期動作", "type": "choice", "phase": 12, "required": true, "options": [{ "value": 100000000, "label": "轉正" }, { "value": 100000001, "label": "取消" }] },
+        { "logicalName": "new_claimstatus", "displayName": "占用狀態", "type": "choice", "phase": 12, "required": true, "options": [{ "value": 100000000, "label": "已占用" }, { "value": 100000001, "label": "結果未知" }, { "value": 100000002, "label": "已套用" }, { "value": 100000003, "label": "已拒絕" }, { "value": 100000004, "label": "已關閉" }] },
+        { "logicalName": "new_fence", "displayName": "租約欄標", "type": "bigint", "phase": 12, "required": true },
+        { "logicalName": "new_claimedon", "displayName": "占用時間", "type": "datetime", "phase": 12, "behavior": "UserLocal", "format": "DateAndTime", "required": true },
+        { "logicalName": "new_leaseexpireson", "displayName": "租約到期時間", "type": "datetime", "phase": 12, "behavior": "UserLocal", "format": "DateAndTime", "required": true },
+        { "logicalName": "new_providerstatus", "displayName": "供應商狀態", "type": "string", "phase": 12, "maxLength": 64 },
+        { "logicalName": "new_providercode", "displayName": "供應商代碼", "type": "string", "phase": 12, "maxLength": 64 },
+        { "logicalName": "new_providermessage", "displayName": "去敏供應商說明", "type": "string", "phase": 12, "maxLength": 400 }
+      ],
+      "keys": [
+        { "logicalName": "new_ak_gs2trialclaim_scope", "attributes": ["new_tenantid", "new_trialid", "new_generation"] },
+        { "logicalName": "new_ak_gs2trialclaim_operation", "attributes": ["new_tenantid", "new_operationid"] }
+      ]
+    },
+    {
+      "logicalName": "new_gs2cleanupresource",
+      "displayName": "試用資源清理進度",
+      "pluralName": "試用資源清理進度",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "optimisticConcurrency": true,
+      "primaryName": "new_name",
+      "fields": [
+        { "logicalName": "new_name", "displayName": "資源清理識別", "type": "string", "phase": 12, "maxLength": 100, "required": true },
+        { "logicalName": "new_tenantid", "displayName": "教會", "type": "lookup", "phase": 12, "target": "account", "cascadeMerge": "Cascade", "required": true },
+        { "logicalName": "new_trialid", "displayName": "試用案件", "type": "lookup", "phase": 12, "target": "account", "cascadeMerge": "Cascade", "required": true },
+        { "logicalName": "new_generation", "displayName": "試用世代", "type": "bigint", "phase": 12, "required": true },
+        { "logicalName": "new_operationid", "displayName": "清理操作識別", "type": "string", "phase": 12, "maxLength": 36, "required": true },
+        { "logicalName": "new_fence", "displayName": "租約欄標", "type": "bigint", "phase": 12, "required": true },
+        { "logicalName": "new_leaseexpireson", "displayName": "租約到期時間", "type": "datetime", "phase": 12, "behavior": "UserLocal", "format": "DateAndTime", "required": true },
+        { "logicalName": "new_resourcekind", "displayName": "資源種類", "type": "choice", "phase": 12, "required": true, "options": [{ "value": 100000000, "label": "解除宮格連結" }, { "value": 100000001, "label": "取消排程" }, { "value": 100000002, "label": "刪除別名" }, { "value": 100000003, "label": "刪除宮格" }, { "value": 100000004, "label": "釋放名額" }] },
+        { "logicalName": "new_entitylogicalname", "displayName": "來源實體", "type": "string", "phase": 12, "maxLength": 128, "required": true },
+        { "logicalName": "new_resourceid", "displayName": "正式資源識別", "type": "string", "phase": 12, "maxLength": 36, "required": true },
+        { "logicalName": "new_cleanupstatus", "displayName": "清理狀態", "type": "choice", "phase": 12, "required": true, "options": [{ "value": 100000000, "label": "待處理" }, { "value": 100000001, "label": "處理中" }, { "value": 100000002, "label": "已完成" }, { "value": 100000003, "label": "失敗" }] },
+        { "logicalName": "new_completedon", "displayName": "完成時間", "type": "datetime", "phase": 12, "behavior": "UserLocal", "format": "DateAndTime" }
+      ],
+      "keys": [
+        { "logicalName": "new_ak_gs2cleanupresource_resource", "attributes": ["new_tenantid", "new_trialid", "new_generation", "new_resourcekind", "new_entitylogicalname", "new_resourceid"] }
+      ]
+    },
+    {
+      "logicalName": "new_gs2menuswap",
+      "displayName": "試用宮格換版進度",
+      "pluralName": "試用宮格換版進度",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "optimisticConcurrency": true,
+      "primaryName": "new_name",
+      "fields": [
+        { "logicalName": "new_name", "displayName": "宮格換版識別", "type": "string", "phase": 12, "maxLength": 100, "required": true },
+        { "logicalName": "new_tenantid", "displayName": "教會", "type": "lookup", "phase": 12, "target": "account", "cascadeMerge": "Cascade", "required": true },
+        { "logicalName": "new_trialid", "displayName": "試用案件", "type": "lookup", "phase": 12, "target": "account", "cascadeMerge": "Cascade", "required": true },
+        { "logicalName": "new_generation", "displayName": "試用世代", "type": "bigint", "phase": 12, "required": true },
+        { "logicalName": "new_operationid", "displayName": "換版操作識別", "type": "string", "phase": 12, "maxLength": 36, "required": true },
+        { "logicalName": "new_fence", "displayName": "租約欄標", "type": "bigint", "phase": 12, "required": true },
+        { "logicalName": "new_leaseexpireson", "displayName": "租約到期時間", "type": "datetime", "phase": 12, "behavior": "UserLocal", "format": "DateAndTime", "required": true },
+        { "logicalName": "new_originalchannelid", "displayName": "原 Channel", "type": "lookup", "phase": 12, "target": "new_linechannel", "cascadeMerge": "NoCascade", "required": true },
+        { "logicalName": "new_targetchannelid", "displayName": "目的 Channel", "type": "lookup", "phase": 12, "target": "new_linechannel", "cascadeMerge": "NoCascade", "required": true },
+        { "logicalName": "new_originalmenusetid", "displayName": "原宮格", "type": "lookup", "phase": 12, "target": "new_menuset", "cascadeMerge": "NoCascade", "required": true },
+        { "logicalName": "new_targetmenusetid", "displayName": "目的宮格", "type": "lookup", "phase": 12, "target": "new_menuset", "cascadeMerge": "NoCascade", "required": true },
+        { "logicalName": "new_swapstatus", "displayName": "換版狀態", "type": "choice", "phase": 12, "required": true, "options": [{ "value": 100000000, "label": "已準備" }, { "value": 100000001, "label": "已連結" }, { "value": 100000002, "label": "已核對" }, { "value": 100000003, "label": "已退役" }, { "value": 100000004, "label": "失敗" }] },
+        { "logicalName": "new_preparedon", "displayName": "準備時間", "type": "datetime", "phase": 12, "behavior": "UserLocal", "format": "DateAndTime", "required": true },
+        { "logicalName": "new_linkedon", "displayName": "連結時間", "type": "datetime", "phase": 12, "behavior": "UserLocal", "format": "DateAndTime" },
+        { "logicalName": "new_verifiedon", "displayName": "核對時間", "type": "datetime", "phase": 12, "behavior": "UserLocal", "format": "DateAndTime" },
+        { "logicalName": "new_retiredon", "displayName": "退役時間", "type": "datetime", "phase": 12, "behavior": "UserLocal", "format": "DateAndTime" }
+      ],
+      "keys": [
+        { "logicalName": "new_ak_gs2menuswap_trialgeneration", "attributes": ["new_tenantid", "new_trialid", "new_generation"] },
+        { "logicalName": "new_ak_gs2menuswap_operation", "attributes": ["new_tenantid", "new_operationid"] }
+      ]
+    },
+    {
+      "logicalName": "new_gs2trialjob",
+      "displayName": "試用排程工作",
+      "pluralName": "試用排程工作",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "optimisticConcurrency": true,
+      "primaryName": "new_name",
+      "fields": [
+        { "logicalName": "new_name", "displayName": "排程識別", "type": "string", "phase": 12, "maxLength": 100, "required": true },
+        { "logicalName": "new_tenantid", "displayName": "教會", "type": "lookup", "phase": 12, "target": "account", "cascadeMerge": "Cascade", "required": true },
+        { "logicalName": "new_trialid", "displayName": "試用案件", "type": "lookup", "phase": 12, "target": "account", "cascadeMerge": "Cascade", "required": true },
+        { "logicalName": "new_generation", "displayName": "試用世代", "type": "bigint", "phase": 12, "required": true },
+        { "logicalName": "new_jobkey", "displayName": "排程唯一識別", "type": "string", "phase": 12, "maxLength": 100, "required": true },
+        { "logicalName": "new_jobkind", "displayName": "排程種類", "type": "choice", "phase": 12, "required": true, "options": [{ "value": 100000000, "label": "D1" }, { "value": 100000001, "label": "D5" }, { "value": 100000002, "label": "D8" }, { "value": 100000003, "label": "D11" }, { "value": 100000004, "label": "D12" }] },
+        { "logicalName": "new_operationid", "displayName": "原操作識別", "type": "string", "phase": 12, "maxLength": 36, "required": true },
+        { "logicalName": "new_dueon", "displayName": "到期時間", "type": "datetime", "phase": 12, "behavior": "UserLocal", "format": "DateAndTime", "required": true },
+        { "logicalName": "new_jobstatus", "displayName": "排程狀態", "type": "choice", "phase": 12, "required": true, "options": [{ "value": 100000000, "label": "待執行" }, { "value": 100000001, "label": "處理中" }, { "value": 100000002, "label": "已完成" }, { "value": 100000003, "label": "已取消" }, { "value": 100000004, "label": "失敗" }] }
+      ],
+      "keys": [
+        { "logicalName": "new_ak_gs2trialjob_scope", "attributes": ["new_tenantid", "new_trialid", "new_generation", "new_jobkind"] },
+        { "logicalName": "new_ak_gs2trialjob_jobkey", "attributes": ["new_tenantid", "new_jobkey"] }
+      ]
+    },
+    {
+      "logicalName": "new_gs2lifecycleincident",
+      "displayName": "試用生命週期異常",
+      "pluralName": "試用生命週期異常",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "optimisticConcurrency": true,
+      "primaryName": "new_name",
+      "fields": [
+        { "logicalName": "new_name", "displayName": "異常識別", "type": "string", "phase": 12, "maxLength": 100, "required": true },
+        { "logicalName": "new_tenantid", "displayName": "教會", "type": "lookup", "phase": 12, "target": "account", "cascadeMerge": "Cascade", "required": true },
+        { "logicalName": "new_trialid", "displayName": "試用案件", "type": "lookup", "phase": 12, "target": "account", "cascadeMerge": "Cascade", "required": true },
+        { "logicalName": "new_generation", "displayName": "試用世代", "type": "bigint", "phase": 12, "required": true },
+        { "logicalName": "new_operationid", "displayName": "原操作識別", "type": "string", "phase": 12, "maxLength": 36, "required": true },
+        { "logicalName": "new_incidentkey", "displayName": "異常唯一識別", "type": "string", "phase": 12, "maxLength": 128, "required": true },
+        { "logicalName": "new_incidentkind", "displayName": "異常種類", "type": "choice", "phase": 12, "required": true, "options": [{ "value": 100000000, "label": "轉正" }, { "value": 100000001, "label": "取消" }, { "value": 100000002, "label": "清理" }, { "value": 100000003, "label": "宮格換版" }, { "value": 100000004, "label": "排程" }] },
+        { "logicalName": "new_resourcekey", "displayName": "資源識別", "type": "string", "phase": 12, "maxLength": 160, "required": true },
+        { "logicalName": "new_incidentstatus", "displayName": "異常狀態摘要", "type": "string", "phase": 12, "maxLength": 400, "required": true },
+        { "logicalName": "new_notificationintent", "displayName": "通知意圖", "type": "choice", "phase": 12, "required": true, "options": [{ "value": 100000000, "label": "不通知" }, { "value": 100000001, "label": "待通知" }, { "value": 100000002, "label": "已通知" }] },
+        { "logicalName": "new_createdonutc", "displayName": "建立時間", "type": "datetime", "phase": 12, "behavior": "UserLocal", "format": "DateAndTime", "required": true }
+      ],
+      "keys": [
+        { "logicalName": "new_ak_gs2lifecycleincident_key", "attributes": ["new_tenantid", "new_incidentkey"] }
+      ]
+    }
+  ]
+}

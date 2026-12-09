@@ -200,3 +200,22 @@ CR-B-011 不隨本次代登提交更新：Merge 語意 gate 及 GS-D15 收據保
 線 B 已提交 `dbb6a31b61d8fa86bda155bf3beef6ad184ee520`（`G2-1 fix: 驗證經文關聯合併行為`）。提交內 strict metadata gate 對四條 Account／Contact relationship 要求 `Delete=Restrict` 及 `Merge=Cascade`，合成 metadata 對每條 Merge 注入 `NoCascade`，未就緒且資料寫入數為零。線 C 對該提交後乾淨工作樹以 Release/net10.0 重跑 `FullyQualifiedName~VerseReply`，46／46 通過、0 失敗、0 略過；TRX `gs2-lane-b/SpeechMessageProducts.GoodShepherd2.Web.Tests/TestResults/crb011-merge-commit-dbb6a31.trx`，SHA-256 `FF1BD20C7B619DC98C0771DBE2A77067F8F0FB3AD43D9285A830A0C661B98EFF`。此為離線合成 gate 與 adapter 測試，不是 goodshepherd20 新鮮 metadata 或 schema 核准。
 
 CR-B-011 候選的欄型、Owner／Audit、history／receipt Active key 與 CAS／同交易形狀仍符合暫定設計。GS-D15 收據權威保存期及來源重送上限仍無依據，清理停用；正式 DI／LiveGS2／schema plan／apply 保持關閉。外部雙模型審查因供應商額度不足未完成。
+## 2026-12-09 21:28 Asia/Taipei (UTC+08:00) CR-B-011 Merge gate 與現行結構再核
+
+唯讀核對線 B `gs2/lane-b` 提交 `dbb6a31b61d8fa86bda155bf3beef6ad184ee520` 的 metadata capability、adapter、合成測試及協作變更單。線 B 工作樹另有未追蹤 `SpeechMessageProducts.GoodShepherd2.Web.Tests/Daily/AttendanceLiveTests.cs`，與本次 CR-B-011 無關；未修改或移動。以該提交內容重跑 Release/net10.0 `FullyQualifiedName~VerseReply`，46／46 通過、零失敗、零略過。TRX 已複製至本工作樹 `wp-reports/evidence/crb011-lane-c-rereview-20261209.trx`，SHA-256 `E62455268357A9B3E346370BD73AFFCD243614D3F91B816FCC00D508070713BB`；線 B 測試產出的臨時 TRX 已移除。
+
+- 欄位候選與 gate：history `new_gs2versehistory` 為 UserOwned、Audit=true、Primary ID `new_gs2versehistoryid`、Primary Name `new_name`、BigInt `versionnumber`、optimistic concurrency；必填欄位為 `new_name` String(100)、`new_tenantid` Lookup(account)、`new_contactid` Lookup(contact)、`new_recentverseids` Memo(4000)。receipt `new_gs2versereceipt` 為 UserOwned、Audit=true、Primary ID `new_gs2versereceiptid`、Primary Name `new_name`、BigInt `versionnumber`、optimistic concurrency；必填欄位為 `new_name` String(100)、`new_tenantid` Lookup(account)、`new_contactid` Lookup(contact)、`new_channelid` Lookup(new_linechannel)、`new_operationid` String(36)、`new_selectionstatus` Choice、`new_selectedon` UserLocal／DateAndTime；`new_verseid` Lookup(new_verse) 選填，只有 Selected 必須有經文，NoVerseAvailable 必須為 null。metadata gate 逐項檢查上述 RequiredLevel、Lookup target、日期行為、主鍵／主名稱、Owner、Audit、版本及並行設定。
+- Active key 欄序：history `new_ak_gs2versehistory_contact(new_tenantid,new_contactid)`；receipt `new_ak_gs2versereceipt_operation(new_operationid)`，後者為全組織唯一。gate 精確檢查兩鍵名稱、Active 狀態及欄序。變更單第 115 列及本次候選皆採單欄全域 OperationId 鍵；正文較早的第 65 行仍留有已被取代的 `(new_tenantid,new_operationid)` 舊候選，應視為歷史文字，避免與後續明確修正混淆。
+- 交易候選：OperationId 依固定組織、原已驗 Channel 及 WebhookEventId 穩定產生，不受目前 Contact／教會綁定改變。既有 history 更新使用 RowVersion 與 `IfRowVersionMatches`；新 history Create 或 CAS Update 與原事件 receipt Create 共用一個 `ExecuteTransactionRequest`。競爭／結果不明後沿原 OperationId 讀回並驗證 tenant、Contact、Channel 及終態；scope 不符拒絕，不能另建 receipt。合成測試覆蓋 request 形狀與原鍵重播，均不構成 D365 實機讀回。
+- 父列關聯：提交 `dbb6a31b6` 已新增四條 Account／Contact 關聯的 `Merge=Cascade` 嚴格 gate，並以每條關聯的 NoCascade 負向案例驗證拒絕；原有 Delete=Restrict 驗證保留。這證明 gate 會拒絕策略漂移，但 CR-B-011 變更單目前只明定 Delete=Restrict，未找到 Merge=Cascade 的權威決定或合併後歷史／receipt 歸屬語意。因此 Merge 預期值仍屬未核定候選，不能僅由測試通過推成已核准契約。
+- 保存／清理：目前計畫 90 的 GS-D15 仍為「待決定」，01B G2-1 未規定 Webhook 原事件 receipt 的權威保存期間或來源重送上限。無可核實 TTL、過期標記時點或清理授權。維持 receipt cleanup 停用，不新增 TTL、清理排程或刪除；不得把 Audit log 保存期替代應用 receipt 保存期。
+
+本次只作離線文件、源碼與合成測試核對，沒有新鮮 goodshepherd20 已發布 metadata，不代表兩表、欄位或 key 已部署／發布，也不核准正式 DI 或 LiveGS2。未產生 schema plan，未連線或寫入 D365。外部雙模型審查因供應商額度不足未完成，未標示通過。
+
+## 2026-12-09 22:22 Asia/Taipei (UTC+08:00)｜更正 Merge 契約狀態並更新 G4-2 離線候選驗證
+
+更正 21:28 記錄的 Merge 結論：線 C `GS2-決策紀錄-線C.md` 已於 2026-12-09 20:01 明列 CR-B-011 四條 Account／Contact 關聯 `Merge=Cascade` 為【暫定】採用決定，來源為 D365 9.1 關聯行為判讀；因此不再把 Merge 值列為無決定或待決。線 B `dbb6a31b6` 的四條 strict Merge gate 與 NoCascade 負向測試符合此暫定決定。該決定仍不構成 goodshepherd20 新鮮 metadata 讀回或結構發布證據。
+
+重核 G4-2 CR-A-015 離線候選時，將 phase 12 自訂 BigInt 支援限制於 `12-lifecycle-persistence`，其餘 schema scope 不接受 BigInt；為五張旁表建立精確欄位清冊與只新增 plan gate，明確限 goodshepherd20，CLI apply 在連線前拒絕。Release/net10.0 定向測試 21／21 通過、零失敗、零略過，包含欄鍵清冊、未核欄位拒絕、plan 動詞白名單、錯誤組織、BigInt metadata 投影、非 lifecycle scope BigInt 拒絕及 apply 零連線拒絕。TRX `wp-reports/evidence/g4-lifecycle-persistence-20261209.trx` SHA-256 `0414990ED6EA49AA26787C399C6446E6B03F763F51D799F7E81AAD26F644D118`。
+
+這是離線定義與部署工具候選，不是 plan/apply 或 D365 讀回。沒有新鮮 goodshepherd20 metadata，未連線或寫入 D365。GS-D15 原事件 receipt 權威保存期限與重送上限仍待決，receipt 清理保持停用。外部雙模型審查因供應商額度不足未完成。

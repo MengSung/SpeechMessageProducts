@@ -291,6 +291,7 @@ public sealed class G4ProductCandidateTests
     /// <summary>平台套用、錯範圍、模糊階段及稽核補正不得開連線。</summary>
     [Theory]
     [InlineData("apply", "goodshepherd20", "12-platform", true)]
+    [InlineData("apply", "goodshepherd20", "12-lifecycle-persistence", true)]
     [InlineData("apply", "construction", "12-platform", true)]
     [InlineData("apply", "association", "12-platform", true)]
     [InlineData("apply", "construction", "12-lifecycle", false)]
@@ -313,8 +314,12 @@ public sealed class G4ProductCandidateTests
         Assert.Equal(0, connector.Returned);
         Assert.Empty(Directory.EnumerateFileSystemEntries(fixture.Root));
         if (held)
-            Assert.Contains("G4 phase 12 apply requires verified published prerequisites and server wire references",
-                fixture.Output.ToString(), StringComparison.Ordinal);
+        {
+            var expected = phase == "12-lifecycle-persistence"
+                ? "CR-A-015 lifecycle persistence remains a read-only candidate until its D365 contract is approved."
+                : "G4 phase 12 apply requires verified published prerequisites and server wire references";
+            Assert.Contains(expected, fixture.Output.ToString(), StringComparison.Ordinal);
+        }
     }
 
     /// <summary>首次七表命令缺精確核定雜湊、非指定複本或計畫越界時，零連線及零產物。</summary>

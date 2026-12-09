@@ -4,7 +4,8 @@
  * 目的與定位：本檔是 SpeechMessage.Dynamics.Deployment 結構部署流程的檔案與序列化邊界。
  * CX-017 的離線候選只允許明示既有 Contact 新欄稽核；欄位與鍵的精確契約由該階段驗證。
  * G2-0 完整批次只由固定產品清單顯式選取，獨立驗證作用階段、查閱目標、四新表與八既有表，沿用有界讀取與查核。
- * G3-0 與 G4-0 分別載入第 11、12 階段清單。G3 的續作計畫以同一有界檔案快照解析及雜湊。G4 帳務平台檔保留在平台資料夾，
+ * G3-0 與 G4-0 分別載入第 11、12 階段清單。CR-A-015 另有 goodshepherd20 專用 lifecycle-persistence loader，BigInt 僅於此 phase 開放，
+ * 並嚴格限五張旁表及 account.new_trialgeneration。G3 的續作計畫以同一有界檔案快照解析及雜湊。G4 帳務平台檔保留在平台資料夾，
  * 一般分層列舉忽略該指定檔，只有專用入場核對能載入。其產品生命週期清單與舊清單逐列比對既有標籤。
  * G5-0 的第 13 階段同樣單獨載入，並再驗問卷匿名及專屬檢視。
  * 它把人工維護的 speechmessagecore.schema.json／審核過的 schema-plan.json 轉為可規劃的純值，
@@ -16,7 +17,7 @@
  * 共用的 Read<T> 開啟檔案後再次核對大小，解析深度最多 32，拒絕未知及重複 JSON 屬性。問卷續作回執在同一 handle 驗固定雜湊。
  * Validate 逐一確認固定 solution／publisher／new 前綴、ActivePhase範圍、精確既有實體白名單、欄位身份與唯一性、
  * 進入既有實體白名單輔助函式前先確認Fields／Keys不為null；null集合與其他結構錯誤一律轉成受控資料錯誤，
- * 型別／長度／phase 1至10、lookup 目標與明列Merge、選項數值與索引欄位；主要名稱及key欄位必須在active phase內，不能引用未啟用欄。
+ * 型別／長度／phase／lookup 目標與明列Merge、選項數值與索引欄位；BigInt只允許生命週期續作 phase。主要名稱及key欄位必須在active phase內，不能引用未啟用欄。
  * 分層讀取先驗每檔的結構，lookup 目標與主名稱欄位存在性留到完整組合後驗證，允許同層檔案延伸新表；
  * 跨層僅精確允許 goodshepherd20 的 goodshepherd 層延伸 account 四個核定生命週期欄位；
  * 此特例不能加入未知欄位、重複平台欄位、鍵或變更實體 metadata，其餘跨層重複實體仍拒絕。
@@ -294,6 +295,25 @@ internal static class SchemaFiles
         return definition;
     }
 
+    /// <summary>載入僅限 goodshepherd20 的 CR-A-015 phase 12 續作帳本，不由一般 schema 搜尋自動套用。</summary>
+    internal static SchemaDefinition LoadG4LifecyclePersistencePhase(string repositoryRoot, string organization)
+    {
+        if (organization != "goodshepherd20")
+            throw new InvalidDataException("G4 lifecycle persistence is limited to goodshepherd20.");
+        var path = Path.Combine(repositoryRoot, "d365", "schema", "goodshepherd.phase12-lifecycle-persistence.schema.json");
+        SchemaDeploymentCli.EnsureNoLinks(path);
+        var source = Read<SchemaDefinition>(path, 1_048_576);
+        if (source.PhaseScope is not null) throw new InvalidDataException("G4 lifecycle persistence definition cannot override its scope.");
+        var definition = source with { PhaseScope = G4ProductPhase.LifecyclePersistenceScope };
+        Validate(definition);
+        G4ProductPhase.RequireLifecyclePersistenceScope(definition);
+        var legacy = LoadForOrganization(repositoryRoot, organization);
+        if (legacy.Entities.Single(entity => entity.LogicalName == "account").Fields.Any(field =>
+                field.LogicalName == "new_trialgeneration"))
+            throw new InvalidDataException("G4 lifecycle generation collides with an existing schema field.");
+        return definition;
+    }
+
     /// <summary>從固定 goodshepherd20 第一批定義合成第二批，保留既有欄位比對且獨立綁定計畫雜湊。</summary>
     internal static SchemaDefinition LoadG1SecondBatch(string repositoryRoot)
     {
@@ -491,11 +511,13 @@ internal static class SchemaFiles
         var g3Product = definition.PhaseScope == G3ProductPhase.Option;
         var g4Platform = definition.PhaseScope == G4ProductPhase.PlatformScope;
         var g4Lifecycle = definition.PhaseScope == G4ProductPhase.LifecycleScope;
+        var g4LifecyclePersistence = definition.PhaseScope == G4ProductPhase.LifecyclePersistenceScope;
         var g5Product = definition.PhaseScope == G5ProductPhase.Option;
-        var maximumPhase = g5Product ? G5ProductPhase.Number :
+        var maximumPhase = g4LifecyclePersistence ? G4ProductPhase.Number :
+            g5Product ? G5ProductPhase.Number :
             g4Platform || g4Lifecycle ? G4ProductPhase.Number :
             g3Product ? G3ProductPhase.Number : SchemaDefinition.MaximumPhase;
-        if (definition.PhaseScope is not null && !g2Product && !g3Product && !g4Platform && !g4Lifecycle && !g5Product &&
+        if (definition.PhaseScope is not null && !g2Product && !g3Product && !g4Platform && !g4Lifecycle && !g4LifecyclePersistence && !g5Product &&
             definition.PhaseScope is not (G1SecondBatch.Option or G1SecondBatch.TrialStageOption or G1BindingInvitePhase.Option or F12ReservationSchema.Option))
             throw new InvalidDataException("Unknown schema phase scope.");
         if (definition.PhaseScope == F12ReservationSchema.Option) F12ReservationSchema.RequireExactDefinition(definition);
@@ -523,10 +545,10 @@ internal static class SchemaFiles
                     || field.RequiresAudit && (definition.PhaseScope != G1BindingInvitePhase.Option ||
                         (entity.LogicalName, field.LogicalName) != (G1BindingInvitePhase.Contact, G1BindingInvitePhase.BindingField))
                     || g2Product && field.Phase != G2KeyColumnPhase.Number || g3Product && field.Phase != G3ProductPhase.Number
-                    || (g4Platform || g4Lifecycle) && field.Phase != G4ProductPhase.Number
+                    || (g4Platform || g4Lifecycle || g4LifecyclePersistence) && field.Phase != G4ProductPhase.Number
                     || g5Product && field.Phase != G5ProductPhase.Number)
                     throw new InvalidDataException("Invalid or duplicate schema field.");
-                ValidateField(field, g3Product || g4Platform);
+                ValidateField(field, g3Product || g4Platform, allowBigInt: g4LifecyclePersistence);
             }
             if (entity.IsNew && (!ValidName(entity.PrimaryName)
                 || !allowEmptyEntities && !entity.Fields.Any(field => field.LogicalName == entity.PrimaryName
@@ -536,7 +558,8 @@ internal static class SchemaFiles
             foreach (var key in entity.Keys)
             {
                 if (key is null || !ValidName(key.LogicalName) || !keys.Add(key.LogicalName)
-                    || key.Attributes is null || key.Attributes.Count is < 1 or > 5
+                    || key.Attributes is null || key.Attributes.Count < 1 ||
+                    key.Attributes.Count > (g4LifecyclePersistence ? 6 : 5)
                     || key.Attributes.Distinct(StringComparer.Ordinal).Count() != key.Attributes.Count
                     || key.Attributes.Any(attribute => !entity.Fields.Any(field => field.LogicalName == attribute
                         && field.Phase <= definition.ActivePhase)))
@@ -549,6 +572,7 @@ internal static class SchemaFiles
                 if (!entities.Contains(field.Target) && !(g2Product && field.Target is "account" or "contact") &&
                     !(g3Product && G3ProductPhase.IsExistingTarget(field.Target)) &&
                     !(g4Platform && G4ProductPhase.IsExistingTarget(field.Target)) &&
+                    !(g4LifecyclePersistence && G4ProductPhase.IsLifecyclePersistenceTarget(field.Target)) &&
                     !(g5Product && field.Target is "account" or "contact"))
                     throw new InvalidDataException("Unknown schema lookup target.");
         }
@@ -560,6 +584,7 @@ internal static class SchemaFiles
             ValidateViews(definition);
         }
         if (g4Lifecycle) G4ProductPhase.RequireLifecycleScope(definition);
+        if (g4LifecyclePersistence) G4ProductPhase.RequireLifecyclePersistenceScope(definition);
         if (g5Product)
         {
             ValidateLayeredContract(definition, G2KeyColumnPhase.Organization);
@@ -977,13 +1002,14 @@ internal static class SchemaFiles
     }
 
     /// <summary>每種型別只接受可明確建立與比對的約束；未知欄位、錯日期或多餘參數全部fail closed。</summary>
-    private static void ValidateField(SchemaField field, bool allowDateOnly)
+    private static void ValidateField(SchemaField field, bool allowDateOnly, bool allowBigInt)
     {
         if (field.CascadeMerge is not null && (field.Type != "lookup" ||
             field.CascadeMerge != (field.Target is "account" or "contact" ? "Cascade" : "NoCascade")))
             throw new InvalidDataException("Lookup merge policy conflicts with the server-owned target contract.");
         if (field.Target is null || field.Behavior is null || field.Format is null
-            || field.Type is not ("string" or "memo" or "integer" or "choice" or "lookup" or "datetime")
+            || field.Type is not ("string" or "memo" or "integer" or "choice" or "lookup" or "datetime") &&
+                !(allowBigInt && field.Type == "bigint")
             || (field.Type is "string" or "memo" ? field.MaxLength is < 1 or > 4000 : field.MaxLength != 0)
             || (field.Type == "lookup" ? string.IsNullOrEmpty(field.Target) : field.Target.Length != 0)
             || (field.Type == "datetime" ? !(field is { Behavior: "UserLocal", Format: "DateAndTime" } ||

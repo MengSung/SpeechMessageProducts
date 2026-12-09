@@ -56,3 +56,15 @@
 2026-12-09 19:22 Asia/Taipei (UTC+08:00)｜CR-B-015【暫定】以 new_originalgroupid 選填 Lookup 保存新建任務原牧養節點，舊列不回填；如無等效持久 owner，新增同交易 CareDelivery outbox，重用 F4 IJobScheduler 穩定 JobKey 做跨 SQL／D365 可恢復派送。正式欄鍵、Delete／Merge、F4 durable owner 及 fresh metadata 讀回待驗；未產生 plan、未連線或寫入 D365。詳見 GS2-C-CR-B-015-原任務小組與F4持久意圖盤點.md。
 2026-12-09 20:01 Asia/Taipei (UTC+08:00)｜【暫定】CR-B-011 四條 Account／Contact 關聯 Merge 值採 Cascade，Delete=Restrict 維持。依 D365 9.1 官方關聯行為，Account／Contact 作為被參照實體時 Merge 會級聯；線 B 應將四條關聯逐一加進 strict metadata gate 與正反測試。此判定不代表 goodshepherd20 新鮮讀回或結構發布。GS-D15 收據期限未核定，清理停用。外部雙模型審查因供應商額度不足未完成。
 2026-12-09 20:18 Asia/Taipei (UTC+08:00)｜【暫定】CR-A-015 claim key 加 `new_generation`，操作鍵另以 `(new_tenantid,new_operationid)` 唯一讀回；cleanup resource key 加 `new_entitylogicalname`，避免不同實體同 GUID 撞鍵。phase 12 目前只支持七表及 account lifecycle 選項，不支持自訂 BigInt／CR-A-015 新表。fresh export 命令 TimeoutException 且無 metadata.json，無當日發布讀回。D365 writer 與 F4／銀行／LINE 副作用維持 fail closed；外部雙模型審查未完成。
+
+2026-12-09 22:22 Asia/Taipei (UTC+08:00)｜更正 CR-B-011 Merge：20:01 決策紀錄已採【暫定】Merge=Cascade，線 B dbb6a31b6 gate／負向測試符合，不再列無決定；仍待 fresh metadata。CR-A-015 僅新增 goodshepherd20 離線候選，BigInt 僅限獨立 phase，plan gate 精確欄表／操作白名單、apply 連線前拒絕；定向 21／21（TRX SHA-256 0414990ED6EA49AA26787C399C6446E6B03F763F51D799F7E81AAD26F644D118）。未產生 plan／未連線或寫 D365；GS-D15 receipt 保存期未定、清理停用。外部雙模型審查因額度不足未完成。
+
+2026-12-09 22:36 Asia/Taipei (UTC+08:00)｜CR-A-015 phase 12 lifecycle-persistence 離線 schema／BigInt／欄位清冊與 add-only plan gate 已加，定向 Release 21／21；fresh goodshepherd20 export exit 0，snapshot SHA-256 7F381956AE3E80CCA38266F1041EA2ECE0708A3165A24D49C34837132237B987，確認 account 欄及五表不存在、引用目標在場；候選 plan／verify 各逾時 exit 1，未產生 plan，鎖已 finally 釋放，無 D365 寫入。CR-B-011 Merge 按 20:01【暫定】決策更正為 Cascade 已採用；GS-D15 保存期仍待決，收據清理停用。詳見 GS2-C-CR-A-015-G4-2試用世代與續作鍵候選審查.md。外部雙模型審查額度不足未完成。
+
+2026-12-09 22:47 Asia/Taipei (UTC+08:00)｜修改後 Deployment.Tests Release 全套 4,104 通過／42 未執行／0 失敗（TRX SHA-256 2956F2DBD0DBE73E4DAB353BC803134D1503805BFC17944EA71368FDD2D5ACBF），文件說明 3,249／0、變更編碼 13／0、diff check 通過；僅代表 Deployment.Tests 專案。fresh metadata 匯出成功但 phase lifecycle plan／verify 逾時，沒有 D365 寫入。
+
+2026-12-09 22:55 Asia/Taipei (UTC+08:00)｜BigInt投影限 account.new_trialgeneration，系統 versionnumber 保留舊 BigInt 投影，防止既有 metadata fingerprint 漂移。修改後 Deployment.Tests Release 4,104／4,146 通過、42 NotExecuted、0失敗，TRX SHA-256 D4E3648954F0FD286161444E1FF03D7BF04B48DDC4EB37B829AE8089304263D6。只代表 Deployment.Tests，plan／verify 仍逾時，無 D365 寫入。詳見 CR-A-015 審查報告。
+
+2026-12-09 23:00 Asia/Taipei (UTC+08:00)｜CR-A-015 BigInt builder 與系統 versionnumber 相容性測試及 G4 專用 scope／apply reject 定向 22／22 通過，TRX SHA-256 7FE0F206E0AC4FE0E00F58589F9572C4DEACF63844F1C8EA12EDD4A0F7641B69；均為離線候選。
+
+2026-12-09 23:04 Asia/Taipei (UTC+08:00)｜加入BigInt metadata builder 正向測試後完整 Deployment.Tests Release 4,105／4,147 通過、42 NotExecuted、0 失敗；最終 TRX SHA-256 B647594CC9DAE71669D28ED218F7A03FC14231D835EBB6EABF9F89B6BD025A12。

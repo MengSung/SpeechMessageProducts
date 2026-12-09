@@ -18,6 +18,7 @@
  * G3 實測欄觀察另保留原未完成狀態。當輪證據在原件核對後須再驗相同完整雙來源與五表 UI，才輸出可審閱剩餘計畫。
  * 固定續作須重驗原件與本輪雙來源後才重算剩餘計畫，普通 CLI 的依據及守門保持獨立。
  * G5 問卷候選只針對同一測試複本與既有 G3/G4 先決條件，會拒絕匿名資料或其反向查閱漂移。
+ * CR-A-015 lifecycle-persistence phase 將 BigInt 僅限於固定 goodshepherd20 候選，並把計畫操作限於 account 世代欄與五張旁表的新增／納入。
  * 維護驗證：SchemaPlannerTests逐一注入型別、長度、日期、安全、owner、audit、concurrency、key與managed衝突，並驗零差異、竄改與pending狀態。
  */
 using System;
@@ -204,7 +205,7 @@ internal static class SchemaPlanner
         if (definition.PhaseScope == G2ProductPhase.Option) G2ProductPhase.RequireBaseline(snapshot);
         if (definition.PhaseScope == F12ReservationSchema.Option) F12ReservationSchema.RequireBaseline(snapshot);
         if (definition.PhaseScope == G3ProductPhase.Option) G3ProductPhase.RequireBaseline(snapshot);
-        if (definition.PhaseScope is G4ProductPhase.PlatformScope or G4ProductPhase.LifecycleScope)
+        if (definition.PhaseScope is G4ProductPhase.PlatformScope or G4ProductPhase.LifecycleScope or G4ProductPhase.LifecyclePersistenceScope)
             G4ProductPhase.RequireBaseline(definition, snapshot);
         if (definition.PhaseScope == G5ProductPhase.Option) G5ProductPhase.RequireBaseline(snapshot);
         if (definition.PhaseScope == G1SecondBatch.TrialStageOption) G1SecondBatch.RequireTrialStageBaseline(snapshot);
@@ -299,6 +300,8 @@ internal static class SchemaPlanner
         if (definition.PhaseScope == F12ReservationSchema.Option) F12ReservationSchema.RequireAdditions(plan);
         if (definition.PhaseScope == G3ProductPhase.Option && !afterVerifiedG3Sample) G3ProductPhase.RequireAddOnly(plan, snapshot);
         if (definition.PhaseScope == G4ProductPhase.LifecycleScope) G4ProductPhase.RequireLifecycleOperations(plan);
+        if (definition.PhaseScope == G4ProductPhase.LifecyclePersistenceScope)
+            G4ProductPhase.RequireLifecyclePersistencePlan(plan, snapshot, definition);
         return plan with { Sha256 = SchemaFiles.HashValue(plan) };
     }
 
@@ -396,6 +399,7 @@ internal static class SchemaPlanner
         && actual.Required == (expected.Required ? "ApplicationRequired" : "None")
         && (expected.MaxLength == 0 || actual.MaxLength == expected.MaxLength)
         && (!expected.Minimum.HasValue || (actual.Minimum, actual.Maximum) == (expected.Minimum, expected.Maximum))
+        && (expected.Type != "bigint" || actual.Maximum is null && actual.Minimum is null)
         && (expected.Type != "lookup" || actual.Targets.Count == 1 && actual.Targets[0] == expected.Target)
         && (expected.Type != "datetime" || actual.Behavior == expected.Behavior && actual.Format == expected.Format)
 ;

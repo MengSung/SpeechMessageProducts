@@ -34,6 +34,9 @@ internal static class G4ProductPhase
     /// <summary>產品清單的雜湊範圍，僅允許好牧人的既有選項新增。</summary>
     internal const string LifecycleScope = "12-lifecycle";
 
+    /// <summary>CR-A-015 試用 claim 與續作帳本的隔離產品層範圍，只在 goodshepherd20。</summary>
+    internal const string LifecyclePersistenceScope = "12-lifecycle-persistence";
+
     /// <summary>七張平台表首次套用的受限命令列範圍，只能進入 goodshepherd20 和單次送出標記。</summary>
     internal const string PlatformFirstOption = "12-platform-first";
 
@@ -49,6 +52,32 @@ internal static class G4ProductPhase
 
     /// <summary>平台批次只讀取 G1 已存在的查閱目標，不將它們新增、納入或重新定義。</summary>
     internal static bool IsExistingTarget(string entity) => entity is "account" or "contact" or "new_linechannel";
+
+    /// <summary>CR-A-015 lookup 可指向既有 G1 宮格表，但一般 G4 平台 scope 不因此擴大。</summary>
+    internal static bool IsLifecyclePersistenceTarget(string entity) => entity is "account" or "new_linechannel" or "new_menuset";
+
+    /// <summary>CR-A-015 只建立五張明列的試用維護、資源清理、換版、排程及異常旁表。</summary>
+    internal static bool IsLifecyclePersistenceTable(string entity) => entity is
+        "new_gs2trialclaim" or "new_gs2cleanupresource" or "new_gs2menuswap" or "new_gs2trialjob" or "new_gs2lifecycleincident";
+
+    /// <summary>每次回傳固定欄位清單，避免共用可變容器承載部署白名單。</summary>
+    private static string[] LifecyclePersistenceFields(string entity) => entity switch
+    {
+        "new_gs2trialclaim" => ["new_name", "new_tenantid", "new_trialid", "new_generation", "new_operationid",
+            "new_action", "new_claimstatus", "new_fence", "new_claimedon", "new_leaseexpireson",
+            "new_providerstatus", "new_providercode", "new_providermessage"],
+        "new_gs2cleanupresource" => ["new_name", "new_tenantid", "new_trialid", "new_generation", "new_operationid",
+            "new_fence", "new_leaseexpireson", "new_resourcekind", "new_entitylogicalname", "new_resourceid",
+            "new_cleanupstatus", "new_completedon"],
+        "new_gs2menuswap" => ["new_name", "new_tenantid", "new_trialid", "new_generation", "new_operationid",
+            "new_fence", "new_leaseexpireson", "new_originalchannelid", "new_targetchannelid", "new_originalmenusetid",
+            "new_targetmenusetid", "new_swapstatus", "new_preparedon", "new_linkedon", "new_verifiedon", "new_retiredon"],
+        "new_gs2trialjob" => ["new_name", "new_tenantid", "new_trialid", "new_generation", "new_jobkey", "new_jobkind",
+            "new_operationid", "new_dueon", "new_jobstatus"],
+        "new_gs2lifecycleincident" => ["new_name", "new_tenantid", "new_trialid", "new_generation", "new_operationid",
+            "new_incidentkey", "new_incidentkind", "new_resourcekey", "new_incidentstatus", "new_notificationintent", "new_createdonutc"],
+        _ => []
+    };
 
     /// <summary>完整範圍的結構白名單。行事曆及教會特有產品表不得進入平台候選。</summary>
     internal static bool IsPlatformTable(string entity) =>
@@ -183,6 +212,113 @@ internal static class G4ProductPhase
             throw new InvalidDataException("G4 lifecycle scope requires the approved existing field and its nine option values.");
     }
 
+    /// <summary>精確限制 CR-A-015；不得藉新 phase 修改原七表、帳戶其他欄位或 G4-0 的選項範圍。</summary>
+    internal static void RequireLifecyclePersistenceScope(SchemaDefinition definition)
+    {
+        if (definition.ActivePhase != Number || definition.Views.Count != 0 || definition.Forms.Count != 0 ||
+            definition.Entities.Count != 6 ||
+            definition.Entities.SingleOrDefault(entity => entity.LogicalName == "account") is not
+                { IsNew: false, Keys.Count: 0, Fields: [{ LogicalName: "new_trialgeneration", Type: "bigint", Required: false }] } ||
+            definition.Entities.Where(entity => entity.IsNew).Count() != 5 ||
+            definition.Entities.Where(entity => entity.IsNew).Any(entity => !IsLifecyclePersistenceTable(entity.LogicalName)) ||
+            definition.Entities.Where(entity => entity.IsNew).Any(entity =>
+                !entity.Fields.Select(field => field.LogicalName).Order(StringComparer.Ordinal)
+                    .SequenceEqual(LifecyclePersistenceFields(entity.LogicalName).Order(StringComparer.Ordinal), StringComparer.Ordinal)))
+            throw new InvalidDataException("G4 lifecycle persistence scope requires the approved account generation and five lifecycle tables.");
+
+        var tables = definition.Entities.Where(entity => entity.IsNew).ToDictionary(entity => entity.LogicalName, StringComparer.Ordinal);
+        RequireLifecycleTable(tables["new_gs2trialclaim"], "new_gs2trialclaimid", "new_ak_gs2trialclaim_scope",
+            ["new_tenantid", "new_trialid", "new_generation"], "new_ak_gs2trialclaim_operation",
+            ["new_tenantid", "new_operationid"]);
+        RequireLifecycleTable(tables["new_gs2cleanupresource"], "new_gs2cleanupresourceid",
+            "new_ak_gs2cleanupresource_resource",
+            ["new_tenantid", "new_trialid", "new_generation", "new_resourcekind", "new_entitylogicalname", "new_resourceid"]);
+        RequireLifecycleTable(tables["new_gs2menuswap"], "new_gs2menuswapid",
+            "new_ak_gs2menuswap_trialgeneration", ["new_tenantid", "new_trialid", "new_generation"],
+            "new_ak_gs2menuswap_operation", ["new_tenantid", "new_operationid"]);
+        RequireLifecycleTable(tables["new_gs2trialjob"], "new_gs2trialjobid", "new_ak_gs2trialjob_scope",
+            ["new_tenantid", "new_trialid", "new_generation", "new_jobkind"], "new_ak_gs2trialjob_jobkey",
+            ["new_tenantid", "new_jobkey"]);
+        RequireLifecycleTable(tables["new_gs2lifecycleincident"], "new_gs2lifecycleincidentid",
+            "new_ak_gs2lifecycleincident_key", ["new_tenantid", "new_incidentkey"]);
+
+        foreach (var field in tables.Values.SelectMany(entity => entity.Fields).Where(field => field.Type == "lookup"))
+        {
+            if (field.CascadeMerge != (field.Target == "account" ? "Cascade" : "NoCascade"))
+                throw new InvalidDataException("G4 lifecycle lookup merge policy is incomplete.");
+        }
+    }
+
+    /// <summary>將 CR-A-015 plan 綁定 goodshepherd20 當次快照與固定定義，僅接受五表及 Account 世代欄的新增操作。</summary>
+    internal static void RequireLifecyclePersistencePlan(SchemaPlan plan, SchemaSnapshot snapshot,
+        SchemaDefinition definition)
+    {
+        if (snapshot.Organization != "goodshepherd20" ||
+            snapshot.OrganizationId != Guid.Parse("ec4d281b-bbe7-f111-8cce-00155d007916") ||
+            definition.PhaseScope != LifecyclePersistenceScope ||
+            plan.Organization != snapshot.Organization || plan.OrganizationId != snapshot.OrganizationId ||
+            plan.Fingerprint != SchemaFiles.HashValue(snapshot) || plan.SchemaHash != SchemaFiles.Hash(definition) ||
+            plan.Ui is not null || plan.PendingKeys.Count != 0 ||
+            plan.Operations.Select(OperationIdentity).Distinct(StringComparer.Ordinal).Count() != plan.Operations.Count ||
+            plan.Operations.Any(operation => !IsLifecyclePersistenceOperation(operation, definition)))
+            throw new InvalidDataException("G4 lifecycle persistence plan exceeds its fixed goodshepherd20 add-only scope.");
+    }
+
+    /// <summary>只允許核定旁表與世代欄之 Create／Include 操作，不承認更新、刪除、方案建立或其他 phase。</summary>
+    private static bool IsLifecyclePersistenceOperation(SchemaOperation operation, SchemaDefinition definition)
+    {
+        var entity = definition.Entities.SingleOrDefault(item => item.LogicalName == operation.Entity);
+        if (entity is null || operation.Entity != "account" && !entity.IsNew)
+            return false;
+
+        if (operation.Kind == "CreateEntity")
+            return entity.IsNew && operation.Name == entity.PrimaryName;
+        if (operation.Kind == "IncludeEntity")
+            return entity.IsNew && operation.Name == entity.LogicalName;
+        if (operation.Kind is "CreateAttribute" or "CreateLookup" or "IncludeAttribute")
+        {
+            var field = entity.Fields.SingleOrDefault(item => item.LogicalName == operation.Name);
+            if (field is null)
+                return false;
+            if ((operation.Kind == "CreateAttribute" || operation.Kind == "CreateLookup") &&
+                (operation.Kind == "CreateLookup") != (field.Type == "lookup"))
+                return false;
+            return entity.IsNew || field.LogicalName == "new_trialgeneration";
+        }
+        if (operation.Kind is "CreateKey" or "IncludeKey")
+            return entity.IsNew && entity.Keys.Any(key => key.LogicalName == operation.Name);
+        return false;
+    }
+
+    /// <summary>以操作類型、實體與元件名稱辨識重複 plan 項目。</summary>
+    private static string OperationIdentity(SchemaOperation operation) =>
+        operation.Kind + ":" + operation.Entity + ":" + operation.Name;
+
+    /// <summary>核對每張 CR-A-015 旁表的 owner、稽核、樂觀並行、primary ID 與完整唯一鍵契約。</summary>
+    private static void RequireLifecycleTable(SchemaEntity entity, string primaryId, string firstKey,
+        string[] firstAttributes, string? secondKey = null, string[]? secondAttributes = null)
+    {
+        if (entity.OwnershipType != "UserOwned" || !entity.Audit || entity.OptimisticConcurrency != true ||
+            entity.PrimaryName != "new_name" || !entity.Fields.Any(field => field.LogicalName == entity.PrimaryName && field.Type == "string" && field.Required) ||
+            primaryId != entity.LogicalName + "id" ||
+            entity.Keys.Count != (secondKey is null ? 1 : 2) ||
+            !entity.Keys.Select(key => key.LogicalName).ToHashSet(StringComparer.Ordinal)
+                .SetEquals(secondKey is null ? [firstKey] : [firstKey, secondKey]))
+            throw new InvalidDataException("G4 lifecycle table owner, audit, concurrency, or identity contract is incomplete.");
+        RequireKey(entity, firstKey, firstAttributes);
+        if (secondKey is not null)
+            RequireKey(entity, secondKey, secondAttributes ?? throw new InvalidDataException("Lifecycle secondary key is incomplete."));
+    }
+
+    /// <summary>Alternate key 屬性順序是唯一識別契約，所有 key 欄位都必須存在且必填。</summary>
+    private static void RequireKey(SchemaEntity entity, string name, string[] attributes)
+    {
+        var key = entity.Keys.SingleOrDefault(item => item.LogicalName == name);
+        if (key is null || !key.Attributes.SequenceEqual(attributes, StringComparer.Ordinal) ||
+            key.Attributes.Any(attribute => !entity.Fields.Any(field => field.LogicalName == attribute && field.Required)))
+            throw new InvalidDataException("G4 lifecycle active key contract is incomplete.");
+    }
+
     /// <summary>核對既有測試複本、前期方案與參照目標。好牧人的第 11 階段所有產品表均須存在。</summary>
     internal static void RequireBaseline(SchemaDefinition definition, SchemaSnapshot snapshot)
     {
@@ -208,6 +344,17 @@ internal static class G4ProductPhase
 
         var field = snapshot.Entities.SingleOrDefault(entity => entity.LogicalName == "account")?.Fields
             .SingleOrDefault(item => item.LogicalName == "new_lifecyclestatus");
+        if (definition.PhaseScope == LifecyclePersistenceScope)
+        {
+            if (snapshot.Organization != "goodshepherd20" ||
+                snapshot.Entities.Count(entity => IsExistingTarget(entity.LogicalName)) != 3 ||
+                snapshot.Entities.Count(entity => G3ProductPhase.IsNewTable(entity.LogicalName)) != 22 || field is not
+                { Type: "choice", ChoiceIsGlobal: false, Managed: false, Secured: false } ||
+                !Enumerable.Range(100000000, 9).All(field.Options.Contains) || field.Options.Count != 9 ||
+                snapshot.Entities.Count(entity => entity.LogicalName == "new_menuset") != 1)
+                throw new InvalidDataException("G4 lifecycle persistence requires the fixed goodshepherd20 G4 baseline.");
+            return;
+        }
         if (snapshot.Organization != "goodshepherd20" ||
             field is not { Type: "choice", ChoiceIsGlobal: false, Managed: false, Secured: false } ||
             !Enumerable.Range(100000000, 7).All(field.Options.Contains) ||

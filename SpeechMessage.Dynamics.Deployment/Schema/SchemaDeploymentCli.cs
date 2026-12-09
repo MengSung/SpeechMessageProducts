@@ -23,6 +23,7 @@
  * G4 的 --phase 12-platform 限三個核定測試組織，--phase 12-lifecycle 限 goodshepherd20。
  * 一般平台套用在讀取計畫或取鎖前拒絕。首次七表須選 12-platform-first、核對計畫雜湊及兩把寫鎖。
  * 完整先行證據、只新增重算及機器共用標記完成才可送出，曾送過要先核對現場。生命週期另有兩值入口。
+ * CR-A-015 的 12-lifecycle-persistence 目前僅允許 goodshepherd20 離線 parser／plan/verify 候選，apply 連線前拒絕。
  * "--phase 13-readonly" 限核定測試複本的唯讀計畫與驗證。13-survey-first 另驗三表固定計畫、兩鎖與送出標記。
  * 13-survey-resume 固定原首批證據及 41 項剩餘計畫，使用獨立的兩鎖窗口與不可覆寫續作標記。
  * apply沿用既有OrganizationWriteLock，持有期間重新盤點／驗plan／保存before／新增；唯讀匯出寫到d365/snapshots/組織的唯一操作目錄。
@@ -86,6 +87,11 @@ internal static class SchemaDeploymentCli
             output.WriteLine("G4 phase 12 apply requires verified published prerequisites and server wire references.");
             return 2;
         }
+        if (command == "apply" && phase == G4ProductPhase.LifecyclePersistenceScope)
+        {
+            output.WriteLine("CR-A-015 lifecycle persistence remains a read-only candidate until its D365 contract is approved.");
+            return 2;
+        }
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -141,6 +147,7 @@ internal static class SchemaDeploymentCli
                 G3ProductPhase.Option or G3ProductPhase.ReadOnlyOption => SchemaFiles.LoadG3ProductPhase(root),
                 G4ProductPhase.PlatformScope => SchemaFiles.LoadG4PlatformPhase(root, target.Name),
                 G4ProductPhase.LifecycleScope => SchemaFiles.LoadG4LifecyclePhase(root, target.Name),
+                G4ProductPhase.LifecyclePersistenceScope => SchemaFiles.LoadG4LifecyclePersistencePhase(root, target.Name),
                 G5ProductPhase.ReadOnlyOption => SchemaFiles.LoadG5ProductPhase(root),
                 _ => schemaPath is not null ? SchemaFiles.Load(schemaPath)
                     : command is "plan" or "apply" or "verify" ? SchemaFiles.LoadForOrganization(root, target.Name) : null
@@ -715,6 +722,7 @@ internal static class SchemaDeploymentCli
                 F12ReservationSchema.Option or
                 G2KeyColumnPhase.Option or G2ProductPhase.Option or G3ProductPhase.Option or G3ProductPhase.ReadOnlyOption or
                 G4ProductPhase.PlatformScope or G4ProductPhase.PlatformFirstOption or G4ProductPhase.LifecycleScope or G5ProductPhase.ReadOnlyOption or G5ProductPhase.FirstOption or G5SurveyRecovery.Option or
+                G4ProductPhase.LifecyclePersistenceScope or
                 G3SamplingPhase or G3SamplingRecovery.Phase or G3CalendarSamplingExecution.Phase or G3CalendarContinuationPhase) phase = value;
             else return false;
         }
@@ -741,6 +749,9 @@ internal static class SchemaDeploymentCli
                 (command == "plan" && approvedHash is null ||
                  command == "apply" && approvedHash is { Length: 64 } && approvedHash.All(char.IsAsciiHexDigitUpper));
         if (approvedHash is not null) return false;
+        if (phase == G4ProductPhase.LifecyclePersistenceScope)
+            return expectedOrganization == "goodshepherd20" && schema is null && before is null &&
+                (command is "plan" or "verify" && plan is null || command == "apply" && plan is not null);
         // 父 Action 和保護路徑就緒前，F12 結構入口僅供固定複本的當次唯讀診斷。
         if (phase == F12ReservationSchema.Option)
             return expectedOrganization == F12ReservationSchema.Organization && schema is null && before is null && plan is null
