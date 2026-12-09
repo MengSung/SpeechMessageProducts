@@ -75,3 +75,4 @@
 | 2026-12-10 00:50 Asia/Taipei (UTC+08:00) | G4-2 | CR-A-015 結構與工具能力未交，四權威維持 fail closed；Core lifecycle net10.0／net48 各 24／24、Host adapter／Composition 35／35。 | 局部離線契約續驗；無 D365、付款、清理或宮格操作。 | 維持進行中，等線 C 正式 schema／同交易入口。 |
 | 2026-12-10 00:56 Asia/Taipei (UTC+08:00) | G3-4 | Core Leave 雙目標 39／39、Web Host／adapter／附件／Composition 46／46；options HTTP 200/no-store、匿名 401、lease／Host 資源釋放通過。 | 合成離線驗證；未連 D365／LINE。 | CR-A-012 權威交易、附件主檔／claim／保留及教會假別確認未交，LiveGS2 不宣稱通過。 |
 | 2026-12-10 01:05 Asia/Taipei (UTC+08:00) | G1-3 | 補驗合成沙箱終態案例，成功／明確拒絕／取消／未知均沿同一原單，缺幣別維持 Unknown。 | Core ActivationServiceTests net10.0／net48 各 48／48，Web gateway／callback 24／24；未建立銀行訂單。 | 永豐幣別書面證據仍缺，CX-004 原未知單完全未查／重建／重扣；G1-3 實機拒絕／取消新沙箱單待補。 |
+| 2026-12-10 01:20 Asia/Taipei (UTC+08:00) | G2-5／G2-6 | 課程定向 39／39；奉獻／callback 31／31、Core 雙目標各 17／17。 | 離線合成回歸；沒有 D365／銀行／LINE 操作或沙箱訂單。 | CR-A-013／010 發布與同交易權威讀回仍待，沿用既有未完成狀態。 |
