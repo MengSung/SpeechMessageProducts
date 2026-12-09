@@ -7,9 +7,9 @@
  * 鍵競爭只讀回同一原案，未知結果不重送建立交易。本人取消與到期釋鎖按原版本 CAS，更新父案、原鎖及意圖。
  * 場地及占用讀取限制筆數與日期範圍，先驗穩定主鍵、教會 Lookup、狀態與 RowVersion，再建立脫離 SDK 的純值快照。
  * 可用時段會同時比對完整行事曆回應與持久鎖；行事曆缺失或不完整時不發布可用結果。
- * 使用邊界與維護：欄位映射依 phase 11 候選與 CR-A-011 的【暫定】補充，尚無 goodshepherd20
- * 本輪發布 metadata 讀回，因此只能作離線候選。申請鍵、F9 世代／查核、容量政策、意圖 outbox 的欄位及鍵
- * 均須先由線 C 核對並發布。任何缺欄或錯範圍均拒絕寫入；本類不執行 schema 變更。
+ * 使用邊界與維護：欄位映射依 phase 11 候選與 CR-A-011 的【暫定】補充。每次讀寫前以
+ * RetrieveAsIfPublished=false 驗證當次正式 Primary ID／Name、欄型、Lookup、Concurrency 與 Active key；
+ * 任何已發布 shape 缺失或漂移都在讀取業務列與送出交易前拒絕。本類不執行 schema 變更。
  * 授權及交易限制：時段鎖唯一索引可使同資源競爭整筆回滾；F9 即時簽核人授權與 F8 撤銷權目前沒有
  * 可證明的同交易 authority port，因此簽核／撤銷預檢 fail closed，不以先讀後寫冒充原子守門。建立政策版本
  * 在同一 Host 交易前讀取並再次比對；若資料表或 Active 鍵尚未有線 C 已發布讀回，候選不得註冊或執行。
@@ -27,6 +27,7 @@ using System.ServiceModel;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 using SpeechMessage.Access;
 using SpeechMessage.Scheduling;
@@ -74,6 +75,7 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
         return Task.FromResult(GoodShepherd2SchedulingCrmLease.Execute(manager,
             D365TenantApplicationAccountLookup.TestOrganizationId, service =>
             {
+                RequirePublishedVenueShape(service);
                 if (!VerifyActor(service, actor, cancellationToken)) return null;
                 return ReadPolicy(service, actor, resourceId, cancellationToken);
             }, cancellationToken));
@@ -89,6 +91,7 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
         return Task.FromResult(GoodShepherd2SchedulingCrmLease.Execute(manager,
             D365TenantApplicationAccountLookup.TestOrganizationId, service =>
             {
+                RequirePublishedBookingShape(service);
                 if (!VerifyActor(service, actor, cancellationToken)) return null;
                 return ReadByRequest(service, actor.TenantId, actor.ContactId, key, cancellationToken);
             }, cancellationToken));
@@ -103,6 +106,7 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
         return Task.FromResult(GoodShepherd2SchedulingCrmLease.Execute(manager,
             D365TenantApplicationAccountLookup.TestOrganizationId, service =>
             {
+                RequirePublishedBookingShape(service);
                 cancellationToken.ThrowIfCancellationRequested();
                 var row = service.Retrieve(Booking, bookingId, BookingColumns());
                 cancellationToken.ThrowIfCancellationRequested();
@@ -122,12 +126,14 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
 
         string key = CreateRequestKey(candidate.Booking.TenantId, candidate.Booking.ApplicantContactId,
             candidate.Booking.RequestKey);
+        var transactionAttempted = false;
         try
         {
             return GoodShepherd2SchedulingCrmLease.Execute(manager,
                 D365TenantApplicationAccountLookup.TestOrganizationId, service =>
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    RequirePublishedVenueWriteShape(service);
                     var actor = new VenueActor(candidate.Booking.TenantId, candidate.Booking.ApplicantContactId);
                     if (!VerifyActor(service, actor, cancellationToken))
                         return new VenueStoreCreateResult(VenueBookingOutcome.NotFound);
@@ -146,6 +152,7 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
                     {
                         var request = BuildCreateTransaction(candidate);
                         cancellationToken.ThrowIfCancellationRequested();
+                        transactionAttempted = true;
                         if (service.Execute(request) is not ExecuteTransactionResponse)
                             throw new InvalidOperationException("The venue transaction returned an invalid response.");
                     }
@@ -165,12 +172,13 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
         }
         catch (Exception operationFailure)
         {
-            if (cancellationToken.IsCancellationRequested) throw;
+            if (!transactionAttempted || cancellationToken.IsCancellationRequested) throw;
             try
             {
                 var recovered = GoodShepherd2SchedulingCrmLease.Execute(manager,
                     D365TenantApplicationAccountLookup.TestOrganizationId, service =>
                     {
+                        RequirePublishedVenueWriteShape(service);
                         var actor = new VenueActor(candidate.Booking.TenantId, candidate.Booking.ApplicantContactId);
                         if (!VerifyActor(service, actor, cancellationToken)) return null;
                         return ReadByRequest(service, actor.TenantId, actor.ContactId, key, cancellationToken);
@@ -199,6 +207,8 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
         return Task.FromResult(GoodShepherd2SchedulingCrmLease.Execute(manager,
             D365TenantApplicationAccountLookup.TestOrganizationId, service =>
             {
+                RequirePublishedVenueShape(service);
+                RequirePublishedSlotLockShape(service);
                 if (!VerifyActor(service, actor, cancellationToken) ||
                     ReadPolicy(service, actor, resourceId, cancellationToken) is null)
                     return null;
@@ -238,9 +248,13 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
             {
                 var expected = mutation.Expected;
                 var actor = mutation.Actor;
+                RequirePublishedVenueWriteShape(service);
                 if (mutation.Kind == VenueMutationKind.Cancel &&
                     (actor is not { } requestedBy || requestedBy.TenantId != expected.TenantId ||
                      requestedBy.ContactId != expected.ApplicantContactId))
+                    return VenueMutationOutcome.Forbidden;
+                if (mutation.Kind == VenueMutationKind.Cancel &&
+                    (actor is not { } authorizedActor || !VerifyActor(service, authorizedActor, cancellationToken)))
                     return VenueMutationOutcome.Forbidden;
                 if (mutation.Kind == VenueMutationKind.Expire && mutation.AtUtc < expected.HoldExpiresAtUtc)
                     return VenueMutationOutcome.NotDue;
@@ -308,6 +322,7 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
         return Task.FromResult(GoodShepherd2SchedulingCrmLease.Execute(manager,
             D365TenantApplicationAccountLookup.TestOrganizationId, service =>
             {
+                RequirePublishedVenueShape(service);
                 if (!VerifyActor(service, actor, ct)) return (IReadOnlyList<VenueResourceRow>)Array.Empty<VenueResourceRow>();
                 var query = new QueryExpression(Venue)
                 {
@@ -414,9 +429,9 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
             ["new_bookingstatus"] = new OptionSetValue(ToChoice(booking.State)),
             ["new_holdexpireson"] = booking.HoldExpiresAtUtc.UtcDateTime,
             ["new_purpose"] = booking.Purpose ?? string.Empty,
-            ["new_originalrequestid"] = booking.RequestKey.ToString("D"),
+            ["new_originalrequestid"] = booking.RequestKey,
             [RequestKey] = requestKey,
-            ["new_approvalversion"] = checked((int)(booking.ApprovalVersion ?? 0)),
+            ["new_approvalversion"] = booking.ApprovalVersion ?? 0L,
             ["new_escalationstage"] = booking.EscalationStage,
             ["new_attendance"] = booking.Attendance,
             ["new_quantity"] = booking.Quantity,
@@ -439,7 +454,7 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
             ["new_tenantid"] = new EntityReference(Account, intent.TenantId),
             ["new_bookingid"] = new EntityReference(Booking, intent.BookingId),
             ["new_intentkind"] = new OptionSetValue(ToChoice(intent.Kind)),
-            ["new_bookingversion"] = checked((int)intent.Version),
+            ["new_bookingversion"] = intent.Version,
             [DuplicateKeyField] = operationKey
         };
     }
@@ -519,7 +534,7 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
             row.GetAttributeValue<DateTime>("new_starton") is not { Kind: DateTimeKind.Utc } start ||
             row.GetAttributeValue<DateTime>("new_endon") is not { Kind: DateTimeKind.Utc } end ||
             row.GetAttributeValue<DateTime>("new_holdexpireson") is not { Kind: DateTimeKind.Utc } hold ||
-            !Guid.TryParseExact(row.GetAttributeValue<string>("new_originalrequestid"), "D", out var requestId) || requestId == Guid.Empty ||
+            !row.TryGetAttributeValue<Guid>("new_originalrequestid", out var requestId) || requestId == Guid.Empty ||
             !row.TryGetAttributeValue<int>("new_attendance", out var attendance) || attendance <= 0 ||
             !row.TryGetAttributeValue<int>("new_quantity", out var quantity) || quantity <= 0 ||
             !row.TryGetAttributeValue<int>("new_weeklyoccurrences", out var occurrences) || occurrences is < 1 or > SlotKey.MaximumOccurrences ||
@@ -529,7 +544,7 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
         var approval = row.GetAttributeValue<EntityReference>("new_approvalid");
         if (approval is not null && (approval.LogicalName != "new_approval" || approval.Id == Guid.Empty))
             throw new InvalidOperationException("The venue approval lookup is invalid.");
-        var approvalVersion = row.GetAttributeValue<int?>("new_approvalversion");
+        var approvalVersion = row.GetAttributeValue<long?>("new_approvalversion");
         if (approvalVersion is < 0) throw new InvalidOperationException("The venue approval generation is invalid.");
         var status = FromChoice(Choice(row, "new_bookingstatus"));
         var rowVersion = ReadVersion(row);
@@ -653,6 +668,149 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
         return contact is { LogicalName: Contact, Id: var contactId } && contactId == actor.ContactId &&
             Choice(contact, "statecode") == 0 && ReferenceMatches(contact, "parentcustomerid", Account, actor.TenantId);
     }
+
+    /// <summary>先核對 Published 場地政策結構，再讀取任何場地列或租戶資料。</summary>
+    private static void RequirePublishedVenueShape(IOrganizationService service) =>
+        RequirePublishedShape(service, Venue, metadata =>
+            HasEntityIdentity(metadata, Venue, "new_venueid", OwnershipTypes.UserOwned) &&
+            HasRequiredLookup(metadata, "new_tenantid", Account) &&
+            HasString(metadata, "new_name", 100) && HasString(metadata, "new_code", 50) &&
+            HasInteger(metadata, "new_capacity") && HasInteger(metadata, "new_bufferminutes") &&
+            HasInteger(metadata, "new_holdhours") && HasInteger(metadata, "new_beforebufferslots") &&
+            HasInteger(metadata, "new_afterbufferslots") && HasInteger(metadata, "new_maximumattendance") &&
+            HasInteger(metadata, "new_maximumquantity") && HasChoice(metadata, "new_isactive", Yes) &&
+            HasChoice(metadata, "new_needsapproval", Pending, Yes) && HasState(metadata, "statecode", 0, 1) &&
+            HasActiveKey(metadata, "new_ak_venue", "new_code", "new_tenantid"));
+
+    /// <summary>先核對已發布原申請鍵、原操作 GUID、64 位版次及全部預約欄型。</summary>
+    private static void RequirePublishedBookingShape(IOrganizationService service) =>
+        RequirePublishedShape(service, Booking, metadata =>
+            HasEntityIdentity(metadata, Booking, "new_venuebookingid", OwnershipTypes.UserOwned) &&
+            HasRequiredLookup(metadata, "new_tenantid", Account) &&
+            HasRequiredLookup(metadata, "new_venueid", Venue) &&
+            HasRequiredLookup(metadata, "new_requestercontactid", Contact) &&
+            HasOptionalLookup(metadata, "new_approvalid", "new_approval") &&
+            HasString(metadata, "new_name", 100) && HasString(metadata, "new_purpose", 200) &&
+            HasString(metadata, RequestKey, 64) && HasUniqueIdentifier(metadata, "new_originalrequestid") &&
+            HasDateTime(metadata, "new_starton", DateTimeBehavior.UserLocal) &&
+            HasDateTime(metadata, "new_endon", DateTimeBehavior.UserLocal) &&
+            HasDateTime(metadata, "new_holdexpireson", DateTimeBehavior.UserLocal) &&
+            HasChoice(metadata, "new_bookingstatus", Pending, Approved, Rejected, Cancelled, Revoked, Expired) &&
+            HasBigInt(metadata, "new_approvalversion") && HasInteger(metadata, "new_escalationstage") &&
+            HasInteger(metadata, "new_attendance") && HasInteger(metadata, "new_quantity") &&
+            HasInteger(metadata, "new_weeklyoccurrences") && HasState(metadata, "statecode", 0, 1) &&
+            HasActiveKey(metadata, "new_ak_venuebooking", RequestKey));
+
+    /// <summary>核對時段鎖的必填父 Lookup、型別及 Active 唯一鍵欄序，避免重疊交易留下孤兒鎖。</summary>
+    private static void RequirePublishedSlotLockShape(IOrganizationService service) =>
+        RequirePublishedShape(service, SlotLock, metadata =>
+            HasEntityIdentity(metadata, SlotLock, "new_venueslotlockid", OwnershipTypes.OrganizationOwned) &&
+            HasRequiredLookup(metadata, "new_venueid", Venue) &&
+            HasRequiredLookup(metadata, "new_bookingid", Booking) &&
+            HasString(metadata, "new_name", 100) && HasString(metadata, "new_slotkey", 12) &&
+            HasActiveKey(metadata, "new_ak_venueslotlock", "new_slotkey", "new_venueid"));
+
+    /// <summary>核對 durable intent entity 與唯一 operation key，僅在全部 schema 具備時允許交易寫入。</summary>
+    private static void RequirePublishedIntentShape(IOrganizationService service) =>
+        RequirePublishedShape(service, Intent, metadata =>
+            HasEntityIdentity(metadata, Intent, "new_venueintentid", OwnershipTypes.UserOwned) &&
+            HasRequiredLookup(metadata, "new_tenantid", Account) &&
+            HasRequiredLookup(metadata, "new_bookingid", Booking) &&
+            HasString(metadata, "new_name", 100) && HasString(metadata, DuplicateKeyField, 64) &&
+            HasChoice(metadata, "new_intentkind", 100000000, 100000001, 100000002, 100000003,
+                100000004, 100000005, 100000006, 100000007) &&
+            HasBigInt(metadata, "new_bookingversion") &&
+            HasActiveKey(metadata, "new_ak_venueintent", DuplicateKeyField));
+
+    /// <summary>預約新增、修改或釋鎖前一次驗證全部目標結構，確認無缺欄後才觸及業務資料列。</summary>
+    private static void RequirePublishedVenueWriteShape(IOrganizationService service)
+    {
+        RequirePublishedVenueShape(service);
+        RequirePublishedBookingShape(service);
+        RequirePublishedSlotLockShape(service);
+        RequirePublishedIntentShape(service);
+    }
+
+    /// <summary>以未發布變更不納入的 metadata 快照驗證表形狀；缺表、缺欄或鍵未 Active 一律拒絕。</summary>
+    private static void RequirePublishedShape(IOrganizationService service, string logicalName,
+        Func<EntityMetadata, bool> shape)
+    {
+        var response = service.Execute(new RetrieveEntityRequest
+        {
+            LogicalName = logicalName,
+            EntityFilters = EntityFilters.Entity | EntityFilters.Attributes,
+            RetrieveAsIfPublished = false
+        }) as RetrieveEntityResponse;
+        if (response?.EntityMetadata is not { } metadata || !shape(metadata))
+            throw new InvalidOperationException("The published venue persistence contract is incomplete.");
+    }
+
+    /// <summary>確認表的正式主鍵、名稱、擁有者、稽核與 optimistic concurrency 設定。</summary>
+    private static bool HasEntityIdentity(EntityMetadata metadata, string logicalName, string primaryId,
+        OwnershipTypes ownership) => metadata.LogicalName == logicalName && metadata.PrimaryIdAttribute == primaryId &&
+        metadata.PrimaryNameAttribute == "new_name" && metadata.OwnershipType == ownership &&
+        metadata.IsAuditEnabled?.Value == true && metadata.IsOptimisticConcurrencyEnabled == true;
+
+    /// <summary>確認欄位型別、RequiredLevel 及唯一 Lookup target。</summary>
+    private static bool HasRequiredLookup(EntityMetadata metadata, string name, string target) =>
+        HasLookup(metadata, name, target, AttributeRequiredLevel.ApplicationRequired);
+
+    /// <summary>確認選填 Lookup target 與 RequiredLevel。</summary>
+    private static bool HasOptionalLookup(EntityMetadata metadata, string name, string target) =>
+        HasLookup(metadata, name, target, AttributeRequiredLevel.None);
+
+    /// <summary>確認 Lookup 唯一目標與 RequiredLevel 不會因同名欄位而改變關聯語意。</summary>
+    private static bool HasLookup(EntityMetadata metadata, string name, string target, AttributeRequiredLevel required) =>
+        metadata.Attributes?.OfType<LookupAttributeMetadata>().SingleOrDefault(attribute => attribute.LogicalName == name)
+            is { Targets: { Length: 1 } targets, RequiredLevel: { Value: var level } } &&
+        targets[0] == target && level == required;
+
+    /// <summary>確認字串長度下限，避免正式欄位比持久業務鍵或固定顯示值更短。</summary>
+    private static bool HasString(EntityMetadata metadata, string name, int minimumLength) =>
+        metadata.Attributes?.OfType<StringAttributeMetadata>().SingleOrDefault(attribute => attribute.LogicalName == name)
+            is { MaxLength: var length } && length >= minimumLength;
+
+    /// <summary>確認整數欄位，不接受同名欄位被發布成字串或不同精度型別。</summary>
+    private static bool HasInteger(EntityMetadata metadata, string name) =>
+        metadata.Attributes?.OfType<IntegerAttributeMetadata>().Count(attribute => attribute.LogicalName == name) == 1;
+
+    /// <summary>確認版本欄保持 Int64，避免長期預約版本溢位或窄化轉型。</summary>
+    private static bool HasBigInt(EntityMetadata metadata, string name) =>
+        metadata.Attributes?.OfType<BigIntAttributeMetadata>().Count(attribute => attribute.LogicalName == name) == 1;
+
+    /// <summary>確認原始操作識別欄位以 GUID 保存，不以可變顯示字串反推原鍵。</summary>
+    private static bool HasUniqueIdentifier(EntityMetadata metadata, string name) =>
+        metadata.Attributes?.OfType<UniqueIdentifierAttributeMetadata>().Count(attribute => attribute.LogicalName == name) == 1;
+
+    /// <summary>確認日期時間欄使用預期的 UserLocal 語意，所有核心輸入仍需帶明確 UTC offset。</summary>
+    private static bool HasDateTime(EntityMetadata metadata, string name, DateTimeBehavior behavior) =>
+        metadata.Attributes?.OfType<DateTimeAttributeMetadata>().SingleOrDefault(attribute => attribute.LogicalName == name)
+            is { DateTimeBehavior: { Value: var actual } } && actual == behavior;
+
+    /// <summary>確認 Choice 欄位包含程式明確映射的所有值，未知選項不會被當成已知終態。</summary>
+    private static bool HasChoice(EntityMetadata metadata, string name, params int[] values)
+    {
+        var attribute = metadata.Attributes?.OfType<PicklistAttributeMetadata>()
+            .SingleOrDefault(candidate => candidate.LogicalName == name);
+        return attribute?.OptionSet?.Options is { } options &&
+            values.All(value => options.Any(option => option.Value == value));
+    }
+
+    /// <summary>確認標準 State 欄位與所有使用的 State 值。</summary>
+    private static bool HasState(EntityMetadata metadata, string name, params int[] values)
+    {
+        var attribute = metadata.Attributes?.OfType<StateAttributeMetadata>()
+            .SingleOrDefault(candidate => candidate.LogicalName == name);
+        return attribute?.OptionSet?.Options is { } options &&
+            values.All(value => options.Any(option => option.Value == value));
+    }
+
+    /// <summary>確認具名替代鍵唯一存在、已 Active 且欄位順序精確吻合線上清冊。</summary>
+    private static bool HasActiveKey(EntityMetadata metadata, string logicalName, params string[] attributes) =>
+        metadata.Keys?.Count(key => key.LogicalName == logicalName) == 1 &&
+        metadata.Keys.SingleOrDefault(key => key.LogicalName == logicalName) is
+            { EntityKeyIndexStatus: EntityKeyIndexStatus.Active, KeyAttributes: var actual } &&
+        actual.SequenceEqual(attributes, StringComparer.Ordinal);
 
     /// <summary>核對一次重讀的權威政策與初始候選完全一致，防止交易前設定變更造成舊政策寫入。</summary>
     private static bool PolicyMatches(VenueResourcePolicy current, VenueResourcePolicy expected) =>

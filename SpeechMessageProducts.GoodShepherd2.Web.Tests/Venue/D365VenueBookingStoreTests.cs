@@ -3,8 +3,8 @@
  * 目的與定位：保護 G3-2 Dataverse 候選資料端將場地預約與全系列時段鎖提交為單一原子交易。
  * 主要流程：用純 Core 快照建立一筆多週、多格候選，檢查產生的 ExecuteTransactionRequest
  * 同時包含唯一預約列、每一個場地／時段鎖以及可由原始教會、申請人和請求鍵回查的持久業務鍵。
- * 使用邊界與不變條件：測試只用合成 GUID 和候選欄位，不連線 D365、F9、F4 或 LINE；候選 metadata
- * 尚未取得本輪發布讀回，這些測試只證明 SDK request 組裝，不代表正式組織已具有相同結構。
+ * 使用邊界與不變條件：測試只用合成 GUID 和候選 metadata，不連線 D365、F9、F4 或 LINE；
+ * fixture 回傳精確的合成 Published shape，另以缺欄故障證明業務列讀取與交易前拒絕。
  * 故障注入與決定性斷言：非法跨教會候選必須在交易前拒絕；成功後需以原請求鍵讀回同案，
  * 交易提交後回覆遺失時只能用同鍵恢復；時段唯一鍵衝突時必須沒有部分列留下。每把鎖都須指向
  * 同一正式預約與同教會資源，request key 不可由顯示文字或時段值代替，未知核准選項必須 fail closed。
@@ -13,8 +13,10 @@
  */
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 using Microsoft.Crm.Sdk.Messages;
+using System.Globalization;
 using System.ServiceModel;
 using Moq;
 using SpeechMessage.Localization;
@@ -49,7 +51,7 @@ public sealed class D365VenueBookingStoreTests
         Assert.Equal(candidate.Booking.BookingId, booking.Id);
         Assert.Equal(new EntityReference("account", Tenant), booking.GetAttributeValue<EntityReference>("new_tenantid"));
         Assert.Equal(new EntityReference("contact", Contact), booking.GetAttributeValue<EntityReference>("new_requestercontactid"));
-        Assert.Equal(candidate.Booking.RequestKey.ToString("D"), booking.GetAttributeValue<string>("new_originalrequestid"));
+        Assert.Equal(candidate.Booking.RequestKey, booking.GetAttributeValue<Guid>("new_originalrequestid"));
         Assert.Equal(64, booking.GetAttributeValue<string>("new_requestkey")?.Length);
 
         var locks = transaction.Requests.OfType<CreateRequest>()
@@ -77,6 +79,58 @@ public sealed class D365VenueBookingStoreTests
         };
 
         Assert.Throws<ArgumentException>(() => D365VenueBookingStore.BuildCreateTransaction(candidate));
+    }
+
+    /// <summary>缺少正式場地政策欄時，metadata gate 必須先拒絕，不能查教會或場地資料列。</summary>
+    [Fact]
+    public async Task ReadPolicyAsync_MissingPublishedFieldFailsBeforeBusinessRows()
+    {
+        var fixture = CreateFixture(missingPublishedField: "new_venue.new_holdhours");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            fixture.Store.ReadPolicyAsync(new VenueActor(Tenant, Contact), Resource, CancellationToken.None));
+
+        fixture.Service.Verify(service => service.Retrieve("account", It.IsAny<Guid>(), It.IsAny<ColumnSet>()), Times.Never);
+        fixture.Service.Verify(service => service.Retrieve("new_venue", It.IsAny<Guid>(), It.IsAny<ColumnSet>()), Times.Never);
+        fixture.Service.Verify(service => service.RetrieveMultiple(It.IsAny<QueryBase>()), Times.Never);
+        Assert.Empty(fixture.Transactions);
+        var lease = Assert.Single(fixture.Leases);
+        lease.Verify(value => value.MarkFaulted(), Times.Once);
+        lease.Verify(value => value.Dispose(), Times.Once);
+    }
+
+    /// <summary>替代鍵欄序不符時，在任何教會或場地列查詢前拒絕服務。</summary>
+    [Fact]
+    public async Task ReadPolicyAsync_VenueActiveKeyOrderMismatchFailsBeforeBusinessRows()
+    {
+        var fixture = CreateFixture(reverseVenueKey: true);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            fixture.Store.ReadPolicyAsync(new VenueActor(Tenant, Contact), Resource, CancellationToken.None));
+
+        fixture.Service.Verify(service => service.Retrieve("account", It.IsAny<Guid>(), It.IsAny<ColumnSet>()), Times.Never);
+        fixture.Service.Verify(service => service.Retrieve("new_venue", It.IsAny<Guid>(), It.IsAny<ColumnSet>()), Times.Never);
+        fixture.Service.Verify(service => service.RetrieveMultiple(It.IsAny<QueryBase>()), Times.Never);
+        Assert.Empty(fixture.Transactions);
+    }
+
+    /// <summary>durable intent 實體未發布時，整個預約／時段鎖交易須在任何業務資料讀取前拒絕。</summary>
+    [Fact]
+    public async Task TryCreateAsync_MissingPublishedIntentEntityFailsBeforeBusinessRowsOrTransaction()
+    {
+        var fixture = CreateFixture(omitIntentEntity: true);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            fixture.Store.TryCreateAsync(Candidate(), CancellationToken.None));
+
+        fixture.Service.Verify(service => service.Retrieve("account", It.IsAny<Guid>(), It.IsAny<ColumnSet>()), Times.Never);
+        fixture.Service.Verify(service => service.Retrieve("new_venue", It.IsAny<Guid>(), It.IsAny<ColumnSet>()), Times.Never);
+        fixture.Service.Verify(service => service.RetrieveMultiple(It.IsAny<QueryBase>()), Times.Never);
+        Assert.Empty(fixture.Transactions);
+        Assert.Empty(fixture.CommittedRows);
+        var lease = Assert.Single(fixture.Leases);
+        lease.Verify(value => value.MarkFaulted(), Times.Once);
+        lease.Verify(value => value.Dispose(), Times.Once);
     }
 
     /// <summary>建立候選重用相同業務請求但變更正式案件 ID 時，仍以同一請求鍵識別而不依賴顯示欄位。</summary>
@@ -190,9 +244,157 @@ public sealed class D365VenueBookingStoreTests
         lease.Verify(value => value.MarkFaulted(), Times.Never);
     }
 
+    /// <summary>只建立四個工作包表所需的合成 metadata；不存在實機連線或機器組態讀取。</summary>
+    private static EntityMetadata CreatePublishedMetadata(string logicalName, string? missingField,
+        bool omitIntentEntity, bool reverseVenueKey)
+    {
+        if (logicalName == "new_venueintent" && omitIntentEntity)
+            return new EntityMetadata { LogicalName = logicalName };
+        var entity = logicalName switch
+        {
+            "new_venue" => CreateEntity(logicalName, "new_venueid", OwnershipTypes.UserOwned,
+            [
+                StringField("new_name", 100), StringField("new_code", 50), LookupField("new_tenantid", "account", true),
+                IntegerField("new_capacity"), IntegerField("new_bufferminutes"), IntegerField("new_holdhours"),
+                IntegerField("new_beforebufferslots"), IntegerField("new_afterbufferslots"),
+                IntegerField("new_maximumattendance"), IntegerField("new_maximumquantity"),
+                ChoiceField("new_isactive", 100000000, 100000001), ChoiceField("new_needsapproval", 100000000, 100000001),
+                StateField("statecode", 0, 1)
+            ], Key("new_ak_venue", reverseVenueKey
+                ? ["new_tenantid", "new_code"]
+                : ["new_code", "new_tenantid"])),
+            "new_venuebooking" => CreateEntity(logicalName, "new_venuebookingid", OwnershipTypes.UserOwned,
+            [
+                StringField("new_name", 100), StringField("new_purpose", 200), StringField("new_requestkey", 64),
+                GuidField("new_originalrequestid"), LookupField("new_tenantid", "account", true),
+                LookupField("new_venueid", "new_venue", true), LookupField("new_requestercontactid", "contact", true),
+                LookupField("new_approvalid", "new_approval", false), DateField("new_starton"), DateField("new_endon"),
+                DateField("new_holdexpireson"), ChoiceField("new_bookingstatus", 100000000, 100000001, 100000002,
+                    100000003, 100000004, 100000005), BigIntField("new_approvalversion"),
+                IntegerField("new_escalationstage"), IntegerField("new_attendance"), IntegerField("new_quantity"),
+                IntegerField("new_weeklyoccurrences"), StateField("statecode", 0, 1)
+            ], Key("new_ak_venuebooking", ["new_requestkey"])),
+            "new_venueslotlock" => CreateEntity(logicalName, "new_venueslotlockid", OwnershipTypes.OrganizationOwned,
+            [
+                StringField("new_name", 100), StringField("new_slotkey", 12),
+                LookupField("new_venueid", "new_venue", true), LookupField("new_bookingid", "new_venuebooking", true)
+            ], Key("new_ak_venueslotlock", ["new_slotkey", "new_venueid"])),
+            "new_venueintent" => CreateEntity(logicalName, "new_venueintentid", OwnershipTypes.UserOwned,
+            [
+                StringField("new_name", 100), StringField("new_operationkey", 64),
+                LookupField("new_tenantid", "account", true), LookupField("new_bookingid", "new_venuebooking", true),
+                ChoiceField("new_intentkind", 100000000, 100000001, 100000002, 100000003, 100000004, 100000005,
+                    100000006, 100000007), BigIntField("new_bookingversion")
+            ], Key("new_ak_venueintent", ["new_operationkey"])),
+            _ => throw new InvalidOperationException($"Unexpected synthetic metadata request for '{logicalName}'.")
+        };
+
+        if (missingField is not null)
+        {
+            var separator = missingField.IndexOf('.', StringComparison.Ordinal);
+            if (separator >= 0 && missingField[..separator] == logicalName)
+            {
+                var fieldName = missingField[(separator + 1)..];
+                SetMetadata(entity, nameof(EntityMetadata.Attributes),
+                    entity.Attributes!.Where(attribute => attribute.LogicalName != fieldName).ToArray());
+            }
+        }
+        return entity;
+    }
+
+    /// <summary>建立主鍵、名稱、擁有者、稽核、並行與替代鍵metadata，供 adapter gate 做精確比對。</summary>
+    private static EntityMetadata CreateEntity(string logicalName, string primaryId, OwnershipTypes ownership,
+        AttributeMetadata[] attributes, EntityKeyMetadata key)
+    {
+        var entity = new EntityMetadata
+        {
+            LogicalName = logicalName,
+            OwnershipType = ownership,
+            IsAuditEnabled = new BooleanManagedProperty(true)
+        };
+        SetMetadata(entity, nameof(EntityMetadata.PrimaryIdAttribute), primaryId);
+        SetMetadata(entity, nameof(EntityMetadata.PrimaryNameAttribute), "new_name");
+        SetMetadata(entity, nameof(EntityMetadata.IsOptimisticConcurrencyEnabled), true);
+        SetMetadata(entity, nameof(EntityMetadata.Attributes), attributes);
+        SetMetadata(entity, nameof(EntityMetadata.Keys), new[] { key });
+        return entity;
+    }
+
+    /// <summary>建立合成字串欄位metadata。</summary>
+    private static StringAttributeMetadata StringField(string name, int length) => new()
+    {
+        LogicalName = name,
+        MaxLength = length
+    };
+
+    /// <summary>建立指定目標與 RequiredLevel 的 Lookup metadata。</summary>
+    private static LookupAttributeMetadata LookupField(string name, string target, bool required) => new()
+    {
+        LogicalName = name,
+        Targets = [target],
+        RequiredLevel = new AttributeRequiredLevelManagedProperty(required
+            ? AttributeRequiredLevel.ApplicationRequired : AttributeRequiredLevel.None)
+    };
+
+    /// <summary>建立合成整數欄位metadata。</summary>
+    private static IntegerAttributeMetadata IntegerField(string name) => new() { LogicalName = name };
+
+    /// <summary>建立合成 64 位版本欄位metadata。</summary>
+    private static BigIntAttributeMetadata BigIntField(string name) => new() { LogicalName = name };
+
+    /// <summary>建立合成 GUID 欄位metadata，保存原始請求主鍵。</summary>
+    private static UniqueIdentifierAttributeMetadata GuidField(string name) => new() { LogicalName = name };
+
+    /// <summary>建立符合候選 UTC 轉換契約的 UserLocal 時間欄位metadata。</summary>
+    private static DateTimeAttributeMetadata DateField(string name) => new()
+    {
+        LogicalName = name,
+        DateTimeBehavior = DateTimeBehavior.UserLocal,
+        Format = DateTimeFormat.DateAndTime
+    };
+
+    /// <summary>建立包含已知業務值的合成 Picklist metadata。</summary>
+    private static PicklistAttributeMetadata ChoiceField(string name, params int[] values)
+    {
+        var field = new PicklistAttributeMetadata { LogicalName = name, OptionSet = new OptionSetMetadata() };
+        foreach (var value in values)
+            field.OptionSet.Options.Add(new OptionMetadata(new Label(value.ToString(CultureInfo.InvariantCulture), 1028), value));
+        return field;
+    }
+
+    /// <summary>建立標準 State 欄位metadata，不把狀態映射成自訂 Choice。</summary>
+    private static StateAttributeMetadata StateField(string name, params int[] values)
+    {
+        var field = new StateAttributeMetadata { LogicalName = name, OptionSet = new OptionSetMetadata() };
+        foreach (var value in values)
+            field.OptionSet.Options.Add(new OptionMetadata(new Label(value.ToString(CultureInfo.InvariantCulture), 1028), value));
+        return field;
+    }
+
+    /// <summary>建立 Active key metadata，精確保留替代鍵欄序。</summary>
+    private static EntityKeyMetadata Key(string name, string[] attributes)
+    {
+        var key = new EntityKeyMetadata { LogicalName = name, KeyAttributes = attributes };
+        SetMetadata(key, nameof(EntityKeyMetadata.EntityKeyIndexStatus), EntityKeyIndexStatus.Active);
+        return key;
+    }
+
+    /// <summary>設定 SDK metadata getter-only 屬性。</summary>
+    private static void SetMetadata(object target, string propertyName, object value) =>
+        target.GetType().GetProperty(propertyName)!.SetValue(target, value);
+
+    /// <summary>包裝純合成 metadata 為 RetrieveEntityResponse。</summary>
+    private static RetrieveEntityResponse MetadataResponse(EntityMetadata metadata)
+    {
+        var response = new RetrieveEntityResponse();
+        response.Results["EntityMetadata"] = metadata;
+        return response;
+    }
+
     /// <summary>建構只存在於程序記憶體的 SDK fixture；交易回呼可精確注入提交前後的結果。</summary>
     private static SyntheticFixture CreateFixture(Action<ExecuteTransactionRequest>? onTransaction = null,
-        bool persistBeforeCallback = false, int approvalChoice = 100000001)
+        bool persistBeforeCallback = false, int approvalChoice = 100000001, string? missingPublishedField = null,
+        bool omitIntentEntity = false, bool reverseVenueKey = false)
     {
         var committedRows = new List<Entity>();
         var transactions = new List<ExecuteTransactionRequest>();
@@ -200,6 +402,9 @@ public sealed class D365VenueBookingStoreTests
         var service = new Mock<IOrganizationService>(MockBehavior.Strict);
         service.Setup(value => value.Execute(It.IsAny<OrganizationRequest>())).Returns((OrganizationRequest request) =>
         {
+            if (request is RetrieveEntityRequest retrieve)
+                return MetadataResponse(CreatePublishedMetadata(retrieve.LogicalName, missingPublishedField,
+                    omitIntentEntity, reverseVenueKey));
             if (request is WhoAmIRequest) return new WhoAmIResponse
             {
                 Results =
@@ -268,7 +473,8 @@ public sealed class D365VenueBookingStoreTests
         });
         var deployment = new SchedulingOptions("GoodShepherd2", Organization,
             "Server=synthetic.invalid;Database=GoodShepherd2;Integrated Security=true;Encrypt=true");
-        return new SyntheticFixture(new D365VenueBookingStore(manager.Object, deployment), leases, transactions, committedRows);
+        return new SyntheticFixture(new D365VenueBookingStore(manager.Object, deployment), leases, transactions,
+            committedRows, service);
 
         void Persist(ExecuteTransactionRequest transaction)
         {
@@ -288,7 +494,8 @@ public sealed class D365VenueBookingStoreTests
 
     /// <summary>持有各測試自己的 mock、交易紀錄與純記憶體列，避免跨案例殘留可變狀態。</summary>
     private sealed record SyntheticFixture(D365VenueBookingStore Store, List<Mock<IClientLease>> Leases,
-        List<ExecuteTransactionRequest> Transactions, List<Entity> CommittedRows);
+        List<ExecuteTransactionRequest> Transactions, List<Entity> CommittedRows,
+        Mock<IOrganizationService> Service);
 
     /// <summary>建立固定雙週候選，所有日期和租戶均為離線純值，供交易欄位測試重複使用。</summary>
     private static VenueCreateCandidate Candidate()

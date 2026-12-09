@@ -155,3 +155,63 @@ Release 定向 `D365VenueBookingStoreTests` 8／8 通過；`FullyQualifiedName~V
 ## 2026-12-09 19:21 Asia/Taipei (UTC+08:00) 線 A G2-6／G1-5 離線複驗
 
 G2-6／G1-5 具名定向 25／25、46／46；完整 Web.Tests 2,376／2,376，Core OfferingPayments net10.0／net48 各 17／17。進度頁 28／28、文件說明 3,260 檔零失敗、差異檢查通過。G2-6 CR-A-010 仍暫定且尚無 D365 發布讀回，F8 同交易財務寫入保持 fail closed；G1-5 F12 V2／精確清理交接未到，LiveGS2 未執行。外部雙模型審查因供應商額度不足未完成，未呼叫外部模型。
+
+## 2026-12-09 21:22 Asia/Taipei (UTC+08:00) 本機複核
+
+G4-2 定向 35／35、G3-4 Web 定向 9／9、Core Leave／TrialLifecycle net10.0 與 net48 各 63／63，文件守門 3,261 檔零失敗。資料端審查確認 CR-A-015／012 的正式 schema 與同交易權威入口未交，故不得把 Host-local 測試或舊 metadata 摘要當正式 adapter 證據。外部雙模型審查因供應商額度不足未完成，未標示為通過。
+
+進度頁視覺檢查：此工作階段的本機瀏覽器工具回覆 "Local browser access is unavailable for this chat"，因此未能直接開啟總覽與線 A 頁面；Test-ProgressPage.cjs 28／28 通過，JavaScript 語法檢查通過。
+
+## 2026-12-09 22:14 Asia/Taipei (UTC+08:00) G3-4 表單選項唯讀 adapter 本機複核
+
+`D365LeaveEntryOptionsTests` Release 5／5 通過。完整 Program.BuildApplication 下的 `CompositionTests`、`LeaveEndpointTests` 與上述 adapter 測試合計 39／39 通過，零失敗、零略過。Published metadata shape 依 goodshepherd20 新鮮匯出實際欄型建構，包括 Contact `parentcustomerid` 的 Account／Contact 多目標 Lookup。測試證明同教會明確代理人投影、假別清單空白、跨教會本人及代理拒絕、重複 StaffProfile 拒絕、Pending Active key 在業務讀取前拒絕，並確認完整路由組合可解析 adapter，匿名 options 回 401／403。
+
+仍屬 G3-4 唯讀表單選項子功能。沒有驗證完整差勤交易、F9／F4／F5 耐久 outbox、附件正式授權／保留、教會假別確認或 LiveGS2。外部雙模型審查因供應商額度不足未完成，未標示為通過。
+
+## 2026-12-09 22:42 Asia/Taipei (UTC+08:00) G4-1／G4-2 新鮮 metadata 交叉核對
+
+線 C 在 `test-env-d365.lock` 持有期間取得 goodshepherd20 metadata，SHA-256 `7F381956AE3E80CCA38266F1041EA2ECE0708A3165A24D49C34837132237B987`。線 A 已讀取該檔，確認四張帳務表實際 Active key 欄序及 `new_dueon`／`new_paidon` UserLocal 行為；原帳期時區快照、業務版次與 D1 開帳欄位缺席，所以本人帳單仍 fail closed。G4-2 確認世代欄及五旁表不存在；線 C CR-A-015 候選定向 21／21 通過，但 plan／verify 因 SDK TimeoutException 結束，沒有新 plan，未 apply／未寫入。這些是只讀 metadata／合成候選證據，不代表資料端已完成、LiveGS2 或 F12 實機。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-09 23:06 Asia/Taipei (UTC+08:00) G4-1 帳務聯絡人 Published metadata gate
+
+新增 Published metadata gate 後，`D365BillingAuthorityTests`、`BillingEndpointsTests` 與 `CompositionTests` Release 定向 49／49 通過。紅燈測試先驗證 Pending Active key 與欄序漂移會在資料列查詢前拒絕；綠燈結果包含同教會 Contact 投影、跨教會拒絕、超量拒絕、metadata gate、DI 組合與匿名帳單路由授權邊界。gate 使用新鮮 metadata 回執確認的實際 key 順序 `(new_contactid,new_tenantid)`，並在每次讀取前核對 Primary ID／Name、UserOwned、Audit、樂觀並行、必要 Lookup 與欄位型別。
+
+這只防止帳務聯絡人唯讀路徑在 schema/key 不符時查詢資料列，未完成 F8 持久權限讀回、帳務聯絡人更新、本人帳單時區投影、付款、F4 或 F5 權威資料端。測試使用合成 metadata／SDK，不是 D365 實機或 LiveGS2 證據。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-09 23:13 Asia/Taipei (UTC+08:00) G4-1 Web.Tests 全套回歸
+
+相同 Release 候選的 Web.Tests 全套依 02 §4 明確排除 P7Live、P8Live、PaymentsLive、SqlIntegration、Live3P、LiveEI、LiveGS2 後執行，EInvoice 使用核准測試資料庫 `EInvoice_Audit_Test`。結果 2,384／2,384 通過，零失敗、零略過。文件守門 3,263 檔零失敗、進度頁 28／28、JS 語法及 `git diff --check` 通過。外部實機類別未執行，外部雙模型審查仍未完成。
+
+## 2026-12-09 23:13 Asia/Taipei (UTC+08:00) Web.Tests 全套回歸
+
+G4-1 Published metadata gate 納入同版完整 Web.Tests Release，依 02 §4 排除 `P7Live`、`P8Live`、`PaymentsLive`、`SqlIntegration`、`Live3P`、`LiveEI` 及 `LiveGS2`，設定核准測試資料庫 `EInvoice_Audit_Test`；結果 2,384／2,384 通過，零失敗、零略過。`check_file_documentation.py` 檢查 3,263 檔零失敗，ProgressPage 28／28，JS 語法及 `git diff --check` 通過。Live／外部整合類別未執行。這是本機 Release 回歸，不代表 D365／LINE／銀行資料端或 LiveGS2 通過；外部雙模型審查未完成。
+
+## 2026-12-09 21:47 Asia/Taipei (UTC+08:00) G3-4 新鮮結構讀回更正
+
+唯讀 goodshepherd20 metadata 匯出共 625 個實體，D365 9.1.49.13，組織 ID ec4d281b-bbe7-f111-8cce-00155d007916，SHA-256 為 A5474AA08C53B30DF95AB4756D40491F81345C74C51D0F311F0CF5746DC2B568。差勤七個業務實體均已發布；八個差勤／停班日期實體均為 UserOwned、已啟用稽核及樂觀並行。七把業務 Active key 與既有清冊相符。new_blockeddate 沒有 Active key。此項更正先前稱七個實體未發布的舊紀錄。
+
+G3-4 完整 adapter 仍缺獨立 Int64 業務版本、F9／F4／F5 同交易耐久 outbox、正式附件主體及 claim／保留權威，以及已發布的假別確認狀態。GS-D8 v1 仍待教會確認。account.new_timezone 為 String(64)，實際值仍需驗證為有效 IANA 識別字。本輪沒有 D365 寫入或 LiveGS2。外部雙模型審查因供應商額度不足未完成。
+## 2026-12-09 23:49 Asia/Taipei (UTC+08:00) G3-4 Host 驗證續記
+
+- 真實 Program.BuildApplication／Kestrel 授權 options HTTP 案例通過，200／no-store；匿名 401。
+- 精確合成 SDK 路徑成功與停止清理已驗，兩個 lease Dispose、埠及暫存目錄均歸還。
+- G3-4 SDK／Endpoint／Composition 定向 40／40；Web.Tests Release 2,385／2,385，零失敗／略過；檔案說明 3,263 檔零失敗；進度頁 28／28；C# 位元組檢查及 git diff --check 通過。
+- Host 案例明確停用測試複本中的 F3 Channel 組態並注入真實唯讀 adapter。正式註冊由獨立 CompositionTests 覆蓋，該 Host 結果不宣稱 D365／LiveGS2。
+- 差勤交易 authority、附件正式主檔／claim／保留、假別教會確認及線 C F9／F4／F5 交接仍未完成。外部雙模型審查因供應商額度不足未完成。
+## 2026-12-10 00:00 Asia/Taipei (UTC+08:00) CR-A-012 暫定候選紀錄
+
+已基於 fresh metadata 修訂 CR-A-012 欄位候選並通知線 C。此為提案文件，未改 D365 結構；正式寫入與 LiveGS2 等待已發布 schema 及可驗證同交易入口。外部雙模型審查因供應商額度不足未完成，沒有標記通過。
+## 2026-12-10 00:32 Asia/Taipei (UTC+08:00) G3-2 Published metadata gate
+
+- 場地、預約、時段鎖與 intent 四表 gate 均讀 fresh metadata，驗主鍵／名稱、Owner、Audit、Concurrency、欄型、Lookup 與 Active key 順序。
+- 原 request ID／approval version／intent version 改 Guid／Int64；交易只在送出後才允許未知結果同鍵恢復。
+- 負向案例覆蓋必填欄缺失、key 順序漂移、intent entity 缺席，斷言零業務列讀取／零交易及 lease 歸還。
+- Store 定向 12／12、Venue／Composition 49／49、完整 Web.Tests 2,388／2,388；文件 3,263／0、進度 28／28、C# bytes 與 diff check 通過。
+- CR-A-011 仍是【暫定】候選。沒有 D365 連線、寫入、部署或 LiveGS2。外部雙模型審查未完成。
+## 2026-12-10 00:44 Asia/Taipei (UTC+08:00) CR-A-014 暫定候選
+
+已將暫定帳務持久欄位候選加入 D365 變更紀錄並通知線 C，候選保留五把已發布鍵欄序。沒有寫入 D365 結構或業務資料，沒有連銀行或呼叫 LINE；此候選不是核准或發布讀回。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-10 00:50 Asia/Taipei (UTC+08:00) G4-2 離線複驗
+
+TrialLifecycleTests Release net10.0 與 net48 各 24／24 通過。Lifecycle persistence adapter 與 Program composition 測試合計 35／35 通過。CR-A-015 已發布結構及受支援交易入口仍未交付，因此四個權威介面保持 fail closed。沒有連 D365、銀行或 LINE。外部雙模型審查仍未完成。

@@ -6,6 +6,8 @@
  * `gs2-g4-billing.schema.json` 仍是欄位形狀參考，並非此程式執行時的發布能力證明。候選沒有帳期原時區、
  * F4 耐久工作、付款事件 outbox、未知／不符事件唯一收據及傳輸完成 fence，故相關交易方法明確拒絕。
  * 本檔另提供本人帳單、虛擬帳號 fail-closed adapter，及暫定 `billing.contacts` Tenant Read F8 保護的唯讀名單。
+ * 聯絡人唯讀操作會先以 Published metadata 核對 `new_billingcontact` 的正式 Primary ID／Name、UserOwned、Audit、
+ * 樂觀並行、必填 Lookup、欄型及 Active key `(new_contactid,new_tenantid)`，再查最多三筆資料。
  * 聯絡人更新仍需 CR-A-014 原子權限／寫入契約；本人帳單缺資料不以 null 假裝查無，不建立或補發付款資料。
  * 使用邊界與維護：scope 必須由伺服器既有授權流程建立；每次同步 SDK 呼叫使用固定組織 WhoAmI
  * 並在操作完成或例外時確定 Dispose lease。SDK entity、scope 及操作委派不會逃逸本次呼叫。
@@ -14,6 +16,8 @@
  * 只驗離線 fail-closed，不代表欄鍵已發布、銀行結果已查證或 LiveGS2 通過。
  */
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 using SpeechMessage.Access;
 using SpeechMessage.Scheduling;
@@ -142,12 +146,13 @@ internal sealed class D365BillingTransaction(IOrganizationService service, Billi
     public void CreateCycle(BillingCycleSnapshot cycle) => throw ContractGap();
 
     /// <summary>
-    /// 讀取當次教會已啟用的帳務聯絡人，最多三位；每一列都要重新驗證 Contact 主鍵、
-    /// account 歸屬與啟用狀態。此投影只供已授權的呼叫者或 F4/F5 後續權威使用，
+    /// 先核對 fresh Published metadata，再讀取當次教會已啟用的帳務聯絡人，最多三位；每一列都要重新驗證 Contact 主鍵、
+    /// account 歸屬與啟用狀態。Active key 欄序漂移或 metadata 未就緒時，在 RetrieveMultiple 前拒絕。此投影只供已授權的呼叫者或 F4/F5 後續權威使用，
     /// 不會自行授予本人帳單讀取權，也不在呼叫間快取 Contact 資料。
     /// </summary>
     public IReadOnlyList<BillingContact> ReadBillingContacts()
     {
+        RequirePublishedBillingContactShape(service);
         var query = new QueryExpression("new_billingcontact")
         {
             ColumnSet = new ColumnSet("new_tenantid", "new_contactid", "new_rank", "statecode"),
@@ -190,6 +195,48 @@ internal sealed class D365BillingTransaction(IOrganizationService service, Billi
 
         return contacts.AsReadOnly();
     }
+
+    /// <summary>
+    /// 每次讀取前以 Published metadata 核對正式帳務聯絡人主鍵、欄型、必要 Lookup、Owner／Audit、
+    /// 樂觀並行及新鮮讀回的 Active key 欄序；schema 漂移時不得送出資料列查詢。
+    /// </summary>
+    private static void RequirePublishedBillingContactShape(IOrganizationService service)
+    {
+        var response = service.Execute(new RetrieveEntityRequest
+        {
+            LogicalName = "new_billingcontact",
+            EntityFilters = EntityFilters.Entity | EntityFilters.Attributes,
+            RetrieveAsIfPublished = false
+        }) as RetrieveEntityResponse;
+        var metadata = response?.EntityMetadata;
+        if (metadata is null || metadata.LogicalName != "new_billingcontact" ||
+            metadata.PrimaryIdAttribute != "new_billingcontactid" || metadata.PrimaryNameAttribute != "new_name" ||
+            metadata.OwnershipType != OwnershipTypes.UserOwned || metadata.IsAuditEnabled?.Value != true ||
+            metadata.IsOptimisticConcurrencyEnabled != true ||
+            !HasRequiredLookup(metadata, "new_tenantid", "account") ||
+            !HasRequiredLookup(metadata, "new_contactid", "contact") ||
+            !HasInteger(metadata, "new_rank") || !HasState(metadata, "statecode") ||
+            metadata.Keys?.Count(key => key.LogicalName == "new_ak_billingcontact") != 1 ||
+            metadata.Keys?.SingleOrDefault(key => key.LogicalName == "new_ak_billingcontact") is not
+                { EntityKeyIndexStatus: EntityKeyIndexStatus.Active,
+                    KeyAttributes: ["new_contactid", "new_tenantid"] })
+            throw new BillingPersistenceContractException(
+                "The published billing-contact readback contract is incomplete.");
+    }
+
+    /// <summary>只接受單一目標、正式必填的教會或 Contact Lookup 欄位。</summary>
+    private static bool HasRequiredLookup(EntityMetadata entity, string name, string target) =>
+        entity.Attributes?.OfType<LookupAttributeMetadata>().SingleOrDefault(attribute => attribute.LogicalName == name)
+            is { Targets: { Length: 1 } targets, RequiredLevel: { Value: var level } } &&
+        targets[0] == target && level == AttributeRequiredLevel.ApplicationRequired;
+
+    /// <summary>確認排序欄位為整數，不接受同名但型別不同的欄位。</summary>
+    private static bool HasInteger(EntityMetadata entity, string name) =>
+        entity.Attributes?.OfType<IntegerAttributeMetadata>().Count(attribute => attribute.LogicalName == name) == 1;
+
+    /// <summary>確認列啟用狀態使用平台 State 欄位，避免以自訂選項誤判啟用狀態。</summary>
+    private static bool HasState(EntityMetadata entity, string name) =>
+        entity.Attributes?.OfType<StateAttributeMetadata>().Count(attribute => attribute.LogicalName == name) == 1;
 
     /// <summary>缺 D1 原事件唯一旗標，不能以非原子讀後寫冒充首次通知取得權。</summary>
     public bool TryMarkTimelineOpened(Guid cycleId) => throw ContractGap();
