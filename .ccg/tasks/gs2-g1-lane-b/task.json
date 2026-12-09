@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "2026-12-09 14:32 Asia/Taipei (UTC+08:00)｜G2-1 代登週列 Proxy 來源與固定 goodshepherd20 AddLaneB owner 離線候選完成；composition 2/2、週列與 composition 定向 33/33、Web.Tests Release 2,416/2,416。檔案說明 3,278 檔零失敗、ProgressPage 28/28。F8 測試教會權限與 new_source 新鮮 D365 欄位尚未核對，沒有 LiveGS2 回執；Prayer writer、F6 提交 fencing、同週原子交易及簽到 Reply 仍缺，G2-1 未結案。G1-7 的 F9 原決定交易與兩用途 owner 仍缺，兌換入口維持未註冊。從第一個未完成且可離線續做的 G1-7 工作接續，並持續其他包。外部雙模型審查因供應商額度不足未完成。",
+  "nextAction": "2026-12-09 17:46 Asia/Taipei (UTC+08:00)｜修正 G2-1 代登 Host 接線，缺同交易授權 writer 時不註冊，composition 定向 3/3。從 G1-7 首個未完成包續辦可獨立離線工作，並持續後續包；外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-04T01:39:09+08:00",
   "branch": "gs2/lane-b",
   "trellisTask": ".trellis/tasks/12-04-12-04-gs2-g1-lane-b",

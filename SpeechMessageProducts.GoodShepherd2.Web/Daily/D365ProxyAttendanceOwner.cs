@@ -1,8 +1,8 @@
 /*
 檔案整體說明
-目的與定位：G2-1 代登資料擁有者，實作 LIFF 小組名單、同組代登及 Core `IProxyAttendanceWriter`。
-主要功能與流程：僅接受固定 goodshepherd20 部署；從當次 F6 actor 重新讀取教會、啟用的 `small-group-leader` 角色與正式小組，要求專用 F8 功能權限後，才投影同一小組有界會友名單或提交原週鍵。寫入前再次讀回操作者與目標小組，再交 D365 週列寫入器以 Proxy 首建來源執行 CAS 與原鍵讀回。
-使用邊界與維護：actor、教會、小組、聯絡人、SDK 與查詢結果只在單次方法呼叫存活，不跨請求快取。D365 lease 由共用固定組織 helper 唯一取得並歸還。拒絕不含識別資料；提交未知保留原意圖並回 reconciliation，禁止換鍵重送。F8 功能碼固定為 `gs2.daily.proxy-attendance`，必須在測試教會配置給具 `small-group-leader` 角色者。合成 SDK 測試保護範圍、角色、授權、重複 ID 與提交來源，LiveGS2 另驗實際欄鍵與讀回。
+目的與定位：G2-1 代登名單讀取 owner，實作固定測試組織的 LIFF 小組名單查詢與授權範圍檢查。
+主要功能與流程：從當次 F6 actor 重新讀取教會、啟用角色與正式小組，要求專用 F8 功能權限後，才發布同一小組的有界會友清單。資料讀取採固定 goodshepherd20 lease；查詢資料以 Contact 主鍵驗唯一性並在成功後一次發布。
+使用邊界與維護：actor、教會、小組、聯絡人、SDK 與查詢結果只在單次方法呼叫存活，不跨請求快取。D365 lease 由共用固定組織 helper 唯一取得並歸還。此類別不負責代登提交。缺少同一交易重驗操作者角色／Channel／小組與寫入代登稽核的權威 writer 時，Host 不註冊代登路徑；不得以分開讀取或一般週列 writer 取代該能力。F8 功能碼固定為 `gs2.daily.proxy-attendance`，F8 專用權限尚待測試教會讀回；角色查詢沿已記錄的 `gs2.groupleader` 代碼，實際指派仍須讀回。
 */
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
@@ -20,14 +20,13 @@ using ToolUtilityNameSpace.Dataverse;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Daily;
 
-/// <summary>G2-1 小組代登的讀寫 owner；HTTP 端不能指定教會、小組、操作者角色或業務唯一鍵。</summary>
+/// <summary>G2-1 小組名單與代登請求 owner；實際提交由 Core 同交易 writer 負責權威驗證及持久化。</summary>
 internal sealed class D365ProxyAttendanceOwner(IDataverseConnectionManager manager, SchedulingOptions deployment,
-    IChurchClock clock, IAccessPolicy access, ID365AttendanceSourceWriter attendance) :
-    IDailyProxyAttendance, IProxyAttendanceWriter
+    IChurchClock clock, IAccessPolicy access, ProxyAttendanceService proxyAttendance) : IDailyProxyAttendance
 {
     /// <summary>F8 中代登功能的固定伺服器代碼，未知或未設定權限時拒絕。</summary>
     internal const string Feature = "gs2.daily.proxy-attendance";
-    private const string GroupLeaderRole = "small-group-leader";
+    private const string GroupLeaderRole = "gs2.groupleader";
     private const int MaximumMembers = 5000;
     private readonly Guid organizationId = ValidateDeployment(deployment);
 
@@ -80,7 +79,7 @@ internal sealed class D365ProxyAttendanceOwner(IDataverseConnectionManager manag
 
         try
         {
-            var recorded = await new ProxyAttendanceService(clock, this).TryBackfillAsync(
+            var recorded = await proxyAttendance.TryBackfillAsync(
                 new AttendanceScope(organizationId, identity.TenantId), identity.ContactId, member, groupId.Value, week, ct)
                 .ConfigureAwait(false);
             if (recorded)
@@ -101,27 +100,6 @@ internal sealed class D365ProxyAttendanceOwner(IDataverseConnectionManager manag
         {
             return DailyProxyResult.ReconciliationRequired;
         }
-    }
-
-    /// <summary>Core 寫入器入口再次核對 leader 角色、F8 權限及目標小組，然後用同一週列契約標記 Proxy 首建來源。</summary>
-    public async Task<bool> TryRecordAsync(Guid leaderId, AttendanceRecord record, CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        if (leaderId == Guid.Empty || record is null || record.Scope.OrganizationId != organizationId ||
-            record.Meeting != AttendanceMeeting.SmallGroup || record.GroupId is not { } groupId || groupId == Guid.Empty)
-            throw new ProxyAttendanceDeniedException();
-
-        var leader = new Actor(leaderId, record.Scope.ChurchId, GoodShepherd2Product.Name);
-        if (ReadLeaderGroup(leader, ct) != groupId || !await HasPermissionAsync(leader, ct).ConfigureAwait(false))
-            throw new ProxyAttendanceDeniedException();
-
-        var stillAuthorized = GoodShepherd2SchedulingCrmLease.Execute(manager, organizationId, service =>
-            ReadLeaderGroup(service, leader, ct) == groupId &&
-            IsActiveMemberOfGroup(service, record.Scope.ChurchId, record.ContactId, groupId, ct), ct);
-        if (!stillAuthorized)
-            throw new ProxyAttendanceDeniedException();
-
-        return await attendance.TryRecordAsync(record, D365AttendanceSource.Proxy, ct).ConfigureAwait(false);
     }
 
     /// <summary>使用共用 F8 即時授權，要求明確教會級功能權限並由本 owner 限制到操作者自己的小組。</summary>

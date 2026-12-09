@@ -1,8 +1,8 @@
 /*
 檔案整體說明
-目的與定位：驗證 G2-1 代登 owner 僅在核定 goodshepherd20 測試組織及 F8、時鐘與 D365 依賴齊備時接入 AddLaneB。
-主要功能與流程：以最小 Host builder 組出固定或錯誤組織，檢查 `IDailyProxyAttendance`、`IProxyAttendanceWriter` 與 `ProxyAttendanceService` 的解析條件，並確認讀寫介面由同一 scoped owner 負責。
-使用邊界與維護：測試只建構 DI 容器，不啟動 Host、不取用 SQL、D365 或 LINE。替身不保存主體或跨測例狀態，容器及 scope 由測例 Dispose。此組合測試不證明測試組織的實際欄鍵、角色權限或資料寫入。
+目的與定位：驗證 G2-1 代登名單 owner 僅在核定 goodshepherd20 測試組織及 F8、時鐘與 D365 依賴齊備時接入 AddLaneB。
+主要功能與流程：以最小 Host builder 組出固定或錯誤組織，檢查讀取名單的 `IDailyProxyAttendance` 只解析固定組織 owner，並確認缺少同交易授權寫入權威時不解析 `IProxyAttendanceWriter` 或 `ProxyAttendanceService`。
+使用邊界與維護：測試只建構 DI 容器，不啟動 Host、不取用 SQL、D365 或 LINE。替身不保存主體或跨測例狀態，容器及 scope 由測例 Dispose。此組合測試保護缺提交時權威時的封閉行為，不證明測試組織的實際欄鍵、角色權限或資料寫入。
 */
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
@@ -26,9 +26,9 @@ public sealed class DailyProxyAttendanceCompositionTests
     private const string OrganizationId = "ec4d281b-bbe7-f111-8cce-00155d007916";
     private const string MessagingChannel = "1234";
 
-    /// <summary>固定 goodshepherd20 與權威依賴齊備時解析讀寫 owner 及其 ProxyAttendanceService。</summary>
+    /// <summary>缺同交易 writer 時整組代登端點維持未註冊。</summary>
     [Fact]
-    public void AddLaneB_RegistersDailyProxyOwnerOnlyForAuthorizedTestOrganization()
+    public void AddLaneB_LeavesProxyAttendanceUnregisteredWithoutAtomicWriter()
     {
         var builder = CreateBuilder(OrganizationId);
 
@@ -37,11 +37,26 @@ public sealed class DailyProxyAttendanceCompositionTests
         using var provider = builder.Services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         using var scope = provider.CreateScope();
         var services = scope.ServiceProvider;
-        var owner = services.GetRequiredService<D365ProxyAttendanceOwner>();
-        Assert.Same(owner, services.GetRequiredService<IDailyProxyAttendance>());
-        Assert.Same(owner, services.GetRequiredService<IProxyAttendanceWriter>());
-        Assert.IsType<ProxyAttendanceService>(services.GetRequiredService<ProxyAttendanceService>());
+        Assert.Null(services.GetService<IDailyProxyAttendance>());
+        Assert.Null(services.GetService<IProxyAttendanceWriter>());
+        Assert.Null(services.GetService<ProxyAttendanceService>());
         Assert.IsAssignableFrom<ID365AttendanceSourceWriter>(services.GetRequiredService<D365AttendanceWeeklyStore>());
+    }
+
+    /// <summary>已有符合同交易授權契約的 writer 註冊時，才組裝代登讀取 owner 及 Core 轉接。</summary>
+    [Fact]
+    public void AddLaneB_RegistersProxyDirectoryWhenAtomicWriterExists()
+    {
+        var builder = CreateBuilder(OrganizationId);
+        builder.Services.AddScoped<IProxyAttendanceWriter>(_ => Mock.Of<IProxyAttendanceWriter>());
+
+        LaneBComposition.AddLaneB(builder);
+
+        using var provider = builder.Services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        using var scope = provider.CreateScope();
+        var services = scope.ServiceProvider;
+        Assert.IsType<D365ProxyAttendanceOwner>(services.GetRequiredService<IDailyProxyAttendance>());
+        Assert.IsType<ProxyAttendanceService>(services.GetRequiredService<ProxyAttendanceService>());
     }
 
     /// <summary>錯誤組織不得取得線 B 的代登端點資料 owner。</summary>

@@ -21,7 +21,7 @@ Logo 上傳需由部署明確啟用，並具備 F7、F8、F4 權威轉接及平�
 邀請文字只在註冊權威範圍解析與原兌換服務時啟用。處理器只借用當次原事件及正式教會範圍。
 佈告讀取與管理借用固定測試組織、教會與 LIFF 組態；F8 及資料保護金鑰環由 Host 持有。
 Reply 需要行事曆與本人通知來源，並使用同一驗簽事件、配發及教會選擇。HTTP 傳輸由 Host 於停止時釋放。
-G2-1 只在教會 Channel 權威、正式出席寫入與 Reply 都接好時註冊，離線記憶體儲存不接產品。
+G2-1 只在教會 Channel 權威、正式出席寫入、代登同交易 writer 與 Reply 都接好時註冊；代登僅有先查權限、再另開交易的候選時維持未接線，離線記憶體儲存不接產品。
 G2-1 經文 Reply D365 adapter 保留離線候選；原事件全組織唯一鍵與已發布欄鍵／留存契約核定前不註冊資料 writer。
 G2-3 關懷頁票借同一部署金鑰環，保護當次頁面與原教會。升級與自動結案純 Core operations 僅在原子交易與時鐘已註冊時解析；F4 偵測、逾期升級及派送仍須各自的完整權威與同交易 outbox，F5 僅經唯一閘道。
 G2-4 只在已驗分頁、當前授權、原子額度和 F5 派送都到齊時註冊，借用同一 F4 scope。
@@ -387,18 +387,21 @@ internal static class LaneBComposition
             organizationId != VerseSeedImporter.TestOrganizationId)
             return;
 
+        // Core writer 的契約要求提交時原子重驗 F6／角色／小組並一併記錄代登稽核。
+        // 不可把本檔先行 SDK 查詢當成提交權威，也不可用另一個普通週列 writer 補足此條件。
+        if (!services.Any(item => item.ServiceType == typeof(IProxyAttendanceWriter)))
+            return;
+
+        services.TryAddScoped(provider => new ProxyAttendanceService(
+            provider.GetRequiredService<IChurchClock>(), provider.GetRequiredService<IProxyAttendanceWriter>()));
         services.TryAddScoped<D365ProxyAttendanceOwner>(provider => new D365ProxyAttendanceOwner(
             provider.GetRequiredService<IDataverseConnectionManager>(),
             provider.GetRequiredService<SchedulingOptions>(),
             provider.GetRequiredService<IChurchClock>(),
             provider.GetRequiredService<IAccessPolicy>(),
-            provider.GetRequiredService<ID365AttendanceSourceWriter>()));
+            provider.GetRequiredService<ProxyAttendanceService>()));
         services.TryAddScoped<IDailyProxyAttendance>(provider =>
             provider.GetRequiredService<D365ProxyAttendanceOwner>());
-        services.TryAddScoped<IProxyAttendanceWriter>(provider =>
-            provider.GetRequiredService<D365ProxyAttendanceOwner>());
-        services.TryAddScoped(provider => new ProxyAttendanceService(
-            provider.GetRequiredService<IChurchClock>(), provider.GetRequiredService<IProxyAttendanceWriter>()));
     }
 
     /// <summary>只接受部署明確指定的穩定 F8 角色代碼；空白停用該種受眾，無效格式拒絕啟動。</summary>
