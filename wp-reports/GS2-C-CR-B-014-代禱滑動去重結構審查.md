@@ -8,7 +8,7 @@
 
 2026-12-09 10:25 Asia/Taipei (UTC+08:00) 補記：封存 metadata 的 Active key 欄序是 `(new_eventid,new_tenantid)`，而 `d365/schema/platform/f8-access.schema.json` 的規劃欄序是 `(new_tenantid,new_eventid)`。此為 plan／已發布快照的精確欄序差異；本審查以已發布快照描述最新已知結構，之後任何 gate 仍須以新鮮 SDK metadata 核實實際 key 欄序。
 
-2026-12-09 10:37 Asia/Taipei (UTC+08:00) 補記（記錄時間；本輪 export 命令的精確起訖時間未另行保存）：依 02 §7.1 使用部署工具執行唯讀 `dotnet run --project SpeechMessage.Dynamics.Deployment -c Release -- export-metadata --org goodshepherd20`。命令 exit 1，輸出僅為 `Schema command failed (Exception). Sensitive details are not shown.`；編譯前另有既存的 CS8632 警告。工具原始例外本文由共用診斷層刻意隱去，未找到本輪本機詳細日誌；快照目錄未新增匯出，最新可用快照仍為 2026-12-07 19:38。故本日發布 key 欄序仍未新鮮驗證，不能宣稱當前環境同快照或允許 schema apply。此次為只讀操作，未持寫鎖，未寫入 D365，也未取得可確認的失敗根因；不重試同一讀取命令。
+2026-12-09 10:37 Asia/Taipei (UTC+08:00) 補記（記錄時間；本輪 export 命令的精確起訖時間未另行保存）：依 02 §7.1 使用部署工具執行唯讀 `dotnet run --project SpeechMessage.Dynamics.Deployment -c Release -- export-metadata --org goodshepherd20`。命令 exit 1，輸出僅為 `Schema command failed (Exception). Sensitive details are not shown.`；同次編譯輸出另列 `ChannelCredentialExecutor.cs(30,78)` 的 CS8632 警告，沒有證據可將該警告歸因為匯出失敗原因。工具原始例外本文由共用診斷層刻意隱去，未找到本輪本機詳細日誌；快照目錄未新增匯出，最新可用快照仍為 2026-12-07 19:38。故本日發布 key 欄序仍未新鮮驗證，不能宣稱當前環境同快照或允許 schema apply。此次為只讀操作，未持寫鎖，未寫入 D365，也未取得可確認的失敗根因；不重試同一讀取命令。
 
 ## 候選結構判讀
 
