@@ -368,3 +368,8 @@ LiveGS2 保存證據顯示 Published SavedQuery 定位成功，而 FetchXML Retr
 ## 2026-12-10 02:06 Asia/Taipei (UTC+08:00)｜線 C 歷史合併與快照校正
 
 線 C 遠端第一輪歷史已以 merge commit 46b5275accdd93f66ca6add9ca3c5901db6b9156 整合並推送。G5-1 清冊提交現為整合 HEAD 祖先，90 的 34 包中 28 已整合、6 未整合，六個均屬線 A。G2-2 與整合／線 C 遠端最新 HEAD 46b5275a 一致。第一輪結案快照已修正至此狀態，仍明確標為未結案。外部雙模型審查未完成，G2-2 LiveGS2 仍待補。
+
+
+## 2026-12-10 02:28 Asia/Taipei (UTC+08:00)｜G2-2 FetchXML 欄位盤點
+
+既有 2026-12-09 goodshepherd20 metadata 封存 SHA-256 `7F381956AE3E80CCA38266F1041EA2ECE0708A3165A24D49C34837132237B987` 確認 G2-2 FetchXML 引用的 `new_caretask` 欄位存在、`new_dueon` 為 DateTime／DateAndTime，三個 `new_taskstatus` 值存在。該快照早於 fault，不能證明 SavedQuery 當時可執行。RetrieveMultiple 的 0x80040203／0x80040216 根因未確認，不重跑 LiveGS2。外部雙模型審查未完成。
