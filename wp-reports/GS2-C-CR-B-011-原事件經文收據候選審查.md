@@ -242,3 +242,9 @@ CR-B-011 候選的欄型、Owner／Audit、history／receipt Active key 與 CAS�
 - 保存與清理：90 的 GS-D15「資料保留表」仍為待決定，01B G2-1 沒有 Webhook 原事件 Receipt 的權威保存期間或來源重送上限。不能從最近十節歷史上限、Audit log 保存期或其他資料的期限推定 Receipt TTL。故無法提供權威保留期或清理時點，Receipt cleanup 必須維持停用，不排程、不刪除。
 
 線 B 最近可對應現行 CR-B-011 程式候選的定向 Release 合成測試為 46／46，零失敗、零略過，TRX SHA-256 `E62455268357A9B3E346370BD73AFFCD243614D3F91B816FCC00D508070713BB`；測試回執對應 `dbb6a31b6`。本輪未重跑測試。沒有新鮮 goodshepherd20 已發布 metadata，未核准 schema、正式 DI、LiveGS2、schema plan 或 apply；未連線或寫入 D365。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-10 03:55 Asia/Taipei (UTC+08:00) 合併前全方案守門
+
+本輪先前一次全方案 Release 回合有 60 項失敗，均為 `EINVOICE_TEST_DB` 未設定造成的測試資料庫前置拒絕；沒有程式錯誤證據。補設核准測試資料庫 `EInvoice_Audit_Test` 後，發票兩個定向專案分別 118／118、99／99 通過。再以相同候選執行完整 Release 守門，32 份 TRX 合計 15,962 通過、0 失敗、42 項略過；42 項為核准 LiveGS2 分類，未計為通過。建置 0 警告／0 錯誤，文件說明檢查 3,249／0，變更編碼檢查 3 個檔案、0 問題，方案清單 65 個專案。完整證據在 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/crb011-report-425b4a04-20261210-0301/full-configured/`；`test.log` SHA-256 `8E9E0E48475C040A97C186674C0BACCDE724E9EDC908F4A3B6905337E619EE76`。
+
+本段報告與任務紀錄更新只改 Markdown／JSON 文件。候選程式與 D365 結構未改；無新鮮 goodshepherd20 metadata，未連線或寫入 D365。Merge gate 尚待取得 `gs2-merge.lock` 後在整合工作樹重驗乾淨狀態並 fast-forward。外部雙模型審查因供應商額度不足未完成。

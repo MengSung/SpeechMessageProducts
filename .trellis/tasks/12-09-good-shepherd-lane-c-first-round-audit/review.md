@@ -20,3 +20,9 @@
 - CR-B-011：核對線 B HEAD `ec4a7e398da8078630cfb4dd0cf4e2b83ca0038c`，CR-B-011 capability、adapter、交易協議與測試相對 `dbb6a31b6` 無變更。兩表欄型、UserOwned／Audit、Active key、RowVersion CAS／同交易及四個 `Delete=Restrict`／【暫定】`Merge=Cascade` 閘門符合候選。沿用合成 Release 46／46 回執，SHA-256 `E62455268357A9B3E346370BD73AFFCD243614D3F91B816FCC00D508070713BB`，本輪未重跑測試。
 - 90 的 GS-D15 仍為待決定；原 Webhook Receipt 保存期間及來源重送上限沒有權威值，清理保持停用。沒有新鮮 goodshepherd20 已發布 metadata，未批准 schema、DI、LiveGS2、plan 或 apply，未連線／寫入 D365。
 - 外部雙模型審查因供應商額度不足未完成，未標記通過。
+
+## 2026-12-10 03:55 Asia/Taipei (UTC+08:00)
+
+- 合併前全方案守門第一次回合 60 項發票測試因未設定 `EINVOICE_TEST_DB` 失敗，錯誤均為 `EInvoice.TestSupport.LocalDbFixture.CreateAsync` 拒絕未核准資料庫名稱。設定核准名稱 `EInvoice_Audit_Test` 後，Invoicing 118／118、MofGateway 99／99 通過。
+- 同一線 C 候選的完整 Release 守門重跑 32 份 TRX，15,962 通過、0 失敗、42 項 LiveGS2 略過未計通過。建置 0 警告／0 錯誤；文件說明 3,249／0；變更編碼檢查 3 檔、0 問題；方案列出 65 專案。`test.log` SHA-256 `8E9E0E48475C040A97C186674C0BACCDE724E9EDC908F4A3B6905337E619EE76`，完整輸出與 TRX 在 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/crb011-report-425b4a04-20261210-0301/full-configured/`。
+- 本輪差異只有報告與 Trellis 任務文件；無產品程式或 D365 schema 變更。外部雙模型審查因供應商額度不足未完成，未標記通過。
