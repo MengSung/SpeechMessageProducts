@@ -21,7 +21,7 @@ Logo 上傳需由部署明確啟用，並具備 F7、F8、F4 權威轉接及平�
 邀請文字只在註冊權威範圍解析與原兌換服務時啟用。處理器只借用當次原事件及正式教會範圍。
 佈告讀取與管理借用固定測試組織、教會與 LIFF 組態；F8 及資料保護金鑰環由 Host 持有。
 Reply 需要行事曆與本人通知來源，並使用同一驗簽事件、配發及教會選擇。HTTP 傳輸由 Host 於停止時釋放。
-G2-1 只在教會 Channel 權威、正式出席寫入、代登同交易 writer 與 Reply 都接好時註冊；代登僅有先查權限、再另開交易的候選時維持未接線，離線記憶體儲存不接產品。
+G2-1 的 D365 正式週列讀取與寫入由同一 scoped store 提供，限制固定 goodshepherd20 測試組織；簽到 Reply 另待教會 Channel 權威，代登另待提交時同交易授權 writer，離線記憶體儲存不接產品。
 G2-1 經文 Reply D365 adapter 保留離線候選；原事件全組織唯一鍵與已發布欄鍵／留存契約核定前不註冊資料 writer。
 G2-3 關懷頁票借同一部署金鑰環，保護當次頁面與原教會。升級與自動結案純 Core operations 僅在原子交易與時鐘已註冊時解析；F4 偵測、逾期升級及派送仍須各自的完整權威與同交易 outbox，F5 僅經唯一閘道。
 G2-4 只在已驗分頁、當前授權、原子額度和 F5 派送都到齊時註冊，借用同一 F4 scope。
@@ -104,6 +104,8 @@ internal static class LaneBComposition
                 provider.GetRequiredService<IDataverseConnectionManager>(),
                 provider.GetRequiredService<SchedulingOptions>()));
             builder.Services.TryAddScoped<IAttendanceWriter>(provider =>
+                provider.GetRequiredService<D365AttendanceWeeklyStore>());
+            builder.Services.TryAddScoped<IAttendanceQuery>(provider =>
                 provider.GetRequiredService<D365AttendanceWeeklyStore>());
             builder.Services.TryAddScoped<ID365AttendanceSourceWriter>(provider =>
                 provider.GetRequiredService<D365AttendanceWeeklyStore>());

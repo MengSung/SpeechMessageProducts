@@ -1,17 +1,20 @@
 /*
 檔案整體說明
-目的與定位：G2-1 出席週列唯讀定位與候選規劃的合成 SDK 契約測試。
+目的與定位：G2-1 出席週列查詢與寫入候選的合成 SDK 契約測試，覆蓋既有單列寫入與新增完整週快照。
 主要功能與流程：固定台北星期日對照 UTC 半開日期，合成已發布週鍵、舊鍵、缺時間的舊出席、場次旗標、
 合法零列及跨教會／週／小組、重複列、缺版本、互相矛盾的來源。以查詢欄位、SDK CAS 候選及正式主鍵驗證，
 確認三種聚會首次建立用同一週列鍵，既有列僅規劃單場次旗標與時間。
 使用邊界與維護：替身只接受同步讀取，沒有實機、網路、資料建立或狀態提交。每案獨立擁有候選 SDK，
 取消以當次 token 驅動，驗證原故障向呼叫者傳播，沒有背景工作或保留其他案例的資料。
 */
+using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using SpeechMessage.Localization;
+using SpeechMessage.Scheduling;
+using ToolUtilityNameSpace.Dataverse;
 using SpeechMessageProducts.GoodShepherd.Core.CheckIn;
 using SpeechMessageProducts.GoodShepherd.Core.Rules;
 using SpeechMessageProducts.GoodShepherd2.Web.Daily;
@@ -352,6 +355,232 @@ public sealed class D365AttendanceWeeklyStoreTests
         fixture.VerifyReadOnly();
     }
 
+    /// <summary>週查詢保留同名不同 Contact、只發布已出席聚會，並使用各自穩定事件 ID。</summary>
+    [Fact]
+    public void ReadWeek_PreservesDistinctContactsAndOmitsAbsentMeetings()
+    {
+        var fixture = new Fixture();
+        var secondContactId = Guid.NewGuid();
+        var first = fixture.WeeklyRow();
+        first["new_sunday_present_this_week"] = 1;
+        first["new_sunday_signing_time"] = new DateTime(2026, 12, 6, 2, 0, 0, DateTimeKind.Utc);
+        first["new_prayer_meeting_number"] = 2;
+        first["new_prayer_meeting_on_time"] = new DateTime(2026, 12, 6, 1, 55, 0, DateTimeKind.Utc);
+        var second = fixture.WeeklyRow(Guid.NewGuid());
+        second["new_contact_new_present_record"] = new EntityReference("contact", secondContactId);
+        second["new_group_present_this_week"] = 1;
+        second["new_small_group_signing_time"] = new DateTime(2026, 12, 6, 2, 5, 0, DateTimeKind.Utc);
+        Fixture.ApplyContactProjection(second, secondContactId, fixture.Scope.ChurchId);
+        fixture.WeekRows = new EntityCollection([first, second]);
+
+        var rows = fixture.Store.ReadWeek(fixture.Sdk.Object, fixture.Scope, Sunday, null, fixture.GroupId, default);
+
+        Assert.Equal(3, rows.Count);
+        Assert.Contains(rows, row => row.ContactId == fixture.ContactId && row.Meeting == AttendanceMeeting.Sunday &&
+            row.Id == DeterministicEventId(fixture.Scope, fixture.ContactId, AttendanceMeeting.Sunday, Sunday));
+        Assert.Contains(rows, row => row.ContactId == fixture.ContactId && row.Meeting == AttendanceMeeting.PrayerMeeting);
+        Assert.Contains(rows, row => row.ContactId == secondContactId && row.Meeting == AttendanceMeeting.SmallGroup &&
+            row.Id == DeterministicEventId(fixture.Scope, secondContactId, AttendanceMeeting.SmallGroup, Sunday));
+        Assert.All(rows, row => Assert.Equal(Sunday, row.LocalSunday));
+        fixture.VerifyReadOnly();
+    }
+
+    /// <summary>分頁在總上限內完整讀回；每頁沿用精確組織、週與查詢對象條件。</summary>
+    [Fact]
+    public void ReadWeek_FollowsBoundedPagingAndKeepsOriginalQueryScope()
+    {
+        var fixture = new Fixture();
+        var row = fixture.WeeklyRow();
+        row["new_sunday_present_this_week"] = 1;
+        row["new_sunday_signing_time"] = RecordTime.UtcDateTime;
+        fixture.WeekPageResponses.Enqueue(() => new EntityCollection([row])
+            { MoreRecords = true, PagingCookie = "page-1" });
+        fixture.WeekPageResponses.Enqueue(() => new EntityCollection([]));
+
+        var result = fixture.Store.ReadWeek(fixture.Sdk.Object, fixture.Scope, Sunday, fixture.ContactId,
+            fixture.GroupId, default);
+
+        Assert.Single(result);
+        Assert.Equal(2, fixture.WeekQueries.Count);
+        Assert.All(fixture.WeekQueries, query =>
+        {
+            Assert.Equal(fixture.ContactId, QueryValue(query, "new_contact_new_present_record"));
+            Assert.Equal(fixture.GroupId, QueryValue(query, "new_list_new_present_record"));
+            Assert.Equal(TaipeiSundayStart, QueryValue(query, "new_sunday_date", ConditionOperator.GreaterEqual));
+            Assert.Equal(TaipeiSundayEnd, QueryValue(query, "new_sunday_date", ConditionOperator.LessThan));
+        });
+        Assert.Equal(2, fixture.WeekQueries[1].PageInfo.PageNumber);
+        Assert.Equal("page-1", fixture.WeekQueries[1].PageInfo.PagingCookie);
+        foreach (var query in fixture.WeekQueries) fixture.AssertAuthorityJoins(query);
+    }
+
+    /// <summary>整教會週報不要求 Contact 或小組參數，伺服器聯接只回同教會有效測試會員。</summary>
+    [Fact]
+    public void ReadWeek_WholeChurchQueryReturnsOnlyExactActiveTestChurchRows()
+    {
+        var fixture = new Fixture();
+        var local = fixture.WeeklyRow();
+        local["new_sunday_present_this_week"] = 1;
+        local["new_sunday_signing_time"] = new DateTime(2026, 12, 6, 2, 0, 0, DateTimeKind.Utc);
+        var foreign = fixture.WeeklyRow(Guid.NewGuid());
+        var foreignChurch = Guid.NewGuid();
+        var foreignContact = Guid.NewGuid();
+        foreign["new_contact_new_present_record"] = new EntityReference("contact", foreignContact);
+        Fixture.ApplyContactProjection(foreign, foreignContact, foreignChurch);
+        fixture.WeekRows = new EntityCollection([local, foreign]);
+
+        var rows = fixture.Store.ReadWeek(fixture.Sdk.Object, fixture.Scope, Sunday, null, null, default);
+
+        var included = Assert.Single(rows);
+        Assert.Equal(fixture.ContactId, included.ContactId);
+        var query = Assert.Single(fixture.WeekQueries);
+        fixture.AssertAuthorityJoins(query);
+        Assert.DoesNotContain(rows, row => row.ContactId == foreignContact);
+        fixture.Sdk.Verify(sdk => sdk.Retrieve("contact", It.IsAny<Guid>(), It.IsAny<ColumnSet>()), Times.Never);
+        Assert.Single(fixture.GroupQueries);
+    }
+
+    /// <summary>五百零一列與不同小組的完整快照按頁及五百個小組一批查詢，不逐 Contact 或小組往返。</summary>
+    [Fact]
+    public void ReadWeek_LargeSnapshotBatchesContactAndGroupAuthorityReads()
+    {
+        var fixture = new Fixture();
+        var rows = new List<Entity>(501);
+        for (var index = 0; index < 501; index++)
+        {
+            var contactId = Guid.NewGuid();
+            var row = fixture.WeeklyRow(Guid.NewGuid());
+            row["new_contact_new_present_record"] = new EntityReference("contact", contactId);
+            row["new_list_new_present_record"] = new EntityReference("list", Guid.NewGuid());
+            Fixture.ApplyContactProjection(row, contactId, fixture.Scope.ChurchId);
+            rows.Add(row);
+        }
+        fixture.WeekPageResponses.Enqueue(() => new EntityCollection(rows.Take(500).ToArray())
+            { MoreRecords = true, PagingCookie = "attendance-page-1" });
+        fixture.WeekPageResponses.Enqueue(() => new EntityCollection(rows.Skip(500).ToArray()));
+
+        var result = fixture.Store.ReadWeek(fixture.Sdk.Object, fixture.Scope, Sunday, null, null, default);
+
+        Assert.Empty(result);
+        Assert.Equal(2, fixture.WeekQueries.Count);
+        Assert.Equal(2, fixture.GroupQueries.Count);
+        Assert.All(fixture.GroupQueries, query =>
+        {
+            var values = Assert.Single(query.Criteria.Conditions, condition =>
+                condition.AttributeName == "listid" && condition.Operator == ConditionOperator.In).Values;
+            Assert.InRange(values.Count, 1, 500);
+        });
+        fixture.Sdk.Verify(sdk => sdk.Retrieve("contact", It.IsAny<Guid>(), It.IsAny<ColumnSet>()), Times.Never);
+        fixture.Sdk.Verify(sdk => sdk.RetrieveMultiple(It.IsAny<QueryBase>()), Times.Exactly(4));
+    }
+    /// <summary>重複正式列 ID、後頁故障及已取消 token 均不交付部分快照。</summary>
+    [Fact]
+    public void ReadWeek_RejectsDuplicateIdentityAndPreservesPageFailureAndCancellation()
+    {
+        var fixture = new Fixture();
+        var duplicate = fixture.WeeklyRow();
+        duplicate["new_sunday_present_this_week"] = 1;
+        fixture.WeekPageResponses.Enqueue(() => new EntityCollection([duplicate, fixture.WeeklyRow()]));
+        Assert.Throws<InvalidOperationException>(() => fixture.Store.ReadWeek(fixture.Sdk.Object,
+            fixture.Scope, Sunday, fixture.ContactId, null, default));
+
+        fixture.ResetWeekQueries();
+        fixture.WeekPageResponses.Enqueue(() => new EntityCollection([duplicate, fixture.WeeklyRow(Guid.NewGuid())]));
+        Assert.Throws<InvalidOperationException>(() => fixture.Store.ReadWeek(fixture.Sdk.Object,
+            fixture.Scope, Sunday, fixture.ContactId, null, default));
+
+        fixture.ResetWeekQueries();
+        var failure = new TimeoutException("synthetic second page failure");
+        var partial = fixture.WeeklyRow();
+        partial["new_sunday_present_this_week"] = 1;
+        partial["new_sunday_signing_time"] = RecordTime.UtcDateTime;
+        fixture.WeekPageResponses.Enqueue(() => new EntityCollection([partial])
+            { MoreRecords = true, PagingCookie = "page-1" });
+        fixture.WeekPageResponses.Enqueue(() => throw failure);
+        Assert.Same(failure, Assert.Throws<TimeoutException>(() => fixture.Store.ReadWeek(fixture.Sdk.Object,
+            fixture.Scope, Sunday, fixture.ContactId, null, default)));
+    }
+
+    /// <summary>測試教會旗標不符時在出席集合查詢前拒絕，避免把組織設定當成租戶授權。</summary>
+    [Fact]
+    public void ReadWeek_RejectsNonTestChurchBeforeAttendanceQuery()
+    {
+        var fixture = new Fixture();
+        fixture.Account["new_istesttenant"] = new OptionSetValue(0);
+
+        Assert.Throws<InvalidOperationException>(() => fixture.Store.ReadWeek(fixture.Sdk.Object,
+            fixture.Scope, Sunday, fixture.ContactId, null, default));
+
+        fixture.Sdk.Verify(sdk => sdk.RetrieveMultiple(It.IsAny<QueryBase>()), Times.Never);
+    }
+
+    /// <summary>超過有界頁數時整個候選失敗，不留下或回傳前面已讀取的頁。</summary>
+    [Fact]
+    public void ReadWeek_StopsAtMaximumPagesWithoutPublishingPartialRows()
+    {
+        var fixture = new Fixture();
+        for (var page = 0; page < 10; page++)
+        {
+            var contactId = Guid.NewGuid();
+            var row = fixture.WeeklyRow(Guid.NewGuid());
+            row["new_contact_new_present_record"] = new EntityReference("contact", contactId);
+            fixture.WeekPageResponses.Enqueue(() => new EntityCollection([row])
+                { MoreRecords = true, PagingCookie = null });
+        }
+
+        Assert.Throws<InvalidOperationException>(() => fixture.Store.ReadWeek(fixture.Sdk.Object,
+            fixture.Scope, Sunday, null, fixture.GroupId, default));
+        Assert.Equal(10, fixture.WeekQueries.Count);
+    }
+
+    /// <summary>caller 在同步 SDK 頁讀取中取消後，等待原 lease 排空並 Dispose 才完成取消。</summary>
+    [Fact]
+    public void ReadWeekAsync_CancellationWaitsForLeaseDrainAndRelease()
+    {
+        var fixture = new Fixture();
+        using var cancellation = new CancellationTokenSource();
+        fixture.WeekPageResponses.Enqueue(() =>
+        {
+            cancellation.Cancel();
+            return new EntityCollection([]);
+        });
+        var lease = new Mock<IClientLease>(MockBehavior.Strict);
+        lease.SetupGet(value => value.Service).Returns(fixture.Sdk.Object);
+        lease.Setup(value => value.MarkFaulted());
+        lease.Setup(value => value.Dispose());
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        manager.Setup(value => value.Acquire(cancellation.Token)).Returns(lease.Object);
+        fixture.Sdk.Setup(value => value.Execute(It.IsAny<WhoAmIRequest>()))
+            .Returns(new WhoAmIResponse
+            {
+                Results = new ParameterCollection
+                {
+                    ["OrganizationId"] = fixture.Scope.OrganizationId,
+                    ["UserId"] = Guid.NewGuid(),
+                    ["BusinessUnitId"] = Guid.NewGuid()
+                }
+            });
+        var deployment = new SchedulingOptions("GoodShepherd2", fixture.Scope.OrganizationId,
+            "Server=unused;Database=Synthetic;Integrated Security=true;Encrypt=true");
+        var store = new D365AttendanceWeeklyStore(new ChurchClock(), manager.Object, deployment);
+
+        Assert.Throws<OperationCanceledException>(() => { _ = store.ReadWeekAsync(fixture.Scope, Sunday, null,
+            fixture.GroupId, cancellation.Token); });
+
+        lease.Verify(value => value.MarkFaulted(), Times.Once);
+        lease.Verify(value => value.Dispose(), Times.Once);
+        manager.Verify(value => value.Acquire(cancellation.Token), Times.Once);
+    }
+    private static Guid DeterministicEventId(AttendanceScope scope, Guid contactId, AttendanceMeeting meeting,
+        DateTime week) => DeterministicGuid.Create("Gs2.CheckIn.Record.v1", scope.OrganizationId, scope.ChurchId,
+            contactId, (int)meeting, week);
+
+    private static object QueryValue(QueryExpression query, string field, ConditionOperator? operation = null)
+    {
+        var conditions = query.Criteria.Conditions.Concat(query.Criteria.Filters.SelectMany(filter => filter.Conditions));
+        return Assert.Single(Assert.Single(conditions.Where(condition => condition.AttributeName == field &&
+            (operation is null || condition.Operator == operation))).Values);
+    }
     /// <summary>單案獨立的合成 SDK 及正式參照，所有實際寫入呼叫都會被 strict mock 拒絕。</summary>
     private sealed class Fixture
     {
@@ -363,6 +592,10 @@ public sealed class D365AttendanceWeeklyStoreTests
         internal Entity Account { get; }
         internal Entity Node { get; }
         internal EntityCollection Rows { get; set; } = new([]);
+        internal EntityCollection WeekRows { get; set; } = new([]);
+        internal Queue<Func<EntityCollection>> WeekPageResponses { get; } = new();
+        internal List<QueryExpression> WeekQueries { get; } = [];
+        internal List<QueryExpression> GroupQueries { get; } = [];
         internal Func<EntityCollection>? OnRows { get; set; }
         internal Func<OrganizationRequest, OrganizationResponse>? OnExecute { get; set; }
         internal Mock<IOrganizationService> Sdk { get; } = new(MockBehavior.Strict);
@@ -399,7 +632,13 @@ public sealed class D365AttendanceWeeklyStoreTests
             Sdk.Setup(sdk => sdk.Retrieve("account", Scope.ChurchId, It.IsAny<ColumnSet>())).Returns(Account);
             Sdk.Setup(sdk => sdk.Retrieve("list", GroupId, It.IsAny<ColumnSet>())).Returns(list);
             Sdk.Setup(sdk => sdk.Retrieve("new_pastoralnode", Node.Id, It.IsAny<ColumnSet>())).Returns(Node);
-            Sdk.Setup(sdk => sdk.RetrieveMultiple(It.IsAny<QueryBase>())).Returns<QueryBase>(ReadRows);
+            Sdk.Setup(sdk => sdk.RetrieveMultiple(It.IsAny<QueryBase>())).Returns<QueryBase>(query =>
+                query is QueryExpression weeklyQuery && weeklyQuery.EntityName == "new_present_record" &&
+                    weeklyQuery.Criteria.Conditions.Any(condition => condition.AttributeName == "new_sunday_date")
+                    ? ReadWeekRows(Assert.IsType<QueryExpression>(query))
+                    : query is QueryExpression { EntityName: "list" } groupQuery
+                        ? ReadGroupRows(groupQuery)
+                        : ReadRows(query));
             Sdk.Setup(sdk => sdk.Execute(It.IsAny<OrganizationRequest>())).Returns<OrganizationRequest>(request =>
                 OnExecute?.Invoke(request) ?? throw new InvalidOperationException("Unexpected SDK write."));
         }
@@ -408,7 +647,7 @@ public sealed class D365AttendanceWeeklyStoreTests
         internal Entity WeeklyRow(Guid? id = null)
         {
             var rowId = id ?? RowId;
-            return new Entity("new_present_record", rowId)
+            var row = new Entity("new_present_record", rowId)
             {
                 RowVersion = "901",
                 ["new_dedupekey"] = $"legacy:{rowId:N}",
@@ -417,6 +656,31 @@ public sealed class D365AttendanceWeeklyStoreTests
                 ["new_sunday_date"] = TaipeiSundayStart,
                 ["statecode"] = new OptionSetValue(0)
             };
+            ApplyContactProjection(row, ContactId, Scope.ChurchId);
+            return row;
+        }
+
+        /// <summary>合成週列的 Contact 聯接回傳欄位，只供驗證 LinkEntity 投影而不代表實機。</summary>
+        internal static void ApplyContactProjection(Entity row, Guid contactId, Guid churchId)
+        {
+            row["attendanceContact.contactid"] = new AliasedValue("contact", "contactid", contactId);
+            row["attendanceContact.statecode"] = new AliasedValue("contact", "statecode", new OptionSetValue(0));
+            row["attendanceContact.parentcustomerid"] = new AliasedValue("contact", "parentcustomerid",
+                new EntityReference("account", churchId));
+            row["attendanceTenant.accountid"] = new AliasedValue("account", "accountid", churchId);
+            row["attendanceTenant.new_product"] = new AliasedValue("account", "new_product", "GoodShepherd2");
+            row["attendanceTenant.statecode"] = new AliasedValue("account", "statecode", new OptionSetValue(0));
+            row["attendanceTenant.new_istenant"] = new AliasedValue("account", "new_istenant",
+                new OptionSetValue(100000001));
+            row["attendanceTenant.new_istesttenant"] = new AliasedValue("account", "new_istesttenant",
+                new OptionSetValue(100000001));
+        }
+
+        /// <summary>切換獨立分頁故障腳本，避免前案 SDK 回應滲入後案。</summary>
+        internal void ResetWeekQueries()
+        {
+            WeekQueries.Clear();
+            WeekPageResponses.Clear();
         }
 
         /// <summary>每次送入獨立事件 ID。正式週列鍵依組織、教會、會友及週鍵決定。</summary>
@@ -460,6 +724,68 @@ public sealed class D365AttendanceWeeklyStoreTests
             AssertCondition(date, "new_sunday_date", ConditionOperator.GreaterEqual, TaipeiSundayStart);
             AssertCondition(date, "new_sunday_date", ConditionOperator.LessThan, TaipeiSundayEnd);
             return OnRows?.Invoke() ?? Rows;
+        }
+
+        /// <summary>按分頁順序回傳本地合成頁，模擬內聯篩選並保存實際查詢供精確斷言。</summary>
+        private EntityCollection ReadWeekRows(QueryExpression query)
+        {
+            WeekQueries.Add(query);
+            AssertAuthorityJoins(query);
+            if (WeekPageResponses.Count > 0) return WeekPageResponses.Dequeue()();
+            var churchRows = WeekRows.Entities.Where(row =>
+                row.GetAttributeValue<AliasedValue>("attendanceContact.statecode")?.Value is OptionSetValue { Value: 0 } &&
+                row.GetAttributeValue<AliasedValue>("attendanceTenant.accountid")?.Value is Guid churchId &&
+                churchId == Scope.ChurchId &&
+                row.GetAttributeValue<AliasedValue>("attendanceTenant.new_product")?.Value as string == "GoodShepherd2" &&
+                row.GetAttributeValue<AliasedValue>("attendanceTenant.statecode")?.Value is OptionSetValue { Value: 0 } &&
+                row.GetAttributeValue<AliasedValue>("attendanceTenant.new_istenant")?.Value is OptionSetValue { Value: 100000001 } &&
+                row.GetAttributeValue<AliasedValue>("attendanceTenant.new_istesttenant")?.Value is OptionSetValue { Value: 100000001 });
+            return new EntityCollection(churchRows.ToArray());
+        }
+
+        /// <summary>驗證 Contact 與 account 的精確內聯聯接及測試教會條件。</summary>
+        internal void AssertAuthorityJoins(QueryExpression query)
+        {
+            var contact = Assert.Single(query.LinkEntities);
+            Assert.Equal("contact", contact.LinkToEntityName);
+            Assert.Equal("new_contact_new_present_record", contact.LinkFromAttributeName);
+            Assert.Equal("contactid", contact.LinkToAttributeName);
+            Assert.Equal(JoinOperator.Inner, contact.JoinOperator);
+            AssertCondition(contact.LinkCriteria, "statecode", ConditionOperator.Equal, 0);
+            var tenant = Assert.Single(contact.LinkEntities);
+            Assert.Equal("account", tenant.LinkToEntityName);
+            Assert.Equal("parentcustomerid", tenant.LinkFromAttributeName);
+            Assert.Equal("accountid", tenant.LinkToAttributeName);
+            Assert.Equal(JoinOperator.Inner, tenant.JoinOperator);
+            AssertCondition(tenant.LinkCriteria, "accountid", ConditionOperator.Equal, Scope.ChurchId);
+            AssertCondition(tenant.LinkCriteria, "new_product", ConditionOperator.Equal, "GoodShepherd2");
+            AssertCondition(tenant.LinkCriteria, "statecode", ConditionOperator.Equal, 0);
+            AssertCondition(tenant.LinkCriteria, "new_istenant", ConditionOperator.Equal, 100000001);
+            AssertCondition(tenant.LinkCriteria, "new_istesttenant", ConditionOperator.Equal, 100000001);
+        }
+
+        /// <summary>以一個有界 IN 查詢回傳本案例中每個不同的小組與有效節點聯接。</summary>
+        private EntityCollection ReadGroupRows(QueryExpression query)
+        {
+            GroupQueries.Add(query);
+            Assert.Equal("list", query.EntityName);
+            var ids = Assert.Single(query.Criteria.Conditions.Where(condition =>
+                condition.AttributeName == "listid" && condition.Operator == ConditionOperator.In))
+                .Values.Cast<Guid>().ToArray();
+            Assert.True(ids.Length <= 500);
+            return new EntityCollection(ids.Select(id => new Entity("list", id)
+            {
+                ["statecode"] = new OptionSetValue(0),
+                ["new_pastoralnodeid"] = new EntityReference("new_pastoralnode", Node.Id),
+                ["attendanceNode.new_pastoralnodeid"] = new AliasedValue("new_pastoralnode",
+                    "new_pastoralnodeid", Node.Id),
+                ["attendanceNode.statecode"] = new AliasedValue("new_pastoralnode", "statecode",
+                    new OptionSetValue(0)),
+                ["attendanceNode.new_isactive"] = new AliasedValue("new_pastoralnode", "new_isactive",
+                    new OptionSetValue(100000001)),
+                ["attendanceNode.new_tenantid"] = new AliasedValue("new_pastoralnode", "new_tenantid",
+                    new EntityReference("account", Scope.ChurchId))
+            }).ToArray());
         }
 
         /// <summary>精確查驗固定屬性、運算子及合成值，UTC 參數不能沿裝置時區轉換。</summary>

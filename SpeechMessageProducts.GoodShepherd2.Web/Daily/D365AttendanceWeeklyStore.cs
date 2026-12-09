@@ -1,10 +1,10 @@
 /*
 檔案整體說明
-目的與定位：G2-1 消費線 C CR-B-006 交接的 Dataverse 出席週列，實作正式讀取、提交及同鍵對帳。
-主要功能與流程：驗證固定測試組織、教會、Contact、小組與臺北週鍵，以資料庫唯一鍵建立，或用原列
-RowVersion 條件更新；提交後讀回確認。傳輸結果不明時丟棄原租約，在新租約只查原週鍵，不重送寫入。
-主要功能與流程：同一個已核對組織的租約內驗證 Contact 與原教會，再用 G2-0 週鍵和精確台北
-UserLocal 日期合併定位。任何多列、錯歸屬、週鍵衝突、未知來源或缺版本皆拒絕。舊列維持原主鍵、
+目的與定位：G2-1 的 Dataverse 出席週列 adapter，實作 Core IAttendanceQuery 與簽到寫入及同鍵對帳。
+主要功能與流程：唯讀入口驗證固定產品、教會測試標記、Contact、小組與臺北週界。Contact／小組可選，
+皆未指定時提供有界全教會週報。聯接以有效會員及同教會測試租戶作資料庫端篩選，週列最多五千筆，
+小組與牧養節點每批五百個唯一 ID 讀回。逐筆驗證資料庫身份與聚會投影，完整組裝後回傳不可變快照。寫入以資料庫唯一鍵建立，或用原列 RowVersion 條件更新；傳輸結果不明時丟棄原租約，在新租約只查原週鍵。
+寫入流程在同一個已核對組織的租約內驗證 Contact 與原教會，再用 G2-0 週鍵和精確台北 UserLocal 日期合併定位。任何多列、錯歸屬、週鍵衝突、未知來源或缺版本皆拒絕。舊列維持原主鍵、
 替代鍵、來源與小組。已出席保留原回執，原時間缺值也不補寫；否則只規劃該聚會旗標及 UTC 時間的 CAS。
 確認原範圍零列才規劃建立，正式週列鍵涵蓋組織、教會、會友及週日，與各聚會事件鍵無關。
 使用邊界與維護：借用已核對組織的 SDK 與明確台北時鐘。同步呼叫前後檢查取消，不保留原列、
@@ -74,8 +74,8 @@ internal sealed record D365AttendanceWeeklyRow(Guid Id, string RowVersion, strin
 /// <param name="Candidate">具原版本的 SDK UpdateRequest 或首次 CreateRequest，由後續交易 owner 重驗後決定是否提交。</param>
 internal sealed record D365AttendanceWeeklyPlan(Guid RowId, D365AttendanceWeeklyMeeting? Existing, OrganizationRequest? Candidate);
 
-/// <summary>定位並提交正式出席週列，SDK 租約由管理器短期借用且由固定組織守門完整歸還。</summary>
-internal sealed class D365AttendanceWeeklyStore : IAttendanceWriter, ID365AttendanceSourceWriter
+/// <summary>查詢或提交正式出席週列，借用 SDK 租約由固定組織守門並在同步操作完成後歸還。</summary>
+internal sealed class D365AttendanceWeeklyStore : IAttendanceQuery, IAttendanceWriter, ID365AttendanceSourceWriter
 {
     private const string Table = "new_present_record";
     private const string ContactField = "new_contact_new_present_record";
@@ -86,6 +86,10 @@ internal sealed class D365AttendanceWeeklyStore : IAttendanceWriter, ID365Attend
     private const string SourceField = "new_source";
     private const string Taipei = "Asia/Taipei";
     private const int Yes = 100000001;
+    private const int ReadPageSize = 500;
+    private const int GroupReadBatchSize = 500;
+    private const int MaximumReadRows = 5000;
+    private const int MaximumReadPages = MaximumReadRows / ReadPageSize;
     private static readonly MeetingFields Sunday = new("new_sunday_present_this_week", "new_sunday_signing_time");
     private static readonly MeetingFields SmallGroup = new("new_group_present_this_week", "new_small_group_signing_time");
     private static readonly MeetingFields PrayerMeeting = new("new_prayer_meeting_number", "new_prayer_meeting_on_time");
@@ -107,6 +111,274 @@ internal sealed class D365AttendanceWeeklyStore : IAttendanceWriter, ID365Attend
         this.deployment = deployment ?? throw new ArgumentNullException(nameof(deployment));
     }
 
+    /// <summary>在一個固定組織租約內讀取指定台北週的完整出席快照，SDK 與候選不跨呼叫保留。</summary>
+    /// <param name="scope">呼叫端已授權的組織與教會，仍須由部署和 D365 資料逐次核對。</param>
+    /// <param name="localSunday">台北星期日午夜週鍵，必須為 Unspecified Kind。</param>
+    /// <param name="contactId">選擇性正式 Contact 篩選。</param>
+    /// <param name="groupId">選擇性正式小組篩選。</param>
+    /// <param name="cancellationToken">同步 SDK I/O 前後檢查的 caller token；取消時等待租約排空再傳遞。</param>
+    /// <returns>只含已出席聚會、以正式事件識別排序的完整唯讀純值快照。</returns>
+    public Task<IReadOnlyList<AttendanceRecord>> ReadWeekAsync(AttendanceScope scope, DateTime localSunday,
+        Guid? contactId, Guid? groupId, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (manager is null || deployment is null ||
+            deployment.Product != GoodShepherd2Product.Name ||
+            deployment.OrganizationId == Guid.Empty || scope.OrganizationId != deployment.OrganizationId)
+            throw new InvalidOperationException("出席查詢未設定為固定 GoodShepherd2 組織。");
+
+        var snapshot = GoodShepherd2SchedulingCrmLease.Execute(manager, deployment.OrganizationId,
+            service => ReadWeek(service, scope, localSunday, contactId, groupId, cancellationToken),
+            cancellationToken);
+        return Task.FromResult(snapshot);
+    }
+
+    /// <summary>以借入 SDK 組裝本次操作的有界週列候選；任何列錯誤或後頁故障都不發布部分結果。</summary>
+    internal IReadOnlyList<AttendanceRecord> ReadWeek(IOrganizationService service, AttendanceScope scope,
+        DateTime localSunday, Guid? contactId, Guid? groupId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(service);
+        ct.ThrowIfCancellationRequested();
+        if (scope.OrganizationId == Guid.Empty || scope.ChurchId == Guid.Empty)
+            throw new ArgumentException("出席查詢必須包含正式組織與教會。", nameof(scope));
+        if (localSunday.Kind != DateTimeKind.Unspecified || localSunday.TimeOfDay != TimeSpan.Zero ||
+            localSunday.DayOfWeek != DayOfWeek.Sunday)
+            throw new ArgumentException("出席查詢必須使用台北星期日午夜。", nameof(localSunday));
+        if (contactId == Guid.Empty || groupId == Guid.Empty)
+            throw new ArgumentException("出席查詢的 Contact 或小組識別無效。");
+
+        var startUtc = clock.ToUtc(new LocalDateTimeOfChurch(localSunday, Taipei));
+        var endUtc = clock.ToUtc(new LocalDateTimeOfChurch(localSunday.AddDays(1), Taipei));
+        VerifyAttendanceChurch(service, scope.ChurchId, ct);
+        if (contactId is { } selectedContact)
+            VerifyAttendanceContact(service, selectedContact, scope.ChurchId, ct);
+
+        var query = new QueryExpression(Table)
+        {
+            ColumnSet = new ColumnSet("new_present_recordid", ContactField, GroupField, DateField, WeekField,
+                KeyField, SourceField, "statecode", Sunday.Count, Sunday.Time, SmallGroup.Count,
+                SmallGroup.Time, PrayerMeeting.Count, PrayerMeeting.Time),
+            PageInfo = new PagingInfo { PageNumber = 1, Count = ReadPageSize }
+        };
+        var contactLink = query.AddLink("contact", ContactField, "contactid", JoinOperator.Inner);
+        contactLink.EntityAlias = "attendanceContact";
+        contactLink.Columns = new ColumnSet("contactid", "statecode", "parentcustomerid");
+        contactLink.LinkCriteria.AddCondition("statecode", ConditionOperator.Equal, 0);
+        var tenantLink = contactLink.AddLink("account", "parentcustomerid", "accountid", JoinOperator.Inner);
+        tenantLink.EntityAlias = "attendanceTenant";
+        tenantLink.Columns = new ColumnSet("accountid", "new_product", "statecode", "new_istenant", "new_istesttenant");
+        tenantLink.LinkCriteria.AddCondition("accountid", ConditionOperator.Equal, scope.ChurchId);
+        tenantLink.LinkCriteria.AddCondition("new_product", ConditionOperator.Equal, GoodShepherd2Product.Name);
+        tenantLink.LinkCriteria.AddCondition("statecode", ConditionOperator.Equal, 0);
+        tenantLink.LinkCriteria.AddCondition("new_istenant", ConditionOperator.Equal, Yes);
+        tenantLink.LinkCriteria.AddCondition("new_istesttenant", ConditionOperator.Equal, Yes);
+        if (contactId is { } contact) query.Criteria.AddCondition(ContactField, ConditionOperator.Equal, contact);
+        if (groupId is { } group) query.Criteria.AddCondition(GroupField, ConditionOperator.Equal, group);
+        query.Criteria.AddCondition(DateField, ConditionOperator.GreaterEqual, startUtc);
+        query.Criteria.AddCondition(DateField, ConditionOperator.LessThan, endUtc);
+        query.Orders.Add(new OrderExpression("new_present_recordid", OrderType.Ascending));
+
+        var rows = new List<Entity>();
+        var rowIds = new HashSet<Guid>();
+        for (var page = 1; page <= MaximumReadPages; page++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var pageRows = service.RetrieveMultiple(query);
+            ct.ThrowIfCancellationRequested();
+            if (pageRows is null || pageRows.Entities.Count == 0 && pageRows.MoreRecords ||
+                pageRows.Entities.Count > ReadPageSize || rows.Count > MaximumReadRows - pageRows.Entities.Count)
+                throw InvalidRow();
+
+            foreach (var row in pageRows.Entities)
+            {
+                if (row is not { LogicalName: Table } || row.Id == Guid.Empty || !rowIds.Add(row.Id))
+                    throw InvalidRow();
+                rows.Add(row);
+            }
+
+            if (!pageRows.MoreRecords) break;
+            if (page == MaximumReadPages || rows.Count == MaximumReadRows) throw InvalidRow();
+            query.PageInfo.PageNumber = page + 1;
+            query.PageInfo.PagingCookie = pageRows.PagingCookie;
+        }
+
+        ct.ThrowIfCancellationRequested();
+        var groupsToVerify = new HashSet<Guid>();
+        if (groupId is { } selectedGroup) groupsToVerify.Add(selectedGroup);
+        var rowGroups = new Dictionary<Guid, Guid?>();
+        foreach (var row in rows)
+        {
+            var reference = row.GetAttributeValue<EntityReference>(GroupField);
+            Guid? rowGroup = reference is null ? null :
+                reference is { LogicalName: "list", Id: var rowGroupId } && rowGroupId != Guid.Empty ? rowGroupId : throw InvalidRow();
+            if (rowGroup is { } groupIdValue) groupsToVerify.Add(groupIdValue);
+            rowGroups.Add(row.Id, rowGroup);
+        }
+        var verifiedGroups = ReadOwnedGroups(service, groupsToVerify, scope.ChurchId, ct);
+        var contactRows = new HashSet<Guid>();
+        var candidate = new List<AttendanceRecord>(Math.Min(rows.Count * 3, MaximumReadRows * 3));
+        var eventIds = new HashSet<Guid>();
+        foreach (var row in rows)
+        {
+            ct.ThrowIfCancellationRequested();
+            var owner = row.GetAttributeValue<EntityReference>(ContactField);
+            if (owner is not { LogicalName: "contact", Id: var rowContact } || rowContact == Guid.Empty ||
+                contactId is { } requiredContact && rowContact != requiredContact || !contactRows.Add(rowContact))
+                throw InvalidRow();
+            VerifyAttendanceContactProjection(row, rowContact, scope.ChurchId);
+
+            var storedGroup = rowGroups[row.Id];
+            if (groupId is { } requiredGroup && storedGroup != requiredGroup ||
+                storedGroup is { } ownedGroup && !verifiedGroups.Contains(ownedGroup))
+                throw InvalidRow();
+            var date = row.GetAttributeValue<DateTime?>(DateField);
+            if (row.GetAttributeValue<OptionSetValue>("statecode") is not { Value: 0 } ||
+                date is not { } storedDate || storedDate.Kind == DateTimeKind.Local ||
+                storedDate < startUtc || storedDate >= endUtc)
+                throw InvalidRow();
+            var storedWeek = row.GetAttributeValue<string>(WeekField);
+            var week = localSunday.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
+            var dedupe = row.GetAttributeValue<string>(KeyField);
+            if (!string.IsNullOrEmpty(storedWeek) && storedWeek != week ||
+                !string.IsNullOrEmpty(dedupe) && dedupe != $"legacy:{row.Id:N}" &&
+                (dedupe != "gs2wk1-" + WeeklyRowId(scope, rowContact, localSunday).ToString("N") ||
+                 row.Id != WeeklyRowId(scope, rowContact, localSunday) || storedWeek != week) ||
+                row.GetAttributeValue<OptionSetValue>(SourceField) is { Value: var source } &&
+                !Enum.IsDefined((D365AttendanceSource)source))
+                throw InvalidRow();
+
+            var sunday = ReadMeeting(row, Sunday);
+            var smallGroup = ReadMeeting(row, SmallGroup);
+            var prayer = ReadMeeting(row, PrayerMeeting);
+            AddMeeting(candidate, eventIds, scope, rowContact, null, AttendanceMeeting.Sunday,
+                localSunday, sunday);
+            if (smallGroup.Count > 0 && storedGroup is null) throw InvalidRow();
+            if (storedGroup is { } smallGroupId)
+                AddMeeting(candidate, eventIds, scope, rowContact, smallGroupId, AttendanceMeeting.SmallGroup,
+                    localSunday, smallGroup);
+            AddMeeting(candidate, eventIds, scope, rowContact, null, AttendanceMeeting.PrayerMeeting,
+                localSunday, prayer);
+        }
+
+        ct.ThrowIfCancellationRequested();
+        var snapshot = candidate.OrderBy(record => record.Id).ToArray();
+        return Array.AsReadOnly(snapshot);
+    }
+
+    /// <summary>逐批讀取週列及選取小組的唯一 ID 與牧養節點，每批五百項並驗證完整性，避免逐筆往返。</summary>
+    private static HashSet<Guid> ReadOwnedGroups(IOrganizationService service, HashSet<Guid> requestedGroups,
+        Guid churchId, CancellationToken ct)
+    {
+        var verified = new HashSet<Guid>();
+        if (requestedGroups.Count == 0) return verified;
+        var ordered = requestedGroups.OrderBy(id => id).ToArray();
+        for (var offset = 0; offset < ordered.Length; offset += GroupReadBatchSize)
+        {
+            ct.ThrowIfCancellationRequested();
+            var batch = ordered.Skip(offset).Take(GroupReadBatchSize).ToArray();
+            var query = new QueryExpression("list")
+            {
+                TopCount = GroupReadBatchSize + 1,
+                ColumnSet = new ColumnSet("listid", "statecode", "new_pastoralnodeid")
+            };
+            query.Criteria.AddCondition("listid", ConditionOperator.In, batch.Cast<object>().ToArray());
+            var node = query.AddLink("new_pastoralnode", "new_pastoralnodeid", "new_pastoralnodeid",
+                JoinOperator.LeftOuter);
+            node.EntityAlias = "attendanceNode";
+            node.Columns = new ColumnSet("new_pastoralnodeid", "statecode", "new_isactive", "new_tenantid");
+            var rows = service.RetrieveMultiple(query);
+            ct.ThrowIfCancellationRequested();
+            if (rows is null || rows.MoreRecords || rows.Entities.Count != batch.Length)
+                throw InvalidRow();
+
+            var batchIds = batch.ToHashSet();
+            foreach (var group in rows.Entities)
+            {
+                var nodeId = group.GetAttributeValue<EntityReference>("new_pastoralnodeid");
+                var projectedNodeId = ReadAliased<Guid>(group, "attendanceNode", "new_pastoralnodeid", "new_pastoralnode");
+                if (group is not { LogicalName: "list" } || group.Id == Guid.Empty ||
+                    !batchIds.Contains(group.Id) || !verified.Add(group.Id) ||
+                    group.GetAttributeValue<OptionSetValue>("statecode") is not { Value: 0 } ||
+                    nodeId is not { LogicalName: "new_pastoralnode", Id: var expectedNodeId } || expectedNodeId == Guid.Empty ||
+                    projectedNodeId != expectedNodeId ||
+                    ReadAliased<OptionSetValue>(group, "attendanceNode", "statecode", "new_pastoralnode") is not { Value: 0 } ||
+                    ReadAliased<OptionSetValue>(group, "attendanceNode", "new_isactive", "new_pastoralnode") is not { Value: Yes } ||
+                    ReadAliased<EntityReference>(group, "attendanceNode", "new_tenantid", "new_pastoralnode") is not
+                        { LogicalName: "account", Id: var owner } || owner != churchId)
+                    throw InvalidRow();
+            }
+        }
+        if (verified.Count != requestedGroups.Count) throw InvalidRow();
+        return verified;
+    }
+
+    /// <summary>逐筆驗證已由資料庫精確聯接的 Contact 與 account 投影；缺欄、錯 alias 或錯值均整批拒絕。</summary>
+    private static void VerifyAttendanceContactProjection(Entity row, Guid contactId, Guid churchId)
+    {
+        if (ReadAliased<Guid>(row, "attendanceContact", "contactid", "contact") != contactId ||
+            ReadAliased<OptionSetValue>(row, "attendanceContact", "statecode", "contact") is not { Value: 0 } ||
+            ReadAliased<EntityReference>(row, "attendanceContact", "parentcustomerid", "contact") is not
+                { LogicalName: "account", Id: var owner } || owner != churchId ||
+            ReadAliased<Guid>(row, "attendanceTenant", "accountid", "account") != churchId ||
+            ReadAliased<string>(row, "attendanceTenant", "new_product", "account") != GoodShepherd2Product.Name ||
+            ReadAliased<OptionSetValue>(row, "attendanceTenant", "statecode", "account") is not { Value: 0 } ||
+            ReadAliased<OptionSetValue>(row, "attendanceTenant", "new_istenant", "account") is not { Value: Yes } ||
+            ReadAliased<OptionSetValue>(row, "attendanceTenant", "new_istesttenant", "account") is not { Value: Yes })
+            throw InvalidRow();
+    }
+
+    /// <summary>只讀取欄位、alias 與實體型別完全相符的 Dataverse 聯接值，缺值時不設預設。</summary>
+    private static T? ReadAliased<T>(Entity row, string alias, string field, string entity)
+    {
+        var value = row.GetAttributeValue<AliasedValue>(alias + "." + field);
+        return value is { EntityLogicalName: var logicalName, AttributeLogicalName: var attribute } &&
+            logicalName == entity && attribute == field && value.Value is T typed ? typed : default;
+    }
+/// <summary>在空結果也查證教會為有效 GoodShepherd2 測試租戶；非空列另由其 account 聯接投影驗證。</summary>
+    private static void VerifyAttendanceChurch(IOrganizationService service, Guid churchId, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var account = service.Retrieve("account", churchId,
+            new ColumnSet("new_product", "statecode", "new_istenant", "new_istesttenant"));
+        ct.ThrowIfCancellationRequested();
+        if (account is not { LogicalName: "account" } || account.Id != churchId ||
+            account.GetAttributeValue<string>("new_product") != GoodShepherd2Product.Name ||
+            account.GetAttributeValue<OptionSetValue>("statecode") is not { Value: 0 } ||
+            account.GetAttributeValue<OptionSetValue>("new_istenant") is not { Value: Yes } ||
+            account.GetAttributeValue<OptionSetValue>("new_istesttenant") is not { Value: Yes })
+            throw InvalidRow();
+    }
+
+    /// <summary>每次讀取以正式 Contact ID 核對啟用狀態與所屬教會，不依姓名或 caller 輸入判斷。</summary>
+    private static Entity VerifyAttendanceContact(IOrganizationService service, Guid contactId, Guid churchId,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var contact = service.Retrieve("contact", contactId,
+            new ColumnSet("statecode", "parentcustomerid", "new_cell_list_contact"));
+        ct.ThrowIfCancellationRequested();
+        if (contact is not { LogicalName: "contact" } || contact.Id != contactId ||
+            contact.GetAttributeValue<OptionSetValue>("statecode") is not { Value: 0 } ||
+            contact.GetAttributeValue<EntityReference>("parentcustomerid") is not
+                { LogicalName: "account", Id: var owner } || owner != churchId)
+            throw InvalidRow();
+        return contact;
+    }
+
+    /// <summary>只把有正出席旗標且有權威 UTC 時間的聚會加入本次候選，正式事件 ID 防止重複投影。</summary>
+    private static void AddMeeting(List<AttendanceRecord> candidate, HashSet<Guid> eventIds,
+        AttendanceScope scope, Guid contactId, Guid? groupId, AttendanceMeeting meeting, DateTime week,
+        D365AttendanceWeeklyMeeting projection)
+    {
+        if (projection.Count == 0) return;
+        if (projection.RecordedAtUtc is not { } recordedAt || recordedAt.Offset != TimeSpan.Zero ||
+            groupId == Guid.Empty || (meeting == AttendanceMeeting.SmallGroup) != groupId.HasValue)
+            throw InvalidRow();
+        var id = DeterministicGuid.Create("Gs2.CheckIn.Record.v1", scope.OrganizationId, scope.ChurchId,
+            contactId, (int)meeting, week);
+        if (!eventIds.Add(id)) throw InvalidRow();
+        candidate.Add(new AttendanceRecord(id, scope, contactId, groupId, meeting, week, recordedAt));
+    }
     /// <summary>在已驗固定組織的租約中提交一次出席；不明結果以新租約讀回原週列，不重送寫入。</summary>
     public Task<bool> TryRecordAsync(AttendanceRecord record, CancellationToken cancellationToken)
         => TryRecordAsync(record, D365AttendanceSource.CheckIn, cancellationToken);

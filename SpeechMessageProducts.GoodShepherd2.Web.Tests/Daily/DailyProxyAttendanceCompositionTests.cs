@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：驗證 G2-1 代登名單 owner 僅在核定 goodshepherd20 測試組織及 F8、時鐘與 D365 依賴齊備時接入 AddLaneB。
-主要功能與流程：以最小 Host builder 組出固定或錯誤組織，檢查讀取名單的 `IDailyProxyAttendance` 只解析固定組織 owner，並確認缺少同交易授權寫入權威時不解析 `IProxyAttendanceWriter` 或 `ProxyAttendanceService`。
+主要功能與流程：以最小 Host builder 組出固定或錯誤組織，檢查固定組織下的 D365 出席查詢與寫入介面共用同一 scoped weekly store；代登讀取則另受同交易 writer 註冊條件保護。
 使用邊界與維護：測試只建構 DI 容器，不啟動 Host、不取用 SQL、D365 或 LINE。替身不保存主體或跨測例狀態，容器及 scope 由測例 Dispose。此組合測試保護缺提交時權威時的封閉行為，不證明測試組織的實際欄鍵、角色權限或資料寫入。
 */
 using Microsoft.AspNetCore.Builder;
@@ -40,7 +40,10 @@ public sealed class DailyProxyAttendanceCompositionTests
         Assert.Null(services.GetService<IDailyProxyAttendance>());
         Assert.Null(services.GetService<IProxyAttendanceWriter>());
         Assert.Null(services.GetService<ProxyAttendanceService>());
-        Assert.IsAssignableFrom<ID365AttendanceSourceWriter>(services.GetRequiredService<D365AttendanceWeeklyStore>());
+        var store = services.GetRequiredService<D365AttendanceWeeklyStore>();
+        Assert.Same(store, services.GetRequiredService<IAttendanceQuery>());
+        Assert.Same(store, services.GetRequiredService<IAttendanceWriter>());
+        Assert.IsAssignableFrom<ID365AttendanceSourceWriter>(store);
     }
 
     /// <summary>已有符合同交易授權契約的 writer 註冊時，才組裝代登讀取 owner 及 Core 轉接。</summary>
@@ -70,6 +73,8 @@ public sealed class DailyProxyAttendanceCompositionTests
         using var provider = builder.Services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         using var scope = provider.CreateScope();
         Assert.Null(scope.ServiceProvider.GetService<IDailyProxyAttendance>());
+        Assert.Null(scope.ServiceProvider.GetService<IAttendanceQuery>());
+        Assert.Null(scope.ServiceProvider.GetService<IAttendanceWriter>());
         Assert.Null(scope.ServiceProvider.GetService<IProxyAttendanceWriter>());
         Assert.Null(scope.ServiceProvider.GetService<ProxyAttendanceService>());
     }
