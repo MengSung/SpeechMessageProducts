@@ -322,3 +322,7 @@ G1 三包與 M2 模擬皆在更新後的遠端 `1a28e412344704f453b3c6c0dd6eab22
 2026-12-09 09:44 Asia/Taipei (UTC+08:00)｜依篩選守門 3／3 重跑 G5-1 二十教會隔離／排空／宮格預算 4／4、M4 Leave projection net10.0／net48 各 1／1 與 Web roster 1／1，以及 M5 BillingTimeline D1／D5／D8／D11／D12 net10.0／net48 各 16／16。所有 TRX 為當前線 C code，詳見 G5-1、M4、M5 報告。M4 同原案 F4/F9 24／48／72 Host 時間軸仍缺可呼叫 dispatcher，沒有以假排程冒充產品整合。第一輪維持進行中。
 
 2026-12-09 09:53 Asia/Taipei (UTC+08:00)｜依線 B G2-1 通知複核 CR-B-014。既有 goodshepherd20 `new_auditentry` 是 OrganizationOwned、Audit=false，唯一鍵為 `(new_eventid,new_tenantid)`，不能替代 per-Contact 滑動視窗 CAS。兩張暫定旁表可續離線矩陣，但 RequiredLevel／Primary ID／Lookup Delete、OperationId 來源、正文及 audit 留存、提交時 F6 fencing 仍未定，正式 writer 關閉。外部雙模型審查維持未完成，未執行 D365 操作。
+
+2026-12-09 10:19 Asia/Taipei (UTC+08:00)｜證據時間界線補記：`new_auditentry` 欄鍵與 Owner／Audit 結論依 2026-12-07 19:38 本機最新封存 metadata，非本日新鮮 SDK 讀回。已更新 CR-B-014 審查與 D365 變更紀錄，避免把封存基線表述為即時環境狀態。
+
+2026-12-09 10:25 Asia/Taipei (UTC+08:00)｜另確認 `new_auditentry` 規劃鍵欄序 `(new_tenantid,new_eventid)` 與 12/07 封存已發布 metadata 的 Active 順序 `(new_eventid,new_tenantid)` 不一致。已記入 CR-B-014 報告與 D365 變更紀錄，要求後續精確 gate 以新鮮 SDK metadata 為準。

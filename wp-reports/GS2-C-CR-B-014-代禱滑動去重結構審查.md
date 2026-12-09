@@ -4,6 +4,10 @@
 
 本次唯讀核對線 B 提出的【暫定】`new_gs2prayersubmission`／`new_gs2prayerwindow` 候選、目前已發布 `new_auditentry` 快照及 G2-1 原事件重試責任。未修改線 B 工作樹，未產生 schema plan，未連線或寫入 D365。外部雙模型審查仍暫停且未完成。
 
+2026-12-09 10:19 Asia/Taipei (UTC+08:00) 補記：下述 `new_auditentry` 結構來自本機最新可用的 goodshepherd20 封存 metadata（2026-12-07 19:38，`metadata.json` SHA-256 `A5474AA08C53B30DF95AB4756D40491F81345C74C51D0F311F0CF5746DC2B568`），不是 2026-12-09 的新鮮 SDK 讀回。故結論只描述最新已知基線；不得據此宣稱當前環境已重新讀回或允許 schema apply。
+
+2026-12-09 10:25 Asia/Taipei (UTC+08:00) 補記：封存 metadata 的 Active key 欄序是 `(new_eventid,new_tenantid)`，而 `d365/schema/platform/f8-access.schema.json` 的規劃欄序是 `(new_tenantid,new_eventid)`。此為 plan／已發布快照的精確欄序差異；本審查以已發布快照描述最新已知結構，之後任何 gate 仍須以新鮮 SDK metadata 核實實際 key 欄序。
+
 ## 候選結構判讀
 
 - 將代禱提交原事件與每位 Contact 的滑動視窗分成兩個實體，方向合理。Submission 全組織唯一 OperationId 可供未知結果依原鍵讀回；Window 以 `(new_tenantid,new_contactid)` 唯一列及 RowVersion CAS 作跨主機序列化點。兩者在同一 `ExecuteTransactionRequest` 內提交，CAS 競爭後重新讀取並重規劃，可避免同一教會、同一 Contact 的並行請求各自通過十分鐘去重。
