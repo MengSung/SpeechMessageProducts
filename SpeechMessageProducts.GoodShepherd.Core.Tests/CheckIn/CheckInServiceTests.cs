@@ -108,8 +108,31 @@ public sealed class CheckInServiceTests
         var week = new DateTime(year, month, day);
         var writer = new ProxyWriter(leader, scope, contact, group, week);
         var service = new ProxyAttendanceService(new ChurchClock(new Clock("2026-12-05T00:00:00+00:00")), writer);
-        Assert.Equal(allowed, await service.TryBackfillAsync(scope, leader, contact, group, week, default));
+        Assert.Equal(allowed, await service.TryBackfillAsync(scope, "1234", leader, contact, group, week, default));
         Assert.Equal(allowed ? 1 : 0, writer.Calls);
+    }
+
+    /// <summary>代登交易 writer 必須收到部署核定的 Messaging Channel，才能於提交時 fence F6 範圍。</summary>
+    [Fact]
+    public void ProxyWriterContractCarriesMessagingChannelForCommitFence()
+    {
+        var method = typeof(IProxyAttendanceWriter).GetMethod(nameof(IProxyAttendanceWriter.TryRecordAsync));
+        Assert.NotNull(method);
+        Assert.Contains(method!.GetParameters(), parameter => parameter.ParameterType == typeof(string));
+    }
+
+    /// <summary>部署 Channel 格式無效時拒絕代登，避免以非核定租戶範圍呼叫交易 writer。</summary>
+    [Fact]
+    public async Task Proxy_BackfillRejectsInvalidMessagingChannelBeforeWriter()
+    {
+        var scope = new AttendanceScope(Guid.NewGuid(), Guid.NewGuid());
+        var writer = new ProxyWriter(Guid.NewGuid(), scope, Guid.NewGuid(), Guid.NewGuid(), new DateTime(2026, 12, 6));
+        var service = new ProxyAttendanceService(new ChurchClock(new Clock("2026-12-05T00:00:00+00:00")), writer);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => service.TryBackfillAsync(
+            scope, "1234/other", Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), new DateTime(2026, 12, 6), default));
+
+        Assert.Equal(0, writer.Calls);
     }
 
     /// <summary>將一筆合法第十一節留在候選，並拒絕重複正式 ID。樣本沒有經文文字或外部資料。</summary>
@@ -130,9 +153,11 @@ public sealed class CheckInServiceTests
         public int Calls { get; private set; }
 
         /// <summary>核對已核身的小組長及正式候選，測試由替身回報已提交。</summary>
-        public Task<bool> TryRecordAsync(Guid leaderId, AttendanceRecord record, CancellationToken cancellationToken)
+        public Task<bool> TryRecordAsync(string channelId, Guid leaderId, AttendanceRecord record,
+            CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            Assert.Equal("1234", channelId);
             Assert.Equal(leader, leaderId);
             Assert.Equal(scope, record.Scope);
             Assert.Equal(contact, record.ContactId);

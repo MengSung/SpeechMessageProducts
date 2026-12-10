@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：G2-1 代登名單讀取 owner，實作固定測試組織的 LIFF 小組名單查詢與授權範圍檢查。
 主要功能與流程：從當次 F6 actor 重新讀取教會、啟用角色與正式小組，要求專用 F8 功能權限後，才發布同一小組的有界會友清單。資料讀取採固定 goodshepherd20 lease；查詢資料以 Contact 主鍵驗唯一性並在成功後一次發布。
-使用邊界與維護：actor、教會、小組、聯絡人、SDK 與查詢結果只在單次方法呼叫存活，不跨請求快取。D365 lease 由共用固定組織 helper 唯一取得並歸還。此類別不負責代登提交。缺少同一交易重驗操作者角色／Channel／小組與寫入代登稽核的權威 writer 時，Host 不註冊代登路徑；不得以分開讀取或一般週列 writer 取代該能力。F8 功能碼固定為 `gs2.daily.proxy-attendance`，F8 專用權限尚待測試教會讀回；角色查詢沿已記錄的 `gs2.groupleader` 代碼，實際指派仍須讀回。
+使用邊界與維護：actor、教會、小組、聯絡人、部署 Messaging Channel、SDK 與查詢結果只在單次方法呼叫存活，不跨請求快取。Channel 僅取自 Host 的 LiffOptions 啟動快照，絕不讀取請求值；D365 lease 由共用固定組織 helper 唯一取得並歸還。此類別不負責代登提交。缺少同一交易重驗操作者角色／Channel／小組與寫入代登稽核的權威 writer 時，Host 不註冊代登路徑；不得以分開讀取或一般週列 writer 取代該能力。F8 功能碼固定為 `gs2.daily.proxy-attendance`，F8 專用權限尚待測試教會讀回；角色查詢沿已記錄的 `gs2.groupleader` 代碼，實際指派仍須讀回。
 */
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
@@ -22,13 +22,14 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Daily;
 
 /// <summary>G2-1 小組名單與代登請求 owner；實際提交由 Core 同交易 writer 負責權威驗證及持久化。</summary>
 internal sealed class D365ProxyAttendanceOwner(IDataverseConnectionManager manager, SchedulingOptions deployment,
-    IChurchClock clock, IAccessPolicy access, ProxyAttendanceService proxyAttendance) : IDailyProxyAttendance
+    LiffOptions liff, IChurchClock clock, IAccessPolicy access, ProxyAttendanceService proxyAttendance) : IDailyProxyAttendance
 {
     /// <summary>F8 中代登功能的固定伺服器代碼，未知或未設定權限時拒絕。</summary>
     internal const string Feature = "gs2.daily.proxy-attendance";
     private const string GroupLeaderRole = "gs2.groupleader";
     private const int MaximumMembers = 5000;
     private readonly Guid organizationId = ValidateDeployment(deployment);
+    private readonly string channelId = ValidateLiffChannel(liff);
 
     /// <summary>讀取當前小組名單，僅在角色與 F8 權限同時有效時發布有界的正式 Contact 快照。</summary>
     public async Task<IReadOnlyList<DailyProxyMember>?> ReadAsync(LiffActor actor, CancellationToken ct)
@@ -80,7 +81,8 @@ internal sealed class D365ProxyAttendanceOwner(IDataverseConnectionManager manag
         try
         {
             var recorded = await proxyAttendance.TryBackfillAsync(
-                new AttendanceScope(organizationId, identity.TenantId), identity.ContactId, member, groupId.Value, week, ct)
+                new AttendanceScope(organizationId, identity.TenantId), channelId, identity.ContactId, member,
+                groupId.Value, week, ct)
                 .ConfigureAwait(false);
             if (recorded)
                 return DailyProxyResult.RecordedOrExisting;
@@ -197,6 +199,15 @@ internal sealed class D365ProxyAttendanceOwner(IDataverseConnectionManager manag
             deployment.OrganizationId != VerseSeedImporter.TestOrganizationId)
             throw new InvalidOperationException("代登資料擁有者僅能使用固定 goodshepherd20 測試組織。");
         return deployment.OrganizationId;
+    }
+
+    /// <summary>只接受已完整配置 LIFF 的 Host channel，防止代登交易使用呼叫端可控範圍。</summary>
+    private static string ValidateLiffChannel(LiffOptions liff)
+    {
+        ArgumentNullException.ThrowIfNull(liff);
+        if (!liff.IsConfigured || string.IsNullOrEmpty(liff.MessagingChannelKey))
+            throw new InvalidOperationException("代登資料擁有者需要已配置的 Messaging Channel。");
+        return liff.MessagingChannelKey;
     }
 
     /// <summary>錯誤訊息不輸出教會、會友、週鍵或查詢本文。</summary>

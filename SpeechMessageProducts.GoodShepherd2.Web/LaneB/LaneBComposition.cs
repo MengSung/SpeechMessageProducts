@@ -426,10 +426,17 @@ internal static class LaneBComposition
     private static void AddDailyProxyAttendance(WebApplicationBuilder builder)
     {
         var services = builder.Services;
+        var configuredLiff = new LiffOptions(
+            builder.Configuration["Liff:LoginChannelId"] ?? "",
+            builder.Configuration["Liff:MessagingChannelKey"] ?? "",
+            builder.Configuration["Liff:LiffId"] ?? "");
+        var registeredLiff = services.FirstOrDefault(item => item.ServiceType == typeof(LiffOptions))?.ImplementationInstance
+            as LiffOptions;
         if (!services.Any(item => item.ServiceType == typeof(SchedulingOptions)) ||
             !services.Any(item => item.ServiceType == typeof(IDataverseConnectionManager)) ||
             !services.Any(item => item.ServiceType == typeof(IChurchClock)) ||
             !services.Any(item => item.ServiceType == typeof(IAccessPolicy)) ||
+            registeredLiff != configuredLiff || !configuredLiff.IsConfigured ||
             !Guid.TryParseExact(builder.Configuration["Channels:OrganizationId"], "D", out var organizationId) ||
             organizationId != VerseSeedImporter.TestOrganizationId)
             return;
@@ -444,6 +451,7 @@ internal static class LaneBComposition
         services.TryAddScoped<D365ProxyAttendanceOwner>(provider => new D365ProxyAttendanceOwner(
             provider.GetRequiredService<IDataverseConnectionManager>(),
             provider.GetRequiredService<SchedulingOptions>(),
+            provider.GetRequiredService<LiffOptions>(),
             provider.GetRequiredService<IChurchClock>(),
             provider.GetRequiredService<IAccessPolicy>(),
             provider.GetRequiredService<ProxyAttendanceService>()));

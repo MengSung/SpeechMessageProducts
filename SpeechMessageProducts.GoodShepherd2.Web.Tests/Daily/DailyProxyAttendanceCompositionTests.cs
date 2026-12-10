@@ -1,8 +1,8 @@
 /*
 檔案整體說明
 目的與定位：驗證 G2-1 代登名單 owner 僅在核定 goodshepherd20 測試組織及 F8、時鐘與 D365 依賴齊備時接入 AddLaneB。
-主要功能與流程：以最小 Host builder 組出固定或錯誤組織，檢查固定組織下的 D365 出席查詢與寫入介面共用同一 scoped weekly store；代登讀取則另受同交易 writer 註冊條件保護。
-使用邊界與維護：測試只建構 DI 容器，不啟動 Host、不取用 SQL、D365 或 LINE。替身不保存主體或跨測例狀態，容器及 scope 由測例 Dispose。此組合測試保護缺提交時權威時的封閉行為，不證明測試組織的實際欄鍵、角色權限或資料寫入。
+主要功能與流程：以最小 Host builder 組出固定或錯誤組織，檢查固定組織下的 D365 出席查詢與寫入介面共用同一 scoped weekly store；代登讀取則另受同交易 writer 與部署 Messaging Channel 註冊條件保護。
+使用邊界與維護：測試只建構 DI 容器，不啟動 Host、不取用 SQL、D365 或 LINE。替身不保存主體或跨測例狀態，容器及 scope 由測例 Dispose。此組合測試保護缺提交時權威或有效 Channel 時的封閉行為，不證明測試組織的實際欄鍵、角色權限或資料寫入。
 */
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
@@ -79,13 +79,55 @@ public sealed class DailyProxyAttendanceCompositionTests
         Assert.Null(scope.ServiceProvider.GetService<ProxyAttendanceService>());
     }
 
+    /// <summary>缺少有效 LIFF channel 時不註冊代登 writer consumer，避免交易範圍取自 request。</summary>
+    [Fact]
+    public void AddLaneB_DoesNotRegisterDailyProxyOwnerWithoutLiffChannel()
+    {
+        var builder = CreateBuilder(OrganizationId);
+        builder.Services.Remove(builder.Services.Single(descriptor => descriptor.ServiceType == typeof(LiffOptions)));
+        builder.Services.AddSingleton(new LiffOptions("", "", ""));
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Liff:LoginChannelId"] = "",
+            ["Liff:MessagingChannelKey"] = ""
+        });
+        builder.Services.AddScoped<IProxyAttendanceWriter>(_ => Mock.Of<IProxyAttendanceWriter>());
+
+        LaneBComposition.AddLaneB(builder);
+
+        using var provider = builder.Services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        using var scope = provider.CreateScope();
+        Assert.Null(scope.ServiceProvider.GetService<IDailyProxyAttendance>());
+        Assert.Null(scope.ServiceProvider.GetService<ProxyAttendanceService>());
+    }
+
+    /// <summary>DI 中的 LIFF 快照與部署設定不同時不註冊代登 owner，避免提交至另一個 Channel 範圍。</summary>
+    [Fact]
+    public void AddLaneB_DoesNotRegisterDailyProxyOwnerWhenLiffSnapshotDiffersFromConfiguration()
+    {
+        var builder = CreateBuilder(OrganizationId);
+        builder.Services.Remove(builder.Services.Single(descriptor => descriptor.ServiceType == typeof(LiffOptions)));
+        builder.Services.AddSingleton(new LiffOptions("5678", "9999", "1234-abcd"));
+        builder.Services.AddScoped<IProxyAttendanceWriter>(_ => Mock.Of<IProxyAttendanceWriter>());
+
+        LaneBComposition.AddLaneB(builder);
+
+        using var provider = builder.Services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        using var scope = provider.CreateScope();
+        Assert.Null(scope.ServiceProvider.GetService<IDailyProxyAttendance>());
+        Assert.Null(scope.ServiceProvider.GetService<ProxyAttendanceService>());
+    }
+
     /// <summary>每案使用隔離的合成依賴，解析測試不開連線或執行排程。</summary>
     private static WebApplicationBuilder CreateBuilder(string organization)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["Channels:OrganizationId"] = organization
+            ["Channels:OrganizationId"] = organization,
+            ["Liff:LoginChannelId"] = "5678",
+            ["Liff:MessagingChannelKey"] = MessagingChannel,
+            ["Liff:LiffId"] = "1234-abcd"
         });
         if (Guid.TryParseExact(organization, "D", out var organizationId))
             builder.Services.AddSingleton(new SchedulingOptions("GoodShepherd2", organizationId,
