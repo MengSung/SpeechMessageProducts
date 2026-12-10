@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：提供 Dataverse On-Premises SOAP 組織服務。依受信任端點的 WSDL 選擇 WS-Trust／IFD 或 Active Directory，將 SDK 操作轉送至對應傳輸。
 主要功能與流程：建構時讀取 Organization.svc 與 STS WSDL，依驗證政策建立 Federation 或 AD 傳輸；一般呼叫以 OperationContextScope 寫入 SDK 與 caller 資訊。部署 client 可指定最多十分鐘的 WSDL、WS-Trust 與 SDK 傳輸期限。
-使用邊界與維護：端點及認證由呼叫端已驗證的部署組態提供，client 不跨租約快取；同一租約不得重疊操作。取消型 IFD 呼叫只有在 SDK 實際排空後才返回。Dispose 關閉或 Abort 本物件擁有的通道，AD 請求逐次釋放傳輸資源。
+使用邊界與維護：端點及認證由呼叫端已驗證的部署組態提供，client 不跨租約快取；同一租約不得重疊操作。取消型 IFD 呼叫只有在 SDK 實際排空後才返回。Dispose 先關閉或 Abort 組織通道，再關閉唯一擁有的 Federation factory；AD 請求逐次釋放傳輸資源。
 驗證方式：保留同步既有呼叫、池的故障淘汰及 Close 生命週期測試；F3 加驗合成 IFD 取消排空、成功歸還及實機路徑。合成通道不代表 D365 認證或傳輸驗收。
 */
 using System;
@@ -65,6 +65,7 @@ namespace PowerPlatform.Dataverse.Client
         }
 
         private readonly IOrganizationService _service;
+        private ClaimsBasedAuthClient _federatedClient;
         private int _disposed;
 
         private static readonly string _sdkVersion;
@@ -187,7 +188,16 @@ namespace PowerPlatform.Dataverse.Client
                     throw new NotSupportedException("Unknown authentication policy " + authenticationPolicy.Authentication);
             }
 
-            Timeout = timeout;
+            try
+            {
+                Timeout = timeout;
+            }
+            catch
+            {
+                try { Dispose(); }
+                catch { }
+                throw;
+            }
         }
 
         private IOrganizationService ConnectFederated(string url, ClientCredentials credentials,
@@ -235,21 +245,34 @@ namespace PowerPlatform.Dataverse.Client
             {
                 // Create the SOAP client to authenticate against the STS
                 var client = new ClaimsBasedAuthClient(url, usernameWsTrust13Port.Address.Location, timeout);
+                IOrganizationService channel = null;
+                try
+                {
+                    // 認證只設定於本次租約獨佔的 factory，不與其他 client 共用。
+                    if (client.ChannelFactory?.Credentials == null)
+                        throw new InvalidOperationException("Channel factory credentials are not available");
 
-                // Configure credentials
-                if (client.ChannelFactory?.Credentials == null)
-                    throw new InvalidOperationException("Channel factory credentials are not available");
+                    client.ChannelFactory.Credentials.UserName.UserName = credentials.UserName.UserName;
+                    client.ChannelFactory.Credentials.UserName.Password = credentials.UserName.Password;
 
-                client.ChannelFactory.Credentials.UserName.UserName = credentials.UserName.UserName;
-                client.ChannelFactory.Credentials.UserName.Password = credentials.UserName.Password;
+                    channel = client.ChannelFactory.CreateChannel();
+                    if (channel == null)
+                        throw new InvalidOperationException("Failed to create communication channel");
 
-                // Create and return the channel
-                var channel = client.ChannelFactory.CreateChannel();
-
-                if (channel == null)
-                    throw new InvalidOperationException("Failed to create communication channel");
-
-                return channel;
+                    _federatedClient = client;
+                    return channel;
+                }
+                catch
+                {
+                    if (channel is ICommunicationObject communicationObject)
+                    {
+                        try { communicationObject.Abort(); }
+                        catch { }
+                    }
+                    try { client.Dispose(); }
+                    catch { }
+                    throw;
+                }
             }
             catch (ExecutionEngineException ex)
             {
@@ -468,6 +491,8 @@ namespace PowerPlatform.Dataverse.Client
         /// 兩條建立路徑的釋放語意不同，必須分開處理：
         /// Federated 路徑（<c>ConnectFederated</c>）取得的是 WCF <see cref="ICommunicationObject"/>，
         /// 故障時只能 Abort，其餘狀態在有限逾時內 Close，Close 失敗仍需 Abort，避免半開通道殘留；
+        /// 專屬 <see cref="ClaimsBasedAuthClient"/> 仍持有建立通道的 ChannelFactory，故通道處理完後
+        /// 必須在 finally 關閉該 factory；ConnectFederated 失敗則立即 Abort 尚未交接的通道與 factory。
         /// ActiveDirectory 路徑（<c>ConnectAD</c>）取得的是 <c>ADAuthClient</c>，其網路資源皆由每次
         /// 操作內部的 using 範圍擁有並立即釋放，沒有長壽通道可關閉，因此不虛構關閉步驟。
         ///
@@ -492,22 +517,18 @@ namespace PowerPlatform.Dataverse.Client
                 return;
             }
 
-            if (_service is ICommunicationObject communicationObject)
+            try
             {
-                CloseCommunicationObject(communicationObject);
-                return;
+                if (_service is ICommunicationObject communicationObject)
+                    CloseCommunicationObject(communicationObject);
+                else if (_service is not ADAuthClient && _service is IDisposable disposable)
+                    disposable.Dispose();
             }
-
-            if (_service is ADAuthClient)
+            finally
             {
-                // ADAuthClient 不保存 WCF 通道，也未實作 IDisposable；網路資源皆由每次操作內部
-                // using 範圍擁有並立即釋放，故此處沒有可安全關閉的持久資源。
-                return;
-            }
-
-            if (_service is IDisposable disposable)
-            {
-                disposable.Dispose();
+                // 組織通道必須先完成關閉，之後才可關閉其 factory。
+                _federatedClient?.Dispose();
+                _federatedClient = null;
             }
         }
 

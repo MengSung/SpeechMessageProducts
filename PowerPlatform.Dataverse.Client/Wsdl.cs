@@ -1,22 +1,18 @@
-// ============================================================================
-// AI-繁體中文檔案註解
-// 檔案路徑：PowerPlatform.Dataverse.Client/Wsdl.cs
-// 所屬區塊：Power Platform Dataverse Client 與低階連線支援程式庫，包含外部 SDK 或協定相容程式碼。
-// 檔案責任：解析 Organization.svc 與 STS 的 WSDL/XML，產生供 OnPremiseClient 判斷驗證協定的中繼資料。
-// 主要型別：class Namespaces、class WsdlLoader、class Definitions、class Import、class PolicyItem、class MultiPolicy、class Policy、class ExactlyOne
-// 主要成員：Load、Imports、Policies、Bindings、Services、Location、PolicyItems、Id、Policy、Issuer
-// 引用命名空間：System、System.Collections.Generic、System.Linq、System.Net、System.Text、System.Xml.Serialization
-// 使用邊界：相容 overload 保留舊呼叫方式；有期限 overload 讓整條匯入鏈共享單一總期限與 32 文件上限。
-// 資源與失敗：列舉器獨占每一 HTTP response／stream，完成或 Dispose 即釋放；逾時、超量與網路錯誤向上傳遞。
-// 驗證方式：部署端連線以合成端點測試期限及 client 重試，不以離線解析宣稱 D365 認證或網路驗收。
-// 編碼要求：本檔案需維持 UTF-8 without BOM 與 CRLF，以符合專案 .editorconfig 與 Windows/Visual Studio 工作流。
-// ============================================================================
+/*
+檔案整體說明
+目的與定位：此檔屬 Dataverse On-Premises 連線探索層，定義 Organization.svc／STS WSDL 的純值模型與載入器，供 OnPremiseClient 決定驗證協定及端點。
+主要功能與流程：舊 Load overload 保留相容呼叫；具期限 overload 對整條匯入鏈共用 Stopwatch、32 文件上限及去循環集合。每份文件建立獨立 HttpClient，以剩餘總期限限制 headers 與完整本文，緩衝上限 16 MiB；完成本文反序列化後關閉 response 與串流，再逐一列舉匯入。
+使用邊界與維護：端點由 client 已核定連線組態及該端點 WSDL 提供。每次載入只保留自己的 URL 集合與純值定義，不保存認證或跨組織共用快取。CancellationTokenSource、HttpClient 與 handler 由單份 request 範圍唯一持有，取消後等待 GetAsync 完成才釋放，交出定義前關閉傳輸及期限資源，避免跨文件保留連線。
+失敗處理與驗證：總期限涵蓋慢速 response 本文，逾時轉成 TimeoutException，其他 HTTP／TLS／XML 故障保留分類；超過文件上限立即拒絕。離線 loopback 測試驗滴流、成功、舊 overload 與超量匯入，不能取代核定測試組織的實際 metadata 讀回。
+*/
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.IO;
 using System.Net;
+using System.Net.Http;
 using System.Diagnostics;
+using System.Threading;
 using System.Text;
 using System.Xml.Serialization;
 
@@ -86,24 +82,41 @@ namespace PowerPlatform.Dataverse.Client.Wsdl
             var remaining = timeout - stopwatch.Elapsed;
             if (remaining <= TimeSpan.Zero) throw new TimeoutException("WSDL discovery deadline exceeded.");
 
-            var request = WebRequest.CreateHttp(url);
-            request.Timeout = (int)Math.Clamp(remaining.TotalMilliseconds, 1, int.MaxValue);
-            request.ReadWriteTimeout = request.Timeout;
-            using (var response = request.GetResponse())
-            using (var stream = response.GetResponseStream())
+            Definitions wsdl;
+            // HttpWebRequest.Abort 在 response 已交出後不能可靠中斷 .NET 的同步本文讀取。
+            // 使用有界緩衝的 HttpClient response content，讓同一 token 涵蓋 headers 與整個本文。
+            using (var deadline = new CancellationTokenSource(remaining))
+            using (var client = new HttpClient
             {
-                var serializer = new XmlSerializer(typeof(Definitions));
-                var wsdl = (Definitions)serializer.Deserialize(stream);
-
-                yield return wsdl;
-
-                if (wsdl.Imports != null)
+                Timeout = System.Threading.Timeout.InfiniteTimeSpan,
+                MaxResponseContentBufferSize = 16 * 1024 * 1024
+            })
+            {
+                try
                 {
-                    foreach (var import in wsdl.Imports)
-                    {
-                        foreach (var child in Load(loaded, import.Location, timeout, stopwatch))
-                            yield return child;
-                    }
+                    using var response = client.GetAsync(url, HttpCompletionOption.ResponseContentRead,
+                        deadline.Token).GetAwaiter().GetResult();
+                    response.EnsureSuccessStatusCode();
+                    using var stream = response.Content.ReadAsStream();
+                    var serializer = new XmlSerializer(typeof(Definitions));
+                    wsdl = (Definitions)serializer.Deserialize(stream);
+                    if (deadline.IsCancellationRequested || stopwatch.Elapsed >= timeout)
+                        throw new TimeoutException("WSDL discovery deadline exceeded.");
+                }
+                catch (OperationCanceledException failure) when (deadline.IsCancellationRequested)
+                {
+                    throw new TimeoutException("WSDL discovery deadline exceeded.", failure);
+                }
+            }
+
+            yield return wsdl;
+
+            if (wsdl.Imports != null)
+            {
+                foreach (var import in wsdl.Imports)
+                {
+                    foreach (var child in Load(loaded, import.Location, timeout, stopwatch))
+                        yield return child;
                 }
             }
         }

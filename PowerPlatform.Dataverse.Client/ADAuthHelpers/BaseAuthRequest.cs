@@ -1,16 +1,10 @@
-// ============================================================================
-// AI-繁體中文檔案註解
-// 檔案路徑：PowerPlatform.Dataverse.Client/ADAuthHelpers/BaseAuthRequest.cs
-// 所屬區塊：Power Platform Dataverse Client 與低階連線支援程式庫，包含外部 SDK 或協定相容程式碼。
-// 檔案責任：此檔案位於服務或工具層，註解重點在說明共用責任、外部依賴、錯誤傳遞與呼叫端應遵守的前置條件。
-// 主要型別：class BaseAuthRequest
-// 主要成員：Execute、Action
-// 引用命名空間：System、System.Collections.Generic、System.Net、System.Security.Cryptography、System.ServiceModel、System.ServiceModel.Channels、System.Text、System.Xml
-// 閱讀路徑：閱讀此檔案時應先確認 CRM entity 名稱、欄位 logical name、查詢條件與外部服務例外如何被轉換或記錄。
-// 維護重點：後續修改時應先理解既有呼叫端與外部系統契約，避免把註解整理誤變成行為重構。
-// 行為保護：本註解僅補充設計意圖與維護脈絡，不應改變任何執行流程、資料格式、序列化結果或外部 API 契約。
-// 編碼要求：本檔案需維持 UTF-8 without BOM 與 CRLF，以符合專案 .editorconfig 與 Windows/Visual Studio 工作流。
-// ============================================================================
+/*
+檔案整體說明
+目的與定位：此檔屬 Dataverse On-Premises 的 Active Directory WS-Trust 管線，將衍生訊息本文送至同一 client 已解析的驗證端點。
+主要功能與流程：先把本文加入借用 Authenticator 的驗證摘要，再建立 SOAP 1.2 訊息，依呼叫端期限送出一次 HTTP request；成功回應依固定 WS-Trust 元素反序列化，HTTP SOAP Fault 轉成既有協定例外。
+使用邊界與維護：認證摘要由呼叫端擁有，本檔不保存使用者、秘密或跨組織狀態。每次 Execute 唯一擁有 request、Message、response、串流與 XML reader，離開時依內至外 Dispose，最後 Abort request，避免故障與畸形回應保留連線。舊 overload 保留兩分鐘期限。
+失敗處理與驗證：無 HTTP response 的 WebException 原樣向上傳遞，XML／SOAP 拒絕維持協定故障，只有呼叫端判定可重試的傳輸錯誤才可重新探索。離線 loopback 測試注入 TCP RST 與 HTTP 500 畸形 XML，確認錯誤分類與清理，實機認證須另以核定組織讀回驗證。
+*/
 using System;
 using System.Collections.Generic;
 using System.Net;
@@ -22,14 +16,21 @@ using System.Xml;
 
 namespace PowerPlatform.Dataverse.Client.ADAuthHelpers
 {
+    /// <summary>借用單一驗證摘要送出一次 WS-Trust 訊息，確定性釋放所有本次傳輸資源。</summary>
     abstract class BaseAuthRequest : BodyWriter
     {
+        /// <summary>建立可緩衝的 SOAP 本文，由 Execute 管理訊息及傳輸生命週期。</summary>
         protected BaseAuthRequest() : base(isBuffered: true)
         {
         }
 
+        /// <summary>由衍生型別提供固定 WS-Trust action，不採用外部輸入。</summary>
         protected abstract string Action { get; }
 
+        /// <summary>沿用既有兩分鐘傳輸期限，以借用驗證摘要送出一次訊息並釋放本次資源。</summary>
+        /// <param name="url">目前 client 已解析的端點。</param>
+        /// <param name="auth">由驗證流程擁有且不得跨身分共用的摘要。</param>
+        /// <returns>通過 WS-Trust 解析的回應。</returns>
         public object Execute(string url, Authenticator auth)
         {
             return Execute(url, auth, TimeSpan.FromMinutes(2));
@@ -48,12 +49,13 @@ namespace PowerPlatform.Dataverse.Client.ADAuthHelpers
             var doc = new XmlDocument();
             using (var writer = doc.CreateNavigator().AppendChild())
             {
-                WriteBodyContents(XmlDictionaryWriter.CreateDictionaryWriter(writer));
+                using var bodyWriter = XmlDictionaryWriter.CreateDictionaryWriter(writer);
+                WriteBodyContents(bodyWriter);
             }
             auth.AddToDigest(doc);
 
             // Create the SOAP message to send the request
-            var message = Message.CreateMessage(MessageVersion.Soap12WSAddressing10, Action, this);
+            using var message = Message.CreateMessage(MessageVersion.Soap12WSAddressing10, Action, this);
             message.Headers.MessageId = new UniqueId(Guid.NewGuid());
             message.Headers.ReplyTo = new EndpointAddress("http://www.w3.org/2005/08/addressing/anonymous");
             message.Headers.To = new Uri(url);
@@ -64,55 +66,54 @@ namespace PowerPlatform.Dataverse.Client.ADAuthHelpers
             req.Timeout = (int)Math.Clamp(timeout.TotalMilliseconds, 1, int.MaxValue);
             req.ReadWriteTimeout = req.Timeout;
 
-            using (var reqStream = req.GetRequestStream())
-            using (var xmlTextWriter = XmlWriter.Create(reqStream, new XmlWriterSettings
-            {
-                OmitXmlDeclaration = true,
-                Indent = false,
-                Encoding = new UTF8Encoding(false),
-                CloseOutput = true
-            }))
-            using (var xmlWriter = XmlDictionaryWriter.CreateDictionaryWriter(xmlTextWriter))
-            {
-                message.WriteMessage(xmlWriter);
-                xmlWriter.WriteEndDocument();
-                xmlWriter.Flush();
-            }
-
             try
             {
+                using (var reqStream = req.GetRequestStream())
+                using (var xmlTextWriter = XmlWriter.Create(reqStream, new XmlWriterSettings
+                {
+                    OmitXmlDeclaration = true,
+                    Indent = false,
+                    Encoding = new UTF8Encoding(false),
+                    CloseOutput = true
+                }))
+                using (var xmlWriter = XmlDictionaryWriter.CreateDictionaryWriter(xmlTextWriter))
+                {
+                    message.WriteMessage(xmlWriter);
+                    xmlWriter.WriteEndDocument();
+                    xmlWriter.Flush();
+                }
+
                 using (var resp = req.GetResponse())
                 using (var respStream = resp.GetResponseStream())
+                using (var reader = XmlReader.Create(respStream, new XmlReaderSettings()))
+                using (var responseMessage = Message.CreateMessage(reader, 0x10000, MessageVersion.Soap12WSAddressing10))
+                using (var bodyReader = responseMessage.GetReaderAtBodyContents())
                 {
-                    var reader = XmlReader.Create(respStream, new XmlReaderSettings());
-                    var responseMessage = Message.CreateMessage(reader, 0x10000, MessageVersion.Soap12WSAddressing10);
-                    var responseAction = responseMessage.Headers.Action;
-
-                    using (var bodyReader = responseMessage.GetReaderAtBodyContents())
-                    {
-                        // Read the response as the appropriate type
-                        if (bodyReader.LocalName == "RequestSecurityTokenResponse")
-                            return RequestSecurityTokenResponse.Read(bodyReader, auth, false);
-                        else if (bodyReader.LocalName == "RequestSecurityTokenResponseCollection")
-                            return RequestSecurityTokenResponseCollection.Read(bodyReader, auth);
-                        else
-                            throw new NotSupportedException("Unexpected response element " + bodyReader.LocalName);
-                    }
+                    if (bodyReader.LocalName == "RequestSecurityTokenResponse")
+                        return RequestSecurityTokenResponse.Read(bodyReader, auth, false);
+                    if (bodyReader.LocalName == "RequestSecurityTokenResponseCollection")
+                        return RequestSecurityTokenResponseCollection.Read(bodyReader, auth);
+                    throw new NotSupportedException("Unexpected response element " + bodyReader.LocalName);
                 }
             }
             catch (WebException ex)
             {
-                using (var errorStream = ex.Response.GetResponseStream())
-                {
-                    var reader = XmlReader.Create(errorStream, new XmlReaderSettings());
-                    var responseMessage = Message.CreateMessage(reader, 0x10000, MessageVersion.Soap12WSAddressing10);
-                    var responseAction = responseMessage.Headers.Action;
+                // DNS、連線中斷與逾時沒有 HTTP response，保留原始傳輸故障及堆疊供上層分類。
+                if (ex.Response == null)
+                    throw;
 
-                    using (var bodyReader = responseMessage.GetReaderAtBodyContents())
-                    {
-                        throw FaultReader.ReadFault(bodyReader, responseAction);
-                    }
+                using (var response = ex.Response)
+                using (var errorStream = response.GetResponseStream())
+                using (var reader = XmlReader.Create(errorStream, new XmlReaderSettings()))
+                using (var responseMessage = Message.CreateMessage(reader, 0x10000, MessageVersion.Soap12WSAddressing10))
+                using (var bodyReader = responseMessage.GetReaderAtBodyContents())
+                {
+                    throw FaultReader.ReadFault(bodyReader, responseMessage.Headers.Action);
                 }
+            }
+            finally
+            {
+                req.Abort();
             }
         }
     }

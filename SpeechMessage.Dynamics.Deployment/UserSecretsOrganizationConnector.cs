@@ -1,13 +1,13 @@
 /*
  * 檔案整體說明
  *
- * 目的與定位：從 User Secrets 為單一命令建立 白名單組織的獨占地端連線。連線直接使用 ToolUtility 的 CreateOnPremiseClient，不經共用池；credential
+ * 目的與定位：從 User Secrets 為單一命令建立 白名單組織的獨占地端連線。連線直接建立具明確期限的 OnPremiseClient，不經共用池；credential
  * 只在 Connect 的呼叫框架內短暫存在， 回傳租約是唯一 owner，命令結束必定 Dispose 並解除服務參考。
  *
  * 主要功能與流程：
  * 本檔宣告 UserSecretsOrganizationConnector。
  * - 保留 provider 供單次連線讀取，不複製或快取任何解析後的帳密。
- * - 建立可測的地端 client 邊界。正式入口仍委派至 ToolUtility；測試注入記憶體服務， 不建立網路連線且不保存組織以外的狀態。
+ * - 建立可測的地端 client 邊界。正式入口建立獨占 OnPremiseClient；測試注入記憶體服務， 不建立網路連線且不保存組織以外的狀態。
  * - 驗證組織白名單、端點與必要 secrets 後建立獨占地端服務租約。
  * - 只接受清單核定組織的 HTTPS Organization.svc 主機與固定路徑。
  * 主要操作入口包含 Connect、IsAllowedEndpoint。
@@ -18,9 +18,13 @@
  */
 using System;
 using System.IO;
+using System.Globalization;
 using System.Net;
+using System.Net.Http;
 using System.Net.Sockets;
+using System.Security.Authentication;
 using System.ServiceModel;
+using System.ServiceModel.Security;
 using System.Threading;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Xrm.Sdk;
@@ -39,7 +43,7 @@ internal sealed class UserSecretsOrganizationConnector : IOrganizationConnector
     private readonly OrganizationCatalog catalog;
     private const string AllowedPath = "/XRMServices/2011/Organization.svc";
     private readonly IConfiguration configuration;
-    private static readonly TimeSpan ConnectionTimeout = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan DefaultConnectionTimeout = TimeSpan.FromMinutes(10);
     private readonly Func<string, string, string, TimeSpan, IOrganizationService> createClient;
 
     /// <summary>保留 provider 供單次連線讀取，不複製或快取任何解析後的帳密。</summary>
@@ -54,7 +58,7 @@ internal sealed class UserSecretsOrganizationConnector : IOrganizationConnector
     }
 
     /// <summary>
-    /// 建立可測的地端 client 邊界。正式入口仍委派至 ToolUtility；測試注入記憶體服務，
+    /// 建立可測的地端 client 邊界。正式入口建立獨占 OnPremiseClient；測試注入記憶體服務，
     /// 不建立網路連線且不保存組織以外的狀態。
     /// </summary>
     /// <param name="configuration">只含部署工具 User Secrets 的設定根。</param>
@@ -125,7 +129,8 @@ internal sealed class UserSecretsOrganizationConnector : IOrganizationConnector
             throw new InvalidOperationException("部署 User Secrets 缺少必要的 Password。");
         }
 
-        IOrganizationService client = CreateClientWithRetry(organizationUrl!, username, password);
+        var timeout = ReadConnectionTimeout();
+        IOrganizationService client = CreateClientWithRetry(organizationUrl!, username, password, timeout);
         if (client is not IDisposable disposable)
         {
             (client as IDisposable)?.Dispose();
@@ -139,14 +144,14 @@ internal sealed class UserSecretsOrganizationConnector : IOrganizationConnector
     /// 只對唯讀端點探索中的傳輸暫時故障建立新 client，最多三次並採 1、2 秒退避。
     /// 每次 client 都是獨立物件；建立成功後不重試任何驗證、SDK 讀寫或結果未知的操作。
     /// </summary>
-    private IOrganizationService CreateClientWithRetry(string organizationUrl, string username, string password)
+    private IOrganizationService CreateClientWithRetry(string organizationUrl, string username, string password, TimeSpan timeout)
     {
         Exception? lastFailure = null;
         for (var attempt = 0; attempt < 3; attempt++)
         {
             try
             {
-                return createClient(organizationUrl, username, password, ConnectionTimeout);
+                return createClient(organizationUrl, username, password, timeout);
             }
             catch (Exception failure) when (IsTransientConnectionFailure(failure) && attempt < 2)
             {
@@ -163,15 +168,50 @@ internal sealed class UserSecretsOrganizationConnector : IOrganizationConnector
         throw new InvalidOperationException("Dataverse endpoint discovery failed after three bounded attempts.", lastFailure);
     }
 
-    /// <summary>只分類底層瞬時傳輸錯誤；認證、白名單、schema 與業務錯誤不重試。</summary>
+    /// <summary>
+    /// 逐層核對固定傳輸狀態。HTTP、TLS、認證、SOAP fault 與資料格式拒絕優先於內層逾時，
+    /// 避免已回應的拒絕或錯誤 metadata 被重新認證；只重試 client 建構，不重播任何 SDK 操作。
+    /// </summary>
     private static bool IsTransientConnectionFailure(Exception failure)
     {
+        var transient = false;
         for (Exception? current = failure; current is not null; current = current.InnerException)
         {
-            if (current is TimeoutException or WebException or SocketException or IOException or CommunicationException)
-                return true;
+            if (current is AuthenticationException or UnauthorizedAccessException or
+                MessageSecurityException or SecurityAccessDeniedException or FaultException or InvalidDataException)
+                return false;
+            if (current is HttpRequestException httpFailure)
+            {
+                if (httpFailure.StatusCode.HasValue || httpFailure.HttpRequestError is not
+                    (HttpRequestError.NameResolutionError or HttpRequestError.ConnectionError))
+                    return false;
+                transient = true;
+            }
+            if (current is WebException webFailure)
+            {
+                if (webFailure.Status is not (WebExceptionStatus.Timeout or WebExceptionStatus.ConnectFailure or
+                    WebExceptionStatus.ReceiveFailure or WebExceptionStatus.SendFailure or WebExceptionStatus.ConnectionClosed or
+                    WebExceptionStatus.NameResolutionFailure or WebExceptionStatus.ProxyNameResolutionFailure or
+                    WebExceptionStatus.KeepAliveFailure))
+                    return false;
+                transient = true;
+            }
+            transient |= current is TimeoutException or SocketException or EndpointNotFoundException;
         }
-        return false;
+        return transient;
+    }
+
+    /// <summary>
+    /// 每次命令讀取有界整數秒數，缺省十分鐘；錯誤值在建立 client 前拒絕，訊息不包含組態內容。
+    /// 組態只保留於 provider，期限純值僅活到本次連線，不改動全域 SDK 或其他組織的狀態。
+    /// </summary>
+    private TimeSpan ReadConnectionTimeout()
+    {
+        var value = configuration["Deployment:ConnectionTimeoutSeconds"];
+        if (value is null) return DefaultConnectionTimeout;
+        if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds) || seconds is < 1 or > 600)
+            throw new InvalidOperationException("Deployment connection timeout must be an integer between 1 and 600 seconds.");
+        return TimeSpan.FromSeconds(seconds);
     }
 
     /// <summary>只接受清單核定組織的 HTTPS Organization.svc 主機與固定路徑。</summary>
@@ -188,6 +228,7 @@ internal sealed class UserSecretsOrganizationConnector : IOrganizationConnector
             string.Equals(uri.IdnHost, expectedHost, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(uri.AbsolutePath, AllowedPath, StringComparison.OrdinalIgnoreCase) &&
             uri.IsDefaultPort &&
+            string.IsNullOrEmpty(uri.UserInfo) &&
             string.IsNullOrEmpty(uri.Query) &&
             string.IsNullOrEmpty(uri.Fragment);
     }
