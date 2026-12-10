@@ -1,9 +1,11 @@
 /*
 檔案整體說明
-目的與定位：將 G2-4 教會祝福規劃和發送接上唯一 F4 Host。實際資料及送出仍由正式的組織權威、額度交易與 F5 綁定提供。
+目的與定位：將 G2-4 教會祝福規劃和發送接上唯一 F4 Host。組合入口只接受固定 GoodShepherd2 產品與 goodshepherd20 組織，
+且需正式的組織權威、額度交易與 F5 綁定服務都已提供才發布工作 handler；目前未提供任何 D365 adapter。
 主要功能與流程：核對固定部署、台北 03:00 原定瞬間與分頁順序，按正式 Contact 唯一鍵分頁安排未來七日的候選；
 每次用同一個教會及原定週期鍵，先保留次日排程再查本輪。派送工作重建原候選交純業務服務，未明結果保留原意圖並交 F4。
-使用邊界與維護：無前台呼叫途徑。Host 只有正式資料、交易與派送三個權威到齊時才組裝；本檔不呼叫 LINE 或直接寫 D365。
+使用邊界與維護：無前台呼叫途徑。Host 只有排程設定固定為核定產品與測試組織，且資料、交易與派送權威到齊時才組裝；
+設定缺失、錯產品、錯組織或缺任何 owner 均不註冊核心服務與 F4 handler。本檔不呼叫 LINE 或直接寫 D365。
 用途限定的 F4 JSON 最長 512 字元，不帶姓名、原出生／婚姻日期、憑證或 LINE 帳號。來源每次交回已釋放租約的同教會快照。
 每頁至多 500 筆，依正式主鍵單向讀取，不保存前頁或其他教會結果。取消時完整等待單次所借工作結束。唯一排程、租約與診斷由 Host 負責。
 離線測試核對跨教會、順序、固定鍵、排程與未知對帳，正式來源與平台送達須另由測試站讀回。
@@ -35,8 +37,12 @@ internal static class GreetingHosting
     /// <summary>讓 F4 各次建立 scope 後解析同一組固定處理器；首次登記由已核對教會權威明確呼叫。</summary>
     internal static void Add(IServiceCollection services)
     {
+        var approvedDeployment = services.Any(item => item.ServiceType == typeof(SchedulingOptions) &&
+            item.ImplementationInstance is SchedulingOptions deployment &&
+            deployment.Product == GoodShepherd2Product.Name &&
+            deployment.OrganizationId == D365GreetingSchemaCapability.GoodsShepherd20Organization);
         bool Has<T>() => services.Any(item => item.ServiceType == typeof(T));
-        if (!Has<SchedulingOptions>() || !Has<IJobScheduler>() || !Has<IChurchClock>() ||
+        if (!approvedDeployment || !Has<IJobScheduler>() || !Has<IChurchClock>() ||
             !Has<IGreetingPlanAuthority>() || !Has<IGreetingAuthority>() || !Has<IGreetingCapStore>() ||
             !Has<IGreetingDelivery>())
             return;
