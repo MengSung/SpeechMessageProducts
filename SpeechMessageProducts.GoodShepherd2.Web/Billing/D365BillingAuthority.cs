@@ -6,6 +6,8 @@
  * 欄位現況：帳務聯絡人只讀投影以 phase 12 已發布的 new_billingcontact、Contact 與教會關聯為依據；
  * `gs2-g4-billing.schema.json` 仍是欄位形狀參考，並非此程式執行時的發布能力證明。新增付款候選以已發布帳期與付款嘗試欄位，
  * 將帳期／付款嘗試的 RowVersion CAS 與 Pending outbox Create 暫存為單一 ExecuteTransactionRequest，提交後再按 EventId 讀回。
+ * Core 帳期業務版次使用 CR-A-014 新增的 `new_businessversion` BigInt，與平台 RowVersion CAS 分開保存；
+ * 欄位缺失或型別錯誤時，adapter 在付款列查詢前拒絕。
  * 此路徑只有在每次交易都通過 CR-A-014 的 Published metadata／Active key gate 時才可寫入；尚未發布的 outbox、
  * F4 耐久工作、未知／不符事件唯一收據、原帳期時區快照與傳輸完成 fence 仍會拒絕，故 G4-1 尚未全面接通。
  * 本檔另提供本人帳單、虛擬帳號 fail-closed adapter，及暫定 `billing.contacts` Tenant Read F8 保護的唯讀名單。
@@ -263,7 +265,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
             throw new BillingPersistenceContractException("The published payment-attempt readback contract is incomplete.");
     }
 
-    /// <summary>付款事件來源帳期必須保留已發布的教會、金額、幣別、入帳日期及已付款狀態契約。</summary>
+    /// <summary>付款事件來源帳期須符合教會、金額、幣別、入帳日期、狀態及獨立 Int64 業務版次契約。</summary>
     internal static void RequirePublishedBillingPeriodShape(IOrganizationService service)
     {
         var response = service.Execute(new RetrieveEntityRequest
@@ -277,6 +279,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
             metadata.PrimaryIdAttribute != "new_billingperiodid" ||
             !HasRequiredLookup(metadata, "new_tenantid", "account") ||
             !HasInteger(metadata, "new_amount") || !HasString(metadata, "new_currency", 3) ||
+            !HasRequiredBigInt(metadata, "new_businessversion") ||
             !HasUserLocalDateTime(metadata, "new_paidon") ||
             !HasChoice(metadata, "new_periodstatus", 100000000, 100000001, 100000002, 100000003, 100000004, 100000005))
             throw new BillingPersistenceContractException("The published billing-period payment readback contract is incomplete.");
@@ -310,6 +313,11 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
     /// <summary>事件金額須是可無損保存的 Whole Number 欄位。</summary>
     private static bool HasRequiredInteger(EntityMetadata entity, string name) =>
         entity.Attributes?.OfType<IntegerAttributeMetadata>().SingleOrDefault(attribute => attribute.LogicalName == name)
+            is { RequiredLevel.Value: AttributeRequiredLevel.ApplicationRequired };
+
+    /// <summary>獨立業務版次使用必填 Int64，不能以系統 versionnumber 或 RowVersion 字串代替。</summary>
+    private static bool HasRequiredBigInt(EntityMetadata entity, string name) =>
+        entity.Attributes?.OfType<BigIntAttributeMetadata>().SingleOrDefault(attribute => attribute.LogicalName == name)
             is { RequiredLevel.Value: AttributeRequiredLevel.ApplicationRequired };
 
     /// <summary>付款時間必須使用已核定 UserLocal／DateAndTime 欄位，不把缺時間或 DateOnly 當等價值。</summary>
@@ -528,7 +536,7 @@ internal sealed class D365BillingTransaction : IBillingTransaction
 
     /// <summary>
     /// 依已發布商戶單 Active key 讀回唯一付款嘗試，再以其正式帳期 Lookup 讀取同教會帳期。
-    /// 只有完整欄位、相同教會、正整數金額及 D365 versionnumber 都有效時才發布 Core 值；
+    /// 只有完整欄位、相同教會、正整數金額、獨立業務版次及 D365 RowVersion 都有效時才發布 Core 值；
     /// 0 筆可代表查無此原單，重複列或資料形狀不符一律拒絕，避免另一教會資料被當成本案。
     /// </summary>
     public BillingOrder? FindOrder(string orderNo)
@@ -542,8 +550,7 @@ internal sealed class D365BillingTransaction : IBillingTransaction
         D365BillingAuthority.RequirePublishedBillingPeriodShape(service);
         var query = new QueryExpression("new_paymentattempt")
         {
-            ColumnSet = new ColumnSet("new_merchantorderno", "new_tenantid", "new_billingperiodid",
-                "new_outcome", "versionnumber"),
+            ColumnSet = new ColumnSet("new_merchantorderno", "new_tenantid", "new_billingperiodid", "new_outcome"),
             TopCount = 2
         };
         query.Criteria.AddCondition("new_merchantorderno", ConditionOperator.Equal, orderNo);
@@ -564,8 +571,9 @@ internal sealed class D365BillingTransaction : IBillingTransaction
 
         var attempt = rows[0];
         var period = service.Retrieve("new_billingperiod", periodId,
-            new ColumnSet("new_tenantid", "new_amount", "new_currency", "new_periodstatus", "new_paidon", "versionnumber"));
-        long version = period.GetAttributeValue<long?>("versionnumber") ?? 0;
+            new ColumnSet("new_tenantid", "new_amount", "new_currency", "new_periodstatus", "new_paidon",
+                "new_businessversion"));
+        long version = period.GetAttributeValue<long?>("new_businessversion") ?? 0;
         if (period is not { LogicalName: "new_billingperiod", Id: var actualPeriodId } || actualPeriodId != periodId ||
             period.GetAttributeValue<EntityReference>("new_tenantid") is not
                 { LogicalName: "account", Id: var periodTenant } || periodTenant != scope.TenantId ||
@@ -600,14 +608,15 @@ internal sealed class D365BillingTransaction : IBillingTransaction
             updated.Scope != scope || updated.BillId != billingPeriod.Id ||
             updated.OrderNo != paymentAttempt.GetAttributeValue<string>("new_merchantorderno") ||
             updated.Status != BillingPaymentStatus.Paid || updated.Version != checked(expectedVersion + 1) ||
-            expectedVersion != billingPeriod.GetAttributeValue<long?>("versionnumber") ||
+            expectedVersion != billingPeriod.GetAttributeValue<long?>("new_businessversion") ||
             string.IsNullOrWhiteSpace(paymentAttempt.RowVersion) || string.IsNullOrWhiteSpace(billingPeriod.RowVersion))
             throw ContractGap();
 
         var periodTarget = new Entity("new_billingperiod", billingPeriod.Id)
         {
             RowVersion = billingPeriod.RowVersion,
-            ["new_periodstatus"] = new OptionSetValue(PaidPeriodStatus)
+            ["new_periodstatus"] = new OptionSetValue(PaidPeriodStatus),
+            ["new_businessversion"] = updated.Version
         };
         billingPeriodUpdate = new UpdateRequest { Target = periodTarget };
         billingPeriodUpdate.Parameters["ConcurrencyBehavior"] = ConcurrencyBehavior.IfRowVersionMatches;

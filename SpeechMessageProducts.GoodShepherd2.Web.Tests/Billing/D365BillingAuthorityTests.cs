@@ -2,10 +2,11 @@
  * 檔案整體說明
  * 目的與定位：驗證 G4-1 Dataverse 候選交易在權威欄位及 F4／F5 耐久契約不足時 fail closed，並驗證已付款事件建列形狀及已存在 outbox 的來源核對與獨立 ack。
  * 主要流程：以固定 goodshepherd20 組織、合成 account 與嚴格 SDK 替身執行實際 adapter，
- * 故障注入 Published account 租戶欄位缺失／錯型、付款事件 outbox 或 F4 工作儲存，並確認不完整欄位不會送出交易；另核對本人帳單、虛擬帳號、
+ * 故障注入 Published account 租戶欄位缺失／錯型、獨立帳期 BigInt 業務版次缺失／錯型、付款事件 outbox 或 F4 工作儲存，並確認不完整欄位不會送出交易；另核對本人帳單、虛擬帳號、
  * F8 Tenant Read 聯絡人投影及其 Published metadata／Active key gate，並驗證 F5 收件人介面的權限、資料隔離和 fail-closed 邊界。
  * 使用邊界與不變條件：測試只使用候選 schema 欄位與合成主鍵，不連線 D365、LINE、銀行或 SQL。
- * 付款事件建列測試只驗固定 Entity 欄位、金額無損性與原付款主鍵。這些離線測試不代表 CR-A-014 欄鍵已發布或可在 LiveGS2 使用。
+ * 付款事件建列測試驗固定 Entity 欄位、金額無損性與原付款主鍵；原子交易案例以不同的 `new_businessversion` 與系統版號證明 Core 版次不會取代 RowVersion CAS。
+ * 這些離線測試不代表 CR-A-014 欄鍵已發布或可在 LiveGS2 使用。
  * 失敗處理與資源生命週期：每個案例擁有 Strict IOrganizationService、manager 與 lease 替身；
  * 即使 delegate 失敗，仍斷言租約 fault／Dispose；只有來源 outbox、付款嘗試及帳期逐欄吻合後才允許單一 Dispatched CAS，
  * 候選付款 CAS 與 outbox Create 尚須完整 SDK 故障注入及 goodshepherd20 已發布讀回，才能證明可正式使用。
@@ -637,6 +638,7 @@ public sealed class D365BillingAuthorityTests
             var found = transaction.FindOrder(message.OrderNumber);
             Assert.True(found.HasValue);
             var order = found.Value;
+            Assert.Equal(8L, order.Version);
             Assert.True(transaction.TryUpdateOrder(order with
             {
                 Status = BillingPaymentStatus.Paid,
@@ -676,6 +678,34 @@ public sealed class D365BillingAuthorityTests
         Assert.Equal(100000000, attempt.GetAttributeValue<OptionSetValue>("new_outcome")?.Value);
         Assert.Equal(100000002, period.GetAttributeValue<OptionSetValue>("new_periodstatus")?.Value);
         lease.Verify(value => value.Dispose(), Times.Once);
+    }
+
+    /// <summary>
+    /// 保護 BillingOrder.Version 與 Dataverse 系統版本欄位分離。缺少 CR-A-014 的必填 BigInt，
+    /// 或同名欄位被錯設為 Whole Number 時，必須在付款資料列查詢前拒絕。
+    /// 故障注入只改合成 Published metadata，並以 Strict SDK 驗證沒有資料列讀取。
+    /// </summary>
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("wrong-type")]
+    public void FindOrder_MissingIndependentBusinessVersion_RejectsBeforeRows(string fault)
+    {
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
+            .Returns<OrganizationRequest>(request => request switch
+            {
+                RetrieveEntityRequest metadataRequest when metadataRequest.LogicalName == "new_paymentattempt" =>
+                    PaymentAttemptMetadataForTransaction(),
+                RetrieveEntityRequest metadataRequest when metadataRequest.LogicalName == "new_billingperiod" =>
+                    BillingPeriodMetadataForTransaction(fault),
+                _ => throw new InvalidOperationException("Unexpected metadata request.")
+            });
+        var transaction = new D365BillingTransaction(sdk.Object, Scope());
+
+        Assert.Throws<BillingPersistenceContractException>(() => transaction.FindOrder(PaidEvent().OrderNumber));
+
+        sdk.Verify(service => service.RetrieveMultiple(It.IsAny<QueryBase>()), Times.Never);
+        sdk.Verify(service => service.Retrieve(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<ColumnSet>()), Times.Never);
     }
 
     /// <summary>
@@ -724,6 +754,7 @@ public sealed class D365BillingAuthorityTests
             periodUpdate.Parameters["ConcurrencyBehavior"]);
         Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches,
             attemptUpdate.Parameters["ConcurrencyBehavior"]);
+        Assert.Equal(9L, periodUpdate.Target.GetAttributeValue<long>("new_businessversion"));
         Assert.Equal(attemptId, outboxCreate.Target.GetAttributeValue<EntityReference>("new_paymentattemptid")?.Id);
         Assert.Equal(message.EventId.ToString("D"), outboxCreate.Target.GetAttributeValue<string>("new_eventid"));
 
@@ -766,6 +797,7 @@ public sealed class D365BillingAuthorityTests
         {
             RowVersion = "period-rv1",
             ["versionnumber"] = 1L,
+            ["new_businessversion"] = 8L,
             ["new_tenantid"] = new EntityReference("account", message.TenantId),
             ["new_amount"] = 100,
             ["new_currency"] = "TWD",
@@ -792,16 +824,21 @@ public sealed class D365BillingAuthorityTests
     }
 
     /// <summary>建立帳期 Published metadata，只包含 adapter 付款讀回所需的教會、金額、幣別、狀態及 UserLocal 時間。</summary>
-    private static RetrieveEntityResponse BillingPeriodMetadataForTransaction()
+    private static RetrieveEntityResponse BillingPeriodMetadataForTransaction(string? fault = null)
     {
         var metadata = BillingEntityMetadata("new_billingperiod", "new_billingperiodid", "new_name",
             OwnershipTypes.OrganizationOwned, audit: true, concurrency: true);
-        SetMetadata(metadata, nameof(EntityMetadata.Attributes), new AttributeMetadata[]
+        var attributes = new List<AttributeMetadata>
         {
             RequiredLookupField("new_tenantid", "account"), IntegerField("new_amount"), StringField("new_currency", 3),
             UserLocalDateField("new_paidon"), ChoiceField("new_periodstatus", 100000000, 100000001, 100000002,
                 100000003, 100000004, 100000005)
-        });
+        };
+        if (fault == "wrong-type")
+            attributes.Add(RequiredIntegerField("new_businessversion"));
+        else if (fault != "missing")
+            attributes.Add(RequiredBigIntField("new_businessversion"));
+        SetMetadata(metadata, nameof(EntityMetadata.Attributes), attributes.ToArray());
         return MetadataResponse(metadata);
     }
 
@@ -865,6 +902,13 @@ public sealed class D365BillingAuthorityTests
 
     /// <summary>建立 ApplicationRequired Whole Number 欄位 metadata。</summary>
     private static IntegerAttributeMetadata RequiredIntegerField(string logicalName) => new()
+    {
+        LogicalName = logicalName,
+        RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.ApplicationRequired)
+    };
+
+    /// <summary>建立獨立 ApplicationRequired Int64 業務版次欄位，不以平台 versionnumber 代替。</summary>
+    private static BigIntAttributeMetadata RequiredBigIntField(string logicalName) => new()
     {
         LogicalName = logicalName,
         RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.ApplicationRequired)
