@@ -30,3 +30,12 @@
 - 驗證結果為 D365 authority／publisher／帳期 Create 與組合定向 108／108，完整 Web.Tests 2,668／2,668；Core BillingTimelineTests 在 net10.0 與 net48 各 16／16；進度頁 28／28，檔案說明 3,323 檔零失敗。
 - 帳期 adapter 僅在 metadata gate 通過後讀寫。G4-1 仍不完整，`TryMarkTimelineOpened`、`StageJob`、D1/F4 durable dispatch、incident、transport fence、完整 F8/F5 權威仍拒絕或未接。CR-A-014 沒有新鮮 Published readback，未執行 D365、銀行、LINE 或 LiveGS2。
 - 外部雙模型審查因供應商額度不足未完成。
+
+
+## 2026-12-10 21:40 Asia/Taipei (UTC+08:00)｜D1／F4 durable producer 本地檢查
+
+- 通過：新帳期的 D1 marker、五個固定日期階段及 5–7 筆收件／排程工作在單一 `ExecuteTransactionRequest`；既有帳期 marker 以原 RowVersion CAS，交易後讀回 marker 與每筆工作原鍵。
+- 通過：D1 contact 限同教會 `new_billingcontact` 主鍵，其他日期不接受 contact；JobKey 與主鍵由 Core deterministic GUID 重算，所有 UTC 到期日必須符合帳期原存 IANA timezone。
+- 通過：已開帳重送逐項核對五階段工作與 1–3 個 D1 收件工作；缺工作、重複、錯 scope 或形狀漂移均拒絕。Published metadata 缺 `new_billingjob` 時，交易不送出。
+- 驗證：G4-1 authority＋Composition Release 104／104；Core BillingTimelineTests net10.0／net48 各 16／16；file documentation 3,323 檔零失敗；ProgressPage 28／28；C# UTF-8／CRLF 位元組檢查通過。
+- 限制：只完成 durable 工作 producer；F4 consumer／lease／ack、F5 Channel／binding generation fence、CR-A-014 新鮮 Published readback 與 LiveGS2 尚未完成。外部雙模型審查因供應商額度不足未完成，未標記為通過。
