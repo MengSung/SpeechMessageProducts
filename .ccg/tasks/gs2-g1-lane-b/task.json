@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "依第一輪補完指示 §5 順序先提交並重基整合；G1-7 候選已完成本地 Release 重驗，接著檢查同交易續作意圖消費路徑、缺少用途 owner 的接線與 LiveGS2 前置。外部雙模型審查因額度不足未完成。",
+  "nextAction": "已提交 G2-1 Prayer 原來源範圍純值與 44/44 離線回歸（346ee3157）；G1-7 仍有新鮮欄鍵讀回與具名 LiveGS2 前置，依序續做 G1-6、G2-1 writer／Host／F4，再處理其餘包。外部雙模型審查因額度不足未完成。",
   "createdAt": "2026-12-04T01:39:09+08:00",
   "branch": "gs2/lane-b",
   "trellisTask": ".trellis/tasks/12-04-12-04-gs2-g1-lane-b",

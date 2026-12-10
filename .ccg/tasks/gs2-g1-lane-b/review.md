@@ -144,3 +144,8 @@ ProxyRegistrationService／BoundMemberGuard 與一般註冊服務定向 Release�
 ## 2026-12-10 12:49 Asia/Taipei (UTC+08:00) G1-7 本地重驗
 
 變更後 Web.Tests Release 2,515／2,515 通過，TRX SHA-256 `ACA34B1D9CAF8D6AEEB2374CA7A079071BE1F4E2EB19206B5D627C559F36159B`。檔案說明檢查 3,300 檔零失敗，`git diff --check` 通過。決定 owner 僅在固定 goodshepherd20 scoped 註冊；原 F9 CAS、草稿 CAS、Contact 操作、稽核與原 OperationId 意圖由單一 `ExecuteTransactionRequest` 組成，未知結果只讀對帳。此為本機合成證據，尚無新鮮 metadata／LiveGS2 回執，G1-7 分類維持「實機待補（資料端未接）」。外部雙模型審查因供應商額度不足未完成，沒有標記為通過。
+
+
+## 2026-12-10 17:05 Asia/Taipei (UTC+08:00) G2-1 Prayer 原來源範圍
+
+本地 Release 定向測試 44／44 通過。變更將已驗 webhook 的原 Channel、LINE 主體、Webhook event ID 及 F6 票證原 OperationId 隨提交契約傳至 writer，讓資料擁有者可在交易內重新核對綁定與原範圍；重送若跨教會或 Contact 漂移則拒絕。這只完成來源範圍契約與合成測試，正式 writer、F6 同交易 fencing、AddLaneB 註冊與 LiveGS2 尚未完成。外部雙模型審查因供應商額度不足未完成，未標為通過。回執 $ev/summary.json SHA-256 $sum。
