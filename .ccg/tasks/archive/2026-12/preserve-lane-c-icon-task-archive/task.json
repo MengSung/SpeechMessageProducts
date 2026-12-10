@@ -1,0 +1,12 @@
+{
+  "id": "preserve-lane-c-icon-task-archive",
+  "title": "保全線 C 整合所需的圖示規則任務封存紀錄",
+  "status": "completed",
+  "complexity": "S",
+  "risk": "low",
+  "domain": "documentation",
+  "currentPhase": "completed",
+  "nextAction": "原任務封存資料已隨此提交納入版本控管，接續通知線 C 讀取提交。",
+  "createdAt": "2026-12-10T13:00:50+08:00",
+  "branch": "1.0.2.0.ImpletementGoodShepherd2.0.worktree"
+}
