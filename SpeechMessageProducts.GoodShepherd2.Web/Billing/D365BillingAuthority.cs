@@ -1,7 +1,8 @@
 /*
  * 檔案整體說明
  * 目的與定位：G4-1 Dataverse 權威交易的離線候選入口，限制於固定 goodshepherd20 測試組織。
- * 主要流程：檢查部署組態、帳務教會、產品及測試旗標，借用單次 F4 CRM lease 後才建立操作範圍。
+ * 主要流程：檢查部署組態、帳務教會、產品及測試旗標，借用單次 F4 CRM lease 後先核對 account 新鮮 Published metadata，
+ * 確認租戶讀取所需欄位仍符合預期型別，再讀取教會資料並建立操作範圍。
  * 欄位現況：帳務聯絡人只讀投影以 phase 12 已發布的 new_billingcontact、Contact 與教會關聯為依據；
  * `gs2-g4-billing.schema.json` 仍是欄位形狀參考，並非此程式執行時的發布能力證明。候選沒有帳期原時區、
  * F4 耐久工作、付款事件 outbox、未知／不符事件唯一收據及傳輸完成 fence，故相關交易方法明確拒絕。
@@ -75,12 +76,41 @@ internal sealed class D365BillingAuthority : IBillingAuthority
 
         var result = GoodShepherd2SchedulingCrmLease.Execute(manager, deployment.OrganizationId, service =>
         {
+            RequirePublishedTenantShape(service);
             VerifyTenant(service, scope.TenantId);
             var transaction = new D365BillingTransaction(service, scope);
             return operation(transaction);
         }, cancellationToken);
         return Task.FromResult(result);
     }
+
+    /// <summary>
+    /// 在讀取租戶資料列前確認固定組織的 Published account 欄位符合本 adapter 的讀取契約。
+    /// metadata 缺失、非 Published、實體主鍵漂移或欄型不符都以固定契約錯誤拒絕，避免在錯誤 schema 上執行資料查詢。
+    /// 此檢查只證明欄位可讀，不授予使用者或 F4 工作權限；呼叫端仍須先完成對應授權。
+    /// </summary>
+    private static void RequirePublishedTenantShape(IOrganizationService service)
+    {
+        var response = service.Execute(new RetrieveEntityRequest
+        {
+            LogicalName = "account",
+            EntityFilters = EntityFilters.Entity | EntityFilters.Attributes,
+            RetrieveAsIfPublished = false
+        }) as RetrieveEntityResponse;
+        var metadata = response?.EntityMetadata;
+        if (metadata is null || metadata.LogicalName != "account" || metadata.PrimaryIdAttribute != "accountid" ||
+            !HasAttribute<StringAttributeMetadata>(metadata, "new_product") ||
+            !HasAttribute<PicklistAttributeMetadata>(metadata, "new_istenant") ||
+            !HasAttribute<PicklistAttributeMetadata>(metadata, "new_istesttenant") ||
+            !HasAttribute<PicklistAttributeMetadata>(metadata, "new_lifecyclestatus") ||
+            !HasAttribute<StateAttributeMetadata>(metadata, "statecode"))
+            throw new BillingPersistenceContractException("The published billing-tenant read contract is incomplete.");
+    }
+
+    /// <summary>每個固定租戶查詢欄位都必須恰有一個指定 SDK metadata 型別，拒絕重複或同名錯型欄位。</summary>
+    private static bool HasAttribute<TMetadata>(EntityMetadata metadata, string logicalName)
+        where TMetadata : AttributeMetadata => metadata.Attributes?.OfType<TMetadata>()
+            .Count(attribute => attribute.LogicalName == logicalName) == 1;
 
     /// <summary>由 Host 固定的供應商與商店識別建立本人帳務查詢範圍，拒絕只靠 tenant ID 自行選商店。</summary>
     internal BillingTenantScope CreateScope(Guid tenantId)

@@ -2,7 +2,7 @@
  * 檔案整體說明
  * 目的與定位：驗證 G4-1 Dataverse 候選交易在權威欄位及 F4／F5 耐久契約不足時 fail closed。
  * 主要流程：以固定 goodshepherd20 組織、合成 account 與嚴格 SDK 替身執行實際 adapter，
- * 故障注入缺少付款事件 outbox 或 F4 工作儲存，並確認帳期候選不會部分提交；另核對本人帳單、虛擬帳號、
+ * 故障注入 Published account 租戶欄位缺失／錯型、付款事件 outbox 或 F4 工作儲存，並確認帳期候選不會部分提交；另核對本人帳單、虛擬帳號、
  * F8 Tenant Read 聯絡人投影及其 Published metadata／Active key gate，並驗證 F5 收件人介面的權限、資料隔離和 fail-closed 邊界。
  * 使用邊界與不變條件：測試只使用候選 schema 欄位與合成主鍵，不連線 D365、LINE、銀行或 SQL。
  * 這些測試驗證離線 adapter 的交易界線，不代表 G4-1 欄鍵已發布或可在 LiveGS2 使用。
@@ -46,6 +46,40 @@ public sealed class D365BillingAuthorityTests
     }
 
     /// <summary>
+    /// 租戶 account 的 Published metadata 缺失或型別漂移時，必須在讀取業務列前拒絕。
+    /// 故障注入缺少實體、租戶旗標錯型或生命週期狀態錯型；決定性斷言是固定契約錯誤、零 account Retrieve 並釋放 lease。
+    /// 本案例只使用合成 SDK 與短效 lease，不連線測試組織或建立資料。
+    /// </summary>
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("tenant-flag-type")]
+    [InlineData("lifecycle-type")]
+    public async Task ExecuteAsync_InvalidPublishedTenantShape_RejectsBeforeTenantRow(string fault)
+    {
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
+            .Returns<OrganizationRequest>(request => request is WhoAmIRequest ? Identity() :
+                request is RetrieveEntityRequest metadataRequest && metadataRequest.LogicalName == "account"
+                    ? TenantMetadata(fault) : throw new InvalidOperationException("Unexpected SDK request."));
+        sdk.Setup(service => service.Retrieve("account", Church, It.IsAny<ColumnSet>()))
+            .Throws(new InvalidOperationException("Tenant business row must not be read before metadata validation."));
+        var lease = new Mock<IClientLease>(MockBehavior.Strict);
+        lease.SetupGet(value => value.Service).Returns(sdk.Object);
+        lease.Setup(value => value.MarkFaulted());
+        lease.Setup(value => value.Dispose());
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        manager.Setup(value => value.Acquire(It.IsAny<CancellationToken>())).Returns(lease.Object);
+        var authority = CreateAuthority(manager.Object, Organization);
+
+        await Assert.ThrowsAsync<BillingPersistenceContractException>(() =>
+            authority.ExecuteAsync(Scope(), _ => true, CancellationToken.None));
+
+        sdk.Verify(value => value.Retrieve("account", Church, It.IsAny<ColumnSet>()), Times.Never);
+        lease.Verify(value => value.MarkFaulted(), Times.Once);
+        lease.Verify(value => value.Dispose(), Times.Once);
+    }
+
+    /// <summary>
     /// 帳期列先進入交易候選後，缺少已發布付款事件 outbox 必須令整次 callback 中止；
     /// 決定性斷言是沒有送出 ExecuteTransactionRequest，且 lease 已 fault 並歸還。
     /// </summary>
@@ -55,7 +89,8 @@ public sealed class D365BillingAuthorityTests
         var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
         sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
             .Returns<OrganizationRequest>(request => request is WhoAmIRequest ? Identity() :
-                throw new InvalidOperationException("Unexpected SDK request."));
+                request is RetrieveEntityRequest metadataRequest && metadataRequest.LogicalName == "account"
+                    ? TenantMetadata() : throw new InvalidOperationException("Unexpected SDK request."));
         sdk.Setup(service => service.Retrieve("account", Church, It.IsAny<ColumnSet>()))
             .Returns(TestAccount());
         var lease = new Mock<IClientLease>(MockBehavior.Strict);
@@ -85,7 +120,8 @@ public sealed class D365BillingAuthorityTests
         var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
         sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
             .Returns<OrganizationRequest>(request => request is WhoAmIRequest ? Identity() :
-                throw new InvalidOperationException("Unexpected SDK request."));
+                request is RetrieveEntityRequest metadataRequest && metadataRequest.LogicalName == "account"
+                    ? TenantMetadata() : throw new InvalidOperationException("Unexpected SDK request."));
         sdk.Setup(service => service.Retrieve("account", Church, It.IsAny<ColumnSet>()))
             .Returns(TestAccount());
         var lease = new Mock<IClientLease>(MockBehavior.Strict);
@@ -116,7 +152,8 @@ public sealed class D365BillingAuthorityTests
         var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
         sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
             .Returns<OrganizationRequest>(request => request is WhoAmIRequest ? Identity() :
-                throw new InvalidOperationException("Unexpected SDK request."));
+                request is RetrieveEntityRequest metadataRequest && metadataRequest.LogicalName == "account"
+                    ? TenantMetadata() : throw new InvalidOperationException("Unexpected SDK request."));
         sdk.Setup(service => service.Retrieve("account", Church, It.IsAny<ColumnSet>()))
             .Returns(TestAccount());
         var lease = new Mock<IClientLease>(MockBehavior.Strict);
@@ -488,6 +525,29 @@ public sealed class D365BillingAuthorityTests
         ["statecode"] = new OptionSetValue(0)
     };
 
+    /// <summary>建立只含 billing scope 所讀 account 欄位的合成 Published metadata，可注入缺表與錯型。</summary>
+    private static RetrieveEntityResponse TenantMetadata(string? fault = null)
+    {
+        if (fault == "missing")
+            return new RetrieveEntityResponse();
+
+        var metadata = new EntityMetadata { LogicalName = "account" };
+        SetMetadata(metadata, nameof(EntityMetadata.PrimaryIdAttribute), "accountid");
+        SetMetadata(metadata, nameof(EntityMetadata.Attributes), new AttributeMetadata[]
+        {
+            new StringAttributeMetadata { LogicalName = "new_product" },
+            fault == "tenant-flag-type"
+                ? new StringAttributeMetadata { LogicalName = "new_istenant" }
+                : new PicklistAttributeMetadata { LogicalName = "new_istenant" },
+            new PicklistAttributeMetadata { LogicalName = "new_istesttenant" },
+            fault == "lifecycle-type"
+                ? new IntegerAttributeMetadata { LogicalName = "new_lifecyclestatus" }
+                : new PicklistAttributeMetadata { LogicalName = "new_lifecyclestatus" },
+            new StateAttributeMetadata { LogicalName = "statecode" }
+        });
+        return new RetrieveEntityResponse { Results = { ["EntityMetadata"] = metadata } };
+    }
+
     /// <summary>建立一筆合成帳務聯絡人列，其 Lookup 與排序值只由測試案例持有。</summary>
     private static Entity BillingContactRow(Guid contactId, Guid tenantId, int rank = 1) =>
         new("new_billingcontact", Guid.NewGuid())
@@ -541,6 +601,8 @@ public sealed class D365BillingAuthorityTests
             {
                 if (request is WhoAmIRequest)
                     return Identity();
+                if (request is RetrieveEntityRequest accountRequest && accountRequest.LogicalName == "account")
+                    return TenantMetadata();
                 if (request is RetrieveEntityRequest retrieve && retrieve.LogicalName == "new_billingcontact")
                 {
                     Assert.Equal(EntityFilters.Entity | EntityFilters.Attributes, retrieve.EntityFilters);
