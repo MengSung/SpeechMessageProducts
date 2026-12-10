@@ -13,6 +13,7 @@ Prayer 候選使用 CR-B-014 暫定 Submission OperationId 唯一列及 Contact 
 */
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using System.Globalization;
 using SpeechMessageProducts.GoodShepherd.Core.CheckIn;
 using SpeechMessageProducts.GoodShepherd.Core.Rules;
 
@@ -24,9 +25,11 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Daily;
 /// <param name="Origin">Webhook 或 F6 LIFF 原操作來源。</param>
 /// <param name="Body">有界代禱正文，只在本次交易請求生命週期內使用。</param>
 /// <param name="SubmittedAtUtc">單一伺服器 UTC 時鐘快照。</param>
-/// <param name="Generation">Window 業務世代，與 Dataverse RowVersion 分開單調遞增。</param>
+/// <param name="Generation">本次 Window 正 Int64 業務世代；初建必為 1，更新必為前一世代加一，wire value 為 String(19) 零補位十進位字串。</param>
+/// <param name="PreviousGeneration">既有 Window 的正業務世代；null 僅代表唯一首筆建立，更新時不得超過 Int64 上限。</param>
 internal sealed record D365PrayerTransactionValue(AttendanceScope Scope, Guid ContactId,
-    PrayerSubmissionOrigin Origin, string Body, DateTimeOffset SubmittedAtUtc, long Generation);
+    PrayerSubmissionOrigin Origin, string Body, DateTimeOffset SubmittedAtUtc, long Generation,
+    long? PreviousGeneration = null);
 
 /// <summary>具型別標記的代登 fencing 候選；標記及 CAS 外形不證明資料來源或授權有效。</summary>
 internal sealed record D365ProxyAuthorityFence(D365ProxyFenceKind Kind, UpdateRequest Request);
@@ -166,9 +169,19 @@ internal static class D365G2WriterTransactionCandidates
             value.Scope.ChurchId == Guid.Empty ||
             value.ContactId == Guid.Empty || value.Origin is null || value.Body is not { Length: > 0 and <= 2000 } body ||
             string.IsNullOrWhiteSpace(body) || body.Any(char.IsControl) || value.Generation <= 0 ||
-            value.SubmittedAtUtc == default || value.SubmittedAtUtc.Offset != TimeSpan.Zero)
+            value.SubmittedAtUtc == default || value.SubmittedAtUtc.Offset != TimeSpan.Zero ||
+            !IsNextGeneration(value.PreviousGeneration, value.Generation))
             throw InvalidCandidate();
         value.Origin.Validate(value.Scope.OrganizationId);
+    }
+
+    /// <summary>初次 Window 固定從 1 開始；每次成功 CAS 只允許遞增一且拒絕溢位。</summary>
+    private static bool IsNextGeneration(long? previousGeneration, long generation)
+    {
+        if (previousGeneration is null)
+            return generation == 1;
+        return previousGeneration > 0 && previousGeneration < long.MaxValue &&
+            generation == previousGeneration.Value + 1;
     }
 
     /// <summary>要求原始主體與 Channel 都提供 CAS 外形候選；不證明列身分、欄位內容或讀取時間。</summary>
@@ -248,12 +261,16 @@ internal static class D365G2WriterTransactionCandidates
             _ => null
         };
         if (row is null ||
+            (mutation is CreateRequest) != (value.PreviousGeneration is null) ||
             mutation is CreateRequest && row.Id != Guid.Empty ||
             row.GetAttributeValue<string>("new_name") != $"Gs2PrayerWindow:{value.Scope.ChurchId:N}:{value.ContactId:N}" ||
             row.GetAttributeValue<EntityReference>("new_tenantid") is not { LogicalName: "account", Id: var tenant } ||
             tenant != value.Scope.ChurchId ||
             row.GetAttributeValue<EntityReference>("new_contactid") is not { LogicalName: "contact", Id: var contact } ||
-            contact != value.ContactId || row.GetAttributeValue<long?>("new_generation") != value.Generation ||
+            contact != value.ContactId ||
+            !row.Attributes.TryGetValue("new_generation", out var generationValue) ||
+            generationValue is not string generation ||
+            generation != value.Generation.ToString("D19", CultureInfo.InvariantCulture) ||
             row.GetAttributeValue<string>("new_body") != value.Body ||
             row.GetAttributeValue<DateTime?>("new_submittedon") != value.SubmittedAtUtc.UtcDateTime)
             throw InvalidCandidate();

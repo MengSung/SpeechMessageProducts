@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "G1-7：使用 2026-12-10 13:54 新鮮 metadata 精確缺項回執，續做不依賴 CR-B-009/010 發布與用途交易 owner 的離線驗收；提交本次 F4 timeout 對帳測試後，依序處理 G1-6、G2-1 及後續包。",
+  "nextAction": "G2-1：完成 String(19) Prayer Window 世代候選修正並提交；接續 G2-3 Care 交易／F4 候選與 AddLaneB 組合缺口，Published schema 不符時維持 fail closed 並記錄外部前置。",
   "createdAt": "2026-12-10T09:53:00Z",
   "branch": "gs2/lane-b"
 }

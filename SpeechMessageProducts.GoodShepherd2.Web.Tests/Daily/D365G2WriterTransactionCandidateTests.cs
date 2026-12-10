@@ -34,7 +34,7 @@ public sealed class D365G2WriterTransactionCandidateTests
             PrayerFence(D365PrayerFenceKind.CurrentChannelBinding, "new_linechannel"),
             PrayerFence(D365PrayerFenceKind.CurrentSubjectBinding, "contact")
         };
-        var window = PrayerWindowCreate(value);
+        var window = PrayerWindowMutation(value);
         var receipt = PrayerSubmissionCreate(value);
 
         var transaction = D365G2WriterTransactionCandidates.BuildPrayer(value, fences, receipt, window);
@@ -46,6 +46,7 @@ public sealed class D365G2WriterTransactionCandidateTests
         Assert.Same(window, transaction.Requests[2]);
         Assert.Same(receipt, transaction.Requests[3]);
         Assert.Equal(Operation.ToString("D"), receipt.Target.GetAttributeValue<string>("new_operationid"));
+        Assert.Equal("0000000000000000001", RequestTarget(window).GetAttributeValue<string>("new_generation"));
     }
 
     /// <summary>Prayer 缺 fencing、CAS 或 scope 一致性時拒絕整筆候選且不輸出正文。</summary>
@@ -53,6 +54,8 @@ public sealed class D365G2WriterTransactionCandidateTests
     [InlineData("missing-fence")]
     [InlineData("unconditional-fence")]
     [InlineData("wrong-window-contact")]
+    [InlineData("wrong-generation-format")]
+    [InlineData("wrong-generation-type")]
     [InlineData("wrong-submission-operation")]
     public void PrayerCandidate_IncompleteOrConflictingInputFailsClosed(string fault)
     {
@@ -62,7 +65,7 @@ public sealed class D365G2WriterTransactionCandidateTests
             PrayerFence(D365PrayerFenceKind.CurrentChannelBinding, "new_linechannel"),
             PrayerFence(D365PrayerFenceKind.CurrentSubjectBinding, "contact")
         };
-        var window = PrayerWindowCreate(value);
+        var window = PrayerWindowMutation(value);
         var receipt = PrayerSubmissionCreate(value);
         switch (fault)
         {
@@ -74,7 +77,13 @@ public sealed class D365G2WriterTransactionCandidateTests
                     ConcurrencyBehavior.AlwaysOverwrite);
                 break;
             case "wrong-window-contact":
-                window.Target["new_contactid"] = new EntityReference("contact", Guid.NewGuid());
+                RequestTarget(window)["new_contactid"] = new EntityReference("contact", Guid.NewGuid());
+                break;
+            case "wrong-generation-format":
+                RequestTarget(window)["new_generation"] = "1";
+                break;
+            case "wrong-generation-type":
+                RequestTarget(window)["new_generation"] = value.Generation;
                 break;
             case "wrong-submission-operation":
                 receipt.Target["new_operationid"] = Guid.NewGuid().ToString("D");
@@ -85,6 +94,53 @@ public sealed class D365G2WriterTransactionCandidateTests
             D365G2WriterTransactionCandidates.BuildPrayer(value, fences, receipt, window));
 
         Assert.DoesNotContain(value.Body, error.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>正 Int64 世代一律使用十九位 invariant decimal wire value，與 RowVersion 分開。</summary>
+    [Theory]
+    [InlineData(1L, null, "0000000000000000001")]
+    [InlineData(42L, 41L, "0000000000000000042")]
+    [InlineData(long.MaxValue, 9223372036854775806L, "9223372036854775807")]
+    public void PrayerWindowGeneration_UsesCanonicalPositiveInt64String(long generation, long? previousGeneration, string expected)
+    {
+        var value = PrayerValue(generation, previousGeneration);
+        var fences = new[]
+        {
+            PrayerFence(D365PrayerFenceKind.CurrentChannelBinding, "new_linechannel"),
+            PrayerFence(D365PrayerFenceKind.CurrentSubjectBinding, "contact")
+        };
+        var window = PrayerWindowMutation(value);
+
+        var transaction = D365G2WriterTransactionCandidates.BuildPrayer(value, fences,
+            PrayerSubmissionCreate(value), window);
+
+        Assert.Equal(expected, RequestTarget(window).GetAttributeValue<string>("new_generation"));
+        Assert.Equal(19, RequestTarget(window).GetAttributeValue<string>("new_generation")!.Length);
+        Assert.IsType<UpdateRequest>(transaction.Requests[0]);
+        Assert.Equal("7", ((UpdateRequest)transaction.Requests[0]).Target.RowVersion);
+        Assert.Equal(previousGeneration is null, window is CreateRequest);
+    }
+
+    /// <summary>世代初值、CAS 遞增、跳號、非正值與 Int64 溢位均採 fail closed。</summary>
+    [Theory]
+    [InlineData(0L, null)]
+    [InlineData(2L, null)]
+    [InlineData(42L, 40L)]
+    [InlineData(1L, 1L)]
+    [InlineData(0L, 1L)]
+    [InlineData(long.MinValue, null)]
+    [InlineData(long.MaxValue, long.MaxValue)]
+    public void PrayerWindowGeneration_RejectsInvalidInitialOrCasIncrement(long generation, long? previousGeneration)
+    {
+        var value = PrayerValue(generation, previousGeneration);
+        var fences = new[]
+        {
+            PrayerFence(D365PrayerFenceKind.CurrentChannelBinding, "new_linechannel"),
+            PrayerFence(D365PrayerFenceKind.CurrentSubjectBinding, "contact")
+        };
+
+        Assert.Throws<InvalidOperationException>(() => D365G2WriterTransactionCandidates.BuildPrayer(value, fences,
+            PrayerSubmissionCreate(value), PrayerWindowMutation(value)));
     }
 
     /// <summary>代登把五類 F6／Channel、角色、F8、目標及小組 RowVersion fence 與週列及稽核同交易。</summary>
@@ -143,11 +199,11 @@ public sealed class D365G2WriterTransactionCandidateTests
     }
 
     /// <summary>使用每案獨立來源純值；不接觸 request、租約或站台設定。</summary>
-    private static D365PrayerTransactionValue PrayerValue()
+    private static D365PrayerTransactionValue PrayerValue(long generation = 1, long? previousGeneration = null)
     {
         var origin = PrayerSubmissionOrigin.FromLiff("1234", Operation);
         return new D365PrayerTransactionValue(new AttendanceScope(Organization, Church), Contact, origin,
-            "請為家人代禱", new DateTimeOffset(2026, 12, 11, 1, 0, 0, TimeSpan.Zero), 1);
+            "請為家人代禱", new DateTimeOffset(2026, 12, 11, 1, 0, 0, TimeSpan.Zero), generation, previousGeneration);
     }
 
     /// <summary>建立有唯一資料列與 RowVersion 的合成授權更新。</summary>
@@ -166,20 +222,32 @@ public sealed class D365G2WriterTransactionCandidateTests
         return new UpdateRequest { Target = row, ConcurrencyBehavior = concurrency };
     }
 
-    /// <summary>以固定 provisional 欄位組成 Window 初建候選。</summary>
-    private static CreateRequest PrayerWindowCreate(D365PrayerTransactionValue value) =>
-        new()
+    /// <summary>依 null 初始世代或帶版次更新建立 Window Create／CAS 合成候選。</summary>
+    private static OrganizationRequest PrayerWindowMutation(D365PrayerTransactionValue value)
+    {
+        var row = new Entity("new_gs2prayerwindow",
+            value.PreviousGeneration is null ? Guid.Empty : Guid.Parse("44444444-4444-4444-4444-444444444444"))
         {
-            Target = new Entity("new_gs2prayerwindow")
-            {
+            RowVersion = value.PreviousGeneration is null ? string.Empty : "7",
                 ["new_name"] = $"Gs2PrayerWindow:{Church:N}:{Contact:N}",
                 ["new_tenantid"] = new EntityReference("account", Church),
                 ["new_contactid"] = new EntityReference("contact", Contact),
-                ["new_generation"] = value.Generation,
+                ["new_generation"] = value.Generation.ToString("D19", System.Globalization.CultureInfo.InvariantCulture),
                 ["new_body"] = value.Body,
                 ["new_submittedon"] = value.SubmittedAtUtc.UtcDateTime
-            }
         };
+        return value.PreviousGeneration is null
+            ? new CreateRequest { Target = row }
+            : new UpdateRequest { Target = row, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches };
+    }
+
+    /// <summary>統一取得合成 Window Create 或 CAS Update 的目標列，其他 request 型別立即拒絕。</summary>
+    private static Entity RequestTarget(OrganizationRequest request) => request switch
+    {
+        CreateRequest create => create.Target,
+        UpdateRequest update => update.Target,
+        _ => throw new InvalidOperationException("Unexpected synthetic Window request.")
+    };
 
     /// <summary>以固定 provisional 欄位組成 OperationId 唯一提交收據。</summary>
     private static CreateRequest PrayerSubmissionCreate(D365PrayerTransactionValue value) =>
