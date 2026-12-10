@@ -145,6 +145,7 @@ internal static class SchemaDeploymentCli
                 F12ReservationSchema.Option => F12ReservationSchema.Definition(),
                 G2ProductPhase.Option => SchemaFiles.LoadG2ProductPhase(root),
                 G3ProductPhase.Option or G3ProductPhase.ReadOnlyOption => SchemaFiles.LoadG3ProductPhase(root),
+                G3VenueBookingChangeOrder.Scope => SchemaFiles.LoadCrA011VenueBooking(root),
                 G4ProductPhase.PlatformScope => SchemaFiles.LoadG4PlatformPhase(root, target.Name),
                 G4ProductPhase.LifecycleScope => SchemaFiles.LoadG4LifecyclePhase(root, target.Name),
                 G4ProductPhase.LifecyclePersistenceScope => SchemaFiles.LoadG4LifecyclePersistencePhase(root, target.Name),
@@ -171,6 +172,22 @@ internal static class SchemaDeploymentCli
                 var fixture = Path.Combine(Path.GetDirectoryName(schemaPath!)!, "p1-12-acceptance.fixture.json");
                 EnsureNoLinks(fixture);
                 acceptanceText = SchemaFiles.ReadAcceptanceText(fixture);
+            }
+            var environmentLockDirectory = Path.Combine(
+                Path.GetDirectoryName(DeploymentCli.GetSharedOrganizationLockDirectory())!, "locks");
+            var environmentRemaining = TimeSpan.Zero;
+            var environmentLock = command == "apply" && phase == G3VenueBookingChangeOrder.Scope
+                ? G3SamplingSdk.BorrowEnvironmentLock(environmentLockDirectory, DateTimeOffset.UtcNow,
+                    out environmentRemaining, purpose: "CrA011VenueBooking")
+                : null;
+            using var environmentLockOwner = environmentLock;
+            using var environmentDeadline = environmentLock is null
+                ? null
+                : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            if (environmentDeadline is not null)
+            {
+                environmentDeadline.CancelAfter(environmentRemaining);
+                cancellationToken = environmentDeadline.Token;
             }
             using var writeLock = command is "apply" or "smoke" or "complete-created-audit"
                 ? OrganizationWriteLock.Acquire(
@@ -722,7 +739,7 @@ internal static class SchemaDeploymentCli
                 F12ReservationSchema.Option or
                 G2KeyColumnPhase.Option or G2ProductPhase.Option or G3ProductPhase.Option or G3ProductPhase.ReadOnlyOption or
                 G4ProductPhase.PlatformScope or G4ProductPhase.PlatformFirstOption or G4ProductPhase.LifecycleScope or G5ProductPhase.ReadOnlyOption or G5ProductPhase.FirstOption or G5SurveyRecovery.Option or
-                G4ProductPhase.LifecyclePersistenceScope or
+                G4ProductPhase.LifecyclePersistenceScope or G3VenueBookingChangeOrder.Scope or
                 G3SamplingPhase or G3SamplingRecovery.Phase or G3CalendarSamplingExecution.Phase or G3CalendarContinuationPhase) phase = value;
             else return false;
         }
@@ -750,6 +767,9 @@ internal static class SchemaDeploymentCli
                  command == "apply" && approvedHash is { Length: 64 } && approvedHash.All(char.IsAsciiHexDigitUpper));
         if (approvedHash is not null) return false;
         if (phase == G4ProductPhase.LifecyclePersistenceScope)
+            return expectedOrganization == "goodshepherd20" && schema is null && before is null &&
+                (command is "plan" or "verify" && plan is null || command == "apply" && plan is not null);
+        if (phase == G3VenueBookingChangeOrder.Scope)
             return expectedOrganization == "goodshepherd20" && schema is null && before is null &&
                 (command is "plan" or "verify" && plan is null || command == "apply" && plan is not null);
         // 父 Action 和保護路徑就緒前，F12 結構入口僅供固定複本的當次唯讀診斷。

@@ -6,7 +6,7 @@
  * ActivePhase=4時只納入永豐設定，Phase5只新增教會進階設定及課程按鈕欄位。
  * 故障矩陣：逐一改變型別、長度、日期、安全、owner、entity/field audit、concurrency、key與managed solution，任何衝突都停止而非產生修改。
  * 決定性斷言：pending key不能當Active，failed key不能重建掩蓋；plan hash、正式orgID或版本漂移必須在apply之前拒絕。
- * 依賴與生命週期：正式schema每案重新讀，CompleteSnapshot產生本案獨占合成metadata ID／集合，owner依宣告的OwnershipType投影、未宣告時沿用部署器預設OrganizationOwned；固定UTC時刻，不修改全域Culture或建立背景資源。
+ * 依賴與生命週期：正式schema每案重新讀，CompleteSnapshot產生本案獨占合成metadata ID／集合，owner依宣告的OwnershipType投影、未宣告時沿用部署器預設OrganizationOwned；欄位明列 RequiresAudit 時投影為欄位稽核啟用，未宣告的伺服器稽核仍保持未知；固定UTC時刻，不修改全域Culture或建立背景資源。
  * 維護要求：保留各約束獨立失敗案例，必要時加真正SDK往返佐證；這裡的純模型成功不能替代SDK建立、實機索引或備份驗證。
  */
 using System;
@@ -292,7 +292,7 @@ public sealed class SchemaPlannerTests
         return definition with { ActivePhase = phase, Entities = entities };
     }
 
-    /// <summary>建立本案獨佔的合成metadata；owner忠實反映schema宣告，未宣告時沿用部署器預設OrganizationOwned，不代表SDK實機建立成功。</summary>
+    /// <summary>建立本案獨佔的合成metadata；owner忠實反映schema宣告，未宣告時沿用部署器預設OrganizationOwned，明列欄位稽核才投影為啟用，否則保留entity稽核未知，不代表SDK實機建立成功。</summary>
     internal static SchemaSnapshot CompleteSnapshot(SchemaDefinition definition)
     {
         var entities = definition.Entities.Select(entity => new SchemaEntityState(Guid.NewGuid(), entity.LogicalName,
@@ -301,7 +301,8 @@ public sealed class SchemaPlannerTests
             entity.Fields.Where(field => field.Phase == 1).Select(field => new SchemaFieldState(Guid.NewGuid(), field.LogicalName,
                 field.Type, field.MaxLength == 0 ? null : field.MaxLength, field.Required ? "ApplicationRequired" : "None", field.Secured,
                 field.Target.Length == 0 ? Array.Empty<string>() : new[] { field.Target }, field.Behavior, field.Format,
-                field.Options.Select(option => option.Value).ToArray(), false, entity.Audit)).ToArray(),
+                field.Options.Select(option => option.Value).ToArray(), false,
+                entity.Audit == true || field.RequiresAudit ? true : entity.Audit)).ToArray(),
             entity.Keys.Select(key => new SchemaKeyState(Guid.NewGuid(), key.LogicalName, key.Attributes.ToArray(), "Active")).ToArray())).ToArray();
         var publisher = new SchemaPublisherState(Guid.NewGuid(), "SpeechMessagePublisher", "new");
         var solution = new SchemaSolutionState(Guid.NewGuid(), "SpeechMessageCore", false, publisher.Id);

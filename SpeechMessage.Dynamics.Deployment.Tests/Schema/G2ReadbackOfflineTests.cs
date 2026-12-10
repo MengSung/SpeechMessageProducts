@@ -2,7 +2,7 @@
  * 檔案整體說明
  * 目的與定位：在沒有實機連線時驗證 G2-0 驗收程式的差分判定與自清理交易形狀。
  * 主要情境：以獨立純值組成同組織的前後快照，注入鍵狀態、選項、既有欄位及額外實體差異；
- * 十組交易逐筆核對目標鍵的對照值、依賴列、清理順序、錯誤位置及請求上限，包含 CR-B-012 CareLog 原操作鍵。
+ * 十一組交易逐筆核對目標鍵的對照值、依賴列、清理順序、錯誤位置及請求上限，包含 G2-2 快照教會／週鍵與 CR-B-012 CareLog 原操作鍵。
  * 使用邊界與維護：來源為版控清單與合成資料，測試沒有 SDK 租約、測試組織、業務資料或檔案輸出。
  * 每個案例的候選與資料只存活於目前測試，不把合成交易的成功當成已發布索引拒絕證據。
  */
@@ -24,11 +24,11 @@ public sealed class G2ReadbackOfflineTests
 {
     /// <summary>每組唯一鍵都必須有不同值對照、各自的正式主鍵，以及反序精確刪除。</summary>
     [Fact]
-    public void TenKeyFixturesPreserveControlsAndReverseOwnedCleanup()
+    public void ElevenKeyFixturesPreserveControlsAndReverseOwnedCleanup()
     {
         var definition = SchemaFiles.LoadG2ProductPhase(DeploymentCli.FindRepositoryRoot());
         var keys = definition.Entities.SelectMany(entity => entity.Keys.Select(key => (entity.LogicalName, Key: key))).ToArray();
-        Assert.Equal(10, keys.Length);
+        Assert.Equal(11, keys.Length);
         foreach (var (entity, key) in keys)
         {
             var varying = entity switch
@@ -36,6 +36,7 @@ public sealed class G2ReadbackOfflineTests
                 "new_caretask" => "new_triggerweek",
                 "new_greetinglog" => "new_year",
                 "new_carelog" => "new_operationid",
+                "new_gs2weeklysnapshot" => "new_weekkey",
                 _ => Assert.Single(key.Attributes)
             };
             var (rows, transaction, failureIndex) =

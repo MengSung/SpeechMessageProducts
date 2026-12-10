@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：補全 FS 八個計畫新欄、account.new_ak_tenant、G2 鍵欄及指定既有表新元件、
-CR-A-008 試用欄、CX-026 欄鍵與 G3 已有參照支持的元件預設，
+CR-A-008 試用欄、CX-026 欄鍵、CR-A-011 固定 G3 擴充欄與 G3 已有參照支持的元件預設，
 由 UiMetadataPublicationGuard 在確認 baseline 不含正式 root、並綁定本輪 SDK 回應 ID 後呼叫。
 主要功能與流程：完整保留寫前純值候選，僅對明列欄位、鍵與固定成員產生預期；管理屬性、
 空說明、實體名、文字欄儲存長度及選項標籤均由候選與固定型別規則推導，不列舉 actual。
@@ -10,7 +10,7 @@ CR-A-008 試用欄、CX-026 欄鍵與 G3 已有參照支持的元件預設，
 同文案的正式標籤同 ID；job 僅可在本鍵 root 下為 asyncoperation 的空 Name／RowVersion／
 KeyAttributes 參照。job ID 通常為非空正式工作身份；僅 Active(2) 可回空 GUID 的固定
 空參照占位，表示沒有另一筆 job，不是正式 metadata 或資料列身份的空 ID 豁免。
-G3 目前採認 UserLocal／DateAndTime、DateOnly／DateOnly、一般文字、多行文字、整數、受限局部選項、Account／Contact 查閱與 Active 空 job 鍵的參照形狀。
+G3 目前採認 UserLocal／DateAndTime、DateOnly／DateOnly、一般文字、多行文字、整數、CR-A-011 限定 Boolean／BigInt／UniqueIdentifier、受限局部選項、Account／Contact 查閱與 Active 空 job 鍵的參照形狀。
 DateOnly 使用封存雙來源驗證既有補值，行為、格式與 OData 能力仍完整比對。
 七值選項僅採認訂場狀態、服事時段狀態與請假狀態的正式表欄配對，沿用寫前選項值與標籤。
 職分類別用已驗行事曆收據中的單一八值預設組合，職分原清單的值與標籤仍為功能值來源。
@@ -118,7 +118,8 @@ internal static class NewPlannedComponentServerDefaults
         }
         else
         {
-            completion.Attribute(kind, addition.Entity, name, addition.HasNewTableWireReference, addition.UsesSequentialColumnNumbers || G2KeyColumnPhase.Columns.Any(column =>
+            completion.Attribute(kind, addition.Entity, name, addition.HasNewTableWireReference, addition.IsCrA011WireReference,
+                addition.UsesSequentialColumnNumbers || G2KeyColumnPhase.Columns.Any(column =>
                 column.Entity == addition.Entity && column.Field == name) ? addition.PriorColumnMaximum : null, eightChoice);
         }
         var completed = completion.Finish();
@@ -155,6 +156,9 @@ internal static class NewPlannedComponentServerDefaults
     private static bool Allowed(Addition addition, string name)
     {
         if (addition.AttributeName is not null || addition.IsNewPlannedRelationship) return false;
+        if (addition.IsCrA011WireReference)
+            return !addition.IsKey && addition.Collection == "Attributes" &&
+                G3VenueBookingChangeOrder.IsAllowedFieldName(addition.Entity, name);
         if (addition.IsBindingInvite)
             return addition.IsKey
                 ? addition.Entity == "contact" && addition.Collection == "Keys" && name == "new_ak_gs2linebinding"
@@ -182,6 +186,8 @@ internal static class NewPlannedComponentServerDefaults
     private static Type ComponentType(Addition addition, string name)
     {
         if (addition.IsKey) return typeof(EntityKeyMetadata);
+        if (addition.IsCrA011WireReference)
+            return G3VenueBookingChangeOrder.AttributeMetadataType(addition.Entity, name);
         if (addition.IsTrialStage) return typeof(PicklistAttributeMetadata);
         if (addition.IsBindingInvite) return name == "new_channelid" ? typeof(LookupAttributeMetadata) : typeof(StringAttributeMetadata);
         if (!addition.IsG2ExistingComponent && !addition.HasNewTableWireReference)
@@ -343,7 +349,7 @@ internal static class NewPlannedComponentServerDefaults
         /// SDK 讀回證實序號為寫前最大值加一；CX-026 依原計畫順序逐欄加一並保留一個名稱衍生欄。
         /// FS 沿用原有序號門檻，各批完整保留其他功能值的精確比較。
         /// </summary>
-        internal void Attribute(Type kind, string entity, string name, bool g3, int? priorColumnMaximum,
+        internal void Attribute(Type kind, string entity, string name, bool g3, bool crA011, int? priorColumnMaximum,
             G3EightChoiceColumnObservation.ServerTuple? eightChoice)
         {
             foreach (var path in new[] { ".CanBeSecuredForCreate", ".CanBeSecuredForRead", ".CanBeSecuredForUpdate",
@@ -370,7 +376,10 @@ internal static class NewPlannedComponentServerDefaults
                 kind == typeof(StringAttributeMetadata) ? AttributeTypeCode.String :
                 kind == typeof(MemoAttributeMetadata) ? AttributeTypeCode.Memo :
                 kind == typeof(DateTimeAttributeMetadata) ? AttributeTypeCode.DateTime :
-                kind == typeof(IntegerAttributeMetadata) ? AttributeTypeCode.Integer : AttributeTypeCode.Lookup;
+                kind == typeof(IntegerAttributeMetadata) ? AttributeTypeCode.Integer :
+                kind == typeof(BigIntAttributeMetadata) ? AttributeTypeCode.BigInt :
+                kind == typeof(UniqueIdentifierAttributeMetadata) ? AttributeTypeCode.Uniqueidentifier :
+                kind == typeof(BooleanAttributeMetadata) ? AttributeTypeCode.Boolean : AttributeTypeCode.Lookup;
             if (ScalarValue(candidate, ".AttributeType") != Enum(code)) throw Invalid();
             if (kind == typeof(LookupAttributeMetadata))
             {
@@ -388,6 +397,17 @@ internal static class NewPlannedComponentServerDefaults
             Fixed(".FormulaDefinition", Text(""));
             Fixed(".SourceType", new(typeof(int).FullName!, 0));
             Fixed(".SourceTypeMask", new(typeof(int).FullName!, 0));
+            if (crA011 && kind == typeof(BigIntAttributeMetadata))
+            {
+                var platformBigInt = new BigIntAttributeMetadata();
+                Fixed(".MinValue", new(typeof(long).FullName!, platformBigInt.MinValue));
+                Fixed(".MaxValue", new(typeof(long).FullName!, platformBigInt.MaxValue));
+            }
+            if (crA011 && kind == typeof(BooleanAttributeMetadata))
+            {
+                BooleanOptions(name);
+                return;
+            }
             if (kind == typeof(StringAttributeMetadata))
             {
                 var length = Read<int>(candidate, ".MaxLength", typeof(int).FullName!);
@@ -408,6 +428,19 @@ internal static class NewPlannedComponentServerDefaults
             {
                 Options(entity, name, priorColumnMaximum.HasValue, g3, eightChoice);
             }
+        }
+
+        /// <summary>Boolean 選項只有固定 0／1 與兩個核定標籤，逐一比對正式 true／false option 樹。</summary>
+        private void BooleanOptions(string name)
+        {
+            if (name != "new_needsapproval" ||
+                ScalarValue(candidate, ".OptionSet.TrueOption.Value") != new Scalar(typeof(int).FullName!, 1) ||
+                ScalarValue(candidate, ".OptionSet.FalseOption.Value") != new Scalar(typeof(int).FullName!, 0))
+                throw Invalid();
+            Label(".OptionSet.TrueOption.Label", ".OptionSet.TrueOption.Label");
+            Label(".OptionSet.FalseOption.Label", ".OptionSet.FalseOption.Label");
+            EmptyLabel(".OptionSet.TrueOption.Description");
+            EmptyLabel(".OptionSet.FalseOption.Description");
         }
 
         /// <summary>標籤與值取自固定順號的寫前候選。八項只限已由同輪收據確認的指定職分欄，其餘 G3 與前期沿用原限制。</summary>

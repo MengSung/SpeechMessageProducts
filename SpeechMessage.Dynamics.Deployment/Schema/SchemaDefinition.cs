@@ -3,7 +3,7 @@
  *
  * 目的與定位：本檔定義結構清單的純值資料契約，作為人工維護JSON、嚴格解析器與新增SDK引擎之間的唯一格式。
  * 主要功能：SchemaDefinition宣告格式版本、active phase、solution／publisher與new前綴，並保存分層載入的表單 manifest；SchemaEntity描述既有或新實體；
- * SchemaField描述型別、長度、必填、安全、日期、lookup及其明列Merge、phase與choice；BigInt僅由 CR-A-015 lifecycle-persistence 範圍使用；SchemaKey保留正式索引身份與有序欄位。
+ * SchemaField描述型別、長度、必填、安全、日期、lookup及其明列Merge、phase與choice；BigInt限CR-A-011、CR-A-015及G2-2快照版本；Boolean／UniqueIdentifier只限CR-A-011；G2-2只有快照payload可用精確一百萬字元Memo；SchemaKey保留正式索引身份與有序欄位。
  * SchemaView可使用舊式not-null欄位清單，或以SchemaViewCondition宣告受限且型別檢查的FetchXML條件。
  * C-034 的教會顯示欄使用固定投影旗標，既有檢視省略預設值以保留雜湊。
  * 輸入輸出與依賴：SchemaFiles從JSON建立候選並完整驗證，SchemaPlanner比較server投影，SchemaDeploymentEngine依清單新增。
@@ -12,7 +12,7 @@
  * G2 六欄先行及 G3 產品候選均帶有獨立範圍識別，參與 plan 的結構雜湊。
  * 此處建構record不會驗證授權或進行I/O，呼叫端不能以成功反序列化當成schema合法、組織授權或可安全寫入。
  * 隔離與生命週期：物件僅屬單次命令，不含SDK、連線、token、request或背景工作；集合在命令範圍獨佔，不作全域可變快取。
- * 重要限制：只有phase不高於ActivePhase的欄位參與目前規劃；一般階段最高phase為10，phase 12僅由CR-A-015專用loader限制使用BigInt，不能視為通用型別擴充。
+ * 重要限制：只有phase不高於ActivePhase的欄位參與目前規劃；一般階段最高phase為10，BigInt與大型Memo均由實體及欄位白名單限制，不能視為通用型別擴充。
  * 主要名稱與索引鍵只能引用作用階段內欄位，成功解析不授予實機寫入權。
  * 未指定樂觀並行政策以null表示，不能誤用false要求改server唯讀metadata。
  * 維護驗證：新增欄位須同步嚴格JSON驗證、canonical hash、planner比對與SDK建立；SchemaDefinitionTests獨立對照附錄A，避免自我驗證。
@@ -87,7 +87,7 @@ internal sealed record SchemaField
     public string LogicalName { get; init; } = "";
     /// <summary>基礎語言固定label，不保存任何使用者提供文字。</summary>
     public string DisplayName { get; init; } = "";
-    /// <summary>固定string/memo/integer/choice/lookup/datetime型別，不接受任意SDK型別。</summary>
+    /// <summary>固定型別集合；BigInt、Boolean 與 UniqueIdentifier 僅由各自明列的專用 scope 解讀。</summary>
     public string Type { get; init; } = "";
     /// <summary>文字型別的明確最大長度；非文字必須為零。</summary>
     public int MaxLength { get; init; }

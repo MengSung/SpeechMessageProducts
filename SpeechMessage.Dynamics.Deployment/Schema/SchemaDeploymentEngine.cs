@@ -452,11 +452,12 @@ internal sealed class SchemaDeploymentEngine
         G5SurveyRecovery.Approval? surveyRecovery = null)
     {
         var g3 = definition.PhaseScope == G3ProductPhase.Option;
+        var crA011 = definition.PhaseScope == G3VenueBookingChangeOrder.Scope;
         var g4Lifecycle = definition.PhaseScope == G4ProductPhase.LifecycleScope;
         var g4Platform = definition.PhaseScope == G4ProductPhase.PlatformScope;
         var g5 = definition.PhaseScope == G5ProductPhase.Option;
         var platformScope = g4Platform || g5;
-        var captureNewTables = g3 || platformScope;
+        var captureNewTables = g3 || platformScope || crA011;
         ValidateMergePolicy(definition);
         var before = SchemaMetadata.Read(service, target, cancellationToken);
         if (calendarSample is not null)
@@ -584,7 +585,8 @@ internal sealed class SchemaDeploymentEngine
         var metadataAdditions = new UiMetadataPublicationGuard.SchemaDelta(
             definition.PhaseScope == G2ProductPhase.Option, definition.PhaseScope == G1SecondBatch.TrialStageOption,
             definition.PhaseScope == G1BindingInvitePhase.Option, g3 ? definition : null, calendarSample?.ChoiceReference,
-            g4Definition: g4Platform ? definition : null, g5Definition: g5 ? definition : null);
+            g4Definition: g4Platform ? definition : null, g5Definition: g5 ? definition : null,
+            crA011Definition: crA011 ? definition : null);
         cancellationToken.ThrowIfCancellationRequested();
         if (continuationJournal is not null)
             PersistG3ContinuationAttempt(continuationJournal, plan);
@@ -894,6 +896,11 @@ internal sealed class SchemaDeploymentEngine
             "memo" => new MemoAttributeMetadata { MaxLength = field.MaxLength, Format = StringFormat.TextArea },
             "integer" => new IntegerAttributeMetadata { MinValue = field.Minimum ?? int.MinValue, MaxValue = field.Maximum ?? int.MaxValue, Format = IntegerFormat.None },
             "bigint" => new BigIntAttributeMetadata(),
+            "boolean" => new BooleanAttributeMetadata
+            {
+                OptionSet = BooleanOptions(field, language)
+            },
+            "uniqueidentifier" => new UniqueIdentifierAttributeMetadata(),
             "datetime" when field is { Behavior: "DateOnly", Format: "DateOnly" } =>
                 new DateTimeAttributeMetadata { DateTimeBehavior = DateTimeBehavior.DateOnly, Format = DateTimeFormat.DateOnly },
             "datetime" => new DateTimeAttributeMetadata { DateTimeBehavior = DateTimeBehavior.UserLocal, Format = DateTimeFormat.DateAndTime },
@@ -907,6 +914,16 @@ internal sealed class SchemaDeploymentEngine
         attribute.IsSecured = field.Secured;
         attribute.IsAuditEnabled = new BooleanManagedProperty(audit || field.RequiresAudit);
         return attribute;
+    }
+
+    /// <summary>只建立固定兩值 boolean 欄位，值與標籤都來自受限 schema 候選。</summary>
+    private static BooleanOptionSetMetadata BooleanOptions(SchemaField field, int language)
+    {
+        var falseOption = field.Options.Single(option => option.Value == 0);
+        var trueOption = field.Options.Single(option => option.Value == 1);
+        return new BooleanOptionSetMetadata(
+            new OptionMetadata(new Label(trueOption.Label, language), trueOption.Value),
+            new OptionMetadata(new Label(falseOption.Label, language), falseOption.Value));
     }
 
     /// <summary>只建立本欄位局部選項，不產生或修改全域OptionSet；正式數值完全沿用清單。</summary>

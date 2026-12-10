@@ -205,6 +205,8 @@ internal static class SchemaPlanner
         if (definition.PhaseScope == G2ProductPhase.Option) G2ProductPhase.RequireBaseline(snapshot);
         if (definition.PhaseScope == F12ReservationSchema.Option) F12ReservationSchema.RequireBaseline(snapshot);
         if (definition.PhaseScope == G3ProductPhase.Option) G3ProductPhase.RequireBaseline(snapshot);
+        if (definition.PhaseScope == G3VenueBookingChangeOrder.Scope)
+            G3VenueBookingChangeOrder.RequireBaseline(definition, snapshot);
         if (definition.PhaseScope is G4ProductPhase.PlatformScope or G4ProductPhase.LifecycleScope or G4ProductPhase.LifecyclePersistenceScope)
             G4ProductPhase.RequireBaseline(definition, snapshot);
         if (definition.PhaseScope == G5ProductPhase.Option) G5ProductPhase.RequireBaseline(snapshot);
@@ -299,6 +301,8 @@ internal static class SchemaPlanner
         if (definition.PhaseScope == G1BindingInvitePhase.Option) G1BindingInvitePhase.RequireAdditions(plan);
         if (definition.PhaseScope == F12ReservationSchema.Option) F12ReservationSchema.RequireAdditions(plan);
         if (definition.PhaseScope == G3ProductPhase.Option && !afterVerifiedG3Sample) G3ProductPhase.RequireAddOnly(plan, snapshot);
+        if (definition.PhaseScope == G3VenueBookingChangeOrder.Scope)
+            G3VenueBookingChangeOrder.RequireOnlyAdditions(plan, snapshot, definition);
         if (definition.PhaseScope == G4ProductPhase.LifecycleScope) G4ProductPhase.RequireLifecycleOperations(plan);
         if (definition.PhaseScope == G4ProductPhase.LifecyclePersistenceScope)
             G4ProductPhase.RequireLifecyclePersistencePlan(plan, snapshot, definition);
@@ -399,7 +403,8 @@ internal static class SchemaPlanner
         && actual.Required == (expected.Required ? "ApplicationRequired" : "None")
         && (expected.MaxLength == 0 || actual.MaxLength == expected.MaxLength)
         && (!expected.Minimum.HasValue || (actual.Minimum, actual.Maximum) == (expected.Minimum, expected.Maximum))
-        && (expected.Type != "bigint" || actual.Maximum is null && actual.Minimum is null)
+        && (expected.Type != "bigint" || actual.Minimum is null && actual.Maximum is null)
+        && (expected.Type != "boolean" || actual.Options.SequenceEqual(expected.Options.Select(option => option.Value).Order()))
         && (expected.Type != "lookup" || actual.Targets.Count == 1 && actual.Targets[0] == expected.Target)
         && (expected.Type != "datetime" || actual.Behavior == expected.Behavior && actual.Format == expected.Format)
 ;

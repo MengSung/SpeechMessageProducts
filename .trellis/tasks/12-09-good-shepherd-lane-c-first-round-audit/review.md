@@ -60,3 +60,11 @@
 
 - G1-6／R2-B-006：goodshepherd20 同輪以部署工具在 g201 F12 清冊唯一有效 `admin` role `cf7c787a-c490-4058-aa93-a10f1ec7f029` 下建立 `new_pastoralnode` 教會級 Read／Create／Update 三列。Active `new_ak_rolepermission` 具四欄鍵；每列 Create 後原鍵讀回，20:46:48 重送皆為 `readback`。三權限列 ID 與命令 SHA-256 見 `wp-reports/GS2-C-G16-g201-牧養權限讀回.md`。這不證明管理員 Contact 已有效指派，亦未以小組長替代管理員。
 - 新增 CLI／service 的離線定向 Release 6／6 通過；完整 Deployment.Tests Release/net10.0 為 4,159 通過、42 略過、0 失敗，TRX SHA-256 `FF8FAEA39165795255EA73ACA54084C028405CFD5CD80BB36486968A2AB48354`。外部雙模型審查因供應商額度不足未完成，未標記為通過。
+
+## 2026-12-10 23:05 Asia/Taipei (UTC+08:00)
+
+- G2-2 phase 10 候選加入週報歷史欄位與 `new_gs2weeklysnapshot`。使用者資料表 UserOwned、Audit=true，教會＋週鍵 Active key，BigInt 僅用於快照版本，一百萬字元 Memo 僅允許 payload。七個歷史欄位逐欄要求 Audit=true，遺漏或對不在白名單的欄位啟用 Audit 都被拒絕。定向 parser／plan 測試含 Audit 正反向故障注入與大型 Memo 越界案例。
+- 第一次完整 Deployment.Tests 因 G3 baseline 硬編碼四張 G2 表，出現 81 項失敗；修正 G3 守門五表及快照 Active key 後，仍有兩個測試基線預期十鍵／漏投影 RequiresAudit。更新回讀 fixture 到十一把鍵及 synthetic metadata helper 後，G2 readback＋G3 candidate 45／45，TRX SHA-256 `F04C4887B0D2CA12A89E9A1FFF0CAFF4D5D872E3B041854D001476E0EFB7282C`；G3／G4／G5 相容 133／133，TRX SHA-256 `6907DA3DAE9A238FEA518CAEAAC8E297F9C0D7569AB3C6B7736E3A4393B4B583`；最新完整 G2 candidate 13／13，TRX SHA-256 `F84718D30EAD142640DD479E3B80FF69C2056CB6FC84C2139EFE2095EFF8CC53`。
+- 最後完整 Deployment.Tests Release/net10.0 為 4,159 通過、42 略過、0 失敗，TRX SHA-256 `7926E47F1FAB9BCCCC5887AE086E82789231CE25D009351AF7337D17F0D0F0E3`。完整方案 Release 建置為 0 警告、0 錯誤；檔案說明 3,329／0，`git diff --check` 通過。略過項未計通過。進度頁自動測試 28／28 通過，三線分類精確計數為已接 6、資料端未接 17、進行中 5；A 3／2、B 2／10、C 1／5。
+- B HEAD `ab545650e04b65a44cbd3a7fa2b893c6891d283f` 已含 `D365PastoralTreeReader`／`AddLaneB` 註冊提交 `3772e8639489e9fdf5ac35568b69483594497e9f`，但 G1-6 正式 F8 Read 於已發布 `new_pastoralnode` 的同輪 LiveGS2 仍回 NoPermission，包括權限列建立後重跑。線 B 已收知並由其更新狀態／報告；此回執不能當作 G1-6 已接 D365。
+- CR-A-011 19:42 apply 的 FileNotFoundException incident 僅保留 `SafeFileHandle.CreateFile`，未含路徑或呼叫階段。現存證據不足以判明根因，before／after metadata hash 相同，未重試 apply。G2 正式 plan／apply、七個正式資料端、LiveGS2 仍待辦。外部雙模型審查因供應商額度不足未完成，未標示為通過。

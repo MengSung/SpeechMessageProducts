@@ -26,9 +26,15 @@ internal static class G2ProductPhase
     /// <summary>由唯讀匯出確認的測試複本正式 GUID，複本同名時仍需核對。</summary>
     private static readonly Guid OrganizationId = new("ec4d281b-bbe7-f111-8cce-00155d007916");
 
-    /// <summary>核定的四張新表，各依清單建立；未知新表不能進入本批次。</summary>
+    /// <summary>核定的五張新表，各依清單建立；未知新表不能進入本批次。</summary>
     internal static bool IsNewTable(string entity) => entity is
-        "new_caretask" or "new_carelog" or "new_greetinglog" or "new_verse";
+        "new_caretask" or "new_carelog" or "new_greetinglog" or "new_verse" or "new_gs2weeklysnapshot";
+
+    /// <summary>G2-2 明列需要稽核的週報內容與提交時路徑欄位，其他欄位不得藉此放寬。</summary>
+    internal static bool RequiresAuditField(string entity, string field) =>
+        entity == "new_group_present_weekly_report" && field is
+            "new_gs2presentcount" or "new_gs2newcomercount" or "new_gs2prayer" or "new_gs2notes" or
+            "new_gs2expiresweek" or "new_gs2retentionstatus" or "new_nodepathsnapshot";
 
     /// <summary>前後兩次核定的 UI 流程共用同一方案；各階段只接受已知的其他階段根並保留其身分。</summary>
     internal static bool IsOtherUiPhase(SchemaDefinition definition, string entity) =>

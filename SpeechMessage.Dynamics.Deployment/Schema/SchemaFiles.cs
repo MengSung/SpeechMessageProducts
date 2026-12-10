@@ -227,6 +227,10 @@ internal static class SchemaFiles
     internal static SchemaDefinition LoadG3ProductPhase(string repositoryRoot) =>
         LoadIsolatedProductPhase(repositoryRoot, "goodshepherd.phase11.schema.json", G3ProductPhase.Option, G3ProductPhase.ViewLayer);
 
+    /// <summary>讀取唯一 CR-A-011 欄鍵候選，載入器不接受呼叫端提供另一個 schema 路徑。</summary>
+    internal static SchemaDefinition LoadCrA011VenueBooking(string repositoryRoot) =>
+        Load(Path.Combine(repositoryRoot, "d365", "schema", "cr-a-011-venue-booking.schema.json"));
+
     /// <summary>第 13 階段只從固定檔案和專用檢視分組載入；標準產品清單不能提前載入匿名結構。</summary>
     internal static SchemaDefinition LoadG5ProductPhase(string repositoryRoot) =>
         LoadIsolatedProductPhase(repositoryRoot, "goodshepherd.phase13.schema.json", G5ProductPhase.Option, G5ProductPhase.ViewLayer);
@@ -403,24 +407,24 @@ internal static class SchemaFiles
     /// <summary>計畫以相同有界／CreateNew／flush契約輸出可人工掃讀的Markdown，不另開另一套不安全writer。</summary>
     internal static string WritePlanMarkdown(string directory, SchemaPlan plan)
     {
-        var text = new StringBuilder("# " + Text("Title") + "\n\n");
+        var text = new StringBuilder("# " + Text("Title") + "\r\n\r\n");
         text.AppendLine("- " + Text("Organization") + ": " + plan.Organization);
         text.AppendLine("- " + Text("OrganizationId") + ": " + plan.OrganizationId.ToString("D"));
         text.AppendLine("- " + Text("SchemaHash") + ": " + plan.SchemaHash);
         text.AppendLine("- " + Text("Fingerprint") + ": " + plan.Fingerprint);
         text.AppendLine("- " + Text("PlanHash") + ": " + plan.Sha256);
-        text.AppendLine("- " + Text("Safety") + "\n\n## " + Text("Operations") + "\n");
+        text.AppendLine("- " + Text("Safety") + "\r\n\r\n## " + Text("Operations") + "\r\n");
         foreach (var operation in plan.Operations) text.AppendLine("- " + operation.Kind + ": " + operation.Entity + "." + operation.Name);
         if (plan.RetainedOwnership is { } retained)
         {
-            text.AppendLine("\n## Existing metadata ownership\n");
+            text.AppendLine("\r\n## Existing metadata ownership\r\n");
             foreach (var item in retained)
                 text.AppendLine("- " + item.Entity + "; MetadataId=" + item.MetadataId.ToString("D")
                     + "; retained=" + item.Ownership + "; new-entity contract=UserOwned");
         }
         if (plan.Ui is { } ui)
         {
-            text.AppendLine("\n## UI\n");
+            text.AppendLine("\r\n## UI\r\n");
             text.AppendLine("- Solution: " + ui.Solution + "; Product: " + ui.Product + "; Version: " + ui.Version);
             text.AppendLine("- Fingerprint: " + ui.Fingerprint);
             foreach (var view in ui.Views)
@@ -429,7 +433,7 @@ internal static class SchemaFiles
                     + "; Include=" + (!view.Included).ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
         if (plan.Operations.Count == 0) text.AppendLine("- " + Text("NoChanges"));
-        text.AppendLine("\n## " + Text("Keys") + "\n");
+        text.AppendLine("\r\n## " + Text("Keys") + "\r\n");
         foreach (var key in plan.PendingKeys) text.AppendLine("- " + Text("Pending") + ": " + key);
         if (plan.PendingKeys.Count == 0) text.AppendLine("- " + Text("NoPending"));
         return WriteContent(directory, "schema-plan.md", text.ToString());
@@ -447,7 +451,9 @@ internal static class SchemaFiles
         var path = Path.GetFullPath(Path.Combine(directory, name));
         if (File.Exists(path)) throw new IOException("Schema artifact already exists.");
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        var text = content.Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd('\n').Replace("\n", "\r\n", StringComparison.Ordinal) + "\r\n";
+        var normalized = content.Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace('\r', '\n');
+        var text = normalized.TrimEnd('\n').Replace("\n", "\r\n", StringComparison.Ordinal) + "\r\n";
         if (Encoding.UTF8.GetByteCount(text) > 100 * 1024 * 1024) throw new InvalidDataException("Schema artifact exceeds its bounded budget.");
         try
         {
@@ -512,12 +518,14 @@ internal static class SchemaFiles
         var g4Platform = definition.PhaseScope == G4ProductPhase.PlatformScope;
         var g4Lifecycle = definition.PhaseScope == G4ProductPhase.LifecycleScope;
         var g4LifecyclePersistence = definition.PhaseScope == G4ProductPhase.LifecyclePersistenceScope;
+        var crA011 = definition.PhaseScope == G3VenueBookingChangeOrder.Scope;
         var g5Product = definition.PhaseScope == G5ProductPhase.Option;
-        var maximumPhase = g4LifecyclePersistence ? G4ProductPhase.Number :
+        var maximumPhase = crA011 ? G3VenueBookingChangeOrder.Number :
+            g4LifecyclePersistence ? G4ProductPhase.Number :
             g5Product ? G5ProductPhase.Number :
             g4Platform || g4Lifecycle ? G4ProductPhase.Number :
             g3Product ? G3ProductPhase.Number : SchemaDefinition.MaximumPhase;
-        if (definition.PhaseScope is not null && !g2Product && !g3Product && !g4Platform && !g4Lifecycle && !g4LifecyclePersistence && !g5Product &&
+        if (definition.PhaseScope is not null && !g2Product && !g3Product && !g4Platform && !g4Lifecycle && !g4LifecyclePersistence && !crA011 && !g5Product &&
             definition.PhaseScope is not (G1SecondBatch.Option or G1SecondBatch.TrialStageOption or G1BindingInvitePhase.Option or F12ReservationSchema.Option))
             throw new InvalidDataException("Unknown schema phase scope.");
         if (definition.PhaseScope == F12ReservationSchema.Option) F12ReservationSchema.RequireExactDefinition(definition);
@@ -533,22 +541,33 @@ internal static class SchemaFiles
         {
             if (entity is null || !entities.Add(entity.LogicalName)
                 || (entity.IsNew ? !ValidName(entity.LogicalName) || g2Product && !G2ProductPhase.IsNewTable(entity.LogicalName)
-                    : g2Product ? !G2ProductPhase.IsExistingExtension(entity.LogicalName) : !ValidExistingEntity(entity))
+                    : g2Product ? !G2ProductPhase.IsExistingExtension(entity.LogicalName) :
+                        crA011 ? !G3VenueBookingChangeOrder.IsExistingEntity(entity.LogicalName) : !ValidExistingEntity(entity))
                 || !ValidLabel(entity.DisplayName) || !ValidLabel(entity.PluralName)
                 || entity.Fields is null || entity.Fields.Count is < 1 or > 128 || entity.Keys is null || entity.Keys.Count > 8)
                 throw new InvalidDataException("Invalid or duplicate schema entity.");
             var fields = new HashSet<string>(StringComparer.Ordinal);
             foreach (var field in entity.Fields)
             {
-                if (field is null || !ValidName(field.LogicalName) || !fields.Add(field.LogicalName)
+                if (field is null) throw new InvalidDataException("Invalid or duplicate schema field.");
+                var requiresAuditAllowed = definition.PhaseScope == G1BindingInvitePhase.Option &&
+                    (entity.LogicalName, field.LogicalName) == (G1BindingInvitePhase.Contact, G1BindingInvitePhase.BindingField) ||
+                    g2Product && G2ProductPhase.RequiresAuditField(entity.LogicalName, field.LogicalName);
+                if (!ValidName(field.LogicalName) || !fields.Add(field.LogicalName)
                     || !ValidLabel(field.DisplayName) || field.Phase < 1 || field.Phase > maximumPhase || field.Options is null
-                    || field.RequiresAudit && (definition.PhaseScope != G1BindingInvitePhase.Option ||
-                        (entity.LogicalName, field.LogicalName) != (G1BindingInvitePhase.Contact, G1BindingInvitePhase.BindingField))
+                    || field.RequiresAudit && !requiresAuditAllowed
+                    || g2Product && field.RequiresAudit != G2ProductPhase.RequiresAuditField(entity.LogicalName, field.LogicalName)
                     || g2Product && field.Phase != G2KeyColumnPhase.Number || g3Product && field.Phase != G3ProductPhase.Number
                     || (g4Platform || g4Lifecycle || g4LifecyclePersistence) && field.Phase != G4ProductPhase.Number
+                    || crA011 && field.Phase != G3VenueBookingChangeOrder.Number
                     || g5Product && field.Phase != G5ProductPhase.Number)
                     throw new InvalidDataException("Invalid or duplicate schema field.");
-                ValidateField(field, g3Product || g4Platform, allowBigInt: g4LifecyclePersistence);
+                ValidateField(field, g3Product || g4Platform,
+                    allowBigInt: g4LifecyclePersistence || crA011 || g2Product &&
+                        entity.LogicalName == "new_gs2weeklysnapshot" && field.LogicalName == "new_version",
+                    allowCrA011Types: crA011,
+                    allowG2SnapshotPayload: g2Product && entity.LogicalName == "new_gs2weeklysnapshot" &&
+                        field.LogicalName == "new_payload");
             }
             if (entity.IsNew && (!ValidName(entity.PrimaryName)
                 || !allowEmptyEntities && !entity.Fields.Any(field => field.LogicalName == entity.PrimaryName
@@ -573,6 +592,7 @@ internal static class SchemaFiles
                     !(g3Product && G3ProductPhase.IsExistingTarget(field.Target)) &&
                     !(g4Platform && G4ProductPhase.IsExistingTarget(field.Target)) &&
                     !(g4LifecyclePersistence && G4ProductPhase.IsLifecyclePersistenceTarget(field.Target)) &&
+                    !(crA011 && G3VenueBookingChangeOrder.IsDeclaredTarget(field.Target)) &&
                     !(g5Product && field.Target is "account" or "contact"))
                     throw new InvalidDataException("Unknown schema lookup target.");
         }
@@ -585,6 +605,7 @@ internal static class SchemaFiles
         }
         if (g4Lifecycle) G4ProductPhase.RequireLifecycleScope(definition);
         if (g4LifecyclePersistence) G4ProductPhase.RequireLifecyclePersistenceScope(definition);
+        if (crA011) G3VenueBookingChangeOrder.RequireScope(definition);
         if (g5Product)
         {
             ValidateLayeredContract(definition, G2KeyColumnPhase.Organization);
@@ -598,8 +619,8 @@ internal static class SchemaFiles
         if (g2Product)
         {
             if (definition.Forms.Count != 0 || definition.Views is not { Count: 6 } ||
-                definition.Entities.Count != 12 || definition.Entities.Count(entity => entity.IsNew) != 4)
-                throw new InvalidDataException("G2 product scope requires four new tables and six public views.");
+                definition.Entities.Count != 13 || definition.Entities.Count(entity => entity.IsNew) != 5)
+                throw new InvalidDataException("G2 product scope requires five new tables and six public views.");
             ValidateLayeredContract(definition, G2KeyColumnPhase.Organization);
         }
     }
@@ -1002,26 +1023,37 @@ internal static class SchemaFiles
     }
 
     /// <summary>每種型別只接受可明確建立與比對的約束；未知欄位、錯日期或多餘參數全部fail closed。</summary>
-    private static void ValidateField(SchemaField field, bool allowDateOnly, bool allowBigInt)
+    private static void ValidateField(SchemaField field, bool allowDateOnly, bool allowBigInt,
+        bool allowCrA011Types = false, bool allowG2SnapshotPayload = false)
     {
         if (field.CascadeMerge is not null && (field.Type != "lookup" ||
             field.CascadeMerge != (field.Target is "account" or "contact" ? "Cascade" : "NoCascade")))
             throw new InvalidDataException("Lookup merge policy conflicts with the server-owned target contract.");
-        if (field.Target is null || field.Behavior is null || field.Format is null
-            || field.Type is not ("string" or "memo" or "integer" or "choice" or "lookup" or "datetime") &&
-                !(allowBigInt && field.Type == "bigint")
-            || (field.Type is "string" or "memo" ? field.MaxLength is < 1 or > 4000 : field.MaxLength != 0)
-            || (field.Type == "lookup" ? string.IsNullOrEmpty(field.Target) : field.Target.Length != 0)
-            || (field.Type == "datetime" ? !(field is { Behavior: "UserLocal", Format: "DateAndTime" } ||
+
+        var supported = field.Type is "string" or "memo" or "integer" or "choice" or "lookup" or "datetime" ||
+            allowBigInt && field.Type == "bigint" ||
+            allowCrA011Types && field.Type is "boolean" or "uniqueidentifier";
+        if (field.Target is null || field.Behavior is null || field.Format is null || !supported ||
+            (field.Type == "string" ? field.MaxLength is < 1 or > 4000 :
+                field.Type == "memo" ? allowG2SnapshotPayload
+                    ? field.MaxLength != 1_000_000 : field.MaxLength is < 1 or > 4000 : field.MaxLength != 0) ||
+            (field.Type == "lookup" ? string.IsNullOrEmpty(field.Target) : field.Target.Length != 0) ||
+            (field.Type == "datetime" ? !(field is { Behavior: "UserLocal", Format: "DateAndTime" } ||
                     allowDateOnly && field is { Behavior: "DateOnly", Format: "DateOnly" })
-                : field.Behavior.Length != 0 || field.Format.Length != 0)
-            || (field.Type == "choice" ? field.Options.Count is < 1 or > 64 : field.Options.Count != 0)
-            || field.Minimum.HasValue != field.Maximum.HasValue
-            || field.Minimum.HasValue && (field.Type != "integer" || field.Minimum > field.Maximum))
-            throw new InvalidDataException("Unsupported field type or constraints.");
+                : field.Behavior.Length != 0 || field.Format.Length != 0) ||
+            (field.Type == "choice" ? field.Options.Count is < 1 or > 64 :
+                field.Type == "boolean" && allowCrA011Types
+                     ? field.Options.Count != 2 || field.Options.Any(option => option is null || option.Value is not (0 or 1))
+                    : field.Options.Count != 0) ||
+            field.Minimum.HasValue != field.Maximum.HasValue ||
+            field.Minimum.HasValue && (field.Type != "integer" || field.Minimum > field.Maximum))
+            throw new InvalidDataException("Unsupported schema field type or constraints.");
+
         var values = new HashSet<int>();
         foreach (var option in field.Options)
-            if (option is null || option.Value < 100_000_000 || !values.Add(option.Value) || !ValidLabel(option.Label))
+            if (option is null ||
+                option.Value < (allowCrA011Types && field.Type == "boolean" ? 0 : 100_000_000) ||
+                !values.Add(option.Value) || !ValidLabel(option.Label))
                 throw new InvalidDataException("Invalid or duplicate option identity.");
     }
 

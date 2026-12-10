@@ -4,7 +4,7 @@
  * 目的與定位：本檔是結構部署的只讀SDK邊界，將單一已連線組織的完整定義轉成不帶SDK參照的SchemaSnapshot。
  * 主要流程：取得實際組織ID／uniqueName／版本與基礎語言，讀完整entity metadata，再讀受管solution及publisher、component、filters、steps。
  * choice保留局部／全域／未知政策供AddOptionValue守門；標籤不讀入快照，新選項label只取核定schema。
- * 欄位投影保留型別（含只供 CR-A-015 使用的 BigInt）、長度、required/security/audit、lookup目標、日期behavior/format、choice正式值與key建置狀態。
+ * 欄位投影保留型別（含實體欄位白名單限定的 BigInt）、長度、required/security/audit、lookup目標、日期behavior/format、choice正式值與key建置狀態。
  * Solution元件另保留根包含政策0/1/2及Guid根ID；缺值不猜包含、非法型別或數值整份拒絕，避免誤報新表子元件缺漏。
  * 只讀範圍：只查metadata及組織languagecode，不查業務實體值，也不讀步驟secure/unsecure設定或trace本文；沒有Create/Update/Delete。
  * 有界與完整性：最多4096實體／100000屬性；多型lookup沿用4096目標預算，不能靜默丟掉D365合法的數百目標。
@@ -153,14 +153,27 @@ internal static class SchemaMetadata
         var type = field switch
         {
             StringAttributeMetadata => "string", MemoAttributeMetadata => "memo", IntegerAttributeMetadata => "integer",
-            BigIntAttributeMetadata when entityName == "account" && field.LogicalName == "new_trialgeneration" => "bigint",
+            BigIntAttributeMetadata when entityName == "account" && field.LogicalName == "new_trialgeneration" ||
+                entityName == "new_venuebooking" && field.LogicalName == "new_approvalversion" ||
+                entityName == "new_venueintent" && field.LogicalName == "new_bookingversion" ||
+                entityName == "new_gs2weeklysnapshot" && field.LogicalName == "new_version" => "bigint",
+            UniqueIdentifierAttributeMetadata when entityName == "new_venuebooking" &&
+                field.LogicalName == "new_originalrequestid" => "uniqueidentifier",
+            BooleanAttributeMetadata => "boolean",
             LookupAttributeMetadata => "lookup", PicklistAttributeMetadata => "choice", DateTimeAttributeMetadata => "datetime",
             _ => field.AttributeType?.ToString() ?? "Unknown"
         };
         var targets = field is LookupAttributeMetadata lookup ? lookup.Targets ?? Array.Empty<string>() : Array.Empty<string>();
-        var options = field is PicklistAttributeMetadata choice
-            ? choice.OptionSet?.Options.Select(option => option.Value ?? throw new InvalidDataException("Option metadata has no stable identity.")).ToArray()
-                ?? throw new InvalidDataException("Choice metadata is incomplete.") : Array.Empty<int>();
+        var options = field switch
+        {
+            PicklistAttributeMetadata choice => choice.OptionSet?.Options.Select(option =>
+                option.Value ?? throw new InvalidDataException("Option metadata has no stable identity.")).ToArray()
+                ?? throw new InvalidDataException("Choice metadata is incomplete."),
+            BooleanAttributeMetadata boolean when boolean.OptionSet?.TrueOption?.Value is 1 &&
+                boolean.OptionSet.FalseOption?.Value is 0 => [0, 1],
+            BooleanAttributeMetadata => Array.Empty<int>(),
+            _ => Array.Empty<int>()
+        };
         // 這是完整組織metadata而非P1單目標lookup清單。D365 regardingobjectid合法含數百表，
         // 唯讀實測379個目標；上限沿用全組織4096表預算，仍拒重複／非法名稱，不能靜默刪掉多型目標。
         if (options.Length > 4096 || options.Distinct().Count() != options.Length || targets.Length > 4096

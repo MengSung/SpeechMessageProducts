@@ -1,0 +1,12 @@
+{
+  "id": "gs2-cr-a-011-add-only-schema",
+  "title": "CR-A-011 G3-2 既有實體只新增部署路徑",
+  "status": "in_progress",
+  "complexity": "L",
+  "risk": "high",
+  "domain": "backend",
+  "currentPhase": "implementation",
+  "nextAction": "離線釐清 CR-A-011 apply FileNotFoundException 的檔案開啟失敗階段，完成前不重試；之後 fresh export／plan 再核對",
+  "createdAt": "2026-12-10T08:53:00Z",
+  "branch": "gs2/lane-c"
+}

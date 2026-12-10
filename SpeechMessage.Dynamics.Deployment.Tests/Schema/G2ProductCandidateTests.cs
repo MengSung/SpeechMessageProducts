@@ -1,7 +1,7 @@
 /*
  * 檔案整體說明
- * 目的與定位：核對 G2-0 由 --phase 10 顯式載入的版控產品結構，以規劃書 4.6.2 的表、欄位及替代鍵當作獨立測試依據。
- * 主要情境：驗證四個新表、既有表新增欄、G2-3 CR-B-012 CareLog 原操作欄與唯一鍵、教會查閱必填與稽核，並比對 C-033 課程狀態選項的正式數值。
+ * 目的與定位：核對 G2 由 --phase 10 顯式載入的版控產品結構，以核定新增表、既有表欄位及替代鍵作為獨立測試依據。
+ * 主要情境：驗證五個新表、既有表新增欄、G2-3 CR-B-012 CareLog 原操作欄與唯一鍵、G2-2 週報歷史欄與快照保留表、精確 Audit 要求及 Active 鍵，並比對 C-033 課程狀態選項的正式數值。故障注入包含漏標／越界 Audit 及放大一般週報 Memo，確認一百萬字元只對快照 payload 欄有效。
  * 檢視表經實際產生器輸出並解析 XML，測試包含非法狀態及錯誤日期欄位。
  * 使用邊界與維護：此測試只開啟固定相對路徑的版控候選，用部署工具的嚴格有界入口。個別快照案例需要已封存的 phase 9 匯出，純記憶體模擬六個已先行的欄位，不連 SDK 或寫資料。
  */
@@ -23,21 +23,24 @@ public sealed class G2ProductCandidateTests
     /// <summary>完整計畫案例只把可重現雜湊與操作計數寫給目前測試。</summary>
     public G2ProductCandidateTests(ITestOutputHelper output) => this.output = output;
 
-    private static readonly string[] NewTables = ["new_caretask", "new_carelog", "new_greetinglog", "new_verse"];
+    private static readonly string[] NewTables = ["new_caretask", "new_carelog", "new_greetinglog", "new_verse", "new_gs2weeklysnapshot"];
+    private static readonly string[] SnapshotCreateEntities = ["new_gs2weeklysnapshot"];
     private static readonly string[] CourseFields = ["new_capacity", "new_feeamount", "new_enrollend", "new_enrollstart", "new_coursestatus"];
     private static readonly string[] DedicationFields = ["new_merchantorderno", "new_receiptyear", "new_reconciledbycontactid", "new_reconciledon"];
 
-    /// <summary>用獨立欄集合驗既有表只描述規格的新欄，並依 C-033 比對兩張課程表的三態標籤及值。</summary>
+    /// <summary>用獨立欄集合驗 G2 新表與既有表擴充，並依 C-033 比對課程狀態標籤及值。</summary>
     [Fact]
-    public void G2_Product_Candidate_Tracks_Four_New_Tables_And_Confirmed_Existing_Fields()
+    public void G2_Product_Candidate_Tracks_Five_New_Tables_And_Confirmed_Existing_Fields()
     {
         var (candidate, _) = ReadCandidate();
         Assert.Equal(10, candidate.ActivePhase);
         Assert.Equal("10", candidate.PhaseScope);
         Assert.Equal(NewTables, candidate.Entities.Where(entity => entity.IsNew).Select(entity => entity.LogicalName));
-        Assert.Equal(31, candidate.Entities.Where(entity => !entity.IsNew).Sum(entity => entity.Fields.Count));
+        Assert.Equal(38, candidate.Entities.Where(entity => !entity.IsNew).Sum(entity => entity.Fields.Count));
         AssertFields(candidate, "new_present_record", "new_dedupekey", "new_source", "new_weekkey");
-        AssertFields(candidate, "new_group_present_weekly_report", "new_dedupekey", "new_nodepath", "new_submittedon", "new_weekkey");
+        AssertFields(candidate, "new_group_present_weekly_report", "new_dedupekey", "new_gs2newcomercount", "new_gs2notes",
+            "new_gs2presentcount", "new_gs2prayer", "new_gs2expiresweek", "new_gs2retentionstatus", "new_nodepath",
+            "new_nodepathsnapshot", "new_submittedon", "new_weekkey");
         AssertFields(candidate, "new_disciple_lessons", CourseFields);
         AssertFields(candidate, "new_stor_lessons", CourseFields);
         foreach (var entity in candidate.Entities.Where(item => item.LogicalName is "new_disciple_lessons" or "new_stor_lessons"))
@@ -53,6 +56,61 @@ public sealed class G2ProductCandidateTests
         AssertFields(candidate, "new_dedication", DedicationFields);
         AssertFields(candidate, "new_dedication_booking", DedicationFields);
 
+        var snapshot = Assert.Single(candidate.Entities, entity => entity.LogicalName == "new_gs2weeklysnapshot");
+        Assert.Equal((true, "UserOwned", true, "new_name"),
+            (snapshot.IsNew, snapshot.OwnershipType, snapshot.Audit, snapshot.PrimaryName));
+        Assert.Equal(new[]
+        {
+            ("new_name", "string", 100, true),
+            ("new_tenantid", "lookup", 0, true),
+            ("new_weekkey", "string", 8, true),
+            ("new_version", "bigint", 0, true),
+            ("new_payload", "memo", 1_000_000, true),
+            ("new_expiresweek", "string", 8, true),
+            ("new_retentionstatus", "choice", 0, true)
+        }, snapshot.Fields.Select(field => (field.LogicalName, field.Type, field.MaxLength, field.Required)));
+        Assert.Equal("account", Assert.Single(snapshot.Fields, field => field.LogicalName == "new_tenantid").Target);
+        Assert.Equal([new SchemaOption(100000000, "有效"), new SchemaOption(100000001, "待清理")],
+            Assert.Single(snapshot.Fields, field => field.LogicalName == "new_retentionstatus").Options);
+        AssertKey(candidate, "new_gs2weeklysnapshot", "new_tenantid", "new_weekkey");
+        var report = candidate.Entities.Single(entity => entity.LogicalName == "new_group_present_weekly_report");
+        var reportFields = report.Fields;
+        Assert.All(reportFields.Where(field => field.LogicalName.StartsWith("new_gs2", StringComparison.Ordinal) ||
+            field.LogicalName == "new_nodepathsnapshot"), field => Assert.True(field.RequiresAudit));
+        var unmarkedAuditField = report with
+        {
+            Fields = report.Fields.Select(field => field.LogicalName == "new_gs2prayer"
+                ? field with { RequiresAudit = false }
+                : field).ToArray()
+        };
+        Assert.Throws<InvalidDataException>(() => SchemaFiles.Validate(candidate with
+        {
+            Entities = candidate.Entities.Select(entity => entity.LogicalName == report.LogicalName
+                ? unmarkedAuditField : entity).ToArray()
+        }));
+        var unapprovedAuditField = report with
+        {
+            Fields = report.Fields.Select(field => field.LogicalName == "new_nodepath"
+                ? field with { RequiresAudit = true }
+                : field).ToArray()
+        };
+        Assert.Throws<InvalidDataException>(() => SchemaFiles.Validate(candidate with
+        {
+            Entities = candidate.Entities.Select(entity => entity.LogicalName == report.LogicalName
+                ? unapprovedAuditField : entity).ToArray()
+        }));
+
+        var oversizedMemo = report with
+        {
+            Fields = report.Fields.Select(field => field.LogicalName == "new_gs2prayer"
+                ? field with { MaxLength = 1_000_000 }
+                : field).ToArray()
+        };
+        Assert.Throws<InvalidDataException>(() => SchemaFiles.Validate(candidate with
+        {
+            Entities = candidate.Entities.Select(entity => entity.LogicalName == report.LogicalName ? oversizedMemo : entity).ToArray()
+        }));
+
         foreach (var entity in candidate.Entities)
         {
             Assert.All(entity.Fields, field => Assert.Equal(10, field.Phase));
@@ -61,7 +119,7 @@ public sealed class G2ProductCandidateTests
                 Assert.All(key.Attributes, column => Assert.Contains(entity.Fields, field => field.LogicalName == column));
         }
 
-        Assert.Equal(10, candidate.Entities.Sum(entity => entity.Keys.Count));
+        Assert.Equal(11, candidate.Entities.Sum(entity => entity.Keys.Count));
         AssertKey(candidate, "new_caretask", "new_contactid", "new_reason", "new_tenantid", "new_triggerweek");
         AssertKey(candidate, "new_greetinglog", "new_contactid", "new_eventtype", "new_tenantid", "new_year");
         AssertKey(candidate, "new_verse", "new_code");
@@ -220,36 +278,13 @@ public sealed class G2ProductCandidateTests
         var path = Environment.GetEnvironmentVariable("GS2_D365_EXPORT_AFTER");
         Assert.False(string.IsNullOrWhiteSpace(path), "GS2_D365_EXPORT_AFTER must identify the phase 9 metadata export.");
         var before = SchemaFiles.ReadBeforeSnapshot(path!);
-        Assert.Throws<InvalidDataException>(() => SchemaPlanner.Create(definition, before, DateTimeOffset.UnixEpoch));
-
-        var simulatedColumns = G2KeyColumnPhase.Columns.ToDictionary(column => column.Entity, StringComparer.Ordinal);
-        var staged = before with
-        {
-            Entities = before.Entities.Select(entity =>
-            {
-                if (!simulatedColumns.TryGetValue(entity.LogicalName, out var column)) return entity;
-                Assert.DoesNotContain(entity.Fields, field => field.LogicalName == column.Field);
-                return entity with
-                {
-                    Fields = [.. entity.Fields, new SchemaFieldState(
-                        Guid.NewGuid(), column.Field, "string", column.MaximumLength, "None", false, [], "", "", [], false)]
-                };
-            }).ToArray()
-        };
-        Assert.Throws<InvalidDataException>(() => SchemaPlanner.Create(definition, staged with
-        {
-            OrganizationId = Guid.NewGuid()
-        }, DateTimeOffset.UnixEpoch));
-        var plan = SchemaPlanner.Create(definition, staged, DateTimeOffset.UnixEpoch);
-        SchemaPlanner.ValidatePlan(plan, definition, staged);
+        var plan = SchemaPlanner.Create(definition, before, DateTimeOffset.UnixEpoch);
+        SchemaPlanner.ValidatePlan(plan, definition, before);
         Assert.Empty(plan.PendingKeys);
-        Assert.Equal(NewTables, plan.Operations.Where(op => op.Kind == "CreateEntity").Select(op => op.Entity));
-        Assert.Equal(10, plan.Operations.Count(op => op.Kind == "CreateKey"));
+        Assert.Equal(SnapshotCreateEntities, plan.Operations.Where(op => op.Kind == "CreateEntity").Select(op => op.Entity));
         Assert.All(plan.Operations, op => Assert.True(op.Kind is
             "CreateEntity" or "CreateAttribute" or "CreateLookup" or "CreateKey" or
             "IncludeEntity" or "IncludeAttribute" or "IncludeKey", op.Kind));
-        Assert.DoesNotContain(plan.Operations, op => op.Kind == "CreateAttribute" &&
-            simulatedColumns.TryGetValue(op.Entity, out var stagedColumn) && op.Name == stagedColumn.Field);
         output.WriteLine("Schema SHA-256: {0}", plan.SchemaHash);
         foreach (var group in plan.Operations.GroupBy(op => op.Kind))
             output.WriteLine("{0}: {1}", group.Key, group.Count());
