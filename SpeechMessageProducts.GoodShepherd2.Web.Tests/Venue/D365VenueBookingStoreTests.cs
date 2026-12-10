@@ -246,17 +246,19 @@ public sealed class D365VenueBookingStoreTests
         fixture.Leases[0].Verify(lease => lease.MarkFaulted(), Times.Never);
     }
 
-    /// <summary>未知 Dataverse 核准選項不可轉成有效政策或提交任何交易。</summary>
+    /// <summary>已發布 Boolean 核准政策必須依 SDK 原生 bool 值精確映射，不可按 Choice 讀取。</summary>
     [Theory]
-    [InlineData(100000002)]
-    [InlineData(-1)]
-    public async Task TryCreateAsync_UnknownApprovalOptionFailsClosedBeforeTransaction(int approvalChoice)
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task ReadPolicyAsync_BooleanApprovalValueMapsToCorePolicy(bool approvalRequired, bool expected)
     {
-        var fixture = CreateFixture(approvalChoice: approvalChoice);
+        var fixture = CreateFixture(approvalRequired: approvalRequired);
 
-        VenueStoreCreateResult result = await fixture.Store.TryCreateAsync(Candidate(), CancellationToken.None);
+        VenueResourcePolicy? policy = await fixture.Store.ReadPolicyAsync(
+            new VenueActor(Tenant, Contact), Resource, CancellationToken.None);
 
-        Assert.Equal(VenueBookingOutcome.NotFound, result.Outcome);
+        Assert.NotNull(policy);
+        Assert.Equal(expected, policy.NeedsApproval);
         Assert.Empty(fixture.Transactions);
         Assert.Empty(fixture.CommittedRows);
         var lease = Assert.Single(fixture.Leases);
@@ -264,9 +266,24 @@ public sealed class D365VenueBookingStoreTests
         lease.Verify(value => value.MarkFaulted(), Times.Never);
     }
 
+    /// <summary>Published metadata 若把 Boolean 政策漂移成 Choice，必須在讀取教會或場地資料前拒絕。</summary>
+    [Fact]
+    public async Task ReadPolicyAsync_ApprovalMetadataTypeMismatchFailsBeforeBusinessRows()
+    {
+        var fixture = CreateFixture(approvalMetadataIsBoolean: false);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            fixture.Store.ReadPolicyAsync(new VenueActor(Tenant, Contact), Resource, CancellationToken.None));
+
+        fixture.Service.Verify(service => service.Retrieve("account", It.IsAny<Guid>(), It.IsAny<ColumnSet>()), Times.Never);
+        fixture.Service.Verify(service => service.Retrieve("new_venue", It.IsAny<Guid>(), It.IsAny<ColumnSet>()), Times.Never);
+        fixture.Service.Verify(service => service.RetrieveMultiple(It.IsAny<QueryBase>()), Times.Never);
+        Assert.Empty(fixture.Transactions);
+    }
+
     /// <summary>只建立四個工作包表所需的合成 metadata；不存在實機連線或機器組態讀取。</summary>
     private static EntityMetadata CreatePublishedMetadata(string logicalName, string? missingField,
-        bool omitIntentEntity, bool reverseVenueKey, bool optionalBookingLookup)
+        bool omitIntentEntity, bool reverseVenueKey, bool optionalBookingLookup, bool approvalMetadataIsBoolean = true)
     {
         if (logicalName == "new_venueintent" && omitIntentEntity)
             return new EntityMetadata { LogicalName = logicalName };
@@ -278,7 +295,8 @@ public sealed class D365VenueBookingStoreTests
                 IntegerField("new_capacity"), IntegerField("new_bufferminutes"), IntegerField("new_holdhours"),
                 IntegerField("new_beforebufferslots"), IntegerField("new_afterbufferslots"),
                 IntegerField("new_maximumattendance"), IntegerField("new_maximumquantity"),
-                ChoiceField("new_isactive", 100000000, 100000001), ChoiceField("new_needsapproval", 100000000, 100000001),
+                ChoiceField("new_isactive", 100000000, 100000001),
+                approvalMetadataIsBoolean ? BooleanField("new_needsapproval") : ChoiceField("new_needsapproval", 100000000, 100000001),
                 StateField("statecode", 0, 1)
             ], Key("new_ak_venue", reverseVenueKey
                 ? ["new_tenantid", "new_code"]
@@ -360,6 +378,9 @@ public sealed class D365VenueBookingStoreTests
     /// <summary>建立合成整數欄位metadata。</summary>
     private static IntegerAttributeMetadata IntegerField(string name) => new() { LogicalName = name };
 
+    /// <summary>建立原生 Dataverse Boolean 欄位 metadata，避免測試替身把型別漂移掩蓋掉。</summary>
+    private static BooleanAttributeMetadata BooleanField(string name) => new() { LogicalName = name };
+
     /// <summary>建立合成 64 位版本欄位metadata。</summary>
     private static BigIntAttributeMetadata BigIntField(string name) => new() { LogicalName = name };
 
@@ -414,7 +435,8 @@ public sealed class D365VenueBookingStoreTests
 
     /// <summary>建構只存在於程序記憶體的 SDK fixture；交易回呼可精確注入提交前後的結果。</summary>
     private static SyntheticFixture CreateFixture(Action<ExecuteTransactionRequest>? onTransaction = null,
-        bool persistBeforeCallback = false, int approvalChoice = 100000001, string? missingPublishedField = null,
+        bool persistBeforeCallback = false, bool approvalRequired = true, string? missingPublishedField = null,
+        bool approvalMetadataIsBoolean = true,
         bool omitIntentEntity = false, bool reverseVenueKey = false, bool optionalBookingLookup = true)
     {
         var committedRows = new List<Entity>();
@@ -425,7 +447,7 @@ public sealed class D365VenueBookingStoreTests
         {
             if (request is RetrieveEntityRequest retrieve)
                 return MetadataResponse(CreatePublishedMetadata(retrieve.LogicalName, missingPublishedField,
-                    omitIntentEntity, reverseVenueKey, optionalBookingLookup));
+                    omitIntentEntity, reverseVenueKey, optionalBookingLookup, approvalMetadataIsBoolean));
             if (request is WhoAmIRequest) return new WhoAmIResponse
             {
                 Results =
@@ -463,7 +485,7 @@ public sealed class D365VenueBookingStoreTests
                     ["new_capacity"] = 100,
                     ["new_bufferminutes"] = 0,
                     ["new_isactive"] = new OptionSetValue(100000001),
-                    ["new_needsapproval"] = new OptionSetValue(approvalChoice),
+                    ["new_needsapproval"] = approvalRequired,
                     ["new_holdhours"] = 24,
                     ["new_beforebufferslots"] = 0,
                     ["new_afterbufferslots"] = 0,

@@ -7,6 +7,7 @@
  * 鍵競爭只讀回同一原案，未知結果不重送建立交易。本人取消與到期釋鎖按原版本 CAS，更新父案、原鎖及意圖。
  * 場地及占用讀取限制筆數與日期範圍，先驗穩定主鍵、教會 Lookup、狀態與 RowVersion，再建立脫離 SDK 的純值快照。
  * 可用時段會同時比對完整行事曆回應與持久鎖；行事曆缺失或不完整時不發布可用結果。
+ * 場地政策的 new_needsapproval 是 Dataverse Boolean，metadata gate 與列值都維持原生 Boolean 型別。
  * 使用邊界與維護：欄位映射依 phase 11 候選與 CR-A-011 的【暫定】補充。每次讀寫前以
  * RetrieveAsIfPublished=false 驗證當次正式 Primary ID／Name、欄型、Lookup 目標、Concurrency 與 Active key；
  * 任何已發布 shape 缺失或漂移都在讀取業務列與送出交易前拒絕。本類不執行 schema 變更。
@@ -475,8 +476,7 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
         if (row is not { LogicalName: Venue, Id: var id } || id != resourceId ||
             !ReferenceMatches(row, "new_tenantid", Account, actor.TenantId) || Choice(row, "new_isactive") != Yes ||
             Choice(row, "statecode") != 0 || !row.TryGetAttributeValue<int>("new_capacity", out var capacity) || capacity <= 0 ||
-            row.Attributes["new_needsapproval"] is not OptionSetValue approvalChoice ||
-            approvalChoice.Value is not (100000000 or 100000001) ||
+            row.GetAttributeValue<bool?>("new_needsapproval") is not bool needsApproval ||
             !row.TryGetAttributeValue<int>("new_holdhours", out var holdHours) || holdHours is <= 0 or > 168 ||
             !row.TryGetAttributeValue<int>("new_beforebufferslots", out var beforeSlots) || beforeSlots is < 0 or > 8 ||
             !row.TryGetAttributeValue<int>("new_afterbufferslots", out var afterSlots) || afterSlots is < 0 or > 8 ||
@@ -487,7 +487,7 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
         var version = ReadVersion(row);
         var scope = new CalendarScope(D365TenantApplicationAccountLookup.TestOrganizationId, actor.TenantId,
             actor.ContactId, "Asia/Taipei");
-        return new VenueResourcePolicy(actor.TenantId, resourceId, version, approvalChoice.Value == Yes, holdHours,
+        return new VenueResourcePolicy(actor.TenantId, resourceId, version, needsApproval, holdHours,
             beforeSlots, afterSlots, Math.Min(capacity, maximumAttendance), maximumQuantity, scope);
     }
 
@@ -681,7 +681,7 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
             HasInteger(metadata, "new_holdhours") && HasInteger(metadata, "new_beforebufferslots") &&
             HasInteger(metadata, "new_afterbufferslots") && HasInteger(metadata, "new_maximumattendance") &&
             HasInteger(metadata, "new_maximumquantity") && HasChoice(metadata, "new_isactive", Yes) &&
-            HasChoice(metadata, "new_needsapproval", Pending, Yes) && HasState(metadata, "statecode", 0, 1) &&
+            HasBoolean(metadata, "new_needsapproval") && HasState(metadata, "statecode", 0, 1) &&
             HasActiveKey(metadata, "new_ak_venue", "new_code", "new_tenantid"));
 
     /// <summary>先核對已發布原申請鍵、原操作 GUID、64 位版次及全部預約欄型。</summary>
@@ -776,6 +776,10 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
     /// <summary>確認整數欄位，不接受同名欄位被發布成字串或不同精度型別。</summary>
     private static bool HasInteger(EntityMetadata metadata, string name) =>
         metadata.Attributes?.OfType<IntegerAttributeMetadata>().Count(attribute => attribute.LogicalName == name) == 1;
+
+    /// <summary>核對核准政策是原生 Boolean 欄，避免把 SDK bool 值誤讀為 OptionSetValue。</summary>
+    private static bool HasBoolean(EntityMetadata metadata, string name) =>
+        metadata.Attributes?.OfType<BooleanAttributeMetadata>().Count(attribute => attribute.LogicalName == name) == 1;
 
     /// <summary>確認版本欄保持 Int64，避免長期預約版本溢位或窄化轉型。</summary>
     private static bool HasBigInt(EntityMetadata metadata, string name) =>
