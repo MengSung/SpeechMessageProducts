@@ -1195,7 +1195,8 @@ internal sealed class D365BillingTransaction : IBillingTransaction
     public BillingTenantScope Scope => scope;
 
     /// <summary>
-    /// 依已發布商戶單 Active key 讀回唯一付款嘗試，再以其正式帳期 Lookup 讀取同教會帳期。
+    /// 先只依全域唯一商戶單 Active key 讀回付款嘗試，再核對教會並以其正式帳期 Lookup 讀取帳期。
+    /// 查詢不得先加教會條件，否則另一教會占用同一商戶單時會被誤認為不存在，破壞唯一鍵衝突的 fail-closed 行為。
     /// 只有完整欄位、相同教會、正整數金額、獨立業務版次及 D365 RowVersion 都有效時才發布 Core 值；
     /// 0 筆可代表查無此原單，重複列或資料形狀不符一律拒絕，避免另一教會資料被當成本案。
     /// </summary>
@@ -1214,7 +1215,6 @@ internal sealed class D365BillingTransaction : IBillingTransaction
             TopCount = 2
         };
         query.Criteria.AddCondition("new_merchantorderno", ConditionOperator.Equal, orderNo);
-        query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, scope.TenantId);
         var rows = service.RetrieveMultiple(query).Entities;
         if (rows.Count == 0)
             return null;

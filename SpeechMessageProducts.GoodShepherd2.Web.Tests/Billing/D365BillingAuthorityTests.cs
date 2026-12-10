@@ -1120,6 +1120,50 @@ public sealed class D365BillingAuthorityTests
     }
 
     /// <summary>
+    /// 商戶訂單號是跨教會唯一索引。查詢先只按該唯一鍵讀回，再驗證教會歸屬，避免把其他教會占用的原單誤當不存在。
+    /// 故障注入以同訂單號及不同教會的付款列回覆；決定性斷言是 adapter 拒絕原單、沒有讀帳期，且查詢沒有教會篩選。
+    /// 測試只使用合成 Published metadata 與 SDK 替身，不建立資料或連線 D365。
+    /// </summary>
+    [Fact]
+    public void FindOrder_CrossTenantMerchantOrderConflict_FailsClosedByGlobalKey()
+    {
+        var message = PaidEvent();
+        var foreignAttempt = PaidAttempt(message, "attempt-tenant");
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
+            .Returns<OrganizationRequest>(request => request switch
+            {
+                RetrieveEntityRequest metadata when metadata.LogicalName == "new_paymentattempt" =>
+                    PaymentAttemptMetadataForTransaction(),
+                RetrieveEntityRequest metadata when metadata.LogicalName == "new_billingperiod" =>
+                    BillingPeriodMetadataForTransaction(),
+                _ => throw new InvalidOperationException("Unexpected metadata request.")
+            });
+        sdk.Setup(service => service.RetrieveMultiple(It.IsAny<QueryBase>()))
+            .Returns<QueryBase>(queryBase =>
+            {
+                var query = Assert.IsType<QueryExpression>(queryBase);
+                Assert.Equal("new_paymentattempt", query.EntityName);
+                Assert.Equal(2, query.TopCount);
+                Assert.Collection(query.Criteria.Conditions,
+                    condition =>
+                    {
+                        Assert.Equal("new_merchantorderno", condition.AttributeName);
+                        Assert.Equal(message.OrderNumber, condition.Values.Single());
+                    });
+                return new EntityCollection([foreignAttempt]);
+            });
+        sdk.Setup(service => service.Retrieve("new_billingperiod", It.IsAny<Guid>(), It.IsAny<ColumnSet>()))
+            .Throws(new InvalidOperationException("A foreign original order must be rejected before reading its cycle."));
+
+        var transaction = new D365BillingTransaction(sdk.Object, Scope());
+
+        Assert.Throws<BillingPersistenceContractException>(() => transaction.FindOrder(message.OrderNumber));
+
+        sdk.Verify(service => service.Retrieve("new_billingperiod", It.IsAny<Guid>(), It.IsAny<ColumnSet>()), Times.Never);
+    }
+
+    /// <summary>
     /// 對付款嘗試及帳期的教會、帳期、商戶單、成功狀態、金額、幣別與入帳時間逐一注入衝突。
     /// 任一來源不吻合都必須在 publisher 前拒絕，不得讓 outbox 自己宣稱的 Lookup 重新歸屬付款。
     /// </summary>
