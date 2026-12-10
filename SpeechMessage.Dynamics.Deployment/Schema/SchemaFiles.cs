@@ -4,11 +4,11 @@
  * 目的與定位：本檔是 SpeechMessage.Dynamics.Deployment 結構部署流程的檔案與序列化邊界。
  * CX-017 的離線候選只允許明示既有 Contact 新欄稽核；欄位與鍵的精確契約由該階段驗證。
  * G2-0 完整批次只由固定產品清單顯式選取，獨立驗證作用階段、查閱目標、四新表與八既有表，沿用有界讀取與查核。
- * G3-0 與 G4-0 分別載入第 11、12 階段清單。CR-A-015 另有 goodshepherd20 專用 lifecycle-persistence loader，String(19) 世代欄僅於此 phase 開放，
+ * G3-0 與 G4-0 分別載入第 11、12 階段清單。CR-A-015 另有 goodshepherd20 專用 lifecycle-persistence loader，
  * 並嚴格限五張旁表及 account.new_trialgeneration。G3 的續作計畫以同一有界檔案快照解析及雜湊。G4 帳務平台檔保留在平台資料夾，
  * 一般分層列舉忽略該指定檔，只有專用入場核對能載入。其產品生命週期清單與舊清單逐列比對既有標籤。
  * G5-0 的第 13 階段同樣單獨載入，並再驗問卷匿名及專屬檢視。
- * 它把人工維護的 speechmessagecore.schema.json／審核過的 schema-plan.json 轉為可規劃的純值，
+ * 它把人工維護的 schema 清單與審核過的 schema-plan.json 轉為可規劃的純值；自訂 BigInt 與 UniqueIdentifier 欄一律拒絕，Boolean 僅限 CR-A-011，DateOnly 僅限核准 G3、G4 平台清單或 CR-A-012 欄位。
  * 並把完整 metadata 快照、計畫 JSON 與可閱讀摘要寫成可保留的本機證據；不連 D365、不執行部署。
  * SchemaDeploymentCli 負責路由、白名單與可信路徑，SchemaPlanner 負責即時組織差異與 plan 雜湊核對，
  * SchemaDeploymentEngine 只有在本檔的 before snapshot 已成功 flush 並關閉後，才可發出新增請求。
@@ -17,7 +17,7 @@
  * 共用的 Read<T> 開啟檔案後再次核對大小，解析深度最多 32，拒絕未知及重複 JSON 屬性。問卷續作回執在同一 handle 驗固定雜湊。
  * Validate 逐一確認固定 solution／publisher／new 前綴、ActivePhase範圍、精確既有實體白名單、欄位身份與唯一性、
  * 進入既有實體白名單輔助函式前先確認Fields／Keys不為null；null集合與其他結構錯誤一律轉成受控資料錯誤，
- * 型別／長度／phase／lookup 目標與明列Merge、選項數值與索引欄位；一般 schema 型別驗證不開放自訂 BigInt。主要名稱及key欄位必須在active phase內，不能引用未啟用欄。
+ * 型別／長度／phase／lookup 目標與明列Merge、選項數值與索引欄位；CR-A-012 的額外型別支援仍受專用實體欄位清冊限制。主要名稱及key欄位必須在active phase內，不能引用未啟用欄。
  * 分層讀取先驗每檔的結構，lookup 目標與主名稱欄位存在性留到完整組合後驗證，允許同層檔案延伸新表；
  * 跨層僅精確允許 goodshepherd20 的 goodshepherd 層延伸 account 四個核定生命週期欄位；
  * 此特例不能加入未知欄位、重複平台欄位、鍵或變更實體 metadata，其餘跨層重複實體仍拒絕。
@@ -230,6 +230,10 @@ internal static class SchemaFiles
     /// <summary>讀取唯一 CR-A-011 欄鍵候選，載入器不接受呼叫端提供另一個 schema 路徑。</summary>
     internal static SchemaDefinition LoadCrA011VenueBooking(string repositoryRoot) =>
         Load(Path.Combine(repositoryRoot, "d365", "schema", "cr-a-011-venue-booking.schema.json"));
+
+    /// <summary>讀取唯一 CR-A-012 差勤結構清冊，不接受 CLI 指定任意既有表擴充路徑。</summary>
+    internal static SchemaDefinition LoadCrA012LeaveTransaction(string repositoryRoot) =>
+        Load(Path.Combine(repositoryRoot, "d365", "schema", "cr-a-012-leave-transaction.schema.json"));
 
     /// <summary>第 13 階段只從固定檔案和專用檢視分組載入；標準產品清單不能提前載入匿名結構。</summary>
     internal static SchemaDefinition LoadG5ProductPhase(string repositoryRoot) =>
@@ -519,13 +523,14 @@ internal static class SchemaFiles
         var g4Lifecycle = definition.PhaseScope == G4ProductPhase.LifecycleScope;
         var g4LifecyclePersistence = definition.PhaseScope == G4ProductPhase.LifecyclePersistenceScope;
         var crA011 = definition.PhaseScope == G3VenueBookingChangeOrder.Scope;
+        var crA012 = definition.PhaseScope == G3LeaveChangeOrder.Scope;
         var g5Product = definition.PhaseScope == G5ProductPhase.Option;
-        var maximumPhase = crA011 ? G3VenueBookingChangeOrder.Number :
+        var maximumPhase = crA011 ? G3VenueBookingChangeOrder.Number : crA012 ? G3LeaveChangeOrder.Number :
             g4LifecyclePersistence ? G4ProductPhase.Number :
             g5Product ? G5ProductPhase.Number :
             g4Platform || g4Lifecycle ? G4ProductPhase.Number :
             g3Product ? G3ProductPhase.Number : SchemaDefinition.MaximumPhase;
-        if (definition.PhaseScope is not null && !g2Product && !g3Product && !g4Platform && !g4Lifecycle && !g4LifecyclePersistence && !crA011 && !g5Product &&
+        if (definition.PhaseScope is not null && !g2Product && !g3Product && !g4Platform && !g4Lifecycle && !g4LifecyclePersistence && !crA011 && !crA012 && !g5Product &&
             definition.PhaseScope is not (G1SecondBatch.Option or G1SecondBatch.TrialStageOption or G1BindingInvitePhase.Option or F12ReservationSchema.Option))
             throw new InvalidDataException("Unknown schema phase scope.");
         if (definition.PhaseScope == F12ReservationSchema.Option) F12ReservationSchema.RequireExactDefinition(definition);
@@ -542,7 +547,8 @@ internal static class SchemaFiles
             if (entity is null || !entities.Add(entity.LogicalName)
                 || (entity.IsNew ? !ValidName(entity.LogicalName) || g2Product && !G2ProductPhase.IsNewTable(entity.LogicalName)
                     : g2Product ? !G2ProductPhase.IsExistingExtension(entity.LogicalName) :
-                        crA011 ? !G3VenueBookingChangeOrder.IsExistingEntity(entity.LogicalName) : !ValidExistingEntity(entity))
+                        crA011 ? !G3VenueBookingChangeOrder.IsExistingEntity(entity.LogicalName) :
+                            crA012 ? !G3LeaveChangeOrder.IsExistingEntity(entity.LogicalName) : !ValidExistingEntity(entity))
                 || !ValidLabel(entity.DisplayName) || !ValidLabel(entity.PluralName)
                 || entity.Fields is null || entity.Fields.Count is < 1 or > 128 || entity.Keys is null || entity.Keys.Count > 8)
                 throw new InvalidDataException("Invalid or duplicate schema entity.");
@@ -560,11 +566,10 @@ internal static class SchemaFiles
                     || g2Product && field.Phase != G2KeyColumnPhase.Number || g3Product && field.Phase != G3ProductPhase.Number
                     || (g4Platform || g4Lifecycle || g4LifecyclePersistence) && field.Phase != G4ProductPhase.Number
                     || crA011 && field.Phase != G3VenueBookingChangeOrder.Number
+                    || crA012 && field.Phase != G3LeaveChangeOrder.Number
                     || g5Product && field.Phase != G5ProductPhase.Number)
                     throw new InvalidDataException("Invalid or duplicate schema field.");
-                ValidateField(field, g3Product || g4Platform,
-                    allowBigInt: g4LifecyclePersistence || crA011 || g2Product &&
-                        entity.LogicalName == "new_gs2weeklysnapshot" && field.LogicalName == "new_version",
+                ValidateField(field, g3Product || g4Platform || crA012,
                     allowCrA011Types: crA011,
                     allowG2SnapshotPayload: g2Product && entity.LogicalName == "new_gs2weeklysnapshot" &&
                         field.LogicalName == "new_payload");
@@ -593,6 +598,7 @@ internal static class SchemaFiles
                     !(g4Platform && G4ProductPhase.IsExistingTarget(field.Target)) &&
                     !(g4LifecyclePersistence && G4ProductPhase.IsLifecyclePersistenceTarget(field.Target)) &&
                     !(crA011 && G3VenueBookingChangeOrder.IsDeclaredTarget(field.Target)) &&
+                    !(crA012 && G3LeaveChangeOrder.IsDeclaredTarget(field.Target)) &&
                     !(g5Product && field.Target is "account" or "contact"))
                     throw new InvalidDataException("Unknown schema lookup target.");
         }
@@ -606,6 +612,7 @@ internal static class SchemaFiles
         if (g4Lifecycle) G4ProductPhase.RequireLifecycleScope(definition);
         if (g4LifecyclePersistence) G4ProductPhase.RequireLifecyclePersistenceScope(definition);
         if (crA011) G3VenueBookingChangeOrder.RequireScope(definition);
+        if (crA012) G3LeaveChangeOrder.RequireScope(definition);
         if (g5Product)
         {
             ValidateLayeredContract(definition, G2KeyColumnPhase.Organization);
@@ -1023,7 +1030,7 @@ internal static class SchemaFiles
     }
 
     /// <summary>每種型別只接受可明確建立與比對的約束；未知欄位、錯日期或多餘參數全部fail closed。</summary>
-    private static void ValidateField(SchemaField field, bool allowDateOnly, bool allowBigInt,
+    private static void ValidateField(SchemaField field, bool allowDateOnly,
         bool allowCrA011Types = false, bool allowG2SnapshotPayload = false)
     {
         if (field.CascadeMerge is not null && (field.Type != "lookup" ||
@@ -1031,8 +1038,7 @@ internal static class SchemaFiles
             throw new InvalidDataException("Lookup merge policy conflicts with the server-owned target contract.");
 
         var supported = field.Type is "string" or "memo" or "integer" or "choice" or "lookup" or "datetime" ||
-            allowBigInt && field.Type == "bigint" ||
-            allowCrA011Types && field.Type is "boolean" or "uniqueidentifier";
+            allowCrA011Types && field.Type == "boolean";
         if (field.Target is null || field.Behavior is null || field.Format is null || !supported ||
             (field.Type == "string" ? field.MaxLength is < 1 or > 4000 :
                 field.Type == "memo" ? allowG2SnapshotPayload

@@ -1,10 +1,10 @@
 /*
  * 檔案整體說明
  *
- * 目的與定位：驗證 CR-A-011 專用候選的精確結構白名單，避免一般 phase 11 或其他組織的定義取得既有 G3 表擴充權。
+ * 目的與定位：驗證 CR-A-011 專用候選的精確結構白名單，並確保版次與原請求 GUID 使用 D365 9.1 可建立的字串欄位。
  * 主要流程：從版控 schema 載入固定候選，檢查三個實體、欄位、型別、Owner／Audit／Concurrency、Choice 和 Active key 欄序；另驗 CR-A-011 只依賴既有 G2 四表，而完整 G3 階段仍要求週快照表。純值變體注入額外實體、欄位、欄型和鍵序漂移。
  * 信任邊界：測試只讀本機 JSON 與建構記憶體中的 schema record，不建立 connector、不連線 D365，也不建立或清理業務資料。
- * 失敗注入與決定性斷言：多一個實體、政策欄、改變原請求識別欄型別、改變 intent Choice 或替代鍵欄序都必須被 scope gate 拒絕；CR-A-011 合成基線接受四張原 G2 表，同快照不得通過完整 G3 基線；原始候選須能通過完整 SchemaFiles.Validate。
+ * 失敗注入與決定性斷言：多一個實體、政策欄、恢復 BigInt／UniqueIdentifier 型別、改變 intent Choice 或替代鍵欄序都必須被 scope gate 拒絕；CR-A-011 合成基線接受四張原 G2 表，同快照不得通過完整 G3 基線；原始候選須能通過完整 SchemaFiles.Validate。
  * 資源擁有權與維護驗證：測試只持有案例範圍的不可變 record，沒有外部資源、共享快取或跨案例可變狀態；正式欄鍵仍依當輪發布 metadata 逐項比對。
  * 驗證方式：這些斷言只證明離線候選邊界；正式 Published metadata、Active 鍵與套用前後指紋須另由 goodshepherd20 讀回證明。
  */
@@ -37,7 +37,12 @@ public sealed class G3BookingChangeOrderSchemaTests
 
         Assert.Equal(ExpectedEntities,
             definition.Entities.Select(entity => entity.LogicalName).OrderBy(name => name));
-        Assert.Equal("uniqueidentifier", Field(definition, "new_venuebooking", "new_originalrequestid").Type);
+        Assert.Equal("string", Field(definition, "new_venuebooking", "new_originalrequestid").Type);
+        Assert.Equal(36, Field(definition, "new_venuebooking", "new_originalrequestid").MaxLength);
+        Assert.Equal("string", Field(definition, "new_venuebooking", "new_approvalversion").Type);
+        Assert.Equal(19, Field(definition, "new_venuebooking", "new_approvalversion").MaxLength);
+        Assert.Equal("string", Field(definition, "new_venueintent", "new_bookingversion").Type);
+        Assert.Equal(19, Field(definition, "new_venueintent", "new_bookingversion").MaxLength);
         Assert.Contains(definition.Entities.Single(entity => entity.LogicalName == "new_venueintent").Fields,
             field => field.LogicalName == "new_intentkind");
         Assert.Contains(definition.Entities.Single(entity => entity.LogicalName == "new_venueintent").Fields,
@@ -77,7 +82,7 @@ public sealed class G3BookingChangeOrderSchemaTests
         }));
     }
 
-    /// <summary>原請求識別欄必須保留 D365 GUID 型別且 scope 不可退回一般 phase 11。</summary>
+    /// <summary>原請求識別值必須以必填 36 字元 GUID 字串保存，版次則使用必填 19 字元 Int64 字串。</summary>
     [Fact]
     public void RequireScope_RejectsUnsupportedRequestIdTypeAndScope()
     {
@@ -90,9 +95,12 @@ public sealed class G3BookingChangeOrderSchemaTests
         Assert.Throws<InvalidDataException>(() => SchemaFiles.Validate(definition with
         {
             Entities = definition.Entities.Select(entity => entity.LogicalName == "new_venuebooking"
-                ? entity with { Fields = entity.Fields.Select(field => field.LogicalName == "new_originalrequestid"
-                    ? field with { Type = "string", MaxLength = 36 }
-                    : field).ToArray() }
+                ? entity with { Fields = entity.Fields.Select(field => field.LogicalName switch
+                    {
+                        "new_originalrequestid" => field with { Type = "uniqueidentifier", MaxLength = 0 },
+                        "new_approvalversion" => field with { Type = "bigint", MaxLength = 0 },
+                        _ => field
+                    }).ToArray() }
                 : entity).ToArray()
         }));
     }

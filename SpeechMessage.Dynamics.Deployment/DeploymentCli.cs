@@ -309,7 +309,7 @@ internal static partial class DeploymentCli
             return Offerings.OfferingMigrationCli.Run(args, target, connector, output, report,
                 artifactRoot, writeLockTimeout, cancellationToken);
 
-        if (args[0] == Seed.Gs2SeedDeployment.CommandName)
+        if (args[0] is Seed.Gs2SeedDeployment.CommandName or Seed.Gs2SeedDeployment.InspectCommandName)
             return Seed.Gs2SeedDeployment.Run(args, target, connector, output, report, sharedLockDirectory,
                 artifactRoot, writeLockTimeout, cancellationToken);
 
@@ -1047,6 +1047,7 @@ internal static partial class DeploymentCli
         output.WriteLine("          migrate-offering-categories --org <test-name> --apply --plan <file> --plan-sha256 <sha256>");
         output.WriteLine("          migrate-offering-categories --org <test-name> --verify");
         output.WriteLine("          seed-gs2 --org goodshepherd20 --tenant-code <g301-g399> (G3-0 test-church seed)");
+        output.WriteLine("          inspect-gs2-seed --org goodshepherd20 --tenant-code <g301-g399> (read-only seed verification)");
         output.WriteLine("          backfill-legacy-keys --org goodshepherd20 [--apply]");
         output.WriteLine("          protect-token --org <name> --channel-id <id> (two secret lines from stdin)");
         output.WriteLine("          assign-channel --org <name> --channel-id <id> --account <guid>");

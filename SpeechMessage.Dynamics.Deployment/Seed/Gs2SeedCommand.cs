@@ -4,7 +4,8 @@
  * 目的與定位：G3-0 測試教會種子清冊的嚴格解析及純值候選投影，只供部署工具的專用命令使用。
  * 主要功能與流程：先核對 goodshepherd20 正式組織 ID、伺服器 Account 的產品／狀態／測試旗標，
  * 再驗三份封閉 JSON 清冊、61 個職分、5 組互斥及其成員、9 個 provisional 假別，最後投影為
- * 以 UserOwned 表既有 Active 替代鍵隔離的純 Entity 候選。清冊不完整或關聯懸空時整批拒絕。
+ * 以 UserOwned 表既有 Active 替代鍵隔離的純 Entity 候選。Dataverse 會把空字串讀回為 null，
+ * 因此空白的選填說明欄不送入 Create；清冊不完整或關聯懸空時整批拒絕。
  * 信任邊界與生命週期：本類不持有 SDK client、鎖或租約，不直接連線或寫資料；呼叫端仍須在首寫前
  * 以當次部署工具租約重驗 Account 與所有目標 Active keys，交易寫入後逐鍵讀回。沒有跨命令快取、
  * Session 或背景工作，候選只活在單次呼叫的有界集合中。
@@ -92,7 +93,7 @@ internal static class Gs2SeedCommand
         var candidates = new List<Entity>(95);
         foreach (var row in roles.Rows.OrderBy(row => row.Code, StringComparer.Ordinal))
         {
-            candidates.Add(new Entity("new_servicerole")
+            var candidate = new Entity("new_servicerole")
             {
                 KeyAttributes = new KeyAttributeCollection
                 {
@@ -105,9 +106,10 @@ internal static class Gs2SeedCommand
                 ["new_category"] = new OptionSetValue(row.Category),
                 ["new_aliases"] = string.Join("、", row.Aliases),
                 ["new_isactive"] = new OptionSetValue(row.DefaultEnabled ? 100000001 : 100000000),
-                ["new_requiredcount"] = row.MinimumCount,
-                ["new_qualification"] = row.Description
-            });
+                ["new_requiredcount"] = row.MinimumCount
+            };
+            if (row.Description.Length != 0) candidate["new_qualification"] = row.Description;
+            candidates.Add(candidate);
         }
 
         foreach (var group in groups.Rows.OrderBy(row => row.Code, StringComparer.Ordinal))

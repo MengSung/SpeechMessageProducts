@@ -1,8 +1,8 @@
 /*
  * 檔案整體說明
  *
- * 目的與定位：驗證 G3-0 seed-gs2 專用入口只接受 goodshepherd20 的線 C 測試教會代碼，且會被共同寫入守門分類。
- * 主要流程：使用固定組織 catalog 檢查命令列語法、組織及代碼範圍，不啟動服務、不建立 connector，也不寫入 D365。
+ * 目的與定位：驗證 G3-0 種子寫入及唯讀盤點入口只接受 goodshepherd20 的線 C 測試教會代碼，並正確區分寫入與盤點路由。
+ * 主要流程：使用固定組織 catalog 測試入口守門；以每案獨占合成 SDK 驗證只 Create 原子交易、重跑讀回與唯讀盤點。
  * 故障注入與斷言：注入 construction、association、goodshepherdback、g201、g300、缺旗標及多餘參數，均須於 SDK 前拒絕。
  * 資源與隔離：測試只建立案例獨占的短暫鎖檔及拒絕連線替身；暫存目錄 finally 清理，不建立 D365／SQL 列或背景工作。
  * 驗證限制：此處只驗入口範圍與共同 ProductionGuard 分類，不證明實機環境鎖、Active key 或種子讀回。
@@ -49,6 +49,22 @@ public sealed class Gs2SeedDeploymentTests
         if (expected) Assert.Equal(code, parsedCode);
     }
 
+    /// <summary>唯讀盤點沿用同一教會代碼白名單，並不會被誤當成產品組織或寫入命令分流。</summary>
+    [Fact]
+    public void TryParse_RestrictsReadOnlyInspectionToLaneCApprovedTestChurches()
+    {
+        var target = OrganizationCatalog.LoadDefault().GetTest("goodshepherd20");
+
+        Assert.True(Gs2SeedDeployment.TryParse(
+            ["inspect-gs2-seed", "--org", "goodshepherd20", "--tenant-code", "g301"], target, out var code, out var inspect));
+        Assert.Equal("g301", code);
+        Assert.True(inspect);
+        Assert.False(Gs2SeedDeployment.TryParse(
+            ["inspect-gs2-seed", "--org", "goodshepherd20", "--tenant-code", "g201"], target, out _, out _));
+        Assert.False(Gs2SeedDeployment.TryParse(
+            ["inspect-gs2-seed", "--org", "construction", "--tenant-code", "g301"], target, out _, out _));
+    }
+
     /// <summary>命令只有固定五個位置參數，不接受租戶 GUID、任意 schema 路徑或重複旗標。</summary>
     [Fact]
     public void TryParse_RejectsExtraOrCallerOwnedIdentityArguments()
@@ -65,6 +81,7 @@ public sealed class Gs2SeedDeploymentTests
     public void SeedCommand_IsRegisteredAsWriteForProductionGuard()
     {
         Assert.True(ProductionGuard.IsWrite(["seed-gs2", "--org", "goodshepherd20", "--tenant-code", "g301"]));
+        Assert.False(ProductionGuard.IsWrite(["inspect-gs2-seed", "--org", "goodshepherd20", "--tenant-code", "g301"]));
     }
 
     /// <summary>共同 DeploymentCli 入口收到其他測試組織時，必須在 connector 前拒絕種子命令。</summary>
@@ -77,6 +94,22 @@ public sealed class Gs2SeedDeploymentTests
 
         var result = DeploymentCli.RunWithCatalog(
             ["seed-gs2", "--org", "construction", "--tenant-code", "g301"],
+            catalog, connector, output, _ => { }, null);
+
+        Assert.Equal(2, result);
+        Assert.Equal(0, connector.Attempts);
+    }
+
+    /// <summary>唯讀盤點同樣受限 goodshepherd20，不能因未列入寫入分類而連接 construction 或其他組織。</summary>
+    [Fact]
+    public void DeploymentCli_InspectRejectsOtherOrganizationsBeforeConnecting()
+    {
+        var catalog = OrganizationCatalog.LoadDefault();
+        var connector = new RejectConnection();
+        using var output = new StringWriter(CultureInfo.InvariantCulture);
+
+        var result = DeploymentCli.RunWithCatalog(
+            ["inspect-gs2-seed", "--org", "construction", "--tenant-code", "g301"],
             catalog, connector, output, _ => { }, null);
 
         Assert.Equal(2, result);
@@ -163,6 +196,45 @@ public sealed class Gs2SeedDeploymentTests
             Assert.Equal(1, service.TransactionCount);
             Assert.Contains("created=0", secondOutput.ToString(), StringComparison.Ordinal);
             Assert.Contains("retained=95", secondOutput.ToString(), StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>即使 95 列全缺，唯讀盤點也只產生本機證據，不提交 SDK 交易或寫入教會資料。</summary>
+    [Fact]
+    public void Run_ReadOnlyInspectionReportsMissingSeedRowsWithoutWriting()
+    {
+        var target = OrganizationCatalog.LoadDefault().GetTest("goodshepherd20");
+        var service = new SeedOrganizationService(Guid.NewGuid(), "g301");
+        var connector = new SeedConnector(service);
+        var directory = Directory.CreateTempSubdirectory("gs2-seed-inspect-");
+        try
+        {
+            var sharedLocks = Path.Combine(directory.FullName, "d365-locks");
+            Directory.CreateDirectory(sharedLocks);
+            var lockDirectory = Path.Combine(directory.FullName, "locks");
+            Directory.CreateDirectory(lockDirectory);
+            var started = TimeProvider.System.GetLocalNow();
+            File.WriteAllText(Path.Combine(lockDirectory, G3SamplingSdk.EnvironmentLockName),
+                "lane=C wp=G3-0 start=" + started.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) + " purpose=G3Seed" + Environment.NewLine,
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+
+            using var output = new StringWriter(CultureInfo.InvariantCulture);
+            var result = Gs2SeedDeployment.Run(
+                ["inspect-gs2-seed", "--org", "goodshepherd20", "--tenant-code", "g301"], target, connector,
+                output, _ => { }, sharedLocks, Path.Combine(directory.FullName, "artifacts"),
+                TimeSpan.FromSeconds(1), default);
+
+            Assert.Equal(0, result);
+            Assert.Equal(0, service.TransactionCount);
+            Assert.Empty(service.Rows);
+            Assert.Contains("verified=0; missing=95", output.ToString(), StringComparison.Ordinal);
+            var artifacts = Directory.GetFiles(Path.Combine(directory.FullName, "artifacts", "goodshepherd20"),
+                "seed-gs2-inspection.json", SearchOption.AllDirectories);
+            Assert.Single(artifacts);
         }
         finally
         {

@@ -10,7 +10,7 @@ CR-A-008 試用欄、CX-026 欄鍵、CR-A-011 固定 G3 擴充欄與 G3 已有�
 同文案的正式標籤同 ID；job 僅可在本鍵 root 下為 asyncoperation 的空 Name／RowVersion／
 KeyAttributes 參照。job ID 通常為非空正式工作身份；僅 Active(2) 可回空 GUID 的固定
 空參照占位，表示沒有另一筆 job，不是正式 metadata 或資料列身份的空 ID 豁免。
-G3 目前採認 UserLocal／DateAndTime、DateOnly／DateOnly、一般文字、多行文字、整數、CR-A-011 限定 Boolean／BigInt／UniqueIdentifier、受限局部選項、Account／Contact 查閱與 Active 空 job 鍵的參照形狀。
+G3 目前採認 UserLocal／DateAndTime、DateOnly／DateOnly、一般文字、多行文字、整數、CR-A-011 限定 Boolean、受限局部選項、Account／Contact 查閱與 Active 空 job 鍵的參照形狀。
 DateOnly 使用封存雙來源驗證既有補值，行為、格式與 OData 能力仍完整比對。
 七值選項僅採認訂場狀態、服事時段狀態與請假狀態的正式表欄配對，沿用寫前選項值與標籤。
 職分類別用已驗行事曆收據中的單一八值預設組合，職分原清單的值與標籤仍為功能值來源。
@@ -397,12 +397,6 @@ internal static class NewPlannedComponentServerDefaults
             Fixed(".FormulaDefinition", Text(""));
             Fixed(".SourceType", new(typeof(int).FullName!, 0));
             Fixed(".SourceTypeMask", new(typeof(int).FullName!, 0));
-            if (crA011 && kind == typeof(BigIntAttributeMetadata))
-            {
-                var platformBigInt = new BigIntAttributeMetadata();
-                Fixed(".MinValue", new(typeof(long).FullName!, platformBigInt.MinValue));
-                Fixed(".MaxValue", new(typeof(long).FullName!, platformBigInt.MaxValue));
-            }
             if (crA011 && kind == typeof(BooleanAttributeMetadata))
             {
                 BooleanOptions(name);

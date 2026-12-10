@@ -68,3 +68,11 @@
 2026-12-09 23:00 Asia/Taipei (UTC+08:00)｜CR-A-015 BigInt builder 與系統 versionnumber 相容性測試及 G4 專用 scope／apply reject 定向 22／22 通過，TRX SHA-256 7FE0F206E0AC4FE0E00F58589F9572C4DEACF63844F1C8EA12EDD4A0F7641B69；均為離線候選。
 
 2026-12-09 23:04 Asia/Taipei (UTC+08:00)｜加入BigInt metadata builder 正向測試後完整 Deployment.Tests Release 4,105／4,147 通過、42 NotExecuted、0 失敗；最終 TRX SHA-256 B647594CC9DAE71669D28ED218F7A03FC14231D835EBB6EABF9F89B6BD025A12。
+
+2026-12-11 05:21 Asia/Taipei (UTC+08:00)｜G3-0 D365 將空白選填字串讀回為 null。依 g301 的 95 筆 seed 單一交易回執與逐鍵唯讀比對，將 13 筆空白 `new_qualification` 從 Create 候選省略，保留該欄 null；理由是 Dataverse 對空白 optional string 的實際讀回語意為 null，逐欄核對不應要求不可保存的空字串。非空描述維持原值，加入定向回歸測試。
+
+2026-12-11 06:08 Asia/Taipei (UTC+08:00)｜依 D365 9.1 on-prem 官方 metadata 契約，CR-A-012 未部署的 Int64 版次改為固定 19 位補零字串，避免使用內部限定 BigInt 屬性；原 apply request fault detail 遺失，故根因仍標推論。既有欄位與已成功 additions 保留，產生新 plan 後依 02 §7.2 驗證。
+
+2026-12-11 06:08 Asia/Taipei (UTC+08:00)｜CR-A-012 線上錯誤定位：D365 9.1 on-prem 官方 metadata 契約把 BigIntAttributeMetadata 限於內部用途；本次部分 Apply 排序首個未完成 CreateAttribute 為 new_leaverequest.new_businessversion BigInt，已成功新增的三個先前欄位和後續未完成欄讀回吻合。缺 request 原文，記為高度可信原因而非直接 fault 內容。未部署版次欄改為正 Int64 的固定 19 位十進位補零 String，以符合現場支援型別且保持版次精度；RowVersion 照舊獨立。
+
+2026-12-11 07:26 Asia/Taipei (UTC+08:00)｜CR-A-011／012／015 與 G2-2 的尚未部署業務版次、世代、fence、原操作 GUID 欄位，統一採 Int64 固定 19 位補零字串或 canonical GUID String(36)，不再讓部署工具建立自訂 BigInt／UniqueIdentifier 欄。此修正只影響尚未 Published 的候選；讀回投影仍辨識既有 metadata 型別並在不相符時拒絕，不改任何已存在欄位。CR-A-012 原因仍以讀回順序推論，待重產 fresh plan 後依 CR-A-011→CR-A-012 順序續作。外部雙模型審查因供應商額度不足未完成。

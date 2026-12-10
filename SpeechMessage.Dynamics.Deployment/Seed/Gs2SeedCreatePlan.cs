@@ -13,6 +13,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 
@@ -127,7 +129,8 @@ internal static class Gs2SeedCreatePlan
         foreach (var pair in expected.Attributes)
         {
             if (!existing.Attributes.TryGetValue(pair.Key, out var actual) || !EquivalentValue(pair.Value, actual, roleIds, groupIds))
-                throw Invalid();
+                throw new Gs2SeedMismatchException(expected.LogicalName,
+                    Identity(expected, roleIds, groupIds, allowUnresolvedReferences: true), pair.Key, pair.Value, actual);
         }
     }
 
@@ -209,3 +212,30 @@ internal sealed record Gs2SeedCreateBatch(ExecuteTransactionRequest Transaction,
 /// <param name="Id">資料庫正式列識別；規劃階段尚未讀回時為空 GUID。</param>
 /// <param name="SeedIdentity">依該實體 alternate key 欄位形成的固定識別文字。</param>
 internal sealed record Gs2SeedVerifiedRow(string Entity, Guid Id, string SeedIdentity);
+
+/// <summary>只攜帶固定清冊的實體與穩定種子識別，供 CLI 診斷值不符而不輸出資料列本文或教會個資。</summary>
+/// <param name="entity">固定 G3-0 清冊的實體邏輯名稱。</param>
+/// <param name="seedIdentity">由版控 seed code 及關聯 code 組成的非個資身份。</param>
+/// <param name="attribute">出現值差異的固定清冊欄位邏輯名稱。</param>
+/// <param name="expected">固定清冊中的候選欄值。</param>
+/// <param name="actual">D365 唯讀查回的欄值。</param>
+internal sealed class Gs2SeedMismatchException(string entity, string seedIdentity, string attribute, object? expected, object? actual)
+    : Exception("G3 seed data differs from its versioned source.")
+{
+    internal string Entity { get; } = entity;
+    internal string SeedIdentity { get; } = seedIdentity;
+    internal string Attribute { get; } = attribute;
+    internal string ExpectedShape { get; } = Describe(expected);
+    internal string ActualShape { get; } = Describe(actual);
+
+    private static string Describe(object? value) => value switch
+    {
+        string text => "string:length=" + text.Length.ToString(CultureInfo.InvariantCulture) + ";sha256=" +
+            Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))),
+        OptionSetValue option => "option=" + option.Value.ToString(CultureInfo.InvariantCulture),
+        DateTime date => "datetime-ticks=" + date.Ticks.ToString(CultureInfo.InvariantCulture),
+        EntityReference reference => "lookup=" + reference.LogicalName,
+        null => "null",
+        _ => value.GetType().Name
+    };
+}

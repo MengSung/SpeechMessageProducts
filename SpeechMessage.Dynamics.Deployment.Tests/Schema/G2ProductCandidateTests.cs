@@ -64,7 +64,7 @@ public sealed class G2ProductCandidateTests
             ("new_name", "string", 100, true),
             ("new_tenantid", "lookup", 0, true),
             ("new_weekkey", "string", 8, true),
-            ("new_version", "bigint", 0, true),
+            ("new_version", "string", 19, true),
             ("new_payload", "memo", 1_000_000, true),
             ("new_expiresweek", "string", 8, true),
             ("new_retentionstatus", "choice", 0, true)

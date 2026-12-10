@@ -1,9 +1,9 @@
 /*
  * 檔案整體說明
  *
- * 目的與定位：提供 G3-0 版控種子的 goodshepherd20 實機執行入口，僅接受既有且已驗證的測試教會代碼。
- * 主要流程：嚴格解析命令、持有 G3-0 D365 環境鎖與組織寫鎖、確認伺服器及測試 Account、驗四把 Active key，
- * 依同教會已發布列建立只 Create 的單一交易，提交後重新查詢並逐欄驗證 95 個穩定替代鍵。
+ * 目的與定位：提供 G3-0 測試教會種子的唯讀盤點與 goodshepherd20 實機執行入口，只接受線 C 固定測試教會代碼。
+ * 主要流程：嚴格解析命令、持有 G3-0 D365 環境鎖與組織鎖、確認伺服器及測試 Account、驗四把 Active key；
+ * 盤點命令只查詢及輸出逐鍵回執，寫入命令則依同教會已發布列建立只 Create 的單一交易，之後重新查詢並逐欄驗證 95 個穩定替代鍵。
  * 使用邊界與維護：SDK lease、寫鎖、取消期限及查詢快照只由本次命令持有；資料查詢依唯一 Account GUID 限定，最多收取 400 列，資源反序釋放。
  * 失敗行為：拒絕非測試組織／教會、欄鍵或清冊漂移、重複身份、既有種子值修改及 transaction 回應不完整；未知結果不重送，重跑須先依鍵讀回。
  * 驗證：離線 Create plan 測試不連線；LiveGS2 與實際命令成功回執才可證明 D365 種子已寫入及讀回。
@@ -28,6 +28,7 @@ namespace SpeechMessage.Dynamics.Deployment.Seed;
 internal static class Gs2SeedDeployment
 {
     internal const string CommandName = "seed-gs2";
+    internal const string InspectCommandName = "inspect-gs2-seed";
     private const int MaximumExistingRowsPerBatch = 400;
     private static readonly Guid Goodshepherd20Id = new("ec4d281b-bbe7-f111-8cce-00155d007916");
     private static readonly (string Entity, string Key, string[] Attributes)[] RequiredKeys =
@@ -43,7 +44,7 @@ internal static class Gs2SeedDeployment
         Action<Exception> report, string sharedLockDirectory, string? artifactRoot, TimeSpan? writeLockTimeout,
         CancellationToken cancellationToken)
     {
-        if (!TryParse(args, target, out var code))
+        if (!TryParse(args, target, out var code, out var inspect))
         {
             output.WriteLine("G3 seed command arguments are invalid or outside goodshepherd20 test scope.");
             return 2;
@@ -77,6 +78,25 @@ internal static class Gs2SeedDeployment
                 RequirePublishedSeedTables(lease.Service, deadline.Token);
                 var before = ReadTenantRows(lease.Service, expectedRows, account.Id, deadline.Token);
                 var batch = Gs2SeedCreatePlan.Build(expectedRows, before, account.Id);
+                if (inspect)
+                {
+                    _ = SchemaFiles.WriteNew(operationRoot, "seed-gs2-inspection.json", new
+                    {
+                        Organization = target.Name,
+                        OrganizationId = Goodshepherd20Id,
+                        TenantCode = code,
+                        TenantId = account.Id,
+                        ExpectedCount = expectedRows.Count,
+                        ExistingVerifiedCount = batch.ReadbackCount,
+                        MissingCount = batch.CreateCount,
+                        Rows = batch.VerifiedRows
+                    });
+                    output.WriteLine("G3 seed inspection completed without D365 writes; verified=" +
+                        batch.ReadbackCount.ToString(CultureInfo.InvariantCulture) + "; missing=" +
+                        batch.CreateCount.ToString(CultureInfo.InvariantCulture) + "; tenant=" + code + ".");
+                    return 0;
+                }
+
                 _ = SchemaFiles.WriteNew(operationRoot, "seed-gs2-in-flight.json", new
                 {
                     Organization = target.Name,
@@ -123,6 +143,14 @@ internal static class Gs2SeedDeployment
             output.WriteLine("G3 seed command cancelled.");
             return 130;
         }
+        catch (Gs2SeedMismatchException exception)
+        {
+            try { report(exception); } catch { }
+            output.WriteLine("G3 seed readback mismatch; entity=" + exception.Entity + "; identity=" +
+                exception.SeedIdentity + "; attribute=" + exception.Attribute + "; expected=" + exception.ExpectedShape +
+                "; actual=" + exception.ActualShape + ". No transaction retry was attempted.");
+            return 1;
+        }
         catch (Exception exception)
         {
             try { report(exception); } catch { }
@@ -133,9 +161,14 @@ internal static class Gs2SeedDeployment
 
     /// <summary>固定語法只允許一個已核准好牧人測試教會代碼，不接收 caller 提供的 Account GUID。</summary>
     internal static bool TryParse(string[] args, OrganizationDefinition target, out string code)
+        => TryParse(args, target, out code, out _);
+
+    /// <summary>盤點命令與寫入命令共用固定教會白名單，呼叫端可區分唯讀模式而不擴大資料範圍。</summary>
+    internal static bool TryParse(string[] args, OrganizationDefinition target, out string code, out bool inspect)
     {
         code = "";
-        if (args.Length != 5 || args[0] != CommandName || target is not { Kind: "test", Name: "goodshepherd20" } ||
+        inspect = args.Length > 0 && args[0] == InspectCommandName;
+        if (args.Length != 5 || args[0] is not (CommandName or InspectCommandName) || target is not { Kind: "test", Name: "goodshepherd20" } ||
             args[1] != "--org" || args[2] != "goodshepherd20" || args[3] != "--tenant-code" ||
             !TestTenantService.IsAllowedCode("GoodShepherd2", args[4]) || !IsLaneCCode(args[4]))
             return false;
