@@ -19,3 +19,12 @@
 - 結果：整合奉獻／課程後 Release Core 差勤 net10.0、net48 各 29，Web 差勤／課程／奉獻／匿名 API 22。公務日曆來源雜湊、附件 64 項並行讀寫與精確清理已留候選證據。
 - 外部雙模型審查因供應商額度不足未完成。付款、權限、跨教會與資源安全的外部審查及最終交付驗收待第二輪。
 - 待補：正確法定假別清冊尚未交付，部署時沒有假別資源則拒絕初始化；D365、F9、F4、F8 與行事曆及附件 ACL 留 R2-A-022。
+
+
+## 2026-12-11 05:20 Asia/Taipei (UTC+08:00) 續作檢查
+
+- 線 C 04:45 CR-A-012 回執為部分新增：三個新表外殼、停班 Active key 候選欄與請假 DateOnly 起訖欄已讀回，但 Active key 尚無、業務列寫入為零、78 項待套用。差勤正式 D365 DI 與 LiveGS2 必須保持關閉。
+- 串行 Release 離線回歸：Core Leave net10.0／net48 各 32／32；Web `LeavePersistenceContractAdapterTests`、`D365LeaveEntryOptionsTests`、`LeaveEndpointTests`、`CompositionTests` 合計 72／72。文件說明檢查 3,326 檔零失敗，`git diff --check` 通過。這些結果只驗現有核心、唯讀選項與 fail-closed Host，沒有跨程序 D365 交易證據。
+- 新增【暫定】CR-A-016 `new_leavescopefence` 以應對範圍查詢的跨主機 phantom／額度競爭，並通知線 C 核 metadata、CAS 與交易請求量。最大 366 日下的 fence／明細／分錄／日曆意圖總請求數仍待核算；沒有把未驗證的交易上限當成通過條件。
+- g301 G3-0 種子回執為 95／95 讀回，但該空教會無 admin、會友與 Channel，不能作為 F12 LiveGS2 主體。
+- 外部雙模型審查因供應商額度不足未完成；未呼叫 Gemini、Claude 或 runner，也未標記為通過。
