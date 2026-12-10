@@ -269,6 +269,21 @@ public sealed class BillingTimelineTests
         Assert.Empty(authority.InvoiceEvents);
     }
 
+    /// <summary>Contact 綁定世代含控制字元時拒絕 D1 排程，整筆開帳交易不得發布部分資料。</summary>
+    [Fact]
+    public async Task Billing_D1ControlCharacterInBindingVersion_RollsBackCycleAndJobs()
+    {
+        var authority = new BillingTestAuthority();
+        var contact = Assert.Single(authority.Contacts);
+        authority.Contacts = [contact with { BindingVersion = "binding" + (char)0x1F }];
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Timeline(authority).OpenAsync(authority.Scope, Snapshot(1)));
+
+        Assert.Empty(authority.Cycles);
+        Assert.Empty(authority.Jobs);
+        Assert.Empty(authority.InvoiceEvents);
+    }
     /// <summary>一筆錯教會或重複正式 ID 使整份出帳與通知候選回復。</summary>
     [Theory]
     [InlineData(true)]

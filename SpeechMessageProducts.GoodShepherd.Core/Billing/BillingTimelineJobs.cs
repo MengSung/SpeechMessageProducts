@@ -10,6 +10,7 @@
  */
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using SpeechMessage.Localization;
@@ -166,7 +167,8 @@ public sealed class BillingTimelineJobs
                 throw new InvalidOperationException("Invalid billing contact scope or identity.");
             if (!contact.IsBillingContact || !contact.IsActive) continue;
             if (contact.ChannelId is not { } channelId || channelId == Guid.Empty ||
-                contact.BindingVersion is not { Length: > 0 and <= 64 })
+                contact.BindingVersion is not { Length: > 0 and <= 64 } bindingVersion ||
+                bindingVersion.Any(char.IsControl))
                 throw new InvalidOperationException("The D1 recipient has no durable Channel binding snapshot.");
             result.Add(contact);
         }

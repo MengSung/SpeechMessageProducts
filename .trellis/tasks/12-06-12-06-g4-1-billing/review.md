@@ -45,3 +45,11 @@
 - 本地檢查確認 D1 開帳快照包含原 Channel GUID 與 Account／Contact RowVersion；F4 消費重新比對當次 claim owner、原帳期、帳務聯絡人、目前 Channel 及綁定世代，並在 D365 lease 釋放後才呼叫 F5。授權上限為一分鐘且不超過 F4 lease。
 - Release 驗證為 D1 authority 3／3、完整 Web.Tests 2,696／2,696、Core Tests net10.0／net48 各 1,092／1,092、檔案說明 3,326 檔零失敗。這些均為離線 SDK／Host 合成案例。
 - CR-A-014 尚無本輪新鮮 Published readback，未連 D365、LINE 或銀行，未執行 LiveGS2。外部雙模型審查因供應商額度不足未完成，不標記為已通過。
+
+## 2026-12-11 D1 收件人綁定快照輸入檢查
+
+2026-12-11 07:57 Asia/Taipei (UTC+08:00)｜重基到最新線 A 候選後，保留遠端已具備的 D1 原 Channel／Contact 綁定世代快照及 F4 owner fence。補上拒絕含控制字元世代值的條件與整筆回復案例。
+
+- BillingTimelineTests Release net10.0、net48 各 18／18 通過。
+- CR-A-014 Published readback 與 LiveGS2 未完成，G4-1 保持進行中。
+- 外部雙模型審查因供應商額度不足未完成，未標記為通過。
