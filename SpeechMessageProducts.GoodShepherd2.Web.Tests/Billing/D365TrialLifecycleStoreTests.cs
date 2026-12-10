@@ -2,7 +2,8 @@
  * 檔案整體說明
  * 目的與定位：驗證 G4-2 D365 試用生命週期候選在 CR-A-015 結構尚未發布或形狀不符時拒絕所有權威資料列操作。
  * 主要流程：使用嚴格合成 IDataverseConnectionManager、短效 lease、固定測試組織身分及可控 RetrieveEntityResponse，
- * 直接呼叫四個 Core port，確認未通過 Published metadata gate 時不讀取或寫入任何業務資料列。
+ * 直接呼叫四個 Core port，確認 account、claim、cleanup、menu-swap、trialjob 與 lifecycle-incident 六項 Published metadata
+ * 都完成核對之前，不讀取或寫入任何業務資料列；metadata gate 通過後的業務操作仍刻意 fail closed。
  * 信任邊界與隔離：測試不連線真實 D365、銀行、LINE 或排程，不執行 LiveGS2，也不建立 schema 或業務資料；
  * 每個案例獨佔合成 SDK 與 lease，結束時確認 lease 被確定歸還，沒有跨案例狀態。
  * 故障注入與決定性斷言：缺少實體、主鍵／Owner／Audit／RowVersion、必要欄位、Lookup 目標或 Active key 時，
@@ -33,7 +34,7 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Billing;
 /// <summary>確認未發布的 G4-2 中繼資料在任何業務資料列 I/O 前封閉四個 Core port。</summary>
 public sealed class D365TrialLifecycleStoreTests
 {
-    /// <summary>四個 authority 的十二個方法都必須先完成完整 Published metadata 守門，再以固定契約拒絕業務操作。</summary>
+    /// <summary>四個 authority 的十二個方法都必須核對六項 Published metadata，再以固定契約拒絕業務操作。</summary>
     [Fact]
     public async Task EveryAuthorityMethod_ValidatesAllPublishedMetadataThenFailsClosed()
     {
@@ -43,7 +44,7 @@ public sealed class D365TrialLifecycleStoreTests
 
             await Assert.ThrowsAsync<D365TrialLifecycleContractException>(() => invoke(scenario)(CancellationToken.None));
 
-            Assert.Equal(4, scenario.PublishedMetadataReads);
+            Assert.Equal(6, scenario.PublishedMetadataReads);
             Assert.Equal(0, scenario.BusinessRowReads);
             Assert.Equal(0, scenario.BusinessRowWrites);
             Assert.Equal(1, scenario.LeaseDisposals);
@@ -112,11 +113,13 @@ public sealed class D365TrialLifecycleStoreTests
 
     /// <summary>測試逐個移除或扭曲 CR-A-015 的必要 Published metadata，並斷言業務資料列操作為零。</summary>
     [Theory]
-    [InlineData("account")]
-    [InlineData("new_gs2trialclaim")]
-    [InlineData("new_gs2cleanupresource")]
-    [InlineData("new_gs2menuswap")]
-    public async Task MissingPublishedEntity_RejectsBeforeBusinessRows(string missingEntity)
+    [InlineData("account", 1)]
+    [InlineData("new_gs2trialclaim", 2)]
+    [InlineData("new_gs2cleanupresource", 3)]
+    [InlineData("new_gs2menuswap", 4)]
+    [InlineData("new_gs2trialjob", 5)]
+    [InlineData("new_gs2lifecycleincident", 6)]
+    public async Task MissingPublishedEntity_RejectsBeforeBusinessRows(string missingEntity, int expectedMetadataReads)
     {
         var scenario = new Scenario(missingEntity);
         var exception = await Assert.ThrowsAsync<D365TrialLifecycleContractException>(() =>
@@ -124,6 +127,7 @@ public sealed class D365TrialLifecycleStoreTests
                 Guid.NewGuid(), CancellationToken.None));
 
         Assert.Contains("G4-2", exception.Message, StringComparison.Ordinal);
+        Assert.Equal(expectedMetadataReads, scenario.PublishedMetadataReads);
         Assert.Equal(0, scenario.BusinessRowReads);
         Assert.Equal(0, scenario.BusinessRowWrites);
         Assert.Equal(1, scenario.LeaseDisposals);
@@ -141,6 +145,18 @@ public sealed class D365TrialLifecycleStoreTests
     [InlineData("missing-key-field")]
     [InlineData("key-pending")]
     [InlineData("key-order")]
+    [InlineData("support-primary-id")]
+    [InlineData("support-primary-name")]
+    [InlineData("support-ownership")]
+    [InlineData("support-audit")]
+    [InlineData("support-concurrency")]
+    [InlineData("support-key-order")]
+    [InlineData("support-key-pending")]
+    [InlineData("support-jobkind-type")]
+    [InlineData("support-generation-type")]
+    [InlineData("support-incidentkey-type")]
+    [InlineData("support-missing-key-field")]
+    [InlineData("support-lookup-target")]
     public async Task MismatchedPublishedMetadata_RejectsBeforeBusinessRows(string metadataFault)
     {
         var scenario = new Scenario(string.Empty, metadataFault);
@@ -210,7 +226,7 @@ public sealed class D365TrialLifecycleStoreTests
         internal D365TrialLifecycleStore Store { get; }
         /// <summary>已 Dispose 的 lease 數，檢查單一 owner 的確定性清理。</summary>
         internal int LeaseDisposals { get; private set; }
-        /// <summary>已讀取的非 AsIfPublished entity metadata 數，通過 gate 前必須逐項讀四個 entity。</summary>
+        /// <summary>已讀取的非 AsIfPublished entity metadata 數，六項 CR-A-015 entity 均需讀取。</summary>
         internal int PublishedMetadataReads { get; private set; }
         /// <summary>在任何 metadata gate 通過前不得發生的業務 Retrieve 數。</summary>
         internal int BusinessRowReads { get; private set; }
@@ -253,19 +269,78 @@ public sealed class D365TrialLifecycleStoreTests
             var metadata = new EntityMetadata
             {
                 LogicalName = logicalName,
-                OwnershipType = faulty("ownership") ? OwnershipTypes.OrganizationOwned : OwnershipTypes.UserOwned,
-                IsAuditEnabled = new BooleanManagedProperty(!faulty("audit"))
+                OwnershipType = faulty("ownership") ||
+                    logicalName is "new_gs2trialjob" or "new_gs2lifecycleincident" && faulty("support-ownership")
+                        ? OwnershipTypes.OrganizationOwned : OwnershipTypes.UserOwned,
+                IsAuditEnabled = new BooleanManagedProperty(!faulty("audit") &&
+                    !(logicalName is "new_gs2trialjob" or "new_gs2lifecycleincident" && faulty("support-audit")))
             };
-            SetMetadata(metadata, nameof(EntityMetadata.PrimaryIdAttribute), faulty("primary-id") ? "wrongid" : account ? "accountid" : logicalName + "id");
-            SetMetadata(metadata, nameof(EntityMetadata.PrimaryNameAttribute), "new_name");
-            SetMetadata(metadata, nameof(EntityMetadata.IsOptimisticConcurrencyEnabled), !faulty("concurrency"));
+            bool supportEntity = logicalName is "new_gs2trialjob" or "new_gs2lifecycleincident";
+            SetMetadata(metadata, nameof(EntityMetadata.PrimaryIdAttribute), faulty("primary-id") || supportEntity && faulty("support-primary-id")
+                ? "wrongid" : account ? "accountid" : logicalName + "id");
+            SetMetadata(metadata, nameof(EntityMetadata.PrimaryNameAttribute),
+                supportEntity && faulty("support-primary-name") ? string.Empty : account ? "name" : "new_name");
+            SetMetadata(metadata, nameof(EntityMetadata.IsOptimisticConcurrencyEnabled),
+                !faulty("concurrency") && !(supportEntity && faulty("support-concurrency")));
             if (account)
                 SetMetadata(metadata, nameof(EntityMetadata.Attributes), new AttributeMetadata[]
                 {
+                    new StringAttributeMetadata { LogicalName = "name" },
                     faulty("generation-type")
                         ? new IntegerAttributeMetadata { LogicalName = "new_trialgeneration" }
                         : new BigIntAttributeMetadata { LogicalName = "new_trialgeneration" }
                 });
+            else if (supportEntity)
+            {
+                string[] supportKeyFields = logicalName == "new_gs2trialjob"
+                    ? ["new_tenantid", "new_trialid", "new_generation", "new_jobkind"]
+                    : ["new_incidentkey"];
+                if (faulty("support-key-order") && logicalName == "new_gs2trialjob")
+                    Array.Reverse(supportKeyFields);
+                var supportKey = new EntityKeyMetadata
+                {
+                    LogicalName = logicalName + "_activekey",
+                    KeyAttributes = supportKeyFields
+                };
+                typeof(EntityKeyMetadata).GetProperty(nameof(EntityKeyMetadata.EntityKeyIndexStatus))!
+                    .SetValue(supportKey, faulty("support-key-pending")
+                        ? EntityKeyIndexStatus.Pending : EntityKeyIndexStatus.Active);
+                SetMetadata(metadata, nameof(EntityMetadata.Keys), new[] { supportKey });
+                var supportAttributes = new List<AttributeMetadata> { new StringAttributeMetadata { LogicalName = "new_name" } };
+                if (logicalName == "new_gs2trialjob")
+                {
+                    supportAttributes.Add(new LookupAttributeMetadata
+                    {
+                        LogicalName = "new_tenantid",
+                        Targets = faulty("support-lookup-target") ? ["contact"] : ["account"]
+                    });
+                    supportAttributes.Add(new LookupAttributeMetadata { LogicalName = "new_trialid", Targets = ["account"] });
+                    supportAttributes.Add(faulty("support-generation-type")
+                        ? new IntegerAttributeMetadata { LogicalName = "new_generation" }
+                        : new BigIntAttributeMetadata { LogicalName = "new_generation" });
+                    supportAttributes.Add(faulty("support-jobkind-type")
+                        ? new StringAttributeMetadata { LogicalName = "new_jobkind" }
+                        : new PicklistAttributeMetadata { LogicalName = "new_jobkind" });
+                }
+                else
+                {
+                    supportAttributes.Add(new LookupAttributeMetadata
+                    {
+                        LogicalName = "new_tenantid",
+                        Targets = faulty("support-lookup-target") ? ["contact"] : ["account"]
+                    });
+                    supportAttributes.Add(new LookupAttributeMetadata { LogicalName = "new_trialid", Targets = ["account"] });
+                    supportAttributes.Add(faulty("support-generation-type")
+                        ? new IntegerAttributeMetadata { LogicalName = "new_generation" }
+                        : new BigIntAttributeMetadata { LogicalName = "new_generation" });
+                    supportAttributes.Add(faulty("support-incidentkey-type")
+                        ? new BigIntAttributeMetadata { LogicalName = "new_incidentkey" }
+                        : new StringAttributeMetadata { LogicalName = "new_incidentkey" });
+                }
+                if (faulty("support-missing-key-field"))
+                    supportAttributes.RemoveAll(attribute => attribute.LogicalName == supportKeyFields[0]);
+                SetMetadata(metadata, nameof(EntityMetadata.Attributes), supportAttributes.ToArray());
+            }
             else
             {
                 string[] fields = logicalName switch
@@ -289,6 +364,7 @@ public sealed class D365TrialLifecycleStoreTests
                     .SetValue(key, faulty("key-pending") ? EntityKeyIndexStatus.Pending : EntityKeyIndexStatus.Active);
                 SetMetadata(metadata, nameof(EntityMetadata.Keys), new[] { key });
                 var attributes = new List<AttributeMetadata>();
+                attributes.Add(new StringAttributeMetadata { LogicalName = "new_name" });
                 foreach (var field in fields)
                 {
                     if (field is "new_tenantid" or "new_trialid")

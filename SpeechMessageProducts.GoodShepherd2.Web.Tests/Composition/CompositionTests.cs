@@ -123,7 +123,7 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
                 app.Services.GetRequiredService<IBillingD1RecipientAuthority>());
             Assert.IsType<BillingD1NotificationDispatcher>(
                 app.Services.GetRequiredService<BillingD1NotificationDispatcher>());
-            var lifecycleAdapter = Assert.IsType<LifecyclePersistenceContractAdapter>(
+            var lifecycleAdapter = Assert.IsType<D365TrialLifecycleStore>(
                 app.Services.GetRequiredService<SpeechMessageProducts.GoodShepherd.Core.Lifecycle.ITrialMaintenanceStore>());
             Assert.Same(lifecycleAdapter,
                 app.Services.GetRequiredService<SpeechMessageProducts.GoodShepherd.Core.Lifecycle.IRetentionStore>());

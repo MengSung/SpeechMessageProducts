@@ -62,9 +62,9 @@ public sealed class LifecyclePersistenceContractAdapterTests
     }
 
     /// <summary>
-    /// 真正 Program.BuildApplication Host 必須註冊四個相同的 scoped fail-closed adapter；
+    /// 真正 Program.BuildApplication Host 必須註冊四個相同的 scoped D365 adapter；
     /// 有效合成 F6/F8 身分抵達兩條端點時，缺少 Published metadata／Active key 證據只能產生受控失敗，不能回 503、查無或成功。
-    /// LIFF 身分解析會各借用並歸還一個合成 SDK lease；G4-2 adapter 本身不得再取得 lease 或呼叫生命週期 gateway。
+    /// LIFF 身分解析與 G4-2 adapter 各自借用並歸還一個合成 SDK lease；adapter 不得在 metadata gate 失敗後呼叫生命週期 gateway。
     /// </summary>
     [Fact]
     public async Task ProgramHost_ResolvesLifecycleAuthorities_AndUnavailablePublishedContractDoesNotReturn503()
@@ -110,7 +110,7 @@ public sealed class LifecyclePersistenceContractAdapterTests
             await host.InitializeAsync();
             using (var scope = host.Services.CreateScope())
             {
-                var adapter = Assert.IsType<LifecyclePersistenceContractAdapter>(
+                var adapter = Assert.IsType<D365TrialLifecycleStore>(
                     scope.ServiceProvider.GetRequiredService<ITrialMaintenanceStore>());
                 Assert.Same(adapter, scope.ServiceProvider.GetRequiredService<IRetentionStore>());
                 Assert.Same(adapter, scope.ServiceProvider.GetRequiredService<ITenantCleanupAuthority>());
@@ -131,8 +131,8 @@ public sealed class LifecyclePersistenceContractAdapterTests
                     await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
             }
 
-            Assert.Equal(2, host.LeaseAcquires);
-            Assert.Equal(2, host.LeaseReleases);
+            Assert.Equal(4, host.LeaseAcquires);
+            Assert.Equal(4, host.LeaseReleases);
             Assert.Equal(0, host.ActiveLeases);
             access.Verify(policy => policy.AuthorizeAsync(
                     Moq.It.Is<Actor>(actor => actor.ContactId != Guid.Empty &&

@@ -2,8 +2,8 @@
  * 檔案整體說明
  * 目的與定位：G4-2 D365 試用生命週期四個 Core port 的隔離候選，依 CR-A-015 僅限 goodshepherd20 測試組織。
  * 主要流程：每次呼叫先檢查呼叫端取消、固定產品及組織設定，再借用單次 SDK lease 驗證 WhoAmI 與組織唯一名稱；
- * 接著以 RetrieveAsIfPublished=false 取得 Account、claim、cleanup resource、menu swap 的新鮮 metadata，核對
- * 試用世代欄位能力、UserOwned／Audit／樂觀並行及三把 Active alternate key。任一缺少或形狀不符即在業務列 I/O 前拒絕。
+ * 接著以 RetrieveAsIfPublished=false 取得 Account、claim、cleanup resource、menu swap、trial job 與 lifecycle incident
+ * 的新鮮 metadata，核對試用世代欄位能力、UserOwned／Audit／樂觀並行及所有候選 Active alternate key。任一缺少或形狀不符即在業務列 I/O 前拒絕。
  * 適用範圍與不變條件：CR-A-015 目前仍是暫定欄鍵提案，未交付發布 SDK 讀回；完整欄位映射、同交易 F8 權限、
  * account RowVersion CAS、租約 fence 及原事件復原尚無可執行的權威契約。因此 metadata 通過也不會讀寫業務列，
  * 而是回固定契約例外；不得把暫定欄位推測成已核定結構或回報成功／查無／衝突。
@@ -41,6 +41,8 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
     private const string TrialClaim = "new_gs2trialclaim";
     private const string CleanupResource = "new_gs2cleanupresource";
     private const string MenuSwap = "new_gs2menuswap";
+    private const string TrialJob = "new_gs2trialjob";
+    private const string LifecycleIncident = "new_gs2lifecycleincident";
     private const string TrialGeneration = "new_trialgeneration";
     private const int Yes = 100000001;
     private readonly IDataverseConnectionManager manager;
@@ -117,7 +119,7 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
         return Task.FromException(new D365TrialLifecycleContractException());
     }
 
-    /// <summary>在業務列 I/O 前驗證固定部署、實際組織及所有四組新鮮 Published metadata。</summary>
+    /// <summary>在業務列 I/O 前驗證固定部署、實際組織及六項新鮮 Published metadata。</summary>
     private void EnsurePublishedContract(LifecycleScope scope, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -139,13 +141,15 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
         }, cancellationToken);
     }
 
-    /// <summary>要求明確的非 AsIfPublished metadata、正式主鍵及 CR-A-015 已提議的 Active keys。</summary>
+    /// <summary>要求明確的非 AsIfPublished metadata、正式主鍵及 CR-A-015 已提議的所有 Active keys。</summary>
     private static void RequirePublishedContract(IOrganizationService service)
     {
         var account = ReadMetadata(service, "account");
         var claim = ReadMetadata(service, TrialClaim);
         var cleanup = ReadMetadata(service, CleanupResource);
         var swap = ReadMetadata(service, MenuSwap);
+        var job = ReadMetadata(service, TrialJob);
+        var incident = ReadMetadata(service, LifecycleIncident);
 
         if (account.PrimaryIdAttribute != "accountid" || !HasBigInt(account, TrialGeneration) ||
             account.IsOptimisticConcurrencyEnabled != true)
@@ -155,6 +159,9 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
         RequireTable(cleanup, CleanupResource,
             ["new_tenantid", "new_trialid", "new_generation", "new_resourcekind", "new_resourceid"]);
         RequireTable(swap, MenuSwap, ["new_tenantid", "new_trialid", "new_generation"]);
+        RequireSupportTable(job, TrialJob,
+            ["new_tenantid", "new_trialid", "new_generation", "new_jobkind"]);
+        RequireSupportTable(incident, LifecycleIncident, ["new_incidentkey"]);
     }
 
     /// <summary>只讀取發布 metadata；response 缺失、LogicalName 不一致或候選要求 AsIfPublished 都拒絕。</summary>
@@ -191,6 +198,26 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
             !HasRequiredAccountLookup(metadata, "new_tenantid") ||
             !HasRequiredAccountLookup(metadata, "new_trialid") ||
             keyFields.Contains("new_generation", StringComparer.Ordinal) && !HasBigInt(metadata, "new_generation"))
+            throw new D365TrialLifecycleContractException();
+    }
+
+    /// <summary>驗證 CR-A-015 兩個暫定續作實體的識別、隔離欄位、型別與精確 Active key 欄序。</summary>
+    private static void RequireSupportTable(EntityMetadata metadata, string logicalName, string[] keyFields)
+    {
+        var keys = metadata.Keys?.Where(candidate => candidate.KeyAttributes is not null &&
+            candidate.KeyAttributes.SequenceEqual(keyFields, StringComparer.Ordinal)).ToArray();
+        var attributes = metadata.Attributes;
+        bool validFields = logicalName == TrialJob
+            ? HasRequiredAccountLookup(metadata, "new_tenantid") && HasRequiredAccountLookup(metadata, "new_trialid") &&
+                HasBigInt(metadata, "new_generation") &&
+                attributes?.OfType<PicklistAttributeMetadata>().Count(attribute => attribute.LogicalName == "new_jobkind") == 1
+            : HasRequiredAccountLookup(metadata, "new_tenantid") && HasRequiredAccountLookup(metadata, "new_trialid") &&
+                HasBigInt(metadata, "new_generation") && HasUniqueAttributes(metadata, keyFields) &&
+                attributes?.OfType<StringAttributeMetadata>().Count(attribute => attribute.LogicalName == "new_incidentkey") == 1;
+
+        if (metadata.PrimaryIdAttribute != logicalName + "id" || metadata.PrimaryNameAttribute != "new_name" ||
+            metadata.OwnershipType != OwnershipTypes.UserOwned || metadata.IsAuditEnabled?.Value != true ||
+            metadata.IsOptimisticConcurrencyEnabled != true || !validFields || keys is not [{ EntityKeyIndexStatus: EntityKeyIndexStatus.Active }])
             throw new D365TrialLifecycleContractException();
     }
 
