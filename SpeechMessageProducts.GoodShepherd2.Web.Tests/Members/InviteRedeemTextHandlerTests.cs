@@ -1,10 +1,10 @@
 /*
 檔案整體說明
 目的與定位：驗證 G1-7 的邀請 Host 組合與唯一邀請文字入口在既有 ChurchMessageDispatcher 中的分派契約。
-主要功能與流程：交付合成的已驗事件、權威範圍及兌換回執，核對原 Webhook 事件與穩定作業 ID 只交線 A 的管理員用途處理器，並確認固定測試組織可解析 D365 邀請碼資料端與 Channel scope resolver。
+主要功能與流程：交付合成的已驗事件、權威範圍及兌換回執，核對原 Webhook 事件與穩定作業 ID 只交線 A 的管理員用途處理器；用途處理失敗後重送原事件時，驗證分派端沿原 OperationId 續辦。另確認固定測試組織可解析 D365 邀請碼資料端與 Channel scope resolver。
 注入跨教會回執、異主體、重複欄位與用途組合缺漏，驗證不派送或不耗用邀請。
 使用邊界與維護：測試使用獨立的合成依賴及事件文件。文件由各案例處置，等待分派返回才完成；
-不連 LINE、D365 或平台 SQL。故障案例涵蓋異教會、異 Channel、異主體、空回執及事件識別漂移；實際持久兌換與資源讀回須另行驗收。
+用途失敗後的重送只證明呼叫端攜帶相同原事件與作業鍵，D365 store 的交易去重另由其合成 SDK 測試負責；本測試不宣稱併入邀請耗用與用途副作用的單一交易。測試不連 LINE、D365 或平台 SQL。故障案例涵蓋異教會、異 Channel、異主體、空回執及事件識別漂移；實際持久兌換與資源讀回須另行驗收。
 */
 using System.Text.Json;
 using LineMessagingProcessor.AspNetCore.Webhooks;
@@ -81,6 +81,58 @@ public sealed class InviteRedeemTextHandlerTests
             Assert.Equal("original-event", value.SourceWebhookEventId);
         });
         admin.Verify(x => x.HandleAsync(It.IsAny<InviteRedemption>(), default), Times.Exactly(2));
+    }
+
+    /// <summary>用途續作失敗後，重送原 Webhook 必須取回同一兌換操作並再次交給同一用途處理器。</summary>
+    [Fact]
+    public async Task InviteRedeem_PurposeFailure_RetryUsesOriginalWebhookOperation()
+    {
+        var scope = new InviteScope(Guid.NewGuid(), Guid.NewGuid());
+        var receipt = new InviteRedemption(Guid.NewGuid(), scope, InvitePurpose.ProxyRegistration, Subject, null);
+        var authority = new ScopeResolver(scope);
+        var codes = new Mock<IInviteCodeService>(MockBehavior.Strict);
+        var requests = new List<InviteRedeemRequest>();
+        codes.Setup(service => service.RedeemAsync(It.IsAny<InviteRedeemRequest>(), default))
+            .Returns((InviteRedeemRequest request, CancellationToken _) =>
+            {
+                requests.Add(request);
+                return Task.FromResult<InviteRedemption?>(receipt with
+                {
+                    OperationId = request.OperationId,
+                    SourceWebhookEventId = request.SourceWebhookEventId
+                });
+            });
+
+        var purposeCalls = 0;
+        var proxy = Handler(InvitePurpose.ProxyRegistration);
+        proxy.Setup(service => service.HandleAsync(It.IsAny<InviteRedemption>(), default))
+            .Returns((InviteRedemption _, CancellationToken _) =>
+            {
+                purposeCalls++;
+                if (purposeCalls == 1)
+                    throw new InvalidOperationException("synthetic purpose continuation failure");
+                return Task.CompletedTask;
+            });
+        var handler = new InviteRedeemTextHandler(authority, codes.Object,
+        [
+            Handler(InvitePurpose.Administrator).Object,
+            Handler(InvitePurpose.MemberBinding).Object,
+            proxy.Object
+        ]);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => handler.HandleAsync(Envelope(), default).AsTask());
+        await handler.HandleAsync(Envelope(), default);
+
+        Assert.Equal(2, requests.Count);
+        Assert.NotEqual(Guid.Empty, requests[0].OperationId);
+        Assert.Equal(requests[0].OperationId, requests[1].OperationId);
+        Assert.All(requests, request => Assert.Equal("original-event", request.SourceWebhookEventId));
+        Assert.Equal(2, purposeCalls);
+        proxy.Verify(service => service.HandleAsync(It.Is<InviteRedemption>(value =>
+            value.InviteId == receipt.InviteId && value.OperationId == requests[0].OperationId &&
+            value.SourceWebhookEventId == "original-event"), default), Times.Exactly(2));
+        codes.Verify(service => service.RedeemAsync(It.IsAny<InviteRedeemRequest>(), default), Times.Exactly(2));
+        codes.VerifyNoOtherCalls();
     }
 
     /// <summary>初次事件只有公開 Channel 前置範圍；成功回執必須由邀請儲存提供非空教會與同 Channel。</summary>
