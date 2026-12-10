@@ -89,3 +89,9 @@ ew_isemployee=true 僅供範本選取，法律適用及生效日仍待教會確�
 - Release 定向測試 3／3、檔案說明 3,330／0、`git diff --check` 通過。序列化保留繁中後依 Dataverse 字元上限驗證。
 - 外部雙模型審查因供應商額度不足未完成。此項只完成本機檢查，沒有標為雙模型審查通過。
 - 後續先診斷 CR-A-011 原 apply 的 `FileNotFoundException`，未重用原 plan；另完成 G3-0 受限寫入入口、Active key 驗證及逐鍵讀回。
+
+## 2026-12-11 02:45 Asia/Taipei (UTC+08:00)｜CR-A-012 專用部署候選本機覆核
+
+- 修正 CR-A-012 路由與 schema 驗證的建置缺口，新增 G3-4 goodshepherd20 專用 scope、環境鎖及只新增 plan gate。candidate 明列既有請假鍵欄、DateOnly、BigInt 與 GUID wire 型別，另外限制 UserOwned／Audit／Concurrency、Choice、lookup 與 Active key。
+- 定向測試 7／7 通過；Deployment.Tests Release/net10.0 4,170 通過、42 略過、0 失敗；檔案說明檢查 3,333／0，`git diff --check` 通過。略過項未計通過。
+- 目前只完成離線候選檢查，尚無 CR-A-012 新鮮 plan、apply、verify 或已發布讀回。外部雙模型審查因供應商額度不足未完成，沒有標記為通過。

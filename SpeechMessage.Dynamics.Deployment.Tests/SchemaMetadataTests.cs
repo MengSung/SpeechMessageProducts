@@ -4,7 +4,7 @@
  * 目的與定位：本檔驗證只讀metadata投影真正遵守查詢範圍、完整發布、正式身份、BigInt型別與不保留SDK結果的契約。
  * 測試依賴：MetadataService只允許固定metadata messages、組織languagecode與指定metadata表；業務資料／設定本文／任何資料寫入都拒絕。
  * 故障注入：錯回應、空／重複metadata ID、重複名稱、別組織、空續頁、跨頁重複ID、原SDK故障與caller取消。
- * 相容與斷言：379目標多型lookup完整保留而4097拒絕；內建publisher空prefix保留正式身份；5001筆filter完整分頁且不改Core業務5000限制。
+ * 相容與斷言：CR-A-012 指定的請假／收據 BigInt 與附件 GUID 欄型精確投影；379目標多型lookup完整保留而4097拒絕；內建publisher空prefix保留正式身份；5001筆filter完整分頁且不改Core業務5000限制。
  * 問卷門檻只於核定表欄投影完整整數區間，偏移任一界限使結構規劃判定不相容。
  * 隔離與回收：兩個server組織ID千次並行只回自己的scope，來源mutation不能改已回snapshot；百快照弱參照全部死亡，SDK替身持續存活。
  * 資源生命週期：每案只用合成SDK與記憶體metadata，沒有真連線／token／timer；readonly SDK回應屬性只由測試反射建立，不能搬到產品當setter。
@@ -208,6 +208,60 @@ public sealed class SchemaMetadataTests
         Assert.Null(field.Maximum);
         Assert.Equal("BigInt", accountFields.Single(attribute => attribute.LogicalName == "versionnumber").Type);
         Assert.Equal(0, service.Writes);
+    }
+
+    /// <summary>CR-A-012 指名欄位的 BigInt 與正式 GUID 型別必須逐欄投影，不能擴大到其他同名外欄或寫入 metadata。</summary>
+    [Fact]
+    public void Read_CrA012SpecialTypes_PreservesOnlyDeclaredDataverseTypes()
+    {
+        var service = new MetadataService { OrganizationName = "goodshepherd20" };
+        AddEntity("new_leaverequest", new BigIntAttributeMetadata
+        {
+            MetadataId = Guid.NewGuid(), LogicalName = "new_businessversion",
+            RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.ApplicationRequired),
+            IsSecured = false, IsAuditEnabled = new BooleanManagedProperty(true)
+        });
+        AddEntity("new_leavef9receipt", new BigIntAttributeMetadata
+        {
+            MetadataId = Guid.NewGuid(), LogicalName = "new_requestversion",
+            RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.ApplicationRequired),
+            IsSecured = false, IsAuditEnabled = new BooleanManagedProperty(true)
+        });
+        AddEntity("new_leaveattachment", new UniqueIdentifierAttributeMetadata
+        {
+            MetadataId = Guid.NewGuid(), LogicalName = "new_attachmentid",
+            RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.ApplicationRequired),
+            IsSecured = false, IsAuditEnabled = new BooleanManagedProperty(true)
+        });
+
+        var target = OrganizationCatalog.LoadDefault().GetTest("goodshepherd20");
+        var snapshot = SchemaMetadata.Read(service, target, default);
+
+        Assert.Equal("bigint", Field("new_leaverequest", "new_businessversion").Type);
+        Assert.Equal("bigint", Field("new_leavef9receipt", "new_requestversion").Type);
+        Assert.Equal("uniqueidentifier", Field("new_leaveattachment", "new_attachmentid").Type);
+        Assert.Null(Field("new_leaveattachment", "new_attachmentid").Minimum);
+        Assert.Null(Field("new_leaveattachment", "new_attachmentid").Maximum);
+        Assert.Equal(0, service.Writes);
+
+        SchemaFieldState Field(string entityName, string fieldName) => snapshot.Entities
+            .Single(entity => entity.LogicalName == entityName).Fields.Single(field => field.LogicalName == fieldName);
+
+        void AddEntity(string name, AttributeMetadata attribute)
+        {
+            var entity = MetadataService.BaseEntity(name, "new_name");
+            MetadataService.SetResponse(entity, "Attributes", new AttributeMetadata[]
+            {
+                new StringAttributeMetadata
+                {
+                    MetadataId = Guid.NewGuid(), LogicalName = "new_name", MaxLength = 100,
+                    RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.ApplicationRequired),
+                    IsAuditEnabled = new BooleanManagedProperty(true)
+                },
+                attribute
+            });
+            service.Entities.Add(entity);
+        }
     }
 
     /// <summary>內建publisher可能沒有自訂prefix，完整唯讀匯出須保留正式ID而非拒絕或刪除；本產品仍只能使用new前綴。</summary>

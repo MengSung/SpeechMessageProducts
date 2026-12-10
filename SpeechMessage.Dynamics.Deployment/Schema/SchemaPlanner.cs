@@ -16,6 +16,7 @@
  * CX-017 鎖定測試複本的正式中繼資料與只新增元件，既有 Contact 等值比對另要求新欄明確開啟稽核。
  * G3 單次續作先重播原取樣完成收據及雙來源，另產生供規劃審閱的剩餘工作與未驗 UI 定義。
  * G3 實測欄觀察另保留原未完成狀態。當輪證據在原件核對後須再驗相同完整雙來源與五表 UI，才輸出可審閱剩餘計畫。
+ * CR-A-012 另以專用 scope 驗 goodshepherd20 的 G3-4 baseline，並逐項拒絕未列欄鍵、更新或刪除操作。
  * 固定續作須重驗原件與本輪雙來源後才重算剩餘計畫，普通 CLI 的依據及守門保持獨立。
  * G5 問卷候選只針對同一測試複本與既有 G3/G4 先決條件，會拒絕匿名資料或其反向查閱漂移。
  * CR-A-015 lifecycle-persistence phase 將 BigInt 僅限於固定 goodshepherd20 候選，並把計畫操作限於 account 世代欄與五張旁表的新增／納入。
@@ -207,6 +208,8 @@ internal static class SchemaPlanner
         if (definition.PhaseScope == G3ProductPhase.Option) G3ProductPhase.RequireBaseline(snapshot);
         if (definition.PhaseScope == G3VenueBookingChangeOrder.Scope)
             G3VenueBookingChangeOrder.RequireBaseline(definition, snapshot);
+        if (definition.PhaseScope == G3LeaveChangeOrder.Scope)
+            G3LeaveChangeOrder.RequireBaseline(definition, snapshot);
         if (definition.PhaseScope is G4ProductPhase.PlatformScope or G4ProductPhase.LifecycleScope or G4ProductPhase.LifecyclePersistenceScope)
             G4ProductPhase.RequireBaseline(definition, snapshot);
         if (definition.PhaseScope == G5ProductPhase.Option) G5ProductPhase.RequireBaseline(snapshot);
@@ -303,6 +306,8 @@ internal static class SchemaPlanner
         if (definition.PhaseScope == G3ProductPhase.Option && !afterVerifiedG3Sample) G3ProductPhase.RequireAddOnly(plan, snapshot);
         if (definition.PhaseScope == G3VenueBookingChangeOrder.Scope)
             G3VenueBookingChangeOrder.RequireOnlyAdditions(plan, snapshot, definition);
+        if (definition.PhaseScope == G3LeaveChangeOrder.Scope)
+            G3LeaveChangeOrder.RequireOnlyAdditions(plan, snapshot, definition);
         if (definition.PhaseScope == G4ProductPhase.LifecycleScope) G4ProductPhase.RequireLifecycleOperations(plan);
         if (definition.PhaseScope == G4ProductPhase.LifecyclePersistenceScope)
             G4ProductPhase.RequireLifecyclePersistencePlan(plan, snapshot, definition);

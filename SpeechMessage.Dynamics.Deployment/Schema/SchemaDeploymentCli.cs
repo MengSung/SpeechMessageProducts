@@ -13,6 +13,8 @@
  * 02 §5.1 環境鎖、組織鎖、已發布 phase 10 與 UI／metadata 雙來源。只取樣，執行及續作證據保留於機器共享目錄。
  * --phase 11-calendar-sampling 只取原建行事曆表及一個八值欄。11-calendar-continuation 要求兩次正式收據、
  * 同輪完整讀回及受控 366 筆剩餘計畫，兩種動作皆須持有專用時間窗。
+ * --phase cr-a-012 只載入 CR-A-012 差勤欄鍵清冊，plan／verify／apply 限 goodshepherd20；apply 同時要求 G3-4 環境鎖與既有組織寫鎖。
+ * 此路由不接受任意 schema 路徑，也不把專用清冊權限擴大到一般 phase 11。
  * --phase 11-dateonly-recovery-5bbd7278 專供已回執事件，餘下唯一日期欄須驗八份原件、鮮讀、UI 及兩把寫鎖。
  * 固定 G3-0 事件的唯讀命令只重播十六份已鎖定的本機證據，另寫 371 筆尚缺操作與六個待驗檢視。
  * 歷史命令只讀本機。當輪續驗另以同一 SDK 租約核對新鮮雙來源與五表 UI，不取得鎖或原收據寫入權。
@@ -146,6 +148,7 @@ internal static class SchemaDeploymentCli
                 G2ProductPhase.Option => SchemaFiles.LoadG2ProductPhase(root),
                 G3ProductPhase.Option or G3ProductPhase.ReadOnlyOption => SchemaFiles.LoadG3ProductPhase(root),
                 G3VenueBookingChangeOrder.Scope => SchemaFiles.LoadCrA011VenueBooking(root),
+                G3LeaveChangeOrder.Scope => SchemaFiles.LoadCrA012LeaveTransaction(root),
                 G4ProductPhase.PlatformScope => SchemaFiles.LoadG4PlatformPhase(root, target.Name),
                 G4ProductPhase.LifecycleScope => SchemaFiles.LoadG4LifecyclePhase(root, target.Name),
                 G4ProductPhase.LifecyclePersistenceScope => SchemaFiles.LoadG4LifecyclePersistencePhase(root, target.Name),
@@ -179,6 +182,9 @@ internal static class SchemaDeploymentCli
             var environmentLock = command == "apply" && phase == G3VenueBookingChangeOrder.Scope
                 ? G3SamplingSdk.BorrowEnvironmentLock(environmentLockDirectory, DateTimeOffset.UtcNow,
                     out environmentRemaining, purpose: "CrA011VenueBooking")
+                : command == "apply" && phase == G3LeaveChangeOrder.Scope
+                    ? G3SamplingSdk.BorrowEnvironmentLock(environmentLockDirectory, DateTimeOffset.UtcNow,
+                        out environmentRemaining, purpose: "CrA012Leave")
                 : null;
             using var environmentLockOwner = environmentLock;
             using var environmentDeadline = environmentLock is null
@@ -739,7 +745,7 @@ internal static class SchemaDeploymentCli
                 F12ReservationSchema.Option or
                 G2KeyColumnPhase.Option or G2ProductPhase.Option or G3ProductPhase.Option or G3ProductPhase.ReadOnlyOption or
                 G4ProductPhase.PlatformScope or G4ProductPhase.PlatformFirstOption or G4ProductPhase.LifecycleScope or G5ProductPhase.ReadOnlyOption or G5ProductPhase.FirstOption or G5SurveyRecovery.Option or
-                G4ProductPhase.LifecyclePersistenceScope or G3VenueBookingChangeOrder.Scope or
+                G4ProductPhase.LifecyclePersistenceScope or G3VenueBookingChangeOrder.Scope or G3LeaveChangeOrder.Scope or
                 G3SamplingPhase or G3SamplingRecovery.Phase or G3CalendarSamplingExecution.Phase or G3CalendarContinuationPhase) phase = value;
             else return false;
         }
@@ -770,6 +776,9 @@ internal static class SchemaDeploymentCli
             return expectedOrganization == "goodshepherd20" && schema is null && before is null &&
                 (command is "plan" or "verify" && plan is null || command == "apply" && plan is not null);
         if (phase == G3VenueBookingChangeOrder.Scope)
+            return expectedOrganization == "goodshepherd20" && schema is null && before is null &&
+                (command is "plan" or "verify" && plan is null || command == "apply" && plan is not null);
+        if (phase == G3LeaveChangeOrder.Scope)
             return expectedOrganization == "goodshepherd20" && schema is null && before is null &&
                 (command is "plan" or "verify" && plan is null || command == "apply" && plan is not null);
         // 父 Action 和保護路徑就緒前，F12 結構入口僅供固定複本的當次唯讀診斷。
