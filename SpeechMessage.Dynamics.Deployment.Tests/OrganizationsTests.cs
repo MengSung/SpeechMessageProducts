@@ -12,6 +12,7 @@ using System.Collections.Generic;
 using Microsoft.Extensions.Configuration;
 using System.IO;
 using System.Net;
+using System.Net.Http;
 using System.Text.Json.Nodes;
 using Xunit;
 using SpeechMessage.Dynamics.Deployment.Schema;
@@ -226,6 +227,151 @@ public sealed class OrganizationsTests
 
         Assert.Equal(1, calls);
         Assert.DoesNotContain("synthetic-password-a", failure.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>期限超界、空白或無法解析時，真 connector 在工廠零次呼叫前拒絕，不回顯輸入值。</summary>
+    [Theory]
+    [InlineData("0")]
+    [InlineData("601")]
+    [InlineData("-1")]
+    [InlineData("")]
+    [InlineData(" 37")]
+    [InlineData("synthetic-password-a")]
+    public void Connector_InvalidTimeout_RejectsBeforeClientCreation(string timeout)
+    {
+        using var configuration = CreateConnectorConfiguration();
+        configuration["Deployment:ConnectionTimeoutSeconds"] = timeout;
+        var calls = 0;
+        var connector = new UserSecretsOrganizationConnector(configuration, (_, _, _, _) =>
+        {
+            calls++;
+            throw new InvalidOperationException("Unexpected client creation.");
+        }, OrganizationCatalog.Parse(Valid().ToJsonString()));
+
+        var failure = Assert.Throws<InvalidOperationException>(() => connector.Connect("synthetic-prod-a"));
+
+        Assert.Equal(0, calls);
+        Assert.DoesNotContain("synthetic-password-a", failure.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>HTTP／憑證／取消狀態即使包有逾時，也只嘗試一次並保留同一例外，不重送認證。</summary>
+    [Theory]
+    [InlineData(WebExceptionStatus.ProtocolError)]
+    [InlineData(WebExceptionStatus.TrustFailure)]
+    [InlineData(WebExceptionStatus.SecureChannelFailure)]
+    [InlineData(WebExceptionStatus.RequestCanceled)]
+    public void Connector_TerminalWebFailure_WithNestedTimeout_DoesNotRetry(WebExceptionStatus status)
+    {
+        using var configuration = CreateConnectorConfiguration();
+        var calls = 0;
+        var expected = new WebException("Synthetic terminal response.", new TimeoutException(), status, null);
+        var connector = new UserSecretsOrganizationConnector(configuration, (_, _, _, _) =>
+        {
+            calls++;
+            throw expected;
+        }, OrganizationCatalog.Parse(Valid().ToJsonString()));
+
+        Assert.Same(expected, Assert.Throws<WebException>(() => connector.Connect("synthetic-prod-a")));
+        Assert.Equal(1, calls);
+    }
+
+    /// <summary>
+    /// HttpClient 的 HTTP 狀態、TLS、協定及取消故障即使內含逾時也不得重試。
+    /// 合成工廠逐案注入固定 HttpRequestError，斷言同一例外與一次呼叫，完全不送 HTTP。
+    /// </summary>
+    [Theory]
+    [InlineData(HttpRequestError.SecureConnectionError)]
+    [InlineData(HttpRequestError.HttpProtocolError)]
+    [InlineData(HttpRequestError.InvalidResponse)]
+    [InlineData(HttpRequestError.ConfigurationLimitExceeded)]
+    public void Connector_HttpClientTerminalFailure_DoesNotRetry(HttpRequestError error)
+    {
+        using var configuration = CreateConnectorConfiguration();
+        var calls = 0;
+        var expected = new HttpRequestException(error, "Synthetic terminal transport.", new TimeoutException());
+        var connector = new UserSecretsOrganizationConnector(configuration, (_, _, _, _) =>
+        {
+            calls++;
+            throw expected;
+        }, OrganizationCatalog.Parse(Valid().ToJsonString()));
+
+        Assert.Same(expected, Assert.Throws<HttpRequestException>(() => connector.Connect("synthetic-prod-a")));
+        Assert.Equal(1, calls);
+    }
+
+    /// <summary>HTTP 已回應狀態碼即屬具體拒絕，ConnectionError 標記不得讓它覆蓋該拒絕而重試。</summary>
+    [Fact]
+    public void Connector_HttpClientStatusFailure_DoesNotRetry()
+    {
+        using var configuration = CreateConnectorConfiguration();
+        var calls = 0;
+        var expected = new HttpRequestException(HttpRequestError.ConnectionError, "Synthetic HTTP denial.",
+            new TimeoutException(), HttpStatusCode.Unauthorized);
+        var connector = new UserSecretsOrganizationConnector(configuration, (_, _, _, _) =>
+        {
+            calls++;
+            throw expected;
+        }, OrganizationCatalog.Parse(Valid().ToJsonString()));
+
+        Assert.Same(expected, Assert.Throws<HttpRequestException>(() => connector.Connect("synthetic-prod-a")));
+        Assert.Equal(1, calls);
+    }
+
+    /// <summary>未取得 HTTP 回應的 HttpClient DNS／連線故障可重新探索一次後成功，租約只釋放一次。</summary>
+    [Theory]
+    [InlineData(HttpRequestError.NameResolutionError)]
+    [InlineData(HttpRequestError.ConnectionError)]
+    public void Connector_HttpClientDiscoveryFailure_RetriesFreshClient(HttpRequestError error)
+    {
+        using var configuration = CreateConnectorConfiguration();
+        var calls = 0;
+        var service = new MemoryOrganization();
+        var connector = new UserSecretsOrganizationConnector(configuration, (_, _, _, _) =>
+        {
+            calls++;
+            if (calls == 1) throw new HttpRequestException(error, "Synthetic discovery failure.");
+            return service;
+        }, OrganizationCatalog.Parse(Valid().ToJsonString()));
+
+        using (connector.Connect("synthetic-prod-a")) { }
+
+        Assert.Equal(2, calls);
+        Assert.Equal(1, service.DisposeCount);
+    }
+
+    /// <summary>本機讀檔／schema 拒絕不得藉一般 IOException 被當成可恢復網路故障。</summary>
+    [Fact]
+    public void Connector_LocalIoFailure_DoesNotRetry()
+    {
+        using var configuration = CreateConnectorConfiguration();
+        var calls = 0;
+        var expected = new IOException("Synthetic local evidence write failure.");
+        var connector = new UserSecretsOrganizationConnector(configuration, (_, _, _, _) =>
+        {
+            calls++;
+            throw expected;
+        }, OrganizationCatalog.Parse(Valid().ToJsonString()));
+
+        Assert.Same(expected, Assert.Throws<IOException>(() => connector.Connect("synthetic-prod-a")));
+        Assert.Equal(1, calls);
+    }
+
+    /// <summary>持續探索逾時只嘗試三次，保留原故障且沒有成功租約可洩漏或重用。</summary>
+    [Fact]
+    public void Connector_ExhaustedDiscoveryTimeout_StopsAfterThreeAttempts()
+    {
+        using var configuration = CreateConnectorConfiguration();
+        var calls = 0;
+        var expected = new TimeoutException("Synthetic discovery timeout.");
+        var connector = new UserSecretsOrganizationConnector(configuration, (_, _, _, _) =>
+        {
+            calls++;
+            throw expected;
+        }, OrganizationCatalog.Parse(Valid().ToJsonString()));
+
+        var failure = Assert.Throws<InvalidOperationException>(() => connector.Connect("synthetic-prod-a"));
+        Assert.Equal(3, calls);
+        Assert.Same(expected, failure.InnerException);
     }
 
     /// <summary>

@@ -1,16 +1,10 @@
-// ============================================================================
-// AI-繁體中文檔案註解
-// 檔案路徑：PowerPlatform.Dataverse.Client/ClaimsBasedAuthClient.cs
-// 所屬區塊：Power Platform Dataverse Client 與低階連線支援程式庫，包含外部 SDK 或協定相容程式碼。
-// 檔案責任：此檔案位於資料存取或 CRM 整合層，註解重點在說明查詢條件、資料來源、欄位對應與交易/一致性假設。
-// 主要型別：class ClaimsBasedAuthClient、class ServerEntropyWS2007HttpBinding
-// 主要成員：CreateMessageSecurity、CreateChannelFactory、CreateEndpointAddress、CreateFederatedBinding、ChannelFactory
-// 引用命名空間：System、System.ServiceModel、System.ServiceModel.Channels、System.ServiceModel.Federation、System.ServiceModel.Security、Microsoft.Xrm.Sdk
-// 閱讀路徑：閱讀此檔案時應先確認 CRM entity 名稱、欄位 logical name、查詢條件與外部服務例外如何被轉換或記錄。
-// 維護重點：後續修改時應先理解既有呼叫端與外部系統契約，避免把註解整理誤變成行為重構。
-// 行為保護：本註解僅補充設計意圖與維護脈絡，不應改變任何執行流程、資料格式、序列化結果或外部 API 契約。
-// 編碼要求：本檔案需維持 UTF-8 without BOM 與 CRLF，以符合專案 .editorconfig 與 Windows/Visual Studio 工作流。
-// ============================================================================
+/*
+檔案整體說明
+目的與定位：實作 Dataverse On-Premises IFD 的 WS-Federation SOAP 傳輸建立器，負責依 STS 與組織端點設定安全 binding、建立 ChannelFactory，並將其生命週期交給 OnPremiseClient。
+主要流程：建構時驗證兩個端點及期限，建立 Federation binding；首次取得 ChannelFactory 時延遲建立並由呼叫端設定借用認證，之後建立組織服務通道。issuer binding 與外層 Organization binding 共用同一明確期限，並保留 TransportWithMessageCredential、使用者名稱認證及停用 security context 的既有安全設定。
+邊界與資源：本型別不快取認證或跨組織共用 factory。每個 OnPremiseClient 獨佔一個 ClaimsBasedAuthClient 與其 factory；組織通道先關閉或 Abort，factory 隨後以有限期限關閉，失敗時 Abort。建立失敗會立即 Abort 已建立的 factory。所有傳輸資源最長存活至該 client Dispose。
+失敗與驗證：無效端點、期限或 binding 以例外拒絕；WCF 建立失敗保留內層例外並清理部分 factory。離線生命週期測試檢查 binding 期限、factory 建立及重複 Dispose，不代表實機 IFD 驗證。
+*/
 using System;
 using System.ServiceModel;
 using System.ServiceModel.Channels;
@@ -21,9 +15,10 @@ using Microsoft.Xrm.Sdk;
 namespace PowerPlatform.Dataverse.Client
 {
     /// <summary>
-    /// Inner client to set up the SOAP channel using WS-Trust
+    /// 負責建立單一 IFD Organization.svc 的 Federation binding 與其專用 ChannelFactory。Factory
+    /// 只屬於建立它的 OnPremiseClient，credentials 與通道不可跨租約共用。
     /// </summary>
-    class ClaimsBasedAuthClient
+    class ClaimsBasedAuthClient : IDisposable
     {
         /// <summary>
         /// A binding for WS-Trust that uses server entropy
@@ -44,6 +39,8 @@ namespace PowerPlatform.Dataverse.Client
         }
 
         private ChannelFactory<IOrganizationService> _channelFactory;
+        private readonly object _lifecycleLock = new object();
+        private int _disposed;
         private readonly string _url;
         private readonly string _issuerEndpoint;
         private readonly Binding _binding;
@@ -56,11 +53,15 @@ namespace PowerPlatform.Dataverse.Client
         {
             get
             {
-                if (_channelFactory == null)
+                lock (_lifecycleLock)
                 {
-                    _channelFactory = CreateChannelFactory();
+                    ObjectDisposedException.ThrowIf(_disposed != 0, this);
+                    if (_channelFactory == null)
+                    {
+                        _channelFactory = CreateChannelFactory();
+                    }
+                    return _channelFactory;
                 }
-                return _channelFactory;
             }
         }
 
@@ -179,6 +180,10 @@ namespace PowerPlatform.Dataverse.Client
                 var issuerBinding = new ServerEntropyWS2007HttpBinding(SecurityMode.TransportWithMessageCredential);
                 issuerBinding.Security.Message.ClientCredentialType = MessageCredentialType.UserName;
                 issuerBinding.Security.Message.EstablishSecurityContext = false;
+                issuerBinding.OpenTimeout = timeout;
+                issuerBinding.CloseTimeout = timeout;
+                issuerBinding.SendTimeout = timeout;
+                issuerBinding.ReceiveTimeout = timeout;
 
                 // Next, create the token issuer's endpoint address
                 var endpointAddress = new EndpointAddress(issuerEndpoint);
@@ -212,6 +217,41 @@ namespace PowerPlatform.Dataverse.Client
                 throw new InvalidOperationException(
                     $"Failed to create federated binding for issuer endpoint '{issuerEndpoint}'. " +
                     "Verify that the endpoint URL is valid and the WS-Trust configuration is correct.", ex);
+            }
+        }
+
+        /// <summary>
+        /// 釋放本型別延遲建立且唯一擁有的通道工廠。以鎖定序列化惰性建立與 Dispose，避免
+        /// factory 在清理完成後才被另一執行緒建立。正常關閉使用 binding 的有限期限，關閉失敗
+        /// 或逾時時 Abort；重複呼叫安全且不等待 GC。
+        /// </summary>
+        public void Dispose()
+        {
+            ChannelFactory<IOrganizationService> factory;
+            lock (_lifecycleLock)
+            {
+                if (_disposed != 0)
+                    return;
+
+                _disposed = 1;
+                factory = _channelFactory;
+                _channelFactory = null;
+            }
+
+            if (factory == null)
+                return;
+
+            try
+            {
+                if (factory.State == CommunicationState.Faulted)
+                    factory.Abort();
+                else
+                    factory.Close(factory.Endpoint.Binding.CloseTimeout);
+            }
+            catch
+            {
+                try { factory.Abort(); }
+                catch { }
             }
         }
     }

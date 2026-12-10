@@ -41,3 +41,11 @@
 - 進度資料只修改狀態、更新時間及狀態契約說明。既有工作包內容、SHA、讀回描述與歷史逐筆保持原文。四頁與三份 JS 的 UTF-8 無 BOM、CRLF 及末尾 CRLF 均通過；一次性實際 renderer 驗證保存於 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/progress-state-split-20261210-1248/summary.json。
 - 既有進度頁通用守門 28／28，檔案說明 3,249 檔、0 失敗。這些離線輸出只驗證頁面與文件，D365 讀回仍沿各包既有證據。
 - 外部雙模型審查因供應商額度不足未完成。
+
+
+## 2026-12-10 14:30 Asia/Taipei (UTC+08:00)
+
+- 連線定向 63／63。WSDL 慢速本文測試改從本機 TCP 送出不完整 Content-Length，單項重跑 1／1；部署測試整專案 Release 重跑通過 4,142、失敗 0、略過 42。略過不計通過。完整 TRX 在 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/connection-offline-20261210-tcp/deployment-after-fix.trx，SHA-256 5EFA4A6923647D4FA7DA80841FDE88185CF1D5EB53B7CA208ED164DA4924D0D7。
+- §7 hosts 內網對應後，13:54 goodshepherd20 唯讀 metadata 匯出 exit 0，與既有已發布結構 SHA-256 A5474AA08C53B30DF95AB4756D40491F81345C74C51D0F311F0CF5746DC2B568 一致。14:26 C-047 具名唯讀 1／1，g201 唯一啟用 admin、同教會有效指派 0、會友註冊審核教會級 Update 有效一筆。C-047 手機流程仍「實機待補（資料端未接）」與 R2-C-017；同輪無 D365 寫入。
+- 方案專案清冊在 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/connection-offline-20261210-tcp/sln-list.txt，SHA-256 ED3D23D2B0FEF53990064B8978FD175F2F7F02CEFBDA575B15FBD1721A47F485。12/08 第一次並行全方案曾有 13 項 LocalDB 測試失敗，後續串行通過。此輪全方案須以重基後的精確候選重跑。
+- 外部雙模型審查因供應商額度不足未完成。
