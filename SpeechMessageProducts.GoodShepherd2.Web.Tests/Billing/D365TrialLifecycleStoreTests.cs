@@ -152,11 +152,14 @@ public sealed class D365TrialLifecycleStoreTests
     [InlineData("support-concurrency")]
     [InlineData("support-key-order")]
     [InlineData("support-key-pending")]
+    [InlineData("support-key-name")]
     [InlineData("support-jobkind-type")]
     [InlineData("support-generation-type")]
     [InlineData("support-incidentkey-type")]
     [InlineData("support-missing-key-field")]
     [InlineData("support-lookup-target")]
+    [InlineData("support-not-required")]
+    [InlineData("support-dueon-type")]
     public async Task MismatchedPublishedMetadata_RejectsBeforeBusinessRows(string metadataFault)
     {
         var scenario = new Scenario(string.Empty, metadataFault);
@@ -299,44 +302,58 @@ public sealed class D365TrialLifecycleStoreTests
                     Array.Reverse(supportKeyFields);
                 var supportKey = new EntityKeyMetadata
                 {
-                    LogicalName = logicalName + "_activekey",
+                    LogicalName = faulty("support-key-name") ? logicalName + "_wrongkey" :
+                        logicalName == "new_gs2trialjob"
+                            ? "new_ak_gs2trialjob_scope" : "new_ak_gs2lifecycleincident_key",
                     KeyAttributes = supportKeyFields
                 };
                 typeof(EntityKeyMetadata).GetProperty(nameof(EntityKeyMetadata.EntityKeyIndexStatus))!
                     .SetValue(supportKey, faulty("support-key-pending")
                         ? EntityKeyIndexStatus.Pending : EntityKeyIndexStatus.Active);
                 SetMetadata(metadata, nameof(EntityMetadata.Keys), new[] { supportKey });
-                var supportAttributes = new List<AttributeMetadata> { new StringAttributeMetadata { LogicalName = "new_name" } };
+                var supportAttributes = new List<AttributeMetadata>();
                 if (logicalName == "new_gs2trialjob")
                 {
-                    supportAttributes.Add(new LookupAttributeMetadata
+                    supportAttributes.Add(SupportRequired(new LookupAttributeMetadata
                     {
                         LogicalName = "new_tenantid",
                         Targets = faulty("support-lookup-target") ? ["contact"] : ["account"]
-                    });
-                    supportAttributes.Add(new LookupAttributeMetadata { LogicalName = "new_trialid", Targets = ["account"] });
+                    }, faulty("support-not-required")));
+                    supportAttributes.Add(SupportRequired(new LookupAttributeMetadata { LogicalName = "new_trialid", Targets = ["account"] }));
                     supportAttributes.Add(faulty("support-generation-type")
                         ? new IntegerAttributeMetadata { LogicalName = "new_generation" }
-                        : new BigIntAttributeMetadata { LogicalName = "new_generation" });
+                        : SupportRequired(new BigIntAttributeMetadata { LogicalName = "new_generation" }));
+                    supportAttributes.Add(SupportRequired(new StringAttributeMetadata { LogicalName = "new_jobkey" }));
                     supportAttributes.Add(faulty("support-jobkind-type")
                         ? new StringAttributeMetadata { LogicalName = "new_jobkind" }
-                        : new PicklistAttributeMetadata { LogicalName = "new_jobkind" });
+                        : SupportRequired(new PicklistAttributeMetadata { LogicalName = "new_jobkind" }));
+                    supportAttributes.Add(faulty("support-dueon-type")
+                        ? new StringAttributeMetadata { LogicalName = "new_dueon" }
+                        : SupportRequired(new DateTimeAttributeMetadata { LogicalName = "new_dueon" }));
+                    supportAttributes.Add(SupportRequired(new StringAttributeMetadata { LogicalName = "new_operationid" }));
+                    supportAttributes.Add(SupportRequired(new PicklistAttributeMetadata { LogicalName = "new_jobstatus" }));
+                    supportAttributes.Add(SupportRequired(new BigIntAttributeMetadata { LogicalName = "new_fence" }));
                 }
                 else
                 {
-                    supportAttributes.Add(new LookupAttributeMetadata
+                    supportAttributes.Add(SupportRequired(new LookupAttributeMetadata
                     {
                         LogicalName = "new_tenantid",
                         Targets = faulty("support-lookup-target") ? ["contact"] : ["account"]
-                    });
-                    supportAttributes.Add(new LookupAttributeMetadata { LogicalName = "new_trialid", Targets = ["account"] });
+                    }, faulty("support-not-required")));
+                    supportAttributes.Add(SupportRequired(new LookupAttributeMetadata { LogicalName = "new_trialid", Targets = ["account"] }));
                     supportAttributes.Add(faulty("support-generation-type")
                         ? new IntegerAttributeMetadata { LogicalName = "new_generation" }
-                        : new BigIntAttributeMetadata { LogicalName = "new_generation" });
+                        : SupportRequired(new BigIntAttributeMetadata { LogicalName = "new_generation" }));
+                    supportAttributes.Add(SupportRequired(new StringAttributeMetadata { LogicalName = "new_operationid" }));
                     supportAttributes.Add(faulty("support-incidentkey-type")
                         ? new BigIntAttributeMetadata { LogicalName = "new_incidentkey" }
-                        : new StringAttributeMetadata { LogicalName = "new_incidentkey" });
+                        : SupportRequired(new StringAttributeMetadata { LogicalName = "new_incidentkey" }));
+                    supportAttributes.Add(SupportRequired(new PicklistAttributeMetadata { LogicalName = "new_anomalykind" }));
+                    supportAttributes.Add(SupportRequired(new PicklistAttributeMetadata { LogicalName = "new_incidentstatus" }));
+                    supportAttributes.Add(SupportRequired(new BooleanAttributeMetadata { LogicalName = "new_notificationrequested" }));
                 }
+                supportAttributes.Add(SupportRequired(new StringAttributeMetadata { LogicalName = "new_name" }));
                 if (faulty("support-missing-key-field"))
                     supportAttributes.RemoveAll(attribute => attribute.LogicalName == supportKeyFields[0]);
                 SetMetadata(metadata, nameof(EntityMetadata.Attributes), supportAttributes.ToArray());
@@ -389,5 +406,14 @@ public sealed class D365TrialLifecycleStoreTests
         /// <summary>SDK metadata DTO 的唯讀屬性只由此合成測試設定，不改變產品執行中的 metadata。</summary>
         private static void SetMetadata(EntityMetadata metadata, string propertyName, object value) =>
             typeof(EntityMetadata).GetProperty(propertyName)!.SetValue(metadata, value);
+
+        /// <summary>替支援實體合成欄位設定 CR-A-015 暫定的必填 RequiredLevel。</summary>
+        private static T SupportRequired<T>(T attribute, bool optional = false) where T : AttributeMetadata
+        {
+            typeof(AttributeMetadata).GetProperty(nameof(AttributeMetadata.RequiredLevel))!.SetValue(attribute,
+                new AttributeRequiredLevelManagedProperty(optional
+                    ? AttributeRequiredLevel.None : AttributeRequiredLevel.ApplicationRequired));
+            return attribute;
+        }
     }
 }
