@@ -17,6 +17,7 @@
  * 即使沒有views或forms仍於首寫前與發布前盤點systemform／savedquery，兩來源各對初始UI基準比較；新表只納入建立後立即捕捉的原生UI。
  * G4 平台套用另以當次 CreateEntity 的正式 ID 和完整雙來源型別碼保存新表收據，在工作與已發布投影各證明原生增量，
  * 同時保留完整原始中繼資料與 UI 校驗。Core 只接受正式回應識別及所屬根可追溯的新元件。
+ * CR-A-012 只捕捉其固定差勤表的 wire metadata，專用 apply 範圍及寫鎖仍由 CLI 與 planner 在連線前／首寫前守門。
  * 所有發布範圍內的既有表保存命令區域純值基準，並在首寫前完整落檔、flush／關閉及SHA讀回驗證；Publish前重驗兩來源及基準；新表尚不存在，不送RetrieveEntity。
  * 同表欄位／雙端關聯／鍵／局部選項只允許寫前SDK請求的完整wire候選加正式回應ID，保留所有舊metadata及新欄成員比較，不將寫後來源改認為核准基準。
  * 本次新鍵只容許Pending／InProgress／Active；本計畫新lookup僅依22:05決策接受固定補值白名單，其他server額外預設保守拒絕，須另行明確核定，不能略過整表或任意新子樹。
@@ -453,11 +454,12 @@ internal sealed class SchemaDeploymentEngine
     {
         var g3 = definition.PhaseScope == G3ProductPhase.Option;
         var crA011 = definition.PhaseScope == G3VenueBookingChangeOrder.Scope;
+        var crA012 = definition.PhaseScope == G3LeaveChangeOrder.Scope;
         var g4Lifecycle = definition.PhaseScope == G4ProductPhase.LifecycleScope;
         var g4Platform = definition.PhaseScope == G4ProductPhase.PlatformScope;
         var g5 = definition.PhaseScope == G5ProductPhase.Option;
         var platformScope = g4Platform || g5;
-        var captureNewTables = g3 || platformScope || crA011;
+        var captureNewTables = g3 || platformScope || crA011 || crA012;
         ValidateMergePolicy(definition);
         var before = SchemaMetadata.Read(service, target, cancellationToken);
         if (calendarSample is not null)
@@ -586,7 +588,7 @@ internal sealed class SchemaDeploymentEngine
             definition.PhaseScope == G2ProductPhase.Option, definition.PhaseScope == G1SecondBatch.TrialStageOption,
             definition.PhaseScope == G1BindingInvitePhase.Option, g3 ? definition : null, calendarSample?.ChoiceReference,
             g4Definition: g4Platform ? definition : null, g5Definition: g5 ? definition : null,
-            crA011Definition: crA011 ? definition : null);
+            crA011Definition: crA011 ? definition : null, crA012Definition: crA012 ? definition : null);
         cancellationToken.ThrowIfCancellationRequested();
         if (continuationJournal is not null)
             PersistG3ContinuationAttempt(continuationJournal, plan);

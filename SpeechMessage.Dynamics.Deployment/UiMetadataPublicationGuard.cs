@@ -13,6 +13,7 @@ SDK 回應只留在目前同步投影；回傳快照只含字串、CLR 純值與
 擁有權與驗證：service 與 transport timeout／組織寫鎖由外層命令 lease 擁有，本檔不保存或
 Dispose。匯入前拒絕既存 pending，匯入後同時拒絕 pending 與基準漂移；schema Apply 僅允許
 寫前完整 wire 候選加正式建立 ID 的欄位／雙端關聯／鍵／局部選項增量，不忽略新欄子樹或重新信任寫後來源；
+CR-A-012 的新欄 wire 參照與查閱名稱長度亦只從其固定清冊推導，不共用一般 G3 範圍；
 本計畫新 lookup、精確列出的新欄、鍵與衍生欄只接受封閉型別規則的伺服器補值。
 G3 以本輪已重驗結構清單判定可補值的新表元件及查閱名稱長度，並核對雙來源衍生欄的正式根。
 固定功能值由候選推導，服務端輔助身分／時間／欄序號另驗且兩來源共同節點必須一致。不能防止外部管理員在
@@ -198,6 +199,7 @@ internal static class UiMetadataPublicationGuard
         private readonly bool g1BindingInvite;
         private readonly SchemaDefinition? g3Definition;
         private readonly SchemaDefinition? crA011Definition;
+        private readonly SchemaDefinition? crA012Definition;
         private readonly SchemaDefinition? g4Definition;
         private readonly SchemaDefinition? g5Definition;
         private readonly G3EightChoiceColumnObservation.ServerTuple? g3EightChoiceReference;
@@ -207,7 +209,7 @@ internal static class UiMetadataPublicationGuard
         internal SchemaDelta(bool g2ProductPhase = false, bool g1TrialStage = false, bool g1BindingInvite = false,
             SchemaDefinition? g3Definition = null, G3EightChoiceColumnObservation.ServerTuple? g3EightChoiceReference = null,
             SchemaDefinition? g4Definition = null, SchemaDefinition? g5Definition = null,
-            SchemaDefinition? crA011Definition = null)
+            SchemaDefinition? crA011Definition = null, SchemaDefinition? crA012Definition = null)
         {
             this.g2ProductPhase = g2ProductPhase;
             this.g1TrialStage = g1TrialStage;
@@ -221,10 +223,14 @@ internal static class UiMetadataPublicationGuard
             if (crA011Definition is not null && (g3Definition is not null || g4Definition is not null || g5Definition is not null ||
                 crA011Definition.PhaseScope != G3VenueBookingChangeOrder.Scope))
                 throw Invalid();
+            if (crA012Definition is not null && (g3Definition is not null || g4Definition is not null || g5Definition is not null ||
+                crA011Definition is not null || crA012Definition.PhaseScope != G3LeaveChangeOrder.Scope))
+                throw Invalid();
             this.g4Definition = g4Definition;
             this.g5Definition = g5Definition;
             this.g3Definition = g3Definition;
             this.crA011Definition = crA011Definition;
+            this.crA012Definition = crA012Definition;
             this.g3EightChoiceReference = g3EightChoiceReference;
         }
 
@@ -245,13 +251,16 @@ internal static class UiMetadataPublicationGuard
                 .Fields.SingleOrDefault(field => field.LogicalName == addition.Name);
             var crA011Field = crA011Definition?.Entities.SingleOrDefault(entity => entity.LogicalName == addition.Entity)?
                 .Fields.SingleOrDefault(item => item.LogicalName == addition.Name);
+            var crA012Field = crA012Definition?.Entities.SingleOrDefault(entity => entity.LogicalName == addition.Entity)?
+                .Fields.SingleOrDefault(item => item.LogicalName == addition.Name);
             var g4Field = g4Definition?.Entities.SingleOrDefault(entity => entity.IsNew && entity.LogicalName == addition.Entity)?
                 .Fields.SingleOrDefault(item => item.LogicalName == addition.Name);
             var g5Field = g5Definition?.Entities.SingleOrDefault(entity => entity.IsNew && entity.LogicalName == addition.Entity)?
                 .Fields.SingleOrDefault(item => item.LogicalName == addition.Name);
             var wireDefinition = g3Definition ?? g4Definition ?? g5Definition;
             var lookupLength = wireDefinition is not null ? G3ProductPhase.LookupNameLength(wireDefinition, field ?? g4Field ?? g5Field) :
-                crA011Field is null ? 0 : G3VenueBookingChangeOrder.LookupNameLength(crA011Field);
+                crA011Field is not null ? G3VenueBookingChangeOrder.LookupNameLength(crA011Field) :
+                crA012Field is not null ? G3LeaveChangeOrder.LookupNameLength(crA012Field) : 0;
             if (g4Field is { LogicalName: "new_channelid", Type: "lookup", Target: "new_linechannel", CascadeMerge: "NoCascade", Required: true } &&
                 addition.Entity == "new_platformquotasnapshot")
                 lookupLength = 100;
@@ -268,6 +277,8 @@ internal static class UiMetadataPublicationGuard
                 IsBindingInvite: g1BindingInvite && IsBindingInviteAttribute(addition.Entity, addition.Name),
                 IsCrA011WireReference: crA011Field is not null &&
                     G3VenueBookingChangeOrder.HasServerWireReference(crA011Field, addition.Entity),
+                IsCrA012WireReference: crA012Field is not null &&
+                    G3LeaveChangeOrder.HasServerWireReference(crA012Field, addition.Entity),
                 IsG3WireReference: G3ProductPhase.HasServerWireReference(field, addition.Entity) ||
                     crA011Field is not null && G3VenueBookingChangeOrder.HasServerWireReference(crA011Field, addition.Entity) ||
                     crA011Field is not null && lookupLength > 0 || field is not null && lookupLength > 0 ||
@@ -340,6 +351,8 @@ internal static class UiMetadataPublicationGuard
             IsG4WireReference: g4Definition?.Entities.Any(entity => entity.IsNew && entity.LogicalName == candidate.Entity &&
                 entity.Keys.Any(key => key.LogicalName == candidate.Name)) == true,
             IsG5WireReference: g5Definition?.Entities.Any(entity => entity.IsNew && entity.LogicalName == candidate.Entity &&
+                entity.Keys.Any(key => key.LogicalName == candidate.Name)) == true,
+            IsCrA012WireReference: crA012Definition?.Entities.Any(entity => entity.LogicalName == candidate.Entity &&
                 entity.Keys.Any(key => key.LogicalName == candidate.Name)) == true));
 
 
@@ -546,13 +559,14 @@ internal static class UiMetadataPublicationGuard
         int PriorColumnMaximum = 0, bool IsG2ExistingComponent = false, bool IsTrialStage = false, bool IsBindingInvite = false,
         bool IsG3WireReference = false, int G3LookupNameLength = 0,
         G3EightChoiceColumnObservation.ServerTuple? G3EightChoiceReference = null, bool IsG4WireReference = false, bool IsG5WireReference = false,
-        bool IsCrA011WireReference = false)
+        bool IsCrA011WireReference = false, bool IsCrA012WireReference = false)
     {
         /// <summary>由寫前最高欄序推導已採樣範圍內的新欄與已知衍生欄序號。</summary>
         internal bool UsesSequentialColumnNumbers => IsG2ExistingComponent || IsTrialStage || IsBindingInvite || HasNewTableWireReference;
 
         /// <summary>新表欄序及衍生欄的通用精確規則。各階段仍各自核對所屬的表與欄位。</summary>
-        internal bool HasNewTableWireReference => IsG3WireReference || IsG4WireReference || IsG5WireReference || IsCrA011WireReference;
+        internal bool HasNewTableWireReference => IsG3WireReference || IsG4WireReference || IsG5WireReference ||
+            IsCrA011WireReference || IsCrA012WireReference;
     }
 
     /// <summary>

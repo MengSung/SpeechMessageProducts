@@ -7,7 +7,7 @@
 讀取函式，不取得任何鎖或寫入入口，由呼叫端的作業協調避免同時改動。單次續作也納入已存在的樣本表
 原生 UI；這是續作當輪基準。獨立參照匯出只讀固定八表，雙來源等值才返回脫離 SDK 的純值。
 寫入只有本輪建表與日期欄。
-信任邊界：外層程序先依 02 §5.1 建立鎖，本檔僅借用固定名稱、固定工作包的現場鎖；共享鎖
+信任邊界：外層程序先依 02 §5.1 建立鎖，本檔僅借用固定名稱、固定工作包的現場鎖（含 CR-A-012 G3-4）；共享鎖
 是工作線互斥，須由部署人員另行保證 CRM 管理途徑遵守隔離。同一連線讀回組織正式 ID。
 生命週期：環境鎖借用期間禁止其他 writer 或刪除，租約在組織鎖之前確定歸還。同步 SDK 返回
 前不移交；不使用背景作業或跨命令快取。傳送後即使取消也先把回應交證據 owner 持久化。
@@ -41,7 +41,7 @@ internal static class G3SamplingSdk
         string purpose = "DateOnlySampling")
     {
         if (purpose is not ("DateOnlySampling" or "Phase11Continuation" or "Phase11CalendarSampling" or
-            "CrA011VenueBooking" or "Phase12PlatformFirst" or "Phase13SurveyFirst" or "Phase13SurveyResume")) throw Unproven();
+            "CrA011VenueBooking" or "CrA012Leave" or "Phase12PlatformFirst" or "Phase13SurveyFirst" or "Phase13SurveyResume")) throw Unproven();
         var path = Path.Combine(directory, EnvironmentLockName);
         SchemaDeploymentCli.EnsureNoLinks(path);
         var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -54,6 +54,7 @@ internal static class G3SamplingSdk
                 "Phase12PlatformFirst" => "lane=C wp=G4-0 start=",
                 "Phase13SurveyFirst" or "Phase13SurveyResume" => "lane=C wp=G5-0 start=",
                 "CrA011VenueBooking" => "lane=C wp=G3-2 start=",
+                "CrA012Leave" => "lane=C wp=G3-4 start=",
                 _ => "lane=C wp=G3-0 start="
             };
             var suffix = " purpose=" + purpose;
