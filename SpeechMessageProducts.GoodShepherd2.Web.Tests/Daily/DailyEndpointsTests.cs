@@ -43,6 +43,9 @@ public sealed class DailyEndpointsTests
         Assert.Equal(2, fixture.Prayers.Count);
         Assert.Equal(fixture.Prayers[0].OperationId, fixture.Prayers[1].OperationId);
         Assert.Equal(fixture.Actor.TenantId, fixture.Prayers[0].Scope.ChurchId);
+        Assert.Equal("1234", fixture.Prayers[0].Origin.ChannelId);
+        Assert.Null(fixture.Prayers[0].Origin.LineUserId);
+        Assert.Null(fixture.Prayers[0].Origin.WebhookEventId);
     }
 
     /// <summary>來源明確未知時回 202、同一張票可以對帳；權威消失或授權改派時不得當成功。</summary>

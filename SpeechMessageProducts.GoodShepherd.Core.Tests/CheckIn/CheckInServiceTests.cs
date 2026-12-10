@@ -156,13 +156,36 @@ public sealed class CheckInServiceTests
         var first = new PrayerService(new ChurchClock(new Clock("2026-12-06T00:09:59+00:00")), memory);
         var second = new PrayerService(new ChurchClock(new Clock("2026-12-06T00:10:01+00:00")), memory);
         var next = new PrayerService(new ChurchClock(new Clock("2026-12-06T00:20:00+00:00")), memory);
-        var operation = Guid.NewGuid();
-        Assert.True(await first.SubmitAsync(church, contact, operation, "合成代禱文字", default));
-        Assert.False(await second.SubmitAsync(church, contact, Guid.NewGuid(), "合成代禱文字", default));
-        Assert.True(await second.SubmitAsync(other, contact, operation, "合成代禱文字", default));
-        Assert.False(await next.SubmitAsync(church, contact, operation, "合成代禱文字", default));
-        Assert.True(await next.SubmitAsync(church, contact, Guid.NewGuid(), "合成代禱文字", default));
+        var lineUserId = "U" + new string('a', 32);
+        var firstOrigin = PrayerSubmissionOrigin.FromWebhook(organization, "1234", lineUserId, "event-first");
+        var replayOrigin = PrayerSubmissionOrigin.FromWebhook(organization, "1234", lineUserId, "event-replay");
+        var otherChurchOrigin = PrayerSubmissionOrigin.FromWebhook(organization, "1234", lineUserId, "event-other-church");
+        var laterOrigin = PrayerSubmissionOrigin.FromWebhook(organization, "1234", lineUserId, "event-later");
+        Assert.True(await first.SubmitAsync(church, contact, firstOrigin, "合成代禱文字", default));
+        Assert.False(await second.SubmitAsync(church, contact, replayOrigin, "合成代禱文字", default));
+        Assert.True(await second.SubmitAsync(other, contact, otherChurchOrigin, "合成代禱文字", default));
+        Assert.False(await next.SubmitAsync(church, contact, firstOrigin, "合成代禱文字", default));
+        Assert.True(await next.SubmitAsync(church, contact, laterOrigin, "合成代禱文字", default));
         Assert.Equal(3, memory.Count);
+    }
+
+    /// <summary>同一原 webhook 作業鍵若在重送時映射到另一教會，writer 必須拒絕而不能建立跨範圍副本。</summary>
+    [Fact]
+    public async Task Prayer_OriginalWebhookOperationCannotMoveToAnotherChurch()
+    {
+        var organization = Guid.NewGuid();
+        var church = new AttendanceScope(organization, Guid.NewGuid());
+        var otherChurch = new AttendanceScope(organization, Guid.NewGuid());
+        var contact = Guid.NewGuid();
+        var origin = PrayerSubmissionOrigin.FromWebhook(organization, "1234", "U" + new string('a', 32), "event-scope-drift");
+        var writer = new PrayerWriter();
+        var service = new PrayerService(new ChurchClock(new Clock("2026-12-06T00:09:59+00:00")), writer);
+
+        Assert.True(await service.SubmitAsync(church, contact, origin, "合成代禱文字", default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.SubmitAsync(otherChurch, contact, origin, "合成代禱文字", default));
+
+        Assert.Equal(1, writer.Count);
     }
 
     /// <summary>測試擁有的有限交易替身，只保存合成資料。單案鎖模擬原子匹配，無租約或跨測試資料。</summary>
@@ -180,9 +203,16 @@ public sealed class CheckInServiceTests
             cancellationToken.ThrowIfCancellationRequested();
             lock (gate)
             {
+                var original = entries.SingleOrDefault(item => item.OperationId == submission.OperationId);
+                if (original is not null)
+                {
+                    if (original.Scope != submission.Scope || original.ContactId != submission.ContactId ||
+                        original.Body != submission.Body || original.Origin != submission.Origin)
+                        throw new InvalidOperationException("代禱原作業的來源或範圍已改變。");
+                    return Task.FromResult(false);
+                }
                 if (entries.Any(item => item.Scope == submission.Scope && item.ContactId == submission.ContactId &&
-                    (item.OperationId == submission.OperationId ||
-                    (item.Body == submission.Body && item.SubmittedAtUtc >= replayFromUtc))))
+                    item.Body == submission.Body && item.SubmittedAtUtc >= replayFromUtc))
                     return Task.FromResult(false);
                 entries.Add(submission);
                 return Task.FromResult(true);

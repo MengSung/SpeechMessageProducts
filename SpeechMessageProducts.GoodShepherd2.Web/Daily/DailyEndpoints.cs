@@ -125,8 +125,9 @@ internal static class DailyEndpoints
 
         try
         {
+            var origin = PrayerSubmissionOrigin.FromLiff(tickets.ChannelId, original);
             await service.SubmitAsync(new AttendanceScope(tickets.OrganizationId, actor.TenantId), actor.ContactId,
-                original, body, ct).ConfigureAwait(false);
+                origin, body, ct).ConfigureAwait(false);
             return Results.Ok();
         }
         catch (DailyPrayerReconciliationRequiredException error)

@@ -21,6 +21,9 @@ internal sealed class DailyPrayerTickets(IDataProtectionProvider provider, Guid 
     /// <summary>本產品固定的部署組織。端點建立正式範圍時不可使用 HTTP 值。</summary>
     internal Guid OrganizationId => organizationId;
 
+    /// <summary>票證保護的部署 Channel；不是 request route 或表單欄位。</summary>
+    internal string ChannelId => channel;
+
     /// <summary>以本次 actor 簽發一次意圖。對帳期間使用者仍須在有效票據內以同票重送。</summary>
     internal string Issue(LiffActor actor) => IssueTicket(actor, "prayer");
 

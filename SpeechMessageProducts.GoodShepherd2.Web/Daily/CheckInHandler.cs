@@ -117,10 +117,10 @@ internal sealed class CheckInHandler(ICheckInEventAuthority authority, CheckInSe
             reply = CheckInReply.PrayerUseForm;
             if (FitsPrayerText(prayerBody))
             {
-                // 原簽章事件在改綁或換教會後仍是同一操作。持久服務須拒絕以相同鍵改寫既有範圍。
-                var operation = DeterministicGuid.Create("Gs2.Prayer.Webhook.v1",
-                    member.Scope.OrganizationId, envelope.ChannelId, envelope.WebhookEventId);
-                await prayer.SubmitAsync(member.Scope, member.ContactId, operation, prayerBody, cancellationToken)
+                // 原 Channel、LINE 主體及事件識別交資料擁有者，讓交易內重驗現行 F6 綁定。
+                var origin = PrayerSubmissionOrigin.FromWebhook(member.Scope.OrganizationId, envelope.ChannelId,
+                    subject, envelope.WebhookEventId);
+                await prayer.SubmitAsync(member.Scope, member.ContactId, origin, prayerBody, cancellationToken)
                     .ConfigureAwait(false);
                 reply = CheckInReply.PrayerReceived;
             }

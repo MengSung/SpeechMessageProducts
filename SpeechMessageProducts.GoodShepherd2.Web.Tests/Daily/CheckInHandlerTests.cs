@@ -122,8 +122,30 @@ public sealed class CheckInHandlerTests
             Assert.Equal(fixture.Scope, item.Scope);
             Assert.Equal(fixture.Contact, item.ContactId);
             Assert.Equal("同行與平安", item.Body);
+            Assert.Equal("1234", item.Origin.ChannelId);
+            Assert.Equal("U" + new string('a', 32), item.Origin.LineUserId);
+            Assert.Equal("evt-prayer", item.Origin.WebhookEventId);
         });
         Assert.Empty(await fixture.Store.ReadWeekAsync(fixture.Scope, new DateTime(2026, 12, 6), null, null, default));
+    }
+
+    /// <summary>原代禱事件重播時綁定改到另一 Contact 必須帶原 OperationId 並由交易 owner 拒絕。</summary>
+    [Fact]
+    public async Task Prayer_OriginalEventReplayAfterBindingChangeKeepsOriginalIdentityAndIsRejected()
+    {
+        var fixture = new Fixture();
+        var original = Text("代禱：同行與平安", "evt-prayer-binding-change");
+        await fixture.Handler.HandleAsync(original, default);
+        var originalSubmission = Assert.Single(fixture.Submissions);
+        fixture.ChangeContactBinding();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Handler.HandleAsync(original, default).AsTask());
+
+        Assert.Equal(2, fixture.Submissions.Count);
+        Assert.Equal(originalSubmission.OperationId, fixture.Submissions[1].OperationId);
+        Assert.NotEqual(originalSubmission.ContactId, fixture.Submissions[1].ContactId);
+        Assert.Equal(originalSubmission.Origin, fixture.Submissions[1].Origin);
+        Assert.Single(fixture.Replies);
     }
 
     /// <summary>未配置專用交易時完全不分派代禱，也不要求讀會友或提供成功回覆。</summary>
@@ -202,6 +224,7 @@ public sealed class CheckInHandlerTests
 
         /// <summary>保留各次合成的委派以便比對重送的固定鍵，資料只在本案例存活。</summary>
         public List<PrayerSubmission> Submissions { get; } = [];
+        private readonly List<PrayerSubmission> persistedSubmissions = [];
 
         /// <summary>模擬原 webhook 重送前，現在的 LINE 主體已綁到另一筆正式 Contact。</summary>
         public void ChangeContactBinding() => Contact = Guid.NewGuid();
@@ -211,9 +234,22 @@ public sealed class CheckInHandlerTests
         {
             ct.ThrowIfCancellationRequested();
             Assert.Equal(UtcNow.AddMinutes(-10), replayFromUtc);
-            var fresh = Submissions.All(item => item.OperationId != submission.OperationId);
             Submissions.Add(submission);
-            return Task.FromResult(fresh);
+            var original = persistedSubmissions.SingleOrDefault(item => item.OperationId == submission.OperationId);
+            if (original is not null)
+            {
+                if (original.Scope != submission.Scope || original.ContactId != submission.ContactId ||
+                    original.Body != submission.Body || original.Origin != submission.Origin)
+                    throw new InvalidOperationException("Prayer origin or scope changed for the original operation.");
+                return Task.FromResult(false);
+            }
+
+            if (persistedSubmissions.Any(item => item.Scope == submission.Scope && item.ContactId == submission.ContactId &&
+                item.Body == submission.Body && item.SubmittedAtUtc >= replayFromUtc))
+                return Task.FromResult(false);
+
+            persistedSubmissions.Add(submission);
+            return Task.FromResult(true);
         }
 
         /// <summary>以固定已確認的正式教會與同 Channel 會友回應當次授權要求。</summary>
