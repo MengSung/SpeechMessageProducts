@@ -128,3 +128,11 @@ R2-A-034 最初記載 2026-12-08 07:19 的測試候選 `728732b099b871ec055591a5
 相較本稽核原基準 `ba6acbf7f213487d5ad514089b3a0f4f563de7d5`，後續線 A 候選已新增 G2-5 課程 catalog／enrollment／admin／付款資料端、G2-6 offering authority／callback lookup 與 composition 註冊。現有 `CoursePaymentCallbackHosting`、`OfferingPaymentCallback` 及 `GoodShepherd2LaneComposition` 有獨立回跳路由與 handler；課程與奉獻匿名 API 白名單／簽章入口另受測試覆蓋。原稽核指出的一般組合缺服務、回 503 及 callback 無呼叫端，不再符合目前候選程式狀態。G2-5 CR-A-013 發布欄鍵與 F12 同案競爭／精確清理、G2-6 CR-A-010 欄鍵與 F8 同交易權限仍未讀回，故兩包尚不能按目前交付目標結案。
 
 其餘實作缺口仍在。G4-1 的 CR-A-014 與 G4-2 的 CR-A-015 欄位／交易 authority 未發布，G3-4 的 CR-A-012 完整差勤與附件權威未讀回；G1-3 新沙箱拒絕／取消實機回執、G1-2 F12 父 Action V2、G1-3 雙教會 F3 讀回也未交付。CX-004 原未知付款單仍未查詢或重建。共享整合鎖由線 C／G2-2 持有，線 A 本次沒有推送或合併。外部雙模型審查因供應商額度不足未完成，沒有呼叫外部模型。
+
+## 2026-12-10 09:35 Asia/Taipei (UTC+08:00) 線 A 延續複核
+
+線 A 候選 HEAD 已包含本輪 G4-2 六實體 metadata gate 與 G4-1 Account metadata gate。Web.Tests Release 2,430／2,430、Core.Tests Release net10.0 及 net48 各 1,085／1,085、檔案說明 3,269 檔零失敗；ProgressPage 28／28、資源產生檢查 9 檔通過。這些是本機離線結果，不代表 LiveGS2 或 D365 交易完成。
+
+G4-2 CR-A-015 五旁表與 Account 世代欄、G4-1 CR-A-014 欄鍵及帳務交易 authority、G3-4 CR-A-012 差勤／附件交易 authority 均缺本輪新鮮 Published SDK 讀回或受限 F12 同交易契約。G4-2 支援表詳細欄位已先以【暫定】寫入 D365 變更單，待線 C 核對。G1-3 JesusTest profile 與 F12 測試教會設定缺席，未建立沙箱單；CX-004 原未知單未查、未重建、未重扣或入帳。未推送／合併，整合基底仍為 `88fd0258db17c192383095463e118bd82c3a4d48`，共享鎖未持有。
+
+外部雙模型審查因供應商額度不足未完成。沒有呼叫 Gemini、Claude 或外部審查 runner；本地驗證不能標記為雙模型通過。線 A 第一輪仍未完成。
