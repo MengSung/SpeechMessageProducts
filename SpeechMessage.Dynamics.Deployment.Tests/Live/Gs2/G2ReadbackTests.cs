@@ -164,7 +164,7 @@ public sealed class G2ReadbackTests
         VerifyExport(definition, SchemaFiles.ReadBeforeSnapshot(before), SchemaFiles.ReadBeforeSnapshot(after));
     }
 
-    /// <summary>獨立以現有只新增比較核對原定義，再驗完整 phase 10 的實體、欄位、精確選項及十組索引。</summary>
+    /// <summary>獨立以現有只新增比較核對原定義，再驗完整 phase 10 的實體、欄位、精確選項及十一組索引。</summary>
     internal static void VerifyExport(SchemaDefinition definition, SchemaSnapshot before, SchemaSnapshot after)
     {
         RequireExport(HasSameScope(before, after), "G2 export organization scope");
@@ -418,7 +418,7 @@ public sealed class G2ReadbackTests
         VerifyCareLogOperationAddOnly(SchemaFiles.ReadBeforeSnapshot(before), SchemaFiles.ReadBeforeSnapshot(after));
     }
 
-    /// <summary>十組合成列各自具備固定依賴、不同正式主鍵與只在同一交易生效的精確清理。</summary>
+    /// <summary>十一組合成列各自具備固定依賴、不同正式主鍵與只在同一交易生效的精確清理。</summary>
     internal static (IReadOnlyList<Entity> Candidates, ExecuteTransactionRequest Transaction, int DuplicateIndex)
         BuildKeyTransaction(string table, string? tenantCode, SchemaKey key, string varyingColumn)
     {
@@ -528,6 +528,14 @@ public sealed class G2ReadbackTests
                 break;
             case "new_verse":
                 row["new_code"] = "GS2" + Unique()[..17];
+                break;
+            case "new_gs2weeklysnapshot":
+                row["new_tenantid"] = tenant!.ToEntityReference();
+                row["new_weekkey"] = control ? "20260104" : "20260111";
+                row["new_version"] = 1L;
+                row["new_payload"] = "{\"rows\":[]}";
+                row["new_expiresweek"] = "20270111";
+                row["new_retentionstatus"] = new OptionSetValue(100000000);
                 break;
             default:
                 throw new InvalidDataException("Unknown G2 alternate key fixture table.");

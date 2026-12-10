@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "activePhase": 11,
+  "phaseScope": "cr-a-011",
+  "solution": "SpeechMessageCore",
+  "publisher": "SpeechMessagePublisher",
+  "prefix": "new",
+  "entities": [
+    {
+      "logicalName": "new_venue",
+      "displayName": "場地",
+      "pluralName": "場地",
+      "isNew": false,
+      "audit": true,
+      "primaryName": "new_name",
+      "ownershipType": "UserOwned",
+      "optimisticConcurrency": true,
+      "fields": [
+        { "logicalName": "new_needsapproval", "displayName": "需要簽核", "type": "boolean", "phase": 11, "options": [{ "value": 0, "label": "否" }, { "value": 1, "label": "是" }] },
+        { "logicalName": "new_holdhours", "displayName": "暫保留小時", "type": "integer", "phase": 11, "minimum": 1, "maximum": 168 },
+        { "logicalName": "new_beforebufferslots", "displayName": "開始前緩衝時格", "type": "integer", "phase": 11, "minimum": 0, "maximum": 8 },
+        { "logicalName": "new_afterbufferslots", "displayName": "結束後緩衝時格", "type": "integer", "phase": 11, "minimum": 0, "maximum": 8 },
+        { "logicalName": "new_maximumattendance", "displayName": "最高出席人數", "type": "integer", "phase": 11, "minimum": 1, "maximum": 2147483647 },
+        { "logicalName": "new_maximumquantity", "displayName": "最高借用數量", "type": "integer", "phase": 11, "minimum": 1, "maximum": 2147483647 }
+      ],
+      "keys": []
+    },
+    {
+      "logicalName": "new_venuebooking",
+      "displayName": "場地借用",
+      "pluralName": "場地借用",
+      "isNew": false,
+      "audit": true,
+      "primaryName": "new_name",
+      "ownershipType": "UserOwned",
+      "optimisticConcurrency": true,
+      "fields": [
+        { "logicalName": "new_requestkey", "displayName": "原始請求鍵", "type": "string", "phase": 11, "maxLength": 64, "required": true },
+        { "logicalName": "new_originalrequestid", "displayName": "原始請求識別碼", "type": "uniqueidentifier", "phase": 11, "required": true },
+        { "logicalName": "new_approvalversion", "displayName": "簽核版次", "type": "bigint", "phase": 11, "required": true },
+        { "logicalName": "new_escalationstage", "displayName": "升級層級", "type": "integer", "phase": 11, "minimum": 0, "maximum": 2, "required": true },
+        { "logicalName": "new_attendance", "displayName": "出席人數", "type": "integer", "phase": 11, "minimum": 1, "maximum": 2147483647, "required": true },
+        { "logicalName": "new_quantity", "displayName": "借用數量", "type": "integer", "phase": 11, "minimum": 1, "maximum": 2147483647, "required": true },
+        { "logicalName": "new_weeklyoccurrences", "displayName": "週次數", "type": "integer", "phase": 11, "minimum": 1, "maximum": 12, "required": true }
+      ],
+      "keys": [{ "logicalName": "new_ak_venuebooking", "attributes": ["new_requestkey"] }]
+    },
+    {
+      "logicalName": "new_venueintent",
+      "displayName": "場地派送意圖",
+      "pluralName": "場地派送意圖",
+      "isNew": true,
+      "audit": true,
+      "primaryName": "new_name",
+      "ownershipType": "UserOwned",
+      "optimisticConcurrency": true,
+      "fields": [
+        { "logicalName": "new_name", "displayName": "意圖名稱", "type": "string", "phase": 11, "maxLength": 100, "required": true },
+        { "logicalName": "new_tenantid", "displayName": "教會", "type": "lookup", "phase": 11, "target": "account", "cascadeMerge": "Cascade", "required": true },
+        { "logicalName": "new_bookingid", "displayName": "場地借用", "type": "lookup", "phase": 11, "target": "new_venuebooking", "cascadeMerge": "NoCascade", "required": true },
+        { "logicalName": "new_operationkey", "displayName": "操作鍵", "type": "string", "phase": 11, "maxLength": 64, "required": true },
+        { "logicalName": "new_intentkind", "displayName": "意圖類型", "type": "choice", "phase": 11, "required": true, "options": [{ "value": 100000000, "label": "開啟簽核" }, { "value": 100000001, "label": "排定提醒" }, { "value": 100000002, "label": "排定升級" }, { "value": 100000003, "label": "排定到期檢查" }, { "value": 100000004, "label": "提醒簽核者" }, { "value": 100000005, "label": "升級簽核" }, { "value": 100000006, "label": "更新行事曆" }, { "value": 100000007, "label": "移除行事曆" }] },
+        { "logicalName": "new_bookingversion", "displayName": "借用版次", "type": "bigint", "phase": 11, "required": true },
+        { "logicalName": "new_status", "displayName": "意圖狀態", "type": "choice", "phase": 11, "required": true, "options": [{ "value": 100000000, "label": "待處理" }, { "value": 100000001, "label": "已領取" }, { "value": 100000002, "label": "已完成" }, { "value": 100000003, "label": "失敗" }] },
+        { "logicalName": "new_leaseexpireson", "displayName": "租約到期", "type": "datetime", "phase": 11, "behavior": "UserLocal", "format": "DateAndTime" }
+      ],
+      "keys": [{ "logicalName": "new_ak_venueintent", "attributes": ["new_operationkey"] }]
+    }
+  ]
+}

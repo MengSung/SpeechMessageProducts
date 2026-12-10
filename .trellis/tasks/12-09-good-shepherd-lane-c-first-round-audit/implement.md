@@ -1,18 +1,10 @@
-# 線 C 第一輪執行清單
+# G2-2 執行步驟
 
-1. **固定真實狀態**：讀取 AGENTS.md、核定 00／01／01C／02／03／90、05 §2–§10、協作狀態、稽核指示、第二輪清冊；記錄本機 HEAD、整合 HEAD、遠端 SHA、未提交變更與鎖。只用既有核定工作樹，保留所有未提交內容。
-2. **盤點線 C 包**：逐項查 01C 驗收名稱及回執，確認 G1-0b、G1-8、G2-0、G2-2、G3-0、G4-0、G4-3、G4-4、G5-0、G5-1 的程式、組合根、測試、報告、90、線 C 進度資料與整合祖先狀態。對可自行完成的第一輪缺項先補，不由狀態欄推定完成。
-3. **先完成自主離線項**：按先後次序補齊仍缺的產品接線、具名離線測試、M4 原同案可用的假時鐘時間軸、M5 同帳期向量、G5-1 同版離線壓力及報告；所有外部依賴只在證據證明其不可自行完成時列第二輪。
-   - 優先解除既有 R2-C-008 的可自辦部分：在 `G2ReadbackTestBase` 固定 `goodshepherd20`／工作包鎖與同一回合 SDK 測試 owner 下，驗證已發布 `逾期關懷任務` 檢視對過期、未過期及已結案列的真實 FetchXML 結果，並驗證 `本年祝福` 檢視對當年新建列的讀回。每個 FetchXML 查詢必須以當輪正式主鍵加 AND 限定，禁止掃描或回顯其他教會／會友資料。案例將帳戶、Contact、業務列建立、檢視查詢與反序刪除置於單一 `ExecuteTransactionRequest`，再由 helper 獨立按原主鍵確認零殘留。先以純合成 FetchXML 範圍測試保護 query AST，再補 LiveGS2 案例；D365 條件未具備時只記未執行，禁止修改既有檢視或 schema。
-4. **辦理可授權的測試環境工作**：逐筆處理線 A／B D365 變更單及 05 §5 授權項目。使用核定工具、組織白名單、操作鎖、前後匯出與完整讀回。不得繞過部署器限制；遇不能套用的父 Action 或結構時，先修正可支援入口並驗證其安全契約，再按 02 §7 執行。執行前後保留逐鍵清冊與回復途徑。
-5. **M2–M6**：依 03 §6 準備與腳本主持每次第一輪模擬。只有當輪能讀回的正式清冊才能建資料及比較基線。未有可授權的資料 owner、F12 或清理入口時，不虛構執行結果；保留不依賴部分並記錄具體缺口及責任來源。
-6. **整合每一階段**：對與合併內容相同的程式差異執行 02 §4 合併守門；取得合併鎖後重驗基底、確認整合工作樹乾淨、`--ff-only` 合併與推送。共用檔依 02 §5.4 同步，鎖不成立就先做獨立工作，不改其他線檔案。
-7. **第一輪結案**：依 05 §8 合併三線第二輪清冊，逐包統計 34 包狀態、待補類別總數、暫定方案及模擬結果，寫 `wp-reports/GS2-第一輪結案.md`。未完成或未驗證項留在缺口清單，不把它們改成通過。
-8. **結案核對**：讀回三線狀態、遠端整合 SHA、工作樹與鎖；確認第一輪結案檔及各包報告均已合併，M2–M6 報告維持「待判定」，外部雙模型審查清楚標示未完成，第二輪清冊完整。滿足 05 §10 後更新 lane-C.md 指定狀態。
-
-## 每次提交前檢查
-
-- `git diff --check`；變更檔 UTF-8、CRLF 與末尾換行；有程式變更時執行 02 §4 篩選守門與文件說明檢查。
-- 檢查 D365 計畫只有新增、目標組織在核定清單、部署工具與匯出雜湊可追溯。
-- 更新相關報告、90、線 C 進度資料、第二輪待補清冊、協作通知與 Trellis 任務狀態。
-- 外部雙模型審查維持供應商額度不足未完成，不呼叫外部模型或替代審查服務。
+1. 對 `WeeklyReport`, `WeeklyRollupSource`, F4 scheduling 與 F5 receipt 介面做完整 source mapping，列出每個正式 D365 欄位、型別、Lookup、key 與 CAS owner。
+2. 先新增 schema definition tests，精確鎖定 `new_nodepathsnapshot`、`new_gs2weeklycontent`、`new_gs2weeklysnapshot` 欄型、requiredness、UserOwned／Audit、兩把 Active key 及 lookup target。
+3. 擴充 G2 phase 10 allowlist 與 schema manifest，plan 僅有新增操作；不改既有欄型、長度、鍵順序或發布元件。
+4. 先以合成 SDK 實作並測試 `D365WeeklyReportStore`、`D365WeeklySnapshotStore`、歷史 List mapping、tenant roster 與 access authority；逐筆 inject unknown outcome、duplicate key、wrong scope、CAS failure、partial transaction failure 和 cancellation。
+5. 在 `AddLaneC` 只註冊由當前固定組態可解析的正式資料端。新增 composition tests，證明正式 service 型別、G2-2 endpoints、F4 handlers 和 F5 sender 全部註冊且無佔位服務。
+6. 離線確認 CR-A-011 檔案開啟失敗原因；未確認前停止 schema apply，繼續其他離線項目。
+7. 原因及回復證據成立後，依 02 §7 持鎖 fresh export、plan、verify、必要的 phase 10 add-only apply、LiveGS2 readback、after export，當輪通知線 A、B。
+8. 對 G2-2 重跑定向 Release、全方案 Release、文件與差異編碼檢查，保存 TRX、plan、before／after SHA-256 與 LiveGS2 回執。

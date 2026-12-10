@@ -1,0 +1,163 @@
+/*
+ * 檔案整體說明
+ *
+ * 目的與定位：驗證 CR-A-011 專用候選的精確結構白名單，避免一般 phase 11 或其他組織的定義取得既有 G3 表擴充權。
+ * 主要流程：從版控 schema 載入固定候選，檢查三個實體、欄位、型別、Owner／Audit／Concurrency、Choice 和 Active key 欄序，再以純值變體注入額外實體、欄位、欄型和鍵序漂移。
+ * 信任邊界：測試只讀本機 JSON 與建構記憶體中的 schema record，不建立 connector、不連線 D365，也不建立或清理業務資料。
+ * 失敗注入與決定性斷言：多一個實體、政策欄、改變原請求識別欄型別、改變 intent Choice 或替代鍵欄序都必須被 scope gate 拒絕；原始候選須能通過完整 SchemaFiles.Validate。
+ * 資源擁有權與維護驗證：測試只持有案例範圍的不可變 record，沒有外部資源、共享快取或跨案例可變狀態；正式欄鍵仍依當輪發布 metadata 逐項比對。
+ * 驗證方式：這些斷言只證明離線候選邊界；正式 Published metadata、Active 鍵與套用前後指紋須另由 goodshepherd20 讀回證明。
+ */
+using System;
+using System.IO;
+using System.Linq;
+using System.Text;
+using SpeechMessage.Dynamics.Deployment.Schema;
+using Xunit;
+
+namespace SpeechMessage.Dynamics.Deployment.Tests.Schema;
+
+/// <summary>固定 CR-A-011 schema 欄鍵的拒絕條件，不把離線通過當作組織授權或發布證據。</summary>
+public sealed class G3BookingChangeOrderSchemaTests
+{
+    private static readonly string[] ExpectedEntities = ["new_venue", "new_venuebooking", "new_venueintent"];
+
+    private static SchemaDefinition Load() =>
+        SchemaFiles.LoadCrA011VenueBooking(DeploymentCli.FindRepositoryRoot());
+
+    /// <summary>精確三實體候選須保留現況鍵，並與已提交 G3-2 adapter 的意圖欄名一致。</summary>
+    [Fact]
+    public void LoadCrA011Schema_AcceptsExactAddOnlyScope()
+    {
+        var definition = Load();
+
+        SchemaFiles.Validate(definition);
+        G3VenueBookingChangeOrder.RequireScope(definition);
+
+        Assert.Equal(ExpectedEntities,
+            definition.Entities.Select(entity => entity.LogicalName).OrderBy(name => name));
+        Assert.Equal("uniqueidentifier", Field(definition, "new_venuebooking", "new_originalrequestid").Type);
+        Assert.Contains(definition.Entities.Single(entity => entity.LogicalName == "new_venueintent").Fields,
+            field => field.LogicalName == "new_intentkind");
+        Assert.Contains(definition.Entities.Single(entity => entity.LogicalName == "new_venueintent").Fields,
+            field => field.LogicalName == "new_bookingversion");
+    }
+
+    /// <summary>在既有表新增未列欄位或改變正式鍵欄序時，候選不得取得隱含擴張範圍。</summary>
+    [Fact]
+    public void RequireScope_RejectsExtraEntityFieldAndKeyDrift()
+    {
+        var definition = Load();
+        var venue = definition.Entities.Single(entity => entity.LogicalName == "new_venue");
+        var booking = definition.Entities.Single(entity => entity.LogicalName == "new_venuebooking");
+        var intent = definition.Entities.Single(entity => entity.LogicalName == "new_venueintent");
+
+        Assert.Throws<InvalidDataException>(() => G3VenueBookingChangeOrder.RequireScope(definition with
+        {
+            Entities = definition.Entities.Append(new SchemaEntity { LogicalName = "contact" }).ToArray()
+        }));
+        Assert.Throws<InvalidDataException>(() => G3VenueBookingChangeOrder.RequireScope(definition with
+        {
+            Entities = definition.Entities.Select(entity => entity.LogicalName == venue.LogicalName
+                ? entity with { Fields = entity.Fields.Append(new SchemaField { LogicalName = "new_unlisted", Type = "string" }).ToArray() }
+                : entity).ToArray()
+        }));
+        Assert.Throws<InvalidDataException>(() => G3VenueBookingChangeOrder.RequireScope(definition with
+        {
+            Entities = definition.Entities.Select(entity => entity.LogicalName == booking.LogicalName
+                ? entity with { Keys = [new SchemaKey { LogicalName = "new_ak_venuebooking", Attributes = ["new_originalrequestid"] }] }
+                : entity).ToArray()
+        }));
+        Assert.Throws<InvalidDataException>(() => G3VenueBookingChangeOrder.RequireScope(definition with
+        {
+            Entities = definition.Entities.Select(entity => entity.LogicalName == intent.LogicalName
+                ? entity with { OwnershipType = "OrganizationOwned" }
+                : entity).ToArray()
+        }));
+    }
+
+    /// <summary>原請求識別欄必須保留 D365 GUID 型別且 scope 不可退回一般 phase 11。</summary>
+    [Fact]
+    public void RequireScope_RejectsUnsupportedRequestIdTypeAndScope()
+    {
+        var definition = Load();
+
+        Assert.Throws<InvalidDataException>(() => G3VenueBookingChangeOrder.RequireScope(definition with
+        {
+            PhaseScope = G3ProductPhase.Option
+        }));
+        Assert.Throws<InvalidDataException>(() => SchemaFiles.Validate(definition with
+        {
+            Entities = definition.Entities.Select(entity => entity.LogicalName == "new_venuebooking"
+                ? entity with { Fields = entity.Fields.Select(field => field.LogicalName == "new_originalrequestid"
+                    ? field with { Type = "string", MaxLength = 36 }
+                    : field).ToArray() }
+                : entity).ToArray()
+        }));
+    }
+
+    /// <summary>專用 phase 必須只允許 goodshepherd20 並進入既有 connector 邊界，不落入一般 phase 11 拒絕分支。</summary>
+    [Theory]
+    [InlineData("goodshepherd20", 1, 1)]
+    [InlineData("construction", 2, 0)]
+    [InlineData("association", 2, 0)]
+    public void Cli_CrA011PlanIsGoodshepherdOnly(string organization, int expectedExitCode, int expectedConnectAttempts)
+    {
+        var catalog = OrganizationCatalog.LoadDefault();
+        var connector = new RejectConnection();
+        using var output = new StringWriter();
+
+        var result = SchemaDeploymentCli.Run(["plan", "--org", organization, "--phase", G3VenueBookingChangeOrder.Scope],
+            catalog.GetTest(organization), catalog, connector, output, _ => { }, null, null, default);
+
+        Assert.Equal(expectedExitCode, result);
+        Assert.Equal(expectedConnectAttempts, connector.Attempts);
+    }
+
+    /// <summary>apply 借用的批次鎖只認本線 G3-2 與 45 分鐘期限，錯用途或逾期不得得到 SDK 寫入窗口。</summary>
+    [Fact]
+    public void CrA011EnvironmentLock_RequiresExactOwnerAndRemainingWindow()
+    {
+        var directory = Directory.CreateTempSubdirectory("gs2-cr-a-011-lock-");
+        try
+        {
+            var lockPath = Path.Combine(directory.FullName, G3SamplingSdk.EnvironmentLockName);
+            var start = new DateTimeOffset(2026, 12, 10, 18, 0, 0, TimeSpan.FromHours(8));
+            File.WriteAllText(lockPath, "lane=C wp=G3-2 start=2026-12-10 18:00 purpose=CrA011VenueBooking" + Environment.NewLine,
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+
+            using (var borrowed = G3SamplingSdk.BorrowEnvironmentLock(directory.FullName,
+                start.AddMinutes(30), out var remaining, "CrA011VenueBooking"))
+            {
+                Assert.True(borrowed.CanRead);
+                Assert.Equal(TimeSpan.FromMinutes(15), remaining);
+            }
+
+            Assert.Throws<InvalidDataException>(() => G3SamplingSdk.BorrowEnvironmentLock(directory.FullName,
+                start.AddMinutes(46), out _, "CrA011VenueBooking"));
+            File.WriteAllText(lockPath, "lane=A wp=G3-2 start=2026-12-10 18:00 purpose=CrA011VenueBooking" + Environment.NewLine,
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            Assert.Throws<InvalidDataException>(() => G3SamplingSdk.BorrowEnvironmentLock(directory.FullName,
+                start.AddMinutes(10), out _, "CrA011VenueBooking"));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static SchemaField Field(SchemaDefinition definition, string entityName, string fieldName) =>
+        definition.Entities.Single(entity => entity.LogicalName == entityName).Fields
+            .Single(field => field.LogicalName == fieldName);
+
+    private sealed class RejectConnection : IOrganizationConnector
+    {
+        internal int Attempts { get; private set; }
+
+        public OrganizationLease Connect(string organization)
+        {
+            Attempts++;
+            throw new InvalidOperationException("The focused CR-A-011 plan route reached its connector boundary.");
+        }
+    }
+}

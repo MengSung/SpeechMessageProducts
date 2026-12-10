@@ -1,21 +1,32 @@
-# 線 C 第一輪續作設計
+# G2-2 週報正式資料端設計
 
-## 執行面
+## 範圍與已知結構
 
-使用 `gs2/lane-c` 作為線 C 的唯一編輯工作樹。整合工作樹只在 02 §5.2 條件與 `gs2-merge.lock` 成立時接收已驗證提交。協作目錄及證據目錄依既有路徑保存狀態與原始回執。每次確認線 C 的狀態、報告、90 及進度資料後，狀態皆指向實際提交與可驗證證據。
+G2-2 由線 C 實作 Web／F4 資料端，沿用 Core 的 `WeeklyReportService`、`WeeklyRollupJob`、`PastorDashboardQuery` 與 F5 發送邊界。goodshepherd20 的已發布 `new_group_present_weekly_report` 有 Active `new_ak_groupweekly_dedupe(new_dedupekey)`，`new_nodepath` 為 String(400)。`list.new_pastoralnodeid` 為目前關聯且 metadata audit=false，無法從 List 列還原過往節點路徑。
 
-## 工作包次序
+## 邊界與資料流
 
-依 01C 執行 G1-0b、G1-8、G2-0、M2、G2-2、G3-0、M3、G4-0、M4、G4-3、G4-4、M5、G5-0、G5-1、M6。05 允許在第一輪模擬完成且無阻擋缺陷後接續下一包。已完成或已有具名回執的工作只需核對，不重複執行造成資源或證據 churn。
+```text
+固定授權與教會週鍵
+  → G1-6 牧養樹及同週 roster snapshot
+  → G2-1 attendance 查詢及每週 report 原列
+  → Core 完整純值候選
+  → D365 `new_gs2weeklysnapshot` 單列 CAS 發布
+  → 牧師／區長依當次授權讀取
+  → F5 原 EventId 送達
+```
 
-## D365 邊界
+- 每週台北星期六 00:05 的既有 F4 組織工作，對新週建立正式小組與完整路徑快照，並排入上一週彙總。初始 roster 使未回報小組保有該週的路徑。已提交回報另保存送出時路徑，之後的牧養搬移不改歷史值。
+- 回報寫入沿 `WeeklyReport.Id` 與 `new_dedupekey` 重播。report Create 及所有出席列的 report Lookup 更新使用同一 `ExecuteTransactionRequest`。出席列以 RowVersion 條件更新。傳輸結果未知時淘汰原租約，開新租約只按原去重鍵與固定原 ID 對帳。
+- 現行 400 字 `new_nodepath` 保留作既有格式。新增 `new_nodepathsnapshot` String(1000) 保存包含正式節點 ID 與名稱的有界路徑，新增 `new_gs2weeklycontent` Memo(4000) 保存經 schema 驗證的出席／新朋友計數及代禱／備註。
+- 新增 UserOwned、Audit=true 的 `new_gs2weeklysnapshot`。Active key 為 `(new_tenantid,new_weekkey)`，列保存 BigInt 業務 Version、完整不可變純值 payload、期限與保留狀態。單次候選最多 1,000 小組、payload 最多 1,000,000 UTF-16 字元。唯有資料完整驗證後才以 rowversion CAS 更新單列，讀者只會看到舊完整版或新版。
+- F4 每日檢查超過 15.6 建議保留期限的週報內容與彙總列，期限到達只將保留狀態標為 `PendingCleanup`，不刪除或匿名化。期限設定可配置，第一輪採【暫定】365 天，依第 15.6 節的資料治理規則保留後續覆核。
+- `AddLaneC` 只在固定 goodshepherd20 組態及全部必要依賴同時存在時註冊正式 reader、writer、snapshot store、名冊、權限與 F4 handlers。缺任一依賴時端點維持拒絕，DI 不建立記憶體正式資料替身。
 
-唯一允許的結構寫入路徑是 `SpeechMessage.Dynamics.Deployment`，每批遵守 02 §7 十步。Phase、變更單、當次匯出、plan、apply、verify、LiveGS2 讀回、後匯出與 SHA 必須相互一致。只新增且只限 goodshepherd20；若批次依核定計畫明確涵蓋平台層，依組織序處理其他核定測試組織。SQL 只允許依使用者明示規則做唯讀檢查，禁止 SQL 登入寫入或 SQL 直接操作 D365 結構。
+## 驗證約束
 
-## 彩排與待補
+所有 SDK 呼叫使用單命令／單請求租約，完成同步 I/O 後再歸還或淘汰。組織、教會、List、牧養節點、期別及正式列 ID 在每個資料邊界重新驗證。`list.new_pastoralnodeid` 只用來驗證同一 List 的節點識別，週初快照與 report 的 `new_nodepathsnapshot` 保留該週原路徑。原列缺歷史資料、範圍多筆、RowVersion 不符或交易結果無法按原鍵確認時一律拒絕發布。
 
-線 C 依 03 §6–§8 負責 M2–M6。05 指定手機、使用者判定、維運交件、供應商條件及外部審查可列第二輪。測試環境中 Codex 能自行完成的步驟仍需執行並留下同輪清冊、部署識別、資源基線、回收與正式主鍵讀回。未實際取得的備份、F12 權威讀回或資源指標不可用舊快照、假資料或零值替代。
+測試以固定 metadata 及 operation-local SDK 替身驗證：雙主機同週競爭、重複提交、原列結果未知、錯教會／List／node、舊路徑容量、出席 RowVersion 衝突、snapshot CAS、完整候選原子發布、F4 週界、過期標記與資源排空。LiveGS2 使用兩個已回報小組及一個未回報小組，另驗原鍵重送、區域範圍、F5 EventId 與精確清理。
 
-## 整合
-
-每個包及每次彩排更新所屬報告、90、進度 JS、任務紀錄與第二輪清冊。全方案合併守門使用 02 §4 指定排除清單。未執行、條件跳過及歷史測試結果分別記錄，不合併為本輪通過。更新只做必要行數，保留既有歷史與 CRLF。
+CR-A-011 apply 的 `FileNotFoundException` 根因尚未確認。在相同工具錯誤階段由離線案例重現、修正後轉綠、回復路徑有證據及報告更新前，不執行任何新 schema apply。

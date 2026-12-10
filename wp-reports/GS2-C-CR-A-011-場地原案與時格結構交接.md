@@ -15,3 +15,19 @@
 - Phase 11 尚未發布。取得真正前後匯出、每把鍵 Active、競爭碰撞拒重、首格／末格碰撞均零部分提交、同一原 ID 查回、F9 過期與角色撤銷、全系列回收。SDK 故障與結果未知先查原案，保留交易回執。
 - 以最多 768 格加原案、原事件與意圖實測整批請求上限及延遲。若平台達不到合約，維持拒絕建立多週異動並保留原單。
 - 05 第一輪暫按上列形狀做離線規劃。保留全批只新增及 SDK 完整中繼資料守門。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-10 15:05 Asia/Taipei (UTC+08:00) 已發布結構複核及只新增差異
+
+13:54 的 goodshepherd20 9.1.49.13 SDK 唯讀匯出回 0。原 snapshot SHA-256 A5474AA08C53B30DF95AB4756D40491F81345C74C51D0F311F0CF5746DC2B568；逐表／欄／鍵基準見 [published-baseline.json](<C:/ProgramData/SpeechMessage/evidence/gs2/first-round/cr-a-011-published-baseline-20261210/published-baseline.json>)，SHA-256 D58F53074DC093316A1E988623F767DFC7D919EF5957C48491E35157D5FE0642。
+
+- 場地、預約與行事曆表為 UserOwned，時鎖表為 OrganizationOwned。四表 Audit 與 optimistic concurrency 均為 true。場地鍵 new_ak_venue(new_code, new_tenantid) 及時鎖鍵 new_ak_venueslotlock(new_slotkey, new_venueid) 均 Active。預約表沒有替代鍵，意圖表尚未發布。CR-A-011 指定的六個場地政策欄與七個預約欄均尚未發布。
+- 時鎖 new_bookingid 為指向 new_venuebooking 的選填 Lookup。該欄提升為必填會改既有結構。【暫定】保留原 Lookup，為新寫入路徑設必須包含父單的交易條件；如資料端必須從 metadata 讀回必填契約，增設獨立必填 Lookup 並讓線 A 的新資料端同交易驗證兩欄所指同一正式父單。
+- 新欄型與鍵名須對齊線 A 已整合的 D365VenueBookingStore。其現行必要契約使用 new_ak_venuebooking(new_requestkey)、new_ak_venueintent(new_operationkey)，並檢查 GUID 與 BigInt。原 CR 書面候選的型別與鍵名有差異。原 phase 11 路徑拒絕向已存在的 G3 表新增項目，BigInt 建構則只在 CR-A-015 唯讀範圍；目前工具沒有此 CR 的受限只新增執行入口。此輪僅完成寫前讀回和差異，尚未產出 plan 或套用。
+- 外部雙模型審查因供應商額度不足未完成。
+2026-12-10 19:56 Asia/Taipei (UTC+08:00)｜CR-A-011 G3-2 fresh export／plan／apply 後讀回
+
+19:39:48 至 19:44:38 持有 `test-env-d365.lock`，用途為 `CrA011VenueBooking`，45 分鐘上限，結束已釋放。Fresh export 的 metadata.json SHA-256 為 `7EAA1092E5DDB1A6FCEF81048773BEFC5F2EEF84FA353C92066CC38C5FEA6C1B`。受限 `cr-a-011` plan 為 goodshepherd20、組織 ID `ec4d281b-bbe7-f111-8cce-00155d007916`，schema hash `82A7C2136D74186F9B40CF95DF6D8C497D09E46C621E90AADB966FB268CB6C73`，metadata fingerprint `253DCEB9CB6D8DB84B5E43AC05846825A37C147EA365A1ED0FE4ACCB4B1148A3`。計畫有 47 項，0 pending key，操作集合與逐項核對的離線候選一致，plan SHA-256 `C0045FC729F2D5022F7B094CC0781BEE88D341E3F38D24F708A23AA65464C607`。
+
+Apply exit 1，診斷為 `System.IO.FileNotFoundException`，安全事件位置 `SafeFileHandle.CreateFile`，IncidentId `13e2288999274dd58c857bf0b333584e`。未重試 apply。其後 CR-A-011 verify exit 1，表示定義仍有差異；只讀 after export 的完整 `metadata.json` SHA-256 與 before 完全相同。前後均為 625 實體、25,226 個投影欄位，實體名稱集合相同，`new_venueintent` 不存在，`new_venue`、`new_venuebooking`、`new_venueslotlock` 的欄位數及 Active 鍵維持原值。鎖外另做 CR-A-011 只讀 plan，仍為 47 項、0 pending keys、相同操作集合，postfailure plan SHA-256 `AD948B3EEABD49A24CA25EBE60E4E5DED66BD3DE5D194B45F8E223F5E2763D70`。這些讀回顯示本次沒有結構變更；FileNotFoundException 的檔案路徑尚未能從安全診斷確認，部署工具根因仍待查，沒有重用失敗 plan。
+
+證據目錄 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/cr-a-011-rollout-20261210-193947/`，含鎖 owner、起訖時間、before／after metadata、plan、apply／verify／export logs、incident 及 Release TRX。before／after metadata SHA-256 相同。部署專案完整串行 Release 回歸 4,246／4,246 通過、0 失敗、0 略過，TRX SHA-256 `32EEB09C8E02BC000AACC9C212A7AE5C3F88782465DC90DD01DBDA805D03A47F`。CR-A-011 專項 11／11 通過，檔案說明 3,329／3,329 通過。外部雙模型審查因供應商額度不足未完成。

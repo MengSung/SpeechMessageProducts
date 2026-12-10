@@ -126,19 +126,20 @@ internal static class G3ProductPhase
         }
     }
 
-    /// <summary>重用已確認的複本與 G2 先行欄守門，另要求 G2 四表及 G3 查閱目標已經存在。</summary>
+    /// <summary>重用已確認的複本與 G2 先行欄守門，另要求 G2 五表及 G3 查閱目標已經存在。</summary>
     internal static void RequireBaseline(SchemaSnapshot snapshot)
     {
         G2ProductPhase.RequireBaseline(snapshot);
-        if (snapshot.Entities.Count(entity => G2ProductPhase.IsNewTable(entity.LogicalName)) != 4 ||
+        if (snapshot.Entities.Count(entity => G2ProductPhase.IsNewTable(entity.LogicalName)) != 5 ||
             snapshot.Entities.Count(entity => IsExistingTarget(entity.LogicalName)) != 4)
-            throw new InvalidDataException("G3 product phase requires G2 tables and existing lookup targets.");
+            throw new InvalidDataException("G3 product phase requires all five G2 tables and existing lookup targets.");
 
         // 保留 G2 完整批次的前置條件。索引正在建立或異表同名均不能視為通過。
         (string Table, string Key)[] keys =
         [
             ("new_caretask", "new_ak_caretask"), ("new_greetinglog", "new_ak_greetinglog"),
-            ("new_verse", "new_ak_verse"), ("new_present_record", "new_ak_presentrecord_dedupe"),
+            ("new_verse", "new_ak_verse"), ("new_gs2weeklysnapshot", "new_ak_gs2weeklysnapshot_tenant_week"),
+            ("new_present_record", "new_ak_presentrecord_dedupe"),
             ("new_group_present_weekly_report", "new_ak_groupweekly_dedupe"),
             ("new_registration_form", "new_ak_registration_dedupe"), ("new_fee", "new_ak_fee_orderno"),
             ("new_dedication", "new_ak_dedication_orderno"),
