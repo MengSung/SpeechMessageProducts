@@ -21,6 +21,6 @@
   "children": [],
   "parent": "12-06-12-06-good-shepherd-lane-a-first-round",
   "relatedFiles": [],
-  "notes": "離線候選 c6573432f。外部雙模型審查因供應商額度不足未完成。合併沿 05 §4 與 02 §5.2。",
+  "notes": "候選提交 44e230eeb 已推送至 origin/gs2/lane-a-r1-integration。完整 Web.Tests 2663/2663；G4-1 未結案，待 CR-A-014 完整發布讀回及剩餘權威介面。外部雙模型審查因供應商額度不足未完成。",
   "meta": {}
 }

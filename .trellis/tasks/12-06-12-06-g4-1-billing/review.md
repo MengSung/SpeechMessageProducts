@@ -18,3 +18,9 @@
 2026-12-07 14:36 Asia/Taipei (UTC+08:00)｜整合 a74d034fe 上含 CX-037 守門及 G2-5 QR 測試修正的候選 0f63989f5，Release 全方案 32 組 15,348 項通過，零失敗及略過，LocalDB 前後零殘留。第一輪整合仍待 M4 完整模擬回執與乾淨共享基底。 G4-1 結案仍待 phase 12 已發布帳務及生命週期欄鍵。 外部雙模型審查因供應商額度不足未完成。
 
 回執 C:/ProgramData/SpeechMessage/evidence/gs2/G4-1/gate-0f63989f5/test-summary.json，SHA-256 7C31784CE50218D0077824B84D42A9D0F22018A42B7C1102C4834E3B6349F8A1。
+
+## 2026-12-10 17:20 Asia/Taipei (UTC+08:00)｜原子付款事件候選本地檢查
+
+提交 `44e230eebf05b6644845b9f1aa13f09ddb8ef2d9` 將已付款帳期與付款嘗試的 RowVersion CAS、唯一 Pending outbox Create 放入同一 ExecuteTransactionRequest。合成 SDK 測試覆蓋成功讀回及交易拒絕時不變更案例資料，兩情境通過。完整 Web.Tests Release 2,663／2,663；CompositionTests 59／59；檔案說明檢查 3,323 檔零失敗；C# UTF-8 無 BOM、CRLF、末尾 CRLF。
+
+審核範圍限本地實作與合成依賴。CR-A-014 未取得新鮮 Published metadata／Active key 讀回，未執行 LiveGS2 或任何 D365／銀行／LINE 操作。帳期時區、F4 durable dispatch、incident 收據、transport fence、F8 完整本人帳單與 F5 recipient fence 尚未完成，G4-1 維持進行中。外部雙模型審查因供應商額度不足未完成，不標記為已通過。
