@@ -260,7 +260,6 @@ internal static class LaneBComposition
         }
         AddMenuCapacity(builder);
         AddMenuOperations(builder);
-        AddMemberInvitePurposeHandler(builder);
         if (builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IMenuBuildJobOperations)) &&
             builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IMenuBuildCapacity)))
         {
@@ -287,6 +286,7 @@ internal static class LaneBComposition
             // 權威操作與持久容量帳均就緒後，才能允許排入宮格工作。
             builder.Services.AddScoped<IMenuSetService, UnconfiguredMenuSetService>();
         }
+        AddMemberInvitePurposeHandler(builder);
         AddLogoUpload(builder, settingsOrganization);
         if (builder.Services.Any(descriptor => descriptor.ServiceType == typeof(SchedulingOptions)) &&
             builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IDataverseConnectionManager)) &&
@@ -408,7 +408,7 @@ internal static class LaneBComposition
     }
 
     /// <summary>只在固定 goodshepherd20 且正式 F4 會友宮格服務可用時註冊 MemberBinding 交易 owner。</summary>
-    private static void AddMemberInvitePurposeHandler(WebApplicationBuilder builder)
+    internal static void AddMemberInvitePurposeHandler(WebApplicationBuilder builder)
     {
         var services = builder.Services;
         if (!services.Any(descriptor => descriptor.ServiceType == typeof(SchedulingOptions)) ||
@@ -416,8 +416,8 @@ internal static class LaneBComposition
             !services.Any(descriptor => descriptor.ServiceType == typeof(IInviteScopeVerifier)) ||
             !services.Any(descriptor => descriptor.ServiceType == typeof(IInviteMessageRedemptionService)) ||
             !services.Any(descriptor => descriptor.ServiceType == typeof(IInviteWebhookScopeResolver)) ||
-            !services.Any(descriptor => descriptor.ServiceType == typeof(IMenuSetService) &&
-                descriptor.ImplementationType == typeof(MenuSetService)) ||
+            services.LastOrDefault(descriptor => descriptor.ServiceType == typeof(IMenuSetService))?.ImplementationType !=
+                typeof(MenuSetService) ||
             !Guid.TryParseExact(builder.Configuration["Channels:OrganizationId"], "D", out var organizationId) ||
             organizationId != VerseSeedImporter.TestOrganizationId)
             return;

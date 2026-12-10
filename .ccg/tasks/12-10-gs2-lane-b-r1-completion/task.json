@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "G1-7 已修正 MemberBinding 完成交易用綁定鍵讀回，四種部分耗用欄位 fail closed；新增正向合成 SDK 交易驗收，確認帳戶 Channel guard、Contact 綁定、邀請耗用與唯一 audit 同一 ExecuteTransactionRequest 並按原鍵讀回。D365MemberInviteBindingStoreTests Release 2/2，Web.Tests Release 2724/2724，檔案說明 3333/0。仍缺 ProxyRegistration LIFF／草稿用途 owner、三用途 Host/F4 組合、fresh Published 欄鍵與 LiveGS2。先完成 G1-7，再依序續 G1-6、G2-1、G2-3、G2-4、G3-1、G3-3、G4-5、G5-4。G1-6 new_tenantsetting key 差異待線 C 對帳，不重跑資料寫入。",
+  "nextAction": "G1-7 已修正 MemberBinding 回執綁定鍵重送與部分耗用 fail closed；正向合成 SDK 交易驗收通過，三筆 RowVersion CAS＋audit Create 同一 ExecuteTransactionRequest 並原鍵讀回。Owner 定向 2/2，Host/F4 組合定向 2/2（正向解析與 unconfigured F4 保持關閉），Web.Tests Release 2725/2725，文件說明 3333/0。仍缺 ProxyRegistration LIFF／草稿用途 owner、三用途 Host/F4 完整組合、fresh Published 欄鍵與 LiveGS2。先完成 G1-7，再依序續 G1-6、G2-1、G2-3、G2-4、G3-1、G3-3、G4-5、G5-4。G1-6 new_tenantsetting key 差異待線 C 對帳，不重跑資料寫入。",
   "createdAt": "2026-12-10T23:21:00+08:00",
   "branch": "gs2/lane-b"
 }

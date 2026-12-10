@@ -373,9 +373,9 @@ public sealed class InviteRedeemTextHandlerTests
         Assert.Same(services.GetRequiredService<D365InviteWebhookScopeResolver>(), resolver);
     }
 
-    /// <summary>MemberBinding owner 只在固定測試組織與實際 F4 service 都存在時加入組合，不提前註冊不完整文字入口。</summary>
+    /// <summary>即使舊 F4 候選描述子在先，最終服務仍是未設定替身時也不得啟用 MemberBinding owner。</summary>
     [Fact]
-    public void LaneBComposition_RegistersMemberBindingPurposeOnlyWithFixedOrganizationAndF4()
+    public void LaneBComposition_DoesNotRegisterMemberBindingForUnconfiguredFinalF4()
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
@@ -385,6 +385,7 @@ public sealed class InviteRedeemTextHandlerTests
         });
         builder.Services.AddSingleton(new SchedulingOptions("GoodShepherd2", VerseSeedImporter.TestOrganizationId,
             "Server=synthetic.invalid;Database=GoodShepherd2Platform;Integrated Security=true;Encrypt=true"));
+        builder.Services.AddSingleton(Mock.Of<IJobScheduler>());
         builder.Services.AddSingleton(new LiffOptions("5678", Channel, "1234-abcd"));
         builder.Services.AddSingleton<global::ToolUtilityNameSpace.Dataverse.IDataverseConnectionManager>(
             new Mock<global::ToolUtilityNameSpace.Dataverse.IDataverseConnectionManager>(MockBehavior.Strict).Object);
@@ -393,11 +394,48 @@ public sealed class InviteRedeemTextHandlerTests
 
         LaneBComposition.AddLaneB(builder);
 
-        Assert.Single(builder.Services.Where(descriptor => descriptor.ServiceType == typeof(IMemberInviteBindingStore)));
-        Assert.Single(builder.Services.Where(descriptor => descriptor.ServiceType == typeof(IInvitePurposeHandler) &&
+        Assert.Empty(builder.Services.Where(descriptor => descriptor.ServiceType == typeof(IMemberInviteBindingStore)));
+        Assert.Empty(builder.Services.Where(descriptor => descriptor.ServiceType == typeof(IInvitePurposeHandler) &&
             descriptor.ImplementationType == typeof(MemberInvitePurposeHandler)));
         Assert.Empty(builder.Services.Where(descriptor => descriptor.ServiceType == typeof(IChurchMessageHandler) &&
             descriptor.ImplementationType == typeof(InviteRedeemTextHandler)));
+
+        using var provider = builder.Services.BuildServiceProvider(validateScopes: true);
+        using var scope = provider.CreateScope();
+        Assert.IsType<UnconfiguredMenuSetService>(scope.ServiceProvider.GetRequiredService<IMenuSetService>());
+    }
+
+    /// <summary>固定測試組織、有效 Webhook 依賴及已組裝的 F4 adapter 齊備時，MemberBinding owner 可解析。</summary>
+    [Fact]
+    public void AddMemberInvitePurposeHandler_ResolvesOwnerWithConfiguredF4()
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Channels:OrganizationId"] = VerseSeedImporter.TestOrganizationId.ToString("D")
+        });
+        builder.Services.AddSingleton(new SchedulingOptions("GoodShepherd2", VerseSeedImporter.TestOrganizationId,
+            "Server=synthetic.invalid;Database=GoodShepherd2Platform;Integrated Security=true;Encrypt=true"));
+        builder.Services.AddSingleton(new LiffOptions("5678", Channel, "1234-abcd"));
+        builder.Services.AddSingleton<global::ToolUtilityNameSpace.Dataverse.IDataverseConnectionManager>(
+            new Mock<global::ToolUtilityNameSpace.Dataverse.IDataverseConnectionManager>(MockBehavior.Strict).Object);
+        builder.Services.AddSingleton<IAccessPolicy>(Mock.Of<IAccessPolicy>());
+        builder.Services.AddSingleton<IJobScheduler>(Mock.Of<IJobScheduler>());
+        builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
+        builder.Services.AddScoped<IInviteScopeVerifier, AcceptingInviteScopeVerifier>();
+        builder.Services.AddScoped<IInviteMessageRedemptionService, InviteMessageRedemptionFake>();
+        builder.Services.AddScoped<IInviteWebhookScopeResolver>(_ => new ScopeResolver(null));
+        builder.Services.AddScoped<IMenuSetService, MenuSetService>();
+
+        LaneBComposition.AddMemberInvitePurposeHandler(builder);
+
+        using var provider = builder.Services.BuildServiceProvider(validateScopes: true);
+        using var scope = provider.CreateScope();
+        var resolvedHandler = Assert.IsType<MemberInvitePurposeHandler>(scope.ServiceProvider.GetServices<IInvitePurposeHandler>()
+            .Single(handler => handler.Purpose == InvitePurpose.MemberBinding));
+        Assert.IsType<D365MemberInviteBindingStore>(scope.ServiceProvider.GetRequiredService<IMemberInviteBindingStore>());
+        Assert.IsType<MenuSetService>(scope.ServiceProvider.GetRequiredService<IMenuSetService>());
+        Assert.Equal(InvitePurpose.MemberBinding, resolvedHandler.Purpose);
     }
 
     /// <summary>明選與專用原 F9 決定 owner 都只在固定 goodshepherd20 組態註冊。</summary>
@@ -506,6 +544,18 @@ public sealed class InviteRedeemTextHandlerTests
             Assert.Equal(Subject, lineUserId);
             Calls++;
             return ValueTask.FromResult(scope);
+        }
+    }
+
+    /// <summary>固定 Channel 測試權威，不保存跨個案狀態，也不連線 D365。</summary>
+    private sealed class AcceptingInviteScopeVerifier : IInviteScopeVerifier
+    {
+        /// <summary>僅接受非空測試教會與 Channel，資料寫入仍由 D365 owner 執行。</summary>
+        public bool IsCurrentScope(Microsoft.Xrm.Sdk.IOrganizationService service, InviteScope scope,
+            CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return scope.ChurchId != Guid.Empty && scope.ChannelId != Guid.Empty;
         }
     }
 }
