@@ -1,15 +1,16 @@
 /*
  * 檔案整體說明
- * 目的與定位：驗證 G4-1 Dataverse 候選交易在權威欄位及 F4／F5 耐久契約不足時 fail closed，並驗證已存在 paid-event outbox 的唯讀來源核對與獨立 ack。
+ * 目的與定位：驗證 G4-1 Dataverse 候選交易在權威欄位及 F4／F5 耐久契約不足時 fail closed，並驗證已付款事件建列形狀及已存在 outbox 的來源核對與獨立 ack。
  * 主要流程：以固定 goodshepherd20 組織、合成 account 與嚴格 SDK 替身執行實際 adapter，
- * 故障注入 Published account 租戶欄位缺失／錯型、付款事件 outbox 或 F4 工作儲存，並確認付款 CAS／事件建立沒有部分提交；另核對本人帳單、虛擬帳號、
+ * 故障注入 Published account 租戶欄位缺失／錯型、付款事件 outbox 或 F4 工作儲存，並確認不完整欄位不會送出交易；另核對本人帳單、虛擬帳號、
  * F8 Tenant Read 聯絡人投影及其 Published metadata／Active key gate，並驗證 F5 收件人介面的權限、資料隔離和 fail-closed 邊界。
  * 使用邊界與不變條件：測試只使用候選 schema 欄位與合成主鍵，不連線 D365、LINE、銀行或 SQL。
- * 這些測試驗證離線 adapter 的交易界線，不代表 G4-1 欄鍵已發布或可在 LiveGS2 使用。
+ * 付款事件建列測試只驗固定 Entity 欄位、金額無損性與原付款主鍵。這些離線測試不代表 CR-A-014 欄鍵已發布或可在 LiveGS2 使用。
  * 失敗處理與資源生命週期：每個案例擁有 Strict IOrganizationService、manager 與 lease 替身；
  * 即使 delegate 失敗，仍斷言租約 fault／Dispose；只有來源 outbox、付款嘗試及帳期逐欄吻合後才允許單一 Dispatched CAS，
- * 付款列更新與 outbox Create 仍保持 fail closed，這些測試不表示它們已同交易實作。
+ * 候選付款 CAS 與 outbox Create 尚須完整 SDK 故障注入及 goodshepherd20 已發布讀回，才能證明可正式使用。
  */
+using System.Globalization;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
@@ -192,7 +193,7 @@ public sealed class D365BillingAuthorityTests
         lease.Verify(value => value.Dispose(), Times.Once);
     }
 
-    /// <summary>CR-A-014 持久欄鍵未發布時，所有未實作交易操作都必須明確拒絕，且不得向 SDK 發送讀寫要求。</summary>
+    /// <summary>CR-A-014 持久欄鍵未發布時，未完成操作須拒絕；付款查詢必須先走 metadata gate。</summary>
     [Fact]
     public void UnpublishedBillingTransactionMethods_FailClosedWithoutSdkRequests()
     {
@@ -203,6 +204,8 @@ public sealed class D365BillingAuthorityTests
         var operationId = Guid.NewGuid();
         var orderNo = cycle.OrderNo;
         var money = new SpeechMessage.Localization.Money(100m, "TWD");
+        sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
+            .Returns<OrganizationRequest>(_ => new RetrieveEntityResponse());
         Action[] refusedOperations =
         [
             () => transaction.FindOrder(orderNo),
@@ -228,7 +231,8 @@ public sealed class D365BillingAuthorityTests
             Assert.Throws<BillingPersistenceContractException>(operation);
 
         Assert.False(transaction.IsAttemptTransportClosed(billId, 1));
-        sdk.VerifyNoOtherCalls();
+        sdk.Verify(service => service.RetrieveMultiple(It.IsAny<QueryBase>()), Times.Never);
+        sdk.Verify(service => service.Execute(It.IsAny<ExecuteTransactionRequest>()), Times.Never);
     }
 
     /// <summary>沒有 F5 Channel／綁定世代持久 fence 時不得呼叫推播委派。</summary>
@@ -531,6 +535,150 @@ public sealed class D365BillingAuthorityTests
     }
 
     /// <summary>
+    /// 保護 G4-1 已付款事件 outbox 的新列形狀，確保事件、教會、帳期及原付款嘗試均使用穩定主鍵，
+    /// 且建立時處於 Pending。小數 TWD 金額和空付款嘗試主鍵必須在任何 SDK 寫入前拒絕。
+    /// 測試只組合本案例持有的不可變事件與 Entity，不建立連線、背景工作或跨測試狀態。
+    /// </summary>
+    [Fact]
+    public void CreatePaidOutboxRequest_UsesOriginalEventAndPendingState()
+    {
+        var message = PaidEvent();
+        var attemptId = Guid.Parse("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee");
+
+        var request = D365BillingAuthority.CreatePaidOutboxRequest(message, attemptId);
+
+        Assert.Equal("new_gs2billingeventoutbox", request.Target.LogicalName);
+        Assert.Equal(message.EventId.ToString("D"), request.Target.GetAttributeValue<string>("new_eventid"));
+        Assert.Equal(new EntityReference("account", message.TenantId),
+            request.Target.GetAttributeValue<EntityReference>("new_tenantid"));
+        Assert.Equal(new EntityReference("new_billingperiod", message.BillId),
+            request.Target.GetAttributeValue<EntityReference>("new_billingperiodid"));
+        Assert.Equal(new EntityReference("new_paymentattempt", attemptId),
+            request.Target.GetAttributeValue<EntityReference>("new_paymentattemptid"));
+        Assert.Equal(100, request.Target.GetAttributeValue<int>("new_amount"));
+        Assert.Equal("TWD", request.Target.GetAttributeValue<string>("new_currency"));
+        Assert.Equal(message.PaidAtUtc.UtcDateTime,
+            request.Target.GetAttributeValue<DateTime>("new_paidon"));
+        Assert.Equal(D365BillingAuthority.PaidOutboxPending,
+            request.Target.GetAttributeValue<OptionSetValue>("new_deliverystatus")?.Value);
+        Assert.Equal(message.EventId.ToString("N"), request.Target.GetAttributeValue<string>("new_name"));
+    }
+
+    /// <summary>outbox 只接受能由已發布 Whole Number 欄位無損保存的金額與正式付款嘗試主鍵。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void CreatePaidOutboxRequest_InvalidIdentityOrFractionalAmount_Rejects(bool emptyAttempt)
+    {
+        var message = PaidEvent() with { Amount = emptyAttempt ? 100m : 100.5m };
+
+        Assert.Throws<BillingPersistenceContractException>(() =>
+            D365BillingAuthority.CreatePaidOutboxRequest(message, emptyAttempt ? Guid.Empty : Guid.NewGuid()));
+    }
+
+    /// <summary>
+    /// 保護已驗付款入帳的交易原子性。合成 SDK 先讀回同教會原付款嘗試與帳期，再接受唯一的三請求交易，
+    /// 並在交易後讀回 Pending outbox、成功付款嘗試及已付款帳期。決定性斷言是兩個 RowVersion CAS 更新和
+    /// EventId 唯一 Create 位於同一 ExecuteTransactionRequest，回傳失敗時任何一列都不會先送出。
+    /// 測試僅以 Strict SDK／lease 替身模擬 goodshepherd20，不連線 D365、銀行、LINE 或 SQL。
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExecuteAsync_PaidEvent_StagesRowVersionCasAndOutboxInOneTransaction(bool failCommit)
+    {
+        var message = PaidEvent();
+        var attemptId = Guid.Parse("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee");
+        var attempt = PaidAttemptForTransaction(message, attemptId);
+        var period = BillingPeriodForTransaction(message);
+        Entity? outbox = null;
+        ExecuteTransactionRequest? submitted = null;
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
+            .Returns<OrganizationRequest>(request => request switch
+            {
+                WhoAmIRequest => Identity(),
+                RetrieveEntityRequest metadataRequest when metadataRequest.LogicalName == "account" => TenantMetadata(),
+                RetrieveEntityRequest metadataRequest when metadataRequest.LogicalName == "new_paymentattempt" =>
+                    PaymentAttemptMetadataForTransaction(),
+                RetrieveEntityRequest metadataRequest when metadataRequest.LogicalName == "new_billingperiod" =>
+                    BillingPeriodMetadataForTransaction(),
+                RetrieveEntityRequest metadataRequest when metadataRequest.LogicalName == D365BillingAuthority.PaidOutboxEntity =>
+                    PaidOutboxMetadataForTransaction(),
+                ExecuteTransactionRequest transactionRequest => CommitSyntheticBillingTransaction(
+                    transactionRequest, attempt, period, message, attemptId, failCommit,
+                    value => outbox = value, value => submitted = value),
+                _ => throw new InvalidOperationException("Unexpected organization request.")
+            });
+        sdk.Setup(service => service.Retrieve("account", Church, It.IsAny<ColumnSet>())).Returns(TestAccount());
+        sdk.Setup(service => service.Retrieve("new_billingperiod", message.BillId, It.IsAny<ColumnSet>()))
+            .Returns(() => period);
+        sdk.Setup(service => service.RetrieveMultiple(It.IsAny<QueryBase>()))
+            .Returns<QueryBase>(queryBase =>
+            {
+                var query = Assert.IsType<QueryExpression>(queryBase);
+                return query.EntityName switch
+                {
+                    "new_paymentattempt" => new EntityCollection([attempt]),
+                    D365BillingAuthority.PaidOutboxEntity when outbox is not null => new EntityCollection([outbox]),
+                    _ => throw new InvalidOperationException("The requested billing source row is unavailable.")
+                };
+            });
+        var lease = new Mock<IClientLease>(MockBehavior.Strict);
+        lease.SetupGet(value => value.Service).Returns(sdk.Object);
+        lease.Setup(value => value.MarkFaulted());
+        lease.Setup(value => value.Dispose());
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        manager.Setup(value => value.Acquire(It.IsAny<CancellationToken>())).Returns(lease.Object);
+        var authority = CreateAuthority(manager.Object, Organization);
+
+        Func<IBillingTransaction, bool> applyPayment = transaction =>
+        {
+            var found = transaction.FindOrder(message.OrderNumber);
+            Assert.True(found.HasValue);
+            var order = found.Value;
+            Assert.True(transaction.TryUpdateOrder(order with
+            {
+                Status = BillingPaymentStatus.Paid,
+                Version = order.Version + 1
+            }, order.Version));
+            transaction.StagePaidEvent(message);
+            return true;
+        };
+
+        if (failCommit)
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                authority.ExecuteAsync(Scope(), applyPayment, CancellationToken.None));
+
+            Assert.Null(outbox);
+            Assert.Null(submitted);
+            Assert.Equal(100000001, period.GetAttributeValue<OptionSetValue>("new_periodstatus")?.Value);
+            Assert.Equal(100000002, attempt.GetAttributeValue<OptionSetValue>("new_outcome")?.Value);
+            lease.Verify(value => value.MarkFaulted(), Times.Once);
+            lease.Verify(value => value.Dispose(), Times.Once);
+            return;
+        }
+
+        var completed = await authority.ExecuteAsync(Scope(), applyPayment, CancellationToken.None);
+
+        Assert.True(completed);
+        Assert.NotNull(submitted);
+        Assert.Equal(3, submitted!.Requests.Count);
+        Assert.Equal(2, submitted.Requests.OfType<UpdateRequest>().Count());
+        Assert.Single(submitted.Requests.OfType<CreateRequest>().Where(request =>
+            request.Target.LogicalName == D365BillingAuthority.PaidOutboxEntity));
+        Assert.Equal("new_eventid", Assert.IsType<CreateRequest>(submitted.Requests[2]).Target.Attributes.Keys
+            .Single(name => name == "new_eventid"));
+        Assert.Equal(message.EventId.ToString("D"), outbox?.GetAttributeValue<string>("new_eventid"));
+        Assert.Equal(D365BillingAuthority.PaidOutboxPending,
+            outbox?.GetAttributeValue<OptionSetValue>("new_deliverystatus")?.Value);
+        Assert.Equal(100000000, attempt.GetAttributeValue<OptionSetValue>("new_outcome")?.Value);
+        Assert.Equal(100000002, period.GetAttributeValue<OptionSetValue>("new_periodstatus")?.Value);
+        lease.Verify(value => value.Dispose(), Times.Once);
+    }
+
+    /// <summary>
     /// 對付款嘗試及帳期的教會、帳期、商戶單、成功狀態、金額、幣別與入帳時間逐一注入衝突。
     /// 任一來源不吻合都必須在 publisher 前拒絕，不得讓 outbox 自己宣稱的 Lookup 重新歸屬付款。
     /// </summary>
@@ -560,6 +708,206 @@ public sealed class D365BillingAuthorityTests
         Assert.Throws<BillingPersistenceContractException>(() =>
             D365BillingAuthority.VerifyOutboxContents(sdk.Object, PaidOutboxRow(message, linkedAttemptId), message));
     }
+
+    /// <summary>模擬 ExecuteTransactionRequest 原子提交，並在回傳前更新案例本地付款及 outbox 投影。</summary>
+    private static ExecuteTransactionResponse CommitSyntheticBillingTransaction(ExecuteTransactionRequest request,
+        Entity attempt, Entity period, BillingPaidEvent message, Guid attemptId, bool failCommit,
+        Action<Entity> setOutbox, Action<ExecuteTransactionRequest> setSubmitted)
+    {
+        Assert.Equal(3, request.Requests.Count);
+        var periodUpdate = Assert.IsType<UpdateRequest>(request.Requests[0]);
+        var attemptUpdate = Assert.IsType<UpdateRequest>(request.Requests[1]);
+        var outboxCreate = Assert.IsType<CreateRequest>(request.Requests[2]);
+        Assert.Equal("period-rv1", periodUpdate.Target.RowVersion);
+        Assert.Equal("attempt-rv1", attemptUpdate.Target.RowVersion);
+        Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches,
+            periodUpdate.Parameters["ConcurrencyBehavior"]);
+        Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches,
+            attemptUpdate.Parameters["ConcurrencyBehavior"]);
+        Assert.Equal(attemptId, outboxCreate.Target.GetAttributeValue<EntityReference>("new_paymentattemptid")?.Id);
+        Assert.Equal(message.EventId.ToString("D"), outboxCreate.Target.GetAttributeValue<string>("new_eventid"));
+
+        if (failCommit)
+            throw new InvalidOperationException("The synthetic atomic billing transaction was rejected.");
+
+        period["new_periodstatus"] = new OptionSetValue(100000002);
+        period["new_paidon"] = message.PaidAtUtc.UtcDateTime;
+        period.RowVersion = "period-rv2";
+        attempt["new_outcome"] = new OptionSetValue(100000000);
+        attempt.RowVersion = "attempt-rv2";
+        var persistedOutbox = new Entity(D365BillingAuthority.PaidOutboxEntity,
+            Guid.Parse("ffffffff-ffff-4fff-8fff-ffffffffffff"))
+        {
+            RowVersion = "outbox-rv1"
+        };
+        foreach (var attribute in outboxCreate.Target.Attributes)
+            persistedOutbox[attribute.Key] = attribute.Value;
+        setOutbox(persistedOutbox);
+        setSubmitted(request);
+        return new ExecuteTransactionResponse();
+    }
+
+    /// <summary>建立同教會、同商戶單的合成付款嘗試，初始仍為未知並帶可用 RowVersion。</summary>
+    private static Entity PaidAttemptForTransaction(BillingPaidEvent message, Guid attemptId) =>
+        new("new_paymentattempt", attemptId)
+        {
+            RowVersion = "attempt-rv1",
+            ["new_name"] = "測試付款嘗試",
+            ["new_merchantorderno"] = message.OrderNumber,
+            ["new_tenantid"] = new EntityReference("account", message.TenantId),
+            ["new_billingperiodid"] = new EntityReference("new_billingperiod", message.BillId),
+            ["new_attemptno"] = 1,
+            ["new_outcome"] = new OptionSetValue(100000002)
+        };
+
+    /// <summary>建立原帳期投影；成功付款只可從已出帳狀態推進並保存同一 UTC 入帳時間。</summary>
+    private static Entity BillingPeriodForTransaction(BillingPaidEvent message) =>
+        new("new_billingperiod", message.BillId)
+        {
+            RowVersion = "period-rv1",
+            ["versionnumber"] = 1L,
+            ["new_tenantid"] = new EntityReference("account", message.TenantId),
+            ["new_amount"] = 100,
+            ["new_currency"] = "TWD",
+            ["new_periodstatus"] = new OptionSetValue(100000001)
+        };
+
+    /// <summary>建立付款嘗試 Published metadata，包含兩把既有 Active key 的欄序與全部已知結果選項。</summary>
+    private static RetrieveEntityResponse PaymentAttemptMetadataForTransaction()
+    {
+        var metadata = BillingEntityMetadata("new_paymentattempt", "new_paymentattemptid", "new_name",
+            OwnershipTypes.OrganizationOwned, audit: true, concurrency: true);
+        SetMetadata(metadata, nameof(EntityMetadata.Attributes), new AttributeMetadata[]
+        {
+            RequiredStringField("new_name", 100), RequiredStringField("new_merchantorderno", 40),
+            RequiredLookupField("new_tenantid", "account"), RequiredLookupField("new_billingperiodid", "new_billingperiod"),
+            RequiredIntegerField("new_attemptno"), ChoiceField("new_outcome", 100000000, 100000001, 100000002, 100000003)
+        });
+        SetMetadata(metadata, nameof(EntityMetadata.Keys), new[]
+        {
+            ActiveKey("new_ak_paymentattempt_orderno", "new_merchantorderno"),
+            ActiveKey("new_ak_paymentattempt_sequence", "new_attemptno", "new_billingperiodid")
+        });
+        return MetadataResponse(metadata);
+    }
+
+    /// <summary>建立帳期 Published metadata，只包含 adapter 付款讀回所需的教會、金額、幣別、狀態及 UserLocal 時間。</summary>
+    private static RetrieveEntityResponse BillingPeriodMetadataForTransaction()
+    {
+        var metadata = BillingEntityMetadata("new_billingperiod", "new_billingperiodid", "new_name",
+            OwnershipTypes.OrganizationOwned, audit: true, concurrency: true);
+        SetMetadata(metadata, nameof(EntityMetadata.Attributes), new AttributeMetadata[]
+        {
+            RequiredLookupField("new_tenantid", "account"), IntegerField("new_amount"), StringField("new_currency", 3),
+            UserLocalDateField("new_paidon"), ChoiceField("new_periodstatus", 100000000, 100000001, 100000002,
+                100000003, 100000004, 100000005)
+        });
+        return MetadataResponse(metadata);
+    }
+
+    /// <summary>建立付款事件 outbox Published metadata 與原 EventId Active key。</summary>
+    private static RetrieveEntityResponse PaidOutboxMetadataForTransaction()
+    {
+        var metadata = BillingEntityMetadata(D365BillingAuthority.PaidOutboxEntity,
+            "new_gs2billingeventoutboxid", "new_name", OwnershipTypes.OrganizationOwned, audit: true, concurrency: true);
+        SetMetadata(metadata, nameof(EntityMetadata.Attributes), new AttributeMetadata[]
+        {
+            RequiredStringField("new_name", 100), RequiredStringField("new_eventid", 36),
+            RequiredLookupField("new_tenantid", "account"), RequiredLookupField("new_billingperiodid", "new_billingperiod"),
+            RequiredLookupField("new_paymentattemptid", "new_paymentattempt"), IntegerField("new_amount"),
+            StringField("new_currency", 3), UserLocalDateField("new_paidon"),
+            RequiredChoiceField("new_deliverystatus", 100000000, 100000001)
+        });
+        SetMetadata(metadata, nameof(EntityMetadata.Keys), new[]
+        {
+            ActiveKey("new_ak_gs2billingeventoutbox_event", "new_eventid")
+        });
+        return MetadataResponse(metadata);
+    }
+
+    /// <summary>建立共用 Published Entity metadata 主鍵、Owner、Audit 及樂觀並行屬性。</summary>
+    private static EntityMetadata BillingEntityMetadata(string logicalName, string primaryId, string primaryName,
+        OwnershipTypes ownership, bool audit, bool concurrency)
+    {
+        var metadata = new EntityMetadata { LogicalName = logicalName, OwnershipType = ownership,
+            IsAuditEnabled = new BooleanManagedProperty(audit) };
+        SetMetadata(metadata, nameof(EntityMetadata.PrimaryIdAttribute), primaryId);
+        SetMetadata(metadata, nameof(EntityMetadata.PrimaryNameAttribute), primaryName);
+        SetMetadata(metadata, nameof(EntityMetadata.IsOptimisticConcurrencyEnabled), concurrency);
+        return metadata;
+    }
+
+    /// <summary>建立 ApplicationRequired String 欄位 metadata。</summary>
+    private static StringAttributeMetadata RequiredStringField(string logicalName, int length) => new()
+    {
+        LogicalName = logicalName,
+        MaxLength = length,
+        RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.ApplicationRequired)
+    };
+
+    /// <summary>建立只有單一正式目標且 ApplicationRequired 的 Lookup metadata。</summary>
+    private static LookupAttributeMetadata RequiredLookupField(string logicalName, string target) => new()
+    {
+        LogicalName = logicalName,
+        Targets = [target],
+        RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.ApplicationRequired)
+    };
+
+    /// <summary>建立 Whole Number 欄位 metadata。</summary>
+    private static IntegerAttributeMetadata IntegerField(string logicalName) => new() { LogicalName = logicalName };
+
+    /// <summary>建立指定固定長度的 String 欄位 metadata。</summary>
+    private static StringAttributeMetadata StringField(string logicalName, int length) => new()
+    {
+        LogicalName = logicalName,
+        MaxLength = length
+    };
+
+    /// <summary>建立 ApplicationRequired Whole Number 欄位 metadata。</summary>
+    private static IntegerAttributeMetadata RequiredIntegerField(string logicalName) => new()
+    {
+        LogicalName = logicalName,
+        RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.ApplicationRequired)
+    };
+
+    /// <summary>建立符合付款回讀契約的 UserLocal／DateAndTime metadata。</summary>
+    private static DateTimeAttributeMetadata UserLocalDateField(string logicalName) => new()
+    {
+        LogicalName = logicalName,
+        DateTimeBehavior = DateTimeBehavior.UserLocal,
+        Format = DateTimeFormat.DateAndTime
+    };
+
+    /// <summary>建立唯一選項集合，選項值必須與已發布帳務契約精確相符。</summary>
+    private static PicklistAttributeMetadata ChoiceField(string logicalName, params int[] values)
+    {
+        var attribute = new PicklistAttributeMetadata { LogicalName = logicalName, OptionSet = new OptionSetMetadata() };
+        foreach (int value in values)
+            attribute.OptionSet.Options.Add(new OptionMetadata(new Label(value.ToString(CultureInfo.InvariantCulture), 1028), value));
+        return attribute;
+    }
+
+    /// <summary>建立每個選項值都須唯一存在的 ApplicationRequired Choice metadata。</summary>
+    private static PicklistAttributeMetadata RequiredChoiceField(string logicalName, params int[] values)
+    {
+        var attribute = ChoiceField(logicalName, values);
+        attribute.RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.ApplicationRequired);
+        return attribute;
+    }
+
+    /// <summary>建立 Active 替代鍵 metadata，原樣保留其欄位順序。</summary>
+    private static EntityKeyMetadata ActiveKey(string logicalName, params string[] fields)
+    {
+        var key = new EntityKeyMetadata { LogicalName = logicalName, KeyAttributes = fields };
+        SetMetadata(key, nameof(EntityKeyMetadata.EntityKeyIndexStatus), EntityKeyIndexStatus.Active);
+        return key;
+    }
+
+    /// <summary>包裝本測試專用 Published metadata 回應。</summary>
+    private static RetrieveEntityResponse MetadataResponse(EntityMetadata metadata) => new()
+    {
+        Results = { ["EntityMetadata"] = metadata }
+    };
 
     /// <summary>建立此測試類別專屬的不可變付款事件 fixture，時間採明確 UTC。</summary>
     private static BillingPaidEvent PaidEvent() => new(

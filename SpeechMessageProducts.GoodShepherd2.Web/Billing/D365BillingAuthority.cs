@@ -4,19 +4,19 @@
  * 主要流程：檢查部署組態、帳務教會、產品及測試旗標，借用單次 F4 CRM lease 後先核對 account 新鮮 Published metadata，
  * 確認租戶讀取所需欄位仍符合預期型別，再讀取教會資料並建立操作範圍。
  * 欄位現況：帳務聯絡人只讀投影以 phase 12 已發布的 new_billingcontact、Contact 與教會關聯為依據；
- * `gs2-g4-billing.schema.json` 仍是欄位形狀參考，並非此程式執行時的發布能力證明。候選沒有帳期原時區、
- * F4 耐久工作、同付款 CAS 的 outbox Create、未知／不符事件唯一收據及傳輸完成 fence，故付款狀態更新與事件建立方法明確拒絕。
- * 已新增的 outbox adapter 只允許在完整 Published metadata 通過後讀回既有原付款事件，或以 RowVersion CAS 確認已 HandedOff 的 Pending 列；
- * 它不建立事件，也不代表 CR-A-014 已發布或付款資料端已接通。
+ * `gs2-g4-billing.schema.json` 仍是欄位形狀參考，並非此程式執行時的發布能力證明。新增付款候選以已發布帳期與付款嘗試欄位，
+ * 將帳期／付款嘗試的 RowVersion CAS 與 Pending outbox Create 暫存為單一 ExecuteTransactionRequest，提交後再按 EventId 讀回。
+ * 此路徑只有在每次交易都通過 CR-A-014 的 Published metadata／Active key gate 時才可寫入；尚未發布的 outbox、
+ * F4 耐久工作、未知／不符事件唯一收據、原帳期時區快照與傳輸完成 fence 仍會拒絕，故 G4-1 尚未全面接通。
  * 本檔另提供本人帳單、虛擬帳號 fail-closed adapter，及暫定 `billing.contacts` Tenant Read F8 保護的唯讀名單。
- * 聯絡人唯讀操作會先以 Published metadata 核對 `new_billingcontact` 的正式 Primary ID／Name、UserOwned、Audit、
+ * 聯絡人唯讀操作會先以 Published metadata 核對正式帳務聯絡人實體的 Primary ID／Name、UserOwned、Audit、
  * 樂觀並行、必填 Lookup、欄型及 Active key `(new_contactid,new_tenantid)`，再查最多三筆資料。
  * 聯絡人更新仍需 CR-A-014 原子權限／寫入契約；本人帳單缺資料不以 null 假裝查無，不建立或補發付款資料。
  * 使用邊界與維護：scope 必須由伺服器既有授權流程建立；每次同步 SDK 呼叫使用固定組織 WhoAmI
  * 並在操作完成或例外時確定 Dispose lease。SDK entity、scope 及操作委派不會逃逸本次呼叫。
- * 失敗與驗證：不完整交易契約一律在送出 ExecuteTransactionRequest 前 fail closed；F10 未接正式
- * 查詢時只回 Unknown；F5 缺少原事件 Channel／綁定世代 fence 時回 Unavailable。SDK fake 測試
- * 只驗離線 fail-closed，不代表欄鍵已發布、銀行結果已查證或 LiveGS2 通過。
+ * 失敗與驗證：不完整交易契約一律在送出 ExecuteTransactionRequest 前 fail closed；付款 CAS 或 outbox Create
+ * 的任何單一衝突都使同一交易失敗。F10 未接正式查詢時只回 Unknown；F5 缺少原事件 Channel／綁定世代 fence 時回 Unavailable。
+ * SDK fake 測試只驗候選原子交易及 fail-closed 邊界，不代表 CR-A-014 欄鍵已發布、銀行結果已查證或 LiveGS2 通過。
  */
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
@@ -85,6 +85,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
             VerifyTenant(service, scope.TenantId);
             var transaction = new D365BillingTransaction(service, scope);
             var candidate = operation(transaction);
+            transaction.Commit();
             return candidate;
         }, cancellationToken);
         return Task.FromResult(result);
@@ -372,6 +373,34 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
     }
 
     /// <summary>
+    /// 建立只供付款權威交易加入同一 ExecuteTransactionRequest 的 Pending outbox CreateRequest。
+    /// 金額必須可無損寫入已核定的 Whole Number 欄，事件以原 EventId 作唯一鍵，付款嘗試 Lookup
+    /// 必須是同交易已核對的正式主鍵；本方法不執行 SDK，也不宣稱 Published metadata 已就緒。
+    /// </summary>
+    internal static CreateRequest CreatePaidOutboxRequest(BillingPaidEvent message, Guid paymentAttemptId)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        BillingPaidEventPublisher.ValidateMessage(message);
+        if (paymentAttemptId == Guid.Empty || message.Amount != decimal.Truncate(message.Amount) ||
+            message.Amount > int.MaxValue)
+            throw new BillingPersistenceContractException("The paid-event outbox values cannot be stored without loss.");
+
+        var row = new Entity(PaidOutboxEntity)
+        {
+            ["new_name"] = message.EventId.ToString("N"),
+            ["new_eventid"] = message.EventId.ToString("D"),
+            ["new_tenantid"] = new EntityReference("account", message.TenantId),
+            ["new_billingperiodid"] = new EntityReference("new_billingperiod", message.BillId),
+            ["new_paymentattemptid"] = new EntityReference("new_paymentattempt", paymentAttemptId),
+            ["new_amount"] = decimal.ToInt32(message.Amount),
+            ["new_currency"] = message.Currency,
+            ["new_paidon"] = message.PaidAtUtc.UtcDateTime,
+            ["new_deliverystatus"] = new OptionSetValue(PaidOutboxPending)
+        };
+        return new CreateRequest { Target = row };
+    }
+
+    /// <summary>
     /// 從原 EventId 讀回 outbox、唯一商戶單號對應的付款嘗試及原帳期，逐項核對教會、帳期、付款結果、
     /// 金額、幣別與入帳時間。不得只靠 outbox 自我宣稱的 Lookup 接受另一張教會或另一筆原單。
     /// </summary>
@@ -468,22 +497,183 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
 }
 
 /// <summary>
-/// 以純交易物件保留 Core 契約，但不會虛構候選欄位已發布。
-/// 每個尚無完整 schema／atomicity 證據的操作都在 D365 Execute 前拒絕，不能靜默略過。
+/// 單次 G4-1 Dataverse 交易 owner。已付款更新及事件只先加入操作本地 request 集合，
+/// 離開 Core callback 後才以一個 ExecuteTransactionRequest 原子提交；callback 或前置驗證失敗時集合不會送出。
+/// 尚未有足夠已發布欄鍵的其他帳期、F4 工作、診斷及 F5 權威操作仍明確拒絕。
 /// </summary>
-internal sealed class D365BillingTransaction(IOrganizationService service, BillingTenantScope scope) : IBillingTransaction
+internal sealed class D365BillingTransaction : IBillingTransaction
 {
+    private const int PaidPeriodStatus = 100000002;
+    private const int PaidAttemptOutcome = 100000000;
+    private readonly IOrganizationService service;
+    private readonly BillingTenantScope scope;
+    private readonly OrganizationRequestCollection requests = [];
+    private Entity? paymentAttempt;
+    private Entity? billingPeriod;
+    private UpdateRequest? billingPeriodUpdate;
+    private BillingOrder? pendingPaidOrder;
+    private BillingPaidEvent? pendingPaidEvent;
+
+    /// <summary>
+    /// 建立由外層 authority 唯一持有的單次交易狀態。SDK 服務為借用資源，不會離開本次同步操作。
+    /// </summary>
+    public D365BillingTransaction(IOrganizationService service, BillingTenantScope scope)
+    {
+        this.service = service ?? throw new ArgumentNullException(nameof(service));
+        this.scope = scope;
+    }
+
     /// <summary>本次 F4／F10 已驗證且固定的教會、供應商及商店 scope。</summary>
-    public BillingTenantScope Scope { get; } = scope;
+    public BillingTenantScope Scope => scope;
 
-    /// <summary>帳期尚無時區及原商戶單完整讀回欄位；不得把缺欄列冒充查無訂單。</summary>
-    public BillingOrder? FindOrder(string orderNo) => throw ContractGap();
+    /// <summary>
+    /// 依已發布商戶單 Active key 讀回唯一付款嘗試，再以其正式帳期 Lookup 讀取同教會帳期。
+    /// 只有完整欄位、相同教會、正整數金額及 D365 versionnumber 都有效時才發布 Core 值；
+    /// 0 筆可代表查無此原單，重複列或資料形狀不符一律拒絕，避免另一教會資料被當成本案。
+    /// </summary>
+    public BillingOrder? FindOrder(string orderNo)
+    {
+        if (!IsOrderNumber(orderNo))
+            throw new ArgumentException("A valid original merchant order is required.", nameof(orderNo));
+        if (paymentAttempt is not null || billingPeriod is not null)
+            throw new BillingPersistenceContractException("A billing transaction can read only one original order.");
 
-    /// <summary>付款狀態缺少可對應 mismatch／unknown 的發布欄鍵與嘗試 transport fence。</summary>
-    public bool TryUpdateOrder(BillingOrder updated, long expectedVersion) => throw ContractGap();
+        D365BillingAuthority.RequirePublishedPaymentAttemptShape(service);
+        D365BillingAuthority.RequirePublishedBillingPeriodShape(service);
+        var query = new QueryExpression("new_paymentattempt")
+        {
+            ColumnSet = new ColumnSet("new_merchantorderno", "new_tenantid", "new_billingperiodid",
+                "new_outcome", "versionnumber"),
+            TopCount = 2
+        };
+        query.Criteria.AddCondition("new_merchantorderno", ConditionOperator.Equal, orderNo);
+        query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, scope.TenantId);
+        var rows = service.RetrieveMultiple(query).Entities;
+        if (rows.Count == 0)
+            return null;
+        if (rows.Count != 1 || rows[0] is not { LogicalName: "new_paymentattempt", Id: var attemptId } ||
+            attemptId == Guid.Empty ||
+            rows[0].GetAttributeValue<string>("new_merchantorderno") != orderNo ||
+            rows[0].GetAttributeValue<EntityReference>("new_tenantid") is not
+                { LogicalName: "account", Id: var attemptTenant } || attemptTenant != scope.TenantId ||
+            rows[0].GetAttributeValue<EntityReference>("new_billingperiodid") is not
+                { LogicalName: "new_billingperiod", Id: var periodId } || periodId == Guid.Empty ||
+            rows[0].GetAttributeValue<OptionSetValue>("new_outcome")?.Value is not
+                (PaidAttemptOutcome or 100000001 or 100000002 or 100000003))
+            throw ContractGap();
 
-    /// <summary>候選 schema 沒有耐久付款事件 outbox 與去重事件 ID。</summary>
-    public void StagePaidEvent(BillingPaidEvent message) => throw ContractGap();
+        var attempt = rows[0];
+        var period = service.Retrieve("new_billingperiod", periodId,
+            new ColumnSet("new_tenantid", "new_amount", "new_currency", "new_periodstatus", "new_paidon", "versionnumber"));
+        long version = period.GetAttributeValue<long?>("versionnumber") ?? 0;
+        if (period is not { LogicalName: "new_billingperiod", Id: var actualPeriodId } || actualPeriodId != periodId ||
+            period.GetAttributeValue<EntityReference>("new_tenantid") is not
+                { LogicalName: "account", Id: var periodTenant } || periodTenant != scope.TenantId ||
+            period.GetAttributeValue<int?>("new_amount") is not int amount || amount <= 0 ||
+            period.GetAttributeValue<string>("new_currency") is not { Length: 3 } currency ||
+            period.GetAttributeValue<OptionSetValue>("new_periodstatus")?.Value is not
+                (100000000 or 100000001 or PaidPeriodStatus or 100000003 or 100000004 or 100000005) ||
+            version <= 0 || string.IsNullOrWhiteSpace(period.RowVersion))
+            throw ContractGap();
+
+        int status = period.GetAttributeValue<OptionSetValue>("new_periodstatus")!.Value;
+        if (attempt.GetAttributeValue<OptionSetValue>("new_outcome")?.Value == PaidAttemptOutcome &&
+            status != PaidPeriodStatus || status == PaidPeriodStatus &&
+            attempt.GetAttributeValue<OptionSetValue>("new_outcome")?.Value != PaidAttemptOutcome)
+            throw ContractGap();
+
+        paymentAttempt = attempt;
+        billingPeriod = period;
+        return new BillingOrder(periodId, scope, orderNo,
+            new SpeechMessage.Localization.Money(amount, currency), version,
+            status == PaidPeriodStatus ? BillingPaymentStatus.Paid : BillingPaymentStatus.Unknown);
+    }
+
+    /// <summary>
+    /// 只暫存「同一已讀原單轉為 Paid」的兩列 CAS 更新。帳期 RowVersion 是核心業務版次，
+    /// 付款嘗試與帳期的 RowVersion 都放進同一交易，因此任一併行更新會令整筆提交回滾。
+    /// 其他結果分類仍須 incident／transport fence 契約，故不會在此部分更新。
+    /// </summary>
+    public bool TryUpdateOrder(BillingOrder updated, long expectedVersion)
+    {
+        if (paymentAttempt is null || billingPeriod is null || pendingPaidOrder is not null ||
+            updated.Scope != scope || updated.BillId != billingPeriod.Id ||
+            updated.OrderNo != paymentAttempt.GetAttributeValue<string>("new_merchantorderno") ||
+            updated.Status != BillingPaymentStatus.Paid || updated.Version != checked(expectedVersion + 1) ||
+            expectedVersion != billingPeriod.GetAttributeValue<long?>("versionnumber") ||
+            string.IsNullOrWhiteSpace(paymentAttempt.RowVersion) || string.IsNullOrWhiteSpace(billingPeriod.RowVersion))
+            throw ContractGap();
+
+        var periodTarget = new Entity("new_billingperiod", billingPeriod.Id)
+        {
+            RowVersion = billingPeriod.RowVersion,
+            ["new_periodstatus"] = new OptionSetValue(PaidPeriodStatus)
+        };
+        billingPeriodUpdate = new UpdateRequest { Target = periodTarget };
+        billingPeriodUpdate.Parameters["ConcurrencyBehavior"] = ConcurrencyBehavior.IfRowVersionMatches;
+        var attemptTarget = new Entity("new_paymentattempt", paymentAttempt.Id)
+        {
+            RowVersion = paymentAttempt.RowVersion,
+            ["new_outcome"] = new OptionSetValue(PaidAttemptOutcome)
+        };
+        var attemptUpdate = new UpdateRequest { Target = attemptTarget };
+        attemptUpdate.Parameters["ConcurrencyBehavior"] = ConcurrencyBehavior.IfRowVersionMatches;
+        requests.Add(billingPeriodUpdate);
+        requests.Add(attemptUpdate);
+        pendingPaidOrder = updated;
+        return true;
+    }
+
+    /// <summary>
+    /// 將已付款事件 CreateRequest 暫存至付款狀態 CAS 的同一交易。只接受剛完成相同原單、帳期、金額、幣別
+    /// 與教會的 Paid 更新；outbox metadata 或 Active EventId key 未發布時不提交任何列。
+    /// </summary>
+    public void StagePaidEvent(BillingPaidEvent message)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        if (pendingPaidOrder is not BillingOrder order || paymentAttempt is null || billingPeriodUpdate is null ||
+            pendingPaidEvent is not null || message.TenantId != scope.TenantId || message.BillId != order.BillId ||
+            message.OrderNumber != order.OrderNo || message.Amount != order.Due.Amount ||
+            message.Currency != order.Due.Currency || message.PaidAtUtc.Offset != TimeSpan.Zero)
+            throw ContractGap();
+
+        D365BillingAuthority.RequirePublishedPaidOutboxShape(service);
+        var request = D365BillingAuthority.CreatePaidOutboxRequest(message, paymentAttempt.Id);
+        billingPeriodUpdate.Target["new_paidon"] = message.PaidAtUtc.UtcDateTime;
+        requests.Add(request);
+        pendingPaidEvent = message;
+    }
+
+    /// <summary>
+    /// 在外層 callback 正常返回後一次提交付款 CAS 與 outbox Create，並以原 EventId 和來源欄位讀回。
+    /// Dataverse 回應若遺失則保留例外；後續重試會沿原商戶單及確定性 EventId 讀回既有結果，不另建事件。
+    /// </summary>
+    internal void Commit()
+    {
+        if (requests.Count == 0)
+            return;
+        if (pendingPaidEvent is not BillingPaidEvent message || requests.Count != 3 || billingPeriodUpdate is null)
+            throw ContractGap();
+
+        if (service.Execute(new ExecuteTransactionRequest { Requests = requests, ReturnResponses = false })
+            is not ExecuteTransactionResponse)
+            throw new BillingPersistenceContractException("The paid billing transaction was not committed.");
+
+        var entry = D365BillingAuthority.ReadPaidOutboxEntry(service, message);
+        if (entry is null || entry.IsDispatched)
+            throw new BillingPersistenceContractException("The committed paid-event outbox row was not read back as Pending.");
+    }
+
+    /// <summary>原商戶單必須符合已發布 String(40) 及 F10 查詢使用的有界 ASCII 形式。</summary>
+    private static bool IsOrderNumber(string value)
+    {
+        if (value.Length is < 1 or > 40)
+            return false;
+        foreach (char character in value)
+            if (character is not (>= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '-' or '_' or '.'))
+                return false;
+        return true;
+    }
 
     /// <summary>候選 schema 沒有可按原事件 ID 唯一寫入的付款異常收據。</summary>
     public void RecordIncident(BillingIncident incident, bool alert) => throw ContractGap();
