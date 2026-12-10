@@ -59,8 +59,8 @@ internal static class G3VenueBookingChangeOrder
             ("new_venue", "new_maximumattendance", "integer") or
             ("new_venue", "new_maximumquantity", "integer") or
             ("new_venuebooking", "new_requestkey", "string") or
-            ("new_venuebooking", "new_originalrequestid", "uniqueidentifier") or
-            ("new_venuebooking", "new_approvalversion", "bigint") or
+            ("new_venuebooking", "new_originalrequestid", "string") or
+            ("new_venuebooking", "new_approvalversion", "string") or
             ("new_venuebooking", "new_escalationstage", "integer") or
             ("new_venuebooking", "new_attendance", "integer") or
             ("new_venuebooking", "new_quantity", "integer") or
@@ -70,7 +70,7 @@ internal static class G3VenueBookingChangeOrder
             ("new_venueintent", "new_bookingid", "lookup") or
             ("new_venueintent", "new_operationkey", "string") or
             ("new_venueintent", "new_intentkind", "choice") or
-            ("new_venueintent", "new_bookingversion", "bigint") or
+            ("new_venueintent", "new_bookingversion", "string") or
             ("new_venueintent", "new_status", "choice") or
             ("new_venueintent", "new_leaseexpireson", "datetime");
 
@@ -87,13 +87,12 @@ internal static class G3VenueBookingChangeOrder
         ("new_venue", "new_holdhours" or "new_beforebufferslots" or "new_afterbufferslots" or
             "new_maximumattendance" or "new_maximumquantity") => typeof(IntegerAttributeMetadata),
         ("new_venuebooking", "new_requestkey") => typeof(StringAttributeMetadata),
-        ("new_venuebooking", "new_originalrequestid") => typeof(UniqueIdentifierAttributeMetadata),
-        ("new_venuebooking", "new_approvalversion") => typeof(BigIntAttributeMetadata),
+        ("new_venuebooking", "new_originalrequestid" or "new_approvalversion") => typeof(StringAttributeMetadata),
         ("new_venuebooking", "new_escalationstage" or "new_attendance" or "new_quantity" or "new_weeklyoccurrences") => typeof(IntegerAttributeMetadata),
         ("new_venueintent", "new_name" or "new_operationkey") => typeof(StringAttributeMetadata),
         ("new_venueintent", "new_tenantid" or "new_bookingid") => typeof(LookupAttributeMetadata),
         ("new_venueintent", "new_intentkind" or "new_status") => typeof(PicklistAttributeMetadata),
-        ("new_venueintent", "new_bookingversion") => typeof(BigIntAttributeMetadata),
+        ("new_venueintent", "new_bookingversion") => typeof(StringAttributeMetadata),
         ("new_venueintent", "new_leaseexpireson") => typeof(DateTimeAttributeMetadata),
         _ => throw Invalid()
     };
@@ -282,8 +281,8 @@ internal static class G3VenueBookingChangeOrder
     private static void RequireBookingFields(SchemaEntity entity)
     {
         RequireField(entity, "new_requestkey", "string", required: true, maxLength: 64);
-        RequireField(entity, "new_originalrequestid", "uniqueidentifier", required: true);
-        RequireBigInt(entity, "new_approvalversion", required: true);
+        RequireField(entity, "new_originalrequestid", "string", required: true, maxLength: 36);
+        RequireField(entity, "new_approvalversion", "string", required: true, maxLength: 19);
         RequireInteger(entity, "new_escalationstage", required: true, 0, 2);
         RequireInteger(entity, "new_attendance", required: true, 1, int.MaxValue);
         RequireInteger(entity, "new_quantity", required: true, 1, int.MaxValue);
@@ -303,7 +302,7 @@ internal static class G3VenueBookingChangeOrder
             new(100000000, "開啟簽核"), new(100000001, "排定提醒"), new(100000002, "排定升級"),
             new(100000003, "排定到期檢查"), new(100000004, "提醒簽核者"), new(100000005, "升級簽核"),
             new(100000006, "更新行事曆"), new(100000007, "移除行事曆")]);
-        RequireBigInt(entity, "new_bookingversion", required: true);
+        RequireField(entity, "new_bookingversion", "string", required: true, maxLength: 19);
         RequireField(entity, "new_status", "choice", required: true, options: [
             new(100000000, "待處理"), new(100000001, "已領取"), new(100000002, "已完成"), new(100000003, "失敗")]);
         RequireField(entity, "new_leaseexpireson", "datetime", required: false, behavior: "UserLocal", format: "DateAndTime");
@@ -326,13 +325,6 @@ internal static class G3VenueBookingChangeOrder
         var field = entity.Fields.SingleOrDefault(item => item.LogicalName == name);
         if (field is not { Type: "integer" } || field.Required != required ||
             field.Minimum != minimum || field.Maximum != maximum)
-            throw Invalid();
-    }
-
-    private static void RequireBigInt(SchemaEntity entity, string name, bool required)
-    {
-        var field = entity.Fields.SingleOrDefault(item => item.LogicalName == name);
-        if (field is not { Type: "bigint" } || field.Required != required)
             throw Invalid();
     }
 

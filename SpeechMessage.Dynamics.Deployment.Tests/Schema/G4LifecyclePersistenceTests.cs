@@ -4,7 +4,7 @@
 主要功能與流程：讀取版控 schema 候選，精確核對 account 業務世代欄及五個 UserOwned／Audit／樂觀並行旁表、正式主鍵、必填欄位和 Active key 欄序；再破壞世代或資源身份鍵以確認 schema validator 在部署前失敗關閉。
 依賴與範圍：使用真實 SchemaFiles parser／validator 與純 SDK metadata builder，不建立 connector、不呼叫服務、不碰 D365；合成輸入只用於結構與型別驗證。
 不變條件：既有 account 欄鍵與原 `12-lifecycle` 選項範圍不能因新增 G4-2 phase 而放寬；所有跨程序 operation／generation／resource identity 必須由正式唯一鍵承載。
-故障注入與決定性斷言：以缺少世代／實體身份鍵的純值變體及錯誤組織名稱注入越界，斷言 strict validator 拋出受控拒絕；正向斷言逐欄核對唯一 account BigInt、五表 Owner／Audit／Concurrency 與每把 key 的精確欄序。
+故障注入與決定性斷言：以缺少世代／實體身份鍵的純值變體及錯誤組織名稱注入越界，斷言 strict validator 拋出受控拒絕；正向斷言逐欄核對 account 19 字元版次字串、五表 Owner／Audit／Concurrency 與每把 key 的精確欄序。
 測試依賴與清理：只使用版控 JSON、SchemaFiles parser／validator 與記憶體中的 record copy，不建立 connector、不呼叫 SDK、不碰 D365；沒有暫存資料、背景工作或需跨案例清理的共享狀態。
 資源與失敗處理：任何缺欄、鍵序漂移或不合規 phase 都必須在 CLI 連線前拒絕，測試不把解析成功當成部署、發布或實機讀回證據。
 維護與驗證：本檔的離線正向、負向案例只驗證 parser 與 validator 契約；新增欄鍵時必須同步更新獨立期待值與這份說明，不得用執行中的 schema 自我產生唯一 oracle。
@@ -21,7 +21,7 @@ namespace SpeechMessage.Dynamics.Deployment.Tests.Schema;
 /// <summary>保護 CR-A-015 與既有 G4-0 lifecycle 選項互相隔離的 schema 載入及驗證契約。</summary>
 public sealed class G4LifecyclePersistenceTests
 {
-    /// <summary>核對新增 phase 只包含一個 nullable BigInt 世代欄及五張精確的稽核生命週期表。</summary>
+    /// <summary>核對新增 phase 只包含一個 nullable 19 字元世代字串欄及五張精確的稽核生命週期表。</summary>
     [Fact]
     public void CheckedInLifecyclePersistenceDefinition_HasExactOwnersFieldsAndKeys()
     {
@@ -35,7 +35,8 @@ public sealed class G4LifecyclePersistenceTests
         var account = Assert.Single(definition.Entities.Where(entity => entity.LogicalName == "account"));
         var generation = Assert.Single(account.Fields);
         Assert.Equal("new_trialgeneration", generation.LogicalName);
-        Assert.Equal("bigint", generation.Type);
+        Assert.Equal("string", generation.Type);
+        Assert.Equal(19, generation.MaxLength);
         Assert.False(generation.Required);
         Assert.Empty(account.Keys);
 
@@ -162,7 +163,7 @@ public sealed class G4LifecyclePersistenceTests
 
     /// <summary>一般 schema scope 不得借用 CR-A-015 專屬 BigInt 型別支援。</summary>
     [Fact]
-    public void BigIntField_OutsideLifecyclePersistenceScope_IsRejected()
+    public void BigIntField_IsRejectedBySchemaValidation()
     {
         var definition = new SchemaDefinition
         {
@@ -194,9 +195,9 @@ public sealed class G4LifecyclePersistenceTests
         Assert.Throws<InvalidDataException>(() => SchemaFiles.Validate(definition));
     }
 
-    /// <summary>受限候選的 BigInt 欄位由正式 metadata builder 建為 BigIntAttributeMetadata，不降格為 Integer。</summary>
+    /// <summary>受限候選的世代欄由正式 metadata builder 建為固定長度 StringAttributeMetadata。</summary>
     [Fact]
-    public void LifecycleGeneration_UsesBigIntMetadataBuilder()
+    public void LifecycleGeneration_UsesFixedWidthStringMetadataBuilder()
     {
         var definition = SchemaFiles.LoadG4LifecyclePersistencePhase(
             DeploymentCli.FindRepositoryRoot(), "goodshepherd20");
@@ -204,7 +205,8 @@ public sealed class G4LifecyclePersistenceTests
 
         var metadata = SchemaDeploymentEngine.Attribute(generation, audit: false, language: 1028);
 
-        Assert.IsType<BigIntAttributeMetadata>(metadata);
+        Assert.IsType<StringAttributeMetadata>(metadata);
+        Assert.Equal(19, Assert.IsType<StringAttributeMetadata>(metadata).MaxLength);
         Assert.Equal("new_trialgeneration", metadata.SchemaName);
         Assert.Equal(AttributeRequiredLevel.None, metadata.RequiredLevel.Value);
         Assert.False(metadata.IsSecured);

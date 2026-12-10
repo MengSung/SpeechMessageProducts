@@ -100,3 +100,11 @@ ew_isemployee=true 僅供範本選取，法律適用及生效日仍待教會確�
 
 - 唯讀檢查本機 Application log 沒有 incident 對應的 .NET Runtime／Application Error 事件。plan 操作目錄有兩份 plan 檔，19:42:20 建立的 apply 操作目錄目前為空。依 ApplyCore 順序，最早的本機證據為 before-metadata.json，必須在第一個 SDK 結構寫入前落檔。現存資料只把失敗範圍縮小至首寫前的本機證據保存／讀回區段；空目錄無法識別單一檔案操作或 caller，故根因仍未確認，沒有重試。
 - before／after metadata SHA 相同，確認沒有 D365 結構變更。外部雙模型審查仍因供應商額度不足未完成。
+
+## 2026-12-11 07:26 Asia/Taipei (UTC+08:00) — local review
+
+- G3-2, G3-4, G2-2, and G4-2 unsubmitted schema candidates now use String metadata for canonical 36-character GUIDs and zero-padded 19-character Int64 values. The generic custom-attribute builder and schema validator reject custom UniqueIdentifier and BigInt creation. Read-only metadata projection still recognizes those SDK types so an existing incompatible field remains a detected mismatch.
+- Regression tests reproduced both CR-A-012 candidate defects before the correction. The targeted schema and metadata set passed 60/60 after correction. Full Deployment.Tests Release passed 4,193, skipped 42, failed 0. All-solution Release build passed with 0 warnings and 0 errors. File documentation check passed 3,338/0. The 42 skips are not counted as passes.
+- The 06:33 CR-A-012 corrected-plan apply still failed. The original SDK fault details were not retained. The 06:35 readback shows String(19) version fields present and the attachment entity still without custom fields. The next expected create was `new_leaveattachment.new_attachmentid`, previously UniqueIdentifier. The cause remains a high-confidence inference, not direct fault text.
+- Correction to earlier approval-gate notes: the 2026-12-10 first-round instruction §1.5 and 05 §5.3 authorize these add-only change-order plans and applies. Separate written user approval is not required. CR-A-011 must be processed before a fresh CR-A-012 plan under the current change-order order.
+- External dual-model analysis and review remain incomplete because provider quota is unavailable. This is local review only and is not recorded as external review approval.

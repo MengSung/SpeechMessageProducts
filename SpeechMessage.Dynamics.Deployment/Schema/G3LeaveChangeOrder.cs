@@ -58,19 +58,10 @@ internal static class G3LeaveChangeOrder
         _ => false
     };
 
-    /// <summary>只辨識本單具名 BigInt 與正式 UniqueIdentifier 欄，不擴大其他欄位的型別投影。</summary>
-    internal static string? ProjectSpecialType(string entity, string field) => (entity, field) switch
-    {
-        ("new_leaverequest", "new_businessversion") => "bigint",
-        ("new_leavef9receipt", "new_requestversion") => "bigint",
-        ("new_leaveattachment", "new_attachmentid") => "uniqueidentifier",
-        _ => null
-    };
-
     /// <summary>只對 CR-A-012 明列的欄位啟用建立後 wire metadata 比對。</summary>
     internal static bool HasServerWireReference(SchemaField field, string entity) =>
         IsAllowedFieldName(entity, field.LogicalName) &&
-        (field.Type is "string" or "integer" or "bigint" or "uniqueidentifier" or "lookup" or "datetime" or "choice");
+        (field.Type is "string" or "integer" or "lookup" or "datetime" or "choice");
 
     /// <summary>新查閱的衍生名稱欄長度來自固定 Published 主名稱清冊，不採寫後 metadata 作預期值。</summary>
     internal static int LookupNameLength(SchemaField field) => field is not { Type: "lookup" } ? 0 : field.Target switch
@@ -104,7 +95,7 @@ internal static class G3LeaveChangeOrder
         RequireField(entities["new_leaverequest"], "new_requestkey", "string", 64, required: true);
         RequireField(entities["new_leaverequest"], "new_startdate", "datetime", behavior: "DateOnly", format: "DateOnly");
         RequireField(entities["new_leaverequest"], "new_enddate", "datetime", behavior: "DateOnly", format: "DateOnly");
-        RequireField(entities["new_leaverequest"], "new_businessversion", "bigint", required: true);
+        RequireField(entities["new_leaverequest"], "new_businessversion", "string", 19, required: true);
         RequireField(entities["new_leaverequest"], "new_timezoneid", "string", 64, required: true);
         RequireReceiptFields(entities["new_leavef9receipt"]);
         RequireOutboxFields(entities["new_leaveoutbox"]);
@@ -273,7 +264,7 @@ internal static class G3LeaveChangeOrder
         RequireField(entity, "new_tenantid", "lookup", target: "account", required: true, merge: "Cascade");
         RequireField(entity, "new_leaverequestid", "lookup", target: "new_leaverequest", required: true, merge: "NoCascade");
         RequireField(entity, "new_f9approvalid", "lookup", target: "new_approval", required: true, merge: "NoCascade");
-        RequireField(entity, "new_requestversion", "bigint", required: true);
+        RequireField(entity, "new_requestversion", "string", 19, required: true);
         RequireChoice(entity, "new_stage", (100000000, "代理確認"), (100000001, "主管審核"),
             (100000002, "第二審核人"), (100000003, "已結案"));
         RequireChoice(entity, "new_decision", (100000000, "核准"), (100000001, "退回"));
@@ -303,7 +294,7 @@ internal static class G3LeaveChangeOrder
         RequireField(entity, "new_tenantid", "lookup", target: "account", required: true, merge: "Cascade");
         RequireField(entity, "new_leaverequestid", "lookup", target: "new_leaverequest", required: true, merge: "NoCascade");
         RequireField(entity, "new_ownercontactid", "lookup", target: "contact", required: true, merge: "Cascade");
-        RequireField(entity, "new_attachmentid", "uniqueidentifier", required: true);
+        RequireField(entity, "new_attachmentid", "string", 36, required: true);
         RequireField(entity, "new_storagekey", "string", 200, required: true);
         RequireField(entity, "new_mime", "string", 127, required: true);
         RequireField(entity, "new_bytelength", "integer", minimum: 1, maximum: 5242880, required: true);

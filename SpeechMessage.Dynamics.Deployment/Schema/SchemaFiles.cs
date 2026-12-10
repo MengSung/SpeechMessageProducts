@@ -4,11 +4,11 @@
  * 目的與定位：本檔是 SpeechMessage.Dynamics.Deployment 結構部署流程的檔案與序列化邊界。
  * CX-017 的離線候選只允許明示既有 Contact 新欄稽核；欄位與鍵的精確契約由該階段驗證。
  * G2-0 完整批次只由固定產品清單顯式選取，獨立驗證作用階段、查閱目標、四新表與八既有表，沿用有界讀取與查核。
- * G3-0 與 G4-0 分別載入第 11、12 階段清單。CR-A-015 另有 goodshepherd20 專用 lifecycle-persistence loader，BigInt 僅於此 phase 開放，
+ * G3-0 與 G4-0 分別載入第 11、12 階段清單。CR-A-015 另有 goodshepherd20 專用 lifecycle-persistence loader，
  * 並嚴格限五張旁表及 account.new_trialgeneration。G3 的續作計畫以同一有界檔案快照解析及雜湊。G4 帳務平台檔保留在平台資料夾，
  * 一般分層列舉忽略該指定檔，只有專用入場核對能載入。其產品生命週期清單與舊清單逐列比對既有標籤。
  * G5-0 的第 13 階段同樣單獨載入，並再驗問卷匿名及專屬檢視。
- * 它把人工維護的 schema 清單與審核過的 schema-plan.json 轉為可規劃的純值；BigInt 限定 G2 快照版本、CR-A-011／CR-A-012 指名欄位及核准生命週期範圍，DateOnly 僅限核准 G3 與 G4 平台清單或 CR-A-012。
+ * 它把人工維護的 schema 清單與審核過的 schema-plan.json 轉為可規劃的純值；BigInt 僅供讀取既有 metadata，不允許建立自訂欄，Boolean 僅限 CR-A-011，DateOnly 僅限核准 G3 與 G4 平台清單或 CR-A-012。
  * 並把完整 metadata 快照、計畫 JSON 與可閱讀摘要寫成可保留的本機證據；不連 D365、不執行部署。
  * SchemaDeploymentCli 負責路由、白名單與可信路徑，SchemaPlanner 負責即時組織差異與 plan 雜湊核對，
  * SchemaDeploymentEngine 只有在本檔的 before snapshot 已成功 flush 並關閉後，才可發出新增請求。
@@ -570,10 +570,7 @@ internal static class SchemaFiles
                     || g5Product && field.Phase != G5ProductPhase.Number)
                     throw new InvalidDataException("Invalid or duplicate schema field.");
                 ValidateField(field, g3Product || g4Platform || crA012,
-                    allowBigInt: g4LifecyclePersistence || crA011 || crA012 || g2Product &&
-                        entity.LogicalName == "new_gs2weeklysnapshot" && field.LogicalName == "new_version",
                     allowCrA011Types: crA011,
-                    allowCrA012Types: crA012,
                     allowG2SnapshotPayload: g2Product && entity.LogicalName == "new_gs2weeklysnapshot" &&
                         field.LogicalName == "new_payload");
             }
@@ -1033,17 +1030,15 @@ internal static class SchemaFiles
     }
 
     /// <summary>每種型別只接受可明確建立與比對的約束；未知欄位、錯日期或多餘參數全部fail closed。</summary>
-    private static void ValidateField(SchemaField field, bool allowDateOnly, bool allowBigInt,
-        bool allowCrA011Types = false, bool allowCrA012Types = false, bool allowG2SnapshotPayload = false)
+    private static void ValidateField(SchemaField field, bool allowDateOnly,
+        bool allowCrA011Types = false, bool allowG2SnapshotPayload = false)
     {
         if (field.CascadeMerge is not null && (field.Type != "lookup" ||
             field.CascadeMerge != (field.Target is "account" or "contact" ? "Cascade" : "NoCascade")))
             throw new InvalidDataException("Lookup merge policy conflicts with the server-owned target contract.");
 
         var supported = field.Type is "string" or "memo" or "integer" or "choice" or "lookup" or "datetime" ||
-            allowBigInt && field.Type == "bigint" ||
-            allowCrA011Types && field.Type is "boolean" or "uniqueidentifier" ||
-            allowCrA012Types && field.Type == "uniqueidentifier";
+            allowCrA011Types && field.Type == "boolean";
         if (field.Target is null || field.Behavior is null || field.Format is null || !supported ||
             (field.Type == "string" ? field.MaxLength is < 1 or > 4000 :
                 field.Type == "memo" ? allowG2SnapshotPayload

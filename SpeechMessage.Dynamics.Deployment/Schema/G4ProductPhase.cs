@@ -218,7 +218,7 @@ internal static class G4ProductPhase
         if (definition.ActivePhase != Number || definition.Views.Count != 0 || definition.Forms.Count != 0 ||
             definition.Entities.Count != 6 ||
             definition.Entities.SingleOrDefault(entity => entity.LogicalName == "account") is not
-                { IsNew: false, Keys.Count: 0, Fields: [{ LogicalName: "new_trialgeneration", Type: "bigint", Required: false }] } ||
+                { IsNew: false, Keys.Count: 0, Fields: [{ LogicalName: "new_trialgeneration", Type: "string", MaxLength: 19, Required: false }] } ||
             definition.Entities.Where(entity => entity.IsNew).Count() != 5 ||
             definition.Entities.Where(entity => entity.IsNew).Any(entity => !IsLifecyclePersistenceTable(entity.LogicalName)) ||
             definition.Entities.Where(entity => entity.IsNew).Any(entity =>

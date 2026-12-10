@@ -3,7 +3,7 @@
  *
  * 目的與定位：驗證 G3-0 種子 Create 計畫對同一教會之既有資料採替代鍵冪等，且不更新已存在列。
  * 主要流程：由固定三份清冊產生 95 筆候選，再以合成 SDK 已發布列投影驗證單一 CreateTransaction、完整重送零寫入與額外非種子列保留。
- * 故障注入與斷言：注入同 key 重複列、欄位漂移、錯誤教會與失效父 Lookup 身分，必須在回傳交易前拒絕。
+ * 故障注入與斷言：注入同 key 重複列、欄位漂移、錯誤教會與失效父 Lookup 身分，必須在回傳交易前拒絕；空白選填文字必須符合 Dataverse null 讀回語意。
  * 資源與隔離：只使用短生命週期 Entity、Guid 與記憶體集合，不連線 D365／SQL、不持有鎖或背景工作，也不建立檔案。
  * 驗證限制：本測試證明候選交易形狀，不代表 D365 實體／鍵已發布、已 Active 或種子已實際讀回。
  */
@@ -41,6 +41,20 @@ public sealed class Gs2SeedCreatePlanTests
         Assert.True(batch.Transaction.ReturnResponses);
     }
 
+    /// <summary>版控清冊中的空白選填說明不送空字串，以符合 Dataverse 將其讀回為 null 的實際語意。</summary>
+    [Fact]
+    public void PrepareRows_OmitsEmptyOptionalQualification()
+    {
+        var rows = Gs2SeedCommand.PrepareRows(DeploymentCli.FindRepositoryRoot(), Guid.NewGuid());
+        var emptyDescription = rows.Single(row => row.LogicalName == "new_servicerole" &&
+            row.GetAttributeValue<string>("new_code") == "childcare");
+        var populatedDescription = rows.Single(row => row.LogicalName == "new_servicerole" &&
+            row.GetAttributeValue<string>("new_code") == "worship-chair");
+
+        Assert.False(emptyDescription.Attributes.ContainsKey("new_qualification"));
+        Assert.True(populatedDescription.Attributes.ContainsKey("new_qualification"));
+    }
+
     /// <summary>既有 95 列按正式 alternate key 逐欄相符時，重送不產生任何 SDK request。</summary>
     [Fact]
     public void Build_ExactExistingRows_IsIdempotentWithoutUpdates()
@@ -67,7 +81,10 @@ public sealed class Gs2SeedCreatePlanTests
             row.GetAttributeValue<string>("new_code") == "worship-chair");
         role["new_name"] = "人工調整名稱";
 
-        Assert.Throws<InvalidDataException>(() => Gs2SeedCreatePlan.Build(candidates, existing, tenant));
+        var failure = Assert.Throws<Gs2SeedMismatchException>(() => Gs2SeedCreatePlan.Build(candidates, existing, tenant));
+        Assert.Equal("new_servicerole", failure.Entity);
+        Assert.Equal("role|worship-chair", failure.SeedIdentity);
+        Assert.Equal("new_name", failure.Attribute);
     }
 
     /// <summary>同一替代鍵若讀回多筆列，先拒絕而不推測哪筆為權威資料。</summary>
