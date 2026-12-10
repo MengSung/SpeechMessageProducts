@@ -7,10 +7,11 @@
  * `gs2-g4-billing.schema.json` 仍是欄位形狀參考，並非此程式執行時的發布能力證明。新增付款候選以已發布帳期與付款嘗試欄位，
  * 新帳期以教會／月份穩定 Active key Create，保存方案、人數、金額、原 IANA 時區、UTC 到期時間及獨立業務版次，並按原 GUID 讀回。
  * 付款帳期／嘗試 RowVersion CAS 與 Pending outbox Create 暫存為單一 ExecuteTransactionRequest，提交後再按 EventId 讀回。
+ * D1 marker 與五種日期通知工作採固定帳期和 deterministic JobKey 一併提交，交易後依原鍵讀回。
  * Core 帳期業務版次使用 CR-A-014 新增的 `new_businessversion` BigInt，與平台 RowVersion CAS 分開保存；
  * 欄位缺失或型別錯誤時，adapter 在付款列查詢前拒絕。
- * 此路徑只有在每次交易都通過 CR-A-014 的 Published metadata／Active key gate 時才可寫入；尚未發布的 outbox、
- * F4 耐久工作、未知／不符事件唯一收據、原帳期時區快照與傳輸完成 fence 仍會拒絕，故 G4-1 尚未全面接通。
+ * 此路徑只有在每次交易都通過 CR-A-014 的 Published metadata／Active key gate 時才可寫入；F4 工作消費／租約續作、
+ * 未知／不符事件唯一收據、原帳期時區快照與傳輸完成 fence 仍未完成，故 G4-1 尚未全面接通。
  * 本檔另提供本人帳單、虛擬帳號 fail-closed adapter，及暫定 `billing.contacts` Tenant Read F8 保護的唯讀名單。
  * 聯絡人唯讀操作會先以 Published metadata 核對正式帳務聯絡人實體的 Primary ID／Name、UserOwned、Audit、
  * 樂觀並行、必填 Lookup、欄型及 Active key `(new_contactid,new_tenantid)`，再查最多三筆資料。
@@ -29,6 +30,7 @@ using Microsoft.Xrm.Sdk.Query;
 using SpeechMessage.Access;
 using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.Billing;
+using SpeechMessageProducts.GoodShepherd.Core.Rules;
 using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 using SpeechMessageProducts.GoodShepherd2.Web.Scheduling;
 using ToolUtilityNameSpace.Dataverse;
@@ -46,6 +48,7 @@ internal sealed class BillingPersistenceContractException(string message) : Inva
 internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEventOutbox
 {
     private const string Product = "GoodShepherd2";
+    internal const string TimelineJobEntity = "new_billingjob";
     private const int Yes = 100000001;
     private const int TrialLifecycle = 100000002;
     private const int ActiveLifecycle = 100000003;
@@ -315,6 +318,35 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
             throw new BillingPersistenceContractException("The published billing-cycle create/read contract is incomplete.");
     }
 
+    /// <summary>只接受已發布的耐久 F4 工作欄位及帳期／JobKey Active key 欄序。</summary>
+    internal static void RequirePublishedBillingJobShape(IOrganizationService service)
+    {
+        var response = service.Execute(new RetrieveEntityRequest
+        {
+            LogicalName = TimelineJobEntity,
+            EntityFilters = EntityFilters.Entity | EntityFilters.Attributes,
+            RetrieveAsIfPublished = false
+        }) as RetrieveEntityResponse;
+        var metadata = response?.EntityMetadata;
+        if (metadata is null || metadata.LogicalName != TimelineJobEntity ||
+            metadata.PrimaryIdAttribute != "new_billingjobid" || metadata.PrimaryNameAttribute != "new_name" ||
+            metadata.OwnershipType != OwnershipTypes.UserOwned || metadata.IsAuditEnabled?.Value != true ||
+            metadata.IsOptimisticConcurrencyEnabled != true ||
+            !HasRequiredString(metadata, "new_name", 100) || !HasRequiredLookup(metadata, "new_tenantid", "account") ||
+            !HasRequiredLookup(metadata, "new_billingperiodid", "new_billingperiod") ||
+            !HasLookup(metadata, "new_billingcontactid", "new_billingcontact") ||
+            !HasRequiredString(metadata, "new_jobkey", 32) ||
+            !HasRequiredChoice(metadata, "new_stage", 100000000, 100000001, 100000002, 100000003, 100000004) ||
+            !HasRequiredUserLocalDateTime(metadata, "new_dueon") ||
+            !HasRequiredChoice(metadata, "new_jobstatus", 100000000, 100000001, 100000002, 100000003) ||
+            !HasRequiredInteger(metadata, "new_attemptcount") ||
+            metadata.Keys?.Count(key => key.LogicalName == "new_ak_billingjob_period_jobkey") != 1 ||
+            metadata.Keys?.SingleOrDefault(key => key.LogicalName == "new_ak_billingjob_period_jobkey") is not
+                { EntityKeyIndexStatus: EntityKeyIndexStatus.Active,
+                    KeyAttributes: ["new_billingperiodid", "new_jobkey"] })
+            throw new BillingPersistenceContractException("The published durable billing-job contract is incomplete.");
+    }
+
     /// <summary>要求唯一指定的 RequiredLevel、型別與欄位長度，避免名稱相同但形狀不同的候邊界。</summary>
     private static bool HasRequiredString(EntityMetadata entity, string name, int maxLength) =>
         entity.Attributes?.OfType<StringAttributeMetadata>().SingleOrDefault(attribute => attribute.LogicalName == name)
@@ -325,6 +357,11 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
         entity.Attributes?.OfType<LookupAttributeMetadata>().SingleOrDefault(attribute => attribute.LogicalName == name)
             is { Targets: { Length: 1 } targets, RequiredLevel.Value: AttributeRequiredLevel.ApplicationRequired } &&
         targets[0] == target;
+
+    /// <summary>選填 Lookup 仍須唯一且只指向正式帳務聯絡人實體。</summary>
+    private static bool HasLookup(EntityMetadata entity, string name, string target) =>
+        entity.Attributes?.OfType<LookupAttributeMetadata>().SingleOrDefault(attribute => attribute.LogicalName == name)
+            is { Targets: { Length: 1 } targets } && targets[0] == target;
 
     /// <summary>既有帳期金額欄只要求維持唯一 Whole Number 型別，列值完整性由原帳期讀回確認。</summary>
     private static bool HasInteger(EntityMetadata entity, string name) =>
@@ -479,6 +516,43 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
         return new CreateRequest { Target = row };
     }
 
+    /// <summary>建立一筆可用原帳期與 deterministic JobKey 恢復的【暫定】F4 工作 outbox 列。</summary>
+    internal static CreateRequest CreateBillingJobRequest(BillingJobIntent intent)
+    {
+        if (intent.Id == Guid.Empty || intent.Scope.TenantId == Guid.Empty || intent.CycleId == Guid.Empty ||
+            intent.DueAtUtc.Offset != TimeSpan.Zero || intent.DueAtUtc == default ||
+            StageChoice(intent.Stage) is not int stage ||
+            intent.Stage == BillingTimelineStage.Day1 && intent.BillingContactId is null ||
+            intent.Stage != BillingTimelineStage.Day1 && intent.BillingContactId is not null)
+            throw new BillingPersistenceContractException("The billing job cannot be stored without loss.");
+
+        var row = new Entity(TimelineJobEntity, intent.Id)
+        {
+            ["new_name"] = "GS2BillingJob:" + intent.Id.ToString("N"),
+            ["new_tenantid"] = new EntityReference("account", intent.Scope.TenantId),
+            ["new_billingperiodid"] = new EntityReference("new_billingperiod", intent.CycleId),
+            ["new_jobkey"] = intent.Id.ToString("N"),
+            ["new_stage"] = new OptionSetValue(stage),
+            ["new_dueon"] = intent.DueAtUtc.UtcDateTime,
+            ["new_jobstatus"] = new OptionSetValue(100000000),
+            ["new_attemptcount"] = 0
+        };
+        if (intent.BillingContactId is { } contactId)
+            row["new_billingcontactid"] = new EntityReference("new_billingcontact", contactId);
+        return new CreateRequest { Target = row };
+    }
+
+    /// <summary>把五個 Core 時點映射為固定且只新增的 D365 Choice 值。</summary>
+    internal static int? StageChoice(BillingTimelineStage stage) => stage switch
+    {
+        BillingTimelineStage.Day1 => 100000000,
+        BillingTimelineStage.Day5 => 100000001,
+        BillingTimelineStage.Day8 => 100000002,
+        BillingTimelineStage.Day11 => 100000003,
+        BillingTimelineStage.Day12 => 100000004,
+        _ => null
+    };
+
     /// <summary>依帳期首次保存的 IANA 時區計算 D1 到期瞬間，拒絕 DST 歧義及無效時間。</summary>
     internal static DateTime BillingCycleDueAt(BillingCycleSnapshot cycle)
     {
@@ -491,6 +565,30 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
         catch (ArgumentException)
         {
             throw new BillingPersistenceContractException("The billing cycle time zone or period is invalid.");
+        }
+    }
+
+    /// <summary>以帳期首次保存的 IANA zone 計算指定 F4 日期，絕不以目前主機 local zone 代替。</summary>
+    internal static DateTime BillingTimelineDueAt(BillingCycleSnapshot cycle, BillingTimelineStage stage)
+    {
+        int dayOffset = stage switch
+        {
+            BillingTimelineStage.Day1 => 0,
+            BillingTimelineStage.Day5 => 4,
+            BillingTimelineStage.Day8 => 7,
+            BillingTimelineStage.Day11 => 10,
+            BillingTimelineStage.Day12 => 11,
+            _ => throw new BillingPersistenceContractException("The billing timeline stage is unsupported.")
+        };
+        try
+        {
+            var periodStart = new DateTime(cycle.Input.Period.Year, cycle.Input.Period.Month, 1);
+            var local = DateTime.SpecifyKind(periodStart.AddMonths(1).AddDays(dayOffset), DateTimeKind.Unspecified);
+            return new ChurchClock(new SystemClock()).ToUtc(new LocalDateTimeOfChurch(local, cycle.Input.TimeZoneId));
+        }
+        catch (ArgumentException)
+        {
+            throw new BillingPersistenceContractException("The billing timeline zone or stage time is invalid.");
         }
     }
 
@@ -608,6 +706,12 @@ internal sealed class D365BillingTransaction : IBillingTransaction
     private BillingCycleSnapshot? pendingCycle;
     private CreateRequest? cycleCreateRequest;
     private bool billingCycleShapeValidated;
+    private bool billingJobShapeValidated;
+    private UpdateRequest? timelineMarkerUpdate;
+    private BillingCycleSnapshot? timelineCycle;
+    private Guid timelineCycleId;
+    private bool timelineMarkerStaged;
+    private readonly List<BillingJobIntent> stagedTimelineJobs = [];
     private BillingOrder? pendingPaidOrder;
     private BillingPaidEvent? pendingPaidEvent;
 
@@ -752,9 +856,14 @@ internal sealed class D365BillingTransaction : IBillingTransaction
             return;
         bool isPaidEventCommit = pendingPaidEvent is not null && pendingCycle is null &&
             requests.Count == 3 && billingPeriodUpdate is not null;
+        bool isTimelineOpenCommit = pendingPaidEvent is null && pendingPaidOrder is null && timelineMarkerStaged &&
+            timelineCycle is not null && timelineCycleId == timelineCycle.Value.Id &&
+            HasCompleteTimelineJobSet() && requests.Count == stagedTimelineJobs.Count + 1 &&
+            (cycleCreateRequest is not null && timelineMarkerUpdate is null ||
+             cycleCreateRequest is null && timelineMarkerUpdate is not null);
         bool isCycleCreateCommit = pendingPaidEvent is null && pendingCycle is not null &&
-            cycleCreateRequest is not null && requests.Count == 1;
-        if (!isPaidEventCommit && !isCycleCreateCommit)
+            cycleCreateRequest is not null && timelineCycleId == Guid.Empty && requests.Count == 1;
+        if (!isPaidEventCommit && !isCycleCreateCommit && !isTimelineOpenCommit)
             throw ContractGap();
 
         if (service.Execute(new ExecuteTransactionRequest { Requests = requests, ReturnResponses = false })
@@ -769,10 +878,160 @@ internal sealed class D365BillingTransaction : IBillingTransaction
             return;
         }
 
-        var expectedCycle = pendingCycle!.Value;
+        var expectedCycle = isTimelineOpenCommit ? timelineCycle!.Value : pendingCycle!.Value;
         var persistedCycle = ReadBillingCycle(expectedCycle.Id);
         if (persistedCycle is null || persistedCycle.Value != expectedCycle)
             throw new BillingPersistenceContractException("The committed billing cycle did not read back as the original snapshot.");
+        if (isTimelineOpenCommit)
+        {
+            if (!ReadTimelineOpened(expectedCycle.Id))
+                throw new BillingPersistenceContractException("The committed D1 timeline marker was not read back as opened.");
+            foreach (var intent in stagedTimelineJobs)
+                VerifyBillingJobReadback(intent);
+        }
+    }
+
+    /// <summary>以正式帳期主鍵確認 D1 marker 已提交；不以 Core 快照或 Create 回覆代替讀回。</summary>
+    private bool ReadTimelineOpened(Guid cycleId)
+    {
+        var row = service.Retrieve("new_billingperiod", cycleId,
+            new ColumnSet("new_tenantid", "new_timelineopened"));
+        return row is { LogicalName: "new_billingperiod", Id: var actualId } && actualId == cycleId &&
+            row.GetAttributeValue<EntityReference>("new_tenantid") is
+                { LogicalName: "account", Id: var tenantId } && tenantId == scope.TenantId &&
+            row.GetAttributeValue<bool?>("new_timelineopened") is true;
+    }
+
+    /// <summary>依帳期與 deterministic JobKey 唯一讀回 Pending 工作，拒絕錯教會、錯排程或重複列。</summary>
+    private void VerifyBillingJobReadback(BillingJobIntent intent)
+    {
+        var query = new QueryExpression(D365BillingAuthority.TimelineJobEntity)
+        {
+            ColumnSet = new ColumnSet("new_name", "new_tenantid", "new_billingperiodid", "new_billingcontactid",
+                "new_jobkey", "new_stage", "new_dueon", "new_jobstatus", "new_attemptcount"),
+            TopCount = 2
+        };
+        query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, scope.TenantId);
+        query.Criteria.AddCondition("new_billingperiodid", ConditionOperator.Equal, intent.CycleId);
+        query.Criteria.AddCondition("new_jobkey", ConditionOperator.Equal, intent.Id.ToString("N"));
+        var matches = service.RetrieveMultiple(query);
+        int? stage = D365BillingAuthority.StageChoice(intent.Stage);
+        if (matches is null || matches.MoreRecords || matches.Entities.Count != 1 || stage is null)
+            throw new BillingPersistenceContractException("The durable billing job was not read back uniquely.");
+
+        var row = matches.Entities[0];
+        var dueAt = row.GetAttributeValue<DateTime?>("new_dueon");
+        var savedContact = row.GetAttributeValue<EntityReference>("new_billingcontactid");
+        if (row is not { LogicalName: D365BillingAuthority.TimelineJobEntity, Id: var jobId } || jobId != intent.Id ||
+            row.GetAttributeValue<string>("new_name") != "GS2BillingJob:" + intent.Id.ToString("N") ||
+            row.GetAttributeValue<EntityReference>("new_tenantid") is not
+                { LogicalName: "account", Id: var tenantId } || tenantId != scope.TenantId ||
+            row.GetAttributeValue<EntityReference>("new_billingperiodid") is not
+                { LogicalName: "new_billingperiod", Id: var cycleId } || cycleId != intent.CycleId ||
+            row.GetAttributeValue<string>("new_jobkey") != intent.Id.ToString("N") ||
+            row.GetAttributeValue<OptionSetValue>("new_stage")?.Value != stage.Value ||
+            dueAt is null || D365BillingAuthority.ToUtc(dueAt.Value) != intent.DueAtUtc ||
+            row.GetAttributeValue<OptionSetValue>("new_jobstatus")?.Value != 100000000 ||
+            row.GetAttributeValue<int?>("new_attemptcount") != 0 ||
+            (intent.BillingContactId is { } contactId
+                ? savedContact is not { LogicalName: "new_billingcontact", Id: var savedContactId } || savedContactId != contactId
+                : savedContact is not null))
+            throw new BillingPersistenceContractException("The durable billing job readback did not match its original intent.");
+    }
+
+    /// <summary>只接受三位以內 D1 聯絡人工作及每期恰好一筆 D5／D8／D11／D12 工作。</summary>
+    private bool HasCompleteTimelineJobSet()
+    {
+        if (stagedTimelineJobs.Count is < 5 or > 7)
+            return false;
+
+        return stagedTimelineJobs.Count(job => job.Stage == BillingTimelineStage.Day1) is >= 1 and <= 3 &&
+            stagedTimelineJobs.Count(job => job.Stage == BillingTimelineStage.Day5) == 1 &&
+            stagedTimelineJobs.Count(job => job.Stage == BillingTimelineStage.Day8) == 1 &&
+            stagedTimelineJobs.Count(job => job.Stage == BillingTimelineStage.Day11) == 1 &&
+            stagedTimelineJobs.Count(job => job.Stage == BillingTimelineStage.Day12) == 1;
+    }
+
+    /// <summary>已開帳重送時驗證既有工作集合完整，避免 marker 存在但 F4 工作缺失仍被當成成功。</summary>
+    private void VerifyExistingTimelineJobs(BillingCycleSnapshot cycle)
+    {
+        if (!billingJobShapeValidated)
+        {
+            D365BillingAuthority.RequirePublishedBillingJobShape(service);
+            billingJobShapeValidated = true;
+        }
+
+        var query = new QueryExpression(D365BillingAuthority.TimelineJobEntity)
+        {
+            ColumnSet = new ColumnSet("new_name", "new_tenantid", "new_billingperiodid", "new_billingcontactid",
+                "new_jobkey", "new_stage", "new_dueon", "new_jobstatus", "new_attemptcount"),
+            TopCount = 8
+        };
+        query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, scope.TenantId);
+        query.Criteria.AddCondition("new_billingperiodid", ConditionOperator.Equal, cycle.Id);
+        var result = service.RetrieveMultiple(query);
+        if (result is null || result.MoreRecords || result.Entities.Count is < 5 or > 7)
+            throw new BillingPersistenceContractException("The opened billing period has an incomplete F4 job set.");
+
+        var stageCounts = new int[5];
+        foreach (var row in result.Entities)
+        {
+            int stageIndex = row.GetAttributeValue<OptionSetValue>("new_stage")?.Value switch
+            {
+                100000000 => 0,
+                100000001 => 1,
+                100000002 => 2,
+                100000003 => 3,
+                100000004 => 4,
+                _ => -1
+            };
+            if (row.LogicalName != D365BillingAuthority.TimelineJobEntity || row.Id == Guid.Empty || stageIndex < 0)
+                throw ContractGap();
+
+            var stage = stageIndex switch
+            {
+                0 => BillingTimelineStage.Day1,
+                1 => BillingTimelineStage.Day5,
+                2 => BillingTimelineStage.Day8,
+                3 => BillingTimelineStage.Day11,
+                4 => BillingTimelineStage.Day12,
+                _ => throw ContractGap()
+            };
+            var contact = row.GetAttributeValue<EntityReference>("new_billingcontactid");
+            Guid? contactId = null;
+            if (stage == BillingTimelineStage.Day1)
+            {
+                if (contact is not { LogicalName: "new_billingcontact", Id: var id } || id == Guid.Empty)
+                    throw ContractGap();
+                contactId = id;
+            }
+            else if (contact is not null)
+            {
+                throw ContractGap();
+            }
+
+            var expectedId = DeterministicGuid.Create("goodshepherd.billing.job", scope.TenantId, cycle.Id,
+                (int)stage, contactId ?? Guid.Empty);
+            var dueAt = row.GetAttributeValue<DateTime?>("new_dueon");
+            if (row.Id != expectedId || row.GetAttributeValue<string>("new_name") !=
+                    "GS2BillingJob:" + expectedId.ToString("N") ||
+                row.GetAttributeValue<string>("new_jobkey") != expectedId.ToString("N") ||
+                row.GetAttributeValue<EntityReference>("new_tenantid") is not
+                    { LogicalName: "account", Id: var tenantId } || tenantId != scope.TenantId ||
+                row.GetAttributeValue<EntityReference>("new_billingperiodid") is not
+                    { LogicalName: "new_billingperiod", Id: var cycleId } || cycleId != cycle.Id ||
+                dueAt is null || D365BillingAuthority.ToUtc(dueAt.Value) !=
+                    D365BillingAuthority.ToUtc(D365BillingAuthority.BillingTimelineDueAt(cycle, stage)) ||
+                row.GetAttributeValue<OptionSetValue>("new_jobstatus")?.Value is not
+                    (100000000 or 100000001 or 100000002 or 100000003) ||
+                row.GetAttributeValue<int?>("new_attemptcount") is not >= 0)
+                throw ContractGap();
+
+            stageCounts[stageIndex]++;
+        }
+
+        if (stageCounts[0] is < 1 or > 3 || stageCounts.Skip(1).Any(count => count != 1))
+            throw new BillingPersistenceContractException("The opened billing period has a duplicate or missing F4 stage.");
     }
 
     /// <summary>原商戶單必須符合已發布 String(40) 及 F10 查詢使用的有界 ASCII 形式。</summary>
@@ -997,11 +1256,93 @@ internal sealed class D365BillingTransaction : IBillingTransaction
     private static bool HasState(EntityMetadata entity, string name) =>
         entity.Attributes?.OfType<StateAttributeMetadata>().Count(attribute => attribute.LogicalName == name) == 1;
 
-    /// <summary>缺 D1 原事件唯一旗標，不能以非原子讀後寫冒充首次通知取得權。</summary>
-    public bool TryMarkTimelineOpened(Guid cycleId) => throw ContractGap();
+    /// <summary>
+    /// 在同一交易候選中取得唯一 D1 開帳權。首次建立時將 marker 寫入原 Create，既有帳期則以原 RowVersion CAS；
+    /// 呼叫端必須在同一交易補齊五個階段工作，否則 Commit 會拒絕送出 marker。
+    /// </summary>
+    public bool TryMarkTimelineOpened(Guid cycleId)
+    {
+        if (cycleId == Guid.Empty || timelineCycleId != Guid.Empty || pendingPaidEvent is not null ||
+            pendingPaidOrder is not null)
+            throw ContractGap();
+        EnsureBillingCycleShape();
 
-    /// <summary>候選平台表沒有可與帳期同一原子交易建立及讀回的 F4 工作實體。</summary>
-    public void StageJob(BillingJobIntent intent) => throw ContractGap();
+        if (cycleCreateRequest is not null)
+        {
+            if (pendingCycle is not { } created || created.Id != cycleId ||
+                cycleCreateRequest.Target.GetAttributeValue<bool?>("new_timelineopened") is not false)
+                throw ContractGap();
+
+            cycleCreateRequest.Target["new_timelineopened"] = true;
+            timelineCycle = created;
+            timelineCycleId = cycleId;
+            timelineMarkerStaged = true;
+            return true;
+        }
+
+        var currentCycle = FindCycle(cycleId);
+        if (currentCycle is not { } cycle)
+            return false;
+        var row = service.Retrieve("new_billingperiod", cycleId,
+            new ColumnSet("new_tenantid", "new_timelineopened"));
+        if (row is not { LogicalName: "new_billingperiod", Id: var rowId } || rowId != cycleId ||
+            row.GetAttributeValue<EntityReference>("new_tenantid") is not
+                { LogicalName: "account", Id: var tenantId } || tenantId != scope.TenantId ||
+            row.GetAttributeValue<bool?>("new_timelineopened") is not bool opened ||
+            string.IsNullOrWhiteSpace(row.RowVersion))
+            throw ContractGap();
+        if (opened)
+        {
+            VerifyExistingTimelineJobs(cycle);
+            return false;
+        }
+
+        var target = new Entity("new_billingperiod", cycleId) { RowVersion = row.RowVersion };
+        target["new_timelineopened"] = true;
+        timelineMarkerUpdate = new UpdateRequest { Target = target };
+        timelineMarkerUpdate.Parameters["ConcurrencyBehavior"] = ConcurrencyBehavior.IfRowVersionMatches;
+        requests.Add(timelineMarkerUpdate);
+        timelineCycle = cycle;
+        timelineCycleId = cycleId;
+        timelineMarkerStaged = true;
+        return true;
+    }
+
+    /// <summary>
+    /// 將 D1／D5／D8／D11／D12 的耐久工作寫入同一帳期交易。唯一鍵以原帳期及 deterministic JobKey 組成，
+    /// D1 工作固定攜帶原帳務聯絡人 Lookup；本類僅產生 Pending 工作，不自行派送、重試或觸發 F5。
+    /// </summary>
+    public void StageJob(BillingJobIntent intent)
+    {
+        if (!timelineMarkerStaged || timelineCycle is not { } cycle || timelineCycleId != intent.CycleId ||
+            intent.Scope != scope || intent.Id == Guid.Empty || intent.DueAtUtc.Offset != TimeSpan.Zero ||
+            intent.DueAtUtc == default || stagedTimelineJobs.Count >= 7 ||
+            intent.Id != DeterministicGuid.Create("goodshepherd.billing.job", scope.TenantId, cycle.Id,
+                (int)intent.Stage, intent.BillingContactId ?? Guid.Empty) ||
+            intent.DueAtUtc != D365BillingAuthority.ToUtc(D365BillingAuthority.BillingTimelineDueAt(cycle, intent.Stage)))
+            throw ContractGap();
+
+        if (stagedTimelineJobs.Any(job => job.Id == intent.Id))
+            throw ContractGap();
+
+        if (intent.Stage == BillingTimelineStage.Day1)
+        {
+            if (intent.BillingContactId is not { } contactId || contactId == Guid.Empty)
+                throw ContractGap();
+        }
+        else if (intent.BillingContactId is not null)
+        {
+            throw ContractGap();
+        }
+
+        if (!billingJobShapeValidated)
+        {
+            D365BillingAuthority.RequirePublishedBillingJobShape(service);
+            billingJobShapeValidated = true;
+        }
+        requests.Add(D365BillingAuthority.CreateBillingJobRequest(intent));
+        stagedTimelineJobs.Add(intent);
+    }
 
     /// <summary>嘗試表缺已發布 key／傳輸關閉 fence 讀回證據，暫不建立扣款嘗試。</summary>
     public void StageAttempt(BillingAttemptIntent intent) => throw ContractGap();

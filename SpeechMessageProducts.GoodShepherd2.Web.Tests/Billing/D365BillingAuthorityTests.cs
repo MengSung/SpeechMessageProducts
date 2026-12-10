@@ -1,8 +1,8 @@
 /*
  * 檔案整體說明
- * 目的與定位：驗證 G4-1 Dataverse 候選交易在權威欄位及 F4／F5 耐久契約不足時 fail closed，並驗證帳期 Create／同鍵讀回、付款事件原子建列及既有 outbox 來源核對／ack。
+ * 目的與定位：驗證 G4-1 Dataverse 候選交易在權威欄位及 F4／F5 耐久契約不足時 fail closed，並驗證帳期 Create／同鍵讀回、D1 marker 與 durable F4 工作同交易、付款事件原子建列及既有 outbox 來源核對／ack。
  * 主要流程：以固定 goodshepherd20 組織、合成 account 與嚴格 SDK 替身執行實際 adapter，
- * 故障注入 Published account 租戶欄位缺失／錯型、獨立帳期 BigInt 業務版次缺失／錯型、付款事件 outbox 或 F4 工作儲存，並確認不完整欄位不會送出交易；另核對本人帳單、虛擬帳號、
+ * 故障注入 Published account 租戶欄位缺失／錯型、獨立帳期 BigInt 業務版次缺失／錯型、付款事件 outbox 或 durable F4 工作儲存，並確認不完整欄位不會送出交易；另核對本人帳單、虛擬帳號、
  * F8 Tenant Read 聯絡人投影及其 Published metadata／Active key gate，並驗證 F5 收件人介面的權限、資料隔離和 fail-closed 邊界。
  * 使用邊界與不變條件：測試只使用候選 schema 欄位與合成主鍵，不連線 D365、LINE、銀行或 SQL。
  * 帳期案例以同一 Core 穩定主鍵和合成 Published metadata 故障驗 Create 後原鍵讀回且只有一次 Create；付款事件案例逐欄驗 `new_businessversion` 與系統 RowVersion 分離及原子交易拒絕不變。
@@ -21,6 +21,7 @@ using Moq;
 using SpeechMessage.Access;
 using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.Billing;
+using SpeechMessageProducts.GoodShepherd.Core.Rules;
 using SpeechMessageProducts.GoodShepherd2.Web.Billing;
 using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 using SpeechMessageProducts.GoodShepherd2.Web.Scheduling;
@@ -162,6 +163,222 @@ public sealed class D365BillingAuthorityTests
         sdk.Verify(value => value.Execute(It.IsAny<ExecuteTransactionRequest>()), Times.Never);
         lease.Verify(value => value.MarkFaulted(), Times.Once);
         lease.Verify(value => value.Dispose(), Times.Once);
+    }
+
+    /// <summary>
+    /// 已暫存 D1 marker 後，缺少 Published durable F4 工作實體仍須在 ExecuteTransactionRequest 前拒絕。
+    /// 合成 SDK 故障注入缺表，決定性斷言是 zero writes、固定契約錯誤且 lease fault／Dispose 各一次。
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_MissingPublishedBillingJobEntity_RejectsTimelineBeforeTransaction()
+    {
+        var cycle = Cycle();
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
+            .Returns<OrganizationRequest>(request => request switch
+            {
+                WhoAmIRequest => Identity(),
+                RetrieveEntityRequest metadata when metadata.LogicalName == "account" => TenantMetadata(),
+                RetrieveEntityRequest metadata when metadata.LogicalName == "new_billingperiod" => BillingCycleMetadataForTransaction(),
+                RetrieveEntityRequest metadata when metadata.LogicalName == "new_billingjob" => new RetrieveEntityResponse(),
+                _ => throw new InvalidOperationException("Unexpected SDK request.")
+            });
+        sdk.Setup(service => service.Retrieve("account", Church, It.IsAny<ColumnSet>())).Returns(TestAccount());
+        var lease = new Mock<IClientLease>(MockBehavior.Strict);
+        lease.SetupGet(value => value.Service).Returns(sdk.Object);
+        lease.Setup(value => value.MarkFaulted());
+        lease.Setup(value => value.Dispose());
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        manager.Setup(value => value.Acquire(It.IsAny<CancellationToken>())).Returns(lease.Object);
+        var authority = CreateAuthority(manager.Object, Organization);
+        var intent = new BillingJobIntent(Guid.NewGuid(), Scope(), cycle.Id, BillingTimelineStage.Day1,
+            D365BillingAuthority.ToUtc(D365BillingAuthority.BillingCycleDueAt(cycle)),
+            Guid.Parse("cccccccc-cccc-4ccc-8ccc-cccccccccccc"));
+
+        await Assert.ThrowsAsync<BillingPersistenceContractException>(() => authority.ExecuteAsync(Scope(), transaction =>
+        {
+            transaction.CreateCycle(cycle);
+            Assert.True(transaction.TryMarkTimelineOpened(cycle.Id));
+            transaction.StageJob(intent);
+            return true;
+        }, CancellationToken.None));
+
+        sdk.Verify(service => service.Execute(It.IsAny<ExecuteTransactionRequest>()), Times.Never);
+        lease.Verify(value => value.MarkFaulted(), Times.Once);
+        lease.Verify(value => value.Dispose(), Times.Once);
+    }
+
+    /// <summary>
+    /// D1 marker 與五種帳期 F4 工作必須原子提交，避免 marker 成功但工作漏建，或工作重送而重複通知。
+    /// Strict SDK 注入已發布的暫定工作表形狀並回傳交易後帳期；決定性斷言是 marker 已設為 true，且同一
+    /// ExecuteTransactionRequest 只含帳期 Create 加五筆固定原鍵工作 Create。此測試不連線 D365 或 F4 worker。
+    /// </summary>
+    [Fact]
+    public void TimelineOpening_D1MarkerAndFiveDurableJobsShareOneTransaction()
+    {
+        var cycle = Cycle();
+        var contactId = Guid.Parse("cccccccc-cccc-4ccc-8ccc-cccccccccccc");
+        var dueAt = D365BillingAuthority.ToUtc(D365BillingAuthority.BillingCycleDueAt(cycle));
+        BillingJobIntent[] intents =
+        [
+            new(DeterministicGuid.Create("goodshepherd.billing.job", Church, cycle.Id, (int)BillingTimelineStage.Day1, contactId),
+                Scope(), cycle.Id, BillingTimelineStage.Day1, dueAt, contactId),
+            new(DeterministicGuid.Create("goodshepherd.billing.job", Church, cycle.Id, (int)BillingTimelineStage.Day5, Guid.Empty),
+                Scope(), cycle.Id, BillingTimelineStage.Day5, dueAt.AddDays(4)),
+            new(DeterministicGuid.Create("goodshepherd.billing.job", Church, cycle.Id, (int)BillingTimelineStage.Day8, Guid.Empty),
+                Scope(), cycle.Id, BillingTimelineStage.Day8, dueAt.AddDays(7)),
+            new(DeterministicGuid.Create("goodshepherd.billing.job", Church, cycle.Id, (int)BillingTimelineStage.Day11, Guid.Empty),
+                Scope(), cycle.Id, BillingTimelineStage.Day11, dueAt.AddDays(10)),
+            new(DeterministicGuid.Create("goodshepherd.billing.job", Church, cycle.Id, (int)BillingTimelineStage.Day12, Guid.Empty),
+                Scope(), cycle.Id, BillingTimelineStage.Day12, dueAt.AddDays(11))
+        ];
+        Entity? persisted = null;
+        var persistedJobs = new List<Entity>();
+        ExecuteTransactionRequest? submitted = null;
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
+            .Returns<OrganizationRequest>(request => request switch
+            {
+                RetrieveEntityRequest metadata when metadata.LogicalName == "new_billingperiod" => BillingCycleMetadataForTransaction(),
+                RetrieveEntityRequest metadata when metadata.LogicalName == "new_billingjob" => BillingJobMetadata(),
+                ExecuteTransactionRequest transaction => CommitTimeline(transaction),
+                _ => throw new InvalidOperationException("Unexpected SDK request.")
+            });
+        sdk.Setup(service => service.Retrieve("new_billingperiod", cycle.Id, It.IsAny<ColumnSet>()))
+            .Returns(() => persisted!);
+        sdk.Setup(service => service.RetrieveMultiple(It.IsAny<QueryBase>()))
+            .Returns<QueryBase>(queryBase =>
+            {
+                var query = Assert.IsType<QueryExpression>(queryBase);
+                if (query.EntityName == "new_billingperiod")
+                    return new EntityCollection(persisted is null ? [] : [persisted]);
+                Assert.Equal("new_billingjob", query.EntityName);
+                var jobKeyCondition = query.Criteria.Conditions.SingleOrDefault(condition =>
+                    condition.AttributeName == "new_jobkey");
+                if (jobKeyCondition is null)
+                    return new EntityCollection(persistedJobs.ToArray());
+                string jobKey = jobKeyCondition.Values.Single().ToString()!;
+                return new EntityCollection(persistedJobs.Where(job => job.GetAttributeValue<string>("new_jobkey") == jobKey).ToArray());
+            });
+
+        var transaction = new D365BillingTransaction(sdk.Object, Scope());
+        transaction.CreateCycle(cycle);
+        Assert.True(transaction.TryMarkTimelineOpened(cycle.Id));
+        foreach (var intent in intents)
+            transaction.StageJob(intent);
+        transaction.Commit();
+
+        Assert.NotNull(submitted);
+        Assert.Equal(6, submitted!.Requests.Count);
+        var billingPeriod = Assert.IsType<CreateRequest>(submitted.Requests[0]).Target;
+        Assert.Equal("new_billingperiod", billingPeriod.LogicalName);
+        Assert.True(billingPeriod.GetAttributeValue<bool>("new_timelineopened"));
+        var savedJobs = submitted.Requests.Skip(1).Select(request => Assert.IsType<CreateRequest>(request).Target).ToArray();
+        Assert.All(savedJobs, job => Assert.Equal("new_billingjob", job.LogicalName));
+        Assert.Equal(intents.Select(intent => intent.Id.ToString("N")).Order(),
+            savedJobs.Select(job => job.GetAttributeValue<string>("new_jobkey")).Order());
+        Assert.All(savedJobs, job => Assert.Equal(cycle.Id,
+            job.GetAttributeValue<EntityReference>("new_billingperiodid")?.Id));
+        var replay = new D365BillingTransaction(sdk.Object, Scope());
+        Assert.False(replay.TryMarkTimelineOpened(cycle.Id));
+        replay.Commit();
+        sdk.Verify(service => service.Execute(It.IsAny<ExecuteTransactionRequest>()), Times.Once);
+
+        OrganizationResponse CommitTimeline(ExecuteTransactionRequest request)
+        {
+            submitted = request;
+            var create = Assert.IsType<CreateRequest>(request.Requests[0]);
+            persisted = new Entity(create.Target.LogicalName, create.Target.Id)
+            {
+                RowVersion = "timeline-row-1"
+            };
+            foreach (var pair in create.Target.Attributes)
+                persisted[pair.Key] = pair.Value;
+            foreach (var jobRequest in request.Requests.Skip(1).Cast<CreateRequest>())
+            {
+                var job = new Entity(jobRequest.Target.LogicalName, jobRequest.Target.Id)
+                {
+                    RowVersion = "job-row-1"
+                };
+                foreach (var pair in jobRequest.Target.Attributes)
+                    job[pair.Key] = pair.Value;
+                persistedJobs.Add(job);
+            }
+            return new ExecuteTransactionResponse();
+        }
+    }
+
+    /// <summary>
+    /// 既有帳期首次 D1 開帳必須用帳期原 RowVersion CAS，並與五個工作 Create 保持同一交易。
+    /// 合成 SDK 保留既有帳期主鍵、月份及租戶後，只在交易成功時更新 marker；斷言 CAS 版本、工作數及交易後 marker 讀回。
+    /// </summary>
+    [Fact]
+    public void TimelineOpening_ExistingCycleUsesRowVersionCasWithDurableJobs()
+    {
+        var cycle = Cycle();
+        var contactId = Guid.Parse("cccccccc-cccc-4ccc-8ccc-cccccccccccc");
+        var dueAt = D365BillingAuthority.ToUtc(D365BillingAuthority.BillingCycleDueAt(cycle));
+        var intents = new[]
+        {
+            TimelineIntent(cycle, BillingTimelineStage.Day1, dueAt, contactId),
+            TimelineIntent(cycle, BillingTimelineStage.Day5, dueAt.AddDays(4)),
+            TimelineIntent(cycle, BillingTimelineStage.Day8, dueAt.AddDays(7)),
+            TimelineIntent(cycle, BillingTimelineStage.Day11, dueAt.AddDays(10)),
+            TimelineIntent(cycle, BillingTimelineStage.Day12, dueAt.AddDays(11))
+        };
+        var persisted = BillingCycleEntity(cycle, timelineOpened: false);
+        var persistedJobs = new List<Entity>();
+        ExecuteTransactionRequest? submitted = null;
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
+            .Returns<OrganizationRequest>(request => request switch
+            {
+                RetrieveEntityRequest metadata when metadata.LogicalName == "new_billingperiod" => BillingCycleMetadataForTransaction(),
+                RetrieveEntityRequest metadata when metadata.LogicalName == "new_billingjob" => BillingJobMetadata(),
+                ExecuteTransactionRequest transaction => CommitTimeline(transaction),
+                _ => throw new InvalidOperationException("Unexpected SDK request.")
+            });
+        sdk.Setup(service => service.Retrieve("new_billingperiod", cycle.Id, It.IsAny<ColumnSet>()))
+            .Returns(() => persisted);
+        sdk.Setup(service => service.RetrieveMultiple(It.IsAny<QueryBase>()))
+            .Returns<QueryBase>(queryBase =>
+            {
+                var query = Assert.IsType<QueryExpression>(queryBase);
+                if (query.EntityName == "new_billingperiod")
+                    return new EntityCollection([persisted]);
+                Assert.Equal("new_billingjob", query.EntityName);
+                string key = Assert.Single(query.Criteria.Conditions,
+                    condition => condition.AttributeName == "new_jobkey").Values.Single().ToString()!;
+                return new EntityCollection(persistedJobs.Where(job =>
+                    job.GetAttributeValue<string>("new_jobkey") == key).ToArray());
+            });
+
+        var transaction = new D365BillingTransaction(sdk.Object, Scope());
+        Assert.True(transaction.TryMarkTimelineOpened(cycle.Id));
+        foreach (var intent in intents)
+            transaction.StageJob(intent);
+        transaction.Commit();
+
+        var update = Assert.IsType<UpdateRequest>(submitted!.Requests[0]);
+        Assert.Equal(cycle.Id, update.Target.Id);
+        Assert.Equal("billing-row-7", update.Target.RowVersion);
+        Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, update.Parameters["ConcurrencyBehavior"]);
+        Assert.True(persisted.GetAttributeValue<bool>("new_timelineopened"));
+        Assert.Equal(5, persistedJobs.Count);
+
+        OrganizationResponse CommitTimeline(ExecuteTransactionRequest request)
+        {
+            submitted = request;
+            persisted["new_timelineopened"] = true;
+            foreach (var jobRequest in request.Requests.Skip(1).Cast<CreateRequest>())
+            {
+                var job = new Entity(jobRequest.Target.LogicalName, jobRequest.Target.Id) { RowVersion = "job-row-1" };
+                foreach (var pair in jobRequest.Target.Attributes)
+                    job[pair.Key] = pair.Value;
+                persistedJobs.Add(job);
+            }
+            return new ExecuteTransactionResponse();
+        }
     }
 
     /// <summary>帳期 metadata 缺少 CR-A-014 持久欄鍵時，Create 必須在 ExecuteTransactionRequest 前拒絕。</summary>
@@ -979,6 +1196,29 @@ public sealed class D365BillingAuthorityTests
         return MetadataResponse(metadata);
     }
 
+    /// <summary>建立 F4 耐久工作暫定 Published metadata，精確限制教會、帳期、階段及原鍵的持久形狀。</summary>
+    private static RetrieveEntityResponse BillingJobMetadata()
+    {
+        var metadata = BillingEntityMetadata("new_billingjob", "new_billingjobid", "new_name",
+            OwnershipTypes.UserOwned, audit: true, concurrency: true);
+        SetMetadata(metadata, nameof(EntityMetadata.Attributes), new AttributeMetadata[]
+        {
+            RequiredStringField("new_name", 100), RequiredLookupField("new_tenantid", "account"),
+            RequiredLookupField("new_billingperiodid", "new_billingperiod"),
+            LookupField("new_billingcontactid", "new_billingcontact"), RequiredStringField("new_jobkey", 32),
+            RequiredChoiceField("new_stage", 100000000, 100000001, 100000002, 100000003, 100000004),
+            RequiredUserLocalDateField("new_dueon"),
+            RequiredChoiceField("new_jobstatus", 100000000, 100000001, 100000002, 100000003),
+            RequiredIntegerField("new_attemptcount"), StringField("new_leaseowner", 36), UserLocalDateField("new_leaseuntil"),
+            StringField("new_errorcode", 64)
+        });
+        SetMetadata(metadata, nameof(EntityMetadata.Keys), new[]
+        {
+            ActiveKey("new_ak_billingjob_period_jobkey", "new_billingperiodid", "new_jobkey")
+        });
+        return MetadataResponse(metadata);
+    }
+
     /// <summary>建立付款事件 outbox Published metadata 與原 EventId Active key。</summary>
     private static RetrieveEntityResponse PaidOutboxMetadataForTransaction()
     {
@@ -1025,6 +1265,14 @@ public sealed class D365BillingAuthorityTests
         LogicalName = logicalName,
         Targets = [target],
         RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.ApplicationRequired)
+    };
+
+    /// <summary>建立選填且只指向指定實體的 Lookup metadata。</summary>
+    private static LookupAttributeMetadata LookupField(string logicalName, string target) => new()
+    {
+        LogicalName = logicalName,
+        Targets = [target],
+        RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.None)
     };
 
     /// <summary>建立 Whole Number 欄位 metadata。</summary>
@@ -1172,6 +1420,32 @@ public sealed class D365BillingAuthorityTests
         var id = BillingCycleService.StableId(scope, input.Period);
         return new BillingCycleSnapshot(id, scope, input, id.ToString("N"));
     }
+
+    /// <summary>建立測試用既有帳期列，明確保留 D365 RowVersion 以驗證 D1 開帳 CAS。</summary>
+    private static Entity BillingCycleEntity(BillingCycleSnapshot cycle, bool timelineOpened) =>
+        new("new_billingperiod", cycle.Id)
+        {
+            RowVersion = "billing-row-7",
+            ["new_name"] = cycle.OrderNo,
+            ["new_tenantid"] = new EntityReference("account", cycle.Scope.TenantId),
+            ["new_periodkey"] = string.Create(CultureInfo.InvariantCulture,
+                $"{cycle.Input.Period.Year:D4}-{cycle.Input.Period.Month:D2}"),
+            ["new_plancode"] = cycle.Input.PlanCode,
+            ["new_membercount"] = cycle.Input.BillableContacts,
+            ["new_amount"] = decimal.ToInt32(cycle.Input.Due.Amount),
+            ["new_currency"] = cycle.Input.Due.Currency,
+            ["new_dueon"] = D365BillingAuthority.BillingCycleDueAt(cycle),
+            ["new_timezoneid"] = cycle.Input.TimeZoneId,
+            ["new_periodstatus"] = new OptionSetValue(100000000),
+            ["new_businessversion"] = 1L,
+            ["new_timelineopened"] = timelineOpened
+        };
+
+    /// <summary>使用 Core 同一 deterministic job key 建立測試工作，防止只測無關的隨機操作 ID。</summary>
+    private static BillingJobIntent TimelineIntent(BillingCycleSnapshot cycle, BillingTimelineStage stage,
+        DateTimeOffset dueAt, Guid? contactId = null) => new(
+        DeterministicGuid.Create("goodshepherd.billing.job", cycle.Scope.TenantId, cycle.Id, (int)stage,
+            contactId ?? Guid.Empty), cycle.Scope, cycle.Id, stage, dueAt, contactId);
 
     /// <summary>模擬固定 goodshepherd20 的 WhoAmI，所有 SDK 物件均由單一測試案例擁有。</summary>
     private static WhoAmIResponse Identity() => new()
