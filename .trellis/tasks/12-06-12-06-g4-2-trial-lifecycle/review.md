@@ -7,6 +7,14 @@
 - 實際邊界：CR-A-015 的世代欄與五個旁表均未有本輪 Published SDK 讀回。兩個支援實體 RequiredLevel、Choice 標籤、Lookup cascade 與 F12／F4 同交易入口仍待線 C 核對。沒有連 D365、銀行或 LINE，沒有建立測試資料或沙箱訂單，CX-004 未知原單未碰。
 - 外部雙模型審查因供應商額度不足未完成。未呼叫外部模型，本地結果不代表雙模型審查通過，也不代表 G4-2 或第一輪交付驗收完成。
 
+## 2026-12-10 10:06 Asia/Taipei (UTC+08:00) 候選欄位形狀續驗
+
+- 加嚴 CR-A-015 支援表 gate，檢查 String 最大長度、UTC due 欄的 UserLocal／DateAndTime、四組 Choice 固定候選值，以及必填 RequiredLevel。新增長度、時間語意與 Choice 漂移故障向量；G4-2 gate Release 38／38 通過，業務列讀寫仍為零。
+- Choice 的繁體中文 LCID 1028 標籤及所有欄鍵仍待線 C 新鮮 Published metadata 讀回。所有權威介面仍 fail closed。
+- 外部雙模型審查因供應商額度不足未完成，沒有呼叫外部模型或標記通過。
+
+完整 Web.Tests Release 2,434／2,434 通過；文件守門 3,269 檔零失敗、ProgressPage 28／28、I18n 資源產生檢查 9 檔通過。以上均為本地檢查，不含 D365 或 LiveGS2。
+
 2026-12-06 18:37 Asia/Taipei (UTC+08:00)｜候選 c4bd5e394，合併與推送仍待本包整合次序及 05 §4 門檻。
 
 - 本地證據：Release Core 雙目標各 694，其中定向 10；Web F4 原試用鍵與 F6/F8 核驗 56。原單 P/C 互斥、同名額 30 天、雙教會清理與確定排空。

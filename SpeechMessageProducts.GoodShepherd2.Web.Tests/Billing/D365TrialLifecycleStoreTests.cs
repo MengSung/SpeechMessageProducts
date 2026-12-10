@@ -12,6 +12,7 @@
  */
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using LineMessagingProcessor.Core.ChannelPool;
@@ -160,6 +161,10 @@ public sealed class D365TrialLifecycleStoreTests
     [InlineData("support-lookup-target")]
     [InlineData("support-not-required")]
     [InlineData("support-dueon-type")]
+    [InlineData("support-dueon-behavior")]
+    [InlineData("support-choice-values")]
+    [InlineData("support-jobkey-length")]
+    [InlineData("support-operationid-length")]
     public async Task MismatchedPublishedMetadata_RejectsBeforeBusinessRows(string metadataFault)
     {
         var scenario = new Scenario(string.Empty, metadataFault);
@@ -323,15 +328,17 @@ public sealed class D365TrialLifecycleStoreTests
                     supportAttributes.Add(faulty("support-generation-type")
                         ? new IntegerAttributeMetadata { LogicalName = "new_generation" }
                         : SupportRequired(new BigIntAttributeMetadata { LogicalName = "new_generation" }));
-                    supportAttributes.Add(SupportRequired(new StringAttributeMetadata { LogicalName = "new_jobkey" }));
+                    supportAttributes.Add(SupportString("new_jobkey", faulty("support-jobkey-length") ? 63 : 64));
                     supportAttributes.Add(faulty("support-jobkind-type")
                         ? new StringAttributeMetadata { LogicalName = "new_jobkind" }
-                        : SupportRequired(new PicklistAttributeMetadata { LogicalName = "new_jobkind" }));
+                        : SupportChoice("new_jobkind", faulty("support-choice-values")
+                            ? [100000000, 100000001, 100000004] : [100000000, 100000001, 100000002]));
                     supportAttributes.Add(faulty("support-dueon-type")
                         ? new StringAttributeMetadata { LogicalName = "new_dueon" }
-                        : SupportRequired(new DateTimeAttributeMetadata { LogicalName = "new_dueon" }));
-                    supportAttributes.Add(SupportRequired(new StringAttributeMetadata { LogicalName = "new_operationid" }));
-                    supportAttributes.Add(SupportRequired(new PicklistAttributeMetadata { LogicalName = "new_jobstatus" }));
+                        : SupportDateTime("new_dueon", faulty("support-dueon-behavior")
+                            ? DateTimeBehavior.TimeZoneIndependent : DateTimeBehavior.UserLocal));
+                    supportAttributes.Add(SupportString("new_operationid", faulty("support-operationid-length") ? 35 : 36));
+                    supportAttributes.Add(SupportChoice("new_jobstatus", [100000000, 100000001, 100000002, 100000003]));
                     supportAttributes.Add(SupportRequired(new BigIntAttributeMetadata { LogicalName = "new_fence" }));
                 }
                 else
@@ -345,15 +352,15 @@ public sealed class D365TrialLifecycleStoreTests
                     supportAttributes.Add(faulty("support-generation-type")
                         ? new IntegerAttributeMetadata { LogicalName = "new_generation" }
                         : SupportRequired(new BigIntAttributeMetadata { LogicalName = "new_generation" }));
-                    supportAttributes.Add(SupportRequired(new StringAttributeMetadata { LogicalName = "new_operationid" }));
+                    supportAttributes.Add(SupportString("new_operationid", 36));
                     supportAttributes.Add(faulty("support-incidentkey-type")
                         ? new BigIntAttributeMetadata { LogicalName = "new_incidentkey" }
-                        : SupportRequired(new StringAttributeMetadata { LogicalName = "new_incidentkey" }));
-                    supportAttributes.Add(SupportRequired(new PicklistAttributeMetadata { LogicalName = "new_anomalykind" }));
-                    supportAttributes.Add(SupportRequired(new PicklistAttributeMetadata { LogicalName = "new_incidentstatus" }));
+                        : SupportString("new_incidentkey", 64));
+                    supportAttributes.Add(SupportChoice("new_anomalykind", [100000000, 100000001, 100000002]));
+                    supportAttributes.Add(SupportChoice("new_incidentstatus", [100000000, 100000001]));
                     supportAttributes.Add(SupportRequired(new BooleanAttributeMetadata { LogicalName = "new_notificationrequested" }));
                 }
-                supportAttributes.Add(SupportRequired(new StringAttributeMetadata { LogicalName = "new_name" }));
+                supportAttributes.Add(SupportString("new_name", 100));
                 if (faulty("support-missing-key-field"))
                     supportAttributes.RemoveAll(attribute => attribute.LogicalName == supportKeyFields[0]);
                 SetMetadata(metadata, nameof(EntityMetadata.Attributes), supportAttributes.ToArray());
@@ -415,5 +422,27 @@ public sealed class D365TrialLifecycleStoreTests
                     ? AttributeRequiredLevel.None : AttributeRequiredLevel.ApplicationRequired));
             return attribute;
         }
+
+        /// <summary>建立具暫定最大長度與 RequiredLevel 的合成字串欄。</summary>
+        private static StringAttributeMetadata SupportString(string logicalName, int maxLength) =>
+            SupportRequired(new StringAttributeMetadata { LogicalName = logicalName, MaxLength = maxLength });
+
+        /// <summary>建立選項值精確對應 CR-A-015 候選的必填 Choice 欄。</summary>
+        private static PicklistAttributeMetadata SupportChoice(string logicalName, int[] values)
+        {
+            var attribute = new PicklistAttributeMetadata { LogicalName = logicalName, OptionSet = new OptionSetMetadata() };
+            foreach (int value in values)
+                attribute.OptionSet.Options.Add(new OptionMetadata(new Label(value.ToString(CultureInfo.InvariantCulture), 1028), value));
+            return SupportRequired(attribute);
+        }
+
+        /// <summary>建立指定時間語意的必填 DateTime 欄，標籤為可讀的測試假值。</summary>
+        private static DateTimeAttributeMetadata SupportDateTime(string logicalName, DateTimeBehavior behavior) =>
+            SupportRequired(new DateTimeAttributeMetadata
+            {
+                LogicalName = logicalName,
+                DateTimeBehavior = behavior,
+                Format = DateTimeFormat.DateAndTime
+            });
     }
 }
