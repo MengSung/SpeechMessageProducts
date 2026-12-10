@@ -12,8 +12,10 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using SpeechMessage.Access;
+using SpeechMessage.Approvals;
 using SpeechMessage.Liff.AspNetCore;
 using SpeechMessage.Scheduling;
+using SpeechMessageProducts.GoodShepherd.Core.MenuSets;
 using SpeechMessageProducts.GoodShepherd2.Web.Daily.Seed;
 using SpeechMessageProducts.GoodShepherd2.Web.LaneB;
 using SpeechMessageProducts.GoodShepherd2.Web.Members;
@@ -67,5 +69,40 @@ public sealed class RegistrationDecisionCompositionTests
         using var scope = provider.CreateScope();
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<IRegistrationReviewSelectionStore>());
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<IRegistrationReviewDecisionStore>());
+    }
+
+    /// <summary>
+    /// 已提交的核准決定須以原 OperationId 將本人 Contact 切到一般會友宮格；拒絕決定不得建立該 F4 工作。
+    /// 合成 IMenuSetService 捕捉排程純值並注入呼叫取消，斷言固定 Channel／教會／Contact／角色／冪等鍵及唯一呼叫。
+    /// </summary>
+    [Fact]
+    public async Task ApprovedDecision_SchedulesMemberMenuWithOriginalOperationId()
+    {
+        var menuSets = new Mock<IMenuSetService>(MockBehavior.Strict);
+        var channelId = Guid.NewGuid();
+        var churchId = Guid.NewGuid();
+        var contactId = Guid.NewGuid();
+        var operationId = Guid.NewGuid();
+        menuSets.Setup(item => item.SwitchMemberMenuAsync(
+                It.Is<MenuSetMemberSwitchRequest>(request =>
+                    request.ChannelId == channelId && request.ChurchId == churchId &&
+                    request.ContactId == contactId && request.IdempotencyKey == operationId &&
+                    request.MenuRole == MenuRole.Member), It.Is<CancellationToken>(token => !token.IsCancellationRequested)))
+            .ReturnsAsync(operationId);
+
+        await D365RegistrationReviewDecisionStore.ScheduleApprovedMenuIntentAsync(menuSets.Object,
+            channelId, churchId, contactId, operationId, ApprovalDecision.Approve);
+
+        menuSets.VerifyAll();
+    }
+
+    /// <summary>拒絕決定不得為未綁定或未核准的 Contact 排入一般會友宮格。</summary>
+    [Fact]
+    public async Task RejectedDecision_DoesNotScheduleMemberMenu()
+    {
+        var menuSets = new Mock<IMenuSetService>(MockBehavior.Strict);
+        await D365RegistrationReviewDecisionStore.ScheduleApprovedMenuIntentAsync(menuSets.Object,
+            Guid.NewGuid(), Guid.NewGuid(), null, Guid.NewGuid(), ApprovalDecision.Reject);
+        menuSets.VerifyNoOtherCalls();
     }
 }

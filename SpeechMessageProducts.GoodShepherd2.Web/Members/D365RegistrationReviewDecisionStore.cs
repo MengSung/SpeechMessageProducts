@@ -1,8 +1,8 @@
 /*
 檔案整體說明
 目的與定位：G1-7 固定 goodshepherd20 的會友註冊決定 owner，實作原 F9 卡與管理中心續辦的同案交易。
-主要功能與流程：每次操作先驗固定產品／組織與教會級 F8 Update，再於固定組織及當前 Channel 的短期 D365 租約中重驗操作者、角色、原 F9、憑證（原卡路徑）、草稿、明選版次及 Contact。全部候選欄鍵必須符合目前已發布 metadata gate，之後才以單一 ExecuteTransactionRequest 提交 F9 CAS、Contact 綁定或建立、audit Create 及草稿終態／原續作 intent。
-使用邊界與維護：任何 metadata 欄鍵、已發布 option、RowVersion、Active key 或來源不符時，在 ExecuteTransaction 前拒絕。SDK 僅由 MenuJobChannelAuthority 借用並於 callback 完成後歸還；此類別不保存使用者、卡片憑證、個資或連線，不重試不明交易。已送交易若回覆遺失，只用原審核識別及原作業鍵開新租約唯讀對帳，不再次提交。正式結構仍由線 C 管理，本候選不建立或發布 D365 結構。
+主要功能與流程：每次操作先驗固定產品／組織與教會級 F8 Update，再於固定組織及當前 Channel 的短期 D365 租約中重驗操作者、角色、原 F9、憑證（原卡路徑）、草稿、明選版次及 Contact。全部候選欄鍵必須符合目前已發布 metadata gate，之後才以單一 ExecuteTransactionRequest 提交 F9 CAS、Contact 綁定或建立、audit Create 及草稿終態／原續作 intent。交易確認或同原案讀回後，核准會友依原 OperationId 排入 F4 一般會友宮格工作；排程失敗向 Webhook 上層傳遞，讓原事件重送沿同鍵恢復。
+使用邊界與維護：任何 metadata 欄鍵、已發布 option、RowVersion、Active key 或來源不符時，在 ExecuteTransaction 前拒絕。SDK 僅由 MenuJobChannelAuthority 借用並於 callback 完成後歸還；F4 只在租約歸還後呼叫。F4 提交用獨立 30 秒取消來源，避免 D365 已提交後由晚到的 Webhook 取消遺失工作；逾時將失敗交上層以原 F9／OperationId 重試。此類別不保存使用者、卡片憑證、個資或連線，不重送不明 D365 交易。已送交易若回覆遺失，只用原審核識別及原作業鍵開新租約唯讀對帳，不再次提交。正式結構仍由線 C 管理，本候選不建立或發布 D365 結構。
 驗證方式：合成 SDK／DI 測試驗固定組織註冊、transaction request 的 CAS 與四個原子成員；LiveGS2 另依授權清冊驗收，不把離線結果當成已發布結構讀回。
 */
 using System.Globalization;
@@ -17,8 +17,10 @@ using SpeechMessage.Access;
 using SpeechMessage.Approvals;
 using SpeechMessage.Liff.AspNetCore;
 using SpeechMessage.Scheduling;
+using SpeechMessageProducts.GoodShepherd.Core.MenuSets;
 using SpeechMessageProducts.GoodShepherd.Core.Invites;
 using SpeechMessageProducts.GoodShepherd2.Web.Daily.Seed;
+using SpeechMessageProducts.GoodShepherd2.Web.LaneB;
 using SpeechMessageProducts.GoodShepherd2.Web.Menus;
 using SpeechMessageProducts.GoodShepherd2.Web.Settings;
 using ToolUtilityNameSpace.Dataverse;
@@ -30,8 +32,10 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Members;
 /// <param name="authority">Host 擁有的固定組織及當前 Channel 租約 owner。</param>
 /// <param name="deployment">不可由請求覆寫的產品與 D365 組織設定。</param>
 /// <param name="clock">Host 持有的 UTC 時鐘。</param>
+/// <param name="menuSets">Host 擁有的 F4 宮格工作入口；缺少可用持久排程時核准結果不回報完整。</param>
 internal sealed class D365RegistrationReviewDecisionStore(IAccessPolicy access,
-    MenuJobChannelAuthority authority, SchedulingOptions deployment, TimeProvider clock)
+    MenuJobChannelAuthority authority, SchedulingOptions deployment, TimeProvider clock,
+    IMenuSetService? menuSets = null)
     : IRegistrationReviewDecisionStore
 {
     private const int ApprovalPending = 100000000;
@@ -48,6 +52,7 @@ internal sealed class D365RegistrationReviewDecisionStore(IAccessPolicy access,
             ? deployment
             : throw new InvalidOperationException("註冊決定 owner 僅允許固定 goodshepherd20 測試部署。");
     private readonly TimeProvider clock = clock ?? throw new ArgumentNullException(nameof(clock));
+    private readonly IMenuSetService? menuSets = menuSets;
 
     /// <summary>接收原卡路徑的 verified Actor 與卡片 token，token 只在本次 hash 比對期間存在。</summary>
     public Task<RegistrationManualDecisionResult?> ConfirmOriginalCardAsync(Actor actor, ApprovalDecisionInput input,
@@ -73,6 +78,8 @@ internal sealed class D365RegistrationReviewDecisionStore(IAccessPolicy access,
             actor.ContactId == Guid.Empty || approvalId == Guid.Empty || !Enum.IsDefined(decision) ||
             input is not null && input.ApprovalId != approvalId || selectionVersion is <= 0 ||
             input is not null && (eventId is not { Length: >= 1 and <= 128 } || eventId.Any(char.IsControl)))
+            return RegistrationManualDecisionResult.Forbidden;
+        if (decision == ApprovalDecision.Approve && (menuSets is null or UnconfiguredMenuSetService))
             return RegistrationManualDecisionResult.Forbidden;
         var scope = new JobScope(GoodShepherd2Product.Name, deployment.OrganizationId, actor.TenantId);
         var channel = authority.ResolveCurrent(scope, ct);
@@ -101,6 +108,7 @@ internal sealed class D365RegistrationReviewDecisionStore(IAccessPolicy access,
         bool transactionStarted = false;
         Guid committedOperationId = Guid.Empty;
         Guid? committedContactId = null;
+        RegistrationManualDecisionResult finalResult;
         try
         {
             var result = authority.WithCurrentChannel(scope, currentChannel.Id, (service, current, token) =>
@@ -121,9 +129,13 @@ internal sealed class D365RegistrationReviewDecisionStore(IAccessPolicy access,
                     return null;
                 var persistedStatus = approval.GetAttributeValue<OptionSetValue>("new_status")?.Value;
                 if (persistedStatus is ApprovalApproved or ApprovalRejected)
-                    return ReadCompletedIntent(service, approval, actor, decision, token)
-                        ? new DecisionResult(RegistrationManualDecisionResult.Recovered)
+                {
+                    var original = ReadCompletedDecisionIntent(service, approval, actor, decision, token);
+                    return original is { } completed
+                        ? new DecisionResult(RegistrationManualDecisionResult.Recovered,
+                            completed.OperationId, completed.ContactId)
                         : null;
+                }
                 if (persistedStatus != ApprovalPending)
                     return null;
                 long chosenVersion = selectionVersion ?? D365RegistrationDraftStore.ReadCurrentSelectionVersion(service,
@@ -145,21 +157,24 @@ internal sealed class D365RegistrationReviewDecisionStore(IAccessPolicy access,
                     if (!ValidRejectReason(approval, input?.ReasonIndex, out var reason))
                         return null;
                     return new DecisionResult(Commit(service, actor, approval, selection, committedContactId, decision, reason,
-                        eventId, () => transactionStarted = true, token));
+                        eventId, () => transactionStarted = true, token), committedOperationId, committedContactId);
                 }
                 if (input?.ReasonIndex.HasValue == true)
                     return null;
                 return new DecisionResult(Commit(service, actor, approval, selection, committedContactId, decision, null,
-                    eventId, () => transactionStarted = true, token));
+                    eventId, () => transactionStarted = true, token), committedOperationId, committedContactId);
             }, ct);
             if (result is null)
                 return RegistrationManualDecisionResult.Forbidden;
             if (result.Value is null)
                 return null;
+            committedOperationId = result.OperationId;
+            committedContactId = result.ContactId;
             if (result.Value == RegistrationManualDecisionResult.ReconciliationRequired && transactionStarted)
-                return await Reconcile(scope, currentChannel.Id, actor, approvalId, committedOperationId,
+                finalResult = await Reconcile(scope, currentChannel.Id, actor, approvalId, committedOperationId,
                     committedContactId, decision).ConfigureAwait(false);
-            return result.Value;
+            else
+                finalResult = result.Value.Value;
         }
         catch (OperationCanceledException) when (!transactionStarted)
         {
@@ -168,9 +183,35 @@ internal sealed class D365RegistrationReviewDecisionStore(IAccessPolicy access,
         catch when (transactionStarted)
         {
             // 執行結果不明時，不以新交易重送；以原審核 ID 和原草稿 operation key 唯讀對帳。
-            return await Reconcile(scope, currentChannel.Id, actor, approvalId, committedOperationId,
+            finalResult = await Reconcile(scope, currentChannel.Id, actor, approvalId, committedOperationId,
                 committedContactId, decision).ConfigureAwait(false);
         }
+
+        if (decision == ApprovalDecision.Approve &&
+            finalResult is RegistrationManualDecisionResult.Applied or RegistrationManualDecisionResult.Recovered)
+            await ScheduleApprovedMenuIntentAsync(menuSets ?? throw new InvalidOperationException(
+                "會友註冊核准後缺少持久 F4 宮格工作入口。"), currentChannel.Id, actor.TenantId,
+                committedContactId, committedOperationId, decision).ConfigureAwait(false);
+        return finalResult;
+    }
+
+    /// <summary>以核准決定的原作業鍵將正式 Contact 排入既有 F4 宮格工作，拒絕決定不排工作。</summary>
+    internal static async Task<Guid?> ScheduleApprovedMenuIntentAsync(IMenuSetService menuSets, Guid channelId,
+        Guid churchId, Guid? contactId, Guid operationId, ApprovalDecision decision)
+    {
+        ArgumentNullException.ThrowIfNull(menuSets);
+        if (decision == ApprovalDecision.Reject)
+            return null;
+        if (decision != ApprovalDecision.Approve || channelId == Guid.Empty || churchId == Guid.Empty ||
+            contactId is not Guid contact || contact == Guid.Empty || operationId == Guid.Empty)
+            throw new InvalidOperationException("會友註冊 F4 宮格意圖缺少核准後的正式範圍或原作業鍵。");
+
+        var request = new MenuSetMemberSwitchRequest(channelId, churchId, contact, operationId, MenuRole.Member);
+        using var scheduleTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        Guid scheduledOperation = await menuSets.SwitchMemberMenuAsync(request, scheduleTimeout.Token).ConfigureAwait(false);
+        if (scheduledOperation != operationId)
+            throw new InvalidOperationException("F4 宮格工作未沿用原會友註冊作業鍵。");
+        return scheduledOperation;
     }
 
     /// <summary>以當次 F8 教會級 Update 和租約內的有效角色列交叉確認管理員權限。</summary>
@@ -586,11 +627,16 @@ internal sealed class D365RegistrationReviewDecisionStore(IAccessPolicy access,
 
     /// <summary>同一原案重送時，只在 F9 終態、草稿 intent、audit 及 Contact 綁定全部一致時回原結果。</summary>
     internal static bool ReadCompletedIntent(IOrganizationService service, Entity approval, Actor actor,
-        ApprovalDecision requestedDecision, CancellationToken ct)
+        ApprovalDecision requestedDecision, CancellationToken ct) =>
+        ReadCompletedDecisionIntent(service, approval, actor, requestedDecision, ct) is not null;
+
+    /// <summary>驗證完整原 F9 決定後保留短命 operation／Contact 純值，供同鍵 F4 恢復使用。</summary>
+    private static CompletedDecisionIntent? ReadCompletedDecisionIntent(IOrganizationService service, Entity approval,
+        Actor actor, ApprovalDecision requestedDecision, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (!Guid.TryParseExact(approval.GetAttributeValue<string>("new_subjectid"), "N", out var draftId) || draftId == Guid.Empty)
-            return false;
+            return null;
         var draft = service.Retrieve("new_memberdraft", draftId,
             new ColumnSet("new_tenantid", "new_approvalid", "new_lineuserid", "new_payload", "new_draftstatus", "statecode"));
         if (draft is not { LogicalName: "new_memberdraft", Id: var actualDraft } || actualDraft != draftId ||
@@ -601,7 +647,7 @@ internal sealed class D365RegistrationReviewDecisionStore(IAccessPolicy access,
             draft.GetAttributeValue<OptionSetValue>("new_draftstatus") is not { Value: var status } ||
             status != (requestedDecision == ApprovalDecision.Approve ? DraftApproved : DraftRejected) ||
             draft.GetAttributeValue<string>("new_payload") is not { Length: > 0 and <= 4000 } payload)
-            return false;
+            return null;
         try
         {
             using var document = JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth = 8 });
@@ -612,12 +658,14 @@ internal sealed class D365RegistrationReviewDecisionStore(IAccessPolicy access,
                 ? null : intent.GetProperty("ContactId").GetGuid();
             if (operationId == Guid.Empty || intent.GetProperty("ReviewerId").GetGuid() != actor.ContactId ||
                 intent.GetProperty("Outcome").GetString() != (requestedDecision == ApprovalDecision.Approve ? "approved" : "rejected"))
-                return false;
-            return ReadCommittedDecision(service, actor, approval.Id, operationId, intendedContact, requestedDecision, ct);
+                return null;
+            return ReadCommittedDecision(service, actor, approval.Id, operationId, intendedContact, requestedDecision, ct)
+                ? new CompletedDecisionIntent(operationId, intendedContact)
+                : null;
         }
         catch (Exception exception) when (exception is JsonException or KeyNotFoundException or InvalidOperationException)
         {
-            return false;
+            return null;
         }
     }
 
@@ -657,7 +705,9 @@ internal sealed class D365RegistrationReviewDecisionStore(IAccessPolicy access,
     }
 
     /// <summary>以 class record 包裝 lease callback 的 enum 結果。</summary>
-    private sealed record DecisionResult(RegistrationManualDecisionResult? Value);
+    private sealed record DecisionResult(RegistrationManualDecisionResult? Value, Guid OperationId = default,
+        Guid? ContactId = null);
+    private sealed record CompletedDecisionIntent(Guid OperationId, Guid? ContactId);
 
     /// <summary>以 class record 包裝唯讀對帳布林結果，符合租約 callback 的純物件契約。</summary>
     private sealed record ReconciliationResult(bool Confirmed);
