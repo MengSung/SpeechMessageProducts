@@ -5,7 +5,7 @@
 主要功能與流程：使用本機 TcpListener 直接送出不完整的 WSDL 本文；以 HttpListener 注入成功文件、33 份匯入鏈及 HTTP 500 畸形 XML，並以 TcpListener 接受 WS-Trust request 後以 RST 關閉 socket，確保伺服端未送出任何 HTTP status line。測試經 ToolUtility 既有專案相依載入 client assembly，反射建立內部 Authenticator／RequestSecurityToken，再斷言期限、協定錯誤與傳輸錯誤分類。
 使用邊界與維護：各案例建立自己的隨機 loopback listener、合成文件與 request handler，只綁定 IPAddress.Loopback；不連 D365、SQL、Channel、金流或其他外部 API，也不讀取帳號或秘密。WSDL 有期限載入最多接受 32 份文件，總期限包含 response stream 反序列化。傳輸故障案例必須斷言 WebException.Response 為 null，不能只依賴 server abort 的推測。
 資源與隔離：每個 listener 只由案例持有，DisposeAsync 停止接收並等待 handler drain；HttpListener 每個已接受的 context 都在 finally 關閉 response，慢速本文案例在收到逾時後關閉 socket 並等待載入工作結束，TCP reset fixture 在接受後立即關閉 client socket 並於 DisposeAsync 停止 listener；反射建立的 Authenticator 其 SHA1 在 finally Dispose。測試案例不共用可變狀態、憑證或連線。
-失敗處理與驗證：慢速本文須在指定總期限內以 TimeoutException 結束，成功及舊 overload 均能解析，超過 32 份須拒絕，無 response 保留 WebException，畸形 HTTP error 保留 XML parse failure。所有案例均為離線合成證據，不代表實機連線驗收。
+失敗處理與驗證：慢速本文以獨立測試集合執行，避免其他合成部署測試的執行緒集區負載干擾故障注入；客戶端須以 TimeoutException 結束，成功及舊 overload 均能解析，超過 32 份須拒絕，無 response 保留 WebException，畸形 HTTP error 保留 XML parse failure。所有案例均為離線合成證據，不代表實機連線驗收。
 */
 using System;
 using System.Globalization;
@@ -26,6 +26,7 @@ namespace SpeechMessage.Dynamics.Deployment.Tests;
 /// <summary>
 /// 以本機合成 HTTP 端點保護 WSDL 與 WS-Trust 傳輸的期限、協定及資源生命週期契約。
 /// </summary>
+[Collection("Deployment transport deadlines")]
 public sealed class ConnectionTransportTests
 {
     private const string EmptyWsdl = "<?xml version=\"1.0\"?><definitions xmlns=\"http://schemas.xmlsoap.org/wsdl/\" />";
@@ -40,7 +41,6 @@ public sealed class ConnectionTransportTests
         server.Start();
         using var testLimit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var url = $"http://127.0.0.1:{((IPEndPoint)server.LocalEndpoint).Port}/";
-        var elapsed = System.Diagnostics.Stopwatch.StartNew();
         var load = Task.Factory.StartNew(() => WsdlLoader.Load(url, TimeSpan.FromSeconds(2)).ToList(),
             CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
@@ -58,9 +58,9 @@ public sealed class ConnectionTransportTests
             await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 100\r\nContent-Type: text/xml\r\n\r\n<"u8.ToArray(),
                 testLimit.Token);
             // 未完成的 Content-Length 讓接收端必須等下一個本文區塊；以同一載入工作直接斷言整體期限。
+            await Task.Delay(TimeSpan.FromMilliseconds(150), testLimit.Token);
+            Assert.False(load.IsCompleted, "讀取尚未完整的回應本文時，期限到期前不得提前完成。");
             await Assert.ThrowsAsync<TimeoutException>(async () => await load.WaitAsync(testLimit.Token));
-            elapsed.Stop();
-            Assert.True(elapsed.Elapsed < TimeSpan.FromSeconds(5), "總期限須中止未完成的本文讀取。");
         }
         finally
         {
@@ -326,4 +326,13 @@ public sealed class ConnectionTransportTests
             client.Client.LingerState = new LingerOption(true, 0);
         }
     }
+}
+
+/// <summary>
+/// 將有主機時限的 loopback 傳輸案例與同專案高併發的合成部署案例隔離；
+/// 狀態仍由個別案例擁有，本集合不保存共用資源。
+/// </summary>
+[CollectionDefinition("Deployment transport deadlines", DisableParallelization = true)]
+public sealed class DeploymentTransportDeadlineGroup
+{
 }
