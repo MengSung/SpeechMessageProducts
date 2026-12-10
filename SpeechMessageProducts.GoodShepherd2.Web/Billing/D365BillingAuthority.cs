@@ -50,12 +50,13 @@ internal sealed class BillingPersistenceContractException(string message) : Inva
 internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEventOutbox, IBillingTimelineJobStore
 {
     private const string Product = "GoodShepherd2";
-    internal const string TimelineJobEntity = "new_billingjob";
+    internal const string TimelineJobEntity = "new_gs2billingjob";
     internal const int TimelineJobPending = 100000000;
     internal const int TimelineJobProcessing = 100000001;
     internal const int TimelineJobCompleted = 100000002;
-    internal const int TimelineJobCancelled = 100000003;
-    internal const int TimelineJobRequiresReview = 100000004;
+    internal const int TimelineJobFailed = 100000003;
+    /// <summary>CR-A-014 已有四態中的 Failed 用於停止自動嘗試；重試耗盡細節由暫定 failure code 區分。</summary>
+    internal const int TimelineJobRequiresReview = TimelineJobFailed;
     internal const int MaximumTimelineJobAttempts = 8;
     private const int MaximumTimelineClaimsPerBatch = 32;
     private const int Yes = 100000001;
@@ -224,9 +225,9 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
                     throw ContractGap();
                 VerifyTenant(service, intent.Scope.TenantId, allowDelinquentD12: intent.Stage == BillingTimelineStage.Day12);
                 if (string.IsNullOrWhiteSpace(row.RowVersion) ||
-                    row.GetAttributeValue<OptionSetValue>("new_jobstatus")?.Value is not
+                    row.GetAttributeValue<OptionSetValue>("new_status")?.Value is not
                         (TimelineJobPending or TimelineJobProcessing) ||
-                    row.GetAttributeValue<int?>("new_attemptcount") is not int attempts || attempts < 0)
+                    row.GetAttributeValue<int?>("new_retrycount") is not int attempts || attempts < 0)
                     throw ContractGap();
 
                 bool due = IsTimelineJobDue(row, intent, now);
@@ -237,21 +238,21 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
                 int nextAttempts = checked(attempts + 1);
                 if (attempts >= MaximumTimelineJobAttempts)
                 {
-                    target["new_jobstatus"] = new OptionSetValue(TimelineJobRequiresReview);
-                    target["new_leaseowner"] = null;
-                    target["new_leaseuntil"] = null;
-                    target["new_errorcode"] = "retry-limit";
+                    target["new_status"] = new OptionSetValue(TimelineJobRequiresReview);
+                    target["new_claimoperationid"] = null;
+                    target["new_leaseexpireson"] = null;
+                    target["new_failurecode"] = "retry-limit";
                     updates.Add(CreateTimelineJobCas(target));
                     candidates.Add((row.Id, Guid.Empty, TimelineJobRequiresReview, attempts));
                     continue;
                 }
 
                 Guid owner = Guid.NewGuid();
-                target["new_jobstatus"] = new OptionSetValue(TimelineJobProcessing);
-                target["new_leaseowner"] = owner.ToString("D");
-                target["new_leaseuntil"] = until;
-                target["new_attemptcount"] = nextAttempts;
-                target["new_errorcode"] = null;
+                target["new_status"] = new OptionSetValue(TimelineJobProcessing);
+                target["new_claimoperationid"] = owner.ToString("D");
+                target["new_leaseexpireson"] = until;
+                target["new_retrycount"] = nextAttempts;
+                target["new_failurecode"] = null;
                 updates.Add(CreateTimelineJobCas(target));
                 candidates.Add((row.Id, owner, TimelineJobProcessing, nextAttempts));
             }
@@ -267,20 +268,20 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
             foreach (var candidate in candidates)
             {
                 var readback = ReadTimelineJob(service, candidate.Id);
-                if (readback is null || readback.GetAttributeValue<OptionSetValue>("new_jobstatus")?.Value != candidate.Status)
+                if (readback is null || readback.GetAttributeValue<OptionSetValue>("new_status")?.Value != candidate.Status)
                     throw ContractGap();
                 if (candidate.Status == TimelineJobRequiresReview)
                 {
-                    if (readback.GetAttributeValue<string>("new_errorcode") != "retry-limit" ||
-                        readback.GetAttributeValue<string>("new_leaseowner") is not null ||
-                        readback.GetAttributeValue<DateTime?>("new_leaseuntil") is not null)
+                    if (readback.GetAttributeValue<string>("new_failurecode") != "retry-limit" ||
+                        readback.GetAttributeValue<string>("new_claimoperationid") is not null ||
+                        readback.GetAttributeValue<DateTime?>("new_leaseexpireson") is not null)
                         throw ContractGap();
                     continue;
                 }
                 var intent = ReadTimelineIntent(service, readback);
-                if (readback.GetAttributeValue<string>("new_leaseowner") != candidate.Owner.ToString("D") ||
-                    readback.GetAttributeValue<int?>("new_attemptcount") != candidate.Attempts ||
-                    readback.GetAttributeValue<DateTime?>("new_leaseuntil") is not { } leaseUntil ||
+                if (readback.GetAttributeValue<string>("new_claimoperationid") != candidate.Owner.ToString("D") ||
+                    readback.GetAttributeValue<int?>("new_retrycount") != candidate.Attempts ||
+                    readback.GetAttributeValue<DateTime?>("new_leaseexpireson") is not { } leaseUntil ||
                     ToUtc(leaseUntil) != nowUtc.Add(leaseDuration) || string.IsNullOrWhiteSpace(readback.RowVersion))
                     throw ContractGap();
                 claimed.Add(new BillingTimelineJobClaim(intent, candidate.Owner,
@@ -304,16 +305,16 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
             RequirePublishedTenantShape(service);
             RequirePublishedBillingJobShape(service);
             var row = ReadTimelineJob(service, jobId);
-            if (row is null || row.GetAttributeValue<OptionSetValue>("new_jobstatus")?.Value != TimelineJobProcessing ||
-                row.GetAttributeValue<string>("new_leaseowner") != leaseOwner.ToString("D") ||
-                row.GetAttributeValue<DateTime?>("new_leaseuntil") is not { } expiresAt ||
+            if (row is null || row.GetAttributeValue<OptionSetValue>("new_status")?.Value != TimelineJobProcessing ||
+                row.GetAttributeValue<string>("new_claimoperationid") != leaseOwner.ToString("D") ||
+                row.GetAttributeValue<DateTime?>("new_leaseexpireson") is not { } expiresAt ||
                 ToUtc(expiresAt) <= nowUtc || string.IsNullOrWhiteSpace(row.RowVersion))
                 return null;
             var intent = ReadTimelineIntent(service, row);
             VerifyTenant(service, intent.Scope.TenantId, allowDelinquentD12: intent.Stage == BillingTimelineStage.Day12);
             return (BillingTimelineJobClaim?)new BillingTimelineJobClaim(intent, leaseOwner,
-                ToUtc(row.GetAttributeValue<DateTime>("new_leaseuntil")),
-                row.GetAttributeValue<int>("new_attemptcount"), row.RowVersion);
+                ToUtc(row.GetAttributeValue<DateTime>("new_leaseexpireson")),
+                row.GetAttributeValue<int>("new_retrycount"), row.RowVersion);
         }, cancellationToken);
         return Task.FromResult(claim);
     }
@@ -338,10 +339,10 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
             VerifyTenant(service, claim.Intent.Scope.TenantId,
                 allowDelinquentD12: claim.Intent.Stage == BillingTimelineStage.Day12);
             var target = new Entity(TimelineJobEntity, claim.Intent.Id) { RowVersion = claim.RowVersion };
-            target["new_jobstatus"] = new OptionSetValue(TimelineJobCompleted);
-            target["new_leaseowner"] = null;
-            target["new_leaseuntil"] = null;
-            target["new_errorcode"] = null;
+            target["new_status"] = new OptionSetValue(TimelineJobCompleted);
+            target["new_claimoperationid"] = null;
+            target["new_leaseexpireson"] = null;
+            target["new_failurecode"] = null;
             if (service.Execute(new ExecuteTransactionRequest
                 {
                     Requests = new OrganizationRequestCollection { CreateTimelineJobCas(target) },
@@ -349,9 +350,9 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
                 }) is not ExecuteTransactionResponse)
                 throw ContractGap();
             var readback = ReadTimelineJob(service, claim.Intent.Id);
-            return readback?.GetAttributeValue<OptionSetValue>("new_jobstatus")?.Value == TimelineJobCompleted &&
-                readback.GetAttributeValue<string>("new_leaseowner") is null &&
-                readback.GetAttributeValue<DateTime?>("new_leaseuntil") is null;
+            return readback?.GetAttributeValue<OptionSetValue>("new_status")?.Value == TimelineJobCompleted &&
+                readback.GetAttributeValue<string>("new_claimoperationid") is null &&
+                readback.GetAttributeValue<DateTime?>("new_leaseexpireson") is null;
         }, cancellationToken);
         return Task.FromResult(completed);
     }
@@ -379,10 +380,10 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
                 allowDelinquentD12: claim.Intent.Stage == BillingTimelineStage.Day12);
             bool exhausted = claim.AttemptCount >= maximumAttempts;
             var target = new Entity(TimelineJobEntity, claim.Intent.Id) { RowVersion = claim.RowVersion };
-            target["new_jobstatus"] = new OptionSetValue(exhausted ? TimelineJobRequiresReview : TimelineJobProcessing);
-            target["new_leaseowner"] = exhausted ? null : claim.LeaseOwner.ToString("D");
-            target["new_leaseuntil"] = exhausted ? null : nowUtc.UtcDateTime;
-            target["new_errorcode"] = exhausted ? "retry-limit" : safeErrorCode;
+            target["new_status"] = new OptionSetValue(exhausted ? TimelineJobRequiresReview : TimelineJobProcessing);
+            target["new_claimoperationid"] = exhausted ? null : claim.LeaseOwner.ToString("D");
+            target["new_leaseexpireson"] = exhausted ? null : nowUtc.UtcDateTime;
+            target["new_failurecode"] = exhausted ? "retry-limit" : safeErrorCode;
             if (service.Execute(new ExecuteTransactionRequest
                 {
                     Requests = new OrganizationRequestCollection { CreateTimelineJobCas(target) },
@@ -390,9 +391,9 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
                 }) is not ExecuteTransactionResponse)
                 throw ContractGap();
             var readback = ReadTimelineJob(service, claim.Intent.Id);
-            return readback?.GetAttributeValue<OptionSetValue>("new_jobstatus")?.Value ==
+            return readback?.GetAttributeValue<OptionSetValue>("new_status")?.Value ==
                 (exhausted ? TimelineJobRequiresReview : TimelineJobProcessing) &&
-                readback.GetAttributeValue<string>("new_errorcode") == (exhausted ? "retry-limit" : safeErrorCode);
+                readback.GetAttributeValue<string>("new_failurecode") == (exhausted ? "retry-limit" : safeErrorCode);
         }, cancellationToken);
         return Task.FromResult(released);
     }
@@ -402,24 +403,24 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
     {
         var query = new QueryExpression(TimelineJobEntity)
         {
-            ColumnSet = new ColumnSet("new_name", "new_tenantid", "new_billingperiodid", "new_billingcontactid",
-                "new_jobkey", "new_stage", "new_dueon", "new_jobstatus", "new_attemptcount", "new_leaseowner",
-                "new_leaseuntil", "new_errorcode"),
+            ColumnSet = new ColumnSet("new_name", "new_tenantid", "new_billingperiodid", "new_contactid",
+                "new_jobkey", "new_stage", "new_dueon", "new_status", "new_retrycount", "new_claimoperationid",
+                "new_leaseexpireson", "new_failurecode"),
             TopCount = topCount
         };
         var duePending = new FilterExpression(LogicalOperator.And);
-        duePending.AddCondition("new_jobstatus", ConditionOperator.Equal, TimelineJobPending);
+        duePending.AddCondition("new_status", ConditionOperator.Equal, TimelineJobPending);
         duePending.AddCondition("new_dueon", ConditionOperator.LessEqual, nowUtc);
         var expiredProcessing = new FilterExpression(LogicalOperator.And);
-        expiredProcessing.AddCondition("new_jobstatus", ConditionOperator.Equal, TimelineJobProcessing);
-        expiredProcessing.AddCondition("new_leaseuntil", ConditionOperator.LessEqual, nowUtc);
+        expiredProcessing.AddCondition("new_status", ConditionOperator.Equal, TimelineJobProcessing);
+        expiredProcessing.AddCondition("new_leaseexpireson", ConditionOperator.LessEqual, nowUtc);
         var due = new FilterExpression(LogicalOperator.Or);
         due.AddFilter(duePending);
         due.AddFilter(expiredProcessing);
         query.Criteria.AddFilter(due);
-        query.Criteria.AddCondition("new_attemptcount", ConditionOperator.LessEqual, MaximumTimelineJobAttempts);
+        query.Criteria.AddCondition("new_retrycount", ConditionOperator.LessEqual, MaximumTimelineJobAttempts);
         query.AddOrder("new_dueon", OrderType.Ascending);
-        query.AddOrder("new_billingjobid", OrderType.Ascending);
+        query.AddOrder("new_gs2billingjobid", OrderType.Ascending);
         var tenant = query.AddLink("account", "new_tenantid", "accountid", JoinOperator.Inner);
         tenant.EntityAlias = "billingTenant";
         tenant.Columns = new ColumnSet("accountid", "new_product", "new_istenant", "new_istesttenant", "statecode");
@@ -435,12 +436,12 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
     {
         var query = new QueryExpression(TimelineJobEntity)
         {
-            ColumnSet = new ColumnSet("new_name", "new_tenantid", "new_billingperiodid", "new_billingcontactid",
-                "new_jobkey", "new_stage", "new_dueon", "new_jobstatus", "new_attemptcount", "new_leaseowner",
-                "new_leaseuntil", "new_errorcode"),
+            ColumnSet = new ColumnSet("new_name", "new_tenantid", "new_billingperiodid", "new_contactid",
+                "new_jobkey", "new_stage", "new_dueon", "new_status", "new_retrycount", "new_claimoperationid",
+                "new_leaseexpireson", "new_failurecode"),
             TopCount = 2
         };
-        query.Criteria.AddCondition("new_billingjobid", ConditionOperator.Equal, jobId);
+        query.Criteria.AddCondition("new_gs2billingjobid", ConditionOperator.Equal, jobId);
         var result = service.RetrieveMultiple(query);
         if (result is null || result.MoreRecords || result.Entities.Count > 1 ||
             result.Entities.Count == 1 && result.Entities[0].Id != jobId)
@@ -453,7 +454,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
     {
         var tenant = row.GetAttributeValue<EntityReference>("new_tenantid");
         var period = row.GetAttributeValue<EntityReference>("new_billingperiodid");
-        var contact = row.GetAttributeValue<EntityReference>("new_billingcontactid");
+        var contact = row.GetAttributeValue<EntityReference>("new_contactid");
         int? stageValue = row.GetAttributeValue<OptionSetValue>("new_stage")?.Value;
         var stage = StageFromChoice(stageValue);
         var dueAt = row.GetAttributeValue<DateTime?>("new_dueon");
@@ -463,9 +464,9 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
             stage is not { } validStage || dueAt is null || row.RowVersion is not { Length: > 0 and <= 20 } ||
             row.GetAttributeValue<string>("new_name") != "GS2BillingJob:" + row.Id.ToString("N") ||
             row.GetAttributeValue<string>("new_jobkey") != row.Id.ToString("N") ||
-            row.GetAttributeValue<int?>("new_attemptcount") is not int attempts || attempts < 0 ||
+            row.GetAttributeValue<int?>("new_retrycount") is not int attempts || attempts < 0 ||
             (validStage == BillingTimelineStage.Day1
-                ? contact is not { LogicalName: "new_billingcontact", Id: var contactId } || contactId == Guid.Empty
+                ? contact is not { LogicalName: "contact", Id: var contactId } || contactId == Guid.Empty
                 : contact is not null))
             throw ContractGap();
         Guid? contactIdValue = validStage == BillingTimelineStage.Day1 ? contact!.Id : null;
@@ -485,17 +486,17 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
     /// <summary>已到期 Pending 或 leaseUntil 已過的 Processing 才可領取；缺少 lease 不推論已逾期。</summary>
     private static bool IsTimelineJobDue(Entity row, BillingJobIntent intent, DateTime nowUtc)
     {
-        int? status = row.GetAttributeValue<OptionSetValue>("new_jobstatus")?.Value;
+        int? status = row.GetAttributeValue<OptionSetValue>("new_status")?.Value;
         var dueAt = row.GetAttributeValue<DateTime?>("new_dueon");
         if (dueAt is null || ToUtc(dueAt.Value) > new DateTimeOffset(nowUtc))
             return false;
         if (status == TimelineJobPending)
-            return row.GetAttributeValue<string>("new_leaseowner") is null &&
-                row.GetAttributeValue<DateTime?>("new_leaseuntil") is null;
+            return row.GetAttributeValue<string>("new_claimoperationid") is null &&
+                row.GetAttributeValue<DateTime?>("new_leaseexpireson") is null;
         if (status != TimelineJobProcessing ||
-            row.GetAttributeValue<string>("new_leaseowner") is not { Length: 36 } owner ||
+            row.GetAttributeValue<string>("new_claimoperationid") is not { Length: 36 } owner ||
             !Guid.TryParseExact(owner, "D", out var ownerId) || ownerId == Guid.Empty ||
-            row.GetAttributeValue<DateTime?>("new_leaseuntil") is not { } expiresAt ||
+            row.GetAttributeValue<DateTime?>("new_leaseexpireson") is not { } expiresAt ||
             ToUtc(expiresAt) > new DateTimeOffset(nowUtc))
             return false;
         _ = intent;
@@ -514,10 +515,10 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
     private static bool MatchesClaim(Entity? row, BillingTimelineJobClaim claim, DateTimeOffset nowUtc) =>
         row is { LogicalName: TimelineJobEntity, Id: var id } && id == claim.Intent.Id &&
         row.RowVersion == claim.RowVersion &&
-        row.GetAttributeValue<OptionSetValue>("new_jobstatus")?.Value == TimelineJobProcessing &&
-        row.GetAttributeValue<string>("new_leaseowner") == claim.LeaseOwner.ToString("D") &&
-        row.GetAttributeValue<int?>("new_attemptcount") == claim.AttemptCount &&
-        row.GetAttributeValue<DateTime?>("new_leaseuntil") is { } expiresAt && ToUtc(expiresAt) > nowUtc;
+        row.GetAttributeValue<OptionSetValue>("new_status")?.Value == TimelineJobProcessing &&
+        row.GetAttributeValue<string>("new_claimoperationid") == claim.LeaseOwner.ToString("D") &&
+        row.GetAttributeValue<int?>("new_retrycount") == claim.AttemptCount &&
+        row.GetAttributeValue<DateTime?>("new_leaseexpireson") is { } expiresAt && ToUtc(expiresAt) > nowUtc;
 
     /// <summary>拒絕壞格式、錯 scope、過期租約及不符合固定 work payload 的完成／重試要求。</summary>
     private static void ValidateClaim(BillingTimelineJobClaim claim)
@@ -685,7 +686,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
             throw new BillingPersistenceContractException("The published billing-cycle create/read contract is incomplete.");
     }
 
-    /// <summary>只接受已發布的耐久 F4 工作欄位及帳期／JobKey Active key 欄序。</summary>
+    /// <summary>只接受 CR-A-014 耐久 F4 工作欄位及原始單欄 JobKey Active key。</summary>
     internal static void RequirePublishedBillingJobShape(IOrganizationService service)
     {
         var response = service.Execute(new RetrieveEntityRequest
@@ -696,24 +697,24 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
         }) as RetrieveEntityResponse;
         var metadata = response?.EntityMetadata;
         if (metadata is null || metadata.LogicalName != TimelineJobEntity ||
-            metadata.PrimaryIdAttribute != "new_billingjobid" || metadata.PrimaryNameAttribute != "new_name" ||
-            metadata.OwnershipType != OwnershipTypes.UserOwned || metadata.IsAuditEnabled?.Value != true ||
+            metadata.PrimaryIdAttribute != "new_gs2billingjobid" || metadata.PrimaryNameAttribute != "new_name" ||
+            metadata.OwnershipType != OwnershipTypes.OrganizationOwned || metadata.IsAuditEnabled?.Value != true ||
             metadata.IsOptimisticConcurrencyEnabled != true ||
             !HasRequiredString(metadata, "new_name", 100) || !HasRequiredLookup(metadata, "new_tenantid", "account") ||
             !HasRequiredLookup(metadata, "new_billingperiodid", "new_billingperiod") ||
-            !HasLookup(metadata, "new_billingcontactid", "new_billingcontact") ||
-            !HasRequiredString(metadata, "new_jobkey", 32) ||
+            !HasLookup(metadata, "new_contactid", "contact") ||
+            !HasRequiredString(metadata, "new_jobkey", 128) ||
             !HasRequiredChoice(metadata, "new_stage", 100000000, 100000001, 100000002, 100000003, 100000004) ||
             !HasRequiredUserLocalDateTime(metadata, "new_dueon") ||
-            !HasRequiredChoice(metadata, "new_jobstatus", TimelineJobPending, TimelineJobProcessing,
-                TimelineJobCompleted, TimelineJobCancelled, TimelineJobRequiresReview) ||
-            !HasRequiredInteger(metadata, "new_attemptcount") ||
-            !HasString(metadata, "new_leaseowner", 36) || !HasUserLocalDateTime(metadata, "new_leaseuntil") ||
-            !HasString(metadata, "new_errorcode", 64) ||
-            metadata.Keys?.Count(key => key.LogicalName == "new_ak_billingjob_period_jobkey") != 1 ||
-            metadata.Keys?.SingleOrDefault(key => key.LogicalName == "new_ak_billingjob_period_jobkey") is not
-                { EntityKeyIndexStatus: EntityKeyIndexStatus.Active,
-                    KeyAttributes: ["new_billingperiodid", "new_jobkey"] })
+            !HasRequiredChoice(metadata, "new_status", TimelineJobPending, TimelineJobProcessing,
+                TimelineJobCompleted, TimelineJobFailed) ||
+            !HasRequiredInteger(metadata, "new_retrycount") ||
+            !HasString(metadata, "new_claimoperationid", 36) || !HasUserLocalDateTime(metadata, "new_leaseexpireson") ||
+            !HasString(metadata, "new_failurecode", 64) ||
+            !HasLookup(metadata, "new_channelid", "new_linechannel") || !HasString(metadata, "new_bindingversion", 64) ||
+            metadata.Keys?.Count(key => key.LogicalName == "new_ak_gs2billingjob_jobkey") != 1 ||
+            metadata.Keys?.SingleOrDefault(key => key.LogicalName == "new_ak_gs2billingjob_jobkey") is not
+                { EntityKeyIndexStatus: EntityKeyIndexStatus.Active, KeyAttributes: ["new_jobkey"] })
             throw new BillingPersistenceContractException("The published durable billing-job contract is incomplete.");
     }
 
@@ -987,15 +988,15 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
             ["new_jobkey"] = intent.Id.ToString("N"),
             ["new_stage"] = new OptionSetValue(stage),
             ["new_dueon"] = intent.DueAtUtc.UtcDateTime,
-            ["new_jobstatus"] = new OptionSetValue(100000000),
-            ["new_attemptcount"] = 0
+            ["new_status"] = new OptionSetValue(100000000),
+            ["new_retrycount"] = 0
         };
         if (intent.BillingContactId is { } contactId)
-            row["new_billingcontactid"] = new EntityReference("new_billingcontact", contactId);
+            row["new_contactid"] = new EntityReference("contact", contactId);
         return new CreateRequest { Target = row };
     }
 
-    /// <summary>把五個 Core 時點映射為固定且只新增的 D365 Choice 值。</summary>
+    /// <summary>把五個 Core 時點映射為 CR-A-014 列明的 D365 stage Choice 值。</summary>
     internal static int? StageChoice(BillingTimelineStage stage) => stage switch
     {
         BillingTimelineStage.Day1 => 100000000,
@@ -1383,8 +1384,8 @@ internal sealed class D365BillingTransaction : IBillingTransaction
     {
         var query = new QueryExpression(D365BillingAuthority.TimelineJobEntity)
         {
-            ColumnSet = new ColumnSet("new_name", "new_tenantid", "new_billingperiodid", "new_billingcontactid",
-                "new_jobkey", "new_stage", "new_dueon", "new_jobstatus", "new_attemptcount"),
+            ColumnSet = new ColumnSet("new_name", "new_tenantid", "new_billingperiodid", "new_contactid",
+                "new_jobkey", "new_stage", "new_dueon", "new_status", "new_retrycount"),
             TopCount = 2
         };
         query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, scope.TenantId);
@@ -1397,7 +1398,7 @@ internal sealed class D365BillingTransaction : IBillingTransaction
 
         var row = matches.Entities[0];
         var dueAt = row.GetAttributeValue<DateTime?>("new_dueon");
-        var savedContact = row.GetAttributeValue<EntityReference>("new_billingcontactid");
+        var savedContact = row.GetAttributeValue<EntityReference>("new_contactid");
         if (row is not { LogicalName: D365BillingAuthority.TimelineJobEntity, Id: var jobId } || jobId != intent.Id ||
             row.GetAttributeValue<string>("new_name") != "GS2BillingJob:" + intent.Id.ToString("N") ||
             row.GetAttributeValue<EntityReference>("new_tenantid") is not
@@ -1407,10 +1408,10 @@ internal sealed class D365BillingTransaction : IBillingTransaction
             row.GetAttributeValue<string>("new_jobkey") != intent.Id.ToString("N") ||
             row.GetAttributeValue<OptionSetValue>("new_stage")?.Value != stage.Value ||
             dueAt is null || D365BillingAuthority.ToUtc(dueAt.Value) != intent.DueAtUtc ||
-            row.GetAttributeValue<OptionSetValue>("new_jobstatus")?.Value != 100000000 ||
-            row.GetAttributeValue<int?>("new_attemptcount") != 0 ||
+            row.GetAttributeValue<OptionSetValue>("new_status")?.Value != 100000000 ||
+            row.GetAttributeValue<int?>("new_retrycount") != 0 ||
             (intent.BillingContactId is { } contactId
-                ? savedContact is not { LogicalName: "new_billingcontact", Id: var savedContactId } || savedContactId != contactId
+                ? savedContact is not { LogicalName: "contact", Id: var savedContactId } || savedContactId != contactId
                 : savedContact is not null))
             throw new BillingPersistenceContractException("The durable billing job readback did not match its original intent.");
     }
@@ -1439,8 +1440,8 @@ internal sealed class D365BillingTransaction : IBillingTransaction
 
         var query = new QueryExpression(D365BillingAuthority.TimelineJobEntity)
         {
-            ColumnSet = new ColumnSet("new_name", "new_tenantid", "new_billingperiodid", "new_billingcontactid",
-                "new_jobkey", "new_stage", "new_dueon", "new_jobstatus", "new_attemptcount"),
+            ColumnSet = new ColumnSet("new_name", "new_tenantid", "new_billingperiodid", "new_contactid",
+                "new_jobkey", "new_stage", "new_dueon", "new_status", "new_retrycount"),
             TopCount = 8
         };
         query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, scope.TenantId);
@@ -1473,11 +1474,11 @@ internal sealed class D365BillingTransaction : IBillingTransaction
                 4 => BillingTimelineStage.Day12,
                 _ => throw ContractGap()
             };
-            var contact = row.GetAttributeValue<EntityReference>("new_billingcontactid");
+            var contact = row.GetAttributeValue<EntityReference>("new_contactid");
             Guid? contactId = null;
             if (stage == BillingTimelineStage.Day1)
             {
-                if (contact is not { LogicalName: "new_billingcontact", Id: var id } || id == Guid.Empty)
+                if (contact is not { LogicalName: "contact", Id: var id } || id == Guid.Empty)
                     throw ContractGap();
                 contactId = id;
             }
@@ -1498,9 +1499,9 @@ internal sealed class D365BillingTransaction : IBillingTransaction
                     { LogicalName: "new_billingperiod", Id: var cycleId } || cycleId != cycle.Id ||
                 dueAt is null || D365BillingAuthority.ToUtc(dueAt.Value) !=
                     D365BillingAuthority.ToUtc(D365BillingAuthority.BillingTimelineDueAt(cycle, stage)) ||
-                row.GetAttributeValue<OptionSetValue>("new_jobstatus")?.Value is not
+                row.GetAttributeValue<OptionSetValue>("new_status")?.Value is not
                     (100000000 or 100000001 or 100000002 or 100000003) ||
-                row.GetAttributeValue<int?>("new_attemptcount") is not >= 0)
+                row.GetAttributeValue<int?>("new_retrycount") is not >= 0)
                 throw ContractGap();
 
             stageCounts[stageIndex]++;

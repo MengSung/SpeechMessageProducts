@@ -180,7 +180,7 @@ public sealed class D365BillingAuthorityTests
                 WhoAmIRequest => Identity(),
                 RetrieveEntityRequest metadata when metadata.LogicalName == "account" => TenantMetadata(),
                 RetrieveEntityRequest metadata when metadata.LogicalName == "new_billingperiod" => BillingCycleMetadataForTransaction(),
-                RetrieveEntityRequest metadata when metadata.LogicalName == "new_billingjob" => new RetrieveEntityResponse(),
+                RetrieveEntityRequest metadata when metadata.LogicalName == "new_gs2billingjob" => new RetrieveEntityResponse(),
                 _ => throw new InvalidOperationException("Unexpected SDK request.")
             });
         sdk.Setup(service => service.Retrieve("account", Church, It.IsAny<ColumnSet>())).Returns(TestAccount());
@@ -240,7 +240,7 @@ public sealed class D365BillingAuthorityTests
             .Returns<OrganizationRequest>(request => request switch
             {
                 RetrieveEntityRequest metadata when metadata.LogicalName == "new_billingperiod" => BillingCycleMetadataForTransaction(),
-                RetrieveEntityRequest metadata when metadata.LogicalName == "new_billingjob" => BillingJobMetadata(),
+                RetrieveEntityRequest metadata when metadata.LogicalName == "new_gs2billingjob" => BillingJobMetadata(),
                 ExecuteTransactionRequest transaction => CommitTimeline(transaction),
                 _ => throw new InvalidOperationException("Unexpected SDK request.")
             });
@@ -252,7 +252,7 @@ public sealed class D365BillingAuthorityTests
                 var query = Assert.IsType<QueryExpression>(queryBase);
                 if (query.EntityName == "new_billingperiod")
                     return new EntityCollection(persisted is null ? [] : [persisted]);
-                Assert.Equal("new_billingjob", query.EntityName);
+                Assert.Equal("new_gs2billingjob", query.EntityName);
                 var jobKeyCondition = query.Criteria.Conditions.SingleOrDefault(condition =>
                     condition.AttributeName == "new_jobkey");
                 if (jobKeyCondition is null)
@@ -274,7 +274,7 @@ public sealed class D365BillingAuthorityTests
         Assert.Equal("new_billingperiod", billingPeriod.LogicalName);
         Assert.True(billingPeriod.GetAttributeValue<bool>("new_timelineopened"));
         var savedJobs = submitted.Requests.Skip(1).Select(request => Assert.IsType<CreateRequest>(request).Target).ToArray();
-        Assert.All(savedJobs, job => Assert.Equal("new_billingjob", job.LogicalName));
+        Assert.All(savedJobs, job => Assert.Equal("new_gs2billingjob", job.LogicalName));
         Assert.Equal(intents.Select(intent => intent.Id.ToString("N")).Order(),
             savedJobs.Select(job => job.GetAttributeValue<string>("new_jobkey")).Order());
         Assert.All(savedJobs, job => Assert.Equal(cycle.Id,
@@ -334,7 +334,7 @@ public sealed class D365BillingAuthorityTests
             .Returns<OrganizationRequest>(request => request switch
             {
                 RetrieveEntityRequest metadata when metadata.LogicalName == "new_billingperiod" => BillingCycleMetadataForTransaction(),
-                RetrieveEntityRequest metadata when metadata.LogicalName == "new_billingjob" => BillingJobMetadata(),
+                RetrieveEntityRequest metadata when metadata.LogicalName == "new_gs2billingjob" => BillingJobMetadata(),
                 ExecuteTransactionRequest transaction => CommitTimeline(transaction),
                 _ => throw new InvalidOperationException("Unexpected SDK request.")
             });
@@ -346,7 +346,7 @@ public sealed class D365BillingAuthorityTests
                 var query = Assert.IsType<QueryExpression>(queryBase);
                 if (query.EntityName == "new_billingperiod")
                     return new EntityCollection([persisted]);
-                Assert.Equal("new_billingjob", query.EntityName);
+                Assert.Equal("new_gs2billingjob", query.EntityName);
                 string key = Assert.Single(query.Criteria.Conditions,
                     condition => condition.AttributeName == "new_jobkey").Values.Single().ToString()!;
                 return new EntityCollection(persistedJobs.Where(job =>
@@ -1277,22 +1277,23 @@ public sealed class D365BillingAuthorityTests
     /// <summary>建立 F4 耐久工作暫定 Published metadata，精確限制教會、帳期、階段及原鍵的持久形狀。</summary>
     private static RetrieveEntityResponse BillingJobMetadata()
     {
-        var metadata = BillingEntityMetadata("new_billingjob", "new_billingjobid", "new_name",
-            OwnershipTypes.UserOwned, audit: true, concurrency: true);
+        var metadata = BillingEntityMetadata("new_gs2billingjob", "new_gs2billingjobid", "new_name",
+            OwnershipTypes.OrganizationOwned, audit: true, concurrency: true);
         SetMetadata(metadata, nameof(EntityMetadata.Attributes), new AttributeMetadata[]
         {
             RequiredStringField("new_name", 100), RequiredLookupField("new_tenantid", "account"),
             RequiredLookupField("new_billingperiodid", "new_billingperiod"),
-            LookupField("new_billingcontactid", "new_billingcontact"), RequiredStringField("new_jobkey", 32),
+            LookupField("new_contactid", "contact"), RequiredStringField("new_jobkey", 128),
+            LookupField("new_channelid", "new_linechannel"), StringField("new_bindingversion", 64),
             RequiredChoiceField("new_stage", 100000000, 100000001, 100000002, 100000003, 100000004),
             RequiredUserLocalDateField("new_dueon"),
-            RequiredChoiceField("new_jobstatus", 100000000, 100000001, 100000002, 100000003, 100000004),
-            RequiredIntegerField("new_attemptcount"), StringField("new_leaseowner", 36), UserLocalDateField("new_leaseuntil"),
-            StringField("new_errorcode", 64)
+            RequiredChoiceField("new_status", 100000000, 100000001, 100000002, 100000003),
+            RequiredIntegerField("new_retrycount"), StringField("new_claimoperationid", 36), UserLocalDateField("new_leaseexpireson"),
+            StringField("new_failurecode", 64)
         });
         SetMetadata(metadata, nameof(EntityMetadata.Keys), new[]
         {
-            ActiveKey("new_ak_billingjob_period_jobkey", "new_billingperiodid", "new_jobkey")
+            ActiveKey("new_ak_gs2billingjob_jobkey", "new_jobkey")
         });
         return MetadataResponse(metadata);
     }

@@ -245,3 +245,16 @@ Release：Web.Tests 2,684／2,684；Core BillingTimelineTests net10.0／net48 �
 新增的異常收據候選依 deterministic `BillingIncident.Id` 寫唯一 EventId，先驗 Published metadata／Active key，Create 後按原鍵讀回；重播要求全部欄位一致，避免相同鍵覆蓋或合併不同診斷。新增合成 SDK 案例驗一次 Create、重播零重複列、內容衝突 fail closed 與 lease Dispose。G4-1 F4 consumer／job 欄鍵及 incident 欄鍵仍和 CR-A-014 主單有差異，已分別通知線 C，Published readback 前不啟用。
 
 Release：帳務 authority／composition 與 F4 store／scope 115／115；完整 Web.Tests 2,685／2,685；文件說明 3,326 檔零失敗；`git diff --check` 通過。未連 D365、銀行、LINE 或執行 LiveGS2。外部雙模型審查因供應商額度不足未完成，未呼叫外部模型，未標記為通過。
+
+## 2026-12-11 00:06 CR-A-014 F4 schema alignment review
+
+Updated the G4-1 adapter and synthetic metadata to match the existing CR-A-014 job entity, organization ownership, Contact target, 128-character JobKey, four existing status values, claim operation, lease expiry, retry count, and single-field active JobKey key. Retry exhaustion reuses Failed and adds a proposed failure code instead of inventing a fifth status. D1 Channel and BindingVersion remain proposed fields, and dispatch stays unavailable without their published readback and F3 authority.
+
+The aligned F4/accounting composition targeted Release set passed 115/115, full Web.Tests passed 2,685/2,685, Core BillingTimelineTests passed 16/16 on net10.0 and net48, documentation check passed for 3,326 files, and `git diff --check` passed. No D365, bank, LINE, or LiveGS2 call occurred. CR-A-014 Published readback remains missing. External dual-model review remains incomplete due to provider quota limits.
+
+
+## 2026-12-11 00:06 CR-A-014 F4 schema alignment review
+
+Updated the G4-1 adapter and synthetic metadata to match the existing CR-A-014 job entity, organization ownership, Contact target, 128-character JobKey, four existing status values, claim operation, lease expiry, retry count, and single-field active JobKey key. Retry exhaustion reuses Failed and adds a proposed failure code instead of inventing a fifth status. D1 Channel and BindingVersion remain proposed fields, and dispatch stays unavailable without their published readback and F3 authority.
+
+The aligned F4/accounting composition targeted Release set passed 115/115, full Web.Tests passed 2,685/2,685, Core BillingTimelineTests passed 16/16 on net10.0 and net48, documentation check passed for 3,326 files, and `git diff --check` passed. No D365, bank, LINE, or LiveGS2 call occurred. CR-A-014 Published readback remains missing. External dual-model review remains incomplete due to provider quota limits.

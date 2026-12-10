@@ -4,7 +4,7 @@
  * 目的與定位：保護 G4-1 D365 durable F4 job adapter 的 Published gate、有限領取與 RowVersion lease CAS。
  * 主要流程：嚴格 SDK fake 提供固定 goodshepherd20 身分、合成帳期／工作列及當次 Published metadata，
  * 驗證到期 Pending 工作只在單一 ExecuteTransactionRequest 轉成 Processing、寫入隨機 owner／期限並遞增 claim 次數，
- * 逾期 Processing 可由新 owner 接手，且第八次失敗前的最後 claim 耗盡時會轉待人工核對，再按原 GUID 讀回純值。
+ * 逾期 Processing 可由新 owner 接手，且第八次 claim 耗盡時沿 CR-A-014 既有 Failed 四態保存 retry-limit，沒有擴增 Choice。
  * 非 D12 工作不能借用欠費／暫停租戶例外；ack 會重新比對持久原工作與 claim scope，阻擋跨教會偽造。
  * 租約 owner 是短命執行 fence，不是使用者／租戶授權。
  * 使用邊界與維護：測試不讀 User Secrets、不連 D365／SQL／F4、不建立付款或訊息；每案持有自己的 service、manager 與 lease。
@@ -68,9 +68,9 @@ public sealed class D365BillingTimelineJobStoreTests
         Assert.Equal("row-1", update.Target.RowVersion);
         Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, update.Parameters["ConcurrencyBehavior"]);
         Assert.Equal(D365BillingAuthority.TimelineJobProcessing,
-            update.Target.GetAttributeValue<OptionSetValue>("new_jobstatus")?.Value);
-        Assert.Equal(claim.LeaseOwner.ToString("D"), update.Target.GetAttributeValue<string>("new_leaseowner"));
-        Assert.Equal(1, update.Target.GetAttributeValue<int>("new_attemptcount"));
+            update.Target.GetAttributeValue<OptionSetValue>("new_status")?.Value);
+        Assert.Equal(claim.LeaseOwner.ToString("D"), update.Target.GetAttributeValue<string>("new_claimoperationid"));
+        Assert.Equal(1, update.Target.GetAttributeValue<int>("new_retrycount"));
         Assert.Equal(2, fixture.JobQueries.Count);
         Assert.Equal(2, fixture.PeriodQueries.Count);
         Assert.Single(fixture.Leases);
@@ -108,8 +108,8 @@ public sealed class D365BillingTimelineJobStoreTests
         var now = due.AddMinutes(1);
         var priorOwner = Guid.NewGuid();
         var job = Job(cycle, stage, due, attempts: 2, status: D365BillingAuthority.TimelineJobProcessing);
-        job["new_leaseowner"] = priorOwner.ToString("D");
-        job["new_leaseuntil"] = now.AddSeconds(-1).UtcDateTime;
+        job["new_claimoperationid"] = priorOwner.ToString("D");
+        job["new_leaseexpireson"] = now.AddSeconds(-1).UtcDateTime;
         var fixture = new Fixture(cycle, job);
 
         var claim = Assert.Single(await fixture.Authority.ClaimDueAsync(
@@ -119,7 +119,7 @@ public sealed class D365BillingTimelineJobStoreTests
         Assert.NotEqual(priorOwner, claim.LeaseOwner);
         Assert.Equal(3, claim.AttemptCount);
         Assert.Equal("row-1", Assert.Single(fixture.Transactions).Requests.OfType<UpdateRequest>().Single().Target.RowVersion);
-        Assert.Equal(claim.LeaseOwner.ToString("D"), job.GetAttributeValue<string>("new_leaseowner"));
+        Assert.Equal(claim.LeaseOwner.ToString("D"), job.GetAttributeValue<string>("new_claimoperationid"));
         Assert.Equal(0, fixture.ActiveLeases);
     }
 
@@ -139,11 +139,11 @@ public sealed class D365BillingTimelineJobStoreTests
 
         Assert.Empty(claims);
         Assert.Equal(D365BillingAuthority.TimelineJobRequiresReview,
-            job.GetAttributeValue<OptionSetValue>("new_jobstatus")?.Value);
-        Assert.Equal("retry-limit", job.GetAttributeValue<string>("new_errorcode"));
-        Assert.Null(job.GetAttributeValue<string>("new_leaseowner"));
-        Assert.Null(job.GetAttributeValue<DateTime?>("new_leaseuntil"));
-        Assert.Equal(8, job.GetAttributeValue<int>("new_attemptcount"));
+            job.GetAttributeValue<OptionSetValue>("new_status")?.Value);
+        Assert.Equal("retry-limit", job.GetAttributeValue<string>("new_failurecode"));
+        Assert.Null(job.GetAttributeValue<string>("new_claimoperationid"));
+        Assert.Null(job.GetAttributeValue<DateTime?>("new_leaseexpireson"));
+        Assert.Equal(8, job.GetAttributeValue<int>("new_retrycount"));
         var update = Assert.IsType<UpdateRequest>(Assert.Single(fixture.Transactions).Requests.Single());
         Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, update.Parameters["ConcurrencyBehavior"]);
         Assert.Equal(0, fixture.ActiveLeases);
@@ -176,8 +176,8 @@ public sealed class D365BillingTimelineJobStoreTests
         var now = due.AddMinutes(1);
         var owner = Guid.NewGuid();
         var job = Job(cycle, stage, due, attempts: 1, status: D365BillingAuthority.TimelineJobProcessing);
-        job["new_leaseowner"] = owner.ToString("D");
-        job["new_leaseuntil"] = now.AddMinutes(10).UtcDateTime;
+        job["new_claimoperationid"] = owner.ToString("D");
+        job["new_leaseexpireson"] = now.AddMinutes(10).UtcDateTime;
         var fixture = new Fixture(cycle, job);
         var forgedScope = new BillingTenantScope(Guid.NewGuid(), "Sinopac", "JesusTest");
         var forged = new BillingTimelineJobClaim(
@@ -189,7 +189,7 @@ public sealed class D365BillingTimelineJobStoreTests
         Assert.False(completed);
         Assert.Empty(fixture.Transactions);
         Assert.Equal(D365BillingAuthority.TimelineJobProcessing,
-            job.GetAttributeValue<OptionSetValue>("new_jobstatus")?.Value);
+            job.GetAttributeValue<OptionSetValue>("new_status")?.Value);
         Assert.Equal(0, fixture.ActiveLeases);
     }
 
@@ -232,7 +232,7 @@ public sealed class D365BillingTimelineJobStoreTests
         Guid id = DeterministicGuid.Create("goodshepherd.billing.job", Church, CycleId, (int)stage, Guid.Empty);
         if (stage == BillingTimelineStage.Day5)
             Assert.Equal(JobId, id);
-        return new Entity("new_billingjob", id)
+        return new Entity("new_gs2billingjob", id)
         {
             RowVersion = "row-1",
             ["new_name"] = "GS2BillingJob:" + id.ToString("N"),
@@ -241,8 +241,8 @@ public sealed class D365BillingTimelineJobStoreTests
             ["new_jobkey"] = id.ToString("N"),
             ["new_stage"] = new OptionSetValue(Stage(stage)),
             ["new_dueon"] = due.UtcDateTime,
-            ["new_jobstatus"] = new OptionSetValue(status),
-            ["new_attemptcount"] = attempts
+            ["new_status"] = new OptionSetValue(status),
+            ["new_retrycount"] = attempts
         };
     }
 
@@ -278,7 +278,7 @@ public sealed class D365BillingTimelineJobStoreTests
             {
                 WhoAmIRequest => Identity(),
                 RetrieveEntityRequest metadata when metadata.LogicalName == "account" => AccountMetadata(),
-                RetrieveEntityRequest metadata when metadata.LogicalName == "new_billingjob" => JobMetadata(omitLeaseUntil),
+                RetrieveEntityRequest metadata when metadata.LogicalName == "new_gs2billingjob" => JobMetadata(omitLeaseUntil),
                 RetrieveEntityRequest metadata when metadata.LogicalName == "new_billingperiod" => CycleMetadata(),
                 ExecuteTransactionRequest transaction => Commit(transaction),
                 _ => throw new InvalidOperationException("Unexpected synthetic SDK request.")
@@ -287,7 +287,7 @@ public sealed class D365BillingTimelineJobStoreTests
             sdk.Setup(value => value.RetrieveMultiple(It.IsAny<QueryBase>())).Returns((QueryBase queryBase) =>
             {
                 var query = Assert.IsType<QueryExpression>(queryBase);
-                if (query.EntityName == "new_billingjob")
+                if (query.EntityName == "new_gs2billingjob")
                 {
                     JobQueries.Add(query);
                     return new EntityCollection([job]);
@@ -332,20 +332,20 @@ public sealed class D365BillingTimelineJobStoreTests
         /// <summary>建立含完整必填欄鍵與租約欄的 F4 metadata，可故意省略單一欄位。</summary>
         private static RetrieveEntityResponse JobMetadata(bool omitLeaseUntil)
         {
-            var metadata = CreateEntityMetadata("new_billingjob", "new_billingjobid", "new_name", OwnershipTypes.UserOwned);
+            var metadata = CreateEntityMetadata("new_gs2billingjob", "new_gs2billingjobid", "new_name", OwnershipTypes.OrganizationOwned);
             var fields = new List<AttributeMetadata>
             {
                 RequiredString("new_name", 100), RequiredLookup("new_tenantid", "account"),
-                RequiredLookup("new_billingperiodid", "new_billingperiod"), Lookup("new_billingcontactid", "new_billingcontact"),
-                RequiredString("new_jobkey", 32), RequiredChoice("new_stage", 100000000, 100000001, 100000002, 100000003, 100000004),
-                RequiredDate("new_dueon"), RequiredChoice("new_jobstatus", 100000000, 100000001, 100000002, 100000003, 100000004),
-                RequiredInteger("new_attemptcount"), String("new_leaseowner", 36), String("new_errorcode", 64)
+                RequiredLookup("new_billingperiodid", "new_billingperiod"), Lookup("new_contactid", "contact"),
+                RequiredString("new_jobkey", 128), RequiredChoice("new_stage", 100000000, 100000001, 100000002, 100000003, 100000004),
+                RequiredDate("new_dueon"), RequiredChoice("new_status", 100000000, 100000001, 100000002, 100000003),
+                RequiredInteger("new_retrycount"), String("new_claimoperationid", 36), String("new_failurecode", 64),
+                Lookup("new_channelid", "new_linechannel"), String("new_bindingversion", 64)
             };
             if (!omitLeaseUntil)
-                fields.Add(UserLocalDate("new_leaseuntil"));
+                fields.Add(UserLocalDate("new_leaseexpireson"));
             Set(metadata, nameof(EntityMetadata.Attributes), fields.ToArray());
-            Set(metadata, nameof(EntityMetadata.Keys), new[] { ActiveKey("new_ak_billingjob_period_jobkey",
-                "new_billingperiodid", "new_jobkey") });
+            Set(metadata, nameof(EntityMetadata.Keys), new[] { ActiveKey("new_ak_gs2billingjob_jobkey", "new_jobkey") });
             return Response(metadata);
         }
 
