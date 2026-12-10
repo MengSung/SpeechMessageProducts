@@ -252,3 +252,11 @@ G1-5 生產 adapter 在固定 goodshepherd20 組合下可解析；完整 Host �
 重基至整合基底 `3b84e7bdf` 後，`D365AdminBindingStoreTests`、`AdminBindingReadbackTests` 與 `CompositionTests` 的 Release 定向測試合計 77／77 通過，零失敗、零略過。覆蓋合成 SDK 的 F3 account 同值 RowVersion CAS、Contact／原邀請／admin assignment／audit 原子交易路徑、回覆遺失原 OperationId 讀回，以及 Host 服務解析與匿名拒絕。這不是 D365 跨程序 CAS 或 LiveGS2 實機證據。
 
 F12 父 Action V2、核定測試教會、正式原事件與權限讀回及精確清理仍未交付，故未執行 `AdminBinding_D365Readback`，未取得 D365 lease，未呼叫 LINE 或寫入 D365。外部雙模型審查仍未完成。
+
+## 2026-12-10 14:42 Asia/Taipei (UTC+08:00) 發布結構與唯讀角色複核
+
+依線 C goodshepherd20 metadata-only 匯出重新核對 G1-5 資料端所需結構。625 個實體快照 SHA-256 `A5474AA08C53B30DF95AB4756D40491F81345C74C51D0F311F0CF5746DC2B568` 顯示 `contact.new_gs2linebindingkey` Active 唯一鍵、`new_memberinvite`、`new_role`、`new_roleassignment`、`new_auditentry`、`account` 與 `new_channelslot` 均存在，相關邀請、角色指派、稽核及帳戶／Channel Active keys 可讀回。這證明發布 metadata 形狀，不證明本輪邀請兌換已執行。
+
+線 C 2026-12-10 14:26 Asia/Taipei (UTC+08:00) goodshepherd20 唯讀回執 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/c047-role-readback-20261210/cx008-scope.json` SHA-256 `C82B4CF5BBF4AAB6F52C96DAAD92E3006E6C7E9B7FA19716CD04C2932E760BFB` 顯示一個符合清冊的有效 admin role、同教會有效管理員指派為 0、matching／active permission 各 1；本輪沒有建立綁定或調整權限。這是唯讀權限現況，不是邀請兌換的 LiveGS2 結果。
+
+線 A 重新執行 `D365AdminBindingStoreTests`、`D365AdminInviteConsumptionTests`、`InviteRedeemTextHandlerTests` 與完整 `CompositionTests` 的 Release 定向組合，121／121 通過，零失敗、零略過。覆蓋原事件／OperationId 原子兌換、F3 RowVersion 衝突整筆回滾、回覆遺失原鍵讀回、Host DI 與匿名端點拒絕。測試使用合成 SDK；沒有連 D365 或 LINE。F12 父 Action V2、核定 F12 測試邀請與精確清理仍未交付，未執行 LiveGS2，G1-5 未完成實機結案。外部雙模型審查因供應商額度不足未完成。
