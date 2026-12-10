@@ -22,8 +22,8 @@ HTML 不保存憑證或個資。控制器在離頁或完成時清除輸入，離
     <main class="shell">
         <h1>會友註冊</h1>
         <form id="register-form" method="post" hidden>
-            <p>請填寫教會提供的代碼。送出後由教會審核。</p>
-            <label class="field" for="register-code">教會代碼
+            <p>請填寫教會提供的代碼，或從邀請連結開啟。送出後由教會審核。</p>
+            <label id="register-code-field" class="field" for="register-code">教會代碼
                 <input id="register-code" type="text" required maxlength="20" autocomplete="off"
                     autocapitalize="none" spellcheck="false">
             </label>

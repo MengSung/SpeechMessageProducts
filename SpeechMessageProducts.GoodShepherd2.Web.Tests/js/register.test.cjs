@@ -1,7 +1,7 @@
 /*
 檔案整體說明
-目的與定位：用合成 DOM、LIFF 及回應測試會友註冊頁的 C-048 送件契約。
-主要功能與流程：模擬草稿回應遺失、教會代碼拒絕、頁面關閉。檢查只用一次票證、同意圖重送、
+目的與定位：用合成 DOM、LIFF 及回應測試會友註冊頁的 C-048 送件契約與短效 ProxyRegistration 邀請導引。
+主要功能與流程：模擬草稿回應遺失、教會代碼拒絕、預先核發的原邀請票證與頁面關閉。檢查只用一次票證、同意圖重送、
 不跨教會傳個資、不回顯錯誤，及頁面關閉確定清除輸入、監聽和計時器。
 使用邊界與維護：所有請求由測試擁有的替身回答，沒有連外或真實個資。每案在結束時觸發
 pagehide，離線結果不代表實機身分驗證或送審。
@@ -12,11 +12,12 @@ const test = require('node:test');
 const router = require('../../SpeechMessageProducts.GoodShepherd2.Web/wwwroot/liff/liff-router.js');
 const { startRegisterPage } = require('../../SpeechMessageProducts.GoodShepherd2.Web/wwwroot/liff/register/register.js');
 
-function createPage(t, draftReplies, ticketStatus = 200) {
+function createPage(t, draftReplies, ticketStatus = 200, locationHash = '') {
     const listeners = new Map();
     const timers = new Set();
     const controls = Object.fromEntries(['register-form', 'register-status', 'register-login',
-        'register-code', 'register-name', 'register-phone', 'register-submit'].map(id => [id, { value: '' }]));
+        'register-code', 'register-code-field', 'register-name', 'register-phone', 'register-submit']
+        .map(id => [id, { value: '', hidden: false, required: true }]));
     function bind(target) {
         return Object.assign(target, {
             addEventListener(_name, callback) { listeners.set(target, callback); },
@@ -25,16 +26,22 @@ function createPage(t, draftReplies, ticketStatus = 200) {
     }
     for (const node of Object.values(controls)) bind(node);
     const requests = [];
+    const location = { hash: locationHash, pathname: '/liff/register', search: '' };
+    const historyCalls = [];
+    const history = { replaceState(_state, _title, url) { historyCalls.push(url); location.hash = ''; } };
     const win = bind({
         AbortController,
         setTimeout(fn, ms) { const id = setTimeout(fn, ms); timers.add(id); return id; },
         clearTimeout(id) { clearTimeout(id); timers.delete(id); },
         document: { getElementById: id => controls[id] },
+        location,
+        history,
         liff: { async init() {}, getIDToken: () => 'synthetic-identity' },
         async fetch(path, init) {
             if (path === '/api/liff/config')
                 return new Response(JSON.stringify({ liffId: 'offline' }));
-            requests.push({ path, init, data: JSON.parse(init.body) });
+            requests.push({ path, init, data: JSON.parse(init.body),
+                codeHidden: controls['register-code-field'].hidden, codeRequired: controls['register-code'].required });
             if (path.endsWith('/ticket'))
                 return new Response(JSON.stringify({ ticket: 'synthetic-ticket' }), { status: ticketStatus });
             const status = draftReplies.shift();
@@ -49,9 +56,26 @@ function createPage(t, draftReplies, ticketStatus = 200) {
         assert.equal(timers.size, 0);
         for (const id of ['register-code', 'register-name', 'register-phone']) assert.equal(controls[id].value, '');
     });
-    return { controls, requests, win,
+    return { controls, requests, historyCalls, win,
         submit: () => listeners.get(controls['register-form'])({ preventDefault() {} }) };
 }
+
+test('由原 ProxyRegistration 邀請連結開啟時只提交密文票證且立即清除 URL fragment', async t => {
+    const page = createPage(t, [202], 200, '#invite=synthetic-invite-ticket');
+    await startRegisterPage(page.win, router);
+    page.controls['register-name'].value = '合成姓名';
+    page.controls['register-phone'].value = '0912345678';
+
+    await page.submit();
+
+    assert.deepEqual(page.historyCalls, ['/liff/register']);
+    assert.deepEqual(page.requests.map(item => item.path), ['/api/gs2/register/draft']);
+    assert.deepEqual(page.requests[0].data, { name: '合成姓名', phone: '0912345678' });
+    assert.equal(page.requests[0].init.headers['X-Registration-Ticket'], 'synthetic-invite-ticket');
+    assert.equal(page.requests[0].codeHidden, true);
+    assert.equal(page.requests[0].codeRequired, false);
+    assert.match(page.controls['register-status'].textContent, /已送出/);
+});
 
 test('回覆遺失只以原票證及原表單重試，成功後清除資料', async t => {
     const page = createPage(t, [new Error('合成連線中斷'), 202]);

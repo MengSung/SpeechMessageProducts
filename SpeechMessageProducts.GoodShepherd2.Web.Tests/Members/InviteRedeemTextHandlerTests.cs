@@ -1,16 +1,19 @@
 /*
 檔案整體說明
 目的與定位：驗證 G1-7 的邀請 Host 組合與唯一邀請文字入口在既有 ChurchMessageDispatcher 中的分派契約。
-主要功能與流程：交付合成的已驗事件、權威範圍及兌換回執，核對原 Webhook 事件與穩定作業 ID 只交線 A 的管理員用途處理器；用途處理失敗後重送原事件時，驗證分派端沿原 OperationId 續辦。另確認固定測試組織可解析 D365 邀請碼資料端與 Channel scope resolver。
+主要功能與流程：交付合成的已驗事件、權威範圍及兌換回執，核對三種用途的原 Webhook 事件與穩定作業 ID 只交唯一用途 owner；ProxyRegistration 沿原 ReplyToken 送出短效 LIFF 導引，Reply 遺失時重送原事件會再核發相同用途的同鍵密文。另確認固定測試組織可解析 D365 邀請碼資料端、Channel scope resolver 與隔離 Reply 傳輸。
 注入跨教會回執、異主體、重複欄位與用途組合缺漏，驗證不派送或不耗用邀請。
 使用邊界與維護：測試使用獨立的合成依賴及事件文件。文件由各案例處置，等待分派返回才完成；
 用途失敗後的重送只證明呼叫端攜帶相同原事件與作業鍵，D365 store 的交易去重另由其合成 SDK 測試負責；本測試不宣稱併入邀請耗用與用途副作用的單一交易。測試不連 LINE、D365 或平台 SQL。故障案例涵蓋異教會、異 Channel、異主體、空回執及事件識別漂移；實際持久兌換與資源讀回須另行驗收。
 */
 using System.Text.Json;
 using LineMessagingProcessor.AspNetCore.Webhooks;
+using LineMessagingProcessor.Core;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using LineMessagingProcessor.Core.ChannelPool;
 using Moq;
 using SpeechMessage.Access;
 using SpeechMessage.Liff.AspNetCore;
@@ -32,6 +35,44 @@ public sealed class InviteRedeemTextHandlerTests
     private const string Subject = "U0123456789abcdef0123456789abcdef";
     private const string Channel = "1234567890";
     private const string Code = "BCDE2345";
+
+    /// <summary>用途 owner 完成原邀請事件並沿原 ReplyToken 發送短效密文導引，不經 Push。</summary>
+    [Fact]
+    public async Task InviteRedeem_ProxyRegistrationRepliesContinuationUsingOriginalEventToken()
+    {
+        var scope = new InviteScope(Guid.NewGuid(), Guid.NewGuid());
+        var redemption = new InviteRedemption(Guid.NewGuid(), scope, InvitePurpose.ProxyRegistration, Subject, null);
+        var codes = new InviteMessageRedemptionFake
+        {
+            Redeem = (request, _) => Task.FromResult<InviteRedemption?>(redemption with
+            {
+                OperationId = request.OperationId,
+                SourceWebhookEventId = request.SourceWebhookEventId
+            })
+        };
+        var purpose = new ProxyRegistrationPurposeHandler(
+            new RegistrationSubmissionTickets(new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider(),
+                VerseSeedImporter.TestOrganizationId, new LiffOptions("123", Channel, "123-456"), TimeProvider.System),
+            new LiffOptions("123", Channel, "123-456"));
+        var replies = new InviteReplySender();
+        var handlers = new IInvitePurposeHandler[]
+        {
+            Handler(InvitePurpose.Administrator).Object,
+            Handler(InvitePurpose.MemberBinding).Object,
+            purpose
+        };
+        var handler = new InviteRedeemTextHandler(new ScopeResolver(scope), codes, handlers, replies);
+
+        await handler.HandleAsync(Envelope(includeReplyToken: true), default);
+
+        Assert.Equal(1, replies.Calls);
+        Assert.Equal(Channel, replies.Channel);
+        Assert.Equal("synthetic-reply-token", replies.ReplyToken);
+        Assert.Contains("https://liff.line.me/123-456/register#invite=", replies.Message!.Text,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain(Code, replies.Message.Text, StringComparison.Ordinal);
+        Assert.Single(codes.Calls);
+    }
 
     /// <summary>同一原事件經 dispatcher 帶入已驗事件 ID 及相同衍生作業，只交給管理員用途處理器並完整等待。</summary>
     [Fact]
@@ -357,6 +398,8 @@ public sealed class InviteRedeemTextHandlerTests
         var descriptors = builder.Services.Where(descriptor =>
             descriptor.ServiceType == typeof(IInviteWebhookScopeResolver)).ToArray();
         Assert.Equal(expected ? 1 : 0, descriptors.Length);
+        Assert.Equal(expected ? 1 : 0, builder.Services.Count(descriptor =>
+            descriptor.ServiceType == typeof(IProxyRegistrationDraftStore)));
         if (!expected)
             return;
         Assert.Equal(ServiceLifetime.Scoped, Assert.Single(descriptors).Lifetime);
@@ -370,7 +413,63 @@ public sealed class InviteRedeemTextHandlerTests
         Assert.IsType<D365InviteCodeService>(inviteCodes);
         Assert.Same(services.GetRequiredService<D365InviteCodeService>(), inviteCodes);
         Assert.Same(services.GetRequiredService<D365InviteCodeService>(), messageRedemptions);
+        Assert.Same(services.GetRequiredService<D365InviteCodeService>(),
+            services.GetRequiredService<IProxyRegistrationDraftStore>());
         Assert.Same(services.GetRequiredService<D365InviteWebhookScopeResolver>(), resolver);
+    }
+
+    /// <summary>只有固定 goodshepherd20 與有效 LINE credential source 才註冊代註冊用途及原事件 Reply 傳輸。</summary>
+    [Theory]
+    [InlineData("ec4d281b-bbe7-f111-8cce-00155d007916", true, true, true)]
+    [InlineData("00000000-0000-0000-0000-000000000001", true, true, false)]
+    [InlineData("ec4d281b-bbe7-f111-8cce-00155d007916", false, true, false)]
+    [InlineData("ec4d281b-bbe7-f111-8cce-00155d007916", true, false, false)]
+    public void LaneBComposition_RegistersProxyContinuationOnlyForTestOrganizationAndCredentialSource(
+        string organization, bool hasCredentialSource, bool hasReviewOwner, bool expected)
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Channels:OrganizationId"] = organization
+        });
+        if (Guid.TryParseExact(organization, "D", out var organizationId))
+            builder.Services.AddSingleton(new SchedulingOptions("GoodShepherd2", organizationId,
+                "Server=synthetic.invalid;Database=GoodShepherd2Platform;Integrated Security=true;Encrypt=true"));
+        builder.Services.AddSingleton(new LiffOptions("5678", Channel, "1234-abcd"));
+        builder.Services.AddSingleton<global::ToolUtilityNameSpace.Dataverse.IDataverseConnectionManager>(
+            new Mock<global::ToolUtilityNameSpace.Dataverse.IDataverseConnectionManager>(MockBehavior.Strict).Object);
+        builder.Services.AddSingleton<IAccessPolicy>(Mock.Of<IAccessPolicy>());
+        if (hasReviewOwner)
+        {
+            builder.Services.AddSingleton<SpeechMessage.Approvals.IApprovalService>(
+                Mock.Of<SpeechMessage.Approvals.IApprovalService>());
+            builder.Services.AddSingleton<SpeechMessage.Approvals.IApprovalActorResolver>(
+                Mock.Of<SpeechMessage.Approvals.IApprovalActorResolver>());
+            builder.Services.AddSingleton<global::LineMessagingProcessor.Core.Gateway.ILinePushGateway>(
+                Mock.Of<global::LineMessagingProcessor.Core.Gateway.ILinePushGateway>());
+        }
+        if (hasCredentialSource)
+            builder.Services.AddSingleton<IChannelCredentialSource>(new BulletinCredentialSource());
+        builder.Services.AddSingleton<IHostApplicationLifetime>(Mock.Of<IHostApplicationLifetime>());
+
+        LaneBComposition.AddLaneB(builder);
+
+        var purposeDescriptors = builder.Services.Where(descriptor => descriptor.ServiceType == typeof(IInvitePurposeHandler) &&
+            descriptor.ImplementationType == typeof(ProxyRegistrationPurposeHandler)).ToArray();
+        var transportDescriptors = builder.Services.Where(descriptor => descriptor.IsKeyedService &&
+            Equals(descriptor.ServiceKey, InviteRedeemLineReplySender.TransportKey)).ToArray();
+        Assert.Equal(expected ? 1 : 0, purposeDescriptors.Length);
+        Assert.Equal(expected ? 1 : 0, transportDescriptors.Length);
+        if (!expected)
+            return;
+
+        using var provider = builder.Services.BuildServiceProvider(validateScopes: true);
+        using var scope = provider.CreateScope();
+        Assert.IsType<ProxyRegistrationPurposeHandler>(scope.ServiceProvider.GetServices<IInvitePurposeHandler>()
+            .Single(handler => handler.Purpose == InvitePurpose.ProxyRegistration));
+        Assert.IsType<InviteRedeemLineReplySender>(scope.ServiceProvider.GetRequiredService<IInviteRedeemReplySender>());
+        Assert.IsType<SocketsHttpHandler>(scope.ServiceProvider.GetRequiredKeyedService<SocketsHttpHandler>(
+            InviteRedeemLineReplySender.TransportKey));
     }
 
     /// <summary>即使舊 F4 候選描述子在先，最終服務仍是未設定替身時也不得啟用 MemberBinding owner。</summary>
@@ -493,11 +592,13 @@ public sealed class InviteRedeemTextHandlerTests
     }
 
     /// <summary>建立已由測試邊界確認的合成事件。Envelope 自行複製 JSON，來源文件當場歸還。</summary>
-    private static WebhookEnvelope Envelope(bool hasDuplicateText = false, string sourceType = "user")
+    private static WebhookEnvelope Envelope(bool hasDuplicateText = false, string sourceType = "user",
+        bool includeReplyToken = false)
     {
         var duplicate = hasDuplicateText ? ",\"text\":\"ABCDEFGH\"" : "";
+        var replyToken = includeReplyToken ? ",\"replyToken\":\"synthetic-reply-token\"" : string.Empty;
         using var document = JsonDocument.Parse(
-            $$$"""{"webhookEventId":"original-event","type":"message","message":{"type":"text","text":"{{{Code}}}"{{{duplicate}}}},"source":{"type":"{{{sourceType}}}","userId":"{{{Subject}}}"}}""");
+            $$$"""{"webhookEventId":"original-event"{{{replyToken}}},"type":"message","message":{"type":"text","text":"{{{Code}}}"{{{duplicate}}}},"source":{"type":"{{{sourceType}}}","userId":"{{{Subject}}}"}}""");
         return new WebhookEnvelope(Channel, document.RootElement);
     }
 
@@ -507,6 +608,42 @@ public sealed class InviteRedeemTextHandlerTests
         var result = new Mock<IInvitePurposeHandler>(MockBehavior.Strict);
         result.SetupGet(x => x.Purpose).Returns(purpose);
         return result;
+    }
+
+    /// <summary>只捕捉本測試事件的同步 Reply 值，不建立 LINE client 或保留跨測試狀態。</summary>
+    private sealed class InviteReplySender : IInviteRedeemReplySender
+    {
+        /// <summary>傳送呼叫數。</summary>
+        internal int Calls { get; private set; }
+        /// <summary>使用的原 Channel。</summary>
+        internal string? Channel { get; private set; }
+        /// <summary>使用的原事件 token。</summary>
+        internal string? ReplyToken { get; private set; }
+        /// <summary>回覆內容。</summary>
+        internal Line.Messaging.TextMessage? Message { get; private set; }
+
+        /// <summary>完整觀察 Reply 參數後立即返回。</summary>
+        public ValueTask ReplyAsync(string channelKey, string replyToken, Line.Messaging.TextMessage message,
+            CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Calls++;
+            Channel = channelKey;
+            ReplyToken = replyToken;
+            Message = message;
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    /// <summary>組合測試用憑證來源只供 DI 解析，測試不呼叫也不產生外部憑證。</summary>
+    private sealed class BulletinCredentialSource : IChannelCredentialSource
+    {
+        /// <summary>不提供任何真實或合成 Token，讓此型別僅作服務可解析的依賴標記。</summary>
+        public bool TryGetCredential(string channelKey, out LineChannelCredential? credential)
+        {
+            credential = null;
+            return false;
+        }
     }
 
     /// <summary>測試專用可觀察邀請交接替身，保留輸入命令並由個案指定驗證結果，不模擬資料庫提交。</summary>

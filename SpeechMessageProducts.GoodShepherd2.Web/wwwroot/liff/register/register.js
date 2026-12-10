@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：好牧人 2.0 LIFF 會友註冊的 C-048 控制器。只向固定同源端點提交當次已登入者的資料。
-主要功能與流程：先用教會代碼換取短效票證，再以同一票證送姓名及電話。送件回覆遺失時，
+主要功能與流程：一般註冊先用教會代碼換取短效票證；ProxyRegistration 從原 LINE Webhook Reply 接收同一原邀請的短效密文票證，再以票證送姓名及電話。送件回覆遺失時，
 同頁只能以相同票證及表單續查，確定欄位有誤時才能修正。只有 202 顯示已送出待審。
 使用邊界與維護：瀏覽器的教會代碼只用於查找，配發與主體由伺服器重驗。沒有 storage、
 跨頁快取或背景重送。任一時間只允許一次操作，請求最多十秒，結束時清除計時器和取消登錄。
@@ -23,14 +23,22 @@
         const element = id => win.document.getElementById('register-' + id);
         const form = element('form');
         const code = element('code');
+        const codeField = element('code-field');
         const name = element('name');
         const phone = element('phone');
         const button = element('submit');
         const login = element('login');
         const status = element('status');
         let busy = false;
-        let ticket = '';
+        let ticket = ReadInviteFragment(win);
+        let inviteContinuation = ticket.length > 0;
         let submitted = null;
+
+        if (inviteContinuation) {
+            codeField.hidden = true;
+            code.required = false;
+            code.readOnly = true;
+        }
 
         function clearForm() {
             ticket = '';
@@ -38,6 +46,8 @@
             code.value = '';
             name.value = '';
             phone.value = '';
+            codeField.hidden = false;
+            code.required = true;
             code.readOnly = false;
             name.readOnly = false;
             phone.readOnly = false;
@@ -83,8 +93,8 @@
             if (busy || scope.closed || form.hidden) return;
             const draft = submitted ?? { name: name.value.trim(), phone: phone.value.trim() };
             const churchCode = code.value.trim();
-            if (!churchCode || !draft.name || !draft.phone) {
-                status.textContent = '請填寫教會代碼、姓名及聯絡電話。';
+            if ((!ticket && !churchCode) || !draft.name || !draft.phone) {
+                status.textContent = ticket ? '請填寫姓名及聯絡電話。' : '請填寫教會代碼、姓名及聯絡電話。';
                 return;
             }
 
@@ -159,12 +169,28 @@
                 status.textContent = '請先登入 LINE。';
             } else {
                 form.hidden = false;
-                status.textContent = '';
+                status.textContent = inviteContinuation ? '邀請已驗證，請填寫姓名及聯絡電話。' : '';
             }
         } catch (_error) {
             if (!scope.closed) status.textContent = '無法開啟會友註冊，請稍後再試。';
         }
         return scope;
+    }
+
+    /** 讀取一次性 fragment 票證後立刻清除位址列，避免其進入 HTTP 請求、Referer 或後續瀏覽歷史。 */
+    function ReadInviteFragment(win) {
+        const hash = win.location?.hash;
+        if (typeof hash !== 'string' || hash.length === 0) return '';
+        let ticket = '';
+        try {
+            const values = new URLSearchParams(hash.slice(1)).getAll('invite');
+            if (values.length === 1 && /^[A-Za-z0-9_-]{1,2048}$/.test(values[0])) ticket = values[0];
+        } catch (_error) {
+            ticket = '';
+        }
+        if (typeof win.history?.replaceState === 'function')
+            win.history.replaceState(null, '', win.location.pathname + win.location.search);
+        return ticket;
     }
 
     return { startRegisterPage };

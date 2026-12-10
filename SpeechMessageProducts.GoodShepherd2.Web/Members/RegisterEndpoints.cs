@@ -234,7 +234,9 @@ internal static class RegisterEndpoints
         var ct = context.RequestAborted;
 
         var ticket = context.Request.Headers["X-Registration-Ticket"];
-        if (ticket.Count != 1 || tickets!.Read(identity!, ticket[0]) is not { } operation)
+        var registrationOperation = ticket.Count == 1 ? tickets!.Read(identity!, ticket[0]) : null;
+        var inviteRedemption = ticket.Count == 1 ? tickets!.ReadInvite(identity!, ticket[0]) : null;
+        if (registrationOperation is null && inviteRedemption is null)
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         if (!context.Request.HasJsonContentType())
             return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
@@ -246,8 +248,18 @@ internal static class RegisterEndpoints
             return Results.BadRequest();
         try
         {
-            var command = new RegistrationRequest(operation.Scope, identity!.UserId, operation.OperationId, form.Name, form.Phone);
-            _ = await submission!.SubmitAsync(operation.Scope, identity, command, ct).ConfigureAwait(false);
+            if (inviteRedemption is not null)
+            {
+                await submission!.SubmitProxyAsync(inviteRedemption, identity!, form.Name, form.Phone, ct)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                var operation = registrationOperation!;
+                var command = new RegistrationRequest(operation.Scope, identity!.UserId, operation.OperationId,
+                    form.Name, form.Phone);
+                _ = await submission!.SubmitAsync(operation.Scope, identity, command, ct).ConfigureAwait(false);
+            }
             return Results.StatusCode(StatusCodes.Status202Accepted);
         }
         catch (RegistrationScopeDeniedException)

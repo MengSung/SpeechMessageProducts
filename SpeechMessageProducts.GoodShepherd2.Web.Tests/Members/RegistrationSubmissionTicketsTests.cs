@@ -65,6 +65,32 @@ public sealed class RegistrationSubmissionTicketsTests
             Assert.Null(recovered);
     }
 
+    /// <summary>代註冊兌換回執只可由原 LINE 主體取得短期續作票證，並完整保留原邀請與 Webhook 作業鍵。</summary>
+    [Fact]
+    public void InviteTicket_RoundTripsOriginalProxyRedemptionAndRejectsDifferentSubject()
+    {
+        var clock = new TestClock();
+        var provider = new EphemeralDataProtectionProvider();
+        var organization = Guid.NewGuid();
+        var scope = new InviteScope(Guid.NewGuid(), Guid.NewGuid());
+        var redemption = new InviteRedemption(Guid.NewGuid(), scope, InvitePurpose.ProxyRegistration, UserId, null)
+        {
+            OperationId = Guid.NewGuid(),
+            SourceWebhookEventId = "01JGS2ProxyRedemption"
+        };
+        var identity = new LiffIdentity(UserId, null, clock.GetUtcNow().AddMinutes(20));
+        var issuer = new RegistrationSubmissionTickets(provider, organization,
+            new LiffOptions("123", "456", "123-456"), clock);
+        var ticket = issuer.IssueInvite(redemption);
+        var consumer = new RegistrationSubmissionTickets(provider, organization,
+            new LiffOptions("123", "456", "123-456"), clock);
+
+        Assert.Equal(redemption, consumer.ReadInvite(identity, ticket));
+        Assert.Null(consumer.ReadInvite(identity with { UserId = OtherId }, ticket));
+        clock.UtcNow = clock.UtcNow.AddMinutes(15);
+        Assert.Null(consumer.ReadInvite(identity, ticket));
+    }
+
     /// <summary>個案控制的 UTC 時鐘，沒有真實等待、計時器或取消登錄。</summary>
     private sealed class TestClock : TimeProvider
     {

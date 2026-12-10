@@ -1,9 +1,9 @@
 /*
 檔案整體說明
-目的與定位：G1-7 固定測試組織的 D365 邀請碼持久服務，實作 Core 的發碼、單次兌換及撤銷契約。
+目的與定位：G1-7 固定測試組織的 D365 邀請碼持久服務，實作 Core 的發碼、單次兌換、撤銷及代理註冊待審同交易契約。
 主要功能與流程：以 new_memberinviteid 保存原伺服器 OperationId，以 new_codehash Active 鍵查碼，期限與用途
 由服務端設定。明碼只在單次呼叫短暫存在，落盤前使用以組織及 OperationId 分區的 ASP.NET Data Protection
-保護；原作業續辦只讀回原列並解封原碼，不能重發或延長期限。一般用途兌換保存原 webhook OperationId 與 LINE 主體摘要並同交易清除失敗窗口。訊息入口的管理員用途僅驗證候選，邀請消耗及同 Channel／主體失敗窗口重設交由綁定交易 owner 與 Contact、角色及 audit 同交易提交。
+保護；原作業續辦只讀回原列並解封原碼，不能重發或延長期限。一般用途兌換保存原 webhook OperationId 與 LINE 主體摘要並同交易清除失敗窗口。管理員用途邀請消耗、Contact 綁定、有效角色與 audit 同一交易；ProxyRegistration 用途則將邀請 RowVersion CAS、待審草稿 Create、原 webhook audit 與同 Channel／主體失敗窗口重設一起提交，結果未知只讀回原邀請與草稿鍵。
 信任與生命週期：服務僅接受核定 goodshepherd20 的 SchedulingOptions，所有 SDK 都由共用固定組織租約短期借用，
 WhoAmI 不符會拒絕且淘汰租約。Data Protection key ring 由 Host 管理且須跨部署穩定保存；服務不自建、複製或輸出金鑰。
 每個請求的 SDK、邀請碼及 LINE 主體只存活於本次呼叫，無快取或背景任務。未知寫入沿原作業主鍵讀回，不盲目重送。
@@ -24,9 +24,11 @@ using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.Invites;
+using SpeechMessageProducts.GoodShepherd.Core.Registration;
 using SpeechMessageProducts.GoodShepherd.Core.Rules;
 using SpeechMessageProducts.GoodShepherd2.Web.Daily.Seed;
 using SpeechMessageProducts.GoodShepherd2.Web.Scheduling;
+using SpeechMessageProducts.GoodShepherd2.Web.Settings;
 using ToolUtilityNameSpace.Dataverse;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Members;
@@ -44,7 +46,7 @@ internal sealed class D365InviteCodeService(
     SchedulingOptions deployment,
     IInviteScopeVerifier scopeVerifier,
     IDataProtectionProvider protection,
-    TimeProvider clock) : IInviteCodeService, IInviteMessageRedemptionService
+    TimeProvider clock) : IInviteCodeService, IInviteMessageRedemptionService, IProxyRegistrationDraftStore
 {
     private const string Table = "new_memberinvite";
     private const string FailureTable = "new_inviteredeemfailure";
@@ -66,6 +68,224 @@ internal sealed class D365InviteCodeService(
         "new_lastattempton"
     ];
     private static readonly JsonSerializerOptions FailureReadOptions = new() { AllowDuplicateProperties = false };
+
+    /// <summary>
+    /// 將已驗 ProxyRegistration 邀請耗用、待審草稿及原事件稽核合併到一筆 Dataverse 交易。
+    /// 缺 Published 欄鍵、現行 Channel、有效原邀請或一致的原作業時，在任何列寫入前拒絕。
+    /// 交易結果未知只讀回相同邀請與草稿業務鍵，不更換 OperationId 或盲目重送。
+    /// </summary>
+    /// <param name="redemption">由同一固定邀請 service 驗證並帶有原 Webhook 事件鍵的回執。</param>
+    /// <param name="request">Core 產生的原邀請穩定待審命令，僅保存姓名電話及同教會候選 ID。</param>
+    /// <param name="now">呼叫端已驗身分時刻，用於草稿到期及邀請期限比較。</param>
+    /// <param name="cancellationToken">當次呼叫取消訊號；同步 SDK 返回後重新檢查。</param>
+    /// <returns>已確認或以同案讀回復原的正式草稿 ID；拒絕時為 null。</returns>
+    public Guid? SavePending(InviteRedemption redemption, PendingRegistration request, DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        VerifyDeployment();
+        if (redemption is null || request is null || redemption.Purpose != InvitePurpose.ProxyRegistration ||
+            redemption.InviteId == Guid.Empty || redemption.OperationId == Guid.Empty ||
+            redemption.TargetContactId.HasValue || redemption.Scope != request.Scope ||
+            redemption.Scope.ChurchId == Guid.Empty || redemption.Scope.ChannelId == Guid.Empty ||
+            redemption.LineUserId != request.LineUserId || redemption.SourceWebhookEventId is not { Length: >= 1 and <= 128 } eventId ||
+            eventId.Any(character => char.IsControl(character) || char.IsWhiteSpace(character)) || request.OperationId == Guid.Empty ||
+            !D365InviteCodeHash.IsLineUser(redemption.LineUserId))
+            return null;
+
+        var utcNow = now.ToUniversalTime();
+        var transactionStarted = false;
+        try
+        {
+            return GoodShepherd2SchedulingCrmLease.Execute(manager, deployment.OrganizationId,
+                service => SavePendingProxyWithinLease(service, redemption, request, utcNow,
+                    () => transactionStarted = true, cancellationToken),
+                cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception) when (!transactionStarted)
+        {
+            throw;
+        }
+        catch (Exception writeFailure)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var recovered = GoodShepherd2SchedulingCrmLease.Execute(manager, deployment.OrganizationId,
+                service => ReadCompletedProxyRegistration(service, redemption, request, clock.GetUtcNow(), cancellationToken),
+                cancellationToken);
+            if (recovered.HasValue)
+                return recovered;
+            ExceptionDispatchInfo.Capture(writeFailure).Throw();
+            throw;
+        }
+    }
+
+    /// <summary>在單一 lease 核對原事件、草稿與稽核，再以邀請 CAS 及兩筆 Create 原子提交。</summary>
+    private Guid? SavePendingProxyWithinLease(IOrganizationService service, InviteRedemption redemption,
+        PendingRegistration request, DateTimeOffset now, Action markTransactionStarted,
+        CancellationToken cancellationToken)
+    {
+        VerifyInviteSchema(service);
+        VerifyFailureSchema(service);
+        D365TenantSettingsStore.VerifyPublishedKey(service, "new_memberdraft", "new_ak_memberdraft",
+            "new_lineuserid", requireConcurrency: false, scopeField: "new_tenantid");
+        D365TenantSettingsStore.VerifyPublishedKey(service, "new_auditentry", "new_ak_auditevent",
+            "new_eventid", requireConcurrency: false, scopeField: "new_tenantid");
+        if (!scopeVerifier.IsCurrentScope(service, redemption.Scope, cancellationToken))
+            return null;
+
+        var invite = service.Retrieve(Table, redemption.InviteId, InviteColumns());
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!MatchesProxyInvite(invite, redemption, now))
+            return null;
+
+        if (HasAnyRedemptionFields(invite!))
+            return ReadCompletedProxyRegistration(service, redemption, request, now, cancellationToken);
+        if (invite.GetAttributeValue<DateTime?>("new_expireson") is not { Kind: DateTimeKind.Utc } eligibleExpiry ||
+            eligibleExpiry <= now.UtcDateTime)
+            return null;
+
+        var existingDraft = D365RegistrationDraftStore.ReadExisting(service, request, now.UtcDateTime, cancellationToken);
+        if (existingDraft.HasValue)
+            return null;
+
+        var failure = ReadFailure(service, redemption.Scope.ChannelId, D365InviteCodeHash.HashSubject(redemption.LineUserId),
+            now, cancellationToken);
+        if (failure.IsLocked(now) || failure.Contains(redemption.OperationId))
+            return null;
+
+        var audit = ReadProxyRegistrationAudit(service, redemption, cancellationToken);
+        if (audit is not null)
+            return null;
+
+        var failureReset = PrepareFailureReset(service, redemption.Scope.ChannelId, redemption.LineUserId,
+            now, cancellationToken);
+        var draft = D365RegistrationDraftStore.CreatePendingCandidate(request, now);
+        var requests = new OrganizationRequestCollection
+        {
+            new UpdateRequest
+            {
+                Target = new Entity(Table, redemption.InviteId)
+                {
+                    RowVersion = ReadInviteRowVersion(invite!),
+                    ["new_usedon"] = now.UtcDateTime,
+                    ["new_redeemoperationid"] = redemption.OperationId.ToString("D"),
+                    ["new_redeemersubjectdigest"] = D365InviteCodeHash.HashSubject(redemption.LineUserId)
+                },
+                ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
+            },
+            new CreateRequest { Target = draft },
+            new CreateRequest { Target = CreateProxyRegistrationAudit(redemption, now) }
+        };
+        if (failureReset is not null)
+            requests.Add(failureReset);
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!scopeVerifier.IsCurrentScope(service, redemption.Scope, cancellationToken))
+            return null;
+        markTransactionStarted();
+        if (service.Execute(new ExecuteTransactionRequest { Requests = requests, ReturnResponses = false }) is not
+            ExecuteTransactionResponse)
+            throw new InvalidOperationException("ProxyRegistration 邀請與草稿沒有同筆交易確認。");
+
+        var saved = ReadCompletedProxyRegistration(service, redemption, request, now, cancellationToken);
+        return saved == draft.Id ? saved : null;
+    }
+
+    /// <summary>只沿原 InviteId、Webhook OperationId 及穩定草稿業務鍵確認先前已提交的同一交易。</summary>
+    private Guid? ReadCompletedProxyRegistration(IOrganizationService service, InviteRedemption redemption,
+        PendingRegistration request, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        VerifyInviteSchema(service);
+        if (!scopeVerifier.IsCurrentScope(service, redemption.Scope, cancellationToken))
+            return null;
+        var invite = service.Retrieve(Table, redemption.InviteId, InviteColumns());
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!MatchesProxyInvite(invite, redemption, now) ||
+            invite!.GetAttributeValue<DateTime?>("new_usedon") is not { Kind: DateTimeKind.Utc } usedOn ||
+            usedOn > now.UtcDateTime ||
+            invite.GetAttributeValue<string>("new_redeemoperationid") != redemption.OperationId.ToString("D") ||
+            invite.GetAttributeValue<string>("new_redeemersubjectdigest") is not { Length: 64 } digest ||
+            !FixedDigestEquals(digest, D365InviteCodeHash.HashSubject(redemption.LineUserId)) ||
+            IsSet(invite, "new_usedbycontactid"))
+            return null;
+
+        var draftId = D365RegistrationDraftStore.ReadExisting(service, request, now.UtcDateTime, cancellationToken);
+        var audit = ReadProxyRegistrationAudit(service, redemption, cancellationToken);
+        if (draftId is not Guid id || id == Guid.Empty || audit is null || !MatchesProxyRegistrationAudit(audit, redemption))
+            return null;
+        VerifyFailureReset(service, redemption.Scope.ChannelId, redemption.LineUserId, now, cancellationToken);
+        return id;
+    }
+
+    /// <summary>邀請必須為原教會、原 Channel、ProxyRegistration 且尚未撤銷或過期。</summary>
+    private static bool MatchesProxyInvite(Entity? invite, InviteRedemption redemption, DateTimeOffset now) =>
+        invite is { LogicalName: Table } && invite.Id == redemption.InviteId &&
+        invite.GetAttributeValue<OptionSetValue>("statecode") is { Value: 0 } &&
+        ReadInviteScope(invite) == redemption.Scope &&
+        invite.GetAttributeValue<OptionSetValue>("new_purpose") is { Value: 100000002 } &&
+        !IsSet(invite, "new_revokedon") &&
+        invite.GetAttributeValue<DateTime?>("new_expireson") is { Kind: DateTimeKind.Utc } expires &&
+        (!IsSet(invite, "new_usedon") ||
+            invite.GetAttributeValue<DateTime?>("new_usedon") is { Kind: DateTimeKind.Utc } usedOn && usedOn <= expires) &&
+        ValidRowVersion(invite.RowVersion);
+
+    /// <summary>邀請列更新必須使用 SDK 正式 RowVersion，缺值或非正整數即拒絕。</summary>
+    private static string ReadInviteRowVersion(Entity invite)
+    {
+        var version = invite.RowVersion;
+        if (version is null && invite.Attributes.TryGetValue("versionnumber", out var value) && value is long number)
+            version = number.ToString(CultureInfo.InvariantCulture);
+        return ValidRowVersion(version) ? version! : throw new InvalidOperationException("原邀請缺少有效 RowVersion。");
+    }
+
+    /// <summary>讀取原 EventId 與教會下至多一筆唯一 audit；重複或異範圍 audit 停止續作。</summary>
+    private static Entity? ReadProxyRegistrationAudit(IOrganizationService service, InviteRedemption redemption,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var query = new QueryExpression("new_auditentry")
+        {
+            TopCount = 2,
+            ColumnSet = new ColumnSet("new_tenantid", "new_eventid", "new_entity", "new_recordid", "new_field",
+                "new_correlationid")
+        };
+        query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, redemption.Scope.ChurchId);
+        query.Criteria.AddCondition("new_eventid", ConditionOperator.Equal, redemption.OperationId.ToString("D"));
+        var rows = service.RetrieveMultiple(query);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (rows is not { MoreRecords: false } || rows.Entities.Count > 1)
+            throw new InvalidOperationException("ProxyRegistration 原事件稽核讀回不唯一。");
+        return rows.Entities.Count == 0 ? null : rows.Entities[0];
+    }
+
+    /// <summary>成功讀回的 audit 雙向指向原教會、邀請資料列與相同 Webhook OperationId。</summary>
+    private static bool MatchesProxyRegistrationAudit(Entity audit, InviteRedemption redemption) =>
+        audit is { LogicalName: "new_auditentry" } && audit.Id != Guid.Empty &&
+        audit.GetAttributeValue<EntityReference>("new_tenantid") is { LogicalName: "account", Id: var tenant } &&
+        tenant == redemption.Scope.ChurchId &&
+        audit.GetAttributeValue<string>("new_eventid") == redemption.OperationId.ToString("D") &&
+        audit.GetAttributeValue<string>("new_entity") == Table &&
+        audit.GetAttributeValue<string>("new_recordid") == redemption.InviteId.ToString("D") &&
+        audit.GetAttributeValue<string>("new_field") == "proxyregistration" &&
+        audit.GetAttributeValue<string>("new_correlationid") == redemption.OperationId.ToString("D");
+
+    /// <summary>不將尚未建立的 Contact 誤記成 actor，稽核固定記錄原邀請與原事件。</summary>
+    private static Entity CreateProxyRegistrationAudit(InviteRedemption redemption, DateTimeOffset now) =>
+        new("new_auditentry")
+        {
+            ["new_name"] = "G1-7 代註冊邀請續作",
+            ["new_tenantid"] = new EntityReference("account", redemption.Scope.ChurchId),
+            ["new_at"] = now.UtcDateTime,
+            ["new_entity"] = Table,
+            ["new_recordid"] = redemption.InviteId.ToString("D"),
+            ["new_field"] = "proxyregistration",
+            ["new_eventid"] = redemption.OperationId.ToString("D"),
+            ["new_correlationid"] = redemption.OperationId.ToString("D")
+        };
 
     /// <summary>建立或續用同一原作業邀請。僅在原列不存在時產生新候選，唯一鍵拒絕後不更換原 OperationId。</summary>
     public Task<IssuedInvite> IssueAsync(InviteIssueRequest request, CancellationToken cancellationToken)

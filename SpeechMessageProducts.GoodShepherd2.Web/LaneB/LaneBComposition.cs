@@ -175,6 +175,8 @@ internal static class LaneBComposition
                 provider.GetRequiredService<D365InviteCodeService>());
             builder.Services.TryAddScoped<IInviteMessageRedemptionService>(provider =>
                 provider.GetRequiredService<D365InviteCodeService>());
+            builder.Services.TryAddScoped<IProxyRegistrationDraftStore>(provider =>
+                provider.GetRequiredService<D365InviteCodeService>());
         }
         if (builder.Services.Any(item => item.ServiceType == typeof(SchedulingOptions)) &&
             builder.Services.Any(item => item.ServiceType == typeof(LiffOptions)) &&
@@ -332,6 +334,7 @@ internal static class LaneBComposition
                 provider.GetRequiredService<IDataProtectionProvider>(), provider.GetRequiredService<SchedulingOptions>().OrganizationId,
                 provider.GetRequiredService<LiffOptions>(), provider.GetRequiredService<TimeProvider>()));
         }
+        AddProxyRegistrationPurposeHandler(builder, settingsOrganization);
         if (builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IInviteWebhookScopeResolver)) &&
             builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IInviteCodeService)) &&
             builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IInviteMessageRedemptionService)) &&
@@ -404,6 +407,15 @@ internal static class LaneBComposition
             });
             builder.Services.TryAddScoped<IBulletinReplySender, BulletinLineReplySender>();
             builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<IChurchMessageHandler, BulletinReplyHandler>());
+            builder.Services.TryAddKeyedSingleton(InviteRedeemLineReplySender.TransportKey, (_, _) => new SocketsHttpHandler
+            {
+                UseCookies = false,
+                AllowAutoRedirect = false,
+                ConnectTimeout = TimeSpan.FromSeconds(5),
+                PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+                MaxConnectionsPerServer = 16
+            });
+            builder.Services.TryAddScoped<IInviteRedeemReplySender, InviteRedeemLineReplySender>();
         }
     }
 
@@ -434,6 +446,33 @@ internal static class LaneBComposition
         services.TryAddScoped<IMemberInviteBindingStore>(provider =>
             provider.GetRequiredService<D365MemberInviteBindingStore>());
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IInvitePurposeHandler, MemberInvitePurposeHandler>());
+    }
+
+    /// <summary>只在固定 goodshepherd20 且原事件 Reply 傳輸可用時註冊代註冊續作導引。</summary>
+    private static void AddProxyRegistrationPurposeHandler(WebApplicationBuilder builder, Guid settingsOrganization)
+    {
+        var services = builder.Services;
+        if (settingsOrganization != VerseSeedImporter.TestOrganizationId ||
+            !services.Any(descriptor => descriptor.ServiceType == typeof(SchedulingOptions)) ||
+            !services.Any(descriptor => descriptor.ServiceType == typeof(LiffOptions)) ||
+            !services.Any(descriptor => descriptor.ServiceType == typeof(IDataProtectionProvider)) ||
+            !services.Any(descriptor => descriptor.ServiceType == typeof(IProxyRegistrationDraftStore)) ||
+            !services.Any(descriptor => descriptor.ServiceType == typeof(RegistrationReviewHandler)) ||
+            !services.Any(descriptor => descriptor.ServiceType == typeof(IChannelCredentialSource)) ||
+            !Guid.TryParseExact(builder.Configuration["Channels:OrganizationId"], "D", out var organizationId) ||
+            organizationId != VerseSeedImporter.TestOrganizationId)
+            return;
+
+        services.TryAddKeyedSingleton(InviteRedeemLineReplySender.TransportKey, (_, _) => new SocketsHttpHandler
+        {
+            UseCookies = false,
+            AllowAutoRedirect = false,
+            ConnectTimeout = TimeSpan.FromSeconds(5),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+            MaxConnectionsPerServer = 16
+        });
+        services.TryAddScoped<IInviteRedeemReplySender, InviteRedeemLineReplySender>();
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<IInvitePurposeHandler, ProxyRegistrationPurposeHandler>());
     }
 
     /// <summary>只有部署組態明確指向 goodshepherd20 時才註冊 G1-6 完整樹讀取器。</summary>

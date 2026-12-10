@@ -10,6 +10,7 @@ F9 建案前以草稿列版本保留唯一一次建立資格，建案後再以�
 原單明確核准而草稿仍為審核中時，保留該筆供對帳。無原單或原單超過受理期限也保留待對帳。
 換綁提醒只以原草稿持久保存的唯一候選定位原 Contact。明選頁以原 F9、原草稿及正式候選讀回，回應只交所需的人名、電話末碼及列版本。
 明選的交易候選保存所選會友或明示新建、審核人與前置草稿版次，保留原作業與 Channel。
+待審列候選 builder 只組裝離線資料；ProxyRegistration 由 D365InviteCodeService 在同一邀請耗用交易內 Create 草稿，不能將 builder 的候選當成已提交結果。
 同案重送只回原選擇版次。確認決定前重讀所選 Contact 與原案列版本。更新僅能由具即時授權與配發守門的交易擁有者提交。本類不投影卡片憑證。
 使用邊界與維護：呼叫端必須在同一已驗組織的短期租約內重驗教會、Channel 和已核身的
 主體。本類只借用 SDK，呼叫端等候同步操作返回後歸還租約。本類不持有跨請求資料或背景程序。輸入只供
@@ -124,15 +125,7 @@ internal static class D365RegistrationDraftStore
         if (payload.Length > MaximumPayloadLength)
             throw InvalidDraft();
 
-        var row = new Entity(EntityName, Guid.NewGuid())
-        {
-            ["new_name"] = "會友註冊待審草稿",
-            ["new_tenantid"] = new EntityReference("account", request.Scope.ChurchId),
-            ["new_lineuserid"] = request.LineUserId,
-            ["new_payload"] = payload,
-            ["new_draftstatus"] = new OptionSetValue(PendingStatus),
-            ["new_expireson"] = now.AddDays(30).UtcDateTime
-        };
+        var row = CreatePendingCandidate(request, now, payload);
         ct.ThrowIfCancellationRequested();
         try
         {
@@ -675,7 +668,28 @@ internal static class D365RegistrationDraftStore
     }
 
     /// <summary>以同一教會與主體業務鍵取得至多一筆，驗證完成才發布既有正式識別。</summary>
-    private static Guid? ReadExisting(IOrganizationService service, PendingRegistration request, DateTime now, CancellationToken ct)
+    /// <summary>建立尚未寫入的草稿候選，供邀請 owner 與邀請耗用放進同一原子交易。</summary>
+    internal static Entity CreatePendingCandidate(PendingRegistration request, DateTimeOffset now, string? prebuiltPayload = null)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var payload = prebuiltPayload ?? JsonSerializer.Serialize(new DraftPayload(1, request.Scope.ChannelId,
+            request.OperationId, request.Name, request.Phone, request.CandidateContactIds.Order().ToArray()));
+        if (payload.Length > MaximumPayloadLength)
+            throw InvalidDraft();
+        return new Entity(EntityName, Guid.NewGuid())
+        {
+            ["new_name"] = "會友註冊待審草稿",
+            ["new_tenantid"] = new EntityReference("account", request.Scope.ChurchId),
+            ["new_lineuserid"] = request.LineUserId,
+            ["new_payload"] = payload,
+            ["new_draftstatus"] = new OptionSetValue(PendingStatus),
+            ["new_expireson"] = now.AddDays(30).UtcDateTime
+        };
+    }
+
+    /// <summary>依原教會／主體唯一鍵讀回待審草稿並比對原伺服器作業，供同邀請交易恢復使用。</summary>
+    internal static Guid? ReadExisting(IOrganizationService service, PendingRegistration request, DateTime now,
+        CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var query = new QueryExpression(EntityName)

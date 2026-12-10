@@ -6,6 +6,7 @@
 不能只驗 mock 呼叫次數。另確認回傳明碼與儲存值不同，且時間精確依一般邀請的十四天期限計算。
 使用邊界與維護：測試每案建立並釋放唯一合成租約和臨時資料保護 provider，不建立網路連線、不接觸 D365、LINE、
 User Secrets 或部署金鑰。訊息入口在用途 owner 尚未提交時重送原事件，並驗證已完成的 MemberBinding 綁定鍵回執可被原事件讀回；任一用途只要有部分耗用欄位即拒絕且不增加失敗窗口。這些回讀測試不取代用途 owner 的同交易測試。假 SDK 在測試結束後不保留請求，確定性斷言保護建立鍵及敏感資料不以明碼落盤。
+另以可回復的合成 ExecuteTransaction 驗證 ProxyRegistration 的 invite CAS、待審草稿與唯一 audit 同筆提交、原 OperationId 重送不重複 Create，以及 audit 故障使整筆回滾；Published 欄位缺失時零交易。所有合成結果均不代表新鮮 D365 metadata 或 LiveGS2。
 */
 using System.Linq;
 using System.Globalization;
@@ -20,6 +21,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.Invites;
+using SpeechMessageProducts.GoodShepherd.Core.Registration;
 using SpeechMessageProducts.GoodShepherd2.Web.Daily.Seed;
 using SpeechMessageProducts.GoodShepherd2.Web.Members;
 using ToolUtilityNameSpace.Dataverse;
@@ -116,6 +118,109 @@ public sealed class D365InviteCodeServiceTests
         Assert.Equal("dispose", Assert.Single(releases));
         manager.Verify(value => value.Acquire(default), Times.Once);
         sdk.Verify(service => service.Execute(It.IsAny<CreateRequest>()), Times.Once);
+    }
+
+    /// <summary>ProxyRegistration 建立待審草稿、邀請耗用及原事件稽核須出現在同一 ExecuteTransaction。</summary>
+    [Fact]
+    public async Task SavePending_ProxyInviteConsumesInvitationAndCreatesDraftAndAuditAtomically()
+    {
+        var fixture = new InviteServiceFixture(Now);
+        var church = Guid.NewGuid();
+        var channel = Guid.NewGuid();
+        var lineUserId = "U0123456789abcdef0123456789abcdef";
+        var inviteOperation = Guid.NewGuid();
+        var issueRequest = new InviteIssueRequest(new InviteScope(church, channel),
+            InvitePurpose.ProxyRegistration, inviteOperation, Guid.NewGuid(), null);
+        var issue = await fixture.Service.IssueAsync(issueRequest, default);
+        var redemption = new InviteRedemption(issue.InviteId, issueRequest.Scope, InvitePurpose.ProxyRegistration,
+            lineUserId, null)
+        {
+            OperationId = Guid.NewGuid(),
+            SourceWebhookEventId = "01JGS2ProxyAtomicSubmission"
+        };
+        var request = new PendingRegistration(issueRequest.Scope, lineUserId, Guid.NewGuid(), "王小明", "0912345678", []);
+
+        var draftId = fixture.Service.SavePending(redemption, request, Now, default);
+
+        Assert.NotNull(draftId);
+        Assert.Equal(1, fixture.Database.CreateCount("new_memberdraft"));
+        Assert.Equal(1, fixture.Database.CreateCount("new_auditentry"));
+        var savedInvite = Assert.Single(fixture.Database.ReadRows("new_memberinvite"));
+        Assert.Equal(redemption.OperationId.ToString("D"), savedInvite.GetAttributeValue<string>("new_redeemoperationid"));
+        Assert.Equal(Now.UtcDateTime, savedInvite.GetAttributeValue<DateTime>("new_usedon"));
+        Assert.Single(fixture.Database.LastTransactionRequests.OfType<UpdateRequest>());
+        Assert.Equal(2, fixture.Database.LastTransactionRequests.OfType<CreateRequest>().Count());
+        Assert.All(fixture.Database.LastTransactionRequests.OfType<UpdateRequest>(), update =>
+        {
+            Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, update.ConcurrencyBehavior);
+            Assert.Equal("new_memberinvite", update.Target.LogicalName);
+        });
+        var savedDraft = Assert.Single(fixture.Database.ReadRows("new_memberdraft"));
+        using (var payload = System.Text.Json.JsonDocument.Parse(savedDraft.GetAttributeValue<string>("new_payload")!))
+            Assert.Equal(request.OperationId, payload.RootElement.GetProperty("OperationId").GetGuid());
+        Assert.Equal(draftId, fixture.Service.SavePending(redemption, request, Now, default));
+        Assert.Equal(1, fixture.Database.CreateCount("new_memberdraft"));
+        Assert.Equal(1, fixture.Database.CreateCount("new_auditentry"));
+        Assert.Throws<InvalidOperationException>(() => fixture.Service.SavePending(redemption,
+            request with { Name = "其他姓名" }, Now, default));
+        Assert.Equal(1, fixture.Database.CreateCount("new_memberdraft"));
+        Assert.Equal(1, fixture.Database.CreateCount("new_auditentry"));
+        fixture.AssertAllLeasesReleasedWithFaults();
+    }
+
+    /// <summary>稽核 Create 故障時整筆交易回滾，邀請仍可用且不留下無稽核草稿。</summary>
+    [Fact]
+    public async Task SavePending_ProxyInviteAuditCreateFailureRollsBackInvitationAndDraft()
+    {
+        var fixture = new InviteServiceFixture(Now);
+        var scope = new InviteScope(Guid.NewGuid(), Guid.NewGuid());
+        var lineUserId = "U0123456789abcdef0123456789abcdef";
+        var issue = await fixture.Service.IssueAsync(new InviteIssueRequest(scope, InvitePurpose.ProxyRegistration,
+            Guid.NewGuid(), Guid.NewGuid(), null), default);
+        var redemption = new InviteRedemption(issue.InviteId, scope, InvitePurpose.ProxyRegistration, lineUserId, null)
+        {
+            OperationId = Guid.NewGuid(),
+            SourceWebhookEventId = "01JGS2ProxyAtomicRollback"
+        };
+        var request = new PendingRegistration(scope, lineUserId, Guid.NewGuid(), "王小明", "0912345678", []);
+        fixture.Database.FailNextCreateTable = "new_auditentry";
+
+        await Assert.ThrowsAsync<FaultException<OrganizationServiceFault>>(() => Task.Run(() =>
+            fixture.Service.SavePending(redemption, request, Now, default)));
+
+        var invite = Assert.Single(fixture.Database.ReadRows("new_memberinvite"));
+        Assert.Null(invite.GetAttributeValue<DateTime?>("new_usedon"));
+        Assert.Null(invite.GetAttributeValue<string>("new_redeemoperationid"));
+        Assert.Empty(fixture.Database.ReadRows("new_memberdraft"));
+        Assert.Empty(fixture.Database.ReadRows("new_auditentry"));
+        fixture.AssertAllLeasesReleasedWithFaults();
+    }
+
+    /// <summary>缺少新鮮 Published invite 欄位時不得耗用邀請、查寫待審草稿或建立稽核。</summary>
+    [Fact]
+    public async Task SavePending_ProxyInviteMissingPublishedFieldFailsBeforeAnyTransaction()
+    {
+        var fixture = new InviteServiceFixture(Now);
+        var scope = new InviteScope(Guid.NewGuid(), Guid.NewGuid());
+        var lineUserId = "U0123456789abcdef0123456789abcdef";
+        var issueRequest = new InviteIssueRequest(scope, InvitePurpose.ProxyRegistration, Guid.NewGuid(), Guid.NewGuid(), null);
+        var issued = await fixture.Service.IssueAsync(issueRequest, default);
+        fixture.Database.RemoveMetadataField("new_memberinvite", "new_codeprotected");
+        var redemption = new InviteRedemption(issued.InviteId, scope, InvitePurpose.ProxyRegistration, lineUserId, null)
+        {
+            OperationId = Guid.NewGuid(),
+            SourceWebhookEventId = "01JGS2ProxyMissingPublishedField"
+        };
+        var request = new PendingRegistration(scope, lineUserId, Guid.NewGuid(), "王小明", "0912345678", []);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Task.Run(() =>
+            fixture.Service.SavePending(redemption, request, Now, default)));
+
+        var invite = Assert.Single(fixture.Database.ReadRows("new_memberinvite"));
+        Assert.Null(invite.GetAttributeValue<DateTime?>("new_usedon"));
+        Assert.Empty(fixture.Database.ReadRows("new_memberdraft"));
+        Assert.Empty(fixture.Database.ReadRows("new_auditentry"));
+        fixture.AssertAllLeasesReleasedWithFaults();
     }
 
     /// <summary>回覆遺失後沿原主鍵解封同一碼與期限，不得新增第二張邀請或延長有效期。</summary>
@@ -443,6 +548,11 @@ public sealed class D365InviteCodeServiceTests
         internal void AssertAllLeasesReleased() => Assert.All(leaseReleases, release =>
             Assert.Equal("dispose", Assert.Single(release)));
 
+        /// <summary>成功租約正常 Dispose；因 SDK 故障的租約先標 fault 再 Dispose，兩種路徑都必須終結。</summary>
+        internal void AssertAllLeasesReleasedWithFaults() => Assert.All(leaseReleases, release =>
+            Assert.True(release.SequenceEqual(["dispose"]) || release.SequenceEqual(["fault", "dispose"]),
+                "Every invite transaction lease must be disposed, and faulted leases must be evicted first."));
+
         /// <summary>資料層故障必須標記該租約並立即釋放，不得將不可信連線交回池供下一位呼叫重用。</summary>
         internal void AssertSuccessfulAndFaultedLeasesReleased()
         {
@@ -461,7 +571,9 @@ public sealed class D365InviteCodeServiceTests
         private readonly Dictionary<string, Dictionary<Guid, Entity>> rows = new(StringComparer.Ordinal)
         {
             ["new_memberinvite"] = [],
-            ["new_inviteredeemfailure"] = []
+            ["new_inviteredeemfailure"] = [],
+            ["new_memberdraft"] = [],
+            ["new_auditentry"] = []
         };
         private readonly Dictionary<string, EntityMetadata> metadata = new(StringComparer.Ordinal)
         {
@@ -469,10 +581,22 @@ public sealed class D365InviteCodeServiceTests
                 ["new_codehash"], InviteMetadataFields(), ["new_codeprotected"]),
             ["new_inviteredeemfailure"] = Metadata("new_inviteredeemfailure", "new_inviteredeemfailureid",
                 "new_ak_inviteredeemfailure", ["new_channelid", "new_subjectdigest"], FailureMetadataFields(),
-                ["new_recentattempts"])
+                ["new_recentattempts"]),
+            ["new_memberdraft"] = Metadata("new_memberdraft", "new_memberdraftid", "new_ak_memberdraft",
+                ["new_lineuserid", "new_tenantid"],
+                ["new_name", "new_tenantid", "new_lineuserid", "new_payload", "new_draftstatus", "new_expireson", "statecode"],
+                ["new_payload"]),
+            ["new_auditentry"] = Metadata("new_auditentry", "new_auditentryid", "new_ak_auditevent",
+                ["new_eventid", "new_tenantid"],
+                ["new_name", "new_tenantid", "new_at", "new_entity", "new_recordid", "new_field", "new_eventid", "new_correlationid"],
+                [])
         };
         private readonly Dictionary<string, int> creates = new(StringComparer.Ordinal);
         private long version;
+        internal string? FailNextCreateTable { get; set; }
+
+        /// <summary>最近一筆合成 ExecuteTransaction 的脫離請求快照。</summary>
+        internal OrganizationRequestCollection LastTransactionRequests { get; private set; } = [];
 
         /// <summary>以固定欄位 projection 讀取目前合成列的副本，避免測試呼叫端直接改寫資料庫狀態。</summary>
         internal Entity[] ReadRows(string table)
@@ -486,6 +610,17 @@ public sealed class D365InviteCodeServiceTests
         {
             lock (gate)
                 return creates.GetValueOrDefault(table);
+        }
+
+        /// <summary>移除一個 Published 欄位作為 schema gate 故障注入，不改造受測程式的 gate。</summary>
+        internal void RemoveMetadataField(string entity, string field)
+        {
+            lock (gate)
+            {
+                var original = metadata[entity];
+                var attributes = (original.Attributes ?? []).Where(attribute => attribute?.LogicalName != field).ToArray();
+                typeof(EntityMetadata).GetProperty(nameof(EntityMetadata.Attributes))!.SetValue(original, attributes);
+            }
         }
 
         /// <summary>只在合成資料庫中注入單一邀請耗用欄，模擬 owner 交易留下的部分或完成結果。</summary>
@@ -600,6 +735,11 @@ public sealed class D365InviteCodeServiceTests
         private Guid Add(Entity source)
         {
             var entity = Clone(source);
+            if (string.Equals(FailNextCreateTable, entity.LogicalName, StringComparison.Ordinal))
+            {
+                FailNextCreateTable = null;
+                throw Fault(unchecked((int)0x80040216), "synthetic create failure");
+            }
             if (entity.Id == Guid.Empty)
                 entity.Id = Guid.NewGuid();
             if (rows[entity.LogicalName].ContainsKey(entity.Id))
@@ -613,6 +753,16 @@ public sealed class D365InviteCodeServiceTests
                     Equals(row.GetAttributeValue<EntityReference>("new_channelid"), entity.GetAttributeValue<EntityReference>("new_channelid")) &&
                     row.GetAttributeValue<string>("new_subjectdigest") == entity.GetAttributeValue<string>("new_subjectdigest")))
                 throw Fault(DuplicateKey, "duplicate failure scope");
+            if (entity.LogicalName == "new_memberdraft" &&
+                rows[entity.LogicalName].Values.Any(row =>
+                    Equals(row.GetAttributeValue<EntityReference>("new_tenantid"), entity.GetAttributeValue<EntityReference>("new_tenantid")) &&
+                    row.GetAttributeValue<string>("new_lineuserid") == entity.GetAttributeValue<string>("new_lineuserid")))
+                throw Fault(DuplicateKey, "duplicate draft subject");
+            if (entity.LogicalName == "new_auditentry" &&
+                rows[entity.LogicalName].Values.Any(row =>
+                    Equals(row.GetAttributeValue<EntityReference>("new_tenantid"), entity.GetAttributeValue<EntityReference>("new_tenantid")) &&
+                    row.GetAttributeValue<string>("new_eventid") == entity.GetAttributeValue<string>("new_eventid")))
+                throw Fault(DuplicateKey, "duplicate audit event");
 
             entity.RowVersion = Interlocked.Increment(ref version).ToString(CultureInfo.InvariantCulture);
             if (!entity.Attributes.ContainsKey("statecode"))
@@ -643,6 +793,10 @@ public sealed class D365InviteCodeServiceTests
         /// <summary>模擬 Dataverse 的原子 ExecuteTransaction，任何成員失敗都回復整份合成資料快照。</summary>
         private ExecuteTransactionResponse ExecuteTransaction(ExecuteTransactionRequest transaction)
         {
+            var requestCopy = new OrganizationRequestCollection();
+            foreach (var request in transaction.Requests)
+                requestCopy.Add(CloneRequest(request));
+            LastTransactionRequests = requestCopy;
             var snapshot = rows.ToDictionary(table => table.Key,
                 table => table.Value.ToDictionary(item => item.Key, item => Clone(item.Value)), StringComparer.Ordinal);
             try
@@ -667,6 +821,18 @@ public sealed class D365InviteCodeServiceTests
             }
             return new ExecuteTransactionResponse();
         }
+
+        /// <summary>保存可供測試斷言的純 Create／Update 請求副本，不保留 SDK 交易容器。</summary>
+        private static OrganizationRequest CloneRequest(OrganizationRequest request) => request switch
+        {
+            CreateRequest create => new CreateRequest { Target = Clone(create.Target) },
+            UpdateRequest update => new UpdateRequest
+            {
+                Target = Clone(update.Target),
+                ConcurrencyBehavior = update.ConcurrencyBehavior
+            },
+            _ => throw new NotSupportedException("只允許代理邀請交易的合成請求類型。")
+        };
 
         /// <summary>投影查詢欄位，同時複製 RowVersion 與正式主鍵。</summary>
         private static Entity Project(Entity source, ColumnSet columns)

@@ -5,7 +5,7 @@
 要求回執帶有正式教會，並核對 Channel、主體、原作業及原 Webhook 事件；依已保存用途委派給唯一處理器。管理員用途只先驗證，必須由綁定交易 owner 與其他成功寫入一同耗用。拒絕的兌換不回傳邀請資訊。
 使用邊界與維護：本文只提供明碼。空教會的前置 scope 只代表已驗 Channel，不是教會授權；兌換服務必須讀回邀請及目前配發後才能成功。
 兌換及下游均完整等待，取消不遺留子工作。服務與用途處理器由事件 DI scope 擁有，明碼、事件和
-回執與事件識別只在呼叫中使用，無快取、背景程序或額外連線。管理員驗證回執本身不表示邀請已耗用，只有交易 owner 完整讀回後才成功。真正故障交既有 queue 診斷，異常訊息不帶個資或明碼。
+回執與事件識別只在呼叫中使用，無快取或背景程序。ProxyRegistration 續作密文綁定原 LINE 主體並放在 URL fragment，LIFF 讀取後立即清除；連結只經原事件 Reply 傳送。管理員驗證回執本身不表示邀請已耗用，只有交易 owner 完整讀回後才成功。真正故障交既有 queue 診斷，異常訊息不帶個資或明碼。
 */
 using System.Text.Json;
 using LineMessagingProcessor.AspNetCore.Webhooks;
@@ -39,7 +39,8 @@ internal interface IInviteMessageRedemptionService
 internal sealed class InviteRedeemTextHandler(
     IInviteWebhookScopeResolver authority,
     IInviteMessageRedemptionService codes,
-    IEnumerable<IInvitePurposeHandler> handlers) : IChurchMessageHandler
+    IEnumerable<IInvitePurposeHandler> handlers,
+    IInviteRedeemReplySender? replySender = null) : IChurchMessageHandler
 {
     private const string Alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private readonly Dictionary<InvitePurpose, IInvitePurposeHandler> byPurpose = BuildPurposeMap(handlers);
@@ -91,6 +92,14 @@ internal sealed class InviteRedeemTextHandler(
             throw new InvalidOperationException("邀請兌換回執與已驗證的事件範圍不符。");
 
         await handler.HandleAsync(redeemed, cancellationToken).ConfigureAwait(false);
+        if (handler is IInvitePurposeReplyProvider replyProvider)
+        {
+            if (replySender is null || envelope.ReplyToken is not { Length: > 0 } replyToken)
+                throw new InvalidOperationException("邀請用途需要原事件 Reply 能力但 Host 未完成設定。");
+            var message = replyProvider.CreateReply(redeemed);
+            cancellationToken.ThrowIfCancellationRequested();
+            await replySender.ReplyAsync(envelope.ChannelId, replyToken, message, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     /// <summary>所有用途須於開始處理事件前各自有唯一接手者，避免先耗用再發現用途缺漏。</summary>
