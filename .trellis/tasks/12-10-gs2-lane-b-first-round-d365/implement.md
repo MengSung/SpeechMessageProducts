@@ -18,3 +18,11 @@
 ## 2026-12-10 16:03 Asia/Taipei (UTC+08:00) 執行狀態
 
 第 3 版 §5 第 1 項的線 B 重基、Release 守門、分支推送及遠端讀回已完成。整合樹尚有未提交候選，整合快轉及共享狀態檔更新待工作樹可依 02 §5.2 合併時完成。下一個獨立工作依 §5 順序處理 G2-1 Prayer／Proxy 資料端與 F4 的離線契約及測試；G1-6 牧養 LiveGS2 仍受 R2-B-006 權限讀回缺件限制。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-10 19:52 Asia/Taipei (UTC+08:00) G1-7 現況續核
+
+- 起始 `gs2/lane-b` HEAD 與 `origin/gs2/lane-b` 同為 `c509e3e30cdd039b76ae18302ea1d203a5624e63`，工作樹乾淨；未清除、重設或改寫任何既有修改。
+- G1-7 邀請／F9 定向 Web Release 42／42 通過，TRX SHA-256 `FAB46D501BA7632D79C0B7D5F2107C63CDE01E8E3E3223F3753357CD67E65065`。前次 19:12 的 139／139 Web 與 Core 雙目標 5／5 回執仍有效。
+- 原始碼盤點確認目前只有 Administrator `IInvitePurposeHandler` 生產實作。Host 只有在三種用途接手者全部存在時才註冊 `InviteRedeemTextHandler`。會員綁定與代理註冊若沒有持久 owner／可靠原事件續作，不能用空 handler 取代，否則會先耗用邀請再失去後續作業。
+- 13:54 Published metadata 舊回執仍顯示 `new_codeprotected` 與 `new_inviteredeemfailure` 缺席；不把本地測試結果當新鮮讀回或資料端接通。本輪未連 D365／LINE，未部署、未做 LiveGS2。
+- 第一個未完成包仍是 G1-7。依序後續仍須核對 G1-6 的 `new_pastoralnode` F8 權限及其後各包的同交易 owner／欄鍵；外部雙模型審查因供應商額度不足未完成。
