@@ -1,6 +1,6 @@
 /*
 檔案整體說明
-目的與定位：部署工具 G3-0 DateOnly 取樣的 SDK 轉接器，只在已保全計畫、取得本機兩種鎖且
+目的與定位：部署工具 G3-0 DateOnly 取樣及受限種子寫入共用的 SDK 鎖讀取器，只在持有正確 G3-0 環境鎖且
 明確識別 goodshepherd20 時開啟命令獨享租約。以已發布第 10 階段的完整驗收做前置守門。
 主要流程：由同一租約讀雙來源全組織規劃資料、四個既有查閱端點及樣本表完整 SDK 投影。
 既有表的表單和檢視先驗雙來源等值，再逐階段與首寫前純值比對。獨立唯讀續驗在單租約內借同樣的
@@ -40,7 +40,7 @@ internal static class G3SamplingSdk
     internal static FileStream BorrowEnvironmentLock(string directory, DateTimeOffset now, out TimeSpan remaining,
         string purpose = "DateOnlySampling")
     {
-        if (purpose is not ("DateOnlySampling" or "Phase11Continuation" or "Phase11CalendarSampling" or
+        if (purpose is not ("DateOnlySampling" or "Phase11Continuation" or "Phase11CalendarSampling" or "G3Seed" or
             "CrA011VenueBooking" or "CrA012Leave" or "Phase12PlatformFirst" or "Phase13SurveyFirst" or "Phase13SurveyResume")) throw Unproven();
         var path = Path.Combine(directory, EnvironmentLockName);
         SchemaDeploymentCli.EnsureNoLinks(path);
@@ -55,6 +55,7 @@ internal static class G3SamplingSdk
                 "Phase13SurveyFirst" or "Phase13SurveyResume" => "lane=C wp=G5-0 start=",
                 "CrA011VenueBooking" => "lane=C wp=G3-2 start=",
                 "CrA012Leave" => "lane=C wp=G3-4 start=",
+                "G3Seed" => "lane=C wp=G3-0 start=",
                 _ => "lane=C wp=G3-0 start="
             };
             var suffix = " purpose=" + purpose;

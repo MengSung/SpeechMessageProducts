@@ -7,6 +7,7 @@
  *
  * 主要功能與流程：先由catalog／ProductionGuard核定組織、旗標與正式寫入確認，再嚴格解析命令及檔案路徑；
  * 明確的 --schema、--phase 或 export-metadata 轉交 SchemaDeploymentCli，奉獻類別轉換交 OfferingMigrationCli。
+ * seed-gs2 為 G3-0 固定 goodshepherd20／g301–g399 測試教會入口，借用共同組織鎖與 G3-0 環境鎖後才執行同教會只 Create 交易及鍵讀回。
  * 固定 G3-0 事件的剩餘規劃及八表參照匯出使用唯讀路由。歷史規劃只讀本機，SDK 讀回由各命令獨占一次租約。
  * G4 的平台及好牧人生命週期選項各用明確的唯讀階段參數，組織範圍由結構路由驗證。
  * FS 的三個新產品組織以 plan／apply／verify --org 預設載入核定分層結構，不要求 Plugin DLL；
@@ -306,6 +307,10 @@ internal static partial class DeploymentCli
 
         if (args[0] == "migrate-offering-categories")
             return Offerings.OfferingMigrationCli.Run(args, target, connector, output, report,
+                artifactRoot, writeLockTimeout, cancellationToken);
+
+        if (args[0] == Seed.Gs2SeedDeployment.CommandName)
+            return Seed.Gs2SeedDeployment.Run(args, target, connector, output, report, sharedLockDirectory,
                 artifactRoot, writeLockTimeout, cancellationToken);
 
         if (args[0] == Legacy.LegacyKeyBackfillCli.CommandName)
@@ -1041,6 +1046,7 @@ internal static partial class DeploymentCli
         output.WriteLine("          migrate-offering-categories --org goodshepherdback --backup");
         output.WriteLine("          migrate-offering-categories --org <test-name> --apply --plan <file> --plan-sha256 <sha256>");
         output.WriteLine("          migrate-offering-categories --org <test-name> --verify");
+        output.WriteLine("          seed-gs2 --org goodshepherd20 --tenant-code <g301-g399> (G3-0 test-church seed)");
         output.WriteLine("          backfill-legacy-keys --org goodshepherd20 [--apply]");
         output.WriteLine("          protect-token --org <name> --channel-id <id> (two secret lines from stdin)");
         output.WriteLine("          assign-channel --org <name> --channel-id <id> --account <guid>");

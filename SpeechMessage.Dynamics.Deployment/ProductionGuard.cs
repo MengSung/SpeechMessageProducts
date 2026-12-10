@@ -1,6 +1,6 @@
 /*
 檔案整體說明
-目的與定位：部署CLI在任何命令分流及連線之前執行的正式組織關卡，不把白名單或plan雜湊當授權。
+目的與定位：部署CLI在任何命令分流及連線之前執行的正式組織關卡，不把白名單或plan雜湊當授權；seed-gs2 是測試組織寫入，明確歸入已知寫命令表。
 主要流程：讀唯一org與production旗標，查catalog並拒絕測試專用命令，正式寫入再讀一行名稱確認。
 G2 舊列補鍵與 C-016 圖示命令均限測試組織，僅套用計為寫入。G3 固定續作為測試專用寫入，在建立正式連線前拒絕。
 連線後邊界：goodshepherd20、construction、association 即使為 test，也必須由 SDK 讀回精確
@@ -84,7 +84,7 @@ internal static class ProductionGuard
     /// <summary>所有已知寫入列在同一處；後續新增命令須明確加入，不能用「非唯讀」猜測未知命令。</summary>
     internal static bool IsWrite(string[] args) => args.Length > 0 &&
         (args[0] is "apply" or "rollback" or "switch" or "smoke" or "shadow" or "ui-import" or "gs2-fs-publish" or
-            "protect-token" or "assign-channel" or "complete-created-audit" or "live-check" or DeploymentCli.ChannelSlotIconApplyCommand or Schema.SchemaDeploymentCli.G3ApplyObservedRemainingCommand ||
+            "protect-token" or "assign-channel" or "complete-created-audit" or "live-check" or Seed.Gs2SeedDeployment.CommandName or DeploymentCli.ChannelSlotIconApplyCommand or Schema.SchemaDeploymentCli.G3ApplyObservedRemainingCommand ||
             args[0] is "church-defaults" or Legacy.LegacyKeyBackfillCli.CommandName &&
             args.Contains("--apply", StringComparer.Ordinal));
     /// <summary>同步只讀確認一行，最多256字元加CRLF；caller須提供有界reader，不建立無法回收的讀取Task。</summary>
