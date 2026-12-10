@@ -243,11 +243,12 @@ internal static class GoodShepherd2LaneComposition
                 services.Any(descriptor => descriptor.ServiceType == typeof(SpeechMessage.Payments.Abstractions.IPaymentGateway)) &&
                 services.Any(descriptor => descriptor.ServiceType ==
                     typeof(SpeechMessage.Payments.Abstractions.IPaymentMerchantOrderQueryGateway)) &&
-                Guid.TryParseExact(configuration["GoodShepherd2:TrialMaintenance:PaymentProfileId"], "D", out _))
+                Guid.TryParseExact(configuration["GoodShepherd2:TrialMaintenance:PaymentProfileId"], "D", out var trialPaymentProfileId) &&
+                trialPaymentProfileId != Guid.Empty)
             {
-                services.TryAddScoped<SinopacTrialMaintenanceGateway>();
+                services.TryAddScoped<Billing.SinopacTrialMaintenanceGateway>();
                 services.TryAddScoped<SpeechMessageProducts.GoodShepherd.Core.Lifecycle.ITrialMaintenanceGateway>(provider =>
-                    provider.GetRequiredService<SinopacTrialMaintenanceGateway>());
+                    provider.GetRequiredService<Billing.SinopacTrialMaintenanceGateway>());
             }
             AdminActivationInviteNotification.Add(services, configuration);
             Offering.OfferingPaymentCallback.Add(services, configuration);
