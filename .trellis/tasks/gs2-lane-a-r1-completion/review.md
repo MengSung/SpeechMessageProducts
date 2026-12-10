@@ -218,3 +218,13 @@ TrialLifecycleTests Release net10.0 與 net48 各 24／24 通過。Lifecycle per
 ## 2026-12-10 01:05 Asia/Taipei (UTC+08:00) G1-3 沙箱終態離線複驗
 
 Core ActivationServiceTests Release net10.0／net48 各 48／48 通過；Web ActivationTrialSubmissionTests、ActivationRegularGatewayTests 與 ActivationCardReturnTests 合計 24／24 通過。案例只使用合成 payment gateway／query，未建立永豐沙箱訂單。明確拒絕及取消符合同一原單分類；沒有已驗 TWD 證據時，成功仍為 Unknown。CX-004 原未知付款單未查詢、未重建、未重扣、未入帳或配發。成功實機待使用者提供永豐書面幣別證明，拒絕／取消新沙箱單實機回執仍待。外部雙模型審查未完成。
+
+## 2026-12-10 13:30 G3-4 F9 typed dispatch 與 G4-1 paid-event 投遞
+
+G3-4：共用 F9 dispatcher 已支援平台與一般教會 typed 事件。教會 Actor 由固定組織 SDK 依原 account、Channel slot、Channel 及唯一 Contact 重建；在已釋放初始 F9 lease 後執行 F8 Tenant Update 與產品預檢，再以 F9 RowVersion CAS 提交。F9 已提交而 handler 中斷時，同一 F9 卡只會再次交付原 typed event，供產品 CAS／收據冪等恢復。Core ApprovalServiceTests 80／80、Webhook ApprovalPostbackHandlerTests 34／34 通過。測試含同 Channel 兩教會隔離及 handler fault 後重播。
+
+G4-1：新增 BillingPaidEventPublisher，讀回既存 CR-A-014 outbox，使用已發布 paymentattempt merchant-order Active key 與原 billing period 逐項核對教會、期別、金額、幣別、成功狀態及付款時間；G4-5 只有回 HandedOff 才 ack，Deferred／故障保留 Pending。組合根僅在 outbox 與 G4-5 consumer 同時可解析時註冊 IBillingEvents。付款 CAS 與 outbox Create 同交易仍 fail closed，CR-A-014 尚未 apply/readback，因此沒有 D365 paid-event writer 或 LiveGS2。
+
+驗證：定向 Web Release 137／137、完整 Web.Tests Release 2,657／2,657，零失敗／略過；完整方案 Release build 0 errors、67 warnings；串行全方案 Release 測試 exit 0、0 failures、Deployment.Tests 42 skipped。全方案測試總數／彙總 TRX 本次未保存，不宣稱全方案零略過。文件說明檢查 3,323 檔零失敗，13 個變更 C# 檔為 UTF-8 無 BOM、CRLF、檔尾 CRLF，ProgressPage 28／28，git diff --check 通過。
+
+未連 D365、LINE、銀行或 SQL，未執行 LiveGS2 或付款操作。外部雙模型審查因供應商額度不足未完成，未呼叫外部模型。整合遠端仍為 9794d7ee5791961576c3803276a6495aed85633f；gs2-merge.lock 此刻空閒，但整合工作樹仍有非線 A 未追蹤封存任務，依 02 §8 不作刪除／移動或整合寫入。lane-A 維持進行中。

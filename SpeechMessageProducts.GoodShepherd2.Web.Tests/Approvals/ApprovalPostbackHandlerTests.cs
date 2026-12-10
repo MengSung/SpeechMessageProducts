@@ -13,7 +13,9 @@ using LineMessagingProcessor.Core.Gateway;
 using Moq;
 using SpeechMessage.Access;
 using SpeechMessage.Approvals;
+using SpeechMessageProducts.GoodShepherd.Core.Leave;
 using SpeechMessageProducts.GoodShepherd2.Web.Approvals;
+using SpeechMessageProducts.GoodShepherd2.Web.Leave;
 using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 using SpeechMessageProducts.GoodShepherd2.Web.Members;
 using SpeechMessageProducts.GoodShepherd2.Web.Webhooks.SpeechMessageOa;
@@ -82,6 +84,42 @@ public sealed class ApprovalPostbackHandlerTests
         resolver.VerifyAll();
         gateway.VerifyAll();
         if (!known) gateway.VerifyNoOtherCalls();
+    }
+
+    /// <summary>已驗的教會差勤卡只交共用 F9 typed dispatcher；不得退回通用 Decide，回覆沿同一 webhook event id。</summary>
+    [Fact]
+    public async Task Handler_ChurchLeavePostback_UsesTypedDispatcherAndOriginalEventForReply()
+    {
+        var actor = new Actor(Guid.NewGuid(), Guid.NewGuid(), "GoodShepherd2");
+        Assert.True(ApprovalPostbackParser.TryParse(Data, out var input));
+        var approvals = new Mock<IApprovalService>(MockBehavior.Strict);
+        var resolver = new Mock<IApprovalActorResolver>(MockBehavior.Strict);
+        resolver.Setup(value => value.ResolveAsync(input.ApprovalId, "2012804957", User, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(actor);
+        var dispatcher = new Mock<IApprovalTypedEventDispatcher>(MockBehavior.Strict);
+        var gateway = new Mock<ILinePushGateway>(MockBehavior.Strict);
+        var leaveAuthority = new Mock<ILeaveAuthority>(MockBehavior.Strict);
+        var leave = new LeaveApprovalHandler(new LeaveRequestService(leaveAuthority.Object, new LeaveCalculator()));
+        var original = new ApprovalTypedEvent(input.ApprovalId, actor.TenantId, "gs2_leave_v1",
+            "new_leaverequest", Guid.NewGuid(), "leave_approve");
+        dispatcher.Setup(value => value.DispatchAsync(input, "2012804957", User, leave, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ApprovalTypedDispatchResult(ApprovalTypedDispatchStatus.Applied, original));
+        gateway.Setup(value => value.SendAsync(It.Is<PushScope>(scope => scope.TenantId == actor.TenantId),
+            It.Is<IReadOnlyList<string>>(recipients => recipients.Count == 1 && recipients[0] == User),
+            It.Is<IReadOnlyList<ISendMessage>>(messages =>
+                messages.Count == 1 && Assert.IsType<TextMessage>(messages[0]).Text == "審核已完成。"),
+            MessageCategory.Transactional, "wh-f9-event-1", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Accepted());
+        using var json = Event();
+
+        await new ApprovalPostbackHandler(approvals.Object, resolver.Object, gateway.Object, leave: leave,
+            typed: dispatcher.Object).HandleAsync(new WebhookEnvelope("2012804957", json.RootElement), CancellationToken.None);
+
+        resolver.VerifyAll();
+        dispatcher.VerifyAll();
+        gateway.VerifyAll();
+        approvals.VerifyNoOtherCalls();
+        leaveAuthority.VerifyNoOtherCalls();
     }
 
     /// <summary>每案持有單一原卡命令的測試替身，沒有跨事件資料或資源。</summary>

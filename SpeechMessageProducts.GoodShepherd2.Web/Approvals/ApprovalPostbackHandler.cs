@@ -1,7 +1,7 @@
 /*
  * 檔案整體說明
  * 目的與定位：F9 在好牧人 2.0 的已驗 Webhook 處理器，解析固定 ap postback、在審核單租戶找 Actor、呼叫共用審核引擎，再以 F5 權威出口回覆結果。
- * 主要功能與流程：非審核事件不執行業務，格式歧義及來源非 user 不處理。固定 T00 僅委派平台處理器，未註冊時安全返回。其他頻道沿用原 F9 Actor 解析及 F5 回覆。會友註冊若有專用交易，僅該 owner 接原卡，未明結果不回覆。來源只取自 envelope 已驗 Channel 與 source.userId，不使用 LIFF 目前租戶。
+ * 主要功能與流程：非審核事件不執行業務，格式歧義及來源非 user 不處理。固定 T00 僅委派平台處理器，未註冊時安全返回。其他頻道先以原 F9 Actor 解析租戶；會友專用交易未接手時，再將已驗來源交差勤 typed dispatcher，只有 NotHandled 才沿用通用決定。差勤成功或重播須核對原審核 ID、同教會及固定用途才回覆 F5。會友註冊若有專用交易，僅該 owner 接原卡，未明結果不回覆。來源只取自 envelope 已驗 Channel 與 source.userId，不使用 LIFF 目前租戶。
  * 使用邊界與維護：handler 為單事件 scope，沒有快取或背景子工作；envelope、token 與 Actor 只活至 await 返回。F5 仍重驗測試租戶、Channel 與完整收件人，未知發送結果不得換事件鍵重送；真正失敗原樣拋給 queue 的共用安全告警，取消及預期拒絕不另通知。
  */
 using LineMessagingProcessor.AspNetCore.Webhooks;
@@ -9,6 +9,7 @@ using LineMessagingProcessor.AspNetCore.Webhooks.Queue;
 using LineMessagingProcessor.Core.Gateway;
 using SpeechMessage.Approvals;
 using SpeechMessageProducts.GoodShepherd2.Web.Members;
+using SpeechMessageProducts.GoodShepherd2.Web.Leave;
 using SpeechMessageProducts.GoodShepherd2.Web.Webhooks.SpeechMessageOa;
 using Line.Messaging;
 using System.Globalization;
@@ -19,7 +20,8 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Approvals;
 /// <summary>單次已驗事件到共用引擎與 F5 的產品轉接；不持有登入或租戶狀態。</summary>
 internal sealed class ApprovalPostbackHandler(IApprovalService approvals, IApprovalActorResolver actors, ILinePushGateway gateway,
     SpeechMessageOaWebhookConfiguration? t00 = null, IPlatformApprovalPostback? platform = null,
-    IRegistrationReviewDecisionStore? registration = null) : IWebhookEnvelopeHandler
+    IRegistrationReviewDecisionStore? registration = null, LeaveApprovalHandler? leave = null,
+    IApprovalTypedEventDispatcher? typed = null) : IWebhookEnvelopeHandler
 {
     /// <summary>完整 await 決定與回覆；無關事件與預期非法輸入安全忽略，不偽稱已完成審核業務。</summary>
     public async ValueTask HandleAsync(WebhookEnvelope envelope, CancellationToken cancellationToken)
@@ -44,13 +46,34 @@ internal sealed class ApprovalPostbackHandler(IApprovalService approvals, IAppro
         if (registered == RegistrationManualDecisionResult.ReconciliationRequired)
             return;
 
-        string text = registered switch
+        string? leaveText = null;
+        if (registered is null && leave is not null && typed is not null)
+        {
+            var result = await typed.DispatchAsync(input, envelope.ChannelId, user!, leave, cancellationToken)
+                .ConfigureAwait(false);
+            if (result.Status != ApprovalTypedDispatchStatus.NotHandled)
+            {
+                // 只有共用 F9 已驗的原事件可發布文字；拒絕與來源錯置不退回通用 Decide，以免消耗別種用途。
+                if (result.AuthorizedEvent is not { } original || original.ApprovalId != input.ApprovalId ||
+                    original.TenantId != actor.TenantId || !leave.CanHandle(original)) return;
+                leaveText = result.Status switch
+                {
+                    ApprovalTypedDispatchStatus.Applied or ApprovalTypedDispatchStatus.AlreadyProcessed => "審核已完成。",
+                    ApprovalTypedDispatchStatus.Expired => "此審核已到期。",
+                    ApprovalTypedDispatchStatus.StaleVersion => "申請內容已更新，請看最新卡片。",
+                    _ => null
+                };
+                if (leaveText is null) return;
+            }
+        }
+
+        string text = leaveText ?? (registered switch
         {
             RegistrationManualDecisionResult.Applied or RegistrationManualDecisionResult.Recovered => "審核已完成。",
             RegistrationManualDecisionResult.Forbidden => "無法處理此審核。",
             null => OutcomeText(await approvals.DecideAsync(input, actor, cancellationToken).ConfigureAwait(false)),
             _ => throw new InvalidOperationException("不支援的會友審核結果。")
-        };
+        });
         var scope = new PushScope(GoodShepherd2Product.Name, envelope.ChannelId, actor.TenantId, "", null);
         var sent = await gateway.SendAsync(scope, [user!], [new TextMessage(text)], MessageCategory.Transactional,
             envelope.CorrelationId, cancellationToken).ConfigureAwait(false);

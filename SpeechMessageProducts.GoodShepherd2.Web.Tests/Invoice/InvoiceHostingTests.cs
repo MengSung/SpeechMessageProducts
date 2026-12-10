@@ -116,12 +116,15 @@ public sealed class InvoiceHostingTests
         using var provider = builder.Services.BuildServiceProvider(validateScopes: true);
         using var scope = provider.CreateScope();
         var consumer = scope.ServiceProvider.GetRequiredService<BillingPaidEventConsumer>();
+        var publisherConsumer = scope.ServiceProvider.GetRequiredService<
+            SpeechMessageProducts.GoodShepherd2.Web.Billing.BillingPaidEventConsumer>();
         Assert.IsType<InvoiceIssueHandler>(scope.ServiceProvider.GetRequiredService<InvoiceIssueHandler>());
 
-        var result = await consumer.HandleAsync(new BillingPaidEvent(eventId, tenant, billId, orderNumber,
+        var result = await publisherConsumer(new BillingPaidEvent(eventId, tenant, billId, orderNumber,
             amount, "TWD", paidAt), CancellationToken.None);
 
         Assert.Equal(InvoiceBridgeResult.HandedOff, result);
+        Assert.IsType<BillingPaidEventConsumer>(consumer);
         authority.Verify(owner => owner.ReadAsync(organization, tenant, eventId, billId,
             It.IsAny<CancellationToken>()), Times.Once);
         ledger.Verify(owner => owner.FindBySourceAsync(source, It.IsAny<CancellationToken>()), Times.Once);

@@ -1,8 +1,8 @@
 /*
  * 檔案整體說明
- * 目的與定位：F9 正式 DataverseApprovalService 的離線契約，保護跨程序唯一勝者、憑證、過期、F8 即時授權、平台 scope policy 分流、typed event 重播及同租戶決定者資訊。
+ * 目的與定位：F9 正式 DataverseApprovalService 的離線契約，保護跨程序唯一勝者、憑證、過期、F8 即時授權、平台／教會 scope 分流、typed event 重播及同租戶決定者資訊。
  * 主要功能與流程：合成 SDK 僅替換外部邊界，兩個獨立服務透過共同資料模型及真實 UpdateRequest 的 RowVersion 條件競爭；Barrier 強制同時到達 CAS，不能靠同一服務的應用鎖取得綠燈。
- * 故障注入與斷言：專用用途攔截、偽 token、過期、撤權、metadata、CAS回讀及雙清理故障均須拒絕或保留原例外；另重現 D365 只在 Entity|Attributes 回覆中提供已發布的唯一鍵。100個同時在途候選只能接受32個，其餘立即拒絕且不借lease，排空後計數歸零。多事件字典保留同名不同正式ID；跨租戶來源與卡片不互換。
+ * 故障注入與斷言：專用用途攔截、偽 token、過期、撤權、metadata、CAS回讀及雙清理故障均須拒絕或保留原例外；另重現 D365 只在 Entity|Attributes 回覆中提供已發布的唯一鍵。100個同時在途候選只能接受32個，其餘立即拒絕且不借lease，排空後計數歸零。不同教會同用 Channel 時按原 account 與 Contact 分流；typed F9 handler 中斷後，僅相同原事件可續作。
  * 使用邊界與維護：資料只在 fixture 存續，SDK 不開網路、不讀 Secrets；診斷雙關不建立檔案或 LINE consumer。每案先 drain 服務再關診斷與 Barrier，失敗路徑仍 await 清理；這些結果不是實機 CAS 或手機投遞證據。
  */
 using System.Globalization;
@@ -458,6 +458,87 @@ public sealed class ApprovalServiceTests
             It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    /// <summary>教會 typed F9 必須沿已驗 Channel、來源 Contact 與即時 F8 分派，且同 Channel 的兩教會各自保留原租戶；handler 中斷後只可用同卡續作。</summary>
+    [Fact]
+    public async Task Dispatch_TypedChurchEvents_ResolvesEachOriginalTenantAndReplaysSameEvent()
+    {
+        await using var first = new Fixture();
+        await using var second = new Fixture();
+        var firstScope = new Mock<IApprovalScopePolicy>(MockBehavior.Strict);
+        var secondScope = new Mock<IApprovalScopePolicy>(MockBehavior.Strict);
+        firstScope.Setup(policy => policy.IsPlatformTenant(first.TenantId)).Returns(false);
+        secondScope.Setup(policy => policy.IsPlatformTenant(second.TenantId)).Returns(false);
+        await using var firstService = first.CreateService(firstScope.Object);
+        await using var secondService = second.CreateService(secondScope.Object);
+        const string type = "gs2_leave_v1";
+        const string entity = "new_leaverequest";
+        var firstRequest = new ApprovalRequest(type, first.TenantId, entity, Guid.NewGuid(), "差勤申請 A", [],
+            ["資料不足"], TimeSpan.FromMinutes(5), "leave_approve");
+        var secondRequest = new ApprovalRequest(type, second.TenantId, entity, Guid.NewGuid(), "差勤申請 B", [],
+            ["資料不足"], TimeSpan.FromMinutes(5), "leave_approve");
+        ApprovalCard firstCard = await firstService.CreateAsync(firstRequest);
+        ApprovalCard secondCard = await secondService.CreateAsync(secondRequest);
+        Assert.Equal(first.Actor, await firstService.ResolveAsync(firstCard.ApprovalId, "2012804957", Fixture.LineUserId));
+        Assert.Equal(second.Actor, await secondService.ResolveAsync(secondCard.ApprovalId, "2012804957", Fixture.LineUserId));
+        var firstProcessor = new Mock<IApprovalTypedEventProcessor>(MockBehavior.Strict);
+        var secondProcessor = new Mock<IApprovalTypedEventProcessor>(MockBehavior.Strict);
+        Configure(firstProcessor, first, firstCard, firstRequest, failOnce: true);
+        Configure(secondProcessor, second, secondCard, secondRequest);
+
+        var firstInput = InputFrom(firstCard);
+        await Assert.ThrowsAsync<IOException>(() => firstService.DispatchAsync(
+            firstInput, "2012804957", Fixture.LineUserId, firstProcessor.Object));
+        ApprovalTypedDispatchResult firstResult = await firstService.DispatchAsync(
+            firstInput, "2012804957", Fixture.LineUserId, firstProcessor.Object);
+        ApprovalTypedDispatchResult secondResult = await secondService.DispatchAsync(
+            InputFrom(secondCard), "2012804957", Fixture.LineUserId, secondProcessor.Object);
+
+        firstProcessor.Verify(handler => handler.CanHandle(It.IsAny<ApprovalTypedEvent>()), Times.Exactly(2));
+        firstProcessor.Verify(handler => handler.ValidateAsync(It.IsAny<ApprovalTypedEvent>(), It.IsAny<Actor>(),
+            It.IsAny<ApprovalDecision>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Once);
+        firstProcessor.Verify(handler => handler.HandleAsync(It.IsAny<ApprovalTypedEvent>(), It.IsAny<Actor>(),
+            It.IsAny<ApprovalDecision>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+        Assert.Equal(ApprovalTypedDispatchStatus.Applied, firstResult.Status);
+        Assert.Equal(first.TenantId, firstResult.AuthorizedEvent!.TenantId);
+        Assert.Equal(ApprovalTypedDispatchStatus.Applied, secondResult.Status);
+        Assert.Equal(second.TenantId, secondResult.AuthorizedEvent!.TenantId);
+        Assert.NotEqual(firstResult.AuthorizedEvent.TenantId, secondResult.AuthorizedEvent.TenantId);
+        Assert.Equal(100000001, first.Row.GetAttributeValue<OptionSetValue>("new_status").Value);
+        Assert.Equal(100000001, second.Row.GetAttributeValue<OptionSetValue>("new_status").Value);
+        firstProcessor.Verify(processor => processor.HandleAsync(
+            It.Is<ApprovalTypedEvent>(approvalEvent => approvalEvent.TenantId == first.TenantId &&
+                approvalEvent.SubjectId == firstRequest.SubjectId), first.Actor, ApprovalDecision.Approve, null,
+            It.IsAny<CancellationToken>()), Times.Exactly(2));
+        secondProcessor.Verify(processor => processor.HandleAsync(
+            It.Is<ApprovalTypedEvent>(approvalEvent => approvalEvent.TenantId == second.TenantId &&
+                approvalEvent.SubjectId == secondRequest.SubjectId), second.Actor, ApprovalDecision.Approve, null,
+            It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Equal(first.Acquired, first.Released);
+        Assert.Equal(second.Acquired, second.Released);
+
+        static void Configure(Mock<IApprovalTypedEventProcessor> processor, Fixture fixture, ApprovalCard card,
+            ApprovalRequest request, bool failOnce = false)
+        {
+            processor.Setup(handler => handler.CanHandle(It.Is<ApprovalTypedEvent>(approvalEvent =>
+                approvalEvent.ApprovalId == card.ApprovalId && approvalEvent.TenantId == fixture.TenantId &&
+                approvalEvent.Type == request.Type && approvalEvent.SubjectEntity == request.SubjectEntity &&
+                approvalEvent.SubjectId == request.SubjectId && approvalEvent.ApproverFeature == request.ApproverFeature)))
+                .Returns(true);
+            processor.Setup(handler => handler.ValidateAsync(It.IsAny<ApprovalTypedEvent>(), fixture.Actor,
+                ApprovalDecision.Approve, null, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ApprovalTypedDispatchStatus.Ready);
+            if (failOnce)
+                processor.SetupSequence(handler => handler.HandleAsync(It.IsAny<ApprovalTypedEvent>(), fixture.Actor,
+                    ApprovalDecision.Approve, null, It.IsAny<CancellationToken>()))
+                    .ThrowsAsync(new IOException("synthetic leave persistence interruption"))
+                    .ReturnsAsync(ApprovalTypedDispatchStatus.Applied);
+            else
+                processor.Setup(handler => handler.HandleAsync(It.IsAny<ApprovalTypedEvent>(), fixture.Actor,
+                    ApprovalDecision.Approve, null, It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(ApprovalTypedDispatchStatus.Applied);
+        }
+    }
+
     /// <summary>駁回使用權威理由。F9 已保存後中斷時，換理由或換審核人不得續作原產品決定。</summary>
     [Fact]
     public async Task Dispatch_RejectionReplay_RequiresOriginalActorAndReason()
@@ -758,7 +839,7 @@ public sealed class ApprovalServiceTests
             policy.Setup(p => p.AuthorizeAsync(It.IsAny<Actor>(), It.IsAny<string>(), It.IsAny<AccessOperation>(), It.IsAny<DataScope>(), It.IsAny<CancellationToken>()))
                 .Returns<Actor, string, AccessOperation, DataScope, CancellationToken>((actor, feature, operation, scope, _) =>
                 {
-                    Interlocked.Increment(ref policyCalls); Assert.Equal(TenantId, scope.TenantId); Assert.True(feature is "members" or "onboarding_review"); Assert.Equal(AccessOperation.Update, operation);
+                    Interlocked.Increment(ref policyCalls); Assert.Equal(TenantId, scope.TenantId); Assert.True(feature is "members" or "onboarding_review" or "leave_approve"); Assert.Equal(AccessOperation.Update, operation);
                     return AuthorizeAsync();
                 });
             accessPolicy = policy.Object;

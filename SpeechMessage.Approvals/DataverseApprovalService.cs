@@ -2,7 +2,7 @@
  * 檔案整體說明
  * 目的與定位：F9 固定產品及組織的審核資料 owner，透過短命獨占 SDK 租約完成建立、Actor 解析及 RowVersion 決定。
  * 主要功能與流程：一般建立使用權威事件唯一鍵與隨機 token hash。核定的平台首張卡可沿同一事件恢復，重建的憑證必須核對已存摘要及原效期。決定重新檢查有效 Actor、租戶、F8 權限及到期，並拒絕組合根保留給專用交易的用途，條件衝突只讀完整終態，不以應用鎖代替跨程序一致性。
- * 每次租約只讀已發布的審核表 Entity 與 Attributes 中繼資料，取得 D365 9.1 在純 Entity 範圍省略的 Keys；唯一鍵缺失仍在任何寫入前拒絕。平台最終決定分兩次借用 SDK，產品預檢、F8 與續作時不持有 F9 租約，關閉仍等候整次分派。
+ * 每次租約只讀已發布的審核表 Entity 與 Attributes 中繼資料，取得 D365 9.1 在純 Entity 範圍省略的 Keys；唯一鍵缺失仍在任何寫入前拒絕。Typed 分派依權威 F9 記錄辨別平台或教會 Actor：平台沿固定 scope policy，教會沿 account→Channel slot→Channel→Contact 原解析路徑；兩者均在離開 F9 租約後做即時 F8、產品預檢及同事件 CAS，Handler 中斷後以原事件續作。
  * 使用邊界與維護：每次候選、token、Entity 只在當次操作存續，不快取使用者資料；工廠固定組織與有界傳輸，SDK 返回後才 fault／Dispose。關閉拒絕新操作並排空既有工作，取消不能遺棄租約或掩蓋已提交成功，故障交共用診斷保留真實 Exception。
  */
 using System.Globalization;
@@ -275,30 +275,10 @@ public sealed class DataverseApprovalService : IApprovalService, IApprovalActorR
                 return scopePolicy.ResolvePlatformActorAsync(service, tenantId, platformState.Type,
                     platformState.SubjectEntity, platformState.SubjectId, verifiedChannelKey, sourceLineUserId, ct);
             }
-            Entity tenant = Read(service, "account", tenantId, new ColumnSet("statecode", "new_istenant", "new_channelslot"), ct);
-            if (!Active(tenant) || Choice(tenant, "new_istenant") != 100000001 || !tenant.Contains("new_channelslot")) return Task.FromResult<Actor?>(null);
-            Guid slotId = Reference(tenant, "new_channelslot", "new_channelslot");
-            Entity slot = Read(service, "new_channelslot", slotId, new ColumnSet("statecode", "new_slotstatus", "new_tenant", "new_channel"), ct);
-            if (!Active(slot) || Choice(slot, "new_slotstatus") != 100000001 || Reference(slot, "new_tenant", "account") != tenantId) return Task.FromResult<Actor?>(null);
-            Entity channel = Read(service, "new_linechannel", Reference(slot, "new_channel", "new_linechannel"),
-                new ColumnSet("statecode", "new_product", "new_channelid", "new_channelstatus"), ct);
-            if (!Active(channel) || channel.GetAttributeValue<string>("new_product") != product ||
-                channel.GetAttributeValue<string>("new_channelid") != verifiedChannelKey || Choice(channel, "new_channelstatus") is not (100000001 or 100000002))
-                return Task.FromResult<Actor?>(null);
-            var query = new QueryExpression("contact") { TopCount = 2, ColumnSet = new ColumnSet("new_lineid", "parentcustomerid", "statecode") };
-            query.Criteria.AddCondition("parentcustomerid", ConditionOperator.Equal, tenantId);
-            query.Criteria.AddCondition("new_lineid", ConditionOperator.Equal, sourceLineUserId);
-            query.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
-            ct.ThrowIfCancellationRequested(); EntityCollection contacts = service.RetrieveMultiple(query); ct.ThrowIfCancellationRequested();
-            if (contacts is null || contacts.MoreRecords || contacts.Entities.Count > 1) throw InvalidData();
-            if (contacts.Entities.Count == 0) return Task.FromResult<Actor?>(null);
-            Entity contact = contacts.Entities[0];
-            if (contact is null || contact.LogicalName != "contact" || contact.Id == Guid.Empty || !Active(contact) ||
-                Reference(contact, "parentcustomerid", "account") != tenantId || contact.GetAttributeValue<string>("new_lineid") != sourceLineUserId) throw InvalidData();
-            return Task.FromResult<Actor?>(new Actor(contact.Id, tenantId, product));
+            return Task.FromResult(ResolveChurchActor(service, tenantId, verifiedChannelKey, sourceLineUserId, ct));
         }, "Approvals.ResolveActor", ct);
 
-    /// <summary>以已驗 F9 記錄分派平台最終決定。產品預檢及續作期間不借用 F9 租約。</summary>
+    /// <summary>以已驗 F9 記錄分派平台或教會 typed 決定。教會身分按原 Channel／Contact 路徑重驗，產品預檢及續作期間不借用 F9 租約。</summary>
     public Task<ApprovalTypedDispatchResult> DispatchAsync(ApprovalDecisionInput input, string verifiedChannelKey,
         string sourceLineUserId, IApprovalTypedEventProcessor processor, CancellationToken cancellationToken = default) =>
         OperationAsync(async () =>
@@ -361,7 +341,55 @@ public sealed class DataverseApprovalService : IApprovalService, IApprovalActorR
             ApprovalTypedDispatchStatus.Expired or ApprovalTypedDispatchStatus.StaleVersion or
             ApprovalTypedDispatchStatus.ChecklistIncomplete ? approvalEvent : null);
 
-    /// <summary>讀取固定組織的權威事件，先驗憑證再解析平台來源與駁回原因。租約不傳給產品處理器。</summary>
+    /// <summary>由當次 F9 lease 重新解析一般教會的有效 Channel 與唯一 Contact，不接受跨租戶 Actor。</summary>
+    private Actor? ResolveChurchActor(IOrganizationService service, Guid tenantId, string verifiedChannelKey,
+        string verifiedSourceLineUserId, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Entity tenant = Read(service, "account", tenantId,
+            new ColumnSet("statecode", "new_istenant", "new_channelslot"), cancellationToken);
+        if (!Active(tenant) || Choice(tenant, "new_istenant") != 100000001 || !tenant.Contains("new_channelslot"))
+            return null;
+
+        Guid slotId = Reference(tenant, "new_channelslot", "new_channelslot");
+        Entity slot = Read(service, "new_channelslot", slotId,
+            new ColumnSet("statecode", "new_slotstatus", "new_tenant", "new_channel"), cancellationToken);
+        if (!Active(slot) || Choice(slot, "new_slotstatus") != 100000001 ||
+            Reference(slot, "new_tenant", "account") != tenantId)
+            return null;
+
+        Entity channel = Read(service, "new_linechannel", Reference(slot, "new_channel", "new_linechannel"),
+            new ColumnSet("statecode", "new_product", "new_channelid", "new_channelstatus"), cancellationToken);
+        if (!Active(channel) || channel.GetAttributeValue<string>("new_product") != product ||
+            channel.GetAttributeValue<string>("new_channelid") != verifiedChannelKey ||
+            Choice(channel, "new_channelstatus") is not (100000001 or 100000002))
+            return null;
+
+        var query = new QueryExpression("contact")
+        {
+            TopCount = 2,
+            ColumnSet = new ColumnSet("new_lineid", "parentcustomerid", "statecode")
+        };
+        query.Criteria.AddCondition("parentcustomerid", ConditionOperator.Equal, tenantId);
+        query.Criteria.AddCondition("new_lineid", ConditionOperator.Equal, verifiedSourceLineUserId);
+        query.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
+        cancellationToken.ThrowIfCancellationRequested();
+        EntityCollection contacts = service.RetrieveMultiple(query);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (contacts is null || contacts.MoreRecords || contacts.Entities.Count > 1)
+            throw InvalidData();
+        if (contacts.Entities.Count == 0)
+            return null;
+
+        Entity contact = contacts.Entities[0];
+        if (contact is null || contact.LogicalName != "contact" || contact.Id == Guid.Empty || !Active(contact) ||
+            Reference(contact, "parentcustomerid", "account") != tenantId ||
+            contact.GetAttributeValue<string>("new_lineid") != verifiedSourceLineUserId)
+            throw InvalidData();
+        return new Actor(contact.Id, tenantId, product);
+    }
+
+    /// <summary>讀取固定組織的權威事件，先驗憑證再解析平台或教會來源；租約不傳給產品處理器。</summary>
     private async Task<(ApprovalTypedDispatchStatus Status, TypedCandidate? Candidate)> ReadTypedCandidateAsync(
         IOrganizationService service, ApprovalDecisionInput input, string channel, string source,
         IApprovalTypedEventProcessor processor, CancellationToken ct)
@@ -387,21 +415,22 @@ public sealed class DataverseApprovalService : IApprovalService, IApprovalActorR
         bool platform = scopePolicy?.IsPlatformTenant(state.Tenant) is true;
         if (!processor.CanHandle(approvalEvent))
             return (platform ? ApprovalTypedDispatchStatus.Forbidden : ApprovalTypedDispatchStatus.NotHandled, null);
-        if (!platform) return (ApprovalTypedDispatchStatus.Forbidden, null);
         if (input.Decision == ApprovalDecision.Reject &&
             (input.ReasonIndex is not int index || index >= state.Reasons.Length))
             return (ApprovalTypedDispatchStatus.Invalid, null);
 
-        Actor? actor = await scopePolicy!.ResolvePlatformActorAsync(service, state.Tenant, state.Type, state.SubjectEntity,
-            state.SubjectId, channel, source, ct).ConfigureAwait(false);
+        Actor? actor = platform
+            ? await scopePolicy!.ResolvePlatformActorAsync(service, state.Tenant, state.Type, state.SubjectEntity,
+                state.SubjectId, channel, source, ct).ConfigureAwait(false)
+            : ResolveChurchActor(service, state.Tenant, channel, source, ct);
         if (actor is null || actor.Product != product || actor.TenantId != state.Tenant || actor.ContactId == Guid.Empty)
             return (ApprovalTypedDispatchStatus.Forbidden, null);
 
         string? reason = input.ReasonIndex is int reasonIndex ? state.Reasons[reasonIndex] : null;
-        return (ApprovalTypedDispatchStatus.Ready, new TypedCandidate(approvalEvent, state, actor, reason));
+        return (ApprovalTypedDispatchStatus.Ready, new TypedCandidate(approvalEvent, state, actor, reason, platform, channel, source));
     }
 
-    /// <summary>以重新查得的 F9 版本提交決定。競爭或重播只在原決定者、決定及原因相符時允許產品續作。</summary>
+    /// <summary>以重新查得的 F9 版本提交決定。平台沿專用 policy 驗證，教會重驗原 Channel 與 Contact；競爭或重播只在原決定者、決定及原因相符時允許產品續作。</summary>
     private async Task<ApprovalTypedDispatchStatus> CommitTypedDecisionAsync(IOrganizationService service,
         TypedCandidate candidate, ApprovalDecision decision, CancellationToken ct)
     {
@@ -411,7 +440,7 @@ public sealed class DataverseApprovalService : IApprovalService, IApprovalActorR
         if (!SameTypedEvent(candidate.State, current))
             return ApprovalTypedDispatchStatus.Forbidden;
 
-        if (scopePolicy is IApprovalTypedScopePolicy typed)
+        if (candidate.IsPlatformEvent && scopePolicy is IApprovalTypedScopePolicy typed)
         {
             var validation = await typed.ValidateTypedPlatformDecisionAsync(service, current.Tenant, current.Type,
                 current.SubjectEntity, current.SubjectId, candidate.Actor, ct).ConfigureAwait(false);
@@ -420,8 +449,12 @@ public sealed class DataverseApprovalService : IApprovalService, IApprovalActorR
             if (validation != ApprovalTypedDispatchStatus.Ready)
                 throw InvalidData();
         }
-        else if (!await scopePolicy!.ValidatePlatformDecisionAsync(service, current.Tenant, current.Type,
-            current.SubjectEntity, current.SubjectId, candidate.Actor, ct).ConfigureAwait(false))
+        else if (candidate.IsPlatformEvent &&
+            (scopePolicy is null || !await scopePolicy.ValidatePlatformDecisionAsync(service, current.Tenant, current.Type,
+                current.SubjectEntity, current.SubjectId, candidate.Actor, ct).ConfigureAwait(false)))
+            return ApprovalTypedDispatchStatus.Forbidden;
+        else if (!candidate.IsPlatformEvent &&
+            ResolveChurchActor(service, current.Tenant, candidate.VerifiedChannel, candidate.SourceLineUserId, ct) != candidate.Actor)
             return ApprovalTypedDispatchStatus.Forbidden;
 
         if (current.Status is 100000001 or 100000002)
@@ -460,8 +493,9 @@ public sealed class DataverseApprovalService : IApprovalService, IApprovalActorR
             ? candidate.Reason is null
             : savedReason is string reason && string.Equals(reason, candidate.Reason, StringComparison.Ordinal));
 
-    /// <summary>批次內短存的 detached 事件、已驗 Actor 與權威理由，不延長 SDK 或原始憑證的生命週期。</summary>
-    private sealed record TypedCandidate(ApprovalTypedEvent Event, State State, Actor Actor, string? Reason);
+    /// <summary>批次內短存的 detached 事件、已驗 Actor、權威理由與原 Channel／來源，不延長 SDK 或原始憑證的生命週期。</summary>
+    private sealed record TypedCandidate(ApprovalTypedEvent Event, State State, Actor Actor, string? Reason,
+        bool IsPlatformEvent, string VerifiedChannel, string SourceLineUserId);
 
     /// <summary>停止新操作後等待既有 SDK 與清理完成，不提前關閉借用池。</summary>
     public ValueTask DisposeAsync()

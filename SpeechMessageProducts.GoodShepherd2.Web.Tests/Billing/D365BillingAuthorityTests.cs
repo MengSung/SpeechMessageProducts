@@ -1,13 +1,14 @@
 /*
  * 檔案整體說明
- * 目的與定位：驗證 G4-1 Dataverse 候選交易在權威欄位及 F4／F5 耐久契約不足時 fail closed。
+ * 目的與定位：驗證 G4-1 Dataverse 候選交易在權威欄位及 F4／F5 耐久契約不足時 fail closed，並驗證已存在 paid-event outbox 的唯讀來源核對與獨立 ack。
  * 主要流程：以固定 goodshepherd20 組織、合成 account 與嚴格 SDK 替身執行實際 adapter，
- * 故障注入 Published account 租戶欄位缺失／錯型、付款事件 outbox 或 F4 工作儲存，並確認帳期候選不會部分提交；另核對本人帳單、虛擬帳號、
+ * 故障注入 Published account 租戶欄位缺失／錯型、付款事件 outbox 或 F4 工作儲存，並確認付款 CAS／事件建立沒有部分提交；另核對本人帳單、虛擬帳號、
  * F8 Tenant Read 聯絡人投影及其 Published metadata／Active key gate，並驗證 F5 收件人介面的權限、資料隔離和 fail-closed 邊界。
  * 使用邊界與不變條件：測試只使用候選 schema 欄位與合成主鍵，不連線 D365、LINE、銀行或 SQL。
  * 這些測試驗證離線 adapter 的交易界線，不代表 G4-1 欄鍵已發布或可在 LiveGS2 使用。
  * 失敗處理與資源生命週期：每個案例擁有 Strict IOrganizationService、manager 與 lease 替身；
- * 即使 delegate 失敗，仍斷言租約 fault／Dispose，並確認沒有 ExecuteTransactionRequest。
+ * 即使 delegate 失敗，仍斷言租約 fault／Dispose；只有來源 outbox、付款嘗試及帳期逐欄吻合後才允許單一 Dispatched CAS，
+ * 付款列更新與 outbox Create 仍保持 fail closed，這些測試不表示它們已同交易實作。
  */
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
@@ -41,6 +42,22 @@ public sealed class D365BillingAuthorityTests
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => authority.ExecuteAsync(Scope(), _ => true,
             CancellationToken.None));
+
+        manager.Verify(value => value.Acquire(It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    /// <summary>outbox 讀取與確認都先驗固定 goodshepherd20 組態，錯誤組織不得先取得 SDK lease。</summary>
+    [Fact]
+    public async Task PaidEventOutbox_WrongDeployment_RejectsBeforeLease()
+    {
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        var authority = CreateAuthority(manager.Object, Guid.NewGuid());
+        var message = PaidEvent();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            authority.ReadAsync(message, CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            authority.MarkDispatchedAsync(message, CancellationToken.None));
 
         manager.Verify(value => value.Acquire(It.IsAny<CancellationToken>()), Times.Never);
     }
@@ -481,6 +498,113 @@ public sealed class D365BillingAuthorityTests
         sdk.Verify(service => service.RetrieveMultiple(It.IsAny<QueryBase>()), Times.Once);
         sdk.Verify(service => service.Retrieve("contact", It.IsAny<Guid>(), It.IsAny<ColumnSet>()), Times.Never);
     }
+
+    /// <summary>
+    /// outbox、原商戶單對應的付款嘗試與原帳期三者完全相符時，才接受事件投遞讀回。
+    /// 合成 SDK 逐筆回傳不同 owner Entity，決定性斷言是方法完成且原付款嘗試查詢以完整商戶單號為條件。
+    /// 測試不建立 Host、lease 或外部連線。
+    /// </summary>
+    [Fact]
+    public void VerifyOutboxContents_MatchesOriginalAttemptAndBillingPeriod()
+    {
+        var message = PaidEvent();
+        var attempt = PaidAttempt(message);
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(service => service.RetrieveMultiple(It.IsAny<QueryBase>()))
+            .Returns<QueryBase>(query =>
+            {
+                var lookup = Assert.IsType<QueryExpression>(query);
+                Assert.Equal("new_paymentattempt", lookup.EntityName);
+                Assert.Equal(2, lookup.TopCount);
+                Assert.Contains(lookup.Criteria.Conditions, condition =>
+                    condition.AttributeName == "new_merchantorderno" &&
+                    Equals(condition.Values.Single(), message.OrderNumber));
+                return new EntityCollection(new List<Entity> { attempt });
+            });
+        sdk.Setup(service => service.Retrieve("new_billingperiod", message.BillId, It.IsAny<ColumnSet>()))
+            .Returns(PaidPeriod(message));
+
+        D365BillingAuthority.VerifyOutboxContents(sdk.Object, PaidOutboxRow(message, attempt.Id), message);
+
+        sdk.Verify(service => service.RetrieveMultiple(It.IsAny<QueryBase>()), Times.Once);
+        sdk.Verify(service => service.Retrieve("new_billingperiod", message.BillId, It.IsAny<ColumnSet>()), Times.Once);
+    }
+
+    /// <summary>
+    /// 對付款嘗試及帳期的教會、帳期、商戶單、成功狀態、金額、幣別與入帳時間逐一注入衝突。
+    /// 任一來源不吻合都必須在 publisher 前拒絕，不得讓 outbox 自己宣稱的 Lookup 重新歸屬付款。
+    /// </summary>
+    [Theory]
+    [InlineData("outbox-attempt")]
+    [InlineData("attempt-tenant")]
+    [InlineData("attempt-bill")]
+    [InlineData("attempt-order")]
+    [InlineData("attempt-outcome")]
+    [InlineData("period-tenant")]
+    [InlineData("period-status")]
+    [InlineData("period-amount")]
+    [InlineData("period-currency")]
+    [InlineData("period-paidon")]
+    public void VerifyOutboxContents_SourceMismatch_Rejects(string fault)
+    {
+        var message = PaidEvent();
+        var attempt = PaidAttempt(message, fault);
+        var paidPeriod = PaidPeriod(message, fault);
+        var linkedAttemptId = fault == "outbox-attempt" ? Guid.NewGuid() : attempt.Id;
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(service => service.RetrieveMultiple(It.IsAny<QueryBase>()))
+            .Returns(new EntityCollection(new List<Entity> { attempt }));
+        sdk.Setup(service => service.Retrieve("new_billingperiod", message.BillId, It.IsAny<ColumnSet>()))
+            .Returns(paidPeriod);
+
+        Assert.Throws<BillingPersistenceContractException>(() =>
+            D365BillingAuthority.VerifyOutboxContents(sdk.Object, PaidOutboxRow(message, linkedAttemptId), message));
+    }
+
+    /// <summary>建立此測試類別專屬的不可變付款事件 fixture，時間採明確 UTC。</summary>
+    private static BillingPaidEvent PaidEvent() => new(
+        Guid.Parse("11111111-1111-4111-8111-111111111111"),
+        Church,
+        Guid.Parse("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"),
+        "GS2BILLINGORDER0001",
+        100m,
+        "TWD",
+        new DateTimeOffset(2026, 12, 10, 4, 0, 0, TimeSpan.Zero));
+
+    /// <summary>建立合成原付款嘗試，可獨立改變每一項原單關聯。</summary>
+    private static Entity PaidAttempt(BillingPaidEvent message, string? fault = null) =>
+        new("new_paymentattempt", Guid.Parse("cccccccc-cccc-4ccc-8ccc-cccccccccccc"))
+        {
+            ["new_merchantorderno"] = fault == "attempt-order" ? "GS2BILLINGORDER0002" : message.OrderNumber,
+            ["new_tenantid"] = new EntityReference("account", fault == "attempt-tenant" ? Guid.NewGuid() : message.TenantId),
+            ["new_billingperiodid"] = new EntityReference("new_billingperiod",
+                fault == "attempt-bill" ? Guid.NewGuid() : message.BillId),
+            ["new_outcome"] = new OptionSetValue(fault == "attempt-outcome" ? 100000001 : 100000000)
+        };
+
+    /// <summary>建立 outbox 投影，付款嘗試 Lookup 由各測試明確指定，不能以 event payload 代替讀回。</summary>
+    private static Entity PaidOutboxRow(BillingPaidEvent message, Guid attemptId) =>
+        new(D365BillingAuthority.PaidOutboxEntity, Guid.Parse("dddddddd-dddd-4ddd-8ddd-dddddddddddd"))
+        {
+            ["new_eventid"] = message.EventId.ToString("D"),
+            ["new_tenantid"] = new EntityReference("account", message.TenantId),
+            ["new_billingperiodid"] = new EntityReference("new_billingperiod", message.BillId),
+            ["new_paymentattemptid"] = new EntityReference("new_paymentattempt", attemptId),
+            ["new_amount"] = 100,
+            ["new_currency"] = "TWD",
+            ["new_paidon"] = message.PaidAtUtc.UtcDateTime
+        };
+
+    /// <summary>建立原帳期回讀，可注入教會、狀態、金額、幣別或入帳時間衝突。</summary>
+    private static Entity PaidPeriod(BillingPaidEvent message, string? fault = null) =>
+        new("new_billingperiod", message.BillId)
+        {
+            ["new_tenantid"] = new EntityReference("account", fault == "period-tenant" ? Guid.NewGuid() : message.TenantId),
+            ["new_amount"] = fault == "period-amount" ? 101 : 100,
+            ["new_currency"] = fault == "period-currency" ? "USD" : "TWD",
+            ["new_periodstatus"] = new OptionSetValue(fault == "period-status" ? 100000001 : 100000002),
+            ["new_paidon"] = fault == "period-paidon" ? message.PaidAtUtc.AddMinutes(1).UtcDateTime : message.PaidAtUtc.UtcDateTime
+        };
 
     /// <summary>建立固定測試部署的候選資料端；組織錯置應在取得任何 lease 前拒絕。</summary>
     private static D365BillingAuthority CreateAuthority(IDataverseConnectionManager manager, Guid organizationId) =>

@@ -5,7 +5,9 @@
  * 確認租戶讀取所需欄位仍符合預期型別，再讀取教會資料並建立操作範圍。
  * 欄位現況：帳務聯絡人只讀投影以 phase 12 已發布的 new_billingcontact、Contact 與教會關聯為依據；
  * `gs2-g4-billing.schema.json` 仍是欄位形狀參考，並非此程式執行時的發布能力證明。候選沒有帳期原時區、
- * F4 耐久工作、付款事件 outbox、未知／不符事件唯一收據及傳輸完成 fence，故相關交易方法明確拒絕。
+ * F4 耐久工作、同付款 CAS 的 outbox Create、未知／不符事件唯一收據及傳輸完成 fence，故付款狀態更新與事件建立方法明確拒絕。
+ * 已新增的 outbox adapter 只允許在完整 Published metadata 通過後讀回既有原付款事件，或以 RowVersion CAS 確認已 HandedOff 的 Pending 列；
+ * 它不建立事件，也不代表 CR-A-014 已發布或付款資料端已接通。
  * 本檔另提供本人帳單、虛擬帳號 fail-closed adapter，及暫定 `billing.contacts` Tenant Read F8 保護的唯讀名單。
  * 聯絡人唯讀操作會先以 Published metadata 核對 `new_billingcontact` 的正式 Primary ID／Name、UserOwned、Audit、
  * 樂觀並行、必填 Lookup、欄型及 Active key `(new_contactid,new_tenantid)`，再查最多三筆資料。
@@ -36,12 +38,15 @@ internal sealed class BillingPersistenceContractException(string message) : Inva
 /// G4-1 的 Dataverse 交易候選。共用服務只允許固定測試組織與 JesusTest 商店設定進入，
 /// 實際欄位／key 讀回及 F4/F5 同交易能力確認前不支援任何持久寫入。
 /// </summary>
-internal sealed class D365BillingAuthority : IBillingAuthority
+internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEventOutbox
 {
     private const string Product = "GoodShepherd2";
     private const int Yes = 100000001;
     private const int TrialLifecycle = 100000002;
     private const int ActiveLifecycle = 100000003;
+    internal const string PaidOutboxEntity = "new_gs2billingeventoutbox";
+    internal const int PaidOutboxPending = 100000000;
+    internal const int PaidOutboxDispatched = 100000001;
     private readonly IDataverseConnectionManager manager;
     private readonly SchedulingOptions deployment;
     private readonly string providerCode;
@@ -79,9 +84,84 @@ internal sealed class D365BillingAuthority : IBillingAuthority
             RequirePublishedTenantShape(service);
             VerifyTenant(service, scope.TenantId);
             var transaction = new D365BillingTransaction(service, scope);
-            return operation(transaction);
+            var candidate = operation(transaction);
+            return candidate;
         }, cancellationToken);
         return Task.FromResult(result);
+    }
+
+    /// <summary>
+    /// 將已持久化的 outbox 事件交付前讀回；此方法不信任傳入 DTO 作為事件權威，
+    /// 只接受同組織、同教會、同帳期及同付款嘗試且完整欄位一致的 Pending／Dispatched 列。
+    /// 每次讀取獨立借用短期 lease，完成後即釋放，不把 SDK Entity 或連線交給 consumer。
+    /// </summary>
+    public Task<BillingPaidEventOutboxEntry?> ReadAsync(BillingPaidEvent expected, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        BillingPaidEventPublisher.ValidateMessage(expected);
+        cancellationToken.ThrowIfCancellationRequested();
+        RequireTestDeployment();
+        var entry = GoodShepherd2SchedulingCrmLease.Execute(manager, deployment.OrganizationId, service =>
+        {
+            RequirePublishedTenantShape(service);
+            VerifyTenant(service, expected.TenantId);
+            RequirePublishedPaidOutboxShape(service);
+            RequirePublishedPaymentAttemptShape(service);
+            RequirePublishedBillingPeriodShape(service);
+            return ReadPaidOutboxEntry(service, expected);
+        }, cancellationToken);
+        return Task.FromResult(entry);
+    }
+
+    /// <summary>
+    /// 只有 consumer 已完整成功才呼叫此確認。以原列 RowVersion CAS 設 Dispatched，
+    /// 提交回覆遺失時保留例外；dispatcher 用同 EventId 重送，讀回已確認列即可冪等完成。
+    /// </summary>
+    public Task MarkDispatchedAsync(BillingPaidEvent expected, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        BillingPaidEventPublisher.ValidateMessage(expected);
+        cancellationToken.ThrowIfCancellationRequested();
+        RequireTestDeployment();
+        GoodShepherd2SchedulingCrmLease.Execute(manager, deployment.OrganizationId, service =>
+        {
+            RequirePublishedTenantShape(service);
+            VerifyTenant(service, expected.TenantId);
+            RequirePublishedPaidOutboxShape(service);
+            RequirePublishedPaymentAttemptShape(service);
+            RequirePublishedBillingPeriodShape(service);
+            var current = ReadPaidOutboxEntity(service, expected.EventId);
+            VerifyOutboxContents(service, current, expected);
+            if (current.GetAttributeValue<OptionSetValue>("new_deliverystatus")?.Value == PaidOutboxDispatched)
+                return true;
+            if (current.GetAttributeValue<OptionSetValue>("new_deliverystatus")?.Value != PaidOutboxPending ||
+                string.IsNullOrWhiteSpace(current.RowVersion))
+                throw new BillingPersistenceContractException("The paid-event outbox state cannot be acknowledged.");
+
+            var target = new Entity(PaidOutboxEntity, current.Id)
+            {
+                RowVersion = current.RowVersion
+            };
+            target["new_deliverystatus"] = new OptionSetValue(PaidOutboxDispatched);
+            var update = new UpdateRequest
+            {
+                Target = target
+            };
+            update.Parameters["ConcurrencyBehavior"] = ConcurrencyBehavior.IfRowVersionMatches;
+            if (service.Execute(new ExecuteTransactionRequest
+                {
+                    Requests = new OrganizationRequestCollection { update },
+                    ReturnResponses = false
+                }) is not ExecuteTransactionResponse)
+                throw new BillingPersistenceContractException("The paid-event outbox acknowledgement was not committed.");
+
+            var readback = ReadPaidOutboxEntity(service, expected.EventId);
+            VerifyOutboxContents(service, readback, expected);
+            if (readback.GetAttributeValue<OptionSetValue>("new_deliverystatus")?.Value != PaidOutboxDispatched)
+                throw new BillingPersistenceContractException("The paid-event outbox acknowledgement was not read back.");
+            return true;
+        }, cancellationToken);
+        return Task.CompletedTask;
     }
 
     /// <summary>
@@ -121,6 +201,236 @@ internal sealed class D365BillingAuthority : IBillingAuthority
     }
 
     /// <summary>
+    /// 驗證 CR-A-014 暫定 outbox 所需的整體 Published metadata。此 gate 是使用候選欄位前的防漂移檢查，
+    /// 不代表這些欄位已在 goodshepherd20 發布；缺任何欄型、必填、Owner、稽核、RowVersion 或 Active key 時，
+    /// 在業務列查詢及交易提交前拒絕。
+    /// </summary>
+    internal static void RequirePublishedPaidOutboxShape(IOrganizationService service)
+    {
+        var response = service.Execute(new RetrieveEntityRequest
+        {
+            LogicalName = PaidOutboxEntity,
+            EntityFilters = EntityFilters.Entity | EntityFilters.Attributes | EntityFilters.Relationships,
+            RetrieveAsIfPublished = false
+        }) as RetrieveEntityResponse;
+        var metadata = response?.EntityMetadata;
+        if (metadata is null || metadata.LogicalName != PaidOutboxEntity ||
+            metadata.PrimaryIdAttribute != "new_gs2billingeventoutboxid" ||
+            metadata.PrimaryNameAttribute != "new_name" || metadata.OwnershipType != OwnershipTypes.OrganizationOwned ||
+            metadata.IsAuditEnabled?.Value != true || metadata.IsOptimisticConcurrencyEnabled != true ||
+            !HasRequiredString(metadata, "new_name", 100) || !HasRequiredString(metadata, "new_eventid", 36) ||
+            !HasRequiredLookup(metadata, "new_tenantid", "account") ||
+            !HasRequiredLookup(metadata, "new_billingperiodid", "new_billingperiod") ||
+            !HasRequiredLookup(metadata, "new_paymentattemptid", "new_paymentattempt") ||
+            !HasInteger(metadata, "new_amount") || !HasString(metadata, "new_currency", 3) ||
+            !HasUserLocalDateTime(metadata, "new_paidon") ||
+            !HasRequiredChoice(metadata, "new_deliverystatus", PaidOutboxPending, PaidOutboxDispatched) ||
+            metadata.Keys?.Count(key => key.LogicalName == "new_ak_gs2billingeventoutbox_event") != 1 ||
+            metadata.Keys?.SingleOrDefault(key => key.LogicalName == "new_ak_gs2billingeventoutbox_event") is not
+                { EntityKeyIndexStatus: EntityKeyIndexStatus.Active, KeyAttributes: ["new_eventid"] })
+            throw new BillingPersistenceContractException("The published paid-event outbox contract is incomplete.");
+    }
+
+    /// <summary>
+    /// 付款事件必須能由既有商戶單唯一鍵回到原付款嘗試，且該列以同一教會及帳期保存。
+    /// 先核對 Published metadata、兩把既有 Active key 的精確欄序與成功結果選項，再進行任何嘗試資料查詢。
+    /// </summary>
+    internal static void RequirePublishedPaymentAttemptShape(IOrganizationService service)
+    {
+        var response = service.Execute(new RetrieveEntityRequest
+        {
+            LogicalName = "new_paymentattempt",
+            EntityFilters = EntityFilters.Entity | EntityFilters.Attributes,
+            RetrieveAsIfPublished = false
+        }) as RetrieveEntityResponse;
+        var metadata = response?.EntityMetadata;
+        if (metadata is null || metadata.LogicalName != "new_paymentattempt" ||
+            metadata.PrimaryIdAttribute != "new_paymentattemptid" || metadata.PrimaryNameAttribute != "new_name" ||
+            metadata.OwnershipType != OwnershipTypes.OrganizationOwned ||
+            metadata.IsAuditEnabled?.Value != true || metadata.IsOptimisticConcurrencyEnabled != true ||
+            !HasRequiredString(metadata, "new_name", 100) || !HasRequiredString(metadata, "new_merchantorderno", 40) ||
+            !HasRequiredLookup(metadata, "new_tenantid", "account") ||
+            !HasRequiredLookup(metadata, "new_billingperiodid", "new_billingperiod") ||
+            !HasRequiredInteger(metadata, "new_attemptno") ||
+            !HasChoice(metadata, "new_outcome", 100000000, 100000001, 100000002, 100000003) ||
+            metadata.Keys?.Count(key => key.LogicalName == "new_ak_paymentattempt_orderno") != 1 ||
+            metadata.Keys?.SingleOrDefault(key => key.LogicalName == "new_ak_paymentattempt_orderno") is not
+                { EntityKeyIndexStatus: EntityKeyIndexStatus.Active, KeyAttributes: ["new_merchantorderno"] } ||
+            metadata.Keys?.Count(key => key.LogicalName == "new_ak_paymentattempt_sequence") != 1 ||
+            metadata.Keys?.SingleOrDefault(key => key.LogicalName == "new_ak_paymentattempt_sequence") is not
+                { EntityKeyIndexStatus: EntityKeyIndexStatus.Active, KeyAttributes: ["new_attemptno", "new_billingperiodid"] })
+            throw new BillingPersistenceContractException("The published payment-attempt readback contract is incomplete.");
+    }
+
+    /// <summary>付款事件來源帳期必須保留已發布的教會、金額、幣別、入帳日期及已付款狀態契約。</summary>
+    internal static void RequirePublishedBillingPeriodShape(IOrganizationService service)
+    {
+        var response = service.Execute(new RetrieveEntityRequest
+        {
+            LogicalName = "new_billingperiod",
+            EntityFilters = EntityFilters.Entity | EntityFilters.Attributes,
+            RetrieveAsIfPublished = false
+        }) as RetrieveEntityResponse;
+        var metadata = response?.EntityMetadata;
+        if (metadata is null || metadata.LogicalName != "new_billingperiod" ||
+            metadata.PrimaryIdAttribute != "new_billingperiodid" ||
+            !HasRequiredLookup(metadata, "new_tenantid", "account") ||
+            !HasInteger(metadata, "new_amount") || !HasString(metadata, "new_currency", 3) ||
+            !HasUserLocalDateTime(metadata, "new_paidon") ||
+            !HasChoice(metadata, "new_periodstatus", 100000000, 100000001, 100000002, 100000003, 100000004, 100000005))
+            throw new BillingPersistenceContractException("The published billing-period payment readback contract is incomplete.");
+    }
+
+    /// <summary>要求唯一指定的 RequiredLevel、型別與欄位長度，避免名稱相同但形狀不同的候邊界。</summary>
+    private static bool HasRequiredString(EntityMetadata entity, string name, int maxLength) =>
+        entity.Attributes?.OfType<StringAttributeMetadata>().SingleOrDefault(attribute => attribute.LogicalName == name)
+            is { MaxLength: var length, RequiredLevel.Value: AttributeRequiredLevel.ApplicationRequired } && length == maxLength;
+
+    /// <summary>Lookup 必須只有一個正式目標且是 ApplicationRequired，避免跨實體或空歸屬事件。</summary>
+    private static bool HasRequiredLookup(EntityMetadata entity, string name, string target) =>
+        entity.Attributes?.OfType<LookupAttributeMetadata>().SingleOrDefault(attribute => attribute.LogicalName == name)
+            is { Targets: { Length: 1 } targets, RequiredLevel.Value: AttributeRequiredLevel.ApplicationRequired } &&
+        targets[0] == target;
+
+    /// <summary>既有帳期金額欄只要求維持唯一 Whole Number 型別，列值完整性由原帳期讀回確認。</summary>
+    private static bool HasInteger(EntityMetadata entity, string name) =>
+        entity.Attributes?.OfType<IntegerAttributeMetadata>().Count(attribute => attribute.LogicalName == name) == 1;
+
+    /// <summary>既有帳期幣別欄只要求維持唯一固定長度字串型別，列值須再與付款事件逐字比對。</summary>
+    private static bool HasString(EntityMetadata entity, string name, int maxLength) =>
+        entity.Attributes?.OfType<StringAttributeMetadata>().SingleOrDefault(attribute => attribute.LogicalName == name)
+            is { MaxLength: var length } && length == maxLength;
+
+    /// <summary>既有入帳時間欄須為唯一 UserLocal DateAndTime，是否有值由已付款帳期資料列驗證。</summary>
+    private static bool HasUserLocalDateTime(EntityMetadata entity, string name) =>
+        entity.Attributes?.OfType<DateTimeAttributeMetadata>().SingleOrDefault(attribute => attribute.LogicalName == name)
+            is { Format: DateTimeFormat.DateAndTime, DateTimeBehavior.Value: "UserLocal" };
+
+    /// <summary>事件金額須是可無損保存的 Whole Number 欄位。</summary>
+    private static bool HasRequiredInteger(EntityMetadata entity, string name) =>
+        entity.Attributes?.OfType<IntegerAttributeMetadata>().SingleOrDefault(attribute => attribute.LogicalName == name)
+            is { RequiredLevel.Value: AttributeRequiredLevel.ApplicationRequired };
+
+    /// <summary>付款時間必須使用已核定 UserLocal／DateAndTime 欄位，不把缺時間或 DateOnly 當等價值。</summary>
+    private static bool HasRequiredUserLocalDateTime(EntityMetadata entity, string name) =>
+        entity.Attributes?.OfType<DateTimeAttributeMetadata>().SingleOrDefault(attribute => attribute.LogicalName == name)
+            is { Format: DateTimeFormat.DateAndTime, DateTimeBehavior.Value: "UserLocal",
+                RequiredLevel.Value: AttributeRequiredLevel.ApplicationRequired };
+
+    /// <summary>既有選項欄只檢查唯一欄位、固定選項值及無重複值；RequiredLevel 依發布基線另行維護。</summary>
+    private static bool HasChoice(EntityMetadata entity, string name, params int[] values)
+    {
+        var attribute = entity.Attributes?.OfType<PicklistAttributeMetadata>()
+            .SingleOrDefault(item => item.LogicalName == name);
+        if (attribute?.OptionSet.Options is not { } options || options.Count != values.Length)
+            return false;
+
+        return options.All(option => option.Value.HasValue) &&
+            options.Select(option => option.Value!.Value).Order().SequenceEqual(values.Order()) &&
+            options.Select(option => option.Value).Distinct().Count() == values.Length;
+    }
+
+    /// <summary>Choice 的候選數值集合必須完整，且所有列均有唯一數值。</summary>
+    private static bool HasRequiredChoice(EntityMetadata entity, string name, params int[] values)
+    {
+        var attribute = entity.Attributes?.OfType<PicklistAttributeMetadata>()
+            .SingleOrDefault(item => item.LogicalName == name);
+        if (attribute is not { RequiredLevel.Value: AttributeRequiredLevel.ApplicationRequired,
+                OptionSet.Options: { } options } || options.Count != values.Length)
+            return false;
+
+        return options.All(option => option.Value.HasValue) &&
+            options.Select(option => option.Value!.Value).Order().SequenceEqual(values.Order()) &&
+            options.Select(option => option.Value).Distinct().Count() == values.Length;
+    }
+
+    /// <summary>以原事件 key 讀回至多一筆 outbox，回傳值不含 SDK row 或連線資源。</summary>
+    internal static BillingPaidEventOutboxEntry? ReadPaidOutboxEntry(IOrganizationService service, BillingPaidEvent expected)
+    {
+        var row = ReadPaidOutboxEntity(service, expected.EventId);
+        VerifyOutboxContents(service, row, expected);
+        int status = row.GetAttributeValue<OptionSetValue>("new_deliverystatus")?.Value ?? -1;
+        if (status is not (PaidOutboxPending or PaidOutboxDispatched))
+            throw new BillingPersistenceContractException("The paid-event outbox has an unsupported delivery state.");
+        return new BillingPaidEventOutboxEntry(expected, status == PaidOutboxDispatched);
+    }
+
+    /// <summary>查唯一 EventId；零筆代表尚未建立，多筆代表 Active key 保護已失效。</summary>
+    internal static Entity ReadPaidOutboxEntity(IOrganizationService service, Guid eventId)
+    {
+        var query = new QueryExpression(PaidOutboxEntity)
+        {
+            ColumnSet = new ColumnSet("new_eventid", "new_tenantid", "new_billingperiodid", "new_paymentattemptid",
+                "new_amount", "new_currency", "new_paidon", "new_deliverystatus"),
+            TopCount = 2
+        };
+        query.Criteria.AddCondition("new_eventid", ConditionOperator.Equal, eventId.ToString("D"));
+        var rows = service.RetrieveMultiple(query).Entities;
+        if (rows.Count != 1 || rows[0].LogicalName != PaidOutboxEntity || rows[0].Id == Guid.Empty)
+            throw new BillingPersistenceContractException("The original paid-event outbox row is unavailable or ambiguous.");
+        return rows[0];
+    }
+
+    /// <summary>
+    /// 從原 EventId 讀回 outbox、唯一商戶單號對應的付款嘗試及原帳期，逐項核對教會、帳期、付款結果、
+    /// 金額、幣別與入帳時間。不得只靠 outbox 自我宣稱的 Lookup 接受另一張教會或另一筆原單。
+    /// </summary>
+    internal static void VerifyOutboxContents(IOrganizationService service, Entity row, BillingPaidEvent expected)
+    {
+        var paidAt = row.GetAttributeValue<DateTime?>("new_paidon");
+        var attempt = ReadPaidPaymentAttempt(service, expected.OrderNumber);
+        var period = service.Retrieve("new_billingperiod", expected.BillId,
+            new ColumnSet("new_tenantid", "new_amount", "new_currency", "new_periodstatus", "new_paidon"));
+        var periodPaidAt = period.GetAttributeValue<DateTime?>("new_paidon");
+        if (row.GetAttributeValue<string>("new_eventid") != expected.EventId.ToString("D") ||
+            row.GetAttributeValue<EntityReference>("new_tenantid") is not { LogicalName: "account" } tenant || tenant.Id != expected.TenantId ||
+            row.GetAttributeValue<EntityReference>("new_billingperiodid") is not { LogicalName: "new_billingperiod" } bill || bill.Id != expected.BillId ||
+            row.GetAttributeValue<EntityReference>("new_paymentattemptid") is not { LogicalName: "new_paymentattempt", Id: var attemptId } ||
+            attemptId != attempt.Id ||
+            row.GetAttributeValue<int?>("new_amount") is not int amount || amount != expected.Amount ||
+            row.GetAttributeValue<string>("new_currency") != expected.Currency || paidAt is null ||
+            ToUtc(paidAt.Value) != expected.PaidAtUtc ||
+            attempt.GetAttributeValue<string>("new_merchantorderno") != expected.OrderNumber ||
+            attempt.GetAttributeValue<EntityReference>("new_tenantid") is not { LogicalName: "account" } attemptTenant ||
+            attemptTenant.Id != expected.TenantId ||
+            attempt.GetAttributeValue<EntityReference>("new_billingperiodid") is not { LogicalName: "new_billingperiod" } attemptBill ||
+            attemptBill.Id != expected.BillId ||
+            attempt.GetAttributeValue<OptionSetValue>("new_outcome")?.Value != 100000000 ||
+            period is not { LogicalName: "new_billingperiod", Id: var periodId } || periodId != expected.BillId ||
+            period.GetAttributeValue<EntityReference>("new_tenantid") is not { LogicalName: "account" } periodTenant ||
+            periodTenant.Id != expected.TenantId ||
+            period.GetAttributeValue<int?>("new_amount") is not int periodAmount || periodAmount != expected.Amount ||
+            period.GetAttributeValue<string>("new_currency") != expected.Currency ||
+            period.GetAttributeValue<OptionSetValue>("new_periodstatus")?.Value != 100000002 ||
+            periodPaidAt is null || ToUtc(periodPaidAt.Value) != expected.PaidAtUtc)
+            throw new BillingPersistenceContractException("The paid-event outbox row does not match its original payment.");
+    }
+
+    /// <summary>只用既有 Active merchant-order key 讀取一筆原付款嘗試；缺列、重複或主鍵錯誤均拒絕。</summary>
+    private static Entity ReadPaidPaymentAttempt(IOrganizationService service, string orderNumber)
+    {
+        var query = new QueryExpression("new_paymentattempt")
+        {
+            ColumnSet = new ColumnSet("new_merchantorderno", "new_tenantid", "new_billingperiodid", "new_outcome"),
+            TopCount = 2
+        };
+        query.Criteria.AddCondition("new_merchantorderno", ConditionOperator.Equal, orderNumber);
+        var rows = service.RetrieveMultiple(query).Entities;
+        if (rows.Count != 1 || rows[0] is not { LogicalName: "new_paymentattempt", Id: var id } || id == Guid.Empty)
+            throw new BillingPersistenceContractException("The original payment attempt is unavailable or ambiguous.");
+        return rows[0];
+    }
+
+
+    /// <summary>UserLocal Dataverse 回讀依 SDK Kind 解讀；只輸出明確 UTC 供不可變事件比對。</summary>
+    private static DateTimeOffset ToUtc(DateTime value) => value.Kind switch
+    {
+        DateTimeKind.Utc => new DateTimeOffset(value),
+        DateTimeKind.Local => new DateTimeOffset(value.ToUniversalTime()),
+        _ => new DateTimeOffset(DateTime.SpecifyKind(value, DateTimeKind.Local).ToUniversalTime())
+    };
+
+    /// <summary>
     /// 驗固定 account 主鍵、產品、租戶／測試旗標及允許的生命週期。
     /// 授權仍由 endpoint／F4 在建立 scope 前取得，這項檢查不會將 GUID 升格為使用者權限。
     /// </summary>
@@ -135,6 +445,15 @@ internal sealed class D365BillingAuthority : IBillingAuthority
             account.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0 ||
             account.GetAttributeValue<OptionSetValue>("new_lifecyclestatus")?.Value is not (TrialLifecycle or ActiveLifecycle))
             throw new InvalidOperationException("The billing tenant is not an active test tenant.");
+    }
+
+    /// <summary>所有付款 outbox 租約建立前均限定到核定的 goodshepherd20 測試組織。</summary>
+    private void RequireTestDeployment()
+    {
+        if (deployment.Product != Product ||
+            deployment.OrganizationId != D365TenantApplicationAccountLookup.TestOrganizationId ||
+            !IsIdentifier(providerCode) || !IsIdentifier(merchantId))
+            throw new InvalidOperationException("The billing deployment scope is invalid.");
     }
 
     /// <summary>限制 Host 的供應商與商戶識別為有界 ASCII token，避免把不可信字串帶入查詢。</summary>

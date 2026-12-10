@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "2026-12-10 03:16 Asia/Taipei (UTC+08:00)：G3-4 fail-closed composition adapter 提交 5da9808b5；Host services 全解析、匿名拒絕及 authenticated request 不回 503。CR-A-012 欄鍵／F9-F4-F5 outbox／附件 authority 未發布，未接正式 D365 writer。G4-2／G3-4 其他可驗離線部分續辦；遠端整合 HEAD c2a92c6d，未推送／合併。",
+  "nextAction": "2026-12-10 13:30 Asia/Taipei (UTC+08:00)：G3-4 F9 typed dispatch 接線通過 Core 80/80、Webhook 34/34，G4-1 paid-event publisher / outbox readback+ack 接線通過定向與完整 Web.Tests 2657/2657。全方案 Release build 0 errors，串行測試 exit 0、Deployment 42 skipped。付款 CAS+outbox Create 未原子實作，CR-A-014/012/013/011/015 尚待線 C apply/readback；lane-A 持續進行，未整合。",
   "createdAt": "2026-12-08T05:04:12Z",
   "branch": "gs2/lane-a"
 }

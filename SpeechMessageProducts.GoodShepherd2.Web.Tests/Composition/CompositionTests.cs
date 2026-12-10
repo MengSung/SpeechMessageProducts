@@ -23,8 +23,10 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using SpeechMessage.Tenancy;
+using SpeechMessage.Approvals;
 using SpeechMessage.Hosting.Observability;
 using SpeechMessageProducts.GoodShepherd.Core.Billing;
+using SpeechMessageProducts.GoodShepherd.Core.InvoiceBridge;
 using SpeechMessageProducts.GoodShepherd.Core.Enrollment;
 using SpeechMessageProducts.GoodShepherd.Core.Onboarding;
 using SpeechMessageProducts.GoodShepherd2.Web.Composition;
@@ -187,6 +189,8 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
         builder.Services.AddLogging();
         builder.Services.AddSingleton<IDataverseConnectionManager>(
             new Mock<IDataverseConnectionManager>(MockBehavior.Strict).Object);
+        builder.Services.AddScoped<BillingPaidEventConsumer>(_ =>
+            (_, _) => System.Threading.Tasks.Task.FromResult(InvoiceBridgeResult.HandedOff));
 
         var app = global::SpeechMessageProducts.GoodShepherd2.Web.Program.BuildApplication(builder);
         try
@@ -209,6 +213,8 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
                 scope.ServiceProvider.GetRequiredService<IVenueBookingStore>());
             Assert.Same(venueStore, scope.ServiceProvider.GetRequiredService<IVenueAvailabilityReader>());
             Assert.IsType<D365BillingAuthority>(scope.ServiceProvider.GetRequiredService<IBillingAuthority>());
+            Assert.IsType<BillingPaidEventPublisher>(scope.ServiceProvider.GetRequiredService<IBillingEvents>());
+            Assert.IsType<D365BillingAuthority>(scope.ServiceProvider.GetRequiredService<IBillingPaidEventOutbox>());
             Assert.IsType<D365BillingOrderQuery>(scope.ServiceProvider.GetRequiredService<IBillingOrderQuery>());
             Assert.IsType<D365BillingReadStore>(scope.ServiceProvider.GetRequiredService<IBillingReadStore>());
             Assert.IsType<D365VirtualAccountBilling>(scope.ServiceProvider.GetRequiredService<IVirtualAccountBilling>());
@@ -217,6 +223,9 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
             var leaveEntryOptions = Assert.IsType<D365LeaveEntryOptions>(
                 scope.ServiceProvider.GetRequiredService<D365LeaveEntryOptions>());
             Assert.Same(leaveEntryOptions, scope.ServiceProvider.GetRequiredService<ILeaveEntryOptions>());
+            Assert.IsType<LeaveApprovalHandler>(scope.ServiceProvider.GetRequiredService<LeaveApprovalHandler>());
+            Assert.IsAssignableFrom<IApprovalTypedEventDispatcher>(
+                scope.ServiceProvider.GetRequiredService<IApprovalTypedEventDispatcher>());
             Assert.IsType<D365BillingD1RecipientAuthority>(
                 scope.ServiceProvider.GetRequiredService<IBillingD1RecipientAuthority>());
             Assert.IsType<BillingD1NotificationDispatcher>(
