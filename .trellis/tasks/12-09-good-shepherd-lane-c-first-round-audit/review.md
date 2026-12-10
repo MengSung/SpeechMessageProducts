@@ -26,3 +26,18 @@
 - 合併前全方案守門第一次回合 60 項發票測試因未設定 `EINVOICE_TEST_DB` 失敗，錯誤均為 `EInvoice.TestSupport.LocalDbFixture.CreateAsync` 拒絕未核准資料庫名稱。設定核准名稱 `EInvoice_Audit_Test` 後，Invoicing 118／118、MofGateway 99／99 通過。
 - 同一線 C 候選的完整 Release 守門重跑 32 份 TRX，15,962 通過、0 失敗、42 項 LiveGS2 略過未計通過。建置 0 警告／0 錯誤；文件說明 3,249／0；變更編碼檢查 3 檔、0 問題；方案列出 65 專案。`test.log` SHA-256 `8E9E0E48475C040A97C186674C0BACCDE724E9EDC908F4A3B6905337E619EE76`，完整輸出與 TRX 在 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/crb011-report-425b4a04-20261210-0301/full-configured/`。
 - 本輪差異只有報告與 Trellis 任務文件；無產品程式或 D365 schema 變更。外部雙模型審查因供應商額度不足未完成，未標記通過。
+
+
+## 2026-12-10 12:13 Asia/Taipei (UTC+08:00)
+
+- 依使用者核定將三線 28 個「自動測試通過（實機待補）」包分為「實機待補（已接 D365）」6 包與「實機待補（資料端未接）」22 包。逐項以目前 HEAD 的正式資料類別、組合註冊及 goodshepherd20 已發布讀回為準，缺任一證據者列未接。G1-6 因 `IPastoralTreeReader` 在目前 HEAD 尚無 D365 實作與註冊，保守列未接。
+- 總覽及三線頁已支援新狀態；一次性 Node VM renderer 核對兩張總覽卡計數 6／22，三線頁沒有狀態警告。`git diff --check` 通過。既有 28 項進度頁測試屬其他進度模組，不拿來證明本次 GS2 renderer；本次使用一次性 VM 驗證三線頁與總覽輸出。
+- 外部雙模型審查因供應商額度不足未完成，本次狀態與頁面核對是本機驗證，未標記為外部審查通過。
+
+
+## 2026-12-10 12:49 Asia/Taipei (UTC+08:00)
+
+- 依使用者 12:34 補充核對四頁，總頁 CSS 已恢復原六欄，四頁 CSS 與拆分前基底相同。總頁及 A／B／C 頁逐包狀態一致，兩種狀態總數為 6／22，分線為 A 3／7、B 2／10、C 1／5；36 列含開工與終點。
+- 進度資料只修改狀態、更新時間及狀態契約說明。既有工作包內容、SHA、讀回描述與歷史逐筆保持原文。四頁與三份 JS 的 UTF-8 無 BOM、CRLF 及末尾 CRLF 均通過；一次性實際 renderer 驗證保存於 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/progress-state-split-20261210-1248/summary.json。
+- 既有進度頁通用守門 28／28，檔案說明 3,249 檔、0 失敗。這些離線輸出只驗證頁面與文件，D365 讀回仍沿各包既有證據。
+- 外部雙模型審查因供應商額度不足未完成。

@@ -86,7 +86,7 @@ code{background:var(--tint);border-radius:4px;padding:0 4px}
 
   var esc = function (t) { return String(t == null ? '' : t).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
   var arr = function (x) { return Array.isArray(x) ? x : []; };
-  var OK = ['未開始', '進行中', '自動測試通過（實機待補）', '完成（自動測試通過）', '完成（測試環境實機）'];
+  var OK = ['未開始', '進行中', '實機待補（已接 D365）', '實機待補（資料端未接）', '完成（自動測試通過）', '完成（測試環境實機）'];
   var MOVED = /^已移交（線 ?([ABC])）$/;
   function base(s) { return String(s || '').replace('（縮減）', ''); }
   function validStatus(s) {
@@ -101,7 +101,8 @@ code{background:var(--tint);border-radius:4px;padding:0 4px}
     if (s.indexOf('（縮減）') > 0) return 'var(--purple)';
     if (s.indexOf('完成（測試環境實機）') === 0) return 'var(--green)';
     if (s.indexOf('完成') === 0) return '#3f8f6b';
-    if (s.indexOf('自動測試通過') === 0) return 'var(--amber)';
+    if (s === '實機待補（已接 D365）') return 'var(--amber)';
+    if (s === '實機待補（資料端未接）') return 'var(--blue)';
     if (s === '進行中') return 'var(--blue)';
     return 'var(--gray)';
   }
@@ -178,7 +179,8 @@ code{background:var(--tint);border-radius:4px;padding:0 4px}
     var s = d.status || '未開始';
     if (s === '未開始' && cur === p[0]) s = '進行中';
     if (!validStatus(s)) warns.push(p[0] + ' 的狀態「' + s + '」不是 00 §2 第 2 條允許的值。');
-    var done = base(s).indexOf('完成') === 0 || base(s).indexOf('自動測試通過') === 0 || MOVED.test(s);
+    var dataConnected = base(s) === '實機待補（已接 D365）';
+    var done = base(s).indexOf('完成') === 0 || dataConnected || MOVED.test(s);
     var late = !done && today > p[3];
     return '<tr><td><b>' + esc(p[0]) + '</b></td><td>' + esc(p[1]) + '</td><td>' + esc(p[2]) + '</td><td><span class="pill" style="background:' + color(s) + '">' + esc(s) + '</span>' + (late ? ' <span class="pill" style="background:var(--red)">已過最晚</span>' : '') + '</td><td>' + esc(d.started) + '</td><td>' + esc(d.finished) + '</td><td><code>' + esc(String(d.commit || '').slice(0, 8)) + '</code></td><td>' + esc(d.pending) + '</td></tr>';
   });

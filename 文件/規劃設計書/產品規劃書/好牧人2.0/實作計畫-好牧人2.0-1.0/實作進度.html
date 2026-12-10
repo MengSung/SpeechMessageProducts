@@ -71,7 +71,7 @@ small{color:var(--mute)}
   <section><h2>需要你處理的事</h2><div id="need"></div></section>
   <section><h2>總覽</h2><div class="cards" id="cards"></div><p><small id="updated"></small></p></section>
   <section><h2>計畫時程（W1＝2026-12-14；每格一個工作天）</h2><div class="gantt"><div class="gin" id="gantt"></div></div>
-    <div class="legend">顏色：<i style="background:var(--gray)"></i>未開始<i style="background:var(--blue)"></i>進行中<i style="background:var(--amber)"></i>實機待補<i style="background:#3f8f6b"></i>完成（自動測試）<i style="background:var(--green)"></i>完成（實機）<i style="background:var(--purple)"></i>縮減<i style="background:#e3e8ee"></i>放假<i style="background:#f5eedc"></i>緩衝週<i style="background:var(--red);width:3px"></i>今天。週次是「最晚」時點，依賴完成就可以提早。</div></section>
+    <div class="legend">顏色：<i style="background:var(--gray)"></i>未開始<i style="background:var(--blue)"></i>進行中<i style="background:var(--amber)"></i>實機待補（已接 D365）<i style="background:var(--blue)"></i>實機待補（資料端未接）<i style="background:#3f8f6b"></i>完成（自動測試）<i style="background:var(--green)"></i>完成（實機）<i style="background:var(--purple)"></i>縮減<i style="background:#e3e8ee"></i>放假<i style="background:#f5eedc"></i>緩衝週<i style="background:var(--red);width:3px"></i>今天。週次是「最晚」時點，依賴完成就可以提早。</div></section>
   <section><h2>工作包（36 列）</h2><table><thead><tr><th>工作包</th><th>名稱</th><th>線</th><th>計畫週次（最晚）</th><th>狀態</th><th>開始</th><th>完成</th><th>提交</th><th>待補</th><th>報告</th></tr></thead><tbody id="pkgs"></tbody></table></section>
   <section><h2>彩排（由線 C 主持，使用者做最後判定）</h2><table><thead><tr><th>彩排</th><th>內容</th><th>預定</th><th>結果</th><th>缺陷（阻擋／一般）</th><th>報告</th></tr></thead><tbody id="rh"></tbody></table><p><small>稽核結果記在 90 §4 與協作資料夾的「稽核」子資料夾；稽核指示見各線頁。</small></p></section>
   <section><h2>待補</h2><ul class="log" id="pending"></ul></section>
@@ -96,7 +96,7 @@ small{color:var(--mute)}
 
   var esc = function (t) { return String(t == null ? '' : t).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
   var arr = function (x) { return Array.isArray(x) ? x : []; };
-  var OK = ['未開始', '進行中', '自動測試通過（實機待補）', '完成（自動測試通過）', '完成（測試環境實機）'];
+  var OK = ['未開始', '進行中', '實機待補（已接 D365）', '實機待補（資料端未接）', '完成（自動測試通過）', '完成（測試環境實機）'];
   var MOVED = /^已移交（線 ?([ABC])）$/;
   function base(s) { return String(s || '').replace('（縮減）', ''); }
   function validStatus(s) {
@@ -111,7 +111,8 @@ small{color:var(--mute)}
     if (s.indexOf('（縮減）') > 0) return 'var(--purple)';
     if (s.indexOf('完成（測試環境實機）') === 0) return 'var(--green)';
     if (s.indexOf('完成') === 0) return '#3f8f6b';
-    if (s.indexOf('自動測試通過') === 0) return 'var(--amber)';
+    if (s === '實機待補（已接 D365）') return 'var(--amber)';
+    if (s === '實機待補（資料端未接）') return 'var(--blue)';
     if (s === '進行中') return 'var(--blue)';
     return 'var(--gray)';
   }
@@ -164,7 +165,7 @@ small{color:var(--mute)}
     return { k: k, lane: lane, label: lane };
   }
 
-  var counts = { '未開始': 0, '進行中': 0, '實機待補': 0, '完成': 0, '縮減': 0, '已過最晚': 0 };
+  var counts = { '未開始': 0, '進行中': 0, '實機待補（已接 D365）': 0, '實機待補（資料端未接）': 0, '完成': 0, '縮減': 0, '已過最晚': 0 };
   var rows = '', pend = '', groups = { A: '', B: '', C: '' };
   function track(inner) {
     var h = '';
@@ -181,11 +182,12 @@ small{color:var(--mute)}
     if (k.status === '未開始' && lv && lv.status && lv.status['工作包'] === p[0]) k = Object.assign({}, k, { status: '進行中' });
     if (k.status !== '（無資料）' && !validStatus(k.status)) warn.push(p[0] + ' 的狀態「' + k.status + '」不是 00 §2 第 2 條允許的值。');
     var b = base(k.status), segs = p[3], lastDay = segs[segs.length - 1][1];
-    /* 「自動測試通過（實機待補）」已合併，只差實機，不算落後；實機待補另列在待補清單。 */
-    var done = b.indexOf('完成') === 0 || b.indexOf('自動測試通過') === 0 || MOVED.test(String(k.status));
+    /* 正式資料端與必要結構均已讀回者不算落後；資料端未接者仍依原計畫日期判斷。 */
+    var dataConnected = b === '實機待補（已接 D365）';
+    var done = b.indexOf('完成') === 0 || dataConnected || MOVED.test(String(k.status));
     var late = !done && k.status !== '（無資料）' && today > lastDay;
     if (String(k.status).indexOf('（縮減）') > 0) counts['縮減']++;
-    if (b === '未開始') counts['未開始']++; else if (b === '進行中') counts['進行中']++; else if (b.indexOf('自動測試通過') === 0) counts['實機待補']++; else if (b.indexOf('完成') === 0) counts['完成']++;
+    if (b === '未開始') counts['未開始']++; else if (b === '進行中') counts['進行中']++; else if (b === '實機待補（已接 D365）') counts['實機待補（已接 D365）']++; else if (b === '實機待補（資料端未接）') counts['實機待補（資料端未接）']++; else if (b.indexOf('完成') === 0) counts['完成']++;
     if (late) counts['已過最晚']++;
     rows += '<tr><td><b>' + esc(p[0]) + '</b></td><td>' + esc(p[1]) + '</td><td>' + esc(r.label) + '</td><td>' + esc(p[4]) + '</td><td><span class="pill" style="background:' + color(k.status) + '">' + esc(k.status) + '</span>' + (late ? '<span class="pill late">已過最晚</span>' : '') + '</td><td>' + esc(k.started) + '</td><td>' + esc(k.finished) + '</td><td><small>' + esc(String(k.commit || '').slice(0, 12)) + '</small></td><td><small>' + esc(k.pending) + '</small></td><td><small>' + esc(k.report) + '</small></td></tr>';
     var bars = '';
@@ -216,7 +218,7 @@ small{color:var(--mute)}
   document.getElementById('pending').innerHTML = pend || '<li>目前沒有待補。</li>';
 
   var cards = '';
-  [['未開始', 'var(--gray)'], ['進行中', 'var(--blue)'], ['實機待補', 'var(--amber)'], ['完成', 'var(--green)'], ['縮減', 'var(--purple)'], ['已過最晚', 'var(--red)']].forEach(function (c) {
+  [['未開始', 'var(--gray)'], ['進行中', 'var(--blue)'], ['實機待補（已接 D365）', 'var(--amber)'], ['實機待補（資料端未接）', 'var(--blue)'], ['完成', 'var(--green)'], ['縮減', 'var(--purple)'], ['已過最晚', 'var(--red)']].forEach(function (c) {
     cards += '<div class="card"><b style="color:' + c[1] + '">' + counts[c[0]] + '</b>' + c[0] + '</div>';
   });
   document.getElementById('cards').innerHTML = cards;
