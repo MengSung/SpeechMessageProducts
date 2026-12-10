@@ -228,3 +228,9 @@ G4-1：新增 BillingPaidEventPublisher，讀回既存 CR-A-014 outbox，使用�
 驗證：定向 Web Release 137／137、完整 Web.Tests Release 2,657／2,657，零失敗／略過；完整方案 Release build 0 errors、67 warnings；串行全方案 Release 測試 exit 0、0 failures、Deployment.Tests 42 skipped。全方案測試總數／彙總 TRX 本次未保存，不宣稱全方案零略過。文件說明檢查 3,323 檔零失敗，13 個變更 C# 檔為 UTF-8 無 BOM、CRLF、檔尾 CRLF，ProgressPage 28／28，git diff --check 通過。
 
 未連 D365、LINE、銀行或 SQL，未執行 LiveGS2 或付款操作。外部雙模型審查因供應商額度不足未完成，未呼叫外部模型。整合遠端仍為 9794d7ee5791961576c3803276a6495aed85633f；gs2-merge.lock 此刻空閒，但整合工作樹仍有非線 A 未追蹤封存任務，依 02 §8 不作刪除／移動或整合寫入。lane-A 維持進行中。
+
+## 2026-12-10 22:01 Asia/Taipei (UTC+08:00) G3-2 CR-A-011 Boolean 欄位型別複核
+
+CR-A-011 對帳確認 `new_needsapproval` 是 Published Boolean。新增紅燈案例驗證舊 adapter 對 Boolean 回讀拒絕、對錯誤 Choice metadata 卻放行；修正後 Published gate 僅接受 Boolean metadata，SDK 欄值只接受 `bool`。Web `D365VenueBookingStoreTests` 13／13、Venue／Composition Release 79／79，Core `VenueBookingTests` net10.0 與 net48 各 18／18 通過。文件守門 3,323 檔零失敗，修改 C# UTF-8 無 BOM、純 CRLF、末尾 CRLF，`git diff --check` 通過。
+
+修正已以 `G3-2 fix: 對齊場地核准布林欄位型別` 提交 `42b616809609304f9efacf8b345d9420ba44d724` 推送至 `origin/gs2/lane-a-r1-integration`。這些是合成 SDK／Host 證據。沒有新鮮 CR-A-011 Published schema／Active key 回執，F12 V2 尚未發布，未連 D365 或執行 LiveGS2；G3-2 仍進行中。外部雙模型審查因供應商額度不足未完成，未呼叫外部模型。
