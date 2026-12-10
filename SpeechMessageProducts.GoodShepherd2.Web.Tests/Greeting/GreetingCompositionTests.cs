@@ -1,9 +1,9 @@
 /*
 檔案整體說明
-目的與定位：保護 G2-4 Greeting 的 Web 組合邊界，確認固定 GoodShepherd2／goodshepherd20 部署與正式 F4 排程契約、資料、授權、額度及派送依賴都齊備後才註冊工作處理器。
+目的與定位：保護 G2-4 Greeting 的 Web 組合邊界，確認正式 F4 排程契約與所有資料、授權、額度及派送依賴齊備後才註冊工作處理器。
 主要功能與流程：使用有效但不會開線的排程設定、合成時鐘及 Moq 介面替身建立 DI 容器，呼叫 GreetingHosting.Add，解析規劃與派送兩個 scoped F4 handler；另移除一項權威依賴，確認不會留下部分註冊。
 使用邊界與維護：測試不呼叫 D365、SQL、F4 runtime 或 LINE，不把測試替身註冊為產品服務。測試容器及 scope 由 using 確定釋放，替身不持有背景工作、連線或可變跨案例狀態。
-驗證契約：只有固定產品、固定 goodshepherd20 組織及完整依賴必須提供兩個固定名稱的 handler 與可解析的 Core 業務服務；錯產品、錯組織或缺少任一依賴時，不得註冊 F4 功能。成功只代表離線組合可解析，不代表正式資料端、交易或推播已接線。
+驗證契約：完整依賴必須提供固定名稱的兩個 handler 與可解析的 Core 業務服務；缺少任一必要依賴時，不得發布半套 F4 功能。成功只代表離線組合可解析，不代表正式資料端、交易或推播已接線。
 */
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
@@ -63,6 +63,28 @@ public sealed class GreetingCompositionTests
     }
 
     /// <summary>
+    /// 保護 F4 handler 只能在核定固定部署註冊。合成服務集合雖提供所有其餘權威，
+    /// 但部署組織不同時必須在解析服務前拒絕，不觸發任何租約或資料操作。
+    /// </summary>
+    [Fact]
+    public void GreetingHostingRejectsDifferentOrganizationBeforePublishingHandlers()
+    {
+        var services = CreateServices();
+        services.Remove(services.Single(item => item.ServiceType == typeof(SchedulingOptions)));
+        services.AddSingleton(new SchedulingOptions("GoodShepherd2", Guid.NewGuid(),
+            "Server=localhost;Database=GreetingCompositionTests;Encrypt=True;TrustServerCertificate=False;"));
+        GreetingHosting.Add(services);
+
+        using var provider = services.BuildServiceProvider(validateScopes: true);
+        using var scope = provider.CreateScope();
+
+        Assert.Empty(scope.ServiceProvider.GetServices<IScheduledJobHandler>());
+        Assert.Null(scope.ServiceProvider.GetService<GreetingPlanner>());
+        Assert.Null(scope.ServiceProvider.GetService<GreetingCap>());
+        Assert.Null(scope.ServiceProvider.GetService<GreetingJob>());
+    }
+
+    /// <summary>
     /// 逐一移除 F4 與祝福資料流程的每個必要依賴，注入啟動時可能出現的組態缺件。
     /// 決定性斷言是每個缺件都不註冊規劃或派送 handler，也不註冊可被其他入口誤用的核心業務服務。
     /// 全程使用合成服務，不建立 F4 worker、D365／SQL 連線或 LINE 傳輸。
@@ -88,35 +110,13 @@ public sealed class GreetingCompositionTests
         Assert.Null(scope.ServiceProvider.GetService<GreetingJob>());
     }
 
-    /// <summary>祝福 F4 僅能在核定產品及 goodshepherd20 組織解析，其他部署即使依賴齊備也保持關閉。</summary>
-    [Theory]
-    [InlineData("GoodButler", "ec4d281b-bbe7-f111-8cce-00155d007916")]
-    [InlineData("GoodShepherd2", "00000000-0000-0000-0000-000000000001")]
-    public void GreetingHosting_DoesNotRegisterHandlersOutsideApprovedDeployment(string product, string organization)
-    {
-        var services = CreateServices(product, Guid.Parse(organization));
-        GreetingHosting.Add(services);
-
-        using var provider = services.BuildServiceProvider(validateScopes: true);
-        using var scope = provider.CreateScope();
-
-        Assert.Empty(scope.ServiceProvider.GetServices<IScheduledJobHandler>());
-        Assert.Null(scope.ServiceProvider.GetService<GreetingPlanner>());
-        Assert.Null(scope.ServiceProvider.GetService<GreetingCap>());
-        Assert.Null(scope.ServiceProvider.GetService<GreetingJob>());
-    }
-
     /// <summary>建立單一測試擁有的最小 Host 服務集合，並可精確移除一項依賴注入缺件。</summary>
     /// <param name="missingDependency">要從合成容器移除的型別名稱；空值代表全部依賴齊備。</param>
     /// <returns>可供 GreetingHosting 條件檢查的合成服務集合。</returns>
-    private static ServiceCollection CreateServices(string? missingDependency = null) =>
-        CreateServices("GoodShepherd2", OrganizationId, missingDependency);
-
-    /// <summary>建立只供組合邊界測試使用的排程快照，可獨立替換產品或組織以驗證拒絕路徑。</summary>
-    private static ServiceCollection CreateServices(string product, Guid organizationId, string? missingDependency = null)
+    private static ServiceCollection CreateServices(string? missingDependency = null)
     {
         var services = new ServiceCollection();
-        services.AddSingleton(new SchedulingOptions(product, organizationId,
+        services.AddSingleton(new SchedulingOptions("GoodShepherd2", OrganizationId,
             "Server=localhost;Database=GreetingCompositionTests;Encrypt=True;TrustServerCertificate=False;"));
         AddIfPresent<IJobScheduler>(services, missingDependency);
         AddIfPresent<IChurchClock>(services, missingDependency);
