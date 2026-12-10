@@ -19,6 +19,7 @@ MapLaneB 映射帶 LIFF Authentication Filter 的 QR route，Church 與 Channel 
 Logo 上傳需由部署明確啟用，並具備 F7、F8、F4 權威轉接及平台 SQL。公開素材仍由 F7 單一 owner 提供，
 到期回收借用 F4 持久工作及同教會雙鎖，參數在註冊時完成驗證。
 註冊與本人資料入口使用固定組織及 LIFF 組態。送審須具備 F9、F8 與 F5，F4 到期工作沿用整合 Host。
+MemberBinding 資料 owner 與正式 F4 MenuSetService 到齊時才註冊同交易用途處理器；正式邀請文字入口仍須三種用途 owner 全部齊備。
 邀請文字只在註冊權威範圍解析與原兌換服務時啟用。處理器只借用當次原事件及正式教會範圍。
 佈告讀取與管理借用固定測試組織、教會與 LIFF 組態；F8 及資料保護金鑰環由 Host 持有。
 Reply 需要行事曆與本人通知來源，並使用同一驗簽事件、配發及教會選擇。HTTP 傳輸由 Host 於停止時釋放。
@@ -259,6 +260,7 @@ internal static class LaneBComposition
         }
         AddMenuCapacity(builder);
         AddMenuOperations(builder);
+        AddMemberInvitePurposeHandler(builder);
         if (builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IMenuBuildJobOperations)) &&
             builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IMenuBuildCapacity)))
         {
@@ -403,6 +405,35 @@ internal static class LaneBComposition
             builder.Services.TryAddScoped<IBulletinReplySender, BulletinLineReplySender>();
             builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<IChurchMessageHandler, BulletinReplyHandler>());
         }
+    }
+
+    /// <summary>只在固定 goodshepherd20 且正式 F4 會友宮格服務可用時註冊 MemberBinding 交易 owner。</summary>
+    private static void AddMemberInvitePurposeHandler(WebApplicationBuilder builder)
+    {
+        var services = builder.Services;
+        if (!services.Any(descriptor => descriptor.ServiceType == typeof(SchedulingOptions)) ||
+            !services.Any(descriptor => descriptor.ServiceType == typeof(IDataverseConnectionManager)) ||
+            !services.Any(descriptor => descriptor.ServiceType == typeof(IInviteScopeVerifier)) ||
+            !services.Any(descriptor => descriptor.ServiceType == typeof(IInviteMessageRedemptionService)) ||
+            !services.Any(descriptor => descriptor.ServiceType == typeof(IInviteWebhookScopeResolver)) ||
+            !services.Any(descriptor => descriptor.ServiceType == typeof(IMenuSetService) &&
+                descriptor.ImplementationType == typeof(MenuSetService)) ||
+            !Guid.TryParseExact(builder.Configuration["Channels:OrganizationId"], "D", out var organizationId) ||
+            organizationId != VerseSeedImporter.TestOrganizationId)
+            return;
+
+        services.TryAddScoped<D365MemberInviteBindingStore>(provider =>
+        {
+            var deployment = provider.GetRequiredService<SchedulingOptions>();
+            if (deployment.Product != GoodShepherd2Product.Name || deployment.OrganizationId != organizationId)
+                throw new InvalidOperationException("會友邀請綁定只能使用固定 goodshepherd20 測試部署。");
+            return new D365MemberInviteBindingStore(provider.GetRequiredService<IDataverseConnectionManager>(),
+                provider.GetRequiredService<IInviteScopeVerifier>(), deployment,
+                provider.GetRequiredService<TimeProvider>());
+        });
+        services.TryAddScoped<IMemberInviteBindingStore>(provider =>
+            provider.GetRequiredService<D365MemberInviteBindingStore>());
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<IInvitePurposeHandler, MemberInvitePurposeHandler>());
     }
 
     /// <summary>只有部署組態明確指向 goodshepherd20 時才註冊 G1-6 完整樹讀取器。</summary>

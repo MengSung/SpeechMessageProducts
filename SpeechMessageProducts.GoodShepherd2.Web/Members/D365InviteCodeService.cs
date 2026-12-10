@@ -182,15 +182,13 @@ internal sealed class D365InviteCodeService(
                     TryReadRedemption(invite, request, codeHash!, subjectDigest, now, out var previous))
                     return previous;
 
+                // 任一用途只要出現耗用欄位，就必須是上方完整核對的原事件收據；部分狀態不能被記成新失敗，
+                // 也不能再交給用途 owner 當作尚未耗用的邀請。
+                if (invite is not null && HasAnyRedemptionFields(invite))
+                    return null;
+
                 if (!deferPurposeOwner && invite?.GetAttributeValue<OptionSetValue>("new_purpose") is { Value: 100000000 })
                     throw new InvalidOperationException("管理員邀請必須由同交易綁定用途 owner 完成兌換。");
-
-                if (invite is not null && ReadInviteScope(invite) is { } administratorScope &&
-                    administratorScope.ChannelId == request.Scope.ChannelId &&
-                    (request.Scope.ChurchId == Guid.Empty || request.Scope.ChurchId == administratorScope.ChurchId) &&
-                    invite.GetAttributeValue<OptionSetValue>("new_purpose") is { Value: 100000000 } &&
-                    HasAnyRedemptionFields(invite))
-                    return null;
 
                 var failure = ReadFailure(service, request.Scope.ChannelId, subjectDigest, now, cancellationToken);
                 if (failure.IsLocked(now))
@@ -420,10 +418,13 @@ internal sealed class D365InviteCodeService(
             return false;
 
         var expectedDigest = subjectDigest;
-        if (purpose == InvitePurpose.Administrator && IsSet(row, "new_usedbycontactid"))
+        if (IsSet(row, "new_usedbycontactid"))
         {
             if (row.GetAttributeValue<EntityReference>("new_usedbycontactid") is not
                 { LogicalName: "contact", Id: var usedByContactId } || usedByContactId == Guid.Empty)
+                return false;
+            if (purpose == InvitePurpose.MemberBinding &&
+                (!ReadTargetContact(row, out var targetContactId) || targetContactId != usedByContactId))
                 return false;
             expectedDigest = D365AdminBindingStore.CreateBindingKey(scope.Value.ChurchId, request.LineUserId);
         }
@@ -921,7 +922,7 @@ internal sealed class D365InviteCodeService(
         : $"GoodShepherd2 邀請 一般 {PurposeValue(request.Purpose)}";
 
     /// <summary>每次資料操作前以已發布 metadata 確認唯一鍵、RowVersion 與受保護明碼欄仍符合候選契約。</summary>
-    private static void VerifyInviteSchema(IOrganizationService service)
+    internal static void VerifyInviteSchema(IOrganizationService service)
     {
         if (service.Execute(new RetrieveEntityRequest
             {

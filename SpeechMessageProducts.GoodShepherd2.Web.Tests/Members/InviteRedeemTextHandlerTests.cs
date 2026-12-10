@@ -14,11 +14,14 @@ using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using SpeechMessage.Access;
 using SpeechMessage.Liff.AspNetCore;
+using SpeechMessageProducts.GoodShepherd.Core.MenuSets;
 using SpeechMessageProducts.GoodShepherd.Core.Invites;
 using SpeechMessageProducts.GoodShepherd2.Web.Composition;
 using SpeechMessageProducts.GoodShepherd2.Web.LaneB;
 using SpeechMessageProducts.GoodShepherd2.Web.Members;
+using SpeechMessageProducts.GoodShepherd2.Web.Menus;
 using SpeechMessage.Scheduling;
+using SpeechMessageProducts.GoodShepherd2.Web.Daily.Seed;
 using Xunit;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Members;
@@ -368,6 +371,33 @@ public sealed class InviteRedeemTextHandlerTests
         Assert.Same(services.GetRequiredService<D365InviteCodeService>(), inviteCodes);
         Assert.Same(services.GetRequiredService<D365InviteCodeService>(), messageRedemptions);
         Assert.Same(services.GetRequiredService<D365InviteWebhookScopeResolver>(), resolver);
+    }
+
+    /// <summary>MemberBinding owner 只在固定測試組織與實際 F4 service 都存在時加入組合，不提前註冊不完整文字入口。</summary>
+    [Fact]
+    public void LaneBComposition_RegistersMemberBindingPurposeOnlyWithFixedOrganizationAndF4()
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Channels:OrganizationId"] = VerseSeedImporter.TestOrganizationId.ToString("D"),
+            ["MenuSets:GroupLeaderRoleCode"] = string.Empty
+        });
+        builder.Services.AddSingleton(new SchedulingOptions("GoodShepherd2", VerseSeedImporter.TestOrganizationId,
+            "Server=synthetic.invalid;Database=GoodShepherd2Platform;Integrated Security=true;Encrypt=true"));
+        builder.Services.AddSingleton(new LiffOptions("5678", Channel, "1234-abcd"));
+        builder.Services.AddSingleton<global::ToolUtilityNameSpace.Dataverse.IDataverseConnectionManager>(
+            new Mock<global::ToolUtilityNameSpace.Dataverse.IDataverseConnectionManager>(MockBehavior.Strict).Object);
+        builder.Services.AddSingleton(Mock.Of<IAccessPolicy>());
+        builder.Services.AddScoped<IMenuSetService, MenuSetService>();
+
+        LaneBComposition.AddLaneB(builder);
+
+        Assert.Single(builder.Services.Where(descriptor => descriptor.ServiceType == typeof(IMemberInviteBindingStore)));
+        Assert.Single(builder.Services.Where(descriptor => descriptor.ServiceType == typeof(IInvitePurposeHandler) &&
+            descriptor.ImplementationType == typeof(MemberInvitePurposeHandler)));
+        Assert.Empty(builder.Services.Where(descriptor => descriptor.ServiceType == typeof(IChurchMessageHandler) &&
+            descriptor.ImplementationType == typeof(InviteRedeemTextHandler)));
     }
 
     /// <summary>明選與專用原 F9 決定 owner 都只在固定 goodshepherd20 組態註冊。</summary>

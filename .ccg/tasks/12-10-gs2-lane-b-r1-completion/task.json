@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "G1-7 三用途訊息入口已安全改為候選交接，定向 78／78、Web.Tests 2,714／2,714；仍缺 MemberBinding 原子綁定 owner、ProxyRegistration 的 LIFF／草稿同交易 owner與 Host/F4 組合。G1-6 的權限列回執已補記，但 new_tenantsetting 執行期 Active key 與封存不一致未釐清，不重跑寫入。",
+  "nextAction": "G1-7 已修正完成 MemberBinding 交易回執使用綁定鍵時的原事件重送讀回，並以 4 個部分耗用欄位案例保護 fail closed；Web.Tests Release 2723/2723、檔案說明 3333/0。仍缺 MemberBinding 正向 ExecuteTransaction 合成 SDK 驗收、ProxyRegistration LIFF／草稿用途 owner 與三用途 Host/F4 組合。先完成 G1-7，再依序續 G1-6、G2-1、G2-3、G2-4、G3-1、G3-3、G4-5、G5-4。G1-6 new_tenantsetting key 差異待線 C 對帳，不重跑資料寫入。",
   "createdAt": "2026-12-10T23:21:00+08:00",
   "branch": "gs2/lane-b"
 }

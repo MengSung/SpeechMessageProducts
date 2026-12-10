@@ -5,7 +5,7 @@
 作正式邀請主鍵，保存教會、Channel、用途、雜湊、期限及受保護明碼。測試從 SDK CreateRequest 斷言實際投影，
 不能只驗 mock 呼叫次數。另確認回傳明碼與儲存值不同，且時間精確依一般邀請的十四天期限計算。
 使用邊界與維護：測試每案建立並釋放唯一合成租約和臨時資料保護 provider，不建立網路連線、不接觸 D365、LINE、
-User Secrets 或部署金鑰。訊息入口在任一用途 owner 尚未提交時重送原事件，並斷言邀請耗用欄與失敗窗口均未變更；它不取代用途 owner 的同交易測試。假 SDK 在測試結束後不保留請求，確定性斷言保護建立鍵及敏感資料不以明碼落盤。
+User Secrets 或部署金鑰。訊息入口在用途 owner 尚未提交時重送原事件，並驗證已完成的 MemberBinding 綁定鍵回執可被原事件讀回；任一用途只要有部分耗用欄位即拒絕且不增加失敗窗口。這些回讀測試不取代用途 owner 的同交易測試。假 SDK 在測試結束後不保留請求，確定性斷言保護建立鍵及敏感資料不以明碼落盤。
 */
 using System.Linq;
 using System.Globalization;
@@ -249,6 +249,67 @@ public sealed class D365InviteCodeServiceTests
         fixture.AssertAllLeasesReleased();
     }
 
+    /// <summary>MemberBinding owner 已用 church／LINE binding key 完成交易後，原 webhook 重送讀回同一用途收據。</summary>
+    [Fact]
+    public async Task RedeemForDispatchAsync_ReplaysCompletedMemberBindingUsingBindingKey()
+    {
+        var fixture = new InviteServiceFixture(Now);
+        var issue = IssueRequest();
+        var issued = await fixture.Service.IssueAsync(issue, default);
+        var redeem = RedeemRequest(issue.Scope.ChurchId, issue.Scope.ChannelId,
+            "U0123456789abcdef0123456789abcdef", Guid.NewGuid(), issued.Code) with
+        {
+            SourceWebhookEventId = "original-member-binding-event"
+        };
+        var original = await fixture.Service.RedeemForDispatchAsync(redeem, default);
+        Assert.NotNull(original);
+
+        fixture.Database.SetInviteRedemptionField(issued.InviteId, "new_usedon", Now.AddMinutes(-1).UtcDateTime);
+        fixture.Database.SetInviteRedemptionField(issued.InviteId, "new_usedbycontactid",
+            new EntityReference("contact", issue.TargetContactId!.Value));
+        fixture.Database.SetInviteRedemptionField(issued.InviteId, "new_redeemoperationid", redeem.OperationId.ToString("D"));
+        fixture.Database.SetInviteRedemptionField(issued.InviteId, "new_redeemersubjectdigest",
+            D365AdminBindingStore.CreateBindingKey(issue.Scope.ChurchId, redeem.LineUserId));
+
+        var replay = await fixture.Service.RedeemForDispatchAsync(redeem, default);
+
+        Assert.NotNull(replay);
+        Assert.Equal(original!.InviteId, replay!.InviteId);
+        Assert.Equal(original.OperationId, replay.OperationId);
+        Assert.Equal(original.SourceWebhookEventId, replay.SourceWebhookEventId);
+        Assert.Equal(InvitePurpose.MemberBinding, replay.Purpose);
+        Assert.Equal(issue.TargetContactId, replay.TargetContactId);
+        Assert.Empty(fixture.Database.ReadRows("new_inviteredeemfailure"));
+        fixture.AssertAllLeasesReleased();
+    }
+
+    /// <summary>任何用途的單一耗用欄位都視為不確定部分提交，不記失敗、不把邀請再交給用途 owner。</summary>
+    [Theory]
+    [InlineData("new_usedon")]
+    [InlineData("new_usedbycontactid")]
+    [InlineData("new_redeemoperationid")]
+    [InlineData("new_redeemersubjectdigest")]
+    public async Task RedeemForDispatchAsync_PartiallyConsumedInviteFailsClosedWithoutRecordingFailure(string field)
+    {
+        var fixture = new InviteServiceFixture(Now);
+        var issue = IssueRequest();
+        var issued = await fixture.Service.IssueAsync(issue, default);
+        fixture.Database.SetInviteRedemptionField(issued.InviteId, field, field switch
+        {
+            "new_usedon" => Now.AddMinutes(-1).UtcDateTime,
+            "new_usedbycontactid" => new EntityReference("contact", issue.TargetContactId!.Value),
+            "new_redeemoperationid" => Guid.NewGuid().ToString("D"),
+            _ => new string('a', 64)
+        });
+        var redeem = RedeemRequest(issue.Scope.ChurchId, issue.Scope.ChannelId,
+            "U0123456789abcdef0123456789abcdef", Guid.NewGuid(), issued.Code);
+
+        Assert.Null(await fixture.Service.RedeemForDispatchAsync(redeem, default));
+
+        Assert.Empty(fixture.Database.ReadRows("new_inviteredeemfailure"));
+        fixture.AssertAllLeasesReleased();
+    }
+
     /// <summary>管理員文字入口只回傳同原事件的候選；邀請未被耗用，直到綁定交易 owner 提交完整結果。</summary>
     [Theory]
     [InlineData(InvitePurpose.Administrator)]
@@ -425,6 +486,19 @@ public sealed class D365InviteCodeServiceTests
         {
             lock (gate)
                 return creates.GetValueOrDefault(table);
+        }
+
+        /// <summary>只在合成資料庫中注入單一邀請耗用欄，模擬 owner 交易留下的部分或完成結果。</summary>
+        internal void SetInviteRedemptionField(Guid inviteId, string field, object value)
+        {
+            lock (gate)
+            {
+                var existing = rows["new_memberinvite"].TryGetValue(inviteId, out var row)
+                    ? row : throw new InvalidOperationException("合成邀請列不存在。");
+                var updated = Clone(existing);
+                updated[field] = value;
+                rows["new_memberinvite"][inviteId] = updated;
+            }
         }
 
         /// <summary>故障注入只改合成摘要，供驗證不完整鎖定資料被服務拒絕，正式服務不提供此操作。</summary>
