@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "G1-7 仍缺 ProxyRegistration owner、三用途完整 Host/F4、fresh invite schema 與 LiveGS2；大寫／小寫摘要相容修補已測 6/6。G1-6 new_tenantsetting key 差異待線 C 對帳。G2-1 146/146 離線，Prayer F6 writer／proxy writer 缺；G2-3 129/129 離線，Care outbox／原小組欄與 F4 owner 缺；G2-4 22/22 離線，Published 欄鍵與交易/F5 owner 缺，handlers 關閉。G3-1 calendar gate／authority／endpoint／composition 定向 26/26，事件／blocked-date D365 transaction owner、reminder durable outbox/F4 與原來源提交權威缺。接續 G3-3、G4-5、G5-4 可離線部分。",
+  "nextAction": "G1-7 仍缺 ProxyRegistration owner、三用途完整 Host/F4、fresh invite schema 與 LiveGS2；大寫／小寫摘要相容修補已測 6/6。G1-6 new_tenantsetting key 差異待線 C 對帳。G2-1 Prayer／proxy writers、G2-3 Care outbox／F4 owner、G2-4 Greeting 欄鍵／交易／F5 owner、G3-1 D365 同交易 writers／reminder outbox/F4 owner均待。G3-3 本輪 Service postback/admin/transaction capability 與 Core summary jobs 離線 Web 46/46、Core net10 10/10、net48 10/10；缺 D365 slot CAS、defaults store、F4 reminders/summaries 與 F5 authority。續做 G4-5、G5-4 可離線部分。",
   "createdAt": "2026-12-10T23:21:00+08:00",
   "branch": "gs2/lane-b"
 }
