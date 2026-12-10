@@ -5,7 +5,7 @@
   "description": "依 2026-12-10 第 3 版三線指示，從已提交 SHA 與回執接續線 B，完成可在測試環境安全完成的第一輪資料端、Host/F4、LiveGS2、報告與整合。外部雙模型審查依使用者指示暫停。",
   "status": "in_progress",
   "currentPhase": "implementation",
-  "nextAction": "G1-7 仍是第一個未完成包。沿既有 CX-035 A 與 CR-B-005／009／010 候選，繼續完成 MemberBinding／ProxyRegistration 用途接手與 AddLaneB 入口；新鮮 Published 欄鍵與同交易 owner 未交付前維持 fail closed。不可等待外部條件，平行續做 G1-6 後續包的本地部分；G1-6 R2-B-006 仍待 g201 new_pastoralnode F8 權限讀回。下一批按序接續 G2-1 Prayer／Proxy、G2-3、G2-4、G3-1、G3-3、G4-5、G5-4。",
+  "nextAction": "G1-7 仍是第一個未完成包。最新 AddLaneB／invite／F9 定向 Release 42／42，SHA-256 FAB46D501BA7632D79C0B7D5F2107C63CDE01E8E3E3223F3753357CD67E65065。生產端只有 Administrator IInvitePurposeHandler，MemberBinding／ProxyRegistration 持久 owner 與安全續作尚缺；不得用空 handler 讓 InviteRedeemTextHandler 消耗邀請。續作 CX-035 A／CR-B-005／009／010 候選，完成安全用途 owner 及 AddLaneB 入口；G1-6 R2-B-006 仍待 g201 new_pastoralnode F8 權限讀回，按序接續 G2-1、G2-3、G2-4、G3-1、G3-3、G4-5、G5-4。",
   "dev_type": null,
   "scope": "好牧人 2.0 第一輪補完：G1-7、G1-6、G2-1、G2-3、G2-4、G3-1、G3-3、G4-5、G5-4；僅 goodshepherd20 測試組織與核定測試教會；線 B 不寫 D365 結構；外部雙模型審查暫停",
   "package": null,
@@ -23,6 +23,6 @@
   "children": [],
   "parent": null,
   "relatedFiles": [],
-  "notes": "2026-12-10 19:30 Asia/Taipei：補入 G1-7/G1-6/G2-3/G2-4/G3-1/G3-3/G4-5 本地 Release 重驗報告與摘要回執。G1-7、G1-6 及後續包仍依各報告所列 D365 欄鍵、交易 owner／權限、外部手持條件保持未完成。外部雙模型審查因供應商額度不足未完成，不呼叫外部模型；本輪未連 D365／LINE／發票平台或執行 LiveGS2。本輪開始時線 B 程式提交為 5ed5eaf23bf249a3c5e617c6e570eb03fc74c2e6；本輪新增報告與任務文件提交均尚未推送。 2026-12-10 19:36 Asia/Taipei：已將報告文件 push 至 origin/gs2/lane-b，先前 push 的遠端 SHA 於 19:31 讀回為 b277d8ae90b615e102dbbcdd589f414f0f272473；線 B lane-B.md 協作狀態已更新；此任務紀錄與報告文件提交已於 19:36 推送並讀回 SHA 65af55682cf423a6ca80109c28a1f2266341b5ee。",
+  "notes": "2026-12-10 19:30 Asia/Taipei：補入 G1-7/G1-6/G2-3/G2-4/G3-1/G3-3/G4-5 本地 Release 重驗報告與摘要回執。G1-7、G1-6 及後續包仍依各報告所列 D365 欄鍵、交易 owner／權限、外部手持條件保持未完成。外部雙模型審查因供應商額度不足未完成，不呼叫外部模型；本輪未連 D365／LINE／發票平台或執行 LiveGS2。本輪開始時線 B 程式提交為 5ed5eaf23bf249a3c5e617c6e570eb03fc74c2e6；本輪新增報告與任務文件提交均尚未推送。 2026-12-10 19:36 Asia/Taipei：已將報告文件 push 至 origin/gs2/lane-b，先前 push 的遠端 SHA 於 19:31 讀回為 b277d8ae90b615e102dbbcdd589f414f0f272473；線 B lane-B.md 協作狀態已更新；此任務紀錄與報告文件提交已於 19:36 推送並讀回 SHA 65af55682cf423a6ca80109c28a1f2266341b5ee。 2026-12-10 19:52 Asia/Taipei (UTC+08:00)：從 gs2/lane-b HEAD／origin 同為 c509e3e30cdd039b76ae18302ea1d203a5624e63、乾淨工作樹續做。G1-7 定向 Web Release 42／42，TRX SHA FAB46D501BA7632D79C0B7D5F2107C63CDE01E8E3E3223F3753357CD67E65065。原始碼確認 MemberBinding／ProxyRegistration purpose owner 缺席，正式邀請 handler 未註冊；13:54 Published metadata 的 new_codeprotected／new_inviteredeemfailure 缺項未變。本次報告／任務文件提交 06c0f3e69e1f6315741d1c5dee4d06e0a481e3f2 已推送，遠端讀回同 SHA，工作樹乾淨。未連 D365／LINE、未部署或執行 LiveGS2；外部雙模型審查仍未完成。",
   "meta": {}
 }
