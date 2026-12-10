@@ -27,7 +27,7 @@ namespace SpeechMessage.Dynamics.Deployment.Seed;
 internal static class Gs2SeedCommand
 {
     private const int MaximumSeedRows = 100;
-    // 规则會存進純文字欄位而非 HTML，輸出保留繁中以按 Dataverse 字元長度驗證；JSON 控制字元仍由序列化器跳脫。
+    // 規則會存進純文字欄位而非 HTML，輸出保留繁中以按 Dataverse 字元長度驗證；JSON 控制字元仍由序列化器跳脫。
     private static readonly JsonSerializerOptions SeedJsonOptions = new()
     {
         AllowTrailingCommas = false,

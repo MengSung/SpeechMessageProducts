@@ -82,3 +82,10 @@
 ew_isemployee=true 僅供範本選取，法律適用及生效日仍待教會確認。條文來源與尚未生效修法說明已記在 G3-0 報告及 JSON companion。
 - JSON 解析及逐列條件驗證通過，規則欄位各小於 600 字元；G3ProductCandidateTests Release 36／36，檔案說明 3,329／0，git diff --check 通過。未寫入或讀回 D365。
 - 外部雙模型審查因供應商額度不足未完成，維持未完成，未標示為通過。
+
+## 2026-12-11 01:20 Asia/Taipei (UTC+08:00)｜G3-0 種子解析候選
+
+- 已提交 `af35fb4a9ccc64f2258b794d77dc06ed9117d660`，內容包含清冊嚴格解析、欄位界限、跨清冊關聯及 95 筆純 Entity 候選投影。未接 CLI 寫入，也未執行 D365 種子寫入或讀回。
+- Release 定向測試 3／3、檔案說明 3,330／0、`git diff --check` 通過。序列化保留繁中後依 Dataverse 字元上限驗證。
+- 外部雙模型審查因供應商額度不足未完成。此項只完成本機檢查，沒有標為雙模型審查通過。
+- 後續先診斷 CR-A-011 原 apply 的 `FileNotFoundException`，未重用原 plan；另完成 G3-0 受限寫入入口、Active key 驗證及逐鍵讀回。
