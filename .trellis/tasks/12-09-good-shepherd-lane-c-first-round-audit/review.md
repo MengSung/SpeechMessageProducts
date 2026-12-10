@@ -68,3 +68,5 @@
 - 最後完整 Deployment.Tests Release/net10.0 為 4,159 通過、42 略過、0 失敗，TRX SHA-256 `7926E47F1FAB9BCCCC5887AE086E82789231CE25D009351AF7337D17F0D0F0E3`。完整方案 Release 建置為 0 警告、0 錯誤；檔案說明 3,329／0，`git diff --check` 通過。略過項未計通過。進度頁自動測試 28／28 通過，三線分類精確計數為已接 6、資料端未接 17、進行中 5；A 3／2、B 2／10、C 1／5。
 - B HEAD `ab545650e04b65a44cbd3a7fa2b893c6891d283f` 已含 `D365PastoralTreeReader`／`AddLaneB` 註冊提交 `3772e8639489e9fdf5ac35568b69483594497e9f`，但 G1-6 正式 F8 Read 於已發布 `new_pastoralnode` 的同輪 LiveGS2 仍回 NoPermission，包括權限列建立後重跑。線 B 已收知並由其更新狀態／報告；此回執不能當作 G1-6 已接 D365。
 - CR-A-011 19:42 apply 的 FileNotFoundException incident 僅保留 `SafeFileHandle.CreateFile`，未含路徑或呼叫階段。現存證據不足以判明根因，before／after metadata hash 相同，未重試 apply。G2 正式 plan／apply、七個正式資料端、LiveGS2 仍待辦。外部雙模型審查因供應商額度不足未完成，未標示為通過。
+
+2026-12-10 23:13 Asia/Taipei (UTC+08:00)｜依第一輪補完指示 §3 第 11 項，G2-2、G4-3、G4-4、G5-1 的進度由「實機待補（資料端未接）」改回「進行中」，保留既有驗收歷史與 SHA，不把離線候選描述成已接。現行三線資料檔計數為已接 D365 6、資料端未接 13、進行中 9；A 3／2、B 2／10、C 1／1（兩種待補狀態）。G1-6 仍資料端未接，因有效 F8 Read 與本輪 LiveGS2 在權限新增後仍回 NoPermission。進度頁測試 28／28 通過。90 為共用清冊，整合工作樹目前有線 A 未提交 Greeting／Calendar 檔，依 02 §5.4 未修改或合併；已通知線 A，將在其變更保全與整合樹清潔後取得鎖續辦。
