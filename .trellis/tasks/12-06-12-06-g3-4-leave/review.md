@@ -28,3 +28,11 @@
 - 新增【暫定】CR-A-016 `new_leavescopefence` 以應對範圍查詢的跨主機 phantom／額度競爭，並通知線 C 核 metadata、CAS 與交易請求量。最大 366 日下的 fence／明細／分錄／日曆意圖總請求數仍待核算；沒有把未驗證的交易上限當成通過條件。
 - g301 G3-0 種子回執為 95／95 讀回，但該空教會無 admin、會友與 Channel，不能作為 F12 LiveGS2 主體。
 - 外部雙模型審查因供應商額度不足未完成；未呼叫 Gemini、Claude 或 runner，也未標記為通過。
+
+
+## 2026-12-11 05:52 Asia/Taipei (UTC+08:00) 366 日原子交易容量複核
+
+- 線 C 以目前一個 intent 對一個 D365 操作計得終關至少 1,116 requests；若重寫 detail 則 1,482，尚未計額外 F4/F5 outbox。這是候選 mapping 數量，並非已確認 D365 9.1.49.13 request-count 上限。
+- Microsoft ExecuteTransaction 文件未列出 request count 限制；ExecuteMultiple 的 batch size 不可直接用來推定 ExecuteTransaction。goodshepherd20 實際服務限制仍未測得，故目前沒有證據證明 366 日終關可在同一交易提交。
+- 正在評估同一 ExecuteTransaction 內的 bulk Create／Update 以壓縮操作數。只有測試站證明 request 支援、整批 rollback、Active key 衝突與原始版本讀回後才可採用。CR-A-016 不 apply，正式 writer 與 LiveGS2 保持關閉。
+- 外部雙模型審查因供應商額度不足未完成，沒有呼叫外部模型。
