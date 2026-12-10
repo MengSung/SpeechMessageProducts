@@ -1,5 +1,11 @@
 # G3-2 場地與資源借用 本地檢查
 
+## 2026-12-10 09:58 Asia/Taipei (UTC+08:00) 本地續核
+
+- CR-A-011 已補入共享 D365 變更單的【暫定】欄位／鍵候選，並通知線 C 核對已發布欄位、RequiredLevel、Lookup、Active key 與 F8／F9 同交易入口。
+- 最近場地 adapter／Composition 定向 Release 49／49，Core VenueBooking net10.0／net48 各 18／18；完整 Web.Tests Release 2,430／2,430。皆為本機合成，沒有 D365 資料列寫入。
+- CR-A-011 新鮮 Published 欄鍵與權威入口、F12 多時段 LiveGS2 建立／讀回／精確清理仍未完成。外部雙模型審查因供應商額度不足未完成，沒有標記成通過。
+
 2026-12-06 18:37 Asia/Taipei (UTC+08:00)｜候選 46428e1d9，合併與推送仍待本包整合次序及 05 §4 門檻。
 
 - 本地證據：週期鎖、核對原事件／版本、撤權及多時段全有全無。原候選 Core 雙目標各 701，Venue 各 17、Node 3；疊合後 Release Web 29。實機資料須依 CR-A-011。
