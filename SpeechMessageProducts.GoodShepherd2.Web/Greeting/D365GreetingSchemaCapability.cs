@@ -3,7 +3,7 @@
 目的與定位：G2-4 生日與紀念日祝福的唯讀 D365 能力檢查，供資料 adapter 與 Host 判斷來源是否具備安全前置。
 主要功能與流程：只允許固定 goodshepherd20 組織，借用一個 Dataverse lease 驗 WhoAmI，再以
 RetrieveAsIfPublished=false 讀取 Contact 與 new_greetinglog metadata。精確檢查 Contact 日期與三態偏好欄、
-年度祝福紀錄欄型、UserOwned／Audit、RowVersion、樂觀並行及 Active 年度唯一鍵，回傳不含 SDK 物件的固定阻斷清單。
+年度祝福紀錄欄型、UserOwned／Audit、RowVersion、樂觀並行及 Active 年度唯一鍵 `(new_contactid,new_eventtype,new_tenantid,new_year)`，回傳不含 SDK 物件的固定阻斷清單。
 使用邊界與維護：本檔只讀結構，不讀或寫資料列、不送 LINE、不排 F4，也不證明角色、適用同意、教會政策、
 有效 Channel 綁定、偏好 ACL、正式卡片或前一年已接受卡權威。這些必要權威目前明確維持未就緒，呼叫端不得
 因 schema 通過而啟用功能。租約由共用 helper 在同步 SDK 返回後 fault／Dispose；本檔不保存身份、連線、快取或背景工作。
@@ -23,7 +23,7 @@ internal static class D365GreetingSchemaCapability
     /// <summary>核定 goodshepherd20 測試組織的固定 OrganizationId。</summary>
     internal static readonly Guid GoodsShepherd20Organization = Guid.Parse("ec4d281b-bbe7-f111-8cce-00155d007916");
 
-    private static readonly string[] AnnualKey = ["new_tenantid", "new_contactid", "new_eventtype", "new_year"];
+    private static readonly string[] AnnualKey = ["new_contactid", "new_eventtype", "new_tenantid", "new_year"];
     private static readonly string[] MissingAuthorities =
     [
         "Contact.new_gs2blessingenabled 的有效 ACL 與同事件稽核尚未證明",

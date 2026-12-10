@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：驗證 G2-4 的固定 goodshepherd20 祝福 schema gate 只讀 published metadata 並拒絕不完整權威。
 主要功能與流程：合成 WhoAmI 與 Contact／new_greetinglog metadata，覆蓋 UserLocal DateOnly、局部三態偏好、年度欄型、
-UserOwned／Audit、RowVersion、樂觀並行及 Active 四欄年度鍵；再注入偏好缺欄、日期錯型及非 Active key。
+UserOwned／Audit、RowVersion、樂觀並行及 Active 四欄年度鍵 `(new_contactid,new_eventtype,new_tenantid,new_year)`；再注入偏好缺欄、日期錯型、非 Active key 與欄序不符。
 使用邊界與維護：所有 SDK 呼叫由單案 Moq service 及 lease 提供，不連線 D365、SQL、F4 或 LINE。每個 fixture
 斷言 RetrieveAsIfPublished=false、零 Create／Update 與 lease Dispose。即使 metadata 完整，偏好 ACL、教會政策、
 同意、角色、卡片、前一年已接受卡及額度／F5 權威仍須被列為阻斷，不能宣稱祝福可操作或實機已驗收。
@@ -55,6 +55,7 @@ public sealed class D365GreetingSchemaCapabilityTests
     [Theory]
     [InlineData("preference")]
     [InlineData("key")]
+    [InlineData("key-order")]
     [InlineData("date")]
     [InlineData("annual-field")]
     public void IncompletePublishedSchema_FailsClosed(string mismatch)
@@ -66,7 +67,7 @@ public sealed class D365GreetingSchemaCapabilityTests
         Assert.False(readiness.CanOperate);
         Assert.NotEmpty(readiness.Blockers);
         if (mismatch == "preference") Assert.False(readiness.ContactSchemaReady);
-        if (mismatch is "key" or "annual-field") Assert.False(readiness.AnnualLogSchemaReady);
+        if (mismatch is "key" or "key-order" or "annual-field") Assert.False(readiness.AnnualLogSchemaReady);
         Assert.Equal(0, fixture.Writes);
         Assert.Equal(1, fixture.LeaseDisposals);
     }
@@ -191,7 +192,9 @@ public sealed class D365GreetingSchemaCapabilityTests
             var key = new EntityKeyMetadata
             {
                 LogicalName = "new_ak_greetinglog",
-                KeyAttributes = ["new_tenantid", "new_contactid", "new_eventtype", "new_year"]
+                KeyAttributes = mismatch == "key-order"
+                    ? ["new_tenantid", "new_contactid", "new_eventtype", "new_year"]
+                    : ["new_contactid", "new_eventtype", "new_tenantid", "new_year"]
             };
             Set(key, nameof(EntityKeyMetadata.EntityKeyIndexStatus), mismatch == "key"
                 ? EntityKeyIndexStatus.InProgress : EntityKeyIndexStatus.Active);
