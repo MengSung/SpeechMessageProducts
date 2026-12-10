@@ -149,14 +149,14 @@ internal sealed class D365InviteCodeService(
 
     /// <summary>驗證同 Channel 主體鎖定後，以同一交易耗用邀請及歸零該主體的失敗窗口。</summary>
     public Task<InviteRedemption?> RedeemAsync(InviteRedeemRequest request, CancellationToken cancellationToken)
-        => RedeemCoreAsync(request, deferAdministrator: false, cancellationToken);
+        => RedeemCoreAsync(request, deferPurposeOwner: false, cancellationToken);
 
-    /// <summary>訊息入口的管理員邀請只驗證並交接，保留邀請未耗用至權威綁定交易。</summary>
+    /// <summary>訊息入口只驗證用途候選，保留邀請未耗用至目的處理器的權威交易。</summary>
     public Task<InviteRedemption?> RedeemForDispatchAsync(InviteRedeemRequest request, CancellationToken cancellationToken)
-        => RedeemCoreAsync(request, deferAdministrator: true, cancellationToken);
+        => RedeemCoreAsync(request, deferPurposeOwner: true, cancellationToken);
 
-    /// <summary>共用同 Channel 鎖定、邀請驗證、失敗紀錄及未知結果讀回，差異只在管理員用途是否交由 owner 完成。</summary>
-    private Task<InviteRedemption?> RedeemCoreAsync(InviteRedeemRequest request, bool deferAdministrator,
+    /// <summary>共用同 Channel 鎖定、邀請驗證、失敗紀錄及未知結果讀回，差異只在用途是否交由交易 owner 完成。</summary>
+    private Task<InviteRedemption?> RedeemCoreAsync(InviteRedeemRequest request, bool deferPurposeOwner,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -182,6 +182,9 @@ internal sealed class D365InviteCodeService(
                     TryReadRedemption(invite, request, codeHash!, subjectDigest, now, out var previous))
                     return previous;
 
+                if (!deferPurposeOwner && invite?.GetAttributeValue<OptionSetValue>("new_purpose") is { Value: 100000000 })
+                    throw new InvalidOperationException("管理員邀請必須由同交易綁定用途 owner 完成兌換。");
+
                 if (invite is not null && ReadInviteScope(invite) is { } administratorScope &&
                     administratorScope.ChannelId == request.Scope.ChannelId &&
                     (request.Scope.ChurchId == Guid.Empty || request.Scope.ChurchId == administratorScope.ChurchId) &&
@@ -200,7 +203,8 @@ internal sealed class D365InviteCodeService(
                     return null;
                 }
 
-                if (deferAdministrator && invite.GetAttributeValue<OptionSetValue>("new_purpose") is { Value: 100000000 })
+                if (deferPurposeOwner && invite.GetAttributeValue<OptionSetValue>("new_purpose") is { Value: var purposeValue } &&
+                    TryPurpose(purposeValue, out _))
                 {
                     if (failure.IsLocked(now) || failure.Contains(request.OperationId))
                         return null;
@@ -236,13 +240,16 @@ internal sealed class D365InviteCodeService(
         }
     }
 
-    /// <summary>建立本次管理員用途交接回執；此值只證明驗證通過，不證明邀請已耗用。</summary>
+    /// <summary>建立本次用途交易交接回執；此值只證明驗證通過，不證明邀請已耗用。</summary>
     private static InviteRedemption CreateRedemption(Entity invite, InviteRedeemRequest request)
     {
         var scope = ReadInviteScope(invite) ?? throw new InvalidOperationException("邀請缺少權威範圍。");
-        if (invite.Id == Guid.Empty || invite.GetAttributeValue<OptionSetValue>("new_purpose") is not { Value: 100000000 })
+        if (invite.Id == Guid.Empty || invite.GetAttributeValue<OptionSetValue>("new_purpose") is not { Value: var value } ||
+            !TryPurpose(value, out var purpose) || !ReadTargetContact(invite, out var targetContact) ||
+            purpose == InvitePurpose.MemberBinding && targetContact is null ||
+            (purpose is InvitePurpose.Administrator or InvitePurpose.ProxyRegistration) && targetContact.HasValue)
             throw new InvalidOperationException("邀請用途或主鍵無效。");
-        return new InviteRedemption(invite.Id, scope, InvitePurpose.Administrator, request.LineUserId, null)
+        return new InviteRedemption(invite.Id, scope, purpose, request.LineUserId, targetContact)
         {
             OperationId = request.OperationId,
             SourceWebhookEventId = request.SourceWebhookEventId
@@ -408,20 +415,29 @@ internal sealed class D365InviteCodeService(
     {
         redemption = null;
         var scope = ReadInviteScope(row);
-        if (scope is null || scope.Value.ChannelId != request.Scope.ChannelId ||
+        if (scope is null || row.GetAttributeValue<OptionSetValue>("new_purpose") is not { Value: var purposeValue } ||
+            !TryPurpose(purposeValue, out var purpose))
+            return false;
+
+        var expectedDigest = subjectDigest;
+        if (purpose == InvitePurpose.Administrator && IsSet(row, "new_usedbycontactid"))
+        {
+            if (row.GetAttributeValue<EntityReference>("new_usedbycontactid") is not
+                { LogicalName: "contact", Id: var usedByContactId } || usedByContactId == Guid.Empty)
+                return false;
+            expectedDigest = D365AdminBindingStore.CreateBindingKey(scope.Value.ChurchId, request.LineUserId);
+        }
+
+        if (scope.Value.ChannelId != request.Scope.ChannelId ||
             request.Scope.ChurchId != Guid.Empty && request.Scope.ChurchId != scope.Value.ChurchId ||
             row.GetAttributeValue<OptionSetValue>("statecode") is not { Value: 0 } ||
             row.GetAttributeValue<string>("new_codehash") != codeHash ||
-            row.GetAttributeValue<OptionSetValue>("new_purpose") is not { Value: var purposeValue } ||
-            !TryPurpose(purposeValue, out var purpose) ||
             row.GetAttributeValue<DateTime?>("new_usedon") is not { Kind: DateTimeKind.Utc } usedAt ||
             row.GetAttributeValue<DateTime?>("new_expireson") is not { Kind: DateTimeKind.Utc } expires ||
             usedAt >= expires || usedAt > now.UtcDateTime ||
             row.GetAttributeValue<string>("new_redeemoperationid") != request.OperationId.ToString("D") ||
             row.GetAttributeValue<string>("new_redeemersubjectdigest") is not { Length: 64 } savedDigest ||
-            !FixedDigestEquals(savedDigest, purpose == InvitePurpose.Administrator
-                ? D365AdminBindingStore.CreateBindingKey(scope.Value.ChurchId, request.LineUserId)
-                : subjectDigest) || !ReadTargetContact(row, out var target))
+            !FixedDigestEquals(savedDigest, expectedDigest) || !ReadTargetContact(row, out var target))
             return false;
 
         // 資料列已對上原通道、主體與衍生作業，回執才可附帶已驗的本次 Webhook 事件。

@@ -1,11 +1,11 @@
 /*
 檔案整體說明
-目的與定位：驗證 G1-7 D365 邀請發碼的固定測試組織、原作業識別與明碼保護契約。
+目的與定位：驗證 G1-7 D365 邀請發碼、兌換及管理員用途交接的固定測試組織、原作業識別與明碼保護契約。
 主要功能與流程：使用合成 WhoAmI、IOrganizationService 與短期 Data Protection key，檢查發碼只以原 OperationId
 作正式邀請主鍵，保存教會、Channel、用途、雜湊、期限及受保護明碼。測試從 SDK CreateRequest 斷言實際投影，
 不能只驗 mock 呼叫次數。另確認回傳明碼與儲存值不同，且時間精確依一般邀請的十四天期限計算。
 使用邊界與維護：測試每案建立並釋放唯一合成租約和臨時資料保護 provider，不建立網路連線、不接觸 D365、LINE、
-User Secrets 或部署金鑰。假 SDK 在測試結束後不保留請求，確定性斷言保護建立鍵及敏感資料不以明碼落盤。
+User Secrets 或部署金鑰。訊息入口在任一用途 owner 尚未提交時重送原事件，並斷言邀請耗用欄與失敗窗口均未變更；它不取代用途 owner 的同交易測試。假 SDK 在測試結束後不保留請求，確定性斷言保護建立鍵及敏感資料不以明碼落盤。
 */
 using System.Linq;
 using System.Globalization;
@@ -246,6 +246,40 @@ public sealed class D365InviteCodeServiceTests
         Assert.Equal(redeem.OperationId.ToString("D"), saved.GetAttributeValue<string>("new_redeemoperationid"));
         Assert.Equal(D365InviteCodeHash.HashSubject(redeem.LineUserId),
             saved.GetAttributeValue<string>("new_redeemersubjectdigest"));
+        fixture.AssertAllLeasesReleased();
+    }
+
+    /// <summary>管理員文字入口只回傳同原事件的候選；邀請未被耗用，直到綁定交易 owner 提交完整結果。</summary>
+    [Theory]
+    [InlineData(InvitePurpose.Administrator)]
+    [InlineData(InvitePurpose.MemberBinding)]
+    [InlineData(InvitePurpose.ProxyRegistration)]
+    public async Task RedeemForDispatchAsync_PurposeReplayKeepsOriginalCandidateUnconsumed(InvitePurpose purpose)
+    {
+        var fixture = new InviteServiceFixture(Now);
+        var scope = new InviteScope(Guid.NewGuid(), Guid.NewGuid());
+        var targetContact = purpose == InvitePurpose.MemberBinding ? Guid.NewGuid() : (Guid?)null;
+        var issue = new InviteIssueRequest(scope, purpose, Guid.NewGuid(), Guid.NewGuid(), targetContact);
+        var issued = await fixture.Service.IssueAsync(issue, default);
+        var request = RedeemRequest(scope.ChurchId, scope.ChannelId, "U0123456789abcdef0123456789abcdef",
+            Guid.NewGuid(), issued.Code);
+        request = request with { SourceWebhookEventId = "original-admin-webhook" };
+
+        var first = await fixture.Service.RedeemForDispatchAsync(request, default);
+        var replay = await fixture.Service.RedeemForDispatchAsync(request, default);
+
+        Assert.NotNull(first);
+        Assert.Equal(first, replay);
+        Assert.Equal(purpose, first!.Purpose);
+        Assert.Equal(targetContact, first.TargetContactId);
+        Assert.Equal(request.OperationId, first.OperationId);
+        Assert.Equal(request.SourceWebhookEventId, first.SourceWebhookEventId);
+        var saved = Assert.Single(fixture.Database.ReadRows("new_memberinvite"));
+        Assert.False(saved.Attributes.ContainsKey("new_usedon"));
+        Assert.False(saved.Attributes.ContainsKey("new_usedbycontactid"));
+        Assert.False(saved.Attributes.ContainsKey("new_redeemoperationid"));
+        Assert.False(saved.Attributes.ContainsKey("new_redeemersubjectdigest"));
+        Assert.Empty(fixture.Database.ReadRows("new_inviteredeemfailure"));
         fixture.AssertAllLeasesReleased();
     }
 

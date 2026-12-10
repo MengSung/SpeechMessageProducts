@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "G1-7 管理員用途已加入離線同交易候選並通過 75／75，但 MemberBinding／ProxyRegistration 持久 owner 與 Published metadata 缺件仍使 Host 入口 fail closed。續完 G1-7 其餘用途與 F4 組合，再按順序處理 G1-6 及後續包。",
+  "nextAction": "G1-7 三用途訊息入口已安全改為候選交接，定向 78／78、Web.Tests 2,714／2,714；仍缺 MemberBinding 原子綁定 owner、ProxyRegistration 的 LIFF／草稿同交易 owner與 Host/F4 組合。G1-6 的權限列回執已補記，但 new_tenantsetting 執行期 Active key 與封存不一致未釐清，不重跑寫入。",
   "createdAt": "2026-12-10T23:21:00+08:00",
   "branch": "gs2/lane-b"
 }
