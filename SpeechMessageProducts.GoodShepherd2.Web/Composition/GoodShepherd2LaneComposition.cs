@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：本檔是好牧人 2.0 線 A 的三線組合根，收攏線 A、B、C 的服務及 HTTP endpoint 入口，並擁有匿名 API 方法清單；不承載教會業務資料。
-主要功能與流程：Program 先註冊共用服務及 F9，呼叫 AddLaneA 將既有審核 handler 保留為 scoped fallback，再以 ChurchMessageDispatcher 接管唯一 queue handler；AddSpeechMessageOaWebhook 在 F3 resolver 前加入固定 T00 secret 分派及 `/webhook/speechmessage` filter，數字 F3 Channel 仍委派原 Dataverse resolver。AddLaneB／C 委派各線模組。Host 建置後 Program 呼叫 MapLaneA／B／C。線 A 註冊受保護的啟用、管理員發碼、課程、奉獻、差勤、場地借用、本人帳務與試用取消／恢復端點。固定 goodshepherd20 測試組態且 Host 排程依賴齊備時，場地預約與空檔介面共用一個 scoped D365 adapter；它以同一原子保留交易建立所有半小時鎖，缺發布欄鍵仍由 adapter 拒絕。G3-4 在核定測試或明確允許的 Development organization 中註冊無狀態 fail-closed contract adapter，使差勤與附件服務可解析；CR-A-012 欄鍵與同交易權威未發布時，該 adapter 不做任何資料列或檔案操作。奉獻只有唯讀類別來源可由固定 goodshepherd20 Dataverse manager 註冊；卡付原單、現金代登與核銷缺權威交易資料端時仍在 HTTP 邊界拒絕。課程透過 F6、F3 與 F8 保護；只有固定 goodshepherd20 組態且已註冊 Dataverse manager 時才註冊依教會 authority 讀取目錄的 D365 adapter，並由 F3 Channel authority 解析會員範圍。課程寫入與原單權威資料端仍未齊備時在 HTTP 邊界拒絕。F4 排程沿用固定組織與同一原報名業務鍵。課程 callback 獨立固定 POST `/api/QPayCard/CourseReturnUrl`，只接受 F10 解析及同原商戶單查詢結果，並受來源速率、跨程序查詢容量及每次查詢期限保護。全部工作線完成註冊後，在唯一容器建立前檢核權威 QR 及邀請／綁定資料層，齊備才接上首次邀請，具備綁定資料層才接管理員用途，並依部署組態以既有 F4 所有者註冊試用到期工作。匿名 API 白名單集中包含唯讀 GET `/api/liff/config`、C-045／CX-005 信用卡查證 POST 及課程信用卡 callback POST；測試列舉所有 EndpointDataSource `/api/` 路由並掃描明確的 API middleware path literal，核對固定方法與保護邊界。此清單範圍只含 `/api/`；簽章驗證的 `/webhook` 與公開唯讀 `/assets` 不屬 API 白名單。
+主要功能與流程：Program 先註冊共用服務及 F9，呼叫 AddLaneA 將既有審核 handler 保留為 scoped fallback，再以 ChurchMessageDispatcher 接管唯一 queue handler；AddSpeechMessageOaWebhook 在 F3 resolver 前加入固定 T00 secret 分派及 `/webhook/speechmessage` filter，數字 F3 Channel 仍委派原 Dataverse resolver。AddLaneB／C 委派各線模組。Host 建置後 Program 呼叫 MapLaneA／B／C。線 A 註冊受保護的啟用、管理員發碼、課程、奉獻、差勤、場地借用、本人帳務與試用取消／恢復端點。固定 goodshepherd20 測試組態且 Host 排程依賴齊備時，場地預約與空檔介面共用一個 scoped D365 adapter；它以同一原子保留交易建立所有半小時鎖，缺發布欄鍵仍由 adapter 拒絕。G3-4 在核定測試或明確允許的 Development organization 中註冊無狀態 fail-closed contract adapter，使差勤與附件服務可解析；CR-A-012 欄鍵與同交易權威未發布時，該 adapter 不做任何資料列或檔案操作。奉獻只有唯讀類別來源可由固定 goodshepherd20 Dataverse manager 註冊；卡付原單、現金代登與核銷缺權威交易資料端時仍在 HTTP 邊界拒絕。課程透過 F6、F3 與 F8 保護；只有固定 goodshepherd20 組態且已註冊 Dataverse manager 時才註冊依教會 authority 讀取目錄的 D365 adapter，並由 F3 Channel authority 解析會員範圍。課程寫入與原單權威資料端仍未齊備時在 HTTP 邊界拒絕。固定 goodshepherd20 組態且已有 Dataverse manager 時，G4-2 四個 Core authority 共用一個 scoped D365 adapter；該 adapter 每次先確認組織身分與六項 CR-A-015 Published metadata，缺欄鍵即在業務資料列 I/O 前拒絕，metadata 通過後仍因同交易權威契約未發布而 fail closed。F4 排程沿用固定組織與同一原報名業務鍵。課程 callback 獨立固定 POST `/api/QPayCard/CourseReturnUrl`，只接受 F10 解析及同原商戶單查詢結果，並受來源速率、跨程序查詢容量及每次查詢期限保護。全部工作線完成註冊後，在唯一容器建立前檢核權威 QR 及邀請／綁定資料層，齊備才接上首次邀請，具備綁定資料層才接管理員用途，並依部署組態以既有 F4 所有者註冊試用到期工作。匿名 API 白名單集中包含唯讀 GET `/api/liff/config`、C-045／CX-005 信用卡查證 POST 及課程信用卡 callback POST；測試列舉所有 EndpointDataSource `/api/` 路由並掃描明確的 API middleware path literal，核對固定方法與保護邊界。此清單範圍只含 `/api/`；簽章驗證的 `/webhook` 與公開唯讀 `/assets` 不屬 API 白名單。
 帳務組成補充：G4-1 ports 只在 goodshepherd20、Dataverse manager 與 Host SchedulingOptions 同時存在時註冊。D1 dispatcher 與 fail-closed recipient authority 在同一條件下註冊，借用 Host TimeProvider、公開署名組態與可選 F5 gateway；缺 F5 或權威 grant 時回 Unavailable 且零傳送。已發布帳務欄位、F8 權限及 F4／F5 fence 未齊備的資料 adapter 明確 fail closed，避免路由因服務缺失回 503 或將不完整資料當作查無；固定 `JesusTest` 識別只取 Host 設定或測試安全預設，不包含付款秘密。
 輸入與輸出：輸入是 Program 建立並擁有的 WebApplicationBuilder、既有 F9 服務描述子及同一 Host 的 endpoint builder；輸出是固定 DI 註冊、Webhook handler 與 lane 路由接線。核驗 handler 依 Host 固定 T00 與簽章設定接入 dispatcher。固定 T00 須有 F9、簽章核驗、帳戶配發、宮格與 F5 才可組裝產品最終決定，提供明確注入的處理器時仍須驗證平台組態。首張卡須先有最終簽核入口，並使用固定組織的營運名單讀取及同一 F5 出口。端點白名單以不可變唯讀字典暴露給同組件測試，沒有執行期設定或呼叫端輸入。
 使用邊界與維護：不得由 request 推導產品、Channel、Contact 或 Tenant。F9 fallback 與業務 handler 由每事件 queue scope 建立及釋放；啟動 validator 只建立暫存 scope 並立即 Dispose。本檔沒有共享使用者 state、背景 task、快取或長命連線。
@@ -134,15 +134,30 @@ internal static class GoodShepherd2LaneComposition
                 services.TryAddScoped<Leave.ILeaveEntryOptions>(provider =>
                     provider.GetRequiredService<Leave.D365LeaveEntryOptions>());
 
-                services.TryAddScoped<Billing.LifecyclePersistenceContractAdapter>();
-                services.TryAddScoped<SpeechMessageProducts.GoodShepherd.Core.Lifecycle.ITrialMaintenanceStore>(provider =>
-                    provider.GetRequiredService<Billing.LifecyclePersistenceContractAdapter>());
-                services.TryAddScoped<SpeechMessageProducts.GoodShepherd.Core.Lifecycle.IRetentionStore>(provider =>
-                    provider.GetRequiredService<Billing.LifecyclePersistenceContractAdapter>());
-                services.TryAddScoped<SpeechMessageProducts.GoodShepherd.Core.Lifecycle.ITenantCleanupAuthority>(provider =>
-                    provider.GetRequiredService<Billing.LifecyclePersistenceContractAdapter>());
-                services.TryAddScoped<SpeechMessageProducts.GoodShepherd.Core.Lifecycle.ITrialMenuSwapAuthority>(provider =>
-                    provider.GetRequiredService<Billing.LifecyclePersistenceContractAdapter>());
+                if (services.Any(descriptor => descriptor.ServiceType == typeof(SchedulingOptions)))
+                {
+                    services.TryAddScoped<Billing.D365TrialLifecycleStore>();
+                    services.TryAddScoped<SpeechMessageProducts.GoodShepherd.Core.Lifecycle.ITrialMaintenanceStore>(provider =>
+                        provider.GetRequiredService<Billing.D365TrialLifecycleStore>());
+                    services.TryAddScoped<SpeechMessageProducts.GoodShepherd.Core.Lifecycle.IRetentionStore>(provider =>
+                        provider.GetRequiredService<Billing.D365TrialLifecycleStore>());
+                    services.TryAddScoped<SpeechMessageProducts.GoodShepherd.Core.Lifecycle.ITenantCleanupAuthority>(provider =>
+                        provider.GetRequiredService<Billing.D365TrialLifecycleStore>());
+                    services.TryAddScoped<SpeechMessageProducts.GoodShepherd.Core.Lifecycle.ITrialMenuSwapAuthority>(provider =>
+                        provider.GetRequiredService<Billing.D365TrialLifecycleStore>());
+                }
+                else
+                {
+                    services.TryAddScoped<Billing.LifecyclePersistenceContractAdapter>();
+                    services.TryAddScoped<SpeechMessageProducts.GoodShepherd.Core.Lifecycle.ITrialMaintenanceStore>(provider =>
+                        provider.GetRequiredService<Billing.LifecyclePersistenceContractAdapter>());
+                    services.TryAddScoped<SpeechMessageProducts.GoodShepherd.Core.Lifecycle.IRetentionStore>(provider =>
+                        provider.GetRequiredService<Billing.LifecyclePersistenceContractAdapter>());
+                    services.TryAddScoped<SpeechMessageProducts.GoodShepherd.Core.Lifecycle.ITenantCleanupAuthority>(provider =>
+                        provider.GetRequiredService<Billing.LifecyclePersistenceContractAdapter>());
+                    services.TryAddScoped<SpeechMessageProducts.GoodShepherd.Core.Lifecycle.ITrialMenuSwapAuthority>(provider =>
+                        provider.GetRequiredService<Billing.LifecyclePersistenceContractAdapter>());
+                }
 
                 services.TryAddScoped<Offering.D365OfferingCategories>();
                 services.TryAddScoped<Offering.IOfferingCategories>(provider =>
