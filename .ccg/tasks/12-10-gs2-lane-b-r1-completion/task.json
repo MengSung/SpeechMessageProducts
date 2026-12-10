@@ -1,0 +1,12 @@
+{
+  "id": "12-10-gs2-lane-b-r1-completion",
+  "title": "好牧人 2.0 線 B 第一輪補完續作",
+  "status": "in_progress",
+  "complexity": "L",
+  "risk": "high",
+  "domain": "backend",
+  "currentPhase": "implementation",
+  "nextAction": "G1-7 已記錄暫定用途交易續作契約；G1-6 LiveGS2 等 new_tenantsetting 已發布 key 對帳，不重試牧養資料寫入。G2-4 與 G3-1 離線 gate 修正已提交，繼續其他可安全驗收的包並保留外部 owner 缺件。",
+  "createdAt": "2026-12-10T23:21:00+08:00",
+  "branch": "gs2/lane-b"
+}
