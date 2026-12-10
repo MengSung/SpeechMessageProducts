@@ -260,3 +260,9 @@ F12 父 Action V2、核定測試教會、正式原事件與權限讀回及精確
 線 C 2026-12-10 14:26 Asia/Taipei (UTC+08:00) goodshepherd20 唯讀回執 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/c047-role-readback-20261210/cx008-scope.json` SHA-256 `C82B4CF5BBF4AAB6F52C96DAAD92E3006E6C7E9B7FA19716CD04C2932E760BFB` 顯示一個符合清冊的有效 admin role、同教會有效管理員指派為 0、matching／active permission 各 1；本輪沒有建立綁定或調整權限。這是唯讀權限現況，不是邀請兌換的 LiveGS2 結果。
 
 線 A 重新執行 `D365AdminBindingStoreTests`、`D365AdminInviteConsumptionTests`、`InviteRedeemTextHandlerTests` 與完整 `CompositionTests` 的 Release 定向組合，121／121 通過，零失敗、零略過。覆蓋原事件／OperationId 原子兌換、F3 RowVersion 衝突整筆回滾、回覆遺失原鍵讀回、Host DI 與匿名端點拒絕。測試使用合成 SDK；沒有連 D365 或 LINE。F12 父 Action V2、核定 F12 測試邀請與精確清理仍未交付，未執行 LiveGS2，G1-5 未完成實機結案。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-11 02:17 Asia/Taipei (UTC+08:00) 整合後管理員綁定資料端複驗
+
+整合分支 `f139e1d3235c4e0bdec160ecac39b0e7127abffb` 含 `D365AdminBindingStore`、`D365AdminInviteCurrentScope` 與 `AddLaneA` 的 goodshepherd20 條件式註冊。Release 定向 `D365AdminBindingStoreTests`、current-scope、purpose handler、second-admin endpoints 與完整 Composition 合計 89／89 通過；Host 可解析正式資料端，匿名入口授權拒絕不回 503。此為合成 SDK／Host 組合驗證。
+
+目前 G1-5 尚未完成 LiveGS2。F12 父 Action V2、核定 F12 測試教會的正式邀請事件及同輪 Contact／有效角色／稽核讀回、精確清理證據仍未交付，故沒有建立邀請、寫入 D365、呼叫 LINE 或執行 AdminBinding_D365Readback。G1-5 狀態維持進行中；外部雙模型審查因供應商額度不足未完成。
