@@ -5,3 +5,5 @@
 本輪 G2-4 Host 組合變更由本機 Release 定向測試覆核 10／10 通過。全方案重基後守門及後續整合版本仍待完成，本紀錄不代表最終審查或交付驗收。
 
 2026-12-10 19:52 Asia/Taipei (UTC+08:00)｜本地 G1-7 續核為 42／42 通過，TRX SHA-256 `FAB46D501BA7632D79C0B7D5F2107C63CDE01E8E3E3223F3753357CD67E65065`。審閱目前 AddLaneB 條件及 purpose handler 清冊後，確認生產端只有 Administrator handler；MemberBinding／ProxyRegistration 的持久交易 owner 尚缺，故正式邀請文字入口仍未註冊。這是本地查核紀錄，不是外部審查、D365 讀回或 LiveGS2 證據。外部雙模型審查因供應商額度不足未完成，未標為通過。
+
+2026-12-10 20:13 Asia/Taipei (UTC+08:00)｜G1-6 LiveGS2 單案重驗在 F8 `new_pastoralnode` 教會級 Read 回 `NoPermission`；測試在讀牧養設定／節點 baseline 與牧養資料列寫入前停止。建立節點 0、資料列寫入 0，`test-env-d365.lock` 已釋放。受限意圖 SHA-256 `EF5DE3B9B07BB4DD96F7906FFB45AFCEF9B7836B8B222147A57D9F21CA4C00AD`，TRX SHA-256 `11BA6F914315212B3EE6E2FE62F0A5453F69122C1EF42C2F254F88B8FE8D9F29`。這是失敗前置的 LiveGS2 結果，不標記功能通過。外部雙模型審查因供應商額度不足未完成。

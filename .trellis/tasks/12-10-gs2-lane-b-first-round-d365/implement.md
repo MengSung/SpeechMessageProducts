@@ -26,3 +26,9 @@
 - 原始碼盤點確認目前只有 Administrator `IInvitePurposeHandler` 生產實作。Host 只有在三種用途接手者全部存在時才註冊 `InviteRedeemTextHandler`。會員綁定與代理註冊若沒有持久 owner／可靠原事件續作，不能用空 handler 取代，否則會先耗用邀請再失去後續作業。
 - 13:54 Published metadata 舊回執仍顯示 `new_codeprotected` 與 `new_inviteredeemfailure` 缺席；不把本地測試結果當新鮮讀回或資料端接通。本輪未連 D365／LINE，未部署、未做 LiveGS2。
 - 第一個未完成包仍是 G1-7。依序後續仍須核對 G1-6 的 `new_pastoralnode` F8 權限及其後各包的同交易 owner／欄鍵；外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-10 20:11 Asia/Taipei (UTC+08:00) G1-6 LiveGS2 權限複驗
+
+- 使用已核定 g201 F12 清冊執行唯一具名 LiveGS2 案例。F8 `new_pastoralnode` 教會級 Read 仍回 `NoPermission`，故在讀牧養設定／節點 baseline 或執行寫入前中止；本輪資料列寫入 0，測試鎖已釋放。
+- intent SHA-256 `EF5DE3B9B07BB4DD96F7906FFB45AFCEF9B7836B8B222147A57D9F21CA4C00AD`；TRX SHA-256 `11BA6F914315212B3EE6E2FE62F0A5453F69122C1EF42C2F254F88B8FE8D9F29`。
+- R2-B-006 仍待權威維運者交付有效 Read／Create／Update 權限回執。G1-7 仍是第一個未完成包；外部雙模型審查因供應商額度不足未完成。
