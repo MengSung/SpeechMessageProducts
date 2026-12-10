@@ -133,6 +133,27 @@ public sealed class D365BillingAuthorityTests
         lease.Verify(value => value.Dispose(), Times.Once);
     }
 
+    /// <summary>
+    /// 帳期 Active key 須依 goodshepherd20 已發布欄序 `(new_periodkey,new_tenantid)` 精確比對。
+    /// 故障注入候選程式曾預期的相反欄序，決定性斷言是在任何資料列查詢或交易前拒絕；只用合成 metadata。
+    /// </summary>
+    [Fact]
+    public void BillingCycleMetadata_CandidateKeyOrderDrift_RejectsBeforeRows()
+    {
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
+            .Returns<OrganizationRequest>(request => request is RetrieveEntityRequest metadata &&
+                metadata.LogicalName == "new_billingperiod"
+                    ? BillingCycleMetadataForTransaction(wrongKeyOrder: true)
+                    : throw new InvalidOperationException("Unexpected SDK request."));
+
+        Assert.Throws<BillingPersistenceContractException>(() =>
+            D365BillingAuthority.RequirePublishedBillingCycleShape(sdk.Object));
+
+        sdk.Verify(service => service.RetrieveMultiple(It.IsAny<QueryBase>()), Times.Never);
+        sdk.Verify(service => service.Execute(It.IsAny<ExecuteTransactionRequest>()), Times.Never);
+    }
+
     /// <summary>沒有可驗證的 F4 耐久 job storage 時，已暫存的帳期列不得單獨寫入。</summary>
     [Fact]
     public async Task ExecuteAsync_MissingF4JobStorage_RejectsBeforeTransaction()
@@ -1298,7 +1319,7 @@ public sealed class D365BillingAuthorityTests
     }
 
     /// <summary>建立完整 CR-A-014 帳期 Published metadata 及既有教會／月份 Active key。</summary>
-    private static RetrieveEntityResponse BillingCycleMetadataForTransaction()
+    private static RetrieveEntityResponse BillingCycleMetadataForTransaction(bool wrongKeyOrder = false)
     {
         var metadata = BillingEntityMetadata("new_billingperiod", "new_billingperiodid", "new_name",
             OwnershipTypes.OrganizationOwned, audit: true, concurrency: true);
@@ -1313,7 +1334,9 @@ public sealed class D365BillingAuthorityTests
         });
         SetMetadata(metadata, nameof(EntityMetadata.Keys), new[]
         {
-            ActiveKey("new_ak_billingperiod", "new_tenantid", "new_periodkey")
+            wrongKeyOrder
+                ? ActiveKey("new_ak_billingperiod", "new_tenantid", "new_periodkey")
+                : ActiveKey("new_ak_billingperiod", "new_periodkey", "new_tenantid")
         });
         return MetadataResponse(metadata);
     }

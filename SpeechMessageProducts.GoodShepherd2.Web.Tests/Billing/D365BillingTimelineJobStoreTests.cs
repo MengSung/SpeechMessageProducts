@@ -360,7 +360,7 @@ public sealed class D365BillingTimelineJobStoreTests
                 RequiredDate("new_dueon"), RequiredString("new_timezoneid", 80), RequiredBigInt("new_businessversion"),
                 RequiredBoolean("new_timelineopened"), Choice("new_periodstatus", 100000000, 100000001, 100000002, 100000003, 100000004, 100000005)
             });
-            Set(metadata, nameof(EntityMetadata.Keys), new[] { ActiveKey("new_ak_billingperiod", "new_tenantid", "new_periodkey") });
+            Set(metadata, nameof(EntityMetadata.Keys), new[] { ActiveKey("new_ak_billingperiod", "new_periodkey", "new_tenantid") });
             return Response(metadata);
         }
 

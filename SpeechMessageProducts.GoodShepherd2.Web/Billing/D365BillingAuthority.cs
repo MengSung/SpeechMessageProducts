@@ -659,7 +659,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
             throw new BillingPersistenceContractException("The published billing-period payment readback contract is incomplete.");
     }
 
-    /// <summary>新增帳期只在完整快照欄位、D1 marker、獨立業務版次及既有教會／月份 Active key 都讀回後允許寫入。</summary>
+    /// <summary>新增帳期只在完整快照欄位、D1 marker、獨立業務版次及已發布教會／月份 Active key 都讀回後允許寫入。</summary>
     internal static void RequirePublishedBillingCycleShape(IOrganizationService service)
     {
         var response = service.Execute(new RetrieveEntityRequest
@@ -682,7 +682,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
             !HasChoice(metadata, "new_periodstatus", 100000000, 100000001, 100000002, 100000003, 100000004, 100000005) ||
             metadata.Keys?.Count(key => key.LogicalName == "new_ak_billingperiod") != 1 ||
             metadata.Keys?.SingleOrDefault(key => key.LogicalName == "new_ak_billingperiod") is not
-                { EntityKeyIndexStatus: EntityKeyIndexStatus.Active, KeyAttributes: ["new_tenantid", "new_periodkey"] })
+                { EntityKeyIndexStatus: EntityKeyIndexStatus.Active, KeyAttributes: ["new_periodkey", "new_tenantid"] })
             throw new BillingPersistenceContractException("The published billing-cycle create/read contract is incomplete.");
     }
 
