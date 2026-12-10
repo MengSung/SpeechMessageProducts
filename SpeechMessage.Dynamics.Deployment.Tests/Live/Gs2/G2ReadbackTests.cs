@@ -3,7 +3,7 @@
  * 目的與定位：提供 G2-0 已發布的結構、檢視、替代鍵及只新增匯出驗收。
  * 主要功能與流程：由部署工具的唯讀 verify 檢查組織與檢視。兩份本機中繼資料匯出
  * 另核對同一個測試複本與所有既有定義，並要求 phase 10 宣告全部存在、選項集合完全相同、
- * 九個替代鍵都已啟用。先行欄與 G1 參照診斷另比對已發布與未發布的指定元件純值，供離線重播。資料庫拒重
+ * 十個替代鍵都已啟用。CR-B-012 另驗證既有 CareLog 只增加原操作欄與一把教會範圍鍵。先行欄與 G1 參照診斷另比對已發布與未發布的指定元件純值，供離線重播。資料庫拒重
  * 測試另用同一交易建立對照與故障列，交易最後清理自己的合成列。
  * 使用邊界與維護：固定 goodshepherd20。SDK 工作階段由部署工具或資料讀回基底釋放；
  * SDK 呼叫有逾時，發生不明回應時只確認原候選主鍵，不重送。匯出只包含純結構，
@@ -56,6 +56,17 @@ public sealed class G2ReadbackTheoryAttribute : TheoryAttribute
     }
 }
 
+/// <summary>CR-B-012 結構讀回只在命令列明確選取該變更單時啟用。</summary>
+public sealed class Crb012ReadbackFactAttribute : FactAttribute
+{
+    /// <summary>一般 Release 測試預設跳過，不會建立 D365 連線。</summary>
+    public Crb012ReadbackFactAttribute()
+    {
+        if (Environment.GetEnvironmentVariable("GS2_D365_READBACK") != "CR-B-012")
+            Skip = "CR-B-012 readback requires GS2_D365_READBACK=CR-B-012.";
+    }
+}
+
 /// <summary>以核定測試複本的已發布中繼資料及獨立合成交易完成 G2-0 驗收。</summary>
 [Trait("Category", "LiveGS2")]
 [Trait("Category", "Live3P")]
@@ -65,6 +76,36 @@ public sealed class G2ReadbackTests
 {
     private const string Organization = "goodshepherd20";
     private const string WorkPackage = "G2-0";
+    private static readonly string[] Crb012CareLogKeyAttributes = ["new_operationid", "new_tenantid"];
+
+    /// <summary>以單次唯讀 SDK lease 驗證 CR-B-012 欄位、Owner／Audit 與新 Active key。</summary>
+    [Crb012ReadbackFact]
+    [Trait("Category", "LiveGS2")]
+    [Trait("Category", "Live3P")]
+    [Trait("Kind", "D365Readback")]
+    [Trait("WP", "G2-3")]
+    public void CRB012_CareLog_OriginalOperationId_ReadsBackExactPublishedContract() =>
+        Gs2ReadbackTestBase.Run(Organization, probe =>
+        {
+            var metadata = probe.ReadMetadata("new_carelog");
+            if (metadata.PrimaryIdAttribute != "new_carelogid" || metadata.PrimaryNameAttribute != "new_name" ||
+                metadata.OwnershipType != OwnershipTypes.UserOwned || metadata.IsAuditEnabled?.Value != true ||
+                metadata.IsOptimisticConcurrencyEnabled != true)
+                throw new InvalidDataException("CR-B-012 CareLog entity contract mismatch.");
+
+            var operation = metadata.Attributes?.Where(attribute => attribute.LogicalName == "new_operationid")
+                .Take(2).ToArray();
+            if (operation is not [StringAttributeMetadata { MaxLength: 36, IsValidForCreate: true,
+                    RequiredLevel.Value: AttributeRequiredLevel.ApplicationRequired }])
+                throw new InvalidDataException("CR-B-012 CareLog operation field mismatch.");
+
+            var key = metadata.Keys?.Where(candidate => candidate.LogicalName == "new_ak_carelog_operation")
+                .Take(2).ToArray();
+            if (key is not [EntityKeyMetadata { EntityKeyIndexStatus: EntityKeyIndexStatus.Active } active] ||
+                active.KeyAttributes is not { Length: 2 } attributes ||
+                !attributes.Order(StringComparer.Ordinal).SequenceEqual(["new_operationid", "new_tenantid"], StringComparer.Ordinal))
+                throw new InvalidDataException("CR-B-012 CareLog alternate key mismatch.");
+        }, "G2-3");
 
     /// <summary>
     /// 唯讀核對六個先行欄在兩個 SDK 來源相同，並保存各欄位正式身分、序號及已發布純值。
@@ -123,7 +164,7 @@ public sealed class G2ReadbackTests
         VerifyExport(definition, SchemaFiles.ReadBeforeSnapshot(before), SchemaFiles.ReadBeforeSnapshot(after));
     }
 
-    /// <summary>獨立以現有只新增比較核對原定義，再驗完整 phase 10 的實體、欄位、精確選項及九組索引。</summary>
+    /// <summary>獨立以現有只新增比較核對原定義，再驗完整 phase 10 的實體、欄位、精確選項及十組索引。</summary>
     internal static void VerifyExport(SchemaDefinition definition, SchemaSnapshot before, SchemaSnapshot after)
     {
         RequireExport(HasSameScope(before, after), "G2 export organization scope");
@@ -152,6 +193,57 @@ public sealed class G2ReadbackTests
             if (oldTables.TryGetValue(entity.LogicalName, out var prior))
                 RequireExport(!entity.Keys.Any(key => prior.Keys.Any(old => old.LogicalName == key.LogicalName)),
                     "G2 alternate keys added by the batch: " + entity.LogicalName);
+        }
+    }
+
+    /// <summary>核對已完成 G2-0 後的 CR-B-012 增量，只准新增 CareLog 原操作欄及其 Active 鍵。</summary>
+    internal static void VerifyCareLogOperationAddOnly(SchemaSnapshot before, SchemaSnapshot after)
+    {
+        RequireExport(HasSameScope(before, after), "CR-B-012 export organization scope");
+        SchemaAddOnlyReadbackTests.Compare(before, after);
+        var beforeByName = before.Entities.ToDictionary(entity => entity.LogicalName, StringComparer.Ordinal);
+        var afterByName = after.Entities.ToDictionary(entity => entity.LogicalName, StringComparer.Ordinal);
+        RequireExport(beforeByName.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(afterByName.Keys),
+            "CR-B-012 must not add or remove entities");
+
+        foreach (var prior in before.Entities)
+        {
+            var current = afterByName[prior.LogicalName];
+            var oldFields = prior.Fields.Select(field => field.LogicalName).ToHashSet(StringComparer.Ordinal);
+            var newFields = current.Fields.Select(field => field.LogicalName).ToHashSet(StringComparer.Ordinal);
+            var oldKeys = prior.Keys.Select(key => key.LogicalName).ToHashSet(StringComparer.Ordinal);
+            var newKeys = current.Keys.Select(key => key.LogicalName).ToHashSet(StringComparer.Ordinal);
+            if (prior.LogicalName != "new_carelog")
+            {
+                RequireExport(oldFields.SetEquals(newFields) && oldKeys.SetEquals(newKeys),
+                    "CR-B-012 may not change another table: " + prior.LogicalName);
+                continue;
+            }
+
+            RequireExport(prior.PrimaryId == "new_carelogid" && current.PrimaryId == prior.PrimaryId &&
+                prior.PrimaryName == "new_name" && current.PrimaryName == prior.PrimaryName &&
+                prior.Ownership == "UserOwned" && current.Ownership == prior.Ownership &&
+                prior.Audit == true && current.Audit == prior.Audit &&
+                prior.OptimisticConcurrency == true && current.OptimisticConcurrency == prior.OptimisticConcurrency,
+                "CR-B-012 must preserve the CareLog entity contract");
+            RequireExport(!oldFields.Contains("new_operationid") &&
+                newFields.SetEquals(oldFields.Append("new_operationid")),
+                "CR-B-012 must add only new_carelog.new_operationid");
+            var operation = current.Fields.Single(field => field.LogicalName == "new_operationid");
+            RequireExport(operation.Type == "string" && operation.MaxLength == 36 &&
+                operation.Required == "ApplicationRequired", "CR-B-012 original operation field contract");
+            RequireExport(!oldKeys.Contains("new_ak_carelog_operation") &&
+                newKeys.SetEquals(oldKeys.Append("new_ak_carelog_operation")),
+                "CR-B-012 must add only the approved CareLog alternate key");
+            var key = current.Keys.Single(item => item.LogicalName == "new_ak_carelog_operation");
+            RequireExport(key.Status == "Active" && key.Attributes.Order(StringComparer.Ordinal)
+                .SequenceEqual(Crb012CareLogKeyAttributes.Order(StringComparer.Ordinal)),
+                "CR-B-012 CareLog alternate key must be Active and tenant scoped");
+
+            var addedComponents = after.Components.Where(component => before.Components.All(old => old.Id != component.Id)).ToArray();
+            RequireExport(addedComponents.Length == 2 && addedComponents.Any(component => component.Type == 2 &&
+                    component.ObjectId == operation.Id) && addedComponents.Any(component => component.Type == 14 &&
+                    component.ObjectId == key.Id), "CR-B-012 may add only the field and alternate-key solution components");
         }
     }
 
@@ -265,7 +357,68 @@ public sealed class G2ReadbackTests
             });
         }, WorkPackage);
 
-    /// <summary>九組合成列各自具備固定依賴、不同正式主鍵與只在同一交易生效的精確清理。</summary>
+    /// <summary>CR-B-012 唯讀讀回 CareLog 的欄位、擁有權、稽核與唯一鍵，並確認同教會原操作拒重。</summary>
+    [Crb012ReadbackFact]
+    [Trait("Category", "LiveGS2")]
+    [Trait("Category", "Live3P")]
+    [Trait("Kind", "D365Readback")]
+    [Trait("WP", "G2-3")]
+    public void CRB012_CareLog_ActiveOperationKey_RejectsSameTenantDuplicate()
+    {
+        var definition = SchemaFiles.LoadG2ProductPhase(DeploymentCli.FindRepositoryRoot());
+        var entity = definition.Entities.Single(row => row.LogicalName == "new_carelog");
+        var key = entity.Keys.Single(row => row.LogicalName == "new_ak_carelog_operation");
+        Gs2ReadbackTestBase.Run(Organization, probe =>
+        {
+            var metadata = probe.ReadMetadata("new_carelog");
+            Gs2ReadbackTestBase.Require(metadata.OwnershipType == OwnershipTypes.UserOwned &&
+                metadata.IsAuditEnabled?.Value == true && metadata.IsOptimisticConcurrencyEnabled == true &&
+                metadata.PrimaryIdAttribute == "new_carelogid" && metadata.PrimaryNameAttribute == "new_name",
+                "published CareLog UserOwned audited entity and identity");
+            var operation = metadata.Attributes?.SingleOrDefault(attribute => attribute.LogicalName == "new_operationid");
+            Gs2ReadbackTestBase.Require(operation is StringAttributeMetadata
+            {
+                MaxLength: 36, IsValidForCreate: true,
+                RequiredLevel.Value: AttributeRequiredLevel.ApplicationRequired, IsAuditEnabled.Value: true
+            }, "published required audited CareLog original operation field");
+            var tenant = metadata.Attributes?.SingleOrDefault(attribute => attribute.LogicalName == "new_tenantid");
+            Gs2ReadbackTestBase.Require(tenant is LookupAttributeMetadata
+            {
+                IsValidForCreate: true, Targets: ["account"],
+                RequiredLevel.Value: AttributeRequiredLevel.ApplicationRequired
+            }, "published required CareLog tenant lookup");
+            var active = metadata.Keys?.SingleOrDefault(candidate => candidate.LogicalName == key.LogicalName);
+            Gs2ReadbackTestBase.Require(active?.MetadataId is { } id && id != Guid.Empty &&
+                active.EntityKeyIndexStatus == EntityKeyIndexStatus.Active &&
+                active.KeyAttributes.Order(StringComparer.Ordinal).SequenceEqual(key.Attributes.Order(StringComparer.Ordinal)),
+                "published active CR-B-012 CareLog tenant-operation key");
+
+            var code = probe.FindUnusedTenantCodes(1)[0];
+            var (candidates, transaction, duplicateIndex) = BuildKeyTransaction("new_carelog", code, key, "new_operationid");
+            probe.ExecuteSelfCleaning(candidates, transaction,
+                _ => throw new InvalidOperationException("CR-B-012 same-tenant duplicate was accepted."),
+                error => IsDuplicateFault(error, duplicateIndex));
+        }, "G2-3");
+    }
+
+    /// <summary>以同組織前後匯出精確驗證 CR-B-012 的 CareLog 只新增欄位與唯一鍵。</summary>
+    [Crb012ReadbackFact]
+    [Trait("Category", "LiveGS2")]
+    [Trait("Category", "Live3P")]
+    [Trait("Kind", "D365Readback")]
+    [Trait("WP", "G2-3")]
+    public void CRB012_CareLog_BeforeAfterExport_IsExactAddOnly()
+    {
+        var before = Environment.GetEnvironmentVariable("GS2_D365_EXPORT_BEFORE");
+        var after = Environment.GetEnvironmentVariable("GS2_D365_EXPORT_AFTER");
+        if (string.IsNullOrWhiteSpace(before) || string.IsNullOrWhiteSpace(after) ||
+            Path.GetFullPath(before).Equals(Path.GetFullPath(after),
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            throw new InvalidDataException("CR-B-012 requires separate before and after metadata exports.");
+        VerifyCareLogOperationAddOnly(SchemaFiles.ReadBeforeSnapshot(before), SchemaFiles.ReadBeforeSnapshot(after));
+    }
+
+    /// <summary>十組合成列各自具備固定依賴、不同正式主鍵與只在同一交易生效的精確清理。</summary>
     internal static (IReadOnlyList<Entity> Candidates, ExecuteTransactionRequest Transaction, int DuplicateIndex)
         BuildKeyTransaction(string table, string? tenantCode, SchemaKey key, string varyingColumn)
     {
@@ -273,10 +426,23 @@ public sealed class G2ReadbackTests
         var tenant = tenantCode is null ? null : TestAccount(tenantCode);
         if (tenant is not null) candidates.Add(tenant);
         Entity? contact = null;
-        if (table is "new_present_record" or "new_registration_form" or "new_caretask" or "new_greetinglog")
+        if (table is "new_present_record" or "new_registration_form" or "new_caretask" or "new_greetinglog" or "new_carelog")
         {
             contact = TestContact(tenant!);
             candidates.Add(contact);
+        }
+        Entity? careTask = null;
+        if (table == "new_carelog")
+        {
+            careTask = new Entity("new_caretask", Guid.NewGuid())
+            {
+                ["new_name"] = Marker(),
+                ["new_tenantid"] = tenant!.ToEntityReference(),
+                ["new_contactid"] = contact!.ToEntityReference(),
+                ["new_reason"] = new OptionSetValue(100000000),
+                ["new_triggerweek"] = "2026-W01"
+            };
+            candidates.Add(careTask);
         }
         Entity? card = null;
         if (table == "new_registration_form")
@@ -291,9 +457,9 @@ public sealed class G2ReadbackTests
             candidates.Add(card);
         }
 
-        var control = KeyRow(table, tenant, contact, card, control: true);
-        var first = KeyRow(table, tenant, contact, card);
-        var duplicate = KeyRow(table, tenant, contact, card);
+        var control = KeyRow(table, tenant, contact, card, careTask, control: true);
+        var first = KeyRow(table, tenant, contact, card, careTask);
+        var duplicate = KeyRow(table, tenant, contact, card, careTask);
         Gs2ReadbackTestBase.Require(key.Attributes.Contains(varyingColumn, StringComparer.Ordinal), "control belongs to target key");
         foreach (var column in key.Attributes)
         {
@@ -318,7 +484,8 @@ public sealed class G2ReadbackTests
         } && fault.FaultedRequestIndex == index;
 
     /// <summary>建立合法固定表的合成欄位，參照只可來自同一交易的測試身份。</summary>
-    private static Entity KeyRow(string table, Entity? tenant, Entity? contact, Entity? card, bool control = false)
+    private static Entity KeyRow(string table, Entity? tenant, Entity? contact, Entity? card, Entity? careTask = null,
+        bool control = false)
     {
         var row = new Entity(table, Guid.NewGuid()) { ["new_name"] = Marker() };
         switch (table)
@@ -353,6 +520,11 @@ public sealed class G2ReadbackTests
                 row["new_contactid"] = contact!.ToEntityReference();
                 row["new_eventtype"] = new OptionSetValue(100000000);
                 row["new_year"] = control ? 2027 : 2026;
+                break;
+            case "new_carelog":
+                row["new_tenantid"] = tenant!.ToEntityReference();
+                row["new_caretaskid"] = careTask!.ToEntityReference();
+                row["new_operationid"] = Guid.NewGuid().ToString("D");
                 break;
             case "new_verse":
                 row["new_code"] = "GS2" + Unique()[..17];

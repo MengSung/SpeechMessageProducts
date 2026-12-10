@@ -12,8 +12,8 @@
 信任邊界與隔離：組織、協作鎖根、證據根均由部署契約指定，禁止從測試環境變數改選。
 候選教會使用線 C 保留代碼、測試旗標及合成名稱；查詢只限本次預定主鍵或候選代碼。
 不讀取正式使用者資料、LINE 或金流。失敗輸出只含核定組織、測試階段、例外類型及 SDK 數字錯誤碼，不讀取 fault 本文。
-資源擁有權：每案擁有取消來源、鎖與組態、SDK 租約，依取得反序釋放。每次 SDK
-傳輸上限三十秒，個案檢查及資料確認分開計時；已開始的同步 SDK 呼叫完成才釋放租約。
+資源擁有權：每案擁有取消來源、鎖與組態、SDK 租約，依取得反序釋放。WSDL 探索與每次 SDK
+傳輸最多十分鐘，整個案例以十二分鐘期限排空；已開始的同步 SDK 呼叫完成才釋放租約。
 沒有重試寫入、任務或長期快取。持久證據只含合成標記與穩定主鍵，供案例中斷後精確查核。
 失敗處理與驗證：資料交易內包含所有新建及反序刪除，已知交易失敗由伺服器回滾；
 無論回應如何均做獨立、限時精確主鍵確認，並保留原始失敗類型。不對期限後可能才到達
@@ -43,8 +43,8 @@ internal sealed partial class Gs2ReadbackTestBase
     /// <summary>G1-0b、G2-0 經使用者核定的讀回組織，不接受其他測試複本。</summary>
     internal const string OrganizationName = "goodshepherd20";
 
-    private static readonly TimeSpan TransportTimeout = TimeSpan.FromSeconds(30);
-    private static readonly TimeSpan CaseTimeout = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan TransportTimeout = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan CaseTimeout = TimeSpan.FromMinutes(12);
     private static readonly TimeSpan VerificationTimeout = TimeSpan.FromMinutes(1);
     private static readonly IReadOnlyList<string> ReviewPermissionKeyColumns =
         Array.AsReadOnly(new[] { "new_feature", "new_operation", "new_roleid", "new_scope" });

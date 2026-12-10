@@ -41,9 +41,10 @@
         {"logicalName": "new_caretaskid", "displayName": "關懷任務", "type": "lookup", "phase": 10, "target": "new_caretask", "cascadeMerge": "NoCascade", "required": true},
         {"logicalName": "new_actorcontactid", "displayName": "處理人", "type": "lookup", "phase": 10, "target": "contact", "cascadeMerge": "Cascade"},
         {"logicalName": "new_loggedon", "displayName": "記錄時間", "type": "datetime", "phase": 10, "behavior": "UserLocal", "format": "DateAndTime"},
-        {"logicalName": "new_resultcode", "displayName": "關懷結果", "type": "choice", "phase": 10, "options": [{"value": 100000000, "label": "已聯絡"},{"value": 100000001, "label": "需持續關心"},{"value": 100000002, "label": "已轉介牧者"},{"value": 100000003, "label": "聯絡不上"},{"value": 100000004, "label": "其他"}]}
+        {"logicalName": "new_resultcode", "displayName": "關懷結果", "type": "choice", "phase": 10, "options": [{"value": 100000000, "label": "已聯絡"},{"value": 100000001, "label": "需持續關心"},{"value": 100000002, "label": "已轉介牧者"},{"value": 100000003, "label": "聯絡不上"},{"value": 100000004, "label": "其他"}]},
+        {"logicalName": "new_operationid", "displayName": "原操作識別", "type": "string", "phase": 10, "maxLength": 36, "required": true}
       ],
-      "keys": []
+      "keys": [{"logicalName": "new_ak_carelog_operation", "attributes": ["new_tenantid", "new_operationid"]}]
     },
     {
       "logicalName": "new_greetinglog",

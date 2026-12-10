@@ -2,7 +2,7 @@
  * 檔案整體說明
  * 目的與定位：在沒有實機連線時驗證 G2-0 驗收程式的差分判定與自清理交易形狀。
  * 主要情境：以獨立純值組成同組織的前後快照，注入鍵狀態、選項、既有欄位及額外實體差異；
- * 九組交易逐筆核對目標鍵的對照值、依賴列、清理順序、錯誤位置及請求上限。
+ * 十組交易逐筆核對目標鍵的對照值、依賴列、清理順序、錯誤位置及請求上限，包含 CR-B-012 CareLog 原操作鍵。
  * 使用邊界與維護：來源為版控清單與合成資料，測試沒有 SDK 租約、測試組織、業務資料或檔案輸出。
  * 每個案例的候選與資料只存活於目前測試，不把合成交易的成功當成已發布索引拒絕證據。
  */
@@ -24,17 +24,18 @@ public sealed class G2ReadbackOfflineTests
 {
     /// <summary>每組唯一鍵都必須有不同值對照、各自的正式主鍵，以及反序精確刪除。</summary>
     [Fact]
-    public void NineKeyFixturesPreserveControlsAndReverseOwnedCleanup()
+    public void TenKeyFixturesPreserveControlsAndReverseOwnedCleanup()
     {
         var definition = SchemaFiles.LoadG2ProductPhase(DeploymentCli.FindRepositoryRoot());
         var keys = definition.Entities.SelectMany(entity => entity.Keys.Select(key => (entity.LogicalName, Key: key))).ToArray();
-        Assert.Equal(9, keys.Length);
+        Assert.Equal(10, keys.Length);
         foreach (var (entity, key) in keys)
         {
             var varying = entity switch
             {
                 "new_caretask" => "new_triggerweek",
                 "new_greetinglog" => "new_year",
+                "new_carelog" => "new_operationid",
                 _ => Assert.Single(key.Attributes)
             };
             var (rows, transaction, failureIndex) =
@@ -137,5 +138,56 @@ public sealed class G2ReadbackOfflineTests
             _ => throw new ArgumentOutOfRangeException(nameof(fault))
         };
         Assert.Throws<InvalidDataException>(() => G2ReadbackTests.VerifyExport(definition, before, changed));
+    }
+
+    /// <summary>只允許 CR-B-012 的 CareLog 原操作欄鍵新增，且拒絕任何同批未核准鍵。</summary>
+    [Fact]
+    public void CRB012_CareLog_Readback_AllowsItsSingleNewKeyAndRejectsExtraKeys()
+    {
+        var definition = SchemaFiles.LoadG2ProductPhase(DeploymentCli.FindRepositoryRoot());
+        var complete = SchemaPlannerTests.CompleteSnapshot(definition with
+        {
+            Entities = [.. definition.Entities.Select(entity => entity with
+            {
+                Fields = entity.Fields.Select(field => field with { Phase = 1 }).ToArray()
+            }), new SchemaEntity { LogicalName = "account" }, new SchemaEntity { LogicalName = "contact" }]
+        });
+        var after = complete with
+        {
+            Organization = "goodshepherd20",
+            OrganizationId = new Guid("ec4d281b-bbe7-f111-8cce-00155d007916"),
+            Entities = complete.Entities.Select(entity => entity.LogicalName == "new_carelog"
+                ? entity with { OptimisticConcurrency = true }
+                : entity).ToArray()
+        };
+        var completeCareLog = after.Entities.Single(entity => entity.LogicalName == "new_carelog");
+        var operationField = Assert.Single(completeCareLog.Fields, field => field.LogicalName == "new_operationid");
+        var operationKey = Assert.Single(completeCareLog.Keys, key => key.LogicalName == "new_ak_carelog_operation");
+        var before = after with
+        {
+            Entities = after.Entities.Select(entity => entity.LogicalName == "new_carelog"
+                ? entity with
+                {
+                    Fields = entity.Fields.Where(field => field.LogicalName != "new_operationid").ToArray(),
+                    Keys = []
+                }
+                : entity).ToArray(),
+            Components = after.Components.Where(component => component.ObjectId != operationField.Id &&
+                component.ObjectId != operationKey.Id).ToArray()
+        };
+
+        G2ReadbackTests.VerifyCareLogOperationAddOnly(before, after);
+
+        var extraKeyAfter = after with
+        {
+            Entities = after.Entities.Select(entity => entity.LogicalName == "new_carelog"
+                ? entity with
+                {
+                    Keys = [.. entity.Keys, new SchemaKeyState(Guid.NewGuid(), "new_ak_carelog_unapproved",
+                        ["new_tenantid"], "Active")]
+                }
+                : entity).ToArray()
+        };
+        Assert.Throws<InvalidDataException>(() => G2ReadbackTests.VerifyCareLogOperationAddOnly(before, extraKeyAfter));
     }
 }

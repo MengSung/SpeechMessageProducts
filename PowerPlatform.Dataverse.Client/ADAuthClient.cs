@@ -158,7 +158,7 @@ namespace PowerPlatform.Dataverse.Client
             var auth = new Authenticator();
 
             var rst = new RequestSecurityToken(token);
-            var resp = rst.Execute(_url, auth);
+            var resp = rst.Execute(_url, auth, Timeout);
 
             var finalResponse = resp as RequestSecurityTokenResponseCollection;
 
@@ -179,7 +179,7 @@ namespace PowerPlatform.Dataverse.Client
                         throw new ApplicationException("Error authenticating with the server: " + state);
 #endif
 
-                    resp = new RequestSecurityTokenResponse(r.Context, token).Execute(_url, auth);
+                    resp = new RequestSecurityTokenResponse(r.Context, token).Execute(_url, auth, Timeout);
                     finalResponse = resp as RequestSecurityTokenResponseCollection;
                 }
             }

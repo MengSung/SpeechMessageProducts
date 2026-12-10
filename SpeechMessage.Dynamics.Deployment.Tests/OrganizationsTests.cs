@@ -11,6 +11,7 @@ using System;
 using System.Collections.Generic;
 using Microsoft.Extensions.Configuration;
 using System.IO;
+using System.Net;
 using System.Text.Json.Nodes;
 using Xunit;
 using SpeechMessage.Dynamics.Deployment.Schema;
@@ -152,6 +153,93 @@ public sealed class OrganizationsTests
         Assert.Collection(calls, value => Assert.Equal("synthetic-a", value), value => Assert.Equal("synthetic-b", value), value => Assert.Equal("synthetic-a", value));
         Assert.All(services, service => Assert.Equal(1, service.DisposeCount));
     }
+
+    /// <summary>端點探索前兩次逾時後只重建獨立 client 一次成功，期限固定且成功 lease 仍只 Dispose 一次。</summary>
+    [Fact]
+    public void Connector_TransientDiscoveryTimeout_RetriesWithFreshClientAndBoundedTimeout()
+    {
+        var catalog = OrganizationCatalog.Parse(Valid().ToJsonString());
+        using var configuration = (ConfigurationRoot)new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Deployment:Organizations:synthetic-prod-a:OrganizationUrl"] = "https://synthetic-a.invalid/XRMServices/2011/Organization.svc",
+            ["Deployment:Organizations:synthetic-prod-a:Username"] = "synthetic-a",
+            ["Deployment:Organizations:synthetic-prod-a:Password"] = "synthetic-password-a"
+        }).Build();
+        var calls = 0;
+        var service = new MemoryOrganization();
+        var connector = new UserSecretsOrganizationConnector(configuration,
+            (url, user, password, timeout) =>
+            {
+                calls++;
+                Assert.Equal("https://synthetic-a.invalid/XRMServices/2011/Organization.svc", url);
+                Assert.Equal("synthetic-a", user);
+                Assert.Equal("synthetic-password-a", password);
+                Assert.Equal(TimeSpan.FromMinutes(10), timeout);
+                if (calls < 3) throw new TimeoutException("Synthetic endpoint discovery timeout.");
+                return service;
+            }, catalog);
+
+        using (var lease = connector.Connect("synthetic-prod-a"))
+            Assert.Same(service, lease.Service);
+
+        Assert.Equal(3, calls);
+        Assert.Equal(1, service.DisposeCount);
+    }
+
+    /// <summary>部署組態可縮短單次連線期限，且該期限必須一路傳到 client 建構邊界。</summary>
+    [Fact]
+    public void Connector_ConfiguredTimeout_IsPassedToClientFactory()
+    {
+        var configuration = CreateConnectorConfiguration();
+        using var configurationOwner = (IDisposable)configuration;
+        configuration["Deployment:ConnectionTimeoutSeconds"] = "37";
+        var service = new MemoryOrganization();
+        TimeSpan? receivedTimeout = null;
+        var connector = new UserSecretsOrganizationConnector(configuration,
+            (_, _, _, timeout) =>
+            {
+                receivedTimeout = timeout;
+                return service;
+            }, OrganizationCatalog.Parse(Valid().ToJsonString()));
+
+        using (connector.Connect("synthetic-prod-a")) { }
+
+        Assert.Equal(TimeSpan.FromSeconds(37), receivedTimeout);
+        Assert.Equal(1, service.DisposeCount);
+    }
+
+    /// <summary>HTTP 協定拒絕代表端點已回應，不得被分類成可重試的連線中斷。</summary>
+    [Fact]
+    public void Connector_ProtocolFailure_DoesNotRetry()
+    {
+        var configuration = CreateConnectorConfiguration();
+        using var configurationOwner = (IDisposable)configuration;
+        var calls = 0;
+        var connector = new UserSecretsOrganizationConnector(configuration,
+            (_, _, _, _) =>
+            {
+                calls++;
+                throw new WebException("Synthetic authorization response.", WebExceptionStatus.ProtocolError);
+            }, OrganizationCatalog.Parse(Valid().ToJsonString()));
+
+        var failure = Assert.Throws<WebException>(() => connector.Connect("synthetic-prod-a"));
+
+        Assert.Equal(1, calls);
+        Assert.DoesNotContain("synthetic-password-a", failure.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// 為連線期限與傳輸分類建立案例獨占的合成設定，沒有真實秘密或網路端點。
+    /// 回傳的 provider 由呼叫案例 using 擁有並釋放，防止配置跨案例共用。
+    /// </summary>
+    private static ConfigurationRoot CreateConnectorConfiguration() =>
+        (ConfigurationRoot)new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Deployment:Organizations:synthetic-prod-a:OrganizationUrl"] = "https://synthetic-a.invalid/XRMServices/2011/Organization.svc",
+            ["Deployment:Organizations:synthetic-prod-a:Username"] = "synthetic-a",
+            ["Deployment:Organizations:synthetic-prod-a:Password"] = "synthetic-password-a"
+        }).Build();
+
     /// <summary>白名單host與組織自己的User Secrets URL不同，client工廠必須零次，不以旗標放行。</summary>
     [Fact]
     public void Organizations_HostMismatchWithUserSecretsUrl_Rejected()

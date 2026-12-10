@@ -1,7 +1,7 @@
 /*
  * 檔案整體說明
  * 目的與定位：核對 G2-0 由 --phase 10 顯式載入的版控產品結構，以規劃書 4.6.2 的表、欄位及替代鍵當作獨立測試依據。
- * 主要情境：驗證四個新表、既有表新增欄、索引欄集合、教會查閱必填與稽核，並比對 C-033 課程狀態選項的正式數值。
+ * 主要情境：驗證四個新表、既有表新增欄、G2-3 CR-B-012 CareLog 原操作欄與唯一鍵、教會查閱必填與稽核，並比對 C-033 課程狀態選項的正式數值。
  * 檢視表經實際產生器輸出並解析 XML，測試包含非法狀態及錯誤日期欄位。
  * 使用邊界與維護：此測試只開啟固定相對路徑的版控候選，用部署工具的嚴格有界入口。個別快照案例需要已封存的 phase 9 匯出，純記憶體模擬六個已先行的欄位，不連 SDK 或寫資料。
  */
@@ -61,17 +61,32 @@ public sealed class G2ProductCandidateTests
                 Assert.All(key.Attributes, column => Assert.Contains(entity.Fields, field => field.LogicalName == column));
         }
 
-        Assert.Equal(9, candidate.Entities.Sum(entity => entity.Keys.Count));
+        Assert.Equal(10, candidate.Entities.Sum(entity => entity.Keys.Count));
         AssertKey(candidate, "new_caretask", "new_contactid", "new_reason", "new_tenantid", "new_triggerweek");
         AssertKey(candidate, "new_greetinglog", "new_contactid", "new_eventtype", "new_tenantid", "new_year");
         AssertKey(candidate, "new_verse", "new_code");
-        Assert.Empty(candidate.Entities.Single(entity => entity.LogicalName == "new_carelog").Keys);
+        AssertKey(candidate, "new_carelog", "new_operationid", "new_tenantid");
         foreach (var entity in candidate.Entities.Where(entity => !entity.IsNew && entity.Keys.Count != 0))
         {
             var expectedColumn = entity.LogicalName is "new_fee" or "new_dedication" or "new_dedication_booking"
                 ? "new_merchantorderno" : "new_dedupekey";
             AssertKey(candidate, entity.LogicalName, expectedColumn);
         }
+    }
+
+    /// <summary>CR-B-012 的 CareLog 原操作識別必須為 36 字串、應用程式必填且由教會與識別共同唯一。</summary>
+    [Fact]
+    public void CRB012_CareLog_OriginalOperationId_IsRequiredAndTenantScopedUnique()
+    {
+        var (candidate, _) = ReadCandidate();
+        var careLog = Assert.Single(candidate.Entities, entity => entity.LogicalName == "new_carelog");
+        var operationId = Assert.Single(careLog.Fields, field => field.LogicalName == "new_operationid");
+
+        Assert.Equal("string", operationId.Type);
+        Assert.Equal(36, operationId.MaxLength);
+        Assert.True(operationId.Required);
+        Assert.Equal(10, operationId.Phase);
+        AssertKey(candidate, "new_carelog", "new_operationid", "new_tenantid");
     }
 
     /// <summary>教會新表須 UserOwned、稽核、必填帳戶查閱。依目前層清單建立的 G1 定義不載入尚待確認的 G2 資料。</summary>
@@ -229,7 +244,7 @@ public sealed class G2ProductCandidateTests
         SchemaPlanner.ValidatePlan(plan, definition, staged);
         Assert.Empty(plan.PendingKeys);
         Assert.Equal(NewTables, plan.Operations.Where(op => op.Kind == "CreateEntity").Select(op => op.Entity));
-        Assert.Equal(9, plan.Operations.Count(op => op.Kind == "CreateKey"));
+        Assert.Equal(10, plan.Operations.Count(op => op.Kind == "CreateKey"));
         Assert.All(plan.Operations, op => Assert.True(op.Kind is
             "CreateEntity" or "CreateAttribute" or "CreateLookup" or "CreateKey" or
             "IncludeEntity" or "IncludeAttribute" or "IncludeKey", op.Kind));
