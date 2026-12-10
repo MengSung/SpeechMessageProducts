@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：G2-1 的明確 LiveGS2 驗收，使用 F12 已建立的 g201 測試教會、正式 Dataverse 測試站及本輪自有前綴，
-驗證每日簽到入口以合成的已驗事件呼叫真實 D365AttendanceWeeklyStore，十次投遞中八次新建、兩次原事件重送。
+驗證每日簽到入口以合成的已驗事件呼叫真實 D365AttendanceWeeklyStore，十次投遞中八次初始寫入、兩次原事件重送，並保留寫入結果與時間讀回差供對帳。
 主要流程：先以 CreateNew 取得 test-env-d365.lock，讀取受限 g201 F12 清冊並用 WhoAmI／Account 旗標重新核對
 goodshepherd20。建立八個姓名帶本輪唯一前綴的合成 Contact，先查每個 Contact 在本週的週列為零，再經
 CheckInHandler 寫入八筆主日出席並重播其中兩個相同 WebhookEnvelope；完成後逐一讀回正式週列、穩定事件 ID、
@@ -110,6 +110,7 @@ public sealed class AttendanceLiveTests(ITestOutputHelper output)
         int createdContacts = 0;
         int writtenRows = 0;
         int readBackRows = 0;
+        double[]? readbackTimeDeltaMilliseconds = null;
         int deletedRows = 0;
         int deletedContacts = 0;
         string stage = "tenant-preflight";
@@ -162,6 +163,7 @@ public sealed class AttendanceLiveTests(ITestOutputHelper output)
             stage = "reply-count-readback";
             Assert.Equal(ContactCount + ReplayCount, replies.Results.Count);
             Assert.Equal(ContactCount + ReplayCount, writes.CreatedResults.Length);
+            Assert.All(writes.CreatedResults.Take(ContactCount), created => Assert.True(created));
             for (var index = 0; index < ContactCount; index++)
                 Assert.Equal(writes.CreatedResults[index] ? CheckInReply.Recorded : CheckInReply.AlreadyRecorded,
                     replies.Results[index]);
@@ -171,6 +173,7 @@ public sealed class AttendanceLiveTests(ITestOutputHelper output)
             stage = "weekly-row-readback";
             var readbacks = GoodShepherd2SchedulingCrmLease.Execute(manager, Organization,
                 service => ReadAttendanceRows(service, scope, contactIds, week, deadline.Token), deadline.Token);
+            var timeDeltas = new List<double>(readbacks.Count);
             foreach (var readback in readbacks)
             {
                 if (readback.WeekKey != week.ToString("yyyyMMdd", CultureInfo.InvariantCulture) ||
@@ -179,8 +182,10 @@ public sealed class AttendanceLiveTests(ITestOutputHelper output)
                     readback.SignedAtUtc is not { } signedAt ||
                     Math.Abs((signedAt - instant).TotalSeconds) > 2)
                     throw new InvalidOperationException("G2-1 LiveGS2 weekly attendance readback does not match its owned event.");
+                timeDeltas.Add(Math.Round((signedAt - instant).TotalMilliseconds, 3));
                 readBackRows++;
             }
+            readbackTimeDeltaMilliseconds = timeDeltas.ToArray();
         }
         catch (Exception error)
         {
@@ -208,6 +213,7 @@ public sealed class AttendanceLiveTests(ITestOutputHelper output)
             ContactCount + ReplayCount, ReplayCount, writtenRows, readBackRows, deletedRows, deletedContacts,
             operationFailure is null, cleanupFailure is null, FailureTypeChain(operationFailure),
             replies.Results.Select(reply => reply.ToString()).ToArray(), writes.CreatedResults.ToArray(),
+            readbackTimeDeltaMilliseconds,
             FailureTypeChain(cleanupFailure),
             operationStage, stage);
         var receiptPath = Path.Combine(evidenceDirectory, "readback.json");
@@ -771,10 +777,10 @@ public sealed class AttendanceLiveTests(ITestOutputHelper output)
     /// <summary>建立資料前保存唯一前綴，確保傳輸結果不明時可依原意圖做精確讀回與清理。</summary>
     private sealed record LiveAttendanceIntent(DateTimeOffset StartedAtUtc, string F12Code, string Tag, string Prefix);
 
-    /// <summary>本輪完成證據只輸出數量、UTC 時間及成功旗標，絕不輸出合成名稱或正式識別。</summary>
+    /// <summary>本輪完成證據只輸出數量、UTC 時間、寫入分類與時間差，絕不輸出合成名稱或正式識別。</summary>
     private sealed record LiveAttendanceReceipt(DateTimeOffset CompletedAtUtc, string F12Code, int ContactsCreated,
         int SignedEvents, int ReplayedEvents, int WrittenRows, int ReadBackRows, int DeletedRows,
         int DeletedContacts, bool OperationPassed, bool CleanupPassed, string? OperationFailureTypes,
-        string[]? ReplyResults, bool[]? WriteResults,
+        string[]? ReplyResults, bool[]? WriteResults, double[]? ReadbackTimeDeltaMilliseconds,
         string? CleanupFailureTypes, string? OperationStage, string LastStage);
 }

@@ -6,7 +6,7 @@
 小組與牧養節點每批五百個唯一 ID 讀回。逐筆驗證資料庫身份與聚會投影，完整組裝後回傳不可變快照。寫入以資料庫唯一鍵建立，或用原列 RowVersion 條件更新；傳輸結果不明時丟棄原租約，在新租約只查原週鍵。
 寫入流程在同一個已核對組織的租約內驗證 Contact 與原教會，再用 G2-0 週鍵和精確台北 UserLocal 日期合併定位。任何多列、錯歸屬、週鍵衝突、未知來源或缺版本皆拒絕。舊列維持原主鍵、
 替代鍵、來源與小組。已出席保留原回執，原時間缺值也不補寫；否則只規劃該聚會旗標及 UTC 時間的 CAS。
-確認原範圍零列才規劃建立，正式週列鍵涵蓋組織、教會、會友及週日，與各聚會事件鍵無關。
+確認原範圍零列才規劃建立，正式週列鍵涵蓋組織、教會、會友及週日，與各聚會事件鍵無關。已發布的 UserLocal DateAndTime 欄位在測試站寫後讀回會截至整秒，建立或 RowVersion 更新前先將 UTC 時間向下量化至整秒，並以同一值驗證提交，避免把已成功的資料列誤判成未知結果。
 使用邊界與維護：借用已核對組織的 SDK 與明確台北時鐘。同步呼叫前後檢查取消，不保留原列、
 SDK、跨請求快取或背景工作。貸出者仍唯一擁有租約，等待同步返回後才決定淘汰及歸還。
 交付的純值與 SDK 候選只屬本次作業。資料庫唯一鍵及 RowVersion 保護跨程序並行，未知提交只查回而不重送。
@@ -472,7 +472,7 @@ internal sealed class D365AttendanceWeeklyStore : IAttendanceQuery, IAttendanceW
             throw new AttendanceWriteOutcomeUnknownException(error);
         }
         if (confirmed is null || confirmed.Id != plan.RowId || !HasMeeting(confirmed, record.Meeting) ||
-            MeetingTime(confirmed, record.Meeting) != record.RecordedAtUtc)
+            MeetingTime(confirmed, record.Meeting) != NormalizeAttendanceTime(record.RecordedAtUtc))
             throw new AttendanceWriteOutcomeUnknownException(
                 new InvalidOperationException("出席提交結果無法由原週列讀回確認。"));
         return true;
@@ -513,6 +513,7 @@ internal sealed class D365AttendanceWeeklyStore : IAttendanceQuery, IAttendanceW
 
         var (row, currentGroup, date, week, newId, newKey) = ReadContext(service, record.Scope, record.ContactId,
             record.LocalSunday, ct);
+        var recordedAt = NormalizeAttendanceTime(record.RecordedAtUtc).UtcDateTime;
         if (record.GroupId is { } group &&
             (currentGroup is not { LogicalName: "list" } || currentGroup.Id != group ||
              row is not null && row.GroupId != group))
@@ -533,7 +534,7 @@ internal sealed class D365AttendanceWeeklyStore : IAttendanceQuery, IAttendanceW
             {
                 RowVersion = row.RowVersion,
                 [fields.Count] = 1,
-                [fields.Time] = record.RecordedAtUtc.UtcDateTime
+                [fields.Time] = recordedAt
             };
             return new D365AttendanceWeeklyPlan(row.Id, null, new UpdateRequest
             {
@@ -551,7 +552,7 @@ internal sealed class D365AttendanceWeeklyStore : IAttendanceQuery, IAttendanceW
             [KeyField] = newKey,
             [SourceField] = new OptionSetValue((int)source),
             [fields.Count] = 1,
-            [fields.Time] = record.RecordedAtUtc.UtcDateTime
+            [fields.Time] = recordedAt
         };
         if (capturedGroup is { } groupId)
             target[GroupField] = new EntityReference("list", groupId);
@@ -691,6 +692,17 @@ internal sealed class D365AttendanceWeeklyStore : IAttendanceQuery, IAttendanceW
         AttendanceMeeting.PrayerMeeting => row.PrayerMeeting.RecordedAtUtc,
         _ => null
     };
+
+    /// <summary>
+    /// Dataverse UserLocal DateAndTime 欄位在已部署測試站會將寫入值截至整秒。
+    /// 統一向下量化 UTC，讓寫入候選與正式讀回比較使用相同精度，不擴大可接受時間窗。
+    /// </summary>
+    private static DateTimeOffset NormalizeAttendanceTime(DateTimeOffset value)
+    {
+        var utc = value.UtcDateTime;
+        var ticks = utc.Ticks - utc.Ticks % TimeSpan.TicksPerSecond;
+        return new DateTimeOffset(new DateTime(ticks, DateTimeKind.Utc));
+    }
 
     /// <summary>以固定原因拒絕整筆，診斷不得包含正式識別、教會、原資料欄位值或使用者內容。</summary>
     private static InvalidOperationException InvalidRow() => new("出席週列的身分、日期、版本或來源不一致。");

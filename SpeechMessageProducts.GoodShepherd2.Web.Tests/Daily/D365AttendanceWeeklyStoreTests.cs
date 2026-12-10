@@ -1,11 +1,12 @@
 /*
 檔案整體說明
-目的與定位：G2-1 出席週列合成 SDK 契約測試，覆蓋唯讀週快照、明確寫入及結果未知後的原鍵對帳。
+目的與定位：G2-1 出席週列合成 SDK 契約測試，覆蓋唯讀週快照、明確寫入、DateTime 整秒精度及結果未知後的原鍵對帳。
 主要功能與流程：固定台北星期日對照 UTC 半開日期，合成已發布週鍵、舊鍵、缺時間的舊出席、場次旗標、
 合法零列及跨教會／週／小組、重複列、缺版本、互相矛盾的來源。以查詢欄位、SDK CAS 候選及正式主鍵驗證，
 確認三種聚會首次建立用同一週列鍵，既有列僅規劃單場次旗標與時間。
 使用邊界與維護：合成 SDK 不連線實機或網路。一般候選案例不提交資料；明確寫入案例只在個案記憶體中模擬
-Create、回覆未知及新租約讀回。每個 lease 由個案建立並在斷言後 Dispose，未知結果不得重送 Create，
+Create、整秒精度截斷、回覆未知及新租約讀回。精度故障注入模擬已觀察到的 Dataverse 寫後時間讀回截斷，
+斷言寫入候選先量化到相同整秒、首次提交仍回報新建且原列時間相等。每個 lease 由個案建立並在斷言後 Dispose，未知結果不得重送 Create，
 回覆分類只映射已讀回的原週列。案例不啟動背景工作，也不保留其他測試的資料。
 */
 using Microsoft.Crm.Sdk.Messages;
@@ -178,6 +179,71 @@ public sealed class D365AttendanceWeeklyStoreTests
         Assert.Equal(1, fixture.Rows.Entities[0].GetAttributeValue<int>("new_sunday_present_this_week"));
         Assert.Equal(RecordTime.UtcDateTime,
             fixture.Rows.Entities[0].GetAttributeValue<DateTime>("new_sunday_signing_time"));
+    }
+
+    /// <summary>
+    /// 模擬 Dataverse 將 UserLocal DateAndTime 寫後截至整秒，保護首次提交回執不因毫秒精度差誤判未知。
+    /// 對新列及既有列更新均斷言送出整秒 UTC、讀回原列相同時間並回報本次已寫入。
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Commit_UsesDataverseSecondPrecisionForCreateAndUpdate(bool existingRow)
+    {
+        var fixture = new Fixture();
+        if (existingRow)
+            fixture.Rows = new EntityCollection([fixture.WeeklyRow()]);
+
+        var preciseRecord = fixture.Record(AttendanceMeeting.Sunday) with
+        {
+            RecordedAtUtc = RecordTime.AddTicks(7_136_150)
+        };
+        var expectedTime = preciseRecord.RecordedAtUtc.UtcDateTime;
+        var expectedStoredTime = new DateTime(
+            expectedTime.Ticks - expectedTime.Ticks % TimeSpan.TicksPerSecond,
+            DateTimeKind.Utc);
+        DateTime? submittedTime = null;
+
+        fixture.OnExecute = request =>
+        {
+            var target = request switch
+            {
+                CreateRequest create => create.Target,
+                UpdateRequest update => update.Target,
+                _ => throw new InvalidOperationException("Unexpected attendance write request.")
+            };
+            submittedTime = Assert.IsType<DateTime>(target["new_sunday_signing_time"]);
+            var storedTime = new DateTime(
+                submittedTime.Value.Ticks - submittedTime.Value.Ticks % TimeSpan.TicksPerSecond,
+                DateTimeKind.Utc);
+
+            if (request is CreateRequest)
+            {
+                var persisted = new Entity(target.LogicalName, target.Id) { RowVersion = "902" };
+                foreach (var attribute in target.Attributes)
+                    persisted[attribute.Key] = attribute.Value;
+                persisted["new_sunday_signing_time"] = storedTime;
+                persisted["statecode"] = new OptionSetValue(0);
+                fixture.Rows = new EntityCollection([persisted]);
+                return new CreateResponse();
+            }
+
+            var existing = Assert.Single(fixture.Rows.Entities);
+            foreach (var attribute in target.Attributes)
+                existing[attribute.Key] = attribute.Value;
+            existing["new_sunday_signing_time"] = storedTime;
+            existing.RowVersion = "902";
+            return new UpdateResponse();
+        };
+
+        bool saved = fixture.Store.Commit(fixture.Sdk.Object, preciseRecord,
+            D365AttendanceSource.CheckIn, default);
+
+        Assert.True(saved);
+        Assert.Equal(expectedStoredTime, submittedTime);
+        Assert.Equal(expectedStoredTime, fixture.Rows.Entities.Single()
+            .GetAttributeValue<DateTime>("new_sunday_signing_time"));
+        fixture.Sdk.Verify(sdk => sdk.Execute(It.IsAny<OrganizationRequest>()), Times.Once);
     }
 
     /// <summary>
