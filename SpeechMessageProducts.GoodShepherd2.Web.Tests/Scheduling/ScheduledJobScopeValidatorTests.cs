@@ -14,6 +14,7 @@ using Moq;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using SpeechMessage.Scheduling;
+using SpeechMessageProducts.GoodShepherd2.Web.Billing;
 using SpeechMessageProducts.GoodShepherd2.Web.Scheduling;
 using ToolUtilityNameSpace.Dataverse;
 using Xunit;
@@ -148,6 +149,31 @@ public sealed class ScheduledJobScopeValidatorTests
         f.Row["new_istesttenant"] = new OptionSetValue(100000000);
         Assert.False(await f.Validator.CanExecuteAsync(key, f.Scope, payload, CancellationToken.None));
         Assert.Equal(6, f.Released);
+        Assert.Equal(0, f.Active);
+    }
+
+    /// <summary>只有固定 F4 帳務執行鍵、同原 job GUID／lease owner payload 才能處理九值欠費與暫停租戶。</summary>
+    [Theory]
+    [InlineData(7)]
+    [InlineData(8)]
+    public async Task BillingTimelineExecution_AllowsOnlyOriginalClaimForDelinquentTestTenant(int lifecycleIndex)
+    {
+        var f = new Fixture();
+        f.Row["new_lifecyclestatus"] = new OptionSetValue(ChoiceValue(lifecycleIndex));
+        var jobId = Guid.NewGuid();
+        var ownerId = Guid.NewGuid();
+        var payload = JsonSerializer.Serialize(new BillingTimelineJobPayload(jobId, ownerId));
+        var key = new JobKey("GoodShepherd2", BillingTimelineJobHosting.ExecutionHandlerName, jobId.ToString("N"));
+
+        Assert.False(await f.Validator.CanExecuteAsync(f.Scope, CancellationToken.None));
+        Assert.True(await f.Validator.CanExecuteAsync(key, f.Scope, payload, CancellationToken.None));
+        Assert.False(await f.Validator.CanExecuteAsync(
+            new JobKey(key.Product, "trial-menu-swap", key.BusinessKey), f.Scope, payload, CancellationToken.None));
+        Assert.False(await f.Validator.CanExecuteAsync(
+            new JobKey(key.Product, key.Name, Guid.NewGuid().ToString("N")), f.Scope, payload, CancellationToken.None));
+        Assert.False(await f.Validator.CanExecuteAsync(key, f.Scope,
+            JsonSerializer.Serialize(new BillingTimelineJobPayload(jobId, Guid.Empty)), CancellationToken.None));
+        Assert.Equal(5, f.Released);
         Assert.Equal(0, f.Active);
     }
 

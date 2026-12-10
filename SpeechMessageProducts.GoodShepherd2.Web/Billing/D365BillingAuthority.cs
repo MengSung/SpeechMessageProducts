@@ -7,7 +7,8 @@
  * `gs2-g4-billing.schema.json` 仍是欄位形狀參考，並非此程式執行時的發布能力證明。新增付款候選以已發布帳期與付款嘗試欄位，
  * 新帳期以教會／月份穩定 Active key Create，保存方案、人數、金額、原 IANA 時區、UTC 到期時間及獨立業務版次，並按原 GUID 讀回。
  * 付款帳期／嘗試 RowVersion CAS 與 Pending outbox Create 暫存為單一 ExecuteTransactionRequest，提交後再按 EventId 讀回。
- * D1 marker 與五種日期通知工作採固定帳期和 deterministic JobKey 一併提交，交易後依原鍵讀回。
+ * D1 marker 與五種日期通知工作採固定帳期和 deterministic JobKey 一併提交，交易後依原鍵讀回；
+ * F4 恢復器以 RowVersion 及有限 lease owner／expiry CAS 領取到期或租約逾期工作，並為高次數工作留下人工核對狀態。
  * Core 帳期業務版次使用 CR-A-014 新增的 `new_businessversion` BigInt，與平台 RowVersion CAS 分開保存；
  * 欄位缺失或型別錯誤時，adapter 在付款列查詢前拒絕。
  * 此路徑只有在每次交易都通過 CR-A-014 的 Published metadata／Active key gate 時才可寫入；F4 工作消費／租約續作、
@@ -45,13 +46,22 @@ internal sealed class BillingPersistenceContractException(string message) : Inva
 /// G4-1 的 Dataverse 交易候選。共用服務只允許固定測試組織與 JesusTest 商店設定進入，
 /// 實際欄位／key 讀回及 F4/F5 同交易能力確認前不支援任何持久寫入。
 /// </summary>
-internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEventOutbox
+internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEventOutbox, IBillingTimelineJobStore
 {
     private const string Product = "GoodShepherd2";
     internal const string TimelineJobEntity = "new_billingjob";
+    internal const int TimelineJobPending = 100000000;
+    internal const int TimelineJobProcessing = 100000001;
+    internal const int TimelineJobCompleted = 100000002;
+    internal const int TimelineJobCancelled = 100000003;
+    internal const int TimelineJobRequiresReview = 100000004;
+    internal const int MaximumTimelineJobAttempts = 8;
+    private const int MaximumTimelineClaimsPerBatch = 32;
     private const int Yes = 100000001;
     private const int TrialLifecycle = 100000002;
     private const int ActiveLifecycle = 100000003;
+    private const int DelinquentLifecycle = 100000007;
+    private const int SuspendedLifecycle = 100000008;
     internal const string PaidOutboxEntity = "new_gs2billingeventoutbox";
     internal const int PaidOutboxPending = 100000000;
     internal const int PaidOutboxDispatched = 100000001;
@@ -172,6 +182,361 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
         }, cancellationToken);
         return Task.CompletedTask;
     }
+
+    /// <summary>
+    /// 以固定上限查找已到期 Pending 或租約逾期的工作，對本批每筆工作使用 RowVersion CAS，
+    /// 並在同一 ExecuteTransactionRequest 中領取。併發批次任一列衝突時整批不提交，下一輪以新鮮讀回重試。
+    /// 超過八次領取的工作轉入 RequiresReview，不會無限重試或被標成已完成。
+    /// </summary>
+    public Task<IReadOnlyList<BillingTimelineJobClaim>> ClaimDueAsync(DateTimeOffset nowUtc, int maximumCount,
+        TimeSpan leaseDuration, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (nowUtc.Offset != TimeSpan.Zero || nowUtc == default || maximumCount is < 1 or > MaximumTimelineClaimsPerBatch ||
+            leaseDuration < TimeSpan.FromMinutes(1) || leaseDuration > TimeSpan.FromMinutes(15))
+            throw new ArgumentOutOfRangeException(nameof(leaseDuration));
+        RequireTestDeployment();
+
+        var claims = GoodShepherd2SchedulingCrmLease.Execute<IReadOnlyList<BillingTimelineJobClaim>>(
+            manager, deployment.OrganizationId, service =>
+        {
+            RequirePublishedTenantShape(service);
+            RequirePublishedBillingJobShape(service);
+            var query = BuildDueTimelineJobsQuery(nowUtc.UtcDateTime, maximumCount + 1);
+            var response = service.RetrieveMultiple(query);
+            if (response is null || response.Entities.Count > maximumCount + 1)
+                throw ContractGap();
+            if (response.Entities.Count == 0)
+                return Array.Empty<BillingTimelineJobClaim>();
+
+            var now = nowUtc.UtcDateTime;
+            var until = nowUtc.Add(leaseDuration).UtcDateTime;
+            var updates = new OrganizationRequestCollection();
+            var candidates = new List<(Guid Id, Guid Owner, int Status, int Attempts)>();
+            var seenIds = new HashSet<Guid>();
+            foreach (var row in response.Entities.Take(maximumCount))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var intent = ReadTimelineIntent(service, row);
+                if (!seenIds.Add(intent.Id))
+                    throw ContractGap();
+                VerifyTenant(service, intent.Scope.TenantId, allowDelinquentD12: intent.Stage == BillingTimelineStage.Day12);
+                if (string.IsNullOrWhiteSpace(row.RowVersion) ||
+                    row.GetAttributeValue<OptionSetValue>("new_jobstatus")?.Value is not
+                        (TimelineJobPending or TimelineJobProcessing) ||
+                    row.GetAttributeValue<int?>("new_attemptcount") is not int attempts || attempts < 0)
+                    throw ContractGap();
+
+                bool due = IsTimelineJobDue(row, intent, now);
+                if (!due)
+                    throw ContractGap();
+
+                var target = new Entity(TimelineJobEntity, row.Id) { RowVersion = row.RowVersion };
+                int nextAttempts = checked(attempts + 1);
+                if (attempts >= MaximumTimelineJobAttempts)
+                {
+                    target["new_jobstatus"] = new OptionSetValue(TimelineJobRequiresReview);
+                    target["new_leaseowner"] = null;
+                    target["new_leaseuntil"] = null;
+                    target["new_errorcode"] = "retry-limit";
+                    updates.Add(CreateTimelineJobCas(target));
+                    candidates.Add((row.Id, Guid.Empty, TimelineJobRequiresReview, attempts));
+                    continue;
+                }
+
+                Guid owner = Guid.NewGuid();
+                target["new_jobstatus"] = new OptionSetValue(TimelineJobProcessing);
+                target["new_leaseowner"] = owner.ToString("D");
+                target["new_leaseuntil"] = until;
+                target["new_attemptcount"] = nextAttempts;
+                target["new_errorcode"] = null;
+                updates.Add(CreateTimelineJobCas(target));
+                candidates.Add((row.Id, owner, TimelineJobProcessing, nextAttempts));
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            if (updates.Count == 0)
+                return Array.Empty<BillingTimelineJobClaim>();
+            if (service.Execute(new ExecuteTransactionRequest { Requests = updates, ReturnResponses = false })
+                is not ExecuteTransactionResponse)
+                throw ContractGap();
+
+            var claimed = new List<BillingTimelineJobClaim>(candidates.Count);
+            foreach (var candidate in candidates)
+            {
+                var readback = ReadTimelineJob(service, candidate.Id);
+                if (readback is null || readback.GetAttributeValue<OptionSetValue>("new_jobstatus")?.Value != candidate.Status)
+                    throw ContractGap();
+                if (candidate.Status == TimelineJobRequiresReview)
+                {
+                    if (readback.GetAttributeValue<string>("new_errorcode") != "retry-limit" ||
+                        readback.GetAttributeValue<string>("new_leaseowner") is not null ||
+                        readback.GetAttributeValue<DateTime?>("new_leaseuntil") is not null)
+                        throw ContractGap();
+                    continue;
+                }
+                var intent = ReadTimelineIntent(service, readback);
+                if (readback.GetAttributeValue<string>("new_leaseowner") != candidate.Owner.ToString("D") ||
+                    readback.GetAttributeValue<int?>("new_attemptcount") != candidate.Attempts ||
+                    readback.GetAttributeValue<DateTime?>("new_leaseuntil") is not { } leaseUntil ||
+                    ToUtc(leaseUntil) != nowUtc.Add(leaseDuration) || string.IsNullOrWhiteSpace(readback.RowVersion))
+                    throw ContractGap();
+                claimed.Add(new BillingTimelineJobClaim(intent, candidate.Owner,
+                    nowUtc.Add(leaseDuration), candidate.Attempts, readback.RowVersion));
+            }
+            return claimed.AsReadOnly();
+        }, cancellationToken);
+        return Task.FromResult(claims);
+    }
+
+    /// <summary>依原工作主鍵及 lease owner 重讀單一 claim；已接手、已完成、錯教會或逾期工作一律回 null。</summary>
+    public Task<BillingTimelineJobClaim?> ReadClaimAsync(Guid jobId, Guid leaseOwner, DateTimeOffset nowUtc,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (jobId == Guid.Empty || leaseOwner == Guid.Empty || nowUtc == default || nowUtc.Offset != TimeSpan.Zero)
+            throw new ArgumentException("A saved billing job claim is required.");
+        RequireTestDeployment();
+        var claim = GoodShepherd2SchedulingCrmLease.Execute(manager, deployment.OrganizationId, service =>
+        {
+            RequirePublishedTenantShape(service);
+            RequirePublishedBillingJobShape(service);
+            var row = ReadTimelineJob(service, jobId);
+            if (row is null || row.GetAttributeValue<OptionSetValue>("new_jobstatus")?.Value != TimelineJobProcessing ||
+                row.GetAttributeValue<string>("new_leaseowner") != leaseOwner.ToString("D") ||
+                row.GetAttributeValue<DateTime?>("new_leaseuntil") is not { } expiresAt ||
+                ToUtc(expiresAt) <= nowUtc || string.IsNullOrWhiteSpace(row.RowVersion))
+                return null;
+            var intent = ReadTimelineIntent(service, row);
+            VerifyTenant(service, intent.Scope.TenantId, allowDelinquentD12: intent.Stage == BillingTimelineStage.Day12);
+            return (BillingTimelineJobClaim?)new BillingTimelineJobClaim(intent, leaseOwner,
+                ToUtc(row.GetAttributeValue<DateTime>("new_leaseuntil")),
+                row.GetAttributeValue<int>("new_attemptcount"), row.RowVersion);
+        }, cancellationToken);
+        return Task.FromResult(claim);
+    }
+
+    /// <summary>以原 RowVersion 及 lease owner 將一筆已完成的 F4 工作設為 Completed，重播只回 false。</summary>
+    public Task<bool> CompleteAsync(BillingTimelineJobClaim claim, DateTimeOffset nowUtc,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        ValidateClaim(claim);
+        if (nowUtc == default || nowUtc.Offset != TimeSpan.Zero)
+            throw new ArgumentException("A UTC acknowledgement time is required.", nameof(nowUtc));
+        RequireTestDeployment();
+        bool completed = GoodShepherd2SchedulingCrmLease.Execute(manager, deployment.OrganizationId, service =>
+        {
+            RequirePublishedTenantShape(service);
+            RequirePublishedBillingJobShape(service);
+            var row = ReadTimelineJob(service, claim.Intent.Id);
+            if (row is null || ReadTimelineIntent(service, row) != claim.Intent ||
+                !MatchesClaim(row, claim, nowUtc))
+                return false;
+            VerifyTenant(service, claim.Intent.Scope.TenantId,
+                allowDelinquentD12: claim.Intent.Stage == BillingTimelineStage.Day12);
+            var target = new Entity(TimelineJobEntity, claim.Intent.Id) { RowVersion = claim.RowVersion };
+            target["new_jobstatus"] = new OptionSetValue(TimelineJobCompleted);
+            target["new_leaseowner"] = null;
+            target["new_leaseuntil"] = null;
+            target["new_errorcode"] = null;
+            if (service.Execute(new ExecuteTransactionRequest
+                {
+                    Requests = new OrganizationRequestCollection { CreateTimelineJobCas(target) },
+                    ReturnResponses = false
+                }) is not ExecuteTransactionResponse)
+                throw ContractGap();
+            var readback = ReadTimelineJob(service, claim.Intent.Id);
+            return readback?.GetAttributeValue<OptionSetValue>("new_jobstatus")?.Value == TimelineJobCompleted &&
+                readback.GetAttributeValue<string>("new_leaseowner") is null &&
+                readback.GetAttributeValue<DateTime?>("new_leaseuntil") is null;
+        }, cancellationToken);
+        return Task.FromResult(completed);
+    }
+
+    /// <summary>用固定安全碼釋放為立即可重領，或在次數上限將原工作標為 RequiresReview。</summary>
+    public Task<bool> RetryAsync(BillingTimelineJobClaim claim, string safeErrorCode, DateTimeOffset nowUtc,
+        int maximumAttempts, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        ValidateClaim(claim);
+        if (nowUtc.Offset != TimeSpan.Zero || nowUtc == default || maximumAttempts != MaximumTimelineJobAttempts ||
+            safeErrorCode is not ("scheduler-unavailable" or "handler-failed" or "recipient-unavailable" or
+                "recipient-uncertain" or "recipient-rejected"))
+            throw new ArgumentException("The billing job retry classification is invalid.");
+        RequireTestDeployment();
+        bool released = GoodShepherd2SchedulingCrmLease.Execute(manager, deployment.OrganizationId, service =>
+        {
+            RequirePublishedTenantShape(service);
+            RequirePublishedBillingJobShape(service);
+            var row = ReadTimelineJob(service, claim.Intent.Id);
+            if (row is null || ReadTimelineIntent(service, row) != claim.Intent ||
+                !MatchesClaim(row, claim, nowUtc))
+                return false;
+            VerifyTenant(service, claim.Intent.Scope.TenantId,
+                allowDelinquentD12: claim.Intent.Stage == BillingTimelineStage.Day12);
+            bool exhausted = claim.AttemptCount >= maximumAttempts;
+            var target = new Entity(TimelineJobEntity, claim.Intent.Id) { RowVersion = claim.RowVersion };
+            target["new_jobstatus"] = new OptionSetValue(exhausted ? TimelineJobRequiresReview : TimelineJobProcessing);
+            target["new_leaseowner"] = exhausted ? null : claim.LeaseOwner.ToString("D");
+            target["new_leaseuntil"] = exhausted ? null : nowUtc.UtcDateTime;
+            target["new_errorcode"] = exhausted ? "retry-limit" : safeErrorCode;
+            if (service.Execute(new ExecuteTransactionRequest
+                {
+                    Requests = new OrganizationRequestCollection { CreateTimelineJobCas(target) },
+                    ReturnResponses = false
+                }) is not ExecuteTransactionResponse)
+                throw ContractGap();
+            var readback = ReadTimelineJob(service, claim.Intent.Id);
+            return readback?.GetAttributeValue<OptionSetValue>("new_jobstatus")?.Value ==
+                (exhausted ? TimelineJobRequiresReview : TimelineJobProcessing) &&
+                readback.GetAttributeValue<string>("new_errorcode") == (exhausted ? "retry-limit" : safeErrorCode);
+        }, cancellationToken);
+        return Task.FromResult(released);
+    }
+
+    /// <summary>以 Published job metadata 篩選固定測試教會可執行的到期 Pending 或租約逾期工作。</summary>
+    private static QueryExpression BuildDueTimelineJobsQuery(DateTime nowUtc, int topCount)
+    {
+        var query = new QueryExpression(TimelineJobEntity)
+        {
+            ColumnSet = new ColumnSet("new_name", "new_tenantid", "new_billingperiodid", "new_billingcontactid",
+                "new_jobkey", "new_stage", "new_dueon", "new_jobstatus", "new_attemptcount", "new_leaseowner",
+                "new_leaseuntil", "new_errorcode"),
+            TopCount = topCount
+        };
+        var duePending = new FilterExpression(LogicalOperator.And);
+        duePending.AddCondition("new_jobstatus", ConditionOperator.Equal, TimelineJobPending);
+        duePending.AddCondition("new_dueon", ConditionOperator.LessEqual, nowUtc);
+        var expiredProcessing = new FilterExpression(LogicalOperator.And);
+        expiredProcessing.AddCondition("new_jobstatus", ConditionOperator.Equal, TimelineJobProcessing);
+        expiredProcessing.AddCondition("new_leaseuntil", ConditionOperator.LessEqual, nowUtc);
+        var due = new FilterExpression(LogicalOperator.Or);
+        due.AddFilter(duePending);
+        due.AddFilter(expiredProcessing);
+        query.Criteria.AddFilter(due);
+        query.Criteria.AddCondition("new_attemptcount", ConditionOperator.LessEqual, MaximumTimelineJobAttempts);
+        query.AddOrder("new_dueon", OrderType.Ascending);
+        query.AddOrder("new_billingjobid", OrderType.Ascending);
+        var tenant = query.AddLink("account", "new_tenantid", "accountid", JoinOperator.Inner);
+        tenant.EntityAlias = "billingTenant";
+        tenant.Columns = new ColumnSet("accountid", "new_product", "new_istenant", "new_istesttenant", "statecode");
+        tenant.LinkCriteria.AddCondition("new_product", ConditionOperator.Equal, Product);
+        tenant.LinkCriteria.AddCondition("new_istenant", ConditionOperator.Equal, Yes);
+        tenant.LinkCriteria.AddCondition("new_istesttenant", ConditionOperator.Equal, Yes);
+        tenant.LinkCriteria.AddCondition("statecode", ConditionOperator.Equal, 0);
+        return query;
+    }
+
+    /// <summary>重讀單一工作主鍵，重複或不完整頁面一律拒絕，不把查詢空值誤認成完成。</summary>
+    private static Entity? ReadTimelineJob(IOrganizationService service, Guid jobId)
+    {
+        var query = new QueryExpression(TimelineJobEntity)
+        {
+            ColumnSet = new ColumnSet("new_name", "new_tenantid", "new_billingperiodid", "new_billingcontactid",
+                "new_jobkey", "new_stage", "new_dueon", "new_jobstatus", "new_attemptcount", "new_leaseowner",
+                "new_leaseuntil", "new_errorcode"),
+            TopCount = 2
+        };
+        query.Criteria.AddCondition("new_billingjobid", ConditionOperator.Equal, jobId);
+        var result = service.RetrieveMultiple(query);
+        if (result is null || result.MoreRecords || result.Entities.Count > 1 ||
+            result.Entities.Count == 1 && result.Entities[0].Id != jobId)
+            throw ContractGap();
+        return result.Entities.Count == 0 ? null : result.Entities[0];
+    }
+
+    /// <summary>從已驗的 Published 列重建純值 intent，並核對 deterministic job ID 與所有原始 scope。</summary>
+    private BillingJobIntent ReadTimelineIntent(IOrganizationService service, Entity row)
+    {
+        var tenant = row.GetAttributeValue<EntityReference>("new_tenantid");
+        var period = row.GetAttributeValue<EntityReference>("new_billingperiodid");
+        var contact = row.GetAttributeValue<EntityReference>("new_billingcontactid");
+        int? stageValue = row.GetAttributeValue<OptionSetValue>("new_stage")?.Value;
+        var stage = StageFromChoice(stageValue);
+        var dueAt = row.GetAttributeValue<DateTime?>("new_dueon");
+        if (row.LogicalName != TimelineJobEntity || row.Id == Guid.Empty ||
+            tenant is not { LogicalName: "account", Id: var tenantId } || tenantId == Guid.Empty ||
+            period is not { LogicalName: "new_billingperiod", Id: var periodId } || periodId == Guid.Empty ||
+            stage is not { } validStage || dueAt is null || row.RowVersion is not { Length: > 0 and <= 20 } ||
+            row.GetAttributeValue<string>("new_name") != "GS2BillingJob:" + row.Id.ToString("N") ||
+            row.GetAttributeValue<string>("new_jobkey") != row.Id.ToString("N") ||
+            row.GetAttributeValue<int?>("new_attemptcount") is not int attempts || attempts < 0 ||
+            (validStage == BillingTimelineStage.Day1
+                ? contact is not { LogicalName: "new_billingcontact", Id: var contactId } || contactId == Guid.Empty
+                : contact is not null))
+            throw ContractGap();
+        Guid? contactIdValue = validStage == BillingTimelineStage.Day1 ? contact!.Id : null;
+        Guid expectedId = DeterministicGuid.Create("goodshepherd.billing.job", tenantId, periodId,
+            (int)validStage, contactIdValue ?? Guid.Empty);
+        if (expectedId != row.Id)
+            throw ContractGap();
+        var scope = CreateScope(tenantId);
+        var utc = ToUtc(dueAt.Value);
+        var cycle = new D365BillingTransaction(service, scope).FindCycle(periodId);
+        if (utc.Offset != TimeSpan.Zero || cycle is not { } savedCycle || savedCycle.Id != periodId ||
+            savedCycle.Scope != scope || ToUtc(BillingTimelineDueAt(savedCycle, validStage)) != utc)
+            throw ContractGap();
+        return new BillingJobIntent(row.Id, scope, periodId, validStage, utc, contactIdValue);
+    }
+
+    /// <summary>已到期 Pending 或 leaseUntil 已過的 Processing 才可領取；缺少 lease 不推論已逾期。</summary>
+    private static bool IsTimelineJobDue(Entity row, BillingJobIntent intent, DateTime nowUtc)
+    {
+        int? status = row.GetAttributeValue<OptionSetValue>("new_jobstatus")?.Value;
+        var dueAt = row.GetAttributeValue<DateTime?>("new_dueon");
+        if (dueAt is null || ToUtc(dueAt.Value) > new DateTimeOffset(nowUtc))
+            return false;
+        if (status == TimelineJobPending)
+            return row.GetAttributeValue<string>("new_leaseowner") is null &&
+                row.GetAttributeValue<DateTime?>("new_leaseuntil") is null;
+        if (status != TimelineJobProcessing ||
+            row.GetAttributeValue<string>("new_leaseowner") is not { Length: 36 } owner ||
+            !Guid.TryParseExact(owner, "D", out var ownerId) || ownerId == Guid.Empty ||
+            row.GetAttributeValue<DateTime?>("new_leaseuntil") is not { } expiresAt ||
+            ToUtc(expiresAt) > new DateTimeOffset(nowUtc))
+            return false;
+        _ = intent;
+        return true;
+    }
+
+    /// <summary>所有工作狀態轉換都使用同一原 RowVersion 的條件式更新。</summary>
+    private static UpdateRequest CreateTimelineJobCas(Entity target)
+    {
+        var update = new UpdateRequest { Target = target };
+        update.Parameters["ConcurrencyBehavior"] = ConcurrencyBehavior.IfRowVersionMatches;
+        return update;
+    }
+
+    /// <summary>只接受目前尚未過期的同 owner claim，避免延遲或重播的 F4 本文確認舊工作。</summary>
+    private static bool MatchesClaim(Entity? row, BillingTimelineJobClaim claim, DateTimeOffset nowUtc) =>
+        row is { LogicalName: TimelineJobEntity, Id: var id } && id == claim.Intent.Id &&
+        row.RowVersion == claim.RowVersion &&
+        row.GetAttributeValue<OptionSetValue>("new_jobstatus")?.Value == TimelineJobProcessing &&
+        row.GetAttributeValue<string>("new_leaseowner") == claim.LeaseOwner.ToString("D") &&
+        row.GetAttributeValue<int?>("new_attemptcount") == claim.AttemptCount &&
+        row.GetAttributeValue<DateTime?>("new_leaseuntil") is { } expiresAt && ToUtc(expiresAt) > nowUtc;
+
+    /// <summary>拒絕壞格式、錯 scope、過期租約及不符合固定 work payload 的完成／重試要求。</summary>
+    private static void ValidateClaim(BillingTimelineJobClaim claim)
+    {
+        if (claim.Intent.Id == Guid.Empty || claim.Intent.Scope.TenantId == Guid.Empty ||
+            claim.LeaseOwner == Guid.Empty || claim.LeaseExpiresAtUtc.Offset != TimeSpan.Zero ||
+            claim.LeaseExpiresAtUtc == default || claim.AttemptCount is < 1 or > MaximumTimelineJobAttempts ||
+            string.IsNullOrWhiteSpace(claim.RowVersion))
+            throw new ArgumentException("A current billing job lease is required.", nameof(claim));
+    }
+
+    /// <summary>使用 Published stage 值還原 Core 排程類別，不接受未知 Choice。</summary>
+    private static BillingTimelineStage? StageFromChoice(int? value) => value switch
+    {
+        100000000 => BillingTimelineStage.Day1,
+        100000001 => BillingTimelineStage.Day5,
+        100000002 => BillingTimelineStage.Day8,
+        100000003 => BillingTimelineStage.Day11,
+        100000004 => BillingTimelineStage.Day12,
+        _ => null
+    };
 
     /// <summary>
     /// 在讀取租戶資料列前確認固定組織的 Published account 欄位符合本 adapter 的讀取契約。
@@ -338,8 +703,11 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
             !HasRequiredString(metadata, "new_jobkey", 32) ||
             !HasRequiredChoice(metadata, "new_stage", 100000000, 100000001, 100000002, 100000003, 100000004) ||
             !HasRequiredUserLocalDateTime(metadata, "new_dueon") ||
-            !HasRequiredChoice(metadata, "new_jobstatus", 100000000, 100000001, 100000002, 100000003) ||
+            !HasRequiredChoice(metadata, "new_jobstatus", TimelineJobPending, TimelineJobProcessing,
+                TimelineJobCompleted, TimelineJobCancelled, TimelineJobRequiresReview) ||
             !HasRequiredInteger(metadata, "new_attemptcount") ||
+            !HasString(metadata, "new_leaseowner", 36) || !HasUserLocalDateTime(metadata, "new_leaseuntil") ||
+            !HasString(metadata, "new_errorcode", 64) ||
             metadata.Keys?.Count(key => key.LogicalName == "new_ak_billingjob_period_jobkey") != 1 ||
             metadata.Keys?.SingleOrDefault(key => key.LogicalName == "new_ak_billingjob_period_jobkey") is not
                 { EntityKeyIndexStatus: EntityKeyIndexStatus.Active,
@@ -655,7 +1023,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
     /// 驗固定 account 主鍵、產品、租戶／測試旗標及允許的生命週期。
     /// 授權仍由 endpoint／F4 在建立 scope 前取得，這項檢查不會將 GUID 升格為使用者權限。
     /// </summary>
-    private static void VerifyTenant(IOrganizationService service, Guid tenantId)
+    private static void VerifyTenant(IOrganizationService service, Guid tenantId, bool allowDelinquentD12 = false)
     {
         var account = service.Retrieve("account", tenantId,
             new ColumnSet("new_product", "new_istenant", "new_istesttenant", "new_lifecyclestatus", "statecode"));
@@ -664,9 +1032,15 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
             account.GetAttributeValue<OptionSetValue>("new_istenant")?.Value != Yes ||
             account.GetAttributeValue<OptionSetValue>("new_istesttenant")?.Value != Yes ||
             account.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0 ||
-            account.GetAttributeValue<OptionSetValue>("new_lifecyclestatus")?.Value is not (TrialLifecycle or ActiveLifecycle))
+            !IsAllowedBillingLifecycle(account.GetAttributeValue<OptionSetValue>("new_lifecyclestatus")?.Value,
+                allowDelinquentD12))
             throw new InvalidOperationException("The billing tenant is not an active test tenant.");
     }
+
+    /// <summary>欠費與暫停只供已重建的 D12 durable job；一般帳務交易維持試用或啟用狀態。</summary>
+    private static bool IsAllowedBillingLifecycle(int? lifecycle, bool allowDelinquentD12) =>
+        lifecycle is TrialLifecycle or ActiveLifecycle ||
+        allowDelinquentD12 && lifecycle is (DelinquentLifecycle or SuspendedLifecycle);
 
     /// <summary>所有付款 outbox 租約建立前均限定到核定的 goodshepherd20 測試組織。</summary>
     private void RequireTestDeployment()
@@ -676,6 +1050,10 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
             !IsIdentifier(providerCode) || !IsIdentifier(merchantId))
             throw new InvalidOperationException("The billing deployment scope is invalid.");
     }
+
+    /// <summary>持久 F4 欄位或權威列不完整時使用不帶租戶及付款資料的固定例外。</summary>
+    private static BillingPersistenceContractException ContractGap() =>
+        new("The published G4-1 persistence contract is incomplete.");
 
     /// <summary>限制 Host 的供應商與商戶識別為有界 ASCII token，避免把不可信字串帶入查詢。</summary>
     internal static bool IsIdentifier(string value)

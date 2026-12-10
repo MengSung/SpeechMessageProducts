@@ -1,14 +1,16 @@
 /*
 檔案整體說明
 目的與定位：F4好牧人2.0排程的scoped執行前權威驗證器，只放行固定產品、部署組織與當次仍可執行的租戶，不保存角色、token或登入身分。
-主要功能與流程：先拒絕不符的JobScope，再以同一短期CRM租約WhoAmI核對組織。租戶工作只讀一個account的new_istenant、statecode、new_istesttenant及new_lifecyclestatus，並讀已發布choice metadata映射舊七值或phase 12九值的繁中狀態。一般工作只允許計畫中的五種狀態；只有固定測試清理工作可在嚴格核對測試租戶、原試用GUID業務鍵及本文後處理「保留中」，「已結束」、欠費、暫停及不明狀態仍拒絕。null租戶只允許已驗同組織的明確組織級工作。
+主要功能與流程：先拒絕不符的JobScope，再以同一短期CRM租約WhoAmI核對組織。租戶工作只讀一個account的new_istenant、statecode、new_istesttenant及new_lifecyclestatus，並讀已發布choice metadata映射舊七值或phase 12九值的繁中狀態。一般工作只允許計畫中的五種狀態；固定測試清理工作只可按原試用GUID／JobKey／本文處理「保留中」；唯一的billing-timeline-execution 工作可在測試租戶處理「欠費」／「暫停」，但仍須原工作GUID與lease owner本文相符並在D365讀回有效RowVersion claim。已結束及不明狀態仍拒絕。null租戶只允許已驗同組織的明確組織級工作。
 使用邊界與維護：租戶旗標依平台00-core清單，只接受OptionSetValue的「是」100000001，不把bool、裸整數或未知選項當權威資料。每次工作向CRM已發布metadata確認選項數和值標籤的精確集合；缺少1028繁中label、重複值、未知label或欄位未部署屬系統故障，拋固定安全例外交核心重試與共用告警。保留期清理例外同時要求固定handler名稱、本文中的原試用GUID等於JobKey業務鍵，以及該帳戶為測試租戶；後續清理服務仍須以權威CAS確認原試用世代與期限。所有query、列、metadata及集合只在單次呼叫存活，沒有授權或schema cache。資料庫ID是account唯一身分，重複列拒絕而非去重。SDK同步操作與取消由CrmLease完整排空、fault及歸還；真正故障保留給核心或主機共用診斷，預期拒絕只記不含識別值的資訊。
 */
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
+using System.Text.Json;
 using SpeechMessage.Scheduling;
+using SpeechMessageProducts.GoodShepherd2.Web.Billing;
 using ToolUtilityNameSpace.Dataverse;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Scheduling;
@@ -39,7 +41,7 @@ internal sealed class GoodShepherd2ScheduledJobScopeValidator(
             scope.TenantId == Guid.Empty)
             return Task.FromResult(Reject("DeploymentScopeMismatch"));
         var result = GoodShepherd2SchedulingCrmLease.Execute(manager, options.OrganizationId,
-            service => scope.TenantId is not { } tenantId || CheckTenant(service, tenantId, null, null, ct), ct);
+            service => scope.TenantId is not { } tenantId || CheckTenant(service, tenantId, null, null, false, ct), ct);
         return Task.FromResult(result);
     }
 
@@ -61,15 +63,16 @@ internal sealed class GoodShepherd2ScheduledJobScopeValidator(
             scope.TenantId is not { } tenantId || tenantId == Guid.Empty)
             return Task.FromResult(Reject("DeploymentScopeMismatch"));
 
+        var billingTimelineRecovery = IsBillingTimelineExecution(key, payloadJson);
         var retentionTrialId = ReadRetentionTrialId(key, payloadJson);
         var result = GoodShepherd2SchedulingCrmLease.Execute(manager, options.OrganizationId,
-            service => CheckTenant(service, tenantId, key, retentionTrialId, ct), ct);
+            service => CheckTenant(service, tenantId, key, retentionTrialId, billingTimelineRecovery, ct), ct);
         return Task.FromResult(result);
     }
 
     /// <summary>只查指定權威ID，完整檢查回應型別與列身分，不以default補缺欄或以名字合併。</summary>
     private bool CheckTenant(IOrganizationService service, Guid tenantId, JobKey? key, Guid? retentionTrialId,
-        CancellationToken ct)
+        bool billingTimelineRecovery, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var query = new QueryExpression("account")
@@ -92,12 +95,13 @@ internal sealed class GoodShepherd2ScheduledJobScopeValidator(
             return Reject("TenantDisabledOrIncomplete");
         var isTestTenant = row.Attributes.TryGetValue("new_istesttenant", out var testTenant) &&
             testTenant is OptionSetValue { Value: 100000001 };
-        return CheckLifecycle(service, lifecycle.Value, key, retentionTrialId, isTestTenant, ct);
+        return CheckLifecycle(service, lifecycle.Value, key, retentionTrialId, isTestTenant,
+            billingTimelineRecovery, ct);
     }
 
-    /// <summary>只以已發布schema讀取舊七值或phase 12精確九值的標籤與值；欠費／暫停仍拒絕一般租戶工作，不替代專屬帳務政策。</summary>
+    /// <summary>只以已發布schema讀取舊七值或phase 12精確九值的標籤與值；欠費／暫停僅對已驗原 F4 durable 帳務 claim 開放。</summary>
     private bool CheckLifecycle(IOrganizationService service, int lifecycle, JobKey? key, Guid? retentionTrialId,
-        bool isTestTenant, CancellationToken ct)
+        bool isTestTenant, bool billingTimelineRecovery, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var response = service.Execute(new RetrieveAttributeRequest
@@ -127,6 +131,7 @@ internal sealed class GoodShepherd2ScheduledJobScopeValidator(
             if (value == lifecycle) current = localized[0].Label;
         }
         if (current is "申請中" or "待啟用" or "試用中" or "進行中" or "待配發名額") return true;
+        if (billingTimelineRecovery && isTestTenant && current is ("欠費" or "暫停")) return true;
         if (current == "保留中" && IsRetentionCleanup(key, retentionTrialId, isTestTenant)) return true;
         return Reject("TenantRetainedEndedOrLifecycleUnknown");
     }
@@ -140,6 +145,25 @@ internal sealed class GoodShepherd2ScheduledJobScopeValidator(
             !string.Equals(key.BusinessKey, trialId.ToString("N"), StringComparison.Ordinal))
             return null;
         return trialId;
+    }
+
+    /// <summary>只允許原耐久 F4 工作鍵及其原 GUID／lease owner本文進入帳務專屬欠費恢復範圍。</summary>
+    private static bool IsBillingTimelineExecution(JobKey key, string? payloadJson)
+    {
+        if (!string.Equals(key.Name, BillingTimelineJobHosting.ExecutionHandlerName, StringComparison.Ordinal) ||
+            !Guid.TryParseExact(key.BusinessKey, "N", out var jobId) || jobId == Guid.Empty ||
+            payloadJson is not { Length: > 0 and <= 128 })
+            return false;
+        try
+        {
+            var payload = JsonSerializer.Deserialize<BillingTimelineJobPayload>(payloadJson);
+            return payload.JobId == jobId && payload.LeaseOwner != Guid.Empty &&
+                string.Equals(payloadJson, JsonSerializer.Serialize(payload), StringComparison.Ordinal);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     /// <summary>保留狀態只有核定測試租戶的原試用清理工作可通過；handler稍後仍須驗證權威世代、期限與資源清冊。</summary>

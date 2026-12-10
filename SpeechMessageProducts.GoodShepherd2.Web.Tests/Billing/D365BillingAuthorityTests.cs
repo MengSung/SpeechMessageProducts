@@ -1208,7 +1208,7 @@ public sealed class D365BillingAuthorityTests
             LookupField("new_billingcontactid", "new_billingcontact"), RequiredStringField("new_jobkey", 32),
             RequiredChoiceField("new_stage", 100000000, 100000001, 100000002, 100000003, 100000004),
             RequiredUserLocalDateField("new_dueon"),
-            RequiredChoiceField("new_jobstatus", 100000000, 100000001, 100000002, 100000003),
+            RequiredChoiceField("new_jobstatus", 100000000, 100000001, 100000002, 100000003, 100000004),
             RequiredIntegerField("new_attemptcount"), StringField("new_leaseowner", 36), UserLocalDateField("new_leaseuntil"),
             StringField("new_errorcode", 64)
         });

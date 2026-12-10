@@ -6,7 +6,8 @@
  * 主要功能與流程：使用 loopback Kestrel 驗證匿名、權限不足與缺少權威轉接時的拒絕，注入假的部署
  * 識別以檢查不會誤接另一組織。F4 使用合成 DI 與嚴格權威替身，只允許同產品、固定組織、非空教會及精確試用主鍵。
  *
- * 使用邊界與維護：每案擁有 DI scope 或單獨 Host，完成後排空並釋放。只用合成 GUID 與區域測試資料，
+ * 使用邊界與維護：每案擁有 DI scope 或單獨 Host，完成後排空並釋放。測試明確核對 G4-1 recovery 的
+ * 固定每分鐘登記只在核准測試組織發生，並由嚴格 scheduler fake 接受，不啟動背景輪詢。只用合成 GUID，
  * 不建立排程 SQL、Dataverse、永豐或 LINE 網路連線；逐案核對實際委派、F6/F8 拒絕及替身無額外呼叫。
  */
 using System.Net;
@@ -106,6 +107,10 @@ public sealed class LifecycleBoundaryTests
         scheduler.Setup(owner => owner.ScheduleRecurringAsync(
             new JobKey(Product, "member-draft-expiry", "retention"), "*/15 * * * *", "Asia/Taipei",
             new JobScope(Product, deployment, null), "{}", It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        if (scenario != "foreign-deployment")
+            scheduler.Setup(owner => owner.ScheduleRecurringAsync(
+                new JobKey(Product, BillingTimelineJobHosting.RecoveryHandlerName, "pending"), "* * * * *", "Asia/Taipei",
+                new JobScope(Product, TestOrganization, null), "{}", It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
 
         await using var fixture = new GoodShepherd2TestHost(services =>
         {

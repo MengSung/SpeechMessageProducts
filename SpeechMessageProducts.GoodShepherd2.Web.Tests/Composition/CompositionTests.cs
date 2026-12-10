@@ -4,7 +4,7 @@
 主要流程：以真實 Program.BuildApplication、Kestrel、F6 verifier/filter/router 與 EndpointDataSource 驗證線入口、
 匿名路由清單、未授權拒絕、404、LIFF 身分對應 A/B 教會及跨教會拒絕；含 GUID 及整數年度路由，純 Dispatcher 測試使用合成 handler/envelope。
 故障注入：重複組合呼叫、衝突與互為前綴 postback prefix、非法／缺少 lane JSON、未知事件、匿名受保護路由、跨教會 ping、合成 endpoint probe。
-決定性斷言：固定 goodshepherd20 Program.BuildApplication 組合根能解析課程、管理員綁定、奉獻含 callback lookup、場地、差勤選項、帳務、G4-1 F4／F5 D1 接點及 G4-2 authority；JesusTest 組態以嚴格合成銀行 gateway、原單 query gateway 與零容量查詢替身解析 OfferingCheckout，不呼叫外部付款；D1 dispatcher 與 fail-closed recipient authority 可解析，缺少交付權威時不得呼叫 F5；現有真實 Kestrel Host 上線 A 匿名路由回 401／403 而非 503；啟動驗證前 queue 尚未啟動、同優先序衝突被拒、未知事件零 handler/fallback invocation、匿名清單含唯讀 GET `/api/liff/config` 與具名 callback POST，未註冊奉獻 callback 固定回 403；A/B 回應 tenant 各自唯一、A0 資訊頁使用相對連結保留原教會與 SpeechMessageOa 各自 base path、停止後 Kestrel port 可重綁、Host Stopped 與 temp root 清理。
+決定性斷言：固定 goodshepherd20 Program.BuildApplication 組合根能解析課程、管理員綁定、奉獻含 callback lookup、場地、差勤選項、帳務、G4-1 F4 recovery／execution durable store、F5 D1 接點及 G4-2 authority；F4 handlers 僅在同一核定測試組織與 D365 manager 存在時解析，不在 Composition 建立網路工作；JesusTest 組態以嚴格合成銀行 gateway、原單 query gateway 與零容量查詢替身解析 OfferingCheckout，不呼叫外部付款；D1 dispatcher 與 fail-closed recipient authority 可解析，缺少交付權威時不得呼叫 F5；現有真實 Kestrel Host 上線 A 匿名路由回 401／403 而非 503；啟動驗證前 queue 尚未啟動、同優先序衝突被拒、未知事件零 handler/fallback invocation、匿名清單含唯讀 GET `/api/liff/config` 與具名 callback POST，未註冊奉獻 callback 固定回 403；A/B 回應 tenant 各自唯一、A0 資訊頁使用相對連結保留原教會與 SpeechMessageOa 各自 base path、停止後 Kestrel port 可重綁、Host Stopped 與 temp root 清理。
 資源與隔離：Host fixture 每案單一 owner，使用 loopback 動態埠、隔離組態／DI、合成 HTTP verifier、假時鐘及推播，
 不讀 machine environment/User Secrets、不連 D365、SQL、LINE 或金流；`IAsyncLifetime` 確保 Stop／Dispose 後清理。
 離線合成結果不代表 LiveGS2 或手機驗收；修改後以 Release Web.Tests 與 node 路由測試驗證。
@@ -24,6 +24,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using SpeechMessage.Tenancy;
 using SpeechMessage.Approvals;
+using SpeechMessage.Scheduling;
 using SpeechMessage.Hosting.Observability;
 using SpeechMessageProducts.GoodShepherd.Core.Billing;
 using SpeechMessageProducts.GoodShepherd.Core.InvoiceBridge;
@@ -222,6 +223,10 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
             Assert.IsType<ChargeService>(scope.ServiceProvider.GetRequiredService<ChargeService>());
             Assert.IsType<PaymentAttemptService>(scope.ServiceProvider.GetRequiredService<PaymentAttemptService>());
             Assert.IsType<BillingTimelineJobs>(scope.ServiceProvider.GetRequiredService<BillingTimelineJobs>());
+            Assert.IsType<D365BillingAuthority>(scope.ServiceProvider.GetRequiredService<IBillingTimelineJobStore>());
+            var billingHandlers = scope.ServiceProvider.GetServices<IScheduledJobHandler>().Select(handler => handler.Name).ToArray();
+            Assert.Contains(BillingTimelineJobHosting.RecoveryHandlerName, billingHandlers);
+            Assert.Contains(BillingTimelineJobHosting.ExecutionHandlerName, billingHandlers);
             Assert.IsType<BillingCallbackHandler>(scope.ServiceProvider.GetRequiredService<BillingCallbackHandler>());
             Assert.IsType<BillingPaidEventPublisher>(scope.ServiceProvider.GetRequiredService<IBillingEvents>());
             Assert.IsType<D365BillingAuthority>(scope.ServiceProvider.GetRequiredService<IBillingPaidEventOutbox>());

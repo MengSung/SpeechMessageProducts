@@ -234,3 +234,9 @@ G4-1：新增 BillingPaidEventPublisher，讀回既存 CR-A-014 outbox，使用�
 CR-A-011 對帳確認 `new_needsapproval` 是 Published Boolean。新增紅燈案例驗證舊 adapter 對 Boolean 回讀拒絕、對錯誤 Choice metadata 卻放行；修正後 Published gate 僅接受 Boolean metadata，SDK 欄值只接受 `bool`。Web `D365VenueBookingStoreTests` 13／13、Venue／Composition Release 79／79，Core `VenueBookingTests` net10.0 與 net48 各 18／18 通過。文件守門 3,323 檔零失敗，修改 C# UTF-8 無 BOM、純 CRLF、末尾 CRLF，`git diff --check` 通過。
 
 修正已以 `G3-2 fix: 對齊場地核准布林欄位型別` 提交 `42b616809609304f9efacf8b345d9420ba44d724` 推送至 `origin/gs2/lane-a-r1-integration`。這些是合成 SDK／Host 證據。沒有新鮮 CR-A-011 Published schema／Active key 回執，F12 V2 尚未發布，未連 D365 或執行 LiveGS2；G3-2 仍進行中。外部雙模型審查因供應商額度不足未完成，未呼叫外部模型。
+
+## 2026-12-10 23:22 本機 G4-1 F4 檢查
+
+F4 worker 已補限量 claim、owner／RowVersion fence、過期租約接手、八次上限轉人工核對、同原 job GUID 派送及 stale claim 拒絕。程式檢查發現共用帳務租戶驗證曾放寬欠費／暫停狀態，已縮至從持久列重建的 D12 工作；ack／retry 也先比對持久原 intent，阻擋跨教會偽造 claim。新增相應故障與隔離測試。
+
+Release：Web.Tests 2,684／2,684；Core BillingTimelineTests net10.0／net48 各 16／16；文件說明 3,326 檔零失敗；`git diff --check` 通過。CR-A-014 schema 名稱、欄位及 Active key 與 adapter 候選不一致，已通知線 C，須在 Published readback 前對齊。G4-1 仍未結案。外部雙模型審查因供應商額度不足未完成，未呼叫 Gemini、Claude 或其執行器，未標記為外審通過。

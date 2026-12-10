@@ -3,7 +3,8 @@
  *
  * 目的與定位：承接 G4-1 D1 出帳、D5 初次、D8／D11 重試及 D12 欠費的 F4 工作契約，並提供同次聯絡人唯讀投影純值。
  * 主要功能與流程：權威時鐘及教會 IANA 設定計算未來 UTC 時槽，帳期、收件人與工作同一交易保存。
- * 使用邊界與維護：核心只保留型別化工作意圖，無 Timer、queue、連線或自訂背景服務。F4 消費前須重驗本教會即時權威。
+ * 使用邊界與維護：核心只保留型別化工作意圖及無資源的租約契約，無 Timer、queue、連線或自訂背景服務。
+ * F4 adapter 以 D365 RowVersion 與有限 lease owner／expiry 控制多程序 claim；租約到期的同鍵工作可以安全恢復。
  * BillingContact 的 ContactId 是穩定身分，DisplayName 只為當次 UI 顯示，不能作替代鍵或合併依據。
  * 失敗與驗證：時間未到拒絕提早執行，D12 只有已驗的明確拒絕才進欠費；結果未知或待人工核對時保留原權限。作業重送不重複。離線測試使用假時鐘。
  */
@@ -55,6 +56,34 @@ public enum BillingTimelineStage
 /// <param name="BillingContactId">只用於 D1 通知。消費前須重驗目前聯絡人授權及 scope。</param>
 public readonly record struct BillingJobIntent(Guid Id, BillingTenantScope Scope, Guid CycleId,
     BillingTimelineStage Stage, DateTimeOffset DueAtUtc, Guid? BillingContactId = null);
+
+/// <summary>已由耐久資料端以原列 RowVersion 領取的 F4 工作；租約只授權一個短期執行者處理原業務鍵。</summary>
+/// <param name="Intent">由原 D365 工作列重建的不可變排程意圖。</param>
+/// <param name="LeaseOwner">此次執行者隨機產生的 fence ID，不是人員或 Host 身分憑證。</param>
+/// <param name="LeaseExpiresAtUtc">有限的 UTC 到期點；逾時後另一程序可用新 owner 及 RowVersion 重新領取。</param>
+/// <param name="AttemptCount">已領取次數，超過本地核定上限會轉為待人工核對，不無限重試。</param>
+/// <param name="RowVersion">領取交易讀回的 Dataverse CAS 版本；確認或釋放都必須使用此版本與同一 owner。</param>
+public readonly record struct BillingTimelineJobClaim(BillingJobIntent Intent, Guid LeaseOwner,
+    DateTimeOffset LeaseExpiresAtUtc, int AttemptCount, string RowVersion);
+
+/// <summary>F4 對同一耐久工作原鍵進行限量領取、讀回及確認的核心端口。</summary>
+public interface IBillingTimelineJobStore
+{
+    /// <summary>從固定測試組織領取已到期工作；資料端以 RowVersion 競爭更新及有限租約阻擋雙程序同時執行。</summary>
+    Task<IReadOnlyList<BillingTimelineJobClaim>> ClaimDueAsync(DateTimeOffset nowUtc, int maximumCount,
+        TimeSpan leaseDuration, CancellationToken cancellationToken);
+
+    /// <summary>依原 job GUID 及 lease owner 重讀 claim；已被接手、已完成或逾時的舊工作回 null。</summary>
+    Task<BillingTimelineJobClaim?> ReadClaimAsync(Guid jobId, Guid leaseOwner, DateTimeOffset nowUtc,
+        CancellationToken cancellationToken);
+
+    /// <summary>只在原 RowVersion 與 lease owner 仍相符時確認完成，重播回傳 false。</summary>
+    Task<bool> CompleteAsync(BillingTimelineJobClaim claim, DateTimeOffset nowUtc, CancellationToken cancellationToken);
+
+    /// <summary>以固定安全碼延後重試或達上限轉待人工核對；不得保存 exception、付款或個人資料原文。</summary>
+    Task<bool> RetryAsync(BillingTimelineJobClaim claim, string safeErrorCode, DateTimeOffset nowUtc,
+        int maximumAttempts, CancellationToken cancellationToken);
+}
 
 /// <summary>無預設背景傳輸的帳期排程候選；F4 依保存的唯一鍵交回本服務執行。</summary>
 public sealed class BillingTimelineJobs

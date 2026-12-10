@@ -244,6 +244,7 @@ internal static class GoodShepherd2LaneComposition
             Courses.CoursePaymentCallbackHosting.Add(builder);
             Leave.LeaveHosting.Add(services, configuration["GoodShepherd2:PrivateFiles:Root"], contentRoot, webRoot);
             Billing.LifecycleJobHosting.Add(services, configuration["Channels:OrganizationId"]);
+            Billing.BillingTimelineJobHosting.Add(services);
             if (hasTestOrganization && hasDataverseManager && hasChannelAuthority &&
                 services.Any(descriptor => descriptor.ServiceType == typeof(SchedulingOptions)))
             {
