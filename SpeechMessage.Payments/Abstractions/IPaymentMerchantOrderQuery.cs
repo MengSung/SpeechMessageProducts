@@ -19,13 +19,16 @@ namespace SpeechMessage.Payments.Abstractions;
 public sealed record PaymentMerchantOrderQueryRequest(string ProfileName, string MerchantOrderNumber,
     string PaymentType, Money ExpectedAmount);
 
-/// <summary>可供產品判讀的已驗原單投影。缺完整原單證據時仍交有限錯誤，受限診斷另有明確欄位及信任邊界。</summary>
-/// <param name="Verified">驗簽以及全部原單關聯均確認才為 true。</param>
+/// <summary>可供產品判讀的已驗原單投影。幣別證據與其他原單關聯分開交付，缺欄時不得由查詢條件補入。</summary>
+/// <param name="Verified">驗簽及商店、原單、付款類型與金額關聯均確認才為 true；不代表已驗幣別。</param>
 /// <param name="ProviderStatus">已確認且格式受限的銀行交易狀態碼，未知或缺欄時可為 null。</param>
 /// <param name="Error">唯讀查證失敗的有限分類，不能據此推論銀行交易失敗。</param>
 public sealed record PaymentMerchantOrderQueryResult(bool Verified, string? ProviderStatus, PaymentError Error)
 {
-    /// <summary>已驗原單的受限診斷。缺幣別仍須保持 Verified=false，診斷不代表可確認任何終態。</summary>
+    /// <summary>僅在供應商文件明確提供且回覆已驗簽時填入的幣別；沒有欄位時必須保持 null。</summary>
+    public string? VerifiedCurrency { get; init; }
+
+    /// <summary>已驗原單的受限診斷。診斷不代表可確認付款終態。</summary>
     public PaymentMerchantOrderDiagnostics? Diagnostics { get; init; }
 }
 

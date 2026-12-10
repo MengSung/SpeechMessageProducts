@@ -37,7 +37,10 @@ public sealed class ActivationOriginalOrderQueryTests
         gateway.Setup(f10 => f10.QueryByMerchantOrderAsync(It.Is<PaymentMerchantOrderQueryRequest>(r =>
                 r.ProfileName == "test-onboarding" && r.MerchantOrderNumber == intent.OrderNumber &&
                 r.PaymentType == "C" && r.ExpectedAmount.Amount == intent.Amount && r.ExpectedAmount.Currency == "TWD"), cts.Token))
-            .ReturnsAsync(new PaymentMerchantOrderQueryResult(verified, code, PaymentError.None));
+            .ReturnsAsync(new PaymentMerchantOrderQueryResult(verified, code, PaymentError.None)
+            {
+                VerifiedCurrency = verified && code == "1C400" ? "TWD" : null
+            });
 
         var evidence = await new ActivationOriginalOrderQuery(gateway.Object, "test-onboarding").ReadAsync(intent, cts.Token);
 
@@ -46,6 +49,66 @@ public sealed class ActivationOriginalOrderQueryTests
         Assert.False(evidence.KnownRejection);
         Assert.Equal(verified ? intent.OrderNumber : null, evidence.OrderNumber);
         Assert.Equal(verified ? code : null, evidence.ProviderStatus);
+        Assert.Single(gateway.Invocations);
+    }
+
+    /// <summary>模擬 §8.4 僅回原單關聯與狀態、沒有幣別欄位；已請款碼不得以本地 TWD 報價冒充幣別證據。</summary>
+    [Fact]
+    public async Task OriginalOrder_SandboxSuccessWithoutCurrency_RemainsUnknown()
+    {
+        var intent = CreateIntent(ActivationPaymentMethod.DirectPayment);
+        var gateway = new Mock<IPaymentMerchantOrderQueryGateway>(MockBehavior.Strict);
+        gateway.Setup(f10 => f10.QueryByMerchantOrderAsync(It.IsAny<PaymentMerchantOrderQueryRequest>(), CancellationToken.None))
+            .ReturnsAsync(new PaymentMerchantOrderQueryResult(true, "1C400", PaymentError.None));
+
+        var evidence = await new ActivationOriginalOrderQuery(gateway.Object, "test-onboarding")
+            .ReadAsync(intent, CancellationToken.None);
+
+        Assert.Equal(ActivationPaymentStatus.Unknown, evidence.Status);
+        Assert.True(evidence.Authenticated);
+        Assert.Equal(intent.OrderNumber, evidence.OrderNumber);
+        Assert.Null(evidence.Currency);
+        Assert.Equal("1C400", evidence.ProviderStatus);
+        Assert.Single(gateway.Invocations);
+    }
+
+    /// <summary>即使查詢回傳其他已驗幣別，也不得將它當成原單要求的 TWD 付款成功。</summary>
+    [Fact]
+    public async Task OriginalOrder_SandboxSuccessWithMismatchedCurrency_RemainsUnknown()
+    {
+        var intent = CreateIntent(ActivationPaymentMethod.DirectPayment);
+        var gateway = new Mock<IPaymentMerchantOrderQueryGateway>(MockBehavior.Strict);
+        gateway.Setup(f10 => f10.QueryByMerchantOrderAsync(It.IsAny<PaymentMerchantOrderQueryRequest>(), CancellationToken.None))
+            .ReturnsAsync(new PaymentMerchantOrderQueryResult(true, "1C400", PaymentError.None)
+            {
+                VerifiedCurrency = "USD"
+            });
+
+        var evidence = await new ActivationOriginalOrderQuery(gateway.Object, "test-onboarding")
+            .ReadAsync(intent, CancellationToken.None);
+
+        Assert.Equal(ActivationPaymentStatus.Unknown, evidence.Status);
+        Assert.Equal("USD", evidence.Currency);
+        Assert.Equal("1C400", evidence.ProviderStatus);
+        Assert.Single(gateway.Invocations);
+    }
+
+    /// <summary>模擬已驗證原單的取消狀態；取消不表示已付款，且分類不需要把本地幣別當銀行回覆。</summary>
+    [Fact]
+    public async Task OriginalOrder_SandboxCancelWithoutCurrency_RemainsCancelled()
+    {
+        var intent = CreateIntent(ActivationPaymentMethod.DirectPayment);
+        var gateway = new Mock<IPaymentMerchantOrderQueryGateway>(MockBehavior.Strict);
+        gateway.Setup(f10 => f10.QueryByMerchantOrderAsync(It.IsAny<PaymentMerchantOrderQueryRequest>(), CancellationToken.None))
+            .ReturnsAsync(new PaymentMerchantOrderQueryResult(true, "1C351", PaymentError.None));
+
+        var evidence = await new ActivationOriginalOrderQuery(gateway.Object, "test-onboarding")
+            .ReadAsync(intent, CancellationToken.None);
+
+        Assert.Equal(ActivationPaymentStatus.Cancelled, evidence.Status);
+        Assert.True(evidence.Authenticated);
+        Assert.Equal(intent.OrderNumber, evidence.OrderNumber);
+        Assert.Null(evidence.Currency);
         Assert.Single(gateway.Invocations);
     }
 
@@ -165,6 +228,7 @@ public sealed class ActivationOriginalOrderQueryTests
                 verifiedCurrency ? "1C400" : null, verifiedCurrency ? PaymentError.None :
                     new PaymentError { Kind = PaymentErrorKind.SerializationFailure, Code = "OrderQuery:UnverifiedCorrelation" })
             {
+                VerifiedCurrency = verifiedCurrency ? "TWD" : null,
                 Diagnostics = verifiedCurrency ? null : new PaymentMerchantOrderDiagnostics("1C400", "S", "原訂單查詢完成")
             });
 
@@ -182,6 +246,35 @@ public sealed class ActivationOriginalOrderQueryTests
             Assert.Equal(ActivationPaymentStatus.Succeeded, checkedOrder.Payment!.Status);
         Assert.Equal(correctAmount ? 1 : 0, f10.Invocations.Count);
         Assert.Single(store.Invocations);
+    }
+
+    /// <summary>§8.5 已驗簽成功但無幣別時仍查同一伺服器原單；§8.4 無幣別證據不得產生入帳資料。</summary>
+    [Fact]
+    public async Task CardReturn_SandboxSuccessWithoutCurrencyQueriesOriginalAndRemainsUnknown()
+    {
+        var original = CreateIntent(ActivationPaymentMethod.DirectPayment);
+        var store = new Mock<IActivationIntentStore>(MockBehavior.Strict);
+        store.Setup(item => item.FindByOrderAsync(original.OrderNumber, CancellationToken.None)).ReturnsAsync(original);
+        var gateway = new Mock<IPaymentMerchantOrderQueryGateway>(MockBehavior.Strict);
+        gateway.Setup(item => item.QueryByMerchantOrderAsync(It.Is<PaymentMerchantOrderQueryRequest>(request =>
+                request.MerchantOrderNumber == original.OrderNumber && request.ExpectedAmount.Amount == original.Amount &&
+                request.ExpectedAmount.Currency == original.Currency), CancellationToken.None))
+            .ReturnsAsync(new PaymentMerchantOrderQueryResult(true, "1C400", PaymentError.None));
+
+        var result = await new ActivationOriginalOrderQuery(gateway.Object, "test-onboarding")
+            .ValidateReturnAsync(store.Object, new PaymentStatusResult
+            {
+                Status = PaymentStatus.Succeeded,
+                ProductOrderId = original.OrderNumber,
+                PaidAmount = null
+            }, CancellationToken.None);
+
+        Assert.True(result.Accepted);
+        Assert.Null(result.Intent);
+        Assert.Null(result.Payment);
+        store.Verify(item => item.FindByOrderAsync(original.OrderNumber, CancellationToken.None), Times.Once);
+        gateway.Verify(item => item.QueryByMerchantOrderAsync(It.IsAny<PaymentMerchantOrderQueryRequest>(),
+            CancellationToken.None), Times.Once);
     }
 
     /// <summary>

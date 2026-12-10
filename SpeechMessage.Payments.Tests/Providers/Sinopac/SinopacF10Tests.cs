@@ -26,6 +26,7 @@
  * headers-only 傳輸不先行緩衝、本文讀取仍有總逾時且取消／失敗後 response stream 確實釋放；
  * Callback_Duplicate_NotDoubleRecorded 與 Callback_CaptureBeforeAuthNotice_IdempotentFinalState
  * 確認重送及亂序 callback 仍只是查詢線索，不由 provider parser 直接宣告已付款。
+ * OrderPayQuery_WithoutCurrency_DoesNotPublishPaidAmount 以合成 §8.5 回應證明無幣別欄時即使有金額也不輸出 TWD Money。
  *
  * 使用邊界與維護：
  * 每個案例以 using 釋放自己建立的 HttpClient，連帶釋放 handler；HTTP response 由 provider 的 using 釋放，
@@ -91,6 +92,28 @@ public sealed class SinopacF10Tests
             .Be("6E27637A2E30A070B656E736DBF2A0665597035559AB1D1592E4CE2D3E628CCA");
         handler.CapturedEncryptedMessage.Should().Be(
             "CC25C012EEAC8F21A7A06464621D996275C9FC25AF9CF710C5D8DE3F96AA07839E1E97FBB4DBB1ED339F9DD35C869A9C64137032FE4AE0401427A897CF04B4C1F6780E87C6F3ABB32D174F956E7AB33511DF3B34A31EFE9F8F5C212BA86CF45F2B9A105E80C91C0F550ED1F45769EF6432BB1345886B3825592674D6B5DCFB8C");
+    }
+
+    /// <summary>§8.5 合成原單狀態回覆沒有幣別；即使金額文字存在，provider 也不得把它包成 TWD Money。</summary>
+    [Fact]
+    public async Task OrderPayQuery_WithoutCurrency_DoesNotPublishPaidAmount()
+    {
+        var profile = CreateSyntheticProfile();
+        var handler = new F10ProtocolHandler(profile);
+        using var client = new HttpClient(handler);
+        var provider = new SinopacPaymentProvider(client);
+
+        var result = await provider.QueryPaymentAsync(profile, new PaymentQueryRequest
+        {
+            ProfileName = profile.Name,
+            ProductOrderId = "SYNTHETIC-BIND-ORDER",
+            ProviderOrderRef = SyntheticPayToken
+        }, CancellationToken.None);
+
+        Assert.Null(result.PaidAmount);
+        Assert.Equal("SYNTHETIC-BIND-ORDER", result.ProductOrderId);
+        Assert.Equal("OrderPayQuery", handler.CapturedApiService);
+        Assert.Equal(2, handler.RequestCount);
     }
 
     /// <summary>

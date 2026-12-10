@@ -1,13 +1,14 @@
 /*
  * 檔案整體說明
  *
- * 目的與定位：永豐 QPay provider 實作，宣告支援 TWD，並集中處理 Nonce、AES、簽章、綁卡、建單、付款查詢及撥款查詢封包；
+ * 目的與定位：永豐 QPay provider 實作，付款請求支援 TWD，並集中處理 Nonce、AES、簽章、綁卡、建單、付款查詢及撥款查詢封包；
  * 外層 APIService 一律由固定對照輸出規格服務名稱，不使用 enum 數值。
  *
  * 主要功能與流程：
  * 本檔宣告 SinopacPaymentProvider、SinopacRequestException、SinopacSignatureException。
  * 主要操作入口包含 CreatePaymentAsync、QueryPaymentAsync、ParseCallbackAsync、ResolveEndpoint、BuildCreateProviderData、
  * QueryAllotAsync、ResolveCreateResult、BuildQueryProviderData；其餘入口見下方成員契約。
+ * V2.6 §8.4／§8.5 查詢回應未提供幣別欄位，兩種查詢均不建立可入帳 TWD Money；產品須保持成功結果未知直到取得明示幣別證據。
  * 綁定卡無二次驗證頁時，只有驗簽後同商店、同單、方式及金額完整吻合的成功回應才能回待查詢；不代表付款或入帳完成。
  * 建單只將參數名稱精確為 ExpBillingDays 的延後請款格式／範圍拒絕轉成固定 RequestInvalid；其他範圍例外仍向外傳播，
  * 以免把程式錯誤誤分類成呼叫端輸入拒絕。
@@ -191,7 +192,7 @@ internal sealed partial class SinopacPaymentProvider :
         }
     }
 
-    /// <summary>查詢永豐付款狀態，將最小單位金額解析成 TWD Money，並驗證回應簽章後才發布結果。</summary>
+    /// <summary>查詢永豐付款狀態並驗證回應簽章。V2.6 §8.5 沒有幣別欄位，故 PaidAmount 保持空值。</summary>
     /// <param name="profile">resolver 選定的單商店設定，只供此操作使用。</param>
     /// <param name="request">含 provider 交易參照的中立查詢請求。</param>
     /// <param name="cancellationToken">呼叫端取消權杖，傳遞至 HTTP 傳輸。</param>
@@ -223,7 +224,8 @@ internal sealed partial class SinopacPaymentProvider :
                 ProductOrderId = FirstNonEmpty(transaction?.OrderNo ?? string.Empty, request.ProductOrderId),
                 ProviderOrderRef = FirstNonEmpty(response.PayToken, request.ProviderOrderRef),
                 ProviderTransactionId = transaction?.TSNo ?? string.Empty,
-                PaidAmount = ParseMinorAmount(transaction?.Amount),
+                // §8.5 的金額沒有幣別欄，不能依 TWD 商店設定或查詢條件建構可入帳 Money。
+                PaidAmount = null,
                 Error = SinopacStatusMapper.IsProviderRejected(response)
                     ? new PaymentError
                     {
@@ -891,16 +893,6 @@ internal sealed partial class SinopacPaymentProvider :
     private static bool RequiresAtmPayNo(string? payType)
     {
         return string.Equals(payType?.Trim(), "A", StringComparison.OrdinalIgnoreCase);
-    }
-
-    /// <summary>以 invariant decimal 解析永豐最小單位，除以 100 後建立 TWD Money；無效輸入回傳 null。</summary>
-    /// <param name="amount">永豐以字串提供的整數分。</param>
-    /// <returns>主要單位的 TWD 金額，或無法解析時的 null。</returns>
-    internal static Money? ParseMinorAmount(string? amount)
-    {
-        return decimal.TryParse(amount, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed)
-            ? new Money(parsed / 100m, "TWD")
-            : null;
     }
 
     /// <summary>本機確認未送出的拒絕可保留原錯誤；傳輸或銀行狀態未明時明示 Unknown 並只保留原單號。</summary>

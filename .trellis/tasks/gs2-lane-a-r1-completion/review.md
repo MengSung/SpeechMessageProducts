@@ -258,3 +258,11 @@ The aligned F4/accounting composition targeted Release set passed 115/115, full 
 Updated the G4-1 adapter and synthetic metadata to match the existing CR-A-014 job entity, organization ownership, Contact target, 128-character JobKey, four existing status values, claim operation, lease expiry, retry count, and single-field active JobKey key. Retry exhaustion reuses Failed and adds a proposed failure code instead of inventing a fifth status. D1 Channel and BindingVersion remain proposed fields, and dispatch stays unavailable without their published readback and F3 authority.
 
 The aligned F4/accounting composition targeted Release set passed 115/115, full Web.Tests passed 2,685/2,685, Core BillingTimelineTests passed 16/16 on net10.0 and net48, documentation check passed for 3,326 files, and `git diff --check` passed. No D365, bank, LINE, or LiveGS2 call occurred. CR-A-014 Published readback remains missing. External dual-model review remains incomplete due to provider quota limits.
+
+## 2026-12-11 07:19 Asia/Taipei (UTC+08:00) G1-3 幣別證據邊界複核
+
+- 根因：永豐 §8.4 原單 query result 曾用 ExpectedAmount.Currency 作為回覆幣別，讓 1C400 在沒有銀行幣別欄時進入成功分類。§8.5 PaymentStatusResult 同樣曾將金額預設包成 TWD Money。
+- 修正：查詢關聯驗證與幣別驗證分離，VerifiedCurrency 缺省 null。永豐 §8.4 adapter 忽略未列於規格的額外 CurrencyID，不推定 TWD；§8.5 不回 PaidAmount。成功要求已驗幣別、金額與原單相符。明確拒絕只接受同原單且有拒絕代碼的證據。取消只接受同原單權威 query 的取消狀態。
+- 本地檢查：Payments Release 229／229；Core ActivationServiceTests net10.0／net48 各 51／51；Web 指定付款與回跳 82／82；PaymentCallbackHost 6／6。檔案說明 3,326／0，C# 位元組及 diff check 通過。
+- 外部雙模型審查因供應商額度不足未完成。依使用者指示未呼叫 Gemini、Claude、codeagent-wrapper 或 dual-model runner；不得標為外審通過。
+- 未做 D365／銀行連線或沙箱交易。成功／逾時 LiveGS2 仍待 §8.4／§8.5 幣別書面證明及 F12 profile；拒絕／取消沙箱新單亦待本機核定 JesusTest profile 與 F12 fixture。

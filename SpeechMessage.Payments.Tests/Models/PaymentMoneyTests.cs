@@ -5,8 +5,8 @@
  * 測試只建立合成訂單、合成 sandbox profile 及案例私有替身，不讀取 User Secrets、環境變數或真實商店資料。
  *
  * 主要功能與流程：
- * Money_TwdRoundTrip_NoDecimalLoss 將 Money 經永豐 mapper 轉為最小單位，再由永豐回應金額解析路徑轉回 Money，
- * 斷言金額為 123456 分且結果仍精確等於 1234.56 TWD。
+ * Money_TwdRoundTrip_NoDecimalLoss 將 Money 經永豐 mapper 轉為整數最小單位，
+ * 斷言 1234.56 TWD 精確編碼為 123456 分。未使用無幣別的查詢金額反推 TWD。
  * CreateOrder_UnsupportedCurrency_Rejected、CreateOrder_LineItemCurrencyMismatch_RejectedBeforeHttp 與
  * CreateOrder_DefaultMoneyLineItem_RejectedBeforeHttp 使用實際 Gateway 與 provider，在呼叫 provider 前拒絕不支援或不一致的幣別，
  * 並由計數型假 HTTP handler 證明沒有送出網路請求；後兩案各覆蓋永豐與 MyPay。
@@ -16,7 +16,6 @@
  * 由 HttpClient Dispose 關閉其 handler；profile resolver 僅持有合成設定，與案例同壽命。測試失敗以 Money 值、錯誤種類及
  * handler 呼叫次數判定，不輸出任何憑證。
  */
-using System.Globalization;
 using System.Net;
 using SpeechMessage.Localization;
 using SpeechMessage.Payments.Abstractions;
@@ -36,8 +35,8 @@ namespace SpeechMessage.Payments.Tests.Models;
 public sealed class PaymentMoneyTests
 {
     /// <summary>
-    /// 保護十進位 TWD 金額經永豐整數最小單位往返後不受浮點誤差影響。
-    /// 決定性斷言同時檢查 mapper 產生 123456 及回應解析後 Money 與原始值相等。
+    /// 保護十進位 TWD 建單金額由 provider mapper 轉成永豐整數最小單位時不受浮點誤差影響。
+    /// 決定性斷言檢查 mapper 將 1234.56 正確編碼為 123456，不從缺幣別查詢回覆重建 TWD Money。
     /// </summary>
     [Fact]
     public void Money_TwdRoundTrip_NoDecimalLoss()
@@ -52,11 +51,7 @@ public sealed class PaymentMoneyTests
         };
 
         var payload = SinopacRequestMapper.MapCreateRequest(CreateSinopacProfile(), request);
-        var roundTrip = SinopacPaymentProvider.ParseMinorAmount(
-            payload.Amount.ToString(CultureInfo.InvariantCulture));
-
         Assert.Equal(123456, payload.Amount);
-        Assert.Equal<Money?>(original, roundTrip);
     }
 
     /// <summary>

@@ -2,7 +2,7 @@
  * 檔案整體說明
  * 目的與定位：驗證 G1-3 付款意圖將 產品、教會與原始訂單的權威條件交給 Dataverse。
  * 主要流程：以合成 SDK 回傳已核定的組織和測試教會，模擬正式替代鍵、Create 及 RowVersion 比對。
- * 失敗與驗證：注入空教會、跨教會讀回、另一組織、另一產品勝者、唯一鍵競爭與 CAS 衝突，驗證只用同一原單、零覆寫且不返回錯誤範圍。CR-A-008 另驗階段空值不補推、跨階段拒絕、原單與條件更新只前進一次。
+ * 失敗與驗證：注入空教會、跨教會讀回、另一組織、另一產品勝者、唯一鍵競爭與 CAS 衝突，驗證只用同一原單、零覆寫且不返回錯誤範圍。明確拒絕與取消不依賴本地幣別，成功則必須有明示 TWD。CR-A-008 另驗階段空值不補推、跨階段拒絕、原單與條件更新只前進一次。
  * 資源與隔離：測試個別擁有 SDK 替身、診斷與租約計數，不連遠端。每次操作結束歸還租約，診斷由 xUnit 結束時清理。
  */
 using System.ServiceModel;
@@ -314,7 +314,7 @@ public sealed class D365ActivationIntentStoreTests : IAsyncLifetime, IAsyncDispo
         });
         var store = new D365ActivationIntentStore(manager.Object, diagnostics, clock.Object);
         var intent = Assert.IsType<ActivationIntent>(await store.FindByTenantAsync(tenant, default));
-        var cancellation = new ActivationPaymentEvidence(true, intent.OrderNumber, intent.Amount, intent.Currency,
+        var cancellation = new ActivationPaymentEvidence(true, intent.OrderNumber, intent.Amount, null,
             ActivationPaymentStatus.Cancelled, false, "cancelled", "Cancel", "Payment cancelled");
 
         Assert.Null(await store.TryRecordAsync(intent, ActivationPaymentStatus.Cancelled, cancellation, default));
@@ -324,6 +324,52 @@ public sealed class D365ActivationIntentStoreTests : IAsyncLifetime, IAsyncDispo
         Assert.Equal(ActivationPaymentStatus.Cancelled, saved.Status);
         Assert.Null(await store.TryRecordAsync(saved, ActivationPaymentStatus.Unknown, null, default));
         sdk.Verify(service => service.Execute(It.IsAny<UpdateRequest>()), Times.Once);
+    }
+
+    /// <summary>明確拒絕依已驗原單與已知拒絕碼保存，不要求銀行回報幣別，也不推進成功狀態。</summary>
+    [Fact]
+    public async Task Intent_KnownRejectionWithoutCurrencyCanBeRecorded()
+    {
+        var row = IntentRow();
+        row["new_intentstatus"] = new OptionSetValue(100000001);
+        sdk.Setup(service => service.Execute(It.IsAny<RetrieveRequest>())).Returns(() => Read(row));
+        sdk.Setup(service => service.Execute(It.IsAny<UpdateRequest>())).Returns((OrganizationRequest request) =>
+        {
+            var target = Assert.IsType<UpdateRequest>(request).Target;
+            Assert.Equal(100000003, target.GetAttributeValue<OptionSetValue>("new_intentstatus").Value);
+            Assert.Equal("E0602", target.GetAttributeValue<string>("new_providercode"));
+            Assert.False(target.Attributes.ContainsKey("new_currency"));
+            row["new_intentstatus"] = target["new_intentstatus"];
+            row.RowVersion = "8";
+            return new UpdateResponse();
+        });
+        var store = CreateStore();
+        var intent = Assert.IsType<ActivationIntent>(await store.FindByTenantAsync(tenant, default));
+        var rejection = new ActivationPaymentEvidence(true, intent.OrderNumber, intent.Amount, null,
+            ActivationPaymentStatus.Failed, true, "F", "E0602", "Known rejection");
+
+        var saved = Assert.IsType<ActivationIntent>(await store.TryRecordAsync(intent, ActivationPaymentStatus.Failed,
+            rejection, default));
+
+        Assert.Equal(ActivationPaymentStatus.Failed, saved.Status);
+        Assert.Null(await store.TryRecordAsync(saved, ActivationPaymentStatus.Unknown, null, default));
+        sdk.Verify(service => service.Execute(It.IsAny<UpdateRequest>()), Times.Once);
+    }
+
+    /// <summary>拒絕分類缺供應商代碼時，即使呼叫端標記 KnownRejection 也不得保存終態。</summary>
+    [Fact]
+    public async Task Intent_RejectionWithoutProviderCodeCannotBeRecorded()
+    {
+        var row = IntentRow();
+        row["new_intentstatus"] = new OptionSetValue(100000001);
+        sdk.Setup(service => service.Execute(It.IsAny<RetrieveRequest>())).Returns(() => Read(row));
+        var store = CreateStore();
+        var intent = Assert.IsType<ActivationIntent>(await store.FindByTenantAsync(tenant, default));
+        var incomplete = new ActivationPaymentEvidence(true, intent.OrderNumber, intent.Amount, null,
+            ActivationPaymentStatus.Failed, true, "F", null, "Known rejection");
+
+        Assert.Null(await store.TryRecordAsync(intent, ActivationPaymentStatus.Failed, incomplete, default));
+        sdk.Verify(service => service.Execute(It.IsAny<UpdateRequest>()), Times.Never);
     }
 
     /// <summary>在未知查詢中注入異筆原單或含敏感字樣的回應。只保存可驗的原單診斷，未知狀態與 UTC 仍可寫入。</summary>

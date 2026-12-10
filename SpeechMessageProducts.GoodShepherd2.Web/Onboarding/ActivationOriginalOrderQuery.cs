@@ -1,9 +1,10 @@
 /*
  * 檔案整體說明
  * 目的與定位：把 F10 永豐商戶單號唯讀查詢結果轉換成 G1-3 的付款證據。
- * 主要流程：帶入已保存的原單、整元金額及幣別，交由 F10 驗證。試用只在 CX-002 原訂單提交已保留時查單；較早階段、歷史空值均維持未知。 匿名回跳另使用原單回應的驗簽結果，失敗拒絕請求，缺幣別或逾時保留未知。
+ * 主要流程：帶入已保存的原單、整元金額及幣別，交由 F10 驗證原單關聯。§8.4 沒有幣別欄位，因此查詢狀態 1C400 仍為未知，不能由本地 TWD 報價升級為成功；取消狀態可作為無付款終態。試用只在 CX-002 原訂單提交已保留時查單。匿名回跳仍須依原單關聯及有明示幣別的證據分類，逾時與幣別缺席保留未知。
  * 使用邊界與維護：固定產品組合傳入核定商店名稱，瀏覽器無法指定查詢範圍。驗證未完成或供應商回覆無法認定時維持未知。
- * 信用卡回跳須先比對已核驗查詢投影的原單和金額，再從原單查詢取得可驗幣別，方可交付付款證據。
+ * 信用卡回跳先核對簽章查詢的原商戶單；即使 §8.5 沒有幣別而無 PaidAmount，仍只查同一伺服器原單。
+ * §8.4 目前也沒有幣別欄，故不能交付成功付款證據，必須保持 Unknown。
  * 資源與驗證：本類別不持有憑證、請求內容、連線或快取。等待借入的 F10 並傳遞呼叫端取消；合成測試核對來源關聯、原單查詢和有限分類。
  */
 using SpeechMessage.Localization;
@@ -18,7 +19,7 @@ internal sealed class ActivationOriginalOrderQuery(IPaymentMerchantOrderQueryGat
 {
     /// <summary>
     /// 核對固定商店已驗簽的信用卡回跳查詢結果。金額或交易身分不符直接拒絕。
-    /// 只有原商戶訂單查詢提供完整的幣別、金額及請款證據才交給狀態更新；缺證據仍處理中。
+    /// §8.5 沒有 PaidAmount 時仍只沿相同原單查詢；只有原單查詢明示幣別、原額與已請款狀態相符才交付款證據。
     /// </summary>
     internal async Task<(bool Accepted, ActivationIntent? Intent, ActivationPaymentEvidence? Payment)> ValidateReturnAsync(
         IActivationIntentStore store, PaymentStatusResult bankStatus, CancellationToken ct)
@@ -28,12 +29,13 @@ internal sealed class ActivationOriginalOrderQuery(IPaymentMerchantOrderQueryGat
         if (bankStatus.Error.HasError || !Guid.TryParseExact(order, "N", out Guid orderId) ||
             orderId == Guid.Empty || order != orderId.ToString("N"))
             return (false, null, null);
-        if (bankStatus.Status != PaymentStatus.Succeeded || bankStatus.PaidAmount is not { } reported)
+        if (bankStatus.Status != PaymentStatus.Succeeded)
             return (true, null, null);
 
         var intent = await store.FindByOrderAsync(order, ct).ConfigureAwait(false);
-        if (intent is null || intent.Id != orderId || intent.TenantId == Guid.Empty ||
-            intent.OrderNumber != order || intent.Amount != reported.Amount)
+        if (intent is null || intent.Id != orderId || intent.TenantId == Guid.Empty || intent.OrderNumber != order ||
+            bankStatus.PaidAmount is { } reported &&
+                (intent.Amount != reported.Amount || !string.Equals(intent.Currency, reported.Currency, StringComparison.Ordinal)))
             return (false, null, null);
         if (intent.Status is not (ActivationPaymentStatus.Unknown or ActivationPaymentStatus.Succeeded))
             return (true, null, null);
@@ -88,10 +90,11 @@ internal sealed class ActivationOriginalOrderQuery(IPaymentMerchantOrderQueryGat
         var status = result.ProviderStatus switch
         {
             "1C351" => ActivationPaymentStatus.Cancelled,
-            "1C400" => ActivationPaymentStatus.Succeeded,
+            "1C400" when string.Equals(result.VerifiedCurrency, intent.Currency, StringComparison.Ordinal) =>
+                ActivationPaymentStatus.Succeeded,
             _ => ActivationPaymentStatus.Unknown
         };
-        return (new(true, intent.OrderNumber, intent.Amount, intent.Currency, status, false,
+        return (new(true, intent.OrderNumber, intent.Amount, result.VerifiedCurrency, status, false,
             ProviderStatus: result.ProviderStatus), false);
     }
 }

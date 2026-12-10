@@ -10,7 +10,7 @@
  * 另以兩個不同 profile 同時呼叫同一 provider，確認 X-KeyID 僅掛在各自的 HttpRequestMessage、兩筆 Nonce 可併行，
  * HttpClient 不保留 profile 標頭；斷言並涵蓋批次日期、TWD Money 與簽章錯誤時不發布批次。
  *
- * 選擇性的 §8.4 原單查詢沿用本案的合成 Nonce 與 HTTP owner，驗證沒有 PayToken 的原單查詢，以及錯商店、單號、方式、金額、幣別或簽章一律沒有付款權威結果。只在原單其餘關聯都驗過且缺幣別時驗證受限診斷，並注入疑似秘密說明確認剔除。
+ * 選擇性的 §8.4 原單查詢沿用本案的合成 Nonce 與 HTTP owner，驗證沒有 PayToken 的原單查詢，以及錯商店、單號、方式、金額或簽章都無法驗證原單關聯。即使合成 JSON 額外包含未列於文件的 CurrencyID，也不會產生幣別證據。
  * 使用邊界與維護：憑證、nonce、商店與資料均為合成固定值，測試不連網、不讀取部署設定或 User Secrets；
  * fake handler 僅在單一測試內持有 Golden 內容，HttpClient 由 using 擁有，request／response 由 provider 的逐次呼叫範圍釋放。
  * JSON 欄位、密文或驗簽結果不符即明確失敗；不得以被測輸出重生期待值或修改核准 Golden。
@@ -56,7 +56,7 @@ public sealed class SinopacAllotQueryTests
         DefaultValueHandling = DefaultValueHandling.Ignore
     };
 
-    /// <summary>以獨立定義的銀行欄位投影簽章，核對合成的 §8.4 原單回應、傳輸逾時與不完整證據。</summary>
+    /// <summary>以獨立定義的銀行欄位投影簽章，核對合成的 §8.4 原單關聯；規格未提供幣別欄，所有回應均不得產生幣別證據。</summary>
     [Theory]
     [InlineData("valid")]
     [InlineData("signature")]
@@ -128,29 +128,19 @@ public sealed class SinopacAllotQueryTests
             CancellationToken.None);
 
         Assert.Equal(2, requests);
-        if (scenario == "valid")
+        if (scenario is "valid" or "currency" or "missing-currency" or "missing-currency-secret")
         {
             Assert.True(result.Verified);
             Assert.Equal("1C300", result.ProviderStatus);
             Assert.Equal(PaymentError.None, result.Error);
+            Assert.Null(result.VerifiedCurrency);
         }
         else
         {
             Assert.False(result.Verified);
             Assert.Null(result.ProviderStatus);
             Assert.True(result.Error.HasError);
-            if (scenario.StartsWith("missing-currency", StringComparison.Ordinal))
-            {
-                Assert.NotNull(result.Diagnostics);
-                Assert.Equal("1C300", result.Diagnostics.ProviderStatus);
-                Assert.Equal("S", result.Diagnostics.ProviderCode);
-                Assert.Equal(scenario == "missing-currency-secret" ? null : "原訂單查詢完成",
-                    result.Diagnostics.ProviderMessage);
-            }
-            else
-            {
-                Assert.Null(result.Diagnostics);
-            }
+            Assert.Null(result.Diagnostics);
         }
     }
 

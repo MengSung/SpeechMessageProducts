@@ -63,7 +63,10 @@ public sealed class SinopacTrialMaintenanceGatewayTests
         originalOrders.Setup(gateway => gateway.QueryByMerchantOrderAsync(
                 It.IsAny<PaymentMerchantOrderQueryRequest>(), cancellationToken))
             .Callback<PaymentMerchantOrderQueryRequest, CancellationToken>((request, _) => query = request)
-            .ReturnsAsync(new PaymentMerchantOrderQueryResult(true, "1C400", PaymentError.None));
+            .ReturnsAsync(new PaymentMerchantOrderQueryResult(true, "1C400", PaymentError.None)
+            {
+                VerifiedCurrency = "TWD"
+            });
         var sut = CreateGateway(payments, originalOrders);
 
         var evidence = await sut.SubmitAsync(CreateClaim(TrialMaintenanceAction.Capture), cancellationToken);
@@ -105,6 +108,29 @@ public sealed class SinopacTrialMaintenanceGatewayTests
         var evidence = await sut.SubmitAsync(CreateClaim(TrialMaintenanceAction.Capture), CancellationToken.None);
 
         Assert.Null(evidence);
+        payments.Verify(gateway => gateway.CaptureNowAsync(It.IsAny<OrderMaintenanceRequest>(), It.IsAny<CancellationToken>()), Times.Once);
+        originalOrders.Verify(gateway => gateway.QueryByMerchantOrderAsync(It.IsAny<PaymentMerchantOrderQueryRequest>(), It.IsAny<CancellationToken>()), Times.Once);
+        payments.VerifyNoOtherCalls();
+        originalOrders.VerifyNoOtherCalls();
+    }
+
+    /// <summary>已驗原單金額及狀態但缺幣別時，請款仍為未知，不得把候選案的 TWD 設定當成銀行證據。</summary>
+    [Fact]
+    public async Task SubmitCapture_MissingCurrencyKeepsOutcomeUnknown()
+    {
+        var payments = new Mock<IPaymentGateway>(MockBehavior.Strict);
+        var originalOrders = new Mock<IPaymentMerchantOrderQueryGateway>(MockBehavior.Strict);
+        payments.Setup(gateway => gateway.CaptureNowAsync(It.IsAny<OrderMaintenanceRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PaymentStatusResult { Status = PaymentStatus.Succeeded, ProductOrderId = OrderNumber });
+        originalOrders.Setup(gateway => gateway.QueryByMerchantOrderAsync(
+                It.IsAny<PaymentMerchantOrderQueryRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PaymentMerchantOrderQueryResult(true, "1C400", PaymentError.None));
+        var sut = CreateGateway(payments, originalOrders);
+
+        var evidence = await sut.SubmitAsync(CreateClaim(TrialMaintenanceAction.Capture), CancellationToken.None);
+
+        Assert.NotNull(evidence);
+        Assert.Equal(TrialBankState.Unknown, evidence.State);
         payments.Verify(gateway => gateway.CaptureNowAsync(It.IsAny<OrderMaintenanceRequest>(), It.IsAny<CancellationToken>()), Times.Once);
         originalOrders.Verify(gateway => gateway.QueryByMerchantOrderAsync(It.IsAny<PaymentMerchantOrderQueryRequest>(), It.IsAny<CancellationToken>()), Times.Once);
         payments.VerifyNoOtherCalls();
@@ -153,7 +179,10 @@ public sealed class SinopacTrialMaintenanceGatewayTests
             .ReturnsAsync(new PaymentStatusResult { Status = PaymentStatus.Unknown, ProductOrderId = OrderNumber });
         originalOrders.Setup(gateway => gateway.QueryByMerchantOrderAsync(
                 It.IsAny<PaymentMerchantOrderQueryRequest>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new PaymentMerchantOrderQueryResult(true, "1C400", PaymentError.None));
+            .ReturnsAsync(new PaymentMerchantOrderQueryResult(true, "1C400", PaymentError.None)
+            {
+                VerifiedCurrency = "TWD"
+            });
         var sut = CreateGateway(payments, originalOrders);
 
         var evidence = await sut.SubmitAsync(CreateClaim(TrialMaintenanceAction.Capture), CancellationToken.None);
@@ -177,7 +206,10 @@ public sealed class SinopacTrialMaintenanceGatewayTests
         originalOrders.Setup(gateway => gateway.QueryByMerchantOrderAsync(
                 It.Is<PaymentMerchantOrderQueryRequest>(request => request.MerchantOrderNumber == OrderNumber),
                 It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new PaymentMerchantOrderQueryResult(true, "1C400", PaymentError.None));
+            .ReturnsAsync(new PaymentMerchantOrderQueryResult(true, "1C400", PaymentError.None)
+            {
+                VerifiedCurrency = "TWD"
+            });
         var sut = CreateGateway(payments, originalOrders);
 
         var evidence = await sut.SubmitAsync(CreateClaim(TrialMaintenanceAction.Capture), CancellationToken.None);

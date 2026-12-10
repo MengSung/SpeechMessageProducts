@@ -145,8 +145,8 @@ internal sealed class SinopacTrialMaintenanceGateway : ITrialMaintenanceGateway
     }
 
     /// <summary>
-    /// 對固定原商戶單執行一次已驗 query。Verified 只代表提供者已核對固定 ShopNo、原單、卡別、精確金額及明示幣別；
-    /// 終態仍只接受已確認的有限狀態碼，其他已驗狀態維持 Unknown。
+    /// 對固定原商戶單執行一次已驗 query。付款成功須另有明示幣別與原單幣別相符；取消不表示款項已收取。
+    /// 其他已驗狀態、含幣別缺失的請款狀態一律維持 Unknown。
     /// </summary>
     /// <param name="claim">資料層保存的原商戶單與期待金額，不從呼叫者輸入產生查詢對象。</param>
     /// <param name="profileId">每次重新核對的 Host 設定 profile ID。</param>
@@ -163,7 +163,8 @@ internal sealed class SinopacTrialMaintenanceGateway : ITrialMaintenanceGateway
 
         var state = result.ProviderStatus switch
         {
-            CapturedStatus => TrialBankState.Captured,
+            CapturedStatus when string.Equals(result.VerifiedCurrency, trial.Currency, StringComparison.Ordinal) =>
+                TrialBankState.Captured,
             CancelledStatus => TrialBankState.Cancelled,
             _ => TrialBankState.Unknown
         };

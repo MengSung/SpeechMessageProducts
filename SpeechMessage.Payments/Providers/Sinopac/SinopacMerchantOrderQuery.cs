@@ -1,10 +1,11 @@
 /*
  * 檔案整體說明
  * 目的與定位：實作永豐 V2.6 §8.4 商戶單號查證，使用共同 Nonce／AES／驗簽管線。
- * 主要功能與流程：向伺服器固定的商店以原單查詢，驗簽後檢查唯一的 OrderList 列、商店、原單、付款類型、幣別及金額。只有完整證據交付可判定交易的狀態碼。缺明示幣別但已核對其餘關聯時，另外交付不含機密的有限診斷，交易仍未知。
- * 使用邊界與維護：款項資料及 profile 限當次呼叫，交易明細內不取 token、卡號或其他敏感欄位。只允許信用卡及精確 TWD；欄位缺漏或回報形狀不明即拒絕判定。
+ * 主要功能與流程：向伺服器固定的商店以原單查詢，驗簽後檢查唯一的 OrderList 列、商店、原單、付款類型及金額。
+ * V2.6 §8.4 沒有幣別欄位，因此此查詢只交付原單關聯狀態，不會把要求中的 TWD 當成銀行證據或產生已付款結論。
+ * 使用邊界與維護：款項資料及 profile 限當次呼叫，交易明細內不取 token、卡號或其他敏感欄位。只允許信用卡及整數 TWD 查詢條件；幣別仍須由有明示幣別欄位的可信來源另行驗證。
  * 資源與失敗：借用現有 HttpClient owner 與大小上限，沿用 request/response 的取消、等待與釋放。正常呼叫端取消原樣向上，逾時或供應商結果不足只交付未知證據。
- * 驗證方式：以合成加密回應檢查 §8.4 封包及多種不符，並以既有 §8.5 測試守住相容性。未接正式或沙箱商家。
+ * 驗證方式：以合成加密回應檢查 §8.4 封包、額外未知欄位不會提升幣別證據及多種不符，並以既有 §8.5 測試守住相容性。未接正式或沙箱商家。
  */
 using System.Globalization;
 using System.Runtime.Serialization;
@@ -19,7 +20,7 @@ namespace SpeechMessage.Payments.Providers.Sinopac;
 /// <summary>永豐商戶原單讀回只借用既有簽章傳輸，與 PayToken 查詢各走自己的請求形狀。</summary>
 internal sealed partial class SinopacPaymentProvider : IPaymentMerchantOrderQueryProvider
 {
-    /// <summary>對可信原單進行一次唯讀查證。缺失及不符都沒有發布權威的銀行交易狀態。只有缺幣別且完整驗過原單其餘欄位時才附診斷。</summary>
+    /// <summary>對可信原單進行一次唯讀查證。V2.6 §8.4 沒有幣別欄位，因此只發布簽章及原單關聯，不推定 TWD。</summary>
     public async Task<PaymentMerchantOrderQueryResult> QueryByMerchantOrderAsync(PaymentMerchantProfile profile,
         PaymentMerchantOrderQueryRequest request, CancellationToken cancellationToken)
     {
@@ -48,21 +49,8 @@ internal sealed partial class SinopacPaymentProvider : IPaymentMerchantOrderQuer
                 status.Any(c => !char.IsAsciiLetterOrDigit(c)))
                 return QueryUnknown(PaymentErrorKind.SerializationFailure, "OrderQuery:UnverifiedCorrelation");
 
-            if (transaction.CurrencyID == request.ExpectedAmount.Currency)
-                return new PaymentMerchantOrderQueryResult(true, status, PaymentError.None);
-
-            var unknown = QueryUnknown(PaymentErrorKind.SerializationFailure, "OrderQuery:UnverifiedCorrelation");
-            // 已明示不同幣別屬關聯衝突。只對缺幣別且其他關聯已驗的單筆結果附受限診斷。
-            if (!string.IsNullOrEmpty(transaction.CurrencyID))
-                return unknown;
-
-            string? description = response.Description;
-            if (description is not { Length: > 0 and <= 512 } || description.Any(char.IsControl) ||
-                profile.Credentials.Values.Any(secret => secret is { Length: >= 4 } &&
-                    description.Contains(secret, StringComparison.Ordinal)) ||
-                UnsafeCreateDiagnostic().IsMatch(description))
-                description = null;
-            return unknown with { Diagnostics = new PaymentMerchantOrderDiagnostics(status, response.Status, description) };
+            // §8.4 沒有幣別欄；不讀取未列於契約的額外 JSON 欄位，也不把 ExpectedAmount.Currency 當成銀行證據。
+            return new PaymentMerchantOrderQueryResult(true, status, PaymentError.None);
         }
         catch (PaymentConfigurationException)
         {
@@ -120,7 +108,7 @@ internal sealed partial class SinopacPaymentProvider : IPaymentMerchantOrderQuer
         [DataMember] public MerchantOrderRow?[]? OrderList { get; set; }
     }
 
-    /// <summary>只映射關聯所需的五個欄位，沒有卡片或授權憑證。</summary>
+    /// <summary>只映射文件列明的原單關聯欄位，沒有卡片、幣別或授權憑證。</summary>
     [DataContract]
     internal sealed class MerchantOrderRow
     {
@@ -128,8 +116,6 @@ internal sealed partial class SinopacPaymentProvider : IPaymentMerchantOrderQuer
         [DataMember] public string? OrderNo { get; set; }
         /// <summary>回傳的銀行付款類型，須與原單一致。</summary>
         [DataMember] public string? PayType { get; set; }
-        /// <summary>明示幣別；未回傳時不能以商店預設補成成功。</summary>
-        [DataMember] public string? CurrencyID { get; set; }
         /// <summary>回傳最小單位整數金額，不容許重新捨入。</summary>
         [DataMember] public string? Amount { get; set; }
         /// <summary>銀行對此交易的有限狀態碼，不能由外層查詢結果推算。</summary>

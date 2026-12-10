@@ -3,7 +3,7 @@
  * 目的與定位：驗證 G1-3 啟用意圖付款結果判定及同一商戶訂單的重送保護。
  * 主要功能與流程：透過真實 ActivationService 和測試主機個別持有的原子儲存及付款替身，注入未知或明確供應商結果。
  * 使用邊界與維護：所有訂單與識別皆為合成資料，每案持有自己的服務及替身，不連線 D365、LINE、SQL 或金流。恢復案例只讓前後兩個服務實例共用本案的替身資料列，模擬持久儲存。
- * 失敗與驗證：斷言未知只查原單，金額或幣別衝突拒絕入帳，已驗明確拒絕才能判失敗，並行請求不重複提交。以可釋放的停點安排同單查詢或回呼競爭，驗證已保存的終態優先，且查單或已驗成功回呼都能接續較新的未知版本。恢復與回呼重送須保留原方式及報價。所有工作均等待完成。
+ * 失敗與驗證：斷言未知只查原單，成功必須有明示相符幣別，已驗明確拒絕及取消即使沒有幣別也能安全終止，並行請求不重複提交。以可釋放的停點安排同單查詢或回呼競爭，驗證已保存的終態優先，且查單或已驗成功回呼都能接續較新的未知版本。恢復與回呼重送須保留原方式及報價。所有工作均等待完成。
  */
 using System;
 using System.Collections.Generic;
@@ -287,6 +287,28 @@ public sealed class ActivationServiceTests
         Guid tenant = Guid.NewGuid();
         Assert.Equal(expected, await service.ProcessAsync(tenant, 1m, "TWD", CancellationToken.None));
         Assert.Equal(expected, await service.ProcessAsync(tenant, 1m, "TWD", CancellationToken.None));
+        Assert.Equal(Assert.Single(fake.Created), Assert.Single(fake.Queried));
+    }
+
+    /// <summary>合成沙箱終態不借用本地訂單幣別；成功須有明示 TWD，已驗拒絕及取消則可安全終止。</summary>
+    [Theory]
+    [InlineData(ActivationPaymentStatus.Succeeded, ActivationPaymentStatus.Unknown)]
+    [InlineData(ActivationPaymentStatus.Failed, ActivationPaymentStatus.Failed)]
+    [InlineData(ActivationPaymentStatus.Cancelled, ActivationPaymentStatus.Cancelled)]
+    public async Task Activation_SandboxOutcomeWithoutCurrency_UsesStatusSpecificEvidence(
+        ActivationPaymentStatus providerStatus, ActivationPaymentStatus expectedStatus)
+    {
+        var fake = new PaymentFake
+        {
+            Create = intent => Evidence(intent, ActivationPaymentStatus.Pending),
+            Query = intent => Evidence(intent, providerStatus) with { Currency = null }
+        };
+        var service = new ActivationService(new IntentFake(), fake);
+
+        var result = await service.ProcessAsync(Guid.NewGuid(), 1m, "TWD", CancellationToken.None);
+
+        Assert.Equal(expectedStatus, result);
+        Assert.Single(fake.Created);
         Assert.Equal(Assert.Single(fake.Created), Assert.Single(fake.Queried));
     }
 

@@ -164,7 +164,7 @@ internal sealed partial class D365ActivationIntentStore(IDataverseConnectionMana
             return updated.Status == status ? updated : null;
         }, ct);
 
-    /// <summary>暫態允許保留未知。終態須有已驗證且完全相符的供應商證據，失敗另須有已知拒絕碼。</summary>
+    /// <summary>暫態允許保留未知。成功須有明示幣別；已驗拒絕與查詢取消核對原單身分即可。</summary>
     private static bool CanRecord(ActivationIntent current, ActivationPaymentStatus status, ActivationPaymentEvidence? evidence)
     {
         if (current.Status == ActivationPaymentStatus.Pending)
@@ -174,11 +174,16 @@ internal sealed partial class D365ActivationIntentStore(IDataverseConnectionMana
         if (status == ActivationPaymentStatus.Unknown) return true;
         if (current.Method == ActivationPaymentMethod.TrialCardBinding && current.TrialStage != TrialSubmissionStage.OrderReserved)
             return false;
-        return status is ActivationPaymentStatus.Succeeded or ActivationPaymentStatus.Failed or ActivationPaymentStatus.Cancelled &&
-            evidence is { Authenticated: true } && evidence.Status == status && evidence.OrderNumber == current.OrderNumber &&
-            evidence.Amount == current.Amount && evidence.Currency == current.Currency &&
-            (status != ActivationPaymentStatus.Failed || evidence.KnownRejection) &&
-            (status != ActivationPaymentStatus.Cancelled || evidence.IsOriginalOrderQuery);
+        bool sameOriginalOrder = evidence is { Authenticated: true } && evidence.Status == status &&
+            evidence.OrderNumber == current.OrderNumber && evidence.Amount == current.Amount;
+        return status switch
+        {
+            ActivationPaymentStatus.Succeeded => sameOriginalOrder && evidence!.Currency == current.Currency,
+            ActivationPaymentStatus.Failed => sameOriginalOrder && evidence!.KnownRejection &&
+                !string.IsNullOrWhiteSpace(evidence.ProviderStatus) && !string.IsNullOrWhiteSpace(evidence.ProviderCode),
+            ActivationPaymentStatus.Cancelled => sameOriginalOrder && evidence!.IsOriginalOrderQuery,
+            _ => false
+        };
     }
 
     /// <summary>

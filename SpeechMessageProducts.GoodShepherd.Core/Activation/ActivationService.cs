@@ -223,16 +223,17 @@ public sealed class ActivationService(IActivationIntentStore store, IActivationP
     private static bool IsValidMethod(ActivationPaymentMethod method) =>
         method is ActivationPaymentMethod.DirectPayment or ActivationPaymentMethod.TrialCardBinding;
 
-    /// <summary>固定依核驗證據分類。建立接受不能代替原訂單確認，明確拒絕必須附規格代碼。</summary>
+    /// <summary>固定依核驗證據分類。成功另需明示幣別相符；已驗拒絕與取消只核對原單身分，不借用本地幣別。</summary>
     private static ActivationPaymentStatus Classify(ActivationIntent intent, ActivationPaymentEvidence? evidence, bool authoritativeQuery)
     {
-        if (evidence is null || !Matches(intent, evidence))
+        if (evidence is null || !MatchesOriginalOrder(intent, evidence))
             return ActivationPaymentStatus.Unknown;
         return evidence.Status switch
         {
             ActivationPaymentStatus.Failed when evidence.KnownRejection &&
                 !string.IsNullOrWhiteSpace(evidence.ProviderStatus) && !string.IsNullOrWhiteSpace(evidence.ProviderCode) => ActivationPaymentStatus.Failed,
-            ActivationPaymentStatus.Succeeded when authoritativeQuery => ActivationPaymentStatus.Succeeded,
+            ActivationPaymentStatus.Succeeded when authoritativeQuery &&
+                string.Equals(evidence.Currency, intent.Currency, StringComparison.Ordinal) => ActivationPaymentStatus.Succeeded,
             ActivationPaymentStatus.Cancelled when authoritativeQuery => ActivationPaymentStatus.Cancelled,
             _ => ActivationPaymentStatus.Unknown
         };
@@ -240,8 +241,11 @@ public sealed class ActivationService(IActivationIntentStore store, IActivationP
 
     /// <summary>付款建立、查詢與回呼使用同一份必要驗證條件，避免僅靠供應商狀態就確認付款。</summary>
     private static bool Matches(ActivationIntent intent, ActivationPaymentEvidence evidence) =>
-        evidence.Authenticated && evidence.OrderNumber == intent.OrderNumber &&
-        evidence.Amount == intent.Amount && evidence.Currency == intent.Currency;
+        MatchesOriginalOrder(intent, evidence) && evidence.Currency == intent.Currency;
+
+    /// <summary>核對已驗簽原單及金額關聯，不把訂單建立時的本地幣別當成供應商回覆。</summary>
+    private static bool MatchesOriginalOrder(ActivationIntent intent, ActivationPaymentEvidence evidence) =>
+        evidence.Authenticated && evidence.OrderNumber == intent.OrderNumber && evidence.Amount == intent.Amount;
 
     /// <summary>供應商回覆無法解析或傳輸未確認時保留未知，呼叫端取消及其他程式故障仍傳遞給呼叫端。</summary>
     private static bool IsUnconfirmedResponse(Exception exception, CancellationToken ct) =>

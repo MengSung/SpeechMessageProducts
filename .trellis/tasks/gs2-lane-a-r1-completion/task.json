@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "2026-12-10 13:30 Asia/Taipei (UTC+08:00)：G3-4 F9 typed dispatch 接線通過 Core 80/80、Webhook 34/34，G4-1 paid-event publisher / outbox readback+ack 接線通過定向與完整 Web.Tests 2657/2657。全方案 Release build 0 errors，串行測試 exit 0、Deployment 42 skipped。付款 CAS+outbox Create 未原子實作，CR-A-014/012/013/011/015 尚待線 C apply/readback；lane-A 持續進行，未整合。",
+  "nextAction": "2026-12-11 07:19 Asia/Taipei (UTC+08:00)：修正永豐 §8.4／§8.5 缺幣別卻推定 TWD 的 G1-3 成功缺陷，新增 VerifiedCurrency 並調整成功／拒絕／取消寫入條件。Payments 229/229；Core ActivationServiceTests net10.0/net48 各 51/51、完整 Core.Tests 各 1095/1095；Web 定向 82/82、離線 Web.Tests 2658/2658；PaymentCallbackHost 6/6。需補 02 §4 全方案守門、回報與整合推送。LiveGS2 及新沙箱單因缺 JesusTest profile／F12 fixture 未執行。外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-08T05:04:12Z",
   "branch": "gs2/lane-a"
 }

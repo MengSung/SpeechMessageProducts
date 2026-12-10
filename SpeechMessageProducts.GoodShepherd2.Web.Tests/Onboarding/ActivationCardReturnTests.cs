@@ -4,7 +4,7 @@
  * 主要功能與流程：每案注入合成 F10，向固定匿名 POST 送同商店的測試表單，核對固定查詢設定、HTTP 狀態及通用本文。
  * 使用邊界與維護：嚴格替身只允許查詢，不連外，也不讀外部商店憑證。各 Host 持有獨立的設定及計數，
  * 測試集合依既有真實主機契約序列化程序級診斷 owner。輸入只用合成回跳提示，測試結束後不保存提示或銀行資料。
- * 失敗處理與驗證：注入無效簽章、錯商店、錯交易類型、缺幣別與查詢逾時，斷言超限無額外查詢、重送零產品資料操作。
+ * 失敗處理與驗證：注入無效簽章、錯商店、錯交易類型、§8.5 缺幣別、§8.4 原單查詢及查詢逾時，斷言超限無額外查詢、重送零產品資料操作。
  * 查詢競爭案例先確認第一筆進入替身。原單查詢案例讓銀行工作在收到取消後延遲結束，確認額度等到工作排空才歸還。
  * 每個案例等候自己的工作，
  * 依序釋放回應、請求及 Host，離線結果不當作銀行沙箱回執。
@@ -217,7 +217,8 @@ public sealed class ActivationCardReturnTests
                 {
                     ProductOrderId = intent.OrderNumber,
                     Status = PaymentStatus.Succeeded,
-                    PaidAmount = amount,
+                    // §8.5 沒有幣別欄。成功狀態仍只查同一原商戶單，不能合成 TWD Money。
+                    PaidAmount = null,
                     ProviderData = new Dictionary<string, string> { ["shop_no"] = "synthetic-shop", ["pay_type"] = "C" }
                 };
             });
