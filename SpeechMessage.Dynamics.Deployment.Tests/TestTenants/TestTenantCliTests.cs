@@ -1,6 +1,6 @@
 /*
 檔案整體說明
-目的與定位：驗證 F12 CLI 不在解析前建立連線或讀取機密，並保護有界輸入及 QR 的明確交付契約。
+目的與定位：驗證 F12 CLI 不在解析前建立連線或讀取機密，並保護有界輸入、g201 專用權限命令及 QR 的明確交付契約。
 主要功能：以合成命令檢查三組產品映射、重複與未知旗標、正式組織、角色及憑證參數拒絕；QR 使用合成 fragment，寫入隨機測試根並解碼真 PNG，確認兩個交付內容一致。
 資源擁有權與隔離：不載入 User Secrets、不呼叫 D365、SQL、LINE 或 LIFF；每案擁有自己的暫存目錄及圖像，Dispose 只清自身資源，沒有背景工作。
 故障與驗證：非法路徑、外部網址或錯誤代碼必須在寫圖前拒絕；assert 不把真實邀請或 LINE userId 印入輸出。這些結果只代表離線安全與圖像格式契約。
@@ -146,6 +146,26 @@ public sealed class TestTenantCliTests
             Assert.Equal(code, TestTenantCli.Parse(args).Code);
         else
             Assert.Throws<ArgumentException>(() => TestTenantCli.Parse(args));
+    }
+
+    /// <summary>G1-6 牧養權限命令只允許 goodshepherd20 的既有 g201 清冊。</summary>
+    [Theory]
+    [InlineData("goodshepherd20", "g201", true)]
+    [InlineData("goodshepherd20", "g101", false)]
+    [InlineData("construction", "g201", false)]
+    public void Parse_G201PastoralPermission_IsRestrictedToApprovedChurch(string organization, string code, bool allowed)
+    {
+        var args = new[] { "test-tenant", "grant-g201-pastoral", "--org", organization, "--code", code };
+        if (allowed)
+        {
+            var command = TestTenantCli.Parse(args);
+            Assert.Equal("goodshepherd20", command.Organization);
+            Assert.Equal("g201", command.Code);
+        }
+        else
+        {
+            Assert.Throws<ArgumentException>(() => TestTenantCli.Parse(args));
+        }
     }
 
     /// <summary>重複 member 參數是明定語法，保留不同使用者；同一輸入不能重複悄悄覆蓋。</summary>

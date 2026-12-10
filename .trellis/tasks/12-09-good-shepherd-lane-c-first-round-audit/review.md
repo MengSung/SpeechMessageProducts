@@ -49,3 +49,14 @@
 - §7 hosts 內網對應後，13:54 goodshepherd20 唯讀 metadata 匯出 exit 0，與既有已發布結構 SHA-256 A5474AA08C53B30DF95AB4756D40491F81345C74C51D0F311F0CF5746DC2B568 一致。14:26 C-047 具名唯讀 1／1，g201 唯一啟用 admin、同教會有效指派 0、會友註冊審核教會級 Update 有效一筆。C-047 手機流程仍「實機待補（資料端未接）」與 R2-C-017；同輪無 D365 寫入。
 - 方案專案清冊在 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/connection-offline-20261210-tcp/sln-list.txt，SHA-256 ED3D23D2B0FEF53990064B8978FD175F2F7F02CEFBDA575B15FBD1721A47F485。12/08 第一次並行全方案曾有 13 項 LocalDB 測試失敗，後續串行通過。此輪全方案須以重基後的精確候選重跑。
 - 外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-10 16:08 Asia/Taipei (UTC+08:00)
+
+- 以提交 1cb38a9f7678dd464c2672f6fc74a0885a19ce97 完成 Release 全方案守門。02 §4 七類排除 filter 原樣生效，GS2_TEST_DB=GS2_LaneC_Test、EINVOICE_TEST_DB=EInvoice_Audit_Test，核對 G3／G4／G5 封存輸入後串行執行。32 份 TRX 共 16,485 項全通過，零失敗、零未執行。build、test、file documentation、changed encoding、solution list exit 均為 0；文件說明 3,325 檔零失敗、編碼檢查 21 檔零問題、方案 65 個專案。彙總與逐份 TRX／雜湊在 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-c-gate-1cb38a9f7-20261210-rerun，summary SHA-256 C41F791DD9C97E6703DB53336ACC074A20EF4B5BA46088DFE6FAFE0D881B8C54，測試 log SHA-256 75B4E55DFE446DEDC47B805E5CDF1D2F92867D4B4D6D3FD6B8A46A943CB3E229。
+- 首輪缺 EINVOICE_TEST_DB 造成 60 個 LocalDB fixture setup failures，保留失敗回執但不採通過；同一候選補設核准 EInvoice_Audit_Test 後完整重跑通過。12/08 使用者記錄的 13 個並行 LocalDB 失敗／串行通過保留為歷史事實，當時原始 TRX 未找到，沒有推測細節。
+- F12 父 Action V2 的離線證據不取代正式權限、執行者、時鐘與交易／回滾讀回，六個正式閘門維持未通過。D365 零寫入。外部雙模型審查因供應商額度不足未完成，未標記為通過。
+
+## 2026-12-10 20:47 Asia/Taipei (UTC+08:00)
+
+- G1-6／R2-B-006：goodshepherd20 同輪以部署工具在 g201 F12 清冊唯一有效 `admin` role `cf7c787a-c490-4058-aa93-a10f1ec7f029` 下建立 `new_pastoralnode` 教會級 Read／Create／Update 三列。Active `new_ak_rolepermission` 具四欄鍵；每列 Create 後原鍵讀回，20:46:48 重送皆為 `readback`。三權限列 ID 與命令 SHA-256 見 `wp-reports/GS2-C-G16-g201-牧養權限讀回.md`。這不證明管理員 Contact 已有效指派，亦未以小組長替代管理員。
+- 新增 CLI／service 的離線定向 Release 6／6 通過；完整 Deployment.Tests Release/net10.0 為 4,159 通過、42 略過、0 失敗，TRX SHA-256 `FF8FAEA39165795255EA73ACA54084C028405CFD5CD80BB36486968A2AB48354`。外部雙模型審查因供應商額度不足未完成，未標記為通過。
