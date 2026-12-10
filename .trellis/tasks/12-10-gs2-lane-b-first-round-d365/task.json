@@ -5,7 +5,7 @@
   "description": "依 2026-12-10 第 3 版三線指示，從已提交 SHA 與回執接續線 B，完成可在測試環境安全完成的第一輪資料端、Host/F4、LiveGS2、報告與整合。外部雙模型審查依使用者指示暫停。",
   "status": "in_progress",
   "currentPhase": "implementation",
-  "nextAction": "G1-7 ProxyRegistration 候選已推送；G1-6、G2-1 的可離線部分已核對。G2-3 與 G3-1 有 fail-closed adapter 候選及定向測試，需先提交推送；之後續做 G2-4 的可離線部分，再按目標順序完成 G3-3、G4-5、G5-4。不得將離線候選記為 D365 已接或 LiveGS2。",
+  "nextAction": "G2-1 新增的 Prayer／proxy 同交易候選已完成離線建構與定向 10/10 測試，但它不是可執行 writer、沒有 Host 註冊，Published schema 與權威 owner 仍待補。接續依序推 G2-3、G2-4、G3-1、G3-3、G4-5、G5-4；G1-6 執行期 Active key 差異待線 C 對帳，G1-7 Published 欄鍵仍待線 C。外部讀回未到時繼續離線包，不將候選記為 D365 已接或 LiveGS2。",
   "dev_type": null,
   "scope": "好牧人 2.0 第一輪補完：G1-7、G1-6、G2-1、G2-3、G2-4、G3-1、G3-3、G4-5、G5-4；僅 goodshepherd20 測試組織與核定測試教會；線 B 不寫 D365 結構；外部雙模型審查暫停",
   "package": null,
