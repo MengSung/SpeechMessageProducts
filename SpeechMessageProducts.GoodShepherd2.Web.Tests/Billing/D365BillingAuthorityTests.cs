@@ -22,7 +22,9 @@ using SpeechMessage.Access;
 using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.Billing;
 using SpeechMessageProducts.GoodShepherd.Core.Rules;
+using SpeechMessage.Liff.AspNetCore;
 using SpeechMessageProducts.GoodShepherd2.Web.Billing;
+using SpeechMessageProducts.GoodShepherd2.Web.Menus;
 using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 using SpeechMessageProducts.GoodShepherd2.Web.Scheduling;
 using ToolUtilityNameSpace.Dataverse;
@@ -214,7 +216,8 @@ public sealed class D365BillingAuthorityTests
         var authority = CreateAuthority(manager.Object, Organization);
         var intent = new BillingJobIntent(Guid.NewGuid(), Scope(), cycle.Id, BillingTimelineStage.Day1,
             D365BillingAuthority.ToUtc(D365BillingAuthority.BillingCycleDueAt(cycle)),
-            Guid.Parse("cccccccc-cccc-4ccc-8ccc-cccccccccccc"));
+            Guid.Parse("cccccccc-cccc-4ccc-8ccc-cccccccccccc"),
+            Guid.Parse("12121212-1212-4212-8212-121212121212"), "account-v1:contact-v1");
 
         await Assert.ThrowsAsync<BillingPersistenceContractException>(() => authority.ExecuteAsync(Scope(), transaction =>
         {
@@ -243,7 +246,8 @@ public sealed class D365BillingAuthorityTests
         BillingJobIntent[] intents =
         [
             new(DeterministicGuid.Create("goodshepherd.billing.job", Church, cycle.Id, (int)BillingTimelineStage.Day1, contactId),
-                Scope(), cycle.Id, BillingTimelineStage.Day1, dueAt, contactId),
+                Scope(), cycle.Id, BillingTimelineStage.Day1, dueAt, contactId,
+                Guid.Parse("12121212-1212-4212-8212-121212121212"), "account-v1:contact-v1"),
             new(DeterministicGuid.Create("goodshepherd.billing.job", Church, cycle.Id, (int)BillingTimelineStage.Day5, Guid.Empty),
                 Scope(), cycle.Id, BillingTimelineStage.Day5, dueAt.AddDays(4)),
             new(DeterministicGuid.Create("goodshepherd.billing.job", Church, cycle.Id, (int)BillingTimelineStage.Day8, Guid.Empty),
@@ -300,6 +304,10 @@ public sealed class D365BillingAuthorityTests
             savedJobs.Select(job => job.GetAttributeValue<string>("new_jobkey")).Order());
         Assert.All(savedJobs, job => Assert.Equal(cycle.Id,
             job.GetAttributeValue<EntityReference>("new_billingperiodid")?.Id));
+        var savedD1 = Assert.Single(savedJobs.Where(job => job.GetAttributeValue<OptionSetValue>("new_stage")?.Value == 100000000));
+        Assert.Equal(Guid.Parse("12121212-1212-4212-8212-121212121212"),
+            savedD1.GetAttributeValue<EntityReference>("new_channelid")?.Id);
+        Assert.Equal("account-v1:contact-v1", savedD1.GetAttributeValue<string>("new_bindingversion"));
         var replay = new D365BillingTransaction(sdk.Object, Scope());
         Assert.False(replay.TryMarkTimelineOpened(cycle.Id));
         replay.Commit();
@@ -554,17 +562,152 @@ public sealed class D365BillingAuthorityTests
         }
     }
 
-    /// <summary>沒有 F5 Channel／綁定世代持久 fence 時不得呼叫推播委派。</summary>
+    /// <summary>
+    /// 以合成 D365 SDK 驗證 F4 原 claim owner、D1 原 Channel 及帳戶／Contact 綁定世代，並保證 F5 只在 lease 歸還後執行。
+    /// 測試以過期 claim owner 與變更後的綁定世代注入授權失敗，另以符合快照的案例驗證成功；每案都斷言授權結果、delegate 呼叫狀態、lease Dispose，以及 WhoAmI、四種 Published metadata、四類投影查詢和四筆權威資料讀取的精確次數。
+    /// Strict SDK 對未配置的操作直接失敗，避免測試把額外或未預期的資料存取誤認為成功；此測試不連線 D365 或呼叫 F5 外部服務。
+    /// </summary>
+    [Theory]
+    [InlineData("valid")]
+    [InlineData("stale-owner")]
+    [InlineData("changed-binding")]
+    public async Task D1RecipientAuthority_RechecksOriginalOwnerChannelAndBinding(string scenario)
+    {
+        var cycle = Cycle();
+        var contactId = Guid.Parse("cccccccc-cccc-4ccc-8ccc-cccccccccccc");
+        var channelId = Guid.Parse("12121212-1212-4212-8212-121212121212");
+        var owner = Guid.Parse("dddddddd-dddd-4ddd-8ddd-dddddddddddd");
+        var rowVersion = "account-v1:contact-v1";
+        var due = D365BillingAuthority.ToUtc(D365BillingAuthority.BillingCycleDueAt(cycle));
+        var now = due.AddMinutes(2);
+        var jobId = DeterministicGuid.Create("goodshepherd.billing.job", Church, cycle.Id,
+            (int)BillingTimelineStage.Day1, contactId);
+        var intent = new BillingJobIntent(jobId, Scope(), cycle.Id, BillingTimelineStage.Day1, due,
+            contactId, channelId, rowVersion);
+        var userId = "Uaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        var accountRow = CurrentChannelProjection(Church, channelId, rowVersion: "account-v1");
+        var contactRow = new Entity("contact", contactId)
+        {
+            RowVersion = "contact-v1",
+            ["new_lineid"] = userId,
+            ["parentcustomerid"] = new EntityReference("account", Church),
+            ["statecode"] = new OptionSetValue(0)
+        };
+        var job = new Entity("new_gs2billingjob", jobId)
+        {
+            RowVersion = "job-row-v1",
+            ["new_name"] = "GS2BillingJob:" + jobId.ToString("N"),
+            ["new_tenantid"] = new EntityReference("account", Church),
+            ["new_billingperiodid"] = new EntityReference("new_billingperiod", cycle.Id),
+            ["new_contactid"] = new EntityReference("contact", contactId),
+            ["new_jobkey"] = jobId.ToString("N"),
+            ["new_stage"] = new OptionSetValue(100000000),
+            ["new_dueon"] = due.UtcDateTime,
+            ["new_status"] = new OptionSetValue(D365BillingAuthority.TimelineJobProcessing),
+            ["new_retrycount"] = 1,
+            ["new_claimoperationid"] = (scenario == "stale-owner" ? Guid.NewGuid() : owner).ToString("D"),
+            ["new_leaseexpireson"] = now.AddMinutes(10).UtcDateTime,
+            ["new_channelid"] = new EntityReference("new_linechannel", channelId),
+            ["new_bindingversion"] = scenario == "changed-binding" ? "account-v0:contact-v0" : rowVersion
+        };
+
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>())).Returns<OrganizationRequest>(request => request switch
+        {
+            WhoAmIRequest => Identity(),
+            RetrieveEntityRequest metadata when metadata.LogicalName == "account" => TenantMetadata(),
+            RetrieveEntityRequest metadata when metadata.LogicalName == "new_gs2billingjob" => BillingJobMetadata(),
+            RetrieveEntityRequest metadata when metadata.LogicalName == "new_billingperiod" => BillingCycleMetadataForTransaction(),
+            RetrieveEntityRequest metadata when metadata.LogicalName == "new_billingcontact" =>
+                BillingContactMetadata(EntityKeyIndexStatus.Active, "new_contactid", "new_tenantid"),
+            _ => throw new InvalidOperationException("Unexpected synthetic metadata request.")
+        });
+        sdk.Setup(service => service.RetrieveMultiple(It.IsAny<QueryBase>())).Returns<QueryBase>(queryBase =>
+        {
+            var query = Assert.IsType<QueryExpression>(queryBase);
+            if (query.EntityName == "account") return new EntityCollection([accountRow]);
+            if (query.EntityName == "new_billingcontact") return new EntityCollection([BillingContactRow(contactId, Church)]);
+            Assert.Equal("contact", query.EntityName);
+            return new EntityCollection(query.LinkEntities.Count == 0
+                ? [contactRow]
+                : [CurrentChannelContactProjection(contactRow, channelId)]);
+        });
+        sdk.Setup(service => service.Retrieve("account", Church, It.IsAny<ColumnSet>())).Returns(TestAccount());
+        sdk.Setup(service => service.Retrieve("contact", contactId, It.IsAny<ColumnSet>())).Returns(contactRow);
+        sdk.Setup(service => service.Retrieve("new_billingperiod", cycle.Id, It.IsAny<ColumnSet>()))
+            .Returns(BillingCycleEntity(cycle, timelineOpened: true));
+        sdk.Setup(service => service.Retrieve("new_gs2billingjob", jobId, It.IsAny<ColumnSet>())).Returns(job);
+        var lease = new Mock<IClientLease>(MockBehavior.Strict);
+        lease.SetupGet(value => value.Service).Returns(sdk.Object);
+        var released = false;
+        lease.Setup(value => value.Dispose()).Callback(() => released = true);
+        lease.Setup(value => value.MarkFaulted());
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        manager.Setup(value => value.Acquire(It.IsAny<CancellationToken>())).Returns(lease.Object);
+        var deployment = new SchedulingOptions("GoodShepherd2", Organization,
+            "Server=synthetic.invalid;Database=GoodShepherd2Platform;Integrated Security=true;Encrypt=true");
+        var billing = CreateAuthority(manager.Object, Organization);
+        var channels = new MenuJobChannelAuthority(manager.Object, deployment, new LiffOptions("12345", "1234", ""));
+        var authority = new D365BillingD1RecipientAuthority(manager.Object, deployment, billing, channels,
+            new FixedClock(now));
+        bool delivered = false;
+
+        var outcome = await authority.WithCurrentRecipientAsync(new JobScope("GoodShepherd2", Organization, Church),
+            intent, owner, (proof, ct) =>
+            {
+                Assert.True(released);
+                Assert.Equal(owner.ToString("D"), job.GetAttributeValue<string>("new_claimoperationid"));
+                Assert.Equal(channelId, proof.Contact.ChannelId);
+                Assert.Equal(rowVersion, proof.BindingVersion);
+                Assert.Equal(now.AddMinutes(1), proof.AuthorizedUntilUtc);
+                ct.ThrowIfCancellationRequested();
+                delivered = true;
+                return Task.FromResult(BillingD1DeliveryOutcome.Accepted);
+            }, CancellationToken.None);
+
+        Assert.Equal(scenario == "valid" ? BillingD1DeliveryOutcome.Accepted : BillingD1DeliveryOutcome.NotAuthorized, outcome);
+        Assert.Equal(scenario == "valid", delivered);
+        Assert.True(released);
+        manager.Verify(value => value.Acquire(It.IsAny<CancellationToken>()), Times.Once);
+        lease.Verify(value => value.Dispose(), Times.Once);
+        sdk.Verify(value => value.Execute(It.Is<OrganizationRequest>(request => request.GetType() == typeof(WhoAmIRequest))), Times.Once);
+        sdk.Verify(value => value.Execute(It.Is<OrganizationRequest>(request =>
+            request.GetType() == typeof(RetrieveEntityRequest) && ((RetrieveEntityRequest)request).LogicalName == "account")), Times.Once);
+        sdk.Verify(value => value.Execute(It.Is<OrganizationRequest>(request =>
+            request.GetType() == typeof(RetrieveEntityRequest) && ((RetrieveEntityRequest)request).LogicalName == "new_billingcontact")), Times.Once);
+        sdk.Verify(value => value.Execute(It.Is<OrganizationRequest>(request =>
+            request.GetType() == typeof(RetrieveEntityRequest) && ((RetrieveEntityRequest)request).LogicalName == "new_billingperiod")), Times.Once);
+        sdk.Verify(value => value.Execute(It.Is<OrganizationRequest>(request =>
+            request.GetType() == typeof(RetrieveEntityRequest) && ((RetrieveEntityRequest)request).LogicalName == "new_gs2billingjob")), Times.Once);
+        sdk.Verify(value => value.RetrieveMultiple(It.Is<QueryBase>(query =>
+            ((QueryExpression)query).EntityName == "account")), Times.Once);
+        sdk.Verify(value => value.RetrieveMultiple(It.Is<QueryBase>(query =>
+            ((QueryExpression)query).EntityName == "new_billingcontact")), Times.Once);
+        sdk.Verify(value => value.RetrieveMultiple(It.Is<QueryBase>(query =>
+            ((QueryExpression)query).EntityName == "contact" && ((QueryExpression)query).LinkEntities.Count == 0)), Times.Once);
+        sdk.Verify(value => value.RetrieveMultiple(It.Is<QueryBase>(query =>
+            ((QueryExpression)query).EntityName == "contact" && ((QueryExpression)query).LinkEntities.Count == 1)), Times.Once);
+        sdk.Verify(value => value.Retrieve("account", Church, It.IsAny<ColumnSet>()), Times.Once);
+        sdk.Verify(value => value.Retrieve("contact", contactId, It.IsAny<ColumnSet>()), Times.Once);
+        sdk.Verify(value => value.Retrieve("new_billingperiod", cycle.Id, It.IsAny<ColumnSet>()), Times.Once);
+        sdk.Verify(value => value.Retrieve("new_gs2billingjob", jobId, It.IsAny<ColumnSet>()), Times.Once);
+    }
+
+    /// <summary>沒有已配置的測試 Channel 權威時不取得 lease，也不呼叫 F5 委派。</summary>
     [Fact]
     public async Task D1RecipientAuthority_MissingFence_ReturnsUnavailableWithoutDelivery()
     {
-        var authority = new D365BillingD1RecipientAuthority();
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        var deployment = new SchedulingOptions("GoodShepherd2", Organization,
+            "Server=synthetic.invalid;Database=synthetic;Integrated Security=true;Encrypt=true");
+        var authority = new D365BillingD1RecipientAuthority(manager.Object, deployment,
+            CreateAuthority(manager.Object, Organization), channels: null, TimeProvider.System);
         var delivered = false;
         var intent = new BillingJobIntent(Guid.NewGuid(), Scope(), Guid.NewGuid(), BillingTimelineStage.Day1,
-            DateTimeOffset.UtcNow.AddMinutes(-1), Guid.NewGuid());
+            DateTimeOffset.UtcNow.AddMinutes(-1), Guid.NewGuid(), Guid.NewGuid(), "synthetic-binding-v1");
 
         var outcome = await authority.WithCurrentRecipientAsync(new JobScope("GoodShepherd2", Organization, Church),
-            intent, (_, _) =>
+            intent, Guid.NewGuid(), (_, _) =>
             {
                 delivered = true;
                 return Task.FromResult(BillingD1DeliveryOutcome.Accepted);
@@ -572,6 +715,7 @@ public sealed class D365BillingAuthorityTests
 
         Assert.Equal(BillingD1DeliveryOutcome.Unavailable, outcome);
         Assert.False(delivered);
+        manager.Verify(value => value.Acquire(It.IsAny<CancellationToken>()), Times.Never);
     }
 
     /// <summary>尚未配置經核定 F10 原單查詢時只能回未知，且不呼叫外部支付供應商。</summary>
@@ -635,7 +779,11 @@ public sealed class D365BillingAuthorityTests
         manager.Verify(value => value.Acquire(It.IsAny<CancellationToken>()), Times.Never);
     }
 
-    /// <summary>F8 必須明確授予同教會 Tenant Read，資料 adapter 才可回傳正式 Contact 主鍵與同次讀回姓名。</summary>
+    /// <summary>
+    /// F8 必須明確授予同教會 Tenant Read，且固定 goodshepherd20 account Published metadata 與帳務聯絡人 Active key 都符合後，資料 adapter 才能回傳正式 Contact 主鍵及同次讀回姓名。
+    /// 合成 SDK 只提供 WhoAmI、account／帳務聯絡人 metadata、同教會帳戶列、聯絡人投影與 Contact 欄位；決定性斷言是 adapter 回傳單筆 detached projection、存取政策只授權一次，且 SDK lease 確實歸還。
+    /// 測試不連線 D365，也不保留跨測試的 Entity、身份或租約。
+    /// </summary>
     [Fact]
     public async Task BillingContactAdministration_TenantF8Read_ReturnsDetachedSameTenantProjection()
     {
@@ -643,8 +791,12 @@ public sealed class D365BillingAuthorityTests
         var actor = Actor();
         var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
         sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
-            .Returns<OrganizationRequest>(request => request is WhoAmIRequest ? Identity() :
-                throw new InvalidOperationException("Unexpected SDK request."));
+            .Returns<OrganizationRequest>(request => request switch
+            {
+                WhoAmIRequest => Identity(),
+                RetrieveEntityRequest metadata when metadata.LogicalName == "account" => TenantMetadata(),
+                _ => throw new InvalidOperationException("Unexpected SDK request.")
+            });
         SetupBillingContactMetadata(sdk, EntityKeyIndexStatus.Active, "new_contactid", "new_tenantid");
         sdk.Setup(service => service.Retrieve("account", Church, It.IsAny<ColumnSet>())).Returns(TestAccount());
         sdk.Setup(service => service.RetrieveMultiple(It.IsAny<QueryBase>()))
@@ -1329,7 +1481,7 @@ public sealed class D365BillingAuthorityTests
             RequiredStringField("new_periodkey", 7), StringField("new_plancode", 32), IntegerField("new_membercount"),
             IntegerField("new_amount"), StringField("new_currency", 3), RequiredUserLocalDateField("new_dueon"),
             RequiredStringField("new_timezoneid", 80), RequiredBigIntField("new_businessversion"),
-            RequiredBooleanField("new_timelineopened"),
+            RequiredBooleanField("new_timelineopened"), UserLocalDateField("new_paidon"),
             ChoiceField("new_periodstatus", 100000000, 100000001, 100000002, 100000003, 100000004, 100000005)
         });
         SetMetadata(metadata, nameof(EntityMetadata.Keys), new[]
@@ -1609,9 +1761,15 @@ public sealed class D365BillingAuthorityTests
 
     /// <summary>使用 Core 同一 deterministic job key 建立測試工作，防止只測無關的隨機操作 ID。</summary>
     private static BillingJobIntent TimelineIntent(BillingCycleSnapshot cycle, BillingTimelineStage stage,
-        DateTimeOffset dueAt, Guid? contactId = null) => new(
-        DeterministicGuid.Create("goodshepherd.billing.job", cycle.Scope.TenantId, cycle.Id, (int)stage,
-            contactId ?? Guid.Empty), cycle.Scope, cycle.Id, stage, dueAt, contactId);
+        DateTimeOffset dueAt, Guid? contactId = null)
+    {
+        var id = DeterministicGuid.Create("goodshepherd.billing.job", cycle.Scope.TenantId, cycle.Id, (int)stage,
+            contactId ?? Guid.Empty);
+        return stage == BillingTimelineStage.Day1
+            ? new BillingJobIntent(id, cycle.Scope, cycle.Id, stage, dueAt, contactId,
+                Guid.Parse("12121212-1212-4212-8212-121212121212"), "account-v1:contact-v1")
+            : new BillingJobIntent(id, cycle.Scope, cycle.Id, stage, dueAt, contactId);
+    }
 
     /// <summary>模擬固定 goodshepherd20 的 WhoAmI，所有 SDK 物件均由單一測試案例擁有。</summary>
     private static WhoAmIResponse Identity() => new()
@@ -1667,8 +1825,71 @@ public sealed class D365BillingAuthorityTests
             ["statecode"] = new OptionSetValue(0)
         };
 
+    /// <summary>為 D1 合成讀回建構固定測試教會、Active Channel 配發及明確 account RowVersion。</summary>
+    private static Entity CurrentChannelProjection(Guid tenantId, Guid channelId, string rowVersion)
+    {
+        var slotId = Guid.Parse("34343434-3434-4434-8434-343434343434");
+        return new Entity("account", tenantId)
+        {
+            RowVersion = rowVersion,
+            ["new_istenant"] = new OptionSetValue(100000001),
+            ["new_istesttenant"] = new OptionSetValue(100000001),
+            ["statecode"] = new OptionSetValue(0),
+            ["new_channelslot"] = new EntityReference("new_channelslot", slotId),
+            ["slot.new_channelslotid"] = new AliasedValue("new_channelslot", "new_channelslotid", slotId),
+            ["slot.new_tenant"] = new AliasedValue("new_channelslot", "new_tenant", new EntityReference("account", tenantId)),
+            ["slot.new_channel"] = new AliasedValue("new_channelslot", "new_channel", new EntityReference("new_linechannel", channelId)),
+            ["slot.new_slotstatus"] = new AliasedValue("new_channelslot", "new_slotstatus", new OptionSetValue(100000001)),
+            ["slot.statecode"] = new AliasedValue("new_channelslot", "statecode", new OptionSetValue(0)),
+            ["channel.new_linechannelid"] = new AliasedValue("new_linechannel", "new_linechannelid", channelId),
+            ["channel.new_channelid"] = new AliasedValue("new_linechannel", "new_channelid", "1234"),
+            ["channel.new_product"] = new AliasedValue("new_linechannel", "new_product", "GoodShepherd2"),
+            ["channel.new_channeltype"] = new AliasedValue("new_linechannel", "new_channeltype", new OptionSetValue(100000001)),
+            ["channel.new_channelstatus"] = new AliasedValue("new_linechannel", "new_channelstatus", new OptionSetValue(100000002)),
+            ["channel.statecode"] = new AliasedValue("new_linechannel", "statecode", new OptionSetValue(0))
+        };
+    }
+
+    /// <summary>補上 same-Channel contact roster 所需的反向租戶、名額及 Channel 別名來源。</summary>
+    private static Entity CurrentChannelContactProjection(Entity source, Guid channelId)
+    {
+        var row = new Entity(source.LogicalName, source.Id) { RowVersion = source.RowVersion };
+        foreach (var attribute in source.Attributes) row[attribute.Key] = attribute.Value;
+        var slotId = Guid.Parse("34343434-3434-4434-8434-343434343434");
+        row["tenant.accountid"] = new AliasedValue("account", "accountid", Church);
+        row["tenant.statecode"] = new AliasedValue("account", "statecode", new OptionSetValue(0));
+        row["tenant.new_istenant"] = new AliasedValue("account", "new_istenant", new OptionSetValue(100000001));
+        row["tenant.new_channelslot"] = new AliasedValue("account", "new_channelslot", new EntityReference("new_channelslot", slotId));
+        row["slot.new_channelslotid"] = new AliasedValue("new_channelslot", "new_channelslotid", slotId);
+        row["slot.statecode"] = new AliasedValue("new_channelslot", "statecode", new OptionSetValue(0));
+        row["slot.new_slotstatus"] = new AliasedValue("new_channelslot", "new_slotstatus", new OptionSetValue(100000001));
+        row["slot.new_tenant"] = new AliasedValue("new_channelslot", "new_tenant", new EntityReference("account", Church));
+        row["slot.new_channel"] = new AliasedValue("new_channelslot", "new_channel", new EntityReference("new_linechannel", channelId));
+        return row;
+    }
+
+    /// <summary>不建立 Timer 的假時鐘，D1 測試能精確控制 F4 due 與一分鐘通知授權邊界。</summary>
+    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
     /// <summary>回傳合成 Published metadata，欄位只涵蓋帳務聯絡人唯讀查詢依賴的實際契約。</summary>
     private static void SetupBillingContactMetadata(Mock<IOrganizationService> sdk, EntityKeyIndexStatus status,
+        string firstKeyField, string secondKeyField)
+    {
+        var response = BillingContactMetadata(status, firstKeyField, secondKeyField);
+        sdk.Setup(service => service.Execute(It.Is<RetrieveEntityRequest>(request => request.LogicalName == "new_billingcontact")))
+            .Returns<RetrieveEntityRequest>(request =>
+            {
+                Assert.Equal(EntityFilters.Entity | EntityFilters.Attributes, request.EntityFilters);
+                Assert.False(request.RetrieveAsIfPublished);
+                return response;
+            });
+    }
+
+    /// <summary>建立可由單一 strict SDK 回呼組合使用的帳務聯絡人 Published metadata 回應。</summary>
+    private static RetrieveEntityResponse BillingContactMetadata(EntityKeyIndexStatus status,
         string firstKeyField, string secondKeyField)
     {
         var metadata = new EntityMetadata
@@ -1704,25 +1925,7 @@ public sealed class D365BillingAuthorityTests
         };
         SetMetadata(key, nameof(EntityKeyMetadata.EntityKeyIndexStatus), status);
         SetMetadata(metadata, nameof(EntityMetadata.Keys), new[] { key });
-
-        sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
-            .Returns<OrganizationRequest>(request =>
-            {
-                if (request is WhoAmIRequest)
-                    return Identity();
-                if (request is RetrieveEntityRequest accountRequest && accountRequest.LogicalName == "account")
-                    return TenantMetadata();
-                if (request is RetrieveEntityRequest retrieve && retrieve.LogicalName == "new_billingcontact")
-                {
-                    Assert.Equal(EntityFilters.Entity | EntityFilters.Attributes, retrieve.EntityFilters);
-                    Assert.False(retrieve.RetrieveAsIfPublished);
-                    return new RetrieveEntityResponse
-                    {
-                        Results = { ["EntityMetadata"] = metadata }
-                    };
-                }
-                throw new InvalidOperationException("Unexpected metadata request.");
-            });
+        return new RetrieveEntityResponse { Results = { ["EntityMetadata"] = metadata } };
     }
 
     /// <summary>以反射設定 Dataverse SDK 的唯讀 metadata 屬性，避免測試資料與產品邏輯共用判讀 helper。</summary>

@@ -39,6 +39,9 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Menus;
 /// <summary>同一次權威查詢的 Channel 正式 GUID 與公開 Messaging 鍵。僅供該次宮格工作使用。</summary>
 internal readonly record struct MenuJobChannel(Guid Id, string MessagingKey);
 
+/// <summary>同一教會配發及 Channel 的 D365 讀回，附上帳戶 RowVersion 作為 D1 綁定世代的一部分。</summary>
+internal readonly record struct MenuJobChannelSnapshot(MenuJobChannel Channel, string AccountRowVersion);
+
 /// <summary>同一租約核對的 Channel 和宮格狀態快照。資料列已脫離 SDK，無需由呼叫端釋放資源。</summary>
 internal sealed record MenuJobInventory(MenuJobChannel Channel, IReadOnlyList<D365MenuSetRecord> Menus);
 
@@ -451,6 +454,15 @@ internal sealed class MenuJobChannelAuthority(IDataverseConnectionManager manage
     internal MenuJobChannel? ReadCurrent(IOrganizationService service, Guid tenant, CancellationToken cancellationToken) =>
         ReadScopedAccount(service, tenant, includeBrand: false, cancellationToken)?.Channel;
 
+    /// <summary>在呼叫端已核身的同一 SDK 租約內重讀 Channel 配發及帳戶 RowVersion，不建立第二個租約。</summary>
+    internal MenuJobChannelSnapshot? ReadCurrentSnapshot(IOrganizationService service, Guid tenant,
+        CancellationToken cancellationToken)
+    {
+        var current = ReadScopedAccount(service, tenant, includeBrand: false, cancellationToken);
+        return current is { } resolved && resolved.Row.RowVersion is { Length: > 0 and <= 20 } version
+            ? new MenuJobChannelSnapshot(resolved.Channel, version) : null;
+    }
+
     /// <summary>
     /// 邀請資料交易已依固定組織借入並驗 WhoAmI 的同一 SDK 時，重驗其教會仍配置於原 Channel。
     /// 僅回傳脫離 SDK 的布林候選，不自行開租約；呼叫端須在完成原子寫入前持續持有該租約。
@@ -473,7 +485,7 @@ internal sealed class MenuJobChannelAuthority(IDataverseConnectionManager manage
         var query = new QueryExpression(Account)
         {
             TopCount = 2,
-            ColumnSet = new ColumnSet("new_istenant", "new_istesttenant", "statecode", "new_channelslot")
+            ColumnSet = new ColumnSet("new_istenant", "new_istesttenant", "statecode", "new_channelslot", "versionnumber")
         };
         if (includeBrand)
             query.ColumnSet.AddColumns("name", "new_tenantcode", "new_logourl", "new_lifecyclestatus");

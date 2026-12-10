@@ -145,7 +145,7 @@ internal sealed class BillingTimelineJobExecution(TimeProvider clock, IBillingTi
         {
             if (claim.Value.Intent.Stage == BillingTimelineStage.Day1)
             {
-                var outcome = await d1.DispatchAsync(scope, claim.Value.Intent, ct).ConfigureAwait(false);
+                var outcome = await d1.DispatchAsync(scope, claim.Value.Intent, claim.Value.LeaseOwner, ct).ConfigureAwait(false);
                 if (outcome != BillingD1DeliveryOutcome.Accepted)
                 {
                     retryAttempted = true;

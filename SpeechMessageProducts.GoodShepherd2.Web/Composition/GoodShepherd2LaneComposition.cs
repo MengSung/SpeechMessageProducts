@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：本檔是好牧人 2.0 線 A 的三線組合根，收攏線 A、B、C 的服務及 HTTP endpoint 入口，並擁有匿名 API 方法清單；不承載教會業務資料。
 主要功能與流程：Program 先註冊共用服務及 F9，呼叫 AddLaneA 將既有審核 handler 保留為 scoped fallback，再以 ChurchMessageDispatcher 接管唯一 queue handler；AddSpeechMessageOaWebhook 在 F3 resolver 前加入固定 T00 secret 分派及 `/webhook/speechmessage` filter，數字 F3 Channel 仍委派原 Dataverse resolver。AddLaneB／C 委派各線模組。Host 建置後 Program 呼叫 MapLaneA／B／C。線 A 註冊受保護的啟用、管理員發碼、課程、奉獻、差勤、場地借用、本人帳務與試用取消／恢復端點。 G4-1 在固定 goodshepherd20／排程組態下註冊帳期、入帳分類、原單查詢及 F4 時間軸 scoped services；欄鍵未發布時資料端於業務 I/O 前拒絕。固定 goodshepherd20 測試組態且 Host 排程依賴齊備時，場地預約與空檔介面共用一個 scoped D365 adapter；它以同一原子保留交易建立所有半小時鎖，缺發布欄鍵仍由 adapter 拒絕。G3-4 在核定測試或明確允許的 Development organization 中註冊無狀態 fail-closed contract adapter，使差勤與附件服務可解析；CR-A-012 欄鍵與同交易權威未發布時，該 adapter 不做任何資料列或檔案操作；F9 typed dispatcher 僅在同一原事件經 F8 與 F9 CAS 核驗後才委派差勤處理。奉獻只有唯讀類別來源可由固定 goodshepherd20 Dataverse manager 註冊；卡付原單、現金代登與核銷缺權威交易資料端時仍在 HTTP 邊界拒絕。課程透過 F6、F3 與 F8 保護；只有固定 goodshepherd20 組態且已註冊 Dataverse manager 時才註冊依教會 authority 讀取目錄的 D365 adapter，並由 F3 Channel authority 解析會員範圍。課程寫入與原單權威資料端仍未齊備時在 HTTP 邊界拒絕。固定 goodshepherd20 組態且已有 Dataverse manager 時，G4-2 四個 Core authority 共用一個 scoped D365 adapter；該 adapter 每次先確認組織身分與六項 CR-A-015 Published metadata，缺欄鍵即在業務資料列 I/O 前拒絕，metadata 通過後仍因同交易權威契約未發布而 fail closed。F4 排程沿用固定組織與同一原報名業務鍵。課程 callback 獨立固定 POST `/api/QPayCard/CourseReturnUrl`，只接受 F10 解析及同原商戶單查詢結果，並受來源速率、跨程序查詢容量及每次查詢期限保護。全部工作線完成註冊後，在唯一容器建立前檢核權威 QR 及邀請／綁定資料層，齊備才接上首次邀請，具備綁定資料層才接管理員用途，並依部署組態以既有 F4 所有者註冊試用到期工作。匿名 API 白名單集中包含唯讀 GET `/api/liff/config`、C-045／CX-005 信用卡查證 POST 及課程信用卡 callback POST；測試列舉所有 EndpointDataSource `/api/` 路由並掃描明確的 API middleware path literal，核對固定方法與保護邊界。此清單範圍只含 `/api/`；簽章驗證的 `/webhook` 與公開唯讀 `/assets` 不屬 API 白名單。
-帳務組成補充：G4-1 ports 只在 goodshepherd20、Dataverse manager 與 Host SchedulingOptions 同時存在時註冊，包含帳期、Charge、原單查詢、付款嘗試、時間軸與 callback handler，IClock 借用 Host TimeProvider。付款成功時資料端候選會先核對帳期／付款嘗試／outbox Published metadata 與 Active key，並將帳期及嘗試 RowVersion CAS、new_businessversion 遞增及唯一 Pending outbox Create 放進單一 ExecuteTransactionRequest；提交後按原 EventId 讀回。任何必要 schema 未發布時均在業務列讀寫前拒絕。F4 durable job／D1 marker、incident／transport fence、完整 F8／F5 權威仍未完成。Paid-event publisher 只有同 Host 已註冊 outbox owner 與 G4-5 consumer 時才可解析，HandedOff 才以原 EventId ack。固定 JesusTest 識別只取 Host 組態，不包含付款秘密。
+帳務組成補充：G4-1 ports 只在 goodshepherd20、Dataverse manager 與 Host SchedulingOptions 同時存在時註冊，包含帳期、Charge、原單查詢、付款嘗試、時間軸與 callback handler，IClock 借用 Host TimeProvider。付款成功時資料端候選會先核對帳期／付款嘗試／outbox Published metadata 與 Active key，並將帳期及嘗試 RowVersion CAS、new_businessversion 遞增及唯一 Pending outbox Create 放進單一 ExecuteTransactionRequest；提交後按原 EventId 讀回。D1 工作在開帳交易凍結原測試 Channel 與教會／Contact RowVersion 組合版次，F4 消費者以原 claim owner、現行 Channel、帳務聯絡人及綁定世代重驗後才在釋放 D365 lease 後交 F5，送出授權不超過一分鐘。必要 schema 未發布時均 fail closed。Paid-event publisher 只有同 Host 已註冊 outbox owner 與 G4-5 consumer 時才可解析，HandedOff 才以原 EventId ack。固定 JesusTest 識別只取 Host 組態，不包含付款秘密。CR-A-014 新鮮 Published readback 未取得，不代表 D365 已接通。
 輸入與輸出：輸入是 Program 建立並擁有的 WebApplicationBuilder、既有 F9 服務描述子及同一 Host 的 endpoint builder；輸出是固定 DI 註冊、Webhook handler 與 lane 路由接線。核驗 handler 依 Host 固定 T00 與簽章設定接入 dispatcher。固定 T00 須有 F9、簽章核驗、帳戶配發、宮格與 F5 才可組裝產品最終決定，提供明確注入的處理器時仍須驗證平台組態。首張卡須先有最終簽核入口，並使用固定組織的營運名單讀取及同一 F5 出口。端點白名單以不可變唯讀字典暴露給同組件測試，沒有執行期設定或呼叫端輸入。
 使用邊界與維護：不得由 request 推導產品、Channel、Contact 或 Tenant。F9 fallback 與業務 handler 由每事件 queue scope 建立及釋放；啟動 validator 只建立暫存 scope 並立即 Dispose。本檔沒有共享使用者 state、背景 task、快取或長命連線。
 失敗處理與驗證：重複／重疊 handler 前綴、名稱衝突及多個 fallback 在 Host 啟動時 fail closed；匿名清單之外的 API 不得匿名成功。CompositionTests 驗證 Program 固定入口、endpoint 清冊、F12 middleware 路由、404、公開設定資料及 Host 資源排空；這些離線合成測試不代表 LiveGS2。
@@ -185,7 +185,8 @@ internal static class GoodShepherd2LaneComposition
                         provider.GetRequiredService<IDataverseConnectionManager>(),
                         provider.GetRequiredService<SchedulingOptions>(),
                         configuration["Payment:Profiles:JesusTest:Provider"] ?? "Sinopac",
-                        configuration["Payment:Profiles:JesusTest:Credentials:ShopNo"] ?? "JesusTest"));
+                        configuration["Payment:Profiles:JesusTest:Credentials:ShopNo"] ?? "JesusTest",
+                        provider.GetService<Menus.MenuJobChannelAuthority>()));
                     services.TryAddScoped<SpeechMessageProducts.GoodShepherd.Core.Billing.IBillingAuthority>(provider =>
                         provider.GetRequiredService<Billing.D365BillingAuthority>());
                     if (services.Any(descriptor => descriptor.ServiceType == typeof(Billing.BillingPaidEventConsumer)))
@@ -208,7 +209,13 @@ internal static class GoodShepherd2LaneComposition
                     services.TryAddScoped<Billing.IBillingReadStore, Billing.D365BillingReadStore>();
                     services.TryAddScoped<Billing.IVirtualAccountBilling, Billing.D365VirtualAccountBilling>();
                     services.TryAddScoped<Billing.IBillingContactAdministration, Billing.D365BillingContactAdministration>();
-                    services.TryAddScoped<Billing.IBillingD1RecipientAuthority, Billing.D365BillingD1RecipientAuthority>();
+                    services.TryAddScoped<Billing.D365BillingD1RecipientAuthority>(provider =>
+                        new Billing.D365BillingD1RecipientAuthority(provider.GetRequiredService<IDataverseConnectionManager>(),
+                            provider.GetRequiredService<SchedulingOptions>(), provider.GetRequiredService<Billing.D365BillingAuthority>(),
+                            provider.GetService<Menus.MenuJobChannelAuthority>(),
+                            provider.GetService<TimeProvider>() ?? TimeProvider.System));
+                    services.TryAddScoped<Billing.IBillingD1RecipientAuthority>(provider =>
+                        provider.GetRequiredService<Billing.D365BillingD1RecipientAuthority>());
                     services.TryAddScoped<Billing.BillingFlexBuilder>(provider =>
                         new Billing.BillingFlexBuilder(provider.GetRequiredService<IConfiguration>()));
                     services.TryAddScoped<Billing.BillingD1NotificationDispatcher>(provider =>

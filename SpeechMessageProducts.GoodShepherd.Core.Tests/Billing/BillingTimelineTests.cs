@@ -243,7 +243,8 @@ public sealed class BillingTimelineTests
         var expected = Guid.NewGuid();
         authority.Contacts =
         [
-            new BillingContact(authority.Scope.TenantId, expected, IsBillingContact: true, IsActive: true),
+            new BillingContact(authority.Scope.TenantId, expected, IsBillingContact: true, IsActive: true,
+                ChannelId: Guid.NewGuid(), BindingVersion: "synthetic-binding-v1"),
             new BillingContact(authority.Scope.TenantId, Guid.NewGuid(), IsBillingContact: false, IsActive: true),
             new BillingContact(authority.Scope.TenantId, Guid.NewGuid(), IsBillingContact: true, IsActive: false)
         ];
@@ -251,6 +252,21 @@ public sealed class BillingTimelineTests
         Assert.Equal(expected, Assert.Single(authority.Jobs, job => job.Stage == BillingTimelineStage.Day1).BillingContactId);
         Assert.All(authority.Jobs.Where(job => job.Stage != BillingTimelineStage.Day1),
             job => Assert.Null(job.BillingContactId));
+    }
+
+    /// <summary>缺少建立時 Channel／綁定世代快照時，整個開帳交易回復，不留下無法安全續送的 D1 工作。</summary>
+    [Fact]
+    public async Task Billing_D1MissingChannelBindingSnapshot_RollsBackCycleAndJobs()
+    {
+        var authority = new BillingTestAuthority();
+        authority.Contacts = [new BillingContact(authority.Scope.TenantId, Guid.NewGuid(), IsBillingContact: true, IsActive: true)];
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Timeline(authority).OpenAsync(authority.Scope, Snapshot(1)));
+
+        Assert.Empty(authority.Cycles);
+        Assert.Empty(authority.Jobs);
+        Assert.Empty(authority.InvoiceEvents);
     }
 
     /// <summary>一筆錯教會或重複正式 ID 使整份出帳與通知候選回復。</summary>

@@ -2,8 +2,8 @@
  * 檔案整體說明
  *
  * 目的與定位：承接 G4-1 D1 出帳、D5 初次、D8／D11 重試及 D12 欠費的 F4 工作契約，並提供同次聯絡人唯讀投影純值。
- * 主要功能與流程：權威時鐘及教會 IANA 設定計算未來 UTC 時槽，帳期、收件人與工作同一交易保存。
- * 使用邊界與維護：核心只保留型別化工作意圖及無資源的租約契約，無 Timer、queue、連線或自訂背景服務。
+ * 主要功能與流程：權威時鐘及教會 IANA 設定計算未來 UTC 時槽，帳期、收件人與工作同一交易保存；D1 同時凍結原 Channel 主鍵及教會／Contact RowVersion 組成的綁定世代。
+ * 使用邊界與維護：核心只保留型別化工作意圖及無資源的租約契約，無 Timer、queue、連線或自訂背景服務。D1 消費端須匹配原 F4 owner、Channel 與綁定世代，不能在重綁後改送新收件人。
  * F4 adapter 以 D365 RowVersion 與有限 lease owner／expiry 控制多程序 claim；租約到期的同鍵工作可以安全恢復。
  * BillingContact 的 ContactId 是穩定身分，DisplayName 只為當次 UI 顯示，不能作替代鍵或合併依據。
  * 失敗與驗證：時間未到拒絕提早執行，D12 只有已驗的明確拒絕才進欠費；結果未知或待人工核對時保留原權限。作業重送不重複。離線測試使用假時鐘。
@@ -22,7 +22,10 @@ namespace SpeechMessageProducts.GoodShepherd.Core.Billing;
 /// <param name="ContactId">正式 Contact ID，不用名稱、LINE ID 或排序辨識。</param>
 /// <param name="IsBillingContact">權威帳務聯絡人旗標。</param>
 /// <param name="IsActive">權威啟用狀態。</param>
-public readonly record struct BillingContact(Guid TenantId, Guid ContactId, bool IsBillingContact, bool IsActive)
+/// <param name="ChannelId">D1 通知建立時已核對的原 LINE Channel 主鍵。</param>
+/// <param name="BindingVersion">D1 通知建立時讀回的教會與 Contact 綁定世代快照。</param>
+public readonly record struct BillingContact(Guid TenantId, Guid ContactId, bool IsBillingContact, bool IsActive,
+    Guid? ChannelId = null, string? BindingVersion = null)
 {
     /// <summary>同次權威 Contact 讀回的顯示名稱，只供當次本人管理介面，不作穩定列識別。</summary>
     public string DisplayName { get; init; } = string.Empty;
@@ -54,8 +57,11 @@ public enum BillingTimelineStage
 /// <param name="Stage">執行日或 D1 通知種類。</param>
 /// <param name="DueAtUtc">以權威時區計算，只有 UTC。</param>
 /// <param name="BillingContactId">只用於 D1 通知。消費前須重驗目前聯絡人授權及 scope。</param>
+/// <param name="BillingChannelId">D1 工作建立時凍結的原測試 Channel 主鍵。</param>
+/// <param name="BillingBindingVersion">D1 工作建立時凍結的教會及 Contact 綁定世代。</param>
 public readonly record struct BillingJobIntent(Guid Id, BillingTenantScope Scope, Guid CycleId,
-    BillingTimelineStage Stage, DateTimeOffset DueAtUtc, Guid? BillingContactId = null);
+    BillingTimelineStage Stage, DateTimeOffset DueAtUtc, Guid? BillingContactId = null,
+    Guid? BillingChannelId = null, string? BillingBindingVersion = null);
 
 /// <summary>已由耐久資料端以原列 RowVersion 領取的 F4 工作；租約只授權一個短期執行者處理原業務鍵。</summary>
 /// <param name="Intent">由原 D365 工作列重建的不可變排程意圖。</param>
@@ -147,18 +153,22 @@ public sealed class BillingTimelineJobs
     }
 
     /// <summary>完整驗證來源名單後回傳本次有效收件人，已解除角色或停用的人不會進入工作。</summary>
-    private static List<Guid> ReadRecipients(IBillingTransaction transaction, Guid tenantId)
+    private static List<BillingContact> ReadRecipients(IBillingTransaction transaction, Guid tenantId)
     {
         var source = transaction.ReadBillingContacts();
         if (source is null || source.Count > 128)
             throw new InvalidOperationException("Invalid billing contact data.");
         var identities = new HashSet<Guid>();
-        var result = new List<Guid>(3);
+        var result = new List<BillingContact>(3);
         foreach (var contact in source)
         {
             if (contact.TenantId != tenantId || contact.ContactId == Guid.Empty || !identities.Add(contact.ContactId))
                 throw new InvalidOperationException("Invalid billing contact scope or identity.");
-            if (contact.IsBillingContact && contact.IsActive) result.Add(contact.ContactId);
+            if (!contact.IsBillingContact || !contact.IsActive) continue;
+            if (contact.ChannelId is not { } channelId || channelId == Guid.Empty ||
+                contact.BindingVersion is not { Length: > 0 and <= 64 })
+                throw new InvalidOperationException("The D1 recipient has no durable Channel binding snapshot.");
+            result.Add(contact);
         }
 
         if (result.Count is < 1 or > 3)
@@ -181,9 +191,13 @@ public sealed class BillingTimelineJobs
     }
 
     /// <summary>以同帳期固定日期和可選收件正式 ID 產生永久 F4 唯一鍵。</summary>
-    private BillingJobIntent Intent(BillingTenantScope scope, BillingCycleSnapshot cycle, BillingTimelineStage stage, Guid? contact = null)
+    private BillingJobIntent Intent(BillingTenantScope scope, BillingCycleSnapshot cycle, BillingTimelineStage stage,
+        BillingContact? contact = null)
     {
-        var id = DeterministicGuid.Create("goodshepherd.billing.job", scope.TenantId, cycle.Id, (int)stage, contact ?? Guid.Empty);
-        return new BillingJobIntent(id, scope, cycle.Id, stage, DueAt(cycle.Input, stage), contact);
+        Guid? contactId = contact?.ContactId;
+        Guid? channelId = contact?.ChannelId;
+        string? bindingVersion = contact?.BindingVersion;
+        var id = DeterministicGuid.Create("goodshepherd.billing.job", scope.TenantId, cycle.Id, (int)stage, contactId ?? Guid.Empty);
+        return new BillingJobIntent(id, scope, cycle.Id, stage, DueAt(cycle.Input, stage), contactId, channelId, bindingVersion);
     }
 }

@@ -13,7 +13,7 @@
  * Core 帳期業務版次使用 CR-A-014 新增的 `new_businessversion` BigInt，與平台 RowVersion CAS 分開保存；
  * 欄位缺失或型別錯誤時，adapter 在付款列查詢前拒絕。
  * 此路徑只有在每次交易都通過 CR-A-014 的 Published metadata／Active key gate 時才可寫入；F4 工作消費／租約續作、
- * 異常收據只在本地暫定 Published shape gate 下提供離線候選，未有 CR-A-014 新鮮已發布讀回；原帳期時區快照與傳輸完成 fence 仍未完成，故 G4-1 尚未全面接通。
+ * 異常收據只在本地暫定 Published shape gate 下提供離線候選，未有 CR-A-014 新鮮已發布讀回；原帳期時區快照仍未完成，故 G4-1 尚未全面接通。
  * 本檔另提供本人帳單、虛擬帳號 fail-closed adapter，及暫定 `billing.contacts` Tenant Read F8 保護的唯讀名單。
  * 聯絡人唯讀操作會先以 Published metadata 核對正式帳務聯絡人實體的 Primary ID／Name、UserOwned、Audit、
  * 樂觀並行、必填 Lookup、欄型及 Active key `(new_contactid,new_tenantid)`，再查最多三筆資料。
@@ -21,7 +21,7 @@
  * 使用邊界與維護：scope 必須由伺服器既有授權流程建立；每次同步 SDK 呼叫使用固定組織 WhoAmI
  * 並在操作完成或例外時確定 Dispose lease。SDK entity、scope 及操作委派不會逃逸本次呼叫。
  * 失敗與驗證：不完整交易契約一律在送出 ExecuteTransactionRequest 前 fail closed；付款 CAS 或 outbox Create
- * 的任何單一衝突都使同一交易失敗。F10 未接正式查詢時只回 Unknown；F5 缺少原事件 Channel／綁定世代 fence 時回 Unavailable。
+ * 的任何單一衝突都使同一交易失敗。D1 在開帳時保存原測試 Channel 與教會／Contact RowVersion 綁定世代；F4 claim owner、Channel 或世代不符時不呼叫 F5，授權最多一分鐘且不跨網路呼叫持有 SDK lease。F10 未接正式查詢時只回 Unknown。
  * SDK fake 測試只驗候選原子交易及 fail-closed 邊界，不代表 CR-A-014 欄鍵已發布、銀行結果已查證或 LiveGS2 通過。
  */
 using System.Globalization;
@@ -33,6 +33,7 @@ using SpeechMessage.Access;
 using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.Billing;
 using SpeechMessageProducts.GoodShepherd.Core.Rules;
+using SpeechMessageProducts.GoodShepherd2.Web.Menus;
 using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 using SpeechMessageProducts.GoodShepherd2.Web.Scheduling;
 using ToolUtilityNameSpace.Dataverse;
@@ -72,17 +73,19 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
     private readonly SchedulingOptions deployment;
     private readonly string providerCode;
     private readonly string merchantId;
+    private readonly MenuJobChannelAuthority? channelAuthority;
 
     /// <summary>
     /// 建立固定部署快照。商店識別只來自 Host 組態，不接受匿名 callback 或 F4 payload 改寫。
     /// </summary>
     public D365BillingAuthority(IDataverseConnectionManager manager, SchedulingOptions deployment,
-        string providerCode, string merchantId)
+        string providerCode, string merchantId, MenuJobChannelAuthority? channelAuthority = null)
     {
         this.manager = manager ?? throw new ArgumentNullException(nameof(manager));
         this.deployment = deployment ?? throw new ArgumentNullException(nameof(deployment));
         this.providerCode = providerCode ?? throw new ArgumentNullException(nameof(providerCode));
         this.merchantId = merchantId ?? throw new ArgumentNullException(nameof(merchantId));
+        this.channelAuthority = channelAuthority;
     }
 
     /// <summary>
@@ -104,7 +107,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
         {
             RequirePublishedTenantShape(service);
             VerifyTenant(service, scope.TenantId);
-            var transaction = new D365BillingTransaction(service, scope);
+            var transaction = new D365BillingTransaction(service, scope, channelAuthority);
             var candidate = operation(transaction);
             transaction.Commit();
             return candidate;
@@ -405,7 +408,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
         {
             ColumnSet = new ColumnSet("new_name", "new_tenantid", "new_billingperiodid", "new_contactid",
                 "new_jobkey", "new_stage", "new_dueon", "new_status", "new_retrycount", "new_claimoperationid",
-                "new_leaseexpireson", "new_failurecode"),
+                "new_leaseexpireson", "new_failurecode", "new_channelid", "new_bindingversion"),
             TopCount = topCount
         };
         var duePending = new FilterExpression(LogicalOperator.And);
@@ -438,7 +441,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
         {
             ColumnSet = new ColumnSet("new_name", "new_tenantid", "new_billingperiodid", "new_contactid",
                 "new_jobkey", "new_stage", "new_dueon", "new_status", "new_retrycount", "new_claimoperationid",
-                "new_leaseexpireson", "new_failurecode"),
+                "new_leaseexpireson", "new_failurecode", "new_channelid", "new_bindingversion"),
             TopCount = 2
         };
         query.Criteria.AddCondition("new_gs2billingjobid", ConditionOperator.Equal, jobId);
@@ -455,6 +458,8 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
         var tenant = row.GetAttributeValue<EntityReference>("new_tenantid");
         var period = row.GetAttributeValue<EntityReference>("new_billingperiodid");
         var contact = row.GetAttributeValue<EntityReference>("new_contactid");
+        var channel = row.GetAttributeValue<EntityReference>("new_channelid");
+        var bindingVersion = row.GetAttributeValue<string>("new_bindingversion");
         int? stageValue = row.GetAttributeValue<OptionSetValue>("new_stage")?.Value;
         var stage = StageFromChoice(stageValue);
         var dueAt = row.GetAttributeValue<DateTime?>("new_dueon");
@@ -466,8 +471,10 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
             row.GetAttributeValue<string>("new_jobkey") != row.Id.ToString("N") ||
             row.GetAttributeValue<int?>("new_retrycount") is not int attempts || attempts < 0 ||
             (validStage == BillingTimelineStage.Day1
-                ? contact is not { LogicalName: "contact", Id: var contactId } || contactId == Guid.Empty
-                : contact is not null))
+                ? contact is not { LogicalName: "contact", Id: var contactId } || contactId == Guid.Empty ||
+                    channel is not { LogicalName: "new_linechannel", Id: var channelId } || channelId == Guid.Empty ||
+                    bindingVersion is not { Length: > 0 and <= 64 }
+                : contact is not null || channel is not null || bindingVersion is not null))
             throw ContractGap();
         Guid? contactIdValue = validStage == BillingTimelineStage.Day1 ? contact!.Id : null;
         Guid expectedId = DeterministicGuid.Create("goodshepherd.billing.job", tenantId, periodId,
@@ -480,7 +487,9 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
         if (utc.Offset != TimeSpan.Zero || cycle is not { } savedCycle || savedCycle.Id != periodId ||
             savedCycle.Scope != scope || ToUtc(BillingTimelineDueAt(savedCycle, validStage)) != utc)
             throw ContractGap();
-        return new BillingJobIntent(row.Id, scope, periodId, validStage, utc, contactIdValue);
+        return new BillingJobIntent(row.Id, scope, periodId, validStage, utc, contactIdValue,
+            validStage == BillingTimelineStage.Day1 ? channel!.Id : null,
+            validStage == BillingTimelineStage.Day1 ? bindingVersion : null);
     }
 
     /// <summary>已到期 Pending 或 leaseUntil 已過的 Processing 才可領取；缺少 lease 不推論已逾期。</summary>
@@ -546,7 +555,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
     /// metadata 缺失、非 Published、實體主鍵漂移或欄型不符都以固定契約錯誤拒絕，避免在錯誤 schema 上執行資料查詢。
     /// 此檢查只證明欄位可讀，不授予使用者或 F4 工作權限；呼叫端仍須先完成對應授權。
     /// </summary>
-    private static void RequirePublishedTenantShape(IOrganizationService service)
+    internal static void RequirePublishedTenantShape(IOrganizationService service)
     {
         var response = service.Execute(new RetrieveEntityRequest
         {
@@ -992,7 +1001,14 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
             ["new_retrycount"] = 0
         };
         if (intent.BillingContactId is { } contactId)
+        {
+            if (intent.BillingChannelId is not { } channelId || channelId == Guid.Empty ||
+                intent.BillingBindingVersion is not { Length: > 0 and <= 64 })
+                throw new BillingPersistenceContractException("The D1 job has no original Channel binding snapshot.");
             row["new_contactid"] = new EntityReference("contact", contactId);
+            row["new_channelid"] = new EntityReference("new_linechannel", channelId);
+            row["new_bindingversion"] = intent.BillingBindingVersion;
+        }
         return new CreateRequest { Target = row };
     }
 
@@ -1109,7 +1125,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
     /// 驗固定 account 主鍵、產品、租戶／測試旗標及允許的生命週期。
     /// 授權仍由 endpoint／F4 在建立 scope 前取得，這項檢查不會將 GUID 升格為使用者權限。
     /// </summary>
-    private static void VerifyTenant(IOrganizationService service, Guid tenantId, bool allowDelinquentD12 = false)
+    internal static void VerifyTenant(IOrganizationService service, Guid tenantId, bool allowDelinquentD12 = false)
     {
         var account = service.Retrieve("account", tenantId,
             new ColumnSet("new_product", "new_istenant", "new_istesttenant", "new_lifecyclestatus", "statecode"));
@@ -1163,6 +1179,7 @@ internal sealed class D365BillingTransaction : IBillingTransaction
     private const int PaidAttemptOutcome = 100000000;
     private readonly IOrganizationService service;
     private readonly BillingTenantScope scope;
+    private readonly MenuJobChannelAuthority? channelAuthority;
     private readonly OrganizationRequestCollection requests = [];
     private Entity? paymentAttempt;
     private Entity? billingPeriod;
@@ -1185,10 +1202,12 @@ internal sealed class D365BillingTransaction : IBillingTransaction
     /// <summary>
     /// 建立由外層 authority 唯一持有的單次交易狀態。SDK 服務為借用資源，不會離開本次同步操作。
     /// </summary>
-    public D365BillingTransaction(IOrganizationService service, BillingTenantScope scope)
+    public D365BillingTransaction(IOrganizationService service, BillingTenantScope scope,
+        MenuJobChannelAuthority? channelAuthority = null)
     {
         this.service = service ?? throw new ArgumentNullException(nameof(service));
         this.scope = scope;
+        this.channelAuthority = channelAuthority;
     }
 
     /// <summary>本次 F4／F10 已驗證且固定的教會、供應商及商店 scope。</summary>
@@ -1385,7 +1404,7 @@ internal sealed class D365BillingTransaction : IBillingTransaction
         var query = new QueryExpression(D365BillingAuthority.TimelineJobEntity)
         {
             ColumnSet = new ColumnSet("new_name", "new_tenantid", "new_billingperiodid", "new_contactid",
-                "new_jobkey", "new_stage", "new_dueon", "new_status", "new_retrycount"),
+                "new_jobkey", "new_stage", "new_dueon", "new_status", "new_retrycount", "new_channelid", "new_bindingversion"),
             TopCount = 2
         };
         query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, scope.TenantId);
@@ -1399,6 +1418,8 @@ internal sealed class D365BillingTransaction : IBillingTransaction
         var row = matches.Entities[0];
         var dueAt = row.GetAttributeValue<DateTime?>("new_dueon");
         var savedContact = row.GetAttributeValue<EntityReference>("new_contactid");
+        var savedChannel = row.GetAttributeValue<EntityReference>("new_channelid");
+        var savedBindingVersion = row.GetAttributeValue<string>("new_bindingversion");
         if (row is not { LogicalName: D365BillingAuthority.TimelineJobEntity, Id: var jobId } || jobId != intent.Id ||
             row.GetAttributeValue<string>("new_name") != "GS2BillingJob:" + intent.Id.ToString("N") ||
             row.GetAttributeValue<EntityReference>("new_tenantid") is not
@@ -1411,8 +1432,10 @@ internal sealed class D365BillingTransaction : IBillingTransaction
             row.GetAttributeValue<OptionSetValue>("new_status")?.Value != 100000000 ||
             row.GetAttributeValue<int?>("new_retrycount") != 0 ||
             (intent.BillingContactId is { } contactId
-                ? savedContact is not { LogicalName: "contact", Id: var savedContactId } || savedContactId != contactId
-                : savedContact is not null))
+                ? savedContact is not { LogicalName: "contact", Id: var savedContactId } || savedContactId != contactId ||
+                    savedChannel is not { LogicalName: "new_linechannel", Id: var savedChannelId } ||
+                    savedChannelId != intent.BillingChannelId || savedBindingVersion != intent.BillingBindingVersion
+                : savedContact is not null || savedChannel is not null || savedBindingVersion is not null))
             throw new BillingPersistenceContractException("The durable billing job readback did not match its original intent.");
     }
 
@@ -1441,7 +1464,7 @@ internal sealed class D365BillingTransaction : IBillingTransaction
         var query = new QueryExpression(D365BillingAuthority.TimelineJobEntity)
         {
             ColumnSet = new ColumnSet("new_name", "new_tenantid", "new_billingperiodid", "new_contactid",
-                "new_jobkey", "new_stage", "new_dueon", "new_status", "new_retrycount"),
+                "new_jobkey", "new_stage", "new_dueon", "new_status", "new_retrycount", "new_channelid", "new_bindingversion"),
             TopCount = 8
         };
         query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, scope.TenantId);
@@ -1692,6 +1715,7 @@ internal sealed class D365BillingTransaction : IBillingTransaction
     public IReadOnlyList<BillingContact> ReadBillingContacts()
     {
         RequirePublishedBillingContactShape(service);
+        var channelSnapshot = channelAuthority?.ReadCurrentSnapshot(service, Scope.TenantId, CancellationToken.None);
         var query = new QueryExpression("new_billingcontact")
         {
             ColumnSet = new ColumnSet("new_tenantid", "new_contactid", "new_rank", "statecode"),
@@ -1718,7 +1742,7 @@ internal sealed class D365BillingTransaction : IBillingTransaction
                 throw new InvalidOperationException("The billing contact projection is inconsistent.");
 
             var contactRow = service.Retrieve("contact", contact.Id,
-                new ColumnSet("parentcustomerid", "statecode", "fullname"));
+                new ColumnSet("parentcustomerid", "statecode", "fullname", "versionnumber"));
             if (contactRow is not { LogicalName: "contact", Id: var contactId } || contactId != contact.Id ||
                 contactRow.GetAttributeValue<EntityReference>("parentcustomerid") is not
                     { LogicalName: "account" } parent || parent.Id != Scope.TenantId ||
@@ -1726,9 +1750,22 @@ internal sealed class D365BillingTransaction : IBillingTransaction
                 contactRow.GetAttributeValue<string>("fullname") is not { Length: > 0 and <= 200 } displayName)
                 throw new InvalidOperationException("A billing contact is outside the active tenant.");
 
+            Guid? channelId = null;
+            string? bindingVersion = null;
+            if (channelSnapshot is { } frozenChannel && contactRow.RowVersion is { Length: > 0 and <= 20 } contactVersion)
+            {
+                var combinedVersion = frozenChannel.AccountRowVersion + ":" + contactVersion;
+                if (combinedVersion.Length > 64)
+                    throw new BillingPersistenceContractException("The D1 Channel binding version is too long.");
+                channelId = frozenChannel.Channel.Id;
+                bindingVersion = combinedVersion;
+            }
+
             contacts.Add(new BillingContact(Scope.TenantId, contact.Id, IsBillingContact: true, IsActive: true)
             {
-                DisplayName = displayName
+                DisplayName = displayName,
+                ChannelId = channelId,
+                BindingVersion = bindingVersion
             });
         }
 
@@ -1739,7 +1776,7 @@ internal sealed class D365BillingTransaction : IBillingTransaction
     /// 每次讀取前以 Published metadata 核對正式帳務聯絡人主鍵、欄型、必要 Lookup、Owner／Audit、
     /// 樂觀並行及新鮮讀回的 Active key 欄序；schema 漂移時不得送出資料列查詢。
     /// </summary>
-    private static void RequirePublishedBillingContactShape(IOrganizationService service)
+    internal static void RequirePublishedBillingContactShape(IOrganizationService service)
     {
         var response = service.Execute(new RetrieveEntityRequest
         {
@@ -1902,18 +1939,159 @@ internal sealed class D365BillingOrderQuery : IBillingOrderQuery
     }
 }
 
-/// <summary>F4/F5 權威尚無短期送出 fence 的可驗證儲存介面，固定拒絕任何 LINE 發送 delegate。</summary>
-internal sealed class D365BillingD1RecipientAuthority : IBillingD1RecipientAuthority
+/// <summary>以原 D1 工作的 F4 claim owner、教會 Channel 與 Contact RowVersion 重驗唯一收件人。</summary>
+internal sealed class D365BillingD1RecipientAuthority(IDataverseConnectionManager manager, SchedulingOptions deployment,
+    D365BillingAuthority billing, MenuJobChannelAuthority? channels, TimeProvider clock) : IBillingD1RecipientAuthority
 {
-    /// <summary>缺同事件 Channel 與綁定世代 fence 時回 Unavailable，完全不呼叫 F5 委派。</summary>
+    private const string BillingContactEntity = "new_billingcontact";
+    private const int Processing = D365BillingAuthority.TimelineJobProcessing;
+    private static readonly TimeSpan MaximumAuthorization = TimeSpan.FromMinutes(1);
+
+    /// <summary>
+    /// 只在固定 goodshepherd20 組織持一個短租約，核對原 F4 owner、D1、教會、帳期、帳務聯絡人、Channel 與綁定世代。
+    /// 首次排程時已把原 Channel GUID 和 account／Contact RowVersion 組合版次存入同一 D1 工作；任何重綁或換 Channel 都拒絕。
+    /// 本方法只在釋放 SDK lease 後呼叫一次 F5 delegate，授權有效期最多一分鐘且不超過 F4 lease expiry，無網路呼叫持鎖。
+    /// </summary>
     public Task<BillingD1DeliveryOutcome> WithCurrentRecipientAsync(JobScope scope, BillingJobIntent intent,
+        Guid leaseOwner,
         Func<BillingD1RecipientProof, CancellationToken, Task<BillingD1DeliveryOutcome>> deliver,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(deliver);
         cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult(BillingD1DeliveryOutcome.Unavailable);
+        if (channels is null || deployment.Product != GoodShepherd2Product.Name ||
+            deployment.OrganizationId != D365TenantApplicationAccountLookup.TestOrganizationId ||
+            scope.Product != deployment.Product || scope.OrganizationId != deployment.OrganizationId ||
+            scope.TenantId != intent.Scope.TenantId || scope.TenantId == Guid.Empty || leaseOwner == Guid.Empty ||
+            intent.Stage != BillingTimelineStage.Day1 || intent.Id == Guid.Empty || intent.CycleId == Guid.Empty ||
+            intent.BillingContactId is not { } contactId || contactId == Guid.Empty ||
+            intent.BillingChannelId is not { } expectedChannel || expectedChannel == Guid.Empty ||
+            intent.BillingBindingVersion is not { Length: > 0 and <= 64 })
+            return Task.FromResult(BillingD1DeliveryOutcome.Unavailable);
+
+        var now = clock.GetUtcNow();
+        if (now.Offset != TimeSpan.Zero || now < intent.DueAtUtc)
+            return Task.FromResult(BillingD1DeliveryOutcome.NotDue);
+
+        BillingD1RecipientProof? proof = GoodShepherd2SchedulingCrmLease.Execute(manager,
+            deployment.OrganizationId, service => ReadProof(service, scope, intent, leaseOwner, contactId, expectedChannel, now,
+                cancellationToken), cancellationToken);
+        if (proof is null)
+            return Task.FromResult(BillingD1DeliveryOutcome.NotAuthorized);
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return deliver(proof, cancellationToken);
     }
+
+    /// <summary>所有資料列都留在同一租約，回傳物只有已驗證的純值 proof，沒有 SDK Entity 或 Contact 欄位。</summary>
+    private BillingD1RecipientProof? ReadProof(IOrganizationService service, JobScope scope, BillingJobIntent intent,
+        Guid leaseOwner, Guid contactId, Guid expectedChannel, DateTimeOffset now, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (scope.TenantId is not { } tenantId || tenantId == Guid.Empty)
+            return null;
+        D365BillingAuthority.RequirePublishedTenantShape(service);
+        D365BillingAuthority.RequirePublishedBillingJobShape(service);
+        D365BillingTransaction.RequirePublishedBillingContactShape(service);
+        D365BillingAuthority.RequirePublishedBillingPeriodShape(service);
+        D365BillingAuthority.VerifyTenant(service, tenantId);
+
+        var currentChannel = channels!.ReadCurrentSnapshot(service, tenantId, ct);
+        if (currentChannel is not { } channel || channel.Channel.Id != expectedChannel)
+            return null;
+
+        var assignmentQuery = new QueryExpression(BillingContactEntity)
+        {
+            ColumnSet = new ColumnSet("new_tenantid", "new_contactid", "statecode"),
+            TopCount = 2
+        };
+        assignmentQuery.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, tenantId);
+        assignmentQuery.Criteria.AddCondition("new_contactid", ConditionOperator.Equal, contactId);
+        assignmentQuery.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
+        var assignments = service.RetrieveMultiple(assignmentQuery);
+        if (assignments is not { MoreRecords: false } || assignments.Entities.Count != 1 ||
+            assignments.Entities[0] is not { LogicalName: BillingContactEntity, Id: var assignmentId } assignment || assignmentId == Guid.Empty ||
+            assignment.GetAttributeValue<EntityReference>("new_tenantid") is not { LogicalName: "account", Id: var assignedTenant } ||
+            assignedTenant != tenantId ||
+            assignment.GetAttributeValue<EntityReference>("new_contactid") is not { LogicalName: "contact", Id: var assignedContact } ||
+            assignedContact != contactId)
+            return null;
+
+        var switchCandidate = MenuJobMemberRoster.ReadSwitchCandidate(service, tenantId, channel.Channel.Id,
+            contactId, allowUnbound: false, ct);
+        if (switchCandidate is not { Member.Enabled: true } member)
+            return null;
+
+        var contactRow = service.Retrieve("contact", contactId,
+            new ColumnSet("parentcustomerid", "statecode", "new_lineid", "versionnumber"));
+        if (contactRow is not { LogicalName: "contact", Id: var actualContact } || actualContact != contactId ||
+            contactRow.GetAttributeValue<EntityReference>("parentcustomerid") is not { LogicalName: "account", Id: var parent } ||
+            parent != tenantId || contactRow.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0 ||
+            contactRow.GetAttributeValue<string>("new_lineid") != member.Member.UserId ||
+            contactRow.RowVersion is not { Length: > 0 and <= 20 } contactVersion)
+            return null;
+
+        var bindingVersion = channel.AccountRowVersion + ":" + contactVersion;
+        if (bindingVersion.Length > 64 || bindingVersion != intent.BillingBindingVersion)
+            return null;
+
+        var period = service.Retrieve("new_billingperiod", intent.CycleId,
+            new ColumnSet("new_tenantid", "new_periodkey"));
+        if (period is not { LogicalName: "new_billingperiod", Id: var actualPeriod } || actualPeriod != intent.CycleId ||
+            period.GetAttributeValue<EntityReference>("new_tenantid") is not { LogicalName: "account", Id: var periodTenant } ||
+            periodTenant != tenantId || !TryReadPeriod(period.GetAttributeValue<string>("new_periodkey"), out var billingMonth))
+            return null;
+
+        var job = service.Retrieve(D365BillingAuthority.TimelineJobEntity, intent.Id,
+            new ColumnSet("new_name", "new_tenantid", "new_billingperiodid", "new_contactid", "new_jobkey", "new_stage",
+                "new_dueon", "new_status", "new_retrycount", "new_claimoperationid", "new_leaseexpireson",
+                "new_channelid", "new_bindingversion"));
+        var expiresOn = job.GetAttributeValue<DateTime?>("new_leaseexpireson");
+        if (job is not { LogicalName: D365BillingAuthority.TimelineJobEntity, Id: var jobId } || jobId != intent.Id ||
+            job.GetAttributeValue<string>("new_name") != "GS2BillingJob:" + intent.Id.ToString("N") ||
+            job.GetAttributeValue<EntityReference>("new_tenantid") is not { LogicalName: "account", Id: var jobTenant } ||
+            jobTenant != tenantId ||
+            job.GetAttributeValue<EntityReference>("new_billingperiodid") is not { LogicalName: "new_billingperiod", Id: var jobPeriod } ||
+            jobPeriod != intent.CycleId ||
+            job.GetAttributeValue<EntityReference>("new_contactid") is not { LogicalName: "contact", Id: var jobContact } ||
+            jobContact != contactId || job.GetAttributeValue<string>("new_jobkey") != intent.Id.ToString("N") ||
+            job.GetAttributeValue<OptionSetValue>("new_stage")?.Value != 100000000 ||
+            job.GetAttributeValue<DateTime?>("new_dueon") is not { } dueAt || D365BillingAuthority.ToUtc(dueAt) != intent.DueAtUtc ||
+            job.GetAttributeValue<OptionSetValue>("new_status")?.Value != Processing ||
+            job.GetAttributeValue<string>("new_claimoperationid") != leaseOwner.ToString("D") ||
+            expiresOn is not { } leaseEnd || D365BillingAuthority.ToUtc(leaseEnd) <= now ||
+            D365BillingAuthority.ToUtc(leaseEnd) - now > TimeSpan.FromMinutes(15) ||
+            job.GetAttributeValue<EntityReference>("new_channelid") is not { LogicalName: "new_linechannel", Id: var jobChannel } ||
+            jobChannel != channel.Channel.Id || job.GetAttributeValue<string>("new_bindingversion") != bindingVersion)
+            return null;
+
+        var authorizedUntil = Min(D365BillingAuthority.ToUtc(leaseEnd), now.Add(MaximumAuthorization));
+        var billingScope = billing.CreateScope(tenantId);
+        var bill = new BillingD1BillReference(intent.CycleId, billingScope, billingMonth);
+        var contact = new BillingContact(tenantId, contactId, IsBillingContact: true, IsActive: true,
+            channel.Channel.Id, bindingVersion);
+        return new BillingD1RecipientProof(scope.OrganizationId, intent, bill, contact, channel.Channel.MessagingKey,
+            member.Member.UserId, true, channel.Channel.MessagingKey, bindingVersion, bindingVersion, authorizedUntil);
+    }
+
+    /// <summary>將正式 YYYY-MM 帳期字串解析為純月份，其他外形不會推測。</summary>
+    private static bool TryReadPeriod(string? value, out BillingMonth period)
+    {
+        period = default;
+        if (value is not { Length: 7 } || value[4] != '-' ||
+            !int.TryParse(value.AsSpan(0, 4), out int year) || !int.TryParse(value.AsSpan(5, 2), out int month))
+            return false;
+        try
+        {
+            _ = new DateTime(year, month, 1);
+            period = new BillingMonth(year, month);
+            return true;
+        }
+        catch (ArgumentOutOfRangeException) { return false; }
+    }
+
+    /// <summary>取 UTC 到期與一分鐘 grant 的較早值，確保 F5 外送永遠在原 F4 lease 期限內授權。</summary>
+    private static DateTimeOffset Min(DateTimeOffset first, DateTimeOffset second) => first <= second ? first : second;
 }
 
 /// <summary>本人帳單端點的固定拒絕 adapter，避免未確認欄位時把不完整資料當成不存在。</summary>

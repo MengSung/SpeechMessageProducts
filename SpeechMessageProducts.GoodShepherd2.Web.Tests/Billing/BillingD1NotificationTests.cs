@@ -6,10 +6,11 @@
  * 主要功能與流程：測試在 F4 各自工作取得目前權威證據後才交 F5。以同 Channel 的兩教會並行、
  * 同聯絡人撤權和多種異常快照驗證拒絕，F5 為本案無網路替身。
  *
- * 使用邊界與維護：每個案例擁有合成授權來源與發送呼叫快照，沒有真實角色、金流、連線或會友。
+ * 使用邊界與維護：每個案例擁有合成授權來源與發送呼叫快照；每次 dispatcher 呼叫明確提供合成 F4 claim owner，沒有真實角色、金流、連線或會友。
  * 並行閘門於 finally 排空。卡片使用 SDK 真實模型，逐欄驗證公開署名、帳單月份及避免個資、金額和網址。
  */
 using System.Reflection;
+using System.Collections.Concurrent;
 using Line.Messaging;
 using LineMessagingProcessor.Core.Gateway;
 using Microsoft.Extensions.Configuration;
@@ -53,11 +54,12 @@ public sealed class BillingD1NotificationTests
         MatchSend(gateway, second, CreateGatewayResult(1));
         var service = Dispatcher(authority, gateway.Object);
         var ct = CancellationToken.None;
-        var pending = service.DispatchAsync(first.Scope, first.Intent, ct);
+        var f4Owner = Guid.NewGuid();
+        var pending = service.DispatchAsync(first.Scope, first.Intent, f4Owner, ct);
         try
         {
             Assert.Same(entered.Task, await Task.WhenAny(entered.Task, pending));
-            Assert.Equal(BillingD1DeliveryOutcome.Accepted, await service.DispatchAsync(second.Scope, second.Intent, ct));
+            Assert.Equal(BillingD1DeliveryOutcome.Accepted, await DispatchWithSyntheticOwner(service, second.Scope, second.Intent, ct));
         }
         finally
         {
@@ -66,8 +68,9 @@ public sealed class BillingD1NotificationTests
         }
 
         Assert.Equal(BillingD1DeliveryOutcome.Accepted, await pending);
+        Assert.Contains(f4Owner, authority.LeaseOwners);
         firstProof = first.Proof with { Contact = first.Proof.Contact with { IsBillingContact = false } };
-        Assert.Equal(BillingD1DeliveryOutcome.NotAuthorized, await service.DispatchAsync(first.Scope, first.Intent, ct));
+        Assert.Equal(BillingD1DeliveryOutcome.NotAuthorized, await DispatchWithSyntheticOwner(service, first.Scope, first.Intent, ct));
         gateway.Verify(f5 => f5.SendAsync(It.IsAny<PushScope>(), It.IsAny<IReadOnlyList<string>>(),
             It.IsAny<IReadOnlyList<ISendMessage>>(), MessageCategory.Transactional, first.Intent.Id.ToString("N"), ct), Times.Once);
         gateway.Verify(f5 => f5.SendAsync(It.IsAny<PushScope>(), It.IsAny<IReadOnlyList<string>>(),
@@ -84,22 +87,22 @@ public sealed class BillingD1NotificationTests
         var gateway = new Mock<ILinePushGateway>(MockBehavior.Strict);
         var ct = CancellationToken.None;
         var service = Dispatcher(authority, gateway.Object);
-        Assert.Equal(BillingD1DeliveryOutcome.Invalid, await service.DispatchAsync(
+        Assert.Equal(BillingD1DeliveryOutcome.Invalid, await DispatchWithSyntheticOwner(service,
             notice.Scope with { OrganizationId = Guid.NewGuid() }, notice.Intent, ct));
-        Assert.Equal(BillingD1DeliveryOutcome.Invalid, await service.DispatchAsync(
+        Assert.Equal(BillingD1DeliveryOutcome.Invalid, await DispatchWithSyntheticOwner(service,
             notice.Scope with { TenantId = Guid.NewGuid() }, notice.Intent, ct));
-        Assert.Equal(BillingD1DeliveryOutcome.Invalid, await service.DispatchAsync(
+        Assert.Equal(BillingD1DeliveryOutcome.Invalid, await DispatchWithSyntheticOwner(service,
             notice.Scope with { Product = "GoodGuild" }, notice.Intent, ct));
-        Assert.Equal(BillingD1DeliveryOutcome.Invalid, await service.DispatchAsync(
+        Assert.Equal(BillingD1DeliveryOutcome.Invalid, await DispatchWithSyntheticOwner(service,
             notice.Scope, notice.Intent with { Stage = BillingTimelineStage.Day5 }, ct));
-        Assert.Equal(BillingD1DeliveryOutcome.Invalid, await service.DispatchAsync(
+        Assert.Equal(BillingD1DeliveryOutcome.Invalid, await DispatchWithSyntheticOwner(service,
             notice.Scope, notice.Intent with { BillingContactId = Guid.Empty }, ct));
-        Assert.Equal(BillingD1DeliveryOutcome.Invalid, await service.DispatchAsync(
+        Assert.Equal(BillingD1DeliveryOutcome.Invalid, await DispatchWithSyntheticOwner(service,
             notice.Scope, notice.Intent with { Id = Guid.Empty }, ct));
         Assert.Equal(BillingD1DeliveryOutcome.NotDue, await Dispatcher(authority, gateway.Object, Due.AddTicks(-1))
-            .DispatchAsync(notice.Scope, notice.Intent, ct));
-        Assert.Equal(BillingD1DeliveryOutcome.Unavailable, await Dispatcher(authority, null).DispatchAsync(notice.Scope, notice.Intent, ct));
-        Assert.Equal(BillingD1DeliveryOutcome.Unavailable, await Dispatcher(null, gateway.Object).DispatchAsync(notice.Scope, notice.Intent, ct));
+            .DispatchAsync(notice.Scope, notice.Intent, Guid.NewGuid(), ct));
+        Assert.Equal(BillingD1DeliveryOutcome.Unavailable, await DispatchWithSyntheticOwner(Dispatcher(authority, null), notice.Scope, notice.Intent, ct));
+        Assert.Equal(BillingD1DeliveryOutcome.Unavailable, await DispatchWithSyntheticOwner(Dispatcher(null, gateway.Object), notice.Scope, notice.Intent, ct));
         gateway.VerifyNoOtherCalls();
     }
 
@@ -108,6 +111,8 @@ public sealed class BillingD1NotificationTests
     [InlineData("organization")]
     [InlineData("bill")]
     [InlineData("intent")]
+    [InlineData("channel-key")]
+    [InlineData("binding-version")]
     [InlineData("tenant")]
     [InlineData("contact")]
     [InlineData("merchant")]
@@ -122,17 +127,19 @@ public sealed class BillingD1NotificationTests
             "organization" => proof with { OrganizationId = Guid.NewGuid() },
             "bill" => proof with { Bill = proof.Bill with { Id = Guid.NewGuid() } },
             "intent" => proof with { Intent = proof.Intent with { Id = Guid.NewGuid() } },
+            "channel" => proof with { Intent = proof.Intent with { BillingChannelId = Guid.NewGuid() } },
+            "binding-version" => proof with { Intent = proof.Intent with { BillingBindingVersion = "other-binding" } },
             "tenant" => proof with { Contact = proof.Contact with { TenantId = Guid.NewGuid() } },
             "contact" => proof with { Contact = proof.Contact with { ContactId = Guid.NewGuid() } },
             "merchant" => proof with { Bill = proof.Bill with { Scope = proof.Bill.Scope with { MerchantId = "OtherShop" } } },
-            "channel" => proof with { ChannelKey = "12/34", ReservedChannelKey = "12/34" },
+            "channel-key" => proof with { ChannelKey = "12/34", ReservedChannelKey = "12/34" },
             _ => proof with { LineUserId = "unconfirmed-binding" }
         };
 
         var authority = new RecordingAuthority(_ => Task.FromResult<BillingD1RecipientProof?>(altered));
         var gateway = new Mock<ILinePushGateway>(MockBehavior.Strict);
         await Assert.ThrowsAsync<InvalidOperationException>(() => Dispatcher(authority, gateway.Object)
-            .DispatchAsync(notice.Scope, notice.Intent, CancellationToken.None));
+            .DispatchAsync(notice.Scope, notice.Intent, Guid.NewGuid(), CancellationToken.None));
         gateway.VerifyNoOtherCalls();
     }
 
@@ -160,7 +167,7 @@ public sealed class BillingD1NotificationTests
         var gateway = new Mock<ILinePushGateway>(MockBehavior.Strict);
         var authority = new RecordingAuthority(_ => Task.FromResult(altered));
         Assert.Equal(BillingD1DeliveryOutcome.NotAuthorized,
-            await Dispatcher(authority, gateway.Object).DispatchAsync(notice.Scope, notice.Intent, CancellationToken.None));
+            await DispatchWithSyntheticOwner(Dispatcher(authority, gateway.Object), notice.Scope, notice.Intent, CancellationToken.None));
         gateway.VerifyNoOtherCalls();
     }
 
@@ -174,7 +181,7 @@ public sealed class BillingD1NotificationTests
         MatchSend(gateway, notice, CreateGatewayResult(0, uncertain: true));
 
         Assert.Equal(BillingD1DeliveryOutcome.Uncertain, await Dispatcher(authority, gateway.Object)
-            .DispatchAsync(notice.Scope, notice.Intent, CancellationToken.None));
+            .DispatchAsync(notice.Scope, notice.Intent, Guid.NewGuid(), CancellationToken.None));
         gateway.VerifyAll();
         gateway.VerifyNoOtherCalls();
     }
@@ -220,6 +227,11 @@ public sealed class BillingD1NotificationTests
                 "Server=unopened.example;Database=synthetic;Integrated Security=true;Encrypt=true"),
             new FixedClock(now ?? Due), new BillingFlexBuilder(Settings(null)), authority, gateway);
 
+    /// <summary>每次離線送件都建立獨立合成 F4 claim owner，避免測試繞過正式 dispatcher 的 owner 參數契約。</summary>
+    private static Task<BillingD1DeliveryOutcome> DispatchWithSyntheticOwner(BillingD1NotificationDispatcher dispatcher,
+        JobScope scope, BillingJobIntent intent, CancellationToken cancellationToken) =>
+        dispatcher.DispatchAsync(scope, intent, Guid.NewGuid(), cancellationToken);
+
     /// <summary>只讀合成署名設定，沒有其他來源或外部設定。</summary>
     private static IConfiguration Settings(string? signature) => new ConfigurationBuilder()
         .AddInMemoryCollection(new Dictionary<string, string?> { ["GoodShepherd2:Billing:SenderName"] = signature }).Build();
@@ -243,11 +255,16 @@ public sealed class BillingD1NotificationTests
     /// <summary>一次短期合成 resolve，沒有 resource ownership 或跨測試快照。</summary>
     private sealed class RecordingAuthority(Func<BillingJobIntent, Task<BillingD1RecipientProof?>> read) : IBillingD1RecipientAuthority
     {
+        /// <summary>僅保存本案例驗證過的 F4 owner 純值，用來確認 dispatcher 沒有丟棄 claim fence。</summary>
+        internal ConcurrentBag<Guid> LeaseOwners { get; } = [];
+
         /// <summary>只能傳入當次 F4 已驗組織。同一教會可在下一次讀回不同的當前聯絡人授權。</summary>
-        public async Task<BillingD1DeliveryOutcome> WithCurrentRecipientAsync(JobScope scope, BillingJobIntent intent,
+        public async Task<BillingD1DeliveryOutcome> WithCurrentRecipientAsync(JobScope scope, BillingJobIntent intent, Guid leaseOwner,
             Func<BillingD1RecipientProof, CancellationToken, Task<BillingD1DeliveryOutcome>> deliver, CancellationToken cancellationToken)
         {
             Assert.Equal(new JobScope(Product, TestOrganization, intent.Scope.TenantId), scope);
+            Assert.NotEqual(Guid.Empty, leaseOwner);
+            LeaseOwners.Add(leaseOwner);
             cancellationToken.ThrowIfCancellationRequested();
             var proof = await read(intent);
             return proof is null ? BillingD1DeliveryOutcome.NotAuthorized : await deliver(proof, cancellationToken);
@@ -270,8 +287,10 @@ public sealed class BillingD1NotificationTests
             var tenant = Guid.NewGuid();
             var billId = Guid.NewGuid();
             var contact = Guid.NewGuid();
+            var channel = Guid.NewGuid();
             var billScope = new BillingTenantScope(tenant, "Synthetic", "TestShop");
-            var intent = new BillingJobIntent(Guid.NewGuid(), billScope, billId, BillingTimelineStage.Day1, Due, contact);
+            var intent = new BillingJobIntent(Guid.NewGuid(), billScope, billId, BillingTimelineStage.Day1, Due, contact,
+                channel, "binding-v1");
             var bill = new BillingD1BillReference(billId, billScope, new BillingMonth(2026, 11));
             return new Notice(new JobScope(Product, TestOrganization, tenant), intent,
                 new BillingD1RecipientProof(TestOrganization, intent, bill, new BillingContact(tenant, contact, true, true),

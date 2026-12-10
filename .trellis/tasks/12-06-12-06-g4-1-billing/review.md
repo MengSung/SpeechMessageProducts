@@ -39,3 +39,9 @@
 - 通過：已開帳重送逐項核對五階段工作與 1–3 個 D1 收件工作；缺工作、重複、錯 scope 或形狀漂移均拒絕。Published metadata 缺 `new_billingjob` 時，交易不送出。
 - 驗證：G4-1 authority＋Composition Release 104／104；Core BillingTimelineTests net10.0／net48 各 16／16；file documentation 3,323 檔零失敗；ProgressPage 28／28；C# UTF-8／CRLF 位元組檢查通過。
 - 限制：只完成 durable 工作 producer；F4 consumer／lease／ack、F5 Channel／binding generation fence、CR-A-014 新鮮 Published readback 與 LiveGS2 尚未完成。外部雙模型審查因供應商額度不足未完成，未標記為通過。
+
+## 2026-12-11 04:37 Asia/Taipei (UTC+08:00)｜D1 綁定世代與 F4 owner fence 本地複核
+
+- 本地檢查確認 D1 開帳快照包含原 Channel GUID 與 Account／Contact RowVersion；F4 消費重新比對當次 claim owner、原帳期、帳務聯絡人、目前 Channel 及綁定世代，並在 D365 lease 釋放後才呼叫 F5。授權上限為一分鐘且不超過 F4 lease。
+- Release 驗證為 D1 authority 3／3、完整 Web.Tests 2,696／2,696、Core Tests net10.0／net48 各 1,092／1,092、檔案說明 3,326 檔零失敗。這些均為離線 SDK／Host 合成案例。
+- CR-A-014 尚無本輪新鮮 Published readback，未連 D365、LINE 或銀行，未執行 LiveGS2。外部雙模型審查因供應商額度不足未完成，不標記為已通過。

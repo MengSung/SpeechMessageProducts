@@ -2,7 +2,7 @@
  * 檔案整體說明
  *
  * 目的與定位：提供計費測試的合成權威交易、獨立租戶、假 UTC 時鐘及只讀原單查詢。
- * 主要功能與流程：每個測試擁有一份快照；同物件鎖內分離所有候選，只在操作成功後交換。
+ * 主要功能與流程：每個測試擁有一份快照；同物件鎖內分離所有候選，只在操作成功後交換。預設 D1 聯絡人另帶合成 Channel 與綁定世代快照。
  * 使用邊界與維護：不開啟網路、檔案或真實金流，也沒有背景工作。注入故障只影響這次測試的候選。
  * 失敗與驗證：提供假權威關聯、傳輸停止狀態及發票 outbox 寫入故障，供決定性斷言回復、查詢先後及併行重送。
  */
@@ -21,7 +21,8 @@ internal sealed class BillingTestAuthority : IBillingAuthority, IBillingOrderQue
     internal BillingTestAuthority()
     {
         Scope = new BillingTenantScope(Guid.NewGuid(), "sinopac", "synthetic");
-        Contacts = [new BillingContact(Scope.TenantId, Guid.NewGuid(), IsBillingContact: true, IsActive: true)];
+        Contacts = [new BillingContact(Scope.TenantId, Guid.NewGuid(), IsBillingContact: true, IsActive: true,
+            ChannelId: Guid.NewGuid(), BindingVersion: "synthetic-binding-v1")];
     }
 
     /// <summary>本測試唯一授權的教會商店。</summary>
