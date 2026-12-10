@@ -94,4 +94,4 @@ ew_isemployee=true 僅供範本選取，法律適用及生效日仍待教會確�
 
 - 修正 CR-A-012 路由與 schema 驗證的建置缺口，新增 G3-4 goodshepherd20 專用 scope、環境鎖及只新增 plan gate。candidate 明列既有請假鍵欄、DateOnly、BigInt 與 GUID wire 型別，另外限制 UserOwned／Audit／Concurrency、Choice、lookup 與 Active key。
 - 定向測試 7／7 通過；Deployment.Tests Release/net10.0 4,170 通過、42 略過、0 失敗；檔案說明檢查 3,333／0，`git diff --check` 通過。略過項未計通過。
-- 目前只完成離線候選檢查，尚無 CR-A-012 新鮮 plan、apply、verify 或已發布讀回。外部雙模型審查因供應商額度不足未完成，沒有標記為通過。
+- Fresh goodshepherd20 export 與專用 CR-A-012 plan 已完成，plan SHA `4EDBEC8688F5AB0CBB1AB08FCBF009D6093F0AC5C3F660F805150016B1794788`，93 項 Create／Include、0 pending keys；含既有 new_blockeddate／new_leaverequest 新增欄鍵及三個新實體。apply、verify、LiveGS2 與 after export 尚未執行，待此 plan 的書面 apply 核准。外部雙模型審查因供應商額度不足未完成，沒有標記為通過。
