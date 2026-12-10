@@ -3,8 +3,8 @@
 目的與定位：G3-1 本人日曆的唯讀 D365 viewer/read authority，固定服務 goodshepherd20，並由 F6 actor
 重新確認 Contact 所屬教會與啟用測試租戶。
 主要功能與流程：viewer 讀取在單次 WhoAmI 核對的 lease 中重驗 Contact、Account 及教會時區，成功後只回傳
-CalendarScope 純值。Calendar read 先重驗當次 scope，再以 RetrieveAsIfPublished=false 讀 `new_calendarevent`
-欄型與 Active alternate key。若缺少能連回原業務來源的來源種類、原來源 ID、來源版本或本人擁有者欄，或缺少
+CalendarScope 純值。Calendar read 先重驗當次 scope，再以 RetrieveAsIfPublished=false 讀三個已發布實體的
+欄型、UserOwned／Audit／RowVersion 能力及 Active alternate key。若缺少能連回原業務來源的來源種類、原來源 ID、來源版本或本人擁有者欄，或缺少
 經驗證的 audience authority，就拒絕清單且不執行任何事件資料列查詢。合法零筆必須由完整權威查詢證明，不能
 以結構不足或來源缺席包裝成空行事曆。
 使用邊界與維護：只接受部署固定的 GoodShepherd2 測試組織，不信任 request 的教會或本人欄。Viewer actor
@@ -188,6 +188,7 @@ internal sealed class D365CalendarAuthority(IDataverseConnectionManager manager,
     private static bool HasCurrentPublishedEventShape(EntityMetadata metadata) =>
         metadata.LogicalName == EventTable &&
         metadata.PrimaryIdAttribute == "new_calendareventid" &&
+        HasRequiredTableSettings(metadata) &&
         HasAttribute<StringAttributeMetadata>(metadata, "new_name") &&
         HasLookup(metadata, "new_tenantid", "account") &&
         HasAttribute<PicklistAttributeMetadata>(metadata, "new_eventtype") &&
@@ -203,6 +204,7 @@ internal sealed class D365CalendarAuthority(IDataverseConnectionManager manager,
     /// <summary>核對 phase11 提醒資料列，提醒唯一鍵只能識別提醒，不代表來源或寄送已完成。</summary>
     private static bool HasCurrentPublishedReminderShape(EntityMetadata metadata) =>
         metadata.LogicalName == "new_eventreminder" && metadata.PrimaryIdAttribute == "new_eventreminderid" &&
+        HasRequiredTableSettings(metadata) &&
         HasAttribute<StringAttributeMetadata>(metadata, "new_name") &&
         HasLookup(metadata, "new_tenantid", "account") &&
         HasLookup(metadata, "new_eventid", EventTable) &&
@@ -216,6 +218,7 @@ internal sealed class D365CalendarAuthority(IDataverseConnectionManager manager,
     /// <summary>核對 phase11 無法服事日的 DateOnly 欄及正式主鍵，不推定不存在的來源版本。</summary>
     private static bool HasCurrentPublishedBlockedDateShape(EntityMetadata metadata) =>
         metadata.LogicalName == "new_blockeddate" && metadata.PrimaryIdAttribute == "new_blockeddateid" &&
+        HasRequiredTableSettings(metadata) &&
         HasAttribute<StringAttributeMetadata>(metadata, "new_name") &&
         HasLookup(metadata, "new_tenantid", "account") &&
         HasLookup(metadata, "new_contactid", "contact") &&
@@ -229,6 +232,11 @@ internal sealed class D365CalendarAuthority(IDataverseConnectionManager manager,
         HasAttribute<UniqueIdentifierAttributeMetadata>(metadata, "new_sourceid") &&
         HasAttribute<BigIntAttributeMetadata>(metadata, "new_sourceversion") &&
         HasLookup(metadata, "new_contactid", "contact");
+
+    /// <summary>日曆持久表須保留個人擁有權、稽核及 RowVersion 條件更新能力，缺任一項即拒絕發布讀取結果。</summary>
+    private static bool HasRequiredTableSettings(EntityMetadata metadata) =>
+        metadata.OwnershipType == OwnershipTypes.UserOwned && metadata.IsAuditEnabled?.Value == true &&
+        metadata.IsOptimisticConcurrencyEnabled == true;
 
     /// <summary>Lookup 必須只指向指定 entity，避免同名欄位把其他資料型別當作教會或受眾。</summary>
     private static bool HasLookup(EntityMetadata metadata, string field, string target) =>

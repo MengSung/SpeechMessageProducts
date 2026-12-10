@@ -4,7 +4,7 @@
 主要功能與流程：以固定 goodshepherd20 WhoAmI、兩間合成測試教會、兩位 Contact 及 12 月 8 日離線讀回欄鍵形狀建構 SDK。
 Viewer 測試讓第二個 actor 提交不屬於其租戶的 Contact，確定不取得任何他教會 scope。Read 測試讓兩個合法 scope 各自
 讀取 metadata，注入正式讀回中缺少的 source kind／ID／version／owner 欄，驗證不回傳合法空清單且不執行資料列查詢。
-使用邊界與維護：Moq 僅在測試方法區域模擬 SDK，所有 lease 均由 fixture 計數並在操作返回時 Dispose；測試沒有網路、LINE、D365 寫入或跨測例共享資料。結果只證明離線範圍隔離與 fail-closed，不代表實機 audience、來源交易或 LiveGS2 通過。
+使用邊界與維護：Moq 僅在測試方法區域模擬 SDK，所有 lease 均由 fixture 計數並在操作返回時 Dispose；測試以合成負向 metadata 驗證 OrganizationOwned、未稽核或無 RowVersion 能力不會進入資料列查詢。測試沒有網路、LINE、D365 寫入或跨測例共享資料。結果只證明離線範圍隔離與 fail-closed，不代表實機 audience、來源交易或 LiveGS2 通過。
 */
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
@@ -75,6 +75,44 @@ public sealed class D365CalendarAuthorityTests
             fixture.Authority.ReadAsync(Fixture.Request(fixture.ChurchA, fixture.ContactA), 500, default));
 
         Assert.Contains("受眾", failure.Message, StringComparison.Ordinal);
+        Assert.Equal(0, fixture.RowQueries);
+        Assert.Equal(0, fixture.Writes);
+        Assert.Equal(3, fixture.MetadataReads);
+        Assert.Equal(1, fixture.LeaseDisposals);
+        Assert.Equal(1, fixture.LeaseFaults);
+    }
+
+    /// <summary>任一日曆實體缺少個人擁有權、稽核或 RowVersion 時，在任何事件資料列查詢前拒絕。</summary>
+    [Theory]
+    [InlineData("new_calendarevent", "ownership")]
+    [InlineData("new_calendarevent", "audit")]
+    [InlineData("new_calendarevent", "concurrency")]
+    [InlineData("new_eventreminder", "ownership")]
+    [InlineData("new_eventreminder", "audit")]
+    [InlineData("new_eventreminder", "concurrency")]
+    [InlineData("new_blockeddate", "ownership")]
+    [InlineData("new_blockeddate", "audit")]
+    [InlineData("new_blockeddate", "concurrency")]
+    public async Task ReadAsync_UnsafePublishedTableSettingsFailBeforeAnyEventRowQuery(string table, string fault)
+    {
+        var fixture = new Fixture();
+        fixture.AlterMetadata(table, metadata =>
+        {
+            switch (fault)
+            {
+                case "ownership": metadata.OwnershipType = OwnershipTypes.OrganizationOwned; break;
+                case "audit": metadata.IsAuditEnabled = new BooleanManagedProperty(false); break;
+                case "concurrency":
+                    typeof(EntityMetadata).GetProperty(nameof(EntityMetadata.IsOptimisticConcurrencyEnabled))!
+                        .SetValue(metadata, false);
+                    break;
+                default: throw new ArgumentOutOfRangeException(nameof(fault));
+            }
+        });
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            fixture.Authority.ReadAsync(Fixture.Request(fixture.ChurchA, fixture.ContactA), 500, default));
+
         Assert.Equal(0, fixture.RowQueries);
         Assert.Equal(0, fixture.Writes);
         Assert.Equal(3, fixture.MetadataReads);
@@ -183,6 +221,9 @@ public sealed class D365CalendarAuthorityTests
         internal int RowQueries { get; private set; }
         internal int Writes { get; private set; }
 
+        /// <summary>只改動本 fixture 的合成已發布 metadata，用於注入表級設定漂移。</summary>
+        internal void AlterMetadata(string logicalName, Action<EntityMetadata> alter) => alter(metadata[logicalName]);
+
         /// <summary>固定日期窗口只供核心輸入檢查，測試不解釋或跨轉換本地時間。</summary>
         internal static CalendarReadRequest Request(Guid church, Guid contact) => new(
             new CalendarScope(Organization, church, contact, "Asia/Taipei"),
@@ -201,7 +242,7 @@ public sealed class D365CalendarAuthorityTests
         /// <summary>建立 Phase 11 公告事件的欄位與 Active alternate key。</summary>
         private static EntityMetadata CurrentEventMetadata()
         {
-            var entity = new EntityMetadata { LogicalName = "new_calendarevent" };
+            var entity = CurrentUserOwnedAuditedConcurrentEntity("new_calendarevent");
             Set(entity, nameof(EntityMetadata.PrimaryIdAttribute), "new_calendareventid");
             Set(entity, nameof(EntityMetadata.Attributes), new AttributeMetadata[]
             {
@@ -231,7 +272,7 @@ public sealed class D365CalendarAuthorityTests
         /// <summary>建立 Phase 11 提醒原始欄位及 new_reminderkey Active key。</summary>
         private static EntityMetadata CurrentReminderMetadata()
         {
-            var entity = new EntityMetadata { LogicalName = "new_eventreminder" };
+            var entity = CurrentUserOwnedAuditedConcurrentEntity("new_eventreminder");
             Set(entity, nameof(EntityMetadata.PrimaryIdAttribute), "new_eventreminderid");
             Set(entity, nameof(EntityMetadata.Attributes), new AttributeMetadata[]
             {
@@ -259,7 +300,7 @@ public sealed class D365CalendarAuthorityTests
         /// <summary>建立 Phase 11 無法服事日 DateOnly 欄位；此 entity 沒有核對來源版本欄。</summary>
         private static EntityMetadata CurrentBlockedDateMetadata()
         {
-            var entity = new EntityMetadata { LogicalName = "new_blockeddate" };
+            var entity = CurrentUserOwnedAuditedConcurrentEntity("new_blockeddate");
             Set(entity, nameof(EntityMetadata.PrimaryIdAttribute), "new_blockeddateid");
             Set(entity, nameof(EntityMetadata.Attributes), new AttributeMetadata[]
             {
@@ -280,6 +321,20 @@ public sealed class D365CalendarAuthorityTests
             LogicalName = name,
             DateTimeBehavior = behavior == "DateOnly" ? DateTimeBehavior.DateOnly : DateTimeBehavior.UserLocal
         };
+
+        /// <summary>建構已發布基線要求的表級 metadata，不代表 SDK 實機讀回。</summary>
+        private static EntityMetadata CurrentUserOwnedAuditedConcurrentEntity(string logicalName)
+        {
+            var metadata = new EntityMetadata
+            {
+                LogicalName = logicalName,
+                OwnershipType = OwnershipTypes.UserOwned,
+                IsAuditEnabled = new BooleanManagedProperty(true)
+            };
+            typeof(EntityMetadata).GetProperty(nameof(EntityMetadata.IsOptimisticConcurrencyEnabled))!
+                .SetValue(metadata, true);
+            return metadata;
+        }
 
         /// <summary>以獨立 Entity 回傳已啟用本產品測試租戶及正式時區。</summary>
         private static Entity ChurchEntity(Guid id) => new("account", id)
