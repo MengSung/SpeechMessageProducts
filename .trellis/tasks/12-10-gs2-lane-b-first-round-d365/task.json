@@ -5,7 +5,7 @@
   "description": "依 2026-12-10 第 3 版三線指示，從已提交 SHA 與回執接續線 B，完成可在測試環境安全完成的第一輪資料端、Host/F4、LiveGS2、報告與整合。外部雙模型審查依使用者指示暫停。",
   "status": "in_progress",
   "currentPhase": "implementation",
-  "nextAction": "按第 3 版 §5 續做 G2-1 缺少的 Prayer／Proxy 資料端與 F4 接線的可離線候選及組合測試，保留未具同交易權威時的拒絕路徑；並續查 G1-6 R2-B-006。整合工作樹其他候選未提交檔案清除前不快轉整合。",
+  "nextAction": "G1-7 仍是第一個未完成包。沿既有 CX-035 A 與 CR-B-005／009／010 候選，繼續完成 MemberBinding／ProxyRegistration 用途接手與 AddLaneB 入口；新鮮 Published 欄鍵與同交易 owner 未交付前維持 fail closed。不可等待外部條件，平行續做 G1-6 後續包的本地部分；G1-6 R2-B-006 仍待 g201 new_pastoralnode F8 權限讀回。下一批按序接續 G2-1 Prayer／Proxy、G2-3、G2-4、G3-1、G3-3、G4-5、G5-4。",
   "dev_type": null,
   "scope": "好牧人 2.0 第一輪補完：G1-7、G1-6、G2-1、G2-3、G2-4、G3-1、G3-3、G4-5、G5-4；僅 goodshepherd20 測試組織與核定測試教會；線 B 不寫 D365 結構；外部雙模型審查暫停",
   "package": null,
@@ -23,6 +23,6 @@
   "children": [],
   "parent": null,
   "relatedFiles": [],
-  "notes": "",
+  "notes": "2026-12-10 19:30 Asia/Taipei：補入 G1-7/G1-6/G2-3/G2-4/G3-1/G3-3/G4-5 本地 Release 重驗報告與摘要回執。G1-7、G1-6 及後續包仍依各報告所列 D365 欄鍵、交易 owner／權限、外部手持條件保持未完成。外部雙模型審查因供應商額度不足未完成，不呼叫外部模型；本輪未連 D365／LINE／發票平台或執行 LiveGS2。最新線 B commit 8ef0d864b，尚未推送。",
   "meta": {}
 }
