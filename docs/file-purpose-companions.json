@@ -138,4 +138,4 @@
   "d365/schema/platform/f9-approval.schema.json": "定義F9共用審核單的UserOwned表、樂觀並行、租戶／類型／主體實體／正式事件ID四欄唯一鍵，以及token SHA-256、UTC到期／決定、決定者及伺服器保存原因與授權功能。只宣告新增metadata，不包含明文憑證、不執行寫入；正式部署須先保全原baseline、計畫審查與測試鎖，離線解析不能冒稱實機Active索引或CAS已驗。",
   "d365/schema/goodshepherd.phase12-lifecycle-persistence.schema.json": "CR-A-015 試用生命週期續作的【暫定】phase 12 候選，只限 goodshepherd20，宣告 Account.new_trialgeneration 與五張 UserOwned、Audit=true、樂觀並行旁表及 Active 鍵。由顯式 phase loader 與 strict validator 載入，不自動套用；BigInt、欄位、合併策略及索引仍需新鮮已發布 metadata 核對，檔案不是部署授權或資料列證據。"
 ,
-  "d365/seed/goodshepherd/leave-types.json": "GS-D8 假別範本版本 1，僅適用 new_isemployee=true 的同工。每列標記 provisional、須教會確認，並以 pending-church-confirmation 表示法定額度尚未核定；範本不可在教會確認前啟用為有效假別。此 JSON 是 GoodShepherd.Core 條件內嵌的固定模板，不含教會資料、個資、憑證或任何部署／寫入證據。檔案中的來源日期只記錄建立版次，不替代法規版本與教會生效日。"}
+  "d365/seed/goodshepherd/leave-types.json": "GS-D8 暫定假別範本版本 2，僅適用 new_isemployee=true 的同工。法規基準日 2026-12-11，列出勞動基準法、勞工請假規則與性別平等工作法當日已生效的最低假期數值；每列仍標 provisional 並要求教會確認，範本日期不等於教會生效日。2026-12-02 性別平等工作法修正條文尚未生效，因此本版依修正前有效條文。JSON 不含教會資料、個資、憑證或部署／寫入證據."}

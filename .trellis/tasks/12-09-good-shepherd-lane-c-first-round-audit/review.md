@@ -76,3 +76,9 @@
 - The focused synthetic regression passed 8/8. Full Deployment.Tests Release/net10.0 passed 4,160, skipped 42, failed 0. The skipped cases remain unverified. File documentation passed 3,329/0, changed C# byte checks passed, and `git diff --check` passed.
 - goodshepherd20 fresh metadata export succeeded and the CR-A-011 plan contained 47 Create/Include operations with zero pending keys. No apply or schema write ran. The prior apply `FileNotFoundException` remains undiagnosed, so the apply retry gate is still open.
 - External dual-model review remains incomplete due to provider quota exhaustion. This is local verification only and is not a passed external review.
+## 2026-12-11 00:43 Asia/Taipei (UTC+08:00)｜GS-D8 版本 2 假別數值範本
+
+- 以當日有效的勞動基準法、勞工請假規則與性別平等工作法，將 d365/seed/goodshepherd/leave-types.json 更新為 9 種 provisional 範本。
+ew_isemployee=true 僅供範本選取，法律適用及生效日仍待教會確認。條文來源與尚未生效修法說明已記在 G3-0 報告及 JSON companion。
+- JSON 解析及逐列條件驗證通過，規則欄位各小於 600 字元；G3ProductCandidateTests Release 36／36，檔案說明 3,329／0，git diff --check 通過。未寫入或讀回 D365。
+- 外部雙模型審查因供應商額度不足未完成，維持未完成，未標示為通過。

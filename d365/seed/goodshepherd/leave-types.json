@@ -1,95 +1,281 @@
 {
   "schemaVersion": 1,
   "source": {
-    "document": "GS-D8 暫定版 v1；2026-12-08 建立。僅限 new_isemployee=true；教會確認前不得視為生效假別或法定數值。",
-    "templateVersion": 1,
+    "document": "GS-D8 暫定版 v2；法規基準日 2026-12-11。數值是法定最低給假基準，僅供教會確認前的版本化範本，不是已生效的教會規則。",
+    "templateVersion": 2,
+    "templateDate": "2026-12-11",
+    "legalBaselineAsOf": "2026-12-11",
     "status": "provisional",
     "churchConfirmationRequired": true,
-    "entitlementValues": "pending-church-confirmation"
+    "entitlementValues": "statutory-minimums-filled-provisional",
+    "eligibilityField": "new_isemployee",
+    "eligibilityValue": true,
+    "eligibilityPolicy": "new_isemployee=true is a template-selection condition only; it does not determine statutory employee status or the churchs legal coverage."
   },
   "rows": [
     {
       "code": "annual-leave",
-      "version": 1,
-      "name": "特別休假（暫定範本）",
-      "effectiveFrom": "2026-12-08",
+      "version": 2,
+      "name": "特別休假（法定最低基準，待教會確認）",
+      "effectiveFrom": "2026-12-11",
       "rules": {
         "status": "provisional",
         "employeeOnly": true,
         "eligibilityField": "new_isemployee",
         "eligibilityValue": true,
         "churchConfirmationRequired": true,
-        "entitlementValues": "pending-church-confirmation"
+        "entitlementUnit": "workday",
+        "entitlementByContinuousService": [
+          {
+            "fromMonths": 6,
+            "toMonthsExclusive": 12,
+            "days": 3
+          },
+          {
+            "fromMonths": 12,
+            "toMonthsExclusive": 24,
+            "days": 7
+          },
+          {
+            "fromMonths": 24,
+            "toMonthsExclusive": 36,
+            "days": 10
+          },
+          {
+            "fromMonths": 36,
+            "toMonthsExclusive": 60,
+            "days": 14
+          },
+          {
+            "fromMonths": 60,
+            "toMonthsExclusive": 120,
+            "days": 15
+          },
+          {
+            "fromMonths": 120,
+            "daysPerAdditionalYear": 1,
+            "maximumDays": 30
+          }
+        ],
+        "legalBasis": [
+          "勞動基準法第38條",
+          "勞動基準法施行細則第24條"
+        ]
       }
     },
     {
       "code": "ordinary-sick-leave",
-      "version": 1,
-      "name": "普通傷病假（暫定範本）",
-      "effectiveFrom": "2026-12-08",
+      "version": 2,
+      "name": "普通傷病假（法定最低基準，待教會確認）",
+      "effectiveFrom": "2026-12-11",
       "rules": {
         "status": "provisional",
         "employeeOnly": true,
         "eligibilityField": "new_isemployee",
         "eligibilityValue": true,
         "churchConfirmationRequired": true,
-        "entitlementValues": "pending-church-confirmation"
+        "entitlementUnit": "calendarDay",
+        "nonHospitalizedMaximumDaysPerYear": 30,
+        "outpatientCancerTreatmentAndMedicallyRequiredPregnancyRestCountAsHospitalized": true,
+        "halfPayForFirstThirtyDaysPerYear": true,
+        "protectionFromAdverseActionThresholdDaysPerYear": 10,
+        "legalBasis": [
+          "勞工請假規則第4條",
+          "勞工請假規則第9條之1"
+        ],
+        "hospitalizedLimit": {
+          "periodYears": 2,
+          "maximumYears": 1
+        },
+        "combinedNonHospitalizedAndHospitalizedLimit": {
+          "periodYears": 2,
+          "maximumYears": 1
+        }
       }
     },
     {
       "code": "personal-leave",
-      "version": 1,
-      "name": "事假（暫定範本）",
-      "effectiveFrom": "2026-12-08",
+      "version": 2,
+      "name": "事假（含家庭照顧假法定額度，待教會確認）",
+      "effectiveFrom": "2026-12-11",
       "rules": {
         "status": "provisional",
         "employeeOnly": true,
         "eligibilityField": "new_isemployee",
         "eligibilityValue": true,
         "churchConfirmationRequired": true,
-        "entitlementValues": "pending-church-confirmation"
+        "entitlementUnit": "workday",
+        "personalLeaveMaximumDaysPerYear": 14,
+        "familyCareLeaveMaximumDaysPerYear": 7,
+        "familyCareLeaveCountedWithinPersonalLeave": true,
+        "familyCareLeaveMayUseHourlyUnits": true,
+        "wagePaid": false,
+        "legalBasis": [
+          "勞工請假規則第7條"
+        ]
       }
     },
     {
       "code": "marriage-leave",
-      "version": 1,
-      "name": "婚假（暫定範本）",
-      "effectiveFrom": "2026-12-08",
+      "version": 2,
+      "name": "婚假（法定最低基準，待教會確認）",
+      "effectiveFrom": "2026-12-11",
       "rules": {
         "status": "provisional",
         "employeeOnly": true,
         "eligibilityField": "new_isemployee",
         "eligibilityValue": true,
         "churchConfirmationRequired": true,
-        "entitlementValues": "pending-church-confirmation"
+        "entitlementUnit": "workday",
+        "days": 14,
+        "wagePaid": true,
+        "legalBasis": [
+          "勞工請假規則第2條；2026-10-01生效"
+        ]
       }
     },
     {
       "code": "bereavement-leave",
-      "version": 1,
-      "name": "喪假（暫定範本）",
-      "effectiveFrom": "2026-12-08",
+      "version": 2,
+      "name": "喪假（法定最低基準，待教會確認）",
+      "effectiveFrom": "2026-12-11",
       "rules": {
         "status": "provisional",
         "employeeOnly": true,
         "eligibilityField": "new_isemployee",
         "eligibilityValue": true,
         "churchConfirmationRequired": true,
-        "entitlementValues": "pending-church-confirmation"
+        "entitlementUnit": "workday",
+        "paidDaysByRelationship": [
+          {
+            "relationships": [
+              "父母",
+              "養父母",
+              "繼父母",
+              "配偶"
+            ],
+            "days": 8
+          },
+          {
+            "relationships": [
+              "祖父母",
+              "子女",
+              "配偶之父母",
+              "配偶之養父母",
+              "配偶之繼父母"
+            ],
+            "days": 6
+          },
+          {
+            "relationships": [
+              "曾祖父母",
+              "兄弟姊妹",
+              "配偶之祖父母"
+            ],
+            "days": 3
+          }
+        ],
+        "legalBasis": [
+          "勞工請假規則第3條"
+        ]
       }
     },
     {
       "code": "maternity-leave",
-      "version": 1,
-      "name": "產假（暫定範本）",
-      "effectiveFrom": "2026-12-08",
+      "version": 2,
+      "name": "產假及流產假（法定最低基準，待教會確認）",
+      "effectiveFrom": "2026-12-11",
       "rules": {
         "status": "provisional",
         "employeeOnly": true,
         "eligibilityField": "new_isemployee",
         "eligibilityValue": true,
         "churchConfirmationRequired": true,
-        "entitlementValues": "pending-church-confirmation"
+        "entitlementUnit": "calendarDay",
+        "deliveryDays": 56,
+        "miscarriageDaysByPregnancyMonths": [
+          {
+            "fromMonthsInclusive": 3,
+            "days": 28
+          },
+          {
+            "fromMonthsInclusive": 2,
+            "toMonthsExclusive": 3,
+            "days": 7
+          },
+          {
+            "toMonthsExclusive": 2,
+            "days": 5
+          }
+        ],
+        "deliveryAndAtLeastThreeMonthMiscarriageWageRule": {
+          "serviceMonthsAtLeast": 6,
+          "fullWage": true,
+          "otherwiseHalfWage": true
+        },
+        "legalBasis": [
+          "勞動基準法第50條",
+          "性別平等工作法第15條"
+        ]
+      }
+    },
+    {
+      "code": "menstrual-leave",
+      "version": 2,
+      "name": "生理假（法定最低基準，待教會確認）",
+      "effectiveFrom": "2026-12-11",
+      "rules": {
+        "status": "provisional",
+        "employeeOnly": true,
+        "eligibilityField": "new_isemployee",
+        "eligibilityValue": true,
+        "churchConfirmationRequired": true,
+        "entitlementUnit": "calendarDay",
+        "maximumDaysPerMonth": 1,
+        "daysPerYearNotCountedAsSickLeave": 3,
+        "remainingDaysCountAsSickLeave": true,
+        "halfPay": true,
+        "legalBasis": [
+          "性別平等工作法第14條"
+        ]
+      }
+    },
+    {
+      "code": "prenatal-examination-leave",
+      "version": 2,
+      "name": "產檢假（法定最低基準，待教會確認）",
+      "effectiveFrom": "2026-12-11",
+      "rules": {
+        "status": "provisional",
+        "employeeOnly": true,
+        "eligibilityField": "new_isemployee",
+        "eligibilityValue": true,
+        "churchConfirmationRequired": true,
+        "entitlementUnit": "workday",
+        "days": 7,
+        "wagePaid": true,
+        "legalBasis": [
+          "性別平等工作法第15條第4項至第7項"
+        ]
+      }
+    },
+    {
+      "code": "partner-prenatal-and-childbirth-leave",
+      "version": 2,
+      "name": "陪產檢及陪產假（法定最低基準，待教會確認）",
+      "effectiveFrom": "2026-12-11",
+      "rules": {
+        "status": "provisional",
+        "employeeOnly": true,
+        "eligibilityField": "new_isemployee",
+        "eligibilityValue": true,
+        "churchConfirmationRequired": true,
+        "entitlementUnit": "workday",
+        "days": 7,
+        "wagePaid": true,
+        "legalBasis": [
+          "性別平等工作法第15條第5項至第7項"
+        ]
       }
     }
   ]
