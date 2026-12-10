@@ -1,5 +1,12 @@
 # G4-2 試用轉正取消與名額釋放 本地檢查
 
+## 2026-12-10 09:35 Asia/Taipei（本地複核）
+
+- 本地檢查：`D365TrialLifecycleStore` 對六個目標 Published metadata 先行守門。CR-A-015 兩個支援實體須符合暫定 Primary ID／Name、Owner／Audit／RowVersion、必填欄位、RequiredLevel、型別、Account Lookup 與精確 Active key；任何 gate 不符都不能觸碰業務列。四個 authority 在 metadata 全部符合後仍回固定契約拒絕，因此沒有假報持久操作成功。
+- 驗證：G4-2 metadata gate Release 34／34；完整 Web.Tests Release 2,430／2,430，零失敗、零略過；文件守門 3,269 檔零失敗；五個 G4-2 修改 C# 檔 UTF-8 無 BOM、純 CRLF、末尾 CRLF；`git diff --check` 通過。
+- 實際邊界：CR-A-015 的世代欄與五個旁表均未有本輪 Published SDK 讀回。兩個支援實體 RequiredLevel、Choice 標籤、Lookup cascade 與 F12／F4 同交易入口仍待線 C 核對。沒有連 D365、銀行或 LINE，沒有建立測試資料或沙箱訂單，CX-004 未知原單未碰。
+- 外部雙模型審查因供應商額度不足未完成。未呼叫外部模型，本地結果不代表雙模型審查通過，也不代表 G4-2 或第一輪交付驗收完成。
+
 2026-12-06 18:37 Asia/Taipei (UTC+08:00)｜候選 c4bd5e394，合併與推送仍待本包整合次序及 05 §4 門檻。
 
 - 本地證據：Release Core 雙目標各 694，其中定向 10；Web F4 原試用鍵與 F6/F8 核驗 56。原單 P/C 互斥、同名額 30 天、雙教會清理與確定排空。

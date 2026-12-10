@@ -207,17 +207,26 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
         var keys = metadata.Keys?.Where(candidate => candidate.KeyAttributes is not null &&
             candidate.KeyAttributes.SequenceEqual(keyFields, StringComparer.Ordinal)).ToArray();
         var attributes = metadata.Attributes;
-        bool validFields = logicalName == TrialJob
-            ? HasRequiredAccountLookup(metadata, "new_tenantid") && HasRequiredAccountLookup(metadata, "new_trialid") &&
-                HasBigInt(metadata, "new_generation") &&
-                attributes?.OfType<PicklistAttributeMetadata>().Count(attribute => attribute.LogicalName == "new_jobkind") == 1
-            : HasRequiredAccountLookup(metadata, "new_tenantid") && HasRequiredAccountLookup(metadata, "new_trialid") &&
-                HasBigInt(metadata, "new_generation") && HasUniqueAttributes(metadata, keyFields) &&
-                attributes?.OfType<StringAttributeMetadata>().Count(attribute => attribute.LogicalName == "new_incidentkey") == 1;
+        string keyName = logicalName == TrialJob
+            ? "new_ak_gs2trialjob_scope" : "new_ak_gs2lifecycleincident_key";
+        var key = keys?.SingleOrDefault(candidate => candidate.LogicalName == keyName);
+        bool validCommonFields = HasRequiredSupportAccountLookup(metadata, "new_tenantid") &&
+            HasRequiredSupportAccountLookup(metadata, "new_trialid") && HasRequiredBigInt(metadata, "new_generation");
+        bool validSpecificFields = logicalName == TrialJob
+            ? HasRequiredString(metadata, "new_jobkey") && HasRequired<PicklistAttributeMetadata>(metadata, "new_jobkind") &&
+                HasRequired<DateTimeAttributeMetadata>(metadata, "new_dueon") &&
+                HasRequiredString(metadata, "new_operationid") && HasRequired<PicklistAttributeMetadata>(metadata, "new_jobstatus") &&
+                HasRequiredBigInt(metadata, "new_fence")
+            : HasRequiredString(metadata, "new_operationid") && HasRequiredString(metadata, "new_incidentkey") &&
+                HasRequired<PicklistAttributeMetadata>(metadata, "new_anomalykind") &&
+                HasRequired<PicklistAttributeMetadata>(metadata, "new_incidentstatus") &&
+                HasRequired<BooleanAttributeMetadata>(metadata, "new_notificationrequested");
+        bool validName = HasRequiredString(metadata, "new_name");
 
         if (metadata.PrimaryIdAttribute != logicalName + "id" || metadata.PrimaryNameAttribute != "new_name" ||
             metadata.OwnershipType != OwnershipTypes.UserOwned || metadata.IsAuditEnabled?.Value != true ||
-            metadata.IsOptimisticConcurrencyEnabled != true || !validFields || keys is not [{ EntityKeyIndexStatus: EntityKeyIndexStatus.Active }])
+            metadata.IsOptimisticConcurrencyEnabled != true || !validName || !validCommonFields || !validSpecificFields ||
+            key is not { EntityKeyIndexStatus: EntityKeyIndexStatus.Active })
             throw new D365TrialLifecycleContractException();
     }
 
@@ -233,4 +242,27 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
     /// <summary>只接受正式 Int64 metadata，避免把選項整數或系統 versionnumber 當業務世代。</summary>
     private static bool HasBigInt(EntityMetadata metadata, string field) =>
         metadata.Attributes?.OfType<BigIntAttributeMetadata>().Count(attribute => attribute.LogicalName == field) == 1;
+
+    /// <summary>要求單一正確型別、ApplicationRequired 且不重複的候選支援欄位。</summary>
+    private static bool HasRequired<TMetadata>(EntityMetadata metadata, string field)
+        where TMetadata : AttributeMetadata => metadata.Attributes?.OfType<TMetadata>()
+            .Where(attribute => attribute.LogicalName == field)
+            .Select(attribute => attribute.RequiredLevel?.Value == AttributeRequiredLevel.ApplicationRequired)
+            .ToArray() is [true];
+
+    /// <summary>必要字串欄位須以唯一的 String metadata 讀回。</summary>
+    private static bool HasRequiredString(EntityMetadata metadata, string field) =>
+        HasRequired<StringAttributeMetadata>(metadata, field);
+
+    /// <summary>必要 BigInt 世代與 Fence 欄位須以唯一的 BigInt metadata 讀回。</summary>
+    private static bool HasRequiredBigInt(EntityMetadata metadata, string field) =>
+        HasRequired<BigIntAttributeMetadata>(metadata, field);
+
+    /// <summary>續作實體的 Account Lookup 必須唯一、必填且只指向 account。</summary>
+    private static bool HasRequiredSupportAccountLookup(EntityMetadata metadata, string field) =>
+        metadata.Attributes?.OfType<LookupAttributeMetadata>()
+            .Where(attribute => attribute.LogicalName == field)
+            .Select(attribute => attribute.RequiredLevel?.Value == AttributeRequiredLevel.ApplicationRequired &&
+                attribute.Targets is { Length: 1 } targets && targets[0] == "account")
+            .ToArray() is [true];
 }
