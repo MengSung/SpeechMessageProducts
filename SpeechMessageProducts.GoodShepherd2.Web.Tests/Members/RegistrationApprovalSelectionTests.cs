@@ -781,7 +781,7 @@ public sealed class RegistrationApprovalSelectionTests
         Assert.Equal(1, sdk.RecoveryReads);
     }
 
-    /// <summary>以合成原 F9 決定 UTC 到同 Channel 的供應商回執量測。斷言 59 與 60 秒完成、61 秒逾時，缺回執或 Channel 錯配時維持結果未知。</summary>
+    /// <summary>以合成原 F9 決定 UTC 到同 Channel 的供應商回執量測。斷言 59 與 60 秒內確認、61 秒逾期確認，缺回執或 Channel 錯配時維持結果未知。</summary>
     [Theory]
     [InlineData(59, true, false, Result.ConfirmedWithinMinute)]
     [InlineData(60, true, false, Result.ConfirmedWithinMinute)]
@@ -798,6 +798,31 @@ public sealed class RegistrationApprovalSelectionTests
             ? new MenuReceipt(wrongChannel ? Guid.NewGuid() : saved.Channel, saved.Operation, Now.AddSeconds(seconds))
             : null;
         Assert.Equal(expected, Measure(saved, provider));
+    }
+
+    /// <summary>
+    /// F4 供應商第一次確認逾時時先回結果未知，再只按原續作鍵讀回 59 秒內的同 Channel 回執；
+    /// 合成傳輸注入 TimeoutException，斷言原 F9 交易只寫一次且沒有建立替代意圖。
+    /// </summary>
+    [Fact]
+    public void Register_Approved_MenuProviderTimeout_ReconcilesSameIntentWithoutResubmittingDecision()
+    {
+        var sdk = new SyntheticApprovalSdk();
+        var choice = Assert.IsType<Selection>(sdk.Select(sdk.Original, sdk.Candidates[0].Id, false));
+        Assert.Equal(Result.Committed, sdk.Confirm(sdk.Original, choice, sdk.OriginalCard, Now));
+        var original = Assert.IsType<DecisionReceipt>(sdk.ReadReceipt());
+
+        Assert.Throws<TimeoutException>(() => ReadMenuProviderWithTimeout());
+        MenuReceipt? firstRead = null;
+        Assert.Equal(Result.Unknown, Measure(original, firstRead));
+
+        var reconciled = new MenuReceipt(original.Channel, original.Operation, original.DecidedAt.AddSeconds(59));
+        Assert.Equal(Result.ConfirmedWithinMinute, Measure(original, reconciled));
+        Assert.Equal(1, sdk.Writes);
+        Assert.Equal(original, sdk.ReadReceipt());
+
+        static MenuReceipt? ReadMenuProviderWithTimeout() =>
+            throw new TimeoutException("合成 F4 供應商確認逾時。");
     }
 
     /// <summary>未知、錯作業或錯 Channel 均維持待對帳，只有可信 UTC 確認能計算實際秒數。</summary>

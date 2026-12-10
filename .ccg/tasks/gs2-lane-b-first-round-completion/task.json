@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "完成G2-1代登Channel fencing提交後，續處理G1-7、G1-6及後續未結包",
+  "nextAction": "G1-7：使用 2026-12-10 13:54 新鮮 metadata 精確缺項回執，續做不依賴 CR-B-009/010 發布與用途交易 owner 的離線驗收；提交本次 F4 timeout 對帳測試後，依序處理 G1-6、G2-1 及後續包。",
   "createdAt": "2026-12-10T09:53:00Z",
   "branch": "gs2/lane-b"
 }
