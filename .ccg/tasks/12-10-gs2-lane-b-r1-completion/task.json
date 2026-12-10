@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "G1-7 ProxyRegistration owner、三用途完整 Host/F4、fresh schema與LiveGS2仍缺；G1-6 new_tenantsetting key差異待線C對帳。G2-1 Prayer/proxy writer、G2-3 Care outbox/F4、G2-4 D365/F5 authority、G3-1 D365 writer/reminder outbox/F4、G3-3 slot CAS/defaults/F4/F5仍缺。G4-5 Billing publisher／Outbox owner與正式 invoice ledger payload adapter 未接；本輪 Web 訂閱定向 61/61 通過，E0／測試字軌／平台讀回待補。接續 G5-4 可離線部分。",
+  "nextAction": "G1-7 ProxyRegistration owner、三用途完整 Host/F4、fresh schema與LiveGS2仍缺；G1-6 new_tenantsetting key差異待線C對帳。G2-1 Prayer/proxy writer、G2-3 Care outbox/F4、G2-4 D365/F5 authority、G3-1 D365 writer/reminder outbox/F4、G3-3 slot CAS/defaults/F4/F5仍缺。G4-5 Billing publisher／Outbox owner與正式 invoice ledger payload adapter 未接；Web訂閱定向61/61已驗，E0／測試字軌／平台讀回待補。G5-4 §15.6 Retention All Jobs/F4 or pending與Ready Source policy離線15/15通過，實際測試站F4清冊與保留腳本讀回仍待。第一輪尚未完成。",
   "createdAt": "2026-12-10T23:21:00+08:00",
   "branch": "gs2/lane-b"
 }
