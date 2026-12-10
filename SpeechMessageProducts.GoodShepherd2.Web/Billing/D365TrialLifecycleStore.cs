@@ -213,15 +213,17 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
         bool validCommonFields = HasRequiredSupportAccountLookup(metadata, "new_tenantid") &&
             HasRequiredSupportAccountLookup(metadata, "new_trialid") && HasRequiredBigInt(metadata, "new_generation");
         bool validSpecificFields = logicalName == TrialJob
-            ? HasRequiredString(metadata, "new_jobkey") && HasRequired<PicklistAttributeMetadata>(metadata, "new_jobkind") &&
-                HasRequired<DateTimeAttributeMetadata>(metadata, "new_dueon") &&
-                HasRequiredString(metadata, "new_operationid") && HasRequired<PicklistAttributeMetadata>(metadata, "new_jobstatus") &&
+            ? HasRequiredString(metadata, "new_jobkey", 64) &&
+                HasRequiredChoice(metadata, "new_jobkind", [100000000, 100000001, 100000002]) &&
+                HasRequiredUserLocalDateTime(metadata, "new_dueon") &&
+                HasRequiredString(metadata, "new_operationid", 36) &&
+                HasRequiredChoice(metadata, "new_jobstatus", [100000000, 100000001, 100000002, 100000003]) &&
                 HasRequiredBigInt(metadata, "new_fence")
-            : HasRequiredString(metadata, "new_operationid") && HasRequiredString(metadata, "new_incidentkey") &&
-                HasRequired<PicklistAttributeMetadata>(metadata, "new_anomalykind") &&
-                HasRequired<PicklistAttributeMetadata>(metadata, "new_incidentstatus") &&
+            : HasRequiredString(metadata, "new_operationid", 36) && HasRequiredString(metadata, "new_incidentkey", 64) &&
+                HasRequiredChoice(metadata, "new_anomalykind", [100000000, 100000001, 100000002]) &&
+                HasRequiredChoice(metadata, "new_incidentstatus", [100000000, 100000001]) &&
                 HasRequired<BooleanAttributeMetadata>(metadata, "new_notificationrequested");
-        bool validName = HasRequiredString(metadata, "new_name");
+        bool validName = HasRequiredString(metadata, "new_name", 100);
 
         if (metadata.PrimaryIdAttribute != logicalName + "id" || metadata.PrimaryNameAttribute != "new_name" ||
             metadata.OwnershipType != OwnershipTypes.UserOwned || metadata.IsAuditEnabled?.Value != true ||
@@ -251,12 +253,35 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
             .ToArray() is [true];
 
     /// <summary>必要字串欄位須以唯一的 String metadata 讀回。</summary>
-    private static bool HasRequiredString(EntityMetadata metadata, string field) =>
-        HasRequired<StringAttributeMetadata>(metadata, field);
+    private static bool HasRequiredString(EntityMetadata metadata, string field, int minimumLength) =>
+        metadata.Attributes?.OfType<StringAttributeMetadata>()
+            .Where(attribute => attribute.LogicalName == field)
+            .Select(attribute => attribute.RequiredLevel?.Value == AttributeRequiredLevel.ApplicationRequired &&
+                attribute.MaxLength >= minimumLength)
+            .ToArray() is [true];
 
     /// <summary>必要 BigInt 世代與 Fence 欄位須以唯一的 BigInt metadata 讀回。</summary>
     private static bool HasRequiredBigInt(EntityMetadata metadata, string field) =>
         HasRequired<BigIntAttributeMetadata>(metadata, field);
+
+    /// <summary>必要 UTC 時點欄位須使用 UserLocal／DateAndTime，避免把日期或時區語意猜成 UTC。</summary>
+    private static bool HasRequiredUserLocalDateTime(EntityMetadata metadata, string field) =>
+        metadata.Attributes?.OfType<DateTimeAttributeMetadata>()
+            .Where(attribute => attribute.LogicalName == field)
+            .Select(attribute => attribute.RequiredLevel?.Value == AttributeRequiredLevel.ApplicationRequired &&
+                attribute.Format == DateTimeFormat.DateAndTime && attribute.DateTimeBehavior?.Value == DateTimeBehavior.UserLocal)
+            .ToArray() is [true];
+
+    /// <summary>必要 Choice 欄必須具有完全相符的候選整數集合；LCID 標籤仍須由線 C 發布讀回核對。</summary>
+    private static bool HasRequiredChoice(EntityMetadata metadata, string field, int[] expectedValues)
+    {
+        var choices = metadata.Attributes?.OfType<PicklistAttributeMetadata>()
+            .Where(attribute => attribute.LogicalName == field).ToArray();
+        return choices is [var choice] &&
+            choice.RequiredLevel?.Value == AttributeRequiredLevel.ApplicationRequired &&
+            choice.OptionSet?.Options is { } options &&
+            options.Select(option => option.Value ?? int.MinValue).Order().SequenceEqual(expectedValues.Order());
+    }
 
     /// <summary>續作實體的 Account Lookup 必須唯一、必填且只指向 account。</summary>
     private static bool HasRequiredSupportAccountLookup(EntityMetadata metadata, string field) =>
