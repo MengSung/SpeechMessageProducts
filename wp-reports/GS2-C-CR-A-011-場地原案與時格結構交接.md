@@ -38,3 +38,9 @@ Apply exit 1，診斷為 `System.IO.FileNotFoundException`，安全事件位置 
 - 持 `test-env-d365.lock` 重做唯讀 fresh export／plan，metadata SHA-256 `B3B676CD13B708A69C8567E4382668320B6E8152905470880208CE7C8AA187BC`，625 實體；plan SHA-256 `3439BAF250873B454A40341DD8A236C236A69F17858DBDFFEA0800BDFB4A160D`，47 項全為 Create／Include，0 pending keys。完整回執 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/cr-a-011-baseline-rerun-20261210-2353/`。
 - Deployment.Tests Release/net10.0 為 4,160 通過、42 略過、0 失敗；42 略過不計通過，TRX SHA-256 `36526ACAF0B7E1A140CA607BD1347E5CB76C5CEDAD9A92F95B3702E1B01A498E`。檔案說明 3,329／0，三個修改 C# 檔 UTF-8 無 BOM、純 CRLF，`git diff --check` 通過。
 - 本輪沒有 apply、verify 或 D365 結構寫入。12/10 19:42 舊 apply 的 `FileNotFoundException` 根因仍無法由安全化原件確認，故不重用舊 plan，也不重試 apply；另案診斷後依 02 §7.2 再處理。外部雙模型審查因供應商額度不足未完成，未標為通過。
+## 2026-12-11 03:12 Asia/Taipei (UTC+08:00) CR-A-011 apply FileNotFound 離線診斷
+
+- 原始安全事件顯示 FileNotFoundException 的最內層位置為 SafeFileHandle.CreateFile，IncidentId 13e2288999274dd58c857bf0b333584e。唯讀查詢本機 Application log 的 2026-12-10 19:41:30–19:43:00，沒有對應 .NET Runtime 或 Application Error 事件，沒有取得額外路徑或 caller 證據。
+- 對照本機部署操作目錄，plan 操作目錄含 schema-plan.json／schema-plan.md；apply 時段 19:42:20 建立的專屬目錄目前為空。ApplyCore 程式順序是在所有讀取與 plan 重驗後，先寫 before-metadata.json 及完整 UI metadata baseline，之後才送第一個 D365 結構寫入。現存證據只把故障範圍收斂到首寫前的本機證據保存／讀回區段；空目錄無法區分首檔建立、後續基線寫入或 SHA 讀回，也不能證明實際缺失路徑或確切失敗語句。
+- before／after metadata SHA-256 相同及 625 實體讀回仍證明本次沒有 D365 結構變更。未重試 apply，未重用舊 plan；CR-A-011 仍需取得檔案系統呼叫來源或可重現的失敗階段，並完成回復路徑驗證後才可續辦。
+- 外部雙模型審查因供應商額度不足未完成，維持未完成狀態。
