@@ -177,6 +177,26 @@ public sealed class D365VenueBookingStoreTests
         lease.Verify(value => value.MarkFaulted(), Times.Never);
     }
 
+    /// <summary>既有 booking Lookup 可維持選填；新交易仍須逐把鎖寫入原父預約並原子提交。</summary>
+    [Fact]
+    public async Task TryCreateAsync_OptionalPublishedBookingLookupStillWritesEveryParentReference()
+    {
+        var candidate = Candidate();
+        var fixture = CreateFixture(optionalBookingLookup: true);
+
+        VenueStoreCreateResult result = await fixture.Store.TryCreateAsync(candidate, CancellationToken.None);
+
+        Assert.Equal(VenueBookingOutcome.Created, result.Outcome);
+        var transaction = Assert.Single(fixture.Transactions);
+        var lockCreates = transaction.Requests.OfType<CreateRequest>()
+            .Select(request => request.Target)
+            .Where(target => target.LogicalName == "new_venueslotlock")
+            .ToArray();
+        Assert.Equal(candidate.Slots.Count, lockCreates.Length);
+        Assert.All(lockCreates, target => Assert.Equal(candidate.Booking.BookingId,
+            target.GetAttributeValue<EntityReference>("new_bookingid")?.Id));
+    }
+
     /// <summary>交易已完整提交但呼叫回覆遺失時，只允許依原申請鍵讀回同案並排空故障租約。</summary>
     [Fact]
     public async Task TryCreateAsync_LostAcknowledgementRecoversSameRequestWithoutResubmitting()
@@ -246,7 +266,7 @@ public sealed class D365VenueBookingStoreTests
 
     /// <summary>只建立四個工作包表所需的合成 metadata；不存在實機連線或機器組態讀取。</summary>
     private static EntityMetadata CreatePublishedMetadata(string logicalName, string? missingField,
-        bool omitIntentEntity, bool reverseVenueKey)
+        bool omitIntentEntity, bool reverseVenueKey, bool optionalBookingLookup)
     {
         if (logicalName == "new_venueintent" && omitIntentEntity)
             return new EntityMetadata { LogicalName = logicalName };
@@ -277,7 +297,8 @@ public sealed class D365VenueBookingStoreTests
             "new_venueslotlock" => CreateEntity(logicalName, "new_venueslotlockid", OwnershipTypes.OrganizationOwned,
             [
                 StringField("new_name", 100), StringField("new_slotkey", 12),
-                LookupField("new_venueid", "new_venue", true), LookupField("new_bookingid", "new_venuebooking", true)
+                LookupField("new_venueid", "new_venue", true),
+                LookupField("new_bookingid", "new_venuebooking", !optionalBookingLookup)
             ], Key("new_ak_venueslotlock", ["new_slotkey", "new_venueid"])),
             "new_venueintent" => CreateEntity(logicalName, "new_venueintentid", OwnershipTypes.UserOwned,
             [
@@ -394,7 +415,7 @@ public sealed class D365VenueBookingStoreTests
     /// <summary>建構只存在於程序記憶體的 SDK fixture；交易回呼可精確注入提交前後的結果。</summary>
     private static SyntheticFixture CreateFixture(Action<ExecuteTransactionRequest>? onTransaction = null,
         bool persistBeforeCallback = false, int approvalChoice = 100000001, string? missingPublishedField = null,
-        bool omitIntentEntity = false, bool reverseVenueKey = false)
+        bool omitIntentEntity = false, bool reverseVenueKey = false, bool optionalBookingLookup = true)
     {
         var committedRows = new List<Entity>();
         var transactions = new List<ExecuteTransactionRequest>();
@@ -404,7 +425,7 @@ public sealed class D365VenueBookingStoreTests
         {
             if (request is RetrieveEntityRequest retrieve)
                 return MetadataResponse(CreatePublishedMetadata(retrieve.LogicalName, missingPublishedField,
-                    omitIntentEntity, reverseVenueKey));
+                    omitIntentEntity, reverseVenueKey, optionalBookingLookup));
             if (request is WhoAmIRequest) return new WhoAmIResponse
             {
                 Results =

@@ -8,10 +8,12 @@
  * 場地及占用讀取限制筆數與日期範圍，先驗穩定主鍵、教會 Lookup、狀態與 RowVersion，再建立脫離 SDK 的純值快照。
  * 可用時段會同時比對完整行事曆回應與持久鎖；行事曆缺失或不完整時不發布可用結果。
  * 使用邊界與維護：欄位映射依 phase 11 候選與 CR-A-011 的【暫定】補充。每次讀寫前以
- * RetrieveAsIfPublished=false 驗證當次正式 Primary ID／Name、欄型、Lookup、Concurrency 與 Active key；
+ * RetrieveAsIfPublished=false 驗證當次正式 Primary ID／Name、欄型、Lookup 目標、Concurrency 與 Active key；
  * 任何已發布 shape 缺失或漂移都在讀取業務列與送出交易前拒絕。本類不執行 schema 變更。
  * 授權及交易限制：時段鎖唯一索引可使同資源競爭整筆回滾；F9 即時簽核人授權與 F8 撤銷權目前沒有
- * 可證明的同交易 authority port，因此簽核／撤銷預檢 fail closed，不以先讀後寫冒充原子守門。建立政策版本
+ * 可證明的同交易 authority port，因此簽核／撤銷預檢 fail closed，不以先讀後寫冒充原子守門。既有時段鎖的
+ * 父預約 Lookup RequiredLevel 維持 Published 選填，不要求改舊欄或回填；每筆新鎖仍在單一交易明確寫入父預約。
+ * 舊有無父參照的鎖依場地與時段仍視為占用，且新案件清理不會刪除它們。建立政策版本
  * 在同一 Host 交易前讀取並再次比對；若資料表或 Active 鍵尚未有線 C 已發布讀回，候選不得註冊或執行。
  * 原始操作 GUID、冪等摘要及教會／申請人 Lookup 各自保留其不同用途，禁止以摘要反推原操作識別。
  * 資源生命週期與失敗：每個同步 SDK 操作借一個 Host 擁有的短期 lease，WhoAmI 核對後完整執行並歸還；
@@ -701,12 +703,13 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
             HasInteger(metadata, "new_weeklyoccurrences") && HasState(metadata, "statecode", 0, 1) &&
             HasActiveKey(metadata, "new_ak_venuebooking", RequestKey));
 
-    /// <summary>核對時段鎖的必填父 Lookup、型別及 Active 唯一鍵欄序，避免重疊交易留下孤兒鎖。</summary>
+    /// <summary>核對既有選填父 Lookup 的目標、型別及 Active 唯一鍵欄序。新鎖由交易明確寫入父預約參照；
+    /// 舊有無父參照的鎖仍視為占用，不能由新案件的精確清理流程刪除。</summary>
     private static void RequirePublishedSlotLockShape(IOrganizationService service) =>
         RequirePublishedShape(service, SlotLock, metadata =>
             HasEntityIdentity(metadata, SlotLock, "new_venueslotlockid", OwnershipTypes.OrganizationOwned) &&
             HasRequiredLookup(metadata, "new_venueid", Venue) &&
-            HasRequiredLookup(metadata, "new_bookingid", Booking) &&
+            HasOptionalLookup(metadata, "new_bookingid", Booking) &&
             HasString(metadata, "new_name", 100) && HasString(metadata, "new_slotkey", 12) &&
             HasActiveKey(metadata, "new_ak_venueslotlock", "new_slotkey", "new_venueid"));
 
