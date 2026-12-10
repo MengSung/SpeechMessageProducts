@@ -656,6 +656,9 @@ public sealed class D365BillingAuthorityTests
                 var query = Assert.IsType<QueryExpression>(queryBase);
                 Assert.Equal("new_billingperiod", query.EntityName);
                 Assert.Equal(2, query.TopCount);
+                Assert.Contains(query.Criteria.Conditions, condition =>
+                    condition.AttributeName == "new_billingperiodid" && condition.Values.Contains(cycle.Id));
+                Assert.DoesNotContain(query.Criteria.Conditions, condition => condition.AttributeName == "new_tenantid");
                 return new EntityCollection(persisted is null ? [] : [persisted]);
             });
         var lease = new Mock<IClientLease>(MockBehavior.Strict);
@@ -683,8 +686,11 @@ public sealed class D365BillingAuthorityTests
         Assert.Equal(1L, persisted?.GetAttributeValue<long>("new_businessversion"));
         Assert.Equal("Asia/Taipei", persisted?.GetAttributeValue<string>("new_timezoneid"));
         Assert.Equal(new OptionSetValue(100000000), persisted?.GetAttributeValue<OptionSetValue>("new_periodstatus"));
+        persisted!["new_tenantid"] = new EntityReference("account", Guid.NewGuid());
+        await Assert.ThrowsAsync<BillingPersistenceContractException>(() =>
+            authority.ExecuteAsync(Scope(), transaction => transaction.FindCycle(cycle.Id), CancellationToken.None));
         sdk.Verify(service => service.Execute(It.IsAny<ExecuteTransactionRequest>()), Times.Once);
-        lease.Verify(value => value.Dispose(), Times.Exactly(2));
+        lease.Verify(value => value.Dispose(), Times.Exactly(3));
     }
 
     /// <summary>

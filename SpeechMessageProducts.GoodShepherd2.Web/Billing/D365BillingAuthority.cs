@@ -834,7 +834,6 @@ internal sealed class D365BillingTransaction : IBillingTransaction
             TopCount = 2
         };
         query.Criteria.AddCondition("new_billingperiodid", ConditionOperator.Equal, cycleId);
-        query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, scope.TenantId);
         var rows = service.RetrieveMultiple(query).Entities;
         if (rows.Count == 0)
             return null;
