@@ -13,6 +13,7 @@ using Moq;
 using Line.Messaging;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 using SpeechMessageProducts.GoodShepherd.Core.Invites;
 using SpeechMessage.Access;
@@ -31,6 +32,7 @@ public sealed class RegistrationApprovalSelectionTests
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 6, 4, 50, 0, TimeSpan.Zero);
     private const string CardToken = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    private static readonly string[] DecisionDraftFieldNames = ["new_draftstatus", "new_payload"];
 
     /// <summary>原卡導引只帶正式審核識別；卡片核准／退回的原按鈕仍留在同一份 Flex。</summary>
     [Fact]
@@ -206,6 +208,333 @@ public sealed class RegistrationApprovalSelectionTests
             Assert.Null(D365RegistrationDraftStore.PrepareSelectionWrite(sdk.Object, scope, approval, reviewer,
                 17, choice, false, Now, default));
         }
+    }
+
+    /// <summary>
+    /// 決定草稿更新須沿原 RowVersion 同步保存 terminal status 與原 OperationId 的 menu intent；
+    /// 故障由過期／竄改版次替身代表，斷言只產生 CAS request 且沒有其他列被改寫。
+    /// </summary>
+    [Fact]
+    public void RegistrationDecisionDraftUpdate_PreservesOriginalOperationAndUsesDraftCas()
+    {
+        var scope = new InviteScope(Guid.NewGuid(), Guid.NewGuid());
+        var draftId = Guid.NewGuid();
+        var operation = Guid.NewGuid();
+        var reviewer = Guid.NewGuid();
+        var contact = Guid.NewGuid();
+        var selection = new RegistrationDecisionSelection(draftId, operation, "12", "18", 17, contact, "25");
+        var payload = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            Version = 1,
+            ChannelId = scope.ChannelId,
+            OperationId = operation,
+            Name = "合成申請者",
+            Phone = "0900000000",
+            CandidateContactIds = new[] { contact },
+            Selection = new { ReviewerId = reviewer, Version = 17L, ContactId = contact, CreateNew = false }
+        });
+        var draft = new RegistrationDecisionDraft(selection, "U0123456789abcdef0123456789abcdef",
+            "合成申請者", "0900000000", payload, "18");
+        var update = D365RegistrationDraftStore.PrepareDecisionDraftUpdate(draft, reviewer, contact,
+            ApprovalDecision.Approve, Now);
+
+        Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, update.ConcurrencyBehavior);
+        Assert.Equal(draftId, update.Target.Id);
+        Assert.Equal("18", update.Target.RowVersion);
+        Assert.Equal(100000003, update.Target.GetAttributeValue<OptionSetValue>("new_draftstatus").Value);
+        Assert.Equal(DecisionDraftFieldNames, update.Target.Attributes.Keys.Order(StringComparer.Ordinal));
+        using var document = System.Text.Json.JsonDocument.Parse(update.Target.GetAttributeValue<string>("new_payload"));
+        var intent = document.RootElement.GetProperty("DecisionIntent");
+        Assert.Equal(operation, intent.GetProperty("OperationId").GetGuid());
+        Assert.Equal(contact, intent.GetProperty("ContactId").GetGuid());
+        Assert.Equal(reviewer, intent.GetProperty("ReviewerId").GetGuid());
+        Assert.Equal("approved", intent.GetProperty("Outcome").GetString());
+        Assert.Throws<InvalidOperationException>(() => D365RegistrationDraftStore.PrepareDecisionDraftUpdate(
+            draft with { DraftVersion = "17" }, reviewer, contact, ApprovalDecision.Approve, Now));
+    }
+
+    /// <summary>
+    /// 拒絕決定必須使用發布 schema 的「已退回」值，並保存原作業鍵以供重播對帳；
+    /// 測試使用獨立合成草稿，斷言不會誤寫成「已核准」或建立不同的續作意圖。
+    /// </summary>
+    [Fact]
+    public void RegistrationDecisionDraftUpdate_RejectUsesPublishedReturnedStatus()
+    {
+        var scope = new InviteScope(Guid.NewGuid(), Guid.NewGuid());
+        var draftId = Guid.NewGuid();
+        var operation = Guid.NewGuid();
+        var reviewer = Guid.NewGuid();
+        const long selectionVersion = 17;
+        var selection = new RegistrationDecisionSelection(draftId, operation, "12", "18", selectionVersion, null, null);
+        var payload = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            Version = 1,
+            ChannelId = scope.ChannelId,
+            OperationId = operation,
+            Name = "合成申請者",
+            Phone = "0900000000",
+            CandidateContactIds = Array.Empty<Guid>(),
+            Selection = new { ReviewerId = reviewer, Version = selectionVersion, ContactId = (Guid?)null, CreateNew = true }
+        });
+        var draft = new RegistrationDecisionDraft(selection, "U0123456789abcdef0123456789abcdef",
+            "合成申請者", "0900000000", payload, "18");
+
+        var update = D365RegistrationDraftStore.PrepareDecisionDraftUpdate(draft, reviewer, null,
+            ApprovalDecision.Reject, Now);
+
+        Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, update.ConcurrencyBehavior);
+        Assert.Equal(100000002, update.Target.GetAttributeValue<OptionSetValue>("new_draftstatus").Value);
+        using var document = System.Text.Json.JsonDocument.Parse(update.Target.GetAttributeValue<string>("new_payload"));
+        var intent = document.RootElement.GetProperty("DecisionIntent");
+        Assert.Equal(operation, intent.GetProperty("OperationId").GetGuid());
+        Assert.Equal("rejected", intent.GetProperty("Outcome").GetString());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, intent.GetProperty("ContactId").ValueKind);
+    }
+
+    /// <summary>
+    /// 核准交易須以單一 ExecuteTransactionRequest 包住 Contact Create、F9 CAS、草稿 CAS 與唯一稽核；
+    /// 合成 SDK 注入零個既有 LINE 綁定，斷言四個寫入同在同一 request collection，兩個更新均帶原版本。
+    /// </summary>
+    [Fact]
+    public void RegistrationDecisionTransaction_ApprovesContactAndDraftInOneAtomicRequest()
+    {
+        var service = new Mock<IOrganizationService>(MockBehavior.Strict);
+        service.Setup(item => item.RetrieveMultiple(It.IsAny<QueryBase>())).Returns(new EntityCollection());
+        var church = Guid.NewGuid();
+        var reviewer = Guid.NewGuid();
+        var draftId = Guid.NewGuid();
+        var approvalId = Guid.NewGuid();
+        var contactId = Guid.NewGuid();
+        var operation = Guid.NewGuid();
+        var scope = new InviteScope(church, Guid.NewGuid());
+        var selection = new RegistrationDecisionSelection(draftId, operation, "12", "18", 17, null, null);
+        var payload = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            Version = 1,
+            ChannelId = scope.ChannelId,
+            OperationId = operation,
+            Name = "合成申請者",
+            Phone = "0900000000",
+            CandidateContactIds = Array.Empty<Guid>(),
+            Selection = new { ReviewerId = reviewer, Version = 17L, ContactId = (Guid?)null, CreateNew = true }
+        });
+        var draft = new RegistrationDecisionDraft(selection, "U0123456789abcdef0123456789abcdef",
+            "合成申請者", "0900000000", payload, "18");
+        var approval = new Entity("new_approval", approvalId) { RowVersion = "approval-7" };
+
+        var transaction = D365RegistrationReviewDecisionStore.PrepareDecisionTransaction(service.Object,
+            new Actor(reviewer, church, GoodShepherd2Product.Name), approval, draft, contactId,
+            ApprovalDecision.Approve, null, "event-1", Now, default);
+
+        Assert.False(transaction.ReturnResponses);
+        Assert.Equal(4, transaction.Requests.Count);
+        var contactWrite = Assert.IsType<CreateRequest>(transaction.Requests[0]);
+        Assert.Equal("contact", contactWrite.Target.LogicalName);
+        Assert.Equal(contactId, contactWrite.Target.Id);
+        Assert.Equal(new EntityReference("account", church), contactWrite.Target.GetAttributeValue<EntityReference>("parentcustomerid"));
+        Assert.Equal("U0123456789abcdef0123456789abcdef", contactWrite.Target.GetAttributeValue<string>("new_lineid"));
+
+        var approvalWrite = Assert.IsType<UpdateRequest>(transaction.Requests[1]);
+        Assert.Equal("new_approval", approvalWrite.Target.LogicalName);
+        Assert.Equal("approval-7", approvalWrite.Target.RowVersion);
+        Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, approvalWrite.ConcurrencyBehavior);
+        var draftWrite = Assert.IsType<UpdateRequest>(transaction.Requests[2]);
+        Assert.Equal("new_memberdraft", draftWrite.Target.LogicalName);
+        Assert.Equal("18", draftWrite.Target.RowVersion);
+        Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, draftWrite.ConcurrencyBehavior);
+        var auditWrite = Assert.IsType<CreateRequest>(transaction.Requests[3]);
+        Assert.Equal("new_auditentry", auditWrite.Target.LogicalName);
+        Assert.Equal(operation.ToString("D"), auditWrite.Target.GetAttributeValue<string>("new_eventid"));
+        service.VerifyAll();
+    }
+
+    /// <summary>
+    /// 原 F9 卡在草稿已核准或退回後重送時，仍須能讀回原申請者主體以進入唯讀決定對帳；
+    /// 合成 SDK 將草稿設為已逾期，斷言終態可繼續檢查而待審逾期草稿仍被拒絕。
+    /// </summary>
+    [Theory]
+    [InlineData(100000003, true)]
+    [InlineData(100000002, true)]
+    [InlineData(100000001, false)]
+    public void OriginalCardReplay_ReadsExpiredDraftOnlyAfterDecision(int draftStatus, bool expected)
+    {
+        var church = Guid.NewGuid();
+        var channel = Guid.NewGuid();
+        var approvalId = Guid.NewGuid();
+        var draftId = Guid.NewGuid();
+        const string lineUserId = "U0123456789abcdef0123456789abcdef";
+        var approval = new Entity("new_approval", approvalId)
+        {
+            ["new_subjectid"] = draftId.ToString("N")
+        };
+        var draft = new Entity("new_memberdraft", draftId)
+        {
+            ["new_tenantid"] = new EntityReference("account", church),
+            ["new_approvalid"] = new EntityReference("new_approval", approvalId),
+            ["new_lineuserid"] = lineUserId,
+            ["new_payload"] = System.Text.Json.JsonSerializer.Serialize(new { ChannelId = channel }),
+            ["new_draftstatus"] = new OptionSetValue(draftStatus),
+            ["new_expireson"] = Now.AddDays(-1).UtcDateTime,
+            ["statecode"] = new OptionSetValue(0)
+        };
+        var service = new Mock<IOrganizationService>(MockBehavior.Strict);
+        service.Setup(item => item.RetrieveMultiple(It.IsAny<QueryBase>()))
+            .Returns(new EntityCollection([draft]));
+
+        var result = D365RegistrationReviewDecisionStore.ReadDraftLineUser(service.Object, approval,
+            church, channel, Now, default);
+
+        Assert.Equal(expected ? lineUserId : null, result);
+        service.VerifyAll();
+    }
+
+    /// <summary>
+    /// 已完成原 F9 的狀態必須與草稿 intent、audit 所稱決定相同；合成 SDK 將 F9 留在已核准，
+    /// 草稿卻保存退回 intent，斷言回放在讀取 audit 或 Contact 前即被拒絕。
+    /// </summary>
+    [Fact]
+    public void CompletedIntent_RejectsDecisionDifferentFromOriginalApproval()
+    {
+        var church = Guid.NewGuid();
+        var reviewer = Guid.NewGuid();
+        var approvalId = Guid.NewGuid();
+        var draftId = Guid.NewGuid();
+        var operation = Guid.NewGuid();
+        var actor = new Actor(reviewer, church, GoodShepherd2Product.Name);
+        var approval = new Entity("new_approval", approvalId)
+        {
+            ["new_tenantid"] = new EntityReference("account", church),
+            ["new_subjectentity"] = "new_memberdraft",
+            ["new_subjectid"] = draftId.ToString("N"),
+            ["new_status"] = new OptionSetValue(100000001),
+            ["new_decidedby"] = new EntityReference("contact", reviewer),
+            ["statecode"] = new OptionSetValue(0)
+        };
+        var draft = new Entity("new_memberdraft", draftId)
+        {
+            ["new_tenantid"] = new EntityReference("account", church),
+            ["new_approvalid"] = new EntityReference("new_approval", approvalId),
+            ["new_draftstatus"] = new OptionSetValue(100000002),
+            ["statecode"] = new OptionSetValue(0),
+            ["new_payload"] = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                DecisionIntent = new
+                {
+                    OperationId = operation,
+                    ContactId = (Guid?)null,
+                    ReviewerId = reviewer,
+                    Outcome = "rejected"
+                }
+            })
+        };
+        var service = new Mock<IOrganizationService>(MockBehavior.Strict);
+        service.Setup(item => item.Retrieve("new_memberdraft", draftId, It.IsAny<ColumnSet>())).Returns(draft);
+        service.Setup(item => item.Retrieve("new_approval", approvalId, It.IsAny<ColumnSet>())).Returns(approval);
+
+        Assert.False(D365RegistrationReviewDecisionStore.ReadCompletedIntent(service.Object, approval,
+            actor, ApprovalDecision.Reject, default));
+
+        service.Verify(item => item.RetrieveMultiple(It.IsAny<QueryBase>()), Times.Never());
+        service.VerifyAll();
+    }
+
+    /// <summary>
+    /// F9 決定的 audit gate 必須使用已發布快照的 `(new_eventid,new_tenantid)` Active key 欄序；
+    /// 合成 metadata 注入反向欄序與非 Active 索引，斷言兩者都不能被當作可寫條件。
+    /// </summary>
+    [Theory]
+    [InlineData("new_eventid,new_tenantid", true, true)]
+    [InlineData("new_tenantid,new_eventid", true, false)]
+    [InlineData("new_eventid,new_tenantid", false, false)]
+    public void RegistrationDecision_VerifiesPublishedAuditKeyShape(string columns, bool active, bool expected)
+    {
+        var key = new EntityKeyMetadata
+        {
+            LogicalName = "new_ak_auditevent",
+            KeyAttributes = columns.Split(',')
+        };
+        typeof(EntityKeyMetadata).GetProperty(nameof(EntityKeyMetadata.EntityKeyIndexStatus))!
+            .SetValue(key, active ? EntityKeyIndexStatus.Active : EntityKeyIndexStatus.InProgress);
+        var metadata = new EntityMetadata { LogicalName = "new_auditentry" };
+        typeof(EntityMetadata).GetProperty(nameof(EntityMetadata.Keys))!
+            .SetValue(metadata, new[] { key });
+
+        Assert.Equal(expected, D365RegistrationReviewDecisionStore.HasExpectedActiveKey(metadata,
+            "new_ak_auditevent", ["new_eventid", "new_tenantid"]));
+    }
+
+    /// <summary>
+    /// 原 OperationId 對帳依已發布複合 Active key 同時限定事件與教會；
+    /// 合成 SDK 讀回一筆拒絕事件，斷言查詢包含兩個鍵欄而不掃描跨教會同鍵資料。
+    /// </summary>
+    [Fact]
+    public void DecisionReadback_QueriesAuditByOperationAndChurch()
+    {
+        var church = Guid.NewGuid();
+        var reviewer = Guid.NewGuid();
+        var approvalId = Guid.NewGuid();
+        var draftId = Guid.NewGuid();
+        var operation = Guid.NewGuid();
+        var actor = new Actor(reviewer, church, GoodShepherd2Product.Name);
+        var approval = new Entity("new_approval", approvalId)
+        {
+            ["new_tenantid"] = new EntityReference("account", church),
+            ["new_subjectentity"] = "new_memberdraft",
+            ["new_subjectid"] = draftId.ToString("N"),
+            ["new_status"] = new OptionSetValue(100000002),
+            ["new_decidedby"] = new EntityReference("contact", reviewer),
+            ["statecode"] = new OptionSetValue(0)
+        };
+        var draft = new Entity("new_memberdraft", draftId)
+        {
+            ["new_tenantid"] = new EntityReference("account", church),
+            ["new_approvalid"] = new EntityReference("new_approval", approvalId),
+            ["new_lineuserid"] = "U0123456789abcdef0123456789abcdef",
+            ["new_draftstatus"] = new OptionSetValue(100000002),
+            ["statecode"] = new OptionSetValue(0),
+            ["new_payload"] = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                DecisionIntent = new
+                {
+                    OperationId = operation,
+                    ContactId = (Guid?)null,
+                    ReviewerId = reviewer,
+                    Outcome = "rejected"
+                }
+            })
+        };
+        var audit = new Entity("new_auditentry", Guid.NewGuid())
+        {
+            ["new_tenantid"] = new EntityReference("account", church),
+            ["new_eventid"] = operation.ToString("D"),
+            ["new_correlationid"] = Guid.NewGuid().ToString("D"),
+            ["new_entity"] = "new_memberdraft",
+            ["new_recordid"] = draftId.ToString("D"),
+            ["new_field"] = "registrationdecision",
+            ["new_actorcontactid"] = new EntityReference("contact", reviewer),
+            ["new_after"] = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                decision = ApprovalDecision.Reject.ToString(),
+                selectionVersion = 17L,
+                contactId = (Guid?)null
+            })
+        };
+        var service = new Mock<IOrganizationService>(MockBehavior.Strict);
+        service.Setup(item => item.Retrieve("new_approval", approvalId, It.IsAny<ColumnSet>())).Returns(approval);
+        service.Setup(item => item.Retrieve("new_memberdraft", draftId, It.IsAny<ColumnSet>())).Returns(draft);
+        service.Setup(item => item.RetrieveMultiple(It.IsAny<QueryBase>())).Returns<QueryBase>(query =>
+        {
+            var auditQuery = Assert.IsType<QueryExpression>(query);
+            Assert.Contains(auditQuery.Criteria.Conditions, condition => condition.AttributeName == "new_eventid" &&
+                condition.Values.Contains(operation.ToString("D")));
+            Assert.Contains(auditQuery.Criteria.Conditions, condition => condition.AttributeName == "new_tenantid" &&
+                condition.Values.Contains(church));
+            return new EntityCollection([audit]);
+        });
+
+        Assert.True(D365RegistrationReviewDecisionStore.ReadCommittedDecision(service.Object, actor,
+            approvalId, operation, null, ApprovalDecision.Reject, default));
+        service.VerifyAll();
     }
 
     /// <summary>透過產品掛載入口驗證固定 F9 位置與 POST 方法，避免選人功能只存在合成交易內。</summary>

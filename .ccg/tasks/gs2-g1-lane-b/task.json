@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "G1-7 已重驗 ProxyRegistrationService／BoundMemberGuard Core 行為，net10.0／net48 各 9/9；此不代表 LIFF 用途處理器、AddLaneB 或 F9 same-transaction owner 已接線，仍 fail closed。G3-3 CandidatePlanner AddLaneB 已接純規劃、3/3；G2-1 Proxy／Verse／Reply 組合 15/15。依順序繼續 G2-3、G2-4、G3-1、G3-3 資料層／F4、G4-5 ledger 缺件、G5-4。外部雙模型審查因額度不足未完成。",
+  "nextAction": "依第一輪補完指示 §5 順序先提交並重基整合；G1-7 候選已完成本地 Release 重驗，接著檢查同交易續作意圖消費路徑、缺少用途 owner 的接線與 LiveGS2 前置。外部雙模型審查因額度不足未完成。",
   "createdAt": "2026-12-04T01:39:09+08:00",
   "branch": "gs2/lane-b",
   "trellisTask": ".trellis/tasks/12-04-12-04-gs2-g1-lane-b",

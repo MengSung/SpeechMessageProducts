@@ -17,6 +17,7 @@ F9 建案前以草稿列版本保留唯一一次建立資格，建案後再以�
 異範圍、不明提交或無法確認原作業即停止，不覆寫或重送建立。
 合成 SDK 測試檢查欄位、期限、原作業回復及審核關聯；本類不建立 F9 審核或賦予會友綁定權限。
 */
+using System.Buffers;
 using System.Globalization;
 using System.ServiceModel;
 using System.Text.Json;
@@ -71,6 +72,10 @@ internal sealed record RegistrationSelectionWrite(Guid DraftId, Guid OperationId
 internal sealed record RegistrationDecisionSelection(Guid DraftId, Guid OperationId, string ApprovalVersion,
     string DraftVersion, long SelectionVersion, Guid? ContactId, string? ContactVersion);
 
+/// <summary>固定 G1-7 原案決定交易使用的脫離 SDK 草稿快照。</summary>
+internal sealed record RegistrationDecisionDraft(RegistrationDecisionSelection Selection, string LineUserId,
+    string Name, string Phone, string Payload, string DraftVersion);
+
 /// <summary>已授權租約內的草稿持久操作，確認正式草稿及其 F9 審核事件的關聯。</summary>
 internal static class D365RegistrationDraftStore
 {
@@ -85,6 +90,7 @@ internal static class D365RegistrationDraftStore
     private const int MaximumPayloadLength = 4000;
     private const int DuplicateKey = unchecked((int)0x80060892);
     private const int LegacyDuplicateKey = unchecked((int)0x80040237);
+    private static readonly SearchValues<char> LineUserHex = SearchValues.Create("0123456789abcdef");
     private static readonly JsonSerializerOptions PayloadReadOptions = new() { AllowDuplicateProperties = false };
 
     /// <summary>
@@ -468,6 +474,69 @@ internal static class D365RegistrationDraftStore
             original.ApprovalVersion, original.Snapshot.DraftVersion, selectionVersion, selection.ContactId, contactVersion);
     }
 
+    /// <summary>同一租約重新讀取原草稿內容，供決定 owner 組裝原子交易。</summary>
+    internal static RegistrationDecisionDraft? ReadDecisionDraft(IOrganizationService service, InviteScope scope,
+        Guid approvalId, Guid reviewerId, long selectionVersion, DateTimeOffset now, CancellationToken ct)
+    {
+        var selection = ReadDecisionSelection(service, scope, approvalId, reviewerId, selectionVersion, now, ct);
+        if (selection is null)
+            return null;
+        var row = RetrieveSelectionRow(service, EntityName, selection.DraftId, ct, "new_tenantid", "new_approvalid",
+            "new_lineuserid", "new_payload", "new_expireson", "new_draftstatus", "statecode", "versionnumber");
+        if (row is null || !SelectionReference(row, "new_tenantid", "account", scope.ChurchId) ||
+            !SelectionReference(row, "new_approvalid", ApprovalEntity, approvalId) ||
+            row.GetAttributeValue<string>("new_lineuserid") is not { Length: 33 } lineUserId || !ValidLineUser(lineUserId) ||
+            row.GetAttributeValue<OptionSetValue>("statecode") is not { Value: 0 } ||
+            row.GetAttributeValue<OptionSetValue>("new_draftstatus") is not { Value: PendingStatus } ||
+            RequireVersion(row) != selection.DraftVersion)
+            return null;
+        var payload = ReadPayload(row);
+        if (payload.OperationId != selection.OperationId || payload.ChannelId != scope.ChannelId)
+            return null;
+        return new RegistrationDecisionDraft(selection, lineUserId, payload.Name, payload.Phone,
+            row.GetAttributeValue<string>("new_payload")!, selection.DraftVersion);
+    }
+
+    /// <summary>只為原 F9 卡路徑找回同一草稿中審核人已保存的最新明選版次。</summary>
+    internal static long? ReadCurrentSelectionVersion(IOrganizationService service, InviteScope scope,
+        Guid approvalId, Guid reviewerId, DateTimeOffset now, CancellationToken ct)
+    {
+        if (reviewerId == Guid.Empty || ReadSelectionCase(service, scope, approvalId, now, ct) is not { } original ||
+            original.Payload.Selection is not { } selection || selection.ReviewerId != reviewerId ||
+            selection.Version <= 0 || ulong.Parse(original.Snapshot.DraftVersion, CultureInfo.InvariantCulture) <= (ulong)selection.Version)
+            return null;
+        return selection.Version;
+    }
+
+    /// <summary>把原決定與固定宮格續作意圖寫回既有 payload，並以原列版本產生終態更新。</summary>
+    internal static UpdateRequest PrepareDecisionDraftUpdate(RegistrationDecisionDraft draft, Guid reviewerId,
+        Guid? contactId, ApprovalDecision decision, DateTimeOffset decidedAt)
+    {
+        ArgumentNullException.ThrowIfNull(draft);
+        if (draft.Selection.DraftId == Guid.Empty || draft.Selection.OperationId == Guid.Empty || reviewerId == Guid.Empty ||
+            contactId == Guid.Empty || decision == ApprovalDecision.Approve && contactId is null ||
+            draft.DraftVersion != draft.Selection.DraftVersion ||
+            decision is not (ApprovalDecision.Approve or ApprovalDecision.Reject))
+            throw InvalidDraft();
+        var parsed = JsonSerializer.Deserialize<DraftPayload>(draft.Payload, PayloadReadOptions) ?? throw InvalidDraft();
+        if (parsed.OperationId != draft.Selection.OperationId || parsed.Selection is not { } selection ||
+            selection.ReviewerId != reviewerId || selection.Version != draft.Selection.SelectionVersion ||
+            selection.ContactId != draft.Selection.ContactId)
+            throw InvalidDraft();
+        var intent = new RegistrationDecisionIntent(parsed.OperationId, contactId, reviewerId,
+            decision == ApprovalDecision.Approve ? "approved" : "rejected", decidedAt.ToUniversalTime());
+        var payload = JsonSerializer.Serialize(parsed with { DecisionIntent = intent });
+        if (payload.Length > MaximumPayloadLength)
+            throw InvalidDraft();
+        var patch = new Entity(EntityName, draft.Selection.DraftId)
+        {
+            RowVersion = draft.DraftVersion,
+            ["new_payload"] = payload,
+            ["new_draftstatus"] = new OptionSetValue(decision == ApprovalDecision.Approve ? 100000003 : 100000002)
+        };
+        return new UpdateRequest { Target = patch, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches };
+    }
+
     /// <summary>重新核對雙向原案所使用的兩列，拒絕選擇投影期間的更新或取消。</summary>
     private static bool SelectionVersionsMatch(IOrganizationService service, Guid approvalId, Guid draftId,
         string approvalVersion, string draftVersion, CancellationToken ct) =>
@@ -531,6 +600,10 @@ internal static class D365RegistrationDraftStore
     /// <summary>正式 Lookup 必須同時核對實體與識別。</summary>
     private static bool SelectionReference(Entity row, string column, string table, Guid id) =>
         row.GetAttributeValue<EntityReference>(column) is { } reference && reference.LogicalName == table && reference.Id == id;
+
+    /// <summary>限定由草稿保存的 LINE user ID 形狀作為綁定主體。</summary>
+    private static bool ValidLineUser(string value) => value.Length == 33 && value[0] == 'U' &&
+        !value.AsSpan(1).ContainsAnyExcept(LineUserHex);
 
     /// <summary>核對原草稿及簽核關聯後，取已保存的唯一候選。零筆或多筆時由行政同工核對目標。</summary>
     internal static Guid? ReadSingleReviewCandidateForNotice(IOrganizationService service, PendingRegistration request,
@@ -667,7 +740,8 @@ internal static class D365RegistrationDraftStore
     private sealed record DraftPayload(int Version, Guid ChannelId, Guid OperationId, string Name, string Phone,
         Guid[] CandidateContactIds,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ApprovalCreateReserved = false,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DraftSelection? Selection = null)
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DraftSelection? Selection = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RegistrationDecisionIntent? DecisionIntent = null)
     {
         /// <summary>診斷只顯示型別名稱，避免輸出原始草稿內容。</summary>
         public override string ToString() => nameof(DraftPayload);
@@ -679,4 +753,8 @@ internal static class D365RegistrationDraftStore
 
     /// <summary>保存在原草稿的明選最小資料。前置版本由草稿權威提供，審核人由 LIFF 驗證。</summary>
     private sealed record DraftSelection(Guid ReviewerId, long Version, Guid? ContactId, bool CreateNew);
+
+    /// <summary>原 F9 決定後的固定續作資料，不含憑證或跨請求狀態。</summary>
+    private sealed record RegistrationDecisionIntent(Guid OperationId, Guid? ContactId, Guid ReviewerId,
+        string Outcome, DateTimeOffset DecidedAt);
 }

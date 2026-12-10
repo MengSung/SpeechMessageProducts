@@ -135,3 +135,12 @@ Release 定向過濾 62／62 通過，涵蓋 G1-7／G1-6、G2-1、G2-3、G2-4、
 ## 2026-12-10 02:35 Asia/Taipei (UTC+08:00) G1-7 Core 防護複驗
 
 ProxyRegistrationService／BoundMemberGuard 與一般註冊服務定向 Release，net10.0 9／9、net48 9／9。前者 TRX SHA-256 C7E994F2277AC7B4D0E65C3E72DA0A2BF485863B037DC586FF2AEFA97BB14369，後者 CA9D20F10B3B1C48BC580D14F8C616849AE9C6E8DAE356D9568D3D941349A778。測試只涵蓋 Core 層的已兌換代理邀請候選處理與改綁判定；Host purpose handler／F9 同交易 owner 未接，仍 fail closed。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-10 12:07 Asia/Taipei (UTC+08:00)｜G1-6 新增 D365PastoralTreeReader，提交 8fbeeac2cc873505503a2ab9fccbb75e307aa7ef。AddLaneB 僅在固定 goodshepherd20 組態提供 scoped IPastoralTreeReader，供已授權教會的 G2-2 等呼叫者使用。讀取比較同一租約內的前後設定世代，保留同名不同 ID，拒絕跨教會及部分樹。合成 Release 41／41，TRX C:/ProgramData/SpeechMessage/evidence/gs2/G1-6/pastoral-reader-release-20261210/pastoral-reader.trx，SHA-256 7A5BE0309DAE1B2FA0A96E9D9E7F46DA1026C3D1B6F76B123284F43E3F369CC0。R2-B-006 的 g201 F8 new_pastoralnode 權限讀回未交付，G1-6 實機驗收仍待。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-10 12:22 Asia/Taipei (UTC+08:00) 本地 G1-7 決定交易複核
+
+新增的 `D365RegistrationReviewDecisionStore` 以單一 `ExecuteTransactionRequest` 建立核准決定，交易成員包括 Contact 寫入、原 F9 CAS、原草稿 CAS 及唯一稽核。草稿核准／退回 Choice 值已依版控 schema 更正，新增測試逐項檢查 Contact、兩個 CAS、audit 與原作業意圖同在一個 request。定向 Release 70／70，TRX SHA-256 `C5BCF1256B2276C664EC4027877D8154A5ACEDE1521F61F32FEC5E7C693B4F59`；Web.Tests Release 2,507／2,507。檔案說明 3,300 檔、0 失敗，Changed 編碼 7 檔、0 問題。這是離線合成驗證，沒有 D365／LINE 操作，尚未取得新鮮 metadata 或 LiveGS2。外部雙模型審查因供應商額度不足未完成。
+## 2026-12-10 12:49 Asia/Taipei (UTC+08:00) G1-7 本地重驗
+
+變更後 Web.Tests Release 2,515／2,515 通過，TRX SHA-256 `ACA34B1D9CAF8D6AEEB2374CA7A079071BE1F4E2EB19206B5D627C559F36159B`。檔案說明檢查 3,300 檔零失敗，`git diff --check` 通過。決定 owner 僅在固定 goodshepherd20 scoped 註冊；原 F9 CAS、草稿 CAS、Contact 操作、稽核與原 OperationId 意圖由單一 `ExecuteTransactionRequest` 組成，未知結果只讀對帳。此為本機合成證據，尚無新鮮 metadata／LiveGS2 回執，G1-7 分類維持「實機待補（資料端未接）」。外部雙模型審查因供應商額度不足未完成，沒有標記為通過。

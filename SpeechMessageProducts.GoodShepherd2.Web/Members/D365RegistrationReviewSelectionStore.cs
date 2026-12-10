@@ -8,8 +8,8 @@
 使用邊界與維護：本類固定使用排程 Host 的 GoodShepherd2 組織，不接收客戶端組織或 Channel 作路由，
 不建立 D365 結構、不建立 F9 決定、不綁定 Contact、不寫稽核，也不登記背景工作。SDK 租約由
 `MenuJobChannelAuthority` 單次擁有並於 callback 返回後歸還。逾時或回覆遺失不更換草稿／作業鍵；
-相同明選重送先讀原草稿，已保存時回原版次。這是明選保存，不授權後續決定；決定 owner 缺席時
-`IRegistrationReviewDecisionStore` 仍不註冊。離線組合測試只驗 Host 解析，LiveGS2 另行驗收。
+相同明選重送先讀原草稿，已保存時回原版次。這是明選保存，不授權後續決定；原 F9 決定由
+`D365RegistrationReviewDecisionStore` 在固定 goodshepherd20 組態下另以 scoped 服務註冊，並將決定、Contact、稽核及草稿終態組成單一候選交易。離線組合測試只驗 Host 解析與合成 SDK request，LiveGS2 及新鮮已發布 metadata 讀回仍另行驗收。
 */
 using SpeechMessage.Access;
 using SpeechMessage.Approvals;

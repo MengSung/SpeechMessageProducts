@@ -251,7 +251,7 @@ public sealed class InviteRedeemTextHandlerTests
         Assert.Same(services.GetRequiredService<D365InviteWebhookScopeResolver>(), resolver);
     }
 
-    /// <summary>固定 goodshepherd20 可解析明選資料 store；原 F9 決定 owner 缺席時決定 store 仍不註冊。</summary>
+    /// <summary>明選與專用原 F9 決定 owner 都只在固定 goodshepherd20 組態註冊。</summary>
     [Theory]
     [InlineData("ec4d281b-bbe7-f111-8cce-00155d007916", true)]
     [InlineData("00000000-0000-0000-0000-000000000001", false)]
@@ -277,7 +277,8 @@ public sealed class InviteRedeemTextHandlerTests
 
         var selection = scope.ServiceProvider.GetService<IRegistrationReviewSelectionStore>();
         Assert.Equal(expected, selection is not null);
-        Assert.Null(scope.ServiceProvider.GetService<IRegistrationReviewDecisionStore>());
+        var decision = scope.ServiceProvider.GetService<IRegistrationReviewDecisionStore>();
+        Assert.Equal(expected, decision is not null);
     }
 
     /// <summary>即使 Channels 組織為核定值，排程部署組織不一致時也不得建立明選寫入 owner。</summary>

@@ -301,6 +301,9 @@ internal static class LaneBComposition
                 builder.Services.TryAddScoped<D365RegistrationReviewSelectionStore>();
                 builder.Services.TryAddScoped<IRegistrationReviewSelectionStore>(provider =>
                     provider.GetRequiredService<D365RegistrationReviewSelectionStore>());
+                builder.Services.TryAddScoped<D365RegistrationReviewDecisionStore>();
+                builder.Services.TryAddScoped<IRegistrationReviewDecisionStore>(provider =>
+                    provider.GetRequiredService<D365RegistrationReviewDecisionStore>());
             }
             builder.Services.AddScoped<RegistrationDraftSubmission>();
             if (builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IDataverseConnectionManager)))
