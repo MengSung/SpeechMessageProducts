@@ -1,8 +1,8 @@
 /*
 檔案整體說明
 目的與定位：G1-6 的 LiveGS2 驗收，使用 F12 已建好的 g201 測試教會，檢查牧養設定的正式 D365 寫入、讀回及循環拒絕。
-主要流程：先排他取得線 B／G1-6 的 D365 鎖，讀取受限 F12 清冊，使用本站原有測試組態連到固定 goodshepherd20，重新核對帳戶測試旗標、Contact 歸屬、F8 教會級讀寫權限、已發布鍵與空白基線。寫入前將本輪節點 GUID、事件 GUID 與專屬名稱前綴持久化到受限證據目錄，再透過正式牧養資料層新增根節點及子節點、讀回設定版次與父子關係，並嘗試將根節點搬到子節點之下，確認循環在交易前被拒絕且原狀不變。
-清理只依本輪預先記錄的正式節點／事件鍵，逐欄核對教會、名稱、父節點、事件、列版本與設定內容後，以同一 ExecuteTransactionRequest 條件刪除本輪節點、應用程式稽核及原先不存在的牧養設定列；最後逐鍵讀回空基線。資料衝突、結果未明或版本改變時停止擴大清理並保留證據，供同一原鍵續查。
+主要流程：先排他取得線 B／G1-6 的 D365 鎖，讀取受限 F12 清冊，使用本站原有測試組態連到固定 goodshepherd20，重新核對帳戶測試旗標、Contact 歸屬、有效 admin role 與 F8 教會級讀寫權限。若該 Contact 尚無角色指派，先以本輪預先保存的 GUID／名稱暫時指派核定 admin role；若已有唯一有效指派則借用而不取得刪除權。接著核對已發布鍵與空白基線，透過正式牧養資料層新增根節點及子節點、讀回設定版次與父子關係，並嘗試將根節點搬到子節點之下，確認循環在交易前被拒絕且原狀不變。
+清理只依本輪預先記錄的正式節點／事件鍵，逐欄核對教會、名稱、父節點、事件、列版本與設定內容後，以同一 ExecuteTransactionRequest 條件刪除本輪節點、應用程式稽核及原先不存在的牧養設定列；最後逐鍵讀回空基線。僅當本輪建立的角色指派 ID、名稱、Contact、Role 與啟用狀態仍完全吻合時才精確刪除並讀回。既有指派不刪除。資料衝突、結果未明或版本改變時停止擴大清理並保留原意圖，供同一原鍵續查。
 使用邊界與維護：只允許 goodshepherd20 的單一 g201 F12 教會與清冊 Contact，不使用真實 LINE 身分、不連 LINE、不部署、不改 D365 結構。F8 每次即時查詢，SDK 由 GoodShepherd2SchedulingCrmLease 短期擁有。受限 User Secrets 只由既有測試組態 helper 讀取，不輸出或複製。證據只保留測試識別及固定結果，不保存認證資料。
 驗證方式：需明確以 Category=LiveGS2、WP=G1-6 執行；一般 Release filter 排除此檔。沒有同輪 F12 清冊、D365 鎖、正確組織、權限或空基線時，在任何資料寫入前拒絕。此測試不代表 LIFF 手機、LINE、維運 SQL 或外部雙模型審查通過。
 */
@@ -14,6 +14,7 @@ using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 using SpeechMessage.Access;
 using SpeechMessage.Liff.AspNetCore;
@@ -41,6 +42,7 @@ public sealed class TenantSettingsPastoralLiveTests(ITestOutputHelper output)
     private const int Active = 0;
     private const int Yes = 100000001;
     private static readonly Guid Organization = new("ec4d281b-bbe7-f111-8cce-00155d007916");
+    private static readonly Guid AdministratorRole = new("cf7c787a-c490-4058-aa93-a10f1ec7f029");
 
     /// <summary>以一筆 root、一筆 child 驗證 D365 世代與拓撲，循環候選必須在提交前拒絕，最後回到空基線。</summary>
     [Fact]
@@ -55,12 +57,14 @@ public sealed class TenantSettingsPastoralLiveTests(ITestOutputHelper output)
         var rootEvent = Guid.NewGuid();
         var childEvent = Guid.NewGuid();
         var cycleEvent = Guid.NewGuid();
+        var roleAssignmentId = Guid.NewGuid();
+        var roleAssignmentName = prefix + "admin-assignment";
         var evidenceDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
             "SpeechMessage", "evidence", "gs2", "G1-6", "pastoral-live-" + tag);
         Directory.CreateDirectory(evidenceDirectory);
         var intentPath = Path.Combine(evidenceDirectory, "intent.json");
         var intent = new LiveIntent(DateTimeOffset.UtcNow, F12Code, tag, prefix, f12.AccountId, f12.ContactId,
-            rootId, childId, rootEvent, childEvent, cycleEvent);
+            roleAssignmentId, roleAssignmentName, rootId, childId, rootEvent, childEvent, cycleEvent);
         await WriteNewJsonAsync(intentPath, intent, CancellationToken.None);
 
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(6));
@@ -78,40 +82,92 @@ public sealed class TenantSettingsPastoralLiveTests(ITestOutputHelper output)
         var liffActor = new LiffActor(f12.ContactId, f12.AccountId, []);
         var host = new TenantSettingsHostService(access, manager, TimeProvider.System, Organization);
 
-        VerifyF8(await access.AuthorizeAsync(actor, D365PastoralTreeStore.EntityName, AccessOperation.Read,
-            new DataScope(f12.AccountId, null, null), deadline.Token), "Read");
-        VerifyF8(await access.AuthorizeAsync(actor, D365PastoralTreeStore.EntityName, AccessOperation.Create,
-            new DataScope(f12.AccountId, null, null), deadline.Token), "Create");
-        VerifyF8(await access.AuthorizeAsync(actor, D365PastoralTreeStore.EntityName, AccessOperation.Update,
-            new DataScope(f12.AccountId, null, null), deadline.Token), "Update");
-
-        var baseline = GoodShepherd2SchedulingCrmLease.Execute(manager, Organization, service =>
-        {
-            VerifyF12Church(service, f12.AccountId, deadline.Token);
-            VerifyF12Contact(service, f12.ContactId, f12.AccountId, deadline.Token);
-            D365TenantSettingsStore.VerifyPublishedKey(service, D365TenantSettingsStore.EntityName,
-                "new_ak_tenantsetting", "new_settingkey", requireConcurrency: true);
-            D365TenantSettingsStore.VerifyPublishedKey(service, D365PastoralTreeStore.EntityName,
-                "new_ak_pastoralnode", "new_code", requireConcurrency: true);
-            D365TenantSettingsStore.VerifyPublishedKey(service, "new_auditentry",
-                "new_ak_auditevent", "new_eventid", requireConcurrency: false);
-            var setting = D365TenantSettingsStore.ReadCurrent(service, f12.AccountId, SettingKeys.PastoralStructure);
-            var tree = D365PastoralTreeStore.Read(service, Organization, actor, deadline.Token);
-            if (setting is not null || tree.Nodes.Count != 0 || tree.Version != 0)
-                throw new InvalidOperationException("G1-6 g201 pastoral baseline is not empty.");
-            return true;
-        }, deadline.Token);
-        Assert.True(baseline);
-
         Exception? operationFailure = null;
         Exception? cleanupFailure = null;
-        string stage = "root-create";
+        F12AdminRoleAssignmentLease? roleAssignment = null;
+        bool roleAssignmentCleanupSucceeded = false;
+        string stage = "temporary-admin-assignment";
         int createdNodes = 0;
         int readBackNodes = 0;
         int auditRowsRead = 0;
         bool cycleRejected = false;
+        bool? baselineSettingPresent = null;
+        int baselineNodeCount = -1;
+        int baselineVersion = -1;
+        string? tenantSettingKeyStatus = null;
+        string? tenantSettingKeyFields = null;
+        bool? tenantSettingConcurrency = null;
         try
         {
+            roleAssignment = GoodShepherd2SchedulingCrmLease.Execute(manager, Organization,
+                service => F12AdminRoleAssignmentLease.Ensure(service, f12.AccountId, f12.ContactId,
+                    AdministratorRole, roleAssignmentId, roleAssignmentName), deadline.Token);
+
+            stage = "F8-permission-check";
+            VerifyF8(await access.AuthorizeAsync(actor, D365PastoralTreeStore.EntityName, AccessOperation.Read,
+                new DataScope(f12.AccountId, null, null), deadline.Token), "Read");
+            VerifyF8(await access.AuthorizeAsync(actor, D365PastoralTreeStore.EntityName, AccessOperation.Create,
+                new DataScope(f12.AccountId, null, null), deadline.Token), "Create");
+            VerifyF8(await access.AuthorizeAsync(actor, D365PastoralTreeStore.EntityName, AccessOperation.Update,
+                new DataScope(f12.AccountId, null, null), deadline.Token), "Update");
+
+            stage = "empty-baseline";
+            var baseline = GoodShepherd2SchedulingCrmLease.Execute(manager, Organization, service =>
+            {
+                stage = "baseline-church-readback";
+                VerifyF12Church(service, f12.AccountId, deadline.Token);
+                stage = "baseline-contact-readback";
+                VerifyF12Contact(service, f12.ContactId, f12.AccountId, deadline.Token);
+                stage = "baseline-tenantsetting-key";
+                var tenantSettingMetadata = service.Execute(new RetrieveEntityRequest
+                {
+                    LogicalName = D365TenantSettingsStore.EntityName,
+                    EntityFilters = EntityFilters.Entity,
+                    RetrieveAsIfPublished = false
+                }) as RetrieveEntityResponse;
+                if (tenantSettingMetadata?.EntityMetadata is { LogicalName: "new_tenantsetting" } published)
+                {
+                    tenantSettingConcurrency = published.IsOptimisticConcurrencyEnabled;
+                    var matchingKeys = published.Keys?.Where(key => key?.LogicalName == "new_ak_tenantsetting").Take(2).ToArray();
+                    if (matchingKeys is [{ } key])
+                    {
+                        tenantSettingKeyStatus = key.EntityKeyIndexStatus.ToString();
+                        tenantSettingKeyFields = key.KeyAttributes is null ? null : string.Join(",", key.KeyAttributes);
+                    }
+                    else
+                    {
+                        tenantSettingKeyStatus = matchingKeys is { Length: > 1 } ? "duplicate" : "missing";
+                    }
+                }
+                else
+                {
+                    tenantSettingKeyStatus = "entity-missing-or-mismatched";
+                }
+                D365TenantSettingsStore.VerifyPublishedKey(service, D365TenantSettingsStore.EntityName,
+                    "new_ak_tenantsetting", "new_settingkey", requireConcurrency: true, scopeField: "new_tenantid");
+                stage = "baseline-pastoralnode-key";
+                D365TenantSettingsStore.VerifyPublishedKey(service, D365PastoralTreeStore.EntityName,
+                    "new_ak_pastoralnode", "new_code", requireConcurrency: true);
+                stage = "baseline-auditentry-key";
+                D365TenantSettingsStore.VerifyPublishedKey(service, "new_auditentry",
+                    "new_ak_auditevent", "new_eventid", requireConcurrency: false);
+                stage = "baseline-setting-query";
+                var setting = D365TenantSettingsStore.ReadCurrent(service, f12.AccountId, SettingKeys.PastoralStructure);
+                stage = "baseline-pastoral-tree-query";
+                var tree = D365PastoralTreeStore.Read(service, Organization, actor, deadline.Token);
+                if (setting is null && tree.Nodes.Count == 0 && tree.Version == 0)
+                    return true;
+                stage = "baseline-result-check";
+                baselineSettingPresent = setting is not null;
+                baselineNodeCount = tree.Nodes.Count;
+                baselineVersion = tree.Version;
+                if (setting is not null || tree.Nodes.Count != 0 || tree.Version != 0)
+                    throw new InvalidOperationException("G1-6 g201 pastoral baseline is not empty.");
+                return true;
+            }, deadline.Token);
+            Assert.True(baseline);
+
+            stage = "root-create";
             var firstVersion = GoodShepherd2SchedulingCrmLease.Execute(manager, Organization,
                 service => D365PastoralTreeStore.Edit(service, Organization, actor, rootId,
                     prefix + "root", null, 0, rootEvent, DateTimeOffset.UtcNow, deadline.Token), deadline.Token);
@@ -196,8 +252,30 @@ public sealed class TenantSettingsPastoralLiveTests(ITestOutputHelper output)
             cleanupFailure = error;
         }
 
-        var receipt = new LiveReceipt(DateTimeOffset.UtcNow, F12Code, createdNodes, readBackNodes,
-            auditRowsRead, cycleRejected, cleanupFailure is null, stage,
+        try
+        {
+            if (roleAssignment is { CreatedByThisRound: true } ownedAssignment)
+            {
+                using var assignmentCleanupDeadline = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+                GoodShepherd2SchedulingCrmLease.Execute(manager, Organization,
+                    service =>
+                    {
+                        F12AdminRoleAssignmentLease.Cleanup(service, ownedAssignment);
+                        return true;
+                    }, assignmentCleanupDeadline.Token);
+            }
+            roleAssignmentCleanupSucceeded = roleAssignment is not null;
+        }
+        catch (Exception error)
+        {
+            cleanupFailure = cleanupFailure is null ? error : new AggregateException(cleanupFailure, error);
+        }
+
+        var receipt = new LiveReceipt(DateTimeOffset.UtcNow, F12Code, roleAssignment?.AssignmentId,
+            roleAssignment?.CreatedByThisRound == true, roleAssignmentCleanupSucceeded, baselineSettingPresent,
+            baselineNodeCount, baselineVersion, tenantSettingKeyStatus, tenantSettingKeyFields,
+            tenantSettingConcurrency, createdNodes, readBackNodes, auditRowsRead, cycleRejected,
+            cleanupFailure is null, stage,
             FailureType(operationFailure), FailureType(cleanupFailure));
         var receiptPath = Path.Combine(evidenceDirectory, "readback.json");
         await WriteNewJsonAsync(receiptPath, receipt, CancellationToken.None);
@@ -523,12 +601,15 @@ public sealed class TenantSettingsPastoralLiveTests(ITestOutputHelper output)
 
     /// <summary>只包含已預先寫入受限清冊的本輪識別，不包含使用者輸入或連線資料。</summary>
     private sealed record LiveIntent(DateTimeOffset StartedAtUtc, string F12Code, string Tag, string Prefix,
-        Guid AccountId, Guid ContactId, Guid RootId, Guid ChildId, Guid RootEventId, Guid ChildEventId, Guid CycleEventId);
+        Guid AccountId, Guid ContactId, Guid PlannedRoleAssignmentId, string PlannedRoleAssignmentName,
+        Guid RootId, Guid ChildId, Guid RootEventId, Guid ChildEventId, Guid CycleEventId);
 
     /// <summary>固定結果計數與失敗型別，禁止輸出 D365 回應本文或 User Secrets。</summary>
-    private sealed record LiveReceipt(DateTimeOffset CompletedAtUtc, string F12Code, int CreatedNodes,
-        int ReadBackNodes, int AuditRowsRead, bool CycleRejected, bool CleanupSucceeded, string FinalStage,
-        string? OperationFailureType, string? CleanupFailureType);
+    private sealed record LiveReceipt(DateTimeOffset CompletedAtUtc, string F12Code, Guid? RoleAssignmentId,
+        bool RoleAssignmentCreatedByThisRound, bool RoleAssignmentCleanupConfirmed, bool? BaselineSettingPresent,
+        int BaselineNodeCount, int BaselineVersion, string? TenantSettingKeyStatus, string? TenantSettingKeyFields,
+        bool? TenantSettingConcurrency, int CreatedNodes, int ReadBackNodes, int AuditRowsRead, bool CycleRejected,
+        bool CleanupSucceeded, string FinalStage, string? OperationFailureType, string? CleanupFailureType);
 
     /// <summary>依條件交易回傳清理列數，所有識別均來自本輪 intent.json。</summary>
     private sealed record CleanupResult(int RemovedNodes, int RemovedAudits, bool SettingRemoved);
