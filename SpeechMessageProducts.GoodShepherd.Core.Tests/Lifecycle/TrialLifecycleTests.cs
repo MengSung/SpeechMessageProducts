@@ -10,6 +10,7 @@
  * 非同步併發閘門由測試完成並排空。以實際核心決策及權威替身是否發布相符的效果為斷言。
  */
 using SpeechMessageProducts.GoodShepherd.Core.Lifecycle;
+using System.Reflection;
 using Xunit;
 
 namespace SpeechMessageProducts.GoodShepherd.Core.Tests.Lifecycle;
@@ -61,6 +62,31 @@ public sealed class TrialLifecycleTests
         stop.Now = stop.Trial.TrialEndsAtUtc;
         await stop.Conversion.RunAsync(stop.Scope.OrganizationId, stop.Scope.TenantId, ct);
         Assert.Single(stop.Authority.Submitted);
+    }
+
+    /// <summary>缺耐久世代、操作鍵、正 fence 或有效送出租約的 claim 必須在銀行閘道前拒絕。</summary>
+    [Theory]
+    [InlineData("OperationId")]
+    [InlineData("Generation")]
+    [InlineData("Fence")]
+    [InlineData("LeaseExpiresAtUtc")]
+    public async Task Trial_IncompleteMaintenanceFence_RejectsBeforeBankSubmission(string missingField)
+    {
+        var fixture = new LifecycleFixture();
+        fixture.Authority.RewriteMaintenanceClaim = claim => missingField switch
+        {
+            "OperationId" => SetProperty(claim, "OperationId", Guid.Empty),
+            "Generation" => SetProperty(claim, "Generation", 0L),
+            "Fence" => SetProperty(claim, "Fence", 0L),
+            "LeaseExpiresAtUtc" => SetProperty(claim, "LeaseExpiresAtUtc", fixture.Now),
+            _ => throw new ArgumentOutOfRangeException(nameof(missingField))
+        };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Conversion.RunAsync(
+            fixture.Scope.OrganizationId, fixture.Scope.TenantId, CancellationToken.None));
+
+        Assert.Empty(fixture.Authority.Submitted);
+        Assert.Empty(fixture.Authority.Queried);
     }
 
     /// <summary>缺幣別的已驗回覆不能成功；補查只使用相同原單，且權威未允許時不得依 UI 重送維護。</summary>
@@ -191,7 +217,9 @@ public sealed class TrialLifecycleTests
         Assert.Empty(fixture.Authority.ProcessedResources);
         Assert.Contains(foreign, others.Authority.RemainingResources);
 
-        fixture.Authority.InvalidManifestItem = null;
+        fixture = LifecycleFixture.Retained(fixture.Trial.ChannelId, fixture.Scope.OrganizationId);
+        fixture.Now = fixture.Authority.Current.RetainUntilUtc!.Value;
+        service = new TenantCleanupService(fixture.Authority, () => fixture.Now);
         fixture.Authority.ChannelInventoryMatches = false;
         Assert.Equal(TrialLifecycleOutcome.Conflict, await service.RunAsync(fixture.Scope, fixture.Trial.TrialId, ct));
         Assert.Equal(CleanupResourceKind.ReleaseSlot, Assert.Single(fixture.Authority.RemainingResources).Kind);
@@ -229,6 +257,116 @@ public sealed class TrialLifecycleTests
         Assert.Equal(TrialLifecycleOutcome.Applied, await service.RunAsync(fixture.Scope, fixture.Trial.TrialId, ct));
         Assert.Empty(fixture.Authority.RemainingResources);
         Assert.Single(fixture.Authority.ProcessedResources, item => item.Kind == CleanupResourceKind.ReleaseSlot);
+    }
+
+    /// <summary>注入缺世代、原操作、fence、有效租約或 typed resource identity，確認清理前 fail closed。</summary>
+    [Theory]
+    [InlineData("Generation")]
+    [InlineData("TrialGeneration")]
+    [InlineData("OperationId")]
+    [InlineData("Fence")]
+    [InlineData("LeaseExpiresAtUtc")]
+    [InlineData("EntityLogicalName")]
+    public async Task Cleanup_IncompleteDurableAuthorityPlan_RejectsBeforeResourceSideEffects(string missingField)
+    {
+        var fixture = LifecycleFixture.Retained();
+        fixture.Now = fixture.Authority.Current.RetainUntilUtc!.Value;
+        fixture.Authority.RewriteCleanupPlan = plan => PrepareCleanupPlan(plan, missingField, fixture.Now);
+        var service = new TenantCleanupService(fixture.Authority, () => fixture.Now);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.RunAsync(fixture.Scope, fixture.Trial.TrialId, CancellationToken.None));
+
+        Assert.Equal(0, fixture.Authority.CleanupResourceCalls);
+        Assert.Equal(0, fixture.Authority.CleanupFailureCalls);
+        Assert.Empty(fixture.Authority.ProcessedResources);
+        Assert.Empty(fixture.Authority.Anomalies);
+    }
+
+    /// <summary>缺世代、原操作、fence 或有效租約的換版計畫不得連結新宮格、退役舊宮格或落異常。</summary>
+    [Theory]
+    [InlineData("Generation")]
+    [InlineData("OperationId")]
+    [InlineData("Fence")]
+    [InlineData("LeaseExpiresAtUtc")]
+    public async Task MenuSwap_IncompleteDurableAuthorityPlan_RejectsBeforeMenuSideEffects(string missingField)
+    {
+        var fixture = new LifecycleFixture();
+        Assert.Equal(TrialLifecycleOutcome.Applied, await fixture.Conversion.RunAsync(
+            fixture.Scope.OrganizationId, fixture.Scope.TenantId, CancellationToken.None));
+        fixture.Authority.RewriteMenuSwapPlan = plan => PrepareMenuSwapPlan(plan, missingField, fixture.Now);
+        var service = new TrialMenuSwapService(fixture.Authority, () => fixture.Now);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.RunAsync(fixture.Scope, fixture.Trial.TrialId, CancellationToken.None));
+
+        Assert.Equal(0, fixture.Authority.MenuLinkCalls);
+        Assert.Equal(0, fixture.Authority.MenuRetireCalls);
+        Assert.Equal(0, fixture.Authority.MenuFailureCalls);
+        Assert.True(fixture.Authority.OldMenuAvailable);
+        Assert.False(fixture.Authority.NewMenuLinked);
+    }
+
+    /// <summary>建立除指定故障外其餘欄位完整的清理候選，使用 reflection 讓測試可先於新增契約欄位編譯。</summary>
+    private static TenantCleanupPlan PrepareCleanupPlan(TenantCleanupPlan plan, string missingField, DateTimeOffset nowUtc)
+    {
+        var trial = SetProperty(plan.Trial, "Generation", 1L);
+        plan = plan with { Trial = trial };
+        plan = SetProperty(plan, "Generation", 1L);
+        plan = SetProperty(plan, "OperationId", Guid.NewGuid());
+        plan = SetProperty(plan, "Fence", 1L);
+        plan = SetProperty(plan, "LeaseExpiresAtUtc", nowUtc.AddMinutes(10));
+
+        var resources = new CleanupResource[plan.Resources.Count];
+        for (var index = 0; index < resources.Length; index++)
+            resources[index] = SetProperty(plan.Resources[index], "EntityLogicalName", "account");
+        plan = plan with { Resources = Array.AsReadOnly(resources) };
+
+        return missingField switch
+        {
+            "Generation" => SetProperty(plan, "Generation", 0L),
+            "TrialGeneration" => plan with { Trial = SetProperty(plan.Trial, "Generation", 0L) },
+            "OperationId" => SetProperty(plan, "OperationId", Guid.Empty),
+            "Fence" => SetProperty(plan, "Fence", 0L),
+            "LeaseExpiresAtUtc" => SetProperty(plan, "LeaseExpiresAtUtc", nowUtc),
+            "EntityLogicalName" => WithEmptyEntityName(plan, resources),
+            _ => throw new ArgumentOutOfRangeException(nameof(missingField))
+        };
+    }
+
+    /// <summary>只移除首筆資源的實體型別，保留其他清冊列作為有效對照。</summary>
+    private static TenantCleanupPlan WithEmptyEntityName(TenantCleanupPlan plan, CleanupResource[] resources)
+    {
+        resources[0] = SetProperty(resources[0], "EntityLogicalName", string.Empty);
+        return plan with { Resources = Array.AsReadOnly(resources) };
+    }
+
+    /// <summary>建立除指定故障外均完整的換版候選；期限使用 fixture 時計，測試不受系統時間影響。</summary>
+    private static TrialMenuSwapPlan PrepareMenuSwapPlan(TrialMenuSwapPlan plan, string missingField, DateTimeOffset nowUtc)
+    {
+        plan = SetProperty(plan, "Generation", 1L);
+        plan = SetProperty(plan, "OperationId", Guid.NewGuid());
+        plan = SetProperty(plan, "Fence", 1L);
+        plan = SetProperty(plan, "LeaseExpiresAtUtc", nowUtc.AddMinutes(10));
+
+        return missingField switch
+        {
+            "Generation" => SetProperty(plan, "Generation", 0L),
+            "OperationId" => SetProperty(plan, "OperationId", Guid.Empty),
+            "Fence" => SetProperty(plan, "Fence", 0L),
+            "LeaseExpiresAtUtc" => SetProperty(plan, "LeaseExpiresAtUtc", nowUtc),
+            _ => throw new ArgumentOutOfRangeException(nameof(missingField))
+        };
+    }
+
+    /// <summary>以反射設定尚待新增的 init-only 契約欄位，欄位不存在時測試會明確失敗而非編譯失敗。</summary>
+    private static T SetProperty<T>(T target, string propertyName, object value)
+    {
+        var property = typeof(T).GetProperty(propertyName, BindingFlags.Instance | BindingFlags.Public);
+        Assert.NotNull(property);
+        object boxed = target!;
+        property!.SetValue(boxed, value);
+        return (T)boxed;
     }
 
     /// <summary>

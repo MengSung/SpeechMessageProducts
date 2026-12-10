@@ -1,11 +1,10 @@
 /*
 檔案整體說明
-目的與定位：保護 G1-0a 三線 Composition、Webhook dispatcher、公開 API allowlist、lane 組態預設、固定 goodshepherd20 課程與管理員綁定 adapter 註冊、真實 Kestrel 測試 Host 與 LIFF 隔離契約。
+目的與定位：保護 G1-0a 三線 Composition、Webhook dispatcher、公開 API allowlist、lane 組態預設、固定 goodshepherd20 課程、管理員綁定、場地借用 adapter 註冊、真實 Kestrel 測試 Host 與 LIFF 隔離契約。
 主要流程：以真實 Program.BuildApplication、Kestrel、F6 verifier/filter/router 與 EndpointDataSource 驗證線入口、
 匿名路由清單、未授權拒絕、404、LIFF 身分對應 A/B 教會及跨教會拒絕；含 GUID 及整數年度路由，純 Dispatcher 測試使用合成 handler/envelope。
 故障注入：重複組合呼叫、衝突與互為前綴 postback prefix、非法／缺少 lane JSON、未知事件、匿名受保護路由、跨教會 ping、合成 endpoint probe。
-決定性斷言：固定 goodshepherd20 Program.BuildApplication Host 能解析課程目錄、管理及報名／付款 adapter，以及管理員綁定資料端；課程與管理員邀請匿名路由回 401／403 而非 503；啟動驗證前 queue 尚未啟動、同優先序衝突被拒、未知事件零 handler/fallback invocation、公開路由只為唯讀
-`/api/liff/config`、A/B 回應 tenant 各自唯一、A0 資訊頁使用相對連結保留原教會與 SpeechMessageOa 各自 base path、停止後 Kestrel port 可重綁、Host Stopped 與 temp root 清理。
+決定性斷言：固定 goodshepherd20 Program.BuildApplication 組合根能解析課程、管理員綁定、奉獻含 callback lookup、場地、帳務、G4-1 F4／F5 D1 接點及 G4-2 authority；D1 dispatcher 與 fail-closed recipient authority 可解析，缺少交付權威時不得呼叫 F5；現有真實 Kestrel Host 上線 A 匿名路由回 401／403 而非 503；啟動驗證前 queue 尚未啟動、同優先序衝突被拒、未知事件零 handler/fallback invocation、匿名清單含唯讀 GET `/api/liff/config` 與具名 callback POST，未註冊奉獻 callback 固定回 403；A/B 回應 tenant 各自唯一、A0 資訊頁使用相對連結保留原教會與 SpeechMessageOa 各自 base path、停止後 Kestrel port 可重綁、Host Stopped 與 temp root 清理。
 資源與隔離：Host fixture 每案單一 owner，使用 loopback 動態埠、隔離組態／DI、合成 HTTP verifier、假時鐘及推播，
 不讀 machine environment/User Secrets、不連 D365、SQL、LINE 或金流；`IAsyncLifetime` 確保 Stop／Dispose 後清理。
 離線合成結果不代表 LiveGS2 或手機驗收；修改後以 Release Web.Tests 與 node 路由測試驗證。
@@ -25,12 +24,16 @@ using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using SpeechMessage.Tenancy;
 using SpeechMessage.Hosting.Observability;
+using SpeechMessageProducts.GoodShepherd.Core.Billing;
 using SpeechMessageProducts.GoodShepherd.Core.Enrollment;
 using SpeechMessageProducts.GoodShepherd.Core.Onboarding;
 using SpeechMessageProducts.GoodShepherd2.Web.Composition;
+using SpeechMessageProducts.GoodShepherd2.Web.Billing;
 using SpeechMessageProducts.GoodShepherd2.Web.Courses;
 using SpeechMessageProducts.GoodShepherd2.Web.Members;
 using SpeechMessageProducts.GoodShepherd2.Web.Offering;
+using SpeechMessageProducts.GoodShepherd.Core.Venue;
+using SpeechMessageProducts.GoodShepherd2.Web.Venue;
 using SpeechMessageProducts.GoodShepherd2.Web.Tests.TestSupport;
 using ToolUtilityNameSpace.Dataverse;
 using Xunit;
@@ -63,12 +66,14 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
             Assert.Equal(1, Count(source, method));
     }
 
-    /// <summary>固定 goodshepherd20 AddLaneA 組合根解析課程讀寫 adapter，不連 D365 或建立資料列。</summary>
+    /// <summary>固定 goodshepherd20 AddLaneA 組合根解析課程、帳務與 D1 F4／F5 接點，不連 D365 或建立資料列。</summary>
     [Fact]
-    public void Composition_GoodShepherdTestConfiguration_ResolvesCourseReadAndAdminAdapters()
+    public void Composition_GoodShepherdTestConfiguration_ResolvesCourseAndBillingAdapters()
     {
         var builder = WebApplication.CreateBuilder();
         builder.Configuration["Channels:OrganizationId"] = "ec4d281b-bbe7-f111-8cce-00155d007916";
+        builder.Configuration["Payment:Profiles:JesusTest:Provider"] = "Sinopac";
+        builder.Configuration["Payment:Profiles:JesusTest:Credentials:ShopNo"] = "synthetic-shop";
         var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
         builder.Services.AddSingleton<IDataverseConnectionManager>(manager.Object);
         builder.Services.AddSingleton(new SpeechMessage.Scheduling.SchedulingOptions("GoodShepherd2",
@@ -92,10 +97,31 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
             var enrollment = Assert.IsType<D365CourseEnrollmentStore>(app.Services.GetRequiredService<ICourseEnrollmentStore>());
             Assert.Same(enrollment, app.Services.GetRequiredService<ICoursePaymentStore>());
             Assert.Same(enrollment, app.Services.GetRequiredService<ICourseExpiryScopeReader>());
+            Assert.IsType<D365BillingAuthority>(app.Services.GetRequiredService<IBillingAuthority>());
+            Assert.IsType<D365BillingOrderQuery>(app.Services.GetRequiredService<IBillingOrderQuery>());
+            Assert.IsType<D365BillingReadStore>(app.Services.GetRequiredService<IBillingReadStore>());
+            Assert.IsType<D365VirtualAccountBilling>(app.Services.GetRequiredService<IVirtualAccountBilling>());
+            Assert.IsType<D365BillingContactAdministration>(
+                app.Services.GetRequiredService<IBillingContactAdministration>());
+            Assert.IsType<D365BillingD1RecipientAuthority>(
+                app.Services.GetRequiredService<IBillingD1RecipientAuthority>());
+            Assert.IsType<BillingD1NotificationDispatcher>(
+                app.Services.GetRequiredService<BillingD1NotificationDispatcher>());
+            var lifecycleAdapter = Assert.IsType<LifecyclePersistenceContractAdapter>(
+                app.Services.GetRequiredService<SpeechMessageProducts.GoodShepherd.Core.Lifecycle.ITrialMaintenanceStore>());
+            Assert.Same(lifecycleAdapter,
+                app.Services.GetRequiredService<SpeechMessageProducts.GoodShepherd.Core.Lifecycle.IRetentionStore>());
+            Assert.Same(lifecycleAdapter,
+                app.Services.GetRequiredService<SpeechMessageProducts.GoodShepherd.Core.Lifecycle.ITenantCleanupAuthority>());
+            Assert.Same(lifecycleAdapter,
+                app.Services.GetRequiredService<SpeechMessageProducts.GoodShepherd.Core.Lifecycle.ITrialMenuSwapAuthority>());
             CourseEnrollEndpoints.Map(app);
             CourseAdminEndpoints.Map(app);
+            BillingEndpoints.Map(app);
             Assert.Contains(((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints)
                 .OfType<RouteEndpoint>(), endpoint => endpoint.RoutePattern.RawText == "/api/courses");
+            Assert.Contains(((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints)
+                .OfType<RouteEndpoint>(), endpoint => endpoint.RoutePattern.RawText == "/api/billing/current");
         }
         finally
         {
@@ -103,7 +129,7 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
         }
     }
 
-    /// <summary>完整 Program 組合根解析 goodshepherd20 課程及管理員綁定資料端，匿名路由須在資料層之前遭認證拒絕。</summary>
+    /// <summary>完整 Program 組合根解析 goodshepherd20 帳務與 D1 接點，匿名帳務請求須在資料層之前遭認證拒絕。</summary>
     [Fact]
     public async Task Composition_ProgramBuildApplication_LaneAServicesResolveAndAnonymousRoutesReject()
     {
@@ -151,6 +177,24 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
             Assert.IsType<D365AdminBindingStore>(scope.ServiceProvider.GetRequiredService<IAdminBindingStore>());
             Assert.IsType<D365OfferingCategories>(scope.ServiceProvider.GetRequiredService<IOfferingCategories>());
             Assert.IsType<D365OfferingCategories>(scope.ServiceProvider.GetRequiredService<IOfferingCategories>());
+            var offeringAuthority = Assert.IsType<D365OfferingAuthorityStore>(
+                scope.ServiceProvider.GetRequiredService<SpeechMessageProducts.GoodShepherd.Core.OfferingPayments.IOfferingAuthorityStore>());
+            Assert.Same(offeringAuthority, scope.ServiceProvider.GetRequiredService<IOfferingCurrentDraft>());
+            Assert.Same(offeringAuthority, scope.ServiceProvider.GetRequiredService<IOfferingCashDrafts>());
+            Assert.Same(offeringAuthority, scope.ServiceProvider.GetRequiredService<IOfferingCallbackOrderLookup>());
+            var venueStore = Assert.IsType<D365VenueBookingStore>(
+                scope.ServiceProvider.GetRequiredService<IVenueBookingStore>());
+            Assert.Same(venueStore, scope.ServiceProvider.GetRequiredService<IVenueAvailabilityReader>());
+            Assert.IsType<D365BillingAuthority>(scope.ServiceProvider.GetRequiredService<IBillingAuthority>());
+            Assert.IsType<D365BillingOrderQuery>(scope.ServiceProvider.GetRequiredService<IBillingOrderQuery>());
+            Assert.IsType<D365BillingReadStore>(scope.ServiceProvider.GetRequiredService<IBillingReadStore>());
+            Assert.IsType<D365VirtualAccountBilling>(scope.ServiceProvider.GetRequiredService<IVirtualAccountBilling>());
+            Assert.IsType<D365BillingContactAdministration>(
+                scope.ServiceProvider.GetRequiredService<IBillingContactAdministration>());
+            Assert.IsType<D365BillingD1RecipientAuthority>(
+                scope.ServiceProvider.GetRequiredService<IBillingD1RecipientAuthority>());
+            Assert.IsType<BillingD1NotificationDispatcher>(
+                scope.ServiceProvider.GetRequiredService<BillingD1NotificationDispatcher>());
 
             var endpoint = Assert.Single(((IEndpointRouteBuilder)app).DataSources
                 .SelectMany(source => source.Endpoints).OfType<RouteEndpoint>()
@@ -184,11 +228,72 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
             await offeringEndpoint.RequestDelegate!(offeringContext);
             Assert.True(offeringContext.Response.StatusCode is StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden,
                 $"The anonymous offering categories endpoint returned {offeringContext.Response.StatusCode}, expected authorization rejection rather than 503.");
+
+            var callbackEndpoint = Assert.Single(((IEndpointRouteBuilder)app).DataSources
+                .SelectMany(source => source.Endpoints).OfType<RouteEndpoint>()
+                .Where(candidate => candidate.RoutePattern.RawText == OfferingPaymentCallback.Route));
+            var callbackContext = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+            callbackContext.Request.Method = HttpMethods.Post;
+            callbackContext.Request.Path = OfferingPaymentCallback.Route;
+            callbackContext.Response.Body = new MemoryStream();
+            await callbackEndpoint.RequestDelegate!(callbackContext);
+            Assert.Equal(StatusCodes.Status403Forbidden, callbackContext.Response.StatusCode);
+
+            var venueEndpoint = Assert.Single(((IEndpointRouteBuilder)app).DataSources
+                .SelectMany(source => source.Endpoints).OfType<RouteEndpoint>()
+                .Where(candidate => candidate.RoutePattern.RawText == "/api/venues/resources"));
+            var venueContext = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+            venueContext.Request.Method = HttpMethods.Get;
+            venueContext.Request.Path = "/api/venues/resources";
+            venueContext.Response.Body = new MemoryStream();
+            await venueEndpoint.RequestDelegate!(venueContext);
+            Assert.True(venueContext.Response.StatusCode is StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden,
+                $"The anonymous venue resources endpoint returned {venueContext.Response.StatusCode}, expected authorization rejection rather than 503.");
+
+            var billingEndpoint = Assert.Single(((IEndpointRouteBuilder)app).DataSources
+                .SelectMany(source => source.Endpoints).OfType<RouteEndpoint>()
+                .Where(candidate => candidate.RoutePattern.RawText == "/api/billing/current"));
+            var billingContext = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+            billingContext.Request.Method = HttpMethods.Get;
+            billingContext.Request.Path = "/api/billing/current";
+            billingContext.Response.Body = new MemoryStream();
+            await billingEndpoint.RequestDelegate!(billingContext);
+            Assert.True(billingContext.Response.StatusCode is StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden,
+                $"The anonymous billing endpoint returned {billingContext.Response.StatusCode}, expected authorization rejection rather than 503.");
         }
         finally
         {
             await app.DisposeAsync();
         }
+    }
+
+    /// <summary>使用已啟動的產品 Kestrel fixture 驗證線 A 受保護入口在匿名請求時不回 503。</summary>
+    [Fact]
+    public async Task LaneAProtectedRoutes_AnonymousRequestsAreRejectedBeforeUnavailableServices()
+    {
+        var requests = new (string Path, HttpMethod Method)[]
+        {
+            ("/api/courses", HttpMethod.Get),
+            ("/api/onboarding/admin-invite/operation", HttpMethod.Get),
+            ("/api/offerings/categories", HttpMethod.Get),
+            ("/api/venues/resources", HttpMethod.Get),
+            ("/api/billing/current", HttpMethod.Get),
+            ("/api/lifecycle/stop-trial", HttpMethod.Post)
+        };
+
+        foreach (var (path, method) in requests)
+        {
+            using var request = new HttpRequestMessage(method, path);
+            if (method == HttpMethod.Post)
+                request.Content = new StringContent(string.Empty);
+            using var response = await host.SendAsync(request);
+
+            Assert.True(response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden,
+                $"The anonymous {method} {path} endpoint returned {(int)response.StatusCode}, expected authorization rejection rather than 503.");
+        }
+
+        Assert.Equal(0, host.ActiveLeases);
+        Assert.Equal(0, host.PushCalls);
     }
 
     /// <summary>重複呼叫 AddLaneA 在註冊階段拒絕，避免 dispatcher 被包成自身 fallback。</summary>
@@ -315,7 +420,7 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
 
         var discoveredPublic = endpoints.Where(path =>
             GoodShepherd2LaneComposition.AnonymousApiRoutes.ContainsKey(path)).ToArray();
-        Assert.Equal(3, discoveredPublic.Length);
+        Assert.Equal(4, discoveredPublic.Length);
         Assert.Equal(GoodShepherd2LaneComposition.AnonymousApiRoutes.Keys.Order(StringComparer.Ordinal), discoveredPublic);
         Assert.Equal(discoveredPublic, GoodShepherd2LaneComposition.AnonymousApiRoutes.Keys.Order(StringComparer.Ordinal));
         Assert.Equal(MiddlewareApiRoutes.Select(route => route.Path).Order(StringComparer.Ordinal),
@@ -344,6 +449,10 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
         using var courseReturn = await host.SendAsync(new HttpRequestMessage(HttpMethod.Post,
             global::SpeechMessageProducts.GoodShepherd2.Web.Courses.CoursePaymentCallbackHosting.ReturnEndpoint));
         Assert.Equal(HttpStatusCode.Forbidden, courseReturn.StatusCode);
+
+        using var offeringReturn = await host.SendAsync(new HttpRequestMessage(HttpMethod.Post,
+            OfferingPaymentCallback.Route));
+        Assert.Equal(HttpStatusCode.Forbidden, offeringReturn.StatusCode);
 
         foreach (var (path, method) in MiddlewareApiRoutes)
         {

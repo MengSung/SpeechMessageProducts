@@ -458,7 +458,8 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
         if (row is not { LogicalName: Venue, Id: var id } || id != resourceId ||
             !ReferenceMatches(row, "new_tenantid", Account, actor.TenantId) || Choice(row, "new_isactive") != Yes ||
             Choice(row, "statecode") != 0 || !row.TryGetAttributeValue<int>("new_capacity", out var capacity) || capacity <= 0 ||
-            !row.TryGetAttributeValue<int>("new_needsapproval", out var needsApproval) || needsApproval is not (100000000 or 100000001) ||
+            row.Attributes["new_needsapproval"] is not OptionSetValue approvalChoice ||
+            approvalChoice.Value is not (100000000 or 100000001) ||
             !row.TryGetAttributeValue<int>("new_holdhours", out var holdHours) || holdHours is <= 0 or > 168 ||
             !row.TryGetAttributeValue<int>("new_beforebufferslots", out var beforeSlots) || beforeSlots is < 0 or > 8 ||
             !row.TryGetAttributeValue<int>("new_afterbufferslots", out var afterSlots) || afterSlots is < 0 or > 8 ||
@@ -469,7 +470,7 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
         var version = ReadVersion(row);
         var scope = new CalendarScope(D365TenantApplicationAccountLookup.TestOrganizationId, actor.TenantId,
             actor.ContactId, "Asia/Taipei");
-        return new VenueResourcePolicy(actor.TenantId, resourceId, version, needsApproval == Yes, holdHours,
+        return new VenueResourcePolicy(actor.TenantId, resourceId, version, approvalChoice.Value == Yes, holdHours,
             beforeSlots, afterSlots, Math.Min(capacity, maximumAttendance), maximumQuantity, scope);
     }
 

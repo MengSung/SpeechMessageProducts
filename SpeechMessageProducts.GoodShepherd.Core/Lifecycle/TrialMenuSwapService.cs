@@ -18,7 +18,20 @@ namespace SpeechMessageProducts.GoodShepherd.Core.Lifecycle;
 
 /// <summary>轉正專屬域及原版／正式版的權威目標，實際供應商名稱只能由轉接依正式識別查出。</summary>
 public sealed record TrialMenuSwapPlan(LifecycleScope Scope, Guid TrialId, Guid SlotId, Guid ChannelId, Guid SwapId,
-    Guid TrialMenuSetId, Guid ActiveMenuSetId);
+    Guid TrialMenuSetId, Guid ActiveMenuSetId)
+{
+    /// <summary>此換版 saga 的試用世代，重播必須沿用同一值而不得作用於新世代。</summary>
+    public long Generation { get; init; }
+
+    /// <summary>由伺服器建立且同一 saga 重播固定沿用的 operation ID。</summary>
+    public Guid OperationId { get; init; }
+
+    /// <summary>由耐久權威單調遞增的 fencing token，確保被接手的舊 worker 不再連結或退役宮格。</summary>
+    public long Fence { get; init; }
+
+    /// <summary>短效 UTC 權威租約期限，過期前須重取同一 saga 並取得新 fence。</summary>
+    public DateTimeOffset LeaseExpiresAtUtc { get; init; }
+}
 
 /// <summary>換版授權結果。只有實際綁定原世代與新舊宮格、且可執行時才能交回計畫。</summary>
 public sealed record TrialMenuSwapClaim(TrialLifecycleOutcome Outcome, TrialMenuSwapPlan? Plan = null);
@@ -47,8 +60,11 @@ public interface ITrialMenuSwapAuthority
 
 /// <summary>依安全順序等待正式目的地與連結確認，Core 永遠不自行解析 LINE 或更動既有 Card。</summary>
 /// <param name="authority">借用的換版權威，擁有外部傳輸、原子進度及短效 fence。</param>
-public sealed class TrialMenuSwapService(ITrialMenuSwapAuthority authority)
+/// <param name="utcNow">可注入 UTC 時計，僅供比較權威租約期限，不建立長效 timer。</param>
+public sealed class TrialMenuSwapService(ITrialMenuSwapAuthority authority, Func<DateTimeOffset>? utcNow = null)
 {
+    private readonly Func<DateTimeOffset> _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
+
     /// <summary>同一教會同一轉正世代可安全恢復換版，不必重送金流操作或檢查其他教會。</summary>
     public async Task<TrialLifecycleOutcome> RunAsync(LifecycleScope scope, Guid expectedTrialId, CancellationToken cancellationToken)
     {
@@ -61,7 +77,10 @@ public sealed class TrialMenuSwapService(ITrialMenuSwapAuthority authority)
             return claimed.Outcome;
         if (claimed.Outcome != TrialLifecycleOutcome.Processing || plan.Scope != scope || plan.TrialId != expectedTrialId ||
             plan.SlotId == Guid.Empty || plan.ChannelId == Guid.Empty || plan.SwapId == Guid.Empty ||
-            plan.TrialMenuSetId == Guid.Empty || plan.ActiveMenuSetId == Guid.Empty || plan.TrialMenuSetId == plan.ActiveMenuSetId)
+            plan.TrialMenuSetId == Guid.Empty || plan.ActiveMenuSetId == Guid.Empty || plan.TrialMenuSetId == plan.ActiveMenuSetId ||
+            plan.Generation <= 0 || plan.OperationId == Guid.Empty || plan.Fence <= 0 ||
+            plan.LeaseExpiresAtUtc.Offset != TimeSpan.Zero || plan.LeaseExpiresAtUtc == default ||
+            plan.LeaseExpiresAtUtc <= _utcNow().ToUniversalTime())
             throw new InvalidOperationException("The authorized trial menu swap plan is invalid.");
 
         TrialLifecycleOutcome outcome;

@@ -59,12 +59,13 @@ internal sealed class D365AdminBindingStore(IDataverseConnectionManager manager,
     public Task<AdminBindingReceipt?> EnsureBindingAsync(AdminInviteRedemption redemption, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(redemption);
+        ct.ThrowIfCancellationRequested();
         if (deployment.Product != Product || deployment.OrganizationId != D365TenantApplicationAccountLookup.TestOrganizationId ||
             redemption.ChurchId == Guid.Empty || redemption.ChannelId == Guid.Empty || redemption.InviteId == Guid.Empty ||
+            redemption.OperationId == Guid.Empty || string.IsNullOrWhiteSpace(redemption.SourceWebhookEventId) ||
             !IsValidLineUser(redemption.LineUserId))
             return Task.FromResult<AdminBindingReceipt?>(null);
 
-        ct.ThrowIfCancellationRequested();
         if (channels.ResolveCurrent(new JobScope(Product, deployment.OrganizationId, redemption.ChurchId), ct) is not
             { Id: var currentChannel } || currentChannel != redemption.ChannelId)
             return Task.FromResult<AdminBindingReceipt?>(null);
@@ -220,11 +221,16 @@ internal sealed class D365AdminBindingStore(IDataverseConnectionManager manager,
             !ReferenceMatches(row, "new_channelid", "new_linechannel", redemption.ChannelId) ||
             Choice(row, "new_purpose") != D365AdminInviteConsumptionPurpose ||
             row.GetAttributeValue<DateTime?>("new_expireson") is not { Kind: DateTimeKind.Utc } expires || expires <= now.UtcDateTime ||
-            row.GetAttributeValue<DateTime?>("new_revokedon") is not null ||
-            row.GetAttributeValue<string>("new_redeemoperationid") is not { } operationText ||
-            !Guid.TryParseExact(operationText, "D", out var operationId) || operationId == Guid.Empty ||
-            operationText != operationId.ToString("D") ||
-            row.GetAttributeValue<string>("new_redeemersubjectdigest") is not { Length: 64 } digest || !IsLowerHex(digest))
+            row.GetAttributeValue<DateTime?>("new_revokedon") is not null)
+            return null;
+
+        var operationId = redemption.OperationId;
+        string digest = CreateBindingKey(redemption.ChurchId, redemption.LineUserId);
+        string? storedOperation = row.GetAttributeValue<string>("new_redeemoperationid");
+        string? storedDigest = row.GetAttributeValue<string>("new_redeemersubjectdigest");
+        if ((storedOperation is null) != (storedDigest is null) ||
+            storedOperation is not null && storedOperation != operationId.ToString("D") ||
+            storedDigest is not null && storedDigest != digest)
             return null;
 
         var account = service.Retrieve(Account, redemption.ChurchId,
@@ -383,10 +389,6 @@ internal sealed class D365AdminBindingStore(IDataverseConnectionManager manager,
             throw new InvalidOperationException("The administrator binding account has no usable RowVersion.");
         return version;
     }
-
-    /// <summary>operation ID 摘要只接受 canonical 小寫十六進位字串。</summary>
-    private static bool IsLowerHex(string value) => value.Length == 64 &&
-        value.AsSpan().IndexOfAnyExcept(LowerHex) < 0;
 
     /// <summary>只接受 LINE canonical userId 的固定 ASCII 格式；核身仍由上游已驗證 Webhook 完成。</summary>
     private static bool IsValidLineUser(string? value) => value is { Length: 33 } && value[0] == 'U' &&

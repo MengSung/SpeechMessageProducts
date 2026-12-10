@@ -1,17 +1,24 @@
 /*
  * 檔案整體說明
  * 目的與定位：驗證 G2-6 Web 回呼處理器將已核驗付款證據交給 Core 後，維持原奉獻意圖與付款判定契約。
- * 主要流程：每個案例建立自己的 FakeOfferingAuthorityStore，先透過 OfferingService 建立原單及唯一送出權，
- * 再直接呼叫 OfferingCallbackHandler，不啟動 HTTP 路由、不建置 Host，也不連線銀行或 D365。
+ * 主要流程：Core 案例建立自己的 FakeOfferingAuthorityStore，先透過 OfferingService 建立原單及唯一送出權，
+ * 再直接呼叫 OfferingCallbackHandler；HTTP 邊界案例使用 DefaultHttpContext 驗證匿名回跳的 request body 上限，
+ * 不建置外部 Host，也不連線銀行或 D365。
  * 信任邊界與不變條件：回呼缺少明示 TWD、商店 profile 不符或商戶訂單號不符時不得入帳；完全相同的已驗 TWD
  * 證據重送只確認同一個原單。fake 只模擬 Core 的離線資料端行為，不證明 D365 Alternate Key 或交易原子性。
- * 故障與決定性斷言：注入缺幣別、錯 shop、錯 order 與預先取消，檢查付款寫入計數維持零；同單有效重播後，
- * 只建立一次付款記錄且原草稿主鍵保持不變。測試取消沿 fake 的資料端邊界傳遞。
+ * 故障與決定性斷言：注入空證據、缺幣別、錯 shop、錯 order、預先取消、缺少 request-size feature 及唯讀無限額 feature，
+ * 檢查付款查詢及寫入計數維持零、超限邊界不讀取表單且不取得全站查詢 permit；同單有效重播後只建立一次付款記錄，
+ * 原草稿主鍵保持不變。測試取消沿 fake 的資料端邊界傳遞。
  * 資源生命週期：每個案例獨占並 Dispose 一個 fake store；它不建立背景工作、timer、連線、鎖外 task 或共享快取，
  * Dispose 清除案例集合並拒絕後續呼叫。所有資料均為合成純值。
  */
 using SpeechMessageProducts.GoodShepherd.Core.OfferingPayments;
 using SpeechMessageProducts.GoodShepherd2.Web.Offering;
+using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.DependencyInjection;
+using System.Text;
 using Xunit;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Offering;
@@ -163,6 +170,68 @@ public sealed class OfferingCallbackHandlerTests
         Assert.Equal(OfferingCardState.Unknown, Assert.Single(store.Orders).State);
     }
 
+    /// <summary>空證據須在任何 profile 判斷及權威呼叫前拒絕，避免無效輸入穿越回呼邊界。</summary>
+    [Fact]
+    public async Task Callback_NullEvidence_ThrowsWithoutLookupOrWrite()
+    {
+        using var store = new FakeOfferingAuthorityStore();
+        var callback = new OfferingCallbackHandler(store);
+
+        await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            callback.ApplyVerifiedAsync(null!, CancellationToken.None));
+
+        Assert.Equal(0, store.PaymentLookupCount);
+        Assert.Equal(0, store.PaymentWriteCount);
+    }
+
+    /// <summary>呼叫端取消優先於 shop 分流，取消請求不能被當作一般未知結果吞掉。</summary>
+    [Fact]
+    public async Task Callback_PreCanceledWrongShop_ThrowsWithoutLookupOrWrite()
+    {
+        using var store = new FakeOfferingAuthorityStore();
+        var callback = new OfferingCallbackHandler(store);
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            callback.ApplyVerifiedAsync(new OfferingPaidEvidence(ChurchA, "OtherTestShop", "ORDER", 1m,
+                "TWD", PaidAt, true), cancellation.Token));
+
+        Assert.Equal(0, store.PaymentLookupCount);
+        Assert.Equal(0, store.PaymentWriteCount);
+    }
+
+    /// <summary>chunked 回跳沒有 request-size feature 時必須在讀取表單及取得全站名額前拒絕。</summary>
+    [Fact]
+    public async Task HttpCallback_MissingBodySizeFeatureAndUnknownLength_RejectsBeforeReadOrPermit()
+    {
+        var capacity = new CountingQueryCapacity();
+        var handler = new OfferingPaymentCallback(LineProfile, "shop-123", 10, capacity, TimeSpan.FromSeconds(15));
+        var context = CreateHttpCallbackContext("ShopNo=shop-123&PayToken=token", contentLength: null);
+
+        var result = await handler.HandleAsync(context);
+
+        Assert.Equal(StatusCodes.Status403Forbidden, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
+        Assert.Equal(0, context.Request.Body.Position);
+        Assert.Equal(0, capacity.AcquireCount);
+    }
+
+    /// <summary>feature 已唯讀且未設有限額時，未知長度表單也必須在讀取前拒絕。</summary>
+    [Fact]
+    public async Task HttpCallback_ReadOnlyUnlimitedBodySizeFeatureAndUnknownLength_RejectsBeforeReadOrPermit()
+    {
+        var capacity = new CountingQueryCapacity();
+        var handler = new OfferingPaymentCallback(LineProfile, "shop-123", 10, capacity, TimeSpan.FromSeconds(15));
+        var context = CreateHttpCallbackContext("ShopNo=shop-123&PayToken=token", contentLength: null);
+        context.Features.Set<IHttpMaxRequestBodySizeFeature>(new ReadOnlyBodySizeFeature(null));
+
+        var result = await handler.HandleAsync(context);
+
+        Assert.Equal(StatusCodes.Status403Forbidden, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
+        Assert.Equal(0, context.Request.Body.Position);
+        Assert.Equal(0, capacity.AcquireCount);
+    }
+
     /// <summary>完全相同的已驗 TWD 證據重送只確認既有原單一次，不建立第二個付款紀錄。</summary>
     [Fact]
     public async Task Callback_ReplayedVerifiedTwdEvidence_ConfirmsOriginalOnce()
@@ -198,4 +267,43 @@ public sealed class OfferingCallbackHandlerTests
     /// <summary>建立僅含固定測試商店、同原單、明示 TWD 與合成時間的回呼證據。</summary>
     private static OfferingPaidEvidence Evidence(OfferingCardOrder order) =>
         new(order.ChurchId, order.MerchantProfile, order.OrderNumber, order.Amount, "TWD", PaidAt, true);
+
+    /// <summary>建立無外部依賴的匿名表單請求，並保留可直接核對的串流位置。</summary>
+    private static DefaultHttpContext CreateHttpCallbackContext(string body, long? contentLength)
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Method = HttpMethods.Post;
+        context.Request.ContentType = "application/x-www-form-urlencoded";
+        context.Request.ContentLength = contentLength;
+        context.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(body), writable: false);
+        context.Connection.RemoteIpAddress = System.Net.IPAddress.Loopback;
+        context.RequestServices = new ServiceCollection().BuildServiceProvider();
+        return context;
+    }
+
+    /// <summary>以明確計數及一次性 lease 驗證超限請求不會占用銀行查詢容量。</summary>
+    private sealed class CountingQueryCapacity : IActivationBankQueryCapacity
+    {
+        public int AcquireCount { get; private set; }
+
+        public IDisposable? TryAcquire()
+        {
+            AcquireCount++;
+            return new EmptyPermit();
+        }
+
+        /// <summary>此合成 lease 不持有資源，讓測試明確擁有並完成 Dispose。</summary>
+        private sealed class EmptyPermit : IDisposable
+        {
+            public void Dispose() { }
+        }
+    }
+
+    /// <summary>模擬伺服器已鎖定且未宣告 request body 上限的 feature。</summary>
+    private sealed class ReadOnlyBodySizeFeature(long? maximumRequestBodySize) : IHttpMaxRequestBodySizeFeature
+    {
+        public bool IsReadOnly => true;
+
+        public long? MaxRequestBodySize { get; set; } = maximumRequestBodySize;
+    }
 }

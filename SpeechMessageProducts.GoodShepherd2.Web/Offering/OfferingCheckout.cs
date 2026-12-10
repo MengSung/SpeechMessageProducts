@@ -34,7 +34,7 @@ internal sealed class OfferingCheckout(IPaymentGateway gateway)
             Total = new Money(order.Amount, "TWD"),
             Description = "好牧人 2.0 奉獻",
             PaymentMethod = "CreditCard",
-            Callbacks = new PaymentCallbacks { ReturnUrl = ActivationPaymentHosting.ReturnEndpoint }
+            Callbacks = new PaymentCallbacks { ReturnUrl = OfferingPaymentCallback.Route }
         };
         var result = await gateway.CreatePaymentAsync(request, budget.Token).ConfigureAwait(false);
         budget.Token.ThrowIfCancellationRequested();

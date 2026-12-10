@@ -83,6 +83,9 @@ public sealed record TrialLifecycleSnapshot(LifecycleScope Scope, Guid TrialId, 
     string OriginalOrderNumber, decimal Amount, string Currency, DateTimeOffset TrialEndsAtUtc,
     DateTimeOffset? RetainUntilUtc, string Version, TrialLifecycleState State)
 {
+    /// <summary>伺服器建立試用時配置的正整數世代；未初始化的既有試用列必須維持 fail closed。</summary>
+    public long Generation { get; init; }
+
     /// <summary>啟用時固定的權威商戶設定識別，原單送出及查詢必須沿用，不可依目前帳號猜測。</summary>
     public Guid PaymentProfileId { get; init; }
 
@@ -91,7 +94,20 @@ public sealed record TrialLifecycleSnapshot(LifecycleScope Scope, Guid TrialId, 
 }
 
 /// <summary>原單維護的持久化身分，包含第一次取權時的完整權威範圍，每次重查或提交沿用同一值。</summary>
-public sealed record TrialMaintenanceClaim(TrialLifecycleSnapshot Trial, Guid ClaimId, TrialMaintenanceAction Action);
+public sealed record TrialMaintenanceClaim(TrialLifecycleSnapshot Trial, Guid ClaimId, TrialMaintenanceAction Action)
+{
+    /// <summary>伺服器建立且重試固定沿用的原操作識別，不可由工作本文或瀏覽器提供。</summary>
+    public Guid OperationId { get; init; }
+
+    /// <summary>本次原子取權的試用世代，必須與快照一致且大於零。</summary>
+    public long Generation { get; init; }
+
+    /// <summary>由權威 CAS 單調遞增配置的 fencing token，接手後舊 worker 不可再呼叫銀行。</summary>
+    public long Fence { get; init; }
+
+    /// <summary>短效 UTC 租約期限；過期後必須重新由權威接手並取得更大的 Fence。</summary>
+    public DateTimeOffset LeaseExpiresAtUtc { get; init; }
+}
 
 /// <summary>同一次原子取權的結果，只有首次成功保留的持有者可取得一次網路送出許可。</summary>
 public sealed record TrialClaimResult(TrialLifecycleOutcome Outcome, TrialMaintenanceClaim? Claim = null, bool MaySubmit = false);

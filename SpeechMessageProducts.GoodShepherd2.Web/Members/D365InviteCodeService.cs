@@ -382,7 +382,12 @@ internal sealed class D365InviteCodeService(
             !FixedDigestEquals(savedDigest, subjectDigest) || !ReadTargetContact(row, out var target))
             return false;
 
-        redemption = new InviteRedemption(row.Id, scope.Value, purpose, request.LineUserId, target);
+        // 資料列已對上原通道、主體與衍生作業，回執才可附帶已驗的本次 Webhook 事件。
+        redemption = new InviteRedemption(row.Id, scope.Value, purpose, request.LineUserId, target)
+        {
+            OperationId = request.OperationId,
+            SourceWebhookEventId = request.SourceWebhookEventId
+        };
         return true;
     }
 

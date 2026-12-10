@@ -5,16 +5,24 @@
  * 同時包含唯一預約列、每一個場地／時段鎖以及可由原始教會、申請人和請求鍵回查的持久業務鍵。
  * 使用邊界與不變條件：測試只用合成 GUID 和候選欄位，不連線 D365、F9、F4 或 LINE；候選 metadata
  * 尚未取得本輪發布讀回，這些測試只證明 SDK request 組裝，不代表正式組織已具有相同結構。
- * 故障注入與決定性斷言：非法跨教會候選必須在交易前拒絕；任一鎖不得拆成多筆 Execute 呼叫，
- * 每把鎖都必須指向同一正式預約與同教會資源，request key 不可由顯示文字或時段值代替。
- * 資源生命週期：本檔不建立連線、Host、背景工作或持久資源；後續 SDK fake 案例由測試本身擁有並釋放 lease。
+ * 故障注入與決定性斷言：非法跨教會候選必須在交易前拒絕；成功後需以原請求鍵讀回同案，
+ * 交易提交後回覆遺失時只能用同鍵恢復；時段唯一鍵衝突時必須沒有部分列留下。每把鎖都須指向
+ * 同一正式預約與同教會資源，request key 不可由顯示文字或時段值代替，未知核准選項必須 fail closed。
+ * 資源生命週期：只使用合成 IOrganizationService 與短期 lease mock，不連線 D365。各次 SDK lease
+ * 由測試 fixture 單次提供並斷言確定 Dispose；結果不保留 SDK Entity、lease、Host 或背景工作。
  */
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Query;
+using Microsoft.Crm.Sdk.Messages;
+using System.ServiceModel;
+using Moq;
 using SpeechMessage.Localization;
+using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.Calendar;
 using SpeechMessageProducts.GoodShepherd.Core.Venue;
 using SpeechMessageProducts.GoodShepherd2.Web.Venue;
+using ToolUtilityNameSpace.Dataverse;
 using Xunit;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Venue;
@@ -22,7 +30,7 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Venue;
 /// <summary>驗證候選欄位映射和整個場地系列使用單一 Dataverse 交易。</summary>
 public sealed class D365VenueBookingStoreTests
 {
-    private static readonly Guid Organization = Guid.Parse("11111111-1111-4111-8111-111111111111");
+    private static readonly Guid Organization = Guid.Parse("ec4d281b-bbe7-f111-8cce-00155d007916");
     private static readonly Guid Tenant = Guid.Parse("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
     private static readonly Guid Contact = Guid.Parse("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");
     private static readonly Guid Resource = Guid.Parse("cccccccc-cccc-4ccc-8ccc-cccccccccccc");
@@ -87,6 +95,200 @@ public sealed class D365VenueBookingStoreTests
             secondBooking.GetAttributeValue<string>("new_requestkey"));
         Assert.NotEqual(firstBooking.Id, secondBooking.Id);
     }
+
+    /// <summary>合成 SDK 接受單一完整交易後，資料端只在原業務鍵讀回相符預約時回報建立成功。</summary>
+    [Fact]
+    public async Task TryCreateAsync_AtomicCreateReadsBackOriginalBookingAndReleasesLease()
+    {
+        var candidate = Candidate();
+        var fixture = CreateFixture();
+
+        VenueStoreCreateResult result = await fixture.Store.TryCreateAsync(candidate, CancellationToken.None);
+
+        Assert.NotEmpty(fixture.Leases);
+        Assert.Equal(VenueBookingOutcome.Created, result.Outcome);
+        Assert.Equal(candidate.Booking.RequestKey, result.Booking?.RequestKey);
+        Assert.Single(fixture.Transactions);
+        Assert.Equal(7, fixture.Transactions[0].Requests.Count);
+        Assert.Collection(fixture.CommittedRows,
+            row => Assert.Equal("new_venuebooking", row.LogicalName),
+            row => Assert.Equal("new_venueslotlock", row.LogicalName),
+            row => Assert.Equal("new_venueslotlock", row.LogicalName),
+            row => Assert.Equal("new_venueslotlock", row.LogicalName),
+            row => Assert.Equal("new_venueslotlock", row.LogicalName),
+            row => Assert.Equal("new_venueslotlock", row.LogicalName),
+            row => Assert.Equal("new_venueslotlock", row.LogicalName));
+        var lease = Assert.Single(fixture.Leases);
+        lease.Verify(value => value.Dispose(), Times.Once);
+        lease.Verify(value => value.MarkFaulted(), Times.Never);
+    }
+
+    /// <summary>交易已完整提交但呼叫回覆遺失時，只允許依原申請鍵讀回同案並排空故障租約。</summary>
+    [Fact]
+    public async Task TryCreateAsync_LostAcknowledgementRecoversSameRequestWithoutResubmitting()
+    {
+        var candidate = Candidate();
+        var fixture = CreateFixture(_ => throw new IOException("Synthetic acknowledgement loss."), persistBeforeCallback: true);
+
+        VenueStoreCreateResult result = await fixture.Store.TryCreateAsync(candidate, CancellationToken.None);
+
+        Assert.Equal(VenueBookingOutcome.Created, result.Outcome);
+        Assert.Equal(candidate.Booking.RequestKey, result.Booking?.RequestKey);
+        Assert.Single(fixture.Transactions);
+        Assert.Collection(fixture.CommittedRows,
+            row => Assert.Equal("new_venuebooking", row.LogicalName),
+            row => Assert.Equal("new_venueslotlock", row.LogicalName),
+            row => Assert.Equal("new_venueslotlock", row.LogicalName),
+            row => Assert.Equal("new_venueslotlock", row.LogicalName),
+            row => Assert.Equal("new_venueslotlock", row.LogicalName),
+            row => Assert.Equal("new_venueslotlock", row.LogicalName),
+            row => Assert.Equal("new_venueslotlock", row.LogicalName));
+        Assert.Equal(2, fixture.Leases.Count);
+        fixture.Leases[0].Verify(lease => lease.MarkFaulted(), Times.Once);
+        fixture.Leases[0].Verify(lease => lease.Dispose(), Times.Once);
+        fixture.Leases[1].Verify(lease => lease.MarkFaulted(), Times.Never);
+        fixture.Leases[1].Verify(lease => lease.Dispose(), Times.Once);
+    }
+
+    /// <summary>第二個時段鎖遇唯一鍵競爭時，Dataverse 交易錯誤不得留下其他時段或父案列。</summary>
+    [Fact]
+    public async Task TryCreateAsync_SlotLockConflictLeavesNoPartialRowsAndReleasesLease()
+    {
+        var candidate = Candidate();
+        var fixture = CreateFixture(_ => throw new FaultException<OrganizationServiceFault>(new ExecuteTransactionFault
+        {
+            FaultedRequestIndex = 2,
+            ErrorCode = unchecked((int)0x80060892)
+        }));
+
+        VenueStoreCreateResult result = await fixture.Store.TryCreateAsync(candidate, CancellationToken.None);
+
+        Assert.Equal(VenueBookingOutcome.Conflict, result.Outcome);
+        Assert.Single(fixture.Transactions);
+        Assert.Equal(7, fixture.Transactions[0].Requests.Count);
+        Assert.Empty(fixture.CommittedRows);
+        Assert.Single(fixture.Leases);
+        fixture.Leases[0].Verify(lease => lease.Dispose(), Times.Once);
+        fixture.Leases[0].Verify(lease => lease.MarkFaulted(), Times.Never);
+    }
+
+    /// <summary>未知 Dataverse 核准選項不可轉成有效政策或提交任何交易。</summary>
+    [Theory]
+    [InlineData(100000002)]
+    [InlineData(-1)]
+    public async Task TryCreateAsync_UnknownApprovalOptionFailsClosedBeforeTransaction(int approvalChoice)
+    {
+        var fixture = CreateFixture(approvalChoice: approvalChoice);
+
+        VenueStoreCreateResult result = await fixture.Store.TryCreateAsync(Candidate(), CancellationToken.None);
+
+        Assert.Equal(VenueBookingOutcome.NotFound, result.Outcome);
+        Assert.Empty(fixture.Transactions);
+        Assert.Empty(fixture.CommittedRows);
+        var lease = Assert.Single(fixture.Leases);
+        lease.Verify(value => value.Dispose(), Times.Once);
+        lease.Verify(value => value.MarkFaulted(), Times.Never);
+    }
+
+    /// <summary>建構只存在於程序記憶體的 SDK fixture；交易回呼可精確注入提交前後的結果。</summary>
+    private static SyntheticFixture CreateFixture(Action<ExecuteTransactionRequest>? onTransaction = null,
+        bool persistBeforeCallback = false, int approvalChoice = 100000001)
+    {
+        var committedRows = new List<Entity>();
+        var transactions = new List<ExecuteTransactionRequest>();
+        var leases = new List<Mock<IClientLease>>();
+        var service = new Mock<IOrganizationService>(MockBehavior.Strict);
+        service.Setup(value => value.Execute(It.IsAny<OrganizationRequest>())).Returns((OrganizationRequest request) =>
+        {
+            if (request is WhoAmIRequest) return new WhoAmIResponse
+            {
+                Results =
+                {
+                    ["OrganizationId"] = Organization,
+                    ["UserId"] = Guid.Parse("99999999-9999-4999-8999-999999999999"),
+                    ["BusinessUnitId"] = Guid.Parse("88888888-8888-4888-8888-888888888888")
+                }
+            };
+            var transaction = Assert.IsType<ExecuteTransactionRequest>(request);
+            transactions.Add(transaction);
+            if (persistBeforeCallback) Persist(transaction);
+            onTransaction?.Invoke(transaction);
+            if (!persistBeforeCallback) Persist(transaction);
+            return new ExecuteTransactionResponse();
+        });
+        service.Setup(value => value.Retrieve(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<ColumnSet>()))
+            .Returns((string logicalName, Guid id, ColumnSet _) => (logicalName, id) switch
+            {
+                ("account", var accountId) when accountId == Tenant => new Entity("account", Tenant)
+                {
+                    ["new_product"] = "GoodShepherd2",
+                    ["new_istenant"] = new OptionSetValue(100000001),
+                    ["new_istesttenant"] = new OptionSetValue(100000001),
+                    ["statecode"] = new OptionSetValue(0)
+                },
+                ("contact", var contactId) when contactId == Contact => new Entity("contact", Contact)
+                {
+                    ["parentcustomerid"] = new EntityReference("account", Tenant),
+                    ["statecode"] = new OptionSetValue(0)
+                },
+                ("new_venue", var resourceId) when resourceId == Resource => new Entity("new_venue", Resource)
+                {
+                    ["new_tenantid"] = new EntityReference("account", Tenant),
+                    ["new_capacity"] = 100,
+                    ["new_bufferminutes"] = 0,
+                    ["new_isactive"] = new OptionSetValue(100000001),
+                    ["new_needsapproval"] = new OptionSetValue(approvalChoice),
+                    ["new_holdhours"] = 24,
+                    ["new_beforebufferslots"] = 0,
+                    ["new_afterbufferslots"] = 0,
+                    ["new_maximumattendance"] = 100,
+                    ["new_maximumquantity"] = 2,
+                    ["statecode"] = new OptionSetValue(0),
+                    ["versionnumber"] = 1L
+                },
+                _ => throw new InvalidOperationException("Unexpected synthetic SDK retrieve.")
+            });
+        service.Setup(value => value.RetrieveMultiple(It.IsAny<QueryBase>())).Returns((QueryBase queryBase) =>
+        {
+            var query = Assert.IsType<QueryExpression>(queryBase);
+            if (query.EntityName != "new_venuebooking")
+                throw new InvalidOperationException("Unexpected synthetic SDK query.");
+            return new EntityCollection(committedRows.Where(row => row.LogicalName == "new_venuebooking").ToArray());
+        });
+
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        manager.Setup(value => value.Acquire(It.IsAny<CancellationToken>())).Returns(() =>
+        {
+            var lease = new Mock<IClientLease>(MockBehavior.Strict);
+            lease.SetupGet(value => value.Service).Returns(service.Object);
+            lease.Setup(value => value.MarkFaulted());
+            lease.Setup(value => value.Dispose());
+            leases.Add(lease);
+            return lease.Object;
+        });
+        var deployment = new SchedulingOptions("GoodShepherd2", Organization,
+            "Server=synthetic.invalid;Database=GoodShepherd2;Integrated Security=true;Encrypt=true");
+        return new SyntheticFixture(new D365VenueBookingStore(manager.Object, deployment), leases, transactions, committedRows);
+
+        void Persist(ExecuteTransactionRequest transaction)
+        {
+            foreach (var create in transaction.Requests.OfType<CreateRequest>())
+            {
+                var row = new Entity(create.Target.LogicalName, create.Target.Id);
+                foreach (var attribute in create.Target.Attributes) row[attribute.Key] = attribute.Value;
+                if (row.LogicalName == "new_venuebooking")
+                {
+                    row["createdon"] = new DateTime(2026, 12, 9, 0, 0, 0, DateTimeKind.Utc);
+                    row["versionnumber"] = 1L;
+                }
+                committedRows.Add(row);
+            }
+        }
+    }
+
+    /// <summary>持有各測試自己的 mock、交易紀錄與純記憶體列，避免跨案例殘留可變狀態。</summary>
+    private sealed record SyntheticFixture(D365VenueBookingStore Store, List<Mock<IClientLease>> Leases,
+        List<ExecuteTransactionRequest> Transactions, List<Entity> CommittedRows);
 
     /// <summary>建立固定雙週候選，所有日期和租戶均為離線純值，供交易欄位測試重複使用。</summary>
     private static VenueCreateCandidate Candidate()

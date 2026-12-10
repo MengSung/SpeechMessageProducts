@@ -1,7 +1,8 @@
 /*
 檔案整體說明
 目的與定位：本檔是好牧人 2.0 線 A 的三線組合根，收攏線 A、B、C 的服務及 HTTP endpoint 入口，並擁有匿名 API 方法清單；不承載教會業務資料。
-主要功能與流程：Program 先註冊共用服務及 F9，呼叫 AddLaneA 將既有審核 handler 保留為 scoped fallback，再以 ChurchMessageDispatcher 接管唯一 queue handler；AddSpeechMessageOaWebhook 在 F3 resolver 前加入固定 T00 secret 分派及 `/webhook/speechmessage` filter，數字 F3 Channel 仍委派原 Dataverse resolver。AddLaneB／C 委派各線模組。Host 建置後 Program 呼叫 MapLaneA／B／C。線 A 註冊受保護的啟用、管理員發碼、課程、奉獻、差勤、場地借用、本人帳務與試用取消／恢復端點。場地借用由當次原子保留交易核對各半小時格。差勤表單與附件缺權威服務時拒絕處理。奉獻只有唯讀類別來源可由固定 goodshepherd20 Dataverse manager 註冊；卡付原單、現金代登與核銷缺權威交易資料端時仍在 HTTP 邊界拒絕。課程透過 F6、F3 與 F8 保護；只有固定 goodshepherd20 組態且已註冊 Dataverse manager 時才註冊依教會 authority 讀取目錄的 D365 adapter，並由 F3 Channel authority 解析會員範圍。課程寫入與原單權威資料端仍未齊備時在 HTTP 邊界拒絕。F4 排程沿用固定組織與同一原報名業務鍵。課程 callback 獨立固定 POST `/api/QPayCard/CourseReturnUrl`，只接受 F10 解析及同原商戶單查詢結果，並受來源速率、跨程序查詢容量及每次查詢期限保護。全部工作線完成註冊後，在唯一容器建立前檢核權威 QR 及邀請／綁定資料層，齊備才接上首次邀請，具備綁定資料層才接管理員用途，並依部署組態以既有 F4 所有者註冊試用到期工作。匿名 API 白名單集中包含唯讀 GET `/api/liff/config`、C-045／CX-005 信用卡查證 POST 及課程信用卡 callback POST；測試列舉所有 EndpointDataSource `/api/` 路由並掃描明確的 API middleware path literal，核對固定方法與保護邊界。此清單範圍只含 `/api/`；簽章驗證的 `/webhook` 與公開唯讀 `/assets` 不屬 API 白名單。
+主要功能與流程：Program 先註冊共用服務及 F9，呼叫 AddLaneA 將既有審核 handler 保留為 scoped fallback，再以 ChurchMessageDispatcher 接管唯一 queue handler；AddSpeechMessageOaWebhook 在 F3 resolver 前加入固定 T00 secret 分派及 `/webhook/speechmessage` filter，數字 F3 Channel 仍委派原 Dataverse resolver。AddLaneB／C 委派各線模組。Host 建置後 Program 呼叫 MapLaneA／B／C。線 A 註冊受保護的啟用、管理員發碼、課程、奉獻、差勤、場地借用、本人帳務與試用取消／恢復端點。固定 goodshepherd20 測試組態且 Host 排程依賴齊備時，場地預約與空檔介面共用一個 scoped D365 adapter；它以同一原子保留交易建立所有半小時鎖，缺發布欄鍵仍由 adapter 拒絕。差勤表單與附件缺權威服務時拒絕處理。奉獻只有唯讀類別來源可由固定 goodshepherd20 Dataverse manager 註冊；卡付原單、現金代登與核銷缺權威交易資料端時仍在 HTTP 邊界拒絕。課程透過 F6、F3 與 F8 保護；只有固定 goodshepherd20 組態且已註冊 Dataverse manager 時才註冊依教會 authority 讀取目錄的 D365 adapter，並由 F3 Channel authority 解析會員範圍。課程寫入與原單權威資料端仍未齊備時在 HTTP 邊界拒絕。F4 排程沿用固定組織與同一原報名業務鍵。課程 callback 獨立固定 POST `/api/QPayCard/CourseReturnUrl`，只接受 F10 解析及同原商戶單查詢結果，並受來源速率、跨程序查詢容量及每次查詢期限保護。全部工作線完成註冊後，在唯一容器建立前檢核權威 QR 及邀請／綁定資料層，齊備才接上首次邀請，具備綁定資料層才接管理員用途，並依部署組態以既有 F4 所有者註冊試用到期工作。匿名 API 白名單集中包含唯讀 GET `/api/liff/config`、C-045／CX-005 信用卡查證 POST 及課程信用卡 callback POST；測試列舉所有 EndpointDataSource `/api/` 路由並掃描明確的 API middleware path literal，核對固定方法與保護邊界。此清單範圍只含 `/api/`；簽章驗證的 `/webhook` 與公開唯讀 `/assets` 不屬 API 白名單。
+帳務組成補充：G4-1 ports 只在 goodshepherd20、Dataverse manager 與 Host SchedulingOptions 同時存在時註冊。D1 dispatcher 與 fail-closed recipient authority 在同一條件下註冊，借用 Host TimeProvider、公開署名組態與可選 F5 gateway；缺 F5 或權威 grant 時回 Unavailable 且零傳送。已發布帳務欄位、F8 權限及 F4／F5 fence 未齊備的資料 adapter 明確 fail closed，避免路由因服務缺失回 503 或將不完整資料當作查無；固定 `JesusTest` 識別只取 Host 設定或測試安全預設，不包含付款秘密。
 輸入與輸出：輸入是 Program 建立並擁有的 WebApplicationBuilder、既有 F9 服務描述子及同一 Host 的 endpoint builder；輸出是固定 DI 註冊、Webhook handler 與 lane 路由接線。核驗 handler 依 Host 固定 T00 與簽章設定接入 dispatcher。固定 T00 須有 F9、簽章核驗、帳戶配發、宮格與 F5 才可組裝產品最終決定，提供明確注入的處理器時仍須驗證平台組態。首張卡須先有最終簽核入口，並使用固定組織的營運名單讀取及同一 F5 出口。端點白名單以不可變唯讀字典暴露給同組件測試，沒有執行期設定或呼叫端輸入。
 使用邊界與維護：不得由 request 推導產品、Channel、Contact 或 Tenant。F9 fallback 與業務 handler 由每事件 queue scope 建立及釋放；啟動 validator 只建立暫存 scope 並立即 Dispose。本檔沒有共享使用者 state、背景 task、快取或長命連線。
 失敗處理與驗證：重複／重疊 handler 前綴、名稱衝突及多個 fallback 在 Host 啟動時 fail closed；匿名清單之外的 API 不得匿名成功。CompositionTests 驗證 Program 固定入口、endpoint 清冊、F12 middleware 路由、404、公開設定資料及 Host 資源排空；這些離線合成測試不代表 LiveGS2。
@@ -37,7 +38,7 @@ internal static class GoodShepherd2LaneComposition
     internal const string F9ApprovalPostbackPrefix = "ap=";
 
     /// <summary>
-    /// 集中列出匿名 API。公開 GET 只回非秘密 LIFF 設定；信用卡 POST 依 C-045／CX-005 查證，兩者不回傳私有資料。
+    /// 集中列出匿名 API。公開 GET 只回非秘密 LIFF 設定；三個信用卡 POST 分別查證啟用、課程及奉獻原單，均不信任 caller 提供的教會或付款結果。
     /// 新增匿名 API 前需有使用者決定；測試必須枚舉全部 `/api/` endpoints 並比對此清單。
     /// </summary>
     internal static IReadOnlyDictionary<string, IReadOnlyCollection<string>> AnonymousApiRoutes { get; } =
@@ -46,7 +47,8 @@ internal static class GoodShepherd2LaneComposition
             {
                 ["/api/liff/config"] = Array.AsReadOnly(["GET"]),
                 [ActivationCardReturn.Route] = Array.AsReadOnly(["POST"]),
-                [Courses.CoursePaymentCallbackHosting.ReturnEndpoint] = Array.AsReadOnly(["POST"])
+                [Courses.CoursePaymentCallbackHosting.ReturnEndpoint] = Array.AsReadOnly(["POST"]),
+                [Offering.OfferingPaymentCallback.Route] = Array.AsReadOnly(["POST"])
             });
 
     /// <summary>先保留 F9 原 handler，再註冊 queue 唯一 dispatcher 與無使用者資料的啟動 validator。</summary>
@@ -108,9 +110,60 @@ internal static class GoodShepherd2LaneComposition
                 descriptor.ServiceType == typeof(Menus.MenuJobChannelAuthority));
             if (hasTestOrganization && hasDataverseManager)
             {
+                services.TryAddScoped<Billing.LifecyclePersistenceContractAdapter>();
+                services.TryAddScoped<SpeechMessageProducts.GoodShepherd.Core.Lifecycle.ITrialMaintenanceStore>(provider =>
+                    provider.GetRequiredService<Billing.LifecyclePersistenceContractAdapter>());
+                services.TryAddScoped<SpeechMessageProducts.GoodShepherd.Core.Lifecycle.IRetentionStore>(provider =>
+                    provider.GetRequiredService<Billing.LifecyclePersistenceContractAdapter>());
+                services.TryAddScoped<SpeechMessageProducts.GoodShepherd.Core.Lifecycle.ITenantCleanupAuthority>(provider =>
+                    provider.GetRequiredService<Billing.LifecyclePersistenceContractAdapter>());
+                services.TryAddScoped<SpeechMessageProducts.GoodShepherd.Core.Lifecycle.ITrialMenuSwapAuthority>(provider =>
+                    provider.GetRequiredService<Billing.LifecyclePersistenceContractAdapter>());
+
                 services.TryAddScoped<Offering.D365OfferingCategories>();
                 services.TryAddScoped<Offering.IOfferingCategories>(provider =>
                     provider.GetRequiredService<Offering.D365OfferingCategories>());
+                services.TryAddScoped<Offering.D365OfferingAuthorityStore>();
+                services.TryAddScoped<SpeechMessageProducts.GoodShepherd.Core.OfferingPayments.IOfferingAuthorityStore>(provider =>
+                    provider.GetRequiredService<Offering.D365OfferingAuthorityStore>());
+                services.TryAddScoped<Offering.IOfferingCurrentDraft>(provider =>
+                    provider.GetRequiredService<Offering.D365OfferingAuthorityStore>());
+                services.TryAddScoped<Offering.IOfferingCashDrafts>(provider =>
+                    provider.GetRequiredService<Offering.D365OfferingAuthorityStore>());
+                services.TryAddScoped<Offering.IOfferingCallbackOrderLookup>(provider =>
+                    provider.GetRequiredService<Offering.D365OfferingAuthorityStore>());
+
+                if (services.Any(descriptor => descriptor.ServiceType == typeof(SchedulingOptions)))
+                {
+                    services.TryAddScoped<Venue.D365VenueBookingStore>();
+                    services.TryAddScoped<SpeechMessageProducts.GoodShepherd.Core.Venue.IVenueBookingStore>(provider =>
+                        provider.GetRequiredService<Venue.D365VenueBookingStore>());
+                    services.TryAddScoped<Venue.IVenueAvailabilityReader>(provider =>
+                        provider.GetRequiredService<Venue.D365VenueBookingStore>());
+
+                    services.TryAddScoped<Billing.D365BillingAuthority>(provider => new Billing.D365BillingAuthority(
+                        provider.GetRequiredService<IDataverseConnectionManager>(),
+                        provider.GetRequiredService<SchedulingOptions>(),
+                        configuration["Payment:Profiles:JesusTest:Provider"] ?? "Sinopac",
+                        configuration["Payment:Profiles:JesusTest:Credentials:ShopNo"] ?? "JesusTest"));
+                    services.TryAddScoped<SpeechMessageProducts.GoodShepherd.Core.Billing.IBillingAuthority>(provider =>
+                        provider.GetRequiredService<Billing.D365BillingAuthority>());
+                    services.TryAddScoped<SpeechMessageProducts.GoodShepherd.Core.Billing.IBillingOrderQuery,
+                        Billing.D365BillingOrderQuery>();
+                    services.TryAddScoped<Billing.IBillingReadStore, Billing.D365BillingReadStore>();
+                    services.TryAddScoped<Billing.IVirtualAccountBilling, Billing.D365VirtualAccountBilling>();
+                    services.TryAddScoped<Billing.IBillingContactAdministration, Billing.D365BillingContactAdministration>();
+                    services.TryAddScoped<Billing.IBillingD1RecipientAuthority, Billing.D365BillingD1RecipientAuthority>();
+                    services.TryAddScoped<Billing.BillingFlexBuilder>(provider =>
+                        new Billing.BillingFlexBuilder(provider.GetRequiredService<IConfiguration>()));
+                    services.TryAddScoped<Billing.BillingD1NotificationDispatcher>(provider =>
+                        new Billing.BillingD1NotificationDispatcher(
+                            provider.GetRequiredService<SchedulingOptions>(),
+                            provider.GetService<TimeProvider>() ?? TimeProvider.System,
+                            provider.GetRequiredService<Billing.BillingFlexBuilder>(),
+                            provider.GetService<Billing.IBillingD1RecipientAuthority>(),
+                            provider.GetService<ILinePushGateway>()));
+                }
             }
             if (hasTestOrganization && hasDataverseManager && hasChannelAuthority)
             {
@@ -140,6 +193,7 @@ internal static class GoodShepherd2LaneComposition
                     provider.GetRequiredService<Members.D365AdminBindingStore>());
             }
             AdminActivationInviteNotification.Add(services, configuration);
+            Offering.OfferingPaymentCallback.Add(services, configuration);
             if (!services.Any(descriptor => descriptor.ServiceType == typeof(IAdminBindingStore)) ||
                 !services.Any(descriptor => descriptor.ServiceType == typeof(SpeechMessageProducts.GoodShepherd.Core.MenuSets.IMenuSetService)))
                 return;
@@ -226,6 +280,7 @@ internal static class GoodShepherd2LaneComposition
         ActivationEntry.Map(endpoints);
         ActivationEndpoints.Map(endpoints);
         ActivationCardReturn.Map(endpoints);
+        Offering.OfferingPaymentCallback.Map(endpoints);
         Courses.CoursePaymentCallbackHandler.Map(endpoints);
         SecondAdminEndpoints.Map(endpoints);
         Courses.CourseEnrollEndpoints.Map(endpoints);

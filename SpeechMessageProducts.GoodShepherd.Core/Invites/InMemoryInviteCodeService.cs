@@ -2,10 +2,10 @@
 檔案整體說明
 目的與定位：供 G1-5 與 G1-7 從共用契約進行離線開發的邀請碼假服務。
 主要功能與流程：以八碼隨機值發出測試邀請。記憶體以執行個體的獨立金鑰雜湊明碼與 LINE
-主體，再依已驗 Channel、邀請保存的教會及原事件完成兌換、回讀或撤銷；也接受完整教會 scope 供離線呼叫者驗證。現任管理員交接邀請七天到期，其餘十四天。第五次失敗起鎖十五分鐘。
+主體，再依已驗 Channel、邀請保存的教會、原作業與原 Webhook 事件完成兌換、回讀或撤銷。也接受完整教會 scope 供離線呼叫者驗證。不同事件不能冒用同一作業讀回。現任管理員交接邀請七天到期，其餘十四天。第五次失敗起鎖十五分鐘。
 使用邊界與維護：固定部署範圍由建立者負責。短鎖區內完成變更，不呼叫其他服務。邀請及
 嘗試各有固定容量。邀請到期後只保留作業索引以防重發，沒有背景清理。擁有者在測試結束時 Dispose，
-清空資料與金鑰。此假服務的競爭及生命週期驗證只適用於單一程序，不提供正式持久性。
+清空資料與金鑰。EventId、主體雜湊及邀請關聯最長保存到邀請到期，Dispose 時立即清除。此假服務的競爭及生命週期驗證只適用於單一程序，不提供正式持久性。
 */
 using System;
 using System.Collections.Generic;
@@ -92,7 +92,7 @@ public sealed class InMemoryInviteCodeService(Func<DateTimeOffset> utcNow) : IIn
             var digest = code is null ? null : Digest(1, code);
             if (digest is not null && operations.TryGetValue(request.OperationId, out var saved) && saved == digest &&
                 entries.TryGetValue(saved, out var previous) && ScopeMatches(previous.Request.Scope, request.Scope) &&
-                previous.SubjectDigest == subject)
+                previous.SubjectDigest == subject && previous.SourceWebhookEventId == request.SourceWebhookEventId)
                 return Task.FromResult<InviteRedemption?>(previous.Receipt(request.LineUserId));
 
             if (failures.TryGetValue(bucket, out var failure) && failure.Count >= 5)
@@ -103,6 +103,7 @@ public sealed class InMemoryInviteCodeService(Func<DateTimeOffset> utcNow) : IIn
                 operations.Add(request.OperationId, digest);
                 entry.OperationId = request.OperationId;
                 entry.SubjectDigest = subject;
+                entry.SourceWebhookEventId = request.SourceWebhookEventId;
                 failures.Remove(bucket);
                 return Task.FromResult<InviteRedemption?>(entry.Receipt(request.LineUserId));
             }
@@ -279,9 +280,15 @@ public sealed class InMemoryInviteCodeService(Func<DateTimeOffset> utcNow) : IIn
         internal Guid OperationId { get; set; }
         /// <summary>已確認主體的執行個體雜湊，不保存明文。</summary>
         internal string? SubjectDigest { get; set; }
+        /// <summary>已驗原 Webhook 識別，僅保留於本有界邀請列到期並移除。</summary>
+        internal string? SourceWebhookEventId { get; set; }
 
         /// <summary>只在確認原主體後把本次輸入的 LINE 識別交給伺服器下游。</summary>
         internal InviteRedemption Receipt(string subject) =>
-            new(Id, Request.Scope, Request.Purpose, subject, Request.TargetContactId);
+            new(Id, Request.Scope, Request.Purpose, subject, Request.TargetContactId)
+            {
+                OperationId = OperationId,
+                SourceWebhookEventId = SourceWebhookEventId
+            };
     }
 }

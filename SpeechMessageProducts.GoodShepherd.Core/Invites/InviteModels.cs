@@ -2,9 +2,9 @@
 檔案整體說明
 目的與定位：定義 G1-7 發碼、兌換與分派使用的跨線資料，供 G1-5 管理員及會友註冊共同使用。
 主要功能與流程：伺服器傳入已核對的教會與 Channel；首次未綁定 Webhook 可先傳入已驗 Channel、ChurchId 留空，持久服務再以邀請碼唯一解析正式教會。交接命令須由伺服器核對發碼者後建立。發碼結果僅供一次交付，兌換回執
-帶正式邀請識別供下游作業冪等。請求與回執的診斷文字不展開邀請碼、個資或穩定識別。
+帶正式邀請識別及由已驗來源事件衍生的 OperationId／WebhookEventId，供下游作業冪等與原事件讀回。請求與回執的診斷文字不展開邀請碼、個資或穩定識別。
 使用邊界與維護：固定產品和組織由 Host 綁定。型別不核身、不保存全域資料或擁有資源。
-明碼、LINE 主體和 Contact 只由當次伺服器流程持有，不能加入日誌或診斷。隔離及有界保存由服務負責。
+明碼、LINE 主體和 Contact 只由當次伺服器流程持有，不能加入日誌或診斷。事件識別與回執的隔離及有界保存由服務負責。
 */
 using System;
 
@@ -104,6 +104,12 @@ public sealed record InviteRedeemRequest(InviteScope Scope, string LineUserId, G
 /// <param name="TargetContactId">發碼時已核對的指定會友，續辦時仍需即時重驗。</param>
 public sealed record InviteRedemption(Guid InviteId, InviteScope Scope, InvitePurpose Purpose, string LineUserId, Guid? TargetContactId)
 {
+    /// <summary>原已驗 Webhook 導出的伺服器操作識別，重送同一原事件必須沿用，供下游原子交易冪等。</summary>
+    public Guid OperationId { get; init; }
+
+    /// <summary>對應操作的已驗來源事件識別，只在本次伺服器流程使用，不進一般診斷。</summary>
+    public string? SourceWebhookEventId { get; init; }
+
     /// <summary>只輸出型別名稱，避免日誌展開兌換身分。</summary>
     public override string ToString() => nameof(InviteRedemption);
 }
