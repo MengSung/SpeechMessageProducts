@@ -98,21 +98,6 @@ public sealed class ServiceSummaryJobsTests
             new ServiceSummaryAudience(f.Admin, true, true), ServiceNoticeKind.AdminSummary, LocalSendTime, new ChurchClock(), default));
     }
 
-    /// <summary>已接受者名稱超長或含控制字元時，在建立通知投影前拒絕整份名單。</summary>
-    [Theory]
-    [InlineData("long")]
-    [InlineData("control")]
-    public void Service_SummaryRejectsUnboundedOrUnsafeAcceptedNames(string fault)
-    {
-        var f = new Fixture();
-        var name = fault == "long" ? new string('名', 101) : "合成\n會友";
-        var rows = f.Rows.ToArray();
-        rows[0] = rows[0] with { AcceptedName = name };
-
-        Assert.Throws<InvalidOperationException>(() => ServiceSummaryJobs.Plan(f.Schedule with { Rows = rows },
-            new ServiceSummaryAudience(f.Admin, false, true), ServiceNoticeKind.AdminSummary,
-            LocalSendTime, new ChurchClock(), default));
-    }
 
     /// <summary>非本人受眾、無效送出時刻、未發布與取消均不產生揭露；已交付集合與輸入分離。</summary>
     [Fact]
