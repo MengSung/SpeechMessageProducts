@@ -234,6 +234,20 @@ internal static class GoodShepherd2LaneComposition
                 services.TryAddScoped<Members.D365AdminBindingStore>();
                 services.TryAddScoped<IAdminBindingStore>(provider =>
                     provider.GetRequiredService<Members.D365AdminBindingStore>());
+                services.TryAddScoped<D365AdminInviteCurrentScope>();
+                services.TryAddScoped<IAdminInviteCurrentScope>(provider =>
+                    provider.GetRequiredService<D365AdminInviteCurrentScope>());
+            }
+
+            if (hasTestOrganization &&
+                services.Any(descriptor => descriptor.ServiceType == typeof(SpeechMessage.Payments.Abstractions.IPaymentGateway)) &&
+                services.Any(descriptor => descriptor.ServiceType ==
+                    typeof(SpeechMessage.Payments.Abstractions.IPaymentMerchantOrderQueryGateway)) &&
+                Guid.TryParseExact(configuration["GoodShepherd2:TrialMaintenance:PaymentProfileId"], "D", out _))
+            {
+                services.TryAddScoped<SinopacTrialMaintenanceGateway>();
+                services.TryAddScoped<SpeechMessageProducts.GoodShepherd.Core.Lifecycle.ITrialMaintenanceGateway>(provider =>
+                    provider.GetRequiredService<SinopacTrialMaintenanceGateway>());
             }
             AdminActivationInviteNotification.Add(services, configuration);
             Offering.OfferingPaymentCallback.Add(services, configuration);

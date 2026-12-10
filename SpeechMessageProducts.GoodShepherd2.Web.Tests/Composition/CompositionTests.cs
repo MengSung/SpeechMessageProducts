@@ -83,6 +83,8 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
         builder.Configuration["Payment:Profiles:JesusTest:Endpoints:ApiBaseUrl"] =
             "https://sandbox.sinopac.com/QPay.WebAPI/api";
         builder.Configuration["Payment:Profiles:JesusTest:Credentials:ShopNo"] = "synthetic-shop";
+        builder.Configuration["GoodShepherd2:TrialMaintenance:PaymentProfileId"] =
+            "11111111-1111-1111-1111-111111111111";
         builder.Services.AddSingleton<SpeechMessage.Payments.Abstractions.IPaymentGateway>(
             new Mock<SpeechMessage.Payments.Abstractions.IPaymentGateway>(MockBehavior.Strict).Object);
         builder.Services.AddSingleton<SpeechMessage.Payments.Abstractions.IPaymentMerchantOrderQueryGateway>(
@@ -121,6 +123,10 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
                 app.Services.GetRequiredService<IBillingContactAdministration>());
             Assert.IsType<D365BillingD1RecipientAuthority>(
                 app.Services.GetRequiredService<IBillingD1RecipientAuthority>());
+            Assert.IsType<D365AdminInviteCurrentScope>(
+                app.Services.GetRequiredService<IAdminInviteCurrentScope>());
+            Assert.IsType<SinopacTrialMaintenanceGateway>(
+                app.Services.GetRequiredService<SpeechMessageProducts.GoodShepherd.Core.Lifecycle.ITrialMaintenanceGateway>());
             Assert.IsType<BillingD1NotificationDispatcher>(
                 app.Services.GetRequiredService<BillingD1NotificationDispatcher>());
             var lifecycleAdapter = Assert.IsType<D365TrialLifecycleStore>(
