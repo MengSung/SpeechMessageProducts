@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "G1-7 MemberBinding 回執重送、正向合成 SDK 原子交易及 F4 最終服務守門已驗；ProxyRegistration owner、三用途完整 Host/F4、fresh invite schema 與 LiveGS2 仍缺。G1-6 離線 80/80 重驗，牧養設定實機因 metadata key 不一致待線 C 唯讀對帳。G2-1 離線出席／Reply／經文／seed／代登 146/146 重驗，Prayer F6 fenced writer 與 proxy writer 尚缺。G2-3 Care 離線 capability／handler／schedule／transaction / host 組合現有回歸 129/129 通過；Published 快照缺原小組欄及 durable outbox，F4 升級／自動結案 writer 保持 fail closed。續做 G2-4、G3-1、G3-3、G4-5、G5-4 可離線部分。",
+  "nextAction": "G1-7 仍缺 ProxyRegistration owner、三用途完整 Host/F4、fresh invite schema 與 LiveGS2；已修復完整他事件兌換因摘要十六進位大寫被誤判部分狀態而漏記失敗鎖的回歸，定向 6/6，完整 Web.Tests 2725/2725。G1-6 new_tenantsetting key 差異待線 C 對帳。G2-1 離線回歸 146/146，Prayer F6 writer／proxy writer 缺；G2-3 離線回歸 129/129，Care outbox／原小組欄與 F4 job owner 缺。G2-4 Greeting gate／Host 定向 22/22，完整 Web.Tests 2725/2725；Published 欄鍵、年度意圖交易及 F5 同鍵送出 owner 仍未接，handlers 關閉。接續 G3-1、G3-3、G4-5、G5-4 可離線部分。",
   "createdAt": "2026-12-10T23:21:00+08:00",
   "branch": "gs2/lane-b"
 }

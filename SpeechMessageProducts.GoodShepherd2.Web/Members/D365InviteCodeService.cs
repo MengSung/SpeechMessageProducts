@@ -182,9 +182,9 @@ internal sealed class D365InviteCodeService(
                     TryReadRedemption(invite, request, codeHash!, subjectDigest, now, out var previous))
                     return previous;
 
-                // 任一用途只要出現耗用欄位，就必須是上方完整核對的原事件收據；部分狀態不能被記成新失敗，
-                // 也不能再交給用途 owner 當作尚未耗用的邀請。
-                if (invite is not null && HasAnyRedemptionFields(invite))
+                // 欄位不完整時代表可能有未知提交，不能再交用途 owner，也不把無法歸屬的部分狀態記成新的碼錯。
+                // 完整但屬其他 OperationId 的兌換仍走一般失敗計數，保留並行錯碼的既有節流契約。
+                if (invite is not null && HasAnyRedemptionFields(invite) && !HasCompleteRedemptionShape(invite))
                     return null;
 
                 if (!deferPurposeOwner && invite?.GetAttributeValue<OptionSetValue>("new_purpose") is { Value: 100000000 })
@@ -258,6 +258,18 @@ internal sealed class D365InviteCodeService(
     private static bool HasAnyRedemptionFields(Entity invite) =>
         IsSet(invite, "new_usedon") || IsSet(invite, "new_usedbycontactid") ||
         IsSet(invite, "new_redeemoperationid") || IsSet(invite, "new_redeemersubjectdigest");
+
+    /// <summary>辨認最小完整耗用形狀，讓其他事件的重用碼仍計入失敗鎖；原事件相符另由收據核對。</summary>
+    private static bool HasCompleteRedemptionShape(Entity invite) =>
+        invite.GetAttributeValue<DateTime?>("new_usedon") is { Kind: DateTimeKind.Utc } usedOn &&
+        usedOn != default &&
+        Guid.TryParseExact(invite.GetAttributeValue<string>("new_redeemoperationid"), "D", out var operationId) &&
+        operationId != Guid.Empty &&
+        invite.GetAttributeValue<string>("new_redeemersubjectdigest") is { Length: 64 } digest &&
+        digest.All(character => character is >= '0' and <= '9' or >= 'a' and <= 'f' or >= 'A' and <= 'F') &&
+        (!IsSet(invite, "new_usedbycontactid") ||
+            invite.GetAttributeValue<EntityReference>("new_usedbycontactid") is { LogicalName: "contact", Id: var contactId } &&
+            contactId != Guid.Empty);
 
     /// <summary>以同教會、同 Channel 的邀請列版本 CAS 撤銷，已耗用、到期或部分狀態不完整皆拒絕。</summary>
     public Task<bool> RevokeAsync(InviteScope scope, Guid inviteId, CancellationToken cancellationToken)
