@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "G1-7 已修正 MemberBinding 回執綁定鍵重送與部分耗用 fail closed；正向合成 SDK 交易驗收及 Host/F4 註冊守門通過，Web.Tests Release 2725/2725。G1-7 仍缺 ProxyRegistration LIFF／草稿用途 owner、三用途 Host/F4 完整組合、fresh Published 欄鍵與 LiveGS2。依序檢查 G1-6、G2-1、G2-3、G2-4、G3-1、G3-3、G4-5、G5-4；本輪 G1-6 四類離線測試 80/80 通過，報告仍標資料端／實機未接。new_tenantsetting 執行期 key 差異待線 C 對帳，不重跑牧養資料寫入。",
+  "nextAction": "G1-7 MemberBinding 回執重送、正向合成 SDK 原子交易及 F4 最終服務守門已驗；ProxyRegistration owner、三用途完整 Host/F4、fresh invite schema 與 LiveGS2 仍缺。G1-6 四類離線測試 80/80 重驗，牧養設定 LiveGS2 因 new_tenantsetting 執行期 key 缺席仍待線 C fresh export 對帳。G2-1 出席／Reply／經文／seed／代登可用離線測試 146/146 重驗；Prayer F6 fenced writer 與 proxy writer 尚缺，VerseReply schema/保留仍未獲核准，相關 writer 保持關閉。繼續 G2-3、G2-4、G3-1、G3-3、G4-5、G5-4 可離線部分。",
   "createdAt": "2026-12-10T23:21:00+08:00",
   "branch": "gs2/lane-b"
 }
