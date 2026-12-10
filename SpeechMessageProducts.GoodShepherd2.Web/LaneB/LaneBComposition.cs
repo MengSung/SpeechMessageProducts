@@ -2,7 +2,8 @@
 檔案整體說明
 目的與定位：線 B 擁有的組合入口，由線 A G1-0a 建立，負責將 G1-4 專屬預算設定、條件式 F4 速率服務、
 已雜湊驗證的模板目錄、Windows 繁中系統字型、宮格工作與教會 QR，以及 G1-6 管理中心設定接入唯一 GoodShepherd2 Host。
-主要功能與流程：AddLaneB 綁定 `appsettings.GS2LaneB.json` 的宮格容量、bulk link
+主要功能與流程：AddLaneB 在固定 goodshepherd20 Host 條件下註冊 scoped G1-6 牧養樹 D365 reader；
+呼叫端仍須先授權教會範圍。另綁定 `appsettings.GS2LaneB.json` 的宮格容量、bulk link
 上限及 Channel 加好友 URL，啟動時驗證數量公式與 URL host。具備共用 F4 SQL 預算時註冊轉接，
 容量帳沿用 F4 的組織及固定 GoodShepherd2Platform SQL 部署設定，註冊與解析皆不建表或開線。
 同時具備 F3、平台容量帳及 C-038 角色代碼時，Host 註冊單人切換與固定、無 Cookie 的 LINE 傳輸。
@@ -58,6 +59,7 @@ using SpeechMessageProducts.GoodShepherd2.Web.Bulletin;
 using SpeechMessageProducts.GoodShepherd.Core.CareTasks;
 using SpeechMessageProducts.GoodShepherd.Core.CheckIn;
 using SpeechMessageProducts.GoodShepherd.Core.InvoiceBridge;
+using SpeechMessageProducts.GoodShepherd.Core.Pastoral;
 using SpeechMessageProducts.GoodShepherd2.Web.Care;
 using SpeechMessageProducts.GoodShepherd2.Web.Calendar;
 using SpeechMessageProducts.GoodShepherd2.Web.Greeting;
@@ -83,6 +85,7 @@ internal static class LaneBComposition
     public static void AddLaneB(WebApplicationBuilder builder)
     {
         ArgumentNullException.ThrowIfNull(builder);
+        AddPastoralTreeReader(builder);
         T01SiteProbe.AddIfEnabled(builder);
         builder.Services.TryAddSingleton(new ReadySourcePolicy(builder.Configuration));
         AddCareDetectionSource(builder);
@@ -378,6 +381,26 @@ internal static class LaneBComposition
             builder.Services.TryAddScoped<IBulletinReplySender, BulletinLineReplySender>();
             builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<IChurchMessageHandler, BulletinReplyHandler>());
         }
+    }
+
+    /// <summary>只有部署組態明確指向 goodshepherd20 時才註冊 G1-6 完整樹讀取器。</summary>
+    private static void AddPastoralTreeReader(WebApplicationBuilder builder)
+    {
+        var services = builder.Services;
+        if (!services.Any(descriptor => descriptor.ServiceType == typeof(SchedulingOptions)) ||
+            !services.Any(descriptor => descriptor.ServiceType == typeof(IDataverseConnectionManager)) ||
+            !Guid.TryParseExact(builder.Configuration["Channels:OrganizationId"], "D", out var organizationId) ||
+            organizationId != VerseSeedImporter.TestOrganizationId)
+            return;
+
+        services.TryAddScoped<D365PastoralTreeReader>(provider =>
+        {
+            var deployment = provider.GetRequiredService<SchedulingOptions>();
+            if (deployment.Product != GoodShepherd2Product.Name || deployment.OrganizationId != organizationId)
+                throw new InvalidOperationException("牧養樹資料端必須與固定 goodshepherd20 測試部署相符。");
+            return new D365PastoralTreeReader(provider.GetRequiredService<IDataverseConnectionManager>(), deployment);
+        });
+        services.TryAddScoped<IPastoralTreeReader>(provider => provider.GetRequiredService<D365PastoralTreeReader>());
     }
 
     /// <summary>固定 goodshepherd20 測試部署且授權、時鐘與 D365 租約前置齊備時，註冊小組代登 owner。</summary>

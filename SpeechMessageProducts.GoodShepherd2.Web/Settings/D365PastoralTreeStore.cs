@@ -1,6 +1,6 @@
 /*
 檔案整體說明
-目的與定位：在當次已驗組織的租約內，讀取及條件式更新 G1-6 單一教會的正式牧養節點。
+目的與定位：在當次已驗組織的租約內，供 G1-6 管理設定及已授權資料讀取器讀取、條件式更新單一教會的正式牧養節點。
 主要功能與流程：重驗有效 Contact 的教會歸屬，按教會查詢節點，並逐筆核對實體、
 正式識別與父節點查閱。候選完整時交給 Core 驗證重複識別、缺父節點、循環及四層限制。
 保留停用節點供管理與歷史路徑查閱。發布前核對兩次世代觀測一致，並以同一租約重驗操作者的教會歸屬，
@@ -42,18 +42,33 @@ internal static class D365PastoralTreeStore
         cancellationToken.ThrowIfCancellationRequested();
         D365TenantSettingsStore.VerifyActor(service, actor);
         cancellationToken.ThrowIfCancellationRequested();
-        var before = D365TenantSettingsStore.ReadCurrent(service, actor.TenantId, SettingKeys.PastoralStructure);
-        var tree = ReadTree(service, organizationId, actor.TenantId, false, cancellationToken).Tree;
-        var after = D365TenantSettingsStore.ReadCurrent(service, actor.TenantId, SettingKeys.PastoralStructure);
+        var result = ReadSnapshot(service, organizationId, actor.TenantId, cancellationToken);
+
+        // 整樹與版本讀取期間可能發生會友轉籍，發布前確認原操作者仍屬於同一教會。
+        D365TenantSettingsStore.VerifyActor(service, actor);
+        cancellationToken.ThrowIfCancellationRequested();
+        return new PastoralTreeView(result.Version, result.Tree.Nodes);
+    }
+
+    /// <summary>用同一租約在節點查詢前後比較設定世代；任何版本變動都拒絕發布候選樹。</summary>
+    /// <param name="service">僅供當次操作借用，呼叫端先核對組織。</param>
+    /// <param name="organizationId">當次已驗證的組織正式識別。</param>
+    /// <param name="churchId">當次已授權且核對歸屬的教會。</param>
+    /// <param name="cancellationToken">在同步 SDK 呼叫間檢查的原呼叫端取消訊號。</param>
+    /// <returns>可供同世代查閱的不可變樹和編輯版本；不保存 SDK 的可變資料列。</returns>
+    internal static (PastoralTreeSnapshot Tree, int Version) ReadSnapshot(IOrganizationService service, Guid organizationId,
+        Guid churchId, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var before = D365TenantSettingsStore.ReadCurrent(service, churchId, SettingKeys.PastoralStructure);
+        var tree = ReadTree(service, organizationId, churchId, false, cancellationToken).Tree;
+        var after = D365TenantSettingsStore.ReadCurrent(service, churchId, SettingKeys.PastoralStructure);
         cancellationToken.ThrowIfCancellationRequested();
         if (before?.Id != after?.Id || before?.RowVersion != after?.RowVersion ||
             before?.GetAttributeValue<int>("new_settingversion") != after?.GetAttributeValue<int>("new_settingversion"))
             throw new TenantSettingVersionConflictException();
 
-        // 整樹與版本讀取期間可能發生會友轉籍，發布前確認原操作者仍屬於同一教會。
-        D365TenantSettingsStore.VerifyActor(service, actor);
-        cancellationToken.ThrowIfCancellationRequested();
-        return new PastoralTreeView(after?.GetAttributeValue<int>("new_settingversion") ?? 0, tree.Nodes);
+        return (tree, after?.GetAttributeValue<int>("new_settingversion") ?? 0);
     }
 
     /// <summary>以既有牧養設定列索引及版本序列化整教會樹的新增或搬移，歷史軌跡與節點同筆提交。</summary>
