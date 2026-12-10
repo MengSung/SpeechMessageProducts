@@ -24,3 +24,9 @@
 提交 `44e230eebf05b6644845b9f1aa13f09ddb8ef2d9` 將已付款帳期與付款嘗試的 RowVersion CAS、唯一 Pending outbox Create 放入同一 ExecuteTransactionRequest。合成 SDK 測試覆蓋成功讀回及交易拒絕時不變更案例資料，兩情境通過。完整 Web.Tests Release 2,663／2,663；CompositionTests 59／59；檔案說明檢查 3,323 檔零失敗；C# UTF-8 無 BOM、CRLF、末尾 CRLF。
 
 審核範圍限本地實作與合成依賴。CR-A-014 未取得新鮮 Published metadata／Active key 讀回，未執行 LiveGS2 或任何 D365／銀行／LINE 操作。帳期時區、F4 durable dispatch、incident 收據、transport fence、F8 完整本人帳單與 F5 recipient fence 尚未完成，G4-1 維持進行中。外部雙模型審查因供應商額度不足未完成，不標記為已通過。
+## 2026-12-10 19:39 Asia/Taipei (UTC+08:00)｜帳期持久候選檢查
+
+- 程式提交 `1292bbf89d2bf3519963ef6321294fc9ed785ecd` 提供 CR-A-014 帳期 Create／原主鍵讀回候選，並註冊 G4-1 Cycle、Charge、Attempt、Timeline 與 Callback scoped services。
+- 驗證結果為 D365 authority／publisher／帳期 Create 與組合定向 108／108，完整 Web.Tests 2,668／2,668；Core BillingTimelineTests 在 net10.0 與 net48 各 16／16；進度頁 28／28，檔案說明 3,323 檔零失敗。
+- 帳期 adapter 僅在 metadata gate 通過後讀寫。G4-1 仍不完整，`TryMarkTimelineOpened`、`StageJob`、D1/F4 durable dispatch、incident、transport fence、完整 F8/F5 權威仍拒絕或未接。CR-A-014 沒有新鮮 Published readback，未執行 D365、銀行、LINE 或 LiveGS2。
+- 外部雙模型審查因供應商額度不足未完成。
