@@ -1,10 +1,10 @@
 /*
 檔案整體說明
-目的與定位：驗證 G2-1 出席 writer 與經文種子匯入只在固定 goodshepherd20 測試組織組合中註冊，經文 Reply adapter 在缺少新鮮結構核准時維持未註冊。
+目的與定位：驗證 G2-1 出席 writer、經文種子匯入與經文 Reply adapter 僅在固定 goodshepherd20 測試組織註冊。
 主要功能與流程：建立不啟動的 WebApplicationBuilder，分別注入測試組織與非測試組織設定，
 呼叫 AddLaneB 後檢查 scoped 描述元並於核定組織下實際解析出席 writer 與匯入操作。測試不呼叫 SDK。
 使用邊界與維護：每個 builder 及其 ServiceCollection 由單一案例擁有；注入 manager 只提供型別描述，
-不建立 SDK、連線、LINE client 或背景工作。決定性斷言是僅精確匹配已核定測試組織時才可解析出席 writer 與匯入操作；CR-B-011 無新鮮已發布 metadata 核准時，Reply adapter 在所有組織均不註冊。
+不建立 SDK、連線、LINE client 或背景工作。Reply adapter 解析本身不觸及 SDK；實際呼叫先驗固定組織與已發布 metadata，不符合 CR-B-011 暫定 gate 即在資料列 I/O 前拒絕。
 */
 using System;
 using System.Collections.Generic;
@@ -59,16 +59,18 @@ public sealed class VerseSeedCompositionTests
         var attendanceRegistrations = builder.Services.Where(item => item.ServiceType == typeof(IAttendanceWriter));
         Assert.Equal(expected ? 1 : 0, attendanceRegistrations.Count());
         var verseReplyRegistrations = builder.Services.Where(item => item.ServiceType == typeof(ICheckInVerseReplySource));
-        Assert.Empty(verseReplyRegistrations);
+        Assert.Equal(expected ? 1 : 0, verseReplyRegistrations.Count());
         if (expected)
         {
             Assert.Equal(ServiceLifetime.Scoped, Assert.Single(attendanceRegistrations).Lifetime);
+            Assert.Equal(ServiceLifetime.Scoped, Assert.Single(verseReplyRegistrations).Lifetime);
             Assert.Contains(builder.Services, item => item.ServiceType == typeof(D365AttendanceWeeklyStore));
             using var provider = builder.Services.BuildServiceProvider();
             using var scope = provider.CreateScope();
             Assert.IsType<D365AttendanceWeeklyStore>(scope.ServiceProvider.GetRequiredService<IAttendanceWriter>());
             Assert.IsType<D365VerseSeedImportOperation>(
                 scope.ServiceProvider.GetRequiredService<D365VerseSeedImportOperation>());
+            Assert.IsType<D365VerseReplySource>(scope.ServiceProvider.GetRequiredService<ICheckInVerseReplySource>());
             Assert.Null(scope.ServiceProvider.GetService<PrayerService>());
             Assert.IsType<D365InviteCodeService>(scope.ServiceProvider.GetRequiredService<IInviteCodeService>());
             Assert.DoesNotContain(builder.Services, item => item.ImplementationType == typeof(InviteRedeemTextHandler));

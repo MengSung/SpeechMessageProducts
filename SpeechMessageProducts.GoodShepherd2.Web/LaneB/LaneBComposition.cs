@@ -23,7 +23,7 @@ Logo 上傳需由部署明確啟用，並具備 F7、F8、F4 權威轉接及平�
 佈告讀取與管理借用固定測試組織、教會與 LIFF 組態；F8 及資料保護金鑰環由 Host 持有。
 Reply 需要行事曆與本人通知來源，並使用同一驗簽事件、配發及教會選擇。HTTP 傳輸由 Host 於停止時釋放。
 G2-1 的 D365 正式週列讀取與寫入由同一 scoped store 提供，限制固定 goodshepherd20 測試組織；簽到 Reply 另待教會 Channel 權威，代登另待提交時同交易授權 writer，離線記憶體儲存不接產品。
-G2-1 經文 Reply D365 adapter 保留離線候選；原事件全組織唯一鍵與已發布欄鍵／留存契約取得新鮮讀回核准前不註冊資料 writer。
+G2-1 經文 Reply D365 adapter 僅在固定 goodshepherd20 Host 註冊；每次資料操作先核對暫定 CR-B-011 的已發布 metadata gate，缺欄鍵或保留契約不符時於資料列 I/O 前 fail closed。
 G2-3 關懷頁票借同一部署金鑰環，保護當次頁面與原教會。升級與自動結案純 Core operations 僅在原子交易與時鐘已註冊時解析；F4 偵測、逾期升級及派送仍須各自的完整權威與同交易 outbox，F5 僅經唯一閘道。
 G2-4 只在已驗分頁、當前授權、原子額度和 F5 派送都到齊時註冊，借用同一 F4 scope。
 G3-1 的 D365 viewer/read adapter 僅註冊於固定 goodshepherd20，缺原事件或受眾權威時拒絕查詢；提醒與取消 F4/F5 工作仍需完整交易 owner。G3-3 的純 CandidatePlanner 只借用教會時鐘即可解析，不代表資料權威或排班寫入已啟用；原邀請 postback 仍須正式名額、原邀請與回覆 owner 全部具備。G4-5 帳期狀態 writer 只以 CR-B-013【暫定】候選註冊於固定 goodshepherd20，資料列操作須先通過已發布 metadata gate；E0、測試字軌與正式帳務／共通發票權威未齊時 InvoiceHosting 不註冊 consumer。G5-4 啟動時驗證 ready 的固定監控來源。
@@ -125,6 +125,22 @@ internal static class LaneBComposition
             builder.Services.TryAddScoped(provider => new D365VerseSeedImportOperation(
                 provider.GetRequiredService<IDataverseConnectionManager>(),
                 provider.GetRequiredService<SchedulingOptions>()));
+            if (builder.Services.Any(item => item.ServiceType == typeof(LiffOptions)))
+            {
+                builder.Services.TryAddSingleton(TimeProvider.System);
+                builder.Services.TryAddScoped<MenuJobChannelAuthority>();
+                builder.Services.TryAddScoped<D365VerseReplySource>(provider =>
+                {
+                    var deployment = provider.GetRequiredService<SchedulingOptions>();
+                    if (deployment.Product != GoodShepherd2Product.Name || deployment.OrganizationId != verseOrganization)
+                        throw new InvalidOperationException("經文 Reply adapter 僅允許固定 goodshepherd20 測試組織。");
+                    return new D365VerseReplySource(provider.GetRequiredService<IDataverseConnectionManager>(),
+                        deployment, provider.GetRequiredService<MenuJobChannelAuthority>(),
+                        provider.GetRequiredService<TimeProvider>());
+                });
+                builder.Services.TryAddScoped<ICheckInVerseReplySource>(provider =>
+                    provider.GetRequiredService<D365VerseReplySource>());
+            }
         }
         if (builder.Services.Any(item => item.ServiceType == typeof(SchedulingOptions)) &&
             builder.Services.Any(item => item.ServiceType == typeof(LiffOptions)) &&
