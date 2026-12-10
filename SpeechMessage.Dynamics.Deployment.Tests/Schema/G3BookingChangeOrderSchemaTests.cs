@@ -2,13 +2,14 @@
  * 檔案整體說明
  *
  * 目的與定位：驗證 CR-A-011 專用候選的精確結構白名單，避免一般 phase 11 或其他組織的定義取得既有 G3 表擴充權。
- * 主要流程：從版控 schema 載入固定候選，檢查三個實體、欄位、型別、Owner／Audit／Concurrency、Choice 和 Active key 欄序，再以純值變體注入額外實體、欄位、欄型和鍵序漂移。
+ * 主要流程：從版控 schema 載入固定候選，檢查三個實體、欄位、型別、Owner／Audit／Concurrency、Choice 和 Active key 欄序；另驗 CR-A-011 只依賴既有 G2 四表，而完整 G3 階段仍要求週快照表。純值變體注入額外實體、欄位、欄型和鍵序漂移。
  * 信任邊界：測試只讀本機 JSON 與建構記憶體中的 schema record，不建立 connector、不連線 D365，也不建立或清理業務資料。
- * 失敗注入與決定性斷言：多一個實體、政策欄、改變原請求識別欄型別、改變 intent Choice 或替代鍵欄序都必須被 scope gate 拒絕；原始候選須能通過完整 SchemaFiles.Validate。
+ * 失敗注入與決定性斷言：多一個實體、政策欄、改變原請求識別欄型別、改變 intent Choice 或替代鍵欄序都必須被 scope gate 拒絕；CR-A-011 合成基線接受四張原 G2 表，同快照不得通過完整 G3 基線；原始候選須能通過完整 SchemaFiles.Validate。
  * 資源擁有權與維護驗證：測試只持有案例範圍的不可變 record，沒有外部資源、共享快取或跨案例可變狀態；正式欄鍵仍依當輪發布 metadata 逐項比對。
  * 驗證方式：這些斷言只證明離線候選邊界；正式 Published metadata、Active 鍵與套用前後指紋須另由 goodshepherd20 讀回證明。
  */
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -94,6 +95,88 @@ public sealed class G3BookingChangeOrderSchemaTests
                     : field).ToArray() }
                 : entity).ToArray()
         }));
+    }
+
+    /// <summary>
+    /// CR-A-011 在 G2-2 週快照尚未部署時仍可核對既有 G2 四表；完整 G3 phase 11 仍拒絕同一快照。
+    /// 以固定合成 metadata 驗證批次相依範圍，不建立 SDK 連線或 D365 寫入。
+    /// </summary>
+    [Fact]
+    public void CrA011Baseline_DoesNotRequireTheLaterG2WeeklySnapshot()
+    {
+        var snapshot = BaselineWithoutWeeklySnapshot();
+
+        G3ProductPhase.RequireCrA011Baseline(snapshot);
+
+        Assert.Throws<InvalidDataException>(() => G3ProductPhase.RequireBaseline(snapshot));
+    }
+
+    /// <summary>建立符合 CR-A-011 已有前置的合成快照，刻意省略 G2-2 新增週快照表。</summary>
+    private static SchemaSnapshot BaselineWithoutWeeklySnapshot()
+    {
+        var publisher = new SchemaPublisherState(Guid.NewGuid(), "SpeechMessagePublisher", "new");
+        var entities = new Dictionary<string, SchemaEntityState>(StringComparer.Ordinal);
+
+        SchemaEntityState GetOrCreate(string logicalName)
+        {
+            if (!entities.TryGetValue(logicalName, out var entity))
+            {
+                entity = new SchemaEntityState(Guid.NewGuid(), logicalName, logicalName + "id", "new_name",
+                    "UserOwned", true, true, false, [], []);
+                entities.Add(logicalName, entity);
+            }
+
+            return entity;
+        }
+
+        void AddField(string entityName, SchemaFieldState field)
+        {
+            var entity = GetOrCreate(entityName);
+            entities[entityName] = entity with { Fields = entity.Fields.Append(field).ToArray() };
+        }
+
+        void AddKey(string entityName, string keyName, params string[] attributes)
+        {
+            var entity = GetOrCreate(entityName);
+            entities[entityName] = entity with
+            {
+                Keys = entity.Keys.Append(new SchemaKeyState(Guid.NewGuid(), keyName, attributes, "Active")).ToArray()
+            };
+        }
+
+        foreach (var target in new[] { "account", "contact", "list", "new_approval" })
+        {
+            GetOrCreate(target);
+        }
+
+        GetOrCreate("new_carelog");
+
+        foreach (var column in G2KeyColumnPhase.Columns)
+        {
+            AddField(column.Entity, new SchemaFieldState(Guid.NewGuid(), column.Field, "string", column.MaximumLength,
+                "None", false, [], "", "", [], false));
+        }
+
+        AddKey("new_caretask", "new_ak_caretask", "new_triggerweek");
+        AddKey("new_greetinglog", "new_ak_greetinglog", "new_contactid", "new_eventtype", "new_tenantid", "new_year");
+        AddKey("new_verse", "new_ak_verse", "new_code");
+        AddKey("new_present_record", "new_ak_presentrecord_dedupe", "new_dedupekey");
+        AddKey("new_group_present_weekly_report", "new_ak_groupweekly_dedupe", "new_dedupekey");
+        AddKey("new_registration_form", "new_ak_registration_dedupe", "new_dedupekey");
+        AddKey("new_fee", "new_ak_fee_orderno", "new_merchantorderno");
+        AddKey("new_dedication", "new_ak_dedication_orderno", "new_merchantorderno");
+        AddKey("new_dedication_booking", "new_ak_dedicationbooking_orderno", "new_merchantorderno");
+
+        return new SchemaSnapshot
+        {
+            Organization = "goodshepherd20",
+            OrganizationId = new Guid("ec4d281b-bbe7-f111-8cce-00155d007916"),
+            Version = "9.1.49.13",
+            LanguageCode = 1028,
+            Entities = entities.Values.ToArray(),
+            Solutions = [new SchemaSolutionState(Guid.NewGuid(), "SpeechMessageCore", false, publisher.Id)],
+            Publishers = [publisher]
+        };
     }
 
     /// <summary>專用 phase 必須只允許 goodshepherd20 並進入既有 connector 邊界，不落入一般 phase 11 拒絕分支。</summary>

@@ -4,7 +4,9 @@
  * 目的與定位：界定 G3-0 第 11 階段的產品表、跨階段查閱及唯讀規劃前提。
  * 主要流程：SchemaFiles 將固定版控清單與專屬檢視組合後呼叫本檔，確認只包含
  * 22 張新表及 6 份非預設檢視。SchemaPlanner 先核對已知測試複本的 G2 結構，
- * 確保本階段不會替前期新增解決方案、表或查閱目標。輸入只含清單或唯讀純值快照。
+ * 確保本階段不會替前期新增解決方案、表或查閱目標。一般 G3 批次需要完整五張 G2 表；
+ * 獨立 CR-A-011 只依賴先前四張表及既有鍵，不能要求尚未部署的 G2-2 週快照表。
+ * 輸入只含清單或唯讀純值快照。
  * 使用邊界與維護：結構只能變更本次新表。已有同名表需要寫入或補納入時停下並另行核對，
  * 不能把中斷作業原樣重送。已核定樣本續作另在首寫前核對每個欄的服務端參照形狀，
  * 七值局部選項必須符合固定表欄配對才可採用參照。資料列種子另有守門。
@@ -126,19 +128,34 @@ internal static class G3ProductPhase
         }
     }
 
-    /// <summary>重用已確認的複本與 G2 先行欄守門，另要求 G2 五表及 G3 查閱目標已經存在。</summary>
-    internal static void RequireBaseline(SchemaSnapshot snapshot)
+    /// <summary>一般 G3 階段要求完整 G2 五表及 G3 查閱目標，維持工作包順序的前置條件。</summary>
+    internal static void RequireBaseline(SchemaSnapshot snapshot) => RequireBaseline(snapshot, requireWeeklySnapshot: true);
+
+    /// <summary>
+    /// CR-A-011 只新增既有 G3 場地結構，僅依賴 phase 10 原有四張資料表。
+    /// 週快照是 G2-2 尚未部署的獨立功能，不能成為這張變更單的前置條件。
+    /// </summary>
+    internal static void RequireCrA011Baseline(SchemaSnapshot snapshot) => RequireBaseline(snapshot, requireWeeklySnapshot: false);
+
+    /// <summary>共用測試組織、G2 先行欄及 Active 鍵檢查，依所屬批次判斷週快照前置。</summary>
+    private static void RequireBaseline(SchemaSnapshot snapshot, bool requireWeeklySnapshot)
     {
         G2ProductPhase.RequireBaseline(snapshot);
-        if (snapshot.Entities.Count(entity => G2ProductPhase.IsNewTable(entity.LogicalName)) != 5 ||
+        var expectedG2TableCount = requireWeeklySnapshot ? 5 : 4;
+        if (snapshot.Entities.Count(entity => G2ProductPhase.IsNewTable(entity.LogicalName)) != expectedG2TableCount ||
             snapshot.Entities.Count(entity => IsExistingTarget(entity.LogicalName)) != 4)
-            throw new InvalidDataException("G3 product phase requires all five G2 tables and existing lookup targets.");
+            throw new InvalidDataException("G3 deployment requires its exact G2 table baseline and existing lookup targets.");
+
+        string[] requiredG2Tables = ["new_caretask", "new_carelog", "new_greetinglog", "new_verse"];
+        if (requiredG2Tables.Any(table => !snapshot.Entities.Any(entity => entity.LogicalName == table)) ||
+            requireWeeklySnapshot && !snapshot.Entities.Any(entity => entity.LogicalName == "new_gs2weeklysnapshot"))
+            throw new InvalidDataException("G3 deployment requires the expected G2 table identities.");
 
         // 保留 G2 完整批次的前置條件。索引正在建立或異表同名均不能視為通過。
         (string Table, string Key)[] keys =
         [
             ("new_caretask", "new_ak_caretask"), ("new_greetinglog", "new_ak_greetinglog"),
-            ("new_verse", "new_ak_verse"), ("new_gs2weeklysnapshot", "new_ak_gs2weeklysnapshot_tenant_week"),
+            ("new_verse", "new_ak_verse"),
             ("new_present_record", "new_ak_presentrecord_dedupe"),
             ("new_group_present_weekly_report", "new_ak_groupweekly_dedupe"),
             ("new_registration_form", "new_ak_registration_dedupe"), ("new_fee", "new_ak_fee_orderno"),
@@ -149,6 +166,10 @@ internal static class G3ProductPhase
             if (snapshot.Entities.SingleOrDefault(entity => entity.LogicalName == table)?.Keys
                 .SingleOrDefault(item => item.LogicalName == key)?.Status != "Active")
                 throw new InvalidDataException("G3 product phase requires all G2 alternate keys to be Active.");
+
+        if (requireWeeklySnapshot && snapshot.Entities.SingleOrDefault(entity => entity.LogicalName == "new_gs2weeklysnapshot")?.Keys
+                .SingleOrDefault(item => item.LogicalName == "new_ak_gs2weeklysnapshot_tenant_week")?.Status != "Active")
+            throw new InvalidDataException("G3 product phase requires the G2 weekly snapshot key to be Active.");
     }
 
     /// <summary>只由規劃書 4.6.3 明列的 22 表組成本批範圍。</summary>

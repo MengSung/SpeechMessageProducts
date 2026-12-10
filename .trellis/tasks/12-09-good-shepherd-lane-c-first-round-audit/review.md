@@ -70,3 +70,9 @@
 - CR-A-011 19:42 apply 的 FileNotFoundException incident 僅保留 `SafeFileHandle.CreateFile`，未含路徑或呼叫階段。現存證據不足以判明根因，before／after metadata hash 相同，未重試 apply。G2 正式 plan／apply、七個正式資料端、LiveGS2 仍待辦。外部雙模型審查因供應商額度不足未完成，未標示為通過。
 
 2026-12-10 23:13 Asia/Taipei (UTC+08:00)｜依第一輪補完指示 §3 第 11 項，G2-2、G4-3、G4-4、G5-1 的進度由「實機待補（資料端未接）」改回「進行中」，保留既有驗收歷史與 SHA，不把離線候選描述成已接。現行三線資料檔計數為已接 D365 6、資料端未接 13、進行中 9；A 3／2、B 2／10、C 1／1（兩種待補狀態）。G1-6 仍資料端未接，因有效 F8 Read 與本輪 LiveGS2 在權限新增後仍回 NoPermission。進度頁測試 28／28 通過。90 為共用清冊，整合工作樹目前有線 A 未提交 Greeting／Calendar 檔，依 02 §5.4 未修改或合併；已通知線 A，將在其變更保全與整合樹清潔後取得鎖續辦。
+## 2026-12-11 00:02 Asia/Taipei — CR-A-011 baseline correction local review
+
+- Local review found that the shared G3 baseline had made the not-yet-deployed G2-2 weekly snapshot table a prerequisite for the independent CR-A-011 venue change. The scoped correction preserves the full G3 phase 11 requirement for all five G2 tables and the weekly snapshot Active key, while CR-A-011 checks the four existing G2 tables and their existing Active keys.
+- The focused synthetic regression passed 8/8. Full Deployment.Tests Release/net10.0 passed 4,160, skipped 42, failed 0. The skipped cases remain unverified. File documentation passed 3,329/0, changed C# byte checks passed, and `git diff --check` passed.
+- goodshepherd20 fresh metadata export succeeded and the CR-A-011 plan contained 47 Create/Include operations with zero pending keys. No apply or schema write ran. The prior apply `FileNotFoundException` remains undiagnosed, so the apply retry gate is still open.
+- External dual-model review remains incomplete due to provider quota exhaustion. This is local verification only and is not a passed external review.

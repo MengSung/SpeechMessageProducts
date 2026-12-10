@@ -31,3 +31,10 @@
 Apply exit 1，診斷為 `System.IO.FileNotFoundException`，安全事件位置 `SafeFileHandle.CreateFile`，IncidentId `13e2288999274dd58c857bf0b333584e`。未重試 apply。其後 CR-A-011 verify exit 1，表示定義仍有差異；只讀 after export 的完整 `metadata.json` SHA-256 與 before 完全相同。前後均為 625 實體、25,226 個投影欄位，實體名稱集合相同，`new_venueintent` 不存在，`new_venue`、`new_venuebooking`、`new_venueslotlock` 的欄位數及 Active 鍵維持原值。鎖外另做 CR-A-011 只讀 plan，仍為 47 項、0 pending keys、相同操作集合，postfailure plan SHA-256 `AD948B3EEABD49A24CA25EBE60E4E5DED66BD3DE5D194B45F8E223F5E2763D70`。這些讀回顯示本次沒有結構變更；FileNotFoundException 的檔案路徑尚未能從安全診斷確認，部署工具根因仍待查，沒有重用失敗 plan。
 
 證據目錄 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/cr-a-011-rollout-20261210-193947/`，含鎖 owner、起訖時間、before／after metadata、plan、apply／verify／export logs、incident 及 Release TRX。before／after metadata SHA-256 相同。部署專案完整串行 Release 回歸 4,246／4,246 通過、0 失敗、0 略過，TRX SHA-256 `32EEB09C8E02BC000AACC9C212A7AE5C3F88782465DC90DD01DBDA805D03A47F`。CR-A-011 專項 11／11 通過，檔案說明 3,329／3,329 通過。外部雙模型審查因供應商額度不足未完成。
+2026-12-11 00:02 Asia/Taipei (UTC+08:00)｜CR-A-011 G2 前置範圍修正與新鮮唯讀計畫
+
+- 23:41 當輪 plan 由嚴格基線拒絕。實際 published 快照有 G2 原四表及其 Active 鍵，但沒有 G2-2 尚未部署的 `new_gs2weeklysnapshot`。`G3ProductPhase.RequireBaseline` 在 `9b0581a18` 後將週快照列為所有 G3 入口必要前置，造成 CR-A-011 獨立只新增計畫被錯誤綁定到後續 G2-2 結構。
+- 已修正基線分工：CR-A-011 僅要求既有 G2 四表及原 Active 鍵；完整 G3 phase 11 仍要求五表與週快照 Active key。新增合成回歸案例，Release 定向 8／8 通過，TRX SHA-256 `E0B7D5F8A062AA5CEF5EFB4E49D5742289761D4B8C448A05B9B2A2A4B6661BF0`。
+- 持 `test-env-d365.lock` 重做唯讀 fresh export／plan，metadata SHA-256 `B3B676CD13B708A69C8567E4382668320B6E8152905470880208CE7C8AA187BC`，625 實體；plan SHA-256 `3439BAF250873B454A40341DD8A236C236A69F17858DBDFFEA0800BDFB4A160D`，47 項全為 Create／Include，0 pending keys。完整回執 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/cr-a-011-baseline-rerun-20261210-2353/`。
+- Deployment.Tests Release/net10.0 為 4,160 通過、42 略過、0 失敗；42 略過不計通過，TRX SHA-256 `36526ACAF0B7E1A140CA607BD1347E5CB76C5CEDAD9A92F95B3702E1B01A498E`。檔案說明 3,329／0，三個修改 C# 檔 UTF-8 無 BOM、純 CRLF，`git diff --check` 通過。
+- 本輪沒有 apply、verify 或 D365 結構寫入。12/10 19:42 舊 apply 的 `FileNotFoundException` 根因仍無法由安全化原件確認，故不重用舊 plan，也不重試 apply；另案診斷後依 02 §7.2 再處理。外部雙模型審查因供應商額度不足未完成，未標為通過。
