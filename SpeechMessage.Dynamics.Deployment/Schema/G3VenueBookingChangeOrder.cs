@@ -128,7 +128,7 @@ internal static class G3VenueBookingChangeOrder
     internal static void RequireBaseline(SchemaDefinition definition, SchemaSnapshot snapshot)
     {
         RequireScope(definition);
-        G3ProductPhase.RequireBaseline(snapshot);
+        G3ProductPhase.RequireCrA011Baseline(snapshot);
         if (snapshot.Organization != "goodshepherd20" || snapshot.OrganizationId != GoodshepherdOrganizationId ||
             snapshot.Solutions is not [{ Name: "SpeechMessageCore", Managed: false } solution] ||
             snapshot.Publishers.SingleOrDefault(publisher => publisher.Id == solution.PublisherId) is not
