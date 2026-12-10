@@ -36,3 +36,9 @@
 - Microsoft ExecuteTransaction 文件未列出 request count 限制；ExecuteMultiple 的 batch size 不可直接用來推定 ExecuteTransaction。goodshepherd20 實際服務限制仍未測得，故目前沒有證據證明 366 日終關可在同一交易提交。
 - 正在評估同一 ExecuteTransaction 內的 bulk Create／Update 以壓縮操作數。只有測試站證明 request 支援、整批 rollback、Active key 衝突與原始版本讀回後才可採用。CR-A-016 不 apply，正式 writer 與 LiveGS2 保持關閉。
 - 外部雙模型審查因供應商額度不足未完成，沒有呼叫外部模型。
+
+## 2026-12-11 06:02 Asia/Taipei (UTC+08:00) Core intents 對映檢查
+
+- `StageClose` 每個正分鐘日各產生一筆 ledger、blocked-date intent 與 calendar-event intent，合計 3×366。終關沒有要求重寫 detail。按一 intent／一 D365 operation 計，含 fence、request CAS、F9 receipt、audit 及通知的候選下限為 1,116。
+- 此對映尚未由 D365 adapter 實作或讀回。批次 CreateMultiple 只能在同一外層交易的支援、同表 rollback、Active key 與 F8/F9 權威均經測試後採用；F4/F5 可能新增的 durable outbox 尚未計數。
+- 未把 ExecuteMultiple 的容量視為 ExecuteTransaction 容量，未宣稱 366 日終關可執行，未修改 Core 的 366 日契約。
