@@ -72,6 +72,19 @@ public sealed class D365TrialLifecycleStoreTests
         }
     }
 
+    /// <summary>CR-A-015 候選須以試用世代區分 claim，並以資源實體名稱區分相同 GUID 的清理目標。</summary>
+    [Fact]
+    public void PublishedContract_AcceptsGenerationScopedAndEntityQualifiedKeys()
+    {
+        var scenario = new Scenario(string.Empty);
+
+        scenario.ValidatePublishedContract();
+
+        Assert.Equal(6, scenario.PublishedMetadataReads);
+        Assert.Equal(0, scenario.BusinessRowReads);
+        Assert.Equal(0, scenario.BusinessRowWrites);
+    }
+
     private static readonly Func<Scenario, Func<CancellationToken, Task>>[] AuthorityCalls =
     [
         scenario => cancellationToken => scenario.Store.ClaimAsync(Scope, TrialMaintenanceAction.Capture, null,
@@ -165,13 +178,17 @@ public sealed class D365TrialLifecycleStoreTests
     [InlineData("support-choice-values")]
     [InlineData("support-jobkey-length")]
     [InlineData("support-operationid-length")]
+    [InlineData("claim-scope-key-without-generation")]
+    [InlineData("claim-operation-key-missing")]
+    [InlineData("cleanup-key-without-entity")]
     public async Task MismatchedPublishedMetadata_RejectsBeforeBusinessRows(string metadataFault)
     {
         var scenario = new Scenario(string.Empty, metadataFault);
 
-        await Assert.ThrowsAsync<D365TrialLifecycleContractException>(() =>
-            scenario.Store.ReadAsync(new LifecycleScope(D365TenantApplicationAccountLookup.TestOrganizationId, Guid.NewGuid()),
-                Guid.NewGuid(), CancellationToken.None));
+        Assert.Throws<D365TrialLifecycleContractException>(() => scenario.ValidatePublishedContract());
+        await Assert.ThrowsAsync<D365TrialLifecycleContractException>(() => scenario.Store.ReadAsync(
+            new LifecycleScope(D365TenantApplicationAccountLookup.TestOrganizationId, Guid.NewGuid()),
+            Guid.NewGuid(), CancellationToken.None));
 
         Assert.Equal(0, scenario.BusinessRowReads);
         Assert.Equal(0, scenario.BusinessRowWrites);
@@ -240,6 +257,9 @@ public sealed class D365TrialLifecycleStoreTests
         internal int BusinessRowReads { get; private set; }
         /// <summary>在任何 metadata gate 通過前不得發生的業務寫入數。</summary>
         internal int BusinessRowWrites { get; private set; }
+
+        /// <summary>直接驗證完整 metadata gate，避免 authority 方法最後固定拒絕掩蓋候選結構未被檢查的情況。</summary>
+        internal void ValidatePublishedContract() => D365TrialLifecycleStore.RequirePublishedContract(Sdk.Object);
 
         /// <summary>回傳本案例指定的缺失 metadata，並記錄其他業務列讀寫以確保 fail closed 次序。</summary>
         private OrganizationResponse Execute(OrganizationRequest request)
@@ -367,42 +387,87 @@ public sealed class D365TrialLifecycleStoreTests
             }
             else
             {
-                string[] fields = logicalName switch
+                string[][] keyFields = logicalName switch
                 {
-                    "new_gs2trialclaim" => ["new_tenantid", "new_trialid"],
-                    "new_gs2cleanupresource" => ["new_tenantid", "new_trialid", "new_generation", "new_resourcekind", "new_resourceid"],
-                    _ => ["new_tenantid", "new_trialid", "new_generation"]
+                    "new_gs2trialclaim" =>
+                    [
+                        ["new_tenantid", "new_trialid", "new_generation"],
+                        ["new_tenantid", "new_operationid"]
+                    ],
+                    "new_gs2cleanupresource" =>
+                    [
+                        ["new_tenantid", "new_trialid", "new_generation", "new_resourcekind",
+                            "new_entitylogicalname", "new_resourceid"]
+                    ],
+                    _ => [["new_tenantid", "new_trialid", "new_generation"]]
                 };
-                if (faulty("key-order")) Array.Reverse(fields);
-                var key = new EntityKeyMetadata
+                if (faulty("key-order")) Array.Reverse(keyFields[0]);
+                var keys = new List<EntityKeyMetadata>();
+                for (var index = 0; index < keyFields.Length; index++)
                 {
-                    LogicalName = logicalName switch
+                    if (logicalName == "new_gs2trialclaim" && index == 1 && faulty("claim-operation-key-missing"))
+                        continue;
+                    var fields = keyFields[index];
+                    if (logicalName == "new_gs2trialclaim" && faulty("claim-scope-key-without-generation") && index == 0)
+                        fields = ["new_tenantid", "new_trialid"];
+                    if (logicalName == "new_gs2cleanupresource" && faulty("cleanup-key-without-entity"))
+                        fields = ["new_tenantid", "new_trialid", "new_generation", "new_resourcekind", "new_resourceid"];
+                    var key = new EntityKeyMetadata
                     {
-                        "new_gs2trialclaim" => "new_ak_gs2trialclaim_scope",
-                        "new_gs2cleanupresource" => "new_ak_gs2cleanupresource_resource",
-                        _ => "new_ak_gs2menuswap_trialgeneration"
-                    },
-                    KeyAttributes = fields
-                };
-                typeof(EntityKeyMetadata).GetProperty(nameof(EntityKeyMetadata.EntityKeyIndexStatus))!
-                    .SetValue(key, faulty("key-pending") ? EntityKeyIndexStatus.Pending : EntityKeyIndexStatus.Active);
-                SetMetadata(metadata, nameof(EntityMetadata.Keys), new[] { key });
+                        LogicalName = logicalName switch
+                        {
+                            "new_gs2trialclaim" when index == 0 => "new_ak_gs2trialclaim_scope",
+                            "new_gs2trialclaim" => "new_ak_gs2trialclaim_operation",
+                            "new_gs2cleanupresource" => "new_ak_gs2cleanupresource_resource",
+                            _ => "new_ak_gs2menuswap_trialgeneration"
+                        },
+                        KeyAttributes = fields
+                    };
+                    typeof(EntityKeyMetadata).GetProperty(nameof(EntityKeyMetadata.EntityKeyIndexStatus))!
+                        .SetValue(key, faulty("key-pending") ? EntityKeyIndexStatus.Pending : EntityKeyIndexStatus.Active);
+                    keys.Add(key);
+                }
+                SetMetadata(metadata, nameof(EntityMetadata.Keys), keys.ToArray());
                 var attributes = new List<AttributeMetadata>();
-                attributes.Add(new StringAttributeMetadata { LogicalName = "new_name" });
-                foreach (var field in fields)
+                attributes.Add(SupportString("new_name", 100));
+                foreach (var field in keyFields.SelectMany(fields => fields).Distinct(StringComparer.Ordinal))
                 {
                     if (field is "new_tenantid" or "new_trialid")
-                        attributes.Add(new LookupAttributeMetadata
-                        {
-                            LogicalName = field,
-                            Targets = field == "new_tenantid" && faulty("tenant-lookup-target") ? ["contact"] : ["account"]
-                        });
+                        attributes.Add(SupportRequired(new LookupAttributeMetadata
+                            {
+                                LogicalName = field,
+                                Targets = field == "new_tenantid" && faulty("tenant-lookup-target") ? ["contact"] : ["account"]
+                            }));
                     else if (field == "new_generation")
                         attributes.Add(faulty("claim-generation-type") && logicalName == "new_gs2trialclaim"
                             ? new IntegerAttributeMetadata { LogicalName = field }
-                            : new BigIntAttributeMetadata { LogicalName = field });
+                            : SupportRequired(new BigIntAttributeMetadata { LogicalName = field }));
+                    else if (field == "new_resourcekind")
+                        attributes.Add(SupportChoice(field, [100000000, 100000001, 100000002, 100000003, 100000004]));
                     else
-                        attributes.Add(new StringAttributeMetadata { LogicalName = field });
+                        attributes.Add(SupportString(field, field == "new_entitylogicalname" ? 128 : 36));
+                }
+                if (!attributes.Any(attribute => attribute.LogicalName == "new_operationid"))
+                    attributes.Add(SupportString("new_operationid", 36));
+                attributes.Add(SupportRequired(new BigIntAttributeMetadata { LogicalName = "new_fence" }));
+                attributes.Add(SupportDateTime("new_leaseexpireson", DateTimeBehavior.UserLocal));
+                if (logicalName == "new_gs2trialclaim")
+                {
+                    attributes.Add(SupportChoice("new_action", [100000000, 100000001]));
+                    attributes.Add(SupportChoice("new_claimstatus", [100000000, 100000001, 100000002, 100000003, 100000004]));
+                    attributes.Add(SupportDateTime("new_claimedon", DateTimeBehavior.UserLocal));
+                }
+                else if (logicalName == "new_gs2cleanupresource")
+                {
+                    attributes.Add(SupportChoice("new_cleanupstatus", [100000000, 100000001, 100000002, 100000003]));
+                }
+                else
+                {
+                    attributes.Add(SupportRequired(new LookupAttributeMetadata { LogicalName = "new_originalchannelid", Targets = ["new_linechannel"] }));
+                    attributes.Add(SupportRequired(new LookupAttributeMetadata { LogicalName = "new_destinationchannelid", Targets = ["new_linechannel"] }));
+                    attributes.Add(SupportRequired(new LookupAttributeMetadata { LogicalName = "new_originalmenusetid", Targets = ["new_menuset"] }));
+                    attributes.Add(SupportRequired(new LookupAttributeMetadata { LogicalName = "new_destinationmenusetid", Targets = ["new_menuset"] }));
+                    attributes.Add(SupportChoice("new_swapstatus", [100000000, 100000001, 100000002, 100000003, 100000004]));
                 }
                 if (faulty("missing-key-field")) attributes.RemoveAt(attributes.Count - 1);
                 SetMetadata(metadata, nameof(EntityMetadata.Attributes), attributes.ToArray());

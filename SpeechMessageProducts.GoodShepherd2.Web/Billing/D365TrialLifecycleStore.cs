@@ -142,7 +142,7 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
     }
 
     /// <summary>要求明確的非 AsIfPublished metadata、正式主鍵及 CR-A-015 已提議的所有 Active keys。</summary>
-    private static void RequirePublishedContract(IOrganizationService service)
+    internal static void RequirePublishedContract(IOrganizationService service)
     {
         var account = ReadMetadata(service, "account");
         var claim = ReadMetadata(service, TrialClaim);
@@ -155,10 +155,14 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
             account.IsOptimisticConcurrencyEnabled != true)
             throw new D365TrialLifecycleContractException();
 
-        RequireTable(claim, TrialClaim, ["new_tenantid", "new_trialid"]);
+        RequireTable(claim, TrialClaim,
+            ("new_ak_gs2trialclaim_scope", ["new_tenantid", "new_trialid", "new_generation"]),
+            ("new_ak_gs2trialclaim_operation", ["new_tenantid", "new_operationid"]));
         RequireTable(cleanup, CleanupResource,
-            ["new_tenantid", "new_trialid", "new_generation", "new_resourcekind", "new_resourceid"]);
-        RequireTable(swap, MenuSwap, ["new_tenantid", "new_trialid", "new_generation"]);
+            ("new_ak_gs2cleanupresource_resource", ["new_tenantid", "new_trialid", "new_generation",
+                "new_resourcekind", "new_entitylogicalname", "new_resourceid"]));
+        RequireTable(swap, MenuSwap,
+            ("new_ak_gs2menuswap_trialgeneration", ["new_tenantid", "new_trialid", "new_generation"]));
         RequireSupportTable(job, TrialJob,
             ["new_tenantid", "new_trialid", "new_generation", "new_jobkind"]);
         RequireSupportTable(incident, LifecycleIncident, ["new_incidentkey"]);
@@ -179,26 +183,48 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
     }
 
     /// <summary>檢查 UserOwned、Audit、RowVersion 能力與唯一且 Active 的精確 key 欄序。</summary>
-    private static void RequireTable(EntityMetadata metadata, string logicalName, string[] keyFields)
+    private static void RequireTable(EntityMetadata metadata, string logicalName,
+        params (string KeyName, string[] Fields)[] keys)
     {
-        var keyName = logicalName switch
-        {
-            TrialClaim => "new_ak_gs2trialclaim_scope",
-            CleanupResource => "new_ak_gs2cleanupresource_resource",
-            MenuSwap => "new_ak_gs2menuswap_trialgeneration",
-            _ => throw new D365TrialLifecycleContractException()
-        };
-        var key = metadata.Keys?.SingleOrDefault(candidate => candidate.LogicalName == keyName);
+        var keyFields = keys.SelectMany(key => key.Fields).Distinct(StringComparer.Ordinal).ToArray();
+        bool hasAllKeys = keys.Length > 0 && keys.All(key => HasActiveKey(metadata, key.KeyName, key.Fields));
         if (metadata.PrimaryIdAttribute != logicalName + "id" || metadata.PrimaryNameAttribute != "new_name" ||
             metadata.OwnershipType != OwnershipTypes.UserOwned || metadata.IsAuditEnabled?.Value != true ||
-            metadata.IsOptimisticConcurrencyEnabled != true || key is not
-                { EntityKeyIndexStatus: EntityKeyIndexStatus.Active } ||
-            !key.KeyAttributes.SequenceEqual(keyFields, StringComparer.Ordinal) ||
-            !HasUniqueAttributes(metadata, keyFields) ||
-            !HasRequiredAccountLookup(metadata, "new_tenantid") ||
-            !HasRequiredAccountLookup(metadata, "new_trialid") ||
-            keyFields.Contains("new_generation", StringComparer.Ordinal) && !HasBigInt(metadata, "new_generation"))
+            metadata.IsOptimisticConcurrencyEnabled != true || !hasAllKeys ||
+            !HasUniqueAttributes(metadata, keyFields) || !HasRequiredString(metadata, "new_name", 100) ||
+            !HasRequiredSupportAccountLookup(metadata, "new_tenantid") ||
+            !HasRequiredSupportAccountLookup(metadata, "new_trialid") ||
+            !HasRequiredBigInt(metadata, "new_generation") || !HasRequiredString(metadata, "new_operationid", 36) ||
+            !HasRequiredBigInt(metadata, "new_fence") ||
+            !HasRequiredUserLocalDateTime(metadata, "new_leaseexpireson") ||
+            !HasKindSpecificFields(metadata, logicalName))
             throw new D365TrialLifecycleContractException();
+    }
+
+    /// <summary>逐表驗證 claim、清理與換版的唯一原單狀態欄，防止 metadata gate 只驗鍵而放過欠缺續作資料。</summary>
+    private static bool HasKindSpecificFields(EntityMetadata metadata, string logicalName) => logicalName switch
+    {
+        TrialClaim => HasRequiredChoice(metadata, "new_action", [100000000, 100000001]) &&
+            HasRequiredChoice(metadata, "new_claimstatus", [100000000, 100000001, 100000002, 100000003, 100000004]) &&
+            HasRequiredUserLocalDateTime(metadata, "new_claimedon"),
+        CleanupResource => HasRequiredString(metadata, "new_entitylogicalname", 128) &&
+            HasRequiredString(metadata, "new_resourceid", 36) &&
+            HasRequiredChoice(metadata, "new_resourcekind", [100000000, 100000001, 100000002, 100000003, 100000004]) &&
+            HasRequiredChoice(metadata, "new_cleanupstatus", [100000000, 100000001, 100000002, 100000003]),
+        MenuSwap => HasRequiredLookup(metadata, "new_originalchannelid", "new_linechannel") &&
+            HasRequiredLookup(metadata, "new_destinationchannelid", "new_linechannel") &&
+            HasRequiredLookup(metadata, "new_originalmenusetid", "new_menuset") &&
+            HasRequiredLookup(metadata, "new_destinationmenusetid", "new_menuset") &&
+            HasRequiredChoice(metadata, "new_swapstatus", [100000000, 100000001, 100000002, 100000003, 100000004]),
+        _ => false
+    };
+
+    /// <summary>一張正式實體的 key 必須唯一命名、Active 且欄序與候選讀回逐字相同。</summary>
+    private static bool HasActiveKey(EntityMetadata metadata, string keyName, string[] fields)
+    {
+        var keys = metadata.Keys?.Where(candidate => candidate.LogicalName == keyName).Take(2).ToArray();
+        return keys is [var key] && key.EntityKeyIndexStatus == EntityKeyIndexStatus.Active &&
+            key.KeyAttributes.SequenceEqual(fields, StringComparer.Ordinal);
     }
 
     /// <summary>驗證 CR-A-015 兩個暫定續作實體的識別、隔離欄位、型別與精確 Active key 欄序。</summary>
@@ -236,11 +262,6 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
     private static bool HasUniqueAttributes(EntityMetadata metadata, string[] fieldNames) =>
         fieldNames.All(field => metadata.Attributes?.Count(attribute => attribute.LogicalName == field) == 1);
 
-    /// <summary>教會與原試用 key 欄位必須是唯一目標 account 的 Lookup，避免跨實體 GUID 混用。</summary>
-    private static bool HasRequiredAccountLookup(EntityMetadata metadata, string fieldName) =>
-        metadata.Attributes?.OfType<LookupAttributeMetadata>().SingleOrDefault(attribute => attribute.LogicalName == fieldName)
-            is { Targets: { Length: 1 } targets } && targets[0] == "account";
-
     /// <summary>只接受正式 Int64 metadata，避免把選項整數或系統 versionnumber 當業務世代。</summary>
     private static bool HasBigInt(EntityMetadata metadata, string field) =>
         metadata.Attributes?.OfType<BigIntAttributeMetadata>().Count(attribute => attribute.LogicalName == field) == 1;
@@ -263,6 +284,14 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
     /// <summary>必要 BigInt 世代與 Fence 欄位須以唯一的 BigInt metadata 讀回。</summary>
     private static bool HasRequiredBigInt(EntityMetadata metadata, string field) =>
         HasRequired<BigIntAttributeMetadata>(metadata, field);
+
+    /// <summary>Lookup 必須唯一指向候選正式實體，且 Published RequiredLevel 為 ApplicationRequired。</summary>
+    private static bool HasRequiredLookup(EntityMetadata metadata, string field, string target) =>
+        metadata.Attributes?.OfType<LookupAttributeMetadata>()
+            .Where(attribute => attribute.LogicalName == field)
+            .Select(attribute => attribute.RequiredLevel?.Value == AttributeRequiredLevel.ApplicationRequired &&
+                attribute.Targets is { Length: 1 } targets && targets[0] == target)
+            .ToArray() is [true];
 
     /// <summary>必要 UTC 時點欄位須使用 UserLocal／DateAndTime，避免把日期或時區語意猜成 UTC。</summary>
     private static bool HasRequiredUserLocalDateTime(EntityMetadata metadata, string field) =>
