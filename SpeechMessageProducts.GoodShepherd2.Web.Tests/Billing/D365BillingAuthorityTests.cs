@@ -1,6 +1,6 @@
 /*
  * 檔案整體說明
- * 目的與定位：驗證 G4-1 Dataverse 候選交易在權威欄位及 F4／F5 耐久契約不足時 fail closed，並驗證帳期 Create／同鍵讀回、D1 marker 與 durable F4 工作同交易、付款事件原子建列及既有 outbox 來源核對／ack。
+ * 目的與定位：驗證 G4-1 Dataverse 候選交易在權威欄位及 F4／F5 耐久契約不足時 fail closed，並驗證帳期 Create／同鍵讀回、D1 marker 與 durable F4 工作同交易、付款事件原子建列、唯一異常收據及既有 outbox 來源核對／ack。
  * 主要流程：以固定 goodshepherd20 組織、合成 account 與嚴格 SDK 替身執行實際 adapter，
  * 故障注入 Published account 租戶欄位缺失／錯型、獨立帳期 BigInt 業務版次缺失／錯型、付款事件 outbox 或 durable F4 工作儲存，並確認不完整欄位不會送出交易；另核對本人帳單、虛擬帳號、
  * F8 Tenant Read 聯絡人投影及其 Published metadata／Active key gate，並驗證 F5 收件人介面的權限、資料隔離和 fail-closed 邊界。
@@ -453,6 +453,84 @@ public sealed class D365BillingAuthorityTests
         Assert.False(transaction.IsAttemptTransportClosed(billId, 1));
         sdk.Verify(service => service.RetrieveMultiple(It.IsAny<QueryBase>()), Times.Never);
         sdk.Verify(service => service.Execute(It.IsAny<ExecuteTransactionRequest>()), Times.Never);
+    }
+
+    /// <summary>異常收據依固定事件 ID Create 並讀回；同一事件重播只讀原列，不新增重複診斷。</summary>
+    [Fact]
+    public async Task BillingIncident_CreateAndReplay_UsesOriginalEventKeyOnce()
+    {
+        var incident = new BillingIncident(DeterministicGuid.Create("goodshepherd.billing.incident", Church, "Sinopac", "JesusTest",
+            "GS2BILLINGORDER0001", (int)BillingPaymentStatus.Unknown, "F", "F123", "核對結果未知"), Church,
+            "GS2BILLINGORDER0001", BillingPaymentStatus.Unknown, "F", "F123", "核對結果未知");
+        Entity? persisted = null;
+        int transactionCount = 0;
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
+            .Returns<OrganizationRequest>(request => request switch
+            {
+                WhoAmIRequest => Identity(),
+                RetrieveEntityRequest metadata when metadata.LogicalName == "account" => TenantMetadata(),
+                RetrieveEntityRequest metadata when metadata.LogicalName == "new_gs2billingincident" => IncidentMetadata(),
+                ExecuteTransactionRequest transaction => SaveIncident(transaction),
+                _ => throw new InvalidOperationException("Unexpected synthetic SDK request.")
+            });
+        sdk.Setup(service => service.Retrieve("account", Church, It.IsAny<ColumnSet>())).Returns(TestAccount());
+        sdk.Setup(service => service.RetrieveMultiple(It.IsAny<QueryBase>()))
+            .Returns((QueryBase queryBase) =>
+            {
+                var query = Assert.IsType<QueryExpression>(queryBase);
+                Assert.Equal("new_gs2billingincident", query.EntityName);
+                Assert.Equal(2, query.TopCount);
+                return new EntityCollection(persisted is null ? [] : [persisted]);
+            });
+
+        var lease = new Mock<IClientLease>(MockBehavior.Strict);
+        lease.SetupGet(value => value.Service).Returns(sdk.Object);
+        lease.Setup(value => value.MarkFaulted());
+        lease.Setup(value => value.Dispose());
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        manager.Setup(value => value.Acquire(It.IsAny<CancellationToken>())).Returns(lease.Object);
+        var authority = CreateAuthority(manager.Object, Organization);
+
+        await authority.ExecuteAsync(Scope(), transaction =>
+        {
+            transaction.RecordIncident(incident, alert: true);
+            return true;
+        }, CancellationToken.None);
+        await authority.ExecuteAsync(Scope(), transaction =>
+        {
+            transaction.RecordIncident(incident, alert: true);
+            return true;
+        }, CancellationToken.None);
+
+        Assert.Equal(1, transactionCount);
+        Assert.NotNull(persisted);
+        Assert.Equal(incident.Id.ToString("D"), persisted!.GetAttributeValue<string>("new_eventid"));
+        Assert.Equal(incident.TenantId, persisted.GetAttributeValue<EntityReference>("new_tenantid")?.Id);
+        Assert.Equal(incident.OrderNo, persisted.GetAttributeValue<string>("new_merchantorderno"));
+        Assert.Equal(100000000, persisted.GetAttributeValue<OptionSetValue>("new_incidentstatus")?.Value);
+        Assert.True(persisted.GetAttributeValue<bool?>("new_alertrequested"));
+        Assert.Equal("核對結果未知", persisted.GetAttributeValue<string>("new_providermessage"));
+        await Assert.ThrowsAsync<BillingPersistenceContractException>(() => authority.ExecuteAsync(Scope(), transaction =>
+        {
+            transaction.RecordIncident(incident with { Description = "不同觀察" }, alert: true);
+            return true;
+        }, CancellationToken.None));
+        Assert.Equal(1, transactionCount);
+        lease.Verify(value => value.MarkFaulted(), Times.Once);
+        lease.Verify(value => value.Dispose(), Times.Exactly(3));
+
+        OrganizationResponse SaveIncident(ExecuteTransactionRequest request)
+        {
+            transactionCount++;
+            var create = Assert.IsType<CreateRequest>(Assert.Single(request.Requests));
+            var target = Assert.IsType<Entity>(create.Target);
+            Assert.Equal("new_gs2billingincident", target.LogicalName);
+            persisted = new Entity(target.LogicalName, Guid.NewGuid());
+            foreach (var attribute in target.Attributes)
+                persisted[attribute.Key] = attribute.Value;
+            return new ExecuteTransactionResponse();
+        }
     }
 
     /// <summary>沒有 F5 Channel／綁定世代持久 fence 時不得呼叫推播委派。</summary>
@@ -1215,6 +1293,26 @@ public sealed class D365BillingAuthorityTests
         SetMetadata(metadata, nameof(EntityMetadata.Keys), new[]
         {
             ActiveKey("new_ak_billingjob_period_jobkey", "new_billingperiodid", "new_jobkey")
+        });
+        return MetadataResponse(metadata);
+    }
+
+    /// <summary>建立異常收據 Published metadata，精確驗證 EventId Active key 與不含憑證的診斷欄位。</summary>
+    private static RetrieveEntityResponse IncidentMetadata()
+    {
+        var metadata = BillingEntityMetadata(D365BillingAuthority.IncidentEntity, "new_gs2billingincidentid",
+            "new_name", OwnershipTypes.OrganizationOwned, audit: true, concurrency: true);
+        SetMetadata(metadata, nameof(EntityMetadata.Attributes), new AttributeMetadata[]
+        {
+            RequiredStringField("new_name", 100), RequiredStringField("new_eventid", 36),
+            RequiredLookupField("new_tenantid", "account"), RequiredStringField("new_merchantorderno", 40),
+            RequiredChoiceField("new_incidentstatus", 100000000, 100000001, 100000002, 100000003),
+            StringField("new_providerstatus", 64), StringField("new_providercode", 64),
+            StringField("new_providermessage", 256), RequiredBooleanField("new_alertrequested")
+        });
+        SetMetadata(metadata, nameof(EntityMetadata.Keys), new[]
+        {
+            ActiveKey("new_ak_gs2billingincident_event", "new_eventid")
         });
         return MetadataResponse(metadata);
     }

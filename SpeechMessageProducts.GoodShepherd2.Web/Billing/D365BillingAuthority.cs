@@ -7,12 +7,13 @@
  * `gs2-g4-billing.schema.json` 仍是欄位形狀參考，並非此程式執行時的發布能力證明。新增付款候選以已發布帳期與付款嘗試欄位，
  * 新帳期以教會／月份穩定 Active key Create，保存方案、人數、金額、原 IANA 時區、UTC 到期時間及獨立業務版次，並按原 GUID 讀回。
  * 付款帳期／嘗試 RowVersion CAS 與 Pending outbox Create 暫存為單一 ExecuteTransactionRequest，提交後再按 EventId 讀回。
+ * 未知、明確拒絕、金額不符及查無原單的安全診斷候選以 deterministic EventId 寫入 `new_gs2billingincident`，重播先按原 EventId 讀回且欄位不符即拒絕。
  * D1 marker 與五種日期通知工作採固定帳期和 deterministic JobKey 一併提交，交易後依原鍵讀回；
  * F4 恢復器以 RowVersion 及有限 lease owner／expiry CAS 領取到期或租約逾期工作，並為高次數工作留下人工核對狀態。
  * Core 帳期業務版次使用 CR-A-014 新增的 `new_businessversion` BigInt，與平台 RowVersion CAS 分開保存；
  * 欄位缺失或型別錯誤時，adapter 在付款列查詢前拒絕。
  * 此路徑只有在每次交易都通過 CR-A-014 的 Published metadata／Active key gate 時才可寫入；F4 工作消費／租約續作、
- * 未知／不符事件唯一收據、原帳期時區快照與傳輸完成 fence 仍未完成，故 G4-1 尚未全面接通。
+ * 異常收據只在本地暫定 Published shape gate 下提供離線候選，未有 CR-A-014 新鮮已發布讀回；原帳期時區快照與傳輸完成 fence 仍未完成，故 G4-1 尚未全面接通。
  * 本檔另提供本人帳單、虛擬帳號 fail-closed adapter，及暫定 `billing.contacts` Tenant Read F8 保護的唯讀名單。
  * 聯絡人唯讀操作會先以 Published metadata 核對正式帳務聯絡人實體的 Primary ID／Name、UserOwned、Audit、
  * 樂觀並行、必填 Lookup、欄型及 Active key `(new_contactid,new_tenantid)`，再查最多三筆資料。
@@ -65,6 +66,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
     internal const string PaidOutboxEntity = "new_gs2billingeventoutbox";
     internal const int PaidOutboxPending = 100000000;
     internal const int PaidOutboxDispatched = 100000001;
+    internal const string IncidentEntity = "new_gs2billingincident";
     private readonly IDataverseConnectionManager manager;
     private readonly SchedulingOptions deployment;
     private readonly string providerCode;
@@ -755,6 +757,89 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
         entity.Attributes?.OfType<BigIntAttributeMetadata>().SingleOrDefault(attribute => attribute.LogicalName == name)
             is { RequiredLevel.Value: AttributeRequiredLevel.ApplicationRequired };
 
+    /// <summary>逐欄驗證候選付款異常收據的 Published shape 與唯一事件鍵。</summary>
+    internal static void RequirePublishedIncidentShape(IOrganizationService service)
+    {
+        var response = service.Execute(new RetrieveEntityRequest
+        {
+            LogicalName = IncidentEntity,
+            EntityFilters = EntityFilters.Entity | EntityFilters.Attributes,
+            RetrieveAsIfPublished = false
+        }) as RetrieveEntityResponse;
+        var metadata = response?.EntityMetadata;
+        if (metadata is null || metadata.LogicalName != IncidentEntity ||
+            metadata.PrimaryIdAttribute != "new_gs2billingincidentid" || metadata.PrimaryNameAttribute != "new_name" ||
+            metadata.OwnershipType != OwnershipTypes.OrganizationOwned || metadata.IsAuditEnabled?.Value != true ||
+            !HasRequiredString(metadata, "new_name", 100) || !HasRequiredString(metadata, "new_eventid", 36) ||
+            !HasRequiredLookup(metadata, "new_tenantid", "account") ||
+            !HasRequiredString(metadata, "new_merchantorderno", 40) ||
+            !HasRequiredChoice(metadata, "new_incidentstatus", 100000000, 100000001, 100000002, 100000003) ||
+            !HasString(metadata, "new_providerstatus", 64) || !HasString(metadata, "new_providercode", 64) ||
+            !HasString(metadata, "new_providermessage", 256) || !HasRequiredBoolean(metadata, "new_alertrequested") ||
+            metadata.Keys?.Count(key => key.LogicalName == "new_ak_gs2billingincident_event") != 1 ||
+            metadata.Keys?.SingleOrDefault(key => key.LogicalName == "new_ak_gs2billingincident_event") is not
+                { EntityKeyIndexStatus: EntityKeyIndexStatus.Active, KeyAttributes: ["new_eventid"] })
+            throw ContractGap();
+    }
+
+    /// <summary>按原 EventId 唯一讀回診斷收據；空、重複或錯主鍵列均視為持久契約衝突。</summary>
+    internal static Entity? ReadIncident(IOrganizationService service, Guid eventId)
+    {
+        var query = new QueryExpression(IncidentEntity)
+        {
+            ColumnSet = new ColumnSet("new_name", "new_eventid", "new_tenantid", "new_merchantorderno",
+                "new_incidentstatus", "new_providerstatus", "new_providercode", "new_providermessage",
+                "new_alertrequested"),
+            TopCount = 2
+        };
+        query.Criteria.AddCondition("new_eventid", ConditionOperator.Equal, eventId.ToString("D"));
+        var result = service.RetrieveMultiple(query);
+        if (result is null || result.MoreRecords || result.Entities.Count > 1 ||
+            result.Entities.Count == 1 && (result.Entities[0].LogicalName != IncidentEntity || result.Entities[0].Id == Guid.Empty))
+            throw ContractGap();
+        return result.Entities.Count == 0 ? null : result.Entities[0];
+    }
+
+    /// <summary>建立不含付款憑證的唯一診斷列；EventId 由 Core 依原事件與安全觀察 deterministic 產生。</summary>
+    internal static CreateRequest CreateIncidentRequest(BillingIncident incident, bool alert)
+    {
+        int status = IncidentStatus(incident.Status);
+        var target = new Entity(IncidentEntity)
+        {
+            ["new_name"] = "GS2BillingIncident:" + incident.Id.ToString("N"),
+            ["new_eventid"] = incident.Id.ToString("D"),
+            ["new_tenantid"] = new EntityReference("account", incident.TenantId),
+            ["new_merchantorderno"] = incident.OrderNo,
+            ["new_incidentstatus"] = new OptionSetValue(status),
+            ["new_alertrequested"] = alert
+        };
+        if (incident.StatusText is not null) target["new_providerstatus"] = incident.StatusText;
+        if (incident.Code is not null) target["new_providercode"] = incident.Code;
+        if (incident.Description is not null) target["new_providermessage"] = incident.Description;
+        return new CreateRequest { Target = target };
+    }
+
+    /// <summary>驗原事件回讀的所有欄位完全一致，禁止相同 EventId 以不同診斷覆蓋或合併。</summary>
+    internal static bool IncidentMatches(Entity row, BillingIncident incident, bool alert) =>
+        row.GetAttributeValue<string>("new_name") == "GS2BillingIncident:" + incident.Id.ToString("N") &&
+        row.GetAttributeValue<string>("new_eventid") == incident.Id.ToString("D") &&
+        row.GetAttributeValue<EntityReference>("new_tenantid") is { LogicalName: "account", Id: var tenantId } &&
+        tenantId == incident.TenantId && row.GetAttributeValue<string>("new_merchantorderno") == incident.OrderNo &&
+        row.GetAttributeValue<OptionSetValue>("new_incidentstatus")?.Value == IncidentStatus(incident.Status) &&
+        row.GetAttributeValue<string>("new_providerstatus") == incident.StatusText &&
+        row.GetAttributeValue<string>("new_providercode") == incident.Code &&
+        row.GetAttributeValue<string>("new_providermessage") == incident.Description &&
+        row.GetAttributeValue<bool?>("new_alertrequested") == alert;
+
+    /// <summary>只保存 core 已分類的四種非成功帳務診斷，不把付款成功映射成失敗收據。</summary>
+    private static int IncidentStatus(BillingPaymentStatus status) => status switch
+    {
+        BillingPaymentStatus.Unknown => 100000000,
+        BillingPaymentStatus.RejectedForMismatch => 100000001,
+        BillingPaymentStatus.OrderMissing => 100000002,
+        BillingPaymentStatus.KnownRejected => 100000003,
+        _ => throw ContractGap()
+    };
     /// <summary>要求以必填 Boolean 保存 D1 開帳狀態，不用缺值或帳期 Choice 推定是否排過工作。</summary>
     private static bool HasRequiredBoolean(EntityMetadata entity, string name) =>
         entity.Attributes?.OfType<BooleanAttributeMetadata>().SingleOrDefault(attribute => attribute.LogicalName == name)
@@ -1092,6 +1177,9 @@ internal sealed class D365BillingTransaction : IBillingTransaction
     private readonly List<BillingJobIntent> stagedTimelineJobs = [];
     private BillingOrder? pendingPaidOrder;
     private BillingPaidEvent? pendingPaidEvent;
+    private BillingIncident? pendingIncident;
+    private bool pendingIncidentAlert;
+    private CreateRequest? incidentCreateRequest;
 
     /// <summary>
     /// 建立由外層 authority 唯一持有的單次交易狀態。SDK 服務為借用資源，不會離開本次同步操作。
@@ -1234,6 +1322,8 @@ internal sealed class D365BillingTransaction : IBillingTransaction
             return;
         bool isPaidEventCommit = pendingPaidEvent is not null && pendingCycle is null &&
             requests.Count == 3 && billingPeriodUpdate is not null;
+        bool isIncidentCommit = pendingIncident is not null && pendingPaidEvent is null && pendingCycle is null &&
+            pendingPaidOrder is null && !timelineMarkerStaged && incidentCreateRequest is not null && requests.Count == 1;
         bool isTimelineOpenCommit = pendingPaidEvent is null && pendingPaidOrder is null && timelineMarkerStaged &&
             timelineCycle is not null && timelineCycleId == timelineCycle.Value.Id &&
             HasCompleteTimelineJobSet() && requests.Count == stagedTimelineJobs.Count + 1 &&
@@ -1241,7 +1331,7 @@ internal sealed class D365BillingTransaction : IBillingTransaction
              cycleCreateRequest is null && timelineMarkerUpdate is not null);
         bool isCycleCreateCommit = pendingPaidEvent is null && pendingCycle is not null &&
             cycleCreateRequest is not null && timelineCycleId == Guid.Empty && requests.Count == 1;
-        if (!isPaidEventCommit && !isCycleCreateCommit && !isTimelineOpenCommit)
+        if (!isPaidEventCommit && !isCycleCreateCommit && !isTimelineOpenCommit && !isIncidentCommit)
             throw ContractGap();
 
         if (service.Execute(new ExecuteTransactionRequest { Requests = requests, ReturnResponses = false })
@@ -1253,6 +1343,14 @@ internal sealed class D365BillingTransaction : IBillingTransaction
             var entry = D365BillingAuthority.ReadPaidOutboxEntry(service, pendingPaidEvent!);
             if (entry is null || entry.IsDispatched)
                 throw new BillingPersistenceContractException("The committed paid-event outbox row was not read back as Pending.");
+            return;
+        }
+
+        if (isIncidentCommit)
+        {
+            var readback = D365BillingAuthority.ReadIncident(service, pendingIncident!.Value.Id);
+            if (readback is null || !D365BillingAuthority.IncidentMatches(readback, pendingIncident.Value, pendingIncidentAlert))
+                throw new BillingPersistenceContractException("The committed billing incident was not read back as its original event.");
             return;
         }
 
@@ -1423,8 +1521,52 @@ internal sealed class D365BillingTransaction : IBillingTransaction
         return true;
     }
 
-    /// <summary>候選 schema 沒有可按原事件 ID 唯一寫入的付款異常收據。</summary>
-    public void RecordIncident(BillingIncident incident, bool alert) => throw ContractGap();
+    /// <summary>依 Published 唯一 EventId 冪等保存安全診斷，重播只讀回原列且不覆蓋資料。</summary>
+    public void RecordIncident(BillingIncident incident, bool alert)
+    {
+        if (incident.Id == Guid.Empty || incident.TenantId != scope.TenantId || !IsOrderNumber(incident.OrderNo) ||
+            pendingIncident is not null && (pendingIncident.Value != incident || pendingIncidentAlert != alert) ||
+            incident.Status is BillingPaymentStatus.Paid ||
+            incident.StatusText is not null && !D365BillingAuthority.IsIdentifier(incident.StatusText) ||
+            incident.Code is not null && !D365BillingAuthority.IsIdentifier(incident.Code) ||
+            incident.Description is not null && !IsSafeIncidentDescription(incident.Description))
+            throw ContractGap();
+        Guid expectedEventId = DeterministicGuid.Create("goodshepherd.billing.incident", scope.TenantId, scope.ProviderCode,
+            scope.MerchantId, incident.OrderNo, (int)incident.Status, incident.StatusText ?? "", incident.Code ?? "", incident.Description ?? "");
+        if (incident.Id != expectedEventId)
+            throw ContractGap();
+        if (pendingIncident is not null)
+            return;
+
+        D365BillingAuthority.RequirePublishedIncidentShape(service);
+        var existing = D365BillingAuthority.ReadIncident(service, incident.Id);
+        if (existing is not null)
+        {
+            if (!D365BillingAuthority.IncidentMatches(existing, incident, alert))
+                throw ContractGap();
+        }
+        else
+        {
+            incidentCreateRequest = D365BillingAuthority.CreateIncidentRequest(incident, alert);
+            requests.Add(incidentCreateRequest);
+        }
+        pendingIncident = incident;
+        pendingIncidentAlert = alert;
+    }
+
+    /// <summary>拒絕多行、過長或連續疑似卡號數字；收據只保存 Core 過濾後的安全說明。</summary>
+    private static bool IsSafeIncidentDescription(string value)
+    {
+        if (value.Length > 256) return false;
+        int consecutiveDigits = 0;
+        foreach (char character in value)
+        {
+            if (char.IsControl(character)) return false;
+            consecutiveDigits = character is >= '0' and <= '9' ? consecutiveDigits + 1 : 0;
+            if (consecutiveDigits >= 12) return false;
+        }
+        return true;
+    }
 
     /// <summary>
     /// 以正式帳期主鍵讀取唯一帳期，依保存的原月份與 IANA 時區重建 Core 純值，並核對 UserLocal dueon、

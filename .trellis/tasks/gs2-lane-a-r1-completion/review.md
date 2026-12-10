@@ -240,3 +240,8 @@ CR-A-011 對帳確認 `new_needsapproval` 是 Published Boolean。新增紅燈�
 F4 worker 已補限量 claim、owner／RowVersion fence、過期租約接手、八次上限轉人工核對、同原 job GUID 派送及 stale claim 拒絕。程式檢查發現共用帳務租戶驗證曾放寬欠費／暫停狀態，已縮至從持久列重建的 D12 工作；ack／retry 也先比對持久原 intent，阻擋跨教會偽造 claim。新增相應故障與隔離測試。
 
 Release：Web.Tests 2,684／2,684；Core BillingTimelineTests net10.0／net48 各 16／16；文件說明 3,326 檔零失敗；`git diff --check` 通過。CR-A-014 schema 名稱、欄位及 Active key 與 adapter 候選不一致，已通知線 C，須在 Published readback 前對齊。G4-1 仍未結案。外部雙模型審查因供應商額度不足未完成，未呼叫 Gemini、Claude 或其執行器，未標記為外審通過。
+## 2026-12-10 23:43 本機 G4-1 異常收據檢查
+
+新增的異常收據候選依 deterministic `BillingIncident.Id` 寫唯一 EventId，先驗 Published metadata／Active key，Create 後按原鍵讀回；重播要求全部欄位一致，避免相同鍵覆蓋或合併不同診斷。新增合成 SDK 案例驗一次 Create、重播零重複列、內容衝突 fail closed 與 lease Dispose。G4-1 F4 consumer／job 欄鍵及 incident 欄鍵仍和 CR-A-014 主單有差異，已分別通知線 C，Published readback 前不啟用。
+
+Release：帳務 authority／composition 與 F4 store／scope 115／115；完整 Web.Tests 2,685／2,685；文件說明 3,326 檔零失敗；`git diff --check` 通過。未連 D365、銀行、LINE 或執行 LiveGS2。外部雙模型審查因供應商額度不足未完成，未呼叫外部模型，未標記為通過。
