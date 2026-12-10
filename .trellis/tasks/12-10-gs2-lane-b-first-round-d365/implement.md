@@ -32,3 +32,12 @@
 - 使用已核定 g201 F12 清冊執行唯一具名 LiveGS2 案例。F8 `new_pastoralnode` 教會級 Read 仍回 `NoPermission`，故在讀牧養設定／節點 baseline 或執行寫入前中止；本輪資料列寫入 0，測試鎖已釋放。
 - intent SHA-256 `EF5DE3B9B07BB4DD96F7906FFB45AFCEF9B7836B8B222147A57D9F21CA4C00AD`；TRX SHA-256 `11BA6F914315212B3EE6E2FE62F0A5453F69122C1EF42C2F254F88B8FE8D9F29`。
 - R2-B-006 仍待權威維運者交付有效 Read／Create／Update 權限回執。G1-7 仍是第一個未完成包；外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-11 G1-7 管理員用途同交易候選
+
+- 管理員邀請在文字入口只做候選驗證，邀請耗用由綁定 owner 在原子交易提交。
+- 原子交易含邀請 RowVersion CAS、Contact、管理員角色、唯一稽核及存在時的失敗窗口 RowVersion 清除。
+- 定向 Release 75／75；TRX SHA-256 `11ACB5B99552AC42AAB1757CC5D63F6D3A4E6C29D3A86816EBFD050ED2263302`。
+- `check_file_documentation.py` 3,327／0，六個 C# 檔位元組檢查及 `git diff --check` 通過。
+- G1-7 未完成。MemberBinding／ProxyRegistration owner 與新鮮 Published 欄位讀回仍缺，入口維持未註冊。沒有 D365／LINE 連線、部署或 LiveGS2。
+- 完整 Web.Tests Release 2,709／2,709 通過；TRX SHA-256 `78C410E3AAC6406F7AA0EC9ECD6AEA94F6AA1603B8A4B2286F5D6A6F1B7A47AF`，與定向 TRX 同存於 `C:/ProgramData/SpeechMessage/evidence/gs2/G1-7/g17-admin-purpose-atomicity-20261211-0114/`。

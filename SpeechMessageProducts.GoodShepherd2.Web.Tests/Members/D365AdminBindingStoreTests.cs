@@ -15,6 +15,7 @@ using System.ServiceModel;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 using SpeechMessage.Liff.AspNetCore;
 using SpeechMessage.Scheduling;
@@ -185,6 +186,61 @@ public sealed class D365AdminBindingStoreTests
         Assert.Equal(3, scenario.ReleasedLeaseCount);
     }
 
+    /// <summary>已有失敗窗口時，CAS 清除必須和邀請耗用、Contact、角色及稽核同交易提交。</summary>
+    [Fact]
+    public async Task EnsureBinding_ExistingFailureWindowResetsInsideCompleteTransaction()
+    {
+        var scenario = new TransactionConflictScenario(commitTransaction: true, seedFailureWindow: true);
+        var redemption = new AdminInviteRedemption(
+            scenario.Invite.Id, Church, Channel, "U0123456789abcdef0123456789abcdef")
+        {
+            OperationId = scenario.OperationId,
+            SourceWebhookEventId = "admin-binding-failure-reset-event"
+        };
+
+        var receipt = await scenario.Store.EnsureBindingAsync(redemption, CancellationToken.None);
+
+        Assert.NotNull(receipt);
+        Assert.Equal(6, scenario.AttemptedTransaction!.Requests.Count);
+        Assert.IsType<UpdateRequest>(scenario.AttemptedTransaction.Requests[2]);
+        Assert.IsType<CreateRequest>(scenario.AttemptedTransaction.Requests[3]);
+        Assert.IsType<CreateRequest>(scenario.AttemptedTransaction.Requests[4]);
+        var failureReset = Assert.IsType<UpdateRequest>(scenario.AttemptedTransaction.Requests[5]);
+        Assert.Equal("new_inviteredeemfailure", failureReset.Target.LogicalName);
+        Assert.Equal("17", failureReset.Target.RowVersion);
+        Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, failureReset.ConcurrencyBehavior);
+        Assert.Equal("[]", failureReset.Target.GetAttributeValue<string>("new_recentattempts"));
+        Assert.Equal(0, failureReset.Target.GetAttributeValue<int>("new_failedattempts"));
+        Assert.Equal("[]", scenario.FailureWindow!.GetAttributeValue<string>("new_recentattempts"));
+        Assert.Equal(0, scenario.FailureWindow.GetAttributeValue<int>("new_failedattempts"));
+        Assert.Equal(6, scenario.CommittedMutationCount);
+        Assert.Equal(1, scenario.TransactionExecutionCount);
+    }
+
+    /// <summary>已發布 metadata 缺少失敗窗口時，管理員綁定在任何交易寫入前拒絕並保留原邀請。</summary>
+    [Fact]
+    public async Task EnsureBinding_MissingPublishedFailureSchema_FailsBeforeWrite()
+    {
+        var scenario = new TransactionConflictScenario(failureSchemaAvailable: false);
+        var redemption = new AdminInviteRedemption(
+            scenario.Invite.Id, Church, Channel, "U0123456789abcdef0123456789abcdef")
+        {
+            OperationId = scenario.OperationId,
+            SourceWebhookEventId = "admin-binding-missing-failure-schema-event"
+        };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Store.EnsureBindingAsync(redemption, CancellationToken.None));
+
+        Assert.Null(scenario.AttemptedTransaction);
+        Assert.Equal(0, scenario.CommittedMutationCount);
+        Assert.False(scenario.Invite.Attributes.ContainsKey("new_usedon"));
+        Assert.False(scenario.Invite.Attributes.ContainsKey("new_usedbycontactid"));
+        Assert.False(scenario.Invite.Attributes.ContainsKey("new_redeemoperationid"));
+        Assert.Equal(1, scenario.FaultedLeaseCount);
+        Assert.Equal(3, scenario.ReleasedLeaseCount);
+    }
+
     /// <summary>五項原子交易已提交但 acknowledgement 遺失時只按原事件讀回，原事件重送不會再次提交。</summary>
     [Fact]
     public async Task EnsureBinding_LostTransactionResponse_ReadsBackOriginalAndReplayDoesNotWriteAgain()
@@ -237,11 +293,14 @@ public sealed class D365AdminBindingStoreTests
     {
         private readonly bool commitTransaction;
         private readonly bool commitThenLoseResponse;
+        private readonly bool seedFailureWindow;
+        private readonly bool failureSchemaAvailable;
         internal readonly Guid SlotId = Guid.Parse("dddddddd-dddd-4ddd-8ddd-dddddddddddd");
         internal readonly Guid OperationId = Guid.Parse("11111111-1111-4111-8111-111111111111");
         internal readonly Entity Invite;
         internal readonly Entity Account;
         internal readonly Entity Role;
+        internal Entity? FailureWindow { get; private set; }
         internal Entity? Contact { get; private set; }
         internal Entity? RoleAssignment { get; private set; }
         internal Entity? Audit { get; private set; }
@@ -257,10 +316,13 @@ public sealed class D365AdminBindingStoreTests
         internal D365AdminBindingStore Store { get; }
 
         /// <summary>只建立本測試擁有的 Entity 與 strict mock，不啟動網路、SDK client 或持久化資源。</summary>
-        internal TransactionConflictScenario(bool commitTransaction = false, bool commitThenLoseResponse = false)
+        internal TransactionConflictScenario(bool commitTransaction = false, bool commitThenLoseResponse = false,
+            bool seedFailureWindow = false, bool failureSchemaAvailable = true)
         {
             this.commitTransaction = commitTransaction;
             this.commitThenLoseResponse = commitThenLoseResponse;
+            this.seedFailureWindow = seedFailureWindow;
+            this.failureSchemaAvailable = failureSchemaAvailable;
             var roleId = Guid.Parse("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee");
             Invite = new Entity("new_memberinvite", Guid.Parse("ffffffff-ffff-4fff-8fff-ffffffffffff"))
             {
@@ -289,9 +351,31 @@ public sealed class D365AdminBindingStoreTests
                 ["new_isadmin"] = new OptionSetValue(100000001),
                 ["statecode"] = new OptionSetValue(0)
             };
+            if (seedFailureWindow)
+            {
+                const string lineUserId = "U0123456789abcdef0123456789abcdef";
+                var subjectDigest = D365InviteCodeHash.HashSubject(lineUserId);
+                FailureWindow = new Entity("new_inviteredeemfailure",
+                    SpeechMessageProducts.GoodShepherd.Core.Rules.DeterministicGuid.Create(
+                        "Gs2.Invite.Failure.v1", Channel, subjectDigest))
+                {
+                    RowVersion = "17",
+                    ["statecode"] = new OptionSetValue(0),
+                    ["new_channelid"] = new EntityReference("new_linechannel", Channel),
+                    ["new_subjectdigest"] = subjectDigest,
+                    ["new_recentattempts"] = "[{\"OperationId\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"AtUtc\":\"2026-12-09T00:59:00+00:00\"}]",
+                    ["new_failedattempts"] = 1,
+                    ["new_lockoutuntil"] = null,
+                    ["new_lastattempton"] = new DateTime(2026, 12, 9, 0, 59, 0, DateTimeKind.Utc)
+                };
+            }
             var service = new Mock<IOrganizationService>(MockBehavior.Strict);
             service.Setup(value => value.Execute(It.IsAny<OrganizationRequest>())).Returns((OrganizationRequest request) =>
             {
+                if (request is RetrieveEntityRequest { LogicalName: "new_inviteredeemfailure" })
+                    return failureSchemaAvailable ? FailureMetadataResponse()
+                        : throw new InvalidOperationException("Synthetic Published metadata is missing the failure table.");
+
                 if (request is WhoAmIRequest)
                     return new WhoAmIResponse
                     {
@@ -345,6 +429,7 @@ public sealed class D365AdminBindingStoreTests
                 if (query.EntityName == "contact") return FindMatching(query, Contact);
                 if (query.EntityName == "new_roleassignment") return FindMatching(query, RoleAssignment);
                 if (query.EntityName == "new_auditentry") return FindMatching(query, Audit);
+                if (query.EntityName == "new_inviteredeemfailure") return FindMatching(query, FailureWindow);
                 throw new InvalidOperationException("Unexpected synthetic query table.");
             });
 
@@ -363,10 +448,41 @@ public sealed class D365AdminBindingStoreTests
             Store = new D365AdminBindingStore(manager.Object, channels, deployment, clock.Object);
         }
 
+        /// <summary>合成已發布失敗表的唯一鍵、必要欄位與 RowVersion 能力，絕不代表現場 metadata。</summary>
+        private static RetrieveEntityResponse FailureMetadataResponse()
+        {
+            var key = new EntityKeyMetadata
+            {
+                LogicalName = "new_ak_inviteredeemfailure",
+                KeyAttributes = ["new_channelid", "new_subjectdigest"]
+            };
+            typeof(EntityKeyMetadata).GetProperty(nameof(EntityKeyMetadata.EntityKeyIndexStatus))!
+                .SetValue(key, EntityKeyIndexStatus.Active);
+            var metadata = new EntityMetadata { LogicalName = "new_inviteredeemfailure" };
+            typeof(EntityMetadata).GetProperty(nameof(EntityMetadata.PrimaryIdAttribute))!
+                .SetValue(metadata, "new_inviteredeemfailureid");
+            typeof(EntityMetadata).GetProperty(nameof(EntityMetadata.IsOptimisticConcurrencyEnabled))!
+                .SetValue(metadata, true);
+            typeof(EntityMetadata).GetProperty(nameof(EntityMetadata.Keys))!.SetValue(metadata, new[] { key });
+            typeof(EntityMetadata).GetProperty(nameof(EntityMetadata.Attributes))!.SetValue(metadata,
+                new AttributeMetadata[]
+                {
+                    new() { LogicalName = "new_name" }, new() { LogicalName = "new_channelid" },
+                    new() { LogicalName = "new_subjectdigest" }, new() { LogicalName = "new_failedattempts" },
+                    new() { LogicalName = "new_lockoutuntil" }, new() { LogicalName = "new_lastattempton" },
+                    new() { LogicalName = "statecode" },
+                    new MemoAttributeMetadata { LogicalName = "new_recentattempts", MaxLength = 4000 }
+                });
+            return new RetrieveEntityResponse
+            {
+                Results = new ParameterCollection { ["EntityMetadata"] = metadata }
+            };
+        }
+
         /// <summary>只套用測試交易列後再故意遺失回覆，讓產品恢復路徑必須以權威讀回證明提交。</summary>
         private void ApplyCommittedTransaction(ExecuteTransactionRequest transaction)
         {
-            Assert.Equal(5, transaction.Requests.Count);
+            Assert.Equal(seedFailureWindow ? 6 : 5, transaction.Requests.Count);
             foreach (var request in transaction.Requests)
             {
                 switch (request)
@@ -388,6 +504,13 @@ public sealed class D365AdminBindingStoreTests
                             Invite[attribute.Key] = attribute.Value;
                         Invite["versionnumber"] = 9L;
                         Invite.RowVersion = "9";
+                        break;
+                    case UpdateRequest { Target.LogicalName: "new_inviteredeemfailure" } resetFailure:
+                        Assert.Equal("17", resetFailure.Target.RowVersion);
+                        Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, resetFailure.ConcurrencyBehavior);
+                        foreach (var attribute in resetFailure.Target.Attributes)
+                            FailureWindow![attribute.Key] = attribute.Value;
+                        FailureWindow!.RowVersion = "18";
                         break;
                     case CreateRequest { Target.LogicalName: "new_roleassignment" } assignment:
                         RoleAssignment = WithAssignedId(assignment.Target);

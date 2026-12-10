@@ -172,6 +172,8 @@ internal static class LaneBComposition
             });
             builder.Services.TryAddScoped<IInviteCodeService>(provider =>
                 provider.GetRequiredService<D365InviteCodeService>());
+            builder.Services.TryAddScoped<IInviteMessageRedemptionService>(provider =>
+                provider.GetRequiredService<D365InviteCodeService>());
         }
         if (builder.Services.Any(item => item.ServiceType == typeof(SchedulingOptions)) &&
             builder.Services.Any(item => item.ServiceType == typeof(LiffOptions)) &&
@@ -330,6 +332,7 @@ internal static class LaneBComposition
         }
         if (builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IInviteWebhookScopeResolver)) &&
             builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IInviteCodeService)) &&
+            builder.Services.Any(descriptor => descriptor.ServiceType == typeof(IInviteMessageRedemptionService)) &&
             builder.Services.Count(descriptor => descriptor.ServiceType == typeof(IInvitePurposeHandler)) == 3)
             builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<IChurchMessageHandler, InviteRedeemTextHandler>());
         if (settingsOrganization != Guid.Empty &&

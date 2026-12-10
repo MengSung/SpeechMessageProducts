@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "G1-7 已記錄暫定用途交易續作契約；G1-6 LiveGS2 等 new_tenantsetting 已發布 key 對帳，不重試牧養資料寫入。G2-4 與 G3-1 離線 gate 修正已提交，繼續其他可安全驗收的包並保留外部 owner 缺件。",
+  "nextAction": "G1-7 管理員用途已加入離線同交易候選並通過 75／75，但 MemberBinding／ProxyRegistration 持久 owner 與 Published metadata 缺件仍使 Host 入口 fail closed。續完 G1-7 其餘用途與 F4 組合，再按順序處理 G1-6 及後續包。",
   "createdAt": "2026-12-10T23:21:00+08:00",
   "branch": "gs2/lane-b"
 }

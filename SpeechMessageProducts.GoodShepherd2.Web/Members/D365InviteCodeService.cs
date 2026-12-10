@@ -3,8 +3,7 @@
 目的與定位：G1-7 固定測試組織的 D365 邀請碼持久服務，實作 Core 的發碼、單次兌換及撤銷契約。
 主要功能與流程：以 new_memberinviteid 保存原伺服器 OperationId，以 new_codehash Active 鍵查碼，期限與用途
 由服務端設定。明碼只在單次呼叫短暫存在，落盤前使用以組織及 OperationId 分區的 ASP.NET Data Protection
-保護；原作業續辦只讀回原列並解封原碼，不能重發或延長期限。兌換須保存原 webhook OperationId 與 LINE 主體摘要，
-失敗計數依固定 Channel 與主體摘要限五次並鎖十五分鐘。
+保護；原作業續辦只讀回原列並解封原碼，不能重發或延長期限。一般用途兌換保存原 webhook OperationId 與 LINE 主體摘要並同交易清除失敗窗口。訊息入口的管理員用途僅驗證候選，邀請消耗及同 Channel／主體失敗窗口重設交由綁定交易 owner 與 Contact、角色及 audit 同交易提交。
 信任與生命週期：服務僅接受核定 goodshepherd20 的 SchedulingOptions，所有 SDK 都由共用固定組織租約短期借用，
 WhoAmI 不符會拒絕且淘汰租約。Data Protection key ring 由 Host 管理且須跨部署穩定保存；服務不自建、複製或輸出金鑰。
 每個請求的 SDK、邀請碼及 LINE 主體只存活於本次呼叫，無快取或背景任務。未知寫入沿原作業主鍵讀回，不盲目重送。
@@ -45,7 +44,7 @@ internal sealed class D365InviteCodeService(
     SchedulingOptions deployment,
     IInviteScopeVerifier scopeVerifier,
     IDataProtectionProvider protection,
-    TimeProvider clock) : IInviteCodeService
+    TimeProvider clock) : IInviteCodeService, IInviteMessageRedemptionService
 {
     private const string Table = "new_memberinvite";
     private const string FailureTable = "new_inviteredeemfailure";
@@ -150,6 +149,15 @@ internal sealed class D365InviteCodeService(
 
     /// <summary>驗證同 Channel 主體鎖定後，以同一交易耗用邀請及歸零該主體的失敗窗口。</summary>
     public Task<InviteRedemption?> RedeemAsync(InviteRedeemRequest request, CancellationToken cancellationToken)
+        => RedeemCoreAsync(request, deferAdministrator: false, cancellationToken);
+
+    /// <summary>訊息入口的管理員邀請只驗證並交接，保留邀請未耗用至權威綁定交易。</summary>
+    public Task<InviteRedemption?> RedeemForDispatchAsync(InviteRedeemRequest request, CancellationToken cancellationToken)
+        => RedeemCoreAsync(request, deferAdministrator: true, cancellationToken);
+
+    /// <summary>共用同 Channel 鎖定、邀請驗證、失敗紀錄及未知結果讀回，差異只在管理員用途是否交由 owner 完成。</summary>
+    private Task<InviteRedemption?> RedeemCoreAsync(InviteRedeemRequest request, bool deferAdministrator,
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         VerifyDeployment();
@@ -174,6 +182,13 @@ internal sealed class D365InviteCodeService(
                     TryReadRedemption(invite, request, codeHash!, subjectDigest, now, out var previous))
                     return previous;
 
+                if (invite is not null && ReadInviteScope(invite) is { } administratorScope &&
+                    administratorScope.ChannelId == request.Scope.ChannelId &&
+                    (request.Scope.ChurchId == Guid.Empty || request.Scope.ChurchId == administratorScope.ChurchId) &&
+                    invite.GetAttributeValue<OptionSetValue>("new_purpose") is { Value: 100000000 } &&
+                    HasAnyRedemptionFields(invite))
+                    return null;
+
                 var failure = ReadFailure(service, request.Scope.ChannelId, subjectDigest, now, cancellationToken);
                 if (failure.IsLocked(now))
                     return null;
@@ -183,6 +198,13 @@ internal sealed class D365InviteCodeService(
                     RecordFailure(service, request.Scope.ChannelId, subjectDigest, request.OperationId, now,
                         cancellationToken);
                     return null;
+                }
+
+                if (deferAdministrator && invite.GetAttributeValue<OptionSetValue>("new_purpose") is { Value: 100000000 })
+                {
+                    if (failure.IsLocked(now) || failure.Contains(request.OperationId))
+                        return null;
+                    return CreateRedemption(invite, request);
                 }
 
                 return CommitRedemption(service, invite, failure, request, codeHash!, subjectDigest, now,
@@ -213,6 +235,24 @@ internal sealed class D365InviteCodeService(
             return Task.FromResult(recovered);
         }
     }
+
+    /// <summary>建立本次管理員用途交接回執；此值只證明驗證通過，不證明邀請已耗用。</summary>
+    private static InviteRedemption CreateRedemption(Entity invite, InviteRedeemRequest request)
+    {
+        var scope = ReadInviteScope(invite) ?? throw new InvalidOperationException("邀請缺少權威範圍。");
+        if (invite.Id == Guid.Empty || invite.GetAttributeValue<OptionSetValue>("new_purpose") is not { Value: 100000000 })
+            throw new InvalidOperationException("邀請用途或主鍵無效。");
+        return new InviteRedemption(invite.Id, scope, InvitePurpose.Administrator, request.LineUserId, null)
+        {
+            OperationId = request.OperationId,
+            SourceWebhookEventId = request.SourceWebhookEventId
+        };
+    }
+
+    /// <summary>部分耗用欄位不是失敗碼，也不可由訊息入口自動補寫或轉成重試成功。</summary>
+    private static bool HasAnyRedemptionFields(Entity invite) =>
+        IsSet(invite, "new_usedon") || IsSet(invite, "new_usedbycontactid") ||
+        IsSet(invite, "new_redeemoperationid") || IsSet(invite, "new_redeemersubjectdigest");
 
     /// <summary>以同教會、同 Channel 的邀請列版本 CAS 撤銷，已耗用、到期或部分狀態不完整皆拒絕。</summary>
     public Task<bool> RevokeAsync(InviteScope scope, Guid inviteId, CancellationToken cancellationToken)
@@ -379,7 +419,9 @@ internal sealed class D365InviteCodeService(
             usedAt >= expires || usedAt > now.UtcDateTime ||
             row.GetAttributeValue<string>("new_redeemoperationid") != request.OperationId.ToString("D") ||
             row.GetAttributeValue<string>("new_redeemersubjectdigest") is not { Length: 64 } savedDigest ||
-            !FixedDigestEquals(savedDigest, subjectDigest) || !ReadTargetContact(row, out var target))
+            !FixedDigestEquals(savedDigest, purpose == InvitePurpose.Administrator
+                ? D365AdminBindingStore.CreateBindingKey(scope.Value.ChurchId, request.LineUserId)
+                : subjectDigest) || !ReadTargetContact(row, out var target))
             return false;
 
         // 資料列已對上原通道、主體與衍生作業，回執才可附帶已驗的本次 Webhook 事件。
@@ -480,8 +522,31 @@ internal sealed class D365InviteCodeService(
         };
     }
 
+    /// <summary>
+    /// 由管理員綁定交易 owner 重讀同 Channel／主體摘要，將成功清窗候選納入原子交易。
+    /// 缺摘要列時沒有清除操作；表、鍵或欄位能力不符時拒絕整筆綁定。
+    /// </summary>
+    internal static UpdateRequest? PrepareFailureReset(IOrganizationService service, Guid channelId, string lineUserId,
+        DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        if (channelId == Guid.Empty || !D365InviteCodeHash.IsLineUser(lineUserId))
+            throw new ArgumentException("邀請失敗摘要範圍無效。");
+        VerifyFailureSchema(service);
+        var snapshot = ReadFailure(service, channelId, D365InviteCodeHash.HashSubject(lineUserId), now, cancellationToken);
+        return snapshot.Row is null ? null : BuildFailureReset(snapshot.Row, now);
+    }
+
+    /// <summary>同原 Channel／主體鍵讀回窗口清空狀態，不能把不完整或未知結果當成功。</summary>
+    internal static void VerifyFailureReset(IOrganizationService service, Guid channelId, string lineUserId,
+        DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var snapshot = ReadFailure(service, channelId, D365InviteCodeHash.HashSubject(lineUserId), now, cancellationToken);
+        if (snapshot.Attempts.Count != 0 || snapshot.IsLocked(now))
+            throw new InvalidOperationException("管理員邀請交易後未讀回清除的失敗窗口。");
+    }
+
     /// <summary>每次兌換前確認只新增的失敗摘要實體、複合 Active 鍵及 RowVersion 已發布。</summary>
-    private static void VerifyFailureSchema(IOrganizationService service)
+    internal static void VerifyFailureSchema(IOrganizationService service)
     {
         if (service.Execute(new RetrieveEntityRequest
             {

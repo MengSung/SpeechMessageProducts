@@ -1,11 +1,11 @@
 /*
 檔案整體說明
 目的與定位：G1-7 教會 Channel 的唯一八碼文字入口，接收既有 ChurchMessageDispatcher 傳入的單次已驗事件。
-主要功能與流程：確認一對一文字的形狀，先由權威來源驗證固定 Messaging Channel，再把邀請碼、驗簽原事件及穩定作業識別交給兌換權威，由唯一 codehash 找出原教會。
-要求回執帶有正式教會，並核對 Channel、主體、原作業及原 Webhook 事件；依已保存用途委派給唯一處理器。拒絕的兌換不回傳邀請資訊。
+主要功能與流程：確認一對一文字的形狀，先由權威來源驗證固定 Messaging Channel，再把邀請碼、驗簽原事件及穩定作業識別交給訊息專用兌換入口，由唯一 codehash 找出原教會。
+要求回執帶有正式教會，並核對 Channel、主體、原作業及原 Webhook 事件；依已保存用途委派給唯一處理器。管理員用途只先驗證，必須由綁定交易 owner 與其他成功寫入一同耗用。拒絕的兌換不回傳邀請資訊。
 使用邊界與維護：本文只提供明碼。空教會的前置 scope 只代表已驗 Channel，不是教會授權；兌換服務必須讀回邀請及目前配發後才能成功。
 兌換及下游均完整等待，取消不遺留子工作。服務與用途處理器由事件 DI scope 擁有，明碼、事件和
-回執與事件識別只在呼叫中使用，無快取、背景程序或額外連線。真正故障交既有 queue 診斷，異常訊息不帶個資或明碼。
+回執與事件識別只在呼叫中使用，無快取、背景程序或額外連線。管理員驗證回執本身不表示邀請已耗用，只有交易 owner 完整讀回後才成功。真正故障交既有 queue 診斷，異常訊息不帶個資或明碼。
 */
 using System.Text.Json;
 using LineMessagingProcessor.AspNetCore.Webhooks;
@@ -26,10 +26,19 @@ internal interface IInviteWebhookScopeResolver
     ValueTask<InviteScope?> ResolveAsync(string messagingChannelId, string lineUserId, CancellationToken cancellationToken);
 }
 
+/// <summary>為教會文字入口依用途選擇原子兌換或用途 owner 同交易完成兌換。</summary>
+internal interface IInviteMessageRedemptionService
+{
+    /// <summary>
+    /// 普通用途依既有邀請契約原子兌換。管理員用途只回傳已驗候選，由管理員綁定交易同時耗用邀請、建立 Contact、角色及稽核。
+    /// </summary>
+    Task<InviteRedemption?> RedeemForDispatchAsync(InviteRedeemRequest request, CancellationToken cancellationToken);
+}
+
 /// <summary>把已驗的一對一邀請文字轉為原子兌換及用途分派，不保存跨事件資料。</summary>
 internal sealed class InviteRedeemTextHandler(
     IInviteWebhookScopeResolver authority,
-    IInviteCodeService codes,
+    IInviteMessageRedemptionService codes,
     IEnumerable<IInvitePurposeHandler> handlers) : IChurchMessageHandler
 {
     private const string Alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -67,7 +76,7 @@ internal sealed class InviteRedeemTextHandler(
         {
             SourceWebhookEventId = envelope.WebhookEventId
         };
-        var redeemed = await codes.RedeemAsync(request, cancellationToken).ConfigureAwait(false);
+        var redeemed = await codes.RedeemForDispatchAsync(request, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         if (redeemed is null)
             return;

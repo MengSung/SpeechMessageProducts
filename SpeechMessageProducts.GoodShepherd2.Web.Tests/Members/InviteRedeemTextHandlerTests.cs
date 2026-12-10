@@ -37,15 +37,22 @@ public sealed class InviteRedeemTextHandlerTests
         var scope = new InviteScope(Guid.NewGuid(), Guid.NewGuid());
         var receipt = new InviteRedemption(Guid.NewGuid(), scope, InvitePurpose.Administrator, Subject, null);
         var authority = new ScopeResolver(scope);
-        var codes = new Mock<IInviteCodeService>(MockBehavior.Strict);
+        var codes = new InviteMessageRedemptionFake();
         var ids = new List<Guid>();
         var delegated = new List<InviteRedemption>();
-        codes.Setup(x => x.RedeemAsync(It.Is<InviteRedeemRequest>(request =>
-            request.Scope == scope && request.LineUserId == Subject && request.Code == Code &&
-            request.SourceWebhookEventId == "original-event"), default))
-            .Callback<InviteRedeemRequest, CancellationToken>((request, _) => ids.Add(request.OperationId))
-            .Returns((InviteRedeemRequest request, CancellationToken _) => Task.FromResult<InviteRedemption?>(
-                receipt with { OperationId = request.OperationId, SourceWebhookEventId = request.SourceWebhookEventId }));
+        codes.Redeem = (request, _) =>
+        {
+            Assert.Equal(scope, request.Scope);
+            Assert.Equal(Subject, request.LineUserId);
+            Assert.Equal(Code, request.Code);
+            Assert.Equal("original-event", request.SourceWebhookEventId);
+            ids.Add(request.OperationId);
+            return Task.FromResult<InviteRedemption?>(receipt with
+            {
+                OperationId = request.OperationId,
+                SourceWebhookEventId = request.SourceWebhookEventId
+            });
+        };
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var admin = Handler(InvitePurpose.Administrator);
@@ -55,7 +62,7 @@ public sealed class InviteRedeemTextHandlerTests
             started.TrySetResult();
             return completed.Task;
         });
-        var handler = new InviteRedeemTextHandler(authority, codes.Object,
+        var handler = new InviteRedeemTextHandler(authority, codes,
             [Handler(InvitePurpose.MemberBinding).Object, admin.Object, Handler(InvitePurpose.ProxyRegistration).Object]);
         var dispatcher = new ChurchMessageDispatcher([handler], []);
         var envelope = Envelope();
@@ -83,6 +90,55 @@ public sealed class InviteRedeemTextHandlerTests
         admin.Verify(x => x.HandleAsync(It.IsAny<InviteRedemption>(), default), Times.Exactly(2));
     }
 
+    /// <summary>管理員用途 owner 首次失敗時邀請仍未耗用；原事件重送沿同一候選交接並只在 owner 成功處理後完成。</summary>
+    [Fact]
+    public async Task InviteRedeem_AdminCandidateReplay_RemainsUnconsumedUntilPurposeOwnerSucceeds()
+    {
+        var scope = new InviteScope(Guid.NewGuid(), Guid.NewGuid());
+        var candidate = new InviteRedemption(Guid.NewGuid(), scope, InvitePurpose.Administrator, Subject, null);
+        var authority = new ScopeResolver(scope);
+        bool consumedByOwner = false;
+        var codes = new InviteMessageRedemptionFake
+        {
+            Redeem = (request, _) =>
+            {
+                Assert.False(consumedByOwner);
+                return Task.FromResult<InviteRedemption?>(candidate with
+                {
+                    OperationId = request.OperationId,
+                    SourceWebhookEventId = request.SourceWebhookEventId
+                });
+            }
+        };
+        var ownerCalls = 0;
+        var admin = Handler(InvitePurpose.Administrator);
+        admin.Setup(handler => handler.HandleAsync(It.IsAny<InviteRedemption>(), default))
+            .Returns((InviteRedemption redemption, CancellationToken _) =>
+            {
+                ownerCalls++;
+                Assert.Equal(candidate.InviteId, redemption.InviteId);
+                Assert.Equal(scope, redemption.Scope);
+                Assert.Equal(codes.Calls[0].OperationId, redemption.OperationId);
+                Assert.Equal("original-event", redemption.SourceWebhookEventId);
+                if (ownerCalls == 1)
+                    throw new InvalidOperationException("Synthetic admin transaction failure before commit.");
+                consumedByOwner = true;
+                return Task.CompletedTask;
+            });
+        var handler = new InviteRedeemTextHandler(authority, codes,
+        [admin.Object, Handler(InvitePurpose.MemberBinding).Object, Handler(InvitePurpose.ProxyRegistration).Object]);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => handler.HandleAsync(Envelope(), default).AsTask());
+        Assert.False(consumedByOwner);
+        await handler.HandleAsync(Envelope(), default);
+
+        Assert.True(consumedByOwner);
+        Assert.Equal(2, ownerCalls);
+        Assert.Equal(2, codes.Calls.Count);
+        Assert.Equal(codes.Calls[0].OperationId, codes.Calls[1].OperationId);
+        Assert.All(codes.Calls, request => Assert.Equal("original-event", request.SourceWebhookEventId));
+    }
+
     /// <summary>用途續作失敗後，重送原 Webhook 必須取回同一兌換操作並再次交給同一用途處理器。</summary>
     [Fact]
     public async Task InviteRedeem_PurposeFailure_RetryUsesOriginalWebhookOperation()
@@ -90,10 +146,9 @@ public sealed class InviteRedeemTextHandlerTests
         var scope = new InviteScope(Guid.NewGuid(), Guid.NewGuid());
         var receipt = new InviteRedemption(Guid.NewGuid(), scope, InvitePurpose.ProxyRegistration, Subject, null);
         var authority = new ScopeResolver(scope);
-        var codes = new Mock<IInviteCodeService>(MockBehavior.Strict);
+        var codes = new InviteMessageRedemptionFake();
         var requests = new List<InviteRedeemRequest>();
-        codes.Setup(service => service.RedeemAsync(It.IsAny<InviteRedeemRequest>(), default))
-            .Returns((InviteRedeemRequest request, CancellationToken _) =>
+        codes.Redeem = (request, _) =>
             {
                 requests.Add(request);
                 return Task.FromResult<InviteRedemption?>(receipt with
@@ -101,7 +156,7 @@ public sealed class InviteRedeemTextHandlerTests
                     OperationId = request.OperationId,
                     SourceWebhookEventId = request.SourceWebhookEventId
                 });
-            });
+            };
 
         var purposeCalls = 0;
         var proxy = Handler(InvitePurpose.ProxyRegistration);
@@ -113,7 +168,7 @@ public sealed class InviteRedeemTextHandlerTests
                     throw new InvalidOperationException("synthetic purpose continuation failure");
                 return Task.CompletedTask;
             });
-        var handler = new InviteRedeemTextHandler(authority, codes.Object,
+        var handler = new InviteRedeemTextHandler(authority, codes,
         [
             Handler(InvitePurpose.Administrator).Object,
             Handler(InvitePurpose.MemberBinding).Object,
@@ -131,8 +186,7 @@ public sealed class InviteRedeemTextHandlerTests
         proxy.Verify(service => service.HandleAsync(It.Is<InviteRedemption>(value =>
             value.InviteId == receipt.InviteId && value.OperationId == requests[0].OperationId &&
             value.SourceWebhookEventId == "original-event"), default), Times.Exactly(2));
-        codes.Verify(service => service.RedeemAsync(It.IsAny<InviteRedeemRequest>(), default), Times.Exactly(2));
-        codes.VerifyNoOtherCalls();
+        Assert.Equal(2, codes.Calls.Count);
     }
 
     /// <summary>初次事件只有公開 Channel 前置範圍；成功回執必須由邀請儲存提供非空教會與同 Channel。</summary>
@@ -143,22 +197,31 @@ public sealed class InviteRedeemTextHandlerTests
         var initialScope = new InviteScope(Guid.Empty, channel);
         var storedScope = new InviteScope(Guid.NewGuid(), channel);
         var receipt = new InviteRedemption(Guid.NewGuid(), storedScope, InvitePurpose.Administrator, Subject, null);
-        var codes = new Mock<IInviteCodeService>(MockBehavior.Strict);
-        codes.Setup(service => service.RedeemAsync(It.Is<InviteRedeemRequest>(request =>
-            request.Scope == initialScope && request.LineUserId == Subject && request.Code == Code), default))
-            .Returns((InviteRedeemRequest request, CancellationToken _) => Task.FromResult<InviteRedemption?>(
-                receipt with { OperationId = request.OperationId, SourceWebhookEventId = request.SourceWebhookEventId }));
+        var codes = new InviteMessageRedemptionFake
+        {
+            Redeem = (request, _) =>
+            {
+                Assert.Equal(initialScope, request.Scope);
+                Assert.Equal(Subject, request.LineUserId);
+                Assert.Equal(Code, request.Code);
+                return Task.FromResult<InviteRedemption?>(receipt with
+                {
+                    OperationId = request.OperationId,
+                    SourceWebhookEventId = request.SourceWebhookEventId
+                });
+            }
+        };
         var admin = Handler(InvitePurpose.Administrator);
         admin.Setup(service => service.HandleAsync(It.Is<InviteRedemption>(value =>
             value.InviteId == receipt.InviteId && value.Scope == storedScope && value.OperationId != Guid.Empty &&
             value.SourceWebhookEventId == "original-event"), default)).Returns(Task.CompletedTask);
-        var handler = new InviteRedeemTextHandler(new ScopeResolver(initialScope), codes.Object,
+        var handler = new InviteRedeemTextHandler(new ScopeResolver(initialScope), codes,
             [Handler(InvitePurpose.MemberBinding).Object, admin.Object, Handler(InvitePurpose.ProxyRegistration).Object]);
 
         await handler.HandleAsync(Envelope(), CancellationToken.None);
 
         admin.Verify(service => service.HandleAsync(It.IsAny<InviteRedemption>(), CancellationToken.None), Times.Once);
-        codes.VerifyAll();
+        Assert.Single(codes.Calls);
     }
 
     /// <summary>任一範圍無權威時在兌換前返回，已保存回執不相符時保留異常且不會呼叫用途處理器。</summary>
@@ -173,7 +236,7 @@ public sealed class InviteRedeemTextHandlerTests
     {
         var scope = new InviteScope(Guid.NewGuid(), Guid.NewGuid());
         var authority = new ScopeResolver(scenario == "unknown" ? null : scope);
-        var codes = new Mock<IInviteCodeService>(MockBehavior.Strict);
+        var codes = new InviteMessageRedemptionFake();
         var receiptScope = scenario switch
         {
             "foreign-church" => scope with { ChurchId = Guid.NewGuid() },
@@ -184,21 +247,20 @@ public sealed class InviteRedeemTextHandlerTests
         var receipt = new InviteRedemption(Guid.NewGuid(), receiptScope, purpose,
             scenario == "foreign-subject" ? "U0123456789abcdef0123456789abcdee" : Subject, null);
         if (scenario != "unknown")
-            codes.Setup(x => x.RedeemAsync(It.IsAny<InviteRedeemRequest>(), default))
-                .Returns((InviteRedeemRequest request, CancellationToken _) => Task.FromResult<InviteRedemption?>(
+            codes.Redeem = (request, _) => Task.FromResult<InviteRedemption?>(
                     scenario == "denied" ? null : receipt with
                     {
                         OperationId = request.OperationId,
                         SourceWebhookEventId = request.SourceWebhookEventId
-                    }));
-        var handler = new InviteRedeemTextHandler(authority, codes.Object,
+                    });
+        var handler = new InviteRedeemTextHandler(authority, codes,
             [Handler(InvitePurpose.Administrator).Object, Handler(InvitePurpose.MemberBinding).Object,
                 Handler(InvitePurpose.ProxyRegistration).Object]);
         if (scenario is "unknown" or "denied")
             await handler.HandleAsync(Envelope(), default);
         else
             await Assert.ThrowsAsync<InvalidOperationException>(() => handler.HandleAsync(Envelope(), default).AsTask());
-        codes.VerifyAll();
+        Assert.Equal(scenario == "unknown" ? 0 : 1, codes.Calls.Count);
     }
 
     /// <summary>不接受有歧義的訊息欄位及聊天室來源，也不能用不完整的用途註冊先兌換後失敗。</summary>
@@ -206,13 +268,13 @@ public sealed class InviteRedeemTextHandlerTests
     public async Task AmbiguousTextAndIncompletePurposeMap_DoNotRedeem()
     {
         var authority = new ScopeResolver(null);
-        var codes = new Mock<IInviteCodeService>(MockBehavior.Strict);
+        var codes = new InviteMessageRedemptionFake();
         var admin = Handler(InvitePurpose.Administrator);
         var member = Handler(InvitePurpose.MemberBinding);
-        Assert.Throws<InvalidOperationException>(() => new InviteRedeemTextHandler(authority, codes.Object, [admin.Object]));
+        Assert.Throws<InvalidOperationException>(() => new InviteRedeemTextHandler(authority, codes, [admin.Object]));
         Assert.Throws<InvalidOperationException>(() =>
-            new InviteRedeemTextHandler(authority, codes.Object, [admin.Object, admin.Object, member.Object]));
-        var handler = new InviteRedeemTextHandler(authority, codes.Object,
+            new InviteRedeemTextHandler(authority, codes, [admin.Object, admin.Object, member.Object]));
+        var handler = new InviteRedeemTextHandler(authority, codes,
             [admin.Object, member.Object, Handler(InvitePurpose.ProxyRegistration).Object]);
         foreach (var envelope in new[] { Envelope(hasDuplicateText: true), Envelope(sourceType: "group") })
         {
@@ -220,7 +282,7 @@ public sealed class InviteRedeemTextHandlerTests
             await handler.HandleAsync(envelope, default);
         }
         Assert.Equal(0, authority.Calls);
-        codes.VerifyNoOtherCalls();
+        Assert.Empty(codes.Calls);
     }
 
     /// <summary>線 B 組合只在權威服務及三種用途 handler 均已提供時宣告單一入口，避免不完整部署接管文字。</summary>
@@ -238,7 +300,10 @@ public sealed class InviteRedeemTextHandlerTests
         if (hasAuthority)
             builder.Services.AddScoped<IInviteWebhookScopeResolver>(_ => new ScopeResolver(null));
         if (hasStore)
-            builder.Services.AddScoped(_ => new Mock<IInviteCodeService>(MockBehavior.Strict).Object);
+        {
+            builder.Services.AddScoped<IInviteCodeService>(_ => new Mock<IInviteCodeService>(MockBehavior.Strict).Object);
+            builder.Services.AddScoped<IInviteMessageRedemptionService>(_ => new InviteMessageRedemptionFake());
+        }
         if (hasAdministratorPurpose)
             builder.Services.AddScoped<IInvitePurposeHandler>(_ => Handler(InvitePurpose.Administrator).Object);
         if (hasMemberBindingPurpose)
@@ -297,9 +362,11 @@ public sealed class InviteRedeemTextHandlerTests
         var services = scope.ServiceProvider;
         var resolver = services.GetRequiredService<IInviteWebhookScopeResolver>();
         var inviteCodes = services.GetRequiredService<IInviteCodeService>();
+        var messageRedemptions = services.GetRequiredService<IInviteMessageRedemptionService>();
         Assert.IsType<D365InviteWebhookScopeResolver>(resolver);
         Assert.IsType<D365InviteCodeService>(inviteCodes);
         Assert.Same(services.GetRequiredService<D365InviteCodeService>(), inviteCodes);
+        Assert.Same(services.GetRequiredService<D365InviteCodeService>(), messageRedemptions);
         Assert.Same(services.GetRequiredService<D365InviteWebhookScopeResolver>(), resolver);
     }
 
@@ -372,6 +439,26 @@ public sealed class InviteRedeemTextHandlerTests
         var result = new Mock<IInvitePurposeHandler>(MockBehavior.Strict);
         result.SetupGet(x => x.Purpose).Returns(purpose);
         return result;
+    }
+
+    /// <summary>測試專用可觀察邀請交接替身，保留輸入命令並由個案指定驗證結果，不模擬資料庫提交。</summary>
+    private sealed class InviteMessageRedemptionFake : IInviteMessageRedemptionService
+    {
+        /// <summary>由案例注入的短期驗證結果，未設定時 fail closed。</summary>
+        internal Func<InviteRedeemRequest, CancellationToken, Task<InviteRedemption?>> Redeem { get; set; } =
+            static (_, _) => Task.FromResult<InviteRedemption?>(null);
+
+        /// <summary>本案例收到的 detached 命令，用來核對原事件與同一 OperationId。</summary>
+        internal List<InviteRedeemRequest> Calls { get; } = [];
+
+        /// <summary>記錄呼叫中的非敏感測試命令，並等待案例指定的結果。</summary>
+        public Task<InviteRedemption?> RedeemForDispatchAsync(InviteRedeemRequest request,
+            CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Calls.Add(request);
+            return Redeem(request, cancellationToken);
+        }
     }
 
     /// <summary>個案擁有的權威替身。固定核對事件識別，只保存指定範圍及呼叫次數。</summary>

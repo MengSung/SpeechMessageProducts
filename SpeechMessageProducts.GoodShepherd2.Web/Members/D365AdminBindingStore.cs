@@ -2,8 +2,8 @@
  * 檔案整體說明
  * 目的與定位：G1-5 管理員邀請兌換的 Dataverse 權威資料端，實作 Core 的 IAdminBindingStore。
  * 主要流程：固定 goodshepherd20 並以 F3 權威核對同教會目前 Channel，讀取本次原邀請、伺服器原事件及帳戶 RowVersion，
- * 把帳戶既有 new_channelslot 同值 CAS、Contact 綁定、管理員角色指派、邀請 RowVersion 耗用及唯一 new_auditentry
- * 放進同一 ExecuteTransactionRequest。成功兌換會推進帳戶版本並觸發該列既有更新／稽核管線，交易後按原邀請／事件讀回。
+ * 把帳戶既有 new_channelslot 同值 CAS、Contact 綁定、管理員角色指派、邀請 RowVersion 耗用、同主體失敗窗口清除及唯一 new_auditentry
+ * 放進同一 ExecuteTransactionRequest。成功兌換會推進帳戶版本並觸發該列既有更新／稽核管線，交易後按原邀請／事件及窗口狀態讀回。
  * 使用邊界與不變條件：教會、Channel、InviteId、LINE 主體與操作識別只接受伺服器已驗證的兌換回執；
  * 同教會同 LINE 主體重複、異教會綁定、邀請用途／期限／Channel 不符、角色歧義或已撤銷均 fail closed。
  * D365 欄位與 CR-A-007、CX-024 候選一致，仍須以本輪發布 metadata／LiveGS2 回執確認。
@@ -154,6 +154,8 @@ internal sealed class D365AdminBindingStore(IDataverseConnectionManager manager,
         var consumption = D365AdminInviteConsumption.Prepare(service, origin, origin.Scope, context.OperationId,
             contactId, context.SubjectDigest, now, ct);
         if (consumption?.Mutation is not { } inviteMutation) return null;
+        var failureReset = D365InviteCodeService.PrepareFailureReset(service, redemption.ChannelId,
+            redemption.LineUserId, now, ct);
 
         // F3 is re-read after all candidate construction and immediately before the atomic write.
         ct.ThrowIfCancellationRequested();
@@ -198,6 +200,8 @@ internal sealed class D365AdminBindingStore(IDataverseConnectionManager manager,
             }});
         }
         requests.Add(new CreateRequest { Target = CreateAudit(redemption, contactId, context.OperationId, now) });
+        if (failureReset is not null)
+            requests.Add(failureReset);
         if (service.Execute(new ExecuteTransactionRequest { Requests = requests, ReturnResponses = false }) is not ExecuteTransactionResponse)
             throw new InvalidOperationException("The administrator binding transaction returned an invalid response.");
 
@@ -290,6 +294,8 @@ internal sealed class D365AdminBindingStore(IDataverseConnectionManager manager,
             audit is null || !MatchesAudit(audit, redemption, contact.Id, context.OperationId))
             return null;
 
+        D365InviteCodeService.VerifyFailureReset(service, redemption.ChannelId, redemption.LineUserId, now, ct);
+
         return BuildReceipt(redemption, contact.Id, context.Lifecycle);
     }
 
@@ -338,7 +344,7 @@ internal sealed class D365AdminBindingStore(IDataverseConnectionManager manager,
     }
 
     /// <summary>以 canonical教會與LINE主體組合的固定域 SHA-256 產生 Contact 替代鍵值。</summary>
-    private static string CreateBindingKey(Guid churchId, string lineUserId) =>
+    internal static string CreateBindingKey(Guid churchId, string lineUserId) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes($"gs2-linebinding-v1:{churchId:N}:{lineUserId}")));
 
     /// <summary>選項欄位缺席或型別錯誤都視為權威資料不完整。</summary>
