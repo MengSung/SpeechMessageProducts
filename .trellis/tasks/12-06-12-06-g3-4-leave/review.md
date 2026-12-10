@@ -1,5 +1,12 @@
 # G3-4 同工差勤 本地檢查
 
+## 2026-12-10 09:49 Asia/Taipei (UTC+08:00) 本地續核
+
+- CR-A-012 的【暫定】欄位候選已補到共享 D365 變更單，並通知線 C 核對既有七表及新增 F9 receipt、durable outbox、附件權威的 Published metadata、RequiredLevel、Lookup 行為、Active key 與受限同交易入口。
+- Web.Tests Release 2,430／2,430、Core.Tests net10.0 與 net48 各 1,085／1,085 通過。這是候選的離線服務／業務規則驗證，不是 D365 持久交易或 LiveGS2。
+- CR-A-012 欄鍵及同交易授權入口、F9 父 Action、附件正式主檔／claim／保留與 GS-D8 教會確認尚未交付。差勤寫入、附件保存／讀取及保留清理維持 fail closed。未連 D365、銀行或 LINE，未部署或寫入。
+- 外部雙模型審查因供應商額度不足未完成；未呼叫外部模型，未標記雙模型審查通過。
+
 2026-12-06 18:37 Asia/Taipei (UTC+08:00)｜候選 5be564699，合併與推送仍待本包整合次序及 05 §4 門檻。
 
 - 本地證據：疊合 G2-5／G2-6。Release 差勤 Core net10.0、net48 各 29，Web 課程、奉獻、差勤及匿名端點 22。含 2027 年日曆出處、雙教會附件並行與清理、假別來源缺件拒絕。
