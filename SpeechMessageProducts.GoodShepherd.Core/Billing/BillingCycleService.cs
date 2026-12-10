@@ -1,7 +1,7 @@
 /*
  * 檔案整體說明
  *
- * 目的與定位：以同教會及用量月份唯一鍵建立 G4-1 月結快照和同一原商戶訂單。
+ * 目的與定位：以同教會及用量月份唯一鍵建立 G4-1 月結快照和同一原商戶訂單，並公開唯一鍵純值供資料 adapter 核對。
  * 主要功能與流程：價格、幣別及月底綁定人數由已驗權威提供，首次出帳保存純值與固定時區，後續重送讀原案。
  * 使用邊界與維護：不計算價格、不接觸會員名冊、不保存 Session 或借入交易。跨教會或商店資料拒絕發布。
  * 失敗與驗證：未知提交仍以同一帳期讀回，實作者須以唯一鍵處理競爭；離線測試驗多次建立只有一張。
@@ -85,9 +85,20 @@ public sealed class BillingCycleService
         }, cancellationToken);
     }
 
-    /// <summary>同教會帳期鍵不包含金額或商店，因此變更金額或商店不能重開同一業務意圖。</summary>
-    internal static Guid StableId(BillingTenantScope scope, BillingMonth period) =>
-        DeterministicGuid.Create("goodshepherd.billing.cycle", scope.TenantId, period.Year, period.Month);
+    /// <summary>
+    /// 以固定產品域、教會主鍵及用量月份衍生跨程序穩定帳期 ID。鍵不包含金額、方案或商店，
+    /// 因此同月重送不能建立第二張帳單；資料 adapter 使用同一純函式防止建立與讀回採用不同主鍵。
+    /// 本方法不授權呼叫者、讀取資料或持有任何租戶狀態。
+    /// </summary>
+    /// <param name="scope">伺服器已驗證的教會與商店純值。</param>
+    /// <param name="period">正式帳期月份。</param>
+    /// <returns>同一教會及月份永久相同的帳期識別。</returns>
+    public static Guid StableId(BillingTenantScope scope, BillingMonth period)
+    {
+        scope.Validate();
+        _ = period.FirstDay();
+        return DeterministicGuid.Create("goodshepherd.billing.cycle", scope.TenantId, period.Year, period.Month);
+    }
 
     /// <summary>交易內先查唯一帳期再新增，資料庫必須用正式唯一鍵處理程序間競爭。</summary>
     internal static BillingCycleSnapshot Create(IBillingTransaction transaction, BillingTenantScope scope, BillingCycleInput input)

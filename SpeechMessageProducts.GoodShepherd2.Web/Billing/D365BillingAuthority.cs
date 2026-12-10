@@ -5,7 +5,8 @@
  * 確認租戶讀取所需欄位仍符合預期型別，再讀取教會資料並建立操作範圍。
  * 欄位現況：帳務聯絡人只讀投影以 phase 12 已發布的 new_billingcontact、Contact 與教會關聯為依據；
  * `gs2-g4-billing.schema.json` 仍是欄位形狀參考，並非此程式執行時的發布能力證明。新增付款候選以已發布帳期與付款嘗試欄位，
- * 將帳期／付款嘗試的 RowVersion CAS 與 Pending outbox Create 暫存為單一 ExecuteTransactionRequest，提交後再按 EventId 讀回。
+ * 新帳期以教會／月份穩定 Active key Create，保存方案、人數、金額、原 IANA 時區、UTC 到期時間及獨立業務版次，並按原 GUID 讀回。
+ * 付款帳期／嘗試 RowVersion CAS 與 Pending outbox Create 暫存為單一 ExecuteTransactionRequest，提交後再按 EventId 讀回。
  * Core 帳期業務版次使用 CR-A-014 新增的 `new_businessversion` BigInt，與平台 RowVersion CAS 分開保存；
  * 欄位缺失或型別錯誤時，adapter 在付款列查詢前拒絕。
  * 此路徑只有在每次交易都通過 CR-A-014 的 Published metadata／Active key gate 時才可寫入；尚未發布的 outbox、
@@ -20,6 +21,7 @@
  * 的任何單一衝突都使同一交易失敗。F10 未接正式查詢時只回 Unknown；F5 缺少原事件 Channel／綁定世代 fence 時回 Unavailable。
  * SDK fake 測試只驗候選原子交易及 fail-closed 邊界，不代表 CR-A-014 欄鍵已發布、銀行結果已查證或 LiveGS2 通過。
  */
+using System.Globalization;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Metadata;
@@ -30,6 +32,7 @@ using SpeechMessageProducts.GoodShepherd.Core.Billing;
 using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 using SpeechMessageProducts.GoodShepherd2.Web.Scheduling;
 using ToolUtilityNameSpace.Dataverse;
+using SpeechMessage.Localization;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Billing;
 
@@ -285,6 +288,33 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
             throw new BillingPersistenceContractException("The published billing-period payment readback contract is incomplete.");
     }
 
+    /// <summary>新增帳期只在完整快照欄位、D1 marker、獨立業務版次及既有教會／月份 Active key 都讀回後允許寫入。</summary>
+    internal static void RequirePublishedBillingCycleShape(IOrganizationService service)
+    {
+        var response = service.Execute(new RetrieveEntityRequest
+        {
+            LogicalName = "new_billingperiod",
+            EntityFilters = EntityFilters.Entity | EntityFilters.Attributes,
+            RetrieveAsIfPublished = false
+        }) as RetrieveEntityResponse;
+        var metadata = response?.EntityMetadata;
+        if (metadata is null || metadata.LogicalName != "new_billingperiod" ||
+            metadata.PrimaryIdAttribute != "new_billingperiodid" || metadata.PrimaryNameAttribute != "new_name" ||
+            metadata.OwnershipType != OwnershipTypes.OrganizationOwned || metadata.IsAuditEnabled?.Value != true ||
+            metadata.IsOptimisticConcurrencyEnabled != true ||
+            !HasRequiredString(metadata, "new_name", 100) || !HasRequiredLookup(metadata, "new_tenantid", "account") ||
+            !HasRequiredString(metadata, "new_periodkey", 7) || !HasString(metadata, "new_plancode", 32) ||
+            !HasInteger(metadata, "new_membercount") || !HasInteger(metadata, "new_amount") ||
+            !HasString(metadata, "new_currency", 3) || !HasRequiredUserLocalDateTime(metadata, "new_dueon") ||
+            !HasRequiredString(metadata, "new_timezoneid", 80) || !HasRequiredBigInt(metadata, "new_businessversion") ||
+            !HasRequiredBoolean(metadata, "new_timelineopened") ||
+            !HasChoice(metadata, "new_periodstatus", 100000000, 100000001, 100000002, 100000003, 100000004, 100000005) ||
+            metadata.Keys?.Count(key => key.LogicalName == "new_ak_billingperiod") != 1 ||
+            metadata.Keys?.SingleOrDefault(key => key.LogicalName == "new_ak_billingperiod") is not
+                { EntityKeyIndexStatus: EntityKeyIndexStatus.Active, KeyAttributes: ["new_tenantid", "new_periodkey"] })
+            throw new BillingPersistenceContractException("The published billing-cycle create/read contract is incomplete.");
+    }
+
     /// <summary>要求唯一指定的 RequiredLevel、型別與欄位長度，避免名稱相同但形狀不同的候邊界。</summary>
     private static bool HasRequiredString(EntityMetadata entity, string name, int maxLength) =>
         entity.Attributes?.OfType<StringAttributeMetadata>().SingleOrDefault(attribute => attribute.LogicalName == name)
@@ -318,6 +348,11 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
     /// <summary>獨立業務版次使用必填 Int64，不能以系統 versionnumber 或 RowVersion 字串代替。</summary>
     private static bool HasRequiredBigInt(EntityMetadata entity, string name) =>
         entity.Attributes?.OfType<BigIntAttributeMetadata>().SingleOrDefault(attribute => attribute.LogicalName == name)
+            is { RequiredLevel.Value: AttributeRequiredLevel.ApplicationRequired };
+
+    /// <summary>要求以必填 Boolean 保存 D1 開帳狀態，不用缺值或帳期 Choice 推定是否排過工作。</summary>
+    private static bool HasRequiredBoolean(EntityMetadata entity, string name) =>
+        entity.Attributes?.OfType<BooleanAttributeMetadata>().SingleOrDefault(attribute => attribute.LogicalName == name)
             is { RequiredLevel.Value: AttributeRequiredLevel.ApplicationRequired };
 
     /// <summary>付款時間必須使用已核定 UserLocal／DateAndTime 欄位，不把缺時間或 DateOnly 當等價值。</summary>
@@ -409,6 +444,57 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
     }
 
     /// <summary>
+    /// 建立 CR-A-014 候選帳期列。Core 月份、方案、人數、金額與 IANA 時區都是首次出帳快照，
+    /// 由穩定帳期 GUID 及教會／月份 Active key 保護重送；金額須可無損存入 Whole Number。
+    /// 此 pure builder 不呼叫 SDK；正式使用仍要求 published metadata gate 與交易 owner。
+    /// </summary>
+    internal static CreateRequest CreateBillingPeriodRequest(BillingCycleSnapshot cycle)
+    {
+        if (cycle.Id == Guid.Empty || cycle.Scope.TenantId == Guid.Empty ||
+            cycle.OrderNo != cycle.Id.ToString("N") || cycle.Input.Period.Year is < 2000 or > 9998 ||
+            cycle.Input.Period.Month is < 1 or > 12 || !IsIdentifier(cycle.Input.PlanCode) ||
+            cycle.Input.BillableContacts < 0 || cycle.Input.Due.Amount <= 0 ||
+            cycle.Input.Due.Amount != decimal.Truncate(cycle.Input.Due.Amount) ||
+            cycle.Input.Due.Amount > int.MaxValue || cycle.Input.TimeZoneId is not { Length: > 0 and <= 80 })
+            throw new BillingPersistenceContractException("The billing cycle cannot be stored without loss.");
+
+        var dueAt = BillingCycleDueAt(cycle);
+        string periodKey = string.Create(CultureInfo.InvariantCulture,
+            $"{cycle.Input.Period.Year:D4}-{cycle.Input.Period.Month:D2}");
+        var row = new Entity("new_billingperiod", cycle.Id)
+        {
+            ["new_name"] = cycle.Id.ToString("N"),
+            ["new_tenantid"] = new EntityReference("account", cycle.Scope.TenantId),
+            ["new_periodkey"] = periodKey,
+            ["new_plancode"] = cycle.Input.PlanCode,
+            ["new_membercount"] = cycle.Input.BillableContacts,
+            ["new_amount"] = decimal.ToInt32(cycle.Input.Due.Amount),
+            ["new_currency"] = cycle.Input.Due.Currency,
+            ["new_dueon"] = dueAt,
+            ["new_timezoneid"] = cycle.Input.TimeZoneId,
+            ["new_periodstatus"] = new OptionSetValue(100000000),
+            ["new_businessversion"] = 1L,
+            ["new_timelineopened"] = false
+        };
+        return new CreateRequest { Target = row };
+    }
+
+    /// <summary>依帳期首次保存的 IANA 時區計算 D1 到期瞬間，拒絕 DST 歧義及無效時間。</summary>
+    internal static DateTime BillingCycleDueAt(BillingCycleSnapshot cycle)
+    {
+        try
+        {
+            var periodStart = new DateTime(cycle.Input.Period.Year, cycle.Input.Period.Month, 1);
+            return new ChurchClock(new SystemClock()).ToUtc(new LocalDateTimeOfChurch(
+                DateTime.SpecifyKind(periodStart.AddMonths(1), DateTimeKind.Unspecified), cycle.Input.TimeZoneId));
+        }
+        catch (ArgumentException)
+        {
+            throw new BillingPersistenceContractException("The billing cycle time zone or period is invalid.");
+        }
+    }
+
+    /// <summary>
     /// 從原 EventId 讀回 outbox、唯一商戶單號對應的付款嘗試及原帳期，逐項核對教會、帳期、付款結果、
     /// 金額、幣別與入帳時間。不得只靠 outbox 自我宣稱的 Lookup 接受另一張教會或另一筆原單。
     /// </summary>
@@ -460,7 +546,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
 
 
     /// <summary>UserLocal Dataverse 回讀依 SDK Kind 解讀；只輸出明確 UTC 供不可變事件比對。</summary>
-    private static DateTimeOffset ToUtc(DateTime value) => value.Kind switch
+    internal static DateTimeOffset ToUtc(DateTime value) => value.Kind switch
     {
         DateTimeKind.Utc => new DateTimeOffset(value),
         DateTimeKind.Local => new DateTimeOffset(value.ToUniversalTime()),
@@ -494,7 +580,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
     }
 
     /// <summary>限制 Host 的供應商與商戶識別為有界 ASCII token，避免把不可信字串帶入查詢。</summary>
-    private static bool IsIdentifier(string value)
+    internal static bool IsIdentifier(string value)
     {
         if (value.Length is < 1 or > 64) return false;
         foreach (var character in value)
@@ -519,6 +605,9 @@ internal sealed class D365BillingTransaction : IBillingTransaction
     private Entity? paymentAttempt;
     private Entity? billingPeriod;
     private UpdateRequest? billingPeriodUpdate;
+    private BillingCycleSnapshot? pendingCycle;
+    private CreateRequest? cycleCreateRequest;
+    private bool billingCycleShapeValidated;
     private BillingOrder? pendingPaidOrder;
     private BillingPaidEvent? pendingPaidEvent;
 
@@ -661,16 +750,29 @@ internal sealed class D365BillingTransaction : IBillingTransaction
     {
         if (requests.Count == 0)
             return;
-        if (pendingPaidEvent is not BillingPaidEvent message || requests.Count != 3 || billingPeriodUpdate is null)
+        bool isPaidEventCommit = pendingPaidEvent is not null && pendingCycle is null &&
+            requests.Count == 3 && billingPeriodUpdate is not null;
+        bool isCycleCreateCommit = pendingPaidEvent is null && pendingCycle is not null &&
+            cycleCreateRequest is not null && requests.Count == 1;
+        if (!isPaidEventCommit && !isCycleCreateCommit)
             throw ContractGap();
 
         if (service.Execute(new ExecuteTransactionRequest { Requests = requests, ReturnResponses = false })
             is not ExecuteTransactionResponse)
-            throw new BillingPersistenceContractException("The paid billing transaction was not committed.");
+            throw new BillingPersistenceContractException("The billing authority transaction was not committed.");
 
-        var entry = D365BillingAuthority.ReadPaidOutboxEntry(service, message);
-        if (entry is null || entry.IsDispatched)
-            throw new BillingPersistenceContractException("The committed paid-event outbox row was not read back as Pending.");
+        if (isPaidEventCommit)
+        {
+            var entry = D365BillingAuthority.ReadPaidOutboxEntry(service, pendingPaidEvent!);
+            if (entry is null || entry.IsDispatched)
+                throw new BillingPersistenceContractException("The committed paid-event outbox row was not read back as Pending.");
+            return;
+        }
+
+        var expectedCycle = pendingCycle!.Value;
+        var persistedCycle = ReadBillingCycle(expectedCycle.Id);
+        if (persistedCycle is null || persistedCycle.Value != expectedCycle)
+            throw new BillingPersistenceContractException("The committed billing cycle did not read back as the original snapshot.");
     }
 
     /// <summary>原商戶單必須符合已發布 String(40) 及 F10 查詢使用的有界 ASCII 形式。</summary>
@@ -687,11 +789,121 @@ internal sealed class D365BillingTransaction : IBillingTransaction
     /// <summary>候選 schema 沒有可按原事件 ID 唯一寫入的付款異常收據。</summary>
     public void RecordIncident(BillingIncident incident, bool alert) => throw ContractGap();
 
-    /// <summary>新帳期欄位未保存原時區，無法重建等值的不可變 Core snapshot。</summary>
-    public BillingCycleSnapshot? FindCycle(Guid cycleId) => throw ContractGap();
+    /// <summary>
+    /// 以正式帳期主鍵讀取唯一帳期，依保存的原月份與 IANA 時區重建 Core 純值，並核對 UserLocal dueon、
+    /// 帳期狀態、教會、金額、人數及獨立業務版次。缺列回 null，重複或任何欄位不吻合都拒絕，絕不以目前設定補歷史值。
+    /// </summary>
+    public BillingCycleSnapshot? FindCycle(Guid cycleId)
+    {
+        if (cycleId == Guid.Empty)
+            throw new ArgumentException("A saved billing cycle is required.", nameof(cycleId));
+        if (pendingCycle is { } pending && pending.Id == cycleId)
+            return pending;
+        return ReadBillingCycle(cycleId);
+    }
 
-    /// <summary>缺少可讀回原時區的已發布欄位，故拒絕寫入無法往返重建的帳期快照。</summary>
-    public void CreateCycle(BillingCycleSnapshot cycle) => throw ContractGap();
+    /// <summary>
+    /// 將首次帳期 Create 暫存至目前 authority 交易。固定主鍵由教會及月份衍生，Active alternate key
+    /// 同時以 tenant／period 阻止跨程序重複；Core callback 失敗時 CreateRequest 不送出。
+    /// </summary>
+    public void CreateCycle(BillingCycleSnapshot cycle)
+    {
+        if (cycle.Scope != scope || cycle.Id == Guid.Empty || cycle.OrderNo != cycle.Id.ToString("N") ||
+            cycle.Input.Due.Amount <= 0 || cycle.Input.BillableContacts < 0 ||
+            cycle.Id != BillingCycleService.StableId(scope, cycle.Input.Period) ||
+            cycleCreateRequest is not null && pendingCycle != cycle)
+            throw ContractGap();
+        if (cycleCreateRequest is not null)
+            return;
+
+        EnsureBillingCycleShape();
+        cycleCreateRequest = D365BillingAuthority.CreateBillingPeriodRequest(cycle);
+        requests.Add(cycleCreateRequest);
+        pendingCycle = cycle;
+    }
+
+    /// <summary>以 fresh Published 欄位與 Active key 讀回一個帳期，將日期與時間還原為首次保存的原輸入。</summary>
+    private BillingCycleSnapshot? ReadBillingCycle(Guid cycleId)
+    {
+        EnsureBillingCycleShape();
+        var query = new QueryExpression("new_billingperiod")
+        {
+            ColumnSet = new ColumnSet("new_name", "new_tenantid", "new_periodkey", "new_plancode", "new_membercount",
+                "new_amount", "new_currency", "new_dueon", "new_timezoneid", "new_periodstatus",
+                "new_businessversion", "new_timelineopened"),
+            TopCount = 2
+        };
+        query.Criteria.AddCondition("new_billingperiodid", ConditionOperator.Equal, cycleId);
+        query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, scope.TenantId);
+        var rows = service.RetrieveMultiple(query).Entities;
+        if (rows.Count == 0)
+            return null;
+        if (rows.Count != 1 || rows[0] is not { LogicalName: "new_billingperiod", Id: var rowId } || rowId != cycleId)
+            throw ContractGap();
+
+        var row = rows[0];
+        var tenant = row.GetAttributeValue<EntityReference>("new_tenantid");
+        string? name = row.GetAttributeValue<string>("new_name");
+        string? periodKey = row.GetAttributeValue<string>("new_periodkey");
+        string? planCode = row.GetAttributeValue<string>("new_plancode");
+        int? memberCountValue = row.GetAttributeValue<int?>("new_membercount");
+        int? amountValue = row.GetAttributeValue<int?>("new_amount");
+        string? currency = row.GetAttributeValue<string>("new_currency");
+        string? timeZoneId = row.GetAttributeValue<string>("new_timezoneid");
+        DateTime? dueOnValue = row.GetAttributeValue<DateTime?>("new_dueon");
+        long? businessVersion = row.GetAttributeValue<long?>("new_businessversion");
+        bool? timelineOpened = row.GetAttributeValue<bool?>("new_timelineopened");
+        int? periodStatus = row.GetAttributeValue<OptionSetValue>("new_periodstatus")?.Value;
+        DateTime periodStart = default;
+        DateTime dueOn = dueOnValue.GetValueOrDefault();
+        int memberCount = memberCountValue ?? -1;
+        int amount = amountValue ?? -1;
+        bool validPeriodKey = periodKey is { Length: 7 } && DateTime.TryParseExact(periodKey + "-01",
+            "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out periodStart);
+
+        if (tenant is not { LogicalName: "account", Id: var tenantId } || tenantId != scope.TenantId ||
+            name != cycleId.ToString("N") || !validPeriodKey || planCode is not { Length: > 0 and <= 32 } ||
+            !D365BillingAuthority.IsIdentifier(planCode) || memberCount < 0 || amount <= 0 || currency is not { Length: 3 } ||
+            timeZoneId is not { Length: > 0 and <= 80 } || dueOnValue is null ||
+            businessVersion is not > 0 || timelineOpened is null || periodStatus is not
+                (100000000 or 100000001 or 100000002 or 100000003 or 100000004 or 100000005))
+            throw ContractGap();
+
+        var input = new BillingCycleInput(new BillingMonth(periodStart.Year, periodStart.Month), planCode,
+            memberCount, CreateMoney(amount, currency), timeZoneId);
+        if (BillingCycleService.StableId(scope, input.Period) != cycleId)
+            throw ContractGap();
+        var cycle = new BillingCycleSnapshot(cycleId, scope, input, cycleId.ToString("N"));
+        if (D365BillingAuthority.ToUtc(dueOn) !=
+            new DateTimeOffset(D365BillingAuthority.BillingCycleDueAt(cycle)))
+            throw ContractGap();
+        return cycle;
+    }
+
+    /// <summary>
+    /// 每個 authority transaction 最多查一次帳期 Published metadata，通過後只在本交易生命週期內重用結果；
+    /// 此布林不跨請求、scope、SDK lease 或 D365 schema 變更保留。
+    /// </summary>
+    private void EnsureBillingCycleShape()
+    {
+        if (billingCycleShapeValidated)
+            return;
+        D365BillingAuthority.RequirePublishedBillingCycleShape(service);
+        billingCycleShapeValidated = true;
+    }
+
+    /// <summary>已保存幣別若不在 Core 白名單內代表資料列損壞，不把低階解析例外帶到 API。</summary>
+    private static SpeechMessage.Localization.Money CreateMoney(int amount, string currency)
+    {
+        try
+        {
+            return new SpeechMessage.Localization.Money(amount, currency);
+        }
+        catch (ArgumentException)
+        {
+            throw ContractGap();
+        }
+    }
 
     /// <summary>
     /// 先核對 fresh Published metadata，再讀取當次教會已啟用的帳務聯絡人，最多三位；每一列都要重新驗證 Contact 主鍵、

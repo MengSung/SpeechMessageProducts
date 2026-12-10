@@ -1,11 +1,11 @@
 /*
  * 檔案整體說明
- * 目的與定位：驗證 G4-1 Dataverse 候選交易在權威欄位及 F4／F5 耐久契約不足時 fail closed，並驗證已付款事件建列形狀及已存在 outbox 的來源核對與獨立 ack。
+ * 目的與定位：驗證 G4-1 Dataverse 候選交易在權威欄位及 F4／F5 耐久契約不足時 fail closed，並驗證帳期 Create／同鍵讀回、付款事件原子建列及既有 outbox 來源核對／ack。
  * 主要流程：以固定 goodshepherd20 組織、合成 account 與嚴格 SDK 替身執行實際 adapter，
  * 故障注入 Published account 租戶欄位缺失／錯型、獨立帳期 BigInt 業務版次缺失／錯型、付款事件 outbox 或 F4 工作儲存，並確認不完整欄位不會送出交易；另核對本人帳單、虛擬帳號、
  * F8 Tenant Read 聯絡人投影及其 Published metadata／Active key gate，並驗證 F5 收件人介面的權限、資料隔離和 fail-closed 邊界。
  * 使用邊界與不變條件：測試只使用候選 schema 欄位與合成主鍵，不連線 D365、LINE、銀行或 SQL。
- * 付款事件建列測試驗固定 Entity 欄位、金額無損性與原付款主鍵；原子交易案例以不同的 `new_businessversion` 與系統版號證明 Core 版次不會取代 RowVersion CAS。
+ * 帳期案例以同一 Core 穩定主鍵和合成 Published metadata 故障驗 Create 後原鍵讀回且只有一次 Create；付款事件案例逐欄驗 `new_businessversion` 與系統 RowVersion 分離及原子交易拒絕不變。
  * 這些離線測試不代表 CR-A-014 欄鍵已發布或可在 LiveGS2 使用。
  * 失敗處理與資源生命週期：每個案例擁有 Strict IOrganizationService、manager 與 lease 替身；
  * 即使 delegate 失敗，仍斷言租約 fault／Dispose；只有來源 outbox、付款嘗試及帳期逐欄吻合後才允許單一 Dispatched CAS，
@@ -164,7 +164,7 @@ public sealed class D365BillingAuthorityTests
         lease.Verify(value => value.Dispose(), Times.Once);
     }
 
-    /// <summary>原時區未在候選帳期 entity 持久化時，建立帳期必須在交易送出前拒絕。</summary>
+    /// <summary>帳期 metadata 缺少 CR-A-014 持久欄鍵時，Create 必須在 ExecuteTransactionRequest 前拒絕。</summary>
     [Fact]
     public async Task ExecuteAsync_CycleTimezoneCannotRoundTrip_RejectsBeforeTransaction()
     {
@@ -172,7 +172,9 @@ public sealed class D365BillingAuthorityTests
         sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
             .Returns<OrganizationRequest>(request => request is WhoAmIRequest ? Identity() :
                 request is RetrieveEntityRequest metadataRequest && metadataRequest.LogicalName == "account"
-                    ? TenantMetadata() : throw new InvalidOperationException("Unexpected SDK request."));
+                    ? TenantMetadata() : request is RetrieveEntityRequest cycleRequest &&
+                        cycleRequest.LogicalName == "new_billingperiod"
+                            ? new RetrieveEntityResponse() : throw new InvalidOperationException("Unexpected SDK request."));
         sdk.Setup(service => service.Retrieve("account", Church, It.IsAny<ColumnSet>()))
             .Returns(TestAccount());
         var lease = new Mock<IClientLease>(MockBehavior.Strict);
@@ -578,6 +580,114 @@ public sealed class D365BillingAuthorityTests
     }
 
     /// <summary>
+    /// 保護 G4-1 新帳期 Create 投影使用同一穩定帳期 GUID、教會／月份唯一鍵、整數金額、原 IANA 時區、
+    /// UserLocal 到期時間及初始業務版次。決定性斷言會逐欄檢查實際 SDK CreateRequest。
+    /// 這是純 Entity 建構測試，不連線 D365 或建立外部資源。
+    /// </summary>
+    [Fact]
+    public void CreateBillingPeriodRequest_PersistsImmutablePeriodAndSeparateBusinessVersion()
+    {
+        var cycle = Cycle();
+
+        var request = D365BillingAuthority.CreateBillingPeriodRequest(cycle);
+
+        Assert.Equal("new_billingperiod", request.Target.LogicalName);
+        Assert.Equal(cycle.Id, request.Target.Id);
+        Assert.Equal(cycle.Id.ToString("N"), request.Target.GetAttributeValue<string>("new_name"));
+        Assert.Equal("2026-12", request.Target.GetAttributeValue<string>("new_periodkey"));
+        Assert.Equal(cycle.Input.TimeZoneId, request.Target.GetAttributeValue<string>("new_timezoneid"));
+        Assert.Equal(100, request.Target.GetAttributeValue<int>("new_amount"));
+        Assert.Equal("TWD", request.Target.GetAttributeValue<string>("new_currency"));
+        Assert.Equal(1L, request.Target.GetAttributeValue<long>("new_businessversion"));
+        Assert.Equal(DateTimeKind.Utc, request.Target.GetAttributeValue<DateTime>("new_dueon").Kind);
+    }
+
+    /// <summary>Whole Number 帳期金額不能截斷小數；無損保存失敗時 CreateRequest 不得產生。</summary>
+    [Fact]
+    public void CreateBillingPeriodRequest_FractionalAmount_RejectsWithoutLoss()
+    {
+        var cycle = Cycle() with
+        {
+            Input = Cycle().Input with { Due = new SpeechMessage.Localization.Money(100.5m, "TWD") }
+        };
+
+        Assert.Throws<BillingPersistenceContractException>(() =>
+            D365BillingAuthority.CreateBillingPeriodRequest(cycle));
+    }
+
+    /// <summary>
+    /// 保護單一教會月份帳期的跨程序冪等 Create／讀回。合成 SDK 首輪回零列，原子 Create 後回同一主鍵，
+    /// 重送只讀回該列且不再建立第二張帳單。故障注入只由測試案例持有的 SDK Entity 狀態模擬，
+    /// 並逐筆核對月鍵、IANA 時區、UTC 到期時間、業務版次及帳期狀態；不連 D365、銀行、LINE 或 SQL。
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_BillingCycleCreateAndReplay_UsesOneOriginalIdempotentRow()
+    {
+        var cycle = Cycle();
+        Entity? persisted = null;
+        var transactionCount = 0;
+        OrganizationResponse CommitCycle(ExecuteTransactionRequest commit)
+        {
+            transactionCount++;
+            Assert.Single(commit.Requests);
+            var create = Assert.IsType<CreateRequest>(commit.Requests.Single());
+            Assert.Equal(cycle.Id, create.Target.Id);
+            Assert.Equal("2026-12", create.Target.GetAttributeValue<string>("new_periodkey"));
+            var row = new Entity(create.Target.LogicalName, create.Target.Id) { RowVersion = "cycle-rv1" };
+            foreach (var attribute in create.Target.Attributes)
+                row[attribute.Key] = attribute.Value;
+            persisted = row;
+            return new ExecuteTransactionResponse();
+        }
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
+            .Returns<OrganizationRequest>(request => request switch
+            {
+                WhoAmIRequest => Identity(),
+                RetrieveEntityRequest metadataRequest when metadataRequest.LogicalName == "account" => TenantMetadata(),
+                RetrieveEntityRequest metadataRequest when metadataRequest.LogicalName == "new_billingperiod" => BillingCycleMetadataForTransaction(),
+                ExecuteTransactionRequest commit => CommitCycle(commit),
+                _ => throw new InvalidOperationException("Unexpected organization request.")
+            });
+        sdk.Setup(service => service.Retrieve("account", Church, It.IsAny<ColumnSet>())).Returns(TestAccount());
+        sdk.Setup(service => service.RetrieveMultiple(It.IsAny<QueryBase>()))
+            .Returns<QueryBase>(queryBase =>
+            {
+                var query = Assert.IsType<QueryExpression>(queryBase);
+                Assert.Equal("new_billingperiod", query.EntityName);
+                Assert.Equal(2, query.TopCount);
+                return new EntityCollection(persisted is null ? [] : [persisted]);
+            });
+        var lease = new Mock<IClientLease>(MockBehavior.Strict);
+        lease.SetupGet(value => value.Service).Returns(sdk.Object);
+        lease.Setup(value => value.MarkFaulted());
+        lease.Setup(value => value.Dispose());
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        manager.Setup(value => value.Acquire(It.IsAny<CancellationToken>())).Returns(lease.Object);
+        var authority = CreateAuthority(manager.Object, Organization);
+
+        var created = await authority.ExecuteAsync(Scope(), transaction =>
+        {
+            var existing = transaction.FindCycle(cycle.Id);
+            Assert.Null(existing);
+            transaction.CreateCycle(cycle);
+            return cycle;
+        }, CancellationToken.None);
+        var replayed = await authority.ExecuteAsync(Scope(), transaction => transaction.FindCycle(cycle.Id),
+            CancellationToken.None);
+
+        Assert.Equal(cycle, created);
+        Assert.Equal(cycle, replayed);
+        Assert.Equal(1, transactionCount);
+        Assert.Equal(DateTimeKind.Utc, persisted?.GetAttributeValue<DateTime>("new_dueon").Kind);
+        Assert.Equal(1L, persisted?.GetAttributeValue<long>("new_businessversion"));
+        Assert.Equal("Asia/Taipei", persisted?.GetAttributeValue<string>("new_timezoneid"));
+        Assert.Equal(new OptionSetValue(100000000), persisted?.GetAttributeValue<OptionSetValue>("new_periodstatus"));
+        sdk.Verify(service => service.Execute(It.IsAny<ExecuteTransactionRequest>()), Times.Once);
+        lease.Verify(value => value.Dispose(), Times.Exactly(2));
+    }
+
+    /// <summary>
     /// 保護已驗付款入帳的交易原子性。合成 SDK 先讀回同教會原付款嘗試與帳期，再接受唯一的三請求交易，
     /// 並在交易後讀回 Pending outbox、成功付款嘗試及已付款帳期。決定性斷言是兩個 RowVersion CAS 更新和
     /// EventId 唯一 Create 位於同一 ExecuteTransactionRequest，回傳失敗時任何一列都不會先送出。
@@ -842,6 +952,27 @@ public sealed class D365BillingAuthorityTests
         return MetadataResponse(metadata);
     }
 
+    /// <summary>建立完整 CR-A-014 帳期 Published metadata 及既有教會／月份 Active key。</summary>
+    private static RetrieveEntityResponse BillingCycleMetadataForTransaction()
+    {
+        var metadata = BillingEntityMetadata("new_billingperiod", "new_billingperiodid", "new_name",
+            OwnershipTypes.OrganizationOwned, audit: true, concurrency: true);
+        SetMetadata(metadata, nameof(EntityMetadata.Attributes), new AttributeMetadata[]
+        {
+            RequiredStringField("new_name", 100), RequiredLookupField("new_tenantid", "account"),
+            RequiredStringField("new_periodkey", 7), StringField("new_plancode", 32), IntegerField("new_membercount"),
+            IntegerField("new_amount"), StringField("new_currency", 3), RequiredUserLocalDateField("new_dueon"),
+            RequiredStringField("new_timezoneid", 80), RequiredBigIntField("new_businessversion"),
+            RequiredBooleanField("new_timelineopened"),
+            ChoiceField("new_periodstatus", 100000000, 100000001, 100000002, 100000003, 100000004, 100000005)
+        });
+        SetMetadata(metadata, nameof(EntityMetadata.Keys), new[]
+        {
+            ActiveKey("new_ak_billingperiod", "new_tenantid", "new_periodkey")
+        });
+        return MetadataResponse(metadata);
+    }
+
     /// <summary>建立付款事件 outbox Published metadata 與原 EventId Active key。</summary>
     private static RetrieveEntityResponse PaidOutboxMetadataForTransaction()
     {
@@ -911,6 +1042,22 @@ public sealed class D365BillingAuthorityTests
     private static BigIntAttributeMetadata RequiredBigIntField(string logicalName) => new()
     {
         LogicalName = logicalName,
+        RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.ApplicationRequired)
+    };
+
+    /// <summary>建立必填 Dataverse Boolean 欄，供持久 D1 開帳 marker 讀回。</summary>
+    private static BooleanAttributeMetadata RequiredBooleanField(string logicalName) => new()
+    {
+        LogicalName = logicalName,
+        RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.ApplicationRequired)
+    };
+
+    /// <summary>建立必填 UserLocal／DateAndTime 欄位 metadata。</summary>
+    private static DateTimeAttributeMetadata RequiredUserLocalDateField(string logicalName) => new()
+    {
+        LogicalName = logicalName,
+        DateTimeBehavior = DateTimeBehavior.UserLocal,
+        Format = DateTimeFormat.DateAndTime,
         RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.ApplicationRequired)
     };
 
@@ -1016,7 +1163,7 @@ public sealed class D365BillingAuthorityTests
         var scope = Scope();
         var input = new BillingCycleInput(new BillingMonth(2026, 12), "trial-monthly-v1", 1,
             new SpeechMessage.Localization.Money(100m, "TWD"), "Asia/Taipei");
-        var id = Guid.Parse("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");
+        var id = BillingCycleService.StableId(scope, input.Period);
         return new BillingCycleSnapshot(id, scope, input, id.ToString("N"));
     }
 

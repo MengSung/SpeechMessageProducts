@@ -119,6 +119,11 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
             Assert.Same(enrollment, app.Services.GetRequiredService<ICoursePaymentStore>());
             Assert.Same(enrollment, app.Services.GetRequiredService<ICourseExpiryScopeReader>());
             Assert.IsType<D365BillingAuthority>(app.Services.GetRequiredService<IBillingAuthority>());
+            Assert.IsType<BillingCycleService>(app.Services.GetRequiredService<BillingCycleService>());
+            Assert.IsType<ChargeService>(app.Services.GetRequiredService<ChargeService>());
+            Assert.IsType<PaymentAttemptService>(app.Services.GetRequiredService<PaymentAttemptService>());
+            Assert.IsType<BillingTimelineJobs>(app.Services.GetRequiredService<BillingTimelineJobs>());
+            Assert.IsType<BillingCallbackHandler>(app.Services.GetRequiredService<BillingCallbackHandler>());
             Assert.IsType<D365BillingOrderQuery>(app.Services.GetRequiredService<IBillingOrderQuery>());
             Assert.IsType<D365BillingReadStore>(app.Services.GetRequiredService<IBillingReadStore>());
             Assert.IsType<D365VirtualAccountBilling>(app.Services.GetRequiredService<IVirtualAccountBilling>());
@@ -213,6 +218,11 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
                 scope.ServiceProvider.GetRequiredService<IVenueBookingStore>());
             Assert.Same(venueStore, scope.ServiceProvider.GetRequiredService<IVenueAvailabilityReader>());
             Assert.IsType<D365BillingAuthority>(scope.ServiceProvider.GetRequiredService<IBillingAuthority>());
+            Assert.IsType<BillingCycleService>(scope.ServiceProvider.GetRequiredService<BillingCycleService>());
+            Assert.IsType<ChargeService>(scope.ServiceProvider.GetRequiredService<ChargeService>());
+            Assert.IsType<PaymentAttemptService>(scope.ServiceProvider.GetRequiredService<PaymentAttemptService>());
+            Assert.IsType<BillingTimelineJobs>(scope.ServiceProvider.GetRequiredService<BillingTimelineJobs>());
+            Assert.IsType<BillingCallbackHandler>(scope.ServiceProvider.GetRequiredService<BillingCallbackHandler>());
             Assert.IsType<BillingPaidEventPublisher>(scope.ServiceProvider.GetRequiredService<IBillingEvents>());
             Assert.IsType<D365BillingAuthority>(scope.ServiceProvider.GetRequiredService<IBillingPaidEventOutbox>());
             Assert.IsType<D365BillingOrderQuery>(scope.ServiceProvider.GetRequiredService<IBillingOrderQuery>());
