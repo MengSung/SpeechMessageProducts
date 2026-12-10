@@ -1,8 +1,8 @@
 /*
 檔案整體說明
 目的與定位：提供 Dataverse On-Premises SOAP 組織服務。依受信任端點的 WSDL 選擇 WS-Trust／IFD 或 Active Directory，將 SDK 操作轉送至對應傳輸。
-主要功能與流程：一般呼叫以 OperationContextScope 為單次 WCF 要求寫入 SDK 與 caller 資訊；F3 可額外使用取消型 IFD 入口，讓同步呼叫在同一專屬執行緒開始與結束，由取消通知 Abort 並實際排空。
-使用邊界與維護：此 client 與底層通道由連線池獨占持有，呼叫者不得由使用者輸入設定端點、帳密或 CallerId，也不得在同一租約重疊操作。IFD 入口只支援可 Abort 的傳輸，取消後由外層將租約淘汰；先完成 SDK 呼叫與取消註冊清理才返回。Dispose 關閉或 Abort 本物件擁有的通道，AD 自身逐次釋放傳輸資源。
+主要功能與流程：建構時讀取 Organization.svc 與 STS WSDL，依驗證政策建立 Federation 或 AD 傳輸；一般呼叫以 OperationContextScope 寫入 SDK 與 caller 資訊。部署 client 可指定最多十分鐘的 WSDL、WS-Trust 與 SDK 傳輸期限。
+使用邊界與維護：端點及認證由呼叫端已驗證的部署組態提供，client 不跨租約快取；同一租約不得重疊操作。取消型 IFD 呼叫只有在 SDK 實際排空後才返回。Dispose 關閉或 Abort 本物件擁有的通道，AD 請求逐次釋放傳輸資源。
 驗證方式：保留同步既有呼叫、池的故障淘汰及 Close 生命週期測試；F3 加驗合成 IFD 取消排空、成功歸還及實機路徑。合成通道不代表 D365 認證或傳輸驗收。
 */
 using System;
@@ -96,7 +96,7 @@ namespace PowerPlatform.Dataverse.Client
         /// The <paramref name="url"/> must include the full path to the organization service, e.g. https://org.crm.contoso.com/XRMServices/2011/Organization.svc
         /// </remarks>
         public OnPremiseClient(string url)
-            : this(url, new ClientCredentials())
+            : this(url, new ClientCredentials(), TimeSpan.FromMinutes(2))
         {
         }
 
@@ -109,7 +109,18 @@ namespace PowerPlatform.Dataverse.Client
         /// <remarks>
         /// The <paramref name="url"/> must include the full path to the organization service, e.g. https://org.crm.contoso.com/XRMServices/2011/Organization.svc
         /// </remarks>
-        public OnPremiseClient(string url, string username, string password) : this(url, new ClientCredentials { UserName = { UserName = username, Password = password } })
+        public OnPremiseClient(string url, string username, string password) : this(url,
+            new ClientCredentials { UserName = { UserName = username, Password = password } }, TimeSpan.FromMinutes(2))
+        {
+        }
+
+        /// <summary>以呼叫端指定的單次傳輸期限建立 On-Premises SDK client。</summary>
+        /// <param name="url">部署目錄白名單中的 Organization.svc URL。</param>
+        /// <param name="username">本次連線借用的部署身分。</param>
+        /// <param name="password">本次連線借用的秘密，不由 client factory 快取。</param>
+        /// <param name="timeout">WSDL 探索、驗證請求與後續 SDK 傳輸的單次有界期限。</param>
+        public OnPremiseClient(string url, string username, string password, TimeSpan timeout) : this(url,
+            new ClientCredentials { UserName = { UserName = username, Password = password } }, timeout)
         {
         }
 
@@ -121,13 +132,23 @@ namespace PowerPlatform.Dataverse.Client
         /// <remarks>
         /// The <paramref name="url"/> must include the full path to the organization service, e.g. https://org.crm.contoso.com/XRMServices/2011/Organization.svc
         /// </remarks>
-        public OnPremiseClient(string url, ClientCredentials credentials)
+        public OnPremiseClient(string url, ClientCredentials credentials) : this(url, credentials, TimeSpan.FromMinutes(2))
+        {
+        }
+
+        /// <summary>完成單一 client 的協定探索與傳輸設定；所有底層服務由此 client Dispose。</summary>
+        /// <param name="url">部署目錄白名單中的 HTTPS Organization.svc URL。</param>
+        /// <param name="credentials">本次連線的借用認證。</param>
+        /// <param name="timeout">每個網路階段的上限，必須大於零且不超過十分鐘。</param>
+        public OnPremiseClient(string url, ClientCredentials credentials, TimeSpan timeout)
         {
             if (!new Uri(url).Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
                 throw new NotSupportedException("Only https connections are supported");
+            if (timeout <= TimeSpan.Zero || timeout > TimeSpan.FromMinutes(10))
+                throw new ArgumentOutOfRangeException(nameof(timeout), "SDK timeout must be between zero and ten minutes.");
 
             // Get the WSDL of the target to find the authentication type and the URL of the STS for Federated auth
-            var wsdl = Wsdl.WsdlLoader.Load(url + "?wsdl&sdkversion=" + _sdkMajorVersion).ToList();
+            var wsdl = Wsdl.WsdlLoader.Load(url + "?wsdl&sdkversion=" + _sdkMajorVersion, timeout).ToList();
 
             var policies = wsdl
                 .Where(w => w.Policies != null)
@@ -159,17 +180,18 @@ namespace PowerPlatform.Dataverse.Client
                     break;
 
                 case Wsdl.AuthenticationType.Federation:
-                    _service = ConnectFederated(url, credentials, policies);
+                    _service = ConnectFederated(url, credentials, policies, timeout);
                     break;
 
                 default:
                     throw new NotSupportedException("Unknown authentication policy " + authenticationPolicy.Authentication);
             }
 
-            Timeout = TimeSpan.FromMinutes(2);
+            Timeout = timeout;
         }
 
-        private IOrganizationService ConnectFederated(string url, ClientCredentials credentials, List<Wsdl.Policy> policies)
+        private IOrganizationService ConnectFederated(string url, ClientCredentials credentials,
+            List<Wsdl.Policy> policies, TimeSpan timeout)
         {
             var tokenEndpoint = policies
                 .Select(p => p.FindPolicyItem<Wsdl.EndorsingSupportingTokens>())
@@ -180,7 +202,7 @@ namespace PowerPlatform.Dataverse.Client
             var issuerMetadataEndpoint = issuer.Issuer.Metadata.Metadata.MetadataSection.MetadataReference.Address;
 
             // Now get the WSDL of the STS to get the username and password endpoint
-            var issuerWsdls = Wsdl.WsdlLoader.Load(issuerMetadataEndpoint).ToList();
+            var issuerWsdls = Wsdl.WsdlLoader.Load(issuerMetadataEndpoint, timeout).ToList();
             var issuerPolicies = issuerWsdls
                 .Where(wsdl => wsdl.Policies != null)
                 .SelectMany(wsdl => wsdl.Policies)
@@ -212,7 +234,7 @@ namespace PowerPlatform.Dataverse.Client
             try
             {
                 // Create the SOAP client to authenticate against the STS
-                var client = new ClaimsBasedAuthClient(url, usernameWsTrust13Port.Address.Location);
+                var client = new ClaimsBasedAuthClient(url, usernameWsTrust13Port.Address.Location, timeout);
 
                 // Configure credentials
                 if (client.ChannelFactory?.Credentials == null)

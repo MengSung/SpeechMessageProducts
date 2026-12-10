@@ -70,12 +70,23 @@ namespace PowerPlatform.Dataverse.Client
         /// <param name="url">The URL of the organization service</param>
         /// <param name="issuerEndpoint">The URL of the STS endpoint</param>
         public ClaimsBasedAuthClient(string url, string issuerEndpoint)
+            : this(url, issuerEndpoint, TimeSpan.FromMinutes(2))
+        {
+        }
+
+        /// <summary>為單次 On-Premises client 建立具明確傳輸期限的 Federation binding。</summary>
+        /// <param name="url">已核准的 Organization.svc URL。</param>
+        /// <param name="issuerEndpoint">由受信任 WSDL 中繼資料取得的 STS metadata endpoint。</param>
+        /// <param name="timeout">所有建立、傳送、接收與關閉階段的上限。</param>
+        public ClaimsBasedAuthClient(string url, string issuerEndpoint, TimeSpan timeout)
         {
             if (string.IsNullOrWhiteSpace(url))
                 throw new ArgumentNullException(nameof(url));
 
             if (string.IsNullOrWhiteSpace(issuerEndpoint))
                 throw new ArgumentNullException(nameof(issuerEndpoint));
+            if (timeout <= TimeSpan.Zero || timeout > TimeSpan.FromMinutes(10))
+                throw new ArgumentOutOfRangeException(nameof(timeout), "Federation timeout must be between zero and ten minutes.");
 
             _url = url;
             _issuerEndpoint = issuerEndpoint;
@@ -83,7 +94,7 @@ namespace PowerPlatform.Dataverse.Client
             try
             {
                 // Create the binding first
-                _binding = CreateFederatedBinding(issuerEndpoint);
+                _binding = CreateFederatedBinding(issuerEndpoint, timeout);
 
                 if (_binding == null)
                     throw new InvalidOperationException("Failed to create binding");
@@ -156,7 +167,7 @@ namespace PowerPlatform.Dataverse.Client
             }
         }
 
-        private static Binding CreateFederatedBinding(string issuerEndpoint)
+        private static Binding CreateFederatedBinding(string issuerEndpoint, TimeSpan timeout)
         {
             try
             {
@@ -177,6 +188,11 @@ namespace PowerPlatform.Dataverse.Client
 
                 // Create the WSFederationHttpBinding
                 var binding = new WSFederationHttpBinding(tokenParameters);
+
+                binding.OpenTimeout = timeout;
+                binding.CloseTimeout = timeout;
+                binding.SendTimeout = timeout;
+                binding.ReceiveTimeout = timeout;
 
                 // Turn off security context - MSCRM doesn't understand it
                 binding.Security.Message.EstablishSecurityContext = false;

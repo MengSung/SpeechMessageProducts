@@ -2,19 +2,21 @@
 // AI-繁體中文檔案註解
 // 檔案路徑：PowerPlatform.Dataverse.Client/Wsdl.cs
 // 所屬區塊：Power Platform Dataverse Client 與低階連線支援程式庫，包含外部 SDK 或協定相容程式碼。
-// 檔案責任：此檔案位於資料存取或 CRM 整合層，註解重點在說明查詢條件、資料來源、欄位對應與交易/一致性假設。
+// 檔案責任：解析 Organization.svc 與 STS 的 WSDL/XML，產生供 OnPremiseClient 判斷驗證協定的中繼資料。
 // 主要型別：class Namespaces、class WsdlLoader、class Definitions、class Import、class PolicyItem、class MultiPolicy、class Policy、class ExactlyOne
 // 主要成員：Load、Imports、Policies、Bindings、Services、Location、PolicyItems、Id、Policy、Issuer
 // 引用命名空間：System、System.Collections.Generic、System.Linq、System.Net、System.Text、System.Xml.Serialization
-// 閱讀路徑：閱讀此檔案時應先確認 CRM entity 名稱、欄位 logical name、查詢條件與外部服務例外如何被轉換或記錄。
-// 維護重點：後續修改時應先理解既有呼叫端與外部系統契約，避免把註解整理誤變成行為重構。
-// 行為保護：本註解僅補充設計意圖與維護脈絡，不應改變任何執行流程、資料格式、序列化結果或外部 API 契約。
+// 使用邊界：相容 overload 保留舊呼叫方式；有期限 overload 讓整條匯入鏈共享單一總期限與 32 文件上限。
+// 資源與失敗：列舉器獨占每一 HTTP response／stream，完成或 Dispose 即釋放；逾時、超量與網路錯誤向上傳遞。
+// 驗證方式：部署端連線以合成端點測試期限及 client 重試，不以離線解析宣稱 D365 認證或網路驗收。
 // 編碼要求：本檔案需維持 UTF-8 without BOM 與 CRLF，以符合專案 .editorconfig 與 Windows/Visual Studio 工作流。
 // ============================================================================
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.IO;
 using System.Net;
+using System.Diagnostics;
 using System.Text;
 using System.Xml.Serialization;
 
@@ -54,6 +56,56 @@ namespace PowerPlatform.Dataverse.Client.Wsdl
         {
             var loaded = new HashSet<string>();
             return Load(loaded, url);
+        }
+
+        /// <summary>
+        /// 以單一總期限載入組織服務及其 WSDL 匯入，避免連線建立在 DNS、TLS 或匯入文件上無限等待。
+        /// 每次 HTTP 請求使用剩餘期限，遞迴匯入沿用同一計時器；同一 URL 只載入一次，最多接受 32 份文件。
+        /// 呼叫者持有並列舉回傳序列，列舉完成即釋放所有 HTTP response 與 stream。
+        /// </summary>
+        /// <param name="url">由已核准連線組態提供的單一 WSDL URL。</param>
+        /// <param name="timeout">整個 WSDL 探索的總期限，必須大於零且不超過十分鐘。</param>
+        /// <returns>完整列舉後的 WSDL 定義；期限、匯入循環以外的重複、文件超量或網路錯誤會直接失敗。</returns>
+        public static IEnumerable<Definitions> Load(string url, TimeSpan timeout)
+        {
+            if (string.IsNullOrWhiteSpace(url)) throw new ArgumentException("WSDL URL is required.", nameof(url));
+            if (timeout <= TimeSpan.Zero || timeout > TimeSpan.FromMinutes(10))
+                throw new ArgumentOutOfRangeException(nameof(timeout), "WSDL timeout must be between zero and ten minutes.");
+
+            var loaded = new HashSet<string>(StringComparer.Ordinal);
+            var stopwatch = Stopwatch.StartNew();
+            return Load(loaded, url, timeout, stopwatch);
+        }
+
+        private static IEnumerable<Definitions> Load(HashSet<string> loaded, string url, TimeSpan timeout,
+            Stopwatch stopwatch)
+        {
+            if (!loaded.Add(url)) yield break;
+            if (loaded.Count > 32) throw new InvalidDataException("WSDL import limit exceeded.");
+
+            var remaining = timeout - stopwatch.Elapsed;
+            if (remaining <= TimeSpan.Zero) throw new TimeoutException("WSDL discovery deadline exceeded.");
+
+            var request = WebRequest.CreateHttp(url);
+            request.Timeout = (int)Math.Clamp(remaining.TotalMilliseconds, 1, int.MaxValue);
+            request.ReadWriteTimeout = request.Timeout;
+            using (var response = request.GetResponse())
+            using (var stream = response.GetResponseStream())
+            {
+                var serializer = new XmlSerializer(typeof(Definitions));
+                var wsdl = (Definitions)serializer.Deserialize(stream);
+
+                yield return wsdl;
+
+                if (wsdl.Imports != null)
+                {
+                    foreach (var import in wsdl.Imports)
+                    {
+                        foreach (var child in Load(loaded, import.Location, timeout, stopwatch))
+                            yield return child;
+                    }
+                }
+            }
         }
 
         private static IEnumerable<Definitions> Load(HashSet<string> loaded, string url)

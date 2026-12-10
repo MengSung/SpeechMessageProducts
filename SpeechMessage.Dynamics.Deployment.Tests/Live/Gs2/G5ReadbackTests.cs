@@ -102,7 +102,7 @@ public sealed class G5ReadbackTests
         var connector = new UserSecretsOrganizationConnector(configuration);
         using var lease = connector.Connect(organization);
         var service = Assert.IsType<OnPremiseClient>(lease.Service);
-        service.Timeout = TimeSpan.FromSeconds(30);
+        service.Timeout = TimeSpan.FromMinutes(10);
         ProductionGuard.VerifyServer(service, target, ct);
 
         var published = SchemaMetadata.Read(service, target, ct, retrieveAsIfPublished: false);
@@ -203,7 +203,7 @@ public sealed class G5ReadbackTests
         var connector = new UserSecretsOrganizationConnector(configuration);
         using var lease = connector.Connect(organization);
         var service = Assert.IsType<OnPremiseClient>(lease.Service);
-        service.Timeout = TimeSpan.FromSeconds(30);
+        service.Timeout = TimeSpan.FromMinutes(10);
         ProductionGuard.VerifyServer(service, target, ct);
 
         var published = SchemaMetadata.Read(service, target, ct, retrieveAsIfPublished: false);

@@ -18,8 +18,13 @@
  */
 using System;
 using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.ServiceModel;
+using System.Threading;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Xrm.Sdk;
+using PowerPlatform.Dataverse.Client;
 using ToolUtilityNameSpace.ConnectionOperations;
 
 namespace SpeechMessage.Dynamics.Deployment;
@@ -34,15 +39,17 @@ internal sealed class UserSecretsOrganizationConnector : IOrganizationConnector
     private readonly OrganizationCatalog catalog;
     private const string AllowedPath = "/XRMServices/2011/Organization.svc";
     private readonly IConfiguration configuration;
-    private readonly Func<string, string, string, IOrganizationService> createClient;
+    private static readonly TimeSpan ConnectionTimeout = TimeSpan.FromMinutes(10);
+    private readonly Func<string, string, string, TimeSpan, IOrganizationService> createClient;
 
     /// <summary>保留 provider 供單次連線讀取，不複製或快取任何解析後的帳密。</summary>
     /// <param name="configuration">只含部署工具 User Secrets 的設定根。</param>
     public UserSecretsOrganizationConnector(IConfiguration configuration)
         : this(
             configuration,
-            static (organizationUrl, username, password) =>
-                new CrmConnectionService().CreateOnPremiseClient(organizationUrl, username, password))
+            static (organizationUrl, username, password, timeout) =>
+                new OnPremiseClient(organizationUrl, username, password, timeout),
+            OrganizationCatalog.LoadDefault())
     {
     }
 
@@ -55,11 +62,23 @@ internal sealed class UserSecretsOrganizationConnector : IOrganizationConnector
     public UserSecretsOrganizationConnector(
         IConfiguration configuration,
         Func<string, string, string, IOrganizationService> createClient)
-        : this(configuration, createClient, OrganizationCatalog.LoadDefault()) { }
+        : this(configuration, (organizationUrl, username, password, _) =>
+            (createClient ?? throw new ArgumentNullException(nameof(createClient)))(organizationUrl, username, password),
+            OrganizationCatalog.LoadDefault()) { }
+
+    /// <summary>以合成組織目錄建立舊三參數 client 工廠的離線測試接縫。</summary>
+    /// <param name="configuration">僅含合成 User Secrets 的記憶體組態。</param>
+    /// <param name="createClient">每次呼叫建立單一合成 SDK，禁止連線外部服務。</param>
+    /// <param name="catalog">測試用精確組織白名單。</param>
+    internal UserSecretsOrganizationConnector(IConfiguration configuration,
+        Func<string, string, string, IOrganizationService> createClient, OrganizationCatalog catalog)
+        : this(configuration, (organizationUrl, username, password, _) =>
+            (createClient ?? throw new ArgumentNullException(nameof(createClient)))(organizationUrl, username, password),
+            catalog) { }
 
     /// <summary>命令區域catalog與工廠借入；只保存provider，所有帳密逐次Connect讀取，舊AllowedOrganizations不能擴權。</summary>
     internal UserSecretsOrganizationConnector(IConfiguration configuration,
-        Func<string, string, string, IOrganizationService> createClient, OrganizationCatalog catalog)
+        Func<string, string, string, TimeSpan, IOrganizationService> createClient, OrganizationCatalog catalog)
     {
         this.configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
         this.createClient = createClient ?? throw new ArgumentNullException(nameof(createClient));
@@ -106,7 +125,7 @@ internal sealed class UserSecretsOrganizationConnector : IOrganizationConnector
             throw new InvalidOperationException("部署 User Secrets 缺少必要的 Password。");
         }
 
-        IOrganizationService client = createClient(organizationUrl!, username, password);
+        IOrganizationService client = CreateClientWithRetry(organizationUrl!, username, password);
         if (client is not IDisposable disposable)
         {
             (client as IDisposable)?.Dispose();
@@ -114,6 +133,45 @@ internal sealed class UserSecretsOrganizationConnector : IOrganizationConnector
         }
 
         return new OrganizationLease(client, disposable.Dispose);
+    }
+
+    /// <summary>
+    /// 只對唯讀端點探索中的傳輸暫時故障建立新 client，最多三次並採 1、2 秒退避。
+    /// 每次 client 都是獨立物件；建立成功後不重試任何驗證、SDK 讀寫或結果未知的操作。
+    /// </summary>
+    private IOrganizationService CreateClientWithRetry(string organizationUrl, string username, string password)
+    {
+        Exception? lastFailure = null;
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            try
+            {
+                return createClient(organizationUrl, username, password, ConnectionTimeout);
+            }
+            catch (Exception failure) when (IsTransientConnectionFailure(failure) && attempt < 2)
+            {
+                lastFailure = failure;
+                Thread.Sleep(TimeSpan.FromSeconds(1 << attempt));
+            }
+            catch (Exception failure) when (IsTransientConnectionFailure(failure))
+            {
+                lastFailure = failure;
+                break;
+            }
+        }
+
+        throw new InvalidOperationException("Dataverse endpoint discovery failed after three bounded attempts.", lastFailure);
+    }
+
+    /// <summary>只分類底層瞬時傳輸錯誤；認證、白名單、schema 與業務錯誤不重試。</summary>
+    private static bool IsTransientConnectionFailure(Exception failure)
+    {
+        for (Exception? current = failure; current is not null; current = current.InnerException)
+        {
+            if (current is TimeoutException or WebException or SocketException or IOException or CommunicationException)
+                return true;
+        }
+        return false;
     }
 
     /// <summary>只接受清單核定組織的 HTTPS Organization.svc 主機與固定路徑。</summary>

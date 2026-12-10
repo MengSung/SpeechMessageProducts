@@ -32,6 +32,18 @@ namespace PowerPlatform.Dataverse.Client.ADAuthHelpers
 
         public object Execute(string url, Authenticator auth)
         {
+            return Execute(url, auth, TimeSpan.FromMinutes(2));
+        }
+
+        /// <summary>以同一 client 的期限送出一次 WS-Trust SOAP 訊息，不讓驗證階段繞過 SDK 傳輸上限。</summary>
+        /// <param name="url">同一核准 On-Premises client 的服務 URL。</param>
+        /// <param name="auth">僅由目前驗證流程持有的簽章狀態。</param>
+        /// <param name="timeout">本次要求的正數期限，最大十分鐘。</param>
+        /// <returns>反序列化的 WS-Trust 回應。</returns>
+        public object Execute(string url, Authenticator auth, TimeSpan timeout)
+        {
+            if (timeout <= TimeSpan.Zero || timeout > TimeSpan.FromMinutes(10))
+                throw new ArgumentOutOfRangeException(nameof(timeout), "WS-Trust timeout must be between zero and ten minutes.");
             // Add the request to the hash for later authentication
             var doc = new XmlDocument();
             using (var writer = doc.CreateNavigator().AppendChild())
@@ -49,6 +61,8 @@ namespace PowerPlatform.Dataverse.Client.ADAuthHelpers
             var req = WebRequest.CreateHttp(url);
             req.Method = "POST";
             req.ContentType = "application/soap+xml; charset=utf-8";
+            req.Timeout = (int)Math.Clamp(timeout.TotalMilliseconds, 1, int.MaxValue);
+            req.ReadWriteTimeout = req.Timeout;
 
             using (var reqStream = req.GetRequestStream())
             using (var xmlTextWriter = XmlWriter.Create(reqStream, new XmlWriterSettings

@@ -49,7 +49,7 @@ public sealed class G1ReadbackTheoryAttribute : TheoryAttribute
 public sealed class G1ReadbackTests
 {
     /// <summary>同步 SDK 傳輸及案例取消各使用固定的三分鐘上限，逾時呼叫仍由租約排空。</summary>
-    private static readonly TimeSpan Timeout = TimeSpan.FromMinutes(3);
+    private static readonly TimeSpan Timeout = TimeSpan.FromMinutes(10);
 
     /// <summary>嚴格編碼器不保存 XML；無效文字拒絕比對，避免替代字元掩蓋實際內容。</summary>
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);

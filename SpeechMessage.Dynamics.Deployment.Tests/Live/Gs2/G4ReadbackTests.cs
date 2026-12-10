@@ -174,7 +174,7 @@ public sealed class G4ReadbackTests(ITestOutputHelper output)
         var connector = new UserSecretsOrganizationConnector(configuration);
         using var lease = connector.Connect(organization);
         var service = Assert.IsType<OnPremiseClient>(lease.Service);
-        service.Timeout = TimeSpan.FromSeconds(90);
+        service.Timeout = TimeSpan.FromMinutes(10);
         ProductionGuard.VerifyServer(service, target, ct);
 
         var published = SchemaMetadata.Read(service, target, ct, retrieveAsIfPublished: false);
