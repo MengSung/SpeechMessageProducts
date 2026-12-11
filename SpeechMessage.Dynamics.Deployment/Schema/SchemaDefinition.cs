@@ -2,8 +2,8 @@
  * 檔案整體說明
  *
  * 目的與定位：本檔定義結構清單的純值資料契約，作為人工維護JSON、嚴格解析器與新增SDK引擎之間的唯一格式。
- * 主要功能：SchemaDefinition宣告格式版本、active phase、solution／publisher與new前綴，並保存分層載入的表單 manifest；SchemaEntity描述既有或新實體；
- * SchemaField描述型別、長度、必填、安全、日期、lookup及其明列Merge、phase與choice；BigInt與UniqueIdentifier只保留為已存在metadata的讀回型別，自訂欄位不得使用；Boolean只限CR-A-011；G2-2只有快照payload可用精確一百萬字元Memo；SchemaKey保留正式索引身份與有序欄位。
+ * 主要功能：SchemaDefinition宣告格式版本、active phase、通用變更單 scope 身份、solution／publisher與new前綴，並保存分層載入的表單 manifest；SchemaEntity描述既有或新實體；
+ * SchemaField描述型別、長度、必填、安全、日期、lookup及其明列Merge、phase與choice；BigInt與UniqueIdentifier只保留為已存在metadata的讀回型別，自訂欄位不得使用；Boolean限已核定的CR-A-011與變更單清冊；G2-2只有快照payload可用精確一百萬字元Memo；SchemaKey保留正式索引身份與有序欄位。
  * SchemaView可使用舊式not-null欄位清單，或以SchemaViewCondition宣告受限且型別檢查的FetchXML條件。
  * C-034 的教會顯示欄使用固定投影旗標，既有檢視省略預設值以保留雜湊。
  * 輸入輸出與依賴：SchemaFiles從JSON建立候選並完整驗證，SchemaPlanner比較server投影，SchemaDeploymentEngine依清單新增。
@@ -37,6 +37,18 @@ internal sealed record SchemaDefinition
     /// <summary>非空時代表明確限定的操作範圍，由 SchemaFiles 拒絕未知值並計入結構雜湊。</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? PhaseScope { get; init; }
+    /// <summary>通用變更單 scope 使用的唯一變更單編號；其他 schema 保持null以維持既有 canonical hash。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ChangeOrderId { get; init; }
+    /// <summary>通用部署鎖須與變更單相同的既有工作包代號；其他 schema 保持null。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? WorkPackage { get; init; }
+    /// <summary>變更單指定的測試組織名稱，plan 組織必須完全相同。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Organization { get; init; }
+    /// <summary>變更單指定的正式測試組織 ID，plan 與當輪 SDK server identity 必須一致。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? OrganizationId { get; init; }
     /// <summary>唯一未受管理solution名稱，不接受caller改成其他產品。</summary>
     public string Solution { get; init; } = "";
     /// <summary>首次建立solution且沒有相容發行者時使用的穩定publisher身份。</summary>

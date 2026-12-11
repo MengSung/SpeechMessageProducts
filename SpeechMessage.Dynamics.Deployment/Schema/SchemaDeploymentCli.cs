@@ -13,7 +13,7 @@
  * 02 §5.1 環境鎖、組織鎖、已發布 phase 10 與 UI／metadata 雙來源。只取樣，執行及續作證據保留於機器共享目錄。
  * --phase 11-calendar-sampling 只取原建行事曆表及一個八值欄。11-calendar-continuation 要求兩次正式收據、
  * 同輪完整讀回及受控 366 筆剩餘計畫，兩種動作皆須持有專用時間窗。
- * --phase cr-a-012 只載入 CR-A-012 差勤欄鍵清冊，plan／verify／apply 限 goodshepherd20；apply 同時要求 G3-4 環境鎖與既有組織寫鎖。
+ * --phase change-order-add-only 使用變更單 schema 自帶白名單，對既有實體只新增欄位／鍵；apply 同時要求該 schema 工作包環境鎖與既有組織寫鎖。
  * 此路由不接受任意 schema 路徑，也不把專用清冊權限擴大到一般 phase 11。
  * --phase 11-dateonly-recovery-5bbd7278 專供已回執事件，餘下唯一日期欄須驗八份原件、鮮讀、UI 及兩把寫鎖。
  * 固定 G3-0 事件的唯讀命令只重播十六份已鎖定的本機證據，另寫 371 筆尚缺操作與六個待驗檢視。
@@ -150,6 +150,7 @@ internal static class SchemaDeploymentCli
                 G3VenueBookingChangeOrder.Scope => SchemaFiles.LoadCrA011VenueBooking(root),
                 G3LeaveChangeOrder.Scope => SchemaFiles.LoadCrA012LeaveTransaction(root),
                 CrA013CourseChangeOrder.Scope => SchemaFiles.LoadCrA013CourseAuthority(root),
+                SchemaAddOnlyScope.Option => SchemaFiles.LoadChangeOrder(schemaPath!),
                 R2C024WeeklyPathChangeOrder.Scope => SchemaFiles.LoadR2C024WeeklyPath(root),
                 R2C024WeeklyPersistenceChangeOrder.Scope => SchemaFiles.LoadR2C024WeeklyPersistence(root),
                 G4ProductPhase.PlatformScope => SchemaFiles.LoadG4PlatformPhase(root, target.Name),
@@ -170,10 +171,18 @@ internal static class SchemaDeploymentCli
                 output.WriteLine("A scoped schema requires the matching explicit phase option.");
                 return 2;
             }
+            if (phase == SchemaAddOnlyScope.Option && (target.Kind != "test" || definition!.Organization != target.Name ||
+                !definition.OrganizationId.HasValue || definition.OrganizationId.Value == Guid.Empty))
+            {
+                output.WriteLine("Change-order scope does not match the selected test organization.");
+                return 2;
+            }
             var approved = planPath is null ? null : SchemaFiles.ReadPlan(planPath);
             var before = beforePath is null ? null : SchemaFiles.ReadBeforeSnapshot(beforePath);
             if (command == "apply" && phase == CrA013CourseChangeOrder.Scope)
                 CrA013CourseChangeOrder.RequireOnlyAdditions(approved!, definition!);
+            if (command == "apply" && phase == SchemaAddOnlyScope.Option)
+                SchemaAddOnlyScope.RequireOnlyAdditions(approved!, definition!);
             if (command == "apply" && phase == R2C024WeeklyPathChangeOrder.Scope)
                 R2C024WeeklyPathChangeOrder.RequireOnlyAdditions(approved!, definition!);
             if (command == "apply" && phase == R2C024WeeklyPersistenceChangeOrder.Scope)
@@ -188,7 +197,10 @@ internal static class SchemaDeploymentCli
             var environmentLockDirectory = Path.Combine(
                 Path.GetDirectoryName(DeploymentCli.GetSharedOrganizationLockDirectory())!, "locks");
             var environmentRemaining = TimeSpan.Zero;
-            var environmentLock = command == "apply" && phase == G3VenueBookingChangeOrder.Scope
+            var environmentLock = command == "apply" && phase == SchemaAddOnlyScope.Option
+                ? G3SamplingSdk.BorrowChangeOrderEnvironmentLock(environmentLockDirectory, DateTimeOffset.UtcNow,
+                    definition!.WorkPackage!, out environmentRemaining)
+                : command == "apply" && phase == G3VenueBookingChangeOrder.Scope
                 ? G3SamplingSdk.BorrowEnvironmentLock(environmentLockDirectory, DateTimeOffset.UtcNow,
                     out environmentRemaining, purpose: "CrA011VenueBooking")
                 : command == "apply" && phase == G3LeaveChangeOrder.Scope
@@ -225,7 +237,11 @@ internal static class SchemaDeploymentCli
                 ? Path.Combine(root, "d365", "snapshots", target.Name) : organizationArtifacts;
             EnsureNoLinks(destination);
             var operationRoot = DeploymentCli.CreateOperationDirectory(destination);
-            var engine = new SchemaDeploymentEngine(lease.Service, operationRoot, TimeProvider.System, target, catalog);
+            Action<Microsoft.Xrm.Sdk.OrganizationRequest, Exception>? failedRequestObserver = command == "apply"
+                ? (request, exception) => SchemaApplyFailureEvidence.Write(operationRoot, request, exception, TimeProvider.System.GetUtcNow())
+                : null;
+            var engine = new SchemaDeploymentEngine(lease.Service, operationRoot, TimeProvider.System, target, catalog,
+                failedRequestObserver);
             if (command == "export-metadata")
             {
                 _ = engine.Export(cancellationToken);
@@ -242,6 +258,8 @@ internal static class SchemaDeploymentCli
             if (command == "plan")
             {
                 var plan = engine.Plan(definition!, cancellationToken);
+                if (phase == SchemaAddOnlyScope.Option)
+                    SchemaAddOnlyScope.RequireOnlyAdditions(plan, definition!, requireOperations: false);
                 if (phase == CrA013CourseChangeOrder.Scope)
                     CrA013CourseChangeOrder.RequireOnlyAdditions(plan, definition!);
                 if (phase == R2C024WeeklyPathChangeOrder.Scope)
@@ -776,7 +794,7 @@ internal static class SchemaDeploymentCli
                 F12ReservationSchema.Option or
                 G2KeyColumnPhase.Option or G2ProductPhase.Option or G3ProductPhase.Option or G3ProductPhase.ReadOnlyOption or
                 G4ProductPhase.PlatformScope or G4ProductPhase.PlatformFirstOption or G4ProductPhase.LifecycleScope or G5ProductPhase.ReadOnlyOption or G5ProductPhase.FirstOption or G5SurveyRecovery.Option or
-                G4ProductPhase.LifecyclePersistenceScope or G3VenueBookingChangeOrder.Scope or G3LeaveChangeOrder.Scope or CrA013CourseChangeOrder.Scope or R2C024WeeklyPathChangeOrder.Scope or R2C024WeeklyPersistenceChangeOrder.Scope or
+                G4ProductPhase.LifecyclePersistenceScope or G3VenueBookingChangeOrder.Scope or G3LeaveChangeOrder.Scope or CrA013CourseChangeOrder.Scope or SchemaAddOnlyScope.Option or R2C024WeeklyPathChangeOrder.Scope or R2C024WeeklyPersistenceChangeOrder.Scope or
                 G3SamplingPhase or G3SamplingRecovery.Phase or G3CalendarSamplingExecution.Phase or G3CalendarContinuationPhase) phase = value;
             else return false;
         }
@@ -814,6 +832,9 @@ internal static class SchemaDeploymentCli
                 (command is "plan" or "verify" && plan is null || command == "apply" && plan is not null);
         if (phase == CrA013CourseChangeOrder.Scope)
             return expectedOrganization == CrA013CourseChangeOrder.Organization && schema is null && before is null &&
+                (command is "plan" or "verify" && plan is null || command == "apply" && plan is not null);
+        if (phase == SchemaAddOnlyScope.Option)
+            return (expectedOrganization is "goodshepherd20" or "construction" or "association") && schema is not null && before is null &&
                 (command is "plan" or "verify" && plan is null || command == "apply" && plan is not null);
         if (phase == R2C024WeeklyPathChangeOrder.Scope)
             return expectedOrganization == R2C024WeeklyPathChangeOrder.Organization && schema is null && before is null &&

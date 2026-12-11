@@ -1,0 +1,16 @@
+# 需求
+
+把部署工具中逐變更單增加的 CLI 路由，收斂為可共用的既有實體只新增欄位與鍵範圍。變更單 schema 檔案提供實體、欄位、鍵、型別及選項白名單，部署工具依當輪 Published metadata 與 plan 驗證實際操作。
+
+套用失敗時，證據須保存失敗 SDK request 類型及不含秘密的 fault detail。未知或可能含秘密的本文不得原樣落盤。既有 CR-A-014 apply 已部分成功，禁止重送原 plan，需以 after export 及 SDK verify 對帳。
+
+新 schema 欄位不得使用自訂 BigInt 或 UniqueIdentifier。業務版本以 19 位數字字串左補零，GUID 以 36 字元字串保存。
+
+## 驗收條件
+
+- 共用 scope 僅接受既有 entity 上明列的新欄位與新鍵，拒絕新舊實體混淆、更新、刪除、其他操作、schema/plan 越界及組織不符。
+- 白名單由變更單 schema 定義，不新增每單專用 CLI 分支。
+- 故障回執記錄 SDK request 類型與有界、經秘密遮罩的 fault detail，原始例外仍交既有錯誤回報 owner。
+- CR-A-014 失敗後已讀回的結構由證據確認，不重送舊 plan。
+- A、B 收到欄型及 adapter 對齊通知。
+- 外部雙模型審查保持未完成，不宣告通過。

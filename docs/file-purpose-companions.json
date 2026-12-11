@@ -1,6 +1,7 @@
 {
   "d365/schema/r2-c-024-weekly-path.schema.json": "R2-C-024 的固定單欄 D365 候選，只新增或納入既有 new_group_present_weekly_report.new_nodepathsnapshot Memo(4000)，明示欄位稽核。只允許 goodshepherd20 專用部署路由讀取，避免 phase 10 其他尚未排程的結構進入本次 plan；JSON 不含連線、業務資料或秘密。",
   "d365/schema/r2-c-024-weekly-persistence.schema.json": "R2-C-024 剩餘週報欄與快照實體的固定只新增候選，包含出席人數、保留期限／狀態及 UserOwned／Audit／Concurrency 週快照與教會＋週鍵。只允許 goodshepherd20 專用 phase 10 scope 載入，防止整份 G2 phase 10 批次進入此 plan；不含業務列、連線或憑證。",
+  "d365/schema/cr-a-014-billing.schema.json": "CR-A-014 G4-1 goodshepherd20 既有表只新增清冊，經共用 change-order-add-only scope 讀取，實體／欄／鍵白名單由此 schema 定義。既有 Active 鍵欄序保持原樣，版次使用 String(19) 左補零，GUID 使用標準 D 格式 String(36)，不得新增自訂 BigInt 或 UniqueIdentifier。JSON 僅描述中繼資料，不含付款業務列、商戶訂單、憑證或秘密。每次 apply 前須使用 fresh Published export 和新 plan，完成 verify 後保存 Published readback。",
   "SpeechMessageProducts.GoodShepherd2.Web/Daily/Seed/verses-cuv.json": "保存 G2-1 的 500 節繁體新標點和合本公版經文。每列為穩定代碼、中文出處、原版單節經文和譯本，供授權測試組織的經文匯入使用。由同目錄產生器核對 eBible.org VPL 原始壓縮檔雜湊後確定性產出，支援 --check 核對位元組。純資料，不接觸教會身分、連線或登入資料，也不執行匯入。",
   "SpeechMessage.Dynamics.Deployment.Tests/Fixtures/gs2-cx026-wire-replay.json": "保存 CX-026 四欄一鍵首寫後的已發布純值節錄，由報告中的完整前後 wire SHA 錨定。包含四欄、名稱衍生欄、同一關聯雙端及 Active 鍵，共 610 個新增節點，並保留首寫前表序號及稽核哨兵。供離線精確補值回歸，無登入、業務列、機密或發布授權。",
   "SpeechMessageProducts.GoodShepherd2.Web/Menus/Templates/templates.json": "G1-4 唯讀來源目錄清冊，記錄核准 019 角色 PNG、010 獨立範例與兩 Logo、S-A／試用樣式來源、固定角色／版本與 11.2 熱區。啟動時須完整核對相對檔名、SHA-256、尺寸、動作、邊界及非重疊後才提供 snapshot，不含 channel secret／userId 或業務資料。",
