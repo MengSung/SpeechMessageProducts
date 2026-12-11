@@ -140,6 +140,12 @@ internal static class GoodShepherd2LaneComposition
                 services.TryAddScoped<Leave.D365LeaveEntryOptions>();
                 services.TryAddScoped<Leave.ILeaveEntryOptions>(provider =>
                     provider.GetRequiredService<Leave.D365LeaveEntryOptions>());
+                if (services.Any(descriptor => descriptor.ServiceType == typeof(IAccessPolicy)))
+                {
+                    services.TryAddScoped<Leave.D365LeaveTypeDefaultAuthority>();
+                    services.Replace(ServiceDescriptor.Scoped<SpeechMessageProducts.GoodShepherd.Core.Leave.ILeaveTypeDefaultAuthority>(
+                        provider => provider.GetRequiredService<Leave.D365LeaveTypeDefaultAuthority>()));
+                }
 
                 if (services.Any(descriptor => descriptor.ServiceType == typeof(SchedulingOptions)))
                 {

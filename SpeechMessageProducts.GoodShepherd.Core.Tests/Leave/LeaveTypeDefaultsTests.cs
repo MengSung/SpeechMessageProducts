@@ -92,17 +92,19 @@ public sealed class LeaveTypeDefaultsTests
             "\"rules\":{", "\"rules\":{\"minimumMinutes\":60,"))));
     }
 
-    /// <summary>暫定 GS-D8 v1 不可在無教會確認輸入的端點操作中呼叫任何持久權威。</summary>
+    /// <summary>固定 v1 暫定範本可送入冪等 seed 權威，但不得被標為已確認或作為有效選項。</summary>
     [Fact]
-    public async Task Initialize_ProvisionalTemplateFailsClosedBeforeAuthorityCall()
+    public async Task Initialize_ProvisionalTemplateCallsAuthorityWithoutPromotingRules()
     {
         var authority = new RecordingAuthority();
         var defaults = new LeaveTypeDefaults(authority);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            defaults.InitializeAsync(new LeaveActorScope(Guid.NewGuid(), Guid.NewGuid()), CancellationToken.None));
+        await defaults.InitializeAsync(new LeaveActorScope(Guid.NewGuid(), Guid.NewGuid()), CancellationToken.None);
 
-        Assert.Equal(0, authority.Calls);
+        Assert.Equal(1, authority.Calls);
+        Assert.Equal(6, authority.Templates.Count);
+        Assert.All(authority.Templates, template =>
+            Assert.Equal(LeaveTypeDefaultStatus.PendingChurchConfirmation, template.Rules.Status));
     }
 
     /// <summary>組出單測隔離的來源與原列，不持有任何正式政策資料。</summary>
@@ -129,12 +131,14 @@ public sealed class LeaveTypeDefaultsTests
     private sealed class RecordingAuthority : ILeaveTypeDefaultAuthority
     {
         public int Calls { get; private set; }
+        public IReadOnlyList<LeaveTypeDefault> Templates { get; private set; } = Array.Empty<LeaveTypeDefault>();
 
         /// <summary>記錄是否越過初始化前的暫定狀態閘門。</summary>
         public Task EnsureInitializedAsync(LeaveActorScope actor, IReadOnlyList<LeaveTypeDefault> templates,
             CancellationToken cancellationToken)
         {
             Calls++;
+            Templates = templates;
             return Task.CompletedTask;
         }
     }

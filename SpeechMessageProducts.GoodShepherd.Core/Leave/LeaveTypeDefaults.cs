@@ -1,9 +1,9 @@
 /*
  * 檔案整體說明
- * 目的與定位：G3-4 解析線 C 提供的固定 GS-D8 假別範本，並把經明確教會確認的規則交權威側原子建立。
+ * 目的與定位：G3-4 解析線 C 提供的固定 GS-D8 假別範本，並把版本化暫定範本交權威側冪等保存。
  * 主要功能與流程：完整讀取並檢查 schema、來源版本、暫定狀態、員工資格、額度待確認標記、正式代碼／版次與重複鍵，
- * 再以型別化規則傳給權威介面。現行 v1 全為暫定範本，沒有教會確認輸入，初始化會在任何資料端呼叫前拒絕。
- * 使用邊界與維護：只接受組件內固定名稱及 v1 唯一欄位形狀。缺來源或仍暫定時拒絕啟用；沒有推定假別、法定天數或代入欄位。
+ * 再以型別化規則傳給權威介面。現行 v1 全為暫定範本，權威可保存版本但不可將它們視為有效政策或可用選項。
+ * 使用邊界與維護：只接受組件內固定名稱及 v1 唯一欄位形狀。缺來源或規則未驗證時拒絕保存；沒有推定假別、法定天數或代入欄位。
  * 資源及驗證：一次資源流及 JSON 文件驗完即釋放，資料端接獨立快照，沒有背景工作或跨教會共享輸入。
  * 測試使用合成清冊驗缺件、版本、重複鍵及同案重送；實際 D365 僅由通過權威交易的 adapter 寫入。
  */
@@ -59,17 +59,17 @@ public sealed record LeaveTypeDefault(string Code, int Version, string Name, Dat
     public LeaveTypeDefaultRules Rules { get; init; } = LeaveTypeDefaultRules.Unverified;
 }
 
-/// <summary>第一次啟用的唯一耐久 owner，在同一交易檢查當次管理授權與是否已啟用。</summary>
+/// <summary>GS-D8 版本化範本的唯一耐久 owner，保存時保留待確認狀態且不得自行啟用政策。</summary>
 public interface ILeaveTypeDefaultAuthority
 {
     /// <summary>
-    /// 只在同教會已明確確認規則後按教會、代碼、版次建立。此入口不得將暫定模板轉成已生效政策。
-    /// 資料衝突中止；回覆遺失只讀原結果。
+    /// 按教會、代碼、版次冪等建立或核對固定範本。待確認規則可被保存，但不可轉成已生效政策或選項。
+    /// 不同內容的既有同鍵列必須拒絕；回覆遺失只讀原鍵，不另建第二份。
     /// </summary>
     Task EnsureInitializedAsync(LeaveActorScope actor, IReadOnlyList<LeaveTypeDefault> templates, CancellationToken cancellationToken);
 }
 
-/// <summary>一次明確啟用時從固定清冊讀取，不在讀取頁面或背景自動啟用任何教會。</summary>
+/// <summary>一次經 F8 授權的明確初始化操作讀取固定清冊，保存暫定版次但不自動啟用假別。</summary>
 public sealed class LeaveTypeDefaults(ILeaveTypeDefaultAuthority authority)
 {
     private const string ResourceName = "SpeechMessageProducts.GoodShepherd.Core.Leave.leave-types.json";
@@ -97,8 +97,8 @@ public sealed class LeaveTypeDefaults(ILeaveTypeDefaultAuthority authority)
         }
         var templates = Parse(buffer);
         cancellationToken.ThrowIfCancellationRequested();
-        if (templates.Count == 0 || templates.Any(template => template.Rules.Status != LeaveTypeDefaultStatus.Confirmed))
-            throw new InvalidOperationException("The church has not confirmed the leave type rules.");
+        if (templates.Count == 0 || templates.Any(template => template.Rules.Status == LeaveTypeDefaultStatus.Unverified))
+            throw new InvalidOperationException("The leave type template contains an unverified rule.");
 
         return authority.EnsureInitializedAsync(actor, templates, cancellationToken);
     }

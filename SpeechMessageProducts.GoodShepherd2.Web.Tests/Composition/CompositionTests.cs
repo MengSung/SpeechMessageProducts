@@ -157,6 +157,8 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
                 app.Services.GetRequiredService<IBillingContactAdministration>());
             Assert.IsType<DashboardAccessAuthority>(
                 app.Services.GetRequiredService<IDashboardAccessAuthority>());
+            Assert.IsType<D365LeaveTypeDefaultAuthority>(
+                app.Services.GetRequiredService<SpeechMessageProducts.GoodShepherd.Core.Leave.ILeaveTypeDefaultAuthority>());
             Assert.IsType<D365DashboardDataAuthority>(
                 app.Services.GetRequiredService<SpeechMessageProducts.GoodShepherd.Core.Dashboard.IDashboardDataAuthority>());
             Assert.IsType<D365QuotaLedgerFactory>(app.Services.GetRequiredService<IQuotaLedgerFactory>());
