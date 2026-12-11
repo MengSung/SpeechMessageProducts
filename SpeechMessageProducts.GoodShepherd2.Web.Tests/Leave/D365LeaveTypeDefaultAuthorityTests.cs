@@ -168,7 +168,8 @@ public sealed class D365LeaveTypeDefaultAuthorityTests
         ["new_code"] = template.Code,
         ["new_version"] = template.Version,
         ["new_rules"] = template.RulesJson,
-        ["new_effectivefrom"] = template.EffectiveFrom
+        ["new_effectivefrom"] = template.EffectiveFrom,
+        ["statecode"] = new OptionSetValue(0)
     };
 
     /// <summary>F8 合成全租戶允許只用於確認權威是否碰到通過前置，不會發送或保留使用者資料。</summary>
@@ -278,7 +279,10 @@ public sealed class D365LeaveTypeDefaultAuthorityTests
         foreach (var request in transaction.Requests)
         {
             var create = Assert.IsType<CreateRequest>(request);
-            rows.Add(create.Target);
+            var stored = new Entity(create.Target.LogicalName, create.Target.Id);
+            foreach (var attribute in create.Target.Attributes) stored[attribute.Key] = attribute.Value;
+            stored["statecode"] = new OptionSetValue(0);
+            rows.Add(stored);
         }
         if (loseReply) throw new IOException("Synthetic reply loss after atomic commit.");
         return new ExecuteTransactionResponse();

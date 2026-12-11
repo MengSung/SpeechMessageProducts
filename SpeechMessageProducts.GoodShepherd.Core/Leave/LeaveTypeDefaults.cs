@@ -78,7 +78,7 @@ public sealed class LeaveTypeDefaults(ILeaveTypeDefaultAuthority authority)
     /// <summary>Host 啟動時只核對同一組件的固定資源是否存在，不讀任何教會資料。</summary>
     public static bool HasEmbeddedSource => typeof(LeaveTypeDefaults).Assembly.GetManifestResourceInfo(ResourceName) is not null;
 
-    /// <summary>由固定主機的已驗管理流程呼叫；輸入授權仍由交易檢查。缺資源無法進入資料層。</summary>
+    /// <summary>由固定主機的 F8 已驗管理流程呼叫；權威會再次核對租戶、F8 與同工。缺資源不進入資料層。</summary>
     public Task InitializeAsync(LeaveActorScope actor, CancellationToken cancellationToken)
     {
         actor.Validate();

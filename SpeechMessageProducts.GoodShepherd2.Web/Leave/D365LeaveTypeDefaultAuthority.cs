@@ -232,6 +232,7 @@ internal sealed class D365LeaveTypeDefaultAuthority(IDataverseConnectionManager 
     private static void EnsureSame(Entity row, Guid tenantId, LeaveTypeTemplateRow expected)
     {
         if (row.LogicalName != EntityName || row.Id == Guid.Empty ||
+            row.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0 ||
             row.GetAttributeValue<EntityReference>(TenantField) is not { LogicalName: "account" } tenant || tenant.Id != tenantId ||
             row.GetAttributeValue<string>(CodeField) != expected.Code ||
             row.GetAttributeValue<int?>(VersionField) != expected.Version ||
