@@ -398,6 +398,14 @@ internal static class GoodShepherd2LaneComposition
                 provider.GetRequiredService<IDataverseConnectionManager>(),
                 provider.GetRequiredService<LineMessagingProcessor.Core.ChannelPool.IChannelCredentialSource>(),
                 provider.GetRequiredService<LineChannelUsageReader>()));
+            if (Guid.TryParseExact(configuration[VerificationHosting.PlatformAccountKey], "D", out var dashboardAccountId) &&
+                dashboardAccountId != Guid.Empty &&
+                Guid.TryParseExact(configuration["Dashboard:DataBindingId"], "D", out var dashboardBindingId) &&
+                dashboardBindingId != Guid.Empty)
+            {
+                services.TryAddSingleton(new DashboardDataBinding(dashboardAccountId, dashboardBindingId));
+                services.TryAddSingleton<IDashboardDataAuthority, D365DashboardDataAuthority>();
+            }
             if (services.Any(descriptor => descriptor.ServiceType == typeof(IAccessPolicy)) &&
                 services.Any(descriptor => descriptor.ServiceType == typeof(SpeechMessage.Liff.AspNetCore.ILiffActorResolver)) &&
                 services.Any(descriptor => descriptor.ServiceType == typeof(SpeechMessage.Liff.AspNetCore.LiffOptions)))

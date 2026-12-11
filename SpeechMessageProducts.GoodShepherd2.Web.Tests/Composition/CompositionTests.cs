@@ -4,7 +4,7 @@
 主要流程：以真實 Program.BuildApplication、Kestrel、F6 verifier/filter/router 與 EndpointDataSource 驗證線入口、
 匿名路由清單、未授權拒絕、404、LIFF 身分對應 A/B 教會及跨教會拒絕；含 GUID 及整數年度路由，純 Dispatcher 測試使用合成 handler/envelope。
 故障注入：重複組合呼叫、衝突與互為前綴 postback prefix、非法／缺少 lane JSON、未知事件、匿名受保護路由、跨教會 ping、合成 endpoint probe。
-決定性斷言：固定 goodshepherd20 Program.BuildApplication 組合根能解析課程、管理員綁定、奉獻含 callback lookup、場地、差勤選項、帳務、G4-1 F4 recovery／execution durable store、F5 D1 接點、G4-2 authority、G4-3 D365 帳本／對帳 adapter 與具名 F4 handler、G4-4 F6/F8 adapter；G4-4 只證明即時授權轉接可由 AddLaneA 解析，不代表缺少共同來源契約的 IDashboardDataAuthority 已接通。所有 adapter 解析測試使用嚴格替身，不觸發資料列或網路 I/O；JesusTest 組態以嚴格合成銀行 gateway、原單 query gateway 與零容量查詢替身解析 OfferingCheckout，不呼叫外部付款；D1 dispatcher 與 fail-closed recipient authority 可解析，缺少交付權威時不得呼叫 F5；現有真實 Kestrel Host 上線 A 匿名路由回 401／403 而非 503；啟動驗證前 queue 尚未啟動、同優先序衝突被拒、未知事件零 handler/fallback invocation、匿名清單含唯讀 GET `/api/liff/config` 與具名 callback POST，未註冊奉獻 callback 固定回 403；A/B 回應 tenant 各自唯一、A0 資訊頁使用相對連結保留原教會與 SpeechMessageOa 各自 base path、停止後 Kestrel port 可重綁、Host Stopped 與 temp root 清理。
+決定性斷言：固定 goodshepherd20 Program.BuildApplication 組合根能解析課程、管理員綁定、奉獻含 callback lookup、場地、差勤選項、帳務、G4-1 F4 recovery／execution durable store、F5 D1 接點、G4-2 authority、G4-3 D365 帳本／對帳 adapter 與具名 F4 handler、G4-4 F6/F8 及快照資料 authority；啟用營運儀表板的合成組態下，F4 對帳與快照工作都必須已登記。所有 adapter 解析測試使用嚴格替身，不觸發資料列或網路 I/O；JesusTest 組態以嚴格合成銀行 gateway、原單 query gateway 與零容量查詢替身解析 OfferingCheckout，不呼叫外部付款；D1 dispatcher 與 fail-closed recipient authority 可解析，缺少交付權威時不得呼叫 F5；現有真實 Kestrel Host 上線 A 匿名路由回 401／403 而非 503；啟動驗證前 queue 尚未啟動、同優先序衝突被拒、未知事件零 handler/fallback invocation、匿名清單含唯讀 GET `/api/liff/config` 與具名 callback POST，未註冊奉獻 callback 固定回 403；A/B 回應 tenant 各自唯一、A0 資訊頁使用相對連結保留原教會與 SpeechMessageOa 各自 base path、停止後 Kestrel port 可重綁、Host Stopped 與 temp root 清理。
 資源與隔離：Host fixture 每案單一 owner，使用 loopback 動態埠、隔離組態／DI、合成 HTTP verifier、假時鐘及推播，
 不讀 machine environment/User Secrets、不連 D365、SQL、LINE 或金流；`IAsyncLifetime` 確保 Stop／Dispose 後清理。
 離線合成結果不代表 LiveGS2 或手機驗收；修改後以 Release Web.Tests 與 node 路由測試驗證。
@@ -84,6 +84,11 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
         var builder = WebApplication.CreateBuilder();
         builder.Configuration["Channels:OrganizationId"] = "ec4d281b-bbe7-f111-8cce-00155d007916";
         builder.Configuration["Quota:ReconcileEnabled"] = "true";
+        builder.Configuration["Dashboard:Enabled"] = "true";
+        builder.Configuration["ThreeProducts:Line:SpeechMessageLogin:ChannelId"] = "2012805181";
+        builder.Configuration["ThreeProducts:Line:SpeechMessageLogin:LiffId"] = "test-liff";
+        builder.Configuration["GoodShepherd2:Onboarding:PlatformAccountId"] = "11111111-1111-1111-1111-111111111111";
+        builder.Configuration["Dashboard:DataBindingId"] = "22222222-2222-2222-2222-222222222222";
         builder.Configuration["GoodShepherd2:Onboarding:CardReturn:Profile"] = "JesusTest";
         builder.Configuration["GoodShepherd2:Onboarding:CardReturn:RequestsPerMinute"] = "120";
         builder.Configuration["GoodShepherd2:Onboarding:CardReturn:ConcurrentQueries"] = "32";
@@ -152,6 +157,8 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
                 app.Services.GetRequiredService<IBillingContactAdministration>());
             Assert.IsType<DashboardAccessAuthority>(
                 app.Services.GetRequiredService<IDashboardAccessAuthority>());
+            Assert.IsType<D365DashboardDataAuthority>(
+                app.Services.GetRequiredService<SpeechMessageProducts.GoodShepherd.Core.Dashboard.IDashboardDataAuthority>());
             Assert.IsType<D365QuotaLedgerFactory>(app.Services.GetRequiredService<IQuotaLedgerFactory>());
             Assert.IsType<D365QuotaReconcilePort>(app.Services.GetRequiredService<IQuotaReconcilePort>());
             Assert.Same(app.Services.GetRequiredService<LineMessagingProcessor.Core.LineChannelUsageReader>(),
@@ -159,6 +166,9 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
             using (var scope = app.Services.CreateScope())
                 Assert.Contains(scope.ServiceProvider.GetServices<IScheduledJobHandler>(),
                     handler => handler.Name == "quota-reconcile");
+            using (var scope = app.Services.CreateScope())
+                Assert.Contains(scope.ServiceProvider.GetServices<IScheduledJobHandler>(),
+                    handler => handler.Name == "operations-dashboard");
             Assert.IsType<D365BillingD1RecipientAuthority>(
                 app.Services.GetRequiredService<IBillingD1RecipientAuthority>());
             Assert.IsType<D365AdminInviteCurrentScope>(
