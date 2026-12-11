@@ -1,14 +1,16 @@
 /*
 檔案整體說明
-目的與定位：驗證 G2-3 關懷的 Lane B 組合根只在依賴齊備時解析純 Core 操作與 F4 handler。
-主要功能與流程：使用記憶體服務替身建立 AddLaneB 的最小 Host 組合，檢查偵測、派送、升級及自動結案服務解析，
-並在缺少交易、時鐘或權威來源時確定不部分註冊。測試不呼叫排程器、Dataverse 或 LINE。
+目的與定位：驗證 G2-3 關懷的 Lane B 組合根只在固定 goodshepherd20 及相依服務齊備時註冊 D365 adapter、純 Core 操作與 F4 handler。
+主要功能與流程：使用記憶體服務替身建立 AddLaneB 的 Host 組合，檢查固定測試組織可解析 Care task transaction、operations、dispatch authority，
+以及偵測／派送 F4 handler 與升級／自動結案 Core 操作；錯誤組織、缺少交易、時鐘或偵測來源時確認不越界註冊。
+測試只建構 DI 容器，不呼叫排程器、Dataverse 或 LINE，無法證明資料列交易、F4 持久工作、Published 欄鍵或正式派送已完成。
 使用邊界與維護：每個測例獨立建立 DI 容器；替身只提供本案解析所需的無狀態契約，不保存請求、租戶資料或背景工作。
-本測試保護純操作與 F4 handler 的 AddLaneB 啟用條件及解析契約，不代表正式資料交易、F4 持久工作登記、D365 欄鍵或測試站部署已驗收。
+本測試保護固定組織 adapter 的 AddLaneB 啟用條件、偵測／派送 handler 的 F4 路由及 Core 操作解析契約，不代表正式資料交易、升級／自動結案 F4 排程、F4 持久工作、D365 欄鍵或測試站部署已驗收。
 */
 using LineMessagingProcessor.Core.Gateway;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Moq;
 using SpeechMessage.Localization;
 using SpeechMessage.Scheduling;
@@ -115,8 +117,56 @@ public sealed class CareHostCompositionTests
             handler => handler is CareDetectionHandler);
     }
 
+    /// <summary>固定 goodshepherd20 下解析所有 Care D365 adapters 與可安全執行 gate 的 F4 handler；錯誤部署不註冊資料端。</summary>
+    [Fact]
+    public void AddLaneB_RegistersCareD365AdaptersAndF4HandlersOnlyForApprovedOrganization()
+    {
+        var builder = CreateBuilder(includeDetectionAuthority: false, addLaneB: false);
+        builder.Configuration["Channels:OrganizationId"] = OrganizationId.ToString("D");
+        builder.Services.RemoveAll<ICareTaskTransactions>();
+        builder.Services.RemoveAll<ICareDispatchAuthority>();
+        builder.Services.AddSingleton(Mock.Of<IDataverseConnectionManager>());
+        builder.Services.AddSingleton<ILinePushGateway>(Mock.Of<ILinePushGateway>());
+
+        LaneBComposition.AddLaneB(builder);
+        using var provider = BuildServices(builder);
+        using var scope = provider.CreateScope();
+
+        Assert.IsType<D365CareTaskTransactions>(scope.ServiceProvider.GetRequiredService<ICareTaskTransactions>());
+        Assert.IsType<D365CareOperations>(scope.ServiceProvider.GetRequiredService<ICareOperations>());
+        Assert.IsType<D365CareDispatchAuthority>(scope.ServiceProvider.GetRequiredService<ICareDispatchAuthority>());
+
+        var handlers = scope.ServiceProvider.GetServices<IScheduledJobHandler>().ToArray();
+        Assert.Contains(handlers, handler => handler is CareDetectionHandler);
+        Assert.Contains(handlers, handler => handler is CareDispatchJob);
+        Assert.IsType<CareEscalationJob>(scope.ServiceProvider.GetRequiredService<CareEscalationJob>());
+        Assert.IsType<CareAutoCloseHandler>(scope.ServiceProvider.GetRequiredService<CareAutoCloseHandler>());
+    }
+
+    /// <summary>Channels 組織與固定 D365 部署不一致時，不可註冊任何 Care D365 資料端或 F4 handler。</summary>
+    [Fact]
+    public void AddLaneB_DoesNotRegisterCareD365AdaptersForAnotherOrganization()
+    {
+        var builder = CreateBuilder(includeDetectionAuthority: false, addLaneB: false);
+        builder.Configuration["Channels:OrganizationId"] = Guid.NewGuid().ToString("D");
+        builder.Services.RemoveAll<ICareTaskTransactions>();
+        builder.Services.RemoveAll<ICareDispatchAuthority>();
+        builder.Services.AddSingleton(Mock.Of<IDataverseConnectionManager>());
+        builder.Services.AddSingleton<ILinePushGateway>(Mock.Of<ILinePushGateway>());
+
+        LaneBComposition.AddLaneB(builder);
+        using var provider = BuildServices(builder);
+        using var scope = provider.CreateScope();
+
+        Assert.Null(scope.ServiceProvider.GetService<ICareTaskTransactions>());
+        Assert.Null(scope.ServiceProvider.GetService<ICareOperations>());
+        Assert.Null(scope.ServiceProvider.GetService<ICareDispatchAuthority>());
+        Assert.DoesNotContain(scope.ServiceProvider.GetServices<IScheduledJobHandler>(),
+            handler => handler is CareDetectionHandler or CareDispatchJob);
+    }
+
     /// <summary>建立明確政策設定及核定測試組織，避免 AddLaneB 從執行環境推導關懷門檻。</summary>
-    private static WebApplicationBuilder CreateBuilder(bool includeDetectionAuthority)
+    private static WebApplicationBuilder CreateBuilder(bool includeDetectionAuthority, bool addLaneB = true)
     {
         var builder = WebApplication.CreateBuilder();
         builder.Configuration["Care:Detection:RecentWeeks"] = "6";
@@ -133,7 +183,8 @@ public sealed class CareHostCompositionTests
         builder.Services.AddSingleton(Mock.Of<ILinePushGateway>());
         if (includeDetectionAuthority)
             builder.Services.AddSingleton<ICareDetectionSource, EmptyDetectionSource>();
-        LaneBComposition.AddLaneB(builder);
+        if (addLaneB)
+            LaneBComposition.AddLaneB(builder);
         return builder;
     }
 

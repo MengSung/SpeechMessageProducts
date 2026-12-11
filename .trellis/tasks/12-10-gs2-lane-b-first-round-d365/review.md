@@ -1,5 +1,7 @@
 # 審查紀錄
 
+2026-12-11 18:18 Asia/Taipei (UTC+08:00)｜本機覆核 G2-3 AddLaneB Care adapters。固定 goodshepherd20 下新增的三個 D365 adapter 均可解析；錯誤 Channels 組織時資料端不註冊。相關 Care Web Release 152／152 通過，文件說明 3,360／0，git diff --check 通過。D365 adapters 保留 Published metadata／權威缺件 fail closed。升級／自動結案 Core services 尚無耐久 F4 work source，故不宣稱已登記；沒有 D365／LINE 呼叫或 LiveGS2。外部雙模型審查因供應商額度不足未完成。
+
 2026-12-10 14:55 Asia/Taipei (UTC+08:00)｜外部雙模型審查因供應商額度不足未完成。依使用者既有指示，未呼叫 Gemini、Claude 或外部模型執行器，也未將本地檢查標記成雙模型通過。
 
 本輪 G2-4 Host 組合變更由本機 Release 定向測試覆核 10／10 通過。全方案重基後守門及後續整合版本仍待完成，本紀錄不代表最終審查或交付驗收。

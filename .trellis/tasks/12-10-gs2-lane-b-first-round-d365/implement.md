@@ -51,3 +51,10 @@
 - 線 C 17:35 fresh Published snapshot 中，三個 G2-1 Prayer／Proxy 候選實體均不存在。
 - 現行 Prayer／Proxy transaction builder 是純離線候選，缺實際 D365 writer、發布欄鍵與同交易 F6／F8／Channel／Contact／Group authority fencing。禁止以分離讀取或對 Audit=true Contact／list／pastoralnode 同值更新冒充 fence。
 - 已通知線 C 進行只新增 plan／readback 並交付可用的交易權威 fence 契約。線 B 不中斷其他包，接續 G2-3。
+
+## 2026-12-11 18:18 Asia/Taipei (UTC+08:00) G2-3 AddLaneB 接線續作
+
+- 在 `AddLaneB` 加入固定 goodshepherd20 的 `ICareTaskTransactions`、`ICareOperations`、`ICareDispatchAuthority` D365 adapter 註冊。
+- Care detection／dispatch F4 handler 仍各由正式來源、交易、排程與 LINE gateway 的組合條件控制；升級及自動結案目前仍只有 Core service，不能宣稱已登記 F4 工作。
+- Release Care 組合測試 9／9，相關 Web Care 測試 152／152 通過；TRX SHA-256 `D3B5F92709B71D11458222FC4BAB68BA8E24F26D06B6CD1AC8BB4CD8FC678985`，路徑 `C:/ProgramData/SpeechMessage/evidence/gs2/G2-3/lane-b-20261211-care-composition/g23-care-composition-release.trx`。
+- 文件說明 3,360／0，`git diff --check` 通過。Published metadata 仍缺 `new_originalgroupid`、CareLog operation Active key 與 `new_caredeliveryoutbox`，所有業務資料列操作保持 fail closed。下一步完成 G2-3 可安全的 F4 work source／宿主接線，再核對線 C 新讀回。
