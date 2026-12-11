@@ -11,3 +11,9 @@
 
 
 2026-12-11 16:36 Asia/Taipei (UTC+08:00) 欄型統一定向 Release 7 類測試 58／58 通過，含行事曆來源 String(36)/String(19) gate、Care D19 fence candidate、G4-5 GUID/D19 與 metadata gate、週快照 Published key／主鍵型別 gate、週報欄位讀回測試。python tools/RepoQuality/check_file_documentation.py 檢查 3,360 檔、0 失敗；Changed UTF-8／CRLF 守門檢查 17 檔、0 問題；git diff --check 通過。外部雙模型審查因供應商額度不足未完成，未標記通過，未呼叫外部模型。G2-2 LiveGS2 只通過快照建立、CAS 換版、讀回及精確清理；週報因 g201 歷史 List mapping 為 0 在寫入前拒絕，整包仍未完成。
+
+
+2026-12-11 16:50 Asia/Taipei (UTC+08:00) 共用整合工作樹 B 產物已與線 B 追蹤版本核對，已保全於線 B 提交並移除整合樹重複副本；A 的 Greeting／Members 變更與 C 的進度／報告檔保留原樣，協助單已通知 A 清理其 owner 檔並通知 C 整合前置尚未全乾淨。
+
+
+2026-12-11 16:55 Asia/Taipei (UTC+08:00) G2-2 已依線 B 接手更新進度 JS 與 90，狀態明確維持「實機待補（資料端未接）」。完整 Web.Tests Release 2,850／2,850 通過，零失敗／略過；ProgressPage 28／28、JS syntax、文件說明 3,360／0、Changed encoding 17／0 與差異格式檢查通過。G2-2 LiveGS2 只有週快照生命週期通過，週報因牧養節點與歷史 List mapping 為零在寫入前拒絕，未完成整包實機驗收。

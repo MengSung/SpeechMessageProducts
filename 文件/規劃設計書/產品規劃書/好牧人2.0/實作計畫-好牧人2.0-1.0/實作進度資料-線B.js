@@ -16,7 +16,7 @@ window.GS2_PROGRESS.B = {
 
   lane: 'B',
 
-  lastUpdated: '2026-12-11T13:22:00+08:00',
+  lastUpdated: '2026-12-11T16:50:00+08:00',
 
   packages: {
 
@@ -32,7 +32,7 @@ window.GS2_PROGRESS.B = {
 
 
 
-    'G2-2': { status: '實機待補（資料端未接）', started: '2026-12-11 09:12 Asia/Taipei (UTC+08:00)', finished: '', commit: '306586eb6', pending: '2026-12-11 12:50 Asia/Taipei (UTC+08:00)｜資料端與 AddLaneB 七個 D365 ports、D365WeeklyReportIdentityReader、B 線 D365PastoralTreeReader、F8 Group source、F4 組合已在提交 306586eb6。定向 Web Weekly 105／105、Core Weekly net10.0／net48 各 74／74、G2ViewScenarioReadbackTests 11／11；全方案 Release 32 TRX、16,642／16,642，build 0 錯誤／67 既有警告。文件 3,359／0、Changed encoding 8／0、14 個 C# byte check 通過。LiveGS2 未執行：線 C 持 test-env-d365.lock 執行 CR-A-013；snapshot Published 欄鍵與 F8 weekly_report 權限仍缺。外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G2-2-週報統計.md' },
+    'G2-2': { status: '實機待補（資料端未接）', started: '2026-12-11 09:12 Asia/Taipei (UTC+08:00)', finished: '', commit: 'b27ce6836', pending: '2026-12-11 16:50 Asia/Taipei (UTC+08:00)｜D365 資料端已接入並完成快照版本 1 建立、CAS 換版至 2、讀回及精確清理；LiveGS2 回執 SHA-256 7B53E75DB71D8294EF0FF2B722AECE7CCF03897516D3D0CAB20DECA01353A4F9。週報案例因 g201 牧養節點及有效歷史 List mapping 均為 0，在週報寫入前 fail closed，未建立週報／出席列，整包 LiveGS2 未通過。欄型統一候選與 adapter／metadata gate／測試已提交 b27ce683675f85b2623e9c54fdb49137b66c33b8；定向 Release 58／58，Web.Tests 全套 2,850／2,850，ProgressPage 28／28。CR-B-007／011／012／013／014／015 可供線 C fresh export／plan；完整結構讀回與整包 LiveGS2 仍待。共用整合樹已清線 B 重複產物，A 檔案待清理，C 進度拆分待整合。外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G2-2-週報統計.md' },
 
     'G2-3': { status: '進行中', started: '2026-12-06 17:39 Asia/Taipei (UTC+08:00)', finished: '', commit: '066dc44a8', pending: '2026-12-08 20:00 Asia/Taipei (UTC+08:00)｜Core CareTasks net10.0／net48 各 55/55；Web Care schema capability 8/8。依【暫定】CR-B-012 gate 驗 new_carelog.new_operationid String(36) 及 new_ak_carelog_operation(new_tenantid,new_operationid) Active key；候選齊備時只允許 capability、仍零資料列寫入。已通知線 C 核對原事件來源、Owner／Audit、欄鍵及 Active 讀回。正式 Care writer/F4 尚未接線，R2-B-023～025 實機／暫定／外審待補。 2026-12-09 19:13 Asia/Taipei (UTC+08:00)｜G2-3 新增 CR-B-015【暫定】交線 C 唯讀核對建案時原小組／牧養節點欄位及 CareTask／CareLog 同交易 F4 durable outbox owner。缺少原範圍及投遞權威時 D365 writer 與 F4 escalation／auto-close 保持 fail closed；未建立 plan、未寫 D365 結構或資料。外部雙模型審查因供應商額度不足未完成。 2026-12-09 19:49 Asia/Taipei (UTC+08:00)｜G2-3 CR-B-015【暫定】離線 capability gate 加入原小組選填 Lookup、Restrict／NoCascade relationship、CareDeliveryOutbox 欄位／主鍵／versionnumber／併發與 Active key 的精確核對；失配時不回 SchemaReady。合成 SDK 定向 17／17，CareHostComposition 7／7。證據只依 12/07 封存 metadata，非新鮮讀回；D365 Care writer 與 F4 escalation／auto-close 仍未接線，未連 D365／LINE 或發布結構。外部雙模型審查因供應商額度不足未完成。', report: 'wp-reports/GS2-G2-3-關懷預警.md' },
 

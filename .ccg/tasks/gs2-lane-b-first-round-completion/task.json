@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "欄型統一候選及 58／58 定向測試完成；更新協作回覆後提交 lane B 變更，清理共用整合工作樹僅處理本線自有檔，依 02 §5.2 整合。G2-2 歷史 List mapping 缺漏，週報 LiveGS2 尚未通過；第一輪仍進行中。",
+  "nextAction": "欄型統一 b27ce683 已完成，G2-2 已更新 90 與 progress JS，快照 LifeGS2 通過但週報仍在寫入前因牧養節點／List mapping 缺漏而拒絕。共用整合樹線 B 重複檔已清，A Greeting／Members 與 C progress split 等原 owner 清理；之後 C 先整合 progress split。下一包持續 G1-7 ProxyRegistration owner／完整 Host/F4 與剩餘 LiveGS2 前置，並按 02 §5.2 整合。",
   "createdAt": "2026-12-10T09:53:00Z",
   "branch": "gs2/lane-b"
 }
