@@ -107,11 +107,11 @@
         {"logicalName": "new_dedupekey", "displayName": "去重鍵", "type": "string", "phase": 10, "maxLength": 100},
         {"logicalName": "new_gs2presentcount", "displayName": "實際出席人數", "type": "integer", "phase": 10, "required": true, "requiresAudit": true},
         {"logicalName": "new_gs2newcomercount", "displayName": "新朋友人數", "type": "integer", "phase": 10, "required": true, "requiresAudit": true},
-        {"logicalName": "new_gs2prayer", "displayName": "代禱事項", "type": "memo", "phase": 10, "maxLength": 500, "requiresAudit": true},
-        {"logicalName": "new_gs2notes", "displayName": "回報備註", "type": "memo", "phase": 10, "maxLength": 500, "requiresAudit": true},
+        {"logicalName": "new_gs2prayer", "displayName": "代禱事項", "type": "memo", "phase": 10, "maxLength": 400, "required": true, "requiresAudit": true},
+        {"logicalName": "new_gs2notes", "displayName": "回報備註", "type": "memo", "phase": 10, "maxLength": 400, "required": true, "requiresAudit": true},
         {"logicalName": "new_gs2expiresweek", "displayName": "內容保留期限週鍵", "type": "string", "phase": 10, "maxLength": 8, "requiresAudit": true},
         {"logicalName": "new_gs2retentionstatus", "displayName": "內容保留狀態", "type": "choice", "phase": 10, "requiresAudit": true, "options": [{"value": 100000000, "label": "有效"},{"value": 100000001, "label": "待清理"}]},
-        {"logicalName": "new_nodepathsnapshot", "displayName": "提交時牧養路徑", "type": "string", "phase": 10, "maxLength": 1000, "requiresAudit": true}
+        {"logicalName": "new_nodepathsnapshot", "displayName": "提交時牧養路徑", "type": "memo", "phase": 10, "maxLength": 4000, "requiresAudit": true}
       ],
       "keys": [{"logicalName": "new_ak_groupweekly_dedupe", "attributes": ["new_dedupekey"]}]
     },

@@ -3,7 +3,7 @@
 目的與定位：F12 三產品測試租戶 CLI 的單命令組合根，只接受白名單內的建立、邀請、檢查、權限核對與精確清理作業。
 主要流程：先完整驗證固定組織、產品、代碼與有界輸入，再經 ProductionGuard、整台電腦共用組織鎖及獨占 SDK lease；建立與清理委派 TestTenantService，邀請委派 TestInviteService 並明確交付 LIFF fragment 網址與 QR。
 信任與資料：LINE 金鑰僅來自 User Secrets 中明列測試 Channel，絕不載入複製的舊 Channel 或按資料庫第一列猜金鑰。LINE userId 不回顯、不入一般 log 或 manifest；邀請 token 僅存在指定交付網址及 QR。所有可變狀態只存單次命令。
-C-038 只在 g201 且指定已核定 T01 時建立合成角色與指派，inspect-g201 只讀取原清冊和啟用關聯。CX-008 與 G1-6 權限命令固定限定 goodshepherd20／g201，依同一正式清冊及唯一啟用管理角色授權並讀回；牧養權限只含教會級 Read／Create／Update。
+C-038 只在 g201 且指定已核定 T01 時建立合成角色與指派，inspect-g201 只讀取原清冊和啟用關聯。CX-008 與 G1-6 權限命令固定限定 goodshepherd20／g201，依同一正式清冊及唯一啟用管理角色授權並讀回；牧養權限只含教會級 Read／Create／Update。R2-C-024 週報權限命令限 goodshepherd20／g201，先借用 G2-2 test-env-d365.lock 再取組織鎖，依 Active 四欄鍵讀回唯一 admin 的週報 Read Tenant、Read Group、Create Group，不修改既有權限列。
 資源擁有權與隔離：SDK、鎖、短命 LINE client、DI budget scope 與 QR 圖像均有唯一 owner，按操作排空後反序釋放；取消不遺棄同步 SDK 或 HTTP。SQL 預算只接受已核定測試 VM、GoodShepherd2Platform、Windows 整合身分、Strict 與存在且非 link 的公鑰 pin，不接受 CRM catalog、SQL 帳密或替代端點；TLS 真公鑰比較仍由 SqlClient 握手負責。參數拒絕與額度耗盡使用固定文字，真正故障交外層共用診斷。離線 parser 與 owner 測試不能代表實機資料建立。
 */
 using System;
@@ -65,6 +65,14 @@ internal static class TestTenantCli
         try
         {
             ct.ThrowIfCancellationRequested();
+            if (command.Operation == "grant-g201-weekly-report")
+            {
+                var environmentLockDirectory = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage", "locks");
+                var environmentLock = Schema.G3SamplingSdk.BorrowEnvironmentLock(environmentLockDirectory,
+                    DateTimeOffset.UtcNow, out _, purpose: "R2C024WeeklyPermission");
+                owners.Add(() => { environmentLock.Dispose(); return ValueTask.CompletedTask; });
+            }
             // 只核定公開白名單是否存在；尚未配發前不能以第一筆 Channel 代替 F3 的選擇。
             var approvedChannels = ReadApprovedChannels(command.Product, configuration);
             if (command.SeedGroupLeader &&
@@ -135,7 +143,7 @@ internal static class TestTenantCli
         }
         var manifest = TestTenantManifest.Load(artifacts, command.Organization, command.Code);
         if (manifest.Product != command.Product) throw new InvalidDataException("Test tenant manifest product does not match.");
-        if (command.Operation is "grant-g201-review" or "grant-g201-pastoral")
+        if (command.Operation is "grant-g201-review" or "grant-g201-pastoral" or "grant-g201-weekly-report")
         {
             const string approved = "ThreeProducts:Line:T01";
             if (SelectChannel(command.Product, tenants.ReadChannelKey(manifest.Code, ct), configuration) != approved)
@@ -146,11 +154,17 @@ internal static class TestTenantCli
                 output.WriteLine(FormattableString.Invariant(
                     $"CX-008 g201 memberregistration_review Tenant Update: role={result.RoleId:D} permission={result.PermissionId:D} created={result.Created}"));
             }
-            else
+            else if (command.Operation == "grant-g201-pastoral")
             {
                 var result = tenants.GrantG201PastoralPermissions(manifest, ct);
                 output.WriteLine(FormattableString.Invariant(
                     $"G1-6 g201 new_pastoralnode Tenant Read/Create/Update: role={result.RoleId:D} permissions={string.Join(';', result.Permissions.Select(item => $"{item.Operation}:{item.PermissionId:D}:{(item.Created ? "created" : "readback")}"))}"));
+            }
+            else
+            {
+                var result = tenants.GrantG201WeeklyReportPermissions(manifest, ct);
+                output.WriteLine(FormattableString.Invariant(
+                    $"R2-C-024 g201 weekly_report permissions: role={result.RoleId:D} permissions={string.Join(';', result.Permissions.Select(item => $"{item.Operation}:{item.Scope}:{item.PermissionId:D}:{(item.Created ? "created" : "readback")}"))}"));
             }
             return;
         }
@@ -306,7 +320,7 @@ internal static class TestTenantCli
     internal static TestTenantCommand Parse(string[] args)
     {
         ArgumentNullException.ThrowIfNull(args);
-        if (args.Length is < 2 or > 80 || args[0] != "test-tenant" || args[1] is not ("create" or "invite" or "cleanup" or "inspect-g201" or "grant-g201-review" or "grant-g201-pastoral")) throw Invalid();
+        if (args.Length is < 2 or > 80 || args[0] != "test-tenant" || args[1] is not ("create" or "invite" or "cleanup" or "inspect-g201" or "grant-g201-review" or "grant-g201-pastoral" or "grant-g201-weekly-report")) throw Invalid();
         var operation = args[1];
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
         var members = new List<string>();
@@ -326,7 +340,7 @@ internal static class TestTenantCli
         var product = organization switch { "goodshepherd20" => "GoodShepherd2", "construction" => "GoodButler", "association" => "GoodGuild", _ => throw Invalid() };
         var code = Require("--code");
         if (!TestTenantService.IsAllowedCode(product, code) ||
-            operation is "inspect-g201" or "grant-g201-review" or "grant-g201-pastoral" && (organization != "goodshepherd20" || code != "g201")) throw Invalid();
+            operation is "inspect-g201" or "grant-g201-review" or "grant-g201-pastoral" or "grant-g201-weekly-report" && (organization != "goodshepherd20" || code != "g201")) throw Invalid();
         string? name = null, expected = null, role = null;
         var admins = new List<string>(1);
         var minutes = 30;

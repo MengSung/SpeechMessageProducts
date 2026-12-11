@@ -108,3 +108,14 @@ ew_isemployee=true 僅供範本選取，法律適用及生效日仍待教會確�
 - The 06:33 CR-A-012 corrected-plan apply still failed. The original SDK fault details were not retained. The 06:35 readback shows String(19) version fields present and the attachment entity still without custom fields. The next expected create was `new_leaveattachment.new_attachmentid`, previously UniqueIdentifier. The cause remains a high-confidence inference, not direct fault text.
 - Correction to earlier approval-gate notes: the 2026-12-10 first-round instruction §1.5 and 05 §5.3 authorize these add-only change-order plans and applies. Separate written user approval is not required. CR-A-011 must be processed before a fresh CR-A-012 plan under the current change-order order.
 - External dual-model analysis and review remain incomplete because provider quota is unavailable. This is local review only and is not recorded as external review approval.
+
+## 2026-12-11 10:16 Asia/Taipei (UTC+08:00)｜R2-C-024 scope 與初步回執
+
+ scope、schema、plan guard 與定向測試已有本地驗證。外部雙模型審查因供應商額度不足未完成，未標記雙模型通過；依使用者先前指示繼續本地檢查。Apply 初次回 InvalidDataException，verify=0 與 Published after export 證明三欄已成功存在；未重試。
+
+## 2026-12-11 12:03 Asia/Taipei｜R2-C-024 權限與結構讀回本機覆核
+
+- 權限讀回檔 SHA-256 已重算並與紀錄相符。三列均屬 `weekly_report`，並指向 g201 唯一有效的管理員角色。
+- Deployment.Tests Release/net10.0 為 4,218 通過、42 略過、0 失敗。既有部署及 LiveGS2 略過項未計為通過。
+- 檔案說明檢查 3,347／0 通過。
+- 本輪沒有建立業務資料列。有效群組來源映射、正式資料端、交易容量及 LiveGS2 仍未驗證。外部雙模型審查因供應商額度不足尚未完成。

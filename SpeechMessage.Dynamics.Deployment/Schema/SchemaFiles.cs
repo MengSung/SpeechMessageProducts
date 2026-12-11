@@ -8,6 +8,8 @@
  * 並嚴格限五張旁表及 account.new_trialgeneration。G3 的續作計畫以同一有界檔案快照解析及雜湊。G4 帳務平台檔保留在平台資料夾，
  * 一般分層列舉忽略該指定檔，只有專用入場核對能載入。其產品生命週期清單與舊清單逐列比對既有標籤。
  * G5-0 的第 13 階段同樣單獨載入，並再驗問卷匿名及專屬檢視。
+ * R2-C-024 以獨立固定載入器只選取 G2-2 週報的一個新增欄位，避免套用完整 phase 10。
+ * R2-C-024 後續 persistence scope 將剩餘週報欄及快照表另行固定載入，保留已完成欄位的獨立 plan／回執。
  * 它把人工維護的 schema 清單與審核過的 schema-plan.json 轉為可規劃的純值；BigInt 僅供讀取既有 metadata，不允許建立自訂欄，Boolean 僅限 CR-A-011，DateOnly 僅限核准 G3 與 G4 平台清單或 CR-A-012。
  * 並把完整 metadata 快照、計畫 JSON 與可閱讀摘要寫成可保留的本機證據；不連 D365、不執行部署。
  * SchemaDeploymentCli 負責路由、白名單與可信路徑，SchemaPlanner 負責即時組織差異與 plan 雜湊核對，
@@ -234,6 +236,48 @@ internal static class SchemaFiles
     /// <summary>讀取唯一 CR-A-012 差勤結構清冊，不接受 CLI 指定任意既有表擴充路徑。</summary>
     internal static SchemaDefinition LoadCrA012LeaveTransaction(string repositoryRoot) =>
         Load(Path.Combine(repositoryRoot, "d365", "schema", "cr-a-012-leave-transaction.schema.json"));
+
+    /// <summary>讀取唯一 CR-A-013 課程權威候選，不接受呼叫端替換固定 schema 路徑或工作範圍。</summary>
+    internal static SchemaDefinition LoadCrA013CourseAuthority(string repositoryRoot)
+    {
+        var path = Path.Combine(repositoryRoot, "d365", "schema", "cr-a-013-course-authority.schema.json");
+        SchemaDeploymentCli.EnsureNoLinks(path);
+        var source = Read<SchemaDefinition>(path, 1_048_576);
+        if (source.PhaseScope is not null)
+            throw new InvalidDataException("CR-A-013 schema cannot override its deployment scope.");
+        var definition = source with { PhaseScope = CrA013CourseChangeOrder.Scope };
+        Validate(definition);
+        CrA013CourseChangeOrder.RequireScope(definition);
+        return definition;
+    }
+
+    /// <summary>載入 R2-C-024 唯一週報路徑欄位，避免使用完整 phase 10 清單部署其他 G2 結構。</summary>
+    internal static SchemaDefinition LoadR2C024WeeklyPath(string repositoryRoot)
+    {
+        var path = Path.Combine(repositoryRoot, "d365", "schema", "r2-c-024-weekly-path.schema.json");
+        SchemaDeploymentCli.EnsureNoLinks(path);
+        var source = Read<SchemaDefinition>(path, 1_048_576);
+        if (source.PhaseScope is not null)
+            throw new InvalidDataException("R2-C-024 schema cannot override its deployment scope.");
+        var definition = source with { PhaseScope = R2C024WeeklyPathChangeOrder.Scope };
+        Validate(definition);
+        R2C024WeeklyPathChangeOrder.RequireScope(definition);
+        return definition;
+    }
+
+    /// <summary>載入 R2-C-024 剩餘週報欄及快照表，並以固定 scope 與完整欄鍵清冊限制用途。</summary>
+    internal static SchemaDefinition LoadR2C024WeeklyPersistence(string repositoryRoot)
+    {
+        var path = Path.Combine(repositoryRoot, "d365", "schema", "r2-c-024-weekly-persistence.schema.json");
+        SchemaDeploymentCli.EnsureNoLinks(path);
+        var source = Read<SchemaDefinition>(path, 1_048_576);
+        if (source.PhaseScope is not null)
+            throw new InvalidDataException("R2-C-024 persistence schema cannot override its deployment scope.");
+        var definition = source with { PhaseScope = R2C024WeeklyPersistenceChangeOrder.Scope };
+        Validate(definition);
+        R2C024WeeklyPersistenceChangeOrder.RequireScope(definition);
+        return definition;
+    }
 
     /// <summary>第 13 階段只從固定檔案和專用檢視分組載入；標準產品清單不能提前載入匿名結構。</summary>
     internal static SchemaDefinition LoadG5ProductPhase(string repositoryRoot) =>
@@ -524,13 +568,17 @@ internal static class SchemaFiles
         var g4LifecyclePersistence = definition.PhaseScope == G4ProductPhase.LifecyclePersistenceScope;
         var crA011 = definition.PhaseScope == G3VenueBookingChangeOrder.Scope;
         var crA012 = definition.PhaseScope == G3LeaveChangeOrder.Scope;
+        var crA013 = definition.PhaseScope == CrA013CourseChangeOrder.Scope;
+        var r2C024 = definition.PhaseScope == R2C024WeeklyPathChangeOrder.Scope;
+        var r2C024Persistence = definition.PhaseScope == R2C024WeeklyPersistenceChangeOrder.Scope;
         var g5Product = definition.PhaseScope == G5ProductPhase.Option;
         var maximumPhase = crA011 ? G3VenueBookingChangeOrder.Number : crA012 ? G3LeaveChangeOrder.Number :
+            crA013 ? CrA013CourseChangeOrder.Number : (r2C024 || r2C024Persistence) ? G2KeyColumnPhase.Number :
             g4LifecyclePersistence ? G4ProductPhase.Number :
             g5Product ? G5ProductPhase.Number :
             g4Platform || g4Lifecycle ? G4ProductPhase.Number :
             g3Product ? G3ProductPhase.Number : SchemaDefinition.MaximumPhase;
-        if (definition.PhaseScope is not null && !g2Product && !g3Product && !g4Platform && !g4Lifecycle && !g4LifecyclePersistence && !crA011 && !crA012 && !g5Product &&
+        if (definition.PhaseScope is not null && !g2Product && !g3Product && !g4Platform && !g4Lifecycle && !g4LifecyclePersistence && !crA011 && !crA012 && !crA013 && !r2C024 && !r2C024Persistence && !g5Product &&
             definition.PhaseScope is not (G1SecondBatch.Option or G1SecondBatch.TrialStageOption or G1BindingInvitePhase.Option or F12ReservationSchema.Option))
             throw new InvalidDataException("Unknown schema phase scope.");
         if (definition.PhaseScope == F12ReservationSchema.Option) F12ReservationSchema.RequireExactDefinition(definition);
@@ -547,8 +595,10 @@ internal static class SchemaFiles
             if (entity is null || !entities.Add(entity.LogicalName)
                 || (entity.IsNew ? !ValidName(entity.LogicalName) || g2Product && !G2ProductPhase.IsNewTable(entity.LogicalName)
                     : g2Product ? !G2ProductPhase.IsExistingExtension(entity.LogicalName) :
-                        crA011 ? !G3VenueBookingChangeOrder.IsExistingEntity(entity.LogicalName) :
-                            crA012 ? !G3LeaveChangeOrder.IsExistingEntity(entity.LogicalName) : !ValidExistingEntity(entity))
+                    crA011 ? !G3VenueBookingChangeOrder.IsExistingEntity(entity.LogicalName) :
+                            crA012 ? !G3LeaveChangeOrder.IsExistingEntity(entity.LogicalName) :
+                                r2C024 ? entity.LogicalName != R2C024WeeklyPathChangeOrder.Entity :
+                                    r2C024Persistence ? entity.LogicalName != R2C024WeeklyPersistenceChangeOrder.Report : !ValidExistingEntity(entity))
                 || !ValidLabel(entity.DisplayName) || !ValidLabel(entity.PluralName)
                 || entity.Fields is null || entity.Fields.Count is < 1 or > 128 || entity.Keys is null || entity.Keys.Count > 8)
                 throw new InvalidDataException("Invalid or duplicate schema entity.");
@@ -558,7 +608,7 @@ internal static class SchemaFiles
                 if (field is null) throw new InvalidDataException("Invalid or duplicate schema field.");
                 var requiresAuditAllowed = definition.PhaseScope == G1BindingInvitePhase.Option &&
                     (entity.LogicalName, field.LogicalName) == (G1BindingInvitePhase.Contact, G1BindingInvitePhase.BindingField) ||
-                    g2Product && G2ProductPhase.RequiresAuditField(entity.LogicalName, field.LogicalName);
+                    (g2Product || r2C024 || r2C024Persistence) && G2ProductPhase.RequiresAuditField(entity.LogicalName, field.LogicalName);
                 if (!ValidName(field.LogicalName) || !fields.Add(field.LogicalName)
                     || !ValidLabel(field.DisplayName) || field.Phase < 1 || field.Phase > maximumPhase || field.Options is null
                     || field.RequiresAudit && !requiresAuditAllowed
@@ -567,11 +617,15 @@ internal static class SchemaFiles
                     || (g4Platform || g4Lifecycle || g4LifecyclePersistence) && field.Phase != G4ProductPhase.Number
                     || crA011 && field.Phase != G3VenueBookingChangeOrder.Number
                     || crA012 && field.Phase != G3LeaveChangeOrder.Number
+                    || crA013 && field.Phase != CrA013CourseChangeOrder.Number
+                    || r2C024 && field.Phase != R2C024WeeklyPathChangeOrder.Number
+                    || r2C024Persistence && field.Phase != R2C024WeeklyPersistenceChangeOrder.Number
                     || g5Product && field.Phase != G5ProductPhase.Number)
                     throw new InvalidDataException("Invalid or duplicate schema field.");
                 ValidateField(field, g3Product || g4Platform || crA012,
                     allowCrA011Types: crA011,
-                    allowG2SnapshotPayload: g2Product && entity.LogicalName == "new_gs2weeklysnapshot" &&
+                    allowCrA013Types: crA013,
+                    allowG2SnapshotPayload: (g2Product || r2C024Persistence) && entity.LogicalName == "new_gs2weeklysnapshot" &&
                         field.LogicalName == "new_payload");
             }
             if (entity.IsNew && (!ValidName(entity.PrimaryName)
@@ -599,6 +653,8 @@ internal static class SchemaFiles
                     !(g4LifecyclePersistence && G4ProductPhase.IsLifecyclePersistenceTarget(field.Target)) &&
                     !(crA011 && G3VenueBookingChangeOrder.IsDeclaredTarget(field.Target)) &&
                     !(crA012 && G3LeaveChangeOrder.IsDeclaredTarget(field.Target)) &&
+                    !(crA013 && CrA013CourseChangeOrder.IsDeclaredTarget(field.Target)) &&
+                    !(r2C024Persistence && R2C024WeeklyPersistenceChangeOrder.IsDeclaredTarget(field.Target)) &&
                     !(g5Product && field.Target is "account" or "contact"))
                     throw new InvalidDataException("Unknown schema lookup target.");
         }
@@ -613,6 +669,8 @@ internal static class SchemaFiles
         if (g4LifecyclePersistence) G4ProductPhase.RequireLifecyclePersistenceScope(definition);
         if (crA011) G3VenueBookingChangeOrder.RequireScope(definition);
         if (crA012) G3LeaveChangeOrder.RequireScope(definition);
+        if (r2C024) R2C024WeeklyPathChangeOrder.RequireScope(definition);
+        if (r2C024Persistence) R2C024WeeklyPersistenceChangeOrder.RequireScope(definition);
         if (g5Product)
         {
             ValidateLayeredContract(definition, G2KeyColumnPhase.Organization);
@@ -1031,14 +1089,15 @@ internal static class SchemaFiles
 
     /// <summary>每種型別只接受可明確建立與比對的約束；未知欄位、錯日期或多餘參數全部fail closed。</summary>
     private static void ValidateField(SchemaField field, bool allowDateOnly,
-        bool allowCrA011Types = false, bool allowG2SnapshotPayload = false)
+        bool allowCrA011Types = false, bool allowCrA013Types = false, bool allowG2SnapshotPayload = false)
     {
         if (field.CascadeMerge is not null && (field.Type != "lookup" ||
             field.CascadeMerge != (field.Target is "account" or "contact" ? "Cascade" : "NoCascade")))
             throw new InvalidDataException("Lookup merge policy conflicts with the server-owned target contract.");
 
+        var allowBoolean = allowCrA011Types || allowCrA013Types;
         var supported = field.Type is "string" or "memo" or "integer" or "choice" or "lookup" or "datetime" ||
-            allowCrA011Types && field.Type == "boolean";
+            allowBoolean && field.Type == "boolean";
         if (field.Target is null || field.Behavior is null || field.Format is null || !supported ||
             (field.Type == "string" ? field.MaxLength is < 1 or > 4000 :
                 field.Type == "memo" ? allowG2SnapshotPayload
@@ -1048,7 +1107,7 @@ internal static class SchemaFiles
                     allowDateOnly && field is { Behavior: "DateOnly", Format: "DateOnly" })
                 : field.Behavior.Length != 0 || field.Format.Length != 0) ||
             (field.Type == "choice" ? field.Options.Count is < 1 or > 64 :
-                field.Type == "boolean" && allowCrA011Types
+                field.Type == "boolean" && allowBoolean
                      ? field.Options.Count != 2 || field.Options.Any(option => option is null || option.Value is not (0 or 1))
                     : field.Options.Count != 0) ||
             field.Minimum.HasValue != field.Maximum.HasValue ||
@@ -1058,7 +1117,7 @@ internal static class SchemaFiles
         var values = new HashSet<int>();
         foreach (var option in field.Options)
             if (option is null ||
-                option.Value < (allowCrA011Types && field.Type == "boolean" ? 0 : 100_000_000) ||
+                option.Value < (allowBoolean && field.Type == "boolean" ? 0 : 100_000_000) ||
                 !values.Add(option.Value) || !ValidLabel(option.Label))
                 throw new InvalidDataException("Invalid or duplicate option identity.");
     }

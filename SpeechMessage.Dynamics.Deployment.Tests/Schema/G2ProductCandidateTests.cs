@@ -1,7 +1,7 @@
 /*
  * 檔案整體說明
  * 目的與定位：核對 G2 由 --phase 10 顯式載入的版控產品結構，以核定新增表、既有表欄位及替代鍵作為獨立測試依據。
- * 主要情境：驗證五個新表、既有表新增欄、G2-3 CR-B-012 CareLog 原操作欄與唯一鍵、G2-2 週報歷史欄與快照保留表、精確 Audit 要求及 Active 鍵，並比對 C-033 課程狀態選項的正式數值。故障注入包含漏標／越界 Audit 及放大一般週報 Memo，確認一百萬字元只對快照 payload 欄有效。
+ * 主要情境：驗證五個新表、既有表新增欄、G2-3 CR-B-012 CareLog 原操作欄與唯一鍵、G2-2 週報歷史欄與快照保留表、代禱／備註 Memo(400) 及提交時牧養路徑 Memo(4000)、精確 Audit 要求及 Active 鍵，並比對 C-033 課程狀態選項的正式數值。故障注入包含漏標／越界 Audit 及放大一般週報 Memo，確認一百萬字元只對快照 payload 欄有效。
  * 檢視表經實際產生器輸出並解析 XML，測試包含非法狀態及錯誤日期欄位。
  * 使用邊界與維護：此測試只開啟固定相對路徑的版控候選，用部署工具的嚴格有界入口。個別快照案例需要已封存的 phase 9 匯出，純記憶體模擬六個已先行的欄位，不連 SDK 或寫資料。
  */
@@ -41,6 +41,19 @@ public sealed class G2ProductCandidateTests
         AssertFields(candidate, "new_group_present_weekly_report", "new_dedupekey", "new_gs2newcomercount", "new_gs2notes",
             "new_gs2presentcount", "new_gs2prayer", "new_gs2expiresweek", "new_gs2retentionstatus", "new_nodepath",
             "new_nodepathsnapshot", "new_submittedon", "new_weekkey");
+        var report = candidate.Entities.Single(entity => entity.LogicalName == "new_group_present_weekly_report");
+        var pathSnapshot = Assert.Single(report.Fields, field => field.LogicalName == "new_nodepathsnapshot");
+        Assert.Equal("memo", pathSnapshot.Type);
+        Assert.Equal(4000, pathSnapshot.MaxLength);
+        Assert.True(pathSnapshot.RequiresAudit);
+        foreach (var fieldName in new[] { "new_gs2prayer", "new_gs2notes" })
+        {
+            var requiredText = Assert.Single(report.Fields, field => field.LogicalName == fieldName);
+            Assert.Equal("memo", requiredText.Type);
+            Assert.Equal(400, requiredText.MaxLength);
+            Assert.True(requiredText.Required);
+            Assert.True(requiredText.RequiresAudit);
+        }
         AssertFields(candidate, "new_disciple_lessons", CourseFields);
         AssertFields(candidate, "new_stor_lessons", CourseFields);
         foreach (var entity in candidate.Entities.Where(item => item.LogicalName is "new_disciple_lessons" or "new_stor_lessons"))
@@ -73,7 +86,6 @@ public sealed class G2ProductCandidateTests
         Assert.Equal([new SchemaOption(100000000, "有效"), new SchemaOption(100000001, "待清理")],
             Assert.Single(snapshot.Fields, field => field.LogicalName == "new_retentionstatus").Options);
         AssertKey(candidate, "new_gs2weeklysnapshot", "new_tenantid", "new_weekkey");
-        var report = candidate.Entities.Single(entity => entity.LogicalName == "new_group_present_weekly_report");
         var reportFields = report.Fields;
         Assert.All(reportFields.Where(field => field.LogicalName.StartsWith("new_gs2", StringComparison.Ordinal) ||
             field.LogicalName == "new_nodepathsnapshot"), field => Assert.True(field.RequiresAudit));

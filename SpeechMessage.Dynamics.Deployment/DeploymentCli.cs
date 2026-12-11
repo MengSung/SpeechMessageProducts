@@ -6,7 +6,7 @@
  * 組織白名單、固定artifacts邊界、寫鎖及終端例外回報；P2 Channel命令在清單路由前分流。
  *
  * 主要功能與流程：先由catalog／ProductionGuard核定組織、旗標與正式寫入確認，再嚴格解析命令及檔案路徑；
- * 明確的 --schema、--phase 或 export-metadata 轉交 SchemaDeploymentCli，奉獻類別轉換交 OfferingMigrationCli。
+ * 明確的 --schema、--phase、export-metadata 或 inspect-weekly-attendance-link 轉交 SchemaDeploymentCli，奉獻類別轉換交 OfferingMigrationCli。
  * seed-gs2 為 G3-0 固定 goodshepherd20／g301–g399 測試教會入口，借用共同組織鎖與 G3-0 環境鎖後才執行同教會只 Create 交易及鍵讀回。
  * 固定 G3-0 事件的剩餘規劃及八表參照匯出使用唯讀路由。歷史規劃只讀本機，SDK 讀回由各命令獨占一次租約。
  * G4 的平台及好牧人生命週期選項各用明確的唯讀階段參數，組織範圍由結構路由驗證。
@@ -339,8 +339,8 @@ internal static partial class DeploymentCli
         if (args[0] == "inventory")
             return RunCloneInventory(args, target, connector, output, report, artifactRoot, cancellationToken);
 
-        // P1結構命令不需要Plugin DLL；只在明確--schema或export-metadata時進新路由，舊P0語法與安全邊界保留。
-        if (args[0] == "export-metadata" || Array.IndexOf(args, "--schema") >= 0 || Array.IndexOf(args, "--phase") >= 0 ||
+        // P1結構命令不需要Plugin DLL；包含明確schema、metadata匯出與週報關聯唯讀讀回，舊P0語法與安全邊界保留。
+        if (args[0] is "export-metadata" or "inspect-weekly-attendance-link" || Array.IndexOf(args, "--schema") >= 0 || Array.IndexOf(args, "--phase") >= 0 ||
             args[0] is "plan" or "apply" or "verify" &&
                 target.Name is "goodshepherd20" or "construction" or "association" && !registrationMode && !guardRegistration)
             return Schema.SchemaDeploymentCli.Run(args, target, catalog, connector, output, report, artifactRoot, writeLockTimeout, cancellationToken);

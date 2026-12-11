@@ -5,6 +5,7 @@
  * 主要流程：取得實際組織ID／uniqueName／版本與基礎語言，讀完整entity metadata，再讀受管solution及publisher、component、filters、steps。
  * choice保留局部／全域／未知政策供AddOptionValue守門；標籤不讀入快照，新選項label只取核定schema。
  * 欄位投影保留型別（含實體欄位白名單限定的 BigInt，以及 CR-A-011 明列的 UniqueIdentifier）、長度、required/security/audit、lookup目標、日期behavior/format、choice正式值與key建置狀態。
+ * R2-C-024 的單一唯讀關聯命令額外讀已發布 new_present_record→週報 Lookup relationship 與 Cascade Delete/Merge，獨立於一般欄位快照格式。
  * Solution元件另保留根包含政策0/1/2及Guid根ID；缺值不猜包含、非法型別或數值整份拒絕，避免誤報新表子元件缺漏。
  * 只讀範圍：只查metadata及組織languagecode，不查業務實體值，也不讀步驟secure/unsecure設定或trace本文；沒有Create/Update/Delete。
  * 有界與完整性：最多4096實體／100000屬性；多型lookup沿用4096目標預算，不能靜默丟掉D365合法的數百目標。
@@ -32,6 +33,54 @@ namespace SpeechMessage.Dynamics.Deployment.Schema;
 /// <summary>只讀結構投影器；所有資料先在本次候選完成且驗證正式ID，才發布純值snapshot。借用單命令SDK，不接管或保留連線。</summary>
 internal static class SchemaMetadata
 {
+    /// <summary>只含固定週報出席 Lookup 關聯身份與刪除／合併級聯政策的唯讀結果。</summary>
+    internal sealed record WeeklyReportAttendanceRelationshipReadback(Guid MetadataId, string SchemaName,
+        string ReferencingEntity, string ReferencingAttribute, string ReferencedEntity, string ReferencedAttribute,
+        string DeleteBehavior, string MergeBehavior);
+
+    /// <summary>以發布中繼資料精確讀回既有出席列指向週報的唯一多對一關聯。</summary>
+    internal static WeeklyReportAttendanceRelationshipReadback ReadWeeklyReportAttendanceRelationship(
+        IOrganizationService service, OrganizationDefinition target, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(service);
+        if (target is not { Name: "goodshepherd20", Kind: "test" })
+            throw new InvalidDataException("Weekly attendance relationship readback is restricted to goodshepherd20.");
+        cancellationToken.ThrowIfCancellationRequested();
+        var response = Execute<RetrieveAllEntitiesResponse>(service, new RetrieveAllEntitiesRequest
+        {
+            EntityFilters = EntityFilters.Relationships,
+            RetrieveAsIfPublished = false
+        }, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        var entity = response.EntityMetadata?.SingleOrDefault(item => item?.LogicalName == "new_present_record")
+            ?? throw new InvalidDataException("Published weekly attendance entity metadata is missing.");
+        return ProjectWeeklyReportAttendanceRelationship(entity);
+    }
+
+    /// <summary>純函式核對唯一正式來源／目標、欄位及 Cascade 設定，不以 Lookup 欄位存在推論關聯政策。</summary>
+    internal static WeeklyReportAttendanceRelationshipReadback ProjectWeeklyReportAttendanceRelationship(EntityMetadata entity)
+    {
+        ArgumentNullException.ThrowIfNull(entity);
+        if (entity.LogicalName != "new_present_record" || entity.ManyToOneRelationships is null)
+            throw new InvalidDataException("Published weekly attendance relationship metadata is incomplete.");
+        var matches = entity.ManyToOneRelationships.Where(item => item is not null &&
+            item.ReferencingEntity == "new_present_record" &&
+            item.ReferencingAttribute == "new_group_present_weekly_report_prese" &&
+            item.ReferencedEntity == "new_group_present_weekly_report" &&
+            item.ReferencedAttribute == "new_group_present_weekly_reportid").ToArray();
+        if (matches.Length != 1 || matches[0].MetadataId is not Guid id || id == Guid.Empty ||
+            string.IsNullOrWhiteSpace(matches[0].SchemaName) || matches[0].CascadeConfiguration is not { } cascade)
+            throw new InvalidDataException("Published weekly attendance relationship identity or cascade policy is ambiguous.");
+        var deleteBehavior = cascade.Delete?.ToString();
+        var mergeBehavior = cascade.Merge?.ToString();
+        if (string.IsNullOrWhiteSpace(deleteBehavior) || string.IsNullOrWhiteSpace(mergeBehavior))
+            throw new InvalidDataException("Published weekly attendance relationship delete/merge policy is incomplete.");
+        return new WeeklyReportAttendanceRelationshipReadback(id, matches[0].SchemaName,
+            matches[0].ReferencingEntity, matches[0].ReferencingAttribute,
+            matches[0].ReferencedEntity, matches[0].ReferencedAttribute,
+            deleteBehavior, mergeBehavior);
+    }
+
     /// <summary>
     /// 保留舊測試專用讀取入口，明確沿用 goodshepherdback 的歷史測試組織。
     /// 這個入口不是新的組織選擇器；多測試組織命令必須經共同CLI傳入明確 target，
