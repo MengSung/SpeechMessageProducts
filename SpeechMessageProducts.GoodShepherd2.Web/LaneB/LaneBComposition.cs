@@ -120,7 +120,8 @@ internal static class LaneBComposition
                 provider.GetRequiredService<D365AttendanceWeeklyStore>());
             builder.Services.TryAddScoped<D365WeeklyDirectories>(provider => new D365WeeklyDirectories(
                 provider.GetRequiredService<IDataverseConnectionManager>(),
-                provider.GetRequiredService<SchedulingOptions>()));
+                provider.GetRequiredService<SchedulingOptions>(),
+                provider.GetRequiredService<IChurchClock>()));
             builder.Services.TryAddScoped<IWeeklyTenantDirectory>(provider =>
                 provider.GetRequiredService<D365WeeklyDirectories>());
             builder.Services.TryAddScoped<IWeeklyAttendanceListMappingSource>(provider =>

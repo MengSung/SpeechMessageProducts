@@ -5,7 +5,7 @@
 呼叫正式 D365WeeklyDirectories，並檢查所發查詢與回傳的 Core 純值。
 使用邊界與維護：所有 Entity、租約、SDK 與測試 GUID 都由單一案例 fixture 擁有，
 不連線 D365、不持有真實使用者或租戶資料，也不將 Entity 傳出測試範圍。
-失敗注入與決定性斷言：涵蓋可核對的唯一 List、跨教會節點別名及錯誤固定組織；
+失敗注入與決定性斷言：涵蓋可核對的唯一 List、跨教會節點別名、週期後修改的 List 及錯誤固定組織；
 逐案斷言 SDK lease 恰釋放一次，失敗時標示 fault，並確認錯誤來源沒有部分發布結果。
 這些離線測試不代表 Published metadata 或 goodshepherd20 LiveGS2 回執。
 */
@@ -13,6 +13,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Microsoft.Crm.Sdk.Messages;
 using Moq;
+using SpeechMessage.Localization;
 using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.WeeklyRollup;
 using SpeechMessageProducts.GoodShepherd2.Web.Daily.Seed;
@@ -62,6 +63,23 @@ public sealed class D365WeeklyDirectoriesTests
         fixture.VerifyNoPendingCalls();
     }
 
+    /// <summary>若 List 在週期開始後有修改，不能將目前 Lookup 冒充為當週歷史映射。</summary>
+    [Fact]
+    public async Task ReadMappings_RejectsListModifiedAfterWeekStarted()
+    {
+        using var fixture = new Fixture
+        {
+            ListModifiedOn = new DateTime(2026, 12, 7, 0, 0, 0, DateTimeKind.Unspecified)
+        };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            fixture.Directories.ReadAsync(fixture.Period, fixture.NodeId, default));
+
+        Assert.Equal(1, fixture.Released);
+        Assert.Equal(1, fixture.Faulted);
+        fixture.VerifyNoPendingCalls();
+    }
+
     /// <summary>排程名冊只含單一產品內啟用中的正式測試教會，並按穩定 Account ID 保持唯一。</summary>
     [Fact]
     public async Task ReadTenants_ReturnsVerifiedTestChurches()
@@ -88,7 +106,7 @@ public sealed class D365WeeklyDirectoriesTests
         var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
         var deployment = new SchedulingOptions("GoodShepherd2", Guid.NewGuid(), "Server=synthetic.invalid;Database=Test");
 
-        Assert.Throws<InvalidOperationException>(() => new D365WeeklyDirectories(manager.Object, deployment));
+        Assert.Throws<InvalidOperationException>(() => new D365WeeklyDirectories(manager.Object, deployment, new ChurchClock()));
 
         manager.VerifyNoOtherCalls();
     }
@@ -105,6 +123,7 @@ public sealed class D365WeeklyDirectoriesTests
         internal Guid ListId { get; } = Guid.NewGuid();
         internal Guid NodeId { get; } = Guid.NewGuid();
         internal Guid NodeTenantId { get; set; }
+        internal DateTime ListModifiedOn { get; init; } = new(2026, 11, 30, 0, 0, 0, DateTimeKind.Unspecified);
         internal EntityCollection Tenants { get; set; } = new();
         internal QueryExpression? MappingQuery { get; private set; }
         internal D365WeeklyDirectories Directories { get; }
@@ -150,7 +169,7 @@ public sealed class D365WeeklyDirectoriesTests
                 return lease.Object;
             });
             Directories = new D365WeeklyDirectories(manager.Object, new SchedulingOptions(
-                "GoodShepherd2", Period.Scope.OrganizationId, "Server=synthetic.invalid;Database=Test"));
+                "GoodShepherd2", Period.Scope.OrganizationId, "Server=synthetic.invalid;Database=Test"), new ChurchClock());
         }
 
         /// <summary>建立具有明確 Account 產品、租戶與測試標記的合成資料列。</summary>
@@ -167,6 +186,8 @@ public sealed class D365WeeklyDirectoriesTests
         {
             ["new_pastoralnodeid"] = new EntityReference("new_pastoralnode", NodeId),
             ["statecode"] = new OptionSetValue(0),
+            ["createdon"] = new DateTime(2026, 11, 30, 0, 0, 0, DateTimeKind.Unspecified),
+            ["modifiedon"] = ListModifiedOn,
             ["weeklyNode.new_tenantid"] = new AliasedValue("new_pastoralnode", "new_tenantid",
                 new EntityReference("account", NodeTenantId)),
             ["weeklyNode.new_isactive"] = new AliasedValue("new_pastoralnode", "new_isactive", new OptionSetValue(100000001)),
