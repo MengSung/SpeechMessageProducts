@@ -16,7 +16,7 @@ window.GS2_PROGRESS.B = {
 
   lane: 'B',
 
-  lastUpdated: '2026-12-11T09:58:00+08:00',
+  lastUpdated: '2026-12-11T13:22:00+08:00',
 
   packages: {
 

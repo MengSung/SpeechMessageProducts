@@ -41,3 +41,98 @@
 - 進度資料只修改狀態、更新時間及狀態契約說明。既有工作包內容、SHA、讀回描述與歷史逐筆保持原文。四頁與三份 JS 的 UTF-8 無 BOM、CRLF 及末尾 CRLF 均通過；一次性實際 renderer 驗證保存於 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/progress-state-split-20261210-1248/summary.json。
 - 既有進度頁通用守門 28／28，檔案說明 3,249 檔、0 失敗。這些離線輸出只驗證頁面與文件，D365 讀回仍沿各包既有證據。
 - 外部雙模型審查因供應商額度不足未完成。
+
+
+## 2026-12-10 14:30 Asia/Taipei (UTC+08:00)
+
+- 連線定向 63／63。WSDL 慢速本文測試改從本機 TCP 送出不完整 Content-Length，單項重跑 1／1；部署測試整專案 Release 重跑通過 4,142、失敗 0、略過 42。略過不計通過。完整 TRX 在 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/connection-offline-20261210-tcp/deployment-after-fix.trx，SHA-256 5EFA4A6923647D4FA7DA80841FDE88185CF1D5EB53B7CA208ED164DA4924D0D7。
+- §7 hosts 內網對應後，13:54 goodshepherd20 唯讀 metadata 匯出 exit 0，與既有已發布結構 SHA-256 A5474AA08C53B30DF95AB4756D40491F81345C74C51D0F311F0CF5746DC2B568 一致。14:26 C-047 具名唯讀 1／1，g201 唯一啟用 admin、同教會有效指派 0、會友註冊審核教會級 Update 有效一筆。C-047 手機流程仍「實機待補（資料端未接）」與 R2-C-017；同輪無 D365 寫入。
+- 方案專案清冊在 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/connection-offline-20261210-tcp/sln-list.txt，SHA-256 ED3D23D2B0FEF53990064B8978FD175F2F7F02CEFBDA575B15FBD1721A47F485。12/08 第一次並行全方案曾有 13 項 LocalDB 測試失敗，後續串行通過。此輪全方案須以重基後的精確候選重跑。
+- 外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-10 16:08 Asia/Taipei (UTC+08:00)
+
+- 以提交 1cb38a9f7678dd464c2672f6fc74a0885a19ce97 完成 Release 全方案守門。02 §4 七類排除 filter 原樣生效，GS2_TEST_DB=GS2_LaneC_Test、EINVOICE_TEST_DB=EInvoice_Audit_Test，核對 G3／G4／G5 封存輸入後串行執行。32 份 TRX 共 16,485 項全通過，零失敗、零未執行。build、test、file documentation、changed encoding、solution list exit 均為 0；文件說明 3,325 檔零失敗、編碼檢查 21 檔零問題、方案 65 個專案。彙總與逐份 TRX／雜湊在 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-c-gate-1cb38a9f7-20261210-rerun，summary SHA-256 C41F791DD9C97E6703DB53336ACC074A20EF4B5BA46088DFE6FAFE0D881B8C54，測試 log SHA-256 75B4E55DFE446DEDC47B805E5CDF1D2F92867D4B4D6D3FD6B8A46A943CB3E229。
+- 首輪缺 EINVOICE_TEST_DB 造成 60 個 LocalDB fixture setup failures，保留失敗回執但不採通過；同一候選補設核准 EInvoice_Audit_Test 後完整重跑通過。12/08 使用者記錄的 13 個並行 LocalDB 失敗／串行通過保留為歷史事實，當時原始 TRX 未找到，沒有推測細節。
+- F12 父 Action V2 的離線證據不取代正式權限、執行者、時鐘與交易／回滾讀回，六個正式閘門維持未通過。D365 零寫入。外部雙模型審查因供應商額度不足未完成，未標記為通過。
+
+## 2026-12-10 20:47 Asia/Taipei (UTC+08:00)
+
+- G1-6／R2-B-006：goodshepherd20 同輪以部署工具在 g201 F12 清冊唯一有效 `admin` role `cf7c787a-c490-4058-aa93-a10f1ec7f029` 下建立 `new_pastoralnode` 教會級 Read／Create／Update 三列。Active `new_ak_rolepermission` 具四欄鍵；每列 Create 後原鍵讀回，20:46:48 重送皆為 `readback`。三權限列 ID 與命令 SHA-256 見 `wp-reports/GS2-C-G16-g201-牧養權限讀回.md`。這不證明管理員 Contact 已有效指派，亦未以小組長替代管理員。
+- 新增 CLI／service 的離線定向 Release 6／6 通過；完整 Deployment.Tests Release/net10.0 為 4,159 通過、42 略過、0 失敗，TRX SHA-256 `FF8FAEA39165795255EA73ACA54084C028405CFD5CD80BB36486968A2AB48354`。外部雙模型審查因供應商額度不足未完成，未標記為通過。
+
+## 2026-12-10 23:05 Asia/Taipei (UTC+08:00)
+
+- G2-2 phase 10 候選加入週報歷史欄位與 `new_gs2weeklysnapshot`。使用者資料表 UserOwned、Audit=true，教會＋週鍵 Active key，BigInt 僅用於快照版本，一百萬字元 Memo 僅允許 payload。七個歷史欄位逐欄要求 Audit=true，遺漏或對不在白名單的欄位啟用 Audit 都被拒絕。定向 parser／plan 測試含 Audit 正反向故障注入與大型 Memo 越界案例。
+- 第一次完整 Deployment.Tests 因 G3 baseline 硬編碼四張 G2 表，出現 81 項失敗；修正 G3 守門五表及快照 Active key 後，仍有兩個測試基線預期十鍵／漏投影 RequiresAudit。更新回讀 fixture 到十一把鍵及 synthetic metadata helper 後，G2 readback＋G3 candidate 45／45，TRX SHA-256 `F04C4887B0D2CA12A89E9A1FFF0CAFF4D5D872E3B041854D001476E0EFB7282C`；G3／G4／G5 相容 133／133，TRX SHA-256 `6907DA3DAE9A238FEA518CAEAAC8E297F9C0D7569AB3C6B7736E3A4393B4B583`；最新完整 G2 candidate 13／13，TRX SHA-256 `F84718D30EAD142640DD479E3B80FF69C2056CB6FC84C2139EFE2095EFF8CC53`。
+- 最後完整 Deployment.Tests Release/net10.0 為 4,159 通過、42 略過、0 失敗，TRX SHA-256 `7926E47F1FAB9BCCCC5887AE086E82789231CE25D009351AF7337D17F0D0F0E3`。完整方案 Release 建置為 0 警告、0 錯誤；檔案說明 3,329／0，`git diff --check` 通過。略過項未計通過。進度頁自動測試 28／28 通過，三線分類精確計數為已接 6、資料端未接 17、進行中 5；A 3／2、B 2／10、C 1／5。
+- B HEAD `ab545650e04b65a44cbd3a7fa2b893c6891d283f` 已含 `D365PastoralTreeReader`／`AddLaneB` 註冊提交 `3772e8639489e9fdf5ac35568b69483594497e9f`，但 G1-6 正式 F8 Read 於已發布 `new_pastoralnode` 的同輪 LiveGS2 仍回 NoPermission，包括權限列建立後重跑。線 B 已收知並由其更新狀態／報告；此回執不能當作 G1-6 已接 D365。
+- CR-A-011 19:42 apply 的 FileNotFoundException incident 僅保留 `SafeFileHandle.CreateFile`，未含路徑或呼叫階段。現存證據不足以判明根因，before／after metadata hash 相同，未重試 apply。G2 正式 plan／apply、七個正式資料端、LiveGS2 仍待辦。外部雙模型審查因供應商額度不足未完成，未標示為通過。
+
+2026-12-10 23:13 Asia/Taipei (UTC+08:00)｜依第一輪補完指示 §3 第 11 項，G2-2、G4-3、G4-4、G5-1 的進度由「實機待補（資料端未接）」改回「進行中」，保留既有驗收歷史與 SHA，不把離線候選描述成已接。現行三線資料檔計數為已接 D365 6、資料端未接 13、進行中 9；A 3／2、B 2／10、C 1／1（兩種待補狀態）。G1-6 仍資料端未接，因有效 F8 Read 與本輪 LiveGS2 在權限新增後仍回 NoPermission。進度頁測試 28／28 通過。90 為共用清冊，整合工作樹目前有線 A 未提交 Greeting／Calendar 檔，依 02 §5.4 未修改或合併；已通知線 A，將在其變更保全與整合樹清潔後取得鎖續辦。
+## 2026-12-11 00:02 Asia/Taipei — CR-A-011 baseline correction local review
+
+- Local review found that the shared G3 baseline had made the not-yet-deployed G2-2 weekly snapshot table a prerequisite for the independent CR-A-011 venue change. The scoped correction preserves the full G3 phase 11 requirement for all five G2 tables and the weekly snapshot Active key, while CR-A-011 checks the four existing G2 tables and their existing Active keys.
+- The focused synthetic regression passed 8/8. Full Deployment.Tests Release/net10.0 passed 4,160, skipped 42, failed 0. The skipped cases remain unverified. File documentation passed 3,329/0, changed C# byte checks passed, and `git diff --check` passed.
+- goodshepherd20 fresh metadata export succeeded and the CR-A-011 plan contained 47 Create/Include operations with zero pending keys. No apply or schema write ran. The prior apply `FileNotFoundException` remains undiagnosed, so the apply retry gate is still open.
+- External dual-model review remains incomplete due to provider quota exhaustion. This is local verification only and is not a passed external review.
+## 2026-12-11 00:43 Asia/Taipei (UTC+08:00)｜GS-D8 版本 2 假別數值範本
+
+- 以當日有效的勞動基準法、勞工請假規則與性別平等工作法，將 d365/seed/goodshepherd/leave-types.json 更新為 9 種 provisional 範本。
+ew_isemployee=true 僅供範本選取，法律適用及生效日仍待教會確認。條文來源與尚未生效修法說明已記在 G3-0 報告及 JSON companion。
+- JSON 解析及逐列條件驗證通過，規則欄位各小於 600 字元；G3ProductCandidateTests Release 36／36，檔案說明 3,329／0，git diff --check 通過。未寫入或讀回 D365。
+- 外部雙模型審查因供應商額度不足未完成，維持未完成，未標示為通過。
+
+## 2026-12-11 01:20 Asia/Taipei (UTC+08:00)｜G3-0 種子解析候選
+
+- 已提交 `af35fb4a9ccc64f2258b794d77dc06ed9117d660`，內容包含清冊嚴格解析、欄位界限、跨清冊關聯及 95 筆純 Entity 候選投影。未接 CLI 寫入，也未執行 D365 種子寫入或讀回。
+- Release 定向測試 3／3、檔案說明 3,330／0、`git diff --check` 通過。序列化保留繁中後依 Dataverse 字元上限驗證。
+- 外部雙模型審查因供應商額度不足未完成。此項只完成本機檢查，沒有標為雙模型審查通過。
+- 後續先診斷 CR-A-011 原 apply 的 `FileNotFoundException`，未重用原 plan；另完成 G3-0 受限寫入入口、Active key 驗證及逐鍵讀回。
+
+## 2026-12-11 02:45 Asia/Taipei (UTC+08:00)｜CR-A-012 專用部署候選本機覆核
+
+- 修正 CR-A-012 路由與 schema 驗證的建置缺口，新增 G3-4 goodshepherd20 專用 scope、環境鎖及只新增 plan gate。candidate 明列既有請假鍵欄、DateOnly、BigInt 與 GUID wire 型別，另外限制 UserOwned／Audit／Concurrency、Choice、lookup 與 Active key。
+- 定向測試 7／7 通過；Deployment.Tests Release/net10.0 4,170 通過、42 略過、0 失敗；檔案說明檢查 3,333／0，`git diff --check` 通過。略過項未計通過。
+- Fresh goodshepherd20 export 與專用 CR-A-012 plan 已完成，plan SHA `4EDBEC8688F5AB0CBB1AB08FCBF009D6093F0AC5C3F660F805150016B1794788`，93 項 Create／Include、0 pending keys；含既有 new_blockeddate／new_leaverequest 新增欄鍵及三個新實體。apply、verify、LiveGS2 與 after export 尚未執行，待此 plan 的書面 apply 核准。外部雙模型審查因供應商額度不足未完成，沒有標記為通過。
+
+## 2026-12-11 03:12 Asia/Taipei (UTC+08:00) CR-A-011 apply 原因定位更新
+
+- 唯讀檢查本機 Application log 沒有 incident 對應的 .NET Runtime／Application Error 事件。plan 操作目錄有兩份 plan 檔，19:42:20 建立的 apply 操作目錄目前為空。依 ApplyCore 順序，最早的本機證據為 before-metadata.json，必須在第一個 SDK 結構寫入前落檔。現存資料只把失敗範圍縮小至首寫前的本機證據保存／讀回區段；空目錄無法識別單一檔案操作或 caller，故根因仍未確認，沒有重試。
+- before／after metadata SHA 相同，確認沒有 D365 結構變更。外部雙模型審查仍因供應商額度不足未完成。
+
+## 2026-12-11 07:26 Asia/Taipei (UTC+08:00) — local review
+
+- G3-2, G3-4, G2-2, and G4-2 unsubmitted schema candidates now use String metadata for canonical 36-character GUIDs and zero-padded 19-character Int64 values. The generic custom-attribute builder and schema validator reject custom UniqueIdentifier and BigInt creation. Read-only metadata projection still recognizes those SDK types so an existing incompatible field remains a detected mismatch.
+- Regression tests reproduced both CR-A-012 candidate defects before the correction. The targeted schema and metadata set passed 60/60 after correction. Full Deployment.Tests Release passed 4,193, skipped 42, failed 0. All-solution Release build passed with 0 warnings and 0 errors. File documentation check passed 3,338/0. The 42 skips are not counted as passes.
+- The 06:33 CR-A-012 corrected-plan apply still failed. The original SDK fault details were not retained. The 06:35 readback shows String(19) version fields present and the attachment entity still without custom fields. The next expected create was `new_leaveattachment.new_attachmentid`, previously UniqueIdentifier. The cause remains a high-confidence inference, not direct fault text.
+- Correction to earlier approval-gate notes: the 2026-12-10 first-round instruction §1.5 and 05 §5.3 authorize these add-only change-order plans and applies. Separate written user approval is not required. CR-A-011 must be processed before a fresh CR-A-012 plan under the current change-order order.
+- External dual-model analysis and review remain incomplete because provider quota is unavailable. This is local review only and is not recorded as external review approval.
+
+## 2026-12-11 10:16 Asia/Taipei (UTC+08:00)｜R2-C-024 scope 與初步回執
+
+ scope、schema、plan guard 與定向測試已有本地驗證。外部雙模型審查因供應商額度不足未完成，未標記雙模型通過；依使用者先前指示繼續本地檢查。Apply 初次回 InvalidDataException，verify=0 與 Published after export 證明三欄已成功存在；未重試。
+
+## 2026-12-11 12:03 Asia/Taipei｜R2-C-024 權限與結構讀回本機覆核
+
+- 權限讀回檔 SHA-256 已重算並與紀錄相符。三列均屬 `weekly_report`，並指向 g201 唯一有效的管理員角色。
+- Deployment.Tests Release/net10.0 為 4,218 通過、42 略過、0 失敗。既有部署及 LiveGS2 略過項未計為通過。
+- 檔案說明檢查 3,347／0 通過。
+- 本輪沒有建立業務資料列。有效群組來源映射、正式資料端、交易容量及 LiveGS2 仍未驗證。外部雙模型審查因供應商額度不足尚未完成。
+
+
+## 2026-12-11 12:51 Asia/Taipei｜CR-A-013 Published 讀回
+
+- Fresh plan contained zero operations. Apply and verify both returned 0, and before/after metadata SHA-256 matched. The three entities and four alternate keys were read back as Published/Active.
+- Candidate min/max values for three Integer columns were removed because the server metadata has no corresponding bounds. Their numeric ranges remain application validation.
+- Deployment.Tests Release/net10.0 passed 4,218, skipped 42, failed 0. File documentation passed 3,347/0. Skipped tests are not counted as passes.
+- No business rows were created. External dual-model review remains incomplete because provider quota was unavailable.
+
+
+## 2026-12-11 13:22 Asia/Taipei (UTC+08:00)｜第 0 項跨線 HEAD 盤點與移交資料修補
+
+- 依 A HEAD `1fac64168cd8ae580b490c1b28852d331d14cb40`、B HEAD `d05168a57bcd7c6cc3449525cc97602de09959ad`、C HEAD `c6a6adbb1411578ddac08335f9df6e7ccc30350a`，逐包核對資料端與 AddLane 註冊，未把未提交檔案計入。
+- G2-2 已移交線 B。B HEAD 含 D365WeeklyReportStore、D365WeeklySnapshotStore、週報目錄與授權來源及 AddLaneB 註冊。線 C 的 Published metadata SHA-256 `6C4D9EE9704A9F64A79B59E14A2290F905559AA378E7582128AF3C6B512FF436`、出席關聯 SHA-256 `52F66C5050412FBF3F372A3FB3732DEB446140BAF641C6ADCFDC84883745E05E` 與 g201 weekly_report 權限讀回 SHA-256 `76F2B0100C1703356B7E37AADD585338C56863473EC2706FD076D247EF2B33A8` 支持列為「實機待補（已接 D365）」。FetchXML fault 與 LiveGS2 仍依原界線待補。
+- G4-3／G4-4 已移交線 A。A HEAD 含 D365QuotaLedgerFactory、D365QuotaReconcilePort、D365DashboardDataAuthority、DashboardAccessAuthority 及 AddLaneA 註冊；最新 Published snapshot `6C4D9EE...` 不含 `new_quotaoutbox` 與 `new_gs2operationssnapshot`，CR-A-017 所需 quota fence、outbox 與 operation snapshot 欄鍵尚未讀回，故兩包列「實機待補（資料端未接）」。
+- 已在 A、B 進度資料新增三個移交包資料列。主頁 PLAN 34 包解析為 34/34，已接 7、資料端未接 15、完成（測試環境實機）5、完成（自動測試通過）（縮減）1、進行中 6；A/B/C 已接與未接數分別為 3/4、3/10、1/1。三線進度資料 JavaScript 語法檢查通過，主頁與 A/B/C 頁面渲染沒有包或狀態警告，`node --test tools/RepoQuality/Tests/Test-ProgressPage.cjs` 為 28/28 通過，`git diff --check` 通過。
+- 整合唯讀狀態顯示共享 `gs2-merge.lock` 由線 B 持有，整合樹仍有線 B 未提交檔案；線 C 未修改共享樹。第一輪未結案。外部雙模型審查因供應商額度不足未完成。
