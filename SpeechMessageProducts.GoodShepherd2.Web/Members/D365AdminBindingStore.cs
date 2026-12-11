@@ -205,6 +205,9 @@ internal sealed class D365AdminBindingStore(IDataverseConnectionManager manager,
         if (service.Execute(new ExecuteTransactionRequest { Requests = requests, ReturnResponses = false }) is not ExecuteTransactionResponse)
             throw new InvalidOperationException("The administrator binding transaction returned an invalid response.");
 
+        if (failureReset is not null)
+            D365InviteCodeService.VerifyFailureReset(service, redemption.ChannelId, redemption.LineUserId, now, ct);
+
         var completed = ReadCompletedBinding(service, redemption, ct);
         return completed is { ContactId: var savedContact } && savedContact == contactId
             ? completed

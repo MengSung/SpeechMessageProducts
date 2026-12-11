@@ -432,7 +432,7 @@ internal sealed class D365InviteCodeService(
                 return CommitRedemption(service, invite, failure, request, codeHash!, subjectDigest, now,
                     cancellationToken);
             }, cancellationToken);
-            return Task.FromResult(redeemed);
+            return Task.FromResult<InviteRedemption?>(redeemed);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
