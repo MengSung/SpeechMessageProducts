@@ -1,13 +1,13 @@
 /*
 檔案整體說明
-目的與定位：部署工具 G3-0 DateOnly 取樣及受限種子寫入共用的 SDK 鎖讀取器，只在持有正確 G3-0 環境鎖且
-明確識別 goodshepherd20 時開啟命令獨享租約。以已發布第 10 階段的完整驗收做前置守門。
+目的與定位：部署工具 G3-0 DateOnly 取樣、受限種子寫入及經核准變更單結構寫入共用的環境鎖讀取器。
+只借用固定 ProgramData 鎖檔並核對工作線、工作包、用途與期限；實際組織 SDK 租約由各專用命令獨佔。
 主要流程：由同一租約讀雙來源全組織規劃資料、四個既有查閱端點及樣本表完整 SDK 投影。
 既有表的表單和檢視先驗雙來源等值，再逐階段與首寫前純值比對。獨立唯讀續驗在單租約內借同樣的
 讀取函式，不取得任何鎖或寫入入口，由呼叫端的作業協調避免同時改動。單次續作也納入已存在的樣本表
 原生 UI；這是續作當輪基準。獨立參照匯出只讀固定八表，雙來源等值才返回脫離 SDK 的純值。
 寫入只有本輪建表與日期欄。
-信任邊界：外層程序先依 02 §5.1 建立鎖，本檔僅借用固定名稱、固定工作包的現場鎖（含 CR-A-012 G3-4 與 R2-C-024 G2-2 欄位／快照結構）；共享鎖
+信任邊界：外層程序先依 02 §5.1 建立鎖，本檔僅借用固定名稱、固定工作包的現場鎖（含 CR-A-012 G3-4、CR-A-013 G2-5 與 R2-C-024 G2-2 欄位／快照結構）；共享鎖
 是工作線互斥，須由部署人員另行保證 CRM 管理途徑遵守隔離。同一連線讀回組織正式 ID。
 生命週期：環境鎖借用期間禁止其他 writer 或刪除，租約在組織鎖之前確定歸還。同步 SDK 返回
 前不移交；不使用背景作業或跨命令快取。傳送後即使取消也先把回應交證據 owner 持久化。
@@ -35,6 +35,42 @@ internal static class G3SamplingSdk
 {
     /// <summary>固定另行取得的工作線環境鎖，不從命令列接收替代路徑。</summary>
     internal const string EnvironmentLockName = "test-env-d365.lock";
+
+    /// <summary>借用變更單 schema 明列的線 C 工作包鎖；工作包只能是短 ASCII 識別碼。</summary>
+    internal static FileStream BorrowChangeOrderEnvironmentLock(string directory, DateTimeOffset now,
+        string workPackage, out TimeSpan remaining)
+    {
+        if (workPackage.Length is < 3 or > 16 || !workPackage.All(character =>
+            char.IsAsciiLetterOrDigit(character) || character == '-'))
+            throw Unproven();
+
+        var path = Path.Combine(directory, EnvironmentLockName);
+        SchemaDeploymentCli.EnsureNoLinks(path);
+        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        try
+        {
+            if (stream.Length is <= 0 or > 256) throw Unproven();
+            using var reader = new StreamReader(stream, new UTF8Encoding(false, true), false, 256, leaveOpen: true);
+            var prefix = "lane=C wp=" + workPackage + " start=";
+            var suffix = " purpose=ChangeOrderSchema";
+            var line = reader.ReadLine();
+            if (line is null || !line.StartsWith(prefix, StringComparison.Ordinal) ||
+                !line.EndsWith(suffix, StringComparison.Ordinal) || reader.ReadLine() is not null ||
+                !DateTime.TryParseExact(line.AsSpan(prefix.Length, line.Length - prefix.Length - suffix.Length),
+                    "yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var local))
+                throw Unproven();
+            var started = new DateTimeOffset(local, TimeSpan.FromHours(8));
+            var elapsed = now - started;
+            remaining = TimeSpan.FromMinutes(45) - elapsed;
+            if (elapsed < TimeSpan.Zero || remaining <= TimeSpan.Zero) throw Unproven();
+            return stream;
+        }
+        catch
+        {
+            stream.Dispose();
+            throw;
+        }
+    }
 
     /// <summary>按 02 §5.1 核對線 C、工作包、時間和固定用途。僅借用存在的 G2 至 G5 結構批次環境鎖直到命令歸還。</summary>
     internal static FileStream BorrowEnvironmentLock(string directory, DateTimeOffset now, out TimeSpan remaining,

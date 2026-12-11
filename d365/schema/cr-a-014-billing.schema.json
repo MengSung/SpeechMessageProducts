@@ -1,0 +1,720 @@
+{
+  "schemaVersion": 1,
+  "activePhase": 12,
+  "phaseScope": "change-order-add-only",
+  "changeOrderId": "CR-A-014",
+  "workPackage": "G4-1",
+  "organization": "goodshepherd20",
+  "organizationId": "ec4d281b-bbe7-f111-8cce-00155d007916",
+  "solution": "SpeechMessageCore",
+  "publisher": "SpeechMessagePublisher",
+  "prefix": "new",
+  "entities": [
+    {
+      "logicalName": "account",
+      "displayName": "教會",
+      "pluralName": "教會",
+      "isNew": false,
+      "fields": [
+        {
+          "logicalName": "new_lastdelinquencyperiod",
+          "displayName": "最後欠費帳期",
+          "type": "string",
+          "phase": 12,
+          "maxLength": 7
+        },
+        {
+          "logicalName": "new_consecutivedelinquency",
+          "displayName": "連續欠費帳期數",
+          "type": "integer",
+          "phase": 12
+        },
+        {
+          "logicalName": "new_delinquencyversion",
+          "displayName": "欠費狀態版次（Int64 固定 19 位數字字串）",
+          "type": "string",
+          "phase": 12,
+          "maxLength": 19
+        }
+      ]
+    },
+    {
+      "logicalName": "new_billingperiod",
+      "displayName": "帳期",
+      "pluralName": "帳期",
+      "isNew": false,
+      "fields": [
+        {
+          "logicalName": "new_name",
+          "displayName": "帳期",
+          "type": "string",
+          "phase": 12,
+          "maxLength": 100,
+          "required": true
+        },
+        {
+          "logicalName": "new_tenantid",
+          "displayName": "教會",
+          "type": "lookup",
+          "phase": 12,
+          "target": "account",
+          "cascadeMerge": "Cascade",
+          "required": true
+        },
+        {
+          "logicalName": "new_periodkey",
+          "displayName": "帳期代碼",
+          "type": "string",
+          "phase": 12,
+          "maxLength": 7,
+          "required": true
+        },
+        {
+          "logicalName": "new_dueon",
+          "displayName": "到期時間",
+          "type": "datetime",
+          "phase": 12,
+          "behavior": "UserLocal",
+          "format": "DateAndTime"
+        },
+        {
+          "logicalName": "new_paidon",
+          "displayName": "付款時間",
+          "type": "datetime",
+          "phase": 12,
+          "behavior": "UserLocal",
+          "format": "DateAndTime"
+        },
+        {
+          "logicalName": "new_timezoneid",
+          "displayName": "帳期時區快照",
+          "type": "string",
+          "phase": 12,
+          "maxLength": 80,
+          "required": true
+        },
+        {
+          "logicalName": "new_businessversion",
+          "displayName": "帳期版次（Int64 固定 19 位數字字串）",
+          "type": "string",
+          "phase": 12,
+          "maxLength": 19,
+          "required": true
+        },
+        {
+          "logicalName": "new_timelineopened",
+          "displayName": "已排入帳期時間軸",
+          "type": "boolean",
+          "phase": 12,
+          "required": true,
+          "options": [
+            {
+              "value": 0,
+              "label": "否"
+            },
+            {
+              "value": 1,
+              "label": "是"
+            }
+          ]
+        },
+        {
+          "logicalName": "new_timelineopenedon",
+          "displayName": "時間軸開啟時間",
+          "type": "datetime",
+          "phase": 12,
+          "behavior": "UserLocal",
+          "format": "DateAndTime"
+        }
+      ],
+      "keys": [
+        {
+          "logicalName": "new_ak_billingperiod",
+          "attributes": [
+            "new_periodkey",
+            "new_tenantid"
+          ]
+        }
+      ]
+    },
+    {
+      "logicalName": "new_paymentattempt",
+      "displayName": "扣款嘗試",
+      "pluralName": "扣款嘗試",
+      "isNew": false,
+      "fields": [
+        {
+          "logicalName": "new_name",
+          "displayName": "扣款嘗試",
+          "type": "string",
+          "phase": 12,
+          "maxLength": 100,
+          "required": true
+        },
+        {
+          "logicalName": "new_tenantid",
+          "displayName": "教會",
+          "type": "lookup",
+          "phase": 12,
+          "target": "account",
+          "cascadeMerge": "Cascade",
+          "required": true
+        },
+        {
+          "logicalName": "new_billingperiodid",
+          "displayName": "帳期",
+          "type": "lookup",
+          "phase": 12,
+          "target": "new_billingperiod",
+          "cascadeMerge": "NoCascade",
+          "required": true
+        },
+        {
+          "logicalName": "new_attemptno",
+          "displayName": "嘗試序",
+          "type": "integer",
+          "phase": 12,
+          "required": true
+        },
+        {
+          "logicalName": "new_merchantorderno",
+          "displayName": "商戶訂單編號",
+          "type": "string",
+          "phase": 12,
+          "maxLength": 40,
+          "required": true
+        },
+        {
+          "logicalName": "new_outcome",
+          "displayName": "扣款結果",
+          "type": "choice",
+          "phase": 12,
+          "options": [
+            {
+              "value": 100000000,
+              "label": "成功"
+            },
+            {
+              "value": 100000001,
+              "label": "明確失敗"
+            },
+            {
+              "value": 100000002,
+              "label": "未知"
+            },
+            {
+              "value": 100000003,
+              "label": "查詢中"
+            }
+          ]
+        },
+        {
+          "logicalName": "new_providerstatus",
+          "displayName": "供應商狀態",
+          "type": "string",
+          "phase": 12,
+          "maxLength": 50
+        },
+        {
+          "logicalName": "new_providercode",
+          "displayName": "供應商代碼",
+          "type": "string",
+          "phase": 12,
+          "maxLength": 50
+        },
+        {
+          "logicalName": "new_providermessage",
+          "displayName": "供應商說明",
+          "type": "string",
+          "phase": 12,
+          "maxLength": 400
+        },
+        {
+          "logicalName": "new_attemptedon",
+          "displayName": "嘗試時間",
+          "type": "datetime",
+          "phase": 12,
+          "behavior": "UserLocal",
+          "format": "DateAndTime"
+        },
+        {
+          "logicalName": "new_lastqueriedon",
+          "displayName": "最後查詢時間",
+          "type": "datetime",
+          "phase": 12,
+          "behavior": "UserLocal",
+          "format": "DateAndTime"
+        },
+        {
+          "logicalName": "new_transportstate",
+          "displayName": "傳輸狀態",
+          "type": "choice",
+          "phase": 12,
+          "required": true,
+          "options": [
+            {
+              "value": 100000000,
+              "label": "未開始"
+            },
+            {
+              "value": 100000001,
+              "label": "已送出"
+            },
+            {
+              "value": 100000002,
+              "label": "已結束"
+            },
+            {
+              "value": 100000003,
+              "label": "結果未知"
+            }
+          ]
+        },
+        {
+          "logicalName": "new_transportclosedon",
+          "displayName": "傳輸結束時間",
+          "type": "datetime",
+          "phase": 12,
+          "behavior": "UserLocal",
+          "format": "DateAndTime"
+        },
+        {
+          "logicalName": "new_virtualbankcode",
+          "displayName": "虛擬帳號銀行代碼",
+          "type": "string",
+          "phase": 12,
+          "maxLength": 10
+        },
+        {
+          "logicalName": "new_virtualaccount",
+          "displayName": "虛擬帳號",
+          "type": "string",
+          "phase": 12,
+          "maxLength": 32
+        },
+        {
+          "logicalName": "new_virtualaccountexpireson",
+          "displayName": "虛擬帳號到期時間",
+          "type": "datetime",
+          "phase": 12,
+          "behavior": "UserLocal",
+          "format": "DateAndTime"
+        }
+      ],
+      "keys": [
+        {
+          "logicalName": "new_ak_paymentattempt_orderno",
+          "attributes": [
+            "new_merchantorderno"
+          ]
+        },
+        {
+          "logicalName": "new_ak_paymentattempt_sequence",
+          "attributes": [
+            "new_attemptno",
+            "new_billingperiodid"
+          ]
+        }
+      ]
+    },
+    {
+      "logicalName": "new_gs2billingjob",
+      "displayName": "帳務耐久工作",
+      "pluralName": "帳務耐久工作",
+      "isNew": false,
+      "ownershipType": "OrganizationOwned",
+      "audit": true,
+      "optimisticConcurrency": true,
+      "primaryName": "new_name",
+      "fields": [
+        {
+          "logicalName": "new_name",
+          "displayName": "工作名稱",
+          "type": "string",
+          "phase": 12,
+          "maxLength": 100,
+          "required": true
+        },
+        {
+          "logicalName": "new_tenantid",
+          "displayName": "教會",
+          "type": "lookup",
+          "phase": 12,
+          "target": "account",
+          "cascadeMerge": "Cascade",
+          "required": true
+        },
+        {
+          "logicalName": "new_billingperiodid",
+          "displayName": "帳期",
+          "type": "lookup",
+          "phase": 12,
+          "target": "new_billingperiod",
+          "cascadeMerge": "NoCascade",
+          "required": true
+        },
+        {
+          "logicalName": "new_contactid",
+          "displayName": "聯絡人",
+          "type": "lookup",
+          "phase": 12,
+          "target": "contact",
+          "cascadeMerge": "Cascade"
+        },
+        {
+          "logicalName": "new_jobkey",
+          "displayName": "工作冪等鍵",
+          "type": "string",
+          "phase": 12,
+          "maxLength": 128,
+          "required": true
+        },
+        {
+          "logicalName": "new_stage",
+          "displayName": "工作階段",
+          "type": "choice",
+          "phase": 12,
+          "required": true,
+          "options": [
+            {
+              "value": 100000000,
+              "label": "D1"
+            },
+            {
+              "value": 100000001,
+              "label": "D5"
+            },
+            {
+              "value": 100000002,
+              "label": "D8"
+            },
+            {
+              "value": 100000003,
+              "label": "D11"
+            },
+            {
+              "value": 100000004,
+              "label": "D12"
+            }
+          ]
+        },
+        {
+          "logicalName": "new_dueon",
+          "displayName": "到期時間",
+          "type": "datetime",
+          "phase": 12,
+          "behavior": "UserLocal",
+          "format": "DateAndTime",
+          "required": true
+        },
+        {
+          "logicalName": "new_status",
+          "displayName": "工作狀態",
+          "type": "choice",
+          "phase": 12,
+          "required": true,
+          "options": [
+            {
+              "value": 100000000,
+              "label": "待處理"
+            },
+            {
+              "value": 100000001,
+              "label": "已取得"
+            },
+            {
+              "value": 100000002,
+              "label": "已完成"
+            },
+            {
+              "value": 100000003,
+              "label": "失敗"
+            }
+          ]
+        },
+        {
+          "logicalName": "new_claimoperationid",
+          "displayName": "取得工作操作識別碼",
+          "type": "string",
+          "phase": 12,
+          "maxLength": 36
+        },
+        {
+          "logicalName": "new_leaseexpireson",
+          "displayName": "工作租約到期時間",
+          "type": "datetime",
+          "phase": 12,
+          "behavior": "UserLocal",
+          "format": "DateAndTime"
+        },
+        {
+          "logicalName": "new_retrycount",
+          "displayName": "重試次數",
+          "type": "integer",
+          "phase": 12,
+          "required": true
+        },
+        {
+          "logicalName": "new_channelid",
+          "displayName": "Channel",
+          "type": "lookup",
+          "phase": 12,
+          "target": "new_linechannel",
+          "cascadeMerge": "NoCascade"
+        },
+        {
+          "logicalName": "new_bindingversion",
+          "displayName": "Channel 綁定世代",
+          "type": "string",
+          "phase": 12,
+          "maxLength": 64
+        }
+      ],
+      "keys": [
+        {
+          "logicalName": "new_ak_gs2billingjob_jobkey",
+          "attributes": [
+            "new_jobkey"
+          ]
+        }
+      ]
+    },
+    {
+      "logicalName": "new_gs2billingeventoutbox",
+      "displayName": "帳務事件外送佇列",
+      "pluralName": "帳務事件外送佇列",
+      "isNew": false,
+      "ownershipType": "OrganizationOwned",
+      "audit": true,
+      "optimisticConcurrency": true,
+      "primaryName": "new_name",
+      "fields": [
+        {
+          "logicalName": "new_name",
+          "displayName": "帳務事件名稱",
+          "type": "string",
+          "phase": 12,
+          "maxLength": 100,
+          "required": true
+        },
+        {
+          "logicalName": "new_eventid",
+          "displayName": "原事件識別碼",
+          "type": "string",
+          "phase": 12,
+          "maxLength": 36,
+          "required": true
+        },
+        {
+          "logicalName": "new_tenantid",
+          "displayName": "教會",
+          "type": "lookup",
+          "phase": 12,
+          "target": "account",
+          "cascadeMerge": "Cascade",
+          "required": true
+        },
+        {
+          "logicalName": "new_billingperiodid",
+          "displayName": "帳期",
+          "type": "lookup",
+          "phase": 12,
+          "target": "new_billingperiod",
+          "cascadeMerge": "NoCascade",
+          "required": true
+        },
+        {
+          "logicalName": "new_paymentattemptid",
+          "displayName": "扣款嘗試",
+          "type": "lookup",
+          "phase": 12,
+          "target": "new_paymentattempt",
+          "cascadeMerge": "NoCascade",
+          "required": true
+        },
+        {
+          "logicalName": "new_amount",
+          "displayName": "整數金額",
+          "type": "integer",
+          "phase": 12,
+          "required": true
+        },
+        {
+          "logicalName": "new_currency",
+          "displayName": "幣別",
+          "type": "string",
+          "phase": 12,
+          "maxLength": 3,
+          "required": true
+        },
+        {
+          "logicalName": "new_paidon",
+          "displayName": "付款時間",
+          "type": "datetime",
+          "phase": 12,
+          "behavior": "UserLocal",
+          "format": "DateAndTime",
+          "required": true
+        },
+        {
+          "logicalName": "new_deliverystatus",
+          "displayName": "投遞狀態",
+          "type": "choice",
+          "phase": 12,
+          "required": true,
+          "options": [
+            {
+              "value": 100000000,
+              "label": "待處理"
+            },
+            {
+              "value": 100000001,
+              "label": "已交付"
+            }
+          ]
+        }
+      ],
+      "keys": [
+        {
+          "logicalName": "new_ak_gs2billingeventoutbox_event",
+          "attributes": [
+            "new_eventid"
+          ]
+        }
+      ]
+    },
+    {
+      "logicalName": "new_gs2billingincident",
+      "displayName": "帳務異常收據",
+      "pluralName": "帳務異常收據",
+      "isNew": false,
+      "ownershipType": "OrganizationOwned",
+      "audit": true,
+      "optimisticConcurrency": true,
+      "primaryName": "new_name",
+      "fields": [
+        {
+          "logicalName": "new_name",
+          "displayName": "異常事件名稱",
+          "type": "string",
+          "phase": 12,
+          "maxLength": 100,
+          "required": true
+        },
+        {
+          "logicalName": "new_eventid",
+          "displayName": "原事件識別碼",
+          "type": "string",
+          "phase": 12,
+          "maxLength": 36,
+          "required": true
+        },
+        {
+          "logicalName": "new_tenantid",
+          "displayName": "教會",
+          "type": "lookup",
+          "phase": 12,
+          "target": "account",
+          "cascadeMerge": "Cascade",
+          "required": true
+        },
+        {
+          "logicalName": "new_paymentattemptid",
+          "displayName": "原扣款嘗試",
+          "type": "lookup",
+          "phase": 12,
+          "target": "new_paymentattempt",
+          "cascadeMerge": "NoCascade"
+        },
+        {
+          "logicalName": "new_merchantorderno",
+          "displayName": "原商戶訂單編號",
+          "type": "string",
+          "phase": 12,
+          "maxLength": 40,
+          "required": true
+        },
+        {
+          "logicalName": "new_incidentstatus",
+          "displayName": "異常狀態",
+          "type": "choice",
+          "phase": 12,
+          "required": true,
+          "options": [
+            {
+              "value": 100000000,
+              "label": "結果未知"
+            },
+            {
+              "value": 100000001,
+              "label": "金額或幣別不符"
+            },
+            {
+              "value": 100000002,
+              "label": "查無原訂單"
+            }
+          ]
+        },
+        {
+          "logicalName": "new_providerstatus",
+          "displayName": "已過濾供應商狀態",
+          "type": "string",
+          "phase": 12,
+          "maxLength": 50
+        },
+        {
+          "logicalName": "new_providercode",
+          "displayName": "已過濾供應商代碼",
+          "type": "string",
+          "phase": 12,
+          "maxLength": 50
+        },
+        {
+          "logicalName": "new_providermessage",
+          "displayName": "已過濾供應商說明",
+          "type": "string",
+          "phase": 12,
+          "maxLength": 400
+        },
+        {
+          "logicalName": "new_amount",
+          "displayName": "供應商回報金額",
+          "type": "integer",
+          "phase": 12
+        },
+        {
+          "logicalName": "new_currency",
+          "displayName": "供應商回報幣別",
+          "type": "string",
+          "phase": 12,
+          "maxLength": 3
+        },
+        {
+          "logicalName": "new_alertrequested",
+          "displayName": "需要告警",
+          "type": "boolean",
+          "phase": 12,
+          "required": true,
+          "options": [
+            {
+              "value": 0,
+              "label": "否"
+            },
+            {
+              "value": 1,
+              "label": "是"
+            }
+          ]
+        }
+      ],
+      "keys": [
+        {
+          "logicalName": "new_ak_gs2billingincident_event",
+          "attributes": [
+            "new_eventid"
+          ]
+        }
+      ]
+    }
+  ]
+}

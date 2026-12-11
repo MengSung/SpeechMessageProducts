@@ -1,0 +1,33 @@
+{
+  "id": "gs2-lane-c-generic-existing-add-only",
+  "name": "gs2-lane-c-generic-existing-add-only",
+  "title": "GS2 線 C 共用既有表只新增部署能力",
+  "description": "",
+  "status": "in_progress",
+  "dev_type": null,
+  "scope": "SchemaDeploymentCli 共用既有實體只新增欄位與鍵 scope、遮罩 fault 證據及 CR-A-014 失敗後讀回對帳",
+  "package": null,
+  "priority": "P2",
+  "creator": "Codex",
+  "assignee": "Codex",
+  "createdAt": "2026-12-11",
+  "completedAt": null,
+  "branch": "gs2/lane-c",
+  "base_branch": "gs2/lane-c",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    "SpeechMessage.Dynamics.Deployment/Schema/SchemaAddOnlyScope.cs",
+    "SpeechMessage.Dynamics.Deployment/Schema/SchemaApplyFailureEvidence.cs",
+    "SpeechMessage.Dynamics.Deployment/Schema/SchemaDeploymentCli.cs",
+    "SpeechMessage.Dynamics.Deployment/Schema/SchemaDeploymentEngine.cs",
+    "d365/schema/cr-a-014-billing.schema.json",
+    "wp-reports/GS2-C-CR-A-014-G4-1-失敗後讀回對帳-20261211.md"
+  ],
+  "notes": "CR-A-014 Published verify=0、after export 已對帳且原 plan 不重送。共用 add-only scope 與 apply fault request/detail receipt 已完成本地 Release 測試，完整 Deployment.Tests 4,228 通過／42 略過／0 失敗。外部雙模型審查因供應商額度不足未完成，尚未提交或整合。"
+  "meta": {}
+}

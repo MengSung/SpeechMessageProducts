@@ -28,7 +28,7 @@
  * 只送仍未存在的操作；續作使用新的非覆寫標記，發布前後仍以初次基準核對全部三表及原生增量。
  * CR-A-015 的版本與租約世代欄使用固定 19 位十進位字串；該 phase 的 CLI apply 在連線前拒絕，沒有新增套用授權。
  * 再讀已發布metadata及key狀態；仍有新增差異拋錯，pending key交CLI回不完整結果。最後核對與發布間仍須由外層維持獨占，SDK不提供原子比較發布。
- * 資源與失敗：SDK由外層lease擁有；本類不Dispose它。同步I/O前後尊重caller取消，不建立背景排程；部分失敗保留before證據與原Exception，不自動刪元件或還原VM。
+ * 資源與失敗：SDK由外層lease擁有；本類不Dispose它。同步I/O前後尊重caller取消，不建立背景排程；部分失敗保留before證據與原Exception，不自動刪元件或還原VM。Apply 可借用單次失敗觀察器保存request類型及遮罩後fault detail，觀察器只在命令期間存活，保存失敗會與原fault聚合回報。
  * 隔離與限制：所有新ID只能取SDK正式回應，候選與created對照只存活本次apply；metadata備份不是組織資料庫備份，呼叫方法不等於環境獲准寫入。
  * 維護驗證：SchemaEngineTests以真引擎對合成metadata資料庫往返，驗before先落檔、具體SDK參數、原表ID、第二次零寫入、竄改／故障／未發布變更拒絕。
  */
@@ -53,6 +53,7 @@ internal sealed class SchemaDeploymentEngine
     private readonly IOrganizationService service;
     private readonly string directory;
     private readonly TimeProvider clock;
+    private readonly Action<OrganizationRequest, Exception>? failedRequestObserver;
     /// <summary>
     /// 使用既有命令lease與固定輸出根，不自建client或服務容器；caller必須先取得同組織寫鎖與合法授權。
     /// 舊無 target 的測試入口明確固定 goodshepherdback，不能因catalog新增測試組織而隱含選擇。
@@ -61,8 +62,15 @@ internal sealed class SchemaDeploymentEngine
         : this(service, directory, clock,
             OrganizationCatalog.LoadDefault().GetTest("goodshepherdback"),
             OrganizationCatalog.LoadDefault()) { }
-    /// <summary>正式及測試命令共同使用顯式核定目標與catalog；不以server回傳名稱自行改目標，SDK仍由外層租約唯一擁有。</summary>
-    internal SchemaDeploymentEngine(IOrganizationService service, string directory, TimeProvider clock, OrganizationDefinition target, OrganizationCatalog catalog)
+    /// <summary>正式及測試命令共同使用顯式核定目標與catalog；不以server回傳名稱自行改目標，SDK仍由外層租約唯一擁有。可選失敗觀察器只屬單次apply命令。</summary>
+    /// <param name="service">由本次 CLI 命令租約借用的同步 SDK 服務。</param>
+    /// <param name="directory">本次操作的唯一 artifacts 目錄。</param>
+    /// <param name="clock">命令時鐘，僅供 plan 時間戳與回執時間。</param>
+    /// <param name="target">已由固定組織 catalog 核准的組織描述。</param>
+    /// <param name="catalog">本次操作使用的唯讀組織白名單。</param>
+    /// <param name="failedRequestObserver">僅供 apply 使用的單次失敗 request／exception 回執 observer，不得保存到共享狀態。</param>
+    internal SchemaDeploymentEngine(IOrganizationService service, string directory, TimeProvider clock, OrganizationDefinition target,
+        OrganizationCatalog catalog, Action<OrganizationRequest, Exception>? failedRequestObserver = null)
     {
         this.catalog = catalog;
         this.target = catalog.Get(target.Name);
@@ -70,6 +78,7 @@ internal sealed class SchemaDeploymentEngine
         this.service = service ?? throw new ArgumentNullException(nameof(service));
         this.directory = Path.GetFullPath(directory);
         this.clock = clock ?? throw new ArgumentNullException(nameof(clock));
+        this.failedRequestObserver = failedRequestObserver;
     }
 
     /// <summary>完整讀取結構後交純規劃器；G2 完整批次另以同一次租約唯讀確認六個既有表的鍵欄資格。</summary>
@@ -948,7 +957,20 @@ internal sealed class SchemaDeploymentEngine
     private T Execute<T>(OrganizationRequest request, CancellationToken cancellationToken) where T : OrganizationResponse
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var response = service.Execute(request);
+        OrganizationResponse response;
+        try
+        {
+            response = service.Execute(request);
+        }
+        catch (Exception exception)
+        {
+            try { failedRequestObserver?.Invoke(request, exception); }
+            catch (Exception evidenceFailure)
+            {
+                throw new AggregateException("Schema apply failed and its failure evidence could not be saved.", exception, evidenceFailure);
+            }
+            throw;
+        }
         cancellationToken.ThrowIfCancellationRequested();
         return response as T ?? throw new InvalidDataException("Schema write returned an unexpected response.");
     }
