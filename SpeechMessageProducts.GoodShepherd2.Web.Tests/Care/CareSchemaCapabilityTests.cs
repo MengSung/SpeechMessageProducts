@@ -35,7 +35,7 @@ public sealed class CareSchemaCapabilityTests
         Assert.Contains("new_carelog 未發布可對帳的原操作唯一鍵", readiness.Blockers);
         Assert.Contains(readiness.Blockers, blocker => blocker.Contains("new_originalgroupid", StringComparison.Ordinal));
         Assert.Contains(readiness.Blockers, blocker => blocker.Contains("new_caredeliveryoutbox", StringComparison.Ordinal));
-        Assert.Equal(4, fixture.MetadataReads);
+        Assert.Equal(5, fixture.MetadataReads);
         Assert.Equal(0, fixture.Writes);
     }
 
@@ -49,7 +49,7 @@ public sealed class CareSchemaCapabilityTests
 
         Assert.True(readiness.SchemaReady);
         Assert.Empty(readiness.Blockers);
-        Assert.Equal(4, fixture.MetadataReads);
+        Assert.Equal(5, fixture.MetadataReads);
         Assert.Equal(0, fixture.Writes);
     }
 
@@ -162,6 +162,7 @@ public sealed class CareSchemaCapabilityTests
                     .Append((AttributeMetadata)new StringAttributeMetadata { LogicalName = "new_operationid", MaxLength = 36 }).ToArray());
             var outbox = OutboxMetadata(candidateReady, outboxMismatch);
             var pastoralNode = PastoralNodeMetadata(candidateReady, relationshipMismatch);
+            var weeklySnapshot = WeeklySnapshotMetadata(missing);
 
             Service = new Mock<IOrganizationService>(MockBehavior.Strict);
             var lease = new Mock<IClientLease>(MockBehavior.Strict);
@@ -192,6 +193,7 @@ public sealed class CareSchemaCapabilityTests
                             "new_carelog" => careLog,
                             "new_caredeliveryoutbox" => outbox,
                             "new_pastoralnode" => pastoralNode,
+                            "new_gs2weeklysnapshot" => weeklySnapshot,
                             _ => throw new InvalidOperationException("Unexpected metadata entity.")
                         };
                         var response = new RetrieveEntityResponse();
@@ -230,6 +232,19 @@ public sealed class CareSchemaCapabilityTests
             typeof(EntityMetadata).GetProperty(nameof(EntityMetadata.Keys))!.SetValue(metadata, keys);
             foreach (var key in keys)
                 SetKeyState(key, EntityKeyIndexStatus.Active);
+            return metadata;
+        }
+
+        /// <summary>建立 G2-2【暫定】週快照版本欄；缺欄或錯型測試必須使 G2-3 gate 保持 fail closed。</summary>
+        private static EntityMetadata WeeklySnapshotMetadata(string? mismatch)
+        {
+            var metadata = Metadata("new_gs2weeklysnapshot", "new_gs2weeklysnapshotid", true);
+            SetMetadataProperty(metadata, nameof(EntityMetadata.Attributes), new AttributeMetadata[]
+            {
+                new UniqueIdentifierAttributeMetadata { LogicalName = "new_gs2weeklysnapshotid" },
+                new BigIntAttributeMetadata { LogicalName = "versionnumber" },
+                new StringAttributeMetadata { LogicalName = "new_version", MaxLength = mismatch == "weekly-version" ? 18 : 19 }
+            });
             return metadata;
         }
 

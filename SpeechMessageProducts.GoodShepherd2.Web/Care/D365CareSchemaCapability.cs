@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：G2-3 關懷 D365 介接的固定 goodshepherd20 離線候選結構守門，供後續資料來源與交易 adapter 在資料列存取前呼叫。
 主要功能與流程：以單次 Host 擁有的 Dataverse lease 驗 WhoAmI 組織，再以 RetrieveAsIfPublished=false 讀取
-new_caretask、new_carelog、new_caredeliveryoutbox 與 new_pastoralnode。檢查正式主鍵、versionnumber、樂觀並行、
+new_caretask、new_carelog、new_caredeliveryoutbox、new_pastoralnode 與 G2-2 週快照。檢查正式主鍵、versionnumber、樂觀並行、
 原小組 Lookup 及其 Restrict／NoCascade 關聯、兩個持久表的 Active 欄鍵與 outbox 欄位形狀，回傳有限純值候選結果。
 任何結構差異 fail closed；`SchemaReady` 僅表示合成候選形狀相符，不表示交易、角色授權、F4 poller 或實機已就緒。
 使用邊界與維護：固定組織 GUID 及 GoodShepherd2 產品在本檔驗證，呼叫端不能以租戶或工作資料覆寫。SDK 同步讀取
@@ -34,9 +34,10 @@ internal static class D365CareSchemaCapability
     ["new_name", "new_tenantid", "new_caretaskid", "new_actorcontactid", "new_loggedon", "new_resultcode", "new_operationid"];
     private static readonly string[] CareLogOperationKey = ["new_tenantid", "new_operationid"];
     private const string OutboxTable = "new_caredeliveryoutbox";
+    private const string WeeklySnapshotTable = "new_gs2weeklysnapshot";
     private static readonly string[] OutboxKey = ["new_tenantid", "new_eventid"];
 
-    /// <summary>以固定部署組織取得一次 lease，在同一 service 驗 WhoAmI 並讀兩表 metadata。</summary>
+    /// <summary>以固定部署組織取得一次 lease，在同一 service 驗 WhoAmI 並讀 Care 與週快照 metadata。</summary>
     /// <param name="manager">Host 擁有的 Dataverse manager，本方法只借用及歸還 lease。</param>
     /// <param name="expectedOrganizationId">部署設定中的組織 ID，必須是 goodshepherd20。</param>
     /// <param name="cancellationToken">呼叫端取消；同步 SDK 返回前保留 lease，返回後才傳遞取消。</param>
@@ -52,7 +53,7 @@ internal static class D365CareSchemaCapability
             ReadMetadata, cancellationToken);
     }
 
-    /// <summary>只在已由本方法 WhoAmI 驗證的同一租約內讀取固定四表與原小組關聯 metadata。</summary>
+    /// <summary>只在已由本方法 WhoAmI 驗證的同一租約內讀取固定 Care 四表、原小組關聯及週快照 metadata。</summary>
     private static CareSchemaReadiness ReadMetadata(IOrganizationService service)
     {
         var blockers = new List<string>();
@@ -60,12 +61,14 @@ internal static class D365CareSchemaCapability
         var log = ReadPublished(service, "new_carelog");
         var outbox = ReadPublished(service, OutboxTable);
         var pastoralNode = ReadPublished(service, "new_pastoralnode");
+        var weeklySnapshot = ReadPublished(service, WeeklySnapshotTable);
         ValidateTable(task, "new_caretask", "new_caretaskid", blockers);
         ValidateTable(log, "new_carelog", "new_carelogid", blockers);
         ValidateTable(outbox, OutboxTable, "new_caredeliveryoutboxid", blockers);
         ValidateFields(task, "new_caretask", TaskFields, blockers);
         ValidateFields(log, "new_carelog", CareLogFields, blockers);
         ValidateOriginalGroup(task, blockers);
+        ValidateWeeklySnapshotVersion(weeklySnapshot, blockers);
         ValidateOutboxFields(outbox, blockers);
         if (!HasActiveKey(outbox, "new_ak_caredeliveryoutbox", OutboxKey))
             blockers.Add("new_caredeliveryoutbox 未讀回 (new_tenantid,new_eventid) Active 鍵");
@@ -78,6 +81,14 @@ internal static class D365CareSchemaCapability
             !HasActiveKey(log, "new_ak_carelog_operation", CareLogOperationKey))
             blockers.Add("new_carelog 未發布可對帳的原操作唯一鍵");
         return new CareSchemaReadiness(blockers.Count == 0, blockers.AsReadOnly());
+    }
+
+    /// <summary>G2-2 proposed 版本欄固定按 String(19) 驗 Published metadata；缺實體或欄位均阻止依快照寫關懷任務。</summary>
+    private static void ValidateWeeklySnapshotVersion(EntityMetadata metadata, List<string> blockers)
+    {
+        var matches = metadata.Attributes?.Where(attribute => attribute.LogicalName == "new_version").Take(2).ToArray();
+        if (matches is not [StringAttributeMetadata { MaxLength: 19 }])
+            blockers.Add("new_gs2weeklysnapshot.new_version proposed String(19) 未見於 Published metadata");
     }
 
     /// <summary>執行單表已發布 metadata 讀取，拒絕 null、錯型別或錯實體回應。</summary>

@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "G2-1：完成 String(19) Prayer Window 世代候選修正並提交；接續 G2-3 Care 交易／F4 候選與 AddLaneB 組合缺口，Published schema 不符時維持 fail closed 並記錄外部前置。",
+  "nextAction": "G2-2（依 2026-12-11 使用者移交）：讀交接與補充指示，新增七個 D365 介面及 AddLaneB 組合；先查 FetchXML fault，遵守兩小時時間盒，之後採 QueryExpression。",
   "createdAt": "2026-12-10T09:53:00Z",
   "branch": "gs2/lane-b"
 }
