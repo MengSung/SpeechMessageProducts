@@ -14,3 +14,9 @@
 2026-12-11 06:04 Asia/Taipei (UTC+08:00)｜本機覆核 G1-7 ProxyRegistration 候選。定向 Release 61／61、完整 Web.Tests Release 2,735／2,735、LIFF Node 4／4 通過；文件說明 3,336 檔零失敗，13 個變更 C# 檔 UTF-8 無 BOM／CRLF／檔尾 CRLF，git diff --check 通過。候選只以原事件 Reply 傳送短效主體綁定票證，資料寫入包含邀請 CAS、草稿與 audit Create 於同一交易，結果未知沿原業務鍵讀回。未取得新鮮 Published schema 或 LiveGS2，故不宣告資料端已接或包結案。外部雙模型審查因供應商額度不足未完成。
 2026-12-11 07:12 Asia/Taipei (UTC+08:00)｜本機覆核新增 G2-3 與 G3-1 fail-closed D365 adapters。G2-3 focused Release 10／10；G3-1 Web Release 建置通過、focused 6／6（no-build）。文件守門 3,342／0，git diff --check 通過。G2-3 adapters 受 CareTask／CareLog CAS、F6 角色、原小組、durable outbox/F4/F5 owner 缺件阻擋；Calendar adapters 受來源版本、受眾／撤權同交易 authority、Published source/dispatch 欄位缺件阻擋。兩者未註冊 Host/F4，未讀寫業務列。外部雙模型審查因供應商額度不足未完成。
 2026-12-11 07:18 Asia/Taipei (UTC+08:00)｜重新執行完整 Web.Tests Release，G2-3／G3-1 候選及既有 Web 案例合計 2,748／2,748 通過，零失敗／略過；TRX SHA-256 B30B828F6EB827D9D5DC3F260DF4C75876321B5DC128C58578ECD3F03247CA8D。文件守門 3,342／0，新增 C# 位元組檢查與 git diff --check 通過。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-11 12:35 Asia/Taipei (UTC+08:00)｜G2-2 線 B 本機品質覆核
+
+G2-2 七個 D365 ports 已在 AddLaneB 固定 goodshepherd20 組態解析；報表寫入使用原子 transaction，快照只允許 Published metadata 與 RowVersion CAS gate 通過後存取。F8 `weekly_report` 仍是暫定碼，缺 Published 權限時 fail closed。週報 Memo 上限 400 及路徑快照欄位已對齊線 C 10:16 readback。離線測試包括 Web Weekly 105／105、Core Weekly net10.0／net48 各 74／74、完整方案 32 TRX 16,642／16,642；建置 0 錯誤、67 項既有警告。文件說明 3,359／0，14 個 C# 檔 UTF-8／CRLF 位元組檢查及 `git diff --check` 通過。MSSQLLocalDB 已停止。
+
+LiveGS2 未完成。執行前發現線 C 正持 `test-env-d365.lock` 套用 CR-A-013，沒有覆寫或釋放該鎖；G2-2 weekly snapshot 欄鍵及 F8 `weekly_report` 權限亦沒有 Published readback。資料端仍 fail closed，狀態沒有改為已接 D365。離線 QueryExpression 測試不代表 D365 LiveGS2。外部雙模型審查因供應商額度不足未完成，沒有標示為通過；本筆只記本地覆核，不是最終審查或交付驗收。
