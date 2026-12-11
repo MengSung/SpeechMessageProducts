@@ -22,8 +22,9 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Dashboard;
 /// <param name="Subject">官方已驗 LINE 主體，只能在本次查詢期間使用。</param>
 /// <param name="Feature">營運儀表板專用 feature，不能沿用其他 F8 功能權限。</param>
 /// <param name="Operation">固定 Read。</param>
+/// <param name="ExpiresAt">本次 F6 已驗身分到期點，過期後不可再解析或授權。</param>
 internal sealed record DashboardOperatorRequest(DashboardScope Scope, string LoginChannelId, string Subject,
-    string Feature, AccessOperation Operation)
+    string Feature, AccessOperation Operation, DateTimeOffset ExpiresAt = default)
 {
     /// <summary>只顯示型別以免輸出 LINE 主體或正式平台識別。</summary>
     public override string ToString() => nameof(DashboardOperatorRequest);
@@ -115,7 +116,7 @@ internal static class DashboardEndpoints
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(5));
         var request = new DashboardOperatorRequest(deployment.Scope, deployment.LoginChannelId, identity.UserId,
-            Feature, AccessOperation.Read);
+            Feature, AccessOperation.Read, identity.ExpiresAt);
         var contact = AuthorizedContact(await access.AuthorizeAsync(request, deadline.Token).ConfigureAwait(false), request);
         deadline.Token.ThrowIfCancellationRequested();
         if (contact is null)

@@ -1,10 +1,10 @@
 /*
 檔案整體說明
-目的與定位：保護 G1-0a 三線 Composition、Webhook dispatcher、公開 API allowlist、lane 組態預設、固定 goodshepherd20 課程、管理員綁定、場地借用 adapter 與差勤選項解析、真實 Kestrel 測試 Host 與 LIFF 隔離契約。
+目的與定位：保護 G1-0a 三線 Composition、Webhook dispatcher、公開 API allowlist、lane 組態預設、固定 goodshepherd20 課程、管理員綁定、場地借用 adapter、差勤選項解析、G4-3 adapter 與 F4 註冊、G4-4 F8 授權解析、真實 Kestrel 測試 Host 與 LIFF 隔離契約。
 主要流程：以真實 Program.BuildApplication、Kestrel、F6 verifier/filter/router 與 EndpointDataSource 驗證線入口、
 匿名路由清單、未授權拒絕、404、LIFF 身分對應 A/B 教會及跨教會拒絕；含 GUID 及整數年度路由，純 Dispatcher 測試使用合成 handler/envelope。
 故障注入：重複組合呼叫、衝突與互為前綴 postback prefix、非法／缺少 lane JSON、未知事件、匿名受保護路由、跨教會 ping、合成 endpoint probe。
-決定性斷言：固定 goodshepherd20 Program.BuildApplication 組合根能解析課程、管理員綁定、奉獻含 callback lookup、場地、差勤選項、帳務、G4-1 F4 recovery／execution durable store、F5 D1 接點及 G4-2 authority；F4 handlers 僅在同一核定測試組織與 D365 manager 存在時解析，不在 Composition 建立網路工作；JesusTest 組態以嚴格合成銀行 gateway、原單 query gateway 與零容量查詢替身解析 OfferingCheckout，不呼叫外部付款；D1 dispatcher 與 fail-closed recipient authority 可解析，缺少交付權威時不得呼叫 F5；現有真實 Kestrel Host 上線 A 匿名路由回 401／403 而非 503；啟動驗證前 queue 尚未啟動、同優先序衝突被拒、未知事件零 handler/fallback invocation、匿名清單含唯讀 GET `/api/liff/config` 與具名 callback POST，未註冊奉獻 callback 固定回 403；A/B 回應 tenant 各自唯一、A0 資訊頁使用相對連結保留原教會與 SpeechMessageOa 各自 base path、停止後 Kestrel port 可重綁、Host Stopped 與 temp root 清理。
+決定性斷言：固定 goodshepherd20 Program.BuildApplication 組合根能解析課程、管理員綁定、奉獻含 callback lookup、場地、差勤選項、帳務、G4-1 F4 recovery／execution durable store、F5 D1 接點、G4-2 authority、G4-3 D365 帳本／對帳 adapter 與具名 F4 handler、G4-4 F6/F8 adapter；G4-4 只證明即時授權轉接可由 AddLaneA 解析，不代表缺少共同來源契約的 IDashboardDataAuthority 已接通。所有 adapter 解析測試使用嚴格替身，不觸發資料列或網路 I/O；JesusTest 組態以嚴格合成銀行 gateway、原單 query gateway 與零容量查詢替身解析 OfferingCheckout，不呼叫外部付款；D1 dispatcher 與 fail-closed recipient authority 可解析，缺少交付權威時不得呼叫 F5；現有真實 Kestrel Host 上線 A 匿名路由回 401／403 而非 503；啟動驗證前 queue 尚未啟動、同優先序衝突被拒、未知事件零 handler/fallback invocation、匿名清單含唯讀 GET `/api/liff/config` 與具名 callback POST，未註冊奉獻 callback 固定回 403；A/B 回應 tenant 各自唯一、A0 資訊頁使用相對連結保留原教會與 SpeechMessageOa 各自 base path、停止後 Kestrel port 可重綁、Host Stopped 與 temp root 清理。
 資源與隔離：Host fixture 每案單一 owner，使用 loopback 動態埠、隔離組態／DI、合成 HTTP verifier、假時鐘及推播，
 不讀 machine environment/User Secrets、不連 D365、SQL、LINE 或金流；`IAsyncLifetime` 確保 Stop／Dispose 後清理。
 離線合成結果不代表 LiveGS2 或手機驗收；修改後以 Release Web.Tests 與 node 路由測試驗證。
@@ -17,6 +17,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using LineMessagingProcessor.AspNetCore.Webhooks;
 using LineMessagingProcessor.AspNetCore.Webhooks.Queue;
+using LineMessagingProcessor.Core.ChannelPool;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.AspNetCore.Routing;
@@ -31,16 +32,21 @@ using SpeechMessageProducts.GoodShepherd.Core.InvoiceBridge;
 using SpeechMessageProducts.GoodShepherd.Core.Enrollment;
 using SpeechMessageProducts.GoodShepherd.Core.Onboarding;
 using SpeechMessageProducts.GoodShepherd2.Web.Composition;
+using SpeechMessageProducts.GoodShepherd2.Web.Dashboard;
 using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 using SpeechMessageProducts.GoodShepherd2.Web.Billing;
 using SpeechMessageProducts.GoodShepherd2.Web.Courses;
 using SpeechMessageProducts.GoodShepherd2.Web.Members;
 using SpeechMessageProducts.GoodShepherd2.Web.Offering;
+using SpeechMessageProducts.GoodShepherd2.Web.Quota;
 using SpeechMessageProducts.GoodShepherd.Core.Venue;
+using SpeechMessageProducts.GoodShepherd.Core.Quota;
 using SpeechMessageProducts.GoodShepherd2.Web.Venue;
 using SpeechMessageProducts.GoodShepherd2.Web.Leave;
 using SpeechMessageProducts.GoodShepherd2.Web.Tests.TestSupport;
 using ToolUtilityNameSpace.Dataverse;
+using ToolUtilityNameSpace.Channels;
+using ToolUtilityNameSpace.Diagnostics;
 using Xunit;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Composition;
@@ -73,10 +79,11 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
 
     /// <summary>固定 goodshepherd20 AddLaneA 組合根解析課程、帳務與 D1 F4／F5 接點，不連 D365 或建立資料列。</summary>
     [Fact]
-    public void Composition_GoodShepherdTestConfiguration_ResolvesCourseAndBillingAdapters()
+    public async Task Composition_GoodShepherdTestConfiguration_ResolvesCourseBillingAndDashboardAccessAdapters()
     {
         var builder = WebApplication.CreateBuilder();
         builder.Configuration["Channels:OrganizationId"] = "ec4d281b-bbe7-f111-8cce-00155d007916";
+        builder.Configuration["Quota:ReconcileEnabled"] = "true";
         builder.Configuration["GoodShepherd2:Onboarding:CardReturn:Profile"] = "JesusTest";
         builder.Configuration["GoodShepherd2:Onboarding:CardReturn:RequestsPerMinute"] = "120";
         builder.Configuration["GoodShepherd2:Onboarding:CardReturn:ConcurrentQueries"] = "32";
@@ -97,19 +104,32 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
             new NoBankQueryCapacity());
         var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
         builder.Services.AddSingleton<IDataverseConnectionManager>(manager.Object);
+        builder.Services.AddSingleton<IChannelCredentialSource>(
+            new Mock<IChannelCredentialSource>(MockBehavior.Strict).Object);
+        builder.Services.AddSingleton<IChannelDirectorySource>(
+            new Mock<IChannelDirectorySource>(MockBehavior.Strict).Object);
+        builder.Services.AddSingleton<IJobScheduler>(
+            new Mock<IJobScheduler>(MockBehavior.Strict).Object);
         builder.Services.AddSingleton(new SpeechMessage.Scheduling.SchedulingOptions("GoodShepherd2",
             Guid.Parse("ec4d281b-bbe7-f111-8cce-00155d007916"),
             "Server=synthetic.invalid;Database=GoodShepherd2Platform;Integrated Security=true;Encrypt=true"));
         builder.Services.AddSingleton(new SpeechMessage.Liff.AspNetCore.LiffOptions("12345", "1234", ""));
+        builder.Services.AddSingleton<SpeechMessage.Access.IAccessPolicy>(
+            new Mock<SpeechMessage.Access.IAccessPolicy>(MockBehavior.Strict).Object);
+        builder.Services.AddSingleton<SpeechMessage.Liff.AspNetCore.ILiffActorResolver>(
+            new Mock<SpeechMessage.Liff.AspNetCore.ILiffActorResolver>(MockBehavior.Strict).Object);
         builder.Services.AddSingleton<SpeechMessage.Localization.IChurchClock>(
             new Mock<SpeechMessage.Localization.IChurchClock>(MockBehavior.Strict).Object);
+        builder.Services.AddSingleton(new ExceptionDiagnostics(
+            Path.Combine(Path.GetTempPath(), "gs2-composition-" + Guid.NewGuid().ToString("N")),
+            outputOptions: new ExceptionOutputOptions(writeExceptionLog: false, sendLine: false)));
         builder.Services.AddSingleton<SpeechMessageProducts.GoodShepherd2.Web.Menus.MenuJobChannelAuthority>();
         var resolver = new Mock<IWebhookChannelSecretResolver>(MockBehavior.Strict);
         resolver.SetupGet(value => value.ConfiguredChannelIds).Returns(Array.Empty<string>());
         resolver.Setup(value => value.ValidateConfiguration());
         builder.Services.AddSingleton(resolver.Object);
         GoodShepherd2LaneComposition.AddLaneA(builder);
-        using var app = builder.Build();
+        await using var app = builder.Build();
         try
         {
             Assert.IsType<D365CourseCatalogReader>(app.Services.GetRequiredService<ICourseCatalogReader>());
@@ -130,6 +150,15 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
             Assert.IsType<D365VirtualAccountBilling>(app.Services.GetRequiredService<IVirtualAccountBilling>());
             Assert.IsType<D365BillingContactAdministration>(
                 app.Services.GetRequiredService<IBillingContactAdministration>());
+            Assert.IsType<DashboardAccessAuthority>(
+                app.Services.GetRequiredService<IDashboardAccessAuthority>());
+            Assert.IsType<D365QuotaLedgerFactory>(app.Services.GetRequiredService<IQuotaLedgerFactory>());
+            Assert.IsType<D365QuotaReconcilePort>(app.Services.GetRequiredService<IQuotaReconcilePort>());
+            Assert.Same(app.Services.GetRequiredService<LineMessagingProcessor.Core.LineChannelUsageReader>(),
+                app.Services.GetRequiredService<LineMessagingProcessor.Core.LineChannelUsageReader>());
+            using (var scope = app.Services.CreateScope())
+                Assert.Contains(scope.ServiceProvider.GetServices<IScheduledJobHandler>(),
+                    handler => handler.Name == "quota-reconcile");
             Assert.IsType<D365BillingD1RecipientAuthority>(
                 app.Services.GetRequiredService<IBillingD1RecipientAuthority>());
             Assert.IsType<D365AdminInviteCurrentScope>(

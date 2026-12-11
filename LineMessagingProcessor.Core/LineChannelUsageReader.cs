@@ -18,6 +18,7 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Threading;
+using System.Threading.Tasks;
 namespace LineMessagingProcessor.Core;
 
 /// <summary>net10 工具的有限生命週期用量查詢器，無背景工作或 token 快取。</summary>
@@ -53,6 +54,42 @@ public sealed class LineChannelUsageReader : IDisposable
         }
         using var json = JsonDocument.Parse(body.ToArray(), new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false });
         return json.RootElement.TryGetProperty("totalUsage", out var usage) && usage.TryGetInt64(out var value) && value >= 0 ? value : throw new InvalidDataException("LINE usage response is unavailable or invalid.");
+    }
+
+    /// <summary>在共用核心內以當次 F3 credential 查用量，避免產品層取得或複製明文 token。</summary>
+    /// <param name="credential">固定 Channel 來源借出的不可變憑證，只在本次 Authorization request 中使用。</param>
+    /// <param name="token">呼叫者取消訊號；另有十五秒單次總期限，離開前會釋放 request、response 與 body stream。</param>
+    /// <returns>LINE 回傳的非負月用量；任何無效或非成功回應均以錯誤結束，絕不回傳零作後備。</returns>
+    public async Task<long> ReadAsync(LineChannelCredential credential, CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(credential);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.line.me/v2/bot/message/quota/consumption");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential.AccessToken);
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token)
+            .ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+            throw new InvalidDataException("LINE usage response is unavailable or invalid.");
+
+        using var stream = await response.Content.ReadAsStreamAsync(deadline.Token).ConfigureAwait(false);
+        using var body = new MemoryStream();
+        var bytes = new byte[1024];
+        while (true)
+        {
+            var count = await stream.ReadAsync(bytes.AsMemory(), deadline.Token).ConfigureAwait(false);
+            if (count == 0) break;
+            if (body.Length + count > 4096)
+                throw new InvalidDataException("LINE usage response is unavailable or invalid.");
+            await body.WriteAsync(bytes.AsMemory(0, count), deadline.Token).ConfigureAwait(false);
+        }
+
+        using var json = JsonDocument.Parse(body.ToArray(),
+            new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false });
+        return json.RootElement.TryGetProperty("totalUsage", out var usage) &&
+               usage.TryGetInt64(out var value) && value >= 0
+            ? value
+            : throw new InvalidDataException("LINE usage response is unavailable or invalid.");
     }
     /// <summary>所有同步呼叫排空後由 caller 關閉，不釋放其他 Channel owner 的傳輸。</summary>
     public void Dispose() => http.Dispose();

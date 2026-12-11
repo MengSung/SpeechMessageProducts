@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：本檔是好牧人 2.0 線 A 的三線組合根，收攏線 A、B、C 的服務及 HTTP endpoint 入口，並擁有匿名 API 方法清單；不承載教會業務資料。
-主要功能與流程：Program 先註冊共用服務及 F9，呼叫 AddLaneA 將既有審核 handler 保留為 scoped fallback，再以 ChurchMessageDispatcher 接管唯一 queue handler；AddSpeechMessageOaWebhook 在 F3 resolver 前加入固定 T00 secret 分派及 `/webhook/speechmessage` filter，數字 F3 Channel 仍委派原 Dataverse resolver。AddLaneB／C 委派各線模組。Host 建置後 Program 呼叫 MapLaneA／B／C。線 A 註冊受保護的啟用、管理員發碼、課程、奉獻、差勤、場地借用、本人帳務與試用取消／恢復端點。 G4-1 在固定 goodshepherd20／排程組態下註冊帳期、入帳分類、原單查詢及 F4 時間軸 scoped services；欄鍵未發布時資料端於業務 I/O 前拒絕。固定 goodshepherd20 測試組態且 Host 排程依賴齊備時，場地預約與空檔介面共用一個 scoped D365 adapter；它以同一原子保留交易建立所有半小時鎖，缺發布欄鍵仍由 adapter 拒絕。G3-4 在核定測試或明確允許的 Development organization 中註冊無狀態 fail-closed contract adapter，使差勤與附件服務可解析；CR-A-012 欄鍵與同交易權威未發布時，該 adapter 不做任何資料列或檔案操作；F9 typed dispatcher 僅在同一原事件經 F8 與 F9 CAS 核驗後才委派差勤處理。奉獻只有唯讀類別來源可由固定 goodshepherd20 Dataverse manager 註冊；卡付原單、現金代登與核銷缺權威交易資料端時仍在 HTTP 邊界拒絕。課程透過 F6、F3 與 F8 保護；只有固定 goodshepherd20 組態且已註冊 Dataverse manager 時才註冊依教會 authority 讀取目錄的 D365 adapter，並由 F3 Channel authority 解析會員範圍。課程寫入與原單權威資料端仍未齊備時在 HTTP 邊界拒絕。固定 goodshepherd20 組態且已有 Dataverse manager 時，G4-2 四個 Core authority 共用一個 scoped D365 adapter；該 adapter 每次先確認組織身分與六項 CR-A-015 Published metadata，缺欄鍵即在業務資料列 I/O 前拒絕，metadata 通過後仍因同交易權威契約未發布而 fail closed。F4 排程沿用固定組織與同一原報名業務鍵。課程 callback 獨立固定 POST `/api/QPayCard/CourseReturnUrl`，只接受 F10 解析及同原商戶單查詢結果，並受來源速率、跨程序查詢容量及每次查詢期限保護。全部工作線完成註冊後，在唯一容器建立前檢核權威 QR 及邀請／綁定資料層，齊備才接上首次邀請，具備綁定資料層才接管理員用途，並依部署組態以既有 F4 所有者註冊試用到期工作。匿名 API 白名單集中包含唯讀 GET `/api/liff/config`、C-045／CX-005 信用卡查證 POST 及課程信用卡 callback POST；測試列舉所有 EndpointDataSource `/api/` 路由並掃描明確的 API middleware path literal，核對固定方法與保護邊界。此清單範圍只含 `/api/`；簽章驗證的 `/webhook` 與公開唯讀 `/assets` 不屬 API 白名單。
+主要功能與流程：Program 先註冊共用服務及 F9，呼叫 AddLaneA 將既有審核 handler 保留為 scoped fallback，再以 ChurchMessageDispatcher 接管唯一 queue handler；AddSpeechMessageOaWebhook 在 F3 resolver 前加入固定 T00 secret 分派及 `/webhook/speechmessage` filter，數字 F3 Channel 仍委派原 Dataverse resolver。AddLaneB／C 委派各線模組。Host 建置後 Program 呼叫 MapLaneA／B／C。線 A 註冊受保護的啟用、管理員發碼、課程、奉獻、差勤、場地借用、本人帳務與試用取消／恢復端點。G4-3 在固定測試組織註冊額度與對帳 adapter；LINE usage reader 由 Host DI 擁有單一傳輸生命週期，憑證只在單次 F3 查詢使用，F4 對帳須明確啟用。G4-4 的 F8 與快照排程僅在同世代來源 authority 齊備時啟用。G4-1 在固定 goodshepherd20／排程組態下註冊帳期、入帳分類、原單查詢及 F4 時間軸 scoped services；欄鍵未發布時資料端於業務 I/O 前拒絕。固定 goodshepherd20 測試組態且 Host 排程依賴齊備時，場地預約與空檔介面共用一個 scoped D365 adapter；它以同一原子保留交易建立所有半小時鎖，缺發布欄鍵仍由 adapter 拒絕。G3-4 在核定測試或明確允許的 Development organization 中註冊無狀態 fail-closed contract adapter，使差勤與附件服務可解析；CR-A-012 欄鍵與同交易權威未發布時，該 adapter 不做任何資料列或檔案操作；F9 typed dispatcher 僅在同一原事件經 F8 與 F9 CAS 核驗後才委派差勤處理。奉獻只有唯讀類別來源可由固定 goodshepherd20 Dataverse manager 註冊；卡付原單、現金代登與核銷缺權威交易資料端時仍在 HTTP 邊界拒絕。課程透過 F6、F3 與 F8 保護；只有固定 goodshepherd20 組態且已註冊 Dataverse manager 時才註冊依教會 authority 讀取目錄的 D365 adapter，並由 F3 Channel authority 解析會員範圍。課程寫入與原單權威資料端仍未齊備時在 HTTP 邊界拒絕。固定 goodshepherd20 組態且已有 Dataverse manager 時，G4-2 四個 Core authority 共用一個 scoped D365 adapter；該 adapter 每次先確認組織身分與六項 CR-A-015 Published metadata，缺欄鍵即在業務資料列 I/O 前拒絕，metadata 通過後仍因同交易權威契約未發布而 fail closed。F4 排程沿用固定組織與同一原報名業務鍵。課程 callback 獨立固定 POST `/api/QPayCard/CourseReturnUrl`，只接受 F10 解析及同原商戶單查詢結果，並受來源速率、跨程序查詢容量及每次查詢期限保護。全部工作線完成註冊後，在唯一容器建立前檢核權威 QR 及邀請／綁定資料層，齊備才接上首次邀請，具備綁定資料層才接管理員用途，並依部署組態以既有 F4 所有者註冊試用到期工作。匿名 API 白名單集中包含唯讀 GET `/api/liff/config`、C-045／CX-005 信用卡查證 POST 及課程信用卡 callback POST；測試列舉所有 EndpointDataSource `/api/` 路由並掃描明確的 API middleware path literal，核對固定方法與保護邊界。此清單範圍只含 `/api/`；簽章驗證的 `/webhook` 與公開唯讀 `/assets` 不屬 API 白名單。
 帳務組成補充：G4-1 ports 只在 goodshepherd20、Dataverse manager 與 Host SchedulingOptions 同時存在時註冊，包含帳期、Charge、原單查詢、付款嘗試、時間軸與 callback handler，IClock 借用 Host TimeProvider。付款成功時資料端候選會先核對帳期／付款嘗試／outbox Published metadata 與 Active key，並將帳期及嘗試 RowVersion CAS、new_businessversion 遞增及唯一 Pending outbox Create 放進單一 ExecuteTransactionRequest；提交後按原 EventId 讀回。D1 工作在開帳交易凍結原測試 Channel 與教會／Contact RowVersion 組合版次，F4 消費者以原 claim owner、現行 Channel、帳務聯絡人及綁定世代重驗後才在釋放 D365 lease 後交 F5，送出授權不超過一分鐘。必要 schema 未發布時均 fail closed。Paid-event publisher 只有同 Host 已註冊 outbox owner 與 G4-5 consumer 時才可解析，HandedOff 才以原 EventId ack。固定 JesusTest 識別只取 Host 組態，不包含付款秘密。CR-A-014 新鮮 Published readback 未取得，不代表 D365 已接通。
 輸入與輸出：輸入是 Program 建立並擁有的 WebApplicationBuilder、既有 F9 服務描述子及同一 Host 的 endpoint builder；輸出是固定 DI 註冊、Webhook handler 與 lane 路由接線。核驗 handler 依 Host 固定 T00 與簽章設定接入 dispatcher。固定 T00 須有 F9、簽章核驗、帳戶配發、宮格與 F5 才可組裝產品最終決定，提供明確注入的處理器時仍須驗證平台組態。首張卡須先有最終簽核入口，並使用固定組織的營運名單讀取及同一 F5 出口。端點白名單以不可變唯讀字典暴露給同組件測試，沒有執行期設定或呼叫端輸入。
 使用邊界與維護：不得由 request 推導產品、Channel、Contact 或 Tenant。F9 fallback 與業務 handler 由每事件 queue scope 建立及釋放；啟動 validator 只建立暫存 scope 並立即 Dispose。本檔沒有共享使用者 state、背景 task、快取或長命連線。
@@ -17,13 +17,18 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using SpeechMessage.Access;
 using SpeechMessage.Approvals;
 using SpeechMessage.Scheduling;
+using SpeechMessageProducts.GoodShepherd.Core.Dashboard;
 using SpeechMessageProducts.GoodShepherd.Core.Invites;
 using SpeechMessageProducts.GoodShepherd.Core.Onboarding;
 using SpeechMessageProducts.GoodShepherd.Core.Enrollment;
+using SpeechMessageProducts.GoodShepherd.Core.Quota;
 using SpeechMessageProducts.GoodShepherd2.Web.Approvals;
+using SpeechMessageProducts.GoodShepherd2.Web.Dashboard;
 using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
+using SpeechMessageProducts.GoodShepherd2.Web.Quota;
 using SpeechMessageProducts.GoodShepherd2.Web.Members;
 using SpeechMessageProducts.GoodShepherd2.Web.Startup;
 using ToolUtilityNameSpace.Dataverse;
@@ -84,6 +89,7 @@ internal static class GoodShepherd2LaneComposition
         ActivationCardReturn.Add(builder);
         Webhooks.SpeechMessageOa.SpeechMessageOaWebhookEndpoint.AddSpeechMessageOaWebhook(builder);
         VerificationHosting.Add(builder);
+        AddQuotaAndOperations(builder);
         AddPlatformApprovalPostback(builder);
         TrialExpiryJob.Add(builder);
         var configuration = builder.Configuration;
@@ -363,6 +369,7 @@ internal static class GoodShepherd2LaneComposition
         ActivationEndpoints.Map(endpoints);
         ActivationCardReturn.Map(endpoints);
         Offering.OfferingPaymentCallback.Map(endpoints);
+        DashboardEndpoints.Map(endpoints);
         Courses.CoursePaymentCallbackHandler.Map(endpoints);
         SecondAdminEndpoints.Map(endpoints);
         Courses.CourseEnrollEndpoints.Map(endpoints);
@@ -372,6 +379,34 @@ internal static class GoodShepherd2LaneComposition
         Venue.VenueEndpoints.Map(endpoints);
         Billing.BillingEndpoints.Map(endpoints);
         Billing.LifecycleEndpoints.Map(endpoints);
+    }
+
+    /// <summary>由線 A 唯一組合額度帳本、每日對帳及營運快照；正式路徑缺少資料端時保持停用或在啟用設定下拒絕 Host 啟動。</summary>
+    /// <param name="builder">Program 擁有的唯一產品 Host builder。</param>
+    private static void AddQuotaAndOperations(WebApplicationBuilder builder)
+    {
+        var services = builder.Services;
+        var configuration = builder.Configuration;
+        if (Guid.TryParseExact(configuration["Channels:OrganizationId"], "D", out var organizationId) &&
+            organizationId == Onboarding.D365TenantApplicationAccountLookup.TestOrganizationId &&
+            services.Any(descriptor => descriptor.ServiceType == typeof(IDataverseConnectionManager)) &&
+            services.Any(descriptor => descriptor.ServiceType == typeof(SchedulingOptions)))
+        {
+            services.TryAddSingleton<LineChannelUsageReader>();
+            services.TryAddSingleton<IQuotaLedgerFactory>(_ => new D365QuotaLedgerFactory(organizationId));
+            services.TryAddScoped<IQuotaReconcilePort>(provider => new D365QuotaReconcilePort(organizationId,
+                provider.GetRequiredService<IDataverseConnectionManager>(),
+                provider.GetRequiredService<LineMessagingProcessor.Core.ChannelPool.IChannelCredentialSource>(),
+                provider.GetRequiredService<LineChannelUsageReader>()));
+            if (services.Any(descriptor => descriptor.ServiceType == typeof(IAccessPolicy)) &&
+                services.Any(descriptor => descriptor.ServiceType == typeof(SpeechMessage.Liff.AspNetCore.ILiffActorResolver)) &&
+                services.Any(descriptor => descriptor.ServiceType == typeof(SpeechMessage.Liff.AspNetCore.LiffOptions)))
+                services.TryAddScoped<IDashboardAccessAuthority, DashboardAccessAuthority>();
+        }
+
+        QuotaPushHosting.Add(builder);
+        QuotaReconcileSchedule.Add(builder);
+        DashboardHosting.Add(builder);
     }
 
     /// <summary>以原描述子的工廠、實例或型別建立當次 fallback，保留原 lifecycle 並避免遞迴解析 queue handler。</summary>

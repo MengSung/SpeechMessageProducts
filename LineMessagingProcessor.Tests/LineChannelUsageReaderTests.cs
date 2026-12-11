@@ -55,6 +55,21 @@ public sealed class LineChannelUsageReaderTests
         Assert.ThrowsAny<OperationCanceledException>(() => reader.Read("synthetic-A", source.Token));
         Assert.Empty(handler.Tokens);
     }
+
+    /// <summary>Web 只把當次 F3 credential 交給共用 reader；API 不要求或回傳明文 token。</summary>
+    [Fact]
+    public async Task UsageAsync_UsesCredentialForOnlyItsRequest()
+    {
+        var handler = new Handler("{\"totalUsage\":11}");
+        using var reader = new LineChannelUsageReader(handler);
+        var credential = new LineChannelCredential("synthetic-protected-token");
+
+        var usage = await reader.ReadAsync(credential, CancellationToken.None);
+
+        Assert.Equal(11, usage);
+        Assert.Equal(new[] { "synthetic-protected-token" }, handler.Tokens);
+        Assert.Equal("LineChannelCredential(***)", credential.ToString());
+    }
     /// <summary>只回傳固定記憶體body，驗URI、Authorization，沒有真正網路。</summary>
     private sealed class Handler(string body) : HttpMessageHandler
     {
@@ -69,8 +84,15 @@ public sealed class LineChannelUsageReaderTests
             Assert.Equal("Bearer", request.Headers.Authorization!.Scheme); Tokens.Add(request.Headers.Authorization.Parameter!);
             return new(Status) { Content = new StringContent(body) };
         }
-        /// <summary>非本入口async能力明確拒絕，不建立background task。</summary>
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => throw new NotSupportedException();
+        /// <summary>非同步合成傳輸只觀察單一 request 的授權標頭並回固定記憶體本文，不建立背景工作。</summary>
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Assert.Equal("https://api.line.me/v2/bot/message/quota/consumption", request.RequestUri!.AbsoluteUri);
+            Assert.Equal("Bearer", request.Headers.Authorization!.Scheme);
+            Tokens.Add(request.Headers.Authorization.Parameter!);
+            return Task.FromResult(new HttpResponseMessage(Status) { Content = new StringContent(body) });
+        }
         /// <summary>產品reader唯一擁有handler的釋放。</summary>
         protected override void Dispose(bool disposing) { if (disposing) Disposals++; base.Dispose(disposing); }
     }
