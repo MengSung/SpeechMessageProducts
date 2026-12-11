@@ -120,11 +120,14 @@ internal static class D365CalendarWriteCapability
     private static D365CalendarEntityShape ProjectShape(EntityMetadata metadata)
     {
         var attributes = new Dictionary<string, string>(StringComparer.Ordinal);
+        var stringLengths = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var attribute in metadata.Attributes ?? [])
         {
             if (attribute.LogicalName is not { Length: > 0 } name)
                 continue;
             attributes.Add(name, AttributeType(attribute));
+            if (attribute is StringAttributeMetadata { MaxLength: > 0 } text)
+                stringLengths.Add(name, text.MaxLength!.Value);
         }
 
         var keys = new List<D365CalendarAlternateKeyShape>();
@@ -137,7 +140,7 @@ internal static class D365CalendarWriteCapability
         }
 
         return new D365CalendarEntityShape(metadata.LogicalName!, attributes, Array.AsReadOnly(keys.ToArray()),
-            metadata.IsOptimisticConcurrencyEnabled == true);
+            metadata.IsOptimisticConcurrencyEnabled == true, stringLengths);
     }
 
     /// <summary>只使用 SDK attribute subtype 名稱映射欄型，未知欄型不會和候選欄位混淆。</summary>

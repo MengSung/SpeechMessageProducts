@@ -63,6 +63,20 @@ public sealed class D365WeeklyReportStoreTests
 /// <summary>以合成 Dataverse 服務驗證報告 Create 與出席 Lookup 同交易提交。</summary>
 public sealed class D365WeeklyReportStoreTransactionTests
 {
+    /// <summary>保護 report retention 欄位遵守 Published Optional 契約，不得以候選必填等級自行升級欄位。</summary>
+    [Theory]
+    [InlineData("new_gs2expiresweek", AttributeRequiredLevel.ApplicationRequired)]
+    [InlineData("new_gs2retentionstatus", AttributeRequiredLevel.ApplicationRequired)]
+    public async Task CreateOnce_RejectsRetentionRequiredLevelDriftBeforeWriting(string field, AttributeRequiredLevel requiredLevel)
+    {
+        using var fixture = new TransactionFixture();
+        fixture.SetReportFieldRequiredLevel(field, requiredLevel);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Store.CreateOnceAsync(fixture.Candidate, default));
+
+        Assert.Equal(0, fixture.TransactionCalls);
+    }
+
     /// <summary>單一 ExecuteTransaction 同時 Create 報告與以原 RowVersion 更新出席 Lookup，完成後讀回全組資料。</summary>
     [Fact]
     public async Task CreateOnce_StoresReportAndAttendanceLookupInOneCasTransaction()
@@ -78,7 +92,9 @@ public sealed class D365WeeklyReportStoreTransactionTests
         Assert.Equal(fixture.AttendanceId, Assert.Single(saved.AttendanceIds));
         var requests = Assert.IsType<OrganizationRequestCollection>(fixture.Transaction!.Requests);
         Assert.Equal(2, requests.Count);
-        Assert.IsType<CreateRequest>(requests[0]);
+        var create = Assert.IsType<CreateRequest>(requests[0]);
+        Assert.Equal(string.Empty, create.Target.GetAttributeValue<string>("new_gs2notes"));
+        Assert.Equal(WeeklySubmission.MaximumTextLength, create.Target.GetAttributeValue<string>("new_gs2prayer")!.Length);
         var update = Assert.IsType<UpdateRequest>(requests[1]);
         Assert.Equal(fixture.AttendanceId, update.Target.Id);
         Assert.Equal("7", update.Target.RowVersion);
@@ -137,6 +153,14 @@ public sealed class D365WeeklyReportStoreTransactionTests
         internal int LeaseFaults { get; private set; }
         internal int TransactionCalls { get; private set; }
         internal bool LoseTransactionResponse { get => loseTransactionResponse; set => loseTransactionResponse = value; }
+
+        /// <summary>改變合成 Published 欄位 RequiredLevel 以注入結構漂移，不使用 D365 metadata。</summary>
+        internal void SetReportFieldRequiredLevel(string field, AttributeRequiredLevel level)
+        {
+            var attribute = reportMetadata.Attributes.Single(item => item.LogicalName == field);
+            Set(attribute, nameof(AttributeMetadata.RequiredLevel),
+                new AttributeRequiredLevelManagedProperty(level));
+        }
 
         internal TransactionFixture()
         {
@@ -278,8 +302,8 @@ public sealed class D365WeeklyReportStoreTransactionTests
                 new IntegerAttributeMetadata { LogicalName = "new_gs2newcomercount", RequiredLevel = required },
                 new MemoAttributeMetadata { LogicalName = "new_gs2prayer", MaxLength = 400, RequiredLevel = required },
                 new MemoAttributeMetadata { LogicalName = "new_gs2notes", MaxLength = 400, RequiredLevel = required },
-                new StringAttributeMetadata { LogicalName = "new_gs2expiresweek", MaxLength = 8, RequiredLevel = required },
-                Choice("new_gs2retentionstatus", required),
+                new StringAttributeMetadata { LogicalName = "new_gs2expiresweek", MaxLength = 8, RequiredLevel = optional },
+                Choice("new_gs2retentionstatus", optional),
                 new MemoAttributeMetadata { LogicalName = "new_nodepathsnapshot", MaxLength = 4000, RequiredLevel = optional }
             };
             foreach (var attribute in attributes.Where(attribute =>

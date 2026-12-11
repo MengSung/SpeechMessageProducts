@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：驗證 G3-1 D365 schema 候選只比較離線 metadata，並在正式來源版本、提醒批次保留或資料庫鍵不完整時 fail closed。
-主要功能與流程：以合成的 Phase 11 三表結構重播現有欄位，再逐項加入候選欄位與 key；檢查回報缺項、型別不符及 key 欄位組合差異，最後確認完整候選只回空缺項清單。
+主要功能與流程：以合成的 Phase 11 三表結構重播現有欄位，再逐項加入候選欄位與 key；檢查缺項、來源 GUID String(36)、版次 String(19) 長度、型別及 key 欄位組合差異，最後確認完整候選只回空缺項清單。
 使用邊界與維護：測試不建立 D365 連線、不呼叫 LINE、不執行寫入，也不代表候選已獲核定或正式發布。欄位清單須與核定 G3-1 事件來源、RowVersion CAS 與 F4/F5 原批次對帳契約同步。
 資源與驗證：所有資料為測試方法區域內的唯讀合成字典，無長生命週期 owner 或外部資源。決定性斷言確認未完成結構不能被誤判為可用，且完整結構需同時匹配欄位型別及 alternate-key 欄位組合。
 */
@@ -45,7 +45,7 @@ public sealed class D365CalendarSchemaCandidateTests
             {
                 Attributes = new Dictionary<string, string>(calendar.Attributes, StringComparer.Ordinal)
                 {
-                    ["new_sourceversion"] = "String"
+                    ["new_sourceversion"] = "BigInt"
                 },
                 Keys = [new D365CalendarAlternateKeyShape("new_ak_calendarevent",
                     ["new_eventkey", "new_tenantid"], true)]
@@ -54,8 +54,32 @@ public sealed class D365CalendarSchemaCandidateTests
 
         var missing = D365CalendarSchemaCandidate.FindMissing(altered);
 
-        Assert.Contains("new_calendarevent.new_sourceversion:type:BigInt", missing);
+        Assert.Contains("new_calendarevent.new_sourceversion:type:String", missing);
         Assert.Contains("new_calendarevent.new_ak_calendarevent:key-attributes", missing);
+    }
+
+    /// <summary>來源 GUID 與來源版次除字串型別外，還必須符合標準 D 格式所需長度及固定 D19 版次寬度。</summary>
+    [Fact]
+    public void Candidate_RejectsNonCanonicalSourceIdentifierLengths()
+    {
+        var shape = CompleteCandidateShape();
+        var calendar = shape["new_calendarevent"];
+        var altered = new Dictionary<string, D365CalendarEntityShape>(shape, StringComparer.Ordinal)
+        {
+            ["new_calendarevent"] = calendar with
+            {
+                StringLengths = new Dictionary<string, int>(calendar.StringLengths!, StringComparer.Ordinal)
+                {
+                    ["new_sourceid"] = 35,
+                    ["new_sourceversion"] = 18
+                }
+            }
+        };
+
+        var missing = D365CalendarSchemaCandidate.FindMissing(altered);
+
+        Assert.Contains("new_calendarevent.new_sourceid:length:36", missing);
+        Assert.Contains("new_calendarevent.new_sourceversion:length:19", missing);
     }
 
     /// <summary>未啟用的 alternate key 或 RowVersion 能力不能作為正式交易前置。</summary>
@@ -120,15 +144,21 @@ public sealed class D365CalendarSchemaCandidateTests
                 ["new_tenantid"] = "Lookup", ["new_name"] = "String", ["new_eventtype"] = "Picklist",
                 ["new_starton"] = "DateTime", ["new_endon"] = "DateTime", ["new_audience"] = "Picklist",
                 ["new_audiencelistid"] = "Lookup", ["new_ismandatory"] = "Picklist", ["new_eventkey"] = "String",
-                ["new_eventstatus"] = "Picklist", ["new_sourcekind"] = "Picklist", ["new_sourceid"] = "Uniqueidentifier",
-                ["new_sourceversion"] = "BigInt", ["new_contactid"] = "Lookup"
-            }, new D365CalendarAlternateKeyShape("new_ak_calendarevent", ["new_tenantid", "new_eventkey"], true)),
+                ["new_eventstatus"] = "Picklist", ["new_sourcekind"] = "Picklist", ["new_sourceid"] = "String",
+                ["new_sourceversion"] = "String", ["new_contactid"] = "Lookup"
+            }, new D365CalendarAlternateKeyShape("new_ak_calendarevent", ["new_tenantid", "new_eventkey"], true)) with
+            {
+                StringLengths = SourceStringLengths()
+            },
             ["new_blockeddate"] = Entity("new_blockeddate", new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 ["new_tenantid"] = "Lookup", ["new_contactid"] = "Lookup", ["new_startdate"] = "DateTime",
-                ["new_enddate"] = "DateTime", ["new_sourcekind"] = "Picklist", ["new_sourceid"] = "Uniqueidentifier",
-                ["new_sourceversion"] = "BigInt"
-            }),
+                ["new_enddate"] = "DateTime", ["new_sourcekind"] = "Picklist", ["new_sourceid"] = "String",
+                ["new_sourceversion"] = "String"
+            }) with
+            {
+                StringLengths = SourceStringLengths()
+            },
             ["new_eventreminder"] = Entity("new_eventreminder", new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 ["new_tenantid"] = "Lookup", ["new_eventid"] = "Lookup", ["new_contactid"] = "Lookup",
@@ -147,4 +177,11 @@ public sealed class D365CalendarSchemaCandidateTests
     /// <summary>建立離線 metadata 形狀，不持有 SDK 實體或可變資料來源。</summary>
     private static D365CalendarEntityShape Entity(string logicalName, IReadOnlyDictionary<string, string> attributes,
         params D365CalendarAlternateKeyShape[] keys) => new(logicalName, attributes, Array.AsReadOnly(keys), true);
+
+    /// <summary>候選來源欄位以標準 D GUID 與固定 D19 版次保存。</summary>
+    private static Dictionary<string, int> SourceStringLengths() => new(StringComparer.Ordinal)
+    {
+        ["new_sourceid"] = 36,
+        ["new_sourceversion"] = 19
+    };
 }

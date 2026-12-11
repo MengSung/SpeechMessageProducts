@@ -5,7 +5,7 @@
 呼叫正式 D365WeeklySnapshotStore，並驗證首次建立、競爭拒絕、未知 Create 結果的同鍵查回。
 使用邊界與維護：每案獨占合成 SDK 與 lease mock，只有本 fixture 會建立或修改本地 Entity，
 不連 D365、不保存跨請求狀態，離開測試時驗證 lease 已釋放。
-失敗注入與決定性斷言：錯誤欄型／Audit gate 在資料查詢前拒絕；RowVersion 不符回傳衝突；
+失敗注入與決定性斷言：錯誤欄型／Audit／Active key 名稱 gate 在資料查詢前拒絕；RowVersion 不符回傳衝突；
 Create 已落列但回覆逾時時，新租約沿同教會同週原鍵讀回完整 payload，且只發出一次 Create。
 離線結果不代表 Published metadata 已讀回或 LiveGS2 實機完成。
 */
@@ -96,6 +96,34 @@ public sealed class D365WeeklySnapshotStoreTests
         Assert.Equal(1, fixture.LeaseFaults);
     }
 
+    /// <summary>同欄序但 Published key 名稱錯誤仍須在列查詢前拒絕，避免 plan 候選代替實際索引鍵。</summary>
+    [Fact]
+    public async Task ReadAsync_RejectsPublishedAlternateKeyNameMismatchBeforeRowQuery()
+    {
+        using var fixture = new Fixture();
+        fixture.SetSnapshotKeyName("new_ak_gs2weeklysnapshot");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Store.ReadAsync(fixture.Period, default));
+
+        Assert.Equal(0, fixture.RowQueries);
+        Assert.Equal(1, fixture.LeaseDisposals);
+        Assert.Equal(1, fixture.LeaseFaults);
+    }
+
+    /// <summary>主鍵必須仍是 Uniqueidentifier wire type，不能只靠 PrimaryIdAttribute 名稱相同通過。</summary>
+    [Fact]
+    public async Task ReadAsync_RejectsPublishedPrimaryIdTypeMismatchBeforeRowQuery()
+    {
+        using var fixture = new Fixture();
+        fixture.SetSnapshotPrimaryIdType(AttributeTypeCode.String);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Store.ReadAsync(fixture.Period, default));
+
+        Assert.Equal(0, fixture.RowQueries);
+        Assert.Equal(1, fixture.LeaseDisposals);
+        Assert.Equal(1, fixture.LeaseFaults);
+    }
+
     /// <summary>測試專屬 Dataverse manager、SDK、Entity 清單及 lease 計數。</summary>
     private sealed class Fixture : IDisposable
     {
@@ -121,6 +149,20 @@ public sealed class D365WeeklySnapshotStoreTests
         internal int LeaseFaults { get; private set; }
         internal bool LoseCreateResponse { get => loseCreateResponse; set => loseCreateResponse = value; }
         internal bool AuditEnabled { get; set; } = true;
+
+        /// <summary>只改合成 Published metadata 的索引名稱，保留欄位、順序與 Active 狀態供負向 gate 測試。</summary>
+        internal void SetSnapshotKeyName(string name)
+        {
+            var key = Assert.Single(metadata.Keys!);
+            SetMetadata(key, nameof(EntityKeyMetadata.LogicalName), name);
+        }
+
+        /// <summary>只改合成 Primary ID attribute wire type，保留 metadata 主鍵名稱不變以注入漂移。</summary>
+        internal void SetSnapshotPrimaryIdType(AttributeTypeCode type)
+        {
+            var primaryId = metadata.Attributes!.Single(attribute => attribute.LogicalName == PrimaryId);
+            SetMetadata(primaryId, nameof(AttributeMetadata.AttributeType), type);
+        }
 
         /// <summary>使用目前正確 Published 候選 shape 組合 SDK；每個測試可單獨注入故障。</summary>
         internal Fixture()
@@ -245,7 +287,7 @@ public sealed class D365WeeklySnapshotStoreTests
             SetMetadata(metadata, nameof(EntityMetadata.Attributes), attributes);
             var key = new EntityKeyMetadata
             {
-                LogicalName = "new_ak_gs2weeklysnapshot",
+                LogicalName = "new_ak_gs2weeklysnapshot_tenant_week",
                 KeyAttributes = ["new_tenantid", "new_weekkey"]
             };
             SetMetadata(key, nameof(EntityKeyMetadata.EntityKeyIndexStatus), EntityKeyIndexStatus.Active);

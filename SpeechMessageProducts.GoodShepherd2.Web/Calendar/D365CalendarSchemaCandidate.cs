@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：保存 G3-1 D365 日曆持久層所需的結構候選，讓離線組合及 schema review 能明確辨識目前 Phase 11 結構尚未涵蓋的交易資料。
-主要功能與流程：以不可變候選列出事件來源版本與本人欄、無法服事日來源版本欄，以及 F4 提醒批次保留與 F5 對帳所需的批次實體和唯一鍵。呼叫端提供已發布實體、欄位與鍵的唯讀快照，本類逐項比對並回傳缺項，不產生 SDK request、不建立資料列，也不推定候選已核定或已發布。
+主要功能與流程：以不可變候選列出事件來源 GUID String(36)、來源版次 String(19) 與本人欄、無法服事日來源欄，以及 F4 提醒批次保留與 F5 對帳所需的批次實體和唯一鍵。呼叫端提供已發布實體、欄位與鍵的唯讀快照，本類逐項比對並回傳缺項，不產生 SDK request、不建立資料列，也不推定候選已核定或已發布。
 使用邊界與維護：此候選只供離線準備及條件式接線守門。事件鍵仍沿用 new_eventkey，資料列併發仍須以已啟用的 D365 RowVersion CAS，必要 alternate key 也須為 Active；缺少任何來源版本、關聯或批次持久欄鍵時，正式 adapter 必須拒絕寫入與排程。組織、教會、本人和權限仍由各正式 authority 驗證，不能由候選結構授權。
 資源與驗證：所有輸入均為呼叫端持有的快照，不保存連線、租約、身份或共享狀態。合成測試以目前 Phase 11 欄鍵建立 fixture，逐項驗證缺項及完整候選通過條件；它不代表 D365 metadata 實機讀回。
 */
@@ -17,9 +17,10 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Calendar;
 /// <param name="Attributes">欄位 logical name 到 SDK 型別名稱的唯讀映射。</param>
 /// <param name="Keys">資料庫已發布鍵及其欄位順序與索引狀態。</param>
 /// <param name="SupportsOptimisticConcurrency">metadata 是否允許以 RowVersion 條件更新。</param>
+/// <param name="StringLengths">已讀回字串欄位的最大長度；只對候選要求固定長度的欄位執行比對。</param>
 internal sealed record D365CalendarEntityShape(string LogicalName,
     IReadOnlyDictionary<string, string> Attributes, IReadOnlyList<D365CalendarAlternateKeyShape> Keys,
-    bool SupportsOptimisticConcurrency);
+    bool SupportsOptimisticConcurrency, IReadOnlyDictionary<string, int>? StringLengths = null);
 
 /// <summary>單一 D365 alternate key 的離線讀回值。</summary>
 /// <param name="LogicalName">alternate key logical name。</param>
@@ -49,8 +50,8 @@ internal static class D365CalendarSchemaCandidate
             ["new_eventkey"] = "String",
             ["new_eventstatus"] = "Picklist",
             ["new_sourcekind"] = "Picklist",
-            ["new_sourceid"] = "Uniqueidentifier",
-            ["new_sourceversion"] = "BigInt",
+            ["new_sourceid"] = "String",
+            ["new_sourceversion"] = "String",
             ["new_contactid"] = "Lookup"
         };
 
@@ -62,8 +63,15 @@ internal static class D365CalendarSchemaCandidate
             ["new_startdate"] = "DateTime",
             ["new_enddate"] = "DateTime",
             ["new_sourcekind"] = "Picklist",
-            ["new_sourceid"] = "Uniqueidentifier",
-            ["new_sourceversion"] = "BigInt"
+            ["new_sourceid"] = "String",
+            ["new_sourceversion"] = "String"
+        };
+
+    private static readonly IReadOnlyDictionary<string, int> RequiredSourceStringLengths =
+        new Dictionary<string, int>(StringComparer.Ordinal)
+        {
+            ["new_sourceid"] = 36,
+            ["new_sourceversion"] = 19
         };
 
     private static readonly IReadOnlyDictionary<string, string> RequiredReminderAttributes =
@@ -127,6 +135,14 @@ internal static class D365CalendarSchemaCandidate
                 missing.Add($"{logicalName}.{required.Key}:attribute");
             else if (!string.Equals(actualType, required.Value, StringComparison.Ordinal))
                 missing.Add($"{logicalName}.{required.Key}:type:{required.Value}");
+        }
+
+        foreach (var requiredLength in RequiredSourceStringLengths)
+        {
+            if (requiredAttributes.ContainsKey(requiredLength.Key) &&
+                entity.Attributes.GetValueOrDefault(requiredLength.Key) == "String" &&
+                entity.StringLengths?.GetValueOrDefault(requiredLength.Key) != requiredLength.Value)
+                missing.Add($"{logicalName}.{requiredLength.Key}:length:{requiredLength.Value}");
         }
 
         if (!entity.SupportsOptimisticConcurrency)

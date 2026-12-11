@@ -57,6 +57,30 @@ public sealed class D365CareTransactionCandidatesTests
             aliased, TaskCreate(candidate), OutboxCreate(candidate)));
     }
 
+    /// <summary>未核定 fence 候選只接受固定 String(19) 正 Int64；舊 BigInt、短值、零與溢位都拒絕交易。</summary>
+    [Theory]
+    [InlineData("legacy-bigint")]
+    [InlineData("short")]
+    [InlineData("zero")]
+    [InlineData("overflow")]
+    public void CreateCandidate_RejectsInvalidFenceEpochShape(string mismatch)
+    {
+        var candidate = CreateValue();
+        var fences = Fences(CreateKinds);
+        var target = fences[0].Request.Target;
+        target["new_fenceepoch"] = mismatch switch
+        {
+            "legacy-bigint" => 1L,
+            "short" => "1",
+            "zero" => "0000000000000000000",
+            "overflow" => "9223372036854775808",
+            _ => throw new ArgumentOutOfRangeException(nameof(mismatch))
+        };
+
+        Assert.Throws<InvalidOperationException>(() => D365CareTransactionCandidates.BuildCreate(candidate,
+            fences, TaskCreate(candidate), OutboxCreate(candidate)));
+    }
+
     /// <summary>結果寫入要求原 task RowVersion CAS 並在同一交易建立原 OperationId CareLog。</summary>
     [Fact]
     public void ResultCandidate_UsesTaskCasAndStableOperationKey()
@@ -149,7 +173,7 @@ public sealed class D365CareTransactionCandidatesTests
     {
         var row = new Entity(D365CareTransactionCandidates.FenceTable, id) { RowVersion = "1" };
         row["new_tenantid"] = new EntityReference("account", Church);
-        row["new_fenceepoch"] = 1L;
+        row["new_fenceepoch"] = "0000000000000000001";
         row["new_lastvalidatedon"] = Now.UtcDateTime;
         if (kind == D365CareFenceKind.WeeklySnapshotVersion) row["new_sourceversion"] = "0000000000000000042";
         return new UpdateRequest { Target = row, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches };

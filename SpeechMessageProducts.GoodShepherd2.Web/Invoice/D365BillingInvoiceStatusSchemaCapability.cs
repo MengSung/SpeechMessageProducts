@@ -3,7 +3,7 @@
 目的與定位：G4-5 CR-B-013【暫定】帳期發票投影欄位的已發布 metadata 唯讀能力閘門。
 主要功能與流程：只在核定 goodshepherd20 以 WhoAmI 驗證後讀 `new_billingperiod`，精確核對既有主鍵、
 PrimaryName、OrganizationOwned、Audit、optimistic concurrency、原 Active key 欄序與四態 Choice，並核對
-暫提的 nullable seller GUID、共通發票 GUID 與 BigInt 版次欄。任何欄位缺失或不符均回固定 blocker 並拒絕資料列 I/O。
+暫提的 nullable seller GUID、共通發票 GUID 與 String(19) 版次欄。任何欄位缺失或不符均回固定 blocker 並拒絕資料列 I/O。
 使用邊界與維護：本檔只有 metadata RetrieveAsIfPublished=false，沒有 plan、apply、Create、Update、快取或背景資源。
 SDK lease 由共用 helper 在同步讀取返回後確定釋放；CR-B-013 欄位未獲新鮮已發布讀回前，不代表 schema 或 writer 核准。
 驗證方式：合成 metadata 測試檢查缺欄、型別、RequiredLevel、Owner／Audit、鍵狀態及欄序的 fail-closed 結果。
@@ -68,7 +68,7 @@ internal static class D365BillingInvoiceStatusSchemaCapability
         RequireString(metadata, "new_invoiceno", 10, required: false, blockers);
         RequireString(metadata, "new_invoicesellerid", 36, required: false, blockers);
         RequireString(metadata, "new_invoiceledgerid", 36, required: false, blockers);
-        RequireBigInt(metadata, "new_invoicerevision", required: false, blockers);
+        RequireString(metadata, "new_invoicerevision", 19, required: false, blockers);
         RequireInvoiceStatus(metadata, blockers);
         RequirePeriodKey(metadata, blockers);
 
@@ -103,14 +103,6 @@ internal static class D365BillingInvoiceStatusSchemaCapability
         if (Field(metadata, logicalName) is not LookupAttributeMetadata { Targets: { Length: 1 } targets } attribute ||
             targets[0] != target || !HasRequiredLevel(attribute, required))
             blockers.Add($"new_billingperiod.{logicalName} Lookup 欄位形狀不符");
-    }
-
-    /// <summary>CR-B-013 版次只接受 nullable BigInt 欄位；值域由 writer 限制在正 Int64。</summary>
-    private static void RequireBigInt(EntityMetadata metadata, string logicalName, bool required,
-        List<string> blockers)
-    {
-        if (Field(metadata, logicalName) is not BigIntAttributeMetadata attribute || !HasRequiredLevel(attribute, required))
-            blockers.Add($"new_billingperiod.{logicalName} BigInt 欄位形狀不符");
     }
 
     /// <summary>既有 invoice status Choice 必須保留四個已發布值且為選填。</summary>

@@ -49,7 +49,7 @@ internal sealed class D365WeeklySnapshotStore : IWeeklySnapshotStore
     private const string ExpiryField = "new_expiresweek";
     private const string RetentionField = "new_retentionstatus";
     private const string NameField = "new_name";
-    private const string KeyName = "new_ak_gs2weeklysnapshot";
+    private const string KeyName = "new_ak_gs2weeklysnapshot_tenant_week";
     private const int MaximumPayloadCharacters = 1_000_000;
     private const int RetentionWeeks = 52;
     private const int RetentionActive = 100000000;
@@ -364,7 +364,7 @@ internal sealed class D365WeeklySnapshotStore : IWeeklySnapshotStore
     /// <summary>主鍵需為該實體唯一的 UniqueIdentifier 欄位。</summary>
     private static bool HasPrimaryId(EntityMetadata metadata, string field) =>
         metadata.Attributes?.Count(attribute => attribute.LogicalName == field &&
-            attribute is UniqueIdentifierAttributeMetadata) == 1;
+            attribute.AttributeType == AttributeTypeCode.Uniqueidentifier) == 1;
 
     /// <summary>字串欄最大長度必須精確相符。</summary>
     private static bool HasString(EntityMetadata metadata, string field, int length) =>

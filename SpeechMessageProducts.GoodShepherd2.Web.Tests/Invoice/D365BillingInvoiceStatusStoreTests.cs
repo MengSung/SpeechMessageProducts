@@ -45,7 +45,7 @@ public sealed class D365BillingInvoiceStatusStoreTests
         Assert.False(target.Contains("new_tenantid"));
         Assert.Equal(update.SellerId.ToString("D"), target.GetAttributeValue<string>("new_invoicesellerid"));
         Assert.Equal(update.InvoiceId.ToString("D"), target.GetAttributeValue<string>("new_invoiceledgerid"));
-        Assert.Equal(2L, target.GetAttributeValue<long>("new_invoicerevision"));
+        Assert.Equal("0000000000000000002", target.GetAttributeValue<string>("new_invoicerevision"));
         Assert.Equal(100000001, target.GetAttributeValue<OptionSetValue>("new_invoicestatus")?.Value);
         Assert.Equal("AA12345678", target.GetAttributeValue<string>("new_invoiceno"));
         Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, request.ConcurrencyBehavior);
@@ -103,6 +103,48 @@ public sealed class D365BillingInvoiceStatusStoreTests
             CreateMetadata(includeCrb013Fields: true, reversePeriodKey: true));
         Assert.False(drifted.IsReady);
         Assert.Contains(drifted.Blockers, blocker => blocker.Contains("Active 欄序", StringComparison.Ordinal));
+    }
+
+    /// <summary>自訂版次只接受部署器可建立的 String(19)，拒絕舊 BigInt 與錯誤長度。</summary>
+    [Theory]
+    [InlineData("bigint", 19)]
+    [InlineData("string", 18)]
+    public void SchemaCapability_RejectsNonStringNineteenDigitRevision(string type, int length)
+    {
+        var readiness = D365BillingInvoiceStatusSchemaCapability.Evaluate(
+            CreateMetadata(includeCrb013Fields: true, revisionType: type, revisionLength: length));
+
+        Assert.False(readiness.IsReady);
+        Assert.Contains(readiness.Blockers, blocker => blocker.Contains("new_invoicerevision", StringComparison.Ordinal));
+    }
+
+    /// <summary>原賣方與發票識別必須以標準 D 格式保存，不能用可寬鬆解析的其他 GUID 表示。</summary>
+    [Theory]
+    [InlineData("compact")]
+    [InlineData("braced")]
+    public void CreateUpdateRequest_RejectsNonCanonicalStoredGuid(string format)
+    {
+        var row = ExistingRow(BillingInvoiceState.Issued, revision: 5, invoiceNumber: "AA12345678");
+        var guid = Guid.NewGuid();
+        row["new_invoicesellerid"] = format == "compact" ? guid.ToString("N") : guid.ToString("B");
+
+        Assert.ThrowsAny<InvalidOperationException>(() => D365BillingInvoiceStatusStore.CreateUpdateRequest(row,
+            Update(row, BillingInvoiceState.Issued, revision: 6, invoiceNumber: "AA12345678")));
+    }
+
+    /// <summary>業務版次只讀固定 19 位正 Int64，拒絕短值、零值及超出 Int64 的字串。</summary>
+    [Theory]
+    [InlineData("1")]
+    [InlineData("0000000000000000000")]
+    [InlineData("9223372036854775808")]
+    [InlineData("000000000000000000x")]
+    public void CreateUpdateRequest_RejectsMalformedD19Revision(string revision)
+    {
+        var row = ExistingRow(BillingInvoiceState.Issued, revision: 5, invoiceNumber: "AA12345678");
+        row["new_invoicerevision"] = revision;
+
+        Assert.ThrowsAny<InvalidOperationException>(() => D365BillingInvoiceStatusStore.CreateUpdateRequest(row,
+            Update(row, BillingInvoiceState.Issued, revision: 6, invoiceNumber: "AA12345678")));
     }
 
     /// <summary>固定 goodshepherd20 有 scoped writer 描述元；其他組織不得取得候選資料層。</summary>
@@ -213,7 +255,7 @@ public sealed class D365BillingInvoiceStatusStoreTests
             var update = Update(row, state.Value, checked((ulong)revision), invoiceNumber);
             row["new_invoicesellerid"] = update.SellerId.ToString("D");
             row["new_invoiceledgerid"] = update.InvoiceId.ToString("D");
-            row["new_invoicerevision"] = checked((long)update.Revision);
+            row["new_invoicerevision"] = update.Revision.ToString("D19", System.Globalization.CultureInfo.InvariantCulture);
             row["new_invoicestatus"] = new OptionSetValue(state.Value switch
             {
                 BillingInvoiceState.Pending => 100000000,
@@ -241,7 +283,8 @@ public sealed class D365BillingInvoiceStatusStoreTests
     }
 
     /// <summary>建立 phase 12 原四欄與 CR-B-013 nullable 欄的合成已發布 metadata。</summary>
-    private static EntityMetadata CreateMetadata(bool includeCrb013Fields, bool reversePeriodKey = false)
+    private static EntityMetadata CreateMetadata(bool includeCrb013Fields, bool reversePeriodKey = false,
+        string revisionType = "string", int revisionLength = 19)
     {
         var key = new EntityKeyMetadata
         {
@@ -276,7 +319,9 @@ public sealed class D365BillingInvoiceStatusStoreTests
         {
             fields.Add(Required(new StringAttributeMetadata { LogicalName = "new_invoicesellerid", MaxLength = 36 }, false));
             fields.Add(Required(new StringAttributeMetadata { LogicalName = "new_invoiceledgerid", MaxLength = 36 }, false));
-            fields.Add(Required(new BigIntAttributeMetadata { LogicalName = "new_invoicerevision" }, false));
+            fields.Add(Required<AttributeMetadata>(revisionType == "bigint"
+                ? new BigIntAttributeMetadata { LogicalName = "new_invoicerevision" }
+                : new StringAttributeMetadata { LogicalName = "new_invoicerevision", MaxLength = revisionLength }, false));
         }
 
         var metadata = new EntityMetadata { LogicalName = "new_billingperiod" };

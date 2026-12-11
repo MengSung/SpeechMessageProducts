@@ -4,7 +4,7 @@
 重新確認 Contact 所屬教會與啟用測試租戶。
 主要功能與流程：viewer 讀取在單次 WhoAmI 核對的 lease 中重驗 Contact、Account 及教會時區，成功後只回傳
 CalendarScope 純值。Calendar read 先重驗當次 scope，再以 RetrieveAsIfPublished=false 讀三個已發布實體的
-欄型、UserOwned／Audit／RowVersion 能力及 Active alternate key。若缺少能連回原業務來源的來源種類、原來源 ID、來源版本或本人擁有者欄，或缺少
+欄型、UserOwned／Audit／RowVersion 能力及 Active alternate key。來源 GUID 以 String(36) 標準 D 格式、來源版次以 String(19) 固定 D19 保存。若缺少能連回原業務來源的來源種類、原來源 ID、來源版本或本人擁有者欄，或缺少
 經驗證的 audience authority，就拒絕清單且不執行任何事件資料列查詢。合法零筆必須由完整權威查詢證明，不能
 以結構不足或來源缺席包裝成空行事曆。
 使用邊界與維護：只接受部署固定的 GoodShepherd2 測試組織，不信任 request 的教會或本人欄。Viewer actor
@@ -229,8 +229,8 @@ internal sealed class D365CalendarAuthority(IDataverseConnectionManager manager,
     /// <summary>事件列必須能連回正式來源事件、來源種類與版本，個人事件另須有原 Contact 欄。</summary>
     private static bool HasOriginalSourceIdentity(EntityMetadata metadata) =>
         HasAttribute<PicklistAttributeMetadata>(metadata, "new_sourcekind") &&
-        HasAttribute<UniqueIdentifierAttributeMetadata>(metadata, "new_sourceid") &&
-        HasAttribute<BigIntAttributeMetadata>(metadata, "new_sourceversion") &&
+        HasStringLength(metadata, "new_sourceid", 36) &&
+        HasStringLength(metadata, "new_sourceversion", 19) &&
         HasLookup(metadata, "new_contactid", "contact");
 
     /// <summary>日曆持久表須保留個人擁有權、稽核及 RowVersion 條件更新能力，缺任一項即拒絕發布讀取結果。</summary>
@@ -268,6 +268,11 @@ internal sealed class D365CalendarAuthority(IDataverseConnectionManager manager,
     /// <summary>確認 SDK 欄位型別與正式 metadata 精確吻合。</summary>
     private static bool HasAttribute<T>(EntityMetadata metadata, string field) where T : AttributeMetadata =>
         metadata.Attributes?.SingleOrDefault(attribute => attribute.LogicalName == field) is T;
+
+    /// <summary>原來源識別欄位依部署工具限制核對固定 String 長度，不把自訂欄誤認為原生 GUID 或 BigInt。</summary>
+    private static bool HasStringLength(EntityMetadata metadata, string field, int length) =>
+        metadata.Attributes?.SingleOrDefault(attribute => attribute.LogicalName == field) is
+            StringAttributeMetadata { MaxLength: var actual } && actual == length;
 
     /// <summary>缺少來源交易識別或受眾權威時不發布空結果，明確維持 fail-closed。</summary>
     private static InvalidOperationException SourceNotReady() =>

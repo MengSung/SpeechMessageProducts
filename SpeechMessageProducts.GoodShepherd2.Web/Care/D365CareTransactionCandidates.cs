@@ -200,12 +200,21 @@ internal static class D365CareTransactionCandidates
             request.Target is not { LogicalName: FenceTable, Id: var id, RowVersion.Length: > 0 } target ||
             id == Guid.Empty || target.GetAttributeValue<EntityReference>("new_tenantid") is not
                 { LogicalName: "account", Id: var tenant } || tenant == Guid.Empty ||
-            target.GetAttributeValue<long?>("new_fenceepoch") is not > 0 ||
+            !target.Attributes.TryGetValue("new_fenceepoch", out var rawFenceEpoch) ||
+            rawFenceEpoch is not string fenceEpoch || !TryReadPositiveD19(fenceEpoch, out _) ||
             target.GetAttributeValue<DateTime?>("new_lastvalidatedon") is null ||
             fence.Kind == D365CareFenceKind.WeeklySnapshotVersion &&
                 target.GetAttributeValue<string>("new_sourceversion") != weeklySnapshotVersion ||
             fence.Kind != D365CareFenceKind.WeeklySnapshotVersion && target.Contains("new_sourceversion"))
             throw InvalidCandidate();
+    }
+
+    /// <summary>正 Int64 fence epoch 必須使用 invariant 固定 D19 字串，與 Dataverse RowVersion 分離。</summary>
+    private static bool TryReadPositiveD19(string value, out long parsed)
+    {
+        parsed = 0;
+        return value is { Length: 19 } && value.All(character => character is >= '0' and <= '9') &&
+            long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out parsed) && parsed > 0;
     }
 
     /// <summary>CareTask Create candidate uses stable ID and proposed original-group snapshot, with no caller-supplied display identity.</summary>

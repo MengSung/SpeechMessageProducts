@@ -454,8 +454,8 @@ internal sealed class D365WeeklyReportStore : IWeeklyReportStore
             [ReportKey] = candidate.DedupeKey,
             [PresentField] = candidate.Content.Present,
             [NewcomersField] = candidate.Content.Newcomers,
-            [PrayerField] = NormalizeStoredText(candidate.Content.Prayer),
-            [NotesField] = NormalizeStoredText(candidate.Content.Notes),
+            [PrayerField] = candidate.Content.Prayer ?? string.Empty,
+            [NotesField] = candidate.Content.Notes ?? string.Empty,
             [ExpiresField] = candidate.Period.LocalSunday.AddDays(RetentionWeeks * 7).ToString("yyyyMMdd", CultureInfo.InvariantCulture),
             [RetentionField] = new OptionSetValue(RetentionActive),
             [PathSnapshotField] = pathJson
@@ -521,7 +521,7 @@ internal sealed class D365WeeklyReportStore : IWeeklyReportStore
             throw InvalidReport();
     }
 
-    /// <summary>只接受唯一 Active key、400 字元欄位及 String(8)／Choice 保留候選，未發佈結構一律阻擋。</summary>
+    /// <summary>只接受唯一 Active key、400 字元必填內容及 Published 欄位實際 RequiredLevel 的保留欄位。</summary>
     private static void ValidatePublishedSchema(IOrganizationService service)
     {
         var report = ReadMetadata(service, ReportTable);
@@ -534,8 +534,8 @@ internal sealed class D365WeeklyReportStore : IWeeklyReportStore
             !HasWholeNumber(report, NewcomersField, AttributeRequiredLevel.ApplicationRequired) ||
             !HasMemo(report, PrayerField, WeeklySubmission.MaximumTextLength, AttributeRequiredLevel.ApplicationRequired) ||
             !HasMemo(report, NotesField, WeeklySubmission.MaximumTextLength, AttributeRequiredLevel.ApplicationRequired) ||
-            !HasString(report, ExpiresField, 8, AttributeRequiredLevel.ApplicationRequired) ||
-            !HasChoice(report, RetentionField, RetentionActive, RetentionPendingCleanup, AttributeRequiredLevel.ApplicationRequired) ||
+            !HasString(report, ExpiresField, 8, AttributeRequiredLevel.None) ||
+            !HasChoice(report, RetentionField, RetentionActive, RetentionPendingCleanup, AttributeRequiredLevel.None) ||
             !HasMemo(report, PathSnapshotField, 4000) ||
             !HasAuditEnabled(report, PresentField) || !HasAuditEnabled(report, NewcomersField) ||
             !HasAuditEnabled(report, PrayerField) || !HasAuditEnabled(report, NotesField) ||

@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：保護 G3-1 寫入前的 D365 Published metadata 守門，防止未發布來源版次、本人範圍或提醒交易欄位時開始資料列 I/O。
-主要功能與流程：以合成 IOrganizationService 回傳 Phase 11 三表與缺少的提醒批次實體，呼叫正式 capability gate；另以缺欄及非 Active alternate key 形狀確認拒絕原因穩定。SDK request 記錄器區分 metadata-only RetrieveEntity 與任何資料列查詢／寫入。
+主要功能與流程：以合成 IOrganizationService 回傳 Phase 11 三表與缺少的提醒批次實體，呼叫正式 capability gate；另以來源 GUID String(36)、版次 String(19)、缺欄及非 Active alternate key 形狀確認拒絕原因穩定。SDK request 記錄器區分 metadata-only RetrieveEntity 與任何資料列查詢／寫入。
 使用邊界與維護：測試使用 Moq 合成 SDK，不連 goodshepherd20、不呼叫 LINE、不執行 LiveGS2，也不代表 Published schema 已讀回。要擴充暫定欄鍵契約時，必須同步更新 gate、此合成 fixture 及 G3-1 變更單，避免只改測試讓不完整實體通過。
 資源與驗證：每個測試擁有區域 mock 與 metadata fixture，無共享狀態或外部資源。關鍵斷言是所有四次讀取都為 RetrieveAsIfPublished=false、缺少任何寫入能力時只回缺項且 Create／Update／RetrieveMultiple 呼叫數為零；取消測試確認不啟動後續 metadata 讀取。
 */
@@ -68,6 +68,21 @@ public sealed class D365CalendarWriteCapabilityTests
         Assert.Contains("new_eventreminder.new_ak_eventreminder:key-not-active", missing);
     }
 
+    /// <summary>Published SDK 的來源欄若仍為原生 GUID／BigInt 或錯誤 String 長度，寫入 gate 必須拒絕。</summary>
+    [Fact]
+    public void FindMissing_RejectsLegacyIdentifierTypesAndInvalidStringLengths()
+    {
+        var invalidLengths = D365CalendarWriteCapability.FindMissing(CreateService(sourceIdLength: 35,
+            sourceVersionLength: 18).Object, default);
+        Assert.Contains("new_calendarevent.new_sourceid:length:36", invalidLengths);
+        Assert.Contains("new_calendarevent.new_sourceversion:length:19", invalidLengths);
+
+        var legacyTypes = D365CalendarWriteCapability.FindMissing(CreateService(sourceIdAsGuid: true,
+            sourceVersionAsBigInt: true).Object, default);
+        Assert.Contains("new_calendarevent.new_sourceid:type:String", legacyTypes);
+        Assert.Contains("new_calendarevent.new_sourceversion:type:String", legacyTypes);
+    }
+
     /// <summary>已取消 token 在任何 SDK request 前終止，避免取消後仍占用 metadata lease。</summary>
     [Fact]
     public void FindMissing_PreCanceledTokenDoesNotStartSdkWork()
@@ -82,14 +97,16 @@ public sealed class D365CalendarWriteCapabilityTests
     }
 
     /// <summary>以合成 Phase 11 metadata 回應讀取實體，保留既有鍵但不虛構候選欄位。</summary>
-    private static Mock<IOrganizationService> CreateService()
+    private static Mock<IOrganizationService> CreateService(int? sourceIdLength = null, int? sourceVersionLength = null,
+        bool sourceIdAsGuid = false, bool sourceVersionAsBigInt = false)
     {
         var service = new Mock<IOrganizationService>(MockBehavior.Strict);
         service.Setup(value => value.Execute(It.IsAny<OrganizationRequest>()))
             .Returns((OrganizationRequest request) =>
             {
                 var name = Assert.IsType<RetrieveEntityRequest>(request).LogicalName;
-                var metadata = name == "new_reminderdispatch" ? null : CreatePhase11Metadata(name);
+                var metadata = name == "new_reminderdispatch" ? null : CreatePhase11Metadata(name, sourceIdLength,
+                    sourceVersionLength, sourceIdAsGuid, sourceVersionAsBigInt);
                 var response = new RetrieveEntityResponse();
                 if (metadata is not null)
                     response.Results["EntityMetadata"] = metadata;
@@ -99,7 +116,8 @@ public sealed class D365CalendarWriteCapabilityTests
     }
 
     /// <summary>建立當前已發布樣本；提醒批次為缺席實體，其他列不含尚未發布的來源及 dispatch 欄位。</summary>
-    private static EntityMetadata CreatePhase11Metadata(string name)
+    private static EntityMetadata CreatePhase11Metadata(string name, int? sourceIdLength, int? sourceVersionLength,
+        bool sourceIdAsGuid, bool sourceVersionAsBigInt)
     {
         var metadata = new EntityMetadata { LogicalName = name };
         var attributes = new List<AttributeMetadata>();
@@ -124,6 +142,17 @@ public sealed class D365CalendarWriteCapabilityTests
             attributes.Add(new PicklistAttributeMetadata { LogicalName = "new_ismandatory" });
             attributes.Add(new StringAttributeMetadata { LogicalName = "new_eventkey" });
             attributes.Add(new PicklistAttributeMetadata { LogicalName = "new_eventstatus" });
+            if (sourceIdLength.HasValue || sourceVersionLength.HasValue || sourceIdAsGuid || sourceVersionAsBigInt)
+            {
+                attributes.Add(new PicklistAttributeMetadata { LogicalName = "new_sourcekind" });
+                attributes.Add(sourceIdAsGuid
+                    ? new UniqueIdentifierAttributeMetadata { LogicalName = "new_sourceid" }
+                    : new StringAttributeMetadata { LogicalName = "new_sourceid", MaxLength = sourceIdLength ?? 36 });
+                attributes.Add(sourceVersionAsBigInt
+                    ? new BigIntAttributeMetadata { LogicalName = "new_sourceversion" }
+                    : new StringAttributeMetadata { LogicalName = "new_sourceversion", MaxLength = sourceVersionLength ?? 19 });
+                attributes.Add(new LookupAttributeMetadata { LogicalName = "new_contactid", Targets = ["contact"] });
+            }
         }
         else if (name == "new_blockeddate")
         {
@@ -168,16 +197,19 @@ public sealed class D365CalendarWriteCapabilityTests
                 ["new_tenantid"] = "Lookup", ["new_name"] = "String", ["new_eventtype"] = "Picklist",
                 ["new_starton"] = "DateTime", ["new_endon"] = "DateTime", ["new_audience"] = "Picklist",
                 ["new_audiencelistid"] = "Lookup", ["new_ismandatory"] = "Picklist", ["new_eventkey"] = "String",
-                ["new_eventstatus"] = "Picklist", ["new_sourcekind"] = "Picklist", ["new_sourceid"] = "Uniqueidentifier",
-                ["new_sourceversion"] = "BigInt", ["new_contactid"] = "Lookup"
+                ["new_eventstatus"] = "Picklist", ["new_sourcekind"] = "Picklist", ["new_sourceid"] = "String",
+                ["new_sourceversion"] = "String", ["new_contactid"] = "Lookup"
             };
             var eventEntity = Entity("new_calendarevent", attrs,
-                new D365CalendarAlternateKeyShape("new_ak_calendarevent", ["new_tenantid", "new_eventkey"], true));
+                new D365CalendarAlternateKeyShape("new_ak_calendarevent", ["new_tenantid", "new_eventkey"], true)) with
+            {
+                StringLengths = SourceStringLengths()
+            };
             var blockedAttrs = new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 ["new_tenantid"] = "Lookup", ["new_contactid"] = "Lookup", ["new_startdate"] = "DateTime",
-                ["new_enddate"] = "DateTime", ["new_sourcekind"] = "Picklist", ["new_sourceid"] = "Uniqueidentifier",
-                ["new_sourceversion"] = "BigInt", ["new_name"] = "String"
+                ["new_enddate"] = "DateTime", ["new_sourcekind"] = "Picklist", ["new_sourceid"] = "String",
+                ["new_sourceversion"] = "String", ["new_name"] = "String"
             };
             var reminderAttrs = new Dictionary<string, string>(StringComparer.Ordinal)
             {
@@ -195,7 +227,10 @@ public sealed class D365CalendarWriteCapabilityTests
             return new(StringComparer.Ordinal)
             {
                 ["new_calendarevent"] = eventEntity,
-                ["new_blockeddate"] = Entity("new_blockeddate", blockedAttrs),
+                ["new_blockeddate"] = Entity("new_blockeddate", blockedAttrs) with
+                {
+                    StringLengths = SourceStringLengths()
+                },
                 ["new_eventreminder"] = Entity("new_eventreminder", reminderAttrs,
                     new D365CalendarAlternateKeyShape("new_ak_eventreminder", ["new_reminderkey"], true)),
                 ["new_reminderdispatch"] = Entity("new_reminderdispatch", dispatchAttrs,
@@ -205,5 +240,11 @@ public sealed class D365CalendarWriteCapabilityTests
 
         private static D365CalendarEntityShape Entity(string name, IReadOnlyDictionary<string, string> attrs,
             params D365CalendarAlternateKeyShape[] keys) => new(name, attrs, Array.AsReadOnly(keys), true);
+
+        private static Dictionary<string, int> SourceStringLengths() => new(StringComparer.Ordinal)
+        {
+            ["new_sourceid"] = 36,
+            ["new_sourceversion"] = 19
+        };
     }
 }

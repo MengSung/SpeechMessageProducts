@@ -3,7 +3,7 @@
 目的與定位：驗證 G3-1 唯讀 D365 authority 依 F6 Contact／教會範圍隔離，並在原來源欄或 audience authority 不足時拒絕事件清單。
 主要功能與流程：以固定 goodshepherd20 WhoAmI、兩間合成測試教會、兩位 Contact 及 12 月 8 日離線讀回欄鍵形狀建構 SDK。
 Viewer 測試讓第二個 actor 提交不屬於其租戶的 Contact，確定不取得任何他教會 scope。Read 測試讓兩個合法 scope 各自
-讀取 metadata，注入正式讀回中缺少的 source kind／ID／version／owner 欄，驗證不回傳合法空清單且不執行資料列查詢。
+讀取 metadata，注入正式讀回中缺少或長度錯誤的 source kind／String(36) GUID／String(19) version／owner 欄，驗證不回傳合法空清單且不執行資料列查詢。
 使用邊界與維護：Moq 僅在測試方法區域模擬 SDK，所有 lease 均由 fixture 計數並在操作返回時 Dispose；測試以合成負向 metadata 驗證 OrganizationOwned、未稽核或無 RowVersion 能力不會進入資料列查詢。測試沒有網路、LINE、D365 寫入或跨測例共享資料。結果只證明離線範圍隔離與 fail-closed，不代表實機 audience、來源交易或 LiveGS2 通過。
 */
 using Microsoft.Crm.Sdk.Messages;
@@ -82,6 +82,23 @@ public sealed class D365CalendarAuthorityTests
         Assert.Equal(1, fixture.LeaseFaults);
     }
 
+    /// <summary>自訂來源欄的原生 GUID／BigInt 型別不可通過；其字串長度亦須分別精確為 36 與 19。</summary>
+    [Theory]
+    [InlineData(35, 19)]
+    [InlineData(36, 18)]
+    public async Task ReadAsync_RejectsNonCanonicalSourceStringLengths(int sourceIdLength, int sourceVersionLength)
+    {
+        var fixture = new Fixture(includeSourceIdentity: true, sourceIdLength: sourceIdLength,
+            sourceVersionLength: sourceVersionLength);
+
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            fixture.Authority.ReadAsync(Fixture.Request(fixture.ChurchA, fixture.ContactA), 500, default));
+
+        Assert.Contains("原來源識別或版本", failure.Message, StringComparison.Ordinal);
+        Assert.Equal(0, fixture.RowQueries);
+        Assert.Equal(0, fixture.Writes);
+    }
+
     /// <summary>任一日曆實體缺少個人擁有權、稽核或 RowVersion 時，在任何事件資料列查詢前拒絕。</summary>
     [Theory]
     [InlineData("new_calendarevent", "ownership")]
@@ -139,15 +156,16 @@ public sealed class D365CalendarAuthorityTests
         private readonly Mock<IOrganizationService> service = new(MockBehavior.Strict);
         private readonly Dictionary<string, EntityMetadata> metadata = CreateCurrentPublishedMetadata();
 
-        internal Fixture(Guid? deploymentOrganization = null, bool includeSourceIdentity = false)
+        internal Fixture(Guid? deploymentOrganization = null, bool includeSourceIdentity = false,
+            int sourceIdLength = 36, int sourceVersionLength = 19)
         {
             if (includeSourceIdentity)
             {
                 var entity = metadata["new_calendarevent"];
                 Set(entity, nameof(EntityMetadata.Attributes), entity.Attributes!
                     .Append(new PicklistAttributeMetadata { LogicalName = "new_sourcekind" })
-                    .Append(new UniqueIdentifierAttributeMetadata { LogicalName = "new_sourceid" })
-                    .Append(new BigIntAttributeMetadata { LogicalName = "new_sourceversion" })
+                    .Append(new StringAttributeMetadata { LogicalName = "new_sourceid", MaxLength = sourceIdLength })
+                    .Append(new StringAttributeMetadata { LogicalName = "new_sourceversion", MaxLength = sourceVersionLength })
                     .Append(new LookupAttributeMetadata { LogicalName = "new_contactid", Targets = ["contact"] })
                     .ToArray());
             }

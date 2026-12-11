@@ -3,10 +3,10 @@
 目的與定位：G4-5 CR-B-013【暫定】`new_billingperiod` 發票狀態投影 adapter，實作 `IBillingInvoiceStatusStore`。
 主要功能與流程：每次先驗固定 goodshepherd20 的已發布 metadata；欄位、Owner、Audit、RowVersion、四態或既有
 Active key 有任何缺件即在讀帳期列前拒絕。通過後只按原 `new_billingperiodid` 讀同教會帳期，以 seller GUID、共通
-invoice GUID 與單調 BigInt revision 綁定單一投影，使用原 RowVersion `IfRowVersionMatches` 寫狀態／票號，再讀回。
+invoice GUID 與單調 String(19) revision 綁定單一投影，使用原 RowVersion `IfRowVersionMatches` 寫狀態／票號，再讀回。
 未知回覆丟棄舊租約，另租約只按原帳期主鍵確認完整欄值，不重送 Update、不建立新列。
 使用邊界與維護：僅固定測試組織可解析，資料列只更新既有帳期，不建立或修改 D365 結構，不連財政部或 LINE。
-CR-B-013 三欄尚未新鮮讀回，且目前部署工具不支援既有表新增 BigInt，因此正式 gate 應保持未就緒；歷史欄值不回填。
+CR-B-013 三欄尚未新鮮讀回；自訂 revision 使用正 Int64 的固定 19 位 D19 字串，GUID 欄使用標準 D 格式 String(36)。正式 gate 應保持未就緒，歷史欄值不回填。
 SDK lease 唯由共用 helper 借用及歸還，呼叫不保留跨請求帳務值、連線或背景工作。合成測試只驗 CAS 候選與 fail-closed。
 */
 using System.Globalization;
@@ -168,7 +168,7 @@ internal sealed class D365BillingInvoiceStatusStore(
             RowVersion = rowVersion,
             [SellerField] = update.SellerId.ToString("D"),
             [InvoiceField] = update.InvoiceId.ToString("D"),
-            [RevisionField] = checked((long)update.Revision),
+            [RevisionField] = update.Revision.ToString("D19", CultureInfo.InvariantCulture),
             [StatusField] = new OptionSetValue(targetState),
             [NumberField] = targetNumber
         };
@@ -198,15 +198,16 @@ internal sealed class D365BillingInvoiceStatusStore(
         row.GetAttributeValue<OptionSetValue>(StatusField)?.Value == ToDisplayState(update.State) &&
         row.GetAttributeValue<string>(NumberField) == update.InvoiceNumber;
 
-    /// <summary>只接受 D365 BigInt 以 Int64 儲存的正數版次；缺值只代表尚未投影。</summary>
+    /// <summary>只接受固定寬度十九位正 Int64 十進位文字；缺值只代表尚未投影。</summary>
     private static long ReadRevision(Entity row)
     {
         var raw = row.Attributes.TryGetValue(RevisionField, out var value) ? value : null;
         return raw switch
         {
             null => 0,
-            long revision when revision > 0 => revision,
-            _ => throw new BillingInvoiceStatusConflictException("帳期 new_invoicerevision 不是有效正 BigInt。")
+            string revision when revision.Length == 19 && revision.All(character => character is >= '0' and <= '9') &&
+                long.TryParse(revision, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed) && parsed > 0 => parsed,
+            _ => throw new BillingInvoiceStatusConflictException("帳期 new_invoicerevision 不是標準 D19 正 Int64 字串。")
         };
     }
 

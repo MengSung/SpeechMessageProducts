@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "G2-2（依 2026-12-11 使用者移交）：讀交接與補充指示，新增七個 D365 介面及 AddLaneB 組合；先查 FetchXML fault，遵守兩小時時間盒，之後採 QueryExpression。",
+  "nextAction": "欄型統一候選及 58／58 定向測試完成；更新協作回覆後提交 lane B 變更，清理共用整合工作樹僅處理本線自有檔，依 02 §5.2 整合。G2-2 歷史 List mapping 缺漏，週報 LiveGS2 尚未通過；第一輪仍進行中。",
   "createdAt": "2026-12-10T09:53:00Z",
   "branch": "gs2/lane-b"
 }
