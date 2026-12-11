@@ -1,5 +1,9 @@
 # GS2 G1-5 管理員加入 Channel
 
+## 2026-12-11 16:59 Asia/Taipei (UTC+08:00) 邀請失敗窗口併入管理員綁定交易
+
+線 A 保全整合工作樹中 Greeting／Members 的七個 A-owned 程式與測試檔，提交 fc3a8d15537b0f06a20803c0922ca876383e315a 已推至 origin/gs2/lane-a-r1-integration，遠端讀回 SHA 相同。管理員邀請文字入口只交付已驗回執，邀請耗用、同 Channel／主體失敗摘要清除、Contact 綁定、角色指派、帳戶 RowVersion CAS 及唯一稽核由同一 ExecuteTransactionRequest 擁有；同一 scoped D365 邀請服務同時提供一般發碼與管理員分派介面。GreetingCompositionTests、D365AdminBindingStoreTests、InviteRedeemTextHandlerTests、Offering 離線測試定向合計 73／73 通過，無失敗或略過；文件守門 3,337 檔零失敗，修改 C# UTF-8 無 BOM／CRLF／檔尾 CRLF 與 git diff --check 通過。gs2-merge.lock 不存在。未連 D365、LINE、銀行，未執行 LiveGS2；管理員交易的 goodshepherd20 同案建置／讀回／併發／精確清理仍未完成，G1-5 維持進行中。外部雙模型審查因供應商額度不足未完成。
+
 ## 2026-12-09 00:41 Asia/Taipei (UTC+08:00) 續作驗證
 
 完整 Web.Tests Release 2,347／2,347 通過，零失敗、零略過；其中 CompositionTests 31／31、`D365AdminBindingStoreTests` 8／8。新增 `LaneAProtectedRoutes_AnonymousRequestsAreRejectedBeforeUnavailableServices`，使用既有 `GoodShepherd2TestHost` 的完整 Program/Kestrel 管線，逐一請求課程、管理員邀請、奉獻、場地、帳務及試用生命週期入口，六個匿名請求皆回 401／403，且案例後 SDK 租約與推播呼叫皆為零。全套測試中的 `TestHostLifecycleTests` 另驗 Host 停止、loopback 埠釋放、租約收還相符及暫存目錄刪除。文件守門檢查 3,258 檔、零失敗；修改的 CompositionTests.cs 為 UTF-8 無 BOM、CRLF、檔尾 CRLF；`git diff --check` 通過。
