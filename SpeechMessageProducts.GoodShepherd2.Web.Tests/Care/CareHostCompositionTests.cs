@@ -117,12 +117,16 @@ public sealed class CareHostCompositionTests
             handler => handler is CareDetectionHandler);
     }
 
-    /// <summary>固定 goodshepherd20 下解析所有 Care D365 adapters 與可安全執行 gate 的 F4 handler；錯誤部署不註冊資料端。</summary>
+    /// <summary>固定 goodshepherd20 可解析 D365 候選。既有排程器、時鐘及傳輸存在但偵測政策未配置時，啟動仍應成功且候選不啟用 F4。</summary>
     [Fact]
-    public void AddLaneB_RegistersCareD365AdaptersAndF4HandlersOnlyForApprovedOrganization()
+    public void AddLaneB_ResolvesCareCandidatesWithoutRegisteringF4()
     {
         var builder = CreateBuilder(includeDetectionAuthority: false, addLaneB: false);
         builder.Configuration["Channels:OrganizationId"] = OrganizationId.ToString("D");
+        builder.Configuration["Care:Detection:RecentWeeks"] = null;
+        builder.Configuration["Care:Detection:BaselineWeeks"] = null;
+        builder.Configuration["Care:Detection:MinimumFrequencyDropPercentagePoints"] = null;
+        builder.Configuration["Care:Detection:NewVisitorFollowUpWeeks"] = null;
         builder.Services.RemoveAll<ICareTaskTransactions>();
         builder.Services.RemoveAll<ICareDispatchAuthority>();
         builder.Services.AddSingleton(Mock.Of<IDataverseConnectionManager>());
@@ -137,8 +141,7 @@ public sealed class CareHostCompositionTests
         Assert.IsType<D365CareDispatchAuthority>(scope.ServiceProvider.GetRequiredService<ICareDispatchAuthority>());
 
         var handlers = scope.ServiceProvider.GetServices<IScheduledJobHandler>().ToArray();
-        Assert.Contains(handlers, handler => handler is CareDetectionHandler);
-        Assert.Contains(handlers, handler => handler is CareDispatchJob);
+        Assert.DoesNotContain(handlers, handler => handler is CareDetectionHandler or CareDispatchJob);
         Assert.IsType<CareEscalationJob>(scope.ServiceProvider.GetRequiredService<CareEscalationJob>());
         Assert.IsType<CareAutoCloseHandler>(scope.ServiceProvider.GetRequiredService<CareAutoCloseHandler>());
     }
