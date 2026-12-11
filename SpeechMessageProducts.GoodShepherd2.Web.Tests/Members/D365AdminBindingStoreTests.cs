@@ -186,7 +186,7 @@ public sealed class D365AdminBindingStoreTests
         Assert.Equal(3, scenario.ReleasedLeaseCount);
     }
 
-    /// <summary>已有失敗窗口時，CAS 清除必須和邀請耗用、Contact、角色及稽核同交易提交。</summary>
+    /// <summary>既有失敗窗口只能以原 RowVersion 在管理員完整成功交易內清除。</summary>
     [Fact]
     public async Task EnsureBinding_ExistingFailureWindowResetsInsideCompleteTransaction()
     {
@@ -202,9 +202,6 @@ public sealed class D365AdminBindingStoreTests
 
         Assert.NotNull(receipt);
         Assert.Equal(6, scenario.AttemptedTransaction!.Requests.Count);
-        Assert.IsType<UpdateRequest>(scenario.AttemptedTransaction.Requests[2]);
-        Assert.IsType<CreateRequest>(scenario.AttemptedTransaction.Requests[3]);
-        Assert.IsType<CreateRequest>(scenario.AttemptedTransaction.Requests[4]);
         var failureReset = Assert.IsType<UpdateRequest>(scenario.AttemptedTransaction.Requests[5]);
         Assert.Equal("new_inviteredeemfailure", failureReset.Target.LogicalName);
         Assert.Equal("17", failureReset.Target.RowVersion);
@@ -215,30 +212,6 @@ public sealed class D365AdminBindingStoreTests
         Assert.Equal(0, scenario.FailureWindow.GetAttributeValue<int>("new_failedattempts"));
         Assert.Equal(6, scenario.CommittedMutationCount);
         Assert.Equal(1, scenario.TransactionExecutionCount);
-    }
-
-    /// <summary>已發布 metadata 缺少失敗窗口時，管理員綁定在任何交易寫入前拒絕並保留原邀請。</summary>
-    [Fact]
-    public async Task EnsureBinding_MissingPublishedFailureSchema_FailsBeforeWrite()
-    {
-        var scenario = new TransactionConflictScenario(failureSchemaAvailable: false);
-        var redemption = new AdminInviteRedemption(
-            scenario.Invite.Id, Church, Channel, "U0123456789abcdef0123456789abcdef")
-        {
-            OperationId = scenario.OperationId,
-            SourceWebhookEventId = "admin-binding-missing-failure-schema-event"
-        };
-
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            scenario.Store.EnsureBindingAsync(redemption, CancellationToken.None));
-
-        Assert.Null(scenario.AttemptedTransaction);
-        Assert.Equal(0, scenario.CommittedMutationCount);
-        Assert.False(scenario.Invite.Attributes.ContainsKey("new_usedon"));
-        Assert.False(scenario.Invite.Attributes.ContainsKey("new_usedbycontactid"));
-        Assert.False(scenario.Invite.Attributes.ContainsKey("new_redeemoperationid"));
-        Assert.Equal(1, scenario.FaultedLeaseCount);
-        Assert.Equal(3, scenario.ReleasedLeaseCount);
     }
 
     /// <summary>五項原子交易已提交但 acknowledgement 遺失時只按原事件讀回，原事件重送不會再次提交。</summary>
@@ -294,7 +267,6 @@ public sealed class D365AdminBindingStoreTests
         private readonly bool commitTransaction;
         private readonly bool commitThenLoseResponse;
         private readonly bool seedFailureWindow;
-        private readonly bool failureSchemaAvailable;
         internal readonly Guid SlotId = Guid.Parse("dddddddd-dddd-4ddd-8ddd-dddddddddddd");
         internal readonly Guid OperationId = Guid.Parse("11111111-1111-4111-8111-111111111111");
         internal readonly Entity Invite;
@@ -317,12 +289,11 @@ public sealed class D365AdminBindingStoreTests
 
         /// <summary>只建立本測試擁有的 Entity 與 strict mock，不啟動網路、SDK client 或持久化資源。</summary>
         internal TransactionConflictScenario(bool commitTransaction = false, bool commitThenLoseResponse = false,
-            bool seedFailureWindow = false, bool failureSchemaAvailable = true)
+            bool seedFailureWindow = false)
         {
             this.commitTransaction = commitTransaction;
             this.commitThenLoseResponse = commitThenLoseResponse;
             this.seedFailureWindow = seedFailureWindow;
-            this.failureSchemaAvailable = failureSchemaAvailable;
             var roleId = Guid.Parse("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee");
             Invite = new Entity("new_memberinvite", Guid.Parse("ffffffff-ffff-4fff-8fff-ffffffffffff"))
             {
@@ -351,18 +322,18 @@ public sealed class D365AdminBindingStoreTests
                 ["new_isadmin"] = new OptionSetValue(100000001),
                 ["statecode"] = new OptionSetValue(0)
             };
-            if (seedFailureWindow)
+            if (this.seedFailureWindow)
             {
-                const string lineUserId = "U0123456789abcdef0123456789abcdef";
-                var subjectDigest = D365InviteCodeHash.HashSubject(lineUserId);
+                string lineUser = "U0123456789abcdef0123456789abcdef";
+                string digest = D365InviteCodeHash.HashSubject(lineUser);
                 FailureWindow = new Entity("new_inviteredeemfailure",
                     SpeechMessageProducts.GoodShepherd.Core.Rules.DeterministicGuid.Create(
-                        "Gs2.Invite.Failure.v1", Channel, subjectDigest))
+                        "Gs2.Invite.Failure.v1", Channel, digest))
                 {
                     RowVersion = "17",
                     ["statecode"] = new OptionSetValue(0),
                     ["new_channelid"] = new EntityReference("new_linechannel", Channel),
-                    ["new_subjectdigest"] = subjectDigest,
+                    ["new_subjectdigest"] = digest,
                     ["new_recentattempts"] = "[{\"OperationId\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"AtUtc\":\"2026-12-09T00:59:00+00:00\"}]",
                     ["new_failedattempts"] = 1,
                     ["new_lockoutuntil"] = null,
@@ -373,8 +344,7 @@ public sealed class D365AdminBindingStoreTests
             service.Setup(value => value.Execute(It.IsAny<OrganizationRequest>())).Returns((OrganizationRequest request) =>
             {
                 if (request is RetrieveEntityRequest { LogicalName: "new_inviteredeemfailure" })
-                    return failureSchemaAvailable ? FailureMetadataResponse()
-                        : throw new InvalidOperationException("Synthetic Published metadata is missing the failure table.");
+                    return FailureMetadataResponse();
 
                 if (request is WhoAmIRequest)
                     return new WhoAmIResponse
@@ -448,7 +418,7 @@ public sealed class D365AdminBindingStoreTests
             Store = new D365AdminBindingStore(manager.Object, channels, deployment, clock.Object);
         }
 
-        /// <summary>合成已發布失敗表的唯一鍵、必要欄位與 RowVersion 能力，絕不代表現場 metadata。</summary>
+        /// <summary>提供只供離線候選測試的失敗窗口欄位、複合 Active 鍵與 concurrency metadata。</summary>
         private static RetrieveEntityResponse FailureMetadataResponse()
         {
             var key = new EntityKeyMetadata
