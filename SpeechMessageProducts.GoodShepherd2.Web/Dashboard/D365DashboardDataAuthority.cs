@@ -175,7 +175,7 @@ internal sealed class D365DashboardDataAuthority(
         RequireText(metadata, "new_remainingquota", 19);
         if (metadata.Attributes?.Count(field => field?.LogicalName == "new_capturedon" &&
             field is DateTimeAttributeMetadata date && date.Format == DateTimeFormat.DateAndTime &&
-            date.DateTimeBehavior?.Value == DateTimeBehavior.TimeZoneIndependent &&
+            date.DateTimeBehavior?.Value == DateTimeBehavior.UserLocal &&
             field.RequiredLevel?.Value is AttributeRequiredLevel.ApplicationRequired or AttributeRequiredLevel.SystemRequired) != 1)
             throw new InvalidOperationException("營運快照 UTC 時間欄位未發布或形狀不符。");
     }
