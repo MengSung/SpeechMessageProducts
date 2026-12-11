@@ -89,10 +89,8 @@ internal static class CrA013CourseChangeOrder
         RequireField(entities["new_gs2courseauthority"], "new_coursetype", "choice", required: true,
             options: [new SchemaOption(100000000, "既有 new_disciple_lessons")]);
         RequireField(entities["new_gs2courseauthority"], "new_courseid", "string", 36, required: true);
-        RequireField(entities["new_gs2courseauthority"], "new_capacity", "integer", required: true,
-            minimum: 1, maximum: int.MaxValue);
-        RequireField(entities["new_gs2courseauthority"], "new_reservedcount", "integer", required: true,
-            minimum: 0, maximum: int.MaxValue);
+        RequireField(entities["new_gs2courseauthority"], "new_capacity", "integer", required: true);
+        RequireField(entities["new_gs2courseauthority"], "new_reservedcount", "integer", required: true);
         RequireField(entities["new_gs2courseauthority"], "new_requiresapproval", "boolean", required: true,
             options: [new SchemaOption(0, "否"), new SchemaOption(1, "是")]);
         RequireField(entities["new_gs2courseauthority"], "new_scopekey", "string", 100, required: true);
@@ -128,8 +126,7 @@ internal static class CrA013CourseChangeOrder
                 new SchemaOption(100000004, "已取消")
             ]);
         RequireField(entities["new_gs2courseenrollment"], "new_orderno", "string", 32);
-        RequireField(entities["new_gs2courseenrollment"], "new_feetwd", "integer", required: true,
-            minimum: 0, maximum: int.MaxValue);
+        RequireField(entities["new_gs2courseenrollment"], "new_feetwd", "integer", required: true);
         RequireField(entities["new_gs2courseenrollment"], "new_dueat", "datetime", required: true,
             behavior: "UserLocal", format: "DateAndTime");
         RequireField(entities["new_gs2courseenrollment"], "new_requiresapproval", "boolean", required: true,
