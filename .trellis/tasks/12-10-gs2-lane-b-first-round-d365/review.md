@@ -22,3 +22,4 @@ G2-2 七個 D365 ports 已在 AddLaneB 固定 goodshepherd20 組態解析；報�
 LiveGS2 未完成。執行前發現線 C 正持 `test-env-d365.lock` 套用 CR-A-013，沒有覆寫或釋放該鎖；G2-2 weekly snapshot 欄鍵及 F8 `weekly_report` 權限亦沒有 Published readback。資料端仍 fail closed，狀態沒有改為已接 D365。離線 QueryExpression 測試不代表 D365 LiveGS2。外部雙模型審查因供應商額度不足未完成，沒有標示為通過；本筆只記本地覆核，不是最終審查或交付驗收。
 
 2026-12-11 17:41 Asia/Taipei (UTC+08:00)｜本機 G1-7 Release 重驗 60／60 通過，零失敗／略過，TRX SHA-256 `A9421BD85B9CD3BDA42C20BBD6B37FB3BCCECE3F41C06F94947AF9BF51AFB9C0`。範圍僅限邀請 service、registration decision／selection、member binding、proxy handler 與 AddLaneB 組合測試。這不是外部審查。外部雙模型審查因供應商額度不足未完成，未標記通過。
+2026-12-11 17:47 Asia/Taipei (UTC+08:00)｜G1-6 fresh Published metadata 指向 Active `new_ak_tenantsetting`，但同一輪 goodshepherd20 LiveGS2 執行期 SDK 仍回 missing。測試在查詢牧養業務列前停止，牧養節點及稽核寫入均為 0；只建立後精確清理本輪暫時 admin role assignment，readback 確認不存在。外部差異交線 C 對帳，未把 LiveGS2 記為通過；外部雙模型審查因供應商額度不足未完成。
