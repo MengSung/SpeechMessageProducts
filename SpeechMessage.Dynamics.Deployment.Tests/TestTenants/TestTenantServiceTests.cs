@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：保護 F12 建立、名額錯配復原及清理的測試租戶隔離契約。
 主要功能與流程：使用 operation-local 記憶體 SDK 模擬資料庫主鍵、正式 metadata、同步配發結果、交易回復及可控延遲提交；真服務負責選項驗證、manifest 發布及遠端父子範圍判斷，fake 不代做這些規則。
-資源擁有權與隔離：所有 GUID、LINE 格式字串及路徑皆為合成；另核對 g201 小組長權限不含管理旗標、LINE 身分或跨教會指派，牧養讀建改權限只授予唯一清冊 admin 並限制在教會範圍。每個 fixture 唯一擁有暫存目錄與記憶體列，Dispose 僅刪自身目錄，不連線 D365、SQL 或 LINE。
+資源擁有權與隔離：所有 GUID、LINE 格式字串及路徑皆為合成；另核對 g201 小組長權限不含管理旗標、LINE 身分或跨教會指派，牧養讀建改權限只授予唯一清冊 admin 並限制在教會範圍，R2-C-024 週報權限依固定租戶與唯一 admin role 核對 Tenant／Group 範圍。每個 fixture 唯一擁有暫存目錄與記憶體列，Dispose 僅刪自身目錄，不連線 D365、SQL 或 LINE。
 M2 同輪以合成 SDK 及 LINE 共用 Channel，比對甲乙各自名額、牧養節點、匯入批次、邀請、宮格與綁定。兩份清冊使用同一回合 ID，精確清理只回收所屬資源，第三教會列與宮格保留。
 故障與斷言：注入 Channel 錯配、正式組織、他租戶清單、F5 待對帳或版本改變、牧養清冊缺漏與跨教會關聯、LINE 故障、明確交易回滾、提交前取消及逾時後延遲提交；斷言不擴大清理、錯配精確釋放、無個資 manifest，且失敗保留可續跑證據。通過只表示離線契約成立。
 */
@@ -186,6 +186,61 @@ public sealed class TestTenantServiceTests
         Assert.Throws<InvalidDataException>(() => fixture.Service.GrantG201PastoralPermissions(manifest, default));
         Assert.DoesNotContain(fixture.Sdk.Rows.Values, row => row.LogicalName == "new_rolepermission" &&
             row.GetAttributeValue<string>("new_feature") == "new_pastoralnode");
+    }
+
+    /// <summary>R2-C-024 只授予唯一 g201 admin 的 weekly_report Read Tenant、Read Group 與 Create Group，重送沿同一 Active key。</summary>
+    [Fact]
+    public void R2C024WeeklyPermissions_UseOnlyUniqueAdminAndReplayExactScopes()
+    {
+        using var fixture = new Fixture();
+        var manifest = fixture.Service.Create("g201", "測試週報權限", "2012804957", [], [], default);
+        fixture.Sdk.Rows[("account", manifest.TenantId)]["statecode"] = new OptionSetValue(0);
+        foreach (var role in fixture.Sdk.Rows.Values.Where(row => row.LogicalName == "new_role"))
+            role["statecode"] = new OptionSetValue(0);
+
+        var first = fixture.Service.GrantG201WeeklyReportPermissions(manifest, default);
+        var replay = fixture.Service.GrantG201WeeklyReportPermissions(manifest, default);
+        var expected = new[] { (Operation: 100000000, Scope: 100000002), (Operation: 100000000, Scope: 100000001),
+            (Operation: 100000001, Scope: 100000001) };
+
+        Assert.Equal(expected, first.Permissions.Select(item => (item.Operation, item.Scope)));
+        Assert.Equal(first.Permissions.Select(item => item.PermissionId), replay.Permissions.Select(item => item.PermissionId));
+        Assert.All(first.Permissions, item => Assert.True(item.Created));
+        Assert.All(replay.Permissions, item => Assert.False(item.Created));
+        var admin = Assert.Single(fixture.Sdk.Rows.Values, row => row.LogicalName == "new_role" &&
+            row.GetAttributeValue<string>("new_code") == "admin");
+        var permissions = fixture.Sdk.Rows.Values.Where(row => row.LogicalName == "new_rolepermission" &&
+            row.GetAttributeValue<string>("new_feature") == "weekly_report").ToArray();
+        Assert.Equal(3, permissions.Length);
+        Assert.All(permissions, row =>
+        {
+            Assert.Equal(admin.Id, row.GetAttributeValue<EntityReference>("new_roleid").Id);
+            Assert.Contains(expected, pair => pair.Operation == row.GetAttributeValue<OptionSetValue>("new_operation").Value &&
+                pair.Scope == row.GetAttributeValue<OptionSetValue>("new_scope").Value);
+            Assert.Equal(0, row.GetAttributeValue<OptionSetValue>("statecode").Value);
+        });
+        Assert.Equal(admin.Id, first.RoleId);
+        Assert.Equal(0, fixture.Sdk.UpdateCount);
+    }
+
+    /// <summary>缺少唯一啟用 admin 時拒絕建立 weekly_report 權限，不能代用牧養或小組長權限。</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public void R2C024WeeklyPermissions_RejectMissingOrAmbiguousAdmin(int admins)
+    {
+        using var fixture = new Fixture();
+        var manifest = fixture.Service.Create("g201", "測試週報權限", "2012804957", [], [], default);
+        fixture.Sdk.Rows[("account", manifest.TenantId)]["statecode"] = new OptionSetValue(0);
+        var roles = fixture.Sdk.Rows.Values.Where(row => row.LogicalName == "new_role").ToArray();
+        foreach (var role in roles) role["statecode"] = new OptionSetValue(0);
+        var admin = roles.Single(row => row.GetAttributeValue<string>("new_code") == "admin");
+        if (admins == 0) admin["new_isadmin"] = new OptionSetValue(100000000);
+        if (admins == 2) roles.Single(row => row.Id != admin.Id)["new_isadmin"] = new OptionSetValue(100000001);
+
+        Assert.Throws<InvalidDataException>(() => fixture.Service.GrantG201WeeklyReportPermissions(manifest, default));
+        Assert.DoesNotContain(fixture.Sdk.Rows.Values, row => row.LogicalName == "new_rolepermission" &&
+            row.GetAttributeValue<string>("new_feature") == "weekly_report");
     }
 
     /// <summary>F12 對彩排管理角色建立匯入、牧養與角色清單的最小租戶權限，核對角色旗標與清理後的資源基線。</summary>

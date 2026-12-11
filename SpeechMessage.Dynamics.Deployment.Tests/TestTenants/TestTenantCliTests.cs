@@ -168,6 +168,26 @@ public sealed class TestTenantCliTests
         }
     }
 
+    /// <summary>週報權限命令只接受 goodshepherd20 的 g201 固定測試教會，越界時在取得資源前拒絕。</summary>
+    [Theory]
+    [InlineData("goodshepherd20", "g201", true)]
+    [InlineData("construction", "g201", false)]
+    [InlineData("goodshepherd20", "g301", false)]
+    public void Parse_G201WeeklyReportPermissions_IsRestrictedToApprovedChurch(string organization, string code, bool allowed)
+    {
+        var args = new[] { "test-tenant", "grant-g201-weekly-report", "--org", organization, "--code", code };
+        if (allowed)
+        {
+            var command = TestTenantCli.Parse(args);
+            Assert.Equal("goodshepherd20", command.Organization);
+            Assert.Equal("g201", command.Code);
+        }
+        else
+        {
+            Assert.Throws<ArgumentException>(() => TestTenantCli.Parse(args));
+        }
+    }
+
     /// <summary>重複 member 參數是明定語法，保留不同使用者；同一輸入不能重複悄悄覆蓋。</summary>
     [Fact]
     public void Parse_Create_RepeatableMembersAreBoundedAndPreserved()

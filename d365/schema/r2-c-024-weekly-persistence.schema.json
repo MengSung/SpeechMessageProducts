@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "activePhase": 10,
+  "solution": "SpeechMessageCore",
+  "publisher": "SpeechMessagePublisher",
+  "prefix": "new",
+  "entities": [
+    {
+      "logicalName": "new_group_present_weekly_report",
+      "displayName": "小組週報",
+      "pluralName": "小組週報",
+      "isNew": false,
+      "fields": [
+        {"logicalName": "new_gs2presentcount", "displayName": "實際出席人數", "type": "integer", "phase": 10, "required": true, "requiresAudit": true},
+        {"logicalName": "new_gs2newcomercount", "displayName": "新朋友人數", "type": "integer", "phase": 10, "required": true, "requiresAudit": true},
+        {"logicalName": "new_gs2expiresweek", "displayName": "內容保留期限週鍵", "type": "string", "phase": 10, "maxLength": 8, "requiresAudit": true},
+        {"logicalName": "new_gs2retentionstatus", "displayName": "內容保留狀態", "type": "choice", "phase": 10, "requiresAudit": true, "options": [{"value": 100000000, "label": "有效"},{"value": 100000001, "label": "待清理"}]}
+      ]
+    },
+    {
+      "logicalName": "new_gs2weeklysnapshot",
+      "displayName": "小組週報快照",
+      "pluralName": "小組週報快照",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "optimisticConcurrency": true,
+      "primaryName": "new_name",
+      "fields": [
+        {"logicalName": "new_name", "displayName": "名稱", "type": "string", "phase": 10, "maxLength": 100, "required": true},
+        {"logicalName": "new_tenantid", "displayName": "教會", "type": "lookup", "phase": 10, "target": "account", "cascadeMerge": "Cascade", "required": true},
+        {"logicalName": "new_weekkey", "displayName": "週鍵", "type": "string", "phase": 10, "maxLength": 8, "required": true},
+        {"logicalName": "new_version", "displayName": "版本（Int64 固定 19 位數字字串）", "type": "string", "phase": 10, "maxLength": 19, "required": true},
+        {"logicalName": "new_payload", "displayName": "完整週報快照", "type": "memo", "phase": 10, "maxLength": 1000000, "required": true},
+        {"logicalName": "new_expiresweek", "displayName": "保留期限週鍵", "type": "string", "phase": 10, "maxLength": 8, "required": true},
+        {"logicalName": "new_retentionstatus", "displayName": "保留狀態", "type": "choice", "phase": 10, "required": true, "options": [{"value": 100000000, "label": "有效"},{"value": 100000001, "label": "待清理"}]}
+      ],
+      "keys": [{"logicalName": "new_ak_gs2weeklysnapshot_tenant_week", "attributes": ["new_tenantid", "new_weekkey"]}]
+    }
+  ]
+}

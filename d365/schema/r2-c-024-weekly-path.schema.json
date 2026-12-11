@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "activePhase": 10,
+  "solution": "SpeechMessageCore",
+  "publisher": "SpeechMessagePublisher",
+  "prefix": "new",
+  "entities": [
+    {
+      "logicalName": "new_group_present_weekly_report",
+      "displayName": "小組週報",
+      "pluralName": "小組週報",
+      "isNew": false,
+      "fields": [
+        {"logicalName": "new_gs2prayer", "displayName": "代禱事項", "type": "memo", "phase": 10, "maxLength": 400, "required": true, "requiresAudit": true},
+        {"logicalName": "new_gs2notes", "displayName": "回報備註", "type": "memo", "phase": 10, "maxLength": 400, "required": true, "requiresAudit": true},
+        {"logicalName": "new_nodepathsnapshot", "displayName": "提交時牧養路徑", "type": "memo", "phase": 10, "maxLength": 4000, "requiresAudit": true}
+      ]
+    }
+  ]
+}

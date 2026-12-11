@@ -7,7 +7,7 @@
 讀取函式，不取得任何鎖或寫入入口，由呼叫端的作業協調避免同時改動。單次續作也納入已存在的樣本表
 原生 UI；這是續作當輪基準。獨立參照匯出只讀固定八表，雙來源等值才返回脫離 SDK 的純值。
 寫入只有本輪建表與日期欄。
-信任邊界：外層程序先依 02 §5.1 建立鎖，本檔僅借用固定名稱、固定工作包的現場鎖（含 CR-A-012 G3-4）；共享鎖
+信任邊界：外層程序先依 02 §5.1 建立鎖，本檔僅借用固定名稱、固定工作包的現場鎖（含 CR-A-012 G3-4 與 R2-C-024 G2-2 欄位／快照結構）；共享鎖
 是工作線互斥，須由部署人員另行保證 CRM 管理途徑遵守隔離。同一連線讀回組織正式 ID。
 生命週期：環境鎖借用期間禁止其他 writer 或刪除，租約在組織鎖之前確定歸還。同步 SDK 返回
 前不移交；不使用背景作業或跨命令快取。傳送後即使取消也先把回應交證據 owner 持久化。
@@ -36,12 +36,12 @@ internal static class G3SamplingSdk
     /// <summary>固定另行取得的工作線環境鎖，不從命令列接收替代路徑。</summary>
     internal const string EnvironmentLockName = "test-env-d365.lock";
 
-    /// <summary>按 02 §5.1 核對線 C、工作包、時間和固定用途。僅借用存在的 G3 至 G5 結構批次環境鎖直到命令歸還。</summary>
+    /// <summary>按 02 §5.1 核對線 C、工作包、時間和固定用途。僅借用存在的 G2 至 G5 結構批次環境鎖直到命令歸還。</summary>
     internal static FileStream BorrowEnvironmentLock(string directory, DateTimeOffset now, out TimeSpan remaining,
         string purpose = "DateOnlySampling")
     {
-        if (purpose is not ("DateOnlySampling" or "Phase11Continuation" or "Phase11CalendarSampling" or "G3Seed" or
-            "CrA011VenueBooking" or "CrA012Leave" or "Phase12PlatformFirst" or "Phase13SurveyFirst" or "Phase13SurveyResume")) throw Unproven();
+        if (purpose is not ("DateOnlySampling" or "Phase11Continuation" or "Phase11CalendarSampling" or "G3Seed" or "R2C024WeeklyPath" or "R2C024WeeklyPersistence" or "R2C024WeeklyPermission" or
+            "CrA011VenueBooking" or "CrA012Leave" or "CrA013Course" or "Phase12PlatformFirst" or "Phase13SurveyFirst" or "Phase13SurveyResume")) throw Unproven();
         var path = Path.Combine(directory, EnvironmentLockName);
         SchemaDeploymentCli.EnsureNoLinks(path);
         var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -55,6 +55,10 @@ internal static class G3SamplingSdk
                 "Phase13SurveyFirst" or "Phase13SurveyResume" => "lane=C wp=G5-0 start=",
                 "CrA011VenueBooking" => "lane=C wp=G3-2 start=",
                 "CrA012Leave" => "lane=C wp=G3-4 start=",
+                "CrA013Course" => "lane=C wp=G2-5 start=",
+                "R2C024WeeklyPath" => "lane=C wp=G2-2 start=",
+                "R2C024WeeklyPersistence" => "lane=C wp=G2-2 start=",
+                "R2C024WeeklyPermission" => "lane=C wp=G2-2 start=",
                 "G3Seed" => "lane=C wp=G3-0 start=",
                 _ => "lane=C wp=G3-0 start="
             };

@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "activePhase": 10,
+  "solution": "SpeechMessageCore",
+  "publisher": "SpeechMessagePublisher",
+  "prefix": "new",
+  "entities": [
+    {
+      "logicalName": "new_gs2courseauthority",
+      "displayName": "課程權威",
+      "pluralName": "課程權威",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "optimisticConcurrency": true,
+      "primaryName": "new_name",
+      "fields": [
+        { "logicalName": "new_name", "displayName": "課程權威名稱", "type": "string", "phase": 10, "maxLength": 100, "required": true },
+        { "logicalName": "new_tenantid", "displayName": "教會", "type": "lookup", "phase": 10, "target": "account", "cascadeMerge": "Cascade", "required": true },
+        { "logicalName": "new_coursetype", "displayName": "課程類型", "type": "choice", "phase": 10, "required": true, "options": [{ "value": 100000000, "label": "既有 new_disciple_lessons" }] },
+        { "logicalName": "new_courseid", "displayName": "正式課程識別碼", "type": "string", "phase": 10, "maxLength": 36, "required": true },
+        { "logicalName": "new_capacity", "displayName": "名額上限", "type": "integer", "phase": 10, "minimum": 1, "maximum": 2147483647, "required": true },
+        { "logicalName": "new_reservedcount", "displayName": "已保留名額", "type": "integer", "phase": 10, "minimum": 0, "maximum": 2147483647, "required": true },
+        { "logicalName": "new_requiresapproval", "displayName": "需要審核", "type": "boolean", "phase": 10, "required": true, "options": [{ "value": 0, "label": "否" }, { "value": 1, "label": "是" }] },
+        { "logicalName": "new_scopekey", "displayName": "教會課程範圍鍵", "type": "string", "phase": 10, "maxLength": 100, "required": true },
+        { "logicalName": "new_createkey", "displayName": "課程建立冪等鍵", "type": "string", "phase": 10, "maxLength": 36, "required": true }
+      ],
+      "keys": [
+        { "logicalName": "new_ak_gs2courseauthority_scope", "attributes": ["new_scopekey"] },
+        { "logicalName": "new_ak_gs2courseauthority_create", "attributes": ["new_tenantid", "new_createkey"] }
+      ]
+    },
+    {
+      "logicalName": "new_gs2courseenrollment",
+      "displayName": "課程報名權威",
+      "pluralName": "課程報名權威",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "optimisticConcurrency": true,
+      "primaryName": "new_name",
+      "fields": [
+        { "logicalName": "new_name", "displayName": "課程報名權威名稱", "type": "string", "phase": 10, "maxLength": 100, "required": true },
+        { "logicalName": "new_tenantid", "displayName": "教會", "type": "lookup", "phase": 10, "target": "account", "cascadeMerge": "Cascade", "required": true },
+        { "logicalName": "new_contactid", "displayName": "會友", "type": "lookup", "phase": 10, "target": "contact", "cascadeMerge": "Cascade", "required": true },
+        { "logicalName": "new_courseauthorityid", "displayName": "課程權威", "type": "lookup", "phase": 10, "target": "new_gs2courseauthority", "cascadeMerge": "NoCascade", "required": true },
+        { "logicalName": "new_registrationformid", "displayName": "原報名表", "type": "lookup", "phase": 10, "target": "new_registration_form", "cascadeMerge": "NoCascade" },
+        { "logicalName": "new_storlessonid", "displayName": "原課程報名列", "type": "lookup", "phase": 10, "target": "new_stor_lessons", "cascadeMerge": "NoCascade", "required": true },
+        { "logicalName": "new_feeid", "displayName": "原收費單", "type": "lookup", "phase": 10, "target": "new_fee", "cascadeMerge": "NoCascade" },
+        { "logicalName": "new_enrollmentstatus", "displayName": "報名狀態", "type": "choice", "phase": 10, "required": true, "options": [{ "value": 100000000, "label": "未繳" }, { "value": 100000001, "label": "已繳" }, { "value": 100000002, "label": "待審核" }, { "value": 100000003, "label": "已報名" }, { "value": 100000004, "label": "已取消" }] },
+        { "logicalName": "new_paymentstage", "displayName": "付款階段", "type": "choice", "phase": 10, "required": true, "options": [{ "value": 100000000, "label": "未送出" }, { "value": 100000001, "label": "結果未知" }, { "value": 100000002, "label": "已確認" }, { "value": 100000003, "label": "已拒絕" }, { "value": 100000004, "label": "已取消" }] },
+        { "logicalName": "new_orderno", "displayName": "商戶訂單編號", "type": "string", "phase": 10, "maxLength": 32 },
+        { "logicalName": "new_feetwd", "displayName": "新台幣費用", "type": "integer", "phase": 10, "minimum": 0, "maximum": 2147483647, "required": true },
+        { "logicalName": "new_dueat", "displayName": "付款期限", "type": "datetime", "phase": 10, "behavior": "UserLocal", "format": "DateAndTime", "required": true },
+        { "logicalName": "new_requiresapproval", "displayName": "需要審核", "type": "boolean", "phase": 10, "required": true, "options": [{ "value": 0, "label": "否" }, { "value": 1, "label": "是" }] },
+        { "logicalName": "new_dedupekey", "displayName": "報名冪等鍵", "type": "string", "phase": 10, "maxLength": 100, "required": true }
+      ],
+      "keys": [{ "logicalName": "new_ak_gs2courseenrollment_dedupe", "attributes": ["new_dedupekey"] }]
+    },
+    {
+      "logicalName": "new_gs2studentauthority",
+      "displayName": "會友學籍權威",
+      "pluralName": "會友學籍權威",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "optimisticConcurrency": true,
+      "primaryName": "new_name",
+      "fields": [
+        { "logicalName": "new_name", "displayName": "會友學籍權威名稱", "type": "string", "phase": 10, "maxLength": 100, "required": true },
+        { "logicalName": "new_tenantid", "displayName": "教會", "type": "lookup", "phase": 10, "target": "account", "cascadeMerge": "Cascade", "required": true },
+        { "logicalName": "new_contactid", "displayName": "會友", "type": "lookup", "phase": 10, "target": "contact", "cascadeMerge": "Cascade", "required": true },
+        { "logicalName": "new_rollcardid", "displayName": "學員卡", "type": "lookup", "phase": 10, "target": "new_roll_card", "cascadeMerge": "NoCascade", "required": true },
+        { "logicalName": "new_studentid", "displayName": "正式學員識別碼", "type": "string", "phase": 10, "maxLength": 100, "required": true },
+        { "logicalName": "new_studentkey", "displayName": "教會會友學籍鍵", "type": "string", "phase": 10, "maxLength": 100, "required": true }
+      ],
+      "keys": [{ "logicalName": "new_ak_gs2studentauthority_contact", "attributes": ["new_studentkey"] }]
+    }
+  ]
+}

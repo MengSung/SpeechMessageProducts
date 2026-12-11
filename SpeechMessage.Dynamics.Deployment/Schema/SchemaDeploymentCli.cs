@@ -2,12 +2,12 @@
  * 檔案整體說明
  *
  * 目的與定位：本檔承接DeploymentCli明確--schema與export-metadata命令，提供不依賴Plugin DLL的P1結構操作路由。
- * 主要功能：嚴格解析plan/apply/verify/export-metadata，以及受限smoke／complete-created-audit；唯一--org/--schema/--plan/--before組合，只有共同ProductionGuard核定的組織可進connector，正式寫入須旗標與名稱確認。
+ * 主要功能：嚴格解析plan/apply/verify/export-metadata與 goodshepherd20 專用 inspect-weekly-attendance-link 唯讀命令，以及受限smoke／complete-created-audit；唯一--org/--schema/--plan/--before組合，只有共同ProductionGuard核定的組織可進connector，正式寫入須旗標與名稱確認。
  * 輸入與流程：schema限定本repo d365/schema，plan限定該組織artifacts；先核對路徑祖先link/junction、讀strict JSON，再由既有connector取得一次lease。
  * FS 三個新產品的 plan／apply／verify 不接受單檔覆寫，改從 layers.json 組合完整平台與產品層；
  * goodshepherdback 的明確 --schema 契約保持原樣。分層載入及未知目標拒絕都發生在連線之前。
  * goodshepherd20 的 --phase 9-second 驗 CR-A-004 至 CR-A-006。CR-A-008 使用獨立 --phase 9-trial-stage，沿原租約與作用範圍重驗。
- * goodshepherd20 可用 --phase 10-key-columns 選取先行六欄，或用 --phase 10 選取完整產品批次。套用須以相同模式重驗 plan。
+ * goodshepherd20 可用 --phase 10-key-columns 選取先行六欄，或用 --phase 10 選取完整產品批次；R2-C-024 有單欄 goodshepherd20 scope。套用須以相同模式重驗 plan。
  * goodshepherd20 的 --phase 11 與 --phase 11-readonly 可執行固定只新增方案的 plan／verify。
  * --phase 11-dateonly-sampling 用原核定 plan 與 before 離線列出兩筆診斷取樣。apply 另驗精確計畫雜湊、
  * 02 §5.1 環境鎖、組織鎖、已發布 phase 10 與 UI／metadata 雙來源。只取樣，執行及續作證據保留於機器共享目錄。
@@ -149,6 +149,9 @@ internal static class SchemaDeploymentCli
                 G3ProductPhase.Option or G3ProductPhase.ReadOnlyOption => SchemaFiles.LoadG3ProductPhase(root),
                 G3VenueBookingChangeOrder.Scope => SchemaFiles.LoadCrA011VenueBooking(root),
                 G3LeaveChangeOrder.Scope => SchemaFiles.LoadCrA012LeaveTransaction(root),
+                CrA013CourseChangeOrder.Scope => SchemaFiles.LoadCrA013CourseAuthority(root),
+                R2C024WeeklyPathChangeOrder.Scope => SchemaFiles.LoadR2C024WeeklyPath(root),
+                R2C024WeeklyPersistenceChangeOrder.Scope => SchemaFiles.LoadR2C024WeeklyPersistence(root),
                 G4ProductPhase.PlatformScope => SchemaFiles.LoadG4PlatformPhase(root, target.Name),
                 G4ProductPhase.LifecycleScope => SchemaFiles.LoadG4LifecyclePhase(root, target.Name),
                 G4ProductPhase.LifecyclePersistenceScope => SchemaFiles.LoadG4LifecyclePersistencePhase(root, target.Name),
@@ -169,6 +172,12 @@ internal static class SchemaDeploymentCli
             }
             var approved = planPath is null ? null : SchemaFiles.ReadPlan(planPath);
             var before = beforePath is null ? null : SchemaFiles.ReadBeforeSnapshot(beforePath);
+            if (command == "apply" && phase == CrA013CourseChangeOrder.Scope)
+                CrA013CourseChangeOrder.RequireOnlyAdditions(approved!, definition!);
+            if (command == "apply" && phase == R2C024WeeklyPathChangeOrder.Scope)
+                R2C024WeeklyPathChangeOrder.RequireOnlyAdditions(approved!, definition!);
+            if (command == "apply" && phase == R2C024WeeklyPersistenceChangeOrder.Scope)
+                R2C024WeeklyPersistenceChangeOrder.RequireOnlyAdditions(approved!, definition!);
             string? acceptanceText = null;
             if (command == "smoke")
             {
@@ -185,6 +194,15 @@ internal static class SchemaDeploymentCli
                 : command == "apply" && phase == G3LeaveChangeOrder.Scope
                     ? G3SamplingSdk.BorrowEnvironmentLock(environmentLockDirectory, DateTimeOffset.UtcNow,
                         out environmentRemaining, purpose: "CrA012Leave")
+                    : command == "apply" && phase == CrA013CourseChangeOrder.Scope
+                        ? G3SamplingSdk.BorrowEnvironmentLock(environmentLockDirectory, DateTimeOffset.UtcNow,
+                            out environmentRemaining, purpose: "CrA013Course")
+                        : command == "apply" && phase == R2C024WeeklyPathChangeOrder.Scope
+                            ? G3SamplingSdk.BorrowEnvironmentLock(environmentLockDirectory, DateTimeOffset.UtcNow,
+                                out environmentRemaining, purpose: "R2C024WeeklyPath")
+                            : command == "apply" && phase == R2C024WeeklyPersistenceChangeOrder.Scope
+                                ? G3SamplingSdk.BorrowEnvironmentLock(environmentLockDirectory, DateTimeOffset.UtcNow,
+                                    out environmentRemaining, purpose: "R2C024WeeklyPersistence")
                 : null;
             using var environmentLockOwner = environmentLock;
             using var environmentDeadline = environmentLock is null
@@ -214,9 +232,22 @@ internal static class SchemaDeploymentCli
                 output.WriteLine("Complete metadata-only snapshot created.");
                 return 0;
             }
+            if (command == "inspect-weekly-attendance-link")
+            {
+                var relationship = SchemaMetadata.ReadWeeklyReportAttendanceRelationship(lease.Service, target, cancellationToken);
+                _ = SchemaFiles.WriteNew(operationRoot, "weekly-attendance-relationship.json", relationship);
+                output.WriteLine("Published weekly attendance relationship readback created.");
+                return 0;
+            }
             if (command == "plan")
             {
                 var plan = engine.Plan(definition!, cancellationToken);
+                if (phase == CrA013CourseChangeOrder.Scope)
+                    CrA013CourseChangeOrder.RequireOnlyAdditions(plan, definition!);
+                if (phase == R2C024WeeklyPathChangeOrder.Scope)
+                    R2C024WeeklyPathChangeOrder.RequireOnlyAdditions(plan, definition!, requireOperations: false);
+                if (phase == R2C024WeeklyPersistenceChangeOrder.Scope)
+                    R2C024WeeklyPersistenceChangeOrder.RequireOnlyAdditions(plan, definition!, requireOperations: false);
                 _ = SchemaFiles.WriteNew(operationRoot, "schema-plan.json", plan);
                 _ = SchemaFiles.WritePlanMarkdown(operationRoot, plan);
                 output.WriteLine("Schema plan created; additions=" + plan.Operations.Count.ToString(CultureInfo.InvariantCulture));
@@ -727,7 +758,7 @@ internal static class SchemaDeploymentCli
     {
         command = args[0]; schema = null; plan = null; before = null; phase = null;
         string? approvedHash = null;
-        if (command is not ("plan" or "apply" or "verify" or "export-metadata" or "smoke" or "complete-created-audit")) return false;
+        if (command is not ("plan" or "apply" or "verify" or "export-metadata" or "inspect-weekly-attendance-link" or "smoke" or "complete-created-audit")) return false;
         var seen = new HashSet<string>(StringComparer.Ordinal);
         string? organization = null;
         for (var index = 1; index < args.Length; index++)
@@ -745,7 +776,7 @@ internal static class SchemaDeploymentCli
                 F12ReservationSchema.Option or
                 G2KeyColumnPhase.Option or G2ProductPhase.Option or G3ProductPhase.Option or G3ProductPhase.ReadOnlyOption or
                 G4ProductPhase.PlatformScope or G4ProductPhase.PlatformFirstOption or G4ProductPhase.LifecycleScope or G5ProductPhase.ReadOnlyOption or G5ProductPhase.FirstOption or G5SurveyRecovery.Option or
-                G4ProductPhase.LifecyclePersistenceScope or G3VenueBookingChangeOrder.Scope or G3LeaveChangeOrder.Scope or
+                G4ProductPhase.LifecyclePersistenceScope or G3VenueBookingChangeOrder.Scope or G3LeaveChangeOrder.Scope or CrA013CourseChangeOrder.Scope or R2C024WeeklyPathChangeOrder.Scope or R2C024WeeklyPersistenceChangeOrder.Scope or
                 G3SamplingPhase or G3SamplingRecovery.Phase or G3CalendarSamplingExecution.Phase or G3CalendarContinuationPhase) phase = value;
             else return false;
         }
@@ -781,6 +812,15 @@ internal static class SchemaDeploymentCli
         if (phase == G3LeaveChangeOrder.Scope)
             return expectedOrganization == "goodshepherd20" && schema is null && before is null &&
                 (command is "plan" or "verify" && plan is null || command == "apply" && plan is not null);
+        if (phase == CrA013CourseChangeOrder.Scope)
+            return expectedOrganization == CrA013CourseChangeOrder.Organization && schema is null && before is null &&
+                (command is "plan" or "verify" && plan is null || command == "apply" && plan is not null);
+        if (phase == R2C024WeeklyPathChangeOrder.Scope)
+            return expectedOrganization == R2C024WeeklyPathChangeOrder.Organization && schema is null && before is null &&
+                (command is "plan" or "verify" && plan is null || command == "apply" && plan is not null);
+        if (phase == R2C024WeeklyPersistenceChangeOrder.Scope)
+            return expectedOrganization == R2C024WeeklyPersistenceChangeOrder.Organization && schema is null && before is null &&
+                (command is "plan" or "verify" && plan is null || command == "apply" && plan is not null);
         // 父 Action 和保護路徑就緒前，F12 結構入口僅供固定複本的當次唯讀診斷。
         if (phase == F12ReservationSchema.Option)
             return expectedOrganization == F12ReservationSchema.Organization && schema is null && before is null && plan is null
@@ -794,6 +834,8 @@ internal static class SchemaDeploymentCli
                 && (command is "plan" or "verify" && plan is null ||
                     phase is not (G3ProductPhase.ReadOnlyOption or G5ProductPhase.ReadOnlyOption) && command == "apply" && plan is not null);
         }
+        if (command == "inspect-weekly-attendance-link")
+            return expectedOrganization == "goodshepherd20" && seen.Count == 1 && schema is null && plan is null && before is null;
         var layered = expectedOrganization is "goodshepherd20" or "construction" or "association";
         if (layered && schema is not null) return false;
         return command switch
