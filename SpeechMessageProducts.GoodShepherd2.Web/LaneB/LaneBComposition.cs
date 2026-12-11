@@ -60,6 +60,7 @@ using SpeechMessageProducts.GoodShepherd2.Web.Bulletin;
 using SpeechMessageProducts.GoodShepherd.Core.CareTasks;
 using SpeechMessageProducts.GoodShepherd.Core.CheckIn;
 using SpeechMessageProducts.GoodShepherd.Core.InvoiceBridge;
+using SpeechMessageProducts.GoodShepherd.Core.WeeklyRollup;
 using SpeechMessageProducts.GoodShepherd.Core.Pastoral;
 using SpeechMessageProducts.GoodShepherd2.Web.Care;
 using SpeechMessageProducts.GoodShepherd2.Web.Calendar;
@@ -74,6 +75,7 @@ using SpeechMessageProducts.GoodShepherd2.Web.Menus;
 using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 using SpeechMessageProducts.GoodShepherd2.Web.Settings;
 using SpeechMessageProducts.GoodShepherd2.Web.Service;
+using SpeechMessageProducts.GoodShepherd2.Web.Weekly;
 using ToolUtilityNameSpace.Dataverse;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.LaneB;
@@ -116,6 +118,13 @@ internal static class LaneBComposition
                 provider.GetRequiredService<D365AttendanceWeeklyStore>());
             builder.Services.TryAddScoped<ID365AttendanceSourceWriter>(provider =>
                 provider.GetRequiredService<D365AttendanceWeeklyStore>());
+            builder.Services.TryAddScoped<D365WeeklyDirectories>(provider => new D365WeeklyDirectories(
+                provider.GetRequiredService<IDataverseConnectionManager>(),
+                provider.GetRequiredService<SchedulingOptions>()));
+            builder.Services.TryAddScoped<IWeeklyTenantDirectory>(provider =>
+                provider.GetRequiredService<D365WeeklyDirectories>());
+            builder.Services.TryAddScoped<IWeeklyAttendanceListMappingSource>(provider =>
+                provider.GetRequiredService<D365WeeklyDirectories>());
         }
         AddDailyProxyAttendance(builder);
         if (builder.Services.Any(item => item.ServiceType == typeof(SchedulingOptions)) &&
@@ -417,6 +426,7 @@ internal static class LaneBComposition
             });
             builder.Services.TryAddScoped<IInviteRedeemReplySender, InviteRedeemLineReplySender>();
         }
+        WeeklyHosting.Add(builder);
     }
 
     /// <summary>只在固定 goodshepherd20 且正式 F4 會友宮格服務可用時註冊 MemberBinding 交易 owner。</summary>
