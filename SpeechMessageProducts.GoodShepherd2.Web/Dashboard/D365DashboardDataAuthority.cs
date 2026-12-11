@@ -103,13 +103,8 @@ internal sealed class D365DashboardDataAuthority(
             var current = rows[0];
             if (!TryReadSnapshot(current, snapshot.Scope, out var previous))
                 throw new InvalidOperationException("既有營運快照無法完整驗證。");
-            if (snapshot.Generation < previous.Generation)
-                throw new InvalidOperationException("舊營運快照世代不得覆寫最新值。");
-            if (snapshot.Generation == previous.Generation)
-            {
-                if (snapshot != previous) throw new InvalidOperationException("同一營運快照世代出現不同內容。");
-                return Task.CompletedTask;
-            }
+            ValidateTransition(previous, snapshot);
+            if (snapshot == previous) return Task.CompletedTask;
             if (string.IsNullOrWhiteSpace(current.RowVersion))
                 throw new InvalidOperationException("營運快照缺少 RowVersion，拒絕無條件覆寫。");
             var update = CreateSnapshotRow(snapshot, current.Id);
@@ -128,6 +123,19 @@ internal sealed class D365DashboardDataAuthority(
         if (committed.Count != 1 || !TryReadSnapshot(committed[0], snapshot.Scope, out var actual) || actual != snapshot)
             throw new InvalidOperationException("營運快照提交後未能按 Active key 完整讀回原世代。");
         return Task.CompletedTask;
+    }
+
+    /// <summary>只允許同一平台綁定內單調前進；舊 DataBindingId 必須先由明確核定流程處理，不能被新世代覆蓋。</summary>
+    /// <param name="current">目前 Active key 指向的已發布快照。</param>
+    /// <param name="next">本次排程候選快照。</param>
+    internal static void ValidateTransition(DashboardSnapshot current, DashboardSnapshot next)
+    {
+        if (current.Scope != next.Scope || current.DataBindingId != next.DataBindingId)
+            throw new InvalidOperationException("營運快照不可跨部署範圍或資料綁定覆寫。");
+        if (next.Generation < current.Generation)
+            throw new InvalidOperationException("舊營運快照世代不得覆寫最新值。");
+        if (next.Generation == current.Generation && next != current)
+            throw new InvalidOperationException("同一營運快照世代出現不同內容。");
     }
 
     /// <summary>只接受部署固定的 GoodShepherd2、goodshepherd20 與平台 Account，不信任任務 payload。</summary>

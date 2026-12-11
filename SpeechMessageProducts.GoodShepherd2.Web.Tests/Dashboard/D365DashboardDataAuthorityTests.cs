@@ -23,6 +23,22 @@ public sealed class D365DashboardDataAuthorityTests
     private static readonly Guid Organization = Guid.Parse("ec4d281b-bbe7-f111-8cce-00155d007916");
     private static readonly Guid PlatformAccount = Guid.Parse("11111111-1111-1111-1111-111111111111");
 
+    /// <summary>Published 快照只允許在同一 DataBindingId 內前進世代，重綁不可覆寫舊權威快照。</summary>
+    [Fact]
+    public void SnapshotTransition_RejectsDifferentDataBindingEvenWhenGenerationIsHigher()
+    {
+        var scope = new DashboardScope("GoodShepherd2", Organization, PlatformAccount);
+        var current = new DashboardSnapshot(scope, Guid.Parse("22222222-2222-2222-2222-222222222222"), 8,
+            DateTimeOffset.UnixEpoch, 10, 20);
+        var next = current with
+        {
+            DataBindingId = Guid.Parse("33333333-3333-3333-3333-333333333333"),
+            Generation = 9
+        };
+
+        Assert.Throws<InvalidOperationException>(() => D365DashboardDataAuthority.ValidateTransition(current, next));
+    }
+
     /// <summary>缺共同來源 fence 時拒絕聚合，且不取得 Dataverse 租約或讀取任何業務資料列。</summary>
     [Fact]
     public async Task ReadSourcesWithoutPublishedCommonGeneration_FailsBeforeDataverseLease()
