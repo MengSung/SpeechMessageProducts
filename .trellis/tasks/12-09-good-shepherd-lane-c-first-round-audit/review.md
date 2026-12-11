@@ -127,3 +127,12 @@ ew_isemployee=true 僅供範本選取，法律適用及生效日仍待教會確�
 - Candidate min/max values for three Integer columns were removed because the server metadata has no corresponding bounds. Their numeric ranges remain application validation.
 - Deployment.Tests Release/net10.0 passed 4,218, skipped 42, failed 0. File documentation passed 3,347/0. Skipped tests are not counted as passes.
 - No business rows were created. External dual-model review remains incomplete because provider quota was unavailable.
+
+
+## 2026-12-11 13:22 Asia/Taipei (UTC+08:00)｜第 0 項跨線 HEAD 盤點與移交資料修補
+
+- 依 A HEAD `1fac64168cd8ae580b490c1b28852d331d14cb40`、B HEAD `d05168a57bcd7c6cc3449525cc97602de09959ad`、C HEAD `c6a6adbb1411578ddac08335f9df6e7ccc30350a`，逐包核對資料端與 AddLane 註冊，未把未提交檔案計入。
+- G2-2 已移交線 B。B HEAD 含 D365WeeklyReportStore、D365WeeklySnapshotStore、週報目錄與授權來源及 AddLaneB 註冊。線 C 的 Published metadata SHA-256 `6C4D9EE9704A9F64A79B59E14A2290F905559AA378E7582128AF3C6B512FF436`、出席關聯 SHA-256 `52F66C5050412FBF3F372A3FB3732DEB446140BAF641C6ADCFDC84883745E05E` 與 g201 weekly_report 權限讀回 SHA-256 `76F2B0100C1703356B7E37AADD585338C56863473EC2706FD076D247EF2B33A8` 支持列為「實機待補（已接 D365）」。FetchXML fault 與 LiveGS2 仍依原界線待補。
+- G4-3／G4-4 已移交線 A。A HEAD 含 D365QuotaLedgerFactory、D365QuotaReconcilePort、D365DashboardDataAuthority、DashboardAccessAuthority 及 AddLaneA 註冊；最新 Published snapshot `6C4D9EE...` 不含 `new_quotaoutbox` 與 `new_gs2operationssnapshot`，CR-A-017 所需 quota fence、outbox 與 operation snapshot 欄鍵尚未讀回，故兩包列「實機待補（資料端未接）」。
+- 已在 A、B 進度資料新增三個移交包資料列。主頁 PLAN 34 包解析為 34/34，已接 7、資料端未接 15、完成（測試環境實機）5、完成（自動測試通過）（縮減）1、進行中 6；A/B/C 已接與未接數分別為 3/4、3/10、1/1。三線進度資料 JavaScript 語法檢查通過，主頁與 A/B/C 頁面渲染沒有包或狀態警告，`node --test tools/RepoQuality/Tests/Test-ProgressPage.cjs` 為 28/28 通過，`git diff --check` 通過。
+- 整合唯讀狀態顯示共享 `gs2-merge.lock` 由線 B 持有，整合樹仍有線 B 未提交檔案；線 C 未修改共享樹。第一輪未結案。外部雙模型審查因供應商額度不足未完成。

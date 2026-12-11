@@ -7,7 +7,7 @@
 window.GS2_PROGRESS = window.GS2_PROGRESS || {};
 window.GS2_PROGRESS.C = {
   lane: 'C',
-  lastUpdated: '2026-12-11T08:08:00+08:00',
+  lastUpdated: '2026-12-11T13:22:00+08:00',
   packages: {
     'G1-0b': { status: '實機待補（資料端未接）', started: '2026-12-04 01:46 Asia/Taipei (UTC+08:00)', finished: '2026-12-06 13:21 Asia/Taipei (UTC+08:00)', commit: 'da160a16010022a1a7d0f1e3cfbbf4fa37f022f8', pending: '2026-12-05 15:59 Asia/Taipei (UTC+08:00) goodshepherd20 第二批獨立 verify=0、三鍵 Active、等值匯出已交接 A、B；C-013 SDK 43／43（含 C-020 宮格四欄鍵拒重與零殘留）。C-038 與 CX-008 限指定教會完成讀回，管理員會友指派由 B 接續。原第二批首次發布檢查未保留完整寫後純值。construction／association 延期。2026-12-05 20:50 Asia/Taipei (UTC+08:00) 已另完成 new_channelslot 三個圖示的已發布讀回，結構與圖示 verify 均回 0，整合含 23c3f7b6d。外部雙模型審查因供應商額度不足未完成。外部安全審查與最終驗收待補。 2026-12-06 04:31 Asia/Taipei (UTC+08:00) 複核既有工作包提交已在遠端 88e109a23；更新版報告列有原始回執與待補項目。 2026-12-06 13:21 Asia/Taipei (UTC+08:00)｜05 第一輪結案。goodshepherd20 已發布 Phase 9／C-013 讀回。construction／association 延期，原案公告以外的 Host 實機、原第二批首次寫後純值歷史缺檔及外審列第二輪（R2-C-001～003）。', report: 'wp-reports/GS2-G1-0b-D365地基.md' },
     'G1-8': { status: '實機待補（已接 D365）', started: '2026-12-04 16:51 Asia/Taipei (UTC+08:00)', finished: '2026-12-06 13:21 Asia/Taipei (UTC+08:00)', commit: 'da160a16010022a1a7d0f1e3cfbbf4fa37f022f8', pending: '2026-12-05 15:59 Asia/Taipei (UTC+08:00) goodshepherd20 已用正式引擎匯入 20 筆，同名保留獨立主鍵、同檔重送、精確清理至零均通過。實機待補：測試站的 F5 真實通知與手機。外部雙模型審查因供應商額度不足未完成。外部安全審查與最終驗收待補。 2026-12-06 04:31 Asia/Taipei (UTC+08:00) 複核既有工作包提交已在遠端 88e109a23；更新版報告列有原始回執與待補項目。 2026-12-06 13:21 Asia/Taipei (UTC+08:00)｜05 第一輪結案。具名離線雙目標各 6／6。goodshepherd20 正式匯入 20 筆、原檔重送及精確回收通過。測試站 F5／LIFF 手機、實機容量及外審列第二輪（R2-C-004～006）。', report: 'wp-reports/GS2-G1-8-會友匯入.md' },
@@ -29,6 +29,7 @@ window.GS2_PROGRESS.C = {
     M6: { result: '待判定', date: '2026-12-09 13:07 Asia/Taipei (UTC+08:00)', defects: '阻擋 0／一般 0（第一輪模擬完成；L2／L3 與同輪權威資源讀回列第二輪）', report: 'wp-reports/GS2-M6-彩排報告.md' }
   },
   log: [
+    '2026-12-11 13:22 Asia/Taipei (UTC+08:00)｜第 0 項按 A／B／C 各自 HEAD 重新核對三個已移交包：G2-2 在 B HEAD 有正式 D365 stores／AddLaneB，且線 C 已讀回所需結構、關聯與權限，改列實機待補（已接 D365）；G4-3／G4-4 在 A HEAD 有 D365 adapters／AddLaneA，但 CR-A-017 必要 Published 欄鍵未讀回，均列實機待補（資料端未接）。A／B 接手資料已補齊，總覽不再缺包。34 個原始工作包合計已接 D365 7、資料端未接 15；A 3／4、B 3／10、C 1／1。外部雙模型審查仍未完成。',
     '2026-12-10 23:13 Asia/Taipei (UTC+08:00)｜G2-2 phase 10 schema 候選已提交 9b0581a18；G2/G3/G4/G5 相容及回讀離線測試、完整 Deployment.Tests 與 Release 建置通過。G2-2、G4-3、G4-4、G5-1 依 §3 第 11 項改回進行中。未套用 schema；CR-A-011 apply 根因未明、未重試。外部雙模型審查未完成。',
     '2026-12-10 07:47 Asia/Taipei (UTC+08:00)｜CR-B-011 候選覆核文件已合併推送，整合本機／遠端與線 C 遠端均為 107c86ecae12a821c753780530529ddeb5e2ab4a，工作樹乾淨、鎖已釋放。全方案 Release 15,962 通過、0 失敗、42 個 LiveGS2 略過未計通過。90 仍為 28／34 包整合、6 個 A 包未整合；G1-7 仍進行中，M2–M6 待判定。線 A 狀態檔自 03:51 未更新，其本機 HEAD 8eff90d 與 origin/gs2/lane-a b52e9c2 分歧（本機 ahead 132、behind 11）；線 B 狀態檔自 12/9 20:26 未更新，本機 2393bf7，90／進度 JS 有未提交修改，尚無 origin/gs2/lane-b。只通知狀態落差，不改 A／B 工作檔；線 C 第一輪仍進行中。',
     '2026-12-10 02:41 Asia/Taipei (UTC+08:00)｜Microsoft 官方錯誤碼表顯示 0x80040203 為 InvalidArgument、0x80040216 為 UnExpected，均為通用代碼，未識別 G2-2 FetchXML 的具體失敗條件。原 fault detail 缺失，根因未明，未重跑 LiveGS2。',
