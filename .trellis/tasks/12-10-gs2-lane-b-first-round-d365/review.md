@@ -20,3 +20,5 @@
 G2-2 七個 D365 ports 已在 AddLaneB 固定 goodshepherd20 組態解析；報表寫入使用原子 transaction，快照只允許 Published metadata 與 RowVersion CAS gate 通過後存取。F8 `weekly_report` 仍是暫定碼，缺 Published 權限時 fail closed。週報 Memo 上限 400 及路徑快照欄位已對齊線 C 10:16 readback。離線測試包括 Web Weekly 105／105、Core Weekly net10.0／net48 各 74／74、完整方案 32 TRX 16,642／16,642；建置 0 錯誤、67 項既有警告。文件說明 3,359／0，14 個 C# 檔 UTF-8／CRLF 位元組檢查及 `git diff --check` 通過。MSSQLLocalDB 已停止。
 
 LiveGS2 未完成。執行前發現線 C 正持 `test-env-d365.lock` 套用 CR-A-013，沒有覆寫或釋放該鎖；G2-2 weekly snapshot 欄鍵及 F8 `weekly_report` 權限亦沒有 Published readback。資料端仍 fail closed，狀態沒有改為已接 D365。離線 QueryExpression 測試不代表 D365 LiveGS2。外部雙模型審查因供應商額度不足未完成，沒有標示為通過；本筆只記本地覆核，不是最終審查或交付驗收。
+
+2026-12-11 17:41 Asia/Taipei (UTC+08:00)｜本機 G1-7 Release 重驗 60／60 通過，零失敗／略過，TRX SHA-256 `A9421BD85B9CD3BDA42C20BBD6B37FB3BCCECE3F41C06F94947AF9BF51AFB9C0`。範圍僅限邀請 service、registration decision／selection、member binding、proxy handler 與 AddLaneB 組合測試。這不是外部審查。外部雙模型審查因供應商額度不足未完成，未標記通過。
