@@ -46,3 +46,8 @@
 管理員專用 `RedeemForDispatchAsync` 使用合成 SDK 驗證同原事件重送只回同一未耗用候選；`RedeemAsync` 不再允許新的 Administrator 邀請以獨立交易耗用。定向 Release 76／76，TRX SHA-256 `F85EEF4216BA986778B7E1BBC3CC006C3512F7B54E475CCEDE0E194E341581C8`。文件守門 3,329／0，六個 C# 檔位元組與 `git diff --check` 通過。MemberBinding／ProxyRegistration、Published 欄鍵與 LiveGS2 仍未完成。
 - 完整 Web.Tests Release 2,713／2,713，TRX SHA-256 `8D76DCEF2AF3B7FDD8747C85DB06EF1188FF8D87C9F2979C5F6192C1FCD94313`，保存於 `C:/ProgramData/SpeechMessage/evidence/gs2/G1-7/g17-admin-purpose-replay-20261211-0129/`。
 2026-12-11 01:36 Asia/Taipei (UTC+08:00)｜補強三種訊息入口用途候選重送。管理員、MemberBinding、ProxyRegistration 皆只由 `RedeemForDispatchAsync` 交接候選，不在目的 owner 前消耗邀請。定向 Release 78／78，Web.Tests Release 2,714／2,714；TRX SHA-256 分別為 `F85EEF4216BA986778B7E1BBC3CC006C3512F7B54E475CCEDE0E194E341581C8`、`F96055364EB81649476A337BC537AE3AAC65F3FAA049F1DAFE1F26C3639A67C1`。用途 owner 缺席仍保持 Host handler 未註冊，G1-7 未完成。
+## 2026-12-11 18:02 Asia/Taipei (UTC+08:00) G2-1 依新鮮 Published 回讀續作
+
+- 線 C 17:35 fresh Published snapshot 中，三個 G2-1 Prayer／Proxy 候選實體均不存在。
+- 現行 Prayer／Proxy transaction builder 是純離線候選，缺實際 D365 writer、發布欄鍵與同交易 F6／F8／Channel／Contact／Group authority fencing。禁止以分離讀取或對 Audit=true Contact／list／pastoralnode 同值更新冒充 fence。
+- 已通知線 C 進行只新增 plan／readback 並交付可用的交易權威 fence 契約。線 B 不中斷其他包，接續 G2-3。
