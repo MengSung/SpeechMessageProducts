@@ -26,7 +26,7 @@ Reply 需要行事曆與本人通知來源，並使用同一驗簽事件、配�
 G2-1 的 D365 正式週列讀取與寫入由同一 scoped store 提供，限制固定 goodshepherd20 測試組織；簽到 Reply 另待教會 Channel 權威，代登另待提交時同交易授權 writer，離線記憶體儲存不接產品。
 G2-1 經文 Reply D365 adapter 僅在固定 goodshepherd20 Host 註冊；每次資料操作先核對暫定 CR-B-011 的已發布 metadata gate，缺欄鍵或保留契約不符時於資料列 I/O 前 fail closed。
 G2-3 關懷頁票借同一部署金鑰環，保護當次頁面與原教會。固定 goodshepherd20 Host 註冊 Care D365 adapters，所有操作仍先經 Published metadata gate，缺欄鍵、原小組或同交易 owner 即 fail closed；偵測與派送 F4 handler 只在各自來源、交易、排程及傳輸依賴齊備時註冊。升級與自動結案 Core operations 僅在原子交易與時鐘已註冊時解析，尚無可安全驅動這兩項工作的耐久 F4 工作來源，不將它們冒充已登記排程。
-G2-4 只在已驗分頁、當前授權、原子額度和 F5 派送都到齊時註冊，借用同一 F4 scope。
+G2-4 固定 goodshepherd20 Host 可解析共用的 D365 adapter candidate；現行欄位／權威缺件時其操作於資料列 I/O 前拒絕。Greeting F4 只在 AddLaneB 呼叫時已由 Host 提供全部正式規劃、授權、原子額度及 F5 owner 才註冊，之後加入的 candidate 不得補足 readiness。
 G3-1 的 D365 viewer/read adapter 僅註冊於固定 goodshepherd20，缺原事件或受眾權威時拒絕查詢；提醒與取消 F4/F5 工作仍需完整交易 owner。G3-3 的純 CandidatePlanner 只借用教會時鐘即可解析，不代表資料權威或排班寫入已啟用；原邀請 postback 仍須正式名額、原邀請與回覆 owner 全部具備。G4-5 帳期狀態 writer 只以 CR-B-013【暫定】候選註冊於固定 goodshepherd20，資料列操作須先通過已發布 metadata gate；E0、測試字軌與正式帳務／共通發票權威未齊時 InvoiceHosting 不註冊 consumer。G5-4 啟動時驗證 ready 的固定監控來源。
 使用邊界與維護：此檔不從 request 選產品、組織、教會、Channel、角色或加好友 URL，不保存 Session、
 使用者、token、快取或背景工作。Options 是單一 Host 的公開部署快照；F4、LIFF actor、D365 lease、
@@ -56,6 +56,7 @@ using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.Invites;
 using SpeechMessageProducts.GoodShepherd.Core.Service;
 using SpeechMessageProducts.GoodShepherd.Core.Calendar;
+using SpeechMessageProducts.GoodShepherd.Core.Greeting;
 using SpeechMessageProducts.GoodShepherd.Core.MenuSets;
 using SpeechMessageProducts.GoodShepherd2.Web.Bulletin;
 using SpeechMessageProducts.GoodShepherd.Core.CareTasks;
@@ -109,6 +110,7 @@ internal static class LaneBComposition
         CalendarEndpoints.Add(builder.Services);
         AddCareDispatch(builder.Services);
         GreetingHosting.Add(builder.Services);
+        AddGreetingD365Adapter(builder);
         AddBillingInvoiceStatusStore(builder);
         InvoiceHosting.Add(builder);
         if (builder.Services.Any(item => item.ServiceType == typeof(SchedulingOptions)) &&
@@ -862,6 +864,28 @@ internal static class LaneBComposition
         services.AddScoped<IScheduledJobHandler>(provider => new CareDispatchJob(
             provider.GetRequiredService<SchedulingOptions>().OrganizationId,
             provider.GetRequiredService<ICareDispatchAuthority>(), provider.GetRequiredService<ILinePushGateway>()));
+    }
+
+    /// <summary>Greeting F4 readiness 已先由 Host 檢查後，才註冊固定組織 D365 adapter candidate；缺權威不會補啟 F4。</summary>
+    private static void AddGreetingD365Adapter(WebApplicationBuilder builder)
+    {
+        var services = builder.Services;
+        if (!services.Any(item => item.ServiceType == typeof(SchedulingOptions)) ||
+            !services.Any(item => item.ServiceType == typeof(IDataverseConnectionManager)) ||
+            !Guid.TryParseExact(builder.Configuration["Channels:OrganizationId"], "D", out var organizationId) ||
+            organizationId != D365GreetingSchemaCapability.GoodsShepherd20Organization)
+            return;
+
+        services.TryAddScoped<D365GreetingAdapterCandidate>(provider => new D365GreetingAdapterCandidate(
+            provider.GetRequiredService<IDataverseConnectionManager>(), provider.GetRequiredService<SchedulingOptions>()));
+        services.TryAddScoped<IGreetingPlanAuthority>(provider =>
+            provider.GetRequiredService<D365GreetingAdapterCandidate>());
+        services.TryAddScoped<IGreetingAuthority>(provider =>
+            provider.GetRequiredService<D365GreetingAdapterCandidate>());
+        services.TryAddScoped<IGreetingCapStore>(provider =>
+            provider.GetRequiredService<D365GreetingAdapterCandidate>());
+        services.TryAddScoped<IGreetingDelivery>(provider =>
+            provider.GetRequiredService<D365GreetingAdapterCandidate>());
     }
 
     /// <summary>只在固定 goodshepherd20 註冊 CR-B-013 帳期投影候選；每次資料列寫入前仍須通過已發布 metadata gate。</summary>

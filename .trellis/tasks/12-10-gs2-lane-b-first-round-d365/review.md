@@ -1,5 +1,7 @@
 # 審查紀錄
 
+2026-12-11 18:42 Asia/Taipei (UTC+08:00)｜本機覆核 G2-4 D365 adapter candidate。四個 Greeting 介面共用 scoped adapter；固定 goodshepherd20 才註冊，正式 owner 不存在時 `GreetingHosting.Add` 先行關閉 F4，candidate 僅通過 schema gate 後以固定 blockers 拒絕。Greeting Web Release 27／27 通過；TRX SHA-256 `9FFF246905839E30F467361897F7FAF62D27593C28C5E375D28E8B225795B594`。無業務列 I/O 或 LINE 傳輸。此為離線候選，不代表資料端接通；外部雙模型審查因供應商額度不足未完成。
+
 2026-12-11 18:18 Asia/Taipei (UTC+08:00)｜本機覆核 G2-3 AddLaneB Care adapters。固定 goodshepherd20 下新增的三個 D365 adapter 均可解析；錯誤 Channels 組織時資料端不註冊。相關 Care Web Release 152／152 通過，文件說明 3,360／0，git diff --check 通過。D365 adapters 保留 Published metadata／權威缺件 fail closed。升級／自動結案 Core services 尚無耐久 F4 work source，故不宣稱已登記；沒有 D365／LINE 呼叫或 LiveGS2。外部雙模型審查因供應商額度不足未完成。
 
 2026-12-10 14:55 Asia/Taipei (UTC+08:00)｜外部雙模型審查因供應商額度不足未完成。依使用者既有指示，未呼叫 Gemini、Claude 或外部模型執行器，也未將本地檢查標記成雙模型通過。

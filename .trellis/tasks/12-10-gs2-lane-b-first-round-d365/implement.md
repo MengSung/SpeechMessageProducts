@@ -58,3 +58,10 @@
 - Care detection／dispatch F4 handler 仍各由正式來源、交易、排程與 LINE gateway 的組合條件控制；升級及自動結案目前仍只有 Core service，不能宣稱已登記 F4 工作。
 - Release Care 組合測試 9／9，相關 Web Care 測試 152／152 通過；TRX SHA-256 `D3B5F92709B71D11458222FC4BAB68BA8E24F26D06B6CD1AC8BB4CD8FC678985`，路徑 `C:/ProgramData/SpeechMessage/evidence/gs2/G2-3/lane-b-20261211-care-composition/g23-care-composition-release.trx`。
 - 文件說明 3,360／0，`git diff --check` 通過。Published metadata 仍缺 `new_originalgroupid`、CareLog operation Active key 與 `new_caredeliveryoutbox`，所有業務資料列操作保持 fail closed。下一步完成 G2-3 可安全的 F4 work source／宿主接線，再核對線 C 新讀回。
+
+## 2026-12-11 18:42 Asia/Taipei (UTC+08:00) G2-4 D365 adapter candidate
+
+- AddLaneB 固定 goodshepherd20 下註冊同一 scoped `D365GreetingAdapterCandidate` 為規劃、授權、日額度及 F5 delivery 四個介面。
+- GreetingHosting 先檢查 Host 呼叫前已存在的正式 owner，候選註冊不會補開 F4；缺 Contact 偏好／教會政策／同意／角色／Channel、年意圖與每日額度交易、F5 原鍵 owner 時，操作只讀 metadata gate 後 fail closed，不讀寫業務列或送 LINE。
+- Greeting Web Release 27／27 通過，TRX SHA-256 `9FFF246905839E30F467361897F7FAF62D27593C28C5E375D28E8B225795B594`，路徑 `C:/ProgramData/SpeechMessage/evidence/gs2/G2-4/lane-b-20261211-d365-adapter-candidate/g24-greeting-release.trx`。
+- 此為 D365 adapter candidate 與組合拒絕契約，不是完整資料寫入 owner 或 F4/F5 readiness。CR-B-G2-4 欄鍵與新增日額度實體仍需線 C fresh metadata 核對；LiveGS2 尚未執行。

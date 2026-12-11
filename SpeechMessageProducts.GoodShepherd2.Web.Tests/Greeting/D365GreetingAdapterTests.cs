@@ -1,0 +1,131 @@
+/*
+檔案整體說明
+目的與定位：驗證 G2-4 D365 greeting adapter 候選的固定組織範圍、缺權威拒絕及 AddLaneB 組合順序。
+主要功能與流程：以合成 metadata gate 與 DI service collection 測試四個 Greeting 介面共用同一 scoped adapter；
+權威缺席時 adapter 於任何業務資料列 I/O 前明確拒絕，AddLaneB 不把候選介面誤當成完整 F4 readiness；
+當四個完整 owner 由 Host 明確提供時，F4 規劃與派送 handler 才能註冊。
+使用邊界與維護：測試不連線 D365、SQL、F4 runtime 或 LINE。每個容器與 scope 均由 using 釋放，替身不保留跨測例狀態。
+驗證契約：保護組織隔離、owner completeness、metadata blocker fail closed 及 F4 路由條件；成功只證 DI／拒絕行為，
+不代表 published schema、原子額度、現行授權、F5 原鍵或 LiveGS2 已完成。
+*/
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.DependencyInjection;
+using Moq;
+using SpeechMessage.Localization;
+using SpeechMessage.Scheduling;
+using SpeechMessageProducts.GoodShepherd.Core.Greeting;
+using SpeechMessageProducts.GoodShepherd2.Web.Greeting;
+using SpeechMessageProducts.GoodShepherd2.Web.LaneB;
+using ToolUtilityNameSpace.Dataverse;
+using Xunit;
+
+namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Greeting;
+
+/// <summary>驗證 G2-4 固定部署 adapter 的依賴接線與 F4 fail-closed 條件。</summary>
+public sealed class D365GreetingAdapterTests
+{
+    private static readonly Guid OrganizationId = Guid.Parse("ec4d281b-bbe7-f111-8cce-00155d007916");
+    private static readonly string[] MetadataBlockers = ["contact.new_gs2blessingenabled 尚未發布"];
+
+    /// <summary>固定 goodshepherd20 註冊四個介面至同一 scoped 候選，但欠正式 owner 時不發布 Greeting F4 handler。</summary>
+    [Fact]
+    public void AddLaneB_ResolvesOneD365GreetingCandidateWithoutEnablingF4()
+    {
+        var builder = CreateBuilder(OrganizationId);
+        LaneBComposition.AddLaneB(builder);
+        using var provider = builder.Services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        using var scope = provider.CreateScope();
+
+        var plan = scope.ServiceProvider.GetRequiredService<IGreetingPlanAuthority>();
+        Assert.Same(plan, scope.ServiceProvider.GetRequiredService<IGreetingAuthority>());
+        Assert.Same(plan, scope.ServiceProvider.GetRequiredService<IGreetingCapStore>());
+        Assert.Same(plan, scope.ServiceProvider.GetRequiredService<IGreetingDelivery>());
+        Assert.IsType<D365GreetingAdapterCandidate>(plan);
+        Assert.DoesNotContain(scope.ServiceProvider.GetServices<IScheduledJobHandler>(),
+            handler => handler.Name is "greeting-plan" or "greeting-dispatch");
+    }
+
+    /// <summary>錯誤 Channels 組織不解析或註冊固定 goodshepherd20 Greeting adapter。</summary>
+    [Fact]
+    public void AddLaneB_DoesNotRegisterGreetingCandidateForAnotherOrganization()
+    {
+        var builder = CreateBuilder(Guid.NewGuid());
+        LaneBComposition.AddLaneB(builder);
+        using var provider = builder.Services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        using var scope = provider.CreateScope();
+
+        Assert.Null(scope.ServiceProvider.GetService<IGreetingPlanAuthority>());
+        Assert.Null(scope.ServiceProvider.GetService<IGreetingAuthority>());
+        Assert.Null(scope.ServiceProvider.GetService<IGreetingCapStore>());
+        Assert.Null(scope.ServiceProvider.GetService<IGreetingDelivery>());
+    }
+
+    /// <summary>真正四個權威 owner 在組合前已完整註冊時，AddLaneB 接入兩個固定 Greeting F4 路由。</summary>
+    [Fact]
+    public void AddLaneB_RegistersGreetingF4HandlersOnlyWhenAllOwnersAreProvided()
+    {
+        var builder = CreateBuilder(OrganizationId);
+        builder.Services.AddSingleton<IGreetingPlanAuthority, EmptyPlanAuthority>();
+        builder.Services.AddSingleton(Mock.Of<IGreetingAuthority>());
+        builder.Services.AddSingleton(Mock.Of<IGreetingCapStore>());
+        builder.Services.AddSingleton(Mock.Of<IGreetingDelivery>());
+        LaneBComposition.AddLaneB(builder);
+        using var provider = builder.Services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        using var scope = provider.CreateScope();
+
+        var names = scope.ServiceProvider.GetServices<IScheduledJobHandler>()
+            .Select(handler => handler.Name).ToArray();
+        Assert.Contains("greeting-plan", names);
+        Assert.Contains("greeting-dispatch", names);
+    }
+
+    /// <summary>業務權威缺件時先走 schema gate，再以固定 blocker 拒絕規劃資料列讀取。</summary>
+    [Fact]
+    public async Task PlanAdapter_RejectsUnavailableAuthorityBeforeAnyBusinessRowRead()
+    {
+        var capabilityCalls = 0;
+        var readiness = new GreetingSchemaReadiness(false, false, false,
+            Array.AsReadOnly(MetadataBlockers));
+        var adapter = new D365GreetingAdapterCandidate(_ =>
+        {
+            capabilityCalls++;
+            return readiness;
+        }, OrganizationId);
+
+        var error = await Assert.ThrowsAsync<D365GreetingAdapterUnavailableException>(() =>
+            ((IGreetingPlanAuthority)adapter).ReadPageAsync(new GreetingScope(OrganizationId, Guid.NewGuid()),
+                new DateTimeOffset(2026, 12, 11, 3, 0, 0, TimeSpan.Zero), Guid.Empty, 50, CancellationToken.None));
+
+        Assert.Equal(1, capabilityCalls);
+        Assert.Contains("正式祝福權威與原子 D365／F5 交易尚未實作", error.Blockers);
+    }
+
+    /// <summary>建構固定組織的離線 Host，不啟動服務或外部連線。</summary>
+    private static WebApplicationBuilder CreateBuilder(Guid channelOrganization)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Configuration["Channels:OrganizationId"] = channelOrganization.ToString("D");
+        builder.Configuration["Care:Detection:RecentWeeks"] = "6";
+        builder.Configuration["Care:Detection:BaselineWeeks"] = "6";
+        builder.Configuration["Care:Detection:MinimumFrequencyDropPercentagePoints"] = "25";
+        builder.Configuration["Care:Detection:NewVisitorFollowUpWeeks"] = "4";
+        builder.Services.AddSingleton(new SchedulingOptions("GoodShepherd2", OrganizationId,
+            "Server=unused;Database=Synthetic;Integrated Security=true;Encrypt=true"));
+        builder.Services.AddSingleton(Mock.Of<IDataverseConnectionManager>());
+        builder.Services.AddSingleton(Mock.Of<IJobScheduler>());
+        builder.Services.AddSingleton(Mock.Of<IChurchClock>());
+        return builder;
+    }
+
+    /// <summary>組合測試用空頁替身；只回報無新頁，不持有 Contact 資料或外部資源。</summary>
+    private sealed class EmptyPlanAuthority : IGreetingPlanAuthority
+    {
+        /// <summary>遵守呼叫端取消訊號並回傳沒有下一頁的合成來源結果。</summary>
+        public Task<GreetingPlanPage?> ReadPageAsync(GreetingScope scope, DateTimeOffset scheduledUtc,
+            Guid afterContactId, int maximumRows, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            return Task.FromResult<GreetingPlanPage?>(null);
+        }
+    }
+}
