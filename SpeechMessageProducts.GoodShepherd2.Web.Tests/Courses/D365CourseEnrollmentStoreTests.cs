@@ -1,13 +1,14 @@
 /*
  * 檔案整體說明
- * 目的與定位：G2-5 報名及付款資料端測試，檢查 Dataverse 提交形狀、原商戶單讀回、租約生命週期與 CR-A-013 暫定欄位映射。
+ * 目的與定位：G2-5 報名及付款資料端測試，檢查 Dataverse 提交形狀、原商戶單讀回、租約生命週期與 CR-A-018 付款診斷欄位 gate。
  * 主要流程：以固定測試教會、會員、課程 authority、課程及 deterministic enrollment 純值組裝交易，並用 Strict SDK 模擬器走過同原單讀取及 F3 Channel 核對。
  * 適用範圍與不變條件：付款確認必須同交易 CAS enrollment／fee／必要 authority；缺幣別不得成功；未知與拒絕不寫實收；免費報名不建立 fee 或 payment stage。
  * 故障及決定性斷言：逐項檢查請求順序、RowVersion、Lookup、原商戶單 key、雙筆重複偵測、資料隔離及精確 lease fault／release。
  * 資源生命週期：SDK 測試由單案 manager 與短期 lease 擁有同步模擬操作，最後斷言每份 lease 歸還一次且依衝突類型決定 fault。
  * 併發測試以案例擁有的兩個同步閘門限時集合兩交易，隨後釋放閘門並 await 全部工作；fixture 結束時 Dispose 閘門，沒有殘留 Task、timer 或外部資源。
  * 所有案例只用合成 SDK，不連線 D365、銀行或 LINE。
- * CR-A-013 Choice、Alternate Key 與 Primary ID 仍待線 C 發布讀回；通過本測試不代表正式 metadata 或 LiveGS2 實機驗收。
+ * CR-A-013 的課程實體與 Active keys 已 Published；付款診斷欄 CR-A-018 尚未 Published，付款狀態更新必須在寫入前以 metadata gate 拒絕。
+ * 通過本測試不代表未讀回欄位的正式結構或 LiveGS2 實機驗收。
  */
 using System;
 using System.Collections.Concurrent;
@@ -15,6 +16,7 @@ using Microsoft.Crm.Sdk.Messages;
 using System.ServiceModel;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using SpeechMessageProducts.GoodShepherd.Core.Enrollment;
@@ -216,7 +218,7 @@ public sealed class D365CourseEnrollmentStoreTests
         authority["new_requiresapproval"] = false;
         var account = CurrentChannelAccount();
         var sdk = CreatePaymentSdk(order, fee, authority, CourseRow(course),
-            ContactRow(), StoredLesson(candidate, StoredLessonId), account, null, enrollment);
+            ContactRow(), StoredLesson(candidate, StoredLessonId), account, true, null, enrollment);
         var outer = Lease(sdk.Object);
         var channel = Lease(sdk.Object);
         var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
@@ -255,7 +257,7 @@ public sealed class D365CourseEnrollmentStoreTests
         var enrollment = PaymentEnrollment(candidate, fee.Id);
         var duplicate = new Entity("new_gs2courseenrollment", Guid.Parse("12121212-1212-4212-8212-121212121212"));
         var sdk = CreatePaymentSdk(candidate.OrderNumber!, fee, Authority(), CourseRow(course),
-            ContactRow(), StoredLesson(candidate, StoredLessonId), CurrentChannelAccount(), null, enrollment, duplicate);
+            ContactRow(), StoredLesson(candidate, StoredLessonId), CurrentChannelAccount(), true, null, enrollment, duplicate);
         var outer = Lease(sdk.Object);
         var channel = Lease(sdk.Object);
         var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
@@ -294,7 +296,7 @@ public sealed class D365CourseEnrollmentStoreTests
         var now = new DateTimeOffset(2026, 12, 8, 8, 0, 0, TimeSpan.Zero);
         ExecuteTransactionRequest? committed = null;
         var sdk = CreatePaymentSdk(candidate.OrderNumber!, fee, authority, CourseRow(course),
-            ContactRow(), StoredLesson(candidate, StoredLessonId), account, transaction =>
+            ContactRow(), StoredLesson(candidate, StoredLessonId), account, true, transaction =>
             {
                 committed = transaction;
                 enrollment.RowVersion = "10";
@@ -338,6 +340,49 @@ public sealed class D365CourseEnrollmentStoreTests
         channel.Verify(value => value.MarkFaulted(), Times.Never);
     }
 
+    /// <summary>CR-A-018 診斷欄未 Published 時，在付款資料讀取與交易寫入前 fail closed 並歸還 lease。</summary>
+    [Fact]
+    public async Task TryUpdateAsync_UnpublishedProviderEvidenceFields_RejectsBeforeWriteAndReleasesLeases()
+    {
+        var scope = new CourseMemberScope(ChurchId, ChannelId, ContactId);
+        var course = Course(fee: 350, approval: false);
+        var candidate = Enrollment(scope, course);
+        var fee = Fee(candidate);
+        var enrollment = PaymentEnrollment(candidate, fee.Id);
+        var authority = Authority();
+        authority.RowVersion = "77";
+        authority["new_requiresapproval"] = false;
+        int transactionCalls = 0;
+        var sdk = CreatePaymentSdk(candidate.OrderNumber!, fee, authority, CourseRow(course),
+            ContactRow(), StoredLesson(candidate, StoredLessonId), CurrentChannelAccount(), false,
+            _ => transactionCalls++, enrollment);
+        var outer = Lease(sdk.Object);
+        var channel = Lease(sdk.Object);
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        manager.SetupSequence(value => value.Acquire(It.IsAny<CancellationToken>()))
+            .Returns(outer.Object).Returns(channel.Object);
+        var channels = new MenuJobChannelAuthority(manager.Object,
+            new SchedulingOptions("GoodShepherd2", Guid.Parse("ec4d281b-bbe7-f111-8cce-00155d007916"),
+                "Server=synthetic.invalid;Database=GoodShepherd2Platform;Integrated Security=true;Encrypt=true"),
+            new LiffOptions("12345", "1234", ""));
+        var clock = new Mock<IChurchClock>(MockBehavior.Strict);
+        clock.SetupGet(value => value.UtcNow).Returns(new DateTimeOffset(2026, 12, 8, 8, 0, 0, TimeSpan.Zero));
+        var store = new D365CourseEnrollmentStore(manager.Object, channels, clock.Object);
+        var expected = new CoursePaymentSnapshot(candidate, "9|77|5", CoursePaymentStage.Unknown,
+            new DateTimeOffset(2026, 12, 20, 0, 0, 0, TimeSpan.Zero), false);
+        var evidence = new CoursePaymentEvidence(candidate.OrderNumber!, 350, "TWD", true,
+            CoursePaymentOutcome.Confirmed, false, "1C400");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.TryUpdateAsync(expected,
+            CoursePaymentStage.Confirmed, CourseEnrollmentStatus.Enrolled, false, CancellationToken.None, evidence));
+
+        Assert.Equal(0, transactionCalls);
+        Assert.Null(fee.GetAttributeValue<Microsoft.Xrm.Sdk.Money>("new_fee_really_paid"));
+        outer.Verify(value => value.Dispose(), Times.Once);
+        channel.Verify(value => value.Dispose(), Times.Once);
+        manager.Verify(value => value.Acquire(It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
     /// <summary>明確 enrollment CAS 衝突回 null，保留原付款狀態且不 fault 正常競爭 lease。</summary>
     [Fact]
     public async Task TryUpdateAsync_EnrollmentVersionConflict_ReturnsNullAndReleasesLeases()
@@ -352,7 +397,7 @@ public sealed class D365CourseEnrollmentStoreTests
         authority["new_requiresapproval"] = false;
         var now = new DateTimeOffset(2026, 12, 8, 8, 0, 0, TimeSpan.Zero);
         var sdk = CreatePaymentSdk(candidate.OrderNumber!, fee, authority, CourseRow(course),
-            ContactRow(), StoredLesson(candidate, StoredLessonId), CurrentChannelAccount(),
+            ContactRow(), StoredLesson(candidate, StoredLessonId), CurrentChannelAccount(), true,
             transaction =>
             {
                 Assert.Equal("9", Assert.IsType<UpdateRequest>(transaction.Requests[0]).Target.RowVersion);
@@ -813,12 +858,24 @@ public sealed class D365CourseEnrollmentStoreTests
     /// <summary>依本案固定資料列回應合成 SDK 呼叫，拒絕任何未列入的查詢或資料表操作。</summary>
     private static Mock<IOrganizationService> CreatePaymentSdk(string order, Entity fee,
         Entity authority, Entity course, Entity contact, Entity storedLesson, Entity channelAccount,
-        Action<ExecuteTransactionRequest>? onTransaction = null, params Entity[] enrollmentRows)
+        bool providerEvidenceFieldsPublished, Action<ExecuteTransactionRequest>? onTransaction = null,
+        params Entity[] enrollmentRows)
     {
         var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
         sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>())).Returns((OrganizationRequest request) =>
         {
             if (request is WhoAmIRequest) return Identity();
+            if (request is RetrieveEntityRequest metadataRequest)
+            {
+                Assert.Equal("new_gs2courseenrollment", metadataRequest.LogicalName);
+                AttributeMetadata[] fields = providerEvidenceFieldsPublished
+                    ? [OptionalTextField("new_providerstatus", 64), OptionalTextField("new_providercode", 64),
+                        OptionalTextField("new_providermessage", 400)]
+                    : [];
+                var metadata = new EntityMetadata { LogicalName = "new_gs2courseenrollment" };
+                typeof(EntityMetadata).GetProperty(nameof(EntityMetadata.Attributes))!.SetValue(metadata, fields);
+                return new RetrieveEntityResponse { Results = { ["EntityMetadata"] = metadata } };
+            }
             if (request is ExecuteTransactionRequest transaction)
             {
                 onTransaction?.Invoke(transaction);
@@ -857,6 +914,15 @@ public sealed class D365CourseEnrollmentStoreTests
                 };
             });
         return sdk;
+    }
+
+    /// <summary>建立具精確容量及選填 RequiredLevel 的付款診斷欄 metadata。</summary>
+    private static StringAttributeMetadata OptionalTextField(string logicalName, int maximum)
+    {
+        var field = new StringAttributeMetadata { LogicalName = logicalName, MaxLength = maximum };
+        typeof(AttributeMetadata).GetProperty(nameof(AttributeMetadata.RequiredLevel))!.SetValue(field,
+            new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.None));
+        return field;
     }
 
     /// <summary>重播只允許讀回既有 authority、enrollment 與關聯，不接受任何新交易執行。</summary>

@@ -432,9 +432,9 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
             ["new_bookingstatus"] = new OptionSetValue(ToChoice(booking.State)),
             ["new_holdexpireson"] = booking.HoldExpiresAtUtc.UtcDateTime,
             ["new_purpose"] = booking.Purpose ?? string.Empty,
-            ["new_originalrequestid"] = booking.RequestKey,
+            ["new_originalrequestid"] = booking.RequestKey.ToString("D"),
             [RequestKey] = requestKey,
-            ["new_approvalversion"] = booking.ApprovalVersion ?? 0L,
+            ["new_approvalversion"] = FormatD19(booking.ApprovalVersion ?? 0),
             ["new_escalationstage"] = booking.EscalationStage,
             ["new_attendance"] = booking.Attendance,
             ["new_quantity"] = booking.Quantity,
@@ -457,7 +457,7 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
             ["new_tenantid"] = new EntityReference(Account, intent.TenantId),
             ["new_bookingid"] = new EntityReference(Booking, intent.BookingId),
             ["new_intentkind"] = new OptionSetValue(ToChoice(intent.Kind)),
-            ["new_bookingversion"] = intent.Version,
+            ["new_bookingversion"] = FormatD19(intent.Version),
             [DuplicateKeyField] = operationKey
         };
     }
@@ -536,7 +536,7 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
             row.GetAttributeValue<DateTime>("new_starton") is not { Kind: DateTimeKind.Utc } start ||
             row.GetAttributeValue<DateTime>("new_endon") is not { Kind: DateTimeKind.Utc } end ||
             row.GetAttributeValue<DateTime>("new_holdexpireson") is not { Kind: DateTimeKind.Utc } hold ||
-            !row.TryGetAttributeValue<Guid>("new_originalrequestid", out var requestId) || requestId == Guid.Empty ||
+            !TryReadCanonicalGuid(row.GetAttributeValue<string>("new_originalrequestid"), out var requestId) ||
             !row.TryGetAttributeValue<int>("new_attendance", out var attendance) || attendance <= 0 ||
             !row.TryGetAttributeValue<int>("new_quantity", out var quantity) || quantity <= 0 ||
             !row.TryGetAttributeValue<int>("new_weeklyoccurrences", out var occurrences) || occurrences is < 1 or > SlotKey.MaximumOccurrences ||
@@ -546,8 +546,13 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
         var approval = row.GetAttributeValue<EntityReference>("new_approvalid");
         if (approval is not null && (approval.LogicalName != "new_approval" || approval.Id == Guid.Empty))
             throw new InvalidOperationException("The venue approval lookup is invalid.");
-        var approvalVersion = row.GetAttributeValue<long?>("new_approvalversion");
-        if (approvalVersion is < 0) throw new InvalidOperationException("The venue approval generation is invalid.");
+        long? approvalVersion = null;
+        if (row.Contains("new_approvalversion"))
+        {
+            if (!TryReadD19(row.GetAttributeValue<string>("new_approvalversion"), allowZero: true, out long parsedVersion))
+                throw new InvalidOperationException("The venue approval generation is invalid.");
+            approvalVersion = parsedVersion;
+        }
         var status = FromChoice(Choice(row, "new_bookingstatus"));
         var rowVersion = ReadVersion(row);
         return new VenueBookingSnapshot(tenantId, id, contact, requestId, resource,
@@ -684,7 +689,7 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
             HasBoolean(metadata, "new_needsapproval") && HasState(metadata, "statecode", 0, 1) &&
             HasActiveKey(metadata, "new_ak_venue", "new_code", "new_tenantid"));
 
-    /// <summary>先核對已發布原申請鍵、原操作 GUID、64 位版次及全部預約欄型。</summary>
+    /// <summary>先核對已發布原申請鍵、標準 D 格式原操作 GUID、固定 19 位版次及全部預約欄型。</summary>
     private static void RequirePublishedBookingShape(IOrganizationService service) =>
         RequirePublishedShape(service, Booking, metadata =>
             HasEntityIdentity(metadata, Booking, "new_venuebookingid", OwnershipTypes.UserOwned) &&
@@ -693,12 +698,12 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
             HasRequiredLookup(metadata, "new_requestercontactid", Contact) &&
             HasOptionalLookup(metadata, "new_approvalid", "new_approval") &&
             HasString(metadata, "new_name", 100) && HasString(metadata, "new_purpose", 200) &&
-            HasString(metadata, RequestKey, 64) && HasUniqueIdentifier(metadata, "new_originalrequestid") &&
+            HasString(metadata, RequestKey, 64) && HasString(metadata, "new_originalrequestid", 36) &&
             HasDateTime(metadata, "new_starton", DateTimeBehavior.UserLocal) &&
             HasDateTime(metadata, "new_endon", DateTimeBehavior.UserLocal) &&
             HasDateTime(metadata, "new_holdexpireson", DateTimeBehavior.UserLocal) &&
             HasChoice(metadata, "new_bookingstatus", Pending, Approved, Rejected, Cancelled, Revoked, Expired) &&
-            HasBigInt(metadata, "new_approvalversion") && HasInteger(metadata, "new_escalationstage") &&
+            HasString(metadata, "new_approvalversion", 19) && HasInteger(metadata, "new_escalationstage") &&
             HasInteger(metadata, "new_attendance") && HasInteger(metadata, "new_quantity") &&
             HasInteger(metadata, "new_weeklyoccurrences") && HasState(metadata, "statecode", 0, 1) &&
             HasActiveKey(metadata, "new_ak_venuebooking", RequestKey));
@@ -722,7 +727,7 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
             HasString(metadata, "new_name", 100) && HasString(metadata, DuplicateKeyField, 64) &&
             HasChoice(metadata, "new_intentkind", 100000000, 100000001, 100000002, 100000003,
                 100000004, 100000005, 100000006, 100000007) &&
-            HasBigInt(metadata, "new_bookingversion") &&
+            HasString(metadata, "new_bookingversion", 19) &&
             HasActiveKey(metadata, "new_ak_venueintent", DuplicateKeyField));
 
     /// <summary>預約新增、修改或釋鎖前一次驗證全部目標結構，確認無缺欄後才觸及業務資料列。</summary>
@@ -781,13 +786,27 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
     private static bool HasBoolean(EntityMetadata metadata, string name) =>
         metadata.Attributes?.OfType<BooleanAttributeMetadata>().Count(attribute => attribute.LogicalName == name) == 1;
 
-    /// <summary>確認版本欄保持 Int64，避免長期預約版本溢位或窄化轉型。</summary>
-    private static bool HasBigInt(EntityMetadata metadata, string name) =>
-        metadata.Attributes?.OfType<BigIntAttributeMetadata>().Count(attribute => attribute.LogicalName == name) == 1;
+    /// <summary>將非負業務版次保存為固定 19 位十進位字串，保留完整 Int64 範圍及字典序。</summary>
+    private static string FormatD19(long value)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(value);
+        return value.ToString("D19", CultureInfo.InvariantCulture);
+    }
 
-    /// <summary>確認原始操作識別欄位以 GUID 保存，不以可變顯示字串反推原鍵。</summary>
-    private static bool HasUniqueIdentifier(EntityMetadata metadata, string name) =>
-        metadata.Attributes?.OfType<UniqueIdentifierAttributeMetadata>().Count(attribute => attribute.LogicalName == name) == 1;
+    /// <summary>只接受精確 19 位、InvariantCulture 可解析且補零後逐字相同的版次。</summary>
+    private static bool TryReadD19(string? value, bool allowZero, out long parsed)
+    {
+        parsed = 0;
+        return value is { Length: 19 } && long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out parsed) &&
+            (allowZero ? parsed >= 0 : parsed > 0) && value == FormatD19(parsed);
+    }
+
+    /// <summary>只接受標準小寫 D 格式 GUID，避免資料列主鍵被不同文字表示混淆。</summary>
+    private static bool TryReadCanonicalGuid(string? value, out Guid parsed)
+    {
+        parsed = Guid.Empty;
+        return Guid.TryParseExact(value, "D", out parsed) && parsed != Guid.Empty && value == parsed.ToString("D");
+    }
 
     /// <summary>確認日期時間欄使用預期的 UserLocal 語意，所有核心輸入仍需帶明確 UTC offset。</summary>
     private static bool HasDateTime(EntityMetadata metadata, string name, DateTimeBehavior behavior) =>

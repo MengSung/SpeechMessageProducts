@@ -357,7 +357,7 @@ public sealed class D365BillingTimelineJobStoreTests
             {
                 RequiredString("new_name", 100), RequiredLookup("new_tenantid", "account"), RequiredString("new_periodkey", 7),
                 String("new_plancode", 32), Integer("new_membercount"), Integer("new_amount"), String("new_currency", 3),
-                RequiredDate("new_dueon"), RequiredString("new_timezoneid", 80), RequiredBigInt("new_businessversion"),
+                RequiredDate("new_dueon"), RequiredString("new_timezoneid", 80), RequiredString("new_businessversion", 19),
                 RequiredBoolean("new_timelineopened"), Choice("new_periodstatus", 100000000, 100000001, 100000002, 100000003, 100000004, 100000005)
             });
             Set(metadata, nameof(EntityMetadata.Keys), new[] { ActiveKey("new_ak_billingperiod", "new_periodkey", "new_tenantid") });
@@ -392,7 +392,7 @@ public sealed class D365BillingTimelineJobStoreTests
             ["new_dueon"] = D365BillingAuthority.BillingCycleDueAt(cycle),
             ["new_timezoneid"] = cycle.Input.TimeZoneId,
             ["new_periodstatus"] = new OptionSetValue(100000000),
-            ["new_businessversion"] = 1L,
+            ["new_businessversion"] = "0000000000000000001",
             ["new_timelineopened"] = true
         };
 
@@ -430,8 +430,12 @@ public sealed class D365BillingTimelineJobStoreTests
             RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.ApplicationRequired)
         };
 
-        /// <summary>建立選填字串 metadata。</summary>
-        private static StringAttributeMetadata String(string name, int length) => new() { LogicalName = name, MaxLength = length };
+        /// <summary>建立具有明確選填 RequiredLevel 的字串 metadata。</summary>
+        private static StringAttributeMetadata String(string name, int length) => new()
+        {
+            LogicalName = name, MaxLength = length,
+            RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.None)
+        };
 
         /// <summary>建立指向單一正式實體的必填 Lookup metadata。</summary>
         private static LookupAttributeMetadata RequiredLookup(string name, string target) => new()
@@ -452,13 +456,6 @@ public sealed class D365BillingTimelineJobStoreTests
 
         /// <summary>建立 ApplicationRequired 整數 metadata。</summary>
         private static IntegerAttributeMetadata RequiredInteger(string name) => new()
-        {
-            LogicalName = name,
-            RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.ApplicationRequired)
-        };
-
-        /// <summary>建立 Int64 業務版次 metadata。</summary>
-        private static BigIntAttributeMetadata RequiredBigInt(string name) => new()
         {
             LogicalName = name,
             RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.ApplicationRequired)

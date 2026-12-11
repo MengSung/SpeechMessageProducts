@@ -2,7 +2,7 @@
  * 檔案整體說明
  * 目的與定位：驗證 G4-1 Dataverse 候選交易在權威欄位及 F4／F5 耐久契約不足時 fail closed，並驗證帳期 Create／同鍵讀回、D1 marker 與 durable F4 工作同交易、付款事件原子建列、唯一異常收據及既有 outbox 來源核對／ack。
  * 主要流程：以固定 goodshepherd20 組織、合成 account 與嚴格 SDK 替身執行實際 adapter，
- * 故障注入 Published account 租戶欄位缺失／錯型、獨立帳期 BigInt 業務版次缺失／錯型、付款事件 outbox 或 durable F4 工作儲存，並確認不完整欄位不會送出交易；另核對本人帳單、虛擬帳號、
+ * 故障注入 Published account 租戶欄位缺失／錯型、獨立帳期 String(19) 業務版次缺失／錯型、付款事件 outbox 或 durable F4 工作儲存，並確認不完整欄位不會送出交易；另核對本人帳單、虛擬帳號、
  * F8 Tenant Read 聯絡人投影及其 Published metadata／Active key gate，並驗證 F5 收件人介面的權限、資料隔離和 fail-closed 邊界。
  * 使用邊界與不變條件：測試只使用候選 schema 欄位與合成主鍵，不連線 D365、LINE、銀行或 SQL。
  * 帳期案例以同一 Core 穩定主鍵和合成 Published metadata 故障驗 Create 後原鍵讀回且只有一次 Create；付款事件案例逐欄驗 `new_businessversion` 與系統 RowVersion 分離及原子交易拒絕不變。
@@ -1066,7 +1066,7 @@ public sealed class D365BillingAuthorityTests
         Assert.Equal(cycle.Input.TimeZoneId, request.Target.GetAttributeValue<string>("new_timezoneid"));
         Assert.Equal(100, request.Target.GetAttributeValue<int>("new_amount"));
         Assert.Equal("TWD", request.Target.GetAttributeValue<string>("new_currency"));
-        Assert.Equal(1L, request.Target.GetAttributeValue<long>("new_businessversion"));
+        Assert.Equal("0000000000000000001", request.Target.GetAttributeValue<string>("new_businessversion"));
         Assert.Equal(DateTimeKind.Utc, request.Target.GetAttributeValue<DateTime>("new_dueon").Kind);
     }
 
@@ -1151,7 +1151,7 @@ public sealed class D365BillingAuthorityTests
         Assert.Equal(cycle, replayed);
         Assert.Equal(1, transactionCount);
         Assert.Equal(DateTimeKind.Utc, persisted?.GetAttributeValue<DateTime>("new_dueon").Kind);
-        Assert.Equal(1L, persisted?.GetAttributeValue<long>("new_businessversion"));
+        Assert.Equal("0000000000000000001", persisted?.GetAttributeValue<string>("new_businessversion"));
         Assert.Equal("Asia/Taipei", persisted?.GetAttributeValue<string>("new_timezoneid"));
         Assert.Equal(new OptionSetValue(100000000), persisted?.GetAttributeValue<OptionSetValue>("new_periodstatus"));
         persisted!["new_tenantid"] = new EntityReference("account", Guid.NewGuid());
@@ -1265,7 +1265,7 @@ public sealed class D365BillingAuthorityTests
     }
 
     /// <summary>
-    /// 保護 BillingOrder.Version 與 Dataverse 系統版本欄位分離。缺少 CR-A-014 的必填 BigInt，
+    /// 保護 BillingOrder.Version 與 Dataverse 系統版本欄位分離。缺少 CR-A-014 的必填 String(19)，
     /// 或同名欄位被錯設為 Whole Number 時，必須在付款資料列查詢前拒絕。
     /// 故障注入只改合成 Published metadata，並以 Strict SDK 驗證沒有資料列讀取。
     /// </summary>
@@ -1382,7 +1382,7 @@ public sealed class D365BillingAuthorityTests
             periodUpdate.Parameters["ConcurrencyBehavior"]);
         Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches,
             attemptUpdate.Parameters["ConcurrencyBehavior"]);
-        Assert.Equal(9L, periodUpdate.Target.GetAttributeValue<long>("new_businessversion"));
+        Assert.Equal("0000000000000000009", periodUpdate.Target.GetAttributeValue<string>("new_businessversion"));
         Assert.Equal(attemptId, outboxCreate.Target.GetAttributeValue<EntityReference>("new_paymentattemptid")?.Id);
         Assert.Equal(message.EventId.ToString("D"), outboxCreate.Target.GetAttributeValue<string>("new_eventid"));
 
@@ -1425,7 +1425,7 @@ public sealed class D365BillingAuthorityTests
         {
             RowVersion = "period-rv1",
             ["versionnumber"] = 1L,
-            ["new_businessversion"] = 8L,
+            ["new_businessversion"] = "0000000000000000008",
             ["new_tenantid"] = new EntityReference("account", message.TenantId),
             ["new_amount"] = 100,
             ["new_currency"] = "TWD",
@@ -1465,7 +1465,7 @@ public sealed class D365BillingAuthorityTests
         if (fault == "wrong-type")
             attributes.Add(RequiredIntegerField("new_businessversion"));
         else if (fault != "missing")
-            attributes.Add(RequiredBigIntField("new_businessversion"));
+            attributes.Add(RequiredStringField("new_businessversion", 19));
         SetMetadata(metadata, nameof(EntityMetadata.Attributes), attributes.ToArray());
         return MetadataResponse(metadata);
     }
@@ -1480,7 +1480,7 @@ public sealed class D365BillingAuthorityTests
             RequiredStringField("new_name", 100), RequiredLookupField("new_tenantid", "account"),
             RequiredStringField("new_periodkey", 7), StringField("new_plancode", 32), IntegerField("new_membercount"),
             IntegerField("new_amount"), StringField("new_currency", 3), RequiredUserLocalDateField("new_dueon"),
-            RequiredStringField("new_timezoneid", 80), RequiredBigIntField("new_businessversion"),
+            RequiredStringField("new_timezoneid", 80), RequiredStringField("new_businessversion", 19),
             RequiredBooleanField("new_timelineopened"), UserLocalDateField("new_paidon"),
             ChoiceField("new_periodstatus", 100000000, 100000001, 100000002, 100000003, 100000004, 100000005)
         });
@@ -1600,18 +1600,12 @@ public sealed class D365BillingAuthorityTests
     private static StringAttributeMetadata StringField(string logicalName, int length) => new()
     {
         LogicalName = logicalName,
-        MaxLength = length
+        MaxLength = length,
+        RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.None)
     };
 
     /// <summary>建立 ApplicationRequired Whole Number 欄位 metadata。</summary>
     private static IntegerAttributeMetadata RequiredIntegerField(string logicalName) => new()
-    {
-        LogicalName = logicalName,
-        RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.ApplicationRequired)
-    };
-
-    /// <summary>建立獨立 ApplicationRequired Int64 業務版次欄位，不以平台 versionnumber 代替。</summary>
-    private static BigIntAttributeMetadata RequiredBigIntField(string logicalName) => new()
     {
         LogicalName = logicalName,
         RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.ApplicationRequired)
@@ -1755,7 +1749,7 @@ public sealed class D365BillingAuthorityTests
             ["new_dueon"] = D365BillingAuthority.BillingCycleDueAt(cycle),
             ["new_timezoneid"] = cycle.Input.TimeZoneId,
             ["new_periodstatus"] = new OptionSetValue(100000000),
-            ["new_businessversion"] = 1L,
+            ["new_businessversion"] = "0000000000000000001",
             ["new_timelineopened"] = timelineOpened
         };
 

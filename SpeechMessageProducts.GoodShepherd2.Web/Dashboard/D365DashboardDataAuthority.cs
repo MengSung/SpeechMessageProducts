@@ -177,7 +177,7 @@ internal sealed class D365DashboardDataAuthority(
             throw new InvalidOperationException("營運快照 Published metadata 尚未符合 CR-A-017。");
 
         RequireText(metadata, "new_name", 100);
-        RequireText(metadata, "new_databindingid", 36);
+        RequireGuidText(metadata, "new_databindingid", required: true);
         RequireText(metadata, "new_generation", 19);
         RequireText(metadata, "new_availableslots", 19);
         RequireText(metadata, "new_remainingquota", 19);
@@ -194,6 +194,15 @@ internal sealed class D365DashboardDataAuthority(
         if (metadata.Attributes?.Count(field => field?.LogicalName == name && field is StringAttributeMetadata text &&
             text.MaxLength == length && field.RequiredLevel?.Value is AttributeRequiredLevel.ApplicationRequired or AttributeRequiredLevel.SystemRequired) != 1)
             throw new InvalidOperationException($"營運快照欄位 {name} 尚未發布或形狀不符。");
+    }
+
+    /// <summary>GUID 欄固定保存 canonical D 字串，且 Published RequiredLevel 必須符合候選。</summary>
+    private static void RequireGuidText(EntityMetadata metadata, string name, bool required)
+    {
+        if (metadata.Attributes?.Count(field => field?.LogicalName == name && field is StringAttributeMetadata text &&
+            text.MaxLength == 36 && field.RequiredLevel?.Value ==
+                (required ? AttributeRequiredLevel.ApplicationRequired : AttributeRequiredLevel.None)) != 1)
+            throw new InvalidOperationException($"營運快照 GUID 欄位 {name} 尚未發布或形狀不符。");
     }
 
     /// <summary>只透過 Active key 欄位查固定平台 Account，並封頂一列以上的衝突回應。</summary>
@@ -231,7 +240,7 @@ internal sealed class D365DashboardDataAuthority(
         var captured = row.GetAttributeValue<DateTime>("new_capturedon");
         if (row.Id == Guid.Empty || !row.Attributes.ContainsKey("new_capturedon") || captured == default ||
             row.GetAttributeValue<EntityReference>("new_platformaccountid")?.Id != scope.PlatformAccountId ||
-            !Guid.TryParseExact(bindingText, "D", out var binding) || binding == Guid.Empty ||
+            !TryReadCanonicalGuid(bindingText, out var binding) ||
             !TryPositive(generationText, out var generation) || !TryNonNegative(slotsText, out var slots) ||
             !TryNonNegative(quotaText, out var quota) ||
             slots > DashboardSnapshotJob.MaximumDisplayCount || quota > DashboardSnapshotJob.MaximumDisplayCount)
@@ -253,5 +262,13 @@ internal sealed class D365DashboardDataAuthority(
     {
         result = 0;
         return value is { Length: 19 } && long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out result) && result >= 0;
+    }
+
+    /// <summary>只接受小寫 canonical D GUID，避免相同識別以多種文字表示進入快照投影。</summary>
+    private static bool TryReadCanonicalGuid(string? value, out Guid parsed)
+    {
+        parsed = Guid.Empty;
+        return Guid.TryParseExact(value, "D", out parsed) && parsed != Guid.Empty &&
+            string.Equals(value, parsed.ToString("D"), StringComparison.Ordinal);
     }
 }

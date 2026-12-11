@@ -316,7 +316,7 @@ public sealed class D365TrialLifecycleStoreTests
                     new StringAttributeMetadata { LogicalName = "name" },
                     faulty("generation-type")
                         ? new IntegerAttributeMetadata { LogicalName = "new_trialgeneration" }
-                        : new BigIntAttributeMetadata { LogicalName = "new_trialgeneration" }
+                        : SupportRequired(new StringAttributeMetadata { LogicalName = "new_trialgeneration", MaxLength = 19 }, optional: true)
                 });
             else if (supportEntity)
             {
@@ -347,7 +347,7 @@ public sealed class D365TrialLifecycleStoreTests
                     supportAttributes.Add(SupportRequired(new LookupAttributeMetadata { LogicalName = "new_trialid", Targets = ["account"] }));
                     supportAttributes.Add(faulty("support-generation-type")
                         ? new IntegerAttributeMetadata { LogicalName = "new_generation" }
-                        : SupportRequired(new BigIntAttributeMetadata { LogicalName = "new_generation" }));
+                        : SupportString("new_generation", 19));
                     supportAttributes.Add(SupportString("new_jobkey", faulty("support-jobkey-length") ? 63 : 64));
                     supportAttributes.Add(faulty("support-jobkind-type")
                         ? new StringAttributeMetadata { LogicalName = "new_jobkind" }
@@ -359,7 +359,7 @@ public sealed class D365TrialLifecycleStoreTests
                             ? DateTimeBehavior.TimeZoneIndependent : DateTimeBehavior.UserLocal));
                     supportAttributes.Add(SupportString("new_operationid", faulty("support-operationid-length") ? 35 : 36));
                     supportAttributes.Add(SupportChoice("new_jobstatus", [100000000, 100000001, 100000002, 100000003]));
-                    supportAttributes.Add(SupportRequired(new BigIntAttributeMetadata { LogicalName = "new_fence" }));
+                    supportAttributes.Add(SupportString("new_fence", 19));
                 }
                 else
                 {
@@ -371,7 +371,7 @@ public sealed class D365TrialLifecycleStoreTests
                     supportAttributes.Add(SupportRequired(new LookupAttributeMetadata { LogicalName = "new_trialid", Targets = ["account"] }));
                     supportAttributes.Add(faulty("support-generation-type")
                         ? new IntegerAttributeMetadata { LogicalName = "new_generation" }
-                        : SupportRequired(new BigIntAttributeMetadata { LogicalName = "new_generation" }));
+                        : SupportString("new_generation", 19));
                     supportAttributes.Add(SupportString("new_operationid", 36));
                     supportAttributes.Add(faulty("support-incidentkey-type")
                         ? new BigIntAttributeMetadata { LogicalName = "new_incidentkey" }
@@ -441,7 +441,7 @@ public sealed class D365TrialLifecycleStoreTests
                     else if (field == "new_generation")
                         attributes.Add(faulty("claim-generation-type") && logicalName == "new_gs2trialclaim"
                             ? new IntegerAttributeMetadata { LogicalName = field }
-                            : SupportRequired(new BigIntAttributeMetadata { LogicalName = field }));
+                            : SupportString(field, 19));
                     else if (field == "new_resourcekind")
                         attributes.Add(SupportChoice(field, [100000000, 100000001, 100000002, 100000003, 100000004]));
                     else
@@ -449,7 +449,7 @@ public sealed class D365TrialLifecycleStoreTests
                 }
                 if (!attributes.Any(attribute => attribute.LogicalName == "new_operationid"))
                     attributes.Add(SupportString("new_operationid", 36));
-                attributes.Add(SupportRequired(new BigIntAttributeMetadata { LogicalName = "new_fence" }));
+                attributes.Add(SupportString("new_fence", 19));
                 attributes.Add(SupportDateTime("new_leaseexpireson", DateTimeBehavior.UserLocal));
                 if (logicalName == "new_gs2trialclaim")
                 {

@@ -101,9 +101,9 @@ internal static class D365QuotaSchemaCapability
             RequireLookup(outbox, "new_tenantid", "account", true, blockers);
             RequireLookup(outbox, "new_monthid", MonthEntity, true, blockers);
             RequireChoice(outbox, "new_threshold", [100000000, 100000001], true, blockers);
-            RequireString(outbox, "new_operationid", 36, true, blockers);
+            RequireGuidString(outbox, "new_operationid", required: true, blockers);
             RequireChoice(outbox, "new_status", [100000000, 100000001, 100000002, 100000003], true, blockers);
-            RequireString(outbox, "new_claimid", 36, false, blockers);
+            RequireGuidString(outbox, "new_claimid", required: false, blockers);
             RequireUtcDateTime(outbox, "new_claimuntil", false, blockers);
             RequireInteger(outbox, "new_attemptcount", true, blockers);
             RequireString(outbox, "new_lastfailurecode", 64, false, blockers);
@@ -137,6 +137,13 @@ internal static class D365QuotaSchemaCapability
     {
         if (Field(metadata, name) is not StringAttributeMetadata field || field.MaxLength != length || !Required(field, required))
             blockers.Add($"{metadata.LogicalName}.{name} String shape 不符");
+    }
+
+    /// <summary>要求 canonical D 格式 GUID 欄使用 String(36) 並精確符合 RequiredLevel。</summary>
+    private static void RequireGuidString(EntityMetadata metadata, string name, bool required, List<string> blockers)
+    {
+        if (Field(metadata, name) is not StringAttributeMetadata field || field.MaxLength != 36 || !Required(field, required))
+            blockers.Add($"{metadata.LogicalName}.{name} GUID String shape 不符");
     }
 
     /// <summary>精確核對唯一 Lookup target 與 RequiredLevel。</summary>

@@ -151,7 +151,7 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
         var job = ReadMetadata(service, TrialJob);
         var incident = ReadMetadata(service, LifecycleIncident);
 
-        if (account.PrimaryIdAttribute != "accountid" || !HasBigInt(account, TrialGeneration) ||
+        if (account.PrimaryIdAttribute != "accountid" || !HasString19(account, TrialGeneration, required: false) ||
             account.IsOptimisticConcurrencyEnabled != true)
             throw new D365TrialLifecycleContractException();
 
@@ -194,8 +194,8 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
             !HasUniqueAttributes(metadata, keyFields) || !HasRequiredString(metadata, "new_name", 100) ||
             !HasRequiredSupportAccountLookup(metadata, "new_tenantid") ||
             !HasRequiredSupportAccountLookup(metadata, "new_trialid") ||
-            !HasRequiredBigInt(metadata, "new_generation") || !HasRequiredString(metadata, "new_operationid", 36) ||
-            !HasRequiredBigInt(metadata, "new_fence") ||
+            !HasString19(metadata, "new_generation", required: true) || !HasGuidString(metadata, "new_operationid", required: true) ||
+            !HasString19(metadata, "new_fence", required: true) ||
             !HasRequiredUserLocalDateTime(metadata, "new_leaseexpireson") ||
             !HasKindSpecificFields(metadata, logicalName))
             throw new D365TrialLifecycleContractException();
@@ -208,7 +208,7 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
             HasRequiredChoice(metadata, "new_claimstatus", [100000000, 100000001, 100000002, 100000003, 100000004]) &&
             HasRequiredUserLocalDateTime(metadata, "new_claimedon"),
         CleanupResource => HasRequiredString(metadata, "new_entitylogicalname", 128) &&
-            HasRequiredString(metadata, "new_resourceid", 36) &&
+            HasGuidString(metadata, "new_resourceid", required: true) &&
             HasRequiredChoice(metadata, "new_resourcekind", [100000000, 100000001, 100000002, 100000003, 100000004]) &&
             HasRequiredChoice(metadata, "new_cleanupstatus", [100000000, 100000001, 100000002, 100000003]),
         MenuSwap => HasRequiredLookup(metadata, "new_originalchannelid", "new_linechannel") &&
@@ -237,15 +237,15 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
             ? "new_ak_gs2trialjob_scope" : "new_ak_gs2lifecycleincident_key";
         var key = keys?.SingleOrDefault(candidate => candidate.LogicalName == keyName);
         bool validCommonFields = HasRequiredSupportAccountLookup(metadata, "new_tenantid") &&
-            HasRequiredSupportAccountLookup(metadata, "new_trialid") && HasRequiredBigInt(metadata, "new_generation");
+            HasRequiredSupportAccountLookup(metadata, "new_trialid") && HasString19(metadata, "new_generation", required: true);
         bool validSpecificFields = logicalName == TrialJob
             ? HasRequiredString(metadata, "new_jobkey", 64) &&
                 HasRequiredChoice(metadata, "new_jobkind", [100000000, 100000001, 100000002]) &&
                 HasRequiredUserLocalDateTime(metadata, "new_dueon") &&
-                HasRequiredString(metadata, "new_operationid", 36) &&
+                HasGuidString(metadata, "new_operationid", required: true) &&
                 HasRequiredChoice(metadata, "new_jobstatus", [100000000, 100000001, 100000002, 100000003]) &&
-                HasRequiredBigInt(metadata, "new_fence")
-            : HasRequiredString(metadata, "new_operationid", 36) && HasRequiredString(metadata, "new_incidentkey", 64) &&
+                HasString19(metadata, "new_fence", required: true)
+            : HasGuidString(metadata, "new_operationid", required: true) && HasRequiredString(metadata, "new_incidentkey", 64) &&
                 HasRequiredChoice(metadata, "new_anomalykind", [100000000, 100000001, 100000002]) &&
                 HasRequiredChoice(metadata, "new_incidentstatus", [100000000, 100000001]) &&
                 HasRequired<BooleanAttributeMetadata>(metadata, "new_notificationrequested");
@@ -262,9 +262,17 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
     private static bool HasUniqueAttributes(EntityMetadata metadata, string[] fieldNames) =>
         fieldNames.All(field => metadata.Attributes?.Count(attribute => attribute.LogicalName == field) == 1);
 
-    /// <summary>只接受正式 Int64 metadata，避免把選項整數或系統 versionnumber 當業務世代。</summary>
-    private static bool HasBigInt(EntityMetadata metadata, string field) =>
-        metadata.Attributes?.OfType<BigIntAttributeMetadata>().Count(attribute => attribute.LogicalName == field) == 1;
+    /// <summary>驗證 String(19) 業務世代／Fence；帳戶欄可選填，Durable 支援表欄必須 ApplicationRequired。</summary>
+    private static bool HasString19(EntityMetadata metadata, string field, bool required) =>
+        metadata.Attributes?.OfType<StringAttributeMetadata>().Count(attribute => attribute.LogicalName == field &&
+            attribute.MaxLength == 19 && (!required ||
+                attribute.RequiredLevel?.Value == AttributeRequiredLevel.ApplicationRequired)) == 1;
+
+    /// <summary>GUID 欄位只能是 String(36) 標準 D 格式容量，並符合固定必填狀態。</summary>
+    private static bool HasGuidString(EntityMetadata metadata, string field, bool required) =>
+        metadata.Attributes?.OfType<StringAttributeMetadata>().Count(attribute => attribute.LogicalName == field &&
+            attribute.MaxLength == 36 && attribute.RequiredLevel?.Value ==
+                (required ? AttributeRequiredLevel.ApplicationRequired : AttributeRequiredLevel.None)) == 1;
 
     /// <summary>要求單一正確型別、ApplicationRequired 且不重複的候選支援欄位。</summary>
     private static bool HasRequired<TMetadata>(EntityMetadata metadata, string field)
@@ -280,10 +288,6 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
             .Select(attribute => attribute.RequiredLevel?.Value == AttributeRequiredLevel.ApplicationRequired &&
                 attribute.MaxLength >= minimumLength)
             .ToArray() is [true];
-
-    /// <summary>必要 BigInt 世代與 Fence 欄位須以唯一的 BigInt metadata 讀回。</summary>
-    private static bool HasRequiredBigInt(EntityMetadata metadata, string field) =>
-        HasRequired<BigIntAttributeMetadata>(metadata, field);
 
     /// <summary>Lookup 必須唯一指向候選正式實體，且 Published RequiredLevel 為 ApplicationRequired。</summary>
     private static bool HasRequiredLookup(EntityMetadata metadata, string field, string target) =>

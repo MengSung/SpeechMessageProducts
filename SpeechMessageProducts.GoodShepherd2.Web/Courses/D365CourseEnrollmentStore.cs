@@ -6,8 +6,7 @@
 先依教會＋Contact＋課程讀回原報名。首次建立以 authority RowVersion CAS 更新席次，並在同一 ExecuteTransactionRequest 建立所需學員卡權威映射、new_stor_lessons、
 付費 new_fee 及 CR-A-013 enrollment 列。交易成功後依原 dedupekey 讀回並逐欄核對。付款期限採課程報名截止 UTC，未知付款不由本檔判成成功或拒絕。
 付款更新以 enrollment、fee 與必要時的課程 authority RowVersion 組成同一 ExecuteTransactionRequest。成功付款需符合銀行明示 TWD、金額與原訂單；拒絕需已驗簽原單及已知拒絕碼；未知只更新原案診斷；到期取消只回補尚未送銀行的原席次。
-使用邊界與維護：呼叫端 scope 必須來自 F6/F3；本檔再次驗證固定測試組織、教會、Contact、課程與 Channel。CR-A-013 的旁表、選項及 Active 鍵仍待線 C 發布讀回，
-故此實作只能作離線候選，未讀回前不能在 D365 啟用。使用既有 `new_roll_card`、`new_stor_lessons`、`new_fee` 欄位，不猜未發布的學期 Choice。
+使用邊界與維護：呼叫端 scope 必須來自 F6/F3；本檔再次驗證固定測試組織、教會、Contact、課程與 Channel。CR-A-013 的課程／報名／學籍實體與四把 Active key 已由線 C Published 讀回；付款診斷欄 CR-A-018 尚未讀回，狀態更新會先驗精確 String 長度及選填 RequiredLevel，缺欄即在交易前拒絕。使用既有 `new_roll_card`、`new_stor_lessons`、`new_fee` 欄位，不猜未發布的學期 Choice。
 失敗處理與資源生命週期：每一同步操作由單一 lease helper 擁有並完整等待後釋放；明確 authority／enrollment／fee RowVersion 衝突回 null，由 Core 有界重新讀取，未知提交保留原例外並須沿同一 dedupekey 或原訂單恢復。
 學生卡以教會＋Contact 穩定鍵唯一；只在精確 student-authority duplicate fault 後讀回勝者並最多重組一次原交易。任一其他 duplicate、欄位不符或讀回矛盾皆 fail closed。
 測試方式：Strict SDK 合成測試核對 query scope、交易請求、唯一鍵競爭、完整讀回及 lease 清理；離線測試不代表 goodshepherd20 實機資料或 LiveGS2。
@@ -18,6 +17,7 @@ using System.ServiceModel;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.Enrollment;
@@ -117,6 +117,8 @@ internal sealed class D365CourseEnrollmentStore(IDataverseConnectionManager mana
                 ct.ThrowIfCancellationRequested();
                 var member = expected.Enrollment.Member;
                 RequireCurrentChannel(member, ct);
+                if (stage != CoursePaymentStage.Cancelled)
+                    RequirePublishedProviderEvidenceFields(service);
                 var enrollment = ReadEnrollmentById(service, expected.Enrollment.Id);
                 if (enrollment is null) return null;
                 var current = ProjectPayment(service, enrollment, member);
@@ -224,6 +226,7 @@ internal sealed class D365CourseEnrollmentStore(IDataverseConnectionManager mana
         out int feeIndex, out int authorityIndex)
     {
         ValidatePaymentTransition(expected, stage, status, returnSeat, evidence);
+        ValidateProviderEvidence(evidence);
         if (utcNow.Offset != TimeSpan.Zero || enrollment.Id != expected.Enrollment.Id ||
             authority.Id != RequireAuthority(enrollment).Id || fee?.Id != expected.Enrollment.FeeId ||
             authority.GetAttributeValue<EntityReference>("new_tenantid") is not
@@ -560,6 +563,14 @@ internal sealed class D365CourseEnrollmentStore(IDataverseConnectionManager mana
         {
             return null;
         }
+        catch (FaultException<OrganizationServiceFault> exception)
+        {
+            string keyFields = string.Join(",", key.Keys.OrderBy(name => name, StringComparer.Ordinal));
+            int errorCode = exception.Detail?.ErrorCode ?? 0;
+            throw new InvalidOperationException(
+                $"G2-5 alternate-key read failed for {table} key fields [{keyFields}] with SDK error {errorCode}.",
+                exception);
+        }
     }
 
     /// <summary>依教會＋課程 Active Alternate Key 取得 authority，驗證席次及原版次。</summary>
@@ -717,6 +728,41 @@ internal sealed class D365CourseEnrollmentStore(IDataverseConnectionManager mana
         _ = RowVersion(fee);
     }
 
+    /// <summary>非成功與未知付款結果必須有已發布欄位保存原始非秘密銀行狀態，不得無聲遺失診斷。</summary>
+    private static void RequirePublishedProviderEvidenceFields(IOrganizationService service)
+    {
+        var metadata = service.Execute(new RetrieveEntityRequest
+        {
+            LogicalName = EnrollmentTable,
+            EntityFilters = EntityFilters.Entity | EntityFilters.Attributes,
+            RetrieveAsIfPublished = false
+        }) is RetrieveEntityResponse response ? response.EntityMetadata : null;
+        if (metadata?.LogicalName != EnrollmentTable ||
+            !HasOptionalText(metadata, "new_providerstatus", 64) ||
+            !HasOptionalText(metadata, "new_providercode", 64) ||
+            !HasOptionalText(metadata, "new_providermessage", 400))
+            throw new InvalidOperationException("G2-5 payment evidence fields are not fully Published; checkout remains unavailable.");
+    }
+
+    /// <summary>拒絕超出已發布容量或含控制字元的銀行診斷，不截斷、不改寫原始結果。</summary>
+    private static void ValidateProviderEvidence(CoursePaymentEvidence? evidence)
+    {
+        if (evidence is null) return;
+        if (!ValidProviderText(evidence.ProviderStatus, 64) || !ValidProviderText(evidence.ProviderCode, 64) ||
+            !ValidProviderText(evidence.ProviderMessage, 400))
+            throw new InvalidOperationException("G2-5 payment evidence exceeds its safe Published storage shape.");
+    }
+
+    /// <summary>只接受 null 或有界非控制文字；實際銀行 SDK 仍負責剔除秘密欄位。</summary>
+    private static bool ValidProviderText(string? value, int maximum) =>
+        value is null || value.Length <= maximum && !value.Any(char.IsControl);
+
+    /// <summary>Published 診斷欄必須是精確容量、選填 String，避免把銀行原文寫入錯型或更短欄。</summary>
+    private static bool HasOptionalText(EntityMetadata metadata, string name, int maximum) =>
+        metadata.Attributes?.Count(attribute => attribute?.LogicalName == name &&
+            attribute is StringAttributeMetadata text && text.MaxLength == maximum &&
+            attribute.RequiredLevel?.Value == AttributeRequiredLevel.None) == 1;
+
     /// <summary>解析 Dataverse UserLocal UTC 傳輸值，拒絕本機時間與未定義 DateTime。</summary>
     private static DateTimeOffset ReadUserLocalUtc(Entity row, string field)
     {
@@ -798,7 +844,7 @@ internal sealed class D365CourseEnrollmentStore(IDataverseConnectionManager mana
     /// <summary>有限欄位投影避免從 enrollment 權威列反序列化任意資料。</summary>
     private static ColumnSet EnrollmentColumns() => new("new_tenantid", "new_contactid", "new_courseauthorityid", "new_registrationformid",
         "new_storlessonid", "new_feeid", "new_enrollmentstatus", "new_paymentstage", "new_orderno", "new_feetwd",
-        "new_dueat", "new_requiresapproval", DedupeKeyField, "new_providerstatus", "new_providercode", "new_providermessage", "versionnumber");
+        "new_dueat", "new_requiresapproval", DedupeKeyField, "versionnumber");
 
     /// <summary>有限收費投影不取付款憑證、銀行 token 或付款頁。</summary>
     private static ColumnSet FeeColumns() => new("new_contact_new_fee", "new_disciple_lessons_new_fee", "new_stor_lessons_new_fee",

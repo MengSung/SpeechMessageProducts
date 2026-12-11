@@ -51,7 +51,7 @@ public sealed class D365VenueBookingStoreTests
         Assert.Equal(candidate.Booking.BookingId, booking.Id);
         Assert.Equal(new EntityReference("account", Tenant), booking.GetAttributeValue<EntityReference>("new_tenantid"));
         Assert.Equal(new EntityReference("contact", Contact), booking.GetAttributeValue<EntityReference>("new_requestercontactid"));
-        Assert.Equal(candidate.Booking.RequestKey, booking.GetAttributeValue<Guid>("new_originalrequestid"));
+        Assert.Equal(candidate.Booking.RequestKey.ToString("D"), booking.GetAttributeValue<string>("new_originalrequestid"));
         Assert.Equal(64, booking.GetAttributeValue<string>("new_requestkey")?.Length);
 
         var locks = transaction.Requests.OfType<CreateRequest>()
@@ -304,11 +304,11 @@ public sealed class D365VenueBookingStoreTests
             "new_venuebooking" => CreateEntity(logicalName, "new_venuebookingid", OwnershipTypes.UserOwned,
             [
                 StringField("new_name", 100), StringField("new_purpose", 200), StringField("new_requestkey", 64),
-                GuidField("new_originalrequestid"), LookupField("new_tenantid", "account", true),
+                StringField("new_originalrequestid", 36), LookupField("new_tenantid", "account", true),
                 LookupField("new_venueid", "new_venue", true), LookupField("new_requestercontactid", "contact", true),
                 LookupField("new_approvalid", "new_approval", false), DateField("new_starton"), DateField("new_endon"),
                 DateField("new_holdexpireson"), ChoiceField("new_bookingstatus", 100000000, 100000001, 100000002,
-                    100000003, 100000004, 100000005), BigIntField("new_approvalversion"),
+                    100000003, 100000004, 100000005), StringField("new_approvalversion", 19),
                 IntegerField("new_escalationstage"), IntegerField("new_attendance"), IntegerField("new_quantity"),
                 IntegerField("new_weeklyoccurrences"), StateField("statecode", 0, 1)
             ], Key("new_ak_venuebooking", ["new_requestkey"])),
@@ -323,7 +323,7 @@ public sealed class D365VenueBookingStoreTests
                 StringField("new_name", 100), StringField("new_operationkey", 64),
                 LookupField("new_tenantid", "account", true), LookupField("new_bookingid", "new_venuebooking", true),
                 ChoiceField("new_intentkind", 100000000, 100000001, 100000002, 100000003, 100000004, 100000005,
-                    100000006, 100000007), BigIntField("new_bookingversion")
+                    100000006, 100000007), StringField("new_bookingversion", 19)
             ], Key("new_ak_venueintent", ["new_operationkey"])),
             _ => throw new InvalidOperationException($"Unexpected synthetic metadata request for '{logicalName}'.")
         };
@@ -380,12 +380,6 @@ public sealed class D365VenueBookingStoreTests
 
     /// <summary>建立原生 Dataverse Boolean 欄位 metadata，避免測試替身把型別漂移掩蓋掉。</summary>
     private static BooleanAttributeMetadata BooleanField(string name) => new() { LogicalName = name };
-
-    /// <summary>建立合成 64 位版本欄位metadata。</summary>
-    private static BigIntAttributeMetadata BigIntField(string name) => new() { LogicalName = name };
-
-    /// <summary>建立合成 GUID 欄位metadata，保存原始請求主鍵。</summary>
-    private static UniqueIdentifierAttributeMetadata GuidField(string name) => new() { LogicalName = name };
 
     /// <summary>建立符合候選 UTC 轉換契約的 UserLocal 時間欄位metadata。</summary>
     private static DateTimeAttributeMetadata DateField(string name) => new()

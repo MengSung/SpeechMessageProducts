@@ -10,7 +10,7 @@
  * 未知、明確拒絕、金額不符及查無原單的安全診斷候選以 deterministic EventId 寫入 `new_gs2billingincident`，重播先按原 EventId 讀回且欄位不符即拒絕。
  * D1 marker 與五種日期通知工作採固定帳期和 deterministic JobKey 一併提交，交易後依原鍵讀回；
  * F4 恢復器以 RowVersion 及有限 lease owner／expiry CAS 領取到期或租約逾期工作，並為高次數工作留下人工核對狀態。
- * Core 帳期業務版次使用 CR-A-014 新增的 `new_businessversion` BigInt，與平台 RowVersion CAS 分開保存；
+ * Core 帳期業務版次使用 CR-A-014 新增的 `new_businessversion` String(19) 固定補零十進位字串，與平台 RowVersion CAS 分開保存；
  * 欄位缺失或型別錯誤時，adapter 在付款列查詢前拒絕。
  * 此路徑只有在每次交易都通過 CR-A-014 的 Published metadata／Active key gate 時才可寫入；F4 工作消費／租約續作、
  * 異常收據只在本地暫定 Published shape gate 下提供離線候選，未有 CR-A-014 新鮮已發布讀回；原帳期時區快照仍未完成，故 G4-1 尚未全面接通。
@@ -604,7 +604,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
             metadata.PrimaryIdAttribute != "new_gs2billingeventoutboxid" ||
             metadata.PrimaryNameAttribute != "new_name" || metadata.OwnershipType != OwnershipTypes.OrganizationOwned ||
             metadata.IsAuditEnabled?.Value != true || metadata.IsOptimisticConcurrencyEnabled != true ||
-            !HasRequiredString(metadata, "new_name", 100) || !HasRequiredString(metadata, "new_eventid", 36) ||
+            !HasRequiredString(metadata, "new_name", 100) || !HasGuidString(metadata, "new_eventid", required: true) ||
             !HasRequiredLookup(metadata, "new_tenantid", "account") ||
             !HasRequiredLookup(metadata, "new_billingperiodid", "new_billingperiod") ||
             !HasRequiredLookup(metadata, "new_paymentattemptid", "new_paymentattempt") ||
@@ -648,7 +648,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
             throw new BillingPersistenceContractException("The published payment-attempt readback contract is incomplete.");
     }
 
-    /// <summary>付款事件來源帳期須符合教會、金額、幣別、入帳日期、狀態及獨立 Int64 業務版次契約。</summary>
+    /// <summary>付款事件來源帳期須符合教會、金額、幣別、入帳日期、狀態及 String(19) 固定補零業務版次契約。</summary>
     internal static void RequirePublishedBillingPeriodShape(IOrganizationService service)
     {
         var response = service.Execute(new RetrieveEntityRequest
@@ -662,7 +662,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
             metadata.PrimaryIdAttribute != "new_billingperiodid" ||
             !HasRequiredLookup(metadata, "new_tenantid", "account") ||
             !HasInteger(metadata, "new_amount") || !HasString(metadata, "new_currency", 3) ||
-            !HasRequiredBigInt(metadata, "new_businessversion") ||
+            !HasRequiredString(metadata, "new_businessversion", 19) ||
             !HasUserLocalDateTime(metadata, "new_paidon") ||
             !HasChoice(metadata, "new_periodstatus", 100000000, 100000001, 100000002, 100000003, 100000004, 100000005))
             throw new BillingPersistenceContractException("The published billing-period payment readback contract is incomplete.");
@@ -686,7 +686,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
             !HasRequiredString(metadata, "new_periodkey", 7) || !HasString(metadata, "new_plancode", 32) ||
             !HasInteger(metadata, "new_membercount") || !HasInteger(metadata, "new_amount") ||
             !HasString(metadata, "new_currency", 3) || !HasRequiredUserLocalDateTime(metadata, "new_dueon") ||
-            !HasRequiredString(metadata, "new_timezoneid", 80) || !HasRequiredBigInt(metadata, "new_businessversion") ||
+            !HasRequiredString(metadata, "new_timezoneid", 80) || !HasRequiredString(metadata, "new_businessversion", 19) ||
             !HasRequiredBoolean(metadata, "new_timelineopened") ||
             !HasChoice(metadata, "new_periodstatus", 100000000, 100000001, 100000002, 100000003, 100000004, 100000005) ||
             metadata.Keys?.Count(key => key.LogicalName == "new_ak_billingperiod") != 1 ||
@@ -718,7 +718,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
             !HasRequiredChoice(metadata, "new_status", TimelineJobPending, TimelineJobProcessing,
                 TimelineJobCompleted, TimelineJobFailed) ||
             !HasRequiredInteger(metadata, "new_retrycount") ||
-            !HasString(metadata, "new_claimoperationid", 36) || !HasUserLocalDateTime(metadata, "new_leaseexpireson") ||
+            !HasGuidString(metadata, "new_claimoperationid", required: false) || !HasUserLocalDateTime(metadata, "new_leaseexpireson") ||
             !HasString(metadata, "new_failurecode", 64) ||
             !HasLookup(metadata, "new_channelid", "new_linechannel") || !HasString(metadata, "new_bindingversion", 64) ||
             metadata.Keys?.Count(key => key.LogicalName == "new_ak_gs2billingjob_jobkey") != 1 ||
@@ -731,6 +731,12 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
     private static bool HasRequiredString(EntityMetadata entity, string name, int maxLength) =>
         entity.Attributes?.OfType<StringAttributeMetadata>().SingleOrDefault(attribute => attribute.LogicalName == name)
             is { MaxLength: var length, RequiredLevel.Value: AttributeRequiredLevel.ApplicationRequired } && length == maxLength;
+
+    /// <summary>新建 GUID 欄固定使用 String(36) D 格式；必填／選填狀態與 Published RequiredLevel 完全相符。</summary>
+    private static bool HasGuidString(EntityMetadata entity, string name, bool required) =>
+        entity.Attributes?.OfType<StringAttributeMetadata>().SingleOrDefault(attribute => attribute.LogicalName == name)
+            is { MaxLength: 36, RequiredLevel.Value: var level } &&
+            level == (required ? AttributeRequiredLevel.ApplicationRequired : AttributeRequiredLevel.None);
 
     /// <summary>Lookup 必須只有一個正式目標且是 ApplicationRequired，避免跨實體或空歸屬事件。</summary>
     private static bool HasRequiredLookup(EntityMetadata entity, string name, string target) =>
@@ -752,6 +758,21 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
         entity.Attributes?.OfType<StringAttributeMetadata>().SingleOrDefault(attribute => attribute.LogicalName == name)
             is { MaxLength: var length } && length == maxLength;
 
+    /// <summary>將正業務版次轉成 D365 可新增的固定 19 位十進位文字欄位。</summary>
+    internal static string FormatD19(long value)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+        return value.ToString("D19", CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>拒絕未補零、非數字、非正值或超出 Int64 的版次文字。</summary>
+    internal static bool TryReadD19(string? value, out long parsed)
+    {
+        parsed = 0;
+        return value is { Length: 19 } && long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out parsed) &&
+            parsed > 0 && string.Equals(value, FormatD19(parsed), StringComparison.Ordinal);
+    }
+
     /// <summary>既有入帳時間欄須為唯一 UserLocal DateAndTime，是否有值由已付款帳期資料列驗證。</summary>
     private static bool HasUserLocalDateTime(EntityMetadata entity, string name) =>
         entity.Attributes?.OfType<DateTimeAttributeMetadata>().SingleOrDefault(attribute => attribute.LogicalName == name)
@@ -760,11 +781,6 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
     /// <summary>事件金額須是可無損保存的 Whole Number 欄位。</summary>
     private static bool HasRequiredInteger(EntityMetadata entity, string name) =>
         entity.Attributes?.OfType<IntegerAttributeMetadata>().SingleOrDefault(attribute => attribute.LogicalName == name)
-            is { RequiredLevel.Value: AttributeRequiredLevel.ApplicationRequired };
-
-    /// <summary>獨立業務版次使用必填 Int64，不能以系統 versionnumber 或 RowVersion 字串代替。</summary>
-    private static bool HasRequiredBigInt(EntityMetadata entity, string name) =>
-        entity.Attributes?.OfType<BigIntAttributeMetadata>().SingleOrDefault(attribute => attribute.LogicalName == name)
             is { RequiredLevel.Value: AttributeRequiredLevel.ApplicationRequired };
 
     /// <summary>逐欄驗證候選付款異常收據的 Published shape 與唯一事件鍵。</summary>
@@ -780,7 +796,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
         if (metadata is null || metadata.LogicalName != IncidentEntity ||
             metadata.PrimaryIdAttribute != "new_gs2billingincidentid" || metadata.PrimaryNameAttribute != "new_name" ||
             metadata.OwnershipType != OwnershipTypes.OrganizationOwned || metadata.IsAuditEnabled?.Value != true ||
-            !HasRequiredString(metadata, "new_name", 100) || !HasRequiredString(metadata, "new_eventid", 36) ||
+            !HasRequiredString(metadata, "new_name", 100) || !HasGuidString(metadata, "new_eventid", required: true) ||
             !HasRequiredLookup(metadata, "new_tenantid", "account") ||
             !HasRequiredString(metadata, "new_merchantorderno", 40) ||
             !HasRequiredChoice(metadata, "new_incidentstatus", 100000000, 100000001, 100000002, 100000003) ||
@@ -973,7 +989,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
             ["new_dueon"] = dueAt,
             ["new_timezoneid"] = cycle.Input.TimeZoneId,
             ["new_periodstatus"] = new OptionSetValue(100000000),
-            ["new_businessversion"] = 1L,
+            ["new_businessversion"] = FormatD19(1),
             ["new_timelineopened"] = false
         };
         return new CreateRequest { Target = row };
@@ -1252,7 +1268,8 @@ internal sealed class D365BillingTransaction : IBillingTransaction
         var period = service.Retrieve("new_billingperiod", periodId,
             new ColumnSet("new_tenantid", "new_amount", "new_currency", "new_periodstatus", "new_paidon",
                 "new_businessversion"));
-        long version = period.GetAttributeValue<long?>("new_businessversion") ?? 0;
+        if (!D365BillingAuthority.TryReadD19(period.GetAttributeValue<string>("new_businessversion"), out long version))
+            throw ContractGap();
         if (period is not { LogicalName: "new_billingperiod", Id: var actualPeriodId } || actualPeriodId != periodId ||
             period.GetAttributeValue<EntityReference>("new_tenantid") is not
                 { LogicalName: "account", Id: var periodTenant } || periodTenant != scope.TenantId ||
@@ -1283,11 +1300,13 @@ internal sealed class D365BillingTransaction : IBillingTransaction
     /// </summary>
     public bool TryUpdateOrder(BillingOrder updated, long expectedVersion)
     {
-        if (paymentAttempt is null || billingPeriod is null || pendingPaidOrder is not null ||
+        if (paymentAttempt is null || billingPeriod is null || pendingPaidOrder is not null)
+            throw ContractGap();
+        if (!D365BillingAuthority.TryReadD19(billingPeriod.GetAttributeValue<string>("new_businessversion"), out long actualVersion) ||
             updated.Scope != scope || updated.BillId != billingPeriod.Id ||
             updated.OrderNo != paymentAttempt.GetAttributeValue<string>("new_merchantorderno") ||
             updated.Status != BillingPaymentStatus.Paid || updated.Version != checked(expectedVersion + 1) ||
-            expectedVersion != billingPeriod.GetAttributeValue<long?>("new_businessversion") ||
+            expectedVersion != actualVersion ||
             string.IsNullOrWhiteSpace(paymentAttempt.RowVersion) || string.IsNullOrWhiteSpace(billingPeriod.RowVersion))
             throw ContractGap();
 
@@ -1295,7 +1314,7 @@ internal sealed class D365BillingTransaction : IBillingTransaction
         {
             RowVersion = billingPeriod.RowVersion,
             ["new_periodstatus"] = new OptionSetValue(PaidPeriodStatus),
-            ["new_businessversion"] = updated.Version
+            ["new_businessversion"] = D365BillingAuthority.FormatD19(updated.Version)
         };
         billingPeriodUpdate = new UpdateRequest { Target = periodTarget };
         billingPeriodUpdate.Parameters["ConcurrencyBehavior"] = ConcurrencyBehavior.IfRowVersionMatches;
@@ -1653,7 +1672,8 @@ internal sealed class D365BillingTransaction : IBillingTransaction
         string? currency = row.GetAttributeValue<string>("new_currency");
         string? timeZoneId = row.GetAttributeValue<string>("new_timezoneid");
         DateTime? dueOnValue = row.GetAttributeValue<DateTime?>("new_dueon");
-        long? businessVersion = row.GetAttributeValue<long?>("new_businessversion");
+        long? businessVersion = D365BillingAuthority.TryReadD19(row.GetAttributeValue<string>("new_businessversion"), out long parsedBusinessVersion)
+            ? parsedBusinessVersion : null;
         bool? timelineOpened = row.GetAttributeValue<bool?>("new_timelineopened");
         int? periodStatus = row.GetAttributeValue<OptionSetValue>("new_periodstatus")?.Value;
         DateTime periodStart = default;
