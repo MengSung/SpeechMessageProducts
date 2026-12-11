@@ -119,3 +119,11 @@ ew_isemployee=true 僅供範本選取，法律適用及生效日仍待教會確�
 - Deployment.Tests Release/net10.0 為 4,218 通過、42 略過、0 失敗。既有部署及 LiveGS2 略過項未計為通過。
 - 檔案說明檢查 3,347／0 通過。
 - 本輪沒有建立業務資料列。有效群組來源映射、正式資料端、交易容量及 LiveGS2 仍未驗證。外部雙模型審查因供應商額度不足尚未完成。
+
+
+## 2026-12-11 12:51 Asia/Taipei｜CR-A-013 Published 讀回
+
+- Fresh plan contained zero operations. Apply and verify both returned 0, and before/after metadata SHA-256 matched. The three entities and four alternate keys were read back as Published/Active.
+- Candidate min/max values for three Integer columns were removed because the server metadata has no corresponding bounds. Their numeric ranges remain application validation.
+- Deployment.Tests Release/net10.0 passed 4,218, skipped 42, failed 0. File documentation passed 3,347/0. Skipped tests are not counted as passes.
+- No business rows were created. External dual-model review remains incomplete because provider quota was unavailable.

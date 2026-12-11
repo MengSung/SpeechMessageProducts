@@ -43,6 +43,15 @@ public sealed class CrA013CourseAuthoritySchemaTests
 
         Assert.Equal(CrA013CourseChangeOrder.Scope, definition.PhaseScope);
         Assert.Equal(ExpectedEntities, definition.Entities.Select(entity => entity.LogicalName).OrderBy(name => name));
+        var publishedIntegerFields = definition.Entities.SelectMany(entity => entity.Fields)
+            .Where(field => field.LogicalName is "new_capacity" or "new_reservedcount" or "new_feetwd")
+            .ToArray();
+        Assert.Equal(3, publishedIntegerFields.Length);
+        Assert.All(publishedIntegerFields, field =>
+        {
+            Assert.Null(field.Minimum);
+            Assert.Null(field.Maximum);
+        });
         Assert.All(definition.Entities, entity =>
         {
             Assert.True(entity.IsNew);

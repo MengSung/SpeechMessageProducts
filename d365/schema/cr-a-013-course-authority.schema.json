@@ -19,8 +19,8 @@
         { "logicalName": "new_tenantid", "displayName": "教會", "type": "lookup", "phase": 10, "target": "account", "cascadeMerge": "Cascade", "required": true },
         { "logicalName": "new_coursetype", "displayName": "課程類型", "type": "choice", "phase": 10, "required": true, "options": [{ "value": 100000000, "label": "既有 new_disciple_lessons" }] },
         { "logicalName": "new_courseid", "displayName": "正式課程識別碼", "type": "string", "phase": 10, "maxLength": 36, "required": true },
-        { "logicalName": "new_capacity", "displayName": "名額上限", "type": "integer", "phase": 10, "minimum": 1, "maximum": 2147483647, "required": true },
-        { "logicalName": "new_reservedcount", "displayName": "已保留名額", "type": "integer", "phase": 10, "minimum": 0, "maximum": 2147483647, "required": true },
+        { "logicalName": "new_capacity", "displayName": "名額上限", "type": "integer", "phase": 10, "required": true },
+        { "logicalName": "new_reservedcount", "displayName": "已保留名額", "type": "integer", "phase": 10, "required": true },
         { "logicalName": "new_requiresapproval", "displayName": "需要審核", "type": "boolean", "phase": 10, "required": true, "options": [{ "value": 0, "label": "否" }, { "value": 1, "label": "是" }] },
         { "logicalName": "new_scopekey", "displayName": "教會課程範圍鍵", "type": "string", "phase": 10, "maxLength": 100, "required": true },
         { "logicalName": "new_createkey", "displayName": "課程建立冪等鍵", "type": "string", "phase": 10, "maxLength": 36, "required": true }
@@ -50,7 +50,7 @@
         { "logicalName": "new_enrollmentstatus", "displayName": "報名狀態", "type": "choice", "phase": 10, "required": true, "options": [{ "value": 100000000, "label": "未繳" }, { "value": 100000001, "label": "已繳" }, { "value": 100000002, "label": "待審核" }, { "value": 100000003, "label": "已報名" }, { "value": 100000004, "label": "已取消" }] },
         { "logicalName": "new_paymentstage", "displayName": "付款階段", "type": "choice", "phase": 10, "required": true, "options": [{ "value": 100000000, "label": "未送出" }, { "value": 100000001, "label": "結果未知" }, { "value": 100000002, "label": "已確認" }, { "value": 100000003, "label": "已拒絕" }, { "value": 100000004, "label": "已取消" }] },
         { "logicalName": "new_orderno", "displayName": "商戶訂單編號", "type": "string", "phase": 10, "maxLength": 32 },
-        { "logicalName": "new_feetwd", "displayName": "新台幣費用", "type": "integer", "phase": 10, "minimum": 0, "maximum": 2147483647, "required": true },
+        { "logicalName": "new_feetwd", "displayName": "新台幣費用", "type": "integer", "phase": 10, "required": true },
         { "logicalName": "new_dueat", "displayName": "付款期限", "type": "datetime", "phase": 10, "behavior": "UserLocal", "format": "DateAndTime", "required": true },
         { "logicalName": "new_requiresapproval", "displayName": "需要審核", "type": "boolean", "phase": 10, "required": true, "options": [{ "value": 0, "label": "否" }, { "value": 1, "label": "是" }] },
         { "logicalName": "new_dedupekey", "displayName": "報名冪等鍵", "type": "string", "phase": 10, "maxLength": 100, "required": true }
