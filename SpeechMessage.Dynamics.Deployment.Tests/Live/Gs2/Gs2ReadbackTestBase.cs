@@ -3,9 +3,10 @@
 
 目的與定位：本檔是 G1-0b、G1-8、G2-0 與 G2-2 資料讀回測試的實機執行層，將固定測試組織、協作鎖、
 部署 SDK 租約、精確資料識別與操作證據集中在同一個有界案例內。
-主要功能與流程：先檢查 opt-in 及目標白名單，再以只讀控制代碼核對線 C 的 D365
+主要功能與流程：先檢查 opt-in 及目標白名單，再以只讀控制代碼核對該工作包 owner 的 D365
 鎖，借用既有部署組態與組織寫入鎖；連線後先驗證伺服器身分，再進行已發布 metadata
-或資料操作。資料驗收在送出前取得每筆資料正式主鍵、驗證查無舊列並寫入唯一證據；G2-2
+或資料操作。G2-2 移交線 B 後只接受 lane B 持有的 D365 鎖，其他既有工作包仍核對 lane C。
+資料驗收在送出前取得每筆資料正式主鍵、驗證查無舊列並寫入唯一證據；G2-2
 先以單一交易建立合成列，於交易外只讀明列的已發布 SavedQuery，再以獨立交易精確清理。
 `querytype` 依系統欄位的 Int32 wire type 比對，原 FetchXML 限定本輪單一主鍵。
 發布前診斷只保存指定欄位、鍵、雙端關聯的純值或同表欄位序號，供離線重播服務端預設。
@@ -308,6 +309,32 @@ internal sealed partial class Gs2ReadbackTestBase
         return chosen;
     }
 
+    /// <summary>讀取線 B 已由 F12 建立的 g201–g299 測試教會；不得由此測試直接建立或刪除 Account。</summary>
+    internal Entity ReadConfirmedLaneBTestTenant(string code)
+    {
+        if (code is null || code.Length != 4 || code[0] != 'g' ||
+            !int.TryParse(code.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out var number) ||
+            number is < 201 or > 299)
+            throw new ReadbackFailure("lane B F12 tenant code range");
+
+        cancellationToken.ThrowIfCancellationRequested();
+        var manifest = TestTenantManifest.Load(Path.Combine(DeploymentCli.FindRepositoryRoot(), "artifacts"),
+            OrganizationName, code);
+        Require(manifest.Product == "GoodShepherd2" && manifest.CreationOutcome == TestTenantCreationOutcome.Confirmed &&
+            manifest.Records.Any(record => record.EntityLogicalName == "account" && record.Id == manifest.TenantId),
+            "lane B confirmed F12 tenant manifest");
+        var tenant = service.Retrieve("account", manifest.TenantId,
+            new ColumnSet("new_tenantcode", "new_istenant", "new_istesttenant", "new_product", "statecode"));
+        cancellationToken.ThrowIfCancellationRequested();
+        Require(tenant is { LogicalName: "account" } && tenant.Id == manifest.TenantId &&
+            tenant.GetAttributeValue<string>("new_tenantcode") == code &&
+            tenant.GetAttributeValue<string>("new_product") == "GoodShepherd2" &&
+            tenant.GetAttributeValue<OptionSetValue>("new_istenant")?.Value == 100000001 &&
+            tenant.GetAttributeValue<OptionSetValue>("new_istesttenant")?.Value == 100000001 &&
+            tenant.GetAttributeValue<OptionSetValue>("statecode")?.Value == 0, "lane B active F12 test tenant");
+        return tenant;
+    }
+
     /// <summary>先檢查候選主鍵及寫前證據，送出一次自清理 SDK 交易；終態確認有獨立時間預算且永不重送寫入。</summary>
     internal void ExecuteSelfCleaning(IReadOnlyList<Entity> candidates, ExecuteTransactionRequest transaction,
         Action<OrganizationResponse> inspectSuccess, Func<Exception, bool>? acceptExpectedRollback = null)
@@ -473,14 +500,15 @@ internal sealed partial class Gs2ReadbackTestBase
 
     /// <summary>
     /// 只讀固定 G2-2 已發布 SavedQuery。系統欄 querytype 必須以 Int32 0 表示 system view，
-    /// statecode 仍以 OptionSetValue 讀取；再把本輪合成列的正式主鍵加成根層 AND 條件。
-    /// 來源 View 只接受明列實體與名稱，必須唯一、啟用且為系統檢視；回傳請求不保留 SDK 列，
-    /// 呼叫端只把單筆範圍查詢放進自清理交易，並以資料列主鍵驗證成員資格。
+    /// statecode 仍以 OptionSetValue 讀取。因 D365 9.1 的原 FetchXML fault 在核定時間盒內未能
+    /// 定因，本 helper 不再執行 FetchXML，而以兩組固定用途的 QueryExpression 條件重播已知案例，
+    /// 並加上本輪正式主鍵。來源 View 只接受明列實體與名稱，必須唯一、啟用且為系統檢視；
+    /// 查詢只讀單一列且不保留 SDK Entity，候選由呼叫端使用同輪原子交易建立與清理。
     /// </summary>
     /// <param name="entity">核准的關懷任務或祝福記錄實體。</param>
     /// <param name="viewName">該實體在本輪核定清冊中的精確已發布檢視名稱。</param>
     /// <param name="recordId">本輪新建候選列的正式主鍵。</param>
-    /// <returns>以發布 FetchXML 限定單一本輪主鍵的唯讀查詢請求。</returns>
+    /// <returns>以核定 QueryExpression 範本及單一本輪主鍵限定的唯讀查詢請求。</returns>
     internal RetrieveMultipleRequest ReadPublishedViewMatchRequest(string entity, string viewName, Guid recordId)
     {
         var primaryId = (entity, viewName) switch
@@ -513,19 +541,39 @@ internal sealed partial class Gs2ReadbackTestBase
             view.GetAttributeValue<OptionSetValue>("statecode")?.Value == 0 &&
             !string.IsNullOrWhiteSpace(fetchXml), "G2-2 published system view identity");
 
-        var scopedFetchXml = G2ViewReadbackScope.ConstrainToRecordId(fetchXml!, entity, primaryId, recordId);
-        return new RetrieveMultipleRequest { Query = new FetchExpression(scopedFetchXml) };
+        var observedUtc = DateTime.UtcNow;
+        var scopedQuery = new QueryExpression(entity)
+        {
+            ColumnSet = new ColumnSet(primaryId),
+            TopCount = 2
+        };
+        scopedQuery.Criteria.AddCondition(primaryId, ConditionOperator.Equal, recordId);
+        scopedQuery.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
+        switch ((entity, viewName))
+        {
+            case ("new_caretask", "逾期關懷任務"):
+                scopedQuery.Criteria.AddCondition("new_taskstatus", ConditionOperator.In, 100000000, 100000003);
+                scopedQuery.Criteria.AddCondition("new_dueon", ConditionOperator.LessEqual, observedUtc);
+                break;
+            case ("new_greetinglog", "本年祝福"):
+                scopedQuery.Criteria.AddCondition("new_year", ConditionOperator.Equal, observedUtc.Year);
+                break;
+            default:
+                throw new ReadbackFailure("G2-2 published view allowlist");
+        }
+
+        return new RetrieveMultipleRequest { Query = scopedQuery };
     }
 
     /// <summary>
-    /// 執行已通過 entity／view 白名單與正式 SavedQuery 核對的單主鍵讀取，並只回傳命中布林值。
-    /// 先保存 FetchXML 純值供故障重現；例外摘要只含固定 SDK 型別與數字錯誤碼，不含伺服器本文。
+    /// 執行已通過 entity／view 白名單與正式 SavedQuery 核對的單主鍵 QueryExpression，並只回傳命中布林值。
+    /// 先保存查詢的欄位、運算子與純值供故障重現；例外摘要只含固定 SDK 型別與數字錯誤碼，不含伺服器本文。
     /// </summary>
     internal bool PublishedViewContains(string entity, string viewName, Guid recordId)
     {
         var request = ReadPublishedViewMatchRequest(entity, viewName, recordId);
-        if (request.Query is not FetchExpression fetch)
-            throw new ReadbackFailure("G2-2 fetch expression identity");
+        if (request.Query is not QueryExpression query)
+            throw new ReadbackFailure("G2-2 query expression identity");
 
         var evidenceDirectory = Path.Combine(artifactRoot, Guid.NewGuid().ToString("N"));
         SchemaDeploymentCli.EnsureNoLinks(evidenceDirectory);
@@ -534,7 +582,19 @@ internal sealed partial class Gs2ReadbackTestBase
             Entity = entity,
             ViewName = viewName,
             RecordId = recordId,
-            FetchXml = fetch.Query,
+            Query = new
+            {
+                query.EntityName,
+                Columns = query.ColumnSet.Columns,
+                query.TopCount,
+                CriteriaOperator = query.Criteria.FilterOperator.ToString(),
+                Conditions = query.Criteria.Conditions.Select(condition => new
+                {
+                    condition.AttributeName,
+                    Operator = condition.Operator.ToString(),
+                    Values = condition.Values.ToArray()
+                }).ToArray()
+            },
             ObservedUtc = DateTimeOffset.UtcNow
         });
 
@@ -658,7 +718,7 @@ internal sealed partial class Gs2ReadbackTestBase
         return summary.Length == 0 ? failure.GetType().Name : failure.GetType().Name + "; " + summary;
     }
 
-    /// <summary>讀取固定工作包鎖，拒絕舊格式鎖同存或任意擴張的 owner；成功後只允許其他讀者共用 handle。</summary>
+    /// <summary>依目前包 owner 讀取固定工作包鎖，拒絕舊格式鎖或錯線 owner，成功後只借用唯讀 handle。</summary>
     private static FileStream OpenLaneLock(string directory, string workPackage)
     {
         var legacy = Path.Combine(directory, "test-env.lock");
@@ -674,12 +734,12 @@ internal sealed partial class Gs2ReadbackTestBase
             var content = reader.ReadToEnd().TrimStart('\uFEFF').TrimEnd('\r', '\n');
             var fields = content.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             Require(!content.Contains('\r', StringComparison.Ordinal) && !content.Contains('\n', StringComparison.Ordinal) &&
-                fields.Length == 5 && fields[0] == "lane=C" && fields[1] == "wp=" + workPackage &&
+                fields.Length == 5 && fields[0] == ExpectedLaneOwner(workPackage) && fields[1] == "wp=" + workPackage &&
                 fields[2].StartsWith("start=", StringComparison.Ordinal) &&
                 DateTime.TryParseExact(fields[2][6..] + " " + fields[3], "yyyy-MM-dd HH:mm",
                     CultureInfo.InvariantCulture, DateTimeStyles.None, out _) &&
                 fields[4].StartsWith("purpose=", StringComparison.Ordinal) && fields[4].Length > "purpose=".Length &&
-                !fields[4].Any(char.IsControl), "lane C readback lock owner");
+                !fields[4].Any(char.IsControl), "work-package readback lock owner");
             return stream;
         }
         catch
@@ -688,6 +748,14 @@ internal sealed partial class Gs2ReadbackTestBase
             throw;
         }
     }
+
+    /// <summary>G2-2 依使用者移交由線 B 執行；本基底中其餘核定實機包仍由線 C 擁有。</summary>
+    internal static string ExpectedLaneOwner(string workPackage) => workPackage switch
+    {
+        "G2-2" => "lane=B",
+        "G1-0b" or "G1-7" or "G1-8" or "G2-0" => "lane=C",
+        _ => throw new ArgumentOutOfRangeException(nameof(workPackage))
+    };
 
     /// <summary>只攜帶測試程式產生的固定斷言名稱或合成證據 ID，從不攜帶原始 SDK 訊息。</summary>
     private sealed class ReadbackFailure(string description) : Exception(description);

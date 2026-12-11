@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：本測試檔驗證 G2-2 已發布關懷及祝福檢視對合成資料的實際篩選，並驗證 FetchXML 範圍轉換器保留原查詢條件且只命中本輪正式主鍵。
-主要功能與流程：離線案例以合成 SDK 驗證 Published SavedQuery 的實體、名稱、系統檢視與啟用條件；系統欄 `querytype` 以 Int32 讀回，`statecode` 仍使用 OptionSetValue。並以合成 XML 驗證根層 AND 主鍵限制、拒絕實體不符、連結實體、空主鍵、DTD 及無效 XML。交易 fault 案例注入 SDK 失敗並核對診斷只輸出數字錯誤碼與請求序號。另以合成資料端驗證建立交易、外部唯讀檢視查詢、清理交易的先後及失敗清理。LiveGS2 案例明確要求 `GS2_D365_READBACK=G2-2`；一項只讀案例先以隨機不存在主鍵核對發布檢視，另一項以原子建立交易建立合成候選、在交易外查詢，再以獨立 Delete 交易回收候選。
+主要功能與流程：離線案例以合成 SDK 驗證 Published SavedQuery 的實體、名稱、系統檢視與啟用條件；系統欄 `querytype` 以 Int32 讀回，`statecode` 仍使用 OptionSetValue。因 D365 9.1 上 FetchXML 曾回報 0x80040203／0x80040216 且兩小時時間盒內未能確認根因，LiveGS2 在核對唯一啟用系統檢視後改用固定白名單 QueryExpression 重播期限／年度條件及本輪主鍵；證據保存查詢純值，不執行原 FetchXML。仍保留 FetchXML 範圍轉換器的離線安全案例。交易 fault 案例注入 SDK 失敗並核對診斷只輸出數字錯誤碼與請求序號。另以合成資料端驗證建立交易、外部唯讀查詢、清理交易的先後及失敗清理。LiveGS2 明確要求 `GS2_D365_READBACK=G2-2`；一項只讀案例使用隨機不存在主鍵，另一項以原子建立交易建立合成候選、在交易外查詢，再以獨立 Delete 交易回收候選。
 使用邊界與維護：View 實體及名稱採固定白名單，檢視必須唯一、啟用且為系統檢視。查詢只加本輪主鍵，不回顯其他教會或 Contact 資料。候選資料使用本線預留代碼、獨立 GUID 與合成名稱。交易或 SDK 結果不確定時不重送建立，測試基底按原主鍵確認零殘留並保留錯誤類型。
 資源與驗證：鎖、使用者組態、SDK lease、取消來源及證據目錄由 Gs2ReadbackTestBase 持有並依反序釋放；SDK 呼叫與整案均有時限，不建立背景工作或跨案例快取。交易故障測試使用案例擁有的臨時目錄並在 finally 回收。離線測試只證明轉換器與診斷契約，LiveGS2 才能證明 D365 發布檢視結果，兩者不可互相代替。
 */
@@ -20,12 +20,21 @@ using Xunit;
 
 namespace SpeechMessage.Dynamics.Deployment.Tests.Live.Gs2;
 
-/// <summary>保護 G2 view scoped query 對原始 FetchXML 語意與單列範圍的安全轉換。</summary>
+/// <summary>保護 G2 查詢轉接、移交後線 B 鎖 owner 及單列隔離契約。</summary>
 public sealed class G2ViewScenarioReadbackTests
 {
-    /// <summary>確認 helper 以 Int32 讀回系統檢視類型、只選唯一啟用檢視，並在 FetchXML 加入本輪主鍵範圍。</summary>
+    /// <summary>G2-2 已移交線 B，讀回測試只接受 B 的鎖；仍屬線 C 的包維持 C owner。</summary>
     [Fact]
-    public void ReadPublishedViewMatchRequest_UsesExactSystemViewAndScopedFetchXml()
+    public void ReadbackLockOwner_UsesCurrentG2TransferLane()
+    {
+        Assert.Equal("lane=B", Gs2ReadbackTestBase.ExpectedLaneOwner("G2-2"));
+        Assert.Equal("lane=C", Gs2ReadbackTestBase.ExpectedLaneOwner("G2-0"));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Gs2ReadbackTestBase.ExpectedLaneOwner("G2-3"));
+    }
+
+    /// <summary>確認 helper 唯一讀回啟用系統檢視後，使用有界 QueryExpression 重播固定條件及本輪主鍵。</summary>
+    [Fact]
+    public void ReadPublishedViewMatchRequest_UsesExactSystemViewAndScopedQueryExpression()
     {
         var recordId = Guid.Parse("8b4b05bd-29f9-4e56-a4d1-a4135218b632");
         var view = new Entity("savedquery", Guid.Parse("60de0e27-93e4-4ddd-8b2f-13adfc580104"))
@@ -63,16 +72,16 @@ public sealed class G2ViewScenarioReadbackTests
         Assert.Equal("statecode", service.LastQuery.Criteria.Conditions[3].AttributeName);
         Assert.Equal(0, service.LastQuery.Criteria.Conditions[3].Values[0]);
 
-        var fetch = Assert.IsType<FetchExpression>(request.Query).Query;
-        var root = XDocument.Parse(fetch).Root!;
-        var entity = Assert.Single(root.Elements("entity"));
-        Assert.Contains(entity.Elements("filter"), filter => (string?)filter.Attribute("type") == "or" &&
-            filter.Elements("condition").Count() == 2);
-        var idFilter = Assert.Single(entity.Elements("filter"), filter =>
-            filter.Elements("condition").Any(condition => (string?)condition.Attribute("attribute") == "new_caretaskid"));
-        var idCondition = Assert.Single(idFilter.Elements("condition"));
-        Assert.Equal("and", (string?)idFilter.Attribute("type"));
-        Assert.Equal(recordId.ToString("D"), (string?)idCondition.Attribute("value"));
+        var scoped = Assert.IsType<QueryExpression>(request.Query);
+        Assert.Equal("new_caretask", scoped.EntityName);
+        Assert.Equal(2, scoped.TopCount);
+        Assert.Equal("new_caretaskid", Assert.Single(scoped.ColumnSet.Columns));
+        Assert.Equal(LogicalOperator.And, scoped.Criteria.FilterOperator);
+        Assert.Collection(scoped.Criteria.Conditions,
+            condition => { Assert.Equal("new_caretaskid", condition.AttributeName); Assert.Equal(recordId, condition.Values[0]); },
+            condition => { Assert.Equal("statecode", condition.AttributeName); Assert.Equal(ConditionOperator.Equal, condition.Operator); Assert.Equal(0, condition.Values[0]); },
+            condition => { Assert.Equal("new_taskstatus", condition.AttributeName); Assert.Equal(ConditionOperator.In, condition.Operator); Assert.Equal(100000000, condition.Values[0]); Assert.Equal(100000003, condition.Values[1]); },
+            condition => { Assert.Equal("new_dueon", condition.AttributeName); Assert.Equal(ConditionOperator.LessEqual, condition.Operator); Assert.IsType<DateTime>(condition.Values[0]); });
     }
 
     /// <summary>缺少或以錯誤 SDK 型別表示的 querytype 必須拒絕，不能假定該列是系統檢視。</summary>
@@ -91,9 +100,9 @@ public sealed class G2ViewScenarioReadbackTests
         Assert.Equal("G2-2 published system view identity", error.Message);
     }
 
-    /// <summary>Published view 查詢失敗時保存 FetchXML 證據，輸出只含安全錯誤類型與證據位置。</summary>
+    /// <summary>QueryExpression 查詢失敗時保存不含個資的條件證據，錯誤只含安全型別與證據位置。</summary>
     [Fact]
-    public void PublishedViewContains_PreservesScopedFetchXmlWhenSdkQueryFails()
+    public void PublishedViewContains_PreservesScopedQueryWhenSdkQueryFails()
     {
         var artifactRoot = Path.Combine(Path.GetTempPath(), "Gs2ReadbackTest-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(artifactRoot);
@@ -110,6 +119,8 @@ public sealed class G2ViewScenarioReadbackTests
             var evidencePath = Assert.Single(Directory.GetFiles(artifactRoot, "g2-2-view-query.json", SearchOption.AllDirectories));
             var evidence = File.ReadAllText(evidencePath);
             Assert.Contains("new_caretaskid", evidence, StringComparison.Ordinal);
+            Assert.Contains("new_dueon", evidence, StringComparison.Ordinal);
+            Assert.DoesNotContain("FetchXml", evidence, StringComparison.Ordinal);
             Assert.DoesNotContain("private server message", error.Message, StringComparison.Ordinal);
         }
         finally
@@ -414,7 +425,7 @@ public sealed class G2ViewScenarioReadbackFactAttribute : FactAttribute
     }
 }
 
-    /// <summary>以同組織正式 SavedQuery 執行期限及年度情境，先原子建立候選、外部唯讀查詢，再精確清理。</summary>
+    /// <summary>以線 B 已由 F12 建立的 g201 教會重播期限及年度情境，建立合成列後唯讀查詢並精確清理。</summary>
 [Trait("Category", "LiveGS2")]
 [Trait("Kind", "D365Readback")]
 [Trait("WP", "G2-2")]
@@ -435,21 +446,20 @@ public sealed class G2ViewScenarioLiveReadbackTests
             Assert.False(probe.PublishedViewContains("new_caretask", "逾期關懷任務", unknownId)), "G2-2");
     }
 
-    /// <summary>測試已逾期、未逾期、已結案與當年祝福列均依實際發布檢視 FetchXML 篩選。</summary>
+    /// <summary>測試已逾期、未逾期、已結案與當年祝福列符合固定 QueryExpression 條件並只清理本輪 Contact 與子列。</summary>
     [G2ViewScenarioReadbackFact]
     public void G2_2_PublishedViews_FilterScopedRowsAndCleanInOneTransaction()
     {
         Gs2ReadbackTestBase.Run("goodshepherd20", probe =>
         {
-            var tenantCode = probe.FindUnusedTenantCodes(1)[0];
-            var tenant = CreateTenant(tenantCode);
+            var tenant = probe.ReadConfirmedLaneBTestTenant("g201");
             var contact = CreateContact(tenant);
             var now = DateTime.UtcNow;
             var overdue = CreateCareTask(tenant, contact, UniqueWeek(now.AddDays(-7)), now.AddDays(-2), OpenStatus);
             var future = CreateCareTask(tenant, contact, UniqueWeek(now.AddDays(2)), now.AddDays(2), OpenStatus);
             var completed = CreateCareTask(tenant, contact, UniqueWeek(now.AddDays(-14)), now.AddDays(-3), CompletedStatus);
             var greeting = CreateGreeting(tenant, contact, now.Year);
-            Entity[] candidates = [tenant, contact, overdue, future, completed, greeting];
+            Entity[] candidates = [contact, overdue, future, completed, greeting];
 
             var createTransaction = new ExecuteTransactionRequest { Requests = [], ReturnResponses = false };
             foreach (var row in candidates)
@@ -465,17 +475,7 @@ public sealed class G2ViewScenarioLiveReadbackTests
         }, "G2-2");
     }
 
-    /// <summary>建立本輪獨有的旗標測試教會，正式帳戶 ID 固定且只在原交易存活。</summary>
-    private static Entity CreateTenant(string code) => new("account", Guid.NewGuid())
-    {
-        ["name"] = Marker(),
-        ["new_product"] = "GoodShepherd2",
-        ["new_tenantcode"] = code,
-        ["new_istenant"] = new OptionSetValue(100000001),
-        ["new_istesttenant"] = new OptionSetValue(100000001)
-    };
-
-    /// <summary>建立隸屬本輪測試教會的合成 Contact，不含 LINE 身分或登入資料。</summary>
+    /// <summary>建立本輪擁有的合成 Contact，隸屬既有 F12 教會且不含 LINE 身分或登入資料。</summary>
     private static Entity CreateContact(Entity tenant) => new("contact", Guid.NewGuid())
     {
         ["lastname"] = Marker(),

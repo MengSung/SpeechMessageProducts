@@ -81,16 +81,19 @@ public sealed record WeeklyGroup(WeeklyScope Scope, Guid GroupId, Guid AreaId)
 /// <summary>回報輸入，只承載計數與可選敘述，沒有信任或路由欄位。</summary>
 /// <param name="Present">小組長回報的實際出席人數，零為有效數值。</param>
 /// <param name="Newcomers">同次回報的新朋友人數，不能大於出席人數。</param>
-/// <param name="Prayer">可選代禱，最長 500 字元，不應輸入病名或可識別個資。</param>
-/// <param name="Notes">可選備註，最長 500 字元，不應輸入可識別個資。</param>
+/// <param name="Prayer">可選代禱，最多 400 字元，對齊 R2-C-024 已發布 Memo 欄位，不應輸入病名或可識別個資。</param>
+/// <param name="Notes">可選備註，最多 400 字元，對齊 R2-C-024 已發布 Memo 欄位，不應輸入可識別個資。</param>
 public sealed record WeeklySubmission(int Present, int Newcomers, string? Prayer, string? Notes)
 {
+    /// <summary>對齊已發布的 400 字元 Memo 容量，在取 D365 租約前拒絕超長原文，不截斷或改寫內容。</summary>
+    public const int MaximumTextLength = 400;
+
     /// <summary>在讀取資料或取租約前核對欄位上限，允許敘述內的常見換行與定位字元。</summary>
     public bool IsValid() => Present is >= 0 and <= 10000 && Newcomers >= 0 && Newcomers <= Present &&
         IsValidText(Prayer) && IsValidText(Notes);
 
     /// <summary>阻擋異常控制字元與超長敘述，不重寫使用者提供的有效文字。</summary>
-    private static bool IsValidText(string? value) => value is null || value.Length <= 500 &&
+    private static bool IsValidText(string? value) => value is null || value.Length <= MaximumTextLength &&
         !value.Any(character => char.IsControl(character) && character != '\r' && character != '\n' && character != '\t');
 }
 

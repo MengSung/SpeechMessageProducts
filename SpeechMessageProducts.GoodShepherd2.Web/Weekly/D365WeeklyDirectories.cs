@@ -27,6 +27,9 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Weekly;
 /// <summary>以固定 goodshepherd20 連線讀取已核對教會的週報排程名冊與 List 歷史映射。</summary>
 internal sealed class D365WeeklyDirectories : IWeeklyTenantDirectory, IWeeklyAttendanceListMappingSource
 {
+    /// <summary>核定 goodshepherd20 測試組織的唯一 SDK 組織 GUID。</summary>
+    internal static readonly Guid GoodShepherd20Organization = VerseSeedImporter.TestOrganizationId;
+
     private const int Yes = 100000001;
     private const int MaximumChurches = WeeklySnapshot.MaximumGroups;
     private const int MaximumMappings = WeeklySnapshot.MaximumGroups;

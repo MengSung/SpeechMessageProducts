@@ -33,6 +33,7 @@ G3-1 的 D365 viewer/read adapter 僅註冊於固定 goodshepherd20，缺原事�
 LINE client 與 QR stream 的生命週期各由既有共用 owner 負責，字型集合與 immutable Font 由 Host DI 唯一持有至停止；模板清冊唯讀，合成像素只在單次操作中建立並由呼叫端確定釋放。本組合入口不建立外部連線。
 容量帳與 F7 登記只保留部署級連線組態到 Host 停止。SQL 命令獨占短期連線，完成後關閉實體連線。
 G1-6 管理員交接 routes 於 MapLaneB 映射，沿用 F6／F8／F3 的即時權威與既有邀請服務，專用操作憑據不與線 A 第二管理員發碼互通。
+G2-2 固定 goodshepherd20 Host 註冊週報、完整快照、測試教會／歷史 List、牧養樹、F8 帶領節點及 F5 區長路由資料端；只有組合依賴齊備時才由 WeeklyHosting 登記端點與 F4 工作。F8 Group 來源僅以同教會啟用牧養樹、正式小組長 List 和節點區長關聯建立一次請求樹，缺權限或關聯即拒絕。
 維護與驗證：變更須遵守 01B 檔案歸屬及 `lane-B.md` 狀態，不修改 Program、線 A／C composition 或
 D365 schema；由 Web.Tests LaneB 測試、CompositionTests、Options 啟動驗證、全方案建置與文件／位元組
 守門驗證。空缺的加好友 URL 對應會使 endpoint fail closed，不代表實機 QR 已驗收。
@@ -89,6 +90,13 @@ internal static class LaneBComposition
     {
         ArgumentNullException.ThrowIfNull(builder);
         AddPastoralTreeReader(builder);
+        if (Guid.TryParseExact(builder.Configuration["Channels:OrganizationId"], "D", out var groupOrganization) &&
+            groupOrganization == VerseSeedImporter.TestOrganizationId &&
+            builder.Services.Any(item => item.ServiceType == typeof(SchedulingOptions)))
+        {
+            builder.Services.TryAddSingleton<IAccessGroupSource>(provider =>
+                new D365WeeklyAccessGroupSource(provider.GetRequiredService<SchedulingOptions>()));
+        }
         T01SiteProbe.AddIfEnabled(builder);
         builder.Services.TryAddSingleton(new ReadySourcePolicy(builder.Configuration));
         AddCareDetectionSource(builder);
@@ -126,6 +134,41 @@ internal static class LaneBComposition
                 provider.GetRequiredService<D365WeeklyDirectories>());
             builder.Services.TryAddScoped<IWeeklyAttendanceListMappingSource>(provider =>
                 provider.GetRequiredService<D365WeeklyDirectories>());
+            builder.Services.TryAddScoped<D365WeeklyReportIdentityReader>(provider =>
+                new D365WeeklyReportIdentityReader(provider.GetRequiredService<IDataverseConnectionManager>(),
+                    provider.GetRequiredService<WeeklyDeployment>(), provider.GetRequiredService<IChurchClock>(),
+                    provider.GetRequiredService<IWeeklyAttendanceListMappingSource>()));
+            builder.Services.TryAddScoped<IWeeklyReportStore>(provider => new D365WeeklyReportStore(
+                provider.GetRequiredService<IDataverseConnectionManager>(), provider.GetRequiredService<WeeklyDeployment>(),
+                provider.GetRequiredService<IChurchClock>(), provider.GetRequiredService<IWeeklyAttendanceListMappingSource>(),
+                provider.GetRequiredService<IPastoralTreeReader>(), provider.GetRequiredService<D365WeeklyReportIdentityReader>()));
+            builder.Services.TryAddScoped<D365WeeklySnapshotStore>(provider => new D365WeeklySnapshotStore(
+                provider.GetRequiredService<IDataverseConnectionManager>(),
+                provider.GetRequiredService<WeeklyDeployment>()));
+            builder.Services.TryAddScoped<IWeeklySnapshotStore>(provider =>
+                provider.GetRequiredService<D365WeeklySnapshotStore>());
+            builder.Services.TryAddScoped<IWeeklyAreaDirectory>(provider => new D365WeeklyAreaDirectory(
+                provider.GetRequiredService<IChurchClock>(), provider.GetRequiredService<IPastoralTreeReader>(),
+                provider.GetRequiredService<IWeeklyAttendanceListMappingSource>(),
+                provider.GetRequiredService<IDataverseConnectionManager>(), provider.GetRequiredService<SchedulingOptions>()));
+            if (builder.Services.Any(item => item.ServiceType == typeof(IAccessPolicy)))
+            {
+                builder.Services.TryAddScoped<IWeeklyAccessAuthority>(provider => new D365WeeklyAccessAuthority(
+                    provider.GetRequiredService<IDataverseConnectionManager>(),
+                    provider.GetRequiredService<SchedulingOptions>(), provider.GetRequiredService<IChurchClock>(),
+                    provider.GetRequiredService<IPastoralTreeReader>(),
+                    provider.GetRequiredService<IWeeklyAttendanceListMappingSource>(),
+                    provider.GetRequiredService<IAccessPolicy>()));
+            }
+            if (builder.Services.Any(item => item.ServiceType == typeof(IAccessPolicy)) &&
+                builder.Services.Any(item => item.ServiceType == typeof(LiffOptions)))
+            {
+                builder.Services.TryAddScoped<MenuJobChannelAuthority>();
+                builder.Services.TryAddScoped<IWeeklyAreaRecipientAuthority>(provider =>
+                    new D365WeeklyAreaRecipientAuthority(provider.GetRequiredService<WeeklyDeployment>(),
+                        provider.GetRequiredService<IWeeklyAreaDirectory>(), provider.GetRequiredService<IAccessPolicy>(),
+                        provider.GetRequiredService<MenuJobChannelAuthority>()));
+            }
         }
         AddDailyProxyAttendance(builder);
         if (builder.Services.Any(item => item.ServiceType == typeof(SchedulingOptions)) &&
