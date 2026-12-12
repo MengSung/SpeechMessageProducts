@@ -81,3 +81,8 @@ Release 方案建置 0 警告／0 錯誤；線 C 安全入口逐一執行 27 個
 - 線 C 安全入口定向結果為 Core net10.0 9／9、net48 9／9、Web adapter 5／5。文件守門 3,383／0，`git diff --check` 通過，C# UTF-8 無 BOM／CRLF／末尾 CRLF 通過。
 - 外部雙模型審查因供應商額度不足未完成。依使用者指示未呼叫 Gemini、Claude、codeagent-wrapper 或 dual-model runner，未標記為通過。
 - 未執行 D365／銀行／LINE、種子寫入或 LiveGS2。CR-A-012／016 欄鍵與同交易證據仍未讀回，不能標示已接 D365。
+## 2026-12-12 20:31 Asia/Taipei (UTC+08:00) 線 C parser 對齊複驗
+
+- Core parser 與 Core 測試已對齊線 C `82f8d82ac` 的已提交版本，避免兩線以不同 v2 規則白名單維護同一來源。暫定 GS-D8 列不會呼叫持久權威。
+- Core net10.0／net48 各 9／9，Web D365 adapter 合成交易 5／5。文件檢查 3,383／0，差異格式檢查通過，C# 編碼與 CRLF 通過。
+- 這只驗證 parser 及合成 adapter，不代表 D365 Published 讀回、資料列寫入或 LiveGS2。外部雙模型審查因供應商額度不足未完成，未呼叫外部模型或 runner。

@@ -1,9 +1,9 @@
 /*
  * 檔案整體說明
  * 目的與定位：驗證 G3-4 版本化假別清冊 parser 及 GS-D8 v1／v2 的 fail-closed 初始化閘門。
- * 主要功能與流程：合成 JSON 注入同代碼不同版次、重複鍵、資格／狀態變形與巢狀規則重複欄位，並讀取 v2 內嵌資源，
- * 驗證只限 new_isemployee=true 的同工、法規數值仍維持 provisional，暫定範本可冪等保存但不會啟用成有效政策。
- * 使用邊界與維護：測試不推定法律數值或假別政策已獲核准；新確認流程須另提供可驗證的教會核定輸入與 authority contract。
+ * 主要功能與流程：合成 JSON 注入同代碼不同版次、重複鍵、資格／狀態變形與額外規則，並讀取內嵌資源，
+ * 驗證只限 new_isemployee=true 的同工、v2 額度值仍待教會確認，未知欄、版本錯配與暫定範本不得呼叫權威初始化介面。
+ * 使用邊界與維護：測試不推定法律數值或教會政策已獲核准；新確認流程須另提供可驗證的教會核定輸入與 authority contract。
  * 測試使用本機純值與呼叫計數替身，JSON owner 在解析後立即 Dispose，不開啟連線、測試 Host 或 SDK。
  */
 using System;
@@ -17,9 +17,10 @@ using Xunit;
 
 namespace SpeechMessageProducts.GoodShepherd.Core.Tests.Leave;
 
-/// <summary>驗證線 C GS-D8 v1／v2 清冊的有界格式、唯一身份與暫定狀態不升級契約。</summary>
+/// <summary>以本機合成資料及固定內嵌資源驗證 GS-D8 格式與唯一身份，不開啟外部資料服務。</summary>
 public sealed class LeaveTypeDefaultsTests
 {
+    private static readonly string[] SupportedEntitlementUnits = ["workday", "calendarDay"];
     private const string First = """{"code":"fixture","name":"合成名稱","version":1,"effectiveFrom":"2027-02-01","rules":{"status":"provisional","employeeOnly":true,"eligibilityField":"new_isemployee","eligibilityValue":true,"churchConfirmationRequired":true,"entitlementValues":"pending-church-confirmation"}}""";
     private const string Second = """{"code":"fixture","name":"同一名稱","version":2,"effectiveFrom":"2027-03-01","rules":{"status":"provisional","employeeOnly":true,"eligibilityField":"new_isemployee","eligibilityValue":true,"churchConfirmationRequired":true,"entitlementValues":"pending-church-confirmation"}}""";
 
@@ -47,7 +48,7 @@ public sealed class LeaveTypeDefaultsTests
         Assert.Throws<InvalidDataException>(() => LeaveTypeDefaults.Parse(new byte[65_537]));
     }
 
-    /// <summary>目前由線 C 提供的 v2 內嵌清冊須保留九種暫定範本，不得解讀為已核定或已生效。</summary>
+    /// <summary>目前內嵌 GS-D8 v2 必須保留九種暫定列與員工選取條件，不能冒充已核定或已生效政策。</summary>
     [Fact]
     public void LeaveSeed_EmbeddedGsD8TemplateRemainsProvisionalUntilChurchConfirmation()
     {
@@ -75,22 +76,26 @@ public sealed class LeaveTypeDefaultsTests
             Assert.Equal("new_isemployee", root.GetProperty("eligibilityField").GetString());
             Assert.True(root.GetProperty("eligibilityValue").GetBoolean());
             Assert.True(root.GetProperty("churchConfirmationRequired").GetBoolean());
+            Assert.Contains(root.GetProperty("entitlementUnit").GetString(), SupportedEntitlementUnits);
             Assert.True(root.GetProperty("legalBasis").GetArrayLength() > 0);
         });
     }
 
-    /// <summary>拒絕 v2 巢狀法規欄位重複或來源取消教會確認，保護 parser 與資料端只讀取無歧義暫定規則。</summary>
+    /// <summary>範本來源版次漂移或出現未知規則欄時拒絕解析，避免錯把未核准的形狀當成 v2。</summary>
     [Fact]
-    public void LeaveSeed_V2DuplicateNestedFieldOrMissingConfirmationFailsClosed()
+    public void LeaveSeed_EmbeddedGsD8TemplateRejectsSourceVersionDrift()
     {
-        var v2 = Encoding.UTF8.GetString(ReadEmbeddedSource());
-        var duplicateField = ReplaceOnceOrdinal(v2, "\"days\": 14", "\"days\": 14, \"days\": 30");
-        var missingConfirmation = ReplaceOnceOrdinal(v2, "\"churchConfirmationRequired\": true",
-            "\"churchConfirmationRequired\": false");
+        using var stream = typeof(LeaveTypeDefaults).Assembly.GetManifestResourceStream(
+            "SpeechMessageProducts.GoodShepherd.Core.Leave.leave-types.json")
+            ?? throw new InvalidOperationException("The GS-D8 provisional template resource is missing.");
+        using var source = new MemoryStream();
+        stream.CopyTo(source);
+        var json = Encoding.UTF8.GetString(source.ToArray());
 
-        Assert.NotEqual(v2, duplicateField);
-        Assert.Throws<InvalidDataException>(() => LeaveTypeDefaults.Parse(Encoding.UTF8.GetBytes(duplicateField)));
-        Assert.Throws<InvalidDataException>(() => LeaveTypeDefaults.Parse(Encoding.UTF8.GetBytes(missingConfirmation)));
+        Assert.Throws<InvalidDataException>(() => LeaveTypeDefaults.Parse(Encoding.UTF8.GetBytes(
+            ReplaceOnceOrdinal(json, "\"templateVersion\": 2", "\"templateVersion\": 3"))));
+        Assert.Throws<InvalidDataException>(() => LeaveTypeDefaults.Parse(Encoding.UTF8.GetBytes(
+            ReplaceOnceOrdinal(json, "\"rules\": {", "\"rules\": {\"unsupportedEntitlement\": true,"))));
     }
 
     /// <summary>錯誤資格、擅自標為生效或插入額度欄位都不能進入初始化權威。</summary>
@@ -107,36 +112,23 @@ public sealed class LeaveTypeDefaultsTests
             "\"rules\":{", "\"rules\":{\"minimumMinutes\":60,"))));
     }
 
-    /// <summary>固定 v2 暫定範本可送入冪等 seed 權威，但不得被標為已確認或作為有效選項。</summary>
+    /// <summary>暫定 GS-D8 v1 不可在無教會確認輸入的端點操作中呼叫任何持久權威。</summary>
     [Fact]
-    public async Task Initialize_ProvisionalTemplateCallsAuthorityWithoutPromotingRules()
+    public async Task Initialize_ProvisionalTemplateFailsClosedBeforeAuthorityCall()
     {
         var authority = new RecordingAuthority();
         var defaults = new LeaveTypeDefaults(authority);
 
-        await defaults.InitializeAsync(new LeaveActorScope(Guid.NewGuid(), Guid.NewGuid()), CancellationToken.None);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            defaults.InitializeAsync(new LeaveActorScope(Guid.NewGuid(), Guid.NewGuid()), CancellationToken.None));
 
-        Assert.Equal(1, authority.Calls);
-        Assert.Equal(9, authority.Templates.Count);
-        Assert.All(authority.Templates, template =>
-            Assert.Equal(LeaveTypeDefaultStatus.PendingChurchConfirmation, template.Rules.Status));
+        Assert.Equal(0, authority.Calls);
     }
 
     /// <summary>組出單測隔離的來源與原列，不持有任何正式政策資料。</summary>
     private static byte[] Catalog(params string[] rows) => Encoding.UTF8.GetBytes(
         "{\"schemaVersion\":1,\"source\":{\"document\":\"fixture\",\"templateVersion\":1,\"status\":\"provisional\",\"churchConfirmationRequired\":true,\"entitlementValues\":\"pending-church-confirmation\"},\"rows\":[" +
         string.Join(",", rows) + "]}");
-
-    /// <summary>以單一 owner 暫存固定內嵌資源，回傳獨立位元組後立即釋放原始串流。</summary>
-    private static byte[] ReadEmbeddedSource()
-    {
-        using var stream = typeof(LeaveTypeDefaults).Assembly.GetManifestResourceStream(
-            "SpeechMessageProducts.GoodShepherd.Core.Leave.leave-types.json")
-            ?? throw new InvalidOperationException("The GS-D8 provisional template resource is missing.");
-        using var source = new MemoryStream();
-        stream.CopyTo(source);
-        return source.ToArray();
-    }
 
     /// <summary>測試用序數替換，避免依目前文化比對 JSON 欄名或值。</summary>
     private static string ReplaceOnceOrdinal(string source, string oldValue, string newValue)
@@ -157,14 +149,12 @@ public sealed class LeaveTypeDefaultsTests
     private sealed class RecordingAuthority : ILeaveTypeDefaultAuthority
     {
         public int Calls { get; private set; }
-        public IReadOnlyList<LeaveTypeDefault> Templates { get; private set; } = Array.Empty<LeaveTypeDefault>();
 
         /// <summary>記錄是否越過初始化前的暫定狀態閘門。</summary>
         public Task EnsureInitializedAsync(LeaveActorScope actor, IReadOnlyList<LeaveTypeDefault> templates,
             CancellationToken cancellationToken)
         {
             Calls++;
-            Templates = templates;
             return Task.CompletedTask;
         }
     }
