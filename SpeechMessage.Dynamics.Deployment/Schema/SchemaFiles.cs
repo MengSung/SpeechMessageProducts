@@ -6,7 +6,7 @@
  * G2-0 完整批次只由固定產品清單顯式選取，獨立驗證作用階段、查閱目標、四新表與八既有表，沿用有界讀取與查核。
  * G3-0 與 G4-0 分別載入第 11、12 階段清單。CR-A-015 另有 goodshepherd20 專用 lifecycle-persistence loader，
  * 並嚴格限五張旁表及 account.new_trialgeneration。G3 的續作計畫以同一有界檔案快照解析及雜湊。G4 帳務平台檔保留在平台資料夾，
- * 一般分層列舉忽略該指定檔，G4平台部署有獨立前置核對。既有表變更單則由同一 loader 讀取其 schema 欄位／鍵清冊；合批 plan 與 Published readback 摘要均逐項輸出來源單號。
+ * 一般分層列舉忽略該指定檔，G4平台部署有獨立前置核對。既有表變更單則由同一 loader 讀取其 schema 欄位／鍵清冊；合批 plan 與 Published readback 摘要均逐項輸出來源單號；完成讀回的元件另外按原件列出正式 ID。
  * G5-0 的第 13 階段同樣單獨載入，並再驗問卷匿名及專屬檢視。
  * R2-C-024 以獨立固定載入器只選取 G2-2 週報的一個新增欄位，避免套用完整 phase 10。
  * R2-C-024 後續 persistence scope 將剩餘週報欄及快照表另行固定載入，保留已完成欄位的獨立 plan／回執。
@@ -525,6 +525,7 @@ internal static class SchemaFiles
         foreach (var item in readback.Items)
             text.AppendLine("- ChangeOrderId=" + item.ChangeOrderId + "; " + item.Kind + ": " + item.Entity + "." +
                 item.Name + "; status=" + item.Status +
+                (item.PublishedMetadataId is Guid component ? "; metadataId=" + component.ToString("D") : "") +
                 (item.RelationshipId is Guid id ? "; relationshipId=" + id.ToString("D") : ""));
         return WriteContent(directory, "schema-change-order-batch-readback.md", text.ToString());
     }
