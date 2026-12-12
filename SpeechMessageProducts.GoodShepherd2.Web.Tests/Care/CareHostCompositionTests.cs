@@ -46,6 +46,28 @@ public sealed class CareHostCompositionTests
         Assert.IsType<CareAutoCloseHandler>(scope.ServiceProvider.GetRequiredService<CareAutoCloseHandler>());
     }
 
+    /// <summary>只有固定部署同時取得原事件來源及真實交易契約時，F4 才能解析後續工作；合成 Host 不啟動排程。</summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void AddLaneB_RegistersCareFollowUpOnlyWithOriginalAuthority(bool approvedOrganization, bool hasSource)
+    {
+        var builder = CreateBuilder(includeDetectionAuthority: false, addLaneB: false);
+        builder.Configuration["Channels:OrganizationId"] = (approvedOrganization ? OrganizationId : Guid.NewGuid()).ToString("D");
+        if (hasSource)
+            builder.Services.AddScoped<ICareFollowUpWorkSource>(_ => new SyntheticCareFollowUpSource());
+        LaneBComposition.AddLaneB(builder);
+        using var provider = BuildServices(builder);
+        using var scope = provider.CreateScope();
+
+        var enabled = approvedOrganization && hasSource;
+        var handlers = scope.ServiceProvider.GetServices<IScheduledJobHandler>().ToArray();
+        Assert.Equal(enabled, handlers.Any(handler => handler is CareEscalationF4Handler));
+        Assert.Equal(enabled, handlers.Any(handler => handler is CareAutoCloseF4Handler));
+        Assert.Equal(enabled, scope.ServiceProvider.GetService<CareFollowUpSchedule>() is not null);
+    }
+
     /// <summary>缺少正式偵測來源時不得只註冊無法工作的 F4 handler，派送 handler 亦維持獨立前置判斷。</summary>
     [Fact]
     public void AddLaneB_DoesNotPartiallyRegisterCareJobsWithoutDetectionAuthority()

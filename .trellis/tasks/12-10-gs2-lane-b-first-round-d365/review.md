@@ -29,3 +29,5 @@ LiveGS2 未完成。執行前發現線 C 正持 `test-env-d365.lock` 套用 CR-A
 2026-12-11 17:47 Asia/Taipei (UTC+08:00)｜G1-6 fresh Published metadata 指向 Active `new_ak_tenantsetting`，但同一輪 goodshepherd20 LiveGS2 執行期 SDK 仍回 missing。測試在查詢牧養業務列前停止，牧養節點及稽核寫入均為 0；只建立後精確清理本輪暫時 admin role assignment，readback 確認不存在。外部差異交線 C 對帳，未把 LiveGS2 記為通過；外部雙模型審查因供應商額度不足未完成。
 
 2026-12-11 22:46 Asia/Taipei (UTC+08:00)｜Care 候選觸發啟動回歸已用具名測試重現並修正，綠燈 Care／Greeting 178／178。F4 檢查不採用稍後註冊的候選。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-12 08:22 Asia/Taipei (UTC+08:00)｜F4 關懷升級／自動結案接入 AddLaneB。只有固定 goodshepherd20、正式原事件來源及交易齊備時才啟用。原事件與各教會、工作種類分鍵；版本競爭重讀原事件，原層級重播不可觸發下一層。Care／Greeting Release 187／187，TRX SHA-256 712CF28B15E5E60930D0CB07C6203203A31A64FBCF98B0044489DA2691F6DAEA。正式 D365 原事件來源及同交易 outbox 尚未接，未做 LiveGS2。外部雙模型審查因供應商額度不足未完成。
