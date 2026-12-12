@@ -39,16 +39,28 @@ public sealed class F12ParentDeploymentPreflightTests
     public void Registration_StopsAtUncertainChildWithoutRepeatingCreates()
     {
         var bytes = ReadWire();
-        foreach (var fault in new[] { "ok", "lost", "duplicate", "foreign", "wrong-parent", "cancel" })
+        foreach (var fault in new[] { "ok", "lost", "duplicate", "foreign", "wrong-parent", "cancel", "wrong-deployer", "wrong-type" })
         {
             var (approval, observed) = NewFixture();
             using var cancellation = new CancellationTokenSource();
-            var sdk = new RegistrationService(observed.Target, fault, cancellation);
+            var deployer = Guid.NewGuid();
+            if (fault == "wrong-type")
+            {
+                // 即便三份來源彼此吻合，錯誤入口仍不可取得註冊權。
+                var other = approval.Plugin with { TypeName = "Synthetic.Other" };
+                approval = approval with { Plugin = other };
+                observed = observed with
+                {
+                    Plugin = observed.Plugin! with { Identity = other },
+                    Transactions = observed.Transactions! with { Plugin = other }
+                };
+            }
+            var sdk = new RegistrationService(observed.Target, fault, cancellation, deployer);
             var directory = Directory.CreateTempSubdirectory("f12-sdk-");
             try
             {
                 var error = Record.Exception(() => F12ParentRegistration.Apply(sdk, directory.FullName,
-                    bytes, approval, observed, cancellation.Token));
+                    bytes, approval, observed, deployer, cancellation.Token));
                 if (fault == "ok")
                 {
                     Assert.Null(error);
@@ -67,8 +79,10 @@ public sealed class F12ParentDeploymentPreflightTests
                         Assert.Equal(1, sdk.Reads);
                     }
                     else Assert.IsType<InvalidDataException>(error);
-                    Assert.Equal(fault == "foreign" ? 0 : 2, sdk.Creates);
-                    if (fault != "foreign") Assert.True(File.Exists(Path.Combine(directory.FullName, "f12-002-intent.json")));
+                    var early = fault is "foreign" or "wrong-deployer" or "wrong-type";
+                    Assert.Equal(early ? 0 : 2, sdk.Creates);
+                    if (early) Assert.Empty(directory.GetFiles());
+                    else Assert.True(File.Exists(Path.Combine(directory.FullName, "f12-002-intent.json")));
                 }
                 Assert.Equal(fault == "ok", File.Exists(Path.Combine(directory.FullName, "f12-components.json")));
             }
@@ -77,7 +91,7 @@ public sealed class F12ParentDeploymentPreflightTests
     }
 
     /// <summary>只保存最新合成 SDK 列與五個父識別，測試逐筆讀回後覆蓋。未預期的 SDK 訊息立即失敗。</summary>
-    private sealed class RegistrationService(Preflight.Target target, string fault, CancellationTokenSource cancellation) : SchemaMetadataTests.MetadataService
+    private sealed class RegistrationService(Preflight.Target target, string fault, CancellationTokenSource cancellation, Guid deployer) : SchemaMetadataTests.MetadataService
     {
         private Entity? last;
         /// <summary>保存當次成功建立的父動作主鍵供子列驗證，隨測試替身一起釋放。</summary>
@@ -95,7 +109,8 @@ public sealed class F12ParentDeploymentPreflightTests
                     UniqueName = target.Organization, OrganizationVersion = target.ServerVersion.ToString()
                 } } };
             if (request is WhoAmIRequest)
-                return new WhoAmIResponse { Results = { ["OrganizationId"] = target.OrganizationId } };
+                return new WhoAmIResponse { Results = { ["OrganizationId"] = target.OrganizationId,
+                    ["UserId"] = fault == "wrong-deployer" ? Guid.NewGuid() : deployer } };
             if (request is CreateRequest create)
             {
                 Assert.Equal("SpeechMessageCore", create.Parameters["SolutionUniqueName"]);
@@ -337,7 +352,7 @@ public sealed class F12ParentDeploymentPreflightTests
         var candidate = F12ParentActionDeployment.Candidate();
         var scope = new Preflight.Target(candidate.Organization, candidate.OrganizationId, candidate.OrganizationId,
             new Version(9, 1, 49, 13), Guid.NewGuid());
-        var type = new Preflight.PluginIdentity(Guid.NewGuid(), "Synthetic.F12ParentV2", Guid.NewGuid(), new string('A', 64));
+        var type = new Preflight.PluginIdentity(Guid.NewGuid(), "SpeechMessage.Dynamics.Platform.Plugins.F12.F12ParentV2Plugin", Guid.NewGuid(), new string('A', 64));
         var privilege = new Preflight.PrivilegeIdentity(Guid.NewGuid(), "prvSyntheticF12Execute");
         var approval = new Preflight.ApprovedRuntime(Guid.NewGuid(), scope.OrganizationId, type, privilege,
             Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());

@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：CX-034 父動作 V2 的 SDK 新增及逐列讀回。只接受部署端在同一鎖內取得的觀察及核准。
-主要功能與流程：重建預檢圖並以實際服務的組織識別、版本和 WhoAmI 核對。五個主操作以外掛類型繫結父列，
+主要功能與流程：重建預檢圖並以實際服務的組織識別、版本和 WhoAmI 核對獨立部署者。五個主操作以外掛類型繫結父列，
 請求及回應只引用本輪正式父識別。每次送出前落檔，逐列驗證成功後才處理下一筆。
 失敗處理：保留中斷時的意圖與已知正式識別，任何不確定回應均交外層重新盤點，禁止自動重送。
 使用邊界與維護：呼叫端擁有 SDK 租約、操作目錄、寫鎖與取消時限。同步等待 SDK 返回後檢查取消，
@@ -25,17 +25,21 @@ internal static class F12ParentRegistration
 {
     /// <summary>完整預檢後才可首寫。子欄位只連結本輪父列，任一故障立即停止且保留原始例外。</summary>
     internal static void Apply(IOrganizationService service, string directory, ReadOnlyMemory<byte> wire,
-        Preflight.ApprovedRuntime approval, Preflight.Observation observation, CancellationToken ct)
+        Preflight.ApprovedRuntime approval, Preflight.Observation observation, Guid expectedDeploymentUserId, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var plan = Preflight.Build(wire, approval, observation);
+        // 部署者來自受控租約，與日後呼叫父動作的操作者及外掛執行者分開比對。
+        if (expectedDeploymentUserId == Guid.Empty ||
+            approval.Plugin.TypeName != "SpeechMessage.Dynamics.Platform.Plugins.F12.F12ParentV2Plugin")
+            throw Invalid();
         if (service.Execute(new RetrieveCurrentOrganizationRequest()) is not RetrieveCurrentOrganizationResponse { Detail: { } detail } ||
             detail.UniqueName != plan.Target.Organization || detail.OrganizationId != plan.Target.OrganizationId ||
             detail.OrganizationVersion != plan.Target.ServerVersion.ToString())
             throw Invalid();
         ct.ThrowIfCancellationRequested();
         if (service.Execute(new WhoAmIRequest()) is not WhoAmIResponse caller ||
-            caller.OrganizationId != plan.Target.OrganizationId)
+            caller.OrganizationId != plan.Target.OrganizationId || caller.UserId != expectedDeploymentUserId)
             throw Invalid();
         ct.ThrowIfCancellationRequested();
         var identities = new HashSet<Guid>();
