@@ -9,6 +9,7 @@
  * 以 InvalidDataException 及沒有可用計畫作決定性斷言。並注入組件內容或世代漂移、帳戶同步步驟缺漏、歧義、錯篩選及冒用身分，逐例斷言沒有送出新增。
  * 以同一 SDK 替身確認 ExecutePrivilege 正式名稱及 ID 和兩個主體的有效權限，注入已撤銷、拒絕組誤授及回覆無效，驗證無新增及證據。
  * 以獨立欄鍵清單驗證當輪專用 SDK 訊息。注入未啟用、錯表、錯欄、重複正式識別與並行能力缺漏。
+ * 註冊前重新查七種元件，模擬封存盤點後出現保留名稱、舊別名或從屬欄位，以及分頁或回覆缺件。
  * 以單案 SDK 替身回放父子新增、讀回與回覆中斷，按發送筆數及原件目錄驗證中止，最後由測試刪除暫存目錄。
  * 使用邊界與維護：測試不讀真正角色、憑證或資料，不連 D365 或 SQL，不發布也不註冊。
  * 唯一輸入檔明示且限 32 KiB，同步關閉。所有合成主鍵只活在測試方法，沒有共用狀態或背景工作。
@@ -94,6 +95,12 @@ public sealed class F12ParentDeploymentPreflightTests
                     Assert.Equal(8, keys.Select(key => key.GetProperty("metadataId").GetGuid()).Distinct().Count());
                     Assert.All(keys, key => Assert.Equal("Active", key.GetProperty("status").GetString()));
                     Assert.Equal(8, sdk.StorageKeyReads);
+                    using var namesReceipt = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory.FullName, "f12-unoccupied-names.json")));
+                    var names = namesReceipt.RootElement;
+                    Assert.Equal(observed.Target.ObservationId, names.GetProperty("observationId").GetGuid());
+                    Assert.Equal(7, sdk.NameReads.Count);
+                    Assert.Equal(7, names.GetProperty("tables").GetArrayLength());
+                    Assert.Equal(6, names.GetProperty("names").GetArrayLength());
                     using var guardReceipt = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory.FullName, "f12-account-guards.json")));
                     var guardJson = guardReceipt.RootElement;
                     Assert.Equal(observed.Target.ObservationId, guardJson.GetProperty("observationId").GetGuid());
@@ -210,6 +217,35 @@ public sealed class F12ParentDeploymentPreflightTests
         }
     }
 
+    /// <summary>盤點檔曾查無，當次看到新元件、舊別名、子列或不完整回覆時仍須零 Create。</summary>
+    [WireFact]
+    public void RegistrationRejectsNameDriftBeforeAnyCreate()
+    {
+        var bytes = ReadWire();
+        foreach (var fault in new[] { "names-legacy", "names-parent", "names-child", "names-paged", "names-cookie",
+            "names-unknown", "names-wrong-collection", "names-canceled" })
+        {
+            var (approval, observed) = NewFixture();
+            using var cancellation = new CancellationTokenSource();
+            var deployer = Guid.NewGuid();
+            var sdk = new RegistrationService(observed.Target, approval.Plugin, observed.Access!, fault, cancellation, deployer);
+            var directory = Directory.CreateTempSubdirectory("f12-occupancy-reject-");
+            try
+            {
+                var rejected = Record.Exception(() => F12ParentRegistration.Apply(sdk, directory.FullName,
+                    bytes, approval, observed, deployer, cancellation.Token));
+                if (fault == "names-canceled")
+                    Assert.IsType<OperationCanceledException>(rejected);
+                else
+                    Assert.True(rejected is InvalidDataException, fault);
+                Assert.NotEmpty(sdk.NameReads);
+                Assert.Equal(0, sdk.Creates);
+                Assert.Empty(directory.GetFiles());
+            }
+            finally { directory.Delete(true); }
+        }
+    }
+
     /// <summary>只保存最新合成 SDK 列與五個父識別，測試逐筆讀回後覆蓋。未預期的 SDK 訊息立即失敗。</summary>
     private sealed class RegistrationService(Preflight.Target target, Preflight.PluginIdentity parent, Preflight.AccessReadback access, string fault,
         CancellationTokenSource cancellation, Guid deployer) : SchemaMetadataTests.MetadataService
@@ -231,6 +267,9 @@ public sealed class F12ParentDeploymentPreflightTests
 
         /// <summary>保存兩個合成主體的權限查詢順序，確定首寫前核對原核准操作者及另一拒絕對照。</summary>
         internal readonly List<Guid> PrivilegePrincipals = new();
+
+        /// <summary>以合成借用租約記錄各保留名稱查詢。重複同表請求會立即失敗。</summary>
+        internal readonly HashSet<string> NameReads = new(StringComparer.Ordinal);
 
         private readonly Guid duplicatedKeyId = Guid.NewGuid();
         private readonly Dictionary<(string Table, string Key), string> expectedStorageKeys = new()
@@ -254,6 +293,9 @@ public sealed class F12ParentDeploymentPreflightTests
             Assert.Equal(0, Creates);
             var read = Assert.IsType<QueryExpression>(query);
             Assert.Equal(1, read.PageInfo.PageNumber);
+            if (read.EntityName is "workflow" or "customapi" or "customapirequestparameter" or "customapiresponseproperty" ||
+                read.PageInfo.Count == 1)
+                return ReadReservedNames(read);
             Assert.Equal(2, read.PageInfo.Count);
             object Value(string column) => Assert.Single(read.Criteria.Conditions.Where(c => c.AttributeName == column)).Values[0];
             if (read.EntityName == "privilege")
@@ -355,6 +397,55 @@ public sealed class F12ParentDeploymentPreflightTests
             if (AtUpdate("guard-duplicate")) result.Entities.Add(new Entity(read.EntityName, Guid.NewGuid()));
             result.MoreRecords = AtUpdate("guard-incomplete");
             return result;
+        }
+
+        /// <summary>
+        /// 以獨立清單檢查單次 SDK 查詢涵蓋五個父名與舊別名。從屬元件必須以父正式欄定位；
+        /// 注入有列、缺回覆、續頁、錯集合與取消，不能繼續註冊。
+        /// </summary>
+        private EntityCollection ReadReservedNames(QueryExpression read)
+        {
+            Assert.Equal(1, read.PageInfo.Count);
+            Assert.True(NameReads.Add(read.EntityName));
+            var (parentTable, parentColumn, nameColumn) = read.EntityName switch
+            {
+                "sdkmessage" => (null, null, "name"),
+                "workflow" or "customapi" => (null, null, "uniquename"),
+                "sdkmessagefilter" or "sdkmessageprocessingstep" => ("sdkmessage", "sdkmessageid", "name"),
+                "customapirequestparameter" or "customapiresponseproperty" => ("customapi", "customapiid", "uniquename"),
+                _ => throw new InvalidOperationException("Unexpected reservation scope.")
+            };
+            ConditionExpression filter;
+            if (parentTable is null)
+            {
+                Assert.Empty(read.LinkEntities);
+                filter = Assert.Single(read.Criteria.Conditions);
+            }
+            else
+            {
+                Assert.Empty(read.Criteria.Conditions);
+                var link = Assert.Single(read.LinkEntities);
+                Assert.Equal(parentTable, link.LinkToEntityName);
+                Assert.Equal(parentColumn, link.LinkToAttributeName);
+                Assert.Equal(parentColumn, link.LinkFromAttributeName);
+                Assert.Equal(JoinOperator.Inner, link.JoinOperator);
+                filter = Assert.Single(link.LinkCriteria.Conditions);
+            }
+            Assert.Equal(nameColumn, filter.AttributeName);
+            Assert.Equal(ConditionOperator.In, filter.Operator);
+            var names = filter.Values.Cast<string>().ToArray();
+            Assert.Equal(F12ParentActionDeployment.NamesToInspect(), names);
+            Assert.Contains(Legacy, names);
+            Assert.Contains(F12ParentDeploymentPreflightTests.Create, names);
+            var result = new EntityCollection { EntityName = read.EntityName };
+            if ((fault, read.EntityName) is ("names-legacy", "sdkmessage") or ("names-parent", "customapi")
+                or ("names-child", "customapiresponseproperty"))
+                result.Entities.Add(new Entity(read.EntityName, Guid.NewGuid()));
+            if (fault == "names-paged") result.MoreRecords = true;
+            if (fault == "names-cookie") result.PagingCookie = "synthetic-next-page";
+            if (fault == "names-wrong-collection") result.EntityName = "contact";
+            if (fault == "names-canceled") cancellation.Cancel();
+            return fault == "names-unknown" ? null! : result;
         }
 
         /// <summary>實際接收 SDK Create 及 Retrieve，從父正式主鍵檢查關聯。第二列故障時禁止送第三列。</summary>

@@ -22,11 +22,17 @@ namespace SpeechMessage.Dynamics.Deployment.Schema;
 /// <summary>父 Action 的只新增圖驗證入口。只收已由可信部署端取得的權威證據及獨立核准。</summary>
 internal static class F12ParentDeploymentPreflight
 {
-    private static readonly string[] ComponentTables =
+    /// <summary>預檢與首寫前重驗使用的七個固定元件範圍。從屬表須以父查詢的名稱定位。</summary>
+    internal static IReadOnlyList<ScanScope> ComponentScopes { get; } = Array.AsReadOnly<ScanScope>(
     [
-        "sdkmessage", "sdkmessagefilter", "sdkmessageprocessingstep", "workflow",
-        "customapi", "customapirequestparameter", "customapiresponseproperty"
-    ];
+        new("sdkmessage", "name"),
+        new("sdkmessagefilter", "name", "sdkmessage", "sdkmessageid"),
+        new("sdkmessageprocessingstep", "name", "sdkmessage", "sdkmessageid"),
+        new("workflow", "uniquename"),
+        new("customapi", "uniquename"),
+        new("customapirequestparameter", "uniquename", "customapi", "customapiid"),
+        new("customapiresponseproperty", "uniquename", "customapi", "customapiid")
+    ]);
 
     private static readonly (string Table, string Column, string Kind, string? LookupTarget)[] RequiredColumns =
     [
@@ -61,6 +67,9 @@ internal static class F12ParentDeploymentPreflight
     /// <summary>依組織服務取得的兩份正式識別、已核對版本及本次同鎖取證識別。</summary>
     internal sealed record Target(string Organization, Guid OrganizationId, Guid WhoAmIOrganizationId,
         Version ServerVersion, Guid ObservationId);
+
+    /// <summary>固定的本表名稱，或從屬元件必須沿的正式父欄及父名稱。來源不接受呼叫者提供的查詢或路由。</summary>
+    internal sealed record ScanScope(string Table, string NameField, string? ParentTable = null, string? ParentKey = null);
 
     /// <summary>每個類別按六個保留名稱獨立盤點，並由取證端確認分頁及關聯完整。</summary>
     internal sealed record Scan(string Table, bool Complete, IReadOnlyDictionary<string, int> Counts);
@@ -152,9 +161,9 @@ internal static class F12ParentDeploymentPreflight
     /// <summary>六個保留名稱在每種元件皆要有明確零筆；與既有範圍驗證共用名稱、組織及數量不變條件。</summary>
     private static void RequireUnoccupied(IReadOnlyList<Scan>? scans, Target target)
     {
-        if (scans is null || scans.Count != ComponentTables.Length || scans.Any(scan => scan is null) ||
+        if (scans is null || scans.Count != ComponentScopes.Count || scans.Any(scan => scan is null) ||
             !scans.Select(scan => scan.Table).Order(StringComparer.Ordinal)
-                .SequenceEqual(ComponentTables.Order(StringComparer.Ordinal)))
+                .SequenceEqual(ComponentScopes.Select(scope => scope.Table).Order(StringComparer.Ordinal)))
             throw Invalid("component scope");
         foreach (var scan in scans)
             F12ParentActionDeployment.ValidateUnoccupiedScope(new(target.Organization, target.OrganizationId,

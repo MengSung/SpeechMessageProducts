@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "d365",
   "currentPhase": "implementation",
-  "nextAction": "F12 首寫前四表八鍵及並行能力已完成離線驗證。續接同機時計、正式執行者逐列權限及精確回收。STOP-002 解除後才進行合批及共享整合。",
+  "nextAction": "首次註冊占名重驗已離線驗證。續接可信父組合根、同機時計、正式資料列權限、回收 owner 及受限回合取證，保持實機寫入／整合停止。",
   "createdAt": "2026-12-08T03:58:00Z",
   "branch": "gs2/lane-c"
 }

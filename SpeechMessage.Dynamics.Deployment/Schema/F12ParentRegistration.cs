@@ -5,6 +5,7 @@
 請求及回應只引用本輪正式父識別。首寫前同一租約重讀核准 ExecutePrivilege 的唯一正式列，並核原操作者與拒絕對照的當次權限結果；不保存其他權限。
 再讀專屬組件內容、原父型別及兩個啟用的 account 同步守門，確認沒有漏註冊或錯綁。每次送出前落檔，逐列驗證成功後才處理下一筆。
 同一租約以專用發布版鍵訊息逐把核對正式 ID、欄序及 Active，並直接驗證四張持久表的樂觀並行能力，全部齊備才開始新增。
+首寫前再查五個父動詞與舊別名在七類元件均未占用。每類只需查一筆，從屬查詢沿正式父欄，續頁或不完整回覆皆拒絕。
 失敗處理：保留中斷時的意圖與已知正式識別，任何不確定回應均交外層重新盤點，禁止自動重送。
 使用邊界與維護：呼叫端擁有 SDK 租約、操作目錄、寫鎖與取消時限。同步等待 SDK 返回後檢查取消，
 本輪最多保留 121 個元件識別。合成 SDK 測試涵蓋身份錯置、子列讀回漂移、重複識別與回覆遺失。
@@ -49,6 +50,9 @@ internal static class F12ParentRegistration
         var accessVerifiedUtc = DateTimeOffset.UtcNow;
         var guardReadback = F12AccountGuardReadback.Read(service, approval.Plugin, ct);
         var storageReadback = ReadPublishedStorage(service, ct);
+        var names = F12ParentActionDeployment.NamesToInspect();
+        RequireUnoccupiedNames(service, names, ct);
+        var namesVerifiedUtc = DateTimeOffset.UtcNow;
         ct.ThrowIfCancellationRequested();
         SchemaFiles.WriteNew(directory, "f12-execute-privilege.json",
             new { plan.Target.ObservationId, VerifiedUtc = accessVerifiedUtc, approval.Privilege, approval.OperatorId,
@@ -58,6 +62,9 @@ internal static class F12ParentRegistration
                 guardReadback.Assembly, guardReadback.Guards });
         SchemaFiles.WriteNew(directory, "f12-published-storage.json",
             new { plan.Target.ObservationId, plan.Target.OrganizationId, VerifiedUtc = DateTimeOffset.UtcNow, Tables = storageReadback });
+        SchemaFiles.WriteNew(directory, "f12-unoccupied-names.json",
+            new { plan.Target.ObservationId, plan.Target.OrganizationId, VerifiedUtc = namesVerifiedUtc, Names = names,
+                Tables = Preflight.ComponentScopes.Select(scope => scope.Table).ToArray(), AllNamesUnoccupied = true });
         var identities = new HashSet<Guid>();
         var receipts = new List<Component>(121);
         SchemaFiles.WriteNew(directory, "f12-plan.json", plan);
@@ -109,6 +116,32 @@ internal static class F12ParentRegistration
             ct.ThrowIfCancellationRequested();
             receipts.Add(receipt);
             return created.id;
+        }
+    }
+
+    /// <summary>
+    /// 在所有唯讀前置完成後重查當次占名，只對核定元件使用有界等值查詢。
+    /// 任一符合列、未知結果或取消皆拒絕，避免沿用較早的零筆證據重送部分註冊。
+    /// </summary>
+    private static void RequireUnoccupiedNames(IOrganizationService service, IReadOnlyList<string> names, CancellationToken ct)
+    {
+        foreach (var scope in Preflight.ComponentScopes)
+        {
+            var query = new QueryExpression(scope.Table)
+            {
+                ColumnSet = new ColumnSet(scope.Table + "id"),
+                PageInfo = new PagingInfo { PageNumber = 1, Count = 1 }
+            };
+            var criteria = scope.ParentTable is { } parentTable && scope.ParentKey is { } parentKey
+                ? query.AddLink(parentTable, parentKey, parentKey, JoinOperator.Inner).LinkCriteria
+                : query.Criteria;
+            criteria.AddCondition(scope.NameField, ConditionOperator.In, names.Cast<object>().ToArray());
+            ct.ThrowIfCancellationRequested();
+            var rows = service.RetrieveMultiple(query);
+            ct.ThrowIfCancellationRequested();
+            if (rows?.Entities is not { Count: 0 } || rows.MoreRecords || !string.IsNullOrEmpty(rows.PagingCookie) ||
+                !string.IsNullOrEmpty(rows.EntityName) && rows.EntityName != scope.Table)
+                throw new InvalidDataException($"F12 parent registration name occupancy could not be cleared: {scope.Table}.");
         }
     }
 
