@@ -2,11 +2,14 @@
 檔案整體說明
 目的與定位：驗 CX-034 F12 權威時間在跨程序同一啟動階段的單調到期契約。
 主要流程：用固定 UTC、節點、啟動階段、單調刻度與外部已提交高水位建立兩份合成觀察；
-各案只改一項時間來源，確保時鐘回退、節點切換、證據過期或缺持久高水位皆守門。
-使用邊界與維護：不使用主機實際時鐘、環境變數、計時器、網路或共享狀態。測試只驗純值判定，
+各案只改一項時間來源，確保時鐘回退、節點切換、證據過期或缺持久高水位皆守門。嚴格 SDK 替身另驗固定錨點查詢形狀、原始傳輸錯誤與無寫入。
+使用邊界與維護：不使用主機實際時鐘、環境變數、計時器、網路或共享狀態。測試只驗唯讀 SDK 投影與純值判定，
 不能證明正式節點取得真正啟動身分或跨程序單調取樣。
 */
 using System;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
 using SpeechMessage.Dynamics.Platform.Plugins.F12;
 using Xunit;
 
@@ -59,6 +62,69 @@ public sealed class F12ClockAuthorityTests
         }
 
         Assert.Throws<InvalidOperationException>(() => F12ClockAuthority.Read(fence, sample));
+    }
+
+    /// <summary>只取固定節點的一份正式列。缺欄、查詢截斷、錯節點或超出整數範圍均拒絕；SDK 故障保留原例外。</summary>
+    [Theory]
+    [InlineData("valid")]
+    [InlineData("missing")]
+    [InlineData("duplicate")]
+    [InlineData("page")]
+    [InlineData("different-host")]
+    [InlineData("no-id")]
+    [InlineData("no-high-water")]
+    [InlineData("wrong-type")]
+    [InlineData("counter-overflow")]
+    [InlineData("counter-spaces")]
+    [InlineData("invalid-boot")]
+    [InlineData("timeout")]
+    public void ReadsOnlyOneCommittedAnchor(string fault)
+    {
+        var boot = Guid.NewGuid();
+        var row = new Entity("new_f12clockauthority", fault == "no-id" ? Guid.Empty : Guid.NewGuid())
+        {
+            ["new_name"] = "D365APP01",
+            ["new_host"] = fault == "different-host" ? "D365APP02" : "D365APP01",
+            ["new_bootidentity"] = fault == "invalid-boot" ? boot.ToString("N") : boot.ToString("D"),
+            ["new_epoch"] = fault == "wrong-type" ? (object)"7" : 7,
+            ["new_anchorutc"] = Anchor,
+            ["new_anchorticks"] = fault == "counter-overflow" ? "9223372036854775808" :
+                fault == "counter-spaces" ? " 1000" : "1000",
+            ["new_tickfrequency"] = "1000",
+            ["new_highwaterutc"] = Anchor.AddSeconds(29),
+            ["new_validthroughutc"] = Anchor.AddMinutes(1),
+            ["new_maxwallskewms"] = 2000,
+        };
+        if (fault == "no-high-water") row.Attributes.Remove("new_highwaterutc");
+
+        var failure = new TimeoutException("synthetic read timeout");
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(service => service.RetrieveMultiple(It.IsAny<QueryExpression>())).Returns<QueryBase>(raw =>
+        {
+            var query = Assert.IsType<QueryExpression>(raw);
+            Assert.Equal("new_f12clockauthority", query.EntityName);
+            Assert.Equal(2, query.TopCount);
+            Assert.False(query.ColumnSet.AllColumns);
+            Assert.Equal(10, query.ColumnSet.Columns.Count);
+            var condition = Assert.Single(query.Criteria.Conditions);
+            Assert.Equal("new_name", condition.AttributeName);
+            Assert.Equal(ConditionOperator.Equal, condition.Operator);
+            Assert.Equal("D365APP01", Assert.Single(condition.Values));
+            if (fault == "timeout") throw failure;
+            var response = new EntityCollection { MoreRecords = fault == "page" };
+            if (fault != "missing") response.Entities.Add(row);
+            if (fault == "duplicate") response.Entities.Add(row);
+            return response;
+        });
+
+        if (fault == "valid")
+            Assert.Equal(Evidence(boot), F12ClockAuthority.ReadCommittedAnchor(sdk.Object));
+        else if (fault == "timeout")
+            Assert.Same(failure, Assert.Throws<TimeoutException>(() => F12ClockAuthority.ReadCommittedAnchor(sdk.Object)));
+        else
+            Assert.Throws<InvalidOperationException>(() => F12ClockAuthority.ReadCommittedAnchor(sdk.Object));
+        sdk.Verify(service => service.RetrieveMultiple(It.IsAny<QueryExpression>()), Times.Once());
+        sdk.VerifyNoOtherCalls();
     }
 
     /// <summary>合成外部時鐘回執，已提交高水位不依賴正在執行的保留列交易。</summary>

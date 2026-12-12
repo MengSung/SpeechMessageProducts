@@ -3,7 +3,7 @@
 目的與定位：替好牧人 2.0 的 CX-034 父 Action 驗證 V2 分派、真實 Xrm 交易轉接器和正式
 SDK 請求之間的接合。此離線測試使用合成組織及原案，不提供 D365 實機同步交易或清理資格。
 主要流程：同一父次借用一次合成 SDK 交易。確認案例在旗標 CAS 並讀回新版後注入最後保留寫入
-故障，清理案例在原帳戶帶版本刪除後故意使清冊基線失敗。正向控制用相同接線核對回執及終態。
+故障，另驗 Claim 之後缺已提交時鐘時不變更帳戶。清理案例在原帳戶帶版本刪除後故意使清冊基線失敗。正向控制用相同接線核對回執及終態。
 使用邊界與維護：以一次案例獨占的資料快照模擬提交，失敗即丟棄候選，再從獨立的合成唯讀
 服務讀回原保留、版本、旗標及同頻道另一教會。該教會只為合成對照，不測 LINE 副作用。
 本檔不建立平台租約、連線、背景工作或真實個資，測試結束後不保留任何實體參照或快照。
@@ -11,6 +11,7 @@ SDK 請求之間的接合。此離線測試使用合成組織及原案，不提�
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
@@ -70,6 +71,23 @@ public sealed class F12ParentSdkTransactionRollbackTests
         Assert.Equal("2", context.OutputParameters["WireVersion"]);
         Assert.Equal(100000001, Flag(reader.Retrieve(AccountTable, account.Id, new ColumnSet())));
         AssertOtherAccount(reader, other);
+    }
+
+    /// <summary>正式錨點缺列時，已送出的保留 Claim 也須回滾，且原旗標、版本與鄰教會均不變。</summary>
+    [Fact]
+    public void Confirm_Missing_Committed_Clock_Rolls_Back_Claim()
+    {
+        var row = Reservation(cleaning: false);
+        var other = OtherAccount();
+        var owner = new SyntheticTransaction(row, other);
+        var context = RootContext(ConfirmMessage, row, Guid.NewGuid());
+        var evidence = new RoundEvidence(row, owner, baselineMatches: true);
+
+        Assert.Throws<InvalidOperationException>(() =>
+            owner.Run(context, row.Authorization, evidence, failReceipt: false, missingClock: true));
+        Assert.Equal(ExpectedConfirmPath.Take(2), owner.ConfirmPath);
+        Assert.Empty(context.OutputParameters);
+        AssertOriginalRows(owner, row, other);
     }
 
     /// <summary>清冊比較在精確刪除後發生。比較失敗時保留原 Cleaning；只有等值時才能發布 Retired。</summary>
@@ -253,7 +271,7 @@ public sealed class F12ParentSdkTransactionRollbackTests
         }
 
         /// <summary>在同一父次，將真 Xrm adapter 接進 V2 resolver。例外時只丟棄測試候選，並原樣外拋。</summary>
-        internal void Run(IPluginExecutionContext context, F12Authorization auth, IF12RoundEvidence authority, bool failReceipt)
+        internal void Run(IPluginExecutionContext context, F12Authorization auth, RoundEvidence authority, bool failReceipt, bool missingClock = false)
         {
             var pending = new Dictionary<Guid, Entity>(committed);
             candidate = pending;
@@ -266,6 +284,12 @@ public sealed class F12ParentSdkTransactionRollbackTests
                     var condition = Assert.Single(query.Criteria.Conditions);
                     Assert.Equal(2, query.TopCount);
                     Assert.Equal(ConditionOperator.Equal, condition.Operator);
+                    if (query.EntityName == "new_f12clockauthority")
+                    {
+                        Assert.Equal("new_name", condition.AttributeName);
+                        Assert.Equal("D365APP01", Assert.Single(condition.Values));
+                        return missingClock ? new EntityCollection() : new EntityCollection { Entities = { authority.CreateCommittedClockRow() } };
+                    }
                     var id = Assert.IsType<Guid>(Assert.Single(condition.Values));
                     Assert.Equal(query.EntityName == ReservationTable ? reservationId : accountId, id);
                     Assert.Equal(query.EntityName == ReservationTable ? "new_f12reservationid" : "accountid", condition.AttributeName);
@@ -425,14 +449,29 @@ public sealed class F12ParentSdkTransactionRollbackTests
                 ? new F12ApprovedApplication(scope.ApplicationId, scope.ApplicationVersion, "合成教會")
                 : null;
 
-        /// <summary>提供與原始世代一致的固定合成錨點及其單調觀察。此值不來自主機或 SDK 時間。</summary>
-        public (F12ClockAnchor Anchor, F12ClockObservation Observation) ReadClock(F12Authorization authorization)
+        private readonly Guid boot = Guid.NewGuid();
+        private readonly Guid clockId = Guid.NewGuid();
+
+        /// <summary>代表父交易以外先提交的權威時鐘列。固定原世代，不由 ObserveClock 寫入或續租。</summary>
+        internal Entity CreateCommittedClockRow() => new("new_f12clockauthority", clockId)
+        {
+            ["new_name"] = "D365APP01",
+            ["new_host"] = "D365APP01",
+            ["new_bootidentity"] = boot.ToString("D"),
+            ["new_epoch"] = original.ClockEpoch,
+            ["new_anchorutc"] = original.LastUtc,
+            ["new_anchorticks"] = "0",
+            ["new_tickfrequency"] = "1",
+            ["new_highwaterutc"] = original.LastUtc,
+            ["new_validthroughutc"] = original.LastUtc.AddMinutes(20),
+            ["new_maxwallskewms"] = 1000,
+        };
+
+        /// <summary>同一節點的獨立合成時鐘觀察，不由 D365 列或 caller 供應。</summary>
+        public F12ClockObservation ObserveClock(F12Authorization authorization)
         {
             Assert.Equal(original.Authorization, authorization);
-            var boot = Guid.NewGuid();
-            var utc = original.LastUtc;
-            return (new("D365APP01", boot, original.ClockEpoch, utc, 0, 1, utc, utc.AddMinutes(20), TimeSpan.FromSeconds(1)),
-                new("D365APP01", boot, 1, 1, utc.AddSeconds(1)));
+            return new("D365APP01", boot, 1, 1, original.LastUtc.AddSeconds(1));
         }
 
         /// <summary>模擬相依列只留下本案原帳戶，並核對同一清理操作。</summary>

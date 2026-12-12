@@ -4,10 +4,13 @@
 主要流程：比對正式節點、啟動識別、計數頻率與證據有效期間，從錨點與單調刻度推導 UTC，
 並同時檢查牆鐘漂移與已獨立提交的高水位。有效時回傳權威世代與單調 UTC，由父交易驗到期。
 信任與生命週期：兩份輸入皆只能來自伺服器執行環境及已驗的時鐘服務。外部 TimeProvider、
-Caller 值與事務內未提交的值不能提供權威。本檔只消費純值，不持有時鐘註冊、計時器、SDK、靜態可變資料或背景工作。
+Caller 值與事務內未提交的值不能提供權威。錨點讀取只借用一次父交易的 SDK 執行一次有界唯讀查詢；獨立取樣器擁有寫入、續租與時鐘同步，本檔不持有計時器、連線、靜態可變資料或背景工作。
 失敗及驗證：缺正確的開機證據、誤差超限、判斷溢位或落後高水位會拒絕。實際節點與外部權威的取得另由部署及實機讀回驗證。
 */
 using System;
+using System.Globalization;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 
 namespace SpeechMessage.Dynamics.Platform.Plugins.F12;
 
@@ -36,6 +39,52 @@ internal sealed record F12ClockObservation(string Node, Guid Boot, long Counter,
 internal static class F12ClockAuthority
 {
     private const string TestNode = "D365APP01";
+    private const string Table = "new_f12clockauthority";
+
+    /// <summary>只讀固定測試節點的獨立錨點列，不接受原案、操作者或外部參數選擇節點。</summary>
+    /// <remarks>服務必須由固定 goodshepherd20 父交易借出，並已驗證正式角色與已發布鍵。
+    /// SDK 發生錯誤時保留原例外。沒有唯一正式列或缺欄時，父交易須中止，不能以本機 UTC 取代。</remarks>
+    internal static F12ClockAnchor ReadCommittedAnchor(IOrganizationService service)
+    {
+        var query = new QueryExpression(Table)
+        {
+            TopCount = 2,
+            ColumnSet = new ColumnSet("new_name", "new_host", "new_bootidentity", "new_epoch", "new_anchorutc",
+                "new_anchorticks", "new_tickfrequency", "new_highwaterutc", "new_validthroughutc", "new_maxwallskewms"),
+        };
+        query.Criteria.AddCondition("new_name", ConditionOperator.Equal, TestNode);
+        var result = service.RetrieveMultiple(query);
+        if (result is null || result.MoreRecords || result.Entities.Count != 1)
+            throw Rejected();
+
+        var row = result.Entities[0];
+        if (row.LogicalName != Table || row.Id == Guid.Empty ||
+            ReadValue<string>(row, "new_name") != TestNode || ReadValue<string>(row, "new_host") != TestNode)
+            throw Rejected();
+
+        var bootText = ReadValue<string>(row, "new_bootidentity");
+        if (!Guid.TryParseExact(bootText, "D", out var boot) || boot == Guid.Empty ||
+            boot.ToString("D") != bootText)
+            throw Rejected();
+
+        return new F12ClockAnchor(TestNode, boot, ReadValue<int>(row, "new_epoch"),
+            ReadValue<DateTime>(row, "new_anchorutc"), ReadCounter(row, "new_anchorticks"),
+            ReadCounter(row, "new_tickfrequency"), ReadValue<DateTime>(row, "new_highwaterutc"),
+            ReadValue<DateTime>(row, "new_validthroughutc"),
+            TimeSpan.FromMilliseconds(ReadValue<int>(row, "new_maxwallskewms")));
+    }
+
+    /// <summary>欄位必須存在且符合 SDK 型別。缺值不能以零或預設日期補齊。</summary>
+    private static T ReadValue<T>(Entity row, string name) =>
+        row.Attributes.TryGetValue(name, out var value) && value is T typed ? typed : throw Rejected();
+
+    /// <summary>以完整 Int64 承接單調刻度，拒絕帶符號、空白或溢位的非規範字串。</summary>
+    private static long ReadCounter(Entity row, string name)
+    {
+        var text = ReadValue<string>(row, name);
+        return long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var counter) &&
+            counter.ToString(CultureInfo.InvariantCulture) == text ? counter : throw Rejected();
+    }
 
     /// <summary>同一啟動階段的刻度推導 UTC，只有健康且不落後已提交高水位的時間能進入保留事務。</summary>
     internal static F12Time Read(F12ClockAnchor anchor, F12ClockObservation observation)
