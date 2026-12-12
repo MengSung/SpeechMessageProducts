@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：驗證 G1-7 MemberBinding D365 owner 對已發布結構缺項採 fail closed，並固定合成 SDK 的資料存取邊界。
 主要功能與流程：以合成 WhoAmI、Published metadata 與短期租約呼叫真實 D365MemberInviteBindingStore。缺少 `new_codeprotected` 時，斷言 owner 在讀列或 ExecuteTransaction 前拒絕，沒有 Create／Update；結構齊備時，合成 SDK 執行帳戶、Contact 與邀請 CAS 更新及稽核 Create，並供 owner 沿原鍵讀回。
-使用邊界與維護：測試不連線 D365、LINE 或 SQL。合成 SDK 只接受明列的 metadata、Retrieve、RetrieveMultiple 與一筆 ExecuteTransactionRequest，租約由每案 mock 持有並確定 Dispose。成功案例檢查三筆版本條件更新與同交易稽核，故障案例檢查 metadata 拒絕；兩者都不代表新鮮 Published metadata 或 LiveGS2。
+使用邊界與維護：測試不連線 D365、LINE 或 SQL。合成 SDK 要求明確投影已發布實體及欄位，並只接受明列的 metadata、Retrieve、RetrieveMultiple 與一筆 ExecuteTransactionRequest，租約由每案 mock 持有並確定 Dispose。成功案例檢查三筆版本條件更新與同交易稽核，故障案例檢查 metadata 拒絕；兩者都不代表新鮮 Published metadata 或 LiveGS2。
 */
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
@@ -81,9 +81,11 @@ public sealed class D365MemberInviteBindingStoreTests
         manager.VerifyAll();
     }
 
-    /// <summary>結構齊備時，Contact 綁定、邀請耗用與唯一稽核必須和帳戶 Channel guard 同一 CAS 交易。</summary>
-    [Fact]
-    public async Task EnsureBindingAsync_CommitsBindingInviteAndAuditInOneVersionedTransaction()
+    /// <summary>結構齊備時，Contact 綁定、邀請耗用與唯一稽核必須和帳戶 Channel guard 同一 CAS 交易。模擬提交後遺失回應時，須淘汰原租約、借新租約驗證相同原鍵且交易只有一次。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EnsureBindingAsync_CommitsBindingInviteAndAuditInOneVersionedTransaction(bool loseResponse)
     {
         var organization = VerseSeedImporter.TestOrganizationId;
         var churchId = Guid.NewGuid();
@@ -135,6 +137,10 @@ public sealed class D365MemberInviteBindingStoreTests
                     }
                 };
             if (request is RetrieveEntityRequest retrieve)
+            {
+                // 僅取實體時合成端不得額外供應欄位，避免掩蓋實機取得空投影的問題。
+                Assert.Equal(EntityFilters.Entity | EntityFilters.Attributes, retrieve.EntityFilters);
+                Assert.False(retrieve.RetrieveAsIfPublished);
                 return retrieve.LogicalName switch
                 {
                     "new_memberinvite" => Metadata("new_memberinvite", "new_memberinviteid",
@@ -146,6 +152,7 @@ public sealed class D365MemberInviteBindingStoreTests
                         ["new_gs2linebindingkey"], ["new_gs2linebindingkey", "new_lineid"], null),
                     _ => throw new InvalidOperationException("Unexpected synthetic metadata request.")
                 };
+            }
             if (request is ExecuteTransactionRequest transaction)
             {
                 committedTransaction = transaction;
@@ -173,6 +180,8 @@ public sealed class D365MemberInviteBindingStoreTests
                             throw new InvalidOperationException("Unexpected request inside synthetic transaction.");
                     }
                 }
+                if (loseResponse)
+                    throw new TimeoutException("合成交易已提交但傳輸逾時。");
                 return new ExecuteTransactionResponse();
             }
             throw new InvalidOperationException("Unexpected synthetic SDK request.");
@@ -196,7 +205,12 @@ public sealed class D365MemberInviteBindingStoreTests
         lease.SetupGet(item => item.Service).Returns(service.Object);
         lease.Setup(item => item.Dispose());
         var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
-        manager.Setup(item => item.Acquire(It.IsAny<CancellationToken>())).Returns(lease.Object);
+        var first = new Mock<IClientLease>(MockBehavior.Strict);
+        first.SetupGet(item => item.Service).Returns(service.Object);
+        first.Setup(item => item.MarkFaulted());
+        first.Setup(item => item.Dispose());
+        manager.SetupSequence(item => item.Acquire(It.IsAny<CancellationToken>()))
+            .Returns(first.Object).Returns(lease.Object);
         var verifier = new AcceptingScopeVerifier();
         var store = new D365MemberInviteBindingStore(manager.Object, verifier,
             new SchedulingOptions("GoodShepherd2", organization,
@@ -228,7 +242,10 @@ public sealed class D365MemberInviteBindingStoreTests
         Assert.NotNull(savedAudit);
         Assert.Equal(operationId.ToString("D"), savedAudit!.GetAttributeValue<string>("new_eventid"));
         Assert.Equal(3, verifier.Calls);
-        lease.Verify(item => item.Dispose(), Times.Once);
+        first.Verify(item => item.MarkFaulted(), loseResponse ? Times.Once() : Times.Never());
+        first.Verify(item => item.Dispose(), Times.Once);
+        lease.Verify(item => item.Dispose(), loseResponse ? Times.Once() : Times.Never());
+        service.Verify(item => item.Execute(It.IsAny<ExecuteTransactionRequest>()), Times.Once);
         manager.VerifyAll();
     }
 

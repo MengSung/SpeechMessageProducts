@@ -7,7 +7,7 @@
 信任與生命週期：服務僅接受核定 goodshepherd20 的 SchedulingOptions，所有 SDK 都由共用固定組織租約短期借用，
 WhoAmI 不符會拒絕且淘汰租約。Data Protection key ring 由 Host 管理且須跨部署穩定保存；服務不自建、複製或輸出金鑰。
 每個請求的 SDK、邀請碼及 LINE 主體只存活於本次呼叫，無快取或背景任務。未知寫入沿原作業主鍵讀回，不盲目重送。
-失敗與驗證：缺欄、鍵非 Active、範圍不符、保護資料不可解封、重複資料、版本競爭及不明提交均 fail closed。
+失敗與驗證：明確讀取已發布的實體及欄位投影後檢查鍵與欄型。缺欄、鍵非 Active、範圍不符、保護資料不可解封、重複資料、版本競爭及不明提交均 fail closed。
 合成 SDK 測試檢查實際 Create／CAS 請求、回讀與資源歸還；它們不代表新欄已發布或測試站實機完成。
 */
 using System.Globalization;
@@ -800,7 +800,7 @@ internal sealed class D365InviteCodeService(
         if (service.Execute(new RetrieveEntityRequest
             {
                 LogicalName = FailureTable,
-                EntityFilters = EntityFilters.Entity,
+                EntityFilters = EntityFilters.Entity | EntityFilters.Attributes,
                 RetrieveAsIfPublished = false
             }) is not RetrieveEntityResponse { EntityMetadata: { } metadata } || metadata.LogicalName != FailureTable ||
             metadata.PrimaryIdAttribute != "new_inviteredeemfailureid" || metadata.IsOptimisticConcurrencyEnabled != true ||
@@ -1159,7 +1159,7 @@ internal sealed class D365InviteCodeService(
         if (service.Execute(new RetrieveEntityRequest
             {
                 LogicalName = Table,
-                EntityFilters = EntityFilters.Entity,
+                EntityFilters = EntityFilters.Entity | EntityFilters.Attributes,
                 RetrieveAsIfPublished = false
             }) is not RetrieveEntityResponse { EntityMetadata: { } metadata } || metadata.LogicalName != Table ||
             metadata.PrimaryIdAttribute != "new_memberinviteid" || metadata.IsOptimisticConcurrencyEnabled != true ||
