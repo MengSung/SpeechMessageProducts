@@ -3,7 +3,7 @@
 目的與定位：將 CX-034 的受限交易接點組合到同一 D365 同步事務與正式 SDK 服務。
 主要流程：原保留的唯一查詢、Claim 與寫回由單交易 store 負責；建戶與旗標透過核定接點；
 回收先依原帳戶正式主鍵讀彩排基準保留識別，任何非空值先拒絕。未保留的列仍須通過同一次清冊驗證才做帶正式版本的 DeleteRequest，再由權威清冊驗零殘留。
-信任邊界：身分、當輪原案、同機時鐘觀察及清冊由外掛組合根提供的 evidence；已提交權威時鐘錨點則由此交易直接唯讀查詢固定表，不從 caller、環境路由或 SDK SharedVariables 推導。
+信任邊界：身分、當輪原案核准清冊與同機時鐘觀察由外掛組合根提供的 evidence；目前原案件及已提交權威時鐘錨點則由此交易直接唯讀查詢固定表，不從 caller、環境路由或 SDK SharedVariables 推導。
 尚未證明部署能力時外層不能建立可用交易，不能換用應用時間、無條件 SDK 操作或另一筆帳戶。
 生命週期：本物件由單一父 Action 擁有，僅保留當次已讀回原保留及最小正式原案投影，平台在結果或例外後釋放借用交易與連線。
 無自行重試、快取、背景工作或跨輪資料；任何 SDK 失敗原樣向外拋，禁止在同一事務吞掉失敗繼續。
@@ -20,8 +20,8 @@ internal interface IF12RoundEvidence
 {
     /// <summary>核對固定組織與真實權限、同步交易、相關 Active 索引及可用守門。</summary>
     bool IsReady(IPluginExecutionContext context, F12Authorization authorization);
-    /// <summary>以最新核定版次、原案與受限回合讀取正式最少數據；只有伺服器權威的專用基準清冊可授予保留，無符合時回空。</summary>
-    F12ApprovedApplication? FindOriginal(F12Authorization authorization, F12Scope scope);
+    /// <summary>從伺服器清冊取已核定的同案、同版及完整核驗證據。缺證據回空，案件現況由交易另從 SDK 查回。</summary>
+    F12OriginalApproval? AuthorizeOriginal(F12Authorization authorization, F12Scope scope);
     /// <summary>直接從核定執行節點取當次啟動識別、單調刻度及牆鐘，不能以已提交錨點或請求推導觀察值。</summary>
     F12ClockObservation ObserveClock(F12Authorization authorization);
     /// <summary>核對原清冊與同一輪的所有相依正式資料，明確做到只剩原帳戶可清。</summary>
@@ -63,9 +63,10 @@ internal sealed class F12XrmReservationTransaction : IF12ReservationTransaction
     /// <summary>在同一次執行核對同案正式版次。最小名稱投影只供該回合建立帳戶使用。</summary>
     public bool IsApprovedOriginal(F12Scope scope)
     {
-        application = evidence.FindOriginal(authorization, scope);
-        return application is not null && application.Id == scope.ApplicationId &&
-            application.Version == scope.ApplicationVersion;
+        application = null;
+        var approval = evidence.AuthorizeOriginal(authorization, scope);
+        application = F12OriginalApplicationReader.Read(service, authorization, scope, approval);
+        return application is not null;
     }
 
     /// <summary>保留初次或未知回覆以同一原操作鍵定位，不引用另一回合查詢的結果。</summary>
