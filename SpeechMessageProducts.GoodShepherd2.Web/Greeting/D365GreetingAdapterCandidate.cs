@@ -6,7 +6,7 @@
 仍於任何業務資料列查詢／寫入或 LINE 呼叫前 fail closed。Host 可解析四個介面，但不因此啟用 Greeting F4。
 使用邊界與維護：僅保存固定部署、Dataverse manager 與無狀態唯讀 gate 委派，不保留 Contact、政策、卡片、claim、
 LINE ID、token、SDK service 或 lease。metadata lease 由共用 helper 在同步 SDK 返回時確定釋放；沒有 cache、timer 或工作。
-此 candidate 明確不執行年意圖／額度交易與 F5，直到欄位及正式權威接點均已驗證；未知結果不能改鍵或視為失敗。
+年意圖／額度由獨立 D365GreetingCapStore 原子持久化；本 candidate 不提供額度介面，也不執行 F5。其餘正式權威未就緒時，仍在資料列 I/O 或 LINE 呼叫前 fail closed。
 合成測試只驗組織隔離及缺權威在資料列 I/O 前拒絕，非 D365 發布讀回、原子性或 LiveGS2 驗收。
 */
 using SpeechMessage.Scheduling;
@@ -16,15 +16,15 @@ using ToolUtilityNameSpace.Dataverse;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Greeting;
 
-/// <summary>固定 goodshepherd20 的 fail-closed Greeting adapter candidate；不持久化業務資料或呼叫 F5。</summary>
+/// <summary>固定 goodshepherd20 的唯讀 Greeting authority candidate；不持久化額度業務資料或呼叫 F5。</summary>
 internal sealed class D365GreetingAdapterCandidate : IGreetingPlanAuthority, IGreetingAuthority,
-    IGreetingCapStore, IGreetingDelivery
+    IGreetingDelivery
 {
     private static readonly IReadOnlyList<string> RuntimeBlockers = Array.AsReadOnly(new[]
     {
-        "正式祝福權威與原子 D365／F5 交易尚未實作",
+        "正式祝福授權與 F5 同鍵交易尚未實作",
         "Contact 偏好、教會政策、同意、角色／Channel 綁定及核定卡片權威尚未讀回",
-        "年度原意圖、跨程序日額度 CAS 與 F5 同鍵送出／對帳 owner 尚未就緒"
+        "F5 同鍵送出／對帳 owner 尚未就緒"
     });
 
     private readonly Func<CancellationToken, GreetingSchemaReadiness> readCapability;
@@ -78,41 +78,6 @@ internal sealed class D365GreetingAdapterCandidate : IGreetingPlanAuthority, IGr
 
         ThrowIfUnavailable(nameof(IGreetingAuthority.ReadAsync), ct);
         throw new InvalidOperationException("祝福授權目前沒有權威讀回結果。");
-    }
-
-    /// <summary>以原年意圖查詢；成功查無須由正式資料 owner 證明，目前保持 unknown 並拒絕。</summary>
-    Task<GreetingReservation?> IGreetingCapStore.ReadAsync(GreetingIntent intent, CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        ValidateIntent(intent);
-        ThrowIfUnavailable(nameof(IGreetingCapStore.ReadAsync), ct);
-        throw new InvalidOperationException("祝福原年意圖目前沒有權威讀回結果。");
-    }
-
-    /// <summary>拒絕建立年度意圖或保留日額度，避免將兩個持久狀態拆成不可恢復的先後寫入。</summary>
-    Task<GreetingReservation> IGreetingCapStore.ReserveAsync(GreetingReserveRequest request, CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        ValidateIntent(request.Intent);
-        if (request.LocalDate.Kind != DateTimeKind.Unspecified || request.LocalDate.TimeOfDay != TimeSpan.Zero ||
-            string.IsNullOrWhiteSpace(request.CardCode) || request.CardCode.Length > 50 ||
-            request.MaximumPerDay is <= 0 || request.PolicyVersion <= 0)
-            throw new ArgumentException("祝福保留指令的日期、卡片或政策版次無效。", nameof(request));
-
-        ThrowIfUnavailable(nameof(IGreetingCapStore.ReserveAsync), ct);
-        throw new InvalidOperationException("祝福年度意圖與當日日額度目前沒有同交易 owner。");
-    }
-
-    /// <summary>不接受分離完成 claim；未知傳輸或明確結論均須與年意圖及日槽原子提交。</summary>
-    Task IGreetingCapStore.CompleteAsync(GreetingClaim claim, GreetingDeliveryOutcome result, CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        ValidateClaim(claim);
-        if (result is < GreetingDeliveryOutcome.Unknown or > GreetingDeliveryOutcome.AuthorizationRevoked)
-            throw new ArgumentOutOfRangeException(nameof(result));
-
-        ThrowIfUnavailable(nameof(IGreetingCapStore.CompleteAsync), ct);
-        throw new InvalidOperationException("祝福 claim 終態與額度目前沒有同交易 owner。");
     }
 
     /// <summary>不送 LINE；送前政策、綁定與原 F5 claim 尚未有可重驗的部署 owner。</summary>

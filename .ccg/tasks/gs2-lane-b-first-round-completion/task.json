@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "續做 G2-4 持久日額度資料層與 F4/F5 接線；外部 CR-B-016 Published 讀回前維持結構 gate fail closed",
+  "nextAction": "G2-4 日額度 adapter 離線候選已完成，續做授權來源與 F5 原鍵 owner 的 fail-closed 接線及測試；CR-B-016 Published 讀回前維持 D365 資料列 gate 關閉",
   "createdAt": "2026-12-10T09:53:00Z",
   "branch": "codex/gs2-lane-b-clean",
   "sourceBranch": "gs2/lane-b"
