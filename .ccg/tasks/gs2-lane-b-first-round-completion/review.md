@@ -18,3 +18,5 @@
 
 2026-12-11 16:55 Asia/Taipei (UTC+08:00) G2-2 已依線 B 接手更新進度 JS 與 90，狀態明確維持「實機待補（資料端未接）」。完整 Web.Tests Release 2,850／2,850 通過，零失敗／略過；ProgressPage 28／28、JS syntax、文件說明 3,360／0、Changed encoding 17／0 與差異格式檢查通過。G2-2 LiveGS2 只有週快照生命週期通過，週報因牧養節點與歷史 List mapping 為零在寫入前拒絕，未完成整包實機驗收。
 2026-12-12 19:12 Asia/Taipei (UTC+08:00) G2-4 CR-B-016 結構候選 gate 的安全入口定向 Release 12／12 通過。TRX SHA-256 `0D5A1C20E93A1839E9D866393EBCF58A65746B9B61EC7A79BEC5318CACFC73A7`。文件說明 3,401／0、`git diff --check` 與兩個 C# 檔位元組檢查通過。第一次建置失敗於本次新增 gate 缺少 Active key helper，補正後重跑通過。這是本地驗證，不是外部審查、D365 Published 讀回或完整交付驗收。外部雙模型審查因供應商額度不足未完成，依使用者指示維持暫停。
+
+2026-12-12 19:22 Asia/Taipei (UTC+08:00) G2-4 CR-B-016 欄位 RequiredLevel 與 DateOnly 行為負向案例由安全入口定向 Release 15／15 通過，TRX SHA-256 `D3621C4FCC71AA5A102051448DC6A0FD49BC66A1E99138AC64759F196373EE1B`。文件說明 3,401／0，`git diff --check` 通過。此為本機候選測試，不代表 D365 Published 讀回、外部審查或交付驗收。外部雙模型審查因供應商額度不足未完成，依使用者指示維持暫停。

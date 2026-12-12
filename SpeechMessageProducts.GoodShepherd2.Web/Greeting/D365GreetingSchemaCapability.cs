@@ -125,8 +125,13 @@ internal static class D365GreetingSchemaCapability
         RequirePicklist(metadata, "new_result", [100000000, 100000001, 100000002], blockers);
         RequireString(metadata, "new_deliveryoperationid", 36, blockers);
         RequireString(metadata, "new_policyversion", 19, blockers);
+        RequireDateOnly(metadata, "new_localdate", "new_greetinglog", blockers);
         RequirePicklist(metadata, "new_deliverystate",
             [100000000, 100000001, 100000002, 100000003, 100000004], blockers);
+        RequireApplicationRequired(metadata, "new_deliveryoperationid", "new_greetinglog", blockers);
+        RequireApplicationRequired(metadata, "new_localdate", "new_greetinglog", blockers);
+        RequireApplicationRequired(metadata, "new_deliverystate", "new_greetinglog", blockers);
+        RequireApplicationRequired(metadata, "new_policyversion", "new_greetinglog", blockers);
         if (!HasActiveKey(metadata, "new_ak_greetinglog_deliveryoperation", DeliveryOperationKey))
             blockers.Add("new_greetinglog.new_ak_greetinglog_deliveryoperation 欄序或 Active 狀態不符");
         if (Field(metadata, "new_senton") is not DateTimeAttributeMetadata
@@ -155,6 +160,13 @@ internal static class D365GreetingSchemaCapability
         RequireIntegerField(metadata, "new_acceptedcount", blockers);
         RequireIntegerField(metadata, "new_maximumcount", blockers);
         RequireDailyCapString(metadata, "new_policyversion", 19, blockers);
+        foreach (var requiredField in new[]
+        {
+            "new_name", "new_tenantid", "new_localdate", "new_reservedcount", "new_acceptedcount", "new_policyversion"
+        })
+            RequireApplicationRequired(metadata, requiredField, "new_greetingdailycap", blockers);
+        if (Field(metadata, "new_maximumcount")?.RequiredLevel?.Value != AttributeRequiredLevel.None)
+            blockers.Add("new_greetingdailycap.new_maximumcount 必須是選填 Integer");
         if (!HasActiveKey(metadata, "new_ak_greetingdailycap", DailyCapKey))
             blockers.Add("new_greetingdailycap.new_ak_greetingdailycap 欄序或 Active 狀態不符");
     }
@@ -216,6 +228,14 @@ internal static class D365GreetingSchemaCapability
     {
         if (Field(metadata, field) is not IntegerAttributeMetadata)
             blockers.Add($"new_greetingdailycap.{field} 必須是 Integer");
+    }
+
+    /// <summary>依 CR-B-016 候選拒絕欄位必填程度漂移，避免以欄型相同推定資料契約相同。</summary>
+    private static void RequireApplicationRequired(EntityMetadata metadata, string field, string table,
+        List<string> blockers)
+    {
+        if (Field(metadata, field)?.RequiredLevel?.Value != AttributeRequiredLevel.ApplicationRequired)
+            blockers.Add($"{table}.{field} 必須是 ApplicationRequired");
     }
 
     /// <summary>核對日額度指定欄的單一字串定義與精確長度。</summary>
