@@ -152,11 +152,28 @@ public sealed class PilotOperationalContractTests
             .ToArray();
 
         Assert.Equal(10, rows.Length);
-        Assert.All(rows, columns => Assert.True(columns[^1] is "已登記 F4" or "標待清理",
-            $"保留項目 {columns[0]} 必須標示 F4 登記或待清理。"));
-        Assert.Contains(rows, columns => columns[0] == "註冊草稿（B，G1-7）" && columns[^1] == "已登記 F4");
-        Assert.All(rows.Where(columns => columns[0] != "註冊草稿（B，G1-7）"),
-            columns => Assert.Equal("標待清理", columns[^1]));
+        var rowsByName = rows.ToDictionary(columns => columns[0], StringComparer.Ordinal);
+        var expectedStates = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["註冊草稿（B，G1-7）"] = "已登記 F4",
+            ["邀請（B，G1-7）"] = "標待清理",
+            ["開通申請（A，G1-1）"] = "標待清理",
+            ["匯入批次（C，G1-8）"] = "標待清理",
+            ["差勤附件（A，G3-4）"] = "標待清理",
+            ["關懷任務與紀錄（B，G2-3）"] = "標待清理",
+            ["付款、帳期、扣款嘗試、發票（A，G4-1）"] = "標待清理",
+            ["匿名問卷答案及具名舉手（C，G5-0）"] = "標待清理",
+            ["例外記錄（共用）"] = "標待清理",
+            ["已結束教會（A，G4-2）"] = "標待清理"
+        };
+
+        Assert.Equal(expectedStates.Count, rowsByName.Count);
+        foreach (var (name, expectedState) in expectedStates)
+        {
+            Assert.True(rowsByName.TryGetValue(name, out var columns),
+                $"規劃書 §15.6 保留項目「{name}」必須逐列存在。");
+            Assert.Equal(expectedState, columns[^1]);
+        }
     }
 
     /// <summary>展示監控使用 HTTP Retry-After 的離線接點；只識別本站封閉 busy 本文並最多續查一次。</summary>
