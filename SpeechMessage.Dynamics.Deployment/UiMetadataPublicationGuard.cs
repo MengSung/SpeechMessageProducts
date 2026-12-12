@@ -200,7 +200,7 @@ internal static class UiMetadataPublicationGuard
         private readonly SchemaDefinition? g3Definition;
         private readonly SchemaDefinition? crA011Definition;
         private readonly SchemaDefinition? crA012Definition;
-        private readonly SchemaDefinition? changeOrderDefinition;
+        private readonly IReadOnlyList<SchemaEntity> changeOrderNewTables = Array.Empty<SchemaEntity>();
         private readonly Dictionary<string, int>? changeOrderLookupLengths;
         private readonly SchemaDefinition? g4Definition;
         private readonly SchemaDefinition? g5Definition;
@@ -212,7 +212,7 @@ internal static class UiMetadataPublicationGuard
             SchemaDefinition? g3Definition = null, G3EightChoiceColumnObservation.ServerTuple? g3EightChoiceReference = null,
             SchemaDefinition? g4Definition = null, SchemaDefinition? g5Definition = null,
             SchemaDefinition? crA011Definition = null, SchemaDefinition? crA012Definition = null,
-            SchemaDefinition? changeOrderDefinition = null, SchemaSnapshot? changeOrderBefore = null)
+            IReadOnlyList<SchemaDefinition>? changeOrderDefinitions = null, SchemaSnapshot? changeOrderBefore = null)
         {
             this.g2ProductPhase = g2ProductPhase;
             this.g1TrialStage = g1TrialStage;
@@ -235,19 +235,25 @@ internal static class UiMetadataPublicationGuard
             this.crA011Definition = crA011Definition;
             this.crA012Definition = crA012Definition;
             this.g3EightChoiceReference = g3EightChoiceReference;
-            this.changeOrderDefinition = changeOrderDefinition;
-            if (changeOrderDefinition is not null)
+            if (changeOrderDefinitions is not null)
             {
-                SchemaAddOnlyScope.RequireDefinition(changeOrderDefinition);
-                if (changeOrderBefore is null || changeOrderBefore.OrganizationId != changeOrderDefinition.OrganizationId ||
-                    changeOrderBefore.Organization != changeOrderDefinition.Organization || g3Definition is not null ||
+                if (changeOrderBefore is null || g3Definition is not null ||
                     g4Definition is not null || g5Definition is not null || crA011Definition is not null || crA012Definition is not null ||
                     g2ProductPhase || g1TrialStage || g1BindingInvite)
                     throw Invalid();
+                foreach (var definition in changeOrderDefinitions)
+                {
+                    SchemaAddOnlyScope.RequireDefinition(definition);
+                    if (changeOrderBefore.OrganizationId != definition.OrganizationId ||
+                        changeOrderBefore.Organization != definition.Organization)
+                        throw Invalid();
+                }
+                changeOrderNewTables = changeOrderDefinitions.SelectMany(definition =>
+                    definition.Entities.Where(entity => entity.IsNew)).ToArray();
                 changeOrderLookupLengths = changeOrderBefore.Entities.ToDictionary(entity => entity.LogicalName,
                     entity => entity.Fields.SingleOrDefault(field => field.LogicalName == entity.PrimaryName &&
                         field.Type == "string")?.MaxLength ?? 0, StringComparer.Ordinal);
-                foreach (var entity in changeOrderDefinition.Entities.Where(entity => entity.IsNew))
+                foreach (var entity in changeOrderNewTables)
                     if (!changeOrderLookupLengths.ContainsKey(entity.LogicalName))
                         changeOrderLookupLengths.Add(entity.LogicalName, entity.Fields.Single(field =>
                             field.LogicalName == entity.PrimaryName).MaxLength);
@@ -277,8 +283,8 @@ internal static class UiMetadataPublicationGuard
                 .Fields.SingleOrDefault(item => item.LogicalName == addition.Name);
             var g5Field = g5Definition?.Entities.SingleOrDefault(entity => entity.IsNew && entity.LogicalName == addition.Entity)?
                 .Fields.SingleOrDefault(item => item.LogicalName == addition.Name);
-            var changeOrderField = changeOrderDefinition?.Entities.SingleOrDefault(entity => entity.IsNew &&
-                entity.LogicalName == addition.Entity)?.Fields.SingleOrDefault(item => item.LogicalName == addition.Name);
+            var changeOrderField = changeOrderNewTables.Where(entity => entity.LogicalName == addition.Entity)
+                .SelectMany(entity => entity.Fields).FirstOrDefault(item => item.LogicalName == addition.Name);
             var wireDefinition = g3Definition ?? g4Definition ?? g5Definition;
             var lookupLength = wireDefinition is not null ? G3ProductPhase.LookupNameLength(wireDefinition, field ?? g4Field ?? g5Field) :
                 crA011Field is not null ? G3VenueBookingChangeOrder.LookupNameLength(crA011Field) :
@@ -379,8 +385,8 @@ internal static class UiMetadataPublicationGuard
                 entity.Keys.Any(key => key.LogicalName == candidate.Name)) == true,
             IsCrA012WireReference: crA012Definition?.Entities.Any(entity => entity.LogicalName == candidate.Entity &&
                 entity.Keys.Any(key => key.LogicalName == candidate.Name)) == true,
-            IsChangeOrderNewTable: changeOrderDefinition?.Entities.Any(entity => entity.IsNew &&
-                entity.LogicalName == candidate.Entity && entity.Keys.Any(key => key.LogicalName == candidate.Name)) == true));
+            IsChangeOrderNewTable: changeOrderNewTables.Any(entity => entity.LogicalName == candidate.Entity &&
+                entity.Keys.Any(key => key.LogicalName == candidate.Name))));
 
 
         /// <summary>CX-026 僅允許四個核定新欄，保留既有 Contact／邀請完整基準。</summary>

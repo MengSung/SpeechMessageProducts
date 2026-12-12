@@ -95,13 +95,27 @@ internal static class SchemaMetadata
             throw new InvalidDataException("Published change-order organization identity is inconsistent.");
         var lookups = definition.Entities.SelectMany(entity => entity.Fields
             .Where(field => field.Type == "lookup").Select(field => (entity.LogicalName, Field: field))).ToArray();
+        if (ReadPublishedChangeOrderRelationships(service, snapshot, lookups, ct).Values.Any(id => id is null))
+            throw new InvalidDataException("Published change-order lookup relationship conflicts with the definition.");
+    }
+
+    /// <summary>
+    /// 以同一次已發布快照及租約核對各端點，只讀一次同名端點，逐欄輸出正式關聯 ID；衝突欄位輸出空值。
+    /// 端點組織／中繼資料身分不一致時，整組證據無效，讓呼叫端停止。
+    /// </summary>
+    internal static IReadOnlyDictionary<(string Entity, string Name), Guid?> ReadPublishedChangeOrderRelationships(
+        IOrganizationService service, SchemaSnapshot snapshot, IReadOnlyList<(string LogicalName, SchemaField Field)> lookups,
+        CancellationToken ct)
+    {
+        var result = new Dictionary<(string Entity, string Name), Guid?>();
+        var tables = snapshot.Entities.ToDictionary(entity => entity.LogicalName, StringComparer.Ordinal);
         var endpoints = new Dictionary<string, EntityMetadata>(StringComparer.Ordinal);
         foreach (var name in lookups.SelectMany(lookup => new[] { lookup.LogicalName, lookup.Field.Target }).Distinct(StringComparer.Ordinal))
         {
             var entity = Execute<RetrieveEntityResponse>(service, new RetrieveEntityRequest
             { LogicalName = name, EntityFilters = EntityFilters.All, RetrieveAsIfPublished = false }, ct).EntityMetadata;
             if (entity is null || entity.LogicalName != name || entity.MetadataId !=
-                snapshot.Entities.Single(item => item.LogicalName == name).Id)
+                tables[name].Id)
                 throw new InvalidDataException("Published change-order lookup endpoint identity is inconsistent.");
             endpoints.Add(name, entity);
         }
@@ -116,10 +130,9 @@ internal static class SchemaMetadata
                 relation.SchemaName == relationName ||
                 relation.ReferencingEntity == name && relation.ReferencingAttribute == field.LogicalName).ToArray();
             var merge = field.CascadeMerge == "Cascade" ? CascadeType.Cascade : CascadeType.NoCascade;
-            if (referencing is not [var parent] || referenced is not [var reverse] ||
-                parent.MetadataId is not Guid id || id == Guid.Empty || reverse.MetadataId != id ||
-                !Matches(parent) || !Matches(reverse))
-                throw new InvalidDataException("Published change-order lookup relationship conflicts with the definition.");
+            result.Add((name, field.LogicalName), referencing is [var parent] && referenced is [var reverse] &&
+                parent.MetadataId is Guid id && id != Guid.Empty && reverse.MetadataId == id &&
+                Matches(parent) && Matches(reverse) ? id : null);
 
             bool Matches(OneToManyRelationshipMetadata relation) =>
                 relation.SchemaName == relationName &&
@@ -131,6 +144,7 @@ internal static class SchemaMetadata
                     Share: CascadeType.NoCascade, Unshare: CascadeType.NoCascade
                 } cascade && cascade.Merge == merge;
         }
+        return result;
     }
 
     /// <summary>

@@ -394,8 +394,9 @@ public sealed class SchemaAddOnlyScopeTests
             {
                 ErrorCode = unchecked((int)0x80040216),
                 Message = "Create failed because Password=" + secret,
-                TraceText = "Request rejected; Bearer " + secret,
-                ErrorDetails = { ["client_secret"] = secret, ["safeCode"] = 42 }
+                TraceText = "Request rejected; Authorization: Bearer " + secret +
+                    "; Authorization: Basic " + secret,
+                ErrorDetails = { ["client_secret"] = secret, ["otp_token"] = 876543, ["safeCode"] = 42 }
             };
             var exception = new FaultException<OrganizationServiceFault>(fault);
 
@@ -407,6 +408,8 @@ public sealed class SchemaAddOnlyScopeTests
             Assert.Contains("80040216", json, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("Create failed", json, StringComparison.Ordinal);
             Assert.DoesNotContain(secret, json, StringComparison.Ordinal);
+            Assert.DoesNotContain("876543", json, StringComparison.Ordinal);
+            Assert.Contains("safeCode", json, StringComparison.Ordinal);
             Assert.DoesNotContain("Password=", json, StringComparison.OrdinalIgnoreCase);
         }
         finally

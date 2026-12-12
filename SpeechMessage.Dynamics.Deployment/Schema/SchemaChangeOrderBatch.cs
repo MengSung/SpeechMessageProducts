@@ -3,7 +3,7 @@
 
 目的與定位：本檔將多張已明確識別的 goodshepherd20 變更單，從同一份 metadata 快照規劃成單一、可稽核的離線合批計畫。
 主要功能：每張來源清冊各自經 SchemaFiles、SchemaPlanner 與 SchemaAddOnlyScope 驗證，再將所有操作放入一份穩定排序的 SchemaPlan；每個結構操作保留唯一 ChangeOrderId，同一既有表的方案納入操作依單號排序只保留一筆，其他重疊操作直接拒絕。
-計畫與讀回：合批 plan 同時保存來源變更單編號、工作包、各自的 schema hash 與同快照原始 plan hash，且整組來源資料及逐項操作都納入 SHA-256。CreateReadback 先按原始快照重建完整計畫，再從同一份已發布 snapshot 重算各來源候選，輸出每項操作的 Published／Missing／PendingIndex 與來源編號；這是離線映射核心，並不執行 SDK Published relationship 訊息、apply 或 LiveGS2。
+計畫與讀回：合批 plan 同時保存來源變更單編號、工作包、各自的 schema hash 與同快照原始 plan hash，且整組來源資料及逐項操作都納入 SHA-256。CreateReadback 先按原始快照重建完整計畫，再從同一份已發布 snapshot 逐項比對，輸出 Published／Missing／PendingIndex／Conflict 與來源編號；這是離線映射核心，並不執行 SDK Published relationship 訊息、apply 或 LiveGS2。
 信任邊界：輸入必須是已由固定 repo schema loader 讀取的單張清冊及當輪完整唯讀 snapshot；僅限 goodshepherd20。此類別不開 connector、不持有 SDK、檔案、憑證、操作鎖或資料列，也不提供 apply、verify 或 LiveGS2 入口。
 失敗處理：拒絕正式組織、重複／缺漏來源單號、來源 plan 不同快照、未啟用索引、重複結構操作、錯誤變更單來源、跨組織或 SHA 不相符。呼叫端須移除失敗清冊並以同一份新鮮快照重新規劃，不可忽略錯誤後套用部分來源。
 隔離與生命週期：純值及區域集合只在一次呼叫中存活，沒有靜態快取、非同步工作、連線或租約；方法返回後由呼叫端持有產生的不可變計畫。
@@ -21,7 +21,8 @@ internal static class SchemaChangeOrderBatch
 {
     /// <summary>限制每次合批的清冊數，讓 CLI 解析與重算共用相同的資源上限。</summary>
     internal const int MaximumSources = 32;
-    private static readonly Guid TestOrganizationId = new("ec4d281b-bbe7-f111-8cce-00155d007916");
+    /// <summary>合批入口與實機 SDK 共用的唯一核定測試組織 ID。</summary>
+    internal static readonly Guid TestOrganizationId = new("ec4d281b-bbe7-f111-8cce-00155d007916");
 
     /// <summary>
     /// 以同一 server snapshot 重算各來源清冊，再組成來源追溯完整的批次計畫。
@@ -58,7 +59,7 @@ internal static class SchemaChangeOrderBatch
         var fingerprint = SchemaFiles.HashValue(snapshot);
         var sourcePlans = orderedDefinitions.Select(definition =>
         {
-            var plan = SchemaPlanner.Create(definition!, snapshot, createdUtc, catalog);
+            var plan = SchemaPlanner.CreateChangeOrderSource(definition!, snapshot, createdUtc, catalog, fingerprint);
             SchemaAddOnlyScope.RequireOnlyAdditions(plan, definition!);
             if (plan.PendingKeys.Count != 0 || plan.Organization != "goodshepherd20" ||
                 plan.OrganizationId != snapshot.OrganizationId || plan.Fingerprint != fingerprint ||
@@ -134,7 +135,7 @@ internal static class SchemaChangeOrderBatch
 
     /// <summary>
     /// 以一份已發布 metadata snapshot 一次重算所有來源清冊，產生逐操作、逐來源的讀回回執。
-    /// 任何 planner 衝突或來源漂移均整份失敗，不會輸出部分成功的合批讀回結果。
+    /// 新元件的單項衝突只標記本項及相依元件。原有身分及契約漂移使整批證據無效。
     /// </summary>
     /// <param name="plan">含雜湊的合批前置計畫。</param>
     /// <param name="definitions">原計畫引用的來源清冊。</param>
@@ -142,10 +143,13 @@ internal static class SchemaChangeOrderBatch
     /// <param name="publishedSnapshot">單次完整 RetrieveAsIfPublished=false 的唯讀快照。</param>
     /// <param name="verifiedUtc">呼叫端保存的讀回 UTC 時刻。</param>
     /// <param name="catalog">固定組織白名單。</param>
+    /// <param name="applyStatus">本次 SDK 套用直接失敗或被相依阻斷的逐操作結果。離線重播留空。</param>
+    /// <param name="relationships">同次 Published SDK 已核對的正式關聯，一欄有紀錄但缺 ID 即衝突。</param>
     /// <returns>每個原 plan 操作均帶唯一來源變更單編號的不可變讀回結果。</returns>
     internal static SchemaChangeOrderBatchReadback CreateReadback(SchemaPlan plan,
         IReadOnlyList<SchemaDefinition> definitions, SchemaSnapshot before, SchemaSnapshot publishedSnapshot,
-        DateTimeOffset verifiedUtc, OrganizationCatalog catalog)
+        DateTimeOffset verifiedUtc, OrganizationCatalog catalog, Func<SchemaOperation, string?>? applyStatus = null,
+        IReadOnlyDictionary<(string Entity, string Name), Guid?>? relationships = null)
     {
         ArgumentNullException.ThrowIfNull(publishedSnapshot);
         ValidatePlan(plan, definitions, before, catalog);
@@ -154,28 +158,22 @@ internal static class SchemaChangeOrderBatch
             throw Invalid();
 
         RequireStableBaseline(definitions, before, publishedSnapshot);
-        var planned = plan.Operations.Select(item => (item.Kind, item.Entity, item.Name)).ToHashSet();
-        var publishedPlans = definitions.ToDictionary(definition => definition.ChangeOrderId!, definition =>
-        {
-            var publishedPlan = SchemaPlanner.Create(definition, publishedSnapshot, verifiedUtc, catalog);
-            SchemaAddOnlyScope.RequireOnlyAdditions(publishedPlan, definition, requireOperations: false, allowPendingKeys: true);
-            // 納入同一既有表的操作可能歸於另一張原單，先按元件比對聯集，再以各單結果核對讀回。
-            if (publishedPlan.PublisherId != plan.PublisherId || publishedPlan.Operations.Any(item =>
-                    !planned.Contains((item.Kind, item.Entity, item.Name))))
-                throw Invalid();
-            return (Remaining: publishedPlan.Operations.Select(item => (item.Kind, item.Entity, item.Name)).ToHashSet(),
-                Pending: publishedPlan.PendingKeys.ToHashSet(StringComparer.Ordinal));
-        }, StringComparer.Ordinal);
-
+        var definitionsById = definitions.ToDictionary(definition => definition.ChangeOrderId!, StringComparer.Ordinal);
+        var publishedTables = publishedSnapshot.Entities.ToDictionary(table => table.LogicalName, StringComparer.Ordinal);
+        var components = publishedSnapshot.Components.ToDictionary(component => (component.Type, component.ObjectId));
         var items = plan.Operations.Select(operation =>
         {
             var sourceId = operation.ChangeOrderId!;
-            var sourcePlan = publishedPlans[sourceId];
-            var isPending = (operation.Kind is "CreateKey" or "IncludeKey") &&
-                sourcePlan.Pending.Contains(operation.Entity + "." + operation.Name);
-            var remains = sourcePlan.Remaining.Contains((operation.Kind, operation.Entity, operation.Name));
-            var status = isPending ? "PendingIndex" : remains ? "Missing" : "Published";
-            return new SchemaChangeOrderBatchReadbackItem(sourceId, operation.Kind, operation.Entity, operation.Name, status);
+            var definition = definitionsById[sourceId];
+            var contract = definition.Entities.Single(entity => entity.LogicalName == operation.Entity);
+            var table = publishedTables.GetValueOrDefault(operation.Entity);
+            var status = applyStatus?.Invoke(operation) ??
+                (table is null ? "Missing" : ReadStatus(operation, contract, table, publishedTables, components, relationships));
+            var relationshipId = relationships?.GetValueOrDefault((operation.Entity, operation.Name));
+            return new SchemaChangeOrderBatchReadbackItem(sourceId, operation.Kind, operation.Entity, operation.Name, status)
+            {
+                RelationshipId = status == "Published" && operation.Kind is ("CreateLookup" or "IncludeAttribute") ? relationshipId : null
+            };
         }).ToArray();
         var result = new SchemaChangeOrderBatchReadback
         {
@@ -191,13 +189,82 @@ internal static class SchemaChangeOrderBatch
     }
 
     /// <summary>
+    /// 使用同一份已發布快照核對操作本身及必要依賴。一般欄衝突不影響同表其他欄，錯誤表外殼則不能證明其子元件。
+    /// </summary>
+    private static string ReadStatus(SchemaOperation operation, SchemaEntity contract, SchemaEntityState table,
+        Dictionary<string, SchemaEntityState> tables,
+        Dictionary<(int Type, Guid ObjectId), SchemaComponentState> components,
+        IReadOnlyDictionary<(string Entity, string Name), Guid?>? relationships)
+    {
+        if (contract.IsNew && !SchemaPlanner.MatchesTable(contract, table))
+            return "Conflict";
+        var fields = table.Fields.ToDictionary(field => field.LogicalName, StringComparer.Ordinal);
+        var includesChildren = components.GetValueOrDefault((1, table.Id)) is { RootBehavior: 0, RootId: null };
+        string FieldStatus(SchemaField field)
+        {
+            if (!fields.TryGetValue(field.LogicalName, out var actual))
+                return "Missing";
+            if (!SchemaPlanner.Matches(field, actual, contract.IsNew && contract.Audit) ||
+                field.Type == "choice" && !SchemaPlanner.MatchesLocalChoices(field, actual))
+                return "Conflict";
+            if (field.Type != "lookup") return "Published";
+            if (!tables.ContainsKey(field.Target)) return "Missing";
+            return relationships is not null && relationships.GetValueOrDefault((table.LogicalName, field.LogicalName)) is null
+                ? "Conflict" : "Published";
+        }
+
+        switch (operation.Kind)
+        {
+            case "CreateEntity":
+                return fields.TryGetValue(contract.PrimaryName, out _)
+                    ? FieldStatus(contract.Fields.Single(field => field.LogicalName == contract.PrimaryName)) : "Conflict";
+            case "IncludeEntity":
+                if (contract.IsNew && FieldStatus(contract.Fields.Single(field => field.LogicalName == contract.PrimaryName)) != "Published")
+                    return "Conflict";
+                return components.ContainsKey((1, table.Id)) ? "Published" : "Missing";
+            case "CreateAttribute" or "CreateLookup" or "IncludeAttribute":
+            {
+                var status = FieldStatus(contract.Fields.Single(field => field.LogicalName == operation.Name));
+                if (status == "Published" && operation.Kind == "IncludeAttribute" && !includesChildren &&
+                    !components.ContainsKey((2, fields[operation.Name].Id)))
+                    return "Missing";
+                return status;
+            }
+            case "CreateKey" or "IncludeKey":
+            {
+                var expected = contract.Keys.Single(key => key.LogicalName == operation.Name);
+                var key = table.Keys.SingleOrDefault(key => key.LogicalName == operation.Name);
+                var fieldStatuses = expected.Attributes
+                    .Select(name => contract.Fields.SingleOrDefault(field => field.LogicalName == name))
+                    .Where(field => field is not null).Select(field => FieldStatus(field!)).ToArray();
+                if (fieldStatuses.Contains("Conflict") || key is not null &&
+                    (!SchemaPlanner.MatchesKey(expected, key) || key.Status is not ("Active" or "Pending" or "InProgress")))
+                    return "Conflict";
+                if (key is null || fieldStatuses.Contains("Missing"))
+                    return "Missing";
+                if (key.Status != "Active")
+                    return "PendingIndex";
+                return operation.Kind == "IncludeKey" && !includesChildren && !components.ContainsKey((14, key.Id))
+                    ? "Missing" : "Published";
+            }
+            default:
+                throw Invalid();
+        }
+    }
+
+    /// <summary>
     /// 只比對來源清冊引用的實體、查閱目標及有效欄鍵。以正式 ID 阻擋同名替換，並保護先前已啟用的索引。
     /// 原本缺少的元件交給逐項結果處理，避免以合批前後差異消失推論所有既有元件仍健全。
     /// </summary>
     private static void RequireStableBaseline(IReadOnlyList<SchemaDefinition> definitions, SchemaSnapshot before,
         SchemaSnapshot published)
     {
-        if (!before.Solutions.SequenceEqual(published.Solutions))
+        if (!before.Solutions.SequenceEqual(published.Solutions) ||
+            before.Publishers.Single(publisher => publisher.Id == before.Solutions.Single().PublisherId) !=
+            published.Publishers.SingleOrDefault(publisher => publisher.Id == before.Solutions.Single().PublisherId))
+            throw Invalid();
+        var publishedComponents = published.Components.Select(component => (component.Type, component.ObjectId)).ToHashSet();
+        if (before.Components.Any(component => !publishedComponents.Contains((component.Type, component.ObjectId))))
             throw Invalid();
 
         var original = before.Entities.ToDictionary(table => table.LogicalName, StringComparer.Ordinal);
@@ -208,19 +275,25 @@ internal static class SchemaChangeOrderBatch
             var previous = original.GetValueOrDefault(contract.LogicalName);
             var table = current.GetValueOrDefault(contract.LogicalName);
             RequireIdentity(previous?.Id, table?.Id);
+            if (previous is not null && contract.IsNew && !SchemaPlanner.MatchesTable(contract, table!))
+                throw Invalid();
             foreach (var field in contract.Fields.Where(item => item.Phase <= definition.ActivePhase))
             {
                 if (field.Type == "lookup")
                     RequireIdentity(original.GetValueOrDefault(field.Target)?.Id, current.GetValueOrDefault(field.Target)?.Id);
-                RequireIdentity(previous?.Fields.SingleOrDefault(item => item.LogicalName == field.LogicalName)?.Id,
-                    table?.Fields.SingleOrDefault(item => item.LogicalName == field.LogicalName)?.Id);
+                var prior = previous?.Fields.SingleOrDefault(item => item.LogicalName == field.LogicalName);
+                var actual = table?.Fields.SingleOrDefault(item => item.LogicalName == field.LogicalName);
+                RequireIdentity(prior?.Id, actual?.Id);
+                if (prior is not null && (!SchemaPlanner.Matches(field, actual!, contract.IsNew && contract.Audit) ||
+                    field.Type == "choice" && !SchemaPlanner.MatchesLocalChoices(field, actual!)))
+                    throw Invalid();
             }
             foreach (var key in contract.Keys)
             {
                 var prior = previous?.Keys.SingleOrDefault(item => item.LogicalName == key.LogicalName);
                 var actual = table?.Keys.SingleOrDefault(item => item.LogicalName == key.LogicalName);
                 RequireIdentity(prior?.Id, actual?.Id);
-                if (prior is not null && actual?.Status != "Active")
+                if (prior is not null && (actual?.Status != "Active" || !SchemaPlanner.MatchesKey(key, actual)))
                     throw Invalid();
             }
         }

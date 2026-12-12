@@ -86,9 +86,14 @@ internal sealed record SchemaChangeOrderBatchSource(string ChangeOrderId, string
 /// <param name="Kind">原合批計畫操作種類。</param>
 /// <param name="Entity">操作目標實體。</param>
 /// <param name="Name">操作目標欄位、索引或元件名稱。</param>
-/// <param name="Status">Published、Missing 或 PendingIndex。</param>
+/// <param name="Status">Published、Missing、PendingIndex、Conflict、Failed 或 DependencyFailed。</param>
 internal sealed record SchemaChangeOrderBatchReadbackItem(string ChangeOrderId, string Kind, string Entity, string Name,
-    string Status);
+    string Status)
+{
+    /// <summary>當次 SDK 讀回的正式關聯 ID，離線重播或驗證失敗時不填。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? RelationshipId { get; init; }
+}
 
 /// <summary>同一組織、同一 Published metadata fingerprint 的合批逐項讀回結果，附來源 plan 與整體 SHA-256。</summary>
 internal sealed record SchemaChangeOrderBatchReadback
