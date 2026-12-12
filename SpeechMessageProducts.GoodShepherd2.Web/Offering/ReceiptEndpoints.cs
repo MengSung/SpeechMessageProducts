@@ -23,7 +23,14 @@ internal static class ReceiptEndpoints
         if (year is < 1900 or > 9998) return Results.BadRequest();
         if (context.RequestServices.GetService<IOfferingAuthorityStore>() is not { } store)
             return OfferingEndpoints.Unavailable();
-        var receipt = await new AnnualReceiptService(store).ReadAsync(actor, year, context.RequestAborted).ConfigureAwait(false);
-        return receipt is null ? Results.StatusCode(StatusCodes.Status403Forbidden) : Results.Ok(receipt);
+        try
+        {
+            var receipt = await new AnnualReceiptService(store).ReadAsync(actor, year, context.RequestAborted).ConfigureAwait(false);
+            return receipt is null ? Results.StatusCode(StatusCodes.Status403Forbidden) : Results.Ok(receipt);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
     }
 }

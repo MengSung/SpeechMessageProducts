@@ -12,6 +12,8 @@
  * 資源生命週期：每個案例獨占並 Dispose 一個 fake store；它不建立背景工作、timer、連線、鎖外 task 或共享快取，
  * Dispose 清除案例集合並拒絕後續呼叫。所有資料均為合成純值。
  */
+using SpeechMessage.Payments.Abstractions;
+using SpeechMessage.Payments.Models;
 using SpeechMessageProducts.GoodShepherd.Core.OfferingPayments;
 using SpeechMessageProducts.GoodShepherd2.Web.Offering;
 using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
@@ -81,6 +83,28 @@ public sealed class OfferingCallbackHandlerTests
         Assert.Equal(0, store.PaymentLookupCount);
         Assert.Equal(0, store.PaymentWriteCount);
         Assert.Equal(OfferingCardState.Unknown, Assert.Single(store.Orders).State);
+    }
+
+    /// <summary>HTTP 入口交付的原單結果只能用明示 TWD 入帳；證據重播不多建一筆。</summary>
+    [Theory]
+    [InlineData(false, "TWD", "1C400", false)]
+    [InlineData(true, null, "1C400", false)]
+    [InlineData(true, "USD", "1C400", false)]
+    [InlineData(true, "TWD", "1C300", false)]
+    [InlineData(true, "TWD", "1C400", true)]
+    public async Task MerchantQuery_OnlyVerifiedCapturedTwdWrites(bool verified, string? currency, string state, bool paid)
+    {
+        using var store = new FakeOfferingAuthorityStore();
+        var order = await CreateUnknownOrderAsync(store);
+        var callback = new OfferingCallbackHandler(store);
+        var query = new PaymentMerchantOrderQueryResult(verified, state, PaymentError.None) { VerifiedCurrency = currency };
+
+        var result = await callback.ApplyMerchantOrderQueryAsync(order, query, PaidAt, CancellationToken.None);
+        Assert.Equal(paid ? OfferingConfirmation.Paid : OfferingConfirmation.Unknown, result);
+        result = await callback.ApplyMerchantOrderQueryAsync(order, query, PaidAt, CancellationToken.None);
+        Assert.Equal(paid ? OfferingConfirmation.Paid : OfferingConfirmation.Unknown, result);
+        Assert.Equal(paid ? 1 : 0, store.PaymentWriteCount);
+        if (!paid) Assert.Equal(0, store.PaymentLookupCount);
     }
 
     /// <summary>未驗簽的回跳證據即使聲稱付款成功，也不得讀原單或寫入奉獻收費。</summary>

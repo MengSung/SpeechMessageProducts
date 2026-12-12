@@ -9,13 +9,13 @@
  * current draft 以有界分頁驗完整唯一前案鏈，原單回讀與 Prepared→Unknown 送出權重新核對教會、Contact、原商店單及 RowVersion。
  *
  * 使用邊界與維護：呼叫端身分僅作候選範圍，資料層必須重新核對教會與 Contact。任何未知付款只允許沿原訂單讀回，
- * 不可改單或重建。F8 沒有可與代登／核銷同交易的權限 fence，相關寫入在此契約補齊前一律拒絕。
- * 代登草稿依同教會及 canonical operation ID Active 複合鍵只讀，沒有 F8 同交易 API 時不執行現金、收費或核銷寫入。
+ * 不可改單或重建。代登草稿依同教會及 canonical operation ID Active 複合鍵讀回，
+ * 財務寫入在相同 SDK 交易以權限列 RowVersion 守門，新增欄未 Published 前不可寫入。
  * 本類不保存 Entity、身分、權限、Token、銀行回應或 SDK lease；每次同步操作於結束、取消或故障時確定歸還 lease。
  *
  * 失敗處理與驗證：缺表、欄型／Lookup 目標不符、非 Active key、錯組織、取消與 SDK 故障均拒絕並讓 lease helper 淘汰故障租約；
- * 意圖建立若回覆遺失，僅以相同業務 Alternate Key 讀回，不重建另一個商戶訂單。付款確認、現金代登與核銷仍因缺少
- * 已發布收費關聯及 F8 同交易守門而拒絕寫入。
+ * 意圖建立與信用卡確認若回覆遺失，僅以相同原鍵讀回，不重建商戶訂單。信用卡入帳另驗三表主鍵、
+ * 已發布 Lookup、原單唯一鍵及 TWD。代登與核銷使用暫定 F8 交易欄，待線 C 發布讀回。
  * 測試只使用合成 SDK 證明 fail-closed 與資源釋放，不能代替 schema 發布讀回、LiveGS2 或銀行實機結果。
  */
 using SpeechMessage.Access;
@@ -30,7 +30,8 @@ using ToolUtilityNameSpace.Dataverse;
 namespace SpeechMessageProducts.GoodShepherd2.Web.Offering;
 
 /// <summary>尚待 CR-A-010 欄鍵及 F8 原子守門讀回的奉獻權威 adapter。</summary>
-internal sealed class D365OfferingAuthorityStore(IDataverseConnectionManager manager, IAccessPolicy accessPolicy) :
+internal sealed partial class D365OfferingAuthorityStore(IDataverseConnectionManager manager, IAccessPolicy accessPolicy,
+    TimeProvider? clock = null) :
     IOfferingAuthorityStore, IOfferingCurrentDraft, IOfferingCashDrafts, IOfferingCallbackOrderLookup
 {
     private const string IntentTable = "new_gs2offeringintent";
@@ -241,14 +242,6 @@ internal sealed class D365OfferingAuthorityStore(IDataverseConnectionManager man
         return Task.FromResult(updated);
     }
 
-    /// <summary>缺已發布付款收費關聯及同交易讀回時，拒絕建立正式收費列。</summary>
-    public Task<bool> TryConfirmCardAsync(OfferingCardOrder expected, DateTimeOffset paidAt,
-        CancellationToken cancellationToken) => FailClosed<bool>(cancellationToken);
-
-    /// <summary>沒有 F8 當次權限與資料寫入同交易的 fence，故目前不允許任何代登。</summary>
-    public Task<Guid?> RecordCashAsync(OfferingCashEntry entry, CancellationToken cancellationToken) =>
-        FailClosed<Guid?>(cancellationToken);
-
     /// <summary>每次依當前 F8 操作權重新判斷，不保留登入或角色快照。</summary>
     public async Task<OfferingAccess> ReadAccessAsync(OfferingActor actor, CancellationToken cancellationToken)
     {
@@ -259,24 +252,14 @@ internal sealed class D365OfferingAuthorityStore(IDataverseConnectionManager man
         var finance = await accessPolicy.AuthorizeAsync(subject, "offerings.cash", AccessOperation.Create, scope,
             cancellationToken).ConfigureAwait(false);
         if (finance is { Allowed: true, Scope: ScopeLevel.Tenant }) return OfferingAccess.Finance;
+        var reconciliation = await accessPolicy.AuthorizeAsync(subject, OfferingEndpoints.ReconciliationFeature,
+            AccessOperation.Update, scope, cancellationToken).ConfigureAwait(false);
+        if (reconciliation is { Allowed: true, Scope: ScopeLevel.Tenant }) return OfferingAccess.Finance;
         var statistics = await accessPolicy.AuthorizeAsync(subject, "offerings.statistics", AccessOperation.Read, scope,
             cancellationToken).ConfigureAwait(false);
         return statistics is { Allowed: true, Scope: ScopeLevel.Tenant }
             ? OfferingAccess.Statistics : OfferingAccess.None;
     }
-
-    /// <summary>F8 與正式收費欄位尚未完成讀回時，不讀取會友付款明細。</summary>
-    public Task<OfferingFeeForReconciliation?> FindFeeForReconciliationAsync(OfferingActor actor, Guid feeId,
-        CancellationToken cancellationToken) => FailClosed<OfferingFeeForReconciliation?>(cancellationToken);
-
-    /// <summary>核銷與稽核沒有可驗證的共同 F8 fence 時拒絕交易。</summary>
-    public Task<OfferingReconciliation> TryReconcileAsync(OfferingActor actor, OfferingFeeForReconciliation expected,
-        DateTimeOffset reconciledAt, CancellationToken cancellationToken) => FailClosed<OfferingReconciliation>(cancellationToken);
-
-    /// <summary>收費欄位及 F8 明細權限未完成已發布讀回，故不公開任何年度資料。</summary>
-    public Task<IReadOnlyList<OfferingReceiptRow>> ReadReconciledFeesAsync(OfferingActor actor,
-        DateTimeOffset fromInclusiveUtc, DateTimeOffset beforeExclusiveUtc, CancellationToken cancellationToken) =>
-        FailClosed<IReadOnlyList<OfferingReceiptRow>>(cancellationToken);
 
     /// <summary>沿原付款意圖的上一筆已付款鏈找出唯一末端，範圍外、分叉或不完整鏈均拒絕發布。</summary>
     public Task<Guid?> FindAsync(OfferingActor actor, CancellationToken ct)
@@ -301,21 +284,7 @@ internal sealed class D365OfferingAuthorityStore(IDataverseConnectionManager man
             D365TenantApplicationAccountLookup.TestOrganizationId, service =>
             {
                 RequireCashDraftMetadata(service, ct);
-                var query = new Microsoft.Xrm.Sdk.Query.QueryExpression(CashDraftTable)
-                {
-                    ColumnSet = CashDraftColumns(),
-                    TopCount = 2
-                };
-                query.Criteria.AddCondition("new_tenantid", Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal,
-                    actor.ChurchId);
-                query.Criteria.AddCondition("new_operationid", Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal,
-                    id.ToString("D"));
-                var matches = service.RetrieveMultiple(query);
-                ct.ThrowIfCancellationRequested();
-                if (matches is null || matches.MoreRecords || matches.Entities.Count > 1)
-                    throw new InvalidOperationException("The cash draft operation key is not unique.");
-                if (matches.Entities.Count == 0) return null;
-                var row = matches.Entities[0];
+                var row = FindCashDraft(service, actor.ChurchId, id, ct);
                 if (row is not { LogicalName: CashDraftTable } || row.Id == Guid.Empty ||
                     row.GetAttributeValue<string>("new_operationid") != id.ToString("D") ||
                     !MatchesReference(row, "new_tenantid", "account", actor.ChurchId) ||
@@ -355,6 +324,26 @@ internal sealed class D365OfferingAuthorityStore(IDataverseConnectionManager man
         return Task.FromResult<OfferingCashEntry?>(entry);
     }
 
+    /// <summary>在同教會範圍依正式 operation 讀原草稿；代登共用同一查詢及欄位投影。</summary>
+    private static Microsoft.Xrm.Sdk.Entity? FindCashDraft(Microsoft.Xrm.Sdk.IOrganizationService service,
+        Guid churchId, Guid operationId, CancellationToken ct)
+    {
+        var query = new Microsoft.Xrm.Sdk.Query.QueryExpression(CashDraftTable)
+        {
+            ColumnSet = CashDraftColumns(),
+            TopCount = 2
+        };
+        query.Criteria.AddCondition("new_tenantid", Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal,
+            churchId);
+        query.Criteria.AddCondition("new_operationid", Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal,
+            operationId.ToString("D"));
+        var matches = service.RetrieveMultiple(query);
+        ct.ThrowIfCancellationRequested();
+        if (matches is null || matches.MoreRecords || matches.Entities.Count > 1)
+            throw new InvalidOperationException("The cash draft operation key is not unique.");
+        return matches.Entities.SingleOrDefault();
+    }
+
     /// <summary>檢查 metadata 回應是否含同一已發布實體與啟用中的原單唯一鍵。</summary>
     private static void RequireIntentMetadata(Microsoft.Xrm.Sdk.IOrganizationService service, CancellationToken ct)
     {
@@ -372,7 +361,7 @@ internal sealed class D365OfferingAuthorityStore(IDataverseConnectionManager man
         if (metadata is not { LogicalName: IntentTable, PrimaryIdAttribute: "new_gs2offeringintentid",
                 PrimaryNameAttribute: "new_name",
                 OwnershipType: Microsoft.Xrm.Sdk.Metadata.OwnershipTypes.UserOwned,
-                IsAuditEnabled.Value: true } ||
+                IsAuditEnabled.Value: true, IsOptimisticConcurrencyEnabled: true } ||
             metadata.Keys?.Any(key => key is { LogicalName: "new_ak_gs2offeringintent_business" } &&
                 key.EntityKeyIndexStatus.ToString() == "Active" &&
                 key.KeyAttributes is { Length: 1 } attributes && attributes[0] == "new_businesskey") != true ||
@@ -684,12 +673,6 @@ internal sealed class D365OfferingAuthorityStore(IDataverseConnectionManager man
     /// <summary>將代登資料投影限制在 CR-A-010 欄位，不讀取稽核、付款憑證或其他教會資料。</summary>
     private static Microsoft.Xrm.Sdk.Query.ColumnSet CashDraftColumns() => new(
         "new_tenantid", "new_actorcontactid", "new_donorcontactid", "new_offeringcategoryid",
-        "new_operationid", "new_amount", "new_note", "new_method", "statecode");
+        "new_operationid", "new_amount", "new_note", "new_method", "statecode", "versionnumber");
 
-    /// <summary>取消原樣傳遞；其餘尚未發布或驗證的契約一致 fail closed。</summary>
-    private static Task<T> FailClosed<T>(CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        throw new InvalidOperationException(ContractUnavailable);
-    }
 }

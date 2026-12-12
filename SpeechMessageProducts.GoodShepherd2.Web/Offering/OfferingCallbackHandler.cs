@@ -5,7 +5,7 @@
  * 不把匿名 request 的教會、金額、Contact 或付款狀態當作資料來源。
  * 主要流程：匿名 endpoint 先以固定 JesusTest 設定解析並驗證 F10 callback，再以 PayToken 查得銀行原商戶單；
  * 權威 lookup 只能按固定商店及原商戶單讀回原奉獻意圖，之後才查同一原單。§8.4／§8.5 的共用結果沒有幣別欄，
- * 因此現行 handler 一律保留 Unknown，不能將共用模型預設 TWD 轉成入帳證據。
+ * 因此現行永豐查單保留 Unknown。只有共用查單已驗原單、明示 TWD 且狀態為已請款時，才會呼叫 Core 入帳。
  * 使用邊界與不變條件：只有 goodshepherd20 測試組態、固定 JesusTest profile、既有跨程序 query capacity、
  * callback parser、merchant-order query 及奉獻權威服務都齊備時才註冊處理器與同組態結帳服務。CR-A-010 未發布時資料端 lookup
  * fail closed；此錯誤只回通用 202，不建立訂單、不寫奉獻或收費資料。簽章或商店驗證失敗回 403 且不查原單。
@@ -46,21 +46,23 @@ internal sealed class OfferingCallbackHandler(IOfferingAuthorityStore store)
             : Task.FromResult(OfferingConfirmation.Unknown);
     }
 
-    /// <summary>§8.4 共用查詢結果沒有幣別欄，故即使簽章及金額關聯可驗，也不得建立可入帳證據。</summary>
-    internal static Task<OfferingConfirmation> ApplyMerchantOrderQueryAsync(OfferingCardOrder original,
-        PaymentMerchantOrderQueryResult query, CancellationToken ct)
+    /// <summary>只有已驗同一原案、明示 TWD 和已請款結果才交 Core，缺欄保持原單 Unknown。</summary>
+    internal Task<OfferingConfirmation> ApplyMerchantOrderQueryAsync(OfferingCardOrder original,
+        PaymentMerchantOrderQueryResult query, DateTimeOffset confirmedAt, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(original);
         ArgumentNullException.ThrowIfNull(query);
         ct.ThrowIfCancellationRequested();
         if (original.DraftId == Guid.Empty || original.ChurchId == Guid.Empty ||
             original.MerchantProfile != OfferingEndpoints.Profile || original.State != OfferingCardState.Unknown ||
-            !IsCanonicalOrder(original.OrderNumber) || string.IsNullOrWhiteSpace(original.Version) ||
-            query.Error.HasError)
+            original.OrderNumber != "GS2O" + original.DraftId.ToString("N") ||
+            string.IsNullOrWhiteSpace(original.Version) || confirmedAt == default ||
+            !query.Verified || query.Error.HasError || query.VerifiedCurrency != "TWD" ||
+            query.ProviderStatus != "1C400")
             return Task.FromResult(OfferingConfirmation.Unknown);
 
-        // PaymentMerchantOrderQueryResult intentionally carries no currency. Never promote its legacy TWD default.
-        return Task.FromResult(OfferingConfirmation.Unknown);
+        return ApplyVerifiedAsync(new OfferingPaidEvidence(original.ChurchId, original.MerchantProfile,
+            original.OrderNumber, original.Amount, query.VerifiedCurrency, confirmedAt, IsVerifiedPaid: true), ct);
     }
 
     /// <summary>驗證本產品只接受伺服器依正式原單主鍵產生的奉獻商戶單格式。</summary>
@@ -164,8 +166,9 @@ internal sealed class OfferingPaymentCallback(string profile, string shop, int r
         {
             throw;
         }
-        catch (OperationCanceledException) when (queryTimeout > TimeSpan.Zero)
+        catch (OperationCanceledException exception)
         {
+            Report(context, exception, "GoodShepherd2.OfferingReturn.QueryTimeout");
             return Fixed(StatusCodes.Status202Accepted);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
@@ -240,8 +243,10 @@ internal sealed class OfferingPaymentCallback(string profile, string shop, int r
                 ? Fixed(StatusCodes.Status403Forbidden)
                 : Fixed(StatusCodes.Status202Accepted);
 
-        // The §8.4 contract has no currency field, so this call can only preserve Unknown and cannot write a fee.
-        await OfferingCallbackHandler.ApplyMerchantOrderQueryAsync(original, result, ct).ConfigureAwait(false);
+        // 永豐 §8.4 沒有幣別欄，現行 gateway 不會產出可入帳的結果。
+        var clock = context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System;
+        await context.RequestServices.GetRequiredService<OfferingCallbackHandler>()
+            .ApplyMerchantOrderQueryAsync(original, result, clock.GetUtcNow(), ct).ConfigureAwait(false);
         return Fixed(StatusCodes.Status202Accepted);
     }
 

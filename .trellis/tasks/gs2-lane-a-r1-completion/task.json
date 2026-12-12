@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "2026-12-11 07:19 Asia/Taipei (UTC+08:00)：修正永豐 §8.4／§8.5 缺幣別卻推定 TWD 的 G1-3 成功缺陷，新增 VerifiedCurrency 並調整成功／拒絕／取消寫入條件。Payments 229/229；Core ActivationServiceTests net10.0/net48 各 51/51、完整 Core.Tests 各 1095/1095；Web 定向 82/82、離線 Web.Tests 2658/2658；PaymentCallbackHost 6/6。需補 02 §4 全方案守門、回報與整合推送。LiveGS2 及新沙箱單因缺 JesusTest profile／F12 fixture 未執行。外部雙模型審查因供應商額度不足未完成。",
+  "nextAction": "2026-12-12 12:46 Asia/Taipei (UTC+08:00)：G2-6 增加三表同交易卡付款、F8 CAS 代登／核銷與收據讀取候選；Offering 44/44、Composition 60/60、Core net10.0/net48 各 17/17。尚待 CR-A-010、F8 touch 欄與支票選項 Published 讀回，未 LiveGS2。下一包依序 G1-5；外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-08T05:04:12Z",
   "branch": "gs2/lane-a"
 }

@@ -266,3 +266,11 @@ The aligned F4/accounting composition targeted Release set passed 115/115, full 
 - 本地檢查：Payments Release 229／229；Core ActivationServiceTests net10.0／net48 各 51／51；Web 指定付款與回跳 82／82；PaymentCallbackHost 6／6。檔案說明 3,326／0，C# 位元組及 diff check 通過。
 - 外部雙模型審查因供應商額度不足未完成。依使用者指示未呼叫 Gemini、Claude、codeagent-wrapper 或 dual-model runner；不得標為外審通過。
 - 未做 D365／銀行連線或沙箱交易。成功／逾時 LiveGS2 仍待 §8.4／§8.5 幣別書面證明及 F12 profile；拒絕／取消沙箱新單亦待本機核定 JesusTest profile 與 F12 fixture。
+
+## 2026-12-12 12:46 Asia/Taipei (UTC+08:00) G2-6 本地安全與隔離複核
+
+本地複核檢視 CR-A-010 未發布時所有新資料列操作都由 RetrieveAsIfPublished=false metadata gate 前置拒絕；信用卡只接受 Core 已驗簽且明示 TWD 的 evidence，永豐 §8.4／§8.5 缺幣別仍為 Unknown。信用卡 intent RowVersion CAS、三個原單鍵 Create 同一 ExecuteTransactionRequest，回覆遺失先釋放不確定 lease，再使用全新 lease 沿原商戶鍵和固定主鍵只讀驗證。現金與核銷必須有當次教會級權限、已讀回 F8 指派／角色／權限 RowVersion、教會、Contact、類別、草稿及來源資料列版本 CAS；每筆收費及核銷稽核同一交易，版本衝突整筆回滾。年度收據依正式 fee ID 檢查 Contact、Account、Category、Booking 關聯、TWD 與核銷時間完整性，重複主鍵或跨教會資料拒絕整頁。所有 SDK lease 仍由既有 helper 確定歸還；測試假資料只在測試案例內持有。
+
+驗證為 Web Offering Release 44／44，D365 authority 定向 19／19，Program.BuildApplication 組合／匿名路由 60／60，Core OfferingPayments net10.0／net48 各 17／17；正式 Web Release build 零警告／錯誤，文件說明 3,344 檔通過，差異編碼 5 檔通過，git diff --check 通過。專案級測試均由線 C 提供的安全入口選取，未執行整套專案測試或 LiveGS2。
+
+尚存條件：CR-A-010 intent／cashdraft、F8 touch 欄及支票選項尚無 Published readback，故本候選未提交、未註冊 D365 writer 或執行 LiveGS2。F8 touch 欄與支票選項候選已記入 G2-6 報告及介面補充，按 12/12 指示留待下次線 C 預檢合併送出。成功付款實機尚需永豐書面幣別證明。外部雙模型審查因供應商額度不足未完成，沒有呼叫外部模型，也沒有標記審查通過。
