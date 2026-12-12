@@ -27,8 +27,9 @@
            Text="Use the complete GS2 offline Category filter, optionally preceded by one FullyQualifiedName selection, or explicitly select one live work package."
            Condition="(
              '$(VSTestTestCaseFilter)' != '$(SpeechMessageDeploymentOfflineFilter)'
-             And !$([System.Text.RegularExpressions.Regex]::IsMatch('$(VSTestTestCaseFilter)', '^FullyQualifiedName[~=][A-Za-z0-9_.]+&amp;Category!=P7Live&amp;Category!=P8Live&amp;Category!=PaymentsLive&amp;Category!=SqlIntegration&amp;Category!=Live3P&amp;Category!=LiveEI&amp;Category!=LiveGS2$'))
-             And !$([System.Text.RegularExpressions.Regex]::IsMatch('$(VSTestTestCaseFilter)', '^Category=(?:Live3P|LiveGS2)(?:&amp;Kind=D365Readback)?&amp;WP=[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$')))
+             And !$([System.Text.RegularExpressions.Regex]::IsMatch('$(VSTestTestCaseFilter)', '^(?:FullyQualifiedName[~=][A-Za-z0-9_.]+&amp;)?$(SpeechMessageDeploymentOfflineFilter)(?:&amp;Category!=Live)?$'))
+             And !$([System.Text.RegularExpressions.Regex]::IsMatch('$(VSTestTestCaseFilter)', '^Category=(?:Live3P|LiveGS2)(?:&amp;Kind=D365Readback)?&amp;WP=[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$'))
+             And !$([System.Text.RegularExpressions.Regex]::IsMatch('$(VSTestTestCaseFilter)', '^Category=LiveGS2(?:&amp;Kind=D365Readback)?&amp;WP=[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*&amp;Category!=P7Live&amp;Category!=P8Live&amp;Category!=PaymentsLive&amp;Category!=SqlIntegration&amp;Category!=Live3P&amp;Category!=LiveEI&amp;Category!=Live$')))
              Or '$(VSTestSetting)' != ''
              Or '$(RunSettingsFilePath)' != ''
              Or $([System.Text.RegularExpressions.Regex]::IsMatch('$(VSTestCLIRunSettings)', '(?i)TestCaseFilter\s*='))" />
