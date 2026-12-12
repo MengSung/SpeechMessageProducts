@@ -28,6 +28,8 @@
     "d365/schema/cr-a-014-billing.schema.json",
     "wp-reports/GS2-C-CR-A-014-G4-1-失敗後讀回對帳-20261211.md"
   ],
-  "notes": "外部雙模型審查因供應商額度不足未完成。沿用歷史回執；新表實機結果另依具名 Published 證據。",
-  "meta": {}
+  "notes": "外部雙模型審查因供應商額度不足未完成。最終同快照批次預檢 21/21；CR-A-012 欄位投影已補且測試通過，離線計畫不代表 apply。STOP-002 仍生效。",
+  "meta": {},
+  "currentPhase": "implementation",
+  "nextAction": "延伸離線故障診斷與 G5-1/M2–M6 模擬；STOP-002 解除前不 apply、不整合"
 }
