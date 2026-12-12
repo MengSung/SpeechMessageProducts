@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "對齊 CR-B-014 既有暫定欄位候選，實作 strict metadata gate 與受權 fence 注入的 Prayer writer",
+  "nextAction": "回到第一個未完成包 G1-7，續做不需 CR-B-009／010 Published 讀回的離線用途交易與 Host 工作",
   "createdAt": "2026-12-12T06:55:00Z",
   "branch": "codex/gs2-lane-b-clean"
 }

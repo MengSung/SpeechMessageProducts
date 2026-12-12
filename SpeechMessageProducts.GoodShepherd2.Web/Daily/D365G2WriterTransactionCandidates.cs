@@ -109,6 +109,12 @@ internal static class D365G2WriterTransactionCandidates
         D365ProxyFenceKind.PastoralGroupBinding
     ];
 
+    /// <summary>在其他業務列讀取前先拒絕缺漏或無 CAS 的 Prayer fence 候選。</summary>
+    internal static void EnsurePrayerAuthorityFences(IReadOnlyList<D365PrayerAuthorityFence> authorityFences)
+    {
+        _ = ValidatePrayerFences(authorityFences);
+    }
+
     /// <summary>
     /// 組裝 Prayer Window CAS/Create 與 OperationId Submission Create 的單一候選交易。
     /// 本方法只檢查暫定 request 外形，不會證明 fence 來源／欄值有效，也不會讀 Published metadata 或執行 SDK。

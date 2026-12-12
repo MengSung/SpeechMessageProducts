@@ -46,6 +46,32 @@ public sealed class D365PrayerSubmissionSchemaCapabilityTests
         Assert.Contains(result.Blockers, blocker => blocker.Contains("new_channelid", StringComparison.Ordinal));
     }
 
+    /// <summary>D365 9.1 Lookup Audit 未 Published=true 時拒絕資料列 owner 啟用。</summary>
+    [Fact]
+    public void LookupAuditFalse_IsNotReady()
+    {
+        var service = new Mock<IOrganizationService>(MockBehavior.Strict);
+        SetupMetadata(service, mismatch: "lookup-audit-false");
+
+        var result = D365PrayerSubmissionSchemaCapability.Read(service.Object, Organization);
+
+        Assert.False(result.IsReady);
+        Assert.Contains(result.Blockers, blocker => blocker.Contains("Audit=true", StringComparison.Ordinal));
+    }
+
+    /// <summary>Table Audit=true 不能替代每個必要資料欄位本身的 Published audit 狀態。</summary>
+    [Fact]
+    public void SubmissionBodyAuditFalse_IsNotReady()
+    {
+        var service = new Mock<IOrganizationService>(MockBehavior.Strict);
+        SetupMetadata(service, mismatch: "body-audit-false");
+
+        var result = D365PrayerSubmissionSchemaCapability.Read(service.Object, Organization);
+
+        Assert.False(result.IsReady);
+        Assert.Contains(result.Blockers, blocker => blocker.Contains("new_body", StringComparison.Ordinal));
+    }
+
     /// <summary>以固定 metadata response 建立四個父子關聯，無 SDK client 或可變資料列。</summary>
     private static void SetupMetadata(Mock<IOrganizationService> service, string? mismatch)
     {
@@ -133,6 +159,12 @@ public sealed class D365PrayerSubmissionSchemaCapabilityTests
         };
         if (mismatch == "missing-channel")
             fields.RemoveAll(field => field.LogicalName == "new_channelid");
+        if (mismatch == "lookup-audit-false")
+            Set(fields.Single(field => field.LogicalName == "new_tenantid"),
+                nameof(AttributeMetadata.IsAuditEnabled), new BooleanManagedProperty(false));
+        if (mismatch == "body-audit-false")
+            Set(fields.Single(field => field.LogicalName == "new_body"),
+                nameof(AttributeMetadata.IsAuditEnabled), new BooleanManagedProperty(false));
         return fields.ToArray();
     }
 
@@ -148,6 +180,7 @@ public sealed class D365PrayerSubmissionSchemaCapabilityTests
     {
         Set(attribute, nameof(AttributeMetadata.RequiredLevel),
             new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.ApplicationRequired));
+        Set(attribute, nameof(AttributeMetadata.IsAuditEnabled), new BooleanManagedProperty(true));
         return attribute;
     }
 

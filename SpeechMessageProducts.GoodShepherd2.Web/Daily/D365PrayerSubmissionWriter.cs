@@ -64,6 +64,10 @@ internal sealed class D365PrayerSubmissionWriter
             submission.SubmittedAtUtc - replayFromUtc != TimeSpan.FromMinutes(10))
             throw InvalidSubmission();
 
+        // Dataverse UserLocal 讀回為秒級時，提交時刻與窗口下界必須同精度，否則整秒邊界會漏掉有效重送。
+        submission = submission with { SubmittedAtUtc = NormalizeToSecond(submission.SubmittedAtUtc) };
+        replayFromUtc = NormalizeToSecond(replayFromUtc);
+
         Exception? lastUnknown = null;
         for (var attempt = 0; attempt < MaximumAttempts; attempt++)
         {
@@ -112,6 +116,7 @@ internal sealed class D365PrayerSubmissionWriter
     {
         RequireReadySchema(service);
         var fences = authorityFences.ReadFences(service, CreateAuthorityContext(submission), cancellationToken);
+        D365G2WriterTransactionCandidates.EnsurePrayerAuthorityFences(fences);
         var existing = ReadSubmission(service, submission.Scope, submission.ContactId, submission.Origin,
             submission.Body, cancellationToken);
         if (existing is not null)
@@ -140,12 +145,18 @@ internal sealed class D365PrayerSubmissionWriter
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        var submitted = ReadSubmission(service, submission.Scope, submission.ContactId, submission.Origin,
-            submission.Body, cancellationToken);
-        var currentWindow = ReadWindow(service, submission.Scope.ChurchId, submission.ContactId, cancellationToken);
-        if (submitted is null || currentWindow is null || currentWindow.Generation < generation)
-            throw new PrayerCommitUnknownException(value,
-                new InvalidOperationException("Prayer submission or its window generation was not read back."));
+        try
+        {
+            var submitted = ReadSubmission(service, submission.Scope, submission.ContactId, submission.Origin,
+                submission.Body, cancellationToken);
+            var currentWindow = ReadWindow(service, submission.Scope.ChurchId, submission.ContactId, cancellationToken);
+            if (submitted is null || currentWindow is null || currentWindow.Generation < generation)
+                throw new InvalidOperationException("Prayer submission or its window generation was not read back.");
+        }
+        catch (Exception error) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new PrayerCommitUnknownException(value, error);
+        }
         return true;
     }
 
@@ -154,8 +165,9 @@ internal sealed class D365PrayerSubmissionWriter
         DateTimeOffset replayFromUtc, CancellationToken cancellationToken)
     {
         RequireReadySchema(service);
-        _ = authorityFences.ReadFences(service,
+        var currentFences = authorityFences.ReadFences(service,
             new D365PrayerAuthorityContext(value.Scope, value.ContactId, value.Origin), cancellationToken);
+        D365G2WriterTransactionCandidates.EnsurePrayerAuthorityFences(currentFences);
         var existing = ReadSubmission(service, value.Scope, value.ContactId, value.Origin,
             value.Body, cancellationToken);
         if (existing is not null)
@@ -201,7 +213,7 @@ internal sealed class D365PrayerSubmissionWriter
         return row;
     }
 
-    /// <summary>依同教會／Contact 與十分鐘 UTC 下界做有界查詢，保留不同正式事件 ID。</summary>
+    /// <summary>由 D365 依教會、Contact 與 UTC 下界篩選，最多讀一千筆，再以 ordinal 本文比對。</summary>
     private static bool HasRecentMatchingBody(IOrganizationService service, PrayerSubmission submission,
         DateTimeOffset replayFromUtc, CancellationToken cancellationToken)
     {
@@ -214,14 +226,15 @@ internal sealed class D365PrayerSubmissionWriter
         };
         query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, submission.Scope.ChurchId);
         query.Criteria.AddCondition("new_contactid", ConditionOperator.Equal, submission.ContactId);
-        query.Criteria.AddCondition("new_submittedon", ConditionOperator.GreaterEqual,
-            replayFromUtc.UtcDateTime);
+        query.Criteria.AddCondition("new_submittedon", ConditionOperator.GreaterEqual, replayFromUtc.UtcDateTime);
+        query.Criteria.AddCondition("new_submittedon", ConditionOperator.LessEqual, submission.SubmittedAtUtc.UtcDateTime);
         var rows = service.RetrieveMultiple(query);
         cancellationToken.ThrowIfCancellationRequested();
         if (rows is null || rows.MoreRecords || rows.Entities.Count > MaximumRecentSubmissions)
-            throw new InvalidOperationException("Prayer ten-minute duplicate query exceeded its fixed bound.");
+            throw InvalidSubmission();
 
         var identities = new HashSet<Guid>();
+        var bodyMatched = false;
         foreach (var row in rows.Entities)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -244,11 +257,11 @@ internal sealed class D365PrayerSubmissionWriter
             var storedUtc = DateTime.SpecifyKind(submittedOn, DateTimeKind.Utc);
             if (storedUtc > submission.SubmittedAtUtc.UtcDateTime.AddSeconds(1))
                 throw InvalidSubmission();
-            if (storedUtc >= replayFromUtc.UtcDateTime &&
-                string.Equals(storedBody, submission.Body, StringComparison.Ordinal))
-                return true;
+            if (storedUtc < replayFromUtc.UtcDateTime)
+                throw InvalidSubmission();
+            bodyMatched |= string.Equals(storedBody, submission.Body, StringComparison.Ordinal);
         }
-        return false;
+        return bodyMatched;
     }
 
     /// <summary>讀 Contact Window 唯一 Active row，嚴格驗證固定鍵、正 D19 版本及 SDK RowVersion。</summary>
