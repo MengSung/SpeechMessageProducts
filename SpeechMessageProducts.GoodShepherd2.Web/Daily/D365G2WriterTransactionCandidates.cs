@@ -49,6 +49,10 @@ internal enum D365ProxyFenceKind
     PastoralGroupBinding
 }
 
+/// <summary>Prayer 提交時由未來正式 Host owner 取得 fence 所需的最小原始範圍，不包含正文或 mutable state。</summary>
+internal sealed record D365PrayerAuthorityContext(AttendanceScope Scope, Guid ContactId,
+    PrayerSubmissionOrigin Origin);
+
 /// <summary>Prayer 提交時由未來正式 Host owner 交付的 F6／Channel fencing 候選。</summary>
 internal sealed record D365PrayerAuthorityFence(D365PrayerFenceKind Kind, UpdateRequest Request);
 
@@ -64,7 +68,7 @@ internal interface ID365PrayerSubmissionAuthorityFenceReader
 {
     /// <summary>在同組織借入 lease 內重新核對當前 subject 與 Channel；取消後不得回傳候選。</summary>
     IReadOnlyList<D365PrayerAuthorityFence> ReadFences(IOrganizationService service,
-        D365PrayerTransactionValue submission, CancellationToken cancellationToken);
+        D365PrayerAuthorityContext context, CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -249,7 +253,7 @@ internal static class D365G2WriterTransactionCandidates
             throw InvalidCandidate();
     }
 
-    /// <summary>Window 欄位明確使用正世代及 RowVersion CAS，避免把兩種版本混為一談。</summary>
+    /// <summary>Window 只保存範圍與正世代；提交本文留在原事件表，避免 audit=true 窗口列重複保存敏感正文。</summary>
     private static void ValidatePrayerWindow(D365PrayerTransactionValue value, OrganizationRequest mutation)
     {
         Entity? row = mutation switch
@@ -268,11 +272,10 @@ internal static class D365G2WriterTransactionCandidates
             tenant != value.Scope.ChurchId ||
             row.GetAttributeValue<EntityReference>("new_contactid") is not { LogicalName: "contact", Id: var contact } ||
             contact != value.ContactId ||
+            row.Attributes.Count != 4 ||
             !row.Attributes.TryGetValue("new_generation", out var generationValue) ||
             generationValue is not string generation ||
-            generation != value.Generation.ToString("D19", CultureInfo.InvariantCulture) ||
-            row.GetAttributeValue<string>("new_body") != value.Body ||
-            row.GetAttributeValue<DateTime?>("new_submittedon") != value.SubmittedAtUtc.UtcDateTime)
+            generation != value.Generation.ToString("D19", CultureInfo.InvariantCulture))
             throw InvalidCandidate();
     }
 
