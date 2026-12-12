@@ -48,6 +48,17 @@ public sealed class DailyEndpointsTests
         Assert.Null(fixture.Prayers[0].Origin.WebhookEventId);
     }
 
+    /// <summary>有效票證發出後若原配發已撤回，資料端拒絕應回 403 且不得保存申請。</summary>
+    [Fact]
+    public async Task Prayer_RevokedAtCommitReturnsForbidden()
+    {
+        var fixture = new Rig { Denied = true };
+        using var form = Body(new { operationTicket = fixture.Tickets.Issue(fixture.Actor), body = "同行" });
+        Assert.Equal(403, Status(await DailyEndpoints.SubmitPrayerAsync(
+            Context(fixture.Actor, form), fixture.Tickets, fixture.Prayer)));
+        Assert.Empty(fixture.Prayers);
+    }
+
     /// <summary>來源明確未知時回 202、同一張票可以對帳；權威消失或授權改派時不得當成功。</summary>
     [Fact]
     public async Task PrayerResultUnknown_RemainsOnTheOriginalOperation()
@@ -197,6 +208,8 @@ public sealed class DailyEndpointsTests
         public PrayerService Prayer => new(new ChurchClock(this), this);
         /// <summary>各次委派只在本測試保留，供原作業對照。</summary>
         public List<PrayerSubmission> Prayers { get; } = [];
+        /// <summary>模擬寫入前發生撤權。</summary>
+        internal bool Denied { get; init; }
         /// <summary>第一次刻意製造寫入結果未知。</summary>
         public bool Unknown { get; set; }
         /// <summary>合成已授小組的單次目錄。</summary>
@@ -208,6 +221,7 @@ public sealed class DailyEndpointsTests
         public Task<bool> TrySubmitAsync(PrayerSubmission submission, DateTimeOffset replayFromUtc, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
+            if (Denied) throw new DailyPrayerDeniedException();
             var fresh = Prayers.All(entry => entry.OperationId != submission.OperationId);
             Prayers.Add(submission);
             if (Unknown)

@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "G1-7 原草稿與 F9 已讀回，三用途 Host／F4、CR-B-009／010 已發布讀回與邀請並行驗收續辦。G1-6 設定與牧養沿用既有實機回執。G2-1 代登資料端及組合測試已提交待實機，續辦 Prayer 提交授權、G2-3 Care outbox/F4、G2-4 D365/F5 authority、G3-1 D365 writer/reminder outbox/F4、G3-3 slot CAS/defaults/F4/F5仍缺。G4-5 Billing publisher／Outbox owner與正式 invoice ledger payload adapter 未接；Web訂閱定向61/61已驗，E0／測試字軌／平台讀回待補。G5-4 §15.6 Retention All Jobs/F4 or pending與Ready Source policy離線15/15通過，實際測試站F4清冊與保留腳本讀回仍待。第一輪尚未完成。",
+  "nextAction": "G1-7 原草稿與 F9 已讀回，三用途 Host／F4、CR-B-009／010 已發布讀回與邀請並行驗收續辦。G1-6 設定與牧養沿用既有實機回執。G2-1 代登與代禱資料端及組合測試已驗，續辦 CR-B-014 已發布讀回與實機、G2-3 Care outbox/F4、G2-4 D365/F5 authority、G3-1 D365 writer/reminder outbox/F4、G3-3 slot CAS/defaults/F4/F5仍缺。G4-5 Billing publisher／Outbox owner與正式 invoice ledger payload adapter 未接；Web訂閱定向61/61已驗，E0／測試字軌／平台讀回待補。G5-4 §15.6 Retention All Jobs/F4 or pending與Ready Source policy離線15/15通過，實際測試站F4清冊與保留腳本讀回仍待。第一輪尚未完成。",
   "createdAt": "2026-12-10T23:21:00+08:00",
   "branch": "gs2/lane-b"
 }

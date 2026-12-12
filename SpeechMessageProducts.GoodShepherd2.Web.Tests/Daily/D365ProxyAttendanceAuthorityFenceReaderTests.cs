@@ -108,6 +108,41 @@ public sealed class D365ProxyAttendanceAuthorityFenceReaderTests
         return row;
     }
 
+    /// <summary>驗簽事件只用原主體，LIFF 只用本次已驗 actor。失去原通道配發、身分或任一版本即拒絕。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Prayer_RevalidatesBindingAndAllocationWithoutCopyingSubject(bool webhook)
+    {
+        const string subject = "U12345678901234567890123456789012";
+        var leader = rows.Single(row => row.Id == context.LeaderContactId);
+        leader["new_lineid"] = subject;
+        identity = new LiffIdentity(subject, null, now.AddMinutes(5));
+        var scope = context.Attendance.Scope;
+        var origin = webhook
+            ? PrayerSubmissionOrigin.FromWebhook(scope.OrganizationId, context.ChannelId, subject, "event-01")
+            : PrayerSubmissionOrigin.FromLiff(context.ChannelId, Guid.NewGuid());
+        var request = new D365PrayerAuthorityContext(scope, leader.Id, origin);
+        ID365PrayerSubmissionAuthorityFenceReader prayer = reader;
+        if (webhook)
+            http.Items.Clear();
+        var fences = prayer.ReadFences(sdk.Object, request, default);
+        Assert.Equal(4, fences.Count);
+        Assert.All(fences, fence =>
+        {
+            var target = fence.Request.Target;
+            Assert.False(target.Contains("new_lineid"));
+            Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, fence.Request.ConcurrencyBehavior);
+            Assert.Equal(rows.Single(row => row.Id == target.Id).RowVersion, target.RowVersion);
+        });
+        leader["new_lineid"] = "U0123456789abcdef0123456789abcdef";
+        Assert.Throws<DailyPrayerDeniedException>(() => prayer.ReadFences(sdk.Object, request, default));
+        leader["new_lineid"] = subject;
+        var slot = rows.Single(row => row.LogicalName == "new_channelslot");
+        slot["new_tenant"] = new EntityReference("account", Guid.NewGuid());
+        Assert.Throws<DailyPrayerDeniedException>(() => prayer.ReadFences(sdk.Object, request, default));
+    }
+
     /// <summary>成功案例要求各列唯一、條件版本相符，並確認修改已交付的候選無法污染借入的 SDK 列。</summary>
     [Fact]
     public void AllAuthorityRowsHaveDetachedConditionalUpdates()
@@ -142,6 +177,17 @@ public sealed class D365ProxyAttendanceAuthorityFenceReaderTests
         http.Items.Clear();
         Denied();
         sdk.VerifyNoOtherCalls();
+    }
+
+    /// <summary>代禱讀到最後一筆時若 F6 身分到期，整份版本條件不得交付寫入器。</summary>
+    [Fact]
+    public void Prayer_LiffExpiryDuringReadRejectsBeforeReturningFences()
+    {
+        var origin = PrayerSubmissionOrigin.FromLiff(context.ChannelId, Guid.NewGuid());
+        var request = new D365PrayerAuthorityContext(context.Attendance.Scope, context.LeaderContactId, origin);
+        ID365PrayerSubmissionAuthorityFenceReader prayer = reader;
+        onQuery = () => identity = null;
+        Assert.Throws<DailyPrayerDeniedException>(() => prayer.ReadFences(sdk.Object, request, default));
     }
 
     /// <summary>成功讀回後逐列模擬停用與版本遺失，檢查讀取器沒有沿用前一次授權或發出無條件更新。</summary>

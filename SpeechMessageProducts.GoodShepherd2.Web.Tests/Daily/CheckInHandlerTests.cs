@@ -100,6 +100,16 @@ public sealed class CheckInHandlerTests
         Assert.Single(fixture.Replies);
     }
 
+    /// <summary>資料端重驗發現已換綁時，原 Webhook 應結束且不發成功回覆。</summary>
+    [Fact]
+    public async Task Prayer_RevokedAtCommitDoesNotReply()
+    {
+        var fixture = new Fixture { Denied = true };
+        await fixture.Handler.HandleAsync(Text("代禱：同行", "evt-denied"), default);
+        Assert.Empty(fixture.Replies);
+        Assert.Empty(fixture.Submissions);
+    }
+
     /// <summary>代禱的重送必須帶同一訊息作業鍵。超長或空白不交交易，也不污染簽到資料。</summary>
     [Fact]
     public async Task Prayer_OriginalEventDeduplicatesAndLongTextUsesForm()
@@ -229,11 +239,15 @@ public sealed class CheckInHandlerTests
         /// <summary>模擬原 webhook 重送前，現在的 LINE 主體已綁到另一筆正式 Contact。</summary>
         public void ChangeContactBinding() => Contact = Guid.NewGuid();
 
+        /// <summary>模擬事件解析後原教會綁定遭撤回。</summary>
+        internal bool Denied { get; init; }
+
         /// <summary>已見過相同原操作即回假，並確認滑動時間窗由伺服器時鐘傳入。</summary>
         public Task<bool> TrySubmitAsync(PrayerSubmission submission, DateTimeOffset replayFromUtc, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
             Assert.Equal(UtcNow.AddMinutes(-10), replayFromUtc);
+            if (Denied) throw new DailyPrayerDeniedException();
             Submissions.Add(submission);
             var original = persistedSubmissions.SingleOrDefault(item => item.OperationId == submission.OperationId);
             if (original is not null)

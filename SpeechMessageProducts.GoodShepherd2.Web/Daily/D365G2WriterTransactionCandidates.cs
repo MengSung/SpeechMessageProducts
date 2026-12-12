@@ -59,11 +59,11 @@ internal enum D365ProxyFenceKind
     PastoralNode
 }
 
-/// <summary>Prayer 提交時由未來正式 Host owner 取得 fence 所需的最小原始範圍，不包含正文或 mutable state。</summary>
+/// <summary>Prayer 提交時由正式 Host 取得 fence 所需的最小原始範圍，不包含正文或 mutable state。</summary>
 internal sealed record D365PrayerAuthorityContext(AttendanceScope Scope, Guid ContactId,
     PrayerSubmissionOrigin Origin);
 
-/// <summary>Prayer 提交時由未來正式 Host owner 交付的 F6／Channel fencing 候選。</summary>
+/// <summary>Prayer 提交時由正式 Host 交付的 F6／Channel fencing 候選。</summary>
 internal sealed record D365PrayerAuthorityFence(D365PrayerFenceKind Kind, UpdateRequest Request);
 
 /// <summary>組成代登候選時必須一併交給權威讀取器的伺服器操作上下文。</summary>
@@ -98,10 +98,14 @@ internal enum D365PrayerFenceKind
     /// <summary>Webhook Channel／LINE 主體或 F6 LIFF actor 的當前綁定。</summary>
     CurrentSubjectBinding,
     /// <summary>提交用原 Channel 仍為本操作允許的固定來源。</summary>
-    CurrentChannelBinding
+    CurrentChannelBinding,
+    /// <summary>原教會仍為核定測試租戶且配發未變。</summary>
+    Tenant,
+    /// <summary>名額仍雙向指向原教會和訊息通道。</summary>
+    ChannelSlot
 }
 
-/// <summary>建立未接線 Prayer 雙列交易候選；任何形狀不符均在 Execute 前拒絕。</summary>
+/// <summary>建立 Prayer 雙列交易候選；任何形狀不符均在 Execute 前拒絕。</summary>
 internal static class D365G2WriterTransactionCandidates
 {
     private const string PrayerSubmissionTable = "new_gs2prayersubmission";
@@ -209,14 +213,14 @@ internal static class D365G2WriterTransactionCandidates
     /// <summary>要求原始主體與 Channel 都提供 CAS 外形候選；不證明列身分、欄位內容或讀取時間。</summary>
     private static List<OrganizationRequest> ValidatePrayerFences(IReadOnlyList<D365PrayerAuthorityFence> fences)
     {
-        if (fences is null || fences.Count != 2 || fences.Any(fence => fence is null) ||
-            fences.Select(fence => fence.Kind).Distinct().Count() != 2 ||
+        if (fences is null || fences.Count != 4 || fences.Any(fence => fence is null) ||
+            fences.Select(fence => fence.Kind).Distinct().Count() != 4 ||
             fences.Any(fence => !Enum.IsDefined(fence.Kind)))
             throw InvalidCandidate();
 
         var ordered = fences.OrderBy(fence => fence.Kind).ToArray();
-        ValidateFenceUpdate(ordered[0].Request);
-        ValidateFenceUpdate(ordered[1].Request);
+        foreach (var fence in ordered)
+            ValidateFenceUpdate(fence.Request);
         EnsureDistinctFenceRows(ordered.Select(fence => fence.Request));
         return ordered.Select(fence => (OrganizationRequest)fence.Request).ToList();
     }

@@ -1,8 +1,9 @@
 /*
 檔案整體說明
-目的與定位：好牧人 G2-1 代登在組裝週列與稽核交易前，從同一測試組織租約重讀可撤銷的權威資料。
+目的與定位：好牧人 G2-1 代登及代禱在組裝業務交易前，從同一測試組織租約重讀可撤銷的權威資料。
 主要功能與流程：確認 F6 當次已驗主體、啟用的測試教會配額、固定 Channel、角色指派與該角色的 F8 教會級 Update，
-再核對兩位會友的正式小組與牧養節點。每次查詢至多兩列，逐欄重驗並只交付十個帶原版本的條件更新。
+再核對兩位會友的正式小組與牧養節點。每次查詢至多兩列，逐欄重驗並代登交付十個帶原版本的條件更新。
+代禱共用教會、名額、通道與本人綁定四項檢查，從已驗 Webhook 或 F6 取得原主體。
 使用邊界與維護：DI 擁有請求範圍的身分來源，呼叫端擁有單一固定組織 SDK 租約與交易結果對帳。
 所有讀取依序完成，取消在每次同步 SDK 前後檢查。原始主體與 SDK 物件只借用至方法返回，禁止跨請求快取。
 授權缺項或歧義一律拒絕，傳輸故障交還租約擁有者。合成測試覆蓋版本與授權漂移，實機另驗
@@ -27,7 +28,7 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Daily;
 /// <param name="verifiedIdentity">請求內 resolver 只向原 actor 實例交付已驗身分。</param>
 internal sealed class D365ProxyAttendanceAuthorityFenceReader(IHttpContextAccessor accessor,
     LiffOptions options, IChurchClock clock, Func<LiffActor, LiffIdentity?> verifiedIdentity)
-    : ID365ProxyAttendanceAuthorityFenceReader
+    : ID365ProxyAttendanceAuthorityFenceReader, ID365PrayerSubmissionAuthorityFenceReader
 {
     private const int Yes = 100000001;
 
@@ -50,21 +51,7 @@ internal sealed class D365ProxyAttendanceAuthorityFenceReader(IHttpContextAccess
         var read = new AuthorityRead(service, cancellationToken);
         var leader = read.One("contact", actor.ContactId, [],
             ("parentcustomerid", church), ("new_cell_list_contact", group), ("new_lineid", identity.UserId));
-        var tenant = read.One("account", actor.TenantId, ["new_channelslot", "new_lifecyclestatus"],
-            ("new_istenant", Yes), ("new_istesttenant", Yes), ("new_product", GoodShepherd2Product.Name));
-        if (!tenant.Attributes.TryGetValue("new_lifecyclestatus", out var lifecycle) ||
-            lifecycle is not OptionSetValue { Value: 100000002 or 100000003 })
-            throw new ProxyAttendanceDeniedException();
-        var slot = read.One("new_channelslot", Lookup(tenant, "new_channelslot", "new_channelslot"),
-            ["new_channel"], ("new_tenant", church), ("new_slotstatus", Yes));
-        var channel = read.One("new_linechannel", null, ["new_channelstatus"],
-            ("new_product", GoodShepherd2Product.Name), ("new_channelid", options.MessagingChannelKey),
-            ("new_channeltype", Yes));
-        if (Lookup(slot, "new_channel", "new_linechannel") != channel.Id ||
-            !channel.Attributes.TryGetValue("new_channelstatus", out var status) ||
-            status is not OptionSetValue { Value: (int)DirectoryChannelStatus.Operating or (int)DirectoryChannelStatus.Full })
-            throw new ProxyAttendanceDeniedException();
-
+        var (tenant, slot, channel) = ReadChannel(read, church);
         var role = read.One("new_role", null, [], ("new_tenantid", church), ("new_code", "gs2.groupleader"));
         var roleRef = new EntityReference("new_role", role.Id);
         var assignment = read.One("new_roleassignment", null, [],
@@ -96,6 +83,69 @@ internal sealed class D365ProxyAttendanceAuthorityFenceReader(IHttpContextAccess
         ];
     }
 
+    /// <summary>同一部署與租約核對原主體及配發。Webhook 由驗簽事件還原原鍵，LIFF 取當次 F6 身分。</summary>
+    IReadOnlyList<D365PrayerAuthorityFence> ID365PrayerSubmissionAuthorityFenceReader.ReadFences(
+        IOrganizationService service, D365PrayerAuthorityContext context, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (context.Scope.OrganizationId != D365VerseReplySchemaCapability.GoodsShepherd20Organization ||
+            context.ContactId == Guid.Empty || context.Scope.ChurchId == Guid.Empty ||
+            !options.IsConfigured || context.Origin.ChannelId != options.MessagingChannelKey)
+            throw new DailyPrayerDeniedException();
+        context.Origin.Validate(context.Scope.OrganizationId);
+        try
+        {
+            var actor = context.Origin.WebhookEventId is null ? PrayerActor(context) : null;
+            var subject = actor is null ? context.Origin.LineUserId! : IdentityFor(actor).UserId;
+            var church = new EntityReference("account", context.Scope.ChurchId);
+            var read = new AuthorityRead(service, cancellationToken);
+            var member = read.One("contact", context.ContactId, [],
+                ("parentcustomerid", church), ("new_lineid", subject));
+            var (tenant, slot, channel) = ReadChannel(read, church);
+            if (actor is not null && (!ReferenceEquals(actor, PrayerActor(context)) || IdentityFor(actor).UserId != subject))
+                throw new DailyPrayerDeniedException();
+            cancellationToken.ThrowIfCancellationRequested();
+            return
+            [
+                new(D365PrayerFenceKind.CurrentSubjectBinding, ConditionalUpdate(member, "parentcustomerid")),
+                new(D365PrayerFenceKind.CurrentChannelBinding, ConditionalUpdate(channel, "new_channeltype")),
+                new(D365PrayerFenceKind.Tenant, ConditionalUpdate(tenant, "new_istenant")),
+                new(D365PrayerFenceKind.ChannelSlot, ConditionalUpdate(slot, "new_slotstatus"))
+            ];
+        }
+        catch (ProxyAttendanceDeniedException)
+        {
+            throw new DailyPrayerDeniedException();
+        }
+    }
+
+    /// <summary>代禱表單限當前已驗本人及原教會，換人或重新選擇後拒絕先前的操作。</summary>
+    private LiffActor PrayerActor(D365PrayerAuthorityContext context) =>
+        accessor.HttpContext?.Items[LiffAuthenticationFilter.ActorItemKey] is LiffActor actor &&
+        actor.ContactId == context.ContactId && actor.TenantId == context.Scope.ChurchId
+            ? actor : throw new DailyPrayerDeniedException();
+
+    /// <summary>重驗租戶生命週期以及名額雙向關聯，確認部署通道仍能服務本次操作。</summary>
+    private (Entity Tenant, Entity Slot, Entity Channel) ReadChannel(AuthorityRead read, EntityReference church)
+    {
+        var tenant = read.One("account", church.Id, ["new_channelslot", "new_lifecyclestatus"],
+            ("new_istenant", Yes), ("new_istesttenant", Yes), ("new_product", GoodShepherd2Product.Name));
+        if (!tenant.Attributes.TryGetValue("new_lifecyclestatus", out var lifecycle) ||
+            lifecycle is not OptionSetValue { Value: 100000002 or 100000003 })
+            throw new ProxyAttendanceDeniedException();
+        var slot = read.One("new_channelslot", Lookup(tenant, "new_channelslot", "new_channelslot"),
+            ["new_channel"], ("new_tenant", church), ("new_slotstatus", Yes));
+        var channel = read.One("new_linechannel", null, ["new_channelstatus"],
+            ("new_product", GoodShepherd2Product.Name), ("new_channelid", options.MessagingChannelKey),
+            ("new_channeltype", Yes));
+        if (Lookup(slot, "new_channel", "new_linechannel") != channel.Id ||
+            !channel.Attributes.TryGetValue("new_channelstatus", out var status) ||
+            status is not OptionSetValue { Value: (int)DirectoryChannelStatus.Operating or (int)DirectoryChannelStatus.Full })
+            throw new ProxyAttendanceDeniedException();
+
+        return (tenant, slot, channel);
+    }
+
     /// <summary>租戶與操作者須同時符合原 F6 請求，拒絕 HTTP 範圍外呼叫與換人。</summary>
     private LiffActor ActorFor(D365ProxyAuthorityContext context) =>
         accessor.HttpContext?.Items[LiffAuthenticationFilter.ActorItemKey] is LiffActor actor &&
@@ -114,7 +164,11 @@ internal sealed class D365ProxyAttendanceAuthorityFenceReader(IHttpContextAccess
         reference.LogicalName == table && reference.Id != Guid.Empty ? reference.Id : throw new ProxyAttendanceDeniedException();
 
     /// <summary>僅複製單一已驗欄位原值，避免整列回寫。CAS 更新會影響修改時間與版本，必須和業務異動同交易。</summary>
-    private static D365ProxyAuthorityFence Fence(D365ProxyFenceKind kind, Entity row, string field)
+    private static D365ProxyAuthorityFence Fence(D365ProxyFenceKind kind, Entity row, string field) =>
+        new(kind, ConditionalUpdate(row, field));
+
+    /// <summary>只交付獨立的原值副本與原列版本，避免將含身分的完整查詢投影送入交易。</summary>
+    private static UpdateRequest ConditionalUpdate(Entity row, string field)
     {
         var target = new Entity(row.LogicalName, row.Id) { RowVersion = row.RowVersion };
         target[field] = row[field] switch
@@ -124,7 +178,7 @@ internal sealed class D365ProxyAttendanceAuthorityFenceReader(IHttpContextAccess
             string code => code,
             _ => throw new ProxyAttendanceDeniedException()
         };
-        return new(kind, new UpdateRequest { Target = target, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches });
+        return new UpdateRequest { Target = target, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches };
     }
 
     /// <summary>同步堆疊借用的查詢上下文，租約歸還及服務故障淘汰由呼叫端負責。</summary>

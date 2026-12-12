@@ -4,8 +4,8 @@
 主要功能與流程：每次以 Published metadata gate 起始，在同一教會 lease 取得已驗 F6／Webhook 提交時 authority
 fences，先按全組織 OperationId 查原提交，再以 Tenant／Contact／UTC 十分鐘窗口做有界 Submission 查重，最後
 將 Window generation RowVersion CAS／Create 與原 Submission Create 及 fence 放進單一交易。
-未知提交先 fault／歸還原 lease，再以新 lease 只讀原 OperationId 及現有窗口；查無才重新讀取並規劃，最多三輪，
-不盲目重送相同 request。Window 僅存 generation，不重複保存代禱正文或時間。
+未知提交先 fault／歸還原 lease，再以新 lease 只讀原 OperationId 及現有窗口；查無則回報原作業待對帳。
+Window 僅存 generation，不重複保存代禱正文或時間。
 使用邊界與維護：部署組織固定 goodshepherd20；scope／Contact／Channel／LINE 主體之授權必須由注入的
 ID365PrayerSubmissionAuthorityFenceReader 在同一 service 讀取並回傳正確 RowVersion CAS。此介面沒有正式實作時
 Host 不註冊本 writer。查重最多讀取 1001 列，超過 1000 即拒絕，避免把個資集合無界載入記憶體。D365 資料表欄鍵
@@ -33,7 +33,6 @@ internal sealed class D365PrayerSubmissionWriter
     private const string SubmissionTable = "new_gs2prayersubmission";
     private const string WindowTable = "new_gs2prayerwindow";
     private const int MaximumRecentSubmissions = 1000;
-    private const int MaximumAttempts = 3;
     private const int Active = 0;
     private readonly IDataverseConnectionManager manager;
     private readonly SchedulingOptions deployment;
@@ -68,29 +67,30 @@ internal sealed class D365PrayerSubmissionWriter
         submission = submission with { SubmittedAtUtc = NormalizeToSecond(submission.SubmittedAtUtc) };
         replayFromUtc = NormalizeToSecond(replayFromUtc);
 
-        Exception? lastUnknown = null;
-        for (var attempt = 0; attempt < MaximumAttempts; attempt++)
+        try
+        {
+            var created = GoodShepherd2SchedulingCrmLease.Execute(manager, deployment.OrganizationId,
+                service => ExecuteAttempt(service, submission, replayFromUtc, cancellationToken), cancellationToken);
+            return Task.FromResult(created);
+        }
+        catch (PrayerCommitUnknownException unknown)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            var cause = unknown.InnerException ?? unknown;
             try
             {
-                var created = GoodShepherd2SchedulingCrmLease.Execute(manager, deployment.OrganizationId,
-                    service => ExecuteAttempt(service, submission, replayFromUtc, cancellationToken), cancellationToken);
-                return Task.FromResult(created);
+                var confirmed = GoodShepherd2SchedulingCrmLease.Execute(manager, deployment.OrganizationId,
+                    service => RecoverOriginalOperation(service, unknown.IntendedValue, cancellationToken), cancellationToken);
+                if (confirmed)
+                    return Task.FromResult(true);
             }
-            catch (PrayerCommitUnknownException unknown)
+            catch (Exception readFailure) when (!cancellationToken.IsCancellationRequested)
             {
-                lastUnknown = unknown.InnerException ?? unknown;
-                cancellationToken.ThrowIfCancellationRequested();
-                var recovery = GoodShepherd2SchedulingCrmLease.Execute(manager, deployment.OrganizationId,
-                    service => RecoverOriginalOperation(service, unknown.IntendedValue, replayFromUtc,
-                        cancellationToken), cancellationToken);
-                if (recovery.Found)
-                    return Task.FromResult(recovery.Created);
+                cause = new AggregateException(cause, readFailure);
             }
+            cancellationToken.ThrowIfCancellationRequested();
+            throw new DailyPrayerReconciliationRequiredException(cause);
         }
-
-        throw new InvalidOperationException("Prayer 原作業仍待同鍵對帳，未重送交易。", lastUnknown);
     }
 
     /// <summary>在 metadata／資料列 I/O 前驗固定組織、已驗來源與精確十分鐘 UTC 窗口。</summary>
@@ -160,9 +160,9 @@ internal sealed class D365PrayerSubmissionWriter
         return true;
     }
 
-    /// <summary>在新 lease 中重驗提交權限，先查原 OperationId，再判斷原正文是否由其他事件去重。</summary>
-    private PrayerRecovery RecoverOriginalOperation(IOrganizationService service, D365PrayerTransactionValue value,
-        DateTimeOffset replayFromUtc, CancellationToken cancellationToken)
+    /// <summary>只憑相同原操作收據和已推進的窗口確認提交。相同本文可能來自別的事件，不能替代原鍵。</summary>
+    private bool RecoverOriginalOperation(IOrganizationService service, D365PrayerTransactionValue value,
+        CancellationToken cancellationToken)
     {
         RequireReadySchema(service);
         var currentFences = authorityFences.ReadFences(service,
@@ -170,14 +170,8 @@ internal sealed class D365PrayerSubmissionWriter
         D365G2WriterTransactionCandidates.EnsurePrayerAuthorityFences(currentFences);
         var existing = ReadSubmission(service, value.Scope, value.ContactId, value.Origin,
             value.Body, cancellationToken);
-        if (existing is not null)
-            return new PrayerRecovery(true, true);
-
-        var submission = new PrayerSubmission(value.Scope, value.ContactId, value.Origin.OperationId,
-            value.Body, value.SubmittedAtUtc, value.Origin);
-        return HasRecentMatchingBody(service, submission, replayFromUtc, cancellationToken)
-            ? new PrayerRecovery(true, false)
-            : new PrayerRecovery(false, false);
+        return existing is not null &&
+            ReadWindow(service, value.Scope.ChurchId, value.ContactId, cancellationToken)?.Generation >= value.Generation;
     }
 
     /// <summary>確認兩張表及父關聯完全符合 CR-B-014 暫定 Published metadata gate。</summary>
@@ -393,9 +387,6 @@ internal sealed class D365PrayerSubmissionWriter
         /// <summary>唯讀復原用的本次操作候選，不保留 SDK service、lease 或跨請求狀態。</summary>
         internal D365PrayerTransactionValue IntendedValue { get; } = intendedValue;
     }
-
-    /// <summary>新 lease 對帳結果，Found=false 才允許呼叫端重新讀 scope 並規劃。</summary>
-    private readonly record struct PrayerRecovery(bool Found, bool Created);
 
     /// <summary>已讀回的 Contact Window 正式 ID、RowVersion 與業務 generation。</summary>
     private sealed record PrayerWindow(Guid Id, string RowVersion, long Generation);

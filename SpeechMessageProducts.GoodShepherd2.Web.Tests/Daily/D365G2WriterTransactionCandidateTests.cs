@@ -32,7 +32,9 @@ public sealed class D365G2WriterTransactionCandidateTests
         var fences = new[]
         {
             PrayerFence(D365PrayerFenceKind.CurrentChannelBinding, "new_linechannel"),
-            PrayerFence(D365PrayerFenceKind.CurrentSubjectBinding, "contact")
+            PrayerFence(D365PrayerFenceKind.CurrentSubjectBinding, "contact"),
+            PrayerFence(D365PrayerFenceKind.Tenant, "account"),
+            PrayerFence(D365PrayerFenceKind.ChannelSlot, "new_channelslot")
         };
         var window = PrayerWindowMutation(value);
         var receipt = PrayerSubmissionCreate(value);
@@ -40,11 +42,13 @@ public sealed class D365G2WriterTransactionCandidateTests
         var transaction = D365G2WriterTransactionCandidates.BuildPrayer(value, fences, receipt, window);
 
         Assert.False(transaction.ReturnResponses);
-        Assert.Equal(4, transaction.Requests.Count);
+        Assert.Equal(6, transaction.Requests.Count);
         Assert.Equal("contact", ((UpdateRequest)transaction.Requests[0]).Target.LogicalName);
         Assert.Equal("new_linechannel", ((UpdateRequest)transaction.Requests[1]).Target.LogicalName);
-        Assert.Same(window, transaction.Requests[2]);
-        Assert.Same(receipt, transaction.Requests[3]);
+        Assert.Equal("account", ((UpdateRequest)transaction.Requests[2]).Target.LogicalName);
+        Assert.Equal("new_channelslot", ((UpdateRequest)transaction.Requests[3]).Target.LogicalName);
+        Assert.Same(window, transaction.Requests[4]);
+        Assert.Same(receipt, transaction.Requests[5]);
         Assert.Equal(Operation.ToString("D"), receipt.Target.GetAttributeValue<string>("new_operationid"));
         Assert.Equal("0000000000000000001", RequestTarget(window).GetAttributeValue<string>("new_generation"));
         Assert.Equal(4, RequestTarget(window).Attributes.Count);
@@ -67,7 +71,9 @@ public sealed class D365G2WriterTransactionCandidateTests
         var fences = new[]
         {
             PrayerFence(D365PrayerFenceKind.CurrentChannelBinding, "new_linechannel"),
-            PrayerFence(D365PrayerFenceKind.CurrentSubjectBinding, "contact")
+            PrayerFence(D365PrayerFenceKind.CurrentSubjectBinding, "contact"),
+            PrayerFence(D365PrayerFenceKind.Tenant, "account"),
+            PrayerFence(D365PrayerFenceKind.ChannelSlot, "new_channelslot")
         };
         var window = PrayerWindowMutation(value);
         var receipt = PrayerSubmissionCreate(value);
@@ -114,7 +120,9 @@ public sealed class D365G2WriterTransactionCandidateTests
         var fences = new[]
         {
             PrayerFence(D365PrayerFenceKind.CurrentChannelBinding, "new_linechannel"),
-            PrayerFence(D365PrayerFenceKind.CurrentSubjectBinding, "contact")
+            PrayerFence(D365PrayerFenceKind.CurrentSubjectBinding, "contact"),
+            PrayerFence(D365PrayerFenceKind.Tenant, "account"),
+            PrayerFence(D365PrayerFenceKind.ChannelSlot, "new_channelslot")
         };
         var window = PrayerWindowMutation(value);
 
@@ -143,7 +151,9 @@ public sealed class D365G2WriterTransactionCandidateTests
         var fences = new[]
         {
             PrayerFence(D365PrayerFenceKind.CurrentChannelBinding, "new_linechannel"),
-            PrayerFence(D365PrayerFenceKind.CurrentSubjectBinding, "contact")
+            PrayerFence(D365PrayerFenceKind.CurrentSubjectBinding, "contact"),
+            PrayerFence(D365PrayerFenceKind.Tenant, "account"),
+            PrayerFence(D365PrayerFenceKind.ChannelSlot, "new_channelslot")
         };
 
         Assert.Throws<InvalidOperationException>(() => D365G2WriterTransactionCandidates.BuildPrayer(value, fences,

@@ -65,6 +65,10 @@ public sealed class DailyProxyAttendanceCompositionTests
         Assert.IsType<D365ProxyAttendanceOwner>(first.ServiceProvider.GetRequiredService<IDailyProxyAttendance>());
         Assert.IsType<D365ProxyAttendanceAuthorityFenceReader>(
             first.ServiceProvider.GetRequiredService<ID365ProxyAttendanceAuthorityFenceReader>());
+        Assert.IsType<D365PrayerSubmissionWriter>(first.ServiceProvider.GetRequiredService<IPrayerSubmissionWriter>());
+        Assert.IsType<PrayerService>(first.ServiceProvider.GetRequiredService<PrayerService>());
+        Assert.Same(first.ServiceProvider.GetRequiredService<ID365ProxyAttendanceAuthorityFenceReader>(),
+            first.ServiceProvider.GetRequiredService<ID365PrayerSubmissionAuthorityFenceReader>());
         Assert.NotSame(writer, second.ServiceProvider.GetRequiredService<IProxyAttendanceWriter>());
         Assert.NotSame(first.ServiceProvider.GetRequiredService<ID365ProxyAttendanceAuthorityFenceReader>(),
             second.ServiceProvider.GetRequiredService<ID365ProxyAttendanceAuthorityFenceReader>());

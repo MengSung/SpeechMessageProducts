@@ -120,8 +120,16 @@ internal sealed class CheckInHandler(ICheckInEventAuthority authority, CheckInSe
                 // 原 Channel、LINE 主體及事件識別交資料擁有者，讓交易內重驗現行 F6 綁定。
                 var origin = PrayerSubmissionOrigin.FromWebhook(member.Scope.OrganizationId, envelope.ChannelId,
                     subject, envelope.WebhookEventId);
-                await prayer.SubmitAsync(member.Scope, member.ContactId, origin, prayerBody, cancellationToken)
-                    .ConfigureAwait(false);
+                try
+                {
+                    await prayer.SubmitAsync(member.Scope, member.ContactId, origin, prayerBody, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch (DailyPrayerDeniedException)
+                {
+                    // 已驗事件進入資料端前可能發生換綁，停止向原主體回覆。
+                    return;
+                }
                 reply = CheckInReply.PrayerReceived;
             }
         }

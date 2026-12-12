@@ -47,9 +47,12 @@ internal enum DailyProxyResult
     ReconciliationRequired
 }
 
+/// <summary>本次主體、配發或原教會授權已失效，由 LIFF 拒絕或 Webhook 靜默結束。</summary>
+internal sealed class DailyPrayerDeniedException() : Exception("代禱範圍已失效。");
+
 /// <summary>正式代禱資料端只在同鍵提交結果未明時回此訊號，訊息不得帶本文、票證或使用者識別。</summary>
-internal sealed class DailyPrayerReconciliationRequiredException()
-    : Exception("代禱原作業有待對帳。");
+internal sealed class DailyPrayerReconciliationRequiredException(Exception? cause = null)
+    : Exception("代禱原作業有待對帳。", cause);
 
 /// <summary>只向已核身的本次 actor 發布最小結果，未接資料擁有者時不接受任何代寫。</summary>
 internal static class DailyEndpoints
@@ -129,6 +132,10 @@ internal static class DailyEndpoints
             await service.SubmitAsync(new AttendanceScope(tickets.OrganizationId, actor.TenantId), actor.ContactId,
                 origin, body, ct).ConfigureAwait(false);
             return Results.Ok();
+        }
+        catch (DailyPrayerDeniedException)
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
         }
         catch (DailyPrayerReconciliationRequiredException error)
         {

@@ -183,6 +183,21 @@ public sealed class D365PrayerSubmissionWriterTests
         Assert.Equal(1, fixture.LeaseDisposed);
     }
 
+    /// <summary>交易送達前斷線且原鍵查無，未知的業務結果只允許一次唯讀對帳，禁止再次送交易。</summary>
+    [Fact]
+    public async Task UnconfirmedTimeout_MissingReceiptRequiresReconciliationWithoutAnotherTransaction()
+    {
+        using var fixture = new Fixture(timeoutBeforeCommit: true);
+        var error = await Assert.ThrowsAsync<DailyPrayerReconciliationRequiredException>(() =>
+            fixture.Writer.TrySubmitAsync(fixture.Submission, fixture.Submission.SubmittedAtUtc.AddMinutes(-10), default));
+        Assert.IsType<TimeoutException>(error.InnerException);
+        Assert.Equal(1, fixture.TransactionCount);
+        Assert.Empty(fixture.Submissions);
+        Assert.Equal(2, fixture.LeaseAcquired);
+        Assert.Equal(2, fixture.LeaseDisposed);
+        Assert.Equal(1, fixture.LeaseFaulted);
+    }
+
     /// <summary>ExecuteTransaction 已提交但回覆逾時時，fault 舊 lease、新 lease 只讀原鍵且不再次 Execute。</summary>
     [Fact]
     public async Task CommitTimeout_ReconcilesOriginalOperationWithoutResubmit()
@@ -226,14 +241,16 @@ public sealed class D365PrayerSubmissionWriterTests
         private readonly SchedulingOptions deployment = new("GoodShepherd2", Organization,
             "Server=synthetic.invalid;Database=GoodShepherd2Platform;Integrated Security=true;Encrypt=true");
         private readonly DateTimeOffset submittedAt = new(2026, 12, 12, 7, 0, 0, TimeSpan.Zero);
+        private readonly bool timeoutBeforeCommit;
         private readonly bool commitThenTimeout;
         private readonly bool missingChannelField;
         private readonly bool readbackTimeout;
         private bool timeoutInjected;
 
         internal Fixture(bool commitThenTimeout = false, bool missingChannelField = false,
-            bool missingAuthorityFence = false, bool readbackTimeout = false)
+            bool missingAuthorityFence = false, bool readbackTimeout = false, bool timeoutBeforeCommit = false)
         {
+            this.timeoutBeforeCommit = timeoutBeforeCommit;
             this.commitThenTimeout = commitThenTimeout;
             this.missingChannelField = missingChannelField;
             this.readbackTimeout = readbackTimeout;
@@ -251,7 +268,9 @@ public sealed class D365PrayerSubmissionWriterTests
                 .Returns(() => missingAuthorityFence
                     ? [AuthorityFence(D365PrayerFenceKind.CurrentSubjectBinding, "contact")]
                     : [AuthorityFence(D365PrayerFenceKind.CurrentSubjectBinding, "contact"),
-                        AuthorityFence(D365PrayerFenceKind.CurrentChannelBinding, "new_linechannel")]);
+                        AuthorityFence(D365PrayerFenceKind.CurrentChannelBinding, "new_linechannel"),
+                        AuthorityFence(D365PrayerFenceKind.Tenant, "account"),
+                        AuthorityFence(D365PrayerFenceKind.ChannelSlot, "new_channelslot")]);
             service.Setup(item => item.Execute(It.IsAny<OrganizationRequest>())).Returns<OrganizationRequest>(Execute);
             service.Setup(item => item.RetrieveMultiple(It.IsAny<QueryBase>())).Returns<QueryBase>(RetrieveMultiple);
             Writer = new D365PrayerSubmissionWriter(manager.Object, deployment, new FixedClock(submittedAt), authority.Object);
@@ -285,16 +304,18 @@ public sealed class D365PrayerSubmissionWriterTests
                 throw new InvalidOperationException("unexpected synthetic Execute request");
 
             TransactionCount++;
-            Assert.Equal(4, transaction.Requests.Count);
-            Assert.All(transaction.Requests.Take(2), item => Assert.IsType<UpdateRequest>(item));
-            if (transaction.Requests[2] is CreateRequest { Target.LogicalName: "new_gs2prayerwindow" } createWindow)
+            if (timeoutBeforeCommit)
+                throw new TimeoutException("代禱交易傳輸結果未知。");
+            Assert.Equal(6, transaction.Requests.Count);
+            Assert.All(transaction.Requests.Take(4), item => Assert.IsType<UpdateRequest>(item));
+            if (transaction.Requests[4] is CreateRequest { Target.LogicalName: "new_gs2prayerwindow" } createWindow)
             {
                 Assert.Equal(PersistedWindowAttributes.Order(StringComparer.Ordinal),
                     createWindow.Target.Attributes.Keys.Order(StringComparer.Ordinal));
                 Window = Clone(createWindow.Target, Guid.Parse("44444444-4444-4444-4444-444444444444"), "1");
                 Window["statecode"] = new OptionSetValue(0);
             }
-            else if (transaction.Requests[2] is UpdateRequest { Target.LogicalName: "new_gs2prayerwindow" } updateWindow)
+            else if (transaction.Requests[4] is UpdateRequest { Target.LogicalName: "new_gs2prayerwindow" } updateWindow)
             {
                 Assert.Equal(PersistedWindowAttributes.Order(StringComparer.Ordinal),
                     updateWindow.Target.Attributes.Keys.Order(StringComparer.Ordinal));
@@ -307,7 +328,7 @@ public sealed class D365PrayerSubmissionWriterTests
             else
                 throw new InvalidOperationException("unexpected Window mutation");
 
-            var createSubmission = Assert.IsType<CreateRequest>(transaction.Requests[3]);
+            var createSubmission = Assert.IsType<CreateRequest>(transaction.Requests[5]);
             Submissions.Add(Clone(createSubmission.Target, Guid.NewGuid(), "1"));
             Submissions[^1]["statecode"] = new OptionSetValue(0);
             if (commitThenTimeout && !timeoutInjected)
