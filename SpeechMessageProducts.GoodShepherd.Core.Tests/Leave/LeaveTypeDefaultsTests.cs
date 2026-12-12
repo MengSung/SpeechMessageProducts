@@ -1,9 +1,9 @@
 /*
  * 檔案整體說明
- * 目的與定位：驗證 G3-4 版本化假別清冊 parser 及 GS-D8 v1 的 fail-closed 初始化閘門。
+ * 目的與定位：驗證 G3-4 版本化假別清冊 parser 及 GS-D8 v1／v2 的 fail-closed 初始化閘門。
  * 主要功能與流程：合成 JSON 注入同代碼不同版次、重複鍵、資格／狀態變形與額外規則，並讀取內嵌資源，
- * 驗證只限 new_isemployee=true 的同工、法定額度仍待教會確認，暫定範本不會呼叫權威初始化介面。
- * 使用邊界與維護：測試不推定法律數值或假別政策已獲核准；新確認流程須另提供可驗證的教會核定輸入與 authority contract。
+ * 驗證只限 new_isemployee=true 的同工、v2 額度值仍待教會確認，未知欄、版本錯配與暫定範本不得呼叫權威初始化介面。
+ * 使用邊界與維護：測試不推定法律數值或教會政策已獲核准；新確認流程須另提供可驗證的教會核定輸入與 authority contract。
  * 測試使用本機純值與呼叫計數替身，JSON owner 在解析後立即 Dispose，不開啟連線、測試 Host 或 SDK。
  */
 using System;
@@ -17,9 +17,10 @@ using Xunit;
 
 namespace SpeechMessageProducts.GoodShepherd.Core.Tests.Leave;
 
-/// <summary>只測線 A 接收核定清冊的有界格式與唯一身份，實際線 C 清冊另驗。</summary>
+/// <summary>以本機合成資料及固定內嵌資源驗證 GS-D8 格式與唯一身份，不開啟外部資料服務。</summary>
 public sealed class LeaveTypeDefaultsTests
 {
+    private static readonly string[] SupportedEntitlementUnits = ["workday", "calendarDay"];
     private const string First = """{"code":"fixture","name":"合成名稱","version":1,"effectiveFrom":"2027-02-01","rules":{"status":"provisional","employeeOnly":true,"eligibilityField":"new_isemployee","eligibilityValue":true,"churchConfirmationRequired":true,"entitlementValues":"pending-church-confirmation"}}""";
     private const string Second = """{"code":"fixture","name":"同一名稱","version":2,"effectiveFrom":"2027-03-01","rules":{"status":"provisional","employeeOnly":true,"eligibilityField":"new_isemployee","eligibilityValue":true,"churchConfirmationRequired":true,"entitlementValues":"pending-church-confirmation"}}""";
 
@@ -47,7 +48,7 @@ public sealed class LeaveTypeDefaultsTests
         Assert.Throws<InvalidDataException>(() => LeaveTypeDefaults.Parse(new byte[65_537]));
     }
 
-    /// <summary>目前由線 C 提供的內嵌清冊須保留 GS-D8 限定對象與暫定狀態，不得假稱已生效。</summary>
+    /// <summary>目前內嵌 GS-D8 v2 必須保留九種暫定列與員工選取條件，不能冒充已核定或已生效政策。</summary>
     [Fact]
     public void LeaveSeed_EmbeddedGsD8TemplateRemainsProvisionalUntilChurchConfirmation()
     {
@@ -58,9 +59,10 @@ public sealed class LeaveTypeDefaultsTests
         using var source = new MemoryStream();
         stream.CopyTo(source);
         var rows = LeaveTypeDefaults.Parse(source.ToArray());
-        Assert.Equal(6, rows.Count);
+        Assert.Equal(9, rows.Count);
         Assert.All(rows, row =>
         {
+            Assert.Equal(2, row.Version);
             Assert.Equal(LeaveTypeDefaultStatus.PendingChurchConfirmation, row.Rules.Status);
             Assert.True(row.Rules.EmployeeOnly);
             Assert.Equal("new_isemployee", row.Rules.EligibilityField);
@@ -74,8 +76,26 @@ public sealed class LeaveTypeDefaultsTests
             Assert.Equal("new_isemployee", root.GetProperty("eligibilityField").GetString());
             Assert.True(root.GetProperty("eligibilityValue").GetBoolean());
             Assert.True(root.GetProperty("churchConfirmationRequired").GetBoolean());
-            Assert.Equal("pending-church-confirmation", root.GetProperty("entitlementValues").GetString());
+            Assert.Contains(root.GetProperty("entitlementUnit").GetString(), SupportedEntitlementUnits);
+            Assert.True(root.GetProperty("legalBasis").GetArrayLength() > 0);
         });
+    }
+
+    /// <summary>範本來源版次漂移或出現未知規則欄時拒絕解析，避免錯把未核准的形狀當成 v2。</summary>
+    [Fact]
+    public void LeaveSeed_EmbeddedGsD8TemplateRejectsSourceVersionDrift()
+    {
+        using var stream = typeof(LeaveTypeDefaults).Assembly.GetManifestResourceStream(
+            "SpeechMessageProducts.GoodShepherd.Core.Leave.leave-types.json")
+            ?? throw new InvalidOperationException("The GS-D8 provisional template resource is missing.");
+        using var source = new MemoryStream();
+        stream.CopyTo(source);
+        var json = Encoding.UTF8.GetString(source.ToArray());
+
+        Assert.Throws<InvalidDataException>(() => LeaveTypeDefaults.Parse(Encoding.UTF8.GetBytes(
+            ReplaceOnceOrdinal(json, "\"templateVersion\": 2", "\"templateVersion\": 3"))));
+        Assert.Throws<InvalidDataException>(() => LeaveTypeDefaults.Parse(Encoding.UTF8.GetBytes(
+            ReplaceOnceOrdinal(json, "\"rules\": {", "\"rules\": {\"unsupportedEntitlement\": true,"))));
     }
 
     /// <summary>錯誤資格、擅自標為生效或插入額度欄位都不能進入初始化權威。</summary>
