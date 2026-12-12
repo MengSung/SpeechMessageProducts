@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：核對 CX-034 C-041 受限子 Create 的 Xrm 執行管線，供未註冊的離線候選與後續外掛接線共用。
-主要流程：只接受固定同步父 Action、相鄰管線層級、同交易及同關聯、核定的執行與原始操作者身分、同正式帳戶與原 Lookup。預定主鍵及操作只來自事務內的權威保留資料。
+主要流程：只接受固定同步父 Action、相鄰管線層級、同交易及同關聯、核定的執行與原始操作者身分、同正式帳戶與原 Lookup。預定主鍵及操作只來自事務內的權威保留資料。基準保留識別必須與伺服器核准用途、標籤及預定主鍵一致，普通教會不接受這個欄位。
 使用邊界與維護：僅接收平台上下文和借用的權威投影，不開連線、不讀外部憑據或 SharedVariables、不保留傳入參照；判斷無副作用。正式外掛須由伺服器讀取保留並逐項證明父子事務及執行身分，且仍要覆蓋其他訊息矩陣。
 */
 using System;
@@ -16,7 +16,8 @@ internal static class F12ReservedCreateContext
     private static readonly Guid OrganizationId = new("ec4d281b-bbe7-f111-8cce-00155d007916");
 
     /// <summary>只接受原交易內尚未完成的預定帳戶；呼叫端傳入的保留與執行者必須經伺服器驗證。</summary>
-    internal static bool Allows(IPluginExecutionContext context, Guid executor, F12Reservation reservation)
+    internal static bool Allows(IPluginExecutionContext context, Guid executor, F12Reservation reservation,
+        F12ApprovedApplication application)
     {
         var authorization = reservation.Authorization;
         var parent = context.ParentContext;
@@ -35,7 +36,8 @@ internal static class F12ReservedCreateContext
         if (planned == null || planned.Id == Guid.Empty || planned.ReservationId != reservation.Id ||
             planned.CreateOperation != reservation.CreateOperation || planned.ApplicationId != reservation.Scope.ApplicationId ||
             planned.ApplicationId == Guid.Empty || planned.ApplicationTable != "new_tenantapplication" ||
-            planned.Code != reservation.Scope.Code || planned.TestTenant || planned.Version.Length != 0)
+            planned.Code != reservation.Scope.Code || planned.TestTenant || planned.Version.Length != 0 ||
+            !F12AccountCreation.TryGetRehearsalBaseline(reservation, application, planned.Id, out var retention))
             return false;
 
         return context.InputParameters.TryGetValue("Target", out var raw) && raw is Entity target &&
@@ -44,6 +46,9 @@ internal static class F12ReservedCreateContext
             target.GetAttributeValue<string>("new_tenantcode") == planned.Code &&
             target.GetAttributeValue<string>("new_f12protectedcode") == planned.Code &&
             !target.Contains("new_istesttenant") &&
+            (retention is null ? !target.Contains(F12AccountCreation.RehearsalBaseline) :
+                target.Attributes.TryGetValue(F12AccountCreation.RehearsalBaseline, out var marker) && retention.Equals(marker) &&
+                target.GetAttributeValue<string>("name") == application.Label) &&
             target.GetAttributeValue<EntityReference>("new_applicationid") is EntityReference original &&
             original.LogicalName == planned.ApplicationTable && original.Id == planned.ApplicationId;
     }

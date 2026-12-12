@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：CX-034 受限 F12 父 Action 的持久層離線定義，供既有新增規劃器辨識候選。
-主要流程：核對 goodshepherd20 正式組織及原帳戶鍵，再產生兩張新表、帳戶影子欄及各自索引的新增計畫。原模型及欄位不變。
+主要流程：核對 goodshepherd20 正式組織及原帳戶鍵，再產生兩張新表、帳戶影子欄、彩排基準保留識別及各自索引的新增計畫。保留識別使用正式帳戶 GUID 的 D 格式，舊列不回填。原模型及欄位不變。
 使用邊界與維護：本檔只接收發布純值快照，不連線、不讀取資料列、持有金鑰或發送 SDK。候選與正式註冊、Server UTC、權限及清理 owner 仍須一併驗證。無全域可變資料，所有計畫隨單次呼叫擁有。
 */
 using System;
@@ -22,6 +22,9 @@ internal static class F12ReservationSchema
     private const string Clock = "new_f12clockauthority";
     private const string ShadowCode = "new_f12protectedcode";
     private const string ShadowKey = "new_ak_f12protectedcode";
+
+    /// <summary>由受限基準建立流程保留正式帳戶識別；一般測試教會留空。</summary>
+    internal const string RehearsalBaseline = "new_f12rehearsalbaselineid";
 
     /// <summary>以原兩把正式帳戶唯一鍵及樂觀並行為前提，回傳純新增或等值納入的候選。</summary>
     internal static SchemaPlan Plan(SchemaSnapshot snapshot, DateTimeOffset utc) =>
@@ -84,7 +87,8 @@ internal static class F12ReservationSchema
         new()
         {
             LogicalName = Account, DisplayName = "組織", PluralName = "組織",
-            Fields = [Text(ShadowCode, "受保護測試代碼", 4, false)],
+            Fields = [Text(ShadowCode, "受保護測試代碼", 4, false),
+                Text(RehearsalBaseline, "彩排基準保留帳戶識別", 36, false)],
             Keys = [Key(ShadowKey, ShadowCode)]
         },
         new()

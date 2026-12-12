@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：驗證 C-041 受限 F12 建戶接點只送核定原案及正式帳戶影子鍵。
 主要流程：模擬正式 Xrm 子 Create，對照完整欄位、空測試旗標和正式寫後 RowVersion；
-注入不相符保留、錯原案、舊版次、錯讀回和未在交易等故障。
+注入不相符保留、錯原案、舊版次、錯讀回和未在交易等故障。基準身分由核定原案決定，只能與正式帳戶同一次新增並讀回。
 使用邊界與維護：每案獨占替身、固定原案與回執，無 SDK 連線、秘密、計時器或工作。只證正式 SDK 請求形狀和拒絕，
 不能代替實機父子交易、審核來源、權限與精確回收。
 */
@@ -44,6 +44,45 @@ public sealed class F12AccountCreationTests
         Assert.False(written.Contains("new_istesttenant"));
     }
 
+    /// <summary>標記必須與原帳戶同批寫入並重讀；營運名稱本身不授權保留，錯主鍵或缺欄使父交易失敗。</summary>
+    [Theory]
+    [InlineData(false, "none")]
+    [InlineData(true, "none")]
+    [InlineData(true, "missing")]
+    [InlineData(true, "foreign")]
+    public void RehearsalBaseline_IsWrittenOnlyFromApprovedCaseAndReadBack(bool retain, string drift)
+    {
+        var row = Fixture();
+        var original = new F12ApprovedApplication(row.Scope.ApplicationId, row.Scope.ApplicationVersion, "彩排基準合成教會")
+        {
+            RetainRehearsalBaseline = retain,
+        };
+        var id = row.Account!.Id;
+        const string column = "new_f12rehearsalbaselineid";
+        Entity? written = null;
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(x => x.Create(It.IsAny<Entity>())).Callback<Entity>(account => written = account).Returns(id);
+        sdk.Setup(x => x.Retrieve("account", id, It.IsAny<ColumnSet>())).Returns<string, Guid, ColumnSet>((_, _, columns) =>
+        {
+            Assert.NotNull(written);
+            Assert.Equal(retain, columns.Columns.Contains(column));
+            var actual = new Entity("account", id) { RowVersion = "431" };
+            foreach (var field in written.Attributes)
+                actual[field.Key] = field.Value;
+            if (drift == "missing") actual.Attributes.Remove(column);
+            if (drift == "foreign") actual[column] = Guid.NewGuid().ToString("D");
+            return actual;
+        });
+
+        var failure = Record.Exception(() => F12AccountCreation.Run(sdk.Object, Context(row, "none"), row, original, id));
+        if (drift == "none") Assert.Null(failure);
+        else Assert.Equal("GS2_F12_APPROVED_ACCOUNT_CREATE_REJECTED", Assert.IsType<InvalidOperationException>(failure).Message);
+        Assert.NotNull(written);
+        Assert.Equal(retain, written.Contains(column));
+        if (retain) Assert.Equal(id.ToString("D"), written.GetAttributeValue<string>(column));
+        sdk.Verify(x => x.Create(It.IsAny<Entity>()), Times.Once());
+    }
+
     /// <summary>尚未取得同一交易或原案不符時零 SDK 呼叫。</summary>
     [Theory]
     [InlineData("foreign")]
@@ -52,6 +91,8 @@ public sealed class F12AccountCreationTests
     [InlineData("wrong-case")]
     [InlineData("wrong-version")]
     [InlineData("existing-account")]
+    [InlineData("baseline-in-stress")]
+    [InlineData("baseline-name-mismatch")]
     public void RejectsBeforeSdkWhenAuthorityMismatches(string fault)
     {
         var row = Fixture();
@@ -59,6 +100,11 @@ public sealed class F12AccountCreationTests
             fault == "wrong-version" ? "41" : row.Scope.ApplicationVersion, "合成測試教會");
         if (fault == "existing-account")
             row = row with { Account = row.Account! with { Version = "431" }, State = F12State.Created };
+        if (fault == "baseline-in-stress")
+            row = row with { Authorization = row.Authorization with { IsStressRound = true } };
+        if (fault is "baseline-in-stress" or "baseline-name-mismatch")
+            original = original with { RetainRehearsalBaseline = true,
+                Label = fault == "baseline-in-stress" ? "彩排基準合成教會" : original.Label };
         var service = new Mock<IOrganizationService>(MockBehavior.Strict);
         Assert.Throws<InvalidOperationException>(() => F12AccountCreation.Run(service.Object, Context(row, fault), row,
             original, fault == "wrong-account" ? Guid.NewGuid() : row.Account!.Id));

@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：測試 CX-034 受限 F12 子 Create 的 Xrm 管線身分契約，保護原保留與預定主鍵。
-主要流程：合成同步父子上下文以及最小帳戶投影，逐項變異父 Action、原操作者、跨組織、跨交易與原 Lookup。受權條件完整時才可通過。
+主要流程：合成同步父子上下文以及最小帳戶投影，逐項變異父 Action、原操作者、跨組織、跨交易與原 Lookup，包含保留識別未授權、缺少及錯正式 GUID。受權條件完整時才可通過。
 使用邊界與維護：Moq 只替代平台提供的唯讀上下文，各測試獨立持有實體及替身，無服務或連線。這些測試驗證本地拒絕判斷，不證明 D365 實際 Action 的管線形狀。
 */
 using System;
@@ -29,6 +29,10 @@ public sealed class F12ReservedCreateContextTests
     [InlineData("different-account", false)]
     [InlineData("legacy-flag", false)]
     [InlineData("wrong-shadow-key", false)]
+    [InlineData("baseline-valid", true)]
+    [InlineData("baseline-missing", false)]
+    [InlineData("baseline-wrong-guid", false)]
+    [InlineData("baseline-unapproved", false)]
     public void RequiresRealParentTransactionAndExactAccount(string variant, bool expected)
     {
         var org = new Guid("ec4d281b-bbe7-f111-8cce-00155d007916");
@@ -39,8 +43,13 @@ public sealed class F12ReservedCreateContextTests
         var reservation = Guid.NewGuid();
         var create = Guid.NewGuid();
         var accountId = Guid.NewGuid();
-        var auth = new F12Authorization("goodshepherd20", org, actor, Guid.NewGuid(), false, null);
-        var scope = new F12Scope(application, "version", "g101");
+        var retained = variant is "baseline-valid" or "baseline-missing" or "baseline-wrong-guid";
+        var auth = new F12Authorization("goodshepherd20", org, actor, Guid.NewGuid(), retained, retained ? "g001" : null);
+        var scope = new F12Scope(application, "433", retained ? "g001" : "g101");
+        var approved = new F12ApprovedApplication(application, scope.ApplicationVersion, "彩排基準合成教會")
+        {
+            RetainRehearsalBaseline = retained,
+        };
         var hold = new F12Reservation(reservation, auth, scope, Guid.NewGuid(), 1, DateTime.UtcNow, DateTime.UtcNow)
         {
             Generation = 1,
@@ -67,16 +76,19 @@ public sealed class F12ReservedCreateContextTests
         {
             ["new_applicationid"] = new EntityReference(
                 variant == "different-application-table" ? "contact" : "new_tenantapplication", application),
-            ["new_tenantcode"] = "g101",
-            ["new_f12protectedcode"] = variant == "wrong-shadow-key" ? "g102" : "g101",
+            ["new_tenantcode"] = scope.Code,
+            ["new_f12protectedcode"] = variant == "wrong-shadow-key" ? "g102" : scope.Code,
+            ["name"] = approved.Label,
             ["new_product"] = "GoodShepherd2",
         };
         if (variant == "legacy-flag")
             target["new_istesttenant"] = new OptionSetValue(100000001);
 
+        if (variant is "baseline-valid" or "baseline-wrong-guid" or "baseline-unapproved")
+            target["new_f12rehearsalbaselineid"] = (variant == "baseline-wrong-guid" ? Guid.NewGuid() : accountId).ToString("D");
         child.SetupGet(value => value.InputParameters).Returns(new ParameterCollection { ["Target"] = target });
 
-        Assert.Equal(expected, F12ReservedCreateContext.Allows(child.Object, user, hold));
+        Assert.Equal(expected, F12ReservedCreateContext.Allows(child.Object, user, hold, approved));
     }
 
     /// <summary>建立只含平台已解析、當次操作所有的合成管線框架。</summary>

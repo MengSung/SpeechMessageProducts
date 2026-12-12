@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：將 CX-034 的受限交易接點組合到同一 D365 同步事務與正式 SDK 服務。
 主要流程：原保留的唯一查詢、Claim 與寫回由單交易 store 負責；建戶與旗標透過核定接點；
-回收走同一次清冊驗證，確認有權清除的原帳戶後才做帶正式版本的 DeleteRequest，再由權威清冊驗零殘留。
+回收先依原帳戶正式主鍵讀彩排基準保留識別，任何非空值先拒絕。未保留的列仍須通過同一次清冊驗證才做帶正式版本的 DeleteRequest，再由權威清冊驗零殘留。
 信任邊界：身分、當輪原案、同機時鐘觀察及清冊由外掛組合根提供的 evidence；已提交權威時鐘錨點則由此交易直接唯讀查詢固定表，不從 caller、環境路由或 SDK SharedVariables 推導。
 尚未證明部署能力時外層不能建立可用交易，不能換用應用時間、無條件 SDK 操作或另一筆帳戶。
 生命週期：本物件由單一父 Action 擁有，僅保留當次已讀回原保留及最小正式原案投影，平台在結果或例外後釋放借用交易與連線。
@@ -20,7 +20,7 @@ internal interface IF12RoundEvidence
 {
     /// <summary>核對固定組織與真實權限、同步交易、相關 Active 索引及可用守門。</summary>
     bool IsReady(IPluginExecutionContext context, F12Authorization authorization);
-    /// <summary>以最新核定版次、原案與受限回合讀取正式最少數據；無符合時回空。</summary>
+    /// <summary>以最新核定版次、原案與受限回合讀取正式最少數據；只有伺服器權威的專用基準清冊可授予保留，無符合時回空。</summary>
     F12ApprovedApplication? FindOriginal(F12Authorization authorization, F12Scope scope);
     /// <summary>直接從核定執行節點取當次啟動識別、單調刻度及牆鐘，不能以已提交錨點或請求推導觀察值。</summary>
     F12ClockObservation ObserveClock(F12Authorization authorization);
@@ -116,6 +116,10 @@ internal sealed class F12XrmReservationTransaction : IF12ReservationTransaction
             ColumnSet = new ColumnSet("new_istenant", "new_product", "new_tenantcode", "new_f12protectedcode",
                 "new_applicationid", "new_istesttenant", "versionnumber"),
         };
+        var checkRetention = authorization.IsRehearsal && !authorization.IsStressRound &&
+            context.MessageName is "new_F12BeginReservedCleanup" or "new_F12FinishReservedCleanup";
+        if (checkRetention)
+            query.ColumnSet.AddColumn(F12AccountCreation.RehearsalBaseline);
         query.Criteria.AddCondition("accountid", ConditionOperator.Equal, id);
         var results = service.RetrieveMultiple(query);
         if (results is null || results.MoreRecords || results.Entities.Count > 1)
@@ -132,6 +136,9 @@ internal sealed class F12XrmReservationTransaction : IF12ReservationTransaction
             account.GetAttributeValue<EntityReference>("new_applicationid") is not { LogicalName: "new_tenantapplication" } original ||
             original.Id != row.Scope.ApplicationId)
             throw Rejected();
+        // 正式帳戶上的保留識別由基準建立流程固定；錯型或錯值同樣不能解讀為未保留。
+        if (checkRetention && account.Attributes.TryGetValue(F12AccountCreation.RehearsalBaseline, out var retained) && retained is not null)
+            throw new InvalidOperationException("GS2_F12_REHEARSAL_BASELINE_RETAINED");
         var test = account.GetAttributeValue<OptionSetValue>("new_istesttenant")?.Value switch
         {
             100000001 => true,

@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：驗證 CX-034 F12 Xrm 續作只刪除已封存清冊且讀回正式版本的同一帳戶。
 主要流程：建立清理中的合成保留及實際 SDK DeleteRequest，變造錯 Lookup、外部清冊不完整和無法確認的資料讀回。
-只有正式主鍵、核定原帳戶、當前 RowVersion 與清冊相符時，才可要求刪除；未知結果不進成功路徑。
+只有正式主鍵、核定原帳戶、當前 RowVersion 與清冊相符時，才可要求刪除；未知結果不進成功路徑。帶有效或異常保留識別的彩排基準在 Begin／Finish 的保留 CAS 和清冊準備之前拒絕。
 使用邊界與維護：每案擁有替身、參數與快照，無外部資料庫、LINE、真清理或背景資源。
 模擬親自比對 SDK 訊息，不以本機測試當作 D365 實際交易或已清理的證據。
 */
@@ -26,9 +26,14 @@ public sealed class F12XrmCleanupTests
     [InlineData("unknown-read")]
     [InlineData("inventory")]
     [InlineData("no-cleanup-command")]
+    [InlineData("retained-begin")]
+    [InlineData("retained-finish")]
+    [InlineData("invalid-retention")]
     public void Cleanup_DoesNotReplaceUnknownOrUnownedAccount(string fault)
     {
         var row = Fixture();
+        if (fault == "retained-begin")
+            row = row with { State = F12State.Created, CleanupOperation = Guid.Empty, CleanupRequestGeneration = 0 };
         var service = new Mock<IOrganizationService>(MockBehavior.Strict);
         var expected = row.Account!;
         var reads = 0;
@@ -45,6 +50,7 @@ public sealed class F12XrmCleanupTests
 
             Assert.Equal("account", query.EntityName);
             Assert.Equal(expected.Id, Assert.Single(Assert.Single(query.Criteria.Conditions).Values));
+            Assert.Contains("new_f12rehearsalbaselineid", query.ColumnSet.Columns);
             reads++;
             if (fault == "unknown-read")
                 throw new TimeoutException();
@@ -58,6 +64,10 @@ public sealed class F12XrmCleanupTests
                 ["new_f12protectedcode"] = expected.Code,
                 ["new_applicationid"] = new EntityReference(fault == "foreign-lookup" ? "contact" : "new_tenantapplication", expected.ApplicationId),
             };
+            if (fault is "retained-begin" or "retained-finish")
+                account["new_f12rehearsalbaselineid"] = expected.Id.ToString("D");
+            if (fault == "invalid-retention")
+                account["new_f12rehearsalbaselineid"] = 17;
             return new EntityCollection { Entities = { account } };
         });
         service.Setup(x => x.Execute(It.IsAny<DeleteRequest>())).Callback<OrganizationRequest>(raw =>
@@ -72,10 +82,25 @@ public sealed class F12XrmCleanupTests
         var context = Context(row, fault);
         var authority = new CleanupEvidence(fault != "inventory");
         var adapter = new F12XrmReservationTransaction(service.Object, context, row.Authorization, context.UserId, authority);
-        Assert.Equal(row, adapter.FindReservation(row.Id));
-        var error = Record.Exception(() => adapter.RemoveOwnedAccount(row, expected));
+        var command = new F12Command(row.Scope, row.Id, row.Generation,
+            fault == "retained-begin" ? Guid.NewGuid() : row.CleanupOperation);
+        Exception? error;
+        if (fault == "retained-begin")
+            error = Record.Exception(() => F12ReservationAction.BeginCleanup(adapter, row.Authorization, command, expected.Id));
+        else if (fault is "retained-finish" or "invalid-retention")
+            error = Record.Exception(() => F12ReservationAction.FinishCleanup(adapter, row.Authorization, command, expected.Id));
+        else
+        {
+            Assert.Equal(row, adapter.FindReservation(row.Id));
+            error = Record.Exception(() => adapter.RemoveOwnedAccount(row, expected));
+        }
         if (fault == "valid") Assert.Null(error);
         else if (fault == "unknown-read") Assert.IsType<TimeoutException>(error);
+        else if (fault is "retained-begin" or "retained-finish" or "invalid-retention")
+        {
+            Assert.Equal("GS2_F12_REHEARSAL_BASELINE_RETAINED", Assert.IsType<InvalidOperationException>(error).Message);
+            service.Verify(x => x.Execute(It.IsAny<OrganizationRequest>()), Times.Never());
+        }
         else Assert.IsType<InvalidOperationException>(error);
         service.Verify(x => x.Execute(It.IsAny<DeleteRequest>()), fault == "valid" ? Times.Once() : Times.Never());
         Assert.Equal(fault == "no-cleanup-command" ? 0 : 1, reads);
@@ -114,7 +139,12 @@ public sealed class F12XrmCleanupTests
         mock.SetupGet(x => x.Depth).Returns(1);
         mock.SetupGet(x => x.InitiatingUserId).Returns(row.Authorization.Operator);
         mock.SetupGet(x => x.UserId).Returns(executor);
-        mock.SetupGet(x => x.MessageName).Returns(fault == "no-cleanup-command" ? "Update" : "new_F12FinishReservedCleanup");
+        mock.SetupGet(x => x.MessageName).Returns(fault switch
+        {
+            "no-cleanup-command" => "Update",
+            "retained-begin" => "new_F12BeginReservedCleanup",
+            _ => "new_F12FinishReservedCleanup",
+        });
         return mock.Object;
     }
 
