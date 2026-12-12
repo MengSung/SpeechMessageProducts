@@ -100,6 +100,7 @@ public sealed class SchemaChangeOrderBatchTests
         {
             Assert.Contains(plan.ChangeOrderSources!, source => source.ChangeOrderId == item.ChangeOrderId);
             Assert.Equal("Missing", item.Status);
+            Assert.Null(item.PublishedMetadataId);
         });
         Assert.Equal(readback.Sha256, SchemaFiles.HashValue(readback with { Sha256 = "" }));
 
@@ -141,7 +142,7 @@ public sealed class SchemaChangeOrderBatchTests
             SchemaChangeOrderBatch.CreateReadback(plan, definitions, before, published, utc.AddSeconds(-1), catalog));
     }
 
-    /// <summary>兩單完整合成快照應逐項通過。只改索引狀態時，建鍵和納入鍵兩項均須保留原單並判為待完成。</summary>
+    /// <summary>兩單完整合成快照應逐項通過。只改索引狀態時，建鍵和納入鍵兩項均須保留原單並判為待完成。正式元件 ID 僅為成功項簽入回執。</summary>
     [Theory]
     [InlineData("Active")]
     [InlineData("Pending")]
@@ -163,9 +164,18 @@ public sealed class SchemaChangeOrderBatchTests
         foreach (var (operation, item) in plan.Operations.Zip(readback.Items))
         {
             var pending = keyStatus != "Active" && (operation.Kind is "CreateKey" or "IncludeKey");
+            var table = Assert.Single(published.Entities, entity => entity.LogicalName == item.Entity);
+            var publishedId = item.Kind switch
+            {
+                "CreateEntity" or "IncludeEntity" => table.Id,
+                "CreateKey" or "IncludeKey" => Assert.Single(table.Keys, key => key.LogicalName == item.Name).Id,
+                _ => Assert.Single(table.Fields, field => field.LogicalName == item.Name).Id
+            };
+            Assert.NotEqual(Guid.Empty, publishedId);
             Assert.Equal(new SchemaChangeOrderBatchReadbackItem(operation.ChangeOrderId!, operation.Kind,
                 operation.Entity, operation.Name, pending ? "PendingIndex" : "Published")
             {
+                PublishedMetadataId = pending ? null : publishedId,
                 RelationshipId = relationships.GetValueOrDefault((operation.Entity, operation.Name))
             }, item);
         }

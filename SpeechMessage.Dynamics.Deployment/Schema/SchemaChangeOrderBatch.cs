@@ -3,7 +3,7 @@
 
 目的與定位：本檔將一張或多張已明確識別的 goodshepherd20 變更單，從同一份 metadata 快照規劃成單一、可稽核的離線合批計畫。
 主要功能：每張來源清冊各自經 SchemaFiles、SchemaPlanner 與 SchemaAddOnlyScope 驗證，再將所有操作放入一份穩定排序的 SchemaPlan；每個結構操作保留唯一 ChangeOrderId，同一既有表的方案納入操作依單號排序只保留一筆，其他重疊操作直接拒絕。
-計畫與讀回：合批 plan 同時保存來源變更單編號、工作包、各自的 schema hash 與同快照原始 plan hash，且整組來源資料及逐項操作都納入 SHA-256。CreateReadback 先按原始快照重建完整計畫，再從同一份已發布 snapshot 逐項比對，輸出逐操作的已發布、缺件、待建鍵、衝突或缺關聯證據狀態。離線只比對欄位投影；查閱欄及其相依 Active 鍵須具備當輪 SDK 雙端關聯證據才可判已發布。
+計畫與讀回：合批 plan 同時保存來源變更單編號、工作包、各自的 schema hash 與同快照原始 plan hash，且整組來源資料及逐項操作都納入 SHA-256。CreateReadback 先按原始快照重建完整計畫，再從同一份已發布 snapshot 逐項比對，輸出逐操作的已發布、缺件、待建鍵、衝突或缺關聯證據狀態；完成項目保留當次正式元件 ID。離線只比對欄位投影；查閱欄及其相依 Active 鍵須具備當輪 SDK 雙端關聯證據才可判已發布。
 信任邊界：輸入必須是已由固定 repo schema loader 讀取的單張清冊及當輪完整唯讀 snapshot；僅限 goodshepherd20。此類別不開 connector、不持有 SDK、檔案、憑證、操作鎖或資料列，也不提供 apply、verify 或 LiveGS2 入口。
 失敗處理：拒絕正式組織、重複／缺漏來源單號、來源 plan 不同快照、未啟用索引、重複結構操作、錯誤變更單來源、跨組織或 SHA 不相符。呼叫端須移除失敗清冊並以同一份新鮮快照重新規劃，不可忽略錯誤後套用部分來源。
 隔離與生命週期：純值及區域集合只在一次呼叫中存活，沒有靜態快取、非同步工作、連線或租約；方法返回後由呼叫端持有產生的不可變計畫。
@@ -169,9 +169,14 @@ internal static class SchemaChangeOrderBatch
             var table = publishedTables.GetValueOrDefault(operation.Entity);
             var status = applyStatus?.Invoke(operation) ??
                 (table is null ? "Missing" : ReadStatus(operation, contract, table, publishedTables, components, relationships));
+            var metadataId = status == "Published" && table is not null
+                ? ReadMetadataId(operation, table) : Guid.Empty;
+            if (status == "Published" && metadataId == Guid.Empty)
+                status = "Conflict";
             var relationshipId = relationships?.GetValueOrDefault((operation.Entity, operation.Name));
             return new SchemaChangeOrderBatchReadbackItem(sourceId, operation.Kind, operation.Entity, operation.Name, status)
             {
+                PublishedMetadataId = metadataId != Guid.Empty ? metadataId : null,
                 RelationshipId = status == "Published" && operation.Kind is ("CreateLookup" or "IncludeAttribute") ? relationshipId : null
             };
         }).ToArray();
@@ -187,6 +192,17 @@ internal static class SchemaChangeOrderBatch
         };
         return result with { Sha256 = SchemaFiles.HashValue(result) };
     }
+
+    /// <summary>使用與逐項驗證相同的快照。方案納入保留所納入的元件 ID，供接手線直接比對正式欄鍵。</summary>
+    private static Guid ReadMetadataId(SchemaOperation operation, SchemaEntityState table) => operation.Kind switch
+    {
+        "CreateEntity" or "IncludeEntity" => table.Id,
+        "CreateAttribute" or "CreateLookup" or "IncludeAttribute" =>
+            table.Fields.SingleOrDefault(field => field.LogicalName == operation.Name)?.Id ?? Guid.Empty,
+        "CreateKey" or "IncludeKey" =>
+            table.Keys.SingleOrDefault(key => key.LogicalName == operation.Name)?.Id ?? Guid.Empty,
+        _ => throw Invalid()
+    };
 
     /// <summary>
     /// 使用同一份已發布快照核對操作本身及必要依賴。一般欄衝突不影響同表其他欄，錯誤表外殼則不能證明其子元件。
