@@ -2,8 +2,8 @@
 檔案整體說明
 目的與定位：G2-4 生日與紀念日祝福的唯讀 D365 能力檢查，供資料 adapter 與 Host 判斷來源是否具備安全前置。
 主要功能與流程：只允許固定 goodshepherd20 組織，借用一個 Dataverse lease 驗 WhoAmI，再以
-RetrieveAsIfPublished=false 讀取 Contact 與 new_greetinglog metadata。精確檢查 Contact 日期與三態偏好欄、
-年度祝福紀錄欄型、UserOwned／Audit、RowVersion、樂觀並行及 Active 年度唯一鍵 `(new_contactid,new_eventtype,new_tenantid,new_year)`，回傳不含 SDK 物件的固定阻斷清單。
+RetrieveAsIfPublished=false 讀取 Contact、new_greetinglog 與 CR-B-016 候選日額度表 metadata。精確檢查 Contact 日期與三態偏好欄、
+年度意圖欄型、String(36) 原送出鍵、String(19) D19 政策版次、日額度 UserOwned／Audit／RowVersion、欄型及 Active 唯一鍵，回傳不含 SDK 物件的固定阻斷清單。
 使用邊界與維護：本檔只讀結構，不讀或寫資料列、不送 LINE、不排 F4，也不證明角色、適用同意、教會政策、
 有效 Channel 綁定、偏好 ACL、正式卡片或前一年已接受卡權威。這些必要權威目前明確維持未就緒，呼叫端不得
 因 schema 通過而啟用功能。租約由共用 helper 在同步 SDK 返回後 fault／Dispose；本檔不保存身份、連線、快取或背景工作。
@@ -24,6 +24,8 @@ internal static class D365GreetingSchemaCapability
     internal static readonly Guid GoodsShepherd20Organization = Guid.Parse("ec4d281b-bbe7-f111-8cce-00155d007916");
 
     private static readonly string[] AnnualKey = ["new_contactid", "new_eventtype", "new_tenantid", "new_year"];
+    private static readonly string[] DeliveryOperationKey = ["new_deliveryoperationid"];
+    private static readonly string[] DailyCapKey = ["new_tenantid", "new_localdate"];
     private static readonly string[] MissingAuthorities =
     [
         "Contact.new_gs2blessingenabled 的有效 ACL 與同事件稽核尚未證明",
@@ -55,15 +57,20 @@ internal static class D365GreetingSchemaCapability
     {
         var contactBlockers = new List<string>();
         var annualLogBlockers = new List<string>();
+        var dailyCapBlockers = new List<string>();
         var contact = ReadPublished(service, "contact", contactBlockers);
         var log = ReadPublished(service, "new_greetinglog", annualLogBlockers);
+        var dailyCap = ReadPublished(service, "new_greetingdailycap", dailyCapBlockers);
         if (contact is not null)
             ValidateContact(contact, contactBlockers);
         if (log is not null)
             ValidateAnnualLog(log, annualLogBlockers);
-        var blockers = contactBlockers.Concat(annualLogBlockers).Concat(MissingAuthorities).ToArray();
+        if (dailyCap is not null)
+            ValidateDailyCap(dailyCap, dailyCapBlockers);
+        var blockers = contactBlockers.Concat(annualLogBlockers).Concat(dailyCapBlockers)
+            .Concat(MissingAuthorities).ToArray();
         return new GreetingSchemaReadiness(contactBlockers.Count == 0, annualLogBlockers.Count == 0,
-            false, Array.AsReadOnly(blockers));
+            false, Array.AsReadOnly(blockers)) { DailyCapSchemaReady = dailyCapBlockers.Count == 0 };
     }
 
     /// <summary>拒絕非已發布、空值或回應實體錯置的 metadata。</summary>
@@ -116,6 +123,12 @@ internal static class D365GreetingSchemaCapability
         RequireInteger(metadata, "new_year", blockers);
         RequirePicklist(metadata, "new_eventtype", [100000000, 100000001, 100000002], blockers);
         RequirePicklist(metadata, "new_result", [100000000, 100000001, 100000002], blockers);
+        RequireString(metadata, "new_deliveryoperationid", 36, blockers);
+        RequireString(metadata, "new_policyversion", 19, blockers);
+        RequirePicklist(metadata, "new_deliverystate",
+            [100000000, 100000001, 100000002, 100000003, 100000004], blockers);
+        if (!HasActiveKey(metadata, "new_ak_greetinglog_deliveryoperation", DeliveryOperationKey))
+            blockers.Add("new_greetinglog.new_ak_greetinglog_deliveryoperation 欄序或 Active 狀態不符");
         if (Field(metadata, "new_senton") is not DateTimeAttributeMetadata
             { Format: DateTimeFormat.DateAndTime, DateTimeBehavior.Value: "UserLocal" })
             blockers.Add("new_greetinglog.new_senton 必須是 UserLocal DateAndTime");
@@ -124,6 +137,26 @@ internal static class D365GreetingSchemaCapability
         if (keys is not [{ EntityKeyIndexStatus: EntityKeyIndexStatus.Active, KeyAttributes: { } fields }] ||
             !fields.SequenceEqual(AnnualKey, StringComparer.Ordinal))
             blockers.Add("new_greetinglog.new_ak_greetinglog 欄序或 Active 狀態不符");
+    }
+
+    /// <summary>核對 CR-B-016 的同教會台北曆日日額度帳本，缺少或漂移時不得嘗試任何資料列交易。</summary>
+    private static void ValidateDailyCap(EntityMetadata metadata, List<string> blockers)
+    {
+        ValidatePrimaryAndConcurrency(metadata, "new_greetingdailycap", "new_greetingdailycapid", blockers);
+        if (metadata.OwnershipType != OwnershipTypes.UserOwned || metadata.IsAuditEnabled?.Value != true)
+            blockers.Add("new_greetingdailycap 必須是 UserOwned 並啟用 Audit");
+
+        RequireDailyCapString(metadata, "new_name", 100, blockers);
+        RequireDailyCapLookup(metadata, "new_tenantid", "account", blockers);
+        if (Field(metadata, "new_localdate") is not DateTimeAttributeMetadata
+            { Format: DateTimeFormat.DateOnly, DateTimeBehavior.Value: "UserLocal" })
+            blockers.Add("new_greetingdailycap.new_localdate 必須是 UserLocal DateOnly");
+        RequireIntegerField(metadata, "new_reservedcount", blockers);
+        RequireIntegerField(metadata, "new_acceptedcount", blockers);
+        RequireIntegerField(metadata, "new_maximumcount", blockers);
+        RequireDailyCapString(metadata, "new_policyversion", 19, blockers);
+        if (!HasActiveKey(metadata, "new_ak_greetingdailycap", DailyCapKey))
+            blockers.Add("new_greetingdailycap.new_ak_greetingdailycap 欄序或 Active 狀態不符");
     }
 
     /// <summary>共同核對正式主鍵、BigInt versionnumber 與 SDK RowVersion 條件更新能力。</summary>
@@ -178,11 +211,45 @@ internal static class D365GreetingSchemaCapability
             blockers.Add($"new_greetinglog.{field} 必須是 Integer");
     }
 
+    /// <summary>要求唯一且精確的日額度欄型；重複或缺欄皆拒絕而不作寬鬆轉型。</summary>
+    private static void RequireIntegerField(EntityMetadata metadata, string field, List<string> blockers)
+    {
+        if (Field(metadata, field) is not IntegerAttributeMetadata)
+            blockers.Add($"new_greetingdailycap.{field} 必須是 Integer");
+    }
+
+    /// <summary>核對日額度指定欄的單一字串定義與精確長度。</summary>
+    private static void RequireDailyCapString(EntityMetadata metadata, string field, int length,
+        List<string> blockers)
+    {
+        var matches = metadata.Attributes?.Where(attribute => attribute.LogicalName == field).Take(2).ToArray();
+        if (matches is not [StringAttributeMetadata { MaxLength: var actual }] || actual != length)
+            blockers.Add($"new_greetingdailycap.{field} 必須是 String({length})");
+    }
+
+    /// <summary>核對日額度教會 Lookup 唯一指向 Account。</summary>
+    private static void RequireDailyCapLookup(EntityMetadata metadata, string field, string target,
+        List<string> blockers)
+    {
+        var matches = metadata.Attributes?.Where(attribute => attribute.LogicalName == field).Take(2).ToArray();
+        if (matches is not [LookupAttributeMetadata { Targets: { Length: 1 } targets }] || targets[0] != target)
+            blockers.Add($"new_greetingdailycap.{field} 必須是 Lookup({target})");
+    }
+
     /// <summary>缺欄、欄名重複或 metadata collection 無效均回 null 交由呼叫端 fail closed。</summary>
     private static AttributeMetadata? Field(EntityMetadata metadata, string logicalName)
     {
         var fields = metadata.Attributes?.Where(attribute => attribute?.LogicalName == logicalName).Take(2).ToArray();
         return fields is [var field] ? field : null;
+    }
+
+    /// <summary>鍵名稱、唯一欄位集合、欄序及 Published Active 狀態皆須與候選完全一致。</summary>
+    private static bool HasActiveKey(EntityMetadata metadata, string name, string[] fields)
+    {
+        var matches = metadata.Keys?.Where(key => key?.LogicalName == name).Take(2).ToArray();
+        return matches is [{ EntityKeyIndexStatus: EntityKeyIndexStatus.Active, KeyAttributes: { } actual }] &&
+            actual.SequenceEqual(fields, StringComparer.Ordinal) &&
+            actual.Distinct(StringComparer.Ordinal).Count() == actual.Length;
     }
 }
 
@@ -192,4 +259,8 @@ internal static class D365GreetingSchemaCapability
 /// <param name="CanOperate">只有結構及所有資料／授權／派送權威齊備才可為 true；本 gate 不持有那些權威。</param>
 /// <param name="Blockers">固定阻斷原因，不含 D365 row、身份或個人欄值。</param>
 internal sealed record GreetingSchemaReadiness(bool ContactSchemaReady, bool AnnualLogSchemaReady,
-    bool CanOperate, IReadOnlyList<string> Blockers);
+    bool CanOperate, IReadOnlyList<string> Blockers)
+{
+    /// <summary>CR-B-016 日額度表欄鍵符合暫定候選；不代表同交易 owner 或權限已就緒。</summary>
+    internal bool DailyCapSchemaReady { get; init; }
+}
