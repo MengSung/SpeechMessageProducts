@@ -47,6 +47,42 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Settings;
 /// <summary>鎖定設定更新及 F8 異動紀錄共同提交的 SDK 合約。</summary>
 public sealed class D365TenantSettingsStoreTests
 {
+    /// <summary>重現 D365 9.1 的 entity-only 回應未附鍵集合，要求使用已發布的具名鍵查詢，保留 Active 與雙欄限制。</summary>
+    [Theory]
+    [InlineData(EntityKeyIndexStatus.Active, "new_settingkey", true)]
+    [InlineData(EntityKeyIndexStatus.Pending, "new_settingkey", false)]
+    [InlineData(EntityKeyIndexStatus.Active, "new_otherkey", false)]
+    public void PublishedKey_UsesNamedMetadataWhenEntityProjectionOmitsKeys(
+        EntityKeyIndexStatus status, string keyField, bool expectedSuccess)
+    {
+        const string entityName = "new_tenantsetting";
+        const string keyName = "new_ak_tenantsetting";
+        var service = new Mock<IOrganizationService>(MockBehavior.Strict);
+        var metadata = new EntityMetadata { LogicalName = entityName };
+        typeof(EntityMetadata).GetProperty(nameof(EntityMetadata.IsOptimisticConcurrencyEnabled))!.SetValue(metadata, true);
+        typeof(EntityMetadata).GetProperty(nameof(EntityMetadata.Keys))!.SetValue(metadata, Array.Empty<EntityKeyMetadata>());
+        var key = new EntityKeyMetadata { LogicalName = keyName, KeyAttributes = [keyField, "new_tenantid"] };
+        typeof(EntityKeyMetadata).GetProperty(nameof(EntityKeyMetadata.EntityKeyIndexStatus))!.SetValue(key, status);
+
+        service.Setup(client => client.Execute(It.Is<RetrieveEntityRequest>(request =>
+                request.LogicalName == entityName && !request.RetrieveAsIfPublished)))
+            .Returns(new RetrieveEntityResponse { Results = new ParameterCollection { ["EntityMetadata"] = metadata } });
+        service.Setup(client => client.Execute(It.Is<RetrieveEntityKeyRequest>(request =>
+                request.EntityLogicalName == entityName && request.LogicalName == keyName && !request.RetrieveAsIfPublished)))
+            .Returns(new RetrieveEntityKeyResponse { Results = new ParameterCollection { ["EntityKeyMetadata"] = key } });
+
+        void Verify() => D365TenantSettingsStore.VerifyPublishedKey(service.Object, entityName, keyName,
+            "new_settingkey", requireConcurrency: true);
+
+        if (expectedSuccess)
+            Verify();
+        else
+            Assert.Throws<InvalidOperationException>(Verify);
+        service.Verify(client => client.Execute(It.IsAny<RetrieveEntityKeyRequest>()), Times.Once);
+        service.Verify(client => client.Execute(It.IsAny<RetrieveEntityRequest>()), Times.Once);
+        service.VerifyNoOtherCalls();
+    }
+
     /// <summary>
     /// 模擬 LIFF 未建立具正式教會的主體。所有寫入入口應回 403 且不呼叫權限服務或資料租約。
     /// F6 的不可變主體拒絕空教會識別，正式管線以缺少主體表示此情境。

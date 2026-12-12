@@ -143,8 +143,10 @@ public sealed class TenantSettingsPastoralLiveTests(ITestOutputHelper output)
                 {
                     tenantSettingKeyStatus = "entity-missing-or-mismatched";
                 }
-                D365TenantSettingsStore.VerifyPublishedKey(service, D365TenantSettingsStore.EntityName,
+                var authoritativeKey = D365TenantSettingsStore.VerifyPublishedKey(service, D365TenantSettingsStore.EntityName,
                     "new_ak_tenantsetting", "new_settingkey", requireConcurrency: true, scopeField: "new_tenantid");
+                tenantSettingKeyStatus = authoritativeKey.EntityKeyIndexStatus.ToString();
+                tenantSettingKeyFields = string.Join(",", authoritativeKey.KeyAttributes);
                 stage = "baseline-pastoralnode-key";
                 D365TenantSettingsStore.VerifyPublishedKey(service, D365PastoralTreeStore.EntityName,
                     "new_ak_pastoralnode", "new_code", requireConcurrency: true);

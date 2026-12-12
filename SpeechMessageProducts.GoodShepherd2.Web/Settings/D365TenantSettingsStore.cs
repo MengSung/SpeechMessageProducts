@@ -4,7 +4,7 @@
 目的與定位：讀取 G1-6 已驗教會的指定設定卡，並把候選轉成包含 F8 稽核的 Dataverse 交易。
 只消費既有已發布的結構，資料寫入層不匯入、更新或發布任何 D365 中繼資料。
 
-主要功能與流程：每次核對測試組織的已發布替代鍵與更新版本能力，重驗操作者資料的教會
+主要功能與流程：每次核對測試組織的已發布替代鍵與更新版本能力，實體中繼資料未附具名鍵時另向同一組織查已發布鍵，再重驗操作者資料的教會
 歸屬，讀取最多兩筆候選並拒絕重複或範圍衝突。編輯轉換只在版本吻合後取得當次現況；
 版本準備交給 Core。更新以 RowVersion
 條件提交，新增由主鍵及替代鍵保護。設定與稽核同一筆交易。Logo 異動再以該次帳戶版本
@@ -219,21 +219,39 @@ internal static class D365TenantSettingsStore
             throw new TenantSettingsPermissionDeniedException();
     }
 
-    /// <summary>檢查既有鍵為 Active，且確實具有指定雙欄業務識別及所需的條件更新能力。教會設定類使用教會欄，角色指派使用會友欄。</summary>
-    internal static void VerifyPublishedKey(IOrganizationService service, string entityName, string keyName,
+    /// <summary>
+    /// 檢查已發布實體、並行能力及指定雙欄 Active 鍵。實體投影未附具名鍵時，使用同一組織服務
+    /// 依實體與鍵名單獨讀回已發布鍵。已看到重複或非 Active 鍵時直接拒絕，避免以另一份查詢掩蓋衝突。
+    /// </summary>
+    internal static EntityKeyMetadata VerifyPublishedKey(IOrganizationService service, string entityName, string keyName,
         string keyField, bool requireConcurrency, string scopeField = "new_tenantid")
     {
+        const string error = "教會設定或稽核的已發布鍵與版本契約無效。";
         if (service.Execute(new RetrieveEntityRequest
         {
             LogicalName = entityName,
             EntityFilters = EntityFilters.Entity,
             RetrieveAsIfPublished = false
         }) is not RetrieveEntityResponse { EntityMetadata: { } metadata } || metadata.LogicalName != entityName
-            || (requireConcurrency && metadata.IsOptimisticConcurrencyEnabled != true)
-            || metadata.Keys?.Where(key => key?.LogicalName == keyName).Take(2).ToArray() is not
-                [{ EntityKeyIndexStatus: EntityKeyIndexStatus.Active, KeyAttributes: { Length: 2 } attributes }]
+            || (requireConcurrency && metadata.IsOptimisticConcurrencyEnabled != true))
+            throw new InvalidOperationException(error);
+
+        var matches = metadata.Keys?.Where(key => key?.LogicalName == keyName).Take(2).ToArray();
+        if (matches is { Length: > 1 })
+            throw new InvalidOperationException(error);
+
+        var publishedKey = matches is [{ } key] ? key : (service.Execute(new RetrieveEntityKeyRequest
+        {
+            EntityLogicalName = entityName,
+            LogicalName = keyName,
+            RetrieveAsIfPublished = false
+        }) as RetrieveEntityKeyResponse)?.EntityKeyMetadata;
+        if (publishedKey is not
+            { EntityKeyIndexStatus: EntityKeyIndexStatus.Active, KeyAttributes: { Length: 2 } attributes }
+            || publishedKey.LogicalName != keyName
             || !attributes.Contains(scopeField, StringComparer.Ordinal) || !attributes.Contains(keyField, StringComparer.Ordinal))
-            throw new InvalidOperationException("教會設定或稽核的已發布鍵與版本契約無效。");
+            throw new InvalidOperationException(error);
+        return publishedKey;
     }
 
     /// <summary>依權威教會與鍵讀取現況。查詢條件不取代逐欄範圍檢查，重複列不得覆蓋。</summary>
