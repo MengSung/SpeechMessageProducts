@@ -307,7 +307,11 @@ internal static class SchemaPlanner
             }
         }
         // 建立順序必須先所有表，再一般欄／lookup／key，最後納入solution；不靠JSON列順序碰巧滿足lookup依賴。
-        var ordered = operations.OrderBy(operation => Order(operation.Kind)).Concat(includes).ToArray();
+        var ordered = operations.OrderBy(operation => Order(operation.Kind)).Concat(includes)
+            .Select(operation => definition.ChangeOrderId is null
+                ? operation
+                : operation with { ChangeOrderId = definition.ChangeOrderId })
+            .ToArray();
         var plan = new SchemaPlan
         {
             OrganizationId = snapshot.OrganizationId, PublisherId = publisher?.Id ?? Guid.Empty, Organization = snapshot.Organization, CreatedUtc = createdUtc,

@@ -65,6 +65,7 @@ internal static class SchemaAddOnlyScope
         {
             if (operation is null || string.IsNullOrWhiteSpace(operation.Kind) || string.IsNullOrWhiteSpace(operation.Entity) ||
                 string.IsNullOrWhiteSpace(operation.Name) || !entities.TryGetValue(operation.Entity, out var entity) ||
+                operation.ChangeOrderId != definition.ChangeOrderId ||
                 operation.OptionValue is not null || operation.OptionLabel is not null ||
                 !seen.Add((operation.Kind, operation.Entity, operation.Name)))
                 throw Invalid();

@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：驗證 change order schema 共用 add-only scope，避免每張變更單都新增專用 CLI 路由。
-主要流程：載入 CR-A-011、CR-A-014 與 CR-B-014 清冊，分別核對代禱與代登頻道欄長、檢查既有表及新表的操作，負例重算雜湊以直接觸發個別守門。
+主要流程：載入 CR-A-011、CR-A-014 與 CR-B-014 清冊，分別核對代禱與代登頻道欄長、檢查既有表及新表的操作，並驗證每項 plan operation 綁定來源變更單；負例重算雜湊以直接觸發個別守門。
 信任邊界：測試只使用本機 JSON、合成 plan、拒絕連線 connector 與合成 SDK fault，不連 D365、不讀憑證。
 故障注入與資源生命週期：變異計畫加入 Update／Delete、未宣告表欄鍵、主欄重建、偽造元件 ID、重複操作與錯誤組織，斷言 scope 拒絕；測試沒有外部資源或背景工作。
 離線預檢以暫存快照和拒絕連線 connector 核對相同組織 ID、完整輸出及 apply 拒絕，測試結束由案例清理暫存目錄。
@@ -63,7 +63,12 @@ public sealed class SchemaAddOnlyScopeTests
                 new SchemaOperation("IncludeKey", "new_gs2billingjob", "new_ak_gs2billingjob_jobkey", Guid.Empty)
             ]
         });
+        plan = Signed(plan with
+        {
+            Operations = plan.Operations.Select(operation => operation with { ChangeOrderId = definition.ChangeOrderId }).ToArray()
+        });
         SchemaAddOnlyScope.RequireOnlyAdditions(plan, definition);
+        Assert.All(plan.Operations, operation => Assert.Equal(definition.ChangeOrderId, operation.ChangeOrderId));
         Assert.Throws<InvalidDataException>(() => SchemaAddOnlyScope.RequireOnlyAdditions(Signed(plan with
         {
             Operations = [new SchemaOperation("UpdateAttribute", "new_billingperiod", "new_dueon", Guid.Empty)]
@@ -93,6 +98,12 @@ public sealed class SchemaAddOnlyScopeTests
         Assert.Throws<InvalidDataException>(() => SchemaAddOnlyScope.RequireOnlyAdditions(Signed(plan with
         {
             Organization = "construction"
+        }), definition));
+        Assert.Throws<InvalidDataException>(() => SchemaAddOnlyScope.RequireOnlyAdditions(Signed(plan with
+        {
+            Operations = plan.Operations.Select((operation, index) => index == 0
+                ? operation with { ChangeOrderId = "CR-B-014" }
+                : operation).ToArray()
         }), definition));
     }
 
@@ -193,14 +204,21 @@ public sealed class SchemaAddOnlyScopeTests
         var plan = SchemaPlanner.Create(definition, snapshot, DateTimeOffset.UnixEpoch);
 
         SchemaAddOnlyScope.RequireOnlyAdditions(plan, definition);
+        Assert.All(plan.Operations, operation => Assert.Equal(definition.ChangeOrderId, operation.ChangeOrderId));
         Assert.Equal(tables, plan.Operations.Count(operation => operation.Kind == "CreateEntity"));
         Assert.Equal(lookupCount, plan.Operations.Count(operation => operation.Kind == "CreateLookup"));
         Assert.Equal(keys, plan.Operations.Count(operation => operation.Kind == "CreateKey"));
         foreach (var entity in definition.Entities)
         {
-            Assert.Contains(new SchemaOperation("CreateEntity", entity.LogicalName, entity.PrimaryName, Guid.Empty), plan.Operations);
-            Assert.Contains(new SchemaOperation("IncludeEntity", entity.LogicalName, entity.LogicalName, Guid.Empty), plan.Operations);
-            Assert.Contains(new SchemaOperation("IncludeAttribute", entity.LogicalName, entity.PrimaryName, Guid.Empty), plan.Operations);
+            Assert.Contains(plan.Operations, operation => operation is
+                { Kind: "CreateEntity", Entity: var createEntity, Name: var createName, Id: var createId } &&
+                createEntity == entity.LogicalName && createName == entity.PrimaryName && createId == Guid.Empty);
+            Assert.Contains(plan.Operations, operation => operation is
+                { Kind: "IncludeEntity", Entity: var includeEntity, Name: var includeName, Id: var includeId } &&
+                includeEntity == entity.LogicalName && includeName == entity.LogicalName && includeId == Guid.Empty);
+            Assert.Contains(plan.Operations, operation => operation is
+                { Kind: "IncludeAttribute", Entity: var includeAttributeEntity, Name: var includeAttributeName, Id: var includeAttributeId } &&
+                includeAttributeEntity == entity.LogicalName && includeAttributeName == entity.PrimaryName && includeAttributeId == Guid.Empty);
             Assert.DoesNotContain(plan.Operations, operation => operation.Entity == entity.LogicalName &&
                 operation.Kind == "CreateAttribute" && operation.Name == entity.PrimaryName);
         }
