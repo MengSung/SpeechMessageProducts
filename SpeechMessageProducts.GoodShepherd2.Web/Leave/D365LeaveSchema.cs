@@ -1,0 +1,271 @@
+/*
+ * 檔案整體說明
+ *
+ * 目的與定位：集中 G3-4 D365 adapter 使用的 Published metadata 閘門，避免差勤讀寫程式各自猜測欄型或鍵狀態。
+ * 主要流程：每次取得固定 goodshepherd20 SDK lease 後，讀回每張必要實體的 Primary ID／Name、Owner、Audit、
+ * 樂觀並行、欄位型別／RequiredLevel、Lookup target 與 Active key 欄序；全部符合才允許後續資料列查詢或交易。
+ * 暫定的 CR-A-012／016 欄位及 Choice 值只描述線 A adapter 的預期契約，Published 讀回未到時固定 fail closed。
+ * 使用邊界與隔離：本類只在單次 SDK 操作內使用，沒有 metadata cache、跨組織狀態或資料列；連線與 lease 由呼叫端唯一擁有。
+ * 失敗處理與驗證：缺欄、型別／長度／target 不符、鍵未 Active、欄序漂移或回應不完整都拋固定安全例外，
+ * 並由外層 lease owner fault／Dispose。合成 metadata 測試驗證正反向形狀；通過不代表 D365 當前已發布。
+ */
+using System;
+using System.Linq;
+using Microsoft.Xrm.Sdk.Metadata;
+using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk;
+
+namespace SpeechMessageProducts.GoodShepherd2.Web.Leave;
+
+/// <summary>G3-4 共用 Published metadata 契約及 canonical 業務版次轉換。</summary>
+internal static class D365LeaveSchema
+{
+    internal const string Account = "account";
+    internal const string Contact = "contact";
+    internal const string StaffProfile = "new_staffprofile";
+    internal const string WorkSchedule = "new_workschedule";
+    internal const string LeaveType = "new_leavetype";
+    internal const string LeaveRequest = "new_leaverequest";
+    internal const string LeaveDetail = "new_leavedetail";
+    internal const string LeaveLedger = "new_leaveledger";
+    internal const string CalendarDay = "new_calendarday";
+    internal const string BlockedDate = "new_blockeddate";
+    internal const string LeaveF9Receipt = "new_leavef9receipt";
+    internal const string LeaveOutbox = "new_leaveoutbox";
+    internal const string LeaveAttachment = "new_leaveattachment";
+    internal const string LeaveScopeFence = "new_leavescopefence";
+
+    private static readonly string[] RequiredEntities =
+    [
+        Account, Contact, StaffProfile, WorkSchedule, LeaveType, LeaveRequest, LeaveDetail, LeaveLedger,
+        CalendarDay, BlockedDate, LeaveF9Receipt, LeaveOutbox, LeaveAttachment, LeaveScopeFence
+    ];
+
+    /// <summary>逐次讀 Published metadata，不使用跨請求快取或工作樹中的舊快照代替目前組織狀態。</summary>
+    internal static void VerifyPublished(IOrganizationService service)
+    {
+        ArgumentNullException.ThrowIfNull(service);
+        var entities = RequiredEntities.Select(name => ReadEntity(service, name)).ToArray();
+        var byName = entities.ToDictionary(entity => entity.LogicalName!, StringComparer.Ordinal);
+
+        RequirePrimary(byName[Account], "accountid", "name", OwnershipTypes.UserOwned, audit: false, concurrency: true);
+        RequirePrimary(byName[Contact], "contactid", "fullname", OwnershipTypes.UserOwned, audit: true, concurrency: true);
+        RequirePrimary(byName[StaffProfile], "new_staffprofileid", "new_name", OwnershipTypes.UserOwned, audit: true, concurrency: true);
+        RequirePrimary(byName[WorkSchedule], "new_workscheduleid", "new_name", OwnershipTypes.UserOwned, audit: true, concurrency: true);
+        RequirePrimary(byName[LeaveType], "new_leavetypeid", "new_name", OwnershipTypes.UserOwned, audit: true, concurrency: true);
+        RequirePrimary(byName[LeaveRequest], "new_leaverequestid", "new_name", OwnershipTypes.UserOwned, audit: true, concurrency: true);
+        RequirePrimary(byName[LeaveDetail], "new_leavedetailid", "new_name", OwnershipTypes.UserOwned, audit: true, concurrency: true);
+        RequirePrimary(byName[LeaveLedger], "new_leaveledgerid", "new_name", OwnershipTypes.UserOwned, audit: true, concurrency: true);
+        RequirePrimary(byName[CalendarDay], "new_calendardayid", "new_name", OwnershipTypes.UserOwned, audit: true, concurrency: true);
+        RequirePrimary(byName[BlockedDate], "new_blockeddateid", "new_name", OwnershipTypes.UserOwned, audit: true, concurrency: true);
+        RequirePrimary(byName[LeaveF9Receipt], "new_leavef9receiptid", "new_name", OwnershipTypes.UserOwned, audit: true, concurrency: true);
+        RequirePrimary(byName[LeaveOutbox], "new_leaveoutboxid", "new_name", OwnershipTypes.UserOwned, audit: true, concurrency: true);
+        RequirePrimary(byName[LeaveAttachment], "new_leaveattachmentid", "new_name", OwnershipTypes.UserOwned, audit: true, concurrency: true);
+        RequirePrimary(byName[LeaveScopeFence], "new_leavescopefenceid", "new_name", OwnershipTypes.UserOwned, audit: true, concurrency: true);
+
+        RequireLookup(byName[StaffProfile], "new_tenantid", Account, required: true);
+        RequireLookup(byName[StaffProfile], "new_contactid", Contact, required: true);
+        RequireChoice(byName[StaffProfile], "new_isemployee", required: false);
+        RequireLookup(byName[StaffProfile], "new_deputycontactid", Contact, required: false);
+        RequireLookup(byName[StaffProfile], "new_approvercontactid", Contact, required: false);
+        RequireLookup(byName[WorkSchedule], "new_tenantid", Account, required: true);
+        RequireLookup(byName[WorkSchedule], "new_staffprofileid", StaffProfile, required: true);
+        RequireString(byName[WorkSchedule], "new_pattern", 1000, required: false, memo: true);
+        RequireDateOnly(byName[WorkSchedule], "new_effectivedate", required: true);
+        RequireKey(byName[WorkSchedule], "new_ak_workschedule", "new_effectivedate", "new_staffprofileid");
+
+        RequireLookup(byName[LeaveType], "new_tenantid", Account, required: true);
+        RequireString(byName[LeaveType], "new_code", 30, required: true);
+        RequireInteger(byName[LeaveType], "new_version", required: true);
+        RequireString(byName[LeaveType], "new_rules", 2000, required: false, memo: true);
+        RequireDateOnly(byName[LeaveType], "new_effectivefrom", required: false);
+        RequireKey(byName[LeaveType], "new_ak_leavetype", "new_code", "new_tenantid", "new_version");
+
+        RequireLookup(byName[LeaveRequest], "new_tenantid", Account, required: true);
+        RequireLookup(byName[LeaveRequest], "new_staffprofileid", StaffProfile, required: true);
+        RequireLookup(byName[LeaveRequest], "new_deputycontactid", Contact, required: false);
+        RequireLookup(byName[LeaveRequest], "new_leavetypeid", LeaveType, required: true);
+        RequireLookup(byName[LeaveRequest], "new_approvalid", "new_approval", required: false);
+        RequireString(byName[LeaveRequest], "new_requestkey", 64, required: true);
+        RequireString(byName[LeaveRequest], "new_businessversion", 19, required: true);
+        RequireString(byName[LeaveRequest], "new_timezoneid", 64, required: true);
+        RequireChoice(byName[LeaveRequest], "new_requeststatus", required: false);
+        RequireInteger(byName[LeaveRequest], "new_minutes", required: false);
+        RequireDateTime(byName[LeaveRequest], "new_starton", DateTimeBehavior.UserLocal, required: true);
+        RequireDateTime(byName[LeaveRequest], "new_endon", DateTimeBehavior.UserLocal, required: true);
+        RequireDateOnly(byName[LeaveRequest], "new_startdate", required: false);
+        RequireDateOnly(byName[LeaveRequest], "new_enddate", required: false);
+        RequireKey(byName[LeaveRequest], "new_ak_leaverequest", "new_requestkey");
+
+        RequireLookup(byName[LeaveDetail], "new_tenantid", Account, required: true);
+        RequireLookup(byName[LeaveDetail], "new_leaverequestid", LeaveRequest, required: true);
+        RequireDateOnly(byName[LeaveDetail], "new_date", required: true);
+        RequireInteger(byName[LeaveDetail], "new_minutes", required: false);
+        RequireChoice(byName[LeaveDetail], "new_detailstatus", required: false);
+        RequireKey(byName[LeaveDetail], "new_ak_leavedetail", "new_date", "new_leaverequestid");
+
+        RequireLookup(byName[LeaveLedger], "new_tenantid", Account, required: true);
+        RequireLookup(byName[LeaveLedger], "new_staffprofileid", StaffProfile, required: true);
+        RequireLookup(byName[LeaveLedger], "new_leavetypeid", LeaveType, required: true);
+        RequireString(byName[LeaveLedger], "new_entrykey", 100, required: true);
+        RequireInteger(byName[LeaveLedger], "new_minutes", required: false);
+        RequireChoice(byName[LeaveLedger], "new_entrytype", required: false);
+        RequireDateTime(byName[LeaveLedger], "new_entryon", DateTimeBehavior.UserLocal, required: false);
+        RequireKey(byName[LeaveLedger], "new_ak_leaveledger", "new_entrykey");
+
+        RequireLookup(byName[CalendarDay], "new_tenantid", Account, required: true);
+        RequireDateOnly(byName[CalendarDay], "new_date", required: true);
+        RequireChoice(byName[CalendarDay], "new_daytype", required: false);
+        RequireString(byName[CalendarDay], "new_scopekey", 64, required: true);
+        RequireKey(byName[CalendarDay], "new_ak_calendarday", "new_date", "new_scopekey");
+
+        RequireLookup(byName[BlockedDate], "new_tenantid", Account, required: true);
+        RequireLookup(byName[BlockedDate], "new_contactid", Contact, required: true);
+        RequireDateOnly(byName[BlockedDate], "new_startdate", required: true);
+        RequireDateOnly(byName[BlockedDate], "new_enddate", required: true);
+        // 此既有欄位 Published 為 String(200)；新 adapter 不改既有結構，且差勤投影不保存理由文字。
+        RequireString(byName[BlockedDate], "new_reason", 200, required: false);
+        RequireString(byName[BlockedDate], "new_blockeddatekey", 64, required: true);
+        RequireKey(byName[BlockedDate], "new_ak_blockeddate", "new_blockeddatekey");
+
+        RequireLookup(byName[LeaveF9Receipt], "new_tenantid", Account, required: true);
+        RequireLookup(byName[LeaveF9Receipt], "new_leaverequestid", LeaveRequest, required: true);
+        RequireLookup(byName[LeaveF9Receipt], "new_decidingcontactid", Contact, required: true);
+        RequireLookup(byName[LeaveF9Receipt], "new_f9approvalid", "new_approval", required: true);
+        RequireString(byName[LeaveF9Receipt], "new_requestversion", 19, required: true);
+        RequireChoice(byName[LeaveF9Receipt], "new_stage", required: true);
+        RequireChoice(byName[LeaveF9Receipt], "new_decision", required: true);
+        RequireDateTime(byName[LeaveF9Receipt], "new_decidedon", DateTimeBehavior.UserLocal, required: true);
+        RequireKey(byName[LeaveF9Receipt], "new_ak_leavef9receipt_approval", "new_tenantid", "new_f9approvalid");
+
+        RequireLookup(byName[LeaveOutbox], "new_tenantid", Account, required: true);
+        RequireLookup(byName[LeaveOutbox], "new_leaverequestid", LeaveRequest, required: true);
+        RequireString(byName[LeaveOutbox], "new_operationid", 36, required: true);
+        RequireChoice(byName[LeaveOutbox], "new_target", required: true);
+        RequireChoice(byName[LeaveOutbox], "new_eventkind", required: true);
+        RequireInteger(byName[LeaveOutbox], "new_payloadversion", required: true);
+        RequireString(byName[LeaveOutbox], "new_payload", 4000, required: false, memo: true);
+        RequireChoice(byName[LeaveOutbox], "new_status", required: true);
+        RequireString(byName[LeaveOutbox], "new_claimid", 36, required: false);
+        RequireDateTime(byName[LeaveOutbox], "new_claimuntil", DateTimeBehavior.UserLocal, required: false);
+        RequireInteger(byName[LeaveOutbox], "new_attemptcount", required: true);
+        RequireString(byName[LeaveOutbox], "new_safeerrorcode", 64, required: false);
+        RequireKey(byName[LeaveOutbox], "new_ak_leaveoutbox_operation", "new_tenantid", "new_operationid", "new_target", "new_eventkind");
+
+        RequireLookup(byName[LeaveAttachment], "new_tenantid", Account, required: true);
+        RequireLookup(byName[LeaveAttachment], "new_leaverequestid", LeaveRequest, required: true);
+        RequireLookup(byName[LeaveAttachment], "new_ownercontactid", Contact, required: true);
+        RequireString(byName[LeaveAttachment], "new_attachmentid", 36, required: true);
+        RequireString(byName[LeaveAttachment], "new_storagekey", 200, required: true);;
+        RequireInteger(byName[LeaveAttachment], "new_bytelength", required: true);
+        RequireString(byName[LeaveAttachment], "new_contenthash", 64, required: true);
+        RequireChoice(byName[LeaveAttachment], "new_status", required: true);
+        RequireDateTime(byName[LeaveAttachment], "new_closedon", DateTimeBehavior.UserLocal, required: false);
+        RequireString(byName[LeaveAttachment], "new_claimid", 36, required: false);
+        RequireDateTime(byName[LeaveAttachment], "new_claimuntil", DateTimeBehavior.UserLocal, required: false);
+        RequireDateTime(byName[LeaveAttachment], "new_deletedon", DateTimeBehavior.UserLocal, required: false);
+        RequireKey(byName[LeaveAttachment], "new_ak_leaveattachment_id", "new_attachmentid");
+
+        RequireLookup(byName[LeaveScopeFence], "new_tenantid", Account, required: true);
+        RequireString(byName[LeaveScopeFence], "new_scopekey", 160, required: true);
+        RequireString(byName[LeaveScopeFence], "new_touchtoken", 36, required: true);
+        RequireKey(byName[LeaveScopeFence], "new_ak_leavescopefence_scope", "new_tenantid", "new_scopekey");
+    }
+
+    /// <summary>正 Int64 版次使用 19 位固定補零字串，與 Dataverse RowVersion 分別核對。</summary>
+    internal static string FormatVersion(long value)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+        return value.ToString("D19", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>只讀 canonical 正 Int64 版次，拒絕零值、符號、空白及非 19 位值。</summary>
+    internal static bool TryReadVersion(string? value, out long version)
+    {
+        version = 0;
+        return value is { Length: 19 } && value.All(character => character is >= '0' and <= '9') &&
+            long.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out version) &&
+            version > 0 && string.Equals(value, FormatVersion(version), StringComparison.Ordinal);
+    }
+
+    private static EntityMetadata ReadEntity(IOrganizationService service, string name)
+    {
+        if (service.Execute(new RetrieveEntityRequest
+            {
+                LogicalName = name,
+                EntityFilters = EntityFilters.Entity | EntityFilters.Attributes,
+                RetrieveAsIfPublished = false
+            }) is not RetrieveEntityResponse { EntityMetadata: { } metadata } || metadata.LogicalName != name)
+            throw new LeavePersistenceContractException();
+        return metadata;
+    }
+
+    private static void RequirePrimary(EntityMetadata metadata, string primaryId, string primaryName,
+        OwnershipTypes ownership, bool audit, bool concurrency)
+    {
+        if (metadata.PrimaryIdAttribute != primaryId || metadata.PrimaryNameAttribute != primaryName ||
+            metadata.OwnershipType != ownership || metadata.IsAuditEnabled?.Value != audit ||
+            metadata.IsOptimisticConcurrencyEnabled != concurrency)
+            throw new LeavePersistenceContractException();
+    }
+
+    private static void RequireKey(EntityMetadata metadata, string keyName, params string[] fields)
+    {
+        if (metadata.Keys?.Count(key => key?.LogicalName == keyName &&
+            key.EntityKeyIndexStatus == EntityKeyIndexStatus.Active &&
+            key.KeyAttributes?.SequenceEqual(fields, StringComparer.Ordinal) == true) != 1)
+            throw new LeavePersistenceContractException();
+    }
+
+    private static void RequireLookup(EntityMetadata metadata, string name, string target, bool required)
+    {
+        if (metadata.Attributes?.Count(attribute => attribute?.LogicalName == name &&
+            attribute is LookupAttributeMetadata lookup && lookup.Targets?.Contains(target, StringComparer.Ordinal) == true &&
+            IsRequired(attribute, required)) != 1)
+            throw new LeavePersistenceContractException();
+    }
+
+    private static void RequireString(EntityMetadata metadata, string name, int length, bool required, bool memo = false)
+    {
+        if (metadata.Attributes?.Count(attribute => attribute?.LogicalName == name &&
+            (memo
+                ? attribute is MemoAttributeMetadata note && note.MaxLength == length
+                : attribute is StringAttributeMetadata text && text.MaxLength == length) &&
+            IsRequired(attribute, required)) != 1)
+            throw new LeavePersistenceContractException();
+    }
+
+    private static void RequireInteger(EntityMetadata metadata, string name, bool required)
+    {
+        if (metadata.Attributes?.Count(attribute => attribute?.LogicalName == name &&
+            attribute is IntegerAttributeMetadata && IsRequired(attribute, required)) != 1)
+            throw new LeavePersistenceContractException();
+    }
+
+    private static void RequireChoice(EntityMetadata metadata, string name, bool required)
+    {
+        if (metadata.Attributes?.Count(attribute => attribute?.LogicalName == name &&
+            attribute is PicklistAttributeMetadata && IsRequired(attribute, required)) != 1)
+            throw new LeavePersistenceContractException();
+    }
+
+    private static void RequireDateOnly(EntityMetadata metadata, string name, bool required)
+    {
+        if (metadata.Attributes?.Count(attribute => attribute?.LogicalName == name &&
+            attribute is DateTimeAttributeMetadata date && date.Format == DateTimeFormat.DateOnly &&
+            date.DateTimeBehavior?.Value == DateTimeBehavior.DateOnly && IsRequired(attribute, required)) != 1)
+            throw new LeavePersistenceContractException();
+    }
+
+    private static void RequireDateTime(EntityMetadata metadata, string name, DateTimeBehavior behavior, bool required)
+    {
+        if (metadata.Attributes?.Count(attribute => attribute?.LogicalName == name &&
+            attribute is DateTimeAttributeMetadata date && date.DateTimeBehavior?.Value == behavior &&
+            IsRequired(attribute, required)) != 1)
+            throw new LeavePersistenceContractException();
+    }
+
+    private static bool IsRequired(AttributeMetadata attribute, bool required) => required
+        ? attribute.RequiredLevel?.Value is AttributeRequiredLevel.ApplicationRequired or AttributeRequiredLevel.SystemRequired
+        : attribute.RequiredLevel?.Value == AttributeRequiredLevel.None;
+}

@@ -41,7 +41,7 @@ public sealed class LeavePersistenceContractAdapterTests
             CancellationToken.None));
         await Assert.ThrowsAsync<LeavePersistenceContractException>(() => adapter.ReadAsync(Actor, CancellationToken.None));
         await Assert.ThrowsAsync<LeavePersistenceContractException>(() => adapter.SaveForApplicantAsync(Actor,
-            Attachment.RequestId, Stream.Null, CancellationToken.None));
+            Attachment.RequestId, "synthetic-upload-key", Stream.Null, CancellationToken.None));
         await Assert.ThrowsAsync<LeavePersistenceContractException>(() => adapter.SaveAsync(Attachment, Stream.Null,
             CancellationToken.None));
         await Assert.ThrowsAsync<LeavePersistenceContractException>(() => adapter.OpenReadAsync(Attachment,
@@ -72,7 +72,7 @@ public sealed class LeavePersistenceContractAdapterTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => adapter.HasActiveGrantAsync(Attachment,
             Actor.ContactId, token));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => adapter.SaveForApplicantAsync(Actor,
-            Attachment.RequestId, Stream.Null, token));
+            Attachment.RequestId, "synthetic-upload-key", Stream.Null, token));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => adapter.TryClaimAsync(Attachment,
             DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddMinutes(2), Guid.NewGuid(), token));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => adapter.CompleteAsync(Attachment, Guid.NewGuid(), token));

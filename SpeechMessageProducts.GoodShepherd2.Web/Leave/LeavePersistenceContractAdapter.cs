@@ -50,7 +50,7 @@ internal sealed class LeavePersistenceContractAdapter : ILeaveAuthority, ILeaveT
     }
 
     /// <summary>缺少附件正式主鍵與原案 metadata 時拒絕預留或保存任何上傳內容。</summary>
-    public Task<LeaveAttachmentKey?> SaveForApplicantAsync(LeaveActorScope applicant, Guid requestId, Stream content,
+    public Task<LeaveAttachmentKey?> SaveForApplicantAsync(LeaveActorScope applicant, Guid requestId, string idempotencyKey, Stream content,
         CancellationToken cancellationToken) => Reject<LeaveAttachmentKey?>(cancellationToken);
 
     /// <summary>沒有發布完成／結案 UTC 欄位及持久 claim 時，不取得附件刪除權。</summary>

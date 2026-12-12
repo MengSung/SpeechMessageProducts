@@ -170,6 +170,7 @@ public sealed class LeaveEndpointTests
             using (var upload = new HttpRequestMessage(HttpMethod.Post, $"/api/leave/requests/{requestId:D}/attachments"))
             {
                 upload.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "synthetic-token-a");
+                upload.Headers.Add("Idempotency-Key", "synthetic-upload-key");
                 upload.Content = new ByteArrayContent([0x01, 0x02, 0x03]);
                 upload.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
                 responses.Add(await host.SendAsync(upload));
@@ -308,7 +309,7 @@ public sealed class LeaveEndpointTests
     {
         /// <summary>未被此組合測試呼叫，避免產生附件或留下任何持久狀態。</summary>
         public Task<LeaveAttachmentKey?> SaveForApplicantAsync(LeaveActorScope applicant, Guid requestId,
-            Stream content, CancellationToken cancellationToken)
+            string idempotencyKey, Stream content, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
             return Task.FromResult<LeaveAttachmentKey?>(null);

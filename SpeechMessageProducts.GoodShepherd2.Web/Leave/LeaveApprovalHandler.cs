@@ -18,8 +18,10 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Leave;
 /// <summary>產品的已驗 F9 派發入口，沒有公開路由或獨立認證。</summary>
 internal sealed class LeaveApprovalHandler(LeaveRequestService leave) : IApprovalTypedEventProcessor
 {
-    private const string Prefix = "gs2_leave_v";
-    private const string Feature = "leave_approve";
+    /// <summary>建立及讀回 F9 原案版次使用同一固定用途前綴。</summary>
+    internal const string Prefix = "gs2_leave_v";
+    /// <summary>F9 與差勤資料端使用同一 F8 功能名稱，確保前後驗權查閱相同權限。</summary>
+    internal const string Feature = "leave_approve";
 
     /// <summary>只匹配固定權威實體、功能及可驗的來源版本。</summary>
     public bool CanHandle(ApprovalTypedEvent approvalEvent) =>

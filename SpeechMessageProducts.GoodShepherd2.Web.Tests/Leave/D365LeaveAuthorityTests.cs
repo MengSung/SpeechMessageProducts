@@ -1,0 +1,138 @@
+/*
+ * 檔案整體說明
+ *
+ * 目的與定位：保護 G3-4 D365 差勤 authority 的固定 goodshepherd20 連線邊界與 Published schema 先行閘門。
+ * 主要流程：使用嚴格 IOrganizationService、固定 WhoAmI、合成 metadata、短期 Dataverse lease 與取消 token，
+ * 驅動真實 D365LeaveAuthority；只驗證 schema 不符及預先取消時的最早拒絕邊界。
+ * 使用邊界與不變條件：不連線 D365、不讀 User Secrets／機器環境、不呼叫 F9／F4／F5、不提交 ExecuteTransaction，
+ * 並確認未呼叫業務 Account／案件資料讀取。測試組織識別只使用 goodshepherd20 核定常數。
+ * 故障注入與資源生命週期：錯誤 Account ownership metadata 使 gate 立即失敗；預先取消必須在 Acquire 前退出。
+ * 每例自行擁有 strict SDK、lease 與 manager，決定性斷言涵蓋 callback 零次、MarkFaulted／Dispose 次數及零業務 I/O。
+ * 這些離線案例不代表 CR-A-012 Published readback、D365 transaction 上限或 LiveGS2 已完成。
+ */
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Crm.Sdk.Messages;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
+using SpeechMessage.Access;
+using SpeechMessage.Scheduling;
+using SpeechMessageProducts.GoodShepherd2.Web.Leave;
+using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
+using ToolUtilityNameSpace.Dataverse;
+using Xunit;
+
+namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Leave;
+
+/// <summary>驗證 G3-4 authority 在任何差勤資料 I/O 前先核對組織及 Published schema。</summary>
+public sealed class D365LeaveAuthorityTests
+{
+    private static readonly Guid TenantId = Guid.Parse("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+    private static readonly Guid ExpectedUserId = Guid.Parse("11111111-1111-4111-8111-111111111111");
+    private static readonly Guid ExpectedBusinessUnitId = Guid.Parse("22222222-2222-4222-8222-222222222222");
+
+    /// <summary>Account metadata 型別不符時，差勤 callback 與業務列查詢都不得執行，且失敗 lease 恰好歸還。</summary>
+    [Fact]
+    public async Task ExecuteAsync_InvalidFirstPublishedEntity_FailsBeforeTenantReadAndCallback()
+    {
+        int callbackCalls = 0;
+        var service = new Mock<IOrganizationService>(MockBehavior.Strict);
+        service.Setup(value => value.Execute(It.IsAny<OrganizationRequest>()))
+            .Returns((OrganizationRequest request) => request switch
+            {
+                WhoAmIRequest => Identity(),
+                RetrieveEntityRequest metadata => AccountMetadata(metadata.LogicalName),
+                _ => throw new InvalidOperationException("Unexpected organization service request.")
+            });
+        var (manager, lease) = CreateManager(service.Object);
+        var authority = CreateAuthority(manager.Object);
+
+        await Assert.ThrowsAsync<LeavePersistenceContractException>(() => authority.ExecuteAsync(
+            TenantId, transaction => { callbackCalls++; return transaction.TenantId; }, CancellationToken.None));
+
+        Assert.Equal(0, callbackCalls);
+        service.Verify(value => value.Retrieve(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<ColumnSet>()), Times.Never);
+        service.Verify(value => value.RetrieveMultiple(It.IsAny<QueryBase>()), Times.Never);
+        service.Verify(value => value.Execute(It.Is<ExecuteTransactionRequest>(request => request.Requests.Count > 0)), Times.Never);
+        lease.Verify(value => value.MarkFaulted(), Times.Once);
+        lease.Verify(value => value.Dispose(), Times.Once);
+    }
+
+    /// <summary>呼叫端已取消時，在建立 CRM lease 前退出且不呼叫 callback 或 SDK。</summary>
+    [Fact]
+    public async Task ExecuteAsync_PreCanceled_DoesNotAcquireLeaseOrCallSdk()
+    {
+        var service = new Mock<IOrganizationService>(MockBehavior.Strict);
+        var (manager, lease) = CreateManager(service.Object);
+        var authority = CreateAuthority(manager.Object);
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        int callbackCalls = 0;
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => authority.ExecuteAsync(
+            TenantId, _ => { callbackCalls++; return 1; }, cancellation.Token));
+
+        Assert.Equal(0, callbackCalls);
+        manager.Verify(value => value.Acquire(It.IsAny<CancellationToken>()), Times.Never);
+        service.Verify(value => value.Execute(It.IsAny<OrganizationRequest>()), Times.Never);
+        lease.Verify(value => value.MarkFaulted(), Times.Never);
+        lease.Verify(value => value.Dispose(), Times.Never);
+    }
+
+    /// <summary>只建立使用 synthetic service 的 authority，管理器與服務生命週期由單一測試案例擁有。</summary>
+    private static D365LeaveAuthority CreateAuthority(IDataverseConnectionManager manager)
+    {
+        var deployment = new SchedulingOptions("GoodShepherd2", D365TenantApplicationAccountLookup.TestOrganizationId,
+            "Server=unused;Database=Synthetic;Integrated Security=true;Encrypt=true");
+        return new D365LeaveAuthority(manager, deployment, Mock.Of<IAccessPolicy>(MockBehavior.Strict), TimeProvider.System);
+    }
+
+    /// <summary>建立單一嚴格 lease，測試能分辨成功歸還及故障後歸還。</summary>
+    private static (Mock<IDataverseConnectionManager> Manager, Mock<IClientLease> Lease) CreateManager(
+        IOrganizationService service)
+    {
+        var lease = new Mock<IClientLease>(MockBehavior.Strict);
+        lease.SetupGet(value => value.Service).Returns(service);
+        lease.Setup(value => value.MarkFaulted());
+        lease.Setup(value => value.Dispose());
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        manager.Setup(value => value.Acquire(It.IsAny<CancellationToken>())).Returns(lease.Object);
+        return (manager, lease);
+    }
+
+    /// <summary>回傳完全符合固定測試組織的 WhoAmI 身分，避免 metadata 故障案例提前停在身分驗證。</summary>
+    private static WhoAmIResponse Identity() => new()
+    {
+        Results =
+        {
+            ["OrganizationId"] = D365TenantApplicationAccountLookup.TestOrganizationId,
+            ["UserId"] = ExpectedUserId,
+            ["BusinessUnitId"] = ExpectedBusinessUnitId
+        }
+    };
+
+    /// <summary>提供符合 Primary 欄名但錯誤 Ownership 的 Account metadata，精確注入第一個 schema gate 故障。</summary>
+    private static RetrieveEntityResponse AccountMetadata(string logicalName)
+    {
+        var metadata = new EntityMetadata
+        {
+            LogicalName = logicalName,
+            OwnershipType = OwnershipTypes.OrganizationOwned,
+            IsAuditEnabled = new BooleanManagedProperty(false)
+        };
+        SetMetadata(metadata, nameof(EntityMetadata.PrimaryIdAttribute), logicalName == "account" ? "accountid" : logicalName + "id");
+        SetMetadata(metadata, nameof(EntityMetadata.PrimaryNameAttribute), logicalName == "account" ? "name" : "new_name");
+        SetMetadata(metadata, nameof(EntityMetadata.IsOptimisticConcurrencyEnabled), true);
+        var response = new RetrieveEntityResponse();
+        response.Results["EntityMetadata"] = metadata;
+        return response;
+    }
+
+    /// <summary>SDK 以 getter-only metadata 屬性表達欄位定義，測試僅對合成物件寫入指定值。</summary>
+    private static void SetMetadata(object target, string propertyName, object value) =>
+        target.GetType().GetProperty(propertyName)!.SetValue(target, value);
+}

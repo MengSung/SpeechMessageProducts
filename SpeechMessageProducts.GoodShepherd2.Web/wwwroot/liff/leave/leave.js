@@ -2,7 +2,7 @@
  * 檔案整體說明
  * 目的與定位：管理 G3-4 同工 LIFF 請假、同步狀態與附件上傳，先取得已驗證的當次選項。
  * 主要功能與流程：從 F6 固定來源取得身分後讀同教會選項，完整檢核穩定識別且同名不同 ID 保留。
- * 依正式請假 ID 讀原案、上傳附件，所有傳輸禁自動重試與快取。伺服器驗證本人、假別、代理、時數與附件。
+ * 依正式請假 ID 讀原案、上傳附件，檔案不變時手動重送沿用當次鍵，傳輸禁自動重試與快取。伺服器驗證本人、假別、代理、時數與附件。
  * 使用邊界與維護：不保存 ID token、附件或個資於瀏覽器儲存。附件不上傳檔名、不產公開檔案 URI。
  * 資源與驗證：共用停止 signal 與十秒期限控制一次 I/O。離頁清除檔案欄位、身分相關選項及 listener，
  * 離線驗證路由和拒絕語意，手機與檔案正式讀回另驗。
@@ -18,9 +18,11 @@
     const base = '/api/leave';
     let current = null;
     let pending = false;
+    let attachmentOperation = null;
 
     scope.addCleanup(() => {
         current = null;
+        attachmentOperation = null;
         form.hidden = refresh.hidden = upload.hidden = login.hidden = true;
         status.textContent = '';
         types.replaceChildren();
@@ -29,13 +31,14 @@
     });
 
     /** 不跨來源送 Bearer，完成或取消前由當次 scope 持有 response。 */
-    async function request(path, method = 'GET', body, media) {
+    async function request(path, method = 'GET', body, media, idempotencyKey) {
         scope.assertActive();
         const token = win.liff.getIDToken();
         if (!token) return { ok: false, status: 401 };
         const headers = { Authorization: 'Bearer ' + token };
         if (method === 'GET') return router.requestJson(win, scope, path, headers);
         if (media) headers['Content-Type'] = media;
+        if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
         return scope.waitFor((async () => {
             const response = await win.fetch(path, { method, headers, body, signal: scope.signal,
                 cache: 'no-store', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer' });
@@ -94,6 +97,10 @@
         form.hidden = true;
         refresh.hidden = false;
         upload.hidden = row.status !== 'Pending';
+        if (upload.hidden) {
+            attachmentOperation = null;
+            attachment.value = '';
+        }
         status.textContent = row.status === 'Approved' ? '請假已核准。'
             : row.status === 'Rejected' ? '請假已退回。' : '請假已送出，等待簽核。';
         status.textContent += ' 本單共 ' + row.totalMinutes + ' 分鐘。';
@@ -123,17 +130,20 @@
             show(result.data);
         });
     });
+    scope.listen(attachment, 'change', () => { attachmentOperation = null; });
     scope.listen(upload, 'submit', event => {
         event.preventDefault();
         return run(async () => {
             if (upload.hidden || !current) return;
             const file = attachment.files?.[0];
             if (!file || file.size < 1 || file.size > 5 * 1024 * 1024) return fail(413);
-            attachment.value = '';
+            attachmentOperation ??= win.crypto.randomUUID();
             const result = await request(base + '/requests/' + current + '/attachments', 'POST',
-                file, 'application/octet-stream');
+                file, 'application/octet-stream', attachmentOperation);
             if (!result.ok) return fail(result.status);
             if (!router.isGuid(result.data?.attachmentId)) throw new Error('Invalid leave attachment reply');
+            attachmentOperation = null;
+            attachment.value = '';
             status.textContent = '附件已上傳。';
         });
     });

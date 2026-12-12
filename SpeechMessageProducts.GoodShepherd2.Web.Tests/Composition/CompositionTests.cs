@@ -30,6 +30,7 @@ using SpeechMessage.Hosting.Observability;
 using SpeechMessageProducts.GoodShepherd.Core.Billing;
 using SpeechMessageProducts.GoodShepherd.Core.InvoiceBridge;
 using SpeechMessageProducts.GoodShepherd.Core.Enrollment;
+using SpeechMessageProducts.GoodShepherd.Core.Leave;
 using SpeechMessageProducts.GoodShepherd.Core.Onboarding;
 using SpeechMessageProducts.GoodShepherd2.Web.Composition;
 using SpeechMessageProducts.GoodShepherd2.Web.Dashboard;
@@ -286,6 +287,11 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
                 scope.ServiceProvider.GetRequiredService<IBillingD1RecipientAuthority>());
             Assert.IsType<BillingD1NotificationDispatcher>(
                 scope.ServiceProvider.GetRequiredService<BillingD1NotificationDispatcher>());
+            var leaveAuthority = Assert.IsType<D365LeaveAuthority>(
+                scope.ServiceProvider.GetRequiredService<ILeaveAuthority>());
+            Assert.Same(leaveAuthority, scope.ServiceProvider.GetRequiredService<ILeaveAttachmentGrantSource>());
+            Assert.Same(leaveAuthority, scope.ServiceProvider.GetRequiredService<ILeaveAttachmentUpload>());
+            Assert.Same(leaveAuthority, scope.ServiceProvider.GetRequiredService<ILeaveAttachmentRetentionStore>());
 
             var endpoint = Assert.Single(((IEndpointRouteBuilder)app).DataSources
                 .SelectMany(source => source.Endpoints).OfType<RouteEndpoint>()
