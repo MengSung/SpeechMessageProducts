@@ -17,7 +17,7 @@
  * 即使沒有views或forms仍於首寫前與發布前盤點systemform／savedquery，兩來源各對初始UI基準比較；新表只納入建立後立即捕捉的原生UI。
  * G4 平台套用另以當次 CreateEntity 的正式 ID 和完整雙來源型別碼保存新表收據，在工作與已發布投影各證明原生增量，
  * 同時保留完整原始中繼資料與 UI 校驗。Core 只接受正式回應識別及所屬根可追溯的新元件。
- * 共用變更單透過同一套新表／既有表完整發布護欄，只新增，禁止發送查閱稽核 Update；單獨 verify 另逐欄核對已發布雙端關聯。
+ * 共用變更單透過同一套新表／既有表完整發布護欄，僅當次建立且已發布稽核為假的核定查閱可補開稽核；單獨 verify 另逐欄核對已發布雙端關聯。
  * CR-A-012 只捕捉其固定差勤表的 wire metadata，專用 apply 範圍及寫鎖仍由 CLI 與 planner 在連線前／首寫前守門。
  * 所有發布範圍內的既有表保存命令區域純值基準，並在首寫前完整落檔、flush／關閉及SHA讀回驗證；Publish前重驗兩來源及基準；新表尚不存在，不送RetrieveEntity。
  * 同表欄位／雙端關聯／鍵／局部選項只允許寫前SDK請求的完整wire候選加正式回應ID，保留所有舊metadata及新欄成員比較，不將寫後來源改認為核准基準。
@@ -729,7 +729,7 @@ internal sealed class SchemaDeploymentEngine
                         if (entity.IsNew && entity.Audit)
                         {
                             if (changeOrder)
-                                RequireCreatedLookupAudit(entity.LogicalName, field.LogicalName, id, cancellationToken);
+                                RequireCreatedLookupAudit(definition, before, entity.LogicalName, field, id, cancellationToken);
                             else
                                 EnableCreatedLookupAudit(entity.LogicalName, field.LogicalName, id, definition.Solution, cancellationToken);
                         }
@@ -964,17 +964,59 @@ internal sealed class SchemaDeploymentEngine
         return options;
     }
 
-    /// <summary>共用路由只用讀取驗證剛建成的查閱稽核；若 SDK 忽略旗標，先於後續寫入停止，絕不補送 Update 或發布。</summary>
-    private void RequireCreatedLookupAudit(string entity, string field, Guid id, CancellationToken ct)
+    /// <summary>
+    /// 只由重驗計畫後的 CreateOneToMany 回應進入。工作來源缺稽核時，先用已發布來源核對
+    /// 同一正式身分、目標與原設定。補開前落檔，工作來源須立即生效，發布後另由完整 wire 護欄驗收。
+    /// </summary>
+    private void RequireCreatedLookupAudit(SchemaDefinition definition, SchemaSnapshot before,
+        string entity, SchemaField field, Guid id, CancellationToken ct)
     {
-        var attribute = Execute<RetrieveAttributeResponse>(new RetrieveAttributeRequest
+        var name = field.LogicalName;
+        InvalidDataException Invalid() => new("Created lookup audit evidence mismatch: " + entity + "." + name);
+        bool ReadAudit(bool working)
         {
-            EntityLogicalName = entity, LogicalName = field, RetrieveAsIfPublished = true
-        }, ct).AttributeMetadata;
-        if (attribute is not LookupAttributeMetadata { IsAuditEnabled.Value: true } ||
-            attribute.MetadataId != id || attribute.LogicalName != field)
-            throw new InvalidDataException("Created change-order lookup did not retain its declared auditing setting: " + entity + "." + field);
+            var value = Execute<RetrieveAttributeResponse>(new RetrieveAttributeRequest
+            {
+                EntityLogicalName = entity, LogicalName = name, RetrieveAsIfPublished = working
+            }, ct).AttributeMetadata;
+            if (value is not LookupAttributeMetadata lookup || lookup.MetadataId != id ||
+                lookup.LogicalName != name || lookup.Targets is not [var destination] || destination != field.Target ||
+                lookup.IsManaged != false || lookup.IsSecured != field.Secured ||
+                lookup.RequiredLevel?.Value != AttributeRequiredLevel.ApplicationRequired ||
+                lookup.IsAuditEnabled?.Value is not bool audit)
+                throw Invalid();
+            return audit;
+        }
+
+        if (ReadAudit(working: true)) return;
+        if (before.Organization != "goodshepherd20" ||
+            before.OrganizationId != new Guid("ec4d281b-bbe7-f111-8cce-00155d007916") ||
+            before.Entities.Any(table => table.Fields.Any(column => column.Id == id ||
+                table.LogicalName == entity && column.LogicalName == name)) ||
+            !field.Required || field.Secured || !AllowedNewLookup(definition.ChangeOrderId, entity, name, field.Target) ||
+            ReadAudit(working: false))
+            throw Invalid();
+
+        var receipt = new { definition.ChangeOrderId, before.OrganizationId, Entity = entity, Field = name, MetadataId = id };
+        _ = SchemaFiles.WriteNew(directory, $"lookup-{id:N}-before.json", new { receipt, PublishedAudit = false });
+        EnableCreatedLookupAudit(entity, name, id, definition.Solution, ct);
+        if (!ReadAudit(working: true) || !ReadAudit(working: false)) throw Invalid();
+        _ = SchemaFiles.WriteNew(directory, $"lookup-{id:N}-after.json", new { receipt, PublishedAudit = true });
     }
+
+    /// <summary>固定到變更單、來源表、欄位及唯一目標。場地既有欄另需原件證據，不能走本輪新建路徑。</summary>
+    private static bool AllowedNewLookup(string? order, string entity, string field, string destination) =>
+        (order, entity, field, destination) switch
+        {
+            ("CR-B-009", "new_inviteredeemfailure", "new_channelid", "new_linechannel") => true,
+            ("CR-B-014", "new_gs2prayersubmission" or "new_gs2prayerwindow" or "new_gs2proxyattendanceaudit",
+                "new_tenantid", "account") => true,
+            ("CR-B-014", "new_gs2prayersubmission" or "new_gs2prayerwindow" or "new_gs2proxyattendanceaudit",
+                "new_contactid", "contact") => true,
+            ("CR-B-014", "new_gs2proxyattendanceaudit", "new_leadercontactid", "contact") => true,
+            ("CR-B-014", "new_gs2proxyattendanceaudit", "new_groupid", "list") => true,
+            _ => false
+        };
 
     /// <summary>D3659.1可能忽略CreateOneToMany的Lookup稽核旗標；只對本次Create剛取得的正式ID啟用稽核。僅傳身份與IsAuditEnabled，不改型別／安全／日期或既有欄位。</summary>
     private void EnableCreatedLookupAudit(string entity, string field, Guid id, string solution, CancellationToken cancellationToken)

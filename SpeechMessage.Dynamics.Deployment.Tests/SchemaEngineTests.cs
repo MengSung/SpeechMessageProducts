@@ -13,7 +13,7 @@
  * 不放寬欄位、範圍、排序或分頁，其他QueryExpression與metadata白名單保持原契約。
  * 完整單表讀取以DataContract往返深複製，保留實際新增欄／鍵及雙端關聯；缺省空關聯／權限集合明列為空，
  * 避免用缺少RetrieveEntity或不完整替身遮蔽發布護欄。所有候選僅屬本案，不持有外部資源。
- * 共用變更單另驗新表和雙端查閱的增量、索引 Pending、重算計畫及伺服器忽略稽核時禁止 Update／發布。
+ * 共用變更單另驗新表和雙端查閱的增量、索引 Pending、重算計畫及以已發布欄位核對同輪新查閱稽核，拒絕跨單及回讀失敗。
  * 維護要求：新operation要擴充真SDK參數及往返斷言，未知message一律拒絕；本離線整合不是P1-12實機部署或索引唯一性證據。
  */
 using System;
@@ -75,23 +75,27 @@ public sealed class SchemaEngineTests
         Assert.Equal(0, fixture.Service.Writes);
     }
 
-    /// <summary>用真引擎逐筆新增代禱視窗；SDK 若不保留查閱稽核，守門保留原案並停止，無更新、刪除或發布。</summary>
+    /// <summary>用真引擎逐筆新增代禱視窗；以錯單、錯正式識別與稽核補開未生效注入故障，驗證更新次數及發布界線。</summary>
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    public void ChangeOrderNewTable_RequiresLookupAuditAndActiveKey(bool losesAudit, bool pendingKey)
+    [InlineData(false, false, "normal")]
+    [InlineData(false, true, "normal")]
+    [InlineData(true, false, "normal")]
+    [InlineData(true, false, "other-order")]
+    [InlineData(true, false, "wrong-id")]
+    [InlineData(true, false, "lost-update")]
+    public void ChangeOrderNewTable_RequiresLookupAuditAndActiveKey(bool losesAudit, bool pendingKey, string scenario)
     {
         using var fixture = new Fixture();
         var definition = SchemaFiles.LoadChangeOrder(Path.Combine(DeploymentCli.FindRepositoryRoot(), "d365", "schema",
             "cr-b-014-prayer-proxy.schema.json"));
         var table = definition.Entities.Single(entity => entity.LogicalName == "new_gs2prayerwindow");
         definition = definition with { Entities = [table] };
+        if (scenario == "other-order") definition = definition with { ChangeOrderId = "CR-B-015" };
         var catalog = OrganizationCatalog.LoadDefault();
         var service = new Store(fixture.Directory)
         {
             OrganizationName = definition.Organization!, OrganizationId = definition.OrganizationId!.Value,
-            IgnoreLookupAudit = losesAudit, PendingKey = pendingKey
+            IgnoreLookupAudit = losesAudit, PendingKey = pendingKey, AuditScenario = scenario
         };
         var publisher = Guid.NewGuid();
         service.PublisherRows.Add(new Entity("publisher", publisher)
@@ -103,11 +107,11 @@ public sealed class SchemaEngineTests
         var engine = new SchemaDeploymentEngine(service, fixture.Directory, new Clock(), catalog.GetTest("goodshepherd20"), catalog);
         var plan = engine.Plan(definition, default);
 
-        if (losesAudit)
+        if (scenario != "normal")
         {
             Assert.Throws<InvalidDataException>(() => engine.Apply(plan, definition, default));
             Assert.Equal(0, service.Publishes);
-            Assert.Equal(0, service.AuditUpdates);
+            Assert.Equal(scenario == "lost-update" ? 1 : 0, service.AuditUpdates);
             Assert.Equal(0, service.KeyCreates);
             Assert.True(File.Exists(Path.Combine(fixture.Directory, "before-metadata.json")));
             var attempted = service.WriteCount;
@@ -123,7 +127,8 @@ public sealed class SchemaEngineTests
         Assert.Equal(pendingKey ? 1 : 0, applied.PendingKeys.Count);
         Assert.Empty(applied.Operations);
         Assert.Equal(1, service.Publishes);
-        Assert.Equal(0, service.AuditUpdates);
+        Assert.Equal(losesAudit ? 2 : 0, service.AuditUpdates);
+        if (losesAudit) Assert.True(service.PublishedLookupReads >= 4);
         Assert.Equal(0, service.Writes);
         Assert.Equal(new[] { "account", "contact", table.LogicalName }, service.PublishedEntities);
         Assert.Contains(service.Entities.Single(entity => entity.LogicalName == "contact").OneToManyRelationships,
@@ -301,6 +306,10 @@ public sealed class SchemaEngineTests
         internal bool MissingPublishedField { get; set; }
         /// <summary>重現真D3659.1忽略CreateOneToMany查閱稽核的行為，不從產品輸出反推預期。</summary>
         internal bool IgnoreLookupAudit { get; set; }
+        /// <summary>每個替身只注入本案例的讀回故障，讓測試能識別錯誤的欄位身分或無效更新。</summary>
+        internal string AuditScenario { get; init; } = "normal";
+        /// <summary>只統計已發布查閱讀取，排除工作中的候選，藉此確認補開前後均有正式讀回。</summary>
+        internal int PublishedLookupReads { get; private set; }
         /// <summary>只計新增查閱欄的稽核補正，其他UpdateAttribute一律拒絕。</summary>
         internal int AuditUpdates { get; private set; }
         /// <summary>模擬舊版本已完成建立但發布後兩個查閱稽核仍false，供持原始before的嚴格接續補正。</summary>
@@ -353,7 +362,14 @@ public sealed class SchemaEngineTests
             }
             if (request is RetrieveAttributeRequest { EntityLogicalName: "new_gs2prayerwindow" } attribute)
             {
-                Assert.True(attribute.RetrieveAsIfPublished);
+                if (!attribute.RetrieveAsIfPublished)
+                {
+                    PublishedLookupReads++;
+                    if (AuditScenario == "wrong-id")
+                        return new RetrieveAttributeResponse { Results = { ["AttributeMetadata"] =
+                            new LookupAttributeMetadata { MetadataId = Guid.NewGuid(), LogicalName = attribute.LogicalName,
+                                IsAuditEnabled = new BooleanManagedProperty(false) } } };
+                }
                 var field = Entities.Single(entity => entity.LogicalName == attribute.EntityLogicalName).Attributes
                     .Single(item => item.LogicalName == attribute.LogicalName);
                 return new RetrieveAttributeResponse { Results = { ["AttributeMetadata"] = field } };
@@ -456,7 +472,9 @@ public sealed class SchemaEngineTests
                 Assert.Null(audit.Attribute.RequiredLevel);
                 var field = Entities.Single(entity => entity.LogicalName == audit.EntityName).Attributes.Single(field => field.LogicalName == audit.Attribute.LogicalName);
                 Assert.Equal(field.MetadataId, audit.Attribute.MetadataId);
-                BeforeWrite();field.IsAuditEnabled = new BooleanManagedProperty(true);AuditUpdates++;
+                BeforeWrite();
+                if (AuditScenario != "lost-update") field.IsAuditEnabled = new BooleanManagedProperty(true);
+                AuditUpdates++;
                 return new UpdateAttributeResponse();
             }
             if (request is InsertOptionValueRequest addOption)
