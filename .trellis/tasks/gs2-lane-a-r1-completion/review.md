@@ -274,3 +274,9 @@ The aligned F4/accounting composition targeted Release set passed 115/115, full 
 驗證為 Web Offering Release 44／44，D365 authority 定向 19／19，Program.BuildApplication 組合／匿名路由 60／60，Core OfferingPayments net10.0／net48 各 17／17；正式 Web Release build 零警告／錯誤，文件說明 3,344 檔通過，差異編碼 5 檔通過，git diff --check 通過。專案級測試均由線 C 提供的安全入口選取，未執行整套專案測試或 LiveGS2。
 
 尚存條件：CR-A-010 intent／cashdraft、F8 touch 欄及支票選項尚無 Published readback，故本候選未提交、未註冊 D365 writer 或執行 LiveGS2。F8 touch 欄與支票選項候選已記入 G2-6 報告及介面補充，按 12/12 指示留待下次線 C 預檢合併送出。成功付款實機尚需永豐書面幣別證明。外部雙模型審查因供應商額度不足未完成，沒有呼叫外部模型，也沒有標記審查通過。
+
+## 2026-12-12 14:10 G4-1 本人帳單唯讀資料端本機複核
+
+本機檢視確認 `ReadMineAsync` 先後重驗 F8 Tenant Read，固定 goodshepherd20 組織與教會 scope，核對 Published metadata、唯一啟用 billing-contact 指派、Contact 主鍵與帳期 Lookup。付款嘗試以教會及原帳期為條件，只讀投影必要欄位，拒絕重複 row ID、attempt sequence 或商戶單號；未知付款維持 `Unknown`，不載入虛擬帳號。lease 由既有同步 helper 歸還，沒有跨請求快取或背景工作。`ReconcileOriginalAsync` 尚未接銀行權威，仍 fail closed。
+
+線 C 安全測試入口的 Release 定向測試為 `D365BillingAuthorityTests` 52／52 與 `D365AdminBindingStoreTests` 12／12，零失敗、零略過。Web 與測試專案成功建置，只有既有 ToolUtility CS8632 警告。這是本地檢查，不是外部審查。CR-A-014 Published readback、F10、F4／F5 權威與 LiveGS2 未完成，沒有連 D365、銀行或 LINE。外部雙模型審查因供應商額度不足未完成，未呼叫 Gemini、Claude 或其執行器，未標為通過。
