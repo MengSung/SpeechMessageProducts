@@ -5,7 +5,7 @@
  * 主要流程：讀取版本庫內一至兩張只新增清冊，沿用合批器測試的合成結構，在隔離目錄中產生原快照及發布快照，
  * 經命令列建立計畫再以原計畫重播，逐筆檢查 JSON 與 Markdown 的來源編號和狀態。
  * 故障注入與驗證：模擬缺件、待建索引、越界路徑、錯組織及重簽計畫、快照漂移或錯工作包環境鎖。
- * 以退出碼、原件內容、檔案獨占重開及 connector 嘗試次數區分離線結果、合批鎖租期及連線前拒絕。
+ * 以退出碼、原件內容、檔案獨占重開及 connector 嘗試次數區分離線結果、合批鎖租期與連線前拒絕；用純路徑測試核對移至協作目錄的標記與原組織鎖分離。
  * 合成證據只驗證命令行為與本機鎖契約，不提供現場發布或執行授權證明。
  * 隔離與生命週期：每案擁有拒絕連線的替身、同步輸出與唯一暫存根。檔案由 SchemaFiles 關閉；
  * 測試離開時釋放文字輸出、測試鎖並以 finally 刪除自己目錄。沒有實際 SDK、機器共享鎖或跨案例快取。
@@ -270,6 +270,19 @@ public sealed class SchemaChangeOrderBatchCliTests
         }
     }
 
+    /// <summary>合批環境標記與機器組織鎖各有固定位置。測試只檢查路徑，無機器共享檔案操作。</summary>
+    [Fact]
+    public void BatchEnvironmentLockDirectory_IsSeparateFromTheOriginalOrganizationAndEnvironmentLocks()
+    {
+        var machine = Path.Combine(Path.GetTempPath(), "SpeechMessage");
+        var sharedOrganization = Path.Combine(machine, "d365-locks");
+        var batch = SchemaDeploymentCli.GetChangeOrderBatchEnvironmentLockDirectory(sharedOrganization);
+
+        Assert.Equal(Path.Combine(machine, "lanes", "gs2"), batch);
+        Assert.NotEqual(Path.Combine(machine, "locks"), batch);
+        Assert.NotEqual(sharedOrganization, batch);
+    }
+
     /// <summary>
     /// 用唯一暫存鎖驗合批工作包、目的、scope、窗口和單行格式。錯誤拒絕與成功歸還後都嘗試獨占開檔，
     /// 確認元件沒有保留 FileStream。測試始終以固定時鐘做臺北時間換算，無須讀實機鎖。
@@ -300,6 +313,10 @@ public sealed class SchemaChangeOrderBatchCliTests
                 Assert.Equal(TimeSpan.FromMinutes(40), remaining);
                 Assert.True(borrowed.CanRead);
                 Assert.False(borrowed.CanWrite);
+                Assert.ThrowsAny<IOException>(() =>
+                {
+                    using var conflictingWriter = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                });
             }
             else
             {

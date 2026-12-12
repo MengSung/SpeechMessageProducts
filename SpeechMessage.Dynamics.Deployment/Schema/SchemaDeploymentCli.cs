@@ -20,7 +20,8 @@
  * --phase change-order-batch 限固定 ID 的 goodshepherd20，接受一至三十二份 --schema。plan 給 --before 時標記為離線，
  * verify 給原 --plan、--before 及 --published 只在本機重播。未給 --before 的 plan 使用單次唯讀租約保存原始快照。
  * apply 須帶原線上計畫與核定 --plan-sha256；用計畫同目錄的固定 before 重算所有清冊後，才借 G1-0b 合批
- * 環境鎖及組織寫鎖，再以一個 SDK 租約作業。引擎保存逐項讀回及故障，仍有待建索引或缺失一律回非零。
+ * 環境鎖及組織寫鎖，再以一個 SDK 租約作業。合批環境鎖放在機器的 GS2 協作目錄；其他階段維持原鎖路徑。
+ * 引擎保存逐項讀回及故障，仍有待建索引或缺失一律回非零。
  * --phase 11-dateonly-recovery-5bbd7278 專供已回執事件，餘下唯一日期欄須驗八份原件、鮮讀、UI 及兩把寫鎖。
  * 固定 G3-0 事件的唯讀命令只重播十六份已鎖定的本機證據，另寫 371 筆尚缺操作與六個待驗檢視。
  * 歷史命令只讀本機。當輪續驗另以同一 SDK 租約核對新鮮雙來源與五表 UI，不取得鎖或原收據寫入權。
@@ -446,7 +447,7 @@ internal static class SchemaDeploymentCli
         var shared = approved is null ? null : DeploymentCli.GetSharedOrganizationLockDirectory();
         var remaining = TimeSpan.Zero;
         using var environmentLock = shared is null ? null : BorrowChangeOrderBatchEnvironmentLock(
-            Path.Combine(Path.GetDirectoryName(shared)!, "locks"), DateTimeOffset.UtcNow, out remaining);
+            GetChangeOrderBatchEnvironmentLockDirectory(shared), DateTimeOffset.UtcNow, out remaining);
         using var deadline = environmentLock is null ? null : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline?.CancelAfter(remaining);
         var token = deadline?.Token ?? cancellationToken;
@@ -472,6 +473,11 @@ internal static class SchemaDeploymentCli
         var result = engine.ApplyChangeOrderBatch(approved, definitions, token, report);
         return ReportChangeOrderBatchReadback(result, "Batch apply readback", directory, output);
     }
+
+    /// <summary>由正式組織鎖的機器根定位線 C 可寫的 GS2 協作目錄，僅供 goodshepherd20 合批。</summary>
+    /// <remarks>操作證據根及個人工作樹不能選擇互斥位置。此路徑只移動合批環境標記；共同組織寫鎖仍在原機器根。</remarks>
+    internal static string GetChangeOrderBatchEnvironmentLockDirectory(string sharedOrganizationLockDirectory) =>
+        Path.Combine(Path.GetDirectoryName(sharedOrganizationLockDirectory)!, "lanes", "gs2");
 
     /// <summary>
     /// 檢查固定線 C 合批環境鎖及 45 分鐘臺北時間窗口，不以來源工作包或目的字串模糊比對。
