@@ -5,6 +5,7 @@
  * 主要流程：取得實際組織ID／uniqueName／版本與基礎語言，讀完整entity metadata，再讀受管solution及publisher、component、filters、steps。
  * choice保留局部／全域／未知政策供AddOptionValue守門；標籤不讀入快照，新選項label只取核定schema。
  * 欄位投影保留型別（含實體欄位白名單限定的 BigInt，以及 CR-A-011 明列的 UniqueIdentifier）、長度、required/security/audit、lookup目標、日期behavior/format、choice正式值、核定 Integer 上下限與key建置狀態。
+ * 共用變更單驗收逐一比對已發布的查閱雙端及 cascade，欄位快照不能代替關聯證據。
  * R2-C-024 的單一唯讀關聯命令額外讀已發布 new_present_record→週報 Lookup relationship 與 Cascade Delete/Merge，獨立於一般欄位快照格式。
  * Solution元件另保留根包含政策0/1/2及Guid根ID；缺值不猜包含、非法型別或數值整份拒絕，避免誤報新表子元件缺漏。
  * 只讀範圍：只查metadata及組織languagecode，不查業務實體值，也不讀步驟secure/unsecure設定或trace本文；沒有Create/Update/Delete。
@@ -79,6 +80,56 @@ internal static class SchemaMetadata
             matches[0].ReferencingEntity, matches[0].ReferencingAttribute,
             matches[0].ReferencedEntity, matches[0].ReferencedAttribute,
             deleteBehavior, mergeBehavior);
+    }
+
+    /// <summary>
+    /// 依清冊與已發布快照逐一核對查閱的雙端正式身份及 cascade，任何缺漏或額外關聯同名衝突均拒絕。
+    /// 只借用同命令 SDK，資料存於方法區域，所有同步讀取完成或取消後由呼叫者釋放租約。
+    /// </summary>
+    internal static void RequirePublishedChangeOrderRelationships(IOrganizationService service, SchemaDefinition definition,
+        SchemaSnapshot snapshot, CancellationToken ct)
+    {
+        SchemaAddOnlyScope.RequireDefinition(definition);
+        if (snapshot.Organization != definition.Organization || snapshot.OrganizationId != definition.OrganizationId)
+            throw new InvalidDataException("Published change-order organization identity is inconsistent.");
+        var lookups = definition.Entities.SelectMany(entity => entity.Fields
+            .Where(field => field.Type == "lookup").Select(field => (entity.LogicalName, Field: field))).ToArray();
+        var endpoints = new Dictionary<string, EntityMetadata>(StringComparer.Ordinal);
+        foreach (var name in lookups.SelectMany(lookup => new[] { lookup.LogicalName, lookup.Field.Target }).Distinct(StringComparer.Ordinal))
+        {
+            var entity = Execute<RetrieveEntityResponse>(service, new RetrieveEntityRequest
+            { LogicalName = name, EntityFilters = EntityFilters.All, RetrieveAsIfPublished = false }, ct).EntityMetadata;
+            if (entity is null || entity.LogicalName != name || entity.MetadataId !=
+                snapshot.Entities.Single(item => item.LogicalName == name).Id)
+                throw new InvalidDataException("Published change-order lookup endpoint identity is inconsistent.");
+            endpoints.Add(name, entity);
+        }
+        foreach (var (name, field) in lookups)
+        {
+            ct.ThrowIfCancellationRequested();
+            var target = endpoints[field.Target];
+            var relationName = "new_" + name + "_" + field.LogicalName;
+            var referencing = endpoints[name].ManyToOneRelationships?.Where(relation =>
+                relation.ReferencingAttribute == field.LogicalName).ToArray();
+            var referenced = target.OneToManyRelationships?.Where(relation =>
+                relation.SchemaName == relationName ||
+                relation.ReferencingEntity == name && relation.ReferencingAttribute == field.LogicalName).ToArray();
+            var merge = field.CascadeMerge == "Cascade" ? CascadeType.Cascade : CascadeType.NoCascade;
+            if (referencing is not [var parent] || referenced is not [var reverse] ||
+                parent.MetadataId is not Guid id || id == Guid.Empty || reverse.MetadataId != id ||
+                !Matches(parent) || !Matches(reverse))
+                throw new InvalidDataException("Published change-order lookup relationship conflicts with the definition.");
+
+            bool Matches(OneToManyRelationshipMetadata relation) =>
+                relation.SchemaName == relationName &&
+                relation.ReferencingEntity == name && relation.ReferencingAttribute == field.LogicalName &&
+                relation.ReferencedEntity == field.Target && relation.ReferencedAttribute == target.PrimaryIdAttribute &&
+                relation.CascadeConfiguration is
+                {
+                    Delete: CascadeType.Restrict, Assign: CascadeType.NoCascade, Reparent: CascadeType.NoCascade,
+                    Share: CascadeType.NoCascade, Unshare: CascadeType.NoCascade
+                } cascade && cascade.Merge == merge;
+        }
     }
 
     /// <summary>

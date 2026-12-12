@@ -1,0 +1,236 @@
+{
+  "schemaVersion": 1,
+  "activePhase": 10,
+  "phaseScope": "change-order-add-only",
+  "changeOrderId": "CR-B-014",
+  "workPackage": "CR-B-014",
+  "organization": "goodshepherd20",
+  "organizationId": "ec4d281b-bbe7-f111-8cce-00155d007916",
+  "solution": "SpeechMessageCore",
+  "publisher": "SpeechMessagePublisher",
+  "prefix": "new",
+  "entities": [
+    {
+      "logicalName": "new_gs2prayersubmission",
+      "displayName": "代禱原事件",
+      "pluralName": "代禱原事件",
+      "isNew": true,
+      "audit": true,
+      "primaryName": "new_name",
+      "ownershipType": "UserOwned",
+      "optimisticConcurrency": true,
+      "fields": [
+        {
+          "logicalName": "new_name",
+          "displayName": "代禱原事件名稱",
+          "type": "string",
+          "phase": 10,
+          "required": true,
+          "maxLength": 100
+        },
+        {
+          "logicalName": "new_tenantid",
+          "displayName": "教會",
+          "type": "lookup",
+          "phase": 10,
+          "required": true,
+          "target": "account",
+          "cascadeMerge": "Cascade"
+        },
+        {
+          "logicalName": "new_contactid",
+          "displayName": "會友",
+          "type": "lookup",
+          "phase": 10,
+          "required": true,
+          "target": "contact",
+          "cascadeMerge": "Cascade"
+        },
+        {
+          "logicalName": "new_operationid",
+          "displayName": "原事件識別碼",
+          "type": "string",
+          "phase": 10,
+          "required": true,
+          "maxLength": 36
+        },
+        {
+          "logicalName": "new_channelid",
+          "displayName": "原頻道識別碼",
+          "type": "string",
+          "phase": 10,
+          "required": true,
+          "maxLength": 20
+        },
+        {
+          "logicalName": "new_body",
+          "displayName": "代禱正文",
+          "type": "memo",
+          "phase": 10,
+          "required": true,
+          "maxLength": 2000
+        },
+        {
+          "logicalName": "new_submittedon",
+          "displayName": "提交時間",
+          "type": "datetime",
+          "phase": 10,
+          "required": true,
+          "behavior": "UserLocal",
+          "format": "DateAndTime"
+        }
+      ],
+      "keys": [
+        {
+          "logicalName": "new_ak_gs2prayersubmission_operation",
+          "attributes": [
+            "new_operationid"
+          ]
+        }
+      ]
+    },
+    {
+      "logicalName": "new_gs2prayerwindow",
+      "displayName": "代禱去重視窗",
+      "pluralName": "代禱去重視窗",
+      "isNew": true,
+      "audit": true,
+      "primaryName": "new_name",
+      "ownershipType": "UserOwned",
+      "optimisticConcurrency": true,
+      "fields": [
+        {
+          "logicalName": "new_name",
+          "displayName": "代禱去重視窗名稱",
+          "type": "string",
+          "phase": 10,
+          "required": true,
+          "maxLength": 100
+        },
+        {
+          "logicalName": "new_tenantid",
+          "displayName": "教會",
+          "type": "lookup",
+          "phase": 10,
+          "required": true,
+          "target": "account",
+          "cascadeMerge": "Cascade"
+        },
+        {
+          "logicalName": "new_contactid",
+          "displayName": "會友",
+          "type": "lookup",
+          "phase": 10,
+          "required": true,
+          "target": "contact",
+          "cascadeMerge": "Cascade"
+        },
+        {
+          "logicalName": "new_generation",
+          "displayName": "視窗世代",
+          "type": "string",
+          "phase": 10,
+          "required": true,
+          "maxLength": 19
+        }
+      ],
+      "keys": [
+        {
+          "logicalName": "new_ak_gs2prayerwindow_contact",
+          "attributes": [
+            "new_tenantid",
+            "new_contactid"
+          ]
+        }
+      ]
+    },
+    {
+      "logicalName": "new_gs2proxyattendanceaudit",
+      "displayName": "代登出席稽核",
+      "pluralName": "代登出席稽核",
+      "isNew": true,
+      "audit": true,
+      "primaryName": "new_name",
+      "ownershipType": "UserOwned",
+      "optimisticConcurrency": true,
+      "fields": [
+        {
+          "logicalName": "new_name",
+          "displayName": "代登出席稽核名稱",
+          "type": "string",
+          "phase": 10,
+          "required": true,
+          "maxLength": 100
+        },
+        {
+          "logicalName": "new_tenantid",
+          "displayName": "教會",
+          "type": "lookup",
+          "phase": 10,
+          "required": true,
+          "target": "account",
+          "cascadeMerge": "Cascade"
+        },
+        {
+          "logicalName": "new_contactid",
+          "displayName": "會友",
+          "type": "lookup",
+          "phase": 10,
+          "required": true,
+          "target": "contact",
+          "cascadeMerge": "Cascade"
+        },
+        {
+          "logicalName": "new_operationid",
+          "displayName": "原代登識別碼",
+          "type": "string",
+          "phase": 10,
+          "required": true,
+          "maxLength": 36
+        },
+        {
+          "logicalName": "new_leadercontactid",
+          "displayName": "代登小組長",
+          "type": "lookup",
+          "phase": 10,
+          "required": true,
+          "target": "contact",
+          "cascadeMerge": "Cascade"
+        },
+        {
+          "logicalName": "new_groupid",
+          "displayName": "小組",
+          "type": "lookup",
+          "phase": 10,
+          "required": true,
+          "target": "list",
+          "cascadeMerge": "NoCascade"
+        },
+        {
+          "logicalName": "new_channelid",
+          "displayName": "原頻道識別碼",
+          "type": "string",
+          "phase": 10,
+          "required": true,
+          "maxLength": 20
+        },
+        {
+          "logicalName": "new_weekkey",
+          "displayName": "週鍵",
+          "type": "string",
+          "phase": 10,
+          "required": true,
+          "maxLength": 8
+        }
+      ],
+      "keys": [
+        {
+          "logicalName": "new_ak_gs2proxyattendanceaudit_operation",
+          "attributes": [
+            "new_operationid"
+          ]
+        }
+      ]
+    }
+  ]
+}

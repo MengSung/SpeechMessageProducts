@@ -1,11 +1,11 @@
 {
   "id": "gs2-lane-c-generic-existing-add-only",
   "name": "gs2-lane-c-generic-existing-add-only",
-  "title": "GS2 線 C 共用既有表只新增部署能力",
+  "title": "GS2 線 C 共用變更單只新增部署能力",
   "description": "",
   "status": "in_progress",
   "dev_type": null,
-  "scope": "SchemaDeploymentCli 共用既有實體只新增欄位與鍵 scope、遮罩 fault 證據及 CR-A-014 失敗後讀回對帳",
+  "scope": "既有表與新實體只新增欄、查閱關聯與 Active 鍵；CR-A-011、CR-B-014 讀回及故障留證",
   "package": null,
   "priority": "P2",
   "creator": "Codex",
@@ -28,6 +28,6 @@
     "d365/schema/cr-a-014-billing.schema.json",
     "wp-reports/GS2-C-CR-A-014-G4-1-失敗後讀回對帳-20261211.md"
   ],
-  "notes": "CR-A-011 既有兩表十四個結構元件已 Published，fresh plan 0、SDK verify 0。共用只新增守門及整數投影已回歸，Deployment.Tests 4,230 通過／42 略過／0 失敗。外部雙模型審查因供應商額度不足未完成。",
+  "notes": "外部雙模型審查因供應商額度不足未完成。沿用歷史回執；新表實機結果另依具名 Published 證據。",
   "meta": {}
 }

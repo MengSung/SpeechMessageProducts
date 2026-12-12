@@ -1,9 +1,9 @@
 /*
 檔案整體說明
 目的與定位：驗證 change order schema 共用 add-only scope，避免每張變更單都新增專用 CLI 路由。
-主要流程：以正式 CR-A-014 schema 載入純值候選，再轉為共用 scope，直接檢查定義與 SchemaPlanner 形狀的操作計畫。
+主要流程：載入 CR-A-011、CR-A-014 與 CR-B-014 清冊，檢查既有表及新表的操作，負例重算雜湊以直接觸發個別守門。
 信任邊界：測試只使用本機 JSON、合成 plan、拒絕連線 connector 與合成 SDK fault，不連 D365、不讀憑證。
-故障注入與資源生命週期：變異計畫加入 UpdateAttribute、未宣告欄位、重複操作與錯誤組織，斷言 scope 拒絕；測試沒有外部資源或背景工作。
+故障注入與資源生命週期：變異計畫加入 Update／Delete、未宣告表欄鍵、主欄重建、偽造元件 ID、重複操作與錯誤組織，斷言 scope 拒絕；測試沒有外部資源或背景工作。
 驗證限制：通過只證明 schema scope 的離線操作白名單，不代表 change order 已 Published、apply 或業務 adapter 已完成。
 */
 using System;
@@ -45,7 +45,7 @@ public sealed class SchemaAddOnlyScopeTests
     public void RequireOnlyAdditions_AcceptsDeclaredCreatesAndRejectsMutations()
     {
         var definition = Definition();
-        var plan = new SchemaPlan
+        var plan = Signed(new SchemaPlan
         {
             Organization = definition.Organization!,
             OrganizationId = definition.OrganizationId!.Value,
@@ -60,39 +60,111 @@ public sealed class SchemaAddOnlyScopeTests
                 new SchemaOperation("IncludeAttribute", "new_billingperiod", "new_tenantid", Guid.Empty),
                 new SchemaOperation("IncludeKey", "new_gs2billingjob", "new_ak_gs2billingjob_jobkey", Guid.Empty)
             ]
-        };
-        plan = plan with { Sha256 = SchemaFiles.HashValue(plan) };
-
+        });
         SchemaAddOnlyScope.RequireOnlyAdditions(plan, definition);
-        Assert.Throws<InvalidDataException>(() => SchemaAddOnlyScope.RequireOnlyAdditions(plan with
+        Assert.Throws<InvalidDataException>(() => SchemaAddOnlyScope.RequireOnlyAdditions(Signed(plan with
         {
             Operations = [new SchemaOperation("UpdateAttribute", "new_billingperiod", "new_dueon", Guid.Empty)]
-        }, definition));
-        Assert.Throws<InvalidDataException>(() => SchemaAddOnlyScope.RequireOnlyAdditions(plan with
+        }), definition));
+        Assert.Throws<InvalidDataException>(() => SchemaAddOnlyScope.RequireOnlyAdditions(Signed(plan with
         {
             Operations = [new SchemaOperation("CreateAttribute", "new_billingperiod", "new_unapproved", Guid.Empty)]
-        }, definition));
-        Assert.Throws<InvalidDataException>(() => SchemaAddOnlyScope.RequireOnlyAdditions(plan with
+        }), definition));
+        Assert.Throws<InvalidDataException>(() => SchemaAddOnlyScope.RequireOnlyAdditions(Signed(plan with
         {
             Operations = [new SchemaOperation("IncludeAttribute", "new_billingperiod", "new_dueon", Guid.Empty)]
-        }, definition));
-        Assert.Throws<InvalidDataException>(() => SchemaAddOnlyScope.RequireOnlyAdditions(plan with
+        }), definition));
+        Assert.Throws<InvalidDataException>(() => SchemaAddOnlyScope.RequireOnlyAdditions(Signed(plan with
         {
             Operations = [new SchemaOperation("IncludeKey", "new_billingperiod", "new_ak_billingperiod", Guid.Empty)]
-        }, definition));
-        Assert.Throws<InvalidDataException>(() => SchemaAddOnlyScope.RequireOnlyAdditions(plan with
+        }), definition));
+        Assert.Throws<InvalidDataException>(() => SchemaAddOnlyScope.RequireOnlyAdditions(Signed(plan with
         {
-            Operations = [new SchemaOperation("IncludeAttribute", "new_billingperiod", "new_timezoneid", Guid.NewGuid())]
-        }, definition));
-        Assert.Throws<InvalidDataException>(() => SchemaAddOnlyScope.RequireOnlyAdditions(plan with
+            Operations = plan.Operations.Select(operation => operation is { Kind: "IncludeAttribute", Name: "new_timezoneid" }
+                ? operation with { Id = Guid.NewGuid() } : operation).ToArray()
+        }), definition));
+        Assert.Throws<InvalidDataException>(() => SchemaAddOnlyScope.RequireOnlyAdditions(Signed(plan with
         {
-            Operations = [new SchemaOperation("IncludeKey", "new_gs2billingjob", "new_ak_gs2billingjob_jobkey", Guid.NewGuid())]
-        }, definition));
-        Assert.Throws<InvalidDataException>(() => SchemaAddOnlyScope.RequireOnlyAdditions(plan with
+            Operations = plan.Operations.Select(operation => operation is { Kind: "IncludeKey", Name: "new_ak_gs2billingjob_jobkey" }
+                ? operation with { Id = Guid.NewGuid() } : operation).ToArray()
+        }), definition));
+        Assert.Throws<InvalidDataException>(() => SchemaAddOnlyScope.RequireOnlyAdditions(Signed(plan with
         {
             Organization = "construction"
-        }, definition));
+        }), definition));
     }
+
+    /// <summary>從兩張正式清冊規劃新表，逐一確認主欄隨表建立、查閱及鍵均有匹配的空 ID 納入操作。</summary>
+    [Theory]
+    [InlineData("cr-a-011-venue-intent.schema.json", 1, 2, 1)]
+    [InlineData("cr-b-014-prayer-proxy.schema.json", 3, 8, 3)]
+    public void NewTablePlan_UsesTheSameScope(string schemaFile, int tables, int lookupCount, int keys)
+    {
+        var definition = SchemaFiles.LoadChangeOrder(Path.Combine(DeploymentCli.FindRepositoryRoot(), "d365", "schema", schemaFile));
+        var publisher = Guid.NewGuid();
+        var snapshot = new SchemaSnapshot
+        {
+            Organization = definition.Organization!,
+            OrganizationId = definition.OrganizationId!.Value,
+            LanguageCode = 1028,
+            Entities = definition.Entities.SelectMany(entity => entity.Fields).Where(field => field.Type == "lookup")
+                .Select(field => field.Target).Distinct(StringComparer.Ordinal)
+                .Select(target => new SchemaEntityState(Guid.NewGuid(), target, target + "id", "new_name",
+                    "UserOwned", true, true, false, [], [])).ToArray(),
+            Publishers = [new(publisher, definition.Publisher, definition.Prefix)],
+            Solutions = [new(Guid.NewGuid(), definition.Solution, false, publisher)]
+        };
+        var plan = SchemaPlanner.Create(definition, snapshot, DateTimeOffset.UnixEpoch);
+
+        SchemaAddOnlyScope.RequireOnlyAdditions(plan, definition);
+        Assert.Equal(tables, plan.Operations.Count(operation => operation.Kind == "CreateEntity"));
+        Assert.Equal(lookupCount, plan.Operations.Count(operation => operation.Kind == "CreateLookup"));
+        Assert.Equal(keys, plan.Operations.Count(operation => operation.Kind == "CreateKey"));
+        foreach (var entity in definition.Entities)
+        {
+            Assert.Contains(new SchemaOperation("CreateEntity", entity.LogicalName, entity.PrimaryName, Guid.Empty), plan.Operations);
+            Assert.Contains(new SchemaOperation("IncludeEntity", entity.LogicalName, entity.LogicalName, Guid.Empty), plan.Operations);
+            Assert.Contains(new SchemaOperation("IncludeAttribute", entity.LogicalName, entity.PrimaryName, Guid.Empty), plan.Operations);
+            Assert.DoesNotContain(plan.Operations, operation => operation.Entity == entity.LogicalName &&
+                operation.Kind == "CreateAttribute" && operation.Name == entity.PrimaryName);
+        }
+
+        var table = definition.Entities[0];
+        var shell = plan.Operations[0];
+        var changes = new[]
+        {
+            shell with { Kind = "UpdateEntity" },
+            shell with { Kind = "DeleteEntity" },
+            shell with { Name = "new_unapproved" },
+            shell with { Entity = "new_unapproved" },
+            shell with { Id = Guid.NewGuid() },
+            new SchemaOperation("CreateAttribute", table.LogicalName, table.PrimaryName, Guid.Empty),
+            new SchemaOperation("CreateLookup", table.LogicalName, "new_unapproved", Guid.Empty),
+            new SchemaOperation("CreateKey", table.LogicalName, "new_ak_unapproved", Guid.Empty),
+            new SchemaOperation("IncludeEntity", table.LogicalName, table.LogicalName, Guid.NewGuid()),
+            new SchemaOperation("IncludeAttribute", table.LogicalName, table.PrimaryName, Guid.NewGuid()),
+        };
+        foreach (var change in changes)
+        {
+            var operations = plan.Operations.Where(operation => (operation.Kind, operation.Entity, operation.Name) !=
+                (change.Kind, change.Entity, change.Name)).Append(change).ToArray();
+            Assert.Throws<InvalidDataException>(() => SchemaAddOnlyScope.RequireOnlyAdditions(
+                Signed(plan with { Operations = operations }), definition));
+        }
+        Assert.Throws<InvalidDataException>(() => SchemaAddOnlyScope.RequireOnlyAdditions(
+            Signed(plan with { Operations = plan.Operations.Append(shell).ToArray() }), definition));
+        Assert.Throws<InvalidDataException>(() => SchemaAddOnlyScope.RequireOnlyAdditions(Signed(plan with
+        {
+            Operations = plan.Operations.Where(operation => operation.Kind != "IncludeKey").ToArray()
+        }), definition));
+        Assert.Throws<InvalidDataException>(() => SchemaPlanner.ValidatePlan(plan, definition,
+            snapshot with { OrganizationId = Guid.NewGuid() }));
+        Assert.Throws<InvalidDataException>(() => SchemaPlanner.Create(definition,
+            snapshot with { Entities = [] }, DateTimeOffset.UnixEpoch));
+    }
+
+    /// <summary>重新計算合成計畫完整性，使注入的操作錯誤不會被外層 SHA 提前遮蔽。</summary>
+    private static SchemaPlan Signed(SchemaPlan plan) => plan with { Sha256 = SchemaFiles.HashValue(plan with { Sha256 = "" }) };
 
     /// <summary>verify 可接受零操作，但 apply 不能以零新增操作偽裝已套用。</summary>
     [Fact]

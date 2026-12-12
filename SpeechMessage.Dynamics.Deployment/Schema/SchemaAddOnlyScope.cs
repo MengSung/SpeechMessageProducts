@@ -1,10 +1,10 @@
 /*
 檔案整體說明
 
-目的與定位：提供所有正式變更單共用的既有實體只新增欄位與鍵 scope，取代逐單新增 CLI 白名單程式碼。
-主要流程：schema loader 將變更單編號、工作包、組織與組織 ID 綁定到純值定義；本檔核對既有實體集合、欄位清冊、鍵清冊，再以 planner 操作逐項比對，只接受 CreateAttribute/CreateLookup/CreateKey 及其納入操作。
+目的與定位：提供所有正式變更單共用的只新增實體、欄位、查閱關聯與鍵 scope，取代逐單新增 CLI 白名單程式碼。
+主要流程：schema loader 將變更單編號、工作包、組織與組織 ID 綁定到純值定義；本檔核對新舊實體、欄位、查閱及鍵清冊，再依 planner 操作逐項比對，只接受 CreateEntity／CreateAttribute／CreateLookup／CreateKey 與對應的方案納入。
 信任邊界：schema 是變更單清冊而非使用者命令列，CLI 仍負責固定 schema 目錄、測試組織目標、操作鎖與 server 身分；本檔不持有 SDK、憑證、lease、檔案或 D365 資料。
-失敗處理與生命週期：實體不存在、CreateEntity、新增欄未列、舊欄／鍵漂移、非新增操作、重複操作、組織或 plan 雜湊不符均拒絕。類別只處理當次呼叫純值，不保留結果或背景工作。
+失敗處理與生命週期：未宣告的新表或新欄、錯誤主欄或元件身分、舊欄／鍵漂移、非新增操作、重複操作、組織或 plan 雜湊不符均拒絕。類別只處理當次呼叫純值，不保留結果或背景工作。
 驗證方式：合成 plan 測試正向新增及更新、刪除、越界、重複、錯組織等拒絕。離線測試不代表 D365 已 Published 或 apply 成功。
 */
 using System;
@@ -14,13 +14,13 @@ using System.Linq;
 
 namespace SpeechMessage.Dynamics.Deployment.Schema;
 
-/// <summary>通用變更單 add-only 操作範圍；白名單完全由變更單 schema 所宣告的既有表欄位與鍵提供。</summary>
+/// <summary>通用變更單 add-only 操作範圍；白名單由變更單清冊提供，主欄只能隨新表建立，既有元件的 ID 由 Apply 重算計畫確認。</summary>
 internal static class SchemaAddOnlyScope
 {
     /// <summary>所有變更單共用的一個 phase 路由，不含任何單張變更單編號。</summary>
     internal const string Option = "change-order-add-only";
 
-    /// <summary>確認 schema 帶有完整且合理的變更單身份，且全部目標都是現存實體。</summary>
+    /// <summary>確認 schema 帶有完整且合理的變更單身份，新表必須明列 owner，有租戶欄的 UserOwned 表必須開啟稽核。</summary>
     internal static void RequireDefinition(SchemaDefinition definition)
     {
         ArgumentNullException.ThrowIfNull(definition);
@@ -31,12 +31,15 @@ internal static class SchemaAddOnlyScope
             definition.SchemaVersion != 1 || definition.ActivePhase is < 1 or > 16 ||
             definition.Entities is null || definition.Entities.Count is < 1 or > 32 ||
             definition.Views is null || definition.Views.Count != 0 || definition.Forms is null || definition.Forms.Count != 0 ||
-            definition.Entities.Any(entity => entity is null || entity.IsNew || entity.Keys is null || entity.Keys.Count > 8 ||
-                entity.Fields is null || entity.Fields.Count is < 1 or > 128))
+            definition.Entities.Any(entity => entity is null || entity.Keys is null || entity.Keys.Count > 8 ||
+                entity.Fields is null || entity.Fields.Count is < 1 or > 128 ||
+                entity.IsNew && (entity.OwnershipType is not ("UserOwned" or "OrganizationOwned") ||
+                    entity.OwnershipType == "UserOwned" && !entity.Audit &&
+                    entity.Fields.Any(field => field?.LogicalName == "new_tenantid"))))
             throw Invalid();
     }
 
-    /// <summary>要求即時重算的 plan 僅含清冊明列的新增欄位、lookup、替代鍵及其方案納入操作。</summary>
+    /// <summary>要求即時重算的 plan 僅含清冊明列的新增表、欄位、lookup、替代鍵及其方案納入操作，未建元件不能借用既有 ID。</summary>
     internal static void RequireOnlyAdditions(SchemaPlan plan, SchemaDefinition definition, bool requireOperations = true)
     {
         ArgumentNullException.ThrowIfNull(plan);
@@ -51,25 +54,29 @@ internal static class SchemaAddOnlyScope
             throw Invalid();
 
         var entities = definition.Entities.ToDictionary(entity => entity.LogicalName, StringComparer.Ordinal);
-        var createOperations = plan.Operations
-            .Where(operation => operation is { Kind: "CreateAttribute" or "CreateLookup" or "CreateKey" })
-            .Select(operation => operation.Kind + ":" + operation.Entity + ":" + operation.Name)
-            .ToHashSet(StringComparer.Ordinal);
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var createdTables = plan.Operations.Where(operation => operation is { Kind: "CreateEntity" })
+            .Select(operation => operation.Entity).ToHashSet(StringComparer.Ordinal);
+        var seen = new HashSet<(string Kind, string Entity, string Name)>();
         foreach (var operation in plan.Operations)
         {
             if (operation is null || string.IsNullOrWhiteSpace(operation.Kind) || string.IsNullOrWhiteSpace(operation.Entity) ||
                 string.IsNullOrWhiteSpace(operation.Name) || !entities.TryGetValue(operation.Entity, out var entity) ||
-                !seen.Add(operation.Kind + ":" + operation.Entity + ":" + operation.Name))
+                operation.OptionValue is not null || operation.OptionLabel is not null ||
+                !seen.Add((operation.Kind, operation.Entity, operation.Name)))
                 throw Invalid();
 
             switch (operation.Kind)
             {
+                case "CreateEntity":
+                    if (!entity.IsNew || operation.Name != entity.PrimaryName || operation.Id != Guid.Empty)
+                        throw Invalid();
+                    break;
                 case "CreateAttribute":
                 case "CreateLookup":
                 {
                     var field = entity.Fields.SingleOrDefault(item => item.LogicalName == operation.Name);
                     if (field is null || operation.Id != Guid.Empty ||
+                        createdTables.Contains(operation.Entity) && operation.Name == entity.PrimaryName ||
                         (operation.Kind == "CreateLookup") != (field.Type == "lookup"))
                         throw Invalid();
                     break;
@@ -79,14 +86,16 @@ internal static class SchemaAddOnlyScope
                         throw Invalid();
                     break;
                 case "IncludeEntity":
-                    if (operation.Name != operation.Entity || operation.Id == Guid.Empty)
+                    if (operation.Name != operation.Entity || createdTables.Contains(operation.Entity) != (operation.Id == Guid.Empty) ||
+                        operation.Id == Guid.Empty && !seen.Contains(("CreateEntity", operation.Entity, entity.PrimaryName)))
                         throw Invalid();
                     break;
                 case "IncludeAttribute":
                 {
                     var field = entity.Fields.SingleOrDefault(item => item.LogicalName == operation.Name);
                     var createKind = field?.Type == "lookup" ? "CreateLookup" : "CreateAttribute";
-                    var isNewComponent = createOperations.Contains(createKind + ":" + operation.Entity + ":" + operation.Name);
+                    var isNewComponent = seen.Contains((createKind, operation.Entity, operation.Name)) ||
+                        operation.Name == entity.PrimaryName && seen.Contains(("CreateEntity", operation.Entity, operation.Name));
                     // 新欄尚無 component id 時，planner 會先 Create 再以空 id Include；既有欄納入則必須帶已讀回 id。
                     if (field is null || isNewComponent != (operation.Id == Guid.Empty))
                         throw Invalid();
@@ -94,7 +103,7 @@ internal static class SchemaAddOnlyScope
                 }
                 case "IncludeKey":
                 {
-                    var isNewComponent = createOperations.Contains("CreateKey:" + operation.Entity + ":" + operation.Name);
+                    var isNewComponent = seen.Contains(("CreateKey", operation.Entity, operation.Name));
                     // 新替代鍵的 component id 由 CreateKey 回傳；既有鍵納入必須攜帶已發布的正式 id。
                     if (!entity.Keys.Any(key => key.LogicalName == operation.Name) || isNewComponent != (operation.Id == Guid.Empty))
                         throw Invalid();
@@ -103,6 +112,20 @@ internal static class SchemaAddOnlyScope
                 default:
                     throw Invalid();
             }
+        }
+
+        foreach (var (kind, entity, name) in seen)
+        {
+            var include = kind switch
+            {
+                "CreateEntity" => (Kind: "IncludeEntity", Name: entity),
+                "CreateAttribute" or "CreateLookup" => (Kind: "IncludeAttribute", Name: name),
+                "CreateKey" => (Kind: "IncludeKey", Name: name),
+                _ => default
+            };
+            if (include.Kind is not null && !seen.Contains((include.Kind, entity, include.Name!)) ||
+                kind == "CreateEntity" && !seen.Contains(("IncludeAttribute", entity, name)))
+                throw Invalid();
         }
     }
 

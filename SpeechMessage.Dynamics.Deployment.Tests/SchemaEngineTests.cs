@@ -13,6 +13,7 @@
  * 不放寬欄位、範圍、排序或分頁，其他QueryExpression與metadata白名單保持原契約。
  * 完整單表讀取以DataContract往返深複製，保留實際新增欄／鍵及雙端關聯；缺省空關聯／權限集合明列為空，
  * 避免用缺少RetrieveEntity或不完整替身遮蔽發布護欄。所有候選僅屬本案，不持有外部資源。
+ * 共用變更單另驗新表和雙端查閱的增量、索引 Pending、重算計畫及伺服器忽略稽核時禁止 Update／發布。
  * 維護要求：新operation要擴充真SDK參數及往返斷言，未知message一律拒絕；本離線整合不是P1-12實機部署或索引唯一性證據。
  */
 using System;
@@ -72,6 +73,69 @@ public sealed class SchemaEngineTests
         Assert.Empty(second.Apply(second.Plan(fixture.Definition, default), fixture.Definition, default).Operations);
         Assert.Equal(writes, fixture.Service.WriteCount);
         Assert.Equal(0, fixture.Service.Writes);
+    }
+
+    /// <summary>用真引擎逐筆新增代禱視窗；SDK 若不保留查閱稽核，守門保留原案並停止，無更新、刪除或發布。</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void ChangeOrderNewTable_RequiresLookupAuditAndActiveKey(bool losesAudit, bool pendingKey)
+    {
+        using var fixture = new Fixture();
+        var definition = SchemaFiles.LoadChangeOrder(Path.Combine(DeploymentCli.FindRepositoryRoot(), "d365", "schema",
+            "cr-b-014-prayer-proxy.schema.json"));
+        var table = definition.Entities.Single(entity => entity.LogicalName == "new_gs2prayerwindow");
+        definition = definition with { Entities = [table] };
+        var catalog = OrganizationCatalog.LoadDefault();
+        var service = new Store(fixture.Directory)
+        {
+            OrganizationName = definition.Organization!, OrganizationId = definition.OrganizationId!.Value,
+            IgnoreLookupAudit = losesAudit, PendingKey = pendingKey
+        };
+        var publisher = Guid.NewGuid();
+        service.PublisherRows.Add(new Entity("publisher", publisher)
+        { ["uniquename"] = definition.Publisher, ["customizationprefix"] = definition.Prefix });
+        service.SolutionRows.Add(new Entity("solution", Guid.NewGuid())
+        {
+            ["uniquename"] = definition.Solution, ["ismanaged"] = false, ["publisherid"] = new EntityReference("publisher", publisher)
+        });
+        var engine = new SchemaDeploymentEngine(service, fixture.Directory, new Clock(), catalog.GetTest("goodshepherd20"), catalog);
+        var plan = engine.Plan(definition, default);
+
+        if (losesAudit)
+        {
+            Assert.Throws<InvalidDataException>(() => engine.Apply(plan, definition, default));
+            Assert.Equal(0, service.Publishes);
+            Assert.Equal(0, service.AuditUpdates);
+            Assert.Equal(0, service.KeyCreates);
+            Assert.True(File.Exists(Path.Combine(fixture.Directory, "before-metadata.json")));
+            var attempted = service.WriteCount;
+            Assert.Throws<InvalidDataException>(() => engine.Apply(plan, definition, default));
+            Assert.Equal(attempted, service.WriteCount);
+            var before = SchemaFiles.ReadBeforeSnapshot(Path.Combine(fixture.Directory, "before-metadata.json"));
+            Assert.Throws<InvalidDataException>(() => engine.CompleteCreatedAudits(plan, before, definition, default));
+            Assert.Equal(attempted, service.WriteCount);
+            return;
+        }
+
+        var applied = engine.Apply(plan, definition, default);
+        Assert.Equal(pendingKey ? 1 : 0, applied.PendingKeys.Count);
+        Assert.Empty(applied.Operations);
+        Assert.Equal(1, service.Publishes);
+        Assert.Equal(0, service.AuditUpdates);
+        Assert.Equal(0, service.Writes);
+        Assert.Equal(new[] { "account", "contact", table.LogicalName }, service.PublishedEntities);
+        Assert.Contains(service.Entities.Single(entity => entity.LogicalName == "contact").OneToManyRelationships,
+            relation => relation.ReferencingEntity == table.LogicalName && relation.CascadeConfiguration.Delete == CascadeType.Restrict);
+        var verified = engine.Verify(definition, default);
+        Assert.Empty(verified.Operations);
+        Assert.Equal(applied.PendingKeys, verified.PendingKeys);
+        var contact = service.Entities.Single(entity => entity.LogicalName == "contact");
+        var relationship = Assert.Single(contact.OneToManyRelationships);
+        relationship.CascadeConfiguration.Delete = CascadeType.Cascade;
+        Assert.Throws<InvalidDataException>(() => engine.Verify(definition, default));
+        Assert.Equal(1, service.Publishes);
     }
 
     /// <summary>plan竄改與來源schema漂移先拒絕，沒有backup就不可發任何寫入；診斷保留原I/O失敗。</summary>
@@ -227,6 +291,8 @@ public sealed class SchemaEngineTests
         internal int SecuredCreates { get; private set; }
         /// <summary>新增結構後必須定向publish一次，不可以RetrieveAsIfPublished當作已發布。</summary>
         internal int Publishes { get; private set; }
+        /// <summary>只記合成 PublishXml 的明列實體，供測試比對查閱雙端與精確發布範圍。</summary>
+        internal string[] PublishedEntities { get; private set; } = [];
         /// <summary>只在寫入邊界注入的原故障；不混同只讀或backup錯誤。</summary>
         internal Exception? WriteFailure { get; set; }
         /// <summary>只讀已發布metadata注入與pending定義不同，不能讓apply順便發布未審核內容。</summary>
@@ -284,6 +350,13 @@ public sealed class SchemaEngineTests
                 var page = EmptyUi(UiFormFetchTestAdapter.Query(query));
                 return new RetrieveUnpublishedMultipleResponse
                 { Results = { ["EntityCollection"] = UiFormFetchTestAdapter.Wrap(query, page) } };
+            }
+            if (request is RetrieveAttributeRequest { EntityLogicalName: "new_gs2prayerwindow" } attribute)
+            {
+                Assert.True(attribute.RetrieveAsIfPublished);
+                var field = Entities.Single(entity => entity.LogicalName == attribute.EntityLogicalName).Attributes
+                    .Single(item => item.LogicalName == attribute.LogicalName);
+                return new RetrieveAttributeResponse { Results = { ["AttributeMetadata"] = field } };
             }
             if (request is RetrieveEntityRequest full)
             {
@@ -428,6 +501,8 @@ public sealed class SchemaEngineTests
                 Assert.Contains("<entities>", publish.ParameterXml, StringComparison.Ordinal);
                 Assert.DoesNotContain("<all", publish.ParameterXml, StringComparison.OrdinalIgnoreCase);
                 Publishes++;
+                PublishedEntities = System.Xml.Linq.XDocument.Parse(publish.ParameterXml).Descendants("entity")
+                    .Select(item => item.Value).ToArray();
                 if (LoseLookupAuditOnPublish)
                     foreach (var field in Entities.Where(entity => entity.LogicalName is "new_localizedtext" or "new_offeringcategory").SelectMany(entity => entity.Attributes).Where(field => field.LogicalName == "new_accountid"))
                         field.IsAuditEnabled = new BooleanManagedProperty(false);

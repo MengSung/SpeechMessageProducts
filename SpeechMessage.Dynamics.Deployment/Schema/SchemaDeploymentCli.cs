@@ -13,7 +13,7 @@
  * 02 §5.1 環境鎖、組織鎖、已發布 phase 10 與 UI／metadata 雙來源。只取樣，執行及續作證據保留於機器共享目錄。
  * --phase 11-calendar-sampling 只取原建行事曆表及一個八值欄。11-calendar-continuation 要求兩次正式收據、
  * 同輪完整讀回及受控 366 筆剩餘計畫，兩種動作皆須持有專用時間窗。
- * --phase change-order-add-only 使用變更單 schema 自帶白名單，對既有實體只新增欄位／鍵；apply 同時要求該 schema 工作包環境鎖與既有組織寫鎖。
+ * --phase change-order-add-only 使用變更單 schema 自帶白名單，只新增明列的實體／欄位／查閱關聯／鍵；apply 同時要求該 schema 工作包環境鎖與既有組織寫鎖。
  * 此路由不接受任意 schema 路徑，也不把專用清冊權限擴大到一般 phase 11。
  * --phase 11-dateonly-recovery-5bbd7278 專供已回執事件，餘下唯一日期欄須驗八份原件、鮮讀、UI 及兩把寫鎖。
  * 固定 G3-0 事件的唯讀命令只重播十六份已鎖定的本機證據，另寫 371 筆尚缺操作與六個待驗檢視。

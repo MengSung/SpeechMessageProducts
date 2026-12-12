@@ -103,7 +103,7 @@ internal static class SchemaFiles
         return definition;
     }
 
-    /// <summary>讀取變更單自帶的既有表只新增清冊；呼叫端仍須核對固定 schema 根、目標組織與部署鎖。</summary>
+    /// <summary>讀取變更單自帶的新表與既有表只新增清冊；呼叫端仍須核對固定 schema 根、目標組織與部署鎖。</summary>
     internal static SchemaDefinition LoadChangeOrder(string path)
     {
         var definition = Read<SchemaDefinition>(path, 1_048_576);
@@ -610,8 +610,8 @@ internal static class SchemaFiles
                             crA012 ? !G3LeaveChangeOrder.IsExistingEntity(entity.LogicalName) :
                                 r2C024 ? entity.LogicalName != R2C024WeeklyPathChangeOrder.Entity :
                                 r2C024Persistence ? entity.LogicalName != R2C024WeeklyPersistenceChangeOrder.Report :
-                                    changeOrder ? entity.IsNew || !(entity.LogicalName is "account" or "contact" || ValidName(entity.LogicalName)) : !ValidExistingEntity(entity))
-                || !ValidLabel(entity.DisplayName) || !changeOrder && !ValidLabel(entity.PluralName)
+                                    changeOrder ? !(entity.LogicalName is "account" or "contact" || ValidName(entity.LogicalName)) : !ValidExistingEntity(entity))
+                || !ValidLabel(entity.DisplayName) || (!changeOrder || entity.IsNew) && !ValidLabel(entity.PluralName)
                 || entity.Fields is null || entity.Fields.Count is < 1 or > 128 || entity.Keys is null || entity.Keys.Count > 8)
                 throw new InvalidDataException("Invalid or duplicate schema entity.");
             var fields = new HashSet<string>(StringComparer.Ordinal);
@@ -667,7 +667,7 @@ internal static class SchemaFiles
                     !(crA011 && G3VenueBookingChangeOrder.IsDeclaredTarget(field.Target)) &&
                     !(crA012 && G3LeaveChangeOrder.IsDeclaredTarget(field.Target)) &&
                     !(crA013 && CrA013CourseChangeOrder.IsDeclaredTarget(field.Target)) &&
-                    !(changeOrder && (field.Target is "account" or "contact" || ValidName(field.Target))) &&
+                    !(changeOrder && (field.Target is "account" or "contact" or "list" || ValidName(field.Target))) &&
                     !(r2C024Persistence && R2C024WeeklyPersistenceChangeOrder.IsDeclaredTarget(field.Target)) &&
                     !(g5Product && field.Target is "account" or "contact"))
                     throw new InvalidDataException("Unknown schema lookup target.");

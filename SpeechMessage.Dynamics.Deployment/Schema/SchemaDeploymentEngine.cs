@@ -17,6 +17,7 @@
  * 即使沒有views或forms仍於首寫前與發布前盤點systemform／savedquery，兩來源各對初始UI基準比較；新表只納入建立後立即捕捉的原生UI。
  * G4 平台套用另以當次 CreateEntity 的正式 ID 和完整雙來源型別碼保存新表收據，在工作與已發布投影各證明原生增量，
  * 同時保留完整原始中繼資料與 UI 校驗。Core 只接受正式回應識別及所屬根可追溯的新元件。
+ * 共用變更單透過同一套新表／既有表完整發布護欄，只新增，禁止發送查閱稽核 Update；單獨 verify 另逐欄核對已發布雙端關聯。
  * CR-A-012 只捕捉其固定差勤表的 wire metadata，專用 apply 範圍及寫鎖仍由 CLI 與 planner 在連線前／首寫前守門。
  * 所有發布範圍內的既有表保存命令區域純值基準，並在首寫前完整落檔、flush／關閉及SHA讀回驗證；Publish前重驗兩來源及基準；新表尚不存在，不送RetrieveEntity。
  * 同表欄位／雙端關聯／鍵／局部選項只允許寫前SDK請求的完整wire候選加正式回應ID，保留所有舊metadata及新欄成員比較，不將寫後來源改認為核准基準。
@@ -96,8 +97,14 @@ internal sealed class SchemaDeploymentEngine
     /// <summary>驗收只能比對已發布結構；未發布候選即使完整也不能供實際應用使用，故必須與plan的盤點模式分開。只讀且沿用本命令SDK租約。</summary>
     /// <param name="definition">正式唯一結構清單。</param><param name="cancellationToken">命令owner取消，已入場同步SDK必須返回後才能釋放。</param>
     /// <returns>已發布metadata的完整差異及未Active索引鍵；呼叫端依兩者判定結果，不隱式發布或寫入。</returns>
-    internal SchemaPlan Verify(SchemaDefinition definition, CancellationToken cancellationToken) =>
-        CreatePlan(definition, SchemaMetadata.Read(service, target, cancellationToken, retrieveAsIfPublished: false), cancellationToken, publishedOnly: true);
+    internal SchemaPlan Verify(SchemaDefinition definition, CancellationToken cancellationToken)
+    {
+        var snapshot = SchemaMetadata.Read(service, target, cancellationToken, retrieveAsIfPublished: false);
+        var plan = CreatePlan(definition, snapshot, cancellationToken, publishedOnly: true);
+        if (definition.PhaseScope == SchemaAddOnlyScope.Option && plan.Operations.Count == 0)
+            SchemaMetadata.RequirePublishedChangeOrderRelationships(service, definition, snapshot, cancellationToken);
+        return plan;
+    }
 
     /// <summary>在同一命令內重驗核定選項標籤，再把 metadata 與完整 UI 指紋綁入計畫；沒有 views／forms 時完全省略 UI 欄位。</summary>
     private SchemaPlan CreatePlan(SchemaDefinition definition, SchemaSnapshot snapshot, CancellationToken ct,
@@ -128,8 +135,8 @@ internal sealed class SchemaDeploymentEngine
     {
         cancellationToken.ThrowIfCancellationRequested();
         G1BindingInvitePhase.RejectAuditRepair(definition);
-        if (definition.PhaseScope == G3ProductPhase.Option)
-            throw new InvalidDataException("G3 phase cannot use the legacy audit completion command.");
+        if (definition.PhaseScope is G3ProductPhase.Option or SchemaAddOnlyScope.Option)
+            throw new InvalidDataException("This add-only scope cannot use the legacy audit completion command.");
         RejectReadOnlyCandidateWrite(definition);
         SchemaPlanner.ValidatePlan(original, definition, before, catalog);
         var current = SchemaMetadata.Read(service, target, cancellationToken);
@@ -468,7 +475,14 @@ internal sealed class SchemaDeploymentEngine
         var g4Platform = definition.PhaseScope == G4ProductPhase.PlatformScope;
         var g5 = definition.PhaseScope == G5ProductPhase.Option;
         var platformScope = g4Platform || g5;
-        var captureNewTables = g3 || platformScope || crA011 || crA012;
+        var changeOrder = definition.PhaseScope == SchemaAddOnlyScope.Option;
+        if (changeOrder)
+        {
+            if (target.Kind != "test" || target.Name != definition.Organization)
+                throw new InvalidDataException("Change orders require their designated test organization.");
+            SchemaAddOnlyScope.RequireOnlyAdditions(plan, definition);
+        }
+        var captureNewTables = g3 || platformScope || crA011 || crA012 || changeOrder;
         ValidateMergePolicy(definition);
         var before = SchemaMetadata.Read(service, target, cancellationToken);
         if (calendarSample is not null)
@@ -597,7 +611,8 @@ internal sealed class SchemaDeploymentEngine
             definition.PhaseScope == G2ProductPhase.Option, definition.PhaseScope == G1SecondBatch.TrialStageOption,
             definition.PhaseScope == G1BindingInvitePhase.Option, g3 ? definition : null, calendarSample?.ChoiceReference,
             g4Definition: g4Platform ? definition : null, g5Definition: g5 ? definition : null,
-            crA011Definition: crA011 ? definition : null, crA012Definition: crA012 ? definition : null);
+            crA011Definition: crA011 ? definition : null, crA012Definition: crA012 ? definition : null,
+            changeOrderDefinition: changeOrder ? definition : null, changeOrderBefore: changeOrder ? before : null);
         cancellationToken.ThrowIfCancellationRequested();
         if (continuationJournal is not null)
             PersistG3ContinuationAttempt(continuationJournal, plan);
@@ -711,7 +726,13 @@ internal sealed class SchemaDeploymentEngine
                         metadataAdditions.AddLookup(lookupAddition, id, relationshipId);
                         if (platformScope)
                             platformComponents.Add((10, relationshipId), created[(entity.LogicalName, "")]);
-                        if (entity.IsNew && entity.Audit) EnableCreatedLookupAudit(entity.LogicalName, field.LogicalName, id, definition.Solution, cancellationToken);
+                        if (entity.IsNew && entity.Audit)
+                        {
+                            if (changeOrder)
+                                RequireCreatedLookupAudit(entity.LogicalName, field.LogicalName, id, cancellationToken);
+                            else
+                                EnableCreatedLookupAudit(entity.LogicalName, field.LogicalName, id, definition.Solution, cancellationToken);
+                        }
                     }
                     else id = RequireId(Execute<CreateAttributeResponse>(new CreateAttributeRequest
                     { EntityName = entity.LogicalName, Attribute = attribute, SolutionUniqueName = definition.Solution }, cancellationToken).AttributeId);
@@ -941,6 +962,18 @@ internal sealed class SchemaDeploymentEngine
         var options = new OptionSetMetadata { IsGlobal = false, OptionSetType = OptionSetType.Picklist };
         foreach (var option in field.Options) options.Options.Add(new OptionMetadata(new Label(option.Label, language), option.Value));
         return options;
+    }
+
+    /// <summary>共用路由只用讀取驗證剛建成的查閱稽核；若 SDK 忽略旗標，先於後續寫入停止，絕不補送 Update 或發布。</summary>
+    private void RequireCreatedLookupAudit(string entity, string field, Guid id, CancellationToken ct)
+    {
+        var attribute = Execute<RetrieveAttributeResponse>(new RetrieveAttributeRequest
+        {
+            EntityLogicalName = entity, LogicalName = field, RetrieveAsIfPublished = true
+        }, ct).AttributeMetadata;
+        if (attribute is not LookupAttributeMetadata { IsAuditEnabled.Value: true } ||
+            attribute.MetadataId != id || attribute.LogicalName != field)
+            throw new InvalidDataException("Created change-order lookup did not retain its declared auditing setting: " + entity + "." + field);
     }
 
     /// <summary>D3659.1可能忽略CreateOneToMany的Lookup稽核旗標；只對本次Create剛取得的正式ID啟用稽核。僅傳身份與IsAuditEnabled，不改型別／安全／日期或既有欄位。</summary>

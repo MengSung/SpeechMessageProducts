@@ -15,7 +15,7 @@ Dispose。匯入前拒絕既存 pending，匯入後同時拒絕 pending 與基�
 寫前完整 wire 候選加正式建立 ID 的欄位／雙端關聯／鍵／局部選項增量，不忽略新欄子樹或重新信任寫後來源；
 CR-A-012 的新欄 wire 參照與查閱名稱長度亦只從其固定清冊推導，不共用一般 G3 範圍；
 本計畫新 lookup、精確列出的新欄、鍵與衍生欄只接受封閉型別規則的伺服器補值。
-G3 以本輪已重驗結構清單判定可補值的新表元件及查閱名稱長度，並核對雙來源衍生欄的正式根。
+G3 與共用變更單以本輪已重驗結構清單判定可補值的新表元件及查閱名稱長度，並核對雙來源衍生欄的正式根。
 固定功能值由候選推導，服務端輔助身分／時間／欄序號另驗且兩來源共同節點必須一致。不能防止外部管理員在
 最後一次核對與發布之間寫入，組織維護仍須保持獨占。合成 SDK 測試不代表實機發布證據。
 */
@@ -200,16 +200,19 @@ internal static class UiMetadataPublicationGuard
         private readonly SchemaDefinition? g3Definition;
         private readonly SchemaDefinition? crA011Definition;
         private readonly SchemaDefinition? crA012Definition;
+        private readonly SchemaDefinition? changeOrderDefinition;
+        private readonly Dictionary<string, int>? changeOrderLookupLengths;
         private readonly SchemaDefinition? g4Definition;
         private readonly SchemaDefinition? g5Definition;
         private readonly G3EightChoiceColumnObservation.ServerTuple? g3EightChoiceReference;
         private int captures;
 
-        /// <summary>只有已重驗相應計畫的引擎可啟用 G2、CR-A-008、CX-026 或 G3、G4 的新增元件補值。</summary>
+        /// <summary>只有已重驗相應計畫的引擎可補固定服務端屬性，通用新表的查閱長度只能來自清冊或當輪寫前主欄。</summary>
         internal SchemaDelta(bool g2ProductPhase = false, bool g1TrialStage = false, bool g1BindingInvite = false,
             SchemaDefinition? g3Definition = null, G3EightChoiceColumnObservation.ServerTuple? g3EightChoiceReference = null,
             SchemaDefinition? g4Definition = null, SchemaDefinition? g5Definition = null,
-            SchemaDefinition? crA011Definition = null, SchemaDefinition? crA012Definition = null)
+            SchemaDefinition? crA011Definition = null, SchemaDefinition? crA012Definition = null,
+            SchemaDefinition? changeOrderDefinition = null, SchemaSnapshot? changeOrderBefore = null)
         {
             this.g2ProductPhase = g2ProductPhase;
             this.g1TrialStage = g1TrialStage;
@@ -232,6 +235,23 @@ internal static class UiMetadataPublicationGuard
             this.crA011Definition = crA011Definition;
             this.crA012Definition = crA012Definition;
             this.g3EightChoiceReference = g3EightChoiceReference;
+            this.changeOrderDefinition = changeOrderDefinition;
+            if (changeOrderDefinition is not null)
+            {
+                SchemaAddOnlyScope.RequireDefinition(changeOrderDefinition);
+                if (changeOrderBefore is null || changeOrderBefore.OrganizationId != changeOrderDefinition.OrganizationId ||
+                    changeOrderBefore.Organization != changeOrderDefinition.Organization || g3Definition is not null ||
+                    g4Definition is not null || g5Definition is not null || crA011Definition is not null || crA012Definition is not null ||
+                    g2ProductPhase || g1TrialStage || g1BindingInvite)
+                    throw Invalid();
+                changeOrderLookupLengths = changeOrderBefore.Entities.ToDictionary(entity => entity.LogicalName,
+                    entity => entity.Fields.SingleOrDefault(field => field.LogicalName == entity.PrimaryName &&
+                        field.Type == "string")?.MaxLength ?? 0, StringComparer.Ordinal);
+                foreach (var entity in changeOrderDefinition.Entities.Where(entity => entity.IsNew))
+                    if (!changeOrderLookupLengths.ContainsKey(entity.LogicalName))
+                        changeOrderLookupLengths.Add(entity.LogicalName, entity.Fields.Single(field =>
+                            field.LogicalName == entity.PrimaryName).MaxLength);
+            }
         }
 
         /// <summary>完整護欄同步消費的唯讀視圖，不能交背景工作或當下一命令的基準。</summary>
@@ -257,10 +277,14 @@ internal static class UiMetadataPublicationGuard
                 .Fields.SingleOrDefault(item => item.LogicalName == addition.Name);
             var g5Field = g5Definition?.Entities.SingleOrDefault(entity => entity.IsNew && entity.LogicalName == addition.Entity)?
                 .Fields.SingleOrDefault(item => item.LogicalName == addition.Name);
+            var changeOrderField = changeOrderDefinition?.Entities.SingleOrDefault(entity => entity.IsNew &&
+                entity.LogicalName == addition.Entity)?.Fields.SingleOrDefault(item => item.LogicalName == addition.Name);
             var wireDefinition = g3Definition ?? g4Definition ?? g5Definition;
             var lookupLength = wireDefinition is not null ? G3ProductPhase.LookupNameLength(wireDefinition, field ?? g4Field ?? g5Field) :
                 crA011Field is not null ? G3VenueBookingChangeOrder.LookupNameLength(crA011Field) :
-                crA012Field is not null ? G3LeaveChangeOrder.LookupNameLength(crA012Field) : 0;
+                crA012Field is not null ? G3LeaveChangeOrder.LookupNameLength(crA012Field) :
+                changeOrderField is { Type: "lookup", Target: not ("account" or "contact") }
+                    ? changeOrderLookupLengths!.GetValueOrDefault(changeOrderField.Target) : 0;
             if (g4Field is { LogicalName: "new_channelid", Type: "lookup", Target: "new_linechannel", CascadeMerge: "NoCascade", Required: true } &&
                 addition.Entity == "new_platformquotasnapshot")
                 lookupLength = 100;
@@ -283,7 +307,8 @@ internal static class UiMetadataPublicationGuard
                     crA011Field is not null && G3VenueBookingChangeOrder.HasServerWireReference(crA011Field, addition.Entity) ||
                     crA011Field is not null && lookupLength > 0 || field is not null && lookupLength > 0 ||
                     eightChoice is not null,
-                G3LookupNameLength: lookupLength, G3EightChoiceReference: eightChoice, IsG4WireReference: g4Reference, IsG5WireReference: g5Reference));
+                G3LookupNameLength: lookupLength, G3EightChoiceReference: eightChoice, IsG4WireReference: g4Reference, IsG5WireReference: g5Reference,
+                IsChangeOrderNewTable: changeOrderField is not null));
         }
 
         /// <summary>
@@ -353,7 +378,9 @@ internal static class UiMetadataPublicationGuard
             IsG5WireReference: g5Definition?.Entities.Any(entity => entity.IsNew && entity.LogicalName == candidate.Entity &&
                 entity.Keys.Any(key => key.LogicalName == candidate.Name)) == true,
             IsCrA012WireReference: crA012Definition?.Entities.Any(entity => entity.LogicalName == candidate.Entity &&
-                entity.Keys.Any(key => key.LogicalName == candidate.Name)) == true));
+                entity.Keys.Any(key => key.LogicalName == candidate.Name)) == true,
+            IsChangeOrderNewTable: changeOrderDefinition?.Entities.Any(entity => entity.IsNew &&
+                entity.LogicalName == candidate.Entity && entity.Keys.Any(key => key.LogicalName == candidate.Name)) == true));
 
 
         /// <summary>CX-026 僅允許四個核定新欄，保留既有 Contact／邀請完整基準。</summary>
@@ -559,14 +586,14 @@ internal static class UiMetadataPublicationGuard
         int PriorColumnMaximum = 0, bool IsG2ExistingComponent = false, bool IsTrialStage = false, bool IsBindingInvite = false,
         bool IsG3WireReference = false, int G3LookupNameLength = 0,
         G3EightChoiceColumnObservation.ServerTuple? G3EightChoiceReference = null, bool IsG4WireReference = false, bool IsG5WireReference = false,
-        bool IsCrA011WireReference = false, bool IsCrA012WireReference = false)
+        bool IsCrA011WireReference = false, bool IsCrA012WireReference = false, bool IsChangeOrderNewTable = false)
     {
         /// <summary>由寫前最高欄序推導已採樣範圍內的新欄與已知衍生欄序號。</summary>
         internal bool UsesSequentialColumnNumbers => IsG2ExistingComponent || IsTrialStage || IsBindingInvite || HasNewTableWireReference;
 
         /// <summary>新表欄序及衍生欄的通用精確規則。各階段仍各自核對所屬的表與欄位。</summary>
         internal bool HasNewTableWireReference => IsG3WireReference || IsG4WireReference || IsG5WireReference ||
-            IsCrA011WireReference || IsCrA012WireReference;
+            IsCrA011WireReference || IsCrA012WireReference || IsChangeOrderNewTable;
     }
 
     /// <summary>
