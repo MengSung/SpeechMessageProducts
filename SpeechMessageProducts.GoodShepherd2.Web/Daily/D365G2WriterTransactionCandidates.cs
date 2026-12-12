@@ -6,7 +6,7 @@
 Prayer 候選使用 CR-B-014 暫定 Submission OperationId 唯一列及 Contact Window CAS 列；
 代登候選沿用 AttendanceWeeklyStore 的週列候選並要求 Channel、F6 Contact、角色、F8、目標 Contact／小組 fencing。
 使用邊界與維護：此檔不連線、不讀取 metadata、不取得 lease、不執行交易，也沒有 Host 註冊；
-目前 goodshepherd20 尚無 Prayer 兩表已發布結構，代登亦無權威同交易 fencing owner，因此候選不構成寫入能力。
+目前 goodshepherd20 尚無 Prayer 兩表已發布結構，代登需由 writer 重驗十筆授權與稽核欄鍵後執行。
 候選與 fencing 請求僅由呼叫端在一次操作內持有；呼叫端須先確認 fresh published schema 及同組織 owner，
 交易結果未知只能另取新 lease 依原 OperationId／週鍵唯讀查回，禁止盲目重送。測試以合成 SDK request
 驗交易順序、RowVersion 條件、穩定鍵及缺陷 fail-closed，不宣稱實機或 schema 核准。
@@ -34,7 +34,7 @@ internal sealed record D365PrayerTransactionValue(AttendanceScope Scope, Guid Co
 /// <summary>具型別標記的代登 fencing 候選；標記及 CAS 外形不證明資料來源或授權有效。</summary>
 internal sealed record D365ProxyAuthorityFence(D365ProxyFenceKind Kind, UpdateRequest Request);
 
-/// <summary>暫定代登交易所需的五個可撤權邊界。</summary>
+/// <summary>暫定代登交易所需的十個可撤權邊界。</summary>
 internal enum D365ProxyFenceKind
 {
     /// <summary>原 LIFF Channel 與目前 F6 actor 綁定。</summary>
@@ -46,7 +46,17 @@ internal enum D365ProxyFenceKind
     /// <summary>目標 Contact 仍屬同教會且有效。</summary>
     MemberContactBinding,
     /// <summary>目標小組仍屬同教會且有效。</summary>
-    PastoralGroupBinding
+    PastoralGroupBinding,
+    /// <summary>教會仍為啟用中的指定測試租戶及原配發。</summary>
+    Tenant,
+    /// <summary>名額仍連結原教會及原通道。</summary>
+    ChannelSlot,
+    /// <summary>部署的訊息通道仍限原產品。</summary>
+    Channel,
+    /// <summary>角色本身仍具小組長代碼及啟用狀態。</summary>
+    LeaderRole,
+    /// <summary>通訊群組連結的牧養節點仍啟用且同教會。</summary>
+    PastoralNode
 }
 
 /// <summary>Prayer 提交時由未來正式 Host owner 取得 fence 所需的最小原始範圍，不包含正文或 mutable state。</summary>
@@ -62,7 +72,7 @@ internal sealed record D365ProxyAuthorityContext(string ChannelId, Guid LeaderCo
 
 /// <summary>
 /// 【暫定】Prayer 權威讀取器介面。正式 Host 必須以傳入的同一 Dataverse service 讀取當前 subject／Channel，
-/// 逐項確認原事件來源仍綁定本次 Contact，並只回傳能在同一交易 CAS 的權威列；本介面目前無實作或 DI 註冊。
+/// 逐項確認原事件來源仍綁定本次 Contact，並只回傳能在同一交易 CAS 的權威列；由測試站代登讀取器實作。
 /// </summary>
 internal interface ID365PrayerSubmissionAuthorityFenceReader
 {
@@ -73,7 +83,7 @@ internal interface ID365PrayerSubmissionAuthorityFenceReader
 
 /// <summary>
 /// 【暫定】Proxy 權威讀取器介面。正式 Host 必須以同一 Dataverse service 重新讀取 F6／Channel、角色、F8、
-/// 目標 Contact 與小組，且證明所回傳的 RowVersion CAS 真正阻止查詢後撤權；本介面目前無實作或 DI 註冊。
+/// 目標 Contact 與小組，且證明所回傳的 RowVersion CAS 真正阻止查詢後撤權；由測試站代登讀取器實作。
 /// </summary>
 internal interface ID365ProxyAttendanceAuthorityFenceReader
 {
@@ -100,14 +110,16 @@ internal static class D365G2WriterTransactionCandidates
     private const string ProxyAuditTable = "new_gs2proxyattendanceaudit";
     private const string AttendanceSource = "new_source";
     private const int ProxySourceValue = 100000001;
-    private static readonly D365ProxyFenceKind[] RequiredProxyFences =
-    [
-        D365ProxyFenceKind.ChannelActorBinding,
-        D365ProxyFenceKind.GroupLeaderAssignment,
-        D365ProxyFenceKind.ProxyFeaturePermission,
-        D365ProxyFenceKind.MemberContactBinding,
-        D365ProxyFenceKind.PastoralGroupBinding
-    ];
+    private static readonly D365ProxyFenceKind[] RequiredProxyFences = Enum.GetValues<D365ProxyFenceKind>();
+
+    /// <summary>在業務查詢前先驗證原事件與所有授權列，避免缺少任一授權仍得知既有出席。</summary>
+    internal static void EnsureProxyAuthority(D365ProxyAuthorityContext context,
+        IReadOnlyList<D365ProxyAuthorityFence> fences)
+    {
+        ValidateProxyRecord(context.Attendance);
+        ValidateProxyContext(context);
+        _ = ValidateProxyFences(fences);
+    }
 
     /// <summary>在其他業務列讀取前先拒絕缺漏或無 CAS 的 Prayer fence 候選。</summary>
     internal static void EnsurePrayerAuthorityFences(IReadOnlyList<D365PrayerAuthorityFence> authorityFences)
@@ -143,21 +155,21 @@ internal static class D365G2WriterTransactionCandidates
 
     /// <summary>
     /// 組裝代登 fencing 候選、週列 Create／CAS 與 proposed audit Create。週列 Create 必須標記 Proxy source。
-    /// 已存在的聚會週列不會建立重複交易，呼叫端需先由未來 authority owner 完成同輪拒絕／重送分類。
-    /// 此方法不驗證 fence 標籤所述事實，也不代表目前存在正式同交易 owner。
+    /// 已存在的聚會週列不會建立重複交易，呼叫端需先由代登 writer 完成同輪拒絕／重送分類。
+    /// 此方法不驗證 fence 標籤所述事實，交由代登讀取器依本次 F6 身分檢查。
     /// </summary>
     internal static ExecuteTransactionRequest BuildProxyAttendance(
         D365ProxyAuthorityContext context,
         IReadOnlyList<D365ProxyAuthorityFence> authorityFences,
         OrganizationRequest attendanceMutation,
-        CreateRequest auditCreate)
+        CreateRequest auditCreate, Guid? verifiedExistingRowId = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         var record = context.Attendance;
         ValidateProxyRecord(record);
         ValidateProxyContext(context);
         var fenceRequests = ValidateProxyFences(authorityFences);
-        ValidateAttendanceMutation(record, attendanceMutation);
+        ValidateAttendanceMutation(record, attendanceMutation, verifiedExistingRowId);
         ValidateProxyAudit(auditCreate, context);
 
         var requests = new OrganizationRequest[fenceRequests.Count + 2];
@@ -299,8 +311,8 @@ internal static class D365G2WriterTransactionCandidates
             throw InvalidCandidate();
     }
 
-    /// <summary>只有既有出席週表對應的同一 Contact、小組及確定性週列鍵可進入原子交易。</summary>
-    private static void ValidateAttendanceMutation(AttendanceRecord record, OrganizationRequest request)
+    /// <summary>新週列使用確定性鍵。匯入舊列只採同次租約由週列規劃器驗證的原主鍵，且僅更新小組欄位。</summary>
+    private static void ValidateAttendanceMutation(AttendanceRecord record, OrganizationRequest request, Guid? verifiedExistingRowId)
     {
         Entity? row = request switch
         {
@@ -315,7 +327,7 @@ internal static class D365G2WriterTransactionCandidates
             record.LocalSunday.ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture));
         var expectedAt = record.RecordedAtUtc.UtcDateTime;
         expectedAt = new DateTime(expectedAt.Ticks - expectedAt.Ticks % TimeSpan.TicksPerSecond, DateTimeKind.Utc);
-        var validCreate = request is CreateRequest && row is not null &&
+        var validCreate = request is CreateRequest && verifiedExistingRowId is null && row?.Id == expectedId &&
             row.GetAttributeValue<EntityReference>("new_contact_new_present_record") is
                 { LogicalName: "contact", Id: var contact } && contact == record.ContactId &&
             row.GetAttributeValue<EntityReference>("new_list_new_present_record") is
@@ -327,10 +339,11 @@ internal static class D365G2WriterTransactionCandidates
             row.GetAttributeValue<int?>("new_group_present_this_week") == 1 &&
             row.GetAttributeValue<DateTime?>("new_small_group_signing_time") == expectedAt;
         var validUpdate = request is UpdateRequest { ConcurrencyBehavior: ConcurrencyBehavior.IfRowVersionMatches } &&
-            row is { RowVersion.Length: > 0 } &&
+            row is { RowVersion.Length: > 0, Attributes.Count: 2 } && row.Id != Guid.Empty &&
+            row.Id == (verifiedExistingRowId ?? expectedId) &&
             row.GetAttributeValue<int?>("new_group_present_this_week") == 1 &&
             row.GetAttributeValue<DateTime?>("new_small_group_signing_time") == expectedAt;
-        if (row is null || row.Id != expectedId || !validCreate && !validUpdate)
+        if (!validCreate && !validUpdate)
             throw InvalidCandidate();
     }
 

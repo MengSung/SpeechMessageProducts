@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：保護 G2-1 Prayer／代登【暫定】原子交易候選的組裝順序、範圍隔離與 fail-closed 前置。
 主要功能與流程：使用合成純值及 SDK request 驗證 Prayer 權威 CAS、Window CAS／Create、OperationId 收據 Create，
-以及代登五種權威 fence、原出席週列 mutation、同鍵稽核 Create 均進入單一 ExecuteTransactionRequest。
+以及代登十種權威 fence、原出席週列 mutation、同鍵稽核 Create 均進入單一 ExecuteTransactionRequest。
 使用邊界與維護：測試不啟動 Host、不連 D365／LINE，也不驗證真正 role／F8／F6 authority 或已發布 schema。
 每個測試自行建立 Entity 與 request，沒有外部 lease、背景工作或持久狀態；負向故障注入需在組裝前拒絕，
 並斷言錯誤不包含正文等資料。未發布 Prayer 實體及缺少正式 transaction owner 仍是產品執行阻擋條件。
@@ -150,7 +150,7 @@ public sealed class D365G2WriterTransactionCandidateTests
             PrayerSubmissionCreate(value), PrayerWindowMutation(value)));
     }
 
-    /// <summary>代登把五類 F6／Channel、角色、F8、目標及小組 RowVersion fence 與週列及稽核同交易。</summary>
+    /// <summary>代登把十種 F6／Channel、角色、F8、目標及小組 RowVersion fence 與週列及稽核同交易。</summary>
     [Fact]
     public void ProxyCandidate_OrdersAllAuthorityFencesBeforeAttendanceAndAudit()
     {
@@ -163,11 +163,11 @@ public sealed class D365G2WriterTransactionCandidateTests
         var transaction = D365G2WriterTransactionCandidates.BuildProxyAttendance(context, fences, attendance, audit);
 
         Assert.False(transaction.ReturnResponses);
-        Assert.Equal(7, transaction.Requests.Count);
-        for (var index = 0; index < 5; index++)
+        Assert.Equal(12, transaction.Requests.Count);
+        for (var index = 0; index < 10; index++)
             Assert.IsType<UpdateRequest>(transaction.Requests[index]);
-        Assert.Same(attendance, transaction.Requests[5]);
-        Assert.Same(audit, transaction.Requests[6]);
+        Assert.Same(attendance, transaction.Requests[10]);
+        Assert.Same(audit, transaction.Requests[11]);
         Assert.Equal(100000001, attendance.Target.GetAttributeValue<OptionSetValue>("new_source")!.Value);
     }
 

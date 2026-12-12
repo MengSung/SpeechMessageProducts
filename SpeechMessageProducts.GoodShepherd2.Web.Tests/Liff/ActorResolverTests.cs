@@ -1,5 +1,6 @@
 /*
 檔案整體說明
+代登身分驗證以同值異實例與重新解析測試 F6 原主體的請求生命週期。
 目的與定位：F6產品actor解析的離線契約測試，保護同一LINE身分在同Channel多租戶時的選擇、穩定ID與資源生命週期；不使用任何真實會友或秘密。
 主要功能與流程：以合成SDK列、短期lease探針、記憶體selection及角色來源測試真實產品resolver。另直接讀本工作樹平台清單的choice，保護查詢條件與AliasedValue消費型別；錯值、錯型別或別名來源錯置時，角色與選擇皆不得使用。故障注入重複Contact ID、錯誤產品、跨Channel、失效選擇、第二頁故障與釋放失敗，成功只可在完整讀取及歸還租約後發布。
 使用邊界與維護：每案獨立manager、資料列、計數與集合，不連D365或SQL、不共用token。不同Contact ID即使同名亦保留，多候選無有效選擇回null，切換必重新查角色；替身只屬當案，無背景工作。真正SDK生命週期另以受控阻塞及取消確認排空。
@@ -20,6 +21,24 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Liff;
 /// <summary>使用真實resolver與可觀察SDK邊界；所有ID及名稱皆為單案合成資料。</summary>
 public sealed class ActorResolverTests
 {
+    /// <summary>唯有剛發布的原 actor 能讀取當次主體，等值副本與重選前的舊參照均失效。</summary>
+    [Fact]
+    public async Task VerifiedIdentity_RequiresCurrentActorInstanceAndClearsOnNextResolution()
+    {
+        var fixture = new Fixture();
+        fixture.Rows.Add(Fixture.Row());
+        var actor = await fixture.Resolver.ResolveAsync(fixture.Identity, default);
+        Assert.NotNull(actor);
+        var verified = fixture.Resolver.GetVerifiedIdentity(actor);
+        Assert.Equal(fixture.Identity.UserId, verified?.UserId);
+        Assert.Equal(fixture.Identity.ExpiresAt, verified?.ExpiresAt);
+        Assert.Null(verified?.DisplayName);
+        Assert.Null(fixture.Resolver.GetVerifiedIdentity(actor with { }));
+        fixture.Rows.Clear();
+        Assert.Null(await fixture.Resolver.ResolveAsync(fixture.Identity, default));
+        Assert.Null(fixture.Resolver.GetVerifiedIdentity(actor));
+    }
+
     /// <summary>由實際平台choice建立SDK回應，合法「是」須在租約歸還後發布同一Contact與Tenant，不把bool當租戶權威。</summary>
     [Fact]
     public async Task Resolve_PlatformTenantChoice_UsesAuthoritativeOption()
