@@ -143,5 +143,6 @@
   "d365/schema/goodshepherd.phase12-lifecycle-persistence.schema.json": "CR-A-015 試用生命週期續作的【暫定】phase 12 候選，只限 goodshepherd20，宣告 Account.new_trialgeneration 與五張 UserOwned、Audit=true、樂觀並行旁表及 Active 鍵。由顯式 phase loader 與 strict validator 載入，不自動套用；BigInt、欄位、合併策略及索引仍需新鮮已發布 metadata 核對，檔案不是部署授權或資料列證據。",
   "d365/seed/goodshepherd/leave-types.json": "GS-D8 暫定假別範本版本 2，僅適用 new_isemployee=true 的同工。法規基準日 2026-12-11，列出勞動基準法、勞工請假規則與性別平等工作法當日已生效的最低假期數值；每列仍標 provisional 並要求教會確認，範本日期不等於教會生效日。2026-12-02 性別平等工作法修正條文尚未生效，因此本版依修正前有效條文。JSON 不含教會資料、個資、憑證或部署／寫入證據.",
   "d365/schema/cr-a-012-leave-transaction.schema.json": "CR-A-012 對 goodshepherd20 的 G3-4 差勤結構候選，精確列出既有請假／停班表的新增欄位與 Active keys，以及 UserOwned、Audit、樂觀並行的 F9 收據、派送 outbox、附件權威三表。專用 phase 只接受部署工具的受限 loader，離線規劃不可推論欄位已發布、索引已 Active 或資料端已接通。",
+  "d365/schema/cr-a-018-course-payment-diagnostics.schema.json": "課程報名權威既有表的三欄只新增清冊，固定 goodshepherd20 組織及原實體身分，僅驗收供應商狀態、代碼、說明的選填字串型別與最大長度。原報名冪等鍵與原付款意圖行為保持原義；欄位發布後由線 A 的資料端驗證既有鍵及回讀條件。檔案僅含部署宣告，不含付款記錄、客戶資料、密碼或憑證。",
   "d365/schema/cr-a-011-venue-booking-existing.schema.json": "CR-A-011 的 goodshepherd20 既有表 add-only 清冊，只包含 new_venue、new_venuebooking 的新增欄位與 Active 鍵，不含尚未發布的 new_venueintent 新實體。由共用 change-order-add-only 部署 scope 讀取，清冊供部署工具對照已發布中繼資料、重算指紋及逐欄驗證，對不上時拒絕該批；零操作計畫只證明這兩個既有表，完整變更單另驗新實體。檔案不含業務資料、連線設定或憑證。"
 }
