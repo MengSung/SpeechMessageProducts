@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "2026-12-12 22:15 Asia/Taipei (UTC+08:00)：G4-2 Published Lookup 雙端 metadata gate 與合成故障向量已補，安全入口定向 Release 62/62、Composition 70/70。CR-A-015 Published 讀回、F12 同交易權威及 LiveGS2 仍待線 C；接續第一個可獨立完成的工作包，收到 Published 讀回後當日補 LiveGS2。外部雙模型審查因供應商額度不足未完成。",
+  "nextAction": "2026-12-12 22:20 Asia/Taipei (UTC+08:00)：G4-1 IBillingEvents 原子發出契約已核實，修正 publisher 過時總說明；安全入口 transaction 2/2、publisher 7/7 通過。CR-A-014 Published readback 與 G1-5 F12 V2 仍待線 C，收到讀回後當日補正式接線與 LiveGS2。外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-08T05:04:12Z",
   "branch": "gs2/lane-a"
 }
