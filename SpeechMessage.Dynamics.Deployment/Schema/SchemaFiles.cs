@@ -10,7 +10,7 @@
  * G5-0 的第 13 階段同樣單獨載入，並再驗問卷匿名及專屬檢視。
  * R2-C-024 以獨立固定載入器只選取 G2-2 週報的一個新增欄位，避免套用完整 phase 10。
  * R2-C-024 後續 persistence scope 將剩餘週報欄及快照表另行固定載入，保留已完成欄位的獨立 plan／回執。
- * 它把人工維護的 schema 清單與審核過的 schema-plan.json 轉為可規劃的純值；BigInt 與 UniqueIdentifier 僅供讀取既有 metadata，不允許建立自訂欄，Boolean 僅限核定清單，DateOnly 僅限核准 G3 與 G4 平台清單或 CR-A-012。
+ * 它把人工維護的 schema 清單與審核過的 schema-plan.json 轉為可規劃的純值；BigInt 與 UniqueIdentifier 僅供讀取既有 metadata，不允許建立自訂欄，Boolean 僅限核定清單，DateOnly 僅限核准 G3、G4 平台與有明列欄位的共用變更單或 CR-A-012。
  * 並把完整 metadata 快照、計畫 JSON 與可閱讀摘要寫成可保留的本機證據；不連 D365、不執行部署。
  * SchemaDeploymentCli 負責路由、白名單與可信路徑，SchemaPlanner 負責即時組織差異與 plan 雜湊核對，
  * SchemaDeploymentEngine 只有在本檔的 before snapshot 已成功 flush 並關閉後，才可發出新增請求。
@@ -634,7 +634,7 @@ internal static class SchemaFiles
                     || r2C024Persistence && field.Phase != R2C024WeeklyPersistenceChangeOrder.Number
                     || g5Product && field.Phase != G5ProductPhase.Number)
                     throw new InvalidDataException("Invalid or duplicate schema field.");
-                ValidateField(field, g3Product || g4Platform || crA012,
+                ValidateField(field, g3Product || g4Platform || crA012 || changeOrder,
                     allowCrA011Types: crA011,
                     allowCrA013Types: crA013,
                     allowChangeOrderTypes: changeOrder,
@@ -645,12 +645,13 @@ internal static class SchemaFiles
                 || !allowEmptyEntities && !entity.Fields.Any(field => field.LogicalName == entity.PrimaryName
                     && field.Type == "string" && field.Phase <= definition.ActivePhase)))
                 throw new InvalidDataException("New entity requires its declared primary name field.");
+            // 共用變更單沿用試用清理資源原核定的六欄複合鍵上限；其他非專用 schema 維持五欄。
             var keys = new HashSet<string>(StringComparer.Ordinal);
             foreach (var key in entity.Keys)
             {
                 if (key is null || !ValidName(key.LogicalName) || !keys.Add(key.LogicalName)
                     || key.Attributes is null || key.Attributes.Count < 1 ||
-                    key.Attributes.Count > (g4LifecyclePersistence ? 6 : 5)
+                    key.Attributes.Count > (g4LifecyclePersistence || changeOrder ? 6 : 5)
                     || key.Attributes.Distinct(StringComparer.Ordinal).Count() != key.Attributes.Count
                     || key.Attributes.Any(attribute => !entity.Fields.Any(field => field.LogicalName == attribute
                         && field.Phase <= definition.ActivePhase)))
