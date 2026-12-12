@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "d365",
   "currentPhase": "implementation",
-  "nextAction": "首次註冊占名重驗已離線驗證。續接可信父組合根、同機時計、正式資料列權限、回收 owner 及受限回合取證，保持實機寫入／整合停止。",
+  "nextAction": "註冊後完整圖讀回與正式父 ID 離線完成。接續驗收每個動詞的實際 stage 30、獨立回滾讀回及同一輪核定原案。STOP-002 仍暫停 D365 寫入和共享整合。",
   "createdAt": "2026-12-08T03:58:00Z",
   "branch": "gs2/lane-c"
 }
