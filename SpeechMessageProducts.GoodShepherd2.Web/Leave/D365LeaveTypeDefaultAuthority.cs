@@ -1,10 +1,10 @@
 /*
 檔案整體說明
-目的與定位：G3-4 的固定 GS-D8 v1 範本持久化 adapter，實作 `ILeaveTypeDefaultAuthority`，只在 goodshepherd20 測試組織使用。
+目的與定位：G3-4 的固定 GS-D8 v1／v2 暫定範本持久化 adapter，實作 `ILeaveTypeDefaultAuthority`，只在 goodshepherd20 測試組織使用。
 主要功能與流程：每次初始化重新核對 `leave.configure` Tenant Update、當前 Contact 的有效同工資料、WhoAmI、測試教會旗標及
 `new_leavetype` Published metadata／Active key。範本以 `(tenant, code, version)` 唯一鍵建立；既有同鍵列逐欄比對，
 重播相同內容回讀原列，不同內容拒絕。`ExecuteTransactionRequest` 建立缺少的版本列，回覆遺失時改借新租約按原鍵唯讀恢復。
-使用邊界與維護：只保存範本原有 provisional 規則，不推定法定額度或生效狀態；options adapter 仍不提供未確認假別。
+使用邊界與維護：只保存範本原有 provisional 規則；v2 數值與法律依據保持原始 JSON，不由本 adapter 解讀或作為額度，亦不推定生效狀態。options adapter 仍不提供未確認假別。
 manager 與 AccessPolicy 由 Host 擁有。本類每個階段只借用單次同步租約，任何不確定提交的舊租約立即淘汰，再用新租約恢復；
 不保存 SDK、權限、同工或教會狀態，無 cache、timer、背景工作或檔案資源。
 失敗處理與驗證：缺少 Active key、欄位形狀、同工、F8 Tenant 權限或測試旗標即在 Create 前拒絕。合成 SDK 測試驗證
@@ -265,19 +265,25 @@ internal sealed class D365LeaveTypeDefaultAuthority(IDataverseConnectionManager 
                 row.RulesJson is not { Length: > 0 and <= 2000 } || row.EffectiveFrom == default ||
                 !keys.Add((row.Code, row.Version)))
                 throw new ArgumentException("GS-D8 假別範本內容無效或同教會鍵重複。", nameof(templates));
-            using var document = JsonDocument.Parse(row.RulesJson, new JsonDocumentOptions { MaxDepth = 8 });
-            if (document.RootElement.ValueKind != JsonValueKind.Object ||
-                document.RootElement.GetProperty("status").GetString() != "provisional" ||
-                !document.RootElement.GetProperty("churchConfirmationRequired").GetBoolean() ||
-                !document.RootElement.GetProperty("entitlementValues").GetString()!.Equals(
-                    "pending-church-confirmation", StringComparison.Ordinal) ||
+            using var document = JsonDocument.Parse(row.RulesJson, new JsonDocumentOptions { MaxDepth = 12 });
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                throw new ArgumentException("GS-D8 假別範本規則狀態與來源不一致。", nameof(templates));
+            var hasEntitlementMarker = root.TryGetProperty("entitlementValues", out var entitlementValues);
+            var hasPendingEntitlementMarker = hasEntitlementMarker &&
+                entitlementValues.ValueKind == JsonValueKind.String &&
+                entitlementValues.GetString() == "pending-church-confirmation";
+            if (root.GetProperty("status").GetString() != "provisional" ||
+                !root.GetProperty("churchConfirmationRequired").GetBoolean() ||
+                (!hasPendingEntitlementMarker && row.Version == 1) ||
+                (hasEntitlementMarker && !hasPendingEntitlementMarker) ||
                 row.Rules.Status != LeaveTypeDefaultStatus.PendingChurchConfirmation || !row.Rules.EmployeeOnly ||
                 row.Rules.EligibilityField != "new_isemployee" || !row.Rules.EligibilityValue ||
                 !row.Rules.ChurchConfirmationRequired || !row.Rules.EntitlementValuesPendingConfirmation ||
-                !document.RootElement.GetProperty("employeeOnly").GetBoolean() ||
-                document.RootElement.GetProperty("eligibilityField").GetString() != row.Rules.EligibilityField ||
-                !document.RootElement.GetProperty("eligibilityValue").GetBoolean() ||
-                document.RootElement.GetProperty("entitlementValues").GetString() != "pending-church-confirmation")
+                !root.GetProperty("employeeOnly").GetBoolean() ||
+                root.GetProperty("eligibilityField").GetString() != row.Rules.EligibilityField ||
+                !root.GetProperty("eligibilityValue").GetBoolean() ||
+                (row.Version > 1 && !root.TryGetProperty("legalBasis", out _)))
                 throw new ArgumentException("GS-D8 假別範本規則狀態與來源不一致。", nameof(templates));
         }
     }

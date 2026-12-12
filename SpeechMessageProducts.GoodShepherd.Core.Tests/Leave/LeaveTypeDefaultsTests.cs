@@ -1,8 +1,8 @@
 /*
  * 檔案整體說明
- * 目的與定位：驗證 G3-4 版本化假別清冊 parser 及 GS-D8 v1 的 fail-closed 初始化閘門。
- * 主要功能與流程：合成 JSON 注入同代碼不同版次、重複鍵、資格／狀態變形與額外規則，並讀取內嵌資源，
- * 驗證只限 new_isemployee=true 的同工、法定額度仍待教會確認，暫定範本可冪等保存但不會啟用成有效政策。
+ * 目的與定位：驗證 G3-4 版本化假別清冊 parser 及 GS-D8 v1／v2 的 fail-closed 初始化閘門。
+ * 主要功能與流程：合成 JSON 注入同代碼不同版次、重複鍵、資格／狀態變形與巢狀規則重複欄位，並讀取 v2 內嵌資源，
+ * 驗證只限 new_isemployee=true 的同工、法規數值仍維持 provisional，暫定範本可冪等保存但不會啟用成有效政策。
  * 使用邊界與維護：測試不推定法律數值或假別政策已獲核准；新確認流程須另提供可驗證的教會核定輸入與 authority contract。
  * 測試使用本機純值與呼叫計數替身，JSON owner 在解析後立即 Dispose，不開啟連線、測試 Host 或 SDK。
  */
@@ -17,7 +17,7 @@ using Xunit;
 
 namespace SpeechMessageProducts.GoodShepherd.Core.Tests.Leave;
 
-/// <summary>只測線 A 接收核定清冊的有界格式與唯一身份，實際線 C 清冊另驗。</summary>
+/// <summary>驗證線 C GS-D8 v1／v2 清冊的有界格式、唯一身份與暫定狀態不升級契約。</summary>
 public sealed class LeaveTypeDefaultsTests
 {
     private const string First = """{"code":"fixture","name":"合成名稱","version":1,"effectiveFrom":"2027-02-01","rules":{"status":"provisional","employeeOnly":true,"eligibilityField":"new_isemployee","eligibilityValue":true,"churchConfirmationRequired":true,"entitlementValues":"pending-church-confirmation"}}""";
@@ -47,7 +47,7 @@ public sealed class LeaveTypeDefaultsTests
         Assert.Throws<InvalidDataException>(() => LeaveTypeDefaults.Parse(new byte[65_537]));
     }
 
-    /// <summary>目前由線 C 提供的內嵌清冊須保留 GS-D8 限定對象與暫定狀態，不得假稱已生效。</summary>
+    /// <summary>目前由線 C 提供的 v2 內嵌清冊須保留九種暫定範本，不得解讀為已核定或已生效。</summary>
     [Fact]
     public void LeaveSeed_EmbeddedGsD8TemplateRemainsProvisionalUntilChurchConfirmation()
     {
@@ -58,9 +58,10 @@ public sealed class LeaveTypeDefaultsTests
         using var source = new MemoryStream();
         stream.CopyTo(source);
         var rows = LeaveTypeDefaults.Parse(source.ToArray());
-        Assert.Equal(6, rows.Count);
+        Assert.Equal(9, rows.Count);
         Assert.All(rows, row =>
         {
+            Assert.Equal(2, row.Version);
             Assert.Equal(LeaveTypeDefaultStatus.PendingChurchConfirmation, row.Rules.Status);
             Assert.True(row.Rules.EmployeeOnly);
             Assert.Equal("new_isemployee", row.Rules.EligibilityField);
@@ -74,8 +75,22 @@ public sealed class LeaveTypeDefaultsTests
             Assert.Equal("new_isemployee", root.GetProperty("eligibilityField").GetString());
             Assert.True(root.GetProperty("eligibilityValue").GetBoolean());
             Assert.True(root.GetProperty("churchConfirmationRequired").GetBoolean());
-            Assert.Equal("pending-church-confirmation", root.GetProperty("entitlementValues").GetString());
+            Assert.True(root.GetProperty("legalBasis").GetArrayLength() > 0);
         });
+    }
+
+    /// <summary>拒絕 v2 巢狀法規欄位重複或來源取消教會確認，保護 parser 與資料端只讀取無歧義暫定規則。</summary>
+    [Fact]
+    public void LeaveSeed_V2DuplicateNestedFieldOrMissingConfirmationFailsClosed()
+    {
+        var v2 = Encoding.UTF8.GetString(ReadEmbeddedSource());
+        var duplicateField = ReplaceOnceOrdinal(v2, "\"days\": 14", "\"days\": 14, \"days\": 30");
+        var missingConfirmation = ReplaceOnceOrdinal(v2, "\"churchConfirmationRequired\": true",
+            "\"churchConfirmationRequired\": false");
+
+        Assert.NotEqual(v2, duplicateField);
+        Assert.Throws<InvalidDataException>(() => LeaveTypeDefaults.Parse(Encoding.UTF8.GetBytes(duplicateField)));
+        Assert.Throws<InvalidDataException>(() => LeaveTypeDefaults.Parse(Encoding.UTF8.GetBytes(missingConfirmation)));
     }
 
     /// <summary>錯誤資格、擅自標為生效或插入額度欄位都不能進入初始化權威。</summary>
@@ -92,7 +107,7 @@ public sealed class LeaveTypeDefaultsTests
             "\"rules\":{", "\"rules\":{\"minimumMinutes\":60,"))));
     }
 
-    /// <summary>固定 v1 暫定範本可送入冪等 seed 權威，但不得被標為已確認或作為有效選項。</summary>
+    /// <summary>固定 v2 暫定範本可送入冪等 seed 權威，但不得被標為已確認或作為有效選項。</summary>
     [Fact]
     public async Task Initialize_ProvisionalTemplateCallsAuthorityWithoutPromotingRules()
     {
@@ -102,7 +117,7 @@ public sealed class LeaveTypeDefaultsTests
         await defaults.InitializeAsync(new LeaveActorScope(Guid.NewGuid(), Guid.NewGuid()), CancellationToken.None);
 
         Assert.Equal(1, authority.Calls);
-        Assert.Equal(6, authority.Templates.Count);
+        Assert.Equal(9, authority.Templates.Count);
         Assert.All(authority.Templates, template =>
             Assert.Equal(LeaveTypeDefaultStatus.PendingChurchConfirmation, template.Rules.Status));
     }
@@ -111,6 +126,17 @@ public sealed class LeaveTypeDefaultsTests
     private static byte[] Catalog(params string[] rows) => Encoding.UTF8.GetBytes(
         "{\"schemaVersion\":1,\"source\":{\"document\":\"fixture\",\"templateVersion\":1,\"status\":\"provisional\",\"churchConfirmationRequired\":true,\"entitlementValues\":\"pending-church-confirmation\"},\"rows\":[" +
         string.Join(",", rows) + "]}");
+
+    /// <summary>以單一 owner 暫存固定內嵌資源，回傳獨立位元組後立即釋放原始串流。</summary>
+    private static byte[] ReadEmbeddedSource()
+    {
+        using var stream = typeof(LeaveTypeDefaults).Assembly.GetManifestResourceStream(
+            "SpeechMessageProducts.GoodShepherd.Core.Leave.leave-types.json")
+            ?? throw new InvalidOperationException("The GS-D8 provisional template resource is missing.");
+        using var source = new MemoryStream();
+        stream.CopyTo(source);
+        return source.ToArray();
+    }
 
     /// <summary>測試用序數替換，避免依目前文化比對 JSON 欄名或值。</summary>
     private static string ReplaceOnceOrdinal(string source, string oldValue, string newValue)

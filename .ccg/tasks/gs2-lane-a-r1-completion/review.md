@@ -74,3 +74,10 @@ Release 方案建置 0 警告／0 錯誤；線 C 安全入口逐一執行 27 個
 線 B 的安全入口重驗指出 ReserveAsync_TwoEventsCompetingForMonthFence_OnlyOneTransactionCommits 曾觀察到兩個合成交易都提交，原回執 TRX SHA-256 6CDB0CA14C3BBC584708696A3FB68C166FC73A58452B38DBAC527D9BE98D204D。根因是 Scenario.Apply 的 RowVersion 比對與集合更新未以同步原語形成單一原子操作，測試替身不符合要模擬的 Dataverse CAS 契約。已用案例私有 transaction gate 包住 compare-and-apply，沒有改動產品 adapter。線 C 安全入口定向該案例連續 20／20 通過；回執 C:/ProgramData/SpeechMessage/evidence/gs2/G4-3/cas-fixture-20261212/repeated/summary.json，SHA-256 B58DB7D68C88007B001CBBFDBE2F7D8206B7F409F4A17B5777B1937185AAB773。
 
 修正後 Release 全方案 27 專案、32 TRX，16,658 通過／42 略過／0 失敗；建置 67 個既有警告、0 錯誤。逐 TRX 證據見 C:/ProgramData/SpeechMessage/evidence/gs2/G4-3/cas-fixture-20261212/full-gate/summary.json，SHA-256 9F660760FEE86A22C3F91E713ABDF5038B15E7BA21A6E8EA68AD07B8D50BABC4。外部雙模型審查因供應商額度不足未完成。
+## 2026-12-12 20:14 Asia/Taipei (UTC+08:00) G3-4 GS-D8 v2 本地審查
+
+- parser 僅接受固定 GS-D8 v1／v2 provenance，遞迴拒絕重複 JSON 欄名；v2 row 必須為版本 2、new_isemployee=true 範本條件、provisional 且要求教會確認。額度數值只作原文持久化，未進入計算或選項。
+- D365 adapter 仍要求 F8、測試組織、同教會 scope、Published metadata 及 Active alternate key，既有同鍵內容只讀比較，不覆寫；交易回覆遺失按原鍵讀回。測試替身驗證九筆同交易、原鍵恢復及 F8 拒絕零租約。
+- 線 C 安全入口定向結果為 Core net10.0 9／9、net48 9／9、Web adapter 5／5。文件守門 3,383／0，`git diff --check` 通過，C# UTF-8 無 BOM／CRLF／末尾 CRLF 通過。
+- 外部雙模型審查因供應商額度不足未完成。依使用者指示未呼叫 Gemini、Claude、codeagent-wrapper 或 dual-model runner，未標記為通過。
+- 未執行 D365／銀行／LINE、種子寫入或 LiveGS2。CR-A-012／016 欄鍵與同交易證據仍未讀回，不能標示已接 D365。
