@@ -36,7 +36,7 @@ internal static class SchemaAddOnlyScope
             throw Invalid();
     }
 
-    /// <summary>要求即時重算的 plan 僅含 schema 清冊上明列的新增欄位、lookup、替代鍵及既有元件納入。</summary>
+    /// <summary>要求即時重算的 plan 僅含清冊明列的新增欄位、lookup、替代鍵及其方案納入操作。</summary>
     internal static void RequireOnlyAdditions(SchemaPlan plan, SchemaDefinition definition, bool requireOperations = true)
     {
         ArgumentNullException.ThrowIfNull(plan);
@@ -51,6 +51,10 @@ internal static class SchemaAddOnlyScope
             throw Invalid();
 
         var entities = definition.Entities.ToDictionary(entity => entity.LogicalName, StringComparer.Ordinal);
+        var createOperations = plan.Operations
+            .Where(operation => operation is { Kind: "CreateAttribute" or "CreateLookup" or "CreateKey" })
+            .Select(operation => operation.Kind + ":" + operation.Entity + ":" + operation.Name)
+            .ToHashSet(StringComparer.Ordinal);
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var operation in plan.Operations)
         {
@@ -79,13 +83,23 @@ internal static class SchemaAddOnlyScope
                         throw Invalid();
                     break;
                 case "IncludeAttribute":
-                    if (operation.Id == Guid.Empty || !entity.Fields.Any(field => field.LogicalName == operation.Name))
+                {
+                    var field = entity.Fields.SingleOrDefault(item => item.LogicalName == operation.Name);
+                    var createKind = field?.Type == "lookup" ? "CreateLookup" : "CreateAttribute";
+                    var isNewComponent = createOperations.Contains(createKind + ":" + operation.Entity + ":" + operation.Name);
+                    // 新欄尚無 component id 時，planner 會先 Create 再以空 id Include；既有欄納入則必須帶已讀回 id。
+                    if (field is null || isNewComponent != (operation.Id == Guid.Empty))
                         throw Invalid();
                     break;
+                }
                 case "IncludeKey":
-                    if (operation.Id == Guid.Empty || !entity.Keys.Any(key => key.LogicalName == operation.Name))
+                {
+                    var isNewComponent = createOperations.Contains("CreateKey:" + operation.Entity + ":" + operation.Name);
+                    // 新替代鍵的 component id 由 CreateKey 回傳；既有鍵納入必須攜帶已發布的正式 id。
+                    if (!entity.Keys.Any(key => key.LogicalName == operation.Name) || isNewComponent != (operation.Id == Guid.Empty))
                         throw Invalid();
                     break;
+                }
                 default:
                     throw Invalid();
             }

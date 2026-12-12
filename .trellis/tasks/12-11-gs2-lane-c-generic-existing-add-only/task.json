@@ -28,6 +28,6 @@
     "d365/schema/cr-a-014-billing.schema.json",
     "wp-reports/GS2-C-CR-A-014-G4-1-失敗後讀回對帳-20261211.md"
   ],
-  "notes": "CR-A-014 Published verify=0、after export 已對帳且原 plan 不重送。共用 add-only scope 與 apply fault request/detail receipt 已完成本地 Release 測試，完整 Deployment.Tests 4,228 通過／42 略過／0 失敗。外部雙模型審查因供應商額度不足未完成，尚未提交或整合。"
+  "notes": "CR-A-011 既有兩表十四個結構元件已 Published，fresh plan 0、SDK verify 0。共用只新增守門及整數投影已回歸，Deployment.Tests 4,230 通過／42 略過／0 失敗。外部雙模型審查因供應商額度不足未完成。",
   "meta": {}
 }

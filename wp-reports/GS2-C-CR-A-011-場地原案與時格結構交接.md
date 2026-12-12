@@ -44,3 +44,12 @@ Apply exit 1，診斷為 `System.IO.FileNotFoundException`，安全事件位置 
 - 對照本機部署操作目錄，plan 操作目錄含 schema-plan.json／schema-plan.md；apply 時段 19:42:20 建立的專屬目錄目前為空。ApplyCore 程式順序是在所有讀取與 plan 重驗後，先寫 before-metadata.json 及完整 UI metadata baseline，之後才送第一個 D365 結構寫入。現存證據只把故障範圍收斂到首寫前的本機證據保存／讀回區段；空目錄無法區分首檔建立、後續基線寫入或 SHA 讀回，也不能證明實際缺失路徑或確切失敗語句。
 - before／after metadata SHA-256 相同及 625 實體讀回仍證明本次沒有 D365 結構變更。未重試 apply，未重用舊 plan；CR-A-011 仍需取得檔案系統呼叫來源或可重現的失敗階段，並完成回復路徑驗證後才可續辦。
 - 外部雙模型審查因供應商額度不足未完成，維持未完成狀態。
+
+## 2026-12-12 07:58 Asia/Taipei (UTC+08:00)｜既有兩表 Published 讀回
+
+前次既有表 apply 回 InvalidDataException。後續快照已包含 13 欄及預約替代鍵。舊投影省略 CR-A-011 九個 Integer 欄位的上下限，使部署工具將已建立的欄位誤判為結構差異。補齊投影並回歸後，2026-12-12 07:54:32–07:58:22 持 test-env-d365.lock 執行 goodshepherd20 唯讀 export、fresh plan、SDK verify，三步皆 exit 0，0 操作、0 pending keys，結束自動釋放鎖。本輪未重新送出 apply，也未寫業務資料。
+
+- 兩表皆 UserOwned、Audit=true、optimistic concurrency=true。new_venue 六欄及 new_venuebooking 七欄逐欄 metadata ID、型別、RequiredLevel、字串長度與數值範圍收錄於 published-readback.json。new_needsapproval 讀回 Boolean。new_originalrequestid 與 new_approvalversion 分別為必填 String(36) 與 String(19)。
+- new_ak_venue(new_code,new_tenantid) 與 new_ak_venuebooking(new_requestkey) 均 Active。new_venueintent 在 fresh Published 匯出中仍不存在，CR-A-011 保留已排入 phase 11，等待新實體的只新增 plan／發布及讀回。G3-2 writer 仍需原 F8／F9 同交易與實機證據。
+- 已發布 metadata SHA-256 6BBD7D537927A4EBC293CF7761DD1CBCCDDD287705F6AFF3DE96B0A84B1C7341，計畫檔 SHA-256 04ECE3ECB8385C211DE305E8DABB9E96B5063F873CD82B9F9FD7827D868D06C1，具名回執 SHA-256 01B130BA0ACC777DF011877A02B91272A3E7518B1397137D7F235E308AEE3768。原件目錄 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/cr-a-011-verify-20261212-075432/。
+- Deployment.Tests Release 4,230 通過、42 略過、0 失敗，TRX SHA-256 22F420B9EA43AD15848F6D321619B846B11D0D606A1E7D08127BFFD9B9862189。外部雙模型審查因供應商額度不足未完成。

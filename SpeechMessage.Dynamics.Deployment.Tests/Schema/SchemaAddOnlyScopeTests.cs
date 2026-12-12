@@ -55,7 +55,10 @@ public sealed class SchemaAddOnlyScopeTests
             [
                 new SchemaOperation("CreateAttribute", "new_billingperiod", "new_timezoneid", Guid.Empty),
                 new SchemaOperation("CreateLookup", "new_billingperiod", "new_tenantid", Guid.Empty),
-                new SchemaOperation("CreateKey", "new_gs2billingjob", "new_ak_gs2billingjob_jobkey", Guid.Empty)
+                new SchemaOperation("CreateKey", "new_gs2billingjob", "new_ak_gs2billingjob_jobkey", Guid.Empty),
+                new SchemaOperation("IncludeAttribute", "new_billingperiod", "new_timezoneid", Guid.Empty),
+                new SchemaOperation("IncludeAttribute", "new_billingperiod", "new_tenantid", Guid.Empty),
+                new SchemaOperation("IncludeKey", "new_gs2billingjob", "new_ak_gs2billingjob_jobkey", Guid.Empty)
             ]
         };
         plan = plan with { Sha256 = SchemaFiles.HashValue(plan) };
@@ -68,6 +71,22 @@ public sealed class SchemaAddOnlyScopeTests
         Assert.Throws<InvalidDataException>(() => SchemaAddOnlyScope.RequireOnlyAdditions(plan with
         {
             Operations = [new SchemaOperation("CreateAttribute", "new_billingperiod", "new_unapproved", Guid.Empty)]
+        }, definition));
+        Assert.Throws<InvalidDataException>(() => SchemaAddOnlyScope.RequireOnlyAdditions(plan with
+        {
+            Operations = [new SchemaOperation("IncludeAttribute", "new_billingperiod", "new_dueon", Guid.Empty)]
+        }, definition));
+        Assert.Throws<InvalidDataException>(() => SchemaAddOnlyScope.RequireOnlyAdditions(plan with
+        {
+            Operations = [new SchemaOperation("IncludeKey", "new_billingperiod", "new_ak_billingperiod", Guid.Empty)]
+        }, definition));
+        Assert.Throws<InvalidDataException>(() => SchemaAddOnlyScope.RequireOnlyAdditions(plan with
+        {
+            Operations = [new SchemaOperation("IncludeAttribute", "new_billingperiod", "new_timezoneid", Guid.NewGuid())]
+        }, definition));
+        Assert.Throws<InvalidDataException>(() => SchemaAddOnlyScope.RequireOnlyAdditions(plan with
+        {
+            Operations = [new SchemaOperation("IncludeKey", "new_gs2billingjob", "new_ak_gs2billingjob_jobkey", Guid.NewGuid())]
         }, definition));
         Assert.Throws<InvalidDataException>(() => SchemaAddOnlyScope.RequireOnlyAdditions(plan with
         {
@@ -144,6 +163,20 @@ public sealed class SchemaAddOnlyScopeTests
         Assert.Throws<InvalidDataException>(() => SchemaFiles.Validate(changed));
     }
 
+    /// <summary>CR-A-011 的兩張既有表候選只經共用 add-only scope 載入，不能帶入 new_venueintent 新表。</summary>
+    [Fact]
+    public void CrA011ExistingTablesSchema_LoadsOnlyDeclaredExistingEntities()
+    {
+        var path = Path.Combine(DeploymentCli.FindRepositoryRoot(), "d365", "schema", "cr-a-011-venue-booking-existing.schema.json");
+        var definition = SchemaFiles.LoadChangeOrder(path);
+
+        Assert.Equal("CR-A-011", definition.ChangeOrderId);
+        Assert.Equal("goodshepherd20", definition.Organization);
+        Assert.Equal(2, definition.Entities.Count);
+        Assert.All(definition.Entities, entity => Assert.False(entity.IsNew));
+        Assert.Equal(13, definition.Entities.Sum(entity => entity.Fields.Count));
+        Assert.Single(definition.Entities.Single(entity => entity.LogicalName == "new_venuebooking").Keys);
+    }
     /// <summary>apply fault 回執保存 request 類型及非秘密 detail，並遮罩敏感 assignment 與 bearer 值。</summary>
     [Fact]
     public void ApplyFailureEvidence_PreservesRequestAndRedactsSecrets()
