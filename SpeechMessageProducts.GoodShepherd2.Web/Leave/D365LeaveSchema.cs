@@ -3,8 +3,8 @@
  *
  * 目的與定位：集中 G3-4 D365 adapter 使用的 Published metadata 閘門，避免差勤讀寫程式各自猜測欄型或鍵狀態。
  * 主要流程：每次取得固定 goodshepherd20 SDK lease 後，讀回每張必要實體的 Primary ID／Name、Owner、Audit、
- * 樂觀並行、欄位型別／RequiredLevel、Lookup target、參照端唯一關聯及明訂的刪除限制與 Active key 欄序；
- * 任一 Published 關聯不存在、重複或端點不符時，在業務資料列查詢與交易前拒絕。
+ * 樂觀並行、欄位型別／RequiredLevel、Lookup target、子端與參照端同一關聯身份及明訂的刪除限制與 Active key 欄序；
+ * 任一 Published 關聯不存在、重複、雙端 ID／名稱不同或端點不符時，在業務資料列查詢與交易前拒絕。
  * 暫定的 CR-A-012／016 欄位及 Choice 值只描述線 A adapter 的預期契約，Published 讀回未到時固定 fail closed。
  * 使用邊界與隔離：本類只在單次 SDK 操作內使用，沒有 metadata cache、跨組織狀態或資料列；連線與 lease 由呼叫端唯一擁有。
  * 失敗處理與驗證：缺欄、型別／長度／target 不符、鍵未 Active、欄序漂移或回應不完整都拋固定安全例外，
@@ -215,8 +215,8 @@ internal static class D365LeaveSchema
                 : ReadRelationshipEntity(service, parentName));
 
         foreach (var requirement in RequiredRelationships)
-            RequireLookupRelationship(relationshipParents[requirement.Parent], requirement.Child, requirement.Attribute,
-                requirement.Delete);
+            RequireLookupRelationship(byName[requirement.Child], relationshipParents[requirement.Parent],
+                requirement.Attribute, requirement.Delete);
     }
 
     /// <summary>正 Int64 版次使用 19 位固定補零字串，與 Dataverse RowVersion 分別核對。</summary>
@@ -238,7 +238,7 @@ internal static class D365LeaveSchema
     private static EntityMetadata ReadEntity(IOrganizationService service, string name)
     {
         var filters = EntityFilters.Entity | EntityFilters.Attributes;
-        if (name is Account or Contact || RequiredRelationships.Any(relationship => relationship.Parent == name))
+        if (RequiredRelationships.Any(relationship => relationship.Parent == name || relationship.Child == name))
             filters |= EntityFilters.Relationships;
 
         if (service.Execute(new RetrieveEntityRequest
@@ -292,17 +292,28 @@ internal static class D365LeaveSchema
     }
 
     /// <summary>要求 Lookup 欄與目標端都發布同一筆具識別的關聯，並核對變更單明訂的刪除限制。</summary>
-    internal static void RequireLookupRelationship(EntityMetadata referencedEntity, string referencingEntity,
+    internal static void RequireLookupRelationship(EntityMetadata referencingEntity, EntityMetadata referencedEntity,
         string referencingAttribute, CascadeType? expectedDelete = null)
     {
-        var relationships = referencedEntity.OneToManyRelationships?.Where(relationship =>
-            relationship?.ReferencingEntity == referencingEntity &&
+        var parentRelationships = referencedEntity.OneToManyRelationships?.Where(relationship =>
+            relationship?.ReferencingEntity == referencingEntity.LogicalName &&
             relationship.ReferencingAttribute == referencingAttribute).Take(2).ToArray();
-        if (relationships is not [{ } relationship] || relationship.MetadataId is not { } relationshipId ||
-            relationshipId == Guid.Empty || string.IsNullOrWhiteSpace(relationship.SchemaName) ||
-            relationship.ReferencedEntity != referencedEntity.LogicalName ||
-            relationship.ReferencedAttribute != referencedEntity.PrimaryIdAttribute ||
-            expectedDelete is { } delete && relationship.CascadeConfiguration?.Delete != delete)
+        var childRelationships = referencingEntity.ManyToOneRelationships?.Where(relationship =>
+            relationship?.ReferencingEntity == referencingEntity.LogicalName &&
+            relationship.ReferencingAttribute == referencingAttribute).Take(2).ToArray();
+        if (parentRelationships is not [{ } parentRelationship] ||
+            childRelationships is not [{ } childRelationship] ||
+            parentRelationship.MetadataId is not { } relationshipId || relationshipId == Guid.Empty ||
+            childRelationship.MetadataId != relationshipId ||
+            string.IsNullOrWhiteSpace(parentRelationship.SchemaName) ||
+            childRelationship.SchemaName != parentRelationship.SchemaName ||
+            parentRelationship.ReferencedEntity != referencedEntity.LogicalName ||
+            parentRelationship.ReferencedAttribute != referencedEntity.PrimaryIdAttribute ||
+            childRelationship.ReferencedEntity != referencedEntity.LogicalName ||
+            childRelationship.ReferencedAttribute != referencedEntity.PrimaryIdAttribute ||
+            childRelationship.ReferencingEntity != referencingEntity.LogicalName ||
+            childRelationship.ReferencingAttribute != referencingAttribute ||
+            expectedDelete is { } delete && parentRelationship.CascadeConfiguration?.Delete != delete)
             throw new LeavePersistenceContractException();
     }
 

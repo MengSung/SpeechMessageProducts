@@ -84,14 +84,15 @@ public sealed class D365LeaveAuthorityTests
         lease.Verify(value => value.Dispose(), Times.Never);
     }
 
-    /// <summary>Lookup 欄位只有單一、具正式 ID 且雙端目標一致的 Published 關聯時才接受明訂的刪除限制。</summary>
+    /// <summary>子端 ManyToOne 與參照端 OneToMany 同時具有相同正式關聯身份時才接受明訂刪除限制。</summary>
     [Fact]
     public void RequireLookupRelationship_ValidDualEndpointAndDeleteRestriction_Accepts()
     {
         var relationship = Relationship(CascadeType.Restrict);
         var parent = ReferenceEntity([relationship]);
+        var child = ReferencingEntity([Relationship(CascadeType.Restrict)]);
 
-        D365LeaveSchema.RequireLookupRelationship(parent, "new_leaveattachment", "new_tenantid", CascadeType.Restrict);
+        D365LeaveSchema.RequireLookupRelationship(child, parent, "new_tenantid", CascadeType.Restrict);
     }
 
     /// <summary>差勤 Lookup 必須只有核定目標，不能因另含第二個實體目標而繞過關聯端點檢查。</summary>
@@ -103,27 +104,37 @@ public sealed class D365LeaveAuthorityTests
         D365LeaveSchema.RequireLookup(LookupEntity("account"), "new_tenantid", "account", required: true);
     }
 
-    /// <summary>缺失、重複、端點漂移或明訂刪除限制不符皆 fail closed，避免未核驗關聯啟用正式差勤寫入。</summary>
+    /// <summary>缺任一端、重複、雙端身份／端點漂移或明訂刪除限制不符皆 fail closed。</summary>
     [Fact]
     public void RequireLookupRelationship_UnverifiedOrDriftedRelationship_Rejects()
     {
         Assert.Throws<LeavePersistenceContractException>(() => D365LeaveSchema.RequireLookupRelationship(
-            ReferenceEntity([]), "new_leaveattachment", "new_tenantid", CascadeType.Restrict));
+            ReferencingEntity([Relationship(CascadeType.Restrict)]), ReferenceEntity([]), "new_tenantid", CascadeType.Restrict));
         Assert.Throws<LeavePersistenceContractException>(() => D365LeaveSchema.RequireLookupRelationship(
+            ReferencingEntity([Relationship(CascadeType.Restrict)]),
             ReferenceEntity([Relationship(CascadeType.Restrict), Relationship(CascadeType.Restrict)]),
-            "new_leaveattachment", "new_tenantid", CascadeType.Restrict));
+            "new_tenantid", CascadeType.Restrict));
         Assert.Throws<LeavePersistenceContractException>(() => D365LeaveSchema.RequireLookupRelationship(
+            ReferencingEntity([Relationship(CascadeType.Restrict, referencedAttribute: "name")]),
             ReferenceEntity([Relationship(CascadeType.Restrict, referencedAttribute: "name")]),
-            "new_leaveattachment", "new_tenantid", CascadeType.Restrict));
+            "new_tenantid", CascadeType.Restrict));
         Assert.Throws<LeavePersistenceContractException>(() => D365LeaveSchema.RequireLookupRelationship(
+            ReferencingEntity([Relationship(CascadeType.Restrict, referencedEntity: "contact")]),
             ReferenceEntity([Relationship(CascadeType.Restrict, referencedEntity: "contact")]),
-            "new_leaveattachment", "new_tenantid", CascadeType.Restrict));
+            "new_tenantid", CascadeType.Restrict));
         Assert.Throws<LeavePersistenceContractException>(() => D365LeaveSchema.RequireLookupRelationship(
+            ReferencingEntity([Relationship(CascadeType.Restrict, relationshipId: Guid.Empty)]),
             ReferenceEntity([Relationship(CascadeType.Restrict, relationshipId: Guid.Empty)]),
-            "new_leaveattachment", "new_tenantid", CascadeType.Restrict));
+            "new_tenantid", CascadeType.Restrict));
         Assert.Throws<LeavePersistenceContractException>(() => D365LeaveSchema.RequireLookupRelationship(
-            ReferenceEntity([Relationship(CascadeType.Cascade)]),
-            "new_leaveattachment", "new_tenantid", CascadeType.Restrict));
+            ReferencingEntity([]), ReferenceEntity([Relationship(CascadeType.Restrict)]),
+            "new_tenantid", CascadeType.Restrict));
+        Assert.Throws<LeavePersistenceContractException>(() => D365LeaveSchema.RequireLookupRelationship(
+            ReferencingEntity([Relationship(CascadeType.Restrict, relationshipId: Guid.Parse("44444444-4444-4444-8444-444444444444"))]),
+            ReferenceEntity([Relationship(CascadeType.Restrict)]), "new_tenantid", CascadeType.Restrict));
+        Assert.Throws<LeavePersistenceContractException>(() => D365LeaveSchema.RequireLookupRelationship(
+            ReferencingEntity([Relationship(CascadeType.Cascade)]), ReferenceEntity([Relationship(CascadeType.Cascade)]),
+            "new_tenantid", CascadeType.Restrict));
     }
 
     /// <summary>只建立使用 synthetic service 的 authority，管理器與服務生命週期由單一測試案例擁有。</summary>
@@ -185,6 +196,14 @@ public sealed class D365LeaveAuthorityTests
         var metadata = new EntityMetadata { LogicalName = "account" };
         SetMetadata(metadata, nameof(EntityMetadata.PrimaryIdAttribute), "accountid");
         SetMetadata(metadata, nameof(EntityMetadata.OneToManyRelationships), relationships);
+        return metadata;
+    }
+
+    /// <summary>建立子實體 ManyToOne 投影，供雙端關聯缺失與身份漂移故障注入。</summary>
+    private static EntityMetadata ReferencingEntity(OneToManyRelationshipMetadata[] relationships)
+    {
+        var metadata = new EntityMetadata { LogicalName = "new_leaveattachment" };
+        SetMetadata(metadata, nameof(EntityMetadata.ManyToOneRelationships), relationships);
         return metadata;
     }
 
