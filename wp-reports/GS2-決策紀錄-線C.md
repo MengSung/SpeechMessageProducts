@@ -90,3 +90,5 @@
 2026-12-12 14:25 Asia/Taipei (UTC+08:00)｜依本輪目標續行，STOP-002 因安全入口回歸7/7不再阻擋；平台獨立對帳列第二輪待補。CR-A-018 首次拒絕為鎖wp與清冊G2-5不符，確認SDK前拒絕，以正確鎖參數續辦。
 
 2026-12-12 15:38 Asia/Taipei (UTC+08:00)｜CR-B-010 清冊已加至共用 add-only 路由，使用 14:53 Published 快照作離線預檢 2／2、0 pending key，定向安全測試 28／28 通過。此不代表 Published 讀回；ProgramData 操作鎖在目前命令政策下無法建立，未 fresh export／apply。CR-B-009 新 Lookup Audit 缺口仍保留，先續不依賴該缺口的清冊。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-12 16:05 Asia/Taipei (UTC+08:00)｜查核 CR-B-009／CR-B-014 Lookup Audit 路徑。CreateOneToManyRequest 建立 Lookup 時已送 Audit=true，D365 Published readback 仍為 false；官方 SDK 以 UpdateAttributeRequest 變更現存欄位稽核。沒有符合禁止 Update 的補正方法，相關 scope 保留前置阻擋，其餘清冊繼續。外部雙模型審查因供應商額度不足未完成。

@@ -160,3 +160,8 @@ STOP-002 維持待處理。兩單前後匯出、操作鎖範圍與失敗證據�
 
 - 共同安全啟動器串行執行 Deployment.Tests `F12Parent` 定向測試，43 通過、6 略過、0 失敗；六個正式環境證據閘門仍因環境變數未設定而跳過，沒有計入通過。Platform.Plugins.Tests `F12Parent` 為 56／56 通過，全部為離線合成測試。
 - 未取得正式 plugin entry point、有效 D365 權限、獨立時鐘、同步交易／回滾或新的 Published readback；沒有連線或發布。詳見 `wp-reports/GS2-C-CX034-F12-第一輪接線回執.md`。外部雙模型審查仍因供應商額度不足未完成。
+
+## 2026-12-12 16:05 Asia/Taipei (UTC+08:00) Lookup Audit 發布路徑查核
+
+- CR-A-011 在 goodshepherd20 的新 Lookup request 帶 `IsAuditEnabled=true`，但 Published metadata 讀回為 false。依 Microsoft SDK 文件，Lookup 建立走 `CreateOneToManyRequest`，既有欄位定義變更走 `UpdateAttributeRequest`。此變更單禁止 Update，因此 CR-B-009／CR-B-014 的含 Lookup 部分沒有可用的只新增補正路徑，維持未 apply。
+- 此為工具／服務端限制查核，不放寬欄級 Audit，也不重播 D365 寫入。CR-B-010 等不受此 Lookup 缺口影響的變更單照佇列續行。外部雙模型審查仍因供應商額度不足未完成。
