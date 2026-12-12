@@ -3,7 +3,7 @@
 目的與定位：替好牧人 2.0 的 CX-034 父 Action 驗證 V2 分派、真實 Xrm 交易轉接器和正式
 SDK 請求之間的接合。此離線測試使用合成組織及原案，不提供 D365 實機同步交易或清理資格。
 主要流程：同一父次借用一次合成 SDK 交易。確認案例在旗標 CAS 並讀回新版後注入最後保留寫入
-故障，另驗 Claim 之後缺已提交時鐘時不變更帳戶。清理案例在原帳戶帶版本刪除後故意使清冊基線失敗。正向控制用相同接線核對回執及終態。原案測試隔離核定清冊與 SDK 案件列，注入版本、核驗及查詢故障，確認首寫前拒絕且沒有回執。
+故障，另驗 Claim 之後缺已提交時鐘時不變更帳戶。清理案例在原帳戶帶版本刪除後故意使清冊基線失敗。正向控制用相同接線核對回執及終態。原案測試隔離核定清冊與 SDK 案件列，注入實際服務身分、原操作者、回合、版次、核驗及查詢故障，確認首寫前拒絕且沒有回執。
 使用邊界與維護：以一次案例獨占的資料快照模擬提交，失敗即丟棄候選，再從獨立的合成唯讀
 服務讀回原保留、版本、旗標及同頻道另一教會。該教會只為合成對照，不測 LINE 副作用。
 本檔不建立平台租約、連線、背景工作或真實個資，測試結束後不保留任何實體參照或快照。
@@ -12,6 +12,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
@@ -30,6 +31,7 @@ public sealed class F12ParentSdkTransactionRollbackTests
     private const string AccountTable = "account";
     private const string ConfirmMessage = "new_F12ConfirmReservedAccount";
     private const string FinishMessage = "new_F12FinishReservedCleanup";
+    private static readonly string[] ExpectedAuthorizationReads = ["whoami", "grant", "original"];
     private static readonly string[] ExpectedConfirmPath =
     [
         "claim", "reservation-read", "fence", "reservation-read", "flag", "flag-read", "receipt"
@@ -135,6 +137,65 @@ public sealed class F12ParentSdkTransactionRollbackTests
         if (failure == "timeout") Assert.Same(authority.OriginalFault, error);
         else Assert.IsType<InvalidOperationException>(error);
         Assert.Equal(failure is "wrong-round" or "wrong-code" ? 0 : 1, authority.OriginalReads);
+        Assert.Empty(owner.ConfirmPath);
+        Assert.Empty(context.OutputParameters);
+        AssertOriginalRows(owner, row, other);
+    }
+
+    /// <summary>經真正的 V2 組合入口讀持久回合及 SDK 身分。變造任何權威值均在原案查詢或首筆寫入前拒絕。</summary>
+    [Theory]
+    [InlineData("valid")]
+    [InlineData("wrong-service-user")]
+    [InlineData("wrong-service-org")]
+    [InlineData("missing")]
+    [InlineData("duplicate")]
+    [InlineData("partial")]
+    [InlineData("foreign-app")]
+    [InlineData("wrong-code")]
+    [InlineData("old-version")]
+    [InlineData("unpadded-version")]
+    [InlineData("wrong-executor")]
+    [InlineData("wrong-operator")]
+    [InlineData("wrong-round")]
+    [InlineData("disabled")]
+    [InlineData("missing-retain")]
+    [InlineData("wrong-retain-type")]
+    [InlineData("out-of-range-retain")]
+    [InlineData("wrong-purpose")]
+    [InlineData("wrong-reviewer")]
+    [InlineData("unknown-sdk")]
+    public void Confirm_Binds_Persisted_Grant_And_Actual_Sdk_Principal(string failure)
+    {
+        var row = Reservation(cleaning: false);
+        var other = OtherAccount();
+        var owner = new SyntheticTransaction(row, other);
+        var context = RootContext(ConfirmMessage, row, Guid.NewGuid());
+        var authority = new RoundEvidence(row, owner, baselineMatches: true);
+
+        var result = Record.Exception(() => owner.Run(context, row.Authorization, authority, failReceipt: false,
+            persistedGrant: failure));
+
+        if (failure == "valid")
+        {
+            Assert.Null(result);
+            Assert.Equal(row.Authorization.Round.ToString("D"), context.OutputParameters["RoundId"]);
+            Assert.Equal(row.Account!.Id.ToString("D"), context.OutputParameters["AccountId"]);
+            Assert.Equal(1, authority.OriginalReads);
+            Assert.Equal(ExpectedAuthorizationReads, owner.AuthorizationReads);
+            Assert.Equal(F12State.Confirmed, F12ReservationProjection.Read(owner.OpenReadback()
+                .Retrieve(ReservationTable, row.Id, new ColumnSet())).State);
+            return;
+        }
+
+        if (failure == "unknown-sdk") Assert.Same(authority.OriginalFault, result);
+        else Assert.IsType<InvalidOperationException>(result);
+        string[] expectedReads = failure switch
+        {
+            "wrong-service-user" or "wrong-service-org" => ["whoami"],
+            "wrong-reviewer" => ExpectedAuthorizationReads,
+            _ => ["whoami", "grant"],
+        };
+        Assert.Equal(expectedReads, owner.AuthorizationReads);
         Assert.Empty(owner.ConfirmPath);
         Assert.Empty(context.OutputParameters);
         AssertOriginalRows(owner, row, other);
@@ -304,6 +365,9 @@ public sealed class F12ParentSdkTransactionRollbackTests
         /// <summary>只保存確認案例的固定寫入順序與必要讀回，避免用未到達故障點的拋出通過測試。</summary>
         internal List<string> ConfirmPath { get; } = new();
 
+        /// <summary>記錄權威讀取順序，證明租約身分錯誤時不讀取案件或產生回執。</summary>
+        internal List<string> AuthorizationReads { get; } = new();
+
         /// <summary>固定初始版本。先複製原保留與兩個正式帳戶，避免替身持有測試預期斷言的 SDK 實體。</summary>
         internal SyntheticTransaction(F12Reservation row, Entity other)
         {
@@ -321,7 +385,8 @@ public sealed class F12ParentSdkTransactionRollbackTests
         }
 
         /// <summary>在同一父次，將真 Xrm adapter 接進 V2 resolver。例外時只丟棄測試候選，並原樣外拋。</summary>
-        internal void Run(IPluginExecutionContext context, F12Authorization auth, RoundEvidence authority, bool failReceipt, bool missingClock = false)
+        internal void Run(IPluginExecutionContext context, F12Authorization auth, RoundEvidence authority, bool failReceipt,
+            bool missingClock = false, string? persistedGrant = null)
         {
             var pending = new Dictionary<Guid, Entity>(committed);
             candidate = pending;
@@ -334,6 +399,16 @@ public sealed class F12ParentSdkTransactionRollbackTests
                     var condition = Assert.Single(query.Criteria.Conditions);
                     Assert.Equal(2, query.TopCount);
                     Assert.Equal(ConditionOperator.Equal, condition.Operator);
+                    if (query.EntityName == "new_f12roundgrant")
+                    {
+                        Assert.NotNull(persistedGrant);
+                        AuthorizationReads.Add("grant");
+                        Assert.Equal("new_applicationguid", condition.AttributeName);
+                        Assert.False(query.ColumnSet.AllColumns);
+                        Assert.Contains("versionnumber", query.ColumnSet.Columns);
+                        Assert.Equal(authority.ApplicationId.ToString("D"), Assert.Single(condition.Values));
+                        return authority.ReadGrant(context.UserId, persistedGrant!);
+                    }
                     if (query.EntityName == "new_f12clockauthority")
                     {
                         Assert.Equal("new_name", condition.AttributeName);
@@ -348,6 +423,7 @@ public sealed class F12ParentSdkTransactionRollbackTests
                         Assert.Contains("new_verifychecklist", query.ColumnSet.Columns);
                         Assert.DoesNotContain("new_applicantlineid", query.ColumnSet.Columns);
                         Assert.False(query.ColumnSet.AllColumns);
+                        AuthorizationReads.Add("original");
                         return authority.ReadOriginal(id);
                     }
                     Assert.Equal(query.EntityName == ReservationTable ? reservationId : accountId, id);
@@ -375,8 +451,25 @@ public sealed class F12ParentSdkTransactionRollbackTests
                     .Returns<OrganizationRequest>(request => Update(pending, Assert.IsType<UpdateRequest>(request), failReceipt));
                 sdk.Setup(x => x.Execute(It.IsAny<DeleteRequest>()))
                     .Returns<OrganizationRequest>(request => Delete(pending, Assert.IsType<DeleteRequest>(request)));
-                F12ParentDispatch.RunV2(context, _ =>
-                    new F12Execution(auth, context.UserId, new F12XrmReservationTransaction(sdk.Object, context, auth, context.UserId, authority)));
+                if (persistedGrant is null)
+                    F12ParentDispatch.RunV2(context, _ =>
+                        new F12Execution(auth, context.UserId, new F12XrmReservationTransaction(sdk.Object, context, auth, context.UserId, authority)));
+                else
+                {
+                    sdk.Setup(x => x.Execute(It.IsAny<WhoAmIRequest>())).Returns(() =>
+                    {
+                        AuthorizationReads.Add("whoami");
+                        return new WhoAmIResponse
+                        {
+                            Results = new ParameterCollection
+                            {
+                                ["UserId"] = persistedGrant == "wrong-service-user" ? Guid.NewGuid() : context.UserId,
+                                ["OrganizationId"] = persistedGrant == "wrong-service-org" ? Guid.NewGuid() : context.OrganizationId,
+                            },
+                        };
+                    });
+                    F12ParentDispatch.RunV2WithPersistedGrant(context, sdk.Object, authority);
+                }
                 committed = pending;
             }
             finally
@@ -503,6 +596,9 @@ public sealed class F12ParentSdkTransactionRollbackTests
         public bool IsReady(IPluginExecutionContext context, F12Authorization authorization) =>
             context.OrganizationId == original.Authorization.OrganizationId && authorization == original.Authorization;
 
+        /// <summary>本案的唯一合成案件主鍵，供約束清冊單一查詢鍵。</summary>
+        internal Guid ApplicationId => original.Scope.ApplicationId;
+
         private readonly Guid reviewer = Guid.NewGuid();
         private readonly DateTime reviewedUtc = original.LastUtc.AddMinutes(-1);
 
@@ -511,6 +607,43 @@ public sealed class F12ParentSdkTransactionRollbackTests
 
         /// <summary>只用於同一次唯讀查詢的未知傳輸，不將其當成查無或重試。</summary>
         internal Exception OriginalFault { get; } = new TimeoutException("synthetic approval readback timeout");
+
+        /// <summary>用正式 SDK 欄型重現一列合成持久清冊。每一故障只改一個資料來源，不調整測試管線。</summary>
+        internal EntityCollection ReadGrant(Guid executor, string failure)
+        {
+            if (failure == "unknown-sdk") throw OriginalFault;
+            if (failure == "missing") return new EntityCollection();
+            var grant = new Entity("new_f12roundgrant", Guid.NewGuid())
+            {
+                RowVersion = "912",
+                ["statecode"] = new OptionSetValue(failure == "disabled" ? 1 : 0),
+                ["new_applicationguid"] = (failure == "foreign-app" ? Guid.NewGuid() : ApplicationId).ToString("D"),
+                ["new_applicationversion"] = failure switch
+                {
+                    "old-version" => 16.ToString("D19", CultureInfo.InvariantCulture),
+                    "unpadded-version" => original.Scope.ApplicationVersion,
+                    _ => 17.ToString("D19", CultureInfo.InvariantCulture),
+                },
+                ["new_code"] = failure == "wrong-code" ? "g002" : original.Scope.Code,
+                ["new_executorid"] = (failure == "wrong-executor" ? Guid.NewGuid() : executor).ToString("D"),
+                ["new_operatorid"] = (failure == "wrong-operator" ? Guid.NewGuid() : original.Authorization.Operator).ToString("D"),
+                ["new_roundguid"] = (failure == "wrong-round" ? Guid.NewGuid() : original.Authorization.Round).ToString("D"),
+                ["new_purpose"] = new OptionSetValue(failure == "wrong-purpose" ? 100000002 : 100000001),
+                ["new_reviewerguid"] = (failure == "wrong-reviewer" ? Guid.NewGuid() : reviewer).ToString("D"),
+                ["new_reviewversion"] = 3,
+                ["new_reviewedutc"] = DateTime.SpecifyKind(reviewedUtc, DateTimeKind.Unspecified),
+            };
+            if (failure != "missing-retain")
+                grant["new_retainbaseline"] = failure switch
+                {
+                    "wrong-retain-type" => false,
+                    "out-of-range-retain" => 2,
+                    _ => 0,
+                };
+            var result = new EntityCollection { MoreRecords = failure == "partial", Entities = { grant } };
+            if (failure == "duplicate") result.Entities.Add(grant);
+            return result;
+        }
 
         /// <summary>依獨立清冊回傳核准證據；按案例注入錯回合或錯代碼，與 SDK 案件投影保持分離。</summary>
         public F12OriginalApproval? AuthorizeOriginal(F12Authorization authorization, F12Scope scope) =>

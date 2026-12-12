@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：CX-034 受限 F12 父 Action 的持久層離線定義，供既有新增規劃器辨識候選。
-主要流程：核對 goodshepherd20 正式組織及原帳戶鍵，再產生兩張新表、帳戶影子欄、彩排基準保留識別及各自索引的新增計畫。保留識別使用正式帳戶 GUID 的 D 格式，舊列不回填。原模型及欄位不變。
+主要流程：核對 goodshepherd20 正式組織及原帳戶鍵，再產生三張新表、帳戶影子欄、彩排基準保留識別及各自索引的新增計畫。保留識別使用正式帳戶 GUID 的 D 格式，舊列不回填。原模型及欄位不變。
 使用邊界與維護：本檔只接收發布純值快照，不連線、不讀取資料列、持有金鑰或發送 SDK。候選與正式註冊、Server UTC、權限及清理 owner 仍須一併驗證。無全域可變資料，所有計畫隨單次呼叫擁有。
 */
 using System;
@@ -20,6 +20,7 @@ internal static class F12ReservationSchema
     private const string Account = "account";
     private const string Reservation = "new_f12reservation";
     private const string Clock = "new_f12clockauthority";
+    private const string RoundGrant = "new_f12roundgrant";
     private const string ShadowCode = "new_f12protectedcode";
     private const string ShadowKey = "new_ak_f12protectedcode";
 
@@ -122,6 +123,26 @@ internal static class F12ReservationSchema
             ],
             Keys = [Key("new_ak_f12app", "new_applicationguid"), Key("new_ak_f12code", "new_code"),
                 Key("new_ak_f12reservationop", "new_reserveoperation")]
+        },
+        new()
+        {
+            LogicalName = RoundGrant, DisplayName = "測試建戶回合核定", PluralName = "測試建戶回合核定",
+            PrimaryName = "new_name", IsNew = true, OwnershipType = "OrganizationOwned",
+            Audit = true, OptimisticConcurrency = true,
+            Fields =
+            [
+                Text("new_name", "核定清冊名稱", 100),
+                Text("new_applicationguid", "原案件正式識別", 36),
+                Text("new_applicationversion", "原案件正式版次", 19),
+                Text("new_code", "核定測試教會代碼", 4),
+                Text("new_executorid", "核定實際執行者", 36), Text("new_operatorid", "核定原始操作者", 36),
+                Text("new_roundguid", "核定回合正式識別", 36), Choice("new_purpose", "回合用途", "線 A 測試", "彩排", "壓力彩排"),
+                Text("new_reviewerguid", "原核准審核者正式識別", 36),
+                Number("new_reviewversion", "原核准審核版次") with { Minimum = 1 },
+                Time("new_reviewedutc", "原核准時間", true),
+                Number("new_retainbaseline", "保留彩排基準", maximum: 1),
+            ],
+            Keys = [Key("new_ak_f12roundgrant_application", "new_applicationguid")]
         },
         new()
         {

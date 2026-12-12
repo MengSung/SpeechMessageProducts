@@ -3,7 +3,7 @@
 目的與定位：將 CX-034 已驗形狀的 Xrm 父 Action 接至原保留交易與固定輸出。
 主要流程：透過伺服器提供的權威解析器驗證當次核定者、執行身分、組織和回合後，分派保留、建戶、確認及清理。
 完整同案權威結果存在後才把特定動詞的純值寫進平台輸出。任何拒絕需往上拋，由平台放棄同一同步事務。
-明確選取第 2 版入口時，整份強型別回執先轉換為傳輸形狀，再寫入平台輸出。
+明確選取第 2 版入口時，整份強型別回執先轉換為傳輸形狀，再寫入平台輸出。持久回合入口先讀同組織及實際 SDK 身分，再組合原交易與獨立的有效權限、時間和清理查證。
 使用邊界與維護：權威解析器由已核定登錄的外掛組合根提供，不能由 InputParameters、SharedVariables 或 caller 注入。
 本檔不註冊訊息、不升權；交易、連線、取消、逾時與輸出生命週期由平台及外層 owner 管理。
 資源與驗證：已讀回投影限定單次交易，無共用集合或重試。離線可驗解析及輸出契約，實機須另證正式解析器與事務。
@@ -29,6 +29,41 @@ internal static class F12ParentDispatch
     /// <summary>供受限組合入口明確選取第 2 版傳輸，仍經原平台、身分及交易守門。</summary>
     internal static void RunV2(IPluginExecutionContext context, Func<F12ParentRequest, F12Execution?> resolve) =>
         Run(context, resolve, wireV2: true);
+
+    /// <summary>從借用的 SDK、正式管線及持久回合核准清冊組合原父交易。執行和回收證據仍由伺服器提供。</summary>
+    internal static void RunV2WithPersistedGrant(IPluginExecutionContext context, IOrganizationService service,
+        IF12RuntimeEvidence runtime) =>
+        RunV2(context, request =>
+        {
+            var approval = F12RoundGrantReader.Read(service, context, request.Scope);
+            if (approval is null)
+                return null;
+            var evidence = new PersistedRoundEvidence(approval, runtime);
+            return new F12Execution(approval.Authorization, context.UserId,
+                new F12XrmReservationTransaction(service, context, approval.Authorization, context.UserId, evidence));
+        });
+
+    /// <summary>把核准投影封在這次父 Action，同一回合可借用其餘權威查證但不能由查證元件替換核准原案。</summary>
+    private sealed class PersistedRoundEvidence(F12OriginalApproval approval, IF12RuntimeEvidence runtime) : IF12RoundEvidence
+    {
+        /// <summary>核准清冊及獨立的執行前置皆符合，才能進到交易核心。</summary>
+        public bool IsReady(IPluginExecutionContext context, F12Authorization authorization) =>
+            approval.Authorization == authorization && runtime.IsReady(context, authorization);
+
+        /// <summary>精確綁定核准清冊的原案件、版次與回合。</summary>
+        public F12OriginalApproval? AuthorizeOriginal(F12Authorization authorization, F12Scope scope) =>
+            approval.Authorization == authorization && approval.Scope == scope ? approval : null;
+
+        /// <summary>把當次時間觀察保留給獨立同機權威，不將清冊資料當作現在時間。</summary>
+        public F12ClockObservation ObserveClock(F12Authorization authorization) => runtime.ObserveClock(authorization);
+
+        /// <summary>由精確清冊 owner 證明原帳戶之外無殘留。</summary>
+        public bool PrepareAccountRemoval(F12Reservation reservation, F12Account account) =>
+            runtime.PrepareAccountRemoval(reservation, account);
+
+        /// <summary>由同一回合的權威清查核對操作範圍與預期基線。</summary>
+        public bool CleanupMatchesBaseline(F12Reservation reservation) => runtime.CleanupMatchesBaseline(reservation);
+    }
 
     /// <summary>保留原權威分派，只有輸入解析和完整輸出投影依伺服器選定的傳輸版本決定。</summary>
     private static void Run(IPluginExecutionContext context, Func<F12ParentRequest, F12Execution?> resolve, bool wireV2)
