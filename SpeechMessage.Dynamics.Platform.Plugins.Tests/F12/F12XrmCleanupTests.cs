@@ -131,7 +131,7 @@ public sealed class F12XrmCleanupTests
         public F12ApprovedApplication? FindOriginal(F12Authorization authorization, F12Scope scope) => throw new NotSupportedException();
 
         /// <summary>刪除接點不從時間取清理授權。</summary>
-        public (F12ClockAnchor Anchor, F12ClockObservation Observation) ReadClock(F12Authorization authorization) => throw new NotSupportedException();
+        public F12ClockObservation ObserveClock(F12Authorization authorization) => throw new NotSupportedException();
 
         /// <summary>只交本案合成清冊是否完整的結果。</summary>
         public bool PrepareAccountRemoval(F12Reservation reservation, F12Account account)

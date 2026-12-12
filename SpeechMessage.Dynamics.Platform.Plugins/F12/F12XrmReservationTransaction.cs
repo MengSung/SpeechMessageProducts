@@ -3,7 +3,7 @@
 目的與定位：將 CX-034 的受限交易接點組合到同一 D365 同步事務與正式 SDK 服務。
 主要流程：原保留的唯一查詢、Claim 與寫回由單交易 store 負責；建戶與旗標透過核定接點；
 回收走同一次清冊驗證，確認有權清除的原帳戶後才做帶正式版本的 DeleteRequest，再由權威清冊驗零殘留。
-信任邊界：身分、當輪原案、正式權威時鐘及清冊由外掛組合根提供的 evidence，不從 caller、環境路由或 SDK SharedVariables 推導。
+信任邊界：身分、當輪原案、同機時鐘觀察及清冊由外掛組合根提供的 evidence；已提交權威時鐘錨點則由此交易直接唯讀查詢固定表，不從 caller、環境路由或 SDK SharedVariables 推導。
 尚未證明部署能力時外層不能建立可用交易，不能換用應用時間、無條件 SDK 操作或另一筆帳戶。
 生命週期：本物件由單一父 Action 擁有，僅保留當次已讀回原保留及最小正式原案投影，平台在結果或例外後釋放借用交易與連線。
 無自行重試、快取、背景工作或跨輪資料；任何 SDK 失敗原樣向外拋，禁止在同一事務吞掉失敗繼續。
@@ -22,8 +22,8 @@ internal interface IF12RoundEvidence
     bool IsReady(IPluginExecutionContext context, F12Authorization authorization);
     /// <summary>以最新核定版次、原案與受限回合讀取正式最少數據；無符合時回空。</summary>
     F12ApprovedApplication? FindOriginal(F12Authorization authorization, F12Scope scope);
-    /// <summary>取外部已獨立提交的時鐘錨點及當次固定 D365 伺服器讀值。</summary>
-    (F12ClockAnchor Anchor, F12ClockObservation Observation) ReadClock(F12Authorization authorization);
+    /// <summary>直接從核定執行節點取當次啟動識別、單調刻度及牆鐘，不能以已提交錨點或請求推導觀察值。</summary>
+    F12ClockObservation ObserveClock(F12Authorization authorization);
     /// <summary>核對原清冊與同一輪的所有相依正式資料，明確做到只剩原帳戶可清。</summary>
     bool PrepareAccountRemoval(F12Reservation reservation, F12Account account);
     /// <summary>從原權威來源驗證本輪正式主鍵、清冊及資源全回原基線。</summary>
@@ -77,8 +77,8 @@ internal sealed class F12XrmReservationTransaction : IF12ReservationTransaction
     /// <summary>只用固定節點與已提交錨點推導權威 UTC；由核心在取得世代後呼叫。</summary>
     public F12Time ReadClock()
     {
-        var (anchor, observation) = evidence.ReadClock(authorization);
-        return F12ClockAuthority.Read(anchor, observation);
+        var anchor = F12ClockAuthority.ReadCommittedAnchor(service);
+        return F12ClockAuthority.Read(anchor, evidence.ObserveClock(authorization));
     }
 
     /// <summary>只新增原 Reserve 狀態，SDK 正式鍵衝突由父事務回滾。</summary>
