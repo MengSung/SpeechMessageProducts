@@ -597,7 +597,8 @@ internal sealed class D365LeaveAuthority : ILeaveAuthority, ILeaveAttachmentUplo
         private const int OutboxTargetCalendar = 100000003;
         private const int OutboxApproval = 100000000;
         private const int OutboxDecision = 100000001;
-        private const int OutboxNotification = 100000002;
+        // 100000002 在 CR-A-012 保留為停班調整。通知另用未配置的值，避免挪用既有語意。
+        private const int OutboxNotification = 100000005;
         private const int OutboxBlockedDate = 100000003;
         private const int OutboxCalendarEvent = 100000004;
         private IOrganizationService service;

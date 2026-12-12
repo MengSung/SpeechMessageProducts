@@ -142,7 +142,8 @@ internal static class D365LeaveSchema
         RequireLookup(byName[LeaveOutbox], "new_leaverequestid", LeaveRequest, required: true);
         RequireString(byName[LeaveOutbox], "new_operationid", 36, required: true);
         RequireChoice(byName[LeaveOutbox], "new_target", required: true);
-        RequireChoice(byName[LeaveOutbox], "new_eventkind", required: true);
+        RequireChoice(byName[LeaveOutbox], "new_eventkind", required: true,
+            100000000, 100000001, 100000002, 100000003, 100000004, 100000005);
         RequireInteger(byName[LeaveOutbox], "new_payloadversion", required: true);
         RequireString(byName[LeaveOutbox], "new_payload", 4000, required: false, memo: true);
         RequireChoice(byName[LeaveOutbox], "new_status", required: true);
@@ -242,10 +243,13 @@ internal static class D365LeaveSchema
             throw new LeavePersistenceContractException();
     }
 
-    private static void RequireChoice(EntityMetadata metadata, string name, bool required)
+    /// <summary>核對選項欄型與必要的已發佈數值。新事件使用獨立數值，既有狀態不重解讀。</summary>
+    private static void RequireChoice(EntityMetadata metadata, string name, bool required, params int[] expectedValues)
     {
         if (metadata.Attributes?.Count(attribute => attribute?.LogicalName == name &&
-            attribute is PicklistAttributeMetadata && IsRequired(attribute, required)) != 1)
+            attribute is PicklistAttributeMetadata picklist && IsRequired(attribute, required) &&
+            (expectedValues.Length == 0 || expectedValues.All(value =>
+                picklist.OptionSet?.Options?.Count(option => option.Value == value) == 1))) != 1)
             throw new LeavePersistenceContractException();
     }
 
