@@ -3,13 +3,15 @@
  *
  * 目的與定位：集中 G3-4 D365 adapter 使用的 Published metadata 閘門，避免差勤讀寫程式各自猜測欄型或鍵狀態。
  * 主要流程：每次取得固定 goodshepherd20 SDK lease 後，讀回每張必要實體的 Primary ID／Name、Owner、Audit、
- * 樂觀並行、欄位型別／RequiredLevel、Lookup target 與 Active key 欄序；全部符合才允許後續資料列查詢或交易。
+ * 樂觀並行、欄位型別／RequiredLevel、Lookup target、參照端唯一關聯及明訂的刪除限制與 Active key 欄序；
+ * 任一 Published 關聯不存在、重複或端點不符時，在業務資料列查詢與交易前拒絕。
  * 暫定的 CR-A-012／016 欄位及 Choice 值只描述線 A adapter 的預期契約，Published 讀回未到時固定 fail closed。
  * 使用邊界與隔離：本類只在單次 SDK 操作內使用，沒有 metadata cache、跨組織狀態或資料列；連線與 lease 由呼叫端唯一擁有。
  * 失敗處理與驗證：缺欄、型別／長度／target 不符、鍵未 Active、欄序漂移或回應不完整都拋固定安全例外，
  * 並由外層 lease owner fault／Dispose。合成 metadata 測試驗證正反向形狀；通過不代表 D365 當前已發布。
  */
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Messages;
@@ -39,6 +41,40 @@ internal static class D365LeaveSchema
     [
         Account, Contact, StaffProfile, WorkSchedule, LeaveType, LeaveRequest, LeaveDetail, LeaveLedger,
         CalendarDay, BlockedDate, LeaveF9Receipt, LeaveOutbox, LeaveAttachment, LeaveScopeFence
+    ];
+
+    private static readonly (string Child, string Attribute, string Parent, CascadeType? Delete)[] RequiredRelationships =
+    [
+        (StaffProfile, "new_tenantid", Account, null),
+        (StaffProfile, "new_contactid", Contact, null),
+        (StaffProfile, "new_deputycontactid", Contact, null),
+        (StaffProfile, "new_approvercontactid", Contact, null),
+        (WorkSchedule, "new_tenantid", Account, null),
+        (WorkSchedule, "new_staffprofileid", StaffProfile, null),
+        (LeaveType, "new_tenantid", Account, null),
+        (LeaveRequest, "new_tenantid", Account, null),
+        (LeaveRequest, "new_staffprofileid", StaffProfile, null),
+        (LeaveRequest, "new_deputycontactid", Contact, null),
+        (LeaveRequest, "new_leavetypeid", LeaveType, null),
+        (LeaveRequest, "new_approvalid", "new_approval", null),
+        (LeaveDetail, "new_tenantid", Account, null),
+        (LeaveDetail, "new_leaverequestid", LeaveRequest, null),
+        (LeaveLedger, "new_tenantid", Account, null),
+        (LeaveLedger, "new_staffprofileid", StaffProfile, null),
+        (LeaveLedger, "new_leavetypeid", LeaveType, null),
+        (CalendarDay, "new_tenantid", Account, null),
+        (BlockedDate, "new_tenantid", Account, null),
+        (BlockedDate, "new_contactid", Contact, null),
+        (LeaveF9Receipt, "new_tenantid", Account, null),
+        (LeaveF9Receipt, "new_leaverequestid", LeaveRequest, null),
+        (LeaveF9Receipt, "new_decidingcontactid", Contact, null),
+        (LeaveF9Receipt, "new_f9approvalid", "new_approval", null),
+        (LeaveOutbox, "new_tenantid", Account, null),
+        (LeaveOutbox, "new_leaverequestid", LeaveRequest, null),
+        (LeaveAttachment, "new_tenantid", Account, CascadeType.Restrict),
+        (LeaveAttachment, "new_leaverequestid", LeaveRequest, CascadeType.Restrict),
+        (LeaveAttachment, "new_ownercontactid", Contact, CascadeType.Restrict),
+        (LeaveScopeFence, "new_tenantid", Account, null)
     ];
 
     /// <summary>逐次讀 Published metadata，不使用跨請求快取或工作樹中的舊快照代替目前組織狀態。</summary>
@@ -171,6 +207,16 @@ internal static class D365LeaveSchema
         RequireString(byName[LeaveScopeFence], "new_scopekey", 160, required: true);
         RequireString(byName[LeaveScopeFence], "new_touchtoken", 36, required: true);
         RequireKey(byName[LeaveScopeFence], "new_ak_leavescopefence_scope", "new_tenantid", "new_scopekey");
+
+        var relationshipParents = new Dictionary<string, EntityMetadata>(StringComparer.Ordinal);
+        foreach (var parentName in RequiredRelationships.Select(relationship => relationship.Parent).Distinct(StringComparer.Ordinal))
+            relationshipParents.Add(parentName, byName.TryGetValue(parentName, out var parent)
+                ? parent
+                : ReadRelationshipEntity(service, parentName));
+
+        foreach (var requirement in RequiredRelationships)
+            RequireLookupRelationship(relationshipParents[requirement.Parent], requirement.Child, requirement.Attribute,
+                requirement.Delete);
     }
 
     /// <summary>正 Int64 版次使用 19 位固定補零字串，與 Dataverse RowVersion 分別核對。</summary>
@@ -191,12 +237,30 @@ internal static class D365LeaveSchema
 
     private static EntityMetadata ReadEntity(IOrganizationService service, string name)
     {
+        var filters = EntityFilters.Entity | EntityFilters.Attributes;
+        if (name is Account or Contact || RequiredRelationships.Any(relationship => relationship.Parent == name))
+            filters |= EntityFilters.Relationships;
+
         if (service.Execute(new RetrieveEntityRequest
             {
                 LogicalName = name,
-                EntityFilters = EntityFilters.Entity | EntityFilters.Attributes,
+                EntityFilters = filters,
                 RetrieveAsIfPublished = false
             }) is not RetrieveEntityResponse { EntityMetadata: { } metadata } || metadata.LogicalName != name)
+            throw new LeavePersistenceContractException();
+        return metadata;
+    }
+
+    /// <summary>只取外部既有目標實體的參照端關聯，中繼資料仍由當次固定組織 lease 擁有。</summary>
+    private static EntityMetadata ReadRelationshipEntity(IOrganizationService service, string name)
+    {
+        if (service.Execute(new RetrieveEntityRequest
+            {
+                LogicalName = name,
+                EntityFilters = EntityFilters.Entity | EntityFilters.Relationships,
+                RetrieveAsIfPublished = false
+            }) is not RetrieveEntityResponse { EntityMetadata: { } metadata } || metadata.LogicalName != name ||
+            string.IsNullOrWhiteSpace(metadata.PrimaryIdAttribute))
             throw new LeavePersistenceContractException();
         return metadata;
     }
@@ -218,11 +282,27 @@ internal static class D365LeaveSchema
             throw new LeavePersistenceContractException();
     }
 
-    private static void RequireLookup(EntityMetadata metadata, string name, string target, bool required)
+    internal static void RequireLookup(EntityMetadata metadata, string name, string target, bool required)
     {
         if (metadata.Attributes?.Count(attribute => attribute?.LogicalName == name &&
-            attribute is LookupAttributeMetadata lookup && lookup.Targets?.Contains(target, StringComparer.Ordinal) == true &&
+            attribute is LookupAttributeMetadata lookup && lookup.Targets is { Length: 1 } targets &&
+            string.Equals(targets[0], target, StringComparison.Ordinal) &&
             IsRequired(attribute, required)) != 1)
+            throw new LeavePersistenceContractException();
+    }
+
+    /// <summary>要求 Lookup 欄與目標端都發布同一筆具識別的關聯，並核對變更單明訂的刪除限制。</summary>
+    internal static void RequireLookupRelationship(EntityMetadata referencedEntity, string referencingEntity,
+        string referencingAttribute, CascadeType? expectedDelete = null)
+    {
+        var relationships = referencedEntity.OneToManyRelationships?.Where(relationship =>
+            relationship?.ReferencingEntity == referencingEntity &&
+            relationship.ReferencingAttribute == referencingAttribute).Take(2).ToArray();
+        if (relationships is not [{ } relationship] || relationship.MetadataId is not { } relationshipId ||
+            relationshipId == Guid.Empty || string.IsNullOrWhiteSpace(relationship.SchemaName) ||
+            relationship.ReferencedEntity != referencedEntity.LogicalName ||
+            relationship.ReferencedAttribute != referencedEntity.PrimaryIdAttribute ||
+            expectedDelete is { } delete && relationship.CascadeConfiguration?.Delete != delete)
             throw new LeavePersistenceContractException();
     }
 
