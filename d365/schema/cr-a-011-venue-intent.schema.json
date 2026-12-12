@@ -1,0 +1,150 @@
+{
+  "schemaVersion": 1,
+  "activePhase": 11,
+  "phaseScope": "change-order-add-only",
+  "changeOrderId": "CR-A-011",
+  "workPackage": "CR-A-011",
+  "organization": "goodshepherd20",
+  "organizationId": "ec4d281b-bbe7-f111-8cce-00155d007916",
+  "solution": "SpeechMessageCore",
+  "publisher": "SpeechMessagePublisher",
+  "prefix": "new",
+  "entities": [
+    {
+      "logicalName": "new_venueintent",
+      "displayName": "場地派送意圖",
+      "pluralName": "場地派送意圖",
+      "isNew": true,
+      "audit": true,
+      "primaryName": "new_name",
+      "ownershipType": "UserOwned",
+      "optimisticConcurrency": true,
+      "fields": [
+        {
+          "logicalName": "new_name",
+          "displayName": "意圖名稱",
+          "type": "string",
+          "phase": 11,
+          "maxLength": 100,
+          "required": true
+        },
+        {
+          "logicalName": "new_tenantid",
+          "displayName": "教會",
+          "type": "lookup",
+          "phase": 11,
+          "target": "account",
+          "cascadeMerge": "Cascade",
+          "required": true
+        },
+        {
+          "logicalName": "new_bookingid",
+          "displayName": "場地借用",
+          "type": "lookup",
+          "phase": 11,
+          "target": "new_venuebooking",
+          "cascadeMerge": "NoCascade",
+          "required": true
+        },
+        {
+          "logicalName": "new_operationkey",
+          "displayName": "操作鍵",
+          "type": "string",
+          "phase": 11,
+          "maxLength": 64,
+          "required": true
+        },
+        {
+          "logicalName": "new_intentkind",
+          "displayName": "意圖類型",
+          "type": "choice",
+          "phase": 11,
+          "required": true,
+          "options": [
+            {
+              "value": 100000000,
+              "label": "開啟簽核"
+            },
+            {
+              "value": 100000001,
+              "label": "排定提醒"
+            },
+            {
+              "value": 100000002,
+              "label": "排定升級"
+            },
+            {
+              "value": 100000003,
+              "label": "排定到期檢查"
+            },
+            {
+              "value": 100000004,
+              "label": "提醒簽核者"
+            },
+            {
+              "value": 100000005,
+              "label": "升級簽核"
+            },
+            {
+              "value": 100000006,
+              "label": "更新行事曆"
+            },
+            {
+              "value": 100000007,
+              "label": "移除行事曆"
+            }
+          ]
+        },
+        {
+          "logicalName": "new_bookingversion",
+          "displayName": "借用版次（Int64 固定 19 位數字字串）",
+          "type": "string",
+          "phase": 11,
+          "maxLength": 19,
+          "required": true
+        },
+        {
+          "logicalName": "new_status",
+          "displayName": "意圖狀態",
+          "type": "choice",
+          "phase": 11,
+          "required": true,
+          "options": [
+            {
+              "value": 100000000,
+              "label": "待處理"
+            },
+            {
+              "value": 100000001,
+              "label": "已領取"
+            },
+            {
+              "value": 100000002,
+              "label": "已完成"
+            },
+            {
+              "value": 100000003,
+              "label": "失敗"
+            }
+          ]
+        },
+        {
+          "logicalName": "new_leaseexpireson",
+          "displayName": "租約到期",
+          "type": "datetime",
+          "phase": 11,
+          "behavior": "UserLocal",
+          "format": "DateAndTime"
+        }
+      ],
+      "keys": [
+        {
+          "logicalName": "new_ak_venueintent",
+          "attributes": [
+            "new_operationkey"
+          ]
+        }
+      ]
+    }
+  ]
+}

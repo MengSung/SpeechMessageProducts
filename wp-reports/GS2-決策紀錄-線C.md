@@ -78,3 +78,4 @@
 2026-12-11 07:26 Asia/Taipei (UTC+08:00)｜CR-A-011／012／015 與 G2-2 的尚未部署業務版次、世代、fence、原操作 GUID 欄位，統一採 Int64 固定 19 位補零字串或 canonical GUID String(36)，不再讓部署工具建立自訂 BigInt／UniqueIdentifier 欄。此修正只影響尚未 Published 的候選；讀回投影仍辨識既有 metadata 型別並在不相符時拒絕，不改任何已存在欄位。CR-A-012 原因仍以讀回順序推論，待重產 fresh plan 後依 CR-A-011→CR-A-012 順序續作。外部雙模型審查因供應商額度不足未完成。
 
 2026-12-11 06:05 Asia/Taipei (UTC+08:00)｜CR-A-012 與 CR-A-016 的部署計畫分開：先按 02 §7.2 修復並續辦 CR-A-012 剩餘既排入結構；CR-A-016 新結構不回併該單舊計畫，須另行 fresh export／plan／apply／verify。G3-4 writer 仍待兩邊必要發布讀回。
+| 2026-12-12 09:29 Asia/Taipei (UTC+08:00) | CR-A-011／CR-B-014／專案測試 | 12/12 08:40 核定、02 §4／§8、03 §2 | 兩張變更單改用共用新表只新增路由。專案層錯誤篩選的實際回執分開保全，開 GS2-C-R1-TEST-PROJECT-FILTER-STOP-002，停測試環境寫入與整合並先補專案啟動守門；外部雙模型審查因供應商額度不足未完成。 |

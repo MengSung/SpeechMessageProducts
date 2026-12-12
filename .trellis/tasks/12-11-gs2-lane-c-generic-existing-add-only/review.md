@@ -21,3 +21,9 @@
 ## CR-A-011 回歸與讀回（2026-12-12 07:58 Asia/Taipei）
 
 新增欄與鍵的 Include 只接受正確對應的 Create 或既有 metadata 識別。CR-A-011 Integer 上下限投影修復後，Deployment.Tests Release 4,230 通過、42 略過、0 失敗。goodshepherd20 既有兩表 fresh plan 0 操作，SDK verify exit 0。未發布 new_venueintent，亦未執行業務交易。外部雙模型審查因供應商額度不足未完成。
+## 2026-12-12 09:29 Asia/Taipei (UTC+08:00) 共用新表及測試篩選對帳
+
+- CR-A-011 和 CR-B-014 各用共用路由產生只新增計畫，19／47 項。未 apply 或發布。
+- 原專案測試誤用 `TestCategory`，59 案命中核定應排除類別，46 失敗、13 通過。成功項均為唯讀，已知含 T01 LINE 測試手機好友狀態與測試 D365 UI／metadata；好管家排程 SQL 連線 1326，沒有成功執行該 SQL 查詢的證據。平台端獨立對帳尚缺。原輪 TRX SHA-256 `F84D722551E099076B03629F1E9E98C33C5D975476AD78BE0D712B3B6D01481B`。見 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/change-order-new-tables-20261212/
+- 使用 02 §4 的完整 `Category` 排除式重查列舉，離線及排除集合交集為 0。重跑部署專案 Release 4,237 通過、42 略過、零失敗，TRX SHA-256 `2D4FDDAEDAD60CCA12264EB147C2C8F1FDD54B0F8B2B9CFD190C56F0C4E22BE6`。略過項維持未驗，以待整合候選的同版全方案守門補證。
+- 外部雙模型審查因供應商額度不足未完成。未通過外部安全審查。

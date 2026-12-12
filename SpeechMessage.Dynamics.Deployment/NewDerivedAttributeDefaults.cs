@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：FS本計畫新欄位的三個伺服器衍生名稱欄預期增量；只處理account的
 new_istenantname、new_istesttenantname、new_channelslotname，另處理 G2 既有表新選項的名稱欄與
-Contact 與 G3 Account 查閱各自的名稱及讀音欄，以及 CR-A-008 試用階段的名稱欄。G3 核定的自訂查閱只有單一名稱欄。不接觸 SDK 或 D365 寫入。
+Contact 與 G3 Account 查閱各自的名稱及讀音欄，以及 CR-A-008 試用階段的名稱欄。G3 核定的自訂查閱只有單一名稱欄；共用新表只用當輪寫前目標主欄推導自訂查閱長度。不接觸 SDK 或 D365 寫入。
 主要流程：先以本輪新增欄正式ID及寫前候選找到父欄，僅在父欄、衍生名稱與AttributeOf
 精確相符且原baseline不存在時，依固定Virtual／String規則組合完整80／90節點。
 集合計數由原預期加一，不抄actual計數。G3 職分類別的名稱欄版本由同一已驗八值收據固定。
@@ -37,7 +37,8 @@ internal static class NewDerivedAttributeDefaults
         if (contract != Contract(typeof(LookupAttributeMetadata))) return 0;
         if (addition.Values.TryGetValue(".Targets[text:contact]", out var target) && target == Text("contact") ||
             IsNewTableAccountLookup(addition)) return 2;
-        if (addition is { HasNewTableWireReference: true, G3LookupNameLength: 100 or 120 or 300 }) return 1;
+        if (addition is { IsChangeOrderNewTable: true, G3LookupNameLength: > 0 and <= 4000 } ||
+            addition is { HasNewTableWireReference: true, G3LookupNameLength: 100 or 120 or 300 }) return 1;
         if (addition.IsBindingInvite && addition.Entity == "new_memberinvite" &&
             addition.Values.TryGetValue(".LogicalName", out var name) && name == Text("new_channelid") &&
             addition.Values.TryGetValue(".Targets[text:new_linechannel]", out var channel) && channel == Text("new_linechannel")) return 1;

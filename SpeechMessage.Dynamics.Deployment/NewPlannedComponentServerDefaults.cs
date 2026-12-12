@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：補全 FS 八個計畫新欄、account.new_ak_tenant、G2 鍵欄及指定既有表新元件、
-CR-A-008 試用欄、CX-026 欄鍵、CR-A-011 固定 G3 擴充欄與 G3 已有參照支持的元件預設，
+CR-A-008 試用欄、CX-026 欄鍵、CR-A-011 固定 G3 擴充欄、共用變更單清冊新表與 G3 已有參照支持的元件預設，
 由 UiMetadataPublicationGuard 在確認 baseline 不含正式 root、並綁定本輪 SDK 回應 ID 後呼叫。
 主要功能與流程：完整保留寫前純值候選，僅對明列欄位、鍵與固定成員產生預期；管理屬性、
 空說明、實體名、文字欄儲存長度及選項標籤均由候選與固定型別規則推導，不列舉 actual。
@@ -21,7 +21,7 @@ ModifiedOn 不早於 CreatedOn 且最多晚一分鐘；不採本機時鐘，確�
 不改新鍵既有 index status 規則。未知、缺少或異動節點仍由外層完整 Equal 拒絕；
 兩來源同一 root 的輔助收據一致性亦由父 guard 保護，本檔不把單來源收據當雙來源證明。
 資源與隔離：一般候選與輸出各最多 256 節點，三個經封存驗證的七值選項欄各最多 293 節點，
-持同輪八值參照的職分類別各最多 317 節點。
+持同輪八值參照的職分類別各最多 317 節點；通用新表 choice 依清冊選項數計算 125＋每項 24 節點，上限 64 項。
 取消逐節點檢查，補值輸出為唯讀獨立字典，只有不可變 CLR 純值。範圍外／舊候選與尚未補值的原樣來源直接借用原候選；
 這些早退路徑不轉移所有權，父 guard 的 Capture／Bind 已負責純值、唯讀與整體預算。
 無 SDK、憑證、快取、背景工作、取消註冊或待釋放外部資源。
@@ -77,7 +77,11 @@ internal static class NewPlannedComponentServerDefaults
             logical.Value is not string name || !Allowed(addition, name) ||
             !candidate.TryGetValue(".EntityLogicalName", out var entity) || entity != Null())
             return candidate;
-        var nodeLimit = eightChoice is not null ? EightOptionNodeLimit :
+        var nodeLimit = addition.IsChangeOrderNewTable && !addition.IsKey &&
+            candidate.TryGetValue(".OptionSet.Options", out var changeOrderOptions) &&
+            changeOrderOptions is { Type: "Collection", Value: int optionCount } && optionCount is >= 1 and <= 64
+            ? Math.Max(DefaultNodeLimit, 125 + 24 * optionCount) :
+            eightChoice is not null ? EightOptionNodeLimit :
             addition.IsG4WireReference && G4ProductPhase.HasSixOptionWireReference(addition.Entity, name)
             ? SixOptionNodeLimit :
             addition.IsG3WireReference && G3ProductPhase.HasSevenOptionWireReference(addition.Entity, name) &&
@@ -120,7 +124,8 @@ internal static class NewPlannedComponentServerDefaults
         {
             completion.Attribute(kind, addition.Entity, name, addition.HasNewTableWireReference, addition.IsCrA011WireReference,
                 addition.UsesSequentialColumnNumbers || G2KeyColumnPhase.Columns.Any(column =>
-                column.Entity == addition.Entity && column.Field == name) ? addition.PriorColumnMaximum : null, eightChoice);
+                column.Entity == addition.Entity && column.Field == name) ? addition.PriorColumnMaximum : null, eightChoice,
+                addition.IsChangeOrderNewTable);
         }
         var completed = completion.Finish();
         if (eightChoice is not null && completed.Count != EightOptionNodeLimit) throw Invalid();
@@ -206,7 +211,8 @@ internal static class NewPlannedComponentServerDefaults
               contract == Contract(typeof(LookupAttributeMetadata)) &&
                   (addition.Values.TryGetValue(".Targets[text:account]", out var account) && account == Text("account") ||
                    addition.Values.TryGetValue(".Targets[text:contact]", out var contact) && contact == Text("contact") ||
-                   addition.G3LookupNameLength is 100 or 120 or 300)))
+                   addition.G3LookupNameLength is 100 or 120 or 300 ||
+                   addition is { IsChangeOrderNewTable: true, G3LookupNameLength: > 0 and <= 4000 })))
             throw Invalid();
         if (contract == Contract(typeof(StringAttributeMetadata))) return typeof(StringAttributeMetadata);
         if (addition.HasNewTableWireReference && contract == Contract(typeof(MemoAttributeMetadata))) return typeof(MemoAttributeMetadata);
@@ -350,7 +356,7 @@ internal static class NewPlannedComponentServerDefaults
         /// FS 沿用原有序號門檻，各批完整保留其他功能值的精確比較。
         /// </summary>
         internal void Attribute(Type kind, string entity, string name, bool g3, bool crA011, int? priorColumnMaximum,
-            G3EightChoiceColumnObservation.ServerTuple? eightChoice)
+            G3EightChoiceColumnObservation.ServerTuple? eightChoice, bool changeOrderNewTable)
         {
             foreach (var path in new[] { ".CanBeSecuredForCreate", ".CanBeSecuredForRead", ".CanBeSecuredForUpdate",
                 ".IsCustomAttribute", ".IsValidForCreate", ".IsValidForForm", ".IsValidForGrid", ".IsValidForRead", ".IsValidForUpdate" })
@@ -420,7 +426,7 @@ internal static class NewPlannedComponentServerDefaults
             }
             else if (kind == typeof(PicklistAttributeMetadata))
             {
-                Options(entity, name, priorColumnMaximum.HasValue, g3, eightChoice);
+                Options(entity, name, priorColumnMaximum.HasValue, g3, eightChoice, changeOrderNewTable);
             }
         }
 
@@ -437,12 +443,12 @@ internal static class NewPlannedComponentServerDefaults
             EmptyLabel(".OptionSet.FalseOption.Description");
         }
 
-        /// <summary>標籤與值取自固定順號的寫前候選。八項只限已由同輪收據確認的指定職分欄，其餘 G3 與前期沿用原限制。</summary>
+        /// <summary>所有標籤及值來自寫前候選。共用變更單驗清冊中的精確值集合，歷史階段維持各自連號及數量限制。</summary>
         private void Options(string entity, string name, bool sequentialColumn, bool g3,
-            G3EightChoiceColumnObservation.ServerTuple? eightChoice)
+            G3EightChoiceColumnObservation.ServerTuple? eightChoice, bool changeOrderNewTable)
         {
             var count = Read<int>(candidate, ".OptionSet.Options", "Collection");
-            var validCount = g3
+            var validCount = changeOrderNewTable ? count is >= 1 and <= 64 : g3
                 ? count is >= 2 and <= 5 || count == 6 && G4ProductPhase.HasSixOptionWireReference(entity, name) || count == 7 && G3ProductPhase.HasSevenOptionWireReference(entity, name) ||
                     count == 8 && eightChoice is not null
                 : sequentialColumn ? count is 3 or 4 : count == 2;
@@ -455,12 +461,18 @@ internal static class NewPlannedComponentServerDefaults
             Fixed(".OptionSet.IsManaged", Boolean(false));
             Fixed(".OptionSet.MetadataId", new(typeof(Guid).FullName!, GuidValue(actual, root + ".OptionSet.MetadataId")));
             Fixed(".OptionSet.Name", Text((sequentialColumn ? entity : "new_" + entity) + "_" + name));
-            for (var index = 0; index < count; index++)
+            // 通用清冊可宣告非連號選項。只從寫前候選取根，不從 actual 擷取值、數量或標籤。
+            var roots = changeOrderNewTable
+                ? candidate.Keys.Where(path => path.StartsWith(".OptionSet.Options[option:", StringComparison.Ordinal) &&
+                    path.EndsWith(']')).ToArray()
+                : Enumerable.Range(100000000, count).Select(number => ".OptionSet.Options[option:" +
+                    number.ToString(CultureInfo.InvariantCulture) + "]").ToArray();
+            if (roots.Length != count) throw Invalid();
+            foreach (var option in roots)
             {
-                var number = 100000000 + index;
-                var option = ".OptionSet.Options[option:" + number.ToString(CultureInfo.InvariantCulture) + "]";
+                var number = Read<int>(candidate, option + ".Value", typeof(int).FullName!);
                 if (ScalarValue(candidate, option) != Contract(typeof(OptionMetadata)) ||
-                    Read<int>(candidate, option + ".Value", typeof(int).FullName!) != number) throw Invalid();
+                    option != ".OptionSet.Options[option:" + number.ToString(CultureInfo.InvariantCulture) + "]") throw Invalid();
                 EmptyLabel(option + ".Description");
                 Fixed(option + ".IsManaged", Boolean(false));
                 Label(option + ".Label", option + ".Label");

@@ -200,6 +200,9 @@ internal static class SchemaPlanner
         SchemaFiles.Validate(definition);
         ArgumentNullException.ThrowIfNull(snapshot);
         _ = catalog.Get(snapshot.Organization);
+        if (definition.PhaseScope == SchemaAddOnlyScope.Option &&
+            (definition.Organization != snapshot.Organization || definition.OrganizationId != snapshot.OrganizationId))
+            throw new InvalidDataException("Change-order scope does not match the current organization identity.");
         if (definition.PhaseScope == G2KeyColumnPhase.Option &&
             (snapshot.Organization != G2KeyColumnPhase.Organization || snapshot.Solutions.Count != 1))
             throw new InvalidDataException("G2 key columns require the goodshepherd20 solution baseline.");
@@ -234,6 +237,14 @@ internal static class SchemaPlanner
         var components = snapshot.Components.Select(item => (item.Type, item.ObjectId)).ToHashSet();
         if (components.Count != snapshot.Components.Count) Conflict("duplicate component identity");
         var entities = snapshot.Entities.ToDictionary(entity => entity.LogicalName, StringComparer.Ordinal);
+        if (definition.PhaseScope == SchemaAddOnlyScope.Option)
+        {
+            var newTables = definition.Entities.Where(entity => entity.IsNew)
+                .Select(entity => entity.LogicalName).ToHashSet(StringComparer.Ordinal);
+            foreach (var field in definition.Entities.SelectMany(entity => entity.Fields).Where(field => field.Type == "lookup"))
+                if (!entities.ContainsKey(field.Target) && !newTables.Contains(field.Target))
+                    Conflict(field.LogicalName + " lookup target");
+        }
         foreach (var expected in definition.Entities)
         {
             entities.TryGetValue(expected.LogicalName, out var existing);
@@ -265,6 +276,9 @@ internal static class SchemaPlanner
                 else
                 {
                     if (!Matches(field, actual, expected.IsNew && expected.Audit)) Conflict(expected.LogicalName + "." + field.LogicalName);
+                    if (field.Type == "choice" && definition.PhaseScope == SchemaAddOnlyScope.Option &&
+                        (actual.ChoiceIsGlobal != false || !actual.Options.Order().SequenceEqual(field.Options.Select(option => option.Value).Order())))
+                        Conflict(expected.LogicalName + "." + field.LogicalName + " choice values");
                     if (field.Type == "choice")
                         foreach (var option in field.Options.Where(option => !actual.Options.Contains(option.Value)))
                         {
