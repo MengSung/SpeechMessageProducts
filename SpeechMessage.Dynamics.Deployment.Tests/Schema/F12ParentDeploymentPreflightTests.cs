@@ -10,6 +10,7 @@
  * 以同一 SDK 替身確認 ExecutePrivilege 正式名稱及 ID 和兩個主體的有效權限，注入已撤銷、拒絕組誤授及回覆無效，驗證無新增及證據。
  * 以獨立欄鍵清單驗證當輪專用 SDK 訊息。注入未啟用、錯表、錯欄、重複正式識別與並行能力缺漏。
  * 註冊前重新查七種元件，模擬封存盤點後出現保留名稱、舊別名或從屬欄位，以及分頁或回覆缺件。
+ * 逐列成功後重新查完整父子圖，注入後段漏列、重號、錯父、錯型及額外綁定，確認沒有成功回執或重送。
  * 以單案 SDK 替身回放父子新增、讀回與回覆中斷，按發送筆數及原件目錄驗證中止，最後由測試刪除暫存目錄。
  * 使用邊界與維護：測試不讀真正角色、憑證或資料，不連 D365 或 SQL，不發布也不註冊。
  * 唯一輸入檔明示且限 32 KiB，同步關閉。所有合成主鍵只活在測試方法，沒有共用狀態或背景工作。
@@ -101,6 +102,25 @@ public sealed class F12ParentDeploymentPreflightTests
                     Assert.Equal(7, sdk.NameReads.Count);
                     Assert.Equal(7, names.GetProperty("tables").GetArrayLength());
                     Assert.Equal(6, names.GetProperty("names").GetArrayLength());
+                    Assert.Equal(3, sdk.GraphReads.Count);
+                    using var graphReceipt = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory.FullName, "f12-registered-graph.json")));
+                    var graph = graphReceipt.RootElement;
+                    Assert.Equal(observed.Target.ObservationId, graph.GetProperty("target").GetProperty("observationId").GetGuid());
+                    Assert.Equal(approval.ApprovalId, graph.GetProperty("approvalId").GetGuid());
+                    Assert.Equal(approval.Plugin.AssemblySha256, graph.GetProperty("plugin").GetProperty("assemblySha256").GetString());
+                    var parents = graph.GetProperty("actions").EnumerateArray().Select(row => row.GetProperty("customApiId").GetGuid());
+                    Assert.True(sdk.Parents.SetEquals(parents));
+                    using var planDoc = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory.FullName, "f12-plan.json")));
+                    using var componentsDoc = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory.FullName, "f12-components.json")));
+                    Assert.Equal(SchemaFiles.HashValue(planDoc.RootElement), graph.GetProperty("planSha256").GetString());
+                    Assert.Equal(SchemaFiles.HashValue(new
+                        {
+                            Plan = planDoc.RootElement,
+                            Plugin = graph.GetProperty("plugin"),
+                            Privilege = graph.GetProperty("privilege"),
+                            Components = componentsDoc.RootElement
+                        }),
+                        graph.GetProperty("graphSha256").GetString());
                     using var guardReceipt = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory.FullName, "f12-account-guards.json")));
                     var guardJson = guardReceipt.RootElement;
                     Assert.Equal(observed.Target.ObservationId, guardJson.GetProperty("observationId").GetGuid());
@@ -246,11 +266,42 @@ public sealed class F12ParentDeploymentPreflightTests
         }
     }
 
-    /// <summary>只保存最新合成 SDK 列與五個父識別，測試逐筆讀回後覆蓋。未預期的 SDK 訊息立即失敗。</summary>
+    /// <summary>各列最初均通過。最後依同版同輪父子範圍整批重查，任何圖形偏差不得產生完整回執。</summary>
+    [WireFact]
+    public void RegistrationRejectsGraphDriftAfterAllCreates()
+    {
+        var bytes = ReadWire();
+        foreach (var fault in new[] { "graph-legacy", "graph-missing", "graph-duplicate", "graph-wrong-id",
+            "graph-wrong-plugin", "graph-wrong-parent", "graph-type", "graph-extra-reference", "graph-paged", "graph-canceled" })
+        {
+            var (approval, observed) = NewFixture();
+            using var cancellation = new CancellationTokenSource();
+            var deployer = Guid.NewGuid();
+            var sdk = new RegistrationService(observed.Target, approval.Plugin, observed.Access!, fault, cancellation, deployer);
+            var directory = Directory.CreateTempSubdirectory("f12-graph-reject-");
+            try
+            {
+                var error = Record.Exception(() => F12ParentRegistration.Apply(sdk, directory.FullName,
+                    bytes, approval, observed, deployer, cancellation.Token));
+                if (fault == "graph-canceled") Assert.IsType<OperationCanceledException>(error);
+                else Assert.True(error is InvalidDataException, fault);
+                Assert.Equal(121, sdk.Creates);
+                Assert.Equal(121, sdk.Reads);
+                Assert.NotEmpty(sdk.GraphReads);
+                Assert.True(File.Exists(Path.Combine(directory.FullName, "f12-121-created.json")));
+                Assert.False(File.Exists(Path.Combine(directory.FullName, "f12-registered-graph.json")));
+                Assert.False(File.Exists(Path.Combine(directory.FullName, "f12-components.json")));
+            }
+            finally { directory.Delete(true); }
+        }
+    }
+
+    /// <summary>單案保存有界合成元件，供逐列及成圖讀回；未預期 SDK 訊息立即失敗。</summary>
     private sealed class RegistrationService(Preflight.Target target, Preflight.PluginIdentity parent, Preflight.AccessReadback access, string fault,
         CancellationTokenSource cancellation, Guid deployer) : SchemaMetadataTests.MetadataService
     {
         private Entity? last;
+        private readonly List<Entity> registered = new(121);
         /// <summary>保存當次成功建立的父動作主鍵供子列驗證，隨測試替身一起釋放。</summary>
         internal readonly HashSet<Guid> Parents = new();
         /// <summary>每案獨立計數，用於驗證中斷後停止操作與成功情境的完整基數。</summary>
@@ -271,6 +322,9 @@ public sealed class F12ParentDeploymentPreflightTests
         /// <summary>以合成借用租約記錄各保留名稱查詢。重複同表請求會立即失敗。</summary>
         internal readonly HashSet<string> NameReads = new(StringComparer.Ordinal);
 
+        /// <summary>完整圖重查須在最後一次逐列讀回後依元件表各查一次。</summary>
+        internal readonly HashSet<string> GraphReads = new(StringComparer.Ordinal);
+
         private readonly Guid duplicatedKeyId = Guid.NewGuid();
         private readonly Dictionary<(string Table, string Key), string> expectedStorageKeys = new()
         {
@@ -290,9 +344,9 @@ public sealed class F12ParentDeploymentPreflightTests
         /// <summary>提供專屬型別及同一 account 訊息、篩選器與執行步驟。實際查詢參數須夠窄；單案可擾動任一正式值。</summary>
         public override EntityCollection RetrieveMultiple(QueryBase query)
         {
-            Assert.Equal(0, Creates);
             var read = Assert.IsType<QueryExpression>(query);
             Assert.Equal(1, read.PageInfo.PageNumber);
+            if (Creates != 0) return ReadRegisteredGraph(read);
             if (read.EntityName is "workflow" or "customapi" or "customapirequestparameter" or "customapiresponseproperty" ||
                 read.PageInfo.Count == 1)
                 return ReadReservedNames(read);
@@ -448,6 +502,52 @@ public sealed class F12ParentDeploymentPreflightTests
             return fault == "names-unknown" ? null! : result;
         }
 
+        /// <summary>
+        /// 核對有界查詢的父名稱與父 GUID。故障只作用於最後一份讀回，不改合成 Create 或個別 Retrieve。
+        /// </summary>
+        private EntityCollection ReadRegisteredGraph(QueryExpression read)
+        {
+            Assert.Equal(121, Reads);
+            Assert.True(GraphReads.Add(read.EntityName));
+            Assert.Empty(read.LinkEntities);
+            var filter = Assert.Single(read.Criteria.Conditions);
+            Assert.Equal(ConditionOperator.In, filter.Operator);
+            var isParent = read.EntityName == "customapi";
+            Assert.Equal(isParent ? "uniquename" : "customapiid", filter.AttributeName);
+            var rows = new List<Entity>();
+            foreach (var item in registered.Where(item => item.LogicalName == read.EntityName).Reverse())
+            {
+                var copy = new Entity(item.LogicalName, item.Id);
+                foreach (var pair in item.Attributes) copy[pair.Key] = pair.Value;
+                rows.Add(copy);
+            }
+            Assert.NotEmpty(rows);
+            Assert.Equal(rows.Count + 1, read.PageInfo.Count);
+            if (isParent)
+                Assert.Equal(F12ParentActionDeployment.NamesToInspect(), filter.Values.Cast<string>());
+            else
+                Assert.True(Parents.SetEquals(filter.Values.Cast<Guid>()));
+            var first = rows[0];
+            if (isParent && fault == "graph-legacy")
+                rows.Add(new Entity("customapi", Guid.NewGuid()) { ["uniquename"] = Legacy });
+            if (isParent && fault == "graph-wrong-plugin")
+                first["plugintypeid"] = new EntityReference("plugintype", Guid.NewGuid());
+            if (read.EntityName == "customapirequestparameter")
+            {
+                if (fault == "graph-missing") rows.RemoveAt(0);
+                if (fault == "graph-duplicate") rows[^1] = first;
+                if (fault == "graph-wrong-id") first.Id = Guid.NewGuid();
+                if (fault == "graph-wrong-parent")
+                    first["customapiid"] = new EntityReference("customapi",
+                        Parents.First(id => id != first.GetAttributeValue<EntityReference>("customapiid").Id));
+                if (fault == "graph-type") first["type"] = new OptionSetValue(12);
+            }
+            if (read.EntityName == "customapiresponseproperty" && fault == "graph-extra-reference")
+                rows.First(item => !item.Contains("entitylogicalname"))["entitylogicalname"] = "contact";
+            if (fault == "graph-canceled") cancellation.Cancel();
+            return new EntityCollection(rows) { EntityName = read.EntityName, MoreRecords = fault == "graph-paged" };
+        }
+
         /// <summary>實際接收 SDK Create 及 Retrieve，從父正式主鍵檢查關聯。第二列故障時禁止送第三列。</summary>
         public override OrganizationResponse Execute(OrganizationRequest request)
         {
@@ -507,6 +607,7 @@ public sealed class F12ParentDeploymentPreflightTests
                 }
                 last = new Entity(row.LogicalName, id);
                 foreach (var pair in row.Attributes) last[pair.Key] = pair.Value;
+                registered.Add(last);
                 if (fault == "wrong-parent" && Creates == 2)
                     last["customapiid"] = new EntityReference("customapi", Guid.NewGuid());
                 if (fault == "cancel" && Creates == 2) cancellation.Cancel();
