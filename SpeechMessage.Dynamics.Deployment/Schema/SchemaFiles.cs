@@ -6,11 +6,11 @@
  * G2-0 完整批次只由固定產品清單顯式選取，獨立驗證作用階段、查閱目標、四新表與八既有表，沿用有界讀取與查核。
  * G3-0 與 G4-0 分別載入第 11、12 階段清單。CR-A-015 另有 goodshepherd20 專用 lifecycle-persistence loader，
  * 並嚴格限五張旁表及 account.new_trialgeneration。G3 的續作計畫以同一有界檔案快照解析及雜湊。G4 帳務平台檔保留在平台資料夾，
- * 一般分層列舉忽略該指定檔，G4平台部署有獨立前置核對。既有表變更單則由同一 loader 讀取其 schema 欄位／鍵清冊。
+ * 一般分層列舉忽略該指定檔，G4平台部署有獨立前置核對。既有表變更單則由同一 loader 讀取其 schema 欄位／鍵清冊；合批 plan 與 Published readback 摘要均逐項輸出來源單號。
  * G5-0 的第 13 階段同樣單獨載入，並再驗問卷匿名及專屬檢視。
  * R2-C-024 以獨立固定載入器只選取 G2-2 週報的一個新增欄位，避免套用完整 phase 10。
  * R2-C-024 後續 persistence scope 將剩餘週報欄及快照表另行固定載入，保留已完成欄位的獨立 plan／回執。
- * 它把人工維護的 schema 清單與審核過的 schema-plan.json 轉為可規劃的純值；BigInt 與 UniqueIdentifier 僅供讀取既有 metadata，不允許建立自訂欄，Boolean 僅限核定清單，DateOnly 僅限核准 G3、G4 平台與有明列欄位的共用變更單或 CR-A-012。
+ * 它把人工維護的 schema 清單與審核過的 schema-plan.json 轉為可規劃的純值；BigInt 與 UniqueIdentifier 僅供讀取既有 metadata，不允許建立自訂欄，Boolean 僅限核定清單，DateOnly 僅限核准 G3、G4 平台與有明列欄位的共用變更單或 CR-A-012。CR-B-016 兩個預約日保留 UserLocal 行為。
  * 並把完整 metadata 快照、計畫 JSON 與可閱讀摘要寫成可保留的本機證據；不連 D365、不執行部署。
  * SchemaDeploymentCli 負責路由、白名單與可信路徑，SchemaPlanner 負責即時組織差異與 plan 雜湊核對，
  * SchemaDeploymentEngine 只有在本檔的 before snapshot 已成功 flush 並關閉後，才可發出新增請求。
@@ -470,6 +470,13 @@ internal static class SchemaFiles
         text.AppendLine("- " + Text("SchemaHash") + ": " + plan.SchemaHash);
         text.AppendLine("- " + Text("Fingerprint") + ": " + plan.Fingerprint);
         text.AppendLine("- " + Text("PlanHash") + ": " + plan.Sha256);
+        if (plan.ChangeOrderSources is { } sources)
+        {
+            text.AppendLine("\r\n## Change-order sources\r\n");
+            foreach (var source in sources)
+                text.AppendLine("- ChangeOrderId=" + source.ChangeOrderId + "; WorkPackage=" + source.WorkPackage +
+                    "; SchemaHash=" + source.SchemaHash + "; SourcePlanSha256=" + source.PlanSha256);
+        }
         text.AppendLine("- " + Text("Safety") + "\r\n\r\n## " + Text("Operations") + "\r\n");
         foreach (var operation in plan.Operations)
         {
@@ -500,6 +507,25 @@ internal static class SchemaFiles
         foreach (var key in plan.PendingKeys) text.AppendLine("- " + Text("Pending") + ": " + key);
         if (plan.PendingKeys.Count == 0) text.AppendLine("- " + Text("NoPending"));
         return WriteContent(directory, "schema-plan.md", text.ToString());
+    }
+
+    /// <summary>以受限共用writer保存合批Published讀回摘要，明列時間、snapshot fingerprint及每項來源變更單。</summary>
+    /// <param name="directory">本命令唯一證據目錄。</param><param name="readback">同一Published snapshot重算的逐項讀回結果。</param>
+    /// <returns>新建且已flush／關閉的Markdown證據路徑。</returns>
+    internal static string WriteChangeOrderBatchReadbackMarkdown(string directory, SchemaChangeOrderBatchReadback readback)
+    {
+        var text = new StringBuilder("# " + Text("Title") + "\r\n\r\n");
+        text.AppendLine("- Organization: " + readback.Organization);
+        text.AppendLine("- OrganizationId: " + readback.OrganizationId.ToString("D"));
+        text.AppendLine("- PlanSha256: " + readback.PlanSha256);
+        text.AppendLine("- PublishedFingerprint: " + readback.PublishedFingerprint);
+        text.AppendLine("- VerifiedUtc: " + readback.VerifiedUtc.ToString("O", System.Globalization.CultureInfo.InvariantCulture));
+        text.AppendLine("- ReadbackSha256: " + readback.Sha256);
+        text.AppendLine("\r\n## Items\r\n");
+        foreach (var item in readback.Items)
+            text.AppendLine("- ChangeOrderId=" + item.ChangeOrderId + "; " + item.Kind + ": " + item.Entity + "." +
+                item.Name + "; status=" + item.Status);
+        return WriteContent(directory, "schema-change-order-batch-readback.md", text.ToString());
     }
 
     /// <summary>部署工具固定採繁中系統資源，不建立假的教會scope或讀任一租戶覆寫。</summary>
@@ -606,6 +632,9 @@ internal static class SchemaFiles
             || definition.Entities is null || definition.Entities.Count > 32 ||
             !allowEmptyEntities && definition.Entities.Count < 1)
             throw new InvalidDataException("Unsupported schema identity or budget.");
+        var greetingOrder = changeOrder && definition.ChangeOrderId == "CR-B-016" &&
+            definition.Organization == "goodshepherd20" &&
+            definition.OrganizationId == new Guid("ec4d281b-bbe7-f111-8cce-00155d007916");
         var entities = new HashSet<string>(StringComparer.Ordinal);
         foreach (var entity in definition.Entities)
         {
@@ -624,12 +653,15 @@ internal static class SchemaFiles
             foreach (var field in entity.Fields)
             {
                 if (field is null) throw new InvalidDataException("Invalid or duplicate schema field.");
-                var requiresAuditAllowed = definition.PhaseScope == G1BindingInvitePhase.Option &&
+                // 年度表既有欄位不在本單範圍。只允許四個新欄於建立時要求稽核，讀回不符仍拒絕。
+                var annualField = greetingOrder && !entity.IsNew && entity.LogicalName == "new_greetinglog" &&
+                    field.LogicalName is "new_deliveryoperationid" or "new_localdate" or "new_deliverystate" or "new_policyversion";
+                var requiresAuditAllowed = annualField || definition.PhaseScope == G1BindingInvitePhase.Option &&
                     (entity.LogicalName, field.LogicalName) == (G1BindingInvitePhase.Contact, G1BindingInvitePhase.BindingField) ||
                     (g2Product || r2C024 || r2C024Persistence) && G2ProductPhase.RequiresAuditField(entity.LogicalName, field.LogicalName);
                 if (!ValidName(field.LogicalName) || !fields.Add(field.LogicalName)
                     || !ValidLabel(field.DisplayName) || field.Phase < 1 || field.Phase > maximumPhase || field.Options is null
-                    || field.RequiresAudit && !requiresAuditAllowed
+                    || field.RequiresAudit && !requiresAuditAllowed || annualField && !field.RequiresAudit
                     || g2Product && field.RequiresAudit != G2ProductPhase.RequiresAuditField(entity.LogicalName, field.LogicalName)
                     || g2Product && field.Phase != G2KeyColumnPhase.Number || g3Product && field.Phase != G3ProductPhase.Number
                     || (g4Platform || g4Lifecycle || g4LifecyclePersistence) && field.Phase != G4ProductPhase.Number
@@ -644,6 +676,9 @@ internal static class SchemaFiles
                     allowCrA011Types: crA011,
                     allowCrA013Types: crA013,
                     allowChangeOrderTypes: changeOrder,
+                    allowReservationDate: greetingOrder &&
+                        entity.LogicalName is "new_greetinglog" or "new_greetingdailycap" &&
+                        field.LogicalName == "new_localdate" && field.Required,
                     allowG2SnapshotPayload: (g2Product || r2C024Persistence) && entity.LogicalName == "new_gs2weeklysnapshot" &&
                         field.LogicalName == "new_payload");
             }
@@ -1112,7 +1147,7 @@ internal static class SchemaFiles
     /// <summary>每種型別只接受可明確建立與比對的約束；未知欄位、錯日期或多餘參數全部fail closed。</summary>
     private static void ValidateField(SchemaField field, bool allowDateOnly,
         bool allowCrA011Types = false, bool allowCrA013Types = false, bool allowChangeOrderTypes = false,
-        bool allowG2SnapshotPayload = false)
+        bool allowG2SnapshotPayload = false, bool allowReservationDate = false)
     {
         if (field.CascadeMerge is not null && (field.Type != "lookup" ||
             field.CascadeMerge != (field.Target is "account" or "contact" ? "Cascade" : "NoCascade")))
@@ -1127,7 +1162,8 @@ internal static class SchemaFiles
                     ? field.MaxLength != 1_000_000 : field.MaxLength is < 1 or > 4000 : field.MaxLength != 0) ||
             (field.Type == "lookup" ? string.IsNullOrEmpty(field.Target) : field.Target.Length != 0) ||
             (field.Type == "datetime" ? !(field is { Behavior: "UserLocal", Format: "DateAndTime" } ||
-                    allowDateOnly && field is { Behavior: "DateOnly", Format: "DateOnly" })
+                    allowDateOnly && field is { Behavior: "DateOnly", Format: "DateOnly" } ||
+                    allowReservationDate && field is { Behavior: "UserLocal", Format: "DateOnly" })
                 : field.Behavior.Length != 0 || field.Format.Length != 0) ||
             (field.Type == "choice" ? field.Options.Count is < 1 or > 64 :
                 field.Type == "boolean" && allowBoolean

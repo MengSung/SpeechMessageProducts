@@ -17,6 +17,8 @@
  * --phase change-order-add-only 使用變更單 schema 自帶白名單，只新增明列的實體／欄位／查閱關聯／鍵；apply 同時要求該 schema 工作包環境鎖與既有組織寫鎖。
  * 此路由不接受任意 schema 路徑，也不把專用清冊權限擴大到一般 phase 11。
  * plan --before 僅供變更單離線預檢，沿用組織目錄與嚴格解析，成功後輸出另名計畫；不建立 SDK lease 或取得寫入鎖。
+ * --phase change-order-batch 限 goodshepherd20 離線 plan／verify，接受多份 --schema 及同一 --before。
+ * verify 另需原批次 --plan 與 --published 快照，逐項比對來源及結果；不開啟租約、讀取秘密或取得寫入鎖。
  * --phase 11-dateonly-recovery-5bbd7278 專供已回執事件，餘下唯一日期欄須驗八份原件、鮮讀、UI 及兩把寫鎖。
  * 固定 G3-0 事件的唯讀命令只重播十六份已鎖定的本機證據，另寫 371 筆尚缺操作與六個待驗檢視。
  * 歷史命令只讀本機。當輪續驗另以同一 SDK 租約核對新鮮雙來源與五表 UI，不取得鎖或原收據寫入權。
@@ -52,6 +54,7 @@ namespace SpeechMessage.Dynamics.Deployment.Schema;
 /// <summary>明確--schema的結構命令路由；共用P0connector、單次lease與組織寫鎖，不依賴Plugin DLL，不讀request或機密。</summary>
 internal static class SchemaDeploymentCli
 {
+    private const string ChangeOrderBatchPhase = "change-order-batch";
     private const string G3SamplingPhase = "11-dateonly-sampling";
     private const string G3CalendarContinuationPhase = "11-calendar-continuation";
 
@@ -75,7 +78,8 @@ internal static class SchemaDeploymentCli
     internal static int Run(string[] args, OrganizationDefinition target, OrganizationCatalog catalog, IOrganizationConnector connector, TextWriter output, Action<Exception> report,
         string? artifactRoot, TimeSpan? writeLockTimeout, CancellationToken cancellationToken)
     {
-        if (!Parse(args, target.Name, out var command, out var schemaPath, out var planPath, out var beforePath, out var phase)
+        if (!Parse(args, target.Name, out var command, out var schemaPaths, out var planPath, out var beforePath,
+                out var publishedPath, out var phase)
             || phase is not null && target.Kind != "test")
         {
             output.WriteLine("Schema command arguments are invalid or not allowlisted.");
@@ -102,17 +106,33 @@ internal static class SchemaDeploymentCli
             var root = DeploymentCli.FindRepositoryRoot();
             var artifacts = Path.GetFullPath(artifactRoot ?? Path.Combine(root, "artifacts", "d365"));
             var organizationArtifacts = Path.Combine(artifacts, target.Name);
-            if (schemaPath is not null && !DeploymentCli.IsContainedPath(Path.Combine(root, "d365", "schema"), schemaPath, out schemaPath)
-                || planPath is not null && !DeploymentCli.IsContainedPath(organizationArtifacts, planPath, out planPath)
-                || beforePath is not null && !DeploymentCli.IsContainedPath(organizationArtifacts, beforePath, out beforePath))
+            var schemaRoot = Path.Combine(root, "d365", "schema");
+            for (var index = 0; index < schemaPaths.Count; index++)
+            {
+                if (!DeploymentCli.IsContainedPath(schemaRoot, schemaPaths[index], out var path))
+                {
+                    output.WriteLine("Schema or plan path is outside its authorized directory.");
+                    return 2;
+                }
+                EnsureNoLinks(path);
+                schemaPaths[index] = path;
+            }
+            if (planPath is not null && !DeploymentCli.IsContainedPath(organizationArtifacts, planPath, out planPath)
+                || beforePath is not null && !DeploymentCli.IsContainedPath(organizationArtifacts, beforePath, out beforePath)
+                || publishedPath is not null && !DeploymentCli.IsContainedPath(organizationArtifacts, publishedPath, out publishedPath))
             {
                 output.WriteLine("Schema or plan path is outside its authorized directory.");
                 return 2;
             }
-            if (schemaPath is not null) EnsureNoLinks(schemaPath);
+            if (publishedPath is not null) EnsureNoLinks(publishedPath);
             if (planPath is not null) EnsureNoLinks(planPath);
             if (beforePath is not null) EnsureNoLinks(beforePath);
             EnsureNoLinks(organizationArtifacts);
+            if (phase == ChangeOrderBatchPhase)
+                return RunChangeOrderBatch(organizationArtifacts, schemaPaths, beforePath!, planPath, publishedPath,
+                    catalog, output, cancellationToken);
+
+            var schemaPath = schemaPaths.SingleOrDefault();
             if (phase is G4ProductPhase.PlatformFirstOption or G5ProductPhase.FirstOption)
                 return RunFirstAdditions(root, organizationArtifacts, planPath!, args[Array.IndexOf(args, "--plan-sha256") + 1],
                     target, catalog, connector, output, writeLockTimeout, survey: phase == G5ProductPhase.FirstOption, cancellationToken);
@@ -327,6 +347,55 @@ internal static class SchemaDeploymentCli
         {
             return ReportFailure(exception, report, output);
         }
+    }
+
+    /// <summary>
+    /// 只接受已驗路徑的清冊與本地證據。批次計畫沿用離線預檢的 UnixEpoch 標記，讓單張 apply 在借租約前拒絕。
+    /// 重播時先以原始快照重建全部來源，再以單一發布快照比對。每次呼叫只持有本批資料，讀寫均由 SchemaFiles
+    /// 同步關閉檔案。取消或重算失敗時不建立結果目錄，已完成比對的缺件或待建索引仍留具名回執並回非零。
+    /// </summary>
+    private static int RunChangeOrderBatch(string organizationArtifacts, List<string> schemaPaths,
+        string beforePath, string? planPath, string? publishedPath, OrganizationCatalog catalog,
+        TextWriter output, CancellationToken cancellationToken)
+    {
+        var definitions = new List<SchemaDefinition>(schemaPaths.Count);
+        foreach (var path in schemaPaths)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var definition = SchemaFiles.LoadChangeOrder(path);
+            SchemaDeploymentEngine.ValidateMergePolicy(definition, "goodshepherd20");
+            definitions.Add(definition);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        var before = SchemaFiles.ReadBeforeSnapshot(beforePath);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (planPath is null)
+        {
+            var plan = SchemaChangeOrderBatch.Create(definitions, before, DateTimeOffset.UnixEpoch, catalog);
+            cancellationToken.ThrowIfCancellationRequested();
+            var directory = DeploymentCli.CreateOperationDirectory(organizationArtifacts);
+            _ = SchemaFiles.WritePlanMarkdown(directory, plan);
+            var path = SchemaFiles.WriteNew(directory, "schema-change-order-batch-plan.json", plan);
+            output.WriteLine(FormattableString.Invariant($"Offline batch plan; sources={definitions.Count}; operations={plan.Operations.Count}."));
+            output.WriteLine(path);
+            return 0;
+        }
+
+        var original = SchemaFiles.ReadPlan(planPath);
+        var published = SchemaFiles.ReadBeforeSnapshot(publishedPath!);
+        cancellationToken.ThrowIfCancellationRequested();
+        var result = SchemaChangeOrderBatch.CreateReadback(original, definitions, before, published, DateTimeOffset.UtcNow, catalog);
+        cancellationToken.ThrowIfCancellationRequested();
+        var operationRoot = DeploymentCli.CreateOperationDirectory(organizationArtifacts);
+        _ = SchemaFiles.WriteChangeOrderBatchReadbackMarkdown(operationRoot, result);
+        var receipt = SchemaFiles.WriteNew(operationRoot, "schema-change-order-batch-readback.json", result);
+        var pending = result.Items.Count(item => item.Status == "PendingIndex");
+        var missing = result.Items.Count(item => item.Status is not ("Published" or "PendingIndex"));
+        output.WriteLine(FormattableString.Invariant($"Offline batch replay; operations={result.Items.Count}; missing={missing}; pending={pending}."));
+        output.WriteLine(receipt);
+        if (missing != 0) return 1;
+        return pending == 0 ? 0 : 3;
     }
 
     /// <summary>
@@ -823,10 +892,11 @@ internal static class SchemaDeploymentCli
         return 0;
     }
 
-    /// <summary>只接受唯一組織與明確命令／選項組合，任何重複、秘密選項或未辨識欄位皆在連線前拒絕。</summary>
-    private static bool Parse(string[] args, string expectedOrganization, out string command, out string? schema, out string? plan, out string? before, out string? phase)
+    /// <summary>只接受唯一組織與明確命令／選項組合。僅離線合批可重複 --schema，其他重複或未知參數均在讀檔前拒絕。</summary>
+    private static bool Parse(string[] args, string expectedOrganization, out string command, out List<string> schemas,
+        out string? plan, out string? before, out string? published, out string? phase)
     {
-        command = args[0]; schema = null; plan = null; before = null; phase = null;
+        command = args[0]; schemas = []; plan = null; before = null; published = null; phase = null;
         string? approvedHash = null;
         if (command is not ("plan" or "apply" or "verify" or "export-metadata" or "inspect-weekly-attendance-link" or "smoke" or "complete-created-audit")) return false;
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -834,15 +904,21 @@ internal static class SchemaDeploymentCli
         for (var index = 1; index < args.Length; index++)
         {
             var option = args[index];
-            if (option is not ("--org" or "--schema" or "--plan" or "--before" or "--phase" or "--plan-sha256") || !seen.Add(option) || index + 1 >= args.Length
+            if (option is not ("--org" or "--schema" or "--plan" or "--before" or "--published" or "--phase" or "--plan-sha256")
+                || (!seen.Add(option) && option != "--schema") || index + 1 >= args.Length
                 || string.IsNullOrWhiteSpace(args[index + 1]) || args[index + 1].StartsWith("--", StringComparison.Ordinal)) return false;
             var value = args[++index];
             if (option == "--org") organization = value;
-            else if (option == "--schema") schema = value;
+            else if (option == "--schema")
+            {
+                if (schemas.Count >= SchemaChangeOrderBatch.MaximumSources) return false;
+                schemas.Add(value);
+            }
+            else if (option == "--published") published = value;
             else if (option == "--plan") plan = value;
             else if (option == "--before") before = value;
             else if (option == "--plan-sha256") approvedHash = value;
-            else if (value is G1SecondBatch.Option or G1SecondBatch.TrialStageOption or G1BindingInvitePhase.Option or
+            else if (value is ChangeOrderBatchPhase or G1SecondBatch.Option or G1SecondBatch.TrialStageOption or G1BindingInvitePhase.Option or
                 F12ReservationSchema.Option or
                 G2KeyColumnPhase.Option or G2ProductPhase.Option or G3ProductPhase.Option or G3ProductPhase.ReadOnlyOption or
                 G4ProductPhase.PlatformScope or G4ProductPhase.PlatformFirstOption or G4ProductPhase.LifecycleScope or G5ProductPhase.ReadOnlyOption or G5ProductPhase.FirstOption or G5SurveyRecovery.Option or
@@ -851,6 +927,12 @@ internal static class SchemaDeploymentCli
             else return false;
         }
         if (!string.Equals(organization, expectedOrganization, StringComparison.Ordinal)) return false;
+        if (phase == ChangeOrderBatchPhase)
+            return expectedOrganization == "goodshepherd20" && schemas.Count >= 2 && before is not null && approvedHash is null &&
+                (command == "plan" && plan is null && published is null ||
+                 command == "verify" && plan is not null && published is not null);
+        if (published is not null || schemas.Count > 1) return false;
+        var schema = schemas.SingleOrDefault();
         if (phase is G4ProductPhase.PlatformFirstOption or G5ProductPhase.FirstOption)
             return expectedOrganization == "goodshepherd20" && schema is null && before is null && plan is not null &&
                 command == "apply" && approvedHash is { Length: 64 } && approvedHash.All(char.IsAsciiHexDigitUpper);

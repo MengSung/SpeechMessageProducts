@@ -9,7 +9,7 @@
  * AddOptionValue只使用受審正式值與基礎語言label，補缺值後定向發布，不刪多餘選項或改既有label。
  * 一般plan只建立publisher/solution/entity/attribute/lookup/key與AddSolutionComponent；欄位依ActivePhase上限選取，主要名稱與key仍限制phase 1。
  * 新實體表單與公用檢視共用同一個UI plan／apply階段；表單只依核准manifest新增並以systemform正式ID綁定，不更新既有元件。
- * 日期明確UserLocal/DateAndTime，加密欄啟用field security，稽核包含欄位層級。
+ * 日期依清冊分別保留時區行為與顯示格式，含祝福預約日 UserLocal/DateOnly，加密欄啟用field security，稽核包含欄位層級。
  * D3659.1忽略新Lookup稽核時，僅對本次Create回傳ID補IsAuditEnabled=true；部分完成的接續另須原plan/before完整hash與其他約束全符，不能變成通用Update。
  * 新custom表樂觀並行依server預設，outbound必須重讀確認true；產品不反射寫入SDK的唯讀回應屬性，也不修改角色或舊欄位。
  * 發布與驗證：schema與UI-only修改共同決定PublishXml實體邊界；保留原schema投影守門，另於before前完整核對所有發布範圍內的既有表metadata。
@@ -1016,6 +1016,8 @@ internal sealed class SchemaDeploymentEngine
             },
             "datetime" when field is { Behavior: "DateOnly", Format: "DateOnly" } =>
                 new DateTimeAttributeMetadata { DateTimeBehavior = DateTimeBehavior.DateOnly, Format = DateTimeFormat.DateOnly },
+            "datetime" when field is { Behavior: "UserLocal", Format: "DateOnly" } =>
+                new DateTimeAttributeMetadata { DateTimeBehavior = DateTimeBehavior.UserLocal, Format = DateTimeFormat.DateOnly },
             "datetime" => new DateTimeAttributeMetadata { DateTimeBehavior = DateTimeBehavior.UserLocal, Format = DateTimeFormat.DateAndTime },
             "lookup" => new LookupAttributeMetadata(),
             "choice" => new PicklistAttributeMetadata { OptionSet = Options(field, language) },
