@@ -1,0 +1,163 @@
+{
+  "schemaVersion": 1,
+  "activePhase": 11,
+  "phaseScope": "change-order-add-only",
+  "changeOrderId": "CR-A-011",
+  "workPackage": "CR-A-011",
+  "organization": "goodshepherd20",
+  "organizationId": "ec4d281b-bbe7-f111-8cce-00155d007916",
+  "solution": "SpeechMessageCore",
+  "publisher": "SpeechMessagePublisher",
+  "prefix": "new",
+  "entities": [
+    {
+      "logicalName": "new_venue",
+      "displayName": "場地",
+      "pluralName": "場地",
+      "isNew": false,
+      "audit": true,
+      "primaryName": "new_name",
+      "ownershipType": "UserOwned",
+      "optimisticConcurrency": true,
+      "fields": [
+        {
+          "logicalName": "new_needsapproval",
+          "displayName": "需要簽核",
+          "type": "boolean",
+          "phase": 11,
+          "options": [
+            {
+              "value": 0,
+              "label": "否"
+            },
+            {
+              "value": 1,
+              "label": "是"
+            }
+          ]
+        },
+        {
+          "logicalName": "new_holdhours",
+          "displayName": "暫保留小時",
+          "type": "integer",
+          "phase": 11,
+          "minimum": 1,
+          "maximum": 168
+        },
+        {
+          "logicalName": "new_beforebufferslots",
+          "displayName": "開始前緩衝時格",
+          "type": "integer",
+          "phase": 11,
+          "minimum": 0,
+          "maximum": 8
+        },
+        {
+          "logicalName": "new_afterbufferslots",
+          "displayName": "結束後緩衝時格",
+          "type": "integer",
+          "phase": 11,
+          "minimum": 0,
+          "maximum": 8
+        },
+        {
+          "logicalName": "new_maximumattendance",
+          "displayName": "最高出席人數",
+          "type": "integer",
+          "phase": 11,
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        {
+          "logicalName": "new_maximumquantity",
+          "displayName": "最高借用數量",
+          "type": "integer",
+          "phase": 11,
+          "minimum": 1,
+          "maximum": 2147483647
+        }
+      ],
+      "keys": []
+    },
+    {
+      "logicalName": "new_venuebooking",
+      "displayName": "場地借用",
+      "pluralName": "場地借用",
+      "isNew": false,
+      "audit": true,
+      "primaryName": "new_name",
+      "ownershipType": "UserOwned",
+      "optimisticConcurrency": true,
+      "fields": [
+        {
+          "logicalName": "new_requestkey",
+          "displayName": "原始請求鍵",
+          "type": "string",
+          "phase": 11,
+          "maxLength": 64,
+          "required": true
+        },
+        {
+          "logicalName": "new_originalrequestid",
+          "displayName": "原始請求識別碼（規範化 GUID 字串）",
+          "type": "string",
+          "phase": 11,
+          "maxLength": 36,
+          "required": true
+        },
+        {
+          "logicalName": "new_approvalversion",
+          "displayName": "簽核版次（Int64 固定 19 位數字字串）",
+          "type": "string",
+          "phase": 11,
+          "maxLength": 19,
+          "required": true
+        },
+        {
+          "logicalName": "new_escalationstage",
+          "displayName": "升級層級",
+          "type": "integer",
+          "phase": 11,
+          "minimum": 0,
+          "maximum": 2,
+          "required": true
+        },
+        {
+          "logicalName": "new_attendance",
+          "displayName": "出席人數",
+          "type": "integer",
+          "phase": 11,
+          "minimum": 1,
+          "maximum": 2147483647,
+          "required": true
+        },
+        {
+          "logicalName": "new_quantity",
+          "displayName": "借用數量",
+          "type": "integer",
+          "phase": 11,
+          "minimum": 1,
+          "maximum": 2147483647,
+          "required": true
+        },
+        {
+          "logicalName": "new_weeklyoccurrences",
+          "displayName": "週次數",
+          "type": "integer",
+          "phase": 11,
+          "minimum": 1,
+          "maximum": 12,
+          "required": true
+        }
+      ],
+      "keys": [
+        {
+          "logicalName": "new_ak_venuebooking",
+          "attributes": [
+            "new_requestkey"
+          ]
+        }
+      ]
+    }
+  ]
+}

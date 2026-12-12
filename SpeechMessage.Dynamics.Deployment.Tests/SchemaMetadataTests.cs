@@ -172,6 +172,49 @@ public sealed class SchemaMetadataTests
             .Fields.Single(field => field.LogicalName == "new_minimumresponses");
     }
 
+    /// <summary>CR-A-011 已建立 Integer 欄的 min/max 必須由 fresh metadata verify 精確回讀。</summary>
+    [Fact]
+    public void Read_CrA011IntegerBounds_PreservesExactDeclaredRanges()
+    {
+        var definition = SchemaFiles.LoadCrA011VenueBooking(DeploymentCli.FindRepositoryRoot());
+        var service = new MetadataService
+        {
+            OrganizationName = "goodshepherd20",
+            OrganizationId = new Guid("ec4d281b-bbe7-f111-8cce-00155d007916")
+        };
+        foreach (var expectedEntity in definition.Entities)
+        {
+            var entity = MetadataService.BaseEntity(expectedEntity.LogicalName, expectedEntity.PrimaryName);
+            var attributes = expectedEntity.Fields.Where(field => field.Type == "integer").Select(field =>
+            {
+                var integer = new IntegerAttributeMetadata
+                {
+                    MetadataId = Guid.NewGuid(),
+                    LogicalName = field.LogicalName,
+                    MinValue = field.Minimum,
+                    MaxValue = field.Maximum,
+                    RequiredLevel = new AttributeRequiredLevelManagedProperty(field.Required ? AttributeRequiredLevel.ApplicationRequired : AttributeRequiredLevel.None),
+                    IsSecured = false,
+                    IsAuditEnabled = new BooleanManagedProperty(false)
+                };
+                MetadataService.SetResponse(integer, "IsManaged", false);
+                return (AttributeMetadata)integer;
+            }).ToArray();
+            MetadataService.SetResponse(entity, "Attributes", attributes);
+            service.Entities.Add(entity);
+        }
+
+        var snapshot = SchemaMetadata.Read(service, OrganizationCatalog.LoadDefault().GetTest("goodshepherd20"), default);
+        foreach (var expectedEntity in definition.Entities)
+            foreach (var field in expectedEntity.Fields.Where(field => field.Type == "integer"))
+            {
+                var actual = snapshot.Entities.Single(entity => entity.LogicalName == expectedEntity.LogicalName)
+                    .Fields.Single(candidate => candidate.LogicalName == field.LogicalName);
+                Assert.Equal(field.Minimum, actual.Minimum);
+                Assert.Equal(field.Maximum, actual.Maximum);
+            }
+        Assert.Equal(0, service.Writes);
+    }
     /// <summary>BigInt metadata投影維持獨立於32位Integer的型別，不虛構整數上下限或放寬其他欄位。</summary>
     [Fact]
     public void Read_BigIntAttribute_PreservesDistinctUnboundedType()

@@ -28,3 +28,11 @@
 ## 結論與邊界
 
 CR-B-014 可依上述條件繼續離線 SDK 合成矩陣；現階段不核准欄鍵，不以 `new_auditentry` 取代 Window CAS。權威保存期限、原始操作鍵契約、RequiredLevel／主鍵／Lookup 關聯及提交時 F6 fencing 未補前，正式 Prayer writer、AddLaneB 註冊與資料列寫入保持關閉。此次沒有 D365 plan、apply、發布讀回或外部模型審查。完整結論已登錄《需要你協助.md》及 `GS2-D365變更紀錄.md`。
+
+## 2026-12-12 07:58 Asia/Taipei (UTC+08:00)｜當輪 Published 基線及交易條件
+
+沿用 12/11 欄型核定，new_generation 採必填 String(19) 固定 D19、初建 1、成功 CAS 遞增 1；new_operationid 採必填 canonical GUID String(36)。Dataverse RowVersion 仍獨立比較。以 goodshepherd20 fresh SDK export SHA-256 6BBD7D537927A4EBC293CF7761DD1CBCCDDD287705F6AFF3DE96B0A84B1C7341 查得三個新表均未發布。兩表的既有暫定提案繼續依 05 §5 第 3 點準備只新增清冊，代登稽核表另核對 B 端具名欄鍵。既有表共用 scope 不接受 CreateEntity。
+
+提交端需用同一固定組織租約取得原 F6、F8、Channel、Contact、Group 的權威識別與有效世代，驗證所有可撤銷資料的變更皆經同一個交易權威，再與業務異動、唯一稽核及冪等收據同交易提交。現有 runtime 讀回未證明上述條件，且對已稽核業務表做無語意 CAS 會產生不需要的稽核。候選方向為專用世代列，只在真實權限異動時遞增世代，由受限交易 owner 持相同權威列的 RowVersion 做提交時守門。啟用前須證明所有撤權 writer 都會推進世代，並驗證撤權競爭、任一寫入失敗的整筆回滾與未知結果原鍵查回。祈禱正文與稽核副本的保留依 GS-D15 暫定設定，期滿先標待清理。
+
+這份基線未執行 CR-B-014 apply 或 LiveGS2。外部雙模型審查因供應商額度不足未完成。

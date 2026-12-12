@@ -4,7 +4,7 @@
  * 目的與定位：本檔是結構部署的只讀SDK邊界，將單一已連線組織的完整定義轉成不帶SDK參照的SchemaSnapshot。
  * 主要流程：取得實際組織ID／uniqueName／版本與基礎語言，讀完整entity metadata，再讀受管solution及publisher、component、filters、steps。
  * choice保留局部／全域／未知政策供AddOptionValue守門；標籤不讀入快照，新選項label只取核定schema。
- * 欄位投影保留型別（含實體欄位白名單限定的 BigInt，以及 CR-A-011 明列的 UniqueIdentifier）、長度、required/security/audit、lookup目標、日期behavior/format、choice正式值與key建置狀態。
+ * 欄位投影保留型別（含實體欄位白名單限定的 BigInt，以及 CR-A-011 明列的 UniqueIdentifier）、長度、required/security/audit、lookup目標、日期behavior/format、choice正式值、核定 Integer 上下限與key建置狀態。
  * R2-C-024 的單一唯讀關聯命令額外讀已發布 new_present_record→週報 Lookup relationship 與 Cascade Delete/Merge，獨立於一般欄位快照格式。
  * Solution元件另保留根包含政策0/1/2及Guid根ID；缺值不猜包含、非法型別或數值整份拒絕，避免誤報新表子元件缺漏。
  * 只讀範圍：只查metadata及組織languagecode，不查業務實體值，也不讀步驟secure/unsecure設定或trace本文；沒有Create/Update/Delete。
@@ -12,7 +12,7 @@
  * 註冊metadata使用Core單頁身份守門再作專屬十頁／五萬列聚合，跨頁重複ID、壞cookie、空續頁或超量整體拒絕，Core業務5000限制不變。
  * 擁有權與取消：SDK由命令lease擁有，本檔僅借用；每次同步I/O前後檢查caller取消，已入場呼叫返回才允許外層歸還lease。
  * 沒有全域結果cache、背景Task、timer或跨組織共享候選；全部I/O與驗證完成才回快照，任一步失敗保留原Exception交外層共用告警。
- * 維護驗證：SchemaMetadataTests保護scope／正式ID／全頁／mutation隔離、實測多型lookup、內建publisher、千次A/B及百快照弱參照回收。
+ * 維護驗證：SchemaMetadataTests保護scope／正式ID／全頁／mutation隔離、實測多型lookup、核定 G3／G5／CR-A-011 Integer 範圍、內建publisher、千次A/B及百快照弱參照回收。
  * 唯讀真機證據與合成SDK測試分開；不得以成功投影推論環境已隔離、已有備份或獲准寫入。
  */
 using System;
@@ -229,10 +229,12 @@ internal static class SchemaMetadata
             || targets.Any(target => string.IsNullOrWhiteSpace(target) || target.Length > 128)
             || targets.Distinct(StringComparer.Ordinal).Count() != targets.Length)
             throw new InvalidDataException("Attribute metadata contains duplicate identities or exceeds its budget.");
-        // 只投影清單明列的整數上下限，供規劃器逐值核對；其他欄位保留既有匯出指紋。
+        // 只投影明確由 schema 候選驗收的整數上下限，供 planner 逐值核對；其他欄位維持舊快照指紋。
         var bounded = (entityName == G1SecondBatch.PaymentIntent && field.LogicalName == "new_amount" ||
             entityName == "new_slotcandidate" && field.LogicalName is "new_rank" or "new_remindcount" ||
-            entityName == G5ProductPhase.Survey && field.LogicalName == "new_minimumresponses")
+            entityName == G5ProductPhase.Survey && field.LogicalName == "new_minimumresponses" ||
+            entityName == "new_venue" && field.LogicalName is "new_holdhours" or "new_beforebufferslots" or "new_afterbufferslots" or "new_maximumattendance" or "new_maximumquantity" ||
+            entityName == "new_venuebooking" && field.LogicalName is "new_escalationstage" or "new_attendance" or "new_quantity" or "new_weeklyoccurrences")
             ? field as IntegerAttributeMetadata : null;
         return new SchemaFieldState(field.MetadataId!.Value, field.LogicalName, type,
             field is StringAttributeMetadata text ? text.MaxLength : field is MemoAttributeMetadata memo ? memo.MaxLength : null,

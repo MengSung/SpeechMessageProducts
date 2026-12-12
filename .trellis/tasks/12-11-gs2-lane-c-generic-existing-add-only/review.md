@@ -17,3 +17,7 @@
 ## 尚待完成
 
 工作樹變更尚未提交／整合。全方案守門尚未執行，按使用者指示只在整合前執行一次。上述是本地檢查，不是雙模型審查或最終交付驗收。
+
+## CR-A-011 回歸與讀回（2026-12-12 07:58 Asia/Taipei）
+
+新增欄與鍵的 Include 只接受正確對應的 Create 或既有 metadata 識別。CR-A-011 Integer 上下限投影修復後，Deployment.Tests Release 4,230 通過、42 略過、0 失敗。goodshepherd20 既有兩表 fresh plan 0 操作，SDK verify exit 0。未發布 new_venueintent，亦未執行業務交易。外部雙模型審查因供應商額度不足未完成。

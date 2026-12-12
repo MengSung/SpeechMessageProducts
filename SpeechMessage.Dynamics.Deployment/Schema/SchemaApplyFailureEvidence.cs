@@ -65,7 +65,10 @@ internal static class SchemaApplyFailureEvidence
         for (var depth = 0; current is not null && depth < 4; depth++, current = current.InnerFault)
         {
             var details = new List<SchemaApplyFaultDetail>(MaximumDetails);
-            foreach (var item in (current.ErrorDetails ?? new System.Collections.Generic.Data.DataCollection<string, object>()).Take(MaximumDetails))
+            var sourceDetails = current.ErrorDetails is null
+                ? Enumerable.Empty<KeyValuePair<string, object>>()
+                : current.ErrorDetails.Take(MaximumDetails);
+            foreach (var item in sourceDetails)
             {
                 var key = SensitiveDetailName.IsMatch(item.Key) ? "[敏感欄位]" : SafeDetailKey(item.Key);
                 if (item.Value is string value)
