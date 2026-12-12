@@ -2114,15 +2114,15 @@ internal sealed class D365BillingD1RecipientAuthority(IDataverseConnectionManage
     private static DateTimeOffset Min(DateTimeOffset first, DateTimeOffset second) => first <= second ? first : second;
 }
 
-/// <summary>本人帳單端點的固定拒絕 adapter，避免未確認欄位時把不完整資料當成不存在。</summary>
-internal sealed class D365BillingReadStore : IBillingReadStore
+/// <summary>本人帳單讀取只在 F8、Published 欄位與本人教會指派吻合時發布；原單查詢仍需已驗證的銀行權威。</summary>
+internal sealed partial class D365BillingReadStore : IBillingReadStore
 {
-    /// <summary>原時區、權限與付款狀態讀回契約未齊備前，拒絕發布本人帳單投影。</summary>
+    /// <summary>讀取本人教會最新已保存帳期；不建立帳期、不推定付款成功，也不替代銀行原單查詢。</summary>
     public Task<BillingReadModel?> ReadMineAsync(Actor actor, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(actor);
-        return Task.FromException<BillingReadModel?>(ReadContractGap());
+        return ReadCurrentAsync(actor, billId: null, ct);
     }
 
     /// <summary>不能在原帳單資料形狀未驗證時將同一 bill ID 誤當查無原單。</summary>

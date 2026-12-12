@@ -2,13 +2,14 @@
  * 檔案整體說明
  * 目的與定位：驗證 G4-1 Dataverse 候選交易在權威欄位及 F4／F5 耐久契約不足時 fail closed，並驗證帳期 Create／同鍵讀回、D1 marker 與 durable F4 工作同交易、付款事件原子建列、唯一異常收據及既有 outbox 來源核對／ack。
  * 主要流程：以固定 goodshepherd20 組織、合成 account 與嚴格 SDK 替身執行實際 adapter，
- * 故障注入 Published account 租戶欄位缺失／錯型、獨立帳期 String(19) 業務版次缺失／錯型、付款事件 outbox 或 durable F4 工作儲存，並確認不完整欄位不會送出交易；另核對本人帳單、虛擬帳號、
+ * 故障注入 Published account 租戶欄位缺失／錯型、獨立帳期 String(19) 業務版次缺失／錯型、付款事件 outbox 或 durable F4 工作儲存，並確認不完整欄位不會送出交易；另核對本人帳單雙次 F8、同教會 billing-contact 指派、帳期及付款嘗試投影、虛擬帳號、
  * F8 Tenant Read 聯絡人投影及其 Published metadata／Active key gate，並驗證 F5 收件人介面的權限、資料隔離和 fail-closed 邊界。
  * 使用邊界與不變條件：測試只使用候選 schema 欄位與合成主鍵，不連線 D365、LINE、銀行或 SQL。
  * 帳期案例以同一 Core 穩定主鍵和合成 Published metadata 故障驗 Create 後原鍵讀回且只有一次 Create；付款事件案例逐欄驗 `new_businessversion` 與系統 RowVersion 分離及原子交易拒絕不變。
  * 這些離線測試不代表 CR-A-014 欄鍵已發布或可在 LiveGS2 使用。
  * 失敗處理與資源生命週期：每個案例擁有 Strict IOrganizationService、manager 與 lease 替身；
  * 即使 delegate 失敗，仍斷言租約 fault／Dispose；只有來源 outbox、付款嘗試及帳期逐欄吻合後才允許單一 Dispatched CAS，
+ * 本人帳單使用合成 D365 metadata／資料及假 F8 權限，決定性斷言是只發布已驗證帳期、同教會 Contact 與結果未知狀態，接受既有有界 ASCII 商戶單號、不讀虛擬帳號欄，並在返回前重查權限及釋放唯一 lease。
  * 候選付款 CAS 與 outbox Create 尚須完整 SDK 故障注入及 goodshepherd20 已發布讀回，才能證明可正式使用。
  */
 using System.Globalization;
@@ -37,6 +38,10 @@ public sealed class D365BillingAuthorityTests
 {
     private static readonly Guid Organization = D365TenantApplicationAccountLookup.TestOrganizationId;
     private static readonly Guid Church = Guid.Parse("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+    private static readonly string[] BillingReadAttemptColumns =
+    [
+        "new_tenantid", "new_billingperiodid", "new_merchantorderno", "new_attemptno", "new_outcome"
+    ];
 
     /// <summary>錯誤產品組織不得取得 lease，更不得依呼叫端提供的 scope 讀取另一個 D365 組織。</summary>
     [Fact]
@@ -733,19 +738,119 @@ public sealed class D365BillingAuthorityTests
         Assert.Null(evidence.Currency);
     }
 
-    /// <summary>未具備完整帳期、F8 與付款讀回契約時，拒絕將本人帳單錯誤表述為查無資料。</summary>
+    /// <summary>未配置本人帳單 F8 policy 時先拒絕讀取，並確認原單查證仍不會繞過未完成的權威契約。</summary>
     [Fact]
-    public async Task BillingReadStore_IncompletePublishedContract_ThrowsInsteadOfReturningNotFound()
+    public async Task BillingReadStore_MissingF8PolicyRejectsBeforePublishingData()
     {
         var store = new D365BillingReadStore();
         var actor = Actor();
 
-        await Assert.ThrowsAsync<BillingPersistenceContractException>(() =>
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
             store.ReadMineAsync(actor, CancellationToken.None));
         await Assert.ThrowsAsync<BillingPersistenceContractException>(() =>
             store.ReconcileOriginalAsync(actor, Guid.NewGuid(), CancellationToken.None));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             store.ReadMineAsync(actor, new CancellationToken(canceled: true)));
+    }
+
+    /// <summary>
+    /// 驗證本人帳單讀取只在兩次 F8 Tenant Read、固定 goodshepherd20 組織、Published 欄位及同教會啟用 Contact 全部相符後發布。
+    /// 合成 SDK 回傳單一帳期與零付款嘗試，故障注入以「未知」帳期狀態保護付款判定；決定性斷言檢查本教會投影、未推定成功、F8 重查兩次及唯一 lease 確實 Dispose。
+    /// 測試不連 D365、銀行或 LINE，假服務與 lease 由本測試擁有並在結束時釋放。
+    /// </summary>
+    [Fact]
+    public async Task BillingReadStore_RequiresCurrentF8AndPublishesOnlyVerifiedTenantProjection()
+    {
+        var actor = Actor();
+        var billId = Guid.Parse("abababab-abab-4bab-8bab-abababababab");
+        var contact = new Entity("contact", actor.ContactId)
+        {
+            ["parentcustomerid"] = new EntityReference("account", actor.TenantId),
+            ["statecode"] = new OptionSetValue(0)
+        };
+        var period = new Entity("new_billingperiod", billId)
+        {
+            ["new_tenantid"] = new EntityReference("account", actor.TenantId),
+            ["new_periodkey"] = "2026-12",
+            ["new_amount"] = 100,
+            ["new_currency"] = "TWD",
+            ["new_dueon"] = new DateTime(2026, 12, 31, 16, 0, 0, DateTimeKind.Utc),
+            ["new_timezoneid"] = "Asia/Taipei",
+            ["new_periodstatus"] = new OptionSetValue(100000000)
+        };
+        var attempt = new Entity("new_paymentattempt",
+            Guid.Parse("acacacac-acac-4cac-8cac-acacacacacac"))
+        {
+            ["new_tenantid"] = new EntityReference("account", actor.TenantId),
+            ["new_billingperiodid"] = new EntityReference("new_billingperiod", billId),
+            ["new_attemptno"] = 1,
+            ["new_merchantorderno"] = "GS2BILLINGORDER0001",
+            ["new_outcome"] = new OptionSetValue(100000003)
+        };
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
+            .Returns<OrganizationRequest>(request => request switch
+            {
+                WhoAmIRequest => Identity(),
+                RetrieveEntityRequest metadata when metadata.LogicalName == "account" => TenantMetadata(),
+                RetrieveEntityRequest metadata when metadata.LogicalName == "new_billingcontact" =>
+                    BillingContactMetadata(EntityKeyIndexStatus.Active, "new_contactid", "new_tenantid"),
+                RetrieveEntityRequest metadata when metadata.LogicalName == "new_billingperiod" =>
+                    BillingCycleMetadataForTransaction(),
+                RetrieveEntityRequest metadata when metadata.LogicalName == "new_paymentattempt" =>
+                    PaymentAttemptMetadataForTransaction(),
+                _ => throw new InvalidOperationException("Unexpected synthetic metadata request.")
+            });
+        sdk.Setup(service => service.Retrieve("account", actor.TenantId, It.IsAny<ColumnSet>())).Returns(TestAccount());
+        sdk.Setup(service => service.Retrieve("contact", actor.ContactId, It.IsAny<ColumnSet>())).Returns(contact);
+        sdk.Setup(service => service.RetrieveMultiple(It.IsAny<QueryBase>()))
+            .Returns<QueryBase>(queryBase =>
+            {
+                var query = Assert.IsType<QueryExpression>(queryBase);
+                return query.EntityName switch
+                {
+                    "new_billingcontact" => new EntityCollection([BillingContactRow(actor.ContactId, actor.TenantId)]),
+                    "new_billingperiod" => new EntityCollection([period]),
+                    "new_paymentattempt" => new EntityCollection([attempt]),
+                    _ => throw new InvalidOperationException("Unexpected synthetic billing query.")
+                };
+            });
+        var lease = new Mock<IClientLease>(MockBehavior.Strict);
+        lease.SetupGet(value => value.Service).Returns(sdk.Object);
+        lease.Setup(value => value.Dispose());
+        lease.Setup(value => value.MarkFaulted());
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        manager.Setup(value => value.Acquire(It.IsAny<CancellationToken>())).Returns(lease.Object);
+        var policy = new Mock<IAccessPolicy>(MockBehavior.Strict);
+        policy.Setup(value => value.AuthorizeAsync(actor, "billing.account.read", AccessOperation.Read,
+                new DataScope(actor.TenantId, null, null), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AccessDecision(true, ScopeLevel.Tenant, "Synthetic"));
+        var deployment = new SchedulingOptions("GoodShepherd2", Organization,
+            "Server=synthetic.invalid;Database=GoodShepherd2Platform;Integrated Security=true;Encrypt=true");
+        var store = new D365BillingReadStore(manager.Object, deployment, policy.Object);
+
+        var result = await store.ReadMineAsync(actor, CancellationToken.None);
+
+        Assert.NotNull(result);
+        Assert.Equal(billId, result.BillId);
+        Assert.Equal(actor.TenantId, result.TenantId);
+        Assert.Equal(actor.ContactId, result.ContactId);
+        Assert.Equal(new DateOnly(2027, 1, 1), result.DueDate);
+        Assert.Equal("Unknown", result.Status);
+        Assert.False(result.CanUseVirtualAccount);
+        policy.Verify(value => value.AuthorizeAsync(actor, "billing.account.read", AccessOperation.Read,
+            new DataScope(actor.TenantId, null, null), It.IsAny<CancellationToken>()), Times.Exactly(2));
+        manager.Verify(value => value.Acquire(It.IsAny<CancellationToken>()), Times.Once);
+        lease.Verify(value => value.Dispose(), Times.Once);
+        sdk.Verify(value => value.RetrieveMultiple(It.Is<QueryBase>(query =>
+            ((QueryExpression)query).EntityName == "new_billingperiod" &&
+            ((QueryExpression)query).Criteria.Conditions.Any(condition =>
+                condition.AttributeName == "new_tenantid" && condition.Values.Contains(actor.TenantId)))), Times.Once);
+        sdk.Verify(value => value.RetrieveMultiple(It.Is<QueryBase>(query =>
+            ((QueryExpression)query).EntityName == "new_paymentattempt" &&
+            ((QueryExpression)query).ColumnSet.Columns.SequenceEqual(BillingReadAttemptColumns) &&
+            ((QueryExpression)query).Criteria.Conditions.Any(condition =>
+                condition.AttributeName == "new_billingperiodid" && condition.Values.Contains(billId)))), Times.Once);
     }
 
     /// <summary>沒有原帳單、本人授權與有效期讀回時，不建立或回傳虛擬帳號。</summary>
