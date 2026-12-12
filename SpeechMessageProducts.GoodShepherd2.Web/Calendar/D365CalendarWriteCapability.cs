@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：G3-1 D365 寫入 adapter 的已發布結構前置守門，供行事曆事件、無法服事日及提醒持久化能力共用。
 主要功能與流程：在任何資料列 Retrieve、Create、Update 或 ExecuteTransaction 前，逐表以 RetrieveAsIfPublished=false
-讀取 `new_calendarevent`、`new_blockeddate`、`new_eventreminder` 與暫定 `new_reminderdispatch` metadata，轉成呼叫區域形狀並檢查主鍵、欄位型別、UserLocal／DateOnly 行為、RowVersion、Active alternate key 及精確鍵欄序。缺表、缺欄、欄型、行為、並行能力或索引狀態不符時固定拒絕。
+讀取 `new_calendarevent`、`new_blockeddate`、`new_eventreminder` 與暫定 `new_reminderdispatch` metadata，轉成呼叫區域形狀並檢查主鍵、欄位型別、UserLocal／DateOnly 行為、RowVersion、Active alternate key 及精確鍵欄序。SDK 實體回應未附指定鍵時，按邏輯名稱補讀該已發布鍵。缺表、缺欄、欄型、行為、並行能力或索引狀態不符時固定拒絕。
 使用邊界與維護：本檔只讀 metadata，不保存組織、教會、Contact、連線、授權結果或 schema cache；固定 goodshepherd20 身分由外層單次 CRM lease 先以 WhoAmI 核對。metadata 通過僅代表資料形狀具備，呼叫端仍須在正式交易 owner 內重驗來源、教會、本人、受眾、來源版次與列版次。Phase 11 現況缺少本檔所列來源及派送欄位，因此此守門會在資料列 I/O 前拒絕。
 資源與驗證：同步 SDK metadata 呼叫必須在同一短期 lease 內完成並排空；lease 的 fault、Dispose 與 manager 所有權由呼叫端負責。本檔不建立工作、計時器、快取或背景執行。合成 SDK 測試注入缺欄、錯型、錯鍵、未啟用鍵及取消，斷言不發出任何資料列請求；測試不代表 goodshepherd20 新鮮讀回。
 */
@@ -51,7 +51,7 @@ internal static class D365CalendarWriteCapability
                 !string.Equals(metadata.LogicalName, logicalName, StringComparison.Ordinal))
                 continue;
 
-            entities.Add(logicalName, ProjectShape(metadata));
+            entities.Add(logicalName, ProjectShape(metadata, ReadPublishedKeys(service, metadata, logicalName, cancellationToken)));
             metadataByEntity.Add(logicalName, metadata);
         }
 
@@ -116,8 +116,36 @@ internal static class D365CalendarWriteCapability
             missing.Add($"{metadata.LogicalName}.{name}:behavior:{behavior}");
     }
 
+    /// <summary>沿已知邏輯名稱補讀實體回應沒有附的 Active key，保留 SDK 的真實欄序，不從方案推定。</summary>
+    private static List<EntityKeyMetadata> ReadPublishedKeys(IOrganizationService service,
+        EntityMetadata metadata, string table, CancellationToken ct)
+    {
+        var keys = new List<EntityKeyMetadata>(metadata.Keys ?? []);
+        var required = table switch
+        {
+            "new_calendarevent" => "new_ak_calendarevent",
+            "new_eventreminder" => "new_ak_eventreminder",
+            "new_reminderdispatch" => "new_ak_reminderdispatch",
+            _ => null
+        };
+        if (required is null || keys.Any(key => key.LogicalName == required))
+            return keys;
+
+        ct.ThrowIfCancellationRequested();
+        var response = service.Execute(new RetrieveEntityKeyRequest
+        {
+            EntityLogicalName = table,
+            LogicalName = required,
+            RetrieveAsIfPublished = false
+        });
+        ct.ThrowIfCancellationRequested();
+        if (response is RetrieveEntityKeyResponse { EntityKeyMetadata: { } recovered } && recovered.LogicalName == required)
+            keys.Add(recovered);
+        return keys;
+    }
+
     /// <summary>將一份 SDK metadata 投影成不持有 SDK 物件的本次唯讀形狀。</summary>
-    private static D365CalendarEntityShape ProjectShape(EntityMetadata metadata)
+    private static D365CalendarEntityShape ProjectShape(EntityMetadata metadata, List<EntityKeyMetadata> publishedKeys)
     {
         var attributes = new Dictionary<string, string>(StringComparer.Ordinal);
         var stringLengths = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -131,7 +159,7 @@ internal static class D365CalendarWriteCapability
         }
 
         var keys = new List<D365CalendarAlternateKeyShape>();
-        foreach (var key in metadata.Keys ?? [])
+        foreach (var key in publishedKeys)
         {
             if (key.LogicalName is not { Length: > 0 } name)
                 continue;
