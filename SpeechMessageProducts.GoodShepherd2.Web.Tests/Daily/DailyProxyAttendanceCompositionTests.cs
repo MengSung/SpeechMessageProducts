@@ -118,6 +118,38 @@ public sealed class DailyProxyAttendanceCompositionTests
         Assert.Null(scope.ServiceProvider.GetService<ProxyAttendanceService>());
     }
 
+    /// <summary>缺少提交時 F6／Channel 權威 reader 時，Prayer writer 保持關閉，避免把普通查詢當成授權。</summary>
+    [Fact]
+    public void AddLaneB_LeavesPrayerWriterUnregisteredWithoutAuthorityReader()
+    {
+        var builder = CreateBuilder(OrganizationId);
+
+        LaneBComposition.AddLaneB(builder);
+
+        using var provider = builder.Services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        using var scope = provider.CreateScope();
+        Assert.Null(scope.ServiceProvider.GetService<IPrayerSubmissionWriter>());
+        Assert.Null(scope.ServiceProvider.GetService<D365PrayerSubmissionWriter>());
+        Assert.Null(scope.ServiceProvider.GetService<PrayerService>());
+    }
+
+    /// <summary>只有固定 goodshepherd20 且 authority reader 已登記時才解析 Prayer writer；此測試不開 D365。</summary>
+    [Fact]
+    public void AddLaneB_RegistersPrayerWriterWhenAuthorityReaderExists()
+    {
+        var builder = CreateBuilder(OrganizationId);
+        builder.Services.AddScoped<ID365PrayerSubmissionAuthorityFenceReader>(_ =>
+            Mock.Of<ID365PrayerSubmissionAuthorityFenceReader>());
+
+        LaneBComposition.AddLaneB(builder);
+
+        using var provider = builder.Services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        using var scope = provider.CreateScope();
+        Assert.IsType<D365PrayerSubmissionWriter>(scope.ServiceProvider.GetRequiredService<IPrayerSubmissionWriter>());
+        Assert.IsType<D365PrayerSubmissionWriter>(scope.ServiceProvider.GetRequiredService<D365PrayerSubmissionWriter>());
+        Assert.IsType<PrayerService>(scope.ServiceProvider.GetRequiredService<PrayerService>());
+    }
+
     /// <summary>每案使用隔離的合成依賴，解析測試不開連線或執行排程。</summary>
     private static WebApplicationBuilder CreateBuilder(string organization)
     {

@@ -179,6 +179,7 @@ internal static class LaneBComposition
             }
         }
         AddDailyProxyAttendance(builder);
+        AddPrayerSubmission(builder);
         if (builder.Services.Any(item => item.ServiceType == typeof(SchedulingOptions)) &&
             builder.Services.Any(item => item.ServiceType == typeof(IDataverseConnectionManager)) &&
             Guid.TryParseExact(builder.Configuration["Channels:OrganizationId"], "D", out var verseOrganization) &&
@@ -592,6 +593,26 @@ internal static class LaneBComposition
             provider.GetRequiredService<ProxyAttendanceService>()));
         services.TryAddScoped<IDailyProxyAttendance>(provider =>
             provider.GetRequiredService<D365ProxyAttendanceOwner>());
+    }
+
+    /// <summary>只在固定 goodshepherd20、Published gate 依賴及提交時 authority reader 齊備時註冊 Prayer writer。</summary>
+    private static void AddPrayerSubmission(WebApplicationBuilder builder)
+    {
+        var services = builder.Services;
+        if (!services.Any(item => item.ServiceType == typeof(SchedulingOptions)) ||
+            !services.Any(item => item.ServiceType == typeof(IDataverseConnectionManager)) ||
+            !services.Any(item => item.ServiceType == typeof(IChurchClock)) ||
+            !services.Any(item => item.ServiceType == typeof(ID365PrayerSubmissionAuthorityFenceReader)) ||
+            !Guid.TryParseExact(builder.Configuration["Channels:OrganizationId"], "D", out var organizationId) ||
+            organizationId != VerseSeedImporter.TestOrganizationId)
+            return;
+
+        services.TryAddScoped<D365PrayerSubmissionWriter>(provider => new D365PrayerSubmissionWriter(
+            provider.GetRequiredService<IDataverseConnectionManager>(),
+            provider.GetRequiredService<SchedulingOptions>(), provider.GetRequiredService<IChurchClock>(),
+            provider.GetRequiredService<ID365PrayerSubmissionAuthorityFenceReader>()));
+        services.TryAddScoped<IPrayerSubmissionWriter>(provider =>
+            provider.GetRequiredService<D365PrayerSubmissionWriter>());
     }
 
     /// <summary>只接受部署明確指定的穩定 F8 角色代碼；空白停用該種受眾，無效格式拒絕啟動。</summary>
