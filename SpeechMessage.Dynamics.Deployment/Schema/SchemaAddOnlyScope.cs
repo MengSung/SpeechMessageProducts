@@ -39,8 +39,12 @@ internal static class SchemaAddOnlyScope
             throw Invalid();
     }
 
-    /// <summary>要求即時重算的 plan 僅含清冊明列的新增表、欄位、lookup、替代鍵及其方案納入操作，未建元件不能借用既有 ID。</summary>
-    internal static void RequireOnlyAdditions(SchemaPlan plan, SchemaDefinition definition, bool requireOperations = true)
+    /// <summary>
+    /// 要求重算的 plan 僅含清冊明列的新增表、欄位、lookup、替代鍵及其方案納入操作，未建元件不能借用既有 ID。
+    /// 只有離線預檢可保留尚未 Active 的鍵供報告，正式 plan 與 apply 仍拒絕。
+    /// </summary>
+    internal static void RequireOnlyAdditions(SchemaPlan plan, SchemaDefinition definition, bool requireOperations = true,
+        bool allowPendingKeys = false)
     {
         ArgumentNullException.ThrowIfNull(plan);
         RequireDefinition(definition);
@@ -50,7 +54,7 @@ internal static class SchemaAddOnlyScope
             plan.PendingKeys is null || plan.Operations.Count > 16_384 ||
             requireOperations && plan.Operations.Count == 0 || !IsSha256(plan.Fingerprint) ||
             !IsSha256(plan.Sha256) || SchemaFiles.HashValue(plan with { Sha256 = "" }) != plan.Sha256 ||
-            plan.PendingKeys.Count != 0)
+            !allowPendingKeys && plan.PendingKeys.Count != 0)
             throw Invalid();
 
         var entities = definition.Entities.ToDictionary(entity => entity.LogicalName, StringComparer.Ordinal);

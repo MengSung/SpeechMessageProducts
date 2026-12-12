@@ -4,6 +4,7 @@
 主要流程：載入 CR-A-011、CR-A-014 與 CR-B-014 清冊，檢查既有表及新表的操作，負例重算雜湊以直接觸發個別守門。
 信任邊界：測試只使用本機 JSON、合成 plan、拒絕連線 connector 與合成 SDK fault，不連 D365、不讀憑證。
 故障注入與資源生命週期：變異計畫加入 Update／Delete、未宣告表欄鍵、主欄重建、偽造元件 ID、重複操作與錯誤組織，斷言 scope 拒絕；測試沒有外部資源或背景工作。
+離線預檢以暫存快照和拒絕連線 connector 核對相同組織 ID、完整輸出及 apply 拒絕，測試結束由案例清理暫存目錄。
 驗證限制：通過只證明 schema scope 的離線操作白名單，不代表 change order 已 Published、apply 或業務 adapter 已完成。
 */
 using System;
@@ -235,6 +236,45 @@ public sealed class SchemaAddOnlyScopeTests
         Assert.Throws<InvalidDataException>(() => SchemaFiles.Validate(changed));
     }
 
+    /// <summary>生命週期清理資源的六欄鍵及每日額度的 DateOnly 可進同一共用清冊；錯日期行為或未核定的七欄鍵須拒絕。</summary>
+    [Fact]
+    public void ChangeOrderSchema_AdmitsSixColumnKeyAndDateOnlyWithoutLooseningShape()
+    {
+        var definition = Definition();
+        var fields = Enumerable.Range(1, 7).Select(index => new SchemaField
+        {
+            LogicalName = FormattableString.Invariant($"new_testfield{index}"),
+            DisplayName = "合成欄",
+            Type = "string",
+            Phase = definition.ActivePhase,
+            MaxLength = 19
+        }).ToArray();
+        var date = new SchemaField
+        {
+            LogicalName = "new_localdate",
+            DisplayName = "當地日期",
+            Type = "datetime",
+            Phase = definition.ActivePhase,
+            Behavior = "DateOnly",
+            Format = "DateOnly"
+        };
+        var expected = definition.Entities[0] with
+        {
+            Fields = [.. fields, date],
+            Keys = [new SchemaKey { LogicalName = "new_ak_test", Attributes = fields.Take(6).Select(item => item.LogicalName).ToArray() }]
+        };
+
+        SchemaFiles.Validate(definition with { Entities = [expected] });
+        Assert.Throws<InvalidDataException>(() => SchemaFiles.Validate(definition with
+        {
+            Entities = [expected with { Keys = [expected.Keys[0] with { Attributes = fields.Select(item => item.LogicalName).ToArray() }] }]
+        }));
+        Assert.Throws<InvalidDataException>(() => SchemaFiles.Validate(definition with
+        {
+            Entities = [expected with { Fields = [.. fields, date with { Format = "DateAndTime" }] }]
+        }));
+    }
+
     /// <summary>CR-A-011 的兩張既有表候選只經共用 add-only scope 載入，不能帶入 new_venueintent 新表。</summary>
     [Fact]
     public void CrA011ExistingTablesSchema_LoadsOnlyDeclaredExistingEntities()
@@ -314,6 +354,61 @@ public sealed class SchemaAddOnlyScopeTests
 
         Assert.Equal(2, result);
         Assert.Equal(0, connector.Attempts);
+    }
+
+    /// <summary>同一份快照可離線規劃核准新表，改換組織 ID 或拿預檢計畫套用都在 SDK 之前拒絕。</summary>
+    [Fact]
+    public void Cli_ChangeOrderPreflight_NoConnectorAndNeverValidForApply()
+    {
+        var root = DeploymentCli.FindRepositoryRoot();
+        var path = Path.Combine(root, "d365", "schema", "cr-a-011-venue-intent.schema.json");
+        var definition = SchemaFiles.LoadChangeOrder(path);
+        var publisher = Guid.NewGuid();
+        var snapshot = new SchemaSnapshot
+        {
+            Organization = definition.Organization!,
+            OrganizationId = definition.OrganizationId!.Value,
+            LanguageCode = 1028,
+            Entities = definition.Entities.SelectMany(entity => entity.Fields).Where(field => field.Type == "lookup")
+                .Select(field => field.Target).Distinct(StringComparer.Ordinal)
+                .Select(target => new SchemaEntityState(Guid.NewGuid(), target, target + "id", "new_name",
+                    "UserOwned", true, true, false, [], [])).ToArray(),
+            Publishers = [new(publisher, definition.Publisher, definition.Prefix)],
+            Solutions = [new(Guid.NewGuid(), definition.Solution, false, publisher)]
+        };
+        var directory = Directory.CreateTempSubdirectory("gs2-offline-preflight-");
+        try
+        {
+            var targetRoot = Directory.CreateDirectory(Path.Combine(directory.FullName, definition.Organization!)).FullName;
+            var before = SchemaFiles.WriteNew(targetRoot, "fixture.json", snapshot);
+            var wrongBefore = SchemaFiles.WriteNew(targetRoot, "wrong-fixture.json", snapshot with { OrganizationId = Guid.NewGuid() });
+            var catalog = OrganizationCatalog.LoadDefault();
+            var target = catalog.GetTest(definition.Organization!);
+            var connector = new RejectConnection();
+            using var output = new StringWriter(System.Globalization.CultureInfo.InvariantCulture);
+            Exception? failure = null;
+
+            int Run(string command, string option, string input) =>
+                SchemaDeploymentCli.Run([command, "--org", target.Name, "--phase", SchemaAddOnlyScope.Option,
+                    "--schema", path, option, input], target, catalog, connector, output, error => failure = error,
+                    directory.FullName, null, default);
+
+            Assert.Equal(0, Run("plan", "--before", before));
+            var artifact = Assert.Single(Directory.GetFiles(targetRoot, "schema-preflight.json", SearchOption.AllDirectories));
+            var plan = SchemaFiles.ReadPlan(artifact);
+            Assert.Equal(DateTimeOffset.UnixEpoch, plan.CreatedUtc);
+            Assert.Contains(plan.Operations, item => item is { Kind: "CreateEntity", Entity: "new_venueintent" });
+            Assert.Equal(1, Run("plan", "--before", wrongBefore));
+            Assert.IsType<InvalidDataException>(failure);
+            Assert.Single(Directory.GetFiles(targetRoot, "schema-preflight.json", SearchOption.AllDirectories));
+            Assert.Equal(2, Run("apply", "--plan", artifact));
+            Assert.Contains("Offline preflight artifacts cannot be used for apply.", output.ToString(), StringComparison.Ordinal);
+            Assert.Equal(0, connector.Attempts);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
     }
 
     /// <summary>拒絕 connector 只用於確認 scope 路由和未授權輸入在 SDK 建立前失敗。</summary>

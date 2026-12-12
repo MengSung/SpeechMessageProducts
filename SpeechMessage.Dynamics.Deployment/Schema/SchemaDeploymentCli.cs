@@ -15,6 +15,7 @@
  * 同輪完整讀回及受控 366 筆剩餘計畫，兩種動作皆須持有專用時間窗。
  * --phase change-order-add-only 使用變更單 schema 自帶白名單，只新增明列的實體／欄位／查閱關聯／鍵；apply 同時要求該 schema 工作包環境鎖與既有組織寫鎖。
  * 此路由不接受任意 schema 路徑，也不把專用清冊權限擴大到一般 phase 11。
+ * plan --before 僅供變更單離線預檢，沿用組織目錄與嚴格解析，成功後輸出另名計畫；不建立 SDK lease 或取得寫入鎖。
  * --phase 11-dateonly-recovery-5bbd7278 專供已回執事件，餘下唯一日期欄須驗八份原件、鮮讀、UI 及兩把寫鎖。
  * 固定 G3-0 事件的唯讀命令只重播十六份已鎖定的本機證據，另寫 371 筆尚缺操作與六個待驗檢視。
  * 歷史命令只讀本機。當輪續驗另以同一 SDK 租約核對新鮮雙來源與五表 UI，不取得鎖或原收據寫入權。
@@ -179,10 +180,19 @@ internal static class SchemaDeploymentCli
             }
             var approved = planPath is null ? null : SchemaFiles.ReadPlan(planPath);
             var before = beforePath is null ? null : SchemaFiles.ReadBeforeSnapshot(beforePath);
+            if (command == "plan" && phase == SchemaAddOnlyScope.Option && before is not null)
+                return RunChangeOrderPreflight(organizationArtifacts, definition!, before, catalog, output, cancellationToken);
             if (command == "apply" && phase == CrA013CourseChangeOrder.Scope)
                 CrA013CourseChangeOrder.RequireOnlyAdditions(approved!, definition!);
             if (command == "apply" && phase == SchemaAddOnlyScope.Option)
-                SchemaAddOnlyScope.RequireOnlyAdditions(approved!, definition!);
+            {
+                if (approved!.CreatedUtc == DateTimeOffset.UnixEpoch)
+                {
+                    output.WriteLine("Offline preflight artifacts cannot be used for apply.");
+                    return 2;
+                }
+                SchemaAddOnlyScope.RequireOnlyAdditions(approved, definition!);
+            }
             if (command == "apply" && phase == R2C024WeeklyPathChangeOrder.Scope)
                 R2C024WeeklyPathChangeOrder.RequireOnlyAdditions(approved!, definition!);
             if (command == "apply" && phase == R2C024WeeklyPersistenceChangeOrder.Scope)
@@ -310,7 +320,39 @@ internal static class SchemaDeploymentCli
     }
 
     /// <summary>
-    /// 只讀機器固定證據根，逐份核對雜湊及原身分後，另存審閱計畫。沒有 Connector、標準輸入或鎖，
+    /// 以一份固定組織快照重算變更單，不取得 SDK 或寫鎖。檢查帳戶／聯絡人 Merge、
+    /// 正式組織 ID 與清冊白名單後才保存完整規劃；pending key 保留具名證據及非零退出碼。
+    /// 此結果不能證明已發布關聯或伺服器可接受寫入，執行時仍須當輪重新規劃。
+    /// </summary>
+    private static int RunChangeOrderPreflight(string organizationArtifacts, SchemaDefinition definition,
+        SchemaSnapshot snapshot, OrganizationCatalog catalog, TextWriter output, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        SchemaDeploymentEngine.ValidateMergePolicy(definition, definition.Organization!);
+        SchemaPlan plan;
+        try
+        {
+            plan = SchemaPlanner.Create(definition, snapshot, DateTimeOffset.UnixEpoch, catalog);
+        }
+        catch (InvalidDataException error) when (System.Text.RegularExpressions.Regex.IsMatch(error.Message,
+            @"\AExisting schema metadata conflicts with the definition: [a-z0-9_. ]{1,192}\z",
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant))
+        {
+            // 只輸出規劃器固定前綴及有界邏輯名。其他 fault 仍走共用保密回執，不輸出任意服務端本文。
+            output.WriteLine(error.Message);
+            throw;
+        }
+        SchemaAddOnlyScope.RequireOnlyAdditions(plan, definition, requireOperations: false, allowPendingKeys: true);
+        cancellationToken.ThrowIfCancellationRequested();
+        var operationRoot = DeploymentCli.CreateOperationDirectory(organizationArtifacts);
+        _ = SchemaFiles.WriteNew(operationRoot, "schema-preflight.json", plan);
+        _ = SchemaFiles.WritePlanMarkdown(operationRoot, plan);
+        output.WriteLine(FormattableString.Invariant($"Offline change-order preflight; additions={plan.Operations.Count}; pendingKeys={plan.PendingKeys.Count}."));
+        return plan.PendingKeys.Count == 0 ? 0 : 3;
+    }
+
+    /// <summary>
+    /// 只讀機器固定證據根，逐份核對雜湊及原身分後，另存審閱計畫.沒有 Connector、標準輸入或鎖，
     /// 任何不符都留原件並拒絕輸出。合成根只由工具的隔離測試接縫注入。
     /// </summary>
     internal static int RunG3ObservedRemaining(string[] args, OrganizationDefinition target, TextWriter output, Action<Exception> report,
@@ -834,8 +876,9 @@ internal static class SchemaDeploymentCli
             return expectedOrganization == CrA013CourseChangeOrder.Organization && schema is null && before is null &&
                 (command is "plan" or "verify" && plan is null || command == "apply" && plan is not null);
         if (phase == SchemaAddOnlyScope.Option)
-            return (expectedOrganization is "goodshepherd20" or "construction" or "association") && schema is not null && before is null &&
-                (command is "plan" or "verify" && plan is null || command == "apply" && plan is not null);
+            return (expectedOrganization is "goodshepherd20" or "construction" or "association") && schema is not null &&
+                (command == "plan" && plan is null ||
+                 before is null && (command == "verify" && plan is null || command == "apply" && plan is not null));
         if (phase == R2C024WeeklyPathChangeOrder.Scope)
             return expectedOrganization == R2C024WeeklyPathChangeOrder.Organization && schema is null && before is null &&
                 (command is "plan" or "verify" && plan is null || command == "apply" && plan is not null);

@@ -110,7 +110,7 @@ internal sealed class SchemaDeploymentEngine
     private SchemaPlan CreatePlan(SchemaDefinition definition, SchemaSnapshot snapshot, CancellationToken ct,
         bool publishedOnly = false, bool includeG4ViewRoots = false)
     {
-        ValidateMergePolicy(definition);
+        ValidateMergePolicy(definition, target.Name);
         var plan = SchemaPlanner.Create(definition, snapshot, clock.GetUtcNow(), catalog);
         if (definition.PhaseScope == G1SecondBatch.Option) G1SecondBatch.RequireApproved(plan);
         if (definition.PhaseScope == G1SecondBatch.TrialStageOption) G1SecondBatch.RequireTrialStageAdditions(plan);
@@ -483,7 +483,7 @@ internal sealed class SchemaDeploymentEngine
             SchemaAddOnlyScope.RequireOnlyAdditions(plan, definition);
         }
         var captureNewTables = g3 || platformScope || crA011 || crA012 || changeOrder;
-        ValidateMergePolicy(definition);
+        ValidateMergePolicy(definition, target.Name);
         var before = SchemaMetadata.Read(service, target, cancellationToken);
         if (calendarSample is not null)
         {
@@ -902,9 +902,9 @@ internal sealed class SchemaDeploymentEngine
     /// 本計畫三組織的正式plan/apply必須明列account/contact Merge=Cascade，早於任何SDK寫入拒絕缺漏。
     /// 歷史清單的純解析／hash仍可保留null供唯讀事件重建；它不能經本計畫寫入入口部署。
     /// </summary>
-    private void ValidateMergePolicy(SchemaDefinition definition)
+    internal static void ValidateMergePolicy(SchemaDefinition definition, string organization)
     {
-        if (target.Name is "goodshepherd20" or "construction" or "association" &&
+        if (organization is "goodshepherd20" or "construction" or "association" &&
             definition.Entities.SelectMany(entity => entity.Fields).Any(field =>
                 field.Type == "lookup" && field.Target is "account" or "contact" && field.CascadeMerge != "Cascade"))
             throw new InvalidDataException("Planned account/contact lookup requires explicit Cascade merge.");
