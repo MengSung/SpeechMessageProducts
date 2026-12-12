@@ -6,7 +6,7 @@
  * 組織、名稱盤點、欄位、外掛、有效角色、獨立時計與回滾。逐動詞比對原清冊及完整子欄。
  * 回應欄使用已發布的 entitylogicalname 和正式欄位 ID，注入舊拼法、欄型及可讀／可建旗標偏差。
  * 注入組織不符、占名、欄位／選項異動、通用角色、交易／回滾證據不完整及不同權威等故障，
- * 以 InvalidDataException 及沒有可用計畫作決定性斷言。
+ * 以 InvalidDataException 及沒有可用計畫作決定性斷言。並注入帳戶同步步驟缺漏、歧義、錯篩選及冒用身分，逐例斷言沒有送出新增。
  * 以單案 SDK 替身回放父子新增、讀回與回覆中斷，按發送筆數及原件目錄驗證中止，最後由測試刪除暫存目錄。
  * 使用邊界與維護：測試不讀真正角色、憑證或資料，不連 D365 或 SQL，不發布也不註冊。
  * 唯一輸入檔明示且限 32 KiB，同步關閉。所有合成主鍵只活在測試方法，沒有共用狀態或背景工作。
@@ -15,11 +15,13 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Organization;
+using Microsoft.Xrm.Sdk.Query;
 using SpeechMessage.Dynamics.Deployment.Schema;
 using Xunit;
 using Preflight = SpeechMessage.Dynamics.Deployment.Schema.F12ParentDeploymentPreflight;
@@ -39,7 +41,7 @@ public sealed class F12ParentDeploymentPreflightTests
     public void Registration_StopsAtUncertainChildWithoutRepeatingCreates()
     {
         var bytes = ReadWire();
-        foreach (var fault in new[] { "ok", "lost", "duplicate", "foreign", "wrong-parent", "cancel", "wrong-deployer", "wrong-type" })
+        foreach (var fault in new[] { "ok", "guard-all-update", "lost", "duplicate", "foreign", "wrong-parent", "cancel", "wrong-deployer", "wrong-type" })
         {
             var (approval, observed) = NewFixture();
             using var cancellation = new CancellationTokenSource();
@@ -55,19 +57,32 @@ public sealed class F12ParentDeploymentPreflightTests
                     Transactions = observed.Transactions! with { Plugin = other }
                 };
             }
-            var sdk = new RegistrationService(observed.Target, fault, cancellation, deployer);
+            var sdk = new RegistrationService(observed.Target, approval.Plugin, fault, cancellation, deployer);
             var directory = Directory.CreateTempSubdirectory("f12-sdk-");
             try
             {
                 var error = Record.Exception(() => F12ParentRegistration.Apply(sdk, directory.FullName,
                     bytes, approval, observed, deployer, cancellation.Token));
-                if (fault == "ok")
+                bool success = fault is "ok" or "guard-all-update";
+                if (success)
                 {
                     Assert.Null(error);
                     Assert.Equal(5, sdk.Parents.Count);
                     Assert.Equal(37, sdk.Requests);
                     Assert.Equal(79, sdk.Responses);
                     Assert.Equal(121, sdk.Reads);
+                    Assert.Equal(8, sdk.GuardReads);
+                    using var guardReceipt = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory.FullName, "f12-account-guards.json")));
+                    var guardJson = guardReceipt.RootElement;
+                    Assert.Equal(observed.Target.ObservationId, guardJson.GetProperty("observationId").GetGuid());
+                    Assert.Equal(approval.Plugin.AssemblyId, guardJson.GetProperty("assemblyId").GetGuid());
+                    var rows = guardJson.GetProperty("guards").EnumerateArray().ToArray();
+                    Assert.Collection(rows,
+                        row => Assert.Equal("Create", row.GetProperty("message").GetString()),
+                        row => Assert.Equal("Update", row.GetProperty("message").GetString()));
+                    Assert.Equal(new[] { true, fault == "guard-all-update" },
+                        rows.Select(row => row.GetProperty("allAttributes").GetBoolean()));
+                    Assert.Equal(2, rows.Select(row => row.GetProperty("stepId").GetGuid()).Distinct().Count());
                 }
                 else
                 {
@@ -84,20 +99,117 @@ public sealed class F12ParentDeploymentPreflightTests
                     if (early) Assert.Empty(directory.GetFiles());
                     else Assert.True(File.Exists(Path.Combine(directory.FullName, "f12-002-intent.json")));
                 }
-                Assert.Equal(fault == "ok", File.Exists(Path.Combine(directory.FullName, "f12-components.json")));
+                Assert.Equal(success, File.Exists(Path.Combine(directory.FullName, "f12-components.json")));
+            }
+            finally { directory.Delete(true); }
+        }
+    }
+
+    /// <summary>固定父圖即使合格，空步驟、不完整分頁、錯組織關聯或未覆蓋保留欄等故障均須在首寫前拒絕。</summary>
+    [WireFact]
+    public void RegistrationRejectsUnprovenAccountGuardsBeforeAnyCreate()
+    {
+        var bytes = ReadWire();
+        foreach (var fault in new[] { "guard-absent", "guard-duplicate", "guard-incomplete", "guard-inactive",
+            "guard-async", "guard-stage", "guard-unsupported", "guard-impersonation", "guard-filter",
+            "guard-foreign-message", "guard-foreign-filter", "guard-foreign-assembly", "guard-shared-type",
+            "guard-unscoped-create" })
+        {
+            var (approval, observed) = NewFixture();
+            using var cancellation = new CancellationTokenSource();
+            var deployer = Guid.NewGuid();
+            var sdk = new RegistrationService(observed.Target, approval.Plugin, fault, cancellation, deployer);
+            var directory = Directory.CreateTempSubdirectory("f12-guard-reject-");
+            try
+            {
+                var rejected = Record.Exception(() => F12ParentRegistration.Apply(sdk, directory.FullName,
+                    bytes, approval, observed, deployer, cancellation.Token));
+                Assert.True(rejected is InvalidDataException, fault);
+                Assert.Equal(0, sdk.Creates);
+                Assert.Empty(directory.GetFiles());
             }
             finally { directory.Delete(true); }
         }
     }
 
     /// <summary>只保存最新合成 SDK 列與五個父識別，測試逐筆讀回後覆蓋。未預期的 SDK 訊息立即失敗。</summary>
-    private sealed class RegistrationService(Preflight.Target target, string fault, CancellationTokenSource cancellation, Guid deployer) : SchemaMetadataTests.MetadataService
+    private sealed class RegistrationService(Preflight.Target target, Preflight.PluginIdentity parent, string fault,
+        CancellationTokenSource cancellation, Guid deployer) : SchemaMetadataTests.MetadataService
     {
         private Entity? last;
         /// <summary>保存當次成功建立的父動作主鍵供子列驗證，隨測試替身一起釋放。</summary>
         internal readonly HashSet<Guid> Parents = new();
         /// <summary>每案獨立計數，用於驗證中斷後停止操作與成功情境的完整基數。</summary>
         internal int Creates, Reads, Requests, Responses;
+        private readonly Guid[] typeIds = [Guid.NewGuid(), Guid.NewGuid()];
+        private readonly Guid[] messageIds = [Guid.NewGuid(), Guid.NewGuid()];
+        private readonly Guid[] filterIds = [Guid.NewGuid(), Guid.NewGuid()];
+        private readonly Guid[] stepIds = [Guid.NewGuid(), Guid.NewGuid()];
+
+        /// <summary>測試內的唯讀組件與步驟查詢次數，確定首寫前已向同一個 SDK 取證。</summary>
+        internal int GuardReads { get; private set; }
+
+        /// <summary>提供專屬型別及同一 account 訊息、篩選器與執行步驟。實際查詢參數須夠窄；單案可擾動任一正式值。</summary>
+        public override EntityCollection RetrieveMultiple(QueryBase query)
+        {
+            Assert.Equal(0, Creates);
+            GuardReads++;
+            var read = Assert.IsType<QueryExpression>(query);
+            Assert.Equal(1, read.PageInfo.PageNumber);
+            Assert.Equal(2, read.PageInfo.Count);
+            object Value(string column) => Assert.Single(read.Criteria.Conditions.Where(c => c.AttributeName == column)).Values[0];
+            var index = read.EntityName switch
+            {
+                "plugintype" => Assert.IsType<string>(Value("typename")).Contains("Create", StringComparison.Ordinal) ? 0 : 1,
+                "sdkmessage" => Assert.IsType<string>(Value("name")) == "Create" ? 0 : 1,
+                "sdkmessagefilter" => Array.IndexOf(messageIds, Assert.IsType<Guid>(Value("sdkmessageid"))),
+                "sdkmessageprocessingstep" => Array.IndexOf(typeIds, Assert.IsType<Guid>(Value("eventhandler"))),
+                _ => throw new InvalidOperationException("Unexpected fixture table.")
+            };
+            Assert.InRange(index, 0, 1);
+
+            var message = index == 0 ? "Create" : "Update";
+            if (read.EntityName == "plugintype") Assert.Equal(parent.AssemblyId, Value("pluginassemblyid"));
+            if (read.EntityName == "sdkmessagefilter") Assert.Equal("account", Value("primaryobjecttypecode"));
+            bool AtUpdate(string name) => index == 1 && fault == name;
+            var row = read.EntityName switch
+            {
+                "plugintype" => new Entity(read.EntityName, AtUpdate("guard-shared-type") ? parent.TypeId : typeIds[index])
+                {
+                    ["typename"] = Value("typename"),
+                    ["pluginassemblyid"] = new EntityReference("pluginassembly",
+                        AtUpdate("guard-foreign-assembly") ? Guid.NewGuid() : parent.AssemblyId)
+                },
+                "sdkmessage" => new Entity(read.EntityName, messageIds[index]) { ["name"] = message },
+                "sdkmessagefilter" => new Entity(read.EntityName, filterIds[index])
+                {
+                    ["primaryobjecttypecode"] = "account",
+                    ["sdkmessageid"] = new EntityReference("sdkmessage", messageIds[index])
+                },
+                _ => new Entity(read.EntityName, stepIds[index])
+                {
+                    ["eventhandler"] = new EntityReference("plugintype", typeIds[index]),
+                    ["sdkmessageid"] = new EntityReference("sdkmessage", messageIds[AtUpdate("guard-foreign-message") ? 0 : index]),
+                    ["sdkmessagefilterid"] = new EntityReference("sdkmessagefilter", filterIds[AtUpdate("guard-foreign-filter") ? 0 : index]),
+                    ["stage"] = new OptionSetValue(AtUpdate("guard-stage") ? 40 : 20),
+                    ["mode"] = new OptionSetValue(AtUpdate("guard-async") ? 1 : 0),
+                    ["statecode"] = new OptionSetValue(AtUpdate("guard-inactive") ? 1 : 0),
+                    ["supporteddeployment"] = new OptionSetValue(AtUpdate("guard-unsupported") ? 1 : 0),
+                    ["impersonatinguserid"] = AtUpdate("guard-impersonation") ? new EntityReference("systemuser", Guid.NewGuid()) : null,
+                    ["filteringattributes"] = index == 0 ? (fault == "guard-unscoped-create" ? "name" : null)
+                        : AtUpdate("guard-all-update") ? null : AtUpdate("guard-filter") ? "new_f12protectedcode"
+                        : "new_f12protectedcode,new_f12rehearsalbaselineid"
+                }
+            };
+
+            var result = new EntityCollection();
+            if (read.EntityName == "sdkmessageprocessingstep" && AtUpdate("guard-absent")) return result;
+            result.Entities.Add(row);
+            if (read.EntityName != "sdkmessageprocessingstep") return result;
+            if (AtUpdate("guard-duplicate")) result.Entities.Add(new Entity(read.EntityName, Guid.NewGuid()));
+            result.MoreRecords = AtUpdate("guard-incomplete");
+            return result;
+        }
 
         /// <summary>實際接收 SDK Create 及 Retrieve，從父正式主鍵檢查關聯。第二列故障時禁止送第三列。</summary>
         public override OrganizationResponse Execute(OrganizationRequest request)
