@@ -1,5 +1,6 @@
 /*
  * 檔案整體說明
+ * 依 CR-A-015 清冊模擬換版操作鍵、排程雙鍵與異常租戶鍵，缺鍵、查閱稽核停用或狀態截短須在資料存取前拒絕。
  * 目的與定位：驗證 G4-2 D365 試用生命週期候選在 CR-A-015 結構尚未發布或形狀不符時拒絕所有權威資料列操作。
  * 主要流程：使用嚴格合成 IDataverseConnectionManager、短效 lease、固定測試組織身分及可控 RetrieveEntityResponse，
  * 直接呼叫四個 Core port，確認 account、claim、cleanup、menu-swap、trialjob 與 lifecycle-incident 六項 Published metadata
@@ -149,6 +150,11 @@ public sealed class D365TrialLifecycleStoreTests
 
     /// <summary>Published metadata 的識別、Owner、Audit、並行、欄型或 Active key 不符時都不得讀寫業務列。</summary>
     [Theory]
+    [InlineData("swap-operation-missing")]
+    [InlineData("target-unaudited")]
+    [InlineData("incident-no-tenant")]
+    [InlineData("job-key-missing")]
+    [InlineData("incident-short-status")]
     [InlineData("primary-id")]
     [InlineData("ownership")]
     [InlineData("audit")]
@@ -322,7 +328,7 @@ public sealed class D365TrialLifecycleStoreTests
             {
                 string[] supportKeyFields = logicalName == "new_gs2trialjob"
                     ? ["new_tenantid", "new_trialid", "new_generation", "new_jobkind"]
-                    : ["new_incidentkey"];
+                    : faulty("incident-no-tenant") ? ["new_incidentkey"] : ["new_tenantid", "new_incidentkey"];
                 if (faulty("support-key-order") && logicalName == "new_gs2trialjob")
                     Array.Reverse(supportKeyFields);
                 var supportKey = new EntityKeyMetadata
@@ -335,7 +341,19 @@ public sealed class D365TrialLifecycleStoreTests
                 typeof(EntityKeyMetadata).GetProperty(nameof(EntityKeyMetadata.EntityKeyIndexStatus))!
                     .SetValue(supportKey, faulty("support-key-pending")
                         ? EntityKeyIndexStatus.Pending : EntityKeyIndexStatus.Active);
-                SetMetadata(metadata, nameof(EntityMetadata.Keys), new[] { supportKey });
+                var supportKeys = new List<EntityKeyMetadata> { supportKey };
+                if (logicalName == "new_gs2trialjob" && !faulty("job-key-missing"))
+                {
+                    var jobKey = new EntityKeyMetadata
+                    {
+                        LogicalName = "new_ak_gs2trialjob_jobkey",
+                        KeyAttributes = ["new_tenantid", "new_jobkey"]
+                    };
+                    typeof(EntityKeyMetadata).GetProperty(nameof(EntityKeyMetadata.EntityKeyIndexStatus))!
+                        .SetValue(jobKey, EntityKeyIndexStatus.Active);
+                    supportKeys.Add(jobKey);
+                }
+                SetMetadata(metadata, nameof(EntityMetadata.Keys), supportKeys.ToArray());
                 var supportAttributes = new List<AttributeMetadata>();
                 if (logicalName == "new_gs2trialjob")
                 {
@@ -348,18 +366,17 @@ public sealed class D365TrialLifecycleStoreTests
                     supportAttributes.Add(faulty("support-generation-type")
                         ? new IntegerAttributeMetadata { LogicalName = "new_generation" }
                         : SupportString("new_generation", 19));
-                    supportAttributes.Add(SupportString("new_jobkey", faulty("support-jobkey-length") ? 63 : 64));
+                    supportAttributes.Add(SupportString("new_jobkey", faulty("support-jobkey-length") ? 99 : 100));
                     supportAttributes.Add(faulty("support-jobkind-type")
                         ? new StringAttributeMetadata { LogicalName = "new_jobkind" }
                         : SupportChoice("new_jobkind", faulty("support-choice-values")
-                            ? [100000000, 100000001, 100000004] : [100000000, 100000001, 100000002]));
+                            ? [100000000, 100000001, 100000004] : [100000000, 100000001, 100000002, 100000003, 100000004]));
                     supportAttributes.Add(faulty("support-dueon-type")
                         ? new StringAttributeMetadata { LogicalName = "new_dueon" }
                         : SupportDateTime("new_dueon", faulty("support-dueon-behavior")
                             ? DateTimeBehavior.TimeZoneIndependent : DateTimeBehavior.UserLocal));
                     supportAttributes.Add(SupportString("new_operationid", faulty("support-operationid-length") ? 35 : 36));
-                    supportAttributes.Add(SupportChoice("new_jobstatus", [100000000, 100000001, 100000002, 100000003]));
-                    supportAttributes.Add(SupportString("new_fence", 19));
+                    supportAttributes.Add(SupportChoice("new_jobstatus", [100000000, 100000001, 100000002, 100000003, 100000004]));
                 }
                 else
                 {
@@ -375,10 +392,12 @@ public sealed class D365TrialLifecycleStoreTests
                     supportAttributes.Add(SupportString("new_operationid", 36));
                     supportAttributes.Add(faulty("support-incidentkey-type")
                         ? new BigIntAttributeMetadata { LogicalName = "new_incidentkey" }
-                        : SupportString("new_incidentkey", 64));
-                    supportAttributes.Add(SupportChoice("new_anomalykind", [100000000, 100000001, 100000002]));
-                    supportAttributes.Add(SupportChoice("new_incidentstatus", [100000000, 100000001]));
-                    supportAttributes.Add(SupportRequired(new BooleanAttributeMetadata { LogicalName = "new_notificationrequested" }));
+                        : SupportString("new_incidentkey", 128));
+                    supportAttributes.Add(SupportChoice("new_incidentkind", [100000000, 100000001, 100000002, 100000003, 100000004]));
+                    supportAttributes.Add(SupportString("new_resourcekey", 160));
+                    supportAttributes.Add(SupportString("new_incidentstatus", faulty("incident-short-status") ? 399 : 400));
+                    supportAttributes.Add(SupportChoice("new_notificationintent", [100000000, 100000001, 100000002]));
+                    supportAttributes.Add(SupportDateTime("new_createdonutc", DateTimeBehavior.UserLocal));
                 }
                 supportAttributes.Add(SupportString("new_name", 100));
                 if (faulty("support-missing-key-field"))
@@ -399,13 +418,15 @@ public sealed class D365TrialLifecycleStoreTests
                         ["new_tenantid", "new_trialid", "new_generation", "new_resourcekind",
                             "new_entitylogicalname", "new_resourceid"]
                     ],
-                    _ => [["new_tenantid", "new_trialid", "new_generation"]]
+                    _ => [["new_tenantid", "new_trialid", "new_generation"], ["new_tenantid", "new_operationid"]]
                 };
                 if (faulty("key-order")) Array.Reverse(keyFields[0]);
                 var keys = new List<EntityKeyMetadata>();
                 for (var index = 0; index < keyFields.Length; index++)
                 {
                     if (logicalName == "new_gs2trialclaim" && index == 1 && faulty("claim-operation-key-missing"))
+                        continue;
+                    if (logicalName == "new_gs2menuswap" && index == 1 && faulty("swap-operation-missing"))
                         continue;
                     var fields = keyFields[index];
                     if (logicalName == "new_gs2trialclaim" && faulty("claim-scope-key-without-generation") && index == 0)
@@ -419,6 +440,7 @@ public sealed class D365TrialLifecycleStoreTests
                             "new_gs2trialclaim" when index == 0 => "new_ak_gs2trialclaim_scope",
                             "new_gs2trialclaim" => "new_ak_gs2trialclaim_operation",
                             "new_gs2cleanupresource" => "new_ak_gs2cleanupresource_resource",
+                            "new_gs2menuswap" when index == 1 => "new_ak_gs2menuswap_operation",
                             _ => "new_ak_gs2menuswap_trialgeneration"
                         },
                         KeyAttributes = fields
@@ -464,12 +486,15 @@ public sealed class D365TrialLifecycleStoreTests
                 else
                 {
                     attributes.Add(SupportRequired(new LookupAttributeMetadata { LogicalName = "new_originalchannelid", Targets = ["new_linechannel"] }));
-                    attributes.Add(SupportRequired(new LookupAttributeMetadata { LogicalName = "new_destinationchannelid", Targets = ["new_linechannel"] }));
+                    attributes.Add(SupportRequired(new LookupAttributeMetadata { LogicalName = "new_targetchannelid", Targets = ["new_linechannel"] }));
                     attributes.Add(SupportRequired(new LookupAttributeMetadata { LogicalName = "new_originalmenusetid", Targets = ["new_menuset"] }));
-                    attributes.Add(SupportRequired(new LookupAttributeMetadata { LogicalName = "new_destinationmenusetid", Targets = ["new_menuset"] }));
+                    attributes.Add(SupportRequired(new LookupAttributeMetadata { LogicalName = "new_targetmenusetid", Targets = ["new_menuset"] }));
+                    attributes.Add(SupportDateTime("new_preparedon", DateTimeBehavior.UserLocal));
                     attributes.Add(SupportChoice("new_swapstatus", [100000000, 100000001, 100000002, 100000003, 100000004]));
                 }
                 if (faulty("missing-key-field")) attributes.RemoveAt(attributes.Count - 1);
+                if (logicalName == "new_gs2menuswap" && faulty("target-unaudited"))
+                    attributes.Single(a => a.LogicalName == "new_targetchannelid").IsAuditEnabled = new BooleanManagedProperty(false);
                 SetMetadata(metadata, nameof(EntityMetadata.Attributes), attributes.ToArray());
             }
             return new RetrieveEntityResponse { Results = { ["EntityMetadata"] = metadata } };
@@ -485,6 +510,8 @@ public sealed class D365TrialLifecycleStoreTests
             typeof(AttributeMetadata).GetProperty(nameof(AttributeMetadata.RequiredLevel))!.SetValue(attribute,
                 new AttributeRequiredLevelManagedProperty(optional
                     ? AttributeRequiredLevel.None : AttributeRequiredLevel.ApplicationRequired));
+            if (attribute is LookupAttributeMetadata)
+                attribute.IsAuditEnabled = new BooleanManagedProperty(true);
             return attribute;
         }
 

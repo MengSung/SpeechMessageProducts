@@ -1,7 +1,7 @@
 /*
  * 檔案整體說明
  * 目的與定位：驗證 G1-3 確認原付款後，教會生命週期及來源事件在同一 SDK 交易保存。
- * 主要流程：合成付款意圖、測試教會、F3 名額與 SDK 交易；以固定 UTC 時鐘核對初次試用期限及同事件讀回。
+ * 主要流程：合成付款意圖、測試教會、F3 名額與 SDK 交易；以固定 UTC 時鐘核對初次試用世代與期限及同事件讀回。
  * 使用邊界與維護：各案例獨佔替身和租約計數，不連 CRM、銀行、LINE 或排程，不修改任何中繼資料。
  * 失敗與驗證：注入其他教會名額及列版本競爭，確認交易零寫入或只嘗試一次。同事件重播不得更改期限，
  * 權威帳戶改派之後不可從舊事件取得已處理結果；全部操作結束先歸還 SDK 租約。
@@ -39,6 +39,7 @@ public sealed class D365ActivationLifecycleStoreTests
             Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, update.ConcurrencyBehavior);
             Assert.Equal("31", update.Target.RowVersion);
             Assert.Equal(rig.Change.TenantId, update.Target.Id);
+            Assert.Equal("0000000000000000001", update.Target.GetAttributeValue<string>("new_trialgeneration"));
             Assert.Equal(Start.UtcDateTime.AddDays(30), update.Target.GetAttributeValue<DateTime>("new_trialenddate"));
             Assert.Equal(100000002, update.Target.GetAttributeValue<OptionSetValue>("new_lifecyclestatus").Value);
             Assert.Equal(rig.Change.EventId.ToString("D"), audit.GetAttributeValue<string>("new_eventid"));
@@ -57,6 +58,43 @@ public sealed class D365ActivationLifecycleStoreTests
         Assert.Equal(TenantLifecycleResult.Conflict, await rig.Store.CompareAndRecordAsync(rig.Change, default));
         rig.Sdk.Verify(item => item.Execute(It.IsAny<ExecuteTransactionRequest>()), Times.Once);
         Assert.Equal(3, rig.Released);
+    }
+
+    /// <summary>首次啟動前已有試用痕跡時不得覆寫，避免把舊世代工作重新授權給新的付款事件。</summary>
+    [Theory]
+    [InlineData("new_trialgeneration")]
+    [InlineData("new_trialenddate")]
+    public async Task Trial_ExistingHistoryCannotBeReinitialized(string field)
+    {
+        var rig = new Scenario();
+        rig.Account[field] = field == "new_trialgeneration" ? "0000000000000000002" : Start.UtcDateTime;
+        Assert.Equal(TenantLifecycleResult.Conflict, await rig.Store.CompareAndRecordAsync(rig.Change, default));
+        rig.Sdk.Verify(item => item.Execute(It.IsAny<ExecuteTransactionRequest>()), Times.Never);
+        Assert.Equal(1, rig.Released);
+    }
+
+    /// <summary>故障注入模擬歷史列缺世代、非標準表示或已跨世代。原事件不能確認新世代，也不能補寫。</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("1")]
+    [InlineData("0000000000000000002")]
+    public async Task Trial_ReplayRequiresOriginalGeneration(string? generation)
+    {
+        var rig = new Scenario();
+        rig.ExpectTransaction(transaction =>
+        {
+            rig.Event = Assert.IsType<CreateRequest>(transaction.Requests[1]).Target;
+            rig.Account["new_lifecyclestatus"] = new OptionSetValue(100000002);
+            rig.Account["new_trialenddate"] = Start.UtcDateTime.AddDays(30);
+            if (generation != null) rig.Account["new_trialgeneration"] = generation;
+            return new ExecuteTransactionResponse();
+        });
+        Assert.Equal(TenantLifecycleResult.Applied, await rig.Store.CompareAndRecordAsync(rig.Change, default));
+        Assert.Equal(TenantLifecycleResult.Conflict, await rig.Store.CompareAndRecordAsync(rig.Change, default));
+        rig.Sdk.Verify(item => item.Retrieve("account", rig.Change.TenantId,
+            It.Is<ColumnSet>(columns => columns.Columns.Contains("new_trialgeneration"))), Times.Exactly(2));
+        rig.Sdk.Verify(item => item.Execute(It.IsAny<ExecuteTransactionRequest>()), Times.Once);
+        Assert.Equal(2, rig.Released);
     }
 
     /// <summary>原付款跨教會、付款方式不符，或 F3 名額轉手時均不得送出 SDK 更新交易。</summary>
@@ -105,6 +143,7 @@ public sealed class D365ActivationLifecycleStoreTests
             var update = Assert.IsType<UpdateRequest>(transaction.Requests[0]);
             Assert.Equal(100000003, update.Target.GetAttributeValue<OptionSetValue>("new_lifecyclestatus").Value);
             Assert.False(update.Target.Contains("new_trialenddate"));
+            Assert.False(update.Target.Contains("new_trialgeneration"));
             rig.Account["new_lifecyclestatus"] = update.Target["new_lifecyclestatus"];
             rig.Account.RowVersion = "32";
             rig.Event = Assert.IsType<CreateRequest>(transaction.Requests[1]).Target;
@@ -114,6 +153,8 @@ public sealed class D365ActivationLifecycleStoreTests
         Assert.Same(originalTimeout, await Assert.ThrowsAsync<TimeoutException>(() => rig.Store.CompareAndRecordAsync(change, default)));
         Assert.Equal(TenantLifecycleResult.AlreadyApplied, await rig.Store.CompareAndRecordAsync(change, default));
         rig.Sdk.Verify(item => item.Execute(It.IsAny<ExecuteTransactionRequest>()), Times.Once);
+        rig.Sdk.Verify(item => item.Retrieve("account", change.TenantId,
+            It.Is<ColumnSet>(columns => columns.Columns.Contains("new_trialgeneration"))), Times.Never);
         Assert.Equal(2, rig.Released);
     }
 
