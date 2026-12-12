@@ -1,8 +1,8 @@
 /*
 檔案整體說明
 目的與定位：驗證 G2-4 的固定 goodshepherd20 祝福 schema gate 只讀 published metadata 並拒絕不完整權威。
-主要功能與流程：合成 WhoAmI 與 Contact／new_greetinglog metadata，覆蓋 UserLocal DateOnly、局部三態偏好、年度欄型、
-UserOwned／Audit、RowVersion、樂觀並行及 Active 四欄年度鍵 `(new_contactid,new_eventtype,new_tenantid,new_year)`；再注入偏好缺欄、日期錯型、非 Active key 與欄序不符。
+主要功能與流程：合成 WhoAmI 與 Contact／new_greetinglog／new_greetingdailycap metadata，覆蓋 UserLocal DateOnly、局部三態偏好、年度欄型、
+String(36) 原送出鍵、String(19) 版次、UserOwned／Audit、RowVersion、樂觀並行及兩把 Active 唯一鍵；故障注入欄位缺漏、錯型、非 Active key 與欄序漂移。
 使用邊界與維護：所有 SDK 呼叫由單案 Moq service 及 lease 提供，不連線 D365、SQL、F4 或 LINE。每個 fixture
 斷言 RetrieveAsIfPublished=false、零 Create／Update 與 lease Dispose。即使 metadata 完整，偏好 ACL、教會政策、
 同意、角色、卡片、前一年已接受卡及額度／F5 權威仍須被列為阻斷，不能宣稱祝福可操作或實機已驗收。
@@ -39,13 +39,14 @@ public sealed class D365GreetingSchemaCapabilityTests
 
         Assert.True(readiness.ContactSchemaReady, string.Join("; ", readiness.Blockers));
         Assert.True(readiness.AnnualLogSchemaReady, string.Join("; ", readiness.Blockers));
+        Assert.True(readiness.DailyCapSchemaReady, string.Join("; ", readiness.Blockers));
         Assert.False(readiness.CanOperate);
         Assert.Contains(readiness.Blockers, value => value.Contains("ACL", StringComparison.Ordinal));
         Assert.Contains(readiness.Blockers, value => value.Contains("教會發送時間", StringComparison.Ordinal));
         Assert.Contains(readiness.Blockers, value => value.Contains("適用同意", StringComparison.Ordinal));
         Assert.Contains(readiness.Blockers, value => value.Contains("角色", StringComparison.Ordinal));
         Assert.Contains(readiness.Blockers, value => value.Contains("前一年已接受卡", StringComparison.Ordinal));
-        Assert.Equal(2, fixture.MetadataReads);
+        Assert.Equal(3, fixture.MetadataReads);
         Assert.Equal(0, fixture.Writes);
         Assert.Equal(1, fixture.LeaseDisposals);
         Assert.Equal(0, fixture.LeaseFaults);
@@ -58,6 +59,10 @@ public sealed class D365GreetingSchemaCapabilityTests
     [InlineData("key-order")]
     [InlineData("date")]
     [InlineData("annual-field")]
+    [InlineData("delivery-field")]
+    [InlineData("delivery-key")]
+    [InlineData("dailycap-field")]
+    [InlineData("dailycap-key")]
     public void IncompletePublishedSchema_FailsClosed(string mismatch)
     {
         var fixture = new Fixture(mismatch);
@@ -67,7 +72,9 @@ public sealed class D365GreetingSchemaCapabilityTests
         Assert.False(readiness.CanOperate);
         Assert.NotEmpty(readiness.Blockers);
         if (mismatch == "preference") Assert.False(readiness.ContactSchemaReady);
-        if (mismatch is "key" or "key-order" or "annual-field") Assert.False(readiness.AnnualLogSchemaReady);
+        if (mismatch is "key" or "key-order" or "annual-field" or "delivery-field" or "delivery-key")
+            Assert.False(readiness.AnnualLogSchemaReady);
+        if (mismatch is "dailycap-field" or "dailycap-key") Assert.False(readiness.DailyCapSchemaReady);
         Assert.Equal(0, fixture.Writes);
         Assert.Equal(1, fixture.LeaseDisposals);
     }
@@ -115,6 +122,7 @@ public sealed class D365GreetingSchemaCapabilityTests
         {
             var contact = CreateContact(mismatch);
             var annualLog = CreateAnnualLog(mismatch);
+            var dailyCap = CreateDailyCap(mismatch);
             Service = new Mock<IOrganizationService>(MockBehavior.Strict);
             var lease = new Mock<IClientLease>(MockBehavior.Strict);
             lease.SetupGet(value => value.Service).Returns(Service.Object);
@@ -143,6 +151,7 @@ public sealed class D365GreetingSchemaCapabilityTests
                     {
                         "contact" => contact,
                         "new_greetinglog" => annualLog,
+                        "new_greetingdailycap" => dailyCap,
                         _ => throw new InvalidOperationException("Unexpected Greeting metadata request.")
                     };
                     return response;
@@ -198,6 +207,13 @@ public sealed class D365GreetingSchemaCapabilityTests
             };
             Set(key, nameof(EntityKeyMetadata.EntityKeyIndexStatus), mismatch == "key"
                 ? EntityKeyIndexStatus.InProgress : EntityKeyIndexStatus.Active);
+            var deliveryOperationKey = new EntityKeyMetadata
+            {
+                LogicalName = "new_ak_greetinglog_deliveryoperation",
+                KeyAttributes = ["new_deliveryoperationid"]
+            };
+            Set(deliveryOperationKey, nameof(EntityKeyMetadata.EntityKeyIndexStatus),
+                mismatch == "delivery-key" ? EntityKeyIndexStatus.InProgress : EntityKeyIndexStatus.Active);
             var fields = new AttributeMetadata[]
             {
                 new StringAttributeMetadata { LogicalName = "new_name", MaxLength = 100 },
@@ -212,11 +228,48 @@ public sealed class D365GreetingSchemaCapabilityTests
                     DateTimeBehavior = DateTimeBehavior.UserLocal,
                     Format = DateTimeFormat.DateAndTime
                 },
-                Picklist("new_result", [100000000, 100000001, 100000002])
+                Picklist("new_result", [100000000, 100000001, 100000002]),
+                new StringAttributeMetadata { LogicalName = "new_deliveryoperationid", MaxLength = 36 },
+                new StringAttributeMetadata { LogicalName = "new_policyversion", MaxLength = 19 },
+                Picklist("new_deliverystate", [100000000, 100000001, 100000002, 100000003, 100000004])
             };
             var selectedFields = mismatch == "annual-field"
-                ? fields.Where(field => field.LogicalName != "new_year").ToArray() : fields;
-            return Entity("new_greetinglog", "new_greetinglogid", selectedFields, key,
+                ? fields.Where(field => field.LogicalName != "new_year").ToArray()
+                : mismatch == "delivery-field" ? fields.Where(field => field.LogicalName != "new_deliveryoperationid").ToArray()
+                : fields;
+            var metadata = Entity("new_greetinglog", "new_greetinglogid", selectedFields, key,
+                OwnershipTypes.UserOwned, true);
+            Set(metadata, nameof(EntityMetadata.Keys), new[] { key, deliveryOperationKey });
+            return metadata;
+        }
+
+        private static EntityMetadata CreateDailyCap(string? mismatch)
+        {
+            var key = new EntityKeyMetadata
+            {
+                LogicalName = "new_ak_greetingdailycap",
+                KeyAttributes = mismatch == "dailycap-key" ? ["new_localdate", "new_tenantid"] : ["new_tenantid", "new_localdate"]
+            };
+            Set(key, nameof(EntityKeyMetadata.EntityKeyIndexStatus), EntityKeyIndexStatus.Active);
+            var fields = new AttributeMetadata[]
+            {
+                new StringAttributeMetadata { LogicalName = "new_name", MaxLength = 100 },
+                new LookupAttributeMetadata { LogicalName = "new_tenantid", Targets = ["account"] },
+                new DateTimeAttributeMetadata
+                {
+                    LogicalName = "new_localdate",
+                    DateTimeBehavior = DateTimeBehavior.UserLocal,
+                    Format = DateTimeFormat.DateOnly
+                },
+                new IntegerAttributeMetadata { LogicalName = "new_reservedcount" },
+                new IntegerAttributeMetadata { LogicalName = "new_acceptedcount" },
+                new IntegerAttributeMetadata { LogicalName = "new_maximumcount" },
+                new StringAttributeMetadata { LogicalName = "new_policyversion", MaxLength = 19 }
+            };
+            var selectedFields = mismatch == "dailycap-field"
+                ? fields.Where(field => field.LogicalName != "new_reservedcount").ToArray()
+                : fields;
+            return Entity("new_greetingdailycap", "new_greetingdailycapid", selectedFields, key,
                 OwnershipTypes.UserOwned, true);
         }
 
