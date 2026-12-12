@@ -3,7 +3,7 @@
  *
  * 目的與定位：本檔定義可保存與審閱的結構新增計畫；它承接純planner結果，讓apply重新核對同一組織與同一schema。
  * 主要功能：SchemaPlan保存版本、server組織及publisher正式ID、UTC時刻、schema hash、metadata fingerprint、完整有序操作、pending key及plan hash。
- * SchemaOperation亦含AddOptionValue的正式值／新label及變更單來源編號；合批計畫另保存各來源工作包、清冊hash與原單計畫hash，讀回物件逐項保留來源、Published狀態及正式元件ID；未完成項省略空識別。
+ * SchemaOperation亦含AddOptionValue的正式值／新label及變更單來源編號；同一既有表的共用方案納入另保留其餘來源。合批計畫保存各來源工作包、清冊hash與原單計畫hash，讀回物件逐項保留完整來源、Published狀態及正式元件ID；未完成項省略空識別。
  * SchemaOperation只接受產品規劃的新增／納入元件動詞，包含正式表名、欄位或key名；新元件ID必須等SDK建立後取得，不可捏造。
  * 輸入輸出與依賴：SchemaPlanner建立並計算hash，SchemaFiles嚴格讀寫，SchemaDeploymentEngine在每次apply前重新讀server並驗整份計畫。
  * 安全與生命週期：計畫只有結構身份，不含資料列、token、密碼或SDK；每份由命令獨佔，不保存在跨使用者static或request狀態。
@@ -29,6 +29,10 @@ internal sealed record SchemaOperation(string Kind, string Entity, string Name, 
     /// <summary>此結構操作的來源變更單編號；一般產品 phase 為 null，通用變更單 plan 必須逐項填入並納入完整性雜湊。</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? ChangeOrderId { get; init; }
+
+    /// <summary>同一既有表的方案納入只執行一次。其他要求該操作的來源依單號排序保留，不授權額外寫入；單一來源維持舊表示。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? AdditionalChangeOrderIds { get; init; }
 }
 
 /// <summary>F0 精確盤點後保留的既有不可變 owner；不是寫入操作，也不准許建立同 owner 的新租戶表。</summary>
@@ -82,7 +86,7 @@ internal sealed record SchemaPlan
 internal sealed record SchemaChangeOrderBatchSource(string ChangeOrderId, string WorkPackage, string SchemaHash, string PlanSha256);
 
 /// <summary>合批逐項結構證據與原變更單。查閱欄及其相依 Active 鍵只有在當輪雙端關聯驗證後才能判為 Published。</summary>
-/// <param name="ChangeOrderId">擁有原 plan 操作的唯一來源變更單編號。</param>
+/// <param name="ChangeOrderId">原 plan 操作的執行責任單號。共用方案納入另有其他來源單。</param>
 /// <param name="Kind">原合批計畫操作種類。</param>
 /// <param name="Entity">操作目標實體。</param>
 /// <param name="Name">操作目標欄位、索引或元件名稱。</param>
@@ -97,6 +101,10 @@ internal sealed record SchemaChangeOrderBatchReadbackItem(string ChangeOrderId, 
     /// <summary>當次 SDK 讀回的正式關聯 ID，離線重播或驗證失敗時不填。</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public Guid? RelationshipId { get; init; }
+
+    /// <summary>若多張變更單需要同一方案納入，所有其他來源沿用原計畫的順序，即使操作尚未發布或已失敗亦保留。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? AdditionalChangeOrderIds { get; init; }
 }
 
 /// <summary>同一組織、同一 Published metadata fingerprint 的合批逐項讀回結果，附來源 plan 與整體 SHA-256。</summary>
