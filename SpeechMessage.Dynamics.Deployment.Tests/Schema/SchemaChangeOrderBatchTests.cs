@@ -3,7 +3,7 @@
 
 目的與定位：驗證線 C 新增的多變更單離線合批器，保護單一 goodshepherd20 snapshot 下的來源追溯與 add-only 範圍。
 主要流程：從 repo 固定 schema 載入至少兩張 CR 清冊，建立只含 lookup 目標與 solution/publisher 基線的合成 snapshot，再產生一份合批計畫並以相同 snapshot 重算驗證。
-保護契約：每個結構操作須有唯一來源變更單編號；合批來源必須逐張保留原工作包、schema hash 及來源 plan SHA；只對既有同一實體的方案納入操作去重；重疊新增、來源雜湊或單號被竄改，以及非 goodshepherd20 來源都必須拒絕。
+保護契約：每個結構操作須有唯一執行責任單號，並保留共用方案納入的每張來源；合批來源必須逐張保留原工作包、schema hash 及來源 plan SHA。只對既有同一實體的方案納入操作去重；重疊新增、來源雜湊或單號被竄改，以及非 goodshepherd20 來源都必須拒絕。
 信任邊界：測試僅讀取版本控制內的 schema JSON 並使用合成純值 metadata，不建立 connector、SDK、憑證、D365、LINE 或正式組織連線。
 故障注入與資源生命週期：測試重簽外層 SHA 後竄改單筆操作來源及來源清冊身分，確保拒絕來自合批重算而非表層 hash；合成欄鍵含 Active 與 Pending 對照，暫存證據目錄由測試 finally 清理。
 驗證限制：本測試證明離線合批計畫的來源標記、穩定性與拒絕條件，不證明 CLI apply、Published metadata 讀回或 LiveGS2 完成。
@@ -331,7 +331,7 @@ public sealed class SchemaChangeOrderBatchTests
             SchemaChangeOrderBatch.CreateReadback(plan, definitions, before, after, utc, catalog));
     }
 
-    /// <summary>兩份清冊同時要求納入同一個既有表時，按單號確定唯一責任單，兩個欄位各自保留原單。</summary>
+    /// <summary>共用方案納入只執行一次，但兩份清冊的來源必須隨原操作進入計畫及逐項讀回；暫存原件用畢即清理。</summary>
     [Fact]
     public void Create_SharedExistingTableRetainsDeterministicOwnership()
     {
@@ -355,6 +355,64 @@ public sealed class SchemaChangeOrderBatchTests
         Assert.Equal(2, plan.Operations.Where(operation => operation.Kind == "CreateAttribute")
             .Select(operation => operation.ChangeOrderId).Distinct().Count());
         SchemaChangeOrderBatch.ValidatePlan(plan, definitions.Reverse().ToArray(), before, catalog);
+        var tampered = plan with
+        {
+            Operations = plan.Operations.Select(operation => operation.Kind == "IncludeEntity"
+                ? operation with { AdditionalChangeOrderIds = null }
+                : operation).ToArray(),
+            Sha256 = ""
+        };
+        tampered = tampered with { Sha256 = SchemaFiles.HashValue(tampered) };
+        Assert.Throws<InvalidDataException>(() => SchemaChangeOrderBatch.ValidatePlan(tampered, definitions, before, catalog));
+
+        var tableId = before.Entities.Single(entity => entity.LogicalName == "account").Id;
+        var after = before with { Components = [new(Guid.NewGuid(), 1, tableId)] };
+        var directory = Directory.CreateTempSubdirectory("gs2-schema-shared-source-");
+        try
+        {
+            var path = SchemaFiles.WriteNew(directory.FullName, "schema-plan.json", plan);
+            var restoredPlan = SchemaFiles.ReadPlan(path);
+            var readback = SchemaChangeOrderBatch.CreateReadback(restoredPlan, definitions, before, after,
+                DateTimeOffset.UnixEpoch, catalog);
+            var item = Assert.Single(readback.Items, row => row.Kind == "IncludeEntity");
+            Assert.Equal("Published", item.Status);
+            Assert.Equal(tableId, item.PublishedMetadataId);
+            var failed = SchemaChangeOrderBatch.CreateReadback(restoredPlan, definitions, before, after,
+                DateTimeOffset.UnixEpoch, catalog, operation => operation.Kind == "IncludeEntity" ? "Failed" : null);
+            var failure = Assert.Single(failed.Items, row => row.Kind == "IncludeEntity");
+            Assert.Equal("Failed", failure.Status);
+            Assert.Null(failure.PublishedMetadataId);
+            Assert.Equal("CR-B-009", Assert.Single(failure.AdditionalChangeOrderIds!));
+            var readbackPath = SchemaFiles.WriteNew(directory.FullName, "readback.json", readback);
+
+            foreach (var artifactPath in new[] { path, readbackPath })
+            {
+                using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllText(artifactPath));
+                var rows = document.RootElement.GetProperty(artifactPath == path ? "operations" : "items");
+                var shared = Assert.Single(rows.EnumerateArray(), row => row.GetProperty("kind").GetString() == "IncludeEntity");
+                Assert.Equal("CR-A-011", shared.GetProperty("changeOrderId").GetString());
+                Assert.True(shared.TryGetProperty("additionalChangeOrderIds", out var additional),
+                    "The shared solution inclusion omitted a source change order.");
+                Assert.Equal("CR-B-009", Assert.Single(additional.EnumerateArray()).GetString());
+                Assert.All(rows.EnumerateArray().Where(row => row.GetProperty("kind").GetString() != "IncludeEntity"),
+                    row => Assert.False(row.TryGetProperty("additionalChangeOrderIds", out _)));
+            }
+
+            foreach (var markdownPath in new[]
+                     {
+                         SchemaFiles.WritePlanMarkdown(directory.FullName, restoredPlan),
+                         SchemaFiles.WriteChangeOrderBatchReadbackMarkdown(directory.FullName, readback)
+                     })
+            {
+                var line = Assert.Single(File.ReadLines(markdownPath), row => row.Contains("IncludeEntity: account.", StringComparison.Ordinal));
+                Assert.Contains("ChangeOrderId=CR-A-011", line, StringComparison.Ordinal);
+                Assert.Contains("AdditionalChangeOrderIds=CR-B-009", line, StringComparison.Ordinal);
+            }
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
     }
 
     /// <summary>同一實體的兩份清冊重複要求相同欄位時拒絕合併，避免任意挑選來源掩蓋責任歸屬。</summary>

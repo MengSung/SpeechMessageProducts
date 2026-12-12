@@ -484,6 +484,8 @@ internal static class SchemaFiles
             text.Append("- ").Append(operation.Kind).Append(": ").Append(operation.Entity).Append('.').Append(operation.Name);
             if (operation.ChangeOrderId is { } changeOrderId)
                 text.Append("; ChangeOrderId=").Append(changeOrderId);
+            if (operation.AdditionalChangeOrderIds is { } additional)
+                text.Append("; AdditionalChangeOrderIds=").AppendJoin(", ", additional);
             text.AppendLine();
         }
         if (plan.RetainedOwnership is { } retained)
@@ -527,7 +529,8 @@ internal static class SchemaFiles
             text.AppendLine("- ChangeOrderId=" + item.ChangeOrderId + "; " + item.Kind + ": " + item.Entity + "." +
                 item.Name + "; status=" + item.Status +
                 (item.PublishedMetadataId is Guid component ? "; metadataId=" + component.ToString("D") : "") +
-                (item.RelationshipId is Guid id ? "; relationshipId=" + id.ToString("D") : ""));
+                (item.RelationshipId is Guid id ? "; relationshipId=" + id.ToString("D") : "") +
+                (item.AdditionalChangeOrderIds is { } additional ? "; AdditionalChangeOrderIds=" + string.Join(", ", additional) : ""));
         return WriteContent(directory, "schema-change-order-batch-readback.md", text.ToString());
     }
 
