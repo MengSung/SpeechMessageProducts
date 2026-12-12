@@ -19,6 +19,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.ServiceModel;
 using System.Linq;
 using DataContractSerializer = System.Runtime.Serialization.DataContractSerializer;
 using Microsoft.Crm.Sdk.Messages;
@@ -256,6 +257,79 @@ public sealed class SchemaEngineTests
         Assert.Equal(writes, fixture.Service.WriteCount);
     }
 
+    /// <summary>
+    /// 用無網路的 SDK 替身注入欄型拒絕或結果未明逾時。已確認拒絕只阻斷失敗欄與鍵，
+    /// 其他單仍單次發布並讀回；逾時保留原例外及原單號且立即停止。
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ApplyChangeOrderBatch_ContinuesOnlyAfterDefinitiveRejection(bool rejected)
+    {
+        using var directory = new Fixture();
+        var catalog = OrganizationCatalog.LoadDefault();
+        var target = catalog.GetTest("goodshepherd20");
+        var source = new Store(directory.Directory)
+        {
+            OrganizationName = target.Name,
+            OrganizationId = SchemaChangeOrderBatch.TestOrganizationId
+        };
+        var publisher = new Entity("publisher", Guid.NewGuid())
+        {
+            ["uniquename"] = "SpeechMessagePublisher", ["customizationprefix"] = "new"
+        };
+        source.PublisherRows.Add(publisher);
+        source.SolutionRows.Add(new Entity("solution", Guid.NewGuid())
+        {
+            ["uniquename"] = "SpeechMessageCore", ["ismanaged"] = false, ["publisherid"] = publisher.ToEntityReference()
+        });
+        var first = SchemaFiles.LoadChangeOrder(Path.Combine(DeploymentCli.FindRepositoryRoot(), "d365", "schema", "cr-b-009.schema.json"));
+        SchemaDefinition Columns(string id, string table, string field) => first with
+        {
+            ChangeOrderId = id,
+            Entities =
+            [
+                new SchemaEntity
+                {
+                    LogicalName = table,
+                    DisplayName = "合成資料表",
+                    Fields = [new SchemaField { LogicalName = field, Type = "string", DisplayName = "合成文字", Phase = 12, MaxLength = 40 }],
+                    Keys = [new SchemaKey { LogicalName = "new_ak_batchsample", Attributes = [field] }]
+                }
+            ]
+        };
+        var definitions = new[] { Columns("CR-B-009", "account", "new_batchfailed"), Columns("CR-B-014", "contact", "new_batchsafe") };
+        var clock = new Clock();
+        var before = SchemaMetadata.Read(source, target, default);
+        var plan = SchemaChangeOrderBatch.Create(definitions, before, clock.GetUtcNow(), catalog);
+        var engine = new SchemaDeploymentEngine(source, directory.Directory, clock, target, catalog);
+        Exception fault = rejected
+            ? new FaultException<OrganizationServiceFault>(new OrganizationServiceFault
+                { ErrorCode = unchecked((int)0x80044331), Message = "Synthetic invalid attribute type." })
+            : new TimeoutException("Synthetic uncertain write.");
+        source.FirstColumnFailure = fault;
+        var reports = new List<Exception>();
+        if (rejected)
+        {
+            var readback = engine.ApplyChangeOrderBatch(plan, definitions, default, reports.Add);
+            Assert.Equal(1, source.Publishes);
+            Assert.Equal("contact", Assert.Single(source.PublishedEntities));
+            Assert.Contains(readback.Items, item => item is { ChangeOrderId: "CR-B-009", Kind: "CreateAttribute", Status: "Failed" });
+            Assert.Contains(readback.Items, item => item is { ChangeOrderId: "CR-B-009", Kind: "CreateKey", Status: "DependencyFailed" });
+            Assert.All(readback.Items.Where(item => item.ChangeOrderId == "CR-B-014"), item => Assert.Equal("Published", item.Status));
+        }
+        else
+        {
+            Assert.Same(fault, Assert.Throws<TimeoutException>(() => engine.ApplyChangeOrderBatch(plan, definitions, default, reports.Add)));
+            Assert.Equal(0, source.Publishes);
+            Assert.Equal(0, source.WriteCount);
+        }
+        if (rejected) Assert.Same(fault, Assert.Single(reports));
+        else Assert.Empty(reports);
+        Assert.Contains(System.IO.Directory.GetFiles(directory.Directory, "schema-batch-operation.json", SearchOption.AllDirectories),
+            path => File.ReadAllText(path).Contains("CR-B-009", StringComparison.Ordinal));
+    }
+
     /// <summary>固定時鐘沒有timer或可變caller狀態；只提供本測試的UTC建立時間。</summary>
     internal sealed class Clock : TimeProvider
     {
@@ -283,6 +357,8 @@ public sealed class SchemaEngineTests
     /// <summary>合成metadata資料庫；把實際SDK建立參數重新投影回產品讀取，避免只驗證mock被呼叫而未驗後續plan/verify。</summary>
     internal sealed class Store(string directory) : SchemaMetadataTests.MetadataService
     {
+        /// <summary>只對本例指定合批欄在 SDK 入場處注入拒絕或未知結果，其他案例保持原有替身行為。</summary>
+        internal Exception? FirstColumnFailure { get; set; }
         private readonly List<Entity> rows = new();
         /// <summary>只有metadata寫入可遞增，資料寫入沿用基類拒絕。</summary>
         internal int WriteCount { get; private set; }
@@ -434,6 +510,7 @@ public sealed class SchemaEngineTests
             }
             if (request is CreateAttributeRequest createField)
             {
+                if (createField.Attribute.SchemaName == "new_batchfailed" && FirstColumnFailure is { } failure) throw failure;
                 BeforeWrite(); Assert.Equal("SpeechMessageCore", createField.SolutionUniqueName);
                 var field = Materialize(createField.Attribute); AddField(createField.EntityName, field);
                 return new CreateAttributeResponse { Results = { ["AttributeId"] = field.MetadataId!.Value } };

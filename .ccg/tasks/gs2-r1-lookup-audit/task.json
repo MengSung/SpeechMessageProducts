@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "d365",
   "currentPhase": "implementation",
-  "nextAction": "接續合批單項失敗隔離、SDK 套用與讀回路徑的離線實作和合成測試。STOP-002 尚待使用者決定。外部雙模型審查因供應商額度不足未完成。",
+  "nextAction": "離線合批與 21 份清冊回歸已完成。接續按 12/12 合批核定盤整 45 個未涵蓋稽核補開的欄位，STOP-002 解除後以當輪 goodshepherd20 快照重驗並依核定範圍操作。外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-12T08:25:00Z",
   "branch": "gs2/lane-c"
 }

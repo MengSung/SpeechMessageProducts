@@ -524,7 +524,8 @@ internal static class SchemaFiles
         text.AppendLine("\r\n## Items\r\n");
         foreach (var item in readback.Items)
             text.AppendLine("- ChangeOrderId=" + item.ChangeOrderId + "; " + item.Kind + ": " + item.Entity + "." +
-                item.Name + "; status=" + item.Status);
+                item.Name + "; status=" + item.Status +
+                (item.RelationshipId is Guid id ? "; relationshipId=" + id.ToString("D") : ""));
         return WriteContent(directory, "schema-change-order-batch-readback.md", text.ToString());
     }
 

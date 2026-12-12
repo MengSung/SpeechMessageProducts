@@ -50,6 +50,17 @@ internal static class SchemaPlanner
         CreateCore(definition, snapshot, createdUtc, catalog, afterVerifiedG3Sample: false);
 
     /// <summary>
+    /// 合批規劃的每張清冊只對同一份方法區域快照重算差異。共用已由呼叫端針對該快照計算的 SHA，
+    /// 避免多單各自序列化完整中繼資料；所有對外計畫仍整份重算。
+    /// </summary>
+    internal static SchemaPlan CreateChangeOrderSource(SchemaDefinition definition, SchemaSnapshot snapshot,
+        DateTimeOffset createdUtc, OrganizationCatalog catalog, string fingerprint)
+    {
+        SchemaAddOnlyScope.RequireDefinition(definition);
+        return CreateCore(definition, snapshot, createdUtc, catalog, afterVerifiedG3Sample: false, fingerprint);
+    }
+
+    /// <summary>
     /// 僅供離線審閱的剩餘結構及 UI 定義。原本取樣欄僅於工作來源存在時明確保留狀態，
     /// 所有檢視仍待新一輪 SDK 取證，此型別不能用於一般 CLI apply。
     /// </summary>
@@ -195,7 +206,7 @@ internal static class SchemaPlanner
 
     /// <summary>共用差分仍完整驗 schema 與正式元件。單次取樣接點另逐筆證明剩餘操作與原計畫相同。</summary>
     private static SchemaPlan CreateCore(SchemaDefinition definition, SchemaSnapshot snapshot, DateTimeOffset createdUtc,
-        OrganizationCatalog catalog, bool afterVerifiedG3Sample)
+        OrganizationCatalog catalog, bool afterVerifiedG3Sample, string? fingerprint = null)
     {
         SchemaFiles.Validate(definition);
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -253,11 +264,8 @@ internal static class SchemaPlanner
                 if (!expected.IsNew) Conflict(expected.LogicalName);
                 operations.Add(new SchemaOperation("CreateEntity", expected.LogicalName, expected.PrimaryName, Guid.Empty));
             }
-            else if (expected.IsNew && (existing.Ownership != (expected.OwnershipType ?? "OrganizationOwned")
-                    && retainedOwnership?.Any(item => item.Entity == expected.LogicalName && item.MetadataId == existing.Id) != true ||
-                existing.PrimaryName != expected.PrimaryName
-                || existing.Audit != expected.Audit
-                || expected.OptimisticConcurrency.HasValue && existing.OptimisticConcurrency != expected.OptimisticConcurrency || existing.Managed != false))
+            else if (expected.IsNew && !MatchesTable(expected, existing,
+                retainedOwnership?.Any(item => item.Entity == expected.LogicalName && item.MetadataId == existing.Id) == true))
                 Conflict(expected.LogicalName);
             if (existing is null || !components.Contains((1, existing.Id)))
                 includes.Add(new SchemaOperation("IncludeEntity", expected.LogicalName, expected.LogicalName, existing?.Id ?? Guid.Empty));
@@ -277,7 +285,7 @@ internal static class SchemaPlanner
                 {
                     if (!Matches(field, actual, expected.IsNew && expected.Audit)) Conflict(expected.LogicalName + "." + field.LogicalName);
                     if (field.Type == "choice" && definition.PhaseScope == SchemaAddOnlyScope.Option &&
-                        (actual.ChoiceIsGlobal != false || !actual.Options.Order().SequenceEqual(field.Options.Select(option => option.Value).Order())))
+                        !MatchesLocalChoices(field, actual))
                         Conflict(expected.LogicalName + "." + field.LogicalName + " choice values");
                     if (field.Type == "choice")
                         foreach (var option in field.Options.Where(option => !actual.Options.Contains(option.Value)))
@@ -298,7 +306,7 @@ internal static class SchemaPlanner
                 else
                 {
                     // 複合唯一鍵的語意是完整欄位集合；D3659.1會重排回應順序。排序後仍精確比較數量與每個名稱，缺欄／重複／替換不會通過。
-                    if (!actual.Attributes.Order(StringComparer.Ordinal).SequenceEqual(key.Attributes.Order(StringComparer.Ordinal), StringComparer.Ordinal) || actual.Status is not ("Active" or "Pending" or "InProgress"))
+                    if (!MatchesKey(key, actual) || actual.Status is not ("Active" or "Pending" or "InProgress"))
                         Conflict(expected.LogicalName + "." + key.LogicalName);
                     if (actual.Status != "Active") pending.Add(expected.LogicalName + "." + key.LogicalName);
                 }
@@ -315,7 +323,7 @@ internal static class SchemaPlanner
         var plan = new SchemaPlan
         {
             OrganizationId = snapshot.OrganizationId, PublisherId = publisher?.Id ?? Guid.Empty, Organization = snapshot.Organization, CreatedUtc = createdUtc,
-            Fingerprint = SchemaFiles.HashValue(snapshot), SchemaHash = SchemaFiles.Hash(definition),
+            Fingerprint = fingerprint ?? SchemaFiles.HashValue(snapshot), SchemaHash = SchemaFiles.Hash(definition),
             Operations = Array.AsReadOnly(ordered), PendingKeys = Array.AsReadOnly(pending.ToArray()),
             RetainedOwnership = retainedOwnership
         };
@@ -433,6 +441,22 @@ internal static class SchemaPlanner
 ;
 
     /// <summary>固定operation依賴表；未知動詞拒絕，不能透過plan注入任意SDK操作。</summary>
+    /// <summary>重用正式規劃的新表欄型核對，保留各階段對既有 ownership 例外的獨立授權。</summary>
+    internal static bool MatchesTable(SchemaEntity expected, SchemaEntityState actual, bool retainedOwnership = false) =>
+        (actual.Ownership == (expected.OwnershipType ?? "OrganizationOwned") || retainedOwnership) &&
+        actual.PrimaryName == expected.PrimaryName && actual.Audit == expected.Audit &&
+        (!expected.OptimisticConcurrency.HasValue || actual.OptimisticConcurrency == expected.OptimisticConcurrency) &&
+        actual.Managed == false;
+
+    /// <summary>只接受清冊中完整的局部選項集合，避免把多餘值或共用選項集當成已發布結果。</summary>
+    internal static bool MatchesLocalChoices(SchemaField expected, SchemaFieldState actual) =>
+        actual.ChoiceIsGlobal == false && actual.Options.Order().SequenceEqual(expected.Options.Select(option => option.Value).Order());
+
+    /// <summary>沿用 SDK 鍵欄集合契約核對欄位，索引是否 Active 由呼叫者按計畫或讀回時機判定。</summary>
+    internal static bool MatchesKey(SchemaKey expected, SchemaKeyState actual) =>
+        actual.Attributes.Order(StringComparer.Ordinal).SequenceEqual(
+            expected.Attributes.Order(StringComparer.Ordinal), StringComparer.Ordinal);
+
     private static int Order(string kind) => kind switch
     {
         "CreatePublisher" => 0, "CreateSolution" => 1, "CreateEntity" => 2,

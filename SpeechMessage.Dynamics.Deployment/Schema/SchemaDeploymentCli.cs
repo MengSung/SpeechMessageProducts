@@ -17,8 +17,10 @@
  * --phase change-order-add-only 使用變更單 schema 自帶白名單，只新增明列的實體／欄位／查閱關聯／鍵；apply 同時要求該 schema 工作包環境鎖與既有組織寫鎖。
  * 此路由不接受任意 schema 路徑，也不把專用清冊權限擴大到一般 phase 11。
  * plan --before 僅供變更單離線預檢，沿用組織目錄與嚴格解析，成功後輸出另名計畫；不建立 SDK lease 或取得寫入鎖。
- * --phase change-order-batch 限 goodshepherd20 離線 plan／verify，接受多份 --schema 及同一 --before。
- * verify 另需原批次 --plan 與 --published 快照，逐項比對來源及結果；不開啟租約、讀取秘密或取得寫入鎖。
+ * --phase change-order-batch 限固定 ID 的 goodshepherd20，接受多份 --schema。plan 給 --before 時標記為離線，
+ * verify 給原 --plan、--before 及 --published 只在本機重播。未給 --before 的 plan 使用單次唯讀租約保存原始快照。
+ * apply 須帶原線上計畫與核定 --plan-sha256；用計畫同目錄的固定 before 重算所有清冊後，才借 G1-0b 合批
+ * 環境鎖及組織寫鎖，再以一個 SDK 租約作業。引擎保存逐項讀回及故障，仍有待建索引或缺失一律回非零。
  * --phase 11-dateonly-recovery-5bbd7278 專供已回執事件，餘下唯一日期欄須驗八份原件、鮮讀、UI 及兩把寫鎖。
  * 固定 G3-0 事件的唯讀命令只重播十六份已鎖定的本機證據，另寫 371 筆尚缺操作與六個待驗檢視。
  * 歷史命令只讀本機。當輪續驗另以同一 SDK 租約核對新鮮雙來源與五表 UI，不取得鎖或原收據寫入權。
@@ -47,6 +49,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading;
 
 namespace SpeechMessage.Dynamics.Deployment.Schema;
@@ -55,6 +58,8 @@ namespace SpeechMessage.Dynamics.Deployment.Schema;
 internal static class SchemaDeploymentCli
 {
     private const string ChangeOrderBatchPhase = "change-order-batch";
+    private const string ChangeOrderBatchPlanFile = "schema-change-order-batch-plan.json";
+    private const string ChangeOrderBatchBeforeFile = "schema-change-order-batch-before.json";
     private const string G3SamplingPhase = "11-dateonly-sampling";
     private const string G3CalendarContinuationPhase = "11-calendar-continuation";
 
@@ -79,7 +84,7 @@ internal static class SchemaDeploymentCli
         string? artifactRoot, TimeSpan? writeLockTimeout, CancellationToken cancellationToken)
     {
         if (!Parse(args, target.Name, out var command, out var schemaPaths, out var planPath, out var beforePath,
-                out var publishedPath, out var phase)
+                out var publishedPath, out var phase, out var approvedHash)
             || phase is not null && target.Kind != "test")
         {
             output.WriteLine("Schema command arguments are invalid or not allowlisted.");
@@ -129,8 +134,8 @@ internal static class SchemaDeploymentCli
             if (beforePath is not null) EnsureNoLinks(beforePath);
             EnsureNoLinks(organizationArtifacts);
             if (phase == ChangeOrderBatchPhase)
-                return RunChangeOrderBatch(organizationArtifacts, schemaPaths, beforePath!, planPath, publishedPath,
-                    catalog, output, cancellationToken);
+                return RunChangeOrderBatch(organizationArtifacts, schemaPaths, beforePath, planPath, publishedPath,
+                    approvedHash, target, catalog, connector, output, report, writeLockTimeout, cancellationToken);
 
             var schemaPath = schemaPaths.SingleOrDefault();
             if (phase is G4ProductPhase.PlatformFirstOption or G5ProductPhase.FirstOption)
@@ -350,24 +355,34 @@ internal static class SchemaDeploymentCli
     }
 
     /// <summary>
-    /// 只接受已驗路徑的清冊與本地證據。批次計畫沿用離線預檢的 UnixEpoch 標記，讓單張 apply 在借租約前拒絕。
-    /// 重播時先以原始快照重建全部來源，再以單一發布快照比對。每次呼叫只持有本批資料，讀寫均由 SchemaFiles
-    /// 同步關閉檔案。取消或重算失敗時不建立結果目錄，已完成比對的缺件或待建索引仍留具名回執並回非零。
+    /// 先核對所有來源清冊的測試組織身分。離線 plan／verify 只讀核定目錄，前者標記 UnixEpoch，
+    /// 後者先重建原計畫再以一份已發布快照核對每項。線上 plan／apply 交單次 SDK 路由；apply 在取鎖前
+    /// 另以計畫的原始 before 重算。暫存資料隸屬本次呼叫，檔案由 SchemaFiles 同步關閉。
     /// </summary>
     private static int RunChangeOrderBatch(string organizationArtifacts, List<string> schemaPaths,
-        string beforePath, string? planPath, string? publishedPath, OrganizationCatalog catalog,
-        TextWriter output, CancellationToken cancellationToken)
+        string? beforePath, string? planPath, string? publishedPath, string? approvedHash, OrganizationDefinition target,
+        OrganizationCatalog catalog, IOrganizationConnector connector, TextWriter output, Action<Exception> report,
+        TimeSpan? writeLockTimeout, CancellationToken cancellationToken)
     {
         var definitions = new List<SchemaDefinition>(schemaPaths.Count);
         foreach (var path in schemaPaths)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var definition = SchemaFiles.LoadChangeOrder(path);
-            SchemaDeploymentEngine.ValidateMergePolicy(definition, "goodshepherd20");
+            if (definition.Organization != target.Name || definition.OrganizationId != SchemaChangeOrderBatch.TestOrganizationId)
+            {
+                output.WriteLine("Batch change-order scope does not match the authorized test organization.");
+                return 2;
+            }
+            SchemaDeploymentEngine.ValidateMergePolicy(definition, target.Name);
             definitions.Add(definition);
         }
 
         cancellationToken.ThrowIfCancellationRequested();
+        if (beforePath is null)
+            return RunLiveChangeOrderBatch(organizationArtifacts, definitions, planPath, approvedHash, target, catalog,
+                connector, output, report, writeLockTimeout, cancellationToken);
+
         var before = SchemaFiles.ReadBeforeSnapshot(beforePath);
         cancellationToken.ThrowIfCancellationRequested();
         if (planPath is null)
@@ -376,7 +391,7 @@ internal static class SchemaDeploymentCli
             cancellationToken.ThrowIfCancellationRequested();
             var directory = DeploymentCli.CreateOperationDirectory(organizationArtifacts);
             _ = SchemaFiles.WritePlanMarkdown(directory, plan);
-            var path = SchemaFiles.WriteNew(directory, "schema-change-order-batch-plan.json", plan);
+            var path = SchemaFiles.WriteNew(directory, ChangeOrderBatchPlanFile, plan);
             output.WriteLine(FormattableString.Invariant($"Offline batch plan; sources={definitions.Count}; operations={plan.Operations.Count}."));
             output.WriteLine(path);
             return 0;
@@ -390,11 +405,122 @@ internal static class SchemaDeploymentCli
         var operationRoot = DeploymentCli.CreateOperationDirectory(organizationArtifacts);
         _ = SchemaFiles.WriteChangeOrderBatchReadbackMarkdown(operationRoot, result);
         var receipt = SchemaFiles.WriteNew(operationRoot, "schema-change-order-batch-readback.json", result);
+        return ReportChangeOrderBatchReadback(result, "Offline batch replay", receipt, output);
+    }
+
+    /// <summary>
+    /// 在借鎖與 SDK 前，以 CLI 提供的雜湊、相鄰原始快照及全部清冊驗證核定計畫。線上 plan 只借一次唯讀租約。
+    /// apply 依環境鎖、組織寫鎖、SDK 的順序取得資源，按相反順序確定釋放；同步 SDK 返回後才移交證據。
+    /// 環境鎖剩餘時限只約束本次呼叫，寫前現況重規劃與逐項回執由同一引擎及租約負責。
+    /// </summary>
+    private static int RunLiveChangeOrderBatch(string organizationArtifacts, List<SchemaDefinition> definitions,
+        string? planPath, string? approvedHash, OrganizationDefinition target, OrganizationCatalog catalog,
+        IOrganizationConnector connector, TextWriter output, Action<Exception> report, TimeSpan? writeLockTimeout,
+        CancellationToken cancellationToken)
+    {
+        SchemaPlan? approved = null;
+        if (planPath is not null)
+        {
+            approved = SchemaFiles.ReadPlan(planPath);
+            if (approved.CreatedUtc == DateTimeOffset.UnixEpoch || approved.Sha256 != approvedHash)
+            {
+                output.WriteLine("Batch apply requires the original online plan and its reviewed digest.");
+                return 2;
+            }
+
+            var originalBeforePath = Path.Combine(Path.GetDirectoryName(planPath)!, ChangeOrderBatchBeforeFile);
+            EnsureNoLinks(originalBeforePath);
+            var originalBefore = SchemaFiles.ReadBeforeSnapshot(originalBeforePath);
+            try
+            {
+                SchemaChangeOrderBatch.ValidatePlan(approved, definitions, originalBefore, catalog);
+            }
+            catch (InvalidDataException)
+            {
+                output.WriteLine("Batch plan does not match the original snapshot and all source change orders.");
+                return 2;
+            }
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        var shared = approved is null ? null : DeploymentCli.GetSharedOrganizationLockDirectory();
+        var remaining = TimeSpan.Zero;
+        using var environmentLock = shared is null ? null : BorrowChangeOrderBatchEnvironmentLock(
+            Path.Combine(Path.GetDirectoryName(shared)!, "locks"), DateTimeOffset.UtcNow, out remaining);
+        using var deadline = environmentLock is null ? null : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline?.CancelAfter(remaining);
+        var token = deadline?.Token ?? cancellationToken;
+        using var writeLock = shared is null ? null : OrganizationWriteLock.Acquire(organizationArtifacts,
+            writeLockTimeout ?? TimeSpan.FromMinutes(5), shared, token);
+        token.ThrowIfCancellationRequested();
+        using var lease = connector.Connect(target.Name);
+        ProductionGuard.VerifyServer(lease.Service, target, token);
+        var directory = DeploymentCli.CreateOperationDirectory(organizationArtifacts);
+        var engine = new SchemaDeploymentEngine(lease.Service, directory, TimeProvider.System, target, catalog,
+            (request, exception) => SchemaApplyFailureEvidence.Write(directory, request, exception, TimeProvider.System.GetUtcNow()));
+
+        if (approved is null)
+        {
+            var plan = engine.PlanChangeOrderBatch(definitions, token);
+            _ = SchemaFiles.WritePlanMarkdown(directory, plan);
+            var path = SchemaFiles.WriteNew(directory, ChangeOrderBatchPlanFile, plan);
+            output.WriteLine(FormattableString.Invariant($"Online batch plan; sources={definitions.Count}; operations={plan.Operations.Count}."));
+            output.WriteLine(path);
+            return 0;
+        }
+
+        var result = engine.ApplyChangeOrderBatch(approved, definitions, token, report);
+        return ReportChangeOrderBatchReadback(result, "Batch apply readback", directory, output);
+    }
+
+    /// <summary>
+    /// 檢查固定線 C 合批環境鎖及 45 分鐘臺北時間窗口，不以來源工作包或目的字串模糊比對。
+    /// 讀取標記時唯讀借用，FileShare.Read 在租期內護住原件；驗證失敗由此處關檔，
+    /// 成功則將唯一處置責任移交本次合批套用命令。
+    /// </summary>
+    internal static FileStream BorrowChangeOrderBatchEnvironmentLock(string directory, DateTimeOffset now, out TimeSpan remaining)
+    {
+        const string prefix = "lane=C wp=G1-0b start=";
+        const string suffix = " purpose=ChangeOrderSchema scope=" + ChangeOrderBatchPhase;
+        const string timeFormat = "yyyy-MM-dd HH:mm";
+        var path = Path.Combine(directory, G3SamplingSdk.EnvironmentLockName);
+        EnsureNoLinks(path);
+        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        try
+        {
+            if (stream.Length is <= 0 or > 256)
+                throw new InvalidDataException("Batch change-order environment lock does not match the authorized scope.");
+            using var reader = new StreamReader(stream, new UTF8Encoding(false, true), false, 256, leaveOpen: true);
+            var line = reader.ReadLine();
+            if (line is null || line.Length != prefix.Length + timeFormat.Length + suffix.Length ||
+                !line.StartsWith(prefix, StringComparison.Ordinal) || !line.EndsWith(suffix, StringComparison.Ordinal) ||
+                reader.ReadLine() is not null ||
+                !DateTime.TryParseExact(line.AsSpan(prefix.Length, timeFormat.Length), timeFormat,
+                    CultureInfo.InvariantCulture, DateTimeStyles.None, out var local))
+                throw new InvalidDataException("Batch change-order environment lock does not match the authorized scope.");
+
+            var elapsed = now - new DateTimeOffset(local, TimeSpan.FromHours(8));
+            remaining = TimeSpan.FromMinutes(45) - elapsed;
+            if (elapsed < TimeSpan.Zero || remaining <= TimeSpan.Zero)
+                throw new InvalidDataException("Batch change-order environment lock is outside the authorized window.");
+            return stream;
+        }
+        catch
+        {
+            stream.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>逐項回執已保存後才輸出固定摘要；結構衝突、失敗或缺件優先於待建索引，所有項目均已發布才回零。</summary>
+    private static int ReportChangeOrderBatchReadback(SchemaChangeOrderBatchReadback result, string operation, string evidencePath,
+        TextWriter output)
+    {
         var pending = result.Items.Count(item => item.Status == "PendingIndex");
-        var missing = result.Items.Count(item => item.Status is not ("Published" or "PendingIndex"));
-        output.WriteLine(FormattableString.Invariant($"Offline batch replay; operations={result.Items.Count}; missing={missing}; pending={pending}."));
-        output.WriteLine(receipt);
-        if (missing != 0) return 1;
+        var incomplete = result.Items.Count(item => item.Status is not ("Published" or "PendingIndex"));
+        output.WriteLine(FormattableString.Invariant($"{operation}; operations={result.Items.Count}; missing={incomplete}; pending={pending}."));
+        output.WriteLine(evidencePath);
+        if (incomplete != 0) return 1;
         return pending == 0 ? 0 : 3;
     }
 
@@ -892,12 +1018,11 @@ internal static class SchemaDeploymentCli
         return 0;
     }
 
-    /// <summary>只接受唯一組織與明確命令／選項組合。僅離線合批可重複 --schema，其他重複或未知參數均在讀檔前拒絕。</summary>
+    /// <summary>只接受唯一組織與明確命令／選項組合。僅變更單合批可重複 --schema，其他重複或未知參數均在讀檔前拒絕。</summary>
     private static bool Parse(string[] args, string expectedOrganization, out string command, out List<string> schemas,
-        out string? plan, out string? before, out string? published, out string? phase)
+        out string? plan, out string? before, out string? published, out string? phase, out string? approvedHash)
     {
-        command = args[0]; schemas = []; plan = null; before = null; published = null; phase = null;
-        string? approvedHash = null;
+        command = args[0]; schemas = []; plan = null; before = null; published = null; phase = null; approvedHash = null;
         if (command is not ("plan" or "apply" or "verify" or "export-metadata" or "inspect-weekly-attendance-link" or "smoke" or "complete-created-audit")) return false;
         var seen = new HashSet<string>(StringComparer.Ordinal);
         string? organization = null;
@@ -928,9 +1053,11 @@ internal static class SchemaDeploymentCli
         }
         if (!string.Equals(organization, expectedOrganization, StringComparison.Ordinal)) return false;
         if (phase == ChangeOrderBatchPhase)
-            return expectedOrganization == "goodshepherd20" && schemas.Count >= 2 && before is not null && approvedHash is null &&
-                (command == "plan" && plan is null && published is null ||
-                 command == "verify" && plan is not null && published is not null);
+            return expectedOrganization == "goodshepherd20" && schemas.Count >= 2 &&
+                (command == "plan" && plan is null && published is null && approvedHash is null ||
+                 command == "verify" && plan is not null && before is not null && published is not null && approvedHash is null ||
+                 command == "apply" && plan is not null && before is null && published is null &&
+                    approvedHash is { Length: 64 } && approvedHash.All(char.IsAsciiHexDigitUpper));
         if (published is not null || schemas.Count > 1) return false;
         var schema = schemas.SingleOrDefault();
         if (phase is G4ProductPhase.PlatformFirstOption or G5ProductPhase.FirstOption)

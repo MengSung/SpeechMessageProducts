@@ -166,6 +166,66 @@ public sealed class SchemaChangeOrderBatchTests
         }
     }
 
+    /// <summary>注入單張變更單的新欄型別衝突，驗該欄及相依鍵失敗，而同單其他欄和另一單仍可確認。</summary>
+    [Fact]
+    public void CreateReadback_IsolatesTypedConflictAndDependentKey()
+    {
+        var definitions = LoadSources();
+        var before = Snapshot(definitions, includePublisher: true);
+        var catalog = OrganizationCatalog.LoadDefault();
+        var plan = SchemaChangeOrderBatch.Create(definitions, before, DateTimeOffset.UnixEpoch, catalog);
+        var baseline = Published(definitions, before, "Active");
+        var table = baseline.Entities.Single(table => table.LogicalName == "new_inviteredeemfailure");
+        var after = baseline with
+        {
+            Entities = baseline.Entities.Select(entity => entity == table ? entity with
+            {
+                Fields = entity.Fields.Select(field => field.LogicalName == "new_subjectdigest" ? field with { MaxLength = 63 } : field).ToArray()
+            } : entity).ToArray()
+        };
+
+        var receipt = SchemaChangeOrderBatch.CreateReadback(plan, definitions, before, after, DateTimeOffset.UnixEpoch, catalog);
+
+        var failed = receipt.Items.Where(item => item.Status == "Conflict").ToArray();
+        Assert.Equal(4, failed.Length);
+        Assert.All(failed, item =>
+        {
+            Assert.Equal("CR-B-009", item.ChangeOrderId);
+            Assert.True(item.Name is "new_subjectdigest" or "new_ak_inviteredeemfailure");
+        });
+        Assert.Contains(receipt.Items, item => item.ChangeOrderId == "CR-B-009" &&
+            item.Name == "new_recentattempts" && item.Status == "Published");
+        Assert.All(receipt.Items.Where(item => item.ChangeOrderId == "CR-A-011"),
+            item => Assert.Equal("Published", item.Status));
+    }
+
+    /// <summary>模擬一個 Lookup 的反向關聯缺失。對應欄與相依鍵拒絕，其他 Lookup 保留正式關聯 ID。</summary>
+    [Fact]
+    public void CreateReadback_DoesNotTreatLookupFieldAsRelationshipProof()
+    {
+        var definitions = LoadSources();
+        var before = Snapshot(definitions, includePublisher: true);
+        var after = Published(definitions, before, "Active");
+        var catalog = OrganizationCatalog.LoadDefault();
+        var utc = DateTimeOffset.UnixEpoch;
+        var plan = SchemaChangeOrderBatch.Create(definitions, before, utc, catalog);
+        var relationships = definitions.SelectMany(source => source.Entities.SelectMany(table => table.Fields
+            .Where(field => field.Type == "lookup").Select(field => (table.LogicalName, field))))
+            .ToDictionary(item => (item.LogicalName, item.field.LogicalName),
+                item => item.field.LogicalName == "new_channelid" ? (Guid?)null : Guid.NewGuid());
+
+        var receipt = SchemaChangeOrderBatch.CreateReadback(plan, definitions, before, after, utc, catalog,
+            relationships: relationships);
+
+        Assert.All(receipt.Items.Where(item => item.Name is "new_channelid" or "new_ak_inviteredeemfailure"),
+            item => Assert.True(item is { Status: "Conflict", RelationshipId: null, ChangeOrderId: "CR-B-009" }));
+        foreach (var item in receipt.Items.Where(item => item.Kind == "CreateLookup" && item.ChangeOrderId == "CR-A-011"))
+        {
+            Assert.Equal("Published", item.Status);
+            Assert.Equal(relationships[(item.Entity, item.Name)], item.RelationshipId);
+        }
+    }
+
     /// <summary>名稱與清冊、快照雖然互相一致，仍須拒絕與授權測試組織不符的服務端 ID。</summary>
     [Fact]
     public void Create_RejectsMatchingDefinitionsAndSnapshotWithForeignId()

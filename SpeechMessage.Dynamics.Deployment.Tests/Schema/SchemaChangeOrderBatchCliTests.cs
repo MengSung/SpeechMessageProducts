@@ -1,24 +1,26 @@
 /*
  * 檔案整體說明
  *
- * 目的與定位：驗證部署工具從 DeploymentCli 入口分派 goodshepherd20 多變更單離線規劃與讀回重播。
+ * 目的與定位：驗證 DeploymentCli 限定 goodshepherd20 的多變更單路由，包括離線規劃／重播、唯讀規劃接線及套用前守門。
  * 主要流程：讀取版本庫內兩張只新增清冊，沿用合批器測試的合成結構，在隔離目錄中產生原快照及發布快照，
  * 經命令列建立計畫再以原計畫重播，逐筆檢查 JSON 與 Markdown 的來源編號和狀態。
- * 故障注入與驗證：模擬缺件、待建索引、越界路徑、錯組織與錯誤命令；以退出碼、輸出件數及零連線斷言
- * 區分離線比對結果與參數拒絕。合成證據只驗證命令行為，不能代表 D365 已發布或有任何套用授權。
- * 隔離與生命週期：每案各自持有拒絕連線的替身、同步輸出及唯一暫存根。檔案由 SchemaFiles 讀寫關閉，
- * 測試離開時釋放文字輸出並以 finally 刪除自己的目錄，沒有 SDK、使用者資料、外部服務或跨案例快取。
+ * 故障注入與驗證：模擬缺件、待建索引、越界路徑、錯組織及重簽計畫、快照漂移或錯工作包環境鎖。
+ * 以退出碼、原件內容、檔案獨占重開及 connector 嘗試次數區分離線結果、合批鎖租期及連線前拒絕。
+ * 合成證據只驗證命令行為與本機鎖契約，不提供現場發布或執行授權證明。
+ * 隔離與生命週期：每案擁有拒絕連線的替身、同步輸出與唯一暫存根。檔案由 SchemaFiles 關閉；
+ * 測試離開時釋放文字輸出、測試鎖並以 finally 刪除自己目錄。沒有實際 SDK、機器共享鎖或跨案例快取。
  */
 using System;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using SpeechMessage.Dynamics.Deployment.Schema;
 using Xunit;
 
 namespace SpeechMessage.Dynamics.Deployment.Tests.Schema;
 
-/// <summary>以正式命令分流和實際檔案往返，保護合批器只能離線重播且每一項都有可核對的原單。</summary>
+/// <summary>以正式命令分流、檔案重播及合成鎖驗證，保護合批套用的白名單、原件重算與逐項來源。</summary>
 public sealed class SchemaChangeOrderBatchCliTests
 {
     /// <summary>只有完整合成發布才可回零。缺件與待建索引仍應輸出同一批次的逐項診斷，且全程零租約。</summary>
@@ -101,7 +103,16 @@ public sealed class SchemaChangeOrderBatchCliTests
 
             Assert.Equal(2, Run(["apply", .. options, "--plan", inside]));
             Assert.Equal(2, Run(["plan", "--org", "construction", .. batch, "--before", outside]));
-            Assert.Equal(2, Run(["plan", "--org", "goodshepherd20", .. batch]));
+            Assert.Equal(2, Run(["verify", "--org", "goodshepherd20", .. batch, "--plan", inside, "--published", inside]));
+            var hash = new string('A', 64);
+            Assert.Equal(2, Run(["apply", "--org", "construction", .. batch, "--plan", outside, "--plan-sha256", hash]));
+            string[] online = ["--org", "goodshepherd20", .. batch, "--plan", inside];
+            Assert.Equal(2, Run(["apply", .. online]));
+            Assert.Equal(2, Run(["apply", .. online, "--plan-sha256", hash.ToLowerInvariant()]));
+            Assert.Equal(2, Run(["apply", .. online, "--plan-sha256", hash, "--before", inside]));
+            Assert.Equal(2, Run(["apply", .. online, "--plan-sha256", hash, "--published", inside]));
+            Assert.Equal(2, Run(["apply", .. online, "--plan-sha256", hash, "--plan-sha256", hash]));
+            Assert.Equal(2, Run(["apply", "--org", "goodshepherd20", .. batch, "--plan", outside, "--plan-sha256", hash]));
             Assert.Equal(2, Run(["plan", "--org", "goodshepherd20", .. batch, "--before", outside]));
             Assert.Equal(2, Run(["plan", .. options, "--schema", inside]));
             Assert.Equal(2, Run(["plan", .. options, "--before", inside]));
@@ -123,6 +134,145 @@ public sealed class SchemaChangeOrderBatchCliTests
         }
     }
 
+    /// <summary>
+    /// 送入精確雙清冊及看似有效的核定 SHA，分別置入離線時間戳、重簽來源操作、漂移原件或錯誤 SHA。
+    /// 以退出碼 2、無例外通報和零 connector 嘗試證明拒絕發生在借鎖前，原計畫與 before 保持可重播。
+    /// </summary>
+    [Theory]
+    [InlineData("Offline")]
+    [InlineData("ResignedOperation")]
+    [InlineData("DifferentBefore")]
+    [InlineData("WrongHash")]
+    public void Apply_RejectsUnusableApprovalBeforeBorrowingResources(string fault)
+    {
+        var root = Directory.CreateTempSubdirectory("gs2-batch-cli-approval-");
+        try
+        {
+            var target = root.CreateSubdirectory("goodshepherd20").FullName;
+            var evidence = Directory.CreateDirectory(Path.Combine(target, "reviewed")).FullName;
+            var (first, second) = Sources();
+            SchemaDefinition[] definitions = [SchemaFiles.LoadChangeOrder(first), SchemaFiles.LoadChangeOrder(second)];
+            var before = SchemaChangeOrderBatchTests.Snapshot(definitions, includePublisher: true);
+            var catalog = OrganizationCatalog.LoadDefault();
+            var reviewedAt = fault == "Offline" ? DateTimeOffset.UnixEpoch : DateTimeOffset.UnixEpoch.AddDays(1);
+            var plan = SchemaChangeOrderBatch.Create(definitions, before, reviewedAt, catalog);
+            if (fault == "ResignedOperation")
+            {
+                var firstOperation = plan.Operations[0];
+                var otherSourceId = definitions.Single(definition => definition.ChangeOrderId != firstOperation.ChangeOrderId).ChangeOrderId;
+                plan = plan with
+                {
+                    Operations = [firstOperation with { ChangeOrderId = otherSourceId }, .. plan.Operations.Skip(1)],
+                    Sha256 = ""
+                };
+                plan = plan with { Sha256 = SchemaFiles.HashValue(plan) };
+            }
+
+            var original = SchemaFiles.WriteNew(evidence, "schema-change-order-batch-plan.json", plan);
+            var baseline = SchemaFiles.WriteNew(evidence, "schema-change-order-batch-before.json",
+                fault == "DifferentBefore" ? before with { Version = "9.1.0.1" } : before);
+            var originalText = File.ReadAllText(original);
+            var baselineText = File.ReadAllText(baseline);
+            var connector = new RejectConnection();
+            using var output = new StringWriter(CultureInfo.InvariantCulture);
+            Exception? failure = null;
+            var reviewedHash = fault == "WrongHash" ? new string('A', 64) : plan.Sha256;
+
+            var exit = DeploymentCli.Run(["apply", "--org", "goodshepherd20", "--phase", "change-order-batch",
+                "--schema", first, "--schema", second, "--plan", original, "--plan-sha256", reviewedHash],
+                connector, output, error => failure = error, root.FullName);
+
+            Assert.Equal(2, exit);
+            Assert.Null(failure);
+            Assert.Equal(0, connector.Attempts);
+            Assert.Equal(originalText, File.ReadAllText(original));
+            Assert.Equal(baselineText, File.ReadAllText(baseline));
+            Assert.Equal(2, Directory.GetFileSystemEntries(target, "*", SearchOption.AllDirectories).Count(File.Exists));
+            Assert.Single(Directory.GetDirectories(target));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// 省略 before 只會走一個唯讀租約入口。注入拒絕租約的合成 connector，據原例外、嘗試次數與零輸出確認
+    /// 分流沒有誤走離線規劃或要求機器寫鎖，且失敗時尚未建立證據目錄。
+    /// </summary>
+    [Fact]
+    public void PlanWithoutBefore_UsesExactlyOneConnectorAttempt()
+    {
+        var root = Directory.CreateTempSubdirectory("gs2-batch-cli-online-plan-");
+        try
+        {
+            var (first, second) = Sources();
+            var connector = new RejectConnection();
+            using var output = new StringWriter(CultureInfo.InvariantCulture);
+            Exception? failure = null;
+
+            var exit = DeploymentCli.Run(["plan", "--org", "goodshepherd20", "--phase", "change-order-batch",
+                "--schema", first, "--schema", second], connector, output, error => failure = error, root.FullName);
+
+            Assert.Equal(1, exit);
+            Assert.Same(connector.Denied, failure);
+            Assert.Equal(1, connector.Attempts);
+            Assert.Empty(root.GetFileSystemInfos());
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// 用唯一暫存鎖驗合批工作包、目的、scope、窗口和單行格式。錯誤拒絕與成功歸還後都嘗試獨占開檔，
+    /// 確認元件沒有保留 FileStream。測試始終以固定時鐘做臺北時間換算，無須讀實機鎖。
+    /// </summary>
+    [Theory]
+    [InlineData("G1-0b", "20:00", " scope=change-order-batch", false, true)]
+    [InlineData("G1-0b", "20:00", "", false, false)]
+    [InlineData("G1-0b", "20:00", " scope=change-order-add-only", false, false)]
+    [InlineData("G2-1", "20:00", " scope=change-order-batch", false, false)]
+    [InlineData("G1-0b", "19:20", " scope=change-order-batch", false, false)]
+    [InlineData("G1-0b", "20:07", " scope=change-order-batch", false, false)]
+    [InlineData("G1-0b", "20:00", " scope=change-order-batch", true, false)]
+    public void EnvironmentLock_PreservesExactBatchWindowAndReleasesHandle(string workPackage, string time, string scope,
+        bool extraLine, bool accepted)
+    {
+        var root = Directory.CreateTempSubdirectory("gs2-batch-cli-lock-");
+        try
+        {
+            var path = Path.Combine(root.FullName, G3SamplingSdk.EnvironmentLockName);
+            var record = $"lane=C wp={workPackage} start=2026-12-12 {time} purpose=ChangeOrderSchema{scope}\r\n";
+            if (extraLine) record += "\r\n";
+            File.WriteAllText(path, record);
+            var now = new DateTimeOffset(2026, 12, 12, 12, 5, 0, TimeSpan.Zero);
+
+            if (accepted)
+            {
+                using var borrowed = SchemaDeploymentCli.BorrowChangeOrderBatchEnvironmentLock(root.FullName, now, out var remaining);
+                Assert.Equal(TimeSpan.FromMinutes(40), remaining);
+                Assert.True(borrowed.CanRead);
+                Assert.False(borrowed.CanWrite);
+            }
+            else
+            {
+                Assert.Throws<InvalidDataException>(() =>
+                {
+                    using var borrowed = SchemaDeploymentCli.BorrowChangeOrderBatchEnvironmentLock(root.FullName, now, out _);
+                });
+            }
+
+            using var exclusive = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            Assert.True(exclusive.CanWrite);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
     /// <summary>選用不同工作包的兩份互不重疊清冊，經真實版本庫路徑檢查及嚴格解析。</summary>
     private static (string First, string Second) Sources()
     {
@@ -133,14 +283,17 @@ public sealed class SchemaChangeOrderBatchCliTests
     /// <summary>只記當案同步嘗試次數。任何進入 SDK 的路徑都立即失敗，替身不建立或持有租約。</summary>
     private sealed class RejectConnection : IOrganizationConnector
     {
-        /// <summary>拒絕或完成後皆須為零，避免以故障結束碼掩蓋已嘗試連線。</summary>
+        /// <summary>記錄當次租約嘗試，用於區分唯讀規劃入口與不得連線的路由。</summary>
         internal int Attempts { get; private set; }
 
-        /// <summary>先登記意外連線再中止，讓呼叫端可在報告攔截例外後仍驗證此邊界。</summary>
+        /// <summary>當案唯一的合成例外，讓測試確認共用診斷收到原物件。</summary>
+        internal InvalidOperationException Denied { get; } = new("Synthetic batch CLI connection failure.");
+
+        /// <summary>登記租約嘗試後拋出當案的合成原例外；沒有建立服務或任何借用資源。</summary>
         public OrganizationLease Connect(string organization)
         {
             Attempts++;
-            throw new InvalidOperationException("Offline batch attempted to connect.");
+            throw Denied;
         }
     }
 }

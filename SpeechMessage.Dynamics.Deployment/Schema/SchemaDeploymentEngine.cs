@@ -29,6 +29,8 @@
  * 只送仍未存在的操作；續作使用新的非覆寫標記，發布前後仍以初次基準核對全部三表及原生增量。
  * CR-A-015 的版本與租約世代欄使用固定 19 位十進位字串；該 phase 的 CLI apply 在連線前拒絕，沒有新增套用授權。
  * 再讀已發布metadata及key狀態；仍有新增差異拋錯，pending key交CLI回不完整結果。最後核對與發布間仍須由外層維持獨占，SDK不提供原子比較發布。
+ * 合批只限固定 goodshepherd20 身分；原清冊逐項提供 schema 與查閱稽核授權，使用同一 SDK 租約及寫後快照。
+ * 僅對明確的 SDK 定義容量／型別拒絕跳過原操作與相依結構，完整發布基準仍需比對。其他故障保留來源與原始證據並往上拋。
  * 資源與失敗：SDK由外層lease擁有；本類不Dispose它。同步I/O前後尊重caller取消，不建立背景排程；部分失敗保留before證據與原Exception，不自動刪元件或還原VM。Apply 可借用單次失敗觀察器保存request類型及遮罩後fault detail，觀察器只在命令期間存活，保存失敗會與原fault聚合回報。
  * 隔離與限制：所有新ID只能取SDK正式回應，候選與created對照只存活本次apply；metadata備份不是組織資料庫備份，呼叫方法不等於環境獲准寫入。
  * 維護驗證：SchemaEngineTests以真引擎對合成metadata資料庫往返，驗before先落檔、具體SDK參數、原表ID、第二次零寫入、竄改／故障／未發布變更拒絕。
@@ -37,6 +39,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.ServiceModel;
 using System.Threading;
 using System.Xml.Linq;
 using Microsoft.Crm.Sdk.Messages;
@@ -94,6 +97,49 @@ internal sealed class SchemaDeploymentEngine
         return CreatePlan(definition, snapshot, cancellationToken);
     }
 
+    /// <summary>借用本輪唯讀 SDK 租約，保存所有來源共用的工作 metadata 作為 live plan 原件。</summary>
+    internal SchemaPlan PlanChangeOrderBatch(IReadOnlyList<SchemaDefinition> definitions, CancellationToken ct)
+    {
+        RequireBatchTarget();
+        var before = SchemaMetadata.Read(service, target, ct);
+        var plan = SchemaChangeOrderBatch.Create(definitions, before, clock.GetUtcNow(), catalog);
+        _ = SchemaFiles.WriteNew(directory, "schema-change-order-batch-before.json", before);
+        return plan;
+    }
+
+    /// <summary>在同一測試組織租約重驗合批、定向發布與讀回，逐項保存原單、失敗與未完成結果。</summary>
+    internal SchemaChangeOrderBatchReadback ApplyChangeOrderBatch(SchemaPlan plan,
+        IReadOnlyList<SchemaDefinition> definitions, CancellationToken ct, Action<Exception>? report = null)
+    {
+        RequireBatchTarget();
+        if (plan.CreatedUtc == DateTimeOffset.UnixEpoch || definitions.Count is < 2 or > SchemaChangeOrderBatch.MaximumSources)
+            throw new InvalidDataException("A live change-order batch requires its original server plan.");
+        var batch = new ChangeOrderBatchExecution(definitions, new SchemaBatchFailures(directory, clock, report ?? (_ => { })));
+        _ = ApplyCore(plan, definitions[0], null, ct, batch: batch);
+        return batch.Readback ?? throw new InvalidDataException("Change-order batch produced no published readback.");
+    }
+
+    /// <summary>即使由內部服務直接構造引擎，也必須在任何 SDK 呼叫前驗目標是專用測試組織。</summary>
+    private void RequireBatchTarget()
+    {
+        if (target.Kind != "test" || target.Name != "goodshepherd20")
+            throw new InvalidDataException("Change-order batches require the goodshepherd20 test organization.");
+    }
+
+    /// <summary>一次套用共用的來源清冊、SDK 失敗證據及 Published 回執，生命週期止於當次 ApplyCore。</summary>
+    private sealed class ChangeOrderBatchExecution(IReadOnlyList<SchemaDefinition> definitions, SchemaBatchFailures failures)
+    {
+        /// <summary>用於獨立重驗 plan 與發布護欄的完整來源集合。</summary>
+        internal IReadOnlyList<SchemaDefinition> Definitions { get; } = definitions;
+        /// <summary>依原計畫唯一來源選擇操作約束，禁止以合成變更單取代原始授權。</summary>
+        internal Dictionary<string, SchemaDefinition> Sources { get; } =
+            definitions.ToDictionary(definition => definition.ChangeOrderId!, StringComparer.Ordinal);
+        /// <summary>命令區域的逐項失敗及相依紀錄。</summary>
+        internal SchemaBatchFailures Failures { get; } = failures;
+        /// <summary>完成後保存的 Published 回執，供 CLI 決定成功或部分完成。</summary>
+        internal SchemaChangeOrderBatchReadback? Readback { get; set; }
+    }
+
     /// <summary>驗收只能比對已發布結構；未發布候選即使完整也不能供實際應用使用，故必須與plan的盤點模式分開。只讀且沿用本命令SDK租約。</summary>
     /// <param name="definition">正式唯一結構清單。</param><param name="cancellationToken">命令owner取消，已入場同步SDK必須返回後才能釋放。</param>
     /// <returns>已發布metadata的完整差異及未Active索引鍵；呼叫端依兩者判定結果，不隱式發布或寫入。</returns>
@@ -143,8 +189,20 @@ internal sealed class SchemaDeploymentEngine
             before.Entities.Any(entity => entity.LogicalName == "new_venueintent") ||
             !original.Operations.Contains(new SchemaOperation("CreateLookup", "new_venueintent", "new_tenantid", Guid.Empty)))
             throw new InvalidDataException("Venue lookup creation evidence is not the approved original.");
-        SchemaAddOnlyScope.RequireOnlyAdditions(original, definition);
-        SchemaPlanner.ValidatePlan(original, definition, before, catalog);
+        // 原檔早於逐項來源編號。先確認原內部雜湊及當時的無來源格式，再將身分補到
+        // 記憶體中的驗證投影，由現行嚴格規則重算。保存的原件與通用套用入口均不變。
+        if (original.Sha256 != SchemaFiles.HashValue(original with { Sha256 = "" }) ||
+            original.Operations.Any(operation => operation.ChangeOrderId is not null))
+            throw new InvalidDataException("Venue lookup creation evidence has been modified.");
+        var validation = original with
+        {
+            Operations = Array.AsReadOnly(original.Operations.Select(operation =>
+                operation with { ChangeOrderId = definition.ChangeOrderId }).ToArray()),
+            Sha256 = ""
+        };
+        validation = validation with { Sha256 = SchemaFiles.HashValue(validation) };
+        SchemaAddOnlyScope.RequireOnlyAdditions(validation, definition);
+        SchemaPlanner.ValidatePlan(validation, definition, before, catalog);
     }
 
     /// <summary>
@@ -208,7 +266,7 @@ internal sealed class SchemaDeploymentEngine
             new("CreateKey", table, "new_ak_venueintent", Guid.Empty),
             new("IncludeAttribute", table, "new_bookingid", Guid.Empty),
             new("IncludeKey", table, "new_ak_venueintent", Guid.Empty)
-        }))
+        }.Select(operation => operation with { ChangeOrderId = definition.ChangeOrderId })))
             throw new InvalidDataException("Unexpected remaining venue components.");
         return corrected;
     }
@@ -549,7 +607,7 @@ internal sealed class SchemaDeploymentEngine
     /// <summary>兩種 G4 套用都只能從各自已通過固定範圍守門的入口到達。</summary>
     private SchemaPlan ApplyCore(SchemaPlan plan, SchemaDefinition definition, string? continuationJournal, CancellationToken cancellationToken,
         G3CalendarSamplingExecution.Completed? calendarSample = null, string? platformJournal = null,
-        G5SurveyRecovery.Approval? surveyRecovery = null)
+        G5SurveyRecovery.Approval? surveyRecovery = null, ChangeOrderBatchExecution? batch = null)
     {
         var g3 = definition.PhaseScope == G3ProductPhase.Option;
         var crA011 = definition.PhaseScope == G3VenueBookingChangeOrder.Scope;
@@ -563,8 +621,10 @@ internal sealed class SchemaDeploymentEngine
         {
             if (target.Kind != "test" || target.Name != definition.Organization)
                 throw new InvalidDataException("Change orders require their designated test organization.");
-            SchemaAddOnlyScope.RequireOnlyAdditions(plan, definition);
+            if (batch is null) SchemaAddOnlyScope.RequireOnlyAdditions(plan, definition);
         }
+        SchemaDefinition Source(SchemaOperation operation) =>
+            batch is null ? definition : batch.Sources[operation.ChangeOrderId!];
         var captureNewTables = g3 || platformScope || crA011 || crA012 || changeOrder;
         ValidateMergePolicy(definition, target.Name);
         var before = SchemaMetadata.Read(service, target, cancellationToken);
@@ -583,9 +643,14 @@ internal sealed class SchemaDeploymentEngine
                 throw new InvalidDataException("G3 continuation requires the fixed phase 11 definition.");
             SchemaPlanner.ValidateG3ContinuationPlan(plan, definition, before, catalog);
         }
-        else
+        else if (batch is null)
         {
             SchemaPlanner.ValidatePlan(plan, definition, before, catalog);
+        }
+        else
+        {
+            SchemaChangeOrderBatch.ValidatePlan(plan, batch.Definitions, before, catalog);
+            foreach (var source in batch.Definitions) ValidateMergePolicy(source, target.Name);
         }
         (UiViewScope Ui, UiMetadataPublicationGuard.Snapshot Metadata)? platformPrior = null;
         if (g4Platform)
@@ -625,7 +690,7 @@ internal sealed class SchemaDeploymentEngine
         var publishing = schemaPublishing.Concat(uiPublishing).ToHashSet(StringComparer.Ordinal);
         // 查閱的 referenced 端也會新增關聯；即使該端沒有 view 或其他 schema 操作仍需完整保護。
         foreach (var operation in plan.Operations.Where(operation => operation.Kind == "CreateLookup"))
-            publishing.Add(definition.Entities.Single(entity => entity.LogicalName == operation.Entity).Fields
+            publishing.Add(Source(operation).Entities.Single(entity => entity.LogicalName == operation.Entity).Fields
                 .Single(field => field.LogicalName == operation.Name).Target!);
         // 方案根修補不需要 PublishXml，但仍把完整既有表 metadata 在首寫前落檔，
         // 並在寫後比較原基準；核對範圍不能轉成新的發布授權。
@@ -695,7 +760,7 @@ internal sealed class SchemaDeploymentEngine
             definition.PhaseScope == G1BindingInvitePhase.Option, g3 ? definition : null, calendarSample?.ChoiceReference,
             g4Definition: g4Platform ? definition : null, g5Definition: g5 ? definition : null,
             crA011Definition: crA011 ? definition : null, crA012Definition: crA012 ? definition : null,
-            changeOrderDefinition: changeOrder ? definition : null, changeOrderBefore: changeOrder ? before : null);
+            changeOrderDefinitions: batch?.Definitions ?? (changeOrder ? [definition] : null), changeOrderBefore: changeOrder ? before : null);
         cancellationToken.ThrowIfCancellationRequested();
         if (continuationJournal is not null)
             PersistG3ContinuationAttempt(continuationJournal, plan);
@@ -709,6 +774,8 @@ internal sealed class SchemaDeploymentEngine
         foreach (var operation in plan.Operations)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            var source = Source(operation);
+            if (batch?.Failures.SkipDependent(operation, source) == true) continue;
             switch (operation.Kind)
             {
                 case "CreatePublisher":
@@ -727,9 +794,9 @@ internal sealed class SchemaDeploymentEngine
                     break;
                 case "CreateEntity":
                 {
-                    var entity = definition.Entities.Single(entity => entity.LogicalName == operation.Entity);
+                    var entity = source.Entities.Single(entity => entity.LogicalName == operation.Entity);
                     var primary = (StringAttributeMetadata)Attribute(entity.Fields.Single(field => field.LogicalName == entity.PrimaryName), entity.Audit, before.LanguageCode);
-                    var response = Execute<CreateEntityResponse>(new CreateEntityRequest
+                    var response = ExecuteOperation<CreateEntityResponse>(operation, batch?.Failures, new CreateEntityRequest
                     {
                         SolutionUniqueName = definition.Solution, HasActivities = false, HasNotes = false,
                         Entity = new EntityMetadata
@@ -749,6 +816,7 @@ internal sealed class SchemaDeploymentEngine
                             IsActivity = false, IsAuditEnabled = new BooleanManagedProperty(entity.Audit)
                         }, PrimaryAttribute = primary
                     }, cancellationToken);
+                    if (response is null) break;
                     created.Add((entity.LogicalName, ""), RequireId(response.EntityId));
                     created.Add((entity.LogicalName, entity.PrimaryName), RequireId(response.AttributeId));
                     if (captureNewTables)
@@ -776,8 +844,8 @@ internal sealed class SchemaDeploymentEngine
                 case "CreateAttribute":
                 case "CreateLookup":
                 {
-                    var entity = definition.Entities.Single(entity => entity.LogicalName == operation.Entity);
-                    var field = entity.Fields.Single(field => field.LogicalName == operation.Name && field.Phase <= definition.ActivePhase);
+                    var entity = source.Entities.Single(entity => entity.LogicalName == operation.Entity);
+                    var field = entity.Fields.Single(field => field.LogicalName == operation.Name && field.Phase <= source.ActivePhase);
                     var attribute = Attribute(field, entity.IsNew && entity.Audit, before.LanguageCode);
                     // SDK可能修改request，必須在入場前脫離純值；只有本次一般欄的正式回應ID可綁定增量。
                     var addition = operation.Kind == "CreateAttribute" && (captureNewTables || existingGuarded.Contains(entity.LogicalName, StringComparer.Ordinal))
@@ -799,11 +867,12 @@ internal sealed class SchemaDeploymentEngine
                         var lookupAddition = target.Name is "goodshepherd20" or "construction" or "association"
                             ? metadataAdditions.CapturePlannedLookup(entity.LogicalName, (LookupAttributeMetadata)attribute, relationship, cancellationToken)
                             : metadataAdditions.CaptureLookup(entity.LogicalName, (LookupAttributeMetadata)attribute, relationship, cancellationToken);
-                        var response = Execute<CreateOneToManyResponse>(new CreateOneToManyRequest
+                        var response = ExecuteOperation<CreateOneToManyResponse>(operation, batch?.Failures, new CreateOneToManyRequest
                         {
                             SolutionUniqueName = definition.Solution, Lookup = (LookupAttributeMetadata)attribute,
                             OneToManyRelationship = relationship
                         }, cancellationToken);
+                        if (response is null) break;
                         id = RequireId(response.AttributeId);
                         var relationshipId = RequireId(response.RelationshipId);
                         metadataAdditions.AddLookup(lookupAddition, id, relationshipId);
@@ -812,21 +881,26 @@ internal sealed class SchemaDeploymentEngine
                         if (entity.IsNew && entity.Audit)
                         {
                             if (changeOrder)
-                                RequireCreatedLookupAudit(definition, before, entity.LogicalName, field, id, cancellationToken);
+                                RequireCreatedLookupAudit(source, before, entity.LogicalName, field, id, cancellationToken);
                             else
                                 EnableCreatedLookupAudit(entity.LogicalName, field.LogicalName, id, definition.Solution, cancellationToken);
                         }
                     }
-                    else id = RequireId(Execute<CreateAttributeResponse>(new CreateAttributeRequest
-                    { EntityName = entity.LogicalName, Attribute = attribute, SolutionUniqueName = definition.Solution }, cancellationToken).AttributeId);
+                    else
+                    {
+                        var response = ExecuteOperation<CreateAttributeResponse>(operation, batch?.Failures, new CreateAttributeRequest
+                        { EntityName = entity.LogicalName, Attribute = attribute, SolutionUniqueName = definition.Solution }, cancellationToken);
+                        if (response is null) break;
+                        id = RequireId(response.AttributeId);
+                    }
                     created.Add((entity.LogicalName, field.LogicalName), id);
                     if (addition is not null) metadataAdditions.Add(addition, id);
                     break;
                 }
                 case "AddOptionValue":
                 {
-                    var field = definition.Entities.Single(entity => entity.LogicalName == operation.Entity).Fields
-                        .Single(field => field.LogicalName == operation.Name && field.Type == "choice" && field.Phase <= definition.ActivePhase);
+                    var field = source.Entities.Single(entity => entity.LogicalName == operation.Entity).Fields
+                        .Single(field => field.LogicalName == operation.Name && field.Type == "choice" && field.Phase <= source.ActivePhase);
                     var option = field.Options.Single(option => option.Value == operation.OptionValue && option.Label == operation.OptionLabel);
                     var label = new Label(option.Label, before.LanguageCode);
                     var optionAddition = metadataAdditions.CaptureOption(operation.Entity, operation.Name,
@@ -842,16 +916,17 @@ internal sealed class SchemaDeploymentEngine
                 }
                 case "CreateKey":
                 {
-                    var entity = definition.Entities.Single(entity => entity.LogicalName == operation.Entity);
+                    var entity = source.Entities.Single(entity => entity.LogicalName == operation.Entity);
                     var key = entity.Keys.Single(key => key.LogicalName == operation.Name);
                     var keyMetadata = new EntityKeyMetadata { SchemaName = key.LogicalName,
                         DisplayName = new Label(key.LogicalName, before.LanguageCode), KeyAttributes = key.Attributes.ToArray() };
                     var keyAddition = metadataAdditions.CaptureKey(entity.LogicalName, keyMetadata, cancellationToken);
-                    var response = Execute<CreateEntityKeyResponse>(new CreateEntityKeyRequest
+                    var response = ExecuteOperation<CreateEntityKeyResponse>(operation, batch?.Failures, new CreateEntityKeyRequest
                     {
                         EntityName = entity.LogicalName, SolutionUniqueName = definition.Solution,
                         EntityKey = keyMetadata
                     }, cancellationToken);
+                    if (response is null) break;
                     created.Add((entity.LogicalName, key.LogicalName), RequireId(response.EntityKeyId));
                     metadataAdditions.AddKey(keyAddition, response.EntityKeyId);
                     break;
@@ -865,7 +940,7 @@ internal sealed class SchemaDeploymentEngine
                     var id = operation.Id != Guid.Empty ? operation.Id : created[(operation.Entity, name)];
                     if (platformScope)
                         platformComponents.Add((type, id), created[(operation.Entity, "")]);
-                    _ = Execute<AddSolutionComponentResponse>(new AddSolutionComponentRequest
+                    _ = ExecuteOperation<AddSolutionComponentResponse>(operation, batch?.Failures, new AddSolutionComponentRequest
                     {
                         ComponentType = type, ComponentId = RequireId(id), SolutionUniqueName = definition.Solution,
                         AddRequiredComponents = false, DoNotIncludeSubcomponents = true
@@ -895,6 +970,27 @@ internal sealed class SchemaDeploymentEngine
                     .Select(item => uiOwnedIds[item.index]).ToArray();
             UiPublishScope.Check(UiViewDeployment.Pending(pendingScope), uiOwnedIds.Concat(nativeIds).Distinct());
         }
+        if (batch?.Failures.HasFailures == true)
+        {
+            // 只發布本輪成功寫入的元件涉及的實體。建表失敗時另外證明沒有殘留外殼；
+            // 既有發布端點繼續受寫前護欄約束，並沿用完整的寫後比較。
+            var failedTables = plan.Operations.Where(operation => operation.Kind == "CreateEntity" &&
+                batch.Failures.Status(operation) is not null).Select(operation => operation.Entity).ToHashSet(StringComparer.Ordinal);
+            if (failedTables.Count != 0 && SchemaMetadata.Read(service, target, cancellationToken).Entities
+                    .Any(entity => failedTables.Contains(entity.LogicalName)))
+                throw new InvalidDataException("A rejected table creation unexpectedly changed working metadata.");
+            publishing.Clear();
+            foreach (var operation in plan.Operations)
+            {
+                if (batch.Failures.Status(operation) is not null) continue;
+                if (operation.Kind is not ("CreateEntity" or "CreateAttribute" or "CreateLookup" or "CreateKey")) continue;
+                publishing.Add(operation.Entity);
+                if (operation.Kind == "CreateLookup")
+                    publishing.Add(Source(operation).Entities.Single(entity => entity.LogicalName == operation.Entity)
+                        .Fields.Single(field => field.LogicalName == operation.Name).Target);
+            }
+            guarded.IntersectWith(existingGuarded.Concat(created.Keys.Where(key => key.Name == "").Select(key => key.Entity)));
+        }
         var changedEntities = publishing.Order(StringComparer.Ordinal).ToArray();
         // 即使不需要發布，方案外殼寫入也不得改到基準結構；不讀取或採用任意寫後值作期望。
         var publicationMetadataBaseline = captureNewTables
@@ -917,7 +1013,7 @@ internal sealed class SchemaDeploymentEngine
             }
             if (schemaUiBaseline is not null)
                 UiViewDeployment.CheckUnchangedPublicationScope(schemaUiBaseline,
-                    UiViewDeployment.ReadPublicationScope(service, publishing, cancellationToken), cancellationToken,
+                    UiViewDeployment.ReadPublicationScope(service, batch is null ? publishing : guarded, cancellationToken), cancellationToken,
                     captureNewTables ? newViews : null);
             if (lifecyclePublishedBefore is not null)
             {
@@ -950,7 +1046,24 @@ internal sealed class SchemaDeploymentEngine
                 requirePublishedAdditions: true);
             G4ProductPhase.RequireSameCreatedPlatformTables(publishedWire, platformTables, cancellationToken);
             UiViewDeployment.CheckUnchangedPublicationScope(schemaUiBaseline with { Published = schemaUiBaseline.Unpublished },
-                UiViewDeployment.ReadPublicationScope(service, publishing, cancellationToken), cancellationToken, newViews);
+                UiViewDeployment.ReadPublicationScope(service, batch is null ? publishing : guarded, cancellationToken), cancellationToken, newViews);
+        }
+        if (batch is not null)
+        {
+            var publishedTables = after.Entities.ToDictionary(entity => entity.LogicalName, StringComparer.Ordinal);
+            var lookups = batch.Definitions.SelectMany(source => source.Entities.SelectMany(entity => entity.Fields
+                .Where(field => field.Type == "lookup" && field.Phase <= source.ActivePhase &&
+                    publishedTables.TryGetValue(entity.LogicalName, out var actual) &&
+                    actual.Fields.Any(column => column.LogicalName == field.LogicalName) &&
+                    publishedTables.ContainsKey(field.Target))
+                .Select(field => (entity.LogicalName, Field: field))))
+                .DistinctBy(lookup => (lookup.LogicalName, lookup.Field.LogicalName)).ToArray();
+            var relationships = SchemaMetadata.ReadPublishedChangeOrderRelationships(service, after, lookups, cancellationToken);
+            batch.Readback = SchemaChangeOrderBatch.CreateReadback(plan, batch.Definitions, before, after,
+                clock.GetUtcNow(), catalog, batch.Failures.Status, relationships);
+            _ = SchemaFiles.WriteNew(directory, "schema-change-order-batch-readback.json", batch.Readback);
+            _ = SchemaFiles.WriteChangeOrderBatchReadbackMarkdown(directory, batch.Readback);
+            return plan;
         }
         var remaining = CreatePlan(definition, after, cancellationToken, publishedOnly: true);
         if (!captureNewTables && !g4Lifecycle) _ = SchemaFiles.WriteNew(directory, "after-metadata.json", after);
@@ -1112,6 +1225,45 @@ internal sealed class SchemaDeploymentEngine
             Attribute = new LookupAttributeMetadata { MetadataId = RequireId(id), LogicalName = field, IsAuditEnabled = new BooleanManagedProperty(true) }
         }, cancellationToken);
     }
+
+    /// <summary>
+    /// 僅在批次直接 SDK 寫入且服務明確拒絕該請求時續做其他元件。輸送中斷、SQL 錯誤、
+    /// 內層或未知錯誤與可能部分成功的後續檢查均保留原錯並停止交給原流程處理。
+    /// </summary>
+    private T? ExecuteOperation<T>(SchemaOperation operation, SchemaBatchFailures? failures, OrganizationRequest request,
+        CancellationToken ct) where T : OrganizationResponse
+    {
+        if (failures is null) return Execute<T>(request, ct);
+        ct.ThrowIfCancellationRequested();
+        OrganizationResponse response;
+        try
+        {
+            response = service.Execute(request);
+        }
+        catch (Exception exception)
+        {
+            var canContinue = !ct.IsCancellationRequested &&
+                exception is FaultException<OrganizationServiceFault> { Detail: { InnerFault: null } fault } &&
+                IsDefinitiveChangeOrderRejection(request, fault.ErrorCode);
+            failures.Record(operation, request, exception, reportImmediately: canContinue);
+            if (canContinue) return null;
+            throw;
+        }
+        ct.ThrowIfCancellationRequested();
+        return response as T ?? throw new InvalidDataException("Schema write returned an unexpected response.");
+    }
+
+    /// <summary>
+    /// 使用固定 SDK 訊息與明確定義拒絕錯誤碼，不依錯誤翻譯、文字片段或呼叫者任意旗標推定可續作。
+    /// </summary>
+    internal static bool IsDefinitiveChangeOrderRejection(OrganizationRequest request, int errorCode) =>
+        (request, unchecked((uint)errorCode)) switch
+        {
+            (CreateEntityRequest, 0x8004421C) => true, // EntityCountLimitExceeded
+            (CreateAttributeRequest or CreateOneToManyRequest, 0x80044331 or 0x80044341) => true, // InvalidAttributeType / InvalidAttributeTypeBit
+            (CreateEntityKeyRequest, 0x80060890 or 0x80060898 or 0x800608AD) => true, // 鍵欄型不支援、鍵數或欄數超出定義限制
+            _ => false
+        };
 
     /// <summary>每次寫入前後核對caller取消與強型別回應，保留SDK原故障，不作假成功或catch後靜默繼續。</summary>
     private T Execute<T>(OrganizationRequest request, CancellationToken cancellationToken) where T : OrganizationResponse

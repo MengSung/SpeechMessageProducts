@@ -46,7 +46,7 @@ internal static class SchemaApplyFailureEvidence
     private static readonly Regex SensitiveDetailName = new(
         "(?i)(password|passwd|token|secret|authorization|api[_-]?key|api\\s+key|connection[_-]?string|connection\\s+string)",
         RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
-    private static readonly Regex BearerCredential = new("(?i)\\bBearer\\s+[^\\s,;]+",
+    private static readonly Regex AuthorizationCredential = new("(?i)\\b(?:Bearer|Basic)\\s+[^\\s,;]+",
         RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
     private static readonly Regex JwtCredential = new("\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]*\\b",
         RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
@@ -70,10 +70,12 @@ internal static class SchemaApplyFailureEvidence
                 : current.ErrorDetails.Take(MaximumDetails);
             foreach (var item in sourceDetails)
             {
-                var key = SensitiveDetailName.IsMatch(item.Key) ? "[敏感欄位]" : SafeDetailKey(item.Key);
-                if (item.Value is string value)
-                    details.Add(new(key, SensitiveDetailName.IsMatch(item.Key)
-                        ? "[憑證欄位已遮罩]" : Sanitize(value)));
+                var sensitive = SensitiveDetailName.IsMatch(item.Key);
+                var key = sensitive ? "[敏感欄位]" : SafeDetailKey(item.Key);
+                if (sensitive)
+                    details.Add(new(key, "[憑證欄位已遮罩]"));
+                else if (item.Value is string value)
+                    details.Add(new(key, Sanitize(value)));
                 else if (item.Value is int or long or bool or Guid)
                     details.Add(new(key, item.Value.ToString() ?? ""));
             }
@@ -110,8 +112,9 @@ internal static class SchemaApplyFailureEvidence
     private static string Sanitize(string value)
     {
         var bounded = value.Length <= MaximumTextLength ? value : value[..MaximumTextLength] + "…[截斷]";
+        // 先遮罩完整授權值，再處理 key=value，避免先移除 Bearer/Basic 標記而留下憑證本文。
+        bounded = AuthorizationCredential.Replace(bounded, "[授權值已遮罩]");
         bounded = SecretAssignment.Replace(bounded, "[憑證欄位已遮罩]");
-        bounded = BearerCredential.Replace(bounded, "Bearer [已遮罩]");
         bounded = JwtCredential.Replace(bounded, "[JWT已遮罩]");
         return UrlUserInfo.Replace(bounded, "$1[已遮罩]$2");
     }
