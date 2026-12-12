@@ -5,7 +5,7 @@
  * 目前 CR-A-010 仍是【暫定】且新意圖／代登旁表未發布，本類先以 RetrieveAsIfPublished=false 做嚴格結構守門。
  *
  * 主要流程：每次操作借用一個短期 Dataverse lease、驗證 WhoAmI 所屬組織，再檢查 CR-A-010 提案要求的已發布欄位、
- * Lookup 目標及兩把 Active key。付款意圖使用教會／Contact／前一筆已付款原案的 SHA-256 冪等鍵及資料庫唯一鍵；
+ * Lookup 唯一目標與子端／目標端相同關聯身份及兩把 Active key。付款意圖使用教會／Contact／前一筆已付款原案的 SHA-256 冪等鍵及資料庫唯一鍵；
  * current draft 以有界分頁驗完整唯一前案鏈，原單回讀與 Prepared→Unknown 送出權重新核對教會、Contact、原商店單及 RowVersion。
  *
  * 使用邊界與維護：呼叫端身分僅作候選範圍，資料層必須重新核對教會與 Contact。任何未知付款只允許沿原訂單讀回，
@@ -382,6 +382,13 @@ internal sealed partial class D365OfferingAuthorityStore(IDataverseConnectionMan
             !HasIntentStatus(metadata) ||
             !HasLookup(metadata, "new_feeid", "new_fee", required: false))
             throw new InvalidOperationException(ContractUnavailable);
+
+        RequirePublishedLookupRelationships(service, metadata, ct,
+            ("new_tenantid", "account"),
+            ("new_contactid", "contact"),
+            ("new_offeringcategoryid", "new_offeringcategory"),
+            ("new_previousintentid", IntentTable),
+            ("new_feeid", "new_fee"));
     }
 
     /// <summary>按伺服器教會／會友範圍完整讀取有界意圖歷史，驗證單一無分叉的已付款前案鏈。</summary>
@@ -490,6 +497,68 @@ internal sealed partial class D365OfferingAuthorityStore(IDataverseConnectionMan
             !HasInteger(metadata, "new_amount", required: true) ||
             !HasString(metadata, "new_note", 120, required: false) || !HasCashMethod(metadata))
             throw new InvalidOperationException(ContractUnavailable);
+
+        RequirePublishedLookupRelationships(service, metadata, ct,
+            ("new_tenantid", "account"),
+            ("new_actorcontactid", "contact"),
+            ("new_donorcontactid", "contact"),
+            ("new_offeringcategoryid", "new_offeringcategory"));
+    }
+
+    /// <summary>同一短期 SDK lease 內比對 Lookup 欄、子端 ManyToOne 與目標端 OneToMany 的正式身份。</summary>
+    private static void RequirePublishedLookupRelationships(Microsoft.Xrm.Sdk.IOrganizationService service,
+        Microsoft.Xrm.Sdk.Metadata.EntityMetadata child, CancellationToken ct,
+        params (string Attribute, string Parent)[] requirements)
+    {
+        var parents = new Dictionary<string, Microsoft.Xrm.Sdk.Metadata.EntityMetadata>(StringComparer.Ordinal);
+        foreach (var requirement in requirements)
+        {
+            var parent = requirement.Parent == child.LogicalName
+                ? child
+                : parents.TryGetValue(requirement.Parent, out var cached)
+                    ? cached
+                    : ReadRelationshipMetadata(service, requirement.Parent, ct);
+            if (requirement.Parent != child.LogicalName)
+                parents.TryAdd(requirement.Parent, parent);
+
+            var childRelationships = child.ManyToOneRelationships?.Where(relationship =>
+                relationship?.ReferencingEntity == child.LogicalName &&
+                relationship.ReferencingAttribute == requirement.Attribute).Take(2).ToArray();
+            var parentRelationships = parent.OneToManyRelationships?.Where(relationship =>
+                relationship?.ReferencingEntity == child.LogicalName &&
+                relationship.ReferencingAttribute == requirement.Attribute).Take(2).ToArray();
+            if (childRelationships is not [{ } childRelationship] ||
+                parentRelationships is not [{ } parentRelationship] ||
+                childRelationship.MetadataId is not { } relationshipId || relationshipId == Guid.Empty ||
+                parentRelationship.MetadataId != relationshipId ||
+                string.IsNullOrWhiteSpace(childRelationship.SchemaName) ||
+                childRelationship.SchemaName != parentRelationship.SchemaName ||
+                childRelationship.ReferencedEntity != requirement.Parent ||
+                parentRelationship.ReferencedEntity != requirement.Parent ||
+                string.IsNullOrWhiteSpace(parent.PrimaryIdAttribute) ||
+                childRelationship.ReferencedAttribute != parent.PrimaryIdAttribute ||
+                parentRelationship.ReferencedAttribute != parent.PrimaryIdAttribute)
+                throw new InvalidOperationException(ContractUnavailable);
+        }
+    }
+
+    /// <summary>每次操作即時讀取唯一目標端的 Published relationships，不跨 lease 快取組織 metadata。</summary>
+    private static Microsoft.Xrm.Sdk.Metadata.EntityMetadata ReadRelationshipMetadata(
+        Microsoft.Xrm.Sdk.IOrganizationService service, string logicalName, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var response = service.Execute(new Microsoft.Xrm.Sdk.Messages.RetrieveEntityRequest
+        {
+            LogicalName = logicalName,
+            EntityFilters = Microsoft.Xrm.Sdk.Metadata.EntityFilters.Entity |
+                Microsoft.Xrm.Sdk.Metadata.EntityFilters.Relationships,
+            RetrieveAsIfPublished = false
+        }) as Microsoft.Xrm.Sdk.Messages.RetrieveEntityResponse;
+        ct.ThrowIfCancellationRequested();
+        if (response?.EntityMetadata is not { } metadata || metadata.LogicalName != logicalName ||
+            string.IsNullOrWhiteSpace(metadata.PrimaryIdAttribute))
+            throw new InvalidOperationException(ContractUnavailable);
+        return metadata;
     }
 
     /// <summary>確認字串欄位名稱、字數上限及 RequiredLevel 與 CR-A-010 候選相同。</summary>

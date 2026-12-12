@@ -4,14 +4,14 @@
  * 目的與定位：保護 G2-6 Dataverse 奉獻權威候選的已發布 metadata、付款原單隔離及 lease 生命週期契約。
  * 測試僅使用合成 IOrganizationService，不連線 goodshepherd20、LINE 或銀行，也不把合成回執當作實機讀回。
  *
- * 主要流程：以 WhoAmI 合成回覆固定測試組織，分別提供缺 CR-A-010 欄位／Active key 的 metadata，以及完整候選
- * metadata／教會／Contact／類別／意圖列，驗證付款意圖建立、原單入帳、未知交易恢復、代登與年度收據。
+ * 主要流程：以 WhoAmI 合成回覆固定測試組織，分別提供缺 CR-A-010 欄位／Active key／Lookup 雙端關聯的 metadata，
+ * 以及完整候選 metadata／教會／Contact／類別／意圖列，驗證付款意圖建立、原單入帳、未知交易恢復、代登與年度收據。
  * 嚴格 SDK mock 會檢查 Alternate Key、ExecuteTransaction、RowVersion、資源所有權與教會隔離查詢形狀。
  *
  * 使用邊界與維護：新結構未發布或 metadata 不符時，資料列讀寫必須在同一短期 lease 內 fail closed；
  * 教會、Contact、商戶訂單號與結果都不能跨請求保存。合成服務只由測試 owner 持有，測試結束即驗證 lease Dispose。
  *
- * 故障注入與決定性斷言：注入缺表／欄位／Active key，要求操作拒絕且不建立資料列；完整合成結構下，
+ * 故障注入與決定性斷言：注入缺表／欄位／Active key／子端或目標端關聯投影，要求操作拒絕且不建立或讀取業務資料列；完整合成結構下，
  * 驗證固定原單鍵、同教會 Lookup、代登與 F8 同交易、撤權回滾、收據拒絕重複或跨教會。每案核對 lease 歸還。
  * 通過只能證明合成 SDK 流程，不代表欄位已發布或 F8、付款、收費交易及 LiveGS2 已實機驗證。
  */
@@ -106,6 +106,33 @@ public sealed class D365OfferingAuthorityStoreTests
         lease.Verify(value => value.MarkFaulted(), Times.Once);
     }
 
+    /// <summary>子端缺少 ManyToOne 投影時，即使 Lookup 欄型正確也不得讀取付款原單。</summary>
+    [Fact]
+    public async Task CallbackLookup_MissingChildRelationshipProjection_FailsBeforeRowAccess()
+    {
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
+            .Returns((OrganizationRequest request) => request switch
+            {
+                WhoAmIRequest => Identity(),
+                RetrieveEntityRequest metadata when metadata.LogicalName == IntentTableName =>
+                    ReadMetadata(CreatePublishedIntentMetadata(includeRequiredFields: true, includeRelationships: false)),
+                RetrieveEntityRequest metadata => ReadSettlementMetadata(metadata),
+                _ => throw new InvalidOperationException("Missing child relationship metadata must stop before row access.")
+            });
+        var lease = Lease(sdk.Object);
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        manager.Setup(value => value.Acquire(It.IsAny<CancellationToken>())).Returns(lease.Object);
+        var store = new D365OfferingAuthorityStore(manager.Object, Mock.Of<SpeechMessage.Access.IAccessPolicy>());
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            store.FindCallbackOrderAsync("JesusTest", "GS2O" + Guid.NewGuid().ToString("N"), CancellationToken.None));
+
+        sdk.Verify(service => service.RetrieveMultiple(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryBase>()), Times.Never);
+        lease.Verify(value => value.Dispose(), Times.Once);
+        lease.Verify(value => value.MarkFaulted(), Times.Once);
+    }
+
     /// <summary>兩把 Active key 存在但 CR-A-010 欄位不完整時，禁止繼續教會讀取或意圖交易。</summary>
     [Fact]
     public async Task PrepareCard_ActiveKeysWithoutRequiredFields_FailsBeforeRowAccess()
@@ -146,8 +173,7 @@ public sealed class D365OfferingAuthorityStoreTests
             .Returns((OrganizationRequest request) => request switch
             {
                 WhoAmIRequest => Identity(),
-                RetrieveEntityRequest metadata when metadata.LogicalName == "new_gs2offeringintent" =>
-                    ReadMetadata(CreatePublishedIntentMetadata(includeRequiredFields: true)),
+                RetrieveEntityRequest metadata => ReadSettlementMetadata(metadata),
                 ExecuteTransactionRequest transaction => CommitIntent(transaction, row => persisted = row),
                 _ => throw new InvalidOperationException("Unexpected Dataverse request in the synthetic success path.")
             });
@@ -209,8 +235,7 @@ public sealed class D365OfferingAuthorityStoreTests
             .Returns((OrganizationRequest request) => request switch
             {
                 WhoAmIRequest => Identity(),
-                RetrieveEntityRequest metadata when metadata.LogicalName == IntentTableName =>
-                    ReadMetadata(CreatePublishedIntentMetadata(includeRequiredFields: true)),
+                RetrieveEntityRequest metadata => ReadSettlementMetadata(metadata),
                 ExecuteTransactionRequest transaction => CommitThenLoseResponse(transaction, row => persisted = row),
                 _ => throw new InvalidOperationException("Unexpected SDK request in the lost-response case.")
             });
@@ -300,8 +325,7 @@ public sealed class D365OfferingAuthorityStoreTests
             .Returns((OrganizationRequest request) => request switch
             {
                 WhoAmIRequest => Identity(),
-                RetrieveEntityRequest metadata when metadata.LogicalName == IntentTableName =>
-                    ReadMetadata(CreatePublishedIntentMetadata(includeRequiredFields: true)),
+                RetrieveEntityRequest metadata => ReadSettlementMetadata(metadata),
                 UpdateRequest update => ApplyDispatchCas(update, value => current = value),
                 _ => throw new InvalidOperationException("Unexpected request in the synthetic dispatch CAS path.")
             });
@@ -334,8 +358,7 @@ public sealed class D365OfferingAuthorityStoreTests
             .Returns((OrganizationRequest request) => request switch
             {
                 WhoAmIRequest => Identity(),
-                RetrieveEntityRequest metadata when metadata.LogicalName == IntentTableName =>
-                    ReadMetadata(CreatePublishedIntentMetadata(includeRequiredFields: true)),
+                RetrieveEntityRequest metadata => ReadSettlementMetadata(metadata),
                 UpdateRequest => throw new FaultException<OrganizationServiceFault>(
                     new OrganizationServiceFault { ErrorCode = unchecked((int)0x80060882) }),
                 _ => throw new InvalidOperationException("Unexpected SDK request in the CAS-conflict case.")
@@ -469,7 +492,7 @@ public sealed class D365OfferingAuthorityStoreTests
     }
 
     /// <summary>建立與 CR-A-010 暫定意圖旁表一致的合成 published metadata，不連線或讀取環境設定。</summary>
-    private static EntityMetadata CreatePublishedIntentMetadata(bool includeRequiredFields)
+    private static EntityMetadata CreatePublishedIntentMetadata(bool includeRequiredFields, bool includeRelationships = true)
     {
         var entity = new EntityMetadata
         {
@@ -510,8 +533,72 @@ public sealed class D365OfferingAuthorityStoreTests
             LookupField("new_feeid", "new_fee", required: false)
         ];
         SetMetadata(entity, nameof(EntityMetadata.Attributes), attributes);
+        var intentRelationships = includeRelationships ? IntentRelationships() : [];
+        SetMetadata(entity, nameof(EntityMetadata.ManyToOneRelationships), intentRelationships);
+        SetMetadata(entity, nameof(EntityMetadata.OneToManyRelationships), intentRelationships
+            .Where(relationship => relationship.ReferencedEntity == IntentTableName).ToArray());
         return entity;
     }
+
+    /// <summary>建立付款意圖與代登草稿共用目標實體的 Published 參照端關聯投影。</summary>
+    private static EntityMetadata CreateOfferingRelationshipMetadata(string logicalName)
+    {
+        var primaryId = logicalName switch
+        {
+            "account" => "accountid",
+            "contact" => "contactid",
+            "new_offeringcategory" => "new_offeringcategoryid",
+            "new_fee" => "new_feeid",
+            IntentTableName => "new_gs2offeringintentid",
+            _ => throw new InvalidOperationException("Unexpected offering relationship target.")
+        };
+        var relationships = IntentRelationships().Concat(CashDraftRelationships())
+            .Where(relationship => relationship.ReferencedEntity == logicalName).ToArray();
+        var metadata = new EntityMetadata { LogicalName = logicalName };
+        SetMetadata(metadata, nameof(EntityMetadata.PrimaryIdAttribute), primaryId);
+        SetMetadata(metadata, nameof(EntityMetadata.OneToManyRelationships), relationships);
+        return metadata;
+    }
+
+    /// <summary>付款意圖 Lookup 的子端關聯使用穩定合成 MetadataId，不代表任何 Published GUID。</summary>
+    private static OneToManyRelationshipMetadata[] IntentRelationships() =>
+    [
+        OfferingRelationship(IntentTableName, "new_tenantid", "account", "accountid",
+            "10111111-1111-4111-8111-111111111111"),
+        OfferingRelationship(IntentTableName, "new_contactid", "contact", "contactid",
+            "10222222-2222-4222-8222-222222222222"),
+        OfferingRelationship(IntentTableName, "new_offeringcategoryid", "new_offeringcategory", "new_offeringcategoryid",
+            "10333333-3333-4333-8333-333333333333"),
+        OfferingRelationship(IntentTableName, "new_previousintentid", IntentTableName, "new_gs2offeringintentid",
+            "10444444-4444-4444-8444-444444444444"),
+        OfferingRelationship(IntentTableName, "new_feeid", "new_fee", "new_feeid",
+            "10555555-5555-4555-8555-555555555555")
+    ];
+
+    /// <summary>現金代登 Lookup 的子端關聯使用獨立穩定合成身份供雙端一致性驗證。</summary>
+    private static OneToManyRelationshipMetadata[] CashDraftRelationships() =>
+    [
+        OfferingRelationship("new_gs2offeringcashdraft", "new_tenantid", "account", "accountid",
+            "20111111-1111-4111-8111-111111111111"),
+        OfferingRelationship("new_gs2offeringcashdraft", "new_actorcontactid", "contact", "contactid",
+            "20222222-2222-4222-8222-222222222222"),
+        OfferingRelationship("new_gs2offeringcashdraft", "new_donorcontactid", "contact", "contactid",
+            "20333333-3333-4333-8333-333333333333"),
+        OfferingRelationship("new_gs2offeringcashdraft", "new_offeringcategoryid", "new_offeringcategory", "new_offeringcategoryid",
+            "20444444-4444-4444-8444-444444444444")
+    ];
+
+    /// <summary>建立兩端共用的關聯識別，讓合成 SDK 測試能注入缺失、錯端點及 ID 漂移。</summary>
+    private static OneToManyRelationshipMetadata OfferingRelationship(string child, string attribute, string parent,
+        string parentId, string metadataId) => new()
+    {
+        MetadataId = Guid.Parse(metadataId),
+        SchemaName = $"{parent}_{child}_{attribute}",
+        ReferencingEntity = child,
+        ReferencingAttribute = attribute,
+        ReferencedEntity = parent,
+        ReferencedAttribute = parentId
+    };
 
     /// <summary>建立與指定唯一欄位相符且狀態明確為 Active 的合成 alternate key。</summary>
     private static EntityKeyMetadata ActiveKey(string logicalName, string field)
@@ -647,8 +734,7 @@ public sealed class D365OfferingAuthorityStoreTests
             .Returns((OrganizationRequest request) => request switch
             {
                 WhoAmIRequest => Identity(),
-                RetrieveEntityRequest metadata when metadata.LogicalName == IntentTableName =>
-                    ReadMetadata(CreatePublishedIntentMetadata(includeRequiredFields: true)),
+                RetrieveEntityRequest metadata => ReadSettlementMetadata(metadata),
                 _ => throw new InvalidOperationException("Unexpected SDK request in the published metadata fixture.")
             });
         return sdk;
@@ -1065,6 +1151,10 @@ public sealed class D365OfferingAuthorityStoreTests
     private static RetrieveEntityResponse ReadFinanceMetadata(RetrieveEntityRequest request)
     {
         Assert.False(request.RetrieveAsIfPublished);
+        if (request.EntityFilters.HasFlag(EntityFilters.Relationships) &&
+            !request.EntityFilters.HasFlag(EntityFilters.Attributes) &&
+            request.LogicalName is "account" or "contact" or "new_offeringcategory" or "new_fee")
+            return ReadMetadata(CreateOfferingRelationshipMetadata(request.LogicalName));
         if (request.LogicalName is "new_dedication_booking" or "new_dedication" or "new_fee")
             return ReadSettlementMetadata(request);
         if (request.LogicalName == "new_gs2offeringcashdraft")
@@ -1096,6 +1186,7 @@ public sealed class D365OfferingAuthorityStoreTests
                     RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.ApplicationRequired)
                 }
             });
+            SetMetadata(cash, nameof(EntityMetadata.ManyToOneRelationships), CashDraftRelationships());
             return ReadMetadata(cash);
         }
 
@@ -1158,6 +1249,10 @@ public sealed class D365OfferingAuthorityStoreTests
     private static RetrieveEntityResponse ReadSettlementMetadata(RetrieveEntityRequest request)
     {
         Assert.False(request.RetrieveAsIfPublished);
+        if (request.EntityFilters.HasFlag(EntityFilters.Relationships) &&
+            !request.EntityFilters.HasFlag(EntityFilters.Attributes) &&
+            request.LogicalName is "account" or "contact" or "new_offeringcategory" or "new_fee")
+            return ReadMetadata(CreateOfferingRelationshipMetadata(request.LogicalName));
         if (request.LogicalName == IntentTableName)
             return ReadMetadata(CreatePublishedIntentMetadata(includeRequiredFields: true));
 
