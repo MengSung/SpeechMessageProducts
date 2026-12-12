@@ -7,6 +7,7 @@
  * 回應欄使用已發布的 entitylogicalname 和正式欄位 ID，注入舊拼法、欄型及可讀／可建旗標偏差。
  * 注入組織不符、占名、欄位／選項異動、通用角色、交易／回滾證據不完整及不同權威等故障，
  * 以 InvalidDataException 及沒有可用計畫作決定性斷言。
+ * 以單案 SDK 替身回放父子新增、讀回與回覆中斷，按發送筆數及原件目錄驗證中止，最後由測試刪除暫存目錄。
  * 使用邊界與維護：測試不讀真正角色、憑證或資料，不連 D365 或 SQL，不發布也不註冊。
  * 唯一輸入檔明示且限 32 KiB，同步關閉。所有合成主鍵只活在測試方法，沒有共用狀態或背景工作。
  */
@@ -14,6 +15,11 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
+using Microsoft.Crm.Sdk.Messages;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Organization;
 using SpeechMessage.Dynamics.Deployment.Schema;
 using Xunit;
 using Preflight = SpeechMessage.Dynamics.Deployment.Schema.F12ParentDeploymentPreflight;
@@ -27,6 +33,112 @@ public sealed class F12ParentDeploymentPreflightTests
     private const string Create = "new_F12CreateReservedAccount";
     private const string Legacy = "F12CreateReservedAccount";
     private const string ResponseEntityLogicalName = "entitylogicalname";
+
+    /// <summary>逐列檢查同一父動作的正式主鍵，模擬錯綁、重複回應和逾時後立即停止，原始送出紀錄應保留。</summary>
+    [WireFact]
+    public void Registration_StopsAtUncertainChildWithoutRepeatingCreates()
+    {
+        var bytes = ReadWire();
+        foreach (var fault in new[] { "ok", "lost", "duplicate", "foreign", "wrong-parent", "cancel" })
+        {
+            var (approval, observed) = NewFixture();
+            using var cancellation = new CancellationTokenSource();
+            var sdk = new RegistrationService(observed.Target, fault, cancellation);
+            var directory = Directory.CreateTempSubdirectory("f12-sdk-");
+            try
+            {
+                var error = Record.Exception(() => F12ParentRegistration.Apply(sdk, directory.FullName,
+                    bytes, approval, observed, cancellation.Token));
+                if (fault == "ok")
+                {
+                    Assert.Null(error);
+                    Assert.Equal(5, sdk.Parents.Count);
+                    Assert.Equal(37, sdk.Requests);
+                    Assert.Equal(79, sdk.Responses);
+                    Assert.Equal(121, sdk.Reads);
+                }
+                else
+                {
+                    if (fault == "lost") Assert.IsType<TimeoutException>(error);
+                    else if (fault == "cancel")
+                    {
+                        Assert.IsType<OperationCanceledException>(error);
+                        Assert.True(File.Exists(Path.Combine(directory.FullName, "f12-002-created.json")));
+                        Assert.Equal(1, sdk.Reads);
+                    }
+                    else Assert.IsType<InvalidDataException>(error);
+                    Assert.Equal(fault == "foreign" ? 0 : 2, sdk.Creates);
+                    if (fault != "foreign") Assert.True(File.Exists(Path.Combine(directory.FullName, "f12-002-intent.json")));
+                }
+                Assert.Equal(fault == "ok", File.Exists(Path.Combine(directory.FullName, "f12-components.json")));
+            }
+            finally { directory.Delete(true); }
+        }
+    }
+
+    /// <summary>只保存最新合成 SDK 列與五個父識別，測試逐筆讀回後覆蓋。未預期的 SDK 訊息立即失敗。</summary>
+    private sealed class RegistrationService(Preflight.Target target, string fault, CancellationTokenSource cancellation) : SchemaMetadataTests.MetadataService
+    {
+        private Entity? last;
+        /// <summary>保存當次成功建立的父動作主鍵供子列驗證，隨測試替身一起釋放。</summary>
+        internal readonly HashSet<Guid> Parents = new();
+        /// <summary>每案獨立計數，用於驗證中斷後停止操作與成功情境的完整基數。</summary>
+        internal int Creates, Reads, Requests, Responses;
+
+        /// <summary>實際接收 SDK Create 及 Retrieve，從父正式主鍵檢查關聯。第二列故障時禁止送第三列。</summary>
+        public override OrganizationResponse Execute(OrganizationRequest request)
+        {
+            if (request is RetrieveCurrentOrganizationRequest)
+                return new RetrieveCurrentOrganizationResponse { Results = { ["Detail"] = new OrganizationDetail
+                {
+                    OrganizationId = fault == "foreign" ? Guid.NewGuid() : target.OrganizationId,
+                    UniqueName = target.Organization, OrganizationVersion = target.ServerVersion.ToString()
+                } } };
+            if (request is WhoAmIRequest)
+                return new WhoAmIResponse { Results = { ["OrganizationId"] = target.OrganizationId } };
+            if (request is CreateRequest create)
+            {
+                Assert.Equal("SpeechMessageCore", create.Parameters["SolutionUniqueName"]);
+                Creates++;
+                if (Creates == 2 && fault == "lost") throw new TimeoutException();
+                var row = create.Target;
+                Assert.Equal(Guid.Empty, row.Id);
+                var id = Guid.NewGuid();
+                if (row.LogicalName == "customapi")
+                {
+                    Assert.True(Parents.Add(id));
+                    Assert.Equal(0, row.GetAttributeValue<OptionSetValue>("bindingtype").Value);
+                    Assert.False(Assert.IsType<bool>(row["isfunction"]));
+                }
+                else
+                {
+                    Assert.Contains(row.GetAttributeValue<EntityReference>("customapiid").Id, Parents);
+                    if (row.LogicalName == "customapirequestparameter")
+                    {
+                        Assert.False(Assert.IsType<bool>(row["isoptional"]));
+                        Requests++;
+                    }
+                    else
+                    {
+                        Assert.Equal("customapiresponseproperty", row.LogicalName);
+                        Responses++;
+                    }
+                    if (fault == "duplicate") id = Parents.First();
+                }
+                last = new Entity(row.LogicalName, id);
+                foreach (var pair in row.Attributes) last[pair.Key] = pair.Value;
+                if (fault == "wrong-parent" && Creates == 2)
+                    last["customapiid"] = new EntityReference("customapi", Guid.NewGuid());
+                if (fault == "cancel" && Creates == 2) cancellation.Cancel();
+                return new CreateResponse { Results = { ["id"] = id } };
+            }
+            var read = Assert.IsType<RetrieveRequest>(request);
+            Assert.Equal(last!.Id, read.Target.Id);
+            Assert.Equal(last.LogicalName, read.Target.LogicalName);
+            Reads++;
+            return new RetrieveResponse { Results = { ["Entity"] = last } };
+        }
+    }
 
     /// <summary>預檢沒有封存 V2 取證時拒絕，即使呼叫端傳入其他證據也沒有預設值。</summary>
     [Fact]
