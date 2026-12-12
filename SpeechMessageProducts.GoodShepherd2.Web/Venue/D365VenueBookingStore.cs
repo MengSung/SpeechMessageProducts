@@ -10,6 +10,7 @@
  * 場地政策的 new_needsapproval 是 Dataverse Boolean，metadata gate 與列值都維持原生 Boolean 型別。
  * 使用邊界與維護：欄位映射依 phase 11 候選與 CR-A-011 的【暫定】補充。每次讀寫前以
  * RetrieveAsIfPublished=false 驗證當次正式 Primary ID／Name、欄型、Lookup 目標、Concurrency 與 Active key；
+ * 派送意圖另驗教會及父案查閱欄位各自的稽核、狀態選項與租約期限，建立時明寫待處理。
  * 任何已發布 shape 缺失或漂移都在讀取業務列與送出交易前拒絕。本類不執行 schema 變更。
  * 授權及交易限制：時段鎖唯一索引可使同資源競爭整筆回滾；F9 即時簽核人授權與 F8 撤銷權目前沒有
  * 可證明的同交易 authority port，因此簽核／撤銷預檢 fail closed，不以先讀後寫冒充原子守門。既有時段鎖的
@@ -57,6 +58,7 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
     private const string RequestKey = "new_requestkey";
     private const string DuplicateKeyField = "new_operationkey";
     private const int Yes = 100000001;
+    private const int IntentPending = 100000000;
     private const int Pending = 100000000;
     private const int Approved = 100000001;
     private const int Rejected = 100000002;
@@ -458,6 +460,7 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
             ["new_bookingid"] = new EntityReference(Booking, intent.BookingId),
             ["new_intentkind"] = new OptionSetValue(ToChoice(intent.Kind)),
             ["new_bookingversion"] = FormatD19(intent.Version),
+            ["new_status"] = new OptionSetValue(IntentPending),
             [DuplicateKeyField] = operationKey
         };
     }
@@ -722,8 +725,10 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
     private static void RequirePublishedIntentShape(IOrganizationService service) =>
         RequirePublishedShape(service, Intent, metadata =>
             HasEntityIdentity(metadata, Intent, "new_venueintentid", OwnershipTypes.UserOwned) &&
-            HasRequiredLookup(metadata, "new_tenantid", Account) &&
-            HasRequiredLookup(metadata, "new_bookingid", Booking) &&
+            HasAuditedIntentLookup(metadata, "new_tenantid", Account) &&
+            HasAuditedIntentLookup(metadata, "new_bookingid", Booking) &&
+            HasChoice(metadata, "new_status", IntentPending, 100000001, 100000002, 100000003) &&
+            HasDateTime(metadata, "new_leaseexpireson", DateTimeBehavior.UserLocal) &&
             HasString(metadata, "new_name", 100) && HasString(metadata, DuplicateKeyField, 64) &&
             HasChoice(metadata, "new_intentkind", 100000000, 100000001, 100000002, 100000003,
                 100000004, 100000005, 100000006, 100000007) &&
@@ -758,6 +763,11 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
         OwnershipTypes ownership) => metadata.LogicalName == logicalName && metadata.PrimaryIdAttribute == primaryId &&
         metadata.PrimaryNameAttribute == "new_name" && metadata.OwnershipType == ownership &&
         metadata.IsAuditEnabled?.Value == true && metadata.IsOptimisticConcurrencyEnabled == true;
+
+    /// <summary>CR-A-011 新表的兩個查閱欄各自要求已發布的稽核旗標，避免只看表級設定而放行部分套用。</summary>
+    private static bool HasAuditedIntentLookup(EntityMetadata metadata, string name, string target) =>
+        HasRequiredLookup(metadata, name, target) &&
+        metadata.Attributes.Single(attribute => attribute.LogicalName == name).IsAuditEnabled?.Value == true;
 
     /// <summary>確認欄位型別、RequiredLevel 及唯一 Lookup target。</summary>
     private static bool HasRequiredLookup(EntityMetadata metadata, string name, string target) =>

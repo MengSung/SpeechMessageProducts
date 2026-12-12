@@ -4,7 +4,7 @@
  * 主要流程：用純 Core 快照建立一筆多週、多格候選，檢查產生的 ExecuteTransactionRequest
  * 同時包含唯一預約列、每一個場地／時段鎖以及可由原始教會、申請人和請求鍵回查的持久業務鍵。
  * 使用邊界與不變條件：測試只用合成 GUID 和候選 metadata，不連線 D365、F9、F4 或 LINE；
- * fixture 回傳精確的合成 Published shape，另以缺欄故障證明業務列讀取與交易前拒絕。
+ * fixture 回傳精確的合成 Published shape，另以欄位缺漏與意圖查閱稽核關閉故障證明業務列讀取與交易前拒絕。
  * 故障注入與決定性斷言：非法跨教會候選必須在交易前拒絕；成功後需以原請求鍵讀回同案，
  * 交易提交後回覆遺失時只能用同鍵恢復；時段唯一鍵衝突時必須沒有部分列留下。每把鎖都須指向
  * 同一正式預約與同教會資源，request key 不可由顯示文字或時段值代替，未知核准選項必須 fail closed。
@@ -67,6 +67,37 @@ public sealed class D365VenueBookingStoreTests
             Assert.Equal(new EntityReference("new_venuebooking", candidate.Booking.BookingId),
                 row.GetAttributeValue<EntityReference>("new_bookingid"));
         });
+    }
+
+    /// <summary>以待簽核預約驗證原子交易含一筆待處理意圖，初建時沒有工作者取得租約。</summary>
+    [Fact]
+    public void IntentContract_NewIntentIsPendingInBookingTransaction()
+    {
+        var candidate = Candidate();
+        var booking = candidate.Booking;
+        var intent = new VenueIntent(VenueIntentKind.OpenApproval, Tenant, booking.BookingId, booking.Version);
+        var transaction = D365VenueBookingStore.BuildCreateTransaction(candidate with { Intents = [intent] });
+        var row = Assert.Single(transaction.Requests.OfType<CreateRequest>()
+            .Where(request => request.Target.LogicalName == "new_venueintent")).Target;
+        Assert.Equal(100000000, row.GetAttributeValue<OptionSetValue>("new_status")?.Value);
+        Assert.False(row.Contains("new_leaseexpireson"));
+    }
+
+    /// <summary>重現查閱稽核關閉與派送欄缺漏，核對只讀結構即拒絕、零交易且租約釋放。</summary>
+    [Theory]
+    [InlineData("new_tenantid", null)]
+    [InlineData("new_bookingid", null)]
+    [InlineData(null, "new_venueintent.new_status")]
+    [InlineData(null, "new_venueintent.new_leaseexpireson")]
+    public async Task IntentContract_IncompletePublicationRejectsBeforeRows(string? unaudited, string? missing)
+    {
+        var fixture = CreateFixture(unauditedIntentLookup: unaudited, missingPublishedField: missing);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            fixture.Store.TryCreateAsync(Candidate(), CancellationToken.None));
+        fixture.Service.Verify(s => s.Retrieve(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<ColumnSet>()), Times.Never);
+        fixture.Service.Verify(s => s.RetrieveMultiple(It.IsAny<QueryBase>()), Times.Never);
+        Assert.Empty(fixture.Transactions);
+        Assert.Single(fixture.Leases).Verify(lease => lease.Dispose(), Times.Once);
     }
 
     /// <summary>租戶與預約候選不一致時不得建立含跨教會 Lookup 的交易候選。</summary>
@@ -323,7 +354,9 @@ public sealed class D365VenueBookingStoreTests
                 StringField("new_name", 100), StringField("new_operationkey", 64),
                 LookupField("new_tenantid", "account", true), LookupField("new_bookingid", "new_venuebooking", true),
                 ChoiceField("new_intentkind", 100000000, 100000001, 100000002, 100000003, 100000004, 100000005,
-                    100000006, 100000007), StringField("new_bookingversion", 19)
+                    100000006, 100000007), StringField("new_bookingversion", 19),
+                ChoiceField("new_status", 100000000, 100000001, 100000002, 100000003),
+                DateField("new_leaseexpireson")
             ], Key("new_ak_venueintent", ["new_operationkey"])),
             _ => throw new InvalidOperationException($"Unexpected synthetic metadata request for '{logicalName}'.")
         };
@@ -431,7 +464,8 @@ public sealed class D365VenueBookingStoreTests
     private static SyntheticFixture CreateFixture(Action<ExecuteTransactionRequest>? onTransaction = null,
         bool persistBeforeCallback = false, bool approvalRequired = true, string? missingPublishedField = null,
         bool approvalMetadataIsBoolean = true,
-        bool omitIntentEntity = false, bool reverseVenueKey = false, bool optionalBookingLookup = true)
+        bool omitIntentEntity = false, bool reverseVenueKey = false, bool optionalBookingLookup = true,
+        string? unauditedIntentLookup = null)
     {
         var committedRows = new List<Entity>();
         var transactions = new List<ExecuteTransactionRequest>();
@@ -440,8 +474,14 @@ public sealed class D365VenueBookingStoreTests
         service.Setup(value => value.Execute(It.IsAny<OrganizationRequest>())).Returns((OrganizationRequest request) =>
         {
             if (request is RetrieveEntityRequest retrieve)
-                return MetadataResponse(CreatePublishedMetadata(retrieve.LogicalName, missingPublishedField,
-                    omitIntentEntity, reverseVenueKey, optionalBookingLookup, approvalMetadataIsBoolean));
+            {
+                var metadata = CreatePublishedMetadata(retrieve.LogicalName, missingPublishedField,
+                    omitIntentEntity, reverseVenueKey, optionalBookingLookup, approvalMetadataIsBoolean);
+                if (metadata.LogicalName == "new_venueintent" && metadata.Attributes is not null)
+                    foreach (var lookup in metadata.Attributes.OfType<LookupAttributeMetadata>())
+                        lookup.IsAuditEnabled = new BooleanManagedProperty(lookup.LogicalName != unauditedIntentLookup);
+                return MetadataResponse(metadata);
+            }
             if (request is WhoAmIRequest) return new WhoAmIResponse
             {
                 Results =
