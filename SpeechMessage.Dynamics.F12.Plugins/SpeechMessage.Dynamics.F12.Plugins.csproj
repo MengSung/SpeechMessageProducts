@@ -1,0 +1,20 @@
+<!--
+檔案整體說明
+目的與定位：建置 CX-034 C-041 受限 F12 的獨立 D365 9.1 外掛組件，讓測試組織新增步驟可以使用獨立組件身分。
+主要功能與流程：提供同步帳戶保留欄守門的 net462 產品輸出，由既有 net48 測試宿主載入核對。
+使用邊界與維護：Xrm SDK 由平台提供，本組件沒有主機或其他產品外掛相依。一般建置無網路操作、金鑰讀取或部署。正式簽章與註冊須另驗，不能用本機 DLL 代替發行成品。
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net462</TargetFramework>
+    <SpeechMessageStrictCode>true</SpeechMessageStrictCode>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.CrmSdk.CoreAssemblies" PrivateAssets="all" />
+    <PackageReference Include="System.Text.Json" />
+    <AdditionalFiles Include="../build/Plugin/BannedSymbols.txt" />
+  </ItemGroup>
+</Project>
