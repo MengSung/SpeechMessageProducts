@@ -48,3 +48,8 @@ G1-5、G2-6、G3-2、G4-1 已完成各自可離線驗證的子範圍，完整工
 ## 2026-12-12 17:23 Asia/Taipei (UTC+08:00)｜G4-2 結構核對
 
 依線 C goodshepherd.phase12-lifecycle-persistence.schema.json（Git blob 36578c2e67082d316fba5bf1fa313f0ac78c82ab）核對目的頻道與宮格、換版操作鍵、排程雙鍵及五態、異常教會複合鍵與文字狀態。安全入口先重現完整候選被拒，再驗 D365TrialLifecycleStoreTests 47／47。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G4-2/contract-20261212-1715/green/tests_net10.0_20261212172209.trx，SHA-256 A80F69913AE53BEDBAE832BF9D754F66C296445DCC074496162C04EFC86962D5。待補正式資料列讀寫、CR-A-015 發布與 LiveGS2。外部雙模型審查因供應商額度不足未完成。
+
+
+## 2026-12-12 17:35 Asia/Taipei (UTC+08:00)｜G1-3 與 G4-2 試用世代
+
+【暫定】首次試用世代取正整數 1，依 CR-A-015 固定 19 位，與期限、帳戶版本條件更新和唯一事件同交易。既有世代或期限拒絕重新初始化，重播只認原世代，直接付款獨立。安全入口 D365ActivationLifecycleStoreTests 修正前 6 失敗，修正後 11／11，含租約釋放。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G4-2/generation-20261212-1732/green/tests_net10.0_20261212173524.trx，SHA-256 D282D7D4B148381E9B529D4C31D7BC4C05216B934E3BF84F06756C9A05624D03。實機待補（資料端未接）。外部雙模型審查因供應商額度不足未完成。

@@ -2,7 +2,7 @@
  * 檔案整體說明
  * 目的與定位：用已確認的 G1-3 原付款意圖推進 goodshepherd20 測試教會的生命週期。
  * 主要流程：重讀固定產品的付款意圖、測試教會和 F3 名額；同一 SDK 交易以帳戶列版本更新生命週期，
- * 並以教會與來源事件唯一鍵新建稽核列。試用期限在首次轉換時保存，重送只讀回。
+ * 並以教會與來源事件唯一鍵新建稽核列。試用期限與初始世代在首次轉換時一起保存，重送只讀回。
  * 使用邊界與維護：F3 的配發及釋放會在交易更新 account.new_channelslot。本流程使用該帳戶的列版本
  * 防止依已改派名額轉換，不更新名額、測試旗標或付款意圖。已驗付款範圍、帳戶與名額都必須一致。
  * 資源與驗證：付款讀取先釋放自己的租約，之後另借單一租約。發生未知提交不重跑交易，
@@ -29,6 +29,7 @@ internal sealed class D365ActivationLifecycleStore(IDataverseConnectionManager m
     private const int VersionMismatch = unchecked((int)0x80060882);
     private const int DuplicateKey = unchecked((int)0x80060892);
     private const int DuplicateRecord = unchecked((int)0x80040237);
+    private const string InitialGeneration = "0000000000000000001";
     private const string EventField = "new_lifecyclestatus";
 
     /// <summary>只推進已確認原付款、已對應現有配發且為核定測試教會的流程。</summary>
@@ -89,9 +90,12 @@ internal sealed class D365ActivationLifecycleStore(IDataverseConnectionManager m
             throw new InvalidOperationException("Lifecycle update requires the approved test organization.");
 
         ct.ThrowIfCancellationRequested();
-        var account = sdk.Retrieve("account", change.TenantId,
-            new ColumnSet("new_product", "statecode", "new_istenant", "new_istesttenant", EventField,
-                "new_channelslot", "new_trialenddate", "versionnumber"));
+        var columns = new ColumnSet("new_product", "statecode", "new_istenant", "new_istesttenant", EventField,
+            "new_channelslot", "versionnumber");
+        bool trial = change.Target == TenantLifecycleStatus.Trial;
+        // 試用必須能讀回 CR-A-015 世代才能開通。直接付款獨立於此選填欄位的發布時程。
+        if (trial) columns.AddColumns("new_trialenddate", "new_trialgeneration");
+        var account = sdk.Retrieve("account", change.TenantId, columns);
         if (account is not { LogicalName: "account" } || account.Id != change.TenantId ||
             account.GetAttributeValue<string>("new_product") != GoodShepherd2Product.Name ||
             account.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0 ||
@@ -114,14 +118,22 @@ internal sealed class D365ActivationLifecycleStore(IDataverseConnectionManager m
         ct.ThrowIfCancellationRequested();
         if (ReadEvent(sdk, change, expected, target, slotId) is { } sameEvent)
             return sameEvent && current == target &&
-                (target != 100000002 || account.GetAttributeValue<DateTime?>("new_trialenddate") is { Kind: not DateTimeKind.Local })
+                (!trial || account.GetAttributeValue<string>("new_trialgeneration") == InitialGeneration &&
+                    account.GetAttributeValue<DateTime?>("new_trialenddate") is { Kind: not DateTimeKind.Local })
                 ? TenantLifecycleResult.AlreadyApplied : TenantLifecycleResult.Conflict;
         if (current != expected || !TryReadVersion(account, out string version))
             return TenantLifecycleResult.Conflict;
 
         var now = DateTimeOffset.FromUnixTimeSeconds(clock.GetUtcNow().ToUnixTimeSeconds()).UtcDateTime;
         var update = new Entity("account", change.TenantId) { RowVersion = version, [EventField] = new OptionSetValue(target) };
-        if (target == 100000002) update["new_trialenddate"] = now.AddDays(trialDays);
+        if (trial)
+        {
+            // 有歷史痕跡即交由續作流程處理，禁止重設世代使舊排程重新生效。
+            if (account.Contains("new_trialgeneration") || account.Contains("new_trialenddate"))
+                return TenantLifecycleResult.Conflict;
+            update["new_trialenddate"] = now.AddDays(trialDays);
+            update["new_trialgeneration"] = InitialGeneration;
+        }
         var audit = new Entity("new_auditentry", Guid.NewGuid())
         {
             ["new_name"] = "開通生命週期",
