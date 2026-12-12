@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：驗證 G3-4 GS-D8 暫定假別範本的 Dataverse adapter 只會在有效 F8／同工及 Published schema 下保存。
 主要功能與流程：以嚴格組織服務替身回應 WhoAmI、goodshepherd20、測試教會、new_leavetype Published metadata、版本鍵查詢及原子建立，
-再確認六個 pending 模板逐值讀回。另注入 F8 Tenant Update 拒絕，斷言不取得 D365 租約、不讀取或建立假別列。
+再確認九個 v2 provisional 模板逐值讀回。另注入 F8 Tenant Update 拒絕，斷言不取得 D365 租約、不讀取或建立假別列。
 使用邊界與維護：所有組織、Contact、metadata 與假別列都是當次記憶體合成值；沒有機器設定、D365、LINE、銀行、SQL 或檔案副作用。
 測試替身只由測試方法擁有，租約 dispose 後釋放；未知交易回覆由 adapter 使用新租約按原鍵讀回。
 決定性斷言：暫定 JSON 狀態原樣保存且不轉成可用政策、唯一鍵只 Create、不改寫既有同鍵資料；F8 拒絕時租約及業務列 I/O 均為零。
@@ -32,7 +32,7 @@ public sealed class D365LeaveTypeDefaultAuthorityTests
     private static readonly Guid Contact = Guid.Parse("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");
     private static readonly Guid Organization = D365TenantApplicationAccountLookup.TestOrganizationId;
 
-    /// <summary>通過 F8 後以單一交易建立六筆版本化模板，逐鍵讀回的規則仍標示待教會確認。</summary>
+    /// <summary>通過 F8 後以單一交易建立九筆版本化模板，逐鍵讀回的規則仍標示待教會確認。</summary>
     [Fact]
     public async Task EnsureInitializedAsync_CreatesPendingTemplatesAtomicallyAndReadsOriginalKeys()
     {
@@ -49,7 +49,7 @@ public sealed class D365LeaveTypeDefaultAuthorityTests
 
         await authority.EnsureInitializedAsync(new LeaveActorScope(Tenant, Contact), templates, CancellationToken.None);
 
-        Assert.Equal(6, rows.Count);
+        Assert.Equal(9, rows.Count);
         Assert.All(rows, row =>
         {
             using var rules = System.Text.Json.JsonDocument.Parse(row.GetAttributeValue<string>("new_rules"));
@@ -80,7 +80,7 @@ public sealed class D365LeaveTypeDefaultAuthorityTests
 
         await authority.EnsureInitializedAsync(new LeaveActorScope(Tenant, Contact), ReadEmbeddedTemplates(), CancellationToken.None);
 
-        Assert.Equal(6, rows.Count);
+        Assert.Equal(9, rows.Count);
         service.Verify(item => item.Execute(It.IsAny<ExecuteTransactionRequest>()), Times.Once);
         Assert.Equal(2, leases.Count);
         leases[0].Verify(item => item.MarkFaulted(), Times.Once);
@@ -102,7 +102,7 @@ public sealed class D365LeaveTypeDefaultAuthorityTests
 
         await authority.EnsureInitializedAsync(new LeaveActorScope(Tenant, Contact), templates, CancellationToken.None);
 
-        Assert.Equal(6, rows.Count);
+        Assert.Equal(9, rows.Count);
         service.Verify(item => item.Execute(It.IsAny<ExecuteTransactionRequest>()), Times.Never);
         var lease = Assert.Single(leases);
         lease.Verify(item => item.Dispose(), Times.Once);
@@ -275,7 +275,7 @@ public sealed class D365LeaveTypeDefaultAuthorityTests
     private static ExecuteTransactionResponse Apply(ExecuteTransactionRequest transaction, List<Entity> rows,
         bool loseReply)
     {
-        Assert.Equal(6, transaction.Requests.Count);
+        Assert.Equal(9, transaction.Requests.Count);
         foreach (var request in transaction.Requests)
         {
             var create = Assert.IsType<CreateRequest>(request);

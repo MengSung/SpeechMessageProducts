@@ -1,5 +1,5 @@
 {
-  "nextAction": "G4-3 合成 CAS fixture 已以原子 compare-and-apply 修正並 20/20 定向、全方案通過；G4-2 四個 D365 authority 標等待線 C：CR-A-015；接續 G3-4 可獨立程式，leave-types.json／CR-A-012 讀回到達後當日接線",
+  "nextAction": "G3-4 GS-D8 v2 parser／內嵌 seed 離線補做與定向測試完成；等待線 C：CR-A-012／CR-A-016 Published 欄鍵、F9／F4 交易容量證據，再接正式資料端與 LiveGS2。其他包依 lane-A.md 列明的 CR-A、F12／F3 交付續接。",
   "title": "好牧人 2.0 線 A 第一輪功能與驗收補齊",
   "id": "gs2-lane-a-r1-completion",
   "status": "in_progress",
