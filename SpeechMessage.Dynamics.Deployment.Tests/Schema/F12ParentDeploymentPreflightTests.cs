@@ -7,6 +7,7 @@
  * 回應欄使用已發布的 entitylogicalname 和正式欄位 ID，注入舊拼法、欄型及可讀／可建旗標偏差。
  * 注入組織不符、占名、欄位／選項異動、通用角色、交易／回滾證據不完整及不同權威等故障，
  * 以 InvalidDataException 及沒有可用計畫作決定性斷言。並注入組件內容或世代漂移、帳戶同步步驟缺漏、歧義、錯篩選及冒用身分，逐例斷言沒有送出新增。
+ * 以同一 SDK 替身確認 ExecutePrivilege 正式名稱及 ID 和兩個主體的有效權限，注入已撤銷、拒絕組誤授及回覆無效，驗證無新增及證據。
  * 以單案 SDK 替身回放父子新增、讀回與回覆中斷，按發送筆數及原件目錄驗證中止，最後由測試刪除暫存目錄。
  * 使用邊界與維護：測試不讀真正角色、憑證或資料，不連 D365 或 SQL，不發布也不註冊。
  * 唯一輸入檔明示且限 32 KiB，同步關閉。所有合成主鍵只活在測試方法，沒有共用狀態或背景工作。
@@ -58,7 +59,7 @@ public sealed class F12ParentDeploymentPreflightTests
                     Transactions = observed.Transactions! with { Plugin = other }
                 };
             }
-            var sdk = new RegistrationService(observed.Target, approval.Plugin, fault, cancellation, deployer);
+            var sdk = new RegistrationService(observed.Target, approval.Plugin, observed.Access!, fault, cancellation, deployer);
             var directory = Directory.CreateTempSubdirectory("f12-sdk-");
             try
             {
@@ -73,6 +74,13 @@ public sealed class F12ParentDeploymentPreflightTests
                     Assert.Equal(79, sdk.Responses);
                     Assert.Equal(121, sdk.Reads);
                     Assert.Equal(11, sdk.GuardReads);
+                    Assert.Equal(new[] { approval.OperatorId, observed.Access!.DeniedPrincipalId }, sdk.PrivilegePrincipals);
+                    using var privilegeReceipt = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory.FullName, "f12-execute-privilege.json")));
+                    var privilegeJson = privilegeReceipt.RootElement;
+                    Assert.Equal(observed.Target.ObservationId, privilegeJson.GetProperty("observationId").GetGuid());
+                    Assert.Equal(approval.Privilege.Id, privilegeJson.GetProperty("privilege").GetProperty("id").GetGuid());
+                    Assert.Equal(approval.OperatorId, privilegeJson.GetProperty("operatorId").GetGuid());
+                    Assert.Equal(observed.Access.DeniedPrincipalId, privilegeJson.GetProperty("deniedPrincipalId").GetGuid());
                     using var guardReceipt = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory.FullName, "f12-account-guards.json")));
                     var guardJson = guardReceipt.RootElement;
                     Assert.Equal(observed.Target.ObservationId, guardJson.GetProperty("observationId").GetGuid());
@@ -124,7 +132,7 @@ public sealed class F12ParentDeploymentPreflightTests
             var (approval, observed) = NewFixture();
             using var cancellation = new CancellationTokenSource();
             var deployer = Guid.NewGuid();
-            var sdk = new RegistrationService(observed.Target, approval.Plugin, fault, cancellation, deployer);
+            var sdk = new RegistrationService(observed.Target, approval.Plugin, observed.Access!, fault, cancellation, deployer);
             var directory = Directory.CreateTempSubdirectory("f12-guard-reject-");
             try
             {
@@ -138,8 +146,34 @@ public sealed class F12ParentDeploymentPreflightTests
         }
     }
 
+    /// <summary>重驗專用權限 ID、兩主體有效授權及結果形狀。即使封存預檢合格，漂移時仍須在首寫前停止。</summary>
+    [WireFact]
+    public void RegistrationRejectsExecutePrivilegeDriftBeforeAnyCreate()
+    {
+        var bytes = ReadWire();
+        foreach (var fault in new[] { "privilege-missing", "privilege-wrong-id", "privilege-wrong-name",
+            "privilege-incomplete", "privilege-revoked", "privilege-denied-granted", "privilege-result-missing",
+            "privilege-empty-id" })
+        {
+            var (approval, observed) = NewFixture();
+            using var cancellation = new CancellationTokenSource();
+            var deployer = Guid.NewGuid();
+            var sdk = new RegistrationService(observed.Target, approval.Plugin, observed.Access!, fault, cancellation, deployer);
+            var directory = Directory.CreateTempSubdirectory("f12-privilege-reject-");
+            try
+            {
+                var rejected = Record.Exception(() => F12ParentRegistration.Apply(sdk, directory.FullName,
+                    bytes, approval, observed, deployer, cancellation.Token));
+                Assert.True(rejected is InvalidDataException, fault);
+                Assert.Equal(0, sdk.Creates);
+                Assert.Empty(directory.GetFiles());
+            }
+            finally { directory.Delete(true); }
+        }
+    }
+
     /// <summary>只保存最新合成 SDK 列與五個父識別，測試逐筆讀回後覆蓋。未預期的 SDK 訊息立即失敗。</summary>
-    private sealed class RegistrationService(Preflight.Target target, Preflight.PluginIdentity parent, string fault,
+    private sealed class RegistrationService(Preflight.Target target, Preflight.PluginIdentity parent, Preflight.AccessReadback access, string fault,
         CancellationTokenSource cancellation, Guid deployer) : SchemaMetadataTests.MetadataService
     {
         private Entity? last;
@@ -157,15 +191,30 @@ public sealed class F12ParentDeploymentPreflightTests
         /// <summary>測試內的唯讀組件與步驟查詢次數，確定首寫前已向同一個 SDK 取證。</summary>
         internal int GuardReads { get; private set; }
 
+        /// <summary>保存兩個合成主體的權限查詢順序，確定首寫前核對原核准操作者及另一拒絕對照。</summary>
+        internal readonly List<Guid> PrivilegePrincipals = new();
+
         /// <summary>提供專屬型別及同一 account 訊息、篩選器與執行步驟。實際查詢參數須夠窄；單案可擾動任一正式值。</summary>
         public override EntityCollection RetrieveMultiple(QueryBase query)
         {
             Assert.Equal(0, Creates);
-            GuardReads++;
             var read = Assert.IsType<QueryExpression>(query);
             Assert.Equal(1, read.PageInfo.PageNumber);
             Assert.Equal(2, read.PageInfo.Count);
             object Value(string column) => Assert.Single(read.Criteria.Conditions.Where(c => c.AttributeName == column)).Values[0];
+            if (read.EntityName == "privilege")
+            {
+                Assert.Equal(access.Privilege.Name, Value("name"));
+                Assert.Equal("name", Assert.Single(read.ColumnSet.Columns));
+                var privileges = new EntityCollection { MoreRecords = fault == "privilege-incomplete" };
+                if (fault != "privilege-missing")
+                    privileges.Entities.Add(new Entity("privilege", fault == "privilege-wrong-id" ? Guid.NewGuid() : access.Privilege.Id)
+                    {
+                        ["name"] = fault == "privilege-wrong-name" ? "prvDifferent" : access.Privilege.Name
+                    });
+                return privileges;
+            }
+            GuardReads++;
             if (read.EntityName == "pluginassembly")
             {
                 bool content = read.ColumnSet.Columns.Contains("content");
@@ -266,6 +315,22 @@ public sealed class F12ParentDeploymentPreflightTests
             if (request is WhoAmIRequest)
                 return new WhoAmIResponse { Results = { ["OrganizationId"] = target.OrganizationId,
                     ["UserId"] = fault == "wrong-deployer" ? Guid.NewGuid() : deployer } };
+            if (request is RetrieveUserPrivilegesRequest readPrivileges)
+            {
+                Assert.Equal(0, Creates);
+                var isOperator = readPrivileges.UserId == access.OperatorId;
+                Assert.True(isOperator || readPrivileges.UserId == access.DeniedPrincipalId);
+                PrivilegePrincipals.Add(readPrivileges.UserId);
+                var response = new RetrieveUserPrivilegesResponse();
+                if (!isOperator || fault != "privilege-result-missing")
+                {
+                    var hasAccess = isOperator ? fault != "privilege-revoked" : fault == "privilege-denied-granted";
+                    response.Results["RolePrivileges"] = hasAccess
+                        ? new[] { new RolePrivilege { PrivilegeId = fault == "privilege-empty-id" ? Guid.Empty : access.Privilege.Id } }
+                        : Array.Empty<RolePrivilege>();
+                }
+                return response;
+            }
             if (request is CreateRequest create)
             {
                 Assert.Equal("SpeechMessageCore", create.Parameters["SolutionUniqueName"]);
