@@ -137,6 +137,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SpeechMessage.Invoicing.Mof
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SpeechMessage.Dynamics.Platform.Guards", "SpeechMessage.Dynamics.Platform.Guards\SpeechMessage.Dynamics.Platform.Guards.csproj", "{4043BA0B-5994-4B4E-956D-4A9E0AD44445}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SpeechMessage.Dynamics.F12.Plugins", "SpeechMessage.Dynamics.F12.Plugins\SpeechMessage.Dynamics.F12.Plugins.csproj", "{866CEBC2-BA31-44E6-9852-52BBD03B8B90}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug_LearnCrm|Any CPU = Debug_LearnCrm|Any CPU
@@ -2106,6 +2108,36 @@ Global
 		{4043BA0B-5994-4B4E-956D-4A9E0AD44445}.Test_Exchange_Service|x64.Build.0 = Debug|Any CPU
 		{4043BA0B-5994-4B4E-956D-4A9E0AD44445}.Test_Exchange_Service|x86.ActiveCfg = Debug|Any CPU
 		{4043BA0B-5994-4B4E-956D-4A9E0AD44445}.Test_Exchange_Service|x86.Build.0 = Debug|Any CPU
+		{866CEBC2-BA31-44E6-9852-52BBD03B8B90}.Debug_LearnCrm|Any CPU.ActiveCfg = Debug|Any CPU
+		{866CEBC2-BA31-44E6-9852-52BBD03B8B90}.Debug_LearnCrm|Any CPU.Build.0 = Debug|Any CPU
+		{866CEBC2-BA31-44E6-9852-52BBD03B8B90}.Debug_LearnCrm|x64.ActiveCfg = Debug|Any CPU
+		{866CEBC2-BA31-44E6-9852-52BBD03B8B90}.Debug_LearnCrm|x64.Build.0 = Debug|Any CPU
+		{866CEBC2-BA31-44E6-9852-52BBD03B8B90}.Debug_LearnCrm|x86.ActiveCfg = Debug|Any CPU
+		{866CEBC2-BA31-44E6-9852-52BBD03B8B90}.Debug_LearnCrm|x86.Build.0 = Debug|Any CPU
+		{866CEBC2-BA31-44E6-9852-52BBD03B8B90}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{866CEBC2-BA31-44E6-9852-52BBD03B8B90}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{866CEBC2-BA31-44E6-9852-52BBD03B8B90}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{866CEBC2-BA31-44E6-9852-52BBD03B8B90}.Debug|x64.Build.0 = Debug|Any CPU
+		{866CEBC2-BA31-44E6-9852-52BBD03B8B90}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{866CEBC2-BA31-44E6-9852-52BBD03B8B90}.Debug|x86.Build.0 = Debug|Any CPU
+		{866CEBC2-BA31-44E6-9852-52BBD03B8B90}.DebugOracleConnector|Any CPU.ActiveCfg = Debug|Any CPU
+		{866CEBC2-BA31-44E6-9852-52BBD03B8B90}.DebugOracleConnector|Any CPU.Build.0 = Debug|Any CPU
+		{866CEBC2-BA31-44E6-9852-52BBD03B8B90}.DebugOracleConnector|x64.ActiveCfg = Debug|Any CPU
+		{866CEBC2-BA31-44E6-9852-52BBD03B8B90}.DebugOracleConnector|x64.Build.0 = Debug|Any CPU
+		{866CEBC2-BA31-44E6-9852-52BBD03B8B90}.DebugOracleConnector|x86.ActiveCfg = Debug|Any CPU
+		{866CEBC2-BA31-44E6-9852-52BBD03B8B90}.DebugOracleConnector|x86.Build.0 = Debug|Any CPU
+		{866CEBC2-BA31-44E6-9852-52BBD03B8B90}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{866CEBC2-BA31-44E6-9852-52BBD03B8B90}.Release|Any CPU.Build.0 = Release|Any CPU
+		{866CEBC2-BA31-44E6-9852-52BBD03B8B90}.Release|x64.ActiveCfg = Release|Any CPU
+		{866CEBC2-BA31-44E6-9852-52BBD03B8B90}.Release|x64.Build.0 = Release|Any CPU
+		{866CEBC2-BA31-44E6-9852-52BBD03B8B90}.Release|x86.ActiveCfg = Release|Any CPU
+		{866CEBC2-BA31-44E6-9852-52BBD03B8B90}.Release|x86.Build.0 = Release|Any CPU
+		{866CEBC2-BA31-44E6-9852-52BBD03B8B90}.Test_Exchange_Service|Any CPU.ActiveCfg = Debug|Any CPU
+		{866CEBC2-BA31-44E6-9852-52BBD03B8B90}.Test_Exchange_Service|Any CPU.Build.0 = Debug|Any CPU
+		{866CEBC2-BA31-44E6-9852-52BBD03B8B90}.Test_Exchange_Service|x64.ActiveCfg = Debug|Any CPU
+		{866CEBC2-BA31-44E6-9852-52BBD03B8B90}.Test_Exchange_Service|x64.Build.0 = Debug|Any CPU
+		{866CEBC2-BA31-44E6-9852-52BBD03B8B90}.Test_Exchange_Service|x86.ActiveCfg = Debug|Any CPU
+		{866CEBC2-BA31-44E6-9852-52BBD03B8B90}.Test_Exchange_Service|x86.Build.0 = Debug|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
