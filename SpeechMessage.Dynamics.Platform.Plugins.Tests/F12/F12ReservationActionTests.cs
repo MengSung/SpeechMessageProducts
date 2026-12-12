@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：驗證 CX-034 受限父 Action 的離線交易核心及線 A 回執欄位。
-主要流程：以合成資料競爭同案與同碼，注入到期、權威時鐘倒退、旗標與回執之間的故障及提交後回覆遺失，並驗回收逐鍵回到基線。
+主要流程：以合成資料競爭同案與同碼，注入到期、權威時鐘倒退、旗標與回執之間的故障及提交後回覆遺失，並驗回收逐鍵回到基線。另驗壓力彩排二十碼逐筆授權、持久化及跨回合拒絕。
 使用邊界與維護：各測試擁有單一記憶體替身。事務內只操作工作快照，失敗即捨棄；並行工作在測試方法內全部等待完成。沒有遠端、憑證或跨測試共享資料；真實 D365 父子交易須另驗。
 */
 using System;
@@ -158,6 +158,59 @@ public sealed class F12ReservationActionTests
         Assert.Throws<InvalidOperationException>(() => store.Run(tx =>
             F12ReservationAction.Create(tx, Authorization with { Round = Guid.NewGuid() }, Command(row))));
         Assert.Empty(store.Accounts);
+    }
+
+    /// <summary>同一壓力回合的二十案各自核准。投影往返維持原用途，跨回合及一般彩排不能清理，逐鍵回收後僅留下退休保留。</summary>
+    [Fact]
+    public void StressRoundPreservesEachOriginalAuthorizationAcrossReadbackAndCleanup()
+    {
+        var store = new Authority();
+        foreach (var number in Enumerable.Range(50, 20))
+        {
+            var code = FormattableString.Invariant($"g{number:D3}");
+            var scope = NewScope(code);
+            var auth = Authorization with { IsRehearsal = true, RehearsalCode = code, IsStressRound = true };
+            var row = store.Run(tx => F12ReservationAction.Reserve(tx, auth, scope, Guid.NewGuid()));
+            var entity = F12ReservationProjection.Write(row);
+            entity.RowVersion = "17";
+            Assert.Equal(row, F12ReservationProjection.Read(entity));
+            var created = store.Run(tx => F12ReservationAction.Create(tx, auth, Command(row)));
+            var account = created.Account!;
+            store.Run(tx => F12ReservationAction.Confirm(tx, auth, Command(created), account.Id, account.Version));
+        }
+        Assert.Equal(20, store.Accounts.Select(item => item.Id).Distinct().Count());
+        foreach (var row in store.Reservations.ToArray())
+        {
+            var auth = row.Authorization;
+            var id = row.Account!.Id;
+            var command = Command(row);
+            foreach (var invalid in new[] { auth with { IsStressRound = false }, auth with { Round = Guid.NewGuid() },
+                auth with { RehearsalCode = row.Scope.Code == "g050" ? "g051" : "g050" }, Authorization })
+                Assert.Throws<InvalidOperationException>(() => store.Run(tx =>
+                    F12ReservationAction.BeginCleanup(tx, invalid, command, id)));
+            var cleaning = store.Run(tx => F12ReservationAction.BeginCleanup(tx, auth, command, id));
+            var retired = store.Run(tx => F12ReservationAction.FinishCleanup(tx, auth,
+                command with { Generation = cleaning.Generation }, id));
+            Assert.Equal(F12State.Retired, retired.State);
+        }
+        Assert.Empty(store.Accounts);
+        Assert.Equal(20, store.Reservations.Count);
+        Assert.All(store.Reservations, row => Assert.Equal(F12State.Retired, row.State));
+    }
+
+    /// <summary>相鄰的彩排代碼和線 A 測試代碼均無法藉壓力用途取得保留，錯誤用途不得寫入任何列。</summary>
+    [Theory]
+    [InlineData("g049")]
+    [InlineData("g070")]
+    [InlineData("g101")]
+    [InlineData("g０５１")]
+    public void StressRoundRejectsForeignCodes(string code)
+    {
+        var store = new Authority();
+        var auth = Authorization with { IsRehearsal = true, RehearsalCode = code, IsStressRound = true };
+        Assert.Throws<InvalidOperationException>(() => store.Run(tx =>
+            F12ReservationAction.Reserve(tx, auth, NewScope(code), Guid.NewGuid())));
+        Assert.Empty(store.Reservations);
     }
 
     /// <summary>以合成案件與核定 C-041 版次建立原案身分。</summary>

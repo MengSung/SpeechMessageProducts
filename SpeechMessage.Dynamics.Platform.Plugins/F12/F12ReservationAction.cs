@@ -164,13 +164,7 @@ internal static class F12ReservationAction
             authorization.OrganizationName == "goodshepherd20" && authorization.Operator != Guid.Empty &&
             authorization.Round != Guid.Empty && scope.ApplicationId != Guid.Empty &&
             !string.IsNullOrWhiteSpace(scope.ApplicationVersion) && scope.ApplicationVersion.Length <= 128 && operation != Guid.Empty);
-        var code = scope.Code;
-        Require(code is { Length: 4 } && code[0] == 'g' &&
-            code[1] is >= '0' and <= '9' && code[2] is >= '0' and <= '9' && code[3] is >= '0' and <= '9');
-        var number = (code[1] - '0') * 100 + (code[2] - '0') * 10 + code[3] - '0';
-        Require(authorization.IsRehearsal
-            ? number is >= 1 and <= 49 && authorization.RehearsalCode == code
-            : number is >= 101 and <= 199 && authorization.RehearsalCode == null);
+        Require(authorization.AllowsCode(scope.Code));
         // 清理依伺服器既存保留核身。原合成案件可能已由其資料 owner 精確移除。
         if (!cleanup)
             Require(tx.IsApprovedOriginal(scope));
