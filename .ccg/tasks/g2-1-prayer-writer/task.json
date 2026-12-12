@@ -1,0 +1,12 @@
+{
+  "id": "g2-1-prayer-writer",
+  "title": "G2-1 Prayer D365 交易 owner 離線實作",
+  "status": "in_progress",
+  "complexity": "L",
+  "risk": "high",
+  "domain": "backend",
+  "currentPhase": "implementation",
+  "nextAction": "對齊 CR-B-014 既有暫定欄位候選，實作 strict metadata gate 與受權 fence 注入的 Prayer writer",
+  "createdAt": "2026-12-12T06:55:00Z",
+  "branch": "codex/gs2-lane-b-clean"
+}

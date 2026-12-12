@@ -47,6 +47,9 @@ public sealed class D365G2WriterTransactionCandidateTests
         Assert.Same(receipt, transaction.Requests[3]);
         Assert.Equal(Operation.ToString("D"), receipt.Target.GetAttributeValue<string>("new_operationid"));
         Assert.Equal("0000000000000000001", RequestTarget(window).GetAttributeValue<string>("new_generation"));
+        Assert.Equal(4, RequestTarget(window).Attributes.Count);
+        Assert.False(RequestTarget(window).Contains("new_body"));
+        Assert.False(RequestTarget(window).Contains("new_submittedon"));
     }
 
     /// <summary>Prayer 缺 fencing、CAS 或 scope 一致性時拒絕整筆候選且不輸出正文。</summary>
@@ -56,6 +59,7 @@ public sealed class D365G2WriterTransactionCandidateTests
     [InlineData("wrong-window-contact")]
     [InlineData("wrong-generation-format")]
     [InlineData("wrong-generation-type")]
+    [InlineData("window-persists-body")]
     [InlineData("wrong-submission-operation")]
     public void PrayerCandidate_IncompleteOrConflictingInputFailsClosed(string fault)
     {
@@ -84,6 +88,9 @@ public sealed class D365G2WriterTransactionCandidateTests
                 break;
             case "wrong-generation-type":
                 RequestTarget(window)["new_generation"] = value.Generation;
+                break;
+            case "window-persists-body":
+                RequestTarget(window)["new_body"] = value.Body;
                 break;
             case "wrong-submission-operation":
                 receipt.Target["new_operationid"] = Guid.NewGuid().ToString("D");
@@ -232,9 +239,7 @@ public sealed class D365G2WriterTransactionCandidateTests
                 ["new_name"] = $"Gs2PrayerWindow:{Church:N}:{Contact:N}",
                 ["new_tenantid"] = new EntityReference("account", Church),
                 ["new_contactid"] = new EntityReference("contact", Contact),
-                ["new_generation"] = value.Generation.ToString("D19", System.Globalization.CultureInfo.InvariantCulture),
-                ["new_body"] = value.Body,
-                ["new_submittedon"] = value.SubmittedAtUtc.UtcDateTime
+                ["new_generation"] = value.Generation.ToString("D19", System.Globalization.CultureInfo.InvariantCulture)
         };
         return value.PreviousGeneration is null
             ? new CreateRequest { Target = row }
