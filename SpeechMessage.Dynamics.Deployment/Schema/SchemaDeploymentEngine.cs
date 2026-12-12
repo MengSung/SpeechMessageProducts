@@ -112,7 +112,7 @@ internal sealed class SchemaDeploymentEngine
         IReadOnlyList<SchemaDefinition> definitions, CancellationToken ct, Action<Exception>? report = null)
     {
         RequireBatchTarget();
-        if (plan.CreatedUtc == DateTimeOffset.UnixEpoch || definitions.Count is < 2 or > SchemaChangeOrderBatch.MaximumSources)
+        if (plan.CreatedUtc == DateTimeOffset.UnixEpoch || definitions.Count is < 1 or > SchemaChangeOrderBatch.MaximumSources)
             throw new InvalidDataException("A live change-order batch requires its original server plan.");
         var batch = new ChangeOrderBatchExecution(definitions, new SchemaBatchFailures(directory, clock, report ?? (_ => { })));
         _ = ApplyCore(plan, definitions[0], null, ct, batch: batch);

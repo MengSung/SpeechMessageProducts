@@ -17,7 +17,7 @@
  * --phase change-order-add-only 使用變更單 schema 自帶白名單，只新增明列的實體／欄位／查閱關聯／鍵；apply 同時要求該 schema 工作包環境鎖與既有組織寫鎖。
  * 此路由不接受任意 schema 路徑，也不把專用清冊權限擴大到一般 phase 11。
  * plan --before 僅供變更單離線預檢，沿用組織目錄與嚴格解析，成功後輸出另名計畫；不建立 SDK lease 或取得寫入鎖。
- * --phase change-order-batch 限固定 ID 的 goodshepherd20，接受多份 --schema。plan 給 --before 時標記為離線，
+ * --phase change-order-batch 限固定 ID 的 goodshepherd20，接受一至三十二份 --schema。plan 給 --before 時標記為離線，
  * verify 給原 --plan、--before 及 --published 只在本機重播。未給 --before 的 plan 使用單次唯讀租約保存原始快照。
  * apply 須帶原線上計畫與核定 --plan-sha256；用計畫同目錄的固定 before 重算所有清冊後，才借 G1-0b 合批
  * 環境鎖及組織寫鎖，再以一個 SDK 租約作業。引擎保存逐項讀回及故障，仍有待建索引或缺失一律回非零。
@@ -1053,7 +1053,7 @@ internal static class SchemaDeploymentCli
         }
         if (!string.Equals(organization, expectedOrganization, StringComparison.Ordinal)) return false;
         if (phase == ChangeOrderBatchPhase)
-            return expectedOrganization == "goodshepherd20" && schemas.Count >= 2 &&
+            return expectedOrganization == "goodshepherd20" && schemas.Count > 0 &&
                 (command == "plan" && plan is null && published is null && approvedHash is null ||
                  command == "verify" && plan is not null && before is not null && published is not null && approvedHash is null ||
                  command == "apply" && plan is not null && before is null && published is null &&
