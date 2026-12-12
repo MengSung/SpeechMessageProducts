@@ -31,6 +31,7 @@ public sealed class D365CalendarSchemaCandidateTests
         Assert.Contains("new_reminderdispatch:entity", missing);
         Assert.DoesNotContain("new_eventreminder.new_ak_eventreminder:key", missing);
         Assert.DoesNotContain("new_calendarevent.new_ak_calendarevent:key", missing);
+        Assert.DoesNotContain("new_calendarevent.new_ak_calendarevent:key-attributes", missing);
     }
 
     /// <summary>已具備欄位名稱仍不能通過錯誤型別或不同 alternate key 欄位組合。</summary>
@@ -48,7 +49,7 @@ public sealed class D365CalendarSchemaCandidateTests
                     ["new_sourceversion"] = "BigInt"
                 },
                 Keys = [new D365CalendarAlternateKeyShape("new_ak_calendarevent",
-                    ["new_eventkey", "new_tenantid"], true)]
+                    ["new_tenantid", "new_eventkey"], true)]
             }
         };
 
@@ -93,7 +94,7 @@ public sealed class D365CalendarSchemaCandidateTests
             ["new_calendarevent"] = calendar with
             {
                 Keys = [new D365CalendarAlternateKeyShape("new_ak_calendarevent",
-                    ["new_tenantid", "new_eventkey"], false)],
+                    ["new_eventkey", "new_tenantid"], false)],
                 SupportsOptimisticConcurrency = false
             }
         };
@@ -111,7 +112,7 @@ public sealed class D365CalendarSchemaCandidateTests
         Assert.Empty(D365CalendarSchemaCandidate.FindMissing(CompleteCandidateShape()));
     }
 
-    /// <summary>從目前 Phase 11 JSON 結構抽取的合成欄位與鍵，不包含尚未核定欄位。</summary>
+    /// <summary>按 goodshepherd20 已發布 SDK 讀回建立的 Phase 11 合成欄位與鍵，不包含尚未核定欄位。</summary>
     private static Dictionary<string, D365CalendarEntityShape> CurrentPhase11Shape() =>
         new Dictionary<string, D365CalendarEntityShape>(StringComparer.Ordinal)
         {
@@ -121,7 +122,7 @@ public sealed class D365CalendarSchemaCandidateTests
                 ["new_starton"] = "DateTime", ["new_endon"] = "DateTime", ["new_audience"] = "Picklist",
                 ["new_audiencelistid"] = "Lookup", ["new_ismandatory"] = "Picklist", ["new_eventkey"] = "String",
                 ["new_eventstatus"] = "Picklist"
-            }, new D365CalendarAlternateKeyShape("new_ak_calendarevent", ["new_tenantid", "new_eventkey"], true)),
+            }, new D365CalendarAlternateKeyShape("new_ak_calendarevent", ["new_eventkey", "new_tenantid"], true)),
             ["new_blockeddate"] = Entity("new_blockeddate", new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 ["new_tenantid"] = "Lookup", ["new_contactid"] = "Lookup", ["new_startdate"] = "DateTime",
@@ -146,7 +147,7 @@ public sealed class D365CalendarSchemaCandidateTests
                 ["new_audiencelistid"] = "Lookup", ["new_ismandatory"] = "Picklist", ["new_eventkey"] = "String",
                 ["new_eventstatus"] = "Picklist", ["new_sourcekind"] = "Picklist", ["new_sourceid"] = "String",
                 ["new_sourceversion"] = "String", ["new_contactid"] = "Lookup"
-            }, new D365CalendarAlternateKeyShape("new_ak_calendarevent", ["new_tenantid", "new_eventkey"], true)) with
+            }, new D365CalendarAlternateKeyShape("new_ak_calendarevent", ["new_eventkey", "new_tenantid"], true)) with
             {
                 StringLengths = SourceStringLengths()
             },
