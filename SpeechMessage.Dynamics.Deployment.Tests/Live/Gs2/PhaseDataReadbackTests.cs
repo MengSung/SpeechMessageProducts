@@ -4,6 +4,7 @@
 目的與定位：提供 G3-0、G4-0、G5-0 逐鍵拒重、必要範圍 Lookup 與單教會精確清理的驗收。
 主要流程：由版本庫固定清冊產生具名測項，先以共用執行層核對組織、操作鎖及 Published metadata，再送出
 包含合成列、故障注入及反序清理的單一交易。拒絕必須對應指定請求，不能以其他請求失敗當作通過。
+場地時段鎖另由有界的雙連線競爭案例核對提交、回滾及交易外清理。
 使用邊界與維護：只對 goodshepherd20。測試資料僅使用保留且未使用的教會代碼，所有 Lookup 引用本案新主鍵；
 平台 Channel 使用登錄中合成列，匿名問卷回答只用父問卷。並行與取消由共用執行層的鎖、期限及 SDK owner 控制。
 失敗與生命週期：原請求不重送。若故障列意外建立，反序刪除仍在同一交易內完成；最後另以原主鍵確認零殘留。
@@ -67,6 +68,14 @@ public sealed class PhaseDataReadbackTests(ITestOutputHelper output)
     /// <summary>驗 G5 教會或父問卷的必要 Lookup，另測少該欄的請求。</summary>
     [Theory, MemberData(nameof(G5Tables)), Trait("Category", "LiveGS2"), Trait("Kind", "D365Readback"), Trait("WP", G5)]
     public void G5_Tenant_Lookup_Required(string table) => VerifyScope(G5, table);
+
+    /// <summary>兩筆借用同時競爭同一已發布場地時段鍵。須有一勝一敗、敗方無部分提交且全部候選入清理回執。</summary>
+    [G3ReadbackFact, Trait("Category", "LiveGS2"), Trait("Kind", "D365WriteReadback"), Trait("WP", G3)]
+    public void Venue_SlotLock_Overlap_Rejected() => Gs2ReadbackTestBase.Run(Organization, probe =>
+    {
+        var operation = probe.ExecuteVenueSlotRace();
+        output.WriteLine("One booking committed with both slots, the losing transaction rolled back, and all fixture IDs are absent. Evidence: {0}", operation);
+    }, G3);
 
     /// <summary>以行事曆兩個獨立主鍵確認先刪一教會時另一方仍在。</summary>
     [Fact, Trait("Category", "LiveGS2"), Trait("Kind", "D365Readback"), Trait("WP", G3)]

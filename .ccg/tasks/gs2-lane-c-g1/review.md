@@ -383,3 +383,12 @@ Microsoft Learn 將 olderthan-x-minutes 定義為 Datetime 運算子並排除 Da
 ## 2026-12-10 02:41 Asia/Taipei (UTC+08:00)｜G2-2 錯誤碼範圍
 
 官方錯誤碼表中 0x80040203 為 InvalidArgument、0x80040216 為 UnExpected。兩者未指明具體 FetchXML 條件；本次無原始 fault message／trace，故不能判定 olderthan-x-minutes=0 是根因。LiveGS2 仍不重跑。
+
+
+## 2026-12-12 21:41 Asia/Taipei (UTC+08:00)｜場地雙交易重疊驗收
+
+G3-0 的 Venue_SlotLock_Overlap_Rejected 已接到獨立的 LiveGS2 寫入驗收類別。兩條獨立 SDK 租約在同一已發布 Active 場地時段鍵競爭。成功方的借用主鍵與兩個鎖須完整讀回，失敗方必須在指定重疊格回唯一鍵 fault，且借用與兩格皆查無。清理依同輪主鍵、合成標記及父查閱比對，再按子到父刪除；失敗或錯誤回覆保留原候選及失敗摘要，不重送。
+
+線 C 共用專案安全入口的最終定向 19／19，零失敗、零略過，TRX SHA-256 7BA1B74056FEE657907000505A5FB6707E6257E7BFA12FCB789439CAB1D7CA25。完整部署專案回歸 4,317 通過、44 略過、0 失敗，TRX SHA-256 6C991FF9EBB181E728E502E41FB4DAFE1B529A47C6A5D1B4564BD14B70BB2BE7。完整回歸後僅將新案例分類改為 D365WriteReadback，已重做定向及測試列舉：G3-0 完整 LiveGS2 選集包含本案，ReadbackOnly 排除。TRX 位於 artifacts/gs2-venue-race-1212-final 與 artifacts/gs2-venue-race-1212-full。
+
+STOP-002 仍記錄兩筆既有 Channel 異動，場地實機尚未執行。外部雙模型審查因供應商額度不足未完成。

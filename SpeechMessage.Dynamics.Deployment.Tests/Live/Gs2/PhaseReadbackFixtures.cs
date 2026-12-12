@@ -3,7 +3,7 @@
 
 目的與定位：使用產品固定清冊，構建 G3／G4／G5 資料讀回測試的一次性交易及精確主鍵清冊。
 主要流程：固定必要欄及鍵欄，由同一圖建立合法依賴。用不同主鍵組成原列、對照列與故障列，
-檢查另一組鍵未碰撞。在同交易中清除所有候選；雙教會清理在兩方刪除之間查詢兩個確切主鍵。
+檢查另一組鍵未碰撞。一般逐鍵驗收同交易清理，雙教會驗收在兩方刪除之間讀回原主鍵；場地競爭另外建構兩筆只建立交易。
 使用邊界與維護：固定產品清冊與本案保留測試教會代碼，欄型或依賴無法解析即拒絕。外部父列僅允許
 合成 account、contact、登錄中且無憑證的 Channel。未使用現場資料、SQL、LINE 或金流。
 生命週期與驗證：每次建圖只擁有該案 SDK 請求資料，不接 SDK 或鎖。主鍵、請求及讀回位置由呼叫端
@@ -45,6 +45,36 @@ internal static class PhaseReadbackFixtures
         "new_surveyanswer" => "new_surveyid",
         _ => Tenant
     };
+
+    /// <summary>建構兩筆借用及各自的半小時鎖。場地和教會是同案前置；只有中間一格共用鍵。</summary>
+    internal static VenueRace OverlappingBookings(string code)
+    {
+        var graph = new Graph(Load("G3-0"), code);
+        var left = graph.Record("new_venuebooking", 0);
+        var right = graph.Record("new_venuebooking", 1);
+        var origin = new DateTime(2031, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        left["new_starton"] = origin;
+        left["new_endon"] = origin.AddHours(1);
+        right["new_starton"] = origin.AddMinutes(30);
+        right["new_endon"] = origin.AddMinutes(90);
+        var leftRows = new[] { left, Slot(left, "203101010800"), Slot(left, "203101010830") };
+        var rightRows = new[] { right, Slot(right, "203101010830"), Slot(right, "203101010900") };
+        return new VenueRace(graph.Ordered.ToArray(), leftRows, rightRows);
+    }
+
+    /// <summary>每一格都由本案借用獨立擁有主鍵，借用間的重疊只透過場地與時段替代鍵呈現。</summary>
+    private static Entity Slot(Entity booking, string slotKey)
+    {
+        var row = new Entity("new_venueslotlock", Guid.NewGuid());
+        row["new_name"] = "GS2-PhaseProbe-" + row.Id.ToString("N");
+        row["new_venueid"] = booking.GetAttributeValue<EntityReference>("new_venueid");
+        row["new_bookingid"] = booking.ToEntityReference();
+        row["new_slotkey"] = slotKey;
+        return row;
+    }
+
+    /// <summary>本案前置列與兩個獨立候選，依請求順序保存。唯有守門實機案例可送出 SDK 請求。</summary>
+    internal sealed record VenueRace(Entity[] Foundation, Entity[] Left, Entity[] Right);
 
     /// <summary>第 3 個業務候選與原案共享指定鍵，正向對照只在一個目標鍵欄不同。其他鍵不得一併碰撞。</summary>
     internal static Fixture Duplicate(SchemaDefinition schema, string table, SchemaKey key, string code)
@@ -107,7 +137,7 @@ internal static class PhaseReadbackFixtures
     }
 
     /// <summary>依父子順序向全新的交易加入 Create，輸入是本案合成列全集。</summary>
-    private static ExecuteTransactionRequest Create(Entity[] rows, bool returnResponses)
+    internal static ExecuteTransactionRequest Create(Entity[] rows, bool returnResponses)
     {
         var transaction = new ExecuteTransactionRequest { Requests = [], ReturnResponses = returnResponses };
         foreach (var row in rows) transaction.Requests.Add(new CreateRequest { Target = row });
