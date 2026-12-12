@@ -54,7 +54,7 @@ public sealed class D365CalendarWriteCapabilityTests
         {
             ["new_calendarevent"] = eventShape with
             {
-                Keys = [new D365CalendarAlternateKeyShape("new_ak_calendarevent", ["new_eventkey", "new_tenantid"], true)]
+                Keys = [new D365CalendarAlternateKeyShape("new_ak_calendarevent", ["new_tenantid", "new_eventkey"], true)]
             },
             ["new_eventreminder"] = reminderShape with
             {
@@ -201,7 +201,7 @@ public sealed class D365CalendarWriteCapabilityTests
                 ["new_sourceversion"] = "String", ["new_contactid"] = "Lookup"
             };
             var eventEntity = Entity("new_calendarevent", attrs,
-                new D365CalendarAlternateKeyShape("new_ak_calendarevent", ["new_tenantid", "new_eventkey"], true)) with
+                new D365CalendarAlternateKeyShape("new_ak_calendarevent", ["new_eventkey", "new_tenantid"], true)) with
             {
                 StringLengths = SourceStringLengths()
             };

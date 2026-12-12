@@ -31,8 +31,9 @@ internal sealed record D365CalendarAlternateKeyShape(string LogicalName, IReadOn
 /// <summary>G3-1 目前 Phase 11 結構與安全持久化所需候選的差異，不執行任何 D365 操作。</summary>
 internal static class D365CalendarSchemaCandidate
 {
+    // 既有鍵沿 goodshepherd20 已發布 SDK 欄序，不能用 schema 清單的宣告順序覆蓋。
     private static readonly D365CalendarAlternateKeyShape EventKey = new("new_ak_calendarevent",
-        Array.AsReadOnly(new[] { "new_tenantid", "new_eventkey" }), true);
+        Array.AsReadOnly(new[] { "new_eventkey", "new_tenantid" }), true);
     private static readonly D365CalendarAlternateKeyShape ReminderKey = new("new_ak_eventreminder",
         Array.AsReadOnly(new[] { "new_reminderkey" }), true);
 
