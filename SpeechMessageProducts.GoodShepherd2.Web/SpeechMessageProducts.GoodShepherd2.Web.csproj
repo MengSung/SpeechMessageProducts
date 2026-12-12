@@ -23,6 +23,7 @@
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
     <InternalsVisibleTo Include="SpeechMessageProducts.GoodShepherd2.Web.Tests" />
+    <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
     <ProjectReference Include="..\SpeechMessage.Assets\SpeechMessage.Assets.csproj" />
     <ProjectReference Include="..\SpeechMessage.Approvals\SpeechMessage.Approvals.csproj" />
     <ProjectReference Include="..\SpeechMessage.Hosting\SpeechMessage.Hosting.csproj" />
