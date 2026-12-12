@@ -3,10 +3,11 @@
  *
  * 目的與定位：保護 G3-4 D365 差勤 authority 的固定 goodshepherd20 連線邊界與 Published schema 先行閘門。
  * 主要流程：使用嚴格 IOrganizationService、固定 WhoAmI、合成 metadata、短期 Dataverse lease 與取消 token，
- * 驅動真實 D365LeaveAuthority；只驗證 schema 不符及預先取消時的最早拒絕邊界。
+ * 驅動真實 D365LeaveAuthority，並直接驗證 Lookup 雙端關聯投影；保護 schema 不符及預先取消時的最早拒絕邊界。
  * 使用邊界與不變條件：不連線 D365、不讀 User Secrets／機器環境、不呼叫 F9／F4／F5、不提交 ExecuteTransaction，
  * 並確認未呼叫業務 Account／案件資料讀取。測試組織識別只使用 goodshepherd20 核定常數。
- * 故障注入與資源生命週期：錯誤 Account ownership metadata 使 gate 立即失敗；預先取消必須在 Acquire 前退出。
+ * 故障注入與資源生命週期：錯誤 Account ownership、多目標 Lookup、缺失／重複／端點或正式關聯 ID 不符／級聯漂移 metadata 使 gate 拒絕；
+ * 預先取消必須在 Acquire 前退出。
  * 每例自行擁有 strict SDK、lease 與 manager，決定性斷言涵蓋 callback 零次、MarkFaulted／Dispose 次數及零業務 I/O。
  * 這些離線案例不代表 CR-A-012 Published readback、D365 transaction 上限或 LiveGS2 已完成。
  */
@@ -83,6 +84,48 @@ public sealed class D365LeaveAuthorityTests
         lease.Verify(value => value.Dispose(), Times.Never);
     }
 
+    /// <summary>Lookup 欄位只有單一、具正式 ID 且雙端目標一致的 Published 關聯時才接受明訂的刪除限制。</summary>
+    [Fact]
+    public void RequireLookupRelationship_ValidDualEndpointAndDeleteRestriction_Accepts()
+    {
+        var relationship = Relationship(CascadeType.Restrict);
+        var parent = ReferenceEntity([relationship]);
+
+        D365LeaveSchema.RequireLookupRelationship(parent, "new_leaveattachment", "new_tenantid", CascadeType.Restrict);
+    }
+
+    /// <summary>差勤 Lookup 必須只有核定目標，不能因另含第二個實體目標而繞過關聯端點檢查。</summary>
+    [Fact]
+    public void RequireLookup_MultipleTargets_Rejects()
+    {
+        Assert.Throws<LeavePersistenceContractException>(() => D365LeaveSchema.RequireLookup(
+            LookupEntity("account", "contact"), "new_tenantid", "account", required: true));
+        D365LeaveSchema.RequireLookup(LookupEntity("account"), "new_tenantid", "account", required: true);
+    }
+
+    /// <summary>缺失、重複、端點漂移或明訂刪除限制不符皆 fail closed，避免未核驗關聯啟用正式差勤寫入。</summary>
+    [Fact]
+    public void RequireLookupRelationship_UnverifiedOrDriftedRelationship_Rejects()
+    {
+        Assert.Throws<LeavePersistenceContractException>(() => D365LeaveSchema.RequireLookupRelationship(
+            ReferenceEntity([]), "new_leaveattachment", "new_tenantid", CascadeType.Restrict));
+        Assert.Throws<LeavePersistenceContractException>(() => D365LeaveSchema.RequireLookupRelationship(
+            ReferenceEntity([Relationship(CascadeType.Restrict), Relationship(CascadeType.Restrict)]),
+            "new_leaveattachment", "new_tenantid", CascadeType.Restrict));
+        Assert.Throws<LeavePersistenceContractException>(() => D365LeaveSchema.RequireLookupRelationship(
+            ReferenceEntity([Relationship(CascadeType.Restrict, referencedAttribute: "name")]),
+            "new_leaveattachment", "new_tenantid", CascadeType.Restrict));
+        Assert.Throws<LeavePersistenceContractException>(() => D365LeaveSchema.RequireLookupRelationship(
+            ReferenceEntity([Relationship(CascadeType.Restrict, referencedEntity: "contact")]),
+            "new_leaveattachment", "new_tenantid", CascadeType.Restrict));
+        Assert.Throws<LeavePersistenceContractException>(() => D365LeaveSchema.RequireLookupRelationship(
+            ReferenceEntity([Relationship(CascadeType.Restrict, relationshipId: Guid.Empty)]),
+            "new_leaveattachment", "new_tenantid", CascadeType.Restrict));
+        Assert.Throws<LeavePersistenceContractException>(() => D365LeaveSchema.RequireLookupRelationship(
+            ReferenceEntity([Relationship(CascadeType.Cascade)]),
+            "new_leaveattachment", "new_tenantid", CascadeType.Restrict));
+    }
+
     /// <summary>只建立使用 synthetic service 的 authority，管理器與服務生命週期由單一測試案例擁有。</summary>
     private static D365LeaveAuthority CreateAuthority(IDataverseConnectionManager manager)
     {
@@ -135,4 +178,40 @@ public sealed class D365LeaveAuthorityTests
     /// <summary>SDK 以 getter-only metadata 屬性表達欄位定義，測試僅對合成物件寫入指定值。</summary>
     private static void SetMetadata(object target, string propertyName, object value) =>
         target.GetType().GetProperty(propertyName)!.SetValue(target, value);
+
+    /// <summary>建立只含 Account 主鍵及參照端關聯的合成 metadata，不讀取其他組織或業務資料。</summary>
+    private static EntityMetadata ReferenceEntity(OneToManyRelationshipMetadata[] relationships)
+    {
+        var metadata = new EntityMetadata { LogicalName = "account" };
+        SetMetadata(metadata, nameof(EntityMetadata.PrimaryIdAttribute), "accountid");
+        SetMetadata(metadata, nameof(EntityMetadata.OneToManyRelationships), relationships);
+        return metadata;
+    }
+
+    /// <summary>建立具有明確必填等級與指定目標集合的合成 Lookup 欄位。</summary>
+    private static EntityMetadata LookupEntity(params string[] targets)
+    {
+        var lookup = new LookupAttributeMetadata
+        {
+            LogicalName = "new_tenantid",
+            Targets = targets,
+            RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.ApplicationRequired)
+        };
+        var metadata = new EntityMetadata { LogicalName = "new_leaveattachment" };
+        SetMetadata(metadata, nameof(EntityMetadata.Attributes), new AttributeMetadata[] { lookup });
+        return metadata;
+    }
+
+    /// <summary>建立具正式關聯身份的合成一對多 metadata，供級聯／雙端故障向量使用。</summary>
+    private static OneToManyRelationshipMetadata Relationship(CascadeType delete,
+        string referencedAttribute = "accountid", string referencedEntity = "account", Guid? relationshipId = null) => new()
+    {
+        MetadataId = relationshipId ?? Guid.Parse("33333333-3333-4333-8333-333333333333"),
+        SchemaName = "account_new_leaveattachment_new_tenantid",
+        ReferencingEntity = "new_leaveattachment",
+        ReferencingAttribute = "new_tenantid",
+        ReferencedEntity = referencedEntity,
+        ReferencedAttribute = referencedAttribute,
+        CascadeConfiguration = new CascadeConfiguration { Delete = delete }
+    };
 }
