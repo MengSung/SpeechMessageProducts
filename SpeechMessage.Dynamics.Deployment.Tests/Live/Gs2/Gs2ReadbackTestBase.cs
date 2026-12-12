@@ -14,7 +14,7 @@
 不讀取正式使用者資料、LINE 或金流。失敗輸出只含核定組織、測試階段、例外類型及 SDK 數字錯誤碼，不讀取 fault 本文。
 資源擁有權：每案擁有取消來源、鎖與組態、SDK 租約，依取得反序釋放。WSDL 探索與每次 SDK
 傳輸最多十分鐘，整個案例以十二分鐘期限排空；已開始的同步 SDK 呼叫完成才釋放租約。
-沒有重試寫入、任務或長期快取。持久證據只含合成標記與穩定主鍵，供案例中斷後精確查核。
+場地雙交易由專用部分類別管理兩個獨立 writer 租約並在清理前排空。不重試寫入，無長期快取。持久證據只含合成標記與穩定主鍵，供案例中斷後精確查核。
 失敗處理與驗證：資料交易內包含所有新建及反序刪除，已知交易失敗由伺服器回滾；
 無論回應如何均做獨立、限時精確主鍵確認，並保留原始失敗類型。不對期限後可能才到達
 的交易重送或接管刪除。缺鎖、錯組織、舊列相撞、候選殘留及證據寫入故障全部拒絕。
@@ -98,11 +98,7 @@ internal sealed partial class Gs2ReadbackTestBase
             ProductionGuard.VerifyServer(client, target, deadline.Token);
             if (workPackage != "G1-0b")
             {
-                var identity = client.Execute(new Microsoft.Crm.Sdk.Messages.RetrieveCurrentOrganizationRequest())
-                    as Microsoft.Crm.Sdk.Messages.RetrieveCurrentOrganizationResponse;
-                Require(identity?.Detail?.UniqueName == "goodshepherd20" &&
-                    identity.Detail.OrganizationId == new Guid("ec4d281b-bbe7-f111-8cce-00155d007916"), "goodshepherd20 copy identity");
-                deadline.Token.ThrowIfCancellationRequested();
+                VerifyFixedCopyIdentity(client, deadline.Token);
             }
             stage = "data contract";
             test(new Gs2ReadbackTestBase(client, Path.Combine(organizationRoot, "gs2-" + workPackage.ToLowerInvariant() + "-data"), deadline.Token));
@@ -116,6 +112,17 @@ internal sealed partial class Gs2ReadbackTestBase
             var target = organization == OrganizationName ? organization : "unknown";
             throw new InvalidOperationException($"{(IsSupportedWorkPackage(workPackage) ? workPackage : "G1-0b")} {target} failed at {stage} ({failure.GetType().Name}).{detail}");
         }
+    }
+
+    /// <summary>額外查核測試複本的固定 GUID。每一獨立 SDK 租約均須以自身正式回應通過此關卡。</summary>
+    private static void VerifyFixedCopyIdentity(IOrganizationService sdk, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var identity = sdk.Execute(new Microsoft.Crm.Sdk.Messages.RetrieveCurrentOrganizationRequest())
+            as Microsoft.Crm.Sdk.Messages.RetrieveCurrentOrganizationResponse;
+        Require(identity?.Detail?.UniqueName == OrganizationName &&
+            identity.Detail.OrganizationId == new Guid("ec4d281b-bbe7-f111-8cce-00155d007916"), "goodshepherd20 copy identity");
+        ct.ThrowIfCancellationRequested();
     }
 
     /// <summary>固定可由此基底使用的測試工作包；環境變數只能選取既有範圍，不能增加新組織。</summary>
@@ -603,20 +610,22 @@ internal sealed partial class Gs2ReadbackTestBase
         foreach (var group in candidates.GroupBy(candidate => candidate.LogicalName, StringComparer.Ordinal))
         {
             ct.ThrowIfCancellationRequested();
-            var exemplar = group.First();
             var markerAttribute = CandidateMarkerAttribute(group.Key);
             var scopeAttribute = CandidateScopeAttribute(group.Key);
             var query = ExactIds(group.Key, group.Key + "id", group.Select(candidate => candidate.Id),
-                markerAttribute, scopeAttribute);
+                [markerAttribute, scopeAttribute, .. ExtraCandidateScopeAttributes(group.Key)]);
             var rows = service.RetrieveMultiple(query);
             ct.ThrowIfCancellationRequested();
-            Require(!rows.MoreRecords && rows.Entities.Count <= group.Count(), "candidate presence result bounds");
+            Require(!rows.MoreRecords && rows.Entities.Count <= group.Count() &&
+                rows.Entities.Select(row => row.Id).Distinct().Count() == rows.Entities.Count, "candidate presence result bounds");
             foreach (var row in rows.Entities)
             {
                 var expected = group.SingleOrDefault(candidate => candidate.Id == row.Id);
                 Require(expected is not null && row.LogicalName == group.Key &&
                     row.GetAttributeValue<string>(markerAttribute) == expected.GetAttributeValue<string>(markerAttribute) &&
-                    SameCandidateScope(expected, row, scopeAttribute), "candidate presence identity");
+                    SameCandidateScope(expected, row, scopeAttribute) &&
+                    ExtraCandidateScopeAttributes(group.Key).All(attribute => SameCandidateScope(expected, row, attribute)),
+                    "candidate presence identity");
                 present.Add(row.ToEntityReference());
             }
         }
@@ -628,7 +637,7 @@ internal sealed partial class Gs2ReadbackTestBase
     {
         "account" => "name",
         "contact" => "lastname",
-        "new_caretask" or "new_greetinglog" => "new_name",
+        "new_caretask" or "new_greetinglog" or "new_venue" or "new_venuebooking" or "new_venueslotlock" => "new_name",
         _ => throw new ReadbackFailure("candidate entity allowlist")
     };
 
@@ -650,8 +659,17 @@ internal sealed partial class Gs2ReadbackTestBase
     {
         "account" => "new_tenantcode",
         "contact" => "parentcustomerid",
-        "new_caretask" or "new_greetinglog" => "new_tenantid",
+        "new_caretask" or "new_greetinglog" or "new_venue" or "new_venuebooking" => "new_tenantid",
+        "new_venueslotlock" => "new_venueid",
         _ => throw new ReadbackFailure("candidate entity allowlist")
+    };
+
+    /// <summary>場地案例同時核對直接父列及時段鍵，避免清理指向另一原案或時段的資料。</summary>
+    private static string[] ExtraCandidateScopeAttributes(string entity) => entity switch
+    {
+        "new_venuebooking" => ["new_venueid"],
+        "new_venueslotlock" => ["new_bookingid", "new_slotkey"],
+        _ => []
     };
 
     /// <summary>以既有 CLI 安全投影輸出 SDK 數字碼及 ExecuteTransaction 請求索引，不含 fault 本文。</summary>

@@ -3,14 +3,17 @@
 
 目的與定位：離線驗證 G3／G4／G5 的交易驗收夾具，確認清冊每把鍵都有唯一、可辨識的故障注入點。
 主要流程：各固定清冊逐鍵、逐表建立合成資料，核對所有 Lookup 同案前置、目標鍵相等與非目標鍵不同，
-以及交易內的精確反序清理。另驗雙教會的兩個原主鍵讀回和故障索引的拒絕判定。
+以及交易內的精確反序清理。另驗雙教會的兩個原主鍵讀回、故障索引及場地雙交易的同時段鍵。
 使用邊界與維護：只讀版本庫清冊，無 SDK 連線、D365 寫入、鎖與外部服務。一次測試持有自己的純值圖及
 SDK 請求模型，返回後即可釋放，不持久化主鍵。這些斷言不是服務端拒絕或實機資源讀回。
 */
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.ServiceModel;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
@@ -117,6 +120,110 @@ public sealed class PhaseReadbackFixtureTests
         var fault = new ExecuteTransactionFault { Message = text, FaultedRequestIndex = actualIndex };
         Assert.Equal(accepted, PhaseDataReadbackTests.IsRequiredScopeFault(new FaultException<OrganizationServiceFault>(fault),
             4, "new_tenantid"));
+    }
+
+    /// <summary>兩個候選分享教會與場地且只有一格重疊；不存在共用主鍵或自清交易，讓鍵由服務端仲裁。</summary>
+    [Fact]
+    public void VenueRace_CandidatesShareOnlyOneSlotKey()
+    {
+        var fixture = PhaseReadbackFixtures.OverlappingBookings("g301");
+        Assert.Collection(fixture.Foundation, row => Assert.Equal("account", row.LogicalName),
+            row => Assert.Equal("new_venue", row.LogicalName));
+        Assert.Equal(8, fixture.Foundation.Concat(fixture.Left).Concat(fixture.Right).Select(row => row.Id).Distinct().Count());
+        var venue = fixture.Foundation[1].Id;
+        var tenant = fixture.Foundation[0].Id;
+        foreach (var rows in new[] { fixture.Left, fixture.Right })
+        {
+            Assert.Collection(rows, row => Assert.Equal("new_venuebooking", row.LogicalName),
+                row => Assert.Equal("new_venueslotlock", row.LogicalName),
+                row => Assert.Equal("new_venueslotlock", row.LogicalName));
+            Assert.Equal(tenant, rows[0].GetAttributeValue<EntityReference>("new_tenantid").Id);
+            Assert.All(rows, row => Assert.Equal(venue, row.GetAttributeValue<EntityReference>("new_venueid").Id));
+            Assert.All(rows.Skip(1), row => Assert.Equal(rows[0].Id, row.GetAttributeValue<EntityReference>("new_bookingid").Id));
+        }
+        Assert.Equal(fixture.Right[0].GetAttributeValue<DateTime>("new_starton").AddMinutes(30),
+            fixture.Left[0].GetAttributeValue<DateTime>("new_endon"));
+        Assert.Equal("203101010830", Assert.Single(fixture.Left.Skip(1).Select(row => row.GetAttributeValue<string>("new_slotkey"))
+            .Intersect(fixture.Right.Skip(1).Select(row => row.GetAttributeValue<string>("new_slotkey")), StringComparer.Ordinal)));
+    }
+
+    /// <summary>注入完整、被調換主鍵及遺失訊息的回覆。本地模型僅據原本請求與完整正式主鍵接受提交。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void VenueRace_RequiresAllOriginalCreateResponses(bool wrongId)
+    {
+        var rows = PhaseReadbackFixtures.OverlappingBookings("g301").Left;
+        var sends = 0;
+        var result = VenueSlotRace.Send(request =>
+        {
+            sends++;
+            var transaction = Assert.IsType<ExecuteTransactionRequest>(request);
+            Assert.True(transaction.ReturnResponses);
+            Assert.Equal(rows.Select(row => row.Id), transaction.Requests.Cast<CreateRequest>().Select(item => item.Target.Id));
+            return CreateReply(rows, wrongId);
+        }, rows, 2);
+
+        Assert.Equal(1, sends);
+        Assert.Equal(wrongId ? VenueSlotRace.Result.Unknown : VenueSlotRace.Result.Committed, result);
+    }
+
+    /// <summary>注入同格交易拒絕、不同索引與連線逾時。只有同格拒絕可搭配另一方確認成功。</summary>
+    [Fact]
+    public void VenueRace_NeverTreatsWrongRequestOrLostReplyAsExpectedConflict()
+    {
+        var rows = PhaseReadbackFixtures.OverlappingBookings("g301").Right;
+        var fault = new FaultException<OrganizationServiceFault>(
+            new ExecuteTransactionFault { ErrorCode = unchecked((int)0x80060892), FaultedRequestIndex = 1 });
+        var loss = VenueSlotRace.Send(_ => throw fault, rows, 1);
+        Assert.Equal(VenueSlotRace.Result.OverlapRejected, loss);
+        Assert.Equal(0, VenueSlotRace.Winner(VenueSlotRace.Result.Committed, loss));
+        Assert.Equal(1, VenueSlotRace.Winner(loss, VenueSlotRace.Result.Committed));
+        Assert.Throws<FaultException<OrganizationServiceFault>>(() => VenueSlotRace.Send(_ => throw fault, rows, 2));
+        Assert.Throws<TimeoutException>(() => VenueSlotRace.Send(_ => throw new TimeoutException(), rows, 1));
+        Assert.Throws<InvalidDataException>(() => VenueSlotRace.Winner(VenueSlotRace.Result.Unknown, loss));
+        Assert.Throws<InvalidDataException>(() => VenueSlotRace.Winner(VenueSlotRace.Result.Committed, VenueSlotRace.Result.Committed));
+        Assert.Throws<InvalidDataException>(() => VenueSlotRace.Winner(loss, loss));
+    }
+
+    /// <summary>兩個假傳輸各自阻塞到對方已送達，證明共用派送器可重疊且兩方完成後才交還。</summary>
+    [Fact]
+    public async Task VenueRace_SendsBothContendersAndDrainsBeforeReturning()
+    {
+        var fixture = PhaseReadbackFixtures.OverlappingBookings("g301");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var transport = new Barrier(2);
+        var completed = 0;
+        var outcomes = await VenueSlotRace.RunPairAsync(fixture, request => Respond(request, fixture.Left, true),
+            request => Respond(request, fixture.Right, false), TimeSpan.FromSeconds(5), deadline.Token);
+
+        Assert.Equal(2, completed);
+        Assert.Equal(0, VenueSlotRace.Winner(outcomes[0], outcomes[1]));
+
+        OrganizationResponse Respond(OrganizationRequest request, Entity[] rows, bool wins)
+        {
+            var actual = Assert.IsType<ExecuteTransactionRequest>(request).Requests.Cast<CreateRequest>();
+            Assert.Equal(rows.Select(row => row.Id), actual.Select(create => create.Target.Id));
+            Assert.True(transport.SignalAndWait(TimeSpan.FromSeconds(5), deadline.Token));
+            Interlocked.Increment(ref completed);
+            if (!wins)
+                throw new FaultException<OrganizationServiceFault>(
+                    new ExecuteTransactionFault { ErrorCode = unchecked((int)0x80060892), FaultedRequestIndex = 1 });
+            return CreateReply(rows);
+        }
+    }
+
+    /// <summary>依傳入順序建立合成交易回覆，可注入錯主鍵而不改動原本候選。</summary>
+    private static ExecuteTransactionResponse CreateReply(Entity[] rows, bool wrongId = false)
+    {
+        var responses = new OrganizationResponseCollection();
+        for (var index = 0; index < rows.Length; index++)
+        {
+            var created = new CreateResponse();
+            created.Results["id"] = wrongId && index == 0 ? rows[1].Id : rows[index].Id;
+            responses.Add(created);
+        }
+        return new ExecuteTransactionResponse { Results = { ["Responses"] = responses } };
     }
 
     /// <summary>驗整個圖的有界生命週期，所有實體參照已在同案先建立且主鍵不重複。</summary>
