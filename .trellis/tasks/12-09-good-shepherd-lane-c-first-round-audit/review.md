@@ -165,3 +165,11 @@ STOP-002 維持待處理。兩單前後匯出、操作鎖範圍與失敗證據�
 
 - CR-A-011 在 goodshepherd20 的新 Lookup request 帶 `IsAuditEnabled=true`，但 Published metadata 讀回為 false。依 Microsoft SDK 文件，Lookup 建立走 `CreateOneToManyRequest`，既有欄位定義變更走 `UpdateAttributeRequest`。此變更單禁止 Update，因此 CR-B-009／CR-B-014 的含 Lookup 部分沒有可用的只新增補正路徑，維持未 apply。
 - 此為工具／服務端限制查核，不放寬欄級 Audit，也不重播 D365 寫入。CR-B-010 等不受此 Lookup 缺口影響的變更單照佇列續行。外部雙模型審查仍因供應商額度不足未完成。
+
+
+## 2026-12-12 18:30 Asia/Taipei (UTC+08:00)｜GS-D8 v2 parser 本機覆核
+
+- 核對 `leave-types.json` v2 九筆資料與 parser 的版本／規則差異，保留 v1 不同資料版次的相容契約；v2 來源版次、日期、共同員工選取欄、允許的頂層規則欄、額度單位及法規來源清單皆有拒絕閘門。暫定 v2 規則仍映射為 `PendingChurchConfirmation`，不代表法規內容已獨立核實或任何教會已生效。
+- 經共用安全入口全跑 Core.Tests，net10.0 與 net48 各 1,092／1,092 通過、0 失敗、0 略過。文件說明 3,359／0，`git diff --check` 與 C# UTF-8 無 BOM／CRLF 位元組檢查通過。
+- 合批每項來源 CR 編號要求已記入 `D365變更單.md`。目前計畫型別仍只有單一 `SchemaDefinition.ChangeOrderId`，尚無多變更單合批後的逐項來源映射，因此是解除 STOP-002 後任何合批 apply 前必須完成的離線能力。正式組織仍按 02 §7 逐張完整流程。
+- 外部雙模型審查因供應商額度不足未完成；本段為本機覆核，未標示為雙模型審查通過。STOP-002 仍待決，無 D365 寫入或整合。
