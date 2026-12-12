@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 
-目的與定位：本檔是 G1-0b、G1-8、G2-0 與 G2-2 資料讀回測試的實機執行層，將固定測試組織、協作鎖、
+目的與定位：本檔是 G1 至 G5 結構批次及其資料讀回測試的實機執行層，將固定測試組織、協作鎖、
 部署 SDK 租約、精確資料識別與操作證據集中在同一個有界案例內。
 主要功能與流程：先檢查 opt-in 及目標白名單，再以只讀控制代碼核對線 C 的 D365
 鎖，借用既有部署組態與組織寫入鎖；連線後先驗證伺服器身分，再進行已發布 metadata
@@ -43,6 +43,8 @@ internal sealed partial class Gs2ReadbackTestBase
     /// <summary>G1-0b、G2-0 經使用者核定的讀回組織，不接受其他測試複本。</summary>
     internal const string OrganizationName = "goodshepherd20";
 
+    // G3 差勤及服事的最深測試圖有多層父資料。仍只允許單案最少必要的合成列與有界請求。
+    private const int MaximumPhaseCandidates = 12;
     private static readonly TimeSpan TransportTimeout = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan CaseTimeout = TimeSpan.FromMinutes(12);
     private static readonly TimeSpan VerificationTimeout = TimeSpan.FromMinutes(1);
@@ -68,7 +70,7 @@ internal sealed partial class Gs2ReadbackTestBase
         try
         {
             Require(organization == OrganizationName, "organization allowlist");
-            Require(workPackage is "G1-0b" or "G1-7" or "G1-8" or "G2-0" or "G2-2" &&
+            Require(IsSupportedWorkPackage(workPackage) &&
                 Environment.GetEnvironmentVariable("GS2_D365_READBACK") == workPackage, "opt-in");
             using var deadline = new CancellationTokenSource(CaseTimeout);
             var common = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage");
@@ -94,7 +96,7 @@ internal sealed partial class Gs2ReadbackTestBase
                 throw new InvalidDataException("Approved on-premises SDK client required.");
             client.Timeout = TransportTimeout;
             ProductionGuard.VerifyServer(client, target, deadline.Token);
-            if (workPackage is "G1-7" or "G1-8" or "G2-0" or "G2-2")
+            if (workPackage != "G1-0b")
             {
                 var identity = client.Execute(new Microsoft.Crm.Sdk.Messages.RetrieveCurrentOrganizationRequest())
                     as Microsoft.Crm.Sdk.Messages.RetrieveCurrentOrganizationResponse;
@@ -112,9 +114,13 @@ internal sealed partial class Gs2ReadbackTestBase
             // SDK 設定與錯誤本文可能含秘密；只帶本檔常數及實際例外型別。
             var detail = failure is ReadbackFailure mismatch ? " " + mismatch.Message : "";
             var target = organization == OrganizationName ? organization : "unknown";
-            throw new InvalidOperationException($"{(workPackage is "G1-7" or "G1-8" or "G2-0" or "G2-2" ? workPackage : "G1-0b")} {target} failed at {stage} ({failure.GetType().Name}).{detail}");
+            throw new InvalidOperationException($"{(IsSupportedWorkPackage(workPackage) ? workPackage : "G1-0b")} {target} failed at {stage} ({failure.GetType().Name}).{detail}");
         }
     }
+
+    /// <summary>固定可由此基底使用的測試工作包；環境變數只能選取既有範圍，不能增加新組織。</summary>
+    private static bool IsSupportedWorkPackage(string value) =>
+        value is "G1-0b" or "G1-7" or "G1-8" or "G2-0" or "G2-2" or "G3-0" or "G4-0" or "G5-0";
 
     /// <summary>核對已發布實體及 metadata ID；請求只涵蓋本案的一個固定邏輯名稱。</summary>
     internal EntityMetadata ReadMetadata(string logicalName)
@@ -310,9 +316,12 @@ internal sealed partial class Gs2ReadbackTestBase
 
     /// <summary>先檢查候選主鍵及寫前證據，送出一次自清理 SDK 交易；終態確認有獨立時間預算且永不重送寫入。</summary>
     internal void ExecuteSelfCleaning(IReadOnlyList<Entity> candidates, ExecuteTransactionRequest transaction,
-        Action<OrganizationResponse> inspectSuccess, Func<Exception, bool>? acceptExpectedRollback = null)
+        Action<OrganizationResponse> inspectSuccess, Func<Exception, bool>? acceptExpectedRollback = null, bool extendedPhaseFixture = false)
     {
-        Require(candidates.Count is >= 1 and <= 6 && transaction.Requests.Count is >= 2 and <= 16 &&
+        var maxCandidates = extendedPhaseFixture ? MaximumPhaseCandidates : 6;
+        var maxRequests = extendedPhaseFixture ? MaximumPhaseCandidates * 2 + 1 : 16;
+        Require(candidates.Count >= 1 && candidates.Count <= maxCandidates &&
+            transaction.Requests.Count >= 2 && transaction.Requests.Count <= maxRequests &&
             candidates.All(row => row.Id != Guid.Empty) &&
             candidates.Select(row => row.Id).Distinct().Count() == candidates.Count, "transaction fixture budget");
         RequireAbsent(candidates, cancellationToken);
