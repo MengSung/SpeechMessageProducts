@@ -1,7 +1,7 @@
 """檔案整體說明
 
-目的與定位：使用暫存空方案執行 dotnet test 的真實 VSTest 入口，同一組參數走與產品方案相同的 MSBuild solution target。逐項移除核定排除條件或插入覆寫，斷言子程序拒絕並帶固定錯誤代碼。
-測試範圍：空方案沒有任何產品專案、D365 SDK、測試帳號、外部網路或資料；只比較退出碼與診斷，並保留核定一般篩選及核定 LiveGS2 工作包。
+目的與定位：用暫存空方案與僅列舉測試的部署專案驗證 dotnet test 真實 VSTest 入口，同一組參數走與產品方案相同的 MSBuild solution target。逐項移除核定排除條件或插入覆寫，斷言子程序拒絕並帶固定錯誤代碼。
+測試範圍：空方案沒有產品或外部連線；部署專案一律只列舉，即使守門失效也不執行測試本文。驗證退出碼、固定診斷及定向選擇，保留核定 LiveGS2 工作包。
 生命週期：每次進程由 unittest 直接擁有，限時結束。TemporaryDirectory 持有唯一合成輸入，完成或例外後都回收，無共享組態、秘密或產品資料。
 """
 
@@ -14,6 +14,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 TARGETS = ROOT / "Directory.Solution.targets"
+DEPLOYMENT = ROOT / "SpeechMessage.Dynamics.Deployment.Tests/SpeechMessage.Dynamics.Deployment.Tests.csproj"
 PLAN = ROOT / "文件/規劃設計書/產品規劃書/好牧人2.0/實作計畫-好牧人2.0-1.0/02_三條線操作說明.md"
 
 
@@ -37,10 +38,10 @@ class SolutionTestFilterTests(unittest.TestCase):
             PLAN.read_text(encoding="utf-8-sig"),
         ).group(1)
 
-    def run_filter(self, *arguments):
-        """只允許空方案的列舉命令。逾時時 subprocess 回收直接擁有的進程。"""
+    def run_filter(self, *arguments, project=None):
+        """命令只列舉，不執行本文。逾時時 subprocess 回收直接擁有的進程。"""
         return subprocess.run(
-            ["dotnet", "test", str(self.solution), "--no-build", "--list-tests", *arguments],
+            ["dotnet", "test", str(project or self.solution), "--no-build", "--list-tests", *arguments],
             cwd=self.root,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -62,6 +63,36 @@ class SolutionTestFilterTests(unittest.TestCase):
                 result = self.run_filter(*arguments)
                 self.assertNotEqual(0, result.returncode)
                 self.assertIn("GS2TEST001", result.stdout)
+
+    def test_deployment_project_refuses_misnamed_and_incomplete_filters(self):
+        """重播誤用 TestCategory、缺一類、單獨定向及覆寫；守門須先於測試派送。"""
+        for value in (self.filter.replace("Category", "TestCategory"),
+                      self.filter.replace("&Category!=Live3P", ""),
+                      "FullyQualifiedName~SchemaAddOnlyScopeTests",
+                      self.filter + "|Category=Live3P"):
+            with self.subTest(value=value):
+                result = self.run_filter("--filter", value, project=DEPLOYMENT)
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn("GS2TEST002", result.stdout)
+        result = self.run_filter("--filter", self.filter, "--", "RunConfiguration.TestCaseFilter=Category=Live3P",
+                                 project=DEPLOYMENT)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("GS2TEST002", result.stdout)
+        settings = self.root / "override.runsettings"
+        settings.write_text("<RunSettings><RunConfiguration><TestCaseFilter>Category=Live3P</TestCaseFilter>"
+                            "</RunConfiguration></RunSettings>", encoding="utf-8")
+        result = self.run_filter("--filter", self.filter, "--settings", str(settings), project=DEPLOYMENT)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("GS2TEST002", result.stdout)
+
+    def test_deployment_project_admits_scoped_offline_and_readback_selection(self):
+        """只列舉單一合成案例或單一工作包，確保新版守門保留正式可用入口。"""
+        for value in ("FullyQualifiedName~SchemaAddOnlyScopeTests&" + self.filter,
+                      "Category=LiveGS2&Kind=D365Readback&WP=G3-0"):
+            with self.subTest(value=value):
+                result = self.run_filter("--filter", value, project=DEPLOYMENT)
+                self.assertEqual(0, result.returncode, result.stdout)
+                self.assertNotIn("GS2TEST002", result.stdout)
 
     def test_plan_offline_and_explicit_package_filters_are_allowed(self):
         """保留 02 §4 的離線模式和只含單一工作包的 LiveGS2 模式。"""
