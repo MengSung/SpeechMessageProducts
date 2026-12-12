@@ -67,7 +67,10 @@ internal static class F12ReservationProjection
             Required<string>(source, "new_applicationversion"), Required<string>(source, "new_code"));
         var authorization = new F12Authorization("goodshepherd20", OrganizationId,
             RequireGuid(source, "new_operatorguid"), RequireGuid(source, "new_roundguid"), purpose == 1,
-            purpose == 1 ? scope.Code : null);
+            purpose == 1 ? scope.Code : null)
+        {
+            IsStressRound = purpose == 1 && F12Authorization.IsStressCode(scope.Code)
+        };
         var create = ReadOperation(source, "new_createoperation", "new_createexpectedgeneration");
         var cleanup = ReadOperation(source, "new_cleanupoperation", "new_cleanupexpectedgeneration");
         var accountId = Optional<GuidText>(source, "new_accountguid", ParseGuidValue);
@@ -148,16 +151,11 @@ internal static class F12ReservationProjection
         Require(auth.OrganizationId == OrganizationId && auth.OrganizationName == "goodshepherd20" &&
             auth.Operator != Guid.Empty && auth.Round != Guid.Empty && scope.ApplicationId != Guid.Empty &&
             !string.IsNullOrWhiteSpace(scope.ApplicationVersion) && scope.ApplicationVersion.Length <= 128 &&
-            code is { Length: 4 } && code[0] == 'g' && code[1] is >= '0' and <= '9' &&
-            code[2] is >= '0' and <= '9' && code[3] is >= '0' and <= '9' &&
+            auth.AllowsCode(code) &&
             row.Id != Guid.Empty && row.ReserveOperation != Guid.Empty &&
             row.ClockEpoch > 0 && row.Generation >= 0 && row.LastUtc.Kind == DateTimeKind.Utc &&
             row.ExpiresUtc.Kind == DateTimeKind.Utc && row.LastUtc < row.ExpiresUtc &&
             (int)row.State is >= (int)F12State.Reserved and <= (int)F12State.Retired);
-        var number = (code![1] - '0') * 100 + (code[2] - '0') * 10 + code[3] - '0';
-        Require(auth.IsRehearsal
-            ? number is >= 1 and <= 49 && auth.RehearsalCode == code
-            : number is >= 101 and <= 199 && auth.RehearsalCode is null);
 
         var account = row.Account;
         if (account is not null)

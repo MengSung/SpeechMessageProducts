@@ -13,10 +13,31 @@ namespace SpeechMessage.Dynamics.Platform.Plugins.F12;
 /// <param name="OrganizationId">平台權威組織主鍵。</param>
 /// <param name="Operator">從平台執行上下文與角色檢查導出的原操作者範圍。</param>
 /// <param name="Round">伺服器核定的回合主鍵。</param>
-/// <param name="IsRehearsal">是否為 M2 核定用途，否則使用線 A 的專用測試範圍。</param>
-/// <param name="RehearsalCode">M2 當輪正式清冊唯一代碼，其他用途必須缺省。</param>
+/// <param name="IsRehearsal">是否為一般或壓力彩排核定用途，否則使用線 A 的專用測試範圍。</param>
+/// <param name="RehearsalCode">本案當輪正式清冊唯一代碼，其他用途必須缺省。</param>
 internal sealed record F12Authorization(string OrganizationName, Guid OrganizationId,
-    Guid Operator, Guid Round, bool IsRehearsal, string? RehearsalCode);
+    Guid Operator, Guid Round, bool IsRehearsal, string? RehearsalCode)
+{
+    /// <summary>伺服器清冊明確核定的壓力彩排才可進入二十碼專區。一般彩排及線 A 預設關閉。</summary>
+    internal bool IsStressRound { get; init; }
+
+    /// <summary>代碼形狀與用途同時核對，父命令與持久化投影共用同一判斷。伺服器仍須另核原案與回合。</summary>
+    internal bool AllowsCode(string code)
+    {
+        if (code is not { Length: 4 } || code[0] != 'g' || code[1] is < '0' or > '9' ||
+            code[2] is < '0' or > '9' || code[3] is < '0' or > '9')
+            return false;
+        var number = (code[1] - '0') * 100 + (code[2] - '0') * 10 + code[3] - '0';
+        if (!IsRehearsal)
+            return !IsStressRound && RehearsalCode is null && number is >= 101 and <= 199;
+        return RehearsalCode == code && (IsStressRound ? IsStressCode(code) : number is >= 1 and <= 49);
+    }
+
+    /// <summary>彩排用途內以互斥碼段重建持久列的子類別，呼叫端仍須比對當輪獨立授權。</summary>
+    internal static bool IsStressCode(string code) =>
+        code is { Length: 4 } && code[0] == 'g' && code[1] == '0' &&
+        code[2] is '5' or '6' && code[3] is >= '0' and <= '9';
+}
 
 /// <summary>限制建戶的原始業務身分。任一欄位變動均不得讀回其他案件或版本的提交。</summary>
 /// <param name="ApplicationId">原 new_tenantapplication 正式 GUID。</param>
