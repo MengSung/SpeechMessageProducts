@@ -3,13 +3,14 @@
  *
  * 目的與定位：提供 G3-0 測試教會種子的唯讀盤點與 goodshepherd20 實機執行入口，只接受線 C 固定測試教會代碼。
  * 主要流程：嚴格解析命令、持有 G3-0 D365 環境鎖與組織鎖、確認伺服器及測試 Account、驗四把 Active key；
- * 盤點命令只查詢及輸出逐鍵回執，寫入命令則依同教會已發布列建立只 Create 的單一交易，之後重新查詢並逐欄驗證 95 個穩定替代鍵。
+ * 盤點命令只查詢及輸出逐鍵回執，寫入命令則依同教會已發布列執行只 Create 的單一交易，先保存交易回覆的正式識別，之後重新查詢並以主鍵及欄值逐筆驗證 95 個穩定替代鍵。
  * 使用邊界與維護：SDK lease、寫鎖、取消期限及查詢快照只由本次命令持有；資料查詢依唯一 Account GUID 限定，最多收取 400 列，資源反序釋放。
  * 失敗行為：拒絕非測試組織／教會、欄鍵或清冊漂移、重複身份、既有種子值修改及 transaction 回應不完整；未知結果不重送，重跑須先依鍵讀回。
  * 驗證：離線 Create plan 測試不連線；LiveGS2 與實際命令成功回執才可證明 D365 種子已寫入及讀回。
  */
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -108,19 +109,27 @@ internal static class Gs2SeedDeployment
                     batch.ReadbackCount,
                     ExpectedIdentities = batch.VerifiedRows.Select(row => new { row.Entity, row.SeedIdentity }).ToArray()
                 });
+                var expectedIdentities = batch.VerifiedRows;
                 if (batch.CreateCount != 0)
                 {
                     deadline.Token.ThrowIfCancellationRequested();
                     var response = lease.Service.Execute(batch.Transaction) as ExecuteTransactionResponse;
-                    if (response?.Responses.Count != batch.CreateCount || response.Responses.Any(item => item is not CreateResponse create || create.id == Guid.Empty))
-                        throw new InvalidDataException("The G3 seed transaction returned an incomplete create response.");
+                    expectedIdentities = BindCreatedIdentities(batch, response);
+                    _ = SchemaFiles.WriteNew(operationRoot, "seed-gs2-submitted.json", new
+                    {
+                        Organization = target.Name,
+                        OrganizationId = Goodshepherd20Id,
+                        TenantId = account.Id,
+                        Rows = expectedIdentities
+                    });
                 }
 
                 deadline.Token.ThrowIfCancellationRequested();
                 var after = ReadTenantRows(lease.Service, expectedRows, account.Id, deadline.Token);
                 var readback = Gs2SeedCreatePlan.Build(expectedRows, after, account.Id);
-                if (readback.CreateCount != 0 || readback.ReadbackCount != expectedRows.Count)
-                    throw new InvalidDataException("The G3 seed rows did not pass exact alternate-key readback.");
+                if (readback.CreateCount != 0 || readback.ReadbackCount != expectedRows.Count ||
+                    !readback.VerifiedRows.SequenceEqual(expectedIdentities))
+                    throw new InvalidDataException("The G3 seed rows did not pass exact alternate-key and primary ID readback.");
                 _ = SchemaFiles.WriteNew(operationRoot, "seed-gs2-readback.json", new
                 {
                     Organization = target.Name,
@@ -157,6 +166,35 @@ internal static class Gs2SeedDeployment
             output.WriteLine("G3 seed command failed (" + exception.GetType().Name + "). No automatic transaction retry was attempted.");
             return 1;
         }
+    }
+
+    /// <summary>
+    /// 以交易子請求之順序將正式 Create 主鍵綁回穩定種子鍵。已存在的主鍵沿用寫前讀回，
+    /// 不允許同表重複主鍵或回覆缺件。輸出只含可保存的純值，原 SDK 回覆不跨越本次呼叫。
+    /// </summary>
+    private static ReadOnlyCollection<Gs2SeedVerifiedRow> BindCreatedIdentities(Gs2SeedCreateBatch batch,
+        ExecuteTransactionResponse? response)
+    {
+        if (response?.Responses is not { } responses || responses.Count != batch.CreateCount)
+            throw new InvalidDataException("The G3 seed transaction returned an incomplete create response.");
+
+        var nextResponse = 0;
+        var identities = new List<Gs2SeedVerifiedRow>(batch.VerifiedRows.Count);
+        var seen = new HashSet<(string Entity, Guid Id)>();
+        foreach (var row in batch.VerifiedRows)
+        {
+            var bound = row;
+            if (row.Id == Guid.Empty)
+            {
+                if (responses[nextResponse++] is not CreateResponse create || create.id == Guid.Empty)
+                    throw new InvalidDataException("The G3 seed transaction returned an invalid create ID.");
+                bound = row with { Id = create.id };
+            }
+            if (!seen.Add((bound.Entity, bound.Id)))
+                throw new InvalidDataException("The G3 seed transaction returned a repeated create identity.");
+            identities.Add(bound);
+        }
+        return identities.AsReadOnly();
     }
 
     /// <summary>固定語法只允許一個已核准好牧人測試教會代碼，不接收 caller 提供的 Account GUID。</summary>
