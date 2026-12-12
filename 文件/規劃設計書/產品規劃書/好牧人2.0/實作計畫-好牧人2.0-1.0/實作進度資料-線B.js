@@ -16,7 +16,7 @@ window.GS2_PROGRESS.B = {
 
   lane: 'B',
 
-  lastUpdated: '2026-12-12T08:15:37+08:00',
+  lastUpdated: '2026-12-13T06:54:30+08:00',
 
   packages: {
 
@@ -46,7 +46,7 @@ window.GS2_PROGRESS.B = {
 
     'G5-3': { status: '實機待補（資料端未接）', started: '2026-12-06 19:46 Asia/Taipei (UTC+08:00)', finished: '2026-12-06 22:09 Asia/Taipei (UTC+08:00)', commit: 'e626b5a9e', pending: '2026-12-06 22:09 Asia/Taipei (UTC+08:00)｜G5-3 已整合 e626b5a9e。文件、方案既有程式與進度守門通過。三份 Markdown／DOCX 共 14 頁經 Word 匯出並逐頁核對。 待補：使用者核可與 M6 操作讀回列第二輪。', report: 'wp-reports/GS2-G5-3-手冊.md' },
 
-    'G5-4': { status: '實機待補（資料端未接）', started: '2026-12-06 19:48 Asia/Taipei (UTC+08:00)', finished: '2026-12-06 22:44 Asia/Taipei (UTC+08:00)', commit: '720bb7f4abeb3e86c9da49874c94a50093e85530', pending: '2026-12-06 22:44 Asia/Taipei (UTC+08:00)｜串行 Release 32 組 15,163／15,163。實機待補：原站保留組態的監控來源交接、線 C 監控腳本、核定工作正式排程及 F12 同 Channel 一小時停用與清理。外部雙模型審查因供應商額度不足未完成。詳 R2-B-037～039。 2026-12-07 13:47 Asia/Taipei (UTC+08:00)｜M6 步驟 4、5 同版定向 54／54，零失敗、零略過。宮格逐版讀回及容量 23／23，就緒來源、排空、到期草稿及記錄輪替 31／31。現站 200／403、組態遷移與回復、實際監控腳本、正式排程及 F12 一小時停用清理仍待。 2026-12-08 15:52 Asia/Taipei (UTC+08:00)｜`d80de1cf1` Retention_AllJobsScheduled 十列狀態逐列斷言及草稿 F4 登記定向 2／2 通過，TRX SHA-256 3698CAF4F4E5C3BB320B85CC613570B88E86E299CAAD53A90553188AEF0D4814。其餘核定工作 F4 清冊、原站監控組態、線 C 監控腳本與 F12 停用清理仍待。', report: 'wp-reports/GS2-G5-4-營運演練.md' }
+    'G5-4': { status: '實機待補（資料端未接）', started: '2026-12-06 19:48 Asia/Taipei (UTC+08:00)', finished: '2026-12-06 22:44 Asia/Taipei (UTC+08:00)', commit: 'fd09e1646', pending: '2026-12-06 22:44 Asia/Taipei (UTC+08:00)｜串行 Release 32 組 15,163／15,163。實機待補：原站保留組態的監控來源交接、線 C 監控腳本、核定工作正式排程及 F12 同 Channel 一小時停用與清理。外部雙模型審查因供應商額度不足未完成。詳 R2-B-037～039。 2026-12-07 13:47 Asia/Taipei (UTC+08:00)｜M6 步驟 4、5 同版定向 54／54，零失敗、零略過。宮格逐版讀回及容量 23／23，就緒來源、排空、到期草稿及記錄輪替 31／31。現站 200／403、組態遷移與回復、實際監控腳本、正式排程及 F12 一小時停用清理仍待。 2026-12-08 15:52 Asia/Taipei (UTC+08:00)｜`d80de1cf1` Retention_AllJobsScheduled 十列狀態逐列斷言及草稿 F4 登記定向 2／2 通過，TRX SHA-256 3698CAF4F4E5C3BB320B85CC613570B88E86E299CAAD53A90553188AEF0D4814。其餘核定工作 F4 清冊、原站監控組態、線 C 監控腳本與 F12 停用清理仍待。 2026-12-13 06:54 Asia/Taipei (UTC+08:00)｜R1 補完第 9 項離線逐列測試提交 fd09e1646，安全入口 Release 1／1 通過，Retention_AllJobsScheduled 逐一驗證 §15.6 十個具名項目的明確狀態；TRX SHA-256 05A3F6FCD1E2B5F6385AA74F063BDCFCACCCFB6498F5A5CD774D4D14BE532280。仍缺正式 F4 清冊與原站監控、同 Channel 清理驗收，未執行 D365／F4 實機。', report: 'wp-reports/GS2-G5-4-營運演練.md' }
 
   },
 
