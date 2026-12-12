@@ -97,7 +97,7 @@ internal static class F12ReservationSchema
                 Text("new_name", "保留名稱", 32), Text("new_applicationguid", "原案件正式識別", 32),
                 Text("new_applicationversion", "原案件版次", 128), Text("new_code", "測試教會代碼", 4),
                 Text("new_reserveoperation", "原保留作業", 32), Text("new_operatorguid", "核定操作者", 32),
-                Text("new_roundguid", "核定回合", 32), Choice("new_purpose", "保留用途", "線 A 測試", "彩排"),
+                Text("new_roundguid", "核定回合", 32), Choice("new_purpose", "保留用途", "線 A 測試", "彩排", "壓力彩排"),
                 Choice("new_status", "保留狀態", "保留中", "已建戶", "已確認", "清理中", "已退休"),
                 Number("new_generation", "保留世代"),
                 Number("new_clockepoch", "權威時鐘世代"),

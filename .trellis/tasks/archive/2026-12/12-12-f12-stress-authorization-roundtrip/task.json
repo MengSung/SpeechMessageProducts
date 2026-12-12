@@ -1,0 +1,13 @@
+{
+  "id": "12-12-f12-stress-authorization-roundtrip",
+  "title": "F12 壓力彩排用途持久化與離線驗證",
+  "status": "completed",
+  "complexity": "M",
+  "risk": "high",
+  "domain": "backend",
+  "currentPhase": "completed",
+  "nextAction": "已歸檔",
+  "createdAt": "2026-12-12T10:10:00Z",
+  "branch": "gs2/lane-c",
+  "completedAt": "2026-12-12T10:15:00Z"
+}

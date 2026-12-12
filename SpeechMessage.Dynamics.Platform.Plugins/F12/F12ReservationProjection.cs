@@ -1,6 +1,6 @@
 /*
 檔案整體說明
-目的與定位：CX-034 的 Xrm 保留列投影，將同一伺服器的受限交易模型映射到 new_f12reservation。
+目的與定位：CX-034 的 Xrm 保留列投影，將同一伺服器的受限交易模型映射到 new_f12reservation，並持久化區分線 A 測試、一般彩排與壓力彩排的用途。
 主要流程：保存原案件、用途、各動詞作業、世代及原確認回執；新主機從同一正式列依型別、版次和主鍵重新組裝交易模型。
 保留 CAS 推進時，原確認回執的提交世代仍獨立保存。清理保留原帳戶投影，退休時清除確認資料。
 使用邊界與維護：固定 goodshepherd20 持久層的純值轉換，不取得連線、交易、權限或時間。上層必須先核對組織及執行身分，
@@ -34,7 +34,7 @@ internal static class F12ReservationProjection
             ["new_reserveoperation"] = row.ReserveOperation.ToString("N"),
             ["new_operatorguid"] = row.Authorization.Operator.ToString("N"),
             ["new_roundguid"] = row.Authorization.Round.ToString("N"),
-            ["new_purpose"] = new OptionSetValue(BaseOption + (row.Authorization.IsRehearsal ? 1 : 0)),
+            ["new_purpose"] = new OptionSetValue(BaseOption + PurposeValue(row.Authorization)),
             ["new_status"] = new OptionSetValue(BaseOption + (int)row.State),
             ["new_generation"] = row.Generation,
             ["new_clockepoch"] = row.ClockEpoch,
@@ -62,14 +62,14 @@ internal static class F12ReservationProjection
             RequireGuid(source, "new_name") == source.Id && F12ReservationRowClaim.ValidVersion(source.RowVersion));
         var state = Required<OptionSetValue>(source, "new_status").Value - BaseOption;
         var purpose = Required<OptionSetValue>(source, "new_purpose").Value - BaseOption;
-        Require(purpose is 0 or 1 && state is >= (int)F12State.Reserved and <= (int)F12State.Retired);
+        Require(purpose is 0 or 1 or 2 && state is >= (int)F12State.Reserved and <= (int)F12State.Retired);
         var scope = new F12Scope(RequireGuid(source, "new_applicationguid"),
             Required<string>(source, "new_applicationversion"), Required<string>(source, "new_code"));
         var authorization = new F12Authorization("goodshepherd20", OrganizationId,
-            RequireGuid(source, "new_operatorguid"), RequireGuid(source, "new_roundguid"), purpose == 1,
-            purpose == 1 ? scope.Code : null)
+            RequireGuid(source, "new_operatorguid"), RequireGuid(source, "new_roundguid"), purpose is 1 or 2,
+            purpose is 1 or 2 ? scope.Code : null)
         {
-            IsStressRound = purpose == 1 && F12Authorization.IsStressCode(scope.Code)
+            IsStressRound = purpose == 2
         };
         var create = ReadOperation(source, "new_createoperation", "new_createexpectedgeneration");
         var cleanup = ReadOperation(source, "new_cleanupoperation", "new_cleanupexpectedgeneration");
@@ -196,6 +196,10 @@ internal static class F12ReservationProjection
             (row.State != F12State.Confirmed || receipt.Generation == row.Generation) &&
             receipt.Utc.Kind == DateTimeKind.Utc && receipt.Utc == row.LastUtc);
     }
+
+    /// <summary>用途由明確授權狀態編碼，不能從測試教會代碼推導壓力彩排權限。</summary>
+    private static int PurposeValue(F12Authorization authorization) =>
+        authorization.IsStressRound ? 2 : authorization.IsRehearsal ? 1 : 0;
 
     /// <summary>從 SDK 值集合取出原型別，缺欄仍維持空值供組合契約分辨。</summary>
     private static object? ReadValue(Entity source, string key) =>

@@ -66,6 +66,28 @@ public sealed class F12ReservationProjectionTests
         Assert.Throws<InvalidOperationException>(() => F12ReservationProjection.Read(entity));
     }
 
+    /// <summary>壓力彩排授權必須由獨立持久用途值往返；把它改成一般彩排時，即使代碼仍在壓力區也要拒絕。</summary>
+    [Fact]
+    public void ReadbackPreservesExplicitStressAuthorizationAndRejectsPurposeDowngrade()
+    {
+        var row = Fixture("reserved") with
+        {
+            Scope = new F12Scope(Guid.NewGuid(), "18", "g050"),
+            Authorization = new F12Authorization("goodshepherd20",
+                new Guid("ec4d281b-bbe7-f111-8cce-00155d007916"), Guid.NewGuid(), Guid.NewGuid(),
+                true, "g050") { IsStressRound = true },
+        };
+
+        var entity = F12ReservationProjection.Write(row);
+        entity.RowVersion = "42";
+
+        Assert.Equal(100000002, entity.GetAttributeValue<OptionSetValue>("new_purpose").Value);
+        Assert.Equal(row, F12ReservationProjection.Read(entity));
+
+        entity["new_purpose"] = new OptionSetValue(100000001);
+        Assert.Throws<InvalidOperationException>(() => F12ReservationProjection.Read(entity));
+    }
+
     /// <summary>建立合成狀態，確認與清理重播仍錨定原始操作及已提交世代。</summary>
     private static F12Reservation Fixture(string state)
     {
