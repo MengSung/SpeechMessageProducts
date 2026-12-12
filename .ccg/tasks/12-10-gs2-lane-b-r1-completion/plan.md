@@ -13,3 +13,8 @@
 - G2-4 更新年度 Active key 欄序 gate，Release 8／8。
 - G3-1 新增三實體 UserOwned／Audit／RowVersion 負向驗收，Release 13／13。
 - 外部雙模型審查因供應商額度不足未完成，按既有指示不呼叫、不標通過。
+## 2026-12-12 G2-1 代登
+
+- proxy_authority 僅建立 Web/Daily/D365ProxyAttendanceAuthorityFenceReader.cs 與 Web.Tests/Daily/D365ProxyAttendanceAuthorityFenceReaderTests.cs。建構子採 IHttpContextAccessor、LiffOptions、IChurchClock、Func<LiffActor,LiffIdentity?>。主線負責 F6 resolver 與 DI，新增 Tenant、ChannelSlot、Channel、LeaderRole、PastoralNode 五種 fence，共十種。授權不足拋出 ProxyAttendanceDeniedException。
+- proxy_tests 僅建立 Web.Tests/Daily/D365ProxyAttendanceWriterTests.cs，十種 fence 以 Enum.GetValues<D365ProxyFenceKind>() 產生，audit 回讀含 statecode 0。proxy_schema 負責稽核結構與測試。
+- 主線負責週列與代登稽核同交易，測試集中由主線安全入口執行，各分工均只離線編輯，外部審查暫停。
