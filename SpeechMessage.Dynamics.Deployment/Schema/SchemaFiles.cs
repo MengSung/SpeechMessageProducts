@@ -471,7 +471,13 @@ internal static class SchemaFiles
         text.AppendLine("- " + Text("Fingerprint") + ": " + plan.Fingerprint);
         text.AppendLine("- " + Text("PlanHash") + ": " + plan.Sha256);
         text.AppendLine("- " + Text("Safety") + "\r\n\r\n## " + Text("Operations") + "\r\n");
-        foreach (var operation in plan.Operations) text.AppendLine("- " + operation.Kind + ": " + operation.Entity + "." + operation.Name);
+        foreach (var operation in plan.Operations)
+        {
+            text.Append("- ").Append(operation.Kind).Append(": ").Append(operation.Entity).Append('.').Append(operation.Name);
+            if (operation.ChangeOrderId is { } changeOrderId)
+                text.Append("; ChangeOrderId=").Append(changeOrderId);
+            text.AppendLine();
+        }
         if (plan.RetainedOwnership is { } retained)
         {
             text.AppendLine("\r\n## Existing metadata ownership\r\n");

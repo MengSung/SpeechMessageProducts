@@ -3,7 +3,7 @@
  *
  * 目的與定位：本檔定義可保存與審閱的結構新增計畫；它承接純planner結果，讓apply重新核對同一組織與同一schema。
  * 主要功能：SchemaPlan保存版本、server組織及publisher正式ID、UTC時刻、schema hash、metadata fingerprint、完整有序操作、pending key及plan hash。
- * SchemaOperation亦含AddOptionValue的正式值／新label，null省略保持舊證據hash。
+ * SchemaOperation亦含AddOptionValue的正式值／新label及變更單來源編號；null省略保持舊證據hash。
  * SchemaOperation只接受產品規劃的新增／納入元件動詞，包含正式表名、欄位或key名；新元件ID必須等SDK建立後取得，不可捏造。
  * 輸入輸出與依賴：SchemaPlanner建立並計算hash，SchemaFiles嚴格讀寫，SchemaDeploymentEngine在每次apply前重新讀server並驗整份計畫。
  * 安全與生命週期：計畫只有結構身份，不含資料列、token、密碼或SDK；每份由命令獨佔，不保存在跨使用者static或request狀態。
@@ -26,6 +26,9 @@ internal sealed record SchemaOperation(string Kind, string Entity, string Name, 
     /// <summary>新增選項的核定顯示名；不讀寫既有標籤，null不改舊操作canonical JSON。</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? OptionLabel { get; init; }
+    /// <summary>此結構操作的來源變更單編號；一般產品 phase 為 null，通用變更單 plan 必須逐項填入並納入完整性雜湊。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ChangeOrderId { get; init; }
 }
 
 /// <summary>F0 精確盤點後保留的既有不可變 owner；不是寫入操作，也不准許建立同 owner 的新租戶表。</summary>
