@@ -1,10 +1,9 @@
 /*
  * 檔案整體說明
- * 目的與定位：G3-4 解析線 C 提供的固定 GS-D8 假別範本，並把版本化暫定範本交權威側冪等保存。
- * 主要功能與流程：完整讀取並檢查 schema、GS-D8 v1/v2 來源版本、暫定狀態、員工資格、教會確認標記、正式代碼／版次與重複鍵，
- * 再以型別化規則傳給權威介面。現行 v1 全為暫定範本，權威可保存版本但不可將它們視為有效政策或可用選項。
- * 使用邊界與維護：只接受組件內固定名稱及明確支援的 v1／v2 來源外框。v2 法規數值只保留原始 provisional 規則，
- * 不由 parser 解釋或啟用。缺來源、資格不符、確認閘門不完整或重複鍵時拒絕整份清冊；不推定假別或政策。
+ * 目的與定位：G3-4 解析線 C 提供的固定 GS-D8 假別範本，並把經明確教會確認的規則交權威側原子建立。
+ * 主要功能與流程：完整讀取並檢查 schema、GS-D8 v1／v2 來源版本、暫定狀態、員工資格、假別代碼／版次與重複鍵，
+ * 再以型別化規則傳給權威介面。v2 雖附法定最低額度候選值，仍標記為待教會確認，初始化會在任何資料端呼叫前拒絕。
+ * 使用邊界與維護：只接受組件內固定名稱及明確支援的 v1／v2 來源形狀。缺來源或仍暫定時拒絕啟用，不推定教會政策已生效。
  * 資源及驗證：一次資源流及 JSON 文件驗完即釋放，資料端接獨立快照，沒有背景工作或跨教會共享輸入。
  * 測試使用合成清冊驗缺件、版本、重複鍵及同案重送；實際 D365 僅由通過權威交易的 adapter 寫入。
  */
@@ -60,26 +59,38 @@ public sealed record LeaveTypeDefault(string Code, int Version, string Name, Dat
     public LeaveTypeDefaultRules Rules { get; init; } = LeaveTypeDefaultRules.Unverified;
 }
 
-/// <summary>GS-D8 版本化範本的唯一耐久 owner，保存時保留待確認狀態且不得自行啟用政策。</summary>
+/// <summary>第一次啟用的唯一耐久 owner，在同一交易檢查當次管理授權與是否已啟用。</summary>
 public interface ILeaveTypeDefaultAuthority
 {
     /// <summary>
-    /// 按教會、代碼、版次冪等建立或核對固定範本。待確認規則可被保存，但不可轉成已生效政策或選項。
-    /// 不同內容的既有同鍵列必須拒絕；回覆遺失只讀原鍵，不另建第二份。
+    /// 只在同教會已明確確認規則後按教會、代碼、版次建立。此入口不得將暫定模板轉成已生效政策。
+    /// 資料衝突中止；回覆遺失只讀原結果。
     /// </summary>
     Task EnsureInitializedAsync(LeaveActorScope actor, IReadOnlyList<LeaveTypeDefault> templates, CancellationToken cancellationToken);
 }
 
-/// <summary>一次經 F8 授權的明確初始化操作讀取固定清冊，保存暫定版次但不自動啟用假別。</summary>
+/// <summary>一次明確啟用時從固定清冊讀取，不在讀取頁面或背景自動啟用任何教會。</summary>
 public sealed class LeaveTypeDefaults(ILeaveTypeDefaultAuthority authority)
 {
     private const string ResourceName = "SpeechMessageProducts.GoodShepherd.Core.Leave.leave-types.json";
     private const int MaximumBytes = 65_536;
+    private static readonly string[] VersionTwoRuleProperties =
+    [
+        "status", "employeeOnly", "eligibilityField", "eligibilityValue", "churchConfirmationRequired",
+        "entitlementUnit", "legalBasis", "entitlementByContinuousService", "nonHospitalizedMaximumDaysPerYear",
+        "outpatientCancerTreatmentAndMedicallyRequiredPregnancyRestCountAsHospitalized",
+        "halfPayForFirstThirtyDaysPerYear", "protectionFromAdverseActionThresholdDaysPerYear", "hospitalizedLimit",
+        "combinedNonHospitalizedAndHospitalizedLimit", "personalLeaveMaximumDaysPerYear",
+        "familyCareLeaveMaximumDaysPerYear", "familyCareLeaveCountedWithinPersonalLeave",
+        "familyCareLeaveMayUseHourlyUnits", "wagePaid", "paidDaysByRelationship", "deliveryDays",
+        "miscarriageDaysByPregnancyMonths", "deliveryAndAtLeastThreeMonthMiscarriageWageRule",
+        "maximumDaysPerMonth", "daysPerYearNotCountedAsSickLeave", "remainingDaysCountAsSickLeave", "halfPay", "days"
+    ];
 
     /// <summary>Host 啟動時只核對同一組件的固定資源是否存在，不讀任何教會資料。</summary>
     public static bool HasEmbeddedSource => typeof(LeaveTypeDefaults).Assembly.GetManifestResourceInfo(ResourceName) is not null;
 
-    /// <summary>由固定主機的 F8 已驗管理流程呼叫；權威會再次核對租戶、F8 與同工。缺資源不進入資料層。</summary>
+    /// <summary>由固定主機的已驗管理流程呼叫；輸入授權仍由交易檢查。缺資源無法進入資料層。</summary>
     public Task InitializeAsync(LeaveActorScope actor, CancellationToken cancellationToken)
     {
         actor.Validate();
@@ -98,8 +109,8 @@ public sealed class LeaveTypeDefaults(ILeaveTypeDefaultAuthority authority)
         }
         var templates = Parse(buffer);
         cancellationToken.ThrowIfCancellationRequested();
-        if (templates.Count == 0 || templates.Any(template => template.Rules.Status == LeaveTypeDefaultStatus.Unverified))
-            throw new InvalidOperationException("The leave type template contains an unverified rule.");
+        if (templates.Count == 0 || templates.Any(template => template.Rules.Status != LeaveTypeDefaultStatus.Confirmed))
+            throw new InvalidOperationException("The church has not confirmed the leave type rules.");
 
         return authority.EnsureInitializedAsync(actor, templates, cancellationToken);
     }
@@ -120,10 +131,37 @@ public sealed class LeaveTypeDefaults(ILeaveTypeDefaultAuthority authority)
         RequireUniqueProperties(provenance);
         var templateVersion = provenance.TryGetProperty("templateVersion", out var templateVersionElement)
             ? templateVersionElement.GetInt32()
-            : 0;
+            : throw new InvalidDataException("The leave type defaults do not identify their source version.");
+        if (templateVersion == 1)
+        {
+            RequireProperties(provenance, "document", "templateVersion", "status", "churchConfirmationRequired",
+                "entitlementValues");
+        }
+        else if (templateVersion == 2)
+        {
+            RequireProperties(provenance, "document", "templateVersion", "templateDate", "legalBaselineAsOf", "status",
+                "churchConfirmationRequired", "entitlementValues", "eligibilityField", "eligibilityValue", "eligibilityPolicy");
+        }
+        else
+        {
+            throw new InvalidDataException("The leave type defaults use an unsupported source version.");
+        }
         if (root.GetProperty("schemaVersion").GetInt32() != 1 ||
-            templateVersion is not (1 or 2) ||
-            !HasSupportedProvenance(provenance, templateVersion))
+            string.IsNullOrWhiteSpace(provenance.GetProperty("document").GetString()) ||
+            provenance.GetProperty("status").GetString() != "provisional" ||
+            !provenance.GetProperty("churchConfirmationRequired").GetBoolean())
+            throw new InvalidDataException("The approved leave type defaults do not identify their source.");
+        if (templateVersion == 1 && provenance.GetProperty("entitlementValues").GetString() != "pending-church-confirmation")
+            throw new InvalidDataException("The approved leave type defaults do not identify their source.");
+        if (templateVersion == 2 &&
+            (provenance.GetProperty("entitlementValues").GetString() != "statutory-minimums-filled-provisional" ||
+             provenance.GetProperty("eligibilityField").GetString() != "new_isemployee" ||
+             !provenance.GetProperty("eligibilityValue").GetBoolean() ||
+             string.IsNullOrWhiteSpace(provenance.GetProperty("eligibilityPolicy").GetString()) ||
+             !DateTime.TryParseExact(provenance.GetProperty("templateDate").GetString(), "yyyy-MM-dd",
+                 CultureInfo.InvariantCulture, DateTimeStyles.None, out _) ||
+             !DateTime.TryParseExact(provenance.GetProperty("legalBaselineAsOf").GetString(), "yyyy-MM-dd",
+                 CultureInfo.InvariantCulture, DateTimeStyles.None, out _)))
             throw new InvalidDataException("The approved leave type defaults do not identify their source.");
         var rows = root.GetProperty("rows");
         if (rows.ValueKind != JsonValueKind.Array)
@@ -146,25 +184,29 @@ public sealed class LeaveTypeDefaults(ILeaveTypeDefaultAuthority authority)
             var rules = element.GetProperty("rules");
             if (rules.ValueKind != JsonValueKind.Object)
                 throw new InvalidDataException("A leave type default rules value must be an object.");
-            RequireUniquePropertiesRecursively(rules);
+            RequireUniqueProperties(rules);
             if (templateVersion == 1)
+            {
                 RequireProperties(rules, "status", "employeeOnly", "eligibilityField", "eligibilityValue",
                     "churchConfirmationRequired", "entitlementValues");
+            }
             else
-                RequirePropertiesPresent(rules, "status", "employeeOnly", "eligibilityField", "eligibilityValue",
+            {
+                RequireRequiredProperties(rules, "status", "employeeOnly", "eligibilityField", "eligibilityValue",
                     "churchConfirmationRequired", "entitlementUnit", "legalBasis");
+            }
             if (code is null || code.Length is < 1 or > 30 ||
                 code.Any(c => c is not (>= 'a' and <= 'z' or >= '0' and <= '9' or '-')) ||
                 name is null || string.IsNullOrWhiteSpace(name) || name.Length > 100 || version <= 0 ||
+                (templateVersion == 2 && version != templateVersion) ||
                 !DateTime.TryParseExact(effective, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) ||
                 rules.GetProperty("status").GetString() != "provisional" ||
                 !rules.GetProperty("employeeOnly").GetBoolean() ||
                 rules.GetProperty("eligibilityField").GetString() != "new_isemployee" ||
                 !rules.GetProperty("eligibilityValue").GetBoolean() ||
                 !rules.GetProperty("churchConfirmationRequired").GetBoolean() ||
-                (templateVersion == 2 && version != 2) ||
                 (templateVersion == 1 && rules.GetProperty("entitlementValues").GetString() != "pending-church-confirmation") ||
-                (templateVersion == 2 && !HasSupportedV2RulePayload(rules)) ||
+                (templateVersion == 2 && !HasValidVersionTwoRuleShape(rules)) ||
                 !keys.Add((code, version)))
                 throw new InvalidDataException("A leave type default has an invalid or repeated key or shape.");
             var json = rules.GetRawText();
@@ -180,67 +222,6 @@ public sealed class LeaveTypeDefaults(ILeaveTypeDefaultAuthority authority)
         return templates.AsReadOnly();
     }
 
-    /// <summary>核對 v1 與 v2 各自固定來源外框，避免把其他清冊或已核定規則當成 GS-D8 暫定資料。</summary>
-    private static bool HasSupportedProvenance(JsonElement provenance, int templateVersion)
-    {
-        if (provenance.ValueKind != JsonValueKind.Object)
-            return false;
-
-        if (templateVersion == 1)
-        {
-            RequireProperties(provenance, "document", "templateVersion", "status", "churchConfirmationRequired",
-                "entitlementValues");
-        }
-        else
-        {
-            RequireProperties(provenance, "document", "templateVersion", "templateDate", "legalBaselineAsOf", "status",
-                "churchConfirmationRequired", "entitlementValues", "eligibilityField", "eligibilityValue", "eligibilityPolicy");
-        }
-
-        if (string.IsNullOrWhiteSpace(provenance.GetProperty("document").GetString()) ||
-            provenance.GetProperty("status").GetString() != "provisional" ||
-            !provenance.GetProperty("churchConfirmationRequired").GetBoolean())
-            return false;
-
-        return templateVersion == 1
-            ? provenance.GetProperty("entitlementValues").GetString() == "pending-church-confirmation"
-            : provenance.GetProperty("document").GetString() ==
-                "GS-D8 暫定版 v2；法規基準日 2026-12-11。數值是法定最低給假基準，僅供教會確認前的版本化範本，不是已生效的教會規則。" &&
-                provenance.GetProperty("templateDate").GetString() == "2026-12-11" &&
-                provenance.GetProperty("legalBaselineAsOf").GetString() == "2026-12-11" &&
-                provenance.GetProperty("entitlementValues").GetString() == "statutory-minimums-filled-provisional" &&
-                provenance.GetProperty("eligibilityField").GetString() == "new_isemployee" &&
-                provenance.GetProperty("eligibilityValue").GetBoolean() &&
-                !string.IsNullOrWhiteSpace(provenance.GetProperty("eligibilityPolicy").GetString());
-    }
-
-    /// <summary>只核對 v2 明確共通的暫定資格與法規來源形狀，不解讀或採用任何額度數值。</summary>
-    private static bool HasSupportedV2RulePayload(JsonElement rules)
-    {
-        var unit = rules.GetProperty("entitlementUnit").GetString();
-        var legalBasis = rules.GetProperty("legalBasis");
-        return unit is "workday" or "calendarDay" &&
-            legalBasis.ValueKind == JsonValueKind.Array && legalBasis.GetArrayLength() is > 0 and <= 8 &&
-            legalBasis.EnumerateArray().All(item => item.ValueKind == JsonValueKind.String &&
-                !string.IsNullOrWhiteSpace(item.GetString()) && item.GetString()!.Length <= 200);
-    }
-
-    /// <summary>遞迴拒絕規則物件和巢狀陣列中的重複欄名，保留原始規則前先確保解析無歧義。</summary>
-    private static void RequireUniquePropertiesRecursively(JsonElement element)
-    {
-        if (element.ValueKind == JsonValueKind.Object)
-        {
-            RequireUniqueProperties(element);
-            foreach (var property in element.EnumerateObject())
-                RequireUniquePropertiesRecursively(property.Value);
-        }
-        else if (element.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var item in element.EnumerateArray())
-                RequireUniquePropertiesRecursively(item);
-        }
-    }
-
     /// <summary>拒絕同物件的重複欄名，避免解析時悄悄選取最後一次出現的版本。</summary>
     private static void RequireUniqueProperties(JsonElement element)
     {
@@ -250,7 +231,7 @@ public sealed class LeaveTypeDefaults(ILeaveTypeDefaultAuthority authority)
                 throw new InvalidDataException("A leave type default has repeated fields.");
     }
 
-    /// <summary>拒絕未知 JSON 欄位，避免未核准的規則或額度進入跨線權威介面。</summary>
+    /// <summary>拒絕未知 JSON 欄位，避免未核准的來源形狀進入跨線權威介面。</summary>
     private static void RequireProperties(JsonElement element, params string[] expected)
     {
         var actual = new HashSet<string>(element.EnumerateObject().Select(property => property.Name), StringComparer.Ordinal);
@@ -258,11 +239,23 @@ public sealed class LeaveTypeDefaults(ILeaveTypeDefaultAuthority authority)
             throw new InvalidDataException("The leave type defaults contain an unsupported field shape.");
     }
 
-    /// <summary>確認規則包含固定安全欄位；其餘 v2 欄位只保留於 provisional 原文，不作為已核定政策執行。</summary>
-    private static void RequirePropertiesPresent(JsonElement element, params string[] required)
+    /// <summary>確認 v2 每列仍含必需欄位，並只允許受限的單位及有界法規來源清單。</summary>
+    private static bool HasValidVersionTwoRuleShape(JsonElement rules)
     {
-        foreach (var name in required)
-            if (!element.TryGetProperty(name, out _))
-                throw new InvalidDataException("The leave type defaults contain an unsupported field shape.");
+        var unit = rules.GetProperty("entitlementUnit").GetString();
+        var legalBasis = rules.GetProperty("legalBasis");
+        return rules.EnumerateObject().All(property => Array.IndexOf(VersionTwoRuleProperties, property.Name) >= 0) &&
+            (unit is "workday" or "calendarDay") &&
+            legalBasis.ValueKind == JsonValueKind.Array && legalBasis.GetArrayLength() is >= 1 and <= 8 &&
+            legalBasis.EnumerateArray().All(item => item.ValueKind == JsonValueKind.String &&
+                !string.IsNullOrWhiteSpace(item.GetString()) && item.GetString()!.Length <= 200);
+    }
+
+    /// <summary>允許版本化規則保存額度資料，同時確保必要欄位存在且無重複名稱。</summary>
+    private static void RequireRequiredProperties(JsonElement element, params string[] required)
+    {
+        var actual = new HashSet<string>(element.EnumerateObject().Select(property => property.Name), StringComparer.Ordinal);
+        if (required.Any(name => !actual.Contains(name)))
+            throw new InvalidDataException("The leave type defaults contain an unsupported field shape.");
     }
 }
