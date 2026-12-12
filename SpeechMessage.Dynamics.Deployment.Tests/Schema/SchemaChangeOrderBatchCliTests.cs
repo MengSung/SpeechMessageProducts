@@ -23,10 +23,10 @@ namespace SpeechMessage.Dynamics.Deployment.Tests.Schema;
 /// <summary>以正式命令分流、檔案重播及合成鎖驗證，保護合批套用的白名單、原件重算與逐項來源。</summary>
 public sealed class SchemaChangeOrderBatchCliTests
 {
-    /// <summary>只有完整合成發布才可回零。缺件與待建索引仍應輸出同一批次的逐項診斷，且全程零租約。</summary>
+    /// <summary>合成離線檔即使有 Active 鍵，仍不能證明雙端關聯。缺件與待建索引均保留逐項診斷，且全程零租約。</summary>
     [Theory]
-    [InlineData("Active", 0, "Published")]
-    [InlineData("Pending", 3, "PendingIndex")]
+    [InlineData("Active", 1, "UnverifiedRelationship")]
+    [InlineData("Pending", 1, "PendingIndex")]
     [InlineData("Missing", 1, "Missing")]
     public void PlanAndVerify_PreserveSourcesWithoutConnecting(string state, int expectedExit, string expectedStatus)
     {

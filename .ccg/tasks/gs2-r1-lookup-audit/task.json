@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "d365",
   "currentPhase": "implementation",
-  "nextAction": "離線合批與 21 份清冊回歸已完成。接續按 12/12 合批核定盤整 45 個未涵蓋稽核補開的欄位，STOP-002 解除後以當輪 goodshepherd20 快照重驗並依核定範圍操作。外部雙模型審查因供應商額度不足未完成。",
+  "nextAction": "雙端關聯證據守門與 45 個未涵蓋補開的 Lookup 逐欄盤點已完成。STOP-002 尚待兩筆既有 Channel 異動處置；解除後用當輪 goodshepherd20 匯出重驗並以 Published／LiveGS2 回執通知 A、B。外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-12T08:25:00Z",
   "branch": "gs2/lane-c"
 }

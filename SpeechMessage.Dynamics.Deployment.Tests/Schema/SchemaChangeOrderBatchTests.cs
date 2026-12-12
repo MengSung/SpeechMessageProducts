@@ -154,7 +154,9 @@ public sealed class SchemaChangeOrderBatchTests
         var utc = DateTimeOffset.UnixEpoch;
         var plan = SchemaChangeOrderBatch.Create(definitions, before, utc, catalog);
         var published = Published(definitions, before, keyStatus);
-        var readback = SchemaChangeOrderBatch.CreateReadback(plan, definitions.Reverse().ToArray(), before, published, utc, catalog);
+        var relationships = PublishedRelationships(definitions);
+        var readback = SchemaChangeOrderBatch.CreateReadback(plan, definitions.Reverse().ToArray(), before, published, utc, catalog,
+            relationships: relationships);
 
         Assert.Equal(plan.Operations.Count, readback.Items.Count);
         Assert.Equal(4, readback.Items.Count(item => item.Kind is "CreateKey" or "IncludeKey"));
@@ -162,7 +164,10 @@ public sealed class SchemaChangeOrderBatchTests
         {
             var pending = keyStatus != "Active" && (operation.Kind is "CreateKey" or "IncludeKey");
             Assert.Equal(new SchemaChangeOrderBatchReadbackItem(operation.ChangeOrderId!, operation.Kind,
-                operation.Entity, operation.Name, pending ? "PendingIndex" : "Published"), item);
+                operation.Entity, operation.Name, pending ? "PendingIndex" : "Published")
+            {
+                RelationshipId = relationships.GetValueOrDefault((operation.Entity, operation.Name))
+            }, item);
         }
     }
 
@@ -184,7 +189,8 @@ public sealed class SchemaChangeOrderBatchTests
             } : entity).ToArray()
         };
 
-        var receipt = SchemaChangeOrderBatch.CreateReadback(plan, definitions, before, after, DateTimeOffset.UnixEpoch, catalog);
+        var receipt = SchemaChangeOrderBatch.CreateReadback(plan, definitions, before, after, DateTimeOffset.UnixEpoch, catalog,
+            relationships: PublishedRelationships(definitions));
 
         var failed = receipt.Items.Where(item => item.Status == "Conflict").ToArray();
         Assert.Equal(4, failed.Length);
@@ -226,6 +232,40 @@ public sealed class SchemaChangeOrderBatchTests
         }
     }
 
+    /// <summary>
+    /// 結構快照含正確欄型及 Active 鍵，但缺雙端關聯證據。逐項驗查閱欄、方案納入及相依鍵
+    /// 保留原單並可診斷，獨立欄位仍有結果；明確讀回空身分與離線未讀分別判定。
+    /// </summary>
+    [Theory]
+    [InlineData(false, "UnverifiedRelationship")]
+    [InlineData(true, "Conflict")]
+    public void CreateReadback_RequiresNonEmptyRelationshipEvidenceForLookupAndActiveKey(bool verifiedEmpty, string expected)
+    {
+        var definitions = LoadSources();
+        var before = Snapshot(definitions, includePublisher: true);
+        var after = Published(definitions, before, "Active");
+        var catalog = OrganizationCatalog.LoadDefault();
+        var utc = DateTimeOffset.UnixEpoch;
+        var plan = SchemaChangeOrderBatch.Create(definitions, before, utc, catalog);
+        var relationships = verifiedEmpty ? PublishedRelationships(definitions) : null;
+        if (relationships is not null)
+            relationships[("new_inviteredeemfailure", "new_channelid")] = Guid.Empty;
+
+        var receipt = SchemaChangeOrderBatch.CreateReadback(plan, definitions, before, after, utc, catalog,
+            relationships: relationships);
+
+        var affected = receipt.Items.Where(item => item.ChangeOrderId == "CR-B-009" &&
+            item.Name is "new_channelid" or "new_ak_inviteredeemfailure").ToArray();
+        Assert.Equal(4, affected.Length);
+        Assert.All(affected, item =>
+        {
+            Assert.Equal(expected, item.Status);
+            Assert.Null(item.RelationshipId);
+        });
+        Assert.Contains(receipt.Items, item => item.ChangeOrderId == "CR-B-009" &&
+            item.Name == "new_recentattempts" && item.Status == "Published");
+    }
+
     /// <summary>名稱與清冊、快照雖然互相一致，仍須拒絕與授權測試組織不符的服務端 ID。</summary>
     [Fact]
     public void Create_RejectsMatchingDefinitionsAndSnapshotWithForeignId()
@@ -256,7 +296,8 @@ public sealed class SchemaChangeOrderBatchTests
         var catalog = OrganizationCatalog.LoadDefault();
         var utc = DateTimeOffset.UnixEpoch;
         var plan = SchemaChangeOrderBatch.Create(definitions, before, utc, catalog);
-        Assert.All(SchemaChangeOrderBatch.CreateReadback(plan, definitions, before, complete, utc, catalog).Items,
+        Assert.All(SchemaChangeOrderBatch.CreateReadback(plan, definitions, before, complete, utc, catalog,
+            relationships: PublishedRelationships(definitions)).Items,
             item => Assert.Equal("Published", item.Status));
 
         var changed = fault switch
@@ -364,6 +405,12 @@ public sealed class SchemaChangeOrderBatchTests
             Components = entities.Select(table => new SchemaComponentState(Guid.NewGuid(), 1, table.Id) { RootBehavior = 0 }).ToArray()
         };
     }
+
+    /// <summary>以隔離的合成 GUID 表示測試替身已核對所有雙端關聯；不作為真實 D365 的證據。</summary>
+    private static Dictionary<(string Entity, string Name), Guid?> PublishedRelationships(SchemaDefinition[] definitions) =>
+        definitions.SelectMany(source => source.Entities.SelectMany(table => table.Fields.Where(field => field.Type == "lookup")
+            .Select(field => (Entity: table.LogicalName, Name: field.LogicalName))))
+        .ToDictionary(field => field, _ => (Guid?)Guid.NewGuid());
 
     /// <summary>建立離線 snapshot；不加入任何業務表列，只補清冊查閱目標及測試 solution/publisher metadata。</summary>
     internal static SchemaSnapshot Snapshot(SchemaDefinition[] definitions, bool includePublisher)
