@@ -29,8 +29,8 @@ namespace SpeechMessage.Dynamics.Deployment.Schema;
 /// <summary>把可信部署端重驗的固定五個動作轉成同一測試組織的新增請求，逐筆保全正式身分。</summary>
 internal static class F12ParentRegistration
 {
-    /// <summary>完整預檢後才可首寫。子欄位只連結本輪父列，任一故障立即停止且保留原始例外。</summary>
-    internal static void Apply(IOrganizationService service, string directory, ReadOnlyMemory<byte> wire,
+    /// <summary>完整預檢後才可首寫。子欄位只連結本輪父列，整圖成功後交付供獨立回滾取證的正式父識別。</summary>
+    internal static F12ParentRollbackReadback.Registration Apply(IOrganizationService service, string directory, ReadOnlyMemory<byte> wire,
         Preflight.ApprovedRuntime approval, Preflight.Observation observation, Guid expectedDeploymentUserId, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -90,12 +90,12 @@ internal static class F12ParentRegistration
         var registeredGraph = new { Plan = plan, approval.Plugin, approval.Privilege, Components = receipts };
         ct.ThrowIfCancellationRequested();
         SchemaFiles.WriteNew(directory, "f12-components.json", receipts);
-        SchemaFiles.WriteNew(directory, "f12-registered-graph.json",
-            new { plan.Target, plan.ApprovalId, plan.WireVersion, plan.WireEvidenceSha256, approval.Plugin, approval.Privilege,
-                VerifiedUtc = graphVerifiedUtc, PlanSha256 = SchemaFiles.HashValue(plan),
-                GraphSha256 = SchemaFiles.HashValue(registeredGraph),
-                Actions = receipts.Where(component => component.ParentId is null)
-                    .Select(component => new { Action = component.Name, CustomApiId = component.Id }).ToArray() });
+        var registration = new F12ParentRollbackReadback.Registration(plan.Target, plan.ApprovalId, plan.WireVersion,
+            plan.WireEvidenceSha256, approval.Plugin, approval.Privilege, graphVerifiedUtc, SchemaFiles.HashValue(plan),
+            SchemaFiles.HashValue(registeredGraph), Array.AsReadOnly(receipts.Where(component => component.ParentId is null)
+                .Select(component => new F12ParentRollbackReadback.RegisteredAction(component.Name, component.Id)).ToArray()));
+        SchemaFiles.WriteNew(directory, "f12-registered-graph.json", registration);
+        return registration;
 
         // SDK 可改寫 Target，故以獨立建立的第二份純候選核對回應，避免採信送出後的可變來源。
         Guid Create(Func<Entity> build, Guid? parentId)

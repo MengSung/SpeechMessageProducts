@@ -224,21 +224,19 @@ internal static class F12ParentDeploymentPreflight
             transactions.ExecutorId != approval.ExecutorId || transactions.OperatorId != approval.OperatorId ||
             transactions.ClockAuthorityId != approval.ClockAuthorityId)
             throw Invalid("transaction identity");
-        RequireWitnesses(transactions.Witnesses, wire);
+        RequireWitnesses(transactions.Witnesses, wire.Pipeline, wire.Actions.Select(action => action.Name).ToHashSet(StringComparer.Ordinal));
     }
 
     /// <summary>每個動詞須由不同的相關識別提供根同步交易及強制回滾後的等值查詢。建戶另驗子守門同 correlation。</summary>
-    private static void RequireWitnesses(IReadOnlyList<TransactionWitness>? witnesses,
-        F12ParentWireV2Deployment.Manifest wire)
+    internal static void RequireWitnesses(IReadOnlyList<TransactionWitness>? witnesses,
+        F12ParentActionDeployment.Pipeline pipeline, IReadOnlySet<string> expectedActions)
     {
-        var pipeline = wire.Pipeline;
-        if (witnesses is null || witnesses.Count != wire.Actions.Count ||
+        if (witnesses is null || witnesses.Count != expectedActions.Count ||
             witnesses.Any(item => item is null || item.CorrelationId == Guid.Empty ||
                 item.Stage != pipeline.Stage || item.Mode != pipeline.Mode || item.Depth != pipeline.Depth ||
                 item.HasParent || !item.IsInTransaction || !item.RollbackReadbackUnchanged) ||
-            witnesses.Select(item => item.CorrelationId).Distinct().Count() != wire.Actions.Count ||
-            !witnesses.Select(item => item.Action).Order(StringComparer.Ordinal)
-                .SequenceEqual(wire.Actions.Select(action => action.Name).Order(StringComparer.Ordinal)))
+            witnesses.Select(item => item.CorrelationId).Distinct().Count() != expectedActions.Count ||
+            !expectedActions.SetEquals(witnesses.Select(item => item.Action)))
             throw Invalid("transaction witnesses");
 
         foreach (var witness in witnesses)
