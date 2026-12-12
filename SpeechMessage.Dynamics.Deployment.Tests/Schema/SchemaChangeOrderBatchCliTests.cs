@@ -2,7 +2,7 @@
  * 檔案整體說明
  *
  * 目的與定位：驗證 DeploymentCli 限定 goodshepherd20 的多變更單路由，包括離線規劃／重播、唯讀規劃接線及套用前守門。
- * 主要流程：讀取版本庫內兩張只新增清冊，沿用合批器測試的合成結構，在隔離目錄中產生原快照及發布快照，
+ * 主要流程：讀取版本庫內一至兩張只新增清冊，沿用合批器測試的合成結構，在隔離目錄中產生原快照及發布快照，
  * 經命令列建立計畫再以原計畫重播，逐筆檢查 JSON 與 Markdown 的來源編號和狀態。
  * 故障注入與驗證：模擬缺件、待建索引、越界路徑、錯組織及重簽計畫、快照漂移或錯工作包環境鎖。
  * 以退出碼、原件內容、檔案獨占重開及 connector 嘗試次數區分離線結果、合批鎖租期及連線前拒絕。
@@ -83,6 +83,52 @@ public sealed class SchemaChangeOrderBatchCliTests
         }
     }
 
+    /// <summary>
+    /// 候選排除後若只剩一張，仍走同一只新增計畫和逐項來源讀回。封存快照未含該單新增項，
+    /// 故 verify 必須逐項回 Missing、回傳非零且不開 SDK；同一原件也不得用於線上 apply。
+    /// </summary>
+    [Fact]
+    public void SingleRemainingChangeOrder_PreservesReadbackAndApplyGuards()
+    {
+        var root = Directory.CreateTempSubdirectory("gs2-single-batch-cli-");
+        try
+        {
+            var target = root.CreateSubdirectory("goodshepherd20").FullName;
+            var (source, _) = Sources();
+            var definition = SchemaFiles.LoadChangeOrder(source);
+            var before = SchemaChangeOrderBatchTests.Snapshot([definition], includePublisher: true);
+            var baseline = SchemaFiles.WriteNew(target, "before.json", before);
+            var connector = new RejectConnection();
+            using var output = new StringWriter(CultureInfo.InvariantCulture);
+            Exception? failure = null;
+            string[] batch = ["--org", "goodshepherd20", "--phase", "change-order-batch", "--schema", source];
+            int Run(string[] args) => DeploymentCli.Run(args, connector, output, error => failure = error, root.FullName);
+
+            Assert.Equal(0, Run(["plan", .. batch, "--before", baseline]));
+            var path = Assert.Single(Directory.GetFiles(target, "schema-change-order-batch-plan.json", SearchOption.AllDirectories));
+            var plan = SchemaFiles.ReadPlan(path);
+            Assert.Equal(definition.ChangeOrderId, Assert.Single(plan.ChangeOrderSources!).ChangeOrderId);
+            Assert.NotEmpty(plan.Operations);
+            Assert.All(plan.Operations, op => Assert.Equal(definition.ChangeOrderId, op.ChangeOrderId));
+            Assert.Equal(2, Run(["apply", .. batch, "--plan", path, "--plan-sha256", plan.Sha256]));
+            Assert.Equal(1, Run(["verify", .. batch, "--plan", path, "--before", baseline, "--published", baseline]));
+            var receipt = Assert.Single(Directory.GetFiles(target, "schema-change-order-batch-readback.json", SearchOption.AllDirectories));
+            var result = JsonSerializer.Deserialize<SchemaChangeOrderBatchReadback>(File.ReadAllText(receipt), SchemaFiles.Json)!;
+            Assert.Equal(plan.Operations.Count, result.Items.Count);
+            Assert.All(result.Items, item =>
+            {
+                Assert.Equal(definition.ChangeOrderId, item.ChangeOrderId);
+                Assert.Equal("Missing", item.Status);
+            });
+            Assert.Null(failure);
+            Assert.Equal(0, connector.Attempts);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
     /// <summary>以不存在的檔案區分參數界線與讀檔失敗。所有無效路由均應先拒絕，不能開檔、建輸出或建立連線。</summary>
     [Fact]
     public void RejectsWriteInvalidInputsAndEscapedPathsBeforeReading()
@@ -120,8 +166,7 @@ public sealed class SchemaChangeOrderBatchCliTests
             Assert.Equal(2, Run(["verify", .. options, "--plan", inside]));
             Assert.Equal(2, Run(["verify", .. options, "--published", inside, "--plan", outside]));
             Assert.Equal(2, Run(["verify", .. options, "--published", outside, "--plan", inside]));
-            Assert.Equal(2, Run(["plan", "--org", "goodshepherd20", "--phase", "change-order-batch",
-                "--schema", first, "--before", inside]));
+            Assert.Equal(2, Run(["plan", "--org", "goodshepherd20", "--phase", "change-order-batch", "--before", inside]));
             Assert.Equal(2, Run(["plan", "--org", "goodshepherd20", "--phase", "change-order-add-only",
                 "--schema", first, "--schema", second, "--before", inside]));
             Assert.Null(failure);

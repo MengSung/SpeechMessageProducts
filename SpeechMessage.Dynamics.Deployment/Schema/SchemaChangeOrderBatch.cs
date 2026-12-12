@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 
-目的與定位：本檔將多張已明確識別的 goodshepherd20 變更單，從同一份 metadata 快照規劃成單一、可稽核的離線合批計畫。
+目的與定位：本檔將一張或多張已明確識別的 goodshepherd20 變更單，從同一份 metadata 快照規劃成單一、可稽核的離線合批計畫。
 主要功能：每張來源清冊各自經 SchemaFiles、SchemaPlanner 與 SchemaAddOnlyScope 驗證，再將所有操作放入一份穩定排序的 SchemaPlan；每個結構操作保留唯一 ChangeOrderId，同一既有表的方案納入操作依單號排序只保留一筆，其他重疊操作直接拒絕。
 計畫與讀回：合批 plan 同時保存來源變更單編號、工作包、各自的 schema hash 與同快照原始 plan hash，且整組來源資料及逐項操作都納入 SHA-256。CreateReadback 先按原始快照重建完整計畫，再從同一份已發布 snapshot 逐項比對，輸出逐操作的已發布、缺件、待建鍵、衝突或缺關聯證據狀態。離線只比對欄位投影；查閱欄及其相依 Active 鍵須具備當輪 SDK 雙端關聯證據才可判已發布。
 信任邊界：輸入必須是已由固定 repo schema loader 讀取的單張清冊及當輪完整唯讀 snapshot；僅限 goodshepherd20。此類別不開 connector、不持有 SDK、檔案、憑證、操作鎖或資料列，也不提供 apply、verify 或 LiveGS2 入口。
@@ -16,7 +16,7 @@ using System.Linq;
 
 namespace SpeechMessage.Dynamics.Deployment.Schema;
 
-/// <summary>只為 goodshepherd20 建立多張變更單的單一離線結構計畫，逐項保留清冊來源及同快照計畫雜湊。</summary>
+/// <summary>只為 goodshepherd20 建立一張或多張變更單的單一離線結構計畫，逐項保留清冊來源及同快照計畫雜湊。</summary>
 internal static class SchemaChangeOrderBatch
 {
     /// <summary>限制每次合批的清冊數，讓 CLI 解析與重算共用相同的資源上限。</summary>
@@ -28,7 +28,7 @@ internal static class SchemaChangeOrderBatch
     /// 以同一 server snapshot 重算各來源清冊，再組成來源追溯完整的批次計畫。
     /// 此純函式不連線或寫入 D365，產物尚須經支援批次來源的 apply 路由驗證後才能操作。
     /// </summary>
-    /// <param name="definitions">兩至三十二份已載入並驗證的單張變更單清冊。</param>
+    /// <param name="definitions">一至三十二份已載入並驗證的單張變更單清冊。排除缺件後只剩一張時沿用相同計畫與讀回格式。</param>
     /// <param name="snapshot">所有來源計畫共用的當輪 goodshepherd20 完整 metadata 快照。</param>
     /// <param name="createdUtc">呼叫端提供的 UTC 審核時間。</param>
     /// <param name="catalog">固定組織目錄；用來重新驗證每張來源 plan。</param>
@@ -39,7 +39,7 @@ internal static class SchemaChangeOrderBatch
         ArgumentNullException.ThrowIfNull(definitions);
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(catalog);
-        if (definitions.Count is < 2 or > MaximumSources || snapshot.Organization != "goodshepherd20" ||
+        if (definitions.Count is < 1 or > MaximumSources || snapshot.Organization != "goodshepherd20" ||
             snapshot.OrganizationId != TestOrganizationId || createdUtc.Offset != TimeSpan.Zero ||
             snapshot.Solutions is not [var solution] || solution.Id == Guid.Empty || solution.PublisherId == Guid.Empty)
             throw Invalid();
