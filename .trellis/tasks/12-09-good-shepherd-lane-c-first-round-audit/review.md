@@ -155,3 +155,8 @@ STOP-002 維持待處理。兩單前後匯出、操作鎖範圍與失敗證據�
 - 以共同安全入口串行執行 `SchemaAddOnlyScopeTests` 15／15、`G1BindingInviteOfflinePlanTests` 13／13；文件說明 3,358／0、JSON 解析與 `git diff --check` 通過。略過數為零，無實機測試被選取。
 - 建立測試環境鎖所需的 ProgramData 寫入遭命令執行政策拒絕，提權在 approval policy=Never 下不可用。因此本輪未做 fresh export／apply，亦未聲稱 D365 Published readback。下一步仍是持 G1-7 鎖 fresh export、重算 plan，再依 apply／verify／讀回閘門處理。
 - 外部雙模型審查因供應商額度不足未完成，未標記為通過。
+
+## 2026-12-12 15:49 Asia/Taipei (UTC+08:00) F12 離線閘門複驗
+
+- 共同安全啟動器串行執行 Deployment.Tests `F12Parent` 定向測試，43 通過、6 略過、0 失敗；六個正式環境證據閘門仍因環境變數未設定而跳過，沒有計入通過。Platform.Plugins.Tests `F12Parent` 為 56／56 通過，全部為離線合成測試。
+- 未取得正式 plugin entry point、有效 D365 權限、獨立時鐘、同步交易／回滾或新的 Published readback；沒有連線或發布。詳見 `wp-reports/GS2-C-CX034-F12-第一輪接線回執.md`。外部雙模型審查仍因供應商額度不足未完成。
