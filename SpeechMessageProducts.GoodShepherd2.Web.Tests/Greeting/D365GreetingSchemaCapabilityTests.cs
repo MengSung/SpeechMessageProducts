@@ -61,8 +61,11 @@ public sealed class D365GreetingSchemaCapabilityTests
     [InlineData("annual-field")]
     [InlineData("delivery-field")]
     [InlineData("delivery-key")]
+    [InlineData("delivery-date")]
     [InlineData("dailycap-field")]
     [InlineData("dailycap-key")]
+    [InlineData("delivery-level")]
+    [InlineData("dailycap-level")]
     public void IncompletePublishedSchema_FailsClosed(string mismatch)
     {
         var fixture = new Fixture(mismatch);
@@ -72,9 +75,11 @@ public sealed class D365GreetingSchemaCapabilityTests
         Assert.False(readiness.CanOperate);
         Assert.NotEmpty(readiness.Blockers);
         if (mismatch == "preference") Assert.False(readiness.ContactSchemaReady);
-        if (mismatch is "key" or "key-order" or "annual-field" or "delivery-field" or "delivery-key")
+        if (mismatch is "key" or "key-order" or "annual-field" or "delivery-field" or "delivery-key" or
+            "delivery-date" or "delivery-level")
             Assert.False(readiness.AnnualLogSchemaReady);
-        if (mismatch is "dailycap-field" or "dailycap-key") Assert.False(readiness.DailyCapSchemaReady);
+        if (mismatch is "dailycap-field" or "dailycap-key" or "dailycap-level")
+            Assert.False(readiness.DailyCapSchemaReady);
         Assert.Equal(0, fixture.Writes);
         Assert.Equal(1, fixture.LeaseDisposals);
     }
@@ -229,10 +234,21 @@ public sealed class D365GreetingSchemaCapabilityTests
                     Format = DateTimeFormat.DateAndTime
                 },
                 Picklist("new_result", [100000000, 100000001, 100000002]),
-                new StringAttributeMetadata { LogicalName = "new_deliveryoperationid", MaxLength = 36 },
-                new StringAttributeMetadata { LogicalName = "new_policyversion", MaxLength = 19 },
-                Picklist("new_deliverystate", [100000000, 100000001, 100000002, 100000003, 100000004])
+                Required(new StringAttributeMetadata
+                    { LogicalName = "new_deliveryoperationid", MaxLength = 36 }),
+                Required(new DateTimeAttributeMetadata
+                {
+                    LogicalName = "new_localdate",
+                    DateTimeBehavior = mismatch == "delivery-date"
+                        ? DateTimeBehavior.TimeZoneIndependent : DateTimeBehavior.UserLocal,
+                    Format = DateTimeFormat.DateOnly
+                }),
+                Required(new StringAttributeMetadata { LogicalName = "new_policyversion", MaxLength = 19 }),
+                Required(Picklist("new_deliverystate", [100000000, 100000001, 100000002, 100000003, 100000004]))
             };
+            if (mismatch == "delivery-level")
+                Set(fields.Single(field => field.LogicalName == "new_policyversion"),
+                    nameof(AttributeMetadata.RequiredLevel), new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.None));
             var selectedFields = mismatch == "annual-field"
                 ? fields.Where(field => field.LogicalName != "new_year").ToArray()
                 : mismatch == "delivery-field" ? fields.Where(field => field.LogicalName != "new_deliveryoperationid").ToArray()
@@ -253,19 +269,26 @@ public sealed class D365GreetingSchemaCapabilityTests
             Set(key, nameof(EntityKeyMetadata.EntityKeyIndexStatus), EntityKeyIndexStatus.Active);
             var fields = new AttributeMetadata[]
             {
-                new StringAttributeMetadata { LogicalName = "new_name", MaxLength = 100 },
-                new LookupAttributeMetadata { LogicalName = "new_tenantid", Targets = ["account"] },
-                new DateTimeAttributeMetadata
+                Required(new StringAttributeMetadata { LogicalName = "new_name", MaxLength = 100 }),
+                Required(new LookupAttributeMetadata { LogicalName = "new_tenantid", Targets = ["account"] }),
+                Required(new DateTimeAttributeMetadata
                 {
                     LogicalName = "new_localdate",
                     DateTimeBehavior = DateTimeBehavior.UserLocal,
                     Format = DateTimeFormat.DateOnly
+                }),
+                Required(new IntegerAttributeMetadata { LogicalName = "new_reservedcount" }),
+                Required(new IntegerAttributeMetadata { LogicalName = "new_acceptedcount" }),
+                new IntegerAttributeMetadata
+                {
+                    LogicalName = "new_maximumcount",
+                    RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.None)
                 },
-                new IntegerAttributeMetadata { LogicalName = "new_reservedcount" },
-                new IntegerAttributeMetadata { LogicalName = "new_acceptedcount" },
-                new IntegerAttributeMetadata { LogicalName = "new_maximumcount" },
-                new StringAttributeMetadata { LogicalName = "new_policyversion", MaxLength = 19 }
+                Required(new StringAttributeMetadata { LogicalName = "new_policyversion", MaxLength = 19 })
             };
+            if (mismatch == "dailycap-level")
+                Set(fields.Single(field => field.LogicalName == "new_reservedcount"),
+                    nameof(AttributeMetadata.RequiredLevel), new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.None));
             var selectedFields = mismatch == "dailycap-field"
                 ? fields.Where(field => field.LogicalName != "new_reservedcount").ToArray()
                 : fields;
@@ -303,6 +326,13 @@ public sealed class D365GreetingSchemaCapabilityTests
             OptionSet = new OptionSetMetadata(new OptionMetadataCollection(values.Select(value =>
                 new OptionMetadata(new Label(value.ToString(System.Globalization.CultureInfo.InvariantCulture), 1028), value)).ToArray()))
         };
+
+        private static T Required<T>(T attribute) where T : AttributeMetadata
+        {
+            Set(attribute, nameof(AttributeMetadata.RequiredLevel),
+                new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.ApplicationRequired));
+            return attribute;
+        }
 
         private static void Set(object target, string property, object? value) =>
             target.GetType().GetProperty(property)!.SetValue(target, value);
