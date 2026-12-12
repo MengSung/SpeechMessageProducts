@@ -105,12 +105,14 @@ internal static class D365PrayerSubmissionSchemaCapability
         RequireLookup(metadata, "new_tenantid", "account", "new_gs2prayersubmission", blockers);
         RequireLookup(metadata, "new_contactid", "contact", "new_gs2prayersubmission", blockers);
         var body = Field(metadata, "new_body");
-        if (body is not MemoAttributeMetadata { MaxLength: 2000 } || !IsRequired(body))
-            blockers.Add("new_gs2prayersubmission.new_body 必須為必填 Memo(2000)");
+        if (body is not MemoAttributeMetadata { MaxLength: 2000 } || !IsRequired(body) ||
+            body.IsAuditEnabled?.Value != true)
+            blockers.Add("new_gs2prayersubmission.new_body 必須為必填且 Audit=true 的 Memo(2000)");
         var submitted = Field(metadata, "new_submittedon");
         if (submitted is not DateTimeAttributeMetadata
-            { Format: DateTimeFormat.DateAndTime, DateTimeBehavior.Value: "UserLocal" } || !IsRequired(submitted))
-            blockers.Add("new_gs2prayersubmission.new_submittedon 必須為必填 UserLocal DateAndTime");
+            { Format: DateTimeFormat.DateAndTime, DateTimeBehavior.Value: "UserLocal" } || !IsRequired(submitted) ||
+            submitted.IsAuditEnabled?.Value != true)
+            blockers.Add("new_gs2prayersubmission.new_submittedon 必須為必填、Audit=true 的 UserLocal DateAndTime");
     }
 
     /// <summary>窗口僅作每 Contact 交易 fence，不重複保存正文或提交時間。</summary>
@@ -152,8 +154,8 @@ internal static class D365PrayerSubmissionSchemaCapability
         List<string> blockers)
     {
         if (Field(metadata, field) is not StringAttributeMetadata { MaxLength: var actual } attribute ||
-            actual != length || !IsRequired(attribute))
-            blockers.Add($"{table}.{field} 必須為必填 String({length})");
+            actual != length || !IsRequired(attribute) || attribute.IsAuditEnabled?.Value != true)
+            blockers.Add($"{table}.{field} 必須為必填、Audit=true 的 String({length})");
     }
 
     /// <summary>單一 Lookup 必須指向唯一指定的實體並為必填。</summary>
@@ -161,8 +163,8 @@ internal static class D365PrayerSubmissionSchemaCapability
         List<string> blockers)
     {
         if (Field(metadata, field) is not LookupAttributeMetadata { Targets: { Length: 1 } targets } attribute ||
-            targets[0] != target || !IsRequired(attribute))
-            blockers.Add($"{table}.{field} 必須為必填 Lookup({target})");
+            targets[0] != target || !IsRequired(attribute) || attribute.IsAuditEnabled?.Value != true)
+            blockers.Add($"{table}.{field} 必須為必填且 Audit=true 的 Lookup({target})");
     }
 
     /// <summary>合併仍可能重定位父列，候選只接受 Delete=Restrict、Merge=Cascade。</summary>
