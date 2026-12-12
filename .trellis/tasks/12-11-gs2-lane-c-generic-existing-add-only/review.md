@@ -31,3 +31,7 @@
 ## 2026-12-12 同一匯出批次預檢與專案測試入口
 
 21 份候選，20 份只新增計畫、1 份既有整數欄精確條件未通過。新實體、DateOnly、核定六欄鍵與離線計畫不可 apply 已有回歸。啟動測試 7／7；共用 scope 定向 15／15；部署專案 4,239 通過、42 略過、0 失敗。外部雙模型審查因供應商額度不足未完成。STOP-002 維持，所有 apply／發布與整合暫停。
+
+## 2026-12-12 12:56 Asia/Taipei (UTC+08:00) CR-A-012 已發布整數上下限投影與最終批次預檢
+
+保留 10:42 初版預檢的拒絕事件作為診斷歷程。精確擴充 SDK 快照 whitelist，僅投影 new_leaveoutbox.new_payloadversion 與 new_attemptcount 的 Integer MinValue／MaxValue；回歸案例逐界限注入正負值。SchemaMetadataTests 27／27。使用新的 goodshepherd20 同輪唯讀 metadata SHA-256 156602A00B9B7C90A7F28C3BCF298E757F005DCD7664D178DEEB12D6E3CD9774 後，21／21 份候選規劃回 exit 0。CR-A-012 48 項計畫精確比較 new_payloadversion 1..1000、new_attemptcount 0..1000000，兩者皆 ApplicationRequired、欄位稽核 true。此仍是離線計畫，未重播曾經中止的 apply，未發布新元件。全方案 Deployment.Tests 4,242 通過／42 略過／0 失敗。外部雙模型審查因供應商額度不足未完成。STOP-002 維持，D365 寫入與合併仍停。
