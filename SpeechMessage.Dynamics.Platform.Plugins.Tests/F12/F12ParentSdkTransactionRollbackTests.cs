@@ -3,7 +3,7 @@
 目的與定位：替好牧人 2.0 的 CX-034 父 Action 驗證 V2 分派、真實 Xrm 交易轉接器和正式
 SDK 請求之間的接合。此離線測試使用合成組織及原案，不提供 D365 實機同步交易或清理資格。
 主要流程：同一父次借用一次合成 SDK 交易。確認案例在旗標 CAS 並讀回新版後注入最後保留寫入
-故障，另驗 Claim 之後缺已提交時鐘時不變更帳戶。清理案例在原帳戶帶版本刪除後故意使清冊基線失敗。正向控制用相同接線核對回執及終態。原案測試隔離核定清冊與 SDK 案件列，注入版本、審核及查詢故障，確認首寫前拒絕且沒有回執。
+故障，另驗 Claim 之後缺已提交時鐘時不變更帳戶。清理案例在原帳戶帶版本刪除後故意使清冊基線失敗。正向控制用相同接線核對回執及終態。原案測試隔離核定清冊與 SDK 案件列，注入版本、核驗及查詢故障，確認首寫前拒絕且沒有回執。
 使用邊界與維護：以一次案例獨占的資料快照模擬提交，失敗即丟棄候選，再從獨立的合成唯讀
 服務讀回原保留、版本、旗標及同頻道另一教會。該教會只為合成對照，不測 LINE 副作用。
 本檔不建立平台租約、連線、背景工作或真實個資，測試結束後不保留任何實體參照或快照。
@@ -16,6 +16,8 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using SpeechMessage.Dynamics.Platform.Plugins.F12;
 using Xunit;
 
@@ -107,6 +109,19 @@ public sealed class F12ParentSdkTransactionRollbackTests
     [InlineData("verified-time")]
     [InlineData("rejection-reason")]
     [InlineData("invalid-label")]
+    [InlineData("checklist-missing")]
+    [InlineData("checklist-legacy")]
+    [InlineData("checklist-false")]
+    [InlineData("checklist-string-true")]
+    [InlineData("checklist-null-audit")]
+    [InlineData("checklist-duplicate-audit")]
+    [InlineData("checklist-late-audit")]
+    [InlineData("checklist-no-timezone")]
+    [InlineData("checklist-bad-operator")]
+    [InlineData("checklist-bad-revision")]
+    [InlineData("checklist-duplicate-property")]
+    [InlineData("checklist-too-long")]
+    [InlineData("checklist-malformed")]
     [InlineData("timeout")]
     public void Confirm_Requires_Original_Approval_Before_Any_Write(string failure)
     {
@@ -330,6 +345,7 @@ public sealed class F12ParentSdkTransactionRollbackTests
                     {
                         Assert.Equal("new_tenantapplicationid", condition.AttributeName);
                         Assert.Contains("versionnumber", query.ColumnSet.Columns);
+                        Assert.Contains("new_verifychecklist", query.ColumnSet.Columns);
                         Assert.DoesNotContain("new_applicantlineid", query.ColumnSet.Columns);
                         Assert.False(query.ColumnSet.AllColumns);
                         return authority.ReadOriginal(id);
@@ -523,10 +539,76 @@ public sealed class F12ParentSdkTransactionRollbackTests
                     DateTime.SpecifyKind(reviewedUtc, DateTimeKind.Unspecified),
                 ["new_orgname"] = originalFailure == "invalid-label" ? "合成\n教會" : "合成教會",
             };
+            if (originalFailure != "checklist-missing")
+                row["new_verifychecklist"] = Checklist();
             if (originalFailure == "rejection-reason") row["new_rejectreason"] = "合成駁回原因";
             var results = new EntityCollection { MoreRecords = originalFailure == "more-records", Entities = { row } };
             if (originalFailure == "duplicate") results.Entities.Add(row);
             return results;
+        }
+
+        /// <summary>重現營運儲存器的六欄形狀，僅在指定案例變造一個來源。LINE 識別及事件皆為合成資料。</summary>
+        private string Checklist()
+        {
+            JObject Audit(string eventId) => new()
+            {
+                ["eventId"] = eventId,
+                ["revision"] = 1,
+                ["operatorLineUserId"] = "U" + new string('a', 32),
+                ["recordedAtUtc"] = new DateTimeOffset(reviewedUtc.AddSeconds(-10)).ToString("O", CultureInfo.InvariantCulture),
+            };
+
+            var identity = Audit("event-a");
+            var callback = Audit("event-b");
+            var representative = Audit("event-c");
+            var evidence = new JObject
+            {
+                ["identityAndNameVerified"] = true,
+                ["publicPhoneCallbackVerified"] = true,
+                ["authorizedRepresentativeDeclared"] = true,
+            };
+            if (originalFailure == "checklist-legacy")
+                return evidence.ToString(Formatting.None);
+
+            evidence["identityAudit"] = identity;
+            evidence["callbackAudit"] = callback;
+            evidence["representativeAudit"] = representative;
+            switch (originalFailure)
+            {
+                case "checklist-false":
+                    evidence["publicPhoneCallbackVerified"] = false;
+                    break;
+                case "checklist-string-true":
+                    evidence["identityAndNameVerified"] = "true";
+                    break;
+                case "checklist-null-audit":
+                    evidence["representativeAudit"] = JValue.CreateNull();
+                    break;
+                case "checklist-duplicate-audit":
+                    callback["eventId"] = "event-a";
+                    break;
+                case "checklist-late-audit":
+                    callback["recordedAtUtc"] = reviewedUtc.AddTicks(1).ToString("O", CultureInfo.InvariantCulture);
+                    break;
+                case "checklist-no-timezone":
+                    callback["recordedAtUtc"] = "2026-12-06T07:58:50";
+                    break;
+                case "checklist-bad-operator":
+                    representative["operatorLineUserId"] = "unverified";
+                    break;
+                case "checklist-bad-revision":
+                    representative["revision"] = "1";
+                    break;
+            }
+
+            var json = evidence.ToString(Formatting.None);
+            return originalFailure switch
+            {
+                "checklist-duplicate-property" => json.Insert(1, "\"identityAndNameVerified\":true,"),
+                "checklist-too-long" => json.PadRight(2001),
+                "checklist-malformed" => json.Substring(0, json.Length - 1),
+                _ => json,
+            };
         }
 
         private readonly Guid boot = Guid.NewGuid();
