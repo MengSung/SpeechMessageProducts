@@ -4,6 +4,7 @@
 主要功能與流程：重建預檢圖並以實際服務的組織識別、版本和 WhoAmI 核對獨立部署者。五個主操作以外掛類型繫結父列，
 請求及回應只引用本輪正式父識別。首寫前同一租約重讀核准 ExecutePrivilege 的唯一正式列，並核原操作者與拒絕對照的當次權限結果；不保存其他權限。
 再讀專屬組件內容、原父型別及兩個啟用的 account 同步守門，確認沒有漏註冊或錯綁。每次送出前落檔，逐列驗證成功後才處理下一筆。
+同一租約以專用發布版鍵訊息逐把核對正式 ID、欄序及 Active，並直接驗證四張持久表的樂觀並行能力，全部齊備才開始新增。
 失敗處理：保留中斷時的意圖與已知正式識別，任何不確定回應均交外層重新盤點，禁止自動重送。
 使用邊界與維護：呼叫端擁有 SDK 租約、操作目錄、寫鎖與取消時限。同步等待 SDK 返回後檢查取消，
 本輪最多保留 121 個元件識別。合成 SDK 測試涵蓋身份錯置、子列讀回漂移、重複識別與回覆遺失。
@@ -16,6 +17,7 @@ using System.Threading;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 using Preflight = SpeechMessage.Dynamics.Deployment.Schema.F12ParentDeploymentPreflight;
 
@@ -46,6 +48,7 @@ internal static class F12ParentRegistration
         RequireExecutePrivilege(service, approval.Privilege, approval.OperatorId, access.DeniedPrincipalId, ct);
         var accessVerifiedUtc = DateTimeOffset.UtcNow;
         var guardReadback = F12AccountGuardReadback.Read(service, approval.Plugin, ct);
+        var storageReadback = ReadPublishedStorage(service, ct);
         ct.ThrowIfCancellationRequested();
         SchemaFiles.WriteNew(directory, "f12-execute-privilege.json",
             new { plan.Target.ObservationId, VerifiedUtc = accessVerifiedUtc, approval.Privilege, approval.OperatorId,
@@ -53,6 +56,8 @@ internal static class F12ParentRegistration
         SchemaFiles.WriteNew(directory, "f12-account-guards.json",
             new { plan.Target.ObservationId, approval.Plugin.AssemblyId, approval.Plugin.AssemblySha256,
                 guardReadback.Assembly, guardReadback.Guards });
+        SchemaFiles.WriteNew(directory, "f12-published-storage.json",
+            new { plan.Target.ObservationId, plan.Target.OrganizationId, VerifiedUtc = DateTimeOffset.UtcNow, Tables = storageReadback });
         var identities = new HashSet<Guid>();
         var receipts = new List<Component>(121);
         SchemaFiles.WriteNew(directory, "f12-plan.json", plan);
@@ -106,6 +111,62 @@ internal static class F12ParentRegistration
             return created.id;
         }
     }
+
+    /// <summary>
+    /// 用當次租約逐表讀發布的並行能力，另逐鍵讀正式索引。一般實體回應可能省略 Keys，
+    /// 所以鍵只能用指定表與鍵名的專用回應取證。任一回覆缺件、非 Active、欄序不同或 ID 重覆即拒絕。
+    /// </summary>
+    private static List<StorageTable> ReadPublishedStorage(IOrganizationService service, CancellationToken ct)
+    {
+        var identities = new HashSet<Guid>();
+        var tables = new List<StorageTable>(4);
+        foreach (var (table, expectedKeys) in F12ReservationSchema.PublishedStorageRequirements())
+        {
+            ct.ThrowIfCancellationRequested();
+            var response = service.Execute(new RetrieveEntityRequest
+            {
+                LogicalName = table,
+                EntityFilters = EntityFilters.Entity,
+                RetrieveAsIfPublished = false
+            });
+            ct.ThrowIfCancellationRequested();
+            if (response is not RetrieveEntityResponse ||
+                !response.Results.TryGetValue("EntityMetadata", out var entityValue) ||
+                entityValue is not EntityMetadata { IsOptimisticConcurrencyEnabled: true, MetadataId: Guid entityId } entity ||
+                entity.LogicalName != table || entityId == Guid.Empty || !identities.Add(entityId))
+                throw new InvalidDataException($"F12 published storage metadata mismatch: {table}.");
+
+            var keys = new List<StorageKey>(expectedKeys.Count);
+            foreach (var expected in expectedKeys)
+            {
+                ct.ThrowIfCancellationRequested();
+                var keyResponse = service.Execute(new RetrieveEntityKeyRequest
+                {
+                    EntityLogicalName = table,
+                    LogicalName = expected.LogicalName,
+                    RetrieveAsIfPublished = false
+                });
+                ct.ThrowIfCancellationRequested();
+                if (keyResponse is not RetrieveEntityKeyResponse ||
+                    !keyResponse.Results.TryGetValue("EntityKeyMetadata", out var keyValue) ||
+                    keyValue is not EntityKeyMetadata
+                    {
+                        MetadataId: Guid keyId, EntityKeyIndexStatus: EntityKeyIndexStatus.Active, KeyAttributes: { } columns
+                    } key || key.EntityLogicalName != table || key.LogicalName != expected.LogicalName ||
+                    keyId == Guid.Empty || !identities.Add(keyId) || !columns.SequenceEqual(expected.Attributes, StringComparer.Ordinal))
+                    throw new InvalidDataException($"F12 published storage key mismatch: {table}.{expected.LogicalName}.");
+                keys.Add(new StorageKey(expected.LogicalName, keyId, "Active", columns.ToArray()));
+            }
+            tables.Add(new StorageTable(table, entityId, true, keys));
+        }
+        return tables;
+    }
+
+    /// <summary>部署前觀察到的發布正式表、並行能力及本輪必要鍵，只作為該命令受限回執。</summary>
+    private sealed record StorageTable(string LogicalName, Guid MetadataId, bool OptimisticConcurrency, IReadOnlyList<StorageKey> Keys);
+
+    /// <summary>正式鍵識別、索引狀態與已驗欄序。沒有保存業務列或持有 SDK 回覆。</summary>
+    private sealed record StorageKey(string LogicalName, Guid MetadataId, string Status, IReadOnlyList<string> Columns);
 
     /// <summary>
     /// 從同一組織租約讀原有 ExecutePrivilege 的唯一正式列，再依正式主體核對 SDK 各自回傳的權限。
