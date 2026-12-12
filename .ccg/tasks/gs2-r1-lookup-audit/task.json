@@ -1,0 +1,12 @@
+{
+  "id": "gs2-r1-lookup-audit",
+  "title": "線 C 變更單查閱稽核與代登契約",
+  "status": "in_progress",
+  "complexity": "M",
+  "risk": "high",
+  "domain": "d365",
+  "currentPhase": "implementation",
+  "nextAction": "驗證 CR-B-014 共用清冊與稽核界線",
+  "createdAt": "2026-12-12T08:25:00Z",
+  "branch": "gs2/lane-c"
+}
