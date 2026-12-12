@@ -162,7 +162,7 @@ internal sealed class D365GreetingCapStore : IGreetingCapStore
         var query = new QueryExpression(AnnualTable)
         {
             ColumnSet = new ColumnSet("new_tenantid", "new_contactid", "new_eventtype", "new_year", "new_cardcode",
-                "new_deliveryoperationid", "new_localdate", "new_deliverystate", "new_result", "new_policyversion", "versionnumber"),
+                "new_deliveryoperationid", "new_localdate", "new_deliverystate", "new_result", "new_policyversion", "statecode", "versionnumber"),
             TopCount = 2
         };
         query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, intent.Scope.ChurchId);
@@ -174,6 +174,7 @@ internal sealed class D365GreetingCapStore : IGreetingCapStore
         if (rows.Count == 0) return null;
         var row = rows[0];
         if (row.LogicalName != AnnualTable || row.Id == Guid.Empty || string.IsNullOrWhiteSpace(row.RowVersion) ||
+            row.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0 ||
             row.GetAttributeValue<EntityReference>("new_tenantid") is not { LogicalName: "account" } tenant ||
             tenant.Id != intent.Scope.ChurchId || row.GetAttributeValue<EntityReference>("new_contactid") is not { LogicalName: "contact" } contact ||
             contact.Id != intent.ContactId || row.GetAttributeValue<OptionSetValue>("new_eventtype")?.Value != (int)intent.Kind ||
@@ -201,7 +202,7 @@ internal sealed class D365GreetingCapStore : IGreetingCapStore
         var query = new QueryExpression(DailyTable)
         {
             ColumnSet = new ColumnSet("new_tenantid", "new_localdate", "new_reservedcount", "new_acceptedcount",
-                "new_maximumcount", "new_policyversion", "versionnumber"),
+                "new_maximumcount", "new_policyversion", "statecode", "versionnumber"),
             TopCount = 2
         };
         query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, tenantId);
@@ -211,6 +212,7 @@ internal sealed class D365GreetingCapStore : IGreetingCapStore
         if (rows.Count == 0) return null;
         var row = rows[0];
         if (row.LogicalName != DailyTable || row.Id == Guid.Empty || string.IsNullOrWhiteSpace(row.RowVersion) ||
+            row.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0 ||
             row.GetAttributeValue<EntityReference>("new_tenantid") is not { LogicalName: "account" } tenant || tenant.Id != tenantId ||
             !TryReadDate(row, "new_localdate", out var storedDate) || storedDate != localDate ||
             !TryReadVersion(row, "new_policyversion", out _))
@@ -329,7 +331,8 @@ internal sealed class D365GreetingCapStore : IGreetingCapStore
             ["new_localdate"] = request.LocalDate,
             ["new_reservedcount"] = reserved,
             ["new_acceptedcount"] = 0,
-            ["new_policyversion"] = request.PolicyVersion.ToString("D19", CultureInfo.InvariantCulture)
+            ["new_policyversion"] = request.PolicyVersion.ToString("D19", CultureInfo.InvariantCulture),
+            ["statecode"] = new OptionSetValue(0)
         };
         if (request.MaximumPerDay is { } maximum) row["new_maximumcount"] = maximum;
         return row;
@@ -371,7 +374,8 @@ internal sealed class D365GreetingCapStore : IGreetingCapStore
             ["new_deliverystate"] = new OptionSetValue(deliverystate),
             ["new_result"] = new OptionSetValue(deliverystate == Pending ? Pending : Rejected),
             ["new_localdate"] = request.LocalDate,
-            ["new_policyversion"] = request.PolicyVersion.ToString("D19", CultureInfo.InvariantCulture)
+            ["new_policyversion"] = request.PolicyVersion.ToString("D19", CultureInfo.InvariantCulture),
+            ["statecode"] = new OptionSetValue(0)
         };
     }
 

@@ -110,6 +110,39 @@ public sealed class D365GreetingCapStoreTests
         Assert.Empty(fixture.Transactions);
     }
 
+    /// <summary>停用年度列不能冒充 Active key，避免重送沿停用資料列重新取得權威。</summary>
+    [Fact]
+    public void ReserveWithService_WhenAnnualRowIsInactiveFailsClosed()
+    {
+        var fixture = new DataverseFixture();
+        var request = Request(maximum: 2);
+        var inactive = AnnualRow(request, Guid.NewGuid());
+        inactive["statecode"] = new OptionSetValue(1);
+        fixture.AnnualRows.Add(inactive);
+
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            D365GreetingCapStore.ReserveWithService(fixture.Service.Object, request));
+
+        Assert.Contains("鍵、RowVersion 或範圍不符", error.Message, StringComparison.Ordinal);
+        Assert.Empty(fixture.Transactions);
+    }
+
+    /// <summary>停用日額度列不能被用來計算同教會同日的保留數或上限。</summary>
+    [Fact]
+    public void ReserveWithService_WhenDailyRowIsInactiveFailsClosed()
+    {
+        var fixture = new DataverseFixture();
+        var inactive = DailyRow(reserved: 0, accepted: 0, maximum: 2, version: "0000000000000000007");
+        inactive["statecode"] = new OptionSetValue(1);
+        fixture.DailyRows.Add(inactive);
+
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            D365GreetingCapStore.ReserveWithService(fixture.Service.Object, Request(maximum: 2)));
+
+        Assert.Contains("日額度列的教會、曆日或版本不符", error.Message, StringComparison.Ordinal);
+        Assert.Empty(fixture.Transactions);
+    }
+
     /// <summary>接受回執以原年列與日額度 RowVersion CAS 同時結算，不會只更新其中一表。</summary>
     [Fact]
     public void CompleteWithService_UpdatesAnnualStateAndDailyCountsInOneCasTransaction()
@@ -153,7 +186,8 @@ public sealed class D365GreetingCapStoreTests
         ["new_reservedcount"] = reserved,
         ["new_acceptedcount"] = accepted,
         ["new_maximumcount"] = maximum,
-        ["new_policyversion"] = version
+        ["new_policyversion"] = version,
+        ["statecode"] = new OptionSetValue(0)
     };
 
     /// <summary>建立同年鍵與 operation id 完整吻合的 Pending 合成列。</summary>
@@ -169,7 +203,8 @@ public sealed class D365GreetingCapStoreTests
         ["new_deliverystate"] = new OptionSetValue(100000000),
         ["new_result"] = new OptionSetValue(100000000),
         ["new_localdate"] = request.LocalDate,
-        ["new_policyversion"] = request.PolicyVersion.ToString("D19", System.Globalization.CultureInfo.InvariantCulture)
+        ["new_policyversion"] = request.PolicyVersion.ToString("D19", System.Globalization.CultureInfo.InvariantCulture),
+        ["statecode"] = new OptionSetValue(0)
     };
 
     /// <summary>管理合成資料表副本及交易紀錄；每個交易原子套用，只有受測方法要求時才發布回讀列。</summary>
