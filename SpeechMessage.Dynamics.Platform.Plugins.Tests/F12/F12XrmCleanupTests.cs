@@ -158,7 +158,7 @@ public sealed class F12XrmCleanupTests
         public bool IsReady(IPluginExecutionContext context, F12Authorization authorization) => true;
 
         /// <summary>清理接點不讀取原審核資料。</summary>
-        public F12ApprovedApplication? FindOriginal(F12Authorization authorization, F12Scope scope) => throw new NotSupportedException();
+        public F12OriginalApproval? AuthorizeOriginal(F12Authorization authorization, F12Scope scope) => throw new NotSupportedException();
 
         /// <summary>刪除接點不從時間取清理授權。</summary>
         public F12ClockObservation ObserveClock(F12Authorization authorization) => throw new NotSupportedException();

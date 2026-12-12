@@ -3,7 +3,7 @@
 目的與定位：替好牧人 2.0 的 CX-034 父 Action 驗證 V2 分派、真實 Xrm 交易轉接器和正式
 SDK 請求之間的接合。此離線測試使用合成組織及原案，不提供 D365 實機同步交易或清理資格。
 主要流程：同一父次借用一次合成 SDK 交易。確認案例在旗標 CAS 並讀回新版後注入最後保留寫入
-故障，另驗 Claim 之後缺已提交時鐘時不變更帳戶。清理案例在原帳戶帶版本刪除後故意使清冊基線失敗。正向控制用相同接線核對回執及終態。
+故障，另驗 Claim 之後缺已提交時鐘時不變更帳戶。清理案例在原帳戶帶版本刪除後故意使清冊基線失敗。正向控制用相同接線核對回執及終態。原案測試隔離核定清冊與 SDK 案件列，注入版本、審核及查詢故障，確認首寫前拒絕且沒有回執。
 使用邊界與維護：以一次案例獨占的資料快照模擬提交，失敗即丟棄候選，再從獨立的合成唯讀
 服務讀回原保留、版本、旗標及同頻道另一教會。該教會只為合成對照，不測 LINE 副作用。
 本檔不建立平台租約、連線、背景工作或真實個資，測試結束後不保留任何實體參照或快照。
@@ -86,6 +86,41 @@ public sealed class F12ParentSdkTransactionRollbackTests
         Assert.Throws<InvalidOperationException>(() =>
             owner.Run(context, row.Authorization, evidence, failReceipt: false, missingClock: true));
         Assert.Equal(ExpectedConfirmPath.Take(2), owner.ConfirmPath);
+        Assert.Empty(context.OutputParameters);
+        AssertOriginalRows(owner, row, other);
+    }
+
+    /// <summary>不同回合的核准不查原案；核准清冊與 SDK 案件不一致或傳輸未知時，拒絕任何保留及帳戶異動。</summary>
+    [Theory]
+    [InlineData("wrong-round")]
+    [InlineData("wrong-code")]
+    [InlineData("missing")]
+    [InlineData("duplicate")]
+    [InlineData("more-records")]
+    [InlineData("different-id")]
+    [InlineData("stale-version")]
+    [InlineData("foreign-product")]
+    [InlineData("inactive")]
+    [InlineData("rejected")]
+    [InlineData("review-version")]
+    [InlineData("reviewer")]
+    [InlineData("verified-time")]
+    [InlineData("rejection-reason")]
+    [InlineData("invalid-label")]
+    [InlineData("timeout")]
+    public void Confirm_Requires_Original_Approval_Before_Any_Write(string failure)
+    {
+        var row = Reservation(cleaning: false);
+        var other = OtherAccount();
+        var owner = new SyntheticTransaction(row, other);
+        var context = RootContext(ConfirmMessage, row, Guid.NewGuid());
+        var authority = new RoundEvidence(row, owner, baselineMatches: true, failure);
+
+        var error = Record.Exception(() => owner.Run(context, row.Authorization, authority, failReceipt: false));
+        if (failure == "timeout") Assert.Same(authority.OriginalFault, error);
+        else Assert.IsType<InvalidOperationException>(error);
+        Assert.Equal(failure is "wrong-round" or "wrong-code" ? 0 : 1, authority.OriginalReads);
+        Assert.Empty(owner.ConfirmPath);
         Assert.Empty(context.OutputParameters);
         AssertOriginalRows(owner, row, other);
     }
@@ -291,6 +326,14 @@ public sealed class F12ParentSdkTransactionRollbackTests
                         return missingClock ? new EntityCollection() : new EntityCollection { Entities = { authority.CreateCommittedClockRow() } };
                     }
                     var id = Assert.IsType<Guid>(Assert.Single(condition.Values));
+                    if (query.EntityName == "new_tenantapplication")
+                    {
+                        Assert.Equal("new_tenantapplicationid", condition.AttributeName);
+                        Assert.Contains("versionnumber", query.ColumnSet.Columns);
+                        Assert.DoesNotContain("new_applicantlineid", query.ColumnSet.Columns);
+                        Assert.False(query.ColumnSet.AllColumns);
+                        return authority.ReadOriginal(id);
+                    }
                     Assert.Equal(query.EntityName == ReservationTable ? reservationId : accountId, id);
                     Assert.Equal(query.EntityName == ReservationTable ? "new_f12reservationid" : "accountid", condition.AttributeName);
                     var entity = Read(pending, query.EntityName, id);
@@ -431,7 +474,8 @@ public sealed class F12ParentSdkTransactionRollbackTests
     }
 
     /// <summary>單案合成權威，只核對已知組織及原案，並控制本輪清理基線結果。無外部服務或權限主張。</summary>
-    private sealed class RoundEvidence(F12Reservation original, SyntheticTransaction owner, bool baselineMatches) : IF12RoundEvidence
+    private sealed class RoundEvidence(F12Reservation original, SyntheticTransaction owner, bool baselineMatches,
+        string originalFailure = "") : IF12RoundEvidence
     {
         /// <summary>計數精確原帳戶移除前的清冊核對。</summary>
         internal int Preparations { get; private set; }
@@ -443,11 +487,47 @@ public sealed class F12ParentSdkTransactionRollbackTests
         public bool IsReady(IPluginExecutionContext context, F12Authorization authorization) =>
             context.OrganizationId == original.Authorization.OrganizationId && authorization == original.Authorization;
 
-        /// <summary>確認僅允許原案及原版次的合成投影。</summary>
-        public F12ApprovedApplication? FindOriginal(F12Authorization authorization, F12Scope scope) =>
+        private readonly Guid reviewer = Guid.NewGuid();
+        private readonly DateTime reviewedUtc = original.LastUtc.AddMinutes(-1);
+
+        /// <summary>合成 SDK 原案查詢次數，錯清冊必須在任何案件查詢前拒絕。</summary>
+        internal int OriginalReads { get; private set; }
+
+        /// <summary>只用於同一次唯讀查詢的未知傳輸，不將其當成查無或重試。</summary>
+        internal Exception OriginalFault { get; } = new TimeoutException("synthetic approval readback timeout");
+
+        /// <summary>依獨立清冊回傳核准證據；按案例注入錯回合或錯代碼，與 SDK 案件投影保持分離。</summary>
+        public F12OriginalApproval? AuthorizeOriginal(F12Authorization authorization, F12Scope scope) =>
             authorization == original.Authorization && scope == original.Scope
-                ? new F12ApprovedApplication(scope.ApplicationId, scope.ApplicationVersion, "合成教會")
+                ? new F12OriginalApproval(originalFailure == "wrong-round" ? authorization with { Round = Guid.NewGuid() } : authorization,
+                    originalFailure == "wrong-code" ? scope with { Code = "g002" } : scope,
+                    reviewer, 3, reviewedUtc)
                 : null;
+
+        /// <summary>只查同輪原主鍵，獨立注入資料與 SDK 讀回故障。</summary>
+        internal EntityCollection ReadOriginal(Guid id)
+        {
+            Assert.Equal(original.Scope.ApplicationId, id);
+            OriginalReads++;
+            if (originalFailure == "timeout") throw OriginalFault;
+            if (originalFailure == "missing") return new EntityCollection();
+            var row = new Entity("new_tenantapplication", originalFailure == "different-id" ? Guid.NewGuid() : id)
+            {
+                RowVersion = originalFailure == "stale-version" ? "99" : original.Scope.ApplicationVersion,
+                ["statecode"] = new OptionSetValue(originalFailure == "inactive" ? 1 : 0),
+                ["new_product"] = originalFailure == "foreign-product" ? "GoodGuild" : "GoodShepherd2",
+                ["new_appstatus"] = new OptionSetValue(originalFailure == "rejected" ? 100000004 : 100000003),
+                ["new_reviewversion"] = originalFailure == "review-version" ? 4 : 3,
+                ["new_verifiedby"] = (originalFailure == "reviewer" ? Guid.NewGuid() : reviewer).ToString("D"),
+                ["new_verifiedon"] = originalFailure == "verified-time" ? reviewedUtc.AddSeconds(1) :
+                    DateTime.SpecifyKind(reviewedUtc, DateTimeKind.Unspecified),
+                ["new_orgname"] = originalFailure == "invalid-label" ? "合成\n教會" : "合成教會",
+            };
+            if (originalFailure == "rejection-reason") row["new_rejectreason"] = "合成駁回原因";
+            var results = new EntityCollection { MoreRecords = originalFailure == "more-records", Entities = { row } };
+            if (originalFailure == "duplicate") results.Entities.Add(row);
+            return results;
+        }
 
         private readonly Guid boot = Guid.NewGuid();
         private readonly Guid clockId = Guid.NewGuid();
