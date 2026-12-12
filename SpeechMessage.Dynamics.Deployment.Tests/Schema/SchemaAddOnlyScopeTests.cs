@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：驗證 change order schema 共用 add-only scope，避免每張變更單都新增專用 CLI 路由。
-主要流程：載入 CR-A-011、CR-A-014 與 CR-B-014 清冊，檢查既有表及新表的操作，負例重算雜湊以直接觸發個別守門。
+主要流程：載入 CR-A-011、CR-A-014 與 CR-B-014 清冊，分別核對代禱與代登頻道欄長、檢查既有表及新表的操作，負例重算雜湊以直接觸發個別守門。
 信任邊界：測試只使用本機 JSON、合成 plan、拒絕連線 connector 與合成 SDK fault，不連 D365、不讀憑證。
 故障注入與資源生命週期：變異計畫加入 Update／Delete、未宣告表欄鍵、主欄重建、偽造元件 ID、重複操作與錯誤組織，斷言 scope 拒絕；測試沒有外部資源或背景工作。
 離線預檢以暫存快照和拒絕連線 connector 核對相同組織 ID、完整輸出及 apply 拒絕，測試結束由案例清理暫存目錄。
@@ -13,6 +13,7 @@ using System.Linq;
 using System.ServiceModel;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
 using SpeechMessage.Dynamics.Deployment.Schema;
 using Xunit;
 
@@ -93,6 +94,26 @@ public sealed class SchemaAddOnlyScopeTests
         {
             Organization = "construction"
         }), definition));
+    }
+
+    /// <summary>
+    /// CR-B-014 兩張表使用同名頻道欄，逐表核對清冊與實際 SDK 建欄參數。
+    /// 若誤共用代禱的長度，代登合法的第 21 至 32 字元會在提交時遭拒。
+    /// </summary>
+    [Theory]
+    [InlineData("new_gs2prayersubmission", 20)]
+    [InlineData("new_gs2proxyattendanceaudit", 32)]
+    public void PrayerAndProxyChannel_UseDistinctRequiredLengths(string entityName, int length)
+    {
+        var path = Path.Combine(DeploymentCli.FindRepositoryRoot(), "d365", "schema", "cr-b-014-prayer-proxy.schema.json");
+        var definition = SchemaFiles.LoadChangeOrder(path);
+        var table = definition.Entities.Single(item => item.LogicalName == entityName);
+        var field = table.Fields.Single(item => item.LogicalName == "new_channelid");
+        var attribute = Assert.IsType<StringAttributeMetadata>(SchemaDeploymentEngine.Attribute(field, table.Audit, 1028));
+
+        Assert.Equal(length, attribute.MaxLength);
+        Assert.Equal(AttributeRequiredLevel.ApplicationRequired, attribute.RequiredLevel.Value);
+        Assert.True(attribute.IsAuditEnabled.Value);
     }
 
     /// <summary>從兩張正式清冊規劃新表，逐一確認主欄隨表建立、查閱及鍵均有匹配的空 ID 納入操作。</summary>
