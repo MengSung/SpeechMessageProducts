@@ -116,6 +116,60 @@ public sealed class SchemaAddOnlyScopeTests
         Assert.True(attribute.IsAuditEnabled.Value);
     }
 
+    /// <summary>使用拒絕連線的替身證明錯組織於參數檢查即拒絕，原單雜湊缺失亦無法啟動補正。</summary>
+    [Fact]
+    public void VenueAuditRejectsWrongOrganizationAndUnsignedPlan()
+    {
+        var path = Path.Combine(DeploymentCli.FindRepositoryRoot(), "d365", "schema", "cr-a-011-venue-intent.schema.json");
+        var catalog = OrganizationCatalog.LoadDefault();
+        var connector = new RejectConnection();
+        using var output = new StringWriter(System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Equal(2, SchemaDeploymentCli.Run(["complete-created-audit", "--org", "construction",
+            "--phase", SchemaAddOnlyScope.Option, "--schema", path, "--before", "before", "--plan", "plan"],
+            catalog.GetTest("construction"), catalog, connector, output, _ => { }, null, null, default));
+        Assert.Equal(0, connector.Attempts);
+        Assert.Throws<InvalidDataException>(() => SchemaDeploymentEngine.RequireVenueCreation(
+            SchemaFiles.LoadChangeOrder(path), new SchemaPlan(), new SchemaSnapshot(), catalog));
+    }
+
+    /// <summary>
+    /// 指定本機保全目錄時重播原始計畫與兩份快照，並注入同名異識別欄位，確認補開僅限原欄。
+    /// 一般建置不依賴機器專屬原件，缺目錄時仍以獨立合成案例驗證拒絕條件。
+    /// </summary>
+    [VenueArchiveFact]
+    public void VenueAuditReplaysOriginalArtifactsWhenProvided()
+    {
+        var source = Environment.GetEnvironmentVariable("GS2_VENUE_AUDIT_ARCHIVE");
+        ArgumentException.ThrowIfNullOrEmpty(source);
+        var catalog = OrganizationCatalog.LoadDefault();
+        var definition = SchemaFiles.LoadChangeOrder(Path.Combine(DeploymentCli.FindRepositoryRoot(),
+            "d365", "schema", "cr-a-011-venue-intent.schema.json"));
+        var original = SchemaFiles.ReadPlan(Path.Combine(source, "schema-plan.json"));
+        var before = SchemaFiles.ReadBeforeSnapshot(Path.Combine(source, "before-metadata.json"));
+        var current = SchemaFiles.ReadBeforeSnapshot(Path.Combine(source, "after-metadata.json"));
+        SchemaDeploymentEngine.RequireVenueCreation(definition, original, before, catalog);
+        Assert.Throws<InvalidDataException>(() => SchemaDeploymentEngine.RequireVenueCreation(definition, original, current, catalog));
+        var result = SchemaDeploymentEngine.ProjectVenueAudit(definition, original, current, catalog);
+        var entity = current.Entities.Single(item => item.LogicalName == result.LogicalName);
+        Assert.False(entity.Fields.Single(item => item.LogicalName == "new_tenantid").Audit);
+        Assert.True(result.Fields.Single(item => item.LogicalName == "new_tenantid").Audit);
+        var altered = entity with { Fields = entity.Fields.Select(field => field.LogicalName == "new_tenantid"
+            ? field with { Id = Guid.NewGuid() } : field).ToArray() };
+        Assert.Throws<InvalidDataException>(() => SchemaDeploymentEngine.ProjectVenueAudit(definition, original,
+            current with { Entities = [altered] }, catalog));
+    }
+
+    /// <summary>缺原件時明列略過，避免以空白測試成功取代場地部分建立證據。</summary>
+    public sealed class VenueArchiveFactAttribute : FactAttribute
+    {
+        /// <summary>只檢查封存路徑是否已指定，若指定缺件或錯件則由測試本身回報失敗。</summary>
+        public VenueArchiveFactAttribute()
+        {
+            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("GS2_VENUE_AUDIT_ARCHIVE")))
+                Skip = "GS2_VENUE_AUDIT_ARCHIVE";
+        }
+    }
+
     /// <summary>從兩張正式清冊規劃新表，逐一確認主欄隨表建立、查閱及鍵均有匹配的空 ID 納入操作。</summary>
     [Theory]
     [InlineData("cr-a-011-venue-intent.schema.json", 1, 2, 1)]
