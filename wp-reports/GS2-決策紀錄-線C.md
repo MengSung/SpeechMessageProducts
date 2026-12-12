@@ -81,3 +81,12 @@
 | 2026-12-12 09:29 Asia/Taipei (UTC+08:00) | CR-A-011／CR-B-014／專案測試 | 12/12 08:40 核定、02 §4／§8、03 §2 | 兩張變更單改用共用新表只新增路由。專案層錯誤篩選的實際回執分開保全，開 GS2-C-R1-TEST-PROJECT-FILTER-STOP-002，停測試環境寫入與整合並先補專案啟動守門；外部雙模型審查因供應商額度不足未完成。 |
 
 2026-12-12 13:02 Asia/Taipei (UTC+08:00)｜批次預檢先整理共用能力，再將所有清冊置於同一 fresh export 驗證；只要任一必需元件在 Published metadata 中缺少或投影不完整，該單拒絕計畫且不據此 apply。補上 CR-A-012 精確 Integer 範圍投影後以新 fresh export 重跑全批，21／21 離線計畫回 0。這不解除 GS2-C-R1-TEST-PROJECT-FILTER-STOP-002，也不放行任何 D365 寫入或整合。
+
+2026-12-12 13:16 Asia/Taipei (UTC+08:00)｜依新共同測試入口逐項重跑 M2–M5 所列離線案例，串行使用 GS2_LaneC_Test 與 EInvoice_Audit_Test。183／183、0 失敗、0 略過；把按階段 TRX 與未完成條件附入各彩排報告。這不改 90 彩排狀態，不替代 F12／D365／T01 同輪證據。STOP-002 仍未解除，沒有實機寫入或整合。
+| 2026-12-12 14:12 Asia/Taipei (UTC+08:00) | CR-A-011／CR-A-018／佇列 | 02 §7.2、14:10 前後 Published export | CR-A-011 部分新增後因新 Lookup Published Audit=false 退回且不重試；CR-A-018 apply 在首個 D365 結構請求前失敗，verify／after export SHA 不變，單獨退回。已通知 A／B，佇列續至 CR-B-009，CR-B-014 暫緩核對 Lookup Audit 路徑。外部雙模型審查因供應商額度不足未完成。 |
+
+2026-12-12 14:22 Asia/Taipei (UTC+08:00)｜更正上一筆佇列決策。STOP-002 原列待處理。CR-A-018 首寫前存在清冊工作包和操作鎖不符，後續僅離線核對。
+
+2026-12-12 14:25 Asia/Taipei (UTC+08:00)｜依本輪目標續行，STOP-002 因安全入口回歸7/7不再阻擋；平台獨立對帳列第二輪待補。CR-A-018 首次拒絕為鎖wp與清冊G2-5不符，確認SDK前拒絕，以正確鎖參數續辦。
+
+2026-12-12 15:38 Asia/Taipei (UTC+08:00)｜CR-B-010 清冊已加至共用 add-only 路由，使用 14:53 Published 快照作離線預檢 2／2、0 pending key，定向安全測試 28／28 通過。此不代表 Published 讀回；ProgramData 操作鎖在目前命令政策下無法建立，未 fresh export／apply。CR-B-009 新 Lookup Audit 缺口仍保留，先續不依賴該缺口的清冊。外部雙模型審查因供應商額度不足未完成。

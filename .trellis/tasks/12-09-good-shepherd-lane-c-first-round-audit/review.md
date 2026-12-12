@@ -79,7 +79,7 @@
 ## 2026-12-11 00:43 Asia/Taipei (UTC+08:00)｜GS-D8 版本 2 假別數值範本
 
 - 以當日有效的勞動基準法、勞工請假規則與性別平等工作法，將 d365/seed/goodshepherd/leave-types.json 更新為 9 種 provisional 範本。
-ew_isemployee=true 僅供範本選取，法律適用及生效日仍待教會確認。條文來源與尚未生效修法說明已記在 G3-0 報告及 JSON companion。
+new_isemployee=true 僅供範本選取，法律適用及生效日仍待教會確認。條文來源與尚未生效修法說明已記在 G3-0 報告及 JSON companion。
 - JSON 解析及逐列條件驗證通過，規則欄位各小於 600 字元；G3ProductCandidateTests Release 36／36，檔案說明 3,329／0，git diff --check 通過。未寫入或讀回 D365。
 - 外部雙模型審查因供應商額度不足未完成，維持未完成，未標示為通過。
 
@@ -136,3 +136,22 @@ ew_isemployee=true 僅供範本選取，法律適用及生效日仍待教會確�
 - G4-3／G4-4 已移交線 A。A HEAD 含 D365QuotaLedgerFactory、D365QuotaReconcilePort、D365DashboardDataAuthority、DashboardAccessAuthority 及 AddLaneA 註冊；最新 Published snapshot `6C4D9EE...` 不含 `new_quotaoutbox` 與 `new_gs2operationssnapshot`，CR-A-017 所需 quota fence、outbox 與 operation snapshot 欄鍵尚未讀回，故兩包列「實機待補（資料端未接）」。
 - 已在 A、B 進度資料新增三個移交包資料列。主頁 PLAN 34 包解析為 34/34，已接 7、資料端未接 15、完成（測試環境實機）5、完成（自動測試通過）（縮減）1、進行中 6；A/B/C 已接與未接數分別為 3/4、3/10、1/1。三線進度資料 JavaScript 語法檢查通過，主頁與 A/B/C 頁面渲染沒有包或狀態警告，`node --test tools/RepoQuality/Tests/Test-ProgressPage.cjs` 為 28/28 通過，`git diff --check` 通過。
 - 整合唯讀狀態顯示共享 `gs2-merge.lock` 由線 B 持有，整合樹仍有線 B 未提交檔案；線 C 未修改共享樹。第一輪未結案。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-12 14:22 Asia/Taipei (UTC+08:00) CR-A-011／018 本機覆核
+
+STOP-002 維持待處理。兩單前後匯出、操作鎖範圍與失敗證據已保全。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-12 15:05 Asia/Taipei (UTC+08:00) CR-A-011／CR-A-018 Published 讀回與 CR-B-009 前置
+
+- CR-A-011 apply 只執行一次，Published verify／export 顯示 `new_venueintent` 與 `new_tenantid` lookup 已建立，但 lookup Audit=false，`new_bookingid`／Active key 缺席。依 02 §7.2 退回，未重試，部分新增保留。
+- CR-A-018 第一次因外層鎖工作包錯誤，在 connector 前拒絕且未送 D365 request。第二次用清冊 G2-5 鎖完成 fresh export／plan，plan 六項。apply 回 InvalidDataException，未重試；Published verify=0，after export SHA-256 8D3C04D6C8DD90FC36AC9412C422D5E2CE703671925C4A68462DF8517B7E23C9，三欄完整讀回。結構按讀回結果視為完成，apply failure 原文／request receipt 缺失列工具診斷追蹤。
+- CR-B-009 fresh snapshot SHA-256 8D3C04D6C8DD90FC36AC9412C422D5E2CE703671925C4A68462DF8517B7E23C9 離線 preflight 17 項、0 pending key，含一個新 `new_channelid` lookup。因 CR-A-011 已實測的 Lookup Audit 路由缺口暫緩 apply，已通知 A、B 對齊共通能力。
+- 安全啟動器篩選回歸 7／7、鎖工作包回歸 1／1、G5-1 二十教會離線壓力測試 4／4 通過。第一次誤選未包含該測試的部署專案僅列舉 0 tests，改用 Web.Tests 後 4／4 通過。沒有重播任何 Live 類別，也沒有重跑全方案。
+- STOP-002 依本輪 12/10 目標恢復第一輪工作。平台獨立記錄仍未知並列第二輪待補。外部雙模型審查因供應商額度不足未完成，未標記為通過。
+
+## 2026-12-12 15:31 Asia/Taipei (UTC+08:00) CR-B-010 共用 add-only 離線驗證
+
+- 新增 `d365/schema/cr-b-010.schema.json`，只列既有 `new_memberinvite.new_codeprotected` ApplicationRequired Memo(4000)，保留原 Active key。新鮮快照的既有副本 SHA-256 `8D3C04D6C8DD90FC36AC9412C422D5E2CE703671925C4A68462DF8517B7E23C9`，離線 preflight 2 operations／0 pending keys，計畫 SHA-256 `614979208229D64433157BDAA8F3A260A461AC1EEE675EFED7CDCA3E63F2A3F1`。
+- 以共同安全入口串行執行 `SchemaAddOnlyScopeTests` 15／15、`G1BindingInviteOfflinePlanTests` 13／13；文件說明 3,358／0、JSON 解析與 `git diff --check` 通過。略過數為零，無實機測試被選取。
+- 建立測試環境鎖所需的 ProgramData 寫入遭命令執行政策拒絕，提權在 approval policy=Never 下不可用。因此本輪未做 fresh export／apply，亦未聲稱 D365 Published readback。下一步仍是持 G1-7 鎖 fresh export、重算 plan，再依 apply／verify／讀回閘門處理。
+- 外部雙模型審查因供應商額度不足未完成，未標記為通過。
