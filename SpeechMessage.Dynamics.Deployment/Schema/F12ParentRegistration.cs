@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：CX-034 父動作 V2 的 SDK 新增及逐列讀回。只接受部署端在同一鎖內取得的觀察及核准。
 主要功能與流程：重建預檢圖並以實際服務的組織識別、版本和 WhoAmI 核對獨立部署者。五個主操作以外掛類型繫結父列，
-請求及回應只引用本輪正式父識別。首寫前再從同一租約查兩個啟用的 account 同步守門，確認沒有漏註冊或錯綁。每次送出前落檔，逐列驗證成功後才處理下一筆。
+請求及回應只引用本輪正式父識別。首寫前再從同一租約查專屬組件內容、原父型別及兩個啟用的 account 同步守門，確認沒有漏註冊或錯綁。每次送出前落檔，逐列驗證成功後才處理下一筆。
 失敗處理：保留中斷時的意圖與已知正式識別，任何不確定回應均交外層重新盤點，禁止自動重送。
 使用邊界與維護：呼叫端擁有 SDK 租約、操作目錄、寫鎖與取消時限。同步等待 SDK 返回後檢查取消，
 本輪最多保留 121 個元件識別。合成 SDK 測試涵蓋身份錯置、子列讀回漂移、重複識別與回覆遺失。
@@ -31,7 +31,7 @@ internal static class F12ParentRegistration
         var plan = Preflight.Build(wire, approval, observation);
         // 部署者來自受控租約，與日後呼叫父動作的操作者及外掛執行者分開比對。
         if (expectedDeploymentUserId == Guid.Empty ||
-            approval.Plugin.TypeName != "SpeechMessage.Dynamics.Platform.Plugins.F12.F12ParentV2Plugin")
+            approval.Plugin.TypeName != F12AccountGuardReadback.ParentTypeName)
             throw Invalid();
         if (service.Execute(new RetrieveCurrentOrganizationRequest()) is not RetrieveCurrentOrganizationResponse { Detail: { } detail } ||
             detail.UniqueName != plan.Target.Organization || detail.OrganizationId != plan.Target.OrganizationId ||
@@ -42,10 +42,11 @@ internal static class F12ParentRegistration
             caller.OrganizationId != plan.Target.OrganizationId || caller.UserId != expectedDeploymentUserId)
             throw Invalid();
         ct.ThrowIfCancellationRequested();
-        var guards = F12AccountGuardReadback.Read(service, approval.Plugin, ct);
+        var guardReadback = F12AccountGuardReadback.Read(service, approval.Plugin, ct);
         ct.ThrowIfCancellationRequested();
         SchemaFiles.WriteNew(directory, "f12-account-guards.json",
-            new { plan.Target.ObservationId, approval.Plugin.AssemblyId, approval.Plugin.AssemblySha256, Guards = guards });
+            new { plan.Target.ObservationId, approval.Plugin.AssemblyId, approval.Plugin.AssemblySha256,
+                guardReadback.Assembly, guardReadback.Guards });
         var identities = new HashSet<Guid>();
         var receipts = new List<Component>(121);
         SchemaFiles.WriteNew(directory, "f12-plan.json", plan);

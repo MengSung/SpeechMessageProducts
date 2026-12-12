@@ -11,7 +11,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Security.Cryptography;
 using System.ServiceModel;
 using System.Threading;
 using Microsoft.Xrm.Sdk;
@@ -225,15 +224,14 @@ internal sealed partial class Gs2ReadbackTestBase
 internal static class Cx034AssemblyReadback
 {
     /// <summary>固定平台組件名稱，不能由呼叫者輸入其他組件。</summary>
-    internal const string PlatformAssemblyName = "SpeechMessage.Dynamics.F12.Plugins";
+    internal const string PlatformAssemblyName = F12AccountGuardReadback.AssemblyName;
 
     private const string CreateGuardName = "SpeechMessage.Dynamics.F12.Plugins.F12AccountCreateGuardPlugin";
     private const string UpdateGuardName = "SpeechMessage.Dynamics.F12.Plugins.F12AccountBaselineUpdateGuardPlugin";
 
     /// <summary>固定父入口類型；SDK 字串搜尋後仍比較精確正式名。</summary>
-    internal const string ParentTypeName = "SpeechMessage.Dynamics.Platform.Plugins.F12.F12ParentV2Plugin";
+    internal const string ParentTypeName = F12AccountGuardReadback.ParentTypeName;
 
-    private const int MaxAssemblyBytes = 4 * 1024 * 1024;
     private const int PageBudget = 2;
 
     /// <summary>只回傳跨程序可保全的正式純值和判定狀態，不能用來代替角色或交易資格。</summary>
@@ -269,7 +267,7 @@ internal static class Cx034AssemblyReadback
         if (content.Id != assembly.Id || !MatchesAssembly(content, version, out var readVersion) || readVersion != rowVersion)
             return new("ContentIdentityChanged", assembly.Id, version, null, "NotInspected", null, Array.Empty<ComponentType>());
 
-        var sha = content.Attributes.TryGetValue("content", out var value) ? HashContent(value as string) : null;
+        var sha = content.Attributes.TryGetValue("content", out var value) ? F12AccountGuardReadback.HashAssemblyContent(value as string) : null;
         if (sha is null)
             return new("ContentUnknown", assembly.Id, version, null, "NotInspected", null, Array.Empty<ComponentType>());
 
@@ -358,24 +356,5 @@ internal static class Cx034AssemblyReadback
             cancellationToken.ThrowIfCancellationRequested();
             return ("TransportFailure", null);
         }
-    }
-
-    /// <summary>解碼只供雜湊，限制單次緩衝並在返回或例外時清除位元組。</summary>
-    private static string? HashContent(string? content)
-    {
-        if (content is not { Length: > 0 and <= ((MaxAssemblyBytes + 2) / 3) * 4 })
-            return null;
-
-        byte[] bytes;
-        try { bytes = Convert.FromBase64String(content); }
-        catch (FormatException) { return null; }
-
-        try
-        {
-            return bytes.Length is > 0 and <= MaxAssemblyBytes
-                ? Convert.ToHexString(SHA256.HashData(bytes))
-                : null;
-        }
-        finally { CryptographicOperations.ZeroMemory(bytes); }
     }
 }
