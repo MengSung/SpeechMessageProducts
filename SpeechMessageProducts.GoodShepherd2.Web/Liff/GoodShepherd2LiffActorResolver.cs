@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：F6好牧人2.0的scoped身分解析，使用固定產品與部署Messaging Channel，在goodshepherd20內逐次查Contact→租戶→名額→Channel。
 主要功能與流程：完整有界讀取本人候選、驗權威ID與關聯且歸還SDK租約，再依唯一候選或SQL完整scope選擇查角色並發布actor。租戶旗標採平台choice：query傳「是」的整數值，回應必為account.new_istenant別名的OptionSetValue；不接受bool或裸整數。切換同樣重新讀本人候選才寫ID；無或失效選擇回null，不任取資料、不合併同名。
-使用邊界與維護：輸入identity須先經官方驗證，Channel與產品不取自query。候選與查詢只在方法內；最後名稱快照只活於本次DI request scope，不能作跨請求快取。同步SDK入場後完整等待，取消在呼叫前後檢查，故障淘汰再歸還；清理失敗不能發布部分成功。SDK、SQL與角色來源由外部DI擁有，本類不關閉manager。F8前角色為空；所有真正例外交HTTP共用診斷，額外清理故障交既有共用入口。
+使用邊界與維護：輸入identity須先經官方驗證，Channel與產品不取自query。候選與查詢只在方法內；最後名稱與代登所需的主體、到期時間快照只活於本次DI request scope，不能作跨請求快取。同步SDK入場後完整等待，取消在呼叫前後檢查，故障淘汰再歸還；清理失敗不能發布部分成功。SDK、SQL與角色來源由外部DI擁有，本類不關閉manager。F8前角色為空；所有真正例外交HTTP共用診斷，額外清理故障交既有共用入口。
 */
 using System.Runtime.ExceptionServices;
 using Microsoft.Xrm.Sdk;
@@ -48,7 +48,7 @@ internal sealed class GoodShepherd2LiffActorResolver(
             var roleCodes = await roles.ResolveRolesAsync(chosen.ContactId, chosen.TenantId, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             var actor = new LiffActor(chosen.ContactId, chosen.TenantId, roleCodes);
-            resolved = new Resolved(actor, chosen.TenantName);
+            resolved = new Resolved(actor, chosen.TenantName, identity with { DisplayName = null });
             return actor;
         }
         finally { Volatile.Write(ref executing, 0); }
@@ -79,6 +79,12 @@ internal sealed class GoodShepherd2LiffActorResolver(
     internal string GetTenantName(LiffActor actor) =>
         resolved is { } current && ReferenceEquals(actor, current.Actor)
             ? current.TenantName : throw new InvalidOperationException("LIFF request scope is unavailable.");
+
+    /// <summary>代登只取本次 F6 已驗主體及期限。租戶切換、正在重選、過期或同值異實例一律拒絕。</summary>
+    internal LiffIdentity? GetVerifiedIdentity(LiffActor actor) =>
+        Volatile.Read(ref executing) == 0 && resolved is { } current &&
+        ReferenceEquals(actor, current.Actor) && current.Identity.ExpiresAt > clock.UtcNow
+            ? current.Identity : null;
 
     /// <summary>先取得單一操作權，再清除舊snapshot；並行重入不得覆寫另一個操作的scope。</summary>
     private void Begin()
@@ -224,6 +230,6 @@ internal sealed class GoodShepherd2LiffActorResolver(
 
     /// <summary>操作內的已驗候選，沒有SDK物件或任何憑證參照。</summary>
     private sealed record Candidate(Guid ContactId, Guid TenantId, string TenantName);
-    /// <summary>只供本request whoami的完整快照，沒有跨scope引用。</summary>
-    private sealed record Resolved(LiffActor Actor, string TenantName);
+    /// <summary>只供本請求的 whoami 與代登的完整快照，沒有跨scope引用。</summary>
+    private sealed record Resolved(LiffActor Actor, string TenantName, LiffIdentity Identity);
 }

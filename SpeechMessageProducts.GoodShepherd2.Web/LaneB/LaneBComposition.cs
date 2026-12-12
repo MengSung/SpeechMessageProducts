@@ -23,7 +23,7 @@ MemberBinding 資料 owner 與正式 F4 MenuSetService 到齊時才註冊同交�
 邀請文字只在註冊權威範圍解析與原兌換服務時啟用。處理器只借用當次原事件及正式教會範圍。
 佈告讀取與管理借用固定測試組織、教會與 LIFF 組態；F8 及資料保護金鑰環由 Host 持有。
 Reply 需要行事曆與本人通知來源，並使用同一驗簽事件、配發及教會選擇。HTTP 傳輸由 Host 於停止時釋放。
-G2-1 的 D365 正式週列讀取與寫入由同一 scoped store 提供，限制固定 goodshepherd20 測試組織；簽到 Reply 另待教會 Channel 權威，代登另待提交時同交易授權 writer，離線記憶體儲存不接產品。
+G2-1 的 D365 正式週列讀取與寫入由同一 scoped store 提供，限制固定 goodshepherd20 測試組織；簽到 Reply 另待教會 Channel 權威，代登透過本次 F6 身分與十筆授權版本提交出席及稽核，離線記憶體儲存不接產品。
 G2-1 經文 Reply D365 adapter 僅在固定 goodshepherd20 Host 註冊；每次資料操作先核對暫定 CR-B-011 的已發布 metadata gate，缺欄鍵或保留契約不符時於資料列 I/O 前 fail closed。
 G2-3 關懷頁票借同一部署金鑰環，保護當次頁面與原教會。固定 goodshepherd20 Host 註冊 Care D365 adapters，所有操作仍先經 Published metadata gate，缺欄鍵、原小組或同交易 owner 即 fail closed；偵測與派送 F4 handler 在補入資料介接候選前檢查各自來源、正式交易或收件權威、排程及傳輸，避免未完成候選觸發排程或要求不適用的政策組態。升級與自動結案 F4 僅在原事件來源、正式交易、排程器與兩個時鐘先到位時登記。未接正式來源的測試站只解析離線候選與 Core 規則。
 G2-4 固定 goodshepherd20 Host 可解析共用的 D365 adapter candidate；現行欄位／權威缺件時其操作於資料列 I/O 前拒絕。Greeting F4 只在 AddLaneB 呼叫時已由 Host 提供全部正式規劃、授權、原子額度及 F5 owner 才註冊，之後加入的 candidate 不得補足 readiness。
@@ -52,6 +52,7 @@ using SpeechMessage.Access;
 using SpeechMessage.Approvals;
 using SpeechMessage.Assets;
 using SpeechMessage.Liff.AspNetCore;
+using SpeechMessageProducts.GoodShepherd2.Web.Liff;
 using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.Invites;
 using SpeechMessageProducts.GoodShepherd.Core.Service;
@@ -575,8 +576,20 @@ internal static class LaneBComposition
             organizationId != VerseSeedImporter.TestOrganizationId)
             return;
 
-        // Core writer 的契約要求提交時原子重驗 F6／角色／小組並一併記錄代登稽核。
-        // 不可把本檔先行 SDK 查詢當成提交權威，也不可用另一個普通週列 writer 補足此條件。
+        // 只在 F6 request scope 借用已驗身分。交易內以各原列版本防止權限及教會配發在讀寫之間變更。
+        if (services.Any(item => item.ServiceType == typeof(GoodShepherd2LiffActorResolver)))
+        {
+            services.AddHttpContextAccessor();
+            services.TryAddScoped<ID365ProxyAttendanceAuthorityFenceReader>(provider =>
+                new D365ProxyAttendanceAuthorityFenceReader(provider.GetRequiredService<IHttpContextAccessor>(),
+                    provider.GetRequiredService<LiffOptions>(), provider.GetRequiredService<IChurchClock>(),
+                    provider.GetRequiredService<GoodShepherd2LiffActorResolver>().GetVerifiedIdentity));
+            services.TryAddScoped<IProxyAttendanceWriter>(provider => new D365ProxyAttendanceWriter(
+                provider.GetRequiredService<IDataverseConnectionManager>(), provider.GetRequiredService<SchedulingOptions>(),
+                provider.GetRequiredService<IChurchClock>(), provider.GetRequiredService<ID365ProxyAttendanceAuthorityFenceReader>(),
+                D365ProxyAttendanceSchemaCapability.Verify));
+        }
+
         if (!services.Any(item => item.ServiceType == typeof(IProxyAttendanceWriter)))
             return;
 
