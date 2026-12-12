@@ -212,7 +212,7 @@
           "type": "string",
           "phase": 10,
           "required": true,
-          "maxLength": 20
+          "maxLength": 32
         },
         {
           "logicalName": "new_weekkey",
