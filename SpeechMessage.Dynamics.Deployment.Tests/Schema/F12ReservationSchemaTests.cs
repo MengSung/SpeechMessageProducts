@@ -16,10 +16,18 @@ namespace SpeechMessage.Dynamics.Deployment.Tests.Schema;
 /// <summary>以正式 planner 驗證新表、索引及可容納其正式 RowVersion 的最小升級。</summary>
 public sealed class F12ReservationSchemaTests
 {
+    /// <summary>與正式固定選項定義比對的穩定用途標籤，供唯讀合成案例重用。</summary>
+    private static readonly string[] PurposeLabels = ["線 A 測試", "彩排", "壓力彩排"];
+
     /// <summary>只應新增固定保留與時鐘表，三個競爭鍵及帳戶影子欄，不可挾帶更新或其他範圍。</summary>
     [Fact]
     public void ReservationDefinitionProducesOnlyBoundedAdditions()
     {
+        var purpose = F12ReservationSchema.Definition().Entities
+            .Single(entity => entity.LogicalName == "new_f12reservation").Fields
+            .Single(field => field.LogicalName == "new_purpose");
+        Assert.True(PurposeLabels.SequenceEqual(purpose.Options.Select(option => option.Label)));
+
         var plan = F12ReservationSchema.Plan(Snapshot(), DateTimeOffset.UnixEpoch);
         Assert.Empty(plan.PendingKeys);
         Assert.Equal<string>(["new_f12clockauthority", "new_f12reservation"],
