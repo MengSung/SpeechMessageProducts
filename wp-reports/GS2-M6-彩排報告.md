@@ -57,3 +57,7 @@ L2／L3 的實機端到端、M2 原始資料歷史覆蓋、有效管理員指派
 2026-12-09 12:36 Asia/Taipei (UTC+08:00)｜M6 步驟 2 依 02 §4 篩選守門 3／3 後重跑 G5-1 `Gs2StressOffline`，5／5 通過、零失敗、零略過。TRX SHA-256 `0A43134C9A64DF4052FA159ECF474528CC8951A274DBA0817C8E194F203FC846`；守門輸出 SHA-256 `1E41265E2F31548F5FC83B858EA1493FD7CD54E7C234E7325A582EFE00ECB8AA`。本次僅更新離線證據，不改 M6 第一輪模擬結果的「待判定」狀態；L2／L3、M4／M5 權威實機與完整同輪資源讀回仍列第二輪待補。外部雙模型審查未完成。
 
 2026-12-09 13:07 Asia/Taipei (UTC+08:00)｜M6 同版重基候選依 02 §4 全方案守門，32 份 TRX 共 15,982 項、15,940 通過、0 失敗、42 未執行；未執行項為 F12 6、G3 30、G4 5、G5 1，未列為通過。篩選守門 3／3、Release 建置 0 錯誤、檔案說明 3,246／0、編碼 25／0、進度頁 28／28、進度 JS 語法及 65 專案方案清單均通過。全方案 TRX 與雜湊索引在 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-c-rebase-d25b349-20261209/`；彙總 SHA-256 `F7EE4BF1007A2C4D14164F63C8718DE49A93430D6D692FE38D1C266AF842CD1F`。M6 仍是第一輪模擬「待判定」；實機、手機與外審不受本回執改變，外部雙模型審查未完成。
+
+## 2026-12-12 共同啟動器離線案例複跑
+
+2026-12-12 13:14 Asia/Taipei (UTC+08:00)｜線 C 使用共同啟動器逐一重跑 M2–M5 對應離線案例，不呼叫彩排腳本內的直接 dotnet test。19 份 TRX 共 183／183 通過、0 失敗、0 略過；M2 16、M3 54、M4 3、M5 110。總索引 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/m2-m5-simulated-rehearsal/lane-c-20261212-final/summary-final.json，SHA-256 EA00AF7A3F675F001C9EF9F065BD917BAB8DF7A37586864EBF796CB409EE840B。六個預定專案／工作包測試組均由啟動器派送，另加 M2 MenuCleanup、M3 出席週報及奉獻正向向量。此輪只驗本機合成依賴。F12 首寫、D365／T01／帳期權威讀回、同輪資源首末與逐鍵清理仍缺，90 彩排狀態不改為通過；STOP-002 仍待處理，M2–M6 彩排結案未成立。外部雙模型審查因供應商額度不足未完成。
