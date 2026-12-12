@@ -3,8 +3,8 @@
  * 依 CR-A-015 驗換版雙鍵、排程雙鍵、租戶異常鍵及每個查閱欄的稽核，任一不符即拒絕。
  * 目的與定位：G4-2 D365 試用生命週期四個 Core port 的隔離候選，依 CR-A-015 僅限 goodshepherd20 測試組織。
  * 主要流程：每次呼叫先檢查呼叫端取消、固定產品及組織設定，再借用單次 SDK lease 驗證 WhoAmI 與組織唯一名稱；
- * 接著以 RetrieveAsIfPublished=false 取得 Account、claim、cleanup resource、menu swap、trial job 與 lifecycle incident
- * 的新鮮 metadata，核對試用世代欄位能力、UserOwned／Audit／樂觀並行及所有候選 Active alternate key。任一缺少或形狀不符即在業務列 I/O 前拒絕。
+ * 接著以 RetrieveAsIfPublished=false 取得六個生命週期實體與 Channel／MenuSet Lookup 目標的新鮮 metadata，
+ * 核對試用世代欄、UserOwned／Audit／樂觀並行、Active alternate key，以及 Lookup 子端 ManyToOne 和目標端 OneToMany 的同一關聯身份。任一缺少或形狀不符即在業務列 I/O 前拒絕。
  * 適用範圍與不變條件：CR-A-015 目前仍是暫定欄鍵提案，未交付發布 SDK 讀回；完整欄位映射、同交易 F8 權限、
  * account RowVersion CAS、租約 fence 及原事件復原尚無可執行的權威契約。因此 metadata 通過也不會讀寫業務列，
  * 而是回固定契約例外；不得把暫定欄位推測成已核定結構或回報成功／查無／衝突。
@@ -44,6 +44,8 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
     private const string MenuSwap = "new_gs2menuswap";
     private const string TrialJob = "new_gs2trialjob";
     private const string LifecycleIncident = "new_gs2lifecycleincident";
+    private const string LineChannel = "new_linechannel";
+    private const string MenuSet = "new_menuset";
     private const string TrialGeneration = "new_trialgeneration";
     private const int Yes = 100000001;
     private readonly IDataverseConnectionManager manager;
@@ -120,7 +122,7 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
         return Task.FromException(new D365TrialLifecycleContractException());
     }
 
-    /// <summary>在業務列 I/O 前驗證固定部署、實際組織及六項新鮮 Published metadata。</summary>
+    /// <summary>在業務列 I/O 前驗證固定部署、實際組織、六表欄鍵及兩類 Lookup 的 Published 關聯。</summary>
     private void EnsurePublishedContract(LifecycleScope scope, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -142,7 +144,7 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
         }, cancellationToken);
     }
 
-    /// <summary>要求明確的非 AsIfPublished metadata、正式主鍵及 CR-A-015 已提議的所有 Active keys。</summary>
+    /// <summary>要求明確的非 AsIfPublished metadata、正式主鍵、Active keys 與每個 Lookup 雙端關聯身份。</summary>
     internal static void RequirePublishedContract(IOrganizationService service)
     {
         var account = ReadMetadata(service, "account");
@@ -151,9 +153,12 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
         var swap = ReadMetadata(service, MenuSwap);
         var job = ReadMetadata(service, TrialJob);
         var incident = ReadMetadata(service, LifecycleIncident);
+        var lineChannel = ReadMetadata(service, LineChannel);
+        var menuSet = ReadMetadata(service, MenuSet);
 
         if (account.PrimaryIdAttribute != "accountid" || !HasString19(account, TrialGeneration, required: false) ||
-            account.IsOptimisticConcurrencyEnabled != true)
+            account.IsOptimisticConcurrencyEnabled != true || lineChannel.PrimaryIdAttribute != "new_linechannelid" ||
+            menuSet.PrimaryIdAttribute != "new_menusetid")
             throw new D365TrialLifecycleContractException();
 
         RequireTable(claim, TrialClaim,
@@ -168,6 +173,49 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
         RequireSupportTable(job, TrialJob,
             ["new_tenantid", "new_trialid", "new_generation", "new_jobkind"]);
         RequireSupportTable(incident, LifecycleIncident, ["new_tenantid", "new_incidentkey"]);
+
+        RequireLookupRelationship(claim, account, "new_tenantid");
+        RequireLookupRelationship(claim, account, "new_trialid");
+        RequireLookupRelationship(cleanup, account, "new_tenantid");
+        RequireLookupRelationship(cleanup, account, "new_trialid");
+        RequireLookupRelationship(swap, account, "new_tenantid");
+        RequireLookupRelationship(swap, account, "new_trialid");
+        RequireLookupRelationship(swap, lineChannel, "new_originalchannelid");
+        RequireLookupRelationship(swap, lineChannel, "new_targetchannelid");
+        RequireLookupRelationship(swap, menuSet, "new_originalmenusetid");
+        RequireLookupRelationship(swap, menuSet, "new_targetmenusetid");
+        RequireLookupRelationship(job, account, "new_tenantid");
+        RequireLookupRelationship(job, account, "new_trialid");
+        RequireLookupRelationship(incident, account, "new_tenantid");
+        RequireLookupRelationship(incident, account, "new_trialid");
+    }
+
+    /// <summary>核對 Lookup 的子端與目標端以同一非空 metadata ID、SchemaName 及完整端點描述外鍵。</summary>
+    private static void RequireLookupRelationship(EntityMetadata referencingEntity, EntityMetadata referencedEntity,
+        string referencingAttribute)
+    {
+        var childRelationships = referencingEntity.ManyToOneRelationships?.Where(relationship =>
+            relationship?.ReferencingEntity == referencingEntity.LogicalName &&
+            relationship.ReferencingAttribute == referencingAttribute).Take(2).ToArray();
+        var parentRelationships = referencedEntity.OneToManyRelationships?.Where(relationship =>
+            relationship?.ReferencingEntity == referencingEntity.LogicalName &&
+            relationship.ReferencingAttribute == referencingAttribute).Take(2).ToArray();
+        if (childRelationships is not [{ } childRelationship] ||
+            parentRelationships is not [{ } parentRelationship] ||
+            childRelationship.MetadataId is not { } relationshipId || relationshipId == Guid.Empty ||
+            parentRelationship.MetadataId != relationshipId ||
+            string.IsNullOrWhiteSpace(childRelationship.SchemaName) ||
+            childRelationship.SchemaName != parentRelationship.SchemaName ||
+            childRelationship.ReferencedEntity != referencedEntity.LogicalName ||
+            parentRelationship.ReferencedEntity != referencedEntity.LogicalName ||
+            string.IsNullOrWhiteSpace(referencedEntity.PrimaryIdAttribute) ||
+            childRelationship.ReferencedAttribute != referencedEntity.PrimaryIdAttribute ||
+            parentRelationship.ReferencedAttribute != referencedEntity.PrimaryIdAttribute ||
+            childRelationship.ReferencingEntity != referencingEntity.LogicalName ||
+            parentRelationship.ReferencingEntity != referencingEntity.LogicalName ||
+            childRelationship.ReferencingAttribute != referencingAttribute ||
+            parentRelationship.ReferencingAttribute != referencingAttribute)
+            throw new D365TrialLifecycleContractException();
     }
 
     /// <summary>只讀取發布 metadata；response 缺失、LogicalName 不一致或候選要求 AsIfPublished 都拒絕。</summary>
