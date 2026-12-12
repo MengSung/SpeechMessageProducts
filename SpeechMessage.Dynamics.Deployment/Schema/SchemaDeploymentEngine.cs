@@ -25,7 +25,7 @@
  * 沿用新表完整發布護欄。只有 G3 啟用原已查證的預設白名單，平台未知預設保持拒絕。
  * G5 問卷首批另重驗 G3／G4。中斷續作比對原送出標記、兩個外殼的雙來源身分及原始寫前基準，
  * 只送仍未存在的操作；續作使用新的非覆寫標記，發布前後仍以初次基準核對全部三表及原生增量。
- * CR-A-015 BigInt builder 僅供固定 phase 候選的離線結構描述；該 phase 的 CLI apply 在連線前拒絕，沒有新增套用授權。
+ * CR-A-015 lifecycle-persistence phase 僅允許固定 String(19) 版次候選；該 phase 的 CLI apply 在連線前拒絕，沒有新增套用授權。
  * 再讀已發布metadata及key狀態；仍有新增差異拋錯，pending key交CLI回不完整結果。最後核對與發布間仍須由外層維持獨占，SDK不提供原子比較發布。
  * 資源與失敗：SDK由外層lease擁有；本類不Dispose它。同步I/O前後尊重caller取消，不建立背景排程；部分失敗保留before證據與原Exception，不自動刪元件或還原VM。
  * 隔離與限制：所有新ID只能取SDK正式回應，候選與created對照只存活本次apply；metadata備份不是組織資料庫備份，呼叫方法不等於環境獲准寫入。
@@ -893,7 +893,6 @@ internal sealed class SchemaDeploymentEngine
             "string" => new StringAttributeMetadata { MaxLength = field.MaxLength, Format = StringFormat.Text },
             "memo" => new MemoAttributeMetadata { MaxLength = field.MaxLength, Format = StringFormat.TextArea },
             "integer" => new IntegerAttributeMetadata { MinValue = field.Minimum ?? int.MinValue, MaxValue = field.Maximum ?? int.MaxValue, Format = IntegerFormat.None },
-            "bigint" => new BigIntAttributeMetadata(),
             "datetime" when field is { Behavior: "DateOnly", Format: "DateOnly" } =>
                 new DateTimeAttributeMetadata { DateTimeBehavior = DateTimeBehavior.DateOnly, Format = DateTimeFormat.DateOnly },
             "datetime" => new DateTimeAttributeMetadata { DateTimeBehavior = DateTimeBehavior.UserLocal, Format = DateTimeFormat.DateAndTime },

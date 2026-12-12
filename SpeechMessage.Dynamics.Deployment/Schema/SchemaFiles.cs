@@ -4,7 +4,7 @@
  * 目的與定位：本檔是 SpeechMessage.Dynamics.Deployment 結構部署流程的檔案與序列化邊界。
  * CX-017 的離線候選只允許明示既有 Contact 新欄稽核；欄位與鍵的精確契約由該階段驗證。
  * G2-0 完整批次只由固定產品清單顯式選取，獨立驗證作用階段、查閱目標、四新表與八既有表，沿用有界讀取與查核。
- * G3-0 與 G4-0 分別載入第 11、12 階段清單。CR-A-015 另有 goodshepherd20 專用 lifecycle-persistence loader，BigInt 僅於此 phase 開放，
+ * G3-0 與 G4-0 分別載入第 11、12 階段清單。CR-A-015 另有 goodshepherd20 專用 lifecycle-persistence loader，String(19) 世代欄僅於此 phase 開放，
  * 並嚴格限五張旁表及 account.new_trialgeneration。G3 的續作計畫以同一有界檔案快照解析及雜湊。G4 帳務平台檔保留在平台資料夾，
  * 一般分層列舉忽略該指定檔，只有專用入場核對能載入。其產品生命週期清單與舊清單逐列比對既有標籤。
  * G5-0 的第 13 階段同樣單獨載入，並再驗問卷匿名及專屬檢視。
@@ -17,7 +17,7 @@
  * 共用的 Read<T> 開啟檔案後再次核對大小，解析深度最多 32，拒絕未知及重複 JSON 屬性。問卷續作回執在同一 handle 驗固定雜湊。
  * Validate 逐一確認固定 solution／publisher／new 前綴、ActivePhase範圍、精確既有實體白名單、欄位身份與唯一性、
  * 進入既有實體白名單輔助函式前先確認Fields／Keys不為null；null集合與其他結構錯誤一律轉成受控資料錯誤，
- * 型別／長度／phase／lookup 目標與明列Merge、選項數值與索引欄位；BigInt只允許生命週期續作 phase。主要名稱及key欄位必須在active phase內，不能引用未啟用欄。
+ * 型別／長度／phase／lookup 目標與明列Merge、選項數值與索引欄位；一般 schema 型別驗證不開放自訂 BigInt。主要名稱及key欄位必須在active phase內，不能引用未啟用欄。
  * 分層讀取先驗每檔的結構，lookup 目標與主名稱欄位存在性留到完整組合後驗證，允許同層檔案延伸新表；
  * 跨層僅精確允許 goodshepherd20 的 goodshepherd 層延伸 account 四個核定生命週期欄位；
  * 此特例不能加入未知欄位、重複平台欄位、鍵或變更實體 metadata，其餘跨層重複實體仍拒絕。
@@ -548,7 +548,7 @@ internal static class SchemaFiles
                     || (g4Platform || g4Lifecycle || g4LifecyclePersistence) && field.Phase != G4ProductPhase.Number
                     || g5Product && field.Phase != G5ProductPhase.Number)
                     throw new InvalidDataException("Invalid or duplicate schema field.");
-                ValidateField(field, g3Product || g4Platform, allowBigInt: g4LifecyclePersistence);
+                ValidateField(field, g3Product || g4Platform);
             }
             if (entity.IsNew && (!ValidName(entity.PrimaryName)
                 || !allowEmptyEntities && !entity.Fields.Any(field => field.LogicalName == entity.PrimaryName
@@ -1002,14 +1002,13 @@ internal static class SchemaFiles
     }
 
     /// <summary>每種型別只接受可明確建立與比對的約束；未知欄位、錯日期或多餘參數全部fail closed。</summary>
-    private static void ValidateField(SchemaField field, bool allowDateOnly, bool allowBigInt)
+    private static void ValidateField(SchemaField field, bool allowDateOnly)
     {
         if (field.CascadeMerge is not null && (field.Type != "lookup" ||
             field.CascadeMerge != (field.Target is "account" or "contact" ? "Cascade" : "NoCascade")))
             throw new InvalidDataException("Lookup merge policy conflicts with the server-owned target contract.");
         if (field.Target is null || field.Behavior is null || field.Format is null
-            || field.Type is not ("string" or "memo" or "integer" or "choice" or "lookup" or "datetime") &&
-                !(allowBigInt && field.Type == "bigint")
+            || field.Type is not ("string" or "memo" or "integer" or "choice" or "lookup" or "datetime")
             || (field.Type is "string" or "memo" ? field.MaxLength is < 1 or > 4000 : field.MaxLength != 0)
             || (field.Type == "lookup" ? string.IsNullOrEmpty(field.Target) : field.Target.Length != 0)
             || (field.Type == "datetime" ? !(field is { Behavior: "UserLocal", Format: "DateAndTime" } ||

@@ -53,3 +53,17 @@ G1-5、G2-6、G3-2、G4-1 已完成各自可離線驗證的子範圍，完整工
 ## 2026-12-12 17:35 Asia/Taipei (UTC+08:00)｜G1-3 與 G4-2 試用世代
 
 【暫定】首次試用世代取正整數 1，依 CR-A-015 固定 19 位，與期限、帳戶版本條件更新和唯一事件同交易。既有世代或期限拒絕重新初始化，重播只認原世代，直接付款獨立。安全入口 D365ActivationLifecycleStoreTests 修正前 6 失敗，修正後 11／11，含租約釋放。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G4-2/generation-20261212-1732/green/tests_net10.0_20261212173524.trx，SHA-256 D282D7D4B148381E9B529D4C31D7BC4C05216B934E3BF84F06756C9A05624D03。實機待補（資料端未接）。外部雙模型審查因供應商額度不足未完成。
+
+
+## 2026-12-12 18:18 Asia/Taipei (UTC+08:00)｜CR-A-015 候選欄型對齊
+
+依 2026-12-11 已核定規則，phase 12 CR-A-015 的 account 世代、四類旁表 generation 與 claim／cleanup／menu-swap fence 共 9 欄改為 String(19) 左補零十進位表示。schema loader 不再允許自訂 BigInt；metadata planner 以型別及長度比對，平台 versionnumber 的唯讀 BigInt 投影保留。此候選仍須 goodshepherd20 新鮮 Published readback，沒有 apply 或資料列寫入授權。
+
+線 C 安全測試入口 Release 定向：G4LifecyclePersistenceTests 10／10，TRX SHA-256 4C1BAE15D219F9691C346E80A192C76C2A66885B3893746B94777EDDF01CA0E9；SchemaMetadataTests 22／22，含 versionnumber BigInt 相容斷言，TRX SHA-256 E76BA339149460AFE5480B5A455CD135842934F0A16D87A8B48D07C623B0F1D2。外部雙模型審查因供應商額度不足未完成。
+
+
+## 2026-12-12 18:43 Asia/Taipei (UTC+08:00)｜CR-A-015 String(19) 全方案守門
+
+Release 方案建置 0 警告／0 錯誤；線 C 安全入口逐一執行 27 個測試專案，32 份 TRX，16,658 通過、42 略過、0 失敗。42 略過全數為 Deployment.Tests 明確列為未執行的測試。逐 TRX SHA-256 與完整計數見 C:/ProgramData/SpeechMessage/evidence/gs2/G4-2/string19-20261212/full-gate/summary.json，摘要 SHA-256 671A65454CD7F3BC4E1EE144690758CADFCC41DA9EA6907C3D0756F09B06BD49。文件說明檢查 3,384 檔、零失敗。
+
+此結果只驗證本機候選與合成測試，不是 goodshepherd20 Published readback。CR-A-015 未由線 C 完成發布讀回前，四個 G4-2 D365 authority 維持 fail closed，尚無 D365 LiveGS2。外部雙模型審查因供應商額度不足未完成。

@@ -172,18 +172,19 @@ public sealed class SchemaMetadataTests
             .Fields.Single(field => field.LogicalName == "new_minimumresponses");
     }
 
-    /// <summary>BigInt metadata投影維持獨立於32位Integer的型別，不虛構整數上下限或放寬其他欄位。</summary>
+    /// <summary>世代欄以 String(19) 解析，平台 versionnumber 則保留唯讀 BigInt 投影，不把兩種用途混為一談。</summary>
     [Fact]
-    public void Read_BigIntAttribute_PreservesDistinctUnboundedType()
+    public void Read_StringGenerationAndBigIntRowVersion_PreservesDistinctTypes()
     {
         var service = new MetadataService { OrganizationName = "goodshepherd20" };
         var account = service.Entities.Single(entity => entity.LogicalName == "account");
         MetadataService.SetResponse(account, "Attributes", new AttributeMetadata[]
         {
-            new BigIntAttributeMetadata
+            new StringAttributeMetadata
             {
                 MetadataId = Guid.NewGuid(),
                 LogicalName = "new_trialgeneration",
+                MaxLength = 19,
                 RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.None),
                 IsSecured = false,
                 IsAuditEnabled = new BooleanManagedProperty(false)
@@ -203,7 +204,8 @@ public sealed class SchemaMetadataTests
             .Fields;
         var field = accountFields.Single(attribute => attribute.LogicalName == "new_trialgeneration");
 
-        Assert.Equal("bigint", field.Type);
+        Assert.Equal("string", field.Type);
+        Assert.Equal(19, field.MaxLength);
         Assert.Null(field.Minimum);
         Assert.Null(field.Maximum);
         Assert.Equal("BigInt", accountFields.Single(attribute => attribute.LogicalName == "versionnumber").Type);
