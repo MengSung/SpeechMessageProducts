@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：測試 CX-034 保留表只新增規劃，保護正式組織、歷史帳戶索引與新交易索引。
-主要流程：在可重生的合成發布快照驗來源、產生 SchemaPlanner 操作並注入其他組織、未啟用舊鍵及未核定操作。
+主要流程：在可重生的合成發布快照驗來源、產生 SchemaPlanner 操作並注入其他組織、未啟用舊鍵及未核定操作。基準保留識別只准額外建立一個非必填的正式帳戶文字欄。
 使用邊界與維護：所有 metadata 都是純合成，沒有連線、身分、檔案租約或 SDK 寫入。本測試不宣稱 Custom API 已安裝或資料 store 已上線。
 */
 using System;
@@ -36,6 +36,12 @@ public sealed class F12ReservationSchemaTests
             plan.Operations.Where(x => x.Kind == "CreateKey" && x.Entity == "new_f12reservation")
                 .Select(x => x.Name).Order().ToArray());
         Assert.Contains(new SchemaOperation("CreateAttribute", "account", "new_f12protectedcode", Guid.Empty), plan.Operations);
+        var retention = F12ReservationSchema.Definition().Entities.Single(entity => entity.LogicalName == "account").Fields
+            .Single(field => field.LogicalName == "new_f12rehearsalbaselineid");
+        Assert.Equal("string", retention.Type);
+        Assert.Equal(36, retention.MaxLength);
+        Assert.False(retention.Required);
+        Assert.Contains(new SchemaOperation("CreateAttribute", "account", retention.LogicalName, Guid.Empty), plan.Operations);
         Assert.Contains(new SchemaOperation("CreateKey", "account", "new_ak_f12protectedcode", Guid.Empty), plan.Operations);
         Assert.Throws<InvalidDataException>(() => F12ReservationSchema.RequireAdditions(plan with
         {

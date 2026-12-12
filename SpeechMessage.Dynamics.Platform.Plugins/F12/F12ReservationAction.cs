@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：CX-034 離線候選的受限 F12 父 Action 核心，實作 C-041 測試建戶、確認及原回執復原。普通 C-041 與既有外掛不呼叫本檔。
-主要流程：先核對固定組織、回合、原操作與案件版次，再對保留做 CAS，取得寫入權威後才驗時間。新增帳戶及確認旗標與各自回執同進退；清理先封住原保留，再驗原鍵到基線後退休。
+主要流程：先核對固定組織、回合、原操作與案件版次，再對保留做 CAS，取得寫入權威後才驗時間。新增帳戶及確認旗標與各自回執同進退；清理在封住原保留之前讀回同一原帳戶以查核保留標記，終關再驗原鍵到基線後退休。
 使用邊界與維護：由平台父 Action 交易提供經核實的連接點，無本機時間、SDK 連線、背景工作或可變靜態狀態。時間、Active 鍵、受限執行身分及父子事務須由正式連接點證明。任何衝突、未知列或範圍漂移立即阻斷，借用的交易由環境回滾及釋放。本候選沒有註冊與套用入口。
 */
 using System;
@@ -144,12 +144,14 @@ internal static class F12ReservationAction
         }
 
         Require(row.State == F12State.Cleaning);
+        Require(row.Generation == command.Generation);
+        // 先讓 SDK 以原主鍵拒絕基準保留，避免連保留列 CAS 都送出。Delete 前仍再讀帳戶並比對正式版本。
+        var current = accountId == Guid.Empty ? null : tx.FindAccount(accountId);
+        if (current != null)
+            Require(AccountMatches(row, current, accountId));
         var fence = Claim(tx, row, command.Generation);
-        if (accountId != Guid.Empty && tx.FindAccount(accountId) is F12Account current)
-        {
-            Require(AccountMatches(fence, current, accountId));
+        if (current != null)
             tx.RemoveOwnedAccount(fence, current);
-        }
 
         Require(tx.CleanupMatchesBaseline(fence));
         var retired = fence with { State = F12State.Retired, Confirmation = null };

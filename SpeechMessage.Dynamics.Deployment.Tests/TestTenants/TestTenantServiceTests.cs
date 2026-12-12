@@ -3,7 +3,7 @@
 目的與定位：保護 F12 建立、名額錯配復原及清理的測試租戶隔離契約。
 主要功能與流程：使用 operation-local 記憶體 SDK 模擬資料庫主鍵、正式 metadata、同步配發結果、交易回復及可控延遲提交；真服務負責選項驗證、manifest 發布及遠端父子範圍判斷，fake 不代做這些規則。
 資源擁有權與隔離：所有 GUID、LINE 格式字串及路徑皆為合成；另核對 g201 小組長權限不含管理旗標、LINE 身分或跨教會指派，牧養讀建改權限只授予唯一清冊 admin 並限制在教會範圍，R2-C-024 週報權限依固定租戶與唯一 admin role 核對 Tenant／Group 範圍。每個 fixture 唯一擁有暫存目錄與記憶體列，Dispose 僅刪自身目錄，不連線 D365、SQL 或 LINE。
-M2 同輪以合成 SDK 及 LINE 共用 Channel，比對甲乙各自名額、牧養節點、匯入批次、邀請、宮格與綁定。兩份清冊使用同一回合 ID，精確清理只回收所屬資源，第三教會列與宮格保留。
+M2 同輪以合成 SDK 及 LINE 共用 Channel，比對甲乙各自名額、牧養節點、匯入批次、邀請、宮格與綁定。兩份清冊使用同一回合 ID，精確清理只回收所屬資源，第三教會列與宮格保留。另在兩個同名彩排帳戶中只標一筆作為基準，確認清理在任何更新、刪除、名額或 LINE 作業之前拒絕，另一帳戶仍可按原鍵清理。
 故障與斷言：注入 Channel 錯配、正式組織、他租戶清單、F5 待對帳或版本改變、牧養清冊缺漏與跨教會關聯、LINE 故障、明確交易回滾、提交前取消及逾時後延遲提交；斷言不擴大清理、錯配精確釋放、無個資 manifest，且失敗保留可續跑證據。通過只表示離線契約成立。
 */
 using System;
@@ -277,6 +277,40 @@ public sealed class TestTenantServiceTests
         Assert.False(File.Exists(Path.Combine(fixture.Root, "test-tenants", "g001.json")));
     }
 
+
+    /// <summary>有效及錯型保留識別都拒絕回收；普通同名帳戶可按原 GUID 清理，不動基準及其相依資源。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RehearsalBaseline_CleanupProtectsExactRetainedAccount(bool malformed)
+    {
+        using var fixture = new Fixture();
+        fixture.Sdk.SeedRehearsalSlots();
+        var retained = fixture.Service.Create("g001", "彩排基準", "2012804957", [], [], default);
+        var neighbor = fixture.Service.Create("g002", "彩排基準", "2012804957", [], [], default);
+        var row = fixture.Sdk.Rows[("account", retained.TenantId)];
+        const string marker = "new_f12rehearsalbaselineid";
+        row[marker] = malformed ? 17 : retained.TenantId.ToString("D");
+        var initialIds = fixture.Sdk.Rows.Keys.ToHashSet();
+        var manifest = Path.Combine(fixture.Root, "test-tenants", "g001.json");
+        var original = File.ReadAllBytes(manifest);
+
+        var rejection = await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Service.CleanupAsync("g001",
+            static (_, _, _) => throw new InvalidOperationException("LINE must not be called for the retained tenant."), default));
+        Assert.Equal("GS2_F12_REHEARSAL_BASELINE_RETAINED", rejection.Message);
+        Assert.Contains(marker, fixture.Sdk.LastAccountColumns);
+        Assert.Equal(0, fixture.Sdk.UpdateCount);
+        Assert.Equal(0, fixture.Sdk.DeleteCount);
+        Assert.Equal(0, fixture.Sdk.ReleaseCount);
+        Assert.True(initialIds.SetEquals(fixture.Sdk.Rows.Keys));
+        Assert.Equal(original, File.ReadAllBytes(manifest));
+
+        await fixture.Service.CleanupAsync("g002", static (_, _, _) => Task.CompletedTask, default);
+        Assert.Equal(1, fixture.Sdk.ReleaseCount);
+        Assert.False(fixture.Sdk.Rows.ContainsKey(("account", neighbor.TenantId)));
+        Assert.All(retained.Records, record => Assert.Contains((record.EntityLogicalName, record.Id), fixture.Sdk.Rows.Keys));
+        Assert.Equal(original, File.ReadAllBytes(manifest));
+    }
 
     /// <summary>彩排匯入批次須在操作者前精確清理，兩個方向的跨教會關聯須在 LINE 與刪除前失敗。</summary>
     [Theory]
@@ -1122,6 +1156,8 @@ public sealed class TestTenantServiceTests
         internal Action<Entity>? AfterUpdate { get; set; }
         /// <summary>實際更新次數，證明撤銷沒有無界重試。</summary>
         internal int UpdateCount { get; private set; }
+        /// <summary>本案例最近的正式帳戶讀取欄位複本，用於確認保留標記由實際 SDK 查詢取得。</summary>
+        internal string[] LastAccountColumns { get; private set; } = [];
         private int creates;
         private readonly Guid channel = Guid.NewGuid();
         private readonly Guid slot = Guid.NewGuid();
@@ -1181,6 +1217,7 @@ public sealed class TestTenantServiceTests
         public Entity Retrieve(string entityName, Guid id, ColumnSet columnSet)
         {
             if (RetrieveFailure is not null) throw RetrieveFailure;
+            if (entityName == "account") LastAccountColumns = columnSet.Columns.ToArray();
             return Rows.TryGetValue((entityName, id), out var row)
                 ? row : throw new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = -2147220969 });
         }
