@@ -1,0 +1,168 @@
+{
+  "schemaVersion": 1,
+  "activePhase": 12,
+  "phaseScope": "change-order-add-only",
+  "changeOrderId": "CR-B-016",
+  "workPackage": "G2-4",
+  "organization": "goodshepherd20",
+  "organizationId": "ec4d281b-bbe7-f111-8cce-00155d007916",
+  "solution": "SpeechMessageCore",
+  "publisher": "SpeechMessagePublisher",
+  "prefix": "new",
+  "entities": [
+    {
+      "logicalName": "new_greetinglog",
+      "displayName": "年度祝福",
+      "pluralName": "年度祝福",
+      "isNew": false,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "optimisticConcurrency": true,
+      "primaryName": "new_name",
+      "fields": [
+        {
+          "logicalName": "new_deliveryoperationid",
+          "displayName": "派送原操作識別",
+          "type": "string",
+          "phase": 12,
+          "required": true,
+          "maxLength": 36,
+          "requiresAudit": true
+        },
+        {
+          "logicalName": "new_localdate",
+          "displayName": "原預約台北日期",
+          "type": "datetime",
+          "phase": 12,
+          "required": true,
+          "behavior": "UserLocal",
+          "format": "DateOnly",
+          "requiresAudit": true
+        },
+        {
+          "logicalName": "new_deliverystate",
+          "displayName": "派送狀態",
+          "type": "choice",
+          "phase": 12,
+          "required": true,
+          "options": [
+            {
+              "value": 100000000,
+              "label": "待送"
+            },
+            {
+              "value": 100000001,
+              "label": "已受理"
+            },
+            {
+              "value": 100000002,
+              "label": "受理前拒絕"
+            },
+            {
+              "value": 100000003,
+              "label": "已撤權"
+            },
+            {
+              "value": 100000004,
+              "label": "已略過"
+            }
+          ],
+          "requiresAudit": true
+        },
+        {
+          "logicalName": "new_policyversion",
+          "displayName": "政策版次",
+          "type": "string",
+          "phase": 12,
+          "required": true,
+          "maxLength": 19,
+          "requiresAudit": true
+        }
+      ],
+      "keys": [
+        {
+          "logicalName": "new_ak_greetinglog_deliveryoperation",
+          "attributes": [
+            "new_deliveryoperationid"
+          ]
+        }
+      ]
+    },
+    {
+      "logicalName": "new_greetingdailycap",
+      "displayName": "每日祝福額度",
+      "pluralName": "每日祝福額度",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "optimisticConcurrency": true,
+      "primaryName": "new_name",
+      "fields": [
+        {
+          "logicalName": "new_name",
+          "displayName": "名稱",
+          "type": "string",
+          "phase": 12,
+          "required": true,
+          "maxLength": 100
+        },
+        {
+          "logicalName": "new_tenantid",
+          "displayName": "教會",
+          "type": "lookup",
+          "phase": 12,
+          "required": true,
+          "target": "account",
+          "cascadeMerge": "Cascade"
+        },
+        {
+          "logicalName": "new_localdate",
+          "displayName": "當地日期",
+          "type": "datetime",
+          "phase": 12,
+          "required": true,
+          "behavior": "UserLocal",
+          "format": "DateOnly"
+        },
+        {
+          "logicalName": "new_reservedcount",
+          "displayName": "已保留",
+          "type": "integer",
+          "phase": 12,
+          "required": true
+        },
+        {
+          "logicalName": "new_acceptedcount",
+          "displayName": "已受理",
+          "type": "integer",
+          "phase": 12,
+          "required": true
+        },
+        {
+          "logicalName": "new_maximumcount",
+          "displayName": "上限",
+          "type": "integer",
+          "phase": 12,
+          "required": false
+        },
+        {
+          "logicalName": "new_policyversion",
+          "displayName": "政策版次",
+          "type": "string",
+          "phase": 12,
+          "required": true,
+          "maxLength": 19
+        }
+      ],
+      "keys": [
+        {
+          "logicalName": "new_ak_greetingdailycap",
+          "attributes": [
+            "new_tenantid",
+            "new_localdate"
+          ]
+        }
+      ]
+    }
+  ]
+}

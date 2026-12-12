@@ -3,7 +3,7 @@
  *
  * 目的與定位：本檔定義可保存與審閱的結構新增計畫；它承接純planner結果，讓apply重新核對同一組織與同一schema。
  * 主要功能：SchemaPlan保存版本、server組織及publisher正式ID、UTC時刻、schema hash、metadata fingerprint、完整有序操作、pending key及plan hash。
- * SchemaOperation亦含AddOptionValue的正式值／新label及變更單來源編號；null省略保持舊證據hash。
+ * SchemaOperation亦含AddOptionValue的正式值／新label及變更單來源編號；合批計畫另保存各來源工作包、清冊hash與原單計畫hash，讀回物件逐項保留來源及Published狀態；null省略保持舊證據hash。
  * SchemaOperation只接受產品規劃的新增／納入元件動詞，包含正式表名、欄位或key名；新元件ID必須等SDK建立後取得，不可捏造。
  * 輸入輸出與依賴：SchemaPlanner建立並計算hash，SchemaFiles嚴格讀寫，SchemaDeploymentEngine在每次apply前重新讀server並驗整份計畫。
  * 安全與生命週期：計畫只有結構身份，不含資料列、token、密碼或SDK；每份由命令獨佔，不保存在跨使用者static或request狀態。
@@ -64,9 +64,49 @@ internal sealed record SchemaPlan
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<SchemaRetainedOwnership>? RetainedOwnership { get; init; }
+    /// <summary>僅合批計畫列出每張來源單的工作包、schema 雜湊及單張來源 plan SHA；一般 plan 省略以維持舊 hash。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<SchemaChangeOrderBatchSource>? ChangeOrderSources { get; init; }
     /// <summary>FS 分層檢視的完整計畫與現況指紋；舊清單省略 null，保留既有 canonical hash。</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public UiViewPlan? Ui { get; init; }
     /// <summary>涵蓋本計畫全部有效欄位的雜湊，不依字串長度或檔名推論可信。</summary>
+    public string Sha256 { get; init; } = "";
+}
+
+/// <summary>合批計畫中一張來源變更單的不可變追溯資訊，不含 schema 欄位值或外部連線資料。</summary>
+/// <param name="ChangeOrderId">來源變更單正式編號。</param>
+/// <param name="WorkPackage">來源單原工作包，保留工作包身份供套用鎖與報告核對。</param>
+/// <param name="SchemaHash">來源變更單核定清冊的 canonical SHA-256。</param>
+/// <param name="PlanSha256">使用合批前同一快照產生之來源計畫 SHA-256。</param>
+internal sealed record SchemaChangeOrderBatchSource(string ChangeOrderId, string WorkPackage, string SchemaHash, string PlanSha256);
+
+/// <summary>單次已發布 metadata 驗證中，一項合批操作的來源與結果；Published 僅代表其結構差異已不存在。</summary>
+/// <param name="ChangeOrderId">擁有原 plan 操作的唯一來源變更單編號。</param>
+/// <param name="Kind">原合批計畫操作種類。</param>
+/// <param name="Entity">操作目標實體。</param>
+/// <param name="Name">操作目標欄位、索引或元件名稱。</param>
+/// <param name="Status">Published、Missing 或 PendingIndex。</param>
+internal sealed record SchemaChangeOrderBatchReadbackItem(string ChangeOrderId, string Kind, string Entity, string Name,
+    string Status);
+
+/// <summary>同一組織、同一 Published metadata fingerprint 的合批逐項讀回結果，附來源 plan 與整體 SHA-256。</summary>
+internal sealed record SchemaChangeOrderBatchReadback
+{
+    /// <summary>測試組織唯一名稱。</summary>
+    public string Organization { get; init; } = "";
+    /// <summary>服務端正式組織 ID。</summary>
+    public Guid OrganizationId { get; init; }
+    /// <summary>被驗證的原合批 plan SHA-256。</summary>
+    public string PlanSha256 { get; init; } = "";
+    /// <summary>單次 Published metadata snapshot SHA-256。</summary>
+    public string PublishedFingerprint { get; init; } = "";
+    /// <summary>呼叫端提供的明確 UTC 讀回時間。</summary>
+    public DateTimeOffset VerifiedUtc { get; init; }
+    /// <summary>完整保留每張來源單的清冊與原計畫雜湊。</summary>
+    public IReadOnlyList<SchemaChangeOrderBatchSource> Sources { get; init; } = Array.Empty<SchemaChangeOrderBatchSource>();
+    /// <summary>逐項對照合批計畫的結構操作及 Published 結果。</summary>
+    public IReadOnlyList<SchemaChangeOrderBatchReadbackItem> Items { get; init; } = Array.Empty<SchemaChangeOrderBatchReadbackItem>();
+    /// <summary>涵蓋來源、讀回快照與每個結果的完整性 SHA-256。</summary>
     public string Sha256 { get; init; } = "";
 }

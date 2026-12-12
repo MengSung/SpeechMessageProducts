@@ -2,11 +2,11 @@
   "id": "gs2-r1-lookup-audit",
   "title": "線 C 變更單查閱稽核與代登契約",
   "status": "in_progress",
-  "complexity": "M",
+  "complexity": "L+",
   "risk": "high",
   "domain": "d365",
   "currentPhase": "implementation",
-  "nextAction": "驗證 CR-B-014 共用清冊與稽核界線",
+  "nextAction": "接續合批單項失敗隔離、SDK 套用與讀回路徑的離線實作和合成測試。STOP-002 尚待使用者決定。外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-12T08:25:00Z",
   "branch": "gs2/lane-c"
 }

@@ -1,0 +1,249 @@
+/*
+檔案整體說明
+
+目的與定位：本檔將多張已明確識別的 goodshepherd20 變更單，從同一份 metadata 快照規劃成單一、可稽核的離線合批計畫。
+主要功能：每張來源清冊各自經 SchemaFiles、SchemaPlanner 與 SchemaAddOnlyScope 驗證，再將所有操作放入一份穩定排序的 SchemaPlan；每個結構操作保留唯一 ChangeOrderId，同一既有表的方案納入操作依單號排序只保留一筆，其他重疊操作直接拒絕。
+計畫與讀回：合批 plan 同時保存來源變更單編號、工作包、各自的 schema hash 與同快照原始 plan hash，且整組來源資料及逐項操作都納入 SHA-256。CreateReadback 先按原始快照重建完整計畫，再從同一份已發布 snapshot 重算各來源候選，輸出每項操作的 Published／Missing／PendingIndex 與來源編號；這是離線映射核心，並不執行 SDK Published relationship 訊息、apply 或 LiveGS2。
+信任邊界：輸入必須是已由固定 repo schema loader 讀取的單張清冊及當輪完整唯讀 snapshot；僅限 goodshepherd20。此類別不開 connector、不持有 SDK、檔案、憑證、操作鎖或資料列，也不提供 apply、verify 或 LiveGS2 入口。
+失敗處理：拒絕正式組織、重複／缺漏來源單號、來源 plan 不同快照、未啟用索引、重複結構操作、錯誤變更單來源、跨組織或 SHA 不相符。呼叫端須移除失敗清冊並以同一份新鮮快照重新規劃，不可忽略錯誤後套用部分來源。
+隔離與生命週期：純值及區域集合只在一次呼叫中存活，沒有靜態快取、非同步工作、連線或租約；方法返回後由呼叫端持有產生的不可變計畫。
+驗證方式：離線測試使用 repo 清冊及合成 metadata，驗同快照來源、逐項來源標記、共用操作去重、重疊拒絕、正式組織拒絕及來源／操作竄改檢出。測試結果不代表計畫已套用或 D365 已讀回。
+*/
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+
+namespace SpeechMessage.Dynamics.Deployment.Schema;
+
+/// <summary>只為 goodshepherd20 建立多張變更單的單一離線結構計畫，逐項保留清冊來源及同快照計畫雜湊。</summary>
+internal static class SchemaChangeOrderBatch
+{
+    /// <summary>限制每次合批的清冊數，讓 CLI 解析與重算共用相同的資源上限。</summary>
+    internal const int MaximumSources = 32;
+    private static readonly Guid TestOrganizationId = new("ec4d281b-bbe7-f111-8cce-00155d007916");
+
+    /// <summary>
+    /// 以同一 server snapshot 重算各來源清冊，再組成來源追溯完整的批次計畫。
+    /// 此純函式不連線或寫入 D365，產物尚須經支援批次來源的 apply 路由驗證後才能操作。
+    /// </summary>
+    /// <param name="definitions">兩至三十二份已載入並驗證的單張變更單清冊。</param>
+    /// <param name="snapshot">所有來源計畫共用的當輪 goodshepherd20 完整 metadata 快照。</param>
+    /// <param name="createdUtc">呼叫端提供的 UTC 審核時間。</param>
+    /// <param name="catalog">固定組織目錄；用來重新驗證每張來源 plan。</param>
+    /// <returns>包含聯集操作及逐操作來源編號的一份帶 SHA-256 的計畫。</returns>
+    internal static SchemaPlan Create(IReadOnlyList<SchemaDefinition> definitions, SchemaSnapshot snapshot,
+        DateTimeOffset createdUtc, OrganizationCatalog catalog)
+    {
+        ArgumentNullException.ThrowIfNull(definitions);
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(catalog);
+        if (definitions.Count is < 2 or > MaximumSources || snapshot.Organization != "goodshepherd20" ||
+            snapshot.OrganizationId != TestOrganizationId || createdUtc.Offset != TimeSpan.Zero ||
+            snapshot.Solutions is not [var solution] || solution.Id == Guid.Empty || solution.PublisherId == Guid.Empty)
+            throw Invalid();
+
+        var orderedDefinitions = definitions.OrderBy(definition => definition?.ChangeOrderId, StringComparer.Ordinal).ToArray();
+        if (orderedDefinitions.Any(definition => definition is null || definition.PhaseScope != SchemaAddOnlyScope.Option ||
+                definition.Organization != "goodshepherd20" || definition.ChangeOrderId is null) ||
+            orderedDefinitions.Select(definition => definition!.ChangeOrderId).Distinct(StringComparer.Ordinal).Count() != orderedDefinitions.Length)
+            throw Invalid();
+
+        var first = orderedDefinitions[0]!;
+        if (orderedDefinitions.Any(definition => definition!.OrganizationId != first.OrganizationId ||
+                definition.Publisher != first.Publisher || definition.Prefix != first.Prefix || definition.Solution != first.Solution) ||
+            snapshot.OrganizationId != first.OrganizationId)
+            throw Invalid();
+
+        var fingerprint = SchemaFiles.HashValue(snapshot);
+        var sourcePlans = orderedDefinitions.Select(definition =>
+        {
+            var plan = SchemaPlanner.Create(definition!, snapshot, createdUtc, catalog);
+            SchemaAddOnlyScope.RequireOnlyAdditions(plan, definition!);
+            if (plan.PendingKeys.Count != 0 || plan.Organization != "goodshepherd20" ||
+                plan.OrganizationId != snapshot.OrganizationId || plan.Fingerprint != fingerprint ||
+                plan.CreatedUtc != createdUtc || plan.Operations.Any(operation => operation.ChangeOrderId != definition!.ChangeOrderId))
+                throw Invalid();
+            return (Definition: definition!, Plan: plan);
+        }).ToArray();
+
+        var sourceOperations = new Dictionary<(string Kind, string Entity, string Name), SchemaOperation>();
+        foreach (var source in sourcePlans)
+        {
+            foreach (var operation in source.Plan.Operations)
+            {
+                var identity = (operation.Kind, operation.Entity, operation.Name);
+                if (!sourceOperations.TryGetValue(identity, out var existing))
+                {
+                    sourceOperations.Add(identity, operation);
+                    continue;
+                }
+
+                if (operation.Kind != "IncludeEntity" || existing.Id == Guid.Empty || existing.Id != operation.Id)
+                    throw Invalid();
+            }
+        }
+
+        var sources = sourcePlans.Select(source => new SchemaChangeOrderBatchSource(
+            source.Definition.ChangeOrderId!, source.Definition.WorkPackage!, SchemaFiles.Hash(source.Definition), source.Plan.Sha256))
+            .ToArray();
+        var operations = sourceOperations.Values
+            .OrderBy(operation => Order(operation.Kind))
+            .ThenBy(operation => operation.Entity, StringComparer.Ordinal)
+            .ThenBy(operation => operation.Name, StringComparer.Ordinal)
+            .ThenBy(operation => operation.ChangeOrderId, StringComparer.Ordinal)
+            .ToArray();
+        var batchSchemaHash = SchemaFiles.HashValue(sources.Select(source => new { source.ChangeOrderId, source.SchemaHash }).ToArray());
+        var planResult = new SchemaPlan
+        {
+            Organization = "goodshepherd20",
+            OrganizationId = snapshot.OrganizationId,
+            PublisherId = sourcePlans[0].Plan.PublisherId,
+            CreatedUtc = createdUtc,
+            Fingerprint = fingerprint,
+            SchemaHash = batchSchemaHash,
+            Operations = Array.AsReadOnly(operations),
+            ChangeOrderSources = Array.AsReadOnly(sources)
+        };
+        return planResult with { Sha256 = SchemaFiles.HashValue(planResult) };
+    }
+
+    /// <summary>以現況快照重建批次候選，確保來源集合、單張清冊、各操作歸屬及外層 plan SHA 都未漂移。</summary>
+    /// <param name="plan">待驗證的合批計畫。</param>
+    /// <param name="definitions">plan 所引用的單張來源清冊。</param>
+    /// <param name="snapshot">apply 前讀取的同一組織完整 metadata 快照。</param>
+    /// <param name="catalog">固定組織目錄。</param>
+    internal static void ValidatePlan(SchemaPlan plan, IReadOnlyList<SchemaDefinition> definitions,
+        SchemaSnapshot snapshot, OrganizationCatalog catalog)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        ArgumentNullException.ThrowIfNull(definitions);
+        if (plan.Operations is null || plan.PendingKeys is null || plan.ChangeOrderSources is null || plan.ChangeOrderSources.Count != definitions.Count ||
+            plan.Sha256 != SchemaFiles.HashValue(plan with { Sha256 = "" }))
+            throw Invalid();
+
+        var expected = Create(definitions, snapshot, plan.CreatedUtc, catalog);
+        if (plan.Sha256 != expected.Sha256 || plan.SchemaHash != expected.SchemaHash ||
+            plan.Organization != expected.Organization || plan.OrganizationId != expected.OrganizationId ||
+            plan.PublisherId != expected.PublisherId || plan.Fingerprint != expected.Fingerprint ||
+            !plan.Operations.SequenceEqual(expected.Operations) || !plan.PendingKeys.SequenceEqual(expected.PendingKeys) ||
+            plan.ChangeOrderSources.Count != expected.ChangeOrderSources!.Count ||
+            !plan.ChangeOrderSources.SequenceEqual(expected.ChangeOrderSources))
+            throw Invalid();
+    }
+
+    /// <summary>
+    /// 以一份已發布 metadata snapshot 一次重算所有來源清冊，產生逐操作、逐來源的讀回回執。
+    /// 任何 planner 衝突或來源漂移均整份失敗，不會輸出部分成功的合批讀回結果。
+    /// </summary>
+    /// <param name="plan">含雜湊的合批前置計畫。</param>
+    /// <param name="definitions">原計畫引用的來源清冊。</param>
+    /// <param name="before">本次合批計畫建立時的原始完整快照，逐單重算後方可判定讀回結果。</param>
+    /// <param name="publishedSnapshot">單次完整 RetrieveAsIfPublished=false 的唯讀快照。</param>
+    /// <param name="verifiedUtc">呼叫端保存的讀回 UTC 時刻。</param>
+    /// <param name="catalog">固定組織白名單。</param>
+    /// <returns>每個原 plan 操作均帶唯一來源變更單編號的不可變讀回結果。</returns>
+    internal static SchemaChangeOrderBatchReadback CreateReadback(SchemaPlan plan,
+        IReadOnlyList<SchemaDefinition> definitions, SchemaSnapshot before, SchemaSnapshot publishedSnapshot,
+        DateTimeOffset verifiedUtc, OrganizationCatalog catalog)
+    {
+        ArgumentNullException.ThrowIfNull(publishedSnapshot);
+        ValidatePlan(plan, definitions, before, catalog);
+        if (publishedSnapshot.OrganizationId != plan.OrganizationId || publishedSnapshot.Organization != plan.Organization ||
+            verifiedUtc.Offset != TimeSpan.Zero || verifiedUtc < plan.CreatedUtc)
+            throw Invalid();
+
+        RequireStableBaseline(definitions, before, publishedSnapshot);
+        var planned = plan.Operations.Select(item => (item.Kind, item.Entity, item.Name)).ToHashSet();
+        var publishedPlans = definitions.ToDictionary(definition => definition.ChangeOrderId!, definition =>
+        {
+            var publishedPlan = SchemaPlanner.Create(definition, publishedSnapshot, verifiedUtc, catalog);
+            SchemaAddOnlyScope.RequireOnlyAdditions(publishedPlan, definition, requireOperations: false, allowPendingKeys: true);
+            // 納入同一既有表的操作可能歸於另一張原單，先按元件比對聯集，再以各單結果核對讀回。
+            if (publishedPlan.PublisherId != plan.PublisherId || publishedPlan.Operations.Any(item =>
+                    !planned.Contains((item.Kind, item.Entity, item.Name))))
+                throw Invalid();
+            return (Remaining: publishedPlan.Operations.Select(item => (item.Kind, item.Entity, item.Name)).ToHashSet(),
+                Pending: publishedPlan.PendingKeys.ToHashSet(StringComparer.Ordinal));
+        }, StringComparer.Ordinal);
+
+        var items = plan.Operations.Select(operation =>
+        {
+            var sourceId = operation.ChangeOrderId!;
+            var sourcePlan = publishedPlans[sourceId];
+            var isPending = (operation.Kind is "CreateKey" or "IncludeKey") &&
+                sourcePlan.Pending.Contains(operation.Entity + "." + operation.Name);
+            var remains = sourcePlan.Remaining.Contains((operation.Kind, operation.Entity, operation.Name));
+            var status = isPending ? "PendingIndex" : remains ? "Missing" : "Published";
+            return new SchemaChangeOrderBatchReadbackItem(sourceId, operation.Kind, operation.Entity, operation.Name, status);
+        }).ToArray();
+        var result = new SchemaChangeOrderBatchReadback
+        {
+            Organization = publishedSnapshot.Organization,
+            OrganizationId = publishedSnapshot.OrganizationId,
+            PlanSha256 = plan.Sha256,
+            PublishedFingerprint = SchemaFiles.HashValue(publishedSnapshot),
+            VerifiedUtc = verifiedUtc,
+            Sources = Array.AsReadOnly(plan.ChangeOrderSources!.ToArray()),
+            Items = Array.AsReadOnly(items)
+        };
+        return result with { Sha256 = SchemaFiles.HashValue(result) };
+    }
+
+    /// <summary>
+    /// 只比對來源清冊引用的實體、查閱目標及有效欄鍵。以正式 ID 阻擋同名替換，並保護先前已啟用的索引。
+    /// 原本缺少的元件交給逐項結果處理，避免以合批前後差異消失推論所有既有元件仍健全。
+    /// </summary>
+    private static void RequireStableBaseline(IReadOnlyList<SchemaDefinition> definitions, SchemaSnapshot before,
+        SchemaSnapshot published)
+    {
+        if (!before.Solutions.SequenceEqual(published.Solutions))
+            throw Invalid();
+
+        var original = before.Entities.ToDictionary(table => table.LogicalName, StringComparer.Ordinal);
+        var current = published.Entities.ToDictionary(table => table.LogicalName, StringComparer.Ordinal);
+        foreach (var definition in definitions)
+        foreach (var contract in definition.Entities)
+        {
+            var previous = original.GetValueOrDefault(contract.LogicalName);
+            var table = current.GetValueOrDefault(contract.LogicalName);
+            RequireIdentity(previous?.Id, table?.Id);
+            foreach (var field in contract.Fields.Where(item => item.Phase <= definition.ActivePhase))
+            {
+                if (field.Type == "lookup")
+                    RequireIdentity(original.GetValueOrDefault(field.Target)?.Id, current.GetValueOrDefault(field.Target)?.Id);
+                RequireIdentity(previous?.Fields.SingleOrDefault(item => item.LogicalName == field.LogicalName)?.Id,
+                    table?.Fields.SingleOrDefault(item => item.LogicalName == field.LogicalName)?.Id);
+            }
+            foreach (var key in contract.Keys)
+            {
+                var prior = previous?.Keys.SingleOrDefault(item => item.LogicalName == key.LogicalName);
+                var actual = table?.Keys.SingleOrDefault(item => item.LogicalName == key.LogicalName);
+                RequireIdentity(prior?.Id, actual?.Id);
+                if (prior is not null && actual?.Status != "Active")
+                    throw Invalid();
+            }
+        }
+
+        static void RequireIdentity(Guid? prior, Guid? actual)
+        {
+            if (actual == Guid.Empty || prior.HasValue && prior != actual)
+                throw Invalid();
+        }
+    }
+
+    /// <summary>沿用部署依賴順序，所有結構新增先於方案納入。</summary>
+    private static int Order(string kind) => kind switch
+    {
+        "CreateEntity" => 2,
+        "CreateAttribute" => 3,
+        "CreateLookup" => 4,
+        "CreateKey" => 5,
+        "IncludeEntity" => 6,
+        "IncludeAttribute" => 7,
+        "IncludeKey" => 8,
+        _ => throw Invalid()
+    };
+
+    private static InvalidDataException Invalid() => new("Change-order batch plan is outside the goodshepherd20 add-only scope.");
+}
