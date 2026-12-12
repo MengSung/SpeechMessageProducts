@@ -65,3 +65,9 @@
 - GreetingHosting 先檢查 Host 呼叫前已存在的正式 owner，候選註冊不會補開 F4；缺 Contact 偏好／教會政策／同意／角色／Channel、年意圖與每日額度交易、F5 原鍵 owner 時，操作只讀 metadata gate 後 fail closed，不讀寫業務列或送 LINE。
 - Greeting Web Release 27／27 通過，TRX SHA-256 `9FFF246905839E30F467361897F7FAF62D27593C28C5E375D28E8B225795B594`，路徑 `C:/ProgramData/SpeechMessage/evidence/gs2/G2-4/lane-b-20261211-d365-adapter-candidate/g24-greeting-release.trx`。
 - 此為 D365 adapter candidate 與組合拒絕契約，不是完整資料寫入 owner 或 F4/F5 readiness。CR-B-G2-4 欄鍵與新增日額度實體仍需線 C fresh metadata 核對；LiveGS2 尚未執行。
+
+## 2026-12-13 G3-3 服務預設資料端候選
+
+- 保全既有未提交的 `D365ServiceDefaultsStore`、AddLaneB 註冊及測試候選，補上成功初始化、86 個 Create 同一交易、原鍵重播零新增、提交後回覆遺失只讀對帳等合成 SDK 驗收。
+- 安全測試入口 Release 定向 9／9 通過，TRX SHA-256 `235FAB0DFAADBD51D28598A65EFB954D6E3E882C59B9DACBB0FF668562B590EC`，位於 `C:/ProgramData/SpeechMessage/evidence/gs2/G3-3/lane-b-current/service-defaults/tests_net10.0_20261213073844.trx`。
+- 文件守門 3,405／0、C# UTF-8 無 BOM／CRLF／檔尾 CRLF 與 `git diff --check` 通過。合成結果不等同 goodshepherd20 資料寫入或 Published 讀回；測試站 LiveGS2 待線 C 完成本輪 goodshepherd20 合批並釋放組織鎖後續驗。外部雙模型審查因供應商額度不足未完成。
