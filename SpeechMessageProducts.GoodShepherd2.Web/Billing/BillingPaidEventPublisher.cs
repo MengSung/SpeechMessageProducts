@@ -5,8 +5,10 @@
  * 主要流程：發送前向同組織 outbox owner 讀回原 EventId 與完整付款投影；Pending 才呼叫已註冊的消費者，
  * 只有 HandedOff 才以同 EventId 要求 owner 標記 Dispatched；Deferred 與例外保留 Pending。已 Dispatched 重播直接返回。
  * 使用邊界與維護：事件及付款資料只在單次呼叫記憶體存活，沒有跨請求快取或自有背景佇列。
- * D365 outbox owner 管理短期租約與 RowVersion。付款 CAS 與 outbox Create 同交易尚未完成，因此此候選不會建立原事件。
- * 外部消費與 D365 無法構成分散式原子交易，因此消費成功後回應遺失時會重播同一 EventId，
+ * D365BillingTransaction 已把付款帳期 CAS、付款嘗試 CAS 與 outbox Create 收進單一 ExecuteTransactionRequest，
+ * 並在提交後依原 EventId 讀回；本 publisher 只負責投遞已存在的原事件。CR-A-014 Published 結構未讀回前，
+ * Host 的正式付款寫入仍由 metadata gate 關閉。外部消費與 D365 無法構成分散式原子交易，
+ * 因此消費成功後回應遺失時會重播同一 EventId，
  * G4-5 consumer 必須用該 ID 冪等確認；本類不吞例外，也不先標記完成。
  * 失敗與驗證：消費失敗、取消、outbox 讀回不符或 ack 失敗一律向呼叫端傳遞，Durable Pending 保留供同鍵復原。
  * 本檔的離線測試只驗資料流與失敗邊界，不代表 D365 Published metadata、正式組態或 LiveGS2 已就緒。
