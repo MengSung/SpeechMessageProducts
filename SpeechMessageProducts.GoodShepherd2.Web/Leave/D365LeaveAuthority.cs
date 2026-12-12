@@ -613,6 +613,7 @@ internal sealed class D365LeaveAuthority : ILeaveAuthority, ILeaveAttachmentUplo
         private readonly Dictionary<Guid, Entity> detailEntities = new();
         private readonly Dictionary<Guid, Entity> staffProfiles = new();
         private readonly HashSet<Guid> writtenLedgers = new();
+        private readonly Dictionary<Guid, (Guid RequestId, string Payload)> stagedOutbox = new();
         private bool completed;
 
         internal D365LeaveTransaction(IOrganizationService service, Entity tenant, Guid organizationId,
@@ -1688,6 +1689,7 @@ internal sealed class D365LeaveAuthority : ILeaveAuthority, ILeaveAttachmentUplo
                 ["new_detailstatus"] = new OptionSetValue(status)
             };
 
+        /// <summary>按原事件、目的與種類建立一筆派送意圖；同次回呼的相同投影與已存在的原列皆可重播。</summary>
         private void QueueOutbox(Guid eventId, int target, int eventKind, Guid requestId, object payload)
         {
             EnsureOpen();
@@ -1696,6 +1698,14 @@ internal sealed class D365LeaveAuthority : ILeaveAuthority, ILeaveAttachmentUplo
                 throw ContractGap();
             string json = JsonSerializer.Serialize(payload, OutboxJsonOptions);
             if (json.Length > 4000) throw ContractGap();
+            var id = DeterministicGuid.Create("gs2.leave.outbox", TenantId, eventId, target, eventKind);
+            if (stagedOutbox.TryGetValue(id, out var staged))
+            {
+                if (staged != (requestId, json)) throw ContractGap();
+                return;
+            }
+
+            string operation = eventId.ToString("D");
             var query = new QueryExpression(D365LeaveSchema.LeaveOutbox)
             {
                 ColumnSet = new ColumnSet("new_leaveoutboxid", "new_tenantid", "new_leaverequestid", "new_operationid",
@@ -1703,25 +1713,30 @@ internal sealed class D365LeaveAuthority : ILeaveAuthority, ILeaveAttachmentUplo
                 TopCount = 2
             };
             query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, TenantId);
-            query.Criteria.AddCondition("new_operationid", ConditionOperator.Equal, eventId.ToString("D"));
+            query.Criteria.AddCondition("new_operationid", ConditionOperator.Equal, operation);
             query.Criteria.AddCondition("new_target", ConditionOperator.Equal, target);
             query.Criteria.AddCondition("new_eventkind", ConditionOperator.Equal, eventKind);
             var rows = ReadRows(query, 1);
             if (rows.Count != 0)
             {
                 var saved = rows[0];
-                if (Reference(saved, "new_leaverequestid", D365LeaveSchema.LeaveRequest) != requestId ||
+                // 核對實際回傳的範圍與鍵值，避免把不同教會或事件的派送列當作本案已完成。
+                if (saved.Id != id ||
+                    Reference(saved, "new_tenantid", D365LeaveSchema.Account) != TenantId ||
+                    Reference(saved, "new_leaverequestid", D365LeaveSchema.LeaveRequest) != requestId ||
+                    saved.GetAttributeValue<string>("new_operationid") != operation ||
+                    Choice(saved, "new_target") != target || Choice(saved, "new_eventkind") != eventKind ||
                     ReadInt(saved, "new_payloadversion") != 1 || saved.GetAttributeValue<string>("new_payload") != json)
                     throw ContractGap();
+                stagedOutbox.Add(id, (requestId, json));
                 return;
             }
-            var row = new Entity(D365LeaveSchema.LeaveOutbox,
-                DeterministicGuid.Create("gs2.leave.outbox", TenantId, eventId, target, eventKind))
+            var row = new Entity(D365LeaveSchema.LeaveOutbox, id)
             {
-                ["new_name"] = eventId.ToString("D"),
+                ["new_name"] = operation,
                 ["new_tenantid"] = new EntityReference(D365LeaveSchema.Account, TenantId),
                 ["new_leaverequestid"] = new EntityReference(D365LeaveSchema.LeaveRequest, requestId),
-                ["new_operationid"] = eventId.ToString("D"),
+                ["new_operationid"] = operation,
                 ["new_target"] = new OptionSetValue(target),
                 ["new_eventkind"] = new OptionSetValue(eventKind),
                 ["new_payloadversion"] = 1,
@@ -1730,6 +1745,7 @@ internal sealed class D365LeaveAuthority : ILeaveAuthority, ILeaveAttachmentUplo
                 ["new_attemptcount"] = 0
             };
             writes.Add(new CreateRequest { Target = row });
+            stagedOutbox.Add(id, (requestId, json));
         }
 
         private void AddCreateOrExactReadback(string entity, Entity candidate, string[] keyFields, params object[] keyValues)
@@ -1844,7 +1860,7 @@ internal sealed class D365LeaveAuthority : ILeaveAuthority, ILeaveAttachmentUplo
         private void ClearLocalState()
         {
             writes.Clear(); fences.Clear(); requestEntities.Clear(); requests.Clear(); detailEntities.Clear();
-            staffProfiles.Clear(); writtenLedgers.Clear(); completed = true;
+            staffProfiles.Clear(); writtenLedgers.Clear(); stagedOutbox.Clear(); completed = true;
             service = null!;
             tenant = null!;
         }
