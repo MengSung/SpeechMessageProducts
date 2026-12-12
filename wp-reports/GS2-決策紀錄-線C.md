@@ -79,3 +79,5 @@
 
 2026-12-11 06:05 Asia/Taipei (UTC+08:00)｜CR-A-012 與 CR-A-016 的部署計畫分開：先按 02 §7.2 修復並續辦 CR-A-012 剩餘既排入結構；CR-A-016 新結構不回併該單舊計畫，須另行 fresh export／plan／apply／verify。G3-4 writer 仍待兩邊必要發布讀回。
 | 2026-12-12 09:29 Asia/Taipei (UTC+08:00) | CR-A-011／CR-B-014／專案測試 | 12/12 08:40 核定、02 §4／§8、03 §2 | 兩張變更單改用共用新表只新增路由。專案層錯誤篩選的實際回執分開保全，開 GS2-C-R1-TEST-PROJECT-FILTER-STOP-002，停測試環境寫入與整合並先補專案啟動守門；外部雙模型審查因供應商額度不足未完成。 |
+
+2026-12-12 13:02 Asia/Taipei (UTC+08:00)｜批次預檢先整理共用能力，再將所有清冊置於同一 fresh export 驗證；只要任一必需元件在 Published metadata 中缺少或投影不完整，該單拒絕計畫且不據此 apply。補上 CR-A-012 精確 Integer 範圍投影後以新 fresh export 重跑全批，21／21 離線計畫回 0。這不解除 GS2-C-R1-TEST-PROJECT-FILTER-STOP-002，也不放行任何 D365 寫入或整合。
