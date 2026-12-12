@@ -5,7 +5,7 @@
  * 主要流程：SchemaFiles 將固定版控清單與專屬檢視組合後呼叫本檔，確認只包含
  * 22 張新表及 6 份非預設檢視。SchemaPlanner 先核對已知測試複本的 G2 結構，
  * 確保本階段不會替前期新增解決方案、表或查閱目標。一般 G3 批次需要完整五張 G2 表；
- * 獨立 CR-A-011 只依賴先前四張表及既有鍵，不能要求尚未部署的 G2-2 週快照表。
+ * 獨立 CR-A-011 只依賴先前四張表及既有鍵，G2-2 週快照可存在或缺席。
  * 輸入只含清單或唯讀純值快照。
  * 使用邊界與維護：結構只能變更本次新表。已有同名表需要寫入或補納入時停下並另行核對，
  * 不能把中斷作業原樣重送。已核定樣本續作另在首寫前核對每個欄的服務端參照形狀，
@@ -133,7 +133,7 @@ internal static class G3ProductPhase
 
     /// <summary>
     /// CR-A-011 只新增既有 G3 場地結構，僅依賴 phase 10 原有四張資料表。
-    /// 週快照是 G2-2 尚未部署的獨立功能，不能成為這張變更單的前置條件。
+    /// 週快照是獨立批次，其發布與索引狀態均不影響場地變更單的結構前置。
     /// </summary>
     internal static void RequireCrA011Baseline(SchemaSnapshot snapshot) => RequireBaseline(snapshot, requireWeeklySnapshot: false);
 
@@ -141,8 +141,10 @@ internal static class G3ProductPhase
     private static void RequireBaseline(SchemaSnapshot snapshot, bool requireWeeklySnapshot)
     {
         G2ProductPhase.RequireBaseline(snapshot);
+        // 場地變更單只計入原四表；一般 G3 階段同時檢查週快照的表身分與 Active 鍵。
         var expectedG2TableCount = requireWeeklySnapshot ? 5 : 4;
-        if (snapshot.Entities.Count(entity => G2ProductPhase.IsNewTable(entity.LogicalName)) != expectedG2TableCount ||
+        if (snapshot.Entities.Count(entity => G2ProductPhase.IsNewTable(entity.LogicalName) &&
+                (requireWeeklySnapshot || entity.LogicalName != "new_gs2weeklysnapshot")) != expectedG2TableCount ||
             snapshot.Entities.Count(entity => IsExistingTarget(entity.LogicalName)) != 4)
             throw new InvalidDataException("G3 deployment requires its exact G2 table baseline and existing lookup targets.");
 

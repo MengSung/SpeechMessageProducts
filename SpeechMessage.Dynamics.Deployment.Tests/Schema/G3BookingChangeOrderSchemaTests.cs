@@ -119,6 +119,30 @@ public sealed class G3BookingChangeOrderSchemaTests
         Assert.Throws<InvalidDataException>(() => G3ProductPhase.RequireBaseline(snapshot));
     }
 
+    /// <summary>
+    /// 重現 goodshepherd20 已先發布 G2-2 週快照後，場地變更單仍須接受四張必要 G2 表的實際基線。
+    /// 週快照索引狀態只影響完整 G3 階段，兩種狀態均不構成 CR-A-011 的前置。
+    /// </summary>
+    [Theory]
+    [InlineData("Active")]
+    [InlineData("Pending")]
+    public void CrA011Baseline_AllowsTheIndependentWeeklySnapshot(string keyStatus)
+    {
+        var baseline = BaselineWithoutWeeklySnapshot();
+        var weeklySnapshot = new SchemaEntityState(Guid.NewGuid(), "new_gs2weeklysnapshot",
+            "new_gs2weeklysnapshotid", "new_name", "UserOwned", true, true, false, [],
+            [new SchemaKeyState(Guid.NewGuid(), "new_ak_gs2weeklysnapshot_tenant_week",
+                ["new_tenantid", "new_weekkey"], keyStatus)]);
+        var snapshot = baseline with { Entities = baseline.Entities.Append(weeklySnapshot).ToArray() };
+
+        G3ProductPhase.RequireCrA011Baseline(snapshot);
+
+        if (keyStatus == "Active")
+            G3ProductPhase.RequireBaseline(snapshot);
+        else
+            Assert.Throws<InvalidDataException>(() => G3ProductPhase.RequireBaseline(snapshot));
+    }
+
     /// <summary>建立符合 CR-A-011 已有前置的合成快照，刻意省略 G2-2 新增週快照表。</summary>
     private static SchemaSnapshot BaselineWithoutWeeklySnapshot()
     {

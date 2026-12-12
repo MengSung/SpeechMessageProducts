@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "activePhase": 10,
+  "phaseScope": "change-order-add-only",
+  "changeOrderId": "CR-A-018",
+  "workPackage": "G2-5",
+  "organization": "goodshepherd20",
+  "organizationId": "ec4d281b-bbe7-f111-8cce-00155d007916",
+  "solution": "SpeechMessageCore",
+  "publisher": "SpeechMessagePublisher",
+  "prefix": "new",
+  "entities": [
+    {
+      "logicalName": "new_gs2courseenrollment",
+      "displayName": "課程報名權威",
+      "pluralName": "課程報名權威",
+      "isNew": false,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "optimisticConcurrency": true,
+      "primaryName": "new_name",
+      "fields": [
+        {
+          "logicalName": "new_providerstatus",
+          "displayName": "供應商狀態",
+          "type": "string",
+          "phase": 10,
+          "maxLength": 64
+        },
+        {
+          "logicalName": "new_providercode",
+          "displayName": "供應商代碼",
+          "type": "string",
+          "phase": 10,
+          "maxLength": 64
+        },
+        {
+          "logicalName": "new_providermessage",
+          "displayName": "供應商說明",
+          "type": "string",
+          "phase": 10,
+          "maxLength": 400
+        }
+      ],
+      "keys": []
+    }
+  ]
+}
