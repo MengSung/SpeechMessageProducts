@@ -67,3 +67,10 @@ G1-5、G2-6、G3-2、G4-1 已完成各自可離線驗證的子範圍，完整工
 Release 方案建置 0 警告／0 錯誤；線 C 安全入口逐一執行 27 個測試專案，32 份 TRX，16,658 通過、42 略過、0 失敗。42 略過全數為 Deployment.Tests 明確列為未執行的測試。逐 TRX SHA-256 與完整計數見 C:/ProgramData/SpeechMessage/evidence/gs2/G4-2/string19-20261212/full-gate/summary.json，摘要 SHA-256 671A65454CD7F3BC4E1EE144690758CADFCC41DA9EA6907C3D0756F09B06BD49。文件說明檢查 3,384 檔、零失敗。
 
 此結果只驗證本機候選與合成測試，不是 goodshepherd20 Published readback。CR-A-015 未由線 C 完成發布讀回前，四個 G4-2 D365 authority 維持 fail closed，尚無 D365 LiveGS2。外部雙模型審查因供應商額度不足未完成。
+
+
+## 2026-12-12 19:12 Asia/Taipei (UTC+08:00)｜合成月額度 CAS 競爭修正
+
+線 B 的安全入口重驗指出 ReserveAsync_TwoEventsCompetingForMonthFence_OnlyOneTransactionCommits 曾觀察到兩個合成交易都提交，原回執 TRX SHA-256 6CDB0CA14C3BBC584708696A3FB68C166FC73A58452B38DBAC527D9BE98D204D。根因是 Scenario.Apply 的 RowVersion 比對與集合更新未以同步原語形成單一原子操作，測試替身不符合要模擬的 Dataverse CAS 契約。已用案例私有 transaction gate 包住 compare-and-apply，沒有改動產品 adapter。線 C 安全入口定向該案例連續 20／20 通過；回執 C:/ProgramData/SpeechMessage/evidence/gs2/G4-3/cas-fixture-20261212/repeated/summary.json，SHA-256 B58DB7D68C88007B001CBBFDBE2F7D8206B7F409F4A17B5777B1937185AAB773。
+
+修正後 Release 全方案 27 專案、32 TRX，16,658 通過／42 略過／0 失敗；建置 67 個既有警告、0 錯誤。逐 TRX 證據見 C:/ProgramData/SpeechMessage/evidence/gs2/G4-3/cas-fixture-20261212/full-gate/summary.json，SHA-256 9F660760FEE86A22C3F91E713ABDF5038B15E7BA21A6E8EA68AD07B8D50BABC4。外部雙模型審查因供應商額度不足未完成。

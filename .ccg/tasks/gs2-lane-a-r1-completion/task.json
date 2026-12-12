@@ -1,5 +1,5 @@
 {
-  "nextAction": "G4-2 CR-A-015 已對齊 String(19) 候選並通過全方案守門；四個正式 authority 等線 C Published readback，標記等待線 C：CR-A-015，接續 G3-4 可獨立實作與測試",
+  "nextAction": "G4-3 合成 CAS fixture 已以原子 compare-and-apply 修正並 20/20 定向、全方案通過；G4-2 四個 D365 authority 標等待線 C：CR-A-015；接續 G3-4 可獨立程式，leave-types.json／CR-A-012 讀回到達後當日接線",
   "title": "好牧人 2.0 線 A 第一輪功能與驗收補齊",
   "id": "gs2-lane-a-r1-completion",
   "status": "in_progress",

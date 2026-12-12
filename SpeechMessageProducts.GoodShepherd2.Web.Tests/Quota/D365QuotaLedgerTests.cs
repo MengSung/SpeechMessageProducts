@@ -4,7 +4,7 @@
 主要流程：以合成 Dataverse metadata、測試 Account、Channel、slot、月額度列與可控 ExecuteTransactionRequest 執行正式 D365QuotaLedger；測試不連線 D365、F3 credential、LINE 或 F4 排程。
 使用邊界與維護：每個案例建立獨立 SDK mock 與 adapter，資料只留在案例的記憶體 fixture；固定假時鐘提供可重現的 2026-12 月份，沒有連線、token、背景工作或跨案例共享狀態。
 故障注入與決定性斷言：缺少 Published 實體時，斷言任何業務列讀寫前即失敗；相同事件重播沿原 EventKey 回傳原 reservation，交易只提交一次；兩個不同事件同搶相同月 RowVersion 時只允許一個 ExecuteTransaction 提交；95％ 結算在一個交易中產生 70％、90％ Pending outbox，原結算重播不重建帳目或通知列。這些合成斷言不代表 goodshepherd20 已 Published、D365 原子能力已實機驗證或通知已發送。
-測試輸入與清理：案例各自建構 EntityMetadata、Account／Channel／slot／month 和 OrganizationService mock，固定假時鐘只涵蓋 2026-12。同步 SDK 替身無連線或背景工作；Barrier 在測試結束即 Dispose，交易 handler 只在 RowVersion 符合後原子更新案例集合，沒有外部資料需要回收。
+測試輸入與清理：案例各自建構 EntityMetadata、Account／Channel／slot／month 和 OrganizationService mock，固定假時鐘只涵蓋 2026-12。同步 SDK 替身無連線或背景工作；Barrier 在月額度讀取後同步兩個 competing caller，單一 transaction gate 將合成 CAS 檢查及套用視為不可分割操作。Barrier 在測試結束即 Dispose，交易後只保留案例內記憶體列，沒有外部資料需要回收。
 */
 using System;
 using System.Collections.Generic;
@@ -121,6 +121,8 @@ public sealed class D365QuotaLedgerTests
     {
         private const string MonthKey = "2026-12";
         private const int NormalMonth = 100000000;
+        /// <summary>原子保護合成 RowVersion compare-and-apply，模擬 Dataverse 交易不可分割的 CAS 邊界。</summary>
+        private readonly object transactionGate = new();
         private readonly Mock<IOrganizationService> sdk = new(MockBehavior.Strict);
         private readonly Mock<IDataverseConnectionManager> manager = new(MockBehavior.Strict);
         private readonly Guid tenantId = Guid.Parse("d9aa1111-1111-4111-8111-111111111111");
@@ -211,26 +213,29 @@ public sealed class D365QuotaLedgerTests
         /// <summary>驗明每個 Create／CAS 目標後才改動本地候選，與 Dataverse transaction rollback 同為全有或全無。</summary>
         private ExecuteTransactionResponse Apply(ExecuteTransactionRequest request)
         {
-            TransactionAttempts++;
-            var fence = request.Requests.OfType<UpdateRequest>().Single().Target;
-            if (fence.RowVersion != Month.RowVersion) throw new InvalidOperationException("Synthetic RowVersion conflict.");
-            var creates = request.Requests.OfType<CreateRequest>().ToArray();
-            if (creates.Any(create => create.Target.Id == Guid.Empty ||
-                create.Target.LogicalName == "new_quotaledger" && Entries.ContainsKey(create.Target.Id)))
-                throw new InvalidOperationException("Synthetic primary key conflict.");
-
-            Month["new_fence"] = fence.GetAttributeValue<string>("new_fence");
-            Month.RowVersion = (int.Parse(Month.RowVersion!, CultureInfo.InvariantCulture) + 1).ToString(CultureInfo.InvariantCulture);
-            foreach (var create in creates)
+            lock (transactionGate)
             {
-                var committed = Clone(create.Target);
-                committed.RowVersion = "1";
-                if (committed.LogicalName == "new_quotaledger") Entries.Add(committed.Id, committed);
-                else if (committed.LogicalName == "new_quotaoutbox") Outboxes.Add(committed);
-                else throw new InvalidOperationException("交易包含未核定的合成資料表。");
+                TransactionAttempts++;
+                var fence = request.Requests.OfType<UpdateRequest>().Single().Target;
+                if (fence.RowVersion != Month.RowVersion) throw new InvalidOperationException("Synthetic RowVersion conflict.");
+                var creates = request.Requests.OfType<CreateRequest>().ToArray();
+                if (creates.Any(create => create.Target.Id == Guid.Empty ||
+                    create.Target.LogicalName == "new_quotaledger" && Entries.ContainsKey(create.Target.Id)))
+                    throw new InvalidOperationException("Synthetic primary key conflict.");
+
+                Month["new_fence"] = fence.GetAttributeValue<string>("new_fence");
+                Month.RowVersion = (int.Parse(Month.RowVersion!, CultureInfo.InvariantCulture) + 1).ToString(CultureInfo.InvariantCulture);
+                foreach (var create in creates)
+                {
+                    var committed = Clone(create.Target);
+                    committed.RowVersion = "1";
+                    if (committed.LogicalName == "new_quotaledger") Entries.Add(committed.Id, committed);
+                    else if (committed.LogicalName == "new_quotaoutbox") Outboxes.Add(committed);
+                    else throw new InvalidOperationException("交易包含未核定的合成資料表。");
+                }
+                TransactionCommits++;
+                return new ExecuteTransactionResponse();
             }
-            TransactionCommits++;
-            return new ExecuteTransactionResponse();
         }
 
         /// <summary>只提供符合同交易候選的 account 與已提交正式主鍵，其餘資料表均拒絕。</summary>
