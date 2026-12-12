@@ -1,5 +1,6 @@
 /*
  * 檔案整體說明
+ * 依 CR-A-015 驗換版雙鍵、排程雙鍵、租戶異常鍵及每個查閱欄的稽核，任一不符即拒絕。
  * 目的與定位：G4-2 D365 試用生命週期四個 Core port 的隔離候選，依 CR-A-015 僅限 goodshepherd20 測試組織。
  * 主要流程：每次呼叫先檢查呼叫端取消、固定產品及組織設定，再借用單次 SDK lease 驗證 WhoAmI 與組織唯一名稱；
  * 接著以 RetrieveAsIfPublished=false 取得 Account、claim、cleanup resource、menu swap、trial job 與 lifecycle incident
@@ -162,10 +163,11 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
             ("new_ak_gs2cleanupresource_resource", ["new_tenantid", "new_trialid", "new_generation",
                 "new_resourcekind", "new_entitylogicalname", "new_resourceid"]));
         RequireTable(swap, MenuSwap,
-            ("new_ak_gs2menuswap_trialgeneration", ["new_tenantid", "new_trialid", "new_generation"]));
+            ("new_ak_gs2menuswap_trialgeneration", ["new_tenantid", "new_trialid", "new_generation"]),
+            ("new_ak_gs2menuswap_operation", ["new_tenantid", "new_operationid"]));
         RequireSupportTable(job, TrialJob,
             ["new_tenantid", "new_trialid", "new_generation", "new_jobkind"]);
-        RequireSupportTable(incident, LifecycleIncident, ["new_incidentkey"]);
+        RequireSupportTable(incident, LifecycleIncident, ["new_tenantid", "new_incidentkey"]);
     }
 
     /// <summary>只讀取發布 metadata；response 缺失、LogicalName 不一致或候選要求 AsIfPublished 都拒絕。</summary>
@@ -212,9 +214,10 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
             HasRequiredChoice(metadata, "new_resourcekind", [100000000, 100000001, 100000002, 100000003, 100000004]) &&
             HasRequiredChoice(metadata, "new_cleanupstatus", [100000000, 100000001, 100000002, 100000003]),
         MenuSwap => HasRequiredLookup(metadata, "new_originalchannelid", "new_linechannel") &&
-            HasRequiredLookup(metadata, "new_destinationchannelid", "new_linechannel") &&
+            HasRequiredLookup(metadata, "new_targetchannelid", "new_linechannel") &&
             HasRequiredLookup(metadata, "new_originalmenusetid", "new_menuset") &&
-            HasRequiredLookup(metadata, "new_destinationmenusetid", "new_menuset") &&
+            HasRequiredLookup(metadata, "new_targetmenusetid", "new_menuset") &&
+            HasRequiredUserLocalDateTime(metadata, "new_preparedon") &&
             HasRequiredChoice(metadata, "new_swapstatus", [100000000, 100000001, 100000002, 100000003, 100000004]),
         _ => false
     };
@@ -230,31 +233,29 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
     /// <summary>驗證 CR-A-015 兩個暫定續作實體的識別、隔離欄位、型別與精確 Active key 欄序。</summary>
     private static void RequireSupportTable(EntityMetadata metadata, string logicalName, string[] keyFields)
     {
-        var keys = metadata.Keys?.Where(candidate => candidate.KeyAttributes is not null &&
-            candidate.KeyAttributes.SequenceEqual(keyFields, StringComparer.Ordinal)).ToArray();
-        var attributes = metadata.Attributes;
         string keyName = logicalName == TrialJob
             ? "new_ak_gs2trialjob_scope" : "new_ak_gs2lifecycleincident_key";
-        var key = keys?.SingleOrDefault(candidate => candidate.LogicalName == keyName);
         bool validCommonFields = HasRequiredSupportAccountLookup(metadata, "new_tenantid") &&
-            HasRequiredSupportAccountLookup(metadata, "new_trialid") && HasString19(metadata, "new_generation", required: true);
+            HasRequiredSupportAccountLookup(metadata, "new_trialid") && HasString19(metadata, "new_generation", required: true) &&
+            HasGuidString(metadata, "new_operationid", required: true);
         bool validSpecificFields = logicalName == TrialJob
-            ? HasRequiredString(metadata, "new_jobkey", 64) &&
-                HasRequiredChoice(metadata, "new_jobkind", [100000000, 100000001, 100000002]) &&
+            ? HasActiveKey(metadata, "new_ak_gs2trialjob_jobkey", ["new_tenantid", "new_jobkey"]) &&
+                HasRequiredString(metadata, "new_jobkey", 100) &&
+                HasRequiredChoice(metadata, "new_jobkind", [100000000, 100000001, 100000002, 100000003, 100000004]) &&
                 HasRequiredUserLocalDateTime(metadata, "new_dueon") &&
-                HasGuidString(metadata, "new_operationid", required: true) &&
-                HasRequiredChoice(metadata, "new_jobstatus", [100000000, 100000001, 100000002, 100000003]) &&
-                HasString19(metadata, "new_fence", required: true)
-            : HasGuidString(metadata, "new_operationid", required: true) && HasRequiredString(metadata, "new_incidentkey", 64) &&
-                HasRequiredChoice(metadata, "new_anomalykind", [100000000, 100000001, 100000002]) &&
-                HasRequiredChoice(metadata, "new_incidentstatus", [100000000, 100000001]) &&
-                HasRequired<BooleanAttributeMetadata>(metadata, "new_notificationrequested");
+                HasRequiredChoice(metadata, "new_jobstatus", [100000000, 100000001, 100000002, 100000003, 100000004])
+            : HasRequiredString(metadata, "new_incidentkey", 128) &&
+                HasRequiredChoice(metadata, "new_incidentkind", [100000000, 100000001, 100000002, 100000003, 100000004]) &&
+                HasRequiredString(metadata, "new_resourcekey", 160) &&
+                HasRequiredString(metadata, "new_incidentstatus", 400) &&
+                HasRequiredChoice(metadata, "new_notificationintent", [100000000, 100000001, 100000002]) &&
+                HasRequiredUserLocalDateTime(metadata, "new_createdonutc");
         bool validName = HasRequiredString(metadata, "new_name", 100);
 
         if (metadata.PrimaryIdAttribute != logicalName + "id" || metadata.PrimaryNameAttribute != "new_name" ||
             metadata.OwnershipType != OwnershipTypes.UserOwned || metadata.IsAuditEnabled?.Value != true ||
             metadata.IsOptimisticConcurrencyEnabled != true || !validName || !validCommonFields || !validSpecificFields ||
-            key is not { EntityKeyIndexStatus: EntityKeyIndexStatus.Active })
+            !HasActiveKey(metadata, keyName, keyFields))
             throw new D365TrialLifecycleContractException();
     }
 
@@ -274,13 +275,6 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
             attribute.MaxLength == 36 && attribute.RequiredLevel?.Value ==
                 (required ? AttributeRequiredLevel.ApplicationRequired : AttributeRequiredLevel.None)) == 1;
 
-    /// <summary>要求單一正確型別、ApplicationRequired 且不重複的候選支援欄位。</summary>
-    private static bool HasRequired<TMetadata>(EntityMetadata metadata, string field)
-        where TMetadata : AttributeMetadata => metadata.Attributes?.OfType<TMetadata>()
-            .Where(attribute => attribute.LogicalName == field)
-            .Select(attribute => attribute.RequiredLevel?.Value == AttributeRequiredLevel.ApplicationRequired)
-            .ToArray() is [true];
-
     /// <summary>必要字串欄位須以唯一的 String metadata 讀回。</summary>
     private static bool HasRequiredString(EntityMetadata metadata, string field, int minimumLength) =>
         metadata.Attributes?.OfType<StringAttributeMetadata>()
@@ -294,7 +288,7 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
         metadata.Attributes?.OfType<LookupAttributeMetadata>()
             .Where(attribute => attribute.LogicalName == field)
             .Select(attribute => attribute.RequiredLevel?.Value == AttributeRequiredLevel.ApplicationRequired &&
-                attribute.Targets is { Length: 1 } targets && targets[0] == target)
+                attribute.IsAuditEnabled?.Value == true && attribute.Targets is { Length: 1 } targets && targets[0] == target)
             .ToArray() is [true];
 
     /// <summary>必要 UTC 時點欄位須使用 UserLocal／DateAndTime，避免把日期或時區語意猜成 UTC。</summary>
@@ -318,9 +312,5 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
 
     /// <summary>續作實體的 Account Lookup 必須唯一、必填且只指向 account。</summary>
     private static bool HasRequiredSupportAccountLookup(EntityMetadata metadata, string field) =>
-        metadata.Attributes?.OfType<LookupAttributeMetadata>()
-            .Where(attribute => attribute.LogicalName == field)
-            .Select(attribute => attribute.RequiredLevel?.Value == AttributeRequiredLevel.ApplicationRequired &&
-                attribute.Targets is { Length: 1 } targets && targets[0] == "account")
-            .ToArray() is [true];
+        HasRequiredLookup(metadata, field, "account");
 }

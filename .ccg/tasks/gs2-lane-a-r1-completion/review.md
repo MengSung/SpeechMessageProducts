@@ -44,3 +44,7 @@ G1-5、G2-6、G3-2、G4-1 已完成各自可離線驗證的子範圍，完整工
 整合工作樹目前有線 B 未提交來源及稽核任務修改，未合併或推送整合分支。線 A 分支已推送且本機／遠端同為 `e5f7a4fc7e2d81a00a12507199a220e9d8b8713a`，整合遠端為 `b9b14090e`。第一輪狀態維持進行中。
 
 2026-12-12 16:48 Asia/Taipei (UTC+08:00)｜G3-2 核對 CR-A-011 查閱欄稽核與待處理狀態，五案重現後定向 18／18。完整發布及 LiveGS2 待補。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-12 17:23 Asia/Taipei (UTC+08:00)｜G4-2 結構核對
+
+依線 C goodshepherd.phase12-lifecycle-persistence.schema.json（Git blob 36578c2e67082d316fba5bf1fa313f0ac78c82ab）核對目的頻道與宮格、換版操作鍵、排程雙鍵及五態、異常教會複合鍵與文字狀態。安全入口先重現完整候選被拒，再驗 D365TrialLifecycleStoreTests 47／47。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G4-2/contract-20261212-1715/green/tests_net10.0_20261212172209.trx，SHA-256 A80F69913AE53BEDBAE832BF9D754F66C296445DCC074496162C04EFC86962D5。待補正式資料列讀寫、CR-A-015 發布與 LiveGS2。外部雙模型審查因供應商額度不足未完成。
