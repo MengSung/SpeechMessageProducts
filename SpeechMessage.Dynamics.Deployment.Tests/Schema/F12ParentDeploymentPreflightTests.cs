@@ -8,6 +8,7 @@
  * 注入組織不符、占名、欄位／選項異動、通用角色、交易／回滾證據不完整及不同權威等故障，
  * 以 InvalidDataException 及沒有可用計畫作決定性斷言。並注入組件內容或世代漂移、帳戶同步步驟缺漏、歧義、錯篩選及冒用身分，逐例斷言沒有送出新增。
  * 以同一 SDK 替身確認 ExecutePrivilege 正式名稱及 ID 和兩個主體的有效權限，注入已撤銷、拒絕組誤授及回覆無效，驗證無新增及證據。
+ * 以獨立欄鍵清單驗證當輪專用 SDK 訊息。注入未啟用、錯表、錯欄、重複正式識別與並行能力缺漏。
  * 以單案 SDK 替身回放父子新增、讀回與回覆中斷，按發送筆數及原件目錄驗證中止，最後由測試刪除暫存目錄。
  * 使用邊界與維護：測試不讀真正角色、憑證或資料，不連 D365 或 SQL，不發布也不註冊。
  * 唯一輸入檔明示且限 32 KiB，同步關閉。所有合成主鍵只活在測試方法，沒有共用狀態或背景工作。
@@ -22,6 +23,7 @@ using System.Threading;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Organization;
 using Microsoft.Xrm.Sdk.Query;
 using SpeechMessage.Dynamics.Deployment.Schema;
@@ -81,6 +83,17 @@ public sealed class F12ParentDeploymentPreflightTests
                     Assert.Equal(approval.Privilege.Id, privilegeJson.GetProperty("privilege").GetProperty("id").GetGuid());
                     Assert.Equal(approval.OperatorId, privilegeJson.GetProperty("operatorId").GetGuid());
                     Assert.Equal(observed.Access.DeniedPrincipalId, privilegeJson.GetProperty("deniedPrincipalId").GetGuid());
+                    using var storageReceipt = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory.FullName, "f12-published-storage.json")));
+                    var storage = storageReceipt.RootElement;
+                    Assert.Equal(observed.Target.ObservationId, storage.GetProperty("observationId").GetGuid());
+                    var tables = storage.GetProperty("tables").EnumerateArray().ToArray();
+                    Assert.Equal(4, tables.Length);
+                    Assert.All(tables, table => Assert.True(table.GetProperty("optimisticConcurrency").GetBoolean()));
+                    var keys = tables.SelectMany(table => table.GetProperty("keys").EnumerateArray()).ToArray();
+                    Assert.Equal(8, keys.Length);
+                    Assert.Equal(8, keys.Select(key => key.GetProperty("metadataId").GetGuid()).Distinct().Count());
+                    Assert.All(keys, key => Assert.Equal("Active", key.GetProperty("status").GetString()));
+                    Assert.Equal(8, sdk.StorageKeyReads);
                     using var guardReceipt = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory.FullName, "f12-account-guards.json")));
                     var guardJson = guardReceipt.RootElement;
                     Assert.Equal(observed.Target.ObservationId, guardJson.GetProperty("observationId").GetGuid());
@@ -172,6 +185,31 @@ public sealed class F12ParentDeploymentPreflightTests
         }
     }
 
+    /// <summary>部署前須直接讀發布版的專用鍵訊息及並行旗標。故障時既不能送 Create，也不能寫成功回執。</summary>
+    [WireFact]
+    public void RegistrationRejectsUnprovenPublishedStorageBeforeAnyCreate()
+    {
+        var bytes = ReadWire();
+        foreach (var fault in new[] { "no-concurrency", "unknown-concurrency", "foreign-table", "no-table",
+            "key-missing", "key-disabled", "key-wrong-column", "key-wrong-table", "key-empty-id", "key-duplicate-id" })
+        {
+            var (approval, observed) = NewFixture();
+            using var cancellation = new CancellationTokenSource();
+            var deployer = Guid.NewGuid();
+            var sdk = new RegistrationService(observed.Target, approval.Plugin, observed.Access!, fault, cancellation, deployer);
+            var directory = Directory.CreateTempSubdirectory("f12-storage-reject-");
+            try
+            {
+                var rejected = Record.Exception(() => F12ParentRegistration.Apply(sdk, directory.FullName,
+                    bytes, approval, observed, deployer, cancellation.Token));
+                Assert.True(rejected is InvalidDataException, fault);
+                Assert.Equal(0, sdk.Creates);
+                Assert.Empty(directory.GetFiles());
+            }
+            finally { directory.Delete(true); }
+        }
+    }
+
     /// <summary>只保存最新合成 SDK 列與五個父識別，測試逐筆讀回後覆蓋。未預期的 SDK 訊息立即失敗。</summary>
     private sealed class RegistrationService(Preflight.Target target, Preflight.PluginIdentity parent, Preflight.AccessReadback access, string fault,
         CancellationTokenSource cancellation, Guid deployer) : SchemaMetadataTests.MetadataService
@@ -193,6 +231,22 @@ public sealed class F12ParentDeploymentPreflightTests
 
         /// <summary>保存兩個合成主體的權限查詢順序，確定首寫前核對原核准操作者及另一拒絕對照。</summary>
         internal readonly List<Guid> PrivilegePrincipals = new();
+
+        private readonly Guid duplicatedKeyId = Guid.NewGuid();
+        private readonly Dictionary<(string Table, string Key), string> expectedStorageKeys = new()
+        {
+            [("account", "new_ak_tenant")] = "new_tenantcode",
+            [("account", "new_ak_tenantapplication")] = "new_applicationid",
+            [("account", "new_ak_f12protectedcode")] = "new_f12protectedcode",
+            [("new_f12reservation", "new_ak_f12app")] = "new_applicationguid",
+            [("new_f12reservation", "new_ak_f12code")] = "new_code",
+            [("new_f12reservation", "new_ak_f12reservationop")] = "new_reserveoperation",
+            [("new_f12roundgrant", "new_ak_f12roundgrant_application")] = "new_applicationguid",
+            [("new_f12clockauthority", "new_ak_f12clockauthority")] = "new_name",
+        };
+
+        /// <summary>每把必要鍵應以指定表及名稱讀一次。消耗合成清單供逐筆斷言。</summary>
+        internal int StorageKeyReads => 8 - expectedStorageKeys.Count;
 
         /// <summary>提供專屬型別及同一 account 訊息、篩選器與執行步驟。實際查詢參數須夠窄；單案可擾動任一正式值。</summary>
         public override EntityCollection RetrieveMultiple(QueryBase query)
@@ -366,6 +420,46 @@ public sealed class F12ParentDeploymentPreflightTests
                     last["customapiid"] = new EntityReference("customapi", Guid.NewGuid());
                 if (fault == "cancel" && Creates == 2) cancellation.Cancel();
                 return new CreateResponse { Results = { ["id"] = id } };
+            }
+            if (request is RetrieveEntityRequest table)
+            {
+                Assert.Equal(0, Creates);
+                Assert.False(table.RetrieveAsIfPublished);
+                Assert.Equal(EntityFilters.Entity, table.EntityFilters);
+                Assert.True(table.LogicalName is "account" or "new_f12reservation" or "new_f12clockauthority" or "new_f12roundgrant");
+                var affected = table.LogicalName == "new_f12reservation";
+                var metadata = new EntityMetadata
+                {
+                    LogicalName = affected && fault == "foreign-table" ? "contact" : table.LogicalName,
+                    MetadataId = Guid.NewGuid()
+                };
+                if (!affected || fault != "unknown-concurrency")
+                    SetResponse(metadata, "IsOptimisticConcurrencyEnabled", !affected || fault != "no-concurrency");
+                var response = new RetrieveEntityResponse();
+                if (!affected || fault != "no-table") response.Results["EntityMetadata"] = metadata;
+                return response;
+            }
+            if (request is RetrieveEntityKeyRequest key)
+            {
+                Assert.Equal(0, Creates);
+                Assert.False(key.RetrieveAsIfPublished);
+                Assert.True(expectedStorageKeys.Remove((key.EntityLogicalName, key.LogicalName), out var column));
+                var metadata = new EntityKeyMetadata
+                {
+                    LogicalName = key.LogicalName,
+                    KeyAttributes = [fault == "key-wrong-column" ? "new_other" : column!],
+                    MetadataId = fault switch
+                    {
+                        "key-empty-id" => Guid.Empty,
+                        "key-duplicate-id" => duplicatedKeyId,
+                        _ => Guid.NewGuid()
+                    }
+                };
+                SetResponse(metadata, "EntityLogicalName", fault == "key-wrong-table" ? "contact" : key.EntityLogicalName);
+                SetResponse(metadata, "EntityKeyIndexStatus", fault == "key-disabled" ? EntityKeyIndexStatus.Pending : EntityKeyIndexStatus.Active);
+                var response = new RetrieveEntityKeyResponse();
+                if (fault != "key-missing") response.Results["EntityKeyMetadata"] = metadata;
+                return response;
             }
             var read = Assert.IsType<RetrieveRequest>(request);
             Assert.Equal(last!.Id, read.Target.Id);

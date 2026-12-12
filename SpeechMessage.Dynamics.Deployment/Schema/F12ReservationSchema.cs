@@ -7,6 +7,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Collections.Generic;
 
 namespace SpeechMessage.Dynamics.Deployment.Schema;
 
@@ -23,6 +24,8 @@ internal static class F12ReservationSchema
     private const string RoundGrant = "new_f12roundgrant";
     private const string ShadowCode = "new_f12protectedcode";
     private const string ShadowKey = "new_ak_f12protectedcode";
+    private const string TenantKey = "new_ak_tenant";
+    private const string OriginalKey = "new_ak_tenantapplication";
 
     /// <summary>由受限基準建立流程保留正式帳戶識別；一般測試教會留空。</summary>
     internal const string RehearsalBaseline = "new_f12rehearsalbaselineid";
@@ -51,10 +54,19 @@ internal static class F12ReservationSchema
         var account = snapshot.Entities.SingleOrDefault(entity => entity.LogicalName == Account);
         if (snapshot.Organization != Organization || snapshot.OrganizationId != OrganizationId ||
             account is not { OptimisticConcurrency: true } || snapshot.Solutions.Count != 1 ||
-            !ActiveKey(account, "new_ak_tenant", "new_tenantcode") ||
-            !ActiveKey(account, "new_ak_tenantapplication", "new_applicationid"))
+            !ActiveKey(account, TenantKey, "new_tenantcode") ||
+            !ActiveKey(account, OriginalKey, "new_applicationid"))
             throw new InvalidDataException("F12 candidate requires the published account baseline.");
 
+    }
+
+    /// <summary>部署讀回逐表包含 F12 定義內的鍵與原帳戶兩把基線鍵，由同一規格衍生以避免漏驗新元件。</summary>
+    internal static IEnumerable<(string Table, IReadOnlyList<SchemaKey> Keys)> PublishedStorageRequirements()
+    {
+        foreach (var table in Tables())
+            yield return (table.LogicalName, table.LogicalName == Account
+                ? [Key(TenantKey, "new_tenantcode"), Key(OriginalKey, "new_applicationid"), .. table.Keys]
+                : table.Keys);
     }
 
     /// <summary>逐條限定方案包含操作及新建操作。任何待建構索引、非預期表或 UI 項目拒絕。</summary>
