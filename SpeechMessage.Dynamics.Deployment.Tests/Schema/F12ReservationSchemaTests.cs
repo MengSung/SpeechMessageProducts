@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：測試 CX-034 保留表只新增規劃，保護正式組織、歷史帳戶索引與新交易索引。
-主要流程：在可重生的合成發布快照驗來源、產生 SchemaPlanner 操作並注入其他組織、未啟用舊鍵及未核定操作。基準保留識別只准額外建立一個非必填的正式帳戶文字欄。
+主要流程：驗回合授權表的用途、原案唯一鍵、版次及正式身分形狀，再於可重生的合成發布快照驗來源、產生 SchemaPlanner 操作並注入其他組織、未啟用舊鍵及未核定操作。基準保留識別只准額外建立一個非必填的正式帳戶文字欄。
 使用邊界與維護：所有 metadata 都是純合成，沒有連線、身分、檔案租約或 SDK 寫入。本測試不宣稱 Custom API 已安裝或資料 store 已上線。
 */
 using System;
@@ -19,7 +19,9 @@ public sealed class F12ReservationSchemaTests
     /// <summary>與正式固定選項定義比對的穩定用途標籤，供唯讀合成案例重用。</summary>
     private static readonly string[] PurposeLabels = ["線 A 測試", "彩排", "壓力彩排"];
 
-    /// <summary>只應新增固定保留與時鐘表，三個競爭鍵及帳戶影子欄，不可挾帶更新或其他範圍。</summary>
+    private static readonly int[] PurposeValues = [100000000, 100000001, 100000002];
+
+    /// <summary>只應新增固定保留、回合核定、時鐘表及帳戶影子欄，不可挾帶更新或其他範圍。</summary>
     [Fact]
     public void ReservationDefinitionProducesOnlyBoundedAdditions()
     {
@@ -30,7 +32,7 @@ public sealed class F12ReservationSchemaTests
 
         var plan = F12ReservationSchema.Plan(Snapshot(), DateTimeOffset.UnixEpoch);
         Assert.Empty(plan.PendingKeys);
-        Assert.Equal<string>(["new_f12clockauthority", "new_f12reservation"],
+        Assert.Equal<string>(["new_f12clockauthority", "new_f12reservation", "new_f12roundgrant"],
             plan.Operations.Where(x => x.Kind == "CreateEntity").Select(x => x.Entity).Order().ToArray());
         Assert.Equal<string>(["new_ak_f12app", "new_ak_f12code", "new_ak_f12reservationop"],
             plan.Operations.Where(x => x.Kind == "CreateKey" && x.Entity == "new_f12reservation")
@@ -47,6 +49,34 @@ public sealed class F12ReservationSchemaTests
         {
             Operations = [.. plan.Operations, new SchemaOperation("CreateAttribute", "contact", "new_unapproved", Guid.Empty)],
         }));
+    }
+
+    /// <summary>清冊只為一個正式原案件核定一次回合。資料端依 D19 原版次、D36 正式身分及固定用途讀回。</summary>
+    [Fact]
+    public void RoundGrantSchemaRetainsExactAuthoritativeColumnsAndKey()
+    {
+        var grant = F12ReservationSchema.Definition().Entities.Single(entity => entity.LogicalName == "new_f12roundgrant");
+        Assert.True(grant is { IsNew: true, Audit: true, OptimisticConcurrency: true });
+        Assert.Equal("OrganizationOwned", grant.OwnershipType);
+        Assert.Equal("new_name", grant.PrimaryName);
+        var key = Assert.Single(grant.Keys);
+        Assert.Equal("new_ak_f12roundgrant_application", key.LogicalName);
+        Assert.Equal("new_applicationguid", Assert.Single(key.Attributes));
+
+        var fields = grant.Fields.ToDictionary(field => field.LogicalName);
+        Assert.Equal(12, fields.Count);
+        Assert.All(fields.Values, field => Assert.True(field.Required));
+        foreach (var name in new[] { "new_applicationguid", "new_executorid", "new_operatorid", "new_roundguid", "new_reviewerguid" })
+        {
+            Assert.Equal("string", fields[name].Type);
+            Assert.Equal(36, fields[name].MaxLength);
+        }
+        Assert.Equal(19, fields["new_applicationversion"].MaxLength);
+        Assert.True(fields["new_reviewversion"] is { Type: "integer", Minimum: 1, Maximum: int.MaxValue });
+        Assert.Equal("datetime", fields["new_reviewedutc"].Type);
+        Assert.True(fields["new_retainbaseline"] is { Type: "integer", Minimum: 0, Maximum: 1 });
+        Assert.Equal(PurposeLabels, fields["new_purpose"].Options.Select(option => option.Label));
+        Assert.Equal(PurposeValues, fields["new_purpose"].Options.Select(option => option.Value));
     }
 
     /// <summary>同名錯組織或原帳戶索引未 Active 時，規劃不產出候選。</summary>
@@ -73,7 +103,7 @@ public sealed class F12ReservationSchemaTests
         var plan = F12ReservationSchema.Plan(snapshot, DateTimeOffset.UnixEpoch);
         Assert.Equal("goodshepherd20", plan.Organization);
         Assert.Empty(plan.PendingKeys);
-        Assert.Equal(2, plan.Operations.Count(operation => operation.Kind == "CreateEntity"));
+        Assert.Equal(3, plan.Operations.Count(operation => operation.Kind == "CreateEntity"));
     }
 
 

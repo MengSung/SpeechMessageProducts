@@ -15,19 +15,24 @@ using Microsoft.Xrm.Sdk.Query;
 
 namespace SpeechMessage.Dynamics.Platform.Plugins.F12;
 
-/// <summary>組合根提供的權威接點。其結果限定同一測試組織、執行身分及回合，沒有 caller 自授權。</summary>
-internal interface IF12RoundEvidence
+/// <summary>組合根提供的當輪執行與回收查證，不具原案核准權，結果不得跨一次父交易共用。</summary>
+internal interface IF12RuntimeEvidence
 {
     /// <summary>核對固定組織與真實權限、同步交易、相關 Active 索引及可用守門。</summary>
     bool IsReady(IPluginExecutionContext context, F12Authorization authorization);
-    /// <summary>從伺服器清冊取已核定的同案、同版及完整核驗證據。缺證據回空，案件現況由交易另從 SDK 查回。</summary>
-    F12OriginalApproval? AuthorizeOriginal(F12Authorization authorization, F12Scope scope);
     /// <summary>直接從核定執行節點取當次啟動識別、單調刻度及牆鐘，不能以已提交錨點或請求推導觀察值。</summary>
     F12ClockObservation ObserveClock(F12Authorization authorization);
     /// <summary>核對原清冊與同一輪的所有相依正式資料，明確做到只剩原帳戶可清。</summary>
     bool PrepareAccountRemoval(F12Reservation reservation, F12Account account);
     /// <summary>從原權威來源驗證本輪正式主鍵、清冊及資源全回原基線。</summary>
     bool CleanupMatchesBaseline(F12Reservation reservation);
+}
+
+/// <summary>同次執行資格與從伺服器持久清冊取得的原案核准投影均須成立。</summary>
+internal interface IF12RoundEvidence : IF12RuntimeEvidence
+{
+    /// <summary>只交本輪本案的核准投影。現況由父交易再從原案列核驗，不把清冊當成原案替身。</summary>
+    F12OriginalApproval? AuthorizeOriginal(F12Authorization authorization, F12Scope scope);
 }
 
 /// <summary>只服務一個核定原案的同一次根同步 Xrm 事務。依賴不自行釋放或交予其他呼叫。</summary>
