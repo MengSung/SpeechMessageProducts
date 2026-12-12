@@ -11,6 +11,9 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using SpeechMessageProducts.GoodShepherd.Core.Greeting;
 using SpeechMessageProducts.GoodShepherd2.Web.Greeting;
+using SpeechMessage.Scheduling;
+using SpeechMessageProducts.GoodShepherd2.Web.Scheduling;
+using ToolUtilityNameSpace.Dataverse;
 using Xunit;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Greeting;
@@ -169,6 +172,23 @@ public sealed class D365GreetingCapStoreTests
         var daily = Assert.Single(fixture.DailyRows);
         Assert.Equal(0, daily.GetAttributeValue<int>("new_reservedcount"));
         Assert.Equal(1, daily.GetAttributeValue<int>("new_acceptedcount"));
+    }
+
+    /// <summary>Unknown 是尚未確定結果，不查詢或修改年列與額度，也不借用 SDK 租約。</summary>
+    [Fact]
+    public async Task CompleteAsync_WhenOutcomeIsUnknownLeavesDataUnchangedAndDoesNotReadSchema()
+    {
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        var deployment = new SchedulingOptions("GoodShepherd2", OrganizationId,
+            "Server=unused;Database=Synthetic;Integrated Security=true;Encrypt=true");
+        var store = new D365GreetingCapStore(manager.Object, deployment);
+        var request = Request(maximum: 2);
+        var claim = new GreetingClaim(request.Intent, Guid.NewGuid(), request.LocalDate, request.CardCode);
+        using var cancellation = new CancellationTokenSource();
+
+        await store.CompleteAsync(claim, GreetingDeliveryOutcome.Unknown, cancellation.Token);
+
+        manager.VerifyNoOtherCalls();
     }
 
     /// <summary>為每個測試建構固定組織與可重放年意圖，日期採 Unspecified 台北曆日。</summary>
