@@ -1,7 +1,7 @@
 /*
 檔案整體說明
-目的與定位：以 net48 宿主執行受限 F12 的真 net462 帳戶更新守門，防止彩排基準保留識別經一般 Update 被偽造或清除。
-主要流程：在正確同步平台內容及合成 Account 更新中插入新值、覆寫值、同值、明示 null、大小寫別名或偽造父內容，逐一要求固定拒絕。正常更新不得被改寫；錯組織、階段、目標與主鍵一律拒絕。
+目的與定位：以 net48 宿主執行受限 F12 的真 net462 帳戶更新守門，防止彩排基準保留識別或唯一影子代碼經一般 Update 被偽造或清除。
+主要流程：在正確同步平台內容及合成 Account 更新中插入新值、覆寫值、同值、明示 null、大小寫別名或偽造父內容，逐一要求固定拒絕。正常更新與只帶確認旗標的更新不得被改寫；錯組織、階段、目標與主鍵一律拒絕。
 使用邊界與維護：測試擁有每個可變實體及 Moq 平台替身，只給守門當次 context。任何多餘服務要求都會由嚴格替身拒絕，無連線或持久資源。證明離線入口行為及公開型別，註冊與實機路徑另驗。
 */
 using System;
@@ -14,7 +14,7 @@ using Xunit;
 
 namespace SpeechMessage.Dynamics.Platform.Plugins.Tests.F12;
 
-/// <summary>保護只可由核定同交易建戶建立的基準識別，以及不碰識別的一般更新相容性。</summary>
+/// <summary>保護只可由核定同交易建戶建立的基準識別、唯一影子代碼及一般更新相容性。</summary>
 public sealed class F12AccountBaselineUpdateGuardTests
 {
     /// <summary>不接受保留欄的任何明示輸入。原值、型別與父身分皆不能成為例外。</summary>
@@ -56,6 +56,25 @@ public sealed class F12AccountBaselineUpdateGuardTests
         Assert.Equal("GS2_F12_BASELINE_UPDATE_REJECTED", error.Message);
     }
 
+    /// <summary>同一帳戶的唯一影子代碼只可在受限子 Create 建立，明示寫入、清除或別名都須在 SDK 服務前拒絕。</summary>
+    [Theory]
+    [InlineData("new_f12protectedcode", "g115")]
+    [InlineData("new_f12protectedcode", null)]
+    [InlineData("NEW_F12PROTECTEDCODE", "g116")]
+    public void RejectsAnyExplicitShadowCodeMutation(string column, string? value)
+    {
+        var target = Account();
+        target[column] = value;
+        var context = Context(target);
+        context.SetupGet(entry => entry.PreEntityImages).Returns(new EntityImageCollection
+        {
+            ["Before"] = new Entity("account", target.Id) { [F12AccountCreation.ProtectedCode] = "g115" },
+        });
+
+        var error = Assert.Throws<InvalidPluginExecutionException>(() => Execute(context));
+        Assert.Equal("GS2_F12_BASELINE_UPDATE_REJECTED", error.Message);
+    }
+
     /// <summary>一般更新只借用 Target 檢查，確保欄位與輸出均原樣。</summary>
     [Fact]
     public void AllowsOrdinaryUpdateWithoutMutatingTarget()
@@ -68,6 +87,21 @@ public sealed class F12AccountBaselineUpdateGuardTests
         var attribute = Assert.Single(target.Attributes);
         Assert.Equal("name", attribute.Key);
         Assert.Equal("合成教會", attribute.Value);
+    }
+
+    /// <summary>確認工序的稽核旗標 CAS 不寫專用識別，因此同步守門須讓原欄位繼續交給 SDK。</summary>
+    [Fact]
+    public void AllowsConfirmationFlagUpdateWithoutChangingTarget()
+    {
+        var flag = new OptionSetValue(100000001);
+        var target = new Entity("account", Guid.NewGuid()) { ["new_istesttenant"] = flag, RowVersion = "37" };
+
+        Execute(Context(target));
+
+        var attribute = Assert.Single(target.Attributes);
+        Assert.Equal("new_istesttenant", attribute.Key);
+        Assert.Same(flag, attribute.Value);
+        Assert.Equal("37", target.RowVersion);
     }
 
     /// <summary>非核定測試組織或錯工作步驟均拒絕，避免把錯註冊當作可用守門。</summary>

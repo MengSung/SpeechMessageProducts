@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "F12 持久回合及帳戶保留欄 Update 已完成離線驗證。續做專屬父外掛、子交易與正式註冊的離線接線，同時維持 STOP-002 停 D365 寫入及共享整合。",
+  "nextAction": "F12 同步帳戶 Update 已離線驗證保留識別與唯一影子代碼。續做父外掛與 SDK 註冊離線接線，STOP-002 期間維持 D365 停寫與共享整合暫停。",
   "createdAt": "2026-12-04T01:46:00+08:00",
   "branch": "gs2/lane-c",
   "reviewStatus": "外部雙模型審查因供應商額度不足未完成"
