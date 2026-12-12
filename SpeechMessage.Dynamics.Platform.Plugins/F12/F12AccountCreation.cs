@@ -32,6 +32,9 @@ internal static class F12AccountCreation
     /// <summary>彩排基準帳戶的伺服器專用保留識別。使用帳戶正式主鍵的小寫 D 格式。</summary>
     internal const string RehearsalBaseline = "new_f12rehearsalbaselineid";
 
+    /// <summary>保護用唯一影子欄，只能從核定父交易原代碼導出。</summary>
+    internal const string ProtectedCode = "new_f12protectedcode";
+
     private const string Account = "account";
     private const string Application = "new_tenantapplication";
     private const int Yes = 100000001;
@@ -68,11 +71,11 @@ internal static class F12AccountCreation
             ["new_product"] = "GoodShepherd2",
             ["new_istenant"] = new OptionSetValue(Yes),
             ["new_tenantcode"] = scope.Code,
-            ["new_f12protectedcode"] = scope.Code,
+            [ProtectedCode] = scope.Code,
             ["new_applicationid"] = new EntityReference(Application, scope.ApplicationId),
             ["new_lifecyclestatus"] = new OptionSetValue(PendingActivation),
         };
-        var columns = new ColumnSet("name", "new_product", "new_istenant", "new_tenantcode", "new_f12protectedcode",
+        var columns = new ColumnSet("name", "new_product", "new_istenant", "new_tenantcode", ProtectedCode,
             "new_applicationid", "new_lifecyclestatus", "new_istesttenant", "versionnumber");
         if (retention != null)
         {
@@ -90,7 +93,7 @@ internal static class F12AccountCreation
             actual.GetAttributeValue<string>("new_product") != "GoodShepherd2" ||
             actual.GetAttributeValue<OptionSetValue>("new_istenant")?.Value != Yes ||
             actual.GetAttributeValue<string>("new_tenantcode") != scope.Code ||
-            actual.GetAttributeValue<string>("new_f12protectedcode") != scope.Code ||
+            actual.GetAttributeValue<string>(ProtectedCode) != scope.Code ||
             actual.GetAttributeValue<OptionSetValue>("new_lifecyclestatus")?.Value != PendingActivation ||
             actual.GetAttributeValue<OptionSetValue>("new_istesttenant")?.Value is not (null or 100000000) ||
             actual.GetAttributeValue<EntityReference>("new_applicationid") is not { LogicalName: Application } original ||

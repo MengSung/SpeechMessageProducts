@@ -6,6 +6,7 @@ SDK 請求之間的接合。此離線測試使用合成組織及原案，不提�
 故障，另驗 Claim 之後缺已提交時鐘時不變更帳戶。清理案例在原帳戶帶版本刪除後故意使清冊基線失敗。正向控制用相同接線核對回執及終態。原案測試隔離核定清冊與 SDK 案件列，注入實際服務身分、原操作者、回合、版次、核驗及查詢故障，確認首寫前拒絕且沒有回執。
 使用邊界與維護：以一次案例獨占的資料快照模擬提交，失敗即丟棄候選，再從獨立的合成唯讀
 服務讀回原保留、版本、旗標及同頻道另一教會。該教會只為合成對照，不測 LINE 副作用。
+子 Create 另從同一借用 SDK 讀回核定清冊、父交易預先保存的原保留及核准原案，確認普通建戶沒有額外資料查詢。
 本檔不建立平台租約、連線、背景工作或真實個資，測試結束後不保留任何實體參照或快照。
 */
 using System;
@@ -19,6 +20,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using SpeechMessage.Dynamics.F12.Plugins;
 using SpeechMessage.Dynamics.Platform.Plugins.F12;
 using Xunit;
 
@@ -201,6 +203,128 @@ public sealed class F12ParentSdkTransactionRollbackTests
         AssertOriginalRows(owner, row, other);
     }
 
+    /// <summary>子 Create 攔住直送專用欄，僅信同一 SDK 身分、原案清冊和父交易已寫入的預定帳戶。</summary>
+    [Theory]
+    [InlineData("authorized")]
+    [InlineData("retained")]
+    [InlineData("ordinary")]
+    [InlineData("direct-marker")]
+    [InlineData("direct-shadow")]
+    [InlineData("foreign-org")]
+    [InlineData("correlation")]
+    [InlineData("wrong-user")]
+    [InlineData("wrong-generation")]
+    [InlineData("wrong-operation")]
+    [InlineData("wrong-id")]
+    [InlineData("wrong-name")]
+    [InlineData("extra-field")]
+    [InlineData("original-missing")]
+    [InlineData("lost-sdk")]
+    public void CreateGuard_RevalidatesThePersistedPendingAccount(string fault)
+    {
+        var created = Reservation(cleaning: false);
+        var planned = created.Account! with { Version = string.Empty };
+        var hold = created with { State = F12State.Reserved, Account = planned };
+        var authority = new RoundEvidence(hold, new SyntheticTransaction(created, OtherAccount()), baselineMatches: true,
+            originalFailure: fault is "original-missing" ? "missing" : fault is "lost-sdk" ? "timeout" : "");
+        var parent = RootContext(F12ParentRequest.CreateMessage, hold with
+        {
+            Generation = fault == "wrong-generation" ? 1 : 0,
+        }, fault == "wrong-operation" ? Guid.NewGuid() : hold.CreateOperation);
+        var ordinary = fault is "ordinary" or "direct-marker" or "direct-shadow";
+        var child = new Mock<IPluginExecutionContext>();
+        child.SetupGet(x => x.OrganizationName).Returns(parent.OrganizationName);
+        child.SetupGet(x => x.OrganizationId).Returns(fault == "foreign-org" ? Guid.NewGuid() : parent.OrganizationId);
+        child.SetupGet(x => x.UserId).Returns(fault == "wrong-user" ? Guid.NewGuid() : parent.UserId);
+        child.SetupGet(x => x.InitiatingUserId).Returns(parent.InitiatingUserId);
+        child.SetupGet(x => x.CorrelationId).Returns(fault == "correlation" ? Guid.NewGuid() : parent.CorrelationId);
+        child.SetupGet(x => x.MessageName).Returns("Create");
+        child.SetupGet(x => x.PrimaryEntityName).Returns(AccountTable);
+        child.SetupGet(x => x.Stage).Returns(20);
+        child.SetupGet(x => x.Mode).Returns(0);
+        child.SetupGet(x => x.Depth).Returns(ordinary ? 1 : 2);
+        child.SetupGet(x => x.IsInTransaction).Returns(true);
+        child.SetupGet(x => x.ParentContext).Returns(ordinary ? null! : parent);
+        var target = new Entity(AccountTable, fault == "wrong-id" ? Guid.NewGuid() : planned.Id)
+        {
+            ["name"] = fault == "wrong-name" ? "其他合成教會" : fault == "retained" ? "彩排基準合成教會" : "合成教會",
+        };
+        if (!ordinary)
+        {
+            target["new_product"] = "GoodShepherd2";
+            target["new_istenant"] = new OptionSetValue(100000001);
+            target["new_tenantcode"] = hold.Scope.Code;
+            target["new_f12protectedcode"] = hold.Scope.Code;
+            target["new_applicationid"] = new EntityReference(planned.ApplicationTable, planned.ApplicationId);
+            target["new_lifecyclestatus"] = new OptionSetValue(100000001);
+        }
+        if (fault is "direct-marker" or "retained")
+            target[F12AccountCreation.RehearsalBaseline] = fault == "retained" ? planned.Id.ToString("D") : null;
+        if (fault == "direct-shadow")
+            target["NEW_F12PROTECTEDCODE"] = hold.Scope.Code;
+        if (fault == "extra-field")
+            target["description"] = "不屬於原建戶命令";
+        child.SetupGet(x => x.InputParameters).Returns(new ParameterCollection { ["Target"] = target });
+
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        var reads = new List<string>();
+        sdk.Setup(x => x.Execute(It.IsAny<WhoAmIRequest>())).Returns(() =>
+        {
+            reads.Add("whoami");
+            return new WhoAmIResponse
+            {
+                Results = new ParameterCollection { ["UserId"] = parent.UserId, ["OrganizationId"] = parent.OrganizationId },
+            };
+        });
+        sdk.Setup(x => x.RetrieveMultiple(It.IsAny<QueryExpression>())).Returns<QueryBase>(raw =>
+        {
+            var query = Assert.IsType<QueryExpression>(raw);
+            Assert.Equal(2, query.TopCount);
+            var condition = Assert.Single(query.Criteria.Conditions);
+            Assert.Equal(ConditionOperator.Equal, condition.Operator);
+            reads.Add(query.EntityName);
+            switch (query.EntityName)
+            {
+                case "new_f12roundgrant":
+                    Assert.Equal(hold.Scope.ApplicationId.ToString("D"), Assert.Single(condition.Values));
+                    var grant = authority.ReadGrant(parent.UserId, "valid");
+                    grant.Entities[0]["new_retainbaseline"] = fault == "retained" ? 1 : 0;
+                    return grant;
+                case ReservationTable:
+                    Assert.Equal(hold.Id, Assert.Single(condition.Values));
+                    var row = F12ReservationProjection.Write(hold);
+                    row.RowVersion = "11";
+                    return new EntityCollection { Entities = { row } };
+                case "new_tenantapplication":
+                    var original = authority.ReadOriginal((Guid)Assert.Single(condition.Values));
+                    if (fault == "retained")
+                        original.Entities[0]["new_orgname"] = "彩排基準合成教會";
+                    return original;
+                default:
+                    throw new InvalidOperationException("Unexpected synthetic query.");
+            }
+        });
+        var factory = new Mock<IOrganizationServiceFactory>(MockBehavior.Strict);
+        factory.Setup(x => x.CreateOrganizationService(parent.UserId)).Returns(sdk.Object);
+        var services = new Mock<IServiceProvider>(MockBehavior.Strict);
+        services.Setup(x => x.GetService(typeof(IPluginExecutionContext))).Returns(child.Object);
+        services.Setup(x => x.GetService(typeof(IOrganizationServiceFactory))).Returns(factory.Object);
+
+        var result = Record.Exception(() => new F12AccountCreateGuardPlugin().Execute(services.Object));
+        if (fault is "authorized" or "retained" or "ordinary") Assert.Null(result);
+        else if (fault == "lost-sdk") Assert.Same(authority.OriginalFault, result);
+        else Assert.IsType<InvalidPluginExecutionException>(result);
+
+        string[] expectedReads = fault switch
+        {
+            "ordinary" or "direct-marker" or "direct-shadow" or "foreign-org" or "correlation" or "wrong-user" => [],
+            "wrong-generation" or "wrong-operation" => ["whoami", "new_f12roundgrant", ReservationTable],
+            _ => ["whoami", "new_f12roundgrant", ReservationTable, "new_tenantapplication"],
+        };
+        Assert.Equal(expectedReads, reads);
+        factory.Verify(x => x.CreateOrganizationService(parent.UserId), expectedReads.Length == 0 ? Times.Never() : Times.Once());
+    }
+
     /// <summary>清冊比較在精確刪除後發生。比較失敗時保留原 Cleaning；只有等值時才能發布 Retired。</summary>
     [Theory]
     [InlineData(true)]
@@ -276,8 +400,10 @@ public sealed class F12ParentSdkTransactionRollbackTests
             ["WireVersion"] = "2", ["ApplicationId"] = row.Scope.ApplicationId.ToString("D"),
             ["ApplicationVersion"] = row.Scope.ApplicationVersion, ["TenantCode"] = row.Scope.Code,
             ["OperationId"] = operation.ToString("D"), ["ReservationId"] = row.Id.ToString("D"),
-            ["Generation"] = row.Generation, ["AccountId"] = row.Account!.Id.ToString("D"),
+            ["Generation"] = row.Generation,
         };
+        if (message != F12ParentRequest.CreateMessage)
+            input["AccountId"] = row.Account!.Id.ToString("D");
         if (message == ConfirmMessage)
             input["AccountVersion"] = row.Account!.Version;
         var context = new Mock<IPluginExecutionContext>();

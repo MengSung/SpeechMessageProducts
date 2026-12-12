@@ -6,23 +6,21 @@
 */
 using System;
 using Microsoft.Xrm.Sdk;
+using SpeechMessage.Dynamics.Platform.Plugins.F12;
 
 namespace SpeechMessage.Dynamics.F12.Plugins;
 
 /// <summary>以獨立組件在核定測試組織的同步 account Update 拒絕直接指定彩排基準保留欄。</summary>
 public sealed class F12AccountBaselineUpdateGuardPlugin : IPlugin
 {
-    private const string Organization = "goodshepherd20";
     private const string Account = "account";
-    private const string BaselineColumn = "new_f12rehearsalbaselineid";
-    private static readonly Guid OrganizationId = new("ec4d281b-bbe7-f111-8cce-00155d007916");
 
     /// <summary>只借用這次平台 context。未知、錯範圍或明示保留欄更新時拋固定錯誤，交平台終止事務。</summary>
     /// <param name="serviceProvider">平台持有的服務提供者，僅取當次執行上下文。</param>
     public void Execute(IServiceProvider serviceProvider)
     {
         if (serviceProvider?.GetService(typeof(IPluginExecutionContext)) is not IPluginExecutionContext context ||
-            context.OrganizationId != OrganizationId || context.OrganizationName != Organization ||
+            context.OrganizationId != F12Organization.Id || context.OrganizationName != F12Organization.Name ||
             context.Stage != 20 || context.Mode != 0 || !context.IsInTransaction ||
             context.MessageName != "Update" || context.PrimaryEntityName != Account ||
             !context.InputParameters.TryGetValue("Target", out var input) || input is not Entity target ||
@@ -31,7 +29,7 @@ public sealed class F12AccountBaselineUpdateGuardPlugin : IPlugin
 
         // Attributes 的存在本身就是更新意圖。明示 null 與同值也不能取得一般寫入權限。
         foreach (var key in target.Attributes.Keys)
-            if (string.Equals(key, BaselineColumn, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(key, F12AccountCreation.RehearsalBaseline, StringComparison.OrdinalIgnoreCase))
                 throw Rejected();
     }
 

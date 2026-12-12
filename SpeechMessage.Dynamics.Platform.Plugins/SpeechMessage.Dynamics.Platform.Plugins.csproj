@@ -20,6 +20,8 @@
     <PackageReference Include="ILRepack.Lib.MSBuild.Task" PrivateAssets="all" />
     <ProjectReference Include="../LineMessagingProcessor.Core/LineMessagingProcessor.Core.csproj" />
     <ProjectReference Include="../SpeechMessage.Localization/SpeechMessage.Localization.csproj" />
+    <!-- F12 原始碼由獨立組件編譯，不放入既有 F3 的平台部署套件。 -->
+    <Compile Remove="F12/**/*.cs" />
     <AdditionalFiles Include="../build/Plugin/BannedSymbols.txt" />
     <InternalsVisibleTo Include="SpeechMessage.Dynamics.Platform.Plugins.Tests" />
   </ItemGroup>
