@@ -38,7 +38,8 @@ public sealed class D365GreetingAdapterTests
 
         var plan = scope.ServiceProvider.GetRequiredService<IGreetingPlanAuthority>();
         Assert.Same(plan, scope.ServiceProvider.GetRequiredService<IGreetingAuthority>());
-        Assert.Same(plan, scope.ServiceProvider.GetRequiredService<IGreetingCapStore>());
+        Assert.IsType<D365GreetingCapStore>(scope.ServiceProvider.GetRequiredService<IGreetingCapStore>());
+        Assert.NotSame(plan, scope.ServiceProvider.GetRequiredService<IGreetingCapStore>());
         Assert.Same(plan, scope.ServiceProvider.GetRequiredService<IGreetingDelivery>());
         Assert.IsType<D365GreetingAdapterCandidate>(plan);
         Assert.DoesNotContain(scope.ServiceProvider.GetServices<IScheduledJobHandler>(),
@@ -97,7 +98,7 @@ public sealed class D365GreetingAdapterTests
                 new DateTimeOffset(2026, 12, 11, 3, 0, 0, TimeSpan.Zero), Guid.Empty, 50, CancellationToken.None));
 
         Assert.Equal(1, capabilityCalls);
-        Assert.Contains("正式祝福權威與原子 D365／F5 交易尚未實作", error.Blockers);
+        Assert.Contains("正式祝福授權與 F5 同鍵交易尚未實作", error.Blockers);
     }
 
     /// <summary>建構固定組織的離線 Host，不啟動服務或外部連線。</summary>

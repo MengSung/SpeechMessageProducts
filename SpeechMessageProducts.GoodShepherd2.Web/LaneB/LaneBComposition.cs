@@ -115,6 +115,7 @@ internal static class LaneBComposition
         AddCareFollowUp(builder);
         AddCareDataAdapters(builder);
         AddCareTaskOperations(builder.Services);
+        AddGreetingD365CapStore(builder);
         GreetingHosting.Add(builder.Services);
         AddGreetingD365Adapter(builder);
         AddBillingInvoiceStatusStore(builder);
@@ -989,7 +990,22 @@ internal static class LaneBComposition
             provider.GetRequiredService<ICareDispatchAuthority>(), provider.GetRequiredService<ILinePushGateway>()));
     }
 
-    /// <summary>Greeting F4 readiness 已先由 Host 檢查後，才註冊固定組織 D365 adapter candidate；缺權威不會補啟 F4。</summary>
+    /// <summary>先提供固定組織的 fail-closed 日額度資料介面，供後續 GreetingHosting 做完整 owner readiness 檢查。</summary>
+    private static void AddGreetingD365CapStore(WebApplicationBuilder builder)
+    {
+        var services = builder.Services;
+        if (!services.Any(item => item.ServiceType == typeof(SchedulingOptions)) ||
+            !services.Any(item => item.ServiceType == typeof(IDataverseConnectionManager)) ||
+            !Guid.TryParseExact(builder.Configuration["Channels:OrganizationId"], "D", out var organizationId) ||
+            organizationId != D365GreetingSchemaCapability.GoodsShepherd20Organization)
+            return;
+
+        services.TryAddScoped<D365GreetingCapStore>(provider => new D365GreetingCapStore(
+            provider.GetRequiredService<IDataverseConnectionManager>(), provider.GetRequiredService<SchedulingOptions>()));
+        services.TryAddScoped<IGreetingCapStore>(provider => provider.GetRequiredService<D365GreetingCapStore>());
+    }
+
+    /// <summary>GreetingHosting readiness 完成後才補上唯讀 authority 與 delivery candidates；缺件不會誤啟 F4。</summary>
     private static void AddGreetingD365Adapter(WebApplicationBuilder builder)
     {
         var services = builder.Services;
@@ -1004,8 +1020,6 @@ internal static class LaneBComposition
         services.TryAddScoped<IGreetingPlanAuthority>(provider =>
             provider.GetRequiredService<D365GreetingAdapterCandidate>());
         services.TryAddScoped<IGreetingAuthority>(provider =>
-            provider.GetRequiredService<D365GreetingAdapterCandidate>());
-        services.TryAddScoped<IGreetingCapStore>(provider =>
             provider.GetRequiredService<D365GreetingAdapterCandidate>());
         services.TryAddScoped<IGreetingDelivery>(provider =>
             provider.GetRequiredService<D365GreetingAdapterCandidate>());
