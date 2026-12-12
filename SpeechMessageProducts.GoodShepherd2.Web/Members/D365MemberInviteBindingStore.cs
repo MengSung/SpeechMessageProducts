@@ -3,7 +3,7 @@
 目的與定位：G1-7 MemberBinding 邀請的 Dataverse 同交易 owner，僅使用固定 goodshepherd20 與原教會 Channel。
 主要功能與流程：由原 InviteId 讀回目標 Contact、教會、Channel、Purpose、期限及 RowVersion，確認 Contact 尚未綁定或已綁定同一 LINE 主體；以 BoundMemberGuard 拒絕改綁與異教會資料。完成前重驗 F3 配發，將帳戶同值 RowVersion CAS、Contact 綁定 CAS、邀請耗用 CAS、失敗窗口清除及唯一 audit 放進同一 ExecuteTransactionRequest，然後依原 InviteId／OperationId 讀回完整結果。
 使用邊界與資源生命週期：輸入只接受已驗 Webhook 的 InviteRedemption；教會、Channel、Contact、主體及作業仍由本檔在固定組織租約中重驗。每次同步 SDK 工作只借用一個 lease，WhoAmI 必須等於部署組織，返回前釋放；未知交易結果只讀回原同案，不能另建鍵或盲目重送。
-失敗與驗證：缺 Published invite／failure metadata、Active key、列版本、角色以外之必要授權、配發或權威回執時均在提交前拒絕。合成測試覆蓋無效範圍、缺欄、綁定衝突、CAS 及原事件讀回；測試不代表 D365 發布讀回或 LiveGS2。
+失敗與驗證：明確讀取已發布的實體及欄位投影後檢查鍵與欄型。缺 Published invite／failure metadata、Active key、列版本、角色以外之必要授權、配發或權威回執時均在提交前拒絕。合成測試覆蓋無效範圍、缺欄、綁定衝突、CAS 及原事件讀回；測試不代表 D365 發布讀回或 LiveGS2。
 */
 using System.Globalization;
 using System.Runtime.ExceptionServices;
@@ -248,7 +248,7 @@ internal sealed class D365MemberInviteBindingStore(IDataverseConnectionManager m
         if (service.Execute(new RetrieveEntityRequest
             {
                 LogicalName = Contact,
-                EntityFilters = EntityFilters.Entity,
+                EntityFilters = EntityFilters.Entity | EntityFilters.Attributes,
                 RetrieveAsIfPublished = false
             }) is not RetrieveEntityResponse { EntityMetadata: { } metadata } || metadata.LogicalName != Contact ||
             metadata.PrimaryIdAttribute != "contactid" || metadata.IsOptimisticConcurrencyEnabled != true ||
