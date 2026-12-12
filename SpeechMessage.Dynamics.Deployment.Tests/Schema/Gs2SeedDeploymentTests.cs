@@ -2,7 +2,7 @@
  * 檔案整體說明
  *
  * 目的與定位：驗證 G3-0 種子寫入及唯讀盤點入口只接受 goodshepherd20 的線 C 測試教會代碼，並正確區分寫入與盤點路由。
- * 主要流程：使用固定組織 catalog 測試入口守門；以每案獨占合成 SDK 驗證只 Create 原子交易、重跑讀回與唯讀盤點。
+ * 主要流程：使用固定組織 catalog 測試入口守門；以每案獨占合成 SDK 驗證只 Create 原子交易、重跑讀回、交易回覆順序帶錯主鍵與唯讀盤點。
  * 故障注入與斷言：注入 construction、association、goodshepherdback、g201、g300、缺旗標及多餘參數，均須於 SDK 前拒絕。
  * 資源與隔離：測試只建立案例獨占的短暫鎖檔及拒絕連線替身；暫存目錄 finally 清理，不建立 D365／SQL 列或背景工作。
  * 驗證限制：此處只驗入口範圍與共同 ProductionGuard 分類，不證明實機環境鎖、Active key 或種子讀回。
@@ -148,14 +148,19 @@ public sealed class Gs2SeedDeploymentTests
         }
     }
 
-    /// <summary>經正式 Deployment seed 入口以合成 SDK 建立原子 95 列批次，寫後逐鍵讀回；重跑不再提交交易。</summary>
-    [Fact]
-    public void Run_CreatesAndReadsBackSeedRows_ThenRerunIsIdempotent()
+    /// <summary>
+    /// 經正式 seed 入口合成 61 角色、5 組及其餘種子共 95 列。正向驗逐鍵主鍵及重跑零增量；
+    /// 調換兩個 Create 回覆的正式主鍵時，列值即使都正確也不能寫出完成回執或重送。
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Seed_ServiceRoles61_Groups5(bool swapCreateResponses)
     {
         var catalog = OrganizationCatalog.LoadDefault();
         var target = catalog.GetTest("goodshepherd20");
         var tenantId = Guid.NewGuid();
-        var service = new SeedOrganizationService(tenantId, "g301");
+        var service = new SeedOrganizationService(tenantId, "g301", swapCreateResponses);
         var connector = new SeedConnector(service);
         var directory = Directory.CreateTempSubdirectory("gs2-seed-command-");
         try
@@ -175,15 +180,32 @@ public sealed class Gs2SeedDeploymentTests
                 target, connector, firstOutput, exception => firstFailure = exception, sharedLocks, Path.Combine(directory.FullName, "artifacts"),
                 TimeSpan.FromSeconds(1), default);
 
-            Assert.True(first == 0, firstOutput + Environment.NewLine + firstFailure);
             Assert.Equal(1, service.TransactionCount);
             Assert.Equal(95, service.Rows.Count);
-            Assert.Contains("created=95", firstOutput.ToString(), StringComparison.Ordinal);
+            Assert.Equal(61, service.Rows.Count(row => row.LogicalName == "new_servicerole"));
+            Assert.Equal(5, service.Rows.Count(row => row.LogicalName == "new_conflictgroup"));
             var receipts = Directory.GetFiles(Path.Combine(directory.FullName, "artifacts", "goodshepherd20"),
                 "seed-gs2-readback.json", SearchOption.AllDirectories);
+            var submitted = Assert.Single(Directory.GetFiles(Path.Combine(directory.FullName, "artifacts", "goodshepherd20"),
+                "seed-gs2-submitted.json", SearchOption.AllDirectories));
+            using var submission = System.Text.Json.JsonDocument.Parse(File.ReadAllText(submitted));
+            var submittedRows = submission.RootElement.GetProperty("rows");
+            Assert.Equal(95, submittedRows.GetArrayLength());
+            if (swapCreateResponses)
+            {
+                Assert.Equal(1, first);
+                Assert.IsType<InvalidDataException>(firstFailure);
+                Assert.Empty(receipts);
+                return;
+            }
+
+            Assert.True(first == 0, firstOutput + Environment.NewLine + firstFailure);
+            Assert.Contains("created=95", firstOutput.ToString(), StringComparison.Ordinal);
             var receipt = Assert.Single(receipts);
             using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllText(receipt));
-            var rows = document.RootElement.GetProperty("rows").EnumerateArray().ToArray();
+            var publishedRows = document.RootElement.GetProperty("rows");
+            Assert.Equal(submittedRows.GetRawText(), publishedRows.GetRawText());
+            var rows = publishedRows.EnumerateArray().ToArray();
             Assert.Equal(95, rows.Length);
             Assert.All(rows, row => Assert.NotEqual(Guid.Empty, row.GetProperty("id").GetGuid()));
 
@@ -268,9 +290,12 @@ public sealed class Gs2SeedDeploymentTests
     private sealed class SeedOrganizationService : IOrganizationService
     {
         private readonly Entity account;
+        private readonly bool swapCreateResponses;
 
-        internal SeedOrganizationService(Guid tenantId, string code)
+        /// <summary>建立單案合成教會，故障旗標只影響回覆順序，保留資料庫真正建立的主鍵。</summary>
+        internal SeedOrganizationService(Guid tenantId, string code, bool swapCreateResponses = false)
         {
+            this.swapCreateResponses = swapCreateResponses;
             account = new Entity("account", tenantId)
             {
                 ["new_tenantcode"] = code,
@@ -361,6 +386,8 @@ public sealed class Gs2SeedDeploymentTests
             }
             Rows.Clear();
             Rows.AddRange(candidateRows);
+            if (swapCreateResponses)
+                (responses[0], responses[1]) = (responses[1], responses[0]);
             return new ExecuteTransactionResponse { Results = { ["Responses"] = responses } };
         }
 
