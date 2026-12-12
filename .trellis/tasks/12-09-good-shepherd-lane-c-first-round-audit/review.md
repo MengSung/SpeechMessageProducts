@@ -205,3 +205,10 @@ G3-0 的 Venue_SlotLock_Overlap_Rejected 已接到獨立的 LiveGS2 寫入驗收
 線 C 共用專案安全入口的最終定向 19／19，零失敗、零略過，TRX SHA-256 7BA1B74056FEE657907000505A5FB6707E6257E7BFA12FCB789439CAB1D7CA25。完整部署專案回歸 4,317 通過、44 略過、0 失敗，TRX SHA-256 6C991FF9EBB181E728E502E41FB4DAFE1B529A47C6A5D1B4564BD14B70BB2BE7。完整回歸後僅將新案例分類改為 D365WriteReadback，已重做定向及測試列舉：G3-0 完整 LiveGS2 選集包含本案，ReadbackOnly 排除。TRX 位於 artifacts/gs2-venue-race-1212-final 與 artifacts/gs2-venue-race-1212-full。
 
 STOP-002 仍記錄兩筆既有 Channel 異動，場地實機尚未執行。外部雙模型審查因供應商額度不足未完成。
+
+
+## 2026-12-12 21:51 Asia/Taipei (UTC+08:00)｜同輪方案原件封存
+
+第三版 §6 第 2 點的部署工具入口為 export-gs2-solutions --org goodshepherd20。固定正式複本及一次租約，使用同輪兩次已發布 metadata 指紋包住 SpeechMessageCore 與 SpeechMessagePlatformUi 的未受管理原始 ZIP；回執逐檔列位元組與 SHA-256。證據落於 ProgramData/SpeechMessage/evidence/gs2/solutions/<台北日期>/<操作識別>，套用者需在鎖內以該批回執引用同一份封存，結案時再取一次。匯出不自動匯入或發布，也不是 SQL 資料庫備份。
+
+12/10 既有封存兩份原 ZIP 均核對 ImportExportXml、根層 solution.xml／customizations.xml、正式方案名稱與 Managed=0。新版入口的合成回歸 11／11，含錯組織、受管理、清單重複、Published 漂移、取消、第二份 ZIP 失敗與單租約歸還。完整部署 Release 4,328 通過、44 略過、0 失敗，文件守門 3,372／0。TRX artifacts/gs2-solution-backup-1212-final/tests_net10.0_20261212215010.trx，SHA-256 35DC0691A47186975572E0C012FD1C44475D2A97C3CC1F3EC93B09738F5691D7。此輪未連 D365，沒有新實機封存。外部雙模型審查因供應商額度不足未完成。
