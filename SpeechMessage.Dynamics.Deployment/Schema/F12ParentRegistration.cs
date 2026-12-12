@@ -2,7 +2,8 @@
 檔案整體說明
 目的與定位：CX-034 父動作 V2 的 SDK 新增及逐列讀回。只接受部署端在同一鎖內取得的觀察及核准。
 主要功能與流程：重建預檢圖並以實際服務的組織識別、版本和 WhoAmI 核對獨立部署者。五個主操作以外掛類型繫結父列，
-請求及回應只引用本輪正式父識別。首寫前再從同一租約查專屬組件內容、原父型別及兩個啟用的 account 同步守門，確認沒有漏註冊或錯綁。每次送出前落檔，逐列驗證成功後才處理下一筆。
+請求及回應只引用本輪正式父識別。首寫前同一租約重讀核准 ExecutePrivilege 的唯一正式列，並核原操作者與拒絕對照的當次權限結果；不保存其他權限。
+再讀專屬組件內容、原父型別及兩個啟用的 account 同步守門，確認沒有漏註冊或錯綁。每次送出前落檔，逐列驗證成功後才處理下一筆。
 失敗處理：保留中斷時的意圖與已知正式識別，任何不確定回應均交外層重新盤點，禁止自動重送。
 使用邊界與維護：呼叫端擁有 SDK 租約、操作目錄、寫鎖與取消時限。同步等待 SDK 返回後檢查取消，
 本輪最多保留 121 個元件識別。合成 SDK 測試涵蓋身份錯置、子列讀回漂移、重複識別與回覆遺失。
@@ -41,9 +42,14 @@ internal static class F12ParentRegistration
         if (service.Execute(new WhoAmIRequest()) is not WhoAmIResponse caller ||
             caller.OrganizationId != plan.Target.OrganizationId || caller.UserId != expectedDeploymentUserId)
             throw Invalid();
-        ct.ThrowIfCancellationRequested();
+        var access = observation.Access;
+        RequireExecutePrivilege(service, approval.Privilege, approval.OperatorId, access.DeniedPrincipalId, ct);
+        var accessVerifiedUtc = DateTimeOffset.UtcNow;
         var guardReadback = F12AccountGuardReadback.Read(service, approval.Plugin, ct);
         ct.ThrowIfCancellationRequested();
+        SchemaFiles.WriteNew(directory, "f12-execute-privilege.json",
+            new { plan.Target.ObservationId, VerifiedUtc = accessVerifiedUtc, approval.Privilege, approval.OperatorId,
+                access.DeniedPrincipalId, OperatorHasPrivilege = true, DeniedPrincipalHasPrivilege = false });
         SchemaFiles.WriteNew(directory, "f12-account-guards.json",
             new { plan.Target.ObservationId, approval.Plugin.AssemblyId, approval.Plugin.AssemblySha256,
                 guardReadback.Assembly, guardReadback.Guards });
@@ -98,6 +104,50 @@ internal static class F12ParentRegistration
             ct.ThrowIfCancellationRequested();
             receipts.Add(receipt);
             return created.id;
+        }
+    }
+
+    /// <summary>
+    /// 從同一組織租約讀原有 ExecutePrivilege 的唯一正式列，再依正式主體核對 SDK 各自回傳的權限。
+    /// 此讀回只驗入口權限差異。外掛執行者的資料列權限、權威時鐘與回滾仍由各自的前置證據驗證。
+    /// </summary>
+    private static void RequireExecutePrivilege(IOrganizationService service, Preflight.PrivilegeIdentity privilege,
+        Guid operatorId, Guid deniedPrincipalId, CancellationToken ct)
+    {
+        var query = new QueryExpression("privilege")
+        {
+            ColumnSet = new ColumnSet("name"),
+            PageInfo = new PagingInfo { PageNumber = 1, Count = 2 }
+        };
+        query.Criteria.AddCondition("name", ConditionOperator.Equal, privilege.Name);
+        ct.ThrowIfCancellationRequested();
+        var rows = service.RetrieveMultiple(query);
+        ct.ThrowIfCancellationRequested();
+        if (rows is null || rows.MoreRecords || rows.Entities.Count != 1 ||
+            rows.Entities[0] is not { LogicalName: "privilege" } row || row.Id != privilege.Id ||
+            row.GetAttributeValue<string>("name") != privilege.Name ||
+            !HasPrivilege(operatorId) || HasPrivilege(deniedPrincipalId))
+            throw Invalid();
+
+        // 查詢由已驗部署者發出，目標只採原核准與對照 ID。回應缺值不得推論為沒有權限。
+        bool HasPrivilege(Guid subjectId)
+        {
+            ct.ThrowIfCancellationRequested();
+            var response = service.Execute(new RetrieveUserPrivilegesRequest { UserId = subjectId });
+            ct.ThrowIfCancellationRequested();
+            if (response is not RetrieveUserPrivilegesResponse privileges ||
+                !privileges.Results.TryGetValue("RolePrivileges", out var value) ||
+                value is not RolePrivilege[] { Length: <= 50_000 } observed)
+                throw Invalid();
+
+            bool found = false;
+            foreach (var item in observed)
+            {
+                if (item is null || item.PrivilegeId == Guid.Empty)
+                    throw Invalid();
+                found |= item.PrivilegeId == privilege.Id;
+            }
+            return found;
         }
     }
 

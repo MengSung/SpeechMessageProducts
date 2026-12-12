@@ -21,3 +21,7 @@ F12 V2 0c42646a0、9b68eb54e，SDK 註冊與逐列讀回合成驗證。安全入
 2026-12-13 00:05 Asia/Taipei (UTC+08:00)｜兩張清冊共同要求同一既有表的方案納入時，只保留一個 SDK 操作，依原順序保留執行責任單及其他來源。JSON、Markdown 計畫、讀回與失敗操作證據沿用完整來源。合成回歸先重現 CR-B-009 遺失，再證明計畫 JSON 往返、重算 SHA 後移除來源仍拒絕、失敗不附成功 metadata ID；一般單來源格式維持相容。合批定向 40／40；部署專案 Release 4,334 通過、45 略過、0 失敗；文件守門 3,382 檔零失敗。六個 F12 實機閘門仍待驗。僅離線，STOP-002 繼續有效。外部雙模型審查因供應商額度不足未完成。
 
 證據目錄 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/batch-shared-sources-20261213/`。定向 TRX SHA-256 `44C532BCE4CB179588ADAC5B1428B9B17346A5C16123711310DBA52559FD604C`，全專案 TRX SHA-256 `69F7279F8E3531FFB1C6D238410BFDAEB966F4B39E83342A020236F12000428A`。此合批行為限 goodshepherd20 測試組織，正式組織依 02 §7 逐張辦理。
+
+2026-12-13 00:13 Asia/Taipei (UTC+08:00)｜父 Action 註冊首寫前，同一 SDK 租約重讀核准 ExecutePrivilege 的唯一正式名稱與 ID，對原操作者及原拒絕對照呼叫 RetrieveUserPrivileges。名稱或 ID 不符、分頁不完整、權限撤銷、對照誤授或回覆缺漏皆在第一筆 Create 前拒絕。成功只保存原權限、兩個核定主體、當次比對結果及 UTC 讀回時間，不保存其他角色權限。回執為 f12-execute-privilege.json。這是入口權限檢查，不代表實際子交易的資料列權限、獨立時計或回滾已驗。
+
+安全入口 Release F12Parent 52／52，零失敗、零略過，使用封存 V2 證據。部署專案 4,343 通過、37 略過、0 失敗，文件守門 3,382 檔零失敗。TRX 位於 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/f12-privilege-recheck-20261213/`，定向 SHA-256 `96A1071031DD59D42A1C245F8BCF5A2CC680DAFE2FE73A61A0AB29DA1B39C11C`，全專案 SHA-256 `769B7A844E871175BEA7C52DBBB9149336633FDBACB7AA9F4CD789FAE3CD9E57`。本輪沒有連線、發布或套用。六個實機證據閘門仍待驗。STOP-002 繼續有效。外部雙模型審查因供應商額度不足未完成。
