@@ -5,6 +5,7 @@
 生命週期：每次進程由 unittest 直接擁有，限時結束。TemporaryDirectory 持有唯一合成輸入，完成或例外後都回收，無共享組態、秘密或產品資料。
 """
 
+import os
 import pathlib
 import re
 import shutil
@@ -15,6 +16,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 TARGETS = ROOT / "Directory.Solution.targets"
 DEPLOYMENT = ROOT / "SpeechMessage.Dynamics.Deployment.Tests/SpeechMessage.Dynamics.Deployment.Tests.csproj"
+LAUNCHER = ROOT / "tools/RepoQuality/Invoke-Gs2ProjectTest.ps1"
 PLAN = ROOT / "文件/規劃設計書/產品規劃書/好牧人2.0/實作計畫-好牧人2.0-1.0/02_三條線操作說明.md"
 
 
@@ -93,6 +95,52 @@ class SolutionTestFilterTests(unittest.TestCase):
                 result = self.run_filter("--filter", value, project=DEPLOYMENT)
                 self.assertEqual(0, result.returncode, result.stdout)
                 self.assertNotIn("GS2TEST002", result.stdout)
+
+    def run_launcher(self, *arguments, environment=None):
+        """以真部署專案執行啟動腳本但只列舉；未載入任何正式測試本文。"""
+        pwsh = shutil.which("pwsh")
+        if pwsh is None:
+            self.skipTest("PowerShell 7 is required for the GS2 project test launcher.")
+        return subprocess.run(
+            [pwsh, "-NoProfile", "-File", str(LAUNCHER), "-Project", str(DEPLOYMENT),
+             "-NoBuild", "-ListTests", *arguments],
+            cwd=ROOT, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, encoding="utf-8", errors="replace", timeout=45, check=False,
+        )
+
+    def test_project_launcher_rejects_manual_filters_and_unscoped_live(self):
+        """誤用篩選、OR、轉送 runsettings、缺實機旗標或錯組織都在派送前返回非零。"""
+        for arguments in (
+            ("-Filter", "TestCategory!=Live3P"),
+            ("-TestName", "SchemaAddOnlyScopeTests|Category=LiveGS2"),
+            ("--", "RunConfiguration.TestCaseFilter=Category=Live3P"),
+            ("-Organization", "goodshepherd20", "-WorkPackage", "G3-0"),
+            ("-Live", "-Organization", "goodshepherdback", "-WorkPackage", "G3-0"),
+            ("-Live", "-Organization", "construction", "-WorkPackage", "G3-0"),
+            ("-Live", "-Organization", "goodshepherd20"),
+        ):
+            with self.subTest(arguments=arguments):
+                result = self.run_launcher(*arguments)
+                self.assertNotEqual(0, result.returncode, result.stdout)
+                self.assertNotIn(self.filter, result.stdout)
+
+    def test_project_launcher_binds_actual_offline_and_explicit_live_filters(self):
+        """即使父程序帶實機覆寫，也只使用產生的定向篩選；實機列舉限明示工作包。"""
+        environment = {**os.environ, "VSTestTestCaseFilter": "Category=Live3P",
+                       "VSTestCLIRunSettings": "RunConfiguration.TestCaseFilter=Category=Live3P",
+                       "VSTestSetting": "unexpected.runsettings"}
+        result = self.run_launcher("-TestName", "SchemaAddOnlyScopeTests", environment=environment)
+        self.assertEqual(0, result.returncode, result.stdout)
+        self.assertIn("FullyQualifiedName~SchemaAddOnlyScopeTests&" + self.filter + "&Category!=Live", result.stdout)
+        self.assertIn("SchemaAddOnlyScopeTests.RequireDefinition_BindsChangeOrderAndOrganization", result.stdout)
+        self.assertNotIn("G3ReadbackTests.", result.stdout)
+
+        result = self.run_launcher("-Live", "-Organization", "goodshepherd20",
+                                   "-WorkPackage", "G3-0", "-ReadbackOnly")
+        self.assertEqual(0, result.returncode, result.stdout)
+        self.assertIn("Category=LiveGS2&Kind=D365Readback&WP=G3-0&Category!=P7Live", result.stdout)
+        self.assertIn("G3ReadbackTests.", result.stdout)
+        self.assertNotIn("SchemaAddOnlyScopeTests.", result.stdout)
 
     def test_plan_offline_and_explicit_package_filters_are_allowed(self):
         """保留 02 §4 的離線模式和只含單一工作包的 LiveGS2 模式。"""
