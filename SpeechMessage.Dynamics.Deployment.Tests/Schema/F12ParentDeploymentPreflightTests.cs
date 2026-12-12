@@ -6,7 +6,7 @@
  * 組織、名稱盤點、欄位、外掛、有效角色、獨立時計與回滾。逐動詞比對原清冊及完整子欄。
  * 回應欄使用已發布的 entitylogicalname 和正式欄位 ID，注入舊拼法、欄型及可讀／可建旗標偏差。
  * 注入組織不符、占名、欄位／選項異動、通用角色、交易／回滾證據不完整及不同權威等故障，
- * 以 InvalidDataException 及沒有可用計畫作決定性斷言。並注入帳戶同步步驟缺漏、歧義、錯篩選及冒用身分，逐例斷言沒有送出新增。
+ * 以 InvalidDataException 及沒有可用計畫作決定性斷言。並注入組件內容或世代漂移、帳戶同步步驟缺漏、歧義、錯篩選及冒用身分，逐例斷言沒有送出新增。
  * 以單案 SDK 替身回放父子新增、讀回與回覆中斷，按發送筆數及原件目錄驗證中止，最後由測試刪除暫存目錄。
  * 使用邊界與維護：測試不讀真正角色、憑證或資料，不連 D365 或 SQL，不發布也不註冊。
  * 唯一輸入檔明示且限 32 KiB，同步關閉。所有合成主鍵只活在測試方法，沒有共用狀態或背景工作。
@@ -15,6 +15,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading;
 using Microsoft.Crm.Sdk.Messages;
@@ -71,11 +72,15 @@ public sealed class F12ParentDeploymentPreflightTests
                     Assert.Equal(37, sdk.Requests);
                     Assert.Equal(79, sdk.Responses);
                     Assert.Equal(121, sdk.Reads);
-                    Assert.Equal(8, sdk.GuardReads);
+                    Assert.Equal(11, sdk.GuardReads);
                     using var guardReceipt = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory.FullName, "f12-account-guards.json")));
                     var guardJson = guardReceipt.RootElement;
                     Assert.Equal(observed.Target.ObservationId, guardJson.GetProperty("observationId").GetGuid());
                     Assert.Equal(approval.Plugin.AssemblyId, guardJson.GetProperty("assemblyId").GetGuid());
+                    var assembly = guardJson.GetProperty("assembly");
+                    Assert.Equal(31L, assembly.GetProperty("rowVersion").GetInt64());
+                    Assert.Equal(approval.Plugin.TypeId, assembly.GetProperty("parentTypeId").GetGuid());
+                    Assert.Equal(approval.Plugin.AssemblySha256, assembly.GetProperty("sha256").GetString());
                     var rows = guardJson.GetProperty("guards").EnumerateArray().ToArray();
                     Assert.Collection(rows,
                         row => Assert.Equal("Create", row.GetProperty("message").GetString()),
@@ -113,7 +118,8 @@ public sealed class F12ParentDeploymentPreflightTests
         foreach (var fault in new[] { "guard-absent", "guard-duplicate", "guard-incomplete", "guard-inactive",
             "guard-async", "guard-stage", "guard-unsupported", "guard-impersonation", "guard-filter",
             "guard-foreign-message", "guard-foreign-filter", "guard-foreign-assembly", "guard-shared-type",
-            "guard-unscoped-create" })
+            "guard-unscoped-create", "assembly-stale", "assembly-duplicate", "assembly-malformed", "assembly-replaced",
+            "assembly-foreign", "assembly-content-too-large", "assembly-wrong-parent" })
         {
             var (approval, observed) = NewFixture();
             using var cancellation = new CancellationTokenSource();
@@ -141,6 +147,8 @@ public sealed class F12ParentDeploymentPreflightTests
         internal readonly HashSet<Guid> Parents = new();
         /// <summary>每案獨立計數，用於驗證中斷後停止操作與成功情境的完整基數。</summary>
         internal int Creates, Reads, Requests, Responses;
+        private const string AssemblyName = "SpeechMessage.Dynamics.F12.Plugins";
+        private const string ParentName = "SpeechMessage.Dynamics.Platform.Plugins.F12.F12ParentV2Plugin";
         private readonly Guid[] typeIds = [Guid.NewGuid(), Guid.NewGuid()];
         private readonly Guid[] messageIds = [Guid.NewGuid(), Guid.NewGuid()];
         private readonly Guid[] filterIds = [Guid.NewGuid(), Guid.NewGuid()];
@@ -158,6 +166,41 @@ public sealed class F12ParentDeploymentPreflightTests
             Assert.Equal(1, read.PageInfo.PageNumber);
             Assert.Equal(2, read.PageInfo.Count);
             object Value(string column) => Assert.Single(read.Criteria.Conditions.Where(c => c.AttributeName == column)).Values[0];
+            if (read.EntityName == "pluginassembly")
+            {
+                bool content = read.ColumnSet.Columns.Contains("content");
+                Assert.Equal(content ? parent.AssemblyId : AssemblyName,
+                    Value(content ? "pluginassemblyid" : "name"));
+                var assembly = new Entity("pluginassembly", fault == "assembly-foreign" ? Guid.NewGuid() : parent.AssemblyId)
+                {
+                    ["name"] = AssemblyName,
+                    ["version"] = "1.0.0.0",
+                    ["versionnumber"] = content && fault == "assembly-replaced" ? 32L : 31L
+                };
+                if (content)
+                    assembly["content"] = fault switch
+                    {
+                        "assembly-stale" => "AwIB",
+                        "assembly-malformed" => "$",
+                        "assembly-content-too-large" => new string('A', 5_600_000),
+                        _ => "AQID",
+                    };
+                var assemblies = new EntityCollection();
+                assemblies.Entities.Add(assembly);
+                if (fault == "assembly-duplicate") assemblies.MoreRecords = true;
+                return assemblies;
+            }
+            if (read.EntityName == "plugintype" && Equals(Value("typename"), ParentName))
+            {
+                Assert.Equal(parent.AssemblyId, Value("pluginassemblyid"));
+                var types = new EntityCollection();
+                types.Entities.Add(new Entity("plugintype", fault == "assembly-wrong-parent" ? Guid.NewGuid() : parent.TypeId)
+                {
+                    ["typename"] = ParentName,
+                    ["pluginassemblyid"] = new EntityReference("pluginassembly", parent.AssemblyId)
+                });
+                return types;
+            }
             var index = read.EntityName switch
             {
                 "plugintype" => Assert.IsType<string>(Value("typename")).Contains("Create", StringComparison.Ordinal) ? 0 : 1,
@@ -464,7 +507,7 @@ public sealed class F12ParentDeploymentPreflightTests
         var candidate = F12ParentActionDeployment.Candidate();
         var scope = new Preflight.Target(candidate.Organization, candidate.OrganizationId, candidate.OrganizationId,
             new Version(9, 1, 49, 13), Guid.NewGuid());
-        var type = new Preflight.PluginIdentity(Guid.NewGuid(), "SpeechMessage.Dynamics.Platform.Plugins.F12.F12ParentV2Plugin", Guid.NewGuid(), new string('A', 64));
+        var type = new Preflight.PluginIdentity(Guid.NewGuid(), "SpeechMessage.Dynamics.Platform.Plugins.F12.F12ParentV2Plugin", Guid.NewGuid(), Convert.ToHexString(SHA256.HashData([1, 2, 3])));
         var privilege = new Preflight.PrivilegeIdentity(Guid.NewGuid(), "prvSyntheticF12Execute");
         var approval = new Preflight.ApprovedRuntime(Guid.NewGuid(), scope.OrganizationId, type, privilege,
             Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
