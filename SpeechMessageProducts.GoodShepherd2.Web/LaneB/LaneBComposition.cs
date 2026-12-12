@@ -582,10 +582,14 @@ internal static class LaneBComposition
         if (services.Any(item => item.ServiceType == typeof(GoodShepherd2LiffActorResolver)))
         {
             services.AddHttpContextAccessor();
-            services.TryAddScoped<ID365ProxyAttendanceAuthorityFenceReader>(provider =>
+            services.TryAddScoped<D365ProxyAttendanceAuthorityFenceReader>(provider =>
                 new D365ProxyAttendanceAuthorityFenceReader(provider.GetRequiredService<IHttpContextAccessor>(),
                     provider.GetRequiredService<LiffOptions>(), provider.GetRequiredService<IChurchClock>(),
                     provider.GetRequiredService<GoodShepherd2LiffActorResolver>().GetVerifiedIdentity));
+            services.TryAddScoped<ID365ProxyAttendanceAuthorityFenceReader>(provider =>
+                provider.GetRequiredService<D365ProxyAttendanceAuthorityFenceReader>());
+            services.TryAddScoped<ID365PrayerSubmissionAuthorityFenceReader>(provider =>
+                provider.GetRequiredService<D365ProxyAttendanceAuthorityFenceReader>());
             services.TryAddScoped<IProxyAttendanceWriter>(provider => new D365ProxyAttendanceWriter(
                 provider.GetRequiredService<IDataverseConnectionManager>(), provider.GetRequiredService<SchedulingOptions>(),
                 provider.GetRequiredService<IChurchClock>(), provider.GetRequiredService<ID365ProxyAttendanceAuthorityFenceReader>(),
