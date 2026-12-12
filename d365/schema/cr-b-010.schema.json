@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "activePhase": 12,
+  "phaseScope": "change-order-add-only",
+  "changeOrderId": "CR-B-010",
+  "workPackage": "G1-7",
+  "organization": "goodshepherd20",
+  "organizationId": "ec4d281b-bbe7-f111-8cce-00155d007916",
+  "solution": "SpeechMessageCore",
+  "publisher": "SpeechMessagePublisher",
+  "prefix": "new",
+  "entities": [
+    {
+      "logicalName": "new_memberinvite",
+      "displayName": "會友邀請",
+      "pluralName": "會友邀請",
+      "isNew": false,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "optimisticConcurrency": true,
+      "primaryName": "new_name",
+      "fields": [
+        {
+          "logicalName": "new_codeprotected",
+          "displayName": "Data Protection 保護邀請碼",
+          "type": "memo",
+          "phase": 12,
+          "required": true,
+          "maxLength": 4000
+        }
+      ],
+      "keys": []
+    }
+  ]
+}

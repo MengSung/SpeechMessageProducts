@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 1,
+  "activePhase": 12,
+  "phaseScope": "change-order-add-only",
+  "changeOrderId": "CR-B-009",
+  "workPackage": "G1-7",
+  "organization": "goodshepherd20",
+  "organizationId": "ec4d281b-bbe7-f111-8cce-00155d007916",
+  "solution": "SpeechMessageCore",
+  "publisher": "SpeechMessagePublisher",
+  "prefix": "new",
+  "entities": [
+    {
+      "logicalName": "new_inviteredeemfailure",
+      "displayName": "邀請兌換失敗",
+      "pluralName": "邀請兌換失敗",
+      "isNew": true,
+      "ownershipType": "OrganizationOwned",
+      "audit": true,
+      "optimisticConcurrency": true,
+      "primaryName": "new_name",
+      "fields": [
+        {
+          "logicalName": "new_name",
+          "displayName": "名稱",
+          "type": "string",
+          "phase": 12,
+          "required": true,
+          "maxLength": 100
+        },
+        {
+          "logicalName": "new_channelid",
+          "displayName": "原頻道",
+          "type": "lookup",
+          "phase": 12,
+          "required": true,
+          "target": "new_linechannel",
+          "cascadeMerge": "NoCascade"
+        },
+        {
+          "logicalName": "new_subjectdigest",
+          "displayName": "主體摘要",
+          "type": "string",
+          "phase": 12,
+          "required": true,
+          "maxLength": 64
+        },
+        {
+          "logicalName": "new_recentattempts",
+          "displayName": "近期嘗試",
+          "type": "memo",
+          "phase": 12,
+          "required": true,
+          "maxLength": 4000
+        },
+        {
+          "logicalName": "new_failedattempts",
+          "displayName": "失敗次數",
+          "type": "integer",
+          "phase": 12,
+          "required": true
+        },
+        {
+          "logicalName": "new_lockoutuntil",
+          "displayName": "鎖定期限",
+          "type": "datetime",
+          "phase": 12,
+          "required": false,
+          "behavior": "UserLocal",
+          "format": "DateAndTime"
+        },
+        {
+          "logicalName": "new_lastattempton",
+          "displayName": "最後嘗試",
+          "type": "datetime",
+          "phase": 12,
+          "required": true,
+          "behavior": "UserLocal",
+          "format": "DateAndTime"
+        }
+      ],
+      "keys": [
+        {
+          "logicalName": "new_ak_inviteredeemfailure",
+          "attributes": [
+            "new_channelid",
+            "new_subjectdigest"
+          ]
+        }
+      ]
+    }
+  ]
+}
