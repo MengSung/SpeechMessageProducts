@@ -81,12 +81,12 @@ internal sealed record SchemaPlan
 /// <param name="PlanSha256">使用合批前同一快照產生之來源計畫 SHA-256。</param>
 internal sealed record SchemaChangeOrderBatchSource(string ChangeOrderId, string WorkPackage, string SchemaHash, string PlanSha256);
 
-/// <summary>單次已發布 metadata 驗證中，一項合批操作的來源與結果；Published 僅代表其結構差異已不存在。</summary>
+/// <summary>合批逐項結構證據與原變更單。查閱欄及其相依 Active 鍵只有在當輪雙端關聯驗證後才能判為 Published。</summary>
 /// <param name="ChangeOrderId">擁有原 plan 操作的唯一來源變更單編號。</param>
 /// <param name="Kind">原合批計畫操作種類。</param>
 /// <param name="Entity">操作目標實體。</param>
 /// <param name="Name">操作目標欄位、索引或元件名稱。</param>
-/// <param name="Status">Published、Missing、PendingIndex、Conflict、Failed 或 DependencyFailed。</param>
+/// <param name="Status">Published、Missing、PendingIndex、UnverifiedRelationship、Conflict、Failed 或 DependencyFailed。</param>
 internal sealed record SchemaChangeOrderBatchReadbackItem(string ChangeOrderId, string Kind, string Entity, string Name,
     string Status)
 {
