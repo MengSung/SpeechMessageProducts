@@ -106,6 +106,11 @@ public sealed class D365CalendarWriterTests
                     identity.Results["BusinessUnitId"] = Guid.NewGuid();
                     return identity;
                 }
+                if (request is RetrieveEntityKeyRequest keyRead)
+                {
+                    Assert.False(keyRead.RetrieveAsIfPublished);
+                    return new RetrieveEntityKeyResponse();
+                }
                 var read = Assert.IsType<RetrieveEntityRequest>(request);
                 Assert.False(read.RetrieveAsIfPublished);
                 MetadataReads++;

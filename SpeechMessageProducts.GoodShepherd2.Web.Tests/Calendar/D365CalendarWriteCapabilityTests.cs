@@ -3,7 +3,7 @@
 目的與定位：保護 G3-1 寫入前的 D365 Published metadata 守門，防止未發布來源版次、本人範圍或提醒交易欄位時開始資料列 I/O。
 主要功能與流程：以合成 IOrganizationService 回傳 Phase 11 三表與缺少的提醒批次實體，呼叫正式 capability gate；另以來源 GUID String(36)、版次 String(19)、缺欄及非 Active alternate key 形狀確認拒絕原因穩定。SDK request 記錄器區分 metadata-only RetrieveEntity 與任何資料列查詢／寫入。
 使用邊界與維護：測試使用 Moq 合成 SDK，不連 goodshepherd20、不呼叫 LINE、不執行 LiveGS2，也不代表 Published schema 已讀回。要擴充暫定欄鍵契約時，必須同步更新 gate、此合成 fixture 及 G3-1 變更單，避免只改測試讓不完整實體通過。
-資源與驗證：每個測試擁有區域 mock 與 metadata fixture，無共享狀態或外部資源。關鍵斷言是所有四次讀取都為 RetrieveAsIfPublished=false、缺少任何寫入能力時只回缺項且 Create／Update／RetrieveMultiple 呼叫數為零；取消測試確認不啟動後續 metadata 讀取。
+資源與驗證：每個測試擁有區域 mock 與 metadata fixture，無共享狀態或外部資源。關鍵斷言是所有四次實體與依邏輯名稱補查的鍵讀取都為 RetrieveAsIfPublished=false、缺少任何寫入能力時只回缺項且 Create／Update／RetrieveMultiple 呼叫數為零；取消測試確認不啟動後續 metadata 讀取。
 */
 #nullable enable
 using System;
@@ -37,9 +37,19 @@ public sealed class D365CalendarWriteCapabilityTests
         Assert.Contains("new_reminderdispatch:entity", missing);
         var requests = service.Invocations.Where(invocation => invocation.Method.Name == nameof(IOrganizationService.Execute))
             .Select(invocation => Assert.IsAssignableFrom<OrganizationRequest>(invocation.Arguments[0])).ToArray();
-        Assert.Equal(4, requests.Length);
-        Assert.All(requests, request => Assert.IsType<RetrieveEntityRequest>(request));
-        Assert.All(requests.Cast<RetrieveEntityRequest>(), request => Assert.False(request.RetrieveAsIfPublished));
+        var entityReads = requests.OfType<RetrieveEntityRequest>().ToArray();
+        var keyReads = requests.OfType<RetrieveEntityKeyRequest>().ToArray();
+        Assert.Equal(4, entityReads.Length);
+        Assert.Equal(2, keyReads.Length);
+        Assert.Equal(entityReads.Length + keyReads.Length, requests.Length);
+        Assert.All(entityReads, request => Assert.False(request.RetrieveAsIfPublished));
+        Assert.All(keyReads, request => Assert.False(request.RetrieveAsIfPublished));
+        Assert.Contains(keyReads, request => request.EntityLogicalName == "new_calendarevent" &&
+            request.LogicalName == "new_ak_calendarevent");
+        Assert.Contains(keyReads, request => request.EntityLogicalName == "new_eventreminder" &&
+            request.LogicalName == "new_ak_eventreminder");
+        Assert.DoesNotContain("new_calendarevent.new_ak_calendarevent:key", missing);
+        Assert.DoesNotContain("new_eventreminder.new_ak_eventreminder:key", missing);
         Assert.DoesNotContain(service.Invocations, invocation => invocation.Method.Name is "Create" or "Update" or "RetrieveMultiple");
     }
 
@@ -104,6 +114,20 @@ public sealed class D365CalendarWriteCapabilityTests
         service.Setup(value => value.Execute(It.IsAny<OrganizationRequest>()))
             .Returns((OrganizationRequest request) =>
             {
+                if (request is RetrieveEntityKeyRequest keyRead)
+                {
+                    var key = new EntityKeyMetadata
+                    {
+                        LogicalName = keyRead.LogicalName,
+                        KeyAttributes = keyRead.EntityLogicalName == "new_calendarevent"
+                            ? ["new_eventkey", "new_tenantid"] : ["new_reminderkey"]
+                    };
+                    typeof(EntityKeyMetadata).GetProperty(nameof(EntityKeyMetadata.EntityKeyIndexStatus))!
+                        .SetValue(key, EntityKeyIndexStatus.Active);
+                    var keyResponse = new RetrieveEntityKeyResponse();
+                    keyResponse.Results["EntityKeyMetadata"] = key;
+                    return keyResponse;
+                }
                 var name = Assert.IsType<RetrieveEntityRequest>(request).LogicalName;
                 var metadata = name == "new_reminderdispatch" ? null : CreatePhase11Metadata(name, sourceIdLength,
                     sourceVersionLength, sourceIdAsGuid, sourceVersionAsBigInt);

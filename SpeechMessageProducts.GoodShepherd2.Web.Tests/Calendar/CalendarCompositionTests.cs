@@ -3,7 +3,7 @@
 目的與定位：驗證 G3-1 D365 日曆 viewer/read authority 由 AddLaneB 限定註冊在核定 goodshepherd20 測試組織，並在資料交易與提醒投遞 owner 缺席時保持 fail closed。
 主要功能與流程：建立不啟動的 Host builder，分別設定核定與非核定組織，呼叫正式線 B composition，
 檢查 viewer/read 兩個 authority 是否同時註冊，並於核定組織的 scoped provider 解析同一個 D365 authority；
-同時斷言 CalendarEvent／BlockedDate writer、提醒派送工作及停課通知協調器均未被部分註冊。
+透過有無原來源同交易條件測兩個 writer 的解析，且缺派送權威時不註冊提醒工作或停課協調器。
 使用邊界與維護：測試替身只提供不會被呼叫的 Dataverse manager 與教會時鐘，不建立 SDK lease、網路連線、
 LINE client 或 F4 工作。每個 DI provider 與 scope 都由測試明確 Dispose。測試只證 Host 組合及組織限制，
 不代表 Calendar 來源、受眾、交易或 D365 實機已就緒。
@@ -30,9 +30,11 @@ public sealed class CalendarCompositionTests
 
     /// <summary>錯誤組織零註冊，核定測試組織則以一個 scoped instance 同時提供 viewer 與 read authority。</summary>
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void AddLaneB_RegistersCalendarAuthorityOnlyForApprovedOrganization(bool approvedOrganization)
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void AddLaneB_RegistersCalendarAuthorityOnlyForApprovedOrganization(bool approvedOrganization, bool includeFence)
     {
         var configuredOrganization = approvedOrganization ? OrganizationId : Guid.NewGuid();
         var builder = WebApplication.CreateSlimBuilder();
@@ -43,14 +45,18 @@ public sealed class CalendarCompositionTests
         builder.Services.AddSingleton(Mock.Of<IChurchClock>());
         builder.Services.AddSingleton(new LiffOptions("12345", "1234", ""));
 
+        if (includeFence)
+            builder.Services.AddScoped(_ => Mock.Of<ICalendarProjectionCommitFence>());
+
         LaneBComposition.AddLaneB(builder);
 
         var viewer = builder.Services.Where(item => item.ServiceType == typeof(ICalendarViewerAuthority));
         var reader = builder.Services.Where(item => item.ServiceType == typeof(ICalendarReadAuthority));
         Assert.Equal(approvedOrganization ? 1 : 0, viewer.Count());
         Assert.Equal(approvedOrganization ? 1 : 0, reader.Count());
-        Assert.Empty(builder.Services.Where(item => item.ServiceType == typeof(ICalendarEventWriter)));
-        Assert.Empty(builder.Services.Where(item => item.ServiceType == typeof(IBlockedDateWriter)));
+        var expectedWriters = approvedOrganization && includeFence ? 1 : 0;
+        Assert.Equal(expectedWriters, builder.Services.Count(item => item.ServiceType == typeof(ICalendarEventWriter)));
+        Assert.Equal(expectedWriters, builder.Services.Count(item => item.ServiceType == typeof(IBlockedDateWriter)));
         if (!approvedOrganization)
         {
             using var rejectedProvider = builder.Services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
@@ -69,6 +75,11 @@ public sealed class CalendarCompositionTests
         var readAuthority = scope.ServiceProvider.GetRequiredService<ICalendarReadAuthority>();
         Assert.IsType<D365CalendarAuthority>(viewerAuthority);
         Assert.Same(viewerAuthority, readAuthority);
+        if (includeFence)
+        {
+            Assert.IsType<D365CalendarEventWriter>(scope.ServiceProvider.GetRequiredService<ICalendarEventWriter>());
+            Assert.IsType<D365BlockedDateWriter>(scope.ServiceProvider.GetRequiredService<IBlockedDateWriter>());
+        }
         Assert.Null(scope.ServiceProvider.GetService<ReminderDispatchJob>());
         Assert.Null(scope.ServiceProvider.GetService<CancellationNotice>());
     }
