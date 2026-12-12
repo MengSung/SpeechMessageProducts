@@ -5,6 +5,7 @@
 使用邊界與維護：測試擁有每個可變實體及 Moq 平台替身，只給守門當次 context。任何多餘服務要求都會由嚴格替身拒絕，無連線或持久資源。證明離線入口行為及公開型別，註冊與實機路徑另驗。
 */
 using System;
+using System.Linq;
 using Microsoft.Xrm.Sdk;
 using Moq;
 using SpeechMessage.Dynamics.F12.Plugins;
@@ -102,11 +103,13 @@ public sealed class F12AccountBaselineUpdateGuardTests
 
     /// <summary>以已建置的產品 DLL 核對公開入口，確保未變動既有 F3 與 C-019 組件身分。</summary>
     [Fact]
-    public void GuardIsTheOnlyPublicEntryOfTheIndependentAssembly()
+    public void DedicatedAssemblyExportsOnlyRegisteredGuardCandidates()
     {
         var type = typeof(F12AccountBaselineUpdateGuardPlugin);
         Assert.Equal("SpeechMessage.Dynamics.F12.Plugins", type.Assembly.GetName().Name);
-        Assert.Equal(type, Assert.Single(type.Assembly.GetExportedTypes()));
+        Assert.Equal(new[] { type, typeof(F12AccountCreateGuardPlugin) },
+            type.Assembly.GetExportedTypes().OrderBy(entry => entry.Name, StringComparer.Ordinal));
+        Assert.Equal(type.Assembly, typeof(F12ReservationAction).Assembly);
         Assert.True(typeof(IPlugin).IsAssignableFrom(type));
     }
 

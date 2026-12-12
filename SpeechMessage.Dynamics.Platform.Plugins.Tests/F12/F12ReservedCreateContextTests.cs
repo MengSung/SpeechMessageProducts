@@ -79,6 +79,8 @@ public sealed class F12ReservedCreateContextTests
             ["new_tenantcode"] = scope.Code,
             ["new_f12protectedcode"] = variant == "wrong-shadow-key" ? "g102" : scope.Code,
             ["name"] = approved.Label,
+            ["new_istenant"] = new OptionSetValue(100000001),
+            ["new_lifecyclestatus"] = new OptionSetValue(100000001),
             ["new_product"] = "GoodShepherd2",
         };
         if (variant == "legacy-flag")
