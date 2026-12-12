@@ -73,3 +73,7 @@ G2-6 仍在線 A 整合窗口。正式模擬回合從該包推送後的整合版
 2026-12-08 10:35 Asia/Taipei (UTC+08:00)｜線 C 在目前整合候選重跑 M3 離線彩排入口，Web 2／2、零失敗及略過。TRX SHA-256 AC9C55E09A021D796EE40CD1DF5CFADB41D1B5FDE865459309DE33EE7AA579D5，回執目錄 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/m2-m5-simulated-rehearsal/20261208-103345。手機、真 T01 及同輪權威清場仍列第二輪。
 
 2026-12-09 01:54 Asia/Taipei (UTC+08:00)｜依 02 §4 篩選守門 3／3 通過後，在線 C `gs2/lane-c` HEAD `4728692febda5e6a8d87879cc921db9eb9057bf4` 重跑 M3-Web-CareAndCourse，2／2、零失敗、零略過。M2–M5 同輪摘要 SHA-256 `6B80F49665F1423CC15CD302BF3067AA01C83CCAA8FF2666CD955C4433D2F567`，位於 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/m2-m5-simulated-rehearsal/lane-c-20261209/20261209-015426/summary.md`。結果只屬離線模擬；手機、真 T01 與權威資料及資源清場仍依第二輪清冊。
+
+## 2026-12-12 共同啟動器離線案例複跑
+
+2026-12-12 13:14 Asia/Taipei (UTC+08:00)｜線 C 使用共同啟動器逐一重跑 M2–M5 對應離線案例，不呼叫彩排腳本內的直接 dotnet test。19 份 TRX 共 183／183 通過、0 失敗、0 略過；M2 16、M3 54、M4 3、M5 110。總索引 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/m2-m5-simulated-rehearsal/lane-c-20261212-final/summary-final.json，SHA-256 EA00AF7A3F675F001C9EF9F065BD917BAB8DF7A37586864EBF796CB409EE840B。六個預定專案／工作包測試組均由啟動器派送，另加 M2 MenuCleanup、M3 出席週報及奉獻正向向量。此輪只驗本機合成依賴。F12 首寫、D365／T01／帳期權威讀回、同輪資源首末與逐鍵清理仍缺，90 彩排狀態不改為通過；STOP-002 仍待處理，M2–M6 彩排結案未成立。外部雙模型審查因供應商額度不足未完成。

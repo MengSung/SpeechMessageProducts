@@ -147,5 +147,6 @@
   "d365/schema/cr-a-011-venue-booking-existing.schema.json": "CR-A-011 的 goodshepherd20 既有表 add-only 清冊，只包含 new_venue、new_venuebooking 的新增欄位與 Active 鍵，不含尚未發布的 new_venueintent 新實體。由共用 change-order-add-only 部署 scope 讀取，清冊供部署工具對照已發布中繼資料、重算指紋及逐欄驗證，對不上時拒絕該批；零操作計畫只證明這兩個既有表，完整變更單另驗新實體。檔案不含業務資料、連線設定或憑證。",
   "d365/schema/cr-a-011-venue-intent.schema.json": "CR-A-011 場地耐久派送意圖的共用只新增清冊，限定 goodshepherd20，宣告 UserOwned 新表、欄鍵、兩個查閱目標與選項值。既有場地表的讀回另存原收據。工具核對伺服器身分、精確差異與已發布替代鍵；未知漂移或非新增操作拒絕。僅含結構，沒有派送資料、憑證或跨命令狀態。",
   "d365/schema/cr-b-014-prayer-proxy.schema.json": "CR-B-014 三張 goodshepherd20 只新增表的暫定清冊，供部署工具逐項驗證代禱原事件、無正文去重視窗及代登稽核的欄、查閱、稽核、擁有權及 Active 鍵。代禱正文只宣告 Memo 格式，實際資料、角色與交易權威由呼叫端各自驗證，清冊不保存個資、正文、連線或秘密。",
-  "wp-reports/GS2-C-M4-M5-G5-1-離線續作-20261212.md": "記錄 M4 Core／Web、M5 同帳期 D1–D12 與 G5-1 二十教會離線測試結果及未完成的正式 F4/F9／帳務實機條件；離線 TRX 不代表 D365 結構已讀回、Host 交易、付款或彩排已完成。"
+  "wp-reports/GS2-C-M4-M5-G5-1-離線續作-20261212.md": "記錄 M4 Core／Web、M5 同帳期 D1–D12 與 G5-1 二十教會離線測試結果及未完成的正式 F4/F9／帳務實機條件；離線 TRX 不代表 D365 結構已讀回、Host 交易、付款或彩排已完成。",
+  "wp-reports/GS2-C-M2-M5-安全啟動器離線複跑-20261212.md": "保存以共同安全測試啟動器逐一執行的 M2–M5 合成案例清單、TRX 索引及剩餘實機條件。只有本機 LocalDB 與合成依賴，不能代表 D365／T01／銀行／發票平台、同輪資源基線或正式彩排已通過。"
 }
