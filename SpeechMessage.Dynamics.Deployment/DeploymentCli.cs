@@ -8,6 +8,7 @@
  * 主要功能與流程：先由catalog／ProductionGuard核定組織、旗標與正式寫入確認，再嚴格解析命令及檔案路徑；
  * 明確的 --schema、--phase、export-metadata 或 inspect-weekly-attendance-link 轉交 SchemaDeploymentCli，奉獻類別轉換交 OfferingMigrationCli。
  * seed-gs2 為 G3-0 固定 goodshepherd20／g301–g399 測試教會入口，借用共同組織鎖與 G3-0 環境鎖後才執行同教會只 Create 交易及鍵讀回。
+ * export-gs2-solutions 只在固定測試複本封存兩個未受管理方案原件及同輪 Published 結構。
  * 固定 G3-0 事件的剩餘規劃及八表參照匯出使用唯讀路由。歷史規劃只讀本機，SDK 讀回由各命令獨占一次租約。
  * G4 的平台及好牧人生命週期選項各用明確的唯讀階段參數，組織範圍由結構路由驗證。
  * FS 的三個新產品組織以 plan／apply／verify --org 預設載入核定分層結構，不要求 Plugin DLL；
@@ -249,6 +250,9 @@ internal static partial class DeploymentCli
             WriteUsage(output);
             return 0;
         }
+
+        if (args[0] == Schema.Gs2SolutionBackupCli.Command)
+            return Schema.Gs2SolutionBackupCli.Run(args, target, connector, output, report, artifactRoot, cancellationToken);
 
         if (args[0] == Schema.G4WireReferenceCli.Command)
             return Schema.G4WireReferenceCli.Run(args, target, connector, output, report, artifactRoot, cancellationToken);
@@ -1024,6 +1028,7 @@ internal static partial class DeploymentCli
         output.WriteLine("          switch --to legacy is retained for history and refused under revision 2; legacy code is never executed.");
         output.WriteLine("          export --org <name> | rollback --org <name> --from <file>");
         output.WriteLine("          smoke --org <name> --scenario <p0-ping-trace|p0-ping-push>");
+        output.WriteLine("          export-gs2-solutions --org goodshepherd20 (read-only unmanaged archives and published metadata)");
         output.WriteLine("          export-metadata --org <name> | plan/verify --org <name> --schema <file>");
         output.WriteLine("          plan/verify --org goodshepherd20 --phase 10-key-columns");
         output.WriteLine("          apply --org goodshepherd20 --phase 10-key-columns --plan <file>");
