@@ -3,8 +3,8 @@
  * 依 CR-A-015 清冊模擬換版操作鍵、排程雙鍵與異常租戶鍵，缺鍵、查閱稽核停用或狀態截短須在資料存取前拒絕。
  * 目的與定位：驗證 G4-2 D365 試用生命週期候選在 CR-A-015 結構尚未發布或形狀不符時拒絕所有權威資料列操作。
  * 主要流程：使用嚴格合成 IDataverseConnectionManager、短效 lease、固定測試組織身分及可控 RetrieveEntityResponse，
- * 直接呼叫四個 Core port，確認 account、claim、cleanup、menu-swap、trialjob 與 lifecycle-incident 六項 Published metadata
- * 都完成核對之前，不讀取或寫入任何業務資料列；metadata gate 通過後的業務操作仍刻意 fail closed。
+ * 直接呼叫四個 Core port，確認六項生命週期表與 Channel／MenuSet 兩個 Lookup 目標的 Published metadata、
+ * 子端 ManyToOne 與目標端 OneToMany 關聯身份均核對之前，不讀取或寫入任何業務資料列；metadata gate 通過後的業務操作仍刻意 fail closed。
  * 信任邊界與隔離：測試不連線真實 D365、銀行、LINE 或排程，不執行 LiveGS2，也不建立 schema 或業務資料；
  * 每個案例獨佔合成 SDK 與 lease，結束時確認 lease 被確定歸還，沒有跨案例狀態。
  * 故障注入與決定性斷言：缺少實體、主鍵／Owner／Audit／RowVersion、必要欄位、Lookup 目標或 Active key 時，
@@ -36,7 +36,25 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Billing;
 /// <summary>確認未發布的 G4-2 中繼資料在任何業務資料列 I/O 前封閉四個 Core port。</summary>
 public sealed class D365TrialLifecycleStoreTests
 {
-    /// <summary>四個 authority 的十二個方法都必須核對六項 Published metadata，再以固定契約拒絕業務操作。</summary>
+    private static readonly (string Child, string Attribute, string Parent)[] LookupRequirements =
+    [
+        ("new_gs2trialclaim", "new_tenantid", "account"),
+        ("new_gs2trialclaim", "new_trialid", "account"),
+        ("new_gs2cleanupresource", "new_tenantid", "account"),
+        ("new_gs2cleanupresource", "new_trialid", "account"),
+        ("new_gs2menuswap", "new_tenantid", "account"),
+        ("new_gs2menuswap", "new_trialid", "account"),
+        ("new_gs2menuswap", "new_originalchannelid", "new_linechannel"),
+        ("new_gs2menuswap", "new_targetchannelid", "new_linechannel"),
+        ("new_gs2menuswap", "new_originalmenusetid", "new_menuset"),
+        ("new_gs2menuswap", "new_targetmenusetid", "new_menuset"),
+        ("new_gs2trialjob", "new_tenantid", "account"),
+        ("new_gs2trialjob", "new_trialid", "account"),
+        ("new_gs2lifecycleincident", "new_tenantid", "account"),
+        ("new_gs2lifecycleincident", "new_trialid", "account")
+    ];
+
+    /// <summary>四個 authority 的十二個方法都必須核對六張生命週期表與兩個 Lookup 目標，再拒絕未發布的業務契約。</summary>
     [Fact]
     public async Task EveryAuthorityMethod_ValidatesAllPublishedMetadataThenFailsClosed()
     {
@@ -46,7 +64,7 @@ public sealed class D365TrialLifecycleStoreTests
 
             await Assert.ThrowsAsync<D365TrialLifecycleContractException>(() => invoke(scenario)(CancellationToken.None));
 
-            Assert.Equal(6, scenario.PublishedMetadataReads);
+            Assert.Equal(8, scenario.PublishedMetadataReads);
             Assert.Equal(0, scenario.BusinessRowReads);
             Assert.Equal(0, scenario.BusinessRowWrites);
             Assert.Equal(1, scenario.LeaseDisposals);
@@ -73,7 +91,7 @@ public sealed class D365TrialLifecycleStoreTests
         }
     }
 
-    /// <summary>CR-A-015 候選須以試用世代區分 claim，並以資源實體名稱區分相同 GUID 的清理目標。</summary>
+    /// <summary>CR-A-015 候選須以世代區分 claim，並核對所有 Lookup 的雙端 Published 關聯身份。</summary>
     [Fact]
     public void PublishedContract_AcceptsGenerationScopedAndEntityQualifiedKeys()
     {
@@ -81,7 +99,7 @@ public sealed class D365TrialLifecycleStoreTests
 
         scenario.ValidatePublishedContract();
 
-        Assert.Equal(6, scenario.PublishedMetadataReads);
+        Assert.Equal(8, scenario.PublishedMetadataReads);
         Assert.Equal(0, scenario.BusinessRowReads);
         Assert.Equal(0, scenario.BusinessRowWrites);
     }
@@ -134,6 +152,8 @@ public sealed class D365TrialLifecycleStoreTests
     [InlineData("new_gs2menuswap", 4)]
     [InlineData("new_gs2trialjob", 5)]
     [InlineData("new_gs2lifecycleincident", 6)]
+    [InlineData("new_linechannel", 7)]
+    [InlineData("new_menuset", 8)]
     public async Task MissingPublishedEntity_RejectsBeforeBusinessRows(string missingEntity, int expectedMetadataReads)
     {
         var scenario = new Scenario(missingEntity);
@@ -187,6 +207,19 @@ public sealed class D365TrialLifecycleStoreTests
     [InlineData("claim-scope-key-without-generation")]
     [InlineData("claim-operation-key-missing")]
     [InlineData("cleanup-key-without-entity")]
+    [InlineData("menu-channel-target")]
+    [InlineData("menu-menuset-target")]
+    [InlineData("relationship-child-missing")]
+    [InlineData("relationship-parent-missing")]
+    [InlineData("relationship-id-mismatch")]
+    [InlineData("relationship-schema-mismatch")]
+    [InlineData("relationship-referenced-attribute-mismatch")]
+    [InlineData("relationship-referenced-entity-mismatch")]
+    [InlineData("relationship-referencing-attribute-mismatch")]
+    [InlineData("relationship-child-duplicate")]
+    [InlineData("relationship-parent-duplicate")]
+    [InlineData("channel-primary-id")]
+    [InlineData("menuset-primary-id")]
     public async Task MismatchedPublishedMetadata_RejectsBeforeBusinessRows(string metadataFault)
     {
         var scenario = new Scenario(string.Empty, metadataFault);
@@ -222,6 +255,7 @@ public sealed class D365TrialLifecycleStoreTests
         private readonly Mock<IClientLease> lease = new(MockBehavior.Strict);
         private readonly string missingEntity;
         private readonly string? metadataFault;
+        private readonly Dictionary<string, Guid> relationshipIds = new(StringComparer.Ordinal);
 
         /// <summary>建立與 goodshepherd20 固定主鍵相符的合成租約，不存取外部系統。</summary>
         internal Scenario(string missingEntity, string? metadataFault = null)
@@ -257,7 +291,7 @@ public sealed class D365TrialLifecycleStoreTests
         internal D365TrialLifecycleStore Store { get; }
         /// <summary>已 Dispose 的 lease 數，檢查單一 owner 的確定性清理。</summary>
         internal int LeaseDisposals { get; private set; }
-        /// <summary>已讀取的非 AsIfPublished entity metadata 數，六項 CR-A-015 entity 均需讀取。</summary>
+        /// <summary>已讀取的非 AsIfPublished entity metadata 數，含六張生命週期表及兩個 Lookup 目標。</summary>
         internal int PublishedMetadataReads { get; private set; }
         /// <summary>在任何 metadata gate 通過前不得發生的業務 Retrieve 數。</summary>
         internal int BusinessRowReads { get; private set; }
@@ -295,8 +329,8 @@ public sealed class D365TrialLifecycleStoreTests
             throw new InvalidOperationException("Unexpected synthetic business write.");
         }
 
-        /// <summary>建立最低必要實體形狀，正式候選必須再逐一核對欄位及鍵細節。</summary>
-        private static RetrieveEntityResponse PublishedShape(string logicalName, string? metadataFault)
+        /// <summary>建立八個合成 Published metadata 形狀及一致的雙端關聯，故障向量可在任一端製造漂移。</summary>
+        private RetrieveEntityResponse PublishedShape(string logicalName, string? metadataFault)
         {
             bool faulty(string value) => metadataFault == value;
             bool account = logicalName == "account";
@@ -310,8 +344,10 @@ public sealed class D365TrialLifecycleStoreTests
                     !(logicalName is "new_gs2trialjob" or "new_gs2lifecycleincident" && faulty("support-audit")))
             };
             bool supportEntity = logicalName is "new_gs2trialjob" or "new_gs2lifecycleincident";
-            SetMetadata(metadata, nameof(EntityMetadata.PrimaryIdAttribute), faulty("primary-id") || supportEntity && faulty("support-primary-id")
-                ? "wrongid" : account ? "accountid" : logicalName + "id");
+            SetMetadata(metadata, nameof(EntityMetadata.PrimaryIdAttribute), faulty("primary-id") || supportEntity && faulty("support-primary-id") ||
+                logicalName == "new_linechannel" && faulty("channel-primary-id") ||
+                logicalName == "new_menuset" && faulty("menuset-primary-id")
+                    ? "wrongid" : account ? "accountid" : logicalName + "id");
             SetMetadata(metadata, nameof(EntityMetadata.PrimaryNameAttribute),
                 supportEntity && faulty("support-primary-name") ? string.Empty : account ? "name" : "new_name");
             SetMetadata(metadata, nameof(EntityMetadata.IsOptimisticConcurrencyEnabled),
@@ -485,9 +521,9 @@ public sealed class D365TrialLifecycleStoreTests
                 }
                 else
                 {
-                    attributes.Add(SupportRequired(new LookupAttributeMetadata { LogicalName = "new_originalchannelid", Targets = ["new_linechannel"] }));
+                    attributes.Add(SupportRequired(new LookupAttributeMetadata { LogicalName = "new_originalchannelid", Targets = faulty("menu-channel-target") ? ["account"] : ["new_linechannel"] }));
                     attributes.Add(SupportRequired(new LookupAttributeMetadata { LogicalName = "new_targetchannelid", Targets = ["new_linechannel"] }));
-                    attributes.Add(SupportRequired(new LookupAttributeMetadata { LogicalName = "new_originalmenusetid", Targets = ["new_menuset"] }));
+                    attributes.Add(SupportRequired(new LookupAttributeMetadata { LogicalName = "new_originalmenusetid", Targets = faulty("menu-menuset-target") ? ["account"] : ["new_menuset"] }));
                     attributes.Add(SupportRequired(new LookupAttributeMetadata { LogicalName = "new_targetmenusetid", Targets = ["new_menuset"] }));
                     attributes.Add(SupportDateTime("new_preparedon", DateTimeBehavior.UserLocal));
                     attributes.Add(SupportChoice("new_swapstatus", [100000000, 100000001, 100000002, 100000003, 100000004]));
@@ -497,8 +533,74 @@ public sealed class D365TrialLifecycleStoreTests
                     attributes.Single(a => a.LogicalName == "new_targetchannelid").IsAuditEnabled = new BooleanManagedProperty(false);
                 SetMetadata(metadata, nameof(EntityMetadata.Attributes), attributes.ToArray());
             }
+            SetMetadata(metadata, nameof(EntityMetadata.ManyToOneRelationships), RelationshipsFor(logicalName, childSide: true));
+            SetMetadata(metadata, nameof(EntityMetadata.OneToManyRelationships), RelationshipsFor(logicalName, childSide: false));
             return new RetrieveEntityResponse { Results = { ["EntityMetadata"] = metadata } };
         }
+
+        /// <summary>合成同一外鍵在子端與目標端的 metadata；兩端只共用測試案例私有的關聯 GUID。</summary>
+        private OneToManyRelationshipMetadata[] RelationshipsFor(string logicalName, bool childSide)
+        {
+            var requirements = LookupRequirements.Where(requirement =>
+                (childSide ? requirement.Child : requirement.Parent) == logicalName).ToList();
+            if (requirements.Count == 0)
+                return [];
+
+            bool firstRelationship((string Child, string Attribute, string Parent) requirement) =>
+                requirement.Child == "new_gs2trialclaim" && requirement.Attribute == "new_tenantid";
+
+            if (metadataFault == (childSide ? "relationship-child-missing" : "relationship-parent-missing"))
+                requirements.RemoveAt(0);
+
+            var relationships = requirements.Select(requirement =>
+            {
+                string key = $"{requirement.Child}|{requirement.Attribute}|{requirement.Parent}";
+                if (!relationshipIds.TryGetValue(key, out Guid relationshipId))
+                {
+                    relationshipId = Guid.NewGuid();
+                    relationshipIds.Add(key, relationshipId);
+                }
+
+                string schemaName = $"{requirement.Child}_{requirement.Attribute}_{requirement.Parent}";
+                string referencingEntity = requirement.Child;
+                string referencingAttribute = requirement.Attribute;
+                string referencedEntity = requirement.Parent;
+                string referencedAttribute = PrimaryId(requirement.Parent);
+                if (firstRelationship(requirement))
+                {
+                    if (!childSide && metadataFault == "relationship-id-mismatch") relationshipId = Guid.NewGuid();
+                    if (!childSide && metadataFault == "relationship-schema-mismatch") schemaName += "_drift";
+                    if (!childSide && metadataFault == "relationship-referenced-attribute-mismatch") referencedAttribute += "_drift";
+                    if (!childSide && metadataFault == "relationship-referenced-entity-mismatch") referencedEntity = "contact";
+                    if (childSide && metadataFault == "relationship-referencing-attribute-mismatch") referencingAttribute += "_drift";
+                }
+
+                return new OneToManyRelationshipMetadata
+                {
+                    MetadataId = relationshipId,
+                    SchemaName = schemaName,
+                    ReferencingEntity = referencingEntity,
+                    ReferencingAttribute = referencingAttribute,
+                    ReferencedEntity = referencedEntity,
+                    ReferencedAttribute = referencedAttribute
+                };
+            }).ToList();
+
+            if (firstRelationship(requirements[0]) && metadataFault ==
+                (childSide ? "relationship-child-duplicate" : "relationship-parent-duplicate"))
+                relationships.Add(relationships[0]);
+
+            return relationships.ToArray();
+        }
+
+        /// <summary>合成測試所需的三個正式目標主鍵，只用於建立一致或故障的關聯回應。</summary>
+        private static string PrimaryId(string logicalName) => logicalName switch
+        {
+            "account" => "accountid",
+            "new_linechannel" => "new_linechannelid",
+            "new_menuset" => "new_menusetid",
+            _ => throw new InvalidOperationException("Unexpected synthetic relationship target.")
+        };
 
         /// <summary>SDK metadata DTO 的唯讀屬性只由此合成測試設定，不改變產品執行中的 metadata。</summary>
         private static void SetMetadata(EntityMetadata metadata, string propertyName, object value) =>
