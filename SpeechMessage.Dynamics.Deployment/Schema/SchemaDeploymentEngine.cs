@@ -130,6 +130,89 @@ internal sealed class SchemaDeploymentEngine
         G4ProductPhase.RequireLifecycleLabels(snapshot, response.AttributeMetadata);
     }
 
+    /// <summary>
+    /// 僅承認場地原單的寫前快照與計畫。重算全部操作後仍要符合保全原件的內部雜湊，
+    /// 防止改填相同變更單代號或借用新快照取得既有欄位的修改能力。
+    /// </summary>
+    internal static void RequireVenueCreation(SchemaDefinition definition, SchemaPlan original, SchemaSnapshot before,
+        OrganizationCatalog catalog)
+    {
+        if (definition.ChangeOrderId != "CR-A-011" || definition.Organization != "goodshepherd20" ||
+            original.Sha256 != "6F4611F8D664D88C0B318C28200C4ADC4F9D6DF1B0CC2AB3A47555BF659942FF" ||
+            original.Fingerprint != "7781EEC0EA390CF3A1E64B6F093088C439DC25A3D357900843463A5617531FA4" ||
+            before.Entities.Any(entity => entity.LogicalName == "new_venueintent") ||
+            !original.Operations.Contains(new SchemaOperation("CreateLookup", "new_venueintent", "new_tenantid", Guid.Empty)))
+            throw new InvalidDataException("Venue lookup creation evidence is not the approved original.");
+        SchemaAddOnlyScope.RequireOnlyAdditions(original, definition);
+        SchemaPlanner.ValidatePlan(original, definition, before, catalog);
+    }
+
+    /// <summary>
+    /// 以原案兩份已發布快照共同確認的正式表與欄位識別限制補正。僅補開教會查閱稽核，
+    /// 工作與發布來源須相符。原計畫只供證明，餘下場地查閱及鍵須另產新計畫。
+    /// </summary>
+    internal void CompleteVenueLookupAudit(SchemaDefinition definition, SchemaPlan original, SchemaSnapshot before,
+        CancellationToken ct)
+    {
+        if (target.Kind != "test" || target.Name != "goodshepherd20")
+            throw new InvalidDataException("Invalid venue audit target.");
+        RequireVenueCreation(definition, original, before, catalog);
+        const string table = "new_venueintent";
+        const string name = "new_tenantid";
+        var current = SchemaMetadata.Read(service, target, ct, retrieveAsIfPublished: false);
+        var corrected = ProjectVenueAudit(definition, original, current, catalog);
+        var id = corrected.Fields.Single(field => field.LogicalName == name).Id;
+        var baseline = UiMetadataPublicationGuard.Check(service, [table], ct);
+        UiMetadataBaselineFile.Persist(directory, baseline, original, ct);
+        _ = SchemaFiles.WriteNew(directory, "before-audit-completion.json", current);
+        _ = SchemaFiles.WriteNew(directory, "audit-completion-plan.json", new
+        {
+            original.Sha256, current.OrganizationId, Entity = table, Field = name, MetadataId = id, EnableAudit = true
+        });
+        EnableCreatedLookupAudit(table, name, id, definition.Solution, ct);
+        var after = SchemaMetadata.Read(service, target, ct, retrieveAsIfPublished: false);
+        _ = SchemaFiles.WriteNew(directory, "after-audit-completion.json", after);
+        if (after.OrganizationId != current.OrganizationId ||
+            SchemaFiles.HashValue(after.Entities.Single(item => item.LogicalName == table)) != SchemaFiles.HashValue(corrected))
+            throw new InvalidDataException("Published venue lookup audit completion differs from the expected delta.");
+        _ = UiMetadataPublicationGuard.Check(service, [table], ct);
+    }
+
+    /// <summary>重播原案已發布結構，固定表欄識別並以只改稽核的獨立投影驗證所有剩餘新增操作。</summary>
+    internal static SchemaEntityState ProjectVenueAudit(SchemaDefinition definition, SchemaPlan original,
+        SchemaSnapshot current, OrganizationCatalog catalog)
+    {
+        const string table = "new_venueintent";
+        const string name = "new_tenantid";
+        var id = new Guid("8dfe1cc3-7652-413f-963b-92b784bda18f");
+        var expected = definition.Entities.Single().Fields.Single(field => field.LogicalName == name);
+        var entity = current.Entities.Single(item => item.LogicalName == table);
+        var column = entity.Fields.Single(item => item.LogicalName == name);
+        if (current.OrganizationId != original.OrganizationId ||
+            entity.Id != new Guid("7d6eabe8-eef5-f111-8cd5-00155d007916") || column.Id != id ||
+            column.Audit != false || !SchemaPlanner.Matches(expected, column with { Audit = true }, true))
+            throw new InvalidDataException("Published venue lookup does not match the original creation.");
+        var corrected = entity with
+        {
+            Fields = entity.Fields.Select(item => item.Id == id ? item with { Audit = true } : item).ToArray()
+        };
+        var projection = current with
+        {
+            Entities = current.Entities.Select(item => item.Id == entity.Id ? corrected : item).ToArray()
+        };
+        var remaining = SchemaPlanner.Create(definition, projection, DateTimeOffset.UnixEpoch, catalog);
+        SchemaAddOnlyScope.RequireOnlyAdditions(remaining, definition);
+        if (!remaining.Operations.SequenceEqual(new SchemaOperation[]
+        {
+            new("CreateLookup", table, "new_bookingid", Guid.Empty),
+            new("CreateKey", table, "new_ak_venueintent", Guid.Empty),
+            new("IncludeAttribute", table, "new_bookingid", Guid.Empty),
+            new("IncludeKey", table, "new_ak_venueintent", Guid.Empty)
+        }))
+            throw new InvalidDataException("Unexpected remaining venue components.");
+        return corrected;
+    }
+
     /// <summary>用原始受審plan與完整before證明欄位於本輪新增後，只完成新Lookup稽核；其他既有衝突仍須停止，不能拿本入口作通用修改。</summary>
     internal SchemaPlan CompleteCreatedAudits(SchemaPlan original, SchemaSnapshot before, SchemaDefinition definition, CancellationToken cancellationToken)
     {

@@ -2,6 +2,7 @@
  * 檔案整體說明
  *
  * 目的與定位：本檔承接DeploymentCli明確--schema與export-metadata命令，提供不依賴Plugin DLL的P1結構操作路由。
+ * 場地新建查閱的稽核接續限原單及雙鎖，按正式識別讀回，其他新增項須重新規劃。
  * 主要功能：嚴格解析plan/apply/verify/export-metadata與 goodshepherd20 專用 inspect-weekly-attendance-link 唯讀命令，以及受限smoke／complete-created-audit；唯一--org/--schema/--plan/--before組合，只有共同ProductionGuard核定的組織可進connector，正式寫入須旗標與名稱確認。
  * 輸入與流程：schema限定本repo d365/schema，plan限定該組織artifacts；先核對路徑祖先link/junction、讀strict JSON，再由既有connector取得一次lease。
  * FS 三個新產品的 plan／apply／verify 不接受單檔覆寫，改從 layers.json 組合完整平台與產品層；
@@ -180,6 +181,9 @@ internal static class SchemaDeploymentCli
             }
             var approved = planPath is null ? null : SchemaFiles.ReadPlan(planPath);
             var before = beforePath is null ? null : SchemaFiles.ReadBeforeSnapshot(beforePath);
+            var venueCompletion = command == "complete-created-audit" && phase == SchemaAddOnlyScope.Option;
+            if (venueCompletion)
+                SchemaDeploymentEngine.RequireVenueCreation(definition!, approved!, before!, catalog);
             if (command == "plan" && phase == SchemaAddOnlyScope.Option && before is not null)
                 return RunChangeOrderPreflight(organizationArtifacts, definition!, before, catalog, output, cancellationToken);
             if (command == "apply" && phase == CrA013CourseChangeOrder.Scope)
@@ -207,7 +211,7 @@ internal static class SchemaDeploymentCli
             var environmentLockDirectory = Path.Combine(
                 Path.GetDirectoryName(DeploymentCli.GetSharedOrganizationLockDirectory())!, "locks");
             var environmentRemaining = TimeSpan.Zero;
-            var environmentLock = command == "apply" && phase == SchemaAddOnlyScope.Option
+            var environmentLock = venueCompletion || command == "apply" && phase == SchemaAddOnlyScope.Option
                 ? G3SamplingSdk.BorrowChangeOrderEnvironmentLock(environmentLockDirectory, DateTimeOffset.UtcNow,
                     definition!.WorkPackage!, out environmentRemaining)
                 : command == "apply" && phase == G3VenueBookingChangeOrder.Scope
@@ -247,7 +251,7 @@ internal static class SchemaDeploymentCli
                 ? Path.Combine(root, "d365", "snapshots", target.Name) : organizationArtifacts;
             EnsureNoLinks(destination);
             var operationRoot = DeploymentCli.CreateOperationDirectory(destination);
-            Action<Microsoft.Xrm.Sdk.OrganizationRequest, Exception>? failedRequestObserver = command == "apply"
+            Action<Microsoft.Xrm.Sdk.OrganizationRequest, Exception>? failedRequestObserver = venueCompletion || command == "apply"
                 ? (request, exception) => SchemaApplyFailureEvidence.Write(operationRoot, request, exception, TimeProvider.System.GetUtcNow())
                 : null;
             var engine = new SchemaDeploymentEngine(lease.Service, operationRoot, TimeProvider.System, target, catalog,
@@ -279,6 +283,12 @@ internal static class SchemaDeploymentCli
                 _ = SchemaFiles.WriteNew(operationRoot, "schema-plan.json", plan);
                 _ = SchemaFiles.WritePlanMarkdown(operationRoot, plan);
                 output.WriteLine("Schema plan created; additions=" + plan.Operations.Count.ToString(CultureInfo.InvariantCulture));
+                return 0;
+            }
+            if (venueCompletion)
+            {
+                engine.CompleteVenueLookupAudit(definition!, approved!, before!, cancellationToken);
+                output.WriteLine("Venue lookup auditing verified. Remaining additions require a fresh plan.");
                 return 0;
             }
             var result = command switch
@@ -877,7 +887,9 @@ internal static class SchemaDeploymentCli
                 (command is "plan" or "verify" && plan is null || command == "apply" && plan is not null);
         if (phase == SchemaAddOnlyScope.Option)
             return (expectedOrganization is "goodshepherd20" or "construction" or "association") && schema is not null &&
-                (command == "plan" && plan is null ||
+                (command == "complete-created-audit" && expectedOrganization == "goodshepherd20" &&
+                 plan is not null && before is not null ||
+                 command == "plan" && plan is null ||
                  before is null && (command == "verify" && plan is null || command == "apply" && plan is not null));
         if (phase == R2C024WeeklyPathChangeOrder.Scope)
             return expectedOrganization == R2C024WeeklyPathChangeOrder.Organization && schema is null && before is null &&
