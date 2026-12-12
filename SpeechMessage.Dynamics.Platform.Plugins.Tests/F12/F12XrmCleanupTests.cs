@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：驗證 CX-034 F12 Xrm 續作只刪除已封存清冊且讀回正式版本的同一帳戶。
 主要流程：建立清理中的合成保留及實際 SDK DeleteRequest，變造錯 Lookup、外部清冊不完整和無法確認的資料讀回。
-只有正式主鍵、核定原帳戶、當前 RowVersion 與清冊相符時，才可要求刪除；未知結果不進成功路徑。帶有效或異常保留識別的彩排基準在 Begin／Finish 的保留 CAS 和清冊準備之前拒絕。
+只有正式主鍵、核定原帳戶、當前 RowVersion 與清冊相符時，才可要求刪除；未知結果不進成功路徑。帶有效或異常保留識別的帳戶在 Begin／Finish 的保留 CAS 和清冊準備之前拒絕，即使原保留用途為壓力彩排或線 A。
 使用邊界與維護：每案擁有替身、參數與快照，無外部資料庫、LINE、真清理或背景資源。
 模擬親自比對 SDK 訊息，不以本機測試當作 D365 實際交易或已清理的證據。
 */
@@ -29,10 +29,14 @@ public sealed class F12XrmCleanupTests
     [InlineData("retained-begin")]
     [InlineData("retained-finish")]
     [InlineData("invalid-retention")]
+    [InlineData("retained-stress-finish")]
+    [InlineData("retained-lane-a-begin")]
     public void Cleanup_DoesNotReplaceUnknownOrUnownedAccount(string fault)
     {
-        var row = Fixture();
-        if (fault == "retained-begin")
+        var row = Fixture(fault);
+        bool begin = fault is "retained-begin" or "retained-lane-a-begin";
+        bool retained = begin || fault is "retained-finish" or "retained-stress-finish" or "invalid-retention";
+        if (begin)
             row = row with { State = F12State.Created, CleanupOperation = Guid.Empty, CleanupRequestGeneration = 0 };
         var service = new Mock<IOrganizationService>(MockBehavior.Strict);
         var expected = row.Account!;
@@ -64,7 +68,7 @@ public sealed class F12XrmCleanupTests
                 ["new_f12protectedcode"] = expected.Code,
                 ["new_applicationid"] = new EntityReference(fault == "foreign-lookup" ? "contact" : "new_tenantapplication", expected.ApplicationId),
             };
-            if (fault is "retained-begin" or "retained-finish")
+            if (retained)
                 account["new_f12rehearsalbaselineid"] = expected.Id.ToString("D");
             if (fault == "invalid-retention")
                 account["new_f12rehearsalbaselineid"] = 17;
@@ -83,11 +87,11 @@ public sealed class F12XrmCleanupTests
         var authority = new CleanupEvidence(fault != "inventory");
         var adapter = new F12XrmReservationTransaction(service.Object, context, row.Authorization, context.UserId, authority);
         var command = new F12Command(row.Scope, row.Id, row.Generation,
-            fault == "retained-begin" ? Guid.NewGuid() : row.CleanupOperation);
+            begin ? Guid.NewGuid() : row.CleanupOperation);
         Exception? error;
-        if (fault == "retained-begin")
+        if (begin)
             error = Record.Exception(() => F12ReservationAction.BeginCleanup(adapter, row.Authorization, command, expected.Id));
-        else if (fault is "retained-finish" or "invalid-retention")
+        else if (retained)
             error = Record.Exception(() => F12ReservationAction.FinishCleanup(adapter, row.Authorization, command, expected.Id));
         else
         {
@@ -96,7 +100,7 @@ public sealed class F12XrmCleanupTests
         }
         if (fault == "valid") Assert.Null(error);
         else if (fault == "unknown-read") Assert.IsType<TimeoutException>(error);
-        else if (fault is "retained-begin" or "retained-finish" or "invalid-retention")
+        else if (retained)
         {
             Assert.Equal("GS2_F12_REHEARSAL_BASELINE_RETAINED", Assert.IsType<InvalidOperationException>(error).Message);
             service.Verify(x => x.Execute(It.IsAny<OrganizationRequest>()), Times.Never());
@@ -107,12 +111,22 @@ public sealed class F12XrmCleanupTests
         Assert.Equal(fault is "valid" or "inventory" ? 1 : 0, authority.PrepareAttempts);
     }
 
-    /// <summary>合成已要求清理的同案帳戶與歸屬，旗標為未確認的正式 false。</summary>
-    private static F12Reservation Fixture()
+    /// <summary>以各用途核定碼段組成合成原帳戶，旗標為未確認的正式 false。保留欄由測項刻意注入。</summary>
+    private static F12Reservation Fixture(string fault)
     {
+        var code = fault switch
+        {
+            "retained-lane-a-begin" => "g101",
+            "retained-stress-finish" => "g050",
+            _ => "g001",
+        };
+        bool rehearsal = fault != "retained-lane-a-begin";
         var authorization = new F12Authorization("goodshepherd20", new Guid("ec4d281b-bbe7-f111-8cce-00155d007916"),
-            Guid.NewGuid(), Guid.NewGuid(), true, "g001");
-        var scope = new F12Scope(Guid.NewGuid(), "433", "g001");
+            Guid.NewGuid(), Guid.NewGuid(), rehearsal, rehearsal ? code : null)
+        {
+            IsStressRound = fault == "retained-stress-finish",
+        };
+        var scope = new F12Scope(Guid.NewGuid(), "433", code);
         var started = new DateTime(2026, 12, 6, 8, 0, 0, DateTimeKind.Utc);
         var id = Guid.NewGuid();
         var create = Guid.NewGuid();
@@ -142,7 +156,7 @@ public sealed class F12XrmCleanupTests
         mock.SetupGet(x => x.MessageName).Returns(fault switch
         {
             "no-cleanup-command" => "Update",
-            "retained-begin" => "new_F12BeginReservedCleanup",
+            "retained-begin" or "retained-lane-a-begin" => "new_F12BeginReservedCleanup",
             _ => "new_F12FinishReservedCleanup",
         });
         return mock.Object;

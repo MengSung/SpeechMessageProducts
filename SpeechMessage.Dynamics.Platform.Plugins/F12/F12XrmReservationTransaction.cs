@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：將 CX-034 的受限交易接點組合到同一 D365 同步事務與正式 SDK 服務。
 主要流程：原保留的唯一查詢、Claim 與寫回由單交易 store 負責；建戶與旗標透過核定接點；
-回收先依原帳戶正式主鍵讀彩排基準保留識別，任何非空值先拒絕。未保留的列仍須通過同一次清冊驗證才做帶正式版本的 DeleteRequest，再由權威清冊驗零殘留。
+回收先依原帳戶正式主鍵讀彩排基準保留識別，任一用途的帳戶有非空保留值皆先拒絕。未保留的列仍須通過同一次清冊驗證才做帶正式版本的 DeleteRequest，再由權威清冊驗零殘留。
 信任邊界：身分、當輪原案核准清冊與同機時鐘觀察由外掛組合根提供的 evidence；目前原案件及已提交權威時鐘錨點則由此交易直接唯讀查詢固定表，不從 caller、環境路由或 SDK SharedVariables 推導。
 尚未證明部署能力時外層不能建立可用交易，不能換用應用時間、無條件 SDK 操作或另一筆帳戶。
 生命週期：本物件由單一父 Action 擁有，僅保留當次已讀回原保留及最小正式原案投影，平台在結果或例外後釋放借用交易與連線。
@@ -117,8 +117,8 @@ internal sealed class F12XrmReservationTransaction : IF12ReservationTransaction
             ColumnSet = new ColumnSet("new_istenant", "new_product", "new_tenantcode", "new_f12protectedcode",
                 "new_applicationid", "new_istesttenant", "versionnumber"),
         };
-        var checkRetention = authorization.IsRehearsal && !authorization.IsStressRound &&
-            context.MessageName is "new_F12BeginReservedCleanup" or "new_F12FinishReservedCleanup";
+        // 保留由帳戶資料決定。其他用途的清理也必須查欄，不能以核定碼段推斷帳戶未保留。
+        var checkRetention = context.MessageName is "new_F12BeginReservedCleanup" or "new_F12FinishReservedCleanup";
         if (checkRetention)
             query.ColumnSet.AddColumn(F12AccountCreation.RehearsalBaseline);
         query.Criteria.AddCondition("accountid", ConditionOperator.Equal, id);
