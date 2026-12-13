@@ -54,7 +54,7 @@ internal static class D365BillingInvoiceStatusSchemaCapability
         }
 
         if (metadata.PrimaryIdAttribute != "new_billingperiodid" ||
-            Field(metadata, "new_billingperiodid") is not UniqueIdentifierAttributeMetadata)
+            Field(metadata, "new_billingperiodid")?.AttributeType != AttributeTypeCode.Uniqueidentifier)
             blockers.Add("new_billingperiod 正式主鍵缺失或型別不符");
         if (metadata.PrimaryNameAttribute != "new_name")
             blockers.Add("new_billingperiod PrimaryName 必須為 new_name");

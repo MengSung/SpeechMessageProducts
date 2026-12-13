@@ -288,7 +288,7 @@ public sealed class D365CareTaskTransactionsTests
             Set(metadata, nameof(EntityMetadata.Attributes), fields);
             if (includeOperationKey)
             {
-                var key = Key("new_ak_carelog_operation", "new_tenantid", "new_operationid");
+                var key = Key("new_ak_carelog_operation", "new_operationid", "new_tenantid");
                 if (!operationKeyActive)
                     Set(key, nameof(EntityKeyMetadata.EntityKeyIndexStatus), EntityKeyIndexStatus.InProgress);
                 Set(metadata, nameof(EntityMetadata.Keys), new[] { key });

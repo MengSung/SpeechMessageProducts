@@ -216,7 +216,7 @@ internal sealed class D365CareDetectionSource(IDataverseConnectionManager manage
         ct.ThrowIfCancellationRequested();
         var metadata = response?.EntityMetadata;
         if (metadata is null || metadata.LogicalName != AttendanceTable || metadata.PrimaryIdAttribute != "new_present_recordid" ||
-            !HasAttribute<UniqueIdentifierAttributeMetadata>(metadata, "new_present_recordid") ||
+            metadata.Attributes?.SingleOrDefault(field => field.LogicalName == "new_present_recordid")?.AttributeType != AttributeTypeCode.Uniqueidentifier ||
             !HasAttribute<LookupAttributeMetadata>(metadata, ContactField) ||
             !HasAttribute<LookupAttributeMetadata>(metadata, GroupField) ||
             !HasAttribute<DateTimeAttributeMetadata>(metadata, SundayField) ||

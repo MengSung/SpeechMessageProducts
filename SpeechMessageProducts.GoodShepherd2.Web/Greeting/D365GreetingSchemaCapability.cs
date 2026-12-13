@@ -175,7 +175,7 @@ internal static class D365GreetingSchemaCapability
     private static void ValidatePrimaryAndConcurrency(EntityMetadata metadata, string table, string primaryId,
         List<string> blockers)
     {
-        if (metadata.PrimaryIdAttribute != primaryId || Field(metadata, primaryId) is not UniqueIdentifierAttributeMetadata)
+        if (metadata.PrimaryIdAttribute != primaryId || Field(metadata, primaryId)?.AttributeType != AttributeTypeCode.Uniqueidentifier)
             blockers.Add($"{table} 正式主鍵 {primaryId} 缺失或型別不符");
         if (Field(metadata, "versionnumber") is not BigIntAttributeMetadata)
             blockers.Add($"{table} 缺少 BigInt versionnumber");
