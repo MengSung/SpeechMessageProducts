@@ -2,7 +2,8 @@
 檔案整體說明
 目的與定位：提供 G3-3 IServiceSlotStore 的固定 goodshepherd20 D365 adapter 入口。
 主要功能與流程：每次名額讀取或提交前先以 RetrieveEntityRequest 讀取 Published new_serviceslot 與
-new_slotcandidate，交由 D365ServiceTransactionCapability 比對欄位、RowVersion 與 Active alternate key。
+new_slotcandidate，將主鍵、主名稱、擁有權、稽核、欄位型態／長度／必填層級／Lookup 目標／日期行為／Choice 值、RowVersion 與 Active alternate key
+轉為純值後交由 D365ServiceTransactionCapability 精確比對。
 目前原操作／Channel 關聯及名額、收據、outbox 同交易權威尚未核定，因此通過結構讀取後仍固定 fail closed，
 不執行任何資料列查詢、Create、Update 或 ExecuteTransactionRequest。這個 adapter 只保留 Host 擁有的 manager
 與部署快照，不保存 Session、使用者、Channel、SDK 租約或背景工作。
@@ -96,29 +97,48 @@ internal sealed class D365ServiceSlotStore : IServiceSlotStore
             if (response?.EntityMetadata is not { } metadata || metadata.LogicalName != logicalName)
                 continue;
             var attributes = metadata.Attributes?.Where(attribute => attribute?.LogicalName is not null)
-                .ToDictionary(attribute => attribute!.LogicalName!, TypeName, StringComparer.Ordinal)
-                ?? new Dictionary<string, string>(StringComparer.Ordinal);
+                .ToDictionary(attribute => attribute!.LogicalName!, DescribeAttribute, StringComparer.Ordinal)
+                ?? new Dictionary<string, D365ServiceAttributeShape>(StringComparer.Ordinal);
             var keys = metadata.Keys?.Where(key => key?.LogicalName is not null)
                 .Select(key => new D365ServiceKeyShape(key!.LogicalName!,
                     key.KeyAttributes?.ToArray() ?? Array.Empty<string>(),
                     key.EntityKeyIndexStatus == EntityKeyIndexStatus.Active)).ToArray()
                 ?? Array.Empty<D365ServiceKeyShape>();
-            result[logicalName] = new D365ServiceEntityShape(logicalName, attributes, keys,
-                metadata.IsOptimisticConcurrencyEnabled == true);
+            result[logicalName] = new D365ServiceEntityShape(logicalName, metadata.PrimaryIdAttribute,
+                metadata.PrimaryNameAttribute, metadata.OwnershipType, metadata.IsAuditEnabled?.Value,
+                attributes, keys, metadata.IsOptimisticConcurrencyEnabled == true);
         }
         return result;
     }
 
     /// <summary>將 SDK metadata CLR 類型轉成不含版本細節的比較器名稱。</summary>
-    private static string TypeName(AttributeMetadata attribute) => attribute switch
+    private static D365ServiceAttributeShape DescribeAttribute(AttributeMetadata attribute)
     {
-        LookupAttributeMetadata => "Lookup",
-        IntegerAttributeMetadata => "Integer",
-        PicklistAttributeMetadata => "Picklist",
-        DateTimeAttributeMetadata => "DateTime",
-        StringAttributeMetadata or MemoAttributeMetadata => "String",
-        _ => attribute.GetType().Name.Replace("AttributeMetadata", string.Empty, StringComparison.Ordinal)
-    };
+        var typeName = attribute switch
+        {
+            LookupAttributeMetadata => "Lookup",
+            IntegerAttributeMetadata => "Integer",
+            PicklistAttributeMetadata => "Picklist",
+            DateTimeAttributeMetadata => "DateTime",
+            StringAttributeMetadata => "String",
+            MemoAttributeMetadata => "Memo",
+            _ => attribute.GetType().Name.Replace("AttributeMetadata", string.Empty, StringComparison.Ordinal)
+        };
+        var maxLength = attribute is StringAttributeMetadata text ? text.MaxLength : null;
+        IReadOnlyList<string> targets = attribute is LookupAttributeMetadata lookup
+            ? Array.AsReadOnly((lookup.Targets ?? Array.Empty<string>()).OrderBy(target => target, StringComparer.Ordinal).ToArray())
+            : Array.Empty<string>();
+        var dateTime = attribute as DateTimeAttributeMetadata;
+        IReadOnlyList<int> options = attribute is PicklistAttributeMetadata { OptionSet.Options: { } optionSet }
+            ? Array.AsReadOnly(optionSet.Where(option => option?.Value is not null).Select(option => option!.Value!.Value)
+                .OrderBy(value => value).ToArray())
+            : Array.Empty<int>();
+        var range = attribute as IntegerAttributeMetadata;
+
+        return new D365ServiceAttributeShape(typeName, maxLength, attribute.RequiredLevel?.Value, targets,
+            dateTime?.DateTimeBehavior?.Value, dateTime?.Format?.ToString(), options, range?.MinValue, range?.MaxValue,
+            attribute.IsAuditEnabled?.Value);
+    }
 
     /// <summary>固定部署只接受 GoodShepherd2 與 goodshepherd20。</summary>
     private static SchedulingOptions ValidateDeployment(SchedulingOptions value)

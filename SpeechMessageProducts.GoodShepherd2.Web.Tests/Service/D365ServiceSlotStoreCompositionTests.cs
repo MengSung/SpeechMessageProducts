@@ -76,26 +76,7 @@ public sealed class D365ServiceSlotStoreCompositionTests
         Assert.Contains("slot-receipt-outbox-atomic-transaction:unverified", exception.Blockers);
     }
 
-    /// <summary>建立符合 phase 11 候選的純 metadata 形狀，不持有 SDK 或資料列。</summary>
-    private static Dictionary<string, D365ServiceEntityShape> CompleteShape() => new(StringComparer.Ordinal)
-    {
-        ["new_serviceslot"] = Entity("new_serviceslot", new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["new_tenantid"] = "Lookup", ["new_servicescheduleid"] = "Lookup", ["new_serviceroleid"] = "Lookup",
-            ["new_seq"] = "Integer", ["new_slotstatus"] = "Picklist", ["new_currentrank"] = "Integer",
-            ["new_confirmedcontactid"] = "Lookup", ["new_confirmedon"] = "DateTime"
-        }, new D365ServiceKeyShape("new_ak_serviceslot",
-            ["new_seq", "new_serviceroleid", "new_servicescheduleid"], true)),
-        ["new_slotcandidate"] = Entity("new_slotcandidate", new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["new_tenantid"] = "Lookup", ["new_serviceslotid"] = "Lookup", ["new_rank"] = "Integer",
-            ["new_contactid"] = "Lookup", ["new_invitedon"] = "DateTime", ["new_repliedon"] = "DateTime",
-            ["new_reply"] = "Picklist", ["new_declinereason"] = "String", ["new_remindcount"] = "Integer",
-            ["new_skipreason"] = "String"
-        }, new D365ServiceKeyShape("new_ak_slotcandidate", ["new_rank", "new_serviceslotid"], true))
-    };
-
-    /// <summary>建立不含外部資源的唯讀實體形狀。</summary>
-    private static D365ServiceEntityShape Entity(string logicalName, IReadOnlyDictionary<string, string> attributes,
-        params D365ServiceKeyShape[] keys) => new(logicalName, attributes, keys, true);
+    /// <summary>重用完整 phase 11 候選快照，確保 composition 測試採用同一 metadata fail-closed fixture。</summary>
+    private static Dictionary<string, D365ServiceEntityShape> CompleteShape() =>
+        D365ServiceTransactionCapabilityTests.CompleteCandidateShape();
 }

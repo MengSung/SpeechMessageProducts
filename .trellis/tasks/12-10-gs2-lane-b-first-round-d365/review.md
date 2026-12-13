@@ -51,3 +51,7 @@ CR-B-009／010 的 Published 快照 SHA-256 FAA4EBB5C45AD06BCF6FA09CA478C7116611
 2026-12-13 11:24 Asia/Taipei (UTC+08:00)｜G2-1 實機回執檢核。安全入口 WP=G2-1 執行 2／2；AttendanceLiveTests 確認 8 次首寫、2 次原 envelope 重送、8 列讀回及 8 列／8 Contact 精確清理，`OperationPassed=true`、`CleanupPassed=true`。VerseSeedImporterLiveTests 讀回 500／500，`CreatedCount=0`。專用非平行 xUnit 集合使同工作包兩個持相同 D365 鎖的案例依序執行。TRX 0614DE867B6B36B1169BCD38C439C4E9D325AA1D71388EA319C1210F82C9772B；D365 lock 回讀不存在。這些回執不證明 Prayer／Proxy F6 權威或整包完成。外部雙模型審查因供應商額度不足未完成。
 
 2026-12-13 11:24 Asia/Taipei (UTC+08:00)｜提交 dc74f00c1。先前序列化集合類型名稱觸發 CA1711，已改名為 `LiveGs2D365TestSuite` 並由安全入口複驗；離線定向 4／4、WP=G2-1 LiveGS2 2／2。測試回執核對簽到 8 首寫／2 原事件重送、8 列讀回、8 列與 Contact 清理完成；經文目錄 500／500 既存。原始碼三檔 UTF-8 無 BOM／CRLF／檔尾 CRLF，文件守門 3,412／0。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-14 03:24 Asia/Taipei (UTC+08:00)｜本機覆核 G5-4 依 12/13 狀態判準使用 goodshepherd20／g201 唯讀 LiveGS2 1／1 回執，TRX SHA-256 DB3ADF954625CD32B40A29CB6C6CF1DCE4952300CA7731F1845820ACF41410AF；到期草稿候選 0 筆。90 與線 B 進度資料已同步「實機待補（已接 D365）」。F4 清冊、監控交接與 F12 清理仍是第二輪待補。外部雙模型審查因供應商額度不足未完成，未標記通過。
+
+2026-12-14 03:47 Asia/Taipei (UTC+08:00)｜本機審查 G3-3 metadata 閘門。已核對正式 adapter 只轉換 RetrieveEntity 的純 metadata 摘要，並在資料列 I/O 前檢查實體 ID／Name／Owner／Audit、欄位型別／長度／必填／Lookup／日期／Choice／整數範圍、RowVersion 及原序 Active key。具名測試注入各種漂移及重複鍵，並確認交易權威缺席時仍 fail closed。27／27 安全入口 Release 通過。未取得新鮮 D365 讀回，本次不宣稱 schema 當前仍相同或 G3-3 已接通。外部雙模型審查因供應商額度不足未完成，沒有標記為通過。
