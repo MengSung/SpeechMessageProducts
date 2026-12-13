@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "已交付線 B G3-1／G2-3 Published LiveGS2 差異；接續 F12 父 Action V2 離線證據盤點與第一輪未完成項",
+  "nextAction": "G3-0 LiveGS2 因建立必要的 ProgramData D365 協作鎖遭執行政策拒絕，尚未啟動且沒有 D365 I/O。已完成 G3 種子部署離線定向 16/16。等可寫鎖目錄後執行 G3-0 LiveGS2，期間續辦 F12 離線權威接線與缺口證據。",
   "createdAt": "2026-12-14T00:30:00+08:00",
   "branch": "gs2/lane-c"
 }

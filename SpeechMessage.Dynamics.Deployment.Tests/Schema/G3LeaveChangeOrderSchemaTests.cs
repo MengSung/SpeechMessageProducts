@@ -2,7 +2,7 @@
  * 檔案整體說明
  *
  * 目的與定位：保護 CR-A-012 G3-4 差勤結構只新增範圍，避免專用候選擴大成一般 phase 11 權限。
- * 主要流程：載入版控欄位清冊，驗證既有請假與停班表只列新增欄位／替代鍵、三張新表契約及 Published 快照中的選填 Audit Memo(4000) 欄位；再確認 CR-A-012 合批來源與專用 planner 操作完全相符。
+ * 主要流程：載入版控欄位清冊，驗證既有請假與停班表只列新增欄位／替代鍵、三張新表契約及 Published 快照中的選填 Audit Memo(4000) 欄位；另驗證 Dataverse 自動衍生的 Lookup 名稱欄可被精確辨識，而未知自訂欄仍會拒絕；再確認 CR-A-012 合批來源與專用 planner 操作完全相符。
  * 故障注入與斷言：注入未列實體、既有欄位擴長、payload 型別／長度／RequiredLevel／Audit 漂移、錯誤關聯及不合清冊的鍵序，斷言部署前整份定義拒絕。
  * 資源擁有權與隔離：案例擁有臨時鎖目錄並在 finally 遞迴清理；schema 載入只建立短期純值 record，不持有 SDK、D365、SQL、背景工作或共用狀態。
  * 資源生命週期：測試讀取固定唯讀 metadata fixture，僅建立區域純值變異，沒有 connector、D365 寫入、背景工作或共用可變狀態。
@@ -98,6 +98,60 @@ public sealed class G3LeaveChangeOrderSchemaTests
 
             Assert.Throws<InvalidDataException>(() => G3LeaveChangeOrder.RequireBaseline(definition, changed));
         }
+    }
+
+    /// <summary>新鮮 Published 快照中的 Lookup 名稱投影欄須依欄型、長度與來源 Lookup 精確接受，未知自訂欄仍須拒絕。</summary>
+    [Fact]
+    public void CrA012_RequireBaselineAcceptsGeneratedLookupNameColumnsAndRejectsUnknownColumns()
+    {
+        var definition = Load();
+        var root = DeploymentCli.FindRepositoryRoot();
+        var snapshotPath = Path.Combine(root, "d365", "snapshots", "goodshepherd20",
+            "20261213-215010-0414646-6fad77b0c2744cd1999156cb7a507c1a", "metadata.json");
+        var snapshot = SchemaFiles.ReadBeforeSnapshot(snapshotPath);
+
+        G3LeaveChangeOrder.RequireBaseline(definition, snapshot);
+
+        var attachment = snapshot.Entities.Single(entity => entity.LogicalName == "new_leaveattachment");
+        var extra = attachment.Fields.First(field => field.LogicalName == "new_storagekey") with
+        {
+            LogicalName = "new_unlistedcustomfield"
+        };
+        var changed = snapshot with
+        {
+            Entities = snapshot.Entities.Select(entity => entity.LogicalName == attachment.LogicalName
+                ? entity with { Fields = entity.Fields.Append(extra).ToArray() }
+                : entity).ToArray()
+        };
+
+        Assert.Throws<InvalidDataException>(() => G3LeaveChangeOrder.RequireBaseline(definition, changed));
+
+        var receipt = snapshot.Entities.Single(entity => entity.LogicalName == "new_leavef9receipt");
+        var changedProjection = snapshot with
+        {
+            Entities = snapshot.Entities.Select(entity => entity.LogicalName == receipt.LogicalName
+                ? entity with
+                {
+                    Fields = entity.Fields.Select(field => field.LogicalName == "new_f9approvalidname"
+                        ? field with { MaxLength = 119 }
+                        : field).ToArray()
+                }
+                : entity).ToArray()
+        };
+        Assert.Throws<InvalidDataException>(() => G3LeaveChangeOrder.RequireBaseline(definition, changedProjection));
+
+        var changedKey = snapshot with
+        {
+            Entities = snapshot.Entities.Select(entity => entity.LogicalName == receipt.LogicalName
+                ? entity with
+                {
+                    Keys = entity.Keys.Select(key => key.LogicalName == "new_ak_leavef9receipt_approval"
+                        ? key with { Attributes = ["new_f9approvalid", "new_decision"] }
+                        : key).ToArray()
+                }
+                : entity).ToArray()
+        };
+        Assert.Throws<InvalidDataException>(() => G3LeaveChangeOrder.RequireBaseline(definition, changedKey));
     }
 
     /// <summary>合批清冊必須保留 CR-A-012 專用 scope 的完整操作及來源編號，不得以縮小欄位清冊迴避差勤守門。</summary>
