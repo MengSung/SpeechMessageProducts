@@ -2,13 +2,13 @@
 檔案整體說明
 目的與定位：G4-4 的 Dataverse 已發布營運快照資料端，供固定 goodshepherd20 Host 的每日 F4 工作與已授權讀取端點共用。
 主要功能與流程：依固定組織、平台 Account 與 DataBindingId 讀取或以唯一 Active key 建立快照；更新只採 RowVersion CAS，
-並於交易後依同一鍵讀回。來源聚合需同一 DataBindingId、世代及 UTC cutoff，但現有名額列與額度帳本沒有共同版本來源，
-故 ReadSourcesAsync 在任何業務列查詢前明確拒絕，避免將兩次非原子讀取偽裝成同世代快照。
+並於交易後依同一鍵讀回。排程以單一唯讀動作取得共同來源世代、UTC 截止點、可用名額及逐教會剩餘額度，
+拒絕錯誤部署綁定、分頁、缺列、重複正式識別與越界數值。來源端須在同一一致性邊界內產生兩組完整結果。
 使用邊界與維護：每個方法只借用 Dataverse manager 的單次同步租約，所有 SDK 呼叫完成後立即歸還；不保存連線、快取、
 請求身份或跨工作資料。固定部署識別取自 Host 組態並再驗證目前組織，不接受 HTTP 或 F4 payload 選擇。
-失敗處理與驗證：每次 I/O 前核對 Published entity、欄位、所有權、稽核、樂觀併行及唯一 Active key；缺項即停止。
+失敗處理與驗證：快照表 I/O 前核對 Published entity、欄位、所有權、稽核、樂觀併行及唯一 Active key；缺項即停止。
 讀取只回傳範圍相符的完整純值；較舊世代、同世代異值與 RowVersion 衝突均拒絕，不回退或覆蓋既有快照。
-合成測試驗證組合解析、工作登記及來源前置未就緒時零 SDK 租約；LiveGS2 必須等線 C 的 CR-A-017 完整 Published readback 與共同來源世代交接。
+合成測試驗證組合解析、工作登記及來源回執驗證及取消後租約歸還；LiveGS2 必須等線 C 的 CR-A-017 完整 Published readback 與共同來源世代交接。
 */
 using System.Globalization;
 using Microsoft.Crm.Sdk.Messages;
@@ -43,15 +43,72 @@ internal sealed class D365DashboardDataAuthority(
         "new_gs2operationssnapshotid", "new_name", "new_platformaccountid", "new_databindingid",
         "new_generation", "new_capturedon", "new_availableslots", "new_remainingquota", "versionnumber");
 
-    /// <summary>讀取兩份資料來源必須使用共同來源世代；目前沒有權威 fence，故在查詢任何業務列前拒絕。</summary>
-    /// <param name="scope">由固定部署建立的營運資料範圍。</param>
-    /// <param name="ct">F4 單次工作取消訊號。</param>
-    /// <returns>目前不會回傳未證明同世代的來源批次。</returns>
+    /// <summary>
+    /// 僅從核定測試組織的單一唯讀動作取得兩組同時點來源。動作缺席或回執不完整時讓排程失敗，
+    /// 不能改用各自查詢的即時數字。SDK 租約只涵蓋同步讀取與純值複製，取消或錯誤均由本方法歸還。
+    /// </summary>
     public Task<DashboardSourceBatch> ReadSourcesAsync(DashboardScope scope, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         ValidateScope(scope);
-        throw new InvalidOperationException("營運名額與教會額度尚無已發布的共同 DataBindingId、世代及 UTC cutoff 權威。");
+        using var lease = manager.Acquire(ct);
+        var service = lease.Service;
+        VerifyOrganization(service);
+        ct.ThrowIfCancellationRequested();
+        var response = service.Execute(new OrganizationRequest("new_GS2ReadDashboardSources")
+        {
+            ["PlatformId"] = scope.PlatformAccountId.ToString("D"),
+            ["DataBindingId"] = binding.DataBindingId.ToString("D")
+        });
+        ct.ThrowIfCancellationRequested();
+        if (response?.Results is not { } result ||
+            !result.TryGetValue("Complete", out var complete) || complete is not true ||
+            !Matches(result, "OrganizationId", scope.OrganizationId) ||
+            !Matches(result, "PlatformId", scope.PlatformAccountId) ||
+            !Matches(result, "DataBindingId", binding.DataBindingId) ||
+            !result.TryGetValue("Generation", out var version) || !TryPositive(version as string, out var generation) ||
+            !result.TryGetValue("CapturedAtUtc", out var time) || time is not DateTime captured ||
+            captured == default || captured.Kind != DateTimeKind.Utc)
+            throw new InvalidOperationException("營運來源未能確認同一平台、綁定、世代與截止點。");
+
+        var slots = ReadRows(result, scope, "Slots", "SlotCount", "new_channelslot", 1000, ct);
+        var quotas = ReadRows(result, scope, "Quotas", "QuotaCount", "account", 20000, ct);
+        ct.ThrowIfCancellationRequested();
+        return Task.FromResult(new DashboardSourceBatch(scope, binding.DataBindingId, generation,
+            new DateTimeOffset(captured), true, slots, quotas));
+    }
+
+    /// <summary>僅接受伺服器回傳的標準小寫 GUID，禁止用呼叫端的值補齊空白回執。</summary>
+    private static bool Matches(ParameterCollection result, string name, Guid expected) =>
+        result.TryGetValue(name, out var value) && TryReadCanonicalGuid(value as string, out var id) && id == expected;
+
+    /// <summary>
+    /// 每個可用名額以原槽主鍵計一份，額度則以原教會主鍵及扣除預留後的數值計算。逐組核對完整列數，
+    /// 有界建立本次工作專用集合；錯誤時不交付部分資料，也不讓 SDK 可變物件離開租約。
+    /// </summary>
+    private static DashboardSourceRow[] ReadRows(ParameterCollection result, DashboardScope scope,
+        string field, string countField, string entity, int maximum, CancellationToken ct)
+    {
+        if (!result.TryGetValue(countField, out var total) || total is not int count || count < 0 || count > maximum ||
+            !result.TryGetValue(field, out var value) || value is not EntityCollection rows ||
+            rows.MoreRecords || rows.Entities.Count != count)
+            throw new InvalidOperationException("營運來源筆數或分頁未能確認完整。");
+
+        var seen = new HashSet<Guid>();
+        var projection = new DashboardSourceRow[count];
+        for (int index = 0; index < count; index++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var row = rows.Entities[index];
+            if (row is null || row.LogicalName != entity || row.Id == Guid.Empty || !seen.Add(row.Id))
+                throw new InvalidOperationException("營運來源主鍵重複或實體不符。");
+            long amount = 1;
+            if (entity == "account" && (!row.Attributes.TryGetValue("Remaining", out var remaining) ||
+                !TryNonNegative(remaining as string, out amount) || amount > DashboardSnapshotJob.MaximumDisplayCount))
+                throw new InvalidOperationException("營運來源剩餘額度無效。");
+            projection[index] = new DashboardSourceRow(row.Id, scope, amount);
+        }
+        return projection;
     }
 
     /// <summary>只讀已發布快照，並以啟動時固定的 DataBindingId 排除舊綁定資料。</summary>
