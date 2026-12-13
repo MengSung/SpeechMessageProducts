@@ -762,6 +762,16 @@ public sealed class D365BillingAuthorityTests
 
         var transaction = new D365BillingTransaction(sdk.Object, Scope());
         Assert.Equal(BillingPaymentStatus.Unknown, transaction.FindOrder(message.OrderNumber)?.Status);
+        // 以同一筆合成原單注入在途、跨序及不相符的結束時點，確保只有同序已結束能放行。
+        Assert.False(transaction.IsAttemptTransportClosed(message.BillId, 1));
+        attempt["new_transportstate"] = new OptionSetValue(100000002);
+        attempt["new_attemptedon"] = DateTime.UtcNow.AddMinutes(-5);
+        attempt["new_transportclosedon"] = DateTime.UtcNow.AddMinutes(-10);
+        Assert.False(transaction.IsAttemptTransportClosed(message.BillId, 1));
+        attempt["new_transportclosedon"] = DateTime.UtcNow.AddMinutes(-1);
+        Assert.False(transaction.IsAttemptTransportClosed(message.BillId, 2));
+        Assert.False(transaction.IsAttemptTransportClosed(Guid.NewGuid(), 1));
+        Assert.True(transaction.IsAttemptTransportClosed(message.BillId, 1));
         transaction.RecordIncident(incident, false);
         if (corrupt)
             Assert.Throws<BillingPersistenceContractException>(transaction.Commit);
@@ -1663,7 +1673,7 @@ public sealed class D365BillingAuthorityTests
             RequiredLookupField("new_tenantid", "account"), RequiredLookupField("new_billingperiodid", "new_billingperiod"),
             StringField("new_providerstatus", 50), StringField("new_providercode", 50), StringField("new_providermessage", 400),
             ChoiceField("new_transportstate", 100000000, 100000001, 100000002, 100000003),
-            UserLocalDateField("new_transportclosedon"), UserLocalDateField("new_virtualaccountexpireson"),
+            UserLocalDateField("new_attemptedon"), UserLocalDateField("new_transportclosedon"), UserLocalDateField("new_virtualaccountexpireson"),
             StringField("new_virtualbankcode", 10), StringField("new_virtualaccount", 32),
             RequiredIntegerField("new_attemptno"), ChoiceField("new_outcome", 100000000, 100000001, 100000002, 100000003)
         });

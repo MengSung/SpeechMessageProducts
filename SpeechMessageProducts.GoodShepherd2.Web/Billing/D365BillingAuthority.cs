@@ -641,6 +641,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
             !HasString(metadata, "new_providermessage", 400) ||
             !HasString(metadata, "new_virtualbankcode", 10) || !HasString(metadata, "new_virtualaccount", 32) ||
             !HasUserLocalDateTime(metadata, "new_virtualaccountexpireson") ||
+            !HasUserLocalDateTime(metadata, "new_attemptedon") ||
             !HasUserLocalDateTime(metadata, "new_transportclosedon") ||
             !HasChoice(metadata, "new_transportstate", 100000000, 100000001, 100000002, 100000003) ||
             !HasChoice(metadata, "new_outcome", 100000000, 100000001, 100000002, 100000003) ||
@@ -1251,7 +1252,8 @@ internal sealed class D365BillingTransaction : IBillingTransaction
         var query = new QueryExpression("new_paymentattempt")
         {
             ColumnSet = new ColumnSet("new_merchantorderno", "new_tenantid", "new_billingperiodid", "new_outcome",
-                "new_providerstatus", "new_providercode", "new_providermessage"),
+                "new_providerstatus", "new_providercode", "new_providermessage", "new_attemptno",
+                "new_transportstate", "new_attemptedon", "new_transportclosedon"),
             TopCount = 2
         };
         query.Criteria.AddCondition("new_merchantorderno", ConditionOperator.Equal, orderNo);
@@ -1994,8 +1996,21 @@ internal sealed class D365BillingTransaction : IBillingTransaction
     /// <summary>嘗試表缺已發布 key／傳輸關閉 fence 讀回證據，暫不建立扣款嘗試。</summary>
     public void StageAttempt(BillingAttemptIntent intent) => throw ContractGap();
 
-    /// <summary>無可讀回的傳輸結束欄位時一律不能核准重試。</summary>
-    public bool IsAttemptTransportClosed(Guid billId, int sequence) => false;
+    /// <summary>
+    /// 僅採信這次交易已按唯一原單核對的同教會與帳期。傳輸開始、結束及目前時間須依序成立，
+    /// 不可把未知傳輸或其他序號的已結束旗標當成允許續作的證據。銀行結果由呼叫端另驗。
+    /// </summary>
+    public bool IsAttemptTransportClosed(Guid billId, int sequence)
+    {
+        if (paymentAttempt is null || billingPeriod?.Id != billId || sequence is < 1 or > 3 ||
+            paymentAttempt.GetAttributeValue<int?>("new_attemptno") != sequence ||
+            paymentAttempt.GetAttributeValue<OptionSetValue>("new_transportstate")?.Value != 100000002 ||
+            paymentAttempt.GetAttributeValue<DateTime?>("new_attemptedon") is not { } started ||
+            paymentAttempt.GetAttributeValue<DateTime?>("new_transportclosedon") is not { } closed)
+            return false;
+        var end = D365BillingAuthority.ToUtc(closed);
+        return D365BillingAuthority.ToUtc(started) <= end && end <= DateTimeOffset.UtcNow;
+    }
 
     /// <summary>週期狀態與欠費帳戶投影尚無同交易的列版本契約。</summary>
     public void MarkUnpaidPeriod(BillingMonth period, Guid billId) => throw ContractGap();
