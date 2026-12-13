@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "G2-1 按 12/13 15:57 定義已校正為資料端未接（Attendance／經文有閉環，Prayer／Proxy 無本包自有表閉環）；依順序先續 G1-7 缺失的正式用途 owner／Host 接線及 AddLaneB 組合，再處理 G1-6、G2-1、G2-3、G2-4、G3-1、G3-3、G4-5、G5-4。外部雙模型審查仍未完成。",
+  "nextAction": "G1-7 與 G1-6 的本包資料表 LiveGS2 已接 D365，剩餘 F9／手機等跨包流程依 R2；G2-1 Prayer／Proxy 與 G3-3 尚缺本包自有表 LiveGS2 閉環，逐包新增正式 adapter 實機閉環前先完成其安全的離線工作。G2-3／G2-4／G3-1／G4-5 的 Published／交易缺件及 G5-4 無自有 D365 表情形依各原單追蹤。外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-10T23:21:00+08:00",
   "branch": "codex/gs2-lane-b-clean"
 }
