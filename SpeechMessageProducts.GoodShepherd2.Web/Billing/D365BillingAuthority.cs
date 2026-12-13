@@ -2002,14 +2002,20 @@ internal sealed class D365BillingTransaction : IBillingTransaction
     /// </summary>
     public bool IsAttemptTransportClosed(Guid billId, int sequence)
     {
-        if (paymentAttempt is null || billingPeriod?.Id != billId || sequence is < 1 or > 3 ||
-            paymentAttempt.GetAttributeValue<int?>("new_attemptno") != sequence ||
-            paymentAttempt.GetAttributeValue<OptionSetValue>("new_transportstate")?.Value != 100000002 ||
+        return paymentAttempt is not null && billingPeriod?.Id == billId && sequence is >= 1 and <= 3 &&
+            paymentAttempt.GetAttributeValue<int?>("new_attemptno") == sequence &&
+            HasClosedTransport(paymentAttempt, DateTimeOffset.UtcNow);
+    }
+
+    /// <summary>同一筆已驗歸屬的嘗試須有明確結束旗標及有序的傳輸時間，補繳及排程共用同一條件。</summary>
+    internal static bool HasClosedTransport(Entity paymentAttempt, DateTimeOffset now)
+    {
+        if (paymentAttempt.GetAttributeValue<OptionSetValue>("new_transportstate")?.Value != 100000002 ||
             paymentAttempt.GetAttributeValue<DateTime?>("new_attemptedon") is not { } started ||
             paymentAttempt.GetAttributeValue<DateTime?>("new_transportclosedon") is not { } closed)
             return false;
         var end = D365BillingAuthority.ToUtc(closed);
-        return D365BillingAuthority.ToUtc(started) <= end && end <= DateTimeOffset.UtcNow;
+        return D365BillingAuthority.ToUtc(started) <= end && end <= now;
     }
 
     /// <summary>週期狀態與欠費帳戶投影尚無同交易的列版本契約。</summary>

@@ -964,6 +964,8 @@ public sealed class D365BillingAuthorityTests
         period["new_periodstatus"] = new OptionSetValue(100000003);
         Assert.Null(await accounts.ReadOriginalAsync(actor, billId, CancellationToken.None));
         attempt["new_outcome"] = new OptionSetValue(100000001);
+        Assert.Null(await accounts.ReadOriginalAsync(actor, billId, CancellationToken.None));
+        attempt["new_attemptedon"] = DateTime.UtcNow.AddHours(-2);
         var account = await accounts.ReadOriginalAsync(actor, billId, CancellationToken.None);
         Assert.NotNull(account);
         Assert.Equal("00000000001234", account.Account);
@@ -975,7 +977,7 @@ public sealed class D365BillingAuthorityTests
         attempt["new_virtualaccountexpireson"] = DateTime.UtcNow.AddMinutes(1);
         attempt["new_transportstate"] = new OptionSetValue(100000001);
         Assert.Null(await accounts.ReadOriginalAsync(actor, billId, CancellationToken.None));
-        lease.Verify(value => value.Dispose(), Times.Exactly(5));
+        lease.Verify(value => value.Dispose(), Times.Exactly(6));
     }
 
     /// <summary>沒有原帳單、本人授權與有效期讀回時，不建立或回傳虛擬帳號。</summary>

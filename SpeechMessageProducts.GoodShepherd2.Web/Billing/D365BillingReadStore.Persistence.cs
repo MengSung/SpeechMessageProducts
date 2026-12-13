@@ -198,7 +198,7 @@ internal sealed partial class D365BillingReadStore
             TopCount = MaximumAttempts + 1
         };
         if (includeAccount)
-            attemptQuery.ColumnSet.AddColumns("new_transportstate", "new_transportclosedon", "new_virtualbankcode",
+            attemptQuery.ColumnSet.AddColumns("new_attemptedon", "new_transportstate", "new_transportclosedon", "new_virtualbankcode",
                 "new_virtualaccount", "new_virtualaccountexpireson");
         attemptQuery.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, actor.TenantId);
         attemptQuery.Criteria.AddCondition("new_billingperiodid", ConditionOperator.Equal, billId);
@@ -246,9 +246,7 @@ internal sealed partial class D365BillingReadStore
         foreach (var attempt in attempts.Entities)
         {
             if (attempt.GetAttributeValue<OptionSetValue>("new_outcome")?.Value != 100000001 ||
-                attempt.GetAttributeValue<OptionSetValue>("new_transportstate")?.Value != 100000002 ||
-                attempt.GetAttributeValue<DateTime?>("new_transportclosedon") is not { } closed ||
-                D365BillingAuthority.ToUtc(closed) > now)
+                !D365BillingTransaction.HasClosedTransport(attempt, now))
                 return (bill, null);
         }
         if (latest.GetAttributeValue<string>("new_virtualbankcode") is not { Length: > 0 and <= 10 } bank ||
