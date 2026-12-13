@@ -2,6 +2,7 @@
  * 檔案整體說明
  * 目的與定位：驗證 G4-1 Dataverse 候選交易在權威欄位及 F4／F5 耐久契約不足時 fail closed，並驗證帳期 Create／同鍵讀回、D1 marker 與 durable F4 工作同交易、付款事件原子建列、唯一異常收據及既有 outbox 來源核對／ack。
  * D12 合成核對欠費投影的世代、同教會過濾與不完整資料拒絕，所有 SDK 替身均由單一案例持有。
+ * D8／D11 重播原意圖並核對兩次拒絕時序，金額或幣別差異則驗原收據、雙列版本與異教會拒絕。
  * D5 合成排程另驗原鍵首次建立、回應遺失後重播及未開帳拒絕，全程無銀行傳輸。
  * 主要流程：以固定 goodshepherd20 組織、合成 account 與嚴格 SDK 替身執行實際 adapter，
  * 故障注入 Published account 租戶欄位缺失／錯型、獨立帳期 String(19) 業務版次缺失／錯型、付款事件 outbox 或 durable F4 工作儲存，並確認不完整欄位不會送出交易；另核對本人帳單雙次 F8、同教會 billing-contact 指派、帳期及付款嘗試投影、虛擬帳號、
@@ -1771,6 +1772,85 @@ public sealed class D365BillingAuthorityTests
         }
     }
 
+    /// <summary>
+    /// 以合成 SDK 注入不符收據、提交失聯及異教會收據。只有付款與帳期兩個版本和收據均一致才可讀回，
+    /// 原單不得再進拒絕重試。所有列均由測試區域持有，無實機資料或外部資源。
+    /// </summary>
+    [Theory]
+    [InlineData("normal")]
+    [InlineData("lost")]
+    [InlineData("foreign")]
+    [InlineData("missing")]
+    public void MismatchProof_RequiresSameTransactionAndOriginalReceipt(string fault)
+    {
+        var cycle = Cycle();
+        var period = BillingCycleEntity(cycle, true);
+        period["new_periodstatus"] = new OptionSetValue(100000001);
+        period["new_businessversion"] = D365BillingAuthority.FormatD19(2);
+        var message = new BillingPaidEvent(Guid.NewGuid(), Church, cycle.Id, cycle.OrderNo, 100m, "TWD", DateTimeOffset.UtcNow);
+        var attempt = PaidAttemptForTransaction(message, Guid.NewGuid());
+        const BillingPaymentStatus mismatch = BillingPaymentStatus.RejectedForMismatch;
+        var incident = new BillingIncident(DeterministicGuid.Create("goodshepherd.billing.incident", Church, "Sinopac", "JesusTest",
+            cycle.OrderNo, (int)mismatch, "S", "1C400", "合成差異"), Church, cycle.OrderNo, mismatch, "S", "1C400", "合成差異");
+        Entity? receipt = null;
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(s => s.Execute(It.Is<RetrieveEntityRequest>(r => r.LogicalName == "new_paymentattempt")))
+            .Returns(PaymentAttemptMetadataForTransaction(fault != "missing"));
+        sdk.Setup(s => s.Execute(It.Is<RetrieveEntityRequest>(r => r.LogicalName == "new_billingperiod")))
+            .Returns(BillingCycleMetadataForTransaction());
+        sdk.Setup(s => s.Execute(It.Is<RetrieveEntityRequest>(r => r.LogicalName == "new_gs2billingincident")))
+            .Returns(IncidentMetadata());
+        sdk.Setup(s => s.RetrieveMultiple(It.IsAny<QueryBase>())).Returns<QueryBase>(q =>
+            ((QueryExpression)q).EntityName == "new_paymentattempt" ? new EntityCollection([attempt]) :
+            new EntityCollection(receipt is null ? [] : [receipt]));
+        sdk.Setup(s => s.Retrieve("new_billingperiod", cycle.Id, It.IsAny<ColumnSet>())).Returns(period);
+        sdk.Setup(s => s.Execute(It.IsAny<ExecuteTransactionRequest>())).Returns<OrganizationRequest>(request =>
+        {
+            var writes = ((ExecuteTransactionRequest)request).Requests;
+            Assert.Equal(3, writes.Count);
+            receipt = Assert.IsType<CreateRequest>(writes[0]).Target;
+            receipt.Id = Guid.NewGuid();
+            foreach (var change in writes.Skip(1))
+            {
+                var update = Assert.IsType<UpdateRequest>(change);
+                var row = update.Target.Id == attempt.Id ? attempt : period;
+                Assert.Equal(row.Id, update.Target.Id);
+                Assert.Equal(row.RowVersion, update.Target.RowVersion);
+                Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, update.ConcurrencyBehavior);
+                foreach (var field in update.Target.Attributes)
+                    row[field.Key] = field.Value;
+            }
+            if (fault == "lost") throw new TimeoutException();
+            if (fault == "foreign") receipt["new_tenantid"] = new EntityReference("account", Guid.NewGuid());
+            return new ExecuteTransactionResponse();
+        });
+        var tx = new D365BillingTransaction(sdk.Object, Scope(), settlementOnly: true);
+        var order = tx.FindOrder(cycle.OrderNo)!.Value;
+        tx.RecordIncident(incident, true);
+        var next = order with { Status = mismatch, Version = order.Version + 1 };
+        if (fault == "missing")
+        {
+            Assert.Throws<BillingPersistenceContractException>(() => tx.TryUpdateOrder(next, order.Version));
+            sdk.Verify(s => s.Execute(It.IsAny<ExecuteTransactionRequest>()), Times.Never);
+            return;
+        }
+        Assert.True(tx.TryUpdateOrder(next, order.Version));
+        if (fault == "foreign")
+        {
+            Assert.Throws<BillingPersistenceContractException>(tx.Commit);
+            return;
+        }
+        if (fault == "lost") Assert.Throws<TimeoutException>(tx.Commit);
+        else tx.Commit();
+        var replay = new D365BillingTransaction(sdk.Object, Scope());
+        Assert.Equal(next, replay.FindOrder(cycle.OrderNo));
+        Assert.Throws<BillingPersistenceContractException>(() =>
+            replay.TryUpdateOrder(next with { Version = next.Version + 1, Status = BillingPaymentStatus.Paid }, next.Version));
+        replay.RecordIncident(incident, true);
+        replay.Commit();
+        sdk.Verify(s => s.Execute(It.IsAny<ExecuteTransactionRequest>()), Times.Once);
+    }
+
     /// <summary>建立付款嘗試 Published metadata，包含兩把既有 Active key 的欄序與全部已知結果選項。</summary>
     private static RetrieveEntityResponse PaymentAttemptMetadataForTransaction(bool retry = false)
     {
@@ -1787,7 +1867,8 @@ public sealed class D365BillingAuthorityTests
             RequiredIntegerField("new_attemptno"), ChoiceField("new_outcome", 100000000, 100000001, 100000002, 100000003)
         });
         if (retry)
-            SetMetadata(metadata, nameof(EntityMetadata.Attributes), metadata.Attributes.Append(StringField("new_retryhistory", 4000)).ToArray());
+            SetMetadata(metadata, nameof(EntityMetadata.Attributes), metadata.Attributes
+                .Append(StringField("new_retryhistory", 4000)).Append(StringField("new_mismatchid", 36)).ToArray());
         SetMetadata(metadata, nameof(EntityMetadata.Keys), new[]
         {
             ActiveKey("new_ak_paymentattempt_orderno", "new_merchantorderno"),

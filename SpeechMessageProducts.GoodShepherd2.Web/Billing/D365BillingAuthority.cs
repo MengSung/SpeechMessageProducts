@@ -8,6 +8,7 @@
  * 新帳期以教會／月份穩定 Active key Create，保存方案、人數、金額、原 IANA 時區、UTC 到期時間及獨立業務版次，並按原 GUID 讀回。
  * 付款帳期／嘗試 RowVersion CAS 與 Pending outbox Create 暫存為單一 ExecuteTransactionRequest，提交後再按 EventId 讀回。
  * 未知、金額不符及查無原單的安全診斷候選以 deterministic EventId 寫入 `new_gs2billingincident`，重播先按原 EventId 讀回且欄位不符即拒絕。
+ * 金額／幣別差異以收據鍵、付款列和帳期同交易保留，讀回時逐一核對教會、原單與事件，不從結果選項推定解除。
  * D12 讀取同教會欠費版次與帳期，只有完整狀態可供補繳或連續欠費判定。
  * D8／D11 僅在已驗拒絕且傳輸結束後，以兩列版本核對推進原單，最多留存兩次拒絕及時槽。
  * D5 只由排程核對 D1 帳期快照，將帳期 CAS 和首次未傳輸的 REGULAR 意圖同交易提交，重播依原單還原。
@@ -651,10 +652,10 @@ internal sealed class D365BillingAuthority : IBillingSettlementAuthority, IBilli
     /// 先核對 Published metadata、兩把既有 Active key 的精確欄序與成功結果選項，再進行任何嘗試資料查詢。
     /// </summary>
     internal static void RequirePublishedPaymentAttemptShape(IOrganizationService service) =>
-        _ = SupportsRetryHistory(service);
+        _ = ReadAttemptCapabilities(service);
 
     /// <summary>共用一次已發布結構讀取。舊組織仍能查原單，只有選填的完整歷史欄允許推進序號。</summary>
-    internal static bool SupportsRetryHistory(IOrganizationService service)
+    internal static (bool Retry, bool Mismatch) ReadAttemptCapabilities(IOrganizationService service)
     {
         var response = service.Execute(new RetrieveEntityRequest
         {
@@ -686,8 +687,17 @@ internal sealed class D365BillingAuthority : IBillingSettlementAuthority, IBilli
             metadata.Keys?.SingleOrDefault(key => key.LogicalName == "new_ak_paymentattempt_sequence") is not
                 { EntityKeyIndexStatus: EntityKeyIndexStatus.Active, KeyAttributes: ["new_attemptno", "new_billingperiodid"] })
             throw new BillingPersistenceContractException("The published payment-attempt readback contract is incomplete.");
-        return HasString(metadata, "new_retryhistory", 4000) &&
-            metadata.Attributes.Single(a => a.LogicalName == "new_retryhistory").RequiredLevel?.Value == AttributeRequiredLevel.None;
+        return (OptionalText("new_retryhistory", 4000), OptionalText("new_mismatchid", 36));
+
+        bool OptionalText(string name, int length)
+        {
+            if (!metadata.Attributes.Any(a => a.LogicalName == name))
+                return false;
+            if (!HasString(metadata, name, length) ||
+                metadata.Attributes.Single(a => a.LogicalName == name).RequiredLevel?.Value != AttributeRequiredLevel.None)
+                throw ContractGap();
+            return true;
+        }
     }
 
     /// <summary>付款事件來源帳期須符合教會、金額、幣別、入帳日期、狀態及 String(19) 固定補零業務版次契約。</summary>
@@ -1245,6 +1255,8 @@ internal sealed class D365BillingTransaction : IBillingTransaction, IBillingSche
     private UpdateRequest? accountUpdate;
     private Entity? delinquencyAccount;
     private BillingDelinquencyState? delinquency;
+    private bool supportsMismatch;
+    private BillingOrder? mismatchOrder;
     private bool supportsRetry;
     private UpdateRequest? rejectionUpdate;
     private UpdateRequest? retryUpdate;
@@ -1301,7 +1313,7 @@ internal sealed class D365BillingTransaction : IBillingTransaction, IBillingSche
         if (paymentAttempt is not null || billingPeriod is not null)
             throw new BillingPersistenceContractException("A billing transaction can read only one original order.");
 
-        supportsRetry = D365BillingAuthority.SupportsRetryHistory(service);
+        (supportsRetry, supportsMismatch) = D365BillingAuthority.ReadAttemptCapabilities(service);
         D365BillingAuthority.RequirePublishedBillingPeriodShape(service);
         var query = new QueryExpression("new_paymentattempt")
         {
@@ -1310,6 +1322,8 @@ internal sealed class D365BillingTransaction : IBillingTransaction, IBillingSche
                 "new_transportstate", "new_attemptedon", "new_transportclosedon"),
             TopCount = 2
         };
+        if (supportsMismatch)
+            query.ColumnSet.AddColumn("new_mismatchid");
         if (supportsRetry)
             query.ColumnSet.AddColumn("new_retryhistory");
         query.Criteria.AddCondition("new_merchantorderno", ConditionOperator.Equal, orderNo);
@@ -1351,11 +1365,26 @@ internal sealed class D365BillingTransaction : IBillingTransaction, IBillingSche
 
         if (attempt.GetAttributeValue<int?>("new_attemptno") is not int sequence || sequence is < 1 or > 3)
             throw ContractGap();
+        bool mismatch = false;
+        if (attempt.GetAttributeValue<string>("new_mismatchid") is { } marker)
+        {
+            if (!supportsMismatch || status == PaidPeriodStatus || !Guid.TryParseExact(marker, "D", out var id) ||
+                id == Guid.Empty || marker != id.ToString("D"))
+                throw ContractGap();
+            D365BillingAuthority.RequirePublishedIncidentShape(service);
+            var receipt = D365BillingAuthority.ReadIncident(service, id) ?? throw ContractGap();
+            var evidence = new BillingIncident(id, scope.TenantId, orderNo, BillingPaymentStatus.RejectedForMismatch,
+                receipt.GetAttributeValue<string>("new_providerstatus"), receipt.GetAttributeValue<string>("new_providercode"),
+                receipt.GetAttributeValue<string>("new_providermessage"));
+            if (!D365BillingAuthority.IncidentMatches(receipt, evidence, true) || IncidentId(evidence) != id)
+                throw ContractGap();
+            mismatch = true;
+        }
         paymentAttempt = attempt;
         billingPeriod = period;
         return originalOrder = new BillingOrder(periodId, scope, orderNo,
             new SpeechMessage.Localization.Money(amount, currency), version,
-            attempt.GetAttributeValue<OptionSetValue>("new_outcome")!.Value switch
+            mismatch ? BillingPaymentStatus.RejectedForMismatch : attempt.GetAttributeValue<OptionSetValue>("new_outcome")!.Value switch
             {
                 PaidAttemptOutcome => BillingPaymentStatus.Paid,
                 RejectedAttemptOutcome => BillingPaymentStatus.KnownRejected,
@@ -1468,8 +1497,39 @@ internal sealed class D365BillingTransaction : IBillingTransaction, IBillingSche
             stagedOrder = updated;
             return true;
         }
-        if (paymentAttempt is null || billingPeriod is null || pendingPaidOrder is not null)
+        if (paymentAttempt is null || billingPeriod is null || pendingPaidOrder is not null ||
+            originalOrder?.Status == BillingPaymentStatus.RejectedForMismatch || mismatchOrder is not null)
             throw ContractGap();
+        if (updated.Status == BillingPaymentStatus.RejectedForMismatch)
+        {
+            if (!supportsMismatch || originalOrder is not { } prior || prior.Status == BillingPaymentStatus.Paid ||
+                !pendingIncidentAlert || pendingIncident is not { Status: BillingPaymentStatus.RejectedForMismatch } evidence ||
+                evidence.OrderNo != prior.OrderNo || expectedVersion != prior.Version ||
+                updated != (prior with { Status = BillingPaymentStatus.RejectedForMismatch, Version = checked(prior.Version + 1) }) ||
+                string.IsNullOrWhiteSpace(paymentAttempt.RowVersion) ||
+                (incidentCreateRequest is null ? requests.Count != 0 : requests.Count != 1 || requests[0] != incidentCreateRequest))
+                throw ContractGap();
+            requests.Add(new UpdateRequest
+            {
+                ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches,
+                Target = new Entity("new_paymentattempt", paymentAttempt.Id)
+                {
+                    RowVersion = paymentAttempt.RowVersion,
+                    ["new_mismatchid"] = evidence.Id.ToString("D")
+                }
+            });
+            requests.Add(new UpdateRequest
+            {
+                ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches,
+                Target = new Entity("new_billingperiod", billingPeriod.Id)
+                {
+                    RowVersion = billingPeriod.RowVersion,
+                    ["new_businessversion"] = D365BillingAuthority.FormatD19(updated.Version)
+                }
+            });
+            mismatchOrder = updated;
+            return true;
+        }
         if (updated.Status == BillingPaymentStatus.Unknown)
         {
             ReserveRetry(updated, expectedVersion);
@@ -1550,6 +1610,7 @@ internal sealed class D365BillingTransaction : IBillingTransaction, IBillingSche
             paymentWrites == 3 && billingPeriodUpdate is not null;
         bool isRejectionCommit = pendingIncident?.Status == BillingPaymentStatus.KnownRejected &&
             paymentWrites == 1 && requests[0] is UpdateRequest && pendingPaidOrder is null;
+        bool isMismatchCommit = mismatchOrder is not null && requests.Count == (incidentCreateRequest is null ? 2 : 3);
         bool isIncidentCommit = pendingIncident is not null && pendingPaidEvent is null && pendingCycle is null &&
             pendingPaidOrder is null && !timelineMarkerStaged && incidentCreateRequest is not null && requests.Count == 1;
         bool isTimelineOpenCommit = pendingPaidEvent is null && pendingPaidOrder is null && timelineMarkerStaged &&
@@ -1559,13 +1620,21 @@ internal sealed class D365BillingTransaction : IBillingTransaction, IBillingSche
              cycleCreateRequest is null && timelineMarkerUpdate is not null);
         bool isCycleCreateCommit = pendingPaidEvent is null && pendingCycle is not null &&
             cycleCreateRequest is not null && timelineCycleId == Guid.Empty && requests.Count == 1;
-        if (!isReviewCommit && attemptCreate is null && retryUpdate is null && !isPaidEventCommit && !isCycleCreateCommit && !isTimelineOpenCommit && !isIncidentCommit && !isRejectionCommit)
+        if (!isMismatchCommit && !isReviewCommit && attemptCreate is null && retryUpdate is null && !isPaidEventCommit && !isCycleCreateCommit && !isTimelineOpenCommit && !isIncidentCommit && !isRejectionCommit)
             throw ContractGap();
 
         if (service.Execute(new ExecuteTransactionRequest { Requests = requests, ReturnResponses = false })
             is not ExecuteTransactionResponse)
             throw new BillingPersistenceContractException("The billing authority transaction was not committed.");
 
+        if (isMismatchCommit)
+        {
+            var check = new D365BillingTransaction(service, scope);
+            if (check.FindOrder(mismatchOrder!.Value.OrderNo) != mismatchOrder || check.paymentAttempt?.Id != paymentAttempt?.Id ||
+                check.paymentAttempt!.GetAttributeValue<string>("new_mismatchid") != pendingIncident!.Value.Id.ToString("D"))
+                throw ContractGap();
+            return;
+        }
         if (savedState is { } expectedState)
         {
             var check = new D365BillingTransaction(service, scope);
@@ -1798,6 +1867,7 @@ internal sealed class D365BillingTransaction : IBillingTransaction, IBillingSche
     private void StageRejection(BillingIncident incident)
     {
         if (paymentAttempt is null || billingPeriod is null || requests.Count != 0 ||
+            originalOrder?.Status == BillingPaymentStatus.RejectedForMismatch ||
             paymentAttempt.GetAttributeValue<string>("new_merchantorderno") != incident.OrderNo ||
             string.IsNullOrWhiteSpace(paymentAttempt.RowVersion) || incident.StatusText is null || incident.Code is null)
             throw ContractGap();
@@ -1836,6 +1906,11 @@ internal sealed class D365BillingTransaction : IBillingTransaction, IBillingSche
             throw ContractGap();
     }
 
+    /// <summary>用本次交易的伺服器範圍重算收據主鍵，防止異教會或異商戶診斷被套用至本單。</summary>
+    private Guid IncidentId(BillingIncident incident) =>
+        DeterministicGuid.Create("goodshepherd.billing.incident", scope.TenantId, scope.ProviderCode,
+            scope.MerchantId, incident.OrderNo, (int)incident.Status, incident.StatusText ?? "", incident.Code ?? "", incident.Description ?? "");
+
     /// <summary>依 Published 唯一 EventId 冪等保存安全診斷，重播只讀回原列且不覆蓋資料。</summary>
     public void RecordIncident(BillingIncident incident, bool alert)
     {
@@ -1846,9 +1921,7 @@ internal sealed class D365BillingTransaction : IBillingTransaction, IBillingSche
             incident.Code is not null && !D365BillingAuthority.IsIdentifier(incident.Code) ||
             incident.Description is not null && !IsSafeIncidentDescription(incident.Description))
             throw ContractGap();
-        Guid expectedEventId = DeterministicGuid.Create("goodshepherd.billing.incident", scope.TenantId, scope.ProviderCode,
-            scope.MerchantId, incident.OrderNo, (int)incident.Status, incident.StatusText ?? "", incident.Code ?? "", incident.Description ?? "");
-        if (incident.Id != expectedEventId)
+        if (incident.Id != IncidentId(incident))
             throw ContractGap();
         if (pendingIncident is not null)
             return;
