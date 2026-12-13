@@ -5,8 +5,8 @@
   "complexity": "L+",
   "risk": "high",
   "domain": "backend",
-  "currentPhase": "review",
-  "nextAction": "保全並提交已測試的 CR-A-012 基線與合批來源修正，之後持批次環境鎖執行 9 單合併 plan 的 apply、verify、LiveGS2 讀回與 after export",
+  "currentPhase": "implementation",
+  "nextAction": "續辦 F12 父 Action V2 離線證據與缺項核對，之後 fresh-plan 未完成變更單並完成 G5-1 及全方案守門",
   "createdAt": "2026-12-14T00:30:00+08:00",
   "branch": "gs2/lane-c"
 }
