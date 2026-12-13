@@ -45,3 +45,9 @@ CR-B-009／010 的 Published 快照 SHA-256 FAA4EBB5C45AD06BCF6FA09CA478C7116611
 2026-12-13 08:30 Asia/Taipei (UTC+08:00)｜G3-1 263e7774a 事件與封鎖日投影欄鍵離線 33／33，goodshepherd20 已發布結構唯讀 1／1。提醒派送另缺 new_reminderdispatch，來源授權與業務交易待驗。G2-3 70cf3ddaf 原操作必填 String(36) 與 Active 鍵原序共用驗證，離線 165／165。原小組及派送仍待 CR-B-015，同交易授權待接。外部雙模型審查因供應商額度不足未完成。
 
 2026-12-13 08:38 Asia/Taipei (UTC+08:00)｜R1 補完第 1 項 G1-7｜f597d72c6｜原 F9 與草稿校正至 SDK 已發布欄序，稽核鍵相符。選人離線 56／56、goodshepherd20 原決定結構唯讀 1／1。原決定交易與同 Channel 宮格仍待驗。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-13 11:14 Asia/Taipei (UTC+08:00)｜本機審查紀錄。G2-3 AddLaneB/F4 派送組合提交 08de6ac96 已有安全入口 Release 212／212 通過，TRX SHA-256 A1E77028C0FAC34A3E913E857F5E0B5EAF30372968561B51AB8D72A3AEC431BC。固定 goodshepherd20 組態驗證不代表已發布 outbox Lookup／Active key、派送 lifecycle authority 或 LiveGS2。外部雙模型審查因供應商額度不足未完成，未標示為通過。
+
+2026-12-13 11:24 Asia/Taipei (UTC+08:00)｜G2-1 實機回執檢核。安全入口 WP=G2-1 執行 2／2；AttendanceLiveTests 確認 8 次首寫、2 次原 envelope 重送、8 列讀回及 8 列／8 Contact 精確清理，`OperationPassed=true`、`CleanupPassed=true`。VerseSeedImporterLiveTests 讀回 500／500，`CreatedCount=0`。專用非平行 xUnit 集合使同工作包兩個持相同 D365 鎖的案例依序執行。TRX 0614DE867B6B36B1169BCD38C439C4E9D325AA1D71388EA319C1210F82C9772B；D365 lock 回讀不存在。這些回執不證明 Prayer／Proxy F6 權威或整包完成。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-13 11:24 Asia/Taipei (UTC+08:00)｜提交 dc74f00c1。先前序列化集合類型名稱觸發 CA1711，已改名為 `LiveGs2D365TestSuite` 並由安全入口複驗；離線定向 4／4、WP=G2-1 LiveGS2 2／2。測試回執核對簽到 8 首寫／2 原事件重送、8 列讀回、8 列與 Contact 清理完成；經文目錄 500／500 既存。原始碼三檔 UTF-8 無 BOM／CRLF／檔尾 CRLF，文件守門 3,412／0。外部雙模型審查因供應商額度不足未完成。
