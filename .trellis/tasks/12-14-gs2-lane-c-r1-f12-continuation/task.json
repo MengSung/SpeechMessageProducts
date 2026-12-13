@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "以本輪 Release TRX 逐項定位 13 個 F12 部署環境閘門，補齊正式外掛組合入口、權限、權威時鐘與同交易回滾證據；各項實機讀回前維持 F12 apply 關閉，再依已完成 CR-A-012 的讀回狀態續排其他未完成工作包",
+  "nextAction": "依封存證據重播 140／140 已通過，接續實作可信 F12 父外掛組合入口並完成現場執行權限、權威時鐘、同交易與回滾證據；封存回放不視為新的 D365 讀回，未取得現場證據前保持 apply 關閉",
   "createdAt": "2026-12-14T00:30:00+08:00",
   "branch": "gs2/lane-c"
 }
