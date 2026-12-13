@@ -21,6 +21,8 @@
   "children": [],
   "parent": null,
   "relatedFiles": [],
-  "notes": "",
-  "meta": {}
+  "notes": "2026-12-13 16:49 Asia/Taipei：Lookup 稽核補開候選與測試已完成，本輪未執行 D365 寫入。外部雙模型審查因供應商額度不足未完成。新核定狀態定義下，G1-8 維持已接、G1-0b 未接、G5-1 無自有 D365 表且已通知 Claude 核定。",
+  "meta": {},
+  "currentPhase": "implementation",
+  "nextAction": "以 fresh export 驗證本輪新建 Lookup 的補開資格，再執行逐項 Published 讀回與狀態更新"
 }

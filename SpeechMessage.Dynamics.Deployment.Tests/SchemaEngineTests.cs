@@ -5,7 +5,7 @@
  * 主要契約：每次寫入前before snapshot必須完整flush且檔案已關閉；只新增metadata，不Update/Delete既有資料，原account ID保持不變。
  * AddOptionValue只接受第四正式值及核定label，供新測試驗兩次冪等及既有label不變。
  * 具體斷言：四key、四日期及兩加密欄的SDK參數精確；定向publish一次，第二輪重新plan/apply完全零寫入且元件齊全。
- * 查閱欄依清冊分辨必填與選填，模擬選填被改必填、稽核遺失時，驗證不擴張原補開權限。
+ * 查閱欄依清冊分辨必填與選填，模擬新表及既有表新增選填Lookup、發布稽核遺失、選項RequiredLevel漂移與錯單，驗證補開只作用於本輪有原始CreateLookup證據的欄位。
  * 故障注入：plan竄改、舊證據同名、SDK原故障與未發布結構差異；失敗不覆寫before、不還原checkpoint、不刪既有元件。
  * 生命週期：Fixture擁有唯一Guid暫存目錄與合成Store；產品借用SDK，所有stream關閉後fixture才刪目錄。沒有真連線、credential或LINE。
  * Store以SDK實際請求建立下一次metadata回應，不從planner複製預期結果；SDK readonly屬性只在測試回應建構時設定。
@@ -82,8 +82,8 @@ public sealed class SchemaEngineTests
     [Theory]
     [InlineData(false, false, "normal")]
     [InlineData(false, false, "optional")]
-    [InlineData(false, false, "optional-required")]
     [InlineData(false, false, "optional-unaudited")]
+    [InlineData(false, false, "optional-required")]
     [InlineData(false, true, "normal")]
     [InlineData(true, false, "normal")]
     [InlineData(true, false, "other-order")]
@@ -105,7 +105,6 @@ public sealed class SchemaEngineTests
             table = table with { Fields = [.. table.Fields, optional] };
         }
         definition = definition with { Entities = [table] };
-        if (scenario == "other-order") definition = definition with { ChangeOrderId = "CR-B-015" };
         var catalog = OrganizationCatalog.LoadDefault();
         var service = new Store(fixture.Directory)
         {
@@ -121,20 +120,27 @@ public sealed class SchemaEngineTests
         });
         var engine = new SchemaDeploymentEngine(service, fixture.Directory, new Clock(), catalog.GetTest("goodshepherd20"), catalog);
         var plan = engine.Plan(definition, default);
+        if (scenario == "other-order") definition = definition with { ChangeOrderId = "CR-B-015" };
 
-        if (scenario is not ("normal" or "optional"))
+        if (scenario is not ("normal" or "optional" or "optional-unaudited"))
         {
             Assert.Throws<InvalidDataException>(() => engine.Apply(plan, definition, default));
             Assert.Equal(0, service.Publishes);
             Assert.Equal(scenario == "lost-update" ? 1 : 0, service.AuditUpdates);
             Assert.Equal(0, service.KeyCreates);
+            if (scenario == "other-order")
+            {
+                Assert.Equal(0, service.WriteCount);
+                Assert.False(File.Exists(Path.Combine(fixture.Directory, "before-metadata.json")));
+                return;
+            }
             Assert.True(File.Exists(Path.Combine(fixture.Directory, "before-metadata.json")));
             var attempted = service.WriteCount;
             Assert.Throws<InvalidDataException>(() => engine.Apply(plan, definition, default));
             Assert.Equal(attempted, service.WriteCount);
             var before = SchemaFiles.ReadBeforeSnapshot(Path.Combine(fixture.Directory, "before-metadata.json"));
             Assert.Throws<InvalidDataException>(() => engine.CompleteCreatedAudits(plan, before, definition, default));
-            Assert.Equal(attempted, service.WriteCount);
+            Assert.Equal(attempted + (scenario == "lost-update" ? 1 : 0), service.WriteCount);
             return;
         }
 
@@ -142,7 +148,7 @@ public sealed class SchemaEngineTests
         Assert.Equal(pendingKey ? 1 : 0, applied.PendingKeys.Count);
         Assert.Empty(applied.Operations);
         Assert.Equal(1, service.Publishes);
-        Assert.Equal(losesAudit ? 2 : 0, service.AuditUpdates);
+        Assert.Equal((losesAudit ? 2 : 0) + (scenario == "optional-unaudited" ? 1 : 0), service.AuditUpdates);
         if (losesAudit) Assert.True(service.PublishedLookupReads >= 4);
         Assert.Equal(0, service.Writes);
         Assert.Equal(new[] { "account", "contact", table.LogicalName }, service.PublishedEntities);
@@ -156,6 +162,97 @@ public sealed class SchemaEngineTests
         relationship.CascadeConfiguration.Delete = CascadeType.Cascade;
         Assert.Throws<InvalidDataException>(() => engine.Verify(definition, default));
         Assert.Equal(1, service.Publishes);
+    }
+
+    /// <summary>既有表新增選填Lookup時仍在Create後核對本輪Published欄位ID與原單plan；注入D365忽略Audit旗標，確認唯一Update只補開稽核且完整發布讀回通過。</summary>
+    [Fact]
+    public void ChangeOrderExistingTable_NewOptionalLookupAuditIsRepairedFromSamePlan()
+    {
+        using var fixture = new Fixture();
+        var source = SchemaFiles.LoadChangeOrder(Path.Combine(DeploymentCli.FindRepositoryRoot(), "d365", "schema",
+            "cr-b-014-prayer-proxy.schema.json"));
+        var proposed = source.Entities.Single(entity => entity.LogicalName == "new_gs2prayerwindow")
+            .Fields.Single(field => field.LogicalName == "new_contactid") with
+        {
+            LogicalName = "new_approvedcontactid", DisplayName = "核准聯絡人", Required = false
+        };
+        var definition = source with
+        {
+            Entities = [source.Entities.Single(entity => entity.LogicalName == "new_gs2prayerwindow") with
+            {
+                LogicalName = "contact", DisplayName = "聯絡人", PluralName = "聯絡人", IsNew = false,
+                PrimaryName = "fullname", Audit = false, OwnershipType = null, OptimisticConcurrency = null,
+                Fields = [proposed], Keys = []
+            }]
+        };
+        var catalog = OrganizationCatalog.LoadDefault();
+        var service = new Store(fixture.Directory)
+        {
+            OrganizationName = "goodshepherd20", OrganizationId = SchemaChangeOrderBatch.TestOrganizationId,
+            IgnoreLookupAudit = true
+        };
+        var publisher = Guid.NewGuid();
+        service.PublisherRows.Add(new Entity("publisher", publisher)
+        { ["uniquename"] = definition.Publisher, ["customizationprefix"] = definition.Prefix });
+        service.SolutionRows.Add(new Entity("solution", Guid.NewGuid())
+        {
+            ["uniquename"] = definition.Solution, ["ismanaged"] = false, ["publisherid"] = new EntityReference("publisher", publisher)
+        });
+        var engine = new SchemaDeploymentEngine(service, fixture.Directory, new Clock(), catalog.GetTest("goodshepherd20"), catalog);
+
+        var result = engine.Apply(engine.Plan(definition, default), definition, default);
+
+        Assert.Empty(result.Operations);
+        Assert.Equal(1, service.AuditUpdates);
+        Assert.Equal(1, service.Publishes);
+        Assert.True(service.Entities.Single(entity => entity.LogicalName == "contact").Attributes
+            .Single(field => field.LogicalName == "new_approvedcontactid").IsAuditEnabled.Value);
+        Assert.Empty(engine.Verify(definition, default).Operations);
+    }
+
+    /// <summary>Lookup補開後若原apply在Active鍵建立前失敗，原plan/before只授權補稽核並回傳仍核定的鍵操作；呼叫端須重新plan再完成鍵建立。</summary>
+    [Fact]
+    public void CompleteCreatedAudits_ChangeOrder_ReturnsRemainingAdditionsForFreshPlan()
+    {
+        using var fixture = new Fixture();
+        var definition = SchemaFiles.LoadChangeOrder(Path.Combine(DeploymentCli.FindRepositoryRoot(), "d365", "schema",
+            "cr-b-014-prayer-proxy.schema.json"));
+        var table = definition.Entities.Single(entity => entity.LogicalName == "new_gs2prayerwindow");
+        definition = definition with { Entities = [table] };
+        var catalog = OrganizationCatalog.LoadDefault();
+        var service = new Store(fixture.Directory)
+        {
+            OrganizationName = "goodshepherd20", OrganizationId = SchemaChangeOrderBatch.TestOrganizationId,
+            IgnoreLookupAudit = true, FailKeyCreate = true
+        };
+        var publisher = Guid.NewGuid();
+        service.PublisherRows.Add(new Entity("publisher", publisher)
+        { ["uniquename"] = definition.Publisher, ["customizationprefix"] = definition.Prefix });
+        service.SolutionRows.Add(new Entity("solution", Guid.NewGuid())
+        {
+            ["uniquename"] = definition.Solution, ["ismanaged"] = false, ["publisherid"] = new EntityReference("publisher", publisher)
+        });
+        var engine = new SchemaDeploymentEngine(service, fixture.Directory, new Clock(), catalog.GetTest("goodshepherd20"), catalog);
+        var before = SchemaMetadata.Read(service, catalog.GetTest("goodshepherd20"), default);
+        var approved = engine.Plan(definition, default);
+
+        Assert.Throws<InvalidOperationException>(() => engine.Apply(approved, definition, default));
+        service.FailKeyCreate = false;
+        service.Entities.Single(entity => entity.LogicalName == "new_gs2prayerwindow").Attributes
+            .Single(field => field.LogicalName == "new_contactid").IsAuditEnabled = new BooleanManagedProperty(false);
+
+        var continuation = engine.CompleteCreatedAudits(approved, before, definition, default);
+
+        Assert.Contains(continuation.Operations, operation => operation.Kind == "CreateKey" && operation.Entity == table.LogicalName);
+        Assert.Empty(service.Entities.Single(entity => entity.LogicalName == table.LogicalName).Keys);
+        Assert.True(service.Entities.Single(entity => entity.LogicalName == table.LogicalName).Attributes
+            .Single(field => field.LogicalName == "new_contactid").IsAuditEnabled.Value);
+        var continuationEngine = new SchemaDeploymentEngine(service, Path.Combine(fixture.Directory, "continuation"),
+            new Clock(), catalog.GetTest("goodshepherd20"), catalog);
+        var freshPlan = continuationEngine.Plan(definition, default);
+        Assert.Contains(freshPlan.Operations, operation => operation.Kind == "CreateKey" && operation.Entity == table.LogicalName);
+        Assert.Empty(continuationEngine.Apply(freshPlan, definition, default).Operations);
+        Assert.Single(service.Entities.Single(entity => entity.LogicalName == table.LogicalName).Keys);
     }
 
     /// <summary>plan竄改與來源schema漂移先拒絕，沒有backup就不可發任何寫入；診斷保留原I/O失敗。</summary>
@@ -428,6 +525,8 @@ public sealed class SchemaEngineTests
         internal bool PendingKey { get; set; }
         /// <summary>實機新表自動帶root0且Add子元件不額外列列；此開關讓獨立SDK替身重現該官方語意，不修改planner輸出。</summary>
         internal bool IncludeChildrenThroughRoot { get; set; }
+        /// <summary>僅供續辦回歸測試注入首次鍵建立明確失敗，證明補開稽核不會假稱Active鍵已完成。</summary>
+        internal bool FailKeyCreate { get; set; }
 
         /// <summary>建立publisher/solution是唯一允許的資料型message；任何其他實體Create都拒絕。</summary>
         public override Guid Create(Entity entity)
@@ -470,7 +569,7 @@ public sealed class SchemaEngineTests
                 return new RetrieveUnpublishedMultipleResponse
                 { Results = { ["EntityCollection"] = UiFormFetchTestAdapter.Wrap(query, page) } };
             }
-            if (request is RetrieveAttributeRequest { EntityLogicalName: "new_gs2prayerwindow" } attribute)
+            if (request is RetrieveAttributeRequest attribute && Entities.Any(entity => entity.LogicalName == attribute.EntityLogicalName))
             {
                 if (!attribute.RetrieveAsIfPublished)
                 {
@@ -589,6 +688,9 @@ public sealed class SchemaEngineTests
                 Assert.True(audit.Attribute.IsAuditEnabled.Value);
                 Assert.Null(audit.Attribute.IsSecured);
                 Assert.Null(audit.Attribute.RequiredLevel);
+                Assert.Null(Assert.IsType<LookupAttributeMetadata>(audit.Attribute).Targets);
+                Assert.Null(audit.Attribute.DisplayName);
+                Assert.Null(audit.Attribute.Description);
                 var field = Entities.Single(entity => entity.LogicalName == audit.EntityName).Attributes.Single(field => field.LogicalName == audit.Attribute.LogicalName);
                 Assert.Equal(field.MetadataId, audit.Attribute.MetadataId);
                 BeforeWrite();
@@ -609,6 +711,7 @@ public sealed class SchemaEngineTests
             }
             if (request is CreateEntityKeyRequest createKey)
             {
+                if (FailKeyCreate) throw new InvalidOperationException("synthetic-key-create-failure");
                 BeforeWrite(); Assert.Equal("SpeechMessageCore", createKey.SolutionUniqueName); KeyCreates++;
                 var key = createKey.EntityKey; key.MetadataId = Guid.NewGuid(); key.LogicalName = key.SchemaName;
                 SetResponse(key, "IsManaged", false);
@@ -676,8 +779,10 @@ public sealed class SchemaEngineTests
         /// <summary>每次SDK寫入前確認before snapshot已可完整讀取，證明stream已flush/close；原故障身份不包裝。</summary>
         private void BeforeWrite()
         {
-            var path = Assert.Single(System.IO.Directory.GetFiles(directory, "before-metadata.json", SearchOption.AllDirectories));
-            using (var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None)) Assert.True(file.Length > 0);
+            var paths = System.IO.Directory.GetFiles(directory, "before-metadata.json", SearchOption.AllDirectories);
+            Assert.NotEmpty(paths);
+            foreach (var path in paths)
+                using (var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None)) Assert.True(file.Length > 0);
             if (WriteFailure is { } failure) throw failure;
             WriteCount++;
         }
