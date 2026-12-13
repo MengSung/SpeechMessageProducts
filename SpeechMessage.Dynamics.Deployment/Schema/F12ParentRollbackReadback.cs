@@ -97,7 +97,7 @@ internal static class F12ParentRollbackReadback
     }
 
     /// <summary>沿用原核准案件的正整數標準版次與測試教會代碼形狀，不從名稱或其他案件推定身分。</summary>
-    private static bool ValidScope(ActionScope? scope) =>
+    internal static bool ValidScope(ActionScope? scope) =>
         scope is { TenantCode.Length: 4 } && scope.ApplicationId != Guid.Empty && scope.OperationId != Guid.Empty &&
         scope.TenantCode[0] == 'g' && scope.TenantCode.AsSpan(1).IndexOfAnyExceptInRange('0', '9') < 0 &&
         long.TryParse(scope.ApplicationVersion, NumberStyles.None, CultureInfo.InvariantCulture, out long version) &&
