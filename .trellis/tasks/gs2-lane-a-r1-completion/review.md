@@ -306,3 +306,9 @@ D12 的合成故障涵蓋傳輸未結束、試用升格、帳戶及帳期讀回�
 2026-12-13 09:37 Asia/Taipei (UTC+08:00)｜G4-1 7b75ab8d1，goodshepherd20 g201 同帳期競爭 LiveGS2 1／1。兩個寫入者、建立 1、重複鍵 1、重播 1、清理 1、殘留 0、銀行請求 0。
 
 2098-09 測試帳期 fc05c89b-6344-1557-80ed-8454185e104b。兩個租約讀空後同時提交，僅接受明確重複鍵，租約結束後查回原快照並核對隨機標記及版本。C:/ProgramData/SpeechMessage/evidence/gs2/G4-1/a-20261213/tests_net10.0_20261213093720.trx，SHA-256 658BBF9EA695627142FB83DF8306DA5AD306C90B20B5BC2496C8FCF110BBCD3B。D1 收件人授權、D8／D11、D12、銀行及 F4／F5 端到端仍待驗。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-13 09:44 Asia/Taipei (UTC+08:00)｜G4-4 1b31c2dc2，單次來源動作核對共同世代、名額與逐教會額度，離線 14／14。待 CR-A-017 快照表、來源動作、F8 與 LiveGS2，進行中。
+
+【暫定】CR-A-017 共同來源，併下次預檢。goodshepherd20 唯讀 new_GS2ReadDashboardSources 接受 PlatformId、DataBindingId 標準小寫 D 字串，執行端須驗平台權限、組織與現行綁定，在同一一致性邊界核對已預扣額度及可用名額。回傳 OrganizationId、PlatformId、DataBindingId 同格式，Generation 正數 D19，CapturedAtUtc UTC DateTime，Complete Boolean，SlotCount、QuotaCount Int32，Slots、Quotas 為完整未分頁 EntityCollection，分別限 1000 個可用 new_channelslot 原主鍵、20000 個 account 原主鍵含 Remaining 非負 D19。缺任一組或有重複主鍵即拒絕。
+
+安全入口 D365DashboardDataAuthorityTests，取消與錯誤均歸還租約，未連線。C:/ProgramData/SpeechMessage/evidence/gs2/G4-4/a-20261213/offline/tests_net10.0_20261213094354.trx，SHA-256 BC1A09CF08B2FC796B2D8BA84C913B1D6D4C9FA4DE2F17EB31814A7BA88C0816。外部雙模型審查因供應商額度不足未完成。
