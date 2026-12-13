@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：驗證 G2-4 的固定 goodshepherd20 祝福 schema gate 只讀 published metadata 並拒絕不完整權威。
 主要功能與流程：合成 WhoAmI 與 Contact／new_greetinglog／new_greetingdailycap metadata，覆蓋 UserLocal DateOnly、局部三態偏好、年度欄型、
-String(36) 原送出鍵、String(19) 版次、UserOwned／Audit、RowVersion、樂觀並行及兩把 Active 唯一鍵；故障注入欄位缺漏、錯型、非 Active key 與欄序漂移。
+String(36) 原送出鍵、String(19) 版次、UserOwned／Audit、RowVersion、樂觀並行及三把 Active 唯一鍵與日額度教會欄稽核；故障注入欄位缺漏、錯型、非 Active key 與欄序漂移。
 使用邊界與維護：所有 SDK 呼叫由單案 Moq service 及 lease 提供，不連線 D365、SQL、F4 或 LINE。每個 fixture
 斷言 RetrieveAsIfPublished=false、零 Create／Update 與 lease Dispose。即使 metadata 完整，偏好 ACL、教會政策、
 同意、角色、卡片、前一年已接受卡及額度／F5 權威仍須被列為阻斷，不能宣稱祝福可操作或實機已驗收。
@@ -66,6 +66,8 @@ public sealed class D365GreetingSchemaCapabilityTests
     [InlineData("dailycap-key")]
     [InlineData("delivery-level")]
     [InlineData("dailycap-level")]
+    [InlineData("dailycap-audit-off")]
+    [InlineData("dailycap-audit-missing")]
     public void IncompletePublishedSchema_FailsClosed(string mismatch)
     {
         var fixture = new Fixture(mismatch);
@@ -78,7 +80,7 @@ public sealed class D365GreetingSchemaCapabilityTests
         if (mismatch is "key" or "key-order" or "annual-field" or "delivery-field" or "delivery-key" or
             "delivery-date" or "delivery-level")
             Assert.False(readiness.AnnualLogSchemaReady);
-        if (mismatch is "dailycap-field" or "dailycap-key" or "dailycap-level")
+        if (mismatch.StartsWith("dailycap-", StringComparison.Ordinal))
             Assert.False(readiness.DailyCapSchemaReady);
         Assert.Equal(0, fixture.Writes);
         Assert.Equal(1, fixture.LeaseDisposals);
@@ -286,6 +288,10 @@ public sealed class D365GreetingSchemaCapabilityTests
                 },
                 Required(new StringAttributeMetadata { LogicalName = "new_policyversion", MaxLength = 19 })
             };
+            // 實體稽核已開啟仍可能漏掉教會欄。單獨注入關閉與未知，避免鍵建立後誤放行。
+            if (mismatch != "dailycap-audit-missing")
+                Set(fields.Single(field => field.LogicalName == "new_tenantid"),
+                    nameof(AttributeMetadata.IsAuditEnabled), new BooleanManagedProperty(mismatch != "dailycap-audit-off"));
             if (mismatch == "dailycap-level")
                 Set(fields.Single(field => field.LogicalName == "new_reservedcount"),
                     nameof(AttributeMetadata.RequiredLevel), new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.None));

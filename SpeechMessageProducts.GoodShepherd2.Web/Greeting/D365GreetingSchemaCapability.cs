@@ -3,7 +3,7 @@
 目的與定位：G2-4 生日與紀念日祝福的唯讀 D365 能力檢查，供資料 adapter 與 Host 判斷來源是否具備安全前置。
 主要功能與流程：只允許固定 goodshepherd20 組織，借用一個 Dataverse lease 驗 WhoAmI，再以
 RetrieveAsIfPublished=false 讀取 Contact、new_greetinglog 與 CR-B-016 候選日額度表 metadata。精確檢查 Contact 日期與三態偏好欄、
-年度意圖欄型、String(36) 原送出鍵、String(19) D19 政策版次、日額度 UserOwned／Audit／RowVersion、欄型及 Active 唯一鍵，回傳不含 SDK 物件的固定阻斷清單。
+年度意圖欄型、String(36) 原送出鍵、String(19) D19 政策版次、日額度教會欄稽核、UserOwned／Audit／RowVersion、欄型及 Active 唯一鍵，回傳不含 SDK 物件的固定阻斷清單。
 使用邊界與維護：本檔只讀結構，不讀或寫資料列、不送 LINE、不排 F4，也不證明角色、適用同意、教會政策、
 有效 Channel 綁定、偏好 ACL、正式卡片或前一年已接受卡權威。這些必要權威目前明確維持未就緒，呼叫端不得
 因 schema 通過而啟用功能。租約由共用 helper 在同步 SDK 返回後 fault／Dispose；本檔不保存身份、連線、快取或背景工作。
@@ -247,13 +247,15 @@ internal static class D365GreetingSchemaCapability
             blockers.Add($"new_greetingdailycap.{field} 必須是 String({length})");
     }
 
-    /// <summary>核對日額度教會 Lookup 唯一指向 Account。</summary>
+    /// <summary>核對日額度教會 Lookup 唯一指向 Account，實體層稽核無法代替欄位稽核。</summary>
     private static void RequireDailyCapLookup(EntityMetadata metadata, string field, string target,
         List<string> blockers)
     {
         var matches = metadata.Attributes?.Where(attribute => attribute.LogicalName == field).Take(2).ToArray();
         if (matches is not [LookupAttributeMetadata { Targets: { Length: 1 } targets }] || targets[0] != target)
             blockers.Add($"new_greetingdailycap.{field} 必須是 Lookup({target})");
+        else if (matches[0].IsAuditEnabled?.Value != true)
+            blockers.Add($"new_greetingdailycap.{field} 必須啟用 Audit");
     }
 
     /// <summary>缺欄、欄名重複或 metadata collection 無效均回 null 交由呼叫端 fail closed。</summary>
