@@ -154,9 +154,11 @@ public sealed class BillingTimelineTests
         Assert.Equal(BillingPaymentStatus.KnownRejected, await AtAsync(authority, timeline, second, BillingTimelineStage.Day12));
         Assert.Equal(BillingAccessStatus.Suspended, authority.Access.Status);
 
+        var suspendedVersion = authority.Access.Version;
         var payment = new ChargeService(authority, authority.Clock);
         await payment.ApplyCallbackAsync(authority.Scope, BillingCallbackGateTests.PaidEvidence(second.OrderNo, 100, "TWD"));
         Assert.Equal(BillingAccessStatus.Suspended, authority.Access.Status);
+        Assert.Equal(suspendedVersion + 1, authority.Access.Version);
         await payment.ApplyCallbackAsync(authority.Scope, BillingCallbackGateTests.PaidEvidence(first.OrderNo, 100, "TWD"));
         Assert.Equal(BillingAccessStatus.Active, authority.Access.Status);
         Assert.Equal(0, authority.Access.ConsecutiveUnpaid);

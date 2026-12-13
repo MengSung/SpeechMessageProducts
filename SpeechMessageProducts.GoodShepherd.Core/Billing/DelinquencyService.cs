@@ -71,9 +71,14 @@ public static class DelinquencyService
     internal static void RecoverIfCleared(IBillingTransaction transaction)
     {
         var current = transaction.ReadDelinquency();
-        if (current.Status == BillingAccessStatus.Active || transaction.HasUnpaidDelinquency())
+        if (current.Status == BillingAccessStatus.Active)
             return;
 
-        transaction.SaveDelinquency(current with { ConsecutiveUnpaid = 0, Status = BillingAccessStatus.Active, Version = checked(current.Version + 1) });
+        // 兩期同時補繳時，兩邊都可能看到另一期尚未入帳。部分清償也要競爭同一帳戶版本，
+        // 讓失敗的一方整筆回滾，重讀原單後才能依最新餘額決定是否解除暫停。
+        var next = current with { Version = checked(current.Version + 1) };
+        if (!transaction.HasUnpaidDelinquency())
+            next = next with { ConsecutiveUnpaid = 0, Status = BillingAccessStatus.Active };
+        transaction.SaveDelinquency(next);
     }
 }

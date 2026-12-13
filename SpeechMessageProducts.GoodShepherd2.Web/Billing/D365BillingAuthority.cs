@@ -51,7 +51,7 @@ internal sealed class BillingPersistenceContractException(string message) : Inva
 /// G4-1 的 Dataverse 交易候選。共用服務只允許固定測試組織與 JesusTest 商店設定進入，
 /// 實際欄位／key 讀回及 F4/F5 同交易能力確認前不支援任何持久寫入。
 /// </summary>
-internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEventOutbox, IBillingTimelineJobStore
+internal sealed class D365BillingAuthority : IBillingSettlementAuthority, IBillingPaidEventOutbox, IBillingTimelineJobStore
 {
     private const string Product = "GoodShepherd2";
     internal const string TimelineJobEntity = "new_gs2billingjob";
@@ -96,7 +96,14 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
     /// 直接拋出不含教會或商戶識別的固定契約例外，Helper 會 fault 並釋放 lease。
     /// </summary>
     public Task<T> ExecuteAsync<T>(BillingTenantScope scope, Func<IBillingTransaction, T> operation,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) => ExecuteCore(scope, operation, false, cancellationToken);
+
+    /// <summary>清償專用租約接受欠費與暫停，提交前另拒絕任何建單或排程新增操作。</summary>
+    public Task<T> ExecuteSettlementAsync<T>(BillingTenantScope scope, Func<IBillingTransaction, T> operation,
+        CancellationToken cancellationToken) => ExecuteCore(scope, operation, true, cancellationToken);
+
+    private Task<T> ExecuteCore<T>(BillingTenantScope scope, Func<IBillingTransaction, T> operation,
+        bool settlementOnly, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(operation);
         cancellationToken.ThrowIfCancellationRequested();
@@ -109,8 +116,8 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
         var result = GoodShepherd2SchedulingCrmLease.Execute(manager, deployment.OrganizationId, service =>
         {
             RequirePublishedTenantShape(service);
-            VerifyTenant(service, scope.TenantId);
-            var transaction = new D365BillingTransaction(service, scope, channelAuthority);
+            VerifyTenant(service, scope.TenantId, settlementOnly);
+            var transaction = new D365BillingTransaction(service, scope, channelAuthority, settlementOnly);
             var candidate = operation(transaction);
             transaction.Commit();
             return candidate;
@@ -132,7 +139,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
         var entry = GoodShepherd2SchedulingCrmLease.Execute(manager, deployment.OrganizationId, service =>
         {
             RequirePublishedTenantShape(service);
-            VerifyTenant(service, expected.TenantId);
+            VerifyTenant(service, expected.TenantId, allowSettlement: true);
             RequirePublishedPaidOutboxShape(service);
             RequirePublishedPaymentAttemptShape(service);
             RequirePublishedBillingPeriodShape(service);
@@ -154,7 +161,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
         GoodShepherd2SchedulingCrmLease.Execute(manager, deployment.OrganizationId, service =>
         {
             RequirePublishedTenantShape(service);
-            VerifyTenant(service, expected.TenantId);
+            VerifyTenant(service, expected.TenantId, allowSettlement: true);
             RequirePublishedPaidOutboxShape(service);
             RequirePublishedPaymentAttemptShape(service);
             RequirePublishedBillingPeriodShape(service);
@@ -229,7 +236,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
                 var intent = ReadTimelineIntent(service, row);
                 if (!seenIds.Add(intent.Id))
                     throw ContractGap();
-                VerifyTenant(service, intent.Scope.TenantId, allowDelinquentD12: intent.Stage == BillingTimelineStage.Day12);
+                VerifyTenant(service, intent.Scope.TenantId, allowSettlement: intent.Stage == BillingTimelineStage.Day12);
                 if (string.IsNullOrWhiteSpace(row.RowVersion) ||
                     row.GetAttributeValue<OptionSetValue>("new_status")?.Value is not
                         (TimelineJobPending or TimelineJobProcessing) ||
@@ -315,7 +322,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
                 ToUtc(expiresAt) <= nowUtc || string.IsNullOrWhiteSpace(row.RowVersion))
                 return null;
             var intent = ReadTimelineIntent(service, row);
-            VerifyTenant(service, intent.Scope.TenantId, allowDelinquentD12: intent.Stage == BillingTimelineStage.Day12);
+            VerifyTenant(service, intent.Scope.TenantId, allowSettlement: intent.Stage == BillingTimelineStage.Day12);
             return (BillingTimelineJobClaim?)new BillingTimelineJobClaim(intent, leaseOwner,
                 ToUtc(row.GetAttributeValue<DateTime>("new_leaseexpireson")),
                 row.GetAttributeValue<int>("new_retrycount"), row.RowVersion);
@@ -341,7 +348,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
                 !MatchesClaim(row, claim, nowUtc))
                 return false;
             VerifyTenant(service, claim.Intent.Scope.TenantId,
-                allowDelinquentD12: claim.Intent.Stage == BillingTimelineStage.Day12);
+                allowSettlement: claim.Intent.Stage == BillingTimelineStage.Day12);
             var target = new Entity(TimelineJobEntity, claim.Intent.Id) { RowVersion = claim.RowVersion };
             target["new_status"] = new OptionSetValue(TimelineJobCompleted);
             target["new_claimoperationid"] = null;
@@ -380,7 +387,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
                 !MatchesClaim(row, claim, nowUtc))
                 return false;
             VerifyTenant(service, claim.Intent.Scope.TenantId,
-                allowDelinquentD12: claim.Intent.Stage == BillingTimelineStage.Day12);
+                allowSettlement: claim.Intent.Stage == BillingTimelineStage.Day12);
             bool exhausted = claim.AttemptCount >= maximumAttempts;
             var target = new Entity(TimelineJobEntity, claim.Intent.Id) { RowVersion = claim.RowVersion };
             target["new_status"] = new OptionSetValue(exhausted ? TimelineJobRequiresReview : TimelineJobProcessing);
@@ -1166,7 +1173,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
     /// 驗固定 account 主鍵、產品、租戶／測試旗標及允許的生命週期。
     /// 授權仍由 endpoint／F4 在建立 scope 前取得，這項檢查不會將 GUID 升格為使用者權限。
     /// </summary>
-    internal static void VerifyTenant(IOrganizationService service, Guid tenantId, bool allowDelinquentD12 = false)
+    internal static void VerifyTenant(IOrganizationService service, Guid tenantId, bool allowSettlement = false)
     {
         var account = service.Retrieve("account", tenantId,
             new ColumnSet("new_product", "new_istenant", "new_istesttenant", "new_lifecyclestatus", "statecode"));
@@ -1176,14 +1183,14 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
             account.GetAttributeValue<OptionSetValue>("new_istesttenant")?.Value != Yes ||
             account.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0 ||
             !IsAllowedBillingLifecycle(account.GetAttributeValue<OptionSetValue>("new_lifecyclestatus")?.Value,
-                allowDelinquentD12))
+                allowSettlement))
             throw new InvalidOperationException("The billing tenant is not an active test tenant.");
     }
 
-    /// <summary>欠費與暫停只供已重建的 D12 durable job；一般帳務交易維持試用或啟用狀態。</summary>
-    private static bool IsAllowedBillingLifecycle(int? lifecycle, bool allowDelinquentD12) =>
+    /// <summary>欠費與暫停只供 D12 與原單清償；一般帳務交易維持試用或啟用狀態。</summary>
+    private static bool IsAllowedBillingLifecycle(int? lifecycle, bool allowSettlement) =>
         lifecycle is TrialLifecycle or ActiveLifecycle ||
-        allowDelinquentD12 && lifecycle is (DelinquentLifecycle or SuspendedLifecycle);
+        allowSettlement && lifecycle is (DelinquentLifecycle or SuspendedLifecycle);
 
     /// <summary>所有付款 outbox 租約建立前均限定到核定的 goodshepherd20 測試組織。</summary>
     private void RequireTestDeployment()
@@ -1223,6 +1230,11 @@ internal sealed class D365BillingTransaction : IBillingTransaction, IBillingSche
     private readonly BillingTenantScope scope;
     private readonly MenuJobChannelAuthority? channelAuthority;
     private readonly OrganizationRequestCollection requests = [];
+    private readonly bool settlementOnly;
+    private BillingOrder? originalOrder;
+    private BillingMonth? unpaidMonth;
+    private BillingDelinquencyState? savedState;
+    private UpdateRequest? accountUpdate;
     private Entity? delinquencyAccount;
     private BillingDelinquencyState? delinquency;
     private BillingCycleSnapshot? scheduledCycle;
@@ -1251,8 +1263,9 @@ internal sealed class D365BillingTransaction : IBillingTransaction, IBillingSche
     /// 建立由外層 authority 唯一持有的單次交易狀態。SDK 服務為借用資源，不會離開本次同步操作。
     /// </summary>
     public D365BillingTransaction(IOrganizationService service, BillingTenantScope scope,
-        MenuJobChannelAuthority? channelAuthority = null)
+        MenuJobChannelAuthority? channelAuthority = null, bool settlementOnly = false)
     {
+        this.settlementOnly = settlementOnly;
         this.service = service ?? throw new ArgumentNullException(nameof(service));
         this.scope = scope;
         this.channelAuthority = channelAuthority;
@@ -1271,6 +1284,8 @@ internal sealed class D365BillingTransaction : IBillingTransaction, IBillingSche
     {
         if (!IsOrderNumber(orderNo))
             throw new ArgumentException("A valid original merchant order is required.", nameof(orderNo));
+        if (originalOrder is { } original && original.OrderNo == orderNo)
+            return pendingPaidOrder ?? original;
         if (paymentAttempt is not null || billingPeriod is not null)
             throw new BillingPersistenceContractException("A billing transaction can read only one original order.");
 
@@ -1324,7 +1339,7 @@ internal sealed class D365BillingTransaction : IBillingTransaction, IBillingSche
             throw ContractGap();
         paymentAttempt = attempt;
         billingPeriod = period;
-        return new BillingOrder(periodId, scope, orderNo,
+        return originalOrder = new BillingOrder(periodId, scope, orderNo,
             new SpeechMessage.Localization.Money(amount, currency), version,
             attempt.GetAttributeValue<OptionSetValue>("new_outcome")!.Value switch
             {
@@ -1356,6 +1371,7 @@ internal sealed class D365BillingTransaction : IBillingTransaction, IBillingSche
         {
             if (order.BillId != cycle.Id || order.Due != cycle.Input.Due || row.RowVersion != billingPeriod?.RowVersion)
                 throw ContractGap();
+            scheduledCycle = cycle;
             return order;
         }
         if (row.GetAttributeValue<OptionSetValue>("new_periodstatus")?.Value != 100000000 ||
@@ -1444,14 +1460,25 @@ internal sealed class D365BillingTransaction : IBillingTransaction, IBillingSche
     /// </summary>
     internal void Commit()
     {
+        if (settlementOnly && (attemptCreate is not null || pendingCycle is not null || timelineMarkerStaged ||
+            stagedOrder is not null || stagedTimelineJobs.Count != 0))
+            throw ContractGap();
         if (stagedOrder is not null && (attemptCreate is null || requests.Count != 2 || requests[1] != attemptCreate))
             throw ContractGap();
+        if (unpaidMonth.HasValue && !savedState.HasValue)
+            throw ContractGap();
+        // 補繳與 D12 可各評估一次，最後才附上唯一帳戶 CAS，保留全部既有付款及事件請求。
+        if (accountUpdate is not null)
+            requests.Add(accountUpdate);
         if (requests.Count == 0)
             return;
+        int paymentWrites = requests.Count - (savedState.HasValue ? 1 : 0) - (unpaidMonth.HasValue ? 1 : 0);
+        bool isReviewCommit = savedState.HasValue && paymentWrites == 0 &&
+            (unpaidMonth.HasValue || originalOrder?.Status == BillingPaymentStatus.Paid);
         bool isPaidEventCommit = pendingPaidEvent is not null && pendingCycle is null &&
-            requests.Count == 3 && billingPeriodUpdate is not null;
+            paymentWrites == 3 && billingPeriodUpdate is not null;
         bool isRejectionCommit = pendingIncident?.Status == BillingPaymentStatus.KnownRejected &&
-            requests.Count == 1 && requests[0] is UpdateRequest && pendingPaidOrder is null;
+            paymentWrites == 1 && requests[0] is UpdateRequest && pendingPaidOrder is null;
         bool isIncidentCommit = pendingIncident is not null && pendingPaidEvent is null && pendingCycle is null &&
             pendingPaidOrder is null && !timelineMarkerStaged && incidentCreateRequest is not null && requests.Count == 1;
         bool isTimelineOpenCommit = pendingPaidEvent is null && pendingPaidOrder is null && timelineMarkerStaged &&
@@ -1461,13 +1488,32 @@ internal sealed class D365BillingTransaction : IBillingTransaction, IBillingSche
              cycleCreateRequest is null && timelineMarkerUpdate is not null);
         bool isCycleCreateCommit = pendingPaidEvent is null && pendingCycle is not null &&
             cycleCreateRequest is not null && timelineCycleId == Guid.Empty && requests.Count == 1;
-        if (attemptCreate is null && !isPaidEventCommit && !isCycleCreateCommit && !isTimelineOpenCommit && !isIncidentCommit && !isRejectionCommit)
+        if (!isReviewCommit && attemptCreate is null && !isPaidEventCommit && !isCycleCreateCommit && !isTimelineOpenCommit && !isIncidentCommit && !isRejectionCommit)
             throw ContractGap();
 
         if (service.Execute(new ExecuteTransactionRequest { Requests = requests, ReturnResponses = false })
             is not ExecuteTransactionResponse)
             throw new BillingPersistenceContractException("The billing authority transaction was not committed.");
 
+        if (savedState is { } expectedState)
+        {
+            var check = new D365BillingTransaction(service, scope);
+            if (check.ReadDelinquency() != expectedState ||
+                unpaidMonth.HasValue && !check.HasUnpaidDelinquency(unpaidMonth))
+                throw ContractGap();
+            if (unpaidMonth.HasValue)
+            {
+                var original = originalOrder!.Value;
+                var expected = original with { Version = checked(original.Version + 1), Status = BillingPaymentStatus.KnownRejected };
+                if (check.FindOrder(original.OrderNo) != expected || check.paymentAttempt?.Id != paymentAttempt?.Id ||
+                    check.billingPeriod?.GetAttributeValue<OptionSetValue>("new_periodstatus")?.Value != 100000003)
+                    throw ContractGap();
+                VerifyRejection(check.paymentAttempt!, pendingIncident!.Value);
+                return;
+            }
+            if (isReviewCommit)
+                return;
+        }
         if (attemptCreate is not null && scheduledCycle is { } cycle)
         {
             var verifier = new D365BillingTransaction(service, scope);
@@ -1897,6 +1943,8 @@ internal sealed class D365BillingTransaction : IBillingTransaction, IBillingSche
     /// </summary>
     public IReadOnlyList<BillingContact> ReadBillingContacts()
     {
+        if (settlementOnly)
+            throw ContractGap();
         RequirePublishedBillingContactShape(service);
         var channelSnapshot = channelAuthority?.ReadCurrentSnapshot(service, Scope.TenantId, CancellationToken.None);
         var query = new QueryExpression("new_billingcontact")
@@ -2144,14 +2192,32 @@ internal sealed class D365BillingTransaction : IBillingTransaction, IBillingSche
         return D365BillingAuthority.ToUtc(started) <= end && end <= now;
     }
 
-    /// <summary>週期狀態與欠費帳戶投影尚無同交易的列版本契約。</summary>
-    public void MarkUnpaidPeriod(BillingMonth period, Guid billId) => throw ContractGap();
+    /// <summary>只接受有當次已驗拒絕、同序傳輸確已結束、已開帳的原案。欠費與帳戶更新須一起提交。</summary>
+    public void MarkUnpaidPeriod(BillingMonth period, Guid billId)
+    {
+        if (delinquencyAccount is null || unpaidMonth.HasValue || pendingPaidOrder.HasValue ||
+            scheduledCycle is not { } cycle || cycle.Input.Period != period || cycle.Id != billId ||
+            originalOrder is not { } order || pendingIncident?.Status != BillingPaymentStatus.KnownRejected ||
+            billingPeriod?.GetAttributeValue<OptionSetValue>("new_periodstatus")?.Value != 100000001 ||
+            !IsAttemptTransportClosed(billId, order.Attempts))
+            throw ContractGap();
+        unpaidMonth = period;
+        var target = new Entity("new_billingperiod", billId)
+        {
+            RowVersion = billingPeriod.RowVersion,
+            ["new_periodstatus"] = new OptionSetValue(100000003),
+            ["new_businessversion"] = D365BillingAuthority.FormatD19(checked(order.Version + 1))
+        };
+        requests.Add(new UpdateRequest { Target = target, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches });
+    }
 
     /// <summary>限同教會查一筆欠費或暫停帳期。當次交易已入帳者從查詢排除，其他月份仍阻止解除暫停。</summary>
     public bool HasUnpaidDelinquency(BillingMonth? period = null)
     {
         if (delinquencyAccount is null)
             throw ContractGap();
+        if (unpaidMonth.HasValue && (period is null || unpaidMonth == period))
+            return true;
         EnsureBillingCycleShape();
         var query = new QueryExpression("new_billingperiod")
         {
@@ -2225,8 +2291,44 @@ internal sealed class D365BillingTransaction : IBillingTransaction, IBillingSche
         return delinquency.Value;
     }
 
-    /// <summary>欠費狀態更新缺 F4／account 共用 CAS 交易證據。</summary>
-    public void SaveDelinquency(BillingDelinquencyState state) => throw ContractGap();
+    /// <summary>
+    /// 同一筆帳戶 CAS 序列化不同月份的欠費與清償。補繳及當月 D12 同時發生時只更新一次，
+    /// 後續判斷沿用本交易暫存世代。試用中的教會不能經欠費流程升格為正式啟用。
+    /// </summary>
+    public void SaveDelinquency(BillingDelinquencyState state)
+    {
+        if (delinquency is not { } current || delinquencyAccount is null || state.LastReviewed is not { } month ||
+            state.Version != checked(current.Version + 1) || state.ConsecutiveUnpaid is < 0 or > 2 ||
+            originalOrder is not { } original || unpaidMonth.HasValue && month != unpaidMonth ||
+            !unpaidMonth.HasValue && (pendingPaidOrder ?? original).Status != BillingPaymentStatus.Paid ||
+            current.LastReviewed is { } last && (month.Year, month.Month).CompareTo((last.Year, last.Month)) < 0)
+            throw ContractGap();
+        if (state.Status == BillingAccessStatus.Delinquent && (current.Status == BillingAccessStatus.Suspended ||
+                state.ConsecutiveUnpaid == 2) ||
+            state.Status == BillingAccessStatus.Active && (state.ConsecutiveUnpaid != 0 || HasUnpaidDelinquency()))
+            throw ContractGap();
+        var lifecycle = state.Status switch
+        {
+            BillingAccessStatus.Active => 100000003,
+            BillingAccessStatus.Delinquent => 100000007,
+            BillingAccessStatus.Suspended when current.Status == BillingAccessStatus.Suspended ||
+                state.ConsecutiveUnpaid == 2 => 100000008,
+            _ => throw ContractGap()
+        };
+        if (delinquencyAccount.GetAttributeValue<OptionSetValue>("new_lifecyclestatus")?.Value == 100000002)
+            throw ContractGap();
+        var target = new Entity("account", scope.TenantId)
+        {
+            RowVersion = delinquencyAccount.RowVersion,
+            ["new_lifecyclestatus"] = new OptionSetValue(lifecycle),
+            ["new_lastdelinquencyperiod"] = FormattableString.Invariant($"{month.Year:D4}-{month.Month:D2}"),
+            ["new_consecutivedelinquency"] = state.ConsecutiveUnpaid,
+            ["new_delinquencyversion"] = D365BillingAuthority.FormatD19(state.Version)
+        };
+        accountUpdate = new UpdateRequest { Target = target, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches };
+        savedState = state;
+        delinquency = state;
+    }
 
     /// <summary>產生不含資料列、商戶或教會識別的固定診斷例外。</summary>
     private static BillingPersistenceContractException ContractGap() =>
@@ -2260,7 +2362,7 @@ internal sealed class D365BillingOrderQuery(IBillingAuthority? authority = null,
             endpoint.DnsSafeHost != "sandbox.sinopac.com")
             return unknown;
 
-        var original = await authority.ExecuteAsync(scope, transaction =>
+        var original = await authority.ExecuteSettlementAsync(scope, transaction =>
         {
             if (transaction.Scope != scope)
                 throw new BillingPersistenceContractException("Billing query scope mismatch.");

@@ -131,6 +131,25 @@ public interface IBillingAuthority
     Task<T> ExecuteAsync<T>(BillingTenantScope scope, Func<IBillingTransaction, T> operation, CancellationToken cancellationToken);
 }
 
+/// <summary>僅供原單清償與 D12 查證使用。實作仍須限制同一測試教會、商店，拒絕開帳或建立扣款。</summary>
+public interface IBillingSettlementAuthority : IBillingAuthority
+{
+    /// <summary>在單次租約內核對既有原單與欠費狀態，正常或例外離開後均由資料端歸還租約。</summary>
+    Task<T> ExecuteSettlementAsync<T>(BillingTenantScope scope, Func<IBillingTransaction, T> operation,
+        CancellationToken cancellationToken);
+}
+
+/// <summary>依服務端作業選擇交易入口。未提供清償能力的權威沿用原本的生命週期限制。</summary>
+public static class BillingSettlement
+{
+    /// <summary>查詢及已驗簽回呼只清償原單。排程中只有 D12 可共用此權限。</summary>
+    public static Task<T> ExecuteSettlementAsync<T>(this IBillingAuthority authority, BillingTenantScope scope,
+        Func<IBillingTransaction, T> operation, CancellationToken cancellationToken, BillingTimelineStage? stage = null) =>
+        (stage is null or BillingTimelineStage.Day12) && authority is IBillingSettlementAuthority settlement
+            ? settlement.ExecuteSettlementAsync(scope, operation, cancellationToken)
+            : authority.ExecuteAsync(scope, operation, cancellationToken);
+}
+
 /// <summary>
 /// 只有排程持有已開帳的完整快照。付款嘗試尚不存在時，交易可依原帳期準備首次意圖，
 /// 一般回呼與銀行查詢沿用原單介面，不能憑外部訂單號建立付款。

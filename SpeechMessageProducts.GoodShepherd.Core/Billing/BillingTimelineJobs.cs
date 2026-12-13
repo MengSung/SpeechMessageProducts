@@ -140,14 +140,14 @@ public sealed class BillingTimelineJobs
             BillingTimelineStage.Day11 or BillingTimelineStage.Day12))
             throw new ArgumentException("Invalid billing job.");
 
-        var cycle = await authority.ExecuteAsync(scope, transaction =>
+        var cycle = await authority.ExecuteSettlementAsync(scope, transaction =>
         {
             ChargeService.ValidateScope(transaction, scope);
             var stored = transaction.FindCycle(cycleId) ?? throw new InvalidOperationException("The billing job has no matching cycle.");
             stored.Validate(scope, cycleId);
             EnsureDue(stored.Input, stage);
             return stored;
-        }, cancellationToken).ConfigureAwait(false);
+        }, cancellationToken, stage).ConfigureAwait(false);
 
         return await attempts.ProcessAsync(scope, cycle, stage, DueAt(cycle.Input, BillingTimelineStage.Day12),
             cancellationToken).ConfigureAwait(false);

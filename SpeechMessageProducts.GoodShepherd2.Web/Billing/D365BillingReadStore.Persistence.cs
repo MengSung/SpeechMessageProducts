@@ -93,7 +93,7 @@ internal sealed partial class D365BillingReadStore
         return GoodShepherd2SchedulingCrmLease.Execute<(BillingReadModel?, VirtualAccountReadback?)>(manager, deployment.OrganizationId, service =>
         {
             D365BillingAuthority.RequirePublishedTenantShape(service);
-            D365BillingAuthority.VerifyTenant(service, actor.TenantId);
+            D365BillingAuthority.VerifyTenant(service, actor.TenantId, allowSettlement: includeAccount && billId.HasValue);
             D365BillingTransaction.RequirePublishedBillingContactShape(service);
             D365BillingAuthority.RequirePublishedBillingPeriodShape(service);
             D365BillingAuthority.RequirePublishedPaymentAttemptShape(service);

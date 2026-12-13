@@ -2077,6 +2077,125 @@ public sealed class D365BillingAuthorityTests
         sdk.Verify(s => s.Execute(It.IsAny<ExecuteTransactionRequest>()), Times.Never);
     }
 
+    /// <summary>
+    /// 模擬欠費、暫停及無關生命週期。一般入口一律拒絕，清償入口只准前兩者，
+    /// 並核對每次借用都歸還，未因權限拒絕保留 SDK 租約。
+    /// </summary>
+    [Theory]
+    [InlineData(100000007, true)]
+    [InlineData(100000008, true)]
+    [InlineData(100000005, false)]
+    public async Task Delinquency_SettlementScopeIsSeparate(int lifecycle, bool allowed)
+    {
+        var account = TestAccount();
+        account["new_lifecyclestatus"] = new OptionSetValue(lifecycle);
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(s => s.Execute(It.IsAny<WhoAmIRequest>())).Returns(Identity());
+        sdk.Setup(s => s.Execute(It.Is<RetrieveEntityRequest>(r => r.LogicalName == "account"))).Returns(TenantMetadata());
+        sdk.Setup(s => s.Retrieve("account", Church, It.IsAny<ColumnSet>())).Returns(account);
+        var lease = new Mock<IClientLease>(MockBehavior.Strict);
+        lease.SetupGet(l => l.Service).Returns(sdk.Object);
+        lease.Setup(l => l.MarkFaulted());
+        lease.Setup(l => l.Dispose());
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        manager.Setup(m => m.Acquire(It.IsAny<CancellationToken>())).Returns(lease.Object);
+        var authority = CreateAuthority(manager.Object, Organization);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            authority.ExecuteAsync(Scope(), _ => true, CancellationToken.None));
+        if (allowed)
+            Assert.Equal(Scope(), await authority.ExecuteSettlementAsync(Scope(), tx => tx.Scope, CancellationToken.None));
+        else
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                authority.ExecuteSettlementAsync(Scope(), _ => true, CancellationToken.None));
+        lease.Verify(l => l.Dispose(), Times.Exactly(2));
+        sdk.Verify(s => s.Execute(It.IsAny<ExecuteTransactionRequest>()), Times.Never);
+    }
+
+    /// <summary>以合成原單證明 D12 同時更新拒絕、帳期與帳戶。缺傳輸結束或帳戶回讀漂移時，禁止發布完成結果。</summary>
+    [Theory]
+    [InlineData("valid")]
+    [InlineData("open")]
+    [InlineData("trial")]
+    [InlineData("period-drift")]
+    [InlineData("drift")]
+    public void Delinquency_AtomicRejectionAndAccountCas(string fault)
+    {
+        var cycle = Cycle();
+        var period = BillingCycleEntity(cycle, true);
+        period["new_periodstatus"] = new OptionSetValue(100000001);
+        var account = TestAccount();
+        account.RowVersion = "account-7";
+        if (fault == "trial")
+            account["new_lifecyclestatus"] = new OptionSetValue(100000002);
+        var message = new BillingPaidEvent(Guid.NewGuid(), Church, cycle.Id, cycle.OrderNo, 100m, "TWD", DateTimeOffset.UtcNow);
+        var attempt = PaidAttemptForTransaction(message, Guid.NewGuid());
+        attempt["new_transportstate"] = new OptionSetValue(fault == "open" ? 100000001 : 100000002);
+        attempt["new_attemptedon"] = DateTime.UtcNow.AddMinutes(-10);
+        attempt["new_transportclosedon"] = DateTime.UtcNow.AddMinutes(-1);
+        var incident = new BillingIncident(DeterministicGuid.Create("goodshepherd.billing.incident", Church, "Sinopac", "JesusTest",
+            cycle.OrderNo, (int)BillingPaymentStatus.KnownRejected, "F", "R01", "合成拒絕"), Church,
+            cycle.OrderNo, BillingPaymentStatus.KnownRejected, "F", "R01", "合成拒絕");
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(s => s.Execute(It.Is<RetrieveEntityRequest>(r => r.LogicalName == "account"))).Returns(TenantMetadata());
+        sdk.Setup(s => s.Execute(It.Is<RetrieveEntityRequest>(r => r.LogicalName == "new_paymentattempt")))
+            .Returns(PaymentAttemptMetadataForTransaction());
+        sdk.Setup(s => s.Execute(It.Is<RetrieveEntityRequest>(r => r.LogicalName == "new_billingperiod")))
+            .Returns(BillingCycleMetadataForTransaction());
+        sdk.Setup(s => s.RetrieveMultiple(It.IsAny<QueryBase>())).Returns<QueryBase>(q =>
+            new EntityCollection([((QueryExpression)q).EntityName == "new_paymentattempt" ? attempt : period]));
+        sdk.Setup(s => s.Retrieve("account", Church, It.IsAny<ColumnSet>())).Returns(account);
+        sdk.Setup(s => s.Retrieve("new_paymentattempt", attempt.Id, It.IsAny<ColumnSet>())).Returns(attempt);
+        sdk.Setup(s => s.Retrieve("new_billingperiod", cycle.Id, It.IsAny<ColumnSet>())).Returns(period);
+        sdk.Setup(s => s.Execute(It.IsAny<ExecuteTransactionRequest>())).Returns<OrganizationRequest>(request =>
+        {
+            var writes = ((ExecuteTransactionRequest)request).Requests;
+            Entity[] expected = [attempt, period, account];
+            Assert.Equal(expected.Length, writes.Count);
+            for (int i = 0; i < expected.Length; i++)
+            {
+                var update = Assert.IsType<UpdateRequest>(writes[i]);
+                Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, update.ConcurrencyBehavior);
+                Assert.Equal(expected[i].Id, update.Target.Id);
+                Assert.Equal(expected[i].RowVersion, update.Target.RowVersion);
+                foreach (var field in update.Target.Attributes)
+                    expected[i][field.Key] = field.Value;
+            }
+            if (fault == "period-drift")
+                period["new_businessversion"] = "0000000000000000001";
+            if (fault == "drift")
+                account["new_consecutivedelinquency"] = 0;
+            return new ExecuteTransactionResponse();
+        });
+        var tx = new D365BillingTransaction(sdk.Object, Scope());
+        var original = tx.FindScheduledOrder(cycle);
+        tx.RecordIncident(incident, false);
+        Assert.Equal(0, tx.ReadDelinquency().Version);
+        Assert.Equal(original, tx.FindOrder(cycle.OrderNo));
+        if (fault == "open")
+        {
+            Assert.Throws<BillingPersistenceContractException>(() => tx.MarkUnpaidPeriod(cycle.Input.Period, cycle.Id));
+            sdk.Verify(s => s.Execute(It.IsAny<ExecuteTransactionRequest>()), Times.Never);
+            return;
+        }
+        tx.MarkUnpaidPeriod(cycle.Input.Period, cycle.Id);
+        Assert.True(tx.HasUnpaidDelinquency());
+        var state = new BillingDelinquencyState(cycle.Input.Period, 1, 1, BillingAccessStatus.Delinquent);
+        if (fault == "trial")
+        {
+            Assert.Throws<BillingPersistenceContractException>(() => tx.SaveDelinquency(state));
+            sdk.Verify(s => s.Execute(It.IsAny<ExecuteTransactionRequest>()), Times.Never);
+            return;
+        }
+        tx.SaveDelinquency(state);
+        if (fault is "drift" or "period-drift")
+            Assert.Throws<BillingPersistenceContractException>(tx.Commit);
+        else
+            tx.Commit();
+        Assert.Equal(100000003, period.GetAttributeValue<OptionSetValue>("new_periodstatus").Value);
+        Assert.Equal(100000007, account.GetAttributeValue<OptionSetValue>("new_lifecyclestatus").Value);
+        sdk.Verify(s => s.Execute(It.IsAny<ExecuteTransactionRequest>()), Times.Once);
+    }
+
     /// <summary>合成候選月帳期，金額與幣別只由 Core 輸入提供，不由本 adapter 計價。</summary>
     private static BillingCycleSnapshot Cycle()
     {

@@ -61,7 +61,7 @@ public sealed class PaymentAttemptService
     internal async Task<BillingPaymentStatus> ProcessAsync(BillingTenantScope scope, BillingCycleSnapshot cycle,
         BillingTimelineStage stage, DateTimeOffset chargeCutoffUtc, CancellationToken cancellationToken)
     {
-        var before = await authority.ExecuteAsync(scope, transaction =>
+        var before = await authority.ExecuteSettlementAsync(scope, transaction =>
         {
             var order = ReadOrder(transaction, scope, cycle);
             if (stage == BillingTimelineStage.Day12 && order.Status == BillingPaymentStatus.Paid)
@@ -72,7 +72,7 @@ public sealed class PaymentAttemptService
                 Stage(transaction, order, stage, chargeCutoffUtc);
             return (Order: order, CanReconcile: order.Attempts > 0 &&
                 transaction.IsAttemptTransportClosed(order.BillId, order.Attempts));
-        }, cancellationToken).ConfigureAwait(false);
+        }, cancellationToken, stage).ConfigureAwait(false);
 
         if (stage == BillingTimelineStage.Day5 || before.Order.Status == BillingPaymentStatus.Paid ||
             (stage == BillingTimelineStage.Day12 && before.Order.Attempts == 0))
@@ -83,7 +83,7 @@ public sealed class PaymentAttemptService
             !ChargeService.IsExplicitCurrency(evidence.Currency) || !string.Equals(evidence.OrderNo, before.Order.OrderNo, StringComparison.Ordinal))
             return BillingPaymentStatus.Unknown;
 
-        return await authority.ExecuteAsync(scope, transaction =>
+        return await authority.ExecuteSettlementAsync(scope, transaction =>
         {
             var current = ReadOrder(transaction, scope, cycle);
             if (current.Version != before.Order.Version)
@@ -119,7 +119,7 @@ public sealed class PaymentAttemptService
                 Stage(transaction, current, stage, chargeCutoffUtc);
             }
             return result;
-        }, cancellationToken).ConfigureAwait(false);
+        }, cancellationToken, stage).ConfigureAwait(false);
     }
 
     /// <summary>同交易讀案單及精確嚴格比較原商戶訂單識別與應收主鍵。</summary>

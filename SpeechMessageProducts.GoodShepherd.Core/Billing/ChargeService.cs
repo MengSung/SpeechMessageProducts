@@ -38,7 +38,7 @@ public sealed class ChargeService
             evidence.Outcome == BillingProviderOutcome.Paid && evidence.Amount is null)
             return Task.FromResult(BillingPaymentStatus.Unknown);
 
-        return authority.ExecuteAsync(scope, transaction =>
+        return authority.ExecuteSettlementAsync(scope, transaction =>
         {
             ValidateScope(transaction, scope);
             return ApplyVerified(transaction, scope, evidence, clock, transaction.FindOrder(evidence.OrderNo));
