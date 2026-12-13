@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "依封存證據重播 140／140 已通過，接續實作可信 F12 父外掛組合入口並完成現場執行權限、權威時鐘、同交易與回滾證據；封存回放不視為新的 D365 讀回，未取得現場證據前保持 apply 關閉",
+  "nextAction": "先以新鮮 Published export 對所有未套用變更單做一次全量離線 plan 預檢，彙整共通工具與前置缺口；再續 F12 父 Action V2 現場證據缺口及依佇列合批 apply／verify／LiveGS2",
   "createdAt": "2026-12-14T00:30:00+08:00",
   "branch": "gs2/lane-c"
 }
