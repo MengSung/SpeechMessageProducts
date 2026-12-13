@@ -75,6 +75,37 @@ public sealed class PublishedContractLiveTests(ITestOutputHelper output)
             return true;
         }, token));
 
+    /// <summary>只讀原任務鍵序與牧養節點關聯。記錄欄位稽核狀態，派送帳本另驗，避免混用不同批次的結果。</summary>
+    [Fact, Trait("WP", "G2-3-CR015-Group")]
+    public Task OriginalGroup() => VerifyAsync((manager, token) =>
+        GoodShepherd2SchedulingCrmLease.Execute(manager, Organization, sdk =>
+        {
+            var response = (RetrieveEntityResponse)sdk.Execute(new RetrieveEntityRequest
+            {
+                LogicalName = "new_caretask",
+                EntityFilters = EntityFilters.Entity | EntityFilters.Attributes | EntityFilters.Relationships,
+                RetrieveAsIfPublished = false
+            });
+            var task = response.EntityMetadata;
+            Assert.Equal("new_caretask", task.LogicalName);
+            var key = task.Keys.Single(item => item.LogicalName == "new_ak_caretask");
+            output.WriteLine("Published {0} {1}", key.EntityKeyIndexStatus, string.Join(",", key.KeyAttributes));
+            var field = Assert.IsType<LookupAttributeMetadata>(task.Attributes.Single(item =>
+                item.LogicalName == "new_originalgroupid"));
+            var relationship = task.ManyToOneRelationships.Single(item => item.ReferencingAttribute == field.LogicalName);
+            output.WriteLine("Audit={0} Delete={1} Merge={2}", field.IsAuditEnabled?.Value,
+                relationship.CascadeConfiguration.Delete, relationship.CascadeConfiguration.Merge);
+            Assert.True(field.Targets is ["new_pastoralnode"]);
+            Assert.Equal(AttributeRequiredLevel.None, field.RequiredLevel.Value);
+            Assert.Equal("new_pastoralnode", relationship.ReferencedEntity);
+            Assert.Equal(CascadeType.Restrict, relationship.CascadeConfiguration.Delete);
+            Assert.Equal(CascadeType.NoCascade, relationship.CascadeConfiguration.Merge);
+            Assert.Equal(EntityKeyIndexStatus.Active, key.EntityKeyIndexStatus);
+            Assert.True(key.KeyAttributes is ["new_contactid", "new_reason", "new_tenantid", "new_triggerweek"]);
+            Assert.True(D365CareSchemaCapability.HasActiveTaskKey(task));
+            return true;
+        }, token));
+
     /// <summary>分開判讀本人偏好與年度、每日額度，後兩者若未齊，仍應保留原拒絕條件。</summary>
     [Fact, Trait("WP", "G2-4-CR004")]
     public Task GreetingPreference() => VerifyAsync((manager, token) =>

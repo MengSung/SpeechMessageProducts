@@ -281,7 +281,7 @@ public sealed class D365CareTaskTransactionsTests
             });
             Set(metadata, nameof(EntityMetadata.Keys), new[]
             {
-                Key("new_ak_caretask", "new_tenantid", "new_contactid", "new_reason", "new_triggerweek")
+                Key("new_ak_caretask", "new_contactid", "new_reason", "new_tenantid", "new_triggerweek")
             });
             return metadata;
         }
