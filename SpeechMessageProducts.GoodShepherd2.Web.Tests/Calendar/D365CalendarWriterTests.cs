@@ -3,7 +3,7 @@
 目的與定位：驗證 G3-1 D365 行事曆事件及無法服事日 writer 候選。
 主要流程：以合成 IOrganizationService 回放固定組織 WhoAmI 和兩個投影表的 Published metadata 請求，再確認 Phase 11 欄鍵缺件時兩個 writer 都拒絕。
 使用邊界與維護：不連線 D365、F4、F5、SQL 或 LINE。合成 SDK 不代表正式 metadata 已發布。
-每個案例獨立擁有 mock 與 lease。決定性斷言是只讀事件與封鎖日 metadata、零資料列查詢／寫入、lease fault 及 Dispose 各一次。沒有正式來源、版本、受眾及同交易授權 owner 時不得建立成功結果。無背景工作或跨案例狀態。
+每個案例獨立擁有 mock 與 lease。決定性斷言是只讀事件與封鎖日 metadata、缺 fence 時 Forbidden 且零 SDK 呼叫、零資料列查詢／寫入、lease fault 及 Dispose 各一次。沒有正式來源、版本、受眾及同交易授權 owner 時不得建立成功結果。無背景工作或跨案例狀態。
 */
 #nullable enable
 using System;
@@ -65,6 +65,24 @@ public sealed class D365CalendarWriterTests
         Assert.Equal(0, canceled.LeaseAcquisitions);
         Assert.Empty(canceled.Tables);
         Assert.Equal(0, canceled.Writes);
+    }
+
+    /// <summary>事件或封鎖日沒有提交期來源 fence 時立即回 Forbidden，證明 Host 解析 writer 不會授權或接觸 SDK。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Projection_WithoutCommitFenceReturnsForbiddenBeforeSdkCalls(bool blockedDate)
+    {
+        var service = new Mock<IOrganizationService>(MockBehavior.Strict);
+        var scope = new CalendarScope(Organization, Guid.NewGuid(), Guid.NewGuid(), "Asia/Taipei");
+
+        var receipt = blockedDate
+            ? D365CalendarProjection.ApplyBlockedDate(service.Object, BlockedChange(scope), null, default)
+            : D365CalendarProjection.ApplyEvent(service.Object, EventChange(scope),
+                (DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddHours(1)), null, default);
+
+        Assert.Equal(CalendarWriteOutcome.Forbidden, receipt.Outcome);
+        service.VerifyNoOtherCalls();
     }
 
     /// <summary>事件純值使用固定 scope、原來源 ID 及教會時區，時間順序明確有效。</summary>
