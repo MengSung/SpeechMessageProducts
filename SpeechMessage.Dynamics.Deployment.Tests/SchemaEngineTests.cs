@@ -5,6 +5,7 @@
  * 主要契約：每次寫入前before snapshot必須完整flush且檔案已關閉；只新增metadata，不Update/Delete既有資料，原account ID保持不變。
  * AddOptionValue只接受第四正式值及核定label，供新測試驗兩次冪等及既有label不變。
  * 具體斷言：四key、四日期及兩加密欄的SDK參數精確；定向publish一次，第二輪重新plan/apply完全零寫入且元件齊全。
+ * 查閱欄依清冊分辨必填與選填，模擬選填被改必填、稽核遺失時，驗證不擴張原補開權限。
  * 故障注入：plan竄改、舊證據同名、SDK原故障與未發布結構差異；失敗不覆寫before、不還原checkpoint、不刪既有元件。
  * 生命週期：Fixture擁有唯一Guid暫存目錄與合成Store；產品借用SDK，所有stream關閉後fixture才刪目錄。沒有真連線、credential或LINE。
  * Store以SDK實際請求建立下一次metadata回應，不從planner複製預期結果；SDK readonly屬性只在測試回應建構時設定。
@@ -80,6 +81,9 @@ public sealed class SchemaEngineTests
     /// <summary>用真引擎逐筆新增代禱視窗；以錯單、錯正式識別與稽核補開未生效注入故障，驗證更新次數及發布界線。</summary>
     [Theory]
     [InlineData(false, false, "normal")]
+    [InlineData(false, false, "optional")]
+    [InlineData(false, false, "optional-required")]
+    [InlineData(false, false, "optional-unaudited")]
     [InlineData(false, true, "normal")]
     [InlineData(true, false, "normal")]
     [InlineData(true, false, "other-order")]
@@ -91,6 +95,15 @@ public sealed class SchemaEngineTests
         var definition = SchemaFiles.LoadChangeOrder(Path.Combine(DeploymentCli.FindRepositoryRoot(), "d365", "schema",
             "cr-b-014-prayer-proxy.schema.json"));
         var table = definition.Entities.Single(entity => entity.LogicalName == "new_gs2prayerwindow");
+        if (scenario.StartsWith("optional", StringComparison.Ordinal))
+        {
+            // 使用不在補開清冊內、也不參與鍵的原案欄，必填與稽核各自獨立驗證。
+            var optional = table.Fields.Single(field => field.LogicalName == "new_contactid") with
+            {
+                LogicalName = "new_previousintentid", Required = false, Target = "account"
+            };
+            table = table with { Fields = [.. table.Fields, optional] };
+        }
         definition = definition with { Entities = [table] };
         if (scenario == "other-order") definition = definition with { ChangeOrderId = "CR-B-015" };
         var catalog = OrganizationCatalog.LoadDefault();
@@ -109,7 +122,7 @@ public sealed class SchemaEngineTests
         var engine = new SchemaDeploymentEngine(service, fixture.Directory, new Clock(), catalog.GetTest("goodshepherd20"), catalog);
         var plan = engine.Plan(definition, default);
 
-        if (scenario != "normal")
+        if (scenario is not ("normal" or "optional"))
         {
             Assert.Throws<InvalidDataException>(() => engine.Apply(plan, definition, default));
             Assert.Equal(0, service.Publishes);
@@ -541,6 +554,13 @@ public sealed class SchemaEngineTests
             {
                 BeforeWrite(); Assert.Equal("SpeechMessageCore", createLookup.SolutionUniqueName);
                 var field = Materialize(createLookup.Lookup);
+                if (field.LogicalName == "new_previousintentid")
+                {
+                    if (AuditScenario == "optional-required")
+                        field.RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.ApplicationRequired);
+                    if (AuditScenario == "optional-unaudited")
+                        field.IsAuditEnabled = new BooleanManagedProperty(false);
+                }
                 if (IgnoreLookupAudit) field.IsAuditEnabled = new BooleanManagedProperty(false);
                 ((LookupAttributeMetadata)field).Targets = new[] { createLookup.OneToManyRelationship.ReferencedEntity };
                 Assert.Contains(Entities, entity => entity.LogicalName == createLookup.OneToManyRelationship.ReferencedEntity);

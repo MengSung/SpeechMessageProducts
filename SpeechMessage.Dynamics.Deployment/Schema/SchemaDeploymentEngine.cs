@@ -2,6 +2,7 @@
  * 檔案整體說明
  *
  * 目的與定位：本檔在單命令SDK租約內執行結構plan、唯讀export與只新增apply，是純規劃器和實際SDK metadata message之間的協調者。
+ * 查閱欄建立後逐欄核對清冊的必填層級，選填欄亦須已啟用稽核，不能走必填欄的限額補開流程。
  * CX-017 限離線計畫，寫入口在 SDK 呼叫和檔案輸出前拒絕；純欄位 builder 仍可離線驗證明示稽核。
  * G2 完整批次於規劃與套用前沿用六欄唯讀盤點，空值或衝突停止，驗收仍讀已發布中繼資料與索引。
  * 輸入與依賴：借用Host授權的IOrganizationService、固定操作目錄及TimeProvider；CLI已先驗白名單／路徑，apply必須持同組織寫鎖。
@@ -1196,6 +1197,7 @@ internal sealed class SchemaDeploymentEngine
         string entity, SchemaField field, Guid id, CancellationToken ct)
     {
         var name = field.LogicalName;
+        var requiredLevel = field.Required ? AttributeRequiredLevel.ApplicationRequired : AttributeRequiredLevel.None;
         InvalidDataException Invalid() => new("Created lookup audit evidence mismatch: " + entity + "." + name);
         bool ReadAudit(bool working)
         {
@@ -1206,7 +1208,7 @@ internal sealed class SchemaDeploymentEngine
             if (value is not LookupAttributeMetadata lookup || lookup.MetadataId != id ||
                 lookup.LogicalName != name || lookup.Targets is not [var destination] || destination != field.Target ||
                 lookup.IsManaged != false || lookup.IsSecured != field.Secured ||
-                lookup.RequiredLevel?.Value != AttributeRequiredLevel.ApplicationRequired ||
+                lookup.RequiredLevel?.Value != requiredLevel ||
                 lookup.IsAuditEnabled?.Value is not bool audit)
                 throw Invalid();
             return audit;
