@@ -9,3 +9,9 @@
 - reservation_wire 僅可修改 SpeechMessage.Dynamics.Deployment/Schema/F12ReservationSchema.cs、SpeechMessage.Dynamics.Platform.Plugins/F12 下的 F12ReservationProjection、F12XrmReservationTransaction 或直接的持久化 store、及對應的 F12Reservation 或 F12Xrm 離線測試檔。核對最新 goodshepherd20 快照後將未發布新欄真正的 GUID 改為 String(36) D 格式，版次改 String(19) 左補零，讀回須還原原值。雜湊、業務 token、服務 API 不變。
 - publish_diff 查 wp-reports/GS2-C-STOP002解除後合批讀回-20261213.md 與既有本機快照，定位第二三批 PublishXml 前 UiMetadataPublicationGuard.Equal 節點差異。僅可修改 UiMetadataPublicationGuard.cs 及其直接測試。禁止放寬比較，證據不足只回覆。
 - 兩位先讀工作樹 AGENTS.md、修改前讀檔全文，繁中註解及 UTF8 無 BOM CRLF。禁止外部模型、連線、重送、實機、提交、測試、再分派、修改任務紀錄或還原他人工作。
+
+2026-12-13 第四批後分工。主線處理五動詞組合根、執行身分與部署路徑及實測，跟進變更單預檢。
+- clock_source 僅新增 F12WindowsClock.cs 及 F12WindowsClockTests.cs，實作同開機識別和單調取樣。
+- cleanup_source 僅新增 F12CleanupEvidence.cs 及 F12CleanupEvidenceTests.cs，查核當輪原帳戶及相依列清理基線。
+- batch_gap 只讀盤點餘單及 Lookup 初建契約。
+所有程式變更由主線依安全測試腳本驗證、文件及編碼檢查後提交，禁止分派者實機操作。外部雙模型審查因供應商額度不足未完成。
