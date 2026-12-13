@@ -6,6 +6,7 @@
 
 - 將 Published 合約中的 Lookup 斷言限於 `new_tenantid`（Account）、`new_caretaskid`（`new_caretask`）、`new_recipientcontactid`（Contact），並分別驗證 `new_channelkey` String(20)、`new_liffid` String(128)、`new_level` Choice、`new_eventid` String(36)。
 - Care 定向 Release 222／222 通過，TRX SHA-256 `B80E9893E13C9260A3612F5476D94204D9A69DDA14934E4F5AB1B0685178CA82`。
+- CR-B-015 的 `new_ak_caredeliveryoutbox` Active key 欄序已由 after metadata SHA-256 `171C7D4F5F2D148B98F2676F66B7DB9014B0442BA5AC37255FDB0F0705EC9A41` 確認為 `(new_eventid,new_tenantid)`。
 - goodshepherd20 Published 唯讀 3／3 通過，TRX SHA-256 `BAA34B3A49D8FF8775412EC7B6C6F60D0998634DC95EB1B4E857E4F59C4C27D3`。沒有業務列 I/O。
 - F4 原事件／claim／ack 權威與 durable 同交易 owner 未驗證，Care 寫入及 F4 工作仍 fail closed，狀態維持「實機待補（資料端未接）」。
 
