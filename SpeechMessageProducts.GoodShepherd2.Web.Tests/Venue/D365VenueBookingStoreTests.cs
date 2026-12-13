@@ -3,6 +3,7 @@
  * 目的與定位：保護 G3-2 Dataverse 候選資料端將場地預約與全系列時段鎖提交為單一原子交易。
  * 主要流程：用純 Core 快照建立一筆多週、多格候選，檢查產生的 ExecuteTransactionRequest
  * 同時包含唯一預約列、每一個場地／時段鎖以及可由原始教會、申請人和請求鍵回查的持久業務鍵。
+ * 合成 Published metadata 涵蓋申請人 Lookup 選填與必填兩種已發布形狀，並驗證正式建立仍明寫同教會 Contact。
  * 使用邊界與不變條件：測試只用合成 GUID 和候選 metadata，不連線 D365、F9、F4 或 LINE；
  * fixture 回傳精確的合成 Published shape，另以欄位缺漏與意圖查閱稽核關閉故障證明業務列讀取與交易前拒絕。
  * 故障注入與決定性斷言：非法跨教會候選必須在交易前拒絕；成功後需以原請求鍵讀回同案，
@@ -81,6 +82,29 @@ public sealed class D365VenueBookingStoreTests
             .Where(request => request.Target.LogicalName == "new_venueintent")).Target;
         Assert.Equal(100000000, row.GetAttributeValue<OptionSetValue>("new_status")?.Value);
         Assert.False(row.Contains("new_leaseexpireson"));
+    }
+
+    /// <summary>
+    /// 故障注入將 Published requester Lookup 的 RequiredLevel 設為 None，重現 goodshepherd20 現場欄型。
+    /// 確認 metadata gate 接受原結構，同時交易仍寫入已驗證的同教會 Contact，鍵讀回成功且 lease 確定 Dispose。
+    /// </summary>
+    [Fact]
+    public async Task TryCreateAsync_OptionalPublishedRequesterLookupStillWritesVerifiedContact()
+    {
+        var fixture = CreateFixture(optionalRequesterLookup: true);
+
+        var result = await fixture.Store.TryCreateAsync(Candidate(), CancellationToken.None);
+
+        Assert.Equal(VenueBookingOutcome.Created, result.Outcome);
+        var transaction = Assert.Single(fixture.Transactions);
+        var row = Assert.Single(transaction.Requests.OfType<CreateRequest>()
+            .Where(request => request.Target.LogicalName == "new_venuebooking")).Target;
+        Assert.Equal(new EntityReference("contact", Contact),
+            row.GetAttributeValue<EntityReference>("new_requestercontactid"));
+        Assert.Equal(result.Booking?.BookingId, row.Id);
+        var lease = Assert.Single(fixture.Leases);
+        lease.Verify(value => value.Dispose(), Times.Once);
+        lease.Verify(value => value.MarkFaulted(), Times.Never);
     }
 
     /// <summary>重現查閱稽核關閉與派送欄缺漏，核對只讀結構即拒絕、零交易且租約釋放。</summary>
@@ -314,7 +338,8 @@ public sealed class D365VenueBookingStoreTests
 
     /// <summary>只建立四個工作包表所需的合成 metadata；不存在實機連線或機器組態讀取。</summary>
     private static EntityMetadata CreatePublishedMetadata(string logicalName, string? missingField,
-        bool omitIntentEntity, bool reverseVenueKey, bool optionalBookingLookup, bool approvalMetadataIsBoolean = true)
+        bool omitIntentEntity, bool reverseVenueKey, bool optionalBookingLookup, bool approvalMetadataIsBoolean,
+        bool optionalRequesterLookup)
     {
         if (logicalName == "new_venueintent" && omitIntentEntity)
             return new EntityMetadata { LogicalName = logicalName };
@@ -336,7 +361,8 @@ public sealed class D365VenueBookingStoreTests
             [
                 StringField("new_name", 100), StringField("new_purpose", 200), StringField("new_requestkey", 64),
                 StringField("new_originalrequestid", 36), LookupField("new_tenantid", "account", true),
-                LookupField("new_venueid", "new_venue", true), LookupField("new_requestercontactid", "contact", true),
+                LookupField("new_venueid", "new_venue", true),
+                LookupField("new_requestercontactid", "contact", !optionalRequesterLookup),
                 LookupField("new_approvalid", "new_approval", false), DateField("new_starton"), DateField("new_endon"),
                 DateField("new_holdexpireson"), ChoiceField("new_bookingstatus", 100000000, 100000001, 100000002,
                     100000003, 100000004, 100000005), StringField("new_approvalversion", 19),
@@ -465,7 +491,7 @@ public sealed class D365VenueBookingStoreTests
         bool persistBeforeCallback = false, bool approvalRequired = true, string? missingPublishedField = null,
         bool approvalMetadataIsBoolean = true,
         bool omitIntentEntity = false, bool reverseVenueKey = false, bool optionalBookingLookup = true,
-        string? unauditedIntentLookup = null)
+        string? unauditedIntentLookup = null, bool optionalRequesterLookup = false)
     {
         var committedRows = new List<Entity>();
         var transactions = new List<ExecuteTransactionRequest>();
@@ -476,7 +502,8 @@ public sealed class D365VenueBookingStoreTests
             if (request is RetrieveEntityRequest retrieve)
             {
                 var metadata = CreatePublishedMetadata(retrieve.LogicalName, missingPublishedField,
-                    omitIntentEntity, reverseVenueKey, optionalBookingLookup, approvalMetadataIsBoolean);
+                    omitIntentEntity, reverseVenueKey, optionalBookingLookup, approvalMetadataIsBoolean,
+                    optionalRequesterLookup);
                 if (metadata.LogicalName == "new_venueintent" && metadata.Attributes is not null)
                     foreach (var lookup in metadata.Attributes.OfType<LookupAttributeMetadata>())
                         lookup.IsAuditEnabled = new BooleanManagedProperty(lookup.LogicalName != unauditedIntentLookup);

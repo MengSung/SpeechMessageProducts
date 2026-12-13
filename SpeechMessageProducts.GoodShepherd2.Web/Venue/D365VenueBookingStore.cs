@@ -10,7 +10,9 @@
  * 場地政策的 new_needsapproval 是 Dataverse Boolean，metadata gate 與列值都維持原生 Boolean 型別。
  * 使用邊界與維護：欄位映射依 phase 11 候選與 CR-A-011 的【暫定】補充。每次讀寫前以
  * RetrieveAsIfPublished=false 驗證當次正式 Primary ID／Name、欄型、Lookup 目標、Concurrency 與 Active key；
- * 派送意圖另驗教會及父案查閱欄位各自的稽核、狀態選項與租約期限，建立時明寫待處理。
+ * 預約的申請人 Lookup 的 Published RequiredLevel 依現場結構可異，但每一筆本 adapter 新建的預約都會明寫已驗證 Contact；
+ * 原請求讀回也必須具備並核對相同申請人。派送意圖另驗教會及父案查閱欄位各自的稽核、狀態選項與租約期限，
+ * 建立時明寫待處理。
  * 任何已發布 shape 缺失或漂移都在讀取業務列與送出交易前拒絕。本類不執行 schema 變更。
  * 授權及交易限制：時段鎖唯一索引可使同資源競爭整筆回滾；F9 即時簽核人授權與 F8 撤銷權目前沒有
  * 可證明的同交易 authority port，因此簽核／撤銷預檢 fail closed，不以先讀後寫冒充原子守門。既有時段鎖的
@@ -692,13 +694,16 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
             HasBoolean(metadata, "new_needsapproval") && HasState(metadata, "statecode", 0, 1) &&
             HasActiveKey(metadata, "new_ak_venue", "new_code", "new_tenantid"));
 
-    /// <summary>先核對已發布原申請鍵、標準 D 格式原操作 GUID、固定 19 位版次及全部預約欄型。</summary>
+    /// <summary>
+    /// 核對預約列的正式欄位、唯一申請鍵、操作識別、版次及 Lookup 目標。申請人 Lookup 的 RequiredLevel 依已發布環境可異，
+    /// 守門只核對 Lookup 目標，不依必填差異拒絕結構；新建映射仍一律寫入已由 VerifyActor 驗證的 Contact，讀回投影也拒絕缺少或跨教會的值。
+    /// </summary>
     private static void RequirePublishedBookingShape(IOrganizationService service) =>
         RequirePublishedShape(service, Booking, metadata =>
             HasEntityIdentity(metadata, Booking, "new_venuebookingid", OwnershipTypes.UserOwned) &&
             HasRequiredLookup(metadata, "new_tenantid", Account) &&
             HasRequiredLookup(metadata, "new_venueid", Venue) &&
-            HasRequiredLookup(metadata, "new_requestercontactid", Contact) &&
+            HasLookupTarget(metadata, "new_requestercontactid", Contact) &&
             HasOptionalLookup(metadata, "new_approvalid", "new_approval") &&
             HasString(metadata, "new_name", 100) && HasString(metadata, "new_purpose", 200) &&
             HasString(metadata, RequestKey, 64) && HasString(metadata, "new_originalrequestid", 36) &&
@@ -772,6 +777,16 @@ internal sealed class D365VenueBookingStore(IDataverseConnectionManager manager,
     /// <summary>確認欄位型別、RequiredLevel 及唯一 Lookup target。</summary>
     private static bool HasRequiredLookup(EntityMetadata metadata, string name, string target) =>
         HasLookup(metadata, name, target, AttributeRequiredLevel.ApplicationRequired);
+
+    /// <summary>
+    /// 確認申請人 Lookup 仍有唯一且正確的 Contact 目標，並且 Published metadata 回傳有效的 RequiredLevel。
+    /// 歷史結構可能是選填或應用程式必填，因此 RequiredLevel 不決定是否接受結構；每次新建仍在已驗證的同教會範圍明寫 Contact，
+    /// 讀回流程也會檢查實際關聯，避免把欄位設定誤當成資料列授權。
+    /// </summary>
+    private static bool HasLookupTarget(EntityMetadata metadata, string name, string target) =>
+        metadata.Attributes?.OfType<LookupAttributeMetadata>().SingleOrDefault(attribute => attribute.LogicalName == name)
+            is { Targets: { Length: 1 } targets, RequiredLevel: { Value: AttributeRequiredLevel.None or
+                AttributeRequiredLevel.ApplicationRequired or AttributeRequiredLevel.SystemRequired } } && targets[0] == target;
 
     /// <summary>確認選填 Lookup target 與 RequiredLevel。</summary>
     private static bool HasOptionalLookup(EntityMetadata metadata, string name, string target) =>
