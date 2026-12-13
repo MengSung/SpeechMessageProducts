@@ -32,3 +32,7 @@ G3-0 LiveGS2 尚未啟動。必要鎖 `C:\ProgramData\SpeechMessage\locks\test-e
 2026-12-14 07:13 Asia/Taipei (UTC+08:00)
 
 部署專案的 `PhaseReadbackFixtureTests` Release 19／19 通過，TRX SHA-256 `7FFA573591851B1C9935B6BAE0D6E4BA974B4A979C0019B0758C70F28560D4A6`。`SchemaChangeOrderBatchTests` Release 23／23 通過，TRX SHA-256 `0B823DC7FF6D0B93A3EF4D742482537260F314A20F53ED39B7378633C26135ED`。`SchemaCliTests` Release 16／16 通過，TRX SHA-256 `0403A41DA88F7F1034729614ECDB8C0BDED535EB7A0447147058D9BE4FB2A513`。三者經共用安全入口並排除 02 §4 七類實機分類執行，僅證明離線清冊、合批及 CLI 範圍規則，沒有 D365 I/O。線 A、B 已收到線 C 無持鎖且未啟動 D365 測試的通知。
+
+2026-12-14 07:22 Asia/Taipei (UTC+08:00)
+
+透過共用安全入口逐一重跑 M2–M5 十組離線彩排案例，13 份 TRX 共 117／117 通過、0 失敗、0 略過。M4 Core Leave net10.0／net48、M4 Web Roster 均通過。M5 BillingTimeline 與 TrialLifecycle 的 net10.0／net48 均通過。完整逐案清單與證據雜湊已補入 `wp-reports/GS2-C-M4-M5-G5-1-離線續作-20261212.md`。此輪沒有 D365、T01、LINE、付款或測試站 I/O，不能代替 M4 同原案 F4／F9 權威時間軸、M5 測試站同帳期權威讀回或 M6 同輪資源清場。外部雙模型審查仍未完成。
