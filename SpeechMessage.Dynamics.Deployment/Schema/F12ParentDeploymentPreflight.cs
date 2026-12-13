@@ -4,7 +4,8 @@
  * 目的與定位：CX-034／CX-036 五個父 Action 的離線部署預檢。以固定 V2 傳輸清冊與獨立核准的
  * 執行繫結，交叉驗證同次 goodshepherd20 盤點，再產生只有 Custom API 父列、請求及回應的新增圖。
  * 主要功能與流程：先重播封存證據，再驗證正式組織、各類元件的完整零筆盤點、目前已發布選項、
- * 核准與讀回間一致的外掛、有效專用權限、父管線及逐動詞同交易回滾證據。回應的實體名稱依正式
+ * 核准與讀回間一致的外掛、有效專用權限及父管線。一般預檢另要求逐動詞同交易回滾證據。
+ * 首次註冊使用獨立時鐘讀回，限後續按正式主鍵取證，註冊器另驗核定清冊為空。回應的實體名稱依正式
  * 中繼資料使用 Custom API 回應表的 entitylogicalname 字串欄，並核對該欄可讀且可建立。
  * 使用邊界與維護：此類只比較資料形狀與關聯，不認證證據提供者。未來僅可信部署端可從獨立核准和權威
  * SDK／驗收帳填入純值，不能以 HTML、設定預設或由使用者指定的 JSON 填足。沒有權威來源、同名
@@ -112,9 +113,21 @@ internal static class F12ParentDeploymentPreflight
         Guid ClockAuthorityId, bool IndependentClockVerified, IReadOnlyList<TransactionWitness> Witnesses);
 
     /// <summary>可信部署端一次性提交的純值投影。欄位取證涵蓋實際寫入必需欄及回應的 entitylogicalname 字串欄。</summary>
+    internal abstract record Inventory(Target Target, IReadOnlyList<Scan> Components, IReadOnlyList<OptionSet> Options,
+        IReadOnlyList<ComponentColumn> Columns, PluginReadback Plugin, AccessReadback Access);
+
+    /// <summary>完整預檢包含五個父動詞的交易資格；缺任一動詞或回滾證據皆拒絕。</summary>
     internal sealed record Observation(Target Target, IReadOnlyList<Scan> Components, IReadOnlyList<OptionSet> Options,
         IReadOnlyList<ComponentColumn> Columns, PluginReadback Plugin, AccessReadback Access,
-        TransactionReadback Transactions);
+        TransactionReadback Transactions) : Inventory(Target, Components, Options, Columns, Plugin, Access);
+
+    /// <summary>同一次盤點由獨立時計提供的核驗，本機時間及呼叫參數都不能替代。</summary>
+    internal sealed record ClockReadback(Guid EvidenceId, Guid ObservationId, Guid AuthorityId, bool IndependentClockVerified);
+
+    /// <summary>首次占名的限定資料。未建立的父主鍵只能在完整圖讀回後用於取證。</summary>
+    internal sealed record FirstRegistration(Target Target, IReadOnlyList<Scan> Components, IReadOnlyList<OptionSet> Options,
+        IReadOnlyList<ComponentColumn> Columns, PluginReadback Plugin, AccessReadback Access,
+        ClockReadback Clock) : Inventory(Target, Components, Options, Columns, Plugin, Access);
 
     /// <summary>以父唯一名稱作尚未建立的相依鍵。字段保留 V2 執行期語意，只有請求支援 SDK 的必填值。</summary>
     internal sealed record Child(string Table, string ParentUniqueName, F12ParentWireV2Deployment.Field Field,
@@ -134,6 +147,14 @@ internal static class F12ParentDeploymentPreflight
 
     /// <summary>封存 V2 來源、獨立核准與目前所有必要證據一致才交付完整新增圖。失敗不交付部分欄位。</summary>
     internal static Plan Build(ReadOnlyMemory<byte> wireEvidence, ApprovedRuntime? approval, Observation? observed)
+        => BuildCore(wireEvidence, approval, observed);
+
+    /// <summary>受限首次占名沿用所有可在註冊前核對的證據，產出的圖只交由註冊器進行回滾取證準備。</summary>
+    internal static Plan BuildForQualification(ReadOnlyMemory<byte> wireEvidence, ApprovedRuntime approval, FirstRegistration initial)
+        => BuildCore(wireEvidence, approval, initial);
+
+    /// <summary>公開入口各自固定證據型別，禁止用空回滾清單將一般預檢降為首次占名。</summary>
+    private static Plan BuildCore(ReadOnlyMemory<byte> wireEvidence, ApprovedRuntime? approval, Inventory? observed)
     {
         var wire = F12ParentWireV2Deployment.Replay(wireEvidence);
         if (approval is null || observed?.Target is not { } target ||
@@ -202,7 +223,7 @@ internal static class F12ParentDeploymentPreflight
     }
 
     /// <summary>精確關聯核准、正式外掛和實際權限。拒絕單憑可建立旗標、角色名稱或指定類型推定有效。</summary>
-    private static void RequireRuntime(ApprovedRuntime approval, Observation observed, F12ParentWireV2Deployment.Manifest wire)
+    private static void RequireRuntime(ApprovedRuntime approval, Inventory observed, F12ParentWireV2Deployment.Manifest wire)
     {
         if (approval.ApprovalId == Guid.Empty || approval.ExecutorId == Guid.Empty || approval.OperatorId == Guid.Empty ||
             approval.ClockAuthorityId == Guid.Empty || !ValidPlugin(approval.Plugin) || !ValidPrivilege(approval.Privilege) ||
@@ -217,7 +238,15 @@ internal static class F12ParentDeploymentPreflight
             access.DeniedPrincipalId == access.OperatorId || access.DeniedPrincipalId == access.ExecutorId)
             throw Invalid("effective privilege");
 
-        if (observed.Transactions is not { IndependentClockVerified: true } transactions ||
+        if (observed is FirstRegistration initial)
+        {
+            if (initial.Clock is not { IndependentClockVerified: true } clock || clock.EvidenceId == Guid.Empty ||
+                clock.ObservationId != observed.Target.ObservationId || clock.AuthorityId != approval.ClockAuthorityId)
+                throw Invalid("initial clock");
+            return;
+        }
+
+        if (observed is not Observation { Transactions: { IndependentClockVerified: true } transactions } ||
             transactions.EvidenceId == Guid.Empty || transactions.ApprovalId != approval.ApprovalId ||
             transactions.OrganizationId != approval.OrganizationId || transactions.ServerVersion != observed.Target.ServerVersion ||
             transactions.Plugin != approval.Plugin || transactions.Privilege != approval.Privilege ||

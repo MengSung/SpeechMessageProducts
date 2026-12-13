@@ -7,7 +7,8 @@
 同一租約以專用發布版鍵訊息逐把核對正式 ID、欄序及 Active，並直接驗證四張持久表的樂觀並行能力，全部齊備才開始新增。
 首寫前再查五個父動詞與舊別名在七類元件均未占用。每類只需查一筆，從屬查詢沿正式父欄，續頁或不完整回覆皆拒絕。
 逐列驗證後在同租約重新讀整組父子圖。完整回執綁定父正式主鍵、外掛雜湊、核准識別、原計畫與全部元件識別，
-供後續實機證據引用；圖形讀回本身不代表動作可執行或驗過回滾。
+供後續實機證據引用。首次占名只接受受限取證路徑，在首寫前與圖形重讀後各查一次核定清冊，
+任一查得資料即拒絕。兩次觀察不能保證中途無並行寫入，執行期仍需依原案查證並獨立控管授權。
 失敗處理：保留中斷時的意圖與已知正式識別，任何不確定回應均交外層重新盤點，禁止自動重送。
 使用邊界與維護：呼叫端擁有 SDK 租約、操作目錄、寫鎖與取消時限。同步等待 SDK 返回後檢查取消，
 本輪最多保留 121 個元件識別。合成 SDK 測試涵蓋身份錯置、子列讀回漂移、重複識別與回覆遺失。
@@ -35,6 +36,27 @@ internal static class F12ParentRegistration
     {
         ct.ThrowIfCancellationRequested();
         var plan = Preflight.Build(wire, approval, observation);
+        return Register(service, directory, plan, approval, observation, expectedDeploymentUserId, ct);
+    }
+
+    /// <summary>尚無正式父識別時只建立供實機驗收的元件。呼叫者持有操作鎖，登錄者與業務主體必須分離。</summary>
+    internal static F12ParentRollbackReadback.Registration RegisterForQualification(IOrganizationService service,
+        string directory, ReadOnlyMemory<byte> wire, Preflight.ApprovedRuntime approval, Preflight.FirstRegistration initial,
+        Guid expectedDeploymentUserId, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var plan = Preflight.BuildForQualification(wire, approval, initial);
+        if (expectedDeploymentUserId == approval.OperatorId || expectedDeploymentUserId == approval.ExecutorId ||
+            expectedDeploymentUserId == initial.Access.DeniedPrincipalId)
+            throw Invalid();
+        return Register(service, directory, plan, approval, initial, expectedDeploymentUserId, ct);
+    }
+
+    /// <summary>兩種預檢共用同一套 SDK 現況與身分檢查。任何不確定寫入都須保留意圖並停止。</summary>
+    private static F12ParentRollbackReadback.Registration Register(IOrganizationService service, string directory,
+        Preflight.Plan plan, Preflight.ApprovedRuntime approval, Preflight.Inventory observation,
+        Guid expectedDeploymentUserId, CancellationToken ct)
+    {
         // 部署者來自受控租約，與日後呼叫父動作的操作者及外掛執行者分開比對。
         if (expectedDeploymentUserId == Guid.Empty ||
             approval.Plugin.TypeName != F12AccountGuardReadback.ParentTypeName)
@@ -55,6 +77,12 @@ internal static class F12ParentRegistration
         var names = F12ParentActionDeployment.NamesToInspect();
         RequireUnoccupiedNames(service, names, ct);
         var namesVerifiedUtc = DateTimeOffset.UtcNow;
+        if (observation is Preflight.FirstRegistration initial)
+        {
+            RequireNoGrants(service, ct);
+            SchemaFiles.WriteNew(directory, "f12-qualification-only.json",
+                new { plan.Target.ObservationId, plan.ApprovalId, initial.Clock, BusinessEnabled = false });
+        }
         ct.ThrowIfCancellationRequested();
         SchemaFiles.WriteNew(directory, "f12-execute-privilege.json",
             new { plan.Target.ObservationId, VerifiedUtc = accessVerifiedUtc, approval.Privilege, approval.OperatorId,
@@ -86,6 +114,8 @@ internal static class F12ParentRegistration
                 Create(() => ChildRow(child, parentId), parentId);
         }
         RequireRegisteredGraph(service, names, expectedRows, ct);
+        if (observation is Preflight.FirstRegistration)
+            RequireNoGrants(service, ct);
         var graphVerifiedUtc = DateTimeOffset.UtcNow;
         var registeredGraph = new { Plan = plan, approval.Plugin, approval.Privilege, Components = receipts };
         ct.ThrowIfCancellationRequested();
@@ -126,6 +156,23 @@ internal static class F12ParentRegistration
             receipts.Add(receipt);
             return created.id;
         }
+    }
+
+    /// <summary>
+    /// 由部署端既定讀取身分檢查核定表，第一筆即拒絕，避免讀出測試原案內容。空頁帶續頁也不能接受。
+    /// 清冊可見範圍由外層限同一組織的部署者，讀回僅代表觀察當下。
+    /// </summary>
+    private static void RequireNoGrants(IOrganizationService service, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var rows = service.RetrieveMultiple(new QueryExpression("new_f12roundgrant")
+        {
+            ColumnSet = new ColumnSet(false),
+            PageInfo = new PagingInfo { PageNumber = 1, Count = 1 }
+        });
+        ct.ThrowIfCancellationRequested();
+        if (rows is not { MoreRecords: false, Entities.Count: 0 } || !string.IsNullOrEmpty(rows.PagingCookie))
+            throw Invalid();
     }
 
     /// <summary>

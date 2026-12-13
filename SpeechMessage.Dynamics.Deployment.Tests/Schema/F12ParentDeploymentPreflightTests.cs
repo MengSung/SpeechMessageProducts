@@ -11,6 +11,7 @@
  * 以獨立欄鍵清單驗證當輪專用 SDK 訊息。注入未啟用、錯表、錯欄、重複正式識別與並行能力缺漏。
  * 註冊前重新查七種元件，模擬封存盤點後出現保留名稱、舊別名或從屬欄位，以及分頁或回覆缺件。
  * 逐列成功後重新查完整父子圖，注入後段漏列、重號、錯父、錯型及額外綁定，確認沒有成功回執或重送。
+ * 首次註冊以獨立時計與無核定回合的前後查詢隔離，模擬授權競爭後須保留逐筆證據且無完成圖。
  * 以單案 SDK 替身回放父子新增、讀回與回覆中斷，按發送筆數及原件目錄驗證中止，最後由測試刪除暫存目錄。
  * 使用邊界與維護：測試不讀真正角色、憑證或資料，不連 D365 或 SQL，不發布也不註冊。
  * 唯一輸入檔明示且限 32 KiB，同步關閉。所有合成主鍵只活在測試方法，沒有共用狀態或背景工作。
@@ -41,6 +42,52 @@ public sealed class F12ParentDeploymentPreflightTests
     private const string Create = "new_F12CreateReservedAccount";
     private const string Legacy = "F12CreateReservedAccount";
     private const string ResponseEntityLogicalName = "entitylogicalname";
+
+    /// <summary>
+    /// 第一輪不能預先取得尚未存在的父主鍵。以獨立時計與空回合清冊啟動受限登錄，前後任一查詢
+    /// 發現核定或不完整結果都拒絕簽發元件圖。一般預檢仍須拒絕空白交易證據。
+    /// </summary>
+    [WireFact]
+    public void FirstRegistration_RequiresClockAndEmptyGrantsUntilFullReadback()
+    {
+        var wire = ReadWire();
+        foreach (var fault in new[] { "ok", "clock", "clock-round", "clock-authority", "principal", "occupied",
+            "granted", "partial", "cookie", "late-grant", "deployer" })
+        {
+            var (approval, observed) = NewFixture();
+            var clock = new Preflight.ClockReadback(Guid.NewGuid(), observed.Target.ObservationId,
+                approval.ClockAuthorityId, IndependentClockVerified: fault != "clock");
+            if (fault == "clock-round") clock = clock with { ObservationId = Guid.NewGuid() };
+            if (fault == "clock-authority") clock = clock with { AuthorityId = Guid.NewGuid() };
+            var initial = new Preflight.FirstRegistration(observed.Target, observed.Components, observed.Options,
+                observed.Columns, observed.Plugin, observed.Access, clock);
+            if (fault == "principal")
+                initial = initial with { Access = observed.Access with { OperatorId = Guid.NewGuid() } };
+            if (fault == "occupied")
+                initial = initial with { Components = [] };
+            Assert.Throws<InvalidDataException>(() => Preflight.Build(wire, approval, observed with { Transactions = null! }));
+
+            using var cancellation = new CancellationTokenSource();
+            var deployer = fault == "deployer" ? approval.OperatorId : Guid.NewGuid();
+            var sdk = new RegistrationService(observed.Target, approval.Plugin, observed.Access, fault, cancellation, deployer);
+            var directory = Directory.CreateTempSubdirectory("f12-first-");
+            try
+            {
+                var error = Record.Exception(() => F12ParentRegistration.RegisterForQualification(sdk, directory.FullName,
+                    wire, approval, initial, deployer, cancellation.Token));
+                if (fault == "ok") Assert.Null(error);
+                else Assert.IsType<InvalidDataException>(error);
+                Assert.Equal(fault is "ok" or "late-grant" ? 121 : 0, sdk.Creates);
+                Assert.Equal(fault == "ok", File.Exists(Path.Combine(directory.FullName, "f12-registered-graph.json")));
+                if (fault != "ok") continue;
+                Assert.Equal(2, sdk.GrantReads);
+                using var json = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory.FullName, "f12-qualification-only.json")));
+                Assert.Equal(clock.EvidenceId, json.RootElement.GetProperty("clock").GetProperty("evidenceId").GetGuid());
+                Assert.False(json.RootElement.GetProperty("businessEnabled").GetBoolean());
+            }
+            finally { directory.Delete(true); }
+        }
+    }
 
     /// <summary>逐列檢查同一父動作的正式主鍵，模擬錯綁、重複回應和逾時後立即停止，原始送出紀錄應保留。</summary>
     [WireFact]
@@ -306,6 +353,9 @@ public sealed class F12ParentDeploymentPreflightTests
         internal readonly HashSet<Guid> Parents = new();
         /// <summary>每案獨立計數，用於驗證中斷後停止操作與成功情境的完整基數。</summary>
         internal int Creates, Reads, Requests, Responses;
+
+        /// <summary>空核定清冊必須在首次新增前及完整讀回後各驗一次，測試用此值注入第二次才出現的核定列。</summary>
+        internal int GrantReads { get; private set; }
         private const string AssemblyName = "SpeechMessage.Dynamics.F12.Plugins";
         private const string ParentName = "SpeechMessage.Dynamics.Platform.Plugins.F12.F12ParentV2Plugin";
         private readonly Guid[] typeIds = [Guid.NewGuid(), Guid.NewGuid()];
@@ -346,6 +396,19 @@ public sealed class F12ParentDeploymentPreflightTests
         {
             var read = Assert.IsType<QueryExpression>(query);
             Assert.Equal(1, read.PageInfo.PageNumber);
+            if (read.EntityName == "new_f12roundgrant")
+            {
+                Assert.Equal(1, read.PageInfo.Count);
+                Assert.Empty(read.ColumnSet.Columns);
+                Assert.False(read.ColumnSet.AllColumns);
+                Assert.Empty(read.Criteria.Conditions);
+                GrantReads++;
+                var grants = new EntityCollection { MoreRecords = fault == "partial" };
+                if (fault == "cookie") grants.PagingCookie = "next-page";
+                if (fault == "granted" || fault == "late-grant" && GrantReads == 2)
+                    grants.Entities.Add(new Entity(read.EntityName, Guid.NewGuid()));
+                return grants;
+            }
             if (Creates != 0) return ReadRegisteredGraph(read);
             if (read.EntityName is "workflow" or "customapi" or "customapirequestparameter" or "customapiresponseproperty" ||
                 read.PageInfo.Count == 1)
