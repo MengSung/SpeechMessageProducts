@@ -7,8 +7,8 @@
 信任與生命週期：服務僅接受核定 goodshepherd20 的 SchedulingOptions，所有 SDK 都由共用固定組織租約短期借用，
 WhoAmI 不符會拒絕且淘汰租約。Data Protection key ring 由 Host 管理且須跨部署穩定保存；服務不自建、複製或輸出金鑰。
 每個請求的 SDK、邀請碼及 LINE 主體只存活於本次呼叫，無快取或背景任務。未知寫入沿原作業主鍵讀回，不盲目重送。
-失敗與驗證：缺欄、鍵非 Active、範圍不符、保護資料不可解封、重複資料、版本競爭及不明提交均 fail closed。
-合成 SDK 測試檢查實際 Create／CAS 請求、回讀與資源歸還；它們不代表新欄已發布或測試站實機完成。
+失敗與驗證：明確讀取已發布的實體及欄位投影後檢查鍵與欄型。缺欄、鍵非 Active、範圍不符、保護資料不可解封、重複資料、版本競爭及不明提交均 fail closed。
+失敗事件保留完整 UTC 精度，日期欄投影至整秒，鎖定依原事件起算。合成 SDK 測試檢查實際 Create／CAS 請求、回讀與資源歸還；它們不代表新欄已發布或測試站實機完成。
 */
 using System.Globalization;
 using System.Linq;
@@ -54,7 +54,7 @@ internal sealed class D365InviteCodeService(
     private const int MaximumFailureAttempts = 32;
     private const int MaximumCasRetries = 3;
     private const int LockoutThreshold = 5;
-    private const int ConcurrencyConflict = unchecked((int)0x80060898);
+    private const int ConcurrencyConflict = unchecked((int)0x80060882);
     private static readonly TimeSpan AttemptWindow = TimeSpan.FromMinutes(15);
     private static readonly string[] RequiredInviteFields =
     [
@@ -741,8 +741,8 @@ internal sealed class D365InviteCodeService(
             ["new_subjectdigest"] = subjectDigest,
             ["new_recentattempts"] = recent,
             ["new_failedattempts"] = attempts.Count,
-            ["new_lockoutuntil"] = lockedUntil,
-            ["new_lastattempton"] = now.UtcDateTime
+            ["new_lockoutuntil"] = lockedUntil is null ? null : WholeSecond(lockedUntil.Value),
+            ["new_lastattempton"] = WholeSecond(now.UtcDateTime)
         };
         if (current is null)
             return new CreateRequest { Target = values };
@@ -765,7 +765,7 @@ internal sealed class D365InviteCodeService(
                 ["new_recentattempts"] = "[]",
                 ["new_failedattempts"] = 0,
                 ["new_lockoutuntil"] = null,
-                ["new_lastattempton"] = now.UtcDateTime
+                ["new_lastattempton"] = WholeSecond(now.UtcDateTime)
             },
             ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
         };
@@ -944,6 +944,9 @@ internal sealed class D365InviteCodeService(
         }
     }
 
+    /// <summary>整秒投影只供 D365 欄位交叉核對。保留原 JSON 事件時間，避免縮短十五分鐘視窗。</summary>
+    private static DateTime WholeSecond(DateTime utc) => utc.AddTicks(-(utc.Ticks % TimeSpan.TicksPerSecond));
+
     /// <summary>鎖定期限必須與五筆失敗窗口及其最後事件相符；成功清零可保留更新時間。</summary>
     private static bool ValidLockoutValue(Entity row, int failedCount, IReadOnlyList<FailureAttempt> attempts,
         DateTime lastAttemptUtc)
@@ -952,12 +955,13 @@ internal sealed class D365InviteCodeService(
         if (attempts.Count == 0)
             return failedCount == 0 && !hasLockout;
 
-        if (attempts[^1].AtUtc.UtcDateTime != lastAttemptUtc ||
+        var original = attempts[^1].AtUtc.UtcDateTime;
+        if ((original != lastAttemptUtc && WholeSecond(original) != lastAttemptUtc) ||
             failedCount >= LockoutThreshold != hasLockout)
             return false;
 
         return !hasLockout || value is DateTime { Kind: DateTimeKind.Utc } lockoutUntil &&
-            lockoutUntil >= lastAttemptUtc && lockoutUntil <= lastAttemptUtc.Add(AttemptWindow);
+            lockoutUntil == lastAttemptUtc.Add(AttemptWindow);
     }
 
     /// <summary>Concurrent alternate-key insertion or IfRowVersionMatches rejection may reread and retry.</summary>
@@ -980,8 +984,8 @@ internal sealed class D365InviteCodeService(
 
         /// <summary>鎖定時間尚未屆滿時拒絕所有新猜測。</summary>
         internal bool IsLocked(DateTimeOffset now) =>
-            Row?.GetAttributeValue<DateTime?>("new_lockoutuntil") is { Kind: DateTimeKind.Utc } until &&
-            until > now.UtcDateTime;
+            Row?.GetAttributeValue<DateTime?>("new_lockoutuntil") is { Kind: DateTimeKind.Utc } &&
+            Attempts.Count > 0 && Attempts[^1].AtUtc.Add(AttemptWindow) > now;
 
         /// <summary>在窗口內重送原事件不再次計數。</summary>
         internal bool Contains(Guid operationId) =>

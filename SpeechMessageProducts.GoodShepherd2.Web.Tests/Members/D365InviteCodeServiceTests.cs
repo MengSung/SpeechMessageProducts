@@ -6,7 +6,7 @@
 不能只驗 mock 呼叫次數。另確認回傳明碼與儲存值不同，且時間精確依一般邀請的十四天期限計算。
 使用邊界與維護：測試每案建立並釋放唯一合成租約和臨時資料保護 provider，不建立網路連線、不接觸 D365、LINE、
 User Secrets 或部署金鑰。訊息入口在用途 owner 尚未提交時重送原事件，並驗證已完成的 MemberBinding 綁定鍵回執可被原事件讀回；任一用途只要有部分耗用欄位即拒絕且不增加失敗窗口。這些回讀測試不取代用途 owner 的同交易測試。假 SDK 在測試結束後不保留請求，確定性斷言保護建立鍵及敏感資料不以明碼落盤。
-另以可回復的合成 ExecuteTransaction 驗證 ProxyRegistration 的 invite CAS、待審草稿與唯一 audit 同筆提交、原 OperationId 重送不重複 Create，以及 audit 故障使整筆回滾；Published 欄位缺失時零交易。所有合成結果均不代表新鮮 D365 metadata 或 LiveGS2。
+另檢查小數秒事件的整秒欄位投影與精確鎖定期限。以可回復的合成 ExecuteTransaction 驗證 ProxyRegistration 的 invite CAS、待審草稿與唯一 audit 同筆提交、原 OperationId 重送不重複 Create，以及 audit 故障使整筆回滾；Published 欄位缺失時零交易。所有合成結果均不代表新鮮 D365 metadata 或 LiveGS2。
 */
 using System.Linq;
 using System.Globalization;
@@ -269,6 +269,25 @@ public sealed class D365InviteCodeServiceTests
         Assert.False(await fixture.Service.RevokeAsync(request.Scope, issued.InviteId, default));
         var saved = Assert.Single(fixture.Database.ReadRows("new_memberinvite"));
         Assert.Equal(Now.UtcDateTime, saved.GetAttributeValue<DateTime>("new_revokedon"));
+        fixture.AssertAllLeasesReleased();
+    }
+
+    /// <summary>注入非整秒時鐘，確認原始事件保留精度、日期欄可整秒讀回且鎖定不會提前解除。</summary>
+    [Fact]
+    public async Task RedeemAsync_FractionalClockKeepsFullLockout()
+    {
+        var instant = Now.AddTicks(7654321);
+        var fixture = new InviteServiceFixture(instant);
+        var channel = Guid.NewGuid();
+        const string subject = "U0123456789abcdef0123456789abcdef";
+        for (var index = 0; index < 5; index++)
+            Assert.Null(await fixture.Service.RedeemAsync(RedeemRequest(Guid.Empty, channel, subject, Guid.NewGuid(), "bad!"), default));
+
+        var row = Assert.Single(fixture.Database.ReadRows("new_inviteredeemfailure"));
+        Assert.Equal(Now.UtcDateTime, row.GetAttributeValue<DateTime>("new_lastattempton"));
+        Assert.Equal(Now.AddMinutes(15).UtcDateTime, row.GetAttributeValue<DateTime>("new_lockoutuntil"));
+        using var json = System.Text.Json.JsonDocument.Parse(row.GetAttributeValue<string>("new_recentattempts"));
+        Assert.Equal(instant, json.RootElement[4].GetProperty("AtUtc").GetDateTimeOffset());
         fixture.AssertAllLeasesReleased();
     }
 
@@ -566,7 +585,7 @@ public sealed class D365InviteCodeServiceTests
     private sealed class SyntheticInviteDatabase(Guid organizationId) : IOrganizationService
     {
         private const int DuplicateKey = unchecked((int)0x80060892);
-        private const int ConcurrencyConflict = unchecked((int)0x80060898);
+        private const int ConcurrencyConflict = unchecked((int)0x80060882);
         private readonly object gate = new();
         private readonly Dictionary<string, Dictionary<Guid, Entity>> rows = new(StringComparer.Ordinal)
         {
