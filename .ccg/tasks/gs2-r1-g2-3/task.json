@@ -1,0 +1,12 @@
+{
+  "id": "gs2-r1-g2-3",
+  "title": "好牧人 2.0 G2-3 關懷預警",
+  "status": "in_progress",
+  "complexity": "L",
+  "risk": "high",
+  "domain": "backend",
+  "currentPhase": "implementation",
+  "nextAction": "等待 CR-B-015 派送 Lookup、Active key 與正式 F4 owner，收到後以安全入口重跑本包 LiveGS2；目前 outbox schema gate fail closed，禁止資料列 I/O。外部雙模型審查因供應商額度不足未完成。",
+  "createdAt": "2026-12-14T03:04:00+08:00",
+  "branch": "gs2/lane-b"
+}
