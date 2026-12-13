@@ -833,8 +833,16 @@ internal static class LaneBComposition
     {
         var services = builder.Services;
         if (!Guid.TryParseExact(builder.Configuration["Channels:OrganizationId"], "D", out var organizationId) ||
-            organizationId != D365CareSchemaCapability.GoodsShepherd20Organization ||
-            !services.Any(item => item.ServiceType == typeof(ICareFollowUpWorkSource)) ||
+            organizationId != D365CareSchemaCapability.GoodsShepherd20Organization)
+            return;
+        if (services.Any(item => item.ServiceType == typeof(ICareFollowUpEventAuthority)) &&
+            services.Any(item => item.ServiceType == typeof(IDataverseConnectionManager)) &&
+            services.Any(item => item.ServiceType == typeof(IAccessGroupSource)) &&
+            services.Any(item => item.ServiceType == typeof(IAccessPolicy)) &&
+            services.Any(item => item.ServiceType == typeof(SchedulingOptions)))
+            services.TryAddScoped<ICareFollowUpWorkSource, D365CareFollowUpWorkSource>();
+
+        if (!services.Any(item => item.ServiceType == typeof(ICareFollowUpWorkSource)) ||
             !services.Any(item => item.ServiceType == typeof(ICareTaskTransactions)) ||
             !services.Any(item => item.ServiceType == typeof(IJobScheduler)) ||
             !services.Any(item => item.ServiceType == typeof(IClock)) ||
@@ -1042,12 +1050,14 @@ internal static class LaneBComposition
         var services = builder.Services;
         if (!services.Any(item => item.ServiceType == typeof(SchedulingOptions)) ||
             !services.Any(item => item.ServiceType == typeof(IDataverseConnectionManager)) ||
+            !services.Any(item => item.ServiceType == typeof(IChurchClock)) ||
             !Guid.TryParseExact(builder.Configuration["Channels:OrganizationId"], "D", out var organizationId) ||
             organizationId != D365GreetingSchemaCapability.GoodsShepherd20Organization)
             return;
 
         services.TryAddScoped<D365GreetingAdapterCandidate>(provider => new D365GreetingAdapterCandidate(
-            provider.GetRequiredService<IDataverseConnectionManager>(), provider.GetRequiredService<SchedulingOptions>()));
+            provider.GetRequiredService<IDataverseConnectionManager>(), provider.GetRequiredService<SchedulingOptions>(),
+            provider.GetRequiredService<IChurchClock>()));
         services.TryAddScoped<IGreetingPlanAuthority>(provider =>
             provider.GetRequiredService<D365GreetingAdapterCandidate>());
         services.TryAddScoped<IGreetingAuthority>(provider =>

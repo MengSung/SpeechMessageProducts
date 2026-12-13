@@ -9,6 +9,8 @@
 2026-12-10 18:14 Asia/Taipei (UTC+08:00) G1-7 F4 timeout / unknown outcome regression rerun Release 8/8, TRX `C:\ProgramData\SpeechMessage\evidence\gs2\G1-7\f4-timeout-reconcile-20261210-1814\g17-f4-timeout-reconciliation.trx`, SHA-256 `526A7671FBD57744F7CF1DA158628D5D999D4E4C34AC7848994DA6F884A0EF58`. No D365 or LINE access.
 2026-12-10 18:34 Asia/Taipei (UTC+08:00) G2-1 LiveGS2 passed 1/1 on goodshepherd20 / g201. Eight synthetic contacts produced eight successful first Create responses, two original event replays returned AlreadyRecorded, all eight weekly rows read back, and the exact-prefix cleanup removed eight rows and eight contacts. Receipt SHA-256 `45FF820620D0EAADC91424F4EED3132E5F3EC33F503300950E043CC4D58FFBD7`, TRX SHA-256 `5C7DA496AA7BD4FD057330DB405370E61EC2CE3FC8EF8669CF6325BFF6B83AA6`. The test used synthetic channel/envelope/reply dependencies. The same fresh metadata snapshot confirms CR-B-014 prayer tables are absent, so prayer and proxy transactional writers remain gated. G1-7 remains the first incomplete package.
 
+2026-12-14 00:27 Asia/Taipei (UTC+08:00) G2-1 LiveGS2 self-owned data persistence passed 1/1. The test used the Prayer writer's shared persistence transaction and `D365AttendanceWeeklyStore.Commit`, confirmed replay/readback, and deleted six current-run records in exact child-to-parent order. Before creating the current run, it reconciled and removed five records left by the failed 00:08 attempt using saved intent identifiers; all seven intents now have cleanup markers. TRX SHA-256 `1AD6EEB4FDE8F8A9B6200850C433518C5B6D28621B233A2CCB73D9E73CD07195`. This does not verify F6 or Proxy authority, proxy audit persistence, or F4/F5 business transaction ownership. G2-1 remains incomplete. External dual-model review remains incomplete because provider quota was unavailable, as instructed.
+
 
 2026-12-11 16:36 Asia/Taipei (UTC+08:00) 欄型統一定向 Release 7 類測試 58／58 通過，含行事曆來源 String(36)/String(19) gate、Care D19 fence candidate、G4-5 GUID/D19 與 metadata gate、週快照 Published key／主鍵型別 gate、週報欄位讀回測試。python tools/RepoQuality/check_file_documentation.py 檢查 3,360 檔、0 失敗；Changed UTF-8／CRLF 守門檢查 17 檔、0 問題；git diff --check 通過。外部雙模型審查因供應商額度不足未完成，未標記通過，未呼叫外部模型。G2-2 LiveGS2 只通過快照建立、CAS 換版、讀回及精確清理；週報因 g201 歷史 List mapping 為 0 在寫入前拒絕，整包仍未完成。
 
@@ -31,3 +33,13 @@
 2026-12-13 17:31 Asia/Taipei (UTC+08:00) 本地差異核查：G1-7 真實 Program 組合根新增解析斷言涵蓋邀請 D365 store、三種用途 handler、InviteRedeemTextHandler 及 menu-build F4 登記，僅使用 unopened Dataverse manager。既有安全入口 Release 1／1 TRX SHA-256 0AF8FA002956B9EF79C304B1F6A834ADCB4594711B7D3A0A4EE3F5F35B46C697 已讀取確認，未重跑。C# 位元組檢查為 UTF-8 無 BOM、CRLF 1003 行、裸 LF 0、末尾 CRLF；git diff --check 通過，文件說明檢查 3412 檔／0 失敗。首次編譯因 using 遺漏失敗，修正後的既有回執為通過。外部雙模型審查因供應商額度不足未完成，未標記通過。
 
 2026-12-13 21:57 Asia/Taipei (UTC+08:00)｜G1-9 與 G5-4 正式唯讀查詢各 1／1，公告 23／23、到期工作 12／12，文件 3413 檔零失敗。外部雙模型審查因供應商額度不足未完成。
+
+
+2026-12-13 22:29 Asia/Taipei (UTC+08:00)｜本地驗證：Prayer writer 11／11、Proxy writer 6／6、Care source 3／3、Greeting adapter 10／10、Greeting composition 9／9、Care Host 14／14、Proxy composition 8／8、Greeting schema 17／17 通過。Prayer／Proxy LiveGS2 1／1，8 筆自有資料列精確清理歸零。初次 fixture 因缺牧養節點受拒，5 筆均清理歸零，補節點後重跑通過。正式 authority fencing transaction 未執行，G2-1 不標已接。外部雙模型審查因供應商額度不足未完成。
+
+
+## 本機複核紀錄（2026-12-14 01:03 Asia/Taipei）
+
+G2-3 新增來源在沒有正式 `ICareFollowUpEventAuthority` 時不會註冊 `ICareFollowUpWorkSource` 或兩個後續 F4 handler。新增拒絕斷言後，安全入口 Release `D365CareFollowUpWorkSourceTests` 3/3、`CareHostCompositionTests` 14/14 通過；TRX SHA-256 分別為 `E1059267A6F56C4A068A047AE20EC6F2563E3533B3A95D8F4450D7D70835D599`、`9568227062C0B2FBDB5F9CAD8917A6CA5CA1A7D17F3BC820A41157DD1AE8C4BD`。文件守門 checked=3417、failures=0，`git diff --check` 通過。
+
+剩餘風險為正式原事件 owner 與 CR-B-015 outbox Lookup／Active key Published 讀回缺席。產品資料層仍 fail closed，G2-3 狀態未改為已接 D365。外部雙模型審查因供應商額度不足未完成，沒有標記為通過的雙模型審查。
