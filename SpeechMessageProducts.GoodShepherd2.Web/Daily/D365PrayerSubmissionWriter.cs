@@ -117,13 +117,38 @@ internal sealed class D365PrayerSubmissionWriter
         RequireReadySchema(service);
         var fences = authorityFences.ReadFences(service, CreateAuthorityContext(submission), cancellationToken);
         D365G2WriterTransactionCandidates.EnsurePrayerAuthorityFences(fences);
+        var plan = PlanRows(service, submission, replayFromUtc, cancellationToken);
+        if (plan is null)
+            return false;
+        var (value, windowMutation, submissionCreate) = plan.Value;
+        try
+        {
+            PersistAuthorized(service, value, fences, windowMutation,
+                submissionCreate, cancellationToken);
+        }
+        catch (Exception error) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new PrayerCommitUnknownException(value, error);
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// 在已驗部署及租約內讀取原鍵並規劃兩筆相依異動。只回傳候選，不執行交易或授予權限。
+    /// 產品呼叫端必須先驗權威並將四個版本條件與這兩筆操作一起提交。重送時不產生異動。
+    /// </summary>
+    internal static (D365PrayerTransactionValue Value, OrganizationRequest Window, CreateRequest Submission)?
+        PlanRows(IOrganizationService service, PrayerSubmission submission, DateTimeOffset replayFromUtc,
+            CancellationToken cancellationToken)
+    {
+        ValidateSubmission(submission, replayFromUtc);
         var existing = ReadSubmission(service, submission.Scope, submission.ContactId, submission.Origin,
             submission.Body, cancellationToken);
         if (existing is not null)
-            return false;
+            return null;
 
         if (HasRecentMatchingBody(service, submission, replayFromUtc, cancellationToken))
-            return false;
+            return null;
 
         var window = ReadWindow(service, submission.Scope.ChurchId, submission.ContactId, cancellationToken);
         var previous = window?.Generation;
@@ -131,33 +156,7 @@ internal sealed class D365PrayerSubmissionWriter
             throw InvalidSubmission();
         var generation = previous is null ? 1 : previous.Value + 1;
         var value = CreateValue(submission, generation, previous);
-        var transaction = D365G2WriterTransactionCandidates.BuildPrayer(value, fences,
-            CreateSubmission(value), CreateWindowMutation(value, window));
-
-        try
-        {
-            if (service.Execute(transaction) is not ExecuteTransactionResponse)
-                throw new InvalidOperationException("Prayer atomic transaction response type is invalid.");
-        }
-        catch (Exception error) when (!cancellationToken.IsCancellationRequested)
-        {
-            throw new PrayerCommitUnknownException(value, error);
-        }
-
-        cancellationToken.ThrowIfCancellationRequested();
-        try
-        {
-            var submitted = ReadSubmission(service, submission.Scope, submission.ContactId, submission.Origin,
-                submission.Body, cancellationToken);
-            var currentWindow = ReadWindow(service, submission.Scope.ChurchId, submission.ContactId, cancellationToken);
-            if (submitted is null || currentWindow is null || currentWindow.Generation < generation)
-                throw new InvalidOperationException("Prayer submission or its window generation was not read back.");
-        }
-        catch (Exception error) when (!cancellationToken.IsCancellationRequested)
-        {
-            throw new PrayerCommitUnknownException(value, error);
-        }
-        return true;
+        return (value, CreateWindowMutation(value, window), CreateSubmission(value));
     }
 
     /// <summary>只憑相同原操作收據和已推進的窗口確認提交。相同本文可能來自別的事件，不能替代原鍵。</summary>
@@ -183,6 +182,10 @@ internal sealed class D365PrayerSubmissionWriter
     }
 
     /// <summary>以全組織 OperationId 讀原提交並逐欄比對，未知或範圍衝突不以新鍵續建。</summary>
+    internal static Entity? ReadSubmissionForStorage(IOrganizationService service, D365PrayerTransactionValue value,
+        CancellationToken cancellationToken) => ReadSubmission(service, value.Scope, value.ContactId, value.Origin,
+            value.Body, cancellationToken);
+
     private static Entity? ReadSubmission(IOrganizationService service, AttendanceScope scope, Guid contactId,
         PrayerSubmissionOrigin origin, string body, CancellationToken cancellationToken)
     {
@@ -259,7 +262,7 @@ internal sealed class D365PrayerSubmissionWriter
     }
 
     /// <summary>讀 Contact Window 唯一 Active row，嚴格驗證固定鍵、正 D19 版本及 SDK RowVersion。</summary>
-    private static PrayerWindow? ReadWindow(IOrganizationService service, Guid churchId, Guid contactId,
+    internal static PrayerWindow? ReadWindow(IOrganizationService service, Guid churchId, Guid contactId,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -389,5 +392,50 @@ internal sealed class D365PrayerSubmissionWriter
     }
 
     /// <summary>已讀回的 Contact Window 正式 ID、RowVersion 與業務 generation。</summary>
-    private sealed record PrayerWindow(Guid Id, string RowVersion, long Generation);
+    internal sealed record PrayerWindow(Guid Id, string RowVersion, long Generation);
+
+    /// <summary>將真實 authority fences、Window CAS/Create 與原 OperationId Submission Create 原子提交並讀回。</summary>
+    private static void PersistAuthorized(IOrganizationService service, D365PrayerTransactionValue value,
+        IReadOnlyList<D365PrayerAuthorityFence> fences, OrganizationRequest windowMutation,
+        CreateRequest submissionCreate, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(service);
+        var transaction = D365G2WriterTransactionCandidates.BuildPrayer(value, fences, submissionCreate, windowMutation);
+        PersistTransaction(service, transaction, value, cancellationToken);
+    }
+
+    /// <summary>
+    /// 只供受鎖 LiveGS2 驗證 Prayer 自有資料列的持久交易與讀回。
+    /// 本方法不驗證或授予產品授權，不接受 request 身分作 authority，也不供 Host 或業務流程呼叫。
+    /// 產品 writer 仍只能沿 TrySubmitAsync 先讀真實 authority，再使用 PersistAuthorized。
+    /// </summary>
+    internal static void PersistOwnedRowsForVerification(IOrganizationService service,
+        D365PrayerTransactionValue value, OrganizationRequest windowMutation, CreateRequest submissionCreate,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(service);
+        ArgumentNullException.ThrowIfNull(value);
+        if (value.Scope.OrganizationId != D365PrayerSubmissionSchemaCapability.GoodsShepherd20Organization ||
+            value.Scope.ChurchId == Guid.Empty || value.ContactId == Guid.Empty ||
+            value.Origin.OperationId == Guid.Empty)
+            throw new InvalidOperationException("Prayer persistence verification is limited to the fixed goodshepherd20 test organization.");
+        var requests = new OrganizationRequestCollection { windowMutation, submissionCreate };
+        var transaction = new ExecuteTransactionRequest { Requests = requests, ReturnResponses = false };
+        PersistTransaction(service, transaction, value, cancellationToken);
+    }
+
+    /// <summary>交易成功後以原 OperationId 與 Contact Window 讀回確認，結果未知交上層原鍵對帳。</summary>
+    private static void PersistTransaction(IOrganizationService service, ExecuteTransactionRequest transaction,
+        D365PrayerTransactionValue value, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (service.Execute(transaction) is not ExecuteTransactionResponse)
+            throw new InvalidOperationException("Prayer atomic transaction response type is invalid.");
+        cancellationToken.ThrowIfCancellationRequested();
+        var submitted = D365PrayerSubmissionWriter.ReadSubmissionForStorage(service, value, cancellationToken);
+        var currentWindow = D365PrayerSubmissionWriter.ReadWindow(service, value.Scope.ChurchId,
+            value.ContactId, cancellationToken);
+        if (submitted is null || currentWindow is null || currentWindow.Generation < value.Generation)
+            throw new InvalidOperationException("Prayer submission or its window generation was not read back.");
+    }
 }

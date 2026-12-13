@@ -459,7 +459,7 @@ public sealed class AttendanceLiveTests(ITestOutputHelper output)
     }
 
     /// <summary>只允許歷史 F12 handoff 中確認建立的 g201 Account，之後仍由本輪 SDK 讀回旗標。</summary>
-    private static Guid ReadF12Account()
+    internal static Guid ReadF12Account()
     {
         var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
             "SpeechMessage", "evidence", "gs2", "G1-7", "cx008-g201-handoff", "g201.json");
@@ -644,7 +644,7 @@ public sealed class AttendanceLiveTests(ITestOutputHelper output)
     }
 
     /// <summary>再讀回固定測試旗標、有效狀態與正式 g201 代碼，任何漂移在測試資料建立前拒絕。</summary>
-    private static void VerifyTestChurch(IOrganizationService service, Guid accountId, CancellationToken ct)
+    internal static void VerifyTestChurch(IOrganizationService service, Guid accountId, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var row = service.Retrieve("account", accountId,
@@ -680,7 +680,7 @@ public sealed class AttendanceLiveTests(ITestOutputHelper output)
     }
 
     /// <summary>排他建立本輪 D365 鎖；已有任何 owner 時拒絕執行，結束只釋放本案例建立且內容仍相符的檔案。</summary>
-    private sealed class D365LiveLock : IDisposable
+    internal sealed class D365LiveLock : IDisposable
     {
         private readonly string path;
         private readonly string content;
