@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "G3-1 封鎖日主鍵與替代鍵已讀回結構。續接 G2-3 關懷交易、G2-1 授權及原 F9。外部雙模型審查因供應商額度不足未完成。",
+  "nextAction": "續接關懷交易權威、F4 與出席結案，續驗 G1-7 原 F9。外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-10T23:21:00+08:00",
   "branch": "gs2/lane-b"
 }
