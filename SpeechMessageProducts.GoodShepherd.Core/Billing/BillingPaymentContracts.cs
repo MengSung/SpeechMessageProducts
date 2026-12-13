@@ -3,6 +3,7 @@
  *
  * 目的與定位：宣告 G4-1 回呼、原單追查、入帳 CAS 及帳期排程共用的權威交易契約。
  * 主要功能與流程：呼叫者以伺服器驗證的教會、供應商與商店建立範圍；交易內讀回原單並暫存發票事件。
+ * 排程可由已開帳的快照取得首次意圖，回呼與銀行查詢仍限已存在的付款單。
  * 使用邊界與維護：adapter 擁有連線、逾時、回復及排空；不得從 HTTP 欄位建立授權或保留憑證。事件提交後才續送。
  * 失敗與驗證：缺證據不入帳；未知提交查同索引。離線測試驗收不入帳與告警意圖。
  */
@@ -96,7 +97,7 @@ public readonly record struct BillingProviderEvidence(string OrderNo, BillingPro
 /// <param name="Version">付款與重試的共同 CAS 版本。</param>
 /// <param name="Status">初始 Unknown，查清後才推進，付款成功不可降級。</param>
 /// <param name="Attempts">包含原始一次及最多兩個重試的耐久意圖數。</param>
-/// <param name="LastAttemptDay">上次建立意圖的 D5／D8／D11 時槽，防止同一排程重送耗用兩次。</param>
+/// <param name="LastAttemptDay">上次建立意圖的 D5／D8／D11 時槽。舊資料第二次無法辨識 D8 或 D11 時用零，禁止重試。</param>
 public readonly record struct BillingOrder(Guid BillId, BillingTenantScope Scope, string OrderNo, Money Due, long Version,
     BillingPaymentStatus Status = BillingPaymentStatus.Unknown, int Attempts = 0, int LastAttemptDay = 0)
 {
@@ -105,7 +106,7 @@ public readonly record struct BillingOrder(Guid BillId, BillingTenantScope Scope
     {
         if (BillId == Guid.Empty || Scope != scope || !string.Equals(OrderNo, orderNo, StringComparison.Ordinal) ||
             Version <= 0 || Due.Amount <= 0 || Attempts is < 0 or > 3 ||
-            (Attempts == 0 ? LastAttemptDay != 0 : LastAttemptDay is not (5 or 8 or 11)) ||
+            (Attempts == 0 ? LastAttemptDay != 0 : LastAttemptDay is not (5 or 8 or 11) && !(Attempts == 2 && LastAttemptDay == 0)) ||
             Status is < BillingPaymentStatus.Unknown or > BillingPaymentStatus.RejectedForMismatch)
             throw new InvalidOperationException("The billing authority returned an invalid original order.");
         _ = Due.Currency;
@@ -128,6 +129,16 @@ public interface IBillingAuthority
 {
     /// <summary>交易隔離教會與原單，執行後釋放資源；回呼、提交未知或故障不得留下部分發布。</summary>
     Task<T> ExecuteAsync<T>(BillingTenantScope scope, Func<IBillingTransaction, T> operation, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// 只有排程持有已開帳的完整快照。付款嘗試尚不存在時，交易可依原帳期準備首次意圖，
+/// 一般回呼與銀行查詢沿用原單介面，不能憑外部訂單號建立付款。
+/// </summary>
+public interface IBillingScheduledOrder
+{
+    /// <summary>逐欄核對本次教會的原帳期與時間軸，重播取得既存付款序號，資料衝突直接中止交易。</summary>
+    BillingOrder FindScheduledOrder(BillingCycleSnapshot cycle);
 }
 
 /// <summary>提供單次權威帳務交易，只在當次同步回呼借用，禁止交給背景工作。</summary>

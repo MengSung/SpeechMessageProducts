@@ -4,6 +4,7 @@
  * 目的與定位：G4-1 耐久付款嘗試及查同一原商戶訂單的服務，不直接執行扣款。
  * 主要功能與流程：D5 首次只暫存 REGULAR 意圖；D8／D11 重試必先重查同原單，只有已驗明確拒絕、
  * 原版本未改變且尚有次數時才可保存下一嘗試。未知及連線故障不會形成付款意圖。D12 查證與欠費評估共用權威交易。
+ * 已開帳但尚無付款列時，僅排程專用介面可依原快照取得首次意圖。
  * 使用邊界與維護：查詢 adapter 擁有短命外部租約、上限、取消及清理；交易回呼不跨越 await 或連線存續。
  * 失敗與驗證：同一工作重送、過期結果及付款成功全部維持原鍵，離線替身驗證查詢順序和上限。
  */
@@ -112,7 +113,7 @@ public sealed class PaymentAttemptService
                 clock.UtcNow < chargeCutoffUtc && before.CanReconcile &&
                 transaction.IsAttemptTransportClosed(current.BillId, current.Attempts) &&
                 current.Status != BillingPaymentStatus.RejectedForMismatch &&
-                current.Attempts is > 0 and < MaximumAttempts &&
+                current.Attempts is > 0 and < MaximumAttempts && current.LastAttemptDay > 0 &&
                 (int)stage > current.LastAttemptDay)
             {
                 Stage(transaction, current, stage, chargeCutoffUtc);
@@ -125,7 +126,9 @@ public sealed class PaymentAttemptService
     private static BillingOrder ReadOrder(IBillingTransaction transaction, BillingTenantScope scope, BillingCycleSnapshot cycle)
     {
         ChargeService.ValidateScope(transaction, scope);
-        var order = transaction.FindOrder(cycle.OrderNo)
+        var order = transaction is IBillingScheduledOrder scheduled
+            ? scheduled.FindScheduledOrder(cycle)
+            : transaction.FindOrder(cycle.OrderNo)
             ?? throw new InvalidOperationException("The billing cycle original order is missing.");
         order.Validate(scope, cycle.OrderNo);
         if (order.BillId != cycle.Id || order.Due != cycle.Input.Due)

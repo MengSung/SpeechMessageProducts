@@ -1,6 +1,7 @@
 /*
  * 檔案整體說明
  * 目的與定位：驗證 G4-1 Dataverse 候選交易在權威欄位及 F4／F5 耐久契約不足時 fail closed，並驗證帳期 Create／同鍵讀回、D1 marker 與 durable F4 工作同交易、付款事件原子建列、唯一異常收據及既有 outbox 來源核對／ack。
+ * D5 合成排程另驗原鍵首次建立、回應遺失後重播及未開帳拒絕，全程無銀行傳輸。
  * 主要流程：以固定 goodshepherd20 組織、合成 account 與嚴格 SDK 替身執行實際 adapter，
  * 故障注入 Published account 租戶欄位缺失／錯型、獨立帳期 String(19) 業務版次缺失／錯型、付款事件 outbox 或 durable F4 工作儲存，並確認不完整欄位不會送出交易；另核對本人帳單雙次 F8、同教會 billing-contact 指派、帳期及付款嘗試投影、虛擬帳號、
  * F8 Tenant Read 聯絡人投影及其 Published metadata／Active key gate，並驗證 F5 收件人介面的權限、資料隔離和 fail-closed 邊界。
@@ -1957,6 +1958,76 @@ public sealed class D365BillingAuthorityTests
 
     /// <summary>固定合成 F6 伺服器主體，不代表實際測試教會或其授權。</summary>
     private static Actor Actor() => new(Guid.NewGuid(), Church, "GoodShepherd2");
+
+    /// <summary>
+    /// 用單次 SDK 替身驗證只有 D1 已開帳才可建立首次意圖，且外部查詢看不到未建的單。
+    /// 模擬提交後回應遺失，另一個交易必須還原同一單的序號，不能再次建立。
+    /// </summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Day5_FirstIntent_ReplaysOriginalAfterCommit(bool opened, bool lost)
+    {
+        var cycle = Cycle();
+        var period = BillingCycleEntity(cycle, opened);
+        Entity? attempt = null;
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(s => s.Execute(It.Is<RetrieveEntityRequest>(r => r.LogicalName == "new_paymentattempt")))
+            .Returns(() => PaymentAttemptMetadataForTransaction());
+        sdk.Setup(s => s.Execute(It.Is<RetrieveEntityRequest>(r => r.LogicalName == "new_billingperiod")))
+            .Returns(() => BillingCycleMetadataForTransaction());
+        sdk.Setup(s => s.RetrieveMultiple(It.IsAny<QueryBase>())).Returns<QueryBase>(q =>
+        {
+            if (((QueryExpression)q).EntityName == "new_billingperiod")
+                return new EntityCollection([period]);
+            return attempt is null ? new EntityCollection() : new EntityCollection([attempt]);
+        });
+        sdk.Setup(s => s.Retrieve("new_billingperiod", cycle.Id, It.IsAny<ColumnSet>())).Returns(period);
+        var id = DeterministicGuid.Create("goodshepherd.billing.attempt", cycle.Scope.TenantId, cycle.Id, 1);
+        sdk.Setup(s => s.Execute(It.IsAny<ExecuteTransactionRequest>())).Returns<OrganizationRequest>(request =>
+        {
+            var writes = ((ExecuteTransactionRequest)request).Requests;
+            Assert.Equal(2, writes.Count);
+            var update = Assert.IsType<UpdateRequest>(writes[0]);
+            Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, update.ConcurrencyBehavior);
+            Assert.Equal(period.RowVersion, update.Target.RowVersion);
+            Assert.Equal(cycle.Id, update.Target.Id);
+            foreach (var field in update.Target.Attributes)
+                period[field.Key] = field.Value;
+            attempt = Assert.IsType<CreateRequest>(writes[1]).Target;
+            Assert.Equal(id, attempt.Id);
+            Assert.Equal(100000000, attempt.GetAttributeValue<OptionSetValue>("new_transportstate").Value);
+            Assert.False(attempt.Contains("new_attemptedon"));
+            if (lost)
+                throw new TimeoutException();
+            return new ExecuteTransactionResponse();
+        });
+        Assert.Null(new D365BillingTransaction(sdk.Object, Scope()).FindOrder(cycle.OrderNo));
+        var tx = new D365BillingTransaction(sdk.Object, Scope());
+        if (!opened)
+        {
+            Assert.Throws<BillingPersistenceContractException>(() => tx.FindScheduledOrder(cycle));
+            sdk.Verify(s => s.Execute(It.IsAny<ExecuteTransactionRequest>()), Times.Never);
+            return;
+        }
+        var order = tx.FindScheduledOrder(cycle);
+        Assert.Equal(0, order.Attempts);
+        var next = order with { Attempts = 1, LastAttemptDay = 5, Version = 2 };
+        Assert.True(tx.TryUpdateOrder(next, 1));
+        var cutoff = D365BillingAuthority.ToUtc(D365BillingAuthority.BillingTimelineDueAt(cycle, BillingTimelineStage.Day12));
+        var intent = new BillingAttemptIntent(id, Scope(), cycle.Id, cycle.OrderNo, 1, "REGULAR", cutoff);
+        Assert.Throws<BillingPersistenceContractException>(() => tx.StageAttempt(intent with { Id = Guid.NewGuid() }));
+        tx.StageAttempt(intent);
+        if (lost)
+            Assert.Throws<TimeoutException>(tx.Commit);
+        else
+            tx.Commit();
+        var replay = new D365BillingTransaction(sdk.Object, Scope());
+        Assert.Equal(next, replay.FindScheduledOrder(cycle));
+        replay.Commit();
+        sdk.Verify(s => s.Execute(It.IsAny<ExecuteTransactionRequest>()), Times.Once);
+    }
 
     /// <summary>合成候選月帳期，金額與幣別只由 Core 輸入提供，不由本 adapter 計價。</summary>
     private static BillingCycleSnapshot Cycle()

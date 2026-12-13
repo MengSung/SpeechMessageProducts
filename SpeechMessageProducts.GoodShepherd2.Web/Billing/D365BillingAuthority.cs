@@ -8,6 +8,7 @@
  * 新帳期以教會／月份穩定 Active key Create，保存方案、人數、金額、原 IANA 時區、UTC 到期時間及獨立業務版次，並按原 GUID 讀回。
  * 付款帳期／嘗試 RowVersion CAS 與 Pending outbox Create 暫存為單一 ExecuteTransactionRequest，提交後再按 EventId 讀回。
  * 未知、金額不符及查無原單的安全診斷候選以 deterministic EventId 寫入 `new_gs2billingincident`，重播先按原 EventId 讀回且欄位不符即拒絕。
+ * D5 只由排程核對 D1 帳期快照，將帳期 CAS 和首次未傳輸的 REGULAR 意圖同交易提交，重播依原單還原。
  * D1 marker 與五種日期通知工作採固定帳期和 deterministic JobKey 一併提交，交易後依原鍵讀回；
  * F4 恢復器以 RowVersion 及有限 lease owner／expiry CAS 領取到期或租約逾期工作，並為高次數工作留下人工核對狀態。
  * Core 帳期業務版次使用 CR-A-014 新增的 `new_businessversion` String(19) 固定補零十進位字串，與平台 RowVersion CAS 分開保存；
@@ -1193,7 +1194,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
 /// 離開 Core callback 後才以一個 ExecuteTransactionRequest 原子提交；callback 或前置驗證失敗時集合不會送出。
 /// 尚未有足夠已發布欄鍵的其他帳期、F4 工作、診斷及 F5 權威操作仍明確拒絕。
 /// </summary>
-internal sealed class D365BillingTransaction : IBillingTransaction
+internal sealed class D365BillingTransaction : IBillingTransaction, IBillingScheduledOrder
 {
     private const int PaidPeriodStatus = 100000002;
     private const int PaidAttemptOutcome = 100000000;
@@ -1202,6 +1203,10 @@ internal sealed class D365BillingTransaction : IBillingTransaction
     private readonly BillingTenantScope scope;
     private readonly MenuJobChannelAuthority? channelAuthority;
     private readonly OrganizationRequestCollection requests = [];
+    private BillingCycleSnapshot? scheduledCycle;
+    private BillingOrder? firstOrder;
+    private BillingOrder? stagedOrder;
+    private CreateRequest? attemptCreate;
     private Entity? paymentAttempt;
     private Entity? billingPeriod;
     private UpdateRequest? billingPeriodUpdate;
@@ -1274,7 +1279,7 @@ internal sealed class D365BillingTransaction : IBillingTransaction
         var attempt = rows[0];
         var period = service.Retrieve("new_billingperiod", periodId,
             new ColumnSet("new_tenantid", "new_amount", "new_currency", "new_periodstatus", "new_paidon",
-                "new_businessversion"));
+                "new_businessversion", "versionnumber"));
         if (!D365BillingAuthority.TryReadD19(period.GetAttributeValue<string>("new_businessversion"), out long version))
             throw ContractGap();
         if (period is not { LogicalName: "new_billingperiod", Id: var actualPeriodId } || actualPeriodId != periodId ||
@@ -1293,6 +1298,8 @@ internal sealed class D365BillingTransaction : IBillingTransaction
             attempt.GetAttributeValue<OptionSetValue>("new_outcome")?.Value != PaidAttemptOutcome)
             throw ContractGap();
 
+        if (attempt.GetAttributeValue<int?>("new_attemptno") is not int sequence || sequence is < 1 or > 3)
+            throw ContractGap();
         paymentAttempt = attempt;
         billingPeriod = period;
         return new BillingOrder(periodId, scope, orderNo,
@@ -1302,16 +1309,62 @@ internal sealed class D365BillingTransaction : IBillingTransaction
                 PaidAttemptOutcome => BillingPaymentStatus.Paid,
                 RejectedAttemptOutcome => BillingPaymentStatus.KnownRejected,
                 _ => BillingPaymentStatus.Unknown
+            }, sequence, sequence switch
+            {
+                1 => 5,
+                // 第二次可在 D8 或 D11，舊列沒有時槽，保留原單查詢但不得推測具備再試資格。
+                2 => 0,
+                _ => 11
             });
     }
 
     /// <summary>
-    /// 只暫存「同一已讀原單轉為 Paid」的兩列 CAS 更新。帳期 RowVersion 是核心業務版次，
+    /// 僅排程可取得尚未傳輸的首次意圖。先查全域原單，缺列時才按穩定主鍵驗證完整帳期，
+    /// 未開帳、既有付款歷程或非初版均不能補建。查詢及回跳只能使用 FindOrder。
+    /// </summary>
+    public BillingOrder FindScheduledOrder(BillingCycleSnapshot cycle)
+    {
+        if (cycle.Scope != scope || cycle.Id == Guid.Empty || cycle.OrderNo != cycle.Id.ToString("N"))
+            throw ContractGap();
+        var existing = FindOrder(cycle.OrderNo);
+        if (ReadBillingCycle(cycle.Id, out var row) != cycle || row is null ||
+            row.GetAttributeValue<bool?>("new_timelineopened") != true || string.IsNullOrWhiteSpace(row.RowVersion))
+            throw ContractGap();
+        if (existing is { } order)
+        {
+            if (order.BillId != cycle.Id || order.Due != cycle.Input.Due || row.RowVersion != billingPeriod?.RowVersion)
+                throw ContractGap();
+            return order;
+        }
+        if (row.GetAttributeValue<OptionSetValue>("new_periodstatus")?.Value != 100000000 ||
+            row.GetAttributeValue<string>("new_businessversion") != D365BillingAuthority.FormatD19(1))
+            throw ContractGap();
+        var history = new QueryExpression("new_paymentattempt") { TopCount = 1, ColumnSet = new ColumnSet(false) };
+        history.Criteria.AddCondition("new_billingperiodid", ConditionOperator.Equal, cycle.Id);
+        if (service.RetrieveMultiple(history).Entities.Count != 0)
+            throw ContractGap();
+        billingPeriod = row;
+        scheduledCycle = cycle;
+        firstOrder = new BillingOrder(cycle.Id, scope, cycle.OrderNo, cycle.Input.Due, 1);
+        return firstOrder.Value;
+    }
+
+    /// <summary>
+    /// D5 先保留同一原單的首筆意圖，再由 StageAttempt 加入帳期 CAS。付款成功則暫存兩列 CAS，
+    /// 帳期 RowVersion 與核心業務版次各自驗證，
     /// 付款嘗試與帳期的 RowVersion 都放進同一交易，因此任一併行更新會令整筆提交回滾。
     /// 其他結果分類仍須 incident／transport fence 契約，故不會在此部分更新。
     /// </summary>
     public bool TryUpdateOrder(BillingOrder updated, long expectedVersion)
     {
+        if (firstOrder is { } first)
+        {
+            if (stagedOrder is not null || requests.Count != 0 || expectedVersion != first.Version ||
+                updated != (first with { Attempts = 1, LastAttemptDay = 5, Version = 2 }))
+                throw ContractGap();
+            stagedOrder = updated;
+            return true;
+        }
         if (paymentAttempt is null || billingPeriod is null || pendingPaidOrder is not null)
             throw ContractGap();
         if (!D365BillingAuthority.TryReadD19(billingPeriod.GetAttributeValue<string>("new_businessversion"), out long actualVersion) ||
@@ -1369,6 +1422,8 @@ internal sealed class D365BillingTransaction : IBillingTransaction
     /// </summary>
     internal void Commit()
     {
+        if (stagedOrder is not null && (attemptCreate is null || requests.Count != 2 || requests[1] != attemptCreate))
+            throw ContractGap();
         if (requests.Count == 0)
             return;
         bool isPaidEventCommit = pendingPaidEvent is not null && pendingCycle is null &&
@@ -1384,13 +1439,23 @@ internal sealed class D365BillingTransaction : IBillingTransaction
              cycleCreateRequest is null && timelineMarkerUpdate is not null);
         bool isCycleCreateCommit = pendingPaidEvent is null && pendingCycle is not null &&
             cycleCreateRequest is not null && timelineCycleId == Guid.Empty && requests.Count == 1;
-        if (!isPaidEventCommit && !isCycleCreateCommit && !isTimelineOpenCommit && !isIncidentCommit && !isRejectionCommit)
+        if (attemptCreate is null && !isPaidEventCommit && !isCycleCreateCommit && !isTimelineOpenCommit && !isIncidentCommit && !isRejectionCommit)
             throw ContractGap();
 
         if (service.Execute(new ExecuteTransactionRequest { Requests = requests, ReturnResponses = false })
             is not ExecuteTransactionResponse)
             throw new BillingPersistenceContractException("The billing authority transaction was not committed.");
 
+        if (attemptCreate is not null && scheduledCycle is { } cycle)
+        {
+            var verifier = new D365BillingTransaction(service, scope);
+            if (verifier.FindScheduledOrder(cycle) != stagedOrder || verifier.paymentAttempt?.Id != attemptCreate.Target.Id ||
+                verifier.paymentAttempt.GetAttributeValue<OptionSetValue>("new_transportstate")?.Value != 100000000 ||
+                verifier.paymentAttempt.GetAttributeValue<OptionSetValue>("new_outcome")?.Value != 100000002 ||
+                verifier.billingPeriod?.GetAttributeValue<OptionSetValue>("new_periodstatus")?.Value != 100000001)
+                throw ContractGap();
+            return;
+        }
         if (isPaidEventCommit)
         {
             var entry = D365BillingAuthority.ReadPaidOutboxEntry(service, pendingPaidEvent!);
@@ -1716,14 +1781,18 @@ internal sealed class D365BillingTransaction : IBillingTransaction
     }
 
     /// <summary>以 fresh Published 欄位與 Active key 讀回一個帳期，將日期與時間還原為首次保存的原輸入。</summary>
-    private BillingCycleSnapshot? ReadBillingCycle(Guid cycleId)
+    private BillingCycleSnapshot? ReadBillingCycle(Guid cycleId) => ReadBillingCycle(cycleId, out _);
+
+    /// <summary>保留同次讀取的來源列供 D5 驗證開帳旗標與 CAS，避免二次讀取混入另一世代。</summary>
+    private BillingCycleSnapshot? ReadBillingCycle(Guid cycleId, out Entity? source)
     {
+        source = null;
         EnsureBillingCycleShape();
         var query = new QueryExpression("new_billingperiod")
         {
             ColumnSet = new ColumnSet("new_name", "new_tenantid", "new_periodkey", "new_plancode", "new_membercount",
                 "new_amount", "new_currency", "new_dueon", "new_timezoneid", "new_periodstatus",
-                "new_businessversion", "new_timelineopened"),
+                "new_businessversion", "new_timelineopened", "versionnumber"),
             TopCount = 2
         };
         query.Criteria.AddCondition("new_billingperiodid", ConditionOperator.Equal, cycleId);
@@ -1770,6 +1839,7 @@ internal sealed class D365BillingTransaction : IBillingTransaction
         if (D365BillingAuthority.ToUtc(dueOn) !=
             new DateTimeOffset(D365BillingAuthority.BillingCycleDueAt(cycle)))
             throw ContractGap();
+        source = row;
         return cycle;
     }
 
@@ -1993,8 +2063,42 @@ internal sealed class D365BillingTransaction : IBillingTransaction
         stagedTimelineJobs.Add(intent);
     }
 
-    /// <summary>嘗試表缺已發布 key／傳輸關閉 fence 讀回證據，暫不建立扣款嘗試。</summary>
-    public void StageAttempt(BillingAttemptIntent intent) => throw ContractGap();
+    /// <summary>
+    /// D5 將原帳期版次與唯一首次意圖放在同一交易。REGULAR 的 D12 截止時間由原帳期時區推導，
+    /// 傳輸尚未開始，禁止填造銀行時間或直接扣款。任一唯一鍵或列版本衝突使整筆回滾。
+    /// </summary>
+    public void StageAttempt(BillingAttemptIntent intent)
+    {
+        if (scheduledCycle is not { } cycle || stagedOrder is not { } order || billingPeriod is null ||
+            requests.Count != 0 || intent.Scope != scope || intent.BillId != cycle.Id || intent.OrderNo != cycle.OrderNo ||
+            intent.Mode != "REGULAR" || intent.Sequence != 1 || intent.ExpiresAtUtc.Offset != TimeSpan.Zero ||
+            intent.ExpiresAtUtc != D365BillingAuthority.ToUtc(D365BillingAuthority.BillingTimelineDueAt(cycle, BillingTimelineStage.Day12)) ||
+            intent.Id != DeterministicGuid.Create("goodshepherd.billing.attempt", scope.TenantId, cycle.Id, 1))
+            throw ContractGap();
+        var target = new Entity("new_billingperiod", cycle.Id)
+        {
+            RowVersion = billingPeriod.RowVersion,
+            ["new_businessversion"] = D365BillingAuthority.FormatD19(order.Version),
+            ["new_periodstatus"] = new OptionSetValue(100000001)
+        };
+        var update = new UpdateRequest { Target = target };
+        update.Parameters["ConcurrencyBehavior"] = ConcurrencyBehavior.IfRowVersionMatches;
+        attemptCreate = new CreateRequest
+        {
+            Target = new Entity("new_paymentattempt", intent.Id)
+            {
+                ["new_name"] = cycle.OrderNo,
+                ["new_tenantid"] = new EntityReference("account", scope.TenantId),
+                ["new_billingperiodid"] = new EntityReference("new_billingperiod", cycle.Id),
+                ["new_merchantorderno"] = cycle.OrderNo,
+                ["new_attemptno"] = 1,
+                ["new_outcome"] = new OptionSetValue(100000002),
+                ["new_transportstate"] = new OptionSetValue(100000000)
+            }
+        };
+        requests.Add(update);
+        requests.Add(attemptCreate);
+    }
 
     /// <summary>
     /// 僅採信這次交易已按唯一原單核對的同教會與帳期。傳輸開始、結束及目前時間須依序成立，
