@@ -3,7 +3,7 @@
 目的與定位：驗證 G2-3 D365 CareTask transaction adapter 對已發布 schema 與未核定權威缺件的拒絕契約。
 主要功能與流程：以合成 WhoAmI、new_caretask／new_carelog metadata 與 CR-B-015 牧養關聯、CR-B-012 原操作鍵建立兩種 schema，
 再呼叫四個 ICareTaskTransactions 操作。故障注入包含非 Active 原操作鍵、WhoAmI 組織錯誤及只有暫定候選欄鍵；
-決定性斷言為缺件例外含具名原因、metadata-only gate 先於資料列操作，且 Retrieve、RetrieveMultiple、Create、
+建立交易另驗任務與投遞雙列、重送及遺失回覆。缺件案例的決定性斷言為缺件例外含具名原因、metadata-only gate 先於資料列操作，且 Retrieve、RetrieveMultiple、Create、
 Update 與 ExecuteTransaction 一律為零。測試 owner 管理每個 Moq 服務與 lease，並驗證 lease 每次歸還。
 使用邊界與維護：所有依賴都在程序內，不連線 D365、SQL 或 LINE。成功讀到候選 metadata 不等於欄鍵已發布；
 清單讀取另驗 F8 拒絕、權限撤回、已授權零筆及租約釋放。另以合成授權及 SDK 模擬成功、回覆遺失與對帳衝突，檢查原操作只送一次及故障租約先歸還。
@@ -14,6 +14,7 @@ using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
+using SpeechMessageProducts.GoodShepherd.Core.Rules;
 using SpeechMessage.Access;
 using SpeechMessage.Localization;
 using SpeechMessage.Liff.AspNetCore;
@@ -147,8 +148,64 @@ public sealed class D365CareTaskTransactionsTests
         var scope = new AttendanceScope(Organization, Church);
         var key = new CareTaskKey(scope, Contact, CareTaskReason.ConsecutiveAbsences, TriggerWeek);
         var recipient = new CareWorker(scope, Group, Leader, CareWorkerRole.GroupLeader);
-        var delivery = new CareDeliveryIntent(Guid.NewGuid(), key.GetTaskId(), CareEscalationLevel.Group, recipient);
+        var delivery = new CareDeliveryIntent(DeterministicGuid.Create("Gs2.Care.Delivery.v1", key.GetTaskId(),
+            (int)CareEscalationLevel.Group), key.GetTaskId(), CareEscalationLevel.Group, recipient);
         return new CareTaskCreate(key, Now, Now.AddDays(7), delivery);
+    }
+
+    /// <summary>注入回覆遺失、缺半筆、錯路由、跨教會與重複事件。只有完整原案可對帳，交易最多一次。</summary>
+    [Theory]
+    [InlineData("success")]
+    [InlineData("lost")]
+    [InlineData("missing")]
+    [InlineData("task-only")]
+    [InlineData("event-only")]
+    [InlineData("foreign")]
+    [InlineData("route")]
+    [InlineData("duplicate")]
+    public async Task CreateTransaction_ReconcilesBothRowsBeforeRetry(string mode)
+    {
+        var fixture = new Fixture(true, createMode: mode);
+        var command = CreateCommand();
+        if (mode == "missing")
+            await Assert.ThrowsAsync<TimeoutException>(() => fixture.Adapter.CreateAsync(command, default));
+        else if (mode is "success" or "lost")
+        {
+            var result = await fixture.Adapter.CreateAsync(command, default);
+            Assert.Equal(mode == "lost" ? CareMutationResult.AlreadyApplied : CareMutationResult.Applied, result);
+            Assert.Equal(CareMutationResult.AlreadyApplied, await fixture.Adapter.CreateAsync(command, default));
+        }
+        else
+            await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Adapter.CreateAsync(command, default));
+
+        Assert.Equal(1, fixture.Writes);
+        Assert.Equal(mode == "lost" ? 3 : 2, fixture.LeaseDisposals);
+        Assert.Equal(mode != "success", fixture.LeaseFaults > 0);
+    }
+
+    /// <summary>固定教會及原路由，四個互異權威列以原版次條件更新，週快照另帶 D19 來源版次。</summary>
+    private static CareCreationAuthority ReadCreation(IOrganizationService service, CareTaskCreate command)
+    {
+        const string version = "0000000000000000042";
+        var kinds = new[] { D365CareFenceKind.ContactPastoralGroup, D365CareFenceKind.GroupLeaderAssignment,
+            D365CareFenceKind.CareFeaturePermission, D365CareFenceKind.WeeklySnapshotVersion };
+        var fences = kinds.Select(kind =>
+        {
+            var row = new Entity(D365CareTransactionCandidates.FenceTable, Guid.NewGuid())
+            {
+                RowVersion = "1",
+                ["new_tenantid"] = new EntityReference("account", Church),
+                ["new_fenceepoch"] = version,
+                ["new_lastvalidatedon"] = Now.UtcDateTime
+            };
+            if (kind == D365CareFenceKind.WeeklySnapshotVersion)
+                row["new_sourceversion"] = version;
+            return new D365CareAuthorityFence(kind, new UpdateRequest
+            {
+                Target = row, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
+            });
+        }).ToArray();
+        return new CareCreationAuthority(Group, "1234567890", "liff-test-123", version, fences);
     }
 
     /// <summary>建立一筆版次及執行者均自洽的結果命令，避免測試只覆蓋輸入格式錯誤。</summary>
@@ -312,7 +369,7 @@ public sealed class D365CareTaskTransactionsTests
         private readonly Mock<IOrganizationService> service = new(MockBehavior.Strict);
 
         internal Fixture(bool includeOperationKey, bool operationKeyActive = true, bool wrongOrganization = false,
-            string? mismatch = null, string? resultMode = null)
+            string? mismatch = null, string? resultMode = null, string? createMode = null)
         {
             var task = CreateTaskMetadata();
             var node = new EntityMetadata { LogicalName = "new_pastoralnode" };
@@ -339,6 +396,7 @@ public sealed class D365CareTaskTransactionsTests
                 log.Attributes.Single(field => field.LogicalName == "new_operationid").RequiredLevel =
                     new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.None);
             Entity? receipt = null;
+            Entity? createdTask = null;
             var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
             manager.Setup(value => value.Acquire(It.IsAny<CancellationToken>())).Returns(() =>
             {
@@ -370,12 +428,26 @@ public sealed class D365CareTaskTransactionsTests
                         "new_pastoralnode" when read.EntityFilters.HasFlag(EntityFilters.Relationships) => node,
                         "new_caretask" => task,
                         "new_carelog" => log,
+                        "new_caredeliveryoutbox" => CareSchemaCapabilityTests.Fixture.OutboxMetadata(true, null),
+                        "new_gs2weeklysnapshot" => CareSchemaCapabilityTests.Fixture.WeeklySnapshotMetadata(null),
                         _ => throw new InvalidOperationException("Unexpected entity metadata request.")
                     };
                     return response;
                 }
 
                 Writes++;
+                if (createMode != null && request is ExecuteTransactionRequest creation)
+                {
+                    Assert.Equal(6, creation.Requests.Count);
+                    Assert.All(creation.Requests.Take(4), item => Assert.IsType<UpdateRequest>(item));
+                    createdTask = Assert.IsType<CreateRequest>(creation.Requests[4]).Target;
+                    receipt = Assert.IsType<CreateRequest>(creation.Requests[5]).Target;
+                    Assert.Equal("new_caretask", createdTask.LogicalName);
+                    Assert.Equal("new_caredeliveryoutbox", receipt.LogicalName);
+                    Assert.Equal(createdTask.Id, receipt.GetAttributeValue<EntityReference>("new_caretaskid").Id);
+                    if (createMode == "success") return new ExecuteTransactionResponse();
+                    throw new TimeoutException();
+                }
                 if (resultMode != null && request is ExecuteTransactionRequest transaction)
                 {
                     Assert.Equal(5, transaction.Requests.Count);
@@ -417,10 +489,33 @@ public sealed class D365CareTaskTransactionsTests
                     return rows;
                 });
 
+            if (createMode != null)
+                service.Setup(value => value.RetrieveMultiple(It.IsAny<QueryBase>())).Returns<QueryBase>(request =>
+                {
+                    var query = Assert.IsType<QueryExpression>(request);
+                    Assert.Equal(2, query.TopCount);
+                    Assert.Contains(query.Criteria.Conditions, c => c.AttributeName == "new_tenantid" && Equals(c.Values.Single(), Church));
+                    var rows = new EntityCollection();
+                    if (receipt == null || createMode == "missing") return rows;
+                    Assert.True(LeaseDisposals > 0);
+                    if (query.EntityName == "new_caretask")
+                    {
+                        if (createMode != "event-only") rows.Entities.Add(createdTask!);
+                        return rows;
+                    }
+                    Assert.Equal("new_caredeliveryoutbox", query.EntityName);
+                    if (createMode == "foreign") receipt["new_tenantid"] = new EntityReference("account", Guid.NewGuid());
+                    if (createMode == "route") receipt["new_channelkey"] = "9876543210";
+                    if (createMode != "task-only") rows.Entities.Add(receipt);
+                    if (createMode == "duplicate") rows.Entities.Add(receipt);
+                    return rows;
+                });
+
             Manager = manager.Object;
             Adapter = new D365CareTaskTransactions(manager.Object,
                 new SchedulingOptions("GoodShepherd2", Organization,
-                    "Server=unused;Database=Synthetic;Integrated Security=true;Encrypt=true"), resultMode == null ? null : ReadFences);
+                    "Server=unused;Database=Synthetic;Integrated Security=true;Encrypt=true"), resultMode == null ? null : ReadFences,
+                createMode == null ? null : ReadCreation);
         }
 
         private IDataverseConnectionManager Manager { get; }

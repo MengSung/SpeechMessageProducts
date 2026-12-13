@@ -1,6 +1,6 @@
 /*
 檔案整體說明
-目的與定位：G2-3 關懷 D365 介接的固定 goodshepherd20 離線候選結構守門，供後續資料來源與交易 adapter 在資料列存取前呼叫。
+目的與定位：G2-3 關懷 D365 介接的固定 goodshepherd20 結構守門，建立入口沿用相同投遞及週快照檢查，供後續資料來源與交易 adapter 在資料列存取前呼叫。
 主要功能與流程：以單次 Host 擁有的 Dataverse lease 驗 WhoAmI 組織，再以 RetrieveAsIfPublished=false 讀取
 new_caretask、new_carelog、new_caredeliveryoutbox、new_pastoralnode 與 G2-2 週快照。檢查正式主鍵、versionnumber、樂觀並行、
 與交易入口共用的原小組 Lookup 及其 Restrict／NoCascade 關聯、兩個持久表的 Active 欄鍵與 outbox 欄位形狀，回傳有限純值候選結果。
@@ -64,14 +64,10 @@ internal static class D365CareSchemaCapability
         var weeklySnapshot = ReadPublished(service, WeeklySnapshotTable);
         ValidateTable(task, "new_caretask", "new_caretaskid", blockers);
         ValidateTable(log, "new_carelog", "new_carelogid", blockers);
-        ValidateTable(outbox, OutboxTable, "new_caredeliveryoutboxid", blockers);
         ValidateFields(task, "new_caretask", TaskFields, blockers);
         ValidateFields(log, "new_carelog", CareLogFields, blockers);
         ValidateOriginalGroup(task, blockers);
-        ValidateWeeklySnapshotVersion(weeklySnapshot, blockers);
-        ValidateOutboxFields(outbox, blockers);
-        if (!HasActiveKey(outbox, "new_ak_caredeliveryoutbox", OutboxKey))
-            blockers.Add("new_caredeliveryoutbox 未讀回 (new_tenantid,new_eventid) Active 鍵");
+        ValidateDeliverySchema(outbox, weeklySnapshot, blockers);
         ValidateOriginalGroupRelationship(pastoralNode, blockers);
         if (!HasActiveTaskKey(task))
             blockers.Add("new_caretask 的 new_ak_caretask 欄鍵或 Active 狀態不符");
@@ -81,6 +77,25 @@ internal static class D365CareSchemaCapability
             !HasActiveKey(log, "new_ak_carelog_operation", CareLogOperationKey))
             blockers.Add("new_carelog 未發布可對帳的原操作唯一鍵");
         return new CareSchemaReadiness(blockers.Count == 0, blockers.AsReadOnly());
+    }
+
+    /// <summary>建立交易與重查均由同租約核對已發布投遞鍵和週快照版次，拒絕未完成索引。</summary>
+    internal static void RequireDeliverySchema(IOrganizationService service)
+    {
+        var blockers = new List<string>();
+        ValidateDeliverySchema(ReadPublished(service, OutboxTable), ReadPublished(service, WeeklySnapshotTable), blockers);
+        if (blockers.Count != 0)
+            throw new D365CareTaskTransactionsUnavailableException(nameof(D365CareTaskTransactions.CreateAsync), blockers);
+    }
+
+    /// <summary>共用同一組投遞欄型與主鍵限制，避免離線盤點與實際建案接受不同條件。</summary>
+    private static void ValidateDeliverySchema(EntityMetadata outbox, EntityMetadata weeklySnapshot, List<string> blockers)
+    {
+        ValidateTable(outbox, OutboxTable, "new_caredeliveryoutboxid", blockers);
+        ValidateWeeklySnapshotVersion(weeklySnapshot, blockers);
+        ValidateOutboxFields(outbox, blockers);
+        if (!HasActiveKey(outbox, "new_ak_caredeliveryoutbox", OutboxKey))
+            blockers.Add("new_caredeliveryoutbox 未讀回 (new_tenantid,new_eventid) Active 鍵");
     }
 
     /// <summary>G2-2 proposed 版本欄固定按 String(19) 驗 Published metadata；缺實體或欄位均阻止依快照寫關懷任務。</summary>
