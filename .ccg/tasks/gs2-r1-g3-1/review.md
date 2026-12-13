@@ -7,3 +7,5 @@
 2026-12-14 01:29 Asia/Taipei (UTC+08:00)｜本地檢查：AddLaneB 在核定 goodshepherd20 且有教會時鐘時註冊兩個 D365 writer。安全入口 CalendarCompositionTests 4／4 通過，缺 fence 時仍不註冊 F4，並由 writer 資料操作 fail closed。外部雙模型審查因供應商額度不足未完成，沒有記為通過。
 
 2026-12-14 01:35 Asia/Taipei (UTC+08:00)｜新增投影負向回歸：事件及封鎖日無 commit fence 時各回 Forbidden，Strict IOrganizationService 零呼叫。CalendarCompositionTests 4／4 與 D365CalendarWriterTests 5／5 均通過。外部雙模型審查因供應商額度不足未完成，沒有標記通過。
+
+2026-12-14 02:55 Asia/Taipei (UTC+08:00)｜goodshepherd20 Projection 1／1 通過；CalendarSources 在 new_reminderdispatch RetrieveEntity 回缺實體，未進資料列 I/O。TRX SHA-256 6D460302CEBDFBD262BE1F7C70D1C244DCBCC1DB9B9AF892AFF18B7C586E4B25。外部雙模型審查因供應商額度不足未完成。
