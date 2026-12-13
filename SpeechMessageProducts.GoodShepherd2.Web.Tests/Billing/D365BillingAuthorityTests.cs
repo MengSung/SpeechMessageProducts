@@ -792,10 +792,11 @@ public sealed class D365BillingAuthorityTests
     [Theory]
     [InlineData("Sandbox", true, null, BillingProviderOutcome.Unknown)]
     [InlineData("Sandbox", true, "TWD", BillingProviderOutcome.Paid)]
+    [InlineData("Sandbox", true, "TWD", BillingProviderOutcome.Unknown, true)]
     [InlineData("Sandbox", false, "TWD", BillingProviderOutcome.Unknown)]
     [InlineData("Production", true, "TWD", BillingProviderOutcome.Unknown)]
     public async Task BillingOriginalQuery_VerifiesScopeAndCurrency(string environment, bool verified,
-        string? currency, BillingProviderOutcome expected)
+        string? currency, BillingProviderOutcome expected, bool error = false)
     {
         var settings = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -818,7 +819,8 @@ public sealed class D365BillingAuthorityTests
         var gateway = new Mock<IPaymentMerchantOrderQueryGateway>(MockBehavior.Strict);
         var request = new PaymentMerchantOrderQueryRequest("JesusTest", original.OrderNo, "C", original.Due);
         gateway.Setup(g => g.QueryByMerchantOrderAsync(request, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new PaymentMerchantOrderQueryResult(verified, "1C400", PaymentError.None)
+            .ReturnsAsync(new PaymentMerchantOrderQueryResult(verified, "1C400",
+                error ? new PaymentError { Kind = PaymentErrorKind.RequestInvalid } : PaymentError.None)
                 { VerifiedCurrency = currency });
         var query = new D365BillingOrderQuery(authority.Object, gateway.Object, settings);
         var result = await query.QueryOriginalAsync(Scope(), original.OrderNo, CancellationToken.None);
@@ -1666,8 +1668,111 @@ public sealed class D365BillingAuthorityTests
             ["new_periodstatus"] = new OptionSetValue(100000001)
         };
 
+    /// <summary>
+    /// 模擬銀行已驗明確拒絕且送出結束，核對同原單兩次 CAS 更新與遺失回覆後的時槽讀回。
+    /// 無發布欄、傳輸未結束或舊第二序缺證明時，禁止重試與新增付款列。
+    /// </summary>
+    [Theory]
+    [InlineData("normal")]
+    [InlineData("legacy")]
+    [InlineData("open")]
+    [InlineData("missing")]
+    [InlineData("lost")]
+    [InlineData("foreign")]
+    [InlineData("settlement")]
+    [InlineData("skip8")]
+    [InlineData("rejected")]
+    public void RetryProof_OriginalRowAndSlotSurviveReplay(string fault)
+    {
+        var cycle = Cycle();
+        var period = BillingCycleEntity(cycle, true);
+        period["new_periodstatus"] = new OptionSetValue(100000001);
+        period["new_businessversion"] = D365BillingAuthority.FormatD19(2);
+        var message = new BillingPaidEvent(Guid.NewGuid(), Church, cycle.Id, cycle.OrderNo, 100m, "TWD", DateTimeOffset.UtcNow);
+        var attempt = PaidAttemptForTransaction(message, Guid.NewGuid());
+        var incident = new BillingIncident(DeterministicGuid.Create("goodshepherd.billing.incident", Church, "Sinopac", "JesusTest",
+            cycle.OrderNo, (int)BillingPaymentStatus.KnownRejected, "F", "R01", "合成拒絕"), Church,
+            cycle.OrderNo, BillingPaymentStatus.KnownRejected, "F", "R01", "合成拒絕");
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(s => s.Execute(It.Is<RetrieveEntityRequest>(r => r.LogicalName == "new_paymentattempt")))
+            .Returns(PaymentAttemptMetadataForTransaction(fault != "missing"));
+        sdk.Setup(s => s.Execute(It.Is<RetrieveEntityRequest>(r => r.LogicalName == "new_billingperiod")))
+            .Returns(BillingCycleMetadataForTransaction());
+        sdk.Setup(s => s.RetrieveMultiple(It.IsAny<QueryBase>())).Returns<QueryBase>(q =>
+            new EntityCollection([((QueryExpression)q).EntityName == "new_paymentattempt" ? attempt : period]));
+        sdk.Setup(s => s.Retrieve("new_billingperiod", cycle.Id, It.IsAny<ColumnSet>())).Returns(period);
+        sdk.Setup(s => s.Execute(It.IsAny<ExecuteTransactionRequest>())).Returns<OrganizationRequest>(request =>
+        {
+            var writes = ((ExecuteTransactionRequest)request).Requests;
+            Assert.Equal(2, writes.Count);
+            foreach (var change in writes)
+            {
+                var update = Assert.IsType<UpdateRequest>(change);
+                var row = update.Target.Id == attempt.Id ? attempt : period;
+                Assert.Equal(row.Id, update.Target.Id);
+                Assert.Equal(row.RowVersion, update.Target.RowVersion);
+                Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, update.ConcurrencyBehavior);
+                foreach (var field in update.Target.Attributes)
+                {
+                    if (field.Value is null) row.Attributes.Remove(field.Key);
+                    else row[field.Key] = field.Value;
+                }
+            }
+            if (fault == "lost") throw new TimeoutException();
+            return new ExecuteTransactionResponse();
+        });
+        if (fault == "legacy") attempt["new_attemptno"] = 2;
+        if (fault == "rejected")
+        {
+            attempt["new_outcome"] = new OptionSetValue(100000001);
+            attempt["new_providerstatus"] = incident.StatusText;
+            attempt["new_providercode"] = incident.Code;
+            attempt["new_providermessage"] = incident.Description;
+        }
+        foreach (int day in new[] { 8, 11 })
+        {
+            if (day == 8 && fault == "skip8")
+                continue;
+            attempt["new_transportstate"] = new OptionSetValue(fault == "open" ? 100000001 : 100000002);
+            attempt["new_attemptedon"] = DateTime.UtcNow.AddMinutes(day == 8 ? -20 : -10);
+            attempt["new_transportclosedon"] = DateTime.UtcNow.AddMinutes(day == 8 ? -15 : -1);
+            var tx = new D365BillingTransaction(sdk.Object, Scope(), settlementOnly: fault == "settlement");
+            var order = tx.FindScheduledOrder(cycle);
+            tx.RecordIncident(incident, false);
+            var next = order with
+            {
+                Version = order.Version + 1, Attempts = order.Attempts + 1,
+                LastAttemptDay = day, Status = BillingPaymentStatus.Unknown
+            };
+            if (fault is "open" or "missing" or "legacy" or "settlement")
+            {
+                Assert.Throws<BillingPersistenceContractException>(() => tx.TryUpdateOrder(next, order.Version));
+                sdk.Verify(s => s.Execute(It.IsAny<ExecuteTransactionRequest>()), Times.Never);
+                return;
+            }
+            Assert.True(tx.TryUpdateOrder(next, order.Version));
+            var id = DeterministicGuid.Create("goodshepherd.billing.attempt", Church, cycle.Id, next.Attempts);
+            var cutoff = D365BillingAuthority.ToUtc(D365BillingAuthority.BillingTimelineDueAt(cycle, BillingTimelineStage.Day12));
+            tx.StageAttempt(new BillingAttemptIntent(id, Scope(), cycle.Id, cycle.OrderNo, next.Attempts, "REGULAR", cutoff));
+            if (fault == "lost") Assert.Throws<TimeoutException>(tx.Commit);
+            else tx.Commit();
+            Assert.Equal(next, new D365BillingTransaction(sdk.Object, Scope()).FindScheduledOrder(cycle));
+            Assert.Equal(100000000, attempt.GetAttributeValue<OptionSetValue>("new_transportstate").Value);
+            Assert.Contains("R01", attempt.GetAttributeValue<string>("new_retryhistory"), StringComparison.Ordinal);
+            Assert.False(attempt.Contains("new_transportclosedon"));
+            if (fault == "foreign")
+            {
+                attempt["new_retryhistory"] = attempt.GetAttributeValue<string>("new_retryhistory")
+                    .Replace(id.ToString("D"), Guid.NewGuid().ToString("D"), StringComparison.Ordinal);
+                Assert.Throws<BillingPersistenceContractException>(() =>
+                    new D365BillingTransaction(sdk.Object, Scope()).FindScheduledOrder(cycle));
+                return;
+            }
+        }
+    }
+
     /// <summary>建立付款嘗試 Published metadata，包含兩把既有 Active key 的欄序與全部已知結果選項。</summary>
-    private static RetrieveEntityResponse PaymentAttemptMetadataForTransaction()
+    private static RetrieveEntityResponse PaymentAttemptMetadataForTransaction(bool retry = false)
     {
         var metadata = BillingEntityMetadata("new_paymentattempt", "new_paymentattemptid", "new_name",
             OwnershipTypes.OrganizationOwned, audit: true, concurrency: true);
@@ -1681,6 +1786,8 @@ public sealed class D365BillingAuthorityTests
             StringField("new_virtualbankcode", 10), StringField("new_virtualaccount", 32),
             RequiredIntegerField("new_attemptno"), ChoiceField("new_outcome", 100000000, 100000001, 100000002, 100000003)
         });
+        if (retry)
+            SetMetadata(metadata, nameof(EntityMetadata.Attributes), metadata.Attributes.Append(StringField("new_retryhistory", 4000)).ToArray());
         SetMetadata(metadata, nameof(EntityMetadata.Keys), new[]
         {
             ActiveKey("new_ak_paymentattempt_orderno", "new_merchantorderno"),
