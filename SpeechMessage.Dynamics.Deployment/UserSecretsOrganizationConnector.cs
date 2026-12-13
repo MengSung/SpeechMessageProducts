@@ -1,14 +1,15 @@
 /*
  * 檔案整體說明
  *
- * 目的與定位：從 User Secrets 為單一命令建立 白名單組織的獨占地端連線。連線直接建立具明確期限的 OnPremiseClient，不經共用池；credential
+ * 目的與定位：從 User Secrets 為單一命令建立白名單組織的獨占地端連線。連線直接建立具明確期限的 OnPremiseClient，不經共用池；credential
  * 只在 Connect 的呼叫框架內短暫存在， 回傳租約是唯一 owner，命令結束必定 Dispose 並解除服務參考。
  *
  * 主要功能與流程：
  * 本檔宣告 UserSecretsOrganizationConnector。
  * - 保留 provider 供單次連線讀取，不複製或快取任何解析後的帳密。
  * - 建立可測的地端 client 邊界。正式入口建立獨占 OnPremiseClient；測試注入記憶體服務， 不建立網路連線且不保存組織以外的狀態。
- * - 驗證組織白名單、端點與必要 secrets 後建立獨占地端服務租約。
+ * - 驗證組織白名單、端點與必要 secrets 後建立獨占地端服務租約，連線探索僅對未取得回應的傳輸故障有限重試。
+ * - 探索失敗時只回報有限的階段判讀、例外型別與標準傳輸狀態，不讀取秘密、例外訊息或 SDK 原始資料。
  * - 只接受清單核定組織的 HTTPS Organization.svc 主機與固定路徑。
  * 主要操作入口包含 Connect、IsAllowedEndpoint。
  *
@@ -17,6 +18,7 @@
  * 變更介面、資料格式、取消或清理順序時，須一併核對下列合作檔案及對應測試，不能只改目前檔案。
  */
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Globalization;
 using System.Net;
@@ -34,6 +36,28 @@ using ToolUtilityNameSpace.ConnectionOperations;
 namespace SpeechMessage.Dynamics.Deployment;
 
 /// <summary>
+/// 單次白名單連線建立失敗的安全摘要。階段欄位只依原始 SDK 例外作保守判讀，
+/// 不宣稱曾獨立探測 DNS、TCP 或 TLS，也不包含端點 URL、帳密或原始錯誤本文。
+/// </summary>
+/// <param name="Organization">已核定組織的固定別名。</param>
+/// <param name="AttemptCount">本次連線建立嘗試次數，範圍為一至三次。</param>
+/// <param name="DnsStage">由例外形狀得出的名稱解析階段摘要。</param>
+/// <param name="TcpStage">由例外形狀得出的 TCP 階段摘要。</param>
+/// <param name="TlsStage">由例外形狀得出的 TLS 階段摘要。</param>
+/// <param name="AuthenticationStage">由例外形狀得出的驗證／服務回應摘要。</param>
+/// <param name="FailureType">有限例外鏈中出現的型別名稱。</param>
+/// <param name="TransportStatus">可選的標準 WebException 狀態或 HTTP 狀態碼。</param>
+internal sealed record ConnectionFailureDiagnostic(
+    string Organization,
+    int AttemptCount,
+    string DnsStage,
+    string TcpStage,
+    string TlsStage,
+    string AuthenticationStage,
+    string FailureType,
+    string TransportStatus);
+
+/// <summary>
 /// 從 User Secrets 為單一命令建立 白名單組織的獨占地端連線。連線直接使用 ToolUtility
 /// 的 CreateOnPremiseClient，不經共用池；credential 只在 Connect 的呼叫框架內短暫存在，
 /// 回傳租約是唯一 owner，命令結束必定 Dispose 並解除服務參考。
@@ -45,6 +69,7 @@ internal sealed class UserSecretsOrganizationConnector : IOrganizationConnector
     private readonly IConfiguration configuration;
     private static readonly TimeSpan DefaultConnectionTimeout = TimeSpan.FromMinutes(10);
     private readonly Func<string, string, string, TimeSpan, IOrganizationService> createClient;
+    private readonly Action<ConnectionFailureDiagnostic>? reportConnectionFailure;
 
     /// <summary>保留 provider 供單次連線讀取，不複製或快取任何解析後的帳密。</summary>
     /// <param name="configuration">只含部署工具 User Secrets 的設定根。</param>
@@ -54,6 +79,18 @@ internal sealed class UserSecretsOrganizationConnector : IOrganizationConnector
             static (organizationUrl, username, password, timeout) =>
                 new OnPremiseClient(organizationUrl, username, password, timeout),
             OrganizationCatalog.LoadDefault())
+    {
+    }
+
+    /// <summary>建立正式組織目錄的命令連線來源，並將不含秘密的連線階段摘要交給程序組合根輸出。</summary>
+    /// <param name="configuration">只含部署工具 User Secrets 的設定根。</param>
+    /// <param name="reportConnectionFailure">接收固定欄位安全診斷的借入回呼；不得保存連線或秘密。</param>
+    internal UserSecretsOrganizationConnector(IConfiguration configuration,
+        Action<ConnectionFailureDiagnostic> reportConnectionFailure)
+        : this(configuration,
+            static (organizationUrl, username, password, timeout) =>
+                new OnPremiseClient(organizationUrl, username, password, timeout),
+            OrganizationCatalog.LoadDefault(), reportConnectionFailure)
     {
     }
 
@@ -82,11 +119,13 @@ internal sealed class UserSecretsOrganizationConnector : IOrganizationConnector
 
     /// <summary>命令區域catalog與工廠借入；只保存provider，所有帳密逐次Connect讀取，舊AllowedOrganizations不能擴權。</summary>
     internal UserSecretsOrganizationConnector(IConfiguration configuration,
-        Func<string, string, string, TimeSpan, IOrganizationService> createClient, OrganizationCatalog catalog)
+        Func<string, string, string, TimeSpan, IOrganizationService> createClient, OrganizationCatalog catalog,
+        Action<ConnectionFailureDiagnostic>? reportConnectionFailure = null)
     {
         this.configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
         this.createClient = createClient ?? throw new ArgumentNullException(nameof(createClient));
         this.catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
+        this.reportConnectionFailure = reportConnectionFailure;
         foreach (var child in configuration.GetSection("Deployment:AllowedOrganizations").GetChildren())
         {
             if (string.IsNullOrWhiteSpace(child.Value)) continue;
@@ -130,7 +169,7 @@ internal sealed class UserSecretsOrganizationConnector : IOrganizationConnector
         }
 
         var timeout = ReadConnectionTimeout();
-        IOrganizationService client = CreateClientWithRetry(organizationUrl!, username, password, timeout);
+        IOrganizationService client = CreateClientWithRetry(target.Name, organizationUrl!, username, password, timeout);
         if (client is not IDisposable disposable)
         {
             (client as IDisposable)?.Dispose();
@@ -144,7 +183,7 @@ internal sealed class UserSecretsOrganizationConnector : IOrganizationConnector
     /// 只對唯讀端點探索中的傳輸暫時故障建立新 client，最多三次並採 1、2 秒退避。
     /// 每次 client 都是獨立物件；建立成功後不重試任何驗證、SDK 讀寫或結果未知的操作。
     /// </summary>
-    private IOrganizationService CreateClientWithRetry(string organizationUrl, string username, string password, TimeSpan timeout)
+    private IOrganizationService CreateClientWithRetry(string organization, string organizationUrl, string username, string password, TimeSpan timeout)
     {
         Exception? lastFailure = null;
         for (var attempt = 0; attempt < 3; attempt++)
@@ -153,19 +192,109 @@ internal sealed class UserSecretsOrganizationConnector : IOrganizationConnector
             {
                 return createClient(organizationUrl, username, password, timeout);
             }
-            catch (Exception failure) when (IsTransientConnectionFailure(failure) && attempt < 2)
-            {
-                lastFailure = failure;
-                Thread.Sleep(TimeSpan.FromSeconds(1 << attempt));
-            }
             catch (Exception failure) when (IsTransientConnectionFailure(failure))
             {
                 lastFailure = failure;
-                break;
+                ReportConnectionFailureSafely(organization, attempt + 1, failure);
+                if (attempt < 2)
+                {
+                    Thread.Sleep(TimeSpan.FromSeconds(1 << attempt));
+                }
+                else
+                {
+                    break;
+                }
+            }
+            catch (Exception failure)
+            {
+                if (IsTransientConnectionFailure(failure))
+                {
+                    lastFailure = failure;
+                    break;
+                }
+
+                ReportConnectionFailureSafely(organization, attempt + 1, failure);
+                throw;
             }
         }
 
         throw new InvalidOperationException("Dataverse endpoint discovery failed after three bounded attempts.", lastFailure);
+    }
+
+    /// <summary>
+    /// 從最多十六層例外鏈擷取固定型別與標準狀態，保守標記 DNS、TCP、TLS、驗證階段；
+    /// reporter 失敗不得遮蔽連線原故障。此摘要不是網路探測結果，未知階段明確標示未判定。
+    /// </summary>
+    private void ReportConnectionFailureSafely(string organization, int attemptCount, Exception failure)
+    {
+        if (reportConnectionFailure is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var chain = GetBoundedExceptionChain(failure);
+            var dnsFailed = chain.Exists(static item => item is SocketException socket &&
+                socket.SocketErrorCode is SocketError.HostNotFound or SocketError.NoData or SocketError.TryAgain) ||
+                chain.Exists(static item => item is WebException web && web.Status is WebExceptionStatus.NameResolutionFailure or WebExceptionStatus.ProxyNameResolutionFailure);
+            var tcpFailed = chain.Exists(static item => item is SocketException socket &&
+                socket.SocketErrorCode is SocketError.ConnectionRefused or SocketError.NetworkUnreachable or SocketError.HostUnreachable) ||
+                chain.Exists(static item => item is WebException web && web.Status == WebExceptionStatus.ConnectFailure);
+            var tlsFailed = chain.Exists(static item => item is AuthenticationException) ||
+                chain.Exists(static item => item is WebException web && web.Status is WebExceptionStatus.TrustFailure or WebExceptionStatus.SecureChannelFailure) ||
+                chain.Exists(static item => item is HttpRequestException http && http.HttpRequestError == HttpRequestError.SecureConnectionError);
+            var authFailed = chain.Exists(static item => item is MessageSecurityException or SecurityAccessDeniedException or UnauthorizedAccessException) ||
+                chain.Exists(static item => item is HttpRequestException http && http.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden);
+            var serviceResponded = chain.Exists(static item => item is FaultException);
+            var networkReachedTls = tlsFailed || authFailed || serviceResponded;
+            var networkReachedTcp = networkReachedTls || chain.Exists(static item => item is WebException web && web.Status is
+                WebExceptionStatus.ReceiveFailure or WebExceptionStatus.SendFailure or WebExceptionStatus.ConnectionClosed or WebExceptionStatus.ProtocolError);
+            var dnsResolved = tcpFailed || networkReachedTcp;
+            var diagnostic = new ConnectionFailureDiagnostic(
+                organization,
+                Math.Clamp(attemptCount, 1, 3),
+                dnsFailed ? "失敗（名稱解析）" : dnsResolved ? "名稱解析後到達 TCP 或後續階段" : "未能由 SDK 例外判定",
+                tcpFailed ? "失敗（TCP 連線）" : networkReachedTcp ? "已通過至後續傳輸階段" : "未能由 SDK 例外判定",
+                tlsFailed ? "失敗（TLS／憑證）" : authFailed || serviceResponded ? "已通過至服務驗證階段" : "未能由 SDK 例外判定",
+                authFailed ? "拒絕（驗證／授權）" : serviceResponded ? "服務已回應，授權結果未分類" : "未能由 SDK 例外判定",
+                string.Join(",", chain.ConvertAll(static item => item.GetType().Name)),
+                GetSafeTransportStatus(chain));
+            reportConnectionFailure(diagnostic);
+        }
+        catch
+        {
+            // 安全診斷是附加資訊，輸出故障不得改變連線失敗或成功路徑。
+        }
+    }
+
+    /// <summary>取得有界且不重複的例外鏈，避免惡意循環 InnerException 造成診斷無界遍歷。</summary>
+    private static List<Exception> GetBoundedExceptionChain(Exception failure)
+    {
+        var chain = new List<Exception>(8);
+        var visited = new HashSet<Exception>(ReferenceEqualityComparer.Instance);
+        for (Exception? current = failure; current is not null && chain.Count < 16 && visited.Add(current); current = current.InnerException)
+        {
+            chain.Add(current);
+        }
+        return chain;
+    }
+
+    /// <summary>只輸出標準 WebException 狀態或 HTTP 數字碼，絕不讀取 response body 或錯誤本文。</summary>
+    private static string GetSafeTransportStatus(List<Exception> chain)
+    {
+        foreach (var failure in chain)
+        {
+            if (failure is WebException web)
+            {
+                return web.Status.ToString();
+            }
+            if (failure is HttpRequestException { StatusCode: { } statusCode })
+            {
+                return ((int)statusCode).ToString(CultureInfo.InvariantCulture);
+            }
+        }
+        return "未提供標準狀態";
     }
 
     /// <summary>
