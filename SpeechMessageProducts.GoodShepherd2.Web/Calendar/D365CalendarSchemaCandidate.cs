@@ -71,12 +71,15 @@ internal static class D365CalendarSchemaCandidate
             ["new_blockeddatekey"] = "String"
         };
 
-    private static readonly IReadOnlyDictionary<string, int> RequiredSourceStringLengths =
+    private static readonly IReadOnlyDictionary<string, int> RequiredStringLengths =
         new Dictionary<string, int>(StringComparer.Ordinal)
         {
             ["new_sourceid"] = 36,
             ["new_sourceversion"] = 19,
-            ["new_blockeddatekey"] = 64
+            ["new_blockeddatekey"] = 64,
+            ["new_reminderkey"] = 150,
+            ["new_dispatchkey"] = 128,
+            ["new_sendrecordkey"] = 100
         };
 
     private static readonly IReadOnlyDictionary<string, string> RequiredReminderAttributes =
@@ -146,7 +149,7 @@ internal static class D365CalendarSchemaCandidate
                 missing.Add($"{logicalName}.{required.Key}:type:{required.Value}");
         }
 
-        foreach (var requiredLength in RequiredSourceStringLengths)
+        foreach (var requiredLength in RequiredStringLengths)
         {
             if (requiredAttributes.ContainsKey(requiredLength.Key) &&
                 entity.Attributes.GetValueOrDefault(requiredLength.Key) == "String" &&

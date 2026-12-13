@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：驗證 G3-1 D365 schema 候選只比較離線 metadata，並在正式來源版本、提醒批次保留或資料庫鍵不完整時 fail closed。
-主要功能與流程：以合成的 Phase 11 三表結構重播現有欄位，再逐項加入候選欄位與 key；檢查封鎖日單欄鍵、缺項、來源 GUID String(36)、版次 String(19) 長度、型別及 key 欄位組合差異，最後確認完整候選只回空缺項清單。
+主要功能與流程：以合成的 Phase 11 結構重播現有欄位，再逐項加入候選欄位與 key；檢查封鎖日單欄鍵、來源 GUID String(36)、版次 String(19)、提醒鍵 String(150)、派送鍵 String(128)、發送紀錄鍵 String(100) 的長度及欄型，最後確認完整候選只回空缺項清單。
 使用邊界與維護：測試不建立 D365 連線、不呼叫 LINE、不執行寫入，也不代表候選已獲核定或正式發布。欄位清單須與核定 G3-1 事件來源、RowVersion CAS 與 F4/F5 原批次對帳契約同步。
 資源與驗證：所有資料為測試方法區域內的唯讀合成字典，無長生命週期 owner 或外部資源。決定性斷言確認未完成結構不能被誤判為可用，且完整結構需同時匹配欄位型別及 alternate-key 欄位組合。
 */
@@ -106,6 +106,36 @@ public sealed class D365CalendarSchemaCandidateTests
         Assert.Contains("new_calendarevent:rowversion", missing);
     }
 
+    /// <summary>派送與提醒的資料庫鍵及原 F5 發送紀錄鍵必須符合 Published 最大長度，避免資料列寫入時截斷或拒絕。</summary>
+    [Fact]
+    public void Candidate_RejectsReminderDispatchStringLengthDrift()
+    {
+        var shape = CompleteCandidateShape();
+        var reminder = shape["new_eventreminder"];
+        var dispatch = shape["new_reminderdispatch"];
+        shape["new_eventreminder"] = reminder with
+        {
+            StringLengths = new Dictionary<string, int>(reminder.StringLengths!, StringComparer.Ordinal)
+            {
+                ["new_reminderkey"] = 149
+            }
+        };
+        shape["new_reminderdispatch"] = dispatch with
+        {
+            StringLengths = new Dictionary<string, int>(dispatch.StringLengths!, StringComparer.Ordinal)
+            {
+                ["new_dispatchkey"] = 127,
+                ["new_sendrecordkey"] = 99
+            }
+        };
+
+        var missing = D365CalendarSchemaCandidate.FindMissing(shape);
+
+        Assert.Contains("new_eventreminder.new_reminderkey:length:150", missing);
+        Assert.Contains("new_reminderdispatch.new_dispatchkey:length:128", missing);
+        Assert.Contains("new_reminderdispatch.new_sendrecordkey:length:100", missing);
+    }
+
     /// <summary>即使原生主鍵可用，封鎖日替代鍵未啟用、欄位錯誤或長度漂移都須拒絕。</summary>
     [Fact]
     public void BlockedDate_RequiresExactActiveKeyAndLength()
@@ -184,13 +214,27 @@ public sealed class D365CalendarSchemaCandidateTests
                 ["new_tenantid"] = "Lookup", ["new_eventid"] = "Lookup", ["new_contactid"] = "Lookup",
                 ["new_remindon"] = "DateTime", ["new_reminderkey"] = "String", ["new_reminderstatus"] = "Picklist",
                 ["new_sendrecordkey"] = "String"
-            }, new D365CalendarAlternateKeyShape("new_ak_eventreminder", ["new_reminderkey"], true)),
+            }, new D365CalendarAlternateKeyShape("new_ak_eventreminder", ["new_reminderkey"], true)) with
+            {
+                StringLengths = new Dictionary<string, int>(StringComparer.Ordinal)
+                {
+                    ["new_reminderkey"] = 150,
+                    ["new_sendrecordkey"] = 100
+                }
+            },
             ["new_reminderdispatch"] = Entity("new_reminderdispatch", new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 ["new_dispatchkey"] = "String", ["new_tenantid"] = "Lookup", ["new_contactid"] = "Lookup",
                 ["new_throughon"] = "DateTime", ["new_payload"] = "Memo", ["new_status"] = "Picklist",
                 ["new_sendrecordkey"] = "String"
-            }, new D365CalendarAlternateKeyShape("new_ak_reminderdispatch", ["new_dispatchkey"], true))
+            }, new D365CalendarAlternateKeyShape("new_ak_reminderdispatch", ["new_dispatchkey"], true)) with
+            {
+                StringLengths = new Dictionary<string, int>(StringComparer.Ordinal)
+                {
+                    ["new_dispatchkey"] = 128,
+                    ["new_sendrecordkey"] = 100
+                }
+            }
         };
 
     /// <summary>建立離線 metadata 形狀，不持有 SDK 實體或可變資料來源。</summary>
