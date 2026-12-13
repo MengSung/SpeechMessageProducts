@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "G1-7 邀請並行實機與清理已驗。CR-B-014 結構讀回通過。CR-B-016 年度送出鍵已驗，日額度與本人偏好仍有缺項。續核原 F9、代禱及代登授權交易與共用 Channel 影響。外部雙模型審查因供應商額度不足未完成。",
+  "nextAction": "G3-1 封鎖日主鍵與替代鍵已讀回結構。續接 G2-3 關懷交易、G2-1 授權及原 F9。外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-10T23:21:00+08:00",
   "branch": "gs2/lane-b"
 }
