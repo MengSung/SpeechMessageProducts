@@ -18,6 +18,7 @@
  * G4 平台套用另以當次 CreateEntity 的正式 ID 和完整雙來源型別碼保存新表收據，在工作與已發布投影各證明原生增量，
  * 同時保留完整原始中繼資料與 UI 校驗。Core 只接受正式回應識別及所屬根可追溯的新元件。
  * 共用變更單透過同一套新表／既有表完整發布護欄，僅當次建立且已發布稽核為假的核定查閱可補開稽核；單獨 verify 另逐欄核對已發布雙端關聯。
+ * 合批中斷後可以原計畫及原快照重驗，只讀 Published 投影和雙端關聯，不重送操作或推斷失敗原因。
  * CR-A-012 只捕捉其固定差勤表的 wire metadata，專用 apply 範圍及寫鎖仍由 CLI 與 planner 在連線前／首寫前守門。
  * 所有發布範圍內的既有表保存命令區域純值基準，並在首寫前完整落檔、flush／關閉及SHA讀回驗證；Publish前重驗兩來源及基準；新表尚不存在，不送RetrieveEntity。
  * 同表欄位／雙端關聯／鍵／局部選項只允許寫前SDK請求的完整wire候選加正式回應ID，保留所有舊metadata及新欄成員比較，不將寫後來源改認為核准基準。
@@ -105,6 +106,43 @@ internal sealed class SchemaDeploymentEngine
         var plan = SchemaChangeOrderBatch.Create(definitions, before, clock.GetUtcNow(), catalog);
         _ = SchemaFiles.WriteNew(directory, "schema-change-order-batch-before.json", before);
         return plan;
+    }
+
+    /// <summary>
+    /// 合批中斷後以原始清冊和操作雜湊重驗。僅核對目前已發布結構，不採用工作候選或補寫缺項。
+    /// 保存本輪獨立快照，便於與原始 before 及套用故障交叉查核；租約由命令端持有。
+    /// </summary>
+    internal SchemaChangeOrderBatchReadback VerifyChangeOrderBatch(SchemaPlan plan,
+        IReadOnlyList<SchemaDefinition> definitions, SchemaSnapshot before, CancellationToken ct)
+    {
+        RequireBatchTarget();
+        ct.ThrowIfCancellationRequested();
+        if (plan.CreatedUtc == DateTimeOffset.UnixEpoch)
+            throw new InvalidDataException("Batch verification requires the original online plan.");
+        SchemaChangeOrderBatch.ValidatePlan(plan, definitions, before, catalog);
+        var after = SchemaMetadata.Read(service, target, ct, retrieveAsIfPublished: false);
+        _ = SchemaFiles.WriteNew(directory, "after-metadata.json", after);
+        return SaveBatchReadback(plan, definitions, before, after, null, ct);
+    }
+
+    /// <summary>套用與唯讀重驗共用已發布關聯和原來源檢查。只記錄當次確實觀察的失敗，回執不覆蓋前輪證據。</summary>
+    private SchemaChangeOrderBatchReadback SaveBatchReadback(SchemaPlan plan, IReadOnlyList<SchemaDefinition> definitions,
+        SchemaSnapshot before, SchemaSnapshot after, Func<SchemaOperation, string?>? applyStatus, CancellationToken cancellationToken)
+    {
+        var publishedTables = after.Entities.ToDictionary(entity => entity.LogicalName, StringComparer.Ordinal);
+        var lookups = definitions.SelectMany(source => source.Entities.SelectMany(entity => entity.Fields
+            .Where(field => field.Type == "lookup" && field.Phase <= source.ActivePhase &&
+                publishedTables.TryGetValue(entity.LogicalName, out var actual) &&
+                actual.Fields.Any(column => column.LogicalName == field.LogicalName) &&
+                publishedTables.ContainsKey(field.Target))
+            .Select(field => (entity.LogicalName, Field: field))))
+            .DistinctBy(lookup => (lookup.LogicalName, lookup.Field.LogicalName)).ToArray();
+        var relationships = SchemaMetadata.ReadPublishedChangeOrderRelationships(service, after, lookups, cancellationToken);
+        var readback = SchemaChangeOrderBatch.CreateReadback(plan, definitions, before, after,
+            clock.GetUtcNow(), catalog, applyStatus, relationships);
+        _ = SchemaFiles.WriteNew(directory, "schema-change-order-batch-readback.json", readback);
+        _ = SchemaFiles.WriteChangeOrderBatchReadbackMarkdown(directory, readback);
+        return readback;
     }
 
     /// <summary>在同一測試組織租約重驗合批、定向發布與讀回，逐項保存原單、失敗與未完成結果。</summary>
@@ -1050,19 +1088,7 @@ internal sealed class SchemaDeploymentEngine
         }
         if (batch is not null)
         {
-            var publishedTables = after.Entities.ToDictionary(entity => entity.LogicalName, StringComparer.Ordinal);
-            var lookups = batch.Definitions.SelectMany(source => source.Entities.SelectMany(entity => entity.Fields
-                .Where(field => field.Type == "lookup" && field.Phase <= source.ActivePhase &&
-                    publishedTables.TryGetValue(entity.LogicalName, out var actual) &&
-                    actual.Fields.Any(column => column.LogicalName == field.LogicalName) &&
-                    publishedTables.ContainsKey(field.Target))
-                .Select(field => (entity.LogicalName, Field: field))))
-                .DistinctBy(lookup => (lookup.LogicalName, lookup.Field.LogicalName)).ToArray();
-            var relationships = SchemaMetadata.ReadPublishedChangeOrderRelationships(service, after, lookups, cancellationToken);
-            batch.Readback = SchemaChangeOrderBatch.CreateReadback(plan, batch.Definitions, before, after,
-                clock.GetUtcNow(), catalog, batch.Failures.Status, relationships);
-            _ = SchemaFiles.WriteNew(directory, "schema-change-order-batch-readback.json", batch.Readback);
-            _ = SchemaFiles.WriteChangeOrderBatchReadbackMarkdown(directory, batch.Readback);
+            batch.Readback = SaveBatchReadback(plan, batch.Definitions, before, after, batch.Failures.Status, cancellationToken);
             return plan;
         }
         var remaining = CreatePlan(definition, after, cancellationToken, publishedOnly: true);

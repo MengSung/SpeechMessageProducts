@@ -23,9 +23,8 @@ namespace SpeechMessage.Dynamics.Deployment.Tests.Live.Gs2;
 /// <summary>比對 G1-0b 的唯讀結構證據，依同組織的正式身份驗證已匯出的既有定義完整保留。</summary>
 public sealed class SchemaAddOnlyReadbackTests
 {
-    /// <summary>只有具備同一核定測試組織的前後證據才能通過；本案借用既有預設實機分類以避開一般測試。</summary>
+    /// <summary>只有具備同一核定測試組織的前後證據才能通過；僅標 LiveGS2，使專案安全入口可單選此讀回，離線篩選仍排除本案。</summary>
     [Fact]
-    [Trait("Category", "Live3P")]
     [Trait("Category", "LiveGS2")]
     [Trait("Kind", "D365Readback")]
     [Trait("WP", "G1-0b")]

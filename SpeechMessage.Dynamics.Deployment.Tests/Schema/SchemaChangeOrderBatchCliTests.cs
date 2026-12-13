@@ -1,7 +1,7 @@
 /*
  * 檔案整體說明
  *
- * 目的與定位：驗證 DeploymentCli 限定 goodshepherd20 的多變更單路由，包括離線規劃／重播、唯讀規劃接線及套用前守門。
+ * 目的與定位：驗證 DeploymentCli 限定 goodshepherd20 的多變更單路由，包括離線規劃／重播、唯讀規劃與中斷後重驗接線及套用前守門。
  * 主要流程：讀取版本庫內一至兩張只新增清冊，沿用合批器測試的合成結構，在隔離目錄中產生原快照及發布快照，
  * 經命令列建立計畫再以原計畫重播，逐筆檢查 JSON 與 Markdown 的來源編號和狀態。
  * 故障注入與驗證：模擬缺件、待建索引、越界路徑、錯組織及重簽計畫、快照漂移或錯工作包環境鎖。
@@ -111,6 +111,7 @@ public sealed class SchemaChangeOrderBatchCliTests
             Assert.NotEmpty(plan.Operations);
             Assert.All(plan.Operations, op => Assert.Equal(definition.ChangeOrderId, op.ChangeOrderId));
             Assert.Equal(2, Run(["apply", .. batch, "--plan", path, "--plan-sha256", plan.Sha256]));
+            Assert.Equal(2, Run(["verify", .. batch, "--plan", path, "--plan-sha256", plan.Sha256]));
             Assert.Equal(1, Run(["verify", .. batch, "--plan", path, "--before", baseline, "--published", baseline]));
             var receipt = Assert.Single(Directory.GetFiles(target, "schema-change-order-batch-readback.json", SearchOption.AllDirectories));
             var result = JsonSerializer.Deserialize<SchemaChangeOrderBatchReadback>(File.ReadAllText(receipt), SchemaFiles.Json)!;
@@ -154,6 +155,9 @@ public sealed class SchemaChangeOrderBatchCliTests
             Assert.Equal(2, Run(["apply", "--org", "construction", .. batch, "--plan", outside, "--plan-sha256", hash]));
             string[] online = ["--org", "goodshepherd20", .. batch, "--plan", inside];
             Assert.Equal(2, Run(["apply", .. online]));
+            Assert.Equal(2, Run(["verify", .. online]));
+            Assert.Equal(2, Run(["verify", .. online, "--plan-sha256", hash, "--before", inside]));
+            Assert.Equal(2, Run(["verify", .. online, "--plan-sha256", hash, "--published", inside]));
             Assert.Equal(2, Run(["apply", .. online, "--plan-sha256", hash.ToLowerInvariant()]));
             Assert.Equal(2, Run(["apply", .. online, "--plan-sha256", hash, "--before", inside]));
             Assert.Equal(2, Run(["apply", .. online, "--plan-sha256", hash, "--published", inside]));
@@ -234,6 +238,43 @@ public sealed class SchemaChangeOrderBatchCliTests
             Assert.Equal(baselineText, File.ReadAllText(baseline));
             Assert.Equal(2, Directory.GetFileSystemEntries(target, "*", SearchOption.AllDirectories).Count(File.Exists));
             Assert.Single(Directory.GetDirectories(target));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// 以合成線上原件模擬套用中斷。重驗只能從原目錄重建計畫，錯誤雜湊不連線，
+    /// 正確雜湊只嘗試一次唯讀租約；若誤走套用路由會先被缺少環境鎖拒絕。
+    /// </summary>
+    [Fact]
+    public void VerifyOnline_RequiresOriginalDigestAndDoesNotAcquireWriteLock()
+    {
+        var root = Directory.CreateTempSubdirectory("gs2-batch-cli-online-verify-");
+        try
+        {
+            var target = root.CreateSubdirectory("goodshepherd20").FullName;
+            var (first, second) = Sources();
+            SchemaDefinition[] definitions = [SchemaFiles.LoadChangeOrder(first), SchemaFiles.LoadChangeOrder(second)];
+            var before = SchemaChangeOrderBatchTests.Snapshot(definitions, includePublisher: true);
+            var plan = SchemaChangeOrderBatch.Create(definitions, before, DateTimeOffset.UtcNow, OrganizationCatalog.LoadDefault());
+            var original = SchemaFiles.WriteNew(target, "schema-change-order-batch-plan.json", plan);
+            _ = SchemaFiles.WriteNew(target, "schema-change-order-batch-before.json", before);
+            var connector = new RejectConnection();
+            using var output = new StringWriter(CultureInfo.InvariantCulture);
+            Exception? failure = null;
+            int Run(string hash) => DeploymentCli.Run(["verify", "--org", "goodshepherd20", "--phase", "change-order-batch",
+                "--schema", first, "--schema", second, "--plan", original, "--plan-sha256", hash],
+                connector, output, error => failure = error, root.FullName);
+
+            Assert.Equal(2, Run(new string('A', 64)));
+            Assert.Equal(0, connector.Attempts);
+            Assert.Equal(1, Run(plan.Sha256));
+            Assert.Same(connector.Denied, failure);
+            Assert.Equal(1, connector.Attempts);
+            Assert.Empty(Directory.GetDirectories(target));
         }
         finally
         {
