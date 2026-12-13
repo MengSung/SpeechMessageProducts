@@ -15,11 +15,11 @@
  *   SDK／LINE／SQL budget owner，明確邀請交付含 fragment 憑證，不得重新導向一般診斷日誌。
  * - 為單次命令掛載共用檔案診斷 owner，明確停用 LINE，並在命令完成時解除全域註冊後 drain／Dispose owner。日誌目錄由程序組合根提供，不接受命令列、組態或 request 決定。
  * - 組態尚未建立診斷 owner 時，只輸出固定初始化狀態與型別名稱。
- * - 以固定 stderr 代碼處理輸出 writer 失敗，不展開原始例外或組態內容。
+ * - 部署連線探索失敗時，輸出 connector 按有限例外鏈判讀的 DNS／TCP／TLS／驗證階段摘要；writer 失敗只輸出固定 stderr 代碼。
  * 主要操作入口包含 Main、RunCommand、WriteInitializationFailure、WriteEmergency、WriteOutputLine。
  *
  * 使用邊界與維護：
- * 本檔的前置條件、錯誤及資源責任以各型別／成員契約為準；此導讀不把呼叫參數視為授權，也不擴張被借入依賴的所有權。
+ * 本檔的前置條件、錯誤及資源責任以各型別／成員契約為準；此導讀不把呼叫參數視為授權，也不擴張被借入依賴的所有權。連線階段摘要依 SDK 原例外保守推論，不另做網路探測。
  * 變更介面、資料格式、取消或清理順序時，須一併核對下列合作檔案及對應測試，不能只改目前檔案。
  */
 using System;
@@ -59,7 +59,7 @@ internal static class Program
             };
 
             Console.CancelKeyPress += cancelHandler;
-            var connector = new UserSecretsOrganizationConnector(configuration);
+            var connector = new UserSecretsOrganizationConnector(configuration, WriteConnectionFailureDiagnostic);
             return RunCommand(
                 args,
                 connector,
@@ -225,6 +225,31 @@ internal static class Program
     /// <param name="exceptionType">CLR 例外型別簡稱，不包含訊息或例外內容。</param>
     private static void WriteInitializationFailure(string exceptionType) =>
         WriteOutputLine(Console.Error, "Deployment initialization failed (" + exceptionType + ").");
+
+    /// <summary>
+    /// 將 connector 產生的固定欄位連線摘要寫至本程序 stderr；只輸出白名單組織別名、階段分類、例外型別與標準狀態，
+    /// 不展開錯誤訊息、服務 URL、User Secrets、SDK 回應本文或任意例外 Data。
+    /// </summary>
+    /// <param name="diagnostic">connector 依有限例外鏈建構的安全純值摘要。</param>
+    private static void WriteConnectionFailureDiagnostic(ConnectionFailureDiagnostic diagnostic)
+    {
+        try
+        {
+            Console.Error.WriteLine(
+                "Connection stage diagnostic: organization=" + diagnostic.Organization +
+                "; attempts=" + diagnostic.AttemptCount.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                "; dns=" + diagnostic.DnsStage +
+                "; tcp=" + diagnostic.TcpStage +
+                "; tls=" + diagnostic.TlsStage +
+                "; authentication=" + diagnostic.AuthenticationStage +
+                "; failureTypes=" + diagnostic.FailureType +
+                "; transportStatus=" + diagnostic.TransportStatus + ".");
+        }
+        catch
+        {
+            WriteEmergency("ConnectionStageDiagnosticWriteFailed");
+        }
+    }
 
     /// <summary>以固定 stderr 代碼處理輸出 writer 失敗，不展開原始例外或組態內容。</summary>
     /// <param name="code">程式碼內固定的診斷狀態名稱。</param>

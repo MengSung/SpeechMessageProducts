@@ -5,7 +5,7 @@
 斷言真catalog整體拒絕而不是靜默省略。後續正式旗標與stdin、connector測試沿同一檔案接續。
 資源與隔離：只有案例區域JSON純值，不讀User Secrets、不連網或D365，不保存全域可變設定。
 錯誤不輸出秘密或真實正式組織名稱，合成名稱均以synthetic命名；控制組可讀才能判定故障意義。
-驗證限制：本檔保護離線解析與授權接縫，不能用其通過取代Live、部署或使用者正式核定。
+驗證限制：本檔保護離線解析、授權接縫與連線失敗階段摘要；合成診斷案例不連網、不讀秘密，不能取代Live、部署或使用者正式核定。
 */
 using System;
 using System.Collections.Generic;
@@ -13,6 +13,7 @@ using Microsoft.Extensions.Configuration;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Security.Authentication;
 using System.Text.Json.Nodes;
 using Xunit;
 using SpeechMessage.Dynamics.Deployment.Schema;
@@ -372,6 +373,77 @@ public sealed class OrganizationsTests
         var failure = Assert.Throws<InvalidOperationException>(() => connector.Connect("synthetic-prod-a"));
         Assert.Equal(3, calls);
         Assert.Same(expected, failure.InnerException);
+    }
+
+    /// <summary>
+    /// 確保連續 DNS 名稱解析故障在三次探索後只產生安全階段摘要，並保留既有失敗結果。
+    /// 合成 WebException 不建立網路連線；斷言診斷標出 DNS 失敗、標準狀態及次數，且不含 User Secrets 密碼或例外訊息。
+    /// </summary>
+    [Fact]
+    public void Connector_NameResolutionFailure_ReportsBoundedSecretFreeStages()
+    {
+        using var configuration = CreateConnectorConfiguration();
+        var reports = new List<ConnectionFailureDiagnostic>();
+        var failure = new WebException("synthetic-password-a must not be copied", WebExceptionStatus.NameResolutionFailure);
+        var connector = new UserSecretsOrganizationConnector(configuration,
+            (_, _, _, _) => throw failure,
+            OrganizationCatalog.Parse(Valid().ToJsonString()), reports.Add);
+
+        var actual = Assert.Throws<InvalidOperationException>(() => connector.Connect("synthetic-prod-a"));
+
+        Assert.Same(failure, actual.InnerException);
+        Assert.Equal(3, reports.Count);
+        var diagnostic = reports[^1];
+        Assert.Equal("synthetic-prod-a", diagnostic.Organization);
+        Assert.Equal(3, diagnostic.AttemptCount);
+        Assert.Equal("失敗（名稱解析）", diagnostic.DnsStage);
+        Assert.Equal("未能由 SDK 例外判定", diagnostic.TcpStage);
+        Assert.Equal("未能由 SDK 例外判定", diagnostic.TlsStage);
+        Assert.Equal("NameResolutionFailure", diagnostic.TransportStatus);
+        Assert.DoesNotContain("synthetic-password-a", string.Join("|", diagnostic.ToString(), diagnostic.FailureType), StringComparison.Ordinal);
+        Assert.DoesNotContain("must not be copied", string.Join("|", diagnostic.ToString(), diagnostic.FailureType), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// 確保 TLS 與 HTTP 授權拒絕可從例外型別分層判讀，且診斷 sink 故障不覆蓋原始連線例外。
+    /// 所有故障由離線 client factory 注入；決定性斷言涵蓋 TLS 失敗、TCP 前置通過、HTTP 403 驗證拒絕及原例外物件身分。
+    /// </summary>
+    [Fact]
+    public void Connector_TlsAndAuthorizationFailures_ReportStagesWithoutChangingFailure()
+    {
+        using var configuration = CreateConnectorConfiguration();
+        var tlsReports = new List<ConnectionFailureDiagnostic>();
+        var tlsFailure = new AuthenticationException("synthetic TLS detail");
+        var tlsConnector = new UserSecretsOrganizationConnector(configuration,
+            (_, _, _, _) => throw tlsFailure,
+            OrganizationCatalog.Parse(Valid().ToJsonString()), tlsReports.Add);
+
+        Assert.Same(tlsFailure, Assert.Throws<AuthenticationException>(() => tlsConnector.Connect("synthetic-prod-a")));
+        var tls = Assert.Single(tlsReports);
+        Assert.Equal("名稱解析後到達 TCP 或後續階段", tls.DnsStage);
+        Assert.Equal("已通過至後續傳輸階段", tls.TcpStage);
+        Assert.Equal("失敗（TLS／憑證）", tls.TlsStage);
+        Assert.DoesNotContain("synthetic TLS detail", tls.ToString(), StringComparison.Ordinal);
+
+        var authorizationReports = new List<ConnectionFailureDiagnostic>();
+        var authorizationFailure = new HttpRequestException(HttpRequestError.HttpProtocolError,
+            "synthetic 403 detail", new TimeoutException(), HttpStatusCode.Forbidden);
+        var authorizationConnector = new UserSecretsOrganizationConnector(configuration,
+            (_, _, _, _) => throw authorizationFailure,
+            OrganizationCatalog.Parse(Valid().ToJsonString()), authorizationReports.Add);
+
+        Assert.Same(authorizationFailure, Assert.Throws<HttpRequestException>(() => authorizationConnector.Connect("synthetic-prod-a")));
+        var authorization = Assert.Single(authorizationReports);
+        Assert.Equal("名稱解析後到達 TCP 或後續階段", authorization.DnsStage);
+        Assert.Equal("已通過至服務驗證階段", authorization.TlsStage);
+        Assert.Equal("拒絕（驗證／授權）", authorization.AuthenticationStage);
+        Assert.Equal("403", authorization.TransportStatus);
+        Assert.DoesNotContain("synthetic 403 detail", authorization.ToString(), StringComparison.Ordinal);
+
+        var sinkFailure = new UserSecretsOrganizationConnector(configuration,
+            (_, _, _, _) => throw authorizationFailure,
+            OrganizationCatalog.Parse(Valid().ToJsonString()), _ => throw new IOException("diagnostic sink failure"));
+        Assert.Same(authorizationFailure, Assert.Throws<HttpRequestException>(() => sinkFailure.Connect("synthetic-prod-a")));
     }
 
     /// <summary>
