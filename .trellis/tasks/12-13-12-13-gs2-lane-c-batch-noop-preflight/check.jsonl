@@ -1,0 +1,4 @@
+{"file":"SpeechMessage.Dynamics.Deployment/Schema/SchemaChangeOrderBatch.cs","reason":"合批規劃允許零操作來源，apply 驗證仍拒絕空操作計畫"}
+{"file":"SpeechMessage.Dynamics.Deployment.Tests/Schema/SchemaChangeOrderBatchTests.cs","reason":"新增同批零操作與有效新增來源回歸案例"}
+{"file":"wp-reports/GS2-C-變更單合批零操作來源修正與讀回-20261214.md","reason":"保存 D365 唯讀讀回與本地測試結果"}
+{"file":"docs/file-purpose-companions.json","reason":"記錄保留之九份 schema 複本用途"}

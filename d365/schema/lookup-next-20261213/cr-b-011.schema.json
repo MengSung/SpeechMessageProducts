@@ -1,0 +1,105 @@
+{
+  "schemaVersion": 1,
+  "activePhase": 12,
+  "phaseScope": "change-order-add-only",
+  "changeOrderId": "CR-B-011",
+  "workPackage": "G2-1",
+  "organization": "goodshepherd20",
+  "organizationId": "ec4d281b-bbe7-f111-8cce-00155d007916",
+  "solution": "SpeechMessageCore",
+  "publisher": "SpeechMessagePublisher",
+  "prefix": "new",
+  "entities": [
+    {
+      "logicalName": "new_gs2versehistory",
+      "displayName": "經文歷史",
+      "pluralName": "經文歷史",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "optimisticConcurrency": true,
+      "primaryName": "new_name",
+      "fields": [
+        {
+          "logicalName": "new_name",
+          "displayName": "名稱",
+          "type": "string",
+          "phase": 12,
+          "required": true,
+          "maxLength": 100
+        },
+        {
+          "logicalName": "new_recentverseids",
+          "displayName": "最近經文識別",
+          "type": "memo",
+          "phase": 12,
+          "required": true,
+          "maxLength": 4000
+        }
+      ],
+      "keys": []
+    },
+    {
+      "logicalName": "new_gs2versereceipt",
+      "displayName": "經文原事件收據",
+      "pluralName": "經文原事件收據",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "optimisticConcurrency": true,
+      "primaryName": "new_name",
+      "fields": [
+        {
+          "logicalName": "new_name",
+          "displayName": "名稱",
+          "type": "string",
+          "phase": 12,
+          "required": true,
+          "maxLength": 100
+        },
+        {
+          "logicalName": "new_operationid",
+          "displayName": "原操作識別",
+          "type": "string",
+          "phase": 12,
+          "required": true,
+          "maxLength": 36
+        },
+        {
+          "logicalName": "new_selectionstatus",
+          "displayName": "選取狀態",
+          "type": "choice",
+          "phase": 12,
+          "required": true,
+          "options": [
+            {
+              "value": 100000000,
+              "label": "已選取"
+            },
+            {
+              "value": 100000001,
+              "label": "無可選經文"
+            }
+          ]
+        },
+        {
+          "logicalName": "new_selectedon",
+          "displayName": "選取時間",
+          "type": "datetime",
+          "phase": 12,
+          "required": true,
+          "behavior": "UserLocal",
+          "format": "DateAndTime"
+        }
+      ],
+      "keys": [
+        {
+          "logicalName": "new_ak_gs2versereceipt_operation",
+          "attributes": [
+            "new_operationid"
+          ]
+        }
+      ]
+    }
+  ]
+}
