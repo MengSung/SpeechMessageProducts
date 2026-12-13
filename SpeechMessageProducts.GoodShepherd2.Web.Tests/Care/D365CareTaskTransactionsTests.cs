@@ -6,7 +6,7 @@
 決定性斷言為缺件例外含具名原因、metadata-only gate 先於資料列操作，且 Retrieve、RetrieveMultiple、Create、
 Update 與 ExecuteTransaction 一律為零。測試 owner 管理每個 Moq 服務與 lease，並驗證 lease 每次歸還。
 使用邊界與維護：所有依賴都在程序內，不連線 D365、SQL 或 LINE。成功讀到候選 metadata 不等於欄鍵已發布；
-此測試不宣稱寫入、CAS、未知結果讀回、F4 投遞或正式權限已驗收。
+另以合成授權及 SDK 模擬成功、回覆遺失與對帳衝突，檢查原操作只送一次及故障租約先歸還。
 */
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
@@ -152,8 +152,71 @@ public sealed class D365CareTaskTransactionsTests
     private static CareResultWrite ResultCommand()
     {
         var task = ExpectedTask();
+        var operation = Guid.Parse("8dd3bb79-0250-4120-90c0-650d81362868");
         return new CareResultWrite(task, new CareWorker(task.Key.Scope, Group, Leader, CareWorkerRole.GroupLeader),
-            Guid.Parse("8dd3bb79-0250-4120-90c0-650d81362868"), CareResultCode.Contacted, false, Now);
+            D365CareTransactionCandidates.CreateCareLogId(task.Id, operation), CareResultCode.Contacted, false, Now)
+        {
+            OperationId = operation
+        };
+    }
+
+    /// <summary>模擬遺失原操作鍵或沿用別筆日誌，要求在借用 SDK 前拒絕，避免錯誤重送污染稽核。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ResultIdentityMismatch_RejectsBeforeLease(bool missing)
+    {
+        var fixture = new Fixture(includeOperationKey: true);
+        var command = ResultCommand() with { OperationId = missing ? Guid.Empty : Guid.NewGuid() };
+
+        await Assert.ThrowsAsync<ArgumentException>(() => fixture.Adapter.RecordResultAsync(command, default));
+
+        fixture.AssertMetadataOnlyAndReleased(0);
+    }
+
+    /// <summary>注入回覆遺失、缺收據、錯教會及重複列，驗證只送一次，離開故障租約後才可查回。</summary>
+    [Theory]
+    [InlineData("success")]
+    [InlineData("lost")]
+    [InlineData("missing")]
+    [InlineData("foreign")]
+    [InlineData("duplicate")]
+    public async Task ResultTransaction_UsesOriginalKeyAndDrains(string mode)
+    {
+        var fixture = new Fixture(true, resultMode: mode);
+        var command = ResultCommand();
+        if (mode == "missing")
+            await Assert.ThrowsAsync<TimeoutException>(() => fixture.Adapter.RecordResultAsync(command, default));
+        else if (mode is "foreign" or "duplicate")
+            await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Adapter.RecordResultAsync(command, default));
+        else
+        {
+            var result = await fixture.Adapter.RecordResultAsync(command, default);
+            Assert.Equal(mode == "success" ? CareMutationResult.Applied : CareMutationResult.AlreadyApplied, result);
+            Assert.Equal(CareMutationResult.AlreadyApplied, await fixture.Adapter.RecordResultAsync(command, default));
+        }
+
+        Assert.Equal(1, fixture.Writes);
+        Assert.Equal(mode == "lost" ? 3 : 2, fixture.LeaseDisposals);
+        Assert.True(fixture.LeaseFaults >= (mode == "success" ? 0 : 1));
+    }
+
+    /// <summary>只為離線交易產生三個互異的合成權威版本，避免真實連線與跨案例共用候選。</summary>
+    private static D365CareAuthorityFence[] ReadFences(IOrganizationService service, CareResultWrite command)
+    {
+        var kinds = new[] { D365CareFenceKind.ContactPastoralGroup, D365CareFenceKind.ActorChannelBinding,
+            D365CareFenceKind.CareFeaturePermission };
+        return kinds.Select(kind => new D365CareAuthorityFence(kind, new UpdateRequest
+        {
+            ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches,
+            Target = new Entity(D365CareTransactionCandidates.FenceTable, Guid.NewGuid())
+            {
+                RowVersion = "1",
+                ["new_tenantid"] = new EntityReference("account", Church),
+                ["new_fenceepoch"] = "0000000000000000001",
+                ["new_lastvalidatedon"] = command.NowUtc.UtcDateTime
+            }
+        })).ToArray();
     }
 
     /// <summary>建立同一任務向區長升級的純值指令。</summary>
@@ -189,7 +252,7 @@ public sealed class D365CareTaskTransactionsTests
         private readonly Mock<IOrganizationService> service = new(MockBehavior.Strict);
 
         internal Fixture(bool includeOperationKey, bool operationKeyActive = true, bool wrongOrganization = false,
-            string? mismatch = null)
+            string? mismatch = null, string? resultMode = null)
         {
             var task = CreateTaskMetadata();
             var node = new EntityMetadata { LogicalName = "new_pastoralnode" };
@@ -215,12 +278,16 @@ public sealed class D365CareTaskTransactionsTests
             if (mismatch == "optional")
                 log.Attributes.Single(field => field.LogicalName == "new_operationid").RequiredLevel =
                     new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.None);
-            var lease = new Mock<IClientLease>(MockBehavior.Strict);
-            lease.SetupGet(value => value.Service).Returns(service.Object);
-            lease.Setup(value => value.MarkFaulted()).Callback(() => LeaseFaults++);
-            lease.Setup(value => value.Dispose()).Callback(() => LeaseDisposals++);
+            Entity? receipt = null;
             var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
-            manager.Setup(value => value.Acquire(It.IsAny<CancellationToken>())).Returns(lease.Object);
+            manager.Setup(value => value.Acquire(It.IsAny<CancellationToken>())).Returns(() =>
+            {
+                var lease = new Mock<IClientLease>(MockBehavior.Strict);
+                lease.SetupGet(value => value.Service).Returns(service.Object);
+                lease.Setup(value => value.MarkFaulted()).Callback(() => LeaseFaults++);
+                lease.Setup(value => value.Dispose()).Callback(() => LeaseDisposals++);
+                return lease.Object;
+            });
 
             service.Setup(value => value.Execute(It.IsAny<OrganizationRequest>())).Returns<OrganizationRequest>(request =>
             {
@@ -249,6 +316,18 @@ public sealed class D365CareTaskTransactionsTests
                 }
 
                 Writes++;
+                if (resultMode != null && request is ExecuteTransactionRequest transaction)
+                {
+                    Assert.Equal(5, transaction.Requests.Count);
+                    var update = Assert.IsType<UpdateRequest>(transaction.Requests[3]);
+                    Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, update.ConcurrencyBehavior);
+                    Assert.Equal("7", update.Target.RowVersion);
+                    receipt = Assert.IsType<CreateRequest>(transaction.Requests[4]).Target;
+                    Assert.Equal(ResultCommand().LogId, receipt.Id);
+                    if (resultMode == "success")
+                        return new ExecuteTransactionResponse();
+                    throw new TimeoutException();
+                }
                 throw new InvalidOperationException("Schema gate tests forbid all D365 writes.");
             });
             service.Setup(value => value.Retrieve(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<ColumnSet>()))
@@ -256,9 +335,31 @@ public sealed class D365CareTaskTransactionsTests
             service.Setup(value => value.RetrieveMultiple(It.IsAny<QueryBase>()))
                 .Returns<QueryBase>(_ => { DataRowReads++; throw new InvalidOperationException("Data-row RetrieveMultiple is forbidden."); });
 
+            if (resultMode != null)
+                service.Setup(value => value.RetrieveMultiple(It.IsAny<QueryBase>())).Returns<QueryBase>(query =>
+                {
+                    var lookup = Assert.IsType<QueryExpression>(query);
+                    Assert.Equal("new_carelog", lookup.EntityName);
+                    Assert.Equal(2, lookup.TopCount);
+                    Assert.Contains(lookup.Criteria.Conditions, c => c.AttributeName == "new_tenantid" && Equals(c.Values.Single(), Church));
+                    Assert.Contains(lookup.Criteria.Conditions, c => c.AttributeName == "new_operationid" &&
+                        Equals(c.Values.Single(), ResultCommand().OperationId.ToString("D")));
+                    var rows = new EntityCollection();
+                    if (receipt == null)
+                        return rows;
+                    Assert.True(LeaseDisposals > 0);
+                    if (resultMode == "foreign")
+                        receipt["new_tenantid"] = new EntityReference("account", Guid.NewGuid());
+                    if (resultMode != "missing")
+                        rows.Entities.Add(receipt);
+                    if (resultMode == "duplicate")
+                        rows.Entities.Add(receipt);
+                    return rows;
+                });
+
             Adapter = new D365CareTaskTransactions(manager.Object,
                 new SchedulingOptions("GoodShepherd2", Organization,
-                    "Server=unused;Database=Synthetic;Integrated Security=true;Encrypt=true"));
+                    "Server=unused;Database=Synthetic;Integrated Security=true;Encrypt=true"), resultMode == null ? null : ReadFences);
         }
 
         internal D365CareTaskTransactions Adapter { get; }
