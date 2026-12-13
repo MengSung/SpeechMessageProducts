@@ -43,3 +43,4 @@
 G2-3 新增來源在沒有正式 `ICareFollowUpEventAuthority` 時不會註冊 `ICareFollowUpWorkSource` 或兩個後續 F4 handler。新增拒絕斷言後，安全入口 Release `D365CareFollowUpWorkSourceTests` 3/3、`CareHostCompositionTests` 14/14 通過；TRX SHA-256 分別為 `E1059267A6F56C4A068A047AE20EC6F2563E3533B3A95D8F4450D7D70835D599`、`9568227062C0B2FBDB5F9CAD8917A6CA5CA1A7D17F3BC820A41157DD1AE8C4BD`。文件守門 checked=3417、failures=0，`git diff --check` 通過。
 
 剩餘風險為正式原事件 owner 與 CR-B-015 outbox Lookup／Active key Published 讀回缺席。產品資料層仍 fail closed，G2-3 狀態未改為已接 D365。外部雙模型審查因供應商額度不足未完成，沒有標記為通過的雙模型審查。
+2026-12-14 01:46 Asia/Taipei (UTC+08:00)｜G3-3 Host 組合測試新增的核定／非核定組織案例經安全入口 Release 2／2 通過；TRX SHA-256 `DCE0591E929F0BDE128C1893927B6D545431B0D8F3ECEE8E15D2A354B005CF8E`。G3-3 仍缺正式名額交易 adapter 與 CR-B-008 同交易原事件／Channel／outbox 權威，因此不啟用產品寫入或 LiveGS2。外部雙模型審查因供應商額度不足未完成，沒有標記通過，也沒有呼叫外部模型。
