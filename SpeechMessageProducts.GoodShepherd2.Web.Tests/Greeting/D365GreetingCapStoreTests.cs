@@ -97,6 +97,34 @@ public sealed class D365GreetingCapStoreTests
         Assert.Equal(1, Assert.Single(fixture.DailyRows).GetAttributeValue<int>("new_reservedcount"));
     }
 
+    /// <summary>驗證 D365 將 UserLocal DateOnly 以 UTC 午夜偏移讀回時仍核對相同台北曆日。</summary>
+    [Fact]
+    public void ReserveWithService_WhenD365ReturnsTaipeiDateAsUtcAcceptsAnnualAndDailyRows()
+    {
+        var annualFixture = new DataverseFixture();
+        var annualRequest = Request(maximum: 2);
+        var annual = AnnualRow(annualRequest, Guid.NewGuid());
+        annual["new_localdate"] = ToD365UtcDate(annualRequest.LocalDate);
+        annualFixture.AnnualRows.Add(annual);
+
+        var existing = D365GreetingCapStore.ReserveWithService(annualFixture.Service.Object, annualRequest);
+
+        Assert.Equal(GreetingReservationState.Pending, existing.State);
+        Assert.Empty(annualFixture.Transactions);
+
+        var dailyFixture = new DataverseFixture();
+        var dailyRequest = Request(maximum: 2);
+        var daily = DailyRow(reserved: 0, accepted: 0, maximum: 2, version: "0000000000000000007");
+        daily["new_localdate"] = ToD365UtcDate(dailyRequest.LocalDate);
+        dailyFixture.DailyRows.Add(daily);
+
+        var created = D365GreetingCapStore.ReserveWithService(dailyFixture.Service.Object, dailyRequest);
+
+        Assert.Equal(GreetingReservationState.Acquired, created.State);
+        Assert.Equal(1, Assert.Single(dailyFixture.DailyRows).GetAttributeValue<int>("new_reservedcount"));
+        Assert.Single(dailyFixture.Transactions);
+    }
+
     /// <summary>重複年意圖即使內容相同也拒絕，不用顯示欄或順序任選一列。</summary>
     [Fact]
     public void ReserveWithService_WhenAnnualKeyReturnsDuplicateRowsFailsClosed()
@@ -196,6 +224,10 @@ public sealed class D365GreetingCapStoreTests
         new GreetingIntent(new GreetingScope(OrganizationId, TenantId), ContactId,
             GreetingEventKind.Birthday, 2026),
         new DateTime(2026, 12, 12, 0, 0, 0, DateTimeKind.Unspecified), "card-2026-a", maximum, 7);
+
+    /// <summary>模擬 Dataverse 將台北 UserLocal 日期轉成 UTC 前一日十六時的 SDK 回傳形狀。</summary>
+    private static DateTime ToD365UtcDate(DateTime taipeiDate) =>
+        DateTime.SpecifyKind(taipeiDate.AddHours(-8), DateTimeKind.Utc);
 
     /// <summary>建立合成日額度原列，包含更新必要的穩定主鍵、原 RowVersion 與 D19 政策版次。</summary>
     private static Entity DailyRow(int reserved, int accepted, int maximum, string version) => new("new_greetingdailycap", Guid.NewGuid())

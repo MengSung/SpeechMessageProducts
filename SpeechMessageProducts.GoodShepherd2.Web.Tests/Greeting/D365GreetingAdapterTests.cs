@@ -1,14 +1,18 @@
 /*
 檔案整體說明
 目的與定位：驗證 G2-4 D365 greeting adapter 候選的固定組織範圍、缺權威拒絕及 AddLaneB 組合順序。
-主要功能與流程：以合成 metadata gate 與 DI service collection 測試四個 Greeting 介面共用同一 scoped adapter；
+主要功能與流程：以合成 metadata gate 與 DI service collection 測試規劃、授權、派送共用 scoped adapter，額度獨立；
 權威缺席時 adapter 於任何業務資料列 I/O 前明確拒絕，AddLaneB 不把候選介面誤當成完整 F4 readiness；
 當四個完整 owner 由 Host 明確提供時，F4 規劃與派送 handler 才能註冊。
 使用邊界與維護：測試不連線 D365、SQL、F4 runtime 或 LINE。每個容器與 scope 均由 using 釋放，替身不保留跨測例狀態。
+另以嚴格 SDK 替身注入錯序、重複、跨教會及取消，驗證日期最小化與完整分頁後才回傳。
 驗證契約：保護組織隔離、owner completeness、metadata blocker fail closed 及 F4 路由條件；成功只證 DI／拒絕行為，
 不代表 published schema、原子額度、現行授權、F5 原鍵或 LiveGS2 已完成。
 */
 using Microsoft.AspNetCore.Builder;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using SpeechMessageProducts.GoodShepherd2.Web.Settings;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using SpeechMessage.Localization;
@@ -27,7 +31,7 @@ public sealed class D365GreetingAdapterTests
     private static readonly Guid OrganizationId = Guid.Parse("ec4d281b-bbe7-f111-8cce-00155d007916");
     private static readonly string[] MetadataBlockers = ["contact.new_gs2blessingenabled 尚未發布"];
 
-    /// <summary>固定 goodshepherd20 註冊四個介面至同一 scoped 候選，但欠正式 owner 時不發布 Greeting F4 handler。</summary>
+    /// <summary>固定 goodshepherd20 註冊三個介面至同一 scoped 候選及獨立額度服務，但欠正式 owner 時不發布 Greeting F4 handler。</summary>
     [Fact]
     public void AddLaneB_ResolvesOneD365GreetingCandidateWithoutEnablingF4()
     {
@@ -100,6 +104,93 @@ public sealed class D365GreetingAdapterTests
         Assert.Equal(1, capabilityCalls);
         Assert.Contains("正式祝福授權與 F5 同鍵交易尚未實作", error.Blockers);
     }
+
+    /// <summary>合成 SDK 反序交回相同日期的兩個正式 ID，確認依 .NET 游標分頁，停用的紀念日不列入查詢。</summary>
+    [Fact]
+    public void PlanContacts_DescendingSdkOrderReturnsBothIdsAndOnlyEnabledDates()
+    {
+        var scope = new GreetingScope(OrganizationId, Guid.NewGuid());
+        var first = Guid.Parse("00000001-0000-0000-0000-000000000002");
+        var last = Guid.Parse("00000002-0000-0000-0000-000000000001");
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(x => x.RetrieveMultiple(It.IsAny<QueryBase>())).Returns((QueryBase request) =>
+        {
+            var query = Assert.IsType<QueryExpression>(request);
+            Assert.Equal("contact", query.EntityName);
+            Assert.Contains(query.Criteria.Conditions, item => item.AttributeName == "parentcustomerid" &&
+                Equals(item.Values.Single(), scope.ChurchId));
+            Assert.DoesNotContain("anniversary", query.ColumnSet.Columns);
+            if (!query.ColumnSet.Columns.Contains("birthdate"))
+                return new EntityCollection([Contact(scope, last), Contact(scope, first)]);
+            var id = Assert.IsType<Guid>(query.Criteria.Conditions.Single(item =>
+                item.AttributeName == "contactid").Values.Single());
+            var row = Contact(scope, id);
+            row["birthdate"] = new DateTime(1995, 12, 31, 16, 0, 0, DateTimeKind.Utc);
+            return new EntityCollection([row]);
+        });
+        var policy = new BlessingSettingsView(1, false, true, false, "08:15", 10, null);
+        var scheduled = new DateTimeOffset(2026, 12, 31, 19, 0, 0, TimeSpan.Zero);
+        var page = D365GreetingAdapterCandidate.ReadContacts(sdk.Object, new ChurchClock(), scope, scheduled,
+            Guid.Empty, 1, policy, default);
+        Assert.True(page.HasMore);
+        Assert.Equal(new TimeSpan(8, 15, 0), page.SendAt);
+        Assert.Equal(new GreetingContact(scope, first, new DateTime(1996, 1, 1), null), Assert.Single(page.Contacts));
+        var next = D365GreetingAdapterCandidate.ReadContacts(sdk.Object, new ChurchClock(), scope, scheduled,
+            first, 1, policy, default);
+        Assert.False(next.HasMore);
+        Assert.Equal(new GreetingContact(scope, last, new DateTime(1996, 1, 1), null), Assert.Single(next.Contacts));
+    }
+
+    /// <summary>注入重複 ID、外教會、缺頁憑證或二次讀回移轉教會，驗證任何不完整頁面整體拒絕。</summary>
+    [Theory]
+    [InlineData("duplicate")]
+    [InlineData("foreign")]
+    [InlineData("cookie")]
+    [InlineData("moved")]
+    public void PlanContacts_RejectsInvalidIdentityAndPaging(string fault)
+    {
+        var scope = new GreetingScope(OrganizationId, Guid.NewGuid());
+        var id = Guid.NewGuid();
+        var local = Contact(scope, id);
+        var foreign = Contact(scope with { ChurchId = Guid.NewGuid() }, id);
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.SetupSequence(x => x.RetrieveMultiple(It.IsAny<QueryBase>()))
+            .Returns(fault switch
+            {
+                "duplicate" => new EntityCollection([local, local]),
+                "foreign" => new EntityCollection([foreign]),
+                "cookie" => new EntityCollection([local]) { MoreRecords = true },
+                _ => new EntityCollection([local])
+            })
+            .Returns(new EntityCollection([foreign]));
+        Assert.Throws<InvalidOperationException>(() => D365GreetingAdapterCandidate.ReadContacts(
+            sdk.Object, new ChurchClock(), scope, default, Guid.Empty, 1,
+            new BlessingSettingsView(1, false, true, false, "08:15", 10, null), default));
+        sdk.Verify(x => x.RetrieveMultiple(It.IsAny<QueryBase>()), Times.Exactly(fault == "moved" ? 2 : 1));
+    }
+
+    /// <summary>索引讀取返回時取消，確認取消訊號傳出且無後續生日查詢。測例獨佔並釋放取消來源。</summary>
+    [Fact]
+    public void PlanContacts_CancelAfterIndexStopsBeforeDates()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var scope = new GreetingScope(OrganizationId, Guid.NewGuid());
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(x => x.RetrieveMultiple(It.IsAny<QueryBase>())).Callback(() => cancellation.Cancel())
+            .Returns(new EntityCollection([Contact(scope, Guid.NewGuid())]));
+        Assert.Throws<OperationCanceledException>(() => D365GreetingAdapterCandidate.ReadContacts(
+            sdk.Object, new ChurchClock(), scope, default, Guid.Empty, 1,
+            new BlessingSettingsView(1, false, true, false, "08:15", 10, null), cancellation.Token));
+        sdk.Verify(x => x.RetrieveMultiple(It.IsAny<QueryBase>()), Times.Once);
+    }
+
+    /// <summary>每次新建獨立合成 Contact，僅帶查詢必須重驗的直接教會、主鍵與啟用狀態。</summary>
+    private static Entity Contact(GreetingScope scope, Guid id) => new("contact", id)
+    {
+        ["contactid"] = id,
+        ["parentcustomerid"] = new EntityReference("account", scope.ChurchId),
+        ["statecode"] = new OptionSetValue(0)
+    };
 
     /// <summary>建構固定組織的離線 Host，不啟動服務或外部連線。</summary>
     private static WebApplicationBuilder CreateBuilder(Guid channelOrganization)

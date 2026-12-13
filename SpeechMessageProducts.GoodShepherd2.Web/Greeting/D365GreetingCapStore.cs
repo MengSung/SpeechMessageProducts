@@ -4,6 +4,7 @@
 主要功能與流程：先以固定 goodshepherd20 Published metadata gate 核對年度祝福列與日額度列，再以原年度 Active key 查回；
 新年意圖的 Create、日額度列 Create／RowVersion CAS Update 必須放在同一 ExecuteTransactionRequest。超額時只建立同年略過回執。
 接受或明確未接受時，原年列與原日額度列的終態及計數以同一 CAS 交易完成；結果未知時先丟棄舊租約，另借新租約依原 key 對帳，絕不換鍵重送。
+日期契約：Published 的 UserLocal DateOnly 欄位可能由 SDK 以 UTC 讀回。只接受 UTC 或 Unspecified 午夜；UTC 固定轉成台北 UTC+08 曆日，拒絕機器 Local Kind、非午夜與溢位，避免工作站時區改變年意圖或日額度鍵的身分。
 使用邊界與維護：只允許固定產品與 goodshepherd20 組態，不建立 D365 結構、不呼叫 F4／F5 或 LINE。每次同步 SDK 操作均由共用 lease helper 驗 WhoAmI、fault 及確定歸還，無背景程序、快取或跨請求狀態。此 adapter 僅提供原子持久帳本，不代表政策、同意、偏好或送出授權已就緒；合成 SDK 測試不等於 Published readback 或 LiveGS2。
 */
 using System.Globalization;
@@ -457,13 +458,29 @@ internal sealed class D365GreetingCapStore : IGreetingCapStore
         return (reserved, accepted);
     }
 
-    /// <summary>只接受日期欄的曆日部分，且產生 Unspecified 日期避免工作站時區參與鍵比較。</summary>
+    /// <summary>將 Published UserLocal DateOnly 的 SDK UTC 值還原為台北曆日，不依賴工作站時區。</summary>
     private static bool TryReadDate(Entity row, string field, out DateTime date)
     {
-        if (row.GetAttributeValue<DateTime?>(field) is { } value && value.TimeOfDay == TimeSpan.Zero)
+        if (row.GetAttributeValue<DateTime?>(field) is { } value)
         {
-            date = DateTime.SpecifyKind(value.Date, DateTimeKind.Unspecified);
-            return true;
+            try
+            {
+                DateTime? taipei = value.Kind switch
+                {
+                    DateTimeKind.Utc => new DateTimeOffset(value).ToOffset(TimeSpan.FromHours(8)).DateTime,
+                    DateTimeKind.Unspecified => value,
+                    _ => null
+                };
+                if (taipei is { } local && local.TimeOfDay == TimeSpan.Zero)
+                {
+                    date = DateTime.SpecifyKind(local.Date, DateTimeKind.Unspecified);
+                    return true;
+                }
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                // 超出可表示的台北日期範圍視為無效 Published 值，不讓轉換溢位變成預設日期。
+            }
         }
         date = default;
         return false;
