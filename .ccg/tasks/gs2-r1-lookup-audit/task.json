@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "d365",
   "currentPhase": "implementation",
-  "nextAction": "續辦 F12 父 Action V2 權限與精確清理同交易證據；依第五批後佇列續 CR-B-012。外部雙模型審查因供應商額度不足未完成。",
+  "nextAction": "完整部署 Release 已通過。鎖已釋放、A/B 已通知。下一步預檢尚未讀回的變更單 Lookup 與相依鍵，之後接續 F12 父 Action V2；外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-12T08:25:00Z",
   "branch": "gs2/lane-c"
 }

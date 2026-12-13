@@ -20,6 +20,7 @@
  * --phase change-order-batch 限固定 ID 的 goodshepherd20，接受一至三十二份 --schema。plan 給 --before 時標記為離線，
  * verify 給原 --plan、--before 及 --published 只在本機重播。未給 --before 的 plan 使用單次唯讀租約保存原始快照。
  * verify 只給原 --plan 及 --plan-sha256 時，重建同目錄原件後唯讀核對已發布狀態，絕不接續 apply。
+ * 合批 complete-created-audit 另須 --published 歷史回執，沿用同一寫鎖與原單雜湊。只補已建立查閱欄稽核。
  * apply 須帶原線上計畫與核定 --plan-sha256；用計畫同目錄的固定 before 重算所有清冊後，才借 G1-0b 合批
  * 環境鎖及組織寫鎖，再以一個 SDK 租約作業。合批環境鎖放在機器的 GS2 協作目錄；其他階段維持原鎖路徑。
  * 引擎保存逐項讀回及故障，仍有待建索引或缺失一律回非零。
@@ -394,7 +395,7 @@ internal static class SchemaDeploymentCli
 
         cancellationToken.ThrowIfCancellationRequested();
         if (beforePath is null)
-            return RunLiveChangeOrderBatch(command, organizationArtifacts, definitions, planPath, approvedHash, target, catalog,
+            return RunLiveChangeOrderBatch(command, organizationArtifacts, definitions, planPath, approvedHash, publishedPath, target, catalog,
                 connector, output, report, writeLockTimeout, cancellationToken);
 
         var before = SchemaFiles.ReadBeforeSnapshot(beforePath);
@@ -428,7 +429,7 @@ internal static class SchemaDeploymentCli
     /// 環境鎖剩餘時限只約束本次呼叫，寫前現況重規劃與逐項回執由同一引擎及租約負責。
     /// </summary>
     private static int RunLiveChangeOrderBatch(string command, string organizationArtifacts, List<SchemaDefinition> definitions,
-        string? planPath, string? approvedHash, OrganizationDefinition target, OrganizationCatalog catalog,
+        string? planPath, string? approvedHash, string? historicalPath, OrganizationDefinition target, OrganizationCatalog catalog,
         IOrganizationConnector connector, TextWriter output, Action<Exception> report, TimeSpan? writeLockTimeout,
         CancellationToken cancellationToken)
     {
@@ -458,7 +459,8 @@ internal static class SchemaDeploymentCli
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        var shared = command == "apply" ? DeploymentCli.GetSharedOrganizationLockDirectory() : null;
+        var historical = command == "complete-created-audit" ? SchemaFiles.ReadBeforeSnapshot(historicalPath!) : null;
+        var shared = command is "apply" or "complete-created-audit" ? DeploymentCli.GetSharedOrganizationLockDirectory() : null;
         var remaining = TimeSpan.Zero;
         using var environmentLock = shared is null ? null : BorrowChangeOrderBatchEnvironmentLock(
             GetChangeOrderBatchEnvironmentLockDirectory(shared), DateTimeOffset.UtcNow, out remaining);
@@ -488,6 +490,13 @@ internal static class SchemaDeploymentCli
         {
             var readback = engine.VerifyChangeOrderBatch(approved, definitions, originalBefore!, token);
             return ReportChangeOrderBatchReadback(readback, "Published batch verification", directory, output);
+        }
+        if (historical is not null)
+        {
+            var count = engine.CompleteBatchLookupAudits(approved, definitions, originalBefore!, historical, token);
+            output.WriteLine(FormattableString.Invariant($"Batch lookup audits verified: {count}."));
+            output.WriteLine(directory);
+            return 0;
         }
         if (command != "apply") throw new InvalidDataException("Invalid batch command.");
         var result = engine.ApplyChangeOrderBatch(approved, definitions, token, report);
@@ -1082,7 +1091,8 @@ internal static class SchemaDeploymentCli
             return expectedOrganization == "goodshepherd20" && schemas.Count > 0 &&
                 (command == "plan" && plan is null && published is null && approvedHash is null ||
                  command == "verify" && plan is not null && before is not null && published is not null && approvedHash is null ||
-                 command is "apply" or "verify" && plan is not null && before is null && published is null &&
+                 (command is "apply" or "verify" && published is null ||
+                  command == "complete-created-audit" && published is not null) && plan is not null && before is null &&
                     approvedHash is { Length: 64 } && approvedHash.All(char.IsAsciiHexDigitUpper));
         if (published is not null || schemas.Count > 1) return false;
         var schema = schemas.SingleOrDefault();

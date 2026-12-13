@@ -6,6 +6,7 @@
  * AddOptionValue只接受第四正式值及核定label，供新測試驗兩次冪等及既有label不變。
  * 具體斷言：四key、四日期及兩加密欄的SDK參數精確；定向publish一次，第二輪重新plan/apply完全零寫入且元件齊全。
  * 查閱欄依清冊分辨必填與選填，模擬新表及既有表新增選填Lookup、發布稽核遺失、選項RequiredLevel漂移與錯單，驗證補開只作用於本輪有原始CreateLookup證據的欄位。
+ * 合批補開重驗原始建立計畫與歷史欄位身分，注入錯誤來源和 ID，檢查只寫稽核且重跑不發布或重寫。
  * 故障注入：plan竄改、舊證據同名、SDK原故障與未發布結構差異；失敗不覆寫before、不還原checkpoint、不刪既有元件。
  * 生命週期：Fixture擁有唯一Guid暫存目錄與合成Store；產品借用SDK，所有stream關閉後fixture才刪目錄。沒有真連線、credential或LINE。
  * Store以SDK實際請求建立下一次metadata回應，不從planner複製預期結果；SDK readonly屬性只在測試回應建構時設定。
@@ -208,6 +209,55 @@ public sealed class SchemaEngineTests
         Assert.True(service.Entities.Single(entity => entity.LogicalName == "contact").Attributes
             .Single(field => field.LogicalName == "new_approvedcontactid").IsAuditEnabled.Value);
         Assert.Empty(engine.Verify(definition, default).Operations);
+    }
+
+    /// <summary>
+    /// 用合成 SDK 建立後模擬欄位稽核遺失，核對原計畫及歷史 Published 識別才可單欄補開。
+    /// 竄改識別與雜湊必須在寫入前拒絕，成功重跑則連發布與建鍵也不得重送。
+    /// </summary>
+    [Fact]
+    public void BatchAudit_RequiresOriginalCreationAndStableId_ThenOnlyUpdatesAuditOnce()
+    {
+        using var fixture = new Fixture();
+        var definition = SchemaFiles.LoadChangeOrder(Path.Combine(DeploymentCli.FindRepositoryRoot(), "d365", "schema",
+            "cr-b-014-prayer-proxy.schema.json"));
+        var table = definition.Entities.Single(entity => entity.LogicalName == "new_gs2prayerwindow");
+        definition = definition with { Entities = [table] };
+        var catalog = OrganizationCatalog.LoadDefault();
+        var service = new Store(fixture.Directory)
+        {
+            OrganizationName = "goodshepherd20", OrganizationId = SchemaChangeOrderBatch.TestOrganizationId,
+            IgnoreLookupAudit = true, FailKeyCreate = true
+        };
+        var publisher = Guid.NewGuid();
+        service.PublisherRows.Add(new Entity("publisher", publisher)
+        { ["uniquename"] = definition.Publisher, ["customizationprefix"] = definition.Prefix });
+        service.SolutionRows.Add(new Entity("solution", Guid.NewGuid())
+        {
+            ["uniquename"] = definition.Solution, ["ismanaged"] = false, ["publisherid"] = new EntityReference("publisher", publisher)
+        });
+        var engine = new SchemaDeploymentEngine(service, fixture.Directory, new Clock(), catalog.GetTest("goodshepherd20"), catalog);
+        var before = SchemaMetadata.Read(service, catalog.GetTest("goodshepherd20"), default);
+        var batch = SchemaChangeOrderBatch.Create([definition], before, new Clock().GetUtcNow(), catalog);
+        Assert.Throws<InvalidOperationException>(() => engine.Apply(engine.Plan(definition, default), definition, default));
+        var lookup = service.Entities.Single(entity => entity.LogicalName == table.LogicalName).Attributes
+            .Single(field => field.LogicalName == "new_contactid");
+        lookup.IsAuditEnabled = new BooleanManagedProperty(false);
+        var historical = SchemaMetadata.Read(service, catalog.GetTest("goodshepherd20"), default, false);
+        var resume = new SchemaDeploymentEngine(service, Path.Combine(fixture.Directory, "audit"),
+            new Clock(), catalog.GetTest("goodshepherd20"), catalog);
+        var writes = service.WriteCount;
+        var id = lookup.MetadataId;
+        lookup.MetadataId = Guid.NewGuid();
+        Assert.Throws<InvalidDataException>(() => resume.CompleteBatchLookupAudits(batch, [definition], before, historical, default));
+        lookup.MetadataId = id;
+        Assert.Throws<InvalidDataException>(() => resume.CompleteBatchLookupAudits(batch with { Sha256 = "" },
+            [definition], before, historical, default));
+        Assert.Equal(writes, service.WriteCount);
+        Assert.Equal(1, resume.CompleteBatchLookupAudits(batch, [definition], before, historical, default));
+        Assert.Equal(0, resume.CompleteBatchLookupAudits(batch, [definition], before, historical, default));
+        Assert.True(lookup.IsAuditEnabled.Value);
+        Assert.Equal(writes + 1, service.WriteCount);
     }
 
     /// <summary>Lookup補開後若原apply在Active鍵建立前失敗，原plan/before只授權補稽核並回傳仍核定的鍵操作；呼叫端須重新plan再完成鍵建立。</summary>
