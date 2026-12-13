@@ -9,3 +9,5 @@
 2026-12-14 01:35 Asia/Taipei (UTC+08:00)｜新增投影負向回歸：事件及封鎖日無 commit fence 時各回 Forbidden，Strict IOrganizationService 零呼叫。CalendarCompositionTests 4／4 與 D365CalendarWriterTests 5／5 均通過。外部雙模型審查因供應商額度不足未完成，沒有標記通過。
 
 2026-12-14 02:55 Asia/Taipei (UTC+08:00)｜goodshepherd20 Projection 1／1 通過；CalendarSources 在 new_reminderdispatch RetrieveEntity 回缺實體，未進資料列 I/O。TRX SHA-256 6D460302CEBDFBD262BE1F7C70D1C244DCBCC1DB9B9AF892AFF18B7C586E4B25。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-14 03:12 Asia/Taipei (UTC+08:00)｜以正式 -WorkPackage G3-1 執行唯讀閘門，Projection 1／1、CalendarSources 因 new_reminderdispatch 缺實體失敗，TRX SHA-256 E5F424AA4E49CE4E0BF970643C8C88C2EFFD557E8496D8C46563D70C82818BEE。
