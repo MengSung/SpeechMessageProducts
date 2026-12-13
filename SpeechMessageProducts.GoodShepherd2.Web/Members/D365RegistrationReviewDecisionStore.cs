@@ -3,7 +3,7 @@
 目的與定位：G1-7 固定 goodshepherd20 的會友註冊決定 owner，實作原 F9 卡與管理中心續辦的同案交易。
 主要功能與流程：每次操作先驗固定產品／組織與教會級 F8 Update，再於固定組織及當前 Channel 的短期 D365 租約中重驗操作者、角色、原 F9、憑證（原卡路徑）、草稿、明選版次及 Contact。全部候選欄鍵必須符合目前已發布 metadata gate，之後才以單一 ExecuteTransactionRequest 提交 F9 CAS、Contact 綁定或建立、audit Create 及草稿終態／原續作 intent。交易確認或同原案讀回後，核准會友依原 OperationId 排入 F4 一般會友宮格工作；排程失敗向 Webhook 上層傳遞，讓原事件重送沿同鍵恢復。
 使用邊界與維護：任何 metadata 欄鍵、已發布 option、RowVersion、Active key 或來源不符時，在 ExecuteTransaction 前拒絕。SDK 僅由 MenuJobChannelAuthority 借用並於 callback 完成後歸還；F4 只在租約歸還後呼叫。F4 提交用獨立 30 秒取消來源，避免 D365 已提交後由晚到的 Webhook 取消遺失工作；逾時將失敗交上層以原 F9／OperationId 重試。此類別不保存使用者、卡片憑證、個資或連線，不重送不明 D365 交易。已送交易若回覆遺失，只用原審核識別及原作業鍵開新租約唯讀對帳，不再次提交。正式結構仍由線 C 管理，本候選不建立或發布 D365 結構。
-驗證方式：合成 SDK／DI 測試驗固定組織註冊、transaction request 的 CAS 與四個原子成員；LiveGS2 另依授權清冊驗收，不把離線結果當成已發布結構讀回。
+驗證方式：合成 SDK／DI 測試驗固定組織註冊、transaction request 的 CAS 與四個原子成員；LiveGS2 唯讀案例共用正式交易的結構檢查，交易另依授權清冊驗收，不把離線結果當成已發布結構讀回。
 */
 using System.Globalization;
 using System.Security.Cryptography;
@@ -329,7 +329,7 @@ internal sealed class D365RegistrationReviewDecisionStore(IAccessPolicy access,
     }
 
     /// <summary>於本次租約逐項檢查候選依賴的已發布欄位、Active key、並行與終態選項。</summary>
-    private static void VerifyPublishedCapabilities(IOrganizationService service, CancellationToken ct)
+    internal static void VerifyPublishedCapabilities(IOrganizationService service, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (service.Execute(new WhoAmIRequest()) is not WhoAmIResponse who ||
@@ -337,9 +337,9 @@ internal sealed class D365RegistrationReviewDecisionStore(IAccessPolicy access,
             throw new InvalidOperationException("註冊決定交易的 D365 組織不符固定測試組織。");
         VerifyEntity(service, "new_approval", ["new_tenantid", "new_type", "new_subjectentity", "new_subjectid",
             "new_approverfeature", "new_status", "new_tokenhash", "new_expiresat", "new_decidedby", "new_decidedat"],
-            "new_ak_approval_event", ["new_tenantid", "new_type", "new_subjectentity", "new_subjectid"], true, ct);
+            "new_ak_approval_event", ["new_subjectentity", "new_subjectid", "new_tenantid", "new_type"], true, ct);
         VerifyEntity(service, "new_memberdraft", ["new_tenantid", "new_approvalid", "new_lineuserid", "new_payload",
-            "new_expireson", "new_draftstatus"], "new_ak_memberdraft", ["new_tenantid", "new_lineuserid"], true, ct);
+            "new_expireson", "new_draftstatus"], "new_ak_memberdraft", ["new_lineuserid", "new_tenantid"], true, ct);
         VerifyEntity(service, "new_auditentry", ["new_name", "new_entity", "new_recordid", "new_eventid",
             "new_correlationid", "new_field", "new_before", "new_after", "new_actorcontactid", "new_tenantid", "new_at"],
             "new_ak_auditevent", ["new_eventid", "new_tenantid"], false, ct);
@@ -367,7 +367,7 @@ internal sealed class D365RegistrationReviewDecisionStore(IAccessPolicy access,
         if (keyName is null)
             return;
         if (!HasExpectedActiveKey(metadata, keyName, keyColumns))
-            throw new InvalidOperationException("會友註冊決定所需 Active key 未確認，交易已拒絕。");
+            throw new InvalidOperationException($"會友註冊決定所需 Active key {keyName} 未確認，交易已拒絕。");
     }
 
     /// <summary>以最新已發布 metadata 的精確欄序確認唯一 Active key，避免候選計畫覆蓋實際鍵形狀。</summary>

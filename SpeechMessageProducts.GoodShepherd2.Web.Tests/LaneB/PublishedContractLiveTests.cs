@@ -13,6 +13,7 @@ using SpeechMessageProducts.GoodShepherd2.Web.Calendar;
 using SpeechMessageProducts.GoodShepherd2.Web.Care;
 using SpeechMessageProducts.GoodShepherd2.Web.Greeting;
 using SpeechMessageProducts.GoodShepherd2.Web.Invoice;
+using SpeechMessageProducts.GoodShepherd2.Web.Members;
 using SpeechMessageProducts.GoodShepherd2.Web.Scheduling;
 using SpeechMessageProducts.GoodShepherd2.Web.Tests.Onboarding;
 using ToolUtilityNameSpace.Dataverse;
@@ -27,7 +28,30 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.LaneB;
 [Trait("Kind", "D365Readback")]
 public sealed class PublishedContractLiveTests(ITestOutputHelper output)
 {
+    private static readonly string[] DecisionTables = ["new_approval", "new_memberdraft", "new_auditentry"];
     private static readonly Guid Organization = D365CareSchemaCapability.GoodsShepherd20Organization;
+
+    /// <summary>沿用原決定的組織、欄鍵、並行及草稿終態檢查。只查已發布結構，不提交 F9 或排入宮格工作。</summary>
+    [Fact, Trait("WP", "G1-7-DecisionSchema")]
+    public Task OriginalDecisionSchema() => VerifyAsync((manager, token) =>
+        GoodShepherd2SchedulingCrmLease.Execute(manager, Organization, sdk =>
+        {
+            // 在第一個不符項使產品拒絕前，保留三個靜態資料表的已發布鍵原序供對帳。
+            foreach (string table in DecisionTables)
+            {
+                token.ThrowIfCancellationRequested();
+                var response = (RetrieveEntityResponse)sdk.Execute(new RetrieveEntityRequest
+                {
+                    LogicalName = table,
+                    EntityFilters = EntityFilters.Entity | EntityFilters.Attributes,
+                    RetrieveAsIfPublished = false
+                });
+                foreach (var key in response.EntityMetadata.Keys ?? [])
+                    output.WriteLine("{0} {1} {2}", key.LogicalName, key.EntityKeyIndexStatus, string.Join(",", key.KeyAttributes));
+            }
+            D365RegistrationReviewDecisionStore.VerifyPublishedCapabilities(sdk, token);
+            return true;
+        }, token));
 
     /// <summary>以原始鍵陣列確認關懷操作索引有效，順序由 SDK 提供，禁止對匯出欄名排序後推定。</summary>
     [Fact, Trait("WP", "G2-3-CR012")]
