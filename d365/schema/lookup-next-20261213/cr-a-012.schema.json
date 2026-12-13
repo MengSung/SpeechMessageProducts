@@ -2,10 +2,6 @@
   "schemaVersion": 1,
   "activePhase": 12,
   "phaseScope": "change-order-add-only",
-  "changeOrderId": "CR-A-012",
-  "workPackage": "G3-4",
-  "organization": "goodshepherd20",
-  "organizationId": "ec4d281b-bbe7-f111-8cce-00155d007916",
   "solution": "SpeechMessageCore",
   "publisher": "SpeechMessagePublisher",
   "prefix": "new",
@@ -107,6 +103,130 @@
       ]
     },
     {
+      "logicalName": "new_leavef9receipt",
+      "displayName": "F9 差勤決定收據",
+      "pluralName": "F9 差勤決定收據",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "optimisticConcurrency": true,
+      "primaryName": "new_name",
+      "fields": [
+        {
+          "logicalName": "new_name",
+          "displayName": "決定收據識別",
+          "type": "string",
+          "phase": 11,
+          "maxLength": 100,
+          "required": true
+        },
+        {
+          "logicalName": "new_tenantid",
+          "displayName": "教會",
+          "type": "lookup",
+          "phase": 11,
+          "target": "account",
+          "cascadeMerge": "Cascade",
+          "required": true
+        },
+        {
+          "logicalName": "new_leaverequestid",
+          "displayName": "請假申請",
+          "type": "lookup",
+          "phase": 11,
+          "target": "new_leaverequest",
+          "cascadeMerge": "NoCascade",
+          "required": true
+        },
+        {
+          "logicalName": "new_f9approvalid",
+          "displayName": "F9 決定",
+          "type": "lookup",
+          "phase": 11,
+          "target": "new_approval",
+          "cascadeMerge": "NoCascade",
+          "required": true
+        },
+        {
+          "logicalName": "new_requestversion",
+          "displayName": "申請業務版次（Int64 固定 19 位數字字串）",
+          "type": "string",
+          "maxLength": 19,
+          "phase": 11,
+          "required": true
+        },
+        {
+          "logicalName": "new_stage",
+          "displayName": "審核關卡",
+          "type": "choice",
+          "phase": 11,
+          "required": true,
+          "options": [
+            {
+              "value": 100000000,
+              "label": "代理確認"
+            },
+            {
+              "value": 100000001,
+              "label": "主管審核"
+            },
+            {
+              "value": 100000002,
+              "label": "第二審核人"
+            },
+            {
+              "value": 100000003,
+              "label": "已結案"
+            }
+          ]
+        },
+        {
+          "logicalName": "new_decision",
+          "displayName": "審核決定",
+          "type": "choice",
+          "phase": 11,
+          "required": true,
+          "options": [
+            {
+              "value": 100000000,
+              "label": "核准"
+            },
+            {
+              "value": 100000001,
+              "label": "退回"
+            }
+          ]
+        },
+        {
+          "logicalName": "new_decidingcontactid",
+          "displayName": "決定同工",
+          "type": "lookup",
+          "phase": 11,
+          "target": "contact",
+          "cascadeMerge": "Cascade",
+          "required": true
+        },
+        {
+          "logicalName": "new_decidedon",
+          "displayName": "決定時間",
+          "type": "datetime",
+          "phase": 11,
+          "behavior": "UserLocal",
+          "format": "DateAndTime",
+          "required": true
+        }
+      ],
+      "keys": [
+        {
+          "logicalName": "new_ak_leavef9receipt_approval",
+          "attributes": [
+            "new_tenantid",
+            "new_f9approvalid"
+          ]
+        }
+      ]
+    },
+    {
       "logicalName": "new_leaveoutbox",
       "displayName": "差勤派送意圖",
       "pluralName": "差勤派送意圖",
@@ -125,15 +245,161 @@
           "required": true
         },
         {
+          "logicalName": "new_tenantid",
+          "displayName": "教會",
+          "type": "lookup",
+          "phase": 11,
+          "target": "account",
+          "cascadeMerge": "Cascade",
+          "required": true
+        },
+        {
+          "logicalName": "new_leaverequestid",
+          "displayName": "請假申請",
+          "type": "lookup",
+          "phase": 11,
+          "target": "new_leaverequest",
+          "cascadeMerge": "NoCascade",
+          "required": true
+        },
+        {
+          "logicalName": "new_operationid",
+          "displayName": "原操作識別",
+          "type": "string",
+          "phase": 11,
+          "maxLength": 36,
+          "required": true
+        },
+        {
+          "logicalName": "new_target",
+          "displayName": "派送目標",
+          "type": "choice",
+          "phase": 11,
+          "required": true,
+          "options": [
+            {
+              "value": 100000000,
+              "label": "F9"
+            },
+            {
+              "value": 100000001,
+              "label": "F4"
+            },
+            {
+              "value": 100000002,
+              "label": "F5"
+            },
+            {
+              "value": 100000003,
+              "label": "行事曆"
+            }
+          ]
+        },
+        {
+          "logicalName": "new_eventkind",
+          "displayName": "事件種類",
+          "type": "choice",
+          "phase": 11,
+          "required": true,
+          "options": [
+            {
+              "value": 100000000,
+              "label": "申請送出"
+            },
+            {
+              "value": 100000001,
+              "label": "審核決定"
+            },
+            {
+              "value": 100000002,
+              "label": "停班調整"
+            }
+          ]
+        },
+        {
+          "logicalName": "new_payloadversion",
+          "displayName": "投影版本",
+          "type": "integer",
+          "phase": 11,
+          "minimum": 1,
+          "maximum": 1000,
+          "required": true
+        },
+        {
+          "logicalName": "new_status",
+          "displayName": "派送狀態",
+          "type": "choice",
+          "phase": 11,
+          "required": true,
+          "options": [
+            {
+              "value": 100000000,
+              "label": "待處理"
+            },
+            {
+              "value": 100000001,
+              "label": "已領取"
+            },
+            {
+              "value": 100000002,
+              "label": "已完成"
+            },
+            {
+              "value": 100000003,
+              "label": "失敗"
+            }
+          ]
+        },
+        {
           "logicalName": "new_payload",
-          "displayName": "差勤事件投影",
+          "displayName": "派送負載",
           "type": "memo",
           "phase": 11,
-          "maxLength": 4000,
-          "required": false
+          "maxLength": 4000
+        },
+        {
+          "logicalName": "new_claimid",
+          "displayName": "租約識別",
+          "type": "string",
+          "phase": 11,
+          "maxLength": 36
+        },
+        {
+          "logicalName": "new_claimuntil",
+          "displayName": "租約期限",
+          "type": "datetime",
+          "phase": 11,
+          "behavior": "UserLocal",
+          "format": "DateAndTime"
+        },
+        {
+          "logicalName": "new_attemptcount",
+          "displayName": "嘗試次數",
+          "type": "integer",
+          "phase": 11,
+          "minimum": 0,
+          "maximum": 1000000,
+          "required": true
+        },
+        {
+          "logicalName": "new_safeerrorcode",
+          "displayName": "安全錯誤代碼",
+          "type": "string",
+          "phase": 11,
+          "maxLength": 64
         }
       ],
-      "keys": []
+      "keys": [
+        {
+          "logicalName": "new_ak_leaveoutbox_operation",
+          "attributes": [
+            "new_tenantid",
+            "new_operationid",
+            "new_target",
+            "new_eventkind"
+          ]
+        }
+      ]
     },
     {
       "logicalName": "new_leaveattachment",
@@ -151,6 +417,33 @@
           "type": "string",
           "phase": 11,
           "maxLength": 100,
+          "required": true
+        },
+        {
+          "logicalName": "new_tenantid",
+          "displayName": "教會",
+          "type": "lookup",
+          "phase": 11,
+          "target": "account",
+          "cascadeMerge": "Cascade",
+          "required": true
+        },
+        {
+          "logicalName": "new_leaverequestid",
+          "displayName": "請假申請",
+          "type": "lookup",
+          "phase": 11,
+          "target": "new_leaverequest",
+          "cascadeMerge": "NoCascade",
+          "required": true
+        },
+        {
+          "logicalName": "new_ownercontactid",
+          "displayName": "附件擁有人",
+          "type": "lookup",
+          "phase": 11,
+          "target": "contact",
+          "cascadeMerge": "Cascade",
           "required": true
         },
         {
@@ -195,6 +488,35 @@
           "required": true
         },
         {
+          "logicalName": "new_status",
+          "displayName": "附件狀態",
+          "type": "choice",
+          "phase": 11,
+          "required": true,
+          "options": [
+            {
+              "value": 100000000,
+              "label": "預留"
+            },
+            {
+              "value": 100000001,
+              "label": "已發布"
+            },
+            {
+              "value": 100000002,
+              "label": "清理中"
+            },
+            {
+              "value": 100000003,
+              "label": "已刪除"
+            },
+            {
+              "value": 100000004,
+              "label": "失敗"
+            }
+          ]
+        },
+        {
           "logicalName": "new_closedon",
           "displayName": "附件結案時間",
           "type": "datetime",
@@ -235,5 +557,11 @@
         }
       ]
     }
-  ]
+  ],
+  "changeOrderId": "CR-A-012",
+  "workPackage": "G3-4",
+  "organization": "goodshepherd20",
+  "organizationId": "ec4d281b-bbe7-f111-8cce-00155d007916",
+  "views": [],
+  "forms": []
 }

@@ -2,7 +2,7 @@
 檔案整體說明
 
 目的與定位：本檔將一張或多張已明確識別的 goodshepherd20 變更單，從同一份 metadata 快照規劃成單一、可稽核的離線合批計畫。
-主要功能：每張來源清冊各自經 SchemaFiles、SchemaPlanner 與 SchemaAddOnlyScope 驗證，再將所有操作放入一份穩定排序的 SchemaPlan。每個結構操作有固定的執行責任單；同一既有表的方案納入只執行一次，並保留所有需要它的來源。其他重疊操作直接拒絕。
+主要功能：每張來源清冊各自經 SchemaFiles、SchemaPlanner 與 SchemaAddOnlyScope 驗證，再將所有操作放入一份穩定排序的 SchemaPlan。CR-A-012 另以專用差勤 scope 重算並比對完整操作。每個結構操作有固定的執行責任單；同一既有表的方案納入只執行一次，並保留所有需要它的來源。其他重疊操作直接拒絕。
 計畫與讀回：合批 plan 同時保存來源變更單編號、工作包、各自的 schema hash 與同快照原始 plan hash，且整組來源資料及逐項操作都納入 SHA-256。CreateReadback 先按原始快照重建完整計畫，再從同一份已發布 snapshot 逐項比對，輸出逐操作的已發布、缺件、待建鍵、衝突或缺關聯證據狀態；完成項目保留當次正式元件 ID。離線只比對欄位投影；查閱欄及其相依 Active 鍵須具備當輪 SDK 雙端關聯證據才可判已發布。
 信任邊界：輸入必須是已由固定 repo schema loader 讀取的單張清冊及當輪完整唯讀 snapshot；僅限 goodshepherd20。此類別不開 connector、不持有 SDK、檔案、憑證、操作鎖或資料列，也不提供 apply、verify 或 LiveGS2 入口。
 失敗處理：拒絕正式組織、重複／缺漏來源單號、來源 plan 不同快照、未啟用索引、重複結構操作、錯誤變更單來源、跨組織或 SHA 不相符。呼叫端須移除失敗清冊並以同一份新鮮快照重新規劃，不可忽略錯誤後套用部分來源。
@@ -50,6 +50,13 @@ internal static class SchemaChangeOrderBatch
             orderedDefinitions.Select(definition => definition!.ChangeOrderId).Distinct(StringComparer.Ordinal).Count() != orderedDefinitions.Length)
             throw Invalid();
 
+        foreach (var definition in orderedDefinitions)
+        {
+            SchemaAddOnlyScope.RequireDefinition(definition!);
+            if (definition!.ChangeOrderId == G3LeaveChangeOrder.ChangeOrderId)
+                _ = G3LeaveChangeOrder.RequireBatchDefinition(definition);
+        }
+
         var first = orderedDefinitions[0]!;
         if (orderedDefinitions.Any(definition => definition!.OrganizationId != first.OrganizationId ||
                 definition.Publisher != first.Publisher || definition.Prefix != first.Prefix || definition.Solution != first.Solution) ||
@@ -62,6 +69,8 @@ internal static class SchemaChangeOrderBatch
             var plan = SchemaPlanner.CreateChangeOrderSource(definition!, snapshot, createdUtc, catalog, fingerprint);
             // 零操作來源仍須留在來源清單與雜湊中，避免把已讀回或無變更的原單從本批追溯中省略。
             SchemaAddOnlyScope.RequireOnlyAdditions(plan, definition!, requireOperations: false);
+            if (definition!.ChangeOrderId == G3LeaveChangeOrder.ChangeOrderId)
+                G3LeaveChangeOrder.RequireBatchPlan(plan, definition, snapshot, catalog);
             if (plan.PendingKeys.Count != 0 || plan.Organization != "goodshepherd20" ||
                 plan.OrganizationId != snapshot.OrganizationId || plan.Fingerprint != fingerprint ||
                 plan.CreatedUtc != createdUtc || plan.Operations.Any(operation => operation.ChangeOrderId != definition!.ChangeOrderId))
