@@ -6,7 +6,7 @@
  * 必須有組織級可見範圍，才以固定原案、代碼與正式主鍵做四次有界查詢。完成後僅回傳版本指紋。
  * 使用邊界與維護：部署端維持同一驗收回合的排他窗口，負責選擇獨立租約與事後確認回滾已結束。
  * 不接受外部查詢、連線或組織路由；讀回端不要求擴權。此投影涵蓋父動作直接資料列，
- * 保留可先分配識別，帳戶尚未建立時將缺列納入指紋。若已存在帳戶，必須符合原保留、原案和保護碼。
+ * 保留與核定依同一小寫 D 格式查詢。保留可先分配識別，帳戶尚未建立時將缺列納入指紋。若已存在帳戶，必須符合原保留、原案和保護碼。
  * 帳戶相依資源的清理仍由原清冊擁有者驗證。取證用服務須由可信部署端提供。
  * 生命週期與驗證：借用的服務由呼叫端釋放。資料列及 SDK 權限陣列限此次同步方法使用，
  * 不保留到外部、重試或背景工作。取消與 SDK 故障原樣向外，整體未完成時不產生快照。
@@ -54,7 +54,7 @@ internal static class F12ParentRollbackCapture
             "new_roundguid", "new_executorid", "new_operatorid", "statecode");
         grant.Criteria.AddCondition("new_applicationguid", ConditionOperator.Equal, scope.ApplicationId.ToString("D"));
         var reservation = Query(Reservation, LogicalOperator.Or, "new_applicationguid", "new_code", "new_roundguid", "new_accountguid");
-        reservation.Criteria.AddCondition("new_applicationguid", ConditionOperator.Equal, scope.ApplicationId.ToString("N"));
+        reservation.Criteria.AddCondition("new_applicationguid", ConditionOperator.Equal, scope.ApplicationId.ToString("D"));
         reservation.Criteria.AddCondition("new_code", ConditionOperator.Equal, scope.TenantCode);
         var account = Query(Account, LogicalOperator.Or, "new_applicationid", "new_tenantcode", "new_f12protectedcode");
         account.Criteria.AddCondition("new_applicationid", ConditionOperator.Equal, scope.ApplicationId);
@@ -68,10 +68,10 @@ internal static class F12ParentRollbackCapture
             throw Invalid("original application");
         var grantRow = ReadOne(service, grant, ct);
         if (grantRow is null || grantRow.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0 ||
-            !MatchesGuid(grantRow, "new_applicationguid", scope.ApplicationId, "D") ||
-            !MatchesGuid(grantRow, "new_roundguid", round.RoundId, "D") ||
-            !MatchesGuid(grantRow, "new_executorid", round.ExecutorId, "D") ||
-            !MatchesGuid(grantRow, "new_operatorid", round.OperatorId, "D") ||
+            !MatchesGuid(grantRow, "new_applicationguid", scope.ApplicationId) ||
+            !MatchesGuid(grantRow, "new_roundguid", round.RoundId) ||
+            !MatchesGuid(grantRow, "new_executorid", round.ExecutorId) ||
+            !MatchesGuid(grantRow, "new_operatorid", round.OperatorId) ||
             grantRow.GetAttributeValue<string>("new_code") != scope.TenantCode ||
             grantRow.GetAttributeValue<string>("new_applicationversion") != scope.ApplicationVersion.PadLeft(19, '0'))
             throw Invalid("original grant");
@@ -79,14 +79,14 @@ internal static class F12ParentRollbackCapture
         Guid? accountId = null;
         if (reservationRow is not null)
         {
-            if (!MatchesGuid(reservationRow, "new_applicationguid", scope.ApplicationId, "N") ||
-                !MatchesGuid(reservationRow, "new_roundguid", round.RoundId, "N") ||
+            if (!MatchesGuid(reservationRow, "new_applicationguid", scope.ApplicationId) ||
+                !MatchesGuid(reservationRow, "new_roundguid", round.RoundId) ||
                 reservationRow.GetAttributeValue<string>("new_code") != scope.TenantCode)
                 throw Invalid("reservation scope");
             if (reservationRow.Attributes.TryGetValue("new_accountguid", out var rawAccount) && rawAccount is not null)
             {
-                if (rawAccount is not string text || !Guid.TryParseExact(text, "N", out var id) || id == Guid.Empty ||
-                    text != id.ToString("N"))
+                if (rawAccount is not string text || !Guid.TryParseExact(text, "D", out var id) || id == Guid.Empty ||
+                    text != id.ToString("D"))
                     throw Invalid("reservation account");
                 accountId = id;
                 account.Criteria.AddCondition("accountid", ConditionOperator.Equal, id);
@@ -166,9 +166,9 @@ internal static class F12ParentRollbackCapture
         return version;
     }
 
-    /// <summary>正式 GUID 文字須與持久層原格式完全相符，避免接受其他案、空識別或異名。</summary>
-    private static bool MatchesGuid(Entity row, string field, Guid expected, string format) =>
-        expected != Guid.Empty && row.GetAttributeValue<string>(field) == expected.ToString(format);
+    /// <summary>核定及保留的正式 GUID 文字須與持久層小寫 D 格式完全相符，避免接受其他案、空識別或異名。</summary>
+    private static bool MatchesGuid(Entity row, string field, Guid expected) =>
+        expected != Guid.Empty && row.GetAttributeValue<string>(field) == expected.ToString("D");
 
     /// <summary>交付可比較的提交版本，不回傳任一資料列或使用者詳細資訊。無列仍以 null 參與摘要。</summary>
     private static CommittedRow? Project(Entity? entity) => entity is null ? null : new(entity.Id, Version(entity));

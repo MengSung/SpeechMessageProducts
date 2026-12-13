@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：驗證 CX-034 的 D365 保留儲存在同一同步交易內的正式 SDK 請求。
-主要流程：建造當次交易與合成列，測試原 Reserve 唯一鍵查詢、二筆衝突、未取得版本時零寫及兩次 CAS 的回執。
+主要流程：建造當次交易與合成列，測試小寫 D 格式的原 Reserve 唯一鍵查詢、二筆衝突、未取得版本時零寫及兩次 CAS 的回執。
 範圍與擁有權：每案擁有自己的 SDK mock、輸入、投影及觀察，沒有新連線或延後工作。
 測試證據只表示 SDK 請求形狀和拒絕效果。真交易回滾、索引與伺服器能力仍由實機另驗。
 */
@@ -18,7 +18,7 @@ namespace SpeechMessage.Dynamics.Platform.Plugins.Tests.F12;
 /// <summary>保護保留列的索引查詢、正式 RowVersion 及同交易可寫所有權。</summary>
 public sealed class F12ReservationStoreTests
 {
-    /// <summary>原作業查詢以唯一鍵限兩筆，看到第二筆就拒絕。</summary>
+    /// <summary>原作業查詢以完整 D 格式的唯一鍵限兩筆，看到第二筆就拒絕。</summary>
     [Fact]
     public void OperationLookupRejectsTwoMatches()
     {
@@ -32,7 +32,7 @@ public sealed class F12ReservationStoreTests
             var filter = Assert.Single(query.Criteria.Conditions);
             Assert.Equal("new_reserveoperation", filter.AttributeName);
             Assert.Equal(ConditionOperator.Equal, filter.Operator);
-            Assert.Equal(row.ReserveOperation.ToString("N"), Assert.Single(filter.Values));
+            Assert.Equal(row.ReserveOperation.ToString("D"), Assert.Single(filter.Values));
         }).Returns(new EntityCollection
         {
             Entities = { Wire(row, "40"), Wire(row with { Id = Guid.NewGuid() }, "41") },

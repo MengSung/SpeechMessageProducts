@@ -1,6 +1,6 @@
 /*
 檔案整體說明
-目的與定位：CX-034 F12 父 Action 的 xRM 保留列資料接點，使用核定索引的原作業查詢及正式主鍵。
+目的與定位：CX-034 F12 父 Action 的 xRM 保留列資料接點，使用核定索引的小寫 D 格式原作業查詢及正式主鍵。
 主要流程：完整讀回並核對來源後，透過單一正式 RowVersion Claim 取得保留，絕不依賴程序鎖。
 取得世代後的每次狀態更新沿上一個正式版本進行，寫後讀回的身份、世代與值一致才交下一步。
 使用邊界與維護：呼叫端已核實固定組織、服務身分與原案，平台擁有同步事務與 SDK 服務。
@@ -46,10 +46,10 @@ internal sealed class F12ReservationStore
         this.context = context;
     }
 
-    /// <summary>以原 Reserve 作業的唯一索引查兩筆以拒絕不一致；有結果時重驗同一個作業值。</summary>
+    /// <summary>以與保留列寫入一致的小寫 D 格式查原 Reserve 作業的唯一索引，限兩筆以拒絕不一致；有結果時重驗同一個作業值。</summary>
     internal F12Reservation? FindOperation(Guid operation)
     {
-        var row = FindUnique("new_reserveoperation", operation, operation.ToString("N"));
+        var row = FindUnique("new_reserveoperation", operation, operation.ToString("D"));
         return row is null || row.ReserveOperation == operation ? row : throw Rejected();
     }
 

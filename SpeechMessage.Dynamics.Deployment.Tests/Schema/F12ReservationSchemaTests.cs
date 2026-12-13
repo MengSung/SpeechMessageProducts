@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：測試 CX-034 保留表只新增規劃，保護正式組織、歷史帳戶索引與新交易索引。
-主要流程：驗回合授權表的用途、原案唯一鍵、版次及正式身分形狀，再於可重生的合成發布快照驗來源、產生 SchemaPlanner 操作並注入其他組織、未啟用舊鍵及未核定操作。基準保留識別只准額外建立一個非必填的正式帳戶文字欄。
+主要流程：驗保留表與時鐘的識別、版次長度及回合授權表的用途、原案唯一鍵、版次及正式身分形狀，再於可重生的合成發布快照驗來源、產生 SchemaPlanner 操作並注入其他組織、未啟用舊鍵及未核定操作。基準保留識別只准額外建立一個非必填的正式帳戶文字欄。
 使用邊界與維護：所有 metadata 都是純合成，沒有連線、身分、檔案租約或 SDK 寫入。本測試不宣稱 Custom API 已安裝或資料 store 已上線。
 */
 using System;
@@ -20,6 +20,28 @@ public sealed class F12ReservationSchemaTests
     private static readonly string[] PurposeLabels = ["線 A 測試", "彩排", "壓力彩排"];
 
     private static readonly int[] PurposeValues = [100000000, 100000001, 100000002];
+
+    /// <summary>合批須在原帳戶鍵有效時完整追溯到 CX-034。替換來源、夾帶欄位或遺失舊鍵均在連線前拒絕。</summary>
+    [Fact]
+    public void ChangeOrderRequiresExactStorageAndOriginalKeys()
+    {
+        var catalog = OrganizationCatalog.Load(DeploymentCli.FindRepositoryRoot());
+        var source = F12ReservationSchema.ChangeOrder();
+        var batch = SchemaChangeOrderBatch.Create([source], Snapshot(), DateTimeOffset.UnixEpoch, catalog);
+        Assert.All(batch.Operations, operation => Assert.Equal("CX-034", operation.ChangeOrderId));
+        Assert.Equal(3, batch.Operations.Count(operation => operation.Kind == "CreateEntity"));
+        Assert.Equal(6, batch.Operations.Count(operation => operation.Kind == "CreateKey"));
+        Assert.Throws<InvalidDataException>(() => SchemaChangeOrderBatch.Create(
+            [source], Snapshot("Pending"), DateTimeOffset.UnixEpoch, catalog));
+        var account = source.Entities.Single(table => table.LogicalName == "account");
+        var other = account.Fields[0] with { LogicalName = "new_unknown" };
+        Assert.Throws<InvalidDataException>(() => SchemaAddOnlyScope.RequireDefinition(source with
+        {
+            Entities = [account with { Fields = [.. account.Fields, other] }, .. source.Entities.Skip(1)]
+        }));
+        Assert.Throws<InvalidDataException>(() => SchemaAddOnlyScope.RequireDefinition(source with { ChangeOrderId = "CR-A-012" }));
+        Assert.Throws<InvalidDataException>(() => SchemaAddOnlyScope.RequireDefinition(source with { Organization = "association" }));
+    }
 
     /// <summary>只應新增固定保留、回合核定、時鐘表及帳戶影子欄，不可挾帶更新或其他範圍。</summary>
     [Fact]
@@ -49,6 +71,30 @@ public sealed class F12ReservationSchemaTests
         {
             Operations = [.. plan.Operations, new SchemaOperation("CreateAttribute", "contact", "new_unapproved", Guid.Empty)],
         }));
+    }
+
+    /// <summary>保留列操作鍵、身分、回執及啟動識別必須容納完整 D 格式。兩個版次固定為十九位十進位，建戶前帳戶版次可缺省。</summary>
+    [Fact]
+    public void ReservationAndClockColumnsMatchCanonicalWireFormats()
+    {
+        var tables = F12ReservationSchema.Definition().Entities;
+        var fields = tables.Single(table => table.LogicalName == "new_f12reservation").Fields
+            .ToDictionary(field => field.LogicalName);
+        foreach (var name in new[]
+        {
+            "new_name", "new_applicationguid", "new_reserveoperation", "new_operatorguid", "new_roundguid",
+            "new_accountguid", "new_createoperation", "new_confirmoperation", "new_receiptguid", "new_cleanupoperation"
+        })
+        {
+            Assert.Equal("string", fields[name].Type);
+            Assert.Equal(36, fields[name].MaxLength);
+        }
+
+        Assert.True(fields["new_applicationversion"] is { Type: "string", MaxLength: 19, Required: true });
+        Assert.True(fields["new_accountversion"] is { Type: "string", MaxLength: 19, Required: false });
+        var boot = tables.Single(table => table.LogicalName == "new_f12clockauthority").Fields
+            .Single(field => field.LogicalName == "new_bootidentity");
+        Assert.True(boot is { Type: "string", MaxLength: 36, Required: true });
     }
 
     /// <summary>清冊只為一個正式原案件核定一次回合。資料端依 D19 原版次、D36 正式身分及固定用途讀回。</summary>

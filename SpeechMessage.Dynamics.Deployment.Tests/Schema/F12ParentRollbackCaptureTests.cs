@@ -164,7 +164,7 @@ public sealed class F12ParentRollbackCaptureTests
                 service.Rows[Grant]["new_roundguid"] = Guid.NewGuid().ToString("D");
                 break;
             case "other application":
-                service.Rows[Reservation]["new_applicationguid"] = Guid.NewGuid().ToString("N");
+                service.Rows[Reservation]["new_applicationguid"] = Guid.NewGuid().ToString("D");
                 break;
             case "orphan account":
                 service.Rows.Remove(Reservation);
@@ -236,7 +236,7 @@ public sealed class F12ParentRollbackCaptureTests
         /// <summary>取消測試才借用同步回呼，該測試負責在取證結束後釋放取消來源。</summary>
         internal Action<int>? AfterCall { get; init; }
 
-        /// <summary>建立能獨立核對的原案、核定列、保留與帳戶。GUID 格式和補零版本依各表持久契約設定。</summary>
+        /// <summary>建立能獨立核對的原案、核定列、保留與帳戶。GUID 統一採小寫 D 格式，補零版本依各表持久契約設定。</summary>
         internal Reader()
         {
             Round = new(Guid.NewGuid(), F12ParentActionDeployment.Candidate().OrganizationId, Guid.NewGuid(),
@@ -256,10 +256,10 @@ public sealed class F12ParentRollbackCaptureTests
                 },
                 [Reservation] = new Entity(Reservation, Guid.NewGuid())
                 {
-                    ["new_applicationguid"] = Scope.ApplicationId.ToString("N"),
+                    ["new_applicationguid"] = Scope.ApplicationId.ToString("D"),
                     ["new_code"] = Scope.TenantCode,
-                    ["new_roundguid"] = Round.RoundId.ToString("N"),
-                    ["new_accountguid"] = accountId.ToString("N")
+                    ["new_roundguid"] = Round.RoundId.ToString("D"),
+                    ["new_accountguid"] = accountId.ToString("D")
                 },
                 [Account] = new Entity(Account, accountId)
                 {
@@ -369,7 +369,7 @@ public sealed class F12ParentRollbackCaptureTests
                     Assert.Equal(Scope.ApplicationId.ToString("D"), conditions["new_applicationguid"]);
                     break;
                 case Reservation:
-                    Assert.Equal(Scope.ApplicationId.ToString("N"), conditions["new_applicationguid"]);
+                    Assert.Equal(Scope.ApplicationId.ToString("D"), conditions["new_applicationguid"]);
                     Assert.Equal(Scope.TenantCode, conditions["new_code"]);
                     break;
                 case Account:

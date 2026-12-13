@@ -1,7 +1,7 @@
 /*
 檔案整體說明
-目的與定位：CX-034 受限 F12 父 Action 的持久層離線定義，供既有新增規劃器辨識候選。
-主要流程：核對 goodshepherd20 正式組織及原帳戶鍵，再產生三張新表、帳戶影子欄、彩排基準保留識別及各自索引的新增計畫。保留識別使用正式帳戶 GUID 的 D 格式，舊列不回填。原模型及欄位不變。
+目的與定位：CX-034 受限 F12 父 Action 的持久層定義，供離線預檢與測試組織只新增合批共用。
+主要流程：核對 goodshepherd20 正式組織及原帳戶鍵，再產生三張新表、帳戶影子欄、彩排基準保留識別及各自索引的新增計畫。保留、核定及啟動識別使用 GUID 的 D 格式，原案與帳戶版次按十九位十進位保存；舊列不回填。
 使用邊界與維護：本檔只接收發布純值快照，不連線、不讀取資料列、持有金鑰或發送 SDK。候選與正式註冊、Server UTC、權限及清理 owner 仍須一併驗證。無全域可變資料，所有計畫隨單次呼叫擁有。
 */
 using System;
@@ -11,10 +11,10 @@ using System.Collections.Generic;
 
 namespace SpeechMessage.Dynamics.Deployment.Schema;
 
-/// <summary>限定 CX-034 專用表和影子欄的結構候選，適用工作樹內的離線規劃。</summary>
+/// <summary>限定 CX-034 專用表和影子欄，兩種入口從同一規格產生。</summary>
 internal static class F12ReservationSchema
 {
-    /// <summary>尚未登錄父 Action 與權限前，只允許固定複本的唯讀計畫。</summary>
+    /// <summary>舊的專用入口仍限唯讀規劃。</summary>
     internal const string Option = "9-f12-readonly";
     internal const string Organization = "goodshepherd20";
     private static readonly Guid OrganizationId = new("ec4d281b-bbe7-f111-8cce-00155d007916");
@@ -40,6 +40,22 @@ internal static class F12ReservationSchema
         SchemaVersion = 1, ActivePhase = 9, PhaseScope = Option, Solution = "SpeechMessageCore",
         Publisher = "SpeechMessagePublisher", Prefix = "new", Entities = Tables(),
     };
+
+    /// <summary>只有本單可在合批中處理三張專表和帳戶影子欄，來源及目標都納入完整清冊雜湊。</summary>
+    internal const string Source = "CX-034";
+
+    /// <summary>使用既有只新增清冊契約。父動作註冊與業務授權由獨立流程取證。</summary>
+    internal static SchemaDefinition ChangeOrder() => Definition() with
+    {
+        ChangeOrderId = Source, WorkPackage = "G1-2", PhaseScope = SchemaAddOnlyScope.Option,
+        Organization = Organization, OrganizationId = OrganizationId
+    };
+
+    /// <summary>其他單不得冒用專屬表、影子欄或原索引。判斷只讀來源中的已驗證欄鍵名稱。</summary>
+    internal static bool ContainsStorage(SchemaDefinition definition) => definition.Entities.Any(table =>
+        table.LogicalName is Reservation or Clock or RoundGrant ||
+        table.LogicalName == Account && (table.Fields.Any(field => field.LogicalName is ShadowCode or RehearsalBaseline) ||
+            table.Keys.Any(key => key.LogicalName == ShadowKey || key.Attributes.Contains(ShadowCode) || key.Attributes.Contains(RehearsalBaseline))));
 
     /// <summary>獨立固定定義的任何值都不能被外部 JSON 或另一階段覆蓋。</summary>
     internal static void RequireExactDefinition(SchemaDefinition definition)
@@ -111,25 +127,25 @@ internal static class F12ReservationSchema
             Audit = true, OptimisticConcurrency = true,
             Fields =
             [
-                Text("new_name", "保留名稱", 32), Text("new_applicationguid", "原案件正式識別", 32),
-                Text("new_applicationversion", "原案件版次", 128), Text("new_code", "測試教會代碼", 4),
-                Text("new_reserveoperation", "原保留作業", 32), Text("new_operatorguid", "核定操作者", 32),
-                Text("new_roundguid", "核定回合", 32), Choice("new_purpose", "保留用途", "線 A 測試", "彩排", "壓力彩排"),
+                Text("new_name", "保留名稱", 36), Text("new_applicationguid", "原案件正式識別", 36),
+                Text("new_applicationversion", "原案件版次", 19), Text("new_code", "測試教會代碼", 4),
+                Text("new_reserveoperation", "原保留作業", 36), Text("new_operatorguid", "核定操作者", 36),
+                Text("new_roundguid", "核定回合", 36), Choice("new_purpose", "保留用途", "線 A 測試", "彩排", "壓力彩排"),
                 Choice("new_status", "保留狀態", "保留中", "已建戶", "已確認", "清理中", "已退休"),
                 Number("new_generation", "保留世代"),
                 Number("new_clockepoch", "權威時鐘世代"),
                 Time("new_lastutc", "最後權威時間", true), Time("new_expiresutc", "保留到期時間", true),
-                Text("new_accountguid", "原帳戶正式識別", 32, false),
-                Text("new_accountversion", "原帳戶版次", 128, false),
+                Text("new_accountguid", "原帳戶正式識別", 36, false),
+                Text("new_accountversion", "原帳戶版次", 19, false),
                 Number("new_accounttestflag", "原帳戶測試狀態", false, 1),
-                Text("new_createoperation", "原建戶作業", 32, false),
+                Text("new_createoperation", "原建戶作業", 36, false),
                 Number("new_createexpectedgeneration", "建戶原請求世代", false),
-                Text("new_confirmoperation", "原確認作業", 32, false),
+                Text("new_confirmoperation", "原確認作業", 36, false),
                 Number("new_confirmexpectedgeneration", "確認原請求世代", false),
                 Number("new_confirmgeneration", "原確認提交世代", false),
-                Text("new_receiptguid", "確認回執識別", 32, false),
+                Text("new_receiptguid", "確認回執識別", 36, false),
                 Time("new_confirmedutc", "確認提交權威時間", false),
-                Text("new_cleanupoperation", "原清理作業", 32, false),
+                Text("new_cleanupoperation", "原清理作業", 36, false),
                 Number("new_cleanupexpectedgeneration", "清理原請求世代", false),
                 Time("new_retiredutc", "退休提交權威時間", false),
             ],
@@ -164,7 +180,7 @@ internal static class F12ReservationSchema
             Fields =
             [
                 Text("new_name", "固定權威時鐘代號", 32), Text("new_host", "核定伺服器節點", 64),
-                Text("new_bootidentity", "經核對的啟動識別", 64),
+                Text("new_bootidentity", "經核對的啟動識別", 36),
                 Number("new_epoch", "權威世代"), Time("new_anchorutc", "UTC 錨點", true),
                 Text("new_anchorticks", "同世代單調起點", 20),
                 Text("new_tickfrequency", "同世代單調頻率", 20),
