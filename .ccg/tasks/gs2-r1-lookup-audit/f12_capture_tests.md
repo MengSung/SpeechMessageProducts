@@ -1,0 +1,1 @@
+請在 gs2-lane-c 先讀 AGENTS.md。你只負責新增 SpeechMessage.Dynamics.Deployment.Tests/Schema/F12ParentRollbackCaptureTests.cs，合成 SDK 測 F12ParentRollbackCapture.Capture 成功、身分、授權、缺頁、版本與取消，繁中檔首及 XML，CRLF。其他人同時工作，禁止改其他檔案、連線、外部模型或派工。主線負責建置測試與提交。
