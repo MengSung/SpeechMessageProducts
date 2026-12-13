@@ -31,3 +31,5 @@ F12 V2 0c42646a0、9b68eb54e，SDK 註冊與逐列讀回合成驗證。安全入
 2026-12-13 08:18 Asia/Taipei (UTC+08:00)｜STOP-002 解除後的原計畫 Published 重驗。安全入口 CLI 41/41、引擎 19/19，含原件竄改與中斷後零寫入。第二批 SDK verify 0、LiveGS2 1/1，保留 apply 退出 1 事件 03267879965c474e946f7c32b6121233 和新讀回。回執 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/batch-resume-20261213/CR-B-004-007-012-013.json，SHA-256 6EAC2265461034B98D19041E1DACE3B9A22B3BD667CB21F125556EFD883AD483。文件檢查 3386 檔零失敗。外部雙模型審查因供應商額度不足未完成。
 
 2026-12-13 08:19 Asia/Taipei (UTC+08:00)｜F12 V2 回滾前後的獨立讀者取證。合成 SDK 案例包含先配帳戶識別尚未建戶、缺原保留卻有帳戶、權限不全、缺頁與取消。安全入口 F12Parent 預設 95 通過、12 略過，補入 12/06 兩份已釘選的封存證據後離線重播 107/107，TRX SHA-256 1AFC053F8D0E52C91DF0F291C77BDF863FC5B9F31EC1156F038E3E02DEC5E766。本日 08:11 的 Published 匯出仍缺 F12 三張資料表及帳戶兩個影子欄。六個實機證據閘門仍待驗。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-13 08:43 Asia/Taipei (UTC+08:00)｜第三批原計畫 verify 48/48，LiveGS2 前後比對 1/1，附件大小上下限及隔離定向 30/30。原 apply 退出 1，事件 b45523b501764758a56893fb6a1c051a 保留。C:/ProgramData/SpeechMessage/evidence/gs2/first-round/batch-resume-20261213/CR-A-011-012-015-017-B-015-016.json SHA-256 2CDC0E8A06CF2E6CCBE87082B0627F62C5E3AA0E6B72972BCB4CC4B92D50076B。外部雙模型審查因供應商額度不足未完成。
