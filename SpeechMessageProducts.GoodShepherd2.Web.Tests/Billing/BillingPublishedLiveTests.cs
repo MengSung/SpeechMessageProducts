@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：G4-1 在 goodshepherd20 以 F12 g201 的建立回執核對測試教會，再以產品資料端逐項檢驗已發布欄鍵。
 主要流程：讀取系統檢視的定義並核對篩選、欄序及排序，避免未知扣款因檢視異動而漏列。唯讀案例檢驗結構、檢視及 g201 欠費投影可讀性，不輸出帳戶內容。
-獨立寫入案例以隨機方案識別空白遠期帳期，重送後核對原列並以版次條件精確清理，無須取出付款資料或連銀行。
+獨立寫入案例以隨機方案識別空白遠期帳期，重送後核對原列並以版次條件精確清理，D5 另以獨立月份驗證首次未傳輸意圖及同鍵重播，清理僅接受本輪未送銀行的原鍵與列版本。
 資源生命週期：測試借用線 A 資源鎖，固定組織識別，
 由租約核對實際身分；任一條件不符即失敗，依序釋放租約、容器、組態及鎖把手。
 */
@@ -12,6 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using SpeechMessage.Scheduling;
+using SpeechMessageProducts.GoodShepherd.Core.Rules;
 using SpeechMessageProducts.GoodShepherd.Core.Billing;
 using Microsoft.Xrm.Sdk.Query;
 using SpeechMessageProducts.GoodShepherd2.Web.Billing;
@@ -153,8 +154,139 @@ public sealed class BillingPublishedLiveTests(ITestOutputHelper output)
         }
     }
 
+    /// <summary>
+    /// 獨立驗證 D5，預置已開帳的遠期測試快照，沒有 F4 排程、收件人或銀行用戶端。
+    /// 先確認兩表皆空，按同一識別重送，最後以獨立時限核對未傳輸狀態並同交易精確回收。
+    /// </summary>
+    [Fact]
+    [Trait("WP", "G4-1-D5")]
+    public async Task Day5_StageOnceAndCleanOriginalIntent()
+    {
+        string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage");
+        using var resource = G1ApplicationLiveLock.Open(Path.Combine(root, "locks", "test-env-d365.lock"), "G4-1");
+        var organization = new Guid("ec4d281b-bbe7-f111-8cce-00155d007916");
+        var scope = new BillingTenantScope(ReadManifest(root), "Sinopac", "JesusTest");
+        var input = new BillingCycleInput(new BillingMonth(2098, 10), Guid.NewGuid().ToString("N"), 1,
+            new SpeechMessage.Localization.Money(1m, "TWD"), "Asia/Taipei");
+        Guid id = BillingCycleService.StableId(scope, input.Period);
+        var cycle = new BillingCycleSnapshot(id, scope, input, id.ToString("N"));
+        var attemptId = DeterministicGuid.Create("goodshepherd.billing.attempt", scope.TenantId, id, 1);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        var configuration = ApplicationD365LiveTests.OpenConnectionConfiguration();
+        using var owner = (IDisposable)configuration;
+        await using var provider = new ServiceCollection().AddToolUtility(configuration, "GoodShepherd2")
+            .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        var manager = provider.GetRequiredService<IDataverseConnectionManager>();
+        var deployment = new SchedulingOptions("GoodShepherd2", organization,
+            "Server=synthetic.invalid;Database=GoodShepherd2Platform;Integrated Security=true;Encrypt=true");
+        var authority = new D365BillingAuthority(manager, deployment, scope.ProviderCode, scope.MerchantId);
+        GoodShepherd2SchedulingCrmLease.Execute(manager, organization, service =>
+        {
+            D365BillingAuthority.VerifyTenant(service, scope.TenantId);
+            Assert.Equal("g201", service.Retrieve("account", scope.TenantId,
+                new ColumnSet("new_tenantcode")).GetAttributeValue<string>("new_tenantcode"));
+            D365BillingAuthority.RequirePublishedBillingCycleShape(service);
+            D365BillingAuthority.RequirePublishedPaymentAttemptShape(service);
+            Assert.Empty(ReadPeriod(service, scope.TenantId, "2098-10"));
+            Assert.Empty(ReadAttempts(service, cycle, attemptId));
+            return true;
+        }, timeout.Token);
+        await File.WriteAllTextAsync(Path.Combine(root, "evidence", "gs2", "G4-1", $"d5-{input.PlanCode}.json"),
+            JsonSerializer.Serialize(new { organization, scope.TenantId, id, attemptId, input.PlanCode, input.Period }), timeout.Token);
+        try
+        {
+            GoodShepherd2SchedulingCrmLease.Execute(manager, organization, service =>
+            {
+                D365BillingAuthority.VerifyTenant(service, scope.TenantId);
+                var create = D365BillingAuthority.CreateBillingPeriodRequest(cycle);
+                create.Target["new_timelineopened"] = true;
+                Assert.Equal(id, service.Create(create.Target));
+                return true;
+            }, timeout.Token);
+            var expected = await authority.ExecuteAsync(scope, tx =>
+            {
+                var first = ((IBillingScheduledOrder)tx).FindScheduledOrder(cycle);
+                Assert.Equal(0, first.Attempts);
+                var next = first with { Attempts = 1, LastAttemptDay = 5, Version = 2 };
+                Assert.True(tx.TryUpdateOrder(next, first.Version));
+                var cutoff = D365BillingAuthority.ToUtc(D365BillingAuthority.BillingTimelineDueAt(cycle, BillingTimelineStage.Day12));
+                tx.StageAttempt(new BillingAttemptIntent(attemptId, scope, id, cycle.OrderNo, 1, "REGULAR", cutoff));
+                return next;
+            }, timeout.Token);
+            Assert.Equal(expected, await authority.ExecuteAsync(scope,
+                tx => ((IBillingScheduledOrder)tx).FindScheduledOrder(cycle), timeout.Token));
+            output.WriteLine($"g201 D5 Intent=1 Replay=1 Period={id:D} Attempt={attemptId:D} BankRequests=0");
+        }
+        finally
+        {
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            GoodShepherd2SchedulingCrmLease.Execute(manager, organization, service =>
+            {
+                D365BillingAuthority.VerifyTenant(service, scope.TenantId);
+                var periods = ReadPeriod(service, scope.TenantId, "2098-10");
+                var attempts = ReadAttempts(service, cycle, attemptId);
+                if (periods.Count == 0 && attempts.Count == 0)
+                    return false;
+                var period = Assert.Single(periods);
+                Assert.Equal(id, period.Id);
+                Assert.Equal(input.PlanCode, period.GetAttributeValue<string>("new_plancode"));
+                Assert.Equal(scope.TenantId, period.GetAttributeValue<EntityReference>("new_tenantid").Id);
+                Assert.True(Assert.IsType<bool>(period["new_timelineopened"]));
+                Assert.Equal(D365BillingAuthority.FormatD19(1 + attempts.Count), period.GetAttributeValue<string>("new_businessversion"));
+                Assert.Equal(100000000 + attempts.Count, period.GetAttributeValue<OptionSetValue>("new_periodstatus").Value);
+                var deletes = new OrganizationRequestCollection();
+                if (attempts.Count > 0)
+                {
+                    var attempt = Assert.Single(attempts);
+                    Assert.Equal(attemptId, attempt.Id);
+                    Assert.Equal(scope.TenantId, attempt.GetAttributeValue<EntityReference>("new_tenantid").Id);
+                    Assert.Equal(id, attempt.GetAttributeValue<EntityReference>("new_billingperiodid").Id);
+                    Assert.Equal(cycle.OrderNo, attempt.GetAttributeValue<string>("new_merchantorderno"));
+                    Assert.Equal(1, attempt.GetAttributeValue<int>("new_attemptno"));
+                    Assert.Equal(100000002, attempt.GetAttributeValue<OptionSetValue>("new_outcome").Value);
+                    Assert.Equal(100000000, attempt.GetAttributeValue<OptionSetValue>("new_transportstate").Value);
+                    Assert.False(attempt.Contains("new_attemptedon") || attempt.Contains("new_transportclosedon"));
+                    deletes.Add(ExactDelete(attempt));
+                }
+                deletes.Add(ExactDelete(period));
+                service.Execute(new ExecuteTransactionRequest { Requests = deletes, ReturnResponses = false });
+                Assert.Empty(ReadPeriod(service, scope.TenantId, "2098-10"));
+                Assert.Empty(ReadAttempts(service, cycle, attemptId));
+                output.WriteLine($"D5 Cleanup={deletes.Count} Remaining=0");
+                return true;
+            }, cleanup.Token);
+        }
+    }
+
+    /// <summary>同時核對原單、帳期與主鍵，任何衝突都拒絕建立或清理。</summary>
+    private static DataCollection<Entity> ReadAttempts(IOrganizationService service, BillingCycleSnapshot cycle, Guid attemptId)
+    {
+        var query = new QueryExpression("new_paymentattempt")
+        {
+            TopCount = 2,
+            ColumnSet = new ColumnSet("new_tenantid", "new_billingperiodid", "new_merchantorderno", "new_attemptno",
+                "new_outcome", "new_transportstate", "new_attemptedon", "new_transportclosedon", "versionnumber"),
+            Criteria = new FilterExpression(LogicalOperator.Or)
+        };
+        query.Criteria.AddCondition("new_billingperiodid", ConditionOperator.Equal, cycle.Id);
+        query.Criteria.AddCondition("new_merchantorderno", ConditionOperator.Equal, cycle.OrderNo);
+        query.Criteria.AddCondition("new_paymentattemptid", ConditionOperator.Equal, attemptId);
+        return service.RetrieveMultiple(query).Entities;
+    }
+
+    /// <summary>只使用剛讀回的原列版次，傳輸啟動或任何同步修改均使整批回收回滾。</summary>
+    private static DeleteRequest ExactDelete(Entity row)
+    {
+        var version = Assert.IsType<long>(row["versionnumber"]).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return new DeleteRequest
+        {
+            Target = new EntityReference(row.LogicalName, row.Id) { RowVersion = version },
+            ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
+        };
+    }
+
     /// <summary>按教會及固定月份查兩筆即可辨識唯一鍵衝突，清理前須另外驗證主鍵、當次標記及原狀態。</summary>
-    private static DataCollection<Entity> ReadPeriod(IOrganizationService service, Guid tenant)
+    private static DataCollection<Entity> ReadPeriod(IOrganizationService service, Guid tenant, string period = "2098-11")
     {
         var query = new QueryExpression("new_billingperiod")
         {
@@ -163,7 +295,7 @@ public sealed class BillingPublishedLiveTests(ITestOutputHelper output)
                 "new_periodstatus", "versionnumber")
         };
         query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, tenant);
-        query.Criteria.AddCondition("new_periodkey", ConditionOperator.Equal, "2098-11");
+        query.Criteria.AddCondition("new_periodkey", ConditionOperator.Equal, period);
         return service.RetrieveMultiple(query).Entities;
     }
 
