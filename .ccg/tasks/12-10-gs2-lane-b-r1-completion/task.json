@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "續接 G2-3 升級／自動結案資料交易與 F4 耐久排程，再推進第一個仍缺程式或驗收的工作包；外部雙模型審查因供應商額度不足未完成。",
+  "nextAction": "依第一個未完成項 G1-7 續做可離線工作，收到新的 Published／權威交易讀回後同步進度資料；外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-10T23:21:00+08:00",
   "branch": "gs2/lane-b"
 }
