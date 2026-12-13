@@ -879,7 +879,8 @@ internal static class LaneBComposition
             provider.GetRequiredService<IDataverseConnectionManager>(), provider.GetRequiredService<SchedulingOptions>()));
         services.TryAddScoped<ICareTaskTransactions>(provider => provider.GetRequiredService<D365CareTaskTransactions>());
         services.TryAddScoped<D365CareOperations>(provider => new D365CareOperations(
-            provider.GetRequiredService<IDataverseConnectionManager>(), provider.GetRequiredService<SchedulingOptions>()));
+            provider.GetRequiredService<IDataverseConnectionManager>(), provider.GetRequiredService<SchedulingOptions>(),
+            provider.GetService<IAccessPolicy>(), provider.GetService<IAccessGroupSource>()));
         services.TryAddScoped<ICareOperations>(provider => provider.GetRequiredService<D365CareOperations>());
         services.TryAddScoped<D365CareDispatchAuthority>(provider => new D365CareDispatchAuthority(
             provider.GetRequiredService<IDataverseConnectionManager>(), provider.GetRequiredService<SchedulingOptions>()));

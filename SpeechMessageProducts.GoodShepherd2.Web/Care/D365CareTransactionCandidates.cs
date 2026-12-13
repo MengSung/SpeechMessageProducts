@@ -6,7 +6,7 @@
 原小組快照的 CareTask，再建立沿原 Delivery EventId 去重的 outbox。結果候選先 fencing，接續對 CareTask 做
 IfRowVersionMatches CAS，最後以同一 OperationId／穩定 CareLog 主鍵建立封閉結果碼稽核列。重播分類只比較同一操作鍵及
 固定欄值，完全相同回 AlreadyApplied，內容不同回衝突；未知交易結果須由呼叫端取得新 lease 依原操作鍵唯讀查回。
-使用邊界與維護：欄位 `new_originalgroupid`、`new_operationid`、`new_caredeliveryoutbox` 及 fence 實體／欄位皆為未核定提案，
+使用邊界與維護：原小組與操作鍵已由 CR-B-015／012 讀回，`new_caredeliveryoutbox` 及 fence 實體／欄位仍為暫定提案，
 本檔不讀 metadata、不借 SDK、不執行交易、不註冊 DI／F4，也不表示候選已發布。只有 authority owner 證明讀取與撤權都更新
 同一 fence row，且新鮮 Published metadata 逐欄相符後，才可由獨立正式 owner 呼叫。每次候選只持有本次 request 的純值 Entity，
 沒有快取、背景 task、租約或使用者狀態；候選在組裝完成後由單次呼叫擁有者釋放。合成測試以 fault injection 證明交易順序、

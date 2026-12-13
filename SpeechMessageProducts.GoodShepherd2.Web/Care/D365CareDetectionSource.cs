@@ -230,7 +230,7 @@ internal sealed class D365CareDetectionSource(IDataverseConnectionManager manage
     }
 
     /// <summary>驗證教會仍為啟用的 GoodShepherd2 測試租戶。</summary>
-    private static void VerifyChurch(IOrganizationService service, Guid churchId, CancellationToken ct)
+    internal static void VerifyChurch(IOrganizationService service, Guid churchId, CancellationToken ct)
     {
         var account = service.Retrieve("account", churchId,
             new ColumnSet("new_product", "statecode", "new_istenant", "new_istesttenant"));
