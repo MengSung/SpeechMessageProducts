@@ -280,3 +280,7 @@ The aligned F4/accounting composition targeted Release set passed 115/115, full 
 本機檢視確認 `ReadMineAsync` 先後重驗 F8 Tenant Read，固定 goodshepherd20 組織與教會 scope，核對 Published metadata、唯一啟用 billing-contact 指派、Contact 主鍵與帳期 Lookup。付款嘗試以教會及原帳期為條件，只讀投影必要欄位，拒絕重複 row ID、attempt sequence 或商戶單號；未知付款維持 `Unknown`，不載入虛擬帳號。lease 由既有同步 helper 歸還，沒有跨請求快取或背景工作。`ReconcileOriginalAsync` 尚未接銀行權威，仍 fail closed。
 
 線 C 安全測試入口的 Release 定向測試為 `D365BillingAuthorityTests` 52／52 與 `D365AdminBindingStoreTests` 12／12，零失敗、零略過。Web 與測試專案成功建置，只有既有 ToolUtility CS8632 警告。這是本地檢查，不是外部審查。CR-A-014 Published readback、F10、F4／F5 權威與 LiveGS2 未完成，沒有連 D365、銀行或 LINE。外部雙模型審查因供應商額度不足未完成，未呼叫 Gemini、Claude 或其執行器，未標為通過。
+
+2026-12-13 08:03 Asia/Taipei (UTC+08:00)｜G4-1 c4416e7ad 在 goodshepherd20 的 F12 g201 通過 LiveGS2 唯讀 1／1，八項產品結構檢查及未知扣款檢視均相符。帳務權威 52／52、排程 7／7。開帳寫入、並行重送、清理、F10、已知拒絕與 F4／F5 端到端仍待驗。外部雙模型審查因供應商額度不足未完成。
+
+07:58 初測在帳期到期欄位失敗。已對齊選填 UserLocal 到期欄，新開帳與業務讀回仍要求有效日期。排程依 Failed、次數與租約核對耗盡。異常收據依 50／50／400 欄長與三態驗證，缺已知拒絕選項。08:03 回執 C:/ProgramData/SpeechMessage/evidence/gs2/G4-1/a-20261213/tests_net10.0_20261213080331.trx，SHA-256 C9AE2D757D9864B6F6926829B0CE11D225C8B1ABC6911D8684D1B259BD423512。只讀取教會旗標、結構與系統檢視定義。
