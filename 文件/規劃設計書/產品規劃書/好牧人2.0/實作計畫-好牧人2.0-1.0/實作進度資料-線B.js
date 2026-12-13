@@ -16,7 +16,7 @@ window.GS2_PROGRESS.B = {
 
   lane: 'B',
 
-  lastUpdated: '2026-12-13T17:31:00+08:00',
+  lastUpdated: '2026-12-13T21:49:17+08:00',
 
   packages: {
 
@@ -44,13 +44,16 @@ window.GS2_PROGRESS.B = {
 
     'G4-5': { status: '實機待補（資料端未接）', started: '2026-12-06 19:30 Asia/Taipei (UTC+08:00)', finished: '2026-12-08 10:42 Asia/Taipei (UTC+08:00)', commit: '13dc8ee89', pending: '2026-12-13 12:30 Asia/Taipei (UTC+08:00)｜依線 C 今早 CR-A-013／相關帳期 Published 回執重新核對，帳期欄位產品檢查已有證據；付款事件、發票服務、E0／測試字軌仍缺，維持實機待補（資料端未接）。 2026-12-13 08:20 Asia/Taipei (UTC+08:00)｜帳期欄位產品檢查 1／1，待驗帳期寫入、事件及發票服務。回執 SHA-256 90effd3016b223a4a8bf6df327af8c4bf2ffaaa888303da70378d20838ccf005。 2026-12-06 22:07 Asia/Taipei (UTC+08:00)｜G4-5 已整合 13dc8ee89。Release 建置及 32 組 15149 項通過，零失敗、零略過。同帳期固定原賣方與原發票意圖；未知先查原通道號；正式端點拒絕。 待補：A 原 IBillingEvents 已入帳事件宿主、C 正式帳期權威及 E0／測試字軌與財政部測試讀回；外審。 2026-12-07 11:09 Asia/Taipei (UTC+08:00)｜phase 12 的 new_billingperiod、發票欄與帳期 Active 鍵未發布。當輪平台計畫因 G3 前置未齊停止。 版控候選已覆蓋本包原清冊的實體、欄位與鍵組合。必要結構讀回依 05 §2 尚待，沿 GS2-B-R1-CLOSEOUT-READBACK-001 接續。 2026-12-08 10:42 Asia/Taipei (UTC+08:00)｜G4-5 必要結構讀回 13 表／90 欄／12 把 Active 鍵核對通過。同版完整 Release 32 份 TRX、15,978／15,978 通過。實機與外審列第二輪待補。', report: 'wp-reports/GS2-G4-5-電子發票.md' },
 
-    'G5-3': { status: '實機待補（資料端未接）', started: '2026-12-06 19:46 Asia/Taipei (UTC+08:00)', finished: '2026-12-06 22:09 Asia/Taipei (UTC+08:00)', commit: 'e626b5a9e', pending: '2026-12-06 22:09 Asia/Taipei (UTC+08:00)｜G5-3 已整合 e626b5a9e。文件、方案既有程式與進度守門通過。三份 Markdown／DOCX 共 14 頁經 Word 匯出並逐頁核對。 待補：使用者核可與 M6 操作讀回列第二輪。', report: 'wp-reports/GS2-G5-3-手冊.md' },
+    'G5-3': { status: '完成（自動測試通過）', started: '2026-12-06 19:46 Asia/Taipei (UTC+08:00)', finished: '2026-12-06 22:09 Asia/Taipei (UTC+08:00)', commit: 'e626b5a9e', pending: '2026-12-13 21:49 Asia/Taipei (UTC+08:00)｜G5-3 手冊依無 D365 資料的核定規則完成（自動測試通過）。三份 Markdown 與 DOCX 配對檢查 3／3，Word 雜湊符合原 14 頁回執，檔案說明 3,412 檔零失敗。使用者核可及 M6 操作列 R2-B-036。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G5-3/manual-readback-20261213-214917.json SHA-256 5DD7EEEABF50B4E042D8AF9BA9B88A2B866DF4DB3E013927446C1EBDC0D76C66。 2026-12-06 22:09 Asia/Taipei (UTC+08:00)｜G5-3 已整合 e626b5a9e。文件、方案既有程式與進度守門通過。三份 Markdown／DOCX 共 14 頁經 Word 匯出並逐頁核對。 待補：使用者核可與 M6 操作讀回列第二輪。', report: 'wp-reports/GS2-G5-3-手冊.md' },
 
     'G5-4': { status: '實機待補（資料端未接）', started: '2026-12-06 19:48 Asia/Taipei (UTC+08:00)', finished: '2026-12-06 22:44 Asia/Taipei (UTC+08:00)', commit: 'fd09e1646', pending: '2026-12-13 12:30 Asia/Taipei (UTC+08:00)｜依既有 Retention_AllJobsScheduled 十列離線回執重新核對，F4 清冊、原站監控來源及 F12 同 Channel 停用／清理實機仍缺，維持實機待補（資料端未接）。 2026-12-06 22:44 Asia/Taipei (UTC+08:00)｜串行 Release 32 組 15,163／15,163。實機待補：原站保留組態的監控來源交接、線 C 監控腳本、核定工作正式排程及 F12 同 Channel 一小時停用與清理。外部雙模型審查因供應商額度不足未完成。詳 R2-B-037～039。 2026-12-07 13:47 Asia/Taipei (UTC+08:00)｜M6 步驟 4、5 同版定向 54／54，零失敗、零略過。宮格逐版讀回及容量 23／23，就緒來源、排空、到期草稿及記錄輪替 31／31。現站 200／403、組態遷移與回復、實際監控腳本、正式排程及 F12 一小時停用清理仍待。 2026-12-08 15:52 Asia/Taipei (UTC+08:00)｜`d80de1cf1` Retention_AllJobsScheduled 十列狀態逐列斷言及草稿 F4 登記定向 2／2 通過，TRX SHA-256 3698CAF4F4E5C3BB320B85CC613570B88E86E299CAAD53A90553188AEF0D4814。其餘核定工作 F4 清冊、原站監控組態、線 C 監控腳本與 F12 停用清理仍待。 2026-12-13 06:54 Asia/Taipei (UTC+08:00)｜R1 補完第 9 項離線逐列測試提交 fd09e1646，安全入口 Release 1／1 通過，Retention_AllJobsScheduled 逐一驗證 §15.6 十個具名項目的明確狀態；TRX SHA-256 05A3F6FCD1E2B5F6385AA74F063BDCFCACCCFB6498F5A5CD774D4D14BE532280。仍缺正式 F4 清冊與原站監控、同 Channel 清理驗收，未執行 D365／F4 實機。', report: 'wp-reports/GS2-G5-4-營運演練.md' }
 
   },
 
   log: [
+    '2026-12-13 21:49 Asia/Taipei (UTC+08:00)｜G5-3 手冊依無 D365 資料的核定規則完成（自動測試通過）。三份 Markdown 與 DOCX 配對檢查 3／3，Word 雜湊符合原 14 頁回執，檔案說明 3,412 檔零失敗。使用者核可及 M6 操作列 R2-B-036。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G5-3/manual-readback-20261213-214917.json SHA-256 5DD7EEEABF50B4E042D8AF9BA9B88A2B866DF4DB3E013927446C1EBDC0D76C66。',
+    '2026-12-13 18:53 Asia/Taipei (UTC+08:00)｜依 12/13 15:57「已接 D365」定義重核今早 Published 與 LiveGS2 回執：G1-7、G1-6 的本包自有表已有正式 adapter 寫入、讀回及精確清理，維持實機待補（已接 D365）；G2-1、G2-3、G2-4、G3-1、G3-3、G4-5 尚未同時具備本包自有表完整閉環，維持實機待補（資料端未接）或進行中；跨包 F8/F4/F5/F9 與手機列第二輪，自有表欄鍵或 Lookup 稽核缺證仍擋接通，缺權威仍 fail closed。外部雙模型審查因供應商額度不足未完成。',
+
     '2026-12-13 16:50 Asia/Taipei (UTC+08:00)｜按 15:57 定義核對 G3-3 自有表閉環。服務預設 adapter 與 61 職分／5 群組結構／種子回執不等於 G3-3 本包自有資料表 LiveGS2 寫入、讀回及精確清理，故改列實機待補（資料端未接）。缺 F8／F5 或同交易權威時產品維持 fail closed，跨包實機流程列第二輪。',
     '2026-12-13 16:48 Asia/Taipei (UTC+08:00)｜按 15:57 定義核對 G2-1 自有資料表閉環。Attendance 8 筆讀回及 8 列／8 Contact 精確清理、既有經文 500／500 回執通過；Prayer 與 Proxy 雖已有正式 D365 adapter 候選及離線組合，仍沒有本包 LiveGS2 自有表寫入、讀回、精確清理證據，故改列實機待補（資料端未接）。不以 synthetic authority 放行產品 DI；缺權威時仍拒絕。' ,
     '2026-12-13 16:29 Asia/Taipei (UTC+08:00)｜依使用者 15:57 定義核對本線各包。G1-6、G1-7 的自有 D365 表已有正式 adapter LiveGS2 寫入、讀回及精確清理回執，維持實機待補（已接 D365）；G2-3、G2-4、G3-1 僅有結構／鍵讀回，尚無自有表 LiveGS2 閉環，G3-1 改列實機待補（資料端未接），G2-3／G2-4 維持原分類。G2-1、G3-3、G4-5 的資料層仍未完成包級閉環，G5-4 無自有 D365 業務表並已通知 Claude，均不據結構回執宣稱已接。跨包權威及手機依 R2，缺權威時產品繼續 fail closed。',
