@@ -292,3 +292,9 @@ The aligned F4/accounting composition targeted Release set passed 115/115, full 
 2026-12-13 08:45 Asia/Taipei (UTC+08:00)｜G4-1 620cb410c、21230fb11、695ce74f6 補上原虛擬帳號與補繳傳輸起訖核對。帳務權威 58／58、組合 1／1、拒絕 2／2、缺開始時間 1／1 分次通過。08:41 goodshepherd20 LiveGS2 唯讀 1／1，D5 意圖與銀行端到端待驗。 08:34 唯讀 TRX SHA-256 7496B2DBBFCC0AF988DE8BBDF2F8617139EA75BCBC13CC28233721DA4B76C2A2。新增 new_attemptedon 核對後，08:41 唯讀 TRX SHA-256 2CC3FB8BFFA051CE51FFD4FCA4DF5F44A6BE90D6E84718F41EA2306B04271295。開帳重送及精確清理沿用 08:28 回執。外部雙模型審查因供應商額度不足未完成。
 
 2026-12-13 08:54 Asia/Taipei (UTC+08:00)｜G4-1 082a7da9c 新增 D5 帳期 CAS 與首次意圖同交易。未開帳拒絕、提交失聯重播與原鍵讀回合成案例通過。帳務權威 61／61，時間軸 net10.0、net48 各 18／18。D5 實機、D8／D11 重試與 D12 欠費仍待驗。 舊資料只有第二次序號時不猜 D8 或 D11，保留查單並禁止再次扣款。回執 G4-1/a-20261213/offline 下 tests_net10.0_20261213085230.trx、tests_net10.0_20261213085249.trx、tests_net48_20261213085252.trx。文件 3,385 檔通過。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-13 09:16 Asia/Taipei (UTC+08:00)｜G4-1 bf01d0a37、b7df494c0、14d69e411。g201 欠費唯讀 1／1，D5 已開帳測試快照首次意圖 1、重播 1、清理 2、殘留 0、銀行請求 0。D12 三列版本核對與部分清償離線驗證，帳務權威 73／73、時間軸雙目標各 18／18。D8／D11、D12 寫入與銀行驗收仍待驗。
+
+goodshepherd20 的 F12 g201 使用 2098-10 測試快照，帳期 c2a6d397-38ea-8458-a45a-5466d32a97cb，首次意圖 bd7ba7c8-f069-2653-a60b-d22f6b65ad7e。09:15 LiveGS2 1／1，兩列均按 RowVersion 同交易回收。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G4-1/a-20261213/tests_net10.0_20261213091517.trx，SHA-256 3222C13C20B958E426E3316FCB0FC929078876CEE39D05B9DAF4CDA81F70C835。08:59 同目錄 tests_net10.0_20261213085936.trx，SHA-256 FBC24A7246E14FEB9329AED603AA905AFA60FEA6F7DFC307D90824F8FAA42EF2。
+
+D12 的合成故障涵蓋傳輸未結束、試用升格、帳戶及帳期讀回漂移。部分清償仍用帳戶版本控制，欠費與暫停僅可查證及清償原單。offline 回執尾碼 091018、090845、090847。外部雙模型審查因供應商額度不足未完成。
