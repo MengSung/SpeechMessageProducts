@@ -29,6 +29,11 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.LaneB;
 public sealed class PublishedContractLiveTests(ITestOutputHelper output)
 {
     private static readonly string[] DecisionTables = ["new_approval", "new_memberdraft", "new_auditentry"];
+    private static readonly string[] CareDeliveryOutboxLookups =
+    [
+        "new_tenantid", "new_caretaskid", "new_recipientcontactid", "new_channelkey",
+        "new_liffid", "new_level"
+    ];
     private static readonly Guid Organization = D365CareSchemaCapability.GoodsShepherd20Organization;
 
     /// <summary>沿用原決定的組織、欄鍵、並行及草稿終態檢查。只查已發布結構，不提交 F9 或排入宮格工作。</summary>
@@ -103,6 +108,39 @@ public sealed class PublishedContractLiveTests(ITestOutputHelper output)
             Assert.Equal(EntityKeyIndexStatus.Active, key.EntityKeyIndexStatus);
             Assert.True(key.KeyAttributes is ["new_contactid", "new_reason", "new_tenantid", "new_triggerweek"]);
             Assert.True(D365CareSchemaCapability.HasActiveTaskKey(task));
+            return true;
+        }, token));
+
+    /// <summary>
+    /// 只讀核對 CR-B-015 的關懷派送 outbox。此測試故意要求所有派送範圍 Lookup、事件鍵與
+    /// Active key 同時存在，避免把只有非 Lookup 欄位的部分套用誤當成可投遞資料端。
+    /// 測試不建立、更新或刪除資料列，也不呼叫 F4、LINE 或原事件 owner。
+    /// </summary>
+    [Fact, Trait("WP", "G2-3-CR015-Outbox")]
+    public Task CareDeliveryOutboxSchema() => VerifyAsync((manager, token) =>
+        GoodShepherd2SchedulingCrmLease.Execute(manager, Organization, sdk =>
+        {
+            var response = (RetrieveEntityResponse)sdk.Execute(new RetrieveEntityRequest
+            {
+                LogicalName = "new_caredeliveryoutbox",
+                EntityFilters = EntityFilters.Entity | EntityFilters.Attributes | EntityFilters.Relationships,
+                RetrieveAsIfPublished = false
+            });
+            var metadata = response.EntityMetadata;
+            Assert.Equal("new_caredeliveryoutbox", metadata.LogicalName);
+            foreach (var logicalName in CareDeliveryOutboxLookups)
+            {
+                var rawAttribute = metadata.Attributes.SingleOrDefault(item => item.LogicalName == logicalName);
+                Assert.NotNull(rawAttribute);
+                var attribute = Assert.IsType<LookupAttributeMetadata>(rawAttribute);
+                Assert.Equal(AttributeRequiredLevel.ApplicationRequired, attribute.RequiredLevel.Value);
+                Assert.True(attribute.IsAuditEnabled?.Value == true,
+                    $"{logicalName} 必須是已發布且可稽核的查閱欄位。");
+            }
+
+            var key = metadata.Keys.Single(item => item.LogicalName == "new_ak_caredeliveryoutbox");
+            Assert.Equal(EntityKeyIndexStatus.Active, key.EntityKeyIndexStatus);
+            Assert.True(key.KeyAttributes is ["new_tenantid", "new_eventid"]);
             return true;
         }, token));
 
