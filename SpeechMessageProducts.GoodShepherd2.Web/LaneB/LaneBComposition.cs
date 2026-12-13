@@ -27,7 +27,7 @@ MemberBinding 資料 owner 與正式 F4 MenuSetService 到齊時才註冊同交�
 Reply 需要行事曆與本人通知來源，並使用同一驗簽事件、配發及教會選擇。HTTP 傳輸由 Host 於停止時釋放。
 G2-1 的 D365 正式週列讀取與寫入由同一 scoped store 提供，限制固定 goodshepherd20 測試組織；簽到 Reply 另待教會 Channel 權威，代登透過本次 F6 身分與十筆授權版本提交出席及稽核，離線記憶體儲存不接產品。
 G2-1 經文 Reply D365 adapter 僅在固定 goodshepherd20 Host 註冊；每次資料操作先核對暫定 CR-B-011 的已發布 metadata gate，缺欄鍵或保留契約不符時於資料列 I/O 前 fail closed。
-G2-3 關懷頁票借同一部署金鑰環，保護當次頁面與原教會。固定 goodshepherd20 Host 註冊 Care D365 adapters，所有操作仍先經 Published metadata gate，缺欄鍵、原小組或同交易 owner 即 fail closed；偵測與派送 F4 handler 在補入資料介接候選前檢查各自來源、正式交易或收件權威、排程及傳輸，避免未完成候選觸發排程或要求不適用的政策組態。升級與自動結案 F4 僅在原事件來源、正式交易、排程器與兩個時鐘先到位時登記。未接正式來源的測試站只解析離線候選與 Core 規則。
+G2-3 關懷頁票借同一部署金鑰環，保護當次頁面與原教會。固定 goodshepherd20 Host 先註冊 Care D365 adapters，再依實際來源、交易、收件權威、排程與傳輸依賴決定是否登記各自 F4 handler；未設定偵測門檻時不強迫啟動，部分或無效門檻則阻止錯誤組態啟動。所有候選操作仍先經 Published metadata gate，缺欄鍵、原小組或同交易 owner 即 fail closed，不代表資料列流程已接通。升級與自動結案 F4 僅在原事件來源、正式交易、排程器與兩個時鐘先到位時登記。未接正式來源的測試站只解析離線候選與 Core 規則。
 G2-4 固定 goodshepherd20 Host 可解析共用的 D365 adapter candidate；現行欄位／權威缺件時其操作於資料列 I/O 前拒絕。Greeting F4 只在 AddLaneB 呼叫時已由 Host 提供全部正式規劃、授權、原子額度及 F5 owner 才註冊，之後加入的 candidate 不得補足 readiness。
 G3-1 的 D365 viewer/read adapter 僅註冊於固定 goodshepherd20，缺原事件或受眾權威時拒絕查詢。事件及封鎖日投影只於同交易來源與時鐘齊備時註冊，並於資料讀寫前驗已發布結構。提醒與停課通知透過 F4 保存原工作鍵，只在同時提供正式工作來源、批次 store 與 F5 原事件 gateway 時註冊。G3-3 首次服務預設只在固定 goodshepherd20 註冊 D365 store，逐次驗 Published schema、教會範圍及既有列投影後原子建立缺列；最高人數、描述與原因仍由版次化內嵌 seed 保存。CandidatePlanner 借用教會時鐘。四項服事 F4 通知只在 goodshepherd20 且已有耐久原工作、送達及對帳權威時登記。原邀請 postback 另須正式名額、原邀請與回覆 owner 全部具備。G4-5 帳期狀態 writer 只以 CR-B-013【暫定】候選註冊於固定 goodshepherd20，資料列操作須先通過已發布 metadata gate；E0、測試字軌與正式帳務／共通發票權威未齊時 InvoiceHosting 不註冊 consumer。G5-4 啟動時驗證 ready 的固定監控來源。
 使用邊界與維護：此檔不從 request 選產品、組織、教會、Channel、角色或加好友 URL，不保存 Session、
@@ -104,6 +104,8 @@ internal static class LaneBComposition
         T01SiteProbe.AddIfEnabled(builder);
         builder.Services.TryAddSingleton(new ReadySourcePolicy(builder.Configuration));
         AddCareDetectionSource(builder);
+        AddCareDataAdapters(builder);
+        AddCareTaskOperations(builder.Services);
         AddCareDetection(builder);
         AddServiceInvitations(builder.Services);
         AddServicePlanning(builder.Services);
@@ -112,10 +114,8 @@ internal static class LaneBComposition
         AddCalendarAuthority(builder);
         AddCalendarNotifications(builder);
         CalendarEndpoints.Add(builder.Services);
-        AddCareDispatch(builder.Services);
+        AddCareDispatch(builder);
         AddCareFollowUp(builder);
-        AddCareDataAdapters(builder);
-        AddCareTaskOperations(builder.Services);
         AddGreetingD365CapStore(builder);
         GreetingHosting.Add(builder.Services);
         AddGreetingD365Adapter(builder);
@@ -801,6 +801,14 @@ internal static class LaneBComposition
             return;
 
         var config = builder.Configuration.GetSection("Care:Detection");
+        var configuredValues = new[]
+        {
+            config["RecentWeeks"], config["BaselineWeeks"],
+            config["MinimumFrequencyDropPercentagePoints"], config["NewVisitorFollowUpWeeks"]
+        };
+        if (configuredValues.All(string.IsNullOrWhiteSpace))
+            return;
+
         var recent = config.GetValue<int>("RecentWeeks");
         var baseline = config.GetValue<int>("BaselineWeeks");
         var drop = config.GetValue<decimal>("MinimumFrequencyDropPercentagePoints");
@@ -886,7 +894,9 @@ internal static class LaneBComposition
             provider.GetService<CareTaskService>()));
         services.TryAddScoped<ICareOperations>(provider => provider.GetRequiredService<D365CareOperations>());
         services.TryAddScoped<D365CareDispatchAuthority>(provider => new D365CareDispatchAuthority(
-            provider.GetRequiredService<IDataverseConnectionManager>(), provider.GetRequiredService<SchedulingOptions>()));
+            provider.GetRequiredService<IDataverseConnectionManager>(), provider.GetRequiredService<SchedulingOptions>(),
+            provider.GetService<ICareOperations>(), provider.GetService<MenuJobChannelAuthority>(),
+            provider.GetService<LiffOptions>()));
         services.TryAddScoped<ICareDispatchAuthority>(provider => provider.GetRequiredService<D365CareDispatchAuthority>());
     }
 
@@ -980,19 +990,35 @@ internal static class LaneBComposition
     }
 
     /// <summary>
-    /// 只有固定部署、正式收件權威及唯一 F5 閘道都有配置時才提供關懷派送。每次工作由 F4 建立 scope，
+    /// 只有固定部署、F8 Care 操作、教會 Channel／LIFF 權威及唯一 F5 閘道都有配置時才提供關懷派送。每次工作由 F4 建立 scope，
     /// 解析後自動歸還借用依賴。未接真實權威時不使用離線資料，也不留下等待實作的後備通知。
     /// </summary>
-    private static void AddCareDispatch(IServiceCollection services)
+    private static void AddCareDispatch(WebApplicationBuilder builder)
     {
+        var services = builder.Services;
         if (!services.Any(item => item.ServiceType == typeof(ICareDispatchAuthority)) ||
+            !services.Any(item => item.ServiceType == typeof(ICareOperations)) ||
+            !services.Any(item => item.ServiceType == typeof(MenuJobChannelAuthority)) ||
+            !services.Any(item => item.ServiceType == typeof(LiffOptions)) ||
             !services.Any(item => item.ServiceType == typeof(SchedulingOptions)) ||
-            !services.Any(item => item.ServiceType == typeof(ILinePushGateway)))
+            !services.Any(item => item.ServiceType == typeof(ILinePushGateway)) ||
+            !Guid.TryParseExact(builder.Configuration["Channels:OrganizationId"], "D", out var organizationId) ||
+            organizationId != D365CareSchemaCapability.GoodsShepherd20Organization)
             return;
 
         services.AddScoped<IScheduledJobHandler>(provider => new CareDispatchJob(
-            provider.GetRequiredService<SchedulingOptions>().OrganizationId,
+            RequireDeployment(provider, organizationId),
             provider.GetRequiredService<ICareDispatchAuthority>(), provider.GetRequiredService<ILinePushGateway>()));
+
+        static Guid RequireDeployment(IServiceProvider provider, Guid expectedOrganizationId)
+        {
+            var deployment = provider.GetRequiredService<SchedulingOptions>();
+            if (deployment.Product != GoodShepherd2Product.Name ||
+                deployment.OrganizationId != expectedOrganizationId ||
+                deployment.OrganizationId != D365CareSchemaCapability.GoodsShepherd20Organization)
+                throw new InvalidOperationException("關懷派送只能使用核定 goodshepherd20 測試部署。");
+            return deployment.OrganizationId;
+        }
     }
 
     /// <summary>先提供固定組織的 fail-closed 日額度資料介面，供後續 GreetingHosting 做完整 owner readiness 檢查。</summary>
