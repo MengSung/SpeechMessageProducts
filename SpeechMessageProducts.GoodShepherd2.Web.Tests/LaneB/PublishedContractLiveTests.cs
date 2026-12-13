@@ -84,6 +84,15 @@ public sealed class PublishedContractLiveTests(ITestOutputHelper output)
         Assert.True(result.ContactSchemaReady);
     });
 
+    /// <summary>獨立核對年度原送出鍵與欄型，列出日額度缺項以便分批對帳。年度通過不放行派送。</summary>
+    [Fact, Trait("WP", "G2-4-CR016-Annual")]
+    public Task GreetingAnnualLog() => VerifyAsync((manager, token) =>
+    {
+        var result = D365GreetingSchemaCapability.Read(manager, Organization, token);
+        foreach (var blocker in result.Blockers) output.WriteLine(blocker);
+        Assert.True(result.AnnualLogSchemaReady, string.Join(", ", result.Blockers));
+    });
+
     /// <summary>只驗證投影表已發布欄鍵，業務交易與提醒仍需個別驗證。</summary>
     [Fact, Trait("WP", "G3-1-Projection")]
     public Task CalendarProjection() => VerifyAsync((manager, token) =>
