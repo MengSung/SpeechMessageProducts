@@ -1,9 +1,9 @@
 /*
 檔案整體說明
 目的與定位：驗證 G3-1 D365 行事曆事件及無法服事日 writer 候選。
-主要流程：以合成 IOrganizationService 回放固定組織 WhoAmI 和四個 Published metadata 請求，再確認 Phase 11 欄鍵缺件時兩個 writer 都拒絕。
+主要流程：以合成 IOrganizationService 回放固定組織 WhoAmI 和兩個投影表的 Published metadata 請求，再確認 Phase 11 欄鍵缺件時兩個 writer 都拒絕。
 使用邊界與維護：不連線 D365、F4、F5、SQL 或 LINE。合成 SDK 不代表正式 metadata 已發布。
-每個案例獨立擁有 mock 與 lease。決定性斷言是四次 metadata 讀取、零資料列查詢／寫入、lease fault 及 Dispose 各一次。沒有正式來源、版本、受眾及同交易授權 owner 時不得建立成功結果。無背景工作或跨案例狀態。
+每個案例獨立擁有 mock 與 lease。決定性斷言是只讀事件與封鎖日 metadata、零資料列查詢／寫入、lease fault 及 Dispose 各一次。沒有正式來源、版本、受眾及同交易授權 owner 時不得建立成功結果。無背景工作或跨案例狀態。
 */
 #nullable enable
 using System;
@@ -29,7 +29,7 @@ public sealed class D365CalendarWriterTests
 {
     private static readonly Guid Organization = Guid.Parse("ec4d281b-bbe7-f111-8cce-00155d007916");
 
-    /// <summary>Phase 11 欄鍵缺來源版次與提醒交易結構時，兩 writer 都不發資料列請求。</summary>
+    /// <summary>Phase 11 欄鍵缺來源版次時，兩 writer 都不發資料列請求。</summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -41,7 +41,7 @@ public sealed class D365CalendarWriterTests
             : fixture.Event.ApplyAsync(EventChange(fixture.Scope), default));
 
         Assert.Contains("已發布結構不完整", error.Message, StringComparison.Ordinal);
-        Assert.Equal(4, fixture.MetadataReads);
+        Assert.True(fixture.Tables is ["new_calendarevent", "new_blockeddate"]);
         Assert.Equal(0, fixture.RowReads);
         Assert.Equal(0, fixture.Writes);
         Assert.Equal(1, fixture.LeaseFaults);
@@ -63,7 +63,7 @@ public sealed class D365CalendarWriterTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             canceled.Blocked.ApplyAsync(BlockedChange(canceled.Scope), cancellation.Token));
         Assert.Equal(0, canceled.LeaseAcquisitions);
-        Assert.Equal(0, canceled.MetadataReads);
+        Assert.Empty(canceled.Tables);
         Assert.Equal(0, canceled.Writes);
     }
 
@@ -113,7 +113,7 @@ public sealed class D365CalendarWriterTests
                 }
                 var read = Assert.IsType<RetrieveEntityRequest>(request);
                 Assert.False(read.RetrieveAsIfPublished);
-                MetadataReads++;
+                Tables.Add(read.LogicalName);
                 var response = new RetrieveEntityResponse();
                 response.Results["EntityMetadata"] = new EntityMetadata { LogicalName = read.LogicalName };
                 return response;
@@ -147,7 +147,7 @@ public sealed class D365CalendarWriterTests
         internal int LeaseAcquisitions { get; private set; }
         internal int LeaseFaults { get; private set; }
         internal int LeaseDisposals { get; private set; }
-        internal int MetadataReads { get; private set; }
+        internal List<string> Tables { get; } = [];
         internal int RowReads { get; private set; }
         internal int Writes { get; private set; }
     }

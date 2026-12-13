@@ -60,7 +60,16 @@ public sealed class PublishedContractLiveTests(ITestOutputHelper output)
         Assert.True(result.ContactSchemaReady);
     });
 
-    /// <summary>行事曆來源、本人、提醒與封鎖日必須一起符合產品條件才能開放寫入。</summary>
+    /// <summary>只驗證投影表已發布欄鍵，業務交易與提醒仍需個別驗證。</summary>
+    [Fact, Trait("WP", "G3-1-Projection")]
+    public Task CalendarProjection() => VerifyAsync((manager, token) =>
+    {
+        var missing = GoodShepherd2SchedulingCrmLease.Execute(manager, Organization,
+            sdk => D365CalendarWriteCapability.FindProjectionGaps(sdk, token), token);
+        Assert.True(missing.Count == 0, string.Join(", ", missing));
+    });
+
+    /// <summary>行事曆來源、本人、提醒與封鎖日必須一起符合產品條件才能開放派送。</summary>
     [Fact, Trait("WP", "G3-1-CR007")]
     public Task CalendarSources() => VerifyAsync((manager, token) =>
     {
