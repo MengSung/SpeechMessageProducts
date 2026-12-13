@@ -256,3 +256,7 @@ CX-007 原站程序 SQL 寫入權限、同輪 D365／SQL／LINE 鎖、C-012 容�
 ## CX-007 現站預檢
 
 2026-12-07 13:14 Asia/Taipei (UTC+08:00)｜GoodShepherd2Test 的公開 /health/live 與 /health/ready 各回 HTTP 200。部署登錄 dac8643a4 的版控來源已有站內探測入口。兩份探測檔、F4 額度及啟用呼叫與 7a8fa0a77 相符。維運依 GS2-B-CX007-DEPLOYED-PREFLIGHT-001 接續核對站內實際版本、公開組態指紋、原 SQL 有效權限與同輪三鎖，再核對 g201／T01 清冊。T01 單張探測、清理、容量及原基線、作業終止與入口關閉讀回仍待補。健康回執 SHA-256 DDE3BB9ADC8B69086F1C824D9ED6C80D0518630D3073195B0818CAEE369F2869，版控回執 SHA-256 B1CABF98C8D9D3182BC06B72479F6FA7A23A9191EE2BA27B601AC9ACAB8A8E9B。 [健康預檢](<C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/cx007-existing-site-preflight-20261207-131401/preflight.json>) · [版控來源核對](<C:/ProgramData/SpeechMessage/evidence/gs2/G1-4/cx007-existing-site-preflight-20261207-131401/source-correction.json>)
+
+## 2026-12-13 16:02 Asia/Taipei (UTC+08:00)｜依第一輪「已接 D365」新定義重核
+
+使用者於 2026-12-13 15:57 核定：狀態「實機待補（已接 D365）」須有本包正式 adapter 在 goodshepherd20 對本包自有表完成寫入、讀回及精確清理的 LiveGS2 回執。G1-4 的自有表為 `new_menuset`。目前可核對的 `new_ak_menuset` 四欄 Active 鍵與六態讀回只證明 Published 結構；本報告及受限證據未見 `new_menuset` 資料列的 LiveGS2 寫入、讀回、清理閉環。既有 T01 執行停在鎖、站內 SQL 權限、C-012 及 F12 前置，不能由離線合成測試或唯讀清冊替代。因此線 B 進度資料已依新定義將 G1-4 改為「實機待補（資料端未接）」。完成正式資料列閉環後再據實更新。外部雙模型審查因供應商額度不足未完成。
