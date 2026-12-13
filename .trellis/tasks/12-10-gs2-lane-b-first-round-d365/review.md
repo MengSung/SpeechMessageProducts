@@ -65,3 +65,9 @@ CR-B-009／010 的 Published 快照 SHA-256 FAA4EBB5C45AD06BCF6FA09CA478C7116611
 - 本次 LiveGS2 僅查 Published metadata，未建立、更新或清理任何業務列。G2-3、G3-1、G3-3 自有資料列 LiveGS2 尚未證明，包狀態不變。
 - G2-3 F4 原事件／claim／ack owner、G3-1 原來源與受眾同交易 owner、G3-3 原名額／Channel 同交易 owner 仍須核實。缺權威時產品路徑保持 fail closed。
 - 外部雙模型審查因供應商額度不足未完成，未標記為通過。
+
+## 2026-12-14 07:46 Asia/Taipei (UTC+08:00) G3-1 離線 schema gate 複核
+
+- 變更只擴充離線 candidate gate 的固定字串長度檢查，提醒鍵 String(150)、派送鍵 String(128)、發送紀錄鍵 String(100)；沒有連接 D365 或執行業務資料列 I/O。
+- 合成測試逐欄注入長度漂移並確認缺項回報，安全入口 Release 37／37 通過。TRX SHA-256 `A9CD442874D8CEAEC05A4020598B080749B1D52AC19924DC9779B82D4EC27AE1`。
+- 本次本地檢查未發現阻擋；這不是外部雙模型審查，外部雙模型審查因供應商額度不足未完成。
