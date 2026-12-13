@@ -6,7 +6,7 @@
 使用邊界與維護：呼叫端須先驗事件或 LIFF 身分、正式 Channel 所屬以及受眾資格。本檔不以
 部署選項或請求自報範圍取代外層授權。只借當次同步 SDK 租約，取消時完整等候 SDK 並歸還；
 超量、異範圍或歧義拒絕整批，不寫 D365 或保留跨請求狀態。合成測試以嚴格 SDK 替身驗證，
-管理交易沿用會友及測試教會檢查；正式讀回另走 G1-9 驗收。
+營運盤點只回傳全教會受眾筆數，與會友查詢共用發布期間及歸屬驗證。管理交易沿用會友及測試教會檢查；正式讀回另走 G1-9 驗收。
 */
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
@@ -117,8 +117,33 @@ internal sealed class D365BulletinReader(IDataverseConnectionManager manager, Gu
         return AudienceFilter.Latest(rows, viewer, asOf, cancellationToken: ct);
     }
 
+    /// <summary>在已驗組織租約與測試教會內盤點全教會公告。只取公開受眾，拒絕截斷、重複及異範圍資料，僅回筆數。</summary>
+    internal static int CountPublishedForEveryone(IOrganizationService service, Guid church, DateTime now, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (church == Guid.Empty || now.Kind != DateTimeKind.Utc)
+            throw InvalidScope();
+        var result = service.RetrieveMultiple(BuildQuery(church, false, false, null, now));
+        ct.ThrowIfCancellationRequested();
+        if (result is null || result.MoreRecords || result.Entities.Count > AudienceFilter.MaximumCandidates)
+            throw InvalidScope();
+        var ids = new HashSet<Guid>();
+        foreach (var entity in result.Entities)
+        {
+            ct.ThrowIfCancellationRequested();
+            var row = Project(entity, church, now);
+            if (row.Audience != BulletinAudience.Everyone || !ids.Add(row.Id))
+                throw InvalidScope();
+        }
+        return ids.Count;
+    }
+
+    /// <summary>只將本次已驗會友的角色及小組交給共用查詢。</summary>
+    private static QueryExpression BuildQuery(BulletinViewer viewer, DateTime now) =>
+        BuildQuery(viewer.ChurchId, viewer.IsCoworker, viewer.IsGroupLeader, viewer.GroupId, now);
+
     /// <summary>使用固定正式欄位，於 D365 先限制歸屬、發布期間與可見對象。</summary>
-    private static QueryExpression BuildQuery(BulletinViewer viewer, DateTime now)
+    private static QueryExpression BuildQuery(Guid church, bool coworker, bool leader, Guid? groupId, DateTime now)
     {
         var query = new QueryExpression(EntityName)
         {
@@ -126,7 +151,7 @@ internal sealed class D365BulletinReader(IDataverseConnectionManager manager, Gu
             ColumnSet = new ColumnSet("new_tenantid", "new_name", "new_audience", "new_audiencelistid",
                 "new_publishon", "new_expireson", "new_bulletinstatus", "statecode")
         };
-        query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, viewer.ChurchId);
+        query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, church);
         query.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
         query.Criteria.AddCondition("new_bulletinstatus", ConditionOperator.Equal, (int)BulletinStatus.Published);
         query.Criteria.AddCondition("new_publishon", ConditionOperator.LessEqual, now);
@@ -136,14 +161,14 @@ internal sealed class D365BulletinReader(IDataverseConnectionManager manager, Gu
 
         var audience = query.Criteria.AddFilter(LogicalOperator.Or);
         var roles = new List<object> { (int)BulletinAudience.Everyone };
-        if (viewer.IsCoworker)
+        if (coworker)
             roles.Add((int)BulletinAudience.Coworkers);
-        if (viewer.IsGroupLeader)
+        if (leader)
             roles.Add((int)BulletinAudience.GroupLeaders);
         var open = audience.AddFilter(LogicalOperator.And);
         open.AddCondition("new_audience", ConditionOperator.In, roles.ToArray());
         open.AddCondition("new_audiencelistid", ConditionOperator.Null);
-        if (viewer.GroupId is { } group && group != Guid.Empty)
+        if (groupId is { } group && group != Guid.Empty)
         {
             var membership = audience.AddFilter(LogicalOperator.And);
             membership.AddCondition("new_audience", ConditionOperator.Equal, (int)BulletinAudience.Group);
