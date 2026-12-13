@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：保護 G2-3 D365 關懷介接的固定組織與【暫定】原小組／outbox 候選結構門檻。
 主要功能與流程：以合成 IOrganizationService 回傳 WhoAmI、Care 表、原小組及 outbox metadata，注入缺表、缺欄、錯主鍵、
-非 Active 任務替代鍵、未啟用樂觀並行、缺 versionnumber 及未具備關懷紀錄原操作鍵等狀態。
+原操作選填、反序鍵、非 Active 任務替代鍵、未啟用樂觀並行、缺 versionnumber 及未具備關懷紀錄原操作鍵等狀態。
 使用邊界與維護：測試只使用記憶體合成 SDK，斷言錯誤組織在讀 metadata 前拒絕、形狀未就緒不取得寫入權，
 且 SDK Create／Update 呼叫維持零。每個 fixture 只在單案生命週期內持有合成資料，沒有連線或背景工作。
 測試證明的是離線 capability gate，不代表 D365 實機 metadata 或原子交易已驗收。
@@ -55,6 +55,8 @@ public sealed class CareSchemaCapabilityTests
 
     /// <summary>缺任務主鍵、RowVersion 或 Active 替代鍵任一能力時不宣告可寫，且不會呼叫 SDK 修改。</summary>
     [Theory]
+    [InlineData("operation-optional")]
+    [InlineData("operation-order")]
     [InlineData("primary")]
     [InlineData("version")]
     [InlineData("key")]
@@ -154,12 +156,18 @@ public sealed class CareSchemaCapabilityTests
                 ? Metadata("new_carelog", "new_carelogid", true, new EntityKeyMetadata
                 {
                     LogicalName = "new_ak_carelog_operation",
-                    KeyAttributes = ["new_operationid", "new_tenantid"]
+                    KeyAttributes = missing == "operation-order"
+                        ? ["new_tenantid", "new_operationid"] : ["new_operationid", "new_tenantid"]
                 })
                 : Metadata("new_carelog", "new_carelogid", true);
             if (candidateReady)
                 SetMetadataProperty(careLog, nameof(EntityMetadata.Attributes), careLog.Attributes!
-                    .Append((AttributeMetadata)new StringAttributeMetadata { LogicalName = "new_operationid", MaxLength = 36 }).ToArray());
+                    .Append((AttributeMetadata)new StringAttributeMetadata
+                    {
+                        LogicalName = "new_operationid", MaxLength = 36,
+                        RequiredLevel = new AttributeRequiredLevelManagedProperty(missing == "operation-optional"
+                            ? AttributeRequiredLevel.None : AttributeRequiredLevel.ApplicationRequired)
+                    }).ToArray());
             var outbox = OutboxMetadata(candidateReady, outboxMismatch);
             var pastoralNode = PastoralNodeMetadata(candidateReady, relationshipMismatch);
             var weeklySnapshot = WeeklySnapshotMetadata(missing);

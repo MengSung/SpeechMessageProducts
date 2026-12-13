@@ -77,7 +77,7 @@ internal static class D365CareSchemaCapability
             blockers.Add("new_caretask 的 new_ak_caretask 欄鍵或 Active 狀態不符");
 
         var operationId = log.Attributes?.SingleOrDefault(attribute => attribute.LogicalName == "new_operationid");
-        if (operationId is not StringAttributeMetadata { MaxLength: 36 } ||
+        if (!IsRequiredOperationId(operationId) ||
             !HasActiveKey(log, "new_ak_carelog_operation", CareLogOperationKey))
             blockers.Add("new_carelog 未發布可對帳的原操作唯一鍵");
         return new CareSchemaReadiness(blockers.Count == 0, blockers.AsReadOnly());
@@ -189,10 +189,16 @@ internal static class D365CareSchemaCapability
         attributes.Count(attribute => attribute.LogicalName == field && attribute is T) == 1 &&
         attributes.Count(attribute => attribute.LogicalName == field) == 1;
 
+    /// <summary>原操作欄與交易入口共用已發布限制，避免空值繞過唯一鍵及重送對帳。</summary>
+    internal static bool IsRequiredOperationId(AttributeMetadata? field) =>
+        field is StringAttributeMetadata { MaxLength: 36, RequiredLevel.Value: AttributeRequiredLevel.ApplicationRequired };
+
     /// <summary>鍵名、欄位順序及平台 Active 狀態皆須精確相符候選定義。</summary>
-    private static bool HasActiveKey(EntityMetadata metadata, string name, string[] attributes)
+    internal static bool HasActiveKey(EntityMetadata metadata, string name, string[] attributes)
     {
-        var key = metadata.Keys?.SingleOrDefault(candidate => candidate.LogicalName == name);
+        var keys = metadata.Keys?.Where(candidate => candidate.LogicalName == name).ToArray();
+        if (keys is not { Length: 1 }) return false;
+        var key = keys[0];
         return key?.EntityKeyIndexStatus == EntityKeyIndexStatus.Active && key.KeyAttributes is { Length: > 0 } actual &&
             actual.SequenceEqual(attributes, StringComparer.Ordinal);
     }

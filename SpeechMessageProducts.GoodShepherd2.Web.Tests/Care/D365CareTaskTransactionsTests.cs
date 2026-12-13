@@ -82,6 +82,20 @@ public sealed class D365CareTaskTransactionsTests
         fixture.AssertMetadataOnlyAndReleased(1);
     }
 
+    /// <summary>反序鍵或選填操作欄皆破壞原操作對帳。要求明列對應缺項，且不借用第二份租約。</summary>
+    [Theory]
+    [InlineData("order", "new_ak_carelog_operation")]
+    [InlineData("optional", "new_carelog.new_operationid")]
+    public async Task OperationShapeDrift_StopsBeforeRows(string mismatch, string expected)
+    {
+        var fixture = new Fixture(includeOperationKey: true, mismatch: mismatch);
+        var error = await Assert.ThrowsAsync<D365CareTaskTransactionsUnavailableException>(
+            () => fixture.Adapter.RecordResultAsync(ResultCommand(), default));
+
+        Assert.Contains(expected, string.Join(" ", error.Blockers), StringComparison.Ordinal);
+        fixture.AssertMetadataOnlyAndReleased(1);
+    }
+
     /// <summary>未完成索引仍是 schema blocker；讀取中繼資料不會執行 Retrieve／Create／Update 或原子交易。</summary>
     [Fact]
     public async Task TemporaryOperationKeyWithoutActiveIndex_RefusesBeforeAnyDataRowIo()
@@ -172,10 +186,16 @@ public sealed class D365CareTaskTransactionsTests
     {
         private readonly Mock<IOrganizationService> service = new(MockBehavior.Strict);
 
-        internal Fixture(bool includeOperationKey, bool operationKeyActive = true, bool wrongOrganization = false)
+        internal Fixture(bool includeOperationKey, bool operationKeyActive = true, bool wrongOrganization = false,
+            string? mismatch = null)
         {
             var task = CreateTaskMetadata();
             var log = CreateCareLogMetadata(includeOperationKey, operationKeyActive);
+            if (mismatch == "order")
+                log.Keys.Single().KeyAttributes = ["new_tenantid", "new_operationid"];
+            if (mismatch == "optional")
+                log.Attributes.Single(field => field.LogicalName == "new_operationid").RequiredLevel =
+                    new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.None);
             var lease = new Mock<IClientLease>(MockBehavior.Strict);
             lease.SetupGet(value => value.Service).Returns(service.Object);
             lease.Setup(value => value.MarkFaulted()).Callback(() => LeaseFaults++);
@@ -284,7 +304,11 @@ public sealed class D365CareTaskTransactionsTests
                 new PicklistAttributeMetadata { LogicalName = "new_resultcode" }
             };
             if (includeOperationKey)
-                fields = fields.Append(new StringAttributeMetadata { LogicalName = "new_operationid", MaxLength = 36 }).ToArray();
+                fields = fields.Append(new StringAttributeMetadata
+                {
+                    LogicalName = "new_operationid", MaxLength = 36,
+                    RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.ApplicationRequired)
+                }).ToArray();
             Set(metadata, nameof(EntityMetadata.Attributes), fields);
             if (includeOperationKey)
             {
