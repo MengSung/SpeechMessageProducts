@@ -57,3 +57,11 @@ CR-B-009／010 的 Published 快照 SHA-256 FAA4EBB5C45AD06BCF6FA09CA478C7116611
 2026-12-14 03:47 Asia/Taipei (UTC+08:00)｜本機審查 G3-3 metadata 閘門。已核對正式 adapter 只轉換 RetrieveEntity 的純 metadata 摘要，並在資料列 I/O 前檢查實體 ID／Name／Owner／Audit、欄位型別／長度／必填／Lookup／日期／Choice／整數範圍、RowVersion 及原序 Active key。具名測試注入各種漂移及重複鍵，並確認交易權威缺席時仍 fail closed。27／27 安全入口 Release 通過。未取得新鮮 D365 讀回，本次不宣稱 schema 當前仍相同或 G3-3 已接通。外部雙模型審查因供應商額度不足未完成，沒有標記為通過。
 
 2026-12-14 06:27 Asia/Taipei (UTC+08:00)｜本機 Release 全方案守門回執核對：27 個測試專案、32 份 TRX、16,877 通過、42 略過、0 失敗；Release build 0 錯誤、71 警告。彙總 JSON SHA-256 243E13326B497431EE147AF0C9A9D4F1F992A79A5DA5057AD6FD5A42020D8CF1。文件說明 3,420／0、方案 65 個專案／27 個測試專案／無重複。外部雙模型審查因供應商額度不足未完成，不得視為審查通過。第一輪包級工作與整合尚未完成。
+
+## 2026-12-14 07:03 Asia/Taipei (UTC+08:00) 本地複核
+
+- G2-3／G3-1 Published ReadbackOnly 在最新線 B 程式上分別 3／3、2／2 通過，TRX 與 SHA-256 已記於工作包報告。
+- G2-3／G3-1 capability、交易、Host／F4 組合定向測試共 93／93 通過。G3-3 預設資料、交易 capability、Host 組合定向測試 32／32 通過。
+- 本次 LiveGS2 僅查 Published metadata，未建立、更新或清理任何業務列。G2-3、G3-1、G3-3 自有資料列 LiveGS2 尚未證明，包狀態不變。
+- G2-3 F4 原事件／claim／ack owner、G3-1 原來源與受眾同交易 owner、G3-3 原名額／Channel 同交易 owner 仍須核實。缺權威時產品路徑保持 fail closed。
+- 外部雙模型審查因供應商額度不足未完成，未標記為通過。
