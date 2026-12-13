@@ -196,7 +196,7 @@ internal sealed class D365CareTaskTransactions(IDataverseConnectionManager manag
     }
 
     /// <summary>在 WhoAmI 已由 lease helper 驗證的同一 SDK 服務上檢查任務、紀錄與牧養關聯，不讀取資料列。</summary>
-    private static IReadOnlyList<string> ReadPublishedReadiness(IOrganizationService service)
+    internal static IReadOnlyList<string> ReadPublishedReadiness(IOrganizationService service)
     {
         var task = ReadPublished(service, TaskTable);
         var log = ReadPublished(service, CareLogTable);

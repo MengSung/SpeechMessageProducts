@@ -1,13 +1,13 @@
 /*
 檔案整體說明
 目的與定位：G2-3 關懷 LIFF 任務資料的固定部署 adapter，實作 ICareOperations，供 Host 組合根核准後註冊。
-主要功能與流程：每次操作先驗證 F6 actor 與固定 goodshepherd20 組織，再透過既有 D365CareSchemaCapability
-使用單次 SDK lease 讀取已發布 CareTask、CareLog、原小組及 outbox metadata。結構不符時回報不含個資的阻斷摘要；
-結構相符後仍因正式任務列讀取、現任角色授權及同交易結果／通知 owner 尚未核定而 fail closed，不執行資料列查詢或寫入。
-使用邊界與維護：adapter 僅保存無使用者狀態的 manager、部署快照與唯讀 gate 委派，不保存 actor、資料列、連線或租約。
-lease 由共用 helper 在同步 SDK 呼叫結束時確定歸還，原呼叫端取消於 SDK 返回後傳遞；沒有 cache、計時器或背景工作。
-目前未接入 AddLaneB DI；組合根須待權威核定後明確註冊。合成測試只能證明缺件及未知狀態拒絕，不代表正式資料 owner、D365 讀回或 LIFF 功能已完成。
+主要功能與流程：由已驗 F6 主體取得現任帶領節點，經 F8 讀取授權，再讀同教會同指派的完整關懷任務。
+查詢前後核對帶領範圍，權威缺失拒絕，結構或資料異常拋出；結果寫入仍需交易內的撤權同步證明。
+使用邊界與維護：AddLaneB 以 scoped 注入，僅保存服務與固定部署設定。同步 SDK 返回後由共用 helper
+歸還單次租約才繼續 F8 或發布，取消不遺棄連線，不快取主體、權限或候選。離線測試覆蓋權限缺失與全批拒絕。
 */
+using SpeechMessage.Access;
+using SpeechMessageProducts.GoodShepherd.Core.CheckIn;
 using SpeechMessage.Liff.AspNetCore;
 using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.CareTasks;
@@ -26,14 +26,23 @@ internal sealed class D365CareOperations : ICareOperations
         "尚無已核定的 CareTask／CareLog CAS、原操作對帳及同交易 F4 outbox owner。"
     });
 
+    private readonly IDataverseConnectionManager? manager;
+    private readonly IAccessPolicy? access;
+    private readonly IAccessGroupSource? groups;
     private readonly Func<CancellationToken, CareSchemaReadiness> readCapability;
 
     /// <summary>建立僅針對固定 goodshepherd20 組織的 adapter，並以共用 capability gate 驗證已發布結構。</summary>
     /// <param name="manager">Host 擁有的 Dataverse manager；gate 每次借用單一短期 lease。</param>
     /// <param name="deployment">Host 啟動時固定的產品與組織設定。</param>
-    public D365CareOperations(IDataverseConnectionManager manager, SchedulingOptions deployment)
+    /// <param name="access">由 Host 提供每次重驗的 F8 決策。</param>
+    /// <param name="groups">由伺服器讀取目前帶領牧養範圍，不接受前端節點。</param>
+    public D365CareOperations(IDataverseConnectionManager manager, SchedulingOptions deployment,
+        IAccessPolicy? access = null, IAccessGroupSource? groups = null)
         : this(CreateCapabilityReader(manager, deployment), ValidateDeployment(deployment))
     {
+        this.manager = manager;
+        this.access = access;
+        this.groups = groups;
     }
 
     /// <summary>建立可注入離線 gate 的內部測試實例，不接受 actor 或資料列狀態。</summary>
@@ -48,19 +57,55 @@ internal sealed class D365CareOperations : ICareOperations
     /// <summary>回傳由不可變部署設定固定的組織識別。</summary>
     public Guid OrganizationId { get; }
 
-    /// <summary>檢查結構及目前已知權威缺口後拒絕發布任務清單，未知狀態不偽裝成空清單。</summary>
+    /// <summary>依本人當前帶領範圍與 F8 授權發布完整清單，未知狀態不偽裝成空清單。</summary>
     /// <param name="actor">由本次 F6 驗證所得的操作者；僅用於輸入形狀檢查，不構成資料授權。</param>
     /// <param name="maximumItems">呼叫端所需的完整清單上限。</param>
     /// <param name="ct">原 HTTP 取消訊號；metadata SDK 返回並歸還 lease 後再傳遞取消。</param>
-    /// <returns>本 adapter 在權威 owner 核定前不會回傳部分或空清單。</returns>
-    public Task<IReadOnlyList<CareTaskSnapshot>?> ReadAssignedAsync(LiffActor actor, int maximumItems, CancellationToken ct)
+    /// <returns>授權通過後的完整集合，無權時回空值。</returns>
+    public async Task<IReadOnlyList<CareTaskSnapshot>?> ReadAssignedAsync(LiffActor actor, int maximumItems, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (actor.TenantId == Guid.Empty || actor.ContactId == Guid.Empty || maximumItems is < 1 or > 200)
             throw new ArgumentException("關懷任務讀取缺少有效 actor 或有界上限。", nameof(actor));
 
-        ThrowIfUnavailable(nameof(ReadAssignedAsync), ct);
-        throw new InvalidOperationException("關懷任務清單目前無法取得權威結果。");
+        if (manager is null || access is null || groups is null)
+        {
+            ThrowIfUnavailable(nameof(ReadAssignedAsync), ct);
+            return null;
+        }
+
+        var subject = new Actor(actor.ContactId, actor.TenantId, GoodShepherd2Product.Name);
+        var scope = new AttendanceScope(OrganizationId, actor.TenantId);
+        var node = GoodShepherd2SchedulingCrmLease.Execute(manager, OrganizationId, service =>
+        {
+            D365CareDetectionSource.VerifyChurch(service, scope.ChurchId, ct);
+            var snapshot = groups.Read(service, subject, ct);
+            return snapshot is not null && snapshot.ContactId == subject.ContactId &&
+                snapshot.TenantId == subject.TenantId && snapshot.Product == subject.Product
+                ? snapshot.MemberNodeId : Guid.Empty;
+        }, ct);
+        if (node == Guid.Empty) return null;
+        var target = new DataScope(actor.TenantId, null, node);
+        var decision = await access.AuthorizeAsync(subject, "new_caretask", AccessOperation.Read, target, ct)
+            .ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        if (!decision.Allowed || decision.Scope is not (ScopeLevel.Group or ScopeLevel.Tenant)) return null;
+
+        return GoodShepherd2SchedulingCrmLease.Execute(manager, OrganizationId, service =>
+        {
+            var blockers = D365CareTaskTransactions.ReadPublishedReadiness(service);
+            ct.ThrowIfCancellationRequested();
+            if (blockers.Count != 0)
+                throw new D365CareOperationsUnavailableException(nameof(ReadAssignedAsync), blockers);
+            D365CareDetectionSource.VerifyChurch(service, scope.ChurchId, ct);
+            var query = D365CareAssignedReader.Query(scope, actor.ContactId, maximumItems);
+            var rows = service.RetrieveMultiple(query);
+            ct.ThrowIfCancellationRequested();
+            var current = groups.Read(service, subject, ct);
+            if (current is null || current.MemberNodeId != node || current.ContactId != subject.ContactId ||
+                current.TenantId != subject.TenantId || current.Product != subject.Product) return null;
+            return D365CareAssignedReader.Project(rows, scope, actor.ContactId, node, maximumItems, ct);
+        }, ct);
     }
 
     /// <summary>檢查結構及交易 owner 缺口後拒絕結果提交，避免以呼叫端快照授權或造成不明結果。</summary>
