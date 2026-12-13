@@ -30,3 +30,10 @@
 - 專用 schema 已納入選填 Memo(4000) 欄，Published 基線守門也精確要求型別、長度、RequiredLevel None 與 Audit=true。合批來源 `lookup-next-20261213/cr-a-012.schema.json` 已擴為五實體完整清冊，並在 `SchemaChangeOrderBatch` 增加專用 planner 等值核對，防止合批縮小或擴張 CR-A-012 白名單。
 - Fresh export 位於 `d365/snapshots/goodshepherd20/20261213-173752-3810250-b453f5f9e3614b70b04f6d695a5dfefb/metadata.json`，SHA-256 `AAB98DCE65A0FEABA0269C4DDF26DD474C6D06BF22C5CEB491193678D255D1EF`。9 份變更單合批 online plan 位於 `artifacts/d365/goodshepherd20/20261213-175448-5546865-f28c969dfdcd4d87adddeaf13ed3e250/schema-change-order-batch-plan.json`，plan SHA-256 `7532E1B3E8CE1E10F8A31433678B1542070F5F20DFE08F7C27C0F377C4ACCE42`，24 個操作均帶 CR-A-012 來源編號，另 8 份零操作來源仍保留於同批清單；Pending keys 為 0。尚未 apply。
 - 離線驗證使用 `Invoke-Gs2ProjectTest.ps1`：CR-A-012 定向 24／24 通過；全 Deployment.Tests Release 4,412 通過、50 略過、0 失敗。文件說明守門 3,402 檔零失敗。`git diff --check` 通過。所有已修改 C# 均 UTF-8 無 BOM、CRLF、末尾 CRLF。外部雙模型審查因供應商額度不足未完成，沒有標記為通過。
+## 2026-12-14 03:44 F12 最新定向複核
+
+- 平台外掛 F12Parent Release 121／121 通過，TRX SHA-256 `6722C6E1EBDFCDF1879C78AACC1B2C6EDC1AA296CA1845CB8D3A35A1098D095A`。
+- 部署 F12Parent 在沒有環境證據變數時 95 通過、13 略過、0 失敗。13 項仍是未取得證據閘門，沒有視為通過。TRX SHA-256 `3FC32FB84E40F17428312AC00D44BDB3A79C9DA0E092B41C54108379C641AD38`。
+- 同一部署定向以單次程序載入既有註冊及選項封存原件後，108／108 通過、0 略過。封存原件雜湊與固定摘要相符，TRX SHA-256 `2F55F4852D2308E498B91894CB1935F2B710572A5E3CE85808CD0201BC90EF02`。此為離線重播，不是新的 D365 實機讀回。
+- 原始碼仍無 `F12ParentV2Plugin` 與產品端 `IF12RoundEvidence` 實作。未連線、註冊或寫入 D365，正式閘門仍未完成。外部雙模型審查因供應商額度不足未完成。
+- 無自有表狀態核定已反映於 G5-1「完成（自動測試通過）」；R2-C-028 保留 L2／L3、監控與同輪清場。G1-9、G5-3、G5-4 屬線 B 工作包，不由線 C 改其進度資料。
