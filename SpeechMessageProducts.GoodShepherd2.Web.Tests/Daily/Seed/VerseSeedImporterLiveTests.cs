@@ -27,6 +27,7 @@ using Xunit.Abstractions;
 namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Daily.Seed;
 
 /// <summary>以固定測試組織執行實際經文目錄匯入，並保存不含個資的受限完成回執。</summary>
+[Collection(LiveGs2D365TestSuite.Name)]
 [Trait("Category", "LiveGS2")]
 [Trait("WP", "G2-1")]
 public sealed class VerseSeedImporterLiveTests(ITestOutputHelper output)

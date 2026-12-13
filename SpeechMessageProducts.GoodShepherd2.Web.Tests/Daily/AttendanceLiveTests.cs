@@ -41,6 +41,7 @@ using Xunit.Abstractions;
 namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Daily;
 
 /// <summary>在鎖定的 g201 測試教會驗證八筆首次簽到、兩筆原事件重送、逐筆讀回及精確回收。</summary>
+[Collection(LiveGs2D365TestSuite.Name)]
 [Trait("Category", "LiveGS2")]
 [Trait("WP", "G2-1")]
 public sealed class AttendanceLiveTests(ITestOutputHelper output)
