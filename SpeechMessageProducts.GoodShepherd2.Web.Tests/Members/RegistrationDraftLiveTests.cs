@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：G1-7 的 LiveGS2 草稿／F9 資料驗收，使用固定 goodshepherd20 及 F12 核定 g201 的現行 D365 配發。
-主要流程：握有 D365 鎖，先核對清冊中的測試 Account、T01 公開配發、草稿替代鍵與兩表的並行能力。
+主要流程：依序取得 D365 與 LINE 鎖，先核對清冊中的測試 Account、T01 公開配發、草稿替代鍵與兩表的並行能力。
 在首次寫入前保存本輪合成主體與伺服器作業。經正式草稿存儲取得待審列，以 CAS 保留建案，
 交正式 F9 存儲建案並連回原草稿。重送只讀同草稿與同一原 F9，檢查兩列版次未變。
 使用邊界與維護：本案沒有接觸 LINE 網路、真實 LINE 主體或手機，也不決定 F9、不指派角色、不改結構；
@@ -42,7 +42,7 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Members;
 /// <summary>在固定測試組織驗證同原事件的待審草稿及 F9，最後逐鍵確認清理。</summary>
 [Trait("Category", "LiveGS2")]
 [Trait("WP", "G1-7")]
-public sealed class RegistrationDraftLiveTests(ITestOutputHelper output)
+public sealed partial class RegistrationDraftLiveTests(ITestOutputHelper output)
 {
     private const string Product = "GoodShepherd2";
     private const string TenantCode = "g201";
@@ -55,22 +55,27 @@ public sealed class RegistrationDraftLiveTests(ITestOutputHelper output)
     public async Task Draft_D365_CreateReadbackCleanup()
     {
         string common = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage");
-        string lockPath = Path.Combine(common, "locks", "test-env-d365.lock");
-        string started = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
-        string owner = $"lane=B wp=G1-7 start={started} purpose=LiveGS2\r\n";
-        var resourceLock = new FileStream(lockPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read);
+        using var d365 = AcquireLock(common, "test-env-d365.lock");
+        using var line = AcquireLock(common, "test-env-line.lock");
+        await RunAsync(common);
+    }
+
+    /// <summary>用排他新建取得計畫 02 的資源鎖。由檔案系統依把手身分於關閉時移除，避免依路徑誤刪後繼鎖。</summary>
+    internal static FileStream AcquireLock(string common, string name)
+    {
+        var stream = new FileStream(Path.Combine(common, "locks", name), FileMode.CreateNew,
+            FileAccess.ReadWrite, FileShare.Read, 4096, FileOptions.DeleteOnClose);
         try
         {
-            resourceLock.Write(Encoding.UTF8.GetBytes(owner));
-            resourceLock.Flush(flushToDisk: true);
-            await RunAsync(common);
+            string started = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+            stream.Write(Encoding.UTF8.GetBytes($"lane=B wp=G1-7 start={started} purpose=LiveGS2\r\n"));
+            stream.Flush(flushToDisk: true);
+            return stream;
         }
-        finally
+        catch
         {
-            resourceLock.Dispose();
-            // 只釋放仍與本輪憑據相同的鎖，避免覆寫或刪到其他工作線的鎖。
-            if (File.Exists(lockPath) && File.ReadAllText(lockPath) == owner)
-                File.Delete(lockPath);
+            stream.Dispose();
+            throw;
         }
     }
 
