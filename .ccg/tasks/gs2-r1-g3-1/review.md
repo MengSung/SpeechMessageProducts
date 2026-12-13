@@ -3,3 +3,7 @@
 2026-12-06 19:18 Asia/Taipei (UTC+08:00)｜外部雙模型審查因供應商額度不足未完成。已檢查正式擁有者、整批去重、UTC 轉換、過期來源版本及原回執。合成資料沒有跨教會、同名合併或逾時新送。
 
 2026-12-07 12:08 Asia/Taipei (UTC+08:00)｜M4 步驟 1 離線覆蓋原教會活動、服事、課程與個人受眾，服事和課程的同時段提醒保留各自原事件。候選 b3f153fab 的 Release 32 組 15,272 項通過，零失敗、零略過，phase 11 已發布讀回仍待。 全方案來源 fb96c6638，與重基後 b3f153fab 的差異只含線 A 文件及進度。具名 Calendar_MonthSourcesKeepAudienceAndSameSlotReminders 在 net48 與 net10.0 各執行一次，依 02 §4 篩選未列出或執行 CX-037 十案。Windows 匯出讀鎖兩案通過。 各合成清冊由單案擁有，沒有掛載正式連線與外部發送。同 Channel、原權威與 F4／F5 的部署驗證待補。
+
+2026-12-14 01:29 Asia/Taipei (UTC+08:00)｜本地檢查：AddLaneB 在核定 goodshepherd20 且有教會時鐘時註冊兩個 D365 writer。安全入口 CalendarCompositionTests 4／4 通過，缺 fence 時仍不註冊 F4，並由 writer 資料操作 fail closed。外部雙模型審查因供應商額度不足未完成，沒有記為通過。
+
+2026-12-14 01:35 Asia/Taipei (UTC+08:00)｜新增投影負向回歸：事件及封鎖日無 commit fence 時各回 Forbidden，Strict IOrganizationService 零呼叫。CalendarCompositionTests 4／4 與 D365CalendarWriterTests 5／5 均通過。外部雙模型審查因供應商額度不足未完成，沒有標記通過。

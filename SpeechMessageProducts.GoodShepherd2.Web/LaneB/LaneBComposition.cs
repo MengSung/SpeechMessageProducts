@@ -29,7 +29,7 @@ G2-1 的 D365 正式週列讀取與寫入由同一 scoped store 提供，限制�
 G2-1 經文 Reply D365 adapter 僅在固定 goodshepherd20 Host 註冊；每次資料操作先核對暫定 CR-B-011 的已發布 metadata gate，缺欄鍵或保留契約不符時於資料列 I/O 前 fail closed。
 G2-3 關懷頁票借同一部署金鑰環，保護當次頁面與原教會。固定 goodshepherd20 Host 先註冊 Care D365 adapters，再依實際來源、交易、收件權威、排程與傳輸依賴決定是否登記各自 F4 handler；未設定偵測門檻時不強迫啟動，部分或無效門檻則阻止錯誤組態啟動。所有候選操作仍先經 Published metadata gate，缺欄鍵、原小組或同交易 owner 即 fail closed，不代表資料列流程已接通。升級與自動結案 F4 僅在原事件來源、正式交易、排程器與兩個時鐘先到位時登記。未接正式來源的測試站只解析離線候選與 Core 規則。
 G2-4 固定 goodshepherd20 Host 可解析共用的 D365 adapter candidate；現行欄位／權威缺件時其操作於資料列 I/O 前拒絕。Greeting F4 只在 AddLaneB 呼叫時已由 Host 提供全部正式規劃、授權、原子額度及 F5 owner 才註冊，之後加入的 candidate 不得補足 readiness。
-G3-1 的 D365 viewer/read adapter 僅註冊於固定 goodshepherd20，缺原事件或受眾權威時拒絕查詢。事件及封鎖日投影只於同交易來源與時鐘齊備時註冊，並於資料讀寫前驗已發布結構。提醒與停課通知透過 F4 保存原工作鍵，只在同時提供正式工作來源、批次 store 與 F5 原事件 gateway 時註冊。G3-3 首次服務預設只在固定 goodshepherd20 註冊 D365 store，逐次驗 Published schema、教會範圍及既有列投影後原子建立缺列；最高人數、描述與原因仍由版次化內嵌 seed 保存。CandidatePlanner 借用教會時鐘。四項服事 F4 通知只在 goodshepherd20 且已有耐久原工作、送達及對帳權威時登記。原邀請 postback 另須正式名額、原邀請與回覆 owner 全部具備。G4-5 帳期狀態 writer 只以 CR-B-013【暫定】候選註冊於固定 goodshepherd20，資料列操作須先通過已發布 metadata gate；E0、測試字軌與正式帳務／共通發票權威未齊時 InvoiceHosting 不註冊 consumer。G5-4 啟動時驗證 ready 的固定監控來源。
+G3-1 的 D365 viewer/read adapter 與事件、封鎖日 writer 僅註冊於固定 goodshepherd20。缺原事件、受眾或同交易 commit fence 時 writer 仍可解析，但資料操作 fail closed；註冊與解析本身不代表授權或可寫，資料列操作仍先驗已發布結構。提醒與停課通知透過 F4 保存原工作鍵，只在同時提供正式工作來源、批次 store 與 F5 原事件 gateway 時註冊。G3-3 首次服務預設只在固定 goodshepherd20 註冊 D365 store，逐次驗 Published schema、教會範圍及既有列投影後原子建立缺列；最高人數、描述與原因仍由版次化內嵌 seed 保存。CandidatePlanner 借用教會時鐘。四項服事 F4 通知只在 goodshepherd20 且已有耐久原工作、送達及對帳權威時登記。原邀請 postback 另須正式名額、原邀請與回覆 owner 全部具備。G4-5 帳期狀態 writer 只以 CR-B-013【暫定】候選註冊於固定 goodshepherd20，資料列操作須先通過已發布 metadata gate；E0、測試字軌與正式帳務／共通發票權威未齊時 InvoiceHosting 不註冊 consumer。G5-4 啟動時驗證 ready 的固定監控來源。
 使用邊界與維護：此檔不從 request 選產品、組織、教會、Channel、角色或加好友 URL，不保存 Session、
 使用者、token、快取或背景工作。Options 是單一 Host 的公開部署快照；F4、LIFF actor、D365 lease、
 LINE client 與 QR stream 的生命週期各由既有共用 owner 負責，字型集合與 immutable Font 由 Host DI 唯一持有至停止；模板清冊唯讀，合成像素只在單次操作中建立並由呼叫端確定釋放。本組合入口不建立外部連線。
@@ -929,7 +929,7 @@ internal static class LaneBComposition
         });
     }
 
-    /// <summary>只在固定 goodshepherd20 註冊 viewer/read；具同交易來源條件時再接 D365 writer。</summary>
+    /// <summary>只在固定 goodshepherd20 註冊 Calendar viewer/read 與 D365 writer；缺正式同交易來源 fence 時 writer 仍解析得到，但其資料操作 fail closed。</summary>
     private static void AddCalendarAuthority(WebApplicationBuilder builder)
     {
         var services = builder.Services;
@@ -951,15 +951,14 @@ internal static class LaneBComposition
             provider.GetRequiredService<D365CalendarAuthority>());
         services.TryAddScoped<ICalendarReadAuthority>(provider =>
             provider.GetRequiredService<D365CalendarAuthority>());
-        if (services.Any(item => item.ServiceType == typeof(ICalendarProjectionCommitFence)) &&
-            services.Any(item => item.ServiceType == typeof(IChurchClock)))
+        if (services.Any(item => item.ServiceType == typeof(IChurchClock)))
         {
             services.TryAddScoped<ICalendarEventWriter>(provider => new D365CalendarEventWriter(
                 provider.GetRequiredService<IDataverseConnectionManager>(), provider.GetRequiredService<SchedulingOptions>(),
-                provider.GetRequiredService<IChurchClock>(), provider.GetRequiredService<ICalendarProjectionCommitFence>()));
+                provider.GetRequiredService<IChurchClock>(), provider.GetService<ICalendarProjectionCommitFence>()));
             services.TryAddScoped<IBlockedDateWriter>(provider => new D365BlockedDateWriter(
                 provider.GetRequiredService<IDataverseConnectionManager>(), provider.GetRequiredService<SchedulingOptions>(),
-                provider.GetRequiredService<ICalendarProjectionCommitFence>()));
+                provider.GetService<ICalendarProjectionCommitFence>()));
         }
     }
 
