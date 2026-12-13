@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：G2-3 關懷 LIFF 任務資料的固定部署 adapter，實作 ICareOperations，供 Host 組合根核准後註冊。
 主要功能與流程：由已驗 F6 主體取得現任帶領節點，經 F8 讀取授權，再讀同教會同指派的完整關懷任務。
-查詢前後核對帶領範圍，權威缺失拒絕，結構或資料異常拋出；結果寫入仍需交易內的撤權同步證明。
+查詢前後核對帶領範圍，權威缺失拒絕，結構或資料異常拋出；結果先驗更新權限，依原操作查回日誌，只有開放且同版的任務才交 Core 交易端重驗撤權。
 使用邊界與維護：AddLaneB 以 scoped 注入，僅保存服務與固定部署設定。同步 SDK 返回後由共用 helper
 歸還單次租約才繼續 F8 或發布，取消不遺棄連線，不快取主體、權限或候選。離線測試覆蓋權限缺失與全批拒絕。
 */
@@ -27,6 +27,7 @@ internal sealed class D365CareOperations : ICareOperations
     });
 
     private readonly IDataverseConnectionManager? manager;
+    private readonly CareTaskService? tasks;
     private readonly IAccessPolicy? access;
     private readonly IAccessGroupSource? groups;
     private readonly Func<CancellationToken, CareSchemaReadiness> readCapability;
@@ -36,13 +37,15 @@ internal sealed class D365CareOperations : ICareOperations
     /// <param name="deployment">Host 啟動時固定的產品與組織設定。</param>
     /// <param name="access">由 Host 提供每次重驗的 F8 決策。</param>
     /// <param name="groups">由伺服器讀取目前帶領牧養範圍，不接受前端節點。</param>
+    /// <param name="tasks">依當前服務範圍取得 Core 交易入口，缺少交易端時拒絕寫入。</param>
     public D365CareOperations(IDataverseConnectionManager manager, SchedulingOptions deployment,
-        IAccessPolicy? access = null, IAccessGroupSource? groups = null)
+        IAccessPolicy? access = null, IAccessGroupSource? groups = null, CareTaskService? tasks = null)
         : this(CreateCapabilityReader(manager, deployment), ValidateDeployment(deployment))
     {
         this.manager = manager;
         this.access = access;
         this.groups = groups;
+        this.tasks = tasks;
     }
 
     /// <summary>建立可注入離線 gate 的內部測試實例，不接受 actor 或資料列狀態。</summary>
@@ -68,9 +71,17 @@ internal sealed class D365CareOperations : ICareOperations
         if (actor.TenantId == Guid.Empty || actor.ContactId == Guid.Empty || maximumItems is < 1 or > 200)
             throw new ArgumentException("關懷任務讀取缺少有效 actor 或有界上限。", nameof(actor));
 
+        return await ReadAuthorizedAsync(actor, maximumItems, null, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>結果對帳限定原任務且必須具有更新權；讀取後再次確認帶領範圍，租約不跨非同步呼叫。</summary>
+    private async Task<IReadOnlyList<CareTaskSnapshot>?> ReadAuthorizedAsync(LiffActor actor, int maximumItems,
+        Guid? taskId, CancellationToken ct)
+    {
+        var operation = taskId.HasValue ? nameof(RecordResultAsync) : nameof(ReadAssignedAsync);
         if (manager is null || access is null || groups is null)
         {
-            ThrowIfUnavailable(nameof(ReadAssignedAsync), ct);
+            ThrowIfUnavailable(operation, ct);
             return null;
         }
 
@@ -86,7 +97,7 @@ internal sealed class D365CareOperations : ICareOperations
         }, ct);
         if (node == Guid.Empty) return null;
         var target = new DataScope(actor.TenantId, null, node);
-        var decision = await access.AuthorizeAsync(subject, "new_caretask", AccessOperation.Read, target, ct)
+        var decision = await access.AuthorizeAsync(subject, "new_caretask", taskId.HasValue ? AccessOperation.Update : AccessOperation.Read, target, ct)
             .ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         if (!decision.Allowed || decision.Scope is not (ScopeLevel.Group or ScopeLevel.Tenant)) return null;
@@ -96,24 +107,24 @@ internal sealed class D365CareOperations : ICareOperations
             var blockers = D365CareTaskTransactions.ReadPublishedReadiness(service);
             ct.ThrowIfCancellationRequested();
             if (blockers.Count != 0)
-                throw new D365CareOperationsUnavailableException(nameof(ReadAssignedAsync), blockers);
+                throw new D365CareOperationsUnavailableException(operation, blockers);
             D365CareDetectionSource.VerifyChurch(service, scope.ChurchId, ct);
-            var query = D365CareAssignedReader.Query(scope, actor.ContactId, maximumItems);
+            var query = D365CareAssignedReader.Query(scope, actor.ContactId, maximumItems, taskId);
             var rows = service.RetrieveMultiple(query);
             ct.ThrowIfCancellationRequested();
             var current = groups.Read(service, subject, ct);
             if (current is null || current.MemberNodeId != node || current.ContactId != subject.ContactId ||
                 current.TenantId != subject.TenantId || current.Product != subject.Product) return null;
-            return D365CareAssignedReader.Project(rows, scope, actor.ContactId, node, maximumItems, ct);
+            return D365CareAssignedReader.Project(rows, scope, actor.ContactId, node, maximumItems, ct, taskId);
         }, ct);
     }
 
-    /// <summary>檢查結構及交易 owner 缺口後拒絕結果提交，避免以呼叫端快照授權或造成不明結果。</summary>
+    /// <summary>從原任務重建角色並先按原操作對帳，只有同版開放任務允許交交易端重驗。</summary>
     /// <param name="actor">F6 驗證後的本次操作者。</param>
     /// <param name="decision">封閉結果碼、正式任務、版次及由伺服器產生的原操作鍵。</param>
     /// <param name="ct">原 HTTP 取消訊號。</param>
-    /// <returns>權威與 CAS owner 核定前不回成功、拒絕或版本衝突等未證實結果。</returns>
-    public Task<CareOperationResult> RecordResultAsync(LiffActor actor, CareOperationDecision decision, CancellationToken ct)
+    /// <returns>同一操作已確認才回成功，版本變動及無權分別回傳。</returns>
+    public async Task<CareOperationResult> RecordResultAsync(LiffActor actor, CareOperationDecision decision, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (actor.TenantId == Guid.Empty || actor.ContactId == Guid.Empty || decision.TaskId == Guid.Empty ||
@@ -121,8 +132,36 @@ internal sealed class D365CareOperations : ICareOperations
             decision.Code is < CareResultCode.Contacted or > CareResultCode.Other)
             throw new ArgumentException("關懷結果指令缺少正式識別或封閉結果碼。", nameof(decision));
 
-        ThrowIfUnavailable(nameof(RecordResultAsync), ct);
-        throw new InvalidOperationException("關懷結果目前無法取得權威交易結果。");
+        if (tasks is null || manager is null)
+        {
+            ThrowIfUnavailable(nameof(RecordResultAsync), ct);
+            return CareOperationResult.Unknown;
+        }
+        var rows = await ReadAuthorizedAsync(actor, 1, decision.TaskId, ct).ConfigureAwait(false);
+        if (rows is not { Count: 1 }) return CareOperationResult.Forbidden;
+        var task = rows[0];
+        var worker = new CareWorker(task.Key.Scope, task.GroupId, actor.ContactId,
+            D365CareTaskTransactions.GetAssigneeRole(task));
+        if (task.Version != decision.Version || task.Status is CareTaskStatus.Closed or CareTaskStatus.AutoClosed)
+        {
+            // 只在唯讀對帳時帶回原版次，不能用前端提供的舊版次建立新交易。
+            var logId = D365CareTransactionCandidates.CreateCareLogId(task.Id, decision.OperationId);
+            var command = new CareResultWrite(task with { Version = decision.Version }, worker, logId,
+                decision.Code, decision.Close, task.OpenedAtUtc) { OperationId = decision.OperationId };
+            var candidate = new D365CareResultCandidate(command, decision.OperationId);
+            var matched = GoodShepherd2SchedulingCrmLease.Execute(manager, OrganizationId,
+                service => D365CareTaskTransactions.HasMatchingReceipt(service, candidate), ct);
+            return matched ? CareOperationResult.RecordedOrExisting : CareOperationResult.VersionConflict;
+        }
+        var result = await tasks.RecordResultAsync(task, worker, decision.OperationId, decision.Code,
+            decision.Close, ct).ConfigureAwait(false);
+        return result switch
+        {
+            CareMutationResult.Applied or CareMutationResult.AlreadyApplied => CareOperationResult.RecordedOrExisting,
+            CareMutationResult.RetryRequired => CareOperationResult.VersionConflict,
+            CareMutationResult.NoChange => CareOperationResult.Forbidden,
+            _ => CareOperationResult.Unknown
+        };
     }
 
     /// <summary>執行唯讀發布結構 gate；形狀通過仍須由固定權威缺口阻止資料列 I/O。</summary>

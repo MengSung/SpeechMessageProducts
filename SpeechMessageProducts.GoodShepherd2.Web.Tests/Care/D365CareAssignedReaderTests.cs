@@ -114,8 +114,28 @@ public sealed class D365CareAssignedReaderTests
         }
     }
 
+    /// <summary>清單不顯示已結案列；指定原任務的重送對帳才可讀同一筆終態，禁止跨任務使用。</summary>
+    [Fact]
+    public void Read_ClosedTask_OnlyForRequestedIdentity()
+    {
+        var row = Row();
+        row["new_taskstatus"] = new OptionSetValue((int)CareTaskStatus.Closed);
+        row.Attributes.Remove("new_dueon");
+        var rows = new EntityCollection { Entities = { row } };
+        var result = D365CareAssignedReader.Project(rows, scope, leader, node, 1, default, row.Id);
+        Assert.Equal(CareTaskStatus.Closed, Assert.Single(result!).Status);
+        Assert.Throws<InvalidOperationException>(() =>
+            D365CareAssignedReader.Project(rows, scope, leader, node, 1, default, Guid.NewGuid()));
+        var query = D365CareAssignedReader.Query(scope, leader, 1, row.Id);
+        Assert.Equal(row.Id, query.Criteria.Conditions.Single(c => c.AttributeName == "new_caretaskid").Values.Single());
+        Assert.DoesNotContain(query.Criteria.Conditions, c => c.AttributeName == "new_taskstatus");
+    }
+
     /// <summary>以正式 Core 鍵及獨立的 List、牧養節點建立單筆可變的合成 SDK 回應。</summary>
-    private Entity Row()
+    private Entity Row() => CreateRow(scope, leader, node, group);
+
+    /// <summary>供交易入口測試以同一組正式範圍建立獨立任務列，不共享實體參考。</summary>
+    internal static Entity CreateRow(AttendanceScope scope, Guid leader, Guid node, Guid group)
     {
         var key = new CareTaskKey(scope, Guid.NewGuid(), CareTaskReason.ConsecutiveAbsences, new DateTime(2025, 12, 28));
         var row = new Entity("new_caretask", key.GetTaskId())

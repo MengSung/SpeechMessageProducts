@@ -1,6 +1,6 @@
 /*
 檔案整體說明
-目的與定位：G2-3 在 F6 與 F8 核對後讀取受指派者的開放關懷任務，供 LIFF 清單使用。
+目的與定位：G2-3 在 F6 與 F8 核對後讀取受指派者的開放任務及原操作指定的單筆終態，供 LIFF 清單與重送對帳使用。
 主要功能與流程：以教會、本人與狀態限制單次查詢，外部聯結保留已失效關係的原任務，核對原節點、
 現任名單與帶領者後才將完整集合轉成值快照。缺少權威回拒絕，截斷、鍵衝突與版次異常則拋出固定錯誤。
 使用邊界與維護：服務與同步租約由呼叫端持有，最多讀取 201 列，SDK 返回後及每筆檢查取消。
@@ -18,7 +18,7 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Care;
 internal static class D365CareAssignedReader
 {
     /// <summary>依正式指派取全量有界清單。外部聯結的有效條件只放在 LinkCriteria，避免隱去失效任務。</summary>
-    internal static QueryExpression Query(AttendanceScope scope, Guid assignee, int limit)
+    internal static QueryExpression Query(AttendanceScope scope, Guid assignee, int limit, Guid? taskId = null)
     {
         var query = new QueryExpression("new_caretask")
         {
@@ -30,8 +30,11 @@ internal static class D365CareAssignedReader
         query.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
         query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, scope.ChurchId);
         query.Criteria.AddCondition("new_assigneecontactid", ConditionOperator.Equal, assignee);
-        query.Criteria.AddCondition("new_taskstatus", ConditionOperator.In, (int)CareTaskStatus.Pending,
-            (int)CareTaskStatus.InProgress, (int)CareTaskStatus.Escalated);
+        if (taskId.HasValue)
+            query.Criteria.AddCondition("new_caretaskid", ConditionOperator.Equal, taskId.Value);
+        else
+            query.Criteria.AddCondition("new_taskstatus", ConditionOperator.In, (int)CareTaskStatus.Pending,
+                (int)CareTaskStatus.InProgress, (int)CareTaskStatus.Escalated);
         query.AddOrder("new_dueon", OrderType.Ascending);
         query.AddOrder("new_caretaskid", OrderType.Ascending);
         var person = query.AddLink("contact", "new_contactid", "contactid", JoinOperator.LeftOuter);
@@ -64,7 +67,7 @@ internal static class D365CareAssignedReader
 
     /// <summary>所有列核對成功才發布唯讀快照；無法確立本人當下帶領權限時，拒絕整批。</summary>
     internal static IReadOnlyList<CareTaskSnapshot>? Project(EntityCollection rows, AttendanceScope scope,
-        Guid assignee, Guid leaderNode, int limit, CancellationToken ct)
+        Guid assignee, Guid leaderNode, int limit, CancellationToken ct, Guid? taskId = null)
     {
         ct.ThrowIfCancellationRequested();
         if (rows is null || rows.MoreRecords || rows.Entities.Count > limit || limit is < 1 or > 200)
@@ -74,14 +77,16 @@ internal static class D365CareAssignedReader
         foreach (var row in rows.Entities)
         {
             ct.ThrowIfCancellationRequested();
-            if (row is not { LogicalName: "new_caretask" } || !ids.Add(row.Id) ||
+            if (row is not { LogicalName: "new_caretask" } || !ids.Add(row.Id) || taskId.HasValue && row.Id != taskId ||
                 row.GetAttributeValue<OptionSetValue>("statecode") is not { Value: 0 } ||
                 row.GetAttributeValue<long?>("versionnumber") is not long version || version <= 0 ||
                 row.RowVersion is not null && row.RowVersion != version.ToString(CultureInfo.InvariantCulture) ||
                 row.GetAttributeValue<OptionSetValue>("new_reason") is not { Value: >= 100000000 and <= 100000003 } reason ||
-                row.GetAttributeValue<OptionSetValue>("new_taskstatus") is not { Value: 100000000 or 100000001 or 100000003 } status ||
+                row.GetAttributeValue<OptionSetValue>("new_taskstatus") is not { Value: >= 100000000 and <= 100000004 } status ||
                 row.GetAttributeValue<int?>("new_escalationlevel") is not (>= 0 and <= 2))
                 throw Invalid();
+            var closed = status.Value is (int)CareTaskStatus.Closed or (int)CareTaskStatus.AutoClosed;
+            if (closed && !taskId.HasValue) throw Invalid();
             var level = (CareEscalationLevel)row.GetAttributeValue<int>("new_escalationlevel");
             if (Lookup(row, "new_tenantid", "account") != scope.ChurchId ||
                 Lookup(row, "new_assigneecontactid", "contact") != assignee ||
@@ -98,7 +103,7 @@ internal static class D365CareAssignedReader
             var opened = Utc(row, "createdon") ?? throw Invalid();
             var due = Utc(row, "new_dueon");
             if (key.GetStorageWeek() != week || key.GetTaskId() != row.Id ||
-                (level == CareEscalationLevel.Pastor ? due.HasValue : !due.HasValue || due <= opened) ||
+                (level == CareEscalationLevel.Pastor ? due.HasValue : !closed && (!due.HasValue || due <= opened)) ||
                 level == CareEscalationLevel.Group && status.Value == (int)CareTaskStatus.Escalated)
                 throw Invalid();
             tasks.Add(new CareTaskSnapshot(row.Id, key, group, assignee, (CareTaskStatus)status.Value,
