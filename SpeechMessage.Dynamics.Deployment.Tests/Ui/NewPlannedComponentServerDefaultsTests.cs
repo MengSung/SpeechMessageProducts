@@ -10,7 +10,7 @@ phase 10 日期、整數、鍵、局部選項及雙端查閱以 goodshepherd20 G
 G3 以本輪清單將參照重綁到核定新表上的 Contact 與 Account 查閱、UserLocal 日期時間、整數及 Active 鍵，
 驗證日期行為與格式各自不漂移、雙來源衍生欄正式 ID 一致，以及 DateOnly 只接受有實測參照的固定補值。
 一般文字沿用 FS 實測形狀，依 G3 寫前候選重播可選說明與必填事件鍵，故障注入錯誤的儲存長度及欄序。
-局部選項則重播同版數值、LCID 和名稱衍生欄，單一標籤或衍生欄漂移必須由完整比較拒絕。
+局部選項則重播同版數值、LCID 和名稱衍生欄，含 CX-034 新表選項根與巢狀 LCID 的區分，單一標籤或衍生欄漂移必須由完整比較拒絕。
 多行文字以 CX-026 同輪的 Memo 雙來源核對 TextArea、空 SourceType、稽核及儲存長度。
 保護契約：完整保留候選的非空功能值，固定預設必須逐項符合型別和值；標籤文字、LCID、
 正式身份與使用者語系副本一致。未知節點、錯 root、日期逆序、空身份、舊候選及取消均拒絕。
@@ -193,17 +193,20 @@ public sealed class NewPlannedComponentServerDefaultsTests
     [InlineData("new_paymentintent", "new_trialsubmissionstage", false)]
     [InlineData("new_calendarevent", "new_ismandatory", true)]
     [InlineData("new_calendarevent", "new_audience", true)]
+    [InlineData("new_f12reservation", "new_status", false)]
+    [InlineData("new_f12roundgrant", "new_purpose", false)]
     public void ScopedChoiceAndDerivedName_CompareCompleteMetadata(string entity, string field, bool g3)
     {
         var repository = DeploymentCli.FindRepositoryRoot();
         var trialStage = entity == G1SecondBatch.PaymentIntent;
-        var definition = g3 ? SchemaFiles.LoadG3ProductPhase(repository) : null;
+        var changeOrder = entity.StartsWith("new_f12", StringComparison.Ordinal) ? F12ReservationSchema.ChangeOrder() : null;
+        var definition = g3 ? SchemaFiles.LoadG3ProductPhase(repository) : changeOrder;
         var spec = definition?.Entities.Single(item => item.LogicalName == entity).Fields.Single(item => item.LogicalName == field)
             ?? (trialStage
                 ? G1SecondBatch.ExtendTrialStage(SchemaFiles.LoadG1SecondBatch(repository)).Entities
                     .Single(item => item.LogicalName == entity).Fields.Single(item => item.LogicalName == field)
                 : G2Field(entity, field));
-        var audit = trialStage || g3;
+        var audit = trialStage || g3 || changeOrder is not null;
         var wire = G2Reference("new_intentstatus");
         var id = ReplaceG2FieldIdentity(wire, entity, spec);
         wire[".IsAuditEnabled.Value"] = new("System.Boolean", audit);
@@ -223,8 +226,14 @@ public sealed class NewPlannedComponentServerDefaultsTests
         wire[".OptionSet.DisplayName.LocalizedLabels[lcid:1028].Label"] = wire[".OptionSet.DisplayName.UserLocalizedLabel.Label"] = new("System.String", spec.DisplayName);
         var child = G2Reference("new_intentstatusname");
         var column = (int)wire[".ColumnNumber"].Value!;
-        var delta = new UiMetadataPublicationGuard.SchemaDelta(g2ProductPhase: !trialStage && !g3, g1TrialStage: trialStage,
-            g3Definition: definition);
+        var delta = changeOrder is null
+            ? new UiMetadataPublicationGuard.SchemaDelta(g2ProductPhase: !trialStage && !g3, g1TrialStage: trialStage,
+                g3Definition: definition)
+            : new UiMetadataPublicationGuard.SchemaDelta(changeOrderDefinitions: [changeOrder], changeOrderBefore: new SchemaSnapshot
+            {
+                Organization = changeOrder.Organization!, OrganizationId = changeOrder.OrganizationId!.Value,
+                LanguageCode = 1028, Entities = []
+            });
         delta.Add(delta.CaptureAttribute(entity, BaselineNodeReplayProbe.Candidate(spec, audit, 1028), CancellationToken.None), id);
         if (g3) Assert.True(Assert.Single(delta.Additions).IsG3WireReference);
         var baseline = G2Baseline(entity, column - 1);

@@ -5,6 +5,7 @@ CR-A-008 試用欄、CX-026 欄鍵、CR-A-011 固定 G3 擴充欄、共用變更
 由 UiMetadataPublicationGuard 在確認 baseline 不含正式 root、並綁定本輪 SDK 回應 ID 後呼叫。
 主要功能與流程：完整保留寫前純值候選，僅對明列欄位、鍵與固定成員產生預期；管理屬性、
 空說明、實體名、文字欄儲存長度及選項標籤均由候選與固定型別規則推導，不列舉 actual。
+合批選項的身分只取候選集合的直屬選項，巢狀標籤另依 LCID 與原文字逐值核對。
 信任邊界：Label、OptionSet 的非空正式 GUID、ColumnNumber 及時間只是服務端配置的
 輔助身份／序號／時間收據，不授權任何功能設定。使用者語系副本必須與寫前同 LCID、
 同文案的正式標籤同 ID；job 僅可在本鍵 root 下為 asyncoperation 的空 Name／RowVersion／
@@ -462,9 +463,11 @@ internal static class NewPlannedComponentServerDefaults
             Fixed(".OptionSet.MetadataId", new(typeof(Guid).FullName!, GuidValue(actual, root + ".OptionSet.MetadataId")));
             Fixed(".OptionSet.Name", Text((sequentialColumn ? entity : "new_" + entity) + "_" + name));
             // 通用清冊可宣告非連號選項。只從寫前候選取根，不從 actual 擷取值、數量或標籤。
+            // 語系列也以右括號結尾，第一個閉括號必須就是路徑結尾，才是選項本身。
+            const string optionPrefix = ".OptionSet.Options[option:";
             var roots = changeOrderNewTable
-                ? candidate.Keys.Where(path => path.StartsWith(".OptionSet.Options[option:", StringComparison.Ordinal) &&
-                    path.EndsWith(']')).ToArray()
+                ? candidate.Keys.Where(path => path.StartsWith(optionPrefix, StringComparison.Ordinal) &&
+                    path.IndexOf(']', optionPrefix.Length) == path.Length - 1).ToArray()
                 : Enumerable.Range(100000000, count).Select(number => ".OptionSet.Options[option:" +
                     number.ToString(CultureInfo.InvariantCulture) + "]").ToArray();
             if (roots.Length != count) throw Invalid();
