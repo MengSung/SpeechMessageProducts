@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：保存 G3-1 D365 日曆持久層所需的結構候選，讓離線組合及 schema review 能明確辨識目前 Phase 11 結構尚未涵蓋的交易資料。
-主要功能與流程：以不可變候選列出事件來源 GUID String(36)、來源版次 String(19) 與本人欄、無法服事日來源欄，以及 F4 提醒批次保留與 F5 對帳所需的批次實體和唯一鍵。呼叫端提供已發布實體、欄位與鍵的唯讀快照，本類逐項比對並回傳缺項，不產生 SDK request、不建立資料列，也不推定候選已核定或已發布。
+主要功能與流程：以不可變候選列出事件來源 GUID String(36)、來源版次 String(19) 與本人欄、無法服事日來源欄及單欄唯一鍵，以及 F4 提醒批次保留與 F5 對帳所需的批次實體和唯一鍵。呼叫端提供已發布實體、欄位與鍵的唯讀快照，本類逐項比對並回傳缺項，不產生 SDK request、不建立資料列，也不推定候選已核定或已發布。
 使用邊界與維護：此候選只供離線準備及條件式接線守門。事件鍵仍沿用 new_eventkey，資料列併發仍須以已啟用的 D365 RowVersion CAS，必要 alternate key 也須為 Active；投影需要來源版本與關聯，排程另須完整批次持久欄鍵。組織、教會、本人和權限仍由各正式 authority 驗證，不能由候選結構授權。
 資源與驗證：所有輸入均為呼叫端持有的快照，不保存連線、租約、身份或共享狀態。合成測試以目前 Phase 11 欄鍵建立 fixture，逐項驗證缺項及完整候選通過條件；它不代表 D365 metadata 實機讀回。
 */
@@ -34,6 +34,8 @@ internal static class D365CalendarSchemaCandidate
     // 既有鍵沿 goodshepherd20 已發布 SDK 欄序，不能用 schema 清單的宣告順序覆蓋。
     private static readonly D365CalendarAlternateKeyShape EventKey = new("new_ak_calendarevent",
         Array.AsReadOnly(new[] { "new_eventkey", "new_tenantid" }), true);
+    private static readonly D365CalendarAlternateKeyShape BlockedDateKey = new("new_ak_blockeddate",
+        Array.AsReadOnly(new[] { "new_blockeddatekey" }), true);
     private static readonly D365CalendarAlternateKeyShape ReminderKey = new("new_ak_eventreminder",
         Array.AsReadOnly(new[] { "new_reminderkey" }), true);
 
@@ -65,14 +67,16 @@ internal static class D365CalendarSchemaCandidate
             ["new_enddate"] = "DateTime",
             ["new_sourcekind"] = "Picklist",
             ["new_sourceid"] = "String",
-            ["new_sourceversion"] = "String"
+            ["new_sourceversion"] = "String",
+            ["new_blockeddatekey"] = "String"
         };
 
     private static readonly IReadOnlyDictionary<string, int> RequiredSourceStringLengths =
         new Dictionary<string, int>(StringComparer.Ordinal)
         {
             ["new_sourceid"] = 36,
-            ["new_sourceversion"] = 19
+            ["new_sourceversion"] = 19,
+            ["new_blockeddatekey"] = 64
         };
 
     private static readonly IReadOnlyDictionary<string, string> RequiredReminderAttributes =
@@ -122,13 +126,13 @@ internal static class D365CalendarSchemaCandidate
     {
         var missing = new List<string>();
         CheckEntity("new_calendarevent", RequiredCalendarEventAttributes, EventKey, published, missing);
-        CheckEntity("new_blockeddate", RequiredBlockedDateAttributes, null, published, missing);
+        CheckEntity("new_blockeddate", RequiredBlockedDateAttributes, BlockedDateKey, published, missing);
         return Array.AsReadOnly(missing.OrderBy(item => item, StringComparer.Ordinal).ToArray());
     }
 
     /// <summary>比較單一實體欄位型別與 alternate-key 欄位組合，不接受只同名但形狀不同的 metadata。</summary>
     private static void CheckEntity(string logicalName, IReadOnlyDictionary<string, string> requiredAttributes,
-        D365CalendarAlternateKeyShape? requiredKey, IReadOnlyDictionary<string, D365CalendarEntityShape> published,
+        D365CalendarAlternateKeyShape requiredKey, IReadOnlyDictionary<string, D365CalendarEntityShape> published,
         List<string> missing)
     {
         if (!published.TryGetValue(logicalName, out var entity) || entity.LogicalName != logicalName)
@@ -156,7 +160,6 @@ internal static class D365CalendarSchemaCandidate
         if (!entity.SupportsOptimisticConcurrency)
             missing.Add($"{logicalName}:rowversion");
 
-        if (requiredKey is null) return;
         var key = entity.Keys.SingleOrDefault(candidate => candidate.LogicalName == requiredKey.LogicalName);
         if (key is null)
         {

@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：G3-1 D365 寫入 adapter 的已發布結構前置守門，供行事曆事件、無法服事日及提醒持久化能力共用。
 主要功能與流程：在任何資料列 Retrieve、Create、Update 或 ExecuteTransaction 前，逐表以 RetrieveAsIfPublished=false
-讀取 `new_calendarevent`、`new_blockeddate`、`new_eventreminder` 與暫定 `new_reminderdispatch` metadata，轉成呼叫區域形狀並檢查主鍵、欄位型別、UserLocal／DateOnly 行為、RowVersion、Active alternate key 及精確鍵欄序。SDK 實體回應未附指定鍵時，按邏輯名稱補讀該已發布鍵。缺表、缺欄、欄型、行為、並行能力或索引狀態不符時固定拒絕。
+讀取 `new_calendarevent`、`new_blockeddate`、`new_eventreminder` 與暫定 `new_reminderdispatch` metadata，轉成呼叫區域形狀並檢查主鍵、欄位型別、封鎖日鍵必填、UserLocal／DateOnly 行為、RowVersion、Active alternate key 及精確鍵欄序。SDK 實體回應未附指定鍵時，按邏輯名稱補讀該已發布鍵。缺表、缺欄、欄型、行為、並行能力或索引狀態不符時固定拒絕。
 使用邊界與維護：本檔只讀 metadata，不保存組織、教會、Contact、連線、授權結果或 schema cache；固定 goodshepherd20 身分由外層單次 CRM lease 先以 WhoAmI 核對。metadata 通過僅代表資料形狀具備，呼叫端仍須在正式交易 owner 內重驗來源、教會、本人、受眾、來源版次與列版次。投影只讀前兩表，完整派送檢查涵蓋四表。
 資源與驗證：同步 SDK metadata 呼叫必須在同一短期 lease 內完成並排空；lease 的 fault、Dispose 與 manager 所有權由呼叫端負責。本檔不建立工作、計時器、快取或背景執行。合成 SDK 測試注入缺欄、錯型、錯鍵、未啟用鍵及取消，斷言不發出任何資料列請求；測試不代表 goodshepherd20 新鮮讀回。
 */
@@ -91,7 +91,13 @@ internal static class D365CalendarWriteCapability
         CheckLookup(metadataByEntity.GetValueOrDefault("new_calendarevent"), "new_contactid", "contact", missing);
         CheckLookup(metadataByEntity.GetValueOrDefault("new_eventreminder"), "new_eventid", "new_calendarevent", missing);
         CheckLookup(metadataByEntity.GetValueOrDefault("new_eventreminder"), "new_contactid", "contact", missing);
-        CheckLookup(metadataByEntity.GetValueOrDefault("new_blockeddate"), "new_contactid", "contact", missing);
+        if (metadataByEntity.TryGetValue("new_blockeddate", out var blockedDate))
+        {
+            CheckLookup(blockedDate, "new_contactid", "contact", missing);
+            var key = blockedDate.Attributes?.SingleOrDefault(attribute => attribute.LogicalName == "new_blockeddatekey");
+            if (key?.RequiredLevel?.Value is not (AttributeRequiredLevel.ApplicationRequired or AttributeRequiredLevel.SystemRequired))
+                missing.Add("new_blockeddate.new_blockeddatekey:required");
+        }
         CheckLookup(metadataByEntity.GetValueOrDefault("new_reminderdispatch"), "new_contactid", "contact", missing);
         CheckDateBehavior(metadataByEntity.GetValueOrDefault("new_calendarevent"), "new_starton", "UserLocal", missing);
         CheckDateBehavior(metadataByEntity.GetValueOrDefault("new_calendarevent"), "new_endon", "UserLocal", missing);
@@ -139,6 +145,7 @@ internal static class D365CalendarWriteCapability
         var required = table switch
         {
             "new_calendarevent" => "new_ak_calendarevent",
+            "new_blockeddate" => "new_ak_blockeddate",
             "new_eventreminder" => "new_ak_eventreminder",
             "new_reminderdispatch" => "new_ak_reminderdispatch",
             _ => null

@@ -1,6 +1,6 @@
 /*
 檔案整體說明
-目的與定位：G3-1 把經同交易證明的事件與封鎖日寫進 D365，沿原鍵和原生 RowVersion 防重及控制併行。
+目的與定位：G3-1 把經同交易證明的事件與封鎖日寫進 D365，核對主鍵、替代鍵和原生 RowVersion 防重及控制併行。
 主要功能與流程：核對來源、範圍及候選欄位，查至多二列，辨別舊版、原事件重送或內容衝突。新增用正式唯一鍵，
 更新用 IfRowVersionMatches。由各來源權威把提交時撤權與來源版次條件放進同一 ExecuteTransactionRequest。
 寫入後依原鍵讀回完整內容。只有正式交易故障指向投影請求時才分類重複鍵或 CAS 衝突；來源拒絕或傳輸未知保留原例外。
@@ -38,6 +38,7 @@ internal static class D365CalendarProjection
     private const string SourceId = "new_sourceid";
     private const string Version = "new_sourceversion";
     private const string State = "statecode";
+    private const string BlockKey = "new_blockeddatekey";
     private const string EventKey = "new_eventkey";
     private const string EventTable = "new_calendarevent";
     private const string BlockTable = "new_blockeddate";
@@ -100,6 +101,8 @@ internal static class D365CalendarProjection
             return new(CalendarWriteOutcome.Forbidden);
 
         var candidate = SourceRow(BlockTable, change.GetBlockedDateId(), change.Scope, change.Source, change.SourceVersion);
+        // CR-A-012 沿原組織、教會、同工及來源產生的固定主鍵，改期、撤除與重送均不換鍵。
+        candidate[BlockKey] = candidate.Id.ToString("D");
         candidate["new_name"] = "服事日期限制";
         candidate[Contact] = new EntityReference("contact", change.Scope.ContactId);
         candidate["new_startdate"] = change.StartsOn.ToDateTime();
@@ -107,12 +110,12 @@ internal static class D365CalendarProjection
         candidate[State] = new OptionSetValue(change.Active ? Active : Inactive);
         candidate["statuscode"] = new OptionSetValue(change.Active ? 1 : 2);
         return Apply(sdk, candidate, change.Scope.ChurchId, change.SourceVersion, change.ExpectedRowVersion,
-            fence, null, ct);
+            fence, BlockKey, ct);
     }
 
     /// <summary>以原鍵決定 Create 或版本條件 Update。權威條件及投影共用同一 Dataverse 原子交易。</summary>
     private static CalendarWriteReceipt Apply(IOrganizationService sdk, Entity candidate, Guid church,
-        long sourceVersion, long? expectedRowVersion, IReadOnlyList<OrganizationRequest> fence, string? alternateField,
+        long sourceVersion, long? expectedRowVersion, IReadOnlyList<OrganizationRequest> fence, string alternateField,
         CancellationToken ct)
     {
         var prior = Read(sdk, candidate, church, alternateField, ct);
@@ -121,7 +124,7 @@ internal static class D365CalendarProjection
             if (!Same(prior, candidate, Tenant, SourceKind, SourceId) ||
                 !Same(prior, candidate, Contact))
                 return new(CalendarWriteOutcome.Forbidden);
-            if (prior.Id != candidate.Id || alternateField is not null && !Same(prior, candidate, alternateField))
+            if (prior.Id != candidate.Id || !Same(prior, candidate, alternateField))
                 return new(CalendarWriteOutcome.PayloadConflict);
             long priorSource = ReadSourceVersion(prior);
             long priorVersion = ReadRowVersion(prior);
@@ -174,8 +177,8 @@ internal static class D365CalendarProjection
         return new(CalendarWriteOutcome.Applied, confirmed.Id, ReadRowVersion(confirmed));
     }
 
-    /// <summary>事件同時查正式鍵與伺服器產生的主鍵。封鎖日只查正式主鍵，停用墓碑同樣可被讀回。</summary>
-    private static Entity? Read(IOrganizationService sdk, Entity candidate, Guid church, string? alternateField, CancellationToken ct)
+    /// <summary>事件與封鎖日同時查替代鍵與伺服器產生的主鍵，停用墓碑同樣可被讀回。</summary>
+    private static Entity? Read(IOrganizationService sdk, Entity candidate, Guid church, string alternateField, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         string idField = candidate.LogicalName + "id";
@@ -184,8 +187,7 @@ internal static class D365CalendarProjection
         query.Criteria.AddCondition(Tenant, ConditionOperator.Equal, church);
         var keys = new FilterExpression(LogicalOperator.Or);
         keys.AddCondition(idField, ConditionOperator.Equal, candidate.Id);
-        if (alternateField is not null)
-            keys.AddCondition(alternateField, ConditionOperator.Equal, candidate[alternateField]);
+        keys.AddCondition(alternateField, ConditionOperator.Equal, candidate[alternateField]);
         query.Criteria.AddFilter(keys);
         var result = sdk.RetrieveMultiple(query);
         ct.ThrowIfCancellationRequested();

@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：驗證 G3-1 D365 schema 候選只比較離線 metadata，並在正式來源版本、提醒批次保留或資料庫鍵不完整時 fail closed。
-主要功能與流程：以合成的 Phase 11 三表結構重播現有欄位，再逐項加入候選欄位與 key；檢查缺項、來源 GUID String(36)、版次 String(19) 長度、型別及 key 欄位組合差異，最後確認完整候選只回空缺項清單。
+主要功能與流程：以合成的 Phase 11 三表結構重播現有欄位，再逐項加入候選欄位與 key；檢查封鎖日單欄鍵、缺項、來源 GUID String(36)、版次 String(19) 長度、型別及 key 欄位組合差異，最後確認完整候選只回空缺項清單。
 使用邊界與維護：測試不建立 D365 連線、不呼叫 LINE、不執行寫入，也不代表候選已獲核定或正式發布。欄位清單須與核定 G3-1 事件來源、RowVersion CAS 與 F4/F5 原批次對帳契約同步。
 資源與驗證：所有資料為測試方法區域內的唯讀合成字典，無長生命週期 owner 或外部資源。決定性斷言確認未完成結構不能被誤判為可用，且完整結構需同時匹配欄位型別及 alternate-key 欄位組合。
 */
@@ -105,6 +105,24 @@ public sealed class D365CalendarSchemaCandidateTests
         Assert.Contains("new_calendarevent:rowversion", missing);
     }
 
+    /// <summary>即使原生主鍵可用，封鎖日替代鍵未啟用、欄位錯誤或長度漂移都須拒絕。</summary>
+    [Fact]
+    public void BlockedDate_RequiresExactActiveKeyAndLength()
+    {
+        var shape = CompleteCandidateShape();
+        var blocked = shape["new_blockeddate"];
+        shape["new_blockeddate"] = blocked with
+        {
+            Keys = [new D365CalendarAlternateKeyShape("new_ak_blockeddate", ["new_sourceid"], false)],
+            StringLengths = new Dictionary<string, int>(blocked.StringLengths!) { ["new_blockeddatekey"] = 65 }
+        };
+
+        var missing = D365CalendarSchemaCandidate.FindProjectionGaps(shape);
+        Assert.Contains("new_blockeddate.new_blockeddatekey:length:64", missing);
+        Assert.Contains("new_blockeddate.new_ak_blockeddate:key-not-active", missing);
+        Assert.Contains("new_blockeddate.new_ak_blockeddate:key-attributes", missing);
+    }
+
     /// <summary>候選具備所有欄位及既有／新增鍵時才回空，該結果僅代表 shape match。</summary>
     [Fact]
     public void Candidate_CompleteSyntheticShapeHasNoMissingItems()
@@ -155,8 +173,8 @@ public sealed class D365CalendarSchemaCandidateTests
             {
                 ["new_tenantid"] = "Lookup", ["new_contactid"] = "Lookup", ["new_startdate"] = "DateTime",
                 ["new_enddate"] = "DateTime", ["new_sourcekind"] = "Picklist", ["new_sourceid"] = "String",
-                ["new_sourceversion"] = "String"
-            }) with
+                ["new_sourceversion"] = "String", ["new_blockeddatekey"] = "String"
+            }, new D365CalendarAlternateKeyShape("new_ak_blockeddate", ["new_blockeddatekey"], true)) with
             {
                 StringLengths = SourceStringLengths()
             },
@@ -183,6 +201,7 @@ public sealed class D365CalendarSchemaCandidateTests
     private static Dictionary<string, int> SourceStringLengths() => new(StringComparer.Ordinal)
     {
         ["new_sourceid"] = 36,
-        ["new_sourceversion"] = 19
+        ["new_sourceversion"] = 19,
+        ["new_blockeddatekey"] = 64
     };
 }
