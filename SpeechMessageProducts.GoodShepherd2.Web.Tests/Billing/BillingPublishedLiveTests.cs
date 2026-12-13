@@ -1,8 +1,8 @@
 /*
 檔案整體說明
 目的與定位：G4-1 在 goodshepherd20 以 F12 g201 的建立回執核對測試教會，再以產品資料端逐項檢驗已發布欄鍵。
-主要流程：讀取系統檢視的定義並核對篩選、欄序及排序，避免未知扣款因檢視異動而漏列。全程只讀組態、
-教會旗標、結構及檢視定義，無須取出付款資料或連銀行。
+主要流程：讀取系統檢視的定義並核對篩選、欄序及排序，避免未知扣款因檢視異動而漏列。唯讀案例只驗結構與檢視。
+獨立寫入案例以隨機方案識別空白遠期帳期，重送後核對原列並以版次條件精確清理，無須取出付款資料或連銀行。
 資源生命週期：測試借用線 A 資源鎖，固定組織識別，
 由租約核對實際身分；任一條件不符即失敗，依序釋放租約、容器、組態及鎖把手。
 */
@@ -10,6 +10,9 @@ using System.Text.Json;
 using System.Xml.Linq;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using SpeechMessage.Scheduling;
+using SpeechMessageProducts.GoodShepherd.Core.Billing;
 using Microsoft.Xrm.Sdk.Query;
 using SpeechMessageProducts.GoodShepherd2.Web.Billing;
 using SpeechMessageProducts.GoodShepherd2.Web.Scheduling;
@@ -25,11 +28,11 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Billing;
 /// <summary>以實際發布的結構核對 CR-A-014 與扣款追查檢視，僅輸出驗證項目及時間。</summary>
 [Trait("Category", "LiveGS2")]
 [Trait("WP", "G4-1")]
-[Trait("Kind", "D365Readback")]
 public sealed class BillingPublishedLiveTests(ITestOutputHelper output)
 {
     /// <summary>檢驗產品的八項結構條件及唯一啟用檢視，防止只依部署工具的成功碼判斷帳務可用。</summary>
     [Fact]
+    [Trait("Kind", "D365Readback")]
     public async Task PublishedBillingContractsAndUnknownPaymentView()
     {
         string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage");
@@ -71,6 +74,92 @@ public sealed class BillingPublishedLiveTests(ITestOutputHelper output)
             }
             return true;
         }, timeout.Token);
+    }
+
+    /// <summary>
+    /// 只在 F12 原主鍵與測試旗標一致且指定月份空白時建立。重送不同人數須讀回首次快照。
+    /// 清理另用獨立時限，即使建立回應遺失也只接受本輪隨機標記與初始版次。
+    /// </summary>
+    [Fact]
+    public async Task BillingCycle_CreateReplayAndExactCleanup()
+    {
+        string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage");
+        using var resource = G1ApplicationLiveLock.Open(Path.Combine(root, "locks", "test-env-d365.lock"), "G4-1");
+        var organization = new Guid("ec4d281b-bbe7-f111-8cce-00155d007916");
+        var scope = new BillingTenantScope(ReadManifest(root), "Sinopac", "JesusTest");
+        var input = new BillingCycleInput(new BillingMonth(2098, 11), Guid.NewGuid().ToString("N"), 1,
+            new SpeechMessage.Localization.Money(1m, "TWD"), "Asia/Taipei");
+        Guid id = BillingCycleService.StableId(scope, input.Period);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        var configuration = ApplicationD365LiveTests.OpenConnectionConfiguration();
+        using var owner = (IDisposable)configuration;
+        await using var provider = new ServiceCollection().AddToolUtility(configuration, "GoodShepherd2")
+            .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        var manager = provider.GetRequiredService<IDataverseConnectionManager>();
+        // 本案例只透過租約使用 D365，排程連線採不可路由的測試值，避免啟動 SQL 或背景工作。
+        var deployment = new SchedulingOptions("GoodShepherd2", organization,
+            "Server=synthetic.invalid;Database=GoodShepherd2Platform;Integrated Security=true;Encrypt=true");
+        var cycles = new BillingCycleService(new D365BillingAuthority(manager, deployment, scope.ProviderCode, scope.MerchantId));
+        GoodShepherd2SchedulingCrmLease.Execute(manager, organization, service =>
+        {
+            D365BillingAuthority.VerifyTenant(service, scope.TenantId);
+            Assert.Equal("g201", service.Retrieve("account", scope.TenantId,
+                new ColumnSet("new_tenantcode")).GetAttributeValue<string>("new_tenantcode"));
+            Assert.Empty(ReadPeriod(service, scope.TenantId));
+            return true;
+        }, timeout.Token);
+        var receipt = Path.Combine(root, "evidence", "gs2", "G4-1", $"cycle-{input.PlanCode}.json");
+        await File.WriteAllTextAsync(receipt, JsonSerializer.Serialize(new { organization, scope.TenantId, id,
+            input.PlanCode, input.Period }), timeout.Token);
+        try
+        {
+            var snapshot = await cycles.CreateAsync(scope, input, timeout.Token);
+            Assert.Equal(id, snapshot.Id);
+            Assert.Equal(input, snapshot.Input);
+            Assert.Equal(snapshot, await cycles.CreateAsync(scope, input with { BillableContacts = 2 }, timeout.Token));
+            output.WriteLine($"goodshepherd20 g201 Create=1 Replay=1 BillingPeriod={id:D} BankRequests=0");
+        }
+        finally
+        {
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            GoodShepherd2SchedulingCrmLease.Execute(manager, organization, service =>
+            {
+                D365BillingAuthority.VerifyTenant(service, scope.TenantId);
+                var rows = ReadPeriod(service, scope.TenantId);
+                if (rows.Count == 0)
+                    return false;
+                var row = Assert.Single(rows);
+                Assert.Equal(id, row.Id);
+                Assert.Equal(scope.TenantId, row.GetAttributeValue<EntityReference>("new_tenantid").Id);
+                Assert.Equal(input.PlanCode, row.GetAttributeValue<string>("new_plancode"));
+                Assert.Equal("0000000000000000001", row.GetAttributeValue<string>("new_businessversion"));
+                Assert.False(Assert.IsType<bool>(row["new_timelineopened"]));
+                Assert.Equal(100000000, row.GetAttributeValue<OptionSetValue>("new_periodstatus").Value);
+                var version = Assert.IsType<long>(row["versionnumber"]).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                service.Execute(new DeleteRequest
+                {
+                    Target = new EntityReference("new_billingperiod", id) { RowVersion = version },
+                    ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
+                });
+                Assert.Empty(ReadPeriod(service, scope.TenantId));
+                output.WriteLine($"Cleanup=1 Remaining=0 BillingPeriod={id:D}");
+                return true;
+            }, cleanup.Token);
+        }
+    }
+
+    /// <summary>按教會及固定月份查兩筆即可辨識唯一鍵衝突，清理前須另外驗證主鍵、當次標記及原狀態。</summary>
+    private static DataCollection<Entity> ReadPeriod(IOrganizationService service, Guid tenant)
+    {
+        var query = new QueryExpression("new_billingperiod")
+        {
+            TopCount = 2,
+            ColumnSet = new ColumnSet("new_tenantid", "new_plancode", "new_businessversion", "new_timelineopened",
+                "new_periodstatus", "versionnumber")
+        };
+        query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, tenant);
+        query.Criteria.AddCondition("new_periodkey", ConditionOperator.Equal, "2098-11");
+        return service.RetrieveMultiple(query).Entities;
     }
 
     /// <summary>只採用核定路徑中唯一已確認的 Account 主鍵，拒絕空值、不同組織及過大回執。</summary>

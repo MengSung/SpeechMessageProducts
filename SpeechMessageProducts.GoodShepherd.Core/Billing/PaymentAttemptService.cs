@@ -97,7 +97,7 @@ public sealed class PaymentAttemptService
                 return BillingPaymentStatus.Paid;
             }
 
-            var result = ChargeService.ApplyVerified(transaction, scope, evidence, clock);
+            var result = ChargeService.ApplyVerified(transaction, scope, evidence, clock, current);
             if (stage == BillingTimelineStage.Day12)
             {
                 if (result == BillingPaymentStatus.KnownRejected &&

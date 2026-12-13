@@ -4,7 +4,7 @@
  * 目的與定位：執行 G4-1 回呼入帳門檻，隔離銀行觀察與權威已記帳狀態。
  * 主要功能與流程：授權商店範圍內查原單，精確驗金額及幣別；成功只在同交易 CAS 並暫存一次發票事件。
  * 使用邊界與維護：不擁有外部資源，不保存 HttpContext、token 或其他教會資料。交易唯一由 authority 擁有；診斷只接受結構化安全值。
- * 失敗與驗證：銀行付訖但無原單必告警，幣別缺失一律未知；不發送、扣款或查新單。離線替身驗證原子性與事件去重。
+ * 失敗與驗證：銀行付訖但無原單必告警，成功缺幣別維持未知，明確拒絕可缺幣別；不發送、扣款或查新單。離線替身驗證原子性與事件去重。
  */
 using System;
 using System.Threading;
@@ -34,21 +34,21 @@ public sealed class ChargeService
         scope.Validate();
         cancellationToken.ThrowIfCancellationRequested();
         if (!evidence.SignatureVerified || !evidence.CorrelationVerified || !BillingTenantScope.ValidIdentifier(evidence.OrderNo) ||
-            !IsExplicitCurrency(evidence.Currency) || evidence.Outcome == BillingProviderOutcome.Paid && evidence.Amount is null)
+            (!IsExplicitCurrency(evidence.Currency) && !(evidence.IsKnownRejection && evidence.Currency is null)) ||
+            evidence.Outcome == BillingProviderOutcome.Paid && evidence.Amount is null)
             return Task.FromResult(BillingPaymentStatus.Unknown);
 
         return authority.ExecuteAsync(scope, transaction =>
         {
             ValidateScope(transaction, scope);
-            return ApplyVerified(transaction, scope, evidence, clock);
+            return ApplyVerified(transaction, scope, evidence, clock, transaction.FindOrder(evidence.OrderNo));
         }, cancellationToken);
     }
 
-    /// <summary>讀同教會原單並套用已驗證證據；callback 及同單查詢共用入帳與診斷。</summary>
+    /// <summary>沿用本次交易剛查驗的同教會原單，避免排程重複讀取；callback 及同單查詢共用入帳與診斷。</summary>
     internal static BillingPaymentStatus ApplyVerified(IBillingTransaction transaction, BillingTenantScope scope,
-        BillingProviderEvidence evidence, IClock clock)
+        BillingProviderEvidence evidence, IClock clock, BillingOrder? found)
     {
-        var found = transaction.FindOrder(evidence.OrderNo);
         if (found is null)
         {
             var missing = evidence.Outcome == BillingProviderOutcome.Paid ? BillingPaymentStatus.OrderMissing : BillingPaymentStatus.Unknown;
@@ -61,8 +61,11 @@ public sealed class ChargeService
         if (evidence.Outcome != BillingProviderOutcome.Paid || evidence.Amount is not decimal amount ||
             !IsExplicitCurrency(evidence.Currency))
         {
+            // 已入帳的原單不可被較晚抵達的拒絕覆寫。缺幣別僅可辨識拒絕，不能授權排程重扣。
+            if (order.Status == BillingPaymentStatus.Paid && evidence.IsKnownRejection)
+                return BillingPaymentStatus.Paid;
             bool isProvenRejection = evidence.IsKnownRejection && evidence.Amount == order.Due.Amount &&
-                string.Equals(evidence.Currency, order.Due.Currency, StringComparison.Ordinal);
+                (evidence.Currency is null || string.Equals(evidence.Currency, order.Due.Currency, StringComparison.Ordinal));
             var outcome = isProvenRejection ? BillingPaymentStatus.KnownRejected : BillingPaymentStatus.Unknown;
             Record(transaction, scope, evidence, outcome, alert: false);
             return order.Status == BillingPaymentStatus.Paid ? BillingPaymentStatus.Paid : outcome;

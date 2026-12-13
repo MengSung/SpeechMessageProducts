@@ -7,13 +7,13 @@
  * `gs2-g4-billing.schema.json` 仍是欄位形狀參考，並非此程式執行時的發布能力證明。新增付款候選以已發布帳期與付款嘗試欄位，
  * 新帳期以教會／月份穩定 Active key Create，保存方案、人數、金額、原 IANA 時區、UTC 到期時間及獨立業務版次，並按原 GUID 讀回。
  * 付款帳期／嘗試 RowVersion CAS 與 Pending outbox Create 暫存為單一 ExecuteTransactionRequest，提交後再按 EventId 讀回。
- * 未知、明確拒絕、金額不符及查無原單的安全診斷候選以 deterministic EventId 寫入 `new_gs2billingincident`，重播先按原 EventId 讀回且欄位不符即拒絕。
+ * 未知、金額不符及查無原單的安全診斷候選以 deterministic EventId 寫入 `new_gs2billingincident`，重播先按原 EventId 讀回且欄位不符即拒絕。
  * D1 marker 與五種日期通知工作採固定帳期和 deterministic JobKey 一併提交，交易後依原鍵讀回；
  * F4 恢復器以 RowVersion 及有限 lease owner／expiry CAS 領取到期或租約逾期工作，並為高次數工作留下人工核對狀態。
  * Core 帳期業務版次使用 CR-A-014 新增的 `new_businessversion` String(19) 固定補零十進位字串，與平台 RowVersion CAS 分開保存；
  * 欄位缺失或型別錯誤時，adapter 在付款列查詢前拒絕。
  * 此路徑只有在每次交易都通過 CR-A-014 的 Published metadata／Active key gate 時才可寫入；F4 工作消費／租約續作、
- * 異常收據依 CR-A-014 三態檢查。已知拒絕需要額外狀態才能保存，缺少時整筆拒絕提交。
+ * 異常收據依 CR-A-014 三態檢查。明確拒絕以原付款嘗試 RowVersion 更新並核對原教會、帳期與診斷。
  * 本檔另提供本人帳單、虛擬帳號 fail-closed adapter，及暫定 `billing.contacts` Tenant Read F8 保護的唯讀名單。
  * 聯絡人唯讀操作會先以 Published metadata 核對正式帳務聯絡人實體的 Primary ID／Name、UserOwned、Audit、
  * 樂觀並行、必填 Lookup、欄型及 Active key `(new_contactid,new_tenantid)`，再查最多三筆資料。
@@ -30,6 +30,7 @@ using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 using SpeechMessage.Access;
+using SpeechMessage.Payments.Abstractions;
 using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.Billing;
 using SpeechMessageProducts.GoodShepherd.Core.Rules;
@@ -636,6 +637,8 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
             !HasRequiredLookup(metadata, "new_tenantid", "account") ||
             !HasRequiredLookup(metadata, "new_billingperiodid", "new_billingperiod") ||
             !HasRequiredInteger(metadata, "new_attemptno") ||
+            !HasString(metadata, "new_providerstatus", 50) || !HasString(metadata, "new_providercode", 50) ||
+            !HasString(metadata, "new_providermessage", 400) ||
             !HasChoice(metadata, "new_outcome", 100000000, 100000001, 100000002, 100000003) ||
             metadata.Keys?.Count(key => key.LogicalName == "new_ak_paymentattempt_orderno") != 1 ||
             metadata.Keys?.SingleOrDefault(key => key.LogicalName == "new_ak_paymentattempt_orderno") is not
@@ -1189,6 +1192,7 @@ internal sealed class D365BillingTransaction : IBillingTransaction
 {
     private const int PaidPeriodStatus = 100000002;
     private const int PaidAttemptOutcome = 100000000;
+    private const int RejectedAttemptOutcome = 100000001;
     private readonly IOrganizationService service;
     private readonly BillingTenantScope scope;
     private readonly MenuJobChannelAuthority? channelAuthority;
@@ -1242,7 +1246,8 @@ internal sealed class D365BillingTransaction : IBillingTransaction
         D365BillingAuthority.RequirePublishedBillingPeriodShape(service);
         var query = new QueryExpression("new_paymentattempt")
         {
-            ColumnSet = new ColumnSet("new_merchantorderno", "new_tenantid", "new_billingperiodid", "new_outcome"),
+            ColumnSet = new ColumnSet("new_merchantorderno", "new_tenantid", "new_billingperiodid", "new_outcome",
+                "new_providerstatus", "new_providercode", "new_providermessage"),
             TopCount = 2
         };
         query.Criteria.AddCondition("new_merchantorderno", ConditionOperator.Equal, orderNo);
@@ -1286,7 +1291,12 @@ internal sealed class D365BillingTransaction : IBillingTransaction
         billingPeriod = period;
         return new BillingOrder(periodId, scope, orderNo,
             new SpeechMessage.Localization.Money(amount, currency), version,
-            status == PaidPeriodStatus ? BillingPaymentStatus.Paid : BillingPaymentStatus.Unknown);
+            attempt.GetAttributeValue<OptionSetValue>("new_outcome")!.Value switch
+            {
+                PaidAttemptOutcome => BillingPaymentStatus.Paid,
+                RejectedAttemptOutcome => BillingPaymentStatus.KnownRejected,
+                _ => BillingPaymentStatus.Unknown
+            });
     }
 
     /// <summary>
@@ -1357,6 +1367,8 @@ internal sealed class D365BillingTransaction : IBillingTransaction
             return;
         bool isPaidEventCommit = pendingPaidEvent is not null && pendingCycle is null &&
             requests.Count == 3 && billingPeriodUpdate is not null;
+        bool isRejectionCommit = pendingIncident?.Status == BillingPaymentStatus.KnownRejected &&
+            requests.Count == 1 && requests[0] is UpdateRequest && pendingPaidOrder is null;
         bool isIncidentCommit = pendingIncident is not null && pendingPaidEvent is null && pendingCycle is null &&
             pendingPaidOrder is null && !timelineMarkerStaged && incidentCreateRequest is not null && requests.Count == 1;
         bool isTimelineOpenCommit = pendingPaidEvent is null && pendingPaidOrder is null && timelineMarkerStaged &&
@@ -1366,7 +1378,7 @@ internal sealed class D365BillingTransaction : IBillingTransaction
              cycleCreateRequest is null && timelineMarkerUpdate is not null);
         bool isCycleCreateCommit = pendingPaidEvent is null && pendingCycle is not null &&
             cycleCreateRequest is not null && timelineCycleId == Guid.Empty && requests.Count == 1;
-        if (!isPaidEventCommit && !isCycleCreateCommit && !isTimelineOpenCommit && !isIncidentCommit)
+        if (!isPaidEventCommit && !isCycleCreateCommit && !isTimelineOpenCommit && !isIncidentCommit && !isRejectionCommit)
             throw ContractGap();
 
         if (service.Execute(new ExecuteTransactionRequest { Requests = requests, ReturnResponses = false })
@@ -1381,6 +1393,14 @@ internal sealed class D365BillingTransaction : IBillingTransaction
             return;
         }
 
+        if (isRejectionCommit)
+        {
+            var persisted = service.Retrieve("new_paymentattempt", paymentAttempt!.Id,
+                new ColumnSet("new_tenantid", "new_billingperiodid", "new_merchantorderno", "new_outcome",
+                    "new_providerstatus", "new_providercode", "new_providermessage"));
+            VerifyRejection(persisted, pendingIncident!.Value);
+            return;
+        }
         if (isIncidentCommit)
         {
             var readback = D365BillingAuthority.ReadIncident(service, pendingIncident!.Value.Id);
@@ -1560,6 +1580,47 @@ internal sealed class D365BillingTransaction : IBillingTransaction
         return true;
     }
 
+    /// <summary>只將已驗拒絕暫存到本交易原單。已拒絕的重播逐欄比對，禁止覆蓋成功、替換診斷或混入其他交易。</summary>
+    private void StageRejection(BillingIncident incident)
+    {
+        if (paymentAttempt is null || billingPeriod is null || requests.Count != 0 ||
+            paymentAttempt.GetAttributeValue<string>("new_merchantorderno") != incident.OrderNo ||
+            string.IsNullOrWhiteSpace(paymentAttempt.RowVersion) || incident.StatusText is null || incident.Code is null)
+            throw ContractGap();
+        int? outcome = paymentAttempt.GetAttributeValue<OptionSetValue>("new_outcome")?.Value;
+        if (outcome == RejectedAttemptOutcome)
+        {
+            VerifyRejection(paymentAttempt, incident);
+            return;
+        }
+        if (outcome is not (100000002 or 100000003))
+            throw ContractGap();
+        var target = new Entity("new_paymentattempt", paymentAttempt.Id)
+        {
+            RowVersion = paymentAttempt.RowVersion,
+            ["new_outcome"] = new OptionSetValue(RejectedAttemptOutcome),
+            ["new_providerstatus"] = incident.StatusText,
+            ["new_providercode"] = incident.Code,
+            ["new_providermessage"] = incident.Description
+        };
+        requests.Add(new UpdateRequest { Target = target, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches });
+    }
+
+    /// <summary>讀回與重播共用原付款主鍵及兩個 Lookup 核對。任何錯置都中止本次結果發布，不重送更新。</summary>
+    private void VerifyRejection(Entity row, BillingIncident incident)
+    {
+        if (row.LogicalName != "new_paymentattempt" || row.Id != paymentAttempt!.Id ||
+            row.GetAttributeValue<EntityReference>("new_tenantid") is not { LogicalName: "account" } tenant ||
+            tenant.Id != scope.TenantId ||
+            row.GetAttributeValue<EntityReference>("new_billingperiodid") is not { LogicalName: "new_billingperiod" } period ||
+            period.Id != billingPeriod!.Id || row.GetAttributeValue<string>("new_merchantorderno") != incident.OrderNo ||
+            row.GetAttributeValue<OptionSetValue>("new_outcome")?.Value != RejectedAttemptOutcome ||
+            row.GetAttributeValue<string>("new_providerstatus") != incident.StatusText ||
+            row.GetAttributeValue<string>("new_providercode") != incident.Code ||
+            row.GetAttributeValue<string>("new_providermessage") != incident.Description)
+            throw ContractGap();
+    }
+
     /// <summary>依 Published 唯一 EventId 冪等保存安全診斷，重播只讀回原列且不覆蓋資料。</summary>
     public void RecordIncident(BillingIncident incident, bool alert)
     {
@@ -1577,6 +1638,14 @@ internal sealed class D365BillingTransaction : IBillingTransaction
         if (pendingIncident is not null)
             return;
 
+        if (incident.Status == BillingPaymentStatus.KnownRejected)
+        {
+            if (alert)
+                throw ContractGap();
+            StageRejection(incident);
+            pendingIncident = incident;
+            return;
+        }
         D365BillingAuthority.RequirePublishedIncidentShape(service);
         var existing = D365BillingAuthority.ReadIncident(service, incident.Id);
         if (existing is not null)
@@ -1941,17 +2010,56 @@ internal sealed class D365BillingTransaction : IBillingTransaction
         new("The published G4-1 persistence contract is incomplete.");
 }
 
-/// <summary>尚未接核定 F10 provider 查詢時，對任何商戶原單都只能回 Unknown，不建立或重送付款。</summary>
-internal sealed class D365BillingOrderQuery : IBillingOrderQuery
+/// <summary>
+/// 沿用伺服器核定商店與權威原單。D365 租約在 F10 查詢前釋放，限時只讀一次，
+/// 不保留跨請求教會、商戶單或回應。查詢服務的錯誤碼不能證明原交易遭拒。
+/// </summary>
+internal sealed class D365BillingOrderQuery(IBillingAuthority? authority = null,
+    IPaymentMerchantOrderQueryGateway? gateway = null, IConfiguration? configuration = null) : IBillingOrderQuery
 {
-    /// <summary>目前沒有核定銀行查詢閘道，故不連線供應商並保留原單未知狀態。</summary>
-    public Task<BillingProviderEvidence> QueryOriginalAsync(BillingTenantScope scope, string orderNo,
+    /// <summary>只有已驗簽且關聯相符的 1C400 可送入帳比對。幣別證據缺漏時保留未知，取消亦不轉為扣款拒絕。</summary>
+    public async Task<BillingProviderEvidence> QueryOriginalAsync(BillingTenantScope scope, string orderNo,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult(new BillingProviderEvidence(orderNo, BillingProviderOutcome.Unknown,
-            SignatureVerified: false, CorrelationVerified: false, Amount: null, Currency: null,
-            ProviderStatus: null, ProviderCode: null, ProviderDescription: null));
+        var unknown = new BillingProviderEvidence(orderNo, BillingProviderOutcome.Unknown, false, false,
+            null, null, null, null, null);
+        if (gateway is null || authority is null || configuration is null ||
+            !Guid.TryParseExact(configuration["Channels:OrganizationId"], "D", out var organization) ||
+            organization != D365TenantApplicationAccountLookup.TestOrganizationId ||
+            scope.TenantId == Guid.Empty || scope.ProviderCode != "Sinopac" ||
+            configuration["Payment:Profiles:JesusTest:Provider"] != scope.ProviderCode ||
+            configuration["Payment:Profiles:JesusTest:Environment"] != "Sandbox" ||
+            string.IsNullOrWhiteSpace(scope.MerchantId) ||
+            configuration["Payment:Profiles:JesusTest:Credentials:ShopNo"] != scope.MerchantId ||
+            !Uri.TryCreate(configuration["Payment:Profiles:JesusTest:Endpoints:ApiBaseUrl"], UriKind.Absolute, out var endpoint) ||
+            endpoint.Scheme != Uri.UriSchemeHttps || !endpoint.IsDefaultPort || endpoint.UserInfo.Length != 0 ||
+            endpoint.DnsSafeHost != "sandbox.sinopac.com")
+            return unknown;
+
+        var original = await authority.ExecuteAsync(scope, transaction =>
+        {
+            if (transaction.Scope != scope)
+                throw new BillingPersistenceContractException("Billing query scope mismatch.");
+            return transaction.FindOrder(orderNo);
+        }, cancellationToken).ConfigureAwait(false);
+        if (original is not { } order || order.Scope != scope || order.BillId == Guid.Empty ||
+            order.OrderNo != orderNo || order.Status == BillingPaymentStatus.Paid ||
+            order.Due.Currency != "TWD" || order.Due.Amount <= 0)
+            return unknown;
+
+        cancellationToken.ThrowIfCancellationRequested();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        var result = await gateway.QueryByMerchantOrderAsync(
+            new PaymentMerchantOrderQueryRequest("JesusTest", orderNo, "C", order.Due), deadline.Token).ConfigureAwait(false);
+        deadline.Token.ThrowIfCancellationRequested();
+        if (!result.Verified)
+            return unknown;
+        var outcome = result.ProviderStatus == "1C400" && result.VerifiedCurrency is not null
+            ? BillingProviderOutcome.Paid : BillingProviderOutcome.Unknown;
+        return new BillingProviderEvidence(orderNo, outcome, true, true, order.Due.Amount,
+            result.VerifiedCurrency, result.ProviderStatus, result.Diagnostics?.ProviderCode, result.Diagnostics?.ProviderMessage);
     }
 }
 

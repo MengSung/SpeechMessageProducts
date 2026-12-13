@@ -19,6 +19,9 @@ using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
+using Microsoft.Extensions.Configuration;
+using SpeechMessage.Payments.Abstractions;
+using SpeechMessage.Payments.Models;
 using SpeechMessage.Access;
 using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.Billing;
@@ -721,6 +724,95 @@ public sealed class D365BillingAuthorityTests
         Assert.Equal(BillingD1DeliveryOutcome.Unavailable, outcome);
         Assert.False(delivered);
         manager.Verify(value => value.Acquire(It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    /// <summary>以已發布三態收據以外的明確拒絕驗證原付款列 CAS。重播不得再次寫入，讀回異動或跨教會則必須中止。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Rejection_UsesOriginalAttemptCasAndChecksReadback(bool corrupt)
+    {
+        var message = PaidEvent();
+        var attempt = PaidAttemptForTransaction(message, Guid.NewGuid());
+        var period = BillingPeriodForTransaction(message);
+        var incident = new BillingIncident(DeterministicGuid.Create("goodshepherd.billing.incident", Church, "Sinopac", "JesusTest",
+            message.OrderNumber, (int)BillingPaymentStatus.KnownRejected, "F", "R01", "合成拒絕"), Church,
+            message.OrderNumber, BillingPaymentStatus.KnownRejected, "F", "R01", "合成拒絕");
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(s => s.Execute(It.Is<RetrieveEntityRequest>(r => r.LogicalName == "new_paymentattempt")))
+            .Returns(() => PaymentAttemptMetadataForTransaction());
+        sdk.Setup(s => s.Execute(It.Is<RetrieveEntityRequest>(r => r.LogicalName == "new_billingperiod")))
+            .Returns(() => BillingPeriodMetadataForTransaction());
+        sdk.Setup(s => s.RetrieveMultiple(It.IsAny<QueryBase>())).Returns(() => new EntityCollection([attempt]));
+        sdk.Setup(s => s.Retrieve("new_billingperiod", period.Id, It.IsAny<ColumnSet>())).Returns(period);
+        sdk.Setup(s => s.Execute(It.IsAny<ExecuteTransactionRequest>())).Returns<OrganizationRequest>(request =>
+        {
+            var update = Assert.IsType<UpdateRequest>(Assert.Single(((ExecuteTransactionRequest)request).Requests));
+            Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, update.ConcurrencyBehavior);
+            Assert.Equal(attempt.Id, update.Target.Id);
+            Assert.Equal("attempt-rv1", update.Target.RowVersion);
+            Assert.Equal(100000001, update.Target.GetAttributeValue<OptionSetValue>("new_outcome").Value);
+            foreach (var field in update.Target.Attributes)
+                attempt[field.Key] = field.Value;
+            if (corrupt)
+                attempt["new_tenantid"] = new EntityReference("account", Guid.NewGuid());
+            return new ExecuteTransactionResponse();
+        });
+        sdk.Setup(s => s.Retrieve("new_paymentattempt", attempt.Id, It.IsAny<ColumnSet>())).Returns(() => attempt);
+
+        var transaction = new D365BillingTransaction(sdk.Object, Scope());
+        Assert.Equal(BillingPaymentStatus.Unknown, transaction.FindOrder(message.OrderNumber)?.Status);
+        transaction.RecordIncident(incident, false);
+        if (corrupt)
+            Assert.Throws<BillingPersistenceContractException>(transaction.Commit);
+        else
+        {
+            transaction.Commit();
+            var replay = new D365BillingTransaction(sdk.Object, Scope());
+            Assert.Equal(BillingPaymentStatus.KnownRejected, replay.FindOrder(message.OrderNumber)?.Status);
+            replay.RecordIncident(incident, false);
+            replay.Commit();
+        }
+        sdk.Verify(s => s.Execute(It.IsAny<ExecuteTransactionRequest>()), Times.Once);
+    }
+
+    /// <summary>以嚴格合成 F10 驗證只查本教會已保存金額，缺幣別與未驗簽不能入帳，錯誤環境不得查詢。</summary>
+    [Theory]
+    [InlineData("Sandbox", true, null, BillingProviderOutcome.Unknown)]
+    [InlineData("Sandbox", true, "TWD", BillingProviderOutcome.Paid)]
+    [InlineData("Sandbox", false, "TWD", BillingProviderOutcome.Unknown)]
+    [InlineData("Production", true, "TWD", BillingProviderOutcome.Unknown)]
+    public async Task BillingOriginalQuery_VerifiesScopeAndCurrency(string environment, bool verified,
+        string? currency, BillingProviderOutcome expected)
+    {
+        var settings = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Channels:OrganizationId"] = Organization.ToString("D"),
+            ["Payment:Profiles:JesusTest:Provider"] = "Sinopac",
+            ["Payment:Profiles:JesusTest:Environment"] = environment,
+            ["Payment:Profiles:JesusTest:Credentials:ShopNo"] = Scope().MerchantId,
+            ["Payment:Profiles:JesusTest:Endpoints:ApiBaseUrl"] = "https://sandbox.sinopac.com/QPay.WebAPI/api"
+        }).Build();
+        using var owner = (IDisposable)settings;
+        var original = new BillingOrder(Guid.NewGuid(), Scope(), "GS2BILLINGORDER0001",
+            new SpeechMessage.Localization.Money(100, "TWD"), 1);
+        var transaction = new Mock<IBillingTransaction>(MockBehavior.Strict);
+        transaction.SetupGet(t => t.Scope).Returns(Scope());
+        transaction.Setup(t => t.FindOrder(original.OrderNo)).Returns(original);
+        var authority = new Mock<IBillingAuthority>(MockBehavior.Strict);
+        authority.Setup(a => a.ExecuteAsync(Scope(), It.IsAny<Func<IBillingTransaction, BillingOrder?>>(),
+            It.IsAny<CancellationToken>())).Returns((BillingTenantScope _, Func<IBillingTransaction, BillingOrder?> read,
+                CancellationToken _) => Task.FromResult(read(transaction.Object)));
+        var gateway = new Mock<IPaymentMerchantOrderQueryGateway>(MockBehavior.Strict);
+        var request = new PaymentMerchantOrderQueryRequest("JesusTest", original.OrderNo, "C", original.Due);
+        gateway.Setup(g => g.QueryByMerchantOrderAsync(request, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PaymentMerchantOrderQueryResult(verified, "1C400", PaymentError.None)
+                { VerifiedCurrency = currency });
+        var query = new D365BillingOrderQuery(authority.Object, gateway.Object, settings);
+        var result = await query.QueryOriginalAsync(Scope(), original.OrderNo, CancellationToken.None);
+        Assert.Equal(expected, result.Outcome);
+        gateway.Verify(g => g.QueryByMerchantOrderAsync(request, It.IsAny<CancellationToken>()),
+            environment == "Sandbox" ? Times.Once() : Times.Never());
     }
 
     /// <summary>尚未配置經核定 F10 原單查詢時只能回未知，且不呼叫外部支付供應商。</summary>
@@ -1546,6 +1638,7 @@ public sealed class D365BillingAuthorityTests
         {
             RequiredStringField("new_name", 100), RequiredStringField("new_merchantorderno", 40),
             RequiredLookupField("new_tenantid", "account"), RequiredLookupField("new_billingperiodid", "new_billingperiod"),
+            StringField("new_providerstatus", 50), StringField("new_providercode", 50), StringField("new_providermessage", 400),
             RequiredIntegerField("new_attemptno"), ChoiceField("new_outcome", 100000000, 100000001, 100000002, 100000003)
         });
         SetMetadata(metadata, nameof(EntityMetadata.Keys), new[]

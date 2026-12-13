@@ -64,6 +64,31 @@ public sealed class BillingCallbackGateTests
         Assert.Empty(authority.InvoiceEvents);
     }
 
+    /// <summary>只允許原單驗簽、關聯、已知碼與金額同時通過的明確拒絕省略幣別。重播只保留一筆診斷且不排程扣款。</summary>
+    [Theory]
+    [InlineData(true, true, "R01", 100, null, BillingPaymentStatus.KnownRejected)]
+    [InlineData(false, true, "R01", 100, null, BillingPaymentStatus.Unknown)]
+    [InlineData(true, false, "R01", 100, null, BillingPaymentStatus.Unknown)]
+    [InlineData(true, true, null, 100, null, BillingPaymentStatus.Unknown)]
+    [InlineData(true, true, "R01", 101, null, BillingPaymentStatus.Unknown)]
+    [InlineData(true, true, "R01", 100, "USD", BillingPaymentStatus.Unknown)]
+    public async Task Callback_RejectionRequiresVerifiedOrder(bool signature, bool correlated, string? code,
+        int amount, string? currency, BillingPaymentStatus expected)
+    {
+        var authority = new BillingTestAuthority();
+        authority.AddOrder("original-order", new Money(100, "TWD"));
+        var service = new ChargeService(authority, authority.Clock);
+        var evidence = new BillingProviderEvidence("original-order", BillingProviderOutcome.KnownRejected,
+            signature, correlated, amount, currency, "F", code, "合成拒絕");
+        Assert.Equal(expected, await service.ApplyCallbackAsync(authority.Scope, evidence));
+        Assert.Equal(expected, await service.ApplyCallbackAsync(authority.Scope, evidence));
+        if (expected == BillingPaymentStatus.KnownRejected)
+            Assert.Equal(1, authority.IncidentCount);
+        Assert.Empty(authority.Payments);
+        Assert.Empty(authority.InvoiceEvents);
+        Assert.Empty(authority.Attempts);
+    }
+
     /// <summary>建立固定合成銀行結果，測試個別將資料欄位置空或替換，便於辨識規則差異。</summary>
     internal static BillingProviderEvidence PaidEvidence(string orderNo, decimal amount, string? currency) =>
         new(orderNo, BillingProviderOutcome.Paid, SignatureVerified: true, CorrelationVerified: true,
