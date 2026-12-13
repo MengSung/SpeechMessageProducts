@@ -5,7 +5,7 @@
  * 測試依賴：MetadataService只允許固定metadata messages、組織languagecode與指定metadata表；業務資料／設定本文／任何資料寫入都拒絕。
  * 故障注入：錯回應、空／重複metadata ID、重複名稱、別組織、空續頁、跨頁重複ID、原SDK故障與caller取消。
  * 相容與斷言：CR-A-012 指定的請假／收據 19 字元版次與 36 字元附件 GUID 字串欄型精確投影；379目標多型lookup完整保留而4097拒絕；內建publisher空prefix保留正式身份；5001筆filter完整分頁且不改Core業務5000限制。
- * 問卷門檻及 CR-A-012 離線排程整數欄只於核定實體投影完整整數區間，任一界限漂移即判定不相容。
+ * 問卷門檻及 CR-A-012 派送版次與附件位元組數只於核定實體投影完整整數區間，任一界限漂移即判定不相容。
  * 隔離與回收：兩個server組織ID千次並行只回自己的scope，來源mutation不能改已回snapshot；百快照弱參照全部死亡，SDK替身持續存活。
  * 資源生命週期：每案只用合成SDK與記憶體metadata，沒有真連線／token／timer；readonly SDK回應屬性只由測試反射建立，不能搬到產品當setter。
  * 維護要求：新增只讀metadata類別時，同步擴充固定白名單及獨立錯誤樣本；不以metadata匯出成功推論VM隔離、備份或寫入驗收。
@@ -172,26 +172,30 @@ public sealed class SchemaMetadataTests
             .Fields.Single(field => field.LogicalName == "new_minimumresponses");
     }
 
-    /// <summary>CR-A-012 的已發布投影版次上下限必須由同一 metadata snapshot 帶入規劃，任一漂移精確拒絕。</summary>
+    /// <summary>CR-A-012 的派送版次及附件位元組數上下限必須由同一 metadata snapshot 帶入規劃，任一漂移精確拒絕。</summary>
     [Theory]
-    [InlineData(1, 1000, true)]
-    [InlineData(0, 1000, false)]
-    [InlineData(1, 1001, false)]
-    public void Read_CrA012OutboxPayloadVersion_PreservesExactDeclaredRanges(int minimum, int maximum, bool matches)
+    [InlineData("new_leaveoutbox", "new_payloadversion", 1, 1000, true)]
+    [InlineData("new_leaveoutbox", "new_payloadversion", 0, 1000, false)]
+    [InlineData("new_leaveoutbox", "new_payloadversion", 1, 1001, false)]
+    [InlineData("new_leaveattachment", "new_bytelength", 1, 5242880, true)]
+    [InlineData("new_leaveattachment", "new_bytelength", 0, 5242880, false)]
+    [InlineData("new_leaveattachment", "new_bytelength", 1, 5242881, false)]
+    public void Read_CrA012IntegerBounds_PreservesExactDeclaredRanges(
+        string tableName, string columnName, int minimum, int maximum, bool matches)
     {
         var definition = SchemaFiles.LoadCrA012LeaveTransaction(DeploymentCli.FindRepositoryRoot());
-        var planned = definition.Entities.Single(entity => entity.LogicalName == "new_leaveoutbox")
-            .Fields.Single(field => field.LogicalName == "new_payloadversion");
+        var planned = definition.Entities.Single(entity => entity.LogicalName == tableName)
+            .Fields.Single(field => field.LogicalName == columnName);
         var service = new MetadataService
         {
             OrganizationName = "goodshepherd20",
             OrganizationId = new Guid("ec4d281b-bbe7-f111-8cce-00155d007916")
         };
-        var outbox = MetadataService.BaseEntity("new_leaveoutbox", "new_name");
+        var table = MetadataService.BaseEntity(tableName, "new_name");
         var field = new IntegerAttributeMetadata
         {
             MetadataId = Guid.NewGuid(),
-            LogicalName = "new_payloadversion",
+            LogicalName = columnName,
             MinValue = minimum,
             MaxValue = maximum,
             RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.ApplicationRequired),
@@ -199,12 +203,12 @@ public sealed class SchemaMetadataTests
             IsAuditEnabled = new BooleanManagedProperty(true)
         };
         MetadataService.SetResponse(field, "IsManaged", false);
-        MetadataService.SetResponse(outbox, "Attributes", new AttributeMetadata[] { field });
-        service.Entities.Add(outbox);
+        MetadataService.SetResponse(table, "Attributes", new AttributeMetadata[] { field });
+        service.Entities.Add(table);
 
         var snapshot = SchemaMetadata.Read(service, OrganizationCatalog.LoadDefault().GetTest("goodshepherd20"), default);
-        var projected = snapshot.Entities.Single(entity => entity.LogicalName == "new_leaveoutbox")
-            .Fields.Single(candidate => candidate.LogicalName == "new_payloadversion");
+        var projected = snapshot.Entities.Single(entity => entity.LogicalName == tableName)
+            .Fields.Single(candidate => candidate.LogicalName == columnName);
         Assert.Equal(minimum, projected.Minimum);
         Assert.Equal(maximum, projected.Maximum);
         Assert.Equal(matches, SchemaPlanner.Matches(planned, projected, requireAudit: true));

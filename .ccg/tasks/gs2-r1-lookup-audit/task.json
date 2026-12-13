@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "d365",
   "currentPhase": "implementation",
-  "nextAction": "STOP-002 已解除。兩批共七單結構已讀回，保存第二批發布前比對異常。續辦 F12 V2 與剩餘清冊。外部雙模型審查因供應商額度不足未完成。",
+  "nextAction": "第三批 48 項已讀回並交接。續辦 F12 V2 首次註冊與回滾取證及剩餘結構。外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-12T08:25:00Z",
   "branch": "gs2/lane-c"
 }
