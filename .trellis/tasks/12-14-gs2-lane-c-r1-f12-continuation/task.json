@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "先以新鮮 Published export 對所有未套用變更單做一次全量離線 plan 預檢，彙整共通工具與前置缺口；再續 F12 父 Action V2 現場證據缺口及依佇列合批 apply／verify／LiveGS2",
+  "nextAction": "已交付線 B G3-1／G2-3 Published LiveGS2 差異；接續 F12 父 Action V2 離線證據盤點與第一輪未完成項",
   "createdAt": "2026-12-14T00:30:00+08:00",
   "branch": "gs2/lane-c"
 }
