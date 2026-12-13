@@ -16,7 +16,7 @@ window.GS2_PROGRESS.B = {
 
   lane: 'B',
 
-  lastUpdated: '2026-12-14T05:32:00+08:00',
+  lastUpdated: '2026-12-14T05:39:00+08:00',
 
   packages: {
 
@@ -51,6 +51,7 @@ window.GS2_PROGRESS.B = {
   },
 
   log: [
+    '2026-12-14 05:39 Asia/Taipei (UTC+08:00)｜G2-3／G3-1 欄型與 Published gate 校正提交 `2a1096e1d1024451f030f4c3ab1af52e9aecbae0`，已推送並讀回 origin/gs2/lane-b 相同 SHA。狀態未變，兩包仍缺本包 LiveGS2 業務列寫入／讀回／精確清理及權威交易閉環。',
     '2026-12-14 05:26 Asia/Taipei (UTC+08:00)｜G2-3、G3-1 對齊線 C 05:19 Published 讀回。G2-3 Care 定向 Release 222／222、Published 唯讀 3／3 通過，TRX SHA-256 B80E9893E13C9260A3612F5476D94204D9A69DDA14934E4F5AB1B0685178CA82、BAA34B3A49D8FF8775412EC7B6C6F60D0998634DC95EB1B4E857E4F59C4C27D3；G3-1 Calendar Release 48／48、Published 唯讀 2／2 通過，TRX SHA-256 38A633EF550D3733A71BB902B54BFA792DB2F6DE96A70F1C371CD0B6A3C1C663、4320EAE8D2CDAF193252AEDE2DB6A29590A6D1F45F2B4CE70E9B7648C06121DD。兩包仍沒有本包業務列寫入／讀回／精確清理回執，均維持實機待補（資料端未接）；G2-3 F4 原事件／claim／ack 與 G3-1 來源同交易／F4/F5 權威缺口維持 fail closed。外部雙模型審查因供應商額度不足未完成。',
     '2026-12-14 02:16 Asia/Taipei (UTC+08:00)｜R1 補完第 8 項 G4-5｜提交 837687490｜安全入口定向離線 17／17、goodshepherd20／g201 LiveGS2 1／1。正式帳期 adapter 建立、欄值讀回、同版重送、精確清理零殘留。TRX SHA-256 1281E28D5AB4B2203CBA003C5CE6EA7D16C58241C56E7842E32F49F8D723BB11；回執 SHA-256 2C525A45065F83F318B102714BCF34BA1157BE4B53368C6FA78FE494BEFAAF7A。狀態實機待補（已接 D365）；外部 Outbox／payload／ledger、E0 與測試字軌保留 R2-B-034。外部雙模型審查因供應商額度不足未完成。',
     '2026-12-14 02:16 Asia/Taipei (UTC+08:00)｜R1 補完第 8 項 G4-5｜提交 837687490｜安全入口定向離線 17／17、goodshepherd20／g201 LiveGS2 1／1。正式帳期 adapter 建立、欄值讀回、同版重送、精確清理零殘留。TRX SHA-256 1281E28D5AB4B2203CBA003C5CE6EA7D16C58241C56E7842E32F49F8D723BB11；回執 SHA-256 2C525A45065F83F318B102714BCF34BA1157BE4B53368C6FA78FE494BEFAAF7A。狀態實機待補（已接 D365）；外部 Outbox／payload／ledger、E0 與測試字軌保留 R2-B-034。外部雙模型審查因供應商額度不足未完成。',
