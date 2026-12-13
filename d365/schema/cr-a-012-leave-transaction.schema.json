@@ -107,6 +107,7 @@
           { "value": 100000002, "label": "已完成" },
           { "value": 100000003, "label": "失敗" }
         ] },
+        { "logicalName": "new_payload", "displayName": "派送負載", "type": "memo", "phase": 11, "maxLength": 4000 },
         { "logicalName": "new_claimid", "displayName": "租約識別", "type": "string", "phase": 11, "maxLength": 36 },
         { "logicalName": "new_claimuntil", "displayName": "租約期限", "type": "datetime", "phase": 11, "behavior": "UserLocal", "format": "DateAndTime" },
         { "logicalName": "new_attemptcount", "displayName": "嘗試次數", "type": "integer", "phase": 11, "minimum": 0, "maximum": 1000000, "required": true },

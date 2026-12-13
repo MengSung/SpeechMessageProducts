@@ -2,11 +2,11 @@
  * 檔案整體說明
  *
  * 目的與定位：保護 CR-A-012 G3-4 差勤結構只新增範圍，避免專用候選擴大成一般 phase 11 權限。
- * 主要流程：載入版控欄位清冊，驗證既有請假與停班表只列新增欄位／替代鍵，三張新表的 Owner、Audit、並行、
- * Lookup、Choice 與 Active key 契約精確，並以純值變異測試拒絕欄型、鍵序或額外實體漂移。
- * 故障注入與斷言：注入未列實體、既有欄位擴長、錯誤關聯與不合清冊的鍵序，斷言部署前整份定義拒絕。
+ * 主要流程：載入版控欄位清冊，驗證既有請假與停班表只列新增欄位／替代鍵、三張新表契約及 Published 快照中的選填 Audit Memo(4000) 欄位；再確認 CR-A-012 合批來源與專用 planner 操作完全相符。
+ * 故障注入與斷言：注入未列實體、既有欄位擴長、payload 型別／長度／RequiredLevel／Audit 漂移、錯誤關聯及不合清冊的鍵序，斷言部署前整份定義拒絕。
  * 資源擁有權與隔離：案例擁有臨時鎖目錄並在 finally 遞迴清理；schema 載入只建立短期純值 record，不持有 SDK、D365、SQL、背景工作或共用狀態。
- * 失敗／維護驗證：路由負例不得呼叫 connector，錯誤鎖不得被借用；離線通過不代表 goodshepherd20 已發布或任何資料端已接通。
+ * 資源生命週期：測試讀取固定唯讀 metadata fixture，僅建立區域純值變異，沒有 connector、D365 寫入、背景工作或共用可變狀態。
+ * 失敗／維護驗證：基線負例必須以 InvalidDataException 拒絕欄位漂移，路由負例不得呼叫 connector，錯誤鎖不得被借用；fixture 測試不取代當輪 Published readback。
  */
 using System;
 using System.Globalization;
@@ -51,6 +51,9 @@ public sealed class G3LeaveChangeOrderSchemaTests
         Assert.Equal(ExpectedEntities, definition.Entities.Select(entity => entity.LogicalName).OrderBy(name => name));
         Assert.Equal("string", Field(definition, "new_blockeddate", "new_blockeddatekey").Type);
         Assert.Equal(64, Field(definition, "new_blockeddate", "new_blockeddatekey").MaxLength);
+        Assert.Equal("memo", Field(definition, "new_leaveoutbox", "new_payload").Type);
+        Assert.Equal(4000, Field(definition, "new_leaveoutbox", "new_payload").MaxLength);
+        Assert.False(Field(definition, "new_leaveoutbox", "new_payload").Required);
         Assert.Contains(definition.Entities.Single(entity => entity.LogicalName == "new_blockeddate").Keys,
             key => key.LogicalName == "new_ak_blockeddate" && key.Attributes.SequenceEqual(["new_blockeddatekey"]));
         Assert.All(definition.Entities.Where(entity => entity.IsNew), entity =>
@@ -59,6 +62,90 @@ public sealed class G3LeaveChangeOrderSchemaTests
             Assert.True(entity.Audit);
             Assert.True(entity.OptimisticConcurrency);
         });
+    }
+
+    /// <summary>本次 Published baseline 的選填 Audit Memo(4000) 必須接受，錯型、長度、RequiredLevel 或 Audit 漂移必須拒絕。</summary>
+    [Fact]
+    public void CrA012_RequireBaselineAcceptsExactPublishedOutboxPayloadOnly()
+    {
+        var definition = Load();
+        var snapshotPath = Path.Combine(DeploymentCli.FindRepositoryRoot(), "d365", "snapshots", "goodshepherd20",
+            "20261213-171746-1410298-6a36d8573f5346c6a13c48bca4e11f1a", "metadata.json");
+        var snapshot = SchemaFiles.ReadBeforeSnapshot(snapshotPath);
+
+        G3LeaveChangeOrder.RequireBaseline(definition, snapshot);
+
+        var outbox = snapshot.Entities.Single(entity => entity.LogicalName == "new_leaveoutbox");
+        var payload = outbox.Fields.Single(field => field.LogicalName == "new_payload");
+        AssertRejected(payload with { Type = "string" });
+        AssertRejected(payload with { MaxLength = 3999 });
+        AssertRejected(payload with { Required = "ApplicationRequired" });
+        AssertRejected(payload with { Audit = false });
+
+        void AssertRejected(SchemaFieldState changedPayload)
+        {
+            var changed = snapshot with
+            {
+                Entities = snapshot.Entities.Select(entity => entity.LogicalName == outbox.LogicalName
+                    ? entity with
+                    {
+                        Fields = entity.Fields.Select(field => field.LogicalName == payload.LogicalName
+                            ? changedPayload
+                            : field).ToArray()
+                    }
+                    : entity).ToArray()
+            };
+
+            Assert.Throws<InvalidDataException>(() => G3LeaveChangeOrder.RequireBaseline(definition, changed));
+        }
+    }
+
+    /// <summary>合批清冊必須保留 CR-A-012 專用 scope 的完整操作及來源編號，不得以縮小欄位清冊迴避差勤守門。</summary>
+    [Fact]
+    public void CrA012_BatchSourceMatchesDedicatedScopeAndPreservesEveryOperationSource()
+    {
+        var root = DeploymentCli.FindRepositoryRoot();
+        var path = Path.Combine(root, "d365", "schema", "lookup-next-20261213", "cr-a-012.schema.json");
+        var batchDefinition = SchemaFiles.LoadChangeOrder(path);
+        var specialized = Load();
+        var snapshotPath = Path.Combine(root, "d365", "snapshots", "goodshepherd20",
+            "20261213-171746-1410298-6a36d8573f5346c6a13c48bca4e11f1a", "metadata.json");
+        var snapshot = SchemaFiles.ReadBeforeSnapshot(snapshotPath);
+        var catalog = OrganizationCatalog.LoadDefault();
+        var createdUtc = DateTimeOffset.UnixEpoch;
+
+        var batch = SchemaChangeOrderBatch.Create([batchDefinition], snapshot, createdUtc, catalog);
+        var dedicated = SchemaPlanner.Create(specialized, snapshot, createdUtc, catalog);
+
+        SchemaChangeOrderBatch.ValidatePlan(batch, [batchDefinition], snapshot, catalog);
+        Assert.Equal(24, dedicated.Operations.Count);
+        Assert.Equal(dedicated.Operations.Select(Identity).OrderBy(operation => operation.Kind, StringComparer.Ordinal)
+                .ThenBy(operation => operation.Entity, StringComparer.Ordinal).ThenBy(operation => operation.Name, StringComparer.Ordinal),
+            batch.Operations.Select(Identity).OrderBy(operation => operation.Kind, StringComparer.Ordinal)
+                .ThenBy(operation => operation.Entity, StringComparer.Ordinal).ThenBy(operation => operation.Name, StringComparer.Ordinal));
+        Assert.All(batch.Operations, operation => Assert.Equal("CR-A-012", operation.ChangeOrderId));
+        Assert.Single(batch.ChangeOrderSources!, source => source.ChangeOrderId == "CR-A-012" &&
+            source.WorkPackage == "G3-4" && source.SchemaHash == SchemaFiles.Hash(batchDefinition));
+
+        static (string Kind, string Entity, string Name, Guid Id) Identity(SchemaOperation operation) =>
+            (operation.Kind, operation.Entity, operation.Name, operation.Id);
+    }
+
+    /// <summary>縮減 CR-A-012 合批清冊欄位時，即使欄位已在 Published snapshot 也必須於合批入口拒絕。</summary>
+    [Fact]
+    public void CrA012_BatchSourceRejectsMissingPayloadField()
+    {
+        var root = DeploymentCli.FindRepositoryRoot();
+        var path = Path.Combine(root, "d365", "schema", "lookup-next-20261213", "cr-a-012.schema.json");
+        var definition = SchemaFiles.LoadChangeOrder(path);
+        var changed = definition with
+        {
+            Entities = definition.Entities.Select(entity => entity.LogicalName == "new_leaveoutbox"
+                ? entity with { Fields = entity.Fields.Where(field => field.LogicalName != "new_payload").ToArray() }
+                : entity).ToArray()
+        };
+
+        Assert.Throws<InvalidDataException>(() => G3LeaveChangeOrder.RequireBatchDefinition(changed));
     }
 
     /// <summary>既有欄位不得擴長；替代鍵欄序或未列實體變動都必須在 connector 前拒絕。</summary>

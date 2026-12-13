@@ -3,9 +3,9 @@
  *
  * 目的與定位：限定 CR-A-012 G3-4 差勤交易結構的 goodshepherd20 只新增清冊，供 SchemaFiles、Planner、CLI 與 Engine 共用。
  * 主要流程：精確驗五個目標實體、欄位、型別、Choice、UserOwned／Audit／Concurrency 與 Active key；以當輪 Published metadata
- * 驗現有請假／停班表及 G3 前置，再把 plan 操作限制為宣告清冊中的 Create／Include，不接受舊欄修改、刪除或額外元件。
+ * 驗現有請假／停班表及 G3 前置，並將已存在的 new_leaveoutbox.new_payload 限定為選填 Audit Memo(4000)。合批路由把來源定義正規化回本專用 scope，逐項比對專用 plan 操作後才允許附上 CR-A-012 來源編號。
  * 信任邊界與生命週期：只操作由部署 CLI 已核對的 goodshepherd20 純值 snapshot，不讀業務列、不持有 SDK 或租約、不跨命令快取。
- * 失敗處理：欄位碰撞、既有欄型或鍵漂移、未知 key 狀態、錯誤組織、額外操作與缺失前置均整批拒絕。
+ * 失敗處理：欄位碰撞、既有欄型或鍵漂移、payload RequiredLevel／稽核／長度不符、未知 key 狀態、錯誤組織、額外操作與缺失前置均整批拒絕。
  * 驗證方式：合成 schema／snapshot／plan 測試注入額外欄、長度擴張、錯鍵序與跨組織候選；測試不代表 D365 發布讀回。
  */
 using System;
@@ -21,6 +21,15 @@ internal static class G3LeaveChangeOrder
     /// <summary>此候選的固定 plan scope，避免和完整 G3 phase 11 混用。</summary>
     internal const string Scope = "cr-a-012";
 
+    /// <summary>合批來源清冊使用的固定變更單身份。</summary>
+    internal const string ChangeOrderId = "CR-A-012";
+
+    /// <summary>合批來源仍隸屬 G3-4 工作包。</summary>
+    internal const string WorkPackage = "G3-4";
+
+    /// <summary>一般變更單清冊使用目前新增操作佇列的 phase 值。</summary>
+    internal const int BatchPhase = 12;
+
     /// <summary>差勤結構屬於已發布 G3 phase 11。</summary>
     internal const int Number = 11;
 
@@ -35,7 +44,7 @@ internal static class G3LeaveChangeOrder
          "new_stage", "new_decision", "new_decidingcontactid", "new_decidedon"];
     private static readonly string[] OutboxFields =
         ["new_name", "new_tenantid", "new_leaverequestid", "new_operationid", "new_target", "new_eventkind",
-         "new_payloadversion", "new_status", "new_claimid", "new_claimuntil", "new_attemptcount", "new_safeerrorcode"];
+         "new_payloadversion", "new_status", "new_payload", "new_claimid", "new_claimuntil", "new_attemptcount", "new_safeerrorcode"];
     private static readonly string[] AttachmentFields =
         ["new_name", "new_tenantid", "new_leaverequestid", "new_ownercontactid", "new_attachmentid", "new_storagekey",
          "new_mime", "new_bytelength", "new_contenthash", "new_status", "new_closedon", "new_claimid", "new_claimuntil", "new_deletedon"];
@@ -102,6 +111,50 @@ internal static class G3LeaveChangeOrder
         RequireAttachmentFields(entities["new_leaveattachment"]);
     }
 
+    /// <summary>將通用合批清冊精確轉回 CR-A-012 專用 scope，拒絕來源身份、組織或結構欄鍵任何漂移。</summary>
+    internal static SchemaDefinition RequireBatchDefinition(SchemaDefinition definition)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        if (definition.PhaseScope != SchemaAddOnlyScope.Option || definition.ChangeOrderId != ChangeOrderId ||
+            definition.WorkPackage != WorkPackage || definition.Organization != "goodshepherd20" ||
+            definition.OrganizationId != GoodshepherdOrganizationId || definition.ActivePhase != BatchPhase)
+            throw Invalid();
+
+        var specialized = definition with
+        {
+            PhaseScope = Scope,
+            ActivePhase = Number,
+            ChangeOrderId = null,
+            WorkPackage = null,
+            Organization = null,
+            OrganizationId = null
+        };
+        RequireScope(specialized);
+        return specialized;
+    }
+
+    /// <summary>以專用 planner 重建 CR-A-012 操作，證明標來源的通用批次操作與專用只新增守門完全一致。</summary>
+    internal static void RequireBatchPlan(SchemaPlan batchPlan, SchemaDefinition batchDefinition,
+        SchemaSnapshot before, OrganizationCatalog catalog)
+    {
+        var specialized = RequireBatchDefinition(batchDefinition);
+        RequireBaseline(specialized, before);
+        var scopedPlan = SchemaPlanner.Create(specialized, before, batchPlan.CreatedUtc, catalog);
+        RequireOnlyAdditions(scopedPlan, before, specialized);
+
+        var batchOperations = batchPlan.Operations.OrderBy(operation => operation.Kind, StringComparer.Ordinal)
+            .ThenBy(operation => operation.Entity, StringComparer.Ordinal).ThenBy(operation => operation.Name, StringComparer.Ordinal)
+            .Select(OperationIdentity).ToArray();
+        var scopedOperations = scopedPlan.Operations.OrderBy(operation => operation.Kind, StringComparer.Ordinal)
+            .ThenBy(operation => operation.Entity, StringComparer.Ordinal).ThenBy(operation => operation.Name, StringComparer.Ordinal)
+            .Select(OperationIdentity).ToArray();
+        if (!batchOperations.SequenceEqual(scopedOperations)) throw Invalid();
+    }
+
+    private static (string Kind, string Entity, string Name, Guid Id, int? OptionValue, string? OptionLabel) OperationIdentity(
+        SchemaOperation operation) =>
+        (operation.Kind, operation.Entity, operation.Name, operation.Id, operation.OptionValue, operation.OptionLabel);
+
     /// <summary>套用前驗固定組織、G3 前置、既有差勤欄型及一到五個目標表的不可變身份。</summary>
     internal static void RequireBaseline(SchemaDefinition definition, SchemaSnapshot snapshot)
     {
@@ -154,6 +207,8 @@ internal static class G3LeaveChangeOrder
             if (!actualFields.IsSubsetOf(expectedFields) || current.Keys.Any(key =>
                     !entity.Keys.Any(expected => KeyMatches(key, expected.LogicalName, key.Status, expected.Attributes.ToArray()))))
                 throw Invalid();
+            if (entity.LogicalName == "new_leaveoutbox")
+                RequirePublishedOutboxPayload(current);
         }
     }
 
@@ -282,10 +337,18 @@ internal static class G3LeaveChangeOrder
         RequireChoice(entity, "new_eventkind", (100000000, "申請送出"), (100000001, "審核決定"), (100000002, "停班調整"));
         RequireField(entity, "new_payloadversion", "integer", minimum: 1, maximum: 1000, required: true);
         RequireChoice(entity, "new_status", (100000000, "待處理"), (100000001, "已領取"), (100000002, "已完成"), (100000003, "失敗"));
+        RequireField(entity, "new_payload", "memo", 4000);
         RequireField(entity, "new_claimid", "string", 36);
         RequireField(entity, "new_claimuntil", "datetime", behavior: "UserLocal", format: "DateAndTime");
         RequireField(entity, "new_attemptcount", "integer", minimum: 0, maximum: 1000000, required: true);
         RequireField(entity, "new_safeerrorcode", "string", 64);
+    }
+
+    private static void RequirePublishedOutboxPayload(SchemaEntityState entity)
+    {
+        if (entity.Fields.SingleOrDefault(field => field.LogicalName == "new_payload") is not
+            { Type: "memo", MaxLength: 4000, Required: "None", Audit: true })
+            throw Invalid();
     }
 
     private static void RequireAttachmentFields(SchemaEntity entity)
