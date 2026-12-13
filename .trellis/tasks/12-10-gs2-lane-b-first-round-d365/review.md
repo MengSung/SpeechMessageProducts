@@ -41,3 +41,5 @@ CR-B-009／010 的 Published 快照 SHA-256 FAA4EBB5C45AD06BCF6FA09CA478C7116611
 2026-12-13 08:11 Asia/Taipei (UTC+08:00)｜G2-1 3e33086d5。CR-B-014 代禱 17／17、代登 35／35。goodshepherd20 已發布結構唯讀 1／1，SDK 確認視窗 Active 鍵 new_contactid,new_tenantid。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G2-1/cr014-verified-0810/tests_net10.0_20261213081003.trx，SHA-256 7F754BE378A9D2138A2A3F8BA0CEE6D766A5448E5B039319CD7014DDD31A45E0。業務交易、共用 Channel 同值更新影響與撤權回滾待驗。外部雙模型審查因供應商額度不足未完成。
 
 2026-12-13 08:20 Asia/Taipei (UTC+08:00)｜線 B a0a3356e3。安全入口離線 93／93，goodshepherd20 唯讀 CR-B-012 關懷鍵序 new_operationid,new_tenantid、013 帳期通過。004 偏好欄 Audit=false、007 缺 new_reminderdispatch，兩案拒絕。業務交易待驗。回執 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-b-primary-20261213。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-13 08:30 Asia/Taipei (UTC+08:00)｜G3-1 263e7774a 事件與封鎖日投影欄鍵離線 33／33，goodshepherd20 已發布結構唯讀 1／1。提醒派送另缺 new_reminderdispatch，來源授權與業務交易待驗。G2-3 70cf3ddaf 原操作必填 String(36) 與 Active 鍵原序共用驗證，離線 165／165。原小組及派送仍待 CR-B-015，同交易授權待接。外部雙模型審查因供應商額度不足未完成。
