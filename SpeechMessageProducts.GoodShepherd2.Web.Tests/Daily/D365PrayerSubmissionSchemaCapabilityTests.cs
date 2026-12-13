@@ -33,6 +33,18 @@ public sealed class D365PrayerSubmissionSchemaCapabilityTests
         Assert.Empty(result.Blockers);
     }
 
+    /// <summary>合成反序鍵與同名文字主鍵，兩者皆須拒絕，避免誤把欄名相同當成契約相符。</summary>
+    [Theory]
+    [InlineData("key-order")]
+    [InlineData("primary-type")]
+    public void PublishedIdentityDrift_IsNotReady(string mismatch)
+    {
+        var service = new Mock<IOrganizationService>(MockBehavior.Strict);
+        SetupMetadata(service, mismatch);
+
+        Assert.False(D365PrayerSubmissionSchemaCapability.Read(service.Object, Organization).IsReady);
+    }
+
     /// <summary>缺少 Submission Channel 欄時 gate fail closed，不能以候選欄位替代已發布讀回。</summary>
     [Fact]
     public void MissingSubmissionChannel_IsNotReady()
@@ -78,7 +90,14 @@ public sealed class D365PrayerSubmissionSchemaCapabilityTests
         var submission = Entity("new_gs2prayersubmission", "new_gs2prayersubmissionid",
             "new_ak_gs2prayersubmission_operation", ["new_operationid"], SubmissionFields(mismatch));
         var window = Entity("new_gs2prayerwindow", "new_gs2prayerwindowid",
-            "new_ak_gs2prayerwindow_contact", ["new_tenantid", "new_contactid"], WindowFields());
+            "new_ak_gs2prayerwindow_contact",
+            mismatch == "key-order" ? ["new_tenantid", "new_contactid"] : ["new_contactid", "new_tenantid"], WindowFields());
+        if (mismatch == "primary-type")
+        {
+            var fields = window.Attributes.Select(field => field.LogicalName == window.PrimaryIdAttribute
+                ? new StringAttributeMetadata { LogicalName = field.LogicalName } : field).ToArray();
+            Set(window, nameof(EntityMetadata.Attributes), fields);
+        }
         var account = Parent("account", Relationship("new_gs2prayersubmission", "new_tenantid"),
             Relationship("new_gs2prayerwindow", "new_tenantid"));
         var contact = Parent("contact", Relationship("new_gs2prayersubmission", "new_contactid"),

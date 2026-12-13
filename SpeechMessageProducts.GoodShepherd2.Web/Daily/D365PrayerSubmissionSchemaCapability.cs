@@ -24,7 +24,7 @@ internal static class D365PrayerSubmissionSchemaCapability
     internal static readonly Guid GoodsShepherd20Organization = Guid.Parse("ec4d281b-bbe7-f111-8cce-00155d007916");
 
     private static readonly string[] SubmissionKey = ["new_operationid"];
-    private static readonly string[] WindowKey = ["new_tenantid", "new_contactid"];
+    private static readonly string[] WindowKey = ["new_contactid", "new_tenantid"];
 
     /// <summary>借用一次固定組織租約，在同一 SDK service 驗證 WhoAmI 與 Published 欄鍵。</summary>
     /// <param name="manager">Host 擁有的 Dataverse manager，只借用其短期 lease。</param>
@@ -81,7 +81,7 @@ internal static class D365PrayerSubmissionSchemaCapability
         string keyName, string[] keyAttributes, List<string> blockers)
     {
         if (metadata.PrimaryIdAttribute != primaryId ||
-            Field(metadata, primaryId) is not UniqueIdentifierAttributeMetadata)
+            Field(metadata, primaryId)?.AttributeType != AttributeTypeCode.Uniqueidentifier)
             blockers.Add($"{table} 正式主鍵或主鍵型別不符");
         if (metadata.PrimaryNameAttribute != "new_name")
             blockers.Add($"{table} Primary Name 必須為 new_name");
