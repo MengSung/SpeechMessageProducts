@@ -76,7 +76,8 @@ internal static class G3LeaveChangeOrder
     internal static int LookupNameLength(SchemaField field) => field is not { Type: "lookup" } ? 0 : field.Target switch
     {
         "account" or "contact" => 160,
-        "new_leaverequest" or "new_approval" => 100,
+        "new_leaverequest" => 100,
+        "new_approval" => 120,
         _ => 0
     };
 
@@ -201,12 +202,18 @@ internal static class G3LeaveChangeOrder
             if (current is null) continue;
             RequirePublishedIdentity(current, entity);
             var expectedFields = entity.Fields.Select(field => field.LogicalName).ToHashSet(StringComparer.Ordinal);
-            var actualFields = current.Fields.Where(field => field.Type != "Virtual" && field.LogicalName != current.PrimaryId &&
-                    field.LogicalName.StartsWith("new_", StringComparison.Ordinal))
-                .Select(field => field.LogicalName).ToHashSet(StringComparer.Ordinal);
-            if (!actualFields.IsSubsetOf(expectedFields) || current.Keys.Any(key =>
-                    !entity.Keys.Any(expected => KeyMatches(key, expected.LogicalName, key.Status, expected.Attributes.ToArray()))))
-                throw Invalid();
+            var unexpectedFields = current.Fields.Where(field => field.Type != "Virtual" && field.LogicalName != current.PrimaryId &&
+                    field.LogicalName.StartsWith("new_", StringComparison.Ordinal) && !expectedFields.Contains(field.LogicalName) &&
+                    !IsExpectedLookupNameProjection(entity, field))
+                .ToArray();
+            if (unexpectedFields.Length != 0)
+                throw new InvalidDataException("CR-A-012 schema scope rejected an unlisted published field on " +
+                    entity.LogicalName + ": " + string.Join(",", unexpectedFields.Select(field => field.LogicalName)) + ".");
+            var unexpectedKeys = current.Keys.Where(key =>
+                !entity.Keys.Any(expected => KeyMatches(key, expected.LogicalName, key.Status, expected.Attributes.ToArray()))).ToArray();
+            if (unexpectedKeys.Length != 0)
+                throw new InvalidDataException("CR-A-012 schema scope rejected an unlisted published key on " +
+                    entity.LogicalName + ": " + string.Join(",", unexpectedKeys.Select(key => key.LogicalName)) + ".");
             if (entity.LogicalName == "new_leaveoutbox")
                 RequirePublishedOutboxPayload(current);
         }
@@ -398,7 +405,32 @@ internal static class G3LeaveChangeOrder
             ? key : throw Invalid();
 
     private static bool KeyMatches(SchemaKeyState key, string name, string status, params string[] attributes) =>
-        key.LogicalName == name && key.Status == status && key.Attributes.SequenceEqual(attributes);
+        key.LogicalName == name && key.Status == status && key.Attributes.Count == attributes.Length &&
+        key.Attributes.Order(StringComparer.Ordinal).SequenceEqual(attributes.Order(StringComparer.Ordinal), StringComparer.Ordinal);
+
+    /// <summary>只接受由本表核定 Lookup 自動衍生且型別、長度吻合的名稱欄，不把任意額外自訂欄當平台投影放行。</summary>
+    private static bool IsExpectedLookupNameProjection(SchemaEntity expected, SchemaFieldState actual)
+    {
+        if (actual.Type != "string") return false;
+
+        foreach (var lookup in expected.Fields.Where(field => field.Type == "lookup"))
+        {
+            var length = LookupNameLength(lookup);
+            if (length > 0 && actual.MaxLength == length && actual.LogicalName == lookup.LogicalName + "name") return true;
+            var yomiLength = LookupYomiNameLength(lookup);
+            if (yomiLength > 0 && actual.MaxLength == yomiLength && actual.LogicalName == lookup.LogicalName + "yominame") return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Dataverse Contact 的讀音投影欄固定為 450 字，Account 則沿用 160 字；其他目標不產生讀音投影。</summary>
+    private static int LookupYomiNameLength(SchemaField lookup) => lookup.Target switch
+    {
+        "account" => 160,
+        "contact" => 450,
+        _ => 0
+    };
 
     private static void RequirePublishedIdentity(SchemaEntityState current, SchemaEntity expected)
     {

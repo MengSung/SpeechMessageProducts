@@ -14,3 +14,11 @@
 2026-12-14 02:38 Asia/Taipei (UTC+08:00)
 
 本機 CR-A-012 定向 9／9 及文件說明守門 3,402／0 通過。線上合批 Published verify 24／24，LiveGS2 唯讀匯出比對 1／1。外部雙模型審查因供應商額度不足未完成，仍不是通過狀態。
+
+2026-12-14 05:49 Asia/Taipei (UTC+08:00)
+
+本機 G3 種子部署定向測試經共用安全入口 Release 16／16 通過，TRX 為 `artifacts/test-results/lane-c-g3-seed-deployment-20261214/tests_net10.0_20261214054843.trx`。有效篩選為 `FullyQualifiedName~Gs2SeedDeployment`，並明確排除七類實機測試。
+
+G3-0 LiveGS2 尚未啟動。必要鎖 `C:\ProgramData\SpeechMessage\locks\test-env-d365.lock` 的建立命令遭執行政策拒絕，沒有取得鎖、建立測試程序、連線或寫入 D365。已通知使用者需開放此目錄寫入，等待期間續做離線工作。
+
+外部雙模型審查因供應商額度不足未完成。本地測試結果不構成雙模型審查通過，也不解除最終審查與第一輪驗收限制。
