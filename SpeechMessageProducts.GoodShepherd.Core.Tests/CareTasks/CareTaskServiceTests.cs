@@ -103,7 +103,13 @@ public sealed class CareTaskServiceTests
             CareResultCode.NeedsFollowUp, false, default));
         Assert.Equal(CareMutationResult.AlreadyApplied, await fixture.Service.RecordResultAsync(task, fixture.Leader, operation,
             CareResultCode.NeedsFollowUp, false, default));
-        Assert.Equal(CareResultCode.NeedsFollowUp, Assert.Single(fixture.Store.Notes).Value.Code);
+        var original = Assert.Single(fixture.Store.Notes).Value;
+        Assert.Equal(operation, original.OperationId);
+        Assert.Equal(CareResultCode.NeedsFollowUp, original.Code);
+        var next = Guid.NewGuid();
+        Assert.Equal(CareMutationResult.Applied, await fixture.Service.RecordResultAsync(
+            fixture.Store.Tasks[task.Id], fixture.Leader, next, CareResultCode.Contacted, true, default));
+        Assert.NotEqual(original.LogId, fixture.Store.Notes.Values.Single(note => note.OperationId == next).LogId);
         await Assert.ThrowsAsync<InvalidOperationException>(async () => await fixture.Service.RecordResultAsync(task,
             fixture.Leader, operation, CareResultCode.Contacted, false, default));
         await Assert.ThrowsAsync<ArgumentException>(async () => await fixture.Service.RecordResultAsync(task,

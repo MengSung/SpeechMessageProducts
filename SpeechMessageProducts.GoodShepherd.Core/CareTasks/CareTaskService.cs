@@ -219,7 +219,11 @@ public readonly record struct CareTaskCreate(CareTaskKey Key, DateTimeOffset Ope
 /// <param name="Close">是否要求結案；仍由交易端核對最新狀態與授權。</param>
 /// <param name="NowUtc">這次提交讀取的伺服器時間；重播時保留原稽核時間。</param>
 public readonly record struct CareResultWrite(CareTaskSnapshot Expected, CareWorker Actor, Guid LogId,
-    CareResultCode Code, bool Close, DateTimeOffset NowUtc);
+    CareResultCode Code, bool Close, DateTimeOffset NowUtc)
+{
+    /// <summary>保留伺服器原操作鍵供交易端查詢原收據，不能由日誌主鍵反推或在重送時重新產生。</summary>
+    public Guid OperationId { get; init; }
+}
 
 /// <summary>
 /// 借入的權威原子交易邊界。實作者重查正式資料與當下授權，以資料庫條件與唯一鍵提交或以原鍵對帳，
@@ -289,7 +293,10 @@ public sealed class CareTaskService(IChurchClock clock, ICareTaskTransactions tr
 
         // 即使快照已更新，交易仍須先按原稽核鍵確認是否為相同重播，再拒絕其他對已結案任務的寫入。
         var logId = DeterministicGuid.Create("Gs2.Care.Log.v1", expected.Id, operationId);
-        var command = new CareResultWrite(expected, actor, logId, code, close, clock.UtcNow.ToUniversalTime());
+        var command = new CareResultWrite(expected, actor, logId, code, close, clock.UtcNow.ToUniversalTime())
+        {
+            OperationId = operationId
+        };
         return transactions.RecordResultAsync(command, cancellationToken);
     }
 }

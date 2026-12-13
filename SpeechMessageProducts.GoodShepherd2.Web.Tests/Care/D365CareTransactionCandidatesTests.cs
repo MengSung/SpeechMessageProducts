@@ -95,6 +95,71 @@ public sealed class D365CareTransactionCandidatesTests
         Assert.Equal(candidate.OperationId.ToString("D"), log.GetAttributeValue<string>("new_operationid"));
     }
 
+    /// <summary>替換單筆授權列的教會，即使版本及其他列正確，建立與回報都須在組裝交易時拒絕。</summary>
+    [Fact]
+    public void ForeignChurchFence_RejectsCreateAndResult()
+    {
+        var create = CreateValue();
+        var result = ResultValue();
+        var createFences = Fences(CreateKinds);
+        var resultFences = Fences(ResultKinds);
+        var other = new EntityReference("account", Guid.NewGuid());
+        createFences[0].Request.Target["new_tenantid"] = other;
+        resultFences[0].Request.Target["new_tenantid"] = other;
+        Assert.Throws<InvalidOperationException>(() => D365CareTransactionCandidates.BuildCreate(
+            create, createFences, TaskCreate(create), OutboxCreate(create)));
+        Assert.Throws<InvalidOperationException>(() => D365CareTransactionCandidates.BuildRecordResult(
+            result, resultFences, TaskUpdate(result), CareLog(result)));
+    }
+
+    /// <summary>小組層級是必填整數零，缺值或同值的選項物件皆不可冒充已驗證的整數。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void CreateCandidate_RequiresExplicitIntegerLevel(bool missing)
+    {
+        var candidate = CreateValue();
+        var row = TaskCreate(candidate);
+        if (missing)
+            row.Target.Attributes.Remove("new_escalationlevel");
+        else
+            row.Target["new_escalationlevel"] = new OptionSetValue(0);
+        Assert.Throws<InvalidOperationException>(() => D365CareTransactionCandidates.BuildCreate(
+            candidate, Fences(CreateKinds), row, OutboxCreate(candidate)));
+    }
+
+    /// <summary>不同版次不能授權原任務更新，原操作鍵或日誌鍵被置換時亦不能以既有日誌認定成功。</summary>
+    [Fact]
+    public void ResultCandidate_RejectsDifferentVersionOrLogIdentity()
+    {
+        var candidate = ResultValue();
+        var update = TaskUpdate(candidate);
+        update.Target.RowVersion = "8";
+        var log = CareLog(candidate);
+        Assert.Throws<InvalidOperationException>(() => D365CareTransactionCandidates.BuildRecordResult(
+            candidate, Fences(ResultKinds), update, log));
+        var wrongLog = candidate with { Command = candidate.Command with { LogId = Guid.NewGuid() } };
+        var wrongOperation = candidate with { Command = candidate.Command with { OperationId = Guid.NewGuid() } };
+        Assert.Throws<InvalidOperationException>(() => D365CareTransactionCandidates.ClassifyReplay(wrongLog, log.Target));
+        Assert.Throws<InvalidOperationException>(() => D365CareTransactionCandidates.ClassifyReplay(wrongOperation, log.Target));
+    }
+
+    /// <summary>模擬首次回覆遺失，重送時鐘已前進仍可確認原操作，但不同結案意圖、版次或缺原時間一律拒絕。</summary>
+    [Fact]
+    public void Replay_UsesPersistedIntentAcrossClockChanges()
+    {
+        var original = ResultValue();
+        var row = CareLog(original).Target;
+        var retry = original with { Command = original.Command with { NowUtc = Now.AddMinutes(5) } };
+        var open = retry with { Command = retry.Command with { Close = false } };
+        var newer = retry with { Command = retry.Command with { Expected = retry.Command.Expected with { Version = 8 } } };
+        Assert.Equal(D365CareReplayClassification.AlreadyApplied, D365CareTransactionCandidates.ClassifyReplay(retry, row));
+        Assert.Equal(D365CareReplayClassification.Conflict, D365CareTransactionCandidates.ClassifyReplay(open, row));
+        Assert.Equal(D365CareReplayClassification.Conflict, D365CareTransactionCandidates.ClassifyReplay(newer, row));
+        row.Attributes.Remove("new_loggedon");
+        Assert.Equal(D365CareReplayClassification.Conflict, D365CareTransactionCandidates.ClassifyReplay(retry, row));
+    }
+
     /// <summary>RowVersion 遺失時拒絕 CAS；同 OperationId 不同結果內容明確分類為衝突。</summary>
     [Fact]
     public void ResultCandidate_RejectsUnversionedUpdateAndChangedReplay()
@@ -161,7 +226,7 @@ public sealed class D365CareTransactionCandidatesTests
         var operation = Guid.Parse("8dd3bb79-0250-4120-90c0-650d81362868");
         var logId = D365CareTransactionCandidates.CreateCareLogId(task.Id, operation);
         return new D365CareResultCandidate(new CareResultWrite(task,
-            new CareWorker(scope, Group, Leader, CareWorkerRole.GroupLeader), logId, CareResultCode.Contacted, true, Now), operation);
+            new CareWorker(scope, Group, Leader, CareWorkerRole.GroupLeader), logId, CareResultCode.Contacted, true, Now) { OperationId = operation }, operation);
     }
 
     /// <summary>每個測例提供互異 ID 及 RowVersion 的純值 fencing requests。</summary>
@@ -193,7 +258,7 @@ public sealed class D365CareTransactionCandidatesTests
         row["new_triggerweek"] = command.Key.GetStorageWeek();
         row["new_dueon"] = command.DueAtUtc.UtcDateTime;
         row["new_taskstatus"] = new OptionSetValue((int)CareTaskStatus.Pending);
-        row["new_escalationlevel"] = new OptionSetValue((int)CareEscalationLevel.Group);
+        row["new_escalationlevel"] = (int)CareEscalationLevel.Group;
         return new CreateRequest { Target = row };
     }
 
@@ -229,7 +294,7 @@ public sealed class D365CareTransactionCandidatesTests
         var command = candidate.Command;
         var id = D365CareTransactionCandidates.CreateCareLogId(command.Expected.Id, candidate.OperationId);
         var row = new Entity(D365CareTransactionCandidates.CareLogTable, id);
-        row["new_name"] = id.ToString("D");
+        row["new_name"] = D365CareTransactionCandidates.CareLogName(command);
         row["new_tenantid"] = new EntityReference("account", Church);
         row["new_caretaskid"] = new EntityReference(D365CareTransactionCandidates.TaskTable, command.Expected.Id);
         row["new_actorcontactid"] = new EntityReference("contact", Leader);

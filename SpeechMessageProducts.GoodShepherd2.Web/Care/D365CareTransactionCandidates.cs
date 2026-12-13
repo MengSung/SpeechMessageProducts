@@ -88,7 +88,7 @@ internal static class D365CareTransactionCandidates
         IReadOnlyList<D365CareAuthorityFence> fences, CreateRequest taskCreate, CreateRequest outboxCreate)
     {
         ValidateCreateCandidate(candidate);
-        var requests = ValidateFences(fences, CreateFences, candidate.WeeklySnapshotVersion);
+        var requests = ValidateFences(fences, CreateFences, candidate.Command.Key.Scope.ChurchId, candidate.WeeklySnapshotVersion);
         ValidateTaskCreate(candidate, taskCreate);
         ValidateOutbox(candidate, outboxCreate);
         requests.Add(taskCreate);
@@ -106,7 +106,7 @@ internal static class D365CareTransactionCandidates
         IReadOnlyList<D365CareAuthorityFence> fences, UpdateRequest taskUpdate, CreateRequest careLogCreate)
     {
         ValidateResultCandidate(candidate);
-        var requests = ValidateFences(fences, ResultFences);
+        var requests = ValidateFences(fences, ResultFences, candidate.Command.Expected.Key.Scope.ChurchId);
         ValidateTaskUpdate(candidate, taskUpdate);
         ValidateCareLog(candidate, careLogCreate);
         requests.Add(taskUpdate);
@@ -132,10 +132,18 @@ internal static class D365CareTransactionCandidates
             existing.GetAttributeValue<EntityReference>("new_actorcontactid") is not
                 { LogicalName: "contact", Id: var actorId } || actorId != candidate.Command.Actor.ContactId ||
             existing.GetAttributeValue<OptionSetValue>("new_resultcode")?.Value != (int)candidate.Command.Code ||
-            existing.GetAttributeValue<DateTime?>("new_loggedon") != candidate.Command.NowUtc.UtcDateTime)
+            existing.GetAttributeValue<string>("new_name") != CareLogName(candidate.Command) ||
+            existing.GetAttributeValue<DateTime?>("new_loggedon") is not { } recorded || recorded == default)
             return D365CareReplayClassification.Conflict;
         return D365CareReplayClassification.AlreadyApplied;
     }
+
+    /// <summary>
+    /// 【暫定】原操作與日誌主鍵維持獨立。以系統名稱保存原版次及結案意圖，避免以重試時鐘或後續任務狀態推算原決定。
+    /// 舊列缺少這兩項時須另行對帳，不可聲稱相同重送。名稱只含固定格式識別與旗標，長度低於已發布上限一百。
+    /// </summary>
+    internal static string CareLogName(CareResultWrite command) =>
+        FormattableString.Invariant($"Gs2Care:v1:{command.LogId:D}:{command.Expected.Version:D19}:{(command.Close ? 1 : 0)}");
 
     /// <summary>由任務正式 ID 與原 OperationId 產生固定 CareLog 主鍵，避免重試建立新稽核列。</summary>
     internal static Guid CreateCareLogId(Guid taskId, Guid operationId) =>
@@ -164,7 +172,9 @@ internal static class D365CareTransactionCandidates
         ArgumentNullException.ThrowIfNull(candidate);
         var command = candidate.Command;
         ValidateExpected(command.Expected);
-        if (candidate.OperationId == Guid.Empty || command.Expected.Key.Scope.OrganizationId != D365CareSchemaCapability.GoodsShepherd20Organization ||
+        if (candidate.OperationId == Guid.Empty || candidate.OperationId != command.OperationId ||
+            command.LogId != CreateCareLogId(command.Expected.Id, candidate.OperationId) ||
+            command.Expected.Key.Scope.OrganizationId != D365CareSchemaCapability.GoodsShepherd20Organization ||
             command.Actor.Scope != command.Expected.Key.Scope || command.Actor.GroupId != command.Expected.GroupId ||
             command.Actor.ContactId != command.Expected.AssigneeContactId || command.Actor.ContactId == Guid.Empty ||
             command.Actor.ContactId == command.Expected.Key.ContactId || command.Actor.Role != ExpectedRole(command.Expected.Level) ||
@@ -174,7 +184,7 @@ internal static class D365CareTransactionCandidates
 
     /// <summary>要求每種撤權邊界恰一筆、資料列不同且 RowVersion 具體的 proposed fence 更新。</summary>
     private static List<OrganizationRequest> ValidateFences(IReadOnlyList<D365CareAuthorityFence> fences,
-        D365CareFenceKind[] required, string? weeklySnapshotVersion = null)
+        D365CareFenceKind[] required, Guid churchId, string? weeklySnapshotVersion = null)
     {
         if (fences is null || fences.Count != required.Length)
             throw InvalidCandidate();
@@ -185,21 +195,21 @@ internal static class D365CareTransactionCandidates
 
         var ordered = fences.OrderBy(fence => fence.Kind).ToArray();
         foreach (var fence in ordered)
-            ValidateFence(fence, weeklySnapshotVersion);
+            ValidateFence(fence, churchId, weeklySnapshotVersion);
         var identities = ordered.Select(fence => (fence.Request.Target.LogicalName, fence.Request.Target.Id));
         if (identities.Distinct().Count() != ordered.Length)
             throw InvalidCandidate();
         return ordered.Select(fence => (OrganizationRequest)fence.Request).ToList();
     }
 
-    /// <summary>Fence row must be updated under optimistic concurrency with the value read by the same authority owner.</summary>
-    private static void ValidateFence(D365CareAuthorityFence fence, string? weeklySnapshotVersion)
+    /// <summary>每筆授權條件更新均須屬於原任務教會，並沿用權威讀取時的版本，避免異教會授權混入同一交易。</summary>
+    private static void ValidateFence(D365CareAuthorityFence fence, Guid churchId, string? weeklySnapshotVersion)
     {
         var request = fence.Request;
         if (request?.ConcurrencyBehavior != ConcurrencyBehavior.IfRowVersionMatches ||
             request.Target is not { LogicalName: FenceTable, Id: var id, RowVersion.Length: > 0 } target ||
             id == Guid.Empty || target.GetAttributeValue<EntityReference>("new_tenantid") is not
-                { LogicalName: "account", Id: var tenant } || tenant == Guid.Empty ||
+                { LogicalName: "account", Id: var tenant } || tenant == Guid.Empty || tenant != churchId ||
             !target.Attributes.TryGetValue("new_fenceepoch", out var rawFenceEpoch) ||
             rawFenceEpoch is not string fenceEpoch || !TryReadPositiveD19(fenceEpoch, out _) ||
             target.GetAttributeValue<DateTime?>("new_lastvalidatedon") is null ||
@@ -217,7 +227,7 @@ internal static class D365CareTransactionCandidates
             long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out parsed) && parsed > 0;
     }
 
-    /// <summary>CareTask Create candidate uses stable ID and proposed original-group snapshot, with no caller-supplied display identity.</summary>
+    /// <summary>任務建立核對穩定識別、原小組與已發布的整數層級，缺值不得視為小組層級零。</summary>
     private static void ValidateTaskCreate(D365CareCreateCandidate candidate, CreateRequest request)
     {
         var command = candidate.Command;
@@ -232,11 +242,12 @@ internal static class D365CareTransactionCandidates
             row.GetAttributeValue<string>("new_triggerweek") != command.Key.GetStorageWeek() ||
             row.GetAttributeValue<DateTime?>("new_dueon") != command.DueAtUtc.UtcDateTime ||
             row.GetAttributeValue<OptionSetValue>("new_taskstatus")?.Value != (int)CareTaskStatus.Pending ||
-            row.GetAttributeValue<OptionSetValue>("new_escalationlevel")?.Value != (int)CareEscalationLevel.Group)
+            !row.Attributes.TryGetValue("new_escalationlevel", out var level) ||
+            level is not int escalation || escalation != (int)CareEscalationLevel.Group)
             throw InvalidCandidate();
     }
 
-    /// <summary>Task update must be exact RowVersion CAS and limited to fixed result, status and closure intent fields.</summary>
+    /// <summary>結果只允許更新原任務版次的結果與狀態，避免用新版本覆寫並行決定。</summary>
     private static void ValidateTaskUpdate(D365CareResultCandidate candidate, UpdateRequest request)
     {
         var expected = candidate.Command.Expected;
@@ -244,6 +255,7 @@ internal static class D365CareTransactionCandidates
         var expectedStatus = candidate.Command.Close ? CareTaskStatus.Closed : CareTaskStatus.InProgress;
         if (request?.ConcurrencyBehavior != ConcurrencyBehavior.IfRowVersionMatches ||
             target is not { LogicalName: TaskTable, Id: var id, RowVersion.Length: > 0 } || id != expected.Id ||
+            target.RowVersion != expected.Version.ToString(CultureInfo.InvariantCulture) ||
             target.GetAttributeValue<OptionSetValue>("new_resultcode")?.Value != (int)candidate.Command.Code ||
             target.GetAttributeValue<OptionSetValue>("new_taskstatus") is not { Value: var status } ||
             status != (int)expectedStatus)
@@ -259,7 +271,7 @@ internal static class D365CareTransactionCandidates
         var row = request?.Target;
         var expectedLogId = CreateCareLogId(command.Expected.Id, candidate.OperationId);
         if (row is not { LogicalName: CareLogTable, Id: var id } || id != expectedLogId ||
-            candidate.Command.LogId != expectedLogId || row.GetAttributeValue<string>("new_name") != expectedLogId.ToString("D") ||
+            candidate.Command.LogId != expectedLogId || row.GetAttributeValue<string>("new_name") != CareLogName(command) ||
             !MatchesLookup(row, "new_tenantid", "account", command.Expected.Key.Scope.ChurchId) ||
             !MatchesLookup(row, "new_caretaskid", TaskTable, command.Expected.Id) ||
             !MatchesLookup(row, "new_actorcontactid", "contact", command.Actor.ContactId) ||
