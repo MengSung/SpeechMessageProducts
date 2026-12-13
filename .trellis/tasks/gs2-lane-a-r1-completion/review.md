@@ -326,3 +326,7 @@ ActivationSandboxReadbackTests.cs 的 Activation_SandboxSuccess、Activation_San
 Local verification strengthened the dashboard source receipt to require an equal before/after fence, canonical UTC timestamp text, test-tenant eligibility, exact owner and Channel lookup-to-joined-primary-key matches, and active GoodShepherd2 Channel state. The directed Release runs passed D365DashboardDataAuthorityTests 30/30, fixed-host Composition 1/1, and DashboardEndpointTests 15/15. Valid synthetic source returned HTTP 200. Incomplete source remained fail-closed with HTTP 503. The file-documentation check passed for 3,386 files. No D365, bank, LINE, or LiveGS2 connection occurred.
 
 External dual-model review remains incomplete due to provider quota limits. This local verification is not an external review approval.
+
+## 2026-12-14 本機 G4-3 驗證
+
+新增 `QuotaLedgerLiveTests` 正式 adapter LiveGS2 案例並提交 `92694c0be0b32ee4d2b122da59882f885fa38da2`。安全入口 Release `D365QuotaLedgerTests` 8／8 通過，TRX SHA-256 `6EC87E83B38B6C6F5A67277EFAC263D17D712ABBA269F7119A2AB21C8FE0D8D4`。LiveGS2 只完成 goodshepherd20、g201 及有效 Channel 唯讀前置，因 2026-12 月額度列缺席，在 adapter 寫入前停止，零 D365 寫入。外部雙模型審查因供應商額度不足未完成，未標記為通過。
