@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "G2-3 缺 CR-B-015 outbox Published 欄鍵及正式原事件 authority，fail closed 並由 G3-1 離線工作續作；核對 G3-1 D365 authority/F4 契約後完成可行部分。外部雙模型審查因供應商額度不足未完成。",
+  "nextAction": "G3-3 固定 goodshepherd20 的 D365ServiceDefaultsStore 已有離線 9／9；AddLaneB 核定／非核定組織組合新增案例 Release 2／2 通過，TRX SHA-256 DCE0591E929F0BDE128C1893927B6D545431B0D8F3ECEE8E15D2A354B005CF8E。續補 G3-3 名額交易資料層的 CR-B-008 必要 Published Lookup、原操作／Channel 權威及同交易 outbox 契約 gate，缺件保持 fail closed；然後續 G4-5、G5-4 與結案驗收。外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-10T09:53:00Z",
   "branch": "codex/gs2-lane-b-clean",
   "sourceBranch": "gs2/lane-b"

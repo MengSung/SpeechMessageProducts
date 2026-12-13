@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "確認 CR-B-007 最新 Published 欄鍵及同交易原來源 owner；繼續 G3-1 D365 LiveGS2 自有列閉環，未取得前不改資料端狀態。外部雙模型審查因供應商額度不足未完成。",
+  "nextAction": "Host writer 解析與缺 fence Forbidden／零 SDK 呼叫已提交 8fa58ffc2。收到 CR-B-007 最新 Published reminderdispatch 欄鍵與同交易原來源 owner 後，完成 G3-1 LiveGS2 自有列寫入、讀回、精確清理；此前保持資料端未接。外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-06T19:18:37.6626562+08:00",
   "branch": "gs2/lane-b",
   "r1PublishedSchemaReadback": "2026-12-07 11:09 Asia/Taipei (UTC+08:00)｜phase 11 尚無 new_calendarevent 或 new_eventreminder 的已發布實體及鍵。new_blockeddate 已發布，仍缺 new_tenantid、new_contactid、new_enddate、new_reason。 版控候選已覆蓋本包原清冊的實體、欄位與鍵組合。必要結構讀回依 05 §2 尚待，沿 GS2-B-R1-CLOSEOUT-READBACK-001 接續。 已發布現況 SHA-256 615C17DBEB4B4F2D9AD5BD5B8C7370C450BCC217BA4F73FA9DEAB6B7C3A24E16。",
