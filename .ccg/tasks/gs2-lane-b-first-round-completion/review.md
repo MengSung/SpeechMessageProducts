@@ -29,3 +29,5 @@
 
 2026-12-12 20:31 Asia/Taipei (UTC+08:00)｜G2-4 Unknown 結果不得觸碰帳本驗收。新增 `CompleteAsync_WhenOutcomeIsUnknownLeavesDataUnchangedAndDoesNotReadSchema`，以嚴格 Dataverse manager 替身證明 Unknown 在輸入驗證後直接返回，不讀 Published schema、不借 SDK lease、不寫年列或日額度。安全入口 Release 9／9，TRX SHA-256 `07603486A80B0159A3FAA318ACC63758B01C1AE5E75389F5A6CE22988E001BDF`。文件守門 3,403／0、diff check 及測試檔 UTF-8 無 BOM／CRLF／檔尾 CRLF 通過。純離線合成證據，不代表 D365／LiveGS2。
 2026-12-13 17:31 Asia/Taipei (UTC+08:00) 本地差異核查：G1-7 真實 Program 組合根新增解析斷言涵蓋邀請 D365 store、三種用途 handler、InviteRedeemTextHandler 及 menu-build F4 登記，僅使用 unopened Dataverse manager。既有安全入口 Release 1／1 TRX SHA-256 0AF8FA002956B9EF79C304B1F6A834ADCB4594711B7D3A0A4EE3F5F35B46C697 已讀取確認，未重跑。C# 位元組檢查為 UTF-8 無 BOM、CRLF 1003 行、裸 LF 0、末尾 CRLF；git diff --check 通過，文件說明檢查 3412 檔／0 失敗。首次編譯因 using 遺漏失敗，修正後的既有回執為通過。外部雙模型審查因供應商額度不足未完成，未標記通過。
+
+2026-12-13 21:57 Asia/Taipei (UTC+08:00)｜G1-9 與 G5-4 正式唯讀查詢各 1／1，公告 23／23、到期工作 12／12，文件 3413 檔零失敗。外部雙模型審查因供應商額度不足未完成。
