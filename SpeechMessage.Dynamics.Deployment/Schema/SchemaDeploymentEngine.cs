@@ -2,6 +2,7 @@
  * 檔案整體說明
  *
  * 目的與定位：本檔在單命令SDK租約內執行結構plan、唯讀export與只新增apply，是純規劃器和實際SDK metadata message之間的協調者。
+ * 合批稽核續辦僅採原始清冊、建立前證據、歷史 Published ID 與當次雙側查閱屬性，禁止連帶發布或套用剩餘操作。
  * 查閱欄建立後逐欄核對清冊的RequiredLevel、目標與稽核。使用者核定的例外只涵蓋 goodshepherd20 同一變更單原始plan證明本輪新建、Published Audit=false 的Lookup，必填與選填均可，並且唯一UpdateAttributeRequest只送正式欄位ID／名稱與IsAuditEnabled=true。
  * CX-017 限離線計畫，寫入口在 SDK 呼叫和檔案輸出前拒絕；純欄位 builder 仍可離線驗證明示稽核。
  * G2 完整批次於規劃與套用前沿用六欄唯讀盤點，空值或衝突停止，驗收仍讀已發布中繼資料與索引。
@@ -156,6 +157,64 @@ internal sealed class SchemaDeploymentEngine
         var batch = new ChangeOrderBatchExecution(definitions, new SchemaBatchFailures(directory, clock, report ?? (_ => { })));
         _ = ApplyCore(plan, definitions[0], null, ct, batch: batch);
         return batch.Readback ?? throw new InvalidDataException("Change-order batch produced no published readback.");
+    }
+
+    /// <summary>
+    /// 中斷後僅以原合批 CreateLookup、相鄰 before 與操作後歷史 Published 識別交集補開稽核。
+    /// 呼叫端持有兩層寫鎖及 SDK 租約。先核對全部來源與現場，再由既有單欄路由落檔、
+    /// 設定稽核及重讀工作／發布兩側。任何中斷保留逐欄回執，已成功者續跑跳過。
+    /// </summary>
+    internal int CompleteBatchLookupAudits(SchemaPlan plan, IReadOnlyList<SchemaDefinition> definitions,
+        SchemaSnapshot before, SchemaSnapshot historical, CancellationToken ct)
+    {
+        RequireBatchTarget();
+        ct.ThrowIfCancellationRequested();
+        if (plan.CreatedUtc == DateTimeOffset.UnixEpoch || historical.Organization != target.Name ||
+            historical.OrganizationId != SchemaChangeOrderBatch.TestOrganizationId)
+            throw new InvalidDataException("Invalid batch audit evidence.");
+        SchemaChangeOrderBatch.ValidatePlan(plan, definitions, before, catalog);
+        var detail = Execute<RetrieveCurrentOrganizationResponse>(new RetrieveCurrentOrganizationRequest
+        {
+            AccessType = Microsoft.Xrm.Sdk.Organization.EndpointAccessType.Default
+        }, ct).Detail;
+        if (detail?.OrganizationId != historical.OrganizationId || detail.UniqueName != target.Name)
+            throw new InvalidDataException("Batch audit organization mismatch.");
+
+        var pending = new List<(SchemaDefinition Source, string Entity, SchemaField Field, Guid Id)>();
+        foreach (var operation in plan.Operations.Where(item => item.Kind == "CreateLookup"))
+        {
+            var entity = operation.Entity;
+            var name = operation.Name;
+            var prior = historical.Entities.SingleOrDefault(item => item.LogicalName == entity)?
+                .Fields.SingleOrDefault(item => item.LogicalName == name);
+            if (prior is not { Type: "lookup", Audit: false }) continue;
+            var source = definitions.Single(item => item.ChangeOrderId == operation.ChangeOrderId);
+            var field = source.Entities.Single(item => item.LogicalName == entity).Fields.Single(item => item.LogicalName == name);
+            var id = RequireId(prior.Id);
+            if (field.Type != "lookup" || prior.Managed != false || prior.Secured != field.Secured ||
+                prior.Targets is not [var destination] || destination != field.Target ||
+                prior.Required != (field.Required ? "ApplicationRequired" : "None") ||
+                !WasCreatedByChangeOrder(plan, source, before, entity, name, id))
+                throw CreatedLookupAuditInvalid(entity, name);
+
+            var published = ReadLookup(entity, name, id, field, working: false, ct);
+            var working = ReadLookup(entity, name, id, field, working: true, ct);
+            if (published.IsAuditEnabled.Value != working.IsAuditEnabled.Value)
+                throw CreatedLookupAuditInvalid(entity, name);
+            if (!published.IsAuditEnabled.Value) pending.Add((source, entity, field, id));
+        }
+        if (pending.Count == 0) return 0;
+        _ = SchemaFiles.WriteNew(directory, "audit-completion-plan.json", new
+        {
+            plan.OrganizationId, plan.Sha256, plan.Fingerprint, HistoricalHash = SchemaFiles.HashValue(historical),
+            Fields = pending.Select(item => new
+            {
+                item.Source.ChangeOrderId, item.Entity, Field = item.Field.LogicalName, item.Id, EnableAudit = true
+            }).ToArray()
+        });
+        foreach (var item in pending)
+            RequireCreatedLookupAudit(plan, item.Source, before, item.Entity, item.Field, item.Id, ct);
+        return pending.Count;
     }
 
     /// <summary>即使由內部服務直接構造引擎，也必須在任何 SDK 呼叫前驗目標是專用測試組織。</summary>
@@ -1243,7 +1302,7 @@ internal sealed class SchemaDeploymentEngine
     }
 
     /// <summary>
-    /// 只由重驗計畫後的 CreateOneToMany 回應進入。工作來源缺稽核時，先用已發布來源核對
+    /// 僅由已重驗的建立回應或合批歷史正式識別進入。工作來源缺稽核時，先用已發布來源核對
     /// 同一正式身分、目標與原設定。補開前落檔，工作來源須立即生效，發布後另由完整 wire 護欄驗收。
     /// </summary>
     private void RequireCreatedLookupAudit(SchemaPlan original, SchemaDefinition definition, SchemaSnapshot before,

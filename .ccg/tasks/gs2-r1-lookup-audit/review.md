@@ -57,3 +57,12 @@ F12 V2 0c42646a0、9b68eb54e，SDK 註冊與逐列讀回合成驗證。安全入
 ## 2026-12-13 09:27 Asia/Taipei (UTC+08:00)　選項重播修正
 
 以 CX-034 三值及五值欄規格搭配既有服務端投影，兩例均在 Options 第 465 行重現 3f2dcf8449f149c38da6ca34cc8ff07e 的相同堆疊。原判斷將巢狀 LCID 路徑也計為選項。已限定只計首個閉括號在末端的直屬根，值、文字、LCID、正式 ID 和名稱衍生欄沿原比對。故障注入異動標籤或移除衍生欄仍須拒絕。修正前 5 項通過、2 項失敗，TRX D8A8AA05416D57D18DB0258D3306BBC03774958C164D9E76243C8AE2233D880B。修正後 118/118，TRX artifacts/gs2-batch-resume-20261213/cx034-choice-green/tests_net10.0_20261213092734.trx，SHA-256 0AB63456DC0CF16CEF664D666392271E83660E3FBF459D9F228F5A966836A877。此為離線驗證，先前操作維持原讀回，不重送。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-13 22:20 Asia/Taipei (UTC+08:00)
+
+goodshepherd20 已依原合批來源補開 7 個 Lookup，工作與 Published 均為 Audit=true。CR-B-016 new_ak_greetingdailycap 已 Active，獨立 verify 2／2，鍵階段 LiveGS2 1／1。引擎定向 25／25。稽核前後比對只有 7 個 audit 值變動，獨立 Published 與 after export 內容一致。外部雙模型審查因供應商額度不足未完成。C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lookup-20261213-2142/readback.json SHA-256 6042244B5FD642033D2B44131B7C15FACEDAC81A92DA25F9F53D050EE30CF19A
+
+
+2026-12-13 22:28 Asia/Taipei (UTC+08:00)
+
+Lookup 稽核補開完整 Release Deployment.Tests 4,408 通過、50 略過、0 失敗；TRX C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lookup-20261213-2142/full/tests_net10.0_20261213222741.trx SHA-256 6232F6CFC502A08D9A2DBD80E74C3975A39260F3EE1F8825724128AFA7605C79。本輪 G5-1 定向與文件守門已另留回執。外部雙模型審查因供應商額度不足未完成。
