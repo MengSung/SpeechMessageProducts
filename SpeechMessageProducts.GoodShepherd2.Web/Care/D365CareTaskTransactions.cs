@@ -3,7 +3,7 @@
 目的與定位：G2-3 Care D365 原子交易介接邊界，依 CR-B-012【暫定】檢查固定 goodshepherd20 的已發布任務與紀錄結構。
 主要功能與流程：四個 ICareTaskTransactions 操作先核對指令範圍與固定部署，再以 Host 借用的單一 Dataverse lease
 驗 WhoAmI、讀取 new_caretask／new_carelog 已發布 metadata、檢查正式主鍵、欄型、RowVersion、樂觀並行、既有任務鍵，
-以及暫定 new_operationid 欄與 Active 原操作鍵。即使 schema gate 通過，也在任何資料列 I/O 前拒絕目前尚未有核定欄位
+以及必填 new_operationid String(36) 與 Active 原操作鍵欄序。即使 schema gate 通過，也在任何資料列 I/O 前拒絕目前尚未有核定欄位
 或權威來源支援的任務小組、現任角色、出席實際時間及 F4 投遞交易語意；不假裝完成、重送或回傳無變更。
 使用邊界與維護：本檔不保存 SDK、租約、個資、使用者狀態或跨請求快取。同步 SDK metadata 呼叫由共用 lease helper
 完整等待並確定歸還；取消在 SDK 返回後傳遞。任何操作都不執行 Create、Update 或資料列查詢。合成 SDK 測試證明 schema
@@ -31,7 +31,6 @@ internal sealed class D365CareTaskTransactions(IDataverseConnectionManager manag
     private const string CareLogPrimaryId = "new_carelogid";
     private const string OperationField = "new_operationid";
     private const string OperationKey = "new_ak_carelog_operation";
-    private const int OperationIdMaximumLength = 36;
 
     private static readonly string[] TaskKeyFields =
         ["new_tenantid", "new_contactid", "new_reason", "new_triggerweek"];
@@ -121,9 +120,9 @@ internal sealed class D365CareTaskTransactions(IDataverseConnectionManager manag
         ValidateTable(log, CareLogTable, CareLogPrimaryId, blockers);
         ValidateTaskFields(task, blockers);
         ValidateCareLogFields(log, blockers);
-        if (!HasActiveKey(task, "new_ak_caretask", TaskKeyFields))
-            blockers.Add("new_caretask 的 new_ak_caretask 未讀回精確欄序集合與 Active 狀態。");
-        if (!HasActiveKey(log, OperationKey, OperationKeyFields))
+        if (!D365CareSchemaCapability.HasActiveKey(task, "new_ak_caretask", TaskKeyFields))
+            blockers.Add("new_caretask 的 new_ak_caretask 未讀回精確欄序與 Active 狀態。");
+        if (!D365CareSchemaCapability.HasActiveKey(log, OperationKey, OperationKeyFields))
             blockers.Add("new_carelog 的 new_ak_carelog_operation 未讀回 (new_operationid,new_tenantid) Active 鍵。");
         return Array.AsReadOnly(blockers.Distinct(StringComparer.Ordinal).ToArray());
     }
@@ -177,7 +176,9 @@ internal sealed class D365CareTaskTransactions(IDataverseConnectionManager manag
         RequireAttribute<LookupAttributeMetadata>(metadata, "new_actorcontactid", blockers);
         RequireAttribute<DateTimeAttributeMetadata>(metadata, "new_loggedon", blockers);
         RequireAttribute<PicklistAttributeMetadata>(metadata, "new_resultcode", blockers);
-        RequireAttribute<StringAttributeMetadata>(metadata, OperationField, blockers, OperationIdMaximumLength);
+        var operation = metadata.Attributes?.SingleOrDefault(field => field.LogicalName == OperationField);
+        if (!D365CareSchemaCapability.IsRequiredOperationId(operation))
+            blockers.Add("new_carelog.new_operationid 必須為必填 String(36)。");
     }
 
     /// <summary>檢查唯一欄位是否存在且為指定型別；字串長度必須等於計畫或 CR-B-012 暫定值。</summary>
@@ -195,17 +196,6 @@ internal sealed class D365CareTaskTransactions(IDataverseConnectionManager manag
         metadata.Attributes is { } attributes &&
         attributes.Count(attribute => attribute.LogicalName == logicalName && attribute is T) == 1 &&
         attributes.Count(attribute => attribute.LogicalName == logicalName) == 1;
-
-    /// <summary>替代鍵名稱、無重複欄位集合及平台 Active 狀態皆須吻合。</summary>
-    private static bool HasActiveKey(EntityMetadata metadata, string name, string[] fields)
-    {
-        var keys = metadata.Keys?.Where(candidate => candidate.LogicalName == name).ToArray();
-        if (keys is not { Length: 1 } || keys[0].EntityKeyIndexStatus != EntityKeyIndexStatus.Active ||
-            keys[0].KeyAttributes is not { Length: > 0 } actual || actual.Length != fields.Length ||
-            actual.Distinct(StringComparer.Ordinal).Count() != actual.Length)
-            return false;
-        return fields.All(field => actual.Contains(field, StringComparer.Ordinal));
-    }
 
     /// <summary>建立任務指令只能使用固定組織、有效小組與同教會小組長，且投遞鍵須屬同一任務。</summary>
     private static void ValidateCreate(CareTaskCreate command)
