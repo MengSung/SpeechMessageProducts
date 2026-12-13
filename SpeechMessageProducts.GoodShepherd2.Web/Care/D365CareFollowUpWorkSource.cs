@@ -97,7 +97,7 @@ internal sealed class D365CareFollowUpWorkSource(IDataverseConnectionManager man
         var node = await AuthorizedNodeAsync(scope, origin.Assignee, ct).ConfigureAwait(false);
         return GoodShepherd2SchedulingCrmLease.Execute(manager, scope.OrganizationId, service =>
         {
-            if (D365CareTaskTransactions.ReadPublishedReadiness(service).Count != 0) throw Invalid();
+            if (D365CareTaskTransactions.ReadCoreSchemaReadiness(service).Count != 0) throw Invalid();
             ct.ThrowIfCancellationRequested();
             D365CareDetectionSource.VerifyChurch(service, scope.ChurchId, ct);
             var rows = service.RetrieveMultiple(D365CareAssignedReader.Query(scope, origin.Assignee, 1, origin.TaskId));

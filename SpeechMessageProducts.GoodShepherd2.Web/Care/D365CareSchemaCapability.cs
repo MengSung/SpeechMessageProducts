@@ -1,10 +1,10 @@
 /*
 檔案整體說明
-目的與定位：G2-3 關懷 D365 介接的固定 goodshepherd20 結構守門，建立入口沿用相同投遞及週快照檢查，供後續資料來源與交易 adapter 在資料列存取前呼叫。
+目的與定位：G2-3 關懷 D365 介接的固定 goodshepherd20 結構守門，提供核心任務／結果、outbox 投遞及建立所需週快照的分層檢查，供資料來源與交易 adapter 在資料列存取前呼叫。
 主要功能與流程：以單次 Host 擁有的 Dataverse lease 驗 WhoAmI 組織，再以 RetrieveAsIfPublished=false 讀取
 new_caretask、new_carelog、new_caredeliveryoutbox、new_pastoralnode 與 G2-2 週快照。檢查正式主鍵、versionnumber、樂觀並行、
 與交易入口共用的原小組 Lookup 及其 Restrict／NoCascade 關聯、兩個持久表的 Active 欄鍵與 outbox 欄位形狀，回傳有限純值候選結果。
-任何結構差異 fail closed；`SchemaReady` 僅表示合成候選形狀相符，不表示交易、角色授權、F4 poller 或實機已就緒。
+任何對應路徑的結構差異 fail closed；核心讀寫不受不相關的投遞表阻塞，建立另需完整投遞與週快照、F4 另需 outbox readiness。`SchemaReady` 僅表示合成候選形狀相符，不表示交易、角色授權、F4 poller 或實機已就緒。
 使用邊界與維護：固定組織 GUID 及 GoodShepherd2 產品在本檔驗證，呼叫端不能以租戶或工作資料覆寫。SDK 同步讀取
 在租約內完成，例外時標記 fault 並仍 Dispose，僅回純值，不保存 service、租約、使用者資料或跨次快取。
 本檔絕不呼叫 Create／Update；後續正式 adapter 必須在 capability 成功且有經核定 CareLog 對帳鍵後另行實作，
@@ -35,7 +35,7 @@ internal static class D365CareSchemaCapability
     private static readonly string[] CareLogOperationKey = ["new_operationid", "new_tenantid"];
     private const string OutboxTable = "new_caredeliveryoutbox";
     private const string WeeklySnapshotTable = "new_gs2weeklysnapshot";
-    private static readonly string[] OutboxKey = ["new_tenantid", "new_eventid"];
+    private static readonly string[] OutboxKey = ["new_eventid", "new_tenantid"];
 
     /// <summary>以固定部署組織取得一次 lease，在同一 service 驗 WhoAmI 並讀 Care 與週快照 metadata。</summary>
     /// <param name="manager">Host 擁有的 Dataverse manager，本方法只借用及歸還 lease。</param>
@@ -51,6 +51,48 @@ internal static class D365CareSchemaCapability
 
         return GoodShepherd2SchedulingCrmLease.Execute(manager, GoodsShepherd20Organization,
             ReadMetadata, cancellationToken);
+    }
+
+    /// <summary>以固定 goodshepherd20 租約只驗證 CareTask／CareLog 核心讀寫路徑所需結構。</summary>
+    /// <param name="manager">Host 擁有的 Dataverse manager，本方法只借用及歸還一筆短期 lease。</param>
+    /// <param name="expectedOrganizationId">必須是已核定測試組織 goodshepherd20。</param>
+    /// <param name="cancellationToken">同步 SDK 讀取完成後才傳遞的呼叫端取消訊號。</param>
+    /// <returns>核心結構的唯讀 readiness，不包含業務列或使用者資料。</returns>
+    internal static CareSchemaReadiness ReadCore(IDataverseConnectionManager manager, Guid expectedOrganizationId,
+        CancellationToken cancellationToken = default)
+    {
+        ValidateManagerAndOrganization(manager, expectedOrganizationId);
+        return GoodShepherd2SchedulingCrmLease.Execute(manager, GoodsShepherd20Organization, service =>
+        {
+            var blockers = D365CareTaskTransactions.ReadCoreSchemaReadiness(service);
+            return new CareSchemaReadiness(blockers.Count == 0, blockers);
+        }, cancellationToken);
+    }
+
+    /// <summary>以固定 goodshepherd20 租約驗證核心與 F4 outbox 結構，不要求建立專用週快照。</summary>
+    /// <param name="manager">Host 擁有的 Dataverse manager，本方法只借用及歸還一筆短期 lease。</param>
+    /// <param name="expectedOrganizationId">必須是已核定測試組織 goodshepherd20。</param>
+    /// <param name="cancellationToken">同步 SDK 讀取完成後才傳遞的呼叫端取消訊號。</param>
+    /// <returns>核心與 outbox 的唯讀 readiness，不包含業務列或 LINE 識別。</returns>
+    internal static CareSchemaReadiness ReadForDispatch(IDataverseConnectionManager manager, Guid expectedOrganizationId,
+        CancellationToken cancellationToken = default)
+    {
+        ValidateManagerAndOrganization(manager, expectedOrganizationId);
+        return GoodShepherd2SchedulingCrmLease.Execute(manager, GoodsShepherd20Organization, service =>
+        {
+            var blockers = D365CareTaskTransactions.ReadCoreSchemaReadiness(service).ToList();
+            blockers.AddRange(ReadOutboxSchemaBlockers(service));
+            var uniqueBlockers = Array.AsReadOnly(blockers.Distinct(StringComparer.Ordinal).ToArray());
+            return new CareSchemaReadiness(uniqueBlockers.Count == 0, uniqueBlockers);
+        }, cancellationToken);
+    }
+
+    /// <summary>共用固定測試組織檢查，避免不同 readiness 入口接受不同部署。</summary>
+    private static void ValidateManagerAndOrganization(IDataverseConnectionManager manager, Guid expectedOrganizationId)
+    {
+        ArgumentNullException.ThrowIfNull(manager);
+        if (expectedOrganizationId != GoodsShepherd20Organization)
+            throw new InvalidOperationException("關懷介接的固定 goodshepherd20 組織身分不符。");
     }
 
     /// <summary>只在已由本方法 WhoAmI 驗證的同一租約內讀取固定 Care 四表、原小組關聯及週快照 metadata。</summary>
@@ -91,11 +133,27 @@ internal static class D365CareSchemaCapability
     /// <summary>共用同一組投遞欄型與主鍵限制，避免離線盤點與實際建案接受不同條件。</summary>
     private static void ValidateDeliverySchema(EntityMetadata outbox, EntityMetadata weeklySnapshot, List<string> blockers)
     {
-        ValidateTable(outbox, OutboxTable, "new_caredeliveryoutboxid", blockers);
+        ValidateOutboxSchema(outbox, blockers);
         ValidateWeeklySnapshotVersion(weeklySnapshot, blockers);
+    }
+
+    /// <summary>核對派送 outbox 自身的主鍵、併發、欄位與原事件 Active key。</summary>
+    private static void ValidateOutboxSchema(EntityMetadata outbox, List<string> blockers)
+    {
+        ValidateTable(outbox, OutboxTable, "new_caredeliveryoutboxid", blockers);
         ValidateOutboxFields(outbox, blockers);
         if (!HasActiveKey(outbox, "new_ak_caredeliveryoutbox", OutboxKey))
-            blockers.Add("new_caredeliveryoutbox 未讀回 (new_tenantid,new_eventid) Active 鍵");
+            blockers.Add("new_caredeliveryoutbox 未讀回 (new_eventid,new_tenantid) Active 鍵");
+    }
+
+    /// <summary>讀取既有 F4 投遞所需的 outbox 結構，不要求新任務建立專用的週快照。</summary>
+    /// <param name="service">由呼叫端目前租約持有的 Dataverse service。</param>
+    /// <returns>派送 outbox 結構缺項的唯讀快照。</returns>
+    internal static IReadOnlyList<string> ReadOutboxSchemaBlockers(IOrganizationService service)
+    {
+        var blockers = new List<string>();
+        ValidateOutboxSchema(ReadPublished(service, OutboxTable), blockers);
+        return Array.AsReadOnly(blockers.Distinct(StringComparer.Ordinal).ToArray());
     }
 
     /// <summary>G2-2 proposed 版本欄固定按 String(19) 驗 Published metadata；缺實體或欄位均阻止依快照寫關懷任務。</summary>

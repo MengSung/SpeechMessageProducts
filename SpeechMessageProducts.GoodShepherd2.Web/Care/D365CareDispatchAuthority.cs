@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：G2-3 Care F5 派送的固定 goodshepherd20 唯讀 authority adapter，供 AddLaneB 的 F4 派送工作重驗原始通知意圖及當前收件權限。
-主要功能與流程：先核對已發布 Care schema gate，再依原教會與 canonical EventId 查唯一 durable outbox；接著用專用 Care operations 重驗 F8 與現任角色／任務，重讀目前 Channel 配發及 LIFF，最後在另一個短期 D365 lease 核對原 Contact 仍啟用、屬同教會且其 LINE userId 在教會內唯一。缺列回空，傳輸或投影不明拋出固定錯誤，絕不改用新事件、Channel 或備援收件人。
+主要功能與流程：先核對已發布 CareTask／CareLog 核心結構與 outbox 專用欄鍵，再依原教會與 canonical EventId 查唯一 durable outbox；接著用專用 Care operations 重驗 F8 與現任角色／任務，重讀目前 Channel 配發及 LIFF，最後在另一個短期 D365 lease 核對原 Contact 仍啟用、屬同教會且其 LINE userId 在教會內唯一。缺列回空，傳輸或投影不明拋出固定錯誤，絕不改用新事件、Channel 或備援收件人。
 信任邊界與資源生命週期：組織只取自啟動部署，教會與事件只取自已驗 JobScope 和持久 outbox，Contact／LINE 主體從 D365 當次讀回；不保留 credential、租約或跨次快取。同步 SDK 由共用 lease helper 驗 WhoAmI、在返回前排空並 Dispose，非同步 F8 完成後才開始下一個同步讀取；取消不遺棄作用中的 SDK 呼叫。
 失敗與驗證：任何 Published 欄型／鍵不符、權威缺件、跨教會、改派、停用、重複綁定或原路由變更均 fail closed。定向合成 SDK 測試只證候選查詢及容器隔離，不等同已發布 outbox 讀回、F4 durable owner 或 LiveGS2/F5 實機派送。
 */
@@ -126,11 +126,11 @@ internal sealed class D365CareDispatchAuthority : ICareDispatchAuthority
     private Entity? ReadOutbox(AttendanceScope scope, Guid eventId, CancellationToken ct) =>
         GoodShepherd2SchedulingCrmLease.Execute(manager!, OrganizationId, service =>
         {
-            var blockers = D365CareTaskTransactions.ReadPublishedReadiness(service);
+            var blockers = D365CareTaskTransactions.ReadCoreSchemaReadiness(service).ToList();
+            blockers.AddRange(D365CareSchemaCapability.ReadOutboxSchemaBlockers(service));
             ct.ThrowIfCancellationRequested();
             if (blockers.Count != 0)
                 throw new D365CareDispatchAuthorityUnavailableException(nameof(ReadReservedAsync), blockers);
-            D365CareSchemaCapability.RequireDeliverySchema(service);
             ct.ThrowIfCancellationRequested();
 
             var query = new QueryExpression(D365CareTransactionCandidates.OutboxTable)
@@ -291,7 +291,7 @@ internal sealed class D365CareDispatchAuthority : ICareDispatchAuthority
     {
         ArgumentNullException.ThrowIfNull(manager);
         var organizationId = ValidateDeployment(deployment);
-        return ct => D365CareSchemaCapability.Read(manager, organizationId, ct);
+        return ct => D365CareSchemaCapability.ReadForDispatch(manager, organizationId, ct);
     }
 
     /// <summary>只允許固定產品與 goodshepherd20 組織設定。</summary>

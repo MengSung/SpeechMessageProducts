@@ -33,7 +33,9 @@ public sealed class D365CalendarWriteCapabilityTests
         Assert.Contains("new_calendarevent.new_sourceversion:attribute", missing);
         Assert.Contains("new_calendarevent.new_contactid:attribute", missing);
         Assert.Contains("new_blockeddate.new_sourceversion:attribute", missing);
-        Assert.Contains("new_eventreminder.new_dispatchkey:attribute", missing);
+        Assert.DoesNotContain("new_eventreminder.new_dispatchkey:attribute", missing);
+        Assert.DoesNotContain("new_eventreminder.new_dispatchpayload:attribute", missing);
+        Assert.DoesNotContain("new_eventreminder.new_dispatchstatus:attribute", missing);
         Assert.Contains("new_reminderdispatch:entity", missing);
         var requests = service.Invocations.Where(invocation => invocation.Method.Name == nameof(IOrganizationService.Execute))
             .Select(invocation => Assert.IsAssignableFrom<OrganizationRequest>(invocation.Arguments[0])).ToArray();

@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：G2-3 關懷 LIFF 任務資料的固定部署 adapter，實作 ICareOperations，供 Host 組合根核准後註冊。
-主要功能與流程：由已驗 F6 主體取得現任帶領節點，經 F8 讀取授權，再讀同教會同指派的完整關懷任務。
+主要功能與流程：由已驗 F6 主體取得現任帶領節點，經 F8 讀取授權，再以 CareTask／CareLog 核心結構讀同教會同指派的完整關懷任務；此讀／結果路徑不依賴建立及 F4 派送專用的週快照或 outbox 欄鍵。
 查詢前後核對帶領範圍，權威缺失拒絕，結構或資料異常拋出；結果先驗更新權限，依原操作查回日誌，只有開放且同版的任務才交 Core 交易端重驗撤權。
 使用邊界與維護：AddLaneB 以 scoped 注入，僅保存服務與固定部署設定。同步 SDK 返回後由共用 helper
 歸還單次租約才繼續 F8 或發布，取消不遺棄連線，不快取主體、權限或候選。離線測試覆蓋權限缺失與全批拒絕。
@@ -104,7 +104,7 @@ internal sealed class D365CareOperations : ICareOperations
 
         return GoodShepherd2SchedulingCrmLease.Execute(manager, OrganizationId, service =>
         {
-            var blockers = D365CareTaskTransactions.ReadPublishedReadiness(service);
+            var blockers = D365CareTaskTransactions.ReadCoreSchemaReadiness(service);
             ct.ThrowIfCancellationRequested();
             if (blockers.Count != 0)
                 throw new D365CareOperationsUnavailableException(operation, blockers);
@@ -181,7 +181,7 @@ internal sealed class D365CareOperations : ICareOperations
     {
         ArgumentNullException.ThrowIfNull(manager);
         var organizationId = ValidateDeployment(deployment);
-        return ct => D365CareSchemaCapability.Read(manager, organizationId, ct);
+        return ct => D365CareSchemaCapability.ReadCore(manager, organizationId, ct);
     }
 
     /// <summary>只接受啟動時固定的 GoodShepherd2 goodshepherd20 部署。</summary>

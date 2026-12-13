@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 本檔的週快照與投遞合成欄位亦供關懷交易測試逐案建立，以免兩個守門使用相異結構。
-目的與定位：保護 G2-3 D365 關懷介接的固定組織與【暫定】原小組／outbox 候選結構門檻。
+目的與定位：保護 G2-3 D365 關懷介接的固定組織、核心任務／結果結構及【暫定】派送 outbox 候選門檻。
 主要功能與流程：以合成 IOrganizationService 回傳 WhoAmI、Care 表、原小組及 outbox metadata，注入缺表、缺欄、錯主鍵、
 原操作選填、反序鍵、非 Active 任務替代鍵、未啟用樂觀並行、缺 versionnumber 及未具備關懷紀錄原操作鍵等狀態。
 使用邊界與維護：測試只使用記憶體合成 SDK，斷言錯誤組織在讀 metadata 前拒絕、形狀未就緒不取得寫入權，
@@ -48,9 +48,40 @@ public sealed class CareSchemaCapabilityTests
 
         var readiness = D365CareSchemaCapability.Read(fixture.Manager.Object, Organization);
 
-        Assert.True(readiness.SchemaReady);
+        Assert.True(readiness.SchemaReady, string.Join("; ", readiness.Blockers));
         Assert.Empty(readiness.Blockers);
         Assert.Equal(5, fixture.MetadataReads);
+        Assert.Equal(0, fixture.Writes);
+    }
+
+    /// <summary>F4 既有投遞只依賴核心與 outbox；新任務建立專用週快照缺件不得阻擋派送結構。</summary>
+    [Fact]
+    public void DispatchReadiness_DoesNotRequireWeeklySnapshotSchema()
+    {
+        var fixture = new Fixture(missing: "weekly-version", candidateReady: true);
+
+        var readiness = D365CareSchemaCapability.ReadForDispatch(fixture.Manager.Object, Organization);
+
+        Assert.True(readiness.SchemaReady, string.Join("; ", readiness.Blockers));
+        Assert.Empty(readiness.Blockers);
+        Assert.Equal(4, fixture.MetadataReads);
+        Assert.Equal(0, fixture.Writes);
+    }
+
+    /// <summary>核心 readiness 只讀任務、日誌與原小組關聯，不碰派送 outbox 或建立專用週快照。</summary>
+    [Fact]
+    public void CoreReadiness_OnlyReadsCoreAndPastoralRelationship()
+    {
+        var fixture = new Fixture();
+
+        var readiness = D365CareSchemaCapability.ReadCore(fixture.Manager.Object, Organization);
+
+        Assert.False(readiness.SchemaReady);
+        Assert.Equal(3, fixture.MetadataReads);
+        Assert.DoesNotContain(readiness.Blockers,
+            blocker => blocker.Contains("new_caredeliveryoutbox", StringComparison.Ordinal));
+        Assert.DoesNotContain(readiness.Blockers,
+            blocker => blocker.Contains("new_gs2weeklysnapshot", StringComparison.Ordinal));
         Assert.Equal(0, fixture.Writes);
     }
 
@@ -236,13 +267,35 @@ public sealed class CareSchemaCapabilityTests
             {
                 new UniqueIdentifierAttributeMetadata { LogicalName = primaryId },
                 new BigIntAttributeMetadata { LogicalName = "versionnumber" }
-            }.Concat(requiredFields.Select(field => (AttributeMetadata)new StringAttributeMetadata { LogicalName = field })).ToArray());
+            }.Concat(requiredFields.Select(field => CreateRequiredFieldMetadata(logicalName, field))).ToArray());
             typeof(EntityMetadata).GetProperty(nameof(EntityMetadata.IsOptimisticConcurrencyEnabled))!.SetValue(metadata, concurrency);
             typeof(EntityMetadata).GetProperty(nameof(EntityMetadata.Keys))!.SetValue(metadata, keys);
             foreach (var key in keys)
                 SetKeyState(key, EntityKeyIndexStatus.Active);
             return metadata;
         }
+
+        /// <summary>依正式 CareTask 與 CareLog 欄位契約建立有型別的合成 metadata，避免 readiness 測試以寬鬆字串假資料通過。</summary>
+        private static AttributeMetadata CreateRequiredFieldMetadata(string table, string field) => (table, field) switch
+        {
+            ("new_caretask", "new_name") => new StringAttributeMetadata { LogicalName = field, MaxLength = 100 },
+            ("new_caretask", "new_tenantid") => new LookupAttributeMetadata { LogicalName = field, Targets = ["account"] },
+            ("new_caretask", "new_contactid") => new LookupAttributeMetadata { LogicalName = field, Targets = ["contact"] },
+            ("new_caretask", "new_reason") => new PicklistAttributeMetadata { LogicalName = field },
+            ("new_caretask", "new_triggerweek") => new StringAttributeMetadata { LogicalName = field, MaxLength = 8 },
+            ("new_caretask", "new_assigneecontactid") => new LookupAttributeMetadata { LogicalName = field, Targets = ["contact"] },
+            ("new_caretask", "new_dueon") => new DateTimeAttributeMetadata { LogicalName = field },
+            ("new_caretask", "new_taskstatus") => new PicklistAttributeMetadata { LogicalName = field },
+            ("new_caretask", "new_resultcode") => new PicklistAttributeMetadata { LogicalName = field },
+            ("new_caretask", "new_escalationlevel") => new IntegerAttributeMetadata { LogicalName = field },
+            ("new_carelog", "new_name") => new StringAttributeMetadata { LogicalName = field, MaxLength = 100 },
+            ("new_carelog", "new_tenantid") => new LookupAttributeMetadata { LogicalName = field, Targets = ["account"] },
+            ("new_carelog", "new_caretaskid") => new LookupAttributeMetadata { LogicalName = field, Targets = ["new_caretask"] },
+            ("new_carelog", "new_actorcontactid") => new LookupAttributeMetadata { LogicalName = field, Targets = ["contact"] },
+            ("new_carelog", "new_loggedon") => new DateTimeAttributeMetadata { LogicalName = field },
+            ("new_carelog", "new_resultcode") => new PicklistAttributeMetadata { LogicalName = field },
+            _ => new StringAttributeMetadata { LogicalName = field }
+        };
 
         /// <summary>建立 G2-2【暫定】週快照版本欄；缺欄或錯型測試必須使 G2-3 gate 保持 fail closed。</summary>
         internal static EntityMetadata WeeklySnapshotMetadata(string? mismatch)
@@ -267,7 +320,7 @@ public sealed class CareSchemaCapabilityTests
                 LogicalName = "new_ak_caredeliveryoutbox",
                 KeyAttributes = mismatch == "outbox-key"
                     ? ["new_eventid"]
-                    : ["new_tenantid", "new_eventid"]
+                    : ["new_eventid", "new_tenantid"]
             };
             var metadata = Metadata("new_caredeliveryoutbox", "new_caredeliveryoutboxid",
                 mismatch != "outbox-concurrency", key);

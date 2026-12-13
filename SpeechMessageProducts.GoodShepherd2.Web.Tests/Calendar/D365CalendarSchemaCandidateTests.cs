@@ -26,9 +26,10 @@ public sealed class D365CalendarSchemaCandidateTests
         Assert.Contains("new_calendarevent.new_sourceversion:attribute", missing);
         Assert.Contains("new_calendarevent.new_contactid:attribute", missing);
         Assert.Contains("new_blockeddate.new_sourceversion:attribute", missing);
-        Assert.Contains("new_eventreminder.new_dispatchkey:attribute", missing);
-        Assert.Contains("new_eventreminder.new_dispatchpayload:attribute", missing);
         Assert.Contains("new_reminderdispatch:entity", missing);
+        Assert.DoesNotContain("new_eventreminder.new_dispatchkey:attribute", missing);
+        Assert.DoesNotContain("new_eventreminder.new_dispatchpayload:attribute", missing);
+        Assert.DoesNotContain("new_eventreminder.new_dispatchstatus:attribute", missing);
         Assert.DoesNotContain("new_eventreminder.new_ak_eventreminder:key", missing);
         Assert.DoesNotContain("new_calendarevent.new_ak_calendarevent:key", missing);
         Assert.DoesNotContain("new_calendarevent.new_ak_calendarevent:key-attributes", missing);
@@ -182,8 +183,7 @@ public sealed class D365CalendarSchemaCandidateTests
             {
                 ["new_tenantid"] = "Lookup", ["new_eventid"] = "Lookup", ["new_contactid"] = "Lookup",
                 ["new_remindon"] = "DateTime", ["new_reminderkey"] = "String", ["new_reminderstatus"] = "Picklist",
-                ["new_sendrecordkey"] = "String", ["new_dispatchkey"] = "String", ["new_dispatchstatus"] = "Picklist",
-                ["new_dispatchpayload"] = "Memo"
+                ["new_sendrecordkey"] = "String"
             }, new D365CalendarAlternateKeyShape("new_ak_eventreminder", ["new_reminderkey"], true)),
             ["new_reminderdispatch"] = Entity("new_reminderdispatch", new Dictionary<string, string>(StringComparer.Ordinal)
             {

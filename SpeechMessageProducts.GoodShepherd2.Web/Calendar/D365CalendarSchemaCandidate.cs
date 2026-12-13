@@ -88,10 +88,7 @@ internal static class D365CalendarSchemaCandidate
             ["new_remindon"] = "DateTime",
             ["new_reminderkey"] = "String",
             ["new_reminderstatus"] = "Picklist",
-            ["new_sendrecordkey"] = "String",
-            ["new_dispatchkey"] = "String",
-            ["new_dispatchstatus"] = "Picklist",
-            ["new_dispatchpayload"] = "Memo"
+            ["new_sendrecordkey"] = "String"
         };
 
     private static readonly IReadOnlyDictionary<string, string> RequiredDispatchAttributes =

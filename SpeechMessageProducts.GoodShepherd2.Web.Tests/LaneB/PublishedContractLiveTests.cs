@@ -29,10 +29,11 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.LaneB;
 public sealed class PublishedContractLiveTests(ITestOutputHelper output)
 {
     private static readonly string[] DecisionTables = ["new_approval", "new_memberdraft", "new_auditentry"];
-    private static readonly string[] CareDeliveryOutboxLookups =
+    private static readonly (string LogicalName, string Target)[] CareDeliveryOutboxLookups =
     [
-        "new_tenantid", "new_caretaskid", "new_recipientcontactid", "new_channelkey",
-        "new_liffid", "new_level"
+        ("new_tenantid", "account"),
+        ("new_caretaskid", "new_caretask"),
+        ("new_recipientcontactid", "contact")
     ];
     private static readonly Guid Organization = D365CareSchemaCapability.GoodsShepherd20Organization;
 
@@ -112,8 +113,8 @@ public sealed class PublishedContractLiveTests(ITestOutputHelper output)
         }, token));
 
     /// <summary>
-    /// 只讀核對 CR-B-015 的關懷派送 outbox。此測試故意要求所有派送範圍 Lookup、事件鍵與
-    /// Active key 同時存在，避免把只有非 Lookup 欄位的部分套用誤當成可投遞資料端。
+    /// 只讀核對 CR-B-015 的關懷派送 outbox。三個教會、任務與收件人欄位必須是必填且可稽核的 Lookup，
+    /// Channel key、LIFF ID、事件 ID 則依來源契約核對字串型別與長度，層級欄位核對 Choice 型別。
     /// 測試不建立、更新或刪除資料列，也不呼叫 F4、LINE 或原事件 owner。
     /// </summary>
     [Fact, Trait("WP", "G2-3"), Trait("WP", "G2-3-CR015-Outbox")]
@@ -128,21 +129,37 @@ public sealed class PublishedContractLiveTests(ITestOutputHelper output)
             });
             var metadata = response.EntityMetadata;
             Assert.Equal("new_caredeliveryoutbox", metadata.LogicalName);
-            foreach (var logicalName in CareDeliveryOutboxLookups)
+            foreach (var (logicalName, target) in CareDeliveryOutboxLookups)
             {
                 var rawAttribute = metadata.Attributes.SingleOrDefault(item => item.LogicalName == logicalName);
                 Assert.NotNull(rawAttribute);
                 var attribute = Assert.IsType<LookupAttributeMetadata>(rawAttribute);
+                Assert.True(attribute.Targets is [var actualTarget] && actualTarget == target,
+                    $"{logicalName} 必須指向 {target}。");
                 Assert.Equal(AttributeRequiredLevel.ApplicationRequired, attribute.RequiredLevel.Value);
                 Assert.True(attribute.IsAuditEnabled?.Value == true,
                     $"{logicalName} 必須是已發布且可稽核的查閱欄位。");
             }
 
+            AssertRequiredString(metadata, "new_name", 100);
+            AssertRequiredString(metadata, "new_eventid", 36);
+            AssertRequiredString(metadata, "new_channelkey", 20);
+            AssertRequiredString(metadata, "new_liffid", 128);
+            Assert.IsType<PicklistAttributeMetadata>(metadata.Attributes.Single(item => item.LogicalName == "new_level"));
+
             var key = metadata.Keys.Single(item => item.LogicalName == "new_ak_caredeliveryoutbox");
+            output.WriteLine("Published {0} {1}", key.EntityKeyIndexStatus, string.Join(",", key.KeyAttributes));
             Assert.Equal(EntityKeyIndexStatus.Active, key.EntityKeyIndexStatus);
-            Assert.True(key.KeyAttributes is ["new_tenantid", "new_eventid"]);
+            Assert.True(key.KeyAttributes is ["new_eventid", "new_tenantid"]);
             return true;
         }, token));
+
+    /// <summary>要求 Published metadata 只出現一個指定欄位，且字串最大長度符合 CR-B-015 欄型契約。</summary>
+    private static void AssertRequiredString(EntityMetadata metadata, string logicalName, int expectedLength)
+    {
+        var field = Assert.IsType<StringAttributeMetadata>(metadata.Attributes.Single(item => item.LogicalName == logicalName));
+        Assert.Equal(expectedLength, field.MaxLength);
+    }
 
     /// <summary>分開判讀本人偏好與年度、每日額度，後兩者若未齊，仍應保留原拒絕條件。</summary>
     [Fact, Trait("WP", "G2-4-CR004")]
