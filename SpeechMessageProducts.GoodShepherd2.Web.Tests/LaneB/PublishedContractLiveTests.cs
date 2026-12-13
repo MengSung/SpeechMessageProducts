@@ -59,7 +59,7 @@ public sealed class PublishedContractLiveTests(ITestOutputHelper output)
         }, token));
 
     /// <summary>以原始鍵陣列確認關懷操作索引有效，順序由 SDK 提供，禁止對匯出欄名排序後推定。</summary>
-    [Fact, Trait("WP", "G2-3-CR012")]
+    [Fact, Trait("WP", "G2-3"), Trait("WP", "G2-3-CR012")]
     public Task CareLogOperation() => VerifyAsync((manager, token) =>
         GoodShepherd2SchedulingCrmLease.Execute(manager, Organization, sdk =>
         {
@@ -81,7 +81,7 @@ public sealed class PublishedContractLiveTests(ITestOutputHelper output)
         }, token));
 
     /// <summary>只讀原任務鍵序與牧養節點關聯。記錄欄位稽核狀態，派送帳本另驗，避免混用不同批次的結果。</summary>
-    [Fact, Trait("WP", "G2-3-CR015-Group")]
+    [Fact, Trait("WP", "G2-3"), Trait("WP", "G2-3-CR015-Group")]
     public Task OriginalGroup() => VerifyAsync((manager, token) =>
         GoodShepherd2SchedulingCrmLease.Execute(manager, Organization, sdk =>
         {
@@ -116,7 +116,7 @@ public sealed class PublishedContractLiveTests(ITestOutputHelper output)
     /// Active key 同時存在，避免把只有非 Lookup 欄位的部分套用誤當成可投遞資料端。
     /// 測試不建立、更新或刪除資料列，也不呼叫 F4、LINE 或原事件 owner。
     /// </summary>
-    [Fact, Trait("WP", "G2-3-CR015-Outbox")]
+    [Fact, Trait("WP", "G2-3"), Trait("WP", "G2-3-CR015-Outbox")]
     public Task CareDeliveryOutboxSchema() => VerifyAsync((manager, token) =>
         GoodShepherd2SchedulingCrmLease.Execute(manager, Organization, sdk =>
         {
@@ -163,7 +163,7 @@ public sealed class PublishedContractLiveTests(ITestOutputHelper output)
     });
 
     /// <summary>只驗證投影表已發布欄鍵，業務交易與提醒仍需個別驗證。</summary>
-    [Fact, Trait("WP", "G3-1-Projection")]
+    [Fact, Trait("WP", "G3-1"), Trait("WP", "G3-1-Projection")]
     public Task CalendarProjection() => VerifyAsync((manager, token) =>
     {
         var missing = GoodShepherd2SchedulingCrmLease.Execute(manager, Organization,
@@ -172,7 +172,7 @@ public sealed class PublishedContractLiveTests(ITestOutputHelper output)
     });
 
     /// <summary>行事曆來源、本人、提醒與封鎖日必須一起符合產品條件才能開放派送。</summary>
-    [Fact, Trait("WP", "G3-1-CR007")]
+    [Fact, Trait("WP", "G3-1"), Trait("WP", "G3-1-CR007")]
     public Task CalendarSources() => VerifyAsync((manager, token) =>
     {
         var missing = GoodShepherd2SchedulingCrmLease.Execute(manager, Organization,
