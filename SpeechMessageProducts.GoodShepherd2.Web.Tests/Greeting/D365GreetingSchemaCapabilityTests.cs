@@ -266,7 +266,7 @@ public sealed class D365GreetingSchemaCapabilityTests
             var key = new EntityKeyMetadata
             {
                 LogicalName = "new_ak_greetingdailycap",
-                KeyAttributes = mismatch == "dailycap-key" ? ["new_localdate", "new_tenantid"] : ["new_tenantid", "new_localdate"]
+                KeyAttributes = mismatch == "dailycap-key" ? ["new_tenantid", "new_localdate"] : ["new_localdate", "new_tenantid"]
             };
             Set(key, nameof(EntityKeyMetadata.EntityKeyIndexStatus), EntityKeyIndexStatus.Active);
             var fields = new AttributeMetadata[]

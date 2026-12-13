@@ -25,7 +25,7 @@ internal static class D365GreetingSchemaCapability
 
     private static readonly string[] AnnualKey = ["new_contactid", "new_eventtype", "new_tenantid", "new_year"];
     private static readonly string[] DeliveryOperationKey = ["new_deliveryoperationid"];
-    private static readonly string[] DailyCapKey = ["new_tenantid", "new_localdate"];
+    private static readonly string[] DailyCapKey = ["new_localdate", "new_tenantid"];
     private static readonly string[] MissingAuthorities =
     [
         "Contact.new_gs2blessingenabled 的有效 ACL 與同事件稽核尚未證明",
