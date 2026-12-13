@@ -1,6 +1,6 @@
 /*
 檔案整體說明
-目的與定位：驗證 G2-3 F5 派送資料 authority 在 outbox 與現任授權 owner 未核定時維持未知並停止，不會將未知事件當成已不存在。
+目的與定位：驗證 G2-3 F5 派送資料 authority 在 Published schema、F8 操作、Channel、LIFF 或 LINE 綁定 owner 缺件時維持 fail closed。
 主要功能與流程：以短生命週期的純記憶體 capability delegate 注入就緒、結構缺件、取消與故障，再透過原始 F4 event 呼叫
 ICareDispatchAuthority。決定性斷言涵蓋 gate 呼叫次數、固定阻斷摘要、未產生 reservation／binding，以及錯範圍在 gate 前拒絕。
 使用邊界與維護：測試不啟動 F4 worker、不建立 D365／LINE 連線、不送出訊息，也不表示已發布 outbox 或實機派送通過。
@@ -36,8 +36,7 @@ public sealed class D365CareDispatchAuthorityTests
 
         Assert.Equal(1, gateCalls);
         Assert.Equal(nameof(adapter.ReadReservedAsync), exception.Operation);
-        Assert.Contains(exception.Blockers, blocker => blocker.Contains("outbox", StringComparison.OrdinalIgnoreCase));
-        Assert.Contains(exception.Blockers, blocker => blocker.Contains("LINE 綁定", StringComparison.Ordinal));
+        Assert.Contains(exception.Blockers, blocker => blocker.Contains("Host 提供", StringComparison.Ordinal));
     }
 
     /// <summary>結構缺件與 authority 缺件同時保留在阻斷回執，不進入事件或收件者資料列查詢。</summary>
@@ -57,7 +56,7 @@ public sealed class D365CareDispatchAuthorityTests
 
         Assert.Equal(1, gateCalls);
         Assert.Contains(exception.Blockers, blocker => blocker.Contains("未 Active", StringComparison.Ordinal));
-        Assert.Contains(exception.Blockers, blocker => blocker.Contains("現任關懷角色", StringComparison.Ordinal));
+        Assert.Contains(exception.Blockers, blocker => blocker.Contains("Host 提供", StringComparison.Ordinal));
     }
 
     /// <summary>原呼叫端 token 已取消時不借用 metadata gate，也不開始原事件查詢。</summary>

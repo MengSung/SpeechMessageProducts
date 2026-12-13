@@ -13,11 +13,13 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Moq;
 using SpeechMessage.Localization;
+using SpeechMessage.Liff.AspNetCore;
 using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.CareTasks;
 using SpeechMessageProducts.GoodShepherd.Core.CheckIn;
 using SpeechMessageProducts.GoodShepherd2.Web.Care;
 using SpeechMessageProducts.GoodShepherd2.Web.LaneB;
+using SpeechMessageProducts.GoodShepherd2.Web.Menus;
 using ToolUtilityNameSpace.Dataverse;
 using Xunit;
 
@@ -44,6 +46,34 @@ public sealed class CareHostCompositionTests
         Assert.Contains(handlers, handler => handler.Name == CareDispatchJob.HandlerName);
         Assert.IsType<CareEscalationJob>(scope.ServiceProvider.GetRequiredService<CareEscalationJob>());
         Assert.IsType<CareAutoCloseHandler>(scope.ServiceProvider.GetRequiredService<CareAutoCloseHandler>());
+    }
+
+    /// <summary>
+    /// 保護 AddLaneB 先註冊固定 goodshepherd20 D365 adapter、再解析偵測及派送 F4 的產品組合契約。
+    /// 使用合成 Dataverse manager 與既有無狀態排程／傳輸替身，不呼叫 SDK；斷言三個資料介面及兩個 handler 都可解析，
+    /// 同時保留 LiveGS2 未執行的界線。任何註冊順序回歸都會使至少一個 handler 或 adapter 缺席。
+    /// </summary>
+    [Fact]
+    public void AddLaneB_RegistersD365CareAdaptersBeforeF4Composition()
+    {
+        var builder = CreateBuilder(includeDetectionAuthority: false, addLaneB: false);
+        builder.Configuration["Channels:OrganizationId"] = OrganizationId.ToString("D");
+        builder.Services.RemoveAll<ICareTaskTransactions>();
+        builder.Services.RemoveAll<ICareDispatchAuthority>();
+        builder.Services.RemoveAll<ICareOperations>();
+        builder.Services.RemoveAll<ICareDetectionSource>();
+        builder.Services.AddSingleton(Mock.Of<IDataverseConnectionManager>());
+
+        LaneBComposition.AddLaneB(builder);
+        using var provider = BuildServices(builder);
+        using var scope = provider.CreateScope();
+
+        Assert.IsType<D365CareTaskTransactions>(scope.ServiceProvider.GetRequiredService<ICareTaskTransactions>());
+        Assert.IsType<D365CareOperations>(scope.ServiceProvider.GetRequiredService<ICareOperations>());
+        Assert.IsType<D365CareDispatchAuthority>(scope.ServiceProvider.GetRequiredService<ICareDispatchAuthority>());
+        var handlers = scope.ServiceProvider.GetServices<IScheduledJobHandler>().ToArray();
+        Assert.Contains(handlers, handler => handler is CareDetectionHandler);
+        Assert.Contains(handlers, handler => handler is CareDispatchJob);
     }
 
     /// <summary>只有固定部署同時取得原事件來源及真實交易契約時，F4 才能解析後續工作；合成 Host 不啟動排程。</summary>
@@ -80,6 +110,23 @@ public sealed class CareHostCompositionTests
 
         Assert.DoesNotContain(handlers, handler => handler is CareDetectionHandler);
         Assert.Contains(handlers, handler => handler is CareDispatchJob);
+    }
+
+    /// <summary>
+    /// 防止只配置部分 Care 偵測政策時以預設值啟動或靜默停用工作。
+    /// 測試提供合成來源與交易依賴、故意缺少基準週數，並斷言 AddLaneB 在註冊 handler 前拒絕組態。
+    /// 這保護部署門檻完整性，不建立排程、Dataverse lease、測試資料或背景 task。
+    /// </summary>
+    [Fact]
+    public void AddLaneB_RejectsPartiallyConfiguredCareDetectionPolicy()
+    {
+        var builder = CreateBuilder(includeDetectionAuthority: true, addLaneB: false);
+        builder.Configuration["Care:Detection:BaselineWeeks"] = null;
+
+        var exception = Assert.Throws<InvalidOperationException>(() => LaneBComposition.AddLaneB(builder));
+
+        Assert.Contains("關懷偵測需明確且有效的伺服器門檻設定", exception.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(builder.Services, descriptor => descriptor.ServiceType == typeof(CareDetectionHandler));
     }
 
     /// <summary>缺少 Care 交易或任一必要時鐘時，不註冊無法完成的純 Core 操作服務。</summary>
@@ -151,6 +198,8 @@ public sealed class CareHostCompositionTests
         builder.Configuration["Care:Detection:NewVisitorFollowUpWeeks"] = null;
         builder.Services.RemoveAll<ICareTaskTransactions>();
         builder.Services.RemoveAll<ICareDispatchAuthority>();
+        builder.Services.RemoveAll<ICareOperations>();
+        builder.Services.RemoveAll<MenuJobChannelAuthority>();
         builder.Services.AddSingleton(Mock.Of<IDataverseConnectionManager>());
         builder.Services.AddSingleton<ILinePushGateway>(Mock.Of<ILinePushGateway>());
 
@@ -176,6 +225,7 @@ public sealed class CareHostCompositionTests
         builder.Configuration["Channels:OrganizationId"] = Guid.NewGuid().ToString("D");
         builder.Services.RemoveAll<ICareTaskTransactions>();
         builder.Services.RemoveAll<ICareDispatchAuthority>();
+        builder.Services.RemoveAll<ICareOperations>();
         builder.Services.AddSingleton(Mock.Of<IDataverseConnectionManager>());
         builder.Services.AddSingleton<ILinePushGateway>(Mock.Of<ILinePushGateway>());
 
@@ -194,6 +244,7 @@ public sealed class CareHostCompositionTests
     private static WebApplicationBuilder CreateBuilder(bool includeDetectionAuthority, bool addLaneB = true)
     {
         var builder = WebApplication.CreateBuilder();
+        builder.Configuration["Channels:OrganizationId"] = OrganizationId.ToString("D");
         builder.Configuration["Care:Detection:RecentWeeks"] = "6";
         builder.Configuration["Care:Detection:BaselineWeeks"] = "6";
         builder.Configuration["Care:Detection:MinimumFrequencyDropPercentagePoints"] = "25";
@@ -204,8 +255,15 @@ public sealed class CareHostCompositionTests
         builder.Services.AddSingleton(Mock.Of<IClock>());
         builder.Services.AddSingleton(Mock.Of<IJobScheduler>());
         builder.Services.AddSingleton(Mock.Of<ICareTaskTransactions>());
+        builder.Services.AddSingleton(Mock.Of<ICareOperations>());
         builder.Services.AddSingleton<ICareDispatchAuthority, EmptyDispatchAuthority>();
         builder.Services.AddSingleton(Mock.Of<ILinePushGateway>());
+        var liff = new LiffOptions("login-channel-test", "messaging-channel-test", "liff-test-123");
+        var dataverse = Mock.Of<IDataverseConnectionManager>();
+        builder.Services.AddSingleton(liff);
+        builder.Services.AddSingleton(new MenuJobChannelAuthority(dataverse,
+            new SchedulingOptions("GoodShepherd2", OrganizationId,
+                "Server=unused;Database=Synthetic;Integrated Security=true;Encrypt=true"), liff));
         if (includeDetectionAuthority)
             builder.Services.AddSingleton<ICareDetectionSource, EmptyDetectionSource>();
         if (addLaneB)
