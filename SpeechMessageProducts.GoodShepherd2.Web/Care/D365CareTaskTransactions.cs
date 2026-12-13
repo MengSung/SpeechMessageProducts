@@ -3,12 +3,12 @@
 目的與定位：G2-3 Care D365 原子交易介接邊界，依 CR-B-012、CR-B-015檢查固定 goodshepherd20 的已發布任務與紀錄結構。
 主要功能與流程：四個 ICareTaskTransactions 操作先核對指令範圍與固定部署，再以 Host 借用的單一 Dataverse lease
 驗 WhoAmI、讀取任務、紀錄與原小組父關聯、檢查正式主鍵、欄型、RowVersion、樂觀並行、既有任務鍵，
-以及必填 new_operationid String(36) 與 Active 原操作鍵欄序。即使 schema gate 通過，也在任何資料列 I/O 前拒絕目前尚未有核定欄位
-或權威來源支援的現任角色、出席實際時間及 F4 投遞交易語意；不假裝完成、重送或回傳無變更。
-使用邊界與維護：本檔不保存 SDK、租約、個資、使用者狀態或跨請求快取。同步 SDK metadata 呼叫由共用 lease helper
-完整等待並確定歸還；取消在 SDK 返回後傳遞。任何操作都不執行 Create、Update 或資料列查詢。合成 SDK 測試證明 schema
-未就緒或暫定欄鍵齊備但業務權威缺件時均 fail closed，不能取代線 C 發布讀回或正式交易驗收。
+以及必填 new_operationid String(36) 與 Active 原操作鍵欄序。有現任角色與撤權同步的授權讀取器才開放關懷結果交易，先對帳再以版本條件更新及新增日誌。
+使用邊界與維護：Host 擁有管理器，操作中同步等候 SDK，故障先汰除租約後另借一次唯讀查回。取消不另送交易。
+建立、升級與出席結案仍受投遞及權威來源限制。合成測試檢查缺件、交易順序、跨教會拒絕與遺失回覆。
 */
+using System.Globalization;
+using Microsoft.Xrm.Sdk.Query;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Metadata;
@@ -22,7 +22,9 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Care;
 /// <summary>固定 goodshepherd20 的 Care 任務交易 fail-closed adapter；缺少可證明的原子寫入契約時不接觸資料列。</summary>
 /// <param name="manager">Host 唯一擁有的 Dataverse 連線管理器；本 adapter 僅在每次 schema 核對期間借用單一 lease。</param>
 /// <param name="deployment">Host 啟動時固定的 GoodShepherd2 產品與 goodshepherd20 組織快照。</param>
-internal sealed class D365CareTaskTransactions(IDataverseConnectionManager manager, SchedulingOptions deployment)
+/// <param name="readAuthority">限伺服器同租約重驗當前指派、原小組、綁定及功能授權，缺件一律拒絕。</param>
+internal sealed class D365CareTaskTransactions(IDataverseConnectionManager manager, SchedulingOptions deployment,
+    Func<IOrganizationService, CareResultWrite, IReadOnlyList<D365CareAuthorityFence>>? readAuthority = null)
     : ICareTaskTransactions
 {
     private const string TaskTable = "new_caretask";
@@ -57,16 +59,103 @@ internal sealed class D365CareTaskTransactions(IDataverseConnectionManager manag
             "建立後未知結果雖可沿 CareTask business key 對帳，但目前無法原子確認其初次 F4 投遞是否一併保留。");
     }
 
-    /// <summary>以 RowVersion 同交易追加固定結果碼並更新任務；目前無法從正式列重驗原小組與現任角色。</summary>
+    /// <summary>以 RowVersion 同交易追加固定結果碼並更新任務；只有同租約權威重驗成功才可提交。</summary>
     /// <param name="command">帶有原任務快照、版本、受權同工、結果碼及固定 CareLog 識別的純值指令。</param>
     /// <param name="cancellationToken">原呼叫端取消。</param>
-    /// <returns>同一原操作鍵的已知交易結果；目前以明確缺件例外拒絕。</returns>
+    /// <returns>同一原操作鍵的已知交易結果，缺收據時保留原故障。</returns>
     public Task<CareMutationResult> RecordResultAsync(CareResultWrite command, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         ValidateResult(command);
-        return RefuseAsync(nameof(RecordResultAsync), cancellationToken,
-            "尚無已核定的同工角色／指派權威 reader，不能依 command.Actor 或呼叫端快照授權結果寫入。");
+        if (readAuthority is null)
+            return RefuseAsync(nameof(RecordResultAsync), cancellationToken,
+                "缺少同交易撤權保護，不能依呼叫端快照授權結果寫入。");
+
+        var candidate = new D365CareResultCandidate(command, command.OperationId);
+        bool sent = false;
+        CareMutationResult Run(IOrganizationService service)
+        {
+            var blockers = ReadPublishedReadiness(service);
+            if (blockers.Count != 0)
+                throw new D365CareTaskTransactionsUnavailableException(nameof(RecordResultAsync), blockers);
+            cancellationToken.ThrowIfCancellationRequested();
+            var fences = readAuthority(service, command);
+            var transaction = BuildResultTransaction(candidate, fences);
+            if (HasMatchingReceipt(service, candidate))
+                return CareMutationResult.AlreadyApplied;
+            if (sent)
+                return CareMutationResult.RetryRequired;
+            if (command.Expected.Status is CareTaskStatus.Closed or CareTaskStatus.AutoClosed)
+                return CareMutationResult.NoChange;
+
+            cancellationToken.ThrowIfCancellationRequested();
+            sent = true;
+            if (service.Execute(transaction) is not ExecuteTransactionResponse)
+                throw new InvalidOperationException("關懷交易回覆未知。");
+            return CareMutationResult.Applied;
+        }
+
+        try
+        {
+            return Task.FromResult(GoodShepherd2SchedulingCrmLease.Execute(manager, organizationId, Run, cancellationToken));
+        }
+        catch (Exception) when (sent && !cancellationToken.IsCancellationRequested)
+        {
+            // 前次租約已完成汰除。再次驗權後只讀原操作，查無收據保留首次錯誤，禁止依新版本補送。
+            var result = GoodShepherd2SchedulingCrmLease.Execute(manager, organizationId, Run, cancellationToken);
+            if (result == CareMutationResult.AlreadyApplied)
+                return Task.FromResult(result);
+            throw;
+        }
+    }
+
+    /// <summary>只依任務原版次更新封閉欄位，日誌與授權條件任一失敗必須使整筆回滾。</summary>
+    private static ExecuteTransactionRequest BuildResultTransaction(D365CareResultCandidate candidate,
+        IReadOnlyList<D365CareAuthorityFence> fences)
+    {
+        var command = candidate.Command;
+        var expected = command.Expected;
+        var status = command.Close ? CareTaskStatus.Closed : CareTaskStatus.InProgress;
+        var update = new UpdateRequest
+        {
+            ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches,
+            Target = new Entity(TaskTable, expected.Id)
+            {
+                RowVersion = expected.Version.ToString(CultureInfo.InvariantCulture),
+                ["new_taskstatus"] = new OptionSetValue((int)status),
+                ["new_resultcode"] = new OptionSetValue((int)command.Code)
+            }
+        };
+        var log = new Entity(CareLogTable, command.LogId)
+        {
+            ["new_name"] = D365CareTransactionCandidates.CareLogName(command),
+            ["new_tenantid"] = new EntityReference("account", expected.Key.Scope.ChurchId),
+            ["new_caretaskid"] = new EntityReference(TaskTable, expected.Id),
+            ["new_actorcontactid"] = new EntityReference("contact", command.Actor.ContactId),
+            ["new_operationid"] = command.OperationId.ToString("D"),
+            ["new_resultcode"] = new OptionSetValue((int)command.Code),
+            ["new_loggedon"] = command.NowUtc.UtcDateTime
+        };
+        return D365CareTransactionCandidates.BuildRecordResult(candidate, fences, update, new CreateRequest { Target = log });
+    }
+
+    /// <summary>同一教會的原鍵至多一列。多列、未完頁及矛盾意圖皆停止，不取第一筆掩蓋衝突。</summary>
+    private static bool HasMatchingReceipt(IOrganizationService service, D365CareResultCandidate candidate)
+    {
+        var query = new QueryExpression(CareLogTable)
+        {
+            TopCount = 2,
+            ColumnSet = new ColumnSet("new_name", "new_tenantid", "new_caretaskid", "new_actorcontactid",
+                OperationField, "new_resultcode", "new_loggedon")
+        };
+        query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, candidate.Command.Expected.Key.Scope.ChurchId);
+        query.Criteria.AddCondition(OperationField, ConditionOperator.Equal, candidate.OperationId.ToString("D"));
+        var rows = service.RetrieveMultiple(query);
+        if (rows.MoreRecords || rows.Entities.Count > 1 ||
+            rows.Entities.Count == 1 && D365CareTransactionCandidates.ClassifyReplay(candidate, rows.Entities[0]) !=
+                D365CareReplayClassification.AlreadyApplied)
+            throw new InvalidOperationException("關懷結果原操作鍵讀回衝突。");
+        return rows.Entities.Count == 1;
     }
 
     /// <summary>以原任務 RowVersion 同交易升級並保留下一層通知；目前缺少角色路徑與 F4 outbox 原子接點。</summary>
@@ -219,7 +308,8 @@ internal sealed class D365CareTaskTransactions(IDataverseConnectionManager manag
         if (command.Expected.Key.Scope.OrganizationId != GoodsShepherd20Organization ||
             command.Actor.Scope != command.Expected.Key.Scope || command.Actor.GroupId != command.Expected.GroupId ||
             command.Actor.ContactId != command.Expected.AssigneeContactId || command.Actor.ContactId == Guid.Empty ||
-            command.Actor.Role != GetAssigneeRole(command.Expected) || command.LogId == Guid.Empty ||
+            command.Actor.Role != GetAssigneeRole(command.Expected) || command.OperationId == Guid.Empty ||
+            command.LogId != D365CareTransactionCandidates.CreateCareLogId(command.Expected.Id, command.OperationId) ||
             command.Code is < CareResultCode.Contacted or > CareResultCode.Other || command.NowUtc.Offset != TimeSpan.Zero)
             throw new ArgumentException("關懷結果指令缺正式範圍、受指派角色、版次或原操作識別。", nameof(command));
     }
