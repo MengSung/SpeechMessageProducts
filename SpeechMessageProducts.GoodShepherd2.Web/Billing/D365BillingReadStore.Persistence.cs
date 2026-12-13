@@ -1,7 +1,7 @@
 /*
  * 檔案整體說明
  *
- * 目的與定位：G4-1 本人帳單摘要的 D365 唯讀 adapter，使用已發布帳期、付款嘗試及帳務聯絡人資料。
+ * 目的與定位：G4-1 本人帳單摘要及原虛擬帳號的 D365 唯讀 adapter，使用已發布帳期、付款嘗試及帳務聯絡人資料。
  * 主要流程：先以 F8 暫定 billing.account.read Tenant Read 及正式 billing-contact 指派界定本人，
  * 再驗固定 goodshepherd20 組織、測試教會、Contact 歸屬和新鮮 Published metadata。只查指定原帳單
  * 或最新兩期候選，依正式主鍵與帳期鍵檢查重複，將結果投影為純值後再次查權限才發布。
@@ -53,6 +53,18 @@ internal sealed partial class D365BillingReadStore
 
     /// <summary>只讀本教會已授權 billing contact 的最新帳期，不依 GET 開帳或建立付款意圖。</summary>
     internal async Task<BillingReadModel?> ReadCurrentAsync(Actor actor, Guid? billId, CancellationToken ct)
+        => (await ReadAuthorizedAsync(actor, billId, false, ct).ConfigureAwait(false)).Bill;
+
+    /// <summary>僅按原主鍵取回傳輸已結束且未過期的補繳資料，第二次授權期間到期亦不發布。</summary>
+    internal async Task<VirtualAccountReadback?> ReadAccountAsync(Actor actor, Guid billId, CancellationToken ct)
+    {
+        var result = await ReadAuthorizedAsync(actor, billId, true, ct).ConfigureAwait(false);
+        return result.Account is { } account && account.ExpiresAt > DateTimeOffset.UtcNow ? account : null;
+    }
+
+    /// <summary>兩種讀取共用本人驗證，帳號只在當次明確請求期間留於區域變數，權限撤銷時捨棄整份候選。</summary>
+    private async Task<(BillingReadModel? Bill, VirtualAccountReadback? Account)> ReadAuthorizedAsync(
+        Actor actor, Guid? billId, bool includeAccount, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(actor);
         if (ct.IsCancellationRequested) ct.ThrowIfCancellationRequested();
@@ -60,7 +72,7 @@ internal sealed partial class D365BillingReadStore
         if (!await HasTenantReadAsync(actor, ct).ConfigureAwait(false))
             throw new UnauthorizedAccessException("The billing read permission was denied.");
 
-        var candidate = ReadInLease(actor, billId, ct);
+        var (candidate, account) = ReadInLease(actor, billId, includeAccount, ct);
         ct.ThrowIfCancellationRequested();
         if (!await HasTenantReadAsync(actor, ct).ConfigureAwait(false))
             throw new UnauthorizedAccessException("The billing read permission was denied.");
@@ -68,17 +80,17 @@ internal sealed partial class D365BillingReadStore
             (candidate.TenantId != actor.TenantId || candidate.ContactId != actor.ContactId ||
              candidate.BillId == Guid.Empty || billId is Guid expected && candidate.BillId != expected))
             throw new InvalidOperationException("The billing projection is outside the authenticated scope.");
-        return candidate;
+        return (candidate, account);
     }
 
     /// <summary>單次 lease 驗 WhoAmI，再讀明確授權 contact 的完整帳期候選。</summary>
-    private BillingReadModel? ReadInLease(Actor actor, Guid? billId, CancellationToken ct)
+    private (BillingReadModel? Bill, VirtualAccountReadback? Account) ReadInLease(Actor actor, Guid? billId, bool includeAccount, CancellationToken ct)
     {
         if (manager is null || deployment is null ||
             deployment.Product != GoodShepherd2Product.Name ||
             deployment.OrganizationId != D365TenantApplicationAccountLookup.TestOrganizationId)
             throw ContractGap();
-        return GoodShepherd2SchedulingCrmLease.Execute(manager, deployment.OrganizationId, service =>
+        return GoodShepherd2SchedulingCrmLease.Execute<(BillingReadModel?, VirtualAccountReadback?)>(manager, deployment.OrganizationId, service =>
         {
             D365BillingAuthority.RequirePublishedTenantShape(service);
             D365BillingAuthority.VerifyTenant(service, actor.TenantId);
@@ -105,15 +117,14 @@ internal sealed partial class D365BillingReadStore
             ct.ThrowIfCancellationRequested();
             if (matches is null || billId is not null && (matches.MoreRecords || matches.Entities.Count > 1))
                 throw ContractGap();
-            if (matches.Entities.Count == 0) return null;
+            if (matches.Entities.Count == 0) return (null, null);
             if (billId is null && matches.Entities.Count == 2 &&
                 matches.Entities[0].GetAttributeValue<string>("new_periodkey") ==
                 matches.Entities[1].GetAttributeValue<string>("new_periodkey"))
                 throw ContractGap();
 
             var period = matches.Entities[0];
-            var projection = ProjectPeriod(service, actor, period, ct);
-            return projection;
+            return ProjectPeriod(service, actor, period, includeAccount, ct);
         }, ct);
     }
 
@@ -162,7 +173,7 @@ internal sealed partial class D365BillingReadStore
     }
 
     /// <summary>精確核對帳期格式、金額、已保存時區、付款嘗試及狀態關聯後發布本人摘要。</summary>
-    private static BillingReadModel ProjectPeriod(IOrganizationService service, Actor actor, Entity period, CancellationToken ct)
+    private static (BillingReadModel, VirtualAccountReadback?) ProjectPeriod(IOrganizationService service, Actor actor, Entity period, bool includeAccount, CancellationToken ct)
     {
         if (period is not { LogicalName: PeriodTable, Id: var billId } || billId == Guid.Empty ||
             !MatchesReference(period, "new_tenantid", "account", actor.TenantId) ||
@@ -186,6 +197,9 @@ internal sealed partial class D365BillingReadStore
                 "new_attemptno", "new_outcome"),
             TopCount = MaximumAttempts + 1
         };
+        if (includeAccount)
+            attemptQuery.ColumnSet.AddColumns("new_transportstate", "new_transportclosedon", "new_virtualbankcode",
+                "new_virtualaccount", "new_virtualaccountexpireson");
         attemptQuery.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, actor.TenantId);
         attemptQuery.Criteria.AddCondition("new_billingperiodid", ConditionOperator.Equal, billId);
         attemptQuery.AddOrder("new_attemptno", OrderType.Descending);
@@ -221,9 +235,30 @@ internal sealed partial class D365BillingReadStore
         if (periodStatus == 100000002 != (outcome == 100000000))
             throw ContractGap();
 
-        // 金融帳號只由獨立 IVirtualAccountBilling 端點逐次重驗；清單摘要不替代該權威。
-        return new BillingReadModel(billId, month, new SpeechMessage.Localization.Money(amount, currency), dueDate, status,
+        var bill = new BillingReadModel(billId, month, new SpeechMessage.Localization.Money(amount, currency), dueDate, status,
             CanUseVirtualAccount: false, TenantId: actor.TenantId, ContactId: actor.ContactId);
+        if (!includeAccount || latest is null || currency != "TWD" || periodStatus is not (100000003 or 100000004) ||
+            latest.GetAttributeValue<int>("new_attemptno") != sequences.Count)
+            return (bill, null);
+
+        // 任一歷史嘗試仍未知或在途，都可能稍後入帳。拒絕缺號、缺結束時間或過期資料，避免引導重付。
+        var now = DateTimeOffset.UtcNow;
+        foreach (var attempt in attempts.Entities)
+        {
+            if (attempt.GetAttributeValue<OptionSetValue>("new_outcome")?.Value != 100000001 ||
+                attempt.GetAttributeValue<OptionSetValue>("new_transportstate")?.Value != 100000002 ||
+                attempt.GetAttributeValue<DateTime?>("new_transportclosedon") is not { } closed ||
+                D365BillingAuthority.ToUtc(closed) > now)
+                return (bill, null);
+        }
+        if (latest.GetAttributeValue<string>("new_virtualbankcode") is not { Length: > 0 and <= 10 } bank ||
+            latest.GetAttributeValue<string>("new_virtualaccount") is not { Length: > 0 and <= 32 } number ||
+            !bank.All(char.IsAsciiDigit) || !number.All(char.IsAsciiDigit) ||
+            latest.GetAttributeValue<DateTime?>("new_virtualaccountexpireson") is not { } expires ||
+            D365BillingAuthority.ToUtc(expires) <= now)
+            return (bill, null);
+        return (bill, new VirtualAccountReadback(billId, bank, number, D365BillingAuthority.ToUtc(expires),
+            actor.TenantId, actor.ContactId));
     }
 
     /// <summary>狀態只映射已發布的六個帳期 Choice 與付款結果，不把未知值變成已失敗。</summary>

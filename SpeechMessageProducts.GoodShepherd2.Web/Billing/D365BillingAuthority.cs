@@ -639,6 +639,10 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
             !HasRequiredInteger(metadata, "new_attemptno") ||
             !HasString(metadata, "new_providerstatus", 50) || !HasString(metadata, "new_providercode", 50) ||
             !HasString(metadata, "new_providermessage", 400) ||
+            !HasString(metadata, "new_virtualbankcode", 10) || !HasString(metadata, "new_virtualaccount", 32) ||
+            !HasUserLocalDateTime(metadata, "new_virtualaccountexpireson") ||
+            !HasUserLocalDateTime(metadata, "new_transportclosedon") ||
+            !HasChoice(metadata, "new_transportstate", 100000000, 100000001, 100000002, 100000003) ||
             !HasChoice(metadata, "new_outcome", 100000000, 100000001, 100000002, 100000003) ||
             metadata.Keys?.Count(key => key.LogicalName == "new_ak_paymentattempt_orderno") != 1 ||
             metadata.Keys?.SingleOrDefault(key => key.LogicalName == "new_ak_paymentattempt_orderno") is not
@@ -2245,7 +2249,7 @@ internal sealed partial class D365BillingReadStore : IBillingReadStore
 }
 
 /// <summary>虛擬帳號補繳 adapter，在權威原單及 F8／金流讀回未確認前不提供任何帳號。</summary>
-internal sealed class D365VirtualAccountBilling : IVirtualAccountBilling
+internal sealed class D365VirtualAccountBilling(IBillingReadStore? store = null) : IVirtualAccountBilling
 {
     /// <summary>拒絕缺少已驗原帳單、本人授權及有效期限的補繳資料。</summary>
     public Task<VirtualAccountReadback?> ReadOriginalAsync(Actor actor, Guid billId, CancellationToken ct)
@@ -2254,6 +2258,8 @@ internal sealed class D365VirtualAccountBilling : IVirtualAccountBilling
         ArgumentNullException.ThrowIfNull(actor);
         if (billId == Guid.Empty)
             throw new ArgumentException("A saved billing record is required.", nameof(billId));
+        if (store is D365BillingReadStore reader)
+            return reader.ReadAccountAsync(actor, billId, ct);
         return Task.FromException<VirtualAccountReadback?>(
             new BillingPersistenceContractException("The published virtual-account readback contract is incomplete."));
     }

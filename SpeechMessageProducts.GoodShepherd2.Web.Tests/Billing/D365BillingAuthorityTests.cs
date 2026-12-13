@@ -943,6 +943,29 @@ public sealed class D365BillingAuthorityTests
             ((QueryExpression)query).ColumnSet.Columns.SequenceEqual(BillingReadAttemptColumns) &&
             ((QueryExpression)query).Criteria.Conditions.Any(condition =>
                 condition.AttributeName == "new_billingperiodid" && condition.Values.Contains(billId)))), Times.Once);
+
+        // 同一原單依序注入未知、明確拒絕、過期及在途狀態，每次讀取必須重驗授權及最新傳輸狀態。
+        var accounts = new D365VirtualAccountBilling(store);
+        attempt["new_transportstate"] = new OptionSetValue(100000002);
+        attempt["new_transportclosedon"] = DateTime.UtcNow.AddHours(-1);
+        attempt["new_virtualbankcode"] = "807";
+        attempt["new_virtualaccount"] = "00000000001234";
+        attempt["new_virtualaccountexpireson"] = DateTime.UtcNow.AddHours(1);
+        period["new_periodstatus"] = new OptionSetValue(100000003);
+        Assert.Null(await accounts.ReadOriginalAsync(actor, billId, CancellationToken.None));
+        attempt["new_outcome"] = new OptionSetValue(100000001);
+        var account = await accounts.ReadOriginalAsync(actor, billId, CancellationToken.None);
+        Assert.NotNull(account);
+        Assert.Equal("00000000001234", account.Account);
+        Assert.Equal(actor.ContactId, account.ContactId);
+        Assert.Equal(actor.TenantId, account.TenantId);
+        Assert.DoesNotContain(account.Account, account.ToString(), StringComparison.Ordinal);
+        attempt["new_virtualaccountexpireson"] = DateTime.UtcNow.AddMinutes(-1);
+        Assert.Null(await accounts.ReadOriginalAsync(actor, billId, CancellationToken.None));
+        attempt["new_virtualaccountexpireson"] = DateTime.UtcNow.AddMinutes(1);
+        attempt["new_transportstate"] = new OptionSetValue(100000001);
+        Assert.Null(await accounts.ReadOriginalAsync(actor, billId, CancellationToken.None));
+        lease.Verify(value => value.Dispose(), Times.Exactly(5));
     }
 
     /// <summary>沒有原帳單、本人授權與有效期讀回時，不建立或回傳虛擬帳號。</summary>
@@ -1639,6 +1662,9 @@ public sealed class D365BillingAuthorityTests
             RequiredStringField("new_name", 100), RequiredStringField("new_merchantorderno", 40),
             RequiredLookupField("new_tenantid", "account"), RequiredLookupField("new_billingperiodid", "new_billingperiod"),
             StringField("new_providerstatus", 50), StringField("new_providercode", 50), StringField("new_providermessage", 400),
+            ChoiceField("new_transportstate", 100000000, 100000001, 100000002, 100000003),
+            UserLocalDateField("new_transportclosedon"), UserLocalDateField("new_virtualaccountexpireson"),
+            StringField("new_virtualbankcode", 10), StringField("new_virtualaccount", 32),
             RequiredIntegerField("new_attemptno"), ChoiceField("new_outcome", 100000000, 100000001, 100000002, 100000003)
         });
         SetMetadata(metadata, nameof(EntityMetadata.Keys), new[]
