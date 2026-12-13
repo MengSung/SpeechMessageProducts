@@ -6,7 +6,7 @@
 故障注入：重複組合呼叫、衝突與互為前綴 postback prefix、非法／缺少 lane JSON、未知事件、匿名受保護路由、跨教會 ping、合成 endpoint probe。
 決定性斷言：固定 goodshepherd20 Program.BuildApplication 組合根能解析課程、管理員綁定、奉獻含 callback lookup、場地、差勤選項、帳務、G4-1 F4 recovery／execution durable store、F5 D1 接點、G4-2 authority、G4-3 D365 帳本／對帳 adapter 與具名 F4 handler、G4-4 F6/F8 及快照資料 authority；啟用營運儀表板的合成組態下，F4 對帳與快照工作都必須已登記。所有 adapter 解析測試使用嚴格替身，不觸發資料列或網路 I/O；JesusTest 組態以嚴格合成銀行 gateway、原單 query gateway 與零容量查詢替身解析 OfferingCheckout，不呼叫外部付款；D1 dispatcher 與 fail-closed recipient authority 可解析，缺少交付權威時不得呼叫 F5；現有真實 Kestrel Host 上線 A 匿名路由回 401／403 而非 503；啟動驗證前 queue 尚未啟動、同優先序衝突被拒、未知事件零 handler/fallback invocation、匿名清單含唯讀 GET `/api/liff/config` 與具名 callback POST，未註冊奉獻 callback 固定回 403；A/B 回應 tenant 各自唯一、A0 資訊頁使用相對連結保留原教會與 SpeechMessageOa 各自 base path、停止後 Kestrel port 可重綁、Host Stopped 與 temp root 清理。
 資源與隔離：Host fixture 每案單一 owner，使用 loopback 動態埠、隔離組態／DI、合成 HTTP verifier、假時鐘及推播，
-不讀 machine environment/User Secrets、不連 D365、SQL、LINE 或金流；`IAsyncLifetime` 確保 Stop／Dispose 後清理。
+不讀 machine environment/User Secrets、不連 D365、SQL、LINE 或金流；`IAsyncLifetime` 確保 Stop／Dispose 後清理。Program 組合案例另以 unopened Dataverse manager 驗證 G1-7 三用途 owner、邀請入口及 menu-build F4 解析，不執行任何遠端或資料列操作。
 離線合成結果不代表 LiveGS2 或手機驗收；修改後以 Release Web.Tests 與 node 路由測試驗證。
 */
 using System.Net;
@@ -31,6 +31,8 @@ using SpeechMessageProducts.GoodShepherd.Core.Billing;
 using SpeechMessageProducts.GoodShepherd.Core.InvoiceBridge;
 using SpeechMessageProducts.GoodShepherd.Core.Enrollment;
 using SpeechMessageProducts.GoodShepherd.Core.Leave;
+using SpeechMessageProducts.GoodShepherd.Core.Invites;
+using SpeechMessageProducts.GoodShepherd.Core.MenuSets;
 using SpeechMessageProducts.GoodShepherd.Core.Onboarding;
 using SpeechMessageProducts.GoodShepherd2.Web.Composition;
 using SpeechMessageProducts.GoodShepherd2.Web.Dashboard;
@@ -44,6 +46,7 @@ using SpeechMessageProducts.GoodShepherd.Core.Venue;
 using SpeechMessageProducts.GoodShepherd.Core.Quota;
 using SpeechMessageProducts.GoodShepherd2.Web.Venue;
 using SpeechMessageProducts.GoodShepherd2.Web.Leave;
+using SpeechMessageProducts.GoodShepherd2.Web.LaneB;
 using SpeechMessageProducts.GoodShepherd2.Web.Tests.TestSupport;
 using ToolUtilityNameSpace.Dataverse;
 using ToolUtilityNameSpace.Channels;
@@ -250,6 +253,21 @@ public sealed class CompositionTests : IClassFixture<GoodShepherd2TestHost>
                 scope.ServiceProvider.GetRequiredService<ICourseEnrollmentStore>());
             Assert.Same(enrollment, scope.ServiceProvider.GetRequiredService<ICoursePaymentStore>());
             Assert.IsType<D365AdminBindingStore>(scope.ServiceProvider.GetRequiredService<IAdminBindingStore>());
+            Assert.IsType<D365InviteWebhookScopeResolver>(scope.ServiceProvider.GetRequiredService<IInviteWebhookScopeResolver>());
+            Assert.IsType<D365InviteCodeService>(scope.ServiceProvider.GetRequiredService<IInviteCodeService>());
+            Assert.IsType<D365RegistrationReviewSelectionStore>(scope.ServiceProvider.GetRequiredService<IRegistrationReviewSelectionStore>());
+            Assert.IsType<D365RegistrationReviewDecisionStore>(scope.ServiceProvider.GetRequiredService<IRegistrationReviewDecisionStore>());
+            Assert.IsType<MenuSetService>(scope.ServiceProvider.GetRequiredService<IMenuSetService>());
+            var invitePurposeHandlers = scope.ServiceProvider
+                .GetServices<SpeechMessageProducts.GoodShepherd.Core.Invites.IInvitePurposeHandler>().ToArray();
+            Assert.Equal(3, invitePurposeHandlers.Length);
+            Assert.Single(invitePurposeHandlers.OfType<AdminInvitePurposeHandler>());
+            Assert.Single(invitePurposeHandlers.OfType<MemberInvitePurposeHandler>());
+            Assert.Single(invitePurposeHandlers.OfType<ProxyRegistrationPurposeHandler>());
+            Assert.Single(scope.ServiceProvider.GetServices<IChurchMessageHandler>()
+                .OfType<InviteRedeemTextHandler>());
+            Assert.Contains(MenuSetService.HandlerName, scope.ServiceProvider.GetServices<IScheduledJobHandler>()
+                .Select(handler => handler.Name));
             Assert.IsType<D365OfferingCategories>(scope.ServiceProvider.GetRequiredService<IOfferingCategories>());
             Assert.IsType<D365OfferingCategories>(scope.ServiceProvider.GetRequiredService<IOfferingCategories>());
             var offeringAuthority = Assert.IsType<D365OfferingAuthorityStore>(
