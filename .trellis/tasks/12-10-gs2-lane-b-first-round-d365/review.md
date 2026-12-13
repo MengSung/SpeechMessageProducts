@@ -55,3 +55,5 @@ CR-B-009／010 的 Published 快照 SHA-256 FAA4EBB5C45AD06BCF6FA09CA478C7116611
 2026-12-14 03:24 Asia/Taipei (UTC+08:00)｜本機覆核 G5-4 依 12/13 狀態判準使用 goodshepherd20／g201 唯讀 LiveGS2 1／1 回執，TRX SHA-256 DB3ADF954625CD32B40A29CB6C6CF1DCE4952300CA7731F1845820ACF41410AF；到期草稿候選 0 筆。90 與線 B 進度資料已同步「實機待補（已接 D365）」。F4 清冊、監控交接與 F12 清理仍是第二輪待補。外部雙模型審查因供應商額度不足未完成，未標記通過。
 
 2026-12-14 03:47 Asia/Taipei (UTC+08:00)｜本機審查 G3-3 metadata 閘門。已核對正式 adapter 只轉換 RetrieveEntity 的純 metadata 摘要，並在資料列 I/O 前檢查實體 ID／Name／Owner／Audit、欄位型別／長度／必填／Lookup／日期／Choice／整數範圍、RowVersion 及原序 Active key。具名測試注入各種漂移及重複鍵，並確認交易權威缺席時仍 fail closed。27／27 安全入口 Release 通過。未取得新鮮 D365 讀回，本次不宣稱 schema 當前仍相同或 G3-3 已接通。外部雙模型審查因供應商額度不足未完成，沒有標記為通過。
+
+2026-12-14 06:27 Asia/Taipei (UTC+08:00)｜本機 Release 全方案守門回執核對：27 個測試專案、32 份 TRX、16,877 通過、42 略過、0 失敗；Release build 0 錯誤、71 警告。彙總 JSON SHA-256 243E13326B497431EE147AF0C9A9D4F1F992A79A5DA5057AD6FD5A42020D8CF1。文件說明 3,420／0、方案 65 個專案／27 個測試專案／無重複。外部雙模型審查因供應商額度不足未完成，不得視為審查通過。第一輪包級工作與整合尚未完成。
