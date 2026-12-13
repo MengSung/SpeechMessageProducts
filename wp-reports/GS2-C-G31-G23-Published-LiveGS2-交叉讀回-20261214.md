@@ -31,3 +31,12 @@
 - 線 B 定向 LiveGS2 TRX：C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-b-published-readbacks-20261214-0500/G2-3/tests_net10.0_20261214050627.trx。
 - 線 C Published verify：artifacts/d365/goodshepherd20/20261213-211300-5206859-927f288686a842c0a35628d25fa027b9/schema-change-order-batch-readback.json 與同目錄 after-metadata.json。
 - 線 C fresh metadata export：d365/snapshots/goodshepherd20/20261213-210825-7242185-9c02b9786a974ad9910675d38937060b/metadata.json。
+
+## 2026-12-14 06:45 Asia/Taipei (UTC+08:00) 重跑結果
+
+- 以 lane B 唯讀工作樹 HEAD `7dab3e1eaf529904c8fd8a0bb0588ab8c758a2fe`，透過 `tools/RepoQuality/Invoke-Gs2ProjectTest.ps1` 限定 `goodshepherd20`、`LiveGS2`、`Kind=D365Readback` 執行。G3-1 的 CalendarProjection 通過、CalendarSources 失敗，2 案 1 通過／1 失敗／0 略過。G2-3 的 CareLogOperation、OriginalGroup 通過，CareDeliveryOutboxSchema 失敗，3 案 2 通過／1 失敗／0 略過。
+- 新鮮唯讀 Published export 路徑 `d365/snapshots/goodshepherd20/20261213-224725-4753033-6439716ce3af4181b6b423905cbbdbab/metadata.json`，SHA-256 `171C7D4F5F2D148B98F2676F66B7DB9014B0442BA5AC37255FDB0F0705EC9A41`，與批次 after export 相同。
+- G3-1 的失敗缺項是 `new_eventreminder.new_dispatchkey`、`new_dispatchpayload`、`new_dispatchstatus`。Published 中 `new_eventreminder` 不含這三欄，CR-B-007 的 `new_reminderdispatch` 則有 `new_dispatchkey` String(128)、`new_payload` Memo、`new_status` Choice 與 Active `new_ak_reminderdispatch(new_dispatchkey)`。這是 B 的 calendar metadata gate／CR-B-007 契約對位問題，沒有依失敗結果新增結構。
+- G2-3 的 `CareDeliveryOutboxLookups` 測試清單把 `new_channelkey`、`new_liffid`、`new_level` 也當 Lookup。前三個欄位 `new_tenantid`、`new_caretaskid`、`new_recipientcontactid` 是已稽核 Lookup，後三者分別是 String(20)、String(128)、Choice。原 Active key 為 `(new_eventid,new_tenantid)`。需修正 B-owned 型別斷言，無需新增結構。
+- 兩組測試都是只讀 metadata 案例，沒有建立、更新或刪除任何 D365 業務資料。精確清理不適用，本輪無資料列需要清理。安全入口列舉結果僅有上述 2／3 個唯讀案例，未發現 G3-1 或 G2-3 自有資料列建立／讀回／精確清理 LiveGS2 案例。
+- 本次 TRX 位於 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-c-g3-1-g2-3-published-readback-20261214-0640/G3-1/tests_net10.0_20261214064514.trx`，SHA-256 `EFB5E51A0FAA3D81C696F4107819C379B25906E452DD756136E72D9B04413A15`；G2-3 TRX 位於同目錄 `G2-3/tests_net10.0_20261214064522.trx`，SHA-256 `924B07B3FC0448427D7DBE38C7F50D1E93159B6B1966D0E6A4B9EAA726543D76`。工作樹與部署工具沒有 D365 寫入。
