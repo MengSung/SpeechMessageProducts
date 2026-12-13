@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "d365",
   "currentPhase": "implementation",
-  "nextAction": "核對 CX-034 合批儲存實機讀回與父外掛五動詞，外部雙模型審查因供應商額度不足未完成。",
+  "nextAction": "CX-034 儲存已讀回，續辦五動詞父外掛及權威執行期來源。外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-12T08:25:00Z",
   "branch": "gs2/lane-c"
 }
