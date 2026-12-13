@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "d365",
   "currentPhase": "implementation",
-  "nextAction": "CX-034 儲存已讀回，續辦五動詞父外掛及權威執行期來源。外部雙模型審查因供應商額度不足未完成。",
+  "nextAction": "續辦 F12 父 Action V2 權限與精確清理同交易證據；依第五批後佇列續 CR-B-012。外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-12T08:25:00Z",
   "branch": "gs2/lane-c"
 }

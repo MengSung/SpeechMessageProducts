@@ -15,3 +15,11 @@
 - cleanup_source 僅新增 F12CleanupEvidence.cs 及 F12CleanupEvidenceTests.cs，查核當輪原帳戶及相依列清理基線。
 - batch_gap 只讀盤點餘單及 Lookup 初建契約。
 所有程式變更由主線依安全測試腳本驗證、文件及編碼檢查後提交，禁止分派者實機操作。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-13 10:17 Asia/Taipei (UTC+08:00) 執行結果：
+- STOP-002 已解除，兩筆 new_linechannel 保持原樣，剩餘來源 R2-C-032。第五批 5 張來源單的 188 個新表／非查閱欄／就緒鍵操作已 Published。首次 apply 回讀 6 項 PendingIndex、missing=0，沒有 SDK fault，不重送；後續唯讀 verify 188/188 Published、pending=0，LiveGS2 1/1。
+- 38 個 Lookup 欄位不在 12/12 核准固定補開白名單，未納入，不做 UpdateAttribute。相關鍵不建。每張變更單僅更新部分已讀回內容，保留原單未完成狀態。
+- 線上計畫 188 操作，CR-A-010 32、CR-A-015 99、CR-A-017 30、CR-B-011 16、CR-B-015 11；無 Update/Delete。三把新 Active key 屬 A-010 兩把及 B-011 一把。欄位逐項核對型別、長度、RequiredLevel、Audit、secured；12 新表 Owner/Audit/Concurrency 符合各原單，包括 A-017 OrganizationOwned operationssnapshot。
+- 結構讀回報告 wp-reports/GS2-C-20261213-合批第五批Published讀回.md。完整逐項證據 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/batch-resume-20261213/CR-A-010-015-017-B-011-015.json。兩個非受控方案及 Published metadata 封存於 C:/ProgramData/SpeechMessage/evidence/gs2/solutions/2026-12-13/20261213-015455-6729299-4887315d7a5749568fe5306a85fd13f9。
+- Code commits 7b53cb9d5、f381bbd9e 已推送。選填 Lookup RequiredLevel 正確比對定向 22/22。F12WindowsClock 合成測試 F12 類別 net48 269/269。文件 3,388/0。全方案守門僅待整合前執行。外部雙模型審查因供應商額度不足未完成。
+- 下一步優先續 F12 父 Action V2 權限／清理同交易證據，並依變更單佇列處理 CR-B-012。不得將部分 Published 變更單標成已完成。
