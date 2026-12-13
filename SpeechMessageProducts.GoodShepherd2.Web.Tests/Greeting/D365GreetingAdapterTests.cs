@@ -65,6 +65,26 @@ public sealed class D365GreetingAdapterTests
         Assert.Null(scope.ServiceProvider.GetService<IGreetingDelivery>());
     }
 
+    /// <summary>缺少 Host 擁有的教會時鐘時不註冊 Greeting adapter，避免以工作站時間查詢生日資料。</summary>
+    [Fact]
+    public void AddLaneB_DoesNotRegisterGreetingCandidateWithoutChurchClock()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Configuration["Channels:OrganizationId"] = OrganizationId.ToString("D");
+        builder.Services.AddSingleton(new SchedulingOptions("GoodShepherd2", OrganizationId,
+            "Server=unused;Database=Synthetic;Integrated Security=true;Encrypt=true"));
+        builder.Services.AddSingleton(Mock.Of<IDataverseConnectionManager>());
+        builder.Services.AddSingleton(Mock.Of<IJobScheduler>());
+
+        LaneBComposition.AddLaneB(builder);
+        using var provider = builder.Services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        using var scope = provider.CreateScope();
+
+        Assert.Null(scope.ServiceProvider.GetService<IGreetingPlanAuthority>());
+        Assert.Null(scope.ServiceProvider.GetService<IGreetingAuthority>());
+        Assert.Null(scope.ServiceProvider.GetService<IGreetingDelivery>());
+    }
+
     /// <summary>真正四個權威 owner 在組合前已完整註冊時，AddLaneB 接入兩個固定 Greeting F4 路由。</summary>
     [Fact]
     public void AddLaneB_RegistersGreetingF4HandlersOnlyWhenAllOwnersAreProvided()

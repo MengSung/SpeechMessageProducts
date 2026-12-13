@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Moq;
+using SpeechMessage.Access;
 using SpeechMessage.Localization;
 using SpeechMessage.Liff.AspNetCore;
 using SpeechMessage.Scheduling;
@@ -96,6 +97,49 @@ public sealed class CareHostCompositionTests
         Assert.Equal(enabled, handlers.Any(handler => handler is CareEscalationF4Handler));
         Assert.Equal(enabled, handlers.Any(handler => handler is CareAutoCloseF4Handler));
         Assert.Equal(enabled, scope.ServiceProvider.GetService<CareFollowUpSchedule>() is not null);
+    }
+
+    /// <summary>
+    /// 固定測試組織即使已有 Dataverse、F8 群組與政策依賴，缺少耐久原事件權威仍不得解析 D365 後續來源。
+    /// 這保護未知交易結果 fail closed，避免把合成或目前任務列誤當成 F4 原事件；測試不連線、不建立排程。
+    /// </summary>
+    [Fact]
+    public void AddLaneB_DoesNotRegisterD365FollowUpSourceWithoutOriginalEventAuthority()
+    {
+        var builder = CreateBuilder(includeDetectionAuthority: false, addLaneB: false);
+        builder.Configuration["Channels:OrganizationId"] = OrganizationId.ToString("D");
+        builder.Services.AddSingleton(Mock.Of<IDataverseConnectionManager>());
+        builder.Services.AddSingleton(Mock.Of<IAccessGroupSource>());
+        builder.Services.AddSingleton(Mock.Of<IAccessPolicy>());
+
+        LaneBComposition.AddLaneB(builder);
+        using var provider = BuildServices(builder);
+        using var scope = provider.CreateScope();
+
+        Assert.Null(scope.ServiceProvider.GetService<ICareFollowUpWorkSource>());
+        Assert.DoesNotContain(scope.ServiceProvider.GetServices<IScheduledJobHandler>(),
+            handler => handler is CareEscalationF4Handler or CareAutoCloseF4Handler);
+    }
+
+    /// <summary>
+    /// 原事件權威、Dataverse lease、F8 群組及政策均由 Host 提供時，AddLaneB 才解析 D365 後續來源。
+    /// 僅驗證 DI 的型別與隔離條件，未宣稱事件查詢、欄鍵讀回、交易或 LiveGS2 已完成。
+    /// </summary>
+    [Fact]
+    public void AddLaneB_ResolvesD365FollowUpSourceWhenAllAuthoritiesExist()
+    {
+        var builder = CreateBuilder(includeDetectionAuthority: false, addLaneB: false);
+        builder.Configuration["Channels:OrganizationId"] = OrganizationId.ToString("D");
+        builder.Services.AddSingleton(Mock.Of<IDataverseConnectionManager>());
+        builder.Services.AddSingleton(Mock.Of<IAccessGroupSource>());
+        builder.Services.AddSingleton(Mock.Of<IAccessPolicy>());
+        builder.Services.AddSingleton(Mock.Of<ICareFollowUpEventAuthority>());
+
+        LaneBComposition.AddLaneB(builder);
+        using var provider = BuildServices(builder);
+        using var scope = provider.CreateScope();
+
+        Assert.IsType<D365CareFollowUpWorkSource>(scope.ServiceProvider.GetRequiredService<ICareFollowUpWorkSource>());
     }
 
     /// <summary>缺少正式偵測來源時不得只註冊無法工作的 F4 handler，派送 handler 亦維持獨立前置判斷。</summary>

@@ -107,6 +107,7 @@ internal static class LaneBComposition
         AddCareDataAdapters(builder);
         AddCareTaskOperations(builder.Services);
         AddCareDetection(builder);
+        AddServiceSlotStore(builder);
         AddServiceInvitations(builder.Services);
         AddServicePlanning(builder.Services);
         AddServiceDefaultsStore(builder);
@@ -1097,6 +1098,23 @@ internal static class LaneBComposition
 
         services.TryAddScoped<InvitationFlow>();
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IChurchMessageHandler, ServicePostbackHandler>());
+    }
+
+    /// <summary>只在固定 goodshepherd20 且具備 Dataverse manager 時註冊 G3-3 名額 adapter。</summary>
+    private static void AddServiceSlotStore(WebApplicationBuilder builder)
+    {
+        var services = builder.Services;
+        if (!services.Any(item => item.ServiceType == typeof(SchedulingOptions)) ||
+            !services.Any(item => item.ServiceType == typeof(IDataverseConnectionManager)) ||
+            !Guid.TryParseExact(builder.Configuration["Channels:OrganizationId"], "D", out var organizationId) ||
+            organizationId != D365ServiceSlotStore.GoodsShepherd20Organization)
+            return;
+
+        services.TryAddScoped<D365ServiceSlotStore>(provider => new D365ServiceSlotStore(
+            provider.GetRequiredService<IDataverseConnectionManager>(),
+            provider.GetRequiredService<SchedulingOptions>()));
+        services.TryAddScoped<IServiceSlotStore>(provider =>
+            provider.GetRequiredService<D365ServiceSlotStore>());
     }
 
     /// <summary>教會時鐘已提供時註冊純服事順位規劃器；不啟用資料讀取、持久寫入、邀請或 F4 工作。</summary>
