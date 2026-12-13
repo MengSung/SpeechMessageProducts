@@ -118,3 +118,11 @@ D12 的合成故障涵蓋傳輸未結束、試用升格、帳戶及帳期讀回�
 【暫定】CR-A-017 共同來源，併下次預檢。goodshepherd20 唯讀 new_GS2ReadDashboardSources 接受 PlatformId、DataBindingId 標準小寫 D 字串，執行端須驗平台權限、組織與現行綁定，在同一一致性邊界核對已預扣額度及可用名額。回傳 OrganizationId、PlatformId、DataBindingId 同格式，Generation 正數 D19，CapturedAtUtc UTC DateTime，Complete Boolean，SlotCount、QuotaCount Int32，Slots、Quotas 為完整未分頁 EntityCollection，分別限 1000 個可用 new_channelslot 原主鍵、20000 個 account 原主鍵含 Remaining 非負 D19。缺任一組或有重複主鍵即拒絕。
 
 安全入口 D365DashboardDataAuthorityTests，取消與錯誤均歸還租約，未連線。C:/ProgramData/SpeechMessage/evidence/gs2/G4-4/a-20261213/offline/tests_net10.0_20261213094354.trx，SHA-256 BC1A09CF08B2FC796B2D8BA84C913B1D6D4C9FA4DE2F17EB31814A7BA88C0816。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-13 09:51 Asia/Taipei (UTC+08:00)｜G1-3 86a528240，沙箱三情境的 D365 讀回案例各列出一項，離線 9／9。缺當輪 F12 清冊與 JesusTest 設定，新單拒絕與取消待驗，成功待幣別證明。
+
+ActivationSandboxReadbackTests.cs 的 Activation_SandboxSuccess、Activation_SandboxFailure、Activation_SandboxCancel 依序用安全入口 -Live -ReadbackOnly -Organization goodshepherd20 及單一 -WorkPackage G1-3-Success、G1-3-Failure 或 G1-3-Cancel。本輪只用 -ListTests。這三案負責新單完成後的持久列核對，另須同輪銀行驗簽、頁面訊息與清理回執。未操作銀行或 D365。原未知單保持未知。
+
+持 G1-3 測試鎖，依當輪清冊設定 GS2_G1_3_SANDBOX_{SUCCESS、FAILURE 或 CANCEL}_ 加 CODE、ACCOUNT、INTENT、AMOUNT、STARTED_UTC（UTC 秒精度，末尾 Z），拒絕另帶 STATUS、DECLINE。僅限本輪直接付款。讀回兩個替代鍵與主鍵的版本、查單時間及診斷。現有 §8.4 原單查詢僅映射已確認取消及有明示幣別的成功。拒絕須另有已驗簽的明確拒絕碼與關聯依據，不能自行推定。
+
+安全入口 ActivationSandboxReceiptTests，C:/ProgramData/SpeechMessage/evidence/gs2/G1-3/a-20261213/offline/tests_net10.0_20261213095041.trx，SHA-256 67413EC6ACA8385B35225D8DEBF0BFAE78DBD705041B3DC806558E7DF8D2755F。外部雙模型審查因供應商額度不足未完成。
