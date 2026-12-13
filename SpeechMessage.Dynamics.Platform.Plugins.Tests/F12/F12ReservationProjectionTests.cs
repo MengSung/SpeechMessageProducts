@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：驗證 CX-034 父 Action 與正式 D365 保留列間的雙向欄位契約。
-主要流程：建造各保留狀態的合成 Xrm Entity，驗原操作、保留世代與原確認回執在清理推進後仍精確保留；變造欄位型別、遺失欄位或錯列以測試拒絕。
+主要流程：建造各保留狀態的合成 Xrm Entity，驗小寫 D 格式正式識別、十九位補零版次、原操作、保留世代與原確認回執在清理推進後仍精確保留；變造欄位型別、遺失欄位或錯列以測試拒絕。
 使用邊界與維護：測試只使用當案擁有的不可變模型及 Entity，沒有 D365、SQL、背景工作或共用資料。重播斷言不等同於伺服器上的交易、稽核或時鐘證據。
 */
 using System;
@@ -29,7 +29,25 @@ public sealed class F12ReservationProjectionTests
         entity.RowVersion = "42";
         Assert.Equal("new_f12reservation", entity.LogicalName);
         Assert.Equal(row.Id, entity.Id);
-        Assert.Equal(row.ReserveOperation.ToString("N"), entity.GetAttributeValue<string>("new_reserveoperation"));
+        Assert.Equal(row.Id.ToString("D"), entity["new_name"]);
+        Assert.Equal(row.Scope.ApplicationId.ToString("D"), entity["new_applicationguid"]);
+        Assert.Equal("0000000000000000018", entity["new_applicationversion"]);
+        Assert.Equal(row.Authorization.Operator.ToString("D"), entity["new_operatorguid"]);
+        Assert.Equal(row.Authorization.Round.ToString("D"), entity["new_roundguid"]);
+        Assert.Equal(row.ReserveOperation.ToString("D"), entity["new_reserveoperation"]);
+        Assert.Equal(row.Account?.Id.ToString("D"), entity["new_accountguid"]);
+        Assert.Equal(state switch
+        {
+            "reserved" or "planned" => null,
+            "created" => "0000000000000000021",
+            _ => "0000000000000000022"
+        }, entity.GetAttributeValue<string>("new_accountversion"));
+        if (row.CreateOperation != Guid.Empty)
+            Assert.Equal(row.CreateOperation.ToString("D"), entity["new_createoperation"]);
+        if (row.CleanupOperation != Guid.Empty)
+            Assert.Equal(row.CleanupOperation.ToString("D"), entity["new_cleanupoperation"]);
+        Assert.Equal(row.Confirmation?.Operation.ToString("D"), entity["new_confirmoperation"]);
+        Assert.Equal(row.Confirmation?.Id.ToString("D"), entity["new_receiptguid"]);
         Assert.Equal(row.Generation, entity.GetAttributeValue<int>("new_generation"));
         Assert.Equal(row, F12ReservationProjection.Read(entity));
         if (state == "cleaning")
@@ -37,6 +55,56 @@ public sealed class F12ReservationProjectionTests
             Assert.NotEqual(row.Generation, entity.GetAttributeValue<int>("new_confirmgeneration"));
             Assert.Equal(row.Confirmation!.Generation, entity.GetAttributeValue<int>("new_confirmgeneration"));
         }
+    }
+
+    /// <summary>服務模型使用未補零的正整數。驗證最小與最大版次可逆，拒絕別名、零與溢位值。</summary>
+    [Theory]
+    [InlineData("1", "0000000000000000001")]
+    [InlineData("9223372036854775807", "9223372036854775807")]
+    [InlineData("01", null)]
+    [InlineData("0", null)]
+    [InlineData("9223372036854775808", null)]
+    public void OnlyCanonicalModelVersionsRoundTrip(string version, string? stored)
+    {
+        var row = Fixture("reserved");
+        row = row with { Scope = row.Scope with { ApplicationVersion = version } };
+        if (stored is null)
+        {
+            Assert.Throws<InvalidOperationException>(() => F12ReservationProjection.Write(row));
+            return;
+        }
+
+        var entity = F12ReservationProjection.Write(row);
+        Assert.Equal(stored, entity["new_applicationversion"]);
+        entity.RowVersion = "42";
+        Assert.Equal(row, F12ReservationProjection.Read(entity));
+    }
+
+    /// <summary>持久值須符合唯一格式。將正式識別改為短式或竄改欄位版次，讀回時必須拒絕整列。</summary>
+    [Theory]
+    [InlineData("new_reserveoperation", "12ab34cd12ab34cd12ab34cd12ab34cd")]
+    [InlineData("new_accountguid", "12AB34CD-12AB-34CD-12AB-34CD12AB34CD")]
+    [InlineData("new_applicationversion", "18")]
+    [InlineData("new_applicationversion", "0000000000000000000")]
+    [InlineData("new_accountversion", "22")]
+    [InlineData("new_accountversion", "9223372036854775808")]
+    [InlineData("new_accountversion", "000000000000000002x")]
+    public void ReadbackRejectsNoncanonicalWireValues(string column, string value)
+    {
+        var entity = F12ReservationProjection.Write(Fixture("cleaning"));
+        entity.RowVersion = "42";
+        entity[column] = value;
+        Assert.Throws<InvalidOperationException>(() => F12ReservationProjection.Read(entity));
+    }
+
+    /// <summary>建戶前只有真正的缺欄可代表尚未取得帳戶版本，禁止將十九位零解讀為空值。</summary>
+    [Fact]
+    public void PlannedAccountRejectsZeroVersion()
+    {
+        var entity = F12ReservationProjection.Write(Fixture("planned"));
+        entity.RowVersion = "42";
+        entity["new_accountversion"] = "0000000000000000000";
+        Assert.Throws<InvalidOperationException>(() => F12ReservationProjection.Read(entity));
     }
 
     /// <summary>缺失的回執、錯版、錯資料型別或無效時鐘不得解碼成可用的保留。</summary>

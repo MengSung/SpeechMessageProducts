@@ -214,7 +214,7 @@ public sealed class F12ReservationActionTests
     }
 
     /// <summary>以合成案件與核定 C-041 版次建立原案身分。</summary>
-    private static F12Scope NewScope(string code) => new(Guid.NewGuid(), "approved-v1", code);
+    private static F12Scope NewScope(string code) => new(Guid.NewGuid(), "101", code);
     /// <summary>保留每個動詞自己的作業識別。</summary>
     private static F12Command Command(F12Reservation row) => new(row.Scope, row.Id, row.Generation, Guid.NewGuid());
     /// <summary>從測試權威開始一筆新的 Reserve 交易。</summary>
@@ -284,7 +284,7 @@ public sealed class F12ReservationActionTests
             internal int FlagWrites { get; private set; }
 
             /// <summary>核對已知合成審核版次。</summary>
-            public bool IsApprovedOriginal(F12Scope scope) => scope.ApplicationVersion == "approved-v1";
+            public bool IsApprovedOriginal(F12Scope scope) => scope.ApplicationVersion == "101";
             /// <summary>只按原 Reserve 操作鍵定位。</summary>
             public F12Reservation? FindReserveOperation(Guid op) => reservations.SingleOrDefault(row => row.ReserveOperation == op);
             /// <summary>只按正式保留主鍵定位。</summary>

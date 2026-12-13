@@ -16,6 +16,7 @@
  * CX-017 鎖定測試複本的正式中繼資料與只新增元件，既有 Contact 等值比對另要求新欄明確開啟稽核。
  * G3 單次續作先重播原取樣完成收據及雙來源，另產生供規劃審閱的剩餘工作與未驗 UI 定義。
  * G3 實測欄觀察另保留原未完成狀態。當輪證據在原件核對後須再驗相同完整雙來源與五表 UI，才輸出可審閱剩餘計畫。
+ * CX-034 的唯讀及合批規劃都要求原帳戶雙鍵與並行能力，合批另核固定來源。
  * CR-A-012 另以專用 scope 驗 goodshepherd20 的 G3-4 baseline，並逐項拒絕未列欄鍵、更新或刪除操作。
  * 固定續作須重驗原件與本輪雙來源後才重算剩餘計畫，普通 CLI 的依據及守門保持獨立。
  * G5 問卷候選只針對同一測試複本與既有 G3/G4 先決條件，會拒絕匿名資料或其反向查閱漂移。
@@ -218,7 +219,8 @@ internal static class SchemaPlanner
             (snapshot.Organization != G2KeyColumnPhase.Organization || snapshot.Solutions.Count != 1))
             throw new InvalidDataException("G2 key columns require the goodshepherd20 solution baseline.");
         if (definition.PhaseScope == G2ProductPhase.Option) G2ProductPhase.RequireBaseline(snapshot);
-        if (definition.PhaseScope == F12ReservationSchema.Option) F12ReservationSchema.RequireBaseline(snapshot);
+        if (definition.PhaseScope == F12ReservationSchema.Option || definition.ChangeOrderId == F12ReservationSchema.Source)
+            F12ReservationSchema.RequireBaseline(snapshot);
         if (definition.PhaseScope == G3ProductPhase.Option) G3ProductPhase.RequireBaseline(snapshot);
         if (definition.PhaseScope == G3VenueBookingChangeOrder.Scope)
             G3VenueBookingChangeOrder.RequireBaseline(definition, snapshot);
@@ -328,7 +330,8 @@ internal static class SchemaPlanner
             RetainedOwnership = retainedOwnership
         };
         if (definition.PhaseScope == G1BindingInvitePhase.Option) G1BindingInvitePhase.RequireAdditions(plan);
-        if (definition.PhaseScope == F12ReservationSchema.Option) F12ReservationSchema.RequireAdditions(plan);
+        if (definition.PhaseScope == F12ReservationSchema.Option || definition.ChangeOrderId == F12ReservationSchema.Source)
+            F12ReservationSchema.RequireAdditions(plan);
         if (definition.PhaseScope == G3ProductPhase.Option && !afterVerifiedG3Sample) G3ProductPhase.RequireAddOnly(plan, snapshot);
         if (definition.PhaseScope == G3VenueBookingChangeOrder.Scope)
             G3VenueBookingChangeOrder.RequireOnlyAdditions(plan, snapshot, definition);

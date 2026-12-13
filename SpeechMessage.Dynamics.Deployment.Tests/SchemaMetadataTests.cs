@@ -172,7 +172,7 @@ public sealed class SchemaMetadataTests
             .Fields.Single(field => field.LogicalName == "new_minimumresponses");
     }
 
-    /// <summary>CR-A-012 的派送版次及附件位元組數上下限必須由同一 metadata snapshot 帶入規劃，任一漂移精確拒絕。</summary>
+    /// <summary>派送、附件與 F12 交易整數上下限必須由同一 metadata snapshot 帶入規劃，任一漂移精確拒絕。</summary>
     [Theory]
     [InlineData("new_leaveoutbox", "new_payloadversion", 1, 1000, true)]
     [InlineData("new_leaveoutbox", "new_payloadversion", 0, 1000, false)]
@@ -180,10 +180,18 @@ public sealed class SchemaMetadataTests
     [InlineData("new_leaveattachment", "new_bytelength", 1, 5242880, true)]
     [InlineData("new_leaveattachment", "new_bytelength", 0, 5242880, false)]
     [InlineData("new_leaveattachment", "new_bytelength", 1, 5242881, false)]
+    [InlineData("new_f12reservation", "new_generation", 0, int.MaxValue, true)]
+    [InlineData("new_f12reservation", "new_generation", 1, int.MaxValue, false)]
+    [InlineData("new_f12roundgrant", "new_reviewversion", 1, int.MaxValue, true)]
+    [InlineData("new_f12roundgrant", "new_reviewversion", 0, int.MaxValue, false)]
+    [InlineData("new_f12clockauthority", "new_epoch", 0, int.MaxValue, true)]
+    [InlineData("new_f12clockauthority", "new_epoch", 0, int.MaxValue - 1, false)]
     public void Read_CrA012IntegerBounds_PreservesExactDeclaredRanges(
         string tableName, string columnName, int minimum, int maximum, bool matches)
     {
-        var definition = SchemaFiles.LoadCrA012LeaveTransaction(DeploymentCli.FindRepositoryRoot());
+        var definition = tableName.StartsWith("new_f12", StringComparison.Ordinal)
+            ? F12ReservationSchema.ChangeOrder()
+            : SchemaFiles.LoadCrA012LeaveTransaction(DeploymentCli.FindRepositoryRoot());
         var planned = definition.Entities.Single(entity => entity.LogicalName == tableName)
             .Fields.Single(field => field.LogicalName == columnName);
         var service = new MetadataService

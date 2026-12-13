@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：CX-034 的 Xrm 保留列投影，將同一伺服器的受限交易模型映射到 new_f12reservation，並持久化區分線 A 測試、一般彩排與壓力彩排的用途。
-主要流程：保存原案件、用途、各動詞作業、世代及原確認回執；新主機從同一正式列依型別、版次和主鍵重新組裝交易模型。
+主要流程：以小寫 D 格式保存識別，原案與帳戶版次左補零至十九位，讀回時還原為 SDK 原始十進位文字。保存原案件、用途、各動詞作業、世代及原確認回執；新主機從同一正式列依型別、版次和主鍵重新組裝交易模型。
 保留 CAS 推進時，原確認回執的提交世代仍獨立保存。清理保留原帳戶投影，退休時清除確認資料。
 使用邊界與維護：固定 goodshepherd20 持久層的純值轉換，不取得連線、交易、權限或時間。上層必須先核對組織及執行身分，
 在同一受限交易借用 SDK 並由平台釋放。每次呼叫的 Entity 與模型都由呼叫端擁有，無全球可變物件或保留資源。
@@ -27,28 +27,29 @@ internal static class F12ReservationProjection
         var receipt = row.Confirmation;
         return new Entity(Table, row.Id)
         {
-            ["new_name"] = row.Id.ToString("N"),
-            ["new_applicationguid"] = row.Scope.ApplicationId.ToString("N"),
-            ["new_applicationversion"] = row.Scope.ApplicationVersion,
+            ["new_name"] = row.Id.ToString("D"),
+            ["new_applicationguid"] = row.Scope.ApplicationId.ToString("D"),
+            ["new_applicationversion"] = row.Scope.ApplicationVersion.PadLeft(19, '0'),
             ["new_code"] = row.Scope.Code,
-            ["new_reserveoperation"] = row.ReserveOperation.ToString("N"),
-            ["new_operatorguid"] = row.Authorization.Operator.ToString("N"),
-            ["new_roundguid"] = row.Authorization.Round.ToString("N"),
+            ["new_reserveoperation"] = row.ReserveOperation.ToString("D"),
+            ["new_operatorguid"] = row.Authorization.Operator.ToString("D"),
+            ["new_roundguid"] = row.Authorization.Round.ToString("D"),
             ["new_purpose"] = new OptionSetValue(BaseOption + PurposeValue(row.Authorization)),
             ["new_status"] = new OptionSetValue(BaseOption + (int)row.State),
             ["new_generation"] = row.Generation,
             ["new_clockepoch"] = row.ClockEpoch,
             ["new_lastutc"] = row.LastUtc,
             ["new_expiresutc"] = row.ExpiresUtc,
-            ["new_accountguid"] = account?.Id.ToString("N"),
-            ["new_accountversion"] = account?.Version,
+            ["new_accountguid"] = account?.Id.ToString("D"),
+            // 交易先保留預定帳戶主鍵，取得正式版本之前資料庫必須留空。
+            ["new_accountversion"] = account is null || row.State == F12State.Reserved ? null : account.Version.PadLeft(19, '0'),
             ["new_accounttestflag"] = account is null ? null : account.TestTenant ? 1 : 0,
             ["new_createoperation"] = OperationText(row.CreateOperation),
             ["new_createexpectedgeneration"] = row.CreateOperation == Guid.Empty ? null : row.CreateRequestGeneration,
-            ["new_confirmoperation"] = receipt?.Operation.ToString("N"),
+            ["new_confirmoperation"] = receipt?.Operation.ToString("D"),
             ["new_confirmexpectedgeneration"] = receipt?.RequestGeneration,
             ["new_confirmgeneration"] = receipt?.Generation,
-            ["new_receiptguid"] = receipt?.Id.ToString("N"),
+            ["new_receiptguid"] = receipt?.Id.ToString("D"),
             ["new_confirmedutc"] = receipt?.Utc,
             ["new_cleanupoperation"] = OperationText(row.CleanupOperation),
             ["new_cleanupexpectedgeneration"] = row.CleanupOperation == Guid.Empty ? null : row.CleanupRequestGeneration
@@ -64,7 +65,7 @@ internal static class F12ReservationProjection
         var purpose = Required<OptionSetValue>(source, "new_purpose").Value - BaseOption;
         Require(purpose is 0 or 1 or 2 && state is >= (int)F12State.Reserved and <= (int)F12State.Retired);
         var scope = new F12Scope(RequireGuid(source, "new_applicationguid"),
-            Required<string>(source, "new_applicationversion"), Required<string>(source, "new_code"));
+            ReadVersion(Required<string>(source, "new_applicationversion")), Required<string>(source, "new_code"));
         var authorization = new F12Authorization("goodshepherd20", OrganizationId,
             RequireGuid(source, "new_operatorguid"), RequireGuid(source, "new_roundguid"), purpose is 1 or 2,
             purpose is 1 or 2 ? scope.Code : null)
@@ -80,8 +81,9 @@ internal static class F12ReservationProjection
 
         if (accountId is { } recorded)
         {
-            Require(flag is int value && value is 0 or 1 && (version is null or string));
-            account = new F12Account(recorded.Value, scope.ApplicationId, scope.Code, (string?)version ?? string.Empty, (int)flag! == 1)
+            Require(flag is int value && value is 0 or 1);
+            var accountVersion = version is null ? string.Empty : ReadVersion(version);
+            account = new F12Account(recorded.Value, scope.ApplicationId, scope.Code, accountVersion, (int)flag! == 1)
             {
                 ApplicationTable = "new_tenantapplication",
                 ReservationId = source.Id,
@@ -150,7 +152,7 @@ internal static class F12ReservationProjection
         var code = scope.Code;
         Require(auth.OrganizationId == OrganizationId && auth.OrganizationName == "goodshepherd20" &&
             auth.Operator != Guid.Empty && auth.Round != Guid.Empty && scope.ApplicationId != Guid.Empty &&
-            !string.IsNullOrWhiteSpace(scope.ApplicationVersion) && scope.ApplicationVersion.Length <= 128 &&
+            CanonicalVersion(scope.ApplicationVersion) &&
             auth.AllowsCode(code) &&
             row.Id != Guid.Empty && row.ReserveOperation != Guid.Empty &&
             row.ClockEpoch > 0 && row.Generation >= 0 && row.LastUtc.Kind == DateTimeKind.Utc &&
@@ -166,7 +168,7 @@ internal static class F12ReservationProjection
                 row.CreateOperation != row.ReserveOperation && row.CreateRequestGeneration >= 0 &&
                 row.CreateRequestGeneration < row.Generation);
             Require(row.State == F12State.Reserved ? account.Version.Length == 0 && !account.TestTenant :
-                F12ReservationRowClaim.ValidVersion(account.Version));
+                CanonicalVersion(account.Version));
         }
         else
             Require(row.CreateOperation == Guid.Empty && row.CreateRequestGeneration == 0 &&
@@ -213,16 +215,31 @@ internal static class F12ReservationProjection
     private static T? Optional<T>(Entity source, string key, Func<object, T> convert) where T : struct =>
         ReadValue(source, key) is object value ? convert(value) : null;
 
-    /// <summary>以平台既有 SDK 格式之外的固定 N 格式保留權威 GUID；拒絕空值及別名。</summary>
+    /// <summary>模型只接受未補零的正式 SDK 正整數。另驗末位，排除數字解析器可忽略的尾端空字元。</summary>
+    private static bool CanonicalVersion(string version) =>
+        version is { Length: > 0 and <= 19 } && version[0] != '0' &&
+        version[version.Length - 1] is >= '0' and <= '9' && F12ReservationRowClaim.ValidVersion(version);
+
+    /// <summary>先限定十九位，再移除前導零交由模型核對正整數。全零不可被解讀為尚未建戶的缺省版次。</summary>
+    private static string ReadVersion(object value)
+    {
+        if (value is not string { Length: 19 } text)
+            throw Rejected();
+        var version = text.TrimStart('0');
+        Require(version.Length != 0);
+        return version;
+    }
+
+    /// <summary>以固定小寫 D 格式保留權威 GUID，拒絕空值及別名。</summary>
     private static Guid RequireGuid(Entity source, string key) => ParseGuidValue(Required<string>(source, key)).Value;
 
-    /// <summary>固定小寫 N 格式的正式主鍵或原操作識別。</summary>
+    /// <summary>固定小寫 D 格式的正式主鍵或原操作識別。</summary>
     private static GuidText ParseGuidValue(object value) =>
-        value is string text && Guid.TryParseExact(text, "N", out var id) && id != Guid.Empty && text == id.ToString("N")
+        value is string text && Guid.TryParseExact(text, "D", out var id) && id != Guid.Empty && text == id.ToString("D")
             ? new(id) : throw Rejected();
 
     /// <summary>未建立的動詞在 SDK 上保持真正空值。</summary>
-    private static string? OperationText(Guid operation) => operation == Guid.Empty ? null : operation.ToString("N");
+    private static string? OperationText(Guid operation) => operation == Guid.Empty ? null : operation.ToString("D");
 
     /// <summary>拒絕時不輸出列識別、版本或原案資料。</summary>
     private static void Require(bool valid)

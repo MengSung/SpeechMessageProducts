@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "d365",
   "currentPhase": "implementation",
-  "nextAction": "F12 首次註冊預檢離線 108/108。續辦 CX-034 只新增儲存、父外掛與正式回滾證據。外部雙模型審查因供應商額度不足未完成。",
+  "nextAction": "核對 CX-034 合批儲存實機讀回與父外掛五動詞，外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-12T08:25:00Z",
   "branch": "gs2/lane-c"
 }

@@ -632,7 +632,7 @@ public sealed class F12ParentSdkTransactionRollbackTests
             else if (target.GetAttributeValue<string>("new_receiptguid") != null && flagWritten)
             {
                 Assert.True(flagRead);
-                Assert.Equal("22", target.GetAttributeValue<string>("new_accountversion"));
+                Assert.Equal("0000000000000000022", target.GetAttributeValue<string>("new_accountversion"));
                 Assert.Equal(100000002, target.GetAttributeValue<OptionSetValue>("new_status").Value);
                 ConfirmPath.Add("receipt");
                 if (failReceipt)
