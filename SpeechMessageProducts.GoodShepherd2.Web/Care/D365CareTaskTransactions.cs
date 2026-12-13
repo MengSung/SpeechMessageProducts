@@ -5,9 +5,10 @@
 驗 WhoAmI、讀取任務、紀錄與原小組父關聯、檢查正式主鍵、欄型、RowVersion、樂觀並行、既有任務鍵，
 以及必填 new_operationid String(36) 與 Active 原操作鍵欄序。有現任角色與撤權同步的授權讀取器才開放關懷結果交易，先對帳再以版本條件更新及新增日誌。
 使用邊界與維護：Host 擁有管理器，操作中同步等候 SDK，故障先汰除租約後另借一次唯讀查回。取消不另送交易。
-建立、升級與出席結案仍受投遞及權威來源限制。合成測試檢查缺件、交易順序、跨教會拒絕與遺失回覆。
+建立時同交易保留初次派送事件，回覆未知只查原雙鍵。升級與出席結案仍受權威來源限制。合成測試檢查缺件、交易順序、跨教會拒絕與遺失回覆。
 */
 using System.Globalization;
+using SpeechMessageProducts.GoodShepherd.Core.Rules;
 using Microsoft.Xrm.Sdk.Query;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
@@ -23,8 +24,10 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Care;
 /// <param name="manager">Host 唯一擁有的 Dataverse 連線管理器；本 adapter 僅在每次 schema 核對期間借用單一 lease。</param>
 /// <param name="deployment">Host 啟動時固定的 GoodShepherd2 產品與 goodshepherd20 組織快照。</param>
 /// <param name="readAuthority">限伺服器同租約重驗當前指派、原小組、綁定及功能授權，缺件一律拒絕。</param>
+/// <param name="createAuthority">同租約取得現任小組長、路由、週快照及提交條件，缺任一項即停止建立。</param>
 internal sealed class D365CareTaskTransactions(IDataverseConnectionManager manager, SchedulingOptions deployment,
-    Func<IOrganizationService, CareResultWrite, IReadOnlyList<D365CareAuthorityFence>>? readAuthority = null)
+    Func<IOrganizationService, CareResultWrite, IReadOnlyList<D365CareAuthorityFence>>? readAuthority = null,
+    Func<IOrganizationService, CareTaskCreate, CareCreationAuthority>? createAuthority = null)
     : ICareTaskTransactions
 {
     private const string TaskTable = "new_caretask";
@@ -46,17 +49,111 @@ internal sealed class D365CareTaskTransactions(IDataverseConnectionManager manag
     /// <summary>固定部署只能指向好牧人產品及核定的 goodshepherd20 組織。</summary>
     internal static Guid GoodsShepherd20Organization => D365CareSchemaCapability.GoodsShepherd20Organization;
 
-    /// <summary>按任務業務鍵建立待處理任務並同交易保留初次投遞；目前缺少角色授權與 F4 outbox 權威而拒絕。</summary>
-    /// <param name="command">由 Core 建立、帶有同教會小組長及原任務鍵的純值指令。</param>
-    /// <param name="cancellationToken">原呼叫端取消；同步 metadata SDK 完成並歸還 lease 後才傳遞。</param>
-    /// <returns>在所有契約完整後才可能是已知交易結果；目前以明確缺件例外拒絕。</returns>
+    /// <summary>在同一組織租約驗證原任務與派送事件，四項授權條件與兩列建立同成同敗。未知時只重查一次。</summary>
     public Task<CareMutationResult> CreateAsync(CareTaskCreate command, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         ValidateCreate(command);
-        return RefuseAsync(nameof(CreateAsync), cancellationToken,
-            "沒有已發布的 CareDeliveryIntent 欄位映射或 D365 與 F4 同交易 outbox 橋接；不能建立會遺失通知的任務。",
-            "建立後未知結果雖可沿 CareTask business key 對帳，但目前無法原子確認其初次 F4 投遞是否一併保留。");
+        if (createAuthority is null)
+            return RefuseAsync(nameof(CreateAsync), cancellationToken, "缺少現任授權與同交易 outbox 路由來源。");
+
+        var delivery = command.Delivery;
+        if (delivery.Id != DeterministicGuid.Create("Gs2.Care.Delivery.v1", delivery.TaskId, (int)delivery.Level))
+            throw new ArgumentException("初次投遞識別與任務不符。", nameof(command));
+
+        D365CareCreateCandidate? original = null;
+        CareMutationResult Run(IOrganizationService service)
+        {
+            var blockers = ReadPublishedReadiness(service);
+            if (blockers.Count != 0)
+                throw new D365CareTaskTransactionsUnavailableException(nameof(CreateAsync), blockers);
+            D365CareSchemaCapability.RequireDeliverySchema(service);
+            cancellationToken.ThrowIfCancellationRequested();
+            var authority = createAuthority(service, command);
+            var candidate = new D365CareCreateCandidate(command, authority.NodeId, authority.ChannelKey,
+                authority.LiffId, authority.WeeklyVersion);
+            if (original != null && original != candidate)
+                throw new InvalidOperationException("原關懷操作的路由或來源版本已變更。");
+
+            var task = new Entity(TaskTable, delivery.TaskId)
+            {
+                ["new_name"] = delivery.TaskId.ToString("D"),
+                ["new_tenantid"] = new EntityReference("account", command.Key.Scope.ChurchId),
+                ["new_contactid"] = new EntityReference("contact", command.Key.ContactId),
+                ["new_originalgroupid"] = new EntityReference("new_pastoralnode", candidate.OriginalPastoralNodeId),
+                ["new_assigneecontactid"] = new EntityReference("contact", delivery.Recipient.ContactId),
+                ["new_reason"] = new OptionSetValue((int)command.Key.Reason),
+                ["new_triggerweek"] = command.Key.GetStorageWeek(),
+                ["new_dueon"] = command.DueAtUtc.UtcDateTime,
+                ["new_taskstatus"] = new OptionSetValue((int)CareTaskStatus.Pending),
+                ["new_escalationlevel"] = (int)delivery.Level
+            };
+            var intent = new Entity(D365CareTransactionCandidates.OutboxTable,
+                D365CareTransactionCandidates.CreateOutboxId(command.Key.Scope, delivery.Id))
+            {
+                ["new_name"] = $"Gs2CareDelivery:{delivery.Id:N}",
+                ["new_tenantid"] = new EntityReference("account", command.Key.Scope.ChurchId),
+                ["new_eventid"] = delivery.Id.ToString("D"),
+                ["new_caretaskid"] = task.ToEntityReference(),
+                ["new_recipientcontactid"] = new EntityReference("contact", delivery.Recipient.ContactId),
+                ["new_channelkey"] = candidate.ChannelKey,
+                ["new_liffid"] = candidate.LiffId,
+                ["new_level"] = new OptionSetValue((int)delivery.Level)
+            };
+            var transaction = D365CareTransactionCandidates.BuildCreate(candidate, authority.Fences,
+                new CreateRequest { Target = task }, new CreateRequest { Target = intent });
+            var hasTask = MatchesCreatedRow(service, task, "new_tenantid", "new_contactid", "new_reason", "new_triggerweek");
+            var hasEvent = MatchesCreatedRow(service, intent, "new_tenantid", "new_eventid");
+            if (hasTask != hasEvent)
+                throw new InvalidOperationException("原關懷任務與投遞意圖未成對。");
+            if (hasTask) return CareMutationResult.AlreadyApplied;
+            if (original != null) return CareMutationResult.RetryRequired;
+
+            cancellationToken.ThrowIfCancellationRequested();
+            original = candidate;
+            if (service.Execute(transaction) is not ExecuteTransactionResponse)
+                throw new InvalidOperationException("關懷建立回覆未知。");
+            return CareMutationResult.Applied;
+        }
+
+        try
+        {
+            return Task.FromResult(GoodShepherd2SchedulingCrmLease.Execute(manager, organizationId, Run, cancellationToken));
+        }
+        catch (Exception) when (original != null && !cancellationToken.IsCancellationRequested)
+        {
+            var result = GoodShepherd2SchedulingCrmLease.Execute(manager, organizationId, Run, cancellationToken);
+            if (result == CareMutationResult.AlreadyApplied) return Task.FromResult(result);
+            throw;
+        }
+    }
+
+    /// <summary>以完整業務鍵限查兩列。只比對建立後不變的任務身分與完整派送意圖，容許任務後續改派、升級及結案。</summary>
+    private static bool MatchesCreatedRow(IOrganizationService service, Entity expected, params string[] keys)
+    {
+        string[] fields = expected.LogicalName == TaskTable
+            ? [.. keys, "new_originalgroupid", "new_name"]
+            : expected.Attributes.Keys.ToArray();
+        var query = new QueryExpression(expected.LogicalName) { TopCount = 2, ColumnSet = new ColumnSet(fields) };
+        foreach (var key in keys)
+        {
+            var value = expected[key] switch
+            {
+                EntityReference reference => (object)reference.Id,
+                OptionSetValue choice => choice.Value,
+                var raw => raw
+            };
+            query.Criteria.AddCondition(key, ConditionOperator.Equal, value);
+        }
+        var rows = service.RetrieveMultiple(query);
+        if (rows.MoreRecords || rows.Entities.Count > 1)
+            throw new InvalidOperationException("關懷建立鍵讀回不唯一。");
+        if (rows.Entities.Count == 0) return false;
+        var row = rows.Entities[0];
+        if (row.Id != expected.Id || row.LogicalName != expected.LogicalName ||
+            fields.Any(field => !row.Attributes.TryGetValue(field, out var value) || !Equals(expected[field], value)))
+            throw new InvalidOperationException("原關懷建立資料與意圖衝突。");
+        return true;
     }
 
     /// <summary>以 RowVersion 同交易追加固定結果碼並更新任務；只有同租約權威重驗成功才可提交。</summary>
@@ -392,3 +489,7 @@ internal sealed class D365CareTaskTransactionsUnavailableException(string operat
     /// <summary>取得複製後的唯讀缺件清單，不包含任何資料列或個資。</summary>
     internal IReadOnlyList<string> Blockers { get; } = Array.AsReadOnly(blockers.ToArray());
 }
+
+/// <summary>單次建立使用的伺服器權威快照。只供同租約內建構交易，提交後不得保留可變 SDK 要求。</summary>
+internal sealed record CareCreationAuthority(Guid NodeId, string ChannelKey, string LiffId, string WeeklyVersion,
+    IReadOnlyList<D365CareAuthorityFence> Fences);

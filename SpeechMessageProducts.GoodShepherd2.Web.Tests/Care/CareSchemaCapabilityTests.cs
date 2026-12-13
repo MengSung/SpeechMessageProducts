@@ -1,5 +1,6 @@
 /*
 檔案整體說明
+本檔的週快照與投遞合成欄位亦供關懷交易測試逐案建立，以免兩個守門使用相異結構。
 目的與定位：保護 G2-3 D365 關懷介接的固定組織與【暫定】原小組／outbox 候選結構門檻。
 主要功能與流程：以合成 IOrganizationService 回傳 WhoAmI、Care 表、原小組及 outbox metadata，注入缺表、缺欄、錯主鍵、
 原操作選填、反序鍵、非 Active 任務替代鍵、未啟用樂觀並行、缺 versionnumber 及未具備關懷紀錄原操作鍵等狀態。
@@ -123,7 +124,7 @@ public sealed class CareSchemaCapabilityTests
     }
 
     /// <summary>測試 owner 持有嚴格合成 SDK；metadata 僅回傳固定產品 phase 10 結構且任何非讀取訊息都計為寫入。</summary>
-    private sealed class Fixture
+    internal sealed class Fixture
     {
         public Fixture(string? missing = null, bool wrongOrganization = false, bool candidateReady = false,
             string? relationshipMismatch = null, string? outboxMismatch = null)
@@ -244,7 +245,7 @@ public sealed class CareSchemaCapabilityTests
         }
 
         /// <summary>建立 G2-2【暫定】週快照版本欄；缺欄或錯型測試必須使 G2-3 gate 保持 fail closed。</summary>
-        private static EntityMetadata WeeklySnapshotMetadata(string? mismatch)
+        internal static EntityMetadata WeeklySnapshotMetadata(string? mismatch)
         {
             var metadata = Metadata("new_gs2weeklysnapshot", "new_gs2weeklysnapshotid", true);
             SetMetadataProperty(metadata, nameof(EntityMetadata.Attributes), new AttributeMetadata[]
@@ -257,7 +258,7 @@ public sealed class CareSchemaCapabilityTests
         }
 
         /// <summary>建立線 C【暫定】outbox 欄位與 Active key；錯配 fixture 驗證離線 gate 的精確拒絕。</summary>
-        private static EntityMetadata OutboxMetadata(bool candidateReady, string? mismatch)
+        internal static EntityMetadata OutboxMetadata(bool candidateReady, string? mismatch)
         {
             if (!candidateReady)
                 return Metadata("new_caredeliveryoutbox", "new_caredeliveryoutboxid", true);
