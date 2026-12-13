@@ -4,7 +4,7 @@
 主要流程：每次借用 F5 已持有的 IOrganizationService，先驗 WhoAmI，再讀 Published metadata、測試教會、Channel 配發、月額度與帳本；
 Reserve 以月額度 RowVersion fence 和唯一帳本列同交易預扣，Settle 以同一 fence 同交易保存接受數、退還數及 70／90 門檻 outbox。
 使用邊界與維護：factory 不擁有或釋放 SDK、租約、F3 憑證或 LINE 傳輸；adapter 僅在單次 F5 操作 scope 存活，所有同步 SDK 呼叫返回後才把控制權交還外層。缺欄、型別、RequiredLevel、Owner、Audit、Concurrency 或 Active key 不符時，在業務列讀寫前拒絕。未知提交不自行重送，由下一個 F5 操作沿原事件鍵讀回。門檻 outbox 僅建立待送列，本檔不發送 LINE。
-能力界線與驗證：月額度／帳本／outbox 依 CR-A-017 暫定 shape 做 fail-closed gate；goodshepherd20 尚未 Published 的 CR-A-017 不會通過 gate。ReadChurchBalanceFactsAsync 需同世代 DataBindingId 與共同截止點的 owner，目前沒有已 Published 權威來源，故明確拒絕，不以 organization id 假裝來源版次。合成 SDK 測試只證明離線映射與原子交易，不代表 D365 或 LINE 實機已驗收。
+能力界線與驗證：月額度／帳本與 70／90 outbox 分別依 CR-A-017 暫定 shape 做 fail-closed gate；Published 帳本路徑可獨立使用，outbox 未完整讀回時則拒絕會跨越通知門檻的結算，不查詢或建立 outbox。ReadChurchBalanceFactsAsync 需同世代 DataBindingId 與共同截止點的 owner，目前沒有已 Published 權威來源，故明確拒絕，不以 organization id 假裝來源版次。合成 SDK 測試只證明離線映射與原子交易，不代表 D365 或 LINE 實機已驗收。
 輸入與輸出：工廠只接受固定組織 GUID 與 F5 當次借入的 IOrganizationService；回傳 IQuotaLedger 供同一推播操作 scope 使用，非同步方法回傳純值結果。ReadChurchBalanceFactsAsync 因缺乏共同版本 authority 會明確失敗，不產出看似完整的零餘額。
 */
 using System.Globalization;
@@ -34,10 +34,14 @@ internal sealed class D365QuotaLedgerFactory(Guid organizationId) : IQuotaLedger
     }
 }
 
-/// <summary>額度資料表 shape 與 Active key 的唯讀驗證結果；不含資料列或 SDK 參照。</summary>
-internal sealed record D365QuotaSchemaReadiness(bool IsReady, IReadOnlyList<string> Blockers);
+/// <summary>分別描述已發布月額度／帳本與通知 outbox 的 shape 驗證結果，不含資料列或 SDK 參照。</summary>
+internal sealed record D365QuotaSchemaReadiness(
+    bool LedgerReady,
+    bool ThresholdOutboxReady,
+    IReadOnlyList<string> LedgerBlockers,
+    IReadOnlyList<string> ThresholdOutboxBlockers);
 
-/// <summary>檢查 CR-A-017 候選需要的 Published metadata，拒絕任何未讀回或欄鍵漂移。</summary>
+/// <summary>分開檢查 CR-A-017 已讀回的帳本能力與部分發布的通知 outbox，避免以未讀回結構放行通知寫入。</summary>
 internal static class D365QuotaSchemaCapability
 {
     private const string MonthEntity = "new_quotamonth";
@@ -45,10 +49,10 @@ internal static class D365QuotaSchemaCapability
     private const string OutboxEntity = "new_quotaoutbox";
     private static readonly string[] MonthKey = ["new_monthkey", "new_tenantid"];
     private static readonly string[] LedgerRetryKey = ["new_entrytype", "new_retrykey"];
-    private static readonly string[] LedgerEventKey = ["new_eventkey", "new_entrytype"];
+    private static readonly string[] LedgerEventKey = ["new_entrytype", "new_eventkey"];
     private static readonly string[] OutboxThresholdKey = ["new_tenantid", "new_monthid", "new_threshold"];
 
-    /// <summary>只接固定測試組織並要求每個持久表的 CR-A-017 欄型、狀態、所有權及鍵完整發布。</summary>
+    /// <summary>只接固定測試組織，並將月額度／帳本與門檻 outbox 的 Published 能力分別判定。</summary>
     internal static D365QuotaSchemaReadiness Read(IOrganizationService service, Guid organizationId)
     {
         ArgumentNullException.ThrowIfNull(service);
@@ -61,55 +65,60 @@ internal static class D365QuotaSchemaCapability
         return Evaluate(ReadEntity(service, MonthEntity), ReadEntity(service, LedgerEntity), ReadEntity(service, OutboxEntity));
     }
 
-    /// <summary>供合成 SDK 測試驗證缺欄、錯型、未 Active key 或欄序變動一律關閉 writer。</summary>
+    /// <summary>供合成 SDK 測試驗證缺欄、錯型、未 Active key 或欄序變動會關閉相依 writer。</summary>
     internal static D365QuotaSchemaReadiness Evaluate(EntityMetadata? month, EntityMetadata? ledger, EntityMetadata? outbox)
     {
-        var blockers = new List<string>();
-        CheckEntity(month, MonthEntity, "new_quotamonthid", OwnershipTypes.UserOwned, blockers);
-        CheckEntity(ledger, LedgerEntity, "new_quotaledgerid", OwnershipTypes.OrganizationOwned, blockers);
-        CheckEntity(outbox, OutboxEntity, "new_quotaoutboxid", OwnershipTypes.UserOwned, blockers);
+        var ledgerBlockers = new List<string>();
+        var outboxBlockers = new List<string>();
+        CheckEntity(month, MonthEntity, "new_quotamonthid", OwnershipTypes.UserOwned, ledgerBlockers);
+        CheckEntity(ledger, LedgerEntity, "new_quotaledgerid", OwnershipTypes.OrganizationOwned, ledgerBlockers);
+        CheckEntity(outbox, OutboxEntity, "new_quotaoutboxid", OwnershipTypes.UserOwned, outboxBlockers);
 
         if (month is not null)
         {
-            RequireString(month, "new_name", 100, true, blockers);
-            RequireLookup(month, "new_tenantid", "account", true, blockers);
-            RequireString(month, "new_monthkey", 7, true, blockers);
-            RequireInteger(month, "new_allowance", false, blockers);
-            RequireChoice(month, "new_quotastatus", [100000000, 100000001, 100000002, 100000003], false, blockers);
-            RequireString(month, "new_fence", 19, true, blockers);
-            RequireKey(month, "new_ak_quotamonth", MonthKey, blockers);
+            RequireString(month, "new_name", 100, true, ledgerBlockers);
+            RequireLookup(month, "new_tenantid", "account", true, ledgerBlockers);
+            RequireString(month, "new_monthkey", 7, true, ledgerBlockers);
+            RequireInteger(month, "new_allowance", false, ledgerBlockers);
+            RequireChoice(month, "new_quotastatus", [100000000, 100000001, 100000002, 100000003], false, ledgerBlockers);
+            RequireString(month, "new_fence", 19, true, ledgerBlockers);
+            RequireKey(month, "new_ak_quotamonth", MonthKey, ledgerBlockers);
         }
         if (ledger is not null)
         {
-            RequireString(ledger, "new_name", 100, true, blockers);
-            RequireLookup(ledger, "new_tenantid", "account", true, blockers);
-            RequireString(ledger, "new_monthkey", 7, true, blockers);
-            RequireChoice(ledger, "new_entrytype", [100000000, 100000001, 100000002, 100000003, 100000004], true, blockers);
-            RequireInteger(ledger, "new_points", false, blockers);
-            RequireString(ledger, "new_retrykey", 100, true, blockers);
-            RequireString(ledger, "new_eventkey", 64, true, blockers);
-            RequireString(ledger, "new_operationhash", 64, true, blockers);
-            RequireLookup(ledger, "new_channelid", "new_linechannel", true, blockers);
-            RequireChoice(ledger, "new_category", [100000000, 100000001], true, blockers);
-            RequireLookup(ledger, "new_reservationid", LedgerEntity, false, blockers);
-            RequireKey(ledger, "new_ak_quotaledger", LedgerRetryKey, blockers);
-            RequireKey(ledger, "new_ak_quotaledger_eventtype", LedgerEventKey, blockers);
+            RequireString(ledger, "new_name", 100, true, ledgerBlockers);
+            RequireLookup(ledger, "new_tenantid", "account", true, ledgerBlockers);
+            RequireString(ledger, "new_monthkey", 7, true, ledgerBlockers);
+            RequireChoice(ledger, "new_entrytype", [100000000, 100000001, 100000002, 100000003, 100000004], true, ledgerBlockers);
+            RequireInteger(ledger, "new_points", false, ledgerBlockers);
+            RequireString(ledger, "new_retrykey", 100, true, ledgerBlockers);
+            RequireString(ledger, "new_eventkey", 64, true, ledgerBlockers);
+            RequireString(ledger, "new_operationhash", 64, true, ledgerBlockers);
+            RequireLookup(ledger, "new_channelid", "new_linechannel", true, ledgerBlockers);
+            RequireChoice(ledger, "new_category", [100000000, 100000001], true, ledgerBlockers);
+            RequireLookup(ledger, "new_reservationid", LedgerEntity, false, ledgerBlockers);
+            RequireKey(ledger, "new_ak_quotaledger", LedgerRetryKey, ledgerBlockers);
+            RequireKey(ledger, "new_ak_quotaledger_eventtype", LedgerEventKey, ledgerBlockers);
         }
         if (outbox is not null)
         {
-            RequireString(outbox, "new_name", 100, true, blockers);
-            RequireLookup(outbox, "new_tenantid", "account", true, blockers);
-            RequireLookup(outbox, "new_monthid", MonthEntity, true, blockers);
-            RequireChoice(outbox, "new_threshold", [100000000, 100000001], true, blockers);
-            RequireGuidString(outbox, "new_operationid", required: true, blockers);
-            RequireChoice(outbox, "new_status", [100000000, 100000001, 100000002, 100000003], true, blockers);
-            RequireGuidString(outbox, "new_claimid", required: false, blockers);
-            RequireUtcDateTime(outbox, "new_claimuntil", false, blockers);
-            RequireInteger(outbox, "new_attemptcount", true, blockers);
-            RequireString(outbox, "new_lastfailurecode", 64, false, blockers);
-            RequireKey(outbox, "new_ak_quotaoutbox_threshold", OutboxThresholdKey, blockers);
+            RequireString(outbox, "new_name", 100, true, outboxBlockers);
+            RequireLookup(outbox, "new_tenantid", "account", true, outboxBlockers);
+            RequireLookup(outbox, "new_monthid", MonthEntity, true, outboxBlockers);
+            RequireChoice(outbox, "new_threshold", [100000000, 100000001], true, outboxBlockers);
+            RequireGuidString(outbox, "new_operationid", required: true, outboxBlockers);
+            RequireChoice(outbox, "new_status", [100000000, 100000001, 100000002, 100000003], true, outboxBlockers);
+            RequireGuidString(outbox, "new_claimid", required: false, outboxBlockers);
+            RequireUtcDateTime(outbox, "new_claimuntil", false, outboxBlockers);
+            RequireInteger(outbox, "new_attemptcount", true, outboxBlockers);
+            RequireString(outbox, "new_lastfailurecode", 64, false, outboxBlockers);
+            RequireKey(outbox, "new_ak_quotaoutbox_threshold", OutboxThresholdKey, outboxBlockers);
         }
-        return new D365QuotaSchemaReadiness(blockers.Count == 0, blockers.AsReadOnly());
+        return new D365QuotaSchemaReadiness(
+            ledgerBlockers.Count == 0,
+            outboxBlockers.Count == 0,
+            ledgerBlockers.AsReadOnly(),
+            outboxBlockers.AsReadOnly());
     }
 
     /// <summary>每次操作重新讀取已發布 metadata；不採用本機 schema 清單或 OrganizationService 實例間快取。</summary>
@@ -236,7 +245,7 @@ internal sealed class D365QuotaLedger(IOrganizationService service, Guid organiz
     {
         ct.ThrowIfCancellationRequested();
         var readiness = D365QuotaSchemaCapability.Read(service, organizationId);
-        RequireReady(readiness);
+        RequireLedgerReady(readiness);
         if (!ValidDebit(debit) || debit.OrganizationId != organizationId || debit.Product != Product)
             return Task.FromResult(new QuotaReservation(debit, QuotaReservationStatus.ScopeRejected, Guid.Empty, 0));
 
@@ -291,7 +300,7 @@ internal sealed class D365QuotaLedger(IOrganizationService service, Guid organiz
     {
         ct.ThrowIfCancellationRequested();
         var readiness = D365QuotaSchemaCapability.Read(service, organizationId);
-        RequireReady(readiness);
+        RequireLedgerReady(readiness);
         if (settlement?.Reservation is not { Status: QuotaReservationStatus.Reserved } reservation ||
             reservation.Debit.OrganizationId != organizationId || reservation.Debit.Product != Product ||
             reservation.EntryId == Guid.Empty || reservation.Debit.ChurchId == Guid.Empty ||
@@ -332,9 +341,21 @@ internal sealed class D365QuotaLedger(IOrganizationService service, Guid organiz
         if (availableBefore > effectiveAllowance)
             throw new InvalidOperationException("月額度結算總量不一致。");
 
-        var outboxRows = ReadThresholdOutbox(debit.ChurchId, month.Id, ct);
-        var recorded = RecordedThresholds(outboxRows);
-        var threshold = QuotaThresholdNotifier.Pending(checked(totals.Settled + settlement.Accepted), effectiveAllowance, recorded);
+        var threshold = QuotaThreshold.None;
+        if (readiness.ThresholdOutboxReady)
+        {
+            var outboxRows = ReadThresholdOutbox(debit.ChurchId, month.Id, ct);
+            var recorded = RecordedThresholds(outboxRows);
+            threshold = QuotaThresholdNotifier.Pending(checked(totals.Settled + settlement.Accepted), effectiveAllowance, recorded);
+        }
+        else
+        {
+            threshold = QuotaThresholdNotifier.Pending(
+                checked(totals.Settled + settlement.Accepted), effectiveAllowance, QuotaThreshold.None);
+            if (threshold != QuotaThreshold.None)
+                throw new InvalidOperationException("額度結算將跨越 70／90 通知門檻，但 Published outbox 尚未就緒。 " +
+                    string.Join("；", readiness.ThresholdOutboxBlockers));
+        }
 
         var transaction = new OrganizationRequestCollection
         {
@@ -729,8 +750,10 @@ internal sealed class D365QuotaLedger(IOrganizationService service, Guid organiz
         row.GetAttributeValue<EntityReference>(field) is { LogicalName: var logicalName, Id: var id } reference &&
         logicalName == target && id != Guid.Empty ? id : Guid.Empty;
 
-    private static void RequireReady(D365QuotaSchemaReadiness readiness)
+    private static void RequireLedgerReady(D365QuotaSchemaReadiness readiness)
     {
-        if (!readiness.IsReady) throw new InvalidOperationException("G4-3 Published metadata 未通過。 " + string.Join("；", readiness.Blockers));
+        if (!readiness.LedgerReady)
+            throw new InvalidOperationException("G4-3 月額度／帳本 Published metadata 未通過。 " +
+                string.Join("；", readiness.LedgerBlockers));
     }
 }

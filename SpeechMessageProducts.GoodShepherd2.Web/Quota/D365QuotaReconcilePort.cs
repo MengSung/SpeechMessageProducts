@@ -139,7 +139,9 @@ internal sealed class D365QuotaReconcilePort(
     private static void RequirePublishedQuotaSchema(IOrganizationService service)
     {
         var quota = D365QuotaSchemaCapability.Read(service, D365TenantApplicationAccountLookup.TestOrganizationId);
-        if (!quota.IsReady) throw new InvalidOperationException("額度帳本 Published metadata 未就緒。");
+        if (!quota.LedgerReady)
+            throw new InvalidOperationException("額度月列／帳本 Published metadata 未就緒。 " +
+                string.Join("；", quota.LedgerBlockers));
 
         var metadata = service.Execute(new RetrieveEntityRequest
         {

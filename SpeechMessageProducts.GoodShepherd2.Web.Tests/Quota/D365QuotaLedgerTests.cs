@@ -1,9 +1,9 @@
 /*
 檔案整體說明
-目的與定位：驗證 G4-3 D365 額度帳本 adapter 的 Published 守門、跨程序唯一鍵、月額度 RowVersion fence 與 70／90 outbox 原子性。
+目的與定位：驗證 G4-3 D365 額度帳本 adapter 的分層 Published 守門、已讀回 Active key 欄序、跨程序唯一鍵、月額度 RowVersion fence 與 70／90 outbox 原子性。
 主要流程：以合成 Dataverse metadata、測試 Account、Channel、slot、月額度列與可控 ExecuteTransactionRequest 執行正式 D365QuotaLedger；測試不連線 D365、F3 credential、LINE 或 F4 排程。
 使用邊界與維護：每個案例建立獨立 SDK mock 與 adapter，資料只留在案例的記憶體 fixture；固定假時鐘提供可重現的 2026-12 月份，沒有連線、token、背景工作或跨案例共享狀態。
-故障注入與決定性斷言：缺少 Published 實體時，斷言任何業務列讀寫前即失敗；相同事件重播沿原 EventKey 回傳原 reservation，交易只提交一次；兩個不同事件同搶相同月 RowVersion 時只允許一個 ExecuteTransaction 提交；95％ 結算在一個交易中產生 70％、90％ Pending outbox，原結算重播不重建帳目或通知列。這些合成斷言不代表 goodshepherd20 已 Published、D365 原子能力已實機驗證或通知已發送。
+故障注入與決定性斷言：缺少月額度或帳本 Published 實體時，斷言任何業務列讀寫前即失敗；outbox 尚未讀回時，仍可使用已讀回月額度／帳本路徑，低於門檻的結算可完成，而將跨越門檻的結算必須在交易與 outbox 查詢前拒絕；合成 metadata 使用 D365 已讀回的 `(new_entrytype,new_eventkey)` Active 欄序，相反欄序會被正式 gate 拒絕。相同事件重播沿原 EventKey 回傳原 reservation，交易只提交一次；兩個不同事件同搶相同月 RowVersion 時只允許一個 ExecuteTransaction 提交；95％ 結算在一個交易中產生 70％、90％ Pending outbox，原結算重播不重建帳目或通知列。這些合成斷言不代表 goodshepherd20 已 Published、D365 原子能力已實機驗證或通知已發送。
 測試輸入與清理：案例各自建構 EntityMetadata、Account／Channel／slot／month 和 OrganizationService mock，固定假時鐘只涵蓋 2026-12。同步 SDK 替身無連線或背景工作；Barrier 在月額度讀取後同步兩個 competing caller，單一 transaction gate 將合成 CAS 檢查及套用視為不可分割操作。Barrier 在測試結束即 Dispose，交易後只保留案例內記憶體列，沒有外部資料需要回收。
 */
 using System;
@@ -38,7 +38,7 @@ public sealed class D365QuotaLedgerTests
     [Fact]
     public async Task ReserveAsync_MissingPublishedEntity_FailsBeforeBusinessRows()
     {
-        var scenario = new Scenario("new_quotaoutbox");
+        var scenario = new Scenario("new_quotaledger");
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => scenario.Ledger.ReserveAsync(scenario.Debit(), CancellationToken.None));
 
@@ -46,6 +46,66 @@ public sealed class D365QuotaLedgerTests
         Assert.Equal(0, scenario.BusinessReads);
         Assert.Equal(0, scenario.TransactionAttempts);
         Assert.Equal(0, scenario.TransactionCommits);
+    }
+
+    /// <summary>Published key 順序與現場回讀不同時，預扣在教會／帳本資料讀取前拒絕。</summary>
+    [Fact]
+    public async Task ReserveAsync_EventKeyColumnsInWrongOrder_FailsBeforeBusinessRows()
+    {
+        var scenario = new Scenario(reverseLedgerEventKey: true);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Ledger.ReserveAsync(scenario.Debit(), CancellationToken.None));
+
+        Assert.Equal(3, scenario.PublishedMetadataReads);
+        Assert.Equal(0, scenario.BusinessReads);
+        Assert.Equal(0, scenario.TransactionAttempts);
+    }
+
+    /// <summary>通知 outbox 未發布時，仍可沿已讀回的月額度與帳本欄鍵完成安全預扣。</summary>
+    [Fact]
+    public async Task ReserveAsync_MissingOutboxSchema_UsesPublishedLedgerPath()
+    {
+        var scenario = new Scenario("new_quotaoutbox");
+
+        var reservation = await scenario.Ledger.ReserveAsync(scenario.Debit(), CancellationToken.None);
+
+        Assert.Equal(QuotaReservationStatus.Reserved, reservation.Status);
+        Assert.Single(scenario.Entries.Values);
+        Assert.Equal(1, scenario.TransactionCommits);
+        Assert.Equal(0, scenario.OutboxReads);
+    }
+
+    /// <summary>outbox 未就緒且新結算會跨門檻時，在持久寫入與讀取未發布 outbox 前拒絕。</summary>
+    [Fact]
+    public async Task SettleAsync_MissingOutboxSchema_ThresholdCrossingFailsBeforeTransaction()
+    {
+        var scenario = new Scenario("new_quotaoutbox");
+        var reservation = await scenario.Ledger.ReserveAsync(scenario.Debit(units: 100), CancellationToken.None);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Ledger.SettleAsync(new QuotaSettlement(reservation, 95, 5), CancellationToken.None));
+
+        Assert.Equal(1, scenario.TransactionAttempts);
+        Assert.Equal(1, scenario.TransactionCommits);
+        Assert.Single(scenario.Entries.Values);
+        Assert.Empty(scenario.Outboxes);
+        Assert.Equal(0, scenario.OutboxReads);
+    }
+
+    /// <summary>outbox 未就緒但本次結算未達通知門檻時，只持久化結算與退還，不碰 outbox。</summary>
+    [Fact]
+    public async Task SettleAsync_MissingOutboxSchema_BelowThresholdSettlesWithoutOutboxRead()
+    {
+        var scenario = new Scenario("new_quotaoutbox");
+        var reservation = await scenario.Ledger.ReserveAsync(scenario.Debit(units: 100), CancellationToken.None);
+
+        await scenario.Ledger.SettleAsync(new QuotaSettlement(reservation, 50, 50), CancellationToken.None);
+
+        Assert.Equal(2, scenario.TransactionCommits);
+        Assert.Equal(3, scenario.Entries.Count);
+        Assert.Empty(scenario.Outboxes);
+        Assert.Equal(0, scenario.OutboxReads);
     }
 
     /// <summary>相同 F5 EventKey 與 retry key 再次預扣只讀回原列，不建立第二筆預扣。</summary>
@@ -140,6 +200,8 @@ public sealed class D365QuotaLedgerTests
         internal int PublishedMetadataReads { get; private set; }
         /// <summary>所有測試教會、Channel、slot、月額度、帳本及 outbox SDK 查詢次數。</summary>
         internal int BusinessReads { get; private set; }
+        /// <summary>對 Published 門檻 outbox 的業務查詢次數。</summary>
+        internal int OutboxReads { get; private set; }
         /// <summary>收到的交易嘗試數，含被 RowVersion 拒絕的一次。</summary>
         internal int TransactionAttempts { get; private set; }
         /// <summary>通過月 RowVersion CAS 並整筆套用的交易數。</summary>
@@ -148,7 +210,7 @@ public sealed class D365QuotaLedgerTests
         internal D365QuotaLedger Ledger { get; }
 
         /// <summary>建立有效測試教會及 Published schema，選擇性注入缺表或並行月列讀取閘門。</summary>
-        internal Scenario(string? missingEntity = null, Barrier? monthReadBarrier = null)
+        internal Scenario(string? missingEntity = null, Barrier? monthReadBarrier = null, bool reverseLedgerEventKey = false)
         {
             Month = new Entity("new_quotamonth", monthId)
             {
@@ -160,7 +222,7 @@ public sealed class D365QuotaLedgerTests
                 ["new_fence"] = "0000000000000000001"
             };
             Month.RowVersion = "1";
-            ConfigureSdk(missingEntity, monthReadBarrier);
+            ConfigureSdk(missingEntity, monthReadBarrier, reverseLedgerEventKey);
             Ledger = new D365QuotaLedger(sdk.Object, D365TenantApplicationAccountLookup.TestOrganizationId,
                 new FixedTimeProvider(Now));
         }
@@ -176,10 +238,10 @@ public sealed class D365QuotaLedgerTests
         }
 
         /// <summary>讓 API 只借用本 fixture 的 SDK，並逐一處理 metadata、業務查詢與原子交易。</summary>
-        private void ConfigureSdk(string? missingEntity, Barrier? monthReadBarrier)
+        private void ConfigureSdk(string? missingEntity, Barrier? monthReadBarrier, bool reverseLedgerEventKey)
         {
             sdk.Setup(value => value.Execute(It.IsAny<OrganizationRequest>()))
-                .Returns((OrganizationRequest request) => Execute(request, missingEntity));
+                .Returns((OrganizationRequest request) => Execute(request, missingEntity, reverseLedgerEventKey));
             sdk.Setup(value => value.Retrieve(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<ColumnSet>()))
                 .Returns((string entityName, Guid id, ColumnSet _) => Retrieve(entityName, id));
             sdk.Setup(value => value.RetrieveMultiple(It.IsAny<QueryBase>()))
@@ -187,7 +249,7 @@ public sealed class D365QuotaLedgerTests
         }
 
         /// <summary>只有 goodshepherd20 身分、Published metadata 及 ExecuteTransactionRequest 可經此入口。</summary>
-        private OrganizationResponse Execute(OrganizationRequest request, string? missingEntity)
+        private OrganizationResponse Execute(OrganizationRequest request, string? missingEntity, bool reverseLedgerEventKey)
         {
             if (request is RetrieveCurrentOrganizationRequest)
                 return new RetrieveCurrentOrganizationResponse
@@ -203,7 +265,7 @@ public sealed class D365QuotaLedgerTests
                 if (!metadata.RetrieveAsIfPublished) PublishedMetadataReads++;
                 if (metadata.RetrieveAsIfPublished || metadata.LogicalName == missingEntity)
                     return new RetrieveEntityResponse();
-                return Metadata(metadata.LogicalName);
+                return Metadata(metadata.LogicalName, reverseLedgerEventKey);
             }
             if (request is ExecuteTransactionRequest transaction)
                 return Apply(transaction);
@@ -258,6 +320,7 @@ public sealed class D365QuotaLedgerTests
         private EntityCollection RetrieveMultiple(QueryExpression query, Barrier? monthReadBarrier)
         {
             BusinessReads++;
+            if (query.EntityName == "new_quotaoutbox") OutboxReads++;
             IEnumerable<Entity> rows = query.EntityName switch
             {
                 "new_linechannel" => [Channel()],
@@ -315,14 +378,14 @@ public sealed class D365QuotaLedgerTests
         }
 
         /// <summary>由測試合成 Publish metadata，生產 shape 仍由 D365QuotaSchemaCapability 實際檢查。</summary>
-        private static RetrieveEntityResponse Metadata(string logicalName)
+        private static RetrieveEntityResponse Metadata(string logicalName, bool reverseLedgerEventKey)
         {
-            EntityMetadata metadata = Entity(logicalName);
+            EntityMetadata metadata = Entity(logicalName, reverseLedgerEventKey);
             return new RetrieveEntityResponse { Results = { ["EntityMetadata"] = metadata } };
         }
 
         /// <summary>建立正式 ID、Name、Owner、Audit、並行能力、欄位 RequiredLevel 與 Active keys。</summary>
-        private static EntityMetadata Entity(string logicalName)
+        private static EntityMetadata Entity(string logicalName, bool reverseLedgerEventKey)
         {
             bool month = logicalName == "new_quotamonth";
             bool ledger = logicalName == "new_quotaledger";
@@ -362,7 +425,10 @@ public sealed class D365QuotaLedgerTests
                 attributes.Add(Choice("new_category", [100000000, 100000001], true));
                 attributes.Add(Lookup("new_reservationid", "new_quotaledger", false));
                 SetKey(metadata, "new_ak_quotaledger", ["new_entrytype", "new_retrykey"]);
-                SetKey(metadata, "new_ak_quotaledger_eventtype", ["new_eventkey", "new_entrytype"]);
+                string[] eventKeyColumns = reverseLedgerEventKey
+                    ? ["new_eventkey", "new_entrytype"]
+                    : ["new_entrytype", "new_eventkey"];
+                SetKey(metadata, "new_ak_quotaledger_eventtype", eventKeyColumns);
             }
             else
             {
