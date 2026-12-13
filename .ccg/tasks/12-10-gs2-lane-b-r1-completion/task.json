@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "重基後 27 個測試專案安全入口全方案 Release 已完整執行，34 TRX／16,887 項中 16,886 通過、1 項可重現失敗，已通知線 A；文件 3,401／0、編碼 59／0。依包順序續補全部未結工作。測試環境寫入仍受 STOP-002 停止。",
+  "nextAction": "G1-7 邀請並行實機與清理已驗。續核原 F9 與 G2-1 CR-B-014 實際欄序、權限及交易。外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-10T23:21:00+08:00",
   "branch": "gs2/lane-b"
 }
