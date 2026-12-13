@@ -1,6 +1,7 @@
 /*
  * 檔案整體說明
  * 目的與定位：驗證 G4-1 Dataverse 候選交易在權威欄位及 F4／F5 耐久契約不足時 fail closed，並驗證帳期 Create／同鍵讀回、D1 marker 與 durable F4 工作同交易、付款事件原子建列、唯一異常收據及既有 outbox 來源核對／ack。
+ * D12 合成核對欠費投影的世代、同教會過濾與不完整資料拒絕，所有 SDK 替身均由單一案例持有。
  * D5 合成排程另驗原鍵首次建立、回應遺失後重播及未開帳拒絕，全程無銀行傳輸。
  * 主要流程：以固定 goodshepherd20 組織、合成 account 與嚴格 SDK 替身執行實際 adapter，
  * 故障注入 Published account 租戶欄位缺失／錯型、獨立帳期 String(19) 業務版次缺失／錯型、付款事件 outbox 或 durable F4 工作儲存，並確認不完整欄位不會送出交易；另核對本人帳單雙次 F8、同教會 billing-contact 指派、帳期及付款嘗試投影、虛擬帳號、
@@ -2029,6 +2030,53 @@ public sealed class D365BillingAuthorityTests
         sdk.Verify(s => s.Execute(It.IsAny<ExecuteTransactionRequest>()), Times.Once);
     }
 
+    /// <summary>模擬原帳戶已有一個欠費期，注入缺版次、跨教會欠費或錯誤月份，確認任何歧義均不解除欠費。</summary>
+    [Theory]
+    [InlineData("valid")]
+    [InlineData("cross")]
+    [InlineData("month")]
+    [InlineData("version")]
+    public void Delinquency_RequiresCompleteAccountAndScopedUnpaidPeriod(string fault)
+    {
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        var account = TestAccount();
+        account.RowVersion = "987";
+        account["new_lifecyclestatus"] = new OptionSetValue(100000007);
+        account["new_lastdelinquencyperiod"] = fault == "month" ? "2026-13" : "2026-12";
+        account["new_consecutivedelinquency"] = 1;
+        if (fault != "version")
+            account["new_delinquencyversion"] = "0000000000000000004";
+        sdk.Setup(s => s.Execute(It.Is<RetrieveEntityRequest>(r => r.LogicalName == "account"))).Returns(TenantMetadata());
+        sdk.Setup(s => s.Execute(It.Is<RetrieveEntityRequest>(r => r.LogicalName == "new_billingperiod")))
+            .Returns(BillingCycleMetadataForTransaction());
+        sdk.Setup(s => s.Retrieve("account", Church, It.IsAny<ColumnSet>())).Returns(account);
+        var cycle = Cycle();
+        var row = BillingCycleEntity(cycle, true);
+        row["new_periodstatus"] = new OptionSetValue(100000003);
+        if (fault == "cross")
+            row["new_tenantid"] = new EntityReference("account", Guid.NewGuid());
+        sdk.Setup(s => s.RetrieveMultiple(It.IsAny<QueryBase>())).Returns<QueryBase>(query =>
+        {
+            var filter = Assert.IsType<QueryExpression>(query);
+            Assert.Equal(1, filter.TopCount);
+            Assert.Contains(filter.Criteria.Conditions, c => c.AttributeName == "new_tenantid" && Equals(c.Values[0], Church));
+            return new EntityCollection([row]);
+        });
+        var tx = new D365BillingTransaction(sdk.Object, Scope());
+        if (fault is "version" or "month")
+            Assert.Throws<BillingPersistenceContractException>(() => tx.ReadDelinquency());
+        else
+        {
+            Assert.Equal(new BillingDelinquencyState(cycle.Input.Period, 1, 4, BillingAccessStatus.Delinquent),
+                tx.ReadDelinquency());
+            if (fault == "cross")
+                Assert.Throws<BillingPersistenceContractException>(() => tx.HasUnpaidDelinquency());
+            else
+                Assert.True(tx.HasUnpaidDelinquency(cycle.Input.Period));
+        }
+        sdk.Verify(s => s.Execute(It.IsAny<ExecuteTransactionRequest>()), Times.Never);
+    }
+
     /// <summary>合成候選月帳期，金額與幣別只由 Core 輸入提供，不由本 adapter 計價。</summary>
     private static BillingCycleSnapshot Cycle()
     {
@@ -2099,6 +2147,7 @@ public sealed class D365BillingAuthorityTests
             return new RetrieveEntityResponse();
 
         var metadata = new EntityMetadata { LogicalName = "account" };
+        SetMetadata(metadata, nameof(EntityMetadata.IsOptimisticConcurrencyEnabled), true);
         SetMetadata(metadata, nameof(EntityMetadata.PrimaryIdAttribute), "accountid");
         SetMetadata(metadata, nameof(EntityMetadata.Attributes), new AttributeMetadata[]
         {
@@ -2109,7 +2158,10 @@ public sealed class D365BillingAuthorityTests
             new PicklistAttributeMetadata { LogicalName = "new_istesttenant" },
             fault == "lifecycle-type"
                 ? new IntegerAttributeMetadata { LogicalName = "new_lifecyclestatus" }
-                : new PicklistAttributeMetadata { LogicalName = "new_lifecyclestatus" },
+                : ChoiceField("new_lifecyclestatus", 100000000, 100000001, 100000002, 100000003,
+                    100000004, 100000005, 100000006, 100000007, 100000008),
+            StringField("new_lastdelinquencyperiod", 7), IntegerField("new_consecutivedelinquency"),
+            StringField("new_delinquencyversion", 19),
             new StateAttributeMetadata { LogicalName = "statecode" }
         });
         return new RetrieveEntityResponse { Results = { ["EntityMetadata"] = metadata } };

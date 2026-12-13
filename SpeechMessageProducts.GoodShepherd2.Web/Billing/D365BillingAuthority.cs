@@ -8,6 +8,7 @@
  * 新帳期以教會／月份穩定 Active key Create，保存方案、人數、金額、原 IANA 時區、UTC 到期時間及獨立業務版次，並按原 GUID 讀回。
  * 付款帳期／嘗試 RowVersion CAS 與 Pending outbox Create 暫存為單一 ExecuteTransactionRequest，提交後再按 EventId 讀回。
  * 未知、金額不符及查無原單的安全診斷候選以 deterministic EventId 寫入 `new_gs2billingincident`，重播先按原 EventId 讀回且欄位不符即拒絕。
+ * D12 讀取同教會欠費版次與帳期，只有完整狀態可供補繳或連續欠費判定。
  * D5 只由排程核對 D1 帳期快照，將帳期 CAS 和首次未傳輸的 REGULAR 意圖同交易提交，重播依原單還原。
  * D1 marker 與五種日期通知工作採固定帳期和 deterministic JobKey 一併提交，交易後依原鍵讀回；
  * F4 恢復器以 RowVersion 及有限 lease owner／expiry CAS 領取到期或租約逾期工作，並為高次數工作留下人工核對狀態。
@@ -571,6 +572,25 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
             !HasAttribute<PicklistAttributeMetadata>(metadata, "new_lifecyclestatus") ||
             !HasAttribute<StateAttributeMetadata>(metadata, "statecode"))
             throw new BillingPersistenceContractException("The published billing-tenant read contract is incomplete.");
+    }
+
+    /// <summary>欠費欄位必須支援帳戶 CAS，生命週期須為已核定九值，未知版次或缺欄不能推論為零。</summary>
+    internal static void RequireDelinquencyShape(IOrganizationService service)
+    {
+        var response = service.Execute(new RetrieveEntityRequest
+        {
+            LogicalName = "account",
+            EntityFilters = EntityFilters.Entity | EntityFilters.Attributes,
+            RetrieveAsIfPublished = false
+        }) as RetrieveEntityResponse;
+        if (response?.EntityMetadata is not { LogicalName: "account", PrimaryIdAttribute: "accountid",
+                IsOptimisticConcurrencyEnabled: true } metadata ||
+            !HasString(metadata, "new_lastdelinquencyperiod", 7) ||
+            !HasString(metadata, "new_delinquencyversion", 19) ||
+            !HasInteger(metadata, "new_consecutivedelinquency") ||
+            !HasChoice(metadata, "new_lifecyclestatus", 100000000, 100000001, 100000002, 100000003,
+                100000004, 100000005, 100000006, 100000007, 100000008))
+            throw new BillingPersistenceContractException("The delinquency projection is incomplete.");
     }
 
     /// <summary>每個固定租戶查詢欄位都必須恰有一個指定 SDK metadata 型別，拒絕重複或同名錯型欄位。</summary>
@@ -1203,6 +1223,8 @@ internal sealed class D365BillingTransaction : IBillingTransaction, IBillingSche
     private readonly BillingTenantScope scope;
     private readonly MenuJobChannelAuthority? channelAuthority;
     private readonly OrganizationRequestCollection requests = [];
+    private Entity? delinquencyAccount;
+    private BillingDelinquencyState? delinquency;
     private BillingCycleSnapshot? scheduledCycle;
     private BillingOrder? firstOrder;
     private BillingOrder? stagedOrder;
@@ -2125,11 +2147,83 @@ internal sealed class D365BillingTransaction : IBillingTransaction, IBillingSche
     /// <summary>週期狀態與欠費帳戶投影尚無同交易的列版本契約。</summary>
     public void MarkUnpaidPeriod(BillingMonth period, Guid billId) => throw ContractGap();
 
-    /// <summary>帳期狀態 readback 未足以證明完整連續欠費鏈，拒絕計算或放行恢復。</summary>
-    public bool HasUnpaidDelinquency(BillingMonth? period = null) => throw ContractGap();
+    /// <summary>限同教會查一筆欠費或暫停帳期。當次交易已入帳者從查詢排除，其他月份仍阻止解除暫停。</summary>
+    public bool HasUnpaidDelinquency(BillingMonth? period = null)
+    {
+        if (delinquencyAccount is null)
+            throw ContractGap();
+        EnsureBillingCycleShape();
+        var query = new QueryExpression("new_billingperiod")
+        {
+            TopCount = 1,
+            ColumnSet = new ColumnSet("new_tenantid", "new_periodkey", "new_periodstatus")
+        };
+        query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, scope.TenantId);
+        query.Criteria.AddCondition("new_periodstatus", ConditionOperator.In, 100000003, 100000004);
+        if (period is { } month)
+            query.Criteria.AddCondition("new_billingperiodid", ConditionOperator.Equal, BillingCycleService.StableId(scope, month));
+        if (pendingPaidOrder is { } paid)
+            query.Criteria.AddCondition("new_billingperiodid", ConditionOperator.NotEqual, paid.BillId);
+        var rows = service.RetrieveMultiple(query).Entities;
+        if (rows.Count == 0)
+            return false;
+        if (rows.Count != 1 || rows[0] is not { LogicalName: "new_billingperiod" } row ||
+            row.GetAttributeValue<EntityReference>("new_tenantid") is not { LogicalName: "account" } tenant ||
+            tenant.Id != scope.TenantId || row.Id == pendingPaidOrder?.BillId ||
+            row.GetAttributeValue<OptionSetValue>("new_periodstatus")?.Value is not (100000003 or 100000004))
+            throw ContractGap();
+        var saved = ParsePeriod(row.GetAttributeValue<string>("new_periodkey"));
+        if (period.HasValue && saved != period || row.Id != BillingCycleService.StableId(scope, saved))
+            throw ContractGap();
+        return true;
+    }
 
-    /// <summary>account lifecycle 與欠費世代沒有完整發布投影欄位。</summary>
-    public BillingDelinquencyState ReadDelinquency() => throw ContractGap();
+    /// <summary>只接受固定七字元的公曆月份，避免不完整或地區格式值錯認為未曾欠費。</summary>
+    private static BillingMonth ParsePeriod(string? text)
+    {
+        if (text is not { Length: 7 } || !DateTime.TryParseExact(text + "-01", "yyyy-MM-dd",
+                CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) || date.Year is < 2000 or > 9998)
+            throw ContractGap();
+        return new BillingMonth(date.Year, date.Month);
+    }
+
+    /// <summary>只在本次租約與交易內留存帳戶版次。三欄全空才代表尚無 D12 歷程，部分缺漏一律拒絕。</summary>
+    public BillingDelinquencyState ReadDelinquency()
+    {
+        if (delinquency is { } current)
+            return current;
+        D365BillingAuthority.RequireDelinquencyShape(service);
+        var account = service.Retrieve("account", scope.TenantId, new ColumnSet("new_product", "new_istenant",
+            "new_istesttenant", "statecode", "new_lifecyclestatus", "new_lastdelinquencyperiod",
+            "new_consecutivedelinquency", "new_delinquencyversion", "versionnumber"));
+        if (account.LogicalName != "account" || account.Id != scope.TenantId || string.IsNullOrWhiteSpace(account.RowVersion) ||
+            account.GetAttributeValue<string>("new_product") != "GoodShepherd2" ||
+            account.GetAttributeValue<OptionSetValue>("new_istenant")?.Value != 100000001 ||
+            account.GetAttributeValue<OptionSetValue>("new_istesttenant")?.Value != 100000001 ||
+            account.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0)
+            throw ContractGap();
+        var status = account.GetAttributeValue<OptionSetValue>("new_lifecyclestatus")?.Value switch
+        {
+            100000002 or 100000003 => BillingAccessStatus.Active,
+            100000007 => BillingAccessStatus.Delinquent,
+            100000008 => BillingAccessStatus.Suspended,
+            _ => throw ContractGap()
+        };
+        var key = account.GetAttributeValue<string>("new_lastdelinquencyperiod");
+        var count = account.GetAttributeValue<int?>("new_consecutivedelinquency");
+        var version = account.GetAttributeValue<string>("new_delinquencyversion");
+        if (key is null && count is null && version is null && status == BillingAccessStatus.Active)
+            delinquency = new BillingDelinquencyState(null, 0, 0, status);
+        else
+        {
+            if (count is not (>= 0 and <= 2) || status == BillingAccessStatus.Active && count != 0 ||
+                !D365BillingAuthority.TryReadD19(version, out var generation))
+                throw ContractGap();
+            delinquency = new BillingDelinquencyState(ParsePeriod(key), count.Value, generation, status);
+        }
+        delinquencyAccount = account;
+        return delinquency.Value;
+    }
 
     /// <summary>欠費狀態更新缺 F4／account 共用 CAS 交易證據。</summary>
     public void SaveDelinquency(BillingDelinquencyState state) => throw ContractGap();

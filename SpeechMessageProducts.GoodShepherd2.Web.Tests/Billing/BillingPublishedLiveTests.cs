@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：G4-1 在 goodshepherd20 以 F12 g201 的建立回執核對測試教會，再以產品資料端逐項檢驗已發布欄鍵。
-主要流程：讀取系統檢視的定義並核對篩選、欄序及排序，避免未知扣款因檢視異動而漏列。唯讀案例只驗結構與檢視。
+主要流程：讀取系統檢視的定義並核對篩選、欄序及排序，避免未知扣款因檢視異動而漏列。唯讀案例檢驗結構、檢視及 g201 欠費投影可讀性，不輸出帳戶內容。
 獨立寫入案例以隨機方案識別空白遠期帳期，重送後核對原列並以版次條件精確清理，無須取出付款資料或連銀行。
 資源生命週期：測試借用線 A 資源鎖，固定組織識別，
 由租約核對實際身分；任一條件不符即失敗，依序釋放租約、容器、組態及鎖把手。
@@ -30,7 +30,7 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Billing;
 [Trait("WP", "G4-1")]
 public sealed class BillingPublishedLiveTests(ITestOutputHelper output)
 {
-    /// <summary>檢驗產品的八項結構條件及唯一啟用檢視，防止只依部署工具的成功碼判斷帳務可用。</summary>
+    /// <summary>檢驗產品的九項結構條件及唯一啟用檢視，防止只依部署工具的成功碼判斷帳務可用。</summary>
     [Fact]
     [Trait("Kind", "D365Readback")]
     public async Task PublishedBillingContractsAndUnknownPaymentView()
@@ -57,6 +57,7 @@ public sealed class BillingPublishedLiveTests(ITestOutputHelper output)
             Action<IOrganizationService>[] gates =
             [
                 D365BillingAuthority.RequirePublishedTenantShape,
+                D365BillingAuthority.RequireDelinquencyShape,
                 D365BillingAuthority.RequirePublishedPaidOutboxShape,
                 D365BillingAuthority.RequirePublishedPaymentAttemptShape,
                 D365BillingAuthority.RequirePublishedBillingPeriodShape,
@@ -72,6 +73,10 @@ public sealed class BillingPublishedLiveTests(ITestOutputHelper output)
                 gate(service);
                 output.WriteLine($"{DateTimeOffset.UtcNow:O} goodshepherd20 g201 {gate.Method.Name} OK");
             }
+            var transaction = new D365BillingTransaction(service, new BillingTenantScope(accountId, "Sinopac", "JesusTest"));
+            _ = transaction.ReadDelinquency();
+            _ = transaction.HasUnpaidDelinquency();
+            output.WriteLine("goodshepherd20 g201 DelinquencyReadback OK");
             return true;
         }, timeout.Token);
     }
