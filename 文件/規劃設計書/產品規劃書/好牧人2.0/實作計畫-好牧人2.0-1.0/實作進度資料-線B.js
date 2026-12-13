@@ -51,6 +51,7 @@ window.GS2_PROGRESS.B = {
   },
 
   log: [
+    '2026-12-13 09:22 Asia/Taipei (UTC+08:00)｜G2-3 6506772e4｜關懷結果原操作鍵、同交易 CAS 與日誌、遺失回覆另借租約唯讀對帳，合成 SDK 19／19。Host 仍缺現任授權與撤權同步，CR-B-015 派送帳本及業務實機待驗。外部雙模型審查因供應商額度不足未完成。',
     '2026-12-13 09:12 Asia/Taipei (UTC+08:00)｜G2-3 3a2bc1b6a、2f64e5ea6｜原小組關聯 12／12，Core net10.0、net48 各 11／11，Web 交易候選 15／15。原操作鍵、同教會、整數層級與原版次已驗。【暫定】new_carelog.new_name 保存原日誌 ID、版次與結案意圖，缺值須對帳。仍缺現任授權與 F4 同交易、業務實機。外部雙模型審查因供應商額度不足未完成。',
     '2026-12-13 09:00 Asia/Taipei (UTC+08:00)｜G3-1 f04cf5c5f 封鎖日以伺服器主鍵 D 格式填入 new_blockeddatekey，核對必填 String(64) 與 Active 單欄鍵。離線 46／46、goodshepherd20 投影結構唯讀 1／1。尚缺來源同交易授權、提醒派送與業務寫入驗收。外部雙模型審查因供應商額度不足未完成。',
     '2026-12-13 08:50 Asia/Taipei (UTC+08:00)｜R1 補完第 4 項 G2-3｜bc617fc59｜離線 165／165。goodshepherd20 首次唯讀鍵序不符，依 SDK 原序 new_contactid,new_reason,new_tenantid,new_triggerweek 修正後 1／1。原小組選填，Delete=Restrict、Merge=NoCascade、Audit=false。派送帳本、同交易授權及業務寫入仍待驗。外部雙模型審查因供應商額度不足未完成。 C:/ProgramData/SpeechMessage/evidence/gs2/G2-3/cr015-group-20261213/first/tests_net10.0_20261213084814.trx SHA-256 81FACEF12D46A70EB3F551CBBBA544D518368FCEDC8EC63473E1BD690882DB6D C:/ProgramData/SpeechMessage/evidence/gs2/G2-3/cr015-group-20261213/offline/tests_net10.0_20261213084916.trx SHA-256 B866E9512AD424B9FC0BFCBA550768E0C42AAEBC9E23FE9D94CC231BF86BED66 C:/ProgramData/SpeechMessage/evidence/gs2/G2-3/cr015-group-20261213/verified/tests_net10.0_20261213084929.trx SHA-256 6B026759251CD4A7E558743BB81A21FCFC93AD6C81CD2B2D75EAF7C2A4441C3D',
