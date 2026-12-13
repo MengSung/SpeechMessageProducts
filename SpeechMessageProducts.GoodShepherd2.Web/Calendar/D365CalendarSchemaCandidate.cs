@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：保存 G3-1 D365 日曆持久層所需的結構候選，讓離線組合及 schema review 能明確辨識目前 Phase 11 結構尚未涵蓋的交易資料。
 主要功能與流程：以不可變候選列出事件來源 GUID String(36)、來源版次 String(19) 與本人欄、無法服事日來源欄，以及 F4 提醒批次保留與 F5 對帳所需的批次實體和唯一鍵。呼叫端提供已發布實體、欄位與鍵的唯讀快照，本類逐項比對並回傳缺項，不產生 SDK request、不建立資料列，也不推定候選已核定或已發布。
-使用邊界與維護：此候選只供離線準備及條件式接線守門。事件鍵仍沿用 new_eventkey，資料列併發仍須以已啟用的 D365 RowVersion CAS，必要 alternate key 也須為 Active；缺少任何來源版本、關聯或批次持久欄鍵時，正式 adapter 必須拒絕寫入與排程。組織、教會、本人和權限仍由各正式 authority 驗證，不能由候選結構授權。
+使用邊界與維護：此候選只供離線準備及條件式接線守門。事件鍵仍沿用 new_eventkey，資料列併發仍須以已啟用的 D365 RowVersion CAS，必要 alternate key 也須為 Active；投影需要來源版本與關聯，排程另須完整批次持久欄鍵。組織、教會、本人和權限仍由各正式 authority 驗證，不能由候選結構授權。
 資源與驗證：所有輸入均為呼叫端持有的快照，不保存連線、租約、身份或共享狀態。合成測試以目前 Phase 11 欄鍵建立 fixture，逐項驗證缺項及完整候選通過條件；它不代表 D365 metadata 實機讀回。
 */
 #nullable enable
@@ -111,11 +111,18 @@ internal static class D365CalendarSchemaCandidate
     internal static IReadOnlyList<string> FindMissing(IReadOnlyDictionary<string, D365CalendarEntityShape> published)
     {
         ArgumentNullException.ThrowIfNull(published);
+        var missing = new List<string>(FindProjectionGaps(published));
+        CheckEntity("new_eventreminder", RequiredReminderAttributes, ReminderKey, published, missing);
+        CheckEntity("new_reminderdispatch", RequiredDispatchAttributes, DispatchKey, published, missing);
+        return Array.AsReadOnly(missing.OrderBy(item => item, StringComparer.Ordinal).ToArray());
+    }
+
+    /// <summary>核對兩張來源投影表完整形狀與原事件鍵，供純投影及完整派送共用。</summary>
+    internal static IReadOnlyList<string> FindProjectionGaps(IReadOnlyDictionary<string, D365CalendarEntityShape> published)
+    {
         var missing = new List<string>();
         CheckEntity("new_calendarevent", RequiredCalendarEventAttributes, EventKey, published, missing);
         CheckEntity("new_blockeddate", RequiredBlockedDateAttributes, null, published, missing);
-        CheckEntity("new_eventreminder", RequiredReminderAttributes, ReminderKey, published, missing);
-        CheckEntity("new_reminderdispatch", RequiredDispatchAttributes, DispatchKey, published, missing);
         return Array.AsReadOnly(missing.OrderBy(item => item, StringComparer.Ordinal).ToArray());
     }
 
