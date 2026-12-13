@@ -134,6 +134,34 @@
         }
       ],
       "keys": []
+    },
+    {
+      "logicalName": "new_reminderdispatch",
+      "displayName": "提醒派送",
+      "pluralName": "提醒派送",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "optimisticConcurrency": true,
+      "primaryName": "new_name",
+      "fields": [
+        { "logicalName": "new_name", "displayName": "名稱", "type": "string", "phase": 12, "required": true, "maxLength": 100 },
+        { "logicalName": "new_dispatchkey", "displayName": "派送識別鍵", "type": "string", "phase": 12, "required": true, "maxLength": 128 },
+        { "logicalName": "new_tenantid", "displayName": "教會", "type": "lookup", "phase": 12, "required": true, "target": "account", "cascadeMerge": "Cascade" },
+        { "logicalName": "new_contactid", "displayName": "收件會友", "type": "lookup", "phase": 12, "required": true, "target": "contact", "cascadeMerge": "Cascade" },
+        { "logicalName": "new_throughon", "displayName": "派送期限", "type": "datetime", "phase": 12, "required": true, "behavior": "UserLocal", "format": "DateAndTime" },
+        { "logicalName": "new_payload", "displayName": "派送資料", "type": "memo", "phase": 12, "required": false, "maxLength": 4000 },
+        { "logicalName": "new_status", "displayName": "派送狀態", "type": "choice", "phase": 12, "required": true, "options": [
+          { "value": 100000000, "label": "待送" },
+          { "value": 100000001, "label": "已送" },
+          { "value": 100000002, "label": "已合併" },
+          { "value": 100000003, "label": "已取消" }
+        ]},
+        { "logicalName": "new_sendrecordkey", "displayName": "發送紀錄鍵", "type": "string", "phase": 12, "required": false, "maxLength": 100 }
+      ],
+      "keys": [
+        { "logicalName": "new_ak_reminderdispatch", "attributes": ["new_dispatchkey"] }
+      ]
     }
   ]
 }
