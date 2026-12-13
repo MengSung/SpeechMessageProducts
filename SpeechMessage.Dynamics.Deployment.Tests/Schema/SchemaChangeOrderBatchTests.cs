@@ -1,9 +1,9 @@
 /*
 檔案整體說明
 
-目的與定位：驗證線 C 新增的多變更單離線合批器，保護單一 goodshepherd20 snapshot 下的來源追溯與 add-only 範圍。
+目的與定位：驗證線 C 新增的多變更單離線合批器，保護單一 goodshepherd20 snapshot 下的來源追溯與 add-only 範圍，並保留零操作原單的來源證據。
 主要流程：從 repo 固定 schema 載入至少兩張 CR 清冊，建立只含 lookup 目標與 solution/publisher 基線的合成 snapshot，再產生一份合批計畫並以相同 snapshot 重算驗證。
-保護契約：每個結構操作須有唯一執行責任單號，並保留共用方案納入的每張來源；合批來源必須逐張保留原工作包、schema hash 及來源 plan SHA。只對既有同一實體的方案納入操作去重；重疊新增、來源雜湊或單號被竄改，以及非 goodshepherd20 來源都必須拒絕。
+保護契約：每個結構操作須有唯一執行責任單號，並保留共用方案納入的每張來源；合批來源必須逐張保留原工作包、schema hash 及來源 plan SHA，即使該來源本輪沒有剩餘操作。只對既有同一實體的方案納入操作去重；重疊新增、來源雜湊或單號被竄改，以及非 goodshepherd20 來源都必須拒絕。
 信任邊界：測試僅讀取版本控制內的 schema JSON 並使用合成純值 metadata，不建立 connector、SDK、憑證、D365、LINE 或正式組織連線。
 故障注入與資源生命週期：測試重簽外層 SHA 後竄改單筆操作來源及來源清冊身分，確保拒絕來自合批重算而非表層 hash；合成欄鍵含 Active 與 Pending 對照，暫存證據目錄由測試 finally 清理。
 驗證限制：本測試證明離線合批計畫的來源標記、穩定性與拒絕條件，不證明 CLI apply、Published metadata 讀回或 LiveGS2 完成。
@@ -56,6 +56,29 @@ public sealed class SchemaChangeOrderBatchTests
         {
             directory.Delete(recursive: true);
         }
+    }
+
+    /// <summary>一張來源清冊已完整 Published 時仍保留其來源雜湊，並允許同批其他單的待新增操作繼續規劃。</summary>
+    [Fact]
+    public void Create_PreservesNoOpSourceAlongsideRemainingAdditions()
+    {
+        var definitions = LoadSources();
+        var before = Snapshot(definitions, includePublisher: true);
+        var oneSourceAlreadyPublished = Published([definitions[0]], before, "Active");
+
+        var plan = SchemaChangeOrderBatch.Create(definitions, oneSourceAlreadyPublished,
+            DateTimeOffset.UnixEpoch, OrganizationCatalog.LoadDefault());
+
+        Assert.Equal(2, plan.ChangeOrderSources!.Count);
+        Assert.Contains(plan.ChangeOrderSources, source => source.ChangeOrderId == definitions[0].ChangeOrderId &&
+            source.PlanSha256.Length == 64);
+        Assert.Contains(plan.ChangeOrderSources, source => source.ChangeOrderId == definitions[1].ChangeOrderId &&
+            source.PlanSha256.Length == 64);
+        Assert.NotEmpty(plan.Operations);
+        Assert.DoesNotContain(plan.Operations, operation => operation.ChangeOrderId == definitions[0].ChangeOrderId);
+        Assert.Contains(plan.Operations, operation => operation.ChangeOrderId == definitions[1].ChangeOrderId);
+        SchemaChangeOrderBatch.ValidatePlan(plan, definitions, oneSourceAlreadyPublished,
+            OrganizationCatalog.LoadDefault());
     }
 
     /// <summary>重算外層雜湊後改來源單號仍須由同快照重規劃發現，不得將 SHA 當成授權。</summary>

@@ -1,0 +1,239 @@
+{
+  "schemaVersion": 1,
+  "activePhase": 12,
+  "phaseScope": "change-order-add-only",
+  "changeOrderId": "CR-A-012",
+  "workPackage": "G3-4",
+  "organization": "goodshepherd20",
+  "organizationId": "ec4d281b-bbe7-f111-8cce-00155d007916",
+  "solution": "SpeechMessageCore",
+  "publisher": "SpeechMessagePublisher",
+  "prefix": "new",
+  "entities": [
+    {
+      "logicalName": "new_blockeddate",
+      "displayName": "停班日期",
+      "pluralName": "停班日期",
+      "isNew": false,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "optimisticConcurrency": true,
+      "primaryName": "new_name",
+      "fields": [
+        {
+          "logicalName": "new_blockeddatekey",
+          "displayName": "停班日期穩定鍵",
+          "type": "string",
+          "phase": 11,
+          "maxLength": 64,
+          "required": true
+        }
+      ],
+      "keys": [
+        {
+          "logicalName": "new_ak_blockeddate",
+          "attributes": [
+            "new_blockeddatekey"
+          ]
+        }
+      ]
+    },
+    {
+      "logicalName": "new_leaverequest",
+      "displayName": "請假申請",
+      "pluralName": "請假申請",
+      "isNew": false,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "optimisticConcurrency": true,
+      "primaryName": "new_name",
+      "fields": [
+        {
+          "logicalName": "new_requestkey",
+          "displayName": "申請鍵",
+          "type": "string",
+          "phase": 11,
+          "maxLength": 64,
+          "required": true
+        },
+        {
+          "logicalName": "new_deputycontactid",
+          "displayName": "代理同工",
+          "type": "lookup",
+          "phase": 11,
+          "target": "contact",
+          "cascadeMerge": "Cascade"
+        },
+        {
+          "logicalName": "new_startdate",
+          "displayName": "請假開始日期",
+          "type": "datetime",
+          "phase": 11,
+          "behavior": "DateOnly",
+          "format": "DateOnly"
+        },
+        {
+          "logicalName": "new_enddate",
+          "displayName": "請假結束日期",
+          "type": "datetime",
+          "phase": 11,
+          "behavior": "DateOnly",
+          "format": "DateOnly"
+        },
+        {
+          "logicalName": "new_businessversion",
+          "displayName": "請假業務版次（Int64 固定 19 位數字字串）",
+          "type": "string",
+          "maxLength": 19,
+          "phase": 11,
+          "required": true
+        },
+        {
+          "logicalName": "new_timezoneid",
+          "displayName": "申請時區識別碼",
+          "type": "string",
+          "phase": 11,
+          "maxLength": 64,
+          "required": true
+        }
+      ],
+      "keys": [
+        {
+          "logicalName": "new_ak_leaverequest",
+          "attributes": [
+            "new_requestkey"
+          ]
+        }
+      ]
+    },
+    {
+      "logicalName": "new_leaveoutbox",
+      "displayName": "差勤派送意圖",
+      "pluralName": "差勤派送意圖",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "optimisticConcurrency": true,
+      "primaryName": "new_name",
+      "fields": [
+        {
+          "logicalName": "new_name",
+          "displayName": "派送意圖識別",
+          "type": "string",
+          "phase": 11,
+          "maxLength": 100,
+          "required": true
+        },
+        {
+          "logicalName": "new_payload",
+          "displayName": "差勤事件投影",
+          "type": "memo",
+          "phase": 11,
+          "maxLength": 4000,
+          "required": false
+        }
+      ],
+      "keys": []
+    },
+    {
+      "logicalName": "new_leaveattachment",
+      "displayName": "差勤附件權威",
+      "pluralName": "差勤附件權威",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "optimisticConcurrency": true,
+      "primaryName": "new_name",
+      "fields": [
+        {
+          "logicalName": "new_name",
+          "displayName": "附件識別",
+          "type": "string",
+          "phase": 11,
+          "maxLength": 100,
+          "required": true
+        },
+        {
+          "logicalName": "new_attachmentid",
+          "displayName": "附件正式識別（規範化 GUID 字串）",
+          "type": "string",
+          "maxLength": 36,
+          "phase": 11,
+          "required": true
+        },
+        {
+          "logicalName": "new_storagekey",
+          "displayName": "私有儲存鍵",
+          "type": "string",
+          "phase": 11,
+          "maxLength": 200,
+          "required": true
+        },
+        {
+          "logicalName": "new_mime",
+          "displayName": "媒體類型",
+          "type": "string",
+          "phase": 11,
+          "maxLength": 127,
+          "required": true
+        },
+        {
+          "logicalName": "new_bytelength",
+          "displayName": "位元組數",
+          "type": "integer",
+          "phase": 11,
+          "minimum": 1,
+          "maximum": 5242880,
+          "required": true
+        },
+        {
+          "logicalName": "new_contenthash",
+          "displayName": "內容雜湊",
+          "type": "string",
+          "phase": 11,
+          "maxLength": 64,
+          "required": true
+        },
+        {
+          "logicalName": "new_closedon",
+          "displayName": "附件結案時間",
+          "type": "datetime",
+          "phase": 11,
+          "behavior": "UserLocal",
+          "format": "DateAndTime"
+        },
+        {
+          "logicalName": "new_claimid",
+          "displayName": "清理租約識別",
+          "type": "string",
+          "phase": 11,
+          "maxLength": 36
+        },
+        {
+          "logicalName": "new_claimuntil",
+          "displayName": "清理租約期限",
+          "type": "datetime",
+          "phase": 11,
+          "behavior": "UserLocal",
+          "format": "DateAndTime"
+        },
+        {
+          "logicalName": "new_deletedon",
+          "displayName": "實際刪除時間",
+          "type": "datetime",
+          "phase": 11,
+          "behavior": "UserLocal",
+          "format": "DateAndTime"
+        }
+      ],
+      "keys": [
+        {
+          "logicalName": "new_ak_leaveattachment_id",
+          "attributes": [
+            "new_attachmentid"
+          ]
+        }
+      ]
+    }
+  ]
+}

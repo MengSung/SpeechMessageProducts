@@ -60,7 +60,8 @@ internal static class SchemaChangeOrderBatch
         var sourcePlans = orderedDefinitions.Select(definition =>
         {
             var plan = SchemaPlanner.CreateChangeOrderSource(definition!, snapshot, createdUtc, catalog, fingerprint);
-            SchemaAddOnlyScope.RequireOnlyAdditions(plan, definition!);
+            // 零操作來源仍須留在來源清單與雜湊中，避免把已讀回或無變更的原單從本批追溯中省略。
+            SchemaAddOnlyScope.RequireOnlyAdditions(plan, definition!, requireOperations: false);
             if (plan.PendingKeys.Count != 0 || plan.Organization != "goodshepherd20" ||
                 plan.OrganizationId != snapshot.OrganizationId || plan.Fingerprint != fingerprint ||
                 plan.CreatedUtc != createdUtc || plan.Operations.Any(operation => operation.ChangeOrderId != definition!.ChangeOrderId))
