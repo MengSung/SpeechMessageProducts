@@ -1,6 +1,6 @@
 /*
 檔案整體說明
-目的與定位：G3-1 行事曆投影的 D365 原鍵、業務版次與資料列版本契約測試。
+目的與定位：G3-1 行事曆投影的 D365 主鍵與替代鍵一致性、業務版次與資料列版本契約測試。
 主要流程：以嚴格單案 SDK 替身保存事件，先比較固定 scope 查詢，再檢查一次交易先放來源條件、
 後放 Create 或 IfRowVersionMatches Update。用相同 GUID 測同版重送、舊版與停用，並注入來源競爭和傳輸逾時，確認禁止再次送出交易。
 使用邊界與維護：合成 SDK 與 Entity 只活在單一測試方法，沒有連線、共享狀態、背景工作、
@@ -110,9 +110,13 @@ public sealed class D365CalendarProjectionTests
             Assert.Equal("new_blockeddate", query.EntityName);
             Assert.Contains(query.Criteria.Conditions, term => term.AttributeName == "new_tenantid" &&
                 Equals(Assert.Single(term.Values), scope.ChurchId));
-            var key = Assert.Single(Assert.Single(query.Criteria.Filters).Conditions);
-            Assert.Equal("new_blockeddateid", key.AttributeName);
-            Assert.Equal(change.GetBlockedDateId(), Assert.Single(key.Values));
+            var keys = Assert.Single(query.Criteria.Filters);
+            Assert.Equal(LogicalOperator.Or, keys.FilterOperator);
+            Assert.Equal(2, keys.Conditions.Count);
+            Assert.Contains(keys.Conditions, term => term.AttributeName == "new_blockeddateid" &&
+                Equals(Assert.Single(term.Values), change.GetBlockedDateId()));
+            Assert.Contains(keys.Conditions, term => term.AttributeName == "new_blockeddatekey" &&
+                Equals(Assert.Single(term.Values), change.GetBlockedDateId().ToString("D")));
             return stored is null ? new EntityCollection() : new EntityCollection([stored]);
         });
         sdk.Setup(owner => owner.Execute(It.IsAny<OrganizationRequest>())).Returns((OrganizationRequest request) =>
@@ -135,6 +139,7 @@ public sealed class D365CalendarProjectionTests
                 Assert.Equal(1, row.GetAttributeValue<OptionSetValue>("statecode").Value);
             }
             Assert.Equal(change.GetBlockedDateId(), row.Id);
+            Assert.Equal(row.Id.ToString("D"), row["new_blockeddatekey"]);
             Assert.Equal(change.StartsOn.ToDateTime(), row.GetAttributeValue<DateTime>("new_startdate"));
             Assert.Equal(change.EndsOn.ToDateTime(), row.GetAttributeValue<DateTime>("new_enddate"));
             stored = new Entity(row.LogicalName, row.Id);
@@ -153,6 +158,24 @@ public sealed class D365CalendarProjectionTests
             D365CalendarProjection.ApplyBlockedDate(sdk.Object, deactivate, [fence], default).Outcome);
         Assert.Equal(CalendarWriteOutcome.StaleSource,
             D365CalendarProjection.ApplyBlockedDate(sdk.Object, change, [fence], default).Outcome);
+
+        // 模擬另一程序留下的衝突。即使傳入新版也不能修補錯鍵或將其他人的投影覆寫。
+        var next = change with { SourceVersion = 3 };
+        stored!["new_blockeddatekey"] = Guid.NewGuid().ToString("D");
+        Assert.Equal(CalendarWriteOutcome.PayloadConflict,
+            D365CalendarProjection.ApplyBlockedDate(sdk.Object, next, [fence], default).Outcome);
+        stored["new_blockeddatekey"] = change.GetBlockedDateId().ToString("D");
+        stored.Id = Guid.NewGuid();
+        Assert.Equal(CalendarWriteOutcome.PayloadConflict,
+            D365CalendarProjection.ApplyBlockedDate(sdk.Object, next, [fence], default).Outcome);
+        stored.Id = change.GetBlockedDateId();
+        stored["new_contactid"] = new EntityReference("contact", Guid.NewGuid());
+        Assert.Equal(CalendarWriteOutcome.Forbidden,
+            D365CalendarProjection.ApplyBlockedDate(sdk.Object, next, [fence], default).Outcome);
+        sdk.Setup(owner => owner.RetrieveMultiple(It.IsAny<QueryBase>()))
+            .Returns(new EntityCollection([stored, new Entity("new_blockeddate", Guid.NewGuid())]));
+        Assert.Throws<InvalidOperationException>(() =>
+            D365CalendarProjection.ApplyBlockedDate(sdk.Object, next, [fence], default));
         Assert.Equal(2L, writes);
     }
 

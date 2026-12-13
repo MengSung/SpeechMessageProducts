@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：保護 G3-1 寫入前的 D365 Published metadata 守門，防止未發布來源版次、本人範圍或提醒交易欄位時開始資料列 I/O。
-主要功能與流程：以合成 IOrganizationService 回傳 Phase 11 三表與缺少的提醒批次實體，呼叫正式 capability gate；另以來源 GUID String(36)、版次 String(19)、缺欄及非 Active alternate key 形狀確認拒絕原因穩定。SDK request 記錄器區分 metadata-only RetrieveEntity 與任何資料列查詢／寫入。
+主要功能與流程：以合成 IOrganizationService 回傳 Phase 11 三表與缺少的提醒批次實體，呼叫正式 capability gate；另以來源 GUID String(36)、版次 String(19)、封鎖日鍵必填、缺欄及非 Active alternate key 形狀確認拒絕原因穩定。SDK request 記錄器區分 metadata-only RetrieveEntity 與任何資料列查詢／寫入。
 使用邊界與維護：測試使用 Moq 合成 SDK，不連 goodshepherd20、不呼叫 LINE、不執行 LiveGS2，也不代表 Published schema 已讀回。要擴充暫定欄鍵契約時，必須同步更新 gate、此合成 fixture 及 G3-1 變更單，避免只改測試讓不完整實體通過。
 資源與驗證：每個測試擁有區域 mock 與 metadata fixture，無共享狀態或外部資源。關鍵斷言是所有四次實體與依邏輯名稱補查的鍵讀取都為 RetrieveAsIfPublished=false、缺少任何寫入能力時只回缺項且 Create／Update／RetrieveMultiple 呼叫數為零；取消測試確認不啟動後續 metadata 讀取。
 */
@@ -40,7 +40,11 @@ public sealed class D365CalendarWriteCapabilityTests
         var entityReads = requests.OfType<RetrieveEntityRequest>().ToArray();
         var keyReads = requests.OfType<RetrieveEntityKeyRequest>().ToArray();
         Assert.Equal(4, entityReads.Length);
-        Assert.Equal(2, keyReads.Length);
+        Assert.Equal(3, keyReads.Length);
+        Assert.Contains(keyReads, request => request.EntityLogicalName == "new_blockeddate" &&
+            request.LogicalName == "new_ak_blockeddate");
+        Assert.Contains("new_blockeddate.new_blockeddatekey:required", missing);
+        Assert.DoesNotContain("new_blockeddate.new_ak_blockeddate:key-attributes", missing);
         Assert.Equal(entityReads.Length + keyReads.Length, requests.Length);
         Assert.All(entityReads, request => Assert.False(request.RetrieveAsIfPublished));
         Assert.All(keyReads, request => Assert.False(request.RetrieveAsIfPublished));
@@ -119,8 +123,12 @@ public sealed class D365CalendarWriteCapabilityTests
                     var key = new EntityKeyMetadata
                     {
                         LogicalName = keyRead.LogicalName,
-                        KeyAttributes = keyRead.EntityLogicalName == "new_calendarevent"
-                            ? ["new_eventkey", "new_tenantid"] : ["new_reminderkey"]
+                        KeyAttributes = keyRead.EntityLogicalName switch
+                        {
+                            "new_calendarevent" => ["new_eventkey", "new_tenantid"],
+                            "new_blockeddate" => ["new_blockeddatekey"],
+                            _ => ["new_reminderkey"]
+                        }
                     };
                     typeof(EntityKeyMetadata).GetProperty(nameof(EntityKeyMetadata.EntityKeyIndexStatus))!
                         .SetValue(key, EntityKeyIndexStatus.Active);
@@ -181,6 +189,12 @@ public sealed class D365CalendarWriteCapabilityTests
         else if (name == "new_blockeddate")
         {
             attributes.Add(new LookupAttributeMetadata { LogicalName = "new_contactid", Targets = ["contact"] });
+            attributes.Add(new StringAttributeMetadata
+            {
+                LogicalName = "new_blockeddatekey",
+                MaxLength = 64,
+                RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.None)
+            });
             attributes.Add(Date("new_startdate", "DateOnly"));
             attributes.Add(Date("new_enddate", "DateOnly"));
             attributes.Add(new StringAttributeMetadata { LogicalName = "new_reason" });
@@ -233,7 +247,7 @@ public sealed class D365CalendarWriteCapabilityTests
             {
                 ["new_tenantid"] = "Lookup", ["new_contactid"] = "Lookup", ["new_startdate"] = "DateTime",
                 ["new_enddate"] = "DateTime", ["new_sourcekind"] = "Picklist", ["new_sourceid"] = "String",
-                ["new_sourceversion"] = "String", ["new_name"] = "String"
+                ["new_blockeddatekey"] = "String", ["new_sourceversion"] = "String", ["new_name"] = "String"
             };
             var reminderAttrs = new Dictionary<string, string>(StringComparer.Ordinal)
             {
@@ -251,7 +265,8 @@ public sealed class D365CalendarWriteCapabilityTests
             return new(StringComparer.Ordinal)
             {
                 ["new_calendarevent"] = eventEntity,
-                ["new_blockeddate"] = Entity("new_blockeddate", blockedAttrs) with
+                ["new_blockeddate"] = Entity("new_blockeddate", blockedAttrs,
+                    new D365CalendarAlternateKeyShape("new_ak_blockeddate", ["new_blockeddatekey"], true)) with
                 {
                     StringLengths = SourceStringLengths()
                 },
@@ -268,7 +283,8 @@ public sealed class D365CalendarWriteCapabilityTests
         private static Dictionary<string, int> SourceStringLengths() => new(StringComparer.Ordinal)
         {
             ["new_sourceid"] = 36,
-            ["new_sourceversion"] = 19
+            ["new_sourceversion"] = 19,
+            ["new_blockeddatekey"] = 64
         };
     }
 }
