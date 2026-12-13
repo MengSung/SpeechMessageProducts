@@ -2,8 +2,8 @@
 檔案整體說明
 目的與定位：G4-4 的 Dataverse 已發布營運快照資料端，供固定 goodshepherd20 Host 的每日 F4 工作與已授權讀取端點共用。
 主要功能與流程：依固定組織、平台 Account 與 DataBindingId 讀取或以唯一 Active key 建立快照；更新只採 RowVersion CAS，
-並於交易後依同一鍵讀回。排程以單一唯讀動作取得共同來源世代、UTC 截止點、可用名額及逐教會剩餘額度，
-拒絕錯誤部署綁定、分頁、缺列、重複正式識別與越界數值。來源端須在同一一致性邊界內產生兩組完整結果。
+並於交易後依同一鍵讀回。排程以單一唯讀動作取得前後相同的共同來源 fence、固定格式 UTC 截止時間字串、可用名額及逐教會剩餘額度，
+逐列核對測試教會旗標、slot owner／Channel Lookup 與已 Join 主鍵、產品及狀態，並拒絕錯誤部署綁定、分頁、缺列、重複正式識別與越界數值。來源端須在同一一致性邊界內產生兩組完整結果。
 使用邊界與維護：每個方法只借用 Dataverse manager 的單次同步租約，所有 SDK 呼叫完成後立即歸還；不保存連線、快取、
 請求身份或跨工作資料。固定部署識別取自 Host 組態並再驗證目前組織，不接受 HTTP 或 F4 payload 選擇。
 失敗處理與驗證：快照表 I/O 前核對 Published entity、欄位、所有權、稽核、樂觀併行及唯一 Active key；缺項即停止。
@@ -19,6 +19,7 @@ using Microsoft.Xrm.Sdk.Query;
 using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.Dashboard;
 using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
+using ToolUtilityNameSpace.Channels;
 using ToolUtilityNameSpace.Dataverse;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Dashboard;
@@ -44,7 +45,7 @@ internal sealed class D365DashboardDataAuthority(
         "new_generation", "new_capturedon", "new_availableslots", "new_remainingquota", "versionnumber");
 
     /// <summary>
-    /// 僅從核定測試組織的單一唯讀動作取得兩組同時點來源。動作缺席或回執不完整時讓排程失敗，
+    /// 僅從核定測試組織的單一唯讀動作取得兩組同時點來源，逐列確認帳戶、slot owner 及 Channel 的主鍵關聯與測試範圍。動作缺席或回執不完整時讓排程失敗，
     /// 不能改用各自查詢的即時數字。SDK 租約只涵蓋同步讀取與純值複製，取消或錯誤均由本方法歸還。
     /// </summary>
     public Task<DashboardSourceBatch> ReadSourcesAsync(DashboardScope scope, CancellationToken ct)
@@ -66,16 +67,23 @@ internal sealed class D365DashboardDataAuthority(
             !Matches(result, "OrganizationId", scope.OrganizationId) ||
             !Matches(result, "PlatformId", scope.PlatformAccountId) ||
             !Matches(result, "DataBindingId", binding.DataBindingId) ||
-            !result.TryGetValue("Generation", out var version) || !TryPositive(version as string, out var generation) ||
-            !result.TryGetValue("CapturedAtUtc", out var time) || time is not DateTime captured ||
-            captured == default || captured.Kind != DateTimeKind.Utc)
+            !result.TryGetValue("FenceBefore", out var fenceBefore) ||
+            !TryPositive(fenceBefore as string, out var generation) ||
+            !result.TryGetValue("FenceAfter", out var fenceAfter) ||
+            !TryPositive(fenceAfter as string, out var verifiedGeneration) || verifiedGeneration != generation ||
+            !result.TryGetValue("CapturedAtUtc", out var time) || time is not string capturedText ||
+            !DateTimeOffset.TryParseExact(capturedText, "yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'",
+                CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                out var captured) || captured == default ||
+            !string.Equals(capturedText, captured.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'",
+                CultureInfo.InvariantCulture), StringComparison.Ordinal))
             throw new InvalidOperationException("營運來源未能確認同一平台、綁定、世代與截止點。");
 
         var slots = ReadRows(result, scope, "Slots", "SlotCount", "new_channelslot", 1000, ct);
         var quotas = ReadRows(result, scope, "Quotas", "QuotaCount", "account", 20000, ct);
         ct.ThrowIfCancellationRequested();
         return Task.FromResult(new DashboardSourceBatch(scope, binding.DataBindingId, generation,
-            new DateTimeOffset(captured), true, slots, quotas));
+            captured, true, slots, quotas));
     }
 
     /// <summary>僅接受伺服器回傳的標準小寫 GUID，禁止用呼叫端的值補齊空白回執。</summary>
@@ -103,13 +111,53 @@ internal sealed class D365DashboardDataAuthority(
             if (row is null || row.LogicalName != entity || row.Id == Guid.Empty || !seen.Add(row.Id))
                 throw new InvalidOperationException("營運來源主鍵重複或實體不符。");
             long amount = 1;
-            if (entity == "account" && (!row.Attributes.TryGetValue("Remaining", out var remaining) ||
-                !TryNonNegative(remaining as string, out amount) || amount > DashboardSnapshotJob.MaximumDisplayCount))
-                throw new InvalidOperationException("營運來源剩餘額度無效。");
+            if (entity == "account")
+            {
+                if (row.GetAttributeValue<string>("new_product") != GoodShepherd2Product.Name ||
+                    row.GetAttributeValue<OptionSetValue>("new_istenant")?.Value != 100000001 ||
+                    row.GetAttributeValue<OptionSetValue>("new_istesttenant")?.Value != 100000001 ||
+                    row.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0 ||
+                    !row.Attributes.TryGetValue("Remaining", out var remaining) ||
+                    !TryNonNegative(remaining as string, out amount) ||
+                    amount > DashboardSnapshotJob.MaximumDisplayCount)
+                    throw new InvalidOperationException("營運來源教會或剩餘額度未符合固定測試範圍。");
+            }
+            else if (!IsAvailableTestSlot(row))
+                throw new InvalidOperationException("營運來源名額列不是有效測試教會的目前可用配發。");
+
             projection[index] = new DashboardSourceRow(row.Id, scope, amount);
         }
         return projection;
     }
+
+    /// <summary>同一次來源動作回傳已 Join 的 owner 與 Channel 屬性，核對兩個 lookup 的主鍵，拒絕跨教會、跨產品或已撤銷配發。</summary>
+    private static bool IsAvailableTestSlot(Entity row) =>
+        row.GetAttributeValue<EntityReference>("new_tenant") is { LogicalName: "account" } tenant && tenant.Id != Guid.Empty &&
+        row.GetAttributeValue<EntityReference>("new_channel") is { LogicalName: "new_linechannel" } channel && channel.Id != Guid.Empty &&
+        row.GetAttributeValue<OptionSetValue>("new_slotstatus")?.Value == 100000001 &&
+        row.GetAttributeValue<OptionSetValue>("statecode")?.Value == 0 &&
+        AliasGuid(row, "tenant.accountid", "account", "accountid") == tenant.Id &&
+        Alias<string>(row, "tenant.new_product", "account", "new_product") == GoodShepherd2Product.Name &&
+        Alias<OptionSetValue>(row, "tenant.new_istenant", "account", "new_istenant")?.Value == 100000001 &&
+        Alias<OptionSetValue>(row, "tenant.new_istesttenant", "account", "new_istesttenant")?.Value == 100000001 &&
+        Alias<OptionSetValue>(row, "tenant.statecode", "account", "statecode")?.Value == 0 &&
+        AliasGuid(row, "channel.new_linechannelid", "new_linechannel", "new_linechannelid") == channel.Id &&
+        Alias<string>(row, "channel.new_product", "new_linechannel", "new_product") == GoodShepherd2Product.Name &&
+        Alias<OptionSetValue>(row, "channel.statecode", "new_linechannel", "statecode")?.Value == 0 &&
+        Alias<OptionSetValue>(row, "channel.new_channelstatus", "new_linechannel", "new_channelstatus")?.Value is
+            (int)DirectoryChannelStatus.Operating or (int)DirectoryChannelStatus.Full;
+
+    /// <summary>只接受回執中實際 Join 的主鍵，不用名稱或另一筆查詢補齊資料列關聯。</summary>
+    private static Guid AliasGuid(Entity row, string alias, string entity, string attribute) =>
+        row.Attributes.TryGetValue(alias, out var value) && value is AliasedValue projected &&
+        projected.EntityLogicalName == entity && projected.AttributeLogicalName == attribute && projected.Value is Guid id
+            ? id : Guid.Empty;
+
+    /// <summary>只讀取回傳項目本身的已 Join owner 欄位，拒絕補做第二次可能跨世代的來源查詢。</summary>
+    private static T? Alias<T>(Entity row, string alias, string entity, string attribute) where T : class =>
+        row.Attributes.TryGetValue(alias, out var value) && value is AliasedValue projected &&
+        projected.EntityLogicalName == entity && projected.AttributeLogicalName == attribute
+            ? projected.Value as T : null;
 
     /// <summary>只讀已發布快照，並以啟動時固定的 DataBindingId 排除舊綁定資料。</summary>
     /// <param name="scope">端點或 Host 產生的固定部署範圍。</param>

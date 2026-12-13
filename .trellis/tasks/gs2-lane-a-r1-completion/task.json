@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "2026-12-12 22:20 Asia/Taipei (UTC+08:00)：G4-1 IBillingEvents 原子發出契約已核實，修正 publisher 過時總說明；安全入口 transaction 2/2、publisher 7/7 通過。CR-A-014 Published readback 與 G1-5 F12 V2 仍待線 C，收到讀回後當日補正式接線與 LiveGS2。外部雙模型審查因供應商額度不足未完成。",
+  "nextAction": "2026-12-13 10:40 Asia/Taipei (UTC+08:00)：G4-4 來源資料端補強完成，定向來源 30／30、固定 Host Composition 1／1、Dashboard endpoint 15／15。先提交並依 02 §5.2 整合，再續做下一個可獨立完成的第一輪缺口。外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-08T05:04:12Z",
   "branch": "gs2/lane-a"
 }

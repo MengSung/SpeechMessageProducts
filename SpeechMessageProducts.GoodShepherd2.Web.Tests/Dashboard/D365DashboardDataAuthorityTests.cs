@@ -2,8 +2,8 @@
 檔案整體說明
 目的與定位：G4-4 D365 營運快照資料端的來源一致性安全回歸測試。
 主要功能與流程：由合成組織與單次唯讀動作提供同一世代的名額及額度，檢查平台、資料版本及逐列主鍵。
-使用邊界與維護：測試自行建立嚴格 SDK 替身，注入重複、錯誤綁定、分頁與取消，各路徑均核對租約歸還。
-失敗處理與驗證：拒絕不完整來源，並驗證回傳純值不受原始 SDK 集合後續修改影響。全程離線，未呼叫實機。
+使用邊界與維護：測試自行建立嚴格 SDK 替身，注入重複、錯誤綁定、分頁、非標準 UTC 時間字串、租戶或 Channel 主鍵不符及取消，各路徑均核對租約歸還。
+失敗處理與驗證：拒絕不完整來源，並驗證固定 UTC 格式、測試教會旗標、名額狀態、owner 與 Channel Join 主鍵；回傳純值不受原始 SDK 集合後續修改影響。全程離線，未呼叫實機。
 */
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
@@ -12,6 +12,7 @@ using Moq;
 using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.Dashboard;
 using SpeechMessageProducts.GoodShepherd2.Web.Dashboard;
+using ToolUtilityNameSpace.Channels;
 using ToolUtilityNameSpace.Dataverse;
 using Xunit;
 
@@ -71,6 +72,22 @@ public sealed class D365DashboardDataAuthorityTests
     [InlineData("count")]
     [InlineData("identity")]
     [InlineData("negative")]
+    [InlineData("timestamp-offset")]
+    [InlineData("timestamp-format")]
+    [InlineData("fence-race")]
+    [InlineData("fence-format")]
+    [InlineData("tenant-product")]
+    [InlineData("tenant-role")]
+    [InlineData("tenant-test")]
+    [InlineData("tenant-inactive")]
+    [InlineData("slot-binding")]
+    [InlineData("slot-status")]
+    [InlineData("slot-owner")]
+    [InlineData("slot-owner-id")]
+    [InlineData("slot-channel-id")]
+    [InlineData("slot-channel-product")]
+    [InlineData("slot-channel-inactive")]
+    [InlineData("slot-channel-status")]
     [InlineData("cancel")]
     public async Task ReadSourcesValidatesOneAtomicReceipt(string fault)
     {
@@ -87,15 +104,45 @@ public sealed class D365DashboardDataAuthorityTests
                 Results = { ["Detail"] = new OrganizationDetail { UniqueName = "goodshepherd20", OrganizationId = Organization } }
             });
         var account = Guid.NewGuid();
-        var quotas = new EntityCollection { MoreRecords = fault == "page" };
-        quotas.Entities.Add(new Entity("account", account) { ["Remaining"] = "0000000000000000005" });
-        quotas.Entities.Add(new Entity(fault == "identity" ? "contact" : "account",
-            fault == "duplicate" ? account : Guid.NewGuid())
+        Entity TestAccount(Guid id) => new("account", id)
         {
+            ["new_product"] = fault == "tenant-product" ? "OtherProduct" : "GoodShepherd2",
+            ["new_istenant"] = new OptionSetValue(fault == "tenant-role" ? 100000000 : 100000001),
+            ["new_istesttenant"] = new OptionSetValue(fault == "tenant-test" ? 100000000 : 100000001),
+            ["statecode"] = new OptionSetValue(fault == "tenant-inactive" ? 1 : 0),
             ["Remaining"] = fault == "negative" ? "-000000000000000005" : "0000000000000000005"
-        });
+        };
+        var quotas = new EntityCollection { MoreRecords = fault == "page" };
+        quotas.Entities.Add(TestAccount(account));
+        quotas.Entities.Add(fault == "identity" ? new Entity("contact", Guid.NewGuid())
+            : TestAccount(fault == "duplicate" ? account : Guid.NewGuid()));
         var slots = new EntityCollection();
-        slots.Entities.Add(new Entity("new_channelslot", Guid.NewGuid()));
+        var slotChannelId = Guid.NewGuid();
+        var slot = new Entity("new_channelslot", Guid.NewGuid())
+        {
+            ["new_tenant"] = new EntityReference("account", account),
+            ["new_channel"] = new EntityReference("new_linechannel", slotChannelId),
+            ["new_slotstatus"] = new OptionSetValue(fault == "slot-status" ? 100000000 : 100000001),
+            ["statecode"] = new OptionSetValue(0),
+            ["tenant.new_product"] = new AliasedValue("account", "new_product",
+                fault == "slot-owner" ? "OtherProduct" : "GoodShepherd2"),
+            ["tenant.new_istenant"] = new AliasedValue("account", "new_istenant", new OptionSetValue(100000001)),
+            ["tenant.new_istesttenant"] = new AliasedValue("account", "new_istesttenant", new OptionSetValue(100000001)),
+            ["tenant.statecode"] = new AliasedValue("account", "statecode", new OptionSetValue(0)),
+            ["tenant.accountid"] = new AliasedValue("account", "accountid",
+                fault == "slot-owner-id" ? Guid.NewGuid() : account),
+            ["channel.new_linechannelid"] = new AliasedValue("new_linechannel", "new_linechannelid",
+                fault == "slot-channel-id" ? Guid.NewGuid() : slotChannelId),
+            ["channel.new_product"] = new AliasedValue("new_linechannel", "new_product",
+                fault == "slot-channel-product" ? "OtherProduct" : GoodShepherd2Product.Name),
+            ["channel.statecode"] = new AliasedValue("new_linechannel", "statecode",
+                new OptionSetValue(fault == "slot-channel-inactive" ? 1 : 0)),
+            ["channel.new_channelstatus"] = new AliasedValue("new_linechannel", "new_channelstatus",
+                new OptionSetValue(fault == "slot-channel-status" ? (int)DirectoryChannelStatus.Disabled :
+                    (int)DirectoryChannelStatus.Operating))
+        };
+        if (fault == "slot-binding") slot.Attributes.Remove("new_tenant");
+        slots.Entities.Add(slot);
         service.Setup(s => s.Execute(It.Is<OrganizationRequest>(r => r.RequestName == "new_GS2ReadDashboardSources")))
             .Returns((OrganizationRequest request) =>
             {
@@ -109,8 +156,19 @@ public sealed class D365DashboardDataAuthorityTests
                         ["OrganizationId"] = (fault == "organization" ? Guid.NewGuid() : Organization).ToString("D"),
                         ["PlatformId"] = (fault == "platform" ? Guid.NewGuid() : PlatformAccount).ToString("D"),
                         ["DataBindingId"] = (fault == "binding" ? Guid.NewGuid() : Binding).ToString("D"),
-                        ["Generation"] = fault == "generation" ? "1" : "0000000000000000001",
-                        ["CapturedAtUtc"] = DateTime.UnixEpoch,
+                        ["FenceBefore"] = fault == "generation" ? "1" : "0000000000000000001",
+                        ["FenceAfter"] = fault switch
+                        {
+                            "generation" or "fence-format" => "1",
+                            "fence-race" => "0000000000000000002",
+                            _ => "0000000000000000001"
+                        },
+                        ["CapturedAtUtc"] = fault switch
+                        {
+                            "timestamp-offset" => "1970-01-01T00:00:00.0000000+00:00",
+                            "timestamp-format" => "1970-01-01T00:00:00Z",
+                            _ => "1970-01-01T00:00:00.0000000Z"
+                        },
                         ["Complete"] = fault != "partial",
                         ["SlotCount"] = 1, ["QuotaCount"] = fault == "count" ? 3 : 2,
                         ["Slots"] = slots, ["Quotas"] = quotas

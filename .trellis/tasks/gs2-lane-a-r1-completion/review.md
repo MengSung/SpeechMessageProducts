@@ -320,3 +320,9 @@ ActivationSandboxReadbackTests.cs 的 Activation_SandboxSuccess、Activation_San
 持 G1-3 測試鎖，依當輪清冊設定 GS2_G1_3_SANDBOX_{SUCCESS、FAILURE 或 CANCEL}_ 加 CODE、ACCOUNT、INTENT、AMOUNT、STARTED_UTC（UTC 秒精度，末尾 Z），拒絕另帶 STATUS、DECLINE。僅限本輪直接付款。讀回兩個替代鍵與主鍵的版本、查單時間及診斷。現有 §8.4 原單查詢僅映射已確認取消及有明示幣別的成功。拒絕須另有已驗簽的明確拒絕碼與關聯依據，不能自行推定。
 
 安全入口 ActivationSandboxReceiptTests，C:/ProgramData/SpeechMessage/evidence/gs2/G1-3/a-20261213/offline/tests_net10.0_20261213095041.trx，SHA-256 67413EC6ACA8385B35225D8DEBF0BFAE78DBD705041B3DC806558E7DF8D2755F。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-13 10:40 Asia/Taipei (UTC+08:00) G4-4 dashboard source contract review
+
+Local verification strengthened the dashboard source receipt to require an equal before/after fence, canonical UTC timestamp text, test-tenant eligibility, exact owner and Channel lookup-to-joined-primary-key matches, and active GoodShepherd2 Channel state. The directed Release runs passed D365DashboardDataAuthorityTests 30/30, fixed-host Composition 1/1, and DashboardEndpointTests 15/15. Valid synthetic source returned HTTP 200. Incomplete source remained fail-closed with HTTP 503. The file-documentation check passed for 3,386 files. No D365, bank, LINE, or LiveGS2 connection occurred.
+
+External dual-model review remains incomplete due to provider quota limits. This local verification is not an external review approval.
