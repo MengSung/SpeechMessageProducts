@@ -37,6 +37,7 @@ public sealed class D365ProxyAttendanceSchemaCapabilityTests
     [InlineData("owner")]
     [InlineData("audit")]
     [InlineData("concurrency")]
+    [InlineData("primary-type")]
     [InlineData("primary-id")]
     [InlineData("primary-name")]
     [InlineData("version")]
@@ -153,7 +154,9 @@ public sealed class D365ProxyAttendanceSchemaCapabilityTests
             fields.RemoveAt(0);
         if (mismatch == "duplicate")
             fields.Add(fields[0]);
-        fields.Add(new UniqueIdentifierAttributeMetadata { LogicalName = Table + "id" });
+        fields.Add(mismatch == "primary-type"
+            ? new StringAttributeMetadata { LogicalName = Table + "id" }
+            : new UniqueIdentifierAttributeMetadata { LogicalName = Table + "id" });
         if (mismatch != "version")
             fields.Add(new BigIntAttributeMetadata { LogicalName = "versionnumber" });
         Set(table, nameof(EntityMetadata.Attributes), fields.ToArray());

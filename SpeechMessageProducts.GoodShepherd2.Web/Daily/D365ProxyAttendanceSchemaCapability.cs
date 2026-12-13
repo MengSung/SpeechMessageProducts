@@ -27,7 +27,7 @@ internal static class D365ProxyAttendanceSchemaCapability
         ArgumentNullException.ThrowIfNull(service);
         var table = ReadPublished(service, Table, EntityFilters.Attributes, ct);
         if (table.PrimaryIdAttribute != Table + "id" ||
-            Field(table, Table + "id") is not UniqueIdentifierAttributeMetadata ||
+            Field(table, Table + "id").AttributeType != AttributeTypeCode.Uniqueidentifier ||
             table.PrimaryNameAttribute != "new_name" ||
             Field(table, "versionnumber") is not BigIntAttributeMetadata ||
             table.OwnershipType != OwnershipTypes.UserOwned ||

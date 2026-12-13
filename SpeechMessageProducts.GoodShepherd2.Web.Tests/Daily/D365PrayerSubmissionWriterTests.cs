@@ -409,7 +409,7 @@ public sealed class D365PrayerSubmissionWriterTests
                 "new_gs2prayersubmission" => CreateEntityMetadata(table, "new_gs2prayersubmissionid",
                     "new_ak_gs2prayersubmission_operation", ["new_operationid"], SubmissionFields()),
                 "new_gs2prayerwindow" => CreateEntityMetadata(table, "new_gs2prayerwindowid",
-                    "new_ak_gs2prayerwindow_contact", ["new_tenantid", "new_contactid"], WindowFields()),
+                    "new_ak_gs2prayerwindow_contact", ["new_contactid", "new_tenantid"], WindowFields()),
                 "account" => Parent("account", Relation("new_gs2prayersubmission", "new_tenantid"),
                     Relation("new_gs2prayerwindow", "new_tenantid")),
                 "contact" => Parent("contact", Relation("new_gs2prayersubmission", "new_contactid"),
