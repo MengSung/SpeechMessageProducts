@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：驗證 G2-3 D365 CareTask transaction adapter 對已發布 schema 與未核定權威缺件的拒絕契約。
-主要功能與流程：以合成 WhoAmI、new_caretask／new_carelog metadata 與 CR-B-012 暫定操作鍵建立兩種 schema，
+主要功能與流程：以合成 WhoAmI、new_caretask／new_carelog metadata 與 CR-B-015 牧養關聯、CR-B-012 原操作鍵建立兩種 schema，
 再呼叫四個 ICareTaskTransactions 操作。故障注入包含非 Active 原操作鍵、WhoAmI 組織錯誤及只有暫定候選欄鍵；
 決定性斷言為缺件例外含具名原因、metadata-only gate 先於資料列操作，且 Retrieve、RetrieveMultiple、Create、
 Update 與 ExecuteTransaction 一律為零。測試 owner 管理每個 Moq 服務與 lease，並驗證 lease 每次歸還。
@@ -34,7 +34,7 @@ public sealed class D365CareTaskTransactionsTests
     private static readonly DateTime TriggerWeek = new(2026, 12, 6, 0, 0, 0, DateTimeKind.Unspecified);
     private static readonly DateTimeOffset Now = new(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
 
-    /// <summary>舊 phase 10 metadata 缺 CR-B-012 原操作鍵時，先讀兩表 published metadata 後拒絕且不做資料列 I/O。</summary>
+    /// <summary>舊 phase 10 metadata 缺 CR-B-012 原操作鍵時，先讀三表 published metadata 後拒絕且不做資料列 I/O。</summary>
     [Fact]
     public async Task Phase10Metadata_MissingOperationKey_RefusesBeforeAnyDataRowIo()
     {
@@ -47,7 +47,7 @@ public sealed class D365CareTaskTransactionsTests
         fixture.AssertMetadataOnlyAndReleased(1);
     }
 
-    /// <summary>暫定原操作欄及 Active 鍵齊備仍須逐項拒絕四個寫入，因正式小組、角色與 F4 原子接點尚未定義。</summary>
+    /// <summary>暫定原操作欄及 Active 鍵齊備仍須逐項拒絕四個寫入，因現任角色與 F4 原子接點尚未定義。</summary>
     [Theory]
     [InlineData("create")]
     [InlineData("result")]
@@ -73,8 +73,8 @@ public sealed class D365CareTaskTransactionsTests
             "escalate" => nameof(ICareTaskTransactions.EscalateAsync),
             _ => nameof(ICareTaskTransactions.AutoCloseAsync)
         }, error.Operation);
-        Assert.Contains("new_caretask 未有已核定且穩定保存原任務小組的欄位",
-            string.Join(" ", error.Blockers), StringComparison.Ordinal);
+        Assert.DoesNotContain(error.Blockers, reason => reason.Contains("new_originalgroupid", StringComparison.Ordinal));
+        Assert.Contains("現任角色", string.Join(" ", error.Blockers), StringComparison.Ordinal);
         if (operation is "create" or "escalate")
             Assert.Contains("同交易 outbox", string.Join(" ", error.Blockers), StringComparison.Ordinal);
         if (operation == "autoclose")
@@ -82,8 +82,10 @@ public sealed class D365CareTaskTransactionsTests
         fixture.AssertMetadataOnlyAndReleased(1);
     }
 
-    /// <summary>反序鍵或選填操作欄皆破壞原操作對帳。要求明列對應缺項，且不借用第二份租約。</summary>
+    /// <summary>原小組指向錯誤、級聯刪除、反序鍵或選填操作欄皆會破壞對帳。要求明列對應缺項，且不借用第二份租約。</summary>
     [Theory]
+    [InlineData("target", "new_caretask.new_originalgroupid")]
+    [InlineData("cascade", "new_caretask.new_originalgroupid relationship")]
     [InlineData("order", "new_ak_carelog_operation")]
     [InlineData("optional", "new_carelog.new_operationid")]
     public async Task OperationShapeDrift_StopsBeforeRows(string mismatch, string expected)
@@ -190,6 +192,23 @@ public sealed class D365CareTaskTransactionsTests
             string? mismatch = null)
         {
             var task = CreateTaskMetadata();
+            var node = new EntityMetadata { LogicalName = "new_pastoralnode" };
+            Set(node, nameof(EntityMetadata.OneToManyRelationships), new[]
+            {
+                new OneToManyRelationshipMetadata
+                {
+                    ReferencingEntity = "new_caretask",
+                    ReferencingAttribute = "new_originalgroupid",
+                    CascadeConfiguration = new CascadeConfiguration
+                    {
+                        Delete = mismatch == "cascade" ? CascadeType.Cascade : CascadeType.Restrict,
+                        Merge = CascadeType.NoCascade
+                    }
+                }
+            });
+            if (mismatch == "target")
+                task.Attributes.OfType<LookupAttributeMetadata>().Single(field =>
+                    field.LogicalName == "new_originalgroupid").Targets = ["contact"];
             var log = CreateCareLogMetadata(includeOperationKey, operationKeyActive);
             if (mismatch == "order")
                 log.Keys.Single().KeyAttributes = ["new_tenantid", "new_operationid"];
@@ -221,6 +240,7 @@ public sealed class D365CareTaskTransactionsTests
                     var response = new RetrieveEntityResponse();
                     response.Results["EntityMetadata"] = read.LogicalName switch
                     {
+                        "new_pastoralnode" when read.EntityFilters.HasFlag(EntityFilters.Relationships) => node,
                         "new_caretask" => task,
                         "new_carelog" => log,
                         _ => throw new InvalidOperationException("Unexpected entity metadata request.")
@@ -248,10 +268,10 @@ public sealed class D365CareTaskTransactionsTests
         internal int LeaseDisposals { get; private set; }
         internal int LeaseFaults { get; private set; }
 
-        /// <summary>嚴格斷言兩表 metadata 恰讀一次，所有資料列 I/O 為零，且借用 lease 已釋放。</summary>
+        /// <summary>嚴格斷言三表 metadata 恰讀一次，所有資料列 I/O 為零，且借用 lease 已釋放。</summary>
         internal void AssertMetadataOnlyAndReleased(int leaseCount)
         {
-            Assert.Equal(2 * leaseCount, MetadataReads);
+            Assert.Equal(3 * leaseCount, MetadataReads);
             Assert.Equal(0, DataRowReads);
             Assert.Equal(0, Writes);
             Assert.Equal(leaseCount, LeaseDisposals);
@@ -274,6 +294,11 @@ public sealed class D365CareTaskTransactionsTests
                 new PicklistAttributeMetadata { LogicalName = "new_reason" },
                 new StringAttributeMetadata { LogicalName = "new_triggerweek", MaxLength = 8 },
                 new LookupAttributeMetadata { LogicalName = "new_assigneecontactid" },
+                new LookupAttributeMetadata
+                {
+                    LogicalName = "new_originalgroupid", Targets = ["new_pastoralnode"],
+                    RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.None)
+                },
                 new DateTimeAttributeMetadata { LogicalName = "new_dueon" },
                 new PicklistAttributeMetadata { LogicalName = "new_taskstatus" },
                 new PicklistAttributeMetadata { LogicalName = "new_resultcode" },

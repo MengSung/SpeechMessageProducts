@@ -1,10 +1,10 @@
 /*
 檔案整體說明
-目的與定位：G2-3 Care D365 原子交易介接邊界，依 CR-B-012【暫定】檢查固定 goodshepherd20 的已發布任務與紀錄結構。
+目的與定位：G2-3 Care D365 原子交易介接邊界，依 CR-B-012、CR-B-015檢查固定 goodshepherd20 的已發布任務與紀錄結構。
 主要功能與流程：四個 ICareTaskTransactions 操作先核對指令範圍與固定部署，再以 Host 借用的單一 Dataverse lease
-驗 WhoAmI、讀取 new_caretask／new_carelog 已發布 metadata、檢查正式主鍵、欄型、RowVersion、樂觀並行、既有任務鍵，
+驗 WhoAmI、讀取任務、紀錄與原小組父關聯、檢查正式主鍵、欄型、RowVersion、樂觀並行、既有任務鍵，
 以及必填 new_operationid String(36) 與 Active 原操作鍵欄序。即使 schema gate 通過，也在任何資料列 I/O 前拒絕目前尚未有核定欄位
-或權威來源支援的任務小組、現任角色、出席實際時間及 F4 投遞交易語意；不假裝完成、重送或回傳無變更。
+或權威來源支援的現任角色、出席實際時間及 F4 投遞交易語意；不假裝完成、重送或回傳無變更。
 使用邊界與維護：本檔不保存 SDK、租約、個資、使用者狀態或跨請求快取。同步 SDK metadata 呼叫由共用 lease helper
 完整等待並確定歸還；取消在 SDK 返回後傳遞。任何操作都不執行 Create、Update 或資料列查詢。合成 SDK 測試證明 schema
 未就緒或暫定欄鍵齊備但業務權威缺件時均 fail closed，不能取代線 C 發布讀回或正式交易驗收。
@@ -35,7 +35,6 @@ internal sealed class D365CareTaskTransactions(IDataverseConnectionManager manag
     private static readonly string[] OperationKeyFields = [OperationField, "new_tenantid"];
     private static readonly IReadOnlyList<string> CommonBlockers = Array.AsReadOnly(new[]
     {
-        "new_caretask 未有已核定且穩定保存原任務小組的欄位；不能從可變的 Contact 目前歸屬重建歷史授權。",
         "尚無已核定的 D365 權威查詢契約，可在同一交易重驗 GroupLeader、AreaLeader、Pastor 的現任角色與小組路徑。"
     });
 
@@ -45,7 +44,7 @@ internal sealed class D365CareTaskTransactions(IDataverseConnectionManager manag
     /// <summary>固定部署只能指向好牧人產品及核定的 goodshepherd20 組織。</summary>
     internal static Guid GoodsShepherd20Organization => D365CareSchemaCapability.GoodsShepherd20Organization;
 
-    /// <summary>按任務業務鍵建立待處理任務並同交易保留初次投遞；目前缺少穩定小組與 F4 outbox 權威而拒絕。</summary>
+    /// <summary>按任務業務鍵建立待處理任務並同交易保留初次投遞；目前缺少角色授權與 F4 outbox 權威而拒絕。</summary>
     /// <param name="command">由 Core 建立、帶有同教會小組長及原任務鍵的純值指令。</param>
     /// <param name="cancellationToken">原呼叫端取消；同步 metadata SDK 完成並歸還 lease 後才傳遞。</param>
     /// <returns>在所有契約完整後才可能是已知交易結果；目前以明確缺件例外拒絕。</returns>
@@ -67,7 +66,6 @@ internal sealed class D365CareTaskTransactions(IDataverseConnectionManager manag
         cancellationToken.ThrowIfCancellationRequested();
         ValidateResult(command);
         return RefuseAsync(nameof(RecordResultAsync), cancellationToken,
-            "new_caretask 未保存原小組，不能證明 Expected 快照仍屬目前任務授權範圍。",
             "尚無已核定的同工角色／指派權威 reader，不能依 command.Actor 或呼叫端快照授權結果寫入。");
     }
 
@@ -108,7 +106,7 @@ internal sealed class D365CareTaskTransactions(IDataverseConnectionManager manag
         throw new D365CareTaskTransactionsUnavailableException(operation, blockers);
     }
 
-    /// <summary>在 WhoAmI 已由 lease helper 驗證的同一 SDK 服務上檢查兩表 metadata，不讀取資料列。</summary>
+    /// <summary>在 WhoAmI 已由 lease helper 驗證的同一 SDK 服務上檢查任務、紀錄與牧養關聯，不讀取資料列。</summary>
     private static IReadOnlyList<string> ReadPublishedReadiness(IOrganizationService service)
     {
         var task = ReadPublished(service, TaskTable);
@@ -117,6 +115,9 @@ internal sealed class D365CareTaskTransactions(IDataverseConnectionManager manag
         ValidateTable(task, TaskTable, TaskPrimaryId, blockers);
         ValidateTable(log, CareLogTable, CareLogPrimaryId, blockers);
         ValidateTaskFields(task, blockers);
+        D365CareSchemaCapability.ValidateOriginalGroup(task, blockers);
+        var node = ReadPublished(service, "new_pastoralnode", EntityFilters.Entity | EntityFilters.Relationships);
+        D365CareSchemaCapability.ValidateOriginalGroupRelationship(node, blockers);
         ValidateCareLogFields(log, blockers);
         if (!D365CareSchemaCapability.HasActiveTaskKey(task))
             blockers.Add("new_caretask 的 new_ak_caretask 未讀回精確欄序與 Active 狀態。");
@@ -126,12 +127,13 @@ internal sealed class D365CareTaskTransactions(IDataverseConnectionManager manag
     }
 
     /// <summary>metadata request 明確指定已發布版本，且實體識別必須與查詢項相同。</summary>
-    private static EntityMetadata ReadPublished(IOrganizationService service, string logicalName)
+    private static EntityMetadata ReadPublished(IOrganizationService service, string logicalName,
+        EntityFilters filters = EntityFilters.Entity | EntityFilters.Attributes)
     {
         var response = service.Execute(new RetrieveEntityRequest
         {
             LogicalName = logicalName,
-            EntityFilters = EntityFilters.Entity | EntityFilters.Attributes,
+            EntityFilters = filters,
             RetrieveAsIfPublished = false
         }) as RetrieveEntityResponse;
         if (response?.EntityMetadata is not { } metadata || metadata.LogicalName != logicalName)

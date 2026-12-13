@@ -3,7 +3,7 @@
 目的與定位：G2-3 關懷 D365 介接的固定 goodshepherd20 離線候選結構守門，供後續資料來源與交易 adapter 在資料列存取前呼叫。
 主要功能與流程：以單次 Host 擁有的 Dataverse lease 驗 WhoAmI 組織，再以 RetrieveAsIfPublished=false 讀取
 new_caretask、new_carelog、new_caredeliveryoutbox、new_pastoralnode 與 G2-2 週快照。檢查正式主鍵、versionnumber、樂觀並行、
-原小組 Lookup 及其 Restrict／NoCascade 關聯、兩個持久表的 Active 欄鍵與 outbox 欄位形狀，回傳有限純值候選結果。
+與交易入口共用的原小組 Lookup 及其 Restrict／NoCascade 關聯、兩個持久表的 Active 欄鍵與 outbox 欄位形狀，回傳有限純值候選結果。
 任何結構差異 fail closed；`SchemaReady` 僅表示合成候選形狀相符，不表示交易、角色授權、F4 poller 或實機已就緒。
 使用邊界與維護：固定組織 GUID 及 GoodShepherd2 產品在本檔驗證，呼叫端不能以租戶或工作資料覆寫。SDK 同步讀取
 在租約內完成，例外時標記 fault 並仍 Dispose，僅回純值，不保存 service、租約、使用者資料或跨次快取。
@@ -133,7 +133,7 @@ internal static class D365CareSchemaCapability
     }
 
     /// <summary>核對建案時固定保存的原牧養節點 Lookup，不可用 Contact 當前可變歸屬重建舊任務授權。</summary>
-    private static void ValidateOriginalGroup(EntityMetadata task, List<string> blockers)
+    internal static void ValidateOriginalGroup(EntityMetadata task, List<string> blockers)
     {
         var fields = task.Attributes?.Where(attribute => attribute.LogicalName == "new_originalgroupid").Take(2).ToArray();
         var lookup = fields is [LookupAttributeMetadata value] ? value : null;
@@ -157,7 +157,7 @@ internal static class D365CareSchemaCapability
     }
 
     /// <summary>原牧養節點不得透過刪除或合併父列而改寫歷史任務的歸屬。</summary>
-    private static void ValidateOriginalGroupRelationship(EntityMetadata pastoralNode, List<string> blockers)
+    internal static void ValidateOriginalGroupRelationship(EntityMetadata pastoralNode, List<string> blockers)
     {
         var relationships = pastoralNode.OneToManyRelationships?.Where(relationship =>
             relationship?.ReferencingEntity == "new_caretask" &&
