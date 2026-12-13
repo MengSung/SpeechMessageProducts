@@ -171,7 +171,7 @@ internal static class D365CalendarWriteCapability
             metadata.IsOptimisticConcurrencyEnabled == true, stringLengths);
     }
 
-    /// <summary>只使用 SDK attribute subtype 名稱映射欄型，未知欄型不會和候選欄位混淆。</summary>
+    /// <summary>GUID 依 SDK 型別碼辨認，其餘依具體欄位類別映射，未知欄型不會和候選欄位混淆。</summary>
     private static string AttributeType(AttributeMetadata attribute) => attribute switch
     {
         LookupAttributeMetadata => "Lookup",
@@ -179,7 +179,7 @@ internal static class D365CalendarWriteCapability
         StringAttributeMetadata => "String",
         PicklistAttributeMetadata => "Picklist",
         DateTimeAttributeMetadata => "DateTime",
-        UniqueIdentifierAttributeMetadata => "Uniqueidentifier",
+        { AttributeType: AttributeTypeCode.Uniqueidentifier } => "Uniqueidentifier",
         BigIntAttributeMetadata => "BigInt",
         _ => "Unknown"
     };

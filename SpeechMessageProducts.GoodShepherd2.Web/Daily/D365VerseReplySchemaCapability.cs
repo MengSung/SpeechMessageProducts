@@ -105,8 +105,7 @@ internal static class D365VerseReplySchemaCapability
         string keyName, string[] keyAttributes, List<string> blockers)
     {
         if (metadata.PrimaryIdAttribute != primaryId ||
-            metadata.Attributes?.Any(attribute =>
-                attribute.LogicalName == primaryId && attribute is UniqueIdentifierAttributeMetadata) != true)
+            Field(metadata, primaryId)?.AttributeType != AttributeTypeCode.Uniqueidentifier)
             blockers.Add($"{table} 正式主鍵缺失或型別不符");
         if (metadata.Attributes?.Any(attribute =>
                 attribute.LogicalName == "versionnumber" && attribute is BigIntAttributeMetadata) != true)

@@ -35,7 +35,7 @@ internal sealed class D365CareTaskTransactions(IDataverseConnectionManager manag
 
     private static readonly string[] TaskKeyFields =
         ["new_tenantid", "new_contactid", "new_reason", "new_triggerweek"];
-    private static readonly string[] OperationKeyFields = ["new_tenantid", OperationField];
+    private static readonly string[] OperationKeyFields = [OperationField, "new_tenantid"];
     private static readonly IReadOnlyList<string> CommonBlockers = Array.AsReadOnly(new[]
     {
         "new_caretask 未有已核定且穩定保存原任務小組的欄位；不能從可變的 Contact 目前歸屬重建歷史授權。",
@@ -124,7 +124,7 @@ internal sealed class D365CareTaskTransactions(IDataverseConnectionManager manag
         if (!HasActiveKey(task, "new_ak_caretask", TaskKeyFields))
             blockers.Add("new_caretask 的 new_ak_caretask 未讀回精確欄序集合與 Active 狀態。");
         if (!HasActiveKey(log, OperationKey, OperationKeyFields))
-            blockers.Add("new_carelog 的 new_ak_carelog_operation 未讀回 (new_tenantid,new_operationid) Active 鍵。");
+            blockers.Add("new_carelog 的 new_ak_carelog_operation 未讀回 (new_operationid,new_tenantid) Active 鍵。");
         return Array.AsReadOnly(blockers.Distinct(StringComparer.Ordinal).ToArray());
     }
 
@@ -145,7 +145,7 @@ internal sealed class D365CareTaskTransactions(IDataverseConnectionManager manag
     /// <summary>主鍵、versionnumber 及 RowVersion 條件更新能力須同時存在。</summary>
     private static void ValidateTable(EntityMetadata metadata, string table, string primaryId, List<string> blockers)
     {
-        if (metadata.PrimaryIdAttribute != primaryId || !HasAttribute<UniqueIdentifierAttributeMetadata>(metadata, primaryId))
+        if (metadata.PrimaryIdAttribute != primaryId || metadata.Attributes?.SingleOrDefault(field => field.LogicalName == primaryId)?.AttributeType != AttributeTypeCode.Uniqueidentifier)
             blockers.Add($"{table} 缺少正式主鍵 {primaryId} 或主鍵欄型不符。");
         if (!HasAttribute<BigIntAttributeMetadata>(metadata, "versionnumber"))
             blockers.Add($"{table} 缺少 BigInt versionnumber。");

@@ -154,7 +154,7 @@ public sealed class CareSchemaCapabilityTests
                 ? Metadata("new_carelog", "new_carelogid", true, new EntityKeyMetadata
                 {
                     LogicalName = "new_ak_carelog_operation",
-                    KeyAttributes = ["new_tenantid", "new_operationid"]
+                    KeyAttributes = ["new_operationid", "new_tenantid"]
                 })
                 : Metadata("new_carelog", "new_carelogid", true);
             if (candidateReady)

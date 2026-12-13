@@ -32,7 +32,7 @@ internal static class D365CareSchemaCapability
     ];
     private static readonly string[] CareLogFields =
     ["new_name", "new_tenantid", "new_caretaskid", "new_actorcontactid", "new_loggedon", "new_resultcode", "new_operationid"];
-    private static readonly string[] CareLogOperationKey = ["new_tenantid", "new_operationid"];
+    private static readonly string[] CareLogOperationKey = ["new_operationid", "new_tenantid"];
     private const string OutboxTable = "new_caredeliveryoutbox";
     private const string WeeklySnapshotTable = "new_gs2weeklysnapshot";
     private static readonly string[] OutboxKey = ["new_tenantid", "new_eventid"];
@@ -109,7 +109,7 @@ internal static class D365CareSchemaCapability
     private static void ValidateTable(EntityMetadata metadata, string table, string primaryId, List<string> blockers)
     {
         if (metadata.PrimaryIdAttribute != primaryId ||
-            metadata.Attributes?.Any(attribute => attribute.LogicalName == primaryId && attribute is UniqueIdentifierAttributeMetadata) != true)
+            metadata.Attributes?.SingleOrDefault(attribute => attribute.LogicalName == primaryId)?.AttributeType != AttributeTypeCode.Uniqueidentifier)
             blockers.Add($"{table} 正式主鍵 {primaryId} 缺失或型別不符");
         if (metadata.Attributes?.Any(attribute => attribute.LogicalName == "versionnumber" && attribute is BigIntAttributeMetadata) != true)
             blockers.Add($"{table} 缺少 BigInt versionnumber");

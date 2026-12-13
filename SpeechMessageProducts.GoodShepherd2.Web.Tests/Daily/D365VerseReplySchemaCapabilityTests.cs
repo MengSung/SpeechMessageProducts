@@ -41,6 +41,7 @@ public sealed class D365VerseReplySchemaCapabilityTests
 
     /// <summary>每個不符欄鍵、RequiredLevel、父列刪除策略、選項或 Owner/Audit 前置都回報未就緒。</summary>
     [Theory]
+    [InlineData("primary-type")]
     [InlineData("history-key-order")]
     [InlineData("receipt-key-state")]
     [InlineData("receipt-status")]
@@ -191,7 +192,9 @@ public sealed class D365VerseReplySchemaCapabilityTests
                  mismatch == "receipt-primary-name" && table == "new_gs2versereceipt") ? "wrong_name" : "new_name");
             var attributes = new AttributeMetadata[]
             {
-                new UniqueIdentifierAttributeMetadata { LogicalName = primaryId },
+                mismatch == "primary-type"
+                    ? new StringAttributeMetadata { LogicalName = primaryId }
+                    : new UniqueIdentifierAttributeMetadata { LogicalName = primaryId },
                 new BigIntAttributeMetadata { LogicalName = "versionnumber" }
             }.Concat(fields).ToArray();
             SetMetadataProperty(metadata, nameof(EntityMetadata.Attributes), attributes);
