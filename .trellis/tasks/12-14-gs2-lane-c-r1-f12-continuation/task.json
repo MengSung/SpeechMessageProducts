@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "續辦 F12 父 Action V2 離線證據與缺項核對，之後 fresh-plan 未完成變更單並完成 G5-1 及全方案守門",
+  "nextAction": "以本輪 Release TRX 逐項定位 13 個 F12 部署環境閘門，補齊正式外掛組合入口、權限、權威時鐘與同交易回滾證據；各項實機讀回前維持 F12 apply 關閉，再依已完成 CR-A-012 的讀回狀態續排其他未完成工作包",
   "createdAt": "2026-12-14T00:30:00+08:00",
   "branch": "gs2/lane-c"
 }
