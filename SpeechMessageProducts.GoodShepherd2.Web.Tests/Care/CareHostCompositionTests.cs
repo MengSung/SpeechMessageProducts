@@ -5,7 +5,7 @@
 以及偵測／派送 F4 handler 與升級／自動結案 Core 操作；錯誤組織、缺少交易、時鐘或偵測來源時確認不越界註冊。
 測試只建構 DI 容器，不呼叫排程器、Dataverse 或 LINE，無法證明資料列交易、F4 持久工作、Published 欄鍵或正式派送已完成。
 使用邊界與維護：每個測例獨立建立 DI 容器；替身只提供本案解析所需的無狀態契約，不保存請求、租戶資料或背景工作。
-本測試保護固定組織 adapter 的 AddLaneB 啟用條件、偵測／派送 handler 的 F4 路由及 Core 操作解析契約，不代表正式資料交易、升級／自動結案 F4 排程、F4 持久工作、D365 欄鍵或測試站部署已驗收。
+本測試保護固定組織 adapter 的 AddLaneB 啟用條件、偵測／派送 handler 的 F4 路由、Core 操作解析，以及缺少正式原事件權威時不註冊升級／自動結案 F4 的拒絕契約；不代表正式資料交易、F4 持久工作、D365 欄鍵或測試站部署已驗收。
 */
 using LineMessagingProcessor.Core.Gateway;
 using Microsoft.AspNetCore.Builder;
@@ -213,6 +213,8 @@ public sealed class CareHostCompositionTests
 
         var handlers = scope.ServiceProvider.GetServices<IScheduledJobHandler>().ToArray();
         Assert.DoesNotContain(handlers, handler => handler is CareDetectionHandler or CareDispatchJob);
+        Assert.Null(scope.ServiceProvider.GetService<ICareFollowUpWorkSource>());
+        Assert.DoesNotContain(handlers, handler => handler is CareEscalationF4Handler or CareAutoCloseF4Handler);
         Assert.IsType<CareEscalationJob>(scope.ServiceProvider.GetRequiredService<CareEscalationJob>());
         Assert.IsType<CareAutoCloseHandler>(scope.ServiceProvider.GetRequiredService<CareAutoCloseHandler>());
     }
