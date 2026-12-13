@@ -1,0 +1,2 @@
+{"_example": "Fill with {\"file\": \"<path>\", \"reason\": \"<why>\"}. Put spec/research files only — no code paths. Run `python .trellis/scripts/get_context.py --mode packages` to list available specs. Delete this line once real entries are added."}
+{"file":".trellis/spec/backend/duplicate-row-publication-contract.md","reason":"G2-3 readiness 分層不得讓結構未就緒時部分發布資料或跨教會狀態外洩，確認 adapter 保持先驗證再讀寫及缺件 fail closed。"}

@@ -6,6 +6,7 @@
 建立交易另驗任務與投遞雙列、重送及遺失回覆。缺件案例的決定性斷言為缺件例外含具名原因、metadata-only gate 先於資料列操作，且 Retrieve、RetrieveMultiple、Create、
 Update 與 ExecuteTransaction 一律為零。測試 owner 管理每個 Moq 服務與 lease，並驗證 lease 每次歸還。
 使用邊界與維護：所有依賴都在程序內，不連線 D365、SQL 或 LINE。成功讀到候選 metadata 不等於欄鍵已發布；
+核心讀／結果 readiness 與 outbox／週快照 readiness 分開驗證，確保本表可用時不被派送欄鍵缺件誤封鎖，建立與 F4 投遞仍保留嚴格閘門。
 清單讀取另驗 F8 拒絕、權限撤回、已授權零筆及租約釋放。另以合成授權及 SDK 模擬成功、回覆遺失與對帳衝突，檢查原操作只送一次及故障租約先歸還。
 */
 using Microsoft.Crm.Sdk.Messages;
@@ -49,6 +50,46 @@ public sealed class D365CareTaskTransactionsTests
 
         Assert.Contains("new_carelog.new_operationid", string.Join(" ", error.Blockers), StringComparison.Ordinal);
         fixture.AssertMetadataOnlyAndReleased(1);
+    }
+
+    /// <summary>核心 CareTask／CareLog 結構可獨立讀取，outbox Active key 缺件仍只阻止 F4 派送路徑。</summary>
+    [Fact]
+    public void CoreCareReadiness_DoesNotRequireDeliverySchema()
+    {
+        var fixture = new Fixture(includeOperationKey: true, outboxKeyActive: false);
+
+        var coreBlockers = fixture.ReadCoreSchemaReadiness();
+
+        Assert.Empty(coreBlockers);
+        Assert.Equal(3, fixture.MetadataReads);
+        Assert.Equal(0, fixture.Writes);
+
+        var outboxBlockers = fixture.ReadOutboxSchemaBlockers();
+
+        Assert.Contains(outboxBlockers, blocker => blocker.Contains("new_caredeliveryoutbox", StringComparison.Ordinal));
+        Assert.Equal(4, fixture.MetadataReads);
+        Assert.Equal(0, fixture.Writes);
+        Assert.Equal(0, fixture.DataRowReads);
+    }
+
+    /// <summary>建立路徑在 outbox key 或週快照版本欄缺失時於業務列 I/O 前停止。</summary>
+    [Theory]
+    [InlineData("outbox", "new_caredeliveryoutbox")]
+    [InlineData("weekly", "new_gs2weeklysnapshot.new_version")]
+    public async Task CreateAsync_MissingDeliveryStructureRefusesBeforeBusinessRows(string missing, string expected)
+    {
+        var fixture = new Fixture(includeOperationKey: true, createMode: "success",
+            outboxKeyActive: missing != "outbox", weeklySnapshotMismatch: missing == "weekly" ? "weekly-version" : null);
+
+        var error = await Assert.ThrowsAsync<D365CareTaskTransactionsUnavailableException>(
+            () => fixture.Adapter.CreateAsync(CreateCommand(), default));
+
+        Assert.Contains(error.Blockers, blocker => blocker.Contains(expected, StringComparison.Ordinal));
+        Assert.Equal(5, fixture.MetadataReads);
+        Assert.Equal(0, fixture.DataRowReads);
+        Assert.Equal(0, fixture.Writes);
+        Assert.Equal(1, fixture.LeaseDisposals);
+        Assert.Equal(1, fixture.LeaseFaults);
     }
 
     /// <summary>暫定原操作欄及 Active 鍵齊備仍須逐項拒絕四個寫入，因現任角色與 F4 原子接點尚未定義。</summary>
@@ -369,7 +410,8 @@ public sealed class D365CareTaskTransactionsTests
         private readonly Mock<IOrganizationService> service = new(MockBehavior.Strict);
 
         internal Fixture(bool includeOperationKey, bool operationKeyActive = true, bool wrongOrganization = false,
-            string? mismatch = null, string? resultMode = null, string? createMode = null)
+            string? mismatch = null, string? resultMode = null, string? createMode = null,
+            bool outboxKeyActive = true, string? weeklySnapshotMismatch = null)
         {
             var task = CreateTaskMetadata();
             var node = new EntityMetadata { LogicalName = "new_pastoralnode" };
@@ -428,8 +470,9 @@ public sealed class D365CareTaskTransactionsTests
                         "new_pastoralnode" when read.EntityFilters.HasFlag(EntityFilters.Relationships) => node,
                         "new_caretask" => task,
                         "new_carelog" => log,
-                        "new_caredeliveryoutbox" => CareSchemaCapabilityTests.Fixture.OutboxMetadata(true, null),
-                        "new_gs2weeklysnapshot" => CareSchemaCapabilityTests.Fixture.WeeklySnapshotMetadata(null),
+                        "new_caredeliveryoutbox" => CareSchemaCapabilityTests.Fixture.OutboxMetadata(true,
+                            outboxKeyActive ? null : "outbox-key"),
+                        "new_gs2weeklysnapshot" => CareSchemaCapabilityTests.Fixture.WeeklySnapshotMetadata(weeklySnapshotMismatch),
                         _ => throw new InvalidOperationException("Unexpected entity metadata request.")
                     };
                     return response;
@@ -585,6 +628,14 @@ public sealed class D365CareTaskTransactionsTests
         internal int Writes { get; private set; }
         internal int LeaseDisposals { get; private set; }
         internal int LeaseFaults { get; private set; }
+
+        /// <summary>只以合成 SDK 讀取任務與日誌結構，不建立租約或觸碰資料列。</summary>
+        internal IReadOnlyList<string> ReadCoreSchemaReadiness() =>
+            D365CareTaskTransactions.ReadCoreSchemaReadiness(service.Object);
+
+        /// <summary>只以合成 SDK 讀取派送 outbox 結構，與任務清單／結果欄位分開。</summary>
+        internal IReadOnlyList<string> ReadOutboxSchemaBlockers() =>
+            D365CareSchemaCapability.ReadOutboxSchemaBlockers(service.Object);
 
         /// <summary>嚴格斷言三表 metadata 恰讀一次，所有資料列 I/O 為零，且借用 lease 已釋放。</summary>
         internal void AssertMetadataOnlyAndReleased(int leaseCount)

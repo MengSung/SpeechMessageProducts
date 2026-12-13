@@ -1,11 +1,12 @@
 /*
 檔案整體說明
-目的與定位：G2-3 Care D365 原子交易介接邊界，依 CR-B-012、CR-B-015檢查固定 goodshepherd20 的已發布任務與紀錄結構。
+目的與定位：G2-3 Care D365 原子交易介接邊界，依 CR-B-012、CR-B-015 檢查固定 goodshepherd20 的已發布任務與紀錄結構。
 主要功能與流程：四個 ICareTaskTransactions 操作先核對指令範圍與固定部署，再以 Host 借用的單一 Dataverse lease
 驗 WhoAmI、讀取任務、紀錄與原小組父關聯、檢查正式主鍵、欄型、RowVersion、樂觀並行、既有任務鍵，
 以及必填 new_operationid String(36) 與 Active 原操作鍵欄序。有現任角色與撤權同步的授權讀取器才開放關懷結果交易，先對帳再以版本條件更新及新增日誌。
 使用邊界與維護：Host 擁有管理器，操作中同步等候 SDK，故障先汰除租約後另借一次唯讀查回。取消不另送交易。
-建立時同交易保留初次派送事件，回覆未知只查原雙鍵。升級與出席結案仍受權威來源限制。合成測試檢查缺件、交易順序、跨教會拒絕與遺失回覆。
+任務／結果讀寫只要求 CareTask、CareLog 與原小組結構，建立操作另以完整派送 readiness 核對週快照和 outbox，確保初次派送事件與任務同交易。
+回覆未知只查原雙鍵。升級與出席結案仍受權威來源限制。合成測試檢查缺件、交易順序、跨教會拒絕與遺失回覆。
 */
 using System.Globalization;
 using SpeechMessageProducts.GoodShepherd.Core.Rules;
@@ -64,7 +65,7 @@ internal sealed class D365CareTaskTransactions(IDataverseConnectionManager manag
         D365CareCreateCandidate? original = null;
         CareMutationResult Run(IOrganizationService service)
         {
-            var blockers = ReadPublishedReadiness(service);
+            var blockers = ReadCoreSchemaReadiness(service);
             if (blockers.Count != 0)
                 throw new D365CareTaskTransactionsUnavailableException(nameof(CreateAsync), blockers);
             D365CareSchemaCapability.RequireDeliverySchema(service);
@@ -172,7 +173,7 @@ internal sealed class D365CareTaskTransactions(IDataverseConnectionManager manag
         bool sent = false;
         CareMutationResult Run(IOrganizationService service)
         {
-            var blockers = ReadPublishedReadiness(service);
+            var blockers = ReadCoreSchemaReadiness(service);
             if (blockers.Count != 0)
                 throw new D365CareTaskTransactionsUnavailableException(nameof(RecordResultAsync), blockers);
             cancellationToken.ThrowIfCancellationRequested();
@@ -286,14 +287,16 @@ internal sealed class D365CareTaskTransactions(IDataverseConnectionManager manag
         params string[] operationBlockers)
     {
         var schema = GoodShepherd2SchedulingCrmLease.Execute(manager, organizationId,
-            ReadPublishedReadiness, cancellationToken);
+            ReadCoreSchemaReadiness, cancellationToken);
         var blockers = schema.Concat(CommonBlockers).Concat(operationBlockers)
             .Distinct(StringComparer.Ordinal).ToArray();
         throw new D365CareTaskTransactionsUnavailableException(operation, blockers);
     }
 
-    /// <summary>在 WhoAmI 已由 lease helper 驗證的同一 SDK 服務上檢查任務、紀錄與牧養關聯，不讀取資料列。</summary>
-    internal static IReadOnlyList<string> ReadPublishedReadiness(IOrganizationService service)
+    /// <summary>在已驗證組織的同一服務上核對 CareTask、CareLog 和原小組結構，不要求派送專用 schema。</summary>
+    /// <param name="service">由呼叫端目前租約持有的 Dataverse service。</param>
+    /// <returns>僅包含任務及結果記錄所需的核心結構缺項。</returns>
+    internal static IReadOnlyList<string> ReadCoreSchemaReadiness(IOrganizationService service)
     {
         var task = ReadPublished(service, TaskTable);
         var log = ReadPublished(service, CareLogTable);
