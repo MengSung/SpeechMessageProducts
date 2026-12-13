@@ -2,7 +2,7 @@
 
 ## 第一輪結案（05 §2）
 
-2026-12-06 13:35 Asia/Taipei (UTC+08:00)｜狀態：自動測試通過（實機待補）。本輪具名定向 11／11，其中兩個目的框架各驗同統編去重；本機真實主機驗同一平台 Channel 的 A／B 申請人並行只建一案、另一人僅得四碼遮罩，互查不見完整案號，並核對 consent、ID Token 身分與重送。兩個申請人此時尚屬平台待審案件。沿用線 C 已發布的兩個 Active 鍵與 CR-A-006，及既有 goodshepherd20 送件、拒重、清理回零和公開入口 HTTP 200 回執。
+2026-12-06 13:35 Asia/Taipei (UTC+08:00)｜當時狀態：自動測試通過（實機待補）。本輪具名定向 11／11，其中兩個目的框架各驗同統編去重；本機真實主機驗同一平台 Channel 的 A／B 申請人並行只建一案、另一人僅得四碼遮罩，互查不見完整案號，並核對 consent、ID Token 身分與重送。兩個申請人此時尚屬平台待審案件。沿用線 C 已發布的兩個 Active 鍵與 CR-A-006，及既有 goodshepherd20 送件、拒重、清理回零和公開入口 HTTP 200 回執。
 
 Release 建置零錯誤。已設定核定的兩個工作站 LocalDB 名稱，以 02 §4 完整離線篩選重跑 32 組 13,685 項，零失敗、零略過、零殘留。回執 `C:/ProgramData/SpeechMessage/evidence/gs2/G1-1/lane-a-resume-20261206-125348/full-verification.json`，SHA-256 `E91BC023FE06C3938AB04FEE1EF2ABC5011BE4E163FA19905FD2A2EF5018D104`。首次全方案執行因漏設電子發票 LocalDB 名稱有 60 項初始化失敗，原輸出仍封存，重跑使用同一受測程式樹。
 
@@ -150,3 +150,7 @@ Release 建置零錯誤。已設定核定的兩個工作站 LocalDB 名稱，以
 - 2026-12-06 09:38 Asia/Taipei (UTC+08:00)｜接線 C 的 GS2-C-CX006-HOST-PROFILE-REPLY-001。已重算線 C 回執雜湊並核對同一部署工具版本。核定計畫、現有工具及測試交接仍未找到 T00／SpeechMessage Login 的站內安裝路徑。等維運交既有受權路徑與回復證據。若無，依線 C 回覆在 T00 就緒後另提最小方案。CX-033 仍限公開試用設定。線 C 回執 G1-1/cx006-lane-c-profile-source-20261206-0934/verification.json，SHA-256 77499DF1CFBAA80476A8036F135EDD5CC74CED2B2A26FE7BB4856FE99C82A6FC。
 
 - 2026-12-06 09:55 Asia/Taipei (UTC+08:00)｜GS2-A-CX006-PUBLIC-A0-001。既有測試站以嚴格 TLS 匿名 GET 讀回健康、SpeechMessage LIFF 根及五個 A0 入口皆 200。3a 中繼頁 200，最終啟用頁 404。公共入口可達只作 CX-006／CX-033 的前置證據。T00 就緒通知、Host 交接、官方 Webhook、LINE 預設宮格及手機均尚待，各自核對。部署記錄無變動。回執 G1-1/cx006-public-a0-preflight-20261206-095403/verification.json，SHA-256 B95B24F9D53245958B521233FC68D1B117B3C81D4B74627C983433050E198241。
+
+## 2026-12-13 16:17 Asia/Taipei (UTC+08:00)｜依第一輪「已接 D365」新定義核對
+
+依使用者 15:57 決定，G1-1 保留「實機待補（已接 D365）」：本包正式申請 adapter 已在 goodshepherd20 對申請表完成寫入、讀回、併發拒重與精確清理，`Application_D365_CreateReadbackCleanup` 於 2026-12-05 通過 1／1，測試申請清理至零。官方 Webhook、T00、A0 與手機驗收列第二輪，不阻擋本包資料端狀態；執行時仍要求有效簽章與權威，不以假權威放行。外部雙模型審查因供應商額度不足未完成。
