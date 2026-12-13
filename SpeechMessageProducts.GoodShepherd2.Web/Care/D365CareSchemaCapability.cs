@@ -24,7 +24,7 @@ internal static class D365CareSchemaCapability
     /// <summary>已核定測試組織 goodshepherd20 的固定 D365 OrganizationId。</summary>
     internal static readonly Guid GoodsShepherd20Organization = Guid.Parse("ec4d281b-bbe7-f111-8cce-00155d007916");
 
-    private static readonly string[] TaskKey = ["new_tenantid", "new_contactid", "new_reason", "new_triggerweek"];
+    private static readonly string[] TaskKey = ["new_contactid", "new_reason", "new_tenantid", "new_triggerweek"];
     private static readonly string[] TaskFields =
     [
         "new_name", "new_tenantid", "new_contactid", "new_reason", "new_triggerweek", "new_assigneecontactid",
@@ -73,7 +73,7 @@ internal static class D365CareSchemaCapability
         if (!HasActiveKey(outbox, "new_ak_caredeliveryoutbox", OutboxKey))
             blockers.Add("new_caredeliveryoutbox 未讀回 (new_tenantid,new_eventid) Active 鍵");
         ValidateOriginalGroupRelationship(pastoralNode, blockers);
-        if (!HasActiveKey(task, "new_ak_caretask", TaskKey))
+        if (!HasActiveTaskKey(task))
             blockers.Add("new_caretask 的 new_ak_caretask 欄鍵或 Active 狀態不符");
 
         var operationId = log.Attributes?.SingleOrDefault(attribute => attribute.LogicalName == "new_operationid");
@@ -192,6 +192,10 @@ internal static class D365CareSchemaCapability
     /// <summary>原操作欄與交易入口共用已發布限制，避免空值繞過唯一鍵及重送對帳。</summary>
     internal static bool IsRequiredOperationId(AttributeMetadata? field) =>
         field is StringAttributeMetadata { MaxLength: 36, RequiredLevel.Value: AttributeRequiredLevel.ApplicationRequired };
+
+    /// <summary>依 goodshepherd20 已發布的 SDK 原序查核，結構檢查與交易入口共用相同條件。</summary>
+    internal static bool HasActiveTaskKey(EntityMetadata task) =>
+        HasActiveKey(task, "new_ak_caretask", TaskKey);
 
     /// <summary>鍵名、欄位順序及平台 Active 狀態皆須精確相符候選定義。</summary>
     internal static bool HasActiveKey(EntityMetadata metadata, string name, string[] attributes)

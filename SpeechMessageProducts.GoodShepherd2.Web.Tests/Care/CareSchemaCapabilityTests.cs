@@ -129,8 +129,8 @@ public sealed class CareSchemaCapabilityTests
             string? relationshipMismatch = null, string? outboxMismatch = null)
         {
             var taskKey = missing == "key-order"
-                ? new[] { "new_contactid", "new_reason", "new_tenantid", "new_triggerweek" }
-                : new[] { "new_tenantid", "new_contactid", "new_reason", "new_triggerweek" };
+                ? new[] { "new_tenantid", "new_contactid", "new_reason", "new_triggerweek" }
+                : new[] { "new_contactid", "new_reason", "new_tenantid", "new_triggerweek" };
             var task = Metadata("new_caretask", "new_caretaskid", true,
                 new EntityKeyMetadata
                 {

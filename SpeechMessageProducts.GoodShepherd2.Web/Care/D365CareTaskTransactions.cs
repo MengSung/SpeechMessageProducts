@@ -32,8 +32,6 @@ internal sealed class D365CareTaskTransactions(IDataverseConnectionManager manag
     private const string OperationField = "new_operationid";
     private const string OperationKey = "new_ak_carelog_operation";
 
-    private static readonly string[] TaskKeyFields =
-        ["new_tenantid", "new_contactid", "new_reason", "new_triggerweek"];
     private static readonly string[] OperationKeyFields = [OperationField, "new_tenantid"];
     private static readonly IReadOnlyList<string> CommonBlockers = Array.AsReadOnly(new[]
     {
@@ -120,7 +118,7 @@ internal sealed class D365CareTaskTransactions(IDataverseConnectionManager manag
         ValidateTable(log, CareLogTable, CareLogPrimaryId, blockers);
         ValidateTaskFields(task, blockers);
         ValidateCareLogFields(log, blockers);
-        if (!D365CareSchemaCapability.HasActiveKey(task, "new_ak_caretask", TaskKeyFields))
+        if (!D365CareSchemaCapability.HasActiveTaskKey(task))
             blockers.Add("new_caretask 的 new_ak_caretask 未讀回精確欄序與 Active 狀態。");
         if (!D365CareSchemaCapability.HasActiveKey(log, OperationKey, OperationKeyFields))
             blockers.Add("new_carelog 的 new_ak_carelog_operation 未讀回 (new_operationid,new_tenantid) Active 鍵。");
