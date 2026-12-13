@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "G3-1／G2-3 Published LiveGS2 唯讀重跑已完成，兩組各有一個線 B gate／型別斷言失敗，已通知線 B 修正。G5-1 TwentyChurchesConcurrentTests 4／4、PhaseReadbackFixtureTests 19／19、SchemaChangeOrderBatchTests 23／23、SchemaCliTests 16／16 經安全入口通過。G3-0 LiveGS2 未啟動，政策拒絕建立 ProgramData 協作鎖，已新增要你做與線 A、B 無持鎖通知。繼續 F12 離線證據與 CR-A-011 audit-only 工具故障離線定位。",
+  "nextAction": "G3-1／G2-3 Published LiveGS2 唯讀重跑已完成，兩組各有一個線 B gate／型別斷言失敗，已通知線 B 修正。G5-1 stress 4／4、PhaseReadbackFixtureTests 19／19、SchemaChangeOrderBatchTests 23／23、SchemaCliTests 16／16、M2–M5 安全入口離線彩排 117／117 通過。G3-0 LiveGS2 未啟動，政策拒絕建立 ProgramData 協作鎖，已新增要你做與線 A、B 無持鎖通知。繼續 F12 離線證據及 CR-A-011 audit-only 工具故障定位；M4/M5 權威實機證據仍待。",
   "createdAt": "2026-12-14T00:30:00+08:00",
   "branch": "gs2/lane-c"
 }
