@@ -52,3 +52,11 @@ CR-B-009／010 的 Published 快照 SHA-256 FAA4EBB5C45AD06BCF6FA09CA478C7116611
 2026-12-13 09:22 Asia/Taipei (UTC+08:00)｜G2-3 6506772e4｜關懷結果原操作鍵、同交易 CAS 與日誌、遺失回覆另借租約唯讀對帳，合成 SDK 19／19。Host 仍缺現任授權與撤權同步，CR-B-015 派送帳本及業務實機待驗。外部雙模型審查因供應商額度不足未完成。
 
 C:/ProgramData/SpeechMessage/evidence/gs2/G2-3/result-guard-20261213/execute/tests_net10.0_20261213092015.trx SHA-256 3FF9CAE239DD320835577E3DC728A6B1C5805271BA7274CAC4677C8F0B65F87B
+
+2026-12-13 09:37 Asia/Taipei (UTC+08:00)｜G2-3 f8cbabcf7｜關懷清單接 F8 與現任帶領節點，驗證指派、原小組、任務鍵及改派拒絕。合成 SDK 清單 14／14、交易與租約 23／23，仍缺實機業務交易。外部雙模型審查因供應商額度不足未完成。
+
+【暫定】F8 功能碼 new_caretask，區長限原節點直接上層，牧者限上兩層且為根，另驗現任節點帶領人與本人指派。權限及路徑仍須實機核對。
+
+C:/ProgramData/SpeechMessage/evidence/gs2/G2-3/assigned-20261213/first/tests_net10.0_20261213093341.trx SHA-256 29f744945917cdea1ca47210d627a9d3a8a413256b846835be12c05e2de72aec
+C:/ProgramData/SpeechMessage/evidence/gs2/G2-3/assigned-20261213/leases/tests_net10.0_20261213093530.trx SHA-256 f34aff396e9809bb7faec3be844eefdcaed855deefe2e633e1a357347f80a3e5
+C:/ProgramData/SpeechMessage/evidence/gs2/G2-3/assigned-20261213/path/tests_net10.0_20261213093622.trx SHA-256 ddb1c80eca3178f501444f240787818a708048e0822d0c6711fa34715593d605
