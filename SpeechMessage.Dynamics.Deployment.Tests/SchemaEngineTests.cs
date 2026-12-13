@@ -14,6 +14,7 @@
  * 完整單表讀取以DataContract往返深複製，保留實際新增欄／鍵及雙端關聯；缺省空關聯／權限集合明列為空，
  * 避免用缺少RetrieveEntity或不完整替身遮蔽發布護欄。所有候選僅屬本案，不持有外部資源。
  * 共用變更單另驗新表和雙端查閱的增量、索引 Pending、重算計畫及以已發布欄位核對同輪新查閱稽核，拒絕跨單及回讀失敗。
+ * 部分失敗後用原始計畫另開唯讀驗證，要求新回執逐項區分缺失和已發布，確認零額外寫入與發布。
  * 維護要求：新operation要擴充真SDK參數及往返斷言，未知message一律拒絕；本離線整合不是P1-12實機部署或索引唯一性證據。
  */
 using System;
@@ -260,6 +261,7 @@ public sealed class SchemaEngineTests
     /// <summary>
     /// 用無網路的 SDK 替身注入欄型拒絕或結果未明逾時。已確認拒絕只阻斷失敗欄與鍵，
     /// 其他單仍單次發布並讀回；逾時保留原例外及原單號且立即停止。
+    /// 用隔離目錄重驗相同現場，確認缺欄仍缺、成功欄仍在且兩路都不補寫。
     /// </summary>
     [Theory]
     [InlineData(true)]
@@ -324,6 +326,23 @@ public sealed class SchemaEngineTests
             Assert.Equal(0, source.Publishes);
             Assert.Equal(0, source.WriteCount);
         }
+        var observedWrites = source.WriteCount;
+        var publishedReads = source.PublishedBatchSnapshots;
+        var verification = Directory.CreateDirectory(Path.Combine(directory.Directory, "verify")).FullName;
+        var verifier = new SchemaDeploymentEngine(source, verification, clock, target, catalog);
+        var current = verifier.VerifyChangeOrderBatch(plan, definitions, before, default);
+        Assert.Equal(publishedReads + 1, source.PublishedBatchSnapshots);
+        Assert.Equal(observedWrites, source.WriteCount);
+        Assert.Equal(rejected ? 1 : 0, source.Publishes);
+        Assert.Equal(plan.Operations.Count, current.Items.Count);
+        Assert.All(current.Items, item =>
+        {
+            // 欄位遭拒仍可獨立納入原表的方案根；逾時則所有後續操作均未執行。
+            var published = rejected && (item.ChangeOrderId == "CR-B-014" || item.Kind == "IncludeEntity");
+            Assert.Equal(published ? "Published" : "Missing", item.Status);
+        });
+        Assert.True(File.Exists(Path.Combine(verification, "after-metadata.json")));
+        Assert.True(File.Exists(Path.Combine(verification, "schema-change-order-batch-readback.json")));
         if (rejected) Assert.Same(fault, Assert.Single(reports));
         else Assert.Empty(reports);
         Assert.Contains(System.IO.Directory.GetFiles(directory.Directory, "schema-batch-operation.json", SearchOption.AllDirectories),
@@ -386,6 +405,8 @@ public sealed class SchemaEngineTests
         internal string AuditScenario { get; init; } = "normal";
         /// <summary>只統計已發布查閱讀取，排除工作中的候選，藉此確認補開前後均有正式讀回。</summary>
         internal int PublishedLookupReads { get; private set; }
+        /// <summary>藉由全量請求的模式辨識真正 Published 讀取，確保中斷後驗證未改讀工作草稿。</summary>
+        internal int PublishedBatchSnapshots { get; private set; }
         /// <summary>只計新增查閱欄的稽核補正，其他UpdateAttribute一律拒絕。</summary>
         internal int AuditUpdates { get; private set; }
         /// <summary>模擬舊版本已完成建立但發布後兩個查閱稽核仍false，供持原始before的嚴格接續補正。</summary>
@@ -466,6 +487,7 @@ public sealed class SchemaEngineTests
                 SetResponse(detached, "Privileges", detached.Privileges ?? Array.Empty<SecurityPrivilegeMetadata>());
                 return new RetrieveEntityResponse { Results = { ["EntityMetadata"] = detached } };
             }
+            if (request is RetrieveAllEntitiesRequest { RetrieveAsIfPublished: false }) PublishedBatchSnapshots++;
             if (request is RetrieveAllEntitiesRequest { RetrieveAsIfPublished: false } && MissingPublishedField)
             {
                 var response = (RetrieveAllEntitiesResponse)base.Execute(request);

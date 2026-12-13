@@ -25,3 +25,7 @@ F12 V2 0c42646a0、9b68eb54e，SDK 註冊與逐列讀回合成驗證。安全入
 2026-12-13 00:13 Asia/Taipei (UTC+08:00)｜父 Action 註冊首寫前，同一 SDK 租約重讀核准 ExecutePrivilege 的唯一正式名稱與 ID，對原操作者及原拒絕對照呼叫 RetrieveUserPrivileges。名稱或 ID 不符、分頁不完整、權限撤銷、對照誤授或回覆缺漏皆在第一筆 Create 前拒絕。成功只保存原權限、兩個核定主體、當次比對結果及 UTC 讀回時間，不保存其他角色權限。回執為 f12-execute-privilege.json。這是入口權限檢查，不代表實際子交易的資料列權限、獨立時計或回滾已驗。
 
 安全入口 Release F12Parent 52／52，零失敗、零略過，使用封存 V2 證據。部署專案 4,343 通過、37 略過、0 失敗，文件守門 3,382 檔零失敗。TRX 位於 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/f12-privilege-recheck-20261213/`，定向 SHA-256 `96A1071031DD59D42A1C245F8BCF5A2CC680DAFE2FE73A61A0AB29DA1B39C11C`，全專案 SHA-256 `769B7A844E871175BEA7C52DBBB9149336633FDBACB7AA9F4CD789FAE3CD9E57`。本輪沒有連線、發布或套用。六個實機證據閘門仍待驗。STOP-002 繼續有效。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-13 08:02 Asia/Taipei (UTC+08:00)｜全程前後驗證 LiveGS2 1/1。CR-B-016 因稽核未達及兩個鍵未建立保留缺項，實際情況見 GS2-C-STOP002解除後合批讀回-20261213.md。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-13 08:18 Asia/Taipei (UTC+08:00)｜STOP-002 解除後的原計畫 Published 重驗。安全入口 CLI 41/41、引擎 19/19，含原件竄改與中斷後零寫入。第二批 SDK verify 0、LiveGS2 1/1，保留 apply 退出 1 事件 03267879965c474e946f7c32b6121233 和新讀回。回執 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/batch-resume-20261213/CR-B-004-007-012-013.json，SHA-256 6EAC2265461034B98D19041E1DACE3B9A22B3BD667CB21F125556EFD883AD483。文件檢查 3386 檔零失敗。外部雙模型審查因供應商額度不足未完成。
