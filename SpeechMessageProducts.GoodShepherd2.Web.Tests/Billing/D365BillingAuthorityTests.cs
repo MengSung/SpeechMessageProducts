@@ -1584,7 +1584,7 @@ public sealed class D365BillingAuthorityTests
         {
             RequiredStringField("new_name", 100), RequiredLookupField("new_tenantid", "account"),
             RequiredStringField("new_periodkey", 7), StringField("new_plancode", 32), IntegerField("new_membercount"),
-            IntegerField("new_amount"), StringField("new_currency", 3), RequiredUserLocalDateField("new_dueon"),
+            IntegerField("new_amount"), StringField("new_currency", 3), UserLocalDateField("new_dueon"),
             RequiredStringField("new_timezoneid", 80), RequiredStringField("new_businessversion", 19),
             RequiredBooleanField("new_timelineopened"), UserLocalDateField("new_paidon"),
             ChoiceField("new_periodstatus", 100000000, 100000001, 100000002, 100000003, 100000004, 100000005)
@@ -1612,8 +1612,7 @@ public sealed class D365BillingAuthorityTests
             RequiredChoiceField("new_stage", 100000000, 100000001, 100000002, 100000003, 100000004),
             RequiredUserLocalDateField("new_dueon"),
             RequiredChoiceField("new_status", 100000000, 100000001, 100000002, 100000003),
-            RequiredIntegerField("new_retrycount"), StringField("new_claimoperationid", 36), UserLocalDateField("new_leaseexpireson"),
-            StringField("new_failurecode", 64)
+            RequiredIntegerField("new_retrycount"), StringField("new_claimoperationid", 36), UserLocalDateField("new_leaseexpireson")
         });
         SetMetadata(metadata, nameof(EntityMetadata.Keys), new[]
         {
@@ -1631,9 +1630,9 @@ public sealed class D365BillingAuthorityTests
         {
             RequiredStringField("new_name", 100), RequiredStringField("new_eventid", 36),
             RequiredLookupField("new_tenantid", "account"), RequiredStringField("new_merchantorderno", 40),
-            RequiredChoiceField("new_incidentstatus", 100000000, 100000001, 100000002, 100000003),
-            StringField("new_providerstatus", 64), StringField("new_providercode", 64),
-            StringField("new_providermessage", 256), RequiredBooleanField("new_alertrequested")
+            RequiredChoiceField("new_incidentstatus", 100000000, 100000001, 100000002),
+            StringField("new_providerstatus", 50), StringField("new_providercode", 50),
+            StringField("new_providermessage", 400), RequiredBooleanField("new_alertrequested")
         });
         SetMetadata(metadata, nameof(EntityMetadata.Keys), new[]
         {

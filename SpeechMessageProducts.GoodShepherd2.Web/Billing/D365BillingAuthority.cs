@@ -13,7 +13,7 @@
  * Core 帳期業務版次使用 CR-A-014 新增的 `new_businessversion` String(19) 固定補零十進位字串，與平台 RowVersion CAS 分開保存；
  * 欄位缺失或型別錯誤時，adapter 在付款列查詢前拒絕。
  * 此路徑只有在每次交易都通過 CR-A-014 的 Published metadata／Active key gate 時才可寫入；F4 工作消費／租約續作、
- * 異常收據只在本地暫定 Published shape gate 下提供離線候選，未有 CR-A-014 新鮮已發布讀回；原帳期時區快照仍未完成，故 G4-1 尚未全面接通。
+ * 異常收據依 CR-A-014 三態檢查。已知拒絕需要額外狀態才能保存，缺少時整筆拒絕提交。
  * 本檔另提供本人帳單、虛擬帳號 fail-closed adapter，及暫定 `billing.contacts` Tenant Read F8 保護的唯讀名單。
  * 聯絡人唯讀操作會先以 Published metadata 核對正式帳務聯絡人實體的 Primary ID／Name、UserOwned、Audit、
  * 樂觀並行、必填 Lookup、欄型及 Active key `(new_contactid,new_tenantid)`，再查最多三筆資料。
@@ -56,7 +56,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
     internal const int TimelineJobProcessing = 100000001;
     internal const int TimelineJobCompleted = 100000002;
     internal const int TimelineJobFailed = 100000003;
-    /// <summary>CR-A-014 已有四態中的 Failed 用於停止自動嘗試；重試耗盡細節由暫定 failure code 區分。</summary>
+    /// <summary>CR-A-014 已有四態中的 Failed 用於停止自動嘗試；以持久重試次數與已釋放租約確認耗盡。</summary>
     internal const int TimelineJobRequiresReview = TimelineJobFailed;
     internal const int MaximumTimelineJobAttempts = 8;
     private const int MaximumTimelineClaimsPerBatch = 32;
@@ -244,7 +244,6 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
                     target["new_status"] = new OptionSetValue(TimelineJobRequiresReview);
                     target["new_claimoperationid"] = null;
                     target["new_leaseexpireson"] = null;
-                    target["new_failurecode"] = "retry-limit";
                     updates.Add(CreateTimelineJobCas(target));
                     candidates.Add((row.Id, Guid.Empty, TimelineJobRequiresReview, attempts));
                     continue;
@@ -255,7 +254,6 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
                 target["new_claimoperationid"] = owner.ToString("D");
                 target["new_leaseexpireson"] = until;
                 target["new_retrycount"] = nextAttempts;
-                target["new_failurecode"] = null;
                 updates.Add(CreateTimelineJobCas(target));
                 candidates.Add((row.Id, owner, TimelineJobProcessing, nextAttempts));
             }
@@ -275,7 +273,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
                     throw ContractGap();
                 if (candidate.Status == TimelineJobRequiresReview)
                 {
-                    if (readback.GetAttributeValue<string>("new_failurecode") != "retry-limit" ||
+                    if (readback.GetAttributeValue<int?>("new_retrycount") != candidate.Attempts ||
                         readback.GetAttributeValue<string>("new_claimoperationid") is not null ||
                         readback.GetAttributeValue<DateTime?>("new_leaseexpireson") is not null)
                         throw ContractGap();
@@ -345,7 +343,6 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
             target["new_status"] = new OptionSetValue(TimelineJobCompleted);
             target["new_claimoperationid"] = null;
             target["new_leaseexpireson"] = null;
-            target["new_failurecode"] = null;
             if (service.Execute(new ExecuteTransactionRequest
                 {
                     Requests = new OrganizationRequestCollection { CreateTimelineJobCas(target) },
@@ -386,7 +383,6 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
             target["new_status"] = new OptionSetValue(exhausted ? TimelineJobRequiresReview : TimelineJobProcessing);
             target["new_claimoperationid"] = exhausted ? null : claim.LeaseOwner.ToString("D");
             target["new_leaseexpireson"] = exhausted ? null : nowUtc.UtcDateTime;
-            target["new_failurecode"] = exhausted ? "retry-limit" : safeErrorCode;
             if (service.Execute(new ExecuteTransactionRequest
                 {
                     Requests = new OrganizationRequestCollection { CreateTimelineJobCas(target) },
@@ -396,7 +392,9 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
             var readback = ReadTimelineJob(service, claim.Intent.Id);
             return readback?.GetAttributeValue<OptionSetValue>("new_status")?.Value ==
                 (exhausted ? TimelineJobRequiresReview : TimelineJobProcessing) &&
-                readback.GetAttributeValue<string>("new_failurecode") == (exhausted ? "retry-limit" : safeErrorCode);
+                readback.GetAttributeValue<int?>("new_retrycount") == claim.AttemptCount &&
+                readback.GetAttributeValue<string>("new_claimoperationid") == (exhausted ? null : claim.LeaseOwner.ToString("D")) &&
+                readback.GetAttributeValue<DateTime?>("new_leaseexpireson") == (exhausted ? null : nowUtc.UtcDateTime);
         }, cancellationToken);
         return Task.FromResult(released);
     }
@@ -408,7 +406,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
         {
             ColumnSet = new ColumnSet("new_name", "new_tenantid", "new_billingperiodid", "new_contactid",
                 "new_jobkey", "new_stage", "new_dueon", "new_status", "new_retrycount", "new_claimoperationid",
-                "new_leaseexpireson", "new_failurecode", "new_channelid", "new_bindingversion"),
+                "new_leaseexpireson", "new_channelid", "new_bindingversion"),
             TopCount = topCount
         };
         var duePending = new FilterExpression(LogicalOperator.And);
@@ -441,7 +439,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
         {
             ColumnSet = new ColumnSet("new_name", "new_tenantid", "new_billingperiodid", "new_contactid",
                 "new_jobkey", "new_stage", "new_dueon", "new_status", "new_retrycount", "new_claimoperationid",
-                "new_leaseexpireson", "new_failurecode", "new_channelid", "new_bindingversion"),
+                "new_leaseexpireson", "new_channelid", "new_bindingversion"),
             TopCount = 2
         };
         query.Criteria.AddCondition("new_gs2billingjobid", ConditionOperator.Equal, jobId);
@@ -685,7 +683,7 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
             !HasRequiredString(metadata, "new_name", 100) || !HasRequiredLookup(metadata, "new_tenantid", "account") ||
             !HasRequiredString(metadata, "new_periodkey", 7) || !HasString(metadata, "new_plancode", 32) ||
             !HasInteger(metadata, "new_membercount") || !HasInteger(metadata, "new_amount") ||
-            !HasString(metadata, "new_currency", 3) || !HasRequiredUserLocalDateTime(metadata, "new_dueon") ||
+            !HasString(metadata, "new_currency", 3) || !HasUserLocalDateTime(metadata, "new_dueon") ||
             !HasRequiredString(metadata, "new_timezoneid", 80) || !HasRequiredString(metadata, "new_businessversion", 19) ||
             !HasRequiredBoolean(metadata, "new_timelineopened") ||
             !HasChoice(metadata, "new_periodstatus", 100000000, 100000001, 100000002, 100000003, 100000004, 100000005) ||
@@ -719,7 +717,6 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
                 TimelineJobCompleted, TimelineJobFailed) ||
             !HasRequiredInteger(metadata, "new_retrycount") ||
             !HasGuidString(metadata, "new_claimoperationid", required: false) || !HasUserLocalDateTime(metadata, "new_leaseexpireson") ||
-            !HasString(metadata, "new_failurecode", 64) ||
             !HasLookup(metadata, "new_channelid", "new_linechannel") || !HasString(metadata, "new_bindingversion", 64) ||
             metadata.Keys?.Count(key => key.LogicalName == "new_ak_gs2billingjob_jobkey") != 1 ||
             metadata.Keys?.SingleOrDefault(key => key.LogicalName == "new_ak_gs2billingjob_jobkey") is not
@@ -799,9 +796,9 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
             !HasRequiredString(metadata, "new_name", 100) || !HasGuidString(metadata, "new_eventid", required: true) ||
             !HasRequiredLookup(metadata, "new_tenantid", "account") ||
             !HasRequiredString(metadata, "new_merchantorderno", 40) ||
-            !HasRequiredChoice(metadata, "new_incidentstatus", 100000000, 100000001, 100000002, 100000003) ||
-            !HasString(metadata, "new_providerstatus", 64) || !HasString(metadata, "new_providercode", 64) ||
-            !HasString(metadata, "new_providermessage", 256) || !HasRequiredBoolean(metadata, "new_alertrequested") ||
+            !HasRequiredChoice(metadata, "new_incidentstatus", 100000000, 100000001, 100000002) ||
+            !HasString(metadata, "new_providerstatus", 50) || !HasString(metadata, "new_providercode", 50) ||
+            !HasString(metadata, "new_providermessage", 400) || !HasRequiredBoolean(metadata, "new_alertrequested") ||
             metadata.Keys?.Count(key => key.LogicalName == "new_ak_gs2billingincident_event") != 1 ||
             metadata.Keys?.SingleOrDefault(key => key.LogicalName == "new_ak_gs2billingincident_event") is not
                 { EntityKeyIndexStatus: EntityKeyIndexStatus.Active, KeyAttributes: ["new_eventid"] })
@@ -857,13 +854,12 @@ internal sealed class D365BillingAuthority : IBillingAuthority, IBillingPaidEven
         row.GetAttributeValue<string>("new_providermessage") == incident.Description &&
         row.GetAttributeValue<bool?>("new_alertrequested") == alert;
 
-    /// <summary>只保存 core 已分類的四種非成功帳務診斷，不把付款成功映射成失敗收據。</summary>
+    /// <summary>已發布三態只接受未知、金額幣別不符與查無原單。禁止以其他類型代存已知拒絕。</summary>
     private static int IncidentStatus(BillingPaymentStatus status) => status switch
     {
         BillingPaymentStatus.Unknown => 100000000,
         BillingPaymentStatus.RejectedForMismatch => 100000001,
         BillingPaymentStatus.OrderMissing => 100000002,
-        BillingPaymentStatus.KnownRejected => 100000003,
         _ => throw ContractGap()
     };
     /// <summary>要求以必填 Boolean 保存 D1 開帳狀態，不用缺值或帳期 Choice 推定是否排過工作。</summary>
@@ -1569,7 +1565,7 @@ internal sealed class D365BillingTransaction : IBillingTransaction
     {
         if (incident.Id == Guid.Empty || incident.TenantId != scope.TenantId || !IsOrderNumber(incident.OrderNo) ||
             pendingIncident is not null && (pendingIncident.Value != incident || pendingIncidentAlert != alert) ||
-            incident.Status is BillingPaymentStatus.Paid ||
+            incident.Status is BillingPaymentStatus.Paid || incident.StatusText?.Length > 50 || incident.Code?.Length > 50 ||
             incident.StatusText is not null && !D365BillingAuthority.IsIdentifier(incident.StatusText) ||
             incident.Code is not null && !D365BillingAuthority.IsIdentifier(incident.Code) ||
             incident.Description is not null && !IsSafeIncidentDescription(incident.Description))

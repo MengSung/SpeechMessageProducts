@@ -4,7 +4,7 @@
  * 目的與定位：保護 G4-1 D365 durable F4 job adapter 的 Published gate、有限領取與 RowVersion lease CAS。
  * 主要流程：嚴格 SDK fake 提供固定 goodshepherd20 身分、合成帳期／工作列及當次 Published metadata，
  * 驗證到期 Pending 工作只在單一 ExecuteTransactionRequest 轉成 Processing、寫入隨機 owner／期限並遞增 claim 次數，
- * 逾期 Processing 可由新 owner 接手，且第八次 claim 耗盡時沿 CR-A-014 既有 Failed 四態保存 retry-limit，沒有擴增 Choice。
+ * 逾期 Processing 可由新 owner 接手，且第八次 claim 耗盡時沿 CR-A-014 的 Failed 與次數判定停派，確認租約已清空。
  * 非 D12 工作不能借用欠費／暫停租戶例外；ack 會重新比對持久原工作與 claim scope，阻擋跨教會偽造。
  * 租約 owner 是短命執行 fence，不是使用者／租戶授權。
  * 使用邊界與維護：測試不讀 User Secrets、不連 D365／SQL／F4、不建立付款或訊息；每案持有自己的 service、manager 與 lease。
@@ -140,7 +140,7 @@ public sealed class D365BillingTimelineJobStoreTests
         Assert.Empty(claims);
         Assert.Equal(D365BillingAuthority.TimelineJobRequiresReview,
             job.GetAttributeValue<OptionSetValue>("new_status")?.Value);
-        Assert.Equal("retry-limit", job.GetAttributeValue<string>("new_failurecode"));
+        Assert.False(job.Contains("new_failurecode"));
         Assert.Null(job.GetAttributeValue<string>("new_claimoperationid"));
         Assert.Null(job.GetAttributeValue<DateTime?>("new_leaseexpireson"));
         Assert.Equal(8, job.GetAttributeValue<int>("new_retrycount"));
@@ -339,7 +339,7 @@ public sealed class D365BillingTimelineJobStoreTests
                 RequiredLookup("new_billingperiodid", "new_billingperiod"), Lookup("new_contactid", "contact"),
                 RequiredString("new_jobkey", 128), RequiredChoice("new_stage", 100000000, 100000001, 100000002, 100000003, 100000004),
                 RequiredDate("new_dueon"), RequiredChoice("new_status", 100000000, 100000001, 100000002, 100000003),
-                RequiredInteger("new_retrycount"), String("new_claimoperationid", 36), String("new_failurecode", 64),
+                RequiredInteger("new_retrycount"), String("new_claimoperationid", 36),
                 Lookup("new_channelid", "new_linechannel"), String("new_bindingversion", 64)
             };
             if (!omitLeaseUntil)
@@ -357,7 +357,7 @@ public sealed class D365BillingTimelineJobStoreTests
             {
                 RequiredString("new_name", 100), RequiredLookup("new_tenantid", "account"), RequiredString("new_periodkey", 7),
                 String("new_plancode", 32), Integer("new_membercount"), Integer("new_amount"), String("new_currency", 3),
-                RequiredDate("new_dueon"), RequiredString("new_timezoneid", 80), RequiredString("new_businessversion", 19),
+                UserLocalDate("new_dueon"), RequiredString("new_timezoneid", 80), RequiredString("new_businessversion", 19),
                 RequiredBoolean("new_timelineopened"), Choice("new_periodstatus", 100000000, 100000001, 100000002, 100000003, 100000004, 100000005)
             });
             Set(metadata, nameof(EntityMetadata.Keys), new[] { ActiveKey("new_ak_billingperiod", "new_periodkey", "new_tenantid") });
