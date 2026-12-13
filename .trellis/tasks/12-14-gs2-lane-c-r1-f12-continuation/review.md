@@ -22,3 +22,13 @@
 G3-0 LiveGS2 尚未啟動。必要鎖 `C:\ProgramData\SpeechMessage\locks\test-env-d365.lock` 的建立命令遭執行政策拒絕，沒有取得鎖、建立測試程序、連線或寫入 D365。已通知使用者需開放此目錄寫入，等待期間續做離線工作。
 
 外部雙模型審查因供應商額度不足未完成。本地測試結果不構成雙模型審查通過，也不解除最終審查與第一輪驗收限制。
+
+2026-12-14 07:07 Asia/Taipei (UTC+08:00)
+
+透過共用安全入口執行 G5-1 `TwentyChurchesConcurrentTests` Release 定向測試，4／4 通過、0 失敗、0 略過。有效篩選為 `FullyQualifiedName~TwentyChurchesConcurrentTests` 並排除 02 §4 七類實機分類。TRX SHA-256 `75FA49AB7AC6CA96E8FC379DA692D17A6DFC0AB7B2877A2D52B6420F948EF341`。此為離線合成壓力案例，不代表 L2／L3、測試站權威讀回或同輪清理完成。
+
+同一時段嘗試啟動 G3-0 LiveGS2 前，Codex 執行政策拒絕建立 `C:\ProgramData\SpeechMessage\locks\test-env-d365.lock`，因此沒有啟動測試程序、連線或寫入 D365。已在協作《需要你協助.md》新增「要你做」列，請開放該目錄的鎖檔建立、持有及移除權限。外部雙模型審查因供應商額度不足未完成，狀態仍為未完成。
+
+2026-12-14 07:13 Asia/Taipei (UTC+08:00)
+
+部署專案的 `PhaseReadbackFixtureTests` Release 19／19 通過，TRX SHA-256 `7FFA573591851B1C9935B6BAE0D6E4BA974B4A979C0019B0758C70F28560D4A6`。`SchemaChangeOrderBatchTests` Release 23／23 通過，TRX SHA-256 `0B823DC7FF6D0B93A3EF4D742482537260F314A20F53ED39B7378633C26135ED`。`SchemaCliTests` Release 16／16 通過，TRX SHA-256 `0403A41DA88F7F1034729614ECDB8C0BDED535EB7A0447147058D9BE4FB2A513`。三者經共用安全入口並排除 02 §4 七類實機分類執行，僅證明離線清冊、合批及 CLI 範圍規則，沒有 D365 I/O。線 A、B 已收到線 C 無持鎖且未啟動 D365 測試的通知。
