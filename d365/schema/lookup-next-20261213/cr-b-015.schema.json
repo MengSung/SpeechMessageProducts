@@ -37,6 +37,33 @@
           "maxLength": 36
         },
         {
+          "logicalName": "new_tenantid",
+          "displayName": "教會",
+          "type": "lookup",
+          "phase": 12,
+          "required": true,
+          "target": "account",
+          "cascadeMerge": "Cascade"
+        },
+        {
+          "logicalName": "new_caretaskid",
+          "displayName": "關懷任務",
+          "type": "lookup",
+          "phase": 12,
+          "required": true,
+          "target": "new_caretask",
+          "cascadeMerge": "NoCascade"
+        },
+        {
+          "logicalName": "new_recipientcontactid",
+          "displayName": "收件會友",
+          "type": "lookup",
+          "phase": 12,
+          "required": true,
+          "target": "contact",
+          "cascadeMerge": "Cascade"
+        },
+        {
           "logicalName": "new_channelkey",
           "displayName": "頻道識別",
           "type": "string",
@@ -74,7 +101,12 @@
           ]
         }
       ],
-      "keys": []
+      "keys": [
+        {
+          "logicalName": "new_ak_caredeliveryoutbox",
+          "attributes": ["new_tenantid", "new_eventid"]
+        }
+      ]
     }
   ]
 }
