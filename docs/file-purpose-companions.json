@@ -151,5 +151,10 @@
   "wp-reports/GS2-C-M4-M5-G5-1-離線續作-20261212.md": "記錄 M4 Core／Web、M5 同帳期 D1–D12 與 G5-1 二十教會離線測試結果及未完成的正式 F4/F9／帳務實機條件；離線 TRX 不代表 D365 結構已讀回、Host 交易、付款或彩排已完成。",
   "wp-reports/GS2-C-M2-M5-安全啟動器離線複跑-20261212.md": "保存以共同安全測試啟動器逐一執行的 M2–M5 合成案例清單、TRX 索引及剩餘實機條件。只有本機 LocalDB 與合成依賴，不能代表 D365／T01／銀行／發票平台、同輪資源基線或正式彩排已通過。",
   "d365/schema/cr-b-009.schema.json": "CR-B-009 的 goodshepherd20 add-only 清冊，宣告邀請兌換失敗鎖定資料表、原 Channel 與主體摘要唯一鍵。Schema 供部署工具以變更單白名單重算，只新增、不保存業務嘗試或 LINE 主體原值；Published 欄鍵與權限仍須獨立讀回。",
-  "d365/schema/cr-b-010.schema.json": "CR-B-010 的 goodshepherd20 add-only 清冊，只允許在既有 new_memberinvite 增加 ApplicationRequired 的 new_codeprotected Memo(4000)，保留原實體及邀請碼雜湊 Active key。部署工具以新鮮 Published metadata 驗證差異；清冊不含保護碼資料、連線設定或憑證，計畫不等於部署或讀回。"
+  "d365/schema/cr-b-010.schema.json": "CR-B-010 的 goodshepherd20 add-only 清冊，只允許在既有 new_memberinvite 增加 ApplicationRequired 的 new_codeprotected Memo(4000)，保留原實體及邀請碼雜湊 Active key。部署工具以新鮮 Published metadata 驗證差異；清冊不含保護碼資料、連線設定或憑證，計畫不等於部署或讀回。",
+  "d365/schema/gs2-20261213-fifth/cr-a-010.schema.json": "CR-A-010 第五批 goodshepherd20 只新增子清冊，限兩個新實體的非 Lookup 欄與本批已就緒 Active key，來源單編號、實體、欄位、型別、長度、RequiredLevel 與 key 序列均由此檔界定。非 Lookup 候選不含既有列資料、連線或憑證；相依 Lookup 與 key 另外待 Published Audit／關聯驗證，不能由此檔推定已套用。",
+  "d365/schema/gs2-20261213-fifth/cr-a-015.schema.json": "CR-A-015 第五批 goodshepherd20 只新增子清冊，限五張新 UserOwned Audit=true 實體的非 Lookup 欄位，來源單與逐欄契約由此檔界定。相依 Lookup／key 維持缺席且 fail closed，待 D365 結構及 adapter 契約另批核實；不含業務資料、連線或憑證。",
+  "d365/schema/gs2-20261213-fifth/cr-a-017.schema.json": "CR-A-017 第五批 goodshepherd20 只新增子清冊，限額度 outbox 與營運快照的非 Lookup 欄位；營運快照沿原單指定 OrganizationOwned，其他新表 UserOwned，均依來源單的 Audit／Concurrency／RequiredLevel 契約。相依 Lookup 與 Active key 尚未包含，不含帳務資料或秘密。",
+  "d365/schema/gs2-20261213-fifth/cr-b-011.schema.json": "CR-B-011 第五批 goodshepherd20 只新增子清冊，限經文歷史／收據兩表的非 Lookup 欄，另含唯一原操作識別的 Active key。查閱欄、Contact 歷史鍵、權限及保留清理契約均未包含於本批，需另行 Published 驗證。不含經文業務列、Webhook 事件或秘密。",
+  "d365/schema/gs2-20261213-fifth/cr-b-015.schema.json": "CR-B-015 第五批 goodshepherd20 只新增子清冊，限關懷派送 outbox 新表及非 Lookup 欄。原事件及教會／接收者等查閱欄、Active key 與 F4 權威仍未包含，須待來源單及 adapter gate 核實後另批套用。本檔不含會友資料、推播內容、連線或憑證。"
 }
