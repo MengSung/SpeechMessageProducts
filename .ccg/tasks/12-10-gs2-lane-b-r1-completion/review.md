@@ -60,3 +60,5 @@ C:/ProgramData/SpeechMessage/evidence/gs2/G2-3/result-guard-20261213/execute/tes
 C:/ProgramData/SpeechMessage/evidence/gs2/G2-3/assigned-20261213/first/tests_net10.0_20261213093341.trx SHA-256 29f744945917cdea1ca47210d627a9d3a8a413256b846835be12c05e2de72aec
 C:/ProgramData/SpeechMessage/evidence/gs2/G2-3/assigned-20261213/leases/tests_net10.0_20261213093530.trx SHA-256 f34aff396e9809bb7faec3be844eefdcaed855deefe2e633e1a357347f80a3e5
 C:/ProgramData/SpeechMessage/evidence/gs2/G2-3/assigned-20261213/path/tests_net10.0_20261213093622.trx SHA-256 ddb1c80eca3178f501444f240787818a708048e0822d0c6711fa34715593d605
+
+2026-12-13 09:44 Asia/Taipei (UTC+08:00)｜G2-3 e0810192f｜關懷結果入口依 F8 Update、原任務與現任指派核對，異版及終態唯讀查原日誌，同版交 Core。Release Care 202／202。正式交易撤權同步、F4 派送與業務實機仍待驗。外部雙模型審查因供應商額度不足未完成。 C:/ProgramData/SpeechMessage/evidence/gs2/G2-3/assigned-20261213/full/tests_net10.0_20261213094337.trx SHA-256 94F993EA4692D5A893980C52B5C849484301F356B3D43FC83C0EFC8B1C93DCC3
