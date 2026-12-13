@@ -140,7 +140,7 @@ internal sealed class D365CareTaskTransactions(IDataverseConnectionManager manag
     }
 
     /// <summary>同一教會的原鍵至多一列。多列、未完頁及矛盾意圖皆停止，不取第一筆掩蓋衝突。</summary>
-    private static bool HasMatchingReceipt(IOrganizationService service, D365CareResultCandidate candidate)
+    internal static bool HasMatchingReceipt(IOrganizationService service, D365CareResultCandidate candidate)
     {
         var query = new QueryExpression(CareLogTable)
         {
@@ -362,7 +362,7 @@ internal sealed class D365CareTaskTransactions(IDataverseConnectionManager manag
     }
 
     /// <summary>從已驗的正式層級推導結果操作角色；未知層級一律拒絕。</summary>
-    private static CareWorkerRole GetAssigneeRole(CareTaskSnapshot expected) => expected.Level switch
+    internal static CareWorkerRole GetAssigneeRole(CareTaskSnapshot expected) => expected.Level switch
     {
         CareEscalationLevel.Group => CareWorkerRole.GroupLeader,
         CareEscalationLevel.Area => CareWorkerRole.AreaLeader,

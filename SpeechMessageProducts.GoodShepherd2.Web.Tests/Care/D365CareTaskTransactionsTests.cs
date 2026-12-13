@@ -15,6 +15,7 @@ using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using SpeechMessage.Access;
+using SpeechMessage.Localization;
 using SpeechMessage.Liff.AspNetCore;
 using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.CareTasks;
@@ -269,6 +270,42 @@ public sealed class D365CareTaskTransactionsTests
         Assert.Equal(0, fixture.Writes);
     }
 
+    /// <summary>原任務重送必須唯讀對帳，撤權與版本不符不得送出交易，授權同版才交給 Core 一次。</summary>
+    [Theory]
+    [InlineData("submit")]
+    [InlineData("replay")]
+    [InlineData("stale")]
+    [InlineData("deny")]
+    public async Task AssignedResult_ReconcilesOriginalBeforeWriting(string mode)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var fixture = new Fixture(true);
+        var row = D365CareAssignedReaderTests.CreateRow(new AttendanceScope(Organization, Church), Leader, Group, Guid.NewGuid());
+        var decision = new CareOperationDecision(row.Id, mode is "replay" or "stale" ? 41 : 42,
+            CareResultCode.Contacted, true, Guid.NewGuid());
+        var transactions = new Mock<ICareTaskTransactions>(MockBehavior.Strict);
+        transactions.Setup(value => value.RecordResultAsync(It.IsAny<CareResultWrite>(), cancellation.Token))
+            .Returns<CareResultWrite, CancellationToken>((command, _) =>
+            {
+                Assert.Equal(42, command.Expected.Version);
+                Assert.Equal(decision.OperationId, command.OperationId);
+                Assert.Equal(Leader, command.Actor.ContactId);
+                Assert.Equal(row.Id, command.Expected.Id);
+                return Task.FromResult(CareMutationResult.Applied);
+            });
+        var clock = Mock.Of<IChurchClock>(value => value.UtcNow == Now);
+        var reader = fixture.CreateListReader(mode, cancellation, row, decision, new CareTaskService(clock, transactions.Object));
+        var result = await reader.RecordResultAsync(new LiffActor(Leader, Church, []), decision, cancellation.Token);
+        Assert.Equal(mode switch
+        {
+            "stale" => CareOperationResult.VersionConflict,
+            "deny" => CareOperationResult.Forbidden,
+            _ => CareOperationResult.RecordedOrExisting
+        }, result);
+        Assert.Equal(mode == "submit" ? 1 : 0, transactions.Invocations.Count);
+        Assert.Equal(mode == "deny" ? 1 : mode == "submit" ? 2 : 3, fixture.LeaseDisposals);
+    }
+
     /// <summary>測試 fixture 私有擁有合成 SDK 和單次 lease，未知讀寫一律計數並拒絕。</summary>
     private sealed class Fixture
     {
@@ -389,7 +426,8 @@ public sealed class D365CareTaskTransactionsTests
         private IDataverseConnectionManager Manager { get; }
 
         /// <summary>沿用同一組正式形狀的合成 metadata，限定查詢本人與教會，注入讀回後撤權及取消。</summary>
-        internal D365CareOperations CreateListReader(string mode, CancellationTokenSource cancellation)
+        internal D365CareOperations CreateListReader(string mode, CancellationTokenSource cancellation,
+            Entity? task = null, CareOperationDecision decision = default, CareTaskService? tasks = null)
         {
             service.Setup(value => value.Retrieve("account", Church, It.IsAny<ColumnSet>()))
                 .Returns(new Entity("account", Church)
@@ -403,11 +441,30 @@ public sealed class D365CareTaskTransactionsTests
             {
                 DataRowReads++;
                 var query = Assert.IsType<QueryExpression>(request);
+                if (query.EntityName == "new_carelog")
+                {
+                    Assert.Equal(decision.OperationId.ToString("D"),
+                        query.Criteria.Conditions.Single(c => c.AttributeName == "new_operationid").Values.Single());
+                    if (mode != "replay") return new EntityCollection();
+                    var id = D365CareTransactionCandidates.CreateCareLogId(decision.TaskId, decision.OperationId);
+                    var receipt = new Entity("new_carelog", id)
+                    {
+                        ["new_name"] = $"Gs2Care:v1:{id:D}:0000000000000000041:1",
+                        ["new_operationid"] = decision.OperationId.ToString("D"),
+                        ["new_tenantid"] = new EntityReference("account", Church),
+                        ["new_actorcontactid"] = new EntityReference("contact", Leader),
+                        ["new_caretaskid"] = new EntityReference("new_caretask", decision.TaskId),
+                        ["new_resultcode"] = new OptionSetValue((int)decision.Code),
+                        ["new_loggedon"] = Now.UtcDateTime
+                    };
+                    return new EntityCollection { Entities = { receipt } };
+                }
                 Assert.Equal("new_caretask", query.EntityName);
-                Assert.Equal(21, query.TopCount);
+                Assert.Equal(task == null ? 21 : 2, query.TopCount);
                 Assert.Equal(Church, query.Criteria.Conditions.Single(c => c.AttributeName == "new_tenantid").Values.Single());
                 Assert.Equal(Leader, query.Criteria.Conditions.Single(c => c.AttributeName == "new_assigneecontactid").Values.Single());
                 Assert.All(query.LinkEntities, link => Assert.Equal(JoinOperator.LeftOuter, link.JoinOperator));
+                if (task != null) return new EntityCollection { Entities = { task } };
                 if (mode == "cancel") cancellation.Cancel();
                 return new EntityCollection();
             });
@@ -417,14 +474,14 @@ public sealed class D365CareTaskTransactionsTests
                 .Returns(() => mode == "revoke" && DataRowReads != 0 ? null :
                     new AccessGroupSnapshot(Leader, Church, actor.Product, Group, [new AccessGroupNode(Group, Church, null)]));
             var access = new Mock<IAccessPolicy>(MockBehavior.Strict);
-            access.Setup(value => value.AuthorizeAsync(actor, "new_caretask", AccessOperation.Read,
+            access.Setup(value => value.AuthorizeAsync(actor, "new_caretask", task == null ? AccessOperation.Read : AccessOperation.Update,
                 new DataScope(Church, null, Group), cancellation.Token)).Returns(() =>
             {
                 Assert.Equal(1, LeaseDisposals);
                 return Task.FromResult(new AccessDecision(mode != "deny", ScopeLevel.Group, "test"));
             });
             return new D365CareOperations(Manager, new SchedulingOptions("GoodShepherd2", Organization,
-                "Server=unused;Database=Synthetic;Integrated Security=true;Encrypt=true"), access.Object, groups.Object);
+                "Server=unused;Database=Synthetic;Integrated Security=true;Encrypt=true"), access.Object, groups.Object, tasks);
         }
 
         internal D365CareTaskTransactions Adapter { get; }
