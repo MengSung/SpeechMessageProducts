@@ -3,7 +3,7 @@
 目的與定位：供 G1-7 的 F4 註冊草稿保留流程使用。此處只將到期的草稿標為已過期，
 保留原記錄及關聯供查證。後續不可逆清理由核定的保留規則決定。
 主要功能與流程：確認固定組織及測試教會，以一個 UTC 時點讀取有上限的草稿及審核中批次。
-F4 每十五分鐘以組織鍵處理一批。整批歸屬、狀態、期限及正式主鍵均有效後，才以各列原版本在單一交易標記。
+唯讀盤點只返回已驗批次筆數。F4 每十五分鐘以組織鍵處理一批。整批歸屬、狀態、期限及正式主鍵均有效後，才以各列原版本在單一交易標記。
 使用邊界與維護：只接受 F4 核定組織與可選的伺服器教會範圍，從 Account 核對產品及測試旗標，不從 payload 取得識別。每次只借用一個
 經 WhoAmI 驗證的 SDK 租約，查詢不讀姓名、電話、LINE 身分或內容。同步 SDK 於返回前排空，
 若版本衝突或傳輸結果未明，保留原例外交 F4，下次重新查詢；沒有內部重試、連線或背景程序。
@@ -66,6 +66,30 @@ internal sealed class DraftPurgeJob(IDataverseConnectionManager manager, Guid or
     /// <summary>查詢最早到期的草稿及審核中案件，整批驗證後用原列版本標記。已決定的案件保留其審核結果。</summary>
     private static int MarkExpired(IOrganizationService service, Guid? church, DateTime now, CancellationToken ct)
     {
+        var updates = ReadExpiredBatch(service, church, now, ct);
+        if (updates.Count == 0)
+            return 0;
+
+        ct.ThrowIfCancellationRequested();
+        if (service.Execute(new ExecuteTransactionRequest { Requests = updates, ReturnResponses = false })
+            is not ExecuteTransactionResponse)
+            throw new InvalidOperationException("草稿到期交易缺少確認結果。");
+        return updates.Count;
+    }
+
+    /// <summary>保留盤點只計同一測試教會的到期候選，重用正式批次全部驗證，更新要求留在本次呼叫內。</summary>
+    internal static int CountExpired(IOrganizationService service, Guid church, DateTime now, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (church == Guid.Empty || now.Kind != DateTimeKind.Utc)
+            throw InvalidScope();
+        return ReadExpiredBatch(service, church, now, ct).Count;
+    }
+
+    /// <summary>唯讀取得並驗完整批次。只有排程入口可將已驗條件更新交給 SDK 執行。</summary>
+    private static OrganizationRequestCollection ReadExpiredBatch(IOrganizationService service, Guid? church,
+        DateTime now, CancellationToken ct)
+    {
         if (church is Guid churchId)
         {
             var account = service.Retrieve("account", churchId,
@@ -98,8 +122,6 @@ internal sealed class DraftPurgeJob(IDataverseConnectionManager manager, Guid or
         ct.ThrowIfCancellationRequested();
         if (result is null || result.MoreRecords || result.Entities.Count > MaximumBatch)
             throw InvalidScope();
-        if (result.Entities.Count == 0)
-            return 0;
 
         var ids = new HashSet<Guid>();
         var updates = new OrganizationRequestCollection();
@@ -127,11 +149,7 @@ internal sealed class DraftPurgeJob(IDataverseConnectionManager manager, Guid or
             });
         }
 
-        ct.ThrowIfCancellationRequested();
-        if (service.Execute(new ExecuteTransactionRequest { Requests = updates, ReturnResponses = false })
-            is not ExecuteTransactionResponse)
-            throw new InvalidOperationException("草稿到期交易缺少確認結果。");
-        return updates.Count;
+        return updates;
     }
 
     /// <summary>只取啟用的本產品測試教會。唯一 Account 聯結使每筆草稿只對應一個候選。</summary>
