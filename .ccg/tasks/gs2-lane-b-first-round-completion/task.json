@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "等待線 C 完成 goodshepherd20 CR-B-009／010／014／016 合批並提供 Published 讀回；期間只續作不依賴該讀回的線 B 離線工作。G1-7 為首個待驗包，G3-3 未提交候選等待 CR-B-008 權威條件。最新線 B 提交 412042415 已推送並讀回。",
+  "nextAction": "G1-7 Program.BuildApplication 離線組合補驗已完成，轉查 G1-6 AdminHandoverEndpoints 的註冊、七日單次邀請與 F4／組合驗收；沿目標順序續做，僅用線 C 安全測試入口，不重跑已有通過回執。外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-10T09:53:00Z",
   "branch": "codex/gs2-lane-b-clean",
   "sourceBranch": "gs2/lane-b"
