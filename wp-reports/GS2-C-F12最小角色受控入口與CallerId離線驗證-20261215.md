@@ -53,3 +53,10 @@
 ## 2026-12-15 04:34 Asia/Taipei (UTC+08:00)｜根角色優先回收順序複驗
 
 在共用安全測試入口以 Release 串行重跑 F12MinimalRoleGrant，16／16 通過、零失敗、零略過。TRX 完整路徑為 D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-role-parent-cleanup-final-20261215\tests_net10.0_20261215043359.trx。入口列印的有效篩選排除 02 §4 七類。此為離線回歸，尚未執行 D365 回收。
+
+
+## 2026-12-15 04:40 Asia/Taipei (UTC+08:00)｜F12 失敗角色複本回收與唯讀零殘留讀回
+
+04:38 首次啟動命令因重複 --org 在組織白名單入口拒絕，未建立 SDK 連線，未寫 D365，且未產生所列回執；通知紀錄已更正。04:40 依受限 CLI 正確參數在持有 	est-env-d365.lock 的窗口內執行固定目標 ollback-f12-failed-role，回收三筆已核對的根／子 BU 角色複本，exit=0；隨即執行 inspect-f12-principals 唯讀盤點，exit=0。清理回執 $cleanup，SHA-256 $cleanupHash，狀態 erified-zero-residual、移除 3 筆、oleAndAssignmentReadbackZero=true。唯讀盤點 $inventory，SHA-256 $inventoryHash，確認三個指定帳號各自直接角色數為 0、F12 有效權限數為 0；三個固定 RoleId 均不存在於盤點，所有三個 subject 的 matchingPrivilegeIds 空。共用鎖已釋放，窗口已通知結束。沒有重新指派角色、註冊 Action 或啟用 F12。
+
+外部雙模型審查因供應商額度不足未完成，未標為通過。
