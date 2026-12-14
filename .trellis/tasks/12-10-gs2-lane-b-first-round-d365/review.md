@@ -71,3 +71,9 @@ CR-B-009／010 的 Published 快照 SHA-256 FAA4EBB5C45AD06BCF6FA09CA478C7116611
 - 變更只擴充離線 candidate gate 的固定字串長度檢查，提醒鍵 String(150)、派送鍵 String(128)、發送紀錄鍵 String(100)；沒有連接 D365 或執行業務資料列 I/O。
 - 合成測試逐欄注入長度漂移並確認缺項回報，安全入口 Release 37／37 通過。TRX SHA-256 `A9CD442874D8CEAEC05A4020598B080749B1D52AC19924DC9779B82D4EC27AE1`。
 - 本次本地檢查未發現阻擋；這不是外部雙模型審查，外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-14 07:59 Asia/Taipei (UTC+08:00) G2-3 F4 排程失敗契約
+
+- `CareDetectionSchedule` 合成測試注入 F4 儲存 `IOException`，確認原例外物件傳遞、失敗不被轉成排程成功，恢復後的重試沿用同一教會／週鍵及本文。
+- 安全入口 Release 3／3 通過，TRX SHA-256 `362C115F98FEFC4EB9CA7EA55452F0E57D8663F3855287051BF5E4B996780865`。沒有連 D365 或 F4 SQL。
+- 外部雙模型審查因供應商額度不足未完成，未標記為通過。
