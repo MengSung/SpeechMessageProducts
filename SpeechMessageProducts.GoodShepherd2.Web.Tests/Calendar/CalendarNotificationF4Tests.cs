@@ -2,10 +2,12 @@
 檔案整體說明
 目的與定位：測試 G3-1 的 AddLaneB 日曆 F4 接線及原工作範圍。
 主要流程：為固定與非固定組織建立不啟動的容器，注入單案 scheduler、原工作來源、派送 store 及 gateway。
-檢查雙處理器的註冊及排程鍵；注入跨教會回執時，在任何保留或傳輸前拒絕。
-使用邊界與維護：SDK、SQL、LINE 皆不連線。mock 只活在單一 DI scope，測試結束確定釋放 scope 和容器；
-確認是否註冊與工作不會越界，不冒充發布結構、持久排程觸發或 LINE 傳輸通過。
+檢查雙處理器的註冊及排程鍵；注入跨教會回執、無效原工作本文與原事件查詢 IOException，確認越界、無效本文及未知查詢結果
+都不會觸發持久派送或被誤判為已查無工作。
+使用邊界與維護：SDK、SQL、LINE 皆不連線。mock 只活在單一測試方法或 DI scope，測試結束確定釋放 scope 和容器；
+確認是否註冊與故障隔離，不冒充發布結構、持久排程觸發或 LINE 傳輸通過。
 */
+using System.IO;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
@@ -91,6 +93,55 @@ public sealed class CalendarNotificationF4Tests
             dispatch, new CancellationNotice(clock, dispatch));
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => handler.ExecuteAsync(scope, JsonSerializer.Serialize(workId), default));
+        store.VerifyNoOtherCalls();
+        gateway.VerifyNoOtherCalls();
+    }
+
+    /// <summary>空白本文或空 GUID 在查詢來源前拒絕，保護 F4 不把無效識別轉成查無或派送。</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("\"00000000-0000-0000-0000-000000000000\"")]
+    public async Task ExecuteAsync_RejectsInvalidOriginalWorkBeforeSourceLookup(string payload)
+    {
+        var source = new Mock<ICalendarNotificationWorkSource>(MockBehavior.Strict);
+        var clock = new ChurchClock();
+        var store = new Mock<IReminderDeliveryStore>(MockBehavior.Strict);
+        var gateway = new Mock<IReminderDeliveryGateway>(MockBehavior.Strict);
+        var dispatch = new ReminderDispatchJob(clock, store.Object, gateway.Object);
+        var handler = new CalendarNotificationJob(CalendarNotificationKind.Reminder, source.Object,
+            dispatch, new CancellationNotice(clock, dispatch));
+        var scope = new JobScope("GoodShepherd2", Organization, Guid.NewGuid());
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => handler.ExecuteAsync(scope, payload, default));
+
+        source.VerifyNoOtherCalls();
+        store.VerifyNoOtherCalls();
+        gateway.VerifyNoOtherCalls();
+    }
+
+    /// <summary>原工作讀取故障須原樣傳遞，不能轉為權威查無或進入提醒保留與傳輸。</summary>
+    [Fact]
+    public async Task ExecuteAsync_PreservesOriginalSourceFailureWithoutDispatch()
+    {
+        var scope = new JobScope("GoodShepherd2", Organization, Guid.NewGuid());
+        var workId = Guid.NewGuid();
+        var fault = new IOException("Synthetic calendar source failure.");
+        var source = new Mock<ICalendarNotificationWorkSource>(MockBehavior.Strict);
+        source.Setup(owner => owner.ReadReminderAsync(scope, workId, It.IsAny<CancellationToken>()))
+            .Returns(new ValueTask<CalendarReminderWork?>(Task.FromException<CalendarReminderWork?>(fault)));
+        var clock = new ChurchClock();
+        var store = new Mock<IReminderDeliveryStore>(MockBehavior.Strict);
+        var gateway = new Mock<IReminderDeliveryGateway>(MockBehavior.Strict);
+        var dispatch = new ReminderDispatchJob(clock, store.Object, gateway.Object);
+        var handler = new CalendarNotificationJob(CalendarNotificationKind.Reminder, source.Object,
+            dispatch, new CancellationNotice(clock, dispatch));
+
+        var thrown = await Assert.ThrowsAsync<IOException>(() =>
+            handler.ExecuteAsync(scope, JsonSerializer.Serialize(workId), default));
+
+        Assert.Same(fault, thrown);
+        source.Verify(owner => owner.ReadReminderAsync(scope, workId, It.IsAny<CancellationToken>()), Times.Once);
+        source.VerifyNoOtherCalls();
         store.VerifyNoOtherCalls();
         gateway.VerifyNoOtherCalls();
     }
