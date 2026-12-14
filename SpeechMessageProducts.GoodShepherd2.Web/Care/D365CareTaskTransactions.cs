@@ -1,5 +1,6 @@
 /*
 檔案整體說明
+任務、派送與日誌共用純值組裝方法，正式寫入與實機欄位讀回沿用相同的穩定識別與型別。
 派送列使用 CR-B-015 局部選項，原任務仍以整數保存層級，兩者共用同一業務層級。
 目的與定位：G2-3 Care D365 原子交易介接邊界，依 CR-B-012、CR-B-015 檢查固定 goodshepherd20 的已發布任務與紀錄結構。
 主要功能與流程：四個 ICareTaskTransactions 操作先核對指令範圍與固定部署，再以 Host 借用的單一 Dataverse lease
@@ -48,6 +49,56 @@ internal sealed class D365CareTaskTransactions(IDataverseConnectionManager manag
     private readonly IDataverseConnectionManager manager = manager ?? throw new ArgumentNullException(nameof(manager));
     private readonly Guid organizationId = ValidateDeployment(deployment);
 
+    /// <summary>由同一原事件產生任務與派送列。只建立當次交易的值，提交者仍須在同一交易套用授權條件。</summary>
+    internal static (CreateRequest TaskRow, CreateRequest Intent) CreateRows(D365CareCreateCandidate candidate)
+    {
+        var command = candidate.Command;
+        var delivery = command.Delivery;
+        var task = new Entity(TaskTable, delivery.TaskId)
+        {
+            ["new_name"] = delivery.TaskId.ToString("D"),
+            ["new_tenantid"] = new EntityReference("account", command.Key.Scope.ChurchId),
+            ["new_contactid"] = new EntityReference("contact", command.Key.ContactId),
+            ["new_originalgroupid"] = new EntityReference("new_pastoralnode", candidate.OriginalPastoralNodeId),
+            ["new_assigneecontactid"] = new EntityReference("contact", delivery.Recipient.ContactId),
+            ["new_reason"] = new OptionSetValue((int)command.Key.Reason),
+            ["new_triggerweek"] = command.Key.GetStorageWeek(),
+            ["new_dueon"] = command.DueAtUtc.UtcDateTime,
+            ["new_taskstatus"] = new OptionSetValue((int)CareTaskStatus.Pending),
+            ["new_escalationlevel"] = (int)delivery.Level
+        };
+        var intent = new Entity(D365CareTransactionCandidates.OutboxTable,
+            D365CareTransactionCandidates.CreateOutboxId(command.Key.Scope, delivery.Id))
+        {
+            ["new_name"] = $"Gs2CareDelivery:{delivery.Id:N}",
+            ["new_tenantid"] = new EntityReference("account", command.Key.Scope.ChurchId),
+            ["new_eventid"] = delivery.Id.ToString("D"),
+            ["new_caretaskid"] = task.ToEntityReference(),
+            ["new_recipientcontactid"] = new EntityReference("contact", delivery.Recipient.ContactId),
+            ["new_channelkey"] = candidate.ChannelKey,
+            ["new_liffid"] = candidate.LiffId,
+            ["new_level"] = new OptionSetValue(CareDeliveryLevel.Encode(delivery.Level))
+        };
+        return (new CreateRequest { Target = task }, new CreateRequest { Target = intent });
+    }
+
+    /// <summary>以原操作鍵與正式任務範圍產生結果日誌，寫入須與原任務版次檢查同成同敗。</summary>
+    internal static CreateRequest CreateLogRow(CareResultWrite command)
+    {
+        var expected = command.Expected;
+        var log = new Entity(CareLogTable, command.LogId)
+        {
+            ["new_name"] = D365CareTransactionCandidates.CareLogName(command),
+            ["new_tenantid"] = new EntityReference("account", expected.Key.Scope.ChurchId),
+            ["new_caretaskid"] = new EntityReference(TaskTable, expected.Id),
+            ["new_actorcontactid"] = new EntityReference("contact", command.Actor.ContactId),
+            ["new_operationid"] = command.OperationId.ToString("D"),
+            ["new_resultcode"] = new OptionSetValue((int)command.Code),
+            ["new_loggedon"] = command.NowUtc.UtcDateTime
+        };
+        return new CreateRequest { Target = log };
+    }
+
     /// <summary>固定部署只能指向好牧人產品及核定的 goodshepherd20 組織。</summary>
     internal static Guid GoodsShepherd20Organization => D365CareSchemaCapability.GoodsShepherd20Organization;
 
@@ -77,35 +128,10 @@ internal sealed class D365CareTaskTransactions(IDataverseConnectionManager manag
             if (original != null && original != candidate)
                 throw new InvalidOperationException("原關懷操作的路由或來源版本已變更。");
 
-            var task = new Entity(TaskTable, delivery.TaskId)
-            {
-                ["new_name"] = delivery.TaskId.ToString("D"),
-                ["new_tenantid"] = new EntityReference("account", command.Key.Scope.ChurchId),
-                ["new_contactid"] = new EntityReference("contact", command.Key.ContactId),
-                ["new_originalgroupid"] = new EntityReference("new_pastoralnode", candidate.OriginalPastoralNodeId),
-                ["new_assigneecontactid"] = new EntityReference("contact", delivery.Recipient.ContactId),
-                ["new_reason"] = new OptionSetValue((int)command.Key.Reason),
-                ["new_triggerweek"] = command.Key.GetStorageWeek(),
-                ["new_dueon"] = command.DueAtUtc.UtcDateTime,
-                ["new_taskstatus"] = new OptionSetValue((int)CareTaskStatus.Pending),
-                ["new_escalationlevel"] = (int)delivery.Level
-            };
-            var intent = new Entity(D365CareTransactionCandidates.OutboxTable,
-                D365CareTransactionCandidates.CreateOutboxId(command.Key.Scope, delivery.Id))
-            {
-                ["new_name"] = $"Gs2CareDelivery:{delivery.Id:N}",
-                ["new_tenantid"] = new EntityReference("account", command.Key.Scope.ChurchId),
-                ["new_eventid"] = delivery.Id.ToString("D"),
-                ["new_caretaskid"] = task.ToEntityReference(),
-                ["new_recipientcontactid"] = new EntityReference("contact", delivery.Recipient.ContactId),
-                ["new_channelkey"] = candidate.ChannelKey,
-                ["new_liffid"] = candidate.LiffId,
-                ["new_level"] = new OptionSetValue(CareDeliveryLevel.Encode(delivery.Level))
-            };
-            var transaction = D365CareTransactionCandidates.BuildCreate(candidate, authority.Fences,
-                new CreateRequest { Target = task }, new CreateRequest { Target = intent });
-            var hasTask = MatchesCreatedRow(service, task, "new_tenantid", "new_contactid", "new_reason", "new_triggerweek");
-            var hasEvent = MatchesCreatedRow(service, intent, "new_tenantid", "new_eventid");
+            var (task, intent) = CreateRows(candidate);
+            var transaction = D365CareTransactionCandidates.BuildCreate(candidate, authority.Fences, task, intent);
+            var hasTask = MatchesCreatedRow(service, task.Target, "new_tenantid", "new_contactid", "new_reason", "new_triggerweek");
+            var hasEvent = MatchesCreatedRow(service, intent.Target, "new_tenantid", "new_eventid");
             if (hasTask != hasEvent)
                 throw new InvalidOperationException("原關懷任務與投遞意圖未成對。");
             if (hasTask) return CareMutationResult.AlreadyApplied;
@@ -225,21 +251,19 @@ internal sealed class D365CareTaskTransactions(IDataverseConnectionManager manag
                 ["new_resultcode"] = new OptionSetValue((int)command.Code)
             }
         };
-        var log = new Entity(CareLogTable, command.LogId)
-        {
-            ["new_name"] = D365CareTransactionCandidates.CareLogName(command),
-            ["new_tenantid"] = new EntityReference("account", expected.Key.Scope.ChurchId),
-            ["new_caretaskid"] = new EntityReference(TaskTable, expected.Id),
-            ["new_actorcontactid"] = new EntityReference("contact", command.Actor.ContactId),
-            ["new_operationid"] = command.OperationId.ToString("D"),
-            ["new_resultcode"] = new OptionSetValue((int)command.Code),
-            ["new_loggedon"] = command.NowUtc.UtcDateTime
-        };
-        return D365CareTransactionCandidates.BuildRecordResult(candidate, fences, update, new CreateRequest { Target = log });
+        var log = CreateLogRow(command);
+        return D365CareTransactionCandidates.BuildRecordResult(candidate, fences, update, log);
     }
 
     /// <summary>同一教會的原鍵至多一列。多列、未完頁及矛盾意圖皆停止，不取第一筆掩蓋衝突。</summary>
     internal static bool HasMatchingReceipt(IOrganizationService service, D365CareResultCandidate candidate)
+    {
+        var rows = service.RetrieveMultiple(ReceiptQuery(candidate));
+        return MatchesReceipt(candidate, rows);
+    }
+
+    /// <summary>只依同一教會與原操作鍵讀回日誌。保留第二筆以辨識資料衝突。</summary>
+    internal static QueryExpression ReceiptQuery(D365CareResultCandidate candidate)
     {
         var query = new QueryExpression(CareLogTable)
         {
@@ -249,7 +273,12 @@ internal sealed class D365CareTaskTransactions(IDataverseConnectionManager manag
         };
         query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, candidate.Command.Expected.Key.Scope.ChurchId);
         query.Criteria.AddCondition(OperationField, ConditionOperator.Equal, candidate.OperationId.ToString("D"));
-        var rows = service.RetrieveMultiple(query);
+        return query;
+    }
+
+    /// <summary>在資料發布前核對原操作唯一性與所有日誌欄位，重送只能認領原案。</summary>
+    internal static bool MatchesReceipt(D365CareResultCandidate candidate, EntityCollection rows)
+    {
         if (rows.MoreRecords || rows.Entities.Count > 1 ||
             rows.Entities.Count == 1 && D365CareTransactionCandidates.ClassifyReplay(candidate, rows.Entities[0]) !=
                 D365CareReplayClassification.AlreadyApplied)
