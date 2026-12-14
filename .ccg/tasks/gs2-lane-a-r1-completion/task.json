@@ -1,5 +1,5 @@
 {
-  "nextAction": "G4-2 續做同交易占用及排程、維護結果、保留、清理及換版。CR-A-020／021 排入下批，線 A 4fd8211ae、bd09038a4 已推未整合。G3-4 缺事件選項及 750／751 回執。G4-4 缺平台核定配對。外部雙模型審查因供應商額度不足未完成。",
+  "nextAction": "G3-4 750／751 自有表已驗。G4-2 續驗維護占用、終態、保留、清理及換版。G4-4 需平台配對。外部雙模型審查因供應商額度不足未完成。",
   "title": "好牧人 2.0 線 A 第一輪功能與驗收補齊",
   "id": "gs2-lane-a-r1-completion",
   "status": "in_progress",
@@ -7,6 +7,6 @@
   "risk": "high",
   "currentPhase": "implementation",
   "domain": "backend",
-  "branch": "codex/gs2-a-g15-readback-1214",
+  "branch": "codex/gs2-a-annual-1214",
   "createdAt": "2026-12-08T04:07:31Z"
 }
