@@ -85,3 +85,10 @@ CR-B-009／010 的 Published 快照 SHA-256 FAA4EBB5C45AD06BCF6FA09CA478C7116611
 - G2-2 修正提交 `7ebbfe73ad48d9863928c5c0ffa6fae9e6c4ec3f`。Weekly 安全入口 Release 113／113 通過；LiveGS2 主案例正式週報讀回 1 筆、並行兩次同結果、快照與本輪 pastoralnode／List fixtures 精確清理零殘留；失敗意圖冪等對帳 ReadbackOnly 1／1 通過。
 - TRX 與 receipt 完整路徑及 SHA-256 已記於 `wp-reports/GS2-G2-2-週報統計.md` 和 `實作進度資料-線B.js`。
 - 本地覆核確認日期只依 UTC 值轉台北曆日、拒絕 Local Kind、前置 fixtures 以同一 ExecuteTransaction 產生並按本輪主鍵／RowVersion 清理。外部雙模型審查因供應商額度不足未完成，沒有標記為通過。
+
+## 2026-12-14 12:02 Asia/Taipei (UTC+08:00) G3-1 F4 離線故障測試本地審查
+
+- 新增測試只使用嚴格 Moq 與固定 goodshepherd20 產品 scope，不建立 D365 lease，也不呼叫 SQL、LINE 或 F4 持久 scheduler。
+- 無效原工作本文在 source lookup 前拒絕；來源 `IOException` 以同一例外物件傳回呼叫端。兩案均確認 reminder store 與 gateway 零呼叫，未將未知來源結果轉為空集合。
+- 安全入口 Release 7／7 通過，TRX `C:/ProgramData/SpeechMessage/evidence/gs2/G3-1/calendar-f4-fault-20261214-1209/tests_net10.0_20261214121015.trx`，SHA-256 `69881381123D022E087DEE2B63E64EF99E65258AA6C18960303F548615D05B81`。`check_file_documentation.py` 3,423／0，`git diff --check` 通過，C# 位元組契約通過。
+- 未發現本次 diff 的本地阻擋項。外部雙模型審查因供應商額度不足未完成，維持未完成狀態。

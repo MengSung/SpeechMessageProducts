@@ -71,3 +71,11 @@
 - 保全既有未提交的 `D365ServiceDefaultsStore`、AddLaneB 註冊及測試候選，補上成功初始化、86 個 Create 同一交易、原鍵重播零新增、提交後回覆遺失只讀對帳等合成 SDK 驗收。
 - 安全測試入口 Release 定向 9／9 通過，TRX SHA-256 `235FAB0DFAADBD51D28598A65EFB954D6E3E882C59B9DACBB0FF668562B590EC`，位於 `C:/ProgramData/SpeechMessage/evidence/gs2/G3-3/lane-b-current/service-defaults/tests_net10.0_20261213073844.trx`。
 - 文件守門 3,405／0、C# UTF-8 無 BOM／CRLF／檔尾 CRLF 與 `git diff --check` 通過。合成結果不等同 goodshepherd20 資料寫入或 Published 讀回；測試站 LiveGS2 待線 C 完成本輪 goodshepherd20 合批並釋放組織鎖後續驗。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-14 12:02 Asia/Taipei (UTC+08:00) G3-1 F4 故障邊界續作
+
+- `CalendarNotificationF4Tests` 新增空白／空 GUID 原工作本文拒絕，以及來源查詢 `IOException` 原例外同一物件傳遞的組合回歸。兩種失敗均斷言提醒 store／gateway 不會被越界呼叫。
+- 安全入口 Release 定向 7／7 通過。TRX `C:/ProgramData/SpeechMessage/evidence/gs2/G3-1/calendar-f4-fault-20261214-1209/tests_net10.0_20261214121015.trx`，SHA-256 `69881381123D022E087DEE2B63E64EF99E65258AA6C18960303F548615D05B81`。工作包報告已校正 String(36)／String(19) 契約，並更新 writer、Published 讀回與 F4 註冊的真實狀態。
+- 文件守門 3,423／0、`git diff --check` 通過、C# UTF-8 無 BOM／CRLF／檔尾 CRLF。沒有 D365／SQL／LINE 連線或資料列 I/O。
+- 線 C 於 12:02 前尚未交付 LiveGS2 寫入窗口結束通知。G3-1 自有列因缺正式同交易 fence 仍 fail closed；接續做 G3-3 可安全離線工作，窗口明確結束後再執行已備妥的自有表 LiveGS2。
+- 外部雙模型審查因供應商額度不足未完成，未標為通過。
