@@ -92,3 +92,10 @@ CR-B-009／010 的 Published 快照 SHA-256 FAA4EBB5C45AD06BCF6FA09CA478C7116611
 - 無效原工作本文在 source lookup 前拒絕；來源 `IOException` 以同一例外物件傳回呼叫端。兩案均確認 reminder store 與 gateway 零呼叫，未將未知來源結果轉為空集合。
 - 安全入口 Release 7／7 通過，TRX `C:/ProgramData/SpeechMessage/evidence/gs2/G3-1/calendar-f4-fault-20261214-1209/tests_net10.0_20261214121015.trx`，SHA-256 `69881381123D022E087DEE2B63E64EF99E65258AA6C18960303F548615D05B81`。`check_file_documentation.py` 3,423／0，`git diff --check` 通過，C# 位元組契約通過。
 - 未發現本次 diff 的本地阻擋項。外部雙模型審查因供應商額度不足未完成，維持未完成狀態。
+
+## 2026-12-14 12:26 Asia/Taipei (UTC+08:00) G3-3 LiveGS2 驗收覆核
+
+- 最新 Published 匯出 SHA-256 `9E9D91023C6C77D85B0607942CE92A0F561CDEC10488A42277F0D5A90C32BC55` 中，`new_servicerole`、`new_conflictgroup`、`new_conflictmember` 的三把 Active key、欄型、RequiredLevel、Lookup target、Audit=true 及 RowVersion 與目前 seed adapter gate 相符。
+- 首次失敗出自測試的 `new_isactive` 斷言與正式 seed 不同。失敗後 intent 保留；後續安全重跑沿 g201／同一隨機前綴及 RowVersion 精確清理 61／5／20 列，讀回 0 殘留，再執行新一輪 1／1 通過。
+- 成功 TRX `C:/ProgramData/SpeechMessage/evidence/gs2/G3-3/service-defaults-live-20261214-1223/tests_net10.0_20261214122416.trx` SHA-256 `3E96E5CAAD9B80A8BA1A299C6CB7BCF7339BBA5180F2E1F4108E279B77448E10`。成功 run 的 cleanup JSON `C:/ProgramData/SpeechMessage/evidence/gs2/G3-3/service-defaults-live-61e89f9d18fe4df4947da25908966552/cleanup-readback.json` SHA-256 `D2C01E1C88C243DB0EC990544CACD114FCCE5DBDD81193255ABF9DACC670DE73`。
+- 目前僅三張種子表完成自有列閉環，其他 G3-3 表及交易／排程 Host 路徑仍須續作；未變更整包狀態。外部雙模型審查因供應商額度不足未完成。

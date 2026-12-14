@@ -79,3 +79,10 @@
 - 文件守門 3,423／0、`git diff --check` 通過、C# UTF-8 無 BOM／CRLF／檔尾 CRLF。沒有 D365／SQL／LINE 連線或資料列 I/O。
 - 線 C 於 12:02 前尚未交付 LiveGS2 寫入窗口結束通知。G3-1 自有列因缺正式同交易 fence 仍 fail closed；接續做 G3-3 可安全離線工作，窗口明確結束後再執行已備妥的自有表 LiveGS2。
 - 外部雙模型審查因供應商額度不足未完成，未標為通過。
+
+## 2026-12-14 12:26 Asia/Taipei (UTC+08:00) G3-3 自有 seed 表 LiveGS2
+
+- 線 C 12:14 釋放 D365 操作鎖後，先核對本批 Published snapshot `D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-c/artifacts/d365/goodshepherd20/20261214-041059-1525989-6672a945c6724adba360de4a8b9954af/after-metadata.json`，SHA-256 `9E9D91023C6C77D85B0607942CE92A0F561CDEC10488A42277F0D5A90C32BC55`。三張種子表的鍵欄序、型別、Lookup、Audit、RowVersion 與 AddLaneB gate 相符。
+- 首次 LiveGS2 讀回失敗後保留 intent。定位為測試錯把所有角色 `new_isactive` 都期待為停用；原資料層按正式 seed 寫入。下一次安全入口先按 F12、隨機前綴、預期列數及 RowVersion 清掉原 intent，61／5／20 列全部讀回零殘留。
+- 修正 LiveGS2 斷言依各 seed `DefaultEnabled` 讀回後，正式 adapter 並行建立及重播讀回 61 個職分、5 個互斥群組、20 個關聯，RowVersion 精確清理殘留 0。TRX `C:/ProgramData/SpeechMessage/evidence/gs2/G3-3/service-defaults-live-20261214-1223/tests_net10.0_20261214122416.trx`，SHA-256 `3E96E5CAAD9B80A8BA1A299C6CB7BCF7339BBA5180F2E1F4108E279B77448E10`。精確清理回執 `C:/ProgramData/SpeechMessage/evidence/gs2/G3-3/service-defaults-live-61e89f9d18fe4df4947da25908966552/cleanup-readback.json`，SHA-256 `D2C01E1C88C243DB0EC990544CACD114FCCE5DBDD81193255ABF9DACC670DE73`。
+- 此回執只覆蓋 `new_servicerole`、`new_conflictgroup`、`new_conflictmember`，G3-3 其他自有資料表及 CR-B-008 同交易權威尚未完成，沒有改整包進度狀態。外部雙模型審查因供應商額度不足未完成。

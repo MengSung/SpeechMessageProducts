@@ -351,7 +351,8 @@ public sealed class D365ServiceDefaultsStoreLiveTests(ITestOutputHelper output)
                 row.GetAttributeValue<string>("new_aliases") != JsonSerializer.Serialize(seed.Aliases) ||
                 row.GetAttributeValue<int?>("new_requiredcount") != seed.MinimumCount ||
                 row.GetAttributeValue<int?>("new_sortorder") != index + 1 ||
-                row.GetAttributeValue<OptionSetValue>("new_isactive")?.Value != 100000000 ||
+                row.GetAttributeValue<OptionSetValue>("new_isactive")?.Value !=
+                    (seed.DefaultEnabled ? 100000001 : 100000000) ||
                 row.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0 ||
                 !HasValidRowVersion(row) || !map.TryAdd(seed.Code, row.Id))
                 throw new InvalidOperationException("G3-3 職分主鍵、教會或欄值與本輪 seed 不符。");
