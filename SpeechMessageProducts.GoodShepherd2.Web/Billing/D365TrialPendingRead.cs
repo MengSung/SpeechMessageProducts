@@ -34,7 +34,7 @@ internal sealed partial class D365TrialLifecycleStore
 
     /// <summary>只有處理同一原占用的回覆能取得已保存的終態。對帳與一般讀取一律不再交出已完成的占用。</summary>
     private static TrialRows? ReadOriginalClaim(IOrganizationService sdk, LifecycleScope scope,
-        Guid trialId, TrialMaintenanceClaim? expected, out TrialLifecycleOutcome? terminal, CancellationToken ct)
+        Guid trialId, TrialMaintenanceClaim? expected, out TrialLifecycleOutcome? terminal, CancellationToken ct, Action<Entity, long>? onVacant = null)
     {
         terminal = null;
         if (trialId != scope.TenantId) throw new D365TrialLifecycleContractException();
@@ -59,7 +59,11 @@ internal sealed partial class D365TrialLifecycleStore
         query.Criteria.AddCondition("new_generation", ConditionOperator.Equal, version);
         var rows = sdk.RetrieveMultiple(query);
         ct.ThrowIfCancellationRequested();
-        if (rows is { MoreRecords: false, Entities.Count: 0 }) return null;
+        if (rows is { MoreRecords: false, Entities.Count: 0 })
+        {
+            onVacant?.Invoke(account, generation);
+            return null;
+        }
         if (rows is not { MoreRecords: false, Entities.Count: 1 } ||
             rows.Entities[0] is not { LogicalName: TrialClaim } claim ||
             !Guid.TryParseExact(claim.GetAttributeValue<string>("new_operationid"), "D", out var operation) ||
@@ -96,6 +100,19 @@ internal sealed partial class D365TrialLifecycleStore
         if (expiry <= claimed || (action == TrialMaintenanceAction.Capture && claimed < end))
             throw new D365TrialLifecycleContractException();
 
+        var (snapshot, slot, intent) = ReadTrialBinding(sdk, scope, account, link, generation, end, ct);
+        VerifyReadVersions(sdk, ct, account, slot, claim, intent);
+        return new TrialRows(new TrialMaintenanceClaim(snapshot, claim.Id, action)
+            { Generation = generation, OperationId = operation, Fence = fence, LeaseExpiresAtUtc = expiry }, account, slot, intent, claim);
+    }
+
+
+    /// <summary>首次領件與重播共用同一個原始商戶、名額及已綁卡意圖的檢查，不採用目前組態代填。</summary>
+    private static (TrialLifecycleSnapshot Trial, Entity Slot, Entity Intent) ReadTrialBinding(IOrganizationService sdk,
+        LifecycleScope scope, Entity account, EntityReference link, long generation, DateTimeOffset end, CancellationToken ct)
+    {
+        var trialId = scope.TenantId;
+        string version = generation.ToString("D19", CultureInfo.InvariantCulture);
         var slot = sdk.Retrieve("new_channelslot", link.Id, new ColumnSet("new_tenant", "new_channel", "new_slotstatus", "versionnumber"));
         ct.ThrowIfCancellationRequested();
         if (slot.LogicalName != "new_channelslot" || slot.Id != link.Id || !Links(slot, "new_tenant", "account", trialId) ||
@@ -127,8 +144,17 @@ internal sealed partial class D365TrialLifecycleStore
             !Guid.TryParseExact(intent.GetAttributeValue<string>(OriginalProfile), "D", out var profile) || profile == Guid.Empty)
             throw new D365TrialLifecycleContractException();
 
+        var snapshot = new TrialLifecycleSnapshot(scope, trialId, slot.Id, channel.Id, intent.Id.ToString("N"), 1m,
+            ActivationService.Currency, end, null, account.RowVersion, TrialLifecycleState.MaintenancePending)
+            { Generation = generation, PaymentProfileId = profile };
+        return (snapshot, slot, intent);
+    }
+
+    /// <summary>兩輪讀取的版本須有共同有效區間。寫入仍以交易內的逐列版本檢查為準。</summary>
+    private static void VerifyReadVersions(IOrganizationService sdk, CancellationToken ct, params Entity[] rows)
+    {
         // 兩輪讀取必須存在版本一致的交集。此確認只供查詢原單，寫入時仍需在交易中重新做 CAS。
-        foreach (var row in new[] { account, slot, claim, intent })
+        foreach (var row in rows)
         {
             ct.ThrowIfCancellationRequested();
             var latest = sdk.Retrieve(row.LogicalName, row.Id, new ColumnSet("versionnumber"));
@@ -137,11 +163,6 @@ internal sealed partial class D365TrialLifecycleStore
                 throw new D365TrialLifecycleContractException();
         }
         ct.ThrowIfCancellationRequested();
-        var snapshot = new TrialLifecycleSnapshot(scope, trialId, slot.Id, channel.Id, intent.Id.ToString("N"), 1m,
-            ActivationService.Currency, end, null, account.RowVersion, TrialLifecycleState.MaintenancePending)
-            { Generation = generation, PaymentProfileId = profile };
-        return new TrialRows(new TrialMaintenanceClaim(snapshot, claim.Id, action)
-            { Generation = generation, OperationId = operation, Fence = fence, LeaseExpiresAtUtc = expiry }, account, slot, intent, claim);
     }
 
     /// <summary>

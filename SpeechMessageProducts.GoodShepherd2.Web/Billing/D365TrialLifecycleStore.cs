@@ -3,6 +3,7 @@
  * CR-A-015 八把鍵依 goodshepherd20 SDK 逐一讀回的原始欄序比對，不排序收到的鍵，也不忽略租戶欄。
  * 依 CR-A-015 驗換版雙鍵、排程雙鍵、租戶異常鍵及每個查閱欄的稽核，任一不符即拒絕。
  * 目的與定位：G4-2 D365 試用生命週期四個 Core port 的隔離候選，依 CR-A-015 僅限 goodshepherd20 測試組織。
+ * 到期占用以三列版本與雙鍵保護，提交後才讀回首次權限，任何不確定結果只可查原單。
  * 已驗原單終態以同交易保存帳戶、占用、名額、原意圖及排程，僅新增後續意圖，不在交易內扣款或操作宮格。
  * 主要流程：每次呼叫先檢查呼叫端取消、固定產品及組織設定，再借用單次 SDK lease 驗證 WhoAmI 與組織唯一名稱；
  * 接著以 RetrieveAsIfPublished=false 取得六個生命週期實體與 Channel／MenuSet Lookup 目標的新鮮 metadata，
@@ -62,15 +63,18 @@ internal sealed partial class D365TrialLifecycleStore : ITrialMaintenanceStore, 
         this.deployment = deployment ?? throw new ArgumentNullException(nameof(deployment));
     }
 
-    /// <summary>只允許排程讀回已有的到期請款與原對帳工作。缺首次授權、取消權限或排程契約都不得授予送出權。</summary>
+    /// <summary>到期首次占用與對帳同交易建立，僅讀回同一新操作才允許首次送出。缺首次授權、取消權限或排程契約都不得授予送出權。</summary>
     public Task<TrialClaimResult> ClaimAsync(LifecycleScope scope, TrialMaintenanceAction action, Guid? actorId,
         DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
         Task.FromResult(WithPublishedContract(scope, sdk =>
         {
             if (action != TrialMaintenanceAction.Capture || actorId.HasValue || nowUtc.Offset != TimeSpan.Zero ||
                 nowUtc == default) throw new D365TrialLifecycleContractException();
-            var claim = ReadOriginalClaim(sdk, scope, scope.TenantId, cancellationToken)?.Value
-                ?? throw new D365TrialLifecycleContractException();
+            TrialClaimResult? initial = null;
+            var claim = ReadOriginalClaim(sdk, scope, scope.TenantId, null, out _, cancellationToken,
+                (account, generation) => initial = CreateFirstClaim(sdk, scope, account, generation, nowUtc, cancellationToken))?.Value;
+            if (initial != null) return initial;
+            if (claim == null) return new TrialClaimResult(TrialLifecycleOutcome.Conflict);
             if (claim.Action != action) return new TrialClaimResult(TrialLifecycleOutcome.Conflict);
             if (nowUtc < claim.Trial.TrialEndsAtUtc) return new TrialClaimResult(TrialLifecycleOutcome.NotDue);
             ReadReconcileJob(sdk, claim, cancellationToken);
@@ -94,7 +98,12 @@ internal sealed partial class D365TrialLifecycleStore : ITrialMaintenanceStore, 
         {
             var rows = ReadOriginalClaim(sdk, claim.Trial.Scope, claim.Trial.TrialId, claim, out var saved, cancellationToken);
             if (saved.HasValue) return saved.Value;
-            if (rows == null || rows.Value != claim) throw new D365TrialLifecycleContractException();
+            // 未知結果的同值 CAS 會推進帳戶版本。只准相同待查操作沿用新版本，其餘業務欄、租約與欄標須完全相同。
+            if (rows == null || (rows.Value != claim &&
+                (rows.Claim.GetAttributeValue<OptionSetValue>("new_claimstatus")?.Value != 100000001 ||
+                 string.IsNullOrWhiteSpace(claim.Trial.Version) ||
+                 rows.Value != (claim with { Trial = claim.Trial with { Version = rows.Value.Trial.Version } }))))
+                throw new D365TrialLifecycleContractException();
             return outcome == TrialLifecycleOutcome.Unknown && !retainUntilUtc.HasValue
                 ? RecordUnknown(sdk, rows, evidence, cancellationToken)
                 : RecordTerminal(sdk, rows, outcome, evidence, retainUntilUtc, cancellationToken);

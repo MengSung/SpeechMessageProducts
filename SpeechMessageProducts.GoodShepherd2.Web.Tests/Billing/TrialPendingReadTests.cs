@@ -326,4 +326,71 @@ public sealed partial class D365TrialLifecycleStoreTests
         Assert.Equal(variant is "capture" or "cancel" or "capture-rejected" or "cancel-rejected" or "timeout" ? 1 : 0, writes);
         Assert.Equal(2, scenario.LeaseDisposals);
     }
+
+    /// <summary>模擬首領與同世代重入，驗證只有提交並讀回成功者能送出。注入提交後回覆遺失時也不可重送。</summary>
+    [Theory]
+    [InlineData("first")]
+    [InlineData("lost")]
+    [InlineData("early")]
+    [InlineData("stale")]
+    public async Task FirstCapture_CommitsSingleClaimAndJobBeforePermission(string mode)
+    {
+        var (scenario, _, _, _, _, end) = PendingFixture("capture");
+        var sdk = scenario.Sdk;
+        Entity? occupied = null, job = null;
+        var writes = 0;
+        sdk.Setup(x => x.RetrieveMultiple(It.Is<QueryExpression>(q => q.EntityName == "new_gs2trialclaim")))
+            .Returns(() => occupied == null ? new EntityCollection() : new EntityCollection([occupied]));
+        sdk.Setup(x => x.RetrieveMultiple(It.Is<QueryExpression>(q => q.EntityName == "new_gs2trialjob")))
+            .Returns(() => new EntityCollection([job!]));
+        sdk.Setup(x => x.Retrieve("new_gs2trialclaim", It.IsAny<Guid>(), It.IsAny<ColumnSet>())).Returns(() => occupied!);
+        sdk.Setup(x => x.Execute(It.IsAny<ExecuteTransactionRequest>())).Returns((OrganizationRequest raw) =>
+        {
+            Assert.Equal(1, ++writes);
+            var requests = ((ExecuteTransactionRequest)raw).Requests;
+            Assert.Equal(5, requests.Count);
+            var guards = requests.Take(3).Cast<UpdateRequest>().ToArray();
+            Assert.Equal("101,102,104", string.Join(",", guards.Select(u => u.Target.RowVersion)));
+            Assert.All(guards, u => Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, u.ConcurrencyBehavior));
+            occupied = Assert.IsType<CreateRequest>(requests[3]).Target;
+            job = Assert.IsType<CreateRequest>(requests[4]).Target;
+            Assert.Equal("new_gs2trialclaim", occupied.LogicalName);
+            Assert.Equal("new_gs2trialjob", job.LogicalName);
+            Assert.Equal(occupied["new_operationid"], job["new_operationid"]);
+            Assert.Equal(occupied["new_leaseexpireson"], job["new_dueon"]);
+            occupied["statecode"] = job["statecode"] = new OptionSetValue(0);
+            occupied.RowVersion = "106";
+            job.RowVersion = "107";
+            if (mode == "lost") throw new TimeoutException();
+            if (mode == "stale") occupied["new_claimstatus"] = new OptionSetValue(100000001);
+            return new ExecuteTransactionResponse();
+        });
+        var now = mode == "early" ? end.AddSeconds(-1) : end;
+        Task<TrialClaimResult> Claim() => scenario.Store.ClaimAsync(Scope, TrialMaintenanceAction.Capture, null, now, default);
+        if (mode == "early")
+        {
+            Assert.Equal(TrialLifecycleOutcome.NotDue, (await Claim()).Outcome);
+            Assert.Equal(0, writes);
+            return;
+        }
+        if (mode == "lost") await Assert.ThrowsAsync<TimeoutException>(Claim);
+        else if (mode == "stale") await Assert.ThrowsAsync<D365TrialLifecycleContractException>(Claim);
+        else Assert.True((await Claim()).MaySubmit);
+        var replay = await Claim();
+        Assert.False(replay.MaySubmit);
+        Assert.Equal(occupied!.Id, replay.Claim!.ClaimId);
+        Assert.Equal(1, writes);
+        Assert.Equal(2, scenario.LeaseDisposals);
+    }
+
+    /// <summary>保留期唯讀入口亦須在租約建立前尊重預先取消，不得讀取身分。</summary>
+    [Fact]
+    public async Task RetainedRead_CanceledBeforeAcquiringLease()
+    {
+        var scenario = new Scenario(string.Empty, "reconcile-ready");
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            scenario.Store.ReadAsync(Scope, ActorId, new CancellationToken(true)));
+        Assert.Equal(0, scenario.LeaseDisposals);
+        Assert.Equal(0, scenario.PublishedMetadataReads);
+    }
 }
