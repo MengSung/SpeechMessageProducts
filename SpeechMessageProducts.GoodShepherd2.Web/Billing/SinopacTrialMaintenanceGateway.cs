@@ -1,11 +1,12 @@
 /*
  * 檔案整體說明
+ * 只傳回原查詢已驗證的幣別，P／C 終態與明確拒絕衝突時一律維持未知。
  *
  * 目的與定位：本檔屬於 GoodShepherd2 Web/Billing，提供 G4-2 試用原付款單的永豐維護轉接並實作 Core 的 ITrialMaintenanceGateway。
  * 主要功能與流程：先重驗固定 goodshepherd20、JesusTest／Sinopac／Sandbox 設定、設定中的付款設定主鍵、
  * 原 claim、期限與原商戶單；只送一次 claim 指定的 P 或 C，之後只用同 profile、同原單及原金額查證結果。
  * 付款成功只在原單查詢完整驗證商店、訂單、卡別、金額與明示 TWD，且回傳已請款狀態後才發布 Captured。
- * 取消只在同原單查詢回讀已取消狀態後才發布 Cancelled。逾時、拒絕以外的錯誤、缺幣別或狀態未知都保持 Unknown。
+ * 取消同樣要求原單明示 TWD。缺幣別只容許已知明確拒絕，逾時及不明狀態維持 Unknown。
  * 使用邊界與隔離：claim 來自已完成 F4／F8／F9 權威檢查的產品流程，不是付款 profile、教會或原單的授權來源；
  * 每次呼叫都重新檢查 server-owned 組態並比對 claim.PaymentProfileId，服務不保存 claim、教會、token 或訂單狀態。
  * 只有固定 JesusTest profile 名稱、Sinopac、Sandbox、HTTPS sandbox.sinopac.com、測試 ShopNo 與 goodshepherd20
@@ -115,14 +116,14 @@ internal sealed class SinopacTrialMaintenanceGateway : ITrialMaintenanceGateway
 
         if (IsKnownRejection(maintenanceResult, claim))
         {
-            // 僅採付款核心永豐 adapter 已驗簽且已核對 ShopNo、原單及固定 P/C 命令的兩個已知拒絕碼。
-            // 金額與幣別來自上方 Verified 原單查詢，不從拒絕回應或 TWD 預設值補造。
+            // 原單有請款或取消訊號時，即使缺幣別而無法確認成功，也不能降為拒絕。
+            if (readback.ProviderStatus is CapturedStatus or CancelledStatus ||
+                readback.Currency is not (null or ExpectedCurrency))
+                return readback with { State = TrialBankState.Unknown };
             return readback with
             {
-                State = readback.State is TrialBankState.Captured or TrialBankState.Cancelled
-                    ? readback.State
-                    : TrialBankState.ExplicitlyRejected,
-                KnownRejection = readback.State is not (TrialBankState.Captured or TrialBankState.Cancelled),
+                State = TrialBankState.ExplicitlyRejected,
+                KnownRejection = true,
                 ProviderStatus = "F",
                 ProviderCode = maintenanceResult!.Error.Code,
                 ProviderMessage = null
@@ -135,7 +136,7 @@ internal sealed class SinopacTrialMaintenanceGateway : ITrialMaintenanceGateway
     /// <summary>恢復時只以固定 profile 及相同原商戶訂單做唯讀查詢，不呼叫 P/C、不產生新單。</summary>
     /// <param name="claim">權威儲存層提供的原 claim，包含不可變教會、試用世代、profile 與商戶訂單。</param>
     /// <param name="cancellationToken">呼叫端及 Host 的取消權杖。</param>
-    /// <returns>查詢證據通過原單、金額、幣別、商店與付款類型核對時回傳純值，其他情況為 null。</returns>
+    /// <returns>已驗原單、金額、商店與付款類型才回傳證據；缺幣別時狀態為未知。</returns>
     public async Task<TrialBankEvidence?> QueryAsync(TrialMaintenanceClaim claim, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -145,13 +146,13 @@ internal sealed class SinopacTrialMaintenanceGateway : ITrialMaintenanceGateway
     }
 
     /// <summary>
-    /// 對固定原商戶單執行一次已驗 query。付款成功須另有明示幣別與原單幣別相符；取消不表示款項已收取。
+    /// 對固定原商戶單執行一次已驗 query。請款或取消成功均須明示幣別與原單幣別相符。
     /// 其他已驗狀態、含幣別缺失的請款狀態一律維持 Unknown。
     /// </summary>
     /// <param name="claim">資料層保存的原商戶單與期待金額，不從呼叫者輸入產生查詢對象。</param>
     /// <param name="profileId">每次重新核對的 Host 設定 profile ID。</param>
     /// <param name="cancellationToken">原樣傳遞至唯讀付款查詢。</param>
-    /// <returns>符合原單與明示幣別的狀態證據；查詢錯誤、關聯不符或缺欄時為 null。</returns>
+    /// <returns>已驗原單狀態及可空的銀行幣別；無法驗證原單或狀態格式時為 null。</returns>
     private async Task<TrialBankEvidence?> ReadOriginalOrderAsync(TrialMaintenanceClaim claim, Guid profileId,
         CancellationToken cancellationToken)
     {
@@ -165,10 +166,10 @@ internal sealed class SinopacTrialMaintenanceGateway : ITrialMaintenanceGateway
         {
             CapturedStatus when string.Equals(result.VerifiedCurrency, trial.Currency, StringComparison.Ordinal) =>
                 TrialBankState.Captured,
-            CancelledStatus => TrialBankState.Cancelled,
+            CancelledStatus when result.VerifiedCurrency == trial.Currency => TrialBankState.Cancelled,
             _ => TrialBankState.Unknown
         };
-        return new TrialBankEvidence(true, trial.OriginalOrderNumber, claim.Action, trial.Amount, trial.Currency,
+        return new TrialBankEvidence(true, trial.OriginalOrderNumber, claim.Action, trial.Amount, result.VerifiedCurrency,
             state, ProviderStatus: result.ProviderStatus)
         {
             PaymentProfileId = profileId

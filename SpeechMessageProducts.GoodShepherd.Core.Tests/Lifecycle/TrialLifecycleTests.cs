@@ -1,5 +1,6 @@
 /*
  * 檔案整體說明
+ * 同原單明確拒絕的兩種幣別資料形狀均不可重送，成功則仍須明示幣別。
  *
  * 目的與定位：以合成權威及假時鐘驗證 G4-2 的一單一次維護、同名額恢復、精確清理與不中斷換版。
  *
@@ -134,10 +135,13 @@ public sealed class TrialLifecycleTests
     }
 
     /// <summary>只有相符已驗的拒絕能進欠費；重播同一拒絕不回成功，且沒有第二次銀行指令。</summary>
-    [Fact]
-    public async Task Trial_KnownCaptureRejection_EntersDelinquencyOnce()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Trial_KnownCaptureRejection_EntersDelinquencyOnce(bool missingCurrency)
     {
         var fixture = new LifecycleFixture();
+        fixture.Authority.MissingCurrency = missingCurrency;
         fixture.Authority.KnownRejection = true;
         var ct = CancellationToken.None;
         Assert.Equal(TrialLifecycleOutcome.Rejected, await fixture.Conversion.RunAsync(

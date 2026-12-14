@@ -1,5 +1,6 @@
 /*
  * 檔案整體說明
+ * 驗證缺幣別不得以報價補值，已請款、取消或外幣回覆與拒絕矛盾時不得轉成失敗。
  *
  * 目的與定位：本檔屬於 GoodShepherd2 Web.Tests/Billing，驗證 G4-2 永豐原訂單維護 gateway 的測試環境隔離、原單讀回與未知結果契約。
  * 主要功能與流程：P／C 維護操作只使用固定 JesusTest profile；付款結果只在同一原商戶單查詢
@@ -50,7 +51,8 @@ public sealed class SinopacTrialMaintenanceGatewayTests
     {
         var payments = new Mock<IPaymentGateway>(MockBehavior.Strict);
         var originalOrders = new Mock<IPaymentMerchantOrderQueryGateway>(MockBehavior.Strict);
-        var cancellationToken = new CancellationTokenSource().Token;
+        using var source = new CancellationTokenSource();
+        var cancellationToken = source.Token;
         OrderMaintenanceRequest? maintenance = null;
         PaymentMerchantOrderQueryRequest? query = null;
         payments.Setup(gateway => gateway.CaptureNowAsync(It.IsAny<OrderMaintenanceRequest>(), cancellationToken))
@@ -138,17 +140,21 @@ public sealed class SinopacTrialMaintenanceGatewayTests
     }
 
     /// <summary>驗證 C 只送一次，並依同一原單查詢讀回明確取消狀態；替身逾時或未知不會重送 C。</summary>
-    [Fact]
-    public async Task SubmitCancel_UsesOneMaintenanceRequestAndReadsOriginalOrder()
+    [Theory]
+    [InlineData("TWD", TrialBankState.Cancelled)]
+    [InlineData(null, TrialBankState.Unknown)]
+    [InlineData("USD", TrialBankState.Unknown)]
+    public async Task SubmitCancel_UsesOneMaintenanceRequestAndReadsOriginalOrder(string? currency, TrialBankState expected)
     {
         var payments = new Mock<IPaymentGateway>(MockBehavior.Strict);
         var originalOrders = new Mock<IPaymentMerchantOrderQueryGateway>(MockBehavior.Strict);
-        var cancellationToken = new CancellationTokenSource().Token;
+        using var source = new CancellationTokenSource();
+        var cancellationToken = source.Token;
         payments.Setup(gateway => gateway.CancelAuthorizationAsync(It.IsAny<OrderMaintenanceRequest>(), cancellationToken))
             .ReturnsAsync(new PaymentStatusResult { Status = PaymentStatus.Unknown, ProductOrderId = OrderNumber });
         originalOrders.Setup(gateway => gateway.QueryByMerchantOrderAsync(
                 It.IsAny<PaymentMerchantOrderQueryRequest>(), cancellationToken))
-            .ReturnsAsync(new PaymentMerchantOrderQueryResult(true, "1C351", PaymentError.None));
+            .ReturnsAsync(new PaymentMerchantOrderQueryResult(true, "1C351", PaymentError.None) { VerifiedCurrency = currency });
         var sut = CreateGateway(payments, originalOrders);
 
         var evidence = await sut.SubmitAsync(CreateClaim(TrialMaintenanceAction.Cancel), cancellationToken);
@@ -156,8 +162,8 @@ public sealed class SinopacTrialMaintenanceGatewayTests
         Assert.NotNull(evidence);
         Assert.True(evidence.Authenticated);
         Assert.Equal(TrialMaintenanceAction.Cancel, evidence.Action);
-        Assert.Equal(TrialBankState.Cancelled, evidence.State);
-        Assert.Equal("TWD", evidence.Currency);
+        Assert.Equal(expected, evidence.State);
+        Assert.Equal(currency, evidence.Currency);
         Assert.Equal(100m, evidence.Amount);
         payments.Verify(gateway => gateway.CancelAuthorizationAsync(
             It.Is<OrderMaintenanceRequest>(request => request.ProfileName == "JesusTest" && request.OrderNo == OrderNumber),
@@ -223,8 +229,12 @@ public sealed class SinopacTrialMaintenanceGatewayTests
     }
 
     /// <summary>已知拒絕需固定永豐代碼及同原單完整讀回，任意失敗文字或未驗原單不得成為 Rejected。</summary>
-    [Fact]
-    public async Task SubmitKnownRejection_RequiresKnownCodeAndVerifiedOriginalOrder()
+    [Theory]
+    [InlineData("1C300", null, true)]
+    [InlineData("1C300", "USD", false)]
+    [InlineData("1C400", null, false)]
+    [InlineData("1C351", null, false)]
+    public async Task SubmitKnownRejection_RequiresKnownCodeAndVerifiedOriginalOrder(string status, string? currency, bool rejected)
     {
         var payments = new Mock<IPaymentGateway>(MockBehavior.Strict);
         var originalOrders = new Mock<IPaymentMerchantOrderQueryGateway>(MockBehavior.Strict);
@@ -237,17 +247,17 @@ public sealed class SinopacTrialMaintenanceGatewayTests
             });
         originalOrders.Setup(gateway => gateway.QueryByMerchantOrderAsync(
                 It.IsAny<PaymentMerchantOrderQueryRequest>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new PaymentMerchantOrderQueryResult(true, "1C300", PaymentError.None));
+            .ReturnsAsync(new PaymentMerchantOrderQueryResult(true, status, PaymentError.None) { VerifiedCurrency = currency });
         var sut = CreateGateway(payments, originalOrders);
 
         var evidence = await sut.SubmitAsync(CreateClaim(TrialMaintenanceAction.Capture), CancellationToken.None);
 
         Assert.NotNull(evidence);
         Assert.True(evidence.Authenticated);
-        Assert.True(evidence.KnownRejection);
-        Assert.Equal(TrialBankState.ExplicitlyRejected, evidence.State);
-        Assert.Equal("E0602", evidence.ProviderCode);
-        Assert.Equal("TWD", evidence.Currency);
+        Assert.Equal(rejected, evidence.KnownRejection);
+        Assert.Equal(rejected ? TrialBankState.ExplicitlyRejected : TrialBankState.Unknown, evidence.State);
+        Assert.Equal(rejected ? "E0602" : null, evidence.ProviderCode);
+        Assert.Equal(currency, evidence.Currency);
         payments.Verify(gateway => gateway.CaptureNowAsync(It.IsAny<OrderMaintenanceRequest>(), It.IsAny<CancellationToken>()), Times.Once);
         originalOrders.Verify(gateway => gateway.QueryByMerchantOrderAsync(It.IsAny<PaymentMerchantOrderQueryRequest>(), It.IsAny<CancellationToken>()), Times.Once);
         payments.VerifyNoOtherCalls();
