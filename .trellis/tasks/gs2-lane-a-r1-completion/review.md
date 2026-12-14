@@ -330,3 +330,10 @@ External dual-model review remains incomplete due to provider quota limits. This
 ## 2026-12-14 本機 G4-3 驗證
 
 新增 `QuotaLedgerLiveTests` 正式 adapter LiveGS2 案例並提交 `92694c0be0b32ee4d2b122da59882f885fa38da2`。安全入口 Release `D365QuotaLedgerTests` 8／8 通過，TRX SHA-256 `6EC87E83B38B6C6F5A67277EFAC263D17D712ABBA269F7119A2AB21C8FE0D8D4`。LiveGS2 只完成 goodshepherd20、g201 及有效 Channel 唯讀前置，因 2026-12 月額度列缺席，在 adapter 寫入前停止，零 D365 寫入。外部雙模型審查因供應商額度不足未完成，未標記為通過。
+
+## 2026-12-14 09:50 Asia/Taipei (UTC+08:00)｜本輪本地檢查
+- G4-3 LiveGS2 自建本月額度、正式預扣重播讀回及兩表精確清理通過 1／1；D365 9.1 拒絕 TopCount 20001 後 adapter 已改主鍵分頁並增加 5,001 筆離線回歸測試。
+- G3-4 同表 ExecuteTransaction 1,000 成功且清理零殘留，1,001 與 1,116 遭拒且零殘留。跨表終關仍待核定方案，未把容量測試宣稱為完整流程通過。
+- G1-2 正式申請核驗欄位 LiveGS2 1／1，舊 RowVersion 重送拒絕及清理回零。
+- G4-2 Published gate LiveGS2 1／1 fail closed。G4-4 唯讀 LiveGS2 1／1 回傳探測 scope 無快照；未核定平台範圍，故不計自有資料閉環。
+- 文件整體說明檢查及 git diff --check 無報告錯誤。外部雙模型審查因供應商額度不足未完成，依使用者指示未呼叫外部模型，未標記審查通過。

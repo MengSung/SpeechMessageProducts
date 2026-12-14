@@ -126,3 +126,10 @@ ActivationSandboxReadbackTests.cs 的 Activation_SandboxSuccess、Activation_San
 持 G1-3 測試鎖，依當輪清冊設定 GS2_G1_3_SANDBOX_{SUCCESS、FAILURE 或 CANCEL}_ 加 CODE、ACCOUNT、INTENT、AMOUNT、STARTED_UTC（UTC 秒精度，末尾 Z），拒絕另帶 STATUS、DECLINE。僅限本輪直接付款。讀回兩個替代鍵與主鍵的版本、查單時間及診斷。現有 §8.4 原單查詢僅映射已確認取消及有明示幣別的成功。拒絕須另有已驗簽的明確拒絕碼與關聯依據，不能自行推定。
 
 安全入口 ActivationSandboxReceiptTests，C:/ProgramData/SpeechMessage/evidence/gs2/G1-3/a-20261213/offline/tests_net10.0_20261213095041.trx，SHA-256 67413EC6ACA8385B35225D8DEBF0BFAE78DBD705041B3DC806558E7DF8D2755F。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-14 09:50 Asia/Taipei (UTC+08:00)｜本輪本地檢查
+- G4-3 LiveGS2 自建本月額度、正式預扣重播讀回及兩表精確清理通過 1／1；D365 9.1 拒絕 TopCount 20001 後 adapter 已改主鍵分頁並增加 5,001 筆離線回歸測試。
+- G3-4 同表 ExecuteTransaction 1,000 成功且清理零殘留，1,001 與 1,116 遭拒且零殘留。跨表終關仍待核定方案，未把容量測試宣稱為完整流程通過。
+- G1-2 正式申請核驗欄位 LiveGS2 1／1，舊 RowVersion 重送拒絕及清理回零。
+- G4-2 Published gate LiveGS2 1／1 fail closed。G4-4 唯讀 LiveGS2 1／1 回傳探測 scope 無快照；未核定平台範圍，故不計自有資料閉環。
+- 文件整體說明檢查及 git diff --check 無報告錯誤。外部雙模型審查因供應商額度不足未完成，依使用者指示未呼叫外部模型，未標記審查通過。
