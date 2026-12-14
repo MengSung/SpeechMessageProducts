@@ -11,6 +11,21 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.TestSupport;
 /// <summary>保護安全入口與案例間的鎖檔格式，避免跨線借用或案例刪除啟動器的鎖。</summary>
 public sealed class G1ApplicationLiveLockTests
 {
+    /// <summary>帳務案例可由整包或自身子包篩選。異子包、缺入口標記及前綴相同皆須拒絕。</summary>
+    [Theory]
+    [InlineData("G4-1", true)]
+    [InlineData("G4-1-D5", true)]
+    [InlineData("G4-1-Race", false)]
+    [InlineData("G4-1-D50", false)]
+    [InlineData(null, false)]
+    public void WorkPackageMatchesOnlyDeclaredTraits(string? selected, bool allowed)
+    {
+        if (allowed)
+            Assert.Equal(selected, G1ApplicationLiveLock.ResolvePackage(selected, "G4-1", "G4-1-D5"));
+        else
+            Assert.Throws<InvalidDataException>(() => G1ApplicationLiveLock.ResolvePackage(selected, "G4-1", "G4-1-D5"));
+    }
+
     /// <summary>有效鎖在借用期間排斥寫入，釋放時保留原始內容供入口核對身分。</summary>
     [Fact]
     public void OwnerRetainsFileUntilCleanup()
