@@ -1,5 +1,6 @@
 /*
 檔案整體說明
+交易案例須標示 D365WriteReadback，讓唯讀入口只選取無寫入的查詢或結構驗證。
 目的與定位：本測試檔驗證 G2-2 已發布關懷及祝福檢視對合成資料的實際篩選，並驗證 FetchXML 範圍轉換器保留原查詢條件且只命中本輪正式主鍵。
 主要功能與流程：離線案例以合成 SDK 驗證 Published SavedQuery 的實體、名稱、系統檢視與啟用條件；系統欄 `querytype` 以 Int32 讀回，`statecode` 仍使用 OptionSetValue。因 D365 9.1 上 FetchXML 曾回報 0x80040203／0x80040216 且兩小時時間盒內未能確認根因，LiveGS2 在核對唯一啟用系統檢視後改用固定白名單 QueryExpression 重播期限／年度條件及本輪主鍵；證據保存查詢純值，不執行原 FetchXML。仍保留 FetchXML 範圍轉換器的離線安全案例。交易 fault 案例注入 SDK 失敗並核對診斷只輸出數字錯誤碼與請求序號。另以合成資料端驗證建立交易、外部唯讀查詢、清理交易的先後及失敗清理。LiveGS2 明確要求 `GS2_D365_READBACK=G2-2`；一項只讀案例使用隨機不存在主鍵，另一項以原子建立交易建立合成候選、在交易外查詢，再以獨立 Delete 交易回收候選。
 使用邊界與維護：View 實體及名稱採固定白名單，檢視必須唯一、啟用且為系統檢視。查詢只加本輪主鍵，不回顯其他教會或 Contact 資料。候選資料使用本線預留代碼、獨立 GUID 與合成名稱。交易或 SDK 結果不確定時不重送建立，測試基底按原主鍵確認零殘留並保留錯誤類型。
@@ -427,7 +428,6 @@ public sealed class G2ViewScenarioReadbackFactAttribute : FactAttribute
 
     /// <summary>以線 B 已由 F12 建立的 g201 教會重播期限及年度情境，建立合成列後唯讀查詢並精確清理。</summary>
 [Trait("Category", "LiveGS2")]
-[Trait("Kind", "D365Readback")]
 [Trait("WP", "G2-2")]
 public sealed class G2ViewScenarioLiveReadbackTests
 {
@@ -439,6 +439,7 @@ public sealed class G2ViewScenarioLiveReadbackTests
 
     /// <summary>只讀執行主鍵限定的逾期關懷檢視，使用隨機不存在 ID 防止讀回其他教會資料列。</summary>
     [G2ViewScenarioReadbackFact]
+    [Trait("Kind", "D365Readback")]
     public void G2_2_PublishedView_ExecutesSingleIdReadOnlyQuery()
     {
         var unknownId = Guid.NewGuid();
@@ -448,6 +449,7 @@ public sealed class G2ViewScenarioLiveReadbackTests
 
     /// <summary>測試已逾期、未逾期、已結案與當年祝福列符合固定 QueryExpression 條件並只清理本輪 Contact 與子列。</summary>
     [G2ViewScenarioReadbackFact]
+    [Trait("Kind", "D365WriteReadback")]
     public void G2_2_PublishedViews_FilterScopedRowsAndCleanInOneTransaction()
     {
         Gs2ReadbackTestBase.Run("goodshepherd20", probe =>

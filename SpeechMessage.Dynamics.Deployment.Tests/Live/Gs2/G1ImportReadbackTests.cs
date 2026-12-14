@@ -1,5 +1,6 @@
 /*
 檔案整體說明
+交易案例須標示 D365WriteReadback，讓唯讀入口只選取無寫入的查詢或結構驗證。
 目的與定位：按 01C 提供 G1-8 真實 D365 會友匯入、同檔重送及精確清理的 LiveGS2 驗收。
 主要功能與流程：讀取版控的二十筆 M2 範本，使用 G1-8 正式核心。驗收擁有一次專用的測試教會，
 核對新增會友主鍵、雙同名、匯入批次範圍及重送結果，再讀回全部候選是否已清除。
@@ -28,7 +29,7 @@ public sealed class G1ImportReadbackFactAttribute : FactAttribute
 
 /// <summary>使用同一正式匯入核心與版控範本驗證資料庫流程。</summary>
 [Trait("Category", "LiveGS2")]
-[Trait("Kind", "D365Readback")]
+[Trait("Kind", "D365WriteReadback")]
 [Trait("WP", "G1-8")]
 public sealed class G1ImportReadbackTests
 {

@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：建置 CX-034 C-041 受限 F12 的獨立 D365 9.1 外掛組件，讓測試組織新增步驟可以使用獨立組件身分。
 主要功能與流程：提供同步子 Create 與帳戶保留欄守門的 net462 產品輸出，由既有 net48 測試宿主載入核對。
-使用邊界與維護：Xrm SDK 由平台提供，本組件直接編入 F12 單一來源樹，沒有主機或既有外掛組件相依。一般建置無網路操作、金鑰讀取或部署。正式簽章與註冊須另驗，不能用本機 DLL 代替發行成品。
+使用邊界與維護：Xrm SDK 由平台提供，本組件直接編入 F12 單一來源樹，沒有主機或既有外掛組件相依。一般建置無網路操作、金鑰讀取或部署。明示 SpeechMessagePackagePlugin 時只允許 Release 以程序指定的既有金鑰簽署，移除未簽章的測試友元並隔離輸出。缺金鑰中止，成品仍須另驗強式名稱與註冊證據。
 -->
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
@@ -11,13 +11,25 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <AssemblyVersion>1.0.0.0</AssemblyVersion>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(SpeechMessagePackagePlugin)' == 'true'">
+    <OutputPath>../artifacts/plugins/f12/$(Configuration)/</OutputPath>
+    <IntermediateOutputPath>obj/f12-signed/$(Configuration)/</IntermediateOutputPath>
+    <SignAssembly>true</SignAssembly>
+    <AssemblyOriginatorKeyFile>$([System.Environment]::GetEnvironmentVariable('SPEECHMESSAGE_PLUGIN_KEYFILE'))</AssemblyOriginatorKeyFile>
+  </PropertyGroup>
+  <Target Name="CheckF12SigningInputs" BeforeTargets="PrepareForBuild" Condition="'$(SpeechMessagePackagePlugin)' == 'true'">
+    <Error Condition="'$(Configuration)' != 'Release' Or '$(SignAssembly)' != 'true' Or '$(DelaySign)' == 'true' Or '$(PublicSign)' == 'true'"
+           Text="F12 外掛只允許完整簽署的 Release 發行組件。" />
+    <Error Condition="'$(AssemblyOriginatorKeyFile)' != '$([System.Environment]::GetEnvironmentVariable(&quot;SPEECHMESSAGE_PLUGIN_KEYFILE&quot;))' Or !Exists('$(AssemblyOriginatorKeyFile)')"
+           Text="F12 發行須使用 SPEECHMESSAGE_PLUGIN_KEYFILE 指定的既有金鑰。" />
+  </Target>
   <ItemGroup>
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" PrivateAssets="all" />
     <PackageReference Include="Microsoft.CrmSdk.CoreAssemblies" PrivateAssets="all" />
     <PackageReference Include="System.Text.Json" />
     <PackageReference Include="Newtonsoft.Json" />
     <Compile Include="../SpeechMessage.Dynamics.Platform.Plugins/F12/**/*.cs" Link="F12/%(RecursiveDir)%(Filename)%(Extension)" />
-    <InternalsVisibleTo Include="SpeechMessage.Dynamics.Platform.Plugins.Tests" />
+    <InternalsVisibleTo Condition="'$(SpeechMessagePackagePlugin)' != 'true'" Include="SpeechMessage.Dynamics.Platform.Plugins.Tests" />
     <AdditionalFiles Include="../build/Plugin/BannedSymbols.txt" />
   </ItemGroup>
 </Project>

@@ -1,5 +1,6 @@
 /*
  * 檔案整體說明
+交易案例須標示 D365WriteReadback，讓唯讀入口只選取無寫入的查詢或結構驗證。
  * 目的與定位：提供 G2-0 已發布的結構、檢視、替代鍵及只新增匯出驗收。
  * 主要功能與流程：由部署工具的唯讀 verify 檢查組織與檢視。兩份本機中繼資料匯出
  * 另核對同一個測試複本與所有既有定義，並要求 phase 10 宣告全部存在、選項集合完全相同、
@@ -70,7 +71,6 @@ public sealed class Crb012ReadbackFactAttribute : FactAttribute
 /// <summary>以核定測試複本的已發布中繼資料及獨立合成交易完成 G2-0 驗收。</summary>
 [Trait("Category", "LiveGS2")]
 [Trait("Category", "Live3P")]
-[Trait("Kind", "D365Readback")]
 [Trait("WP", "G2-0")]
 public sealed class G2ReadbackTests
 {
@@ -113,6 +113,7 @@ public sealed class G2ReadbackTests
     /// </summary>
     [G2ReadbackTheory]
     [InlineData("10-key-columns")]
+    [Trait("Kind", "D365Readback")]
     public void KeyColumnServerDefaults_ReadOnly(string phase)
     {
         Assert.Equal(G2KeyColumnPhase.Option, phase);
@@ -125,6 +126,7 @@ public sealed class G2ReadbackTests
     /// </summary>
     [G2ReadbackTheory]
     [InlineData("10")]
+    [Trait("Kind", "D365Readback")]
     public void ReferenceServerDefaults_ReadOnly(string phase)
     {
         Assert.Equal(G2ProductPhase.Option, phase);
@@ -135,6 +137,7 @@ public sealed class G2ReadbackTests
     /// <param name="phase">固定 phase 10，防止測試誤用預設 phase 9。</param>
     [G2ReadbackTheory]
     [InlineData("10")]
+    [Trait("Kind", "D365Readback")]
     public void Schema_Verify_NoDrift_And_View_Hash_Matches(string phase)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(3));
@@ -151,6 +154,7 @@ public sealed class G2ReadbackTests
     /// <param name="phase">只接受核定的 phase 10。</param>
     [G2ReadbackTheory]
     [InlineData("10")]
+    [Trait("Kind", "D365Readback")]
     public void Schema_AddOnly_BeforeAfterExport(string phase)
     {
         var before = Environment.GetEnvironmentVariable("GS2_D365_EXPORT_BEFORE");
@@ -264,6 +268,7 @@ public sealed class G2ReadbackTests
     [InlineData("new_caretask")]
     [InlineData("new_carelog")]
     [InlineData("new_greetinglog")]
+    [Trait("Kind", "D365Readback")]
     public void Tenant_Lookup_Required(string table) =>
         Gs2ReadbackTestBase.Run(Organization, probe =>
         {
@@ -298,6 +303,7 @@ public sealed class G2ReadbackTests
     [InlineData("new_caretask", "new_ak_caretask", "new_triggerweek")]
     [InlineData("new_greetinglog", "new_ak_greetinglog", "new_year")]
     [InlineData("new_verse", "new_ak_verse", "new_code")]
+    [Trait("Kind", "D365WriteReadback")]
     public void Key_Duplicate_Rejected(string table, string indexName, string varyingColumn)
     {
         var definition = SchemaFiles.LoadG2ProductPhase(DeploymentCli.FindRepositoryRoot());
@@ -323,6 +329,7 @@ public sealed class G2ReadbackTests
     /// <param name="table">有必填教會查閱的 G2 關懷任務表。</param>
     [G2ReadbackTheory]
     [InlineData("new_caretask")]
+    [Trait("Kind", "D365WriteReadback")]
     public void TestTenant_Cleanup_ExactlyThisTenant(string table) =>
         Gs2ReadbackTestBase.Run(Organization, probe =>
         {
@@ -361,7 +368,7 @@ public sealed class G2ReadbackTests
     [Crb012ReadbackFact]
     [Trait("Category", "LiveGS2")]
     [Trait("Category", "Live3P")]
-    [Trait("Kind", "D365Readback")]
+    [Trait("Kind", "D365WriteReadback")]
     [Trait("WP", "G2-3")]
     public void CRB012_CareLog_ActiveOperationKey_RejectsSameTenantDuplicate()
     {
