@@ -71,3 +71,41 @@ G3-0 LiveGS2 尚未啟動。必要鎖 `C:\ProgramData\SpeechMessage\locks\test-e
 CR-A-023 schema 精確性由獨立測試斷言組織 ID、來源編號、唯一新實體、OrganizationOwned、Audit、Concurrency、主名稱與唯一欄位型別／長度，並確認無鍵。SchemaDefinitionTests 21／21、SchemaAddOnlyScopeTests 20 通過／1 略過、SchemaChangeOrderBatchCliTests 19／19。文件說明守門 3,431／3,431，git diff --check 通過。
 
 部署路由單張變更單環境鎖改用已統一的 lanes/gs2 目錄，仍由 BorrowChangeOrderEnvironmentLock 驗證工作包／目的／時間，並保留 OrganizationWriteLock。尚未進入寫入窗口，未 apply。外部雙模型審查因供應商額度不足未完成，不能標記為通過。
+
+
+## 2026-12-15 CR-A-023 Published readback
+
+- apply 成功，獨立 verify=0。Before metadata SHA-256 `99A96B0C9D2A1782F9E76DB556F9A7BFC45D22D0B8BDE9B47B47D15AE8A3E1F9`；after metadata／fresh Published export SHA-256 `0D720D679FAF98CF9EEA114E6664F6F98B36A1F77D08AB072F0A38EB72F9C705`。
+- 已發布唯一新實體、Owner、Audit、Concurrency、主名稱及 String(100)/ApplicationRequired 欄位與 schema 一致。沒有宣告替代鍵，沒有建立業務列或角色。
+- F12 專用 privilege 的系統識別及角色指派尚未核實。F12 runtime authority／註冊證據未完成，仍 fail closed。
+- 執行政策拒絕移除本線自行建立的協作鎖，已登錄協作待辦；不將鎖尚存寫成已釋放。外部雙模型審查仍未完成。
+
+
+## 2026-12-15 F12 最小角色唯讀盤點
+
+- 擴充 inspect-f12-principals 唯讀盤點，逐角色讀取安全角色的完整 privilege ID 與 depth，並以有界頁數、筆數及去重檢查確保完整；只有權限候選交集與總數輸出到受限清冊。
+- 合成測試涵蓋角色權限清冊缺失拒絕，F12PrincipalInventoryTests Release 9／9 通過。TRX artifacts/test-results/f12-principal-role-readback-20261215/tests_net10.0_20261215020718.trx。
+- D365 唯讀結果顯示 prvReadnew_f12execute ID de083f59-bd89-4d8f-ac7e-c29ebf3a694a；三指定帳號無直接角色或有效 F12 權限。含該 privilege 的角色只見 System Customizer（2,535 權限）與系統管理員（2,747 權限），未發現可直接安全指派的單一權限角色。故目前未授權任何角色，需先確認可用的測試教會最小權限自訂角色建立方式。受限證據 C:\ProgramData\SpeechMessage\lanes\gs2\restricted-f12-20261214\principals-20261215-020743.json，SHA-256 A6D374579C9E068F1414389135D079539ABAB3FBA15F3F4085EB4725FE33AEF5。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-15 本機審查補記
+
+- 關鍵防護：補償清理不沿用已取消的呼叫 token，且清理後讀回角色與三個主體關聯均無本次殘留；操作者關聯回覆遺失與取消時均以合成 SDK 注入測試。
+- 關鍵防護：若根業務單位已有同名角色，首寫前拒絕，不把既有角色當作可重用資源。
+- 修正：D365 `role` 查詢不再要求 `statecode`，並以精確欄位集合保護查詢形狀。
+- 最終 Release 部署專案全套 4,458 通過、52 略過、0 失敗。52 略過不是通過。TRX `artifacts/test-results/f12-deployment-suite-20261215-final/tests_net10.0_20261215025651.trx`。
+- 仍未完成：最小角色 helper 尚未接入受控部署 CLI，未做角色指派、CallerId 實機驗證或首次註冊。F12 runtime authority 與六項實機證據缺失時必須維持 fail closed。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-15 02:24 Asia/Taipei (UTC+08:00)｜F12 最小角色窗口唯讀核對完成；沒有最小既有角色，未作 D365 寫入。窗口結束並通知 A/B。完整結果見 CR-A-023 回執。
+
+## 2026-12-15 03:30 Asia/Taipei (UTC+08:00) 本機審查補記
+
+- 已新增 goodshepherd20 專用 `grant-f12-minimal-role` 受控入口。命令要求窗口確認與 ACL 受限回執，並且明確列入 ProductionGuard 寫入命令表，正式目標在讀確認輸入前拒絕。
+- CallerId 權限探測只把 `0x80040220` 判為預期拒絕，其餘 fault 保持失敗；成功、預期拒絕及例外路徑都清空 CallerId。角色建立、指派或證據保存失敗時只按本次明確 RoleId 補償，讀回本次角色與關聯不存在。
+- 定向 Release 測試 `F12MinimalRoleGrantTests` 13／13、`OrganizationsTests` 57／57；部署測試專案完整 Release 4,465 通過、52 略過、0 失敗。略過不是通過。完整 TRX 路徑記在 `wp-reports/GS2-C-F12最小角色受控入口與CallerId離線驗證-20261215.md`。
+- 文件說明守門 3,434 檔、0 失敗；UTF-8 無 BOM／CRLF／末尾 CRLF 及 `git diff --check` 通過。
+- 本次沒有角色指派、D365 連線、Action 註冊或資料寫入。部署命令尚未執行，CallerId 目前只有合成驗證。F12 runtime authority 與六項首次註冊證據仍缺，業務操作保持 fail closed。
+- 外部雙模型審查因供應商額度不足未完成，不得標記為已通過。
+
+## 2026-12-15 03:46 Asia/Taipei (UTC+08:00)｜F12 新角色預設權限修正
+
+首次 goodshepherd20 最小角色窗口在角色權限精確讀回時失敗。原始 Exception.log 指向 `F12MinimalRoleGrant.Apply` 權限形狀檢查；helper 執行回滾。03:38 唯讀清冊確認三個測試主體零角色、零有效 F12 權限，且沒有本次新角色。離線修正為本次新建 RoleId 使用 ReplacePrivilegesRoleRequest，精確取代平台初始權限；新增預設權限情境測試。定向 14／14、正式組織護欄 57／57、完整 Deployment.Tests 4,466 通過、52 略過、0 失敗。外部雙模型審查因供應商額度不足未完成。

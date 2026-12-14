@@ -1,0 +1,204 @@
+/*
+ * 檔案整體說明
+ *
+ * 目的與定位：提供 F12 首次註冊前的單權限角色受控指派入口，隸屬 Dynamics 部署 CLI。
+ * 主要流程：只接受 goodshepherd20、明確寫入窗口確認及固定 ACL 受限路徑。先以 CreateNew 持有並 flush
+ * 未完成回執，再建立獨占 SDK 租約，委派 F12MinimalRoleGrant 核對三個固定測試主體、建立最小角色、
+ * 指派執行者與操作者並讀回。以同一 OnPremiseClient 的 CallerId 逐一驗讀取執行權，拒絕者必須得到
+ * 指定存取拒絕 fault；每次探測 finally 清空 CallerId。成功後才覆寫回執為完整結果並 flush。
+ * 使用邊界與隔離：命令不接受帳號、組織或 privilege 識別輸入，不建立使用者、不授權拒絕者、不連接
+ * 其他組織。寫入前由線 C 在協作檔公告窗口，窗口外不得執行。身分、角色和組織 GUID 只落在受限回執。
+ * 生命週期與失敗：單一 SDK 租約由命令持有；CallerId 在每個子探測後重設為空。角色 helper 負責已提交
+ * 角色／權限／關聯的補償清理。執行失敗時回執保留 pending 狀態或錯誤型別，不能自動重送。
+ * 驗證：合成部署測試檢查錯組織、錯路徑、缺少窗口確認、caller probe 次序、CallerId 清除及拒絕者授權
+ * 失敗時的零殘留。離線測試不代表 goodshepherd20 已完成指派或正式 F12 已啟用。
+ */
+using System;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using PowerPlatform.Dataverse.Client;
+using System.ServiceModel;
+
+namespace SpeechMessage.Dynamics.Deployment;
+
+internal static partial class DeploymentCli
+{
+    internal const string F12MinimalRoleGrantCommand = "grant-f12-minimal-role";
+    private const string F12WriteWindowAcknowledgement = "GS2-C-F12-ROLE-GRANT";
+    private const int F12AccessDeniedFaultCode = unchecked((int)0x80040220);
+    private static readonly Guid F12MinimalRoleGrantOrganizationId = new("ec4d281b-bbe7-f111-8cce-00155d007916");
+
+    /// <summary>驗證固定目標、窗口標記與受限回執路徑後才建立角色及指派。</summary>
+    /// <param name="args">嚴格格式的單次 CLI 參數。</param>
+    /// <param name="target">已由共同組織白名單核定的目標。</param>
+    /// <param name="connector">由程序組合根提供的獨占 SDK 租約來源。</param>
+    /// <param name="output">程序擁有的安全摘要輸出。</param>
+    /// <param name="report">租約釋放後使用的共用例外回報器。</param>
+    /// <param name="ct">呼叫端持有的取消訊號。</param>
+    /// <returns>成功為零、參數拒絕為二、操作失敗為一、正常取消為一百三十。</returns>
+    private static int RunF12MinimalRoleGrant(string[] args, OrganizationDefinition target,
+        IOrganizationConnector connector, TextWriter output, Action<Exception> report, CancellationToken ct)
+    {
+        if (target.Kind != "test" || target.Name != "goodshepherd20" ||
+            args is not [F12MinimalRoleGrantCommand, "--org", "goodshepherd20", "--window-open",
+                F12WriteWindowAcknowledgement, "--output", var candidate] ||
+            !TryValidateEvidencePath(candidate, out var outputPath))
+        {
+            output.WriteLine("F12 minimal-role grant requires goodshepherd20, an open-window acknowledgement, and a protected evidence path.");
+            return 2;
+        }
+
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            using var evidence = new FileStream(outputPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+            WriteEvidence(evidence, new { status = "started", organization = "goodshepherd20", startedUtc = DateTimeOffset.UtcNow });
+            using var lease = connector.Connect(target.Name);
+            if (lease.Service is not OnPremiseClient client || client.CallerId != Guid.Empty)
+                throw new InvalidDataException("F12 CallerId probe requires an unimpersonated dedicated OnPremiseClient.");
+
+            Schema.F12MinimalRoleGrant.Grant? grant = null;
+            try
+            {
+                try
+                {
+                    grant = Schema.F12MinimalRoleGrant.Apply(lease.Service, ct,
+                        principal => ProbeF12ReadAsCaller(principal, () => client.CallerId,
+                            value => client.CallerId = value, () => ReadF12Marker(lease.Service, ct)));
+                }
+                catch (Exception failure)
+                {
+                    _ = WriteEvidence(evidence, new
+                    {
+                        status = failure is AggregateException ? "reconciliation-required" : "failed-rolled-back-or-readonly",
+                        organization = "goodshepherd20",
+                        failureType = failure.GetType().Name,
+                        failureHResult = failure.HResult,
+                        retry = "先以唯讀盤點及原始日誌完成對帳，不得直接重試。",
+                        observedUtc = DateTimeOffset.UtcNow
+                    });
+                    throw;
+                }
+                ct.ThrowIfCancellationRequested();
+                var receipt = new
+                {
+                    status = "verified",
+                    organization = "goodshepherd20",
+                    organizationId = F12MinimalRoleGrantOrganizationId,
+                    roleId = grant.RoleId,
+                    privilegeId = grant.PrivilegeId,
+                    businessUnitId = grant.BusinessUnitId,
+                    executorSystemUserId = grant.ExecutorId,
+                    operatorSystemUserId = grant.OperatorId,
+                    deniedSystemUserId = grant.DeniedPrincipalId,
+                    roleCreated = grant.RoleCreated,
+                    uniquePrivilegeAdded = grant.PrivilegeAdded,
+                    executorAssignmentAdded = grant.ExecutorAssignmentAdded,
+                    operatorAssignmentAdded = grant.OperatorAssignmentAdded,
+                    executorCallerIdReadAllowed = true,
+                    operatorCallerIdReadAllowed = true,
+                    deniedCallerIdReadDenied = true,
+                    callerIdResetAfterEachProbe = true,
+                    grantedUtc = grant.GrantedUtc,
+                    revoke = "移除本次 executor/operator role association，再移除唯一 privilege 並刪除本次 role，最後讀回零殘留。"
+                };
+                var sha256 = WriteEvidence(evidence, receipt);
+                output.WriteLine(JsonSerializer.Serialize(new { status = "verified", path = outputPath, sha256 }));
+                return 0;
+            }
+            catch (Exception failure) when (grant is not null)
+            {
+                try
+                {
+                    Schema.F12MinimalRoleGrant.RollbackConfirmedGrant(lease.Service, grant);
+                    _ = WriteEvidence(evidence, new
+                    {
+                        status = "rolled-back",
+                        organization = "goodshepherd20",
+                        roleId = grant.RoleId,
+                        failureType = failure.GetType().Name,
+                        residualRoleOrAssignments = false,
+                        rolledBackUtc = DateTimeOffset.UtcNow
+                    });
+                }
+                catch (Exception rollbackFailure)
+                {
+                    throw new AggregateException("F12 minimal-role grant failed and reconciliation is required.",
+                        failure, rollbackFailure);
+                }
+                throw;
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            output.WriteLine("F12 minimal-role grant cancelled; reconcile the protected pending receipt before retry.");
+            return 130;
+        }
+        catch (Exception exception)
+        {
+            try { report(exception); }
+            catch { try { Console.Error.WriteLine("F12 minimal-role grant diagnostic reporting failed."); } catch { } }
+            output.WriteLine($"F12 minimal-role grant stopped ({exception.GetType().Name}); do not retry before reconciling the protected receipt.");
+            return 1;
+        }
+    }
+
+    /// <summary>以固定主體 CallerId 執行單次唯讀權限探測，任何返回路徑都將 client 身分重設為空。</summary>
+    internal static bool ProbeF12ReadAsCaller(Guid callerId, Func<Guid> getCallerId,
+        Action<Guid> setCallerId, Func<bool> probe)
+    {
+        ArgumentNullException.ThrowIfNull(getCallerId);
+        ArgumentNullException.ThrowIfNull(setCallerId);
+        ArgumentNullException.ThrowIfNull(probe);
+        if (callerId == Guid.Empty || getCallerId() != Guid.Empty)
+            throw new InvalidDataException("F12 caller identity scope is invalid.");
+        var assignmentStarted = false;
+        try
+        {
+            assignmentStarted = true;
+            setCallerId(callerId);
+            return probe();
+        }
+        catch (FaultException<OrganizationServiceFault> fault) when (fault.Detail?.ErrorCode == F12AccessDeniedFaultCode)
+        {
+            return false;
+        }
+        finally
+        {
+            if (assignmentStarted)
+                setCallerId(Guid.Empty);
+        }
+    }
+
+    /// <summary>以當前 CallerId 執行一次固定實體唯讀查詢，只有指定的存取拒絕錯誤可回傳拒絕。</summary>
+    private static bool ReadF12Marker(IOrganizationService service, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        _ = service.RetrieveMultiple(new QueryExpression("new_f12execute")
+        {
+            ColumnSet = new ColumnSet("new_f12executeid"),
+            TopCount = 1
+        });
+        return true;
+    }
+
+    /// <summary>以同一受限檔案 handle 原子更新 pending／完成回執並要求磁碟 flush。</summary>
+    private static string WriteEvidence(FileStream stream, object document)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(document);
+        var newline = Encoding.UTF8.GetBytes(Environment.NewLine);
+        stream.Position = 0;
+        stream.SetLength(0);
+        stream.Write(bytes);
+        stream.Write(newline);
+        stream.Flush(true);
+        byte[] content = [.. bytes, .. newline];
+        return Convert.ToHexString(SHA256.HashData(content));
+    }
+}
