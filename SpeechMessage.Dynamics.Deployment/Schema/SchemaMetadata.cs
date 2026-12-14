@@ -5,7 +5,7 @@
  * 主要流程：取得實際組織ID／uniqueName／版本與基礎語言，讀完整entity metadata，再讀受管solution及publisher、component、filters、steps。
  * choice保留局部／全域／未知政策供AddOptionValue守門；標籤不讀入快照，新選項label只取核定schema。
  * 欄位投影保留型別（含實體欄位白名單限定的 BigInt，以及 CR-A-011 明列的 UniqueIdentifier）、長度、required/security/audit、lookup目標、日期behavior/format、choice正式值、核定 Integer 上下限與key建置狀態。
- * Integer上下限只投影 G3／G5／CR-A-011 及 CR-A-012 的 new_leaveoutbox.new_payloadversion／new_attemptcount、new_leaveattachment.new_bytelength 與 CX-034 三表的固定整數欄，不能從缺失值推論為不設限。
+ * Integer上下限只投影 CR-B-008 的動作與狀態、G3／G5／CR-A-011 及 CR-A-012 的 new_leaveoutbox.new_payloadversion／new_attemptcount、new_leaveattachment.new_bytelength 與 CX-034 三表的固定整數欄，不能從缺失值推論為不設限。
  * 共用變更單驗收逐一比對已發布的查閱雙端及 cascade，欄位快照不能代替關聯證據。
  * R2-C-024 的單一唯讀關聯命令額外讀已發布 new_present_record→週報 Lookup relationship 與 Cascade Delete/Merge，獨立於一般欄位快照格式。
  * Solution元件另保留根包含政策0/1/2及Guid根ID；缺值不猜包含、非法型別或數值整份拒絕，避免誤報新表子元件缺漏。
@@ -297,6 +297,7 @@ internal static class SchemaMetadata
             throw new InvalidDataException("Attribute metadata contains duplicate identities or exceeds its budget.");
         // 只投影明確由 schema 候選驗收的整數上下限，供 planner 逐值核對；其他欄位維持舊快照指紋。
         var bounded = (entityName == G1SecondBatch.PaymentIntent && field.LogicalName == "new_amount" ||
+            entityName == "new_serviceinvitationreceipt" && field.LogicalName is "new_action" or "new_slotstatus" ||
             entityName == "new_slotcandidate" && field.LogicalName is "new_rank" or "new_remindcount" ||
             entityName == G5ProductPhase.Survey && field.LogicalName == "new_minimumresponses" ||
             entityName == "new_venue" && field.LogicalName is "new_holdhours" or "new_beforebufferslots" or "new_afterbufferslots" or "new_maximumattendance" or "new_maximumquantity" ||
