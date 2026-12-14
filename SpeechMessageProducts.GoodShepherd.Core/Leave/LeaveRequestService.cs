@@ -124,8 +124,16 @@ public sealed class LeaveRequestService
         var calendar = new CalendarEventChange(scope, source, CalendarEventType.Personal, CalendarAudience.Self, "請假",
             new LocalDateTimeOfChurch(starts, scope.IanaTimeZoneId), new LocalDateTimeOfChurch(ends, scope.IanaTimeZoneId),
             request.Version, status);
-        transaction.StageBlockedDate(new LeaveScheduleIntent<BlockedDateChange>(blockedId, request.Id, blocked));
-        transaction.StageCalendarEvent(new LeaveScheduleIntent<CalendarEventChange>(eventId, request.Id, calendar));
+        var blockedIntent = new LeaveScheduleIntent<BlockedDateChange>(blockedId, request.Id, blocked);
+        var calendarIntent = new LeaveScheduleIntent<CalendarEventChange>(eventId, request.Id, calendar);
+        // 正式 D365 adapter 以同列雙子狀態降低終關操作數；舊資料端仍可逐列讀取，維持向後相容。
+        if (transaction is ICombinedLeaveProjectionTransaction combined)
+            combined.StageCombinedProjection(new CombinedLeaveProjectionIntent(blockedIntent, calendarIntent));
+        else
+        {
+            transaction.StageBlockedDate(blockedIntent);
+            transaction.StageCalendarEvent(calendarIntent);
+        }
     }
 
     /// <summary>先驗本人與重送，再完整建立新案，先前撤銷的代理資格不會修改已成立的同案收據。</summary>
