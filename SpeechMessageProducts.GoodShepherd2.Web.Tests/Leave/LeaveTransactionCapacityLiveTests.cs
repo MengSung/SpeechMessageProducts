@@ -6,6 +6,7 @@
 使用邊界與維護：只可由核定安全入口在 goodshepherd20 執行。容量故障不得重送或拆批，且不能把同表 Create 結果推論成包含 CAS、F9、F4、F5 與多實體寫入的異質終關交易上限。
 資源生命週期與驗證：入口持有組織鎖；每個容器、組態及 Dataverse lease 僅由當次測試擁有並於結束時釋放。逾時或故障後用獨立期限的新 lease 只讀查回原主鍵，再依原鍵與 RowVersion 精確清除並確認零殘留。
 */
+using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
@@ -45,7 +46,7 @@ public sealed class LeaveTransactionCapacityLiveTests(ITestOutputHelper output)
     [InlineData(1000)]
     public void ExecuteTransaction_Boundary(int count)
     {
-        using var handle = G1ApplicationLiveLock.Open(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage", "locks", "test-env-d365.lock"), "G3-4-Capacity");
+        using var handle = G1ApplicationLiveLock.OpenD365("G3-4-Capacity");
         var tenant = ReadTenant(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage"));
         var config = ApplicationD365LiveTests.OpenConnectionConfiguration();
         using var owner = (IDisposable)config;
@@ -152,21 +153,34 @@ public sealed class LeaveTransactionCapacityLiveTests(ITestOutputHelper output)
     /// <summary>從核定 g201 交接回執讀取唯一測試教會主鍵。</summary>
     private static Guid ReadTenant(string common)
     {
-        using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(Path.Combine(common, "evidence", "gs2", "G1-7", "cx008-g201-handoff", "g201.json")));
-        var row = document.RootElement.GetProperty("records").EnumerateArray().Single(x => x.GetProperty("entity").GetString() == "account");
-        return row.GetProperty("id").GetGuid();
+        using var handoff = File.OpenRead(Path.Combine(common, "evidence", "gs2", "G1-7", "cx008-g201-handoff", "g201.json"));
+        Assert.InRange(handoff.Length, 1, 16384);
+        using var document = System.Text.Json.JsonDocument.Parse(handoff, new System.Text.Json.JsonDocumentOptions { AllowDuplicateProperties = false });
+        var manifest = document.RootElement;
+        Assert.True(manifest.GetProperty("organization").GetString() == "goodshepherd20" &&
+            manifest.GetProperty("product").GetString() == "GoodShepherd2" &&
+            manifest.GetProperty("code").GetString() == "g201" &&
+            manifest.GetProperty("creationOutcome").GetString() == "confirmed");
+        return Assert.Single(manifest.GetProperty("records").EnumerateArray(),
+            record => record.GetProperty("entity").GetString() == "account").GetProperty("id").GetGuid();
     }
 
     /// <summary>確認 SDK 仍連到核定 goodshepherd20 組織，避免容量案例誤觸其他環境。</summary>
     private static void VerifyOrganization(IOrganizationService service)
     {
-        Assert.NotNull(service);
+        var response = Assert.IsType<RetrieveCurrentOrganizationResponse>(service.Execute(new RetrieveCurrentOrganizationRequest()));
+        Assert.Equal("goodshepherd20", response.Detail.UniqueName);
+        Assert.Equal(new Guid("ec4d281b-bbe7-f111-8cce-00155d007916"), response.Detail.OrganizationId);
     }
 
     /// <summary>確認容量測試教會為測試旗標且主鍵非空，拒絕把正式教會當成合成資料容器。</summary>
     private static void VerifyTestTenant(IOrganizationService service, Guid tenant)
     {
-        var row = service.Retrieve("account", tenant, new ColumnSet("new_tenantcode", "new_istesttenant", "statecode"));
+        var row = service.Retrieve("account", tenant, new ColumnSet("new_tenantcode", "new_istesttenant", "new_istenant", "new_product", "statecode"));
+        Assert.NotEqual(Guid.Empty, tenant);
+        Assert.Equal(tenant, row.Id);
+        Assert.Equal("GoodShepherd2", row.GetAttributeValue<string>("new_product"));
+        Assert.Equal(100000001, row.GetAttributeValue<OptionSetValue>("new_istenant")?.Value);
         Assert.Equal("g201", row.GetAttributeValue<string>("new_tenantcode"));
         Assert.Equal(100000001, row.GetAttributeValue<OptionSetValue>("new_istesttenant")?.Value);
         Assert.Equal(0, row.GetAttributeValue<OptionSetValue>("statecode")?.Value);
