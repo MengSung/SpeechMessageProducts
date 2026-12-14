@@ -180,7 +180,7 @@ public sealed partial class D365TrialLifecycleStoreTests
         scenario.Manager.Verify(m => m.Acquire(It.IsAny<CancellationToken>()), Times.Never);
     }
 
-    /// <summary>十二個方法都要核對六表與兩個查閱目標。未開放的方法及試用主鍵不符的異常紀錄都應在業務查詢前拒絕。</summary>
+    /// <summary>十一個尚未開放的方法都要核對六表與兩個查閱目標。保留快照讀取另由專屬測試驗證同工邊界。未開放的方法及試用主鍵不符的異常紀錄都應在業務查詢前拒絕。</summary>
     [Fact]
     public async Task EveryAuthorityMethod_ValidatesAllPublishedMetadataThenFailsClosed()
     {
@@ -237,7 +237,6 @@ public sealed partial class D365TrialLifecycleStoreTests
         scenario => cancellationToken => scenario.Store.ReadPendingClaimAsync(Scope, TrialId, cancellationToken),
         scenario => cancellationToken => scenario.Store.RecordAsync(MaintenanceClaim!, TrialLifecycleOutcome.Unknown,
             null, null, cancellationToken),
-        scenario => cancellationToken => scenario.Store.ReadAsync(Scope, ActorId, cancellationToken),
         scenario => cancellationToken => scenario.Store.TryRestoreAsync(Snapshot!, ActorId, DateTimeOffset.UnixEpoch,
             cancellationToken),
         scenario => cancellationToken => scenario.Store.ClaimCleanupAsync(Scope, TrialId, DateTimeOffset.UnixEpoch,

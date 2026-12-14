@@ -98,7 +98,8 @@ internal sealed partial class D365TrialLifecycleStore : ITrialMaintenanceStore, 
 
     /// <summary>拒絕以不完整試用狀態映射回傳查無，且不讀取任何試用或教會資料列。</summary>
     public Task<TrialLifecycleSnapshot?> ReadAsync(LifecycleScope scope, Guid actorId,
-        CancellationToken cancellationToken) => Reject<TrialLifecycleSnapshot?>(scope, cancellationToken);
+        CancellationToken cancellationToken) => Task.FromResult(WithPublishedContract(scope,
+            sdk => ReadRetainedSnapshot(sdk, scope, actorId, cancellationToken), cancellationToken));
 
     /// <summary>在恢復條件、F8 權限及原名額同交易 CAS 未有發布契約時拒絕任何更新。</summary>
     public Task<TrialLifecycleOutcome> TryRestoreAsync(TrialLifecycleSnapshot expected, Guid actorId,

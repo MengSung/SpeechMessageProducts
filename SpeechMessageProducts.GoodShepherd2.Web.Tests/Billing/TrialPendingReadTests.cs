@@ -241,4 +241,17 @@ public sealed partial class D365TrialLifecycleStoreTests
         Assert.Equal(variant is "unknown" or "fault" ? 1 : 0, writes);
         Assert.Equal(2, scenario.LeaseDisposals);
     }
+    /// <summary>保留快照只接受同教會有效同工；無權限主體直接回空，不讀取帳戶、名額或原付款意圖。</summary>
+    [Fact]
+    public async Task RetainedRead_UnknownActorReturnsNotFoundWithoutBusinessReads()
+    {
+        var scenario = new Scenario(string.Empty, "reconcile-ready");
+        scenario.Sdk.Setup(o => o.RetrieveMultiple(It.Is<QueryExpression>(q => q.EntityName == "new_staffprofile")))
+            .Returns(new EntityCollection());
+        var result = await scenario.Store.ReadAsync(Scope, ActorId, CancellationToken.None);
+        Assert.Null(result);
+        Assert.Equal(0, scenario.BusinessRowWrites);
+        Assert.Equal(1, scenario.LeaseDisposals);
+    }
+
 }

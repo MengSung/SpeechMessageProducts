@@ -125,6 +125,79 @@ internal sealed partial class D365TrialLifecycleStore
             { Generation = generation, OperationId = operation, Fence = fence, LeaseExpiresAtUtc = expiry }, account, slot, intent, claim);
     }
 
+    /// <summary>
+    /// 讀取保留期內的原試用快照。呼叫者必須是同一教會的有效同工，且帳戶狀態、原名額、原單、世代與保留期限均由本次 SDK 查詢共同確認。
+    /// 這個唯讀路徑不建立 claim、不修改名額，也不授予付款或清理權；後續更新仍須由 TryRestoreAsync 以新鮮 RowVersion 交易重驗。
+    /// </summary>
+    private static TrialLifecycleSnapshot? ReadRetainedSnapshot(IOrganizationService sdk, LifecycleScope scope,
+        Guid actorId, CancellationToken ct)
+    {
+        if (actorId == Guid.Empty) return null;
+        var staff = new QueryExpression("new_staffprofile")
+        {
+            TopCount = 2,
+            ColumnSet = new ColumnSet("new_staffprofileid", "new_tenantid", "new_contactid", "new_isemployee", "statecode", "versionnumber")
+        };
+        staff.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, scope.TenantId);
+        staff.Criteria.AddCondition("new_contactid", ConditionOperator.Equal, actorId);
+        var staffRows = sdk.RetrieveMultiple(staff);
+        ct.ThrowIfCancellationRequested();
+        if (staffRows is not { MoreRecords: false, Entities.Count: 1 } ||
+            staffRows.Entities[0] is not { LogicalName: "new_staffprofile" } profile ||
+            profile.GetAttributeValue<EntityReference>("new_tenantid") is not { LogicalName: "account", Id: var owner } ||
+            owner != scope.TenantId || profile.GetAttributeValue<EntityReference>("new_contactid") is not { LogicalName: "contact", Id: var contact } ||
+            contact != actorId || profile.GetAttributeValue<OptionSetValue>("new_isemployee")?.Value != 100000001 ||
+            profile.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0)
+            return null;
+
+        var account = sdk.Retrieve("account", scope.TenantId, new ColumnSet("new_product", "new_istenant", "new_istesttenant",
+            "statecode", TrialGeneration, "new_lifecyclestatus", "new_channelslot", "new_trialenddate", "new_reserveuntil", "versionnumber"));
+        ct.ThrowIfCancellationRequested();
+        if (account is not { LogicalName: "account" } || account.Id != scope.TenantId ||
+            account.GetAttributeValue<string>("new_product") != Product ||
+            account.GetAttributeValue<OptionSetValue>("new_istenant")?.Value != 100000001 ||
+            account.GetAttributeValue<OptionSetValue>("new_istesttenant")?.Value != 100000001 ||
+            account.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0 ||
+            account.GetAttributeValue<OptionSetValue>("new_lifecyclestatus")?.Value != 100000005 ||
+            account.GetAttributeValue<EntityReference>("new_channelslot") is not { LogicalName: "new_channelslot", Id: var slotId } ||
+            slotId == Guid.Empty || string.IsNullOrWhiteSpace(account.RowVersion)) return null;
+        var generation = ReadPositiveVersion(account.GetAttributeValue<string>(TrialGeneration));
+        var retainedUntil = ReadUtcInstant(account, "new_reserveuntil");
+        var ended = ReadUtcInstant(account, "new_trialenddate");
+        var slot = sdk.Retrieve("new_channelslot", slotId, new ColumnSet("new_tenant", "new_channel", "new_slotstatus", "versionnumber"));
+        ct.ThrowIfCancellationRequested();
+        if (slot is not { LogicalName: "new_channelslot", Id: var actualSlot } || actualSlot != slotId ||
+            !Links(slot, "new_tenant", "account", scope.TenantId) ||
+            slot.GetAttributeValue<EntityReference>("new_channel") is not { LogicalName: "new_linechannel", Id: var channelId } ||
+            channelId == Guid.Empty || slot.GetAttributeValue<OptionSetValue>("new_slotstatus")?.Value != (int)SlotStatus.Allocated)
+            return null;
+        RequireOriginalBindingSchema(sdk, ct);
+        var intents = new QueryExpression(PaymentIntent)
+        {
+            TopCount = 2,
+            ColumnSet = new ColumnSet("new_tenantid", "new_product", "new_purpose", "new_activationmode", "new_intentstatus",
+                "new_trialsubmissionstage", "new_merchantorderno", "new_amount", OriginalProfile, TrialGeneration, "statecode", "versionnumber")
+        };
+        intents.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, scope.TenantId);
+        intents.Criteria.AddCondition("new_purpose", ConditionOperator.Equal, 100000000);
+        var rows = sdk.RetrieveMultiple(intents);
+        ct.ThrowIfCancellationRequested();
+        if (rows is not { MoreRecords: false, Entities.Count: 1 } || rows.Entities[0] is not { LogicalName: PaymentIntent } intent ||
+            intent.Id == Guid.Empty || !Links(intent, "new_tenantid", "account", scope.TenantId) ||
+            intent.GetAttributeValue<string>("new_product") != Product || intent.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0 ||
+            intent.GetAttributeValue<OptionSetValue>("new_purpose")?.Value != 100000000 ||
+            intent.GetAttributeValue<OptionSetValue>("new_activationmode")?.Value != 100000000 ||
+            intent.GetAttributeValue<OptionSetValue>("new_intentstatus")?.Value != 100000002 ||
+            intent.GetAttributeValue<OptionSetValue>("new_trialsubmissionstage")?.Value != (int)TrialSubmissionStage.OrderReserved ||
+            intent.GetAttributeValue<string>(TrialGeneration) != generation.ToString("D19", CultureInfo.InvariantCulture) ||
+            intent.GetAttributeValue<int>("new_amount") != 1 || intent.GetAttributeValue<string>("new_merchantorderno") != intent.Id.ToString("N") ||
+            !Guid.TryParseExact(intent.GetAttributeValue<string>(OriginalProfile), "D", out var profileId) || profileId == Guid.Empty)
+            return null;
+        return new TrialLifecycleSnapshot(scope, scope.TenantId, slotId, channelId, intent.Id.ToString("N"), 1m,
+            ActivationService.Currency, ended, retainedUntil, account.RowVersion!, TrialLifecycleState.Retained)
+        { Generation = generation, PaymentProfileId = profileId };
+    }
+
     /// <summary>建立新意圖與查原單共用同一份已發布欄型及稽核契約，資料庫未合批時不猜測欄位。</summary>
     internal static void RequireOriginalBindingSchema(IOrganizationService sdk, CancellationToken ct)
     {
