@@ -1,17 +1,20 @@
 /*
  * 檔案整體說明
+ * CR-A-015 八把鍵依 goodshepherd20 SDK 逐一讀回的原始欄序比對，不排序收到的鍵，也不忽略租戶欄。
  * 依 CR-A-015 驗換版雙鍵、排程雙鍵、租戶異常鍵及每個查閱欄的稽核，任一不符即拒絕。
  * 目的與定位：G4-2 D365 試用生命週期四個 Core port 的隔離候選，依 CR-A-015 僅限 goodshepherd20 測試組織。
  * 主要流程：每次呼叫先檢查呼叫端取消、固定產品及組織設定，再借用單次 SDK lease 驗證 WhoAmI 與組織唯一名稱；
  * 接著以 RetrieveAsIfPublished=false 取得六個生命週期實體與 Channel／MenuSet Lookup 目標的新鮮 metadata，
  * 核對試用世代欄、UserOwned／Audit／樂觀並行、Active alternate key，以及 Lookup 子端 ManyToOne 和目標端 OneToMany 的同一關聯身份。任一缺少或形狀不符即在業務列 I/O 前拒絕。
- * 適用範圍與不變條件：CR-A-015 目前仍是暫定欄鍵提案，未交付發布 SDK 讀回；完整欄位映射、同交易 F8 權限、
- * account RowVersion CAS、租約 fence 及原事件復原尚無可執行的權威契約。因此 metadata 通過也不會讀寫業務列，
- * 而是回固定契約例外；不得把暫定欄位推測成已核定結構或回報成功／查無／衝突。
+ * 適用範圍與不變條件：內部占用列儲存只以同教會的伺服器主鍵、世代與操作鍵建立及核對原列，不更新帳戶、
+ * 發出付款許可或改寫既有狀態。雙鍵不一致、逾時及衝突皆不重送。Core 的四個權威介面仍欠同交易 F8、
+ * account RowVersion CAS、原商戶單及排程復原契約，通過 metadata 後仍須拒絕，不可用低階資料列代替權威判定。
  * 使用邊界與維護：manager 由 Host 擁有，本類只借用並確定釋放一次 lease；任何 SDK 身分或 metadata 故障淘汰該 lease。
- * 同步 SDK 操作在返回前完整排空，呼叫端取消於 SDK 邊界前後傳遞。每次操作的資料只留在 stack，無 cache、timer、背景工作或跨租戶狀態。
+ * 同步 SDK 操作在返回前完整排空，呼叫端取消於 SDK 邊界前後傳遞。SDK 資料只留在當次委派，無 cache、timer、背景工作或跨租戶狀態。
  * 驗證方式：合成 SDK 測試移除或扭曲每項 Published metadata，斷言任何 mismatch 都早於業務列讀寫；此離線候選不代表實機發布讀回。
  */
+using System.Globalization;
+using Microsoft.Xrm.Sdk.Query;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
@@ -34,7 +37,7 @@ internal sealed class D365TrialLifecycleContractException : InvalidOperationExce
     internal D365TrialLifecycleContractException() : base(SafeMessage) { }
 }
 
-/// <summary>依暫定 CR-A-015 守門四個 G4-2 Core port，發布能力確認前拒絕所有業務列 I/O。</summary>
+/// <summary>依 CR-A-015 保存及核對單筆占用資料，獨立於仍須拒絕的四個權威業務介面。</summary>
 internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetentionStore,
     ITenantCleanupAuthority, ITrialMenuSwapAuthority
 {
@@ -47,7 +50,7 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
     private const string LineChannel = "new_linechannel";
     private const string MenuSet = "new_menuset";
     private const string TrialGeneration = "new_trialgeneration";
-    private const int Yes = 100000001;
+    private const int Claimed = 100000000;
     private readonly IDataverseConnectionManager manager;
     private readonly SchedulingOptions deployment;
 
@@ -58,7 +61,7 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
         this.deployment = deployment ?? throw new ArgumentNullException(nameof(deployment));
     }
 
-    /// <summary>以新鮮 Published metadata 守門，未核定的原單 claim 欄位不能讀取或建立。</summary>
+    /// <summary>守門後仍缺原單、F8、帳戶 CAS 與排程的同交易授權，不可將單列建置當成銀行送出權。</summary>
     public Task<TrialClaimResult> ClaimAsync(LifecycleScope scope, TrialMaintenanceAction action, Guid? actorId,
         DateTimeOffset nowUtc, CancellationToken cancellationToken) => Reject<TrialClaimResult>(scope, cancellationToken);
 
@@ -122,15 +125,102 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
         return Task.FromException(new D365TrialLifecycleContractException());
     }
 
-    /// <summary>在業務列 I/O 前驗證固定部署、實際組織、六表欄鍵及兩類 Lookup 的 Published 關聯。</summary>
-    private void EnsurePublishedContract(LifecycleScope scope, CancellationToken cancellationToken)
+    /// <summary>
+    /// 持久化一筆伺服器配置的初始占用，僅供已核定測試組織內部資料層使用，絕不從 HTTP 或工作本文直接繫結。
+    /// 兩個 Lookup 同指當前教會。初始 fence 固定為一、租約一分鐘，UTC 精度到秒，重入必須沿用首次的全部值。
+    /// Created 只表示本次建列並核對成功，不能作為銀行送出權。若傳輸失敗，呼叫端只能沿原主鍵與兩把替代鍵對帳。
+    /// </summary>
+    internal (Guid ClaimId, bool Created) PersistClaimRow(LifecycleScope scope, Guid trialId, long generation,
+        Guid claimId, Guid operationId, TrialMaintenanceAction action, DateTimeOffset claimedAtUtc,
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!scope.IsValid || deployment.Product != Product ||
+        if (!scope.IsValid || scope.OrganizationId != deployment.OrganizationId || trialId != scope.TenantId ||
+            generation <= 0 || claimId == Guid.Empty || operationId == Guid.Empty ||
+            action is not (TrialMaintenanceAction.Capture or TrialMaintenanceAction.Cancel) ||
+            claimedAtUtc.Offset != TimeSpan.Zero || claimedAtUtc.Year < 1753 ||
+            claimedAtUtc > DateTimeOffset.MaxValue.AddMinutes(-1))
+            throw new D365TrialLifecycleContractException();
+
+        var claimed = DateTimeOffset.FromUnixTimeSeconds(claimedAtUtc.ToUnixTimeSeconds()).UtcDateTime;
+        string version = generation.ToString("D19", CultureInfo.InvariantCulture);
+        string operation = operationId.ToString("D");
+        int command = action == TrialMaintenanceAction.Capture ? 100000000 : 100000001;
+        var expires = claimed.AddMinutes(1);
+        const string firstFence = "0000000000000000001";
+        return WithPublishedContract(scope, service =>
+        {
+            // 一次查兩鍵的聯集，避免只依世代鍵誤收其他命令，或只依操作鍵略過另一世代。
+            var query = new QueryExpression(TrialClaim)
+            {
+                TopCount = 2,
+                ColumnSet = new ColumnSet("new_tenantid", "new_trialid", "new_generation", "new_operationid",
+                    "new_action", "new_claimstatus", "new_fence", "new_claimedon", "new_leaseexpireson")
+            };
+            query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, scope.TenantId);
+            var either = query.Criteria.AddFilter(LogicalOperator.Or);
+            either.AddCondition("new_operationid", ConditionOperator.Equal, operation);
+            var sameTrial = either.AddFilter(LogicalOperator.And);
+            sameTrial.AddCondition("new_trialid", ConditionOperator.Equal, trialId);
+            sameTrial.AddCondition("new_generation", ConditionOperator.Equal, version);
+
+            var rows = service.RetrieveMultiple(query);
+            cancellationToken.ThrowIfCancellationRequested();
+            bool created = rows is { MoreRecords: false, Entities.Count: 0 };
+            if (created)
+            {
+                // 由兩個 Active key 裁定跨程序競爭，不能以 Upsert 覆蓋另一方的命令、租約或終態。
+                var candidate = new Entity(TrialClaim, claimId)
+                {
+                    ["new_name"] = operation,
+                    ["new_tenantid"] = new EntityReference("account", scope.TenantId),
+                    ["new_trialid"] = new EntityReference("account", trialId),
+                    ["new_generation"] = version,
+                    ["new_operationid"] = operation,
+                    ["new_action"] = new OptionSetValue(command),
+                    ["new_claimstatus"] = new OptionSetValue(Claimed),
+                    ["new_fence"] = firstFence,
+                    ["new_claimedon"] = claimed,
+                    ["new_leaseexpireson"] = expires
+                };
+                cancellationToken.ThrowIfCancellationRequested();
+                if (service.Create(candidate) != claimId) throw new D365TrialLifecycleContractException();
+                cancellationToken.ThrowIfCancellationRequested();
+                rows = service.RetrieveMultiple(query);
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
+            if (rows is not { MoreRecords: false, Entities.Count: 1 } ||
+                rows.Entities[0] is not { LogicalName: TrialClaim } row || row.Id != claimId ||
+                row.GetAttributeValue<EntityReference>("new_tenantid") is not { LogicalName: "account" } tenant ||
+                tenant.Id != scope.TenantId ||
+                row.GetAttributeValue<EntityReference>("new_trialid") is not { LogicalName: "account" } trial ||
+                trial.Id != trialId || row.GetAttributeValue<string>("new_generation") != version ||
+                row.GetAttributeValue<string>("new_operationid") != operation ||
+                row.GetAttributeValue<OptionSetValue>("new_action")?.Value != command ||
+                row.GetAttributeValue<OptionSetValue>("new_claimstatus")?.Value != Claimed ||
+                row.GetAttributeValue<string>("new_fence") != firstFence ||
+                row.GetAttributeValue<DateTime>("new_claimedon") != claimed ||
+                row.GetAttributeValue<DateTime>("new_leaseexpireson") != expires)
+                throw new D365TrialLifecycleContractException();
+            return (claimId, created);
+        }, cancellationToken);
+    }
+
+    /// <summary>未開放的權威方法只走同一份組織及中繼資料核對，禁止透過此路徑存取業務列。</summary>
+    private void EnsurePublishedContract(LifecycleScope scope, CancellationToken cancellationToken) =>
+        WithPublishedContract(scope, static _ => true, cancellationToken);
+
+    /// <summary>在同一短效租約內驗證固定部署、組織、六表及兩類 Lookup 後執行委派，只回傳脫離 SDK 的純值。</summary>
+    private T WithPublishedContract<T>(LifecycleScope scope, Func<IOrganizationService, T> operation,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!scope.IsValid || scope.OrganizationId != deployment.OrganizationId || deployment.Product != Product ||
             deployment.OrganizationId != D365TenantApplicationAccountLookup.TestOrganizationId)
             throw new InvalidOperationException("The G4-2 deployment scope is invalid.");
 
-        GoodShepherd2SchedulingCrmLease.Execute<object?>(manager, deployment.OrganizationId, service =>
+        return GoodShepherd2SchedulingCrmLease.Execute<T>(manager, deployment.OrganizationId, service =>
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (service.Execute(new RetrieveCurrentOrganizationRequest()) is not RetrieveCurrentOrganizationResponse organization ||
@@ -140,7 +230,7 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
 
             RequirePublishedContract(service);
             cancellationToken.ThrowIfCancellationRequested();
-            return null;
+            return operation(service);
         }, cancellationToken);
     }
 
@@ -162,17 +252,16 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
             throw new D365TrialLifecycleContractException();
 
         RequireTable(claim, TrialClaim,
-            ("new_ak_gs2trialclaim_scope", ["new_tenantid", "new_trialid", "new_generation"]),
-            ("new_ak_gs2trialclaim_operation", ["new_tenantid", "new_operationid"]));
+            ("new_ak_gs2trialclaim_scope", ["new_generation", "new_tenantid", "new_trialid"]),
+            ("new_ak_gs2trialclaim_operation", ["new_operationid", "new_tenantid"]));
         RequireTable(cleanup, CleanupResource,
-            ("new_ak_gs2cleanupresource_resource", ["new_tenantid", "new_trialid", "new_generation",
-                "new_resourcekind", "new_entitylogicalname", "new_resourceid"]));
+            ("new_ak_gs2cleanupresource_resource", ["new_entitylogicalname", "new_generation", "new_resourceid", "new_resourcekind", "new_tenantid", "new_trialid"]));
         RequireTable(swap, MenuSwap,
-            ("new_ak_gs2menuswap_trialgeneration", ["new_tenantid", "new_trialid", "new_generation"]),
-            ("new_ak_gs2menuswap_operation", ["new_tenantid", "new_operationid"]));
+            ("new_ak_gs2menuswap_trialgeneration", ["new_generation", "new_tenantid", "new_trialid"]),
+            ("new_ak_gs2menuswap_operation", ["new_operationid", "new_tenantid"]));
         RequireSupportTable(job, TrialJob,
-            ["new_tenantid", "new_trialid", "new_generation", "new_jobkind"]);
-        RequireSupportTable(incident, LifecycleIncident, ["new_tenantid", "new_incidentkey"]);
+            ["new_generation", "new_jobkind", "new_tenantid", "new_trialid"]);
+        RequireSupportTable(incident, LifecycleIncident, ["new_incidentkey", "new_tenantid"]);
 
         RequireLookupRelationship(claim, account, "new_tenantid");
         RequireLookupRelationship(claim, account, "new_trialid");
@@ -287,7 +376,7 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
             HasRequiredSupportAccountLookup(metadata, "new_trialid") && HasString19(metadata, "new_generation", required: true) &&
             HasGuidString(metadata, "new_operationid", required: true);
         bool validSpecificFields = logicalName == TrialJob
-            ? HasActiveKey(metadata, "new_ak_gs2trialjob_jobkey", ["new_tenantid", "new_jobkey"]) &&
+            ? HasActiveKey(metadata, "new_ak_gs2trialjob_jobkey", ["new_jobkey", "new_tenantid"]) &&
                 HasRequiredString(metadata, "new_jobkey", 100) &&
                 HasRequiredChoice(metadata, "new_jobkind", [100000000, 100000001, 100000002, 100000003, 100000004]) &&
                 HasRequiredUserLocalDateTime(metadata, "new_dueon") &&

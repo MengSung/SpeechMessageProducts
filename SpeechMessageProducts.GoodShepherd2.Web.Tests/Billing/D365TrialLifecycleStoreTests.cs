@@ -1,5 +1,6 @@
 /*
  * 檔案整體說明
+ * CR-A-015 八把鍵依 goodshepherd20 SDK 逐一讀回的原始欄序比對，不排序收到的鍵，也不忽略租戶欄。
  * 依 CR-A-015 清冊模擬換版操作鍵、排程雙鍵與異常租戶鍵，缺鍵、查閱稽核停用或狀態截短須在資料存取前拒絕。
  * 目的與定位：驗證 G4-2 D365 試用生命週期候選在 CR-A-015 結構尚未發布或形狀不符時拒絕所有權威資料列操作。
  * 主要流程：使用嚴格合成 IDataverseConnectionManager、短效 lease、固定測試組織身分及可控 RetrieveEntityResponse，
@@ -9,7 +10,7 @@
  * 每個案例獨佔合成 SDK 與 lease，結束時確認 lease 被確定歸還，沒有跨案例狀態。
  * 故障注入與決定性斷言：缺少實體、主鍵／Owner／Audit／RowVersion、必要欄位、Lookup 目標或 Active key 時，
  * 必須回固定 fail-closed 例外，且 business Retrieve／RetrieveMultiple／Create／Update／ExecuteTransaction 次數皆為零。
- * 本檔只證明離線守門，不代表 CR-A-015 已核准、已發布、已讀回或具備真實同交易能力。
+ * 另以合成占用列注入回覆遺失、雙鍵衝突及跨租戶讀回，驗證重播不覆寫、不重送；本檔只證明離線守門與資料映射，不代表 CR-A-015 已核准、已發布、已讀回或具備真實同交易能力。
  */
 using System;
 using System.Collections.Generic;
@@ -53,6 +54,130 @@ public sealed class D365TrialLifecycleStoreTests
         ("new_gs2lifecycleincident", "new_tenantid", "account"),
         ("new_gs2lifecycleincident", "new_trialid", "account")
     ];
+
+    /// <summary>合成首次建立、傳輸逾時或衝突讀回。重入只可返回原主鍵，範圍與狀態漂移不得重設原列或再送；每次租約均須歸還。</summary>
+    [Theory]
+    [InlineData("none")]
+    [InlineData("timeout")]
+    [InlineData("tenant")]
+    [InlineData("generation")]
+    [InlineData("action")]
+    [InlineData("id")]
+    [InlineData("duplicate")]
+    [InlineData("operation")]
+    [InlineData("status")]
+    [InlineData("lease")]
+    public void PersistClaimRow_ReplaysOnlyExactIdentity(string fault)
+    {
+        var scenario = new Scenario(string.Empty);
+        var rows = new EntityCollection();
+        scenario.Sdk.Setup(s => s.RetrieveMultiple(It.IsAny<QueryBase>())).Returns((QueryBase raw) =>
+        {
+            var query = Assert.IsType<QueryExpression>(raw);
+            Assert.Equal("new_gs2trialclaim", query.EntityName);
+            Assert.Equal(2, query.TopCount);
+            Assert.Equal(Scope.TenantId, Assert.Single(Assert.Single(query.Criteria.Conditions).Values));
+            Assert.Equal(LogicalOperator.Or, Assert.Single(query.Criteria.Filters).FilterOperator);
+            return rows;
+        });
+        scenario.Sdk.Setup(s => s.Create(It.IsAny<Entity>())).Returns((Entity row) =>
+        {
+            Assert.Equal("0000000000000000001", row["new_fence"]);
+            Assert.Equal("0000000000000000042", row["new_generation"]);
+            Assert.Equal(100000000, ((OptionSetValue)row["new_action"]).Value);
+            Assert.Equal(100000000, ((OptionSetValue)row["new_claimstatus"]).Value);
+            Assert.Equal(MaintenanceClaim.OperationId.ToString("D"), row["new_operationid"]);
+            var response = new Entity(row.LogicalName, row.Id);
+            foreach (var item in row.Attributes) response[item.Key] = item.Value;
+            rows.Entities.Add(response);
+            switch (fault)
+            {
+                case "timeout": throw new TimeoutException();
+                case "tenant": response["new_tenantid"] = new EntityReference("account", Guid.NewGuid()); break;
+                case "generation": response["new_generation"] = "0000000000000000002"; break;
+                case "action": response["new_action"] = new OptionSetValue(100000001); break;
+                case "id": response.Id = Guid.NewGuid(); break;
+                case "duplicate": rows.Entities.Add(response); break;
+                case "operation": response["new_operationid"] = Guid.NewGuid().ToString("D"); break;
+                case "status": response["new_claimstatus"] = new OptionSetValue(100000002); break;
+                case "lease": response.Attributes.Remove("new_leaseexpireson"); break;
+            }
+            return row.Id;
+        });
+
+        (Guid ClaimId, bool Created) Persist() => scenario.Store.PersistClaimRow(Scope, Scope.TenantId, 42,
+            MaintenanceClaim.ClaimId, MaintenanceClaim.OperationId, TrialMaintenanceAction.Capture,
+            DateTimeOffset.UnixEpoch, CancellationToken.None);
+        if (fault == "timeout") Assert.Throws<TimeoutException>(() => Persist());
+        else if (fault == "none") Assert.Equal((MaintenanceClaim.ClaimId, true), Persist());
+        else Assert.Throws<D365TrialLifecycleContractException>(() => Persist());
+        if (fault is "timeout" or "none") Assert.Equal((MaintenanceClaim.ClaimId, false), Persist());
+        else Assert.Throws<D365TrialLifecycleContractException>(() => Persist());
+        scenario.Sdk.Verify(s => s.Create(It.IsAny<Entity>()), Times.Once);
+        Assert.Equal(2, scenario.LeaseDisposals);
+    }
+
+    /// <summary>
+    /// 兩個獨立租約以不同命令競爭同一世代。合成資料庫用原子比較模擬 Active key，
+    /// 允許敗方先讀到贏家或建立時撞鍵；只有一筆能發布，雙方租約均須排空。
+    /// </summary>
+    [Fact]
+    public async Task PersistClaimRow_ConcurrentOppositeActionsHaveOneWinner()
+    {
+        var first = new Scenario(string.Empty);
+        var second = new Scenario(string.Empty);
+        Entity? winner = null;
+        var collision = new InvalidOperationException("Synthetic duplicate key.");
+        foreach (var scenario in new[] { first, second })
+        {
+            scenario.Sdk.Setup(s => s.RetrieveMultiple(It.IsAny<QueryBase>())).Returns(() =>
+            {
+                var result = new EntityCollection();
+                if (Volatile.Read(ref winner) is { } row) result.Entities.Add(row);
+                return result;
+            });
+            scenario.Sdk.Setup(s => s.Create(It.IsAny<Entity>())).Returns((Entity row) =>
+            {
+                if (Interlocked.CompareExchange(ref winner, row, null) is not null) throw collision;
+                return row.Id;
+            });
+        }
+
+        Guid? Attempt(Scenario scenario, TrialMaintenanceAction action)
+        {
+            try
+            {
+                var result = scenario.Store.PersistClaimRow(Scope, Scope.TenantId, 42, Guid.NewGuid(),
+                    Guid.NewGuid(), action, DateTimeOffset.UnixEpoch, CancellationToken.None);
+                Assert.True(result.Created);
+                return result.ClaimId;
+            }
+            catch (D365TrialLifecycleContractException) { return null; }
+            catch (InvalidOperationException ex) when (ReferenceEquals(ex, collision)) { return null; }
+        }
+
+        var outcomes = await Task.WhenAll(Task.Run(() => Attempt(first, TrialMaintenanceAction.Capture)),
+            Task.Run(() => Attempt(second, TrialMaintenanceAction.Cancel)));
+        Assert.NotNull(winner);
+        Assert.Equal(winner.Id, Assert.Single(outcomes, value => value.HasValue));
+        Assert.Equal(1, first.LeaseDisposals);
+        Assert.Equal(1, second.LeaseDisposals);
+    }
+
+    /// <summary>拒絕將外組織或外教會當作試用案件；錯誤範圍不應取得連線。</summary>
+    [Fact]
+    public void PersistClaimRow_InvalidScopeDoesNotBorrow()
+    {
+        var scenario = new Scenario(string.Empty);
+        foreach (var scope in new[] { Scope, Scope with { OrganizationId = Guid.NewGuid() } })
+        {
+            Assert.Throws<D365TrialLifecycleContractException>(() => scenario.Store.PersistClaimRow(scope,
+                scope == Scope ? TrialId : Scope.TenantId, 1, MaintenanceClaim.ClaimId,
+                MaintenanceClaim.OperationId, TrialMaintenanceAction.Capture, DateTimeOffset.UnixEpoch,
+                CancellationToken.None));
+        }
+        scenario.Manager.Verify(m => m.Acquire(It.IsAny<CancellationToken>()), Times.Never);
+    }
 
     /// <summary>四個 authority 的十二個方法都必須核對六張生命週期表與兩個 Lookup 目標，再拒絕未發布的業務契約。</summary>
     [Fact]
@@ -363,8 +488,8 @@ public sealed class D365TrialLifecycleStoreTests
             else if (supportEntity)
             {
                 string[] supportKeyFields = logicalName == "new_gs2trialjob"
-                    ? ["new_tenantid", "new_trialid", "new_generation", "new_jobkind"]
-                    : faulty("incident-no-tenant") ? ["new_incidentkey"] : ["new_tenantid", "new_incidentkey"];
+                    ? ["new_generation", "new_jobkind", "new_tenantid", "new_trialid"]
+                    : faulty("incident-no-tenant") ? ["new_incidentkey"] : ["new_incidentkey", "new_tenantid"];
                 if (faulty("support-key-order") && logicalName == "new_gs2trialjob")
                     Array.Reverse(supportKeyFields);
                 var supportKey = new EntityKeyMetadata
@@ -383,7 +508,7 @@ public sealed class D365TrialLifecycleStoreTests
                     var jobKey = new EntityKeyMetadata
                     {
                         LogicalName = "new_ak_gs2trialjob_jobkey",
-                        KeyAttributes = ["new_tenantid", "new_jobkey"]
+                        KeyAttributes = ["new_jobkey", "new_tenantid"]
                     };
                     typeof(EntityKeyMetadata).GetProperty(nameof(EntityKeyMetadata.EntityKeyIndexStatus))!
                         .SetValue(jobKey, EntityKeyIndexStatus.Active);
@@ -446,15 +571,14 @@ public sealed class D365TrialLifecycleStoreTests
                 {
                     "new_gs2trialclaim" =>
                     [
-                        ["new_tenantid", "new_trialid", "new_generation"],
-                        ["new_tenantid", "new_operationid"]
+                        ["new_generation", "new_tenantid", "new_trialid"],
+                        ["new_operationid", "new_tenantid"]
                     ],
                     "new_gs2cleanupresource" =>
                     [
-                        ["new_tenantid", "new_trialid", "new_generation", "new_resourcekind",
-                            "new_entitylogicalname", "new_resourceid"]
+                        ["new_entitylogicalname", "new_generation", "new_resourceid", "new_resourcekind", "new_tenantid", "new_trialid"]
                     ],
-                    _ => [["new_tenantid", "new_trialid", "new_generation"], ["new_tenantid", "new_operationid"]]
+                    _ => [["new_generation", "new_tenantid", "new_trialid"], ["new_operationid", "new_tenantid"]]
                 };
                 if (faulty("key-order")) Array.Reverse(keyFields[0]);
                 var keys = new List<EntityKeyMetadata>();
@@ -468,7 +592,7 @@ public sealed class D365TrialLifecycleStoreTests
                     if (logicalName == "new_gs2trialclaim" && faulty("claim-scope-key-without-generation") && index == 0)
                         fields = ["new_tenantid", "new_trialid"];
                     if (logicalName == "new_gs2cleanupresource" && faulty("cleanup-key-without-entity"))
-                        fields = ["new_tenantid", "new_trialid", "new_generation", "new_resourcekind", "new_resourceid"];
+                        fields = ["new_generation", "new_resourceid", "new_resourcekind", "new_tenantid", "new_trialid"];
                     var key = new EntityKeyMetadata
                     {
                         LogicalName = logicalName switch

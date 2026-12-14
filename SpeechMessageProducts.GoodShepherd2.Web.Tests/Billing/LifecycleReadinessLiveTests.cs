@@ -1,12 +1,13 @@
 /*
 檔案整體說明
 目的與定位：G4-2 與 G4-4 的 goodshepherd20 Published readiness 實機測試，依安全測試入口指定工作包執行。
-主要功能與流程：正式 D365 adapter 取得非 AsIfPublished metadata，先驗必要欄位及 Active key，再確認 G4-2 的四個權威 port 在 Published 結構通過後，仍因尚未完成的同交易權威契約而於業務列 I/O 前拒絕；G4-4 僅對其核定測試 scope 執行唯讀查詢。
+主要功能與流程：正式 D365 adapter 取得非 AsIfPublished metadata，先驗必要欄位及 Active key，再確認 G4-2 的領件入口 在 Published 結構通過後，仍因尚未完成的同交易權威契約而於業務列 I/O 前拒絕；G4-4 僅對其核定測試 scope 執行唯讀查詢。
 輸入與輸出：輸入只來自測試組織的 Published 結構及協作目錄核定測試教會主鍵；輸出限固定 readiness 結論，不記錄帳戶或連線設定。
 使用邊界與維護：每案持有單一 goodshepherd20 鎖，不建立試用、清理、快照、渠道或付款列，也不呼叫 F4、F5、LINE 或銀行；缺欄鍵時不得執行業務列 I/O。
 資源生命週期與驗證：每個 Host 設定、服務容器與 Dataverse lease 僅由案例持有並在 using 範圍結束時釋放；失敗時 lease 標記故障後歸還。readiness 缺口回執不能冒稱自有表 LiveGS2 寫入／讀回／清理通過。
 */
 using Microsoft.Extensions.DependencyInjection;
+using SpeechMessageProducts.GoodShepherd2.Web.Scheduling;
 using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.Dashboard;
 using SpeechMessageProducts.GoodShepherd.Core.Lifecycle;
@@ -30,7 +31,7 @@ public sealed class LifecycleReadinessLiveTests(ITestOutputHelper output)
     private static readonly Guid TenantId = new("d9aa1111-1111-4111-8111-111111111111");
     private const string Sql = "Data Source=tcp:D365APP01,1433;Initial Catalog=GoodShepherd2Platform;Integrated Security=True;Encrypt=Strict";
 
-    /// <summary>Published 欄鍵 gate 通過後，G4-2 四個生命週期 port 仍須在缺少同交易權威契約時、業務列 I/O 前拒絕。</summary>
+    /// <summary>Published 欄鍵 gate 通過後，G4-2 領件入口 仍須在缺少同交易權威契約時、業務列 I/O 前拒絕。</summary>
     [Fact]
     [Trait("Category", "LiveGS2")]
     [Trait("Kind", "D365Readback")]
@@ -44,6 +45,13 @@ public sealed class LifecycleReadinessLiveTests(ITestOutputHelper output)
         using var provider = new ServiceCollection().AddToolUtility(config, "GoodShepherd2").BuildServiceProvider();
         var manager = provider.GetRequiredService<IDataverseConnectionManager>();
         var schedule = new SchedulingOptions("GoodShepherd2", OrganizationId, Sql);
+        // 先直接斷言結構成功，避免把缺欄鍵的契約例外當成缺業務權威的預期拒絕。
+        GoodShepherd2SchedulingCrmLease.Execute(manager, OrganizationId, service =>
+        {
+            QuotaLedgerLiveTests.VerifyOrganization(service);
+            D365TrialLifecycleStore.RequirePublishedContract(service);
+            return true;
+        }, CancellationToken.None);
         var store = new D365TrialLifecycleStore(manager, schedule);
         await Assert.ThrowsAsync<D365TrialLifecycleContractException>(() => store.ClaimAsync(
             new LifecycleScope(OrganizationId, account), TrialMaintenanceAction.Capture, null,

@@ -133,3 +133,11 @@ ActivationSandboxReadbackTests.cs 的 Activation_SandboxSuccess、Activation_San
 - G1-2 正式申請核驗欄位 LiveGS2 1／1，舊 RowVersion 重送拒絕及清理回零。
 - G4-2 Published gate LiveGS2 1／1 fail closed。G4-4 唯讀 LiveGS2 1／1 回傳探測 scope 無快照；未核定平台範圍，故不計自有資料閉環。
 - 文件整體說明檢查及 git diff --check 無報告錯誤。外部雙模型審查因供應商額度不足未完成，依使用者指示未呼叫外部模型，未標記審查通過。
+
+
+## 2026-12-14 14:08 Asia/Taipei (UTC+08:00)｜領件列驗證與更正
+
+先前只斷言契約例外，無法區分結構拒絕與交易權威缺件。撤回 12:43 結構通過的推論。獨立 SDK 讀回五張旁表八把 Active 鍵，改按實際欄序精確核對。離線 74／74、結構 1／1、g201 自有領件列 1／1。D365TrialLifecycleStore.PersistClaimRow 使用本輪合成世代與雙鍵，建立 1、重播 1、原鍵讀回 1、CAS 刪除 1、殘留 0。未改帳戶，銀行請求 0。此方法目前僅由驗收呼叫，四個業務介面仍拒絕，其他旁表未驗，不升級狀態。外部雙模型審查因供應商額度不足未完成。
+- D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-a\TestResults\gs2\g42-keys-claim-1214\tests_net10.0_20261214140706.trx SHA-256 3D78143306FD9F5A69A2DCE4CA15255C988FE7467FCD915581EBA1B0E2D35466
+- D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-a\TestResults\gs2\g42-keys-offline-1214\tests_net10.0_20261214140556.trx SHA-256 D46267641D09BCFE60CF72B3FB234E2090141BC2F207C4BD562587B9A8CF724D
+- D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-a\TestResults\gs2\g42-keys-schema-1214\tests_net10.0_20261214140640.trx SHA-256 26135245B317ADB786C3C874C58EA7258CDE5912109FA10B8199B84A1FB337B7
