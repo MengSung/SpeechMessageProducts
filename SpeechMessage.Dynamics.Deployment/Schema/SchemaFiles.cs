@@ -26,6 +26,7 @@
  * 單檔 Load／Hash 與合併完成後的 Validate 仍拒絕任何未宣告目標，未驗證的局部層不會公開回傳。
  * G2 鍵欄階段精確驗證六欄的完整定義，讓既有表可在啟用新索引前先完成補值。
  * 層級檢視只合併一次，實體／檢視名稱不得重複；舊式not-null欄位與具型別條件欄位都須存在於清單，
+ * 合批選項與 CR-A-020／021 新欄另核對稽核白名單，計畫及讀回逐值保留編號與核定標籤。
  * choice/in值須來自選項定義，相對日期運算子與跨度有固定白名單及範圍。
  * 新實體可篩選系統使用中狀態，G2 期限比較僅允許核定欄位，並對本年度運算子拒絕值參數。
  * 表單 manifest 僅由 layers.json 的已選 layer 載入一次，完整組合後限定新實體與其 phase 內欄位；空forms不輸出，維持既有canonical hash。
@@ -490,6 +491,8 @@ internal static class SchemaFiles
         foreach (var operation in plan.Operations)
         {
             text.Append("- ").Append(operation.Kind).Append(": ").Append(operation.Entity).Append('.').Append(operation.Name);
+            if (operation.OptionValue is int value && operation.ChangeOrderId is not null)
+                text.Append("; optionValue=").Append(value).Append("; optionLabel=").Append(operation.OptionLabel);
             if (operation.ChangeOrderId is { } changeOrderId)
                 text.Append("; ChangeOrderId=").Append(changeOrderId);
             if (operation.AdditionalChangeOrderIds is { } additional)
@@ -536,6 +539,7 @@ internal static class SchemaFiles
         foreach (var item in readback.Items)
             text.AppendLine("- ChangeOrderId=" + item.ChangeOrderId + "; " + item.Kind + ": " + item.Entity + "." +
                 item.Name + "; status=" + item.Status +
+                (item.OptionValue is int value ? "; optionValue=" + value + "; optionLabel=" + item.OptionLabel : "") +
                 (item.PublishedMetadataId is Guid component ? "; metadataId=" + component.ToString("D") : "") +
                 (item.RelationshipId is Guid id ? "; relationshipId=" + id.ToString("D") : "") +
                 (item.AdditionalChangeOrderIds is { } additional ? "; AdditionalChangeOrderIds=" + string.Join(", ", additional) : ""));
@@ -670,12 +674,14 @@ internal static class SchemaFiles
                 // 年度表既有欄位不在本單範圍。只允許四個新欄於建立時要求稽核，讀回不符仍拒絕。
                 var annualField = greetingOrder && !entity.IsNew && entity.LogicalName == "new_greetinglog" &&
                     field.LogicalName is "new_deliveryoperationid" or "new_localdate" or "new_deliverystate" or "new_policyversion";
-                var requiresAuditAllowed = annualField || definition.PhaseScope == G1BindingInvitePhase.Option &&
+                var batchAudit = BatchChoiceExpansion.IsTarget(definition, entity.LogicalName, field.LogicalName) ||
+                    RequiresTrialAudit(definition, entity, field);
+                var requiresAuditAllowed = annualField || batchAudit || definition.PhaseScope == G1BindingInvitePhase.Option &&
                     (entity.LogicalName, field.LogicalName) == (G1BindingInvitePhase.Contact, G1BindingInvitePhase.BindingField) ||
                     (g2Product || r2C024 || r2C024Persistence) && G2ProductPhase.RequiresAuditField(entity.LogicalName, field.LogicalName);
                 if (!ValidName(field.LogicalName) || !fields.Add(field.LogicalName)
                     || !ValidLabel(field.DisplayName) || field.Phase < 1 || field.Phase > maximumPhase || field.Options is null
-                    || field.RequiresAudit && !requiresAuditAllowed || annualField && !field.RequiresAudit
+                    || field.RequiresAudit && !requiresAuditAllowed || (annualField || batchAudit) && !field.RequiresAudit
                     || g2Product && field.RequiresAudit != G2ProductPhase.RequiresAuditField(entity.LogicalName, field.LogicalName)
                     || g2Product && field.Phase != G2KeyColumnPhase.Number || g3Product && field.Phase != G3ProductPhase.Number
                     || (g4Platform || g4Lifecycle || g4LifecyclePersistence) && field.Phase != G4ProductPhase.Number
@@ -1197,6 +1203,28 @@ internal static class SchemaFiles
 
     /// <summary>驗正式邏輯名稱，禁止輸入成為FetchXML、metadata路徑或另一產品元件。</summary>
     internal static bool ValidName(string? name) => name is not null && Name.IsMatch(name);
+
+    /// <summary>僅開放 CR-A-020／021 同批兩個既有表各自指定的選填稽核欄，拒絕以改型、改期或新表繞過邊界。</summary>
+    private static bool RequiresTrialAudit(SchemaDefinition source, SchemaEntity entity, SchemaField field)
+    {
+        if (source.PhaseScope != SchemaAddOnlyScope.Option || source.Organization != "goodshepherd20" ||
+            source.OrganizationId != SchemaChangeOrderBatch.TestOrganizationId || source.WorkPackage != "G4-2" ||
+            source.ActivePhase != 12) return false;
+        bool? valid = (source.ChangeOrderId, entity.LogicalName, field.LogicalName) switch
+        {
+            ("CR-A-020", "new_paymentintent", "new_originalpaymentprofileid") => field is { Type: "string", MaxLength: 36 },
+            ("CR-A-020", "new_paymentintent", "new_trialgeneration") or
+            ("CR-A-021", "new_gs2trialjob", "new_fence") => field is { Type: "string", MaxLength: 19 },
+            ("CR-A-021", "new_gs2trialjob", "new_leaseexpireson") =>
+                field is { Type: "datetime", Behavior: "UserLocal", Format: "DateAndTime" },
+            _ => null
+        };
+        if (valid is null) return false;
+        if (!valid.Value || entity.IsNew || field.Phase != 12 || field.Required || field.Secured)
+            throw new InvalidDataException("Invalid trial change-order audit field contract.");
+        return true;
+    }
+
     /// <summary>固定label有界且不含控制字元；它只屬定義，不包含業務列或個資。</summary>
     private static bool ValidLabel(string? value) => !string.IsNullOrWhiteSpace(value) && value.Length <= 300 && !value.Any(char.IsControl);
 }

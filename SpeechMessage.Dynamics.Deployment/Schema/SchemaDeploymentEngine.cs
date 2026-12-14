@@ -8,6 +8,7 @@
  * G2 完整批次於規劃與套用前沿用六欄唯讀盤點，空值或衝突停止，驗收仍讀已發布中繼資料與索引。
  * 輸入與依賴：借用Host授權的IOrganizationService、固定操作目錄及TimeProvider；CLI已先驗白名單／路徑，apply必須持同組織寫鎖。
  * 主要流程：重新讀完整server metadata→重驗schema/plan/fingerprint→核對涉及表的published/unpublished功能約束→before快照成功flush/close→依序新增。
+ * 合批在規劃與首寫前核對工作及已發布端的既有欄與標籤，發布及獨立驗證時再按正式欄識別逐值讀回。
  * AddOptionValue只使用受審正式值與基礎語言label，補缺值後定向發布，不刪多餘選項或改既有label。
  * 一般plan只建立publisher/solution/entity/attribute/lookup/key與AddSolutionComponent；欄位依ActivePhase上限選取，主要名稱與key仍限制phase 1。
  * 新實體表單與公用檢視共用同一個UI plan／apply階段；表單只依核准manifest新增並以systemform正式ID綁定，不更新既有元件。
@@ -106,6 +107,7 @@ internal sealed class SchemaDeploymentEngine
         RequireBatchTarget();
         var before = SchemaMetadata.Read(service, target, ct);
         var plan = SchemaChangeOrderBatch.Create(definitions, before, clock.GetUtcNow(), catalog);
+        RequireBatchChoiceBaseline(definitions, before, ct);
         _ = SchemaFiles.WriteNew(directory, "schema-change-order-batch-before.json", before);
         return plan;
     }
@@ -127,6 +129,39 @@ internal sealed class SchemaDeploymentEngine
         return SaveBatchReadback(plan, definitions, before, after, null, ct);
     }
 
+    /// <summary>
+    /// 規劃及套用的寫前檢查共用工作投影，兩側均須有相同值、欄位 ID 和完整中文標籤。
+    /// 即使某欄已補齊而計畫為零項，仍須核對所有既有值。服務租約及取消權由命令持有。
+    /// </summary>
+    private void RequireBatchChoiceBaseline(IReadOnlyList<SchemaDefinition> definitions, SchemaSnapshot before, CancellationToken ct)
+    {
+        if (ReadBatchChoiceLabels(definitions, before, true, ct).Count != 0)
+            _ = ReadBatchChoiceLabels(definitions, before, false, ct);
+    }
+
+    /// <summary>按已驗清冊尋找至多兩個目標欄，同一模式讀回所有 1028 標籤後只傳回本輪合格的欄位正式識別。</summary>
+    private HashSet<Guid> ReadBatchChoiceLabels(IReadOnlyList<SchemaDefinition> definitions, SchemaSnapshot snapshot,
+        bool asIfPublished, CancellationToken ct)
+    {
+        var verified = new HashSet<Guid>();
+        foreach (var source in definitions)
+        foreach (var entity in source.Entities)
+        foreach (var field in entity.Fields)
+        {
+            if (!BatchChoiceExpansion.IsTarget(source, entity.LogicalName, field.LogicalName)) continue;
+            var table = snapshot.Entities.Single(item => item.LogicalName == entity.LogicalName);
+            var actual = table.Fields.Single(item => item.LogicalName == field.LogicalName);
+            BatchChoiceExpansion.RequireBaseline(snapshot, table, field, actual);
+            var response = Execute<RetrieveAttributeResponse>(new RetrieveAttributeRequest
+            {
+                EntityLogicalName = entity.LogicalName, LogicalName = field.LogicalName, RetrieveAsIfPublished = asIfPublished
+            }, ct);
+            BatchChoiceExpansion.RequireLabels(field, actual, response.AttributeMetadata);
+            if (!verified.Add(actual.Id)) throw new InvalidDataException("Ambiguous batch choice attribute identity.");
+        }
+        return verified;
+    }
+
     /// <summary>套用與唯讀重驗共用已發布關聯和原來源檢查。只記錄當次確實觀察的失敗，回執不覆蓋前輪證據。</summary>
     private SchemaChangeOrderBatchReadback SaveBatchReadback(SchemaPlan plan, IReadOnlyList<SchemaDefinition> definitions,
         SchemaSnapshot before, SchemaSnapshot after, Func<SchemaOperation, string?>? applyStatus, CancellationToken cancellationToken)
@@ -141,7 +176,7 @@ internal sealed class SchemaDeploymentEngine
             .DistinctBy(lookup => (lookup.LogicalName, lookup.Field.LogicalName)).ToArray();
         var relationships = SchemaMetadata.ReadPublishedChangeOrderRelationships(service, after, lookups, cancellationToken);
         var readback = SchemaChangeOrderBatch.CreateReadback(plan, definitions, before, after,
-            clock.GetUtcNow(), catalog, applyStatus, relationships);
+            clock.GetUtcNow(), catalog, applyStatus, relationships, ReadBatchChoiceLabels(definitions, after, false, cancellationToken));
         _ = SchemaFiles.WriteNew(directory, "schema-change-order-batch-readback.json", readback);
         _ = SchemaFiles.WriteChangeOrderBatchReadbackMarkdown(directory, readback);
         return readback;
@@ -889,6 +924,7 @@ internal sealed class SchemaDeploymentEngine
         {
             SchemaChangeOrderBatch.ValidatePlan(plan, batch.Definitions, before, catalog);
             foreach (var source in batch.Definitions) ValidateMergePolicy(source, target.Name);
+            RequireBatchChoiceBaseline(batch.Definitions, before, cancellationToken);
         }
         (UiViewScope Ui, UiMetadataPublicationGuard.Snapshot Metadata)? platformPrior = null;
         if (g4Platform)
@@ -1144,11 +1180,12 @@ internal sealed class SchemaDeploymentEngine
                     var label = new Label(option.Label, before.LanguageCode);
                     var optionAddition = metadataAdditions.CaptureOption(operation.Entity, operation.Name,
                         new OptionMetadata(label, option.Value), cancellationToken);
-                    var response = Execute<InsertOptionValueResponse>(new InsertOptionValueRequest
+                    var response = ExecuteOperation<InsertOptionValueResponse>(operation, batch?.Failures, new InsertOptionValueRequest
                     {
                         EntityLogicalName = operation.Entity, AttributeLogicalName = operation.Name,
                         Value = option.Value, Label = label, SolutionUniqueName = definition.Solution
                     }, cancellationToken);
+                    if (response is null) break;
                     if (response.NewOptionValue != option.Value) throw new InvalidDataException("Inserted option identity is inconsistent.");
                     metadataAdditions.AddOption(optionAddition);
                     break;
@@ -1222,7 +1259,7 @@ internal sealed class SchemaDeploymentEngine
             foreach (var operation in plan.Operations)
             {
                 if (batch.Failures.Status(operation) is not null) continue;
-                if (operation.Kind is not ("CreateEntity" or "CreateAttribute" or "CreateLookup" or "CreateKey")) continue;
+                if (operation.Kind is not ("CreateEntity" or "CreateAttribute" or "CreateLookup" or "CreateKey" or "AddOptionValue")) continue;
                 publishing.Add(operation.Entity);
                 if (operation.Kind == "CreateLookup")
                     publishing.Add(Source(operation).Entities.Single(entity => entity.LogicalName == operation.Entity)

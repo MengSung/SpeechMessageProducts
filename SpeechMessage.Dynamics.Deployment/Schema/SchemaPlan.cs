@@ -3,6 +3,7 @@
  *
  * 目的與定位：本檔定義可保存與審閱的結構新增計畫；它承接純planner結果，讓apply重新核對同一組織與同一schema。
  * 主要功能：SchemaPlan保存版本、server組織及publisher正式ID、UTC時刻、schema hash、metadata fingerprint、完整有序操作、pending key及plan hash。
+ * 合批選項讀回以正式欄位及選項數值區分同欄多筆操作，標籤證據缺漏時標示 UnverifiedLabel。
  * SchemaOperation亦含AddOptionValue的正式值／新label及變更單來源編號；同一既有表的共用方案納入另保留其餘來源。合批計畫保存各來源工作包、清冊hash與原單計畫hash，讀回物件逐項保留完整來源、Published狀態及正式元件ID；未完成項省略空識別。
  * SchemaOperation只接受產品規劃的新增／納入元件動詞，包含正式表名、欄位或key名；新元件ID必須等SDK建立後取得，不可捏造。
  * 輸入輸出與依賴：SchemaPlanner建立並計算hash，SchemaFiles嚴格讀寫，SchemaDeploymentEngine在每次apply前重新讀server並驗整份計畫。
@@ -90,10 +91,18 @@ internal sealed record SchemaChangeOrderBatchSource(string ChangeOrderId, string
 /// <param name="Kind">原合批計畫操作種類。</param>
 /// <param name="Entity">操作目標實體。</param>
 /// <param name="Name">操作目標欄位、索引或元件名稱。</param>
-/// <param name="Status">Published、Missing、PendingIndex、UnverifiedRelationship、Conflict、Failed 或 DependencyFailed。</param>
+/// <param name="Status">Published、Missing、PendingIndex、UnverifiedRelationship、UnverifiedLabel、Conflict、Failed 或 DependencyFailed。</param>
 internal sealed record SchemaChangeOrderBatchReadbackItem(string ChangeOrderId, string Kind, string Entity, string Name,
     string Status)
 {
+    /// <summary>原計畫要求新增的正式選項值，連同來源單號與欄位識別區分同欄多項讀回。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? OptionValue { get; init; }
+
+    /// <summary>核定的繁中標籤，只有 Published 狀態表示已與當次 SDK 回應比對相符。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? OptionLabel { get; init; }
+
     /// <summary>完成結構驗證的正式實體、欄位或索引 metadata ID。未驗證完成的項目留空。</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public Guid? PublishedMetadataId { get; init; }

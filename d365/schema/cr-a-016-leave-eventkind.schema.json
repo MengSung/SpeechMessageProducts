@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "activePhase": 11,
+  "phaseScope": "change-order-add-only",
+  "changeOrderId": "CR-A-016",
+  "workPackage": "G3-4",
+  "organization": "goodshepherd20",
+  "organizationId": "ec4d281b-bbe7-f111-8cce-00155d007916",
+  "solution": "SpeechMessageCore",
+  "publisher": "SpeechMessagePublisher",
+  "prefix": "new",
+  "entities": [
+    {
+      "logicalName": "new_leaveoutbox",
+      "displayName": "請假派送",
+      "pluralName": "請假派送",
+      "isNew": false,
+      "fields": [
+        {
+          "logicalName": "new_eventkind",
+          "displayName": "事件種類",
+          "type": "choice",
+          "phase": 11,
+          "required": true,
+          "requiresAudit": true,
+          "options": [
+            {
+              "value": 100000000,
+              "label": "申請送出"
+            },
+            {
+              "value": 100000001,
+              "label": "審核決定"
+            },
+            {
+              "value": 100000002,
+              "label": "停班調整"
+            },
+            {
+              "value": 100000003,
+              "label": "封鎖日"
+            },
+            {
+              "value": 100000004,
+              "label": "行事曆"
+            },
+            {
+              "value": 100000005,
+              "label": "通知"
+            }
+          ]
+        }
+      ],
+      "keys": []
+    }
+  ]
+}

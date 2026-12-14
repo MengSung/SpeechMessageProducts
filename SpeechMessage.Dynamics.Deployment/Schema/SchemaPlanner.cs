@@ -3,6 +3,7 @@
  *
  * 目的與定位：本檔是無I/O的結構差異與完整性核心，依正式SchemaDefinition的ActivePhase及一份完整server快照建立只新增計畫。
  * 主要功能：核對唯一組織、solution未受管理、publisher前綴、既有新表ownership/audit/concurrency，以及目前作用階段內欄位與索引的完整功能約束。
+ * 合批局部選項只在兩張核定清冊允許補缺，須保有原值、稽核及既有欄位身分。
  * 局部choice只補缺值，server多餘選項保留、既有標籤不改；其他型別與安全約束仍逐項核對。
  * 所有衝突先停止整份候選；不得產生Update/Delete、改欄位型別、關閉安全或用新欄位掩蓋既有衝突。
  * 流程與輸出：新增依publisher→solution→所有表→一般欄→lookup→key排序，最後列需要加入solution的正式元件；獨立列出尚未Active的key。
@@ -59,7 +60,7 @@ internal static class SchemaPlanner
         DateTimeOffset createdUtc, OrganizationCatalog catalog, string fingerprint)
     {
         SchemaAddOnlyScope.RequireDefinition(definition);
-        return CreateCore(definition, snapshot, createdUtc, catalog, afterVerifiedG3Sample: false, fingerprint);
+        return CreateCore(definition, snapshot, createdUtc, catalog, afterVerifiedG3Sample: false, fingerprint, batchSource: true);
     }
 
     /// <summary>
@@ -208,7 +209,7 @@ internal static class SchemaPlanner
 
     /// <summary>共用差分仍完整驗 schema 與正式元件。單次取樣接點另逐筆證明剩餘操作與原計畫相同。</summary>
     private static SchemaPlan CreateCore(SchemaDefinition definition, SchemaSnapshot snapshot, DateTimeOffset createdUtc,
-        OrganizationCatalog catalog, bool afterVerifiedG3Sample, string? fingerprint = null, SchemaPlan? sampleSource = null)
+        OrganizationCatalog catalog, bool afterVerifiedG3Sample, string? fingerprint = null, SchemaPlan? sampleSource = null, bool batchSource = false)
     {
         SchemaFiles.Validate(definition);
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -279,6 +280,12 @@ internal static class SchemaPlanner
             foreach (var field in expected.Fields.Where(field => field.Phase <= definition.ActivePhase))
             {
                 var actual = existing?.Fields.SingleOrDefault(item => item.LogicalName == field.LogicalName);
+                var expandChoice = BatchChoiceExpansion.IsTarget(definition, expected.LogicalName, field.LogicalName);
+                if (expandChoice)
+                {
+                    if (!batchSource) Conflict("local choice expansion requires the change-order batch");
+                    BatchChoiceExpansion.RequireBaseline(snapshot, existing, field, actual);
+                }
                 if (actual is null)
                 {
                     if (existing is not null || field.LogicalName != expected.PrimaryName)
@@ -288,7 +295,7 @@ internal static class SchemaPlanner
                 {
                     if (!Matches(field, actual, expected.IsNew && expected.Audit)) Conflict(expected.LogicalName + "." + field.LogicalName);
                     if (field.Type == "choice" && definition.PhaseScope == SchemaAddOnlyScope.Option &&
-                        !MatchesLocalChoices(field, actual))
+                        !expandChoice && !MatchesLocalChoices(field, actual))
                         Conflict(expected.LogicalName + "." + field.LogicalName + " choice values");
                     if (field.Type == "choice")
                         foreach (var option in field.Options.Where(option => !actual.Options.Contains(option.Value)))

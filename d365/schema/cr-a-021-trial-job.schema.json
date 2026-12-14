@@ -1,0 +1,92 @@
+{
+  "schemaVersion": 1,
+  "activePhase": 12,
+  "phaseScope": "change-order-add-only",
+  "changeOrderId": "CR-A-021",
+  "workPackage": "G4-2",
+  "organization": "goodshepherd20",
+  "organizationId": "ec4d281b-bbe7-f111-8cce-00155d007916",
+  "solution": "SpeechMessageCore",
+  "publisher": "SpeechMessagePublisher",
+  "prefix": "new",
+  "entities": [
+    {
+      "logicalName": "new_gs2trialjob",
+      "displayName": "試用工作",
+      "pluralName": "試用工作",
+      "isNew": false,
+      "fields": [
+        {
+          "logicalName": "new_jobkind",
+          "displayName": "排程種類",
+          "type": "choice",
+          "phase": 12,
+          "required": true,
+          "requiresAudit": true,
+          "options": [
+            {
+              "value": 100000000,
+              "label": "D1"
+            },
+            {
+              "value": 100000001,
+              "label": "D5"
+            },
+            {
+              "value": 100000002,
+              "label": "D8"
+            },
+            {
+              "value": 100000003,
+              "label": "D11"
+            },
+            {
+              "value": 100000004,
+              "label": "D12"
+            },
+            {
+              "value": 100000005,
+              "label": "試用到期"
+            },
+            {
+              "value": 100000006,
+              "label": "原單維護對帳"
+            },
+            {
+              "value": 100000007,
+              "label": "保留期清理"
+            },
+            {
+              "value": 100000008,
+              "label": "宮格換版"
+            },
+            {
+              "value": 100000009,
+              "label": "啟動定期扣款"
+            }
+          ]
+        },
+        {
+          "logicalName": "new_fence",
+          "displayName": "租約版本",
+          "type": "string",
+          "phase": 12,
+          "maxLength": 19,
+          "required": false,
+          "requiresAudit": true
+        },
+        {
+          "logicalName": "new_leaseexpireson",
+          "displayName": "租約到期時間",
+          "type": "datetime",
+          "phase": 12,
+          "behavior": "UserLocal",
+          "format": "DateAndTime",
+          "required": false,
+          "requiresAudit": true
+        }
+      ],
+      "keys": []
+    }
+  ]
+}

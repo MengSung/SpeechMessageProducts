@@ -3,7 +3,7 @@
 
 目的與定位：本檔將一張或多張已明確識別的 goodshepherd20 變更單，從同一份 metadata 快照規劃成單一、可稽核的離線合批計畫。
 主要功能：每張來源清冊各自經 SchemaFiles、SchemaPlanner 與 SchemaAddOnlyScope 驗證，再將所有操作放入一份穩定排序的 SchemaPlan。CR-A-012 另以專用差勤 scope 重算並比對完整操作。每個結構操作有固定的執行責任單；同一既有表的方案納入只執行一次，並保留所有需要它的來源。其他重疊操作直接拒絕。
-計畫與讀回：合批 plan 同時保存來源變更單編號、工作包、各自的 schema hash 與同快照原始 plan hash，且整組來源資料及逐項操作都納入 SHA-256。CreateReadback 先按原始快照重建完整計畫，再從同一份已發布 snapshot 逐項比對，輸出逐操作的已發布、缺件、待建鍵、衝突或缺關聯證據狀態；完成項目保留當次正式元件 ID。離線只比對欄位投影；查閱欄及其相依 Active 鍵須具備當輪 SDK 雙端關聯證據才可判已發布。
+計畫與讀回：合批 plan 同時保存來源變更單編號、工作包、各自的 schema hash 與同快照原始 plan hash，且整組來源資料及逐項操作都納入 SHA-256。CreateReadback 先按原始快照重建完整計畫，再從同一份已發布 snapshot 逐項比對，輸出逐操作的已發布、缺件、待建鍵、衝突或缺關聯證據狀態；完成項目保留當次正式元件 ID。同欄多個選項以數值區分，已發布狀態須有當輪 SDK 標籤證據。離線只比對欄位投影；查閱欄及其相依 Active 鍵須具備當輪 SDK 雙端關聯證據才可判已發布。
 信任邊界：輸入必須是已由固定 repo schema loader 讀取的單張清冊及當輪完整唯讀 snapshot；僅限 goodshepherd20。此類別不開 connector、不持有 SDK、檔案、憑證、操作鎖或資料列，也不提供 apply、verify 或 LiveGS2 入口。
 失敗處理：拒絕正式組織、重複／缺漏來源單號、來源 plan 不同快照、未啟用索引、重複結構操作、錯誤變更單來源、跨組織或 SHA 不相符。呼叫端須移除失敗清冊並以同一份新鮮快照重新規劃，不可忽略錯誤後套用部分來源。
 隔離與生命週期：純值及區域集合只在一次呼叫中存活，沒有靜態快取、非同步工作、連線或租約；方法返回後由呼叫端持有產生的不可變計畫。
@@ -68,7 +68,7 @@ internal static class SchemaChangeOrderBatch
         {
             var plan = SchemaPlanner.CreateChangeOrderSource(definition!, snapshot, createdUtc, catalog, fingerprint);
             // 零操作來源仍須留在來源清單與雜湊中，避免把已讀回或無變更的原單從本批追溯中省略。
-            SchemaAddOnlyScope.RequireOnlyAdditions(plan, definition!, requireOperations: false);
+            SchemaAddOnlyScope.RequireOnlyAdditions(plan, definition!, requireOperations: false, batchSource: true);
             if (definition!.ChangeOrderId == G3LeaveChangeOrder.ChangeOrderId)
                 G3LeaveChangeOrder.RequireBatchPlan(plan, definition, snapshot, catalog);
             if (plan.PendingKeys.Count != 0 || plan.Organization != "goodshepherd20" ||
@@ -78,12 +78,12 @@ internal static class SchemaChangeOrderBatch
             return (Definition: definition!, Plan: plan);
         }).ToArray();
 
-        var sourceOperations = new Dictionary<(string Kind, string Entity, string Name), SchemaOperation>();
+        var sourceOperations = new Dictionary<(string Kind, string Entity, string Name, int? Value), SchemaOperation>();
         foreach (var source in sourcePlans)
         {
             foreach (var operation in source.Plan.Operations)
             {
-                var identity = (operation.Kind, operation.Entity, operation.Name);
+                var identity = (operation.Kind, operation.Entity, operation.Name, operation.OptionValue);
                 if (!sourceOperations.TryGetValue(identity, out var existing))
                 {
                     sourceOperations.Add(identity, operation);
@@ -109,6 +109,7 @@ internal static class SchemaChangeOrderBatch
             .OrderBy(operation => Order(operation.Kind))
             .ThenBy(operation => operation.Entity, StringComparer.Ordinal)
             .ThenBy(operation => operation.Name, StringComparer.Ordinal)
+            .ThenBy(operation => operation.OptionValue)
             .ThenBy(operation => operation.ChangeOrderId, StringComparer.Ordinal)
             .ToArray();
         var batchSchemaHash = SchemaFiles.HashValue(sources.Select(source => new { source.ChangeOrderId, source.SchemaHash }).ToArray());
@@ -163,11 +164,13 @@ internal static class SchemaChangeOrderBatch
     /// <param name="catalog">固定組織白名單。</param>
     /// <param name="applyStatus">本次 SDK 套用直接失敗或被相依阻斷的逐操作結果。離線重播留空。</param>
     /// <param name="relationships">同次已發布 SDK 雙端關聯證據。缺項代表未核對，已核對但無正式 ID 代表衝突。</param>
+    /// <param name="verifiedChoices">當輪已發布 SDK 逐值比對通過的正式欄位 ID。離線快照沒有標籤，不能獨立驗收選項。</param>
     /// <returns>每個原 plan 操作均帶執行責任單及其他共用來源變更單編號的不可變讀回結果。</returns>
     internal static SchemaChangeOrderBatchReadback CreateReadback(SchemaPlan plan,
         IReadOnlyList<SchemaDefinition> definitions, SchemaSnapshot before, SchemaSnapshot publishedSnapshot,
         DateTimeOffset verifiedUtc, OrganizationCatalog catalog, Func<SchemaOperation, string?>? applyStatus = null,
-        IReadOnlyDictionary<(string Entity, string Name), Guid?>? relationships = null)
+        IReadOnlyDictionary<(string Entity, string Name), Guid?>? relationships = null,
+        IReadOnlySet<Guid>? verifiedChoices = null)
     {
         ArgumentNullException.ThrowIfNull(publishedSnapshot);
         ValidatePlan(plan, definitions, before, catalog);
@@ -186,7 +189,7 @@ internal static class SchemaChangeOrderBatch
             var contract = definition.Entities.Single(entity => entity.LogicalName == operation.Entity);
             var table = publishedTables.GetValueOrDefault(operation.Entity);
             var status = applyStatus?.Invoke(operation) ??
-                (table is null ? "Missing" : ReadStatus(operation, contract, table, publishedTables, components, relationships));
+                (table is null ? "Missing" : ReadStatus(operation, contract, table, publishedTables, components, relationships, verifiedChoices));
             var metadataId = status == "Published" && table is not null
                 ? ReadMetadataId(operation, table) : Guid.Empty;
             if (status == "Published" && metadataId == Guid.Empty)
@@ -194,6 +197,8 @@ internal static class SchemaChangeOrderBatch
             var relationshipId = relationships?.GetValueOrDefault((operation.Entity, operation.Name));
             return new SchemaChangeOrderBatchReadbackItem(sourceId, operation.Kind, operation.Entity, operation.Name, status)
             {
+                OptionValue = operation.OptionValue,
+                OptionLabel = operation.OptionLabel,
                 PublishedMetadataId = metadataId != Guid.Empty ? metadataId : null,
                 RelationshipId = status == "Published" && operation.Kind is ("CreateLookup" or "IncludeAttribute") ? relationshipId : null,
                 AdditionalChangeOrderIds = operation.AdditionalChangeOrderIds is { } ids ? Array.AsReadOnly(ids.ToArray()) : null
@@ -216,7 +221,7 @@ internal static class SchemaChangeOrderBatch
     private static Guid ReadMetadataId(SchemaOperation operation, SchemaEntityState table) => operation.Kind switch
     {
         "CreateEntity" or "IncludeEntity" => table.Id,
-        "CreateAttribute" or "CreateLookup" or "IncludeAttribute" =>
+        "CreateAttribute" or "CreateLookup" or "IncludeAttribute" or "AddOptionValue" =>
             table.Fields.SingleOrDefault(field => field.LogicalName == operation.Name)?.Id ?? Guid.Empty,
         "CreateKey" or "IncludeKey" =>
             table.Keys.SingleOrDefault(key => key.LogicalName == operation.Name)?.Id ?? Guid.Empty,
@@ -229,7 +234,7 @@ internal static class SchemaChangeOrderBatch
     private static string ReadStatus(SchemaOperation operation, SchemaEntity contract, SchemaEntityState table,
         Dictionary<string, SchemaEntityState> tables,
         Dictionary<(int Type, Guid ObjectId), SchemaComponentState> components,
-        IReadOnlyDictionary<(string Entity, string Name), Guid?>? relationships)
+        IReadOnlyDictionary<(string Entity, string Name), Guid?>? relationships, IReadOnlySet<Guid>? verifiedChoices)
     {
         if (contract.IsNew && !SchemaPlanner.MatchesTable(contract, table))
             return "Conflict";
@@ -252,6 +257,11 @@ internal static class SchemaChangeOrderBatch
 
         switch (operation.Kind)
         {
+            case "AddOptionValue":
+                if (!fields.TryGetValue(operation.Name, out var choice) ||
+                    operation.OptionValue is not int value || !choice.Options.Contains(value))
+                    return "Missing";
+                return verifiedChoices?.Contains(choice.Id) == true ? "Published" : "UnverifiedLabel";
             case "CreateEntity":
                 return fields.TryGetValue(contract.PrimaryName, out _)
                     ? FieldStatus(contract.Fields.Single(field => field.LogicalName == contract.PrimaryName)) : "Conflict";
@@ -323,6 +333,11 @@ internal static class SchemaChangeOrderBatch
                 var prior = previous?.Fields.SingleOrDefault(item => item.LogicalName == field.LogicalName);
                 var actual = table?.Fields.SingleOrDefault(item => item.LogicalName == field.LogicalName);
                 RequireIdentity(prior?.Id, actual?.Id);
+                if (BatchChoiceExpansion.IsTarget(definition, contract.LogicalName, field.LogicalName))
+                {
+                    BatchChoiceExpansion.RequireBaseline(published, table, field, actual, prior);
+                    continue;
+                }
                 if (prior is not null && (!SchemaPlanner.Matches(field, actual!, contract.IsNew && contract.Audit) ||
                     field.Type == "choice" && !SchemaPlanner.MatchesLocalChoices(field, actual!)))
                     throw Invalid();
@@ -351,9 +366,10 @@ internal static class SchemaChangeOrderBatch
         "CreateAttribute" => 3,
         "CreateLookup" => 4,
         "CreateKey" => 5,
-        "IncludeEntity" => 6,
-        "IncludeAttribute" => 7,
-        "IncludeKey" => 8,
+        "AddOptionValue" => 6,
+        "IncludeEntity" => 7,
+        "IncludeAttribute" => 8,
+        "IncludeKey" => 9,
         _ => throw Invalid()
     };
 
