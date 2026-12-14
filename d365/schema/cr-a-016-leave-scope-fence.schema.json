@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "activePhase": 12,
+  "phaseScope": "change-order-add-only",
+  "changeOrderId": "CR-A-016",
+  "workPackage": "G3-4",
+  "organization": "goodshepherd20",
+  "organizationId": "ec4d281b-bbe7-f111-8cce-00155d007916",
+  "solution": "SpeechMessageCore",
+  "publisher": "SpeechMessagePublisher",
+  "prefix": "new",
+  "entities": [
+    {
+      "logicalName": "new_leavescopefence",
+      "displayName": "請假範圍鎖",
+      "pluralName": "請假範圍鎖",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "optimisticConcurrency": true,
+      "primaryName": "new_name",
+      "fields": [
+        {
+          "logicalName": "new_name",
+          "displayName": "名稱",
+          "type": "string",
+          "phase": 12,
+          "required": true,
+          "maxLength": 100
+        },
+        {
+          "logicalName": "new_tenantid",
+          "displayName": "教會",
+          "type": "lookup",
+          "phase": 12,
+          "required": true,
+          "target": "account",
+          "cascadeMerge": "Cascade"
+        },
+        {
+          "logicalName": "new_scopekey",
+          "displayName": "範圍識別",
+          "type": "string",
+          "phase": 12,
+          "required": true,
+          "maxLength": 160
+        },
+        {
+          "logicalName": "new_touchtoken",
+          "displayName": "異動識別",
+          "type": "string",
+          "phase": 12,
+          "required": true,
+          "maxLength": 36
+        }
+      ],
+      "keys": [
+        {
+          "logicalName": "new_ak_leavescopefence_scope",
+          "attributes": [
+            "new_tenantid",
+            "new_scopekey"
+          ]
+        }
+      ]
+    }
+  ]
+}
