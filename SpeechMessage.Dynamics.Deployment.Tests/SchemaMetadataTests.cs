@@ -5,7 +5,7 @@
  * 測試依賴：MetadataService只允許固定metadata messages、組織languagecode與指定metadata表；業務資料／設定本文／任何資料寫入都拒絕。
  * 故障注入：錯回應、空／重複metadata ID、重複名稱、別組織、空續頁、跨頁重複ID、原SDK故障與caller取消。
  * 相容與斷言：CR-A-012 指定的請假／收據 19 字元版次與 36 字元附件 GUID 字串欄型精確投影；379目標多型lookup完整保留而4097拒絕；內建publisher空prefix保留正式身份；5001筆filter完整分頁且不改Core業務5000限制。
- * 問卷門檻及 CR-A-012 派送版次與附件位元組數只於核定實體投影完整整數區間，任一界限漂移即判定不相容。
+ * CR-B-008 服事邀請動作與狀態、問卷門檻及 CR-A-012 派送版次與附件位元組數只於核定實體投影完整整數區間，任一界限漂移即判定不相容。
  * 隔離與回收：兩個server組織ID千次並行只回自己的scope，來源mutation不能改已回snapshot；百快照弱參照全部死亡，SDK替身持續存活。
  * 資源生命週期：每案只用合成SDK與記憶體metadata，沒有真連線／token／timer；readonly SDK回應屬性只由測試反射建立，不能搬到產品當setter。
  * 維護要求：新增只讀metadata類別時，同步擴充固定白名單及獨立錯誤樣本；不以metadata匯出成功推論VM隔離、備份或寫入驗收。
@@ -172,7 +172,7 @@ public sealed class SchemaMetadataTests
             .Fields.Single(field => field.LogicalName == "new_minimumresponses");
     }
 
-    /// <summary>派送、附件與 F12 交易整數上下限必須由同一 metadata snapshot 帶入規劃，任一漂移精確拒絕。</summary>
+    /// <summary>服事邀請、派送、附件與 F12 交易整數上下限必須由同一 metadata snapshot 帶入規劃，任一漂移精確拒絕。</summary>
     [Theory]
     [InlineData("new_leaveoutbox", "new_payloadversion", 1, 1000, true)]
     [InlineData("new_leaveoutbox", "new_payloadversion", 0, 1000, false)]
@@ -186,12 +186,21 @@ public sealed class SchemaMetadataTests
     [InlineData("new_f12roundgrant", "new_reviewversion", 0, int.MaxValue, false)]
     [InlineData("new_f12clockauthority", "new_epoch", 0, int.MaxValue, true)]
     [InlineData("new_f12clockauthority", "new_epoch", 0, int.MaxValue - 1, false)]
+    [InlineData("new_serviceinvitationreceipt", "new_action", 1, 4, true)]
+    [InlineData("new_serviceinvitationreceipt", "new_action", 0, 4, false)]
+    [InlineData("new_serviceinvitationreceipt", "new_slotstatus", 1, 4, true)]
+    [InlineData("new_serviceinvitationreceipt", "new_slotstatus", 1, 5, false)]
     public void Read_CrA012IntegerBounds_PreservesExactDeclaredRanges(
         string tableName, string columnName, int minimum, int maximum, bool matches)
     {
-        var definition = tableName.StartsWith("new_f12", StringComparison.Ordinal)
-            ? F12ReservationSchema.ChangeOrder()
-            : SchemaFiles.LoadCrA012LeaveTransaction(DeploymentCli.FindRepositoryRoot());
+        var root = DeploymentCli.FindRepositoryRoot();
+        var definition = tableName switch
+        {
+            "new_serviceinvitationreceipt" => SchemaFiles.LoadChangeOrder(
+                System.IO.Path.Combine(root, "d365", "schema", "cr-b-008-service-receipt.schema.json")),
+            _ when tableName.StartsWith("new_f12", StringComparison.Ordinal) => F12ReservationSchema.ChangeOrder(),
+            _ => SchemaFiles.LoadCrA012LeaveTransaction(root)
+        };
         var planned = definition.Entities.Single(entity => entity.LogicalName == tableName)
             .Fields.Single(field => field.LogicalName == columnName);
         var service = new MetadataService
