@@ -2,7 +2,7 @@
  * 檔案整體說明
  *
  * 目的與定位：本檔承接DeploymentCli明確--schema與export-metadata命令，提供不依賴Plugin DLL的P1結構操作路由。
- * CR-A-011場地新建查閱保留其原件接續入口；通用變更單稽核接續僅限goodshepherd20，要求原單plan與before證明欄位由同單新建，Published Audit=false，逐欄回讀後另產fresh plan接續剩餘新增鍵。
+ * CR-A-011場地新建查閱保留其原件接續入口；通用變更單稽核接續僅限goodshepherd20，要求原單plan與before證明欄位由同單新建，Published Audit=false，逐欄讀回型別與欄位身份後只補IsAuditEnabled=true，完成後另產fresh plan接續剩餘新增鍵。
  * 主要功能：嚴格解析plan/apply/verify/export-metadata與 goodshepherd20 專用 inspect-weekly-attendance-link 唯讀命令，以及受限smoke／complete-created-audit；唯一--org/--schema/--plan/--before組合，只有共同ProductionGuard核定的組織可進connector，正式寫入須旗標與名稱確認。
  * 輸入與流程：schema限定本repo d365/schema，plan限定該組織artifacts；先核對路徑祖先link/junction、讀strict JSON，再由既有connector取得一次lease。
  * FS 三個新產品的 plan／apply／verify 不接受單檔覆寫，改從 layers.json 組合完整平台與產品層；
@@ -20,7 +20,7 @@
  * --phase change-order-batch 限固定 ID 的 goodshepherd20，接受一至三十二份 --schema。plan 給 --before 時標記為離線，
  * verify 給原 --plan、--before 及 --published 只在本機重播。未給 --before 的 plan 使用單次唯讀租約保存原始快照。
  * verify 只給原 --plan 及 --plan-sha256 時，重建同目錄原件後唯讀核對已發布狀態，絕不接續 apply。
- * 合批 complete-created-audit 另須 --published 歷史回執，沿用同一寫鎖與原單雜湊。只補已建立查閱欄稽核。
+ * complete-created-audit 另須 --published 歷史回執，沿用同一寫鎖與原單雜湊。只補本輪新建欄位的稽核旗標，不修改欄型或其他metadata。
  * apply 須帶原線上計畫與核定 --plan-sha256；用計畫同目錄的固定 before 重算所有清冊後，才借 G1-0b 合批
  * 環境鎖及組織寫鎖，再以一個 SDK 租約作業。合批環境鎖放在機器的 GS2 協作目錄；其他階段維持原鎖路徑。
  * 引擎保存逐項讀回及故障，仍有待建索引或缺失一律回非零。
@@ -335,7 +335,7 @@ internal static class SchemaDeploymentCli
                 SchemaAddOnlyScope.RequireOnlyAdditions(result, definition!, requireOperations: false, allowPendingKeys: true);
                 _ = SchemaFiles.WriteNew(operationRoot, "remaining-schema-plan.json", result);
                 _ = SchemaFiles.WritePlanMarkdown(operationRoot, result);
-                output.WriteLine("Created lookup audit readback passed; remaining approved additions=" +
+                output.WriteLine("Created attribute audit readback passed; remaining approved additions=" +
                     result.Operations.Count.ToString(CultureInfo.InvariantCulture));
                 return 0;
             }
@@ -493,8 +493,8 @@ internal static class SchemaDeploymentCli
         }
         if (historical is not null)
         {
-            var count = engine.CompleteBatchLookupAudits(approved, definitions, originalBefore!, historical, token);
-            output.WriteLine(FormattableString.Invariant($"Batch lookup audits verified: {count}."));
+            var count = engine.CompleteBatchCreatedAudits(approved, definitions, originalBefore!, historical, token);
+            output.WriteLine(FormattableString.Invariant($"Batch created-field audits verified: {count}."));
             output.WriteLine(directory);
             return 0;
         }

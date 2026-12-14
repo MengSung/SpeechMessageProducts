@@ -3,7 +3,7 @@
  *
  * 目的與定位：本檔在單命令SDK租約內執行結構plan、唯讀export與只新增apply，是純規劃器和實際SDK metadata message之間的協調者。
  * 合批稽核續辦僅採原始清冊、建立前證據、歷史 Published ID 與當次雙側查閱屬性，禁止連帶發布或套用剩餘操作。
- * 查閱欄建立後逐欄核對清冊的RequiredLevel、目標與稽核。使用者核定的例外只涵蓋 goodshepherd20 同一變更單原始plan證明本輪新建、Published Audit=false 的Lookup，必填與選填均可，並且唯一UpdateAttributeRequest只送正式欄位ID／名稱與IsAuditEnabled=true。
+ * 查閱欄建立後逐欄核對清冊的RequiredLevel、目標與稽核。使用者核定的例外適用 goodshepherd20 同一 2.0 變更單原始plan證明本輪新建、Published Audit=false 的欄位；唯一 UpdateAttributeRequest 只送正式欄位 ID／名稱與 IsAuditEnabled=true。
  * CX-017 限離線計畫，寫入口在 SDK 呼叫和檔案輸出前拒絕；純欄位 builder 仍可離線驗證明示稽核。
  * G2 完整批次於規劃與套用前沿用六欄唯讀盤點，空值或衝突停止，驗收仍讀已發布中繼資料與索引。
  * 輸入與依賴：借用Host授權的IOrganizationService、固定操作目錄及TimeProvider；CLI已先驗白名單／路徑，apply必須持同組織寫鎖。
@@ -12,14 +12,14 @@
  * 一般plan只建立publisher/solution/entity/attribute/lookup/key與AddSolutionComponent；欄位依ActivePhase上限選取，主要名稱與key仍限制phase 1。
  * 新實體表單與公用檢視共用同一個UI plan／apply階段；表單只依核准manifest新增並以systemform正式ID綁定，不更新既有元件。
  * 日期依清冊分別保留時區行為與顯示格式，含祝福預約日 UserLocal/DateOnly，加密欄啟用field security，稽核包含欄位層級。
- * D3659.1忽略新Lookup稽核時，僅對本次Create回傳ID補IsAuditEnabled=true；部分完成的接續另須原plan/before完整hash與其他約束全符，不能變成通用Update。
+ * D365 9.1 忽略新欄位稽核時，只對本次 Create 回傳 ID 補 IsAuditEnabled=true；部分完成的接續另須原 plan／before 完整核對，其他屬性仍由嚴格 schema gate 驗證，不得變成一般 metadata 更新。
  * 新custom表樂觀並行依server預設，outbound必須重讀確認true；產品不反射寫入SDK的唯讀回應屬性，也不修改角色或舊欄位。
  * 發布與驗證：schema與UI-only修改共同決定PublishXml實體邊界；保留原schema投影守門，另於before前完整核對所有發布範圍內的既有表metadata。
  * 平台 UI 方案根的補建／原位修正只加入完整 metadata 基準核對，不把實體加入 PublishXml；寫後對照原基準。
  * 即使沒有views或forms仍於首寫前與發布前盤點systemform／savedquery，兩來源各對初始UI基準比較；新表只納入建立後立即捕捉的原生UI。
  * G4 平台套用另以當次 CreateEntity 的正式 ID 和完整雙來源型別碼保存新表收據，在工作與已發布投影各證明原生增量，
  * 同時保留完整原始中繼資料與 UI 校驗。Core 只接受正式回應識別及所屬根可追溯的新元件。
- * 共用變更單透過同一套新表／既有表完整發布護欄。補開資格以組織ID、原單號、原plan、完整before、SDK正式Lookup ID及Published shape共同判定，不設固定CR或欄位清單；合成續作只完成補開並回傳剩餘核定add-only plan，CLI保存後須fresh plan/apply Active key。單獨 verify 另逐欄核對已發布雙端關聯。
+ * 共用變更單透過同一套新表／既有表完整發布護欄。補開資格以組織ID、原單號、原plan、完整before、SDK正式欄位 ID及Published shape共同判定，不設固定CR或欄位清單；合成續作只完成補開並回傳剩餘核定add-only plan，CLI保存後須fresh plan/apply Active key。單獨 verify 另逐欄核對已發布雙端關聯。
  * 合批中斷後可以原計畫及原快照重驗，只讀 Published 投影和雙端關聯，不重送操作或推斷失敗原因。
  * CR-A-012 只捕捉其固定差勤表的 wire metadata，專用 apply 範圍及寫鎖仍由 CLI 與 planner 在連線前／首寫前守門。
  * 所有發布範圍內的既有表保存命令區域純值基準，並在首寫前完整落檔、flush／關閉及SHA讀回驗證；Publish前重驗兩來源及基準；新表尚不存在，不送RetrieveEntity。
@@ -160,11 +160,11 @@ internal sealed class SchemaDeploymentEngine
     }
 
     /// <summary>
-    /// 中斷後僅以原合批 CreateLookup、相鄰 before 與操作後歷史 Published 識別交集補開稽核。
+    /// 中斷後僅以原合批 CreateAttribute/CreateLookup、相鄰 before 與操作後歷史 Published 識別交集補開稽核。
     /// 呼叫端持有兩層寫鎖及 SDK 租約。先核對全部來源與現場，再由既有單欄路由落檔、
     /// 設定稽核及重讀工作／發布兩側。任何中斷保留逐欄回執，已成功者續跑跳過。
     /// </summary>
-    internal int CompleteBatchLookupAudits(SchemaPlan plan, IReadOnlyList<SchemaDefinition> definitions,
+    internal int CompleteBatchCreatedAudits(SchemaPlan plan, IReadOnlyList<SchemaDefinition> definitions,
         SchemaSnapshot before, SchemaSnapshot historical, CancellationToken ct)
     {
         RequireBatchTarget();
@@ -180,30 +180,61 @@ internal sealed class SchemaDeploymentEngine
         if (detail?.OrganizationId != historical.OrganizationId || detail.UniqueName != target.Name)
             throw new InvalidDataException("Batch audit organization mismatch.");
 
-        var pending = new List<(SchemaDefinition Source, string Entity, SchemaField Field, Guid Id)>();
-        foreach (var operation in plan.Operations.Where(item => item.Kind == "CreateLookup"))
+        var eligible = new List<(SchemaDefinition Source, string Entity, SchemaField Field, Guid Id)>();
+        foreach (var operation in plan.Operations.Where(item => item.Kind is "CreateEntity" or "CreateAttribute" or "CreateLookup"))
         {
-            var entity = operation.Entity;
-            var name = operation.Name;
-            var prior = historical.Entities.SingleOrDefault(item => item.LogicalName == entity)?
-                .Fields.SingleOrDefault(item => item.LogicalName == name);
-            if (prior is not { Type: "lookup", Audit: false }) continue;
+            var entityName = operation.Entity;
             var source = definitions.Single(item => item.ChangeOrderId == operation.ChangeOrderId);
-            var field = source.Entities.Single(item => item.LogicalName == entity).Fields.Single(item => item.LogicalName == name);
+            var contract = source.Entities.Single(item => item.LogicalName == entityName);
+            var name = operation.Name;
+            var fieldName = operation.Kind == "CreateEntity" ? contract.PrimaryName : name;
+            var prior = historical.Entities.SingleOrDefault(item => item.LogicalName == entityName)?
+                .Fields.SingleOrDefault(item => item.LogicalName == fieldName);
+            if (prior is null) continue;
+            var field = contract.Fields.Single(item => item.LogicalName == fieldName);
             var id = RequireId(prior.Id);
-            if (field.Type != "lookup" || prior.Managed != false || prior.Secured != field.Secured ||
-                prior.Targets is not [var destination] || destination != field.Target ||
-                prior.Required != (field.Required ? "ApplicationRequired" : "None") ||
-                !WasCreatedByChangeOrder(plan, source, before, entity, name, id))
-                throw CreatedLookupAuditInvalid(entity, name);
-
-            var published = ReadLookup(entity, name, id, field, working: false, ct);
-            var working = ReadLookup(entity, name, id, field, working: true, ct);
-            if (published.IsAuditEnabled.Value != working.IsAuditEnabled.Value)
-                throw CreatedLookupAuditInvalid(entity, name);
-            if (!published.IsAuditEnabled.Value) pending.Add((source, entity, field, id));
+            var expectedOperation = operation.Kind == "CreateEntity" ? "CreateEntity" :
+                field.Type == "lookup" ? "CreateLookup" : "CreateAttribute";
+            if (operation.Kind != expectedOperation || operation.Name != fieldName ||
+                !WasCreatedByChangeOrder(plan, source, before, entityName, fieldName, id, operation.Kind) ||
+                !SchemaPlanner.Matches(field, prior with { Audit = true }, requireAudit: true) ||
+                field.Type == "choice" && !SchemaPlanner.MatchesLocalChoices(field, prior))
+                throw CreatedLookupAuditInvalid(entityName, fieldName);
+            if (prior.Audit == false) eligible.Add((source, entityName, field, id));
         }
-        if (pending.Count == 0) return 0;
+
+        if (eligible.Count == 0) return 0;
+        var current = SchemaMetadata.Read(service, target, ct);
+        var publishedNow = SchemaMetadata.Read(service, target, ct, retrieveAsIfPublished: false);
+        if (current.OrganizationId != historical.OrganizationId || publishedNow.OrganizationId != historical.OrganizationId)
+            throw new InvalidDataException("Batch audit organization mismatch.");
+
+        foreach (var entityName in eligible.Select(item => item.Entity).Distinct(StringComparer.Ordinal))
+        {
+            var historicalEntity = historical.Entities.Single(item => item.LogicalName == entityName);
+            var currentEntity = current.Entities.SingleOrDefault(item => item.LogicalName == entityName);
+            var publishedEntity = publishedNow.Entities.SingleOrDefault(item => item.LogicalName == entityName);
+            if (currentEntity is null || publishedEntity is null)
+                throw new InvalidDataException("Batch audit entity is missing from current metadata.");
+            foreach (var item in eligible.Where(item => item.Entity == entityName))
+            {
+                var currentField = currentEntity.Fields.SingleOrDefault(field => field.LogicalName == item.Field.LogicalName);
+                var publishedField = publishedEntity.Fields.SingleOrDefault(field => field.LogicalName == item.Field.LogicalName);
+                if (currentField is null || publishedField is null || currentField.Id != item.Id || publishedField.Id != item.Id ||
+                    currentField.Audit is null || publishedField.Audit != currentField.Audit ||
+                    !SchemaPlanner.Matches(item.Field, currentField with { Audit = true }, requireAudit: true) ||
+                    item.Field.Type == "choice" && !SchemaPlanner.MatchesLocalChoices(item.Field, currentField))
+                    throw CreatedLookupAuditInvalid(entityName, item.Field.LogicalName);
+            }
+
+            // 同表可能已有後續核准新增，歷史只錨定原表與原欄，當次工作與已發布則須全表一致。
+            if (currentEntity.Id != historicalEntity.Id || SchemaFiles.HashValue(currentEntity) != SchemaFiles.HashValue(publishedEntity))
+                throw new InvalidDataException("Unapproved metadata changes prevent audit-only completion.");
+        }
+
+        var pending = eligible.Where(item => publishedNow.Entities.Single(entity => entity.LogicalName == item.Entity)
+            .Fields.Single(field => field.LogicalName == item.Field.LogicalName).Audit == false).ToArray();
+        if (pending.Length == 0) return 0;
         _ = SchemaFiles.WriteNew(directory, "audit-completion-plan.json", new
         {
             plan.OrganizationId, plan.Sha256, plan.Fingerprint, HistoricalHash = SchemaFiles.HashValue(historical),
@@ -213,8 +244,40 @@ internal sealed class SchemaDeploymentEngine
             }).ToArray()
         });
         foreach (var item in pending)
-            RequireCreatedLookupAudit(plan, item.Source, before, item.Entity, item.Field, item.Id, ct);
-        return pending.Count;
+        {
+            RequirePublishedCreatedFieldAuditFalse(item.Source, plan, before, item.Entity, item.Field, item.Id, ct);
+            EnableCreatedAttributeAudit(item.Entity, item.Field.LogicalName, item.Field.Type, item.Id,
+                item.Source.Solution, ct);
+            if (ReadAuditAttribute(item.Entity, item.Field.LogicalName, item.Id, item.Field, true, ct).IsAuditEnabled.Value != true)
+                throw CreatedLookupAuditInvalid(item.Entity, item.Field.LogicalName);
+        }
+
+        var xml = new XElement("importexportxml", new XElement("entities", pending.Select(item => item.Entity)
+            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Select(name => new XElement("entity", name))));
+        _ = Execute<PublishXmlResponse>(new PublishXmlRequest { ParameterXml = xml.ToString(SaveOptions.DisableFormatting) }, ct);
+        var after = SchemaMetadata.Read(service, target, ct, retrieveAsIfPublished: false);
+        _ = SchemaFiles.WriteNew(directory, "after-audit-completion.json", after);
+        foreach (var entityName in pending.Select(item => item.Entity).Distinct(StringComparer.Ordinal))
+        {
+            var beforePublish = publishedNow.Entities.Single(entity => entity.LogicalName == entityName);
+            var expectedAfter = beforePublish with
+            {
+                Fields = Array.AsReadOnly(beforePublish.Fields.Select(field => pending.Any(item => item.Entity == entityName &&
+                    item.Field.LogicalName == field.LogicalName) ? field with { Audit = true } : field).ToArray())
+            };
+            var actualAfter = after.Entities.SingleOrDefault(entity => entity.LogicalName == entityName);
+            if (actualAfter is null || SchemaFiles.HashValue(expectedAfter) != SchemaFiles.HashValue(actualAfter))
+                throw new InvalidDataException("Published metadata differs beyond the approved audit flags.");
+        }
+        foreach (var item in pending)
+        {
+            var afterField = after.Entities.Single(entity => entity.LogicalName == item.Entity).Fields
+                .Single(field => field.LogicalName == item.Field.LogicalName);
+            if (afterField.Audit != true || !SchemaPlanner.Matches(item.Field, afterField, requireAudit: true) ||
+                item.Field.Type == "choice" && !SchemaPlanner.MatchesLocalChoices(item.Field, afterField))
+                throw CreatedLookupAuditInvalid(item.Entity, item.Field.LogicalName);
+        }
+        return pending.Length;
     }
 
     /// <summary>即使由內部服務直接構造引擎，也必須在任何 SDK 呼叫前驗目標是專用測試組織。</summary>
@@ -369,7 +432,7 @@ internal sealed class SchemaDeploymentEngine
         return corrected;
     }
 
-    /// <summary>以原始plan、完整before與伺服器Published欄位ID證明Lookup由同一goodshepherd20變更單新建後，才補開唯一核准的IsAuditEnabled旗標。欄位型別、RequiredLevel、目標與安全屬性均逐值驗證，剩餘核定新增項目回傳供操作者重新plan/apply，不能以補稽核取代變更單範圍檢查。</summary>
+    /// <summary>以原始plan、完整before與伺服器Published欄位ID證明欄位由同一goodshepherd20變更單新建後，才補開唯一核准的IsAuditEnabled旗標。欄位型別、RequiredLevel、目標與安全屬性均逐值驗證，剩餘核定新增項目回傳供操作者重新plan/apply，不能以補稽核取代變更單範圍檢查。</summary>
     internal SchemaPlan CompleteCreatedAudits(SchemaPlan original, SchemaSnapshot before, SchemaDefinition definition, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -392,28 +455,38 @@ internal sealed class SchemaDeploymentEngine
             var fields = entity.Fields.Select(field =>
             {
                 var expectedField = expected.Fields.SingleOrDefault(item => item.LogicalName == field.LogicalName &&
-                    item.Phase <= definition.ActivePhase && item.Type == "lookup");
-                if (field.Type != "lookup" || expectedField is null) return field;
+                    item.Phase <= definition.ActivePhase && (changeOrderScope || item.Type == "lookup"));
+                if (expectedField is null) return field;
+                var createKind = expected.IsNew && expectedField.LogicalName == expected.PrimaryName &&
+                    original.Operations.Any(operation => operation.Kind == "CreateEntity" && operation.Entity == entity.LogicalName)
+                    ? "CreateEntity"
+                    : expectedField.Type == "lookup" ? "CreateLookup" : "CreateAttribute";
                 var createdByOriginal = changeOrderScope
-                    ? WasCreatedByChangeOrder(original, definition, before, entity.LogicalName, field.LogicalName, field.Id)
+                    ? WasCreatedByChangeOrder(original, definition, before, entity.LogicalName, field.LogicalName, field.Id, createKind)
                     : original.Operations.Any(operation => operation.Kind == "CreateLookup" && operation.Entity == entity.LogicalName &&
                         operation.Name == field.LogicalName);
                 if (!createdByOriginal) return field;
                 if (previous?.Fields.Any(item => item.LogicalName == field.LogicalName) == true ||
-                    !original.Operations.Any(operation => operation.Kind == "CreateLookup" && operation.Entity == entity.LogicalName &&
+                    !original.Operations.Any(operation => operation.Kind == createKind && operation.Entity == entity.LogicalName &&
                         operation.Name == field.LogicalName && (!changeOrderScope || operation.ChangeOrderId == definition.ChangeOrderId)))
                     throw new InvalidDataException("Audit completion cannot modify a field that predates the approved creation plan.");
                 if (changeOrderScope)
                 {
                     var metadataId = RequireId(field.Id);
-                    var published = ReadLookup(entity.LogicalName, field.LogicalName, metadataId, expectedField,
+                    var published = ReadAuditAttribute(entity.LogicalName, field.LogicalName, metadataId, expectedField,
                         working: false, cancellationToken);
-                    if (published.IsAuditEnabled?.Value == false)
+                    var working = ReadAuditAttribute(entity.LogicalName, field.LogicalName, metadataId, expectedField,
+                        working: true, cancellationToken);
+                    if (!SchemaPlanner.Matches(expectedField, field with { Audit = true }, requireAudit: true) ||
+                        expectedField.Type == "choice" && !SchemaPlanner.MatchesLocalChoices(expectedField, field))
+                        throw CreatedLookupAuditInvalid(entity.LogicalName, field.LogicalName);
+                    if (published.IsAuditEnabled?.Value == false && working.IsAuditEnabled?.Value == false)
                     {
                         targets.Add((entity.LogicalName, field.LogicalName, metadataId));
                         return field with { Audit = true };
                     }
-                    if (field.Audit != true) throw CreatedLookupAuditInvalid(entity.LogicalName, field.LogicalName);
+                    if (published.IsAuditEnabled?.Value != true || working.IsAuditEnabled?.Value != true || field.Audit != true)
+                        throw CreatedLookupAuditInvalid(entity.LogicalName, field.LogicalName);
                     return field;
                 }
                 if (field.Audit != false) return field;
@@ -455,16 +528,27 @@ internal sealed class SchemaDeploymentEngine
             var expectedEntity = definition.Entities.Single(item => item.LogicalName == target.Entity);
             var expected = expectedEntity.Fields.Single(item => item.LogicalName == target.Field);
             if (changeOrderScope)
-                RequirePublishedLookupAuditFalse(definition, original, before, target.Entity, expected, target.Id,
-                    ReadLookup(target.Entity, target.Field, target.Id, expected, working: true, cancellationToken), cancellationToken);
-            EnableCreatedLookupAudit(target.Entity, target.Field, target.Id, definition.Solution, cancellationToken);
+                RequirePublishedCreatedFieldAuditFalse(definition, original, before, target.Entity, expected, target.Id,
+                    cancellationToken);
+            EnableCreatedAttributeAudit(target.Entity, target.Field, expected.Type, target.Id, definition.Solution, cancellationToken);
             if (changeOrderScope)
-                RequireLookupAuditTrue(target.Entity, target.Field, target.Id, expected, cancellationToken);
+                RequireCreatedFieldAuditTrue(target.Entity, target.Field, target.Id, expected, cancellationToken);
         }
         var xml = new XElement("importexportxml", new XElement("entities", targets.Select(target => target.Entity).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Select(name => new XElement("entity", name))));
         _ = Execute<PublishXmlResponse>(new PublishXmlRequest { ParameterXml = xml.ToString(SaveOptions.DisableFormatting) }, cancellationToken);
         var after = SchemaMetadata.Read(service, target, cancellationToken, retrieveAsIfPublished: false);
         _ = SchemaFiles.WriteNew(directory, "after-audit-completion.json", after);
+        foreach (var item in targets)
+        {
+            var expected = definition.Entities.Single(entity => entity.LogicalName == item.Entity).Fields
+                .Single(field => field.LogicalName == item.Field);
+            var actual = after.Entities.Single(entity => entity.LogicalName == item.Entity).Fields
+                .Single(field => field.LogicalName == item.Field);
+            if (actual.Id != item.Id || actual.Audit != true ||
+                !SchemaPlanner.Matches(expected, actual, requireAudit: true) ||
+                expected.Type == "choice" && !SchemaPlanner.MatchesLocalChoices(expected, actual))
+                throw CreatedLookupAuditInvalid(item.Entity, item.Field);
+        }
         var result = SchemaPlanner.Create(definition, after, clock.GetUtcNow(), catalog);
         if (changeOrderScope)
         {
@@ -998,7 +1082,7 @@ internal sealed class SchemaDeploymentEngine
                 {
                     var entity = source.Entities.Single(entity => entity.LogicalName == operation.Entity);
                     var field = entity.Fields.Single(field => field.LogicalName == operation.Name && field.Phase <= source.ActivePhase);
-                    var attribute = Attribute(field, entity.IsNew && entity.Audit || source.ChangeOrderId is not null && field.Type == "lookup", before.LanguageCode);
+                    var attribute = Attribute(field, entity.IsNew && entity.Audit || source.ChangeOrderId is not null, before.LanguageCode);
                     // SDK可能修改request，必須在入場前脫離純值；只有本次一般欄的正式回應ID可綁定增量。
                     var addition = operation.Kind == "CreateAttribute" && (captureNewTables || existingGuarded.Contains(entity.LogicalName, StringComparer.Ordinal))
                         ? metadataAdditions.CaptureAttribute(entity.LogicalName, attribute, cancellationToken) : null;
@@ -1043,6 +1127,8 @@ internal sealed class SchemaDeploymentEngine
                         { EntityName = entity.LogicalName, Attribute = attribute, SolutionUniqueName = definition.Solution }, cancellationToken);
                         if (response is null) break;
                         id = RequireId(response.AttributeId);
+                        if (source.ChangeOrderId is not null)
+                            RequireCreatedAttributeAudit(plan, source, before, entity.LogicalName, field, id, cancellationToken);
                     }
                     created.Add((entity.LogicalName, field.LogicalName), id);
                     if (addition is not null) metadataAdditions.Add(addition, id);
@@ -1326,17 +1412,108 @@ internal sealed class SchemaDeploymentEngine
         _ = SchemaFiles.WriteNew(directory, $"lookup-{id:N}-after.json", new { receipt, PublishedAudit = true });
     }
 
-    /// <summary>只依同一變更單的原始CreateLookup、原始before缺欄及goodshepherd20正式組織身分授權補開；不依賴固定CR／欄位清單。</summary>
+    /// <summary>只依同一變更單的原始建立操作、原始before缺欄及goodshepherd20正式組織身分授權補開；不依賴固定CR／欄位清單。</summary>
     private bool WasCreatedByChangeOrder(SchemaPlan plan, SchemaDefinition definition, SchemaSnapshot before,
-        string entity, string field, Guid? metadataId) =>
+        string entity, string field, Guid? metadataId, string creationKind = "CreateLookup") =>
         target.Kind == "test" && target.Name == "goodshepherd20" && definition.Organization == "goodshepherd20" &&
         definition.OrganizationId == SchemaChangeOrderBatch.TestOrganizationId &&
         definition.ChangeOrderId is not null && before.Organization == "goodshepherd20" &&
         before.OrganizationId == SchemaChangeOrderBatch.TestOrganizationId &&
         !before.Entities.Any(table => table.Fields.Any(column => column.Id == metadataId ||
             table.LogicalName == entity && column.LogicalName == field)) &&
-        plan.Operations.Any(operation => operation.Kind == "CreateLookup" && operation.Entity == entity &&
+        plan.Operations.Any(operation => operation.Kind == creationKind && operation.Entity == entity &&
             operation.Name == field && operation.ChangeOrderId == definition.ChangeOrderId);
+
+    /// <summary>變更單新增一般欄後，僅按本輪 CreateAttribute 正式回傳 ID 補開稽核；呼叫端只持有目前租約，其他屬性由原始計畫與 Published gate 驗證。</summary>
+    private void RequireCreatedAttributeAudit(SchemaPlan original, SchemaDefinition definition, SchemaSnapshot before,
+        string entity, SchemaField field, Guid id, CancellationToken ct)
+    {
+        if (!WasCreatedByChangeOrder(original, definition, before, entity, field.LogicalName, id, "CreateAttribute"))
+            throw CreatedLookupAuditInvalid(entity, field.LogicalName);
+        var current = ReadAuditAttribute(entity, field.LogicalName, id, field, working: true, ct);
+        if (current.IsAuditEnabled?.Value == true) return;
+        RequirePublishedCreatedFieldAuditFalse(definition, original, before, entity, field, id, ct);
+        _ = SchemaFiles.WriteNew(directory, $"attribute-{id:N}-before.json", new
+        {
+            definition.ChangeOrderId, Entity = entity, Field = field.LogicalName, MetadataId = id, PublishedAudit = false
+        });
+        EnableCreatedAttributeAudit(entity, field.LogicalName, field.Type, id, definition.Solution, ct);
+        if (ReadAuditAttribute(entity, field.LogicalName, id, field, working: true, ct).IsAuditEnabled?.Value != true)
+            throw CreatedLookupAuditInvalid(entity, field.LogicalName);
+    }
+
+    /// <summary>原 plan／before、工作中 metadata 與 Published metadata 必須共同證明這是同一變更單剛建立且唯一差異為 Audit=false 的欄。</summary>
+    private void RequirePublishedCreatedFieldAuditFalse(SchemaDefinition definition, SchemaPlan plan, SchemaSnapshot before,
+        string entity, SchemaField field, Guid id, CancellationToken ct)
+    {
+        var contract = definition.Entities.Single(table => table.LogicalName == entity);
+        var createKind = contract.IsNew && contract.PrimaryName == field.LogicalName &&
+            plan.Operations.Any(operation => operation.Kind == "CreateEntity" && operation.Entity == entity)
+            ? "CreateEntity" : field.Type == "lookup" ? "CreateLookup" : "CreateAttribute";
+        if (!WasCreatedByChangeOrder(plan, definition, before, entity, field.LogicalName, id, createKind))
+            throw CreatedLookupAuditInvalid(entity, field.LogicalName);
+        var published = ReadAuditAttribute(entity, field.LogicalName, id, field, working: false, ct);
+        var working = ReadAuditAttribute(entity, field.LogicalName, id, field, working: true, ct);
+        if (published.IsAuditEnabled?.Value != false || working.IsAuditEnabled?.Value != false)
+            throw CreatedLookupAuditInvalid(entity, field.LogicalName);
+    }
+
+    /// <summary>以正式欄位 ID 再讀工作與 Published 兩側，要求稽核補開已生效且欄位具名／型別未漂移。</summary>
+    private void RequireCreatedFieldAuditTrue(string entity, string fieldName, Guid id, SchemaField field, CancellationToken ct)
+    {
+        if (ReadAuditAttribute(entity, fieldName, id, field, working: true, ct).IsAuditEnabled?.Value != true ||
+            ReadAuditAttribute(entity, fieldName, id, field, working: false, ct).IsAuditEnabled?.Value != true)
+            throw CreatedLookupAuditInvalid(entity, fieldName);
+    }
+
+    /// <summary>精確讀取支援欄型並確認欄位身份、安全、必填與稽核 metadata；其餘型別屬性仍由完整 schema projection 比對。</summary>
+    private AttributeMetadata ReadAuditAttribute(string entity, string fieldName, Guid id, SchemaField field, bool working, CancellationToken ct)
+    {
+        var value = Execute<RetrieveAttributeResponse>(new RetrieveAttributeRequest
+        {
+            EntityLogicalName = entity, LogicalName = fieldName, RetrieveAsIfPublished = working
+        }, ct).AttributeMetadata;
+        var requiredLevel = field.Required ? AttributeRequiredLevel.ApplicationRequired : AttributeRequiredLevel.None;
+        var correctType = field.Type switch
+        {
+            "string" => value is StringAttributeMetadata text && text.MaxLength == field.MaxLength,
+            "memo" => value is MemoAttributeMetadata memo && memo.MaxLength == field.MaxLength,
+            "integer" => value is IntegerAttributeMetadata,
+            "boolean" => value is BooleanAttributeMetadata,
+            "datetime" => value is DateTimeAttributeMetadata,
+            "lookup" => value is LookupAttributeMetadata lookup && lookup.Targets is [var destination] && destination == field.Target,
+            "choice" => value is PicklistAttributeMetadata,
+            _ => false
+        };
+        if (!correctType || value.MetadataId != id || value.LogicalName != fieldName || value.IsManaged != false ||
+            value.IsSecured != field.Secured || value.RequiredLevel?.Value != requiredLevel ||
+            value.IsAuditEnabled?.Value is not bool)
+            throw CreatedLookupAuditInvalid(entity, fieldName);
+        return value;
+    }
+
+    /// <summary>把已驗證欄型映射到其SDK metadata 子類，request僅設定身份及IsAuditEnabled，不攜帶其他可變屬性。</summary>
+    private void EnableCreatedAttributeAudit(string entity, string field, string type, Guid id, string solution, CancellationToken ct)
+    {
+        AttributeMetadata attribute = type switch
+        {
+            "string" => new StringAttributeMetadata(),
+            "memo" => new MemoAttributeMetadata(),
+            "integer" => new IntegerAttributeMetadata(),
+            "boolean" => new BooleanAttributeMetadata(),
+            "datetime" => new DateTimeAttributeMetadata(),
+            "lookup" => new LookupAttributeMetadata(),
+            "choice" => new PicklistAttributeMetadata(),
+            _ => throw new InvalidDataException("Unsupported created attribute audit type.")
+        };
+        attribute.MetadataId = RequireId(id);
+        attribute.LogicalName = field;
+        attribute.IsAuditEnabled = new BooleanManagedProperty(true);
+        _ = Execute<UpdateAttributeResponse>(new UpdateAttributeRequest
+        {
+            EntityName = entity, SolutionUniqueName = solution, Attribute = attribute
+        }, ct);
+    }
 
     /// <summary>核對工作中與Published兩份原始Lookup形狀，僅允許Published稽核值由false轉true。</summary>
     private void RequirePublishedLookupAuditFalse(SchemaDefinition definition, SchemaPlan plan, SchemaSnapshot before,

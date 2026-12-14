@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "activePhase": 12,
+  "phaseScope": "change-order-add-only",
+  "changeOrderId": "CR-B-012",
+  "workPackage": "G2-3",
+  "organization": "goodshepherd20",
+  "organizationId": "ec4d281b-bbe7-f111-8cce-00155d007916",
+  "solution": "SpeechMessageCore",
+  "publisher": "SpeechMessagePublisher",
+  "prefix": "new",
+  "entities": [
+    {
+      "logicalName": "new_carelog",
+      "displayName": "關懷紀錄",
+      "pluralName": "關懷紀錄",
+      "isNew": false,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "optimisticConcurrency": true,
+      "primaryName": "new_name",
+      "fields": [
+        {
+          "logicalName": "new_tenantid",
+          "displayName": "教會",
+          "type": "lookup",
+          "phase": 12,
+          "required": true,
+          "target": "account",
+          "cascadeMerge": "Cascade"
+        },
+        {
+          "logicalName": "new_operationid",
+          "displayName": "原操作識別",
+          "type": "string",
+          "phase": 12,
+          "required": true,
+          "maxLength": 36
+        }
+      ],
+      "keys": [
+        {
+          "logicalName": "new_ak_carelog_operation",
+          "attributes": [
+            "new_tenantid",
+            "new_operationid"
+          ]
+        }
+      ]
+    }
+  ]
+}

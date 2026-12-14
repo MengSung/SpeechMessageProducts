@@ -36,3 +36,19 @@ G3-0 LiveGS2 尚未啟動。必要鎖 `C:\ProgramData\SpeechMessage\locks\test-e
 2026-12-14 07:22 Asia/Taipei (UTC+08:00)
 
 透過共用安全入口逐一重跑 M2–M5 十組離線彩排案例，13 份 TRX 共 117／117 通過、0 失敗、0 略過。M4 Core Leave net10.0／net48、M4 Web Roster 均通過。M5 BillingTimeline 與 TrialLifecycle 的 net10.0／net48 均通過。完整逐案清單與證據雜湊已補入 `wp-reports/GS2-C-M4-M5-G5-1-離線續作-20261212.md`。此輪沒有 D365、T01、LINE、付款或測試站 I/O，不能代替 M4 同原案 F4／F9 權威時間軸、M5 測試站同帳期權威讀回或 M6 同輪資源清場。外部雙模型審查仍未完成。
+
+2026-12-14 11:37 Asia/Taipei (UTC+08:00)
+
+本機 Published 預檢與核對
+
+- 依固定 goodshepherd20 部署 CLI 對 CR-A-010／017 執行新鮮線上 plan 與 Published verify。2 個來源、0 操作、0 missing、0 pending。Before／after metadata SHA-256 均為 B0C2D580ED02961299AE924AF6DE05C3772140307970F70A8A4A6CD453EA39BB。
+- 目前具名 CR-A-010 的 9 個 Lookup、CR-A-017 的 3 個 Lookup 均存在且 Audit=true；五把相關鍵 Active。這與線 A 07:51 提示的 9 個缺欄不一致，A-010 所稱 38 項也沒有逐欄來源。未寫入 D365，也未把不相符欄位加入任何原單。
+- G1-0b goodshepherd20 自有結構寫入、讀回與精確清理證據已核對，狀態維持「實機待補（已接 D365）」。construction／association 維持 R2-C-001～003。
+- 外部雙模型審查因供應商額度不足未完成。本輪僅本機／CLI 驗證，不構成外部審查通過。
+## 2026-12-14 12:28 Asia/Taipei (UTC+08:00)｜G2-0／G4-0 verify 診斷
+
+- G2 phase 10 `InvalidDataException` stack 為 `SchemaPlanner.Conflict → CreateCore:288 → Verify:247`。比對最新 Published after export，唯一欄位差異為 `new_carelog.new_operationid` Audit=false，其餘欄型、長度、RequiredLevel 相符。沒有核准修改既有 String 欄，未放寬 planner，狀態保持進行中。
+- G4 phase 12-platform `InvalidDataException` stack 為 `UiViewDeployment.ReadScope:512 → Plan:100 → CreatePlan:263 → Verify:247`。最新完整 Published 匯出顯示方案有 11 個 entity roots，皆 behavior=1；目前安全閘門要求保留根在明列範圍且 behavior=2。沒有擴白名單或寫 D365，保持進行中待核對歷史權威來源。
+- 原始 verify JSON、Exception.log、snapshot/after export 路徑與雜湊已記 `wp-reports/GS2-C-G2-0-G4-0-InvalidDataException診斷-20261214.md`。38 Lookup 合批報告與 A/B 通知已完成。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-14 14:01 Asia/Taipei (UTC+08:00)｜G2/G4 重驗成功，逐欄證據見 D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\wp-reports\GS2-C-G2-0-G4-0-InvalidDataException診斷-20261214.md。外部雙模型審查因供應商額度不足未完成。
