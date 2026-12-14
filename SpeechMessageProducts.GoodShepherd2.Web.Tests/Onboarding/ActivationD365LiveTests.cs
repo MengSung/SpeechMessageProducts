@@ -1,15 +1,16 @@
 /*
  * 檔案整體說明
-可用 G1-3-D365 單獨選取資料列驗收，避免同包其他外部流程。D365 協作鎖由安全入口建立及回收，本案例僅唯讀借用線 A 當包的把手。
- * 目的與定位：以 G1-3 產品轉接器驗收已發布的付款意圖與條件式更新，只限 goodshepherd20。
- * 主要流程：先驗線 A 專用 D365 鎖、F12 核定教會代碼與正式 account ID，並確認該教會沒有既有意圖。
+可用具名工作包篩選一般 F12 案例或使用者核定的 g201 專用案例，避免同包其他外部流程。D365 協作鎖由安全入口建立及回收，本案例僅借用本輪鎖把手。
+ * 目的與定位：以正式 D365ActivationIntentStore 驗收已發布付款意圖資料列、條件式更新、舊版拒絕與精確清理，只限 goodshepherd20。
+ * 主要流程：一般案例驗線 A 的 F12 教會代碼與 account ID；g201 案例只查詢該唯一代碼及 GoodShepherd2 測試教會旗標，不接受呼叫端提供帳戶主鍵。兩者都先確認原付款意圖為零。
  * 兩種啟用方式同時爭用同一用途鍵，只保存一張原單。依勝出的付款方式首次保留未知。試用另驗 CR-A-008 的原子綁卡保留。
  * CR-A-008 專項固定兩筆競爭操作都使用試用，並以合成階段前置證據驗證四個階段和正式列版本。
  * 兩種案例都寫一次合成查詢嘗試並驗 UTC；完全不連銀行，階段確認只代表模擬前置而不代表銀行成功或扣款。
- * 使用邊界與維護：不連銀行、不配名額、不變更帳戶或 F12 旗標。呼叫端擁有 F12 教會及清理清冊，案例只清理自己的意圖。
+ * 使用邊界與維護：不連銀行、不配名額、不變更帳戶或 F12 旗標。g201 是唯一固定替代代碼，解析結果必須恰有一筆啟用且標記測試的 GoodShepherd2 帳戶；測試只清理自身付款意圖。
  * 容器管理 SDK 池，並行工作結束後才以獨立期限借用租約、核對列及 RowVersion 清理。新建回覆失去時，
  * 只檢查通過零基線的專用教會、固定合成金額及未入帳狀態。任何歧義停止刪除並保留失敗供後續讀回。
- * 驗證只回報固定階段與數量，診斷關閉 LINE，不輸出帳密、原單或教會內容。
+ * 帳戶重複、既有意圖、欄位漂移或讀回不明都使案例在資料列寫入前拒絕；清理使用原主鍵及 RowVersion，清理歧義時保留資料並失敗。鎖、SDK 容器、診斷與期限由單次測試持有並確定釋放。
+ * 驗證只回報固定階段與數量，診斷關閉 LINE，不輸出帳密、原單或教會內容。離線與 LiveGS2 回執分別記錄，不混作同一類證據。
  */
 using System.Runtime.ExceptionServices;
 using System.ServiceModel;
@@ -42,18 +43,23 @@ public sealed class ActivationD365LiveTests(ITestOutputHelper output)
     /// <summary>實機只做付款意圖資料列驗證。供應商未知結果使用合成證據，無任何金流或啟用副作用。</summary>
     [Fact]
     public Task PaymentIntent_D365_OriginalOrderReadbackCleanup() =>
-        VerifyOriginalIntentAsync(verifyTrialStages: false);
+        VerifyOriginalIntentAsync(output, verifyTrialStages: false, useG201Fixture: false);
 
     /// <summary>使用獨立 F12 清冊驗 CR-A-008。兩個接受方均選試用，確認四個階段、原單、舊版本拒絕及零殘留。</summary>
     [Fact]
     public Task PaymentIntent_D365_TrialSubmissionStageReadbackCleanup() =>
-        VerifyOriginalIntentAsync(verifyTrialStages: true);
+        VerifyOriginalIntentAsync(output, verifyTrialStages: true, useG201Fixture: false);
+
+    /// <summary>由具名 g201 測試呼叫，固定教會代碼且不讀取呼叫端提供的帳戶主鍵。</summary>
+    internal static Task VerifyG201IntentAsync(ITestOutputHelper output) =>
+        VerifyOriginalIntentAsync(output, verifyTrialStages: false, useG201Fixture: true);
 
     /// <summary>固定探測方式後執行原條件更新與精確清理。所有銀行結果以合成階段前置證據替代。</summary>
-    private async Task VerifyOriginalIntentAsync(bool verifyTrialStages)
+    private static async Task VerifyOriginalIntentAsync(ITestOutputHelper output, bool verifyTrialStages, bool useG201Fixture)
     {
         string common = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage");
-        using var resourceLock = G1ApplicationLiveLock.OpenD365("G1-3", "G1-3-D365");
+        using var resourceLock = G1ApplicationLiveLock.OpenD365("G1-3",
+            useG201Fixture ? "G1-3-G201" : "G1-3-D365");
         var configuration = ApplicationD365LiveTests.OpenConnectionConfiguration();
         using var configurationOwner = (IDisposable)configuration;
         string proof = Path.Combine(common, "evidence", "gs2", "G1-3", Guid.NewGuid().ToString("N"), "Logs");
@@ -62,11 +68,12 @@ public sealed class ActivationD365LiveTests(ITestOutputHelper output)
         await using var services = new ServiceCollection().AddToolUtility(configuration, Product).BuildServiceProvider();
         var manager = services.GetRequiredService<IDataverseConnectionManager>();
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(3));
-        string? code = Environment.GetEnvironmentVariable("GS2_G1_3_F12_CODE");
-        string? fixtureId = Environment.GetEnvironmentVariable("GS2_G1_3_F12_ACCOUNT");
-        if (code is not { Length: 4 } || code[0] != 'g' || code[1] != '1' ||
+        string code = useG201Fixture ? "g201" : Environment.GetEnvironmentVariable("GS2_G1_3_F12_CODE") ?? string.Empty;
+        string? fixtureId = useG201Fixture ? null : Environment.GetEnvironmentVariable("GS2_G1_3_F12_ACCOUNT");
+        Guid tenant = Guid.Empty;
+        if (!useG201Fixture && (code is not { Length: 4 } || code[0] != 'g' || code[1] != '1' ||
             !char.IsAsciiDigit(code[2]) || !char.IsAsciiDigit(code[3]) || code == "g100" ||
-            !Guid.TryParseExact(fixtureId, "D", out Guid tenant) || tenant == Guid.Empty)
+            !Guid.TryParseExact(fixtureId, "D", out tenant) || tenant == Guid.Empty))
             throw new InvalidOperationException("A coordinated F12 test account is required.");
 
         ActivationIntent? original = null;
@@ -77,6 +84,7 @@ public sealed class ActivationD365LiveTests(ITestOutputHelper output)
         {
             using (var lease = manager.Acquire(deadline.Token))
             {
+                if (useG201Fixture) tenant = ResolveG201Fixture(lease.Service, deadline.Token);
                 VerifyFixture(lease.Service, tenant, code, deadline.Token);
                 Assert.Empty(ReadRows(lease.Service, tenant).Entities);
                 isolatedBaseline = true;
@@ -173,7 +181,7 @@ public sealed class ActivationD365LiveTests(ITestOutputHelper output)
         return reserved;
     }
 
-    /// <summary>驗證正式組織及 F12 帳戶用途，拒絕以同名教會、錯組織、非線 A 或未加測試旗標的帳戶作驗收。</summary>
+    /// <summary>驗證正式組織及具名測試帳戶用途，拒絕錯組織、錯代碼、非測試或停用帳戶。</summary>
     private static void VerifyFixture(IOrganizationService sdk, Guid tenant, string code, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -189,6 +197,35 @@ public sealed class ActivationD365LiveTests(ITestOutputHelper output)
         Assert.Equal(100000001, row.GetAttributeValue<OptionSetValue>("new_istenant")?.Value);
         Assert.Equal(100000001, row.GetAttributeValue<OptionSetValue>("new_istesttenant")?.Value);
         Assert.Equal(0, row.GetAttributeValue<OptionSetValue>("statecode")?.Value);
+    }
+
+    /// <summary>由 SDK 在已核身的 goodshepherd20 中按唯一 g201 代碼解析帳戶，拒絕重複、缺漏或分頁結果。</summary>
+    private static Guid ResolveG201Fixture(IOrganizationService sdk, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var organization = Assert.IsType<RetrieveCurrentOrganizationResponse>(
+            sdk.Execute(new RetrieveCurrentOrganizationRequest()));
+        if (organization.Detail is not { UniqueName: "goodshepherd20" } detail ||
+            detail.OrganizationId != D365TenantApplicationAccountLookup.TestOrganizationId)
+            throw new InvalidOperationException("The g201 fixture can only be resolved in the approved test organization.");
+        ct.ThrowIfCancellationRequested();
+        var query = new QueryExpression("account")
+        {
+            TopCount = 2,
+            ColumnSet = new ColumnSet("new_tenantcode", "new_product", "new_istenant", "new_istesttenant", "statecode")
+        };
+        query.Criteria.AddCondition("new_tenantcode", ConditionOperator.Equal, "g201");
+        query.Criteria.AddCondition("new_product", ConditionOperator.Equal, Product);
+        query.Criteria.AddCondition("new_istenant", ConditionOperator.Equal, 100000001);
+        query.Criteria.AddCondition("new_istesttenant", ConditionOperator.Equal, 100000001);
+        query.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
+        var rows = sdk.RetrieveMultiple(query);
+        ct.ThrowIfCancellationRequested();
+        if (rows is not { MoreRecords: false } || rows.Entities.Count != 1 ||
+            rows.Entities[0] is not { LogicalName: "account", Id: var id } || id == Guid.Empty ||
+            rows.Entities[0].GetAttributeValue<string>("new_tenantcode") != "g201")
+            throw new InvalidOperationException("The approved g201 test account is not unique and active.");
+        return id;
     }
 
     /// <summary>只讀專用教會的啟用用途。最多兩列且不能有分頁，一旦超過唯一性界限即停止。</summary>
@@ -243,4 +280,15 @@ public sealed class ActivationD365LiveTests(ITestOutputHelper output)
             throw;
         }
     }
+}
+
+/// <summary>以獨立安全入口篩選，只在 goodshepherd20 執行核定 g201 的正式付款意圖資料列閉環。</summary>
+[Trait("Category", "LiveGS2")]
+[Trait("WP", "G1-3-G201")]
+public sealed class ActivationG201PaymentIntentLiveTests(ITestOutputHelper output)
+{
+    /// <summary>使用正式 adapter 建立並讀回付款意圖、拒絕舊版條件更新，最後以原主鍵及 RowVersion 精確清理。</summary>
+    [Fact]
+    public Task PaymentIntent_G201_WriteReadbackOldVersionRejectCleanup() =>
+        ActivationD365LiveTests.VerifyG201IntentAsync(output);
 }
