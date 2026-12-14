@@ -155,8 +155,13 @@ internal static class F12MinimalRoleGrant
             var operatorRoleAssigned = ReadUserRoleIds(service, operatorPrincipal.UserId, ct).Contains(roleId);
             attempt.Mark("readback-denied-role", "RetrieveMultiple");
             var deniedRoleAssigned = ReadUserRoleIds(service, denied.UserId, ct).Contains(roleId);
+            attempt.Mark("verify-replaced-role-privileges", nameof(RetrieveRolePrivilegesRoleRequest));
             if (!IsExactPrivilege(finalPrivileges, privilege.Id))
-                throw Invalid("final-role-privilege-set-mismatch");
+            {
+                var matchingPrivileges = finalPrivileges.Where(item => item.PrivilegeId == privilege.Id).ToArray();
+                var depths = string.Join("-", matchingPrivileges.Select(item => item.Depth.ToString()).Distinct());
+                throw Invalid($"final-role-privilege-set-count-{finalPrivileges.Count}-matches-{matchingPrivileges.Length}-depth-{(depths.Length == 0 ? "none" : depths)}");
+            }
             if (finalExecutor != PrivilegeDepth.Global)
                 throw Invalid("executor-effective-privilege-mismatch");
             if (finalOperator != PrivilegeDepth.Global)

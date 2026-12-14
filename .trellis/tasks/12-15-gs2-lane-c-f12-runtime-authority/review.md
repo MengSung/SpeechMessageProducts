@@ -2,7 +2,7 @@
 
 ## 本機檢查
 
-- `F12MinimalRoleGrant` 定向測試 20／20 通過，新增 Guid／EntityReference Lookup 雙形狀及四個固定失敗角色清理案例。
+- `F12MinimalRoleGrant` 定向測試 21／21 通過，新增 Guid／EntityReference Lookup 雙形狀及四個固定失敗角色清理案例。
 - `SpeechMessage.Dynamics.Deployment.Tests` 完整串行 Release 4,468 通過、52 略過、0 失敗。52 個略過不列為通過。
 - 文件說明守門 3,434 檔、0 失敗；修改檔案 UTF-8 無 BOM、CRLF、檔尾 CRLF；`git diff --check` 通過。
 - Fault injection 驗證 privilege replacement fault 保持原始型別並附 operation/request context，受限投影最多八節點、訊息 4,096 字元、trace 8,192 字元，補償後新角色、權限及指派均回到基線，拒絕者零權限。
