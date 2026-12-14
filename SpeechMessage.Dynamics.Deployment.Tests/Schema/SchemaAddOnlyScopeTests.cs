@@ -418,6 +418,30 @@ public sealed class SchemaAddOnlyScopeTests
         }
     }
 
+    /// <summary>套用後本機 Published 驗收失敗也保留固定 local 類型與經遮罩摘要，不虛構 SDK request 或 fault code。</summary>
+    [Fact]
+    public void ApplyFailureEvidence_PreservesSanitizedLocalValidationDiagnostic()
+    {
+        var directory = Directory.CreateTempSubdirectory("gs2-change-order-local-fault-");
+        try
+        {
+            const string secret = "LocalSyntheticToken-NotPersist-4a7c";
+            SchemaApplyFailureEvidence.Write(directory.FullName,
+                new OrganizationRequest { RequestName = "LocalValidation" },
+                new InvalidDataException("Published delta rejected; token=" + secret),
+                new DateTimeOffset(2026, 12, 14, 14, 0, 0, TimeSpan.Zero));
+            var json = File.ReadAllText(Path.Combine(directory.FullName, "schema-apply-failure.json"));
+            Assert.Contains("LocalValidation", json, StringComparison.Ordinal);
+            Assert.Contains("Published delta rejected", json, StringComparison.Ordinal);
+            Assert.DoesNotContain(secret, json, StringComparison.Ordinal);
+            Assert.DoesNotContain("token=", json, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     /// <summary>通用 phase 必須有 schema 檔；不得退回一般產品 schema 或猜測一張變更單。</summary>
     [Fact]
     public void Cli_ChangeOrderRequiresExplicitSchemaBeforeConnector()

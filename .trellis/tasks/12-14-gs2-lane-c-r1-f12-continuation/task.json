@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "CR-A-016 12 欄 Published verify 已完成並已通知 A、B。先回覆 G4-4 scope handoff，再做 G3-0 定向工作。F12 V2 需等使用者建立三個測試帳號。UI metadata guard InvalidDataException mismatch path 未確認，無重送 apply。外部雙模型審查未完成。",
+  "nextAction": "CR-A-016 已讀回，G4-4 已交接待核定平台配對，G3-0 46／46。三個測試主體確認零權限。續辦 F12 專用權限、主動作身分分離、獨立時鐘和清理清冊，首次註冊六項實機證據待驗。外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-14T00:30:00+08:00",
   "branch": "gs2/lane-c"
 }

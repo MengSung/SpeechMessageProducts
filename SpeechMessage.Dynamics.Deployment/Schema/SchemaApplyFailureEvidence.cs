@@ -2,7 +2,7 @@
 檔案整體說明
 
 目的與定位：保存 schema apply 失敗時的 SDK request 類型與有限 fault detail，供依變更單調查部署失敗。
-主要流程：從單次 Execute 呼叫接收 request 與原例外，擷取最多四層 OrganizationServiceFault 的 ErrorCode、Message、TraceText 及少量 ErrorDetails，遮罩常見秘密後以不可覆寫 JSON 回執落檔。
+主要流程：從單次 Execute 呼叫接收 request 與原例外，僅為本機 InvalidDataException 加入遮罩摘要。平台錯誤擷取最多四層 OrganizationServiceFault 的 ErrorCode、Message、TraceText 及少量 ErrorDetails，遮罩常見秘密後以不可覆寫 JSON 回執落檔。
 信任邊界：fault 本文可能由伺服器插件或傳輸層回傳，視為不可信且可能含秘密；不保存密碼、token、Authorization 值或未知非純量 ErrorDetails。無法安全解讀的值略過。
 資源與隔離：每次 apply 的 SchemaDeploymentEngine 僅持有一個 callback，命令結束即釋放；寫證據失敗不覆蓋原始 SDK 例外。回執使用操作目錄的 CreateNew 原子發布，不覆寫舊證據，本文與集合均有界。
 驗證方式：以含合成秘密的 FaultException 測試保留 request 類型、數值碼及一般診斷內容，同時確認秘密字串不出現在 JSON；測試不連 D365。
@@ -22,7 +22,8 @@ internal sealed record SchemaApplyFailureReceipt(
     DateTimeOffset CapturedUtc,
     string RequestType,
     string ExceptionType,
-    IReadOnlyList<SchemaApplyFaultNode> Faults);
+    IReadOnlyList<SchemaApplyFaultNode> Faults,
+    string Diagnostic);
 
 /// <summary>OrganizationServiceFault 的有界安全投影。</summary>
 internal sealed record SchemaApplyFaultNode(
@@ -85,7 +86,9 @@ internal static class SchemaApplyFailureEvidence
         }
 
         var receipt = new SchemaApplyFailureReceipt(capturedUtc, SafeRequestType(request.RequestName),
-            exception.GetType().FullName ?? exception.GetType().Name, Array.AsReadOnly(faults.ToArray()));
+            exception.GetType().FullName ?? exception.GetType().Name, Array.AsReadOnly(faults.ToArray()),
+            request.RequestName == "LocalValidation" && exception is System.IO.InvalidDataException
+                ? Sanitize(exception.Message) : string.Empty);
         _ = SchemaFiles.WriteNew(directory, "schema-apply-failure.json", receipt);
     }
 

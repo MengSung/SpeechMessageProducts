@@ -1,0 +1,23 @@
+<!--
+檔案整體說明
+目的與定位：為 F12 受控發行產生單一已簽章的 net462 組件，保留原測試與簽署輸入。
+主要功能與流程：獨立專案先驗金鑰及 Release，再從同次建置目錄精確選取兩個相依項內部化。
+使用邊界與維護：SDK 由平台提供。缺少輸入或簽署失敗會中止建置，發行前須另核三個公開入口及強式名稱。
+本目標由 MSBuild 管理單次檔案操作，不接觸組織、使用者或外部服務。
+-->
+<Project>
+  <Target Name="PackageF12Plugin" AfterTargets="Build" Condition="'$(SpeechMessagePackagePlugin)' == 'true'">
+    <PropertyGroup>
+      <_F12Output>$(MSBuildProjectDirectory)/../artifacts/plugins/f12/$(Configuration)/$(TargetFramework)</_F12Output>
+    </PropertyGroup>
+    <ItemGroup>
+      <_F12Input Include="$(TargetPath)" />
+      <_F12Input Include="$(TargetDir)Newtonsoft.Json.dll" />
+      <_F12Input Include="$(TargetDir)System.ValueTuple.dll" />
+    </ItemGroup>
+    <MakeDir Directories="$(_F12Output)" />
+    <ILRepack InputAssemblies="@(_F12Input)" OutputFile="$(_F12Output)/$(TargetFileName)"
+              TargetKind="Dll" Internalize="true" KeyFile="$(AssemblyOriginatorKeyFile)"
+              LibraryPath="$(TargetDir);$(TargetFrameworkDirectory)" DebugInfo="false" />
+  </Target>
+</Project>

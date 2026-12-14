@@ -37,6 +37,8 @@ public sealed class F12RuntimeEvidenceTests
     [InlineData("not-granted")]
     [InlineData("local")]
     [InlineData("wrong-marker")]
+    [InlineData("reservation-read")]
+    [InlineData("wrong-privilege-source")]
     [InlineData("no-concurrency")]
     [InlineData("pending")]
     [InlineData("wrong-field")]
@@ -141,7 +143,12 @@ public sealed class F12RuntimeEvidenceTests
                 ["bindingtype"] = new OptionSetValue(0),
                 ["allowedcustomprocessingsteptype"] = new OptionSetValue(0),
                 ["isfunction"] = false,
-                ["executeprivilegename"] = fault == "wrong-privilege" ? "prvReadAccount" : Name,
+                ["executeprivilegename"] = fault switch
+                {
+                    "wrong-privilege" => "prvReadAccount",
+                    "reservation-read" => "prvReadnew_f12reservation",
+                    _ => Name
+                },
                 ["plugintypeid"] = new EntityReference(fault == "wrong-plugin" ? "account" : "plugintype", Plugin)
             };
             var result = new EntityCollection { Entities = { row }, MoreRecords = fault == "partial" };
@@ -177,6 +184,8 @@ public sealed class F12RuntimeEvidenceTests
                     Set(read, "Name", Name);
                     Set(read, "PrivilegeId", fault == "wrong-marker" ? Guid.NewGuid() : Privilege);
                     Set(entity, "Privileges", new[] { read });
+                    if (fault == "wrong-privilege-source")
+                        entity.LogicalName = "new_f12reservation";
                 }
                 else
                 {

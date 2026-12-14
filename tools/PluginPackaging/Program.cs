@@ -1,6 +1,6 @@
 /*
  * 檔案整體說明
- * 場地鎖獨立組件只接受單一場地守門入口，與租戶守門共用簽章及相依性核對。
+ * F12 僅接受父動作與兩個帳戶守門，拒絕未內部化的相依項。場地鎖獨立組件只接受單一場地守門入口，與租戶守門共用簽章及相依性核對。
  *
  * 目的與定位：由 PowerShell 啟動的離線中繼資料檢查器；只讀 PE，不載入或執行受檢 DLL。 每次程序只處理指定的檔案，串流與讀取器由同一操作確定性釋放，不保留到 static。
  *
@@ -44,6 +44,12 @@ internal static class Program
     /// <summary>部署沙箱目前核定的最高組件目標框架；更高版本即使本機可執行也不得送入合併。</summary>
     private static readonly Version MaximumMergeInputFramework = new(4, 6, 2);
     private const string PlatformAssemblyName = "SpeechMessage.Dynamics.Platform.Plugins";
+    private static readonly FrozenSet<string> F12PluginTypeNames = new[]
+    {
+        "SpeechMessage.Dynamics.Platform.Plugins.F12.F12ParentV2Plugin",
+        "SpeechMessage.Dynamics.F12.Plugins.F12AccountCreateGuardPlugin",
+        "SpeechMessage.Dynamics.F12.Plugins.F12AccountBaselineUpdateGuardPlugin"
+    }.ToFrozenSet(StringComparer.Ordinal);
     private const string GuardAssemblyName = "SpeechMessage.Dynamics.Platform.Guards";
     private static readonly FrozenSet<string> VenuePluginTypeNames =
         new[] { "SpeechMessage.Dynamics.Venue.Guards.VenueSlotGuardPlugin" }.ToFrozenSet(StringComparer.Ordinal);
@@ -150,7 +156,8 @@ internal static class Program
             var isPlatform = string.Equals(assemblyName, PlatformAssemblyName, StringComparison.Ordinal);
             var isGuard = string.Equals(assemblyName, GuardAssemblyName, StringComparison.Ordinal);
             var isVenue = assemblyName == "SpeechMessage.Dynamics.Venue.Guards";
-            var assemblyIdentity = isPlugins || isWorkflows || isPlatform || isGuard || isVenue;
+            var isF12 = assemblyName == "SpeechMessage.Dynamics.F12.Plugins";
+            var assemblyIdentity = isF12 || isPlugins || isWorkflows || isPlatform || isGuard || isVenue;
             var publicKey = metadata.GetBlobBytes(assembly.PublicKey);
             var identity = new AssemblyName("InspectionOnly");
             identity.SetPublicKey(publicKey);
@@ -158,7 +165,7 @@ internal static class Program
                 (pe.PEHeaders.CorHeader!.Flags & CorFlags.StrongNameSigned) != 0;
             var targetFramework = ReadFramework(metadata, assembly);
             var references = metadata.AssemblyReferences.Select(handle => metadata.GetString(metadata.GetAssemblyReference(handle).Name)).ToArray();
-            var allowed = references.All(name => name is "mscorlib" or "System" or "Microsoft.Xrm.Sdk" or "Microsoft.Crm.Sdk.Proxy" ||
+            var allowed = (!isF12 || !references.Contains("System.ValueTuple")) && references.All(name => name is "mscorlib" or "System" or "Microsoft.Xrm.Sdk" or "Microsoft.Crm.Sdk.Proxy" ||
                 (isWorkflows && string.Equals(name, "Microsoft.Xrm.Sdk.Workflow", StringComparison.Ordinal)) ||
                 name.StartsWith("System.", StringComparison.Ordinal));
             var noDrawing = references.All(name => !string.Equals(name, "System.Drawing", StringComparison.Ordinal) &&
@@ -173,6 +180,7 @@ internal static class Program
             var platformPlugin = isPlatform && HasExactPluginEntries(metadata, PlatformPluginTypeNames);
             var guardPlugin = isGuard && HasExactPluginEntries(metadata, GuardPluginTypeNames) ||
                 isVenue && HasExactPluginEntries(metadata, VenuePluginTypeNames);
+            var f12Plugin = isF12 && HasExactPluginEntries(metadata, F12PluginTypeNames);
             var workflowActivity = isWorkflows && metadata.TypeDefinitions.Any(handle =>
             {
                 var type = metadata.GetTypeDefinition(handle);
@@ -181,11 +189,11 @@ internal static class Program
             });
             var noNetStandardFacade = HasNoFrameworkFacade(metadata, assembly);
             var ok = strongName && targetFramework && allowed && noDrawing && assemblyIdentity &&
-                (plugin || workflowActivity || platformPlugin || guardPlugin) && noNetStandardFacade;
+                (plugin || workflowActivity || platformPlugin || guardPlugin || f12Plugin) && noNetStandardFacade;
             output.WriteLine(JsonSerializer.Serialize(new
             {
                 ok,
-                checks = new { readable = true, strongName, targetFramework, allowedReferences = allowed, noNetStandardFacade, noDrawing, assemblyIdentity, diagnosticsPlugin = plugin, workflowActivity, platformPlugin, guardPlugin, size = true },
+                checks = new { readable = true, strongName, targetFramework, allowedReferences = allowed, noNetStandardFacade, noDrawing, assemblyIdentity, diagnosticsPlugin = plugin, workflowActivity, platformPlugin, guardPlugin, f12Plugin, size = true },
                 assemblyVersion = assembly.Version.ToString(),
                 references,
                 sizeBytes = stream.Length
@@ -200,7 +208,7 @@ internal static class Program
     }
 
     /// <summary>
-    /// 平台組件所有可見公開型別必須恰為兩個完整核定名稱，且兩者介面參照都解析到 Microsoft.Xrm.Sdk 組件。
+    /// 平台組件所有可見公開型別必須恰為該組件的完整核定名稱，且所有介面參照都解析到 Microsoft.Xrm.Sdk 組件。
     /// 同時限制公開非 Plugin 輔助型別，避免 ILRepack Internalize 失效後把依賴 API 暴露為產品入口。
     /// 只讀本次 PE 的 TypeDefinition／InterfaceImplementation，不載入 DLL、不依賴同名本地介面，也不保留跨檔案快取。
     /// </summary>

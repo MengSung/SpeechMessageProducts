@@ -301,7 +301,7 @@ public sealed class F12ParentDeploymentPreflightTests
         var bytes = ReadWire();
         foreach (var fault in new[] { "privilege-missing", "privilege-wrong-id", "privilege-wrong-name",
             "privilege-incomplete", "privilege-revoked", "privilege-denied-granted", "privilege-result-missing",
-            "privilege-empty-id" })
+            "privilege-empty-id", "privilege-local", "privilege-denied-local" })
         {
             var (approval, observed) = NewFixture();
             using var cancellation = new CancellationTokenSource();
@@ -733,9 +733,13 @@ public sealed class F12ParentDeploymentPreflightTests
                 var response = new RetrieveUserPrivilegesResponse();
                 if (!isOperator || fault != "privilege-result-missing")
                 {
-                    var hasAccess = isOperator ? fault != "privilege-revoked" : fault == "privilege-denied-granted";
+                    var hasAccess = isOperator ? fault != "privilege-revoked" : fault is "privilege-denied-granted" or "privilege-denied-local";
                     response.Results["RolePrivileges"] = hasAccess
-                        ? new[] { new RolePrivilege { PrivilegeId = fault == "privilege-empty-id" ? Guid.Empty : access.Privilege.Id } }
+                        ? new[] { new RolePrivilege
+                        {
+                            PrivilegeId = fault == "privilege-empty-id" ? Guid.Empty : access.Privilege.Id,
+                            Depth = fault is "privilege-local" or "privilege-denied-local" ? PrivilegeDepth.Local : PrivilegeDepth.Global
+                        } }
                         : Array.Empty<RolePrivilege>();
                 }
                 return response;
@@ -979,6 +983,14 @@ public sealed class F12ParentDeploymentPreflightTests
     {
         var bytes = ReadWire();
         var (approval, observed) = NewFixture();
+        // 即使核准、權限與交易三份資料一致，保留表的組織讀權仍會洩露其他回合，必須拒絕。
+        var dataRead = approval.Privilege with { Name = "prvReadnew_f12reservation" };
+        Assert.Throws<InvalidDataException>(() => Preflight.Build(bytes, approval with { Privilege = dataRead },
+            observed with
+            {
+                Access = observed.Access with { Privilege = dataRead },
+                Transactions = observed.Transactions with { Privilege = dataRead }
+            }));
         var plugin = observed.Plugin;
         var access = observed.Access;
         var tx = observed.Transactions;
@@ -1049,7 +1061,7 @@ public sealed class F12ParentDeploymentPreflightTests
         var scope = new Preflight.Target(candidate.Organization, candidate.OrganizationId, candidate.OrganizationId,
             new Version(9, 1, 49, 13), Guid.NewGuid());
         var type = new Preflight.PluginIdentity(Guid.NewGuid(), "SpeechMessage.Dynamics.Platform.Plugins.F12.F12ParentV2Plugin", Guid.NewGuid(), Convert.ToHexString(SHA256.HashData([1, 2, 3])));
-        var privilege = new Preflight.PrivilegeIdentity(Guid.NewGuid(), "prvSyntheticF12Execute");
+        var privilege = new Preflight.PrivilegeIdentity(Guid.NewGuid(), "prvReadnew_f12execute");
         var approval = new Preflight.ApprovedRuntime(Guid.NewGuid(), scope.OrganizationId, type, privilege,
             Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         string[] tables =
