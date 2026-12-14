@@ -27,6 +27,18 @@ public interface ILeaveAuthority
     Task<T> ExecuteAsync<T>(Guid tenantId, Func<ILeaveTransaction, T> operation, CancellationToken cancellationToken);
 }
 
+/// <summary>可將同一天的停班與行事曆派送保存在同一筆 F4 outbox 的資料端擴充。缺少此能力時呼叫端維持既有雙列相容路徑。</summary>
+public interface ICombinedLeaveProjectionTransaction
+{
+    /// <summary>以兩個獨立投遞狀態建立同列合併意圖，後續只能以同列 RowVersion CAS 更新其中一個子事件。</summary>
+    void StageCombinedProjection(CombinedLeaveProjectionIntent intent);
+}
+
+/// <summary>同日雙投遞意圖，payload、事件識別與狀態在資料端各自隔離。</summary>
+public readonly record struct CombinedLeaveProjectionIntent(
+    LeaveScheduleIntent<BlockedDateChange> BlockedDate,
+    LeaveScheduleIntent<CalendarEventChange> CalendarEvent);
+
 /// <summary>受同一教會交易拘束的資料操作；不可跨請求或單獨存放引用。</summary>
 public interface ILeaveTransaction
 {
