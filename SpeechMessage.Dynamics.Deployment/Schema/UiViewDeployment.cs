@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：FS 分層 UI 的真正 SDK 部署流程，將 SchemaView 與新實體 FormManifest 接到 plan／apply／verify，
 保存正式 SavedQueryId／SystemFormId 與 XML 指紋，並把檢視及 type 2 主表單加入 SpeechMessagePlatformUi 供定向匯出入。
-唯讀重驗 G2、G4 時，後續階段已核定的檢視根只供保留，仍逐一要求正式 ID 與外殼模式 2。
+唯讀重驗 G2、G3、G4 時，後續階段已核定的檢視根只供保留，仍逐一要求正式 ID 與外殼模式 2。
 主要流程：只讀指定結構範圍的已發布／未發布表單與檢視，以及平台 UI 方案元件；完整有界
 盤點後才建立純值計畫。套用前重算指紋；未知未發布變更拒絕。新檢視的 ID 只取 SDK 回應，
 表單兩來源皆由 UiFormXmlReader 以相同 FetchXML alias 讀原始 formxml，避免不同訊息的語系投影；
@@ -95,9 +95,10 @@ internal static class UiViewDeployment
     private static readonly string[] FormColumns = { "formid", "objecttypecode", "name", "type", "formactivationstate", "ismanaged", "formxml" };
 
     /// <summary>只讓已發布唯讀驗證識別後來核定的檢視根。各階段仍驗自己的檢視 XML，寫入規劃不得藉此擴大發布集合。</summary>
-    internal static bool IsLaterPublishedRoot(string? phase, string entity, bool publishedOnly) =>
+    internal static bool IsLaterPublishedRoot(string? phase, string entity, bool publishedOnly, bool standaloneVerify = false) =>
         publishedOnly && phase switch
         {
+            G3ProductPhase.Option when standaloneVerify => G5ProductPhase.IsG4ViewRoot(entity) || G5ProductPhase.IsSurveyTable(entity),
             G2ProductPhase.Option => G5ProductPhase.IsG4ViewRoot(entity) || G5ProductPhase.IsSurveyTable(entity),
             G4ProductPhase.PlatformScope => G5ProductPhase.IsSurveyTable(entity),
             _ => false
@@ -105,9 +106,10 @@ internal static class UiViewDeployment
 
     /// <summary>由 SDK 現況產生 UI 計畫；verify 僅用已發布資料，plan 同時記下未發布範圍指紋。</summary>
     internal static UiViewPlan Plan(IOrganizationService service, SchemaDefinition definition, SchemaSnapshot metadata,
-        CancellationToken ct, bool publishedOnly = false, bool includeG4ViewRoots = false, Guid? g3CalendarSampleId = null)
+        CancellationToken ct, bool publishedOnly = false, bool includeG4ViewRoots = false, Guid? g3CalendarSampleId = null,
+        bool standaloneVerify = false)
     {
-        var scope = ReadScope(service, definition, metadata, ct, publishedOnly, includeG4ViewRoots);
+        var scope = ReadScope(service, definition, metadata, ct, publishedOnly, includeG4ViewRoots, standaloneVerify);
         var approvedPublisher = metadata.Publishers.SingleOrDefault(row => row.Name == definition.Publisher);
         if (scope.SolutionId != Guid.Empty && (scope.SolutionVersion != Version
             || approvedPublisher is null || scope.PublisherId != approvedPublisher.Id))
@@ -435,7 +437,7 @@ internal static class UiViewDeployment
 
     /// <summary>盤點受管 UI。只有 G5 的已發布前置重驗可在 G3 盤點時保留核定的 G4 外殼。</summary>
     internal static UiViewScope ReadScope(IOrganizationService service, SchemaDefinition definition, SchemaSnapshot metadata,
-        CancellationToken ct, bool publishedOnly = false, bool includeG4ViewRoots = false)
+        CancellationToken ct, bool publishedOnly = false, bool includeG4ViewRoots = false, bool standaloneVerify = false)
     {
         var entities = definition.Entities.Select(row => row.LogicalName)
             .Intersect(metadata.Entities.Select(row => row.LogicalName), StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
@@ -515,7 +517,7 @@ internal static class UiViewDeployment
         var retainedRoots = metadata.Organization == G2KeyColumnPhase.Organization
             ? knownEntities.Where(entity => G2ProductPhase.IsOtherUiPhase(definition, entity.Key) ||
                 metadata.OrganizationId == SchemaChangeOrderBatch.TestOrganizationId &&
-                IsLaterPublishedRoot(definition.PhaseScope, entity.Key, publishedOnly) ||
+                IsLaterPublishedRoot(definition.PhaseScope, entity.Key, publishedOnly, standaloneVerify) ||
                 includeG4ViewRoots && publishedOnly && definition.PhaseScope == G3ProductPhase.Option && G5ProductPhase.IsG4ViewRoot(entity.Key))
                 .Select(entity => entity.Value).ToHashSet()
             : [];

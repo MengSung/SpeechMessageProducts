@@ -7,7 +7,7 @@
  * 具體斷言：四key、四日期及兩加密欄的SDK參數精確；定向publish一次，第二輪重新plan/apply完全零寫入且元件齊全。
  * 查閱欄依清冊分辨必填與選填，模擬新表及既有表新增選填Lookup、發布稽核遺失、選項RequiredLevel漂移與錯單，驗證補開只作用於本輪有原始CreateLookup證據的欄位。
  * 變更單新欄位稽核補開重驗原始建立計畫與歷史欄位身分，涵蓋Lookup及String等SDK型別，注入錯誤來源和ID，檢查UpdateAttribute只含欄位身份與IsAuditEnabled。
- * 另以核定的 G4/G5 檢視清冊驗 G2/G4 唯讀重驗範圍與寫入隔離。
+ * 另以核定的 G4/G5 檢視清冊驗 G2/G3/G4 唯讀重驗範圍與寫入隔離。
  * 故障注入：plan竄改、舊證據同名、SDK原故障與未發布結構差異；失敗不覆寫before、不還原checkpoint、不刪既有元件。
  * 生命週期：Fixture擁有唯一Guid暫存目錄與合成Store；產品借用SDK，所有stream關閉後fixture才刪目錄。沒有真連線、credential或LINE。
  * Store以SDK實際請求建立下一次metadata回應，不從planner複製預期結果；SDK readonly屬性只在測試回應建構時設定。
@@ -50,10 +50,14 @@ public sealed class SchemaEngineTests
         foreach (var view in fourth.Views.Concat(fifth.Views))
         {
             Assert.True(UiViewDeployment.IsLaterPublishedRoot(G2ProductPhase.Option, view.Entity, true));
+            Assert.True(UiViewDeployment.IsLaterPublishedRoot(G3ProductPhase.Option, view.Entity, true, standaloneVerify: true));
+            Assert.False(UiViewDeployment.IsLaterPublishedRoot(G3ProductPhase.Option, view.Entity, false, standaloneVerify: true));
+            Assert.False(UiViewDeployment.IsLaterPublishedRoot(G3ProductPhase.Option, view.Entity, true));
             Assert.Equal(fifth.Views.Contains(view), UiViewDeployment.IsLaterPublishedRoot(fourth.PhaseScope, view.Entity, true));
             Assert.False(UiViewDeployment.IsLaterPublishedRoot(G2ProductPhase.Option, view.Entity, false));
             Assert.False(UiViewDeployment.IsLaterPublishedRoot(fourth.PhaseScope, view.Entity, false));
         }
+        Assert.False(UiViewDeployment.IsLaterPublishedRoot(G3ProductPhase.Option, "new_unapproved", true, standaloneVerify: true));
         Assert.False(UiViewDeployment.IsLaterPublishedRoot(fourth.PhaseScope, "new_unapproved", true));
     }
 

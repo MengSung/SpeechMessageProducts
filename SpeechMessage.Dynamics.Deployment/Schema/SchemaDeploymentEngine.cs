@@ -307,7 +307,7 @@ internal sealed class SchemaDeploymentEngine
     internal SchemaPlan Verify(SchemaDefinition definition, CancellationToken cancellationToken)
     {
         var snapshot = SchemaMetadata.Read(service, target, cancellationToken, retrieveAsIfPublished: false);
-        var plan = CreatePlan(definition, snapshot, cancellationToken, publishedOnly: true);
+        var plan = CreatePlan(definition, snapshot, cancellationToken, publishedOnly: true, standaloneVerify: true);
         if (definition.PhaseScope == SchemaAddOnlyScope.Option && plan.Operations.Count == 0)
             SchemaMetadata.RequirePublishedChangeOrderRelationships(service, definition, snapshot, cancellationToken);
         return plan;
@@ -315,7 +315,7 @@ internal sealed class SchemaDeploymentEngine
 
     /// <summary>在同一命令內重驗核定選項標籤，再把 metadata 與完整 UI 指紋綁入計畫；沒有 views／forms 時完全省略 UI 欄位。</summary>
     private SchemaPlan CreatePlan(SchemaDefinition definition, SchemaSnapshot snapshot, CancellationToken ct,
-        bool publishedOnly = false, bool includeG4ViewRoots = false)
+        bool publishedOnly = false, bool includeG4ViewRoots = false, bool standaloneVerify = false)
     {
         ValidateMergePolicy(definition, target.Name);
         var plan = SchemaPlanner.Create(definition, snapshot, clock.GetUtcNow(), catalog);
@@ -323,7 +323,7 @@ internal sealed class SchemaDeploymentEngine
         if (definition.PhaseScope == G1SecondBatch.TrialStageOption) G1SecondBatch.RequireTrialStageAdditions(plan);
         if (definition.PhaseScope == G4ProductPhase.LifecycleScope) RequireLifecycleLabels(snapshot, publishedOnly, ct);
         if (definition.Views.Count == 0 && definition.Forms.Count == 0) return plan;
-        plan = plan with { Ui = UiViewDeployment.Plan(service, definition, snapshot, ct, publishedOnly, includeG4ViewRoots), Sha256 = "" };
+        plan = plan with { Ui = UiViewDeployment.Plan(service, definition, snapshot, ct, publishedOnly, includeG4ViewRoots, standaloneVerify: standaloneVerify), Sha256 = "" };
         return plan with { Sha256 = SchemaFiles.HashValue(plan) };
     }
 
@@ -864,6 +864,8 @@ internal sealed class SchemaDeploymentEngine
         var captureNewTables = g3 || platformScope || crA011 || crA012 || changeOrder;
         ValidateMergePolicy(definition, target.Name);
         var before = SchemaMetadata.Read(service, target, cancellationToken);
+        // 封存四表快照只用於歷史規劃，不能讓同一舊狀態在現場取得寫入資格。
+        if (g3) G3ProductPhase.RequireBaseline(before);
         if (calendarSample is not null)
         {
             if (continuationJournal is null || definition.PhaseScope != G3ProductPhase.Option ||
