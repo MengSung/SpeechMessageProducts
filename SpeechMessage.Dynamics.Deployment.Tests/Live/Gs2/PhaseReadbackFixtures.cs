@@ -3,7 +3,7 @@
 
 目的與定位：使用產品固定清冊，構建 G3／G4／G5 資料讀回測試的一次性交易及精確主鍵清冊。
 主要流程：固定必要欄及鍵欄，由同一圖建立合法依賴。用不同主鍵組成原列、對照列與故障列，
-檢查另一組鍵未碰撞。一般逐鍵驗收同交易清理，雙教會驗收在兩方刪除之間讀回原主鍵；場地競爭另外建構兩筆只建立交易。
+缺範圍案例為純關聯鍵另建同教會父列，避免重複鍵掩蓋缺欄拒絕。一般逐鍵驗收同交易清理，雙教會驗收在兩方刪除之間讀回原主鍵；場地競爭另外建構兩筆只建立交易。
 使用邊界與維護：固定產品清冊與本案保留測試教會代碼，欄型或依賴無法解析即拒絕。外部父列僅允許
 合成 account、contact、登錄中且無憑證的 Channel。未使用現場資料、SQL、LINE 或金流。
 生命週期與驗證：每次建圖只擁有該案 SDK 請求資料，不接 SDK 或鎖。主鍵、請求及讀回位置由呼叫端
@@ -100,7 +100,15 @@ internal static class PhaseReadbackFixtures
     {
         var graph = new Graph(schema, code);
         var valid = graph.Record(table, 0);
-        var missing = graph.Record(table, 1);
+        // 這兩張關聯表的鍵完全由父參照組成。只改其中一個父列，讓同教會的合法列與
+        // 故障列在去掉範圍欄後仍有不同的鍵，避免先遇到 0x80040237。
+        var distinctParent = table switch
+        {
+            "new_conflictmember" => "new_conflictgroupid",
+            "new_serviceteammember" => "new_serviceteamid",
+            _ => null
+        };
+        var missing = graph.Record(table, 1, distinctParent);
         Gs2ReadbackTestBase.Require(missing.Attributes.Remove(Scope(table)), "required scope fixture");
         return CommitOrRollback([.. graph.Ordered, valid, missing]);
     }
