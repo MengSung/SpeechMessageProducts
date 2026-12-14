@@ -2,6 +2,7 @@
  * 檔案整體說明
  * 目的與定位：G4-2 原試用待查占用的正式讀取邊界。測試以合成 SDK 回覆代表已發布與尚未發布的原商戶欄。
  * 另驗原單對帳占用與排程須同交易建立，舊版本或異命令不可再度送出。
+ * 未知結果驗證五列 CAS 與異常同交易，模擬提交衝突後必須歸還租約且不自行重試。
  * 主要流程：在單次測試內建立教會、原名額、付款意圖及占用，注入錯誤世代、跨教會、重複、競爭與缺欄，
  * 確認只有原試用正確時可交付待查快照。已終結的占用不查付款資料，舊租約不會取得重新送出權。
  * 使用邊界與維護：只模擬 SDK，使用正式資料端與嚴格租約核對，無銀行或 D365 連線，不保留測試外狀態。
@@ -141,6 +142,24 @@ public sealed partial class D365TrialLifecycleStoreTests
                 _ => new EntityCollection([claim])
             };
         });
+        var opText = claim.GetAttributeValue<string>("new_operationid");
+        var job = new Entity("new_gs2trialjob", Guid.NewGuid())
+        {
+            RowVersion = "105", ["new_trialid"] = claim["new_trialid"], ["new_tenantid"] = claim["new_tenantid"],
+            ["new_generation"] = claim["new_generation"], ["new_operationid"] = variant == "wrong-operation" ? Guid.NewGuid().ToString("D") : opText,
+            ["new_jobkey"] = "trial-payment-reconcile-" + opText, ["new_jobkind"] = new OptionSetValue(100000006),
+            ["new_fence"] = variant == "wrong-fence" ? "0000000000000000002" : claim["new_fence"],
+            ["new_dueon"] = end.AddMinutes(1), ["statecode"] = new OptionSetValue(0),
+            ["new_jobstatus"] = new OptionSetValue(variant switch { "completed-job" => 100000002, "no-lease" => 100000001, _ => 100000000 })
+        };
+        if (variant == "leased")
+        {
+            job["new_jobstatus"] = new OptionSetValue(100000001);
+            job["new_leaseexpireson"] = end.AddMinutes(2);
+        }
+        scenario.Sdk.Setup(o => o.RetrieveMultiple(It.Is<QueryExpression>(q => q.EntityName == "new_gs2trialjob" &&
+            q.TopCount == 2 && q.Criteria.Conditions.Any(c => c.AttributeName == "new_tenantid" && Scope.TenantId.Equals(c.Values.Single())))))
+            .Returns(variant == "missing-job" ? new EntityCollection() : new EntityCollection([job]));
         return (scenario, claim, profile, channel, order, end);
     }
 
@@ -156,19 +175,6 @@ public sealed partial class D365TrialLifecycleStoreTests
     public async Task CaptureReplay_RequiresOriginalReconciliationJob(string variant)
     {
         var (scenario, claim, _, _, _, end) = PendingFixture(variant);
-        var op = claim.GetAttributeValue<string>("new_operationid");
-        var job = new Entity("new_gs2trialjob", Guid.NewGuid())
-        {
-            RowVersion = "105", ["new_trialid"] = claim["new_trialid"], ["new_tenantid"] = claim["new_tenantid"],
-            ["new_generation"] = claim["new_generation"], ["new_operationid"] = variant == "wrong-operation" ? Guid.NewGuid().ToString("D") : op,
-            ["new_jobkey"] = "trial-payment-reconcile-" + op, ["new_jobkind"] = new OptionSetValue(100000006),
-            ["new_fence"] = variant == "wrong-fence" ? "0000000000000000002" : claim["new_fence"],
-            ["new_dueon"] = end.AddMinutes(1), ["statecode"] = new OptionSetValue(0),
-            ["new_jobstatus"] = new OptionSetValue(variant switch { "completed-job" => 100000002, "no-lease" => 100000001, _ => 100000000 })
-        };
-        scenario.Sdk.Setup(o => o.RetrieveMultiple(It.Is<QueryExpression>(q => q.EntityName == "new_gs2trialjob" &&
-            q.TopCount == 2 && q.Criteria.Conditions.Any(c => c.AttributeName == "new_tenantid" && Scope.TenantId.Equals(c.Values.Single())))))
-            .Returns(variant == "missing-job" ? new EntityCollection() : new EntityCollection([job]));
         Task<TrialClaimResult> Replay() => scenario.Store.ClaimAsync(Scope, TrialMaintenanceAction.Capture, null, end.AddDays(1), default);
         if (variant == "replay")
         {
@@ -181,5 +187,58 @@ public sealed partial class D365TrialLifecycleStoreTests
         else await Assert.ThrowsAsync<D365TrialLifecycleContractException>(Replay);
         Assert.Equal(1, scenario.LeaseDisposals);
         Assert.Equal(0, scenario.BusinessRowWrites);
+    }
+
+    /// <summary>以真實讀回快照送回未知結果；不同原單或過期欄標不得寫入，交易故障只傳回原例外且無第二次提交。</summary>
+    [Theory]
+    [InlineData("unknown")]
+    [InlineData("changed-fence")]
+    [InlineData("foreign-evidence")]
+    [InlineData("leased")]
+    [InlineData("fault")]
+    [InlineData("missing-job")]
+    public async Task UnknownMaintenance_RequiresOriginalSnapshotAndAtomicIncident(string variant)
+    {
+        var (scenario, claim, profile, _, order, _) = PendingFixture(variant);
+        var sdk = scenario.Sdk;
+        sdk.Setup(o => o.RetrieveMultiple(It.Is<QueryExpression>(q => q.EntityName == "new_gs2lifecycleincident")))
+            .Returns(new EntityCollection());
+        int writes = 0;
+        sdk.Setup(o => o.Execute(It.IsAny<ExecuteTransactionRequest>())).Returns((OrganizationRequest raw) =>
+        {
+            writes++;
+            var tx = Assert.IsType<ExecuteTransactionRequest>(raw);
+            Assert.Equal(6, tx.Requests.Count);
+            var patches = tx.Requests.Take(5).Cast<UpdateRequest>().ToArray();
+            Assert.All(patches, u => Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, u.ConcurrencyBehavior));
+            Assert.Equal("101,102,104,103,105", string.Join(",", patches.Select(u => u.Target.RowVersion)));
+            Assert.Equal(100000001, patches[3].Target.GetAttributeValue<OptionSetValue>("new_claimstatus").Value);
+            Assert.Equal("1C400", patches[3].Target.GetAttributeValue<string>("new_providerstatus"));
+            Assert.Equal(100000000, patches[4].Target.GetAttributeValue<OptionSetValue>("new_jobstatus").Value);
+            var incident = Assert.IsType<CreateRequest>(tx.Requests.Last()).Target;
+            Assert.Equal("new_gs2lifecycleincident", incident.LogicalName);
+            Assert.Equal(claim["new_operationid"], incident["new_operationid"]);
+            Assert.Equal(Scope.TenantId, incident.GetAttributeValue<EntityReference>("new_tenantid").Id);
+            if (variant == "fault") throw new TimeoutException("合成交易逾時");
+            return new ExecuteTransactionResponse();
+        });
+        if (variant == "missing-job")
+        {
+            await Assert.ThrowsAsync<D365TrialLifecycleContractException>(() =>
+                scenario.Store.ReadPendingClaimAsync(Scope, Scope.TenantId, default));
+            Assert.Equal(0, writes);
+            Assert.Equal(1, scenario.LeaseDisposals);
+            return;
+        }
+        var current = Assert.IsType<TrialMaintenanceClaim>(await scenario.Store.ReadPendingClaimAsync(Scope, Scope.TenantId, default));
+        var evidence = new TrialBankEvidence(true, order.ToString("N"), current.Action, 1, null, TrialBankState.Unknown,
+            ProviderStatus: "1C400") { PaymentProfileId = variant == "foreign-evidence" ? Guid.NewGuid() : profile };
+        Task<TrialLifecycleOutcome> Record() => scenario.Store.RecordAsync(variant == "changed-fence" ? current with { Fence = 2 } : current,
+            TrialLifecycleOutcome.Unknown, evidence, null, default);
+        if (variant == "unknown") Assert.Equal(TrialLifecycleOutcome.Unknown, await Record());
+        else if (variant == "fault") await Assert.ThrowsAsync<TimeoutException>(Record);
+        else await Assert.ThrowsAsync<D365TrialLifecycleContractException>(Record);
+        Assert.Equal(variant is "unknown" or "fault" ? 1 : 0, writes);
+        Assert.Equal(2, scenario.LeaseDisposals);
     }
 }
