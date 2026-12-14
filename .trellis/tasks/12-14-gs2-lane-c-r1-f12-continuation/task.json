@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "Fault code -2147216372 指出子 BU 安全角色繼承自父業務單位而不可直接刪除。回收順序改為 root-first，F12 helper 15/15 通過。下一步在新通知窗口刪除固定 root role，讀回確認三複本與直接關聯均為零，再更新 lane/report 與通知 A/B。F12 使用者仍無權限，Action 不註冊。外部雙模型審查未完成。",
+  "nextAction": "F12 失敗指派的三筆固定角色複本已於 goodshepherd20 精確回收，唯讀證據確認三主體直接角色與有效 F12 權限均為零。下一步依優先序核對 G4-4 平台 Account／DataBindingId 權威配對與 G3-0 已通過回執，再續 F12 正式 runtime evidence、註冊入口及首次註冊六項證據；缺正式權威時維持 fail closed。外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-14T00:30:00+08:00",
   "branch": "gs2/lane-c"
 }
