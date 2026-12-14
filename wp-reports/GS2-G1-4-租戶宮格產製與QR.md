@@ -260,3 +260,5 @@ CX-007 原站程序 SQL 寫入權限、同輪 D365／SQL／LINE 鎖、C-012 容�
 ## 2026-12-13 16:02 Asia/Taipei (UTC+08:00)｜依第一輪「已接 D365」新定義重核
 
 使用者於 2026-12-13 15:57 核定：狀態「實機待補（已接 D365）」須有本包正式 adapter 在 goodshepherd20 對本包自有表完成寫入、讀回及精確清理的 LiveGS2 回執。G1-4 的自有表為 `new_menuset`。目前可核對的 `new_ak_menuset` 四欄 Active 鍵與六態讀回只證明 Published 結構；本報告及受限證據未見 `new_menuset` 資料列的 LiveGS2 寫入、讀回、清理閉環。既有 T01 執行停在鎖、站內 SQL 權限、C-012 及 F12 前置，不能由離線合成測試或唯讀清冊替代。因此線 B 進度資料已依新定義將 G1-4 改為「實機待補（資料端未接）」。完成正式資料列閉環後再據實更新。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-14 09:20 Asia/Taipei (UTC+08:00)｜215c223e4，09:15 goodshepherd20 g201 宮格四欄鍵同版重送命中原主鍵，精確清理 1，殘留 0。C:/ProgramData/SpeechMessage/evidence/gs2/first-round/b-positive-20261214/G1-4-Rows/tests_net10.0_20261214091542.trx。CX-007 站內權限與換版列第二輪。 離線 44／44 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/b-positive-20261214/D365MenuSetStoreTests/tests_net10.0_20261214091508.trx。外部雙模型審查因供應商額度不足未完成。
