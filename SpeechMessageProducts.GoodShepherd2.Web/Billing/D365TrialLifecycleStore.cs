@@ -7,7 +7,7 @@
  * 接著以 RetrieveAsIfPublished=false 取得六個生命週期實體與 Channel／MenuSet Lookup 目標的新鮮 metadata，
  * 核對試用世代欄、UserOwned／Audit／樂觀並行、Active alternate key，以及 Lookup 子端 ManyToOne 和目標端 OneToMany 的同一關聯身份。任一缺少或形狀不符即在業務列 I/O 前拒絕。
  * 適用範圍與不變條件：內部占用列儲存只以同教會的伺服器主鍵、世代與操作鍵建立及核對原列，不更新帳戶、
- * 發出付款許可或改寫既有狀態。雙鍵不一致、逾時及衝突皆不重送。Core 的四個權威介面仍欠同交易 F8、
+ * 發出付款許可或改寫既有狀態。雙鍵不一致、逾時及衝突皆不重送。清理及換版異常另由同類別的異常檔核對原工作後只新增紀錄。其餘流程仍欠同交易 F8、
  * account RowVersion CAS、原商戶單及排程復原契約，通過 metadata 後仍須拒絕，不可用低階資料列代替權威判定。
  * 使用邊界與維護：manager 由 Host 擁有，本類只借用並確定釋放一次 lease；任何 SDK 身分或 metadata 故障淘汰該 lease。
  * 同步 SDK 操作在返回前完整排空，呼叫端取消於 SDK 邊界前後傳遞。SDK 資料只留在當次委派，無 cache、timer、背景工作或跨租戶狀態。
@@ -37,8 +37,8 @@ internal sealed class D365TrialLifecycleContractException : InvalidOperationExce
     internal D365TrialLifecycleContractException() : base(SafeMessage) { }
 }
 
-/// <summary>依 CR-A-015 保存及核對單筆占用資料，獨立於仍須拒絕的四個權威業務介面。</summary>
-internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetentionStore,
+/// <summary>依 CR-A-015 保存及核對單筆占用資料，並保留原資源異常，未具備交易權威的方法拒絕執行。</summary>
+internal sealed partial class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetentionStore,
     ITenantCleanupAuthority, ITrialMenuSwapAuthority
 {
     private const string Product = "GoodShepherd2";
@@ -91,9 +91,9 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
     public Task<TrialLifecycleOutcome> ProcessResourceAsync(TenantCleanupPlan plan, CleanupResource resource,
         CancellationToken cancellationToken) => Reject<TrialLifecycleOutcome>(plan?.Trial.Scope ?? default, cancellationToken);
 
-    /// <summary>異常 outbox 尚無已發布的原子範圍與映射，拒絕寫入任何業務列。</summary>
+    /// <summary>依原資源、操作及試用世代記錄清理失敗，絕不更改接手者的進度。</summary>
     public Task RecordCleanupFailureAsync(TenantCleanupPlan plan, LifecycleAnomaly anomaly,
-        CancellationToken cancellationToken) => Reject(plan?.Trial.Scope ?? default, cancellationToken);
+        CancellationToken cancellationToken) => RecordIncident(plan, null, anomaly, cancellationToken);
 
     /// <summary>換版 saga 及其 Active key 未完成發布讀回前拒絕建立或取得續作權。</summary>
     public Task<TrialMenuSwapClaim> PrepareDestinationAsync(LifecycleScope scope, Guid trialId,
@@ -107,22 +107,15 @@ internal sealed class D365TrialLifecycleStore : ITrialMaintenanceStore, IRetenti
     public Task<TrialLifecycleOutcome> RetireOriginalAsync(TrialMenuSwapPlan plan,
         CancellationToken cancellationToken) => Reject<TrialLifecycleOutcome>(plan?.Scope ?? default, cancellationToken);
 
-    /// <summary>換版異常原鍵及 outbox 欄位尚未發布讀回時拒絕保存失敗狀態。</summary>
+    /// <summary>核對原換版工作與宮格後保存異常，重播沿用原通知狀態。</summary>
     public Task RecordSwapFailureAsync(TrialMenuSwapPlan plan, LifecycleAnomaly anomaly,
-        CancellationToken cancellationToken) => Reject(plan?.Scope ?? default, cancellationToken);
+        CancellationToken cancellationToken) => RecordIncident(null, plan, anomaly, cancellationToken);
 
     /// <summary>以固定部署及新鮮 metadata 驗證組織邊界；任何缺口都不觸碰業務列，SDK lease 由同一呼叫釋放。</summary>
     private Task<T> Reject<T>(LifecycleScope scope, CancellationToken cancellationToken)
     {
         EnsurePublishedContract(scope, cancellationToken);
         return Task.FromException<T>(new D365TrialLifecycleContractException());
-    }
-
-    /// <summary>Task 型介面共用同一取消、lease 與 Published metadata 守門路徑。</summary>
-    private Task Reject(LifecycleScope scope, CancellationToken cancellationToken)
-    {
-        EnsurePublishedContract(scope, cancellationToken);
-        return Task.FromException(new D365TrialLifecycleContractException());
     }
 
     /// <summary>
