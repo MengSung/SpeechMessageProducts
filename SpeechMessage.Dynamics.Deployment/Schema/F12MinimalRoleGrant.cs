@@ -38,6 +38,8 @@ internal static class F12MinimalRoleGrant
 
     /// <summary>本次授權失敗 SDK request 類型在原始例外上的固定鍵。</summary>
     internal const string FailureRequestTypeDataKey = "SpeechMessage.F12.RoleGrant.RequestType";
+    /// <summary>最終角色權限集合受限診斷在原始例外上的固定鍵。</summary>
+    internal const string ObservedRolePrivilegesDataKey = "SpeechMessage.F12.RoleGrant.ObservedPrivileges";
     internal const string RoleName = "GS2 F12 最小測試讀取";
     internal const string PrivilegeName = "prvReadnew_f12execute";
     internal const string RoleAssignmentRelationship = "systemuserroles_association";
@@ -160,7 +162,11 @@ internal static class F12MinimalRoleGrant
             {
                 var matchingPrivileges = finalPrivileges.Where(item => item.PrivilegeId == privilege.Id).ToArray();
                 var depths = string.Join("-", matchingPrivileges.Select(item => item.Depth.ToString()).Distinct());
-                throw Invalid($"final-role-privilege-set-count-{finalPrivileges.Count}-matches-{matchingPrivileges.Length}-depth-{(depths.Length == 0 ? "none" : depths)}");
+                var failure = Invalid($"final-role-privilege-set-count-{finalPrivileges.Count}-matches-{matchingPrivileges.Length}-depth-{(depths.Length == 0 ? "none" : depths)}");
+                failure.Data[ObservedRolePrivilegesDataKey] = new RolePrivilegeReadback(
+                    finalPrivileges.Count,
+                    finalPrivileges.Take(16).Select(item => new ObservedPrivilege(item.PrivilegeId, item.Depth.ToString())).ToArray());
+                throw failure;
             }
             if (finalExecutor != PrivilegeDepth.Global)
                 throw Invalid("executor-effective-privilege-mismatch");
@@ -674,6 +680,12 @@ internal static class F12MinimalRoleGrant
 
     /// <summary>本次失敗角色作業所核實建立的單一 BU 角色複本識別。</summary>
     private sealed record FailedRoleCopy(Guid RoleId, Guid BusinessUnitId);
+
+    /// <summary>受限回執中最多保留前 16 筆角色權限及其總筆數，不保存使用者或組織機密。</summary>
+    internal sealed record RolePrivilegeReadback(int TotalCount, ObservedPrivilege[] Privileges);
+
+    /// <summary>單一角色權限的 GUID 與深度摘要，供核對平台實際回讀結果。</summary>
+    internal sealed record ObservedPrivilege(Guid PrivilegeId, string Depth);
 
     /// <summary>當次呼叫的有界補償記錄，標記已送出的變更以涵蓋提交成功但回覆遺失。</summary>
     private sealed class Attempt(Guid roleId, Guid privilegeId, Guid executorId,
