@@ -26,7 +26,7 @@
  * 單檔 Load／Hash 與合併完成後的 Validate 仍拒絕任何未宣告目標，未驗證的局部層不會公開回傳。
  * G2 鍵欄階段精確驗證六欄的完整定義，讓既有表可在啟用新索引前先完成補值。
  * 層級檢視只合併一次，實體／檢視名稱不得重複；舊式not-null欄位與具型別條件欄位都須存在於清單，
- * 合批選項與 CR-A-020／021 新欄另核對稽核白名單，計畫及讀回逐值保留編號與核定標籤。
+ * 合批選項與 CR-A-020／021／022 新欄另核對稽核白名單，計畫及讀回逐值保留編號與核定標籤。
  * choice/in值須來自選項定義，相對日期運算子與跨度有固定白名單及範圍。
  * 新實體可篩選系統使用中狀態，G2 期限比較僅允許核定欄位，並對本年度運算子拒絕值參數。
  * 表單 manifest 僅由 layers.json 的已選 layer 載入一次，完整組合後限定新實體與其 phase 內欄位；空forms不輸出，維持既有canonical hash。
@@ -1204,7 +1204,7 @@ internal static class SchemaFiles
     /// <summary>驗正式邏輯名稱，禁止輸入成為FetchXML、metadata路徑或另一產品元件。</summary>
     internal static bool ValidName(string? name) => name is not null && Name.IsMatch(name);
 
-    /// <summary>僅開放 CR-A-020／021 同批兩個既有表各自指定的選填稽核欄，拒絕以改型、改期或新表繞過邊界。</summary>
+    /// <summary>僅開放 CR-A-020／021／022 三個既有表各自指定的選填稽核欄，拒絕以改型、改期或新表繞過邊界。</summary>
     private static bool RequiresTrialAudit(SchemaDefinition source, SchemaEntity entity, SchemaField field)
     {
         if (source.PhaseScope != SchemaAddOnlyScope.Option || source.Organization != "goodshepherd20" ||
@@ -1212,6 +1212,9 @@ internal static class SchemaFiles
             source.ActivePhase != 12) return false;
         bool? valid = (source.ChangeOrderId, entity.LogicalName, field.LogicalName) switch
         {
+            ("CR-A-022", "new_gs2trialclaim", "new_restoreeventid") =>
+                field is { Type: "lookup", Target: "new_gs2billingeventoutbox", CascadeMerge: "NoCascade" } &&
+                entity.Keys is [{ LogicalName: "new_ak_trialclaim_restoreevent", Attributes: ["new_restoreeventid"] }],
             ("CR-A-020", "new_paymentintent", "new_originalpaymentprofileid") => field is { Type: "string", MaxLength: 36 },
             ("CR-A-020", "new_paymentintent", "new_trialgeneration") or
             ("CR-A-021", "new_gs2trialjob", "new_fence") => field is { Type: "string", MaxLength: 19 },

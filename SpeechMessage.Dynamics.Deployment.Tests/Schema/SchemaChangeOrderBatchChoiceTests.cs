@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 
-目的與定位：本檔以離線合成資料保護 goodshepherd20 合批中差勤與試用工作的局部選項擴充及原單付款與工作欄稽核，驗證來源身分、逐值讀回與續跑範圍。
+目的與定位：本檔以離線合成資料保護 goodshepherd20 合批中差勤與試用工作的局部選項擴充及原單付款、工作欄與恢復事件查閱稽核，驗證來源身分、逐值讀回與續跑範圍。
 主要流程：沿用合批測試的方案與發行者投影，建立既有表及選項欄，再交由正式規劃器重算，使用合成 SDK 屬性核對繁中標籤。
 故障注入與判定：模擬局部成功、缺既有值、未知選項、稽核關閉、全域選項、來源或標籤遭替換，要求越界計畫被拒絕，未取證的數值不能列為已發布。
 隔離與生命週期：每案獨占合成識別、集合與 SDK 純物件，方法返回後即釋放參照，不建立連線、檔案或背景工作。結果只證明離線契約。
@@ -109,6 +109,28 @@ public sealed class SchemaChangeOrderBatchChoiceTests
             Assert.Throws<InvalidDataException>(() => BatchChoiceExpansion.RequireLabels(field, column, attribute));
             option.Label = new Label(field.Options[index].Label, 1028);
         }
+    }
+
+    /// <summary>
+    /// 以試用占用的合成清冊核實原入帳只能關聯一次。移除稽核、改必填、改目標或改鍵均須在借用 SDK 前被拒。
+    /// </summary>
+    [Fact]
+    public void Restore_event_requires_optional_audited_lookup_and_single_event_key()
+    {
+        var source = Source(false) with { ChangeOrderId = "CR-A-022" };
+        var field = new SchemaField
+        {
+            LogicalName = "new_restoreeventid", DisplayName = "恢復入帳事件", Phase = 12,
+            Type = "lookup", Target = "new_gs2billingeventoutbox", CascadeMerge = "NoCascade", RequiresAudit = true
+        };
+        var key = new SchemaKey { LogicalName = "new_ak_trialclaim_restoreevent", Attributes = [field.LogicalName] };
+        var entity = source.Entities.Single() with { LogicalName = "new_gs2trialclaim", Fields = [field], Keys = [key] };
+        void Validate(SchemaEntity candidate) => SchemaFiles.Validate(source with { Entities = [candidate] });
+        Validate(entity);
+        Assert.Throws<InvalidDataException>(() => Validate(entity with { Fields = [field with { RequiresAudit = false }] }));
+        Assert.Throws<InvalidDataException>(() => Validate(entity with { Fields = [field with { Required = true }] }));
+        Assert.Throws<InvalidDataException>(() => Validate(entity with { Fields = [field with { Target = "account" }] }));
+        Assert.Throws<InvalidDataException>(() => Validate(entity with { Keys = [] }));
     }
 
     /// <summary>逐欄確認原單付款及試用工作擴充只准核定形狀。移除稽核或改為必填均須於產生計畫前停止。</summary>
