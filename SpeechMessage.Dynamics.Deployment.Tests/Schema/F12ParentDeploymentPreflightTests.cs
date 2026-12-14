@@ -13,7 +13,7 @@
  * 逐列成功後重新查完整父子圖，注入後段漏列、重號、錯父、錯型及額外綁定，確認沒有成功回執或重送。
  * 首次註冊以獨立時計與無核定回合的前後查詢隔離，模擬授權競爭後須保留逐筆證據且無完成圖。
  * 以獨立租約模擬首次註冊回收；驗收失敗、取消或部分成功均須依正式識別及版本回滾。額外子列、錯誤主體、
- * 錯誤版本與讀回殘留均不得產生清理成功回執。每案核對租約歸零，替身只保存合成 SDK 列。
+ * 執行與操作主體重合、部署者兼任、錯誤版本與讀回殘留均不得產生清理成功回執。每案核對租約歸零，替身只保存合成 SDK 列。
  * 以單案 SDK 替身回放父子新增、讀回與回覆中斷，按發送筆數及原件目錄驗證中止，最後由測試刪除暫存目錄。
  * 使用邊界與維護：測試不讀真正角色、憑證或資料，不連 D365 或 SQL，不發布也不註冊。
  * 唯一輸入檔明示且限 32 KiB，同步關閉。所有合成主鍵只活在測試方法，沒有共用狀態或背景工作。
@@ -54,7 +54,7 @@ public sealed class F12ParentDeploymentPreflightTests
     {
         var wire = ReadWire();
         foreach (var fault in new[] { "ok", "clock", "clock-round", "clock-authority", "principal", "occupied",
-            "granted", "partial", "cookie", "late-grant", "deployer" })
+            "granted", "partial", "cookie", "late-grant", "deployer", "same-principal" })
         {
             var (approval, observed) = NewFixture();
             var clock = new Preflight.ClockReadback(Guid.NewGuid(), observed.Target.ObservationId,
@@ -63,6 +63,12 @@ public sealed class F12ParentDeploymentPreflightTests
             if (fault == "clock-authority") clock = clock with { AuthorityId = Guid.NewGuid() };
             var initial = new Preflight.FirstRegistration(observed.Target, observed.Components, observed.Options,
                 observed.Columns, observed.Plugin, observed.Access, clock);
+            if (fault == "same-principal")
+            {
+                approval = approval with { OperatorId = approval.ExecutorId };
+                initial = initial with { Access = observed.Access with { OperatorId = approval.ExecutorId } };
+                Assert.Throws<InvalidDataException>(() => Preflight.BuildForQualification(wire, approval, initial));
+            }
             if (fault == "principal")
                 initial = initial with { Access = observed.Access with { OperatorId = Guid.NewGuid() } };
             if (fault == "occupied")
@@ -149,11 +155,11 @@ public sealed class F12ParentDeploymentPreflightTests
     public void Registration_StopsAtUncertainChildWithoutRepeatingCreates()
     {
         var bytes = ReadWire();
-        foreach (var fault in new[] { "ok", "guard-all-update", "lost", "duplicate", "foreign", "wrong-parent", "cancel", "wrong-deployer", "wrong-type" })
+        foreach (var fault in new[] { "ok", "guard-all-update", "lost", "duplicate", "foreign", "wrong-parent", "cancel", "wrong-deployer", "wrong-type", "denied-deployer" })
         {
             var (approval, observed) = NewFixture();
             using var cancellation = new CancellationTokenSource();
-            var deployer = Guid.NewGuid();
+            var deployer = fault == "denied-deployer" ? observed.Access.DeniedPrincipalId : Guid.NewGuid();
             if (fault == "wrong-type")
             {
                 // 即便三份來源彼此吻合，錯誤入口仍不可取得註冊權。
@@ -249,7 +255,7 @@ public sealed class F12ParentDeploymentPreflightTests
                         Assert.Equal(1, sdk.Reads);
                     }
                     else Assert.IsType<InvalidDataException>(error);
-                    var early = fault is "foreign" or "wrong-deployer" or "wrong-type";
+                    var early = fault is "denied-deployer" or "foreign" or "wrong-deployer" or "wrong-type";
                     Assert.Equal(early ? 0 : 2, sdk.Creates);
                     if (early) Assert.Empty(directory.GetFiles());
                     else Assert.True(File.Exists(Path.Combine(directory.FullName, "f12-002-intent.json")));

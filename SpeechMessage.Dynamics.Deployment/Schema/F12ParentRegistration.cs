@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：CX-034 父動作 V2 的 SDK 新增及逐列讀回。只接受部署端在同一鎖內取得的觀察及核准。
-主要功能與流程：重建預檢圖並以實際服務的組織識別、版本和 WhoAmI 核對獨立部署者。五個主操作以外掛類型繫結父列，
+主要功能與流程：重建預檢圖並以實際服務的組織識別、版本和 WhoAmI 核對與三個測試主體互異的獨立部署者。五個主操作以外掛類型繫結父列，
 請求及回應只引用本輪正式父識別。首寫前同一租約重讀核准 ExecutePrivilege 的唯一正式列，並核原操作者與拒絕對照的當次權限結果；不保存其他權限。
 再讀專屬組件內容、原父型別及兩個啟用的 account 同步守門，確認沒有漏註冊或錯綁。每次送出前落檔，逐列驗證成功後才處理下一筆。
 同一租約以專用發布版鍵訊息逐把核對正式 ID、欄序及 Active，並直接驗證四張持久表的樂觀並行能力，全部齊備才開始新增。
@@ -56,9 +56,6 @@ internal static class F12ParentRegistration
         ArgumentNullException.ThrowIfNull(qualify);
         ct.ThrowIfCancellationRequested();
         var plan = Preflight.BuildForQualification(wire, approval, initial);
-        if (expectedDeploymentUserId == approval.OperatorId || expectedDeploymentUserId == approval.ExecutorId ||
-            expectedDeploymentUserId == initial.Access.DeniedPrincipalId)
-            throw Invalid();
         var attempt = new RegistrationAttempt();
         F12ParentRollbackReadback.Registration graph;
         try
@@ -116,7 +113,8 @@ internal static class F12ParentRegistration
         Guid expectedDeploymentUserId, RegistrationAttempt attempt, CancellationToken ct)
     {
         // 部署者來自受控租約，與日後呼叫父動作的操作者及外掛執行者分開比對。
-        if (expectedDeploymentUserId == Guid.Empty ||
+        if (expectedDeploymentUserId == Guid.Empty || expectedDeploymentUserId == approval.OperatorId ||
+            expectedDeploymentUserId == approval.ExecutorId || expectedDeploymentUserId == observation.Access.DeniedPrincipalId ||
             approval.Plugin.TypeName != F12AccountGuardReadback.ParentTypeName)
             throw Invalid();
         RequireDeploymentIdentity(service, plan, expectedDeploymentUserId, ct);

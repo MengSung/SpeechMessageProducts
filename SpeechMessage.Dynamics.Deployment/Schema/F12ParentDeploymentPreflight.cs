@@ -4,7 +4,7 @@
  * 目的與定位：CX-034／CX-036 五個父 Action 的離線部署預檢。以固定 V2 傳輸清冊與獨立核准的
  * 執行繫結，交叉驗證同次 goodshepherd20 盤點，再產生只有 Custom API 父列、請求及回應的新增圖。
  * 主要功能與流程：先重播封存證據，再驗證正式組織、各類元件的完整零筆盤點、目前已發布選項、
- * 核准與讀回間一致的外掛、有效專用權限及父管線。一般預檢另要求逐動詞同交易回滾證據。
+ * 分離操作者與執行者，核准與讀回間一致的外掛、有效專用權限及父管線。一般預檢另要求逐動詞同交易回滾證據。
  * 首次註冊使用獨立時鐘讀回，限後續按正式主鍵取證，註冊器另驗核定清冊為空。回應的實體名稱依正式
  * 中繼資料使用 Custom API 回應表的 entitylogicalname 字串欄，並核對該欄可讀且可建立。
  * 使用邊界與維護：此類只比較資料形狀與關聯，不認證證據提供者。未來僅可信部署端可從獨立核准和權威
@@ -226,6 +226,7 @@ internal static class F12ParentDeploymentPreflight
     private static void RequireRuntime(ApprovedRuntime approval, Inventory observed, F12ParentWireV2Deployment.Manifest wire)
     {
         if (approval.ApprovalId == Guid.Empty || approval.ExecutorId == Guid.Empty || approval.OperatorId == Guid.Empty ||
+            approval.OperatorId == approval.ExecutorId ||
             approval.ClockAuthorityId == Guid.Empty || !ValidPlugin(approval.Plugin) || !ValidPrivilege(approval.Privilege) ||
             observed.Plugin is not { UniqueEnabledMainOperation: true } plugin || plugin.EvidenceId == Guid.Empty ||
             plugin.ObservationId != observed.Target.ObservationId || plugin.Identity != approval.Plugin || plugin.WireVersion != wire.WireVersion || plugin.Pipeline != wire.Pipeline)
