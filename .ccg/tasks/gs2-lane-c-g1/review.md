@@ -461,3 +461,7 @@ F12Parent 定向 51／51，文件 3,382 檔零失敗。已核准雜湊取自既�
 F12 父註冊在首寫前沿固定名稱找唯一組件，再按核定正式 ID 及同一資料版本讀回組件內容，核對 SHA-256、父型別正式主鍵與兩個 account 同步步驟。換包、內容格式錯誤、超過上限、世代漂移及父型別不符皆在 SDK Create 前拒絕。雜湊只使用不超過 4 MiB 的本次暫存，離開時清除。
 
 F12Parent 51／51、組件讀回 12／12、文件 3,382 檔零失敗。外部雙模型審查因供應商額度不足未完成。STOP-002 仍停寫與暫停共享整合。本輪是合成 SDK 與封存資料重播；尚無新 goodshepherd20 讀回、簽署與正式發佈證據，六個實機證據閘門仍待。
+
+2026-12-14 21:01 Asia/Taipei (UTC+08:00) goodshepherd20 三個測試帳號跨兩份清冊逐一比對 systemuserid，均啟用、互異、直接角色與有效權限均為零，均非部署者。名稱含 F12 的 18 項權限全屬三張業務表的資料操作。專用 ExecutePrivilege 尚待確認。未指派角色、未註冊，兩次用後均釋放操作鎖。 離線 8／8。D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-inventory-2055\tests_net10.0_20261214205812.trx。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-14 21:38 Asia/Taipei (UTC+08:00)｜G3-0 goodshepherd20 LiveGS2 46／46。22 表缺範圍拒絕、20 鍵拒重、競爭、精確清理與兩項結構均通過。場地鎖獨立組件僅新增組件、型別及同步 Create PreValidation 步驟，verify 回零。 D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\g30-venue-2137\tests_net10.0_20261214213848.trx。外部雙模型審查因供應商額度不足未完成。

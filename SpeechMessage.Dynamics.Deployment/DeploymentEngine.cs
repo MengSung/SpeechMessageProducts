@@ -1,5 +1,6 @@
 /*
  * 檔案整體說明
+ * 獨立場地鎖組件和租戶守門均要求只新增及原計畫逐操作相符。
  *
  * 目的與定位：單一 Dataverse 服務租約上的佈署操作核心。物件不跨命令共用；它不保存 user／tenant 狀態、 已解析的秘密或外部 client。計畫與匯出只包含非敏感資料，所有檔案 writer
  * 都由呼叫期間擁有。
@@ -239,7 +240,7 @@ internal sealed partial class DeploymentEngine
         ValidateManifest(manifest, image);
         ValidatePlatformOrganization(manifest, plan.Organization);
         ValidatePlanHash(plan);
-        if (manifest.AssemblyName == RegistrationManifestLoader.GuardAssemblyName)
+        if (manifest.AssemblyName is RegistrationManifestLoader.GuardAssemblyName or RegistrationManifestLoader.VenueAssemblyName)
             ValidateGuardAddOnly(plan);
         if (plan.OrganizationId != ReadRegistrationOrganizationId(plan.Organization))
             throw new InvalidDataException("Registration plan organization identity has changed or is missing.");
@@ -256,7 +257,7 @@ internal sealed partial class DeploymentEngine
         {
             throw new InvalidDataException("組織現況已改變，必須重新產生 plan。");
         }
-        if (manifest.AssemblyName == RegistrationManifestLoader.GuardAssemblyName &&
+        if (manifest.AssemblyName is RegistrationManifestLoader.GuardAssemblyName or RegistrationManifestLoader.VenueAssemblyName &&
             !plan.Operations.SequenceEqual(inspection.Operations))
             throw new InvalidDataException("The GS2 guard plan does not match the server-derived registration operations.");
 
@@ -346,7 +347,7 @@ internal sealed partial class DeploymentEngine
             export.Images.Select(image => image.Id).Distinct().Count() != export.Images.Count)
             throw new InvalidDataException("Export does not match the target assembly or image parent.");
         (Entity[] Types, Entity[] Steps)? platformRollbackRows =
-            manifest.AssemblyName is PlatformAssemblyName or RegistrationManifestLoader.GuardAssemblyName
+            manifest.AssemblyName is PlatformAssemblyName or RegistrationManifestLoader.GuardAssemblyName or RegistrationManifestLoader.VenueAssemblyName
             ? ValidatePlatformRollbackScope(manifest, export)
             : null;
         // 所有原步驟必須存在且仍屬原型別；缺失時在組件更新前拒絕，避免部分回復。
@@ -1104,7 +1105,7 @@ internal sealed partial class DeploymentEngine
         if (export.SchemaVersion is not (1 or 2) ||
             (export.SchemaVersion == 1 && (export.ManagedAssemblyName != "SpeechMessage.Dynamics.Plugins" || export.Images.Count != 0)) ||
             (export.SchemaVersion == 2 && export.ManagedAssemblyName is not
-                ("SpeechMessage.Dynamics.Plugins" or "SpeechMessage.Dynamics.Workflows" or PlatformAssemblyName or RegistrationManifestLoader.GuardAssemblyName)) ||
+                ("SpeechMessage.Dynamics.Plugins" or "SpeechMessage.Dynamics.Workflows" or PlatformAssemblyName or RegistrationManifestLoader.GuardAssemblyName or RegistrationManifestLoader.VenueAssemblyName)) ||
             !string.Equals(export.Organization, organization, StringComparison.Ordinal) ||
             !string.Equals(export.Sha256, HashText(canonical), StringComparison.Ordinal))
         {
@@ -1754,7 +1755,7 @@ internal sealed partial class DeploymentEngine
 
     /// <summary>明列既有兩組件及 F3 平台組件，避免其他輸入以共通 package 名稱進入 export。</summary>
     private static bool IsSupportedManagedAssemblyName(string assemblyName) =>
-        assemblyName is "SpeechMessage.Dynamics.Plugins" or "SpeechMessage.Dynamics.Workflows" or PlatformAssemblyName or RegistrationManifestLoader.GuardAssemblyName;
+        assemblyName is "SpeechMessage.Dynamics.Plugins" or "SpeechMessage.Dynamics.Workflows" or PlatformAssemblyName or RegistrationManifestLoader.GuardAssemblyName or RegistrationManifestLoader.VenueAssemblyName;
 
     /// <summary>舊模組切換／影子入口只允許catalog的test種類；一般部署的白名單檢查不能擴張此權限。</summary>
     internal void ValidateTestOrganization(string organization)
