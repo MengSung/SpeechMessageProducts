@@ -108,6 +108,7 @@ internal static class LaneBComposition
         AddCareTaskOperations(builder.Services);
         AddCareDetection(builder);
         AddServiceSlotStore(builder);
+        builder.AddServiceInvitationReplies();
         AddServiceInvitations(builder.Services);
         AddServicePlanning(builder.Services);
         AddServiceDefaultsStore(builder);
@@ -1144,6 +1145,11 @@ internal static class LaneBComposition
         services.TryAddScoped<D365ServiceDefaultsStore>(provider => new D365ServiceDefaultsStore(
             provider.GetRequiredService<IDataverseConnectionManager>(), provider.GetRequiredService<SchedulingOptions>()));
         services.TryAddScoped<IServiceDefaultsStore>(provider => provider.GetRequiredService<D365ServiceDefaultsStore>());
+        if (services.Any(item => item.ServiceType == typeof(IAccessPolicy)) &&
+            services.Any(item => item.ServiceType == typeof(LiffOptions)))
+            services.TryAddScoped<IServiceAdministrationAuthority>(provider => new D365ServiceAdministrationAuthority(
+                provider.GetRequiredService<IAccessPolicy>(), provider.GetRequiredService<IDataverseConnectionManager>(),
+                provider.GetRequiredService<SchedulingOptions>(), provider.GetRequiredService<LiffOptions>()));
     }
 
     /// <summary>只在固定測試組織且 F4、原工作來源與派送權威同時齊備時啟用四種服事通知。</summary>
