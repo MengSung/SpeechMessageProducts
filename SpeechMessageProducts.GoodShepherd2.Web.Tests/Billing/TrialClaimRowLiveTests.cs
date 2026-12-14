@@ -5,7 +5,7 @@
 領件與操作識別建立合成列，再以相同輸入模擬回覆遺失，獨立 SDK 查詢驗證唯一結果與兩個 Account 關聯。
 使用邊界與維護：不改 Account 或任何實際付款、排程與宮格，不授權銀行操作。只驗自有領件儲存，不代表完整生命週期驗收。
 資源生命週期與驗證：每次查核獨立借還短租約；即使建立回覆遺失也在 finally 核對主鍵、操作、教會、世代與版本，
-按 RowVersion 刪除本輪唯一列並重查零殘留。不以時間區間或名稱廣泛清理；容器及設定先於操作鎖反序釋放。
+寫入前持久化本輪識別，按 RowVersion 刪除本輪唯一列並重查零殘留。不以時間區間或名稱廣泛清理；容器及設定先於操作鎖反序釋放。
 */
 using System.Globalization;
 using Microsoft.Extensions.DependencyInjection;
@@ -122,6 +122,20 @@ public sealed class TrialClaimRowLiveTests(ITestOutputHelper output)
         }, CancellationToken.None);
 
         Assert.Equal(0, Check(false));
+        var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "SpeechMessage", "evidence", "gs2", "G4-2", "claim-" + operation.ToString("N"));
+        T01WebhookProbe.RequireOrdinaryPath(directory);
+        Directory.CreateDirectory(directory);
+        // 先將原鍵保存到本機，讓程序中斷或清理失聯時可精確對帳，禁止另建替代交易。
+        void Save(string file, object value)
+        {
+            var path = Path.Combine(directory, file);
+            T01WebhookProbe.RequireOrdinaryPath(path);
+            using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            System.Text.Json.JsonSerializer.Serialize(stream, value);
+            stream.Flush(flushToDisk: true);
+        }
+        Save("intent.json", new { org, tenant, claim, operation, generation, instant });
         int deleted;
         try
         {
@@ -132,6 +146,7 @@ public sealed class TrialClaimRowLiveTests(ITestOutputHelper output)
         finally
         {
             deleted = Check(true);
+            Save("cleanup.json", new { claim, deleted, remaining = 0 });
         }
         Assert.Equal(1, deleted);
         output.WriteLine("goodshepherd20 g201 G4-2 claim created=1 replay=1 read=1 deleted=1 remaining=0 BankRequests=0");

@@ -75,6 +75,17 @@ public sealed class AdminBindingStoreLiveTests(ITestOutputHelper output)
         {
             VerifyTenant(sdk, tenant);
             Assert.True(AdminBindingReadback.PublishedBindingContractIsReady(sdk, ct));
+            // 清理以四筆 CAS 同交易刪除，必須在發碼前證明各表皆支援，避免留下管理員指派。
+            foreach (string table in (ReadOnlySpan<string>)[Invite, "contact", "new_roleassignment", "new_auditentry"])
+            {
+                var metadata = ((RetrieveEntityResponse)sdk.Execute(new RetrieveEntityRequest
+                {
+                    LogicalName = table, RetrieveAsIfPublished = false,
+                    EntityFilters = Microsoft.Xrm.Sdk.Metadata.EntityFilters.Entity
+                })).EntityMetadata;
+                Assert.Equal(table, metadata.LogicalName);
+                Assert.True(metadata.IsOptimisticConcurrencyEnabled == true);
+            }
             D365InviteCodeService.VerifyInviteSchema(sdk);
             Assert.Null(D365InviteCodeService.PrepareFailureReset(sdk, scope.ChannelId, request.LineUserId, DateTimeOffset.UtcNow, ct));
             var admin = Unique(sdk, "new_role", ["new_isadmin", "statecode"], ct, ("new_tenantid", tenant), ("new_code", "admin"));
@@ -91,6 +102,7 @@ public sealed class AdminBindingStoreLiveTests(ITestOutputHelper output)
         var issuer = new D365InviteCodeService(manager, deployment, channels,
             new EphemeralDataProtectionProvider(), TimeProvider.System);
         var store = new D365AdminBindingStore(manager, channels, deployment, TimeProvider.System);
+        (string Table, Guid Id, string Version)[]? original = null;
         string stage = "發碼";
         int removed = 0;
         string? failure = null;
@@ -103,7 +115,7 @@ public sealed class AdminBindingStoreLiveTests(ITestOutputHelper output)
             var receipt = await store.EnsureBindingAsync(request, ct);
             Assert.NotNull(receipt);
             Assert.Equal(request, receipt.Redemption);
-            var before = Snapshot();
+            var before = original = Snapshot();
             Assert.Equal(receipt.ContactId, before[^1].Id);
             stage = "同事件重播與異事件拒絕";
             Assert.Equal(receipt, await store.EnsureBindingAsync(request, ct));
@@ -124,7 +136,7 @@ public sealed class AdminBindingStoreLiveTests(ITestOutputHelper output)
             try
             {
                 removed = GoodShepherd2SchedulingCrmLease.Execute(manager, org,
-                    sdk => Cleanup(sdk, request, role, cleanup.Token), cleanup.Token);
+                    sdk => Cleanup(sdk, request, role, original, cleanup.Token), cleanup.Token);
             }
             catch (Exception error)
             {
@@ -195,10 +207,14 @@ public sealed class AdminBindingStoreLiveTests(ITestOutputHelper output)
     }
 
     /// <summary>清理使用獨立時限及新租約。所有刪除均以原主鍵和 RowVersion 同交易提交，回查原鍵及關聯鍵都要零列。</summary>
-    private static int Cleanup(IOrganizationService sdk, AdminInviteRedemption request, Guid role, CancellationToken ct)
+    private static int Cleanup(IOrganizationService sdk, AdminInviteRedemption request, Guid role,
+        (string Table, Guid Id, string Version)[]? original, CancellationToken ct)
     {
         VerifyTenant(sdk, request.ChurchId);
         var rows = ReadOwned(sdk, request, role, ct);
+        // 一旦取得成功快照，後續讀到的替換列或新版都不得視為本輪原件。
+        if (original is not null)
+            Assert.True(original.SequenceEqual(rows.Select(row => (row.LogicalName, row.Id, row.RowVersion!))));
         if (rows.Length == 0) return 0;
         var deletes = new OrganizationRequestCollection();
         foreach (var row in rows)
