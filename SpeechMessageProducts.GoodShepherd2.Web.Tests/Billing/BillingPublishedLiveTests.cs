@@ -106,7 +106,7 @@ public sealed class BillingPublishedLiveTests(ITestOutputHelper output)
         int month = concurrent ? 9 : 11;
         string period = concurrent ? "2098-09" : "2098-11";
         string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage");
-        using var resource = G1ApplicationLiveLock.OpenD365("G4-1");
+        using var resource = G1ApplicationLiveLock.OpenD365("G4-1", "G4-1-Race");
         var organization = new Guid("ec4d281b-bbe7-f111-8cce-00155d007916");
         var scope = new BillingTenantScope(ReadManifest(root), "Sinopac", "JesusTest");
         var input = new BillingCycleInput(new BillingMonth(2098, month), Guid.NewGuid().ToString("N"), 1,
@@ -211,7 +211,7 @@ public sealed class BillingPublishedLiveTests(ITestOutputHelper output)
     public async Task Day5_StageOnceAndCleanOriginalIntent()
     {
         string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage");
-        using var resource = G1ApplicationLiveLock.OpenD365("G4-1");
+        using var resource = G1ApplicationLiveLock.OpenD365("G4-1", "G4-1-D5");
         var organization = new Guid("ec4d281b-bbe7-f111-8cce-00155d007916");
         var scope = new BillingTenantScope(ReadManifest(root), "Sinopac", "JesusTest");
         var input = new BillingCycleInput(new BillingMonth(2098, 10), Guid.NewGuid().ToString("N"), 1,
