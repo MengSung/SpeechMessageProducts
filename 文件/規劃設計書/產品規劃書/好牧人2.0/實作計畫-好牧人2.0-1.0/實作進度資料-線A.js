@@ -7,7 +7,7 @@
 window.GS2_PROGRESS = window.GS2_PROGRESS || {};
 window.GS2_PROGRESS.A = {
   lane: 'A',
-  lastUpdated: '2026-12-14T23:21:00+08:00',
+  lastUpdated: '2026-12-14T23:38:00+08:00',
   packages: {
     '開工': { status: '完成（自動測試通過）', started: '補記 2026-12-04 23:15 Asia/Taipei (UTC+08:00)（原開工時間未記錄）', finished: '補記 2026-12-04 23:15 Asia/Taipei (UTC+08:00)（原完成時間未記錄）', commit: '25aa562383fec1905d50cb86094c66ecf8cc5874', pending: '', report: '' },
     'G1-0a': { status: '完成（測試環境實機）', started: '2026-12-03 19:09 Asia/Taipei (UTC+08:00)', finished: '2026-12-04 00:34 Asia/Taipei (UTC+08:00)', commit: 'd0b86159174ee8c5f0301321c2252902a9651fda', pending: '', report: 'wp-reports/GS2-G1-0a-回報.md' },
@@ -26,6 +26,7 @@ window.GS2_PROGRESS.A = {
     'G5-2': { status: '完成（自動測試通過）（縮減）', started: '補記 2026-12-06 18:58 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '2026-12-07 15:09 Asia/Taipei (UTC+08:00)', commit: 'f805e53cad1b8715565925e603c673d833d5b17d', pending: '2026-12-08 03:56 Asia/Taipei (UTC+08:00)｜G5-0 已發布重播具名 4／4。53 項計數涵蓋 1 個測試教會與 40 張零筆業務表，12 張及問卷三表仍未核驗。M5 待補，D12 未核准。見 R2-A-031、033。', report: 'wp-reports/GS2-G5-2-轉正式準備清單.md' }
   },
   log: [
+    '2026-12-14 23:38 Asia/Taipei (UTC+08:00)｜G4-2 CR-A-022 已 Published 讀回，new_restoreeventid Lookup Audit=true、Active key 讀回。唯讀 LiveGS2 G4-2-D365 1／1，D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-a/TestResults/gs2/g42-readiness-20261214233800/tests_net10.0_20261214233740.trx。g201 缺試用世代、到期日與原付款意圖，未寫入恢復，G4-2 維持進行中；D365 回執 D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-c/artifacts/d365/goodshepherd20/20261214-153001-8116822-fb9dcab2f2124408994e2a36900c44fb/schema-change-order-batch-readback.json。外部雙模型審查因供應商額度不足未完成。',
     '2026-12-14 23:21 Asia/Taipei (UTC+08:00)｜G4-2 進行中。d620146f5 補同工取消、原名額恢復及入帳核對，87a168238 移除唯讀測試的領件呼叫。Release Web 3408 項通過，D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-a/TestResults/gs2/d620146f5/SpeechMessageProducts.GoodShepherd2.Web.Tests/tests_net10.0_20261214232057.trx。g201 唯讀 LiveGS2 1／1，有名額、無試用世代與到期日、零原意圖。D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-a/TestResults/gs2/g42-readiness-20261214231725/tests_net10.0_20261214231732.trx。離線核對 D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-a/TestResults/gs2/d620146f5-readiness/g42-compare.json。原名額 Lookup 稽核關閉，CR-A-022 仍待合批。首次清冊、宮格外部授權與四介面實機寫入清理尚未完成。',
     '2026-12-14 23:01 Asia/Taipei (UTC+08:00)｜G4-2 a61a6af67 保存已驗終態及後續工作，1430784a3 到期占用與原單對帳同交易，3f31c455c 接手既有清理清冊並保存宮格換版階段。Release 定向 138／138，D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-a/TestResults/gs2/reconcile-20261214230107/tests_net10.0_20261214230125.trx。',
     '2026-12-14 22:47 Asia/Taipei (UTC+08:00)｜G4-2 進行中。d314159f0 實作保留期快照唯讀資料端，驗證同教會有效同工、Retained 狀態、原名額、原付款意圖、世代與保留期限。未授予恢復、清理或付款權。Release D365TrialLifecycleStoreTests 102／102，專屬無權限主體測試 1／1。回執 D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-a/TestResults/gs2/g42-retained-contract-20261214224601/tests_net10.0_20261214224610.trx、D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-a/TestResults/gs2/g42-retained-read-20261214224422/tests_net10.0_20261214224436.trx。正式 D365 恢復交易尚未完成，維持進行中。外部雙模型審查因供應商額度不足未完成。',
