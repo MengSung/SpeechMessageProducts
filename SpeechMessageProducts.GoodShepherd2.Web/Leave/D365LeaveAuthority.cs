@@ -578,11 +578,18 @@ internal sealed class D365LeaveAuthority : ILeaveAuthority, ILeaveAttachmentUplo
             throw ContractGap();
     }
 
+    /// <summary>依 CR-A-016 方案 A 計算同列雙投遞的最壞操作數，不建立 SDK 請求或資料列。</summary>
+    /// <param name="positiveDays">本次終關中需要建立逐日帳本與合併派送列的正分鐘日數。</param>
+    /// <returns>逐日列、固定 fence、CAS、F9、稽核及通知的總操作數。</returns>
+    internal static int CountMergedCloseOperations(int positiveDays) =>
+        positiveDays < 0 ? throw new ArgumentOutOfRangeException(nameof(positiveDays)) :
+        positiveDays * 2 + 14 + 1 + 1 + 1 + 1;
+
     /// <summary>固定安全錯誤不包含教會、會友、案件、SDK 輸入或付款／附件內容。</summary>
     private static LeavePersistenceContractException ContractGap() => new();
 
     /// <summary>單次同步 SDK transaction；所有 Entity、cache、requests 與權限結果在 callback 返回後即失效。</summary>
-    private sealed class D365LeaveTransaction : ILeaveTransaction
+    private sealed class D365LeaveTransaction : ILeaveTransaction, ICombinedLeaveProjectionTransaction
     {
         /// <summary>以原案狀態辨識可上傳的兩種待審列。</summary>
         internal static bool IsPendingRequest(Entity row) =>
@@ -1146,6 +1153,67 @@ internal sealed class D365LeaveAuthority : ILeaveAuthority, ILeaveAttachmentUplo
         }
 
         /// <inheritdoc />
+        /// <summary>將同日兩個投影封裝到單一 F4 outbox，保存兩個子事件識別、payload、狀態與租約欄位。</summary>
+        public void StageCombinedProjection(CombinedLeaveProjectionIntent intent)
+        {
+            var blocked = intent.BlockedDate;
+            var calendar = intent.CalendarEvent;
+            if (blocked.Id == Guid.Empty || calendar.Id == Guid.Empty || blocked.RequestId != calendar.RequestId ||
+                blocked.Change.Scope.ChurchId != TenantId || calendar.Change.Scope.ChurchId != TenantId)
+                throw ContractGap();
+            var blockedPayload = JsonSerializer.Serialize(new
+            {
+                version = 1, kind = "blocked-date", requestId = blocked.RequestId.ToString("D"),
+                eventId = blocked.Id.ToString("D"), sourceVersion = D365LeaveSchema.FormatVersion(blocked.Change.SourceVersion),
+                startsOn = blocked.Change.StartsOn.ToDateTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                endsOn = blocked.Change.EndsOn.ToDateTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+            }, OutboxJsonOptions);
+            var calendarPayload = JsonSerializer.Serialize(new
+            {
+                version = 1, kind = "calendar-event", requestId = calendar.RequestId.ToString("D"),
+                eventId = calendar.Id.ToString("D"), eventKey = calendar.Change.GetEventKey(),
+                status = (int)calendar.Change.Status, sourceVersion = D365LeaveSchema.FormatVersion(calendar.Change.SourceVersion)
+            }, OutboxJsonOptions);
+            if (blockedPayload.Length > 4000 || calendarPayload.Length > 4000) throw ContractGap();
+            var id = DeterministicGuid.Create("gs2.leave.outbox.combined", TenantId, blocked.Id, calendar.Id);
+            string operation = id.ToString("D");
+            var query = new QueryExpression(D365LeaveSchema.LeaveOutbox)
+            {
+                ColumnSet = new ColumnSet("new_tenantid", "new_leaverequestid", "new_operationid", "new_payloadversion",
+                    "new_payload", "new_eventkind", "new_target", "new_blockedeventid", "new_calendareventid",
+                    "new_blockedpayload", "new_calendarpayload", "new_blockeddeliverystate", "new_calendardeliverystate",
+                    "new_blockedleaseid", "new_calendarleaseid", "new_blockedleaseuntil", "new_calendarleaseuntil",
+                    "new_blockedretryon", "new_calendarretryon")
+            };
+            query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, TenantId);
+            query.Criteria.AddCondition("new_operationid", ConditionOperator.Equal, operation);
+            var rows = ReadRows(query, 1);
+            if (rows.Count != 0)
+            {
+                var saved = rows[0];
+                if (saved.Id != id || saved.GetAttributeValue<string>("new_blockedeventid") != blocked.Id.ToString("D") ||
+                    saved.GetAttributeValue<string>("new_calendareventid") != calendar.Id.ToString("D") ||
+                    saved.GetAttributeValue<string>("new_blockeddeliverystate") != "Pending" ||
+                    saved.GetAttributeValue<string>("new_calendardeliverystate") != "Pending") throw ContractGap();
+                stagedOutbox.Add(id, (blocked.RequestId, blockedPayload + calendarPayload));
+                return;
+            }
+            var row = new Entity(D365LeaveSchema.LeaveOutbox, id)
+            {
+                ["new_name"] = operation, ["new_tenantid"] = new EntityReference(D365LeaveSchema.Account, TenantId),
+                ["new_leaverequestid"] = new EntityReference(D365LeaveSchema.LeaveRequest, blocked.RequestId),
+                ["new_operationid"] = operation, ["new_target"] = new OptionSetValue(OutboxTargetCalendar),
+                ["new_eventkind"] = new OptionSetValue(OutboxDecision), ["new_payloadversion"] = 1,
+                ["new_payload"] = JsonSerializer.Serialize(new { blocked = blockedPayload, calendar = calendarPayload }, OutboxJsonOptions),
+                ["new_status"] = new OptionSetValue(OutboxPending), ["new_attemptcount"] = 0,
+                ["new_blockedeventid"] = blocked.Id.ToString("D"), ["new_calendareventid"] = calendar.Id.ToString("D"),
+                ["new_blockedpayload"] = blockedPayload, ["new_calendarpayload"] = calendarPayload,
+                ["new_blockeddeliverystate"] = "Pending", ["new_calendardeliverystate"] = "Pending"
+            };
+            writes.Add(new CreateRequest { Target = row });
+            stagedOutbox.Add(id, (blocked.RequestId, blockedPayload + calendarPayload));
+        }
+
         public void StageCalendarEvent(LeaveScheduleIntent<CalendarEventChange> intent)
         {
             if (intent.Id == Guid.Empty || intent.Change.Scope.ChurchId != TenantId || intent.RequestId == Guid.Empty)
@@ -2052,3 +2120,4 @@ internal sealed class D365LeaveAuthority : ILeaveAuthority, ILeaveAttachmentUplo
         }
     }
 }
+

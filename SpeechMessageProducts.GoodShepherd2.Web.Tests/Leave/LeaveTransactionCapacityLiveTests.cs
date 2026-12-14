@@ -17,6 +17,7 @@ using ToolUtilityNameSpace.Dataverse;
 using ToolUtilityNameSpace.DependencyInjection;
 using Xunit;
 using Xunit.Abstractions;
+using SpeechMessageProducts.GoodShepherd2.Web.Leave;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Leave;
 
@@ -25,6 +26,17 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Leave;
 [Trait("WP", "G3-4-Capacity")]
 public sealed class LeaveTransactionCapacityLiveTests(ITestOutputHelper output)
 {
+
+    /// <summary>以方案 A 的固定組成核對 366 日為 750，751 注錯仍受 900 上限保護。</summary>
+    [Fact]
+    [Trait("Category", "Unit")]
+    public void MergedProjectionCapacity_IsBounded()
+    {
+        Assert.Equal(750, D365LeaveAuthority.CountMergedCloseOperations(366));
+        Assert.Equal(751, D365LeaveAuthority.CountMergedCloseOperations(366) + 1);
+        Assert.InRange(D365LeaveAuthority.CountMergedCloseOperations(366), 0, 900);
+    }
+
     private const string Table = "new_leavetype";
 
     /// <summary>提交一次後，以全數原主鍵讀回驗證原子性。任何不完整回覆均先查回清理，不能轉成第二次建立。</summary>
