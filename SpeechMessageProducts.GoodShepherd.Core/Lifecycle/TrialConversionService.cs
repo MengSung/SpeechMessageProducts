@@ -1,5 +1,6 @@
 /*
  * 檔案整體說明
+ * 已驗同原單明確拒絕允許缺幣別，但明示異幣仍屬未知。成功或取消須明示一致的幣別。
  *
  * 目的與定位：G4-2 試用期滿立即請款與停止原單的協調器；G1-3 既有 F4 入口可在驗證固定產品與教會後注入。
  *
@@ -141,18 +142,19 @@ public sealed class TrialConversionService(ITrialMaintenanceStore store, ITrialM
         return store.RecordAsync(claim, outcome, currentEvidence, retainUntil, ct);
     }
 
-    /// <summary>只有銀行明示幣別及精確命令、商戶原單與金額的已驗回覆，才能確定成功或已知明確拒絕。</summary>
+    /// <summary>原單關聯必須完整；拒絕可缺幣別但不能矛盾，成功必須有銀行幣別證明。</summary>
     private static TrialLifecycleOutcome Classify(TrialMaintenanceClaim claim, TrialBankEvidence? evidence)
     {
         if (evidence is not { Authenticated: true } || evidence.Action != claim.Action ||
             evidence.PaymentProfileId != claim.Trial.PaymentProfileId ||
             !string.Equals(evidence.OrderNumber, claim.Trial.OriginalOrderNumber, StringComparison.Ordinal) ||
             evidence.Amount != claim.Trial.Amount ||
-            !string.Equals(evidence.Currency, claim.Trial.Currency, StringComparison.Ordinal))
+            (evidence.Currency is not null && !string.Equals(evidence.Currency, claim.Trial.Currency, StringComparison.Ordinal)))
             return TrialLifecycleOutcome.Unknown;
         if (evidence.State == TrialBankState.ExplicitlyRejected && evidence.KnownRejection &&
             !string.IsNullOrWhiteSpace(evidence.ProviderStatus) && !string.IsNullOrWhiteSpace(evidence.ProviderCode))
             return TrialLifecycleOutcome.Rejected;
+        if (evidence.Currency is null) return TrialLifecycleOutcome.Unknown;
         return (claim.Action == TrialMaintenanceAction.Capture && evidence.State == TrialBankState.Captured) ||
             (claim.Action == TrialMaintenanceAction.Cancel && evidence.State == TrialBankState.Cancelled)
             ? TrialLifecycleOutcome.Applied
