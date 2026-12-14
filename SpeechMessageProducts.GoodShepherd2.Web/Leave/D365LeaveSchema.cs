@@ -5,6 +5,7 @@
  * 主要流程：每次取得固定 goodshepherd20 SDK lease 後，讀回每張必要實體的 Primary ID／Name、Owner、Audit、
  * 樂觀並行、欄位型別／RequiredLevel、Lookup target、子端與參照端同一關聯身份及明訂的刪除限制與 Active key 欄序；
  * 任一 Published 關聯不存在、重複、雙端 ID／名稱不同或端點不符時，在業務資料列查詢與交易前拒絕。
+ * 合併寄件匣的封鎖日與行事曆十二欄須各自唯一、選填且開啟稽核，日期須保留 UserLocal 時分。
  * 暫定的 CR-A-012／016 欄位及 Choice 值只描述線 A adapter 的預期契約，Published 讀回未到時固定 fail closed。
  * 使用邊界與隔離：本類只在單次 SDK 操作內使用，沒有 metadata cache、跨組織狀態或資料列；連線與 lease 由呼叫端唯一擁有。
  * 失敗處理與驗證：缺欄、型別／長度／target 不符、鍵未 Active、欄序漂移或回應不完整都拋固定安全例外，
@@ -187,6 +188,7 @@ internal static class D365LeaveSchema
         RequireDateTime(byName[LeaveOutbox], "new_claimuntil", DateTimeBehavior.UserLocal, required: false);
         RequireInteger(byName[LeaveOutbox], "new_attemptcount", required: true);
         RequireString(byName[LeaveOutbox], "new_safeerrorcode", 64, required: false);
+        RequireMergedOutbox(byName[LeaveOutbox].Attributes);
         RequireKey(byName[LeaveOutbox], "new_ak_leaveoutbox_operation", "new_tenantid", "new_operationid", "new_target", "new_eventkind");
 
         RequireLookup(byName[LeaveAttachment], "new_tenantid", Account, required: true);
@@ -217,6 +219,57 @@ internal static class D365LeaveSchema
         foreach (var requirement in RequiredRelationships)
             RequireLookupRelationship(byName[requirement.Child], relationshipParents[requirement.Parent],
                 requirement.Attribute, requirement.Delete);
+    }
+
+    /// <summary>
+    /// CR-A-016 允許舊列沒有投遞資料，但發布結構須同時支援兩條獨立投遞路徑。
+    /// 逐欄先拒絕重名，再驗證選填與稽核，避免同名異型欄被符合條件的另一欄掩蓋。
+    /// 只讀取本次 SDK 回傳的陣列，不保留中繼資料或另行連線。
+    /// </summary>
+    internal static void RequireMergedOutbox(AttributeMetadata[]? fields)
+    {
+        if (fields is null)
+            throw new LeavePersistenceContractException();
+
+        RequireField("new_blockedeventid", 36);
+        RequireField("new_blockedpayload", 4000, memo: true);
+        RequireField("new_blockeddeliverystate", 16);
+        RequireField("new_blockedleaseid", 36);
+        RequireField("new_blockedleaseuntil");
+        RequireField("new_blockedretryon");
+        RequireField("new_calendareventid", 36);
+        RequireField("new_calendarpayload", 4000, memo: true);
+        RequireField("new_calendardeliverystate", 16);
+        RequireField("new_calendarleaseid", 36);
+        RequireField("new_calendarleaseuntil");
+        RequireField("new_calendarretryon");
+
+        void RequireField(string name, int? length = null, bool memo = false)
+        {
+            AttributeMetadata? match = null;
+            foreach (var field in fields)
+            {
+                if (field?.LogicalName != name)
+                    continue;
+                if (match is not null)
+                    throw new LeavePersistenceContractException();
+                match = field;
+            }
+
+            if (match is null || match.IsAuditEnabled?.Value != true || !IsRequired(match, required: false))
+                throw new LeavePersistenceContractException();
+
+            var valid = match switch
+            {
+                StringAttributeMetadata text => !memo && length.HasValue && text.MaxLength == length,
+                MemoAttributeMetadata note => memo && note.MaxLength == length,
+                DateTimeAttributeMetadata time => !length.HasValue && time.Format == DateTimeFormat.DateAndTime &&
+                    time.DateTimeBehavior?.Value == DateTimeBehavior.UserLocal,
+                _ => false
+            };
+            if (!valid)
+                throw new LeavePersistenceContractException();
+        }
     }
 
     /// <summary>正 Int64 版次使用 19 位固定補零字串，與 Dataverse RowVersion 分別核對。</summary>
