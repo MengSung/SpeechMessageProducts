@@ -44,3 +44,9 @@ G2-3 新增來源在沒有正式 `ICareFollowUpEventAuthority` 時不會註冊 `
 
 剩餘風險為正式原事件 owner 與 CR-B-015 outbox Lookup／Active key Published 讀回缺席。產品資料層仍 fail closed，G2-3 狀態未改為已接 D365。外部雙模型審查因供應商額度不足未完成，沒有標記為通過的雙模型審查。
 2026-12-14 01:46 Asia/Taipei (UTC+08:00)｜G3-3 Host 組合測試新增的核定／非核定組織案例經安全入口 Release 2／2 通過；TRX SHA-256 `DCE0591E929F0BDE128C1893927B6D545431B0D8F3ECEE8E15D2A354B005CF8E`。G3-3 仍缺正式名額交易 adapter 與 CR-B-008 同交易原事件／Channel／outbox 權威，因此不啟用產品寫入或 LiveGS2。外部雙模型審查因供應商額度不足未完成，沒有標記通過，也沒有呼叫外部模型。
+
+## 整合後全方案 Release 複核
+
+2026-12-14 19:38 Asia/Taipei (UTC+08:00) 更正 19:22 統計，補入 SpeechMessage.Hosting.Tests 458／458。方案內 27 個專案共 17,098 項，17,055 通過、1 失敗、42 略過。另兩個工具專案 245／245。合計 34 份主回合 TRX，17,300 通過、1 失敗、42 略過。唯一失敗的 SwitchExecutorTests.Rollback_ClearsSecureConfigOfSteps_BackToShadow 單獨重跑 1／1 通過，檔案存取遭拒的原因尚未確認。 完整索引 `C:\ProgramData\SpeechMessage\evidence\gs2\first-round\b-8450fdadc\release-trx-index.json`，SHA-256 `3B22B4E9D426450CDCFB0B8EC7DB8DAA0AA06BAFD55035143BD5E4C1650305FC`。
+
+詳見 `D:\Codex工作副本\gs2-lane-b-integration-20261214\SpeechMessageProducts\wp-reports\GS2-B-整合後全方案Release守門-20261214.md`。12 包自有資料及手冊證據已核對，跨包授權與派送依第二輪清冊續驗。外部雙模型審查因供應商額度不足未完成。
