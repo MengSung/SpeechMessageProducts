@@ -41,6 +41,18 @@ internal static class InvoiceHosting
 
         var services = builder.Services;
         bool Has<T>() => services.Any(item => item.ServiceType == typeof(T));
+        if (selected is not null && !string.Equals(selected, issuing, StringComparison.Ordinal))
+            throw new InvalidOperationException("共通發票與好牧人測試端點不一致。");
+
+        // 組合只在完整資料端存在時建立成對配接器，禁止把單邊替身和正式資料端混用。
+        if (!Has<IBillingInvoiceAuthority>() && !Has<IBillingInvoiceLedger>() &&
+            Has<IBillingInvoiceOrigin>() && Has<IBillingPaidEventOutbox>() &&
+            Has<SpeechMessage.Invoicing.Abstractions.IInvoiceStore>() && Has<SchedulingOptions>() &&
+            Has<IBillingInvoiceStatusStore>())
+        {
+            services.AddScoped<IBillingInvoiceAuthority, BillingInvoiceAuthority>();
+            services.AddScoped<IBillingInvoiceLedger, BillingInvoiceLedger>();
+        }
         if (!Has<SchedulingOptions>() || !Has<IBillingInvoiceAuthority>() || !Has<IBillingInvoiceLedger>() ||
             !Has<IBillingInvoiceStatusStore>())
             throw new InvalidOperationException("好牧人發票缺少正式帳期、同交易原付款或共通發票擁有者。");
