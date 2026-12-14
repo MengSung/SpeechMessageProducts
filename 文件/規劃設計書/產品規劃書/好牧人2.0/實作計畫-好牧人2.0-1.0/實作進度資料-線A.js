@@ -7,7 +7,7 @@
 window.GS2_PROGRESS = window.GS2_PROGRESS || {};
 window.GS2_PROGRESS.A = {
   lane: 'A',
-  lastUpdated: '2026-12-14T16:48:00+08:00',
+  lastUpdated: '2026-12-14T17:49:00+08:00',
   packages: {
     '開工': { status: '完成（自動測試通過）', started: '補記 2026-12-04 23:15 Asia/Taipei (UTC+08:00)（原開工時間未記錄）', finished: '補記 2026-12-04 23:15 Asia/Taipei (UTC+08:00)（原完成時間未記錄）', commit: '25aa562383fec1905d50cb86094c66ecf8cc5874', pending: '', report: '' },
     'G1-0a': { status: '完成（測試環境實機）', started: '2026-12-03 19:09 Asia/Taipei (UTC+08:00)', finished: '2026-12-04 00:34 Asia/Taipei (UTC+08:00)', commit: 'd0b86159174ee8c5f0301321c2252902a9651fda', pending: '', report: 'wp-reports/GS2-G1-0a-回報.md' },
@@ -26,6 +26,7 @@ window.GS2_PROGRESS.A = {
     'G5-2': { status: '完成（自動測試通過）（縮減）', started: '補記 2026-12-06 18:58 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '2026-12-07 15:09 Asia/Taipei (UTC+08:00)', commit: 'f805e53cad1b8715565925e603c673d833d5b17d', pending: '2026-12-08 03:56 Asia/Taipei (UTC+08:00)｜G5-0 已發布重播具名 4／4。53 項計數涵蓋 1 個測試教會與 40 張零筆業務表，12 張及問卷三表仍未核驗。M5 待補，D12 未核准。見 R2-A-031、033。', report: 'wp-reports/GS2-G5-2-轉正式準備清單.md' }
   },
   log: [
+    '2026-12-14 17:49 Asia/Taipei (UTC+08:00)｜線 A 離線組合守門 182／182 通過，涵蓋 G4-2 權威生命週期、G1-5 管理員綁定、G2-5 課程、G2-6 奉獻、G3-2 場地、G3-4 差勤及 G4-1 帳務；完整 TRX D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/1.0.2.0.ImpletementGoodShepherd2.0.worktree/SpeechMessageProducts.GoodShepherd2.Web.Tests/TestResults/lane-a-offline-focused.trx。D365 安全鎖不存在，未執行任何 LiveGS2 寫入。外部雙模型審查因供應商額度不足未完成。',
     '2026-12-14 16:25 Asia/Taipei (UTC+08:00)｜G1-5 D365AdminBindingStore 離線定向 12／12 通過，TRX 完整路徑 D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-a\\TestResults\\gs2\\admin-binding-offline-1214\\tests_net10.0_20261214162442.trx；LiveGS2 受鎖與 F12 測試主體缺件限制，未執行。',
     '2026-12-14 16:05 Asia/Taipei (UTC+08:00)｜G3-4 CR-A-016 方案 A 程式已整合，750／751 離線容量守門通過；等待線 C Published／Audit=true 讀回後再執行 goodshepherd20 LiveGS2。整合遠端 9712fd6a521da3b336867a3c774ddfbf06817134。外部雙模型審查因供應商額度不足未完成。',
     '2026-12-14 14:19 Asia/Taipei (UTC+08:00)｜G4-2 領件列測試與獨立結構檢查通過。G1-5 完成測試列舉。G3-4 仍超過 900 項。三包維持進行中。',
