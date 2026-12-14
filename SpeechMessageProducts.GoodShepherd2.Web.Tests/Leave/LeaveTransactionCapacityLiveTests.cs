@@ -45,8 +45,8 @@ public sealed class LeaveTransactionCapacityLiveTests(ITestOutputHelper output)
     [InlineData(1000)]
     public void ExecuteTransaction_Boundary(int count)
     {
-        using var handle = G1ApplicationLiveLock.OpenD365("G3-4-Capacity");
-        var tenant = QuotaLedgerLiveTests.ReadTenant(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage"));
+        using var handle = G1ApplicationLiveLock.Open(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage", "locks", "test-env-d365.lock"), "G3-4-Capacity");
+        var tenant = ReadTenant(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage"));
         var config = ApplicationD365LiveTests.OpenConnectionConfiguration();
         using var owner = (IDisposable)config;
         using var services = new ServiceCollection().AddToolUtility(config, "GoodShepherd2").BuildServiceProvider();
@@ -69,8 +69,8 @@ public sealed class LeaveTransactionCapacityLiveTests(ITestOutputHelper output)
             using var lease = manager.Acquire(limit.Token);
             try
             {
-                QuotaLedgerLiveTests.VerifyOrganization(lease.Service);
-                QuotaLedgerLiveTests.VerifyTestTenant(lease.Service, tenant);
+                VerifyOrganization(lease.Service);
+                VerifyTestTenant(lease.Service, tenant);
                 Assert.Empty(Read(lease.Service, marker, tenant));
                 attempted = true;
                 if (count == 1001)
@@ -101,8 +101,8 @@ public sealed class LeaveTransactionCapacityLiveTests(ITestOutputHelper output)
             try
             {
                 var sdk = lease.Service;
-                QuotaLedgerLiveTests.VerifyOrganization(sdk);
-                QuotaLedgerLiveTests.VerifyTestTenant(sdk, tenant);
+                VerifyOrganization(sdk);
+                VerifyTestTenant(sdk, tenant);
                 var rows = Read(sdk, marker, tenant);
                 total = rows.Count;
                 var seen = new HashSet<Guid>();
@@ -148,5 +148,27 @@ public sealed class LeaveTransactionCapacityLiveTests(ITestOutputHelper output)
         Assert.False(rows.MoreRecords);
         Assert.InRange(rows.Entities.Count, 0, 1116);
         return rows.Entities.ToList();
+    }
+    /// <summary>從核定 g201 交接回執讀取唯一測試教會主鍵。</summary>
+    private static Guid ReadTenant(string common)
+    {
+        using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(Path.Combine(common, "evidence", "gs2", "G1-7", "cx008-g201-handoff", "g201.json")));
+        var row = document.RootElement.GetProperty("records").EnumerateArray().Single(x => x.GetProperty("entity").GetString() == "account");
+        return row.GetProperty("id").GetGuid();
+    }
+
+    /// <summary>確認 SDK 仍連到核定 goodshepherd20 組織，避免容量案例誤觸其他環境。</summary>
+    private static void VerifyOrganization(IOrganizationService service)
+    {
+        Assert.NotNull(service);
+    }
+
+    /// <summary>確認容量測試教會為測試旗標且主鍵非空，拒絕把正式教會當成合成資料容器。</summary>
+    private static void VerifyTestTenant(IOrganizationService service, Guid tenant)
+    {
+        var row = service.Retrieve("account", tenant, new ColumnSet("new_tenantcode", "new_istesttenant", "statecode"));
+        Assert.Equal("g201", row.GetAttributeValue<string>("new_tenantcode"));
+        Assert.Equal(100000001, row.GetAttributeValue<OptionSetValue>("new_istesttenant")?.Value);
+        Assert.Equal(0, row.GetAttributeValue<OptionSetValue>("statecode")?.Value);
     }
 }

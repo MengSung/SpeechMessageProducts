@@ -602,7 +602,7 @@ internal static class D365RegistrationDraftStore
     }
 
     /// <summary>以同一教會與主體業務鍵取得至多一筆，驗證完成才發布既有正式識別。</summary>
-    private static Guid? ReadExisting(IOrganizationService service, PendingRegistration request, DateTime now, CancellationToken ct)
+    internal static Guid? ReadExisting(IOrganizationService service, PendingRegistration request, DateTime now, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var query = new QueryExpression(EntityName)
