@@ -175,7 +175,7 @@ public sealed class AdminBindingReadbackTests
             scenario == "duplicate" ? new[] { index, index } : new[] { index });
         var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
         sdk.Setup(service => service.Execute(It.Is<RetrieveEntityRequest>(item => item.LogicalName == "contact" &&
-                item.EntityFilters == EntityFilters.Entity && !item.RetrieveAsIfPublished)))
+                item.EntityFilters == (EntityFilters.Entity | EntityFilters.Attributes) && !item.RetrieveAsIfPublished)))
             .Returns(new RetrieveEntityResponse { Results = { ["EntityMetadata"] = metadata } });
 
         var attribute = new StringAttributeMetadata

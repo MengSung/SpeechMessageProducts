@@ -131,7 +131,8 @@ internal sealed class AdminBindingReadback
         ct.ThrowIfCancellationRequested();
         var response = sdk.Execute(new RetrieveEntityRequest
         {
-            LogicalName = "contact", EntityFilters = EntityFilters.Entity, RetrieveAsIfPublished = false
+            // D365 9.1 單取 Entity 未必帶回替代鍵。與發碼端同取 Attributes，仍須獨立驗稽核及鍵狀態。
+            LogicalName = "contact", EntityFilters = EntityFilters.Entity | EntityFilters.Attributes, RetrieveAsIfPublished = false
         }) as RetrieveEntityResponse;
         ct.ThrowIfCancellationRequested();
         if (response?.EntityMetadata is not { LogicalName: "contact", IsAuditEnabled.Value: true, Keys: { } keys } ||
