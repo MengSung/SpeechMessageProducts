@@ -5,7 +5,7 @@
 new_slotcandidate，將主鍵、主名稱、擁有權、稽核、欄位型態／長度／必填層級／Lookup 目標／日期行為／Choice 值、RowVersion 與 Active alternate key
 轉為純值後交由 D365ServiceTransactionCapability 精確比對。
 目前原操作／Channel 關聯及名額、收據、outbox 同交易權威尚未核定，因此通過結構讀取後仍固定 fail closed，
-不執行任何資料列查詢、Create、Update 或 ExecuteTransactionRequest。這個 adapter 只保留 Host 擁有的 manager
+對外邀請介面拒絕寫入。內部排班草稿讀寫與獨立版本比對見 D365ServiceRosterDraft.cs。這個 adapter 只保留 Host 擁有的 manager
 與部署快照，不保存 Session、使用者、Channel、SDK 租約或背景工作。
 信任邊界與資源生命週期：組織只接受固定 goodshepherd20；每次 metadata 讀取借用單一短期 lease，
 由共用 lease helper 驗證組織、取消時中止並在返回前 Dispose。缺權威時以不含資料內容的固定例外拒絕，
@@ -29,8 +29,8 @@ using ToolUtilityNameSpace.Dataverse;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Service;
 
-/// <summary>固定 goodshepherd20 的 IServiceSlotStore；交易權威未齊時所有資料操作都拒絕。</summary>
-internal sealed class D365ServiceSlotStore : IServiceSlotStore
+/// <summary>固定 goodshepherd20 的 IServiceSlotStore；原事件權威未齊時拒絕對外邀請，草稿交易只在內部執行。</summary>
+internal sealed partial class D365ServiceSlotStore : IServiceSlotStore
 {
     internal static readonly Guid GoodsShepherd20Organization =
         Guid.Parse("ec4d281b-bbe7-f111-8cce-00155d007916");
@@ -43,7 +43,7 @@ internal sealed class D365ServiceSlotStore : IServiceSlotStore
         this.manager = manager ?? throw new ArgumentNullException(nameof(manager));
         _ = ValidateDeployment(deployment);
         readPublished = ct => GoodShepherd2SchedulingCrmLease.Execute(manager, GoodsShepherd20Organization,
-            service => ReadPublished(service, ct), ct);
+            service => ReadPublished(service, ct, "new_serviceslot", "new_slotcandidate"), ct);
     }
 
     /// <summary>建立離線測試用 adapter，不建立 SDK 連線或保存可變資料。</summary>
@@ -80,12 +80,12 @@ internal sealed class D365ServiceSlotStore : IServiceSlotStore
         return Task.FromResult(ServiceSlotCommitOutcome.Rejected);
     }
 
-    /// <summary>讀取兩張 Published metadata，將 SDK 欄位轉成比較器使用的穩定型別。</summary>
+    /// <summary>讀取指定的 Published metadata，將 SDK 欄位轉成比較器使用的穩定型別。</summary>
     private static Dictionary<string, D365ServiceEntityShape> ReadPublished(IOrganizationService service,
-        CancellationToken ct)
+        CancellationToken ct, params string[] tables)
     {
         var result = new Dictionary<string, D365ServiceEntityShape>(StringComparer.Ordinal);
-        foreach (var logicalName in new[] { "new_serviceslot", "new_slotcandidate" })
+        foreach (var logicalName in tables)
         {
             ct.ThrowIfCancellationRequested();
             var response = service.Execute(new RetrieveEntityRequest

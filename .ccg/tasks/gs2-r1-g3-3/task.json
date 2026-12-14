@@ -5,10 +5,11 @@
   "complexity": "L",
   "risk": "high",
   "domain": "backend",
-  "currentPhase": "implementation",
-  "nextAction": "G3-3 defaults LiveGS2 正向案例已編譯並以正式內嵌 61/5/20 種子驗離線契約；fresh Published key order 已對齊。線 C D365 LiveGS2 寫入窗口尚未收到結束通知，故先續離線缺口及其他包；收到窗口結束後執行安全入口 G3-3 自有表閉環。CR-B-008 原操作/Channel/receipt/outbox owner 缺項仍 fail closed。",
+  "currentPhase": "review",
+  "nextAction": "正式 D365ServiceSlotStore 六表草稿讀回、婉拒與 24 小時逾期遞補、並行接受一勝一敗，含前置共十二列清除且查無殘留。另三表種子回執 C:/ProgramData/SpeechMessage/evidence/gs2/G3-3/service-defaults-live-20261214-1223/tests_net10.0_20261214122416.trx、C:/ProgramData/SpeechMessage/evidence/gs2/G3-3/service-defaults-live-61e89f9d18fe4df4947da25908966552/cleanup-readback.json。班表正式發布、原邀請權威、F4／F5 派送列第二輪。 外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-06T19:36:42.7944336+08:00",
   "branch": "gs2/lane-b",
   "r1PublishedSchemaReadback": "2026-12-07 11:09 Asia/Taipei (UTC+08:00)｜phase 11 服事九張目標表均未發布，依原清冊逐表讀回欄位與 Active 鍵。 版控候選已覆蓋本包原清冊的實體、欄位與鍵組合。必要結構讀回依 05 §2 尚待，沿 GS2-B-R1-CLOSEOUT-READBACK-001 接續。 已發布現況 SHA-256 615C17DBEB4B4F2D9AD5BD5B8C7370C450BCC217BA4F73FA9DEAB6B7C3A24E16。",
-  "r1M4ApprovedLeaveTest": "2026-12-07 11:40 Asia/Taipei (UTC+08:00)｜01B Service_OnLeave_NotScheduled 串接核准日期清冊及同教會排班判定，雙目標各 71／71。候選 c9ff844ba 全方案 Release 32 組 15,270 通過，零失敗、零略過。M4 步驟 7 合成回執已交 GS2-B-R1-M4-LEAVE-SERVICE-001，已發布結構與正式同輪仍待。 全方案摘要 SHA-256 6317E0C8F63E4772192454685DFB3EFF64EA0D6837F5F647ACC3157B96198466。"
+  "r1M4ApprovedLeaveTest": "2026-12-07 11:40 Asia/Taipei (UTC+08:00)｜01B Service_OnLeave_NotScheduled 串接核准日期清冊及同教會排班判定，雙目標各 71／71。候選 c9ff844ba 全方案 Release 32 組 15,270 通過，零失敗、零略過。M4 步驟 7 合成回執已交 GS2-B-R1-M4-LEAVE-SERVICE-001，已發布結構與正式同輪仍待。 全方案摘要 SHA-256 6317E0C8F63E4772192454685DFB3EFF64EA0D6837F5F647ACC3157B96198466。",
+  "liveEvidence": "C:/ProgramData/SpeechMessage/evidence/gs2/first-round/b-1214-pm/g33/tests_net10.0_20261214141253.trx"
 }

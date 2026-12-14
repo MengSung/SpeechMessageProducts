@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：描述 G3-3 服事名額持久交易啟用前必須具備的已發布結構與交易證據。
 主要功能與流程：呼叫端提供唯讀 metadata 形狀及明確的原事件關聯、同交易提交證據，
-本類逐項比對 new_serviceslot、new_slotcandidate 的主鍵、主名稱、擁有權、稽核、欄位契約、RowVersion 與 Active alternate key，
+本類逐項比對名額、候選、排班、隊伍、隊員及服事歷史表 的主鍵、主名稱、擁有權、稽核、欄位契約、RowVersion 與 Active alternate key，
 並在原事件／Channel 關聯或名額、收據、outbox 原子交易證據缺少時回傳穩定缺項。
 使用邊界與維護：這是離線守門模型，不連 D365、不建立或修改資料，也不代表交易外掛或伺服器端權威已驗證。
 只有能由核准的實際讀回及交易驗收證明的能力，呼叫端才可將對應旗標設為 true。未經驗證不得用分步讀寫替代。
@@ -133,6 +133,35 @@ internal static class D365ServiceTransactionCapability
         return Array.AsReadOnly(missing.OrderBy(item => item, StringComparer.Ordinal).ToArray());
     }
 
+    /// <summary>只驗證草稿交易所用六表。獨立保留原邀請端的關聯及派送權威門檻。</summary>
+    internal static IReadOnlyList<string> DraftBlockers(IReadOnlyDictionary<string, D365ServiceEntityShape> published)
+    {
+        const AttributeRequiredLevel required = AttributeRequiredLevel.ApplicationRequired;
+        const AttributeRequiredLevel optional = AttributeRequiredLevel.None;
+        var missing = new List<string>();
+        CheckEntity("new_serviceslot", SlotAttributes, SlotKey, published, missing);
+        CheckEntity("new_slotcandidate", CandidateAttributes, CandidateKey, published, missing);
+        var date = DateTime("DateOnly", "DateOnly", required);
+        Check("new_serviceteam", ["new_code", "new_tenantid"], ("new_code", String(50, required)));
+        Check("new_serviceteammember", ["new_contactid", "new_serviceteamid"],
+            ("new_contactid", Lookup("contact", required)), ("new_serviceteamid", Lookup("new_serviceteam", required)));
+        Check("new_serviceschedule", ["new_servicedate", "new_session", "new_tenantid"],
+            ("new_servicedate", date), ("new_session", String(50, required)),
+            ("new_schedulestatus", Choice(optional, 100000000, 100000001)));
+        Check("new_servicehistory", ["new_contactid", "new_servicedate", "new_serviceroleid", "new_tenantid"],
+            ("new_contactid", Lookup("contact", required)), ("new_servicedate", date),
+            ("new_serviceroleid", Lookup("new_servicerole", required)), ("new_completed", Choice(optional, 100000000, 100000001)));
+        return missing.AsReadOnly();
+
+        void Check(string table, string[] key, params (string Name, D365ServiceAttributeShape Field)[] fields)
+        {
+            var attributes = fields.ToDictionary(item => item.Name, item => item.Field, StringComparer.Ordinal);
+            attributes.Add("new_name", String(100, required));
+            attributes.Add("new_tenantid", Lookup("account", required));
+            CheckEntity(table, attributes, new D365ServiceKeyShape("new_ak_" + table[4..], key, true), published, missing);
+        }
+    }
+
     /// <summary>驗證單表已發布欄位型別、RowVersion 能力及原欄序 Active 鍵。</summary>
     private static void CheckEntity(string logicalName, IReadOnlyDictionary<string, D365ServiceAttributeShape> requiredAttributes,
         D365ServiceKeyShape requiredKey, IReadOnlyDictionary<string, D365ServiceEntityShape> published,
@@ -196,7 +225,10 @@ internal static class D365ServiceTransactionCapability
             missing.Add($"{entity}.{name}:datetime-format");
         if (!actual.Options.SequenceEqual(expected.Options))
             missing.Add($"{entity}.{name}:choice-options");
-        if (actual.Minimum != expected.Minimum || actual.Maximum != expected.Maximum)
+        // 未設限的整數在 SDK 可能帶平台預設上下界，僅要求足以保存實際順位或序號。
+        if (expected.TypeName == "Integer" && expected.Minimum is null && expected.Maximum is null
+            ? actual.Minimum is > 1 || actual.Maximum < (name == "new_currentrank" ? 3 : 1)
+            : actual.Minimum != expected.Minimum || actual.Maximum != expected.Maximum)
             missing.Add($"{entity}.{name}:range");
         if (actual.IsAuditEnabled != true)
             missing.Add($"{entity}.{name}:audit");
