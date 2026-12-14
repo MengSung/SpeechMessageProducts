@@ -20,3 +20,5 @@
 - `C:/ProgramData/SpeechMessage/evidence/gs2/G3-3/slots-live-B33Sb1682d249a584a399cc2d6b062deca4d/intent.json` SHA-256 5EDF06BBDE53C66C7FBB7E7136CB3FD35A408ECDB627D20E1909F3E0214BE09C
 - `C:/ProgramData/SpeechMessage/evidence/gs2/G3-3/slots-live-B33Sb1682d249a584a399cc2d6b062deca4d/readback.json` SHA-256 B7284002236AA0B88D0D60FF45E9AFFDEA8C6FEEA91BF15D0CF1FBAB39E85B04
 - `D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-c/artifacts/d365/goodshepherd20/20261214-053949-8517353-2ddff237291a43f79c51746d82f47268/after-metadata.json` SHA-256 CAF8314672C3C342D13D15581D1B028B0E04941A2EFFD7182D44C91174CCFA56
+
+2026-12-14 14:48 Asia/Taipei (UTC+08:00)｜AddLaneB 以固定測試組織與 F8／LIFF 限定管理讀取，核對教會層級讀取及種子建立權。首次建立若讀回不完整，重新核對。原事件 Reply 依 CR-B-008 來源與當前 Channel 登記。原邀請收據、發布交易及派送權威未到時拒絕。 安全入口 Release 140/140。C:/ProgramData/SpeechMessage/evidence/gs2/first-round/b-1214-pm/service-host/tests_net10.0_20261214144236.trx SHA-256 00A807F2E5167D0523EC1BDF7354C4EF061A9964C73691525F8015234AA3711E。外部雙模型審查因供應商額度不足未完成。

@@ -185,7 +185,8 @@ internal sealed class D365ServiceDefaultsStore : IServiceDefaultsStore
 
         try
         {
-            Run(service => EnsureWithService(service, churchId, seeds, ct), ct);
+            if (!Run(service => EnsureWithService(service, churchId, seeds, ct), ct))
+                throw new InvalidOperationException("服事預設建立後未讀回完整三表。");
             return Task.CompletedTask;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
