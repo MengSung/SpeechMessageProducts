@@ -3,7 +3,7 @@
 
 目的與定位：離線驗證 G3／G4／G5 的交易驗收夾具，確認清冊每把鍵都有唯一、可辨識的故障注入點。
 主要流程：各固定清冊逐鍵、逐表建立合成資料，核對所有 Lookup 同案前置、目標鍵相等與非目標鍵不同，
-以及交易內的精確反序清理。另驗雙教會的兩個原主鍵讀回、故障索引及場地雙交易的同時段鍵。
+以及交易內的精確反序清理。缺範圍案例另核對每把完整鍵皆能區分正向與故障列。另驗雙教會的兩個原主鍵讀回、故障索引及場地雙交易的同時段鍵。
 使用邊界與維護：只讀版本庫清冊，無 SDK 連線、D365 寫入、鎖與外部服務。一次測試持有自己的純值圖及
 SDK 請求模型，返回後即可釋放，不持久化主鍵。這些斷言不是服務端拒絕或實機資源讀回。
 */
@@ -76,6 +76,9 @@ public sealed class PhaseReadbackFixtureTests
             Assert.True(positive.Attributes.ContainsKey(name));
             Assert.False(invalid.Attributes.ContainsKey(name));
             Assert.Equal(positive.Attributes.Keys.Where(key => key != name).Order(), invalid.Attributes.Keys.Order());
+            // 缺少範圍的故障列必須避開正向列的完整鍵，才能將指定索引的拒絕歸因於查閱欄。
+            foreach (var key in table.Keys.Where(key => !key.Attributes.Contains(name)))
+                Assert.Contains(key.Attributes, field => !Equals(positive[field], invalid[field]));
             if (table.LogicalName == "new_surveyanswer")
                 Assert.DoesNotContain(fixture.Rows, row => row.LogicalName == "contact");
         }
