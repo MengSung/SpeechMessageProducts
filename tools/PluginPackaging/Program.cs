@@ -1,6 +1,6 @@
 /*
  * 檔案整體說明
- * F12 僅接受父動作與兩個帳戶守門，拒絕未內部化的相依項。場地鎖獨立組件只接受單一場地守門入口，與租戶守門共用簽章及相依性核對。
+ * F12 僅接受父動作與兩個帳戶守門，拒絕未內部化的相依項。場地鎖及父參照範圍獨立組件各只接受其唯一守門入口，與租戶守門共用簽章及相依性核對。
  *
  * 目的與定位：由 PowerShell 啟動的離線中繼資料檢查器；只讀 PE，不載入或執行受檢 DLL。 每次程序只處理指定的檔案，串流與讀取器由同一操作確定性釋放，不保留到 static。
  *
@@ -51,6 +51,8 @@ internal static class Program
         "SpeechMessage.Dynamics.F12.Plugins.F12AccountBaselineUpdateGuardPlugin"
     }.ToFrozenSet(StringComparer.Ordinal);
     private const string GuardAssemblyName = "SpeechMessage.Dynamics.Platform.Guards";
+    private static readonly FrozenSet<string> ScopePluginTypeNames =
+        new[] { "SpeechMessage.Dynamics.Scope.Guards.ScopeGuardPlugin" }.ToFrozenSet(StringComparer.Ordinal);
     private static readonly FrozenSet<string> VenuePluginTypeNames =
         new[] { "SpeechMessage.Dynamics.Venue.Guards.VenueSlotGuardPlugin" }.ToFrozenSet(StringComparer.Ordinal);
     private static readonly FrozenSet<string> GuardPluginTypeNames =
@@ -155,9 +157,10 @@ internal static class Program
             var isWorkflows = string.Equals(assemblyName, "SpeechMessage.Dynamics.Workflows", StringComparison.Ordinal);
             var isPlatform = string.Equals(assemblyName, PlatformAssemblyName, StringComparison.Ordinal);
             var isGuard = string.Equals(assemblyName, GuardAssemblyName, StringComparison.Ordinal);
+            var isScope = assemblyName == "SpeechMessage.Dynamics.Scope.Guards";
             var isVenue = assemblyName == "SpeechMessage.Dynamics.Venue.Guards";
             var isF12 = assemblyName == "SpeechMessage.Dynamics.F12.Plugins";
-            var assemblyIdentity = isF12 || isPlugins || isWorkflows || isPlatform || isGuard || isVenue;
+            var assemblyIdentity = isF12 || isPlugins || isWorkflows || isPlatform || isGuard || isVenue || isScope;
             var publicKey = metadata.GetBlobBytes(assembly.PublicKey);
             var identity = new AssemblyName("InspectionOnly");
             identity.SetPublicKey(publicKey);
@@ -179,7 +182,8 @@ internal static class Program
             });
             var platformPlugin = isPlatform && HasExactPluginEntries(metadata, PlatformPluginTypeNames);
             var guardPlugin = isGuard && HasExactPluginEntries(metadata, GuardPluginTypeNames) ||
-                isVenue && HasExactPluginEntries(metadata, VenuePluginTypeNames);
+                isVenue && HasExactPluginEntries(metadata, VenuePluginTypeNames) ||
+                isScope && HasExactPluginEntries(metadata, ScopePluginTypeNames);
             var f12Plugin = isF12 && HasExactPluginEntries(metadata, F12PluginTypeNames);
             var workflowActivity = isWorkflows && metadata.TypeDefinitions.Any(handle =>
             {
