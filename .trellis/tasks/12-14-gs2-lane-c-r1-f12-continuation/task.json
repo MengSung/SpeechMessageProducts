@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "CR-A-016、G3-0 已完成，G4-4 已交接待核定平台配對。F12 V2 最新 Published 匯出缺 new_f12execute 專用權限標記表。已通知線 A 提供既有或新增變更單來源。收到後 fresh plan/apply/readback；同步補 runtime authority 及三測試主體最小角色來源。部署前置定向測試 12 略過未計通過。外部雙模型審查因供應商額度不足未完成。",
+  "nextAction": "F12WindowsClockTests 已用共用安全入口 Release 10/10 並記錄完整 TRX 路徑與 SHA。CR-A-016 fence、G3-0 46/46 已有讀回不重做；G4-4 已通知 A 仍缺核定 Account/DataBindingId。續辦 F12 正式 runtime authority 離線設計與 CLI 缺口，實機註冊維持 fail closed，外部雙模型審查未完成。",
   "createdAt": "2026-12-14T00:30:00+08:00",
   "branch": "gs2/lane-c"
 }

@@ -61,3 +61,6 @@ G3-0 LiveGS2 尚未啟動。必要鎖 `C:\ProgramData\SpeechMessage\locks\test-e
 - 已通知線 A 提供 F12 權限標記表的既有或新增變更單來源。父 Action 保持 fail closed。外部雙模型審查因供應商額度不足未完成，未標記通過。
 
 2026-12-15 00:32 Asia/Taipei (UTC+08:00)｜F12ParentV2Plugin 定向測試 5／5 通過，TRX `artifacts/test-results/lane-c-f12-parent-plugin-20261215/tests_net48_20261215003229.trx` SHA-256 `4A615C9AEFFCA1F080AEEB0C198451CAA647C2C5FA81A9689F754B223805FB64`。此結果只保護本機缺 authority 時的拒絕路徑，不代表外掛已 Published 或可啟用。外部雙模型審查因供應商額度不足未完成。
+## 2026-12-15 00:37 Asia/Taipei (UTC+08:00)
+
+外部雙模型審查因供應商額度不足未完成，以下僅為本機驗證，不得標記成雙模型通過。`F12WindowsClockTests` 經共用安全入口 Release 10／10 通過，TRX 完整路徑 `artifacts/test-results/lane-c-f12-clock-20261215/tests_net48_20261215003750.trx`，SHA-256 `EF9A8FBE3ED38759E64F868E8E434AA0C3D8B5774CACCD2F95DA772BB40FDD42`。只證明合成時鐘契約。正式 runtime authority、Published 權限標記與首次註冊六項證據仍未完成。
