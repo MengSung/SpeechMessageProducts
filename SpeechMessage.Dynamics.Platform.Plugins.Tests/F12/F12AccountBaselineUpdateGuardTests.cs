@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：以 net48 宿主執行受限 F12 的真 net462 帳戶更新守門，防止彩排基準保留識別或唯一影子代碼經一般 Update 被偽造或清除。
 主要流程：在正確同步平台內容及合成 Account 更新中插入新值、覆寫值、同值、明示 null、大小寫別名或偽造父內容，逐一要求固定拒絕。正常更新與只帶確認旗標的更新不得被改寫；錯組織、階段、目標與主鍵一律拒絕。
-使用邊界與維護：測試擁有每個可變實體及 Moq 平台替身，只給守門當次 context。任何多餘服務要求都會由嚴格替身拒絕，無連線或持久資源。證明離線入口行為及公開型別，註冊與實機路徑另驗。
+使用邊界與維護：測試擁有每個可變實體及 Moq 平台替身，只給守門當次 context。任何多餘服務要求都會由嚴格替身拒絕，無連線或持久資源。證明離線入口行為及父動作、兩個守門的公開型別，註冊與實機路徑另驗。
 */
 using System;
 using System.Linq;
@@ -137,11 +137,11 @@ public sealed class F12AccountBaselineUpdateGuardTests
 
     /// <summary>以已建置的產品 DLL 核對公開入口，確保未變動既有 F3 與 C-019 組件身分。</summary>
     [Fact]
-    public void DedicatedAssemblyExportsOnlyRegisteredGuardCandidates()
+    public void DedicatedAssemblyExportsOnlyParentAndGuardCandidates()
     {
         var type = typeof(F12AccountBaselineUpdateGuardPlugin);
         Assert.Equal("SpeechMessage.Dynamics.F12.Plugins", type.Assembly.GetName().Name);
-        Assert.Equal(new[] { type, typeof(F12AccountCreateGuardPlugin) },
+        Assert.Equal(new[] { type, typeof(F12AccountCreateGuardPlugin), typeof(F12ParentV2Plugin) },
             type.Assembly.GetExportedTypes().OrderBy(entry => entry.Name, StringComparer.Ordinal));
         Assert.Equal(type.Assembly, typeof(F12ReservationAction).Assembly);
         Assert.True(typeof(IPlugin).IsAssignableFrom(type));

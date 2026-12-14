@@ -9,12 +9,16 @@
 逐列驗證後在同租約重新讀整組父子圖。完整回執綁定父正式主鍵、外掛雜湊、核准識別、原計畫與全部元件識別，
 供後續實機證據引用。首次占名只接受受限取證路徑，在首寫前與圖形重讀後各查一次核定清冊，
 任一查得資料即拒絕。兩次觀察不能保證中途無並行寫入，執行期仍需依原案查證並獨立控管授權。
+首次驗收同步執行於登錄與回收之間。驗收成功、失敗或呼叫端取消後都以獨立時限及新租約回收，只接受
+本次 Create 回覆的正式主鍵。先完整重查父子圖與版本，再於單筆交易依版本刪子後刪父，另租連線驗主鍵與七類占名。
+缺少版本、混入額外子列或服務不支援條件刪除時停止，交原部署者對帳；未知操作只查證，不依名稱推定所有權。
 失敗處理：保留中斷時的意圖與已知正式識別，任何不確定回應均交外層重新盤點，禁止自動重送。
 使用邊界與維護：呼叫端擁有 SDK 租約、操作目錄、寫鎖與取消時限。同步等待 SDK 返回後檢查取消，
 本輪最多保留 121 個元件識別。合成 SDK 測試涵蓋身份錯置、子列讀回漂移、重複識別與回覆遺失。
 */
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -36,31 +40,65 @@ internal static class F12ParentRegistration
     {
         ct.ThrowIfCancellationRequested();
         var plan = Preflight.Build(wire, approval, observation);
-        return Register(service, directory, plan, approval, observation, expectedDeploymentUserId, ct);
+        return Register(service, directory, plan, approval, observation, expectedDeploymentUserId, new RegistrationAttempt(), ct);
     }
 
-    /// <summary>尚無正式父識別時只建立供實機驗收的元件。呼叫者持有操作鎖，登錄者與業務主體必須分離。</summary>
+    /// <summary>
+    /// 首次註冊僅供同步驗收，回傳值保留歷史圖的正式識別。呼叫者須持有排他操作鎖至清理讀回結束，
+    /// 並提供獨立連線及可信驗收程序。任何失敗均往外傳，雙重故障保留原始例外及清理例外。
+    /// </summary>
     internal static F12ParentRollbackReadback.Registration RegisterForQualification(IOrganizationService service,
         string directory, ReadOnlyMemory<byte> wire, Preflight.ApprovedRuntime approval, Preflight.FirstRegistration initial,
-        Guid expectedDeploymentUserId, CancellationToken ct)
+        Guid expectedDeploymentUserId, IOrganizationConnector cleanupConnector,
+        Action<F12ParentRollbackReadback.Registration> qualify, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(cleanupConnector);
+        ArgumentNullException.ThrowIfNull(qualify);
         ct.ThrowIfCancellationRequested();
         var plan = Preflight.BuildForQualification(wire, approval, initial);
         if (expectedDeploymentUserId == approval.OperatorId || expectedDeploymentUserId == approval.ExecutorId ||
             expectedDeploymentUserId == initial.Access.DeniedPrincipalId)
             throw Invalid();
-        return Register(service, directory, plan, approval, initial, expectedDeploymentUserId, ct);
+        var attempt = new RegistrationAttempt();
+        F12ParentRollbackReadback.Registration graph;
+        try
+        {
+            graph = Register(service, directory, plan, approval, initial, expectedDeploymentUserId, attempt, ct);
+            ct.ThrowIfCancellationRequested();
+            qualify(graph);
+            ct.ThrowIfCancellationRequested();
+        }
+        catch (Exception failure) when (attempt.Submitted)
+        {
+            try
+            {
+                Rollback(cleanupConnector, directory, plan, expectedDeploymentUserId, attempt.Rows);
+            }
+            catch (Exception cleanupFailure)
+            {
+                throw new AggregateException(failure, cleanupFailure);
+            }
+            throw;
+        }
+        Rollback(cleanupConnector, directory, plan, expectedDeploymentUserId, attempt.Rows);
+        return graph;
     }
 
-    /// <summary>兩種預檢共用同一套 SDK 現況與身分檢查。任何不確定寫入都須保留意圖並停止。</summary>
-    private static F12ParentRollbackReadback.Registration Register(IOrganizationService service, string directory,
-        Preflight.Plan plan, Preflight.ApprovedRuntime approval, Preflight.Inventory observation,
+    /// <summary>只在單次命令內記錄已送出及取得正式識別的元件。禁止反序列化外來清冊取得刪除權。</summary>
+    private sealed class RegistrationAttempt
+    {
+        /// <summary>首筆送出前置位，即使回覆遺失且沒有主鍵也必須重新盤點。</summary>
+        internal bool Submitted { get; set; }
+
+        /// <summary>本輪 SDK 回傳主鍵對應送出前另建的固定欄位，最多 121 列。</summary>
+        internal Dictionary<Guid, Entity> Rows { get; } = new(121);
+    }
+
+    /// <summary>每個租約均比對核定組織、版本及部署者，避免故障後重連到其他複本或身分。</summary>
+    private static void RequireDeploymentIdentity(IOrganizationService service, Preflight.Plan plan,
         Guid expectedDeploymentUserId, CancellationToken ct)
     {
-        // 部署者來自受控租約，與日後呼叫父動作的操作者及外掛執行者分開比對。
-        if (expectedDeploymentUserId == Guid.Empty ||
-            approval.Plugin.TypeName != F12AccountGuardReadback.ParentTypeName)
-            throw Invalid();
+        ct.ThrowIfCancellationRequested();
         if (service.Execute(new RetrieveCurrentOrganizationRequest()) is not RetrieveCurrentOrganizationResponse { Detail: { } detail } ||
             detail.UniqueName != plan.Target.Organization || detail.OrganizationId != plan.Target.OrganizationId ||
             detail.OrganizationVersion != plan.Target.ServerVersion.ToString())
@@ -69,6 +107,19 @@ internal static class F12ParentRegistration
         if (service.Execute(new WhoAmIRequest()) is not WhoAmIResponse caller ||
             caller.OrganizationId != plan.Target.OrganizationId || caller.UserId != expectedDeploymentUserId)
             throw Invalid();
+        ct.ThrowIfCancellationRequested();
+    }
+
+    /// <summary>兩種預檢共用同一套 SDK 現況與身分檢查。任何不確定寫入都須保留意圖並停止。</summary>
+    private static F12ParentRollbackReadback.Registration Register(IOrganizationService service, string directory,
+        Preflight.Plan plan, Preflight.ApprovedRuntime approval, Preflight.Inventory observation,
+        Guid expectedDeploymentUserId, RegistrationAttempt attempt, CancellationToken ct)
+    {
+        // 部署者來自受控租約，與日後呼叫父動作的操作者及外掛執行者分開比對。
+        if (expectedDeploymentUserId == Guid.Empty ||
+            approval.Plugin.TypeName != F12AccountGuardReadback.ParentTypeName)
+            throw Invalid();
+        RequireDeploymentIdentity(service, plan, expectedDeploymentUserId, ct);
         var access = observation.Access;
         RequireExecutePrivilege(service, approval.Privilege, approval.OperatorId, access.DeniedPrincipalId, ct);
         var accessVerifiedUtc = DateTimeOffset.UtcNow;
@@ -95,7 +146,7 @@ internal static class F12ParentRegistration
         SchemaFiles.WriteNew(directory, "f12-unoccupied-names.json",
             new { plan.Target.ObservationId, plan.Target.OrganizationId, VerifiedUtc = namesVerifiedUtc, Names = names,
                 Tables = Preflight.ComponentScopes.Select(scope => scope.Table).ToArray(), AllNamesUnoccupied = true });
-        var expectedRows = new Dictionary<Guid, Entity>(121);
+        var expectedRows = attempt.Rows;
         var receipts = new List<Component>(121);
         SchemaFiles.WriteNew(directory, "f12-plan.json", plan);
         foreach (var parent in plan.Parents)
@@ -113,7 +164,7 @@ internal static class F12ParentRegistration
             foreach (var child in parent.Children)
                 Create(() => ChildRow(child, parentId), parentId);
         }
-        RequireRegisteredGraph(service, names, expectedRows, ct);
+        RequireRegisteredGraph(service, names, expectedRows, null, ct);
         if (observation is Preflight.FirstRegistration)
             RequireNoGrants(service, ct);
         var graphVerifiedUtc = DateTimeOffset.UtcNow;
@@ -138,6 +189,7 @@ internal static class F12ParentRegistration
             SchemaFiles.WriteNew(directory, prefix + "-intent.json",
                 new { plan.Target.ObservationId, expected.LogicalName, Name = name, ParentId = parentId });
             ct.ThrowIfCancellationRequested();
+            attempt.Submitted = true;
             if (service.Execute(new CreateRequest
                 { Target = build(), Parameters = { ["SolutionUniqueName"] = "SpeechMessageCore" } })
                 is not CreateResponse created || created.id == Guid.Empty || !expectedRows.TryAdd(created.id, expected))
@@ -145,14 +197,21 @@ internal static class F12ParentRegistration
             var receipt = new Component(expected.LogicalName, name, parentId, created.id);
             SchemaFiles.WriteNew(directory, prefix + "-created.json", receipt);
             ct.ThrowIfCancellationRequested();
+            var columns = new ColumnSet(expected.Attributes.Keys.ToArray());
+            if (observation is Preflight.FirstRegistration) columns.AddColumn("versionnumber");
             if (service.Execute(new RetrieveRequest
             {
                 Target = new EntityReference(expected.LogicalName, created.id),
-                ColumnSet = new ColumnSet(expected.Attributes.Keys.ToArray())
+                ColumnSet = columns
             }) is not RetrieveResponse { Entity: { } actual } || actual.Id != created.id ||
                 !MatchesRow(expected, actual))
                 throw Invalid();
             ct.ThrowIfCancellationRequested();
+            if (observation is Preflight.FirstRegistration)
+            {
+                // 已逐列讀回者鎖定原版本；即使同名同內容被替換，也不能用之後的版本取得刪除權。
+                expected["versionnumber"] = RequireVersion(actual);
+            }
             receipts.Add(receipt);
             return created.id;
         }
@@ -180,16 +239,17 @@ internal static class F12ParentRegistration
     /// 所有資料形狀、正式 ID 及從屬關聯均須吻合。更換元件、缺件、額外子欄或不完整回覆皆拒絕。
     /// </summary>
     private static void RequireRegisteredGraph(IOrganizationService service, IReadOnlyList<string> names,
-        Dictionary<Guid, Entity> expected, CancellationToken ct)
+        Dictionary<Guid, Entity> expected, Dictionary<Guid, string>? versions, CancellationToken ct)
     {
         var parentIds = expected.Where(pair => pair.Value.LogicalName == "customapi").Select(pair => (object)pair.Key).ToArray();
-        foreach (var group in expected.GroupBy(pair => pair.Value.LogicalName).OrderBy(group => group.Key, StringComparer.Ordinal))
+        // 部分註冊也要查預期零列的子表，以免刪除父列時連帶回收未取得正式回覆或外來的子列。
+        foreach (var table in new[] { "customapi", "customapirequestparameter", "customapiresponseproperty" })
         {
-            var table = group.Key;
-            var rowsById = group.ToDictionary();
+            var rowsById = expected.Where(pair => pair.Value.LogicalName == table).ToDictionary();
             bool isParent = table == "customapi";
             var columns = rowsById.Values.SelectMany(row => row.Attributes.Keys).ToHashSet(StringComparer.Ordinal);
             if (!isParent) columns.Add("entitylogicalname");
+            if (versions is not null) columns.Add("versionnumber");
             var query = new QueryExpression(table)
             {
                 ColumnSet = new ColumnSet(columns.Order(StringComparer.Ordinal).ToArray()),
@@ -210,8 +270,94 @@ internal static class F12ParentRegistration
                     !isParent && !candidate.Contains("entitylogicalname") &&
                     actual.Attributes.TryGetValue("entitylogicalname", out var target) && target is not (null or ""))
                     throw Invalid();
+                if (versions is null) continue;
+                if (!versions.TryAdd(actual.Id, RequireVersion(actual).ToString(CultureInfo.InvariantCulture)))
+                    throw Invalid();
             }
         }
+    }
+
+    /// <summary>回收須有正式正整數版本，SDK 同時附帶 RowVersion 時兩種表示必須一致。</summary>
+    private static long RequireVersion(Entity actual)
+    {
+        if (!actual.Attributes.TryGetValue("versionnumber", out var raw) || raw is not long version || version <= 0 ||
+            actual.RowVersion is not null && actual.RowVersion != version.ToString(CultureInfo.InvariantCulture))
+            throw Invalid();
+        return version;
+    }
+
+    /// <summary>
+    /// 清理持有獨立的兩分鐘協作取消上限。同步 SDK 呼叫另受連線逾時限制，故障租約須先釋放才可重查。
+    /// 完整核對本輪元件欄位、父子集合及正式版本後，才可送出一次條件交易。拒絕降級成無條件逐筆刪除。
+    /// </summary>
+    private static void Rollback(IOrganizationConnector connector, string directory, Preflight.Plan plan,
+        Guid deployer, Dictionary<Guid, Entity> rows)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        var ct = timeout.Token;
+        var names = F12ParentActionDeployment.NamesToInspect();
+        var ids = rows.Keys.ToArray();
+        Exception? uncertain = null;
+        if (rows.Count > 0)
+        {
+            using var lease = connector.Connect(plan.Target.Organization);
+            RequireDeploymentIdentity(lease.Service, plan, deployer, ct);
+            var versions = new Dictionary<Guid, string>(rows.Count);
+            RequireRegisteredGraph(lease.Service, names, rows, versions, ct);
+            var transaction = new ExecuteTransactionRequest { Requests = new OrganizationRequestCollection(), ReturnResponses = true };
+            foreach (var (id, row) in rows.OrderBy(pair => pair.Value.LogicalName == "customapi"))
+            {
+                transaction.Requests.Add(new DeleteRequest
+                {
+                    Target = new EntityReference(row.LogicalName, id) { RowVersion = versions[id] },
+                    ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
+                });
+            }
+            SchemaFiles.WriteNew(directory, "f12-rollback-intent.json",
+                new { plan.Target, plan.ApprovalId, Versions = versions });
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                if (lease.Service.Execute(transaction) is not ExecuteTransactionResponse { Responses: { } responses } ||
+                    responses.Count != rows.Count || responses.Any(response => response is not DeleteResponse))
+                    throw Invalid();
+            }
+            catch (Exception exception)
+            {
+                // 回應遺失仍要換租約查詢，查無殘留也不把故障改報為正常交易。
+                uncertain = exception;
+            }
+        }
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            using var reader = connector.Connect(plan.Target.Organization);
+            RequireDeploymentIdentity(reader.Service, plan, deployer, ct);
+            foreach (var group in rows.GroupBy(pair => pair.Value.LogicalName))
+            {
+                var query = new QueryExpression(group.Key)
+                {
+                    ColumnSet = new ColumnSet(false),
+                    PageInfo = new PagingInfo { PageNumber = 1, Count = 1 }
+                };
+                query.Criteria.AddCondition(group.Key + "id", ConditionOperator.In, group.Select(pair => (object)pair.Key).ToArray());
+                ct.ThrowIfCancellationRequested();
+                var remaining = reader.Service.RetrieveMultiple(query);
+                if (remaining is not { MoreRecords: false, Entities.Count: 0 } || !string.IsNullOrEmpty(remaining.PagingCookie) ||
+                    !string.IsNullOrEmpty(remaining.EntityName) && remaining.EntityName != group.Key)
+                    throw Invalid();
+            }
+            RequireUnoccupiedNames(reader.Service, names, ct);
+            SchemaFiles.WriteNew(directory, "f12-rollback-readback.json",
+                new { plan.Target, plan.ApprovalId, Ids = ids, Names = names, Remaining = 0, VerifiedUtc = DateTimeOffset.UtcNow });
+        }
+        catch (Exception readFailure) when (uncertain is not null)
+        {
+            throw new AggregateException(uncertain, readFailure);
+        }
+        if (uncertain is not null)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(uncertain).Throw();
+        SchemaFiles.WriteNew(directory, "f12-rollback-verified.json", new { plan.Target, plan.ApprovalId, Count = ids.Length });
     }
 
     /// <summary>
