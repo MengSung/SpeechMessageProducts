@@ -20,3 +20,9 @@
 ## 審查狀態
 
 外部雙模型審查因供應商額度不足未完成。不得標示為通過。上述證據為本地定向 Release 與測試環境 Published 唯讀驗證，不代表本包自有資料表 LiveGS2 閉環。
+
+## 2026-12-14 09:55 Asia/Taipei (UTC+08:00)｜G2-2 正式資料列閉環與本地檢查
+
+- G2-2 修正提交 `7ebbfe73ad48d9863928c5c0ffa6fae9e6c4ec3f`。Weekly 安全入口 Release 113／113 通過；LiveGS2 主案例正式週報讀回 1 筆、並行兩次同結果、快照與本輪 pastoralnode／List fixtures 精確清理零殘留；失敗意圖冪等對帳 ReadbackOnly 1／1 通過。
+- TRX 與 receipt 完整路徑及 SHA-256 已記於 `wp-reports/GS2-G2-2-週報統計.md` 和 `實作進度資料-線B.js`。
+- 本地覆核確認日期只依 UTC 值轉台北曆日、拒絕 Local Kind、前置 fixtures 以同一 ExecuteTransaction 產生並按本輪主鍵／RowVersion 清理。外部雙模型審查因供應商額度不足未完成，沒有標記為通過。
