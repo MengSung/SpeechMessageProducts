@@ -1,5 +1,6 @@
 /*
 檔案整體說明
+交易案例須標示 D365WriteReadback，讓唯讀入口只選取無寫入的查詢或結構驗證。
 
 目的與定位：本檔逐鍵驗證 G1-0b 已發布替代索引及資料庫拒絕行為，並獨立驗證
 教會欄位的已發布必填設定、精確清理後的租戶隔離。依更新的驗收範圍，平台與好牧人結構的案例在 goodshepherd20 執行。
@@ -30,13 +31,13 @@ namespace SpeechMessage.Dynamics.Deployment.Tests.Live.Gs2;
 /// <summary>以真實 D365 訊息驗證 G1 新表的替代鍵、應用層必填 metadata 及測試教會清理邊界。</summary>
 [Trait("Category", "LiveGS2")]
 [Trait("Category", "Live3P")]
-[Trait("Kind", "D365Readback")]
 [Trait("WP", "G1-0b")]
 public sealed class G1DataReadbackTests
 {
     /// <summary>申請關聯鍵：其他申請防重欄位均使用獨立值，只讓關聯鍵發生碰撞。</summary>
     [G1ReadbackTheory]
     [InlineData("goodshepherd20")]
+    [Trait("Kind", "D365WriteReadback")]
     public void Key_Duplicate_Rejected_new_tenantapplication_correlation(string organization) =>
         VerifyKey(organization, "new_tenantapplication", "new_ak_tenantapplication_correlation",
             "new_correlationid", "new_product", "new_correlationid");
@@ -44,6 +45,7 @@ public sealed class G1DataReadbackTests
     /// <summary>未結案防重鍵：關聯鍵均不同，排除由另一組申請替代鍵造成的假陽性。</summary>
     [G1ReadbackTheory]
     [InlineData("goodshepherd20")]
+    [Trait("Kind", "D365WriteReadback")]
     public void Key_Duplicate_Rejected_new_tenantapplication_openguard(string organization) =>
         VerifyKey(organization, "new_tenantapplication", "new_ak_tenantapplication_openguard",
             "new_openguard", "new_product", "new_openguard");
@@ -51,6 +53,7 @@ public sealed class G1DataReadbackTests
     /// <summary>邀請碼以雜湊唯一；候選只用合成雜湊，測試不產生可兌換的原始邀請碼。</summary>
     [G1ReadbackTheory]
     [InlineData("goodshepherd20")]
+    [Trait("Kind", "D365WriteReadback")]
     public void Key_Duplicate_Rejected_new_memberinvite(string organization) =>
         VerifyKey(organization, "new_memberinvite", "new_ak_memberinvite_codehash",
             "new_codehash", "new_codehash");
@@ -58,6 +61,7 @@ public sealed class G1DataReadbackTests
     /// <summary>宮格四欄鍵須 Active；只更換 Channel 的對照列成功，四欄皆相同的第三列才遭拒。</summary>
     [G1ReadbackTheory]
     [InlineData("goodshepherd20")]
+    [Trait("Kind", "D365WriteReadback")]
     public void Key_Duplicate_Rejected_new_menuset(string organization) =>
         VerifyKey(organization, "new_menuset", "new_ak_menuset",
             "new_channelid", "new_tenantid", "new_channelid", "new_menurole", "new_templateversion");
@@ -65,6 +69,7 @@ public sealed class G1DataReadbackTests
     /// <summary>匯入批次鍵包含教會、會友匯入類型及檔案雜湊；本案例不處理原始檔。</summary>
     [G1ReadbackTheory]
     [InlineData("goodshepherd20")]
+    [Trait("Kind", "D365WriteReadback")]
     public void Key_Duplicate_Rejected_new_importjob(string organization) =>
         VerifyKey(organization, "new_importjob", "new_ak_importjob",
             "new_filehash", "new_tenantid", "new_importtype", "new_filehash");
@@ -72,6 +77,7 @@ public sealed class G1DataReadbackTests
     /// <summary>教會設定鍵必須對同一教會唯一；對照允許另一個識別字。</summary>
     [G1ReadbackTheory]
     [InlineData("goodshepherd20")]
+    [Trait("Kind", "D365WriteReadback")]
     public void Key_Duplicate_Rejected_new_tenantsetting(string organization) =>
         VerifyKey(organization, "new_tenantsetting", "new_ak_tenantsetting",
             "new_settingkey", "new_tenantid", "new_settingkey");
@@ -79,6 +85,7 @@ public sealed class G1DataReadbackTests
     /// <summary>牧養節點使用正式教會參照與節點代碼，重複的代碼不能在同一教會建立。</summary>
     [G1ReadbackTheory]
     [InlineData("goodshepherd20")]
+    [Trait("Kind", "D365WriteReadback")]
     public void Key_Duplicate_Rejected_new_pastoralnode(string organization) =>
         VerifyKey(organization, "new_pastoralnode", "new_ak_pastoralnode",
             "new_code", "new_tenantid", "new_code");
@@ -86,6 +93,7 @@ public sealed class G1DataReadbackTests
     /// <summary>會友草稿以教會和合成 LINE 身分去重；不借用實際 LINE 使用者資料。</summary>
     [G1ReadbackTheory]
     [InlineData("goodshepherd20")]
+    [Trait("Kind", "D365WriteReadback")]
     public void Key_Duplicate_Rejected_new_memberdraft(string organization) =>
         VerifyKey(organization, "new_memberdraft", "new_ak_memberdraft",
             "new_lineuserid", "new_tenantid", "new_lineuserid");
@@ -93,6 +101,7 @@ public sealed class G1DataReadbackTests
     /// <summary>佈告的穩定代碼須在教會內唯一；對照與候選都不發布或推播。</summary>
     [G1ReadbackTheory]
     [InlineData("goodshepherd20")]
+    [Trait("Kind", "D365WriteReadback")]
     public void Key_Duplicate_Rejected_new_bulletin(string organization) =>
         VerifyKey(organization, "new_bulletin", "new_ak_bulletin",
             "new_code", "new_tenantid", "new_code");
@@ -107,6 +116,7 @@ public sealed class G1DataReadbackTests
     [InlineData("goodshepherd20", "new_memberdraft")]
     [InlineData("goodshepherd20", "new_bulletin")]
     [InlineData("goodshepherd20", "new_paymentintent")]
+    [Trait("Kind", "D365Readback")]
     public void Tenant_Lookup_Required_ApplicationMetadata(string organization, string entity) =>
         Gs2ReadbackTestBase.Run(organization, probe =>
         {
@@ -152,12 +162,14 @@ public sealed class G1DataReadbackTests
     [InlineData("goodshepherd20", "new_paymentintent", "missing")]
     [InlineData("goodshepherd20", "new_paymentintent", "clear")]
     [InlineData("goodshepherd20", "new_paymentintent", "replace")]
+    [Trait("Kind", "D365WriteReadback")]
     public void Tenant_Lookup_Required_PluginRejectsInvalidSdkWrite(string organization, string table, string scenario) =>
         VerifyGuardRejection(organization, table, scenario);
 
     /// <summary>合法付款意圖可保留原啟用方式，改為另一個核定值時由外掛精確拒絕。</summary>
     [G1ReadbackTheory]
     [InlineData("goodshepherd20")]
+    [Trait("Kind", "D365WriteReadback")]
     public void PaymentIntent_ActivationMode_CannotBeChanged(string organization) =>
         VerifyGuardRejection(organization, "new_paymentintent", "activation-mode");
 
@@ -220,6 +232,7 @@ public sealed class G1DataReadbackTests
     /// <summary>以兩間測試教會與同設定鍵作差分；先刪一方後讀回另一方，再釋放第二方並確認本次主鍵歸零。</summary>
     [G1ReadbackTheory]
     [InlineData("goodshepherd20")]
+    [Trait("Kind", "D365WriteReadback")]
     public void TestTenant_Cleanup_ExactlyThisTenant(string organization) =>
         Gs2ReadbackTestBase.Run(organization, probe =>
         {
