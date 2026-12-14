@@ -45,7 +45,7 @@ internal sealed class D365LeaveAuthority : ILeaveAuthority, ILeaveAttachmentUplo
     private const string Product = "GoodShepherd2";
     private const int TestTenant = 100000001;
     // 使用者核定最多允許 900 個同交易 SDK request，以保留已實測 1,000 單表操作容量的一成餘裕。
-    // 此應用程式上限不代表異質 ExecuteTransaction 的伺服器容量；366 日候選 1,116 項必須在 SDK 前拒絕，不得拆交易。
+    // 此應用程式上限不代表異質 ExecuteTransaction 的伺服器容量；366 日基準 750 項另計附件，超限須在 SDK 前拒絕，不得拆交易。
     private const int MaximumSdkOperations = 900;
     private const int MaximumRequestRows = 1024;
     private const int MaximumLedgerRows = 32768;
@@ -582,8 +582,67 @@ internal sealed class D365LeaveAuthority : ILeaveAuthority, ILeaveAttachmentUplo
     /// <param name="positiveDays">本次終關中需要建立逐日帳本與合併派送列的正分鐘日數。</param>
     /// <returns>逐日列、固定 fence、CAS、F9、稽核及通知的總操作數。</returns>
     internal static int CountMergedCloseOperations(int positiveDays) =>
-        positiveDays < 0 ? throw new ArgumentOutOfRangeException(nameof(positiveDays)) :
+        positiveDays is < 0 or > 366 ? throw new ArgumentOutOfRangeException(nameof(positiveDays)) :
         positiveDays * 2 + 14 + 1 + 1 + 1 + 1;
+
+    /// <summary>同原始帳本的確定性鍵，扣用與退還分開，拒絕用日期或顯示文字配對。</summary>
+    private static Guid ProjectionOperation(CombinedLeaveProjectionIntent intent)
+    {
+        var block = intent.BlockedDate;
+        var kind = block.Change.Active ? LeaveLedgerKind.Use : LeaveLedgerKind.Return;
+        var ledger = DeterministicGuid.Create("goodshepherd.leave.ledger", block.Change.Scope.ChurchId,
+            block.RequestId, block.Change.Source.Id, (int)kind);
+        return DeterministicGuid.Create("gs2.leave.ledger.event", ledger);
+    }
+
+    /// <summary>
+    /// 僅在本次原 F4 建立列新增雙子事件，不修改既有事件鍵、內容或關聯。兩組租約及重試時間初始皆空。
+    /// 同日、同人、同版及相同來源檢查通過後一次填入，拒絕既有列及第二次填入，避免重設投遞狀態。
+    /// </summary>
+    internal static void AttachProjection(Entity row, CombinedLeaveProjectionIntent intent)
+    {
+        var (blocked, calendar) = intent;
+        var b = blocked.Change;
+        var c = calendar.Change;
+        var date = b.StartsOn.ToDateTime();
+        if (blocked.Id == Guid.Empty || calendar.Id == Guid.Empty || blocked.Id == calendar.Id ||
+            blocked.RequestId == Guid.Empty || blocked.RequestId != calendar.RequestId ||
+            b.Scope != c.Scope || b.Source != c.Source || b.Source.Kind != CalendarSourceKind.ApprovedLeave ||
+            b.Source.Id == Guid.Empty || b.SourceVersion != c.SourceVersion || !b.StartsOn.Equals(b.EndsOn) ||
+            c.StartsAt.Value.Date != date || c.EndsAt.Value <= c.StartsAt.Value || c.EndsAt.Value > date.AddDays(1) ||
+            c.Status != (b.Active ? CalendarEventStatus.Scheduled : CalendarEventStatus.Cancelled) ||
+            row.LogicalName != D365LeaveSchema.LeaveOutbox || row.RowVersion is not null ||
+            row.GetAttributeValue<EntityReference>("new_tenantid") is not { LogicalName: "account" } tenant ||
+            tenant.Id != b.Scope.ChurchId ||
+            row.GetAttributeValue<EntityReference>("new_leaverequestid") is not { LogicalName: "new_leaverequest" } parent ||
+            parent.Id != blocked.RequestId || row.GetAttributeValue<string>("new_operationid") != ProjectionOperation(intent).ToString("D") ||
+            row.GetAttributeValue<OptionSetValue>("new_target")?.Value != 100000001 ||
+            row.GetAttributeValue<OptionSetValue>("new_eventkind")?.Value != 100000001 ||
+            row.Attributes.Keys.Any(key => key.StartsWith("new_blocked", StringComparison.Ordinal) ||
+                key.StartsWith("new_calendar", StringComparison.Ordinal))) throw ContractGap();
+        var first = JsonSerializer.Serialize(new { version = 1, kind = "blocked-date", requestId = blocked.RequestId.ToString("D"),
+                    contactId = blocked.Change.Scope.ContactId.ToString("D"),
+                    startsOn = blocked.Change.StartsOn.ToDateTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    endsOn = blocked.Change.EndsOn.ToDateTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    sourceKind = (int)blocked.Change.Source.Kind, sourceId = blocked.Change.Source.Id.ToString("D"),
+                    sourceVersion = D365LeaveSchema.FormatVersion(blocked.Change.SourceVersion), active = blocked.Change.Active });
+        var second = JsonSerializer.Serialize(new { version = 1, kind = "calendar-event", requestId = calendar.RequestId.ToString("D"),
+                    eventId = calendar.Change.GetEventId().ToString("D"), eventKey = calendar.Change.GetEventKey(),
+                    type = (int)calendar.Change.Type, audience = (int)calendar.Change.Audience, name = calendar.Change.Name,
+                    startsAtLocal = calendar.Change.StartsAt.Value.ToString("O", CultureInfo.InvariantCulture),
+                    endsAtLocal = calendar.Change.EndsAt.Value.ToString("O", CultureInfo.InvariantCulture),
+                    timeZoneId = calendar.Change.Scope.IanaTimeZoneId,
+                    sourceKind = (int)calendar.Change.Source.Kind, sourceId = calendar.Change.Source.Id.ToString("D"),
+                    sourceVersion = D365LeaveSchema.FormatVersion(calendar.Change.SourceVersion),
+                    status = (int)calendar.Change.Status, groupId = calendar.Change.GroupId?.ToString("D") });
+        if (first.Length > 4000 || second.Length > 4000) throw ContractGap();
+        row["new_blockedeventid"] = blocked.Id.ToString("D");
+        row["new_calendareventid"] = calendar.Id.ToString("D");
+        row["new_blockedpayload"] = first;
+        row["new_calendarpayload"] = second;
+        row["new_blockeddeliverystate"] = "Pending";
+        row["new_calendardeliverystate"] = "Pending";
+    }
 
     /// <summary>固定安全錯誤不包含教會、會友、案件、SDK 輸入或付款／附件內容。</summary>
     private static LeavePersistenceContractException ContractGap() => new();
@@ -641,6 +700,8 @@ internal sealed class D365LeaveAuthority : ILeaveAuthority, ILeaveAttachmentUplo
         private readonly Dictionary<Guid, Entity> staffProfiles = new();
         private readonly HashSet<Guid> writtenLedgers = new();
         private readonly Dictionary<Guid, (Guid RequestId, string Payload)> stagedOutbox = new();
+        // 僅持有本次尚未提交的帳本事件，避免覆寫已投遞的歷史列。
+        private readonly Dictionary<Guid, Entity> pendingProjections = new();
         private bool completed;
 
         internal D365LeaveTransaction(IOrganizationService service, Entity tenant, Guid organizationId,
@@ -1152,68 +1213,20 @@ internal sealed class D365LeaveAuthority : ILeaveAuthority, ILeaveAttachmentUplo
                     sourceVersion = D365LeaveSchema.FormatVersion(intent.Change.SourceVersion), active = intent.Change.Active });
         }
 
-        /// <inheritdoc />
-        /// <summary>將同日兩個投影封裝到單一 F4 outbox，保存兩個子事件識別、payload、狀態與租約欄位。</summary>
+        /// <summary>由同案同日帳本鍵定位原 F4 建立要求，缺少原案或已消耗的事件均拒絕整筆交易。</summary>
         public void StageCombinedProjection(CombinedLeaveProjectionIntent intent)
         {
+            EnsureOpen();
             var blocked = intent.BlockedDate;
-            var calendar = intent.CalendarEvent;
-            if (blocked.Id == Guid.Empty || calendar.Id == Guid.Empty || blocked.RequestId != calendar.RequestId ||
-                blocked.Change.Scope.ChurchId != TenantId || calendar.Change.Scope.ChurchId != TenantId)
-                throw ContractGap();
-            var blockedPayload = JsonSerializer.Serialize(new
-            {
-                version = 1, kind = "blocked-date", requestId = blocked.RequestId.ToString("D"),
-                eventId = blocked.Id.ToString("D"), sourceVersion = D365LeaveSchema.FormatVersion(blocked.Change.SourceVersion),
-                startsOn = blocked.Change.StartsOn.ToDateTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                endsOn = blocked.Change.EndsOn.ToDateTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
-            }, OutboxJsonOptions);
-            var calendarPayload = JsonSerializer.Serialize(new
-            {
-                version = 1, kind = "calendar-event", requestId = calendar.RequestId.ToString("D"),
-                eventId = calendar.Id.ToString("D"), eventKey = calendar.Change.GetEventKey(),
-                status = (int)calendar.Change.Status, sourceVersion = D365LeaveSchema.FormatVersion(calendar.Change.SourceVersion)
-            }, OutboxJsonOptions);
-            if (blockedPayload.Length > 4000 || calendarPayload.Length > 4000) throw ContractGap();
-            var id = DeterministicGuid.Create("gs2.leave.outbox.combined", TenantId, blocked.Id, calendar.Id);
-            string operation = id.ToString("D");
-            var query = new QueryExpression(D365LeaveSchema.LeaveOutbox)
-            {
-                ColumnSet = new ColumnSet("new_tenantid", "new_leaverequestid", "new_operationid", "new_payloadversion",
-                    "new_payload", "new_eventkind", "new_target", "new_blockedeventid", "new_calendareventid",
-                    "new_blockedpayload", "new_calendarpayload", "new_blockeddeliverystate", "new_calendardeliverystate",
-                    "new_blockedleaseid", "new_calendarleaseid", "new_blockedleaseuntil", "new_calendarleaseuntil",
-                    "new_blockedretryon", "new_calendarretryon")
-            };
-            query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, TenantId);
-            query.Criteria.AddCondition("new_operationid", ConditionOperator.Equal, operation);
-            var rows = ReadRows(query, 1);
-            if (rows.Count != 0)
-            {
-                var saved = rows[0];
-                if (saved.Id != id || saved.GetAttributeValue<string>("new_blockedeventid") != blocked.Id.ToString("D") ||
-                    saved.GetAttributeValue<string>("new_calendareventid") != calendar.Id.ToString("D") ||
-                    saved.GetAttributeValue<string>("new_blockeddeliverystate") != "Pending" ||
-                    saved.GetAttributeValue<string>("new_calendardeliverystate") != "Pending") throw ContractGap();
-                stagedOutbox.Add(id, (blocked.RequestId, blockedPayload + calendarPayload));
-                return;
-            }
-            var row = new Entity(D365LeaveSchema.LeaveOutbox, id)
-            {
-                ["new_name"] = operation, ["new_tenantid"] = new EntityReference(D365LeaveSchema.Account, TenantId),
-                ["new_leaverequestid"] = new EntityReference(D365LeaveSchema.LeaveRequest, blocked.RequestId),
-                ["new_operationid"] = operation, ["new_target"] = new OptionSetValue(OutboxTargetCalendar),
-                ["new_eventkind"] = new OptionSetValue(OutboxDecision), ["new_payloadversion"] = 1,
-                ["new_payload"] = JsonSerializer.Serialize(new { blocked = blockedPayload, calendar = calendarPayload }, OutboxJsonOptions),
-                ["new_status"] = new OptionSetValue(OutboxPending), ["new_attemptcount"] = 0,
-                ["new_blockedeventid"] = blocked.Id.ToString("D"), ["new_calendareventid"] = calendar.Id.ToString("D"),
-                ["new_blockedpayload"] = blockedPayload, ["new_calendarpayload"] = calendarPayload,
-                ["new_blockeddeliverystate"] = "Pending", ["new_calendardeliverystate"] = "Pending"
-            };
-            writes.Add(new CreateRequest { Target = row });
-            stagedOutbox.Add(id, (blocked.RequestId, blockedPayload + calendarPayload));
+            var change = blocked.Change;
+            if (change.Scope.OrganizationId != organizationId || change.Scope.ChurchId != TenantId ||
+                !requests.TryGetValue(blocked.RequestId, out var request) || request.CalendarScope != change.Scope ||
+                request.Version != change.SourceVersion ||
+                !pendingProjections.Remove(ProjectionOperation(intent), out var row)) throw ContractGap();
+            AttachProjection(row, intent);
         }
 
+        /// <summary>保留原單獨事件的資料格式，合併介面不再額外排入這筆要求。</summary>
         public void StageCalendarEvent(LeaveScheduleIntent<CalendarEventChange> intent)
         {
             if (intent.Id == Guid.Empty || intent.Change.Scope.ChurchId != TenantId || intent.RequestId == Guid.Empty)
@@ -1235,6 +1248,7 @@ internal sealed class D365LeaveAuthority : ILeaveAuthority, ILeaveAttachmentUplo
         {
             EnsureOpen();
             ct.ThrowIfCancellationRequested();
+            if (pendingProjections.Count != 0) throw ContractGap();
             if (writes.Count == 0) return;
             var requests = new OrganizationRequestCollection();
             foreach (var fence in fences.OrderBy(pair => pair.Key, StringComparer.Ordinal))
@@ -1831,6 +1845,8 @@ internal sealed class D365LeaveAuthority : ILeaveAuthority, ILeaveAttachmentUplo
             };
             writes.Add(new CreateRequest { Target = row });
             stagedOutbox.Add(id, (requestId, json));
+            if (target == OutboxTargetF4 && eventKind == OutboxDecision)
+                pendingProjections.Add(eventId, row);
         }
 
         private void AddCreateOrExactReadback(string entity, Entity candidate, string[] keyFields, params object[] keyValues)
@@ -1945,7 +1961,7 @@ internal sealed class D365LeaveAuthority : ILeaveAuthority, ILeaveAttachmentUplo
         private void ClearLocalState()
         {
             writes.Clear(); fences.Clear(); requestEntities.Clear(); requests.Clear(); detailEntities.Clear();
-            staffProfiles.Clear(); writtenLedgers.Clear(); stagedOutbox.Clear(); completed = true;
+            staffProfiles.Clear(); writtenLedgers.Clear(); stagedOutbox.Clear(); pendingProjections.Clear(); completed = true;
             service = null!;
             tenant = null!;
         }
