@@ -8,3 +8,6 @@
 
 ## 2026-12-14 16:45 Asia/Taipei (UTC+08:00)｜G4-2 測試專用跨包權威替身
 已新增測試專案限定的 `TestOnlyContactFence`，只在離線測試中模擬已列 R2 的 F4／F5／F8／F9 權威範圍，正式 DI 未註冊。四個 Core 業務服務（請款、保留恢復、到期清理、宮格換版）均經同一 fence 完成寫入、讀回及原鍵精確清理，零殘留。建置 Release 0 警告／錯誤；定向測試 1／1 通過，完整 TRX `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-a\TestResults\test-only-contact-fence.trx`。D365 寫入鎖仍未建立，未執行 LiveGS2。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-15 00:39 Asia/Taipei (UTC+08:00)｜G4-4 組合管線離線回歸
+使用共用安全入口執行 CompositionTests，84／84 通過，確認測試站組態下 G4-4 服務可解析，正式 DI 不註冊測試權威替身，缺平台 Account／DataBindingId 時仍維持拒絕。完整 TRX `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-a\TestResults\gs2\g44-offline-current\tests_net10.0_20261215003927.trx`。此為離線組合證據，不取代 goodshepherd20 正式平台範圍的自有表 LiveGS2。
