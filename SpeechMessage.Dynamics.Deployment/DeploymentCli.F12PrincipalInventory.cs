@@ -5,7 +5,7 @@
  * 執行者、操作者及拒絕者資格查核。此入口不授權、不建立使用者、不新增角色，也不讀取登入憑證。
  * 主要流程：固定命令只接受 goodshepherd20，先以 SDK 核實複本識別，再取得 WhoAmI，分頁讀取
  * 啟用的 systemuser 及其 systemuserroles、role 關聯，按 systemuserid 合併但保留所有不同主體，
- * 最後輸出含主體識別與角色來源的受限清冊供人工核實。
+ * 對指定測試主體加查含繼承的有效權限總數與 F12 名稱候選交集，最後輸出含主體識別與角色來源的受限清冊供人工核實。
  * 信任與隔離：組織名稱不能取代 SDK 唯一識別；目前連線主體會明確標記且不得被選為候選。
  * 使用者顯示名稱只供受限核對，不用作身分鍵；同名而 systemuserid 不同的使用者一律保留。
  * 分頁、總列數與關聯數均有上限，資料不完整、重複權威識別或組織不符時不輸出部分清冊。
@@ -258,6 +258,7 @@ internal static partial class DeploymentCli
                     organizationId = F12PrincipalInventoryOrganizationId,
                     observedUtc = DateTimeOffset.UtcNow,
                     currentCallerId = callerId,
+                    qualification = ReadQualification(service, principals.Values, ct),
                     activePrincipalCount = principals.Count,
                     returnedJoinedRows = totalRows,
                     principals = principals.Values.OrderBy(item => item.DomainName, StringComparer.Ordinal)
@@ -286,6 +287,49 @@ internal static partial class DeploymentCli
                 throw new InvalidDataException("F12 principal inventory exceeded its page limit.");
         }
         throw new InvalidDataException("F12 principal inventory did not complete its bounded query.");
+    }
+
+    /// <summary>
+    /// 僅查三個專用名稱對應的啟用主體。名稱只縮小盤點範圍，不授予任何權限。
+    /// 有效權限包含團隊來源，僅保留總數及與 F12 具名候選的交集；候選仍須另核語意。
+    /// 任何回應不完整或同名多主體皆中斷整份清冊。沿用外層單次租約，無跨次保留。
+    /// </summary>
+    private static object? ReadQualification(IOrganizationService service, IEnumerable<PrincipalRow> principals,
+        CancellationToken ct)
+    {
+        var targets = principals.Where(item => item.DomainName.Split('\\')[^1].ToLowerInvariant()
+            is "gs2f12exec" or "gs2f12op" or "gs2f12deny").ToArray();
+        if (targets.Length == 0)
+            return null;
+        if (targets.Any(item => item.IsCurrentCaller) ||
+            targets.Select(item => item.DomainName.Split('\\')[^1]).Distinct(StringComparer.OrdinalIgnoreCase).Count() != targets.Length)
+            throw new InvalidDataException("F12 test principal is ambiguous or is the current caller.");
+
+        ct.ThrowIfCancellationRequested();
+        var query = new QueryExpression("privilege") { ColumnSet = new ColumnSet("name"), TopCount = 101 };
+        query.Criteria.AddCondition("name", ConditionOperator.Like, "%f12%");
+        var rows = service.RetrieveMultiple(query);
+        if (rows.MoreRecords || rows.Entities.Count > 100 || rows.Entities.Any(row => row.Id == Guid.Empty))
+            throw new InvalidDataException("F12 privilege inventory is incomplete.");
+        var candidates = rows.Entities.ToDictionary(row => row.Id, row => RequireText(row, "name", 128));
+        var subjects = new List<object>();
+        foreach (var target in targets)
+        {
+            ct.ThrowIfCancellationRequested();
+            var response = service.Execute(new RetrieveUserPrivilegesRequest { UserId = target.Id });
+            if (response is not RetrieveUserPrivilegesResponse { RolePrivileges: { } privileges } ||
+                privileges.Length > F12PrincipalInventoryMaximumRows ||
+                privileges.Any(item => item is null || item.PrivilegeId == Guid.Empty))
+                throw new InvalidDataException("F12 effective privileges were not returned in full.");
+            var effective = privileges.Select(item => item.PrivilegeId).ToHashSet();
+            subjects.Add(new
+            {
+                systemuserid = target.Id,
+                effectiveCount = effective.Count,
+                matchingPrivilegeIds = candidates.Keys.Where(effective.Contains).Order().ToArray()
+            });
+        }
+        return new { candidates, subjects };
     }
 
     /// <summary>取得已聯結的型別化欄位；缺值、錯型別及空主鍵均視為不完整來源。</summary>

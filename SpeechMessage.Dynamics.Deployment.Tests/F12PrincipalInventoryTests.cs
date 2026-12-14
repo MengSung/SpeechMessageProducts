@@ -6,7 +6,7 @@
  * 透過部署器唯讀查詢核心驗證輸出主鍵、全部角色、呼叫者標記與完整分頁。
  * 信任與隔離：替身只存在單一測例，不共用使用者或組織狀態。顯示名稱重複時依 systemuserid 保留兩筆，
  * 並將 WhoAmI 使用者標記為 currentCaller。錯組織及錯參數必須在資料輸出或連線前拒絕。
- * 故障注入與決定性斷言：寫入 API 一律擲出；測試還注入錯複本、重複角色聯結及續頁情形。
+ * 故障注入與決定性斷言：寫入 API 一律擲出；測試還注入錯複本、重複角色聯結、續頁及有效權限回應遺失。
  * 斷言涵蓋精確組織、欄位、關聯、租約只回收一次、來源不完整時不發布部分清冊，以及無寫入呼叫。
  * 所有替身均為記憶體物件，測例結束即由 GC 回收，沒有外部連線或清理資料列。
  */
@@ -101,6 +101,27 @@ public sealed class F12PrincipalInventoryTests
         Assert.Equal("cursor-1", service.LastCookie);
     }
 
+    /// <summary>專用主體即使只有繼承權限也必須列計，缺回應不可誤作零權限。替身拒絕所有寫入。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Inventory_RequiresEffectivePrivilegeReadbackForTestIdentity(bool missing)
+    {
+        var service = new PrincipalService { TestSubject = true, MissingPrivileges = missing };
+        if (missing)
+            Assert.Throws<InvalidDataException>(() => DeploymentCli.ReadF12PrincipalInventory(service, default));
+        else
+        {
+            using var result = JsonDocument.Parse(DeploymentCli.ReadF12PrincipalInventory(service, default));
+            var evidence = result.RootElement.GetProperty("qualification");
+            var subject = Assert.Single(evidence.GetProperty("subjects").EnumerateArray());
+            Assert.Equal(Second, subject.GetProperty("systemuserid").GetGuid());
+            Assert.Equal(1, subject.GetProperty("effectiveCount").GetInt32());
+            Assert.Equal(OperatorRole, Assert.Single(subject.GetProperty("matchingPrivilegeIds").EnumerateArray()).GetGuid());
+        }
+        Assert.Equal(0, service.WriteCalls);
+    }
+
     /// <summary>每次測例各自擁有合成服務，租約關閉時只增加一次回收計數。</summary>
     private sealed class PrincipalConnector(PrincipalService service) : IOrganizationConnector
     {
@@ -119,6 +140,8 @@ public sealed class F12PrincipalInventoryTests
     /// <summary>只支援固定組織核身與主體／角色唯讀聯結，所有資料寫入均拒絕。</summary>
     private sealed class PrincipalService : IOrganizationService
     {
+        internal bool TestSubject { get; init; }
+        internal bool MissingPrivileges { get; init; }
         internal bool WrongCopy { get; init; }
         internal bool DuplicateRole { get; init; }
         internal bool MoreRecords { get; init; }
@@ -126,7 +149,7 @@ public sealed class F12PrincipalInventoryTests
         internal int WriteCalls { get; private set; }
         internal string? LastCookie { get; private set; }
 
-        /// <summary>只接受組織唯一識別與目前連線者查詢。</summary>
+        /// <summary>只接受組織、連線者與指定測試主體的有效權限查詢。</summary>
         public OrganizationResponse Execute(OrganizationRequest request)
         {
             if (request is RetrieveCurrentOrganizationRequest)
@@ -144,12 +167,25 @@ public sealed class F12PrincipalInventoryTests
                 };
             if (request is WhoAmIRequest)
                 return new WhoAmIResponse { Results = { ["UserId"] = Caller } };
+            if (TestSubject && request is RetrieveUserPrivilegesRequest privileges)
+            {
+                Assert.Equal(Second, privileges.UserId);
+                var response = new RetrieveUserPrivilegesResponse();
+                if (!MissingPrivileges)
+                    response.Results["RolePrivileges"] = new[] { new RolePrivilege { PrivilegeId = OperatorRole } };
+                return response;
+            }
             throw new InvalidOperationException("Unexpected SDK request.");
         }
 
         /// <summary>核對固定最小欄位與角色關聯，分頁 cookie 只在合成的第二頁使用。</summary>
         public EntityCollection RetrieveMultiple(QueryBase query)
         {
+            if (TestSubject && query is QueryExpression { EntityName: "privilege" } filter)
+            {
+                Assert.Equal("%f12%", Assert.Single(Assert.Single(filter.Criteria.Conditions).Values));
+                return new EntityCollection([new Entity("privilege", OperatorRole) { ["name"] = "prvSyntheticF12" }]);
+            }
             QueryPages++;
             var read = Assert.IsType<QueryExpression>(query);
             Assert.Equal("systemuser", read.EntityName);
@@ -170,7 +206,7 @@ public sealed class F12PrincipalInventoryTests
                 {
                     JoinPrincipal(First, "測試主體", "GS2TEST\\member", MemberRole, "F12 測試執行者"),
                     JoinPrincipal(First, "測試主體", "GS2TEST\\member", OperatorRole, "F12 測試操作者"),
-                    JoinPrincipal(Second, "測試主體", "GS2TEST\\operator", MemberRole, "F12 測試拒絕者")
+                    JoinPrincipal(Second, "測試主體", TestSubject ? "GS2TEST\\gs2f12deny" : "GS2TEST\\operator", MemberRole, "F12 測試拒絕者")
                 };
                 if (DuplicateRole)
                     rows.Add(JoinPrincipal(First, "測試主體", "GS2TEST\\member", MemberRole, "重複指派"));
