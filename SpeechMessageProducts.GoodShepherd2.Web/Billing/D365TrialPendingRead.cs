@@ -109,7 +109,8 @@ internal sealed partial class D365TrialLifecycleStore
 
     /// <summary>首次領件與重播共用同一個原始商戶、名額及已綁卡意圖的檢查，不採用目前組態代填。</summary>
     private static (TrialLifecycleSnapshot Trial, Entity Slot, Entity Intent) ReadTrialBinding(IOrganizationService sdk,
-        LifecycleScope scope, Entity account, EntityReference link, long generation, DateTimeOffset end, CancellationToken ct)
+        LifecycleScope scope, Entity account, EntityReference link, long generation, DateTimeOffset end, CancellationToken ct,
+        SlotStatus expectedSlot = SlotStatus.Allocated)
     {
         var trialId = scope.TenantId;
         string version = generation.ToString("D19", CultureInfo.InvariantCulture);
@@ -117,7 +118,7 @@ internal sealed partial class D365TrialLifecycleStore
         ct.ThrowIfCancellationRequested();
         if (slot.LogicalName != "new_channelslot" || slot.Id != link.Id || !Links(slot, "new_tenant", "account", trialId) ||
             slot.GetAttributeValue<EntityReference>("new_channel") is not { LogicalName: "new_linechannel" } channel ||
-            channel.Id == Guid.Empty || slot.GetAttributeValue<OptionSetValue>("new_slotstatus")?.Value != (int)SlotStatus.Allocated)
+            channel.Id == Guid.Empty || slot.GetAttributeValue<OptionSetValue>("new_slotstatus")?.Value != (int)expectedSlot)
             throw new D365TrialLifecycleContractException();
 
         RequireOriginalBindingSchema(sdk, ct);

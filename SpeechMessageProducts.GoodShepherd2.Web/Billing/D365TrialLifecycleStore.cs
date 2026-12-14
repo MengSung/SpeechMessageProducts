@@ -57,8 +57,10 @@ internal sealed partial class D365TrialLifecycleStore : ITrialMaintenanceStore, 
     private readonly SchedulingOptions deployment;
 
     /// <summary>保存 Host 的固定測試部署快照與借用型連線管理器，不接收 request 權限或 SDK service。</summary>
-    public D365TrialLifecycleStore(IDataverseConnectionManager manager, SchedulingOptions deployment)
+    public D365TrialLifecycleStore(IDataverseConnectionManager manager, SchedulingOptions deployment,
+        ITrialMenuDestinationAuthority? trialMenus = null)
     {
+        this.trialMenus = trialMenus;
         this.manager = manager ?? throw new ArgumentNullException(nameof(manager));
         this.deployment = deployment ?? throw new ArgumentNullException(nameof(deployment));
     }
@@ -119,29 +121,9 @@ internal sealed partial class D365TrialLifecycleStore : ITrialMaintenanceStore, 
         DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
         Reject<TrialLifecycleOutcome>(expected?.Scope ?? default, cancellationToken);
 
-    /// <summary>清理 claim 及完整資源清冊未有發布欄鍵讀回時拒絕清理或名額釋放。</summary>
-    public Task<TenantCleanupClaimResult> ClaimCleanupAsync(LifecycleScope scope, Guid expectedTrialId,
-        DateTimeOffset nowUtc, CancellationToken cancellationToken) => Reject<TenantCleanupClaimResult>(scope, cancellationToken);
-
-    /// <summary>逐資源唯一鍵、狀態、owner 與 fencing 尚未核准前拒絕執行外部或 Dataverse 清理。</summary>
-    public Task<TrialLifecycleOutcome> ProcessResourceAsync(TenantCleanupPlan plan, CleanupResource resource,
-        CancellationToken cancellationToken) => Reject<TrialLifecycleOutcome>(plan?.Trial.Scope ?? default, cancellationToken);
-
     /// <summary>依原資源、操作及試用世代記錄清理失敗，絕不更改接手者的進度。</summary>
     public Task RecordCleanupFailureAsync(TenantCleanupPlan plan, LifecycleAnomaly anomaly,
         CancellationToken cancellationToken) => RecordIncident(plan, null, anomaly, cancellationToken);
-
-    /// <summary>換版 saga 及其 Active key 未完成發布讀回前拒絕建立或取得續作權。</summary>
-    public Task<TrialMenuSwapClaim> PrepareDestinationAsync(LifecycleScope scope, Guid trialId,
-        CancellationToken cancellationToken) => Reject<TrialMenuSwapClaim>(scope, cancellationToken);
-
-    /// <summary>LINE 權限、目的地及同世代 stage fence 未有可驗證契約時拒絕連結或驗證宮格。</summary>
-    public Task<TrialLifecycleOutcome> LinkAndVerifyAsync(TrialMenuSwapPlan plan,
-        CancellationToken cancellationToken) => Reject<TrialLifecycleOutcome>(plan?.Scope ?? default, cancellationToken);
-
-    /// <summary>未能證明原宮格與已連結目的地仍屬同世代時拒絕退役來源宮格。</summary>
-    public Task<TrialLifecycleOutcome> RetireOriginalAsync(TrialMenuSwapPlan plan,
-        CancellationToken cancellationToken) => Reject<TrialLifecycleOutcome>(plan?.Scope ?? default, cancellationToken);
 
     /// <summary>核對原換版工作與宮格後保存異常，重播沿用原通知狀態。</summary>
     public Task RecordSwapFailureAsync(TrialMenuSwapPlan plan, LifecycleAnomaly anomaly,
