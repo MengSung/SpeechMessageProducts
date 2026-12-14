@@ -4,11 +4,15 @@
  * 目的與定位：提供 F12 首次註冊前的 goodshepherd20 使用者與安全角色唯讀盤點，支援核定的
  * 執行者、操作者及拒絕者資格查核。此入口不授權、不建立使用者、不新增角色，也不讀取登入憑證。
  * 主要流程：固定命令只接受 goodshepherd20，先以 SDK 核實複本識別，再取得 WhoAmI，分頁讀取
- * 啟用的 systemuser 及其 systemuserroles、role 關聯，按 systemuserid 合併但保留所有不同主體，
- * 對指定測試主體加查含繼承的有效權限總數與 F12 名稱候選交集，最後輸出含主體識別與角色來源的受限清冊供人工核實。
+ * 啟用的 systemuser 及其 systemuserroles、role 關聯，按 systemuserid 合併但保留所有不同主體。
+ * 對指定測試主體另讀含繼承的有效權限，以及每個安全角色的完整 privilege 清單，只輸出與 F12
+ * 權限候選相符的角色及其權限總數，供確認是否存在僅授予單一 F12 權限的最小角色候選。
+ * 若不存在可安全重用的既有角色，此唯讀命令只回報候選與權限數，建立角色及指派由另一個明確
+ * 寫入窗口命令執行；盤點本身不改動任何安全設定。
+ * 結果包含受限身分與安全角色資訊，只能寫入核准的 ACL 封閉資料夾，不得輸出至一般日誌。
  * 信任與隔離：組織名稱不能取代 SDK 唯一識別；目前連線主體會明確標記且不得被選為候選。
  * 使用者顯示名稱只供受限核對，不用作身分鍵；同名而 systemuserid 不同的使用者一律保留。
- * 分頁、總列數與關聯數均有上限，資料不完整、重複權威識別或組織不符時不輸出部分清冊。
+ * 分頁、角色數、角色權限數與關聯數均有上限，資料不完整、重複權威識別或組織不符時不輸出部分清冊。
  * 生命週期與失敗處理：SDK 租約由 CLI 持有並於輸出前歸還。本檔不建立快取、背景工作、
  * 重試或長期狀態；原始資料只存在當次有界集合，錯誤輸出不回顯主體名稱或執行權資料。
  * 驗證方式：合成 SDK 測試核對租約回收、唯讀操作、組織固定、同名主體保留、角色聯結、
@@ -36,6 +40,9 @@ internal static partial class DeploymentCli
     private const int F12PrincipalInventoryPageSize = 500;
     private const int F12PrincipalInventoryMaximumRows = 10_000;
     private const int F12PrincipalInventoryMaximumPages = 20;
+    private const int F12RoleInventoryPageSize = 100;
+    private const int F12RoleInventoryMaximumRows = 512;
+    private const int F12RoleInventoryMaximumPages = 6;
     private const string F12PrincipalInventoryEvidenceRoot = @"C:\ProgramData\SpeechMessage\lanes\gs2\restricted-f12-20261214";
 
     /// <summary>固定唯讀命令先核實組織，再借用一次 SDK 租約完成盤點並輸出完整結果。</summary>
@@ -114,7 +121,7 @@ internal static partial class DeploymentCli
         var path = Path.GetFullPath(candidate);
         if (!string.Equals(Path.GetDirectoryName(path), root, StringComparison.OrdinalIgnoreCase) ||
             !System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(path),
-                @"\Aprincipals-[0-9]{8}-[0-9]{6}\.json\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant))
+                @"\A(?:principals|f12-role-grant)-[0-9]{8}-[0-9]{6}\.json\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant))
             return false;
 
         var current = new DirectoryInfo(root);
@@ -291,8 +298,9 @@ internal static partial class DeploymentCli
 
     /// <summary>
     /// 僅查三個專用名稱對應的啟用主體。名稱只縮小盤點範圍，不授予任何權限。
-    /// 有效權限包含團隊來源，僅保留總數及與 F12 具名候選的交集；候選仍須另核語意。
-    /// 任何回應不完整或同名多主體皆中斷整份清冊。沿用外層單次租約，無跨次保留。
+    /// 有效權限包含團隊來源，僅保留總數及與 F12 具名候選的交集。另以有界角色查詢確認
+    /// 哪些既有角色實際包含該權限，並以總 privilege 數辨識單權限最小角色候選。
+    /// 任何回應不完整、重複權威識別或角色數超限都中斷整份清冊。沿用外層單次租約，無跨次保留。
     /// </summary>
     private static object? ReadQualification(IOrganizationService service, IEnumerable<PrincipalRow> principals,
         CancellationToken ct)
@@ -312,6 +320,7 @@ internal static partial class DeploymentCli
         if (rows.MoreRecords || rows.Entities.Count > 100 || rows.Entities.Any(row => row.Id == Guid.Empty))
             throw new InvalidDataException("F12 privilege inventory is incomplete.");
         var candidates = rows.Entities.ToDictionary(row => row.Id, row => RequireText(row, "name", 128));
+        var matchingRoles = ReadF12RolePrivilegeCandidates(service, candidates, ct);
         var subjects = new List<object>();
         foreach (var target in targets)
         {
@@ -329,7 +338,85 @@ internal static partial class DeploymentCli
                 matchingPrivilegeIds = candidates.Keys.Where(effective.Contains).Order().ToArray()
             });
         }
-        return new { candidates, subjects };
+        return new { candidates, matchingRoles, subjects };
+    }
+
+    /// <summary>
+    /// 逐一讀取 goodshepherd20 安全角色的完整權限集合，只回傳包含 F12 候選權限的角色。
+    /// 角色總數、頁數及每角色權限數均有硬上限，任何不完整回應或重複權限 ID 都拒絕整份結果。
+    /// 方法僅送 RetrieveMultiple 與 RetrieveRolePrivilegesRoleRequest，絕不修改角色或指派。
+    /// </summary>
+    /// <param name="service">本次唯讀盤點獨占的組織服務。</param>
+    /// <param name="candidates">已核實的 F12 privilege ID 與名稱對照。</param>
+    /// <param name="ct">呼叫端管理的取消訊號。</param>
+    /// <returns>包含 F12 權限的角色、其權限總數與相關權限深度。</returns>
+    private static object[] ReadF12RolePrivilegeCandidates(IOrganizationService service,
+        Dictionary<Guid, string> candidates, CancellationToken ct)
+    {
+        var query = new QueryExpression("role")
+        {
+            ColumnSet = new ColumnSet("roleid", "name", "businessunitid"),
+            PageInfo = new PagingInfo { PageNumber = 1, Count = F12RoleInventoryPageSize },
+            Orders = { new OrderExpression("roleid", OrderType.Ascending) }
+        };
+        var roles = new List<Entity>();
+        string? cookie = null;
+        for (var page = 1; page <= F12RoleInventoryMaximumPages; page++)
+        {
+            ct.ThrowIfCancellationRequested();
+            query.PageInfo.PageNumber = page;
+            query.PageInfo.PagingCookie = cookie;
+            var batch = service.RetrieveMultiple(query);
+            if (batch.Entities.Any(row => row.Id == Guid.Empty ||
+                    row.GetAttributeValue<Guid>("roleid") != row.Id) ||
+                roles.Count + batch.Entities.Count > F12RoleInventoryMaximumRows)
+                throw new InvalidDataException("F12 security role inventory is invalid or exceeded its row limit.");
+            roles.AddRange(batch.Entities);
+            if (!batch.MoreRecords)
+                break;
+            if (string.IsNullOrWhiteSpace(batch.PagingCookie) || page == F12RoleInventoryMaximumPages)
+                throw new InvalidDataException("F12 security role inventory paging was incomplete.");
+            cookie = batch.PagingCookie;
+        }
+
+        var seenRoles = new HashSet<Guid>();
+        var matchingRoles = new List<object>();
+        foreach (var role in roles)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!seenRoles.Add(role.Id) || role.GetAttributeValue<EntityReference>("businessunitid") is not
+                    { LogicalName: "businessunit" } businessUnit || businessUnit.Id == Guid.Empty)
+                throw new InvalidDataException("F12 security role identity was incomplete or duplicated.");
+
+            var roleName = RequireText(role, "name", 256);
+            if (service.Execute(new RetrieveRolePrivilegesRoleRequest { RoleId = role.Id }) is not
+                    RetrieveRolePrivilegesRoleResponse { RolePrivileges: { } privileges } ||
+                privileges.Length > F12PrincipalInventoryMaximumRows ||
+                privileges.Any(item => item is null || item.PrivilegeId == Guid.Empty) ||
+                privileges.Select(item => item.PrivilegeId).Distinct().Count() != privileges.Length)
+                throw new InvalidDataException("F12 security role privilege readback was incomplete or duplicated.");
+
+            var matches = privileges.Where(item => candidates.ContainsKey(item.PrivilegeId))
+                .Select(item => new
+                {
+                    privilegeId = item.PrivilegeId,
+                    name = candidates[item.PrivilegeId],
+                    depth = item.Depth.ToString()
+                }).OrderBy(item => item.name, StringComparer.Ordinal).ToArray();
+            if (matches.Length == 0)
+                continue;
+
+            matchingRoles.Add(new
+            {
+                roleId = role.Id,
+                name = roleName,
+                businessUnitId = businessUnit.Id,
+                totalPrivilegeCount = privileges.Length,
+                isSinglePrivilegeRole = privileges.Length == 1 && matches.Length == 1,
+                matchingPrivileges = matches
+            });
+        }
+        return matchingRoles.ToArray();
     }
 
     /// <summary>取得已聯結的型別化欄位；缺值、錯型別及空主鍵均視為不完整來源。</summary>

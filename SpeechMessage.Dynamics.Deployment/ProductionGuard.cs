@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：部署CLI在任何命令分流及連線之前執行的正式組織關卡，不把白名單或plan雜湊當授權；seed-gs2 是測試組織寫入，明確歸入已知寫命令表。
 主要流程：讀唯一org與production旗標，查catalog並拒絕測試專用命令，正式寫入再讀一行名稱確認。
-G2 舊列補鍵與 C-016 圖示命令均限測試組織，僅套用計為寫入。G3 固定續作為測試專用寫入，在建立正式連線前拒絕。
+G2 舊列補鍵、C-016 圖示命令與 F12 最小角色指派均限測試組織，僅套用計為寫入；F12 命令只准 goodshepherd20 並於正式組織連線前拒絕。G3 固定續作為測試專用寫入，在建立正式連線前拒絕。
 連線後邊界：goodshepherd20、construction、association 即使為 test，也必須由 SDK 讀回精確
 UniqueName 與非空 OrganizationId；正式組織維持原本不分大小寫的名稱比對，goodshepherdback
 保留既有免讀身分的回歸契約。伺服器身分只活到當次核對，不以 caller 名稱或 host 取代。
@@ -55,6 +55,7 @@ internal static class ProductionGuard
         if (production)
         {
             if (args[0] is "smoke" or "shadow" or "live-check" or "ui-export" or "gs2-fs-publish" ||
+                args[0] == DeploymentCli.F12MinimalRoleGrantCommand ||
                 args[0] is DeploymentCli.ChannelSlotIconPlanCommand or DeploymentCli.ChannelSlotIconApplyCommand or DeploymentCli.ChannelSlotIconVerifyCommand ||
                 args[0] is Legacy.LegacyKeyBackfillCli.CommandName or Schema.SchemaDeploymentCli.G3ApplyObservedRemainingCommand ||
                 args[0] == "switch" && args.Contains("--module", StringComparer.Ordinal)) throw Invalid();
@@ -84,7 +85,7 @@ internal static class ProductionGuard
     /// <summary>所有已知寫入列在同一處；後續新增命令須明確加入，不能用「非唯讀」猜測未知命令。</summary>
     internal static bool IsWrite(string[] args) => args.Length > 0 &&
         (args[0] is "apply" or "rollback" or "switch" or "smoke" or "shadow" or "ui-import" or "gs2-fs-publish" or
-            "protect-token" or "assign-channel" or "complete-created-audit" or "live-check" or Seed.Gs2SeedDeployment.CommandName or DeploymentCli.ChannelSlotIconApplyCommand or Schema.SchemaDeploymentCli.G3ApplyObservedRemainingCommand ||
+            "protect-token" or "assign-channel" or "complete-created-audit" or "live-check" or DeploymentCli.F12MinimalRoleGrantCommand or Seed.Gs2SeedDeployment.CommandName or DeploymentCli.ChannelSlotIconApplyCommand or Schema.SchemaDeploymentCli.G3ApplyObservedRemainingCommand ||
             args[0] is "church-defaults" or Legacy.LegacyKeyBackfillCli.CommandName &&
             args.Contains("--apply", StringComparer.Ordinal));
     /// <summary>同步只讀確認一行，最多256字元加CRLF；caller須提供有界reader，不建立無法回收的讀取Task。</summary>

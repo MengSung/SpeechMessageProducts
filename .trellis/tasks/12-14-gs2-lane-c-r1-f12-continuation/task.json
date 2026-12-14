@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "CR-A-023 fresh export/plan 已完成（3 項均屬來源單、pendingKeys=0），定向結構與部署 CLI 測試通過。先提交並推送候選、共享鎖路徑修正及回執，再按通知窗口 apply/verify/Published readback；G4-4 scope handoff 仍待核定 Account/DataBindingId。F12 維持 fail closed，外部雙模型審查未完成。",
+  "nextAction": "F12 最小角色首次窗口遇平台預設權限集合差異後，已精確回滾並以唯讀清冊確認三主體零角色／零 F12 權限；離線改為本次新 RoleId ReplacePrivilegesRoleRequest，定向 14/14、OrganizationsTests 57/57、全套 4,466 通過/52 略過/0 失敗。下一步新通知窗口執行一次角色指派與 CallerId 讀回；失敗則再回滾並維持未啟用。父 Action/runtime authority 六項證據仍欠。外部雙模型審查未完成。",
   "createdAt": "2026-12-14T00:30:00+08:00",
   "branch": "gs2/lane-c"
 }

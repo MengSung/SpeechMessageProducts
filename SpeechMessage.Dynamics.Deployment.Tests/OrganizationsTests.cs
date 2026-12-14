@@ -88,6 +88,19 @@ public sealed class OrganizationsTests
         using var empty = new StringReader("");
         Assert.Throws<InvalidDataException>(() => ProductionGuard.Authorize(["apply", "--org", "synthetic-prod-a", "--production"], catalog, empty, default));
     }
+    /// <summary>F12 角色指派是測試複本專用命令，正式目標在讀取確認輸入或建立連線前拒絕。</summary>
+    [Fact]
+    public void Organizations_F12MinimalRoleGrant_RejectsProductionBeforeConfirmation()
+    {
+        var catalog = OrganizationCatalog.Parse(Valid().ToJsonString());
+        using var confirmation = new StringReader("synthetic-prod-a\n");
+
+        Assert.Throws<InvalidDataException>(() => ProductionGuard.Authorize(
+            [DeploymentCli.F12MinimalRoleGrantCommand, "--org", "synthetic-prod-a", "--production"],
+            catalog, confirmation, default));
+
+        Assert.Equal('s', confirmation.Peek());
+    }
     /// <summary>確認必須大小寫完全相同、至多256字元；畸形及其他組織名稱都拒絕且不消費下一行。</summary>
     [Theory]
     [InlineData("SYNTHETIC-prod-a\n")]
