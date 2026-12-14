@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 
-目的與定位：保護 C-013 的平台 Plugin 註冊範本與 phase 9 schema 衍生實體清單，維持 F3 原三事件契約及唯一租戶守門覆蓋。
+目的與定位：核對 G3 僅啟用好牧人必填教會表，並保護 C-013 的平台 Plugin 註冊範本與 phase 9 schema 衍生實體清單，維持 F3 原三事件契約及唯一租戶守門覆蓋。
 主要功能與流程：複製正式 schema 與註冊文件到每案例私有目錄，呼叫 SchemaFiles 和 RegistrationManifestLoader。逐組織核對合格 UserOwned／account lookup 實體的 Create／Update PreValidation 步驟、產品啟用旗標、TenantBefore 映像及單實體設定，再注入合格新實體證明步驟由 schema 自動衍生。C-035 以未修改的第二批定義驗證付款意圖觸發欄及映像限定 goodshepherd20。
 輸入與依賴：正式 schema／registration JSON、部署 Loader、JsonNode、測試用 SchemaLayerFixture；輸出僅為本機候選文件和斷言結果，不建立組織連線、讀取設定、秘密或 D365 資料。
 隔離與資源生命週期：每案例獨占暫存 repository 與可變 JsonNode，唯讀來源只作複製輸入；fixture 是唯一目錄擁有者並在 Dispose 遞迴移除，沒有共享快取、非同步工作或持久資料。
@@ -161,6 +161,30 @@ public sealed class TenantGuardRegistrationTests
         var plan = new DeploymentPlan("goodshepherd20", DateTimeOffset.UnixEpoch, "", "", "", operations, "");
         if (accepted) DeploymentEngine.ValidateGuardAddOnly(plan);
         else Assert.Throws<InvalidDataException>(() => DeploymentEngine.ValidateGuardAddOnly(plan));
+    }
+
+    /// <summary>以正式 phase 11 驗證增量只含 21 對同步守門，場地鎖依場地分區，其他組織必須拒絕。</summary>
+    [Fact]
+    public void G3Guard_OnlyExpandsRequiredAccountLookups()
+    {
+        var root = FindRepository();
+        var original = RegistrationManifestLoader.LoadTenantGuards(root, "goodshepherd20");
+        var expanded = RegistrationManifestLoader.LoadG3TenantGuards(root, "goodshepherd20");
+        var additional = expanded.Steps.Skip(original.Steps.Count).ToArray();
+        Assert.Equal(42, additional.Length);
+        var expected = SchemaFiles.LoadG3ProductPhase(root).Entities
+            .Where(entity => entity.LogicalName != "new_venueslotlock").Select(entity => entity.LogicalName).Order();
+        Assert.Equal(expected, additional.Select(step => step.Entity).Distinct().Order());
+        Assert.All(additional.GroupBy(step => step.Entity), group =>
+            Assert.Equal(GuardMessages, group.Select(step => step.Message)));
+        Assert.All(additional, step =>
+        {
+            Assert.Equal("PreValidation", step.Stage);
+            Assert.Equal("Synchronous", step.Mode);
+            Assert.Equal("goodshepherd20", Assert.Single(step.EnabledByOrganization.Where(pair => pair.Value)).Key);
+        });
+        foreach (var other in new[] { "construction", "association", "goodshepherdback" })
+            Assert.Throws<InvalidDataException>(() => RegistrationManifestLoader.LoadG3TenantGuards(root, other));
     }
 
     /// <summary>每案複製正式清單到私有目錄，fixture 結束時回收複本。</summary>
