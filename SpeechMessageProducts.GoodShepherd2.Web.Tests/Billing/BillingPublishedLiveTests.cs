@@ -1,5 +1,6 @@
 /*
 檔案整體說明
+D365 協作鎖由安全入口建立及回收，本案例僅唯讀借用線 A 當包的把手。
 目的與定位：G4-1 在 goodshepherd20 以 F12 g201 的建立回執核對測試教會，再以產品資料端逐項檢驗已發布欄鍵。
 主要流程：讀取系統檢視的定義並核對篩選、欄序及排序，避免未知扣款因檢視異動而漏列。唯讀案例檢驗結構、檢視及 g201 欠費投影可讀性，不輸出帳戶內容。
 獨立寫入案例以隨機方案識別空白遠期帳期，重送後核對原列並以版次條件精確清理，D5 另以獨立月份驗證首次未傳輸意圖及同鍵重播，清理僅接受本輪未送銀行的原鍵與列版本。
@@ -39,7 +40,7 @@ public sealed class BillingPublishedLiveTests(ITestOutputHelper output)
     public async Task PublishedBillingContractsAndUnknownPaymentView()
     {
         string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage");
-        using var resource = G1ApplicationLiveLock.Open(Path.Combine(root, "locks", "test-env-d365.lock"), "G4-1");
+        using var resource = G1ApplicationLiveLock.OpenD365("G4-1");
         var accountId = ReadManifest(root);
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         var configuration = ApplicationD365LiveTests.OpenConnectionConfiguration();
@@ -105,7 +106,7 @@ public sealed class BillingPublishedLiveTests(ITestOutputHelper output)
         int month = concurrent ? 9 : 11;
         string period = concurrent ? "2098-09" : "2098-11";
         string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage");
-        using var resource = G1ApplicationLiveLock.Open(Path.Combine(root, "locks", "test-env-d365.lock"), "G4-1");
+        using var resource = G1ApplicationLiveLock.OpenD365("G4-1");
         var organization = new Guid("ec4d281b-bbe7-f111-8cce-00155d007916");
         var scope = new BillingTenantScope(ReadManifest(root), "Sinopac", "JesusTest");
         var input = new BillingCycleInput(new BillingMonth(2098, month), Guid.NewGuid().ToString("N"), 1,
@@ -210,7 +211,7 @@ public sealed class BillingPublishedLiveTests(ITestOutputHelper output)
     public async Task Day5_StageOnceAndCleanOriginalIntent()
     {
         string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage");
-        using var resource = G1ApplicationLiveLock.Open(Path.Combine(root, "locks", "test-env-d365.lock"), "G4-1");
+        using var resource = G1ApplicationLiveLock.OpenD365("G4-1");
         var organization = new Guid("ec4d281b-bbe7-f111-8cce-00155d007916");
         var scope = new BillingTenantScope(ReadManifest(root), "Sinopac", "JesusTest");
         var input = new BillingCycleInput(new BillingMonth(2098, 10), Guid.NewGuid().ToString("N"), 1,

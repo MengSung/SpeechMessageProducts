@@ -7,7 +7,7 @@
 銀行閘道不會被建立或呼叫，故本案例不會產生銀行訂單、付款或推播。
 信任邊界與資源生命週期：只接受 ProgramData 中 creationOutcome=confirmed 的 g201 F12 帳戶並由 SDK 重驗 goodshepherd20、產品、測試旗標及 Active 狀態。
 合成 Contact、課程、報名、學生卡、課程紀錄及 fee 全有預先保存的主鍵與 intent；遇提交回覆不明時不換鍵重送，清理只處理 intent 清冊內且欄位仍相符的資料。
-D365 鎖、User Secrets 組態、SDK manager、服務提供者、測試時限與證據串流均由本案例擁有，依序排空及釋放。
+D365 鎖由安全入口建立及回收。唯讀借用把手、User Secrets 組態、SDK manager、服務提供者、測試時限與證據串流均由本案例擁有，依序排空及釋放。
 失敗處理與驗證：清理前逐筆核對教會、Contact、Course、原替代鍵與 RowVersion；任一不符即停止整批刪除。
 另提供 recovery-tag 路徑，只能依本案例的固定證據目錄與原 intent 清理。測試不連正式組織、LINE、SQL 或銀行。
 */
@@ -15,7 +15,6 @@ using System.Globalization;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.ServiceModel;
-using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -71,7 +70,7 @@ public sealed class CourseEnrollmentLiveTests(ITestOutputHelper output)
     [Fact]
     public async Task LiveGS2_G2_5_LastSeatCompetition_Readback_AndExactCleanup()
     {
-        using var liveLock = AcquireLiveLock();
+        using var liveLock = G1ApplicationLiveLock.OpenD365("G2-5");
         var connection = ApplicationD365LiveTests.OpenConnectionConfiguration();
         using var connectionOwner = (IDisposable)connection;
         var liff = ReadLiffOptions();
@@ -241,32 +240,6 @@ public sealed class CourseEnrollmentLiveTests(ITestOutputHelper output)
                 "); cleanup completed.");
 
         output.WriteLine("G2-5 LiveGS2 goodshepherd20: one of two synthetic students occupied the last seat, the original unpaid fee order read back, and all owned test rows were removed. BankRequests=0.");
-    }
-
-    /// <summary>只建立 CreateNew 鎖，不接手、覆寫或刪除其他回合持有的 D365 測試鎖。</summary>
-    private static FileStream AcquireLiveLock()
-    {
-        string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-            "SpeechMessage", "locks");
-        Directory.CreateDirectory(directory);
-        string path = Path.Combine(directory, "test-env-d365.lock");
-        var stream = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read, 1024,
-            FileOptions.WriteThrough | FileOptions.DeleteOnClose);
-        try
-        {
-            string record = "lane=A wp=G2-5 start=" + DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) +
-                " purpose=LiveGS2" + Environment.NewLine;
-            var bytes = new UTF8Encoding(false, true).GetBytes(record);
-            stream.Write(bytes);
-            stream.Flush(flushToDisk: true);
-            stream.Position = 0;
-            return stream;
-        }
-        catch
-        {
-            stream.Dispose();
-            throw;
-        }
     }
 
     /// <summary>讀取現行 F3 公開 Channel 映射，只供本次權威查詢；不回顯設定值或保存憑證。</summary>

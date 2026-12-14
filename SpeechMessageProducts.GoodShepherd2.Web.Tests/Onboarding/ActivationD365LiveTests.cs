@@ -1,5 +1,6 @@
 /*
  * 檔案整體說明
+D365 協作鎖由安全入口建立及回收，本案例僅唯讀借用線 A 當包的把手。
  * 目的與定位：以 G1-3 產品轉接器驗收已發布的付款意圖與條件式更新，只限 goodshepherd20。
  * 主要流程：先驗線 A 專用 D365 鎖、F12 核定教會代碼與正式 account ID，並確認該教會沒有既有意圖。
  * 兩種啟用方式同時爭用同一用途鍵，只保存一張原單。依勝出的付款方式首次保留未知。試用另驗 CR-A-008 的原子綁卡保留。
@@ -51,7 +52,7 @@ public sealed class ActivationD365LiveTests(ITestOutputHelper output)
     private async Task VerifyOriginalIntentAsync(bool verifyTrialStages)
     {
         string common = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage");
-        using var resourceLock = G1ApplicationLiveLock.Open(Path.Combine(common, "locks", "test-env-d365.lock"), "G1-3");
+        using var resourceLock = G1ApplicationLiveLock.OpenD365("G1-3");
         var configuration = ApplicationD365LiveTests.OpenConnectionConfiguration();
         using var configurationOwner = (IDisposable)configuration;
         string proof = Path.Combine(common, "evidence", "gs2", "G1-3", Guid.NewGuid().ToString("N"), "Logs");

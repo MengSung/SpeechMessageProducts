@@ -1,5 +1,6 @@
 /*
  * 檔案整體說明
+D365 協作鎖由安全入口建立及回收，本案例僅唯讀借用線 A 當包的把手。
  * 目的與定位：01A G1-5 的 AdminBinding_D365Readback，查核受控簽章兌換後保存的管理員綁定。
  * 主要流程：使用原 F12 清冊及同輪簽章事件回執的正式識別，持 D365、LINE 協作鎖，先確認測試組織
  * 與 CX-017 已發布的 Contact 資料表與綁定欄位稽核、欄位長度和 Active 鍵。結構契約通過後才讀本次邀請、F3 名額、Contact、有效 F8 指派與唯一原事件稽核。
@@ -51,7 +52,7 @@ public sealed class AdminBindingLiveTests(ITestOutputHelper output)
         var probe = new AdminBindingReadback(code, RequireId(prefix + "ACCOUNT"), RequireId(prefix + "CHANNEL"),
             RequireId(prefix + "INVITE"), RequireId(prefix + "CONTACT"), RequireId(prefix + "OPERATION"), digest, expectedBinding, start, end);
         string locks = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage", "locks");
-        using var d365Lock = G1ApplicationLiveLock.Open(Path.Combine(locks, "test-env-d365.lock"), "G1-5");
+        using var d365Lock = G1ApplicationLiveLock.OpenD365("G1-5");
         using var lineLock = G1ApplicationLiveLock.Open(Path.Combine(locks, "test-env-line.lock"), "G1-5");
         var configuration = ApplicationD365LiveTests.OpenConnectionConfiguration();
         using var configurationOwner = (IDisposable)configuration;
