@@ -6,7 +6,7 @@
 使用邊界與維護：呼叫端須先驗事件或 LIFF 身分、正式 Channel 所屬以及受眾資格。本檔不以
 部署選項或請求自報範圍取代外層授權。只借當次同步 SDK 租約，取消時完整等候 SDK 並歸還；
 超量、異範圍或歧義拒絕整批，不寫 D365 或保留跨請求狀態。合成測試以嚴格 SDK 替身驗證，
-營運盤點只回傳全教會受眾筆數，與會友查詢共用發布期間及歸屬驗證。管理交易沿用會友及測試教會檢查；正式讀回另走 G1-9 驗收。
+營運盤點要求指定主鍵存在，僅回傳全教會受眾筆數，與會友查詢共用發布期間及歸屬驗證。管理交易沿用會友及測試教會檢查；正式讀回另走 G1-9 驗收。
 */
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
@@ -117,8 +117,8 @@ internal sealed class D365BulletinReader(IDataverseConnectionManager manager, Gu
         return AudienceFilter.Latest(rows, viewer, asOf, cancellationToken: ct);
     }
 
-    /// <summary>在已驗組織租約與測試教會內盤點全教會公告。只取公開受眾，拒絕截斷、重複及異範圍資料，僅回筆數。</summary>
-    internal static int CountPublishedForEveryone(IOrganizationService service, Guid church, DateTime now, CancellationToken ct)
+    /// <summary>在已驗組織租約與測試教會內盤點全教會公告。只取公開受眾，拒絕截斷、重複及異範圍資料，指定主鍵缺席則拒絕回傳。</summary>
+    internal static int CountPublishedForEveryone(IOrganizationService service, Guid church, DateTime now, Guid requiredId, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (church == Guid.Empty || now.Kind != DateTimeKind.Utc)
@@ -135,6 +135,8 @@ internal sealed class D365BulletinReader(IDataverseConnectionManager manager, Gu
             if (row.Audience != BulletinAudience.Everyone || !ids.Add(row.Id))
                 throw InvalidScope();
         }
+        if (!ids.Contains(requiredId))
+            throw InvalidScope();
         return ids.Count;
     }
 
