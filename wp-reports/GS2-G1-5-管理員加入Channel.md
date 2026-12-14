@@ -270,3 +270,7 @@ F12 父 Action V2、核定測試教會、正式原事件與權限讀回及精確
 整合分支 `f139e1d3235c4e0bdec160ecac39b0e7127abffb` 含 `D365AdminBindingStore`、`D365AdminInviteCurrentScope` 與 `AddLaneA` 的 goodshepherd20 條件式註冊。Release 定向 `D365AdminBindingStoreTests`、current-scope、purpose handler、second-admin endpoints 與完整 Composition 合計 89／89 通過；Host 可解析正式資料端，匿名入口授權拒絕不回 503。此為合成 SDK／Host 組合驗證。
 
 目前 G1-5 尚未完成 LiveGS2。F12 父 Action V2、核定 F12 測試教會的正式邀請事件及同輪 Contact／有效角色／稽核讀回、精確清理證據仍未交付，故沒有建立邀請、寫入 D365、呼叫 LINE 或執行 AdminBinding_D365Readback。G1-5 狀態維持進行中；外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-14 14:15 Asia/Taipei (UTC+08:00)｜G1-5-D365 獨立案例
+
+D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-a\SpeechMessageProducts.GoodShepherd2.Web.Tests\Onboarding\AdminBindingStoreLiveTests.cs 已用安全入口編譯與列舉，僅一案。尚未執行。線 B 的 D365InviteCodeService 欄位讀取修正 ee0a2c887 及 19a7e1c51 尚未整合。正式交易會對 g201 的原 Channel 槽執行同值 CAS，推進 Account 版本，並使合成身分暫有管理員指派。執行前須確認測試範圍與原配發，測後按原鍵與版本清除稽核、指派、邀請與 Contact。未授予任何角色，未發出 LINE 訊息。外部雙模型審查因供應商額度不足未完成。
