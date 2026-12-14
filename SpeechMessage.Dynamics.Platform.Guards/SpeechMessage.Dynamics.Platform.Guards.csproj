@@ -1,6 +1,6 @@
 <!--
 檔案整體說明
-目的與定位：建置 C-019 的獨立 net462 租戶守門外掛，供 D365 在核定教會實體的同步事件執行。
+目的與定位：建置 C-019 的獨立 net462 租戶守門外掛，另以 VenueSlotPackage 隔離場地時段守門組件，供 D365 在核定教會實體的同步事件執行。
 主要功能與流程：直接依賴 D365 提供的 Xrm SDK。一般建置產生供單元測試參考的輸出，部署打包由顯式參數及程序環境金鑰啟用。
 使用邊界與維護：守門外掛沒有主機、資料庫或其他產品外掛的參考。打包目錄獨立，金鑰由外部程序持有，專案僅傳遞路徑給編譯器。SDK 與測試宿主均由其各自流程管理。打包不合併 SDK，檢查器確認組件名稱、框架、強式名稱與唯一公開入口；任一檢查失敗不會建立新的部署輸出。
 -->
@@ -22,6 +22,17 @@
     <PackageReference Include="Microsoft.CrmSdk.CoreAssemblies" PrivateAssets="all" />
     <PackageReference Include="System.Text.Json" />
     <AdditionalFiles Include="../build/Plugin/BannedSymbols.txt" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(VenueSlotPackage)' != 'true'">
+    <Compile Remove="VenueSlotGuardPlugin.cs" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(VenueSlotPackage)' == 'true'">
+    <AssemblyName>SpeechMessage.Dynamics.Venue.Guards</AssemblyName>
+    <OutputPath>bin/venue-package/$(Configuration)/</OutputPath>
+    <IntermediateOutputPath>obj/venue-package/$(Configuration)/</IntermediateOutputPath>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(VenueSlotPackage)' == 'true'">
+    <Compile Remove="TenantReferenceGuardPlugin.cs" />
   </ItemGroup>
   <Target Name="ValidateGuardPackagingKey" BeforeTargets="PrepareForBuild"
           Condition="'$(SpeechMessagePackagePlugin)' == 'true'">

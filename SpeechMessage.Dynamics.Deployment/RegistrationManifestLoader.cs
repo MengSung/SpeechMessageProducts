@@ -8,6 +8,7 @@
  * - 從 repo 的固定清單位置讀取並驗證可解析的 JSON 結構。
  * - 非diagnostics的live分級與完整pass摘要必須有效；活動不能攜帶tokenKey，未驗收不當成功。
  * - 精確平台組件保留 F3 核定的兩個型別及三個同步步驟；G1 guard 型別與步驟另依 phase 9 schema 展開、驗證。
+ * - 場地鎖另用單獨組件與唯一同步建立步驟，核對完整固定清冊及測試組織。
  * - LoadG3TenantGuards 僅於好牧人測試組織追加固定 phase 11 教會查閱守門，缺表、欄型漂移或重複步驟即拒絕。
  * - LoadTenantGuards 依各組織 G1 phase 9 新實體的必填 account lookup 建立獨立組件清單，
  *   好牧人採包含第二批的完整結構；另外兩個組織沿用原平台定義。
@@ -41,6 +42,7 @@ internal static class RegistrationManifestLoader
     private const long MaximumManifestBytes = 1024 * 1024;
     private const string PlatformAssemblyName = "SpeechMessage.Dynamics.Platform.Plugins";
     /// <summary>C-019 獨立組件的固定簡名，僅核定測試組織可規劃。</summary>
+    internal const string VenueAssemblyName = "SpeechMessage.Dynamics.Venue.Guards";
     internal const string GuardAssemblyName = "SpeechMessage.Dynamics.Platform.Guards";
     private const string PlatformSlotRequestType =
         "SpeechMessage.Dynamics.Platform.Plugins.ChannelPool.SlotRequestPlugin";
@@ -93,7 +95,7 @@ internal static class RegistrationManifestLoader
             Schema.SchemaFiles.RejectDuplicateProperties(document.RootElement);
             var registration = document.RootElement.Deserialize<RegistrationDocument>(Json) ?? throw InvalidManifest();
             ValidateDocument(registration);
-            if (registration.Assemblies.Any(assembly => assembly.AssemblyName == GuardAssemblyName)) throw InvalidManifest();
+            if (registration.Assemblies.Any(assembly => assembly.AssemblyName is GuardAssemblyName or VenueAssemblyName)) throw InvalidManifest();
             return registration;
         }
         catch (JsonException)
@@ -223,6 +225,18 @@ internal static class RegistrationManifestLoader
         ? [TenantReferenceAttribute, ActivationModeAttribute]
         : [TenantReferenceAttribute];
 
+    /// <summary>場地鎖的範圍來自場地，獨立組件只可對指定測試組織建立單一步驟，完整配置由本地生成。</summary>
+    internal static RegistrationManifest LoadVenueSlotGuard(string organization)
+    {
+        if (organization != "goodshepherd20") throw InvalidManifest();
+        var enabled = PlatformOrganizations.ToDictionary(name => name, name => name == organization, StringComparer.Ordinal);
+        var step = GuardStep("new_venueslotlock", "Create", enabled) with
+        {
+            Type = "SpeechMessage.Dynamics.Venue.Guards.VenueSlotGuardPlugin"
+        };
+        return new RegistrationManifest { AssemblyName = VenueAssemblyName, Steps = Array.AsReadOnly(new[] { step }) };
+    }
+
     /// <summary>為一個 schema 衍生實體建立固定 PreValidation 步驟及精確組織啟用向量。</summary>
     private static StepRegistration GuardStep(string entity, string message,
         IReadOnlyDictionary<string, bool> enabledByOrganization) => new()
@@ -266,6 +280,7 @@ internal static class RegistrationManifestLoader
     /// </summary>
     internal static bool IsAssemblyAllowed(string assemblyName, string organization) => assemblyName switch
     {
+        VenueAssemblyName => organization == "goodshepherd20",
         PlatformAssemblyName or GuardAssemblyName => organization is "goodshepherd20" or "construction" or "association",
         "SpeechMessage.Dynamics.Plugins" or "SpeechMessage.Dynamics.Workflows" =>
             !string.IsNullOrWhiteSpace(organization) && organization is not ("construction" or "association"),
@@ -290,6 +305,13 @@ internal static class RegistrationManifestLoader
     internal static void Validate(RegistrationManifest manifest)
     {
         ArgumentNullException.ThrowIfNull(manifest);
+        // 專用清冊沒有外部輸入，連啟用向量與映像也必須逐值等於固定來源。
+        if (manifest.AssemblyName == VenueAssemblyName)
+        {
+            if (JsonSerializer.Serialize(manifest) != JsonSerializer.Serialize(LoadVenueSlotGuard("goodshepherd20")))
+                throw InvalidManifest();
+            return;
+        }
         if (manifest.SchemaVersion != 2 || manifest.AssemblyName is not
             ("SpeechMessage.Dynamics.Plugins" or "SpeechMessage.Dynamics.Workflows" or PlatformAssemblyName or GuardAssemblyName) ||
             manifest.Steps is null || manifest.Activities is null ||

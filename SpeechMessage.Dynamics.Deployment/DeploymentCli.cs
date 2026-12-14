@@ -12,6 +12,7 @@
  * 固定 G3-0 事件的剩餘規劃及八表參照匯出使用唯讀路由。歷史規劃只讀本機，SDK 讀回由各命令獨占一次租約。
  * G4 的平台及好牧人生命週期選項各用明確的唯讀階段參數，組織範圍由結構路由驗證。
  * FS 的三個新產品組織以 plan／apply／verify --org 預設載入核定分層結構，不要求 Plugin DLL；
+ * --venue-slot 僅允許 goodshepherd20 的場地鎖獨立組件規劃、只新增及讀回。
  * 同三個動詞可加唯一 --registration 選取既有 Plugin 流程，或以 --gs2-guards 選 G1 獨立守門組件。另加 --include-g3 僅允許好牧人測試組織規劃、套用或驗證教會守門增量。
  * 守門組件只限三個測試組織，規劃及套用都拒絕修改既有註冊。
  * G2 舊列補鍵只對 goodshepherd20 進行盤點，須有 --apply 才會持寫鎖與送出條件式更新。
@@ -274,6 +275,11 @@ internal static partial class DeploymentCli
                 report, sharedLockDirectory, artifactRoot, writeLockTimeout, cancellationToken);
 
         var guardRegistration = args.Contains("--gs2-guards", StringComparer.Ordinal);
+        var venueSlot = args.Contains("--venue-slot", StringComparer.Ordinal);
+        if (venueSlot && (!guardRegistration || target.Name != "goodshepherd20" ||
+            args[0] is not ("plan" or "apply" or "verify") || args.Count(value => value == "--venue-slot") != 1 ||
+            args.Contains("--include-g3", StringComparer.Ordinal)))
+            return 2;
         var includeG3 = args.Contains("--include-g3", StringComparer.Ordinal);
         if (includeG3 && (!guardRegistration || target.Name != "goodshepherd20" ||
             args[0] is not ("plan" or "apply" or "verify") || args.Count(value => value == "--include-g3") != 1))
@@ -293,7 +299,7 @@ internal static partial class DeploymentCli
                 return 2;
             }
 
-            args = args.Where(value => value is not ("--gs2-guards" or "--include-g3")).ToArray();
+            args = args.Where(value => value is not ("--gs2-guards" or "--include-g3" or "--venue-slot")).ToArray();
         }
 
         var registrationMode = args.Contains("--registration", StringComparer.Ordinal);
@@ -469,7 +475,9 @@ internal static partial class DeploymentCli
                 return 0;
             }
             var registration = guardRegistration
-                ? new RegistrationDocument { Assemblies = [includeG3
+                ? new RegistrationDocument { Assemblies = [venueSlot
+                    ? RegistrationManifestLoader.LoadVenueSlotGuard(command.Organization)
+                    : includeG3
                     ? RegistrationManifestLoader.LoadG3TenantGuards(repositoryRoot, command.Organization)
                     : RegistrationManifestLoader.LoadTenantGuards(repositoryRoot, command.Organization)] }
                 : RegistrationManifestLoader.LoadForOrganization(repositoryRoot, command.Organization);
@@ -1018,7 +1026,7 @@ internal static partial class DeploymentCli
         output.WriteLine("Commands: plan --org <name> | apply --org <name> --plan <file> | verify --org <name>");
         output.WriteLine("          New product organizations default to schema layers; add --registration for Plugin plan/apply/verify.");
         output.WriteLine("          Add --gs2-guards for the standalone GS2 guard registration in approved test organizations.");
-        output.WriteLine("          With --gs2-guards use --include-g3 for goodshepherd20 plan/apply/verify only.");
+        output.WriteLine("          With --gs2-guards use --include-g3 or --venue-slot for goodshepherd20 plan/apply/verify only.");
         output.WriteLine("          quiesce --org <test-name> [--apply] (requires the F0 classification policy for apply)");
         output.WriteLine("          inventory --org goodshepherd20 (metadata and server aggregate counts only)");
         output.WriteLine("          inspect-application-key --org goodshepherd20 (read-only)");
