@@ -1,0 +1,179 @@
+{
+  "schemaVersion": 1,
+  "activePhase": 11,
+  "phaseScope": "change-order-add-only",
+  "changeOrderId": "CR-B-008",
+  "workPackage": "G3-3",
+  "organization": "goodshepherd20",
+  "organizationId": "ec4d281b-bbe7-f111-8cce-00155d007916",
+  "solution": "SpeechMessageCore",
+  "publisher": "SpeechMessagePublisher",
+  "prefix": "new",
+  "entities": [
+    {
+      "logicalName": "new_serviceinvitationreceipt",
+      "displayName": "服事邀請事件收據",
+      "pluralName": "服事邀請事件收據",
+      "isNew": true,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "optimisticConcurrency": true,
+      "primaryName": "new_name",
+      "fields": [
+        {
+          "logicalName": "new_name",
+          "displayName": "名稱",
+          "type": "string",
+          "phase": 11,
+          "required": true,
+          "maxLength": 100
+        },
+        {
+          "logicalName": "new_tenantid",
+          "displayName": "教會",
+          "type": "lookup",
+          "phase": 11,
+          "required": true,
+          "target": "account",
+          "cascadeMerge": "Cascade"
+        },
+        {
+          "logicalName": "new_serviceslotid",
+          "displayName": "原服事名額",
+          "type": "lookup",
+          "phase": 11,
+          "required": true,
+          "target": "new_serviceslot",
+          "cascadeMerge": "NoCascade"
+        },
+        {
+          "logicalName": "new_slotcandidateid",
+          "displayName": "原名額候選",
+          "type": "lookup",
+          "phase": 11,
+          "required": false,
+          "target": "new_slotcandidate",
+          "cascadeMerge": "NoCascade"
+        },
+        {
+          "logicalName": "new_eventid",
+          "displayName": "原伺服器事件",
+          "type": "string",
+          "phase": 11,
+          "required": true,
+          "maxLength": 36
+        },
+        {
+          "logicalName": "new_channelid",
+          "displayName": "原通道",
+          "type": "string",
+          "phase": 11,
+          "required": true,
+          "maxLength": 36
+        },
+        {
+          "logicalName": "new_actorcontactid",
+          "displayName": "原操作會友",
+          "type": "string",
+          "phase": 11,
+          "required": false,
+          "maxLength": 36
+        },
+        {
+          "logicalName": "new_invitationid",
+          "displayName": "原邀請",
+          "type": "string",
+          "phase": 11,
+          "required": false,
+          "maxLength": 36
+        },
+        {
+          "logicalName": "new_nextinvitationid",
+          "displayName": "新邀請",
+          "type": "string",
+          "phase": 11,
+          "required": false,
+          "maxLength": 36
+        },
+        {
+          "logicalName": "new_recipientcontactid",
+          "displayName": "新邀請收件會友",
+          "type": "string",
+          "phase": 11,
+          "required": false,
+          "maxLength": 36
+        },
+        {
+          "logicalName": "new_expectedversion",
+          "displayName": "原名額版次",
+          "type": "string",
+          "phase": 11,
+          "required": true,
+          "maxLength": 19
+        },
+        {
+          "logicalName": "new_committedversion",
+          "displayName": "提交後名額版次",
+          "type": "string",
+          "phase": 11,
+          "required": true,
+          "maxLength": 19
+        },
+        {
+          "logicalName": "new_action",
+          "displayName": "原事件動作",
+          "type": "integer",
+          "phase": 11,
+          "required": true,
+          "minimum": 1,
+          "maximum": 4
+        },
+        {
+          "logicalName": "new_slotstatus",
+          "displayName": "提交後名額狀態",
+          "type": "integer",
+          "phase": 11,
+          "required": true,
+          "minimum": 1,
+          "maximum": 4
+        },
+        {
+          "logicalName": "new_evaluatedon",
+          "displayName": "判定時間",
+          "type": "datetime",
+          "phase": 11,
+          "required": true,
+          "behavior": "UserLocal",
+          "format": "DateAndTime"
+        },
+        {
+          "logicalName": "new_dispatchby",
+          "displayName": "派送期限",
+          "type": "datetime",
+          "phase": 11,
+          "required": false,
+          "behavior": "UserLocal",
+          "format": "DateAndTime"
+        },
+        {
+          "logicalName": "new_respondby",
+          "displayName": "回覆期限",
+          "type": "datetime",
+          "phase": 11,
+          "required": false,
+          "behavior": "UserLocal",
+          "format": "DateAndTime"
+        }
+      ],
+      "keys": [
+        {
+          "logicalName": "new_ak_serviceinvitationreceipt_event",
+          "attributes": [
+            "new_tenantid",
+            "new_eventid"
+          ]
+        }
+      ]
+    }
+  ]
+}
