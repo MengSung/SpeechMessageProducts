@@ -21,6 +21,6 @@
   "children": [],
   "parent": null,
   "relatedFiles": [],
-  "notes": "F12 role assignment Lookup compatibility, named fail-closed diagnostics, and bounded role privilege ID/depth projection pass 21/21 focused Release tests. Three role grant attempts were compensated and independently read back as zero assignments and zero effective F12 privilege. Latest readback: 5 privileges, one target F12 Read at Global depth, four unexpected privileges. Next approved goodshepherd20 window will capture their exact IDs/depths before deciding on a safe grant implementation. F12 Action remains unregistered. External dual-model review is incomplete due provider quota.",
+  "notes": "已確認 goodshepherd20 新角色 Published 讀回含四項 SharePoint 預設權限及目標 F12 Read，且各為 Global。新增逐項移除非 F12 權限的離線候選，未指派前讀回唯一 F12 Read，並以平台拒絕移除故障測試驗證回滾；共用安全入口 Release 定向 21／21 通過，TRX artifacts/test-results/f12-sharepoint-default-privileges-final-20261215/tests_net10.0_20261215063629.trx。06:26 grant 已回滾並獨立確認三主體零角色／零有效 F12 權限。下一步依序處理 G4-4 scope handoff 與 G3-0，之後才安排 F12 實機驗證。父 Action 仍未註冊或啟用。外部雙模型審查因供應商額度不足未完成。",
   "meta": {}
 }

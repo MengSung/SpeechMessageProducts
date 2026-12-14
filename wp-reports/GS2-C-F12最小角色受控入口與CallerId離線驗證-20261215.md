@@ -112,3 +112,10 @@ Microsoft Learn 將 `ReplacePrivilegesRoleRequest` 說明為以 `Privileges` 內
 ## 2026-12-15 06:24 Asia/Taipei (UTC+08:00)｜角色權限 ID／深度投影已受限測試驗證
 
 受限失敗回執現在會保留角色權限總數及最多 16 筆 privilege ID／depth，不保存帳號識別或其他角色資料；超過 16 筆標記截斷。合成測試確認「替換呼叫成功但 Published 權限仍未變」會附上可核對的原權限 ID／深度，並在不符合契約時完整回滾。共用安全入口 Release 21／21 通過、0 失敗、0 略過，TRX `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-role-privilege-id-diagnostic-verified-20261215\tests_net10.0_20261215062401.trx`，SHA-256 `A29066FE574A24F1DCCF32174DBA19B00F2C8C86418F7AA054B0772086220D0E`。文件守門 3,434 檔、0 失敗。下一窗口僅用於取得五筆實機 privilege ID／depth 清單，查明四筆額外權限來源後再更改授權流程。
+## 2026-12-15 06:36 Asia/Taipei (UTC+08:00)｜確認平台預設 SharePoint 權限並加入逐項收斂候選
+
+06:26 受限 grant 回執 `C:\ProgramData\SpeechMessage\lanes\gs2\restricted-f12-20261214\f12-role-grant-20261215-062635.json` SHA-256 `81918815DD091126DFE09CDD462477033FDD95C1768375948A00E281FFE0D5B8` 顯示 D365 最終角色五筆權限均為 Global；目標 F12 Read 為 `de083f59-bd89-4d8f-ac7e-c29ebf3a694a`，另外四個 ID 為 `d71fc8d0-99bc-430e-abd7-d95c64f11e9c`、`fecbd29c-df64-4ede-a611-47226b402c22`、`cfdd12cf-090b-4599-8302-771962d2350a`、`5eb85025-363b-46ea-a77e-ce24159cd231`。Microsoft Learn 文件中這四個 GUID 對應 SharePoint Document／Data 的 Read、Write、Create 權限。現場回執仍為本機權威；本次無使用者指派，CLI 已回滾新角色，06:27 唯讀盤點 SHA-256 `A5ED8A08A7BE39AFA8FEDB886C33F773C189B79276CBD9EFE2893CB3EFDADF30` 確認三主體角色及有效 F12 權限皆為零。
+
+離線候選現於新建角色上先送 ReplacePrivilegesRoleRequest，再按實際讀回逐項 RemovePrivilegeRoleRequest 移除所有非 F12 Global Read 權限；若目標權限缺少或深度錯誤則補正，最後在尚未指派任何主體前精確讀回單一 F12 Read。新增測試模擬四項 SharePoint 預設權限在替換後仍存在，證明四項均被移除；另注入平台拒絕移除，證明流程回滾新角色且拒絕授權。共用安全入口定向 Release 21／21 通過、0 失敗、0 略過，TRX `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-sharepoint-default-privileges-final-20261215\tests_net10.0_20261215063629.trx`。
+
+此為待實機驗證的離線候選，未重試 D365 權限修改；下一窗口只驗逐項移除後的 Published 權限是否精確為一項，失敗即回滾並讀回零殘留。外部雙模型審查因供應商額度不足未完成。
