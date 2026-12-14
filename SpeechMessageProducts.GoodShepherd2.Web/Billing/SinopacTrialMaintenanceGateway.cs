@@ -196,7 +196,7 @@ internal sealed class SinopacTrialMaintenanceGateway : ITrialMaintenanceGateway
     private bool TryValidateClaim(TrialMaintenanceClaim claim, bool requireActiveLease, out Guid profileId)
     {
         profileId = Guid.Empty;
-        if (claim is null || !TryReadSandboxProfileId(out profileId) ||
+        if (claim is null || !TryReadSandboxProfileId(configuration, out profileId) ||
             claim.Trial.PaymentProfileId != profileId || !claim.Trial.Scope.IsValid ||
             claim.Trial.Scope.OrganizationId != D365TenantApplicationAccountLookup.TestOrganizationId ||
             claim.Trial.TrialId == Guid.Empty || claim.Trial.SlotId == Guid.Empty || claim.Trial.ChannelId == Guid.Empty ||
@@ -220,9 +220,10 @@ internal sealed class SinopacTrialMaintenanceGateway : ITrialMaintenanceGateway
     /// 僅讀固定設定快照，不接受 query、claim 或呼叫者提供的 profile 名稱、provider、endpoint、商店或幣別。
     /// sandbox host 精確比對可阻擋名稱仍叫 JesusTest、實際 endpoint 卻指向其他環境的組態漂移。
     /// </summary>
+    /// <param name="configuration">由 Host 持有的測試組態。新試用意圖與維護查詢共用相同商戶驗證。</param>
     /// <param name="profileId">server-owned JesusTest profile 對應的固定 GUID。</param>
     /// <returns>所有測試環境限制通過且 profile ID 明確設定時為 true。</returns>
-    private bool TryReadSandboxProfileId(out Guid profileId)
+    internal static bool TryReadSandboxProfileId(IConfiguration configuration, out Guid profileId)
     {
         profileId = Guid.Empty;
         if (!Guid.TryParseExact(configuration["Channels:OrganizationId"], "D", out var organizationId) ||

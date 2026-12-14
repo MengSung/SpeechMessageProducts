@@ -81,10 +81,7 @@ internal sealed partial class D365TrialLifecycleStore
             channel.Id == Guid.Empty || slot.GetAttributeValue<OptionSetValue>("new_slotstatus")?.Value != (int)SlotStatus.Allocated)
             throw new D365TrialLifecycleContractException();
 
-        var metadata = ReadMetadata(sdk, PaymentIntent);
-        ct.ThrowIfCancellationRequested();
-        RequireOriginalField(metadata, OriginalProfile, 36);
-        RequireOriginalField(metadata, TrialGeneration, 19);
+        RequireOriginalBindingSchema(sdk, ct);
         var orders = new QueryExpression(PaymentIntent)
         {
             TopCount = 2,
@@ -123,6 +120,16 @@ internal sealed partial class D365TrialLifecycleStore
             { Generation = generation, PaymentProfileId = profile };
         return new TrialMaintenanceClaim(snapshot, claim.Id, action)
             { Generation = generation, OperationId = operation, Fence = fence, LeaseExpiresAtUtc = expiry };
+    }
+
+    /// <summary>建立新意圖與查原單共用同一份已發布欄型及稽核契約，資料庫未合批時不猜測欄位。</summary>
+    internal static void RequireOriginalBindingSchema(IOrganizationService sdk, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var metadata = ReadMetadata(sdk, PaymentIntent);
+        ct.ThrowIfCancellationRequested();
+        RequireOriginalField(metadata, OriginalProfile, 36);
+        RequireOriginalField(metadata, TrialGeneration, 19);
     }
 
     /// <summary>兩個只新增欄位可以容納歷史空值，但新占用讀回只能使用已發布、啟用稽核的指定字串欄。</summary>
