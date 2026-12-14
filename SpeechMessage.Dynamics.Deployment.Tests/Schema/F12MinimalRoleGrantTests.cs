@@ -12,7 +12,7 @@
  * 固定失敗角色複本的補救測試另驗證全使用者關聯先盤點、僅移除指定執行者及四個精確角色識別。
  * 角色關聯讀回測試分別注入 SDK 可能回傳的 Guid 與 EntityReference Lookup，確認兩者都維持主體／角色 ID 驗證。
  * 拒絕者有效權限於建立角色後變成非零時，測試要求受限診斷精確標示條件，並驗證補償回到零殘留。
- * 另注入權限替換的 Dataverse fault，確認原錯誤階段／request 診斷與有界本文投影可讀，且角色資料仍精確回滾。
+ * 權限替換故障測試注入 Dataverse fault 及「成功回覆但讀回未變」兩種情況，確認原始診斷、最終欄位集合比對與精確回滾。
  * 這些合成斷言不代表 D365 9.1 實機寫入已通過。
  */
 using System;
@@ -111,6 +111,21 @@ public sealed class F12MinimalRoleGrantTests
         Assert.Single(service.RolePrivileges[grant.RoleId]);
         Assert.Equal(Privilege, service.RolePrivileges[grant.RoleId].Single().PrivilegeId);
         Assert.Equal(PrivilegeDepth.Global, service.RolePrivileges[grant.RoleId].Single().Depth);
+    }
+
+    /// <summary>模擬平台接受取代請求但權限未變更，確認最終 Published 清單不符會被定位並回滾。</summary>
+    [Fact]
+    public void Apply_ReportsUnchangedPrivilegesAfterReplaceAndRollsBack()
+    {
+        var service = new GrantService { NewRoleHasDefaultPrivileges = true, IgnoreReplacePrivileges = true };
+
+        var failure = Assert.Throws<InvalidDataException>(() => F12MinimalRoleGrant.Apply(service, default));
+
+        Assert.Contains("final-role-privilege-set-count-1-matches-0", failure.Message, StringComparison.Ordinal);
+        Assert.True(service.ReplacePrivilegesCalled);
+        Assert.Empty(service.Roles);
+        Assert.Empty(service.RolePrivileges);
+        Assert.All(service.UserRoles.Values, Assert.Empty);
     }
 
     /// <summary>權限替換 fault 需保留原始平台錯誤、定位 request，有界保存本文並回滾本次角色資源。</summary>
@@ -348,6 +363,7 @@ public sealed class F12MinimalRoleGrantTests
         internal bool ConcurrentNamedRoleAfterCreate { get; init; }
         internal bool NewRoleHasDefaultPrivileges { get; init; }
         internal bool FailReplacePrivileges { get; init; }
+        internal bool IgnoreReplacePrivileges { get; init; }
         internal bool AssignmentLookupsAreGuids { get; init; }
         internal bool UnexpectedAssignmentLookupType { get; set; }
         internal bool DeniedGetsF12AfterRoleCreated { get; init; }
@@ -443,9 +459,11 @@ public sealed class F12MinimalRoleGrantTests
                             Message = new string('m', 5_000),
                             TraceText = new string('t', 9_000)
                         }, "Injected privilege replacement failure.");
+                ReplacePrivilegesCalled = true;
+                if (IgnoreReplacePrivileges)
+                    return new ReplacePrivilegesRoleResponse();
                 privileges.Clear();
                 privileges.AddRange(replace.Privileges);
-                ReplacePrivilegesCalled = true;
                 return new ReplacePrivilegesRoleResponse();
             }
             if (request is RemovePrivilegeRoleRequest remove)

@@ -21,6 +21,6 @@
   "children": [],
   "parent": null,
   "relatedFiles": [],
-  "notes": "Guid／EntityReference Lookup 讀回、具名拒絕診斷及四個固定失敗角色清理已通過 20／20 定向離線測試。05:35、05:57 的 D365 grant 嘗試均已回滾並獨立讀回三主體零角色／零有效 F12 權限。下一次寫入前須以具名診斷繼續查明 readback-denied-role。runtime authority／父 Action 註冊仍待進行。外部雙模型審查因額度不足未完成。",
+  "notes": "F12 角色關聯 Guid／EntityReference 讀回與具名權限讀回診斷已通過 21／21 定向離線測試。05:35、05:57、06:08 三次 grant 均已補償並獨立讀回三主體零直接角色／零有效 F12 權限。最新具名失敗為 final-role-privilege-set-mismatch；下一次窗口只用於取得替換後權限數／深度診斷，查明後再決定工具修正。F12 父 Action／runtime authority 未註冊或啟用。外部雙模型審查因額度不足未完成。",
   "meta": {}
 }
