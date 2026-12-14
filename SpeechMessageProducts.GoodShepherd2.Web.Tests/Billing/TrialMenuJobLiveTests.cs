@@ -102,7 +102,7 @@ public sealed class TrialMenuJobLiveTests(ITestOutputHelper output)
             {
                 WriteAssistance("g201 目前同一 Channel 沒有兩筆既有 new_menuset，依指示不自建宮格；G4-2 兩表 LiveGS2 停止，需決定是否移第二輪。", "要決定");
                 output.WriteLine("G4-2 stopped: existing same-channel menu pair is missing; no menu was created.");
-                return;
+                throw new InvalidOperationException("g201 缺少同一 Channel 的兩筆既有 new_menuset，依契約不自建宮格。");
             }
 
             var trialConfig = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
