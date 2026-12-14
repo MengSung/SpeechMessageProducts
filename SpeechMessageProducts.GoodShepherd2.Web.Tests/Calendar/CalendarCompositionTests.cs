@@ -3,7 +3,7 @@
 目的與定位：驗證 G3-1 D365 日曆 viewer/read authority 與事件／封鎖日 writer 由 AddLaneB 限定註冊在核定 goodshepherd20 測試組織，並在資料交易與提醒投遞 owner 缺席時保持 fail closed。
 主要功能與流程：建立不啟動的 Host builder，分別設定核定與非核定組織，呼叫正式線 B composition，
 檢查 viewer/read 兩個 authority 是否同時註冊，並於核定組織的 scoped provider 解析同一個 D365 authority；
-不論原來源同交易條件是否存在，兩個 D365 writer 都可解析，缺 fence 時資料操作仍拒絕；
+不論原來源同交易條件是否存在，兩個 D365 writer 都可解析，提醒資料層另需原通道與交易權威，缺 fence 時資料操作仍拒絕；
 缺派送權威時不註冊提醒工作或停課協調器。
 使用邊界與維護：測試替身只提供不會被呼叫的 Dataverse manager 與教會時鐘，不建立 SDK lease、網路連線、
 LINE client 或 F4 工作。每個 DI provider 與 scope 都由測試明確 Dispose。測試只證 Host 組合及組織限制，
@@ -49,7 +49,11 @@ public sealed class CalendarCompositionTests
         if (includeFence)
             builder.Services.AddScoped(_ => Mock.Of<ICalendarProjectionCommitFence>());
 
+        if (includeFence)
+            builder.Services.AddScoped(_ => Mock.Of<IReminderCommitAuthority>());
         LaneBComposition.AddLaneB(builder);
+        Assert.Equal(approvedOrganization && includeFence,
+            builder.Services.Any(item => item.ServiceType == typeof(IReminderDeliveryStore)));
 
         var viewer = builder.Services.Where(item => item.ServiceType == typeof(ICalendarViewerAuthority));
         var reader = builder.Services.Where(item => item.ServiceType == typeof(ICalendarReadAuthority));
@@ -76,6 +80,8 @@ public sealed class CalendarCompositionTests
         var readAuthority = scope.ServiceProvider.GetRequiredService<ICalendarReadAuthority>();
         Assert.IsType<D365CalendarAuthority>(viewerAuthority);
         Assert.Same(viewerAuthority, readAuthority);
+        if (includeFence)
+            Assert.IsType<D365ReminderDeliveryStore>(scope.ServiceProvider.GetRequiredService<IReminderDeliveryStore>());
         Assert.IsType<D365CalendarEventWriter>(scope.ServiceProvider.GetRequiredService<ICalendarEventWriter>());
         Assert.IsType<D365BlockedDateWriter>(scope.ServiceProvider.GetRequiredService<IBlockedDateWriter>());
         Assert.Null(scope.ServiceProvider.GetService<ReminderDispatchJob>());
