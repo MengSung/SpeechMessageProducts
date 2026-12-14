@@ -5,6 +5,7 @@
  * 主要流程：每次取得固定 goodshepherd20 SDK lease 後，讀回每張必要實體的 Primary ID／Name、Owner、Audit、
  * 樂觀並行、欄位型別／RequiredLevel、Lookup target、子端與參照端同一關聯身份及明訂的刪除限制與 Active key 欄序；
  * 任一 Published 關聯不存在、重複、雙端 ID／名稱不同或端點不符時，在業務資料列查詢與交易前拒絕。
+ * 複合鍵依 goodshepherd20 直接 SDK 讀回逐欄比對，禁止拿排序過的匯出檔推斷順序。
  * 合併寄件匣的封鎖日與行事曆十二欄須各自唯一、選填且開啟稽核，日期須保留 UserLocal 時分。
  * 暫定的 CR-A-012／016 欄位及 Choice 值只描述線 A adapter 的預期契約，Published 讀回未到時固定 fail closed。
  * 使用邊界與隔離：本類只在單次 SDK 操作內使用，沒有 metadata cache、跨組織狀態或資料列；連線與 lease 由呼叫端唯一擁有。
@@ -173,7 +174,7 @@ internal static class D365LeaveSchema
         RequireChoice(byName[LeaveF9Receipt], "new_stage", required: true);
         RequireChoice(byName[LeaveF9Receipt], "new_decision", required: true);
         RequireDateTime(byName[LeaveF9Receipt], "new_decidedon", DateTimeBehavior.UserLocal, required: true);
-        RequireKey(byName[LeaveF9Receipt], "new_ak_leavef9receipt_approval", "new_tenantid", "new_f9approvalid");
+        RequireDeliveryKey(byName[LeaveF9Receipt]);
 
         RequireLookup(byName[LeaveOutbox], "new_tenantid", Account, required: true);
         RequireLookup(byName[LeaveOutbox], "new_leaverequestid", LeaveRequest, required: true);
@@ -189,7 +190,7 @@ internal static class D365LeaveSchema
         RequireInteger(byName[LeaveOutbox], "new_attemptcount", required: true);
         RequireString(byName[LeaveOutbox], "new_safeerrorcode", 64, required: false);
         RequireMergedOutbox(byName[LeaveOutbox].Attributes);
-        RequireKey(byName[LeaveOutbox], "new_ak_leaveoutbox_operation", "new_tenantid", "new_operationid", "new_target", "new_eventkind");
+        RequireDeliveryKey(byName[LeaveOutbox]);
 
         RequireLookup(byName[LeaveAttachment], "new_tenantid", Account, required: true);
         RequireLookup(byName[LeaveAttachment], "new_leaverequestid", LeaveRequest, required: true);
@@ -208,7 +209,7 @@ internal static class D365LeaveSchema
         RequireLookup(byName[LeaveScopeFence], "new_tenantid", Account, required: true);
         RequireString(byName[LeaveScopeFence], "new_scopekey", 160, required: true);
         RequireString(byName[LeaveScopeFence], "new_touchtoken", 36, required: true);
-        RequireKey(byName[LeaveScopeFence], "new_ak_leavescopefence_scope", "new_tenantid", "new_scopekey");
+        RequireDeliveryKey(byName[LeaveScopeFence]);
 
         var relationshipParents = new Dictionary<string, EntityMetadata>(StringComparer.Ordinal);
         foreach (var parentName in RequiredRelationships.Select(relationship => relationship.Parent).Distinct(StringComparer.Ordinal))
@@ -325,6 +326,25 @@ internal static class D365LeaveSchema
             metadata.OwnershipType != ownership || metadata.IsAuditEnabled?.Value != audit ||
             metadata.IsOptimisticConcurrencyEnabled != concurrency)
             throw new LeavePersistenceContractException();
+    }
+
+    /// <summary>直接 SDK 取得的鍵欄序即為正式讀寫契約，不得自行排序，也不得接受相同欄位的反向組合。</summary>
+    internal static void RequireDeliveryKey(EntityMetadata metadata)
+    {
+        switch (metadata.LogicalName)
+        {
+            case LeaveF9Receipt:
+                RequireKey(metadata, "new_ak_leavef9receipt_approval", "new_f9approvalid", "new_tenantid");
+                break;
+            case LeaveOutbox:
+                RequireKey(metadata, "new_ak_leaveoutbox_operation", "new_eventkind", "new_operationid", "new_target", "new_tenantid");
+                break;
+            case LeaveScopeFence:
+                RequireKey(metadata, "new_ak_leavescopefence_scope", "new_scopekey", "new_tenantid");
+                break;
+            default:
+                throw new LeavePersistenceContractException();
+        }
     }
 
     private static void RequireKey(EntityMetadata metadata, string keyName, params string[] fields)
