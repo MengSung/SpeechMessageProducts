@@ -187,7 +187,7 @@ internal static class F12MinimalRoleGrant
         Rollback(service, attempt, grant.BusinessUnitId, CancellationToken.None);
     }
 
-    /// <summary>回收 03:48 失敗嘗試建立的三筆精確角色複本，並只移除核定執行者的本次關聯。</summary>
+    /// <summary>回收 03:48 失敗嘗試建立的三筆精確角色複本，先刪根角色以移除其繼承複本。</summary>
     /// <param name="service">仍由呼叫端獨占持有的 goodshepherd20 SDK 服務。</param>
     /// <param name="ct">呼叫端取消訊號，補償執行由呼叫端提供不可取消 token。</param>
     /// <returns>本次精確移除的角色識別。</returns>
@@ -260,7 +260,7 @@ internal static class F12MinimalRoleGrant
         }
 
         foreach (var copy in FailedAttemptRoleCopies.Where(item => existingIds.Contains(item.RoleId))
-                     .OrderBy(item => item.BusinessUnitId == Guid.Parse("f49a8529-c541-e611-babc-00155d006408")))
+                     .OrderByDescending(item => item.BusinessUnitId == Guid.Parse("f49a8529-c541-e611-babc-00155d006408")))
         {
             ct.ThrowIfCancellationRequested();
             if (ReadFailedRoleCopy(service, copy, ct) is not null)

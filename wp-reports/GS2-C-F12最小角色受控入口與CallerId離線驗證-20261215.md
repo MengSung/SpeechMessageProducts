@@ -44,3 +44,12 @@
 04:17 的 `rollback-f12-failed-role` 在取消唯一執行者關聯後，刪除角色時收到 `FaultException` 並停止；因此 04:18 關閉窗口。04:22 fresh 唯讀清冊 `C:\ProgramData\SpeechMessage\lanes\gs2\restricted-f12-20261214\principals-20261215-042200.json` SHA-256 `451ADB337181BC6B3973C98F5FD233F86233AEFB767B9A1A12CBE04BAE5694F4` 顯示三個固定角色仍存在，但三個測試主體已無這些角色關聯且有效 F12 權限皆零。這是尚未完成的資料殘留，不是零殘留結案。
 
 為釐清角色刪除 FaultException，CLI 現在在 ACL 封閉的受限回執中保存平台錯誤碼、原始訊息及 traceText（各有長度界限），一般終端及 Exception.log 不輸出原始 fault 文字。`F12MinimalRoleGrantTests` 15／15，`OrganizationsTests` 57／57 通過。下一次窗口僅重試固定角色的精確回收，先讀回角色及關聯，再以詳細 fault receipt 診斷；不得指派或註冊 F12。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-15 04:31 Asia/Taipei (UTC+08:00)｜角色刪除順序修正
+
+04:27 受限 fault receipt `C:\ProgramData\SpeechMessage\lanes\gs2\restricted-f12-20261214\f12-role-grant-20261215-042700.json` 記錄 errorCode `-2147216372`，平台訊息原文 `Cannot delete a role that is inherited from a parent business.`。04:30 唯讀清冊確認三筆角色及 BU 複本仍在，指派維持零。故障原因是先刪除從根 BU 繼承的子 BU 角色；工具已修正為先刪 root role，再逐一讀回並跳過平台連帶移除的子複本。F12 回收 helper Release 15／15，TRX `artifacts/test-results/f12-role-parent-cleanup-order-20261215/tests_net10.0_20261215043019.trx`。此改動尚未再次對 D365 操作，下一步新通知窗口照根角色先行流程完成精確回收。外部雙模型審查因供應商額度不足未完成。
+
+
+## 2026-12-15 04:34 Asia/Taipei (UTC+08:00)｜根角色優先回收順序複驗
+
+在共用安全測試入口以 Release 串行重跑 F12MinimalRoleGrant，16／16 通過、零失敗、零略過。TRX 完整路徑為 D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-role-parent-cleanup-final-20261215\tests_net10.0_20261215043359.trx。入口列印的有效篩選排除 02 §4 七類。此為離線回歸，尚未執行 D365 回收。

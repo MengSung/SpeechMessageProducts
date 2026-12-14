@@ -89,6 +89,7 @@ public sealed class F12MinimalRoleGrantTests
         var removed = F12MinimalRoleGrant.RollbackFailedRoleCopies(service, CancellationToken.None);
 
         Assert.Equal(new[] { FailedRootRole, FailedSecondRole, FailedThirdRole }.Order(), removed);
+        Assert.Equal(FailedRootRole, service.DeletedRoleIds[0]);
         Assert.Empty(service.Roles);
         Assert.Empty(service.RolePrivileges);
         Assert.All(service.UserRoles.Values, Assert.Empty);
@@ -276,6 +277,7 @@ public sealed class F12MinimalRoleGrantTests
         internal Dictionary<Guid, HashSet<Guid>> UserRoles { get; }
         internal int WriteCalls { get; private set; }
         internal int WriteCallsToDenied { get; private set; }
+        internal List<Guid> DeletedRoleIds { get; } = [];
 
         /// <summary>建立三個不同啟用主體及空角色基線；測例可注入既有權限與角色狀態。</summary>
         internal GrantService()
@@ -437,6 +439,7 @@ public sealed class F12MinimalRoleGrantTests
         {
             WriteCalls++;
             Assert.Equal("role", entityName);
+            DeletedRoleIds.Add(id);
             Roles.Remove(id);
             RolePrivileges.Remove(id);
         }
