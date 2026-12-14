@@ -1,6 +1,6 @@
 /*
  * 檔案整體說明
- * 另核對原單終態、欠費及後續工作在同一交易，注入矛盾證據及晚到未知以保護已提交結果。
+ * 取消須把五列權限證據與同世代占用一起提交。另核對原單終態、欠費及後續工作在同一交易，注入矛盾證據及晚到未知以保護已提交結果。
  * 目的與定位：G4-2 原試用待查占用的正式讀取邊界。測試以合成 SDK 回覆代表已發布與尚未發布的原商戶欄。
  * 另驗原單對帳占用與排程須同交易建立，舊版本或異命令不可再度送出。
  * 未知結果驗證五列 CAS 與異常同交易，模擬提交衝突後必須歸還租約且不自行重試。
@@ -31,6 +31,7 @@ public sealed partial class D365TrialLifecycleStoreTests
     [InlineData("none")]
     [InlineData("duplicate")]
     [InlineData("stale")]
+    [InlineData("inactive-slot")]
     [InlineData("wrong-slot")]
     [InlineData("wrong-order")]
     [InlineData("missing-profile")]
@@ -79,12 +80,14 @@ public sealed partial class D365TrialLifecycleStoreTests
         {
             RowVersion = "101", ["new_trialgeneration"] = generation, ["new_product"] = "GoodShepherd2",
             ["new_istenant"] = new OptionSetValue(100000001), ["new_istesttenant"] = new OptionSetValue(100000001),
-            ["statecode"] = new OptionSetValue(0), ["new_lifecyclestatus"] = new OptionSetValue(100000002),
+            ["statecode"] = new OptionSetValue(0), ["new_lifecyclestatus"] = new OptionSetValue(variant == "retained" ? 100000005 : 100000002),
+            ["new_reserveuntil"] = end.AddDays(30),
             ["new_trialenddate"] = end, ["new_channelslot"] = new EntityReference("new_channelslot", slotId)
         };
         var slot = new Entity("new_channelslot", slotId)
         {
-            RowVersion = "102", ["new_tenant"] = variant == "wrong-slot" ? new EntityReference("account", Guid.NewGuid()) : account.ToEntityReference(),
+            RowVersion = "102", ["statecode"] = new OptionSetValue(variant == "inactive-slot" ? 1 : 0),
+            ["new_tenant"] = variant == "wrong-slot" ? new EntityReference("account", Guid.NewGuid()) : account.ToEntityReference(),
             ["new_channel"] = new EntityReference("new_linechannel", channel),
             ["new_slotstatus"] = new OptionSetValue((int)SlotStatus.Allocated)
         };
@@ -329,6 +332,9 @@ public sealed partial class D365TrialLifecycleStoreTests
 
     /// <summary>模擬首領與同世代重入，驗證只有提交並讀回成功者能送出。注入提交後回覆遺失時也不可重送。</summary>
     [Theory]
+    [InlineData("stop")]
+    [InlineData("revoked")]
+    [InlineData("foreign")]
     [InlineData("first")]
     [InlineData("lost")]
     [InlineData("early")]
@@ -337,6 +343,8 @@ public sealed partial class D365TrialLifecycleStoreTests
     {
         var (scenario, _, _, _, _, end) = PendingFixture("capture");
         var sdk = scenario.Sdk;
+        bool stop = mode is "stop" or "revoked" or "foreign";
+        if (stop) AddTrialActor(scenario, mode);
         Entity? occupied = null, job = null;
         var writes = 0;
         sdk.Setup(x => x.RetrieveMultiple(It.Is<QueryExpression>(q => q.EntityName == "new_gs2trialclaim")))
@@ -348,12 +356,21 @@ public sealed partial class D365TrialLifecycleStoreTests
         {
             Assert.Equal(1, ++writes);
             var requests = ((ExecuteTransactionRequest)raw).Requests;
-            Assert.Equal(5, requests.Count);
-            var guards = requests.Take(3).Cast<UpdateRequest>().ToArray();
+            int offset = stop ? 5 : 0;
+            Assert.Equal(5 + offset, requests.Count);
+            if (stop)
+            {
+                var grant = requests.Take(offset).Cast<UpdateRequest>().ToArray();
+                Assert.Equal("contact,new_staffprofile,new_roleassignment,new_role,new_rolepermission",
+                    string.Join(",", grant.Select(u => u.Target.LogicalName)));
+                Assert.All(grant, u => Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, u.ConcurrencyBehavior));
+            }
+            var guards = requests.Skip(offset).Take(3).Cast<UpdateRequest>().ToArray();
             Assert.Equal("101,102,104", string.Join(",", guards.Select(u => u.Target.RowVersion)));
             Assert.All(guards, u => Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, u.ConcurrencyBehavior));
-            occupied = Assert.IsType<CreateRequest>(requests[3]).Target;
-            job = Assert.IsType<CreateRequest>(requests[4]).Target;
+            occupied = Assert.IsType<CreateRequest>(requests[offset + 3]).Target;
+            Assert.Equal(stop ? 100000001 : 100000000, occupied.GetAttributeValue<OptionSetValue>("new_action").Value);
+            job = Assert.IsType<CreateRequest>(requests[offset + 4]).Target;
             Assert.Equal("new_gs2trialclaim", occupied.LogicalName);
             Assert.Equal("new_gs2trialjob", job.LogicalName);
             Assert.Equal(occupied["new_operationid"], job["new_operationid"]);
@@ -365,8 +382,15 @@ public sealed partial class D365TrialLifecycleStoreTests
             if (mode == "stale") occupied["new_claimstatus"] = new OptionSetValue(100000001);
             return new ExecuteTransactionResponse();
         });
-        var now = mode == "early" ? end.AddSeconds(-1) : end;
-        Task<TrialClaimResult> Claim() => scenario.Store.ClaimAsync(Scope, TrialMaintenanceAction.Capture, null, now, default);
+        var now = stop || mode == "early" ? end.AddSeconds(-1) : end;
+        Task<TrialClaimResult> Claim() => scenario.Store.ClaimAsync(Scope,
+            stop ? TrialMaintenanceAction.Cancel : TrialMaintenanceAction.Capture, stop ? ActorId : null, now, default);
+        if (mode is "revoked" or "foreign")
+        {
+            await Assert.ThrowsAsync<D365TrialLifecycleContractException>(Claim);
+            Assert.Equal(0, writes);
+            return;
+        }
         if (mode == "early")
         {
             Assert.Equal(TrialLifecycleOutcome.NotDue, (await Claim()).Outcome);
@@ -392,5 +416,159 @@ public sealed partial class D365TrialLifecycleStoreTests
             scenario.Store.ReadAsync(Scope, ActorId, new CancellationToken(true)));
         Assert.Equal(0, scenario.LeaseDisposals);
         Assert.Equal(0, scenario.PublishedMetadataReads);
+    }
+
+    /// <summary>透過真實 SDK 呼叫形狀回傳合成的權限鏈。角色權限可於關聯查詢後撤回，過期結果不能支撐取消。</summary>
+    private static void AddTrialActor(Scenario scenario, string mode)
+    {
+        var sdk = scenario.Sdk;
+        var tenant = new EntityReference("account", Scope.TenantId);
+        var person = new Entity("contact", ActorId)
+        {
+            RowVersion = "201", ["statecode"] = new OptionSetValue(0),
+            ["parentcustomerid"] = mode == "foreign" ? new EntityReference("account", Guid.NewGuid()) : tenant
+        };
+        var staff = new Entity("new_staffprofile", Guid.NewGuid())
+        {
+            RowVersion = "202", ["statecode"] = new OptionSetValue(0), ["new_isemployee"] = new OptionSetValue(100000001),
+            ["new_tenantid"] = tenant, ["new_contactid"] = person.ToEntityReference()
+        };
+        var role = new Entity("new_role", Guid.NewGuid())
+        {
+            RowVersion = "203", ["statecode"] = new OptionSetValue(0), ["new_tenantid"] = tenant
+        };
+        var grant = new Entity("new_rolepermission", Guid.NewGuid())
+        {
+            RowVersion = "204", ["statecode"] = new OptionSetValue(mode == "revoked" ? 1 : 0),
+            ["new_roleid"] = role.ToEntityReference(), ["new_feature"] = "billing_lifecycle_manage",
+            ["new_operation"] = new OptionSetValue(100000000 + (int)SpeechMessage.Access.AccessOperation.Update),
+            ["new_scope"] = new OptionSetValue(100000000 + (int)SpeechMessage.Access.ScopeLevel.Tenant)
+        };
+        var assignment = new Entity("new_roleassignment", Guid.NewGuid())
+        {
+            RowVersion = "205", ["statecode"] = new OptionSetValue(0), ["new_contactid"] = person.ToEntityReference(),
+            ["new_roleid"] = role.ToEntityReference(),
+            ["grant.new_rolepermissionid"] = new AliasedValue("new_rolepermission", "new_rolepermissionid", grant.Id)
+        };
+        foreach (var row in new[] { person, staff, role, grant })
+            sdk.Setup(x => x.Retrieve(row.LogicalName, row.Id, It.IsAny<ColumnSet>())).Returns(row);
+        foreach (var row in new[] { staff, assignment })
+            sdk.Setup(x => x.RetrieveMultiple(It.Is<QueryExpression>(q => q.EntityName == row.LogicalName)))
+                .Returns(new EntityCollection([row]));
+    }
+
+    /// <summary>保留狀態及會友必須同時有效，跨教會的 Contact 即使有表面正確的同工列也拿不到原單。</summary>
+    [Theory]
+    [InlineData("retained")]
+    [InlineData("foreign")]
+    public async Task RetainedRead_RechecksContactAndSlot(string mode)
+    {
+        var (scenario, _, _, _, _, end) = PendingFixture("retained");
+        AddTrialActor(scenario, mode);
+        var trial = await scenario.Store.ReadAsync(Scope, ActorId, default);
+        if (mode == "foreign") Assert.Null(trial);
+        else
+        {
+            Assert.Equal(TrialLifecycleState.Retained, trial!.State);
+            Assert.Equal(new DateTimeOffset(end.AddDays(30)), trial.RetainUntilUtc);
+        }
+        Assert.Equal(1, scenario.LeaseDisposals);
+        Assert.Equal(0, scenario.BusinessRowWrites);
+    }
+
+    /// <summary>恢復只接受唯一關聯的同教會已付款事件。缺欄、錯誤教會、舊版本及工作已開始一律零寫入。</summary>
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("stale")]
+    [InlineData("paid")]
+    [InlineData("other")]
+    [InlineData("started")]
+    public async Task Restore_RequiresBoundSettlementAndCancelsOnlyOriginalJob(string mode)
+    {
+        var (scenario, claim, _, _, _, end) = PendingFixture("retained");
+        AddTrialActor(scenario, "retained");
+        var sdk = scenario.Sdk;
+        var now = DateTimeOffset.UtcNow;
+        var until = DateTimeOffset.FromUnixTimeSeconds(now.ToUnixTimeSeconds()).AddDays(20);
+        var account = sdk.Object.Retrieve("account", Scope.TenantId, new ColumnSet());
+        account["new_reserveuntil"] = until.UtcDateTime;
+        var current = Assert.IsType<TrialLifecycleSnapshot>(await scenario.Store.ReadAsync(Scope, ActorId, default));
+        if (mode == "stale") current = current with { Version = "older" };
+        if (mode != "missing")
+        {
+            var response = (RetrieveEntityResponse)sdk.Object.Execute(new RetrieveEntityRequest
+                { LogicalName = "new_gs2trialclaim", RetrieveAsIfPublished = false });
+            var metadata = response.EntityMetadata;
+            var field = new LookupAttributeMetadata
+            {
+                LogicalName = "new_restoreeventid", Targets = ["new_gs2billingeventoutbox"],
+                IsAuditEnabled = new BooleanManagedProperty(true),
+                RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.None)
+            };
+            var key = new EntityKeyMetadata { LogicalName = "new_ak_trialclaim_restoreevent", KeyAttributes = ["new_restoreeventid"] };
+            typeof(EntityKeyMetadata).GetProperty(nameof(EntityKeyMetadata.EntityKeyIndexStatus))!.SetValue(key, EntityKeyIndexStatus.Active);
+            typeof(EntityMetadata).GetProperty(nameof(metadata.Attributes))!.SetValue(metadata, metadata.Attributes.Append(field).ToArray());
+            typeof(EntityMetadata).GetProperty(nameof(metadata.Keys))!.SetValue(metadata, metadata.Keys.Append(key).ToArray());
+            sdk.Setup(x => x.Execute(It.Is<RetrieveEntityRequest>(q => q.LogicalName == "new_gs2trialclaim" &&
+                !q.RetrieveAsIfPublished))).Returns(response);
+        }
+        var tenant = account.ToEntityReference();
+        var period = new Entity("new_billingperiod", Guid.NewGuid())
+        {
+            RowVersion = "301", ["new_tenantid"] = tenant, ["statecode"] = new OptionSetValue(0),
+            ["new_periodstatus"] = new OptionSetValue(100000002), ["new_amount"] = 100,
+            ["new_currency"] = "TWD", ["new_paidon"] = now.AddMinutes(-5).UtcDateTime
+        };
+        var attempt = new Entity("new_paymentattempt", Guid.NewGuid())
+        {
+            RowVersion = "302", ["new_tenantid"] = tenant, ["statecode"] = new OptionSetValue(0),
+            ["new_billingperiodid"] = period.ToEntityReference(), ["new_outcome"] = new OptionSetValue(100000000),
+            ["new_merchantorderno"] = period.Id.ToString("N")
+        };
+        var paid = new Entity("new_gs2billingeventoutbox", Guid.NewGuid())
+        {
+            RowVersion = "303", ["statecode"] = new OptionSetValue(0),
+            ["new_tenantid"] = mode == "other" ? new EntityReference("account", Guid.NewGuid()) : tenant,
+            ["new_eventid"] = Guid.NewGuid().ToString("D"), ["new_amount"] = 100, ["new_currency"] = "TWD",
+            ["new_billingperiodid"] = period.ToEntityReference(), ["new_paymentattemptid"] = attempt.ToEntityReference(),
+            ["new_paidon"] = period["new_paidon"], ["new_deliverystatus"] = new OptionSetValue(100000001)
+        };
+        claim["new_claimstatus"] = new OptionSetValue(100000002);
+        claim["new_action"] = new OptionSetValue(100000001);
+        claim["new_providerstatus"] = "1C351";
+        claim["new_restoreeventid"] = paid.ToEntityReference();
+        var job = new Entity("new_gs2trialjob", Guid.NewGuid())
+        {
+            RowVersion = "304", ["new_trialid"] = tenant, ["new_tenantid"] = tenant, ["statecode"] = new OptionSetValue(0),
+            ["new_generation"] = claim["new_generation"], ["new_operationid"] = claim["new_operationid"],
+            ["new_jobkey"] = "trial-retention-cleanup-" + claim["new_operationid"], ["new_jobkind"] = new OptionSetValue(100000007),
+            ["new_fence"] = claim["new_fence"], ["new_dueon"] = until.UtcDateTime,
+            ["new_jobstatus"] = new OptionSetValue(mode == "started" ? 100000001 : 100000000)
+        };
+        foreach (var row in new[] { paid, period, attempt })
+            sdk.Setup(x => x.Retrieve(row.LogicalName, row.Id, It.IsAny<ColumnSet>())).Returns(row);
+        foreach (var row in new[] { job, attempt })
+            sdk.Setup(x => x.RetrieveMultiple(It.Is<QueryExpression>(q => q.EntityName == row.LogicalName)))
+                .Returns(new EntityCollection([row]));
+        int writes = 0;
+        sdk.Setup(x => x.Execute(It.IsAny<ExecuteTransactionRequest>())).Returns((OrganizationRequest raw) =>
+        {
+            writes++;
+            var updates = ((ExecuteTransactionRequest)raw).Requests.Cast<UpdateRequest>().ToArray();
+            Assert.Equal(13, updates.Length);
+            Assert.All(updates, request => Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, request.ConcurrencyBehavior));
+            var restored = updates.Single(r => r.Target.Id == Scope.TenantId).Target;
+            Assert.Equal(100000003, restored.GetAttributeValue<OptionSetValue>("new_lifecyclestatus").Value);
+            Assert.False(restored.Contains("new_channelslot"));
+            Assert.Null(restored["new_reserveuntil"]);
+            Assert.Equal(100000003, updates.Single(r => r.Target.Id == job.Id).Target.GetAttributeValue<OptionSetValue>("new_jobstatus").Value);
+            return new ExecuteTransactionResponse();
+        });
+        Task<TrialLifecycleOutcome> Restore() => scenario.Store.TryRestoreAsync(current, ActorId, now, default);
+        if (mode == "paid") Assert.Equal(TrialLifecycleOutcome.Applied, await Restore());
+        else if (mode == "stale") Assert.Equal(TrialLifecycleOutcome.Conflict, await Restore());
+        else await Assert.ThrowsAsync<D365TrialLifecycleContractException>(Restore);
+        Assert.Equal(mode == "paid" ? 1 : 0, writes);
+        Assert.Equal(2, scenario.LeaseDisposals);
     }
 }

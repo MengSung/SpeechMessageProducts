@@ -9,8 +9,8 @@
  * 接著以 RetrieveAsIfPublished=false 取得六個生命週期實體與 Channel／MenuSet Lookup 目標的新鮮 metadata，
  * 核對試用世代欄、UserOwned／Audit／樂觀並行、Active alternate key，以及 Lookup 子端 ManyToOne 和目標端 OneToMany 的同一關聯身份。任一缺少或形狀不符即在業務列 I/O 前拒絕。
  * 適用範圍與不變條件：內部占用列儲存只以同教會的伺服器主鍵、世代與操作鍵建立及核對原列，不更新帳戶、
- * 發出付款許可或改寫既有狀態。已占用的到期請款只按原操作與對帳工作讀回，不給重送權。待查原單須有已發布的不可變商戶與世代綁定。未知結果與排程重查、異常以同交易保存。雙鍵不一致、逾時及衝突皆不重送。清理及換版異常另由同類別的異常檔核對原工作後只新增紀錄。其餘流程仍欠同交易 F8、
- * account RowVersion CAS、原商戶單及排程復原契約，通過 metadata 後仍須拒絕，不可用低階資料列代替權威判定。
+ * 發出付款許可或改寫既有狀態。已占用的到期請款只按原操作與對帳工作讀回，不給重送權。待查原單須有已發布的不可變商戶與世代綁定。未知結果與排程重查、異常以同交易保存。雙鍵不一致、逾時及衝突皆不重送。清理及換版異常另由同類別的異常檔核對原工作後只新增紀錄。取消及恢復須同交易重驗權限，恢復另要求原取消唯一對應的入帳。
+ * 缺少清理清冊、外部宮格權威或入帳關聯時維持拒絕，不能以低階資料列代替。
  * 使用邊界與維護：manager 由 Host 擁有，本類只借用並確定釋放一次 lease；任何 SDK 身分或 metadata 故障淘汰該 lease。
  * 同步 SDK 操作在返回前完整排空，呼叫端取消於 SDK 邊界前後傳遞。SDK 資料只留在當次委派，無 cache、timer、背景工作或跨租戶狀態。
  * 驗證方式：合成 SDK 測試移除或扭曲每項 Published metadata，斷言任何 mismatch 都早於業務列讀寫；此離線候選不代表實機發布讀回。
@@ -65,20 +65,23 @@ internal sealed partial class D365TrialLifecycleStore : ITrialMaintenanceStore, 
         this.deployment = deployment ?? throw new ArgumentNullException(nameof(deployment));
     }
 
-    /// <summary>到期首次占用與對帳同交易建立，僅讀回同一新操作才允許首次送出。缺首次授權、取消權限或排程契約都不得授予送出權。</summary>
+    /// <summary>到期請款或同工取消首次占用與對帳同交易建立，僅讀回同一新操作才允許首次送出。缺首次授權、取消權限或排程契約都不得授予送出權。</summary>
     public Task<TrialClaimResult> ClaimAsync(LifecycleScope scope, TrialMaintenanceAction action, Guid? actorId,
         DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
         Task.FromResult(WithPublishedContract(scope, sdk =>
         {
-            if (action != TrialMaintenanceAction.Capture || actorId.HasValue || nowUtc.Offset != TimeSpan.Zero ||
+            if (action is not (TrialMaintenanceAction.Capture or TrialMaintenanceAction.Cancel) ||
+                (action == TrialMaintenanceAction.Cancel) != actorId.HasValue || actorId == Guid.Empty ||
+                nowUtc.Offset != TimeSpan.Zero ||
                 nowUtc == default) throw new D365TrialLifecycleContractException();
+            var guards = actorId.HasValue ? ReadTrialGrant(sdk, scope, actorId.Value, cancellationToken) : null;
             TrialClaimResult? initial = null;
             var claim = ReadOriginalClaim(sdk, scope, scope.TenantId, null, out _, cancellationToken,
-                (account, generation) => initial = CreateFirstClaim(sdk, scope, account, generation, nowUtc, cancellationToken))?.Value;
+                (account, generation) => initial = CreateFirstClaim(sdk, scope, account, generation, nowUtc, guards, cancellationToken))?.Value;
             if (initial != null) return initial;
             if (claim == null) return new TrialClaimResult(TrialLifecycleOutcome.Conflict);
             if (claim.Action != action) return new TrialClaimResult(TrialLifecycleOutcome.Conflict);
-            if (nowUtc < claim.Trial.TrialEndsAtUtc) return new TrialClaimResult(TrialLifecycleOutcome.NotDue);
+            if (action == TrialMaintenanceAction.Capture && nowUtc < claim.Trial.TrialEndsAtUtc) return new TrialClaimResult(TrialLifecycleOutcome.NotDue);
             ReadReconcileJob(sdk, claim, cancellationToken);
             return new TrialClaimResult(TrialLifecycleOutcome.Processing, claim, MaySubmit: false);
         }, cancellationToken, requireTrialJobs: true));
@@ -116,11 +119,6 @@ internal sealed partial class D365TrialLifecycleStore : ITrialMaintenanceStore, 
         CancellationToken cancellationToken) => Task.FromResult(WithPublishedContract(scope,
             sdk => ReadRetainedSnapshot(sdk, scope, actorId, cancellationToken), cancellationToken));
 
-    /// <summary>在恢復條件、F8 權限及原名額同交易 CAS 未有發布契約時拒絕任何更新。</summary>
-    public Task<TrialLifecycleOutcome> TryRestoreAsync(TrialLifecycleSnapshot expected, Guid actorId,
-        DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
-        Reject<TrialLifecycleOutcome>(expected?.Scope ?? default, cancellationToken);
-
     /// <summary>依原資源、操作及試用世代記錄清理失敗，絕不更改接手者的進度。</summary>
     public Task RecordCleanupFailureAsync(TenantCleanupPlan plan, LifecycleAnomaly anomaly,
         CancellationToken cancellationToken) => RecordIncident(plan, null, anomaly, cancellationToken);
@@ -128,13 +126,6 @@ internal sealed partial class D365TrialLifecycleStore : ITrialMaintenanceStore, 
     /// <summary>核對原換版工作與宮格後保存異常，重播沿用原通知狀態。</summary>
     public Task RecordSwapFailureAsync(TrialMenuSwapPlan plan, LifecycleAnomaly anomaly,
         CancellationToken cancellationToken) => RecordIncident(null, plan, anomaly, cancellationToken);
-
-    /// <summary>以固定部署及新鮮 metadata 驗證組織邊界；任何缺口都不觸碰業務列，SDK lease 由同一呼叫釋放。</summary>
-    private Task<T> Reject<T>(LifecycleScope scope, CancellationToken cancellationToken)
-    {
-        EnsurePublishedContract(scope, cancellationToken);
-        return Task.FromException<T>(new D365TrialLifecycleContractException());
-    }
 
     /// <summary>
     /// 持久化一筆伺服器配置的初始占用，僅供已核定測試組織內部資料層使用，絕不從 HTTP 或工作本文直接繫結。

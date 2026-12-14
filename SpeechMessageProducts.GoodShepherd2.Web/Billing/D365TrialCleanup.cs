@@ -35,6 +35,8 @@ internal sealed partial class D365TrialLifecycleStore
         if (rows.Plan.LeaseExpiresAtUtc > nowUtc || rows.Plan.LeaseExpiresAtUtc > DateTimeOffset.UtcNow)
             return new TenantCleanupClaimResult(TrialLifecycleOutcome.Processing);
 
+        // 接手須同批保護四列原案及一列工作，超過九百項時不拆分租約或部分接手。
+        if (rows.Steps.Count > 895) throw new D365TrialLifecycleContractException();
         long fence = checked(rows.Plan.Fence + 1);
         var expiry = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds()).AddMinutes(5);
         if (expiry <= nowUtc) throw new D365TrialLifecycleContractException();
@@ -145,47 +147,8 @@ internal sealed partial class D365TrialLifecycleStore
             ReadUtcInstant(account, "new_trialenddate"), ct, SlotStatus.Cleaning);
         trial = trial with { RetainUntilUtc = due, State = TrialLifecycleState.CleanupPending };
 
-        var claimQuery = new QueryExpression(TrialClaim)
-        {
-            TopCount = 2, ColumnSet = new ColumnSet("new_tenantid", "new_trialid", "new_generation", "new_operationid",
-                "new_action", "new_claimstatus", "new_providerstatus", "statecode", "versionnumber")
-        };
-        claimQuery.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, id);
-        claimQuery.Criteria.AddCondition("new_trialid", ConditionOperator.Equal, id);
-        claimQuery.Criteria.AddCondition("new_generation", ConditionOperator.Equal, version);
-        var claims = sdk.RetrieveMultiple(claimQuery);
-        ct.ThrowIfCancellationRequested();
-        if (claims is not { MoreRecords: false, Entities.Count: 1 } ||
-            claims.Entities[0] is not { LogicalName: TrialClaim } claim ||
-            !Guid.TryParseExact(claim.GetAttributeValue<string>("new_operationid"), "D", out var operation) ||
-            operation == Guid.Empty || !MatchesOperation(claim, id, version, operation) ||
-            claim.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0 ||
-            claim.GetAttributeValue<OptionSetValue>("new_action")?.Value != 100000001 ||
-            claim.GetAttributeValue<OptionSetValue>("new_claimstatus")?.Value != 100000002 ||
-            claim.GetAttributeValue<string>("new_providerstatus") != "1C351")
-            throw new D365TrialLifecycleContractException();
-
-        string key = "trial-retention-cleanup-" + operation.ToString("D");
-        var query = new QueryExpression(TrialJob)
-        {
-            TopCount = 2, ColumnSet = new ColumnSet("new_tenantid", "new_trialid", "new_generation", "new_operationid",
-                "new_jobkey", "new_jobkind", "new_jobstatus", "new_dueon", "new_leaseexpireson", "new_fence", "statecode", "versionnumber")
-        };
-        query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, id);
-        var either = query.Criteria.AddFilter(LogicalOperator.Or);
-        either.AddCondition("new_jobkey", ConditionOperator.Equal, key);
-        var sameTrial = either.AddFilter(LogicalOperator.And);
-        sameTrial.AddCondition("new_trialid", ConditionOperator.Equal, id);
-        sameTrial.AddCondition("new_generation", ConditionOperator.Equal, version);
-        sameTrial.AddCondition("new_jobkind", ConditionOperator.Equal, 100000007);
-        var jobs = sdk.RetrieveMultiple(query);
-        ct.ThrowIfCancellationRequested();
-        if (jobs is not { MoreRecords: false, Entities.Count: 1 } || jobs.Entities[0] is not { LogicalName: TrialJob } job ||
-            !MatchesOperation(job, id, version, operation) || job.GetAttributeValue<string>("new_jobkey") != key ||
-            job.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0 ||
-            job.GetAttributeValue<OptionSetValue>("new_jobkind")?.Value != 100000007 ||
-            job.GetAttributeValue<OptionSetValue>("new_jobstatus")?.Value != 100000001 ||
-            ReadUtcInstant(job, "new_dueon") != due) throw new D365TrialLifecycleContractException();
+        var (claim, job) = ReadCancellationWork(sdk, id, version!, due, restoring: false, ct);
+        var operation = Guid.ParseExact(claim.GetAttributeValue<string>("new_operationid"), "D");
         long fence = ReadPositiveVersion(job.GetAttributeValue<string>("new_fence"));
         var expiry = ReadUtcInstant(job, "new_leaseexpireson");
         if (expiry <= due) throw new D365TrialLifecycleContractException();
@@ -247,5 +210,54 @@ internal sealed partial class D365TrialLifecycleStore
         }
         if (releases != 1) throw new D365TrialLifecycleContractException();
         return steps;
+    }
+
+    /// <summary>恢復與清理共用同一原取消及工作雙鍵。恢復只接受待執行，接手只接受已開始的工作。</summary>
+    private static (Entity Claim, Entity Job) ReadCancellationWork(IOrganizationService sdk, Guid id,
+        string version, DateTimeOffset due, bool restoring, CancellationToken ct)
+    {
+        var claimQuery = new QueryExpression(TrialClaim)
+        {
+            TopCount = 2, ColumnSet = new ColumnSet("new_tenantid", "new_trialid", "new_generation", "new_operationid",
+                "new_action", "new_claimstatus", "new_providerstatus", "statecode", "versionnumber")
+        };
+        if (restoring) claimQuery.ColumnSet.AddColumns(RestoreEvent, "new_fence");
+        claimQuery.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, id);
+        claimQuery.Criteria.AddCondition("new_trialid", ConditionOperator.Equal, id);
+        claimQuery.Criteria.AddCondition("new_generation", ConditionOperator.Equal, version);
+        var claims = sdk.RetrieveMultiple(claimQuery);
+        ct.ThrowIfCancellationRequested();
+        if (claims is not { MoreRecords: false, Entities.Count: 1 } ||
+            claims.Entities[0] is not { LogicalName: TrialClaim } claim ||
+            !Guid.TryParseExact(claim.GetAttributeValue<string>("new_operationid"), "D", out var operation) ||
+            operation == Guid.Empty || !MatchesOperation(claim, id, version, operation) ||
+            claim.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0 ||
+            claim.GetAttributeValue<OptionSetValue>("new_action")?.Value != 100000001 ||
+            claim.GetAttributeValue<OptionSetValue>("new_claimstatus")?.Value != 100000002 ||
+            claim.GetAttributeValue<string>("new_providerstatus") != "1C351")
+            throw new D365TrialLifecycleContractException();
+
+        string key = "trial-retention-cleanup-" + operation.ToString("D");
+        var query = new QueryExpression(TrialJob)
+        {
+            TopCount = 2, ColumnSet = new ColumnSet("new_tenantid", "new_trialid", "new_generation", "new_operationid",
+                "new_jobkey", "new_jobkind", "new_jobstatus", "new_dueon", "new_leaseexpireson", "new_fence", "statecode", "versionnumber")
+        };
+        query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, id);
+        var either = query.Criteria.AddFilter(LogicalOperator.Or);
+        either.AddCondition("new_jobkey", ConditionOperator.Equal, key);
+        var sameTrial = either.AddFilter(LogicalOperator.And);
+        sameTrial.AddCondition("new_trialid", ConditionOperator.Equal, id);
+        sameTrial.AddCondition("new_generation", ConditionOperator.Equal, version);
+        sameTrial.AddCondition("new_jobkind", ConditionOperator.Equal, 100000007);
+        var jobs = sdk.RetrieveMultiple(query);
+        ct.ThrowIfCancellationRequested();
+        if (jobs is not { MoreRecords: false, Entities.Count: 1 } || jobs.Entities[0] is not { LogicalName: TrialJob } job ||
+            !MatchesOperation(job, id, version, operation) || job.GetAttributeValue<string>("new_jobkey") != key ||
+            job.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0 ||
+            job.GetAttributeValue<OptionSetValue>("new_jobkind")?.Value != 100000007 ||
+            job.GetAttributeValue<OptionSetValue>("new_jobstatus")?.Value != (restoring ? 100000000 : 100000001) ||
+            ReadUtcInstant(job, "new_dueon") != due) throw new D365TrialLifecycleContractException();
+        return (claim, job);
     }
 }
