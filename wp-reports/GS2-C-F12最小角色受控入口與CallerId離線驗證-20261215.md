@@ -38,3 +38,9 @@
 03:59 的唯讀 inventory，完整檔 `C:\ProgramData\SpeechMessage\lanes\gs2\restricted-f12-20261214\principals-20261215-035900.json` SHA-256 `334E865E6D48371C82011B8555F630A2BCBFA724C3A0C00286FCDFDA1350E2E1`。讀回確認三筆本次角色複本：root BU `299f2612-72a7-49c1-8a94-17cd14eceb52`、BU `b74e970c-4f34-e711-80d6-00155d00640b` 的 `65801270-590a-400d-bba3-625460c4b7be`、BU `45c65cc2-b361-ea11-8113-00155d006601` 的 `1b88d1f6-4a21-41a7-a801-e0bee094e87f`。每筆角色均有五項 privilege，其中含 F12 Read。只有執行者 systemuserid `189ac788-bcf7-f111-8cd5-00155d007916` 被指派 root BU 角色；操作者及拒絕者無該三角色，拒絕者有效 F12 為零。不得將此狀態視為授權成功。
 
 為依核定的「任一項不過即回滾、讀回零殘留」完成補償，新增受限 `rollback-f12-failed-role` CLI，只接受 goodshepherd20 和專用窗口確認，預先核對三個固定 RoleId／BU、所有關聯只屬執行者，先移除唯一關聯，再按非根 BU 至根 BU 刪除本次角色，最後查角色及所有直接關聯均為零。沒有以角色名稱作廣泛刪除。F12 回收 helper Release 15／15， TRX `artifacts/test-results/f12-role-cleanup-helper-20261215/tests_net10.0_20261215041408.trx`；正式組織護欄 57／57，TRX `artifacts/test-results/f12-role-cleanup-prod-guard-20261215/tests_net10.0_20261215041425.trx`。目前回收 CLI 尚未執行，下一步另開通知窗口清理並讀回零殘留。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-15 04:25 Asia/Taipei (UTC+08:00)｜回收中斷後唯讀對帳
+
+04:17 的 `rollback-f12-failed-role` 在取消唯一執行者關聯後，刪除角色時收到 `FaultException` 並停止；因此 04:18 關閉窗口。04:22 fresh 唯讀清冊 `C:\ProgramData\SpeechMessage\lanes\gs2\restricted-f12-20261214\principals-20261215-042200.json` SHA-256 `451ADB337181BC6B3973C98F5FD233F86233AEFB767B9A1A12CBE04BAE5694F4` 顯示三個固定角色仍存在，但三個測試主體已無這些角色關聯且有效 F12 權限皆零。這是尚未完成的資料殘留，不是零殘留結案。
+
+為釐清角色刪除 FaultException，CLI 現在在 ACL 封閉的受限回執中保存平台錯誤碼、原始訊息及 traceText（各有長度界限），一般終端及 Exception.log 不輸出原始 fault 文字。`F12MinimalRoleGrantTests` 15／15，`OrganizationsTests` 57／57 通過。下一次窗口僅重試固定角色的精確回收，先讀回角色及關聯，再以詳細 fault receipt 診斷；不得指派或註冊 F12。外部雙模型審查因供應商額度不足未完成。

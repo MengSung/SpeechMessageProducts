@@ -113,3 +113,7 @@ CR-A-023 schema 精確性由獨立測試斷言組織 ID、來源編號、唯一�
 ## 2026-12-15 04:15 Asia/Taipei (UTC+08:00)｜F12 失敗指派仍有殘留
 
 第二次最小角色操作雖以 ReplacePrivilegesRoleRequest 取代權限，仍於 AggregateException 結束。03:59 fresh 唯讀清冊顯示本次建立三筆 BU 角色複本，各五項 privilege，僅執行者有 root role association，操作者／拒絕者無角色。已新增固定 RoleId／BU、先限縮所有使用者關聯再精確回收的 cleanup CLI 與替身測試，尚未對 D365 執行。回收 helper 15／15、OrganizationsTests 57／57。維持 Action 未註冊、F12 未啟用。外部雙模型審查未完成。
+
+## 2026-12-15 04:25 Asia/Taipei (UTC+08:00)｜精確回收仍有角色殘留
+
+04:17 cleanup 已移除執行者唯一關聯，但刪除角色時遇 FaultException。04:22 唯讀核實三個固定角色仍在，三主體均無這些直接關聯且有效 F12 權限為零。未宣告回收完成。新增清理 fault receipt 的受限平台訊息與 trace 記錄，供下一個精確回收窗口診斷。F12 helper 15／15、OrganizationsTests 57／57 通過。外部雙模型審查未完成。

@@ -192,6 +192,14 @@ internal static partial class DeploymentCli
                     organization = "goodshepherd20",
                     failureType = failure.GetType().Name,
                     failureHResult = failure.HResult,
+                    platformFault = failure is FaultException<OrganizationServiceFault> fault
+                        ? new
+                        {
+                            errorCode = fault.Detail?.ErrorCode,
+                            message = BoundFaultText(fault.Detail?.Message, 4_096),
+                            traceText = BoundFaultText(fault.Detail?.TraceText, 8_192)
+                        }
+                        : null,
                     retry = "先讀回固定角色複本及所有直接關聯，不得盲目重試。",
                     observedUtc = DateTimeOffset.UtcNow
                 });
@@ -211,6 +219,10 @@ internal static partial class DeploymentCli
             return 1;
         }
     }
+
+    /// <summary>受限故障回執保留有界原始平台診斷，避免一般輸出暴露錯誤內容。</summary>
+    private static string? BoundFaultText(string? value, int maximumLength) =>
+        value is null ? null : value.Length <= maximumLength ? value : value[..maximumLength];
 
     /// <summary>以固定主體 CallerId 執行單次唯讀權限探測，任何返回路徑都將 client 身分重設為空。</summary>
     internal static bool ProbeF12ReadAsCaller(Guid callerId, Func<Guid> getCallerId,
